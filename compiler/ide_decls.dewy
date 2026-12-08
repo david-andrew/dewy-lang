@@ -24,7 +24,7 @@ from p"lexer_helpers.dewy" import (is_ident_char)
 from p"module_paths.dewy" import (path_norm)
 from p"type_ops.dewy" import (type_str zonk)
 from p"types.jo" import (has_var prune struct_targ structs telem tkind types)
-from p"util.jo" import (err_trail_fns err_trail_names files intern mkpos name_of pos_file pos_off)
+from p"util.jo" import (err_trail_fns err_trail_names files intern mkpos name_of pos_file pos_in_lib pos_off)
 
 IdeDeclWord:type=int64<overflow='wrap'>
 let rs_hint_path:string=""
@@ -881,6 +881,81 @@ ide_emit_literal_hovers=():>void=>$unsafe {
         ide_emit("R\t{doc_f}:{emit_off}\t{emit_len}\t\t{ide_esc(ts)}")
     }
 }
+ide_is_op_byte=(c:uint8):>bool=>{
+    c =? b'+' or c =? b'-' or c =? b'*' or c =? b'/' or c =? b'%' or c =? b'^' or c =? b'&' or c =? b'|' or c =? b'~' or c =? b'<' or c =? b'>' or c =? b'=' or c =? b'!' or c =? b'?'
+}
+ide_op_token_span=(src:string off:IdeDeclWord rhs_off:IdeDeclWord is_index:bool):>[int64 int64]=>{
+    let b=src as array<uint8>
+    let n=b.length
+    if off <? 0 or off >=? n {return [-1 0]}
+    if is_index {
+        if b[off] =? b'[' or b[off] =? b'=' {return [off 1]}
+        let i=off
+        loop i <? n and b[i] not=? b'\n' and b[i] not=? b'#' {
+            if b[i] =? b'[' {return [i 1]}
+            i += 1
+        }
+        return [off 1]
+    }
+    if rhs_off >? off and rhs_off <=? n {
+        let j=rhs_off
+        loop j >? off and (b[j - 1] =? b' ' or b[j - 1] =? b'\t' or b[j - 1] =? b'\n' or b[j - 1] =? b'\r' or b[j - 1] =? b'(') {j -= 1}
+        if j >? off and ide_is_op_byte(b[j - 1]) {
+            let s=j - 1
+            loop s >? off and ide_is_op_byte(b[s - 1]) {s -= 1}
+            if s >=? 3 and __str_slice(src s - 3 j) =? "not=?" {return [s - 3 5]}
+            return [s j - s]
+        }
+        if j >=? 3 and __str_slice(src j - 3 j) =? "xor" {return [j - 3 3]}
+    }
+    if off + 5 <=? n and __str_slice(src off off + 5) =? "not=?" {return [off 5]}
+    if off + 3 <=? n and __str_slice(src off off + 3) =? "xor" and (off + 3 =? n or not is_ident_char(b[off + 3])) {return [off 3]}
+    if ide_is_op_byte(b[off]) {
+        let i=off + 1
+        loop i <? n and ide_is_op_byte(b[i]) {i += 1}
+        return [off i - off]
+    }
+    [off 1]
+}
+# Emit IDE refs at operator syntax sites (`a + b`, `rb[i]`, `rb[i] = v`) pointing to user
+# operator-overload declarations (`__add__`, `__index__`, `__setindex__`, ...). LSP-only.
+ide_emit_operator_refs=():>void=>$unsafe {
+    if not ends_with(ide_doc ".dewy") {return}
+    let op_seen=dict<string bool>()
+    loop ni in [1..nodes.length) {
+        if nodes.ptr[ni].kind not=? 'call' {continue}
+        let fi=IdeDeclWord(nodes.ptr[ni].sym)
+        if fi <=? 0 or fi >=? fns.length {continue}
+        let fd=IdeDeclWord(fns.ptr[fi].decl)
+        if fd <=? 0 or nodes.ptr[fd].pos <=? 0 or pos_in_lib(nodes.ptr[fd].pos) {continue}
+        let p=nodes.ptr[ni].pos
+        if p <=? 0 or not ide_indexed(pos_file(p)) {continue}
+        let fnm_id=IdeDeclWord(nodes.ptr[fd].name)
+        let fnm=name_of(fnm_id)
+        if (fnm as array<uint8>).length <=? 4 or not starts_with(fnm "__") or not ends_with(fnm "__") {continue}
+        # Only operator syntax sites (not explicit `a.__add__(b)` or `rb.__index__(i)` calls).
+        let callee=IdeDeclWord(nodes.ptr[ni].a)
+        if callee >? 0 {
+            let cn=name_of(IdeDeclWord(nodes.ptr[callee].name))
+            if cn =? fnm {continue}
+        }
+        let dp=ide_name_at(nodes.ptr[fd].pos fnm_id)
+        if dp <? 0 {continue}
+        let pf=pos_file(p)
+        let is_idx=fnm =? "__index__" or fnm =? "__setindex__"
+        let rhs_off:IdeDeclWord=-1
+        if not is_idx and nkids(ni) =? 2 {
+            let rp=nodes.ptr[kid(ni 1)].pos
+            if rp >? 0 and pos_file(rp) =? pf {rhs_off=pos_off(rp)}
+        }
+        let [op_off op_len]=ide_op_token_span(files[pf].src pos_off(p) rhs_off is_idx)
+        if op_off <? 0 or op_len <=? 0 {continue}
+        let key="{pf}:{op_off}:{dp}"
+        if op_seen.get(key) not=? none {continue}
+        op_seen[key]=true
+        ide_emit("R\t{pf}:{op_off}\t{op_len}\t{ide_pos_str(dp)}\t{ide_esc(ide_fn_sig(fi))}\t\t{IK_FN}\t")
+    }
+}
 # everything learned: files, declarations, references, hints
 ide_finish=():>void=>$unsafe {
     loop i in 0.. and f in files {
@@ -973,6 +1048,7 @@ ide_finish=():>void=>$unsafe {
         ide_emit("R\t{ide_pos_str(r.pos)}\t{(nm as array<uint8>).length}\t{d}\t{ide_esc(info)}\t{al}\t{r.kind}\t{form}")
     }
     ide_emit_literal_hovers()
+    ide_emit_operator_refs()
     # hints: inferred types of variables and of functions' results (where all of a generic
     # function's instances agree)
     let hints=dict<int64 string>()
