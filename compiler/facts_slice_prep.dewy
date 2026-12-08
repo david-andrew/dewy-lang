@@ -36,7 +36,7 @@ from p"facts_loops.dewy" import (fact_loop_contract_call fact_loop_index_local f
 from p"checks_thin_expr.dewy" import (is_map_type)
 from p"facts_maps.dewy" import (fact_arena_mark_possible fact_map_bounded_call fact_map_builtin_key fact_map_call fact_map_clear_call fact_map_insert_call fact_map_store_call fact_map_reserve_call fact_map_snapshot_call)
 from p"facts_members.dewy" import (fact_member_admit)
-from p"facts_numeric.dewy" import (fact_abs_call fact_bit_count_call fact_clamp_call fact_extremum_call fact_mod_call fact_power_call fact_rational_constructor fact_rational_divmod fact_rational_promotion fact_rational_zero_test fact_shift_obliged)
+from p"facts_numeric.dewy" import (fact_abs_call fact_bit_count_call fact_clamp_call fact_extremum_call fact_mod_call fact_power_call fact_rational_arith fact_rational_constructor fact_rational_divmod fact_rational_promotion fact_rational_zero_test fact_shift_obliged)
 from p"facts_plans.dewy" import (fact_int_components fact_plan_current)
 from p"facts_pools.dewy" import (fact_pool_call fact_pool_type)
 from p"facts_membership.dewy" import (mem_call mem_handle_type mem_holder_call)
@@ -778,12 +778,12 @@ fsp_is_special_name=(s:string):>bool=>$unsafe {
         <91> => if s =? "[]" or s =? "[]=" {true} else {false}
         <95> => match b.length {
             <6> => if s =? "__eq__" or s =? "__lt__" {true} else {false}
-            <7> => if s =? "__pow__" or s =? "__bcast" {true} else {false}
+            <7> => if s =? "__pow__" or s =? "__bcast" or s =? "__mul__" or s =? "__add__" or s =? "__sub__" {true} else {false}
             <8> => if s =? "__map_of" {true} else {false}
             <10> => if s =? "__map_keys" {true} else {false}
-            <11> => if s =? "__floor_div" or s =? "__floor_mod" or s =? "__map_entry" or s =? "__dewy_keys" or s =? "__dewy_find" {true} else {false}
+            <11> => if s =? "__floor_div" or s =? "__floor_mod" or s =? "__map_entry" or s =? "__dewy_keys" or s =? "__dewy_find" or s =? "__truediv__" {true} else {false}
             <12> => if s =? "__dewy_power" or s =? "__dewy_range" or s =? "__pool_index" or s =? "__dewy_rfind" {true} else {false}
-            <13> => if s =? "__dewy_insert" or s =? "__map_entries" {true} else {false}
+            <13> => if s =? "__dewy_insert" or s =? "__map_entries" or s =? "__unary_sub__" {true} else {false}
             <15> => if s =? "__nd_axis_slice" or s =? "__dewy_read_u64" or s =? "__dewy_read_u32" or s =? "__dewy_read_u16" or s =? "__dewy_make_set" or s =? "__dewy_index_of" {true} else {false}
             <16> => if s =? "__floor_div_pow2" or s =? "__floor_mod_pow2" or s =? "__dewy_put_slice" {true} else {false}
             <17> => if s =? "__dewy_set_values" or s =? "__dewy_byte_slice" {true} else {false}
@@ -921,7 +921,7 @@ fsp_lib_loop1=(n:SlicePrepWord nk:SlicePrepWord l0:SlicePrepWord flags:SlicePrep
             }
         }
     }
-    if (result_active and result_contracts.has(SlicePrepWord(fns.ptr[SlicePrepWord(nodes.ptr[n].sym)].decl))) or proof_active or fact_divisors.length >? 0 and fact_divisors.has(n) or fact_rational_constructor(n) or fact_rational_promotion(n) or fact_rational_divmod(n) {fsp_push_val(n)}
+    if (result_active and result_contracts.has(SlicePrepWord(fns.ptr[SlicePrepWord(nodes.ptr[n].sym)].decl))) or proof_active or fact_divisors.length >? 0 and fact_divisors.has(n) or fact_rational_constructor(n) or fact_rational_promotion(n) or fact_rational_divmod(n) or fact_rational_arith(n) not=? 0 {fsp_push_val(n)}
     else if demand_static and fact_string_call(n) >=? 2 {fsp_push_val(n)}
     else if demand_static and fact_rational_zero_test(n) >=? 0 {
         fsp_push_val(n)
@@ -1381,7 +1381,7 @@ fsp_l2_call=(n:SlicePrepWord writers:FactSliceEdges):>void=>$unsafe {
         loop j in [SlicePrepWord(0)..nk) {fsp_push_val(SlicePrepWord(lists.ptr[l0 + j]))}
     } else if fact_count_call(n) or fact_exact_sum_call(n) or fact_map_snapshot_call(n) or fact_copy_length_call(n) or fact_set_made_call(n) or fact_endpoint_call(n) not=? 0 or fact_same_length_call(n) or fact_chosen_call(n) {
         fsp_push_val(SlicePrepWord(lists.ptr[l0]))
-    } else if direct and not (result_active and result_contracts.has(SlicePrepWord(fns.ptr[callee].decl))) and not proof_active and (fact_divisors.length =? 0 or not fact_divisors.has(n)) and (not fact_fn_in_lib(callee) or (not fact_rational_constructor(n) and not fact_rational_promotion(n) and not fact_rational_divmod(n) and fact_floor_call(n) =? 0 and fact_string_call(n) =? 0 and not fact_extremum_call(n) and not fact_clamp_call(n) and not fact_abs_call(n) and fact_bit_count_call(n) =? 0 and not fact_mod_call(n) and not fact_empty_array_call(n) and not fact_entry_count_call(n) and not fact_split_call(n) and not fact_words_call(n) and not fact_csv_rows_call(n) and not fact_trim_call(n) and not fact_lines_call(n) and not fact_search_call(n) and not fact_affix_call(n) and not fact_parallel_array(n))) and not ref_refined_result(SlicePrepWord(fns.ptr[callee].ret)) {
+    } else if direct and not (result_active and result_contracts.has(SlicePrepWord(fns.ptr[callee].decl))) and not proof_active and (fact_divisors.length =? 0 or not fact_divisors.has(n)) and (not fact_fn_in_lib(callee) or (not fact_rational_constructor(n) and not fact_rational_promotion(n) and not fact_rational_divmod(n) and fact_rational_arith(n) =? 0 and fact_floor_call(n) =? 0 and fact_string_call(n) =? 0 and not fact_extremum_call(n) and not fact_clamp_call(n) and not fact_abs_call(n) and fact_bit_count_call(n) =? 0 and not fact_mod_call(n) and not fact_empty_array_call(n) and not fact_entry_count_call(n) and not fact_split_call(n) and not fact_words_call(n) and not fact_csv_rows_call(n) and not fact_trim_call(n) and not fact_lines_call(n) and not fact_search_call(n) and not fact_affix_call(n) and not fact_parallel_array(n))) and not ref_refined_result(SlicePrepWord(fns.ptr[callee].ret)) {
         push_summary_args=true
     } else {fsp_push_children_val(n)}
     if fact_call_facts_on and direct and not lib_sp and fact_guard_callee(callee) {

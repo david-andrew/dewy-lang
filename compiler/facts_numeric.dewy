@@ -37,6 +37,11 @@ from p"witness_ops.dewy" import (wit_divisor)
 from p"node_store.dewy" import (node_op node_sval)
 
 NumericWord:type=int64<overflow='wrap'>
+let fact_name_rat_mul:NumericWord=0
+let fact_name_rat_div:NumericWord=0
+let fact_name_rat_add:NumericWord=0
+let fact_name_rat_sub:NumericWord=0
+let fact_name_rat_neg:NumericWord=0
 # A square, `x*x` of one captured value: never negative, and at least the
 # nearer end's square when x keeps one sign. A far end beyond the host word
 # opens the top, as fact_scaled_open does. O(1), demanded only by a product
@@ -1083,6 +1088,87 @@ fact_rational_made=(@s:FactState n:NumericWord a:NumericWord b:NumericWord):>Num
         numerator=fact_new(@s r FactTerm(type=T_MATH_INT))
     }
     fact_add_projection(@s FactProjection(result intern("numerator") false numerator))
+    result
+}
+# Exact rational arithmetic in lib/rational.dewy (__mul__, __truediv__, __unary_sub__,
+# __add__, __sub__ returning Rational): O(1) demand-driven sign and nonzero propagation
+# on the reduced numerator (exact rationals never underflow or overflow to zero).
+fact_rational_arith=(n:NumericWord):>NumericWord=>$unsafe {
+    if nodes.ptr[n].kind not=? 'call' or nodes.ptr[n].aux not=? 0 or nodes.ptr[n].sym <=? 0 {return 0}
+    let nk=nkids(n)
+    if nk not=? 1 and nk not=? 2 {return 0}
+    let d=NumericWord(fns.ptr[NumericWord(nodes.ptr[n].sym)].decl)
+    if d =? 0 or files[pos_file(nodes.ptr[d].pos)].path not=? "{lib_dir}/rational.dewy" {return 0}
+    if fact_name_rat_mul =? 0 {
+        fact_name_rat_mul=intern("__mul__")
+        fact_name_rat_div=intern("__truediv__")
+        fact_name_rat_add=intern("__add__")
+        fact_name_rat_sub=intern("__sub__")
+        fact_name_rat_neg=intern("__unary_sub__")
+    }
+    let nm=NumericWord(nodes.ptr[d].name)
+    let kind:NumericWord=0
+    if nk =? 2 {
+        if nm =? fact_name_rat_mul {kind=1}
+        else if nm =? fact_name_rat_div {kind=2}
+        else if nm =? fact_name_rat_add {kind=4}
+        else if nm =? fact_name_rat_sub {kind=5}
+    } else if nm =? fact_name_rat_neg {kind=3}
+    if kind =? 0 {return 0}
+    let rt=fact_type(ntype(n))
+    if types.ptr[rt].kind not=? 'struct_' or structs.ptr[NumericWord(types.ptr[rt].st)].name not=? "Rational" {return 0}
+    kind
+}
+fact_rational_operand_num=(@s:FactState n:NumericWord i:NumericWord v:NumericWord):>NumericWord=>$unsafe {
+    let t=fact_quantity_number(ntype(kid(n i)))
+    if types.ptr[t].kind =? 'struct_' {return fact_project(@s v intern("numerator") false T_MATH_INT)}
+    if is_int(t) or t =? T_MATH_INT {return v}
+    0
+}
+fact_rational_arith_result=(@s:FactState n:NumericWord kind:NumericWord values:array<int64>):>NumericWord=>{
+    let result=fact_new(@s FactBound() FactTerm(type=ntype(n)))
+    if s.projections.length + 2 >=? FACT_CAP {return result}
+    let na=fact_rational_operand_num(@s n 0 values[0])
+    if na =? 0 {return result}
+    let a=fact_bound(s na)
+    let a_pos=a.lo >? 0
+    let a_neg=a.hi <? 0
+    let a_zero=not a.wide and a.lo =? 0 and a.hi =? 0
+    let a_nz=a.nz or a_pos or a_neg
+    let r=fact_domain(T_MATH_INT)
+    let have=false
+    if kind =? 3 {
+        if a_zero {r=FactBound(0 0); have=true}
+        else if a_pos {r=FactBound(FACT_MIN (-1) true true); have=true}
+        else if a_neg {r=FactBound(1 FACT_MAX true true); have=true}
+        else if a_nz {r.nz=true; have=true}
+    } else {
+        let nb=fact_rational_operand_num(@s n 1 values[1])
+        if nb =? 0 {return result}
+        let b=fact_bound(s nb)
+        let b_pos=b.lo >? 0
+        let b_neg=b.hi <? 0
+        let b_zero=not b.wide and b.lo =? 0 and b.hi =? 0
+        let b_nz=b.nz or b_pos or b_neg
+        if kind =? 1 or kind =? 2 {
+            if a_zero or (kind =? 1 and b_zero) {r=FactBound(0 0); have=true}
+            else if (a_pos and b_pos) or (a_neg and b_neg) {r=FactBound(1 FACT_MAX true true); have=true}
+            else if (a_pos and b_neg) or (a_neg and b_pos) {r=FactBound(FACT_MIN (-1) true true); have=true}
+            else if a_nz and (kind =? 2 or b_nz) {r.nz=true; have=true}
+        } else if kind =? 4 {
+            if a_zero and b_zero {r=FactBound(0 0); have=true}
+            else if (a_pos and b.lo >=? 0) or (a.lo >=? 0 and b_pos) {r=FactBound(1 FACT_MAX true true); have=true}
+            else if (a_neg and b.hi <=? 0) or (a.hi <=? 0 and b_neg) {r=FactBound(FACT_MIN (-1) true true); have=true}
+        } else if kind =? 5 {
+            if a_zero and b_zero {r=FactBound(0 0); have=true}
+            else if (a_pos and b.hi <=? 0) or (a.lo >=? 0 and b_neg) {r=FactBound(1 FACT_MAX true true); have=true}
+            else if (a_neg and b.lo >=? 0) or (a.hi <=? 0 and b_pos) {r=FactBound(FACT_MIN (-1) true true); have=true}
+        }
+    }
+    if have {
+        let num=if not r.wide and r.lo =? 0 and r.hi =? 0 {fact_constant(@s 0)} else {fact_new(@s r FactTerm(type=T_MATH_INT))}
+        fact_add_projection(@s FactProjection(result intern("numerator") false num))
+    }
     result
 }
 fact_power_call=(n:NumericWord):>bool=>$unsafe {

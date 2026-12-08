@@ -24,6 +24,8 @@ from p"directive_queries.dewy" import (dir_policy)
 from p"directive_rules.dewy" import (dir_defer dir_defer_silent dir_will_defer)
 from p"exact.jo" import (exact_shader_owners)
 from p"expr.jo" import (CV IN intrinsics)
+from p"units.jo" import (is_quantity quantity_units)
+from p"unit_ops.dewy" import (quantity_dimension quantity_ladder)
 from p"set_type_queries.dewy" import (is_dewy_set_type)
 from p"checks_thin_expr.dewy" import (is_map_type)
 from p"facts.jo" import (FactPaths FactState fact_owner fact_query fact_retry_owner fact_terms)
@@ -1802,11 +1804,35 @@ wit_clamp_help=(base:string lo_node:WitWord hi_node:WitWord):>void=>{
     let lead=if other {"or truncate"} else {"truncate"}
     err_notes.push([(-1) "help: {lead} it to `{base}` as Python's slices do: `{base}[$clamp {range}`"])
 }
+wit_zero_text=(operand:WitWord):>string=>$unsafe {
+    let e=operand
+    let qt:WitWord=0
+    loop e >? 0 {
+        let t=ntype(e)
+        if is_quantity(t) {qt=t; break}
+        if nodes.ptr[e].kind =? 'conv' and (nodes.ptr[e].aux =? int32(int64(CV.none_)) or nodes.ptr[e].aux =? int32(int64(CV.quantity_const))) {
+            e=WitWord(nodes.ptr[e].a)
+            continue
+        }
+        break
+    }
+    if qt =? 0 {return "0"}
+    let ladder=quantity_ladder(quantity_dimension(qt))
+    if ladder.base <? 0 or ladder.base >=? ladder.units.length {return ""}
+    let sym=quantity_units[ladder.units[ladder.base]].sym
+    let bytes=sym as array<uint8>
+    if bytes.length =? 0 {return ""}
+    loop b in bytes {
+        if b =? b'/' or b =? b'*' or b =? b'^' or b =? b'(' or b =? b')' {return ""}
+    }
+    "0{sym}"
+}
 wit_divisor=(n:WitWord s:FactState divisor:WitWord zero:WitWord operand:WitWord refuted:bool):>void=>$unsafe {
     if dir_defer_silent(n true) {return}
     let deferring=dir_will_defer(n true)
     let side=wit_side(divisor operand)
-    let nil=WitSide(zero 0 "0" false true)
+    let zero_text=wit_zero_text(operand)
+    let nil=WitSide(zero 0 zero_text false true)
     let relation=wit_relation_text('ne' side nil)
     # (what the division needs, as a check says it: `a // b` needs `b not=? 0`)
     let shown=wit_text(n)
@@ -1828,10 +1854,10 @@ wit_divisor=(n:WitWord s:FactState divisor:WitWord zero:WitWord operand:WitWord 
         return
     }
     let repair=""
-    if wit_evaluates_call(side.node) and side.text not=? "" {
+    if wit_evaluates_call(side.node) and side.text not=? "" and zero_text not=? "" {
         let left=if nodes.ptr[n].kind =? 'binary' {WitWord(nodes.ptr[n].a)} else if nodes.ptr[n].kind =? 'call' and nkids(n) >=? 2 {kid(n 0)} else {WitWord(0)}
         let numerator=if wit_evaluates_call(left) {wit_text(left)} else {""}
-        repair=if numerator not=? "" {"evaluate `let numerator = {numerator}` first, then `let d = {side.text}`; use those saved operands inside `if d not=? 0`"} else {"evaluate the divisor once with `let d = {side.text}`, then use `d` as the divisor inside `if d not=? 0`"}
+        repair=if numerator not=? "" {"evaluate `let numerator = {numerator}` first, then `let d = {side.text}`; use those saved operands inside `if d not=? {zero_text}`"} else {"evaluate the divisor once with `let d = {side.text}`, then use `d` as the divisor inside `if d not=? {zero_text}`"}
     }
     wit_unknown(n fact_bound(s divisor) "divisor is nonzero" 0 relation divisor=operand repair=repair needs=needs)
 }
