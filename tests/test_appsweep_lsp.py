@@ -117,10 +117,10 @@ def test_offset_zero_symbol_does_not_collide_with_module_refs(tmp_path):
         assert 'from p"../pkg_a/types.dewy" import Account' in new_main
         assert 'show = (u:Account)' in new_main
 
-        # Module qualifier `types` in svc.dewy must still be recognized as a module, not User.
+        # Import path `../pkg_a/types.dewy` in svc.dewy must still be recognized as a module, not User.
         prep = client.request_raw('textDocument/prepareRename', {
             'textDocument': {'uri': p_svc.as_uri()},
-            'position': position(SVC, 'types.User'),
+            'position': position(SVC, '../pkg_a/types.dewy'),
         })
         assert 'error' in prep and 'module' in prep['error']['message'], prep
 
