@@ -213,6 +213,24 @@ struct Compute3[P]:
 
 __compute3[P] = (spirv: str, textures: str, run: (ivec3, P) -> void) -> Compute3[P]: Compute3[P](spirv, textures, run)
 
+__gb_token_offsets = (spec: str) -> int[]:
+    out: int[]
+    parts = split(spec, ";")
+    if len(parts) > 1 and len(parts[1]) > 0:
+        loop o in split(parts[1], ","): out.push(to_int(o) ?? 0)
+    out
+
+struct __GbTokenSlot:
+    token: u8[]
+
+# Clear GpuBuffer.token slots on a per-worker copy of params while dispatch's outer `p` keeps every
+# buffer alive for the whole parallel run, eliminating per-invocation atomic refcount traffic.
+__gb_clear_tokens = (p: *u8, toks: int[]):
+    z: u8[]
+    loop o in toks:
+        q = (p + o) as *__GbTokenSlot
+        q.token = z
+
 # k's function run for each id in [0, n) with these parameters, in any order and many at once;
 # the dispatches and draws after it see what it wrote
 dispatch[P] = (k: Compute[P], n: int, params: P):
@@ -226,11 +244,13 @@ dispatch[P] = (k: Compute[P], n: int, params: P):
             __gb_dispatch(k.spirv, k.textures, (&p) as *u8, size_of(P), gx, (groups + gx - 1) / gx, n, 0)
             return
     run = k.run
+    toks = __gb_token_offsets(k.textures)
     __gb_in_dispatch = true
-    # (a copy of the parameters for each run of ids: reading the captured one for every id would
-    # count references to its buffers on one shared line, slower with more threads)
+    # (a copy of the parameters for each run of ids with GpuBuffer.token cleared: outer `p` keeps
+    # every buffer live across __parallel_run, avoiding per-invocation atomic refcount contention)
     __parallel_run(n, (lo: int, hi: int):
         lp = p
+        if len(toks) > 0: __gb_clear_tokens((&lp) as *u8, toks)
         f = run
         loop id in [lo..hi): f(id, lp)
     )
@@ -250,9 +270,11 @@ dispatch[P] = (k: Compute2[P], size: ivec2, params: P):
             __gb_dispatch(k.spirv, k.textures, (&p) as *u8, size_of(P), (w + 7) / 8, (h + 7) / 8, w, h)
             return
     run = k.run
+    toks = __gb_token_offsets(k.textures)
     __gb_in_dispatch = true
     __parallel_run(h, (lo: int, hi: int):
         lp = p
+        if len(toks) > 0: __gb_clear_tokens((&lp) as *u8, toks)
         f = run
         loop y in [lo..hi):
             loop x in [0..w): f(ivec2(i32(x), i32(y)), lp)
@@ -274,9 +296,11 @@ dispatch[P] = (k: Compute3[P], size: ivec3, params: P):
             __gb_dispatch(k.spirv, k.textures, (&p) as *u8, size_of(P), (w + 3) / 4, (h + 3) / 4, w, h, (d + 3) / 4, d)
             return
     run = k.run
+    toks = __gb_token_offsets(k.textures)
     __gb_in_dispatch = true
     __parallel_run(h * d, (lo: int, hi: int):
         lp = p
+        if len(toks) > 0: __gb_clear_tokens((&lp) as *u8, toks)
         f = run
         loop r in [lo..hi):
             loop x in [0..w): f(ivec3(i32(x), i32(r % h), i32(r / h)), lp)
@@ -294,8 +318,9 @@ when TARGET != "wasm":
             pl = __vk_compute_pipeline(spirv)
             __gb_pipelines[key] = pl
         # (a Texture's GL name, as the program reads it: its slot of the bindless array)
-        if len(textures) > 0:
-            loop o in split(textures, ","):
+        tex = split(textures, ";")[0]
+        if len(tex) > 0:
+            loop o in split(tex, ","):
                 q = (p + (to_int(o) ?? 0)) as *int
                 q[0] = __vg_slot_of(q[0])
         __vk_dispatch(pl, p, psize, gx, gy, a, b, gz, c)

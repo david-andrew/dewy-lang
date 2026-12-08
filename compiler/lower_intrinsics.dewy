@@ -17,6 +17,7 @@ from p"lower_scalars.dewy" import (never_after)
 from p"spirv_stmts.dewy" import (spirv_compute spirv_kernel)
 from p"spirv_emit.dewy" import (spirv_build)
 from p"ir_builders.dewy" import (e_iconst e_slot e_store e_zero emit vreg)
+from p"checks_thin_expr.dewy" import (is_gpu_buffer)
 from p"node_store.dewy" import (node_sval)
 # Direct recursive lowering; shared state has one owner in lower.jo.
 LIWord:type=int64<overflow='wrap'>
@@ -34,6 +35,32 @@ texture_offsets=(t0:LIWord base:LIWord @out:array<int64>):>void=>$unsafe {
             return
         }
         loop fo in field_list(t) {texture_offsets(fo[0] base + fo[1] @out);}
+    }
+}
+# Byte offsets of GpuBuffer.token fields inside a compute parameter struct so CPU fallback
+# dispatch can clear them on per-worker copies and skip per-invocation atomic refcounting.
+buffer_token_offsets=(t0:LIWord base:LIWord @out:array<int64>):>void=>$unsafe {
+    let t=prune(t0)
+    let k=types.ptr[t].kind
+    if k =? 'fixed' {
+        let et:LIWord=LIWord(types.ptr[t].elem)
+        loop i in [0..fixed_len(t)) {buffer_token_offsets(et base + i * tsize(et) @out);}
+    }
+    else if k =? 'struct_' and not is_union(t) {
+        if is_gpu_buffer(t) {
+            layout(t);
+            let si:LIWord=LIWord(types.ptr[t].st)
+            let f0:LIWord=LIWord(structs.ptr[si].fields)
+            loop i in [0..LIWord(structs.ptr[si].nfields)) {
+                let f=f0 + i
+                if name_of(LIWord(fields.ptr[f].name)) =? "token" {
+                    out.push(base + LIWord(fields.ptr[f].offset));
+                    return
+                }
+            }
+            return
+        }
+        loop fo in field_list(t) {buffer_token_offsets(fo[0] base + fo[1] @out);}
     }
 }
 gen_intrinsic_zeroed=(e:LIWord arg_start:LIWord):>Val=>$unsafe {
@@ -77,13 +104,23 @@ gen_intrinsic_compute_spirv=(e:LIWord arg_start:LIWord):>Val=>$unsafe {
 }
 gen_intrinsic_compute_textures=(e:LIWord arg_start:LIWord):>Val=>$unsafe {
     let arg0:LIWord=LIWord(lists.ptr[arg_start])
-    # where the parameters hold Textures (their GL names, given slots when dispatched): "8,40"
+    # where the parameters hold Textures (before ';') and GpuBuffer.token fields (after ';'): "8,40;72,112"
+    let pt1=fns.ptr[LIWord(nodes.ptr[arg0].sym)].ptypes.ptr[1]
     let offs:array<int64>=[]
-    texture_offsets(fns.ptr[LIWord(nodes.ptr[arg0].sym)].ptypes.ptr[1] 0 @offs);
+    texture_offsets(pt1 0 @offs);
+    let boffs:array<int64>=[]
+    buffer_token_offsets(pt1 0 @boffs);
     let ts=""
     loop i in [0..offs.length) and o in offs {
         if i >? 0 {ts="{ts},";}
         ts="{ts}{o}";
+    }
+    if boffs.length >? 0 {
+        ts="{ts};"
+        loop i in [0..boffs.length) and o in boffs {
+            if i >? 0 {ts="{ts},";}
+            ts="{ts}{o}";
+        }
     }
     return V(e_daddr(str_data(ts)) false)
 }

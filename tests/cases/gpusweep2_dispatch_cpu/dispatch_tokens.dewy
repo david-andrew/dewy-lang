@@ -1,0 +1,67 @@
+$runtime_checks
+
+Wrap32:type = int32<overflow='wrap'>
+Inner:type = [ a: GpuBuffer<float32> ]
+Params1:type = [ inner: Inner b: GpuBuffer<float32> out: GpuBuffer<float32> n: int32 ]
+Params2:type = [ src: GpuBuffer<Wrap32> dst: GpuBuffer<Wrap32> w: int32 h: int32 ]
+Params3:type = [ dst: GpuBuffer<int32> w: int32 h: int32 d: int32 ]
+
+k1 = (id:int64 u:Params1):>void => {
+    if id <? 0 or id >=? u.inner.a.length or id >=? u.b.length or id >=? u.out.length { return }
+    u.out[id] = u.inner.a[id] * float32(2.0) + u.b[id]
+}
+
+k2 = (id:ivec2 u:Params2):>void => {
+    if u.w <=? 0 or u.w >? 256 or u.h <=? 0 or u.h >? 256 { return }
+    let x = int64(id.x)
+    let y = int64(id.y)
+    let w = int64(u.w)
+    let h = int64(u.h)
+    if x <? 0 or y <? 0 or x >=? w or y >=? h { return }
+    let idx = y * w + x
+    if idx <? u.src.length and idx <? u.dst.length {
+        u.dst[idx] = u.src[idx] + Wrap32(y * 10 + x)
+    }
+}
+
+k3 = (id:ivec3 u:Params3):>void => {
+    if u.w <=? 0 or u.w >? 64 or u.h <=? 0 or u.h >? 64 or u.d <=? 0 or u.d >? 64 { return }
+    let x = int64(id.x)
+    let y = int64(id.y)
+    let z = int64(id.z)
+    let w = int64(u.w)
+    let h = int64(u.h)
+    let d = int64(u.d)
+    if x <? 0 or y <? 0 or z <? 0 or x >=? w or y >=? h or z >=? d { return }
+    let idx = (z * h + y) * w + x
+    if idx <? u.dst.length {
+        u.dst[idx] = int32(z * 100 + y * 10 + x)
+    }
+}
+
+run_temp = (s:float32):>float32 => {
+    let a = gpu_buffer([s s + float32(1.0) s + float32(2.0) s + float32(3.0)])
+    let b = gpu_buffer([float32(10.0) float32(20.0) float32(30.0) float32(40.0)])
+    let out = gpu_buffer<float32>(4)
+    dispatch(compute(@k1) 4 Params1(Inner(a) b out int32(4)))
+    let res = cpu(out)
+    res[0] + res[3]
+}
+
+main = ():>void => {
+    # Repeated temporary dispatches verify token refcounts drop cleanly for reclaim
+    let acc:float32 = 0.0
+    loop i in [0..8) {
+        acc += run_temp(float32(i))
+    }
+    printl"d1={acc}"
+
+    let src2 = gpu_buffer([Wrap32(1) Wrap32(2) Wrap32(3) Wrap32(4) Wrap32(5) Wrap32(6)])
+    let dst2 = gpu_buffer<Wrap32>(6)
+    dispatch(compute(@k2) ivec2(int32(3) int32(2)) Params2(src2 dst2 int32(3) int32(2)))
+    printl"d2={cpu(dst2)}"
+
+    let dst3 = gpu_buffer<int32>(8)
+    dispatch(compute(@k3) ivec3(int32(2) int32(2) int32(2)) Params3(dst3 int32(2) int32(2) int32(2)))
+    printl"d3={cpu(dst3)}"
+}
