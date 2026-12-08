@@ -629,13 +629,15 @@ col[T] = (m: T[,], j: int) -> T[]:
     out
 
 # ---------------- reductions ----------------
+# Sum of all elements of m.
 sum[T] = (m: T[,]): sum(m.data)
+# Smallest element of m (panics if empty).
 min[T] = (m: T[,]) -> T: min(m.data)
+# Largest element of m (panics if empty).
 max[T] = (m: T[,]) -> T: max(m.data)
-# the sum of the elements
-# (floats: added in pairs of halves, so the rounding errors stay small however long the array is:
-# a million 0.1s make 100000.0, as NumPy's sum does; float32 adds in float32, as NumPy's does)
+# Sum of the elements using pairwise summation to limit rounding error.
 sum = (xs: f64[]) -> f64: __pairwise_sum(xs, 0, xs.len())
+# Sum of the elements using pairwise summation in float32.
 sum = (xs: f32[]) -> f32: __pairwise_sum(xs, 0, xs.len())
 __pairwise_sum[T] = (xs: T[], lo: int, hi: int) -> T:
     n = hi - lo
@@ -671,7 +673,7 @@ __pairwise_sum[T] = (xs: T[], lo: int, hi: int) -> T:
     mid = lo + (n / 2) / 8 * 8
     __pairwise_sum(xs, lo, mid) + __pairwise_sum(xs, mid, hi)
 
-# (floats: NaN, not a number, wins: one NaN makes the answer NaN, as in NumPy)
+# Largest element of xs (panics if empty; a NaN gives NaN).
 max = (xs: f64[]) -> f64:
     if xs.len() == 0: panic("max of an empty array")
     m = xs[0]
@@ -679,6 +681,7 @@ max = (xs: f64[]) -> f64:
         if x != x: return x
         if x > m: m = x
     m
+# Smallest element of xs (panics if empty; a NaN gives NaN).
 min = (xs: f64[]) -> f64:
     if xs.len() == 0: panic("min of an empty array")
     m = xs[0]
@@ -728,10 +731,11 @@ std_dev = (xs: f64[]) -> f64:
     sqrt(t / f64(xs.len()))
 std_dev = (xs: int[]) -> f64: std_dev(xs.map((x: int): f64(x)))
 
-# along one axis: the array without that axis, each element combining the ones along it
-# (sum(m, 0) adds up the rows of a 2-D array: one sum per column)
+# Sum elements along the given axis, dropping that axis.
 sum[T] = (m: T[,], axis: int) -> T[,]: __nd_reduce(m, axis, 0)
+# Smallest elements along the given axis, dropping that axis.
 min[T] = (m: T[,], axis: int) -> T[,]: __nd_reduce(m, axis, 1)
+# Largest elements along the given axis, dropping that axis.
 max[T] = (m: T[,], axis: int) -> T[,]: __nd_reduce(m, axis, 2)
 mean = (m: f64[,], axis: int) -> f64[,]:
     s = __nd_reduce(m, axis, 0)
