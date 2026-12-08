@@ -2829,6 +2829,47 @@ Taken without asking: regex matches prove their offsets in bounds (both units, b
 
 Dogfooded: 12 programs (a log parser, a CJK and emoji table, a tokenizer, a CRLF CSV reader, an editor buffer, a word counter, LSP column math, diacritic stripping, a diff viewer, caret diagnostics, …), 60 of 60 marks at 5 after one iteration (proving `char(cp)` on code points, one-argument `byte_slice`, trailing CRLF in caret lines). Design, cold read and programs: [proposals/text-units/round1.md](proposals/text-units/round1.md).
 
+
+### D74. Module boundaries: re-exports, `_` privacy, project flags
+
+```dewy
+# net.dewy, a facade
+$reexport import p"net_core.dewy"            # importers of net.dewy see net_core's names
+from p"os.dewy" import (time_ns)             # private to net.dewy: net.time_ns is an error
+
+# account.dewy
+Account:type = [owner:string _balance:int64]  # _balance is private to this file
+
+# config.dewy
+$overridable const TRACE = false
+# main.dewy
+$override config.TRACE = true                # every module reading config.TRACE sees true
+```
+
+A sweep of five multi-file apps found three gaps. Importing `X` into module `b` also publishes it as `b.X` (lib/net.dewy relies on this, and it's the only way to re-export a generic or an overload set). A leading `_` hides a name only from `import …` of a whole module; `a._secret()` works. And LANGUAGE.md says the entry module overrides a build module's project flags, but nothing does that: overriding a `$shadowable const` in main.dewy only shadows it there, which is the decided meaning (a module shadowing `printl` mustn't change it for others).
+
+#### Q1. Imports private to the importer; `$reexport` publishes
+
+An ordinary import binds names only in the importing file. Prefixing any import form with `$reexport` also publishes what it imports: `$reexport from p"a.dewy" import (X as Y)`, `$reexport import p"svg.dewy" as svg` (a namespace). Generics, overload sets and types keep their identity through a re-export.
+
+- **Rec:** yes, `$reexport`. **Tested cold:** `$reexport` 4, 5, 5; bare `reexport` the same; `$public`, `$expose` and `pub` 4, 4, 4; `export … import` 3–5. Your `export <things>` (discussion_points.md) wasn't used because `$export` is already the C-interop tag. **Reversible:** yes.
+
+#### Q2. `_name` is private to its file; a tag shares within a library
+
+A leading `_` on a top-level name or a record field becomes enforced: using it, importing it, or building such a record with literal syntax outside its file is an error (callers use the module's constructor functions). Files of one library share through a tag on the declaration, the field or the top of a file; the boundary is the library's folder (the one with `$lib.name`), the whole standard library, or for an app the declaring file's folder and below.
+
+- **Rec:** yes, spelled `$package_only`. **Tested cold:** `$package_only` 3, 5, 5 and `$library_only` 3, 5, 4 read correctly; the round's `$internal` failed (one reader took it as file-private); `$folder_only` correct but names the app case only; `$shared` failed (read as shared everywhere). **Reversible:** tightening `_` later breaks callers, so it is cheapest now; the tag's spelling is reversible. **Against:** Python's convention (cheaper, but `BigInt._limbs` invariants can be bypassed).
+
+#### Q3. Project flags the entry module overrides
+
+`$overridable const FLAG = default` declares a compile-time constant; `$override mod.FLAG = value` sets it for the whole program, in the places program-wide settings already go: the entry file's header, the top of a `main`, or the top of a `$test` (that test compiles with it). Flags are per module (`http.trace` and `db.trace` are different), typed and refinement-checked at the override, and fold like `$build.mode`. Overriding anywhere else is an error naming the allowed places; a flag declared without a default must be set by the entry.
+
+- **Rec:** yes, `$overridable const` and `$override`. **Tested cold:** `$overridable const` 4, 5, 4; `$override config.X =` 3, 5, 5. The round's `$program const` failed (one reader took it as visible only to the main program) and `$program config.X =` was weak (2, 3, 2); `$config`, `$setting` and `$flag` read at 2–4. **Reversible:** yes. `$shadowable` keeps its lexical meaning.
+
+Taken without asking: a module's public names are its own non-`_` declarations plus its `$reexport`s, and `m.X`, `from m import X` and whole-module imports all read that one list; whole-module imports never bring `_`, `__`, library-private names or `main`; diamond re-exports of one declaration don't collide; values with hidden fields still copy and compare.
+
+Dogfooded: 12 multi-file programs (61 files: a network facade, a package index, private invariants, a CLI with config flags, per-test flags, a library with internal helpers, …), 60 of 60 marks at 5. The round proposed `$internal` and `$program const`; the cold read moved both recommendations. Design, programs and cold read: [proposals/module-boundaries/round1.md](proposals/module-boundaries/round1.md).
+
 ---
 
 ## P4: open-ended

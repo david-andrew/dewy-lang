@@ -1,0 +1,39 @@
+# Bank account with enforced file-private representation and helpers.
+
+AccountError:type = type of error & [message:string]
+
+# `_balance_cents` is file-private: external code cannot read, mutate, or construct Account[...].
+Account:type = [owner:string _balance_cents:int64 = 0]
+
+_validate_amount = (cents:int64):>void | AccountError => {
+    if cents <=? 0 { return AccountError["amount must be positive, got {cents}"] }
+}
+
+open_account = (owner:string initial_cents:int64 = 0):>Account | AccountError => {
+    if initial_cents <? 0 { return AccountError["negative opening balance: {initial_cents}"] }
+    Account[owner initial_cents]
+}
+
+balance_cents = (a:Account):>int64 => a._balance_cents
+
+deposit = (@a:Account cents:int64):>void | AccountError => {
+    _validate_amount(cents) or_throw;
+    a._balance_cents += cents
+}
+
+withdraw = (@a:Account cents:int64):>void | AccountError => {
+    _validate_amount(cents) or_throw;
+    if cents >? a._balance_cents {
+        return AccountError["insufficient funds: need {cents}, have {a._balance_cents}"]
+    }
+    a._balance_cents -= cents
+}
+
+# In-file white-box $test accesses _validate_amount and _balance_cents directly!
+$test
+rejects_nonpositive_amount = () => {
+    let err = _validate_amount(0)
+    $expect err is? AccountError
+    let acc = open_account("Ada" 500) or_throw
+    $expect acc._balance_cents =? 500
+}

@@ -1,0 +1,28 @@
+# Low-level WebSocket transport (mimics lib/net.jo).
+
+WsConn:type = [id:int64 url:string]
+WsError:type = type of error & [message:string]
+
+# File-private helper: hidden from splat imports, qualified access, and re-exports.
+_encode_frame = (payload:string):>string => "[ws:{payload.length}]{payload}"
+
+ws_connect = (url:string):>WsConn | WsError => {
+    if not url.startswith("ws://") and not url.startswith("wss://") {
+        return WsError["invalid websocket url: {url}"]
+    }
+    WsConn[1 url]
+}
+
+# Overloaded ws_send family: whole family must re-export together.
+ws_send = (conn:WsConn text:string):>string => "{conn.url} <- {_encode_frame(text)}"
+ws_send = (conn:WsConn bytes:array<uint8>):>string => "{conn.url} <- [bin:{bytes.length}]"
+
+# Generic helper: must re-export with its type parameter intact.
+ws_tag = <T>(conn:WsConn item:T):>[int64 T] => [conn.id item]
+
+# Self-test main: never included in splat imports or splat re-exports.
+main = () => {
+    let c = ws_connect("ws://localhost:8080") or_throw
+    let tagged = ws_tag(c "ping")
+    printl("{ws_send(c tagged[1])} (#{tagged[0]})")
+}

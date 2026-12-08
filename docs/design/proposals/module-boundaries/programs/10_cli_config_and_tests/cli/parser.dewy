@@ -1,0 +1,24 @@
+# Parser submodule: uses file-private `_tokenize`, folder-internal `ast_depth`, and $program flags.
+import p"flags.dewy" as flags
+
+ParseError:type = type of error & [message:string]
+Expr:type = [text:string depth:int64]
+
+# File-private: stays inside parser.dewy.
+_tokenize = (src:string):>array<string> => src.trim.split(" ")
+
+# Folder-internal: shared with runner.dewy, forbidden outside cli/.
+$internal
+ast_depth = (tokens:array<string>):>int64 => tokens.length
+
+parse_expr = (src:string):>Expr | ParseError => {
+    if flags.STRICT_MODE and src.trim not=? src {
+        return ParseError["leading/trailing whitespace rejected in strict mode"]
+    }
+    let toks = _tokenize(src)
+    let d = ast_depth(toks)
+    if d >? flags.MAX_DEPTH {
+        return ParseError["depth {d} exceeds MAX_DEPTH={flags.MAX_DEPTH}"]
+    }
+    Expr[toks.join(" ") d]
+}

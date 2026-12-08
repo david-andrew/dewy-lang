@@ -1,0 +1,23 @@
+# Single-folder app: enforced `_` privacy prevents bypassing Account invariants
+# even though main.dewy and account.dewy live in the same directory.
+import p"account.dewy" as account
+from p"ledger.dewy" import (transfer total_cents)
+
+main = () => {
+    let alice = account.open_account("Alice" 10_000) or_throw
+    let bob = account.open_account("Bob" 2_500) or_throw
+
+    let summary = transfer(@alice @bob 3_000) or_throw
+    printl("moved {summary.moved_cents} from {summary.from_owner} to {summary.to_owner}")
+    printl("alice={account.balance_cents(alice)} bob={account.balance_cents(bob)} total={total_cents([alice bob])}")
+
+    # Public field destructuring works:
+    let [owner] = alice
+    printl("primary={owner}")
+
+    # All four below are compile errors even in the same folder:
+    # alice._balance_cents = 999_999           # error: field '_balance_cents' is private to account.dewy
+    # let forged = account.Account["Eve" 999]  # error: cannot construct 'Account' outside account.dewy (has private field '_balance_cents')
+    # let fake = account.Account[owner="Eve"]  # error: cannot construct 'Account' outside account.dewy (has private field '_balance_cents')
+    # account._validate_amount(5)              # error: '_validate_amount' is private to account.dewy
+}

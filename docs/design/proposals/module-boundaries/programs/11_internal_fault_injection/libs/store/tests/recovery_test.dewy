@@ -1,0 +1,22 @@
+# Internal test inside libs/store/tests/: toggles $internal $program const SIMULATE_MID_WRITE_CRASH!
+import p"../wal.dewy" as wal
+
+$test
+normal_write_commits = () => {
+    let w = wal.open_wal
+    wal.append_record(@w "tx1") or_throw;
+    $expect wal.committed_count(w) =? 1
+    $expect wal.recover(@w) =? 0
+}
+
+$test
+mid_write_crash_drops_uncommitted_entry = () => {
+    $program wal.SIMULATE_MID_WRITE_CRASH = true
+    let w = wal.open_wal
+    let err = wal.append_record(@w "tx_partial")
+    $expect err is? wal.WalError
+    $expect wal.committed_count(w) =? 0
+    $expect w.entries.length =? 1
+    $expect wal.recover(@w) =? 1
+    $expect w.entries.length =? 0
+}

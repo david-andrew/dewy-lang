@@ -1,0 +1,31 @@
+# Write-ahead log with a zero-cost, library-internal fault-injection $program const.
+
+WalError:type = type of error & [message:string]
+Wal:type = [$internal entries:array<string> = [] $internal committed:int64 = 0]
+
+# Composes $internal + $program const:
+# - Compiles completely away when false (zero runtime cost in production).
+# - Invisible to external callers (main.dewy cannot see or toggle it).
+# - Settable by tests inside libs/store/ (e.g. libs/store/tests/recovery_test.dewy)!
+$internal $program const SIMULATE_MID_WRITE_CRASH:bool = false
+
+open_wal = ():>Wal => Wal[]
+
+append_record = (@w:Wal rec:string):>void | WalError => {
+    w.entries.push(rec)
+    if SIMULATE_MID_WRITE_CRASH {
+        return WalError["simulated crash before commit"]
+    }
+    w.committed = w.entries.length
+}
+
+recover = (@w:Wal):>int64 => {
+    let dropped:int64 = 0
+    loop w.entries.length >? w.committed {
+        w.entries.pop();
+        dropped += 1
+    }
+    dropped
+}
+
+committed_count = (w:Wal):>int64 => w.committed

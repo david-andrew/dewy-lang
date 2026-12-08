@@ -1,0 +1,33 @@
+# Facade module (lib/net.dewy-style): re-exports raw_ws public API,
+# keeps os_clock import private, and adds TCP API.
+$reexport import p"raw_ws.dewy"
+from p"os_clock.dewy" import (now_ns)   # private to net.dewy: never leaks as net.now_ns
+
+NetError:type = type of error & [message:string]
+TcpStream:type = [host:string port:int64 opened_ns:int64]
+
+_validate_port = (port:int64):>bool => port >? 0 and port <=? 65535
+
+tcp_connect = (host:string port:int64):>TcpStream | NetError => {
+    if not _validate_port(port) {
+        return NetError["invalid port: {port}"]
+    }
+    TcpStream[host port now_ns]
+}
+
+tcp_send = (stream:TcpStream text:string):>string => {
+    "{stream.host}:{stream.port} <- {text}"
+}
+
+# Facade can also use its own re-exported bindings locally without importing twice.
+ws_banner = (url:string):>string | WsError => {
+    let c = ws_connect(url) or_throw
+    ws_send(c "hello")
+}
+
+# Facade's own self-test main does not collide with raw_ws.dewy's main
+# (splat imports and splat $reexports always skip `main`).
+main = () => {
+    let s = tcp_connect("127.0.0.1" 9000) or_throw
+    printl(tcp_send(s "self-test"))
+}

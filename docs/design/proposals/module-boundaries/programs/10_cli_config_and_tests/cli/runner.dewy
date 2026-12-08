@@ -1,0 +1,18 @@
+# Runner submodule: uses $internal ast_depth and locally shadows prelude's $shadowable `max`
+# (demonstrating that $shadowable stays strictly lexical while $program flags apply program-wide).
+from p"parser.dewy" import (Expr ParseError parse_expr ast_depth)
+
+# Lexical shadowing of prelude's `$shadowable` max: affects only runner.dewy!
+max = (a:int64 b:int64 c:int64):>int64 => {
+    let ab = if a >? b { a } else { b }
+    if ab >? c { ab } else { c }
+}
+
+run_batch = (inputs:array<string>):>int64 | ParseError => {
+    let peak:int64 = 0
+    loop line in inputs {
+        let e = parse_expr(line) or_throw
+        peak = max(peak e.depth ast_depth([e.text]))
+    }
+    peak
+}

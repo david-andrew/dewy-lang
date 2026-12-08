@@ -1,0 +1,47 @@
+# Core calendar representation and library-internal parsing primitives (lib/time-style).
+
+CalError:type = type of error & [message:string]
+
+# Representation is $internal to the `cal` library: format.dewy, zones.dewy, and
+# cal/tests/core_test.dewy read `s.days`, while external callers treat Stamp as opaque.
+Stamp:type = [$internal days:int]
+
+# Shared internal parser state across cal/*.dewy without ugly leading underscores.
+$internal
+Cursor:type = [text:string at:int64 = 0]
+
+# Strictly file-private helper: not even format.dewy or zones.dewy can call it.
+_is_leap_raw = (y:int):>bool => (y % 4 =? 0 and y % 100 not=? 0) or y % 400 =? 0
+
+_days_in_month = (y:int m:int):>int => {
+    if m =? 2 { return if _is_leap_raw(y) { 29 } else { 28 } }
+    if m =? 4 or m =? 6 or m =? 9 or m =? 11 { return 30 }
+    31
+}
+
+$internal
+parse_digits = (@c:Cursor count:int64<(>=? 1)>):>int | CalError => {
+    let bytes = c.text as array<uint8>
+    if c.at <? 0 or c.at + count >? bytes.length {
+        return CalError["expected {count} digits at offset {c.at}"]
+    }
+    let acc:int = 0
+    loop _ in [0..count) {
+        let b = bytes[c.at]
+        if b <? b'0' or b >? b'9' {
+            return CalError["non-digit byte at offset {c.at}"]
+        }
+        acc = acc * 10 + int(b - b'0')
+        c.at += 1
+    }
+    acc
+}
+
+date = (y:int m:int d:int):>Stamp | CalError => {
+    if m <? 1 or m >? 12 { return CalError["month out of range: {m}"] }
+    let max_d = _days_in_month(y m)
+    if d <? 1 or d >? max_d { return CalError["day out of range: {d}"] }
+    Stamp[y * 365 + m * 31 + d]
+}
+
+add_days = (s:Stamp n:int):>Stamp => Stamp[s.days + n]
