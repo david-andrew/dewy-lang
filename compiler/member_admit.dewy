@@ -70,6 +70,28 @@ member_dependencies=(n:MemberWord name:MemberWord @memo:dict<int64 bool>):>bool=
 member_dependent=(n:MemberWord t:MemberTemplate):>bool=>{
     t.dependent.get(n) ?? false
 }
+member_bytes_expr=(n:MemberWord):>bool=>$unsafe {
+    let k=nodes.ptr[n].kind
+    if k =? 'call' {
+        let callee=MemberWord(nodes.ptr[n].a)
+        if nodes.ptr[callee].kind =? 'ident' {
+            let nm=name_of(MemberWord(nodes.ptr[callee].name))
+            return nm =? "bytes" or nm =? "__dewy_bytes"
+        }
+        return false
+    }
+    if k =? 'cast' {
+        let ty=MemberWord(nodes.ptr[n].b)
+        if ty not=? 0 and nodes.ptr[ty].kind =? 'tarray' and nodes.ptr[ty].b =? 0 and nodes.ptr[ty].ival =? 0 {
+            let elem=MemberWord(nodes.ptr[ty].a)
+            if elem not=? 0 and nodes.ptr[elem].kind =? 'tname' and nkids(elem) =? 0 {
+                let enm=name_of(MemberWord(nodes.ptr[elem].name))
+                return enm =? "uint8" or enm =? "u8"
+            }
+        }
+    }
+    false
+}
 member_syntax=(n:MemberWord name:MemberWord @t:MemberTemplate value:bool=false):>bool=>$unsafe {
     let okay=member_syntax_inner(n name @t value)
     if not okay and member_trace {eprint("member syntax rejected {pos_str(nodes.ptr[n].pos)} kind {member_kind_ordinal(n)} name {name_of(MemberWord(nodes.ptr[n].name))}")}
@@ -97,14 +119,14 @@ member_syntax_inner=(n:MemberWord name:MemberWord @t:MemberTemplate value:bool):
         t.bindings[MemberWord(nodes.ptr[n].name)]=true
         if nodes.ptr[n].name =? int32(name) or nodes.ptr[n].a not=? 0 or nkids(n) >? 0 or has_flag(n NF_RDONLY) or has_flag(n NF_AT) {return false}
         let b=MemberWord(nodes.ptr[n].b)
-        if member_dependent(b t) and (nodes.ptr[b].kind not=? 'call' or nodes.ptr[MemberWord(nodes.ptr[b].a)].kind not=? 'ident' or name_of(MemberWord(nodes.ptr[MemberWord(nodes.ptr[b].a)].name)) not=? "bytes") {return false}
+        if member_dependent(b t) and not member_bytes_expr(b) {return false}
     }
     else if k =? 'call' {
         let callee=MemberWord(nodes.ptr[n].a)
         if nodes.ptr[callee].kind =? 'ident' {
             let nm=name_of(MemberWord(nodes.ptr[callee].name))
-            if nm not=? "bytes" and nm not=? "$runtime_assert" and nm not=? "$assert" {return false}
-            if nm not=? "bytes" and member_dependent(n t) {return false}
+            if nm not=? "bytes" and nm not=? "__dewy_bytes" and nm not=? "$runtime_assert" and nm not=? "$assert" {return false}
+            if nm not=? "bytes" and nm not=? "__dewy_bytes" and member_dependent(n t) {return false}
         }
         else if nodes.ptr[callee].kind =? 'field' {
             if name_of(MemberWord(nodes.ptr[callee].name)) not=? "push" {return false}
@@ -115,7 +137,10 @@ member_syntax_inner=(n:MemberWord name:MemberWord @t:MemberTemplate value:bool):
         let expr=MemberWord(nodes.ptr[n].a)
         if nodes.ptr[expr].kind not=? 'call' {return false}
         let callee=MemberWord(nodes.ptr[expr].a)
-        if nodes.ptr[callee].kind =? 'ident' and name_of(MemberWord(nodes.ptr[callee].name)) =? "bytes" {return false}
+        if nodes.ptr[callee].kind =? 'ident' {
+            let nm=name_of(MemberWord(nodes.ptr[callee].name))
+            if nm =? "bytes" or nm =? "__dewy_bytes" {return false}
+        }
     }
     else if k =? 'field' {
         if nodes.ptr[n].b not=? 0 or member_dependent(MemberWord(nodes.ptr[n].a) t) {return false}
@@ -127,7 +152,10 @@ member_syntax_inner=(n:MemberWord name:MemberWord @t:MemberTemplate value:bool):
         if member_dependent(n t) {return false}
     }
     else if k =? 'cast' {
-        if member_dependent(n t) {return false}
+        if member_dependent(n t) and not member_bytes_expr(n) {return false}
+    }
+    else if k =? 'tarray' {
+        if nodes.ptr[n].b not=? 0 or nodes.ptr[n].ival not=? 0 {return false}
     }
     else if k =? 'tname' {
         if nkids(n) >? 0 {return false}

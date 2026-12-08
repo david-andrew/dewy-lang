@@ -4,7 +4,7 @@ import subprocess
 from tests.support import compiler  # noqa: F401
 
 SOURCE = '''main = () => {
-    let b = bytes("hi")
+    let b = "hi" as array<uint8>
     printl(string(b))
     printl((b as string | none) ?? "")
     printl(string(42))

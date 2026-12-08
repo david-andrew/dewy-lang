@@ -20,7 +20,7 @@ make=()=>{
 }
 printl(make())
 loop s in members('aa'|'bbb') {
-    let raw=bytes(s)
+    let raw=s as array<uint8>
     $assert raw.length >? 1
     let first=raw[0]
     $assert first >=? 0

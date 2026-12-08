@@ -194,13 +194,13 @@ printl("2026-10".replace(r "$2/$1"))
 
 ## Bytes
 
-`bytes(text)` and `text as array<uint8>` give a string's UTF-8 bytes. `b"abc"` is an `array<uint8>` literal and `b'a'` a single `uint8`. Decoding needs validation: `bytes as string | none` gives the text or `none` for invalid UTF-8, and `bytes as string ?? ""` decodes with a fallback. Plain `bytes as string` is an error, since nothing proves the bytes valid.
+`text as array<uint8>` gives a string's UTF-8 bytes. `b"abc"` is an `array<uint8>` literal and `b'a'` a single `uint8`. Decoding needs validation: `bytes as string | none` gives the text or `none` for invalid UTF-8, and `bytes as string ?? ""` decodes with a fallback. Plain `bytes as string` is an error, since nothing proves the bytes valid.
 
 <!-- dewy-example: {"mode":"run","stdout":"[104 105]\n97\n3\nhé\nnone\nA\n"} -->
 ```dewy
 printl(b"hi")
 printl(b'a')
-let raw = bytes("hé")
+let raw = "hé" as array<uint8>
 printl(raw.length)
 printl(raw as string | none)
 let bad:array<uint8> = [0xff]

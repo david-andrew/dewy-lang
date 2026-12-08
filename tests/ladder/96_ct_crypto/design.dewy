@@ -27,7 +27,7 @@ Stream:type = [
     next = (count:int64):>array<uint8> => {
         let out:array<uint8> = []
         loop out.length <? count {
-            let block = sha256([seed... bytes("/{counter}")...])
+            let block = sha256([seed... ("/{counter}" as array<uint8>)...])
             out.extend(block)
             counter += 1
         }
@@ -37,10 +37,10 @@ Stream:type = [
 ]
 
 hashes = ():>void => {
-    show("sha256-abc" sha256(bytes("abc")))
+    show("sha256-abc" sha256(("abc" as array<uint8>)))
     show("sha256-empty" sha256([]))
-    show("sha256-448" sha256(bytes("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")))
-    show("sha256-896" sha256(bytes("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu")))
+    show("sha256-448" sha256(("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq" as array<uint8>)))
+    show("sha256-896" sha256(("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu" as array<uint8>)))
     # One million 'a's, fed in uneven pieces so every buffering path runs.
     let hasher = Sha256()
     let piece:array<uint8> = [loop i in [0..1000) 97 as uint8]
@@ -53,9 +53,9 @@ hashes = ():>void => {
         size = size%997+61
     }
     show("sha256-million-a" hasher.finish)
-    show("hmac-4231-1" hmac_sha256([loop i in [0..20) 0x0b as uint8] bytes("Hi There")))
-    show("hmac-4231-2" hmac_sha256(bytes("Jefe") bytes("what do ya want for nothing?")))
-    show("hmac-4231-6" hmac_sha256([loop i in [0..131) 0xaa as uint8] bytes("Test Using Larger Than Block-Size Key - Hash Key First")))
+    show("hmac-4231-1" hmac_sha256([loop i in [0..20) 0x0b as uint8] ("Hi There" as array<uint8>)))
+    show("hmac-4231-2" hmac_sha256(("Jefe" as array<uint8>) ("what do ya want for nothing?" as array<uint8>)))
+    show("hmac-4231-6" hmac_sha256([loop i in [0..131) 0xaa as uint8] ("Test Using Larger Than Block-Size Key - Hash Key First" as array<uint8>)))
     let okm = hkdf(0x"000102030405060708090a0b0c" [loop i in [0..22) 0x0b as uint8] 0x"f0f1f2f3f4f5f6f7f8f9" 42)
     if okm is? error {
         printl("hkdf-5869-1 failed")
@@ -68,7 +68,7 @@ hashes = ():>void => {
     } else {
         show("hkdf-5869-3" okm3)
     }
-    let too_long = hkdf([] bytes("ikm") [] 255*32+1)
+    let too_long = hkdf([] ("ikm" as array<uint8>) [] 255*32+1)
     printl("hkdf-limit {too_long is? error}")
 }
 
@@ -81,13 +81,13 @@ ciphers = ():>void => {
     let block_nonce:Nonce = 0x"000000090000004a00000000"
     show("chacha20-block-8439" block(key 1 block_nonce))
     let nonce:Nonce = 0x"000000000000004a00000000"
-    let sunscreen = bytes("Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.")
+    let sunscreen = ("Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it." as array<uint8>)
     let encrypted = xor_stream(key 1 nonce sunscreen)
     show("chacha20-8439-2.4.2" encrypted)
     printl("chacha20-roundtrip {xor_stream(key 1 nonce encrypted) =? sunscreen}")
 
     let mac_key:OneTimeKey = 0x"85d6be7857556d337f4452fe42d506a80103808afb0db2fd4abff6af4149f51b"
-    show("poly1305-8439-2.5.2" poly1305(mac_key bytes("Cryptographic Forum Research Group")))
+    show("poly1305-8439-2.5.2" poly1305(mac_key ("Cryptographic Forum Research Group" as array<uint8>)))
     # Accumulators that land at or just above p = 2^130-5 exercise the masked final reduction.
     let r_one:OneTimeKey = 0x"0100000000000000000000000000000000000000000000000000000000000000"
     show("poly1305-wrap" poly1305(r_one 0x"ffffffffffffffffffffffffffffffff"))
@@ -106,7 +106,7 @@ aead = ():>void => {
     let key:Key = 0x"808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f"
     let nonce:Nonce = 0x"070000004041424344454647"
     let aad = 0x"50515253c0c1c2c3c4c5c6c7"
-    let plaintext = bytes("Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.")
+    let plaintext = ("Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it." as array<uint8>)
     let sealed = seal(key nonce aad plaintext)
     show("aead-8439-2.8.2-ciphertext" sealed.ciphertext)
     show("aead-8439-2.8.2-tag" sealed.tag)
@@ -180,7 +180,7 @@ extended_nonces = ():>void => {
     let aead_key:Key = 0x"808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f"
     let nonce:NonceX = 0x"404142434445464748494a4b4c4d4e4f5051525354555657"
     let aad = 0x"50515253c0c1c2c3c4c5c6c7"
-    let plaintext = bytes("Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.")
+    let plaintext = ("Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it." as array<uint8>)
     let sealed = seal_x(aead_key nonce aad plaintext)
     show("xchacha20poly1305-ciphertext" sealed.ciphertext)
     show("xchacha20poly1305-tag" sealed.tag)
@@ -194,8 +194,8 @@ extended_nonces = ():>void => {
 # Two endpoints over a hostile network: reordering, duplicates, tampering and
 # stale replays. The receiver accepts each authentic record exactly once.
 channels = ():>void => {
-    let alice_secret:Bytes32 = sha256(bytes("alice"))
-    let bob_secret:Bytes32 = sha256(bytes("bob"))
+    let alice_secret:Bytes32 = sha256(("alice" as array<uint8>))
+    let bob_secret:Bytes32 = sha256(("bob" as array<uint8>))
     let alice_public = public_key(alice_secret)
     let bob_public = public_key(bob_secret)
     let alice = handshake(alice_secret alice_public bob_public true)
@@ -204,7 +204,7 @@ channels = ():>void => {
         printl("channel handshake failed")
         return
     }
-    let packets:array<Packet> = [loop i in [0..48) alice.send(bytes("message {i} from alice"))]
+    let packets:array<Packet> = [loop i in [0..48) alice.send(("message {i} from alice" as array<uint8>))]
     let transcript = Sha256()
     let accepted = 0
     let replayed = 0
@@ -234,16 +234,16 @@ channels = ():>void => {
     }
     # Far ahead: the window slides past the first records, which become too old.
     loop i in [48..120) {
-        deliver(alice.send(bytes("message {i} from alice")))
+        deliver(alice.send(("message {i} from alice" as array<uint8>)))
     }
     deliver(packets[0])
     deliver(packets[47])
-    let lied = alice.send(bytes("forged sequence"))
+    let lied = alice.send(("forged sequence" as array<uint8>))
     lied.sequence = 200
     deliver(lied)
     printl("channel accepted={accepted} replayed={replayed} forged={forged} stale={stale}")
     show("channel-transcript" transcript.finish)
-    let reply = bob.send(bytes("hello alice"))
+    let reply = bob.send(("hello alice" as array<uint8>))
     let heard = alice.receive(reply)
     let text = if heard is? error none else heard as string | none
     printl("channel reply {text ?? "rejected"}")
@@ -252,7 +252,7 @@ channels = ():>void => {
 # Key agreement, key derivation and authenticated encryption together: a deterministic
 # message exchange whose transcript digest the oracle reproduces.
 workload = ():>void => {
-    let rng = Stream[bytes("dewy tier 4 crypto workload")]
+    let rng = Stream[("dewy tier 4 crypto workload" as array<uint8>)]
     let transcript = Sha256()
     let sent = 0
     let bytes_sent = 0
@@ -267,7 +267,7 @@ workload = ():>void => {
             printl("session {session}: key agreement failed")
             return
         }
-        let keys = hkdf(bytes("session {session}") shared as array<uint8> bytes("dewy aead") 44)
+        let keys = hkdf(("session {session}" as array<uint8>) shared as array<uint8> ("dewy aead" as array<uint8>) 44)
         if keys is? error {
             printl("session {session}: hkdf failed")
             return
@@ -298,7 +298,7 @@ workload = ():>void => {
 
     # One mebibyte through the AEAD.
     let big:array<uint8> = [loop i in [0..1048576) ((i*7+i//256) and 255) as uint8]
-    let key:Key = sha256(bytes("bulk key"))
+    let key:Key = sha256(("bulk key" as array<uint8>))
     let nonce:Nonce = 0x"000000000000000000000001"
     let sealed = seal(key nonce [] big)
     show("bulk-ciphertext-sha256" sha256(sealed.ciphertext))

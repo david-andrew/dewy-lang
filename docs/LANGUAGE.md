@@ -5456,7 +5456,7 @@ nullable pointer, one word wherever it sits (zero is `none`), so C fills a
 $extern
 strtol = (s:ptr<uint8> stop_at:ptr<ptr<uint8>?> base:int32):>int64
 main = ():>void => $unsafe {
-    let text:array<uint8> = bytes("12ab")
+    let text:array<uint8> = "12ab" as array<uint8>
     text.push(0)
     let stop:array<ptr<uint8>?> = [none]
     printl(strtol(text.ptr stop.ptr 10))   # 12
@@ -6280,7 +6280,7 @@ backslash, quotes and braces. A backslash immediately followed by a newline
 continues the string without that newline. Interpolations can contain nested
 strings, blocks and comments. For raw byte literals (`b'a'` as `uint8`, `b"..."`
 as `array<uint8>`) and UTF-8 decoding (`bytes as string | none`,
-`bytes as string ?? ""`), see the `bytes(...)` section below.
+`bytes as string ?? ""`), see the byte literals and conversions section below.
 
 `#` begins a line comment; `#{` and `}#` delimit a block comment, which nests and
 may span lines. Comment markers inside strings are string contents. A
@@ -6365,7 +6365,7 @@ little-endian `uint64`, at any alignment and without `$unsafe`; `read<uint32>` a
 `i + 8 <=? bytes.length` (4, 2): proven (`loop i + 8 <=? b.length {... b.read<uint64>(i) ...}`)
 or checked at run time under `$runtime_checks`.
 
-Use `bytes(text)` for explicit UTF-8 bytes; binary literals such as `0x"ff00"`
+Use `text as array<uint8>` for explicit UTF-8 bytes; binary literals such as `0x"ff00"`
 also produce bytes. Byte literals spell them directly: `b'a'` is the `uint8` 97
 (one byte, escapes allowed: `b'\n'`, `b'\{'`) and works as a constant and a
 `match` arm, and `b"abc"` is an `array<uint8>` of the text's UTF-8 bytes,

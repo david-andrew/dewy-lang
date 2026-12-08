@@ -61,7 +61,7 @@ printl(make())
 make=()=>{
     let table:dict<uint8 array<string>>=[]
     loop s in members('aa'|'ab'|'!!'|'???') {
-        let raw=bytes(s)
+        let raw=s as array<uint8>
         $runtime_assert raw.length >? 0
         let first=raw[0]
         let letter=b'a' <=? first <=? b'z'
@@ -75,7 +75,7 @@ printl(make())
 ''',
     'open_proofs': '''
 loop s in members('aa'|'bbb') {
-    let raw=bytes(s)
+    let raw=s as array<uint8>
     $assert raw.length >? 1
     let first=raw[0]
     $assert first >=? 0
@@ -83,11 +83,11 @@ loop s in members('aa'|'bbb') {
 ''',
     'later_proof_fails': '''
 loop s in members('aa'|'bbb') {
-    let raw=bytes(s)
+    let raw=s as array<uint8>
     $assert raw.length <? 3
 }
 ''',
-    'singleton_proof': "loop s in members('aa'|'bbb') {$assert bytes(s).length >? 1}",
+    'singleton_proof': "loop s in members('aa'|'bbb') {$assert (s as array<uint8>).length >? 1}",
     'singleton_overloads': '''
 pick=((s:'aa'):>int64=>1)&((s:'bbb'):>int64=>2)&((s:string):>int64=>3)
 loop s in members('aa'|'bbb') {printl(pick(s))}
@@ -121,7 +121,7 @@ loop s in members('aa'|'bbb') {
 ''',
     'unicode': '''
 loop s in members('é'|'hello'|'💧') {
-    let raw=bytes(s)
+    let raw=s as array<uint8>
     $runtime_assert raw.length >? 0
     let first=raw[0]
     $assert first >=? 0
@@ -134,7 +134,7 @@ make=(limit:int64)=>{
     let result:array<string>=[]
     loop s in members('aa'|'bbb'|'c') {
         result.push(s)
-        let raw=bytes(s)
+        let raw=s as array<uint8>
         $runtime_assert raw.length <? limit
     }
     return result
@@ -148,7 +148,7 @@ $runtime_checks
 make=(index:int64)=>{
     let table:dict<string uint8>=[]
     loop s in members('aa'|'b') {
-        let raw=bytes(s)
+        let raw=s as array<uint8>
         table[s]=raw[index]
     }
     return table
@@ -162,7 +162,7 @@ $runtime_checks
 make=()=>{
     let table:dict<string uint8>=[]
     loop s in members('aa'|'b') {
-        let raw=bytes(s)
+        let raw=s as array<uint8>
         table[s]=raw[1]
     }
     return table
@@ -176,7 +176,7 @@ make=(choose:bool)=>{
     let result:array<array<string>>=[]
     let table:dict<uint8 array<string>>=[]
     loop s in members('a'|'bbb'|'é'|'💧') {
-        let raw=bytes(s)
+        let raw=s as array<uint8>
         let first=raw[0]
         if choose and first >? 0 {
             table[first]=[s s]

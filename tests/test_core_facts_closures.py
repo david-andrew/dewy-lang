@@ -16,7 +16,7 @@ PROVED = {
 pick=(words:array<string>):>int64=>{
     let xs=[1 2 3]
     let ws=words
-    ws.sort(key=(s:string)=>-bytes(s).length)
+    ws.sort(key=(s:string)=>-(s as array<uint8>).length)
     return xs[2]
 }
 main=():>void=>exit(entry()) entry=():>int64=>pick(["a" "bb"])
@@ -42,7 +42,7 @@ pick=(words:array<string>):>int64=>{
     let xs=[1 2 3]
     let i=0
     let ws=words
-    ws.sort(key=($capture @i s:string)=>{i=7 return -bytes(s).length})
+    ws.sort(key=($capture @i s:string)=>{i=7 return -(s as array<uint8>).length})
     return xs[i]
 }
 main=():>void=>exit(entry()) entry=():>int64=>pick(["a" "bb"])

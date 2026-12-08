@@ -8,7 +8,7 @@ SOURCE = '''main = ():>void => {
     let xs:array<int64> = fill(int64(0) 3)
     xs.push(42)
     xs.extend([int64(7)])
-    let b = bytes("hi")
+    let b = "hi" as array<uint8>
     let f = float64(xs[0])
     printl("len={xs.length} b={b.length} f={f}")
 }
@@ -61,6 +61,3 @@ def test_builtin_hover_and_signature_help(session):
 
     s_f64 = client.request('textDocument/signatureHelp', at(path, 'float64(xs[0])', len('float64(')))
     assert s_f64 and s_f64['signatures'][0]['label'] == 'float64=(value:any):>float64', s_f64
-
-    s_bytes = client.request('textDocument/signatureHelp', at(path, 'bytes("hi")', len('bytes(')))
-    assert s_bytes and s_bytes['signatures'][0]['label'] == 'bytes=(text:string):>array<uint8>', s_bytes

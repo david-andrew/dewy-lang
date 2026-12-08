@@ -10,7 +10,7 @@ PUNCTUATION = '''
 make=()=>{
     let table:dict<uint8 array<string>>=[]
     loop s in members('aa'|'ab'|'!!'|'???'|'x'|'(') {
-        let raw=bytes(s)
+        let raw=s as array<uint8>
         $runtime_assert raw.length >? 0
         let first=raw[0]
         let letter=b'a' <=? first <=? b'z'
@@ -40,7 +40,7 @@ printl(make())
 make=()=>{
     let table:dict<string uint8>=[]
     loop s in members('aa'|'bbb'|'cc') {
-        let raw=bytes(s)
+        let raw=s as array<uint8>
         table[s]=raw[1]
     }
     return table
@@ -51,7 +51,7 @@ printl(make())
 make=()=>{
     let table:dict<string uint8>=[]
     loop s in members('aa'|'b'|'cc') {
-        let raw=bytes(s)
+        let raw=s as array<uint8>
         table[s]=raw[1]
     }
     return table
@@ -64,7 +64,7 @@ $runtime_checks
 make=()=>{
     let table:dict<string uint8>=[]
     loop s in members('aa'|'b'|'cc') {
-        let raw=bytes(s)
+        let raw=s as array<uint8>
         table[s]=raw[1]
     }
     return table

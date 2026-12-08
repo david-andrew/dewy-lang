@@ -18,7 +18,7 @@ $extern(name='Sleep' lib='kernel32')
 sleep_ms = (ms:uint32):>void
 
 main = ():>void => $unsafe {
-    let text:array<uint8> = bytes("hello")
+    let text:array<uint8> = "hello" as array<uint8>
     text.push(0)
     printl(strlen(text.ptr))
     printl(getenv("SURELY_NOT_SET_ANYWHERE") is? none)
@@ -79,7 +79,7 @@ main = () => printl(uint8($unsafe toupper(97)))
 $extern
 strtol = (s:ptr<uint8> stop_at:ptr<ptr<uint8>?> base:int32):>int64
 main = ():>void => $unsafe {
-    let text:array<uint8> = bytes("12ab")
+    let text:array<uint8> = "12ab" as array<uint8>
     text.push(0)
     let stop:array<ptr<uint8>?> = [none]
     printl(strtol(text.ptr stop.ptr 10))

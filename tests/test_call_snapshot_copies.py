@@ -15,7 +15,7 @@ def test_mutating_call_after_snapshot_does_not_copy(compiler, tmp_path, release)
     # which DEWY_COPIES reports (the old behavior copied on every push).
     source = tmp_path / 'program.dewy'
     source.write_text(SOURCE.read_text()
-                      .replace('bytes("abc")', 'bytes("a" * 3000)')
+                      .replace('("abc" as array<uint8>)', '("a" * 3000 as array<uint8>)')
                       .replace('[0..3)', '[0..3000)')
                       .replace('p.nodes[3]', 'p.nodes[3000]'))
     binary = tmp_path / 'program'

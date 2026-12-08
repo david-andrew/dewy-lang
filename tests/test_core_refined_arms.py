@@ -67,7 +67,7 @@ twice=(source:array<uint8>):>int64|Failure=>{
     return int64<overflow='wrap'>(j)+int64<overflow='wrap'>(pairs(source j))
 }
 main=():>void=>{
-    let r=twice(bytes("aabb"))
+    let r=twice("aabb" as array<uint8>)
     if r is? int64 printl(r)
 }
 '''

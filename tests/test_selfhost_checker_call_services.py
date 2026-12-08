@@ -18,7 +18,7 @@ DOUBLES = {name: dict(pair) for name, pair in CONVERT_DOUBLES.items()}
 EXTRA = {
     'expr.jo': r'''
 enum IN:
-    none_, len, arrdata, assert, embed, from_bytes, fixed_abs
+    none_, len, arrdata, assert, embed, from_bytes, to_bytes, fixed_abs
 args_fit = (d: int, n: int) -> bool: false
 bc_field = (recv: int, name: str, pos: int) -> int: 0
 bc_ident = (name: str, pos: int) -> int: 0

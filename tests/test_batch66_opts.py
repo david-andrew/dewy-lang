@@ -49,7 +49,7 @@ def test_wave1_ptr_reads_alignment_mask_and_elf_overwrite(compiler, tmp_path):
         '}\n'
         'main = ():>void => {\n'
         '    let s = "hello_world_0123456789"\n'
-        '    let xs = bytes(s)\n'
+        '    let xs = s as array<uint8>\n'
         '    let ys = xs\n'
         '    let v = check_align(xs)\n'
         '    let shared = if $unsafe (xs.ptr =? ys.ptr) { 1 } else { 0 }\n'

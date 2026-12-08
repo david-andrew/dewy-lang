@@ -99,7 +99,7 @@ is_token_byte = (b:uint8):>bool => {
 
 is_method = (text:string):>bool => {
     if text.length =? 0 return false
-    loop b in bytes(text) {
+    loop b in (text as array<uint8>) {
         if not (0x41 <=? b <=? 0x5a) return false
     }
     return true
@@ -114,7 +114,7 @@ hex_value = (b:uint8):>int64 => {
 
 # %XX and (in queries) `+` decoding; the result must be UTF-8.
 percent_decode = (text:string plus_space:bool):>string|HttpError => {
-    let raw = bytes(text)
+    let raw = (text as array<uint8>)
     let out:array<uint8> = []
     let i = 0
     loop i <? raw.length {
@@ -176,7 +176,7 @@ parse_header = (line:string):>Header|HttpError => {
     if colon <=? 0 or colon >=? line.length return bad(400 "malformed header")
     let name = line[0..colon)
     let value = line[colon+1..]
-    loop b in bytes(name) {
+    loop b in (name as array<uint8>) {
         if not is_token_byte(b) return bad(400 "invalid header name")
     }
     return Header[name.lower trim_ows(value)]
@@ -185,7 +185,7 @@ parse_header = (line:string):>Header|HttpError => {
 parse_decimal = (text:string limit:int64):>int64|HttpError => {
     if text.length =? 0 return bad(400 "empty length")
     let value = 0
-    loop b in bytes(text) {
+    loop b in (text as array<uint8>) {
         if not (0x30 <=? b <=? 0x39) return bad(400 "invalid length")
         value = value*10+(int64(b)-0x30)
         if value >? limit return bad(413 "body exceeds {limit} bytes")
@@ -226,7 +226,7 @@ decode_text = (data:array<uint8>):>string|HttpError => {
 chunk_size = (digits:string):>int64|HttpError => {
     if digits.length =? 0 or digits.length >? 6 return bad(400 "invalid chunk size")
     let size:int64<(>=? 0)> = 0
-    loop b in bytes(digits) {
+    loop b in (digits as array<uint8>) {
         let v = hex_value(b)
         # (six hex digits at most: below 0x100000 before the last one)
         if v <? 0 or size >? 0xFFFFF return bad(400 "invalid chunk size")
@@ -338,7 +338,7 @@ keeps_alive = (request:Request):>bool => {
 }
 
 append_text = (@out:array<uint8> text:string):>void => {
-    out.extend(bytes(text))
+    out.extend((text as array<uint8>))
 }
 
 # Serialize a response. 204 and 304 carry no body and no length; a HEAD
@@ -350,7 +350,7 @@ encode = (response:Response head_only:bool=false close:bool=false):>array<uint8>
         append_text(@out "{h.name}: {h.value}\r\n")
     }
     let empty = response.status =? 204 or response.status =? 304
-    let body = bytes(response.body)
+    let body = (response.body as array<uint8>)
     if not empty append_text(@out "Content-Length: {body.length}\r\n")
     if close append_text(@out "Connection: close\r\n")
     append_text(@out "\r\n")

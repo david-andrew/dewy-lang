@@ -37,8 +37,8 @@ exchange = (@service:Service @out:array<string> label:string chunks:array<array<
 request = (method:string target:string headers:array<string>=[] body:string=""):>array<uint8> => {
     let head = "{method} {target} HTTP/1.1\r\nHost: notes.local\r\n"
     loop h in headers head = "{head}{h}\r\n"
-    if body.length >? 0 head = "{head}Content-Length: {bytes(body).length}\r\n"
-    return bytes("{head}\r\n{body}")
+    if body.length >? 0 head = "{head}Content-Length: {(body as array<uint8>).length}\r\n"
+    return ("{head}\r\n{body}" as array<uint8>)
 }
 
 json_request = (method:string target:string body:string headers:array<string>=[]):>array<uint8> => {
@@ -75,10 +75,10 @@ wire_transcripts = (@service:Service):>array<string> => {
     let chunked = "POST /api/notes HTTP/1.1\r\nHost: notes.local\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n"
     let part1 = r'{"title":"  Buy milk ","tags":["Home","errands","home"]'
     let part2 = r',"body":"2 litres"}'
-    let size1 = fmt'x'(bytes(part1).length)
-    let size2 = fmt'X'(bytes(part2).length)
+    let size1 = fmt'x'((part1 as array<uint8>).length)
+    let size2 = fmt'X'((part2 as array<uint8>).length)
     exchange(@service @out "chunked create"
-        pieces(bytes("{chunked}{size1}\r\n{part1}\r\n{size2};ext=1\r\n{part2}\r\n0\r\nX-Trailer: 1\r\n\r\n") 4))
+        pieces(("{chunked}{size1}\r\n{part1}\r\n{size2};ext=1\r\n{part2}\r\n0\r\nX-Trailer: 1\r\n\r\n" as array<uint8>) 4))
     exchange(@service @out "wrong media type"
         [request("POST" "/api/notes" ["Content-Type: text/plain"] "title=x")])
     exchange(@service @out "malformed json" [json_request("POST" "/api/notes" r'{"title":')])
@@ -114,32 +114,32 @@ wire_transcripts = (@service:Service):>array<string> => {
         request("GET" "/api/health")
     ])
     exchange(@service @out "pipelined" pieces(stream 7))
-    exchange(@service @out "http/1.0 closes" [bytes("GET /api/health HTTP/1.0\r\n\r\nGET /api/health HTTP/1.0\r\n\r\n")])
+    exchange(@service @out "http/1.0 closes" [("GET /api/health HTTP/1.0\r\n\r\nGET /api/health HTTP/1.0\r\n\r\n" as array<uint8>)])
     # Framing failures: each closes its connection with one error response.
-    exchange(@service @out "request line too long" [bytes("GET /{"a" * 300} HTTP/1.1\r\n")])
-    exchange(@service @out "endless request line" [bytes("GET /{"b" * 400}")])
+    exchange(@service @out "request line too long" [("GET /{"a" * 300} HTTP/1.1\r\n" as array<uint8>)])
+    exchange(@service @out "endless request line" [("GET /{"b" * 400}" as array<uint8>)])
     let many = [loop i in [0..20) "X-Header-{i}: {i}"]
     exchange(@service @out "too many headers" [request("GET" "/api/health" many)])
     exchange(@service @out "header section too large" [request("GET" "/api/health" ["X-Big: {"c" * 1100}"])])
     exchange(@service @out "body too large"
-        [bytes("POST /api/notes HTTP/1.1\r\nHost: a\r\nContent-Type: application/json\r\nContent-Length: 99999\r\n\r\n")])
+        [("POST /api/notes HTTP/1.1\r\nHost: a\r\nContent-Type: application/json\r\nContent-Length: 99999\r\n\r\n" as array<uint8>)])
     exchange(@service @out "chunked too large"
-        [bytes("POST /api/notes HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\nfff\r\n")])
-    exchange(@service @out "http/2" [bytes("GET / HTTP/2.0\r\nHost: a\r\n\r\n")])
-    exchange(@service @out "bare LF" [bytes("GET / HTTP/1.1\nHost: a\n\n")])
-    exchange(@service @out "missing host" [bytes("GET / HTTP/1.1\r\n\r\n")])
+        [("POST /api/notes HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\nfff\r\n" as array<uint8>)])
+    exchange(@service @out "http/2" [("GET / HTTP/2.0\r\nHost: a\r\n\r\n" as array<uint8>)])
+    exchange(@service @out "bare LF" [("GET / HTTP/1.1\nHost: a\n\n" as array<uint8>)])
+    exchange(@service @out "missing host" [("GET / HTTP/1.1\r\n\r\n" as array<uint8>)])
     exchange(@service @out "conflicting lengths"
-        [bytes("POST /api/notes HTTP/1.1\r\nHost: a\r\nContent-Length: 2\r\nContent-Length: 3\r\n\r\n\{\}")])
+        [("POST /api/notes HTTP/1.1\r\nHost: a\r\nContent-Length: 2\r\nContent-Length: 3\r\n\r\n\{\}" as array<uint8>)])
     exchange(@service @out "unknown coding"
-        [bytes("POST /api/notes HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: gzip\r\n\r\n")])
-    exchange(@service @out "folded header" [bytes("GET / HTTP/1.1\r\nHost: a\r\n  folded\r\n\r\n")])
-    exchange(@service @out "lowercase method" [bytes("get / HTTP/1.1\r\nHost: a\r\n\r\n")])
+        [("POST /api/notes HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: gzip\r\n\r\n" as array<uint8>)])
+    exchange(@service @out "folded header" [("GET / HTTP/1.1\r\nHost: a\r\n  folded\r\n\r\n" as array<uint8>)])
+    exchange(@service @out "lowercase method" [("get / HTTP/1.1\r\nHost: a\r\n\r\n" as array<uint8>)])
     exchange(@service @out "bad escape" [request("GET" "/api/notes?q=%zz")])
     let invalid:array<uint8> = [0x7b 0xff 0x7d]
     exchange(@service @out "body not utf-8"
-        [concat([bytes("PUT /api/notes/1 HTTP/1.1\r\nHost: a\r\nContent-Type: application/json\r\nContent-Length: 3\r\n\r\n") invalid])])
+        [concat([("PUT /api/notes/1 HTTP/1.1\r\nHost: a\r\nContent-Type: application/json\r\nContent-Length: 3\r\n\r\n" as array<uint8>) invalid])])
     exchange(@service @out "truncated body"
-        [bytes("POST /api/notes HTTP/1.1\r\nHost: a\r\nContent-Type: application/json\r\nContent-Length: 10\r\n\r\n\{\}")])
+        [("POST /api/notes HTTP/1.1\r\nHost: a\r\nContent-Type: application/json\r\nContent-Length: 10\r\n\r\n\{\}" as array<uint8>)])
     exchange(@service @out "stats" [request("GET" "/api/stats")])
     return out
 }
@@ -218,7 +218,7 @@ ui_session = (service:Service):>array<string> => {
     step(@session @out Open)
     # Another client edits the open note; the UI's revision is now stale.
     let other = Connection()
-    let edit = bytes("PATCH /api/notes/1 HTTP/1.1\r\nHost: b\r\nContent-Type: application/json\r\nContent-Length: 15\r\n\r\n\{\"body\":\"skim\"\}")
+    let edit = ("PATCH /api/notes/1 HTTP/1.1\r\nHost: b\r\nContent-Type: application/json\r\nContent-Length: 15\r\n\r\n\{\"body\":\"skim\"\}" as array<uint8>)
     let ignored = feed(@session.service @other edit)
     session.log.push("other client: {ignored.length} bytes back")
     step(@session @out Rename["Buy oat milk"])
@@ -227,14 +227,14 @@ ui_session = (service:Service):>array<string> => {
     session.log = []
     step(@session @out MoveCursor[2])
     # The note under the cursor is deleted elsewhere before the UI deletes it.
-    let gone = feed(@session.service @other bytes("DELETE /api/notes/5 HTTP/1.1\r\nHost: b\r\n\r\n"))
+    let gone = feed(@session.service @other ("DELETE /api/notes/5 HTTP/1.1\r\nHost: b\r\n\r\n" as array<uint8>))
     session.log.push("other client: {gone.length} bytes back")
     step(@session @out Remove)
     step(@session @out Remove)
     screen(session @out "delete, racing another client")
     session.log = []
     let stats = Connection()
-    let reply = feed(@session.service @stats bytes("GET /api/stats HTTP/1.1\r\nHost: a\r\n\r\n"))
+    let reply = feed(@session.service @stats ("GET /api/stats HTTP/1.1\r\nHost: a\r\n\r\n" as array<uint8>))
     out.push("## server")
     show_bytes(@out reply)
     return out

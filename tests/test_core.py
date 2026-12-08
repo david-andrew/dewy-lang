@@ -3896,7 +3896,7 @@ main=():>void=>exit(entry()) entry=()=>{
             break
         }
         let sum:int64=0
-        loop i in 0.. and c in large {if i =? 3 break if i =? 1 continue sum+=i+bytes(c).length}
+        loop i in 0.. and c in large {if i =? 3 break if i =? 1 continue sum+=i+(c as array<uint8>).length}
         if sum not=? 4 return 3
         let saved:array<string>=[]
         loop c in "é👩‍👩‍👧‍👦🇺🇸" {saved.push(c) c="x"}
@@ -5598,9 +5598,9 @@ loop i in [0..inputs.length) {
     let saved=text
     let hi=text.upper
     let lo=text.lower
-    if bytes(hi) not=? uppers[i] exit(1)
-    if bytes(lo) not=? lowers[i] exit(2)
-    if bytes(text) not=? inputs[i] or saved not=? text exit(3)
+    if (hi as array<uint8>) not=? uppers[i] exit(1)
+    if (lo as array<uint8>) not=? lowers[i] exit(2)
+    if (text as array<uint8>) not=? inputs[i] or saved not=? text exit(3)
 }
 exit(42)
 }
