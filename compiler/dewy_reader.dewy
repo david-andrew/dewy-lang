@@ -3222,6 +3222,51 @@ rd_dc_typed_loop_name=(@reader_ctx:ParserContext at:int64):>bool=>$unsafe {
     false
 }
 
+rd_dc_missing_loop_in=(@reader_ctx:ParserContext at:int64):>string=>$unsafe {
+    if reader_ctx.tokens[at].kind not=? 'identifier' or reader_ctx.tokens[at].symbol not=? 'none' {return ""}
+    let next_i:int64=int64<overflow='wrap'>(at) + 1
+    if next_i >=? reader_ctx.tokens.length {return ""}
+    let next:DewyLexeme=reader_ctx.tokens[next_i]
+    if not next.space or next.newline or next.kind =? 'eof' {return ""}
+    let ns:DewyToken=next.symbol
+    if dn_power(ns) >? 0 or ns =? 'kw_in' or ns =? 'kw_and' or ns =? 'kw_or' or ns =? 'lbrace' or ns =? 'rbrace' or ns =? 'semi' or ns =? 'colon' or ns =? 'assign' or ns =? 'kw_return' or ns =? 'kw_break' or ns =? 'kw_continue' or ns =? 'kw_if' or ns =? 'kw_loop' or ns =? 'kw_match' or ns =? 'kw_let' or ns =? 'kw_const' {return ""}
+    let k:int64=next_i
+    let depth:int64=0
+    let expr_stop:int64=(-1)
+    let in_first:bool=true
+    let has_open_range:bool=false
+    let has_later_in:bool=false
+    loop k <? reader_ctx.tokens.length {
+        let tok:DewyLexeme=reader_ctx.tokens[k]
+        if tok.kind =? 'eof' {break}
+        if depth =? 0 and (tok.newline or tok.symbol =? 'semi' or tok.symbol =? 'lbrace' or tok.symbol =? 'rbrace') {break}
+        let s:DewyToken=tok.symbol
+        if depth =? 0 {
+            if in_first and (s =? 'assign' or dn_token_assignment(s)) {return ""}
+            if in_first and (s =? 'kw_and' or s =? 'kw_or') {
+                in_first = false
+                if k >? next_i {expr_stop = reader_ctx.tokens[int64<overflow='wrap'>(k) - 1].stop}
+                k = int64<overflow='wrap'>(k) + 1
+                continue
+            }
+            if in_first and s =? 'range' {
+                let after:DewyLexeme=reader_ctx.tokens[int64<overflow='wrap'>(k) + 1]
+                if after.kind =? 'eof' or after.newline or after.symbol =? 'kw_and' or after.symbol =? 'kw_or' or after.symbol =? 'lbrace' or after.symbol =? 'rbrace' or after.symbol =? 'semi' {
+                    has_open_range = true
+                }
+            }
+            if not in_first and s =? 'kw_in' {has_later_in = true}
+        }
+        if s =? 'lparen' or s =? 'lbrack' or s =? 'langle' {depth = int64<overflow='wrap'>(depth) + 1}
+        else if (s =? 'rparen' or s =? 'rbrack' or s =? 'rangle') and depth >? 0 {depth = int64<overflow='wrap'>(depth) - 1}
+        k = int64<overflow='wrap'>(k) + 1
+    }
+    if not has_open_range and not has_later_in {return ""}
+    if expr_stop <? 0 and k >? next_i {expr_stop = reader_ctx.tokens[int64<overflow='wrap'>(k) - 1].stop}
+    if expr_stop <=? next.start or expr_stop - next.start >? 80 {return ""}
+    reader_ctx.stores.host[0].bytes_slice(reader_ctx.source next.start expr_stop)
+}
+
 rd_dc_comma_text=():>string=>$unsafe {
     "Dewy separates arguments, parameters and elements with spaces, not commas: `add(1 2)`, `(a:int64 b:int64) => ...`, `[1 2 3]` (a comma steps a range, as in `[0,2..10]`)"
 }
@@ -8106,6 +8151,15 @@ rd_dc_head_term=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$u
             let nm:string=rd_name_of(@reader_ctx int64<overflow='wrap'>(reader_ctx.tokens[at].name))
             let bind_form:string=if place {"@{nm}"} else {nm}
             return rd_dc_fail_now(@reader_ctx rd_mkpos(reader_ctx.file reader_ctx.tokens[int64<overflow='wrap'>(at) + 1].start) "loop bindings do not take a `:type` annotation; they take their type from the source: write `loop {bind_form} in source \{ ... }` (or type the range endpoints, e.g. `[int64(0)..n)`)")
+        }
+        # (`loop i₀ 0.. and p in pattern`: missing `in` between loop name and iterable)
+        if reader_ctx.flags.report_now {
+            let missing_expr:string=rd_dc_missing_loop_in(@reader_ctx at)
+            if (missing_expr as array<uint8>).length >? 0 {
+                let nm:string=reader_ctx.stores.host[0].bytes_slice(reader_ctx.source reader_ctx.tokens[at].start reader_ctx.tokens[at].stop)
+                let bind_form:string=if place {"@{nm}"} else {nm}
+                return rd_dc_fail_now(@reader_ctx rd_mkpos(reader_ctx.file reader_ctx.tokens[reader_ctx.at].start) "missing `in`: `loop {bind_form} in {missing_expr} …`")
+            }
         }
         let saved_head:int64=reader_ctx.reader.dc_head_depth
         reader_ctx.reader.dc_head_depth = (int64<overflow='wrap'>(reader_ctx.depth) + 1)

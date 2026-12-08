@@ -1,5 +1,6 @@
 """LSP diagnostics, hover, and quick fixes for AoC day 4 diagnostic items (F4b, F8-F12)."""
-# Covers compiler/checks_thin.dewy, compiler/checks_assign_hooks.dewy, compiler/checks_stmt_hooks.dewy, compiler/lsp_fixes.dewy.
+# Covers compiler/checks_thin.dewy, compiler/checks_assign_hooks.dewy, compiler/checks_stmt_hooks.dewy,
+# compiler/dewy_reader.dewy, compiler/checks_ident_hooks.dewy, compiler/lsp_fixes.dewy.
 import pytest
 
 from tests.test_core_editor_features import Client, compiler_path
@@ -81,3 +82,36 @@ def test_f4b_falloff_path_diagnostic_in_lsp(client, tmp_path):
     hit = [d for d in diags if want in d['message']]
     assert hit, diags
     assert '__' not in hit[0]['message'], hit
+
+
+def test_f9_missing_in_diagnostic_and_quickfix(client, tmp_path):
+    source = (
+        "color:type = 'r'|'o'|'y'|'g'|'b'|'v'\n"
+        'f = (line:string) => {\n'
+        '    loop size in 1.. {\n'
+        '        pattern: array<color?> = [loop _ in 1..size none]\n'
+        '        loop i in 0,size..int64.max and i <? line.length {\n'
+        '            if i<?0 return error"impossible value for i"\n'
+        '            loop i₀ 0.. and p in pattern and c in line[i..] {\n'
+        '                if p is? none {}\n'
+        '            }\n'
+        '        }\n'
+        '    }\n'
+        '}\n'
+        'main = () => f"abc"\n'
+    )
+    path = tmp_path / 'f9.dewy'
+    path.write_text(source)
+    diags = client.set_text(path.as_uri(), source, 1)
+    hit = [d for d in diags if 'missing `in`: `loop i₀ in 0.. …`' in d['message']]
+    assert hit, diags
+    assert '__' not in hit[0]['message'], hit
+    actions = client.request('textDocument/codeAction', {
+        'textDocument': {'uri': path.as_uri()},
+        'range': hit[0]['range'],
+        'context': {'diagnostics': hit},
+    })
+    assert actions, 'expected quick fix to insert `in`'
+    edits = actions[0]['edit']['changes'][path.as_uri()]
+    fixed = apply_edits(source, edits)
+    assert 'loop i₀ in 0.. and p in pattern' in fixed, fixed

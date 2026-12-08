@@ -16,12 +16,12 @@ from p"checks_text.dewy" import (sym_kind_of)
 from p"checks_text.dewy" import (byte_find)
 from p"@lib/core/os.jo" import (file_exists)
 from p"@lib/core/str.jo" import (lower starts_with)
-from p"ast.jo" import (NF_CHECKED add_flag clone mk nkids2 nodes)
-from p"check.jo" import (assign_root ctxs cx globals locals syms)
+from p"ast.jo" import (NF_CHECKED add_flag clone kid mk nkids nkids2 nodes)
+from p"check.jo" import (assign_root ctxs cx fns globals locals syms)
 from p"effect_contracts.dewy" import (callable_base)
 from p"checker_type_names.dewy" import (jo_type_spelling)
 from p"checker_captures.dewy" import (capture_local capture_narrowed)
-from p"checks_thin.dewy" import (jd resolve_alias)
+from p"checks_thin.dewy" import (jd resolve_alias unused_value_expr_text)
 from p"checks_const_views.dewy" import (const_view_use)
 from p"checker_expr.dewy" import (check_expr)
 from p"checker_state.dewy" import (SK)
@@ -37,7 +37,7 @@ from p"call_shape_queries.dewy" import (bare_fns_call)
 from p"expr_source_hints.dewy" import (node_within written_interpolation)
 from p"callable_checks.dewy" import (bare_fn_value)
 from p"expr_hints.dewy" import (private_hint surface_names unit_library_names unused_file_hint)
-from p"checks_thin_expr.dewy" import (bare_fn_error ce_expected int_intervals is_fn_type)
+from p"checks_thin_expr.dewy" import (bare_fn_error ce_expected int_intervals is_fn_type is_map_type)
 from p"checks_call_hints.dewy" import (braced_alone file_ext_after in_text_call is_word_arg member_after phaser_hint)
 from p"checks_compare_hints.dewy" import (bare_variant_hint variant_names)
 from p"ide.jo" import (ide_on)
@@ -55,8 +55,88 @@ from p"source_queries.dewy" import (line_col)
 from p"diagnostic_exit.dewy" import (fatal)
 
 IdentHookWord:type=int64<overflow='wrap'>
+find_while_with_cond=(n:IdentHookWord target:IdentHookWord):>int64=>$unsafe {
+    if n <=? 0 {return 0}
+    let k=nodes.ptr[n].kind
+    if k =? 'while_' {
+        if nodes.ptr[n].aux =? 0 and IdentHookWord(nodes.ptr[n].a) =? target {return n}
+        return find_while_with_cond(IdentHookWord(nodes.ptr[n].b) target)
+    }
+    if k =? 'block' {
+        loop i in [0..nkids(n)) {
+            let found=find_while_with_cond(kid(n i) target)
+            if found not=? 0 {return found}
+        }
+        return 0
+    }
+    if k =? 'if_' or k =? 'iflet' {
+        let found=find_while_with_cond(IdentHookWord(nodes.ptr[n].b) target)
+        if found not=? 0 {return found}
+        return find_while_with_cond(IdentHookWord(nodes.ptr[n].c) target)
+    }
+    if k =? 'for_' {return find_while_with_cond(IdentHookWord(nodes.ptr[n].b) target)}
+    if k =? 'exprstmt' {
+        let e=IdentHookWord(nodes.ptr[n].a)
+        if nodes.ptr[e].kind =? 'if_' {return find_while_with_cond(e target)}
+        if nodes.ptr[e].kind =? 'match_' {
+            loop i in [0..nkids(e)) {
+                let found=find_while_with_cond(IdentHookWord(nodes.ptr[kid(e i)].b) target)
+                if found not=? 0 {return found}
+            }
+        }
+    }
+    0
+}
+missing_loop_in_iterable=(e:IdentHookWord):>bool=>$unsafe {
+    if e <=? 0 {return false}
+    let ek=nodes.ptr[e].kind
+    if ek =? 'range' or ek =? 'array' or ek =? 'str_lit' {return true}
+    if ek =? 'call' {
+        let callee=IdentHookWord(nodes.ptr[e].a)
+        if callee >? 0 and nodes.ptr[callee].kind =? 'ident' and nodes.ptr[callee].name >? 0 {
+            let cn=name_of(IdentHookWord(nodes.ptr[callee].name))
+            if cn =? "__dewy_range" or cn =? "__dewy_open_range_iter" {return true}
+        }
+    }
+    if ek =? 'ident' {
+        let s=lookup(IdentHookWord(nodes.ptr[e].name))
+        if s =? 0 {return false}
+        let sk=syms.ptr[s].kind
+        let t:IdentHookWord=0
+        if sk =? 'local' {t=prune(IdentHookWord(locals.ptr[IdentHookWord(syms.ptr[s].ref)].type))}
+        else if sk =? 'global' {t=prune(IdentHookWord(globals.ptr[IdentHookWord(syms.ptr[s].ref)].type))}
+        if t =? 0 {return false}
+        let tk=tkind(t)
+        return tk =? 'array' or tk =? 'fixed' or tk =? 'str_' or tk =? 'range' or tk =? 'generator' or is_map_type(t)
+    }
+    false
+}
 # A name read as a value runs in checker_idents.dewy once looked up; these are its services.
 ident_unknown=(n:int64 expected:int64 nm:int64):>void=>$unsafe {
+    if dewy_at(nodes.ptr[n].pos) and cx >=? 0 and cx <? ctxs.length and ctxs[cx].inst >? 0 and ctxs[cx].inst <? fns.length {
+        let w=find_while_with_cond(IdentHookWord(fns.ptr[IdentHookWord(ctxs[cx].inst)].body) n)
+        if w not=? 0 {
+            let b=IdentHookWord(nodes.ptr[w].b)
+            if b not=? 0 and nodes.ptr[b].kind =? 'block' and nkids(b) =? 1 {
+                let st=kid(b 0)
+                if nodes.ptr[st].kind =? 'exprstmt' {
+                    let e=IdentHookWord(nodes.ptr[st].a)
+                    if line_col(nodes.ptr[e].pos)[0] =? line_col(nodes.ptr[n].pos)[0] and missing_loop_in_iterable(e) {
+                        let expr_txt=unused_value_expr_text(nodes.ptr[e].pos)
+                        let brace=byte_find(expr_txt "\{")
+                        if brace >=? 0 {
+                            let end_=brace
+                            loop end_ >? 0 and ((expr_txt as array<uint8>)[end_ - 1] =? b' ' or (expr_txt as array<uint8>)[end_ - 1] =? b'\t') {end_ -= 1}
+                            expr_txt=__str_slice(expr_txt 0 end_)
+                        }
+                        if (expr_txt as array<uint8>).length >? 0 {
+                            fatal(nodes.ptr[n].pos "missing `in`: `loop {name_of(nm)} in {expr_txt} …`")
+                        }
+                    }
+                }
+            }
+        }
+    }
     let ex=ce_expected(expected)
     let exk=TK.void_
     if ex not=? 0 {exk=types.ptr[ex].kind}
