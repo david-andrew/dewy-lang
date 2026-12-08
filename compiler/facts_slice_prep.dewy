@@ -5,7 +5,7 @@ from p"ast.jo" import (NF_ZIP_GRAPHEME NF_SQUOTE NF_COMPREHENSION NF_GLOBAL NF_I
 
 from p"isolation_ops.dewy" import (iso_child_p isolation_children isolation_node_children)
 
-from p"check.jo" import (LF_ADDR LF_ALIAS LF_BYREF LF_CAPTURE LF_EXPOSED LF_MUTPARAM LF_SHARED fns globals locals)
+from p"check.jo" import (LF_ADDR LF_ALIAS LF_BYREF LF_CAPTURE LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_SHARED fns globals locals)
 from p"checked_eval.dewy" import (cx_token_values)
 from p"checks_thin.dewy" import (library_exit_call)
 from p"directives.jo" import (dir_assumed_bounds_any dir_floats_any)
@@ -30,7 +30,7 @@ from p"refine_rare.dewy" import (ref_named_globals ref_named_locals)
 from p"facts_forks.dewy" import (fact_arm_argument fact_union_arms_argument fact_inline_forks fact_key_callback fact_parallel_array fact_parallel_endpoint fact_parallel_range_source fact_regex_replace_callback fact_seed_lambdas)
 from p"facts_joins.dewy" import (fact_payload_node)
 from p"facts_library.dewy" import (fact_chosen_call fact_copy_length_call fact_count_call fact_empty_array_call fact_endpoint_call fact_entry_count_call fact_exact_sum_call fact_gpu_index_call fact_heap_call fact_integer_gcd_call fact_library_call fact_nonempty_call fact_same_length_call fact_set_made_call fact_set_push_call)
-from p"facts_lifecycle.dewy" import (fact_bounded_index fact_exact_demand fact_parallel_range_call)
+from p"facts_lifecycle.dewy" import (fact_bounded_index fact_exact_demand fact_parallel_range_call fo_fn_has_alias)
 from p"facts_loops.dewy" import (fact_loop_contract_call fact_loop_index_local fact_loop_nd_call fact_loop_step fact_loop_unbounded_field)
 from p"checks_thin_expr.dewy" import (is_map_type)
 from p"facts_maps.dewy" import (fact_arena_mark_possible fact_map_bounded_call fact_map_builtin_key fact_map_call fact_map_clear_call fact_map_insert_call fact_map_store_call fact_map_reserve_call fact_map_snapshot_call)
@@ -544,7 +544,7 @@ const FSP_L1_KTAB:array<uint8 length=256>=[
     13 13 13 13 13 13 13 13 13 13 13 13 13 13 13 13
 ]
 const FSP_ACT_KTAB:array<uint8 length=256>=[
-    0 0 0 0 0 0 0 0 0 0 0 0 0 0 2 2 \
+    0 0 0 0 0 0 0 4 0 0 0 0 0 0 2 2 \
     0 2 0 0 0 0 0 2 3 0 0 0 0 0 0 0 \
     2 0 0 0 0 0 1 0 2 2 0 0 0 0 0 0 \
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
@@ -1491,6 +1491,13 @@ fsp_l2_act_special=(n:SlicePrepWord ak:uint8):>void=>$unsafe {
         }
         return
     }
+    if ak =? uint8(4) {
+        if nd[0].aux =? int32(1) {
+            let l=SlicePrepWord(nd[0].sym)
+            if l >? 0 and SlicePrepWord(locals.ptr[l].flags) & LF_ELEMALIAS not=? 0 {fsp_push_val(n)}
+        }
+        return
+    }
     fsp_push_val(SlicePrepWord(nd[0].a))
     let lists_p=lists.ptr
     let nk=SlicePrepWord(nd[0].nlist)
@@ -1902,7 +1909,8 @@ fsp_prepare_miss=(f:SlicePrepWord summary:bool key:SlicePrepWord share:bool):>vo
     }
     let has_own=ownership_decls.length not=? 0 or ownership_fact_cleanup
     let has_nd_mut=nd_mutable_signatures.length not=? 0 or nd_shaped_mut_args.length not=? 0
-    let skip_mode:SlicePrepWord=if not (summary or not has_nd_mut) {0} else if not exact {1} else if not representation {2} else {3}
+    let has_alias=fo_fn_has_alias(f)
+    let skip_mode:SlicePrepWord=if has_alias or not (summary or not has_nd_mut) {0} else if not exact {1} else if not representation {2} else {3}
     let fn_has_rc=result_active and result_contracts.has(SlicePrepWord(fns.ptr[f].decl))
     let fn_keep_ret=summary or fn_has_rc or has_own or fact_precond_collecting or (proof_active and proof_decls.has(SlicePrepWord(fns.ptr[f].decl)))
     if summary or fn_has_rc {fsp_push_val(body)}
@@ -1942,6 +1950,12 @@ fsp_prepare_miss=(f:SlicePrepWord summary:bool key:SlicePrepWord share:bool):>vo
         let tag8=(nd as ptr<uint8>)[0]
         let lk=FSP_L1_KTAB[tag8]
         if lk =? uint8(0) {
+            if has_alias and nd[0].kind =? 'ident' and nd[0].aux =? int32(1) {
+                let l=SlicePrepWord(nd[0].sym)
+                if l >? 0 and SlicePrepWord(locals.ptr[l].flags) & LF_ELEMALIAS not=? 0 and locals.ptr[l].alias not=? 0 {
+                    fsp_visit_child(SlicePrepWord(locals.ptr[l].alias) n skip_mode)
+                }
+            }
             if not summary and has_nd_mut and nd_mutable_handle(n) {fsp_push_val(n)}
             continue
         }
