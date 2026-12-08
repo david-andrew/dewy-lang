@@ -276,14 +276,24 @@ on_hover=(id:LspTextWord params:LspTextWord):>int64=>{
     # (the name's declaration shows its first form)
     let shown:LspTextWord=max(x.form 0)
     if forms.length >=? 4 {md="{md}\n---\n{other_forms(forms shown language forms_fitting(d off forms shown))}"}
+    let shown_err=false
+    let shown_warn=false
     loop diag in docs[d].res.diags {
-        if diag.path =? docs[d].path and diag.warning {
-            let dstart=name_start(docs[d].text diag.off)
-            let dend=name_end(docs[d].text diag.off)
-            if diag.off =? off or diag.off =? x.off or (off >=? dstart and off <? dend) {
+        if diag.path not=? docs[d].path or diag.cascade {continue}
+        if diag.warning and shown_warn {continue}
+        if not diag.warning and shown_err {continue}
+        let dstart=name_start(docs[d].text diag.off)
+        let dend=name_end(docs[d].text diag.off)
+        let hit=diag.off =? off or diag.off =? x.off or (off >=? dstart and off <? dend) or (x.len >? 0 and diag.off >=? x.off and diag.off <? x.off + x.len and off >=? x.off and off <? x.off + x.len)
+        if hit {
+            if diag.warning {
                 md="{md}\n---\nWarning: {diag.msg}"
-                break
+                shown_warn=true
+            } else {
+                md="{md}\n---\nError: {diag.msg}"
+                shown_err=true
             }
+            if shown_err and shown_warn {break}
         }
     }
     lsp_reply(id "\{\"contents\":\{\"kind\":\"markdown\",\"value\":{json_quote(md)}\}\}")
