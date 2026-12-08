@@ -1703,6 +1703,7 @@ Let a data field be named `end` or `new`: `s.end`, `Event[start=1 end=2]`, `Even
 
 - **Rec:** yes. Today a JSON object with an `"end"` key (calendar events, LSP ranges) can't be read into a typed record at all, and the library's regex `Match.end` is a field no user type can have. **Reversible:** yes.
 - **You give up:** in such a type's methods, `xs[end]` needs `xs.length - 1` or a hoisted field.
+- **Evidence (2026-12-08):** a text-processing program reached for `end` as a local name (a slice's end) and hit the reservation; Q1 keeps locals reserved, so it wrote `stop`.
 
 #### Q2 (a). A `=>` body that is one assignment
 
@@ -2584,6 +2585,8 @@ Today `find` can match inside a grapheme cluster, as LANGUAGE.md documents (`"e\
 
 **Evidence from a network sweep (2026-12-07).** A CR LF pair is one grapheme, so `"\r\n\r\n".length` is 2. The Go and Python habit `text[idx + 4..]` after finding `"\r\n\r\n"` silently drops two characters of every HTTP body, and a line reader's `buf[nl + 1..]` after `find("\n")` in `"a\r\n"` (2, the length) drops the next character. `split_once` (Q1) and `lines` avoid both; a habit warning now catches `idx + 4` after such a find. **For Q2:** under boundary-only matching, `"a\r\n".find("\n")` is `Missing`, since the `\n` is inside the CR LF pair, as in Swift. A reader looking for `"\n"` in CRLF text then never finds it, and has to search for `"\r\n"`, use `lines`, or search the bytes.
 
+**Evidence from a text sweep (2026-12-08)** (10 programs with accents, decomposed marks, CJK, emoji and CRLF). The same question reaches the prefix and suffix tests: `"e\u0301".startswith("e")` is true today and `remove_prefix("e")` leaves a lone combining mark; `"a\r\n".endswith("\n")` is true. Answering yes applies the boundary rule to `startswith`, `endswith`, `remove_prefix` and `remove_suffix` as well, so all of them agree with `find`. CR LF as one grapheme broke both the sweep's CSV reader and its expression parser.
+
 Dogfooded in the proof-burden round (programs 06–08) and the third AoC sweep. Cold read and evidence: [proposals/split-once/round1.md](proposals/split-once/round1.md).
 
 ---
@@ -2659,6 +2662,8 @@ An everyday-scripts sweep had to hand-write a 54-line RFC 4180 parser where Pyth
 
 Dogfooded: 12 programs (CSV to JSON, column sums, filters, joins, TSV export, a streamed log, bad-row reports), all 5s, run against a working prototype. Design, prototype and cold reads: [proposals/csv/round1.md](proposals/csv/round1.md).
 
+**Evidence (2026-12-08):** a text sweep's program hand-rolled CSV reading in about 55 lines (quoting, escaped quotes, CRLF), and CR LF being one grapheme broke it once.
+
 ---
 
 ### D70. Half-closing a TCP connection
@@ -2718,6 +2723,8 @@ Your 2026-10-23 answer approved `b.read<uint64>(i)` (little-endian). Cold reader
 - **Rec:** yes. **Reversible:** yes.
 
 Dogfooded: 10 programs (base64, CRC32, a bytecode VM, a binary header parser, a bitboard, LEB128, hash mixing, a packet header, a tzcnt probe, an emulator's flags), 49 of 50 marks at 5, all running without `$runtime_checks`. Design, cold reads and probes: [proposals/bits/round1.md](proposals/bits/round1.md).
+
+**Evidence (2026-12-08):** a text sweep's Huffman coder packed its bit codes as `"0"`/`"1"` strings, for lack of the bit and byte-push methods in Q1 and Q2.
 
 
 ### D72. Few global functions: what leaves the prelude
