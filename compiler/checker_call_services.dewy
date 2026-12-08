@@ -676,18 +676,25 @@ call_name_early_slow=(n:CDWord name:CDWord mod_scope:CDWord args:array<int64> ex
             if r not=? 0 {return r}
         }
     }
-    if name =? ci(28 "abs") and mod_scope <? 0 and args.length =? 1 and dewy_at(nodes.ptr[n].pos) and not program_fn_named(name) and not bound_here(name) {
-        let a=args.ptr[0]
-        if not has_flag(a NF_CHECKED) {
-            check_expr(a 0);
-            add_flag(a NF_CHECKED)
-        }
-        if int_policy(ntype(a)) not=? 0 {return call_by_name(n intern("__dewy_policy_abs") -1 args expected false)}
-        if exact_type(ntype(a) nodes.ptr[n].pos) {
-            let t:CDWord=ntype(a)
-            nodes.ptr[n] = Node[kind = 'intrinsic' pos = nodes.ptr[n].pos aux = int32(int64(IN.fixed_abs)) type = int32(t) flags = int32(NF_CHECKED)]
-            set_list(n [a])
-            return exact_int_result(n)
+    if name =? ci(28 "abs") and mod_scope <? 0 and args.length =? 1 and dewy_at(nodes.ptr[n].pos) and not bound_here(name) {
+        let s=lookup(name)
+        let is_pre_abs=s not=? 0 and syms.ptr[s].kind =? 'fns' and decl_in_prelude(CDWord(syms.ptr[s].decl))
+        if is_pre_abs {
+            let a=args.ptr[0]
+            if not has_flag(a NF_CHECKED) {
+                check_expr(a 0);
+                add_flag(a NF_CHECKED)
+            }
+            if types.ptr[prune(ntype(a))].kind =? 'quantity' {return dewy_quantity_call(n name a expected)}
+            if not program_fn_named(name) {
+                if int_policy(ntype(a)) not=? 0 {return call_by_name(n intern("__dewy_policy_abs") -1 args expected false)}
+                if exact_type(ntype(a) nodes.ptr[n].pos) {
+                    let t:CDWord=ntype(a)
+                    nodes.ptr[n] = Node[kind = 'intrinsic' pos = nodes.ptr[n].pos aux = int32(int64(IN.fixed_abs)) type = int32(t) flags = int32(NF_CHECKED)]
+                    set_list(n [a])
+                    return exact_int_result(n)
+                }
+            }
         }
     }
     if mod_scope <? 0 and args.length >=? 1 and args.length <=? 2 and dewy_at(nodes.ptr[n].pos) and not program_fn_named(name) and not bound_here(name) {

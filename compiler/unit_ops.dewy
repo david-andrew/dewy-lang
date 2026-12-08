@@ -533,6 +533,7 @@ quantity_float=(a:UnitWord):>int64=>$unsafe {
 # checked argument.
 dewy_quantity_call=(n:UnitWord name:UnitWord a:UnitWord expected:UnitWord):>int64=>$unsafe {
     let fname=name_of(name)
+    if fname =? "abs" {return quantity_abs(n a expected)}
     let t=prune(ntype(a))
     let base=quantity_base(t)
     let number=quantity_number(a)
@@ -574,6 +575,30 @@ dewy_quantity_call=(n:UnitWord name:UnitWord a:UnitWord expected:UnitWord):>int6
     let turns=quantity_float(number)
     if turns =? 0 {fatal(nodes.ptr[a].pos "{fname} takes an angle counted in an integer, rational or float (found {dt(t)})")}
     runtime_call(n "__{fname}_turns" [turns] T_FLOAT)
+}
+# abs(q) on a physical quantity: rejects temperature points, preserves dimension and display/delta tag.
+quantity_abs=(n:UnitWord a:UnitWord expected:UnitWord):>int64=>$unsafe {
+    let t=prune(ntype(a))
+    if quantity_point(t) {quantity_point_scaled(nodes.ptr[n].pos a t)}
+    let dim=quantity_dimension(t)
+    let tag=quantity_tag(t)
+    let scale=quantity_constant_scale(a)
+    if scale >=? 0 and not (is_int(quantity_base(t)) and not types.ptr[prune(quantity_base(t))].sign) {
+        let q=quantity_scales[scale]
+        if q.numerator not=? (-9223372036854775807 - 1) {
+            let res=quantity_constant(n abs(q.numerator) q.denominator dim expected q.shown)
+            if tag not=? 0 {return quantity_retag(n tag)}
+            return res
+        }
+    }
+    let num=quantity_number(a)
+    add_flag(num NF_CHECKED)
+    nodes.ptr[n].a=int32(bc_ident("abs" nodes.ptr[n].pos))
+    set_list(n [num])
+    check_expr(n quantity_base(expected));
+    let res=quantity_result(n dim)
+    if tag not=? 0 {return quantity_retag(n tag)}
+    res
 }
 intern_quantity_unit=(sym:string num:UnitWord den:UnitWord onum:UnitWord oden:UnitWord):>int64=>{
     qa_intern_quantity_unit(sym num den onum oden)
