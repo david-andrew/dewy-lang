@@ -2,7 +2,8 @@ $runtime_checks
 # Explicit values for the values a generic block declares (D62 Q2, Q3), `f<5>(row)`,
 # `get_grid<5>()`, read where a call gives its explicit generic arguments.
 from p"value_binders.dewy" import (value_binders)
-from p"ast.jo" import (NF_GENERIC NF_SPREAD clone has_flag kid kids kids2 mk nkids nodes set_list)
+from p"ast.jo" import (NF_GENERIC NF_SPREAD clone has_flag kid kids kids2 lists mk nkids nodes set_list)
+from p"node_store.dewy" import (node_list2 node_nlist2)
 from p"checks_builders.dewy" import (bc_call)
 from p"checks_thin_expr.dewy" import (int_intervals nd_elem)
 from p"numeric_library_types.dewy" import (is_nd)
@@ -189,9 +190,13 @@ vb_subtype=(t0:VBWord parent0:VBWord):>bool=>$unsafe {
 # of the parent its type parameter writes. O(type parameters).
 type_bounds_check=(decl:VBWord targs:array<int64> use_pos:VBWord):>void=>$unsafe {
     if not has_flag(decl NF_GENERIC) {return}
-    let ps=kids2(decl)
-    loop i in [0..min(ps.length targs.length)) {
-        let p=VBWord(ps[i])
+    let oe=nodes.ptr[decl].op_ext
+    if (oe >> uint32(8)) =? uint32(0) {return}
+    let nps=VBWord(node_nlist2(oe))
+    let l2=VBWord(node_list2(oe))
+    let lim=if nps <? targs.length {nps} else {targs.length}
+    loop i in [0..lim) {
+        let p=VBWord(lists.ptr[l2 + i])
         if nodes.ptr[p].aux not=? 3 {continue}
         let parent=resolve_binding_type(VBWord(nodes.ptr[p].a))
         if not vb_subtype(targs[i] parent) {
@@ -202,10 +207,14 @@ type_bounds_check=(decl:VBWord targs:array<int64> use_pos:VBWord):>void=>$unsafe
 # A literal argument's type for type parameter id of decl: its default, `3` an int, unless the
 # parameter writes a parent, `<T of int64 | float64>`, whose first member it fits it takes.
 bound_literal=(decl:VBWord id:VBWord a:VBWord dflt:VBWord):>VBWord=>$unsafe {
-    if not has_flag(decl NF_GENERIC) {return dflt}
-    let ps=kids2(decl)
-    if id <? 0 or id >=? ps.length or nodes.ptr[ps[id]].aux not=? 3 {return dflt}
-    let parent=prune(resolve_binding_type(VBWord(nodes.ptr[ps[id]].a)))
+    if not has_flag(decl NF_GENERIC) or id <? 0 {return dflt}
+    let oe=nodes.ptr[decl].op_ext
+    if (oe >> uint32(8)) =? uint32(0) {return dflt}
+    let nps=VBWord(node_nlist2(oe))
+    if id >=? nps {return dflt}
+    let p=VBWord(lists.ptr[VBWord(node_list2(oe)) + id])
+    if nodes.ptr[p].aux not=? 3 {return dflt}
+    let parent=prune(resolve_binding_type(VBWord(nodes.ptr[p].a)))
     if vb_subtype(dflt parent) {return dflt}
     let ms=if is_union(parent) {union_members(parent)} else {[parent]}
     loop m in ms {
@@ -253,16 +262,21 @@ vb_array_leaves=(p0:VBWord a:VBWord @leaves:array<int64>):>VBWord=>$unsafe {
 bound_array_literal=(decl:VBWord p:VBWord a:VBWord @binds:array<int64>):>bool=>$unsafe {
     let ak=nodes.ptr[a].kind
     if not has_flag(decl NF_GENERIC) or (ak not=? 'array' and ak not=? 'matrix') or (ak =? 'array' and nodes.ptr[a].b not=? 0) or nkids(a) =? 0 {return false}
-    let ps=kids2(decl)
+    let oe=nodes.ptr[decl].op_ext
+    if (oe >> uint32(8)) =? uint32(0) {return false}
+    let nps=VBWord(node_nlist2(oe))
+    let l2=VBWord(node_list2(oe))
     let has_bound=false
-    loop tp in ps {if nodes.ptr[tp].aux =? 3 {has_bound=true; break}}
+    loop i in [0..nps) {if nodes.ptr[VBWord(lists.ptr[l2 + i])].aux =? 3 {has_bound=true; break}}
     if not has_bound {return false}
     let leaves:array<int64>=[]
     let id=vb_array_leaves(p a @leaves)
-    if id <? 0 or id >=? ps.length or id >=? binds.length or nodes.ptr[ps[id]].aux not=? 3 or leaves.length =? 0 {return false}
+    if id <? 0 or id >=? nps or id >=? binds.length or leaves.length =? 0 {return false}
+    let tp_node=VBWord(lists.ptr[l2 + id])
+    if nodes.ptr[tp_node].aux not=? 3 {return false}
     let cur=prune(binds.ptr[id])
     if cur not=? 0 and types.ptr[cur].kind not=? 'var' {return false}
-    let parent=prune(resolve_binding_type(VBWord(nodes.ptr[ps[id]].a)))
+    let parent=prune(resolve_binding_type(VBWord(nodes.ptr[tp_node].a)))
     let any_lit=false
     let same_default:VBWord=0
     let uniform=true
@@ -300,9 +314,13 @@ bound_array_literal=(decl:VBWord p:VBWord a:VBWord @binds:array<int64>):>bool=>$
 # the call's refinement check prove or refute the argument. O(type parameters).
 bound_refined_binds=(decl:VBWord @binds:array<int64>):>void=>$unsafe {
     if not has_flag(decl NF_GENERIC) {return}
-    let ps=kids2(decl)
-    loop i in [0..min(ps.length binds.length)) {
-        let p=VBWord(ps[i])
+    let oe=nodes.ptr[decl].op_ext
+    if (oe >> uint32(8)) =? uint32(0) {return}
+    let nps=VBWord(node_nlist2(oe))
+    let l2=VBWord(node_list2(oe))
+    let lim=if nps <? binds.length {nps} else {binds.length}
+    loop i in [0..lim) {
+        let p=VBWord(lists.ptr[l2 + i])
         if nodes.ptr[p].aux not=? 3 {continue}
         let t=prune(binds.ptr[i])
         if t =? 0 {continue}

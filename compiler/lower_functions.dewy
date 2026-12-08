@@ -12,12 +12,12 @@ from p"math_lower.jo" import (math_writes_ready math_has_mutable)
 from p"exact_guards.jo" import (eg_active)
 from p"exact.jo" import (exact_lower_active)
 from p"check.jo" import (want_cpu_flag FK_INIT FK_LAMBDA FK_PARTIAL LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_MUTPARAM LF_PARAM fns locals modules prelude runtime_memeq runtime_streq syms target_arm64 target_wasm want_loop_watch)
-from p"lower.jo" import (HK LK_HELPER LK_INST LowerZero VC_AGG VC_VOID building cond_depth ctl cur_block cur_block_i cur_fn cur_ret env_v find_ids lfuncs loops lop_watch lower_entry lower_epoch lower_has_nops lower_mark_serial lower_planning lower_zeros lpath_ids lpath_parents scope_defers scope_locals sret_v stack_closure_fn tl_cond tl_items tl_nop tl_values zero_ctls zero_state zero_wait)
+from p"lower.jo" import (HK LK_HELPER LK_INST LowerZero VC_AGG VC_VOID building cond_depth ctl cur_block cur_block_i cur_fn cur_ret env_v find_ids lfuncs loops lop_watch lower_entry lower_epoch lower_has_nops lower_mark_serial lower_planning lower_zeros lpath_ids lpath_parents opt_release scope_defers scope_locals sret_v stack_closure_fn tl_cond tl_items tl_nop tl_values zero_ctls zero_state zero_wait)
 from p"icount.jo" import (IC_OWNERSHIP)
 from p"icount_ops.dewy" import (ic_phase ic_restore)
 from p"ir_types.dewy" import (Ins Op)
 from p"ast.jo" import (NF_GLOBAL has_flag kid mk nkids nodes)
-from p"types.jo" import (T_MATH_INT prune talign tkind tsize types)
+from p"types.jo" import (T_MATH_INT fields prune structs talign tkind tsize types)
 from p"type_ops.dewy" import (is_managed)
 from p"ir.jo" import (VI dbg_on ir ir_pos)
 from p"copies.jo" import (copies_on copy_inputs)
@@ -33,7 +33,7 @@ from p"facts.jo" import (fact_storage_cache lower_length_guards positive_epoch)
 from p"facts_index_proofs.dewy" import (lower_length_guard)
 from p"util.jo" import (files intern pos_file pos_in_lib)
 from p"lower_views.dewy" import (find_views param_view_decl)
-from p"lower_group.dewy" import (cur_fn_has_array_local gen_block_stmts gen_return gen_stmt gen_stmt_popping scope_pop try_gen_stmt_pair uq_fn_finish uq_fn_prepare)
+from p"lower_group.dewy" import (cur_fn_has_array_local cur_fn_has_struct_array_local gen_block_stmts gen_return gen_stmt gen_stmt_popping scope_pop try_gen_stmt_pair uq_fn_finish uq_fn_prepare)
 from p"lower_helpers.dewy" import (lower_helper)
 from p"lower_generators.dewy" import (gen_fuse_prepare gen_reset_lower)
 from p"type_constructors.dewy" import (tb_generators_seen)
@@ -120,13 +120,30 @@ lower_inst=(lf:LFnWord f:LFnWord):>void=>$unsafe {
     }
     cur_fn=f
     let has_arr_loc=false
+    let has_sarr_loc=false
     let flocs=fns.ptr[f].locals.ptr
     let nflocs=fns.ptr[f].locals.length
     loop li in [0..nflocs) {
-        let lt=prune(LFnWord(locals.ptr[flocs[li]].type))
-        if types.ptr[lt].kind =? 'array' {has_arr_loc=true; break}
+        let locp=locals.ptr + flocs[li]
+        let lt=prune(LFnWord(locp[0].type))
+        let lk=types.ptr[lt].kind
+        if lk =? 'array' {
+            has_arr_loc=true
+            if has_sarr_loc or not opt_release {break}
+        } else if opt_release and not has_sarr_loc and lk =? 'struct_' {
+            let lfl=LFnWord(locp[0].flags)
+            if (lfl & (LF_ALIAS | LF_CAPTURE | LF_BYREF | LF_ADDR)) =? 0 and ((lfl & LF_PARAM) =? 0 or (lfl & LF_MUTPARAM) not=? 0) {
+                let si=LFnWord(types.ptr[lt].st)
+                let f0=LFnWord(structs.ptr[si].fields)
+                let nf=LFnWord(structs.ptr[si].nfields)
+                loop fi in [0..nf) {
+                    if not fields.ptr[f0 + fi].boxed and types.ptr[prune(LFnWord(fields.ptr[f0 + fi].type))].kind =? 'array' {has_sarr_loc=true; break}
+                }
+            }
+        }
     }
     cur_fn_has_array_local=has_arr_loc
+    cur_fn_has_struct_array_local=has_sarr_loc
     exact_lower_active=exact_owner_has(f)
     eg_active=f <? eg_demanded.length and eg_demanded.ptr[f]
     cur_ret=LFnWord(fns.ptr[f].ret)

@@ -12,8 +12,10 @@ JO.update(jo_doubles({'isolation.jo': {
     'isolation_node_children': 'isolation_node_children = (n: int) -> int: isolation_children(nodes[n].kind)',
     'isolation_intrinsic': 'isolation_intrinsic = (id: IN) -> bool: id != .syscall',
     'ambient_sharing_stable': 'ambient_sharing_stable = (n: int) -> bool: nodes[n].ival != 99',
+    'instance_isolated': 'instance_isolated = (f: int) -> bool: false',
 }}))
 JO['isolation.jo'] = "use 'ast.jo'\nuse 'expr.jo'\nuse 'node_store.dewy'\n" + JO['isolation.jo']
+JO['callback_ops.dewy'] = 'callback_field_target=(e:int64):>[int64 int64]=>[-1 0]\n'
 DRIVER = BASE.split('lp_reset =')[0] + r'''
 fail_children = false
 uq_reset = ():

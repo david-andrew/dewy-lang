@@ -20,7 +20,7 @@ from p"type_constructors.dewy" import (tb_generators_seen tb_packed_seen)
 from p"lower_analysis.dewy" import (assign_rhs_effects borrow_may_change copy_through index_stable lm_change_at lm_resizing_call lpath_key lpath_root may_write_heap may_write_root mentions_local mut_alias_check mut_may_reach path_within place_steps place_text place_var same_var shares_mut_root unchanged_by write_root)
 from p"lower_helpers.dewy" import (field_list fixed_elem_addr fixed_loop_begin fixed_loop_end)
 from p"lower_generators.dewy" import (gen_for_generator gen_fuse_active gen_fuse_brk_scope gen_fuse_init_decl gen_fuse_try_while gen_fuse_yield gen_intrinsic_iter_done gen_intrinsic_iter_value gen_lazy)
-from p"lower.jo" import (once_slots BOX_HDR BuildItem CopyBack FixedPath HK LF_ELEMENTVIEW LF_HELDVIEW LoanCapacity LoopInfo Place VC_AGG VC_FLT VC_INT VC_VOID Val arg_snapshots box_slot building comprehension_push_index cond_depth copy_backs ctl cur_block cur_block_i cur_fn cur_ret env_v fixed_fill_count fixed_fill_exact fixed_fill_push fixed_fill_slot fixed_fill_type fixed_paths fp_bases fp_calls fp_escape fp_kill fp_lambda fp_written frozen held_views loan_capacities loops lower_entry lower_epoch opt_release pinned_box pinned_type scope_defers scope_locals sret_v stack_closure_passed stack_closure_targets tl_items tl_values uniq_locals zero_ctls)
+from p"lower.jo" import (once_slots BOX_HDR BuildItem CopyBack FixedPath HK LF_ELEMENTVIEW LF_HELDVIEW LoanCapacity LoopInfo Place VC_AGG VC_FLT VC_INT VC_VOID Val arg_snapshots box_slot building comprehension_push_index cond_depth copy_backs ctl cur_block cur_block_i cur_fn cur_ret env_v fixed_fill_count fixed_fill_exact fixed_fill_push fixed_fill_slot fixed_fill_type fixed_paths fp_bases fp_calls fp_escape fp_kill fp_lambda fp_written frozen held_views loan_capacities loops lower_entry lower_epoch opt_release pinned_box pinned_type scope_defers scope_locals sret_v stack_closure_passed stack_closure_targets tl_items tl_values uniq_fields uniq_locals zero_ctls)
 from p"expr.jo" import (CV FMT_DEWY IN format_word_inst)
 from p"integer_conversions.dewy" import (int_widens integer_constant)
 from p"vector_swizzles.dewy" import (swizzle_run)
@@ -48,7 +48,7 @@ from p"diagnostic_exit.dewy" import (fatal ice)
 from p"error_display.dewy" import (call_args_text)
 from p"effects.jo" import (effect_contracts effect_policy effects_active)
 from p"callback_specialize.jo" import (callback_calls)
-from p"callback_ops.dewy" import (callback_arg_borrow callback_key callback_local)
+from p"callback_ops.dewy" import (callback_arg_borrow callback_field_target callback_key callback_local)
 from p"lower_closure_borrow.dewy" import (closure_borrow_param)
 from p"copies.jo" import (copies_on copy_bindings copy_explicit)
 from p"copy_ops.dewy" import (copy_capture_ids copy_components copy_consumes copy_error copy_own copy_shared_decl copy_shared_global copy_strict costly_copy own_at)
@@ -89,7 +89,7 @@ from p"refine.jo" import (ref_predicates ref_union_arms refine_active)
 from p"union_conversion_nodes.dewy" import (union_arm_holder)
 from p"refine_metadata.dewy" import (ref_pair_erased ref_storage_contract representation_type)
 from p"refine_ops.dewy" import (ref_gen_check refine_gen refine_gen_args refine_gen_union_standalone)
-from p"lower_uniqueness.dewy" import (fn_uniq_cands uq_calls uq_escaped uq_has_defer uq_lambda uq_returned uq_scan uq_written)
+from p"lower_uniqueness.dewy" import (fn_uniq_cands uq_calls uq_escaped uq_escaped_fields uq_has_defer uq_lambda uq_returned uq_scan uq_written uq_written_fields)
 from p"concurrency.jo" import (concurrency_runtime_needed)
 from p"lower_intrinsics.dewy" import (gen_intrinsic_argv gen_intrinsic_compute_spirv gen_intrinsic_compute_textures gen_intrinsic_embed gen_intrinsic_gpu_kernel gen_intrinsic_shader gen_intrinsic_unreachable gen_intrinsic_zeroed)
 from p"lower_races.dewy" import (in_lib parallel_direct race_check type_as_value)
@@ -1324,41 +1324,54 @@ gen_closure_call=(callee:LGWord args:array<int64> order:array<int64>=[]):>Val=>$
     let selected=nodes.ptr[callee].kind =? 'fnref' and nodes.ptr[callee].aux =? 2
     if selected {source=LGWord(nodes.ptr[callee].a)}
     let target:LGWord=-1
+    let field_kind:LGWord=0
     if nodes.ptr[source].kind =? 'ident' and nodes.ptr[source].aux =? LGI32(1) {
         target=callback_local(LGWord(nodes.ptr[source].sym))
         if target <? 0 {target=stack_closure_target(LGWord(nodes.ptr[source].sym))}
-    }
-    let known=if selected {LGWord(nodes.ptr[callee].sym)} else {target}
-    let cval=gen_expr(source)
-    # A const callable is a saved value: call a temporary copy so its private
-    # state cannot change through the const binding. Explicit shared cells stay shared.
-    let root=place_var(callee)
-    let frozen_value=false
-    if root not=? 0 {
-        if nodes.ptr[root].aux =? LGI32(1) {frozen_value=LGWord(locals.ptr[LGWord(nodes.ptr[root].sym)].flags) & LF_CONST not=? 0}
-        else if nodes.ptr[root].aux =? LGI32(2) {frozen_value=readonly_global(LGWord(nodes.ptr[root].sym))}
-    }
-    if frozen_value {cval=own_at(source cval ft)}
-    borrow(cval ft);
-    # Pin the exact environment when arguments or the callback can replace its
-    # owner. Owned temporaries already stay alive through statement cleanup, and
-    # an unaliased local callable needs no refcount traffic on every invocation.
-    # The invocation-only proof also excludes replacing the owner through args.
-    let wf_callee:LGWord=if closure_write_free(callee ft) {LGWord(-2)} else {LGWord(0)}
-    let pin=target <? 0 and not cval.owned and (root =? 0 or borrow_may_change(callee args -1 wf_callee))
-    if target <? 0 and not cval.owned and not pin and root not=? 0 {
-        let mm:LGWord=LGWord(types.ptr[ft].mutmask)
-        loop i in [0..args.length) and arg in args {
-            if (mm not=? 0 and i <? 64 and (mm & (LGWord(1) << (LGWord(i) & 63))) not=? 0) or may_write_root(arg root) {pin=true}
+    } else if nodes.ptr[source].kind =? 'field' {
+        let [ftgt fk]=callback_field_target(source)
+        if ftgt >=? 0 {
+            target=ftgt
+            field_kind=fk
         }
     }
-    let cv=cval.v
-    if pin {
-        let saved=new_temp(ft)
-        cv=e_slot(saved)
-        e_copy(cv cval.v tsize(ft));
-        retain(e_load(VI cv ptr_size ptr_size) T_STR);
-        reg_temp_slot(saved ft);
+    let known=if selected {LGWord(nodes.ptr[callee].sym)} else {target}
+    let field_no_env=not selected and (field_kind =? 2 or (field_kind =? 1 and fns.ptr[known].caps.length =? 0))
+    let skip_source=field_no_env and plain_read(source)
+    let cv:LGWord=0
+    let wf_callee:LGWord=if closure_write_free(callee ft) {LGWord(-2)} else {LGWord(0)}
+    if not skip_source {
+        let cval=gen_expr(source)
+        # A const callable is a saved value: call a temporary copy so its private
+        # state cannot change through the const binding. Explicit shared cells stay shared.
+        let root=place_var(callee)
+        let frozen_value=false
+        if root not=? 0 {
+            if nodes.ptr[root].aux =? LGI32(1) {frozen_value=LGWord(locals.ptr[LGWord(nodes.ptr[root].sym)].flags) & LF_CONST not=? 0}
+            else if nodes.ptr[root].aux =? LGI32(2) {frozen_value=readonly_global(LGWord(nodes.ptr[root].sym))}
+        }
+        if frozen_value {cval=own_at(source cval ft)}
+        borrow(cval ft);
+        # Pin the exact environment when arguments or the callback can replace its
+        # owner. Owned temporaries already stay alive through statement cleanup, and
+        # an unaliased local callable needs no refcount traffic on every invocation.
+        # The invocation-only proof also excludes replacing the owner through args.
+        let need_pin_check=target <? 0 or (field_kind =? 1 and fns.ptr[target].caps.length >? 0)
+        let pin=need_pin_check and not cval.owned and (root =? 0 or borrow_may_change(callee args -1 wf_callee))
+        if need_pin_check and not cval.owned and not pin and root not=? 0 {
+            let mm:LGWord=LGWord(types.ptr[ft].mutmask)
+            loop i in [0..args.length) and arg in args {
+                if (mm not=? 0 and i <? 64 and (mm & (LGWord(1) << (LGWord(i) & 63))) not=? 0) or may_write_root(arg root) {pin=true}
+            }
+        }
+        cv=cval.v
+        if pin {
+            let saved=new_temp(ft)
+            cv=e_slot(saved)
+            e_copy(cv cval.v tsize(ft));
+            retain(e_load(VI cv ptr_size ptr_size) T_STR);
+            reg_temp_slot(saved ft);
+        }
     }
     let fp:LGWord=0
     if known <? 0 {
@@ -1368,20 +1381,23 @@ gen_closure_call=(callee:LGWord args:array<int64> order:array<int64>=[]):>Val=>$
         e_call_nr2(rt("__panic_nofn") e_daddr(loc_data(nodes.ptr[callee].pos)) e_daddr(str_data(place_text(callee))) -1);
         endc();
     }
-    let env=e_load(VI cv ptr_size ptr_size)
+    let pass_env=not (not selected and field_kind =? 2)
     let rslot:LGWord=-1
     let argv:array<int64>=[]
     if vc(ret) =? VC_AGG {
         rslot=new_temp(ret)
         argv.push(e_slot(rslot));
     }
-    argv.push(env);
+    if pass_env {
+        let env=if field_no_env {e_iconst(0)} else {e_load(VI cv ptr_size ptr_size)}
+        argv.push(env);
+    }
     let pts:array<int64>=[]
     loop i in [0..LGWord(types.ptr[ft].nargs)) {pts.push(targ(ft i));}
     let mark=copy_backs.length
     let snaps=arg_snapshots.length
     call_args(args pts LGWord(types.ptr[ft].mutmask) @argv callee = wf_callee order = order);
-    if refine_active {refine_gen_args(args argv if vc(ret) =? VC_AGG {2} else {1} LGWord(types.ptr[ft].mutmask));}
+    if refine_active {refine_gen_args(args argv (if vc(ret) =? VC_AGG {1} else {0}) + (if pass_env {1} else {0}) LGWord(types.ptr[ft].mutmask));}
     if ib_len_var.length >? 0 {ib_len_clear()}
     let rv=if known >=? 0 {e_call(lf_of_inst(known) argv ret_vt(ret))} else {e_calli(fp argv ret_vt(ret) false)}
     copy_back(mark);
@@ -7013,6 +7029,7 @@ fp_begin=(s:LGWord l:LGWord bound:LGWord place:LGWord):>LGWord=>$unsafe {
     return added
 }
 let cur_fn_has_array_local:bool=true
+let cur_fn_has_struct_array_local:bool=false
 plain_unaliased_local=(e:LGWord):>bool=>$unsafe {
     if e <=? 0 or nodes.ptr[e].kind not=? 'ident' or nodes.ptr[e].aux not=? LGI32(1) {return false}
     let l=LGWord(nodes.ptr[e].sym)
@@ -7050,6 +7067,7 @@ uq_fn_prepare=(body:LGWord):>LGWord=>$unsafe {
 }
 uq_fn_finish=(mark:LGWord):>void=>$unsafe {
     fn_uniq_cands.clear();
+    uniq_fields.clear();
     loop uniq_locals.length >? mark {uniq_locals.pop();}
 }
 note_uniq_id=(l:LGWord):>void=>$unsafe {
@@ -7080,10 +7098,12 @@ uq_fresh_before_loop=(s:LGWord l:LGWord t:LGWord):>bool=>$unsafe {
     false
 }
 uq_begin=(s:LGWord):>LGWord=>$unsafe {
-    if not cur_fn_has_array_local {return 0}
+    if not cur_fn_has_array_local and not cur_fn_has_struct_array_local {return 0}
     uq_written.clear();
     uq_escaped.clear();
     uq_returned.clear();
+    uq_written_fields.clear();
+    uq_escaped_fields.clear();
     uq_has_defer=false
     uq_lambda=false
     uq_calls=false
@@ -7107,7 +7127,33 @@ uq_begin=(s:LGWord):>LGWord=>$unsafe {
         uniq_locals.push(l);
         added += 1;
     }
-    return added
+    let added_fields:LGWord=0
+    if opt_release and cur_fn_has_struct_array_local and uq_written_fields.length >? 0 {
+        loop key in uq_written_fields {
+            let l:LGWord=LGWord(key) >> 24
+            let fi:LGWord=LGWord(key) & 0xFFFFFF
+            if uq_escaped.contains(l) or uq_escaped_fields.contains(key) or (uq_has_defer and uq_returned.contains(l)) or uniq_fields.contains(key) {continue}
+            let st=prune(LGWord(locals.ptr[l].type))
+            if types.ptr[st].kind not=? 'struct_' {continue}
+            let si=LGWord(types.ptr[st].st)
+            if fi <? 0 or fi >=? LGWord(structs.ptr[si].nfields) {continue}
+            let f_abs=LGWord(structs.ptr[si].fields) + fi
+            if fields.ptr[f_abs].boxed {continue}
+            let ft=prune(LGWord(fields.ptr[f_abs].type))
+            if types.ptr[ft].kind not=? 'array' {continue}
+            let fl:LGWord=LGWord(locals.ptr[l].flags)
+            if partition_mode and fl & LF_MUTPARAM not=? 0 {continue}
+            if fl & (LF_ALIAS | LF_CAPTURE | LF_CAPTURED | LF_BYREF | LF_ADDR) not=? 0 or is_shared(l) {continue}
+            if fl & LF_PARAM not=? 0 and fl & LF_MUTPARAM =? 0 {continue}
+            if fl & LF_MUTPARAM not=? 0 and uq_calls {continue}
+            if fl & LF_PARAM =? 0 and not declared_in_scope(l) {continue}
+            layout(st);
+            arr_unique(field_place(f_abs place_addr(local_place(l true) st) true false) ft);
+            uniq_fields.push(key);
+            added_fields += 1;
+        }
+    }
+    return (added_fields << 32) | added
 }
 gen_while=(s:LGWord):>void=>$unsafe {
     if eg_stack.length >? 0 {eg_loop();}

@@ -140,6 +140,9 @@ format_word_finish=(owner:int64):>void=>$unsafe {
     }
 }
 
+let fmt_types2:array<int64>=[]
+let fmt_types3:array<int64>=[]
+
 fmt_part=(part:int64 pos:int64):>void=>$unsafe {
     # Formatting observes the exact result; it is not a fixed-width store.
     # Reveal a fixed-width arithmetic node to mathematical int before overload selection.
@@ -197,7 +200,13 @@ fmt_part=(part:int64 pos:int64):>void=>$unsafe {
         if is_int(t) and nodes.ptr[e].kind =? 'binary' and node_op(nodes.ptr[e].op_ext) =? 61 and spec_bytes.length >? 0 and (spec_bytes[spec_bytes.length - 1] =? b'%' or spec_bytes[spec_bytes.length - 1] =? b'f' or find_byte(spec b'.') >=? 0) {
             warn(nodes.ptr[e].pos "this divides whole numbers, dropping the fraction before it is formatted: `f64(a) / b` keeps it")
         }
-        nodes[part].sym = int32<overflow='wrap'>(resolve_by_types(intern("__fmt_spec") [bt t T_STR] pos true))
+        let ts3=fmt_types3
+        fmt_types3=[]
+        if ts3.length not=? 3 {ts3=[bt t T_STR]}
+        else {ts3.ptr[0]=bt; ts3.ptr[1]=t; ts3.ptr[2]=T_STR}
+        let fn3=resolve_by_types(intern("__fmt_spec") ts3 pos true)
+        if fmt_types3.length =? 0 and ((ts3.ptr as ptr<int64>) - 3)[0] =? 1 {fmt_types3=ts3}
+        nodes[part].sym = int32<overflow='wrap'>(fn3)
         psite_note(part)
     }
     else {
@@ -207,7 +216,13 @@ fmt_part=(part:int64 pos:int64):>void=>$unsafe {
         # The semantic overload is still chosen first; only the bundled default
         # may use a proved word, with no new fixed-width storage obligation.
         if t =? T_MATH_INT and format_word_try(part writer bt pos) {psite_note(part); return}
-        nodes[part].sym = int32<overflow='wrap'>(resolve_by_types(intern(writer) [bt t] pos true))
+        let ts2=fmt_types2
+        fmt_types2=[]
+        if ts2.length not=? 2 {ts2=[bt t]}
+        else {ts2.ptr[0]=bt; ts2.ptr[1]=t}
+        let fn2=resolve_by_types(intern(writer) ts2 pos true)
+        if fmt_types2.length =? 0 and ((ts2.ptr as ptr<int64>) - 3)[0] =? 1 {fmt_types2=ts2}
+        nodes[part].sym = int32<overflow='wrap'>(fn2)
         psite_note(part)
     }
 }

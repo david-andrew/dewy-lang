@@ -92,6 +92,12 @@ ci_get_fn_inst=(decl:CIWord targs:array<int64> use_pos:CIWord):>CIWord=>$unsafe 
     let tlen=targs.length
     let all_concrete=false
     if tlen =? 0 {
+        let mf=CIWord(ci_decls[0].ptr[di].sig.mono_inst)
+        if mf not=? 0 {
+            if ci_fns[0].ptr[mf].ret =? 0 {ensure_ret(mf use_pos)}
+            ci_record_mono(decl di mf)
+            return mf
+        }
         let ilen=ci_decls[0].ptr[di].insts.length
         if ilen >? 0 {
             let ip=ci_decls[0].ptr[di].insts.ptr
@@ -288,7 +294,11 @@ ci_create_fn_inst=(decl:CIWord di:CIWord targs:array<int64> all_concrete:bool us
         ci_fns[0].ptr[f].ret=int32<overflow='wrap'>(ci_input[0].void_type[0])
     }
     instance_attributes(decl f zt use_pos)
-    ci_decls[0].ptr[di].insts.push(f)
+    if tlen =? 0 and ci_decls[0].ptr[di].sig.mono_inst =? 0 {
+        ci_decls[0].ptr[di].sig.mono_inst=int32<overflow='wrap'>(f)
+    } else {
+        ci_decls[0].ptr[di].insts.push(f)
+    }
     if zt.length >? 0 {
         let zlen=zt.length
         let fast_key=not dir_code_any and (zlen =? 1 or (zlen =? 2 and CIWord(zt.ptr[0]) <? 1048576 and CIWord(zt.ptr[1]) <? 1048576))
@@ -358,6 +368,20 @@ ci_get_policy_inst=(decl:CIWord targs:array<int64> use_pos:CIWord):>CIWord=>$uns
             return f
         }
     } else {
+        if targs.length =? 0 {
+            let mf=CIWord(ci_input[0].declarations[0].ptr[di].sig.mono_inst)
+            if mf not=? 0 {
+                let same=true
+                if scoped and (context not=? 0 or dir_code_contexts.length not=? 0) {
+                    let previous=dir_code_contexts.get(mf) ?? 0
+                    same=previous =? context or reuse_static and previous =? 0
+                }
+                if same {
+                    if ci_input[0].functions[0].ptr[mf].ret =? 0 {ensure_ret(mf use_pos)}
+                    return mf
+                }
+            }
+        }
         loop f in ci_input[0].declarations[0].ptr[di].insts {
             let same=ci_input[0].functions[0].ptr[f].targs.length =? targs.length
             if same and scoped and (context not=? 0 or dir_code_contexts.length not=? 0) {

@@ -7,10 +7,12 @@ from tests.support import ROOT, compiler  # noqa: F401
 pytestmark = pytest.mark.nightly
 
 SERVICES = r'''use 'node_store.dewy'
+use 'checker_types.dewy'
 use 'checker_state.dewy'
 use 'ir_types.dewy'
 const NF_GENERIC = 1
 const NF_GLOBAL = 2
+const NF_EXTERN = 4
 const FK_LAMBDA = 1
 const FK_GENERATOR = 5
 const LF_ASSIGNED = 1
@@ -23,6 +25,7 @@ const LF_BYREF = 64
 const LF_MUTPARAM = 128
 const LK_INST = 0
 enum CV: none_, int_, refinement
+enum IN: none_, len, push, pop, reserve, clear, truncate, arrcap, arrdata, panic, assert, static_assert, runtime_assert, print
 enum HK: copy, drop
 struct LFunc:
     kind: int
@@ -37,6 +40,13 @@ lists: i32[]
 lists2: i32[]
 fns: FnInst[] = [FnInst()]
 locals: Local[] = [Local()]
+globals: Global[] = [Global()]
+export_fns: {int: bool} = {}
+fields: Field[]
+structs: StructInfo[] = [StructInfo()]
+variants: Variant[]
+types: TypeInfo[] = [TypeInfo()]
+opt_release = false
 files: SrcFile[] = [SrcFile(false), SrcFile(true)]
 lfuncs: LFunc[] = [LFunc(LK_INST, 0, .copy, 0, "base")]
 ir: IrFn
@@ -53,7 +63,12 @@ pos_file = (pos: int) -> int: if pos >= 1000: 1 else: 0
 closure_env_shareable = (f: int) -> bool: not unshareable.has(f)
 closure_borrow_param = (f: int, i: int) -> bool: not no_borrow.has(f * 100 + i)
 lf_of_inst = (f: int) -> int: 5000 + f
+inst_mutmask = (f: int) -> int: 0
 plain_read = (n: int) -> bool: not effectful.has(n)
+prune = (t: int) -> int: t
+targ = (t: int, i: int) -> int: 0
+type_eq = (a: int, b: int) -> bool: a == b
+ntype = (n: int) -> int: 0
 '''
 
 DRIVER = r'''
@@ -282,9 +297,9 @@ def test_callback_twins(compiler, tmp_path, release):  # noqa: F811
     state = (ROOT / 'compiler/callback_specialize.jo').read_text()
     state = state[state.index('callback_calls: {'):]
     output = compare_narrow(compiler, tmp_path, release,
-                            ('node_store', 'checker_state', 'ir_types', 'callback_ops'), DRIVER,
+                            ('node_store', 'checker_types', 'checker_state', 'ir_types', 'callback_ops'), DRIVER,
                             doubles={'services.jo': SERVICES, 'callback_specialize.jo': state},
-                            services=('ast', 'check', 'expr', 'ir', 'lower', 'lower_closure_borrow', 'lower_closures', 'lower_primitives', 'lower_views', 'util'))
+                            services=('ast', 'check', 'expr', 'expression_types', 'ir', 'lower', 'lower_closure_borrow', 'lower_closures', 'lower_primitives', 'lower_views', 'types', 'util'))
     assert output.endswith(b'callback ok\n')
     for text in (b'f12_callback', b'count ', b'calls 5'):
         assert text in output, text

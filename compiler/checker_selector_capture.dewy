@@ -32,7 +32,31 @@ index_update_path=(n:SelectorCaptureWord):>array<int64>=>{
 compound_selector_capture=(s:SelectorCaptureWord):>SelectorCaptureWord=>{
     if node_op(nodes[s].op_ext) =? 47 or has_flag(s NF_BROADCAST) or has_flag(s NF_INDEX_CAPTURED) {return 0}
     let lhs=SelectorCaptureWord(nodes[s].a)
-    if nodes[lhs].kind not=? 'index' and nodes[lhs].kind not=? 'field' {return 0}
+    let lk=nodes[lhs].kind
+    if lk not=? 'index' and lk not=? 'field' {return 0}
+    let need_capture=false
+    let scan=lhs
+    loop true {
+        let sk=nodes[scan].kind
+        if sk not=? 'field' and sk not=? 'index' {break}
+        if sk =? 'index' and not has_flag(scan NF_LIB_INDEX) {
+            let b=SelectorCaptureWord(nodes[scan].b)
+            if b not=? 0 {
+                let bk=nodes[b].kind
+                if bk not=? 'range' and bk not=? 'hole' and compound_selector_runs(b) {need_capture=true; break}
+            } else {
+                let nk=nkids(scan)
+                loop ki in [0..nk) {
+                    let sel=kid(scan ki)
+                    let sk2=nodes[sel].kind
+                    if sk2 not=? 'range' and sk2 not=? 'hole' and compound_selector_runs(sel) {need_capture=true; break}
+                }
+                if need_capture {break}
+            }
+        }
+        scan=SelectorCaptureWord(nodes[scan].a)
+    }
+    if not need_capture {return 0}
     let pos=nodes[s].pos
     let stmts:array<int64>=[]
     let path=index_update_path(lhs)
@@ -74,13 +98,18 @@ compound_selector_capture=(s:SelectorCaptureWord):>SelectorCaptureWord=>{
 # Each dictionary's receiver copy contains at most the preceding path.
 # Plain RHSs retain the existing single-lookup compound update.
 map_update_capture=(lhs:SelectorCaptureWord rhs:SelectorCaptureWord @before:array<int64>):>void=>{
-    if nodes[lhs].kind not=? 'field' and nodes[lhs].kind not=? 'index' {return}
-    let path=index_update_path(lhs)
+    let lk=nodes[lhs].kind
+    if lk not=? 'field' and lk not=? 'index' {return}
     let found=false
-    loop part in path {
-        if map_place_index(part) {found=true}
+    let scan=lhs
+    loop true {
+        let sk=nodes[scan].kind
+        if sk not=? 'field' and sk not=? 'index' {break}
+        if map_place_index(scan) {found=true; break}
+        scan=SelectorCaptureWord(nodes[scan].a)
     }
     if not found or not compound_selector_runs(rhs) {return}
+    let path=index_update_path(lhs)
     let i=SelectorCaptureWord(path.length) - 1
     loop i >=? 0 {
         let part=path[i]

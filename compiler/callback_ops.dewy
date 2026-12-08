@@ -1,16 +1,18 @@
 $runtime_checks
 
 from p"ast.jo" import nkids2
-from p"ast.jo" import (NF_GENERIC NF_GLOBAL has_flag kid kid2 lists nkids nodes)
+from p"ast.jo" import (NF_EXTERN NF_GENERIC NF_GLOBAL has_flag kid kid2 lists nkids nodes)
 from p"callback_specialize.jo" import (callback_calls callback_counts callback_targets callback_versions)
-from p"check.jo" import (FK_GENERATOR FK_LAMBDA LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURED LF_EXPOSED LF_MUTPARAM LF_SHARED fns locals)
-from p"expr.jo" import (CV)
+from p"check.jo" import (FK_GENERATOR FK_LAMBDA LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURED LF_EXPOSED LF_MUTPARAM LF_SHARED export_fns fns globals locals)
+from p"expr.jo" import (CV IN)
+from p"expression_types.dewy" import (ntype)
 from p"ir.jo" import (ir)
-from p"lower.jo" import (HK LFunc LK_INST lfuncs)
+from p"lower.jo" import (HK LFunc LK_INST lfuncs opt_release)
 from p"lower_closure_borrow.dewy" import (closure_borrow_param stack_closure_params)
 from p"lower_closures.dewy" import (closure_env_shareable)
-from p"lower_primitives.dewy" import (lf_of_inst)
+from p"lower_primitives.dewy" import (inst_mutmask lf_of_inst)
 from p"lower_views.dewy" import (plain_read)
+from p"types.jo" import (fields prune structs targ type_eq types variants)
 from p"util.jo" import (files pos_file)
 from p"node_store.dewy" import (node_d node_nlist2)
 
@@ -152,12 +154,345 @@ callback_scan=(n:CallbackWord caller:CallbackWord known:dict<int64 int64> depth:
         callback_calls[callback_key(caller_lf n)]=lf
     }
 }
+# Whole-program single-target closure-field devirtualization (release only).
+# Demand-driven O(N): runs only when at least one struct has a callable field.
+# Per absolute field index in `fields`:
+#   cb_field_kind: 0=unseen, 1=lambda (has_env), 2=fnref (no env), 3=poisoned.
+let cb_field_kind:array<uint8>=[]
+let cb_field_target:array<int64>=[]
+let cb_field_any:bool=false
+let cb_struct_cand:array<uint8>=[]
+let cb_type_poisoned:array<uint8>=[]
+let cb_cand_live:CallbackWord=0
+
+cb_fn_base=(t0:CallbackWord):>CallbackWord=>$unsafe {
+    let t=prune(t0)
+    if types.ptr[t].kind =? 'callable' {t=prune(CallbackWord(types.ptr[t].elem))}
+    t
+}
+
+cb_poison_struct=(si:CallbackWord):>void=>$unsafe {
+    if si <=? 0 or si >=? cb_struct_cand.length or cb_struct_cand.ptr[si] not=? uint8(1) {return}
+    cb_struct_cand.ptr[si]=uint8(2)
+    cb_cand_live -= 1
+    let f0=CallbackWord(structs.ptr[si].fields)
+    let nf=CallbackWord(structs.ptr[si].nfields)
+    loop i in [0..nf) {cb_field_kind.ptr[f0 + i]=uint8(3)}
+}
+
+cb_poison_type=(t0:CallbackWord):>void=>$unsafe {
+    if cb_cand_live <=? 0 or t0 <=? 0 {return}
+    let t=t0
+    if t <? cb_type_poisoned.length and cb_type_poisoned.ptr[t] not=? uint8(0) {return}
+    t=prune(t0)
+    if t <=? 0 or t >=? cb_type_poisoned.length {return}
+    if cb_type_poisoned.ptr[t] not=? uint8(0) {return}
+    cb_type_poisoned.ptr[t]=uint8(1)
+    let tp=types.ptr + t
+    let k=tp[0].kind
+    if k =? 'struct_' {
+        let si=CallbackWord(tp[0].st)
+        cb_poison_struct(si)
+        let f0=CallbackWord(structs.ptr[si].fields)
+        let nf=CallbackWord(structs.ptr[si].nfields)
+        loop i in [0..nf) {cb_poison_type(CallbackWord(fields.ptr[f0 + i].type))}
+    } else if k =? 'enum_' {
+        let si=CallbackWord(tp[0].st)
+        if structs.ptr[si].union_ {
+            let nt=CallbackWord(structs.ptr[si].ntargs)
+            loop i in [0..nt) {cb_poison_type(targ(t i))}
+        } else {
+            let v0=CallbackWord(structs.ptr[si].variants)
+            let nv=CallbackWord(structs.ptr[si].nvariants)
+            loop vi in [0..nv) {
+                let vf0=CallbackWord(variants.ptr[v0 + vi].fields)
+                let vnf=CallbackWord(variants.ptr[v0 + vi].nfields)
+                loop fi in [0..vnf) {cb_poison_type(CallbackWord(fields.ptr[vf0 + fi].type))}
+            }
+        }
+    } else if k =? 'tuple' {
+        let na=CallbackWord(tp[0].nargs)
+        loop i in [0..na) {cb_poison_type(targ(t i))}
+    } else if k =? 'array' or k =? 'fixed' or k =? 'opt' or k =? 'ptr' or k =? 'refined' or k =? 'box' or k =? 'secret' or k =? 'generator' {
+        if tp[0].elem not=? 0 {cb_poison_type(CallbackWord(tp[0].elem))}
+    }
+}
+
+cb_record_field_write=(f_abs:CallbackWord ft:CallbackWord arg0:CallbackWord):>void=>$unsafe {
+    if cb_field_kind.ptr[f_abs] =? uint8(3) {return}
+    let arg=arg0
+    loop arg >? 0 and nodes.ptr[arg].kind =? 'conv' and (nodes.ptr[arg].aux =? int32(int64(CV.refinement)) or nodes.ptr[arg].aux =? int32(int64(CV.none_))) {arg=CallbackWord(nodes.ptr[arg].a)}
+    if arg <=? 0 {cb_field_kind.ptr[f_abs]=uint8(3); return}
+    let ak=nodes.ptr[arg].kind
+    if ak =? 'lambda' and not has_flag(arg NF_GENERIC) {
+        let f=CallbackWord(nodes.ptr[arg].sym)
+        if f >? 0 and f <? fns.length and fns.ptr[f].state =? 2 and fns.ptr[f].body not=? 0 and fns.ptr[f].kind not=? FK_GENERATOR and not fns.ptr[f].cabi and fns.ptr[f].has_env {
+            let cur=cb_field_kind.ptr[f_abs]
+            if cur =? uint8(0) {
+                cb_field_kind.ptr[f_abs]=uint8(1)
+                cb_field_target.ptr[f_abs]=f
+                return
+            }
+            if cur =? uint8(1) and cb_field_target.ptr[f_abs] =? f {return}
+        }
+    } else if ak =? 'fnref' and nodes.ptr[arg].aux =? int32(0) {
+        let f=CallbackWord(nodes.ptr[arg].sym)
+        if f >? 0 and f <? fns.length and fns.ptr[f].state =? 2 and fns.ptr[f].body not=? 0 and fns.ptr[f].kind not=? FK_GENERATOR and not fns.ptr[f].cabi and not fns.ptr[f].has_env {
+            let d=CallbackWord(fns.ptr[f].decl)
+            let na=CallbackWord(types.ptr[ft].nargs)
+            if (d =? 0 or not has_flag(d NF_EXTERN)) and fns.ptr[f].params.length =? na and type_eq(CallbackWord(fns.ptr[f].ret) CallbackWord(types.ptr[ft].elem)) and inst_mutmask(f) =? CallbackWord(types.ptr[ft].mutmask) {
+                let ok=true
+                loop pi in [0..na) {
+                    if not type_eq(CallbackWord(locals.ptr[fns.ptr[f].params.ptr[pi]].type) targ(ft pi)) {ok=false; break}
+                }
+                if ok {
+                    let cur=cb_field_kind.ptr[f_abs]
+                    if cur =? uint8(0) {
+                        cb_field_kind.ptr[f_abs]=uint8(2)
+                        cb_field_target.ptr[f_abs]=f
+                        return
+                    }
+                    if cur =? uint8(2) and cb_field_target.ptr[f_abs] =? f {return}
+                }
+            }
+        }
+    }
+    cb_field_kind.ptr[f_abs]=uint8(3)
+}
+
+cb_poison_field_arg=(arg:CallbackWord):>void=>$unsafe {
+    if arg <=? 0 {return}
+    let a=arg
+    loop a >? 0 and nodes.ptr[a].kind =? 'field' {
+        let bt=prune(ntype(CallbackWord(nodes.ptr[a].a)))
+        if types.ptr[bt].kind =? 'struct_' {cb_poison_struct(CallbackWord(types.ptr[bt].st))}
+        a=CallbackWord(nodes.ptr[a].a)
+    }
+}
+
+cb_field_intrinsic_safe=(id:IN):>bool=>{
+    id =? IN.len or id =? IN.push or id =? IN.pop or id =? IN.reserve or id =? IN.clear or id =? IN.truncate or id =? IN.arrcap or id =? IN.arrdata or id =? IN.panic or id =? IN.assert or id =? IN.static_assert or id =? IN.runtime_assert or id =? IN.print
+}
+
+cb_field_scan_nodes=(@fn_mut:array<uint8>):>void=>$unsafe {
+    let nn=CallbackWord(nodes.length)
+    let np=nodes.ptr
+    let tp=types.ptr
+    let sp=structs.ptr
+    let fp=fields.ptr
+    let lp=locals.ptr
+    let ccp=cb_struct_cand.ptr
+    let ncc=CallbackWord(cb_struct_cand.length)
+    let fmp=fn_mut.ptr
+    let nfm=CallbackWord(fn_mut.length)
+    loop n in [CallbackWord(1)..nn) {
+        if cb_cand_live <=? 0 {return}
+        let nd=np + n
+        let k=nd[0].kind
+        match k {
+            <'call'> => {
+                let aux=nd[0].aux
+                if aux =? int32(2) {
+                    let nt=CallbackWord(nd[0].type)
+                    if nt >? 0 {
+                        let t=prune(nt)
+                        if tp[t].kind =? 'struct_' {
+                            let si=CallbackWord(tp[t].st)
+                            let f0=CallbackWord(sp[si].fields)
+                            let nf=CallbackWord(sp[si].nfields)
+                            let nk=CallbackWord(nd[0].nlist)
+                            let is_cand=si >? 0 and si <? ncc and ccp[si] =? uint8(1)
+                            loop fi in [0..nf) {
+                                let f_abs=f0 + fi
+                                let ft=cb_fn_base(CallbackWord(fp[f_abs].type))
+                                let arg=if fi <? nk {kid(n fi)} else {0}
+                                if is_cand and not fp[f_abs].boxed and tp[ft].kind =? 'fn_' {
+                                    cb_record_field_write(f_abs ft arg)
+                                } else if arg =? 0 {
+                                    cb_poison_type(CallbackWord(fp[f_abs].type))
+                                }
+                            }
+                        }
+                    }
+                } else if aux =? int32(0) {
+                    let f=CallbackWord(nd[0].sym)
+                    if f >? 0 and f <? nfm and fmp[f] not=? uint8(0) {
+                        let mm=inst_mutmask(f)
+                        let nk=CallbackWord(nd[0].nlist)
+                        let lim=if nk <? 64 {nk} else {64}
+                        loop i in [0..lim) {
+                            if (mm & (CallbackWord(1) << i)) not=? 0 {
+                                let arg=kid(n i)
+                                if np[arg].kind =? 'field' {cb_poison_field_arg(arg)}
+                            }
+                        }
+                    }
+                } else if aux =? int32(1) {
+                    let ca=CallbackWord(nd[0].a)
+                    if ca >? 0 and np[ca].type >? 0 {
+                        let ft=cb_fn_base(CallbackWord(np[ca].type))
+                        let mm=CallbackWord(tp[ft].mutmask)
+                        if mm not=? 0 {
+                            let nk=CallbackWord(nd[0].nlist)
+                            let lim=if nk <? 64 {nk} else {64}
+                            loop i in [0..lim) {
+                                if (mm & (CallbackWord(1) << i)) not=? 0 {
+                                    let arg=kid(n i)
+                                    if np[arg].kind =? 'field' {cb_poison_field_arg(arg)}
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            <'assign'> => {
+                let lhs=CallbackWord(nd[0].a)
+                if lhs >? 0 {
+                    let lk=np[lhs].kind
+                    if lk =? 'field' {
+                        let fa=CallbackWord(np[lhs].a)
+                        if fa >? 0 and np[fa].type >? 0 {
+                            let bt=prune(CallbackWord(np[fa].type))
+                            if tp[bt].kind =? 'struct_' {
+                                let si=CallbackWord(tp[bt].st)
+                                if si >? 0 and si <? ncc and ccp[si] =? uint8(1) {
+                                    let f_abs=CallbackWord(sp[si].fields) + CallbackWord(np[lhs].aux)
+                                    let ft=cb_fn_base(CallbackWord(fp[f_abs].type))
+                                    if not fp[f_abs].boxed and tp[ft].kind =? 'fn_' {
+                                        cb_record_field_write(f_abs ft CallbackWord(nd[0].b))
+                                    }
+                                }
+                            }
+                        }
+                    } else if lk =? 'index' {
+                        let ia=CallbackWord(np[lhs].a)
+                        if ia >? 0 and np[ia].type >? 0 {
+                            let bt=prune(CallbackWord(np[ia].type))
+                            if tp[bt].kind =? 'ptr' and np[lhs].type >? 0 {cb_poison_type(CallbackWord(np[lhs].type))}
+                        }
+                    }
+                }
+            }
+            <'vardecl'> => {
+                if nd[0].b =? 0 {
+                    if nd[0].type >? 0 {cb_poison_type(CallbackWord(nd[0].type))}
+                } else if nd[0].nlist =? 0 and (CallbackWord(nd[0].flags) & NF_GLOBAL) =? 0 {
+                    let l=CallbackWord(nd[0].sym)
+                    if l >=? 0 and l <? locals.length and (CallbackWord(lp[l].flags) & LF_ALIAS) not=? 0 and np[CallbackWord(nd[0].b)].kind =? 'field' {
+                        cb_poison_field_arg(CallbackWord(nd[0].b))
+                    }
+                }
+            }
+            <'addr'> => {
+                let a=CallbackWord(nd[0].a)
+                if a >? 0 {
+                    if np[a].type >? 0 {cb_poison_type(CallbackWord(np[a].type))}
+                    if np[a].kind =? 'field' {cb_poison_field_arg(a)}
+                }
+            }
+            <'cast'> => {
+                if nd[0].type >? 0 {cb_poison_type(CallbackWord(nd[0].type))}
+                let a=CallbackWord(nd[0].a)
+                if a >? 0 and np[a].type >? 0 {cb_poison_type(CallbackWord(np[a].type))}
+            }
+            <'intrinsic'> => {
+                let id=nd[0].aux as IN
+                if not cb_field_intrinsic_safe(id) {
+                    if nd[0].type >? 0 {cb_poison_type(CallbackWord(nd[0].type))}
+                    let l0=CallbackWord(nd[0].list)
+                    let nk=CallbackWord(nd[0].nlist)
+                    let lp0=lists.ptr
+                    loop i in [0..nk) {
+                        let arg=CallbackWord(lp0[l0 + i])
+                        if arg >? 0 and np[arg].type >? 0 {cb_poison_type(CallbackWord(np[arg].type))}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+cb_field_devirt_prepare=():>void=>$unsafe {
+    cb_field_any=false
+    cb_cand_live=0
+    cb_field_kind.clear()
+    cb_field_target.clear()
+    cb_struct_cand.clear()
+    cb_type_poisoned.clear()
+    if not opt_release or structs.length <=? 1 or fields.length <=? 0 {return}
+    cb_struct_cand=fill(uint8(0) structs.length)
+    loop si in [1..structs.length) {
+        let sp=structs.ptr + si
+        if sp[0].union_ or sp[0].soa_ or sp[0].nfields <=? 0 {continue}
+        let f0=CallbackWord(sp[0].fields)
+        let nf=CallbackWord(sp[0].nfields)
+        loop i in [0..nf) {
+            let fp=fields.ptr + (f0 + i)
+            if not fp[0].boxed and types.ptr[cb_fn_base(CallbackWord(fp[0].type))].kind =? 'fn_' {
+                cb_struct_cand.ptr[si]=uint8(1)
+                cb_cand_live += 1
+                break
+            }
+        }
+    }
+    if cb_cand_live =? 0 {cb_struct_cand.clear(); return}
+    cb_field_kind=fill(uint8(0) fields.length)
+    cb_field_target=fill(int64(0) fields.length)
+    cb_type_poisoned=fill(uint8(0) types.length)
+    loop g in [1..globals.length) {
+        if cb_cand_live <=? 0 {break}
+        let d=CallbackWord(globals.ptr[g].decl)
+        if d =? 0 or nodes.ptr[d].b =? 0 {cb_poison_type(CallbackWord(globals.ptr[g].type))}
+    }
+    loop ef in export_fns {
+        if cb_cand_live <=? 0 {break}
+        if ef >? 0 and ef <? fns.length {
+            loop p in fns.ptr[ef].params {cb_poison_type(CallbackWord(locals.ptr[p].type))}
+        }
+    }
+    let fn_mut:array<uint8>=fill(uint8(0) fns.length)
+    loop f in [1..fns.length) {
+        if cb_cand_live <=? 0 {break}
+        let d=CallbackWord(fns.ptr[f].decl)
+        if d not=? 0 and has_flag(d NF_EXTERN) {
+            cb_poison_type(CallbackWord(fns.ptr[f].ret))
+            loop p in fns.ptr[f].params {cb_poison_type(CallbackWord(locals.ptr[p].type))}
+        } else if fns.ptr[f].state =? 2 and inst_mutmask(f) not=? 0 {
+            fn_mut.ptr[f]=uint8(1)
+        }
+    }
+    if cb_cand_live >? 0 {cb_field_scan_nodes(@fn_mut)}
+    if cb_cand_live >? 0 {
+        loop i in [0..cb_field_kind.length) {
+            let fk=cb_field_kind.ptr[i]
+            if fk =? uint8(1) or fk =? uint8(2) {cb_field_any=true; break}
+        }
+    }
+    cb_struct_cand.clear()
+    cb_type_poisoned.clear()
+}
+
+# Returns [target_fn kind] where kind is 1 (lambda/has_env) or 2 (fnref/no_env), or [-1 0].
+callback_field_target=(e:CallbackWord):>[int64 int64]=>$unsafe {
+    if not cb_field_any or e <=? 0 or nodes.ptr[e].kind not=? 'field' {return [-1 0]}
+    let bt=prune(ntype(CallbackWord(nodes.ptr[e].a)))
+    if types.ptr[bt].kind not=? 'struct_' {return [-1 0]}
+    let si=CallbackWord(types.ptr[bt].st)
+    let f_abs=CallbackWord(structs.ptr[si].fields) + CallbackWord(nodes.ptr[e].aux)
+    if f_abs <? 0 or f_abs >=? cb_field_kind.length {return [-1 0]}
+    let fk=cb_field_kind.ptr[f_abs]
+    if fk =? uint8(1) or fk =? uint8(2) {return [cb_field_target.ptr[f_abs] int64(fk)]}
+    [-1 0]
+}
+
 callback_prepare=():>void=>$unsafe {
     callback_calls.clear()
     callback_targets.clear()
     callback_versions.clear()
     callback_counts.clear()
     stack_closure_params.clear()
+    cb_field_devirt_prepare()
     let lambda_files:array<bool>=fill(false files.length)
     let has_lambda=false
     loop f in [0..fns.length) {

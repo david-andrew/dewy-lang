@@ -5,7 +5,7 @@ from p"checker_narrow_writes.dewy" import (alias_global)
 from p"expression_types.dewy" import (ntype)
 
 from p"lower_scalars.dewy" import (all_const)
-from p"lower.jo" import (BOX_HDR LF_ELEMENTVIEW LF_HELDVIEW VC_AGG VC_INT comprehension_push_index cur_fn fixed_paths held_views hv_bad hv_cand hv_given hv_lambda opt_release scope_locals uniq_globals uniq_locals)
+from p"lower.jo" import (BOX_HDR LF_ELEMENTVIEW LF_HELDVIEW VC_AGG VC_INT comprehension_push_index cur_fn fixed_paths held_views hv_bad hv_cand hv_given hv_lambda opt_release scope_locals uniq_fields uniq_globals uniq_locals)
 from p"expr.jo" import (IN)
 from p"check.jo" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_PARAM LF_SHARED fns global_ids globals init_fns locals modules)
 from p"ast.jo" import (NF_ALIASDECL NF_COMPREHENSION NF_EXTERN NF_GLOBAL NF_INBOUNDS NF_INCLUSIVE NF_MUT NF_RDONLY NF_STEP add_flag clear_flag has_flag kid kid2 kids lists mk nkids nkids2 nodes set_list)
@@ -393,7 +393,10 @@ declared_in_scope=(l:LVWord):>bool=>$unsafe {
     return false
 }
 uq_end=(n:LVWord):>void=>$unsafe {
-    loop _ in [0..n) {uniq_locals.pop();}
+    let nl=n & 0xFFFFFFFF
+    let nf=n >> 32
+    loop _ in [0..nl) {uniq_locals.pop();}
+    loop _ in [0..nf) {uniq_fields.pop();}
 }
 ug_fresh=(n:LVWord t:LVWord):>bool=>$unsafe {
     if n =? 0 {return true}
@@ -1471,6 +1474,12 @@ is_uniq_array=(e:LVWord):>bool=>$unsafe {
             return uniq_locals.contains(r) or (r <? ug_param_uniq.length and ug_param_uniq.ptr[r])
         }
         return nodes.ptr[e].aux =? int32<overflow='wrap'>(2) and r <? uniq_globals.length and uniq_globals.ptr[r]
+    }
+    if k =? 'field' and uniq_fields.length >? 0 {
+        let a:LVWord=LVWord(nodes.ptr[e].a)
+        if a >? 0 and nodes.ptr[a].kind =? 'ident' and nodes.ptr[a].aux =? int32<overflow='wrap'>(1) {
+            return uniq_fields.contains((LVWord(nodes.ptr[a].sym) << 24) | LVWord(nodes.ptr[e].aux))
+        }
     }
     if k =? 'index' and ug_ptr_uniq.length >? 0 and nodes.ptr[e].aux =? 0 {
         let a:LVWord=LVWord(nodes.ptr[e].a)

@@ -1,18 +1,26 @@
 $runtime_checks
 
 from p"ast.jo" import (nodes nkids nkids2 kid kid2)
+from p"callback_ops.dewy" import (callback_field_target)
 from p"check.jo" import (locals LF_ELEMALIAS)
 from p"expr.jo" import (IN)
-from p"isolation_ops.dewy" import (isolation_children isolation_node_children isolation_intrinsic ambient_sharing_stable)
+from p"isolation_ops.dewy" import (isolation_children isolation_node_children isolation_intrinsic ambient_sharing_stable instance_isolated)
 # Node.aux retains its existing symbol-kind encoding (local 1, global 2).
 UQWord:type=int64<overflow='wrap'>
 let uq_written:array<int64>=[]
 let uq_escaped:array<int64>=[]
 let uq_returned:array<int64>=[]
+let uq_written_fields:array<int64>=[]
+let uq_escaped_fields:array<int64>=[]
 let uq_has_defer=false
 let uq_lambda=false
 let uq_calls=false
 let fn_uniq_cands:array<int64>=[]
+uq_call_isolated=(n:UQWord):>bool=>$unsafe {
+    if nodes.ptr[n].kind not=? 'call' or nodes.ptr[n].aux not=? int32(1) {return false}
+    let [ftgt _]=callback_field_target(UQWord(nodes.ptr[n].a))
+    ftgt >? 0 and instance_isolated(ftgt)
+}
 uq_intrinsic_ok=(id:IN):>bool=>$unsafe {
     isolation_intrinsic(id) or id =? IN.setlen or id =? IN.arrdata or id =? IN.memcpy or id =? IN.memset or id =? IN.panic or id =? IN.assert or id =? IN.static_assert or id =? IN.runtime_assert
 }
@@ -39,7 +47,7 @@ uq_scan=(n:UQWord ctx:UQWord):>void=>$unsafe {
             return
         }
     }
-    if not uq_calls and not ambient_sharing_stable(n) {uq_calls=true}
+    if not uq_calls and not ambient_sharing_stable(n) and not uq_call_isolated(n) {uq_calls=true}
     if k =? 'ident' {
         if nodes.ptr[n].aux =? 1 {
             let l=UQWord(nodes.ptr[n].sym)
@@ -59,7 +67,13 @@ uq_scan=(n:UQWord ctx:UQWord):>void=>$unsafe {
         return
     }
     if k =? 'field' {
-        uq_scan(UQWord(nodes.ptr[n].a) 1)
+        let base=UQWord(nodes.ptr[n].a)
+        if base >? 0 and nodes.ptr[base].kind =? 'ident' and nodes.ptr[base].aux =? int32(1) {
+            let key=(UQWord(nodes.ptr[base].sym) << 24) | UQWord(nodes.ptr[n].aux)
+            if ctx =? 2 {uq_written_fields.push(key)}
+            else if ctx =? 0 {uq_escaped_fields.push(key)}
+        }
+        uq_scan(base 1)
         return
     }
     if k =? 'assign' {

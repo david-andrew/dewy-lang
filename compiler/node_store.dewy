@@ -277,6 +277,7 @@ call_waits_bind=(f:<(node:int64):>int64>):>int64=>{
 }
 node_noinline_noop=():>void=>{}
 let node_noinline_hook:<():>void>=@node_noinline_noop
+let ast_zero_sh:uint64=uint64(1)
 let ast_zero_cap:NodeWord=-1
 let ast_zero_hi:NodeWord=0
 
@@ -286,6 +287,7 @@ node_mark_os_zeroed=(@store:array<Node>):>void=>$unsafe {
         let sh=(sp as ptr<int64>) - 3
         if sh[0] =? 1 {
             let c=NodeWord(sh[2])
+            ast_zero_sh=uint64(sh as uint64)
             ast_zero_cap=c
             ast_zero_hi=c
         }
@@ -299,7 +301,7 @@ node_zero_truncate=(@store:array<Node> mark:int64):>void=>$unsafe {
         let sp=store.ptr
         if sp not=? (uint64(0) as ptr<Node>) {
             let sh=(sp as ptr<int64>) - 3
-            if NodeWord(sh[2]) =? ast_zero_cap and sh[0] =? 1 {
+            if (sh as uint64) =? ast_zero_sh and sh[0] =? 1 {
                 mem_set((sp + m) as ptr<uint8> 0 int64(old_len - m) * size_of<Node>)
             }
         }
@@ -309,8 +311,9 @@ node_zero_truncate=(@store:array<Node> mark:int64):>void=>$unsafe {
 
 node_mk_slow=(@store:array<Node> kind:NK pos:int64):>int64=>$unsafe {
     # Indirect dispatch keeps this cold growth path out-of-line so node_mk/mk stay tiny.
+    let old_sp=store.ptr
+    let is_main=old_sp not=? (uint64(0) as ptr<Node>) and (((old_sp as ptr<int64>) - 3) as uint64) =? ast_zero_sh
     let old_cap=NodeWord(cap(store))
-    let is_main=ast_zero_cap >? 0 and old_cap =? ast_zero_cap
     let oc=NodeWord(store.length)
     if oc >=? old_cap {
         let nc:NodeWord=if oc <? 128 {128} else {oc * 2}
@@ -327,11 +330,12 @@ node_mk_slow=(@store:array<Node> kind:NK pos:int64):>int64=>$unsafe {
         if sh[0] =? 1 {
             let c=NodeWord(sh[2])
             let next=oc + 1
-            if c not=? ast_zero_cap or next >=? ast_zero_hi {
+            if (sh as uint64) not=? ast_zero_sh or next >=? ast_zero_hi {
                 let end_=if next + 64 <=? c {next + 64} else {c}
                 if end_ >? next {
                     mem_set((sp + next) as ptr<uint8> 0 int64(end_ - next) * size_of<Node>)
                 }
+                ast_zero_sh=uint64(sh as uint64)
                 ast_zero_cap=c
                 ast_zero_hi=end_
             }
@@ -357,11 +361,12 @@ node_mk_main_slow=(@store:array<Node> kind:NK pos:int64):>int64=>$unsafe {
         if sh[0] =? 1 {
             let c=NodeWord(sh[2])
             let next=oc + 1
-            if c not=? ast_zero_cap or next >=? ast_zero_hi {
+            if (sh as uint64) not=? ast_zero_sh or next >=? ast_zero_hi {
                 let end_=if next + 64 <=? c {next + 64} else {c}
                 if end_ >? next {
                     mem_set((sp + next) as ptr<uint8> 0 int64(end_ - next) * size_of<Node>)
                 }
+                ast_zero_sh=uint64(sh as uint64)
                 ast_zero_cap=c
                 ast_zero_hi=end_
             }
@@ -374,7 +379,7 @@ node_mk=(@store:array<Node> kind:NK pos:int64):>int64=>$unsafe {
     let sp=store.ptr
     let sh=(sp as ptr<int64>) - 3
     let idx=NodeWord(sh[1])
-    if NodeWord(sh[2]) =? ast_zero_cap and idx <? ast_zero_hi {
+    if (sh as uint64) =? ast_zero_sh and idx <? ast_zero_hi {
         sh[1]=int64(idx + 1)
         let dst=sp + idx
         dst[0].kind=kind
