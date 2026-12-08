@@ -1,0 +1,64 @@
+# Dewy's prelude: interactive standard input (`readl`, `console.input`, `console.input_int`,
+# `console.input_float`), backed by the Dewy terminal line editor when stdin is a terminal
+# and plain cancelable reads when stdin is piped or redirected.
+from p"@lib/std/line_editor.dewy" import (LineEditor read_line_interactive stdin_is_tty)
+
+__readl_line_prompted = (prompt:string):>string | Canceled | FileError | none => {
+    if not __task_stdin_acquire() {return Canceled}
+    defer __task_stdin_release()
+    if __task_canceled() {return Canceled}
+    if stdin_is_tty() and not __task_stdin_buffered() {
+        let ed = LineEditor[history = __task_stdin_history_get()]
+        let result = read_line_interactive(@ed prompt __LINE_LIMIT)
+        __task_stdin_history_set(ed.history)
+        return result
+    }
+    __task_stdin_plain_line(prompt)
+}
+
+__readl_failure = (result:string | Canceled | FileError | none):>InputFailure => {
+    if result is? Canceled {return Canceled}
+    if result is? FileError {return result}
+    EndOfInput[]
+}
+
+__readl_prompted = (prompt:string):>string | InputFailure => {
+    let result = __readl_line_prompted(prompt)
+    if result is? string {return result}
+    __readl_failure(result)
+}
+
+# Read one line of standard input without its line break (prints prompt first when given).
+# Provides interactive line editing when standard input is a terminal.
+readl = (prompt:string = ""):>string | InputFailure => __readl_prompted(prompt)
+
+# Console interactive input helpers (reached as console.input, console.input_int, console.input_float).
+__console_input = (prompt:string = ""):>string | InputFailure => __readl_prompted(prompt)
+
+__console_input_int = (prompt:string = ""):>int64 | InputFailure => {
+    loop true {
+        let result = __readl_line_prompted(prompt)
+        if result is? string {
+            let text = trim(result)
+            let parsed = int64(text)
+            if parsed is? int64 {return parsed}
+            printl("'{text}' is not a whole number: try again")
+        } else {
+            return __readl_failure(result)
+        }
+    }
+    EndOfInput[]
+}
+
+__console_input_float = (prompt:string = ""):>float64 | InputFailure => {
+    loop true {
+        let result = __readl_line_prompted(prompt)
+        if result is? string {
+            let parsed = float64(trim(result))
+            if parsed is? float64 {return parsed}
+        } else {
+            return __readl_failure(result)
+        }
+    }
+    EndOfInput[]
+}

@@ -1,0 +1,1051 @@
+# Reusable interactive terminal line editor for standard input (and future REPL multiline).
+# Activated only when standard input is a terminal; piped or redirected input reads plainly
+# with no escape codes. Terminal mode is always restored via defer on exit, Ctrl+C, or Ctrl+D.
+
+LineWord:type = int64<overflow='wrap'>
+
+const __LE_EOF:int64 = -1
+const __LE_CANCELED:int64 = -2
+const __LE_ERROR:int64 = -3
+const __LE_ESC:int64 = -10
+const __LE_UP:int64 = -11
+const __LE_DOWN:int64 = -12
+const __LE_RIGHT:int64 = -13
+const __LE_LEFT:int64 = -14
+const __LE_HOME:int64 = -15
+const __LE_END:int64 = -16
+const __LE_DELETE:int64 = -17
+const __LE_WORD_LEFT:int64 = -18
+const __LE_WORD_RIGHT:int64 = -19
+const __LE_DEL_WORD_BACK:int64 = -20
+const __LE_DEL_WORD_FWD:int64 = -21
+const __LE_CTRL_ENTER:int64 = -22
+const __LE_NONE:int64 = -99
+
+$unsafe
+if $target.os =? 'windows' {
+    $extern(name='GetStdHandle' lib='kernel32')
+    __le_get_std_handle = (which:uint32):>ptr<uint8>
+    $extern(name='GetConsoleMode' lib='kernel32')
+    __le_get_console_mode = (h:ptr<uint8> mode:ptr<uint32>):>int32
+    $extern(name='SetConsoleMode' lib='kernel32')
+    __le_set_console_mode = (h:ptr<uint8> mode:uint32):>int32
+    $extern(name='ReadConsoleW' lib='kernel32')
+    __le_read_console_w = (h:ptr<uint8> buf:ptr<uint16> n:uint32 got:ptr<uint32> ctl:ptr<uint8>):>int32
+    $extern(name='WaitForSingleObject' lib='kernel32')
+    __le_wait_single = (h:ptr<uint8> ms:uint32):>uint32
+}
+
+LineEditor:type = [
+    history:array<string> = []
+    max_history:int64 = 500
+    buf:array<uint8> = []
+    cursor:int64 = 0
+    prompt:string = ""
+    prompt_cols:int64 = 0
+    hist_idx:int64 = -1
+    draft:string = ""
+    searching:bool = false
+    search_query:string = ""
+    search_idx:int64 = -1
+    search_saved:string = ""
+    search_saved_cursor:int64 = 0
+]
+
+LineTty:type = [
+    orig:array<uint8> = []
+    win_in:uint32 = uint32(0)
+    win_out:uint32 = uint32(0)
+    win_out_ok:bool = false
+    active:bool = false
+    err:int64 = 0
+]
+
+# Whether standard input is attached to an interactive terminal.
+stdin_is_tty = ():>bool => $unsafe {
+    if $target =? 'wasm32' {return false}
+    else if $target.os =? 'windows' {
+        let m:array<uint32> = [uint32(0)]
+        return __le_get_console_mode(__le_get_std_handle(uint32(0xFFFFFFF6)) m.ptr) not=? 0
+    }
+    else {
+        let b:array<uint8> = fill(uint8(0) 64)
+        return syscall(16 0 0x5401 b.ptr) =? 0
+    }
+}
+
+__le_write_bytes = (@bytes:array<uint8>):>void => $unsafe {
+    if bytes.length >? 0 {__write_fd(1 bytes.ptr bytes.length);}
+}
+
+__le_write_str = (s:string):>void => $unsafe {
+    let bs = s as array<uint8>
+    if bs.length >? 0 {__write_fd(1 bs.ptr bs.length);}
+}
+
+__le_tty_enter = (@tty:LineTty):>bool => $unsafe {
+    if $target =? 'wasm32' {return false}
+    else if $target.os =? 'windows' {
+        let hin = __le_get_std_handle(uint32(0xFFFFFFF6))
+        let mi:array<uint32> = [uint32(0)]
+        if __le_get_console_mode(hin mi.ptr) =? 0 {return false}
+        tty.win_in = mi[0]
+        # Clear PROCESSED_INPUT(1) | LINE_INPUT(2) | ECHO_INPUT(4); enable VT input (0x200).
+        let raw_in = (mi[0] & uint32(0xFFFFFFF8)) | uint32(0x200)
+        if __le_set_console_mode(hin raw_in) =? 0 {return false}
+        let hout = __le_get_std_handle(uint32(0xFFFFFFF5))
+        let mo:array<uint32> = [uint32(0)]
+        if __le_get_console_mode(hout mo.ptr) not=? 0 {
+            tty.win_out = mo[0]
+            tty.win_out_ok = true
+            __le_set_console_mode(hout mo[0] | uint32(5));
+        }
+        tty.active = true
+        return true
+    }
+    else {
+        let orig:array<uint8> = fill(uint8(0) 64)
+        if syscall(16 0 0x5401 orig.ptr) not=? 0 {return false}
+        let raw:array<uint8> = fill(uint8(0) 64)
+        loop i in [0..64) {raw.ptr[i] = orig.ptr[i]}
+        # Clear ICRNL (0x100) and IXON (0x400) in iflag (bytes 0..3).
+        raw.ptr[1] = raw.ptr[1] & uint8(0xFA)
+        # Clear ISIG (0x1), ICANON (0x2), ECHO (0x8) in lflag (bytes 12..15).
+        raw.ptr[12] = raw.ptr[12] & uint8(0xF4)
+        # Clear IEXTEN (0x8000) in lflag byte 13 so Ctrl+V/etc. pass straight through on Linux.
+        if $target.os =? 'linux' {
+            raw.ptr[13] = raw.ptr[13] & uint8(0x7F)
+        }
+        # VTIME = 0 (cc[5] = byte 22), VMIN = 1 (cc[6] = byte 23).
+        raw.ptr[22] = uint8(0)
+        raw.ptr[23] = uint8(1)
+        if syscall(16 0 0x5402 raw.ptr) not=? 0 {return false}
+        tty.orig = orig
+        tty.active = true
+        return true
+    }
+}
+
+__le_tty_leave = (@tty:LineTty):>void => $unsafe {
+    if not tty.active {return}
+    tty.active = false
+    if $target =? 'wasm32' {return}
+    else if $target.os =? 'windows' {
+        __le_set_console_mode(__le_get_std_handle(uint32(0xFFFFFFF6)) tty.win_in);
+        if tty.win_out_ok {
+            __le_set_console_mode(__le_get_std_handle(uint32(0xFFFFFFF5)) tty.win_out);
+        }
+    }
+    else {
+        if tty.orig.length >=? 64 {
+            syscall(16 0 0x5402 tty.orig.ptr);
+        }
+    }
+}
+
+# Wait for input on stdin up to timeout_ms (-1 to wait until ready or canceled).
+# Returns 1 if readable, 0 on timeout, __LE_CANCELED if canceled, < 0 on error.
+__le_poll_in = (timeout_ms:int64):>int64 => $unsafe {
+    if $target =? 'wasm32' {return -1}
+    else if $target.os =? 'windows' {
+        let hin = __le_get_std_handle(uint32(0xFFFFFFF6))
+        if timeout_ms >=? 0 {
+            if __task_canceled() {return __LE_CANCELED}
+            let r = __le_wait_single(hin uint32<overflow='wrap'>(timeout_ms))
+            if r =? uint32(0) {return 1}
+            return 0
+        }
+        loop true {
+            if __task_canceled() {return __LE_CANCELED}
+            let r = __le_wait_single(hin uint32(50))
+            if r =? uint32(0) {return 1}
+            if r not=? uint32(258) {return -1}
+        }
+        -1
+    }
+    else {
+        let pfd:array<uint8> = [uint8(0) uint8(0) uint8(0) uint8(0) uint8(1) uint8(0) uint8(0) uint8(0)]
+        if timeout_ms >=? 0 {
+            loop true {
+                if __task_canceled() {return __LE_CANCELED}
+                let r = syscall(7 pfd.ptr 1 timeout_ms)
+                if r =? -4 {continue}
+                if r <? 0 {return r}
+                if r =? 0 {return 0}
+                return 1
+            }
+        }
+        loop true {
+            if __task_canceled() {return __LE_CANCELED}
+            let r = syscall(7 pfd.ptr 1 50)
+            if r =? -4 {continue}
+            if r <? 0 {return r}
+            if r >? 0 {return 1}
+        }
+        -1
+    }
+}
+
+# Read one raw byte on Unix (or __LE_EOF, __LE_CANCELED, __LE_ERROR with tty.err set, __LE_NONE on timeout).
+__le_read_byte = (@tty:LineTty wait_ms:int64):>int64 => $unsafe {
+    if $target =? 'wasm32' or $target.os =? 'windows' {return __LE_EOF}
+    else {
+        let ready = __le_poll_in(wait_ms)
+        if ready =? 0 {return __LE_NONE}
+        if ready =? __LE_CANCELED {return __LE_CANCELED}
+        if ready <? 0 {
+            tty.err = ready
+            return __LE_ERROR
+        }
+        let b:array<uint8> = [uint8(0)]
+        loop true {
+            if __task_canceled() {return __LE_CANCELED}
+            let r = __read_fd(0 b.ptr 1)
+            if r =? -4 {continue}
+            if r =? 0 {return __LE_EOF}
+            if r <? 0 {
+                tty.err = r
+                return __LE_ERROR
+            }
+            return int64(b.ptr[0])
+        }
+        __LE_EOF
+    }
+}
+
+# Read one Unicode scalar (or raw byte < 128) on Windows console via ReadConsoleW.
+__le_win_read_scalar = (@tty:LineTty wait_ms:int64):>int64 => $unsafe {
+    if $target.os =? 'windows' {
+        if wait_ms >=? 0 {
+            let ready = __le_poll_in(wait_ms)
+            if ready =? 0 {return __LE_NONE}
+            if ready =? __LE_CANCELED {return __LE_CANCELED}
+            if ready <? 0 {return __LE_EOF}
+        }
+        if __task_canceled() {return __LE_CANCELED}
+        let hin = __le_get_std_handle(uint32(0xFFFFFFF6))
+        let w:array<uint16> = [uint16(0) uint16(0)]
+        let k:array<uint32> = [uint32(0)]
+        let nil = uint64(0) as ptr<uint8>
+        if __le_read_console_w(hin w.ptr uint32(1) k.ptr nil) =? 0 or k.ptr[0] =? uint32(0) {
+            return __LE_EOF
+        }
+        let c = LineWord(w.ptr[0])
+        if c >=? 0xD800 and c <=? 0xDBFF {
+            if __le_read_console_w(hin w.ptr + 1 uint32(1) k.ptr nil) not=? 0 and k.ptr[0] =? uint32(1) {
+                c = 0x10000 + ((c - 0xD800) << 10) + (LineWord(w.ptr[1]) - 0xDC00)
+            }
+        }
+        return int64(c)
+    }
+    else {return __LE_EOF}
+}
+
+# Read one logical key or Unicode scalar from the terminal.
+__le_read_key = (@tty:LineTty):>int64 => {
+    if $target.os =? 'windows' {
+        let c = __le_win_read_scalar(@tty -1)
+        if c <? 0 {return c}
+        if c not=? 27 {return c}
+        return __le_read_escape_win(@tty)
+    }
+    else {
+        let b0 = __le_read_byte(@tty -1)
+        if b0 <? 0 {return b0}
+        if b0 =? 27 {return __le_read_escape_unix(@tty)}
+        if b0 <? 0x80 {return b0}
+        return __le_read_utf8_rest(@tty b0)
+    }
+}
+
+__le_read_utf8_rest = (@tty:LineTty b0:int64):>int64 => {
+    let count:LineWord = 1
+    let scalar:LineWord = LineWord(b0)
+    let minimum:LineWord = 0
+    if b0 >=? 0xC2 and b0 <=? 0xDF {
+        scalar = LineWord(b0 & 0x1F)
+        count = 2
+        minimum = 0x80
+    } else if b0 >=? 0xE0 and b0 <=? 0xEF {
+        scalar = LineWord(b0 & 0x0F)
+        count = 3
+        minimum = 0x800
+    } else if b0 >=? 0xF0 and b0 <=? 0xF4 {
+        scalar = LineWord(b0 & 0x07)
+        count = 4
+        minimum = 0x10000
+    } else {
+        return __LE_NONE
+    }
+    loop i in [1..int64(count)) {
+        let bi = __le_read_byte(@tty 50)
+        if bi <? 0 {return __LE_NONE}
+        if bi <? 0x80 or bi >? 0xBF {return __LE_NONE}
+        scalar = (scalar << 6) | LineWord(bi & 0x3F)
+    }
+    if scalar <? minimum or scalar >? 0x10FFFF or (scalar >=? 0xD800 and scalar <=? 0xDFFF) {
+        return __LE_NONE
+    }
+    int64(scalar)
+}
+
+__le_decode_csi = (params:array<uint8> final:int64):>int64 => {
+    let p0:LineWord = -1
+    let p1:LineWord = -1
+    let p2:LineWord = -1
+    let slot:LineWord = 0
+    let val:LineWord = 0
+    let has_digit = false
+    loop ch_u8 in params {
+        let ch = LineWord(ch_u8)
+        if ch >=? 48 and ch <=? 57 {
+            val = val * 10 + (ch - 48)
+            has_digit = true
+        } else if ch =? 59 {
+            if has_digit {
+                if slot =? 0 {p0 = val}
+                else if slot =? 1 {p1 = val}
+                else if slot =? 2 {p2 = val}
+            }
+            slot += 1
+            val = 0
+            has_digit = false
+        }
+    }
+    if has_digit {
+        if slot =? 0 {p0 = val}
+        else if slot =? 1 {p1 = val}
+        else if slot =? 2 {p2 = val}
+    }
+    # Modifier: in CSI 1;5D -> p1==5 (Ctrl), p1==3 (Alt); in CSI 5D -> p0==5 (rxvt/old).
+    let mod = if p1 <? 0 and p0 >? 1 and (final =? 67 or final =? 68) {p0} else {p1}
+    if final =? 65 {return __LE_UP}
+    if final =? 66 {return __LE_DOWN}
+    if final =? 67 {
+        if mod =? 3 or mod =? 5 {return __LE_WORD_RIGHT}
+        return __LE_RIGHT
+    }
+    if final =? 68 {
+        if mod =? 3 or mod =? 5 {return __LE_WORD_LEFT}
+        return __LE_LEFT
+    }
+    if final =? 72 {return __LE_HOME}
+    if final =? 70 {return __LE_END}
+    if final =? 117 {
+        # CSI u (Kitty / fixterms): 13;5u is Ctrl+Enter.
+        if p0 =? 13 and p1 =? 5 {return __LE_CTRL_ENTER}
+        return __LE_NONE
+    }
+    if final =? 126 {
+        if p0 =? 1 or p0 =? 7 {return __LE_HOME}
+        if p0 =? 4 or p0 =? 8 {return __LE_END}
+        if p0 =? 3 {
+            if p1 =? 3 or p1 =? 5 {return __LE_DEL_WORD_FWD}
+            return __LE_DELETE
+        }
+        if p0 =? 27 and p1 =? 5 and p2 =? 13 {return __LE_CTRL_ENTER}
+        return __LE_NONE
+    }
+    __LE_NONE
+}
+
+__le_decode_ss3 = (ch:int64):>int64 => {
+    if ch =? 65 {return __LE_UP}
+    if ch =? 66 {return __LE_DOWN}
+    if ch =? 67 {return __LE_RIGHT}
+    if ch =? 68 {return __LE_LEFT}
+    if ch =? 72 {return __LE_HOME}
+    if ch =? 70 {return __LE_END}
+    __LE_NONE
+}
+
+__le_decode_alt = (ch:int64):>int64 => {
+    if ch =? 98 or ch =? 66 {return __LE_WORD_LEFT}       # Alt+b / Alt+B
+    if ch =? 102 or ch =? 70 {return __LE_WORD_RIGHT}     # Alt+f / Alt+F
+    if ch =? 100 or ch =? 68 {return __LE_DEL_WORD_FWD}   # Alt+d / Alt+D
+    if ch =? 127 or ch =? 8 {return __LE_DEL_WORD_BACK}   # Alt+Backspace
+    __LE_NONE
+}
+
+__le_read_escape_unix = (@tty:LineTty):>int64 => {
+    let b1 = __le_read_byte(@tty 25)
+    if b1 =? __LE_NONE {return __LE_ESC}
+    if b1 <? 0 {return b1}
+    if b1 =? 91 {  # '[' -> CSI sequence
+        let params:array<uint8> = []
+        loop i in [0..32) {
+            let c = __le_read_byte(@tty 50)
+            if c <? 0 {return __LE_NONE}
+            if c >=? 0x40 and c <=? 0x7E {
+                return __le_decode_csi(params c)
+            }
+            params.push(uint8<overflow='wrap'>(c))
+        }
+        return __LE_NONE
+    }
+    if b1 =? 79 {  # 'O' -> SS3 sequence
+        let b2 = __le_read_byte(@tty 50)
+        if b2 <? 0 {return __LE_NONE}
+        return __le_decode_ss3(b2)
+    }
+    __le_decode_alt(b1)
+}
+
+__le_read_escape_win = (@tty:LineTty):>int64 => {
+    let b1 = __le_win_read_scalar(@tty 25)
+    if b1 =? __LE_NONE {return __LE_ESC}
+    if b1 <? 0 {return b1}
+    if b1 =? 91 {
+        let params:array<uint8> = []
+        loop i in [0..32) {
+            let c = __le_win_read_scalar(@tty 50)
+            if c <? 0 {return __LE_NONE}
+            if c >=? 0x40 and c <=? 0x7E {
+                return __le_decode_csi(params c)
+            }
+            if c <? 128 {params.push(uint8<overflow='wrap'>(c))}
+        }
+        return __LE_NONE
+    }
+    if b1 =? 79 {
+        let b2 = __le_win_read_scalar(@tty 50)
+        if b2 <? 0 {return __LE_NONE}
+        return __le_decode_ss3(b2)
+    }
+    __le_decode_alt(b1)
+}
+
+# ---------------- UTF-8, grapheme clusters and terminal display width ----------------
+
+__le_push_utf8 = (@out:array<uint8> cp0:int64):>void => {
+    let cp = LineWord(cp0)
+    if cp <? 0x80 {
+        out.push(uint8<overflow='wrap'>(cp))
+    } else if cp <? 0x800 {
+        out.push(uint8<overflow='wrap'>(0xC0 | (cp >> 6)))
+        out.push(uint8<overflow='wrap'>(0x80 | (cp & 0x3F)))
+    } else if cp <? 0x10000 {
+        out.push(uint8<overflow='wrap'>(0xE0 | (cp >> 12)))
+        out.push(uint8<overflow='wrap'>(0x80 | ((cp >> 6) & 0x3F)))
+        out.push(uint8<overflow='wrap'>(0x80 | (cp & 0x3F)))
+    } else {
+        out.push(uint8<overflow='wrap'>(0xF0 | (cp >> 18)))
+        out.push(uint8<overflow='wrap'>(0x80 | ((cp >> 12) & 0x3F)))
+        out.push(uint8<overflow='wrap'>(0x80 | ((cp >> 6) & 0x3F)))
+        out.push(uint8<overflow='wrap'>(0x80 | (cp & 0x3F)))
+    }
+}
+
+__le_decode_scalar_at = (s:string pos:int64):>int64 => {
+    let bs = s as array<uint8>
+    let n = bs.length
+    if pos <? 0 or pos >=? n {return 0}
+    let b0 = LineWord(bs[pos])
+    if b0 <? 0x80 {return int64(b0)}
+    if b0 >=? 0xC2 and b0 <=? 0xDF and pos + 1 <? n {
+        return int64(((b0 & 0x1F) << 6) | LineWord(bs[pos + 1] & uint8(0x3F)))
+    }
+    if b0 >=? 0xE0 and b0 <=? 0xEF and pos + 2 <? n {
+        return int64(((b0 & 0x0F) << 12) | (LineWord(bs[pos + 1] & uint8(0x3F)) << 6) | LineWord(bs[pos + 2] & uint8(0x3F)))
+    }
+    if b0 >=? 0xF0 and b0 <=? 0xF4 and pos + 3 <? n {
+        return int64(((b0 & 0x07) << 18) | (LineWord(bs[pos + 1] & uint8(0x3F)) << 12) | (LineWord(bs[pos + 2] & uint8(0x3F)) << 6) | LineWord(bs[pos + 3] & uint8(0x3F)))
+    }
+    int64(b0)
+}
+
+__le_utf8_step = (s:string pos:int64):>int64 => {
+    let bs = s as array<uint8>
+    let n = bs.length
+    if pos <? 0 or pos >=? n {return pos}
+    let b0 = LineWord(bs[pos])
+    if b0 <? 0x80 {return int64(LineWord(pos) + 1)}
+    if b0 >=? 0xC2 and b0 <=? 0xDF and pos + 2 <=? n {return int64(LineWord(pos) + 2)}
+    if b0 >=? 0xE0 and b0 <=? 0xEF and pos + 3 <=? n {return int64(LineWord(pos) + 3)}
+    if b0 >=? 0xF0 and b0 <=? 0xF4 and pos + 4 <=? n {return int64(LineWord(pos) + 4)}
+    int64(LineWord(pos) + 1)
+}
+
+# Grapheme boundary immediately before byte offset pos0 (0 when pos0 <= 0).
+__le_grapheme_prev = (s:string pos0:int64):>int64 => {
+    let n = (s as array<uint8>).length
+    let pos = if pos0 >? n {n} else {pos0}
+    if pos <=? 0 {return 0}
+    let c = __GraphemeCursor[]
+    let prev:int64 = 0
+    loop c.offset <? pos {
+        prev = c.offset
+        let next = __grapheme_next(s @c)
+        if next <=? prev {
+            c.offset = int64(LineWord(prev) + 1)
+            next = c.offset
+        }
+        if next >=? pos {return prev}
+    }
+    prev
+}
+
+# Grapheme boundary immediately after byte offset pos0 (byte length when pos0 >= byte length).
+__le_grapheme_next = (s:string pos0:int64):>int64 => {
+    let n = (s as array<uint8>).length
+    let pos = if pos0 <? 0 {int64(0)} else {pos0}
+    if pos >=? n {return n}
+    let c = __GraphemeCursor[]
+    loop c.offset <? n {
+        let before = c.offset
+        let next = __grapheme_next(s @c)
+        if next <=? before {
+            c.offset = int64(LineWord(before) + 1)
+            next = c.offset
+        }
+        if next >? pos {return next}
+    }
+    n
+}
+
+# Approximate terminal column width of a Unicode scalar (0 combining/control, 2 wide/emoji, 1 narrow).
+__le_scalar_width = (cp:int64):>int64 => {
+    if cp <? 0x20 or (cp >=? 0x7F and cp <? 0xA0) {return 0}
+    if cp <? 0x7F {return 1}
+    # Combining marks, zero-width joiners, variation selectors, soft hyphen.
+    if cp =? 0x00AD or cp =? 0x200B or cp =? 0x200C or cp =? 0x200D or cp =? 0xFEFF {return 0}
+    if (cp >=? 0x0300 and cp <=? 0x036F) or (cp >=? 0x1AB0 and cp <=? 0x1AFF) {return 0}
+    if (cp >=? 0x1DC0 and cp <=? 0x1DFF) or (cp >=? 0x20D0 and cp <=? 0x20FF) {return 0}
+    if (cp >=? 0xFE00 and cp <=? 0xFE0F) or (cp >=? 0xFE20 and cp <=? 0xFE2F) {return 0}
+    if cp >=? 0xE0100 and cp <=? 0xE01EF {return 0}
+    # East Asian Wide / Fullwidth (CJK, Hangul, Kana, fullwidth forms).
+    if cp >=? 0x1100 and cp <=? 0x115F {return 2}
+    if cp =? 0x2329 or cp =? 0x232A {return 2}
+    if cp >=? 0x2E80 and cp <=? 0x303E {return 2}
+    if cp >=? 0x3041 and cp <=? 0x33FF {return 2}
+    if cp >=? 0x3400 and cp <=? 0x4DBF {return 2}
+    if cp >=? 0x4E00 and cp <=? 0xA4CF {return 2}
+    if cp >=? 0xA960 and cp <=? 0xA97C {return 2}
+    if cp >=? 0xAC00 and cp <=? 0xD7A3 {return 2}
+    if cp >=? 0xF900 and cp <=? 0xFAFF {return 2}
+    if cp >=? 0xFE10 and cp <=? 0xFE19 {return 2}
+    if cp >=? 0xFE30 and cp <=? 0xFE6B {return 2}
+    if cp >=? 0xFF01 and cp <=? 0xFF60 {return 2}
+    if cp >=? 0xFFE0 and cp <=? 0xFFE6 {return 2}
+    if cp >=? 0x20000 and cp <=? 0x3FFFD {return 2}
+    # Emoji & pictographic presentation blocks.
+    if cp >=? 0x1F1E6 and cp <=? 0x1F1FF {return 2}
+    if cp >=? 0x1F300 and cp <=? 0x1FAFF {return 2}
+    if cp =? 0x1F004 or cp =? 0x1F0CF or cp =? 0x1F18E {return 2}
+    if (cp >=? 0x1F191 and cp <=? 0x1F19A) or (cp >=? 0x1F201 and cp <=? 0x1F251) {return 2}
+    if cp =? 0x231A or cp =? 0x231B or (cp >=? 0x23E9 and cp <=? 0x23EC) or cp =? 0x23F0 or cp =? 0x23F3 {return 2}
+    if cp =? 0x25FD or cp =? 0x25FE or cp =? 0x2614 or cp =? 0x2615 {return 2}
+    if (cp >=? 0x2648 and cp <=? 0x2653) or cp =? 0x267F or cp =? 0x2693 or cp =? 0x26A1 {return 2}
+    if cp =? 0x26AA or cp =? 0x26AB or cp =? 0x26BD or cp =? 0x26BE or cp =? 0x26C4 or cp =? 0x26C5 {return 2}
+    if cp =? 0x26CE or cp =? 0x26D4 or cp =? 0x26EA or cp =? 0x26F2 or cp =? 0x26F3 or cp =? 0x26F5 {return 2}
+    if cp =? 0x26FA or cp =? 0x26FD or cp =? 0x2705 or cp =? 0x270A or cp =? 0x270B or cp =? 0x2728 {return 2}
+    if cp =? 0x274C or cp =? 0x274E or (cp >=? 0x2753 and cp <=? 0x2755) or cp =? 0x2757 {return 2}
+    if (cp >=? 0x2795 and cp <=? 0x2797) or cp =? 0x27B0 or cp =? 0x27BF {return 2}
+    if cp =? 0x2B1B or cp =? 0x2B1C or cp =? 0x2B50 or cp =? 0x2B55 {return 2}
+    1
+}
+
+# Display column width of a single grapheme cluster s[start..end_).
+__le_cluster_width = (s:string start:int64 end_:int64):>int64 => {
+    if start >=? end_ {return 0}
+    let cp0 = __le_decode_scalar_at(s start)
+    let w = __le_scalar_width(cp0)
+    # Variation selector-16 (U+FE0F) forces emoji (width 2) presentation;
+    # Regional indicator pairs occupy 2 cells total, not 4.
+    let p = __le_utf8_step(s start)
+    loop p <? end_ {
+        let cp = __le_decode_scalar_at(s p)
+        if cp =? 0xFE0F and w =? 1 {w = 2}
+        let next = __le_utf8_step(s p)
+        if next <=? p {break}
+        p = next
+    }
+    w
+}
+
+# Terminal column width of s[0..end_byte0), skipping ANSI CSI escape sequences.
+__le_display_width = (s:string end_byte0:int64):>int64 => {
+    let bs = s as array<uint8>
+    let end_byte = if end_byte0 >? bs.length {bs.length} else {end_byte0}
+    if end_byte <=? 0 {return 0}
+    let cols:LineWord = 0
+    let c = __GraphemeCursor[]
+    loop c.offset <? end_byte {
+        let start = c.offset
+        # Skip ANSI CSI escape sequence (e.g. colored prompts).
+        if start >=? 0 and start <? bs.length and bs[start] =? uint8(27) and start + 1 <? end_byte and start + 1 <? bs.length and bs[start + 1] =? uint8(91) {
+            let p = start + 2
+            loop p <? end_byte and p <? bs.length {
+                let ch = int64(bs[p])
+                p = int64(LineWord(p) + 1)
+                if ch >=? 0x40 and ch <=? 0x7E {break}
+            }
+            c = __GraphemeCursor[]
+            c.offset = p
+            continue
+        }
+        let next = __grapheme_next(s @c)
+        if next <=? start {
+            c.offset = int64(LineWord(start) + 1)
+            next = c.offset
+        }
+        if next >? end_byte {next = end_byte}
+        cols += LineWord(__le_cluster_width(s start next))
+    }
+    int64(cols)
+}
+
+__le_is_space_at = (s:string pos:int64):>bool => {
+    let cp = __le_decode_scalar_at(s pos)
+    cp =? 32 or cp =? 9 or cp =? 0x00A0 or cp =? 0x3000
+}
+
+__le_is_word_at = (s:string pos:int64):>bool => {
+    let cp = __le_decode_scalar_at(s pos)
+    if (cp >=? 48 and cp <=? 57) or (cp >=? 65 and cp <=? 90) or (cp >=? 97 and cp <=? 122) or cp =? 95 {
+        return true
+    }
+    if cp >=? 0x80 and cp not=? 0x00A0 and cp not=? 0x3000 {return true}
+    false
+}
+
+# ---------------- Buffer editing operations ----------------
+
+__le_set_text = (@ed:LineEditor text:string):>void => {
+    let bs = text as array<uint8>
+    let out:array<uint8> = []
+    out.reserve(bs.length)
+    loop b in bs {out.push(b)}
+    ed.buf = out
+    ed.cursor = bs.length
+}
+
+__le_insert_scalar = (@ed:LineEditor cp:int64 limit:int64):>bool => {
+    let enc:array<uint8> = []
+    __le_push_utf8(@enc cp)
+    let old_len = ed.buf.length
+    let add = enc.length
+    if int64(LineWord(old_len) + LineWord(add)) >? limit {return false}
+    let cur = if ed.cursor <? 0 {int64(0)} else if ed.cursor >? old_len {old_len} else {ed.cursor}
+    let out:array<uint8> = []
+    out.reserve(int64(LineWord(old_len) + LineWord(add)))
+    loop i in [0..cur) {
+        if i <? old_len {out.push(ed.buf[i])}
+    }
+    loop b in enc {out.push(b)}
+    loop i in [cur..old_len) {
+        if i >=? 0 {out.push(ed.buf[i])}
+    }
+    ed.buf = out
+    ed.cursor = int64(LineWord(cur) + LineWord(add))
+    true
+}
+
+__le_delete_range = (@ed:LineEditor start0:int64 end0:int64):>void => {
+    let n = ed.buf.length
+    let start = if start0 <? 0 {int64(0)} else if start0 >? n {n} else {start0}
+    let end_ = if end0 <? 0 {int64(0)} else if end0 >? n {n} else {end0}
+    if start >=? end_ {return}
+    let out:array<uint8> = []
+    out.reserve(int64(LineWord(n) - (LineWord(end_) - LineWord(start))))
+    loop i in [0..start) {
+        if i <? n {out.push(ed.buf[i])}
+    }
+    loop i in [end_..n) {
+        if i >=? 0 {out.push(ed.buf[i])}
+    }
+    ed.buf = out
+    ed.cursor = start
+}
+
+__le_move_left = (@ed:LineEditor):>void => {
+    if ed.cursor <=? 0 {return}
+    let s = str_from_bytes(ed.buf)
+    ed.cursor = __le_grapheme_prev(s ed.cursor)
+}
+
+__le_move_right = (@ed:LineEditor):>void => {
+    if ed.cursor >=? ed.buf.length {return}
+    let s = str_from_bytes(ed.buf)
+    ed.cursor = __le_grapheme_next(s ed.cursor)
+}
+
+__le_move_home = (@ed:LineEditor):>void => {
+    ed.cursor = 0
+}
+
+__le_move_end = (@ed:LineEditor):>void => {
+    ed.cursor = ed.buf.length
+}
+
+__le_move_word_left = (@ed:LineEditor):>void => {
+    if ed.cursor <=? 0 {return}
+    let s = str_from_bytes(ed.buf)
+    let pos = ed.cursor
+    loop pos >? 0 {
+        let prev = __le_grapheme_prev(s pos)
+        if __le_is_word_at(s prev) {break}
+        pos = prev
+    }
+    loop pos >? 0 {
+        let prev = __le_grapheme_prev(s pos)
+        if not __le_is_word_at(s prev) {break}
+        pos = prev
+    }
+    ed.cursor = pos
+}
+
+__le_move_word_right = (@ed:LineEditor):>void => {
+    let n = ed.buf.length
+    if ed.cursor >=? n {return}
+    let s = str_from_bytes(ed.buf)
+    let pos = ed.cursor
+    loop pos <? n and not __le_is_word_at(s pos) {
+        pos = __le_grapheme_next(s pos)
+    }
+    loop pos <? n and __le_is_word_at(s pos) {
+        pos = __le_grapheme_next(s pos)
+    }
+    ed.cursor = pos
+}
+
+__le_backspace = (@ed:LineEditor):>void => {
+    if ed.cursor <=? 0 {return}
+    let s = str_from_bytes(ed.buf)
+    let prev = __le_grapheme_prev(s ed.cursor)
+    __le_delete_range(@ed prev ed.cursor)
+}
+
+__le_delete_char = (@ed:LineEditor):>void => {
+    if ed.cursor >=? ed.buf.length {return}
+    let s = str_from_bytes(ed.buf)
+    let next = __le_grapheme_next(s ed.cursor)
+    __le_delete_range(@ed ed.cursor next)
+}
+
+__le_delete_word_back = (@ed:LineEditor):>void => {
+    if ed.cursor <=? 0 {return}
+    let s = str_from_bytes(ed.buf)
+    let pos = ed.cursor
+    loop pos >? 0 {
+        let prev = __le_grapheme_prev(s pos)
+        if not __le_is_space_at(s prev) {break}
+        pos = prev
+    }
+    loop pos >? 0 {
+        let prev = __le_grapheme_prev(s pos)
+        if __le_is_space_at(s prev) {break}
+        pos = prev
+    }
+    __le_delete_range(@ed pos ed.cursor)
+}
+
+__le_delete_word_fwd = (@ed:LineEditor):>void => {
+    let n = ed.buf.length
+    if ed.cursor >=? n {return}
+    let s = str_from_bytes(ed.buf)
+    let pos = ed.cursor
+    loop pos <? n and not __le_is_word_at(s pos) {
+        pos = __le_grapheme_next(s pos)
+    }
+    loop pos <? n and __le_is_word_at(s pos) {
+        pos = __le_grapheme_next(s pos)
+    }
+    __le_delete_range(@ed ed.cursor pos)
+}
+
+__le_kill_to_start = (@ed:LineEditor):>void => {
+    if ed.cursor <=? 0 {return}
+    __le_delete_range(@ed 0 ed.cursor)
+}
+
+__le_kill_to_end = (@ed:LineEditor):>void => {
+    if ed.cursor >=? ed.buf.length {return}
+    __le_delete_range(@ed ed.cursor ed.buf.length)
+}
+
+# ---------------- History & Ctrl+R reverse incremental search ----------------
+
+__le_history_push = (@ed:LineEditor line:string):>void => {
+    if (line as array<uint8>).length =? 0 {return}
+    let n = ed.history.length
+    if n >? 0 and ed.history[n - 1] =? line {return}
+    if ed.max_history >? 0 and n >=? ed.max_history {
+        let trimmed:array<string> = []
+        trimmed.reserve(n)
+        loop i in [1..n) {trimmed.push(ed.history[i])}
+        trimmed.push(line)
+        ed.history = trimmed
+    } else {
+        ed.history.push(line)
+    }
+}
+
+__le_history_prev = (@ed:LineEditor):>void => {
+    let n = ed.history.length
+    if n =? 0 {return}
+    if ed.hist_idx <? 0 {
+        ed.draft = str_from_bytes(ed.buf)
+        ed.hist_idx = n - 1
+    } else if ed.hist_idx >? 0 {
+        ed.hist_idx = int64(LineWord(ed.hist_idx) - 1)
+    } else {
+        return
+    }
+    if ed.hist_idx >=? 0 and ed.hist_idx <? ed.history.length {
+        __le_set_text(@ed ed.history[ed.hist_idx])
+    }
+}
+
+__le_history_next = (@ed:LineEditor):>void => {
+    if ed.hist_idx <? 0 {return}
+    let next_idx = int64(LineWord(ed.hist_idx) + 1)
+    if next_idx <? ed.history.length and next_idx >=? 0 {
+        ed.hist_idx = next_idx
+        __le_set_text(@ed ed.history[next_idx])
+    } else {
+        ed.hist_idx = -1
+        __le_set_text(@ed ed.draft)
+    }
+}
+
+__le_search_find = (@ed:LineEditor start_from:int64):>int64 => {
+    let n = ed.history.length
+    let i = if start_from >=? n {n - 1} else {start_from}
+    let qlen = (ed.search_query as array<uint8>).length
+    loop i >=? 0 and i <? n {
+        if qlen =? 0 or contains(ed.history[i] ed.search_query) {
+            return i
+        }
+        i = int64(LineWord(i) - 1)
+    }
+    -1
+}
+
+__le_search_enter = (@ed:LineEditor):>void => {
+    if not ed.searching {
+        ed.searching = true
+        ed.search_saved = str_from_bytes(ed.buf)
+        ed.search_saved_cursor = ed.cursor
+        ed.search_query = ""
+        ed.search_idx = ed.history.length - 1
+    } else if ed.search_idx >? 0 {
+        let found = __le_search_find(@ed int64(LineWord(ed.search_idx) - 1))
+        if found >=? 0 {ed.search_idx = found}
+    }
+}
+
+__le_search_accept_into_buf = (@ed:LineEditor):>void => {
+    ed.searching = false
+    if ed.search_idx >=? 0 and ed.search_idx <? ed.history.length {
+        __le_set_text(@ed ed.history[ed.search_idx])
+    } else {
+        __le_set_text(@ed ed.search_saved)
+        ed.cursor = ed.search_saved_cursor
+    }
+}
+
+__le_search_cancel = (@ed:LineEditor):>void => {
+    ed.searching = false
+    __le_set_text(@ed ed.search_saved)
+    ed.cursor = ed.search_saved_cursor
+}
+
+# ---------------- Rendering ----------------
+
+__le_append_str = (@out:array<uint8> s:string):>void => {
+    loop b in (s as array<uint8>) {out.push(b)}
+}
+
+__le_render = (@ed:LineEditor):>void => {
+    let out:array<uint8> = []
+    out.push(uint8(13))  # '\r'
+    if ed.searching {
+        let matched = if ed.search_idx >=? 0 and ed.search_idx <? ed.history.length {ed.history[ed.search_idx]} else {""}
+        let prefix = if ed.search_idx >=? 0 {"(reverse-i-search)`{ed.search_query}': "} else {"(failed reverse-i-search)`{ed.search_query}': "}
+        __le_append_str(@out prefix)
+        __le_append_str(@out matched)
+        __le_append_str(@out "\u{1b}[K")
+        let col = __le_display_width(prefix (prefix as array<uint8>).length)
+        out.push(uint8(13))
+        if col >? 0 {__le_append_str(@out "\u{1b}[{col}C")}
+        __le_write_bytes(@out)
+        return
+    }
+    let s = str_from_bytes(ed.buf)
+    __le_append_str(@out ed.prompt)
+    __le_append_str(@out s)
+    __le_append_str(@out "\u{1b}[K")
+    let col = int64(LineWord(ed.prompt_cols) + LineWord(__le_display_width(s ed.cursor)))
+    out.push(uint8(13))
+    if col >? 0 {__le_append_str(@out "\u{1b}[{col}C")}
+    __le_write_bytes(@out)
+}
+
+# ---------------- Main interactive read entry points ----------------
+
+# Read one line interactively on a terminal using editor `ed`.
+# Returns: string (line without line break), none (EOF / Ctrl+D on empty line),
+# Canceled (Ctrl+C or task cancellation), or FileError (read error / line too long).
+read_line_interactive = (@ed:LineEditor prompt:string limit:int64):>string | Canceled | FileError | none => {
+    __out_flush()
+    let tty = LineTty[]
+    if not __le_tty_enter(@tty) {
+        # Fallback if terminal refused raw mode (e.g. dumb/restricted pty).
+        if (prompt as array<uint8>).length >? 0 {write(prompt)}
+        let line:array<uint8> = []
+        let r = __stdin_line(@line limit)
+        if __task_canceled() {return Canceled}
+        if r =? 1 {return none}
+        if r <? 0 {
+            __task_file_begin()
+            __ferr(r);
+            return FileError[]
+        }
+        return str_from_bytes(line)
+    }
+    defer __le_tty_leave(@tty)
+
+    ed.buf = []
+    ed.cursor = 0
+    ed.prompt = prompt
+    ed.prompt_cols = __le_display_width(prompt (prompt as array<uint8>).length)
+    ed.hist_idx = -1
+    ed.draft = ""
+    ed.searching = false
+    ed.search_query = ""
+    ed.search_idx = -1
+    ed.search_saved = ""
+    ed.search_saved_cursor = 0
+    __le_render(@ed)
+
+    loop true {
+        let key = __le_read_key(@tty)
+        if key =? __LE_CANCELED or key =? 3 {  # Ctrl+C or task canceled
+            ed.searching = false
+            __le_write_str("\r\n")
+            return Canceled
+        }
+        if key =? __LE_ERROR {
+            __le_write_str("\r\n")
+            __task_file_begin()
+            __ferr(tty.err);
+            return FileError[]
+        }
+        if key =? __LE_EOF {
+            if ed.buf.length >? 0 {
+                __le_write_str("\r\n")
+                let result = str_from_bytes(ed.buf)
+                __le_history_push(@ed result)
+                return result
+            }
+            __le_write_str("\r\n")
+            return none
+        }
+        if key =? __LE_NONE {
+            continue
+        }
+
+        # Handle Ctrl+R reverse incremental search mode.
+        if ed.searching {
+            if key =? 18 {  # Ctrl+R -> cycle older match
+                __le_search_enter(@ed)
+                __le_render(@ed)
+                continue
+            }
+            if key =? __LE_ESC or key =? 7 {  # Esc or Ctrl+G -> cancel search
+                __le_search_cancel(@ed)
+                __le_render(@ed)
+                continue
+            }
+            if key =? 13 or key =? 10 {  # Enter -> accept match and submit
+                __le_search_accept_into_buf(@ed)
+                ed.cursor = ed.buf.length
+                __le_render(@ed)
+                __le_write_str("\r\n")
+                let result = str_from_bytes(ed.buf)
+                __le_history_push(@ed result)
+                return result
+            }
+            if key =? 127 or key =? 8 {  # Backspace in search query
+                let qlen = (ed.search_query as array<uint8>).length
+                if qlen >? 0 {
+                    let prev = __le_grapheme_prev(ed.search_query qlen)
+                    ed.search_query = __str_slice(ed.search_query 0 prev)
+                    ed.search_idx = __le_search_find(@ed ed.history.length - 1)
+                }
+                __le_render(@ed)
+                continue
+            }
+            if key >=? 32 and key not=? 127 {
+                let enc:array<uint8> = []
+                __le_push_utf8(@enc key)
+                ed.search_query = "{ed.search_query}{str_from_bytes(enc)}"
+                let start_from = if ed.search_idx >=? 0 {ed.search_idx} else {ed.history.length - 1}
+                ed.search_idx = __le_search_find(@ed start_from)
+                __le_render(@ed)
+                continue
+            }
+            # Any other editing/navigation key exits search keeping the match, then executes.
+            __le_search_accept_into_buf(@ed)
+        }
+
+        # Normal editing mode.
+        if key =? 13 or key =? 10 {  # Enter
+            ed.cursor = ed.buf.length
+            __le_render(@ed)
+            __le_write_str("\r\n")
+            let result = str_from_bytes(ed.buf)
+            __le_history_push(@ed result)
+            return result
+        }
+        if key =? 4 {  # Ctrl+D
+            if ed.buf.length =? 0 {
+                __le_write_str("\r\n")
+                return none
+            }
+            __le_delete_char(@ed)
+        } else if key =? 1 or key =? __LE_HOME {
+            __le_move_home(@ed)
+        } else if key =? 5 or key =? __LE_END {
+            __le_move_end(@ed)
+        } else if key =? 2 or key =? __LE_LEFT {
+            __le_move_left(@ed)
+        } else if key =? 6 or key =? __LE_RIGHT {
+            __le_move_right(@ed)
+        } else if key =? 16 or key =? __LE_UP {
+            __le_history_prev(@ed)
+        } else if key =? 14 or key =? __LE_DOWN {
+            __le_history_next(@ed)
+        } else if key =? 127 or key =? 8 {
+            __le_backspace(@ed)
+        } else if key =? __LE_DELETE {
+            __le_delete_char(@ed)
+        } else if key =? 23 or key =? __LE_DEL_WORD_BACK {
+            __le_delete_word_back(@ed)
+        } else if key =? __LE_DEL_WORD_FWD {
+            __le_delete_word_fwd(@ed)
+        } else if key =? 21 {  # Ctrl+U
+            __le_kill_to_start(@ed)
+        } else if key =? 11 {  # Ctrl+K
+            __le_kill_to_end(@ed)
+        } else if key =? __LE_WORD_LEFT {
+            __le_move_word_left(@ed)
+        } else if key =? __LE_WORD_RIGHT {
+            __le_move_word_right(@ed)
+        } else if key =? 18 {  # Ctrl+R
+            __le_search_enter(@ed)
+        } else if key =? 12 {  # Ctrl+L: clear screen and redraw
+            __le_write_str("\u{1b}[H\u{1b}[2J")
+        } else if key >=? 32 and key not=? 127 {
+            if not __le_insert_scalar(@ed key limit) {
+                __le_write_str("\r\n")
+                __task_file_begin()
+                __ferr(-27);
+                return FileError[]
+            }
+        }
+        __le_render(@ed)
+    }
+    none
+}
