@@ -16,6 +16,7 @@ from p"facts_index_writes.dewy" import (fact_add_projection)
 from p"facts_value_queries.dewy" import (fact_bound fact_bound_ref fact_slot)
 from p"facts_projection_queries.dewy" import (fact_projection_after fact_projection_find fact_projection_first)
 from p"facts_numeric.dewy" import (fact_offset_value)
+from p"facts_arith.dewy" import (fact_arithmetic)
 from p"facts_routes.dewy" import (fact_route fact_route_last)
 from p"facts_elements.dewy" import (fact_inventory)
 from p"facts_maps.dewy" import (fact_map_receiver)
@@ -25,7 +26,7 @@ from p"ownership.jo" import (ownership_decls)
 from p"ownership_types.dewy" import (ownership_fact_type)
 from p"refine_metadata.dewy" import (representation_type)
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactTerm)
-from p"types.jo" import (T_BOOL T_INT T_MATH_INT T_STR T_U64 fields is_int prune structs telem tkind types)
+from p"types.jo" import (T_BOOL T_I32 T_INT T_IVEC2 T_IVEC3 T_MATH_INT T_STR T_U64 fields is_int prune structs telem tkind types)
 from p"type_ops.dewy" import (dt fixed_len int_policy mk_array)
 from p"util.jo" import (err_notes files intern name_of pos_file pos_in_lib)
 from p"util_ops.dewy" import (path_eq_lib)
@@ -262,12 +263,8 @@ fact_entry_count_call=(n:LibraryWord):>bool=>$unsafe {
     let path=files.ptr[pos_file(nodes.ptr[LibraryWord(fns.ptr[LibraryWord(nodes.ptr[n].sym)].decl)].pos)].path
     is_map_type(t) and path_eq_lib(path lib_dir "/core/map.jo") or is_dewy_set_type(t) and path_eq_lib(path lib_dir "/std/dewy_sets.jo") or path_eq_lib(path lib_dir "/std/heap.jo") or path_eq_lib(path lib_dir "/game/gpubuffer.jo") and is_gpu_buffer(t)
 }
-# A GpuBuffer's element access (lib/game/gpubuffer.jo): `b[i]`, `b[i] = v` and the atomic
-# operations. Its index's range is its obligation, as an array index's is: proven, an error
-# (always in a GPU function: a shader cannot check) or the library's own check. O(1).
-fact_gpu_index_call=(n:LibraryWord):>bool=>$unsafe {
-    if nodes.ptr[n].kind not=? 'call' or nodes.ptr[n].aux not=? 0 or nodes.ptr[n].sym <=? 0 or nkids(n) <? 2 or nkids(n) >? 4 {return false}
-    let d=LibraryWord(fns.ptr[LibraryWord(nodes.ptr[n].sym)].decl)
+# Cached check that declaration d lives in lib/game/gpubuffer.jo. O(1) amortized.
+fact_is_gpubuffer_decl=(d:LibraryWord):>bool=>$unsafe {
     if d =? 0 {return false}
     if fact_gpu_file <? 0 and fact_gpu_files_seen not=? files.length {
         let start=if fact_gpu_files_seen >=? 0 and fact_gpu_files_seen <=? files.length {fact_gpu_files_seen} else {0}
@@ -276,7 +273,15 @@ fact_gpu_index_call=(n:LibraryWord):>bool=>$unsafe {
             if path_eq_lib(files.ptr[i].path lib_dir "/game/gpubuffer.jo") {fact_gpu_file=i; break}
         }
     }
-    if pos_file(nodes.ptr[d].pos) not=? fact_gpu_file {return false}
+    pos_file(nodes.ptr[d].pos) =? fact_gpu_file
+}
+# A GpuBuffer's element access (lib/game/gpubuffer.jo): `b[i]`, `b[i] = v` and the atomic
+# operations. Its index's range is its obligation, as an array index's is: proven, an error
+# (always in a GPU function: a shader cannot check) or the library's own check. O(1).
+fact_gpu_index_call=(n:LibraryWord):>bool=>$unsafe {
+    if nodes.ptr[n].kind not=? 'call' or nodes.ptr[n].aux not=? 0 or nodes.ptr[n].sym <=? 0 or nkids(n) <? 2 or nkids(n) >? 4 {return false}
+    let d=LibraryWord(fns.ptr[LibraryWord(nodes.ptr[n].sym)].decl)
+    if not fact_is_gpubuffer_decl(d) {return false}
     if fact_name_gpu_read =? 0 {
         fact_name_gpu_read=intern("[]")
         fact_name_gpu_write=intern("[]=")
@@ -299,6 +304,195 @@ fact_gpu_index_check=(n:LibraryWord @s:FactState values:array<int64>):>void=>$un
     }
     if lo =? 1 and hi =? 1 {return}
     wit_index(n @s values[1] length lo hi kid(n 0) kid(n 1))
+}
+let fact_name_gpu_buffer:LibraryWord=0
+let fact_name_cpu:LibraryWord=0
+let fact_name_upload:LibraryWord=0
+let fact_name_dispatch:LibraryWord=0
+let fact_name_lane_x:LibraryWord=0
+let fact_name_lane_y:LibraryWord=0
+let fact_name_lane_z:LibraryWord=0
+# Reviewed GpuBuffer host-side calls in lib/game/gpubuffer.jo:
+# 1: gpu_buffer<T>(n:int)         2: gpu_buffer<T>(xs:array<T>)
+# 3: cpu<T>(b)                    4: cpu<T>(b first count)
+# 5: upload<T>(b xs at)           6: dispatch(k n:int params)
+# 7: dispatch(k size:ivec2 params) 8: dispatch(k size:ivec3 params)
+# Demand-driven O(1) classifier.
+fact_gpu_buffer_call=(n:LibraryWord):>LibraryWord=>$unsafe {
+    if nodes.ptr[n].kind not=? 'call' or nodes.ptr[n].aux not=? 0 or nodes.ptr[n].sym <=? 0 {return 0}
+    let nk=nkids(n)
+    if nk <? 1 or nk >? 3 {return 0}
+    let d=LibraryWord(fns.ptr[LibraryWord(nodes.ptr[n].sym)].decl)
+    if not fact_is_gpubuffer_decl(d) {return 0}
+    if fact_name_gpu_buffer =? 0 {
+        fact_name_gpu_buffer=intern("gpu_buffer")
+        fact_name_cpu=intern("cpu")
+        fact_name_upload=intern("upload")
+        fact_name_dispatch=intern("dispatch")
+    }
+    let name=LibraryWord(nodes.ptr[d].name)
+    if name =? fact_name_gpu_buffer and nk =? 1 {
+        let t0=fact_type(ntype(kid(n 0)))
+        if is_int(t0) {return 1}
+        let tk=tkind(t0)
+        if tk =? 'array' or tk =? 'fixed' {return 2}
+        return 0
+    }
+    if name =? fact_name_cpu and is_gpu_buffer(representation_type(ntype(kid(n 0)))) {
+        if nk =? 1 {return 3}
+        if nk =? 3 {return 4}
+        return 0
+    }
+    if name =? fact_name_upload and (nk =? 2 or nk =? 3) and is_gpu_buffer(representation_type(ntype(kid(n 0)))) {return 5}
+    if name =? fact_name_dispatch and nk =? 3 {
+        let t1=fact_type(ntype(kid(n 1)))
+        if is_int(t1) {return 6}
+        if t1 =? T_IVEC2 {return 7}
+        if t1 =? T_IVEC3 {return 8}
+    }
+    0
+}
+fact_gpu_need=(n:LibraryWord @s:FactState ok:LibraryWord val:LibraryWord what:string refuted:string relation:string):>bool=>$unsafe {
+    if ok =? 1 {return true}
+    if fact_probe_on {
+        fact_probe_record(n false)
+        return false
+    }
+    if dir_defer_silent(n true) {return false}
+    if ok =? 0 {
+        wit_help(relation)
+        if dir_defer(n refuted true) {return false}
+        wit_fail(nodes.ptr[n].pos refuted)
+        return false
+    }
+    wit_unknown(n fact_bound(s val) what 0 relation)
+    false
+}
+fact_gpu_grid_lane=(n:LibraryWord @s:FactState lane:LibraryWord limit:LibraryWord axis:string grid_text:string):>bool=>$unsafe {
+    let zero=fact_constant(@s 0)
+    let hi=fact_constant(@s limit)
+    let label=if grid_text not=? "" {"{grid_text}.{axis}"} else {"grid.{axis}"}
+    let lo_ok=fact_compare(s 'ge' lane zero)
+    if not fact_gpu_need(n @s lo_ok lane "dispatch grid {axis} is nonnegative" "dispatch grid {axis} is negative" "{label} >=? 0") {return false}
+    let hi_ok=fact_compare(s 'le' lane hi)
+    fact_gpu_need(n @s hi_ok lane "dispatch grid {axis} is at most {limit}" "dispatch grid {axis} exceeds {limit}" "{label} <=? {limit}")
+}
+fact_gpu_buffer_check=(n:LibraryWord @s:FactState values:array<int64> kind:LibraryWord):>LibraryWord=>$unsafe {
+    let check=fact_speculating =? 0 and (fact_policy =? 'RequireStatic' or fact_query or fact_probe_on)
+    if kind =? 1 {
+        if check {
+            let zero=fact_constant(@s 0)
+            let nt=wit_text(kid(n 0))
+            let rel=if nt not=? "" {"{nt} >=? 0"} else {""}
+            let ok=fact_compare(s 'ge' values[0] zero)
+            if fact_gpu_need(n @s ok values[0] "GPU buffer size is nonnegative" "GPU buffer size is negative" rel) and fact_probe_on {fact_probe_record(n true)}
+        }
+        let len_v=values[0]
+        let lb=fact_bound(s len_v)
+        fact_set_bound(@s len_v FactBound(max(lb.lo 0) min(lb.hi 2147483647) lb.nz))
+        let fresh=fact_new(@s FactBound() FactTerm(type=ntype(n)))
+        if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(fresh (-1) false len_v))}
+        return fresh
+    }
+    if kind =? 2 {
+        let at=fact_type(ntype(kid(n 0)))
+        let len_v=if tkind(at) =? 'fixed' {fact_constant(@s fixed_len(at))} else {fact_project(@s values[0] (-1) false T_INT)}
+        let lb=fact_bound(s len_v)
+        fact_set_bound(@s len_v FactBound(max(lb.lo 0) min(lb.hi 2147483647) lb.nz))
+        let fresh=fact_new(@s FactBound() FactTerm(type=ntype(n)))
+        if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(fresh (-1) false len_v))}
+        return fresh
+    }
+    if kind =? 3 {
+        let len_v=fact_project(@s fact_map_receiver(@s n values[0]) (-1) false T_INT)
+        let fresh=fact_new(@s FactBound() FactTerm(type=ntype(n)))
+        if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(fresh (-1) false len_v))}
+        return fresh
+    }
+    if kind =? 4 {
+        if check {
+            let zero=fact_constant(@s 0)
+            let blen=fact_project(@s fact_map_receiver(@s n values[0]) (-1) false T_INT)
+            let bt=wit_text(kid(n 0))
+            let ft=wit_text(kid(n 1))
+            let ct=wit_text(kid(n 2))
+            let f_rel=if ft not=? "" {"{ft} >=? 0"} else {""}
+            let c_rel=if ct not=? "" {"{ct} >=? 0"} else {""}
+            let ok1=fact_compare(s 'ge' values[1] zero)
+            if fact_gpu_need(n @s ok1 values[1] "GPU buffer read start is nonnegative" "GPU buffer read start is negative" f_rel) {
+                let ok2=fact_compare(s 'ge' values[2] zero)
+                if fact_gpu_need(n @s ok2 values[2] "GPU buffer read count is nonnegative" "GPU buffer read count is negative" c_rel) {
+                    let end_v=if fact_compare(s 'eq' values[1] zero) =? 1 {values[2]} else {fact_arithmetic(@s kid(n 1) 'plus' values[1] values[2])}
+                    let ok3=fact_compare(s 'le' end_v blen)
+                    let end_rel=if bt not=? "" and ft not=? "" and ct not=? "" {"{ft} + {ct} <=? {bt}.length"} else {""}
+                    if fact_gpu_need(n @s ok3 end_v "GPU buffer read fits within buffer" "GPU buffer read exceeds buffer length" end_rel) and fact_probe_on {fact_probe_record(n true)}
+                }
+            }
+        }
+        let fresh=fact_new(@s FactBound() FactTerm(type=ntype(n)))
+        if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(fresh (-1) false values[2]))}
+        return fresh
+    }
+    if kind =? 5 {
+        if check {
+            let zero=fact_constant(@s 0)
+            let blen=fact_project(@s fact_map_receiver(@s n values[0]) (-1) false T_INT)
+            let xt=fact_type(ntype(kid(n 1)))
+            let xlen=if tkind(xt) =? 'fixed' {fact_constant(@s fixed_len(xt))} else {fact_project(@s values[1] (-1) false T_INT)}
+            let has_at=values.length >=? 3
+            let at_v=if has_at {values[2]} else {zero}
+            let bt=wit_text(kid(n 0))
+            let st=wit_text(kid(n 1))
+            let at_t=if has_at {wit_text(kid(n 2))} else {"0"}
+            let at_rel=if has_at and at_t not=? "" {"{at_t} >=? 0"} else {""}
+            let ok1=if has_at {fact_compare(s 'ge' at_v zero)} else {1}
+            if fact_gpu_need(n @s ok1 at_v "GPU buffer upload offset is nonnegative" "GPU buffer upload offset is negative" at_rel) {
+                let end_v=if not has_at or fact_compare(s 'eq' at_v zero) =? 1 {xlen} else {fact_arithmetic(@s kid(n 2) 'plus' at_v xlen)}
+                let ok2=fact_compare(s 'le' end_v blen)
+                let end_rel=if bt not=? "" and st not=? "" {(if has_at and at_t not=? "" and at_t not=? "0" {"{at_t} + {st}.length <=? {bt}.length"} else {"{st}.length <=? {bt}.length"})} else {""}
+                if fact_gpu_need(n @s ok2 end_v "GPU buffer upload fits within buffer" "GPU buffer upload exceeds buffer length" end_rel) and fact_probe_on {fact_probe_record(n true)}
+            }
+        }
+        return 0
+    }
+    if kind =? 6 {
+        if check {
+            let zero=fact_constant(@s 0)
+            let cap=fact_constant(@s 2147483647)
+            let nt=wit_text(kid(n 1))
+            let lo_rel=if nt not=? "" {"{nt} >=? 0"} else {""}
+            let hi_rel=if nt not=? "" {"{nt} <=? 2147483647"} else {""}
+            let ok1=fact_compare(s 'ge' values[1] zero)
+            if fact_gpu_need(n @s ok1 values[1] "dispatch count is nonnegative" "dispatch count is negative" lo_rel) {
+                let ok2=fact_compare(s 'le' values[1] cap)
+                if fact_gpu_need(n @s ok2 values[1] "dispatch count is at most 2147483647" "dispatch count exceeds 2147483647" hi_rel) and fact_probe_on {fact_probe_record(n true)}
+            }
+        }
+        return 0
+    }
+    if kind =? 7 or kind =? 8 {
+        if check {
+            if fact_name_lane_x =? 0 {
+                fact_name_lane_x=intern("x")
+                fact_name_lane_y=intern("y")
+                fact_name_lane_z=intern("z")
+            }
+            let limit=if kind =? 7 {524280} else {262140}
+            let gt=wit_text(kid(n 1))
+            let x=fact_project(@s values[1] fact_name_lane_x false T_I32)
+            let y=fact_project(@s values[1] fact_name_lane_y false T_I32)
+            if fact_gpu_grid_lane(n @s x limit "x" gt) and fact_gpu_grid_lane(n @s y limit "y" gt) {
+                if kind =? 7 {
+                    if fact_probe_on {fact_probe_record(n true)}
+                } else {
+                    let z=fact_project(@s values[1] fact_name_lane_z false T_I32)
+                    if fact_gpu_grid_lane(n @s z limit "z" gt) and fact_probe_on {fact_probe_record(n true)}
+                }
+            }
+        }
+        return 0
+    }
+    0
 }
 # Reviewed length-preserving calls: `d.keys` (__dewy_keys), a dictionary's `keys` and
 # `values`, and a set's members as an array (__dewy_set_values, `s.values`) have one

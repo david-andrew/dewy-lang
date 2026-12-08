@@ -30,7 +30,7 @@ from p"facts_forgets.dewy" import (fact_exposed fact_fn_in_lib fact_own_local fa
 from p"refine_rare.dewy" import (ref_named_globals ref_named_locals)
 from p"facts_forks.dewy" import (fact_arm_argument fact_union_arms_argument fact_inline_forks fact_key_callback fact_parallel_array fact_parallel_endpoint fact_parallel_range_source fact_regex_replace_callback fact_seed_lambdas)
 from p"facts_joins.dewy" import (fact_payload_node)
-from p"facts_library.dewy" import (fact_chosen_call fact_copy_length_call fact_count_call fact_empty_array_call fact_endpoint_call fact_entry_count_call fact_exact_sum_call fact_gpu_index_call fact_heap_call fact_integer_gcd_call fact_library_call fact_nonempty_call fact_same_length_call fact_set_made_call fact_set_push_call)
+from p"facts_library.dewy" import (fact_chosen_call fact_copy_length_call fact_count_call fact_empty_array_call fact_endpoint_call fact_entry_count_call fact_exact_sum_call fact_gpu_buffer_call fact_gpu_index_call fact_heap_call fact_integer_gcd_call fact_library_call fact_nonempty_call fact_same_length_call fact_set_made_call fact_set_push_call)
 from p"facts_lifecycle.dewy" import (fact_bounded_index fact_exact_demand fact_parallel_range_call fo_fn_has_alias)
 from p"facts_loops.dewy" import (fact_loop_contract_call fact_loop_index_local fact_loop_nd_call fact_loop_step fact_loop_unbounded_field)
 from p"checks_thin_expr.dewy" import (is_map_type)
@@ -768,11 +768,11 @@ fsp_is_special_name=(s:string):>bool=>$unsafe {
             <23> => if s =? "atomic_compare_exchange" {true} else {false}
             _ => false
         }
-        <99> => if s =? "contains" or s =? "clear" or s =? "count" or s =? "clamp" or s =? "csv_rows" {true} else {false}
-        <100> => if s =? "divmod" {true} else {false}
+        <99> => if s =? "contains" or s =? "clear" or s =? "count" or s =? "clamp" or s =? "csv_rows" or s =? "cpu" {true} else {false}
+        <100> => if s =? "divmod" or s =? "dispatch" {true} else {false}
         <101> => if s =? "exit" or s =? "ends_with" {true} else {false}
         <102> => if s =? "filter" or s =? "first" or s =? "find" or s =? "find_all" {true} else {false}
-        <103> => if s =? "group_by" or s =? "graphemes" or s =? "gcd" or s =? "get" {true} else {false}
+        <103> => if s =? "group_by" or s =? "graphemes" or s =? "gcd" or s =? "get" or s =? "gpu_buffer" {true} else {false}
         <104> => if s =? "has" {true} else {false}
         <105> => if s =? "insert_if_absent" or s =? "is_empty" {true} else {false}
         <107> => if s =? "keys" {true} else {false}
@@ -791,6 +791,7 @@ fsp_is_special_name=(s:string):>bool=>$unsafe {
             _ => false
         }
         <116> => if s =? "trim" or s =? "trailing_zeros" {true} else {false}
+        <117> => if s =? "upload" {true} else {false}
         <118> => if s =? "values" {true} else {false}
         <119> => if s =? "words" {true} else {false}
         _ => false
@@ -906,7 +907,7 @@ fsp_lib_loop1=(n:SlicePrepWord nk:SlicePrepWord l0:SlicePrepWord flags:SlicePrep
         fsp_push_val(n)
         fsp_push_children_val(n)
     }
-    else if nd_shaped_mut_args.length not=? 0 and nd_query_shaped_mut_call(n) or demand_static and (has_nd_mut and nd_mutable_call(n) or fsp_nd_stack_call(n) or fact_array_call(n) not=? 0 or fact_array_get_call(n) or fact_map_call(n) not=? 0 or fact_map_insert_call(n) or ref_self_active and (fact_map_clear_call(n) or fact_map_bounded_call(n) not=? 0) or fact_nonempty_call(n) or fact_heap_call(n) not=? 0 or fact_exact_sum_call(n) or fact_pool_call(n) not=? 0 or fact_gpu_index_call(n) or mem_call(n) or checked_call_mutmask(n) not=? 0 and mem_holder_call(n)) {
+    else if nd_shaped_mut_args.length not=? 0 and nd_query_shaped_mut_call(n) or demand_static and (has_nd_mut and nd_mutable_call(n) or fsp_nd_stack_call(n) or fact_array_call(n) not=? 0 or fact_array_get_call(n) or fact_map_call(n) not=? 0 or fact_map_insert_call(n) or ref_self_active and (fact_map_clear_call(n) or fact_map_bounded_call(n) not=? 0) or fact_nonempty_call(n) or fact_heap_call(n) not=? 0 or fact_exact_sum_call(n) or fact_pool_call(n) not=? 0 or fact_gpu_index_call(n) or fact_gpu_buffer_call(n) =? 1 or fact_gpu_buffer_call(n) >=? 4 or mem_call(n) or checked_call_mutmask(n) not=? 0 and mem_holder_call(n)) {
         if not fsp_has_map_store and nk =? 3 and (fact_map_store_call(n) or fact_map_insert_call(n)) {fsp_has_map_store=true}
         fsp_push_act(n)
         fsp_push_val(n)
@@ -1325,7 +1326,7 @@ fsp_l2_call=(n:SlicePrepWord writers:FactSliceEdges):>void=>$unsafe {
     } else if has_flag(n NF_ZIP_GRAPHEME) and fact_library_call(n "__dewy_grapheme_done") {
         fsp_push_val(kid2(n 0))
         fsp_push_val(kid2(n 1))
-    } else if fact_nd_call(n) not=? 0 or fact_regex_call(n) or fact_integer_gcd_call(n) or fact_pad_end_call(n) or fact_set_push_call(n) {
+    } else if fact_nd_call(n) not=? 0 or fact_regex_call(n) or fact_integer_gcd_call(n) or fact_pad_end_call(n) or fact_set_push_call(n) or fact_gpu_buffer_call(n) not=? 0 {
         loop j in [SlicePrepWord(0)..nk) {fsp_push_val(SlicePrepWord(lists.ptr[l0 + j]))}
     } else if fact_count_call(n) or fact_exact_sum_call(n) or fact_map_snapshot_call(n) or fact_copy_length_call(n) or fact_set_made_call(n) or fact_endpoint_call(n) not=? 0 or fact_same_length_call(n) or fact_chosen_call(n) {
         fsp_push_val(SlicePrepWord(lists.ptr[l0]))
