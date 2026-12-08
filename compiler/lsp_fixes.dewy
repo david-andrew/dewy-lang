@@ -336,6 +336,31 @@ on_code_action=(id:LspFixWord params:LspFixWord):>int64=>{
             }
             continue
         }
+        if ends_with(msg "end the line with `;` to discard it") {
+            let n=(text as array<uint8>).length
+            let i=p
+            let depth:LspFixWord=0
+            let q:uint8=0
+            loop i <? n {
+                let ch=(text as array<uint8>)[i]
+                if q not=? 0 {
+                    if ch =? b'\\' and i + 1 <? n {i += 2; continue}
+                    if ch =? q {q=0}
+                    i += 1
+                    continue
+                }
+                if ch =? b'\'' or ch =? b'"' {q=ch; i += 1; continue}
+                if ch =? b'(' or ch =? b'[' or ch =? b'\{' {depth += 1; i += 1; continue}
+                if depth >? 0 and (ch =? b')' or ch =? b']' or ch =? b'}') {depth -= 1; i += 1; continue}
+                if depth =? 0 and (ch =? b'\n' or ch =? b'\r' or ch =? b'#' or ch =? b';' or ch =? b'}') {break}
+                i += 1
+            }
+            loop i >? p and ((text as array<uint8>)[i - 1] =? b' ' or (text as array<uint8>)[i - 1] =? b'\t') {i -= 1}
+            if i >? p and (i >=? n or (text as array<uint8>)[i] not=? b';') {
+                out.push(qf_json(d "End the line with `;` to discard the value" dg i i ";"))
+            }
+            continue
+        }
         # the spelling a message gives: `@f` for a function itself, `xs.pop(i)` for a member
         let fx=dewy_fixit(d p msg)
         if fx.length >? 0 {
