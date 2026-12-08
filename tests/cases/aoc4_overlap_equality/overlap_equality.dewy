@@ -1,0 +1,69 @@
+$runtime_checks
+
+color:type = 'r'|'o'|'y'|'g'|'b'|'v'
+warm:type = 'r'|'o'
+mid:type = 'o'|'y'
+Plain:type = 'auto'|'off'|string
+Small:type = 0..4
+
+cmp_opt_str = (p:color? c:string):>string => "{p =? c} {p not=? c} {c =? p} {c not=? p}"
+cmp_opt_opt = (p:color? q:string?):>string => "{p =? q} {p not=? q}"
+cmp_sets = (p:warm? q:mid):>bool => p =? q
+cmp_union_str = (x:color|int64 c:string):>string => "{x =? c} {c not=? x}"
+cmp_opt_union_str = (x:(color|int64)? c:string):>bool => x =? c
+cmp_two_unions = (x:int64|string y:string|bool):>bool => x =? y
+cmp_union_opt = (x:int64|string y:string?):>bool => x =? y
+cmp_two_opts = (x:int64? y:string?):>bool => x =? y
+cmp_range_int = (x:Small? n:int64):>bool => x =? n
+cmp_i32_i64 = (x:int32? n:int64):>bool => x =? n
+cmp_plain_str = (x:Plain s:string):>bool => x =? s
+
+let trace_log:string = ""
+mk_p = (v:color?):>color? => {trace_log = "{trace_log}L"; v}
+mk_s = (s:string):>string => {trace_log = "{trace_log}R"; s}
+
+main = ():>void => {
+    let s_r:string = "r"
+    let s_o:string = "o"
+    let s_v:string = "v"
+    let s_q:string = "?"
+    let s_empty:string = ""
+    printl(cmp_opt_str(none s_r))
+    printl(cmp_opt_str(none s_empty))
+    printl(cmp_opt_str('r' s_r))
+    printl(cmp_opt_str('r' s_o))
+    printl(cmp_opt_str('r' s_q))
+    printl(cmp_opt_str('v' s_v))
+
+    printl(cmp_opt_opt(none none))
+    printl(cmp_opt_opt(none s_r))
+    printl(cmp_opt_opt('r' none))
+    printl(cmp_opt_opt('r' s_r))
+    printl(cmp_opt_opt('r' s_q))
+
+    printl("{cmp_sets('o' 'o')} {cmp_sets('r' 'o')} {cmp_sets(none 'o')}")
+    printl(cmp_union_str('r' s_r))
+    printl(cmp_union_str('r' s_o))
+    printl(cmp_union_str(42 "42"))
+    printl("{cmp_opt_union_str(none s_r)} {cmp_opt_union_str('g' "g")} {cmp_opt_union_str(7 "g")}")
+    printl("{cmp_two_unions("hi" "hi")} {cmp_two_unions("hi" "lo")} {cmp_two_unions(1 true)} {cmp_two_unions(1 "1")}")
+    printl("{cmp_union_opt("hi" "hi")} {cmp_union_opt("hi" none)} {cmp_union_opt(1 "1")} {cmp_union_opt(1 none)}")
+    printl("{cmp_two_opts(none none)} {cmp_two_opts(1 none)} {cmp_two_opts(none "a")} {cmp_two_opts(1 "1")}")
+    printl("{cmp_range_int(none 2)} {cmp_range_int(2 2)} {cmp_range_int(2 3)} {cmp_range_int(2 99)}")
+    printl("{cmp_i32_i64(none 5)} {cmp_i32_i64(int32(5) 5)} {cmp_i32_i64(int32(5) 6)}")
+    printl("{cmp_plain_str('auto' "auto")} {cmp_plain_str('auto' "other")} {cmp_plain_str("other" "other")}")
+
+    # Heap-allocated dynamic string slices (AoC day 4 pattern)
+    let line = "ro?g"
+    let pat:array<color?> = ['r' none 'y' 'g']
+    let hits = 0
+    loop p in pat and c in line[0..] {
+        if p =? c hits += 1
+    }
+    printl(hits)
+
+    # Left-to-right single evaluation even when left is none
+    let eq1 = mk_p(none) =? mk_s("r")
+    let eq2 = mk_p('r') =? mk_s("r")
+    printl("{eq1} {eq2} {trace_log}")
+}

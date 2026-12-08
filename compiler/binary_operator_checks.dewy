@@ -9,7 +9,7 @@ from p"source_warnings.dewy" import (warn)
 from p"type_member_checks.dewy" import (type_meet type_member_type)
 from p"lexer_helpers.dewy" import (tok_text)
 from p"expr_error_context.dewy" import (str_set_unordered)
-from p"refine_metadata.dewy" import (str_set_of)
+from p"refine_metadata.dewy" import (representation_type str_set_of)
 from p"checker_call_queries.dewy" import (save_call_order)
 from p"refine.jo" import (refine_active str_sets)
 from p"unit_ops.dewy" import (quantity_binary)
@@ -23,14 +23,14 @@ from p"checker_state.dewy" import (psite_move psite_note)
 from p"ide_index.dewy" import (never_cascade)
 from p"index_operand_checks.dewy" import (map_presence_fn)
 from p"member_receivers.dewy" import (is_struct_like)
-from p"checks_thin_expr.dewy" import (is_map_type quantity_record_operand)
+from p"checks_thin_expr.dewy" import (is_map_type quantity_record_operand union_within)
 from p"literal_context.dewy" import (finalize_literal is_lit kid_lit)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"facts_slice_builder.dewy" import (fact_comparison_raw)
 from p"exact_check_hooks.dewy" import (exact_int_result exact_operation)
 from p"rational_literals.dewy" import (exact_decimal)
-from p"util.jo" import (err_notes err_trail_names name_of pos_in_lib)
-from p"type_ops.dewy" import (dt fixed_len mk_array mk_union policy_int simple_enum)
+from p"util.jo" import (err_notes err_trail_names intern name_of pos_in_lib)
+from p"type_ops.dewy" import (dt fixed_len mk_array mk_opt mk_union policy_int simple_enum union_index)
 from p"enum_expressions.dewy" import (dewy_ordering)
 from p"dewy_method_ops.dewy" import (dewy_is_method)
 from p"checker_source_positions.dewy" import (dewy_at)
@@ -41,18 +41,18 @@ from p"checker_module_lookup.dewy" import (module_lookup)
 from p"checks_compare_hints.dewy" import (cmp_error hint_dewy_at opt_cmp_error uncalled_hint union_operand_why union_or_optional void_rec_hint)
 from p"vector_checks.dewy" import (check_vec_binary)
 from p"checker_expr.dewy" import (check_expr)
-from p"coercion_queries.dewy" import (can_coerce join_types)
+from p"coercion_queries.dewy" import (can_coerce join_types num_join)
 from p"coerce_expression.dewy" import (coerce)
 from p"integer_conversions.dewy" import (integer_constant)
 from p"unit_rare.dewy" import (calendar_period_why hidden_unit_why unit_shadow_message)
 from p"rational_types.dewy" import (bundled_rational_type)
 from p"set_type_queries.dewy" import is_dewy_set_type
 from p"numeric_library_types.dewy" import (bundled_bigint_type)
-from p"checks_builders.dewy" import (bc_call)
+from p"checks_builders.dewy" import (bc_block bc_call bc_ident bc_stmt)
 from p"checker_tokens.dewy" import (Tok)
-from p"types.jo" import (T_BOOL T_INT T_MATH_INT T_STR T_U64 targ is_float is_int is_numeric is_union is_vec prune telem tkind type_eq types)
+from p"types.jo" import (T_BOOL T_INT T_MATH_INT T_STR T_U64 has_var targ is_float is_int is_numeric is_union is_vec prune structs telem tkind type_eq types union_members variants)
 from p"node_store.dewy" import (Node node_fval node_op node_sval node_with_aux2 node_with_op)
-from p"ast.jo" import (NF_BROADCAST NF_EXCL_FIRST NF_JUXT NF_RDONLY NF_SQUOTE NF_U64 has_flag kids mk nodes)
+from p"ast.jo" import (NF_BROADCAST NF_CHECKED NF_EXCL_FIRST NF_JUXT NF_RDONLY NF_SQUOTE NF_U64 add_flag has_flag kids mk nodes set_list)
 
 BinaryOperatorChecksWord:type=int64<overflow='wrap'>
 br_noinline_noop=():>void=>{}
@@ -149,7 +149,11 @@ br_str_set_prep=(n:int64 op:Tok is_cmp:bool @a:int64 @b:int64 @ta:int64 @tb:int6
             }
         }
         if is_cmp and not same and (str_set_of(ta) not=? 0 and is_numeric(tb) or str_set_of(tb) not=? 0 and is_numeric(ta)) {cmp_error(n ta tb)}
-        if not same or op not=? 'eq' and op not=? 'ne' {
+        if (op =? 'eq' or op =? 'ne') and not same and str_set_of(ta) not=? 0 and str_set_of(tb) not=? 0 and not eq_str_sets_overlap(str_set_of(ta) str_set_of(tb)) {
+            cmp_error(n ta tb)
+        }
+        let eq_keep_set=(op =? 'eq' or op =? 'ne') and not (tkind(ta) =? 'str_' or tkind(tb) =? 'str_' or (str_set_of(ta) not=? 0 and str_set_of(tb) not=? 0))
+        if (not same or op not=? 'eq' and op not=? 'ne') and not eq_keep_set {
             if str_set_of(ta) not=? 0 {
                 coerce(a T_STR);
                 ta=T_STR
@@ -160,6 +164,223 @@ br_str_set_prep=(n:int64 op:Tok is_cmp:bool @a:int64 @b:int64 @ta:int64 @tb:int6
             }
         }
     }
+}
+
+# Whether two string-literal unions share at least one member. O(|sa| * |sb|).
+eq_str_sets_overlap=(sa:int64 sb:int64):>bool=>$unsafe {
+    if sa =? sb {return true}
+    loop x in str_sets[sa] {
+        loop y in str_sets[sb] {
+            if x =? y {return true}
+        }
+    }
+    false
+}
+
+# Decompose a type into its optionality (`has_none`) and leaf value alternatives.
+eq_collect_alts=(t0:int64 @has_none:bool @alts:array<int64>):>void=>$unsafe {
+    let t=prune(t0)
+    let k=types.ptr[t].kind
+    if k =? 'none_lit' {has_none=true; return}
+    if k =? 'opt' and tkind(prune(telem(t))) not=? 'opt' {
+        has_none=true
+        eq_collect_alts(telem(t) @has_none @alts)
+        return
+    }
+    if is_union(t) {
+        loop m in union_members(t) {eq_collect_alts(m @has_none @alts)}
+        return
+    }
+    alts.push(t)
+}
+
+eq_is_text_like=(t:int64):>bool=>$unsafe {
+    let r=representation_type(t)
+    tkind(r) =? 'str_' or str_set_of(r) not=? 0
+}
+
+# Whether two leaf alternatives can hold an equal value at runtime.
+eq_atoms_overlap=(ma:int64 mb:int64):>bool=>$unsafe {
+    if type_eq(ma mb) {return true}
+    let ra=representation_type(ma)
+    let rb=representation_type(mb)
+    if type_eq(ra rb) {return true}
+    let sa=str_set_of(ra)
+    let sb=str_set_of(rb)
+    if sa not=? 0 and tkind(rb) =? 'str_' {return true}
+    if sb not=? 0 and tkind(ra) =? 'str_' {return true}
+    if sa not=? 0 and sb not=? 0 {return eq_str_sets_overlap(sa sb)}
+    if is_int(ra) and is_int(rb) {return true}
+    false
+}
+
+# Build a `match` over a union expression so each arm's leaf value coerces cleanly to `to`.
+eq_build_union_match=(subject:int64 source_union:int64 pos:int64):>int64=>$unsafe {
+    let si=BinaryOperatorChecksWord(types.ptr[source_union].st)
+    let nv=BinaryOperatorChecksWord(structs.ptr[si].nvariants)
+    let arms:array<int64>=[]
+    loop vi in [0..nv) {
+        let vname="$eq_arm{subject}_{vi}"
+        let bnd=bc_ident(vname pos)
+        let pat=mk('pvariant' pos)
+        nodes.ptr[pat].name = variants.ptr[BinaryOperatorChecksWord(structs.ptr[si].variants) + vi].name
+        set_list(pat [bnd]);
+        let body=bc_block([bc_stmt(bc_ident(vname pos) pos)] pos)
+        let arm=mk('arm' pos)
+        set_list(arm [pat]);
+        nodes.ptr[arm].b = int32<overflow='wrap'>(body)
+        arms.push(arm)
+    }
+    let m=mk('match_' pos)
+    nodes.ptr[m].a = int32<overflow='wrap'>(subject)
+    set_list(m arms);
+    m
+}
+
+# Widen an expression node `n` of type `source_type` to a common equality target `to`.
+eq_coerce_node=(n:int64 source_type:int64 to:int64):>int64=>$unsafe {
+    let st=prune(source_type)
+    let tt=prune(to)
+    if type_eq(st tt) {return n}
+    let fk=types.ptr[st].kind
+    let tk=types.ptr[tt].kind
+    if fk =? 'opt' and tk =? 'opt' {
+        let source=nodes.length
+        nodes.push(nodes.ptr[n])
+        psite_move(n source)
+        add_flag(source NF_CHECKED)
+        let pos=nodes.ptr[n].pos
+        let name="$eq_opt{n}"
+        let inner=bc_ident(name pos)
+        let se=prune(telem(st))
+        let te=prune(telem(tt))
+        let body_expr=if is_union(se) and not type_eq(se te) and not (is_union(te) and union_within(se te)) {
+            eq_build_union_match(inner se pos)
+        } else {
+            inner
+        }
+        let yes=bc_block([bc_stmt(body_expr pos)] pos)
+        let no=bc_block([bc_stmt(mk('none_lit' pos) pos)] pos)
+        nodes[n] = Node(kind = 'iflet' pos = pos a = int32<overflow='wrap'>(source) b = int32<overflow='wrap'>(yes) c = int32<overflow='wrap'>(no) name = int32<overflow='wrap'>(intern(name)))
+        check_expr(n tt);
+        return n
+    }
+    if is_union(st) and not (is_union(tt) and union_within(st tt)) and not (tk =? 'opt' and (type_eq(st prune(telem(tt))) or (is_union(prune(telem(tt))) and union_within(st prune(telem(tt)))))) {
+        let source=nodes.length
+        nodes.push(nodes.ptr[n])
+        psite_move(n source)
+        add_flag(source NF_CHECKED)
+        let pos=nodes.ptr[n].pos
+        let m=eq_build_union_match(source st pos)
+        nodes[n] = nodes.ptr[m]
+        check_expr(n tt);
+        return n
+    }
+    coerce(n tt)
+}
+
+# Whether non-union operand `v` (`vt`) can coerce directly into union/optional-union `u`
+# without dropping/narrowing or colliding representations (e.g. `str_set` vs `string`).
+eq_direct_into_union=(u0:int64 v:int64 vt:int64):>bool=>$unsafe {
+    let u=prune(u0)
+    let inner=if tkind(u) =? 'opt' {prune(telem(u))} else {u}
+    if not is_union(inner) {return false}
+    if eq_is_text_like(vt) and not is_lit(v) {
+        loop m in union_members(inner) {
+            if str_set_of(m) not=? 0 and not type_eq(m vt) {return false}
+        }
+    }
+    if union_index(inner vt) >=? 0 {return true}
+    if is_lit(v) and can_coerce(v vt u) {return true}
+    false
+}
+
+# Demand-driven overlap check and widening for `=?` / `not=?` on distinct types.
+# Complexity: O(|alts(ta)| * |alts(tb)|); runs only when `not type_eq(ta, tb)` and
+# the fast equality paths did not unify them.
+eq_prepare_overlap=(n:int64 @a:int64 @b:int64 @ta:int64 @tb:int64):>bool=>$unsafe {
+    if n <? 0 {br_noinline_hook()}
+    if has_var(ta) or has_var(tb) {return false}
+    let tka=types.ptr[ta].kind
+    let tkb=types.ptr[tb].kind
+    if tka =? 'none_lit' or tkb =? 'none_lit' or tka =? 'null_' or tkb =? 'null_' {return false}
+    if is_numeric(ta) and is_numeric(tb) {return false}
+    let has_none_a=false
+    let has_none_b=false
+    let alts_a:array<int64>=[]
+    let alts_b:array<int64>=[]
+    eq_collect_alts(ta @has_none_a @alts_a)
+    eq_collect_alts(tb @has_none_b @alts_b)
+    if not has_none_a and not has_none_b and alts_a.length <=? 1 and alts_b.length <=? 1 {return false}
+    let overlaps=has_none_a and has_none_b
+    let text_mixed=false
+    let int_joined:int64=0
+    let int_mixed=false
+    loop ma in alts_a {
+        loop mb in alts_b {
+            if eq_atoms_overlap(ma mb) {
+                overlaps=true
+                let ra=representation_type(ma)
+                let rb=representation_type(mb)
+                if eq_is_text_like(ma) and eq_is_text_like(mb) and not type_eq(ma mb) {text_mixed=true}
+                if is_int(ra) and is_int(rb) and not type_eq(ma mb) {
+                    int_mixed=true
+                    let j=num_join(ra rb)
+                    if j =? 0 {j=T_MATH_INT}
+                    if int_joined =? 0 {int_joined=j}
+                    else if not type_eq(int_joined j) {
+                        let j2=num_join(int_joined j)
+                        int_joined=if j2 =? 0 {T_MATH_INT} else {j2}
+                    }
+                }
+            }
+        }
+    }
+    if not overlaps {return false}
+    # Normalize overlapping alternatives to canonical, pairwise-disjoint representations
+    # so equal Dewy values always compare with matching tags and representations.
+    let all:array<int64>=[]
+    loop m in alts_a {all.push(m)}
+    loop m in alts_b {all.push(m)}
+    let norm:array<int64>=[]
+    loop i in [0..all.length) {
+        let m=all[i]
+        let r=representation_type(m)
+        let mapped=m
+        if text_mixed and eq_is_text_like(m) {mapped=T_STR}
+        else if int_mixed and is_int(r) {mapped=int_joined}
+        else if r not=? m {
+            # Drop refinement if another alternative shares the same representation type.
+            loop j in [0..all.length) {
+                if i not=? j and type_eq(r representation_type(all[j])) and not type_eq(m all[j]) {
+                    mapped=r
+                    break
+                }
+            }
+        }
+        let dup=false
+        loop prev in norm {
+            if type_eq(prev mapped) {dup=true; break}
+        }
+        if not dup {norm.push(mapped)}
+    }
+    if norm.length =? 0 {return false}
+    let base=if norm.length =? 1 {norm[0]} else {mk_union(norm)}
+    let target=if has_none_a or has_none_b {mk_opt(base)} else {base}
+    if not type_eq(ta target) {
+        let ca=eq_coerce_node(a ta target)
+        nodes.ptr[n].a = int32<overflow='wrap'>(ca)
+        a=BinaryOperatorChecksWord(nodes.ptr[n].a)
+        ta=prune(ntype(a))
+    }
+    if not type_eq(tb target) {
+        let cb=eq_coerce_node(b tb target)
+        nodes.ptr[n].b = int32<overflow='wrap'>(cb)
+        b=BinaryOperatorChecksWord(nodes.ptr[n].b)
+        tb=prune(ntype(b))
+    }
+    note_value_helpers(ta)
+    true
 }
 
 br_struct_binary=(n:int64 a:int64 b:int64 ta:int64 tb:int64 op:Tok):>int64=>$unsafe {
@@ -599,29 +820,32 @@ binary_rest_slow=(n:int64 expected:int64 a0:int64 b0:int64 ta0:int64 tb0:int64 h
         note_value_helpers(tb)
         let tka1=types.ptr[ta].kind
         let tkb1=types.ptr[tb].kind
-        if tka1 =? 'opt' and tkb1 not=? 'opt' and tkb1 not=? 'none_lit' and type_eq(prune(BinaryOperatorChecksWord(types.ptr[ta].elem)) tb) {
+        if tka1 =? 'opt' and tkb1 not=? 'opt' and tkb1 not=? 'none_lit' and (type_eq(prune(BinaryOperatorChecksWord(types.ptr[ta].elem)) tb) or (is_lit(b) and can_coerce(b tb ta))) {
             let cb=coerce(b ta)
             nodes.ptr[n].b = int32<overflow='wrap'>(cb)
             b=BinaryOperatorChecksWord(nodes.ptr[n].b)
             tb=ta
         }
-        else if tkb1 =? 'opt' and tka1 not=? 'opt' and tka1 not=? 'none_lit' and type_eq(prune(BinaryOperatorChecksWord(types.ptr[tb].elem)) ta) {
+        else if tkb1 =? 'opt' and tka1 not=? 'opt' and tka1 not=? 'none_lit' and (type_eq(prune(BinaryOperatorChecksWord(types.ptr[tb].elem)) ta) or (is_lit(a) and can_coerce(a ta tb))) {
             let ca=coerce(a tb)
             nodes.ptr[n].a = int32<overflow='wrap'>(ca)
             a=BinaryOperatorChecksWord(nodes.ptr[n].a)
             ta=tb
         }
-        else if not type_eq(ta tb) and union_or_optional(ta) and not union_or_optional(tb) and can_coerce(b tb ta) {
+        else if not type_eq(ta tb) and union_or_optional(ta) and not union_or_optional(tb) and eq_direct_into_union(ta b tb) {
             let cb=coerce(b ta)
             nodes.ptr[n].b = int32<overflow='wrap'>(cb)
             b=BinaryOperatorChecksWord(nodes.ptr[n].b)
             tb=ta
         }
-        else if not type_eq(ta tb) and union_or_optional(tb) and not union_or_optional(ta) and can_coerce(a ta tb) {
+        else if not type_eq(ta tb) and union_or_optional(tb) and not union_or_optional(ta) and eq_direct_into_union(tb a ta) {
             let ca=coerce(a tb)
             nodes.ptr[n].a = int32<overflow='wrap'>(ca)
             a=BinaryOperatorChecksWord(nodes.ptr[n].a)
             ta=tb
+        }
+        else if not type_eq(ta tb) {
+            eq_prepare_overlap(n @a @b @ta @tb);
         }
     }
     if is_vec(ta) or is_vec(tb) {
@@ -695,6 +919,9 @@ binary_rest_slow=(n:int64 expected:int64 a0:int64 b0:int64 ta0:int64 tb0:int64 h
                 nodes.ptr[n].op_ext=oe
                 nodes.ptr[n].type = int32<overflow='wrap'>(T_BOOL)
                 return T_BOOL
+            }
+            if not type_eq(ta tb) and not has_var(ta) and not has_var(tb) and not can_coerce(0 tb ta) and not can_coerce(0 ta tb) {
+                cmp_error(n ta tb)
             }
             join_types(a b nodes.ptr[n].pos);
             nodes.ptr[n].aux = 1
