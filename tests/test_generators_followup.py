@@ -420,6 +420,7 @@ def test_generators_combined_managed_no_leak(compiler, tmp_path):
     src = tmp_path / 'comb_leak.dewy'
     exe = tmp_path / 'comb_leak'
     src.write_text('''$runtime_checks
+from p"@lib/core/rt.jo" import alloc_count
 make_items = (n:int64):>generator<string> => lazy loop i in [0..n) {
     "val:{i}"
 }

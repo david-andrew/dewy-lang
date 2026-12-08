@@ -221,25 +221,25 @@ when TARGET != "wasm":
 __gfx_init = ():
     if __g_init: return
     __g_init = true
-    __b_prog = gl_create_program(__VS2D, __FS2D)
-    __b_loc_proj = gl_uniform_location(__b_prog, "u_proj")
-    __b_loc_tex = gl_uniform_location(__b_prog, "u_tex")
+    __b_prog = _gl_create_program(__VS2D, __FS2D)
+    __b_loc_proj = _gl_uniform_location(__b_prog, "u_proj")
+    __b_loc_tex = _gl_uniform_location(__b_prog, "u_tex")
     __b_buf = __alloc(__BATCH_MAX * __VFLOATS * 4) as *f32
-    __b_vao = gl_create_vertex_array()
-    glBindVertexArray(u32(__b_vao))
-    __b_vbo = gl_create_buffer()
-    glBindBuffer(GL_ARRAY_BUFFER, u32(__b_vbo))
-    glBufferData(GL_ARRAY_BUFFER, __BATCH_MAX * __VFLOATS * 4, null, GL_DYNAMIC_DRAW)
+    __b_vao = _gl_create_vertex_array()
+    _glBindVertexArray(u32(__b_vao))
+    __b_vbo = _gl_create_buffer()
+    _glBindBuffer(_GL_ARRAY_BUFFER, u32(__b_vbo))
+    _glBufferData(_GL_ARRAY_BUFFER, __BATCH_MAX * __VFLOATS * 4, null, _GL_DYNAMIC_DRAW)
     stride = __VFLOATS * 4
-    glEnableVertexAttribArray(0)
-    glVertexAttribPointer(0, 2, GL_FLOAT, 0, i32(stride), 0)
-    glEnableVertexAttribArray(1)
-    glVertexAttribPointer(1, 2, GL_FLOAT, 0, i32(stride), 8)
-    glEnableVertexAttribArray(2)
-    glVertexAttribPointer(2, 4, GL_FLOAT, 0, i32(stride), 16)
-    glEnableVertexAttribArray(3)
-    glVertexAttribPointer(3, 1, GL_FLOAT, 0, i32(stride), 32)
-    glBindVertexArray(0)
+    _glEnableVertexAttribArray(0)
+    _glVertexAttribPointer(0, 2, _GL_FLOAT, 0, i32(stride), 0)
+    _glEnableVertexAttribArray(1)
+    _glVertexAttribPointer(1, 2, _GL_FLOAT, 0, i32(stride), 8)
+    _glEnableVertexAttribArray(2)
+    _glVertexAttribPointer(2, 4, _GL_FLOAT, 0, i32(stride), 16)
+    _glEnableVertexAttribArray(3)
+    _glVertexAttribPointer(3, 1, _GL_FLOAT, 0, i32(stride), 32)
+    _glBindVertexArray(0)
     white = image(1, 1, vec4(1, 1, 1, 1))
     __white = texture(white)
     # default font (signed distance field atlas)
@@ -283,8 +283,8 @@ __gfx_begin_frame = ():
     __xform_set = false
     __xform_stack.clear()
     __apply_blend(.alpha)
-    glDisable(GL_DEPTH_TEST)
-    glDisable(GL_CULL_FACE)
+    _glDisable(_GL_DEPTH_TEST)
+    _glDisable(_GL_CULL_FACE)
     __post_begin()
     # (a frame starts black, as a web page's does: a draw with no clear() leaves no trail of the
     # frames before; a picture kept from frame to frame is a render target. With post_effects,
@@ -293,8 +293,8 @@ __gfx_begin_frame = ():
     when TARGET != "wasm":
         black = true
     if black:
-        glClearColor(0.0, 0.0, 0.0, 1.0)
-        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
+        _glClearColor(0.0, 0.0, 0.0, 1.0)
+        _glClear(_GL_COLOR_BUFFER_BIT | _GL_DEPTH_BUFFER_BIT)
 
 __gfx_end_frame = ():
     __render3d()
@@ -331,31 +331,31 @@ __screen_px_h = () -> int:
     __win_h
 
 __bind_screen = ():
-    if __canvas_active: glBindFramebuffer(GL_FRAMEBUFFER, u32(__canvas_rt.fbo))
-    else: glBindFramebuffer(GL_FRAMEBUFFER, 0)
-    glViewport(0, 0, i32(__screen_px_w()), i32(__screen_px_h()))
+    if __canvas_active: _glBindFramebuffer(_GL_FRAMEBUFFER, u32(__canvas_rt.fbo))
+    else: _glBindFramebuffer(_GL_FRAMEBUFFER, 0)
+    _glViewport(0, 0, i32(__screen_px_w()), i32(__screen_px_h()))
 
 # bind what is being drawn to (after something else was bound)
 __bind_current = ():
     if __cur_target >= 0:
-        glBindFramebuffer(GL_FRAMEBUFFER, u32(__cur_target))
-        glViewport(0, 0, i32(__target_w), i32(__target_h))
+        _glBindFramebuffer(_GL_FRAMEBUFFER, u32(__cur_target))
+        _glViewport(0, 0, i32(__target_w), i32(__target_h))
     else: __bind_screen()
 
 # ---------------- textures ----------------
 # upload an image to the GPU
 texture = (img: Image, smooth: bool = true) -> Texture:
     __gfx_init_gl_only()
-    id = gl_create_texture()
-    glBindTexture(GL_TEXTURE_2D, u32(id))
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 1)
-    gl_tex_image(img.width, img.height, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, data(img.pixels), img.pixels.len())
-    f = GL_NEAREST
-    if smooth: f = GL_LINEAR
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, i32(f))
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, i32(f))
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, i32(GL_CLAMP_TO_EDGE))
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, i32(GL_CLAMP_TO_EDGE))
+    id = _gl_create_texture()
+    _glBindTexture(_GL_TEXTURE_2D, u32(id))
+    _glPixelStorei(_GL_UNPACK_ALIGNMENT, 1)
+    _gl_tex_image(img.width, img.height, _GL_RGBA8, _GL_RGBA, _GL_UNSIGNED_BYTE, data(img.pixels), img.pixels.len())
+    f = _GL_NEAREST
+    if smooth: f = _GL_LINEAR
+    _glTexParameteri(_GL_TEXTURE_2D, _GL_TEXTURE_MIN_FILTER, i32(f))
+    _glTexParameteri(_GL_TEXTURE_2D, _GL_TEXTURE_MAG_FILTER, i32(f))
+    _glTexParameteri(_GL_TEXTURE_2D, _GL_TEXTURE_WRAP_S, i32(_GL_CLAMP_TO_EDGE))
+    _glTexParameteri(_GL_TEXTURE_2D, _GL_TEXTURE_WRAP_T, i32(_GL_CLAMP_TO_EDGE))
     loop __tex_nearest.len() <= id: __tex_nearest.push(false)
     __tex_nearest[id] = not smooth
     Texture(id, img.width, img.height)
@@ -371,17 +371,17 @@ __gfx_init_gl_only = ():
         else: __open_offscreen()
 
 set_repeat = (t: Texture, on: bool):
-    glBindTexture(GL_TEXTURE_2D, u32(t.id))
-    m = GL_CLAMP_TO_EDGE
-    if on: m = GL_REPEAT
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, i32(m))
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, i32(m))
+    _glBindTexture(_GL_TEXTURE_2D, u32(t.id))
+    m = _GL_CLAMP_TO_EDGE
+    if on: m = _GL_REPEAT
+    _glTexParameteri(_GL_TEXTURE_2D, _GL_TEXTURE_WRAP_S, i32(m))
+    _glTexParameteri(_GL_TEXTURE_2D, _GL_TEXTURE_WRAP_T, i32(m))
 
 update_texture = (t: Texture, img: Image):
     flush()
-    glBindTexture(GL_TEXTURE_2D, u32(t.id))
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 1)
-    gl_tex_sub_image(0, 0, img.width, img.height, GL_RGBA, GL_UNSIGNED_BYTE, data(img.pixels), img.pixels.len())
+    _glBindTexture(_GL_TEXTURE_2D, u32(t.id))
+    _glPixelStorei(_GL_UNPACK_ALIGNMENT, 1)
+    _gl_tex_sub_image(0, 0, img.width, img.height, _GL_RGBA, _GL_UNSIGNED_BYTE, data(img.pixels), img.pixels.len())
 
 load_texture = (file: u8[], smooth: bool = true) -> Texture: texture(load_image(file), smooth)
 
@@ -390,7 +390,7 @@ load_texture = (file: u8[], smooth: bool = true) -> Texture: texture(load_image(
 free_texture = (t: Texture):
     if t.id == 0 or t.id == __white.id: return
     flush()
-    gl_delete_texture(t.id)
+    _gl_delete_texture(t.id)
 
 # ---------------- render targets ----------------
 __targets: RenderTarget[]
@@ -398,17 +398,17 @@ __targets: RenderTarget[]
 render_target = (w: int, h: int, smooth: bool = true) -> RenderTarget:
     __gfx_init_gl_only()
     tex = texture(image(w, h), smooth)
-    fbo = gl_create_framebuffer()
-    glBindFramebuffer(GL_FRAMEBUFFER, u32(fbo))
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, u32(tex.id), 0)
-    rb = gl_create_renderbuffer()
-    glBindRenderbuffer(GL_RENDERBUFFER, u32(rb))
-    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, i32(w), i32(h))
-    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, u32(rb))
+    fbo = _gl_create_framebuffer()
+    _glBindFramebuffer(_GL_FRAMEBUFFER, u32(fbo))
+    _glFramebufferTexture2D(_GL_FRAMEBUFFER, _GL_COLOR_ATTACHMENT0, _GL_TEXTURE_2D, u32(tex.id), 0)
+    rb = _gl_create_renderbuffer()
+    _glBindRenderbuffer(_GL_RENDERBUFFER, u32(rb))
+    _glRenderbufferStorage(_GL_RENDERBUFFER, _GL_DEPTH_COMPONENT24, i32(w), i32(h))
+    _glFramebufferRenderbuffer(_GL_FRAMEBUFFER, _GL_DEPTH_ATTACHMENT, _GL_RENDERBUFFER, u32(rb))
     when TARGET != "wasm":
         if __soft: __sw_scale_target(fbo, w, h)
     if __g_init: __bind_current()
-    else: glBindFramebuffer(GL_FRAMEBUFFER, 0)
+    else: _glBindFramebuffer(_GL_FRAMEBUFFER, 0)
     RenderTarget(tex, fbo, rb)
 
 # a picture of w x h pixels drawn by draw (with what `draw = ():` uses, in pixels from its top
@@ -437,8 +437,8 @@ render_image = (w: int, h: int, draw: () -> void) -> Image:
     __xform = mat4()
     # (as a frame begins: blending, no depth test)
     __apply_blend(.alpha)
-    glDisable(GL_DEPTH_TEST)
-    glDisable(GL_CULL_FACE)
+    _glDisable(_GL_DEPTH_TEST)
+    _glDisable(_GL_CULL_FACE)
     clear(vec4(0, 0, 0, 0))
     draw()
     img = screenshot()
@@ -447,8 +447,8 @@ render_image = (w: int, h: int, draw: () -> void) -> Image:
     __xform = pxf
     if prev < 0: draw_to_screen()
     else:
-        glBindFramebuffer(GL_FRAMEBUFFER, u32(prev))
-        glViewport(0, 0, i32(pw), i32(ph))
+        _glBindFramebuffer(_GL_FRAMEBUFFER, u32(prev))
+        _glViewport(0, 0, i32(pw), i32(ph))
         __cur_target = prev
         __target_w = pw
         __target_h = ph
@@ -460,17 +460,17 @@ render_image = (w: int, h: int, draw: () -> void) -> Image:
 
 # give back a render target's memory (it may not be used after)
 free_render_target = (rt: RenderTarget):
-    if rt.texture.id != 0: gl_delete_texture(rt.texture.id)
-    if rt.fbo != 0: gl_delete_framebuffer(rt.fbo)
-    if rt.depth != 0: gl_delete_renderbuffer(rt.depth)
+    if rt.texture.id != 0: _gl_delete_texture(rt.texture.id)
+    if rt.fbo != 0: _gl_delete_framebuffer(rt.fbo)
+    if rt.depth != 0: _gl_delete_renderbuffer(rt.depth)
 
 # draw into a render target until draw_to_screen() is called
 draw_to = (rt: RenderTarget):
     flush()
     __clip_off()
     __clip_on = false
-    glBindFramebuffer(GL_FRAMEBUFFER, u32(rt.fbo))
-    glViewport(0, 0, i32(rt.texture.width), i32(rt.texture.height))
+    _glBindFramebuffer(_GL_FRAMEBUFFER, u32(rt.fbo))
+    _glViewport(0, 0, i32(rt.texture.width), i32(rt.texture.height))
     __set_target_size(rt.texture.width, rt.texture.height)
     __cur_target = rt.fbo
 
@@ -492,17 +492,17 @@ draw_to_screen = ():
 clear = (c: vec4 = vec4(0, 0, 0, 1)):
     flush()
     __clip_off()
-    glClearColor(c.x, c.y, c.z, c.w)
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
+    _glClearColor(c.x, c.y, c.z, c.w)
+    _glClear(_GL_COLOR_BUFFER_BIT | _GL_DEPTH_BUFFER_BIT)
     if __clip_on: __apply_clip()
 
 __apply_blend = (b: Blend):
-    glEnable(GL_BLEND)
+    _glEnable(_GL_BLEND)
     match b:
-        alpha: glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA)
-        add: glBlendFunc(GL_SRC_ALPHA, GL_ONE)
-        multiply: glBlendFunc(GL_DST_COLOR, GL_ONE_MINUS_SRC_ALPHA)
-        premultiplied: glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA)
+        alpha: _glBlendFuncSeparate(_GL_SRC_ALPHA, _GL_ONE_MINUS_SRC_ALPHA, _GL_ONE, _GL_ONE_MINUS_SRC_ALPHA)
+        add: _glBlendFunc(_GL_SRC_ALPHA, _GL_ONE)
+        multiply: _glBlendFunc(_GL_DST_COLOR, _GL_ONE_MINUS_SRC_ALPHA)
+        premultiplied: _glBlendFunc(_GL_ONE, _GL_ONE_MINUS_SRC_ALPHA)
     __blend = b
 
 blend = (b: Blend):
@@ -523,7 +523,7 @@ no_clip = ():
     if not __clip_on: return
     flush()
     __clip_on = false
-    glDisable(GL_SCISSOR_TEST)
+    _glDisable(_GL_SCISSOR_TEST)
 
 __clip_on = false
 __clip = vec4(0, 0, 0, 0)
@@ -538,12 +538,12 @@ __apply_clip = ():
     x1 = int(round((f64(max(a.x, b.x)) + 1.0) / 2.0 * w))
     y0 = int(round((f64(min(a.y, b.y)) + 1.0) / 2.0 * h))
     y1 = int(round((f64(max(a.y, b.y)) + 1.0) / 2.0 * h))
-    glEnable(GL_SCISSOR_TEST)
-    glScissor(i32(x0), i32(y0), i32(max(x1 - x0, 0)), i32(max(y1 - y0, 0)))
+    _glEnable(_GL_SCISSOR_TEST)
+    _glScissor(i32(x0), i32(y0), i32(max(x1 - x0, 0)), i32(max(y1 - y0, 0)))
 
 # (the clip is for the 2D drawing it was set for: not 3D, a new target or the next frame)
 __clip_off = ():
-    if __clip_on: glDisable(GL_SCISSOR_TEST)
+    if __clip_on: _glDisable(_GL_SCISSOR_TEST)
 
 push_transform = (): __xform_stack.push(__xform)
 pop_transform = ():
@@ -619,16 +619,16 @@ flush = ():
         if __vk:
             __vk_draw2d()
             return
-    glUseProgram(u32(__b_prog))
-    glUniformMatrix4fv(i32(__b_loc_proj), 1, 0, (&__proj) as *u8)
-    glActiveTexture(GL_TEXTURE0)
-    glBindTexture(GL_TEXTURE_2D, u32(__b_tex))
-    glUniform1i(i32(__b_loc_tex), 0)
-    glBindVertexArray(u32(__b_vao))
-    glBindBuffer(GL_ARRAY_BUFFER, u32(__b_vbo))
-    glBufferSubData(GL_ARRAY_BUFFER, 0, __b_count * __VFLOATS * 4, __b_buf as *u8)
-    glDrawArrays(GL_TRIANGLES, 0, i32(__b_count))
-    glBindVertexArray(0)
+    _glUseProgram(u32(__b_prog))
+    _glUniformMatrix4fv(i32(__b_loc_proj), 1, 0, (&__proj) as *u8)
+    _glActiveTexture(_GL_TEXTURE0)
+    _glBindTexture(_GL_TEXTURE_2D, u32(__b_tex))
+    _glUniform1i(i32(__b_loc_tex), 0)
+    _glBindVertexArray(u32(__b_vao))
+    _glBindBuffer(_GL_ARRAY_BUFFER, u32(__b_vbo))
+    _glBufferSubData(_GL_ARRAY_BUFFER, 0, __b_count * __VFLOATS * 4, __b_buf as *u8)
+    _glDrawArrays(_GL_TRIANGLES, 0, i32(__b_count))
+    _glBindVertexArray(0)
     __b_count = 0
 
 # Caller precondition: inside runtime-invoked draw. Deferred calls keep this guard.

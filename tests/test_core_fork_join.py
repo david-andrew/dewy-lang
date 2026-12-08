@@ -142,6 +142,7 @@ main=():>void=>{printl"{fork(25)}"}
 
 def test_managed_region_ownership(compiler, tmp_path):
     binary = build(compiler, tmp_path, '''
+from p"@lib/core/rt.jo" import alloc_count
 tree=(a:array<int64> depth:int64):>array<int64>=>{
  if depth =? 0 return a
  let parts=[parallel i in [0..2) tree(a depth-1)]

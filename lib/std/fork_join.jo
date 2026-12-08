@@ -36,17 +36,20 @@ struct __fj_SettingsJob:
 
 when TARGET == "windows":
     @lib("kernelbase.dll")
-    extern WaitOnAddress = (p: *u8, compare: *u8, size: int, ms: u32) -> i32
+    @symbol("WaitOnAddress")
+    extern _WaitOnAddress = (p: *u8, compare: *u8, size: int, ms: u32) -> i32
     @lib("kernelbase.dll")
-    extern WakeByAddressAll = (p: *u8)
+    @symbol("WakeByAddressAll")
+    extern _WakeByAddressAll = (p: *u8)
     @lib("kernel32.dll")
-    extern CreateThread = (sec: *u8, stack: int, start: *u8, param: *u8, flags: u32, id: *u32) -> *u8
+    @symbol("CreateThread")
+    extern _CreateThread = (sec: *u8, stack: int, start: *u8, param: *u8, flags: u32, id: *u32) -> *u8
 
     # (no allocation: a worker sleeps in here)
     __futex_wait = (p: *int, v: int):
         cmp = v
-        WaitOnAddress(p as *u8, (&cmp) as *u8, 8, u32(0xFFFFFFFF))
-    __futex_wake = (p: *int): WakeByAddressAll(p as *u8)
+        _WaitOnAddress(p as *u8, (&cmp) as *u8, 8, u32(0xFFFFFFFF))
+    __futex_wake = (p: *int): _WakeByAddressAll(p as *u8)
 
     # a worker starts on a small stack of Windows' and moves to its own in __tstack_base (where
     # __tid finds which worker it is), entering __w32_worker as if called
@@ -315,7 +318,7 @@ __fj_start = ():
             # (what the workers call, looked up here first)
             __futex_wake(__fj_ctl)
             __futex_wait(__fj_ctl, 1)
-            base = VirtualAlloc(null, size, u32(0x2000), 4)               # MEM_RESERVE
+            base = __VirtualAlloc(null, size, u32(0x2000), 4)               # MEM_RESERVE
             if base == null: return
             __tstack_base = base
             start: cfn(int) -> int = __w32_thread_start
@@ -325,10 +328,10 @@ __fj_start = ():
                 # PAGE_GUARD and the 256 KB under it committed, room for the crash handler to report
                 # the overflow on this stack; the rest stays reserved.)
                 low = base + (i << __TSTACK_SHIFT)
-                if VirtualAlloc(low + __TSTACK_GUARD, (1 << __TSTACK_SHIFT) - __TSTACK_GUARD, u32(0x1000), 4) == null: break
-                VirtualAlloc(low + __TSTACK_GUARD - (1 << 18), (1 << 18) - 4096, u32(0x1000), 4)
-                VirtualAlloc(low + __TSTACK_GUARD - 4096, 4096, u32(0x1000), 0x104)              # PAGE_READWRITE | PAGE_GUARD
-                if CreateThread(null, 65536, start as *u8, (i + 1) as *u8, 0, null) == null: break
+                if __VirtualAlloc(low + __TSTACK_GUARD, (1 << __TSTACK_SHIFT) - __TSTACK_GUARD, u32(0x1000), 4) == null: break
+                __VirtualAlloc(low + __TSTACK_GUARD - (1 << 18), (1 << 18) - 4096, u32(0x1000), 4)
+                __VirtualAlloc(low + __TSTACK_GUARD - 4096, 4096, u32(0x1000), 0x104)              # PAGE_READWRITE | PAGE_GUARD
+                if _CreateThread(null, 65536, start as *u8, (i + 1) as *u8, 0, null) == null: break
                 __fj_workers += 1
         else when TARGET == "macos":
             base = syscall(9, 0, size, 3, 0x22 | 0x4000, -1, 0)

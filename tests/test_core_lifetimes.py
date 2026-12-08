@@ -6,7 +6,7 @@ import pytest
 
 from tests.support import compiler, run_value_batch, Scripts, target_name
 
-MAKE = 'make=(n:int64):>string=>"value={n}"\n'
+MAKE = 'from p"@lib/core/rt.jo" import alloc_count\nmake=(n:int64):>string=>"value={n}"\n'
 EXIT = '{if stop return 42; make(2)}'
 
 

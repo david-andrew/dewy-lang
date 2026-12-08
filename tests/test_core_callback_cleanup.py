@@ -7,7 +7,8 @@ from tests.support import compiler, run_value_batch, build_exit_batch
 
 
 CASES = {
-    'conditional-managed': '''Callback:type=():>int64
+    'conditional-managed': '''from p"@lib/core/rt.jo" import alloc_count
+Callback:type=():>int64
 invoke=(callback:Callback):>int64=>callback()
 probe=(choose:bool):>int64=>{
  let xs:array<int64>=[42]
@@ -22,7 +23,8 @@ main=()=>{
  }
  return 42
 }''',
-    'abandoned-managed': '''Callback:type=():>int64
+    'abandoned-managed': '''from p"@lib/core/rt.jo" import alloc_count
+Callback:type=():>int64
 invoke=(callback:Callback n:int64):>int64=>callback()+n
 probe=(stop:bool):>int64=>{
  let xs:array<int64>=[40]
@@ -36,7 +38,8 @@ main=()=>{
  }
  return 42
 }''',
-    'continue-managed': '''Callback:type=():>int64
+    'continue-managed': '''from p"@lib/core/rt.jo" import alloc_count
+Callback:type=():>int64
 invoke=(callback:Callback n:int64):>int64=>callback()+n
 probe=():>int64=>{
  let total:int64=0

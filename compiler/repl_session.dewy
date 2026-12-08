@@ -38,7 +38,7 @@ repl_write=(p:ptr<uint8> n:int64):>void=>$unsafe {
         let k:array<uint32>=[uint32(0)]
         let off:SessionWord=0
         loop off <? n {
-            if WriteFile(repl_to as ptr<uint8> p + off uint32(min(n - off 1 << 30)) k.data() (uint64(0) as ptr<uint8>)) =? 0 {return}
+            if __WriteFile(repl_to as ptr<uint8> p + off uint32(min(n - off 1 << 30)) k.data() (uint64(0) as ptr<uint8>)) =? 0 {return}
             off += SessionWord(k[0])
         }
     } else {
@@ -60,16 +60,16 @@ repl_wait_reply=():>int64=>$unsafe {
         let r:SessionWord=0
         if $target.os =? 'windows' {
             let k:array<uint32>=[uint32(0)]
-            if ReadFile(repl_from as ptr<uint8> (w.data() as ptr<uint8>) + got uint32(8 - got) k.data() (uint64(0) as ptr<uint8>)) not=? 0 {r=SessionWord(k[0])}
+            if __ReadFile(repl_from as ptr<uint8> (w.data() as ptr<uint8>) + got uint32(8 - got) k.data() (uint64(0) as ptr<uint8>)) not=? 0 {r=SessionWord(k[0])}
         } else {
             r=syscall(0 repl_from (w.data() as ptr<uint8>) + got 8 - got)
         }
         if r <=? 0 {
             if $target.os =? 'windows' {
                 # (gone: exit() in an input ends the prompt with its status)
-                WaitForSingleObject(repl_pid as ptr<uint8> uint32(0xFFFFFFFF));
+                __WaitForSingleObject(repl_pid as ptr<uint8> uint32(0xFFFFFFFF));
                 let code:array<uint32>=[uint32(0)]
-                GetExitCodeProcess(repl_pid as ptr<uint8> code.data());
+                __GetExitCodeProcess(repl_pid as ptr<uint8> code.data());
                 let c=SessionWord(code[0])
                 if c not=? 101 and c <? 256 {return 512 + c}
             }
@@ -89,7 +89,7 @@ repl_wait_reply=():>int64=>$unsafe {
 repl_end=():>void=>$unsafe {
     repl_send(3 0 [])
     if $target.os =? 'windows' {
-        if repl_pid >=? 0 {WaitForSingleObject(repl_pid as ptr<uint8> uint32(5000));}
+        if repl_pid >=? 0 {__WaitForSingleObject(repl_pid as ptr<uint8> uint32(5000));}
         if (repl_exe as array<uint8>).length >? 0 {delete_file(repl_exe);}
     }
 }
@@ -153,10 +153,10 @@ repl_raw=(on:bool):>void=>$unsafe {
     if not repl_tty {return}
     if $target.os =? 'windows' {
         # (keys as the terminal sequences Linux has: ESC [ A for up...; ctrl-c a key, not a signal)
-        let hin=GetStdHandle(uint32(0xFFFFFFF6))
+        let hin=__GetStdHandle(uint32(0xFFFFFFF6))
         if on {
             let m:array<uint32>=[uint32(0)]
-            GetConsoleMode(hin m.data());
+            __GetConsoleMode(hin m.data());
             repl_mode_saved=SessionWord(m[0])
             # PROCESSED, LINE, ECHO off; VIRTUAL_TERMINAL_INPUT
             SetConsoleMode(hin uint32((repl_mode_saved & ~(0x1 | 0x2 | 0x4)) | 0x200));
@@ -196,7 +196,7 @@ repl_getc=():>int64=>$unsafe {
                 # (the console gives UTF-16: a character, two units for one past U+FFFF)
                 let w:array<uint16>=[uint16(0) uint16(0)]
                 let k:array<uint32>=[uint32(0)]
-                let hin=GetStdHandle(uint32(0xFFFFFFF6))
+                let hin=__GetStdHandle(uint32(0xFFFFFFF6))
                 if ReadConsoleW(hin w.data() uint32(1) k.data() (uint64(0) as ptr<uint8>)) =? 0 or k[0] =? 0 {return -1}
                 let c:SessionWord=SessionWord(w[0])
                 if c >=? 0xD800 and c <? 0xDC00 {
@@ -229,25 +229,25 @@ rs_start_windows=(path:string):>string=>$unsafe {
         let to_w:array<int64>=[0]
         let from_r:array<int64>=[0]
         let from_w:array<int64>=[0]
-        CreatePipe(to_r.data() as ptr<ptr<uint8>> to_w.data() as ptr<ptr<uint8>> sa.data() as ptr<uint8> uint32(0));
-        CreatePipe(from_r.data() as ptr<ptr<uint8>> from_w.data() as ptr<ptr<uint8>> sa.data() as ptr<uint8> uint32(0));
+        __CreatePipe(to_r.data() as ptr<ptr<uint8>> to_w.data() as ptr<ptr<uint8>> sa.data() as ptr<uint8> uint32(0));
+        __CreatePipe(from_r.data() as ptr<ptr<uint8>> from_w.data() as ptr<ptr<uint8>> sa.data() as ptr<uint8> uint32(0));
         # (this side's ends stay here)
-        SetHandleInformation(to_w[0] as ptr<uint8> uint32(1) uint32(0));
-        SetHandleInformation(from_r[0] as ptr<uint8> uint32(1) uint32(0));
+        __SetHandleInformation(to_w[0] as ptr<uint8> uint32(1) uint32(0));
+        __SetHandleInformation(from_r[0] as ptr<uint8> uint32(1) uint32(0));
         let name=__wide("DEWY_REPL_PIPES")
         let val=__wide("{to_r[0]},{from_w[0]}")
-        SetEnvironmentVariableW(name.data() val.data());
+        __SetEnvironmentVariableW(name.data() val.data());
         let wcmd=__wide(__w32_cmdline([path]))
         let wexe=__wide(path)
         let si:array<int64>=fill(int64(0) 13)
         si[0]=104
         let pi:array<int64>=fill(int64(0) 3)
-        let ok=CreateProcessW(wexe.data() wcmd.data() (uint64(0) as ptr<uint8>) (uint64(0) as ptr<uint8>) int32(1) uint32(0) (uint64(0) as ptr<uint8>) (uint64(0) as ptr<uint16>) si.data() as ptr<uint8> pi.data() as ptr<uint8>) not=? 0
-        SetEnvironmentVariableW(name.data() (uint64(0) as ptr<uint16>));
-        CloseHandle(to_r[0] as ptr<uint8>);
-        CloseHandle(from_w[0] as ptr<uint8>);
+        let ok=__CreateProcessW(wexe.data() wcmd.data() (uint64(0) as ptr<uint8>) (uint64(0) as ptr<uint8>) int32(1) uint32(0) (uint64(0) as ptr<uint8>) (uint64(0) as ptr<uint16>) si.data() as ptr<uint8> pi.data() as ptr<uint8>) not=? 0
+        __SetEnvironmentVariableW(name.data() (uint64(0) as ptr<uint16>));
+        __CloseHandle(to_r[0] as ptr<uint8>);
+        __CloseHandle(from_w[0] as ptr<uint8>);
         if not ok {return "could not start the session program"}
-        CloseHandle(pi[1] as ptr<uint8>);
+        __CloseHandle(pi[1] as ptr<uint8>);
         repl_pid=pi[0]
         repl_to=to_w[0]
         repl_from=from_r[0]
@@ -283,10 +283,10 @@ rs_complete=(probe:string):>string=>$unsafe {
 rs_terminal=():>bool=>$unsafe {
     if $target.os =? 'windows' {
         let m:array<uint32>=[uint32(0)]
-        let tty=GetConsoleMode(GetStdHandle(uint32(0xFFFFFFF6)) m.data()) not=? 0
-        let hout=GetStdHandle(uint32(0xFFFFFFF5))
+        let tty=__GetConsoleMode(__GetStdHandle(uint32(0xFFFFFFF6)) m.data()) not=? 0
+        let hout=__GetStdHandle(uint32(0xFFFFFFF5))
         # VIRTUAL_TERMINAL_PROCESSING
-        if tty and GetConsoleMode(hout m.data()) not=? 0 {SetConsoleMode(hout m[0] | uint32(0x4 | 0x1));}
+        if tty and __GetConsoleMode(hout m.data()) not=? 0 {SetConsoleMode(hout m[0] | uint32(0x4 | 0x1));}
         return tty
     } else {
         let t:array<uint8>=fill(uint8(0) 64)

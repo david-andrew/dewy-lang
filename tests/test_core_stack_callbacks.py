@@ -5,7 +5,8 @@ from tests.support import compiler, run_value_batch
 
 
 CASES = {
-    'stack-allocation-and-cleanup': '''Callback:type=():>int64
+    'stack-allocation-and-cleanup': '''from p"@lib/core/rt.jo" import alloc_count
+Callback:type=():>int64
 invoke=(callback:Callback before:int64):>int64=>{
  if alloc_count() not=?before return 1
  return callback()

@@ -5,7 +5,8 @@ from tests.support import compiler, run_value_batch
 
 
 CASES = {
-    'literal-and-forwarded-allocation': '''Callback:type=():>int64
+    'literal-and-forwarded-allocation': '''from p"@lib/core/rt.jo" import alloc_count
+Callback:type=():>int64
 invoke=(callback:Callback before:int64):>int64=>{
  if alloc_count() not=?before return 1
  return callback()
@@ -16,7 +17,8 @@ main=()=>{
  let before=alloc_count()
  return invoke(()=>n before)+forward(()=>n before)
 }''',
-    'named-forwarded-allocation': '''Callback:type=():>int64
+    'named-forwarded-allocation': '''from p"@lib/core/rt.jo" import alloc_count
+Callback:type=():>int64
 invoke=(callback:Callback before:int64):>int64=>{
  if alloc_count() not=?before return 1
  return callback()
@@ -28,7 +30,8 @@ main=()=>{
  let callback=()=>n
  return forward(@callback before)
 }''',
-    'managed-literal-cleanup': '''Callback:type=():>int64
+    'managed-literal-cleanup': '''from p"@lib/core/rt.jo" import alloc_count
+Callback:type=():>int64
 invoke=(callback:Callback):>int64=>callback()
 forward=(callback:Callback):>int64=>invoke(@callback)
 exercise=(n:int64):>int64=>{
@@ -64,7 +67,8 @@ main=()=>{
  let b=forward(($capture n)=>{n+=1 return n})
  return if a=?4 and b=?4 and callback()=?1 and n=?0 42 else 1
 }''',
-    'reordered-keyword-arguments': '''Callback:type=():>int64
+    'reordered-keyword-arguments': '''from p"@lib/core/rt.jo" import alloc_count
+Callback:type=():>int64
 invoke=(callback:Callback before:int64):>int64=>{
  if alloc_count() not=?before return 1
  return callback()
@@ -74,7 +78,8 @@ main=()=>{
  let before=alloc_count()
  return invoke(before=before callback=()=>n)
 }''',
-    'library-literals': '''main=()=>{
+    'library-literals': '''from p"@lib/core/rt.jo" import alloc_count
+main=()=>{
  let n:int64=7
  let xs:array<int64>=[1 2 3]
  let before=alloc_count()

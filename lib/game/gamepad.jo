@@ -159,7 +159,8 @@ when TARGET == "wasm":
 else when TARGET == "windows":
     # XInput: four controller slots (pads 0 to 3), looked at again every two seconds while empty
     @lib("xinput1_4.dll")
-    extern XInputGetState = (user: u32, state: *u8) -> u32
+    @symbol("XInputGetState")
+    extern _XInputGetState = (user: u32, state: *u8) -> u32
 
     __xi_state: u8[] = fill(u8(0), 16)
     __xi_retry: f64[] = fill(0.0, 4)
@@ -167,12 +168,12 @@ else when TARGET == "windows":
 
     __pad_poll = ():
         if __fixed_step: return
-        if not lib_available("xinput1_4.dll"): return
+        if not __lib_available("xinput1_4.dll"): return
         loop u in [0..4):
             if not __pad_on[u]:
                 if elapsed() < __xi_retry[u]: continue
                 __xi_retry[u] = elapsed() + 2.0
-            if XInputGetState(u32(u), data(__xi_state)) != 0:
+            if _XInputGetState(u32(u), data(__xi_state)) != 0:
                 if __pad_on[u]: __pad_clear(u)
                 continue
             if not __pad_on[u]:
@@ -210,7 +211,7 @@ else when TARGET == "macos":
         if __fixed_step: return
         if __gc_ready == 0:
             __gc_ready = -1
-            if dl_open("/System/Library/Frameworks/GameController.framework/GameController") != null and __cls("GCController") != null: __gc_ready = 1
+            if _dl_open("/System/Library/Frameworks/GameController.framework/GameController") != null and __cls("GCController") != null: __gc_ready = 1
         if __gc_ready < 0: return
         all = __oc(__cls("GCController"), __sel("controllers"))
         n = 0

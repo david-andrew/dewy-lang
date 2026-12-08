@@ -28,7 +28,7 @@ __signal_clock = () -> int:
     ts: (int, int)
     when TARGET == "windows":
         count = 0
-        QueryPerformanceCounter(&count)
+        __QueryPerformanceCounter(&count)
         frequency = __w32_qpf
         if frequency == 0: return 0
         return (count / frequency) * 1000000000 + (count % frequency) * 1000000000 / frequency
@@ -36,7 +36,7 @@ __signal_clock = () -> int:
     ts.0 * 1000000000 + ts.1
 
 __signal_force_exit = (code: int):
-    when TARGET == "windows": TerminateProcess((-1) as *u8, u32(code))
+    when TARGET == "windows": __TerminateProcess((-1) as *u8, u32(code))
     else: __exit_raw(code)
 
 __signal_ctrl_c = ():
@@ -94,7 +94,7 @@ __signal_install = (id: int) -> bool:
         if __signal_words[24] != 0: return true
         if not __w32_time_acquire(): return false
         handler: cfn(u32) -> i32 = __signal_console
-        if SetConsoleCtrlHandler(handler as *u8, 1) == 0: return false
+        if _SetConsoleCtrlHandler(handler as *u8, 1) == 0: return false
         __signal_words[24] = 1
         return true
     else when TARGET == "macos":
@@ -148,7 +148,7 @@ __signal_release = (p: *__TaskScope) -> void:
     when TARGET == "windows":
         if __signal_words[24] != 0 and __atomic_add(__signal_words + 16, 0) == 0 and __atomic_add(__signal_words + 22, 0) == 0 and __atomic_add(__signal_words + 23, 0) == 0:
             handler: cfn(u32) -> i32 = __signal_console
-            SetConsoleCtrlHandler(handler as *u8, 0)
+            _SetConsoleCtrlHandler(handler as *u8, 0)
             __signal_words[24] = 0
     # The scope is raw backing storage: release the outer buffer too.
     p.signal_views = []
@@ -307,7 +307,7 @@ when TARGET == "windows":
             # A close cannot be vetoed. Keep the native callback alive for a
             # bounded cleanup opportunity, then let Windows finish closing.
             until = __signal_clock() + 4500000000
-            loop __atomic_add(p + 23, 0) != 0 and __signal_clock() < until: Sleep(u32(1))
+            loop __atomic_add(p + 23, 0) != 0 and __signal_clock() < until: __Sleep(u32(1))
             return 0
         if __atomic_add(p + 8 + id, 0) != 0: return 1
         0

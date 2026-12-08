@@ -703,7 +703,11 @@ call_name_early=(n:CDWord name:CDWord mod_scope:CDWord args:array<int64> expecte
     call_name_early_slow(n name mod_scope args expected ufcs)
 }
 call_name_intrinsic=(n:CDWord ii:CDWord):>CDWord=>$unsafe {
-    if ii >=? 0 and intrinsics.ptr[ii].id =? IN.assert and dewy_at(nodes.ptr[n].pos) and node_aux2(nodes.ptr[n].op_ext) not=? int32(RANGE_EXHAUSTION) {return -2}
+    if ii >=? 0 and dewy_at(nodes.ptr[n].pos) {
+        let id=intrinsics.ptr[ii].id
+        if id =? IN.assert and node_aux2(nodes.ptr[n].op_ext) not=? int32(RANGE_EXHAUSTION) {return -2}
+        if id =? IN.from_bytes or (id =? IN.embed and intrinsics.ptr[ii].name =? "embed") {return -1}
+    }
     ii
 }
 call_name_array=(n:CDWord name:CDWord mod_scope:CDWord args:array<int64> expected:CDWord ufcs:bool ii:CDWord):>CDWord=>$unsafe {
@@ -812,7 +816,7 @@ call_name_sym_slow=(n:CDWord name:CDWord mod_scope:CDWord s:CDWord args:array<in
     }
     else if sk =? 'const_' or sk =? 'module' {call_dispatch_error(9 n name 0 0 0 0 0 0)}
     else if sk =? 'builtin' and not hidden_assert {
-        if dewy_at(nodes.ptr[n].pos) and (syms.ptr[s].surface =? 3 or syms.ptr[s].surface =? 4) {return -1}
+        if dewy_at(nodes.ptr[n].pos) and (syms.ptr[s].surface =? 2 or syms.ptr[s].surface =? 3 or syms.ptr[s].surface =? 4) {return -1}
         collect_fns(name @decls false)
         if decls.length =? 0 {
             if ide_on {ide_builtin_ref(n name)}

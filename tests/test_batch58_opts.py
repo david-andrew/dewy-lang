@@ -272,18 +272,18 @@ def test_embed_cache_and_import_exists_cache(compiler, tmp_path):  # noqa: F401
     (tmp_path / 'b.bin').write_bytes(b'BETA-999')
     (tmp_path / 'helper.dewy').write_text(
         '$runtime_checks\n'
-        'helper_a = ():>array<uint8> => embed("a.bin")\n'
-        'helper_b = ():>array<uint8> => embed("b.bin")\n'
+        'helper_a = ():>array<uint8> => $include_bytes(p"a.bin")\n'
+        'helper_b = ():>array<uint8> => $include_bytes(p"b.bin")\n'
     )
     src = tmp_path / 'main.dewy'
     src.write_text(
         '$runtime_checks\n'
         'from p"helper.dewy" import (helper_a helper_b)\n'
         'main = () => {\n'
-        '    let x1 = embed("a.bin")\n'
-        '    let x2 = embed("a.bin")\n'
+        '    let x1 = $include_bytes(p"a.bin")\n'
+        '    let x2 = $include_bytes(p"a.bin")\n'
         '    let x3 = helper_a()\n'
-        '    let y1 = embed("b.bin")\n'
+        '    let y1 = $include_bytes(p"b.bin")\n'
         '    let y2 = helper_b()\n'
         '    printl(x1.length)\n'
         '    printl(if x1 =? x2 and x2 =? x3 { 1 } else { 0 })\n'

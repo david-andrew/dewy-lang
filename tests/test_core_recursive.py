@@ -106,7 +106,8 @@ if tree.next is?none return 0
 tree.next.value+=1 return tree.value+tree.next.value}}
 main=()=>{let a=make() let b=@a
 return if a()=?42 and b()=?42 and a()=?43 and b()=?43 42 else 1}''',
-    'deep-list-drop': '''Node:type=[value:int64 next:Node?=none]
+    'deep-list-drop': '''from p"@lib/core/rt.jo" import alloc_count
+Node:type=[value:int64 next:Node?=none]
 make=(size:int64):>Node?=>{
 let list:Node?=none
 loop i in [0..size) {list=Node[i list]}
@@ -530,7 +531,8 @@ def test_core_recursive_box_size_classes(compiler, tmp_path, target, release):
     # and large-block reuse. Mix ordinary allocations into the freed classes.
     cases = {}
     for length in (1, 2, 3, 5, 13, 29, 32764, 32765, 32766, 40000):
-        cases[f'payload-{length}'] = f"""Node:type=[data:array<int64 length={length}>=[] next:Node?=none]
+        cases[f'payload-{length}'] = f"""from p"@lib/core/rt.jo" import alloc_count
+Node:type=[data:array<int64 length={length}>=[] next:Node?=none]
 main=()=>{{
 let base=alloc_count()
 loop i in [0..3) {{

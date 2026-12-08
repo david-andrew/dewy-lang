@@ -57,7 +57,7 @@ __watch_init = ():
             __watch_hin = (to_int(hs[0]) ?? 0) as *u8
             __watch_hout = (to_int(hs[1]) ?? 0) as *u8
             mbi = fill(0, 6)                                        # MEMORY_BASIC_INFORMATION
-            ok = VirtualQuery(__WATCH_REGION as *u8, data(mbi) as *u8, 48) == 48 and (mbi[4] & 0xFFFFFFFF) == 0x1000 and (__WATCH_REGION as *int)[0] == __WATCH_MARK
+            ok = __VirtualQuery(__WATCH_REGION as *u8, data(mbi) as *u8, 48) == 48 and (mbi[4] & 0xFFFFFFFF) == 0x1000 and (__WATCH_REGION as *int)[0] == __WATCH_MARK
         else:
             # fd 3: from dewy-core watch (else the program was started some other way: no reloading)
             if syscall(72, __WATCH_IN, 1) < 0: return               # fcntl(F_GETFD)
@@ -84,7 +84,7 @@ __watch_answer = (v: int):
     w = [v]
     when TARGET == "windows":
         n: u32[] = [0]
-        WriteFile(__watch_hout, data(w) as *u8, 8, data(n), null)
+        __WriteFile(__watch_hout, data(w) as *u8, 8, data(n), null)
     else:
         __write_fd(__WATCH_OUT, data(w) as *u8, 8)
 
@@ -94,7 +94,7 @@ __watch_read = (p: *u8, n: int) -> bool:
         r = 0
         when TARGET == "windows":
             k: u32[] = [0]
-            if ReadFile(__watch_hin, p + got, u32(min(n - got, 1 << 30)), data(k), null) != 0: r = int(k[0])
+            if __ReadFile(__watch_hin, p + got, u32(min(n - got, 1 << 30)), data(k), null) != 0: r = int(k[0])
         else:
             r = syscall(0, __WATCH_IN, p + got, n - got)
         if r <= 0: return false
@@ -105,7 +105,7 @@ __watch_read = (p: *u8, n: int) -> bool:
 __watch_pending = () -> bool:
     when TARGET == "windows":
         avail: u32[] = [0]
-        if PeekNamedPipe(__watch_hin, null, 0, null, data(avail), null) == 0: return true     # (gone: the read says so)
+        if __PeekNamedPipe(__watch_hin, null, 0, null, data(avail), null) == 0: return true     # (gone: the read says so)
         return avail[0] > 0
     else:
         pf = [__WATCH_IN | (1 << 32)]
@@ -129,7 +129,7 @@ __watch_frame = ():
                 when TARGET == "windows":
                     # (the region for new code is reserved at start; its pages are committed as used)
                     if hdr[1] >= __WATCH_REGION and hdr[1] < __WATCH_REGION + 0x20000000:
-                        VirtualAlloc(hdr[1] as *u8, hdr[2], u32(0x1000), u32(0x40))      # MEM_COMMIT, read/write/run
+                        __VirtualAlloc(hdr[1] as *u8, hdr[2], u32(0x1000), u32(0x40))      # MEM_COMMIT, read/write/run
                 when TARGET == "macos":
                     b = fill(u8(0), hdr[2])
                     if not __watch_read(data(b), hdr[2]): return
@@ -154,7 +154,7 @@ __watch_frame = ():
             to = jumps[k + 1]
             when TARGET == "windows":
                 old: u32[] = [0]
-                VirtualProtect((at & ~4095) as *u8, 8192, u32(0x40), data(old))
+                __VirtualProtect((at & ~4095) as *u8, 8192, u32(0x40), data(old))
             else when TARGET == "macos":
                 pass                                               # (all the code is in the region)
             else when ARCH == "arm64":

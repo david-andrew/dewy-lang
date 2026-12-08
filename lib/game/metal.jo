@@ -15,7 +15,8 @@
 
 when TARGET == "macos":
     @lib("/System/Library/Frameworks/Metal.framework/Metal")
-    extern MTLCreateSystemDefaultDevice = () -> *u8
+    @symbol("MTLCreateSystemDefaultDevice")
+    extern _MTLCreateSystemDefaultDevice = () -> *u8
     @lib("/usr/lib/libobjc.A.dylib")
     @symbol("objc_msgSend")
     extern __mo_ii = (o: *u8, s: *u8, a: int, b: int) -> *u8
@@ -65,10 +66,10 @@ when TARGET == "macos":
     extern __mo_d = (o: *u8, s: *u8, a: f64) -> *u8
 
     # (the names vk.jo's callers use; most mean nothing here)
-    const VK_MEM_DEVICE_LOCAL = 0x1
-    const VK_MEM_HOST_VISIBLE = 0x2
-    const VK_MEM_HOST_COHERENT = 0x4
-    const VK_MEM_HOST_CACHED = 0x8
+    const _VK_MEM_DEVICE_LOCAL = 0x1
+    const _VK_MEM_HOST_VISIBLE = 0x2
+    const _VK_MEM_HOST_COHERENT = 0x4
+    const _VK_MEM_HOST_CACHED = 0x8
     const __VK_MAX_TEXTURES = 16384
 
     __vk = false                   # the library draws through Metal
@@ -114,22 +115,22 @@ when TARGET == "macos":
         if __mg_dev != null:
             __vk_headless = len(surface_ext) == 0
             return ""
-        if dl_open("/System/Library/Frameworks/Metal.framework/Metal") == null: return "Metal is missing"
-        dl_open("/System/Library/Frameworks/QuartzCore.framework/QuartzCore")
-        pool = objc_autoreleasePoolPush()
-        __mg_dev = MTLCreateSystemDefaultDevice()
+        if _dl_open("/System/Library/Frameworks/Metal.framework/Metal") == null: return "Metal is missing"
+        _dl_open("/System/Library/Frameworks/QuartzCore.framework/QuartzCore")
+        pool = _objc_autoreleasePoolPush()
+        __mg_dev = _MTLCreateSystemDefaultDevice()
         if __mg_dev == null:
-            objc_autoreleasePoolPop(pool)
+            _objc_autoreleasePoolPop(pool)
             return "no Metal device"
         # (Metal 3: buffers by address, textures by resource id in argument buffers)
         if (__oc_i(__mg_dev, __sel("supportsFamily:"), 5001) as int) & 255 == 0:
-            objc_autoreleasePoolPop(pool)
+            _objc_autoreleasePoolPop(pool)
             __mg_dev = null
             return "the Metal device lacks Metal 3"
         nm = __oc(__mg_dev, __sel("name"))
         if nm != null: __vk_device_name = __cstr(__oc(nm, __sel("UTF8String")))
         __mg_queue = __oc(__mg_dev, __sel("newCommandQueue"))
-        objc_autoreleasePoolPop(pool)
+        _objc_autoreleasePoolPop(pool)
         __vk_headless = len(surface_ext) == 0
         __mg_make_frames()
         __mg_make_textures()
@@ -144,7 +145,7 @@ when TARGET == "macos":
     const __MG_HEAP = 64 << 20
 
     __mg_new_heap = (size: int, shared: bool) -> int:
-        pool = objc_autoreleasePoolPush()
+        pool = _objc_autoreleasePoolPush()
         d = __oc(__oc(__cls("MTLHeapDescriptor"), __sel("alloc")), __sel("init"))
         __oc_i(d, __sel("setSize:"), size)
         # (shared: the CPU writes it; private: textures. Tracked: Metal orders the encoders that use it)
@@ -154,7 +155,7 @@ when TARGET == "macos":
         __oc_i(d, __sel("setHazardTrackingMode:"), 2)
         h = __oc_p(__mg_dev, __sel("newHeapWithDescriptor:"), d)
         __mg_release(d)
-        objc_autoreleasePoolPop(pool)
+        _objc_autoreleasePoolPop(pool)
         if h == null: __environment_failure("Metal: a heap of {size >> 20} MB could not be made")
         __mg_heaps.push(__MgHeap(h, shared))
         __mg_heaps.len() - 1
@@ -238,9 +239,9 @@ when TARGET == "macos":
         __mg_dead_slots[__vk_frame].clear()
         __mg_frames[__vk_frame].block = 0
         __mg_frames[__vk_frame].used = 0
-        pool = objc_autoreleasePoolPush()
+        pool = _objc_autoreleasePoolPush()
         __mg_frames[__vk_frame].cb = __mg_keep(__oc(__mg_queue, __sel("commandBuffer")))
-        objc_autoreleasePoolPop(pool)
+        _objc_autoreleasePoolPop(pool)
         __vk_recording = true
         __vk_resize_screen(__win_w, __win_h)
 
@@ -326,7 +327,7 @@ when TARGET == "macos":
     __mg_make_textures = ():
         __mg_args = __mg_buffer(__VK_MAX_TEXTURES * 16)
         __mg_args_p = __oc(__mg_args, __sel("contents"))
-        pool = objc_autoreleasePoolPush()
+        pool = _objc_autoreleasePoolPush()
         loop linear in [0, 1]:
             loop rep in [0, 1]:
                 d = __oc(__oc(__cls("MTLSamplerDescriptor"), __sel("alloc")), __sel("init"))
@@ -339,7 +340,7 @@ when TARGET == "macos":
                 __oc_i(d, __sel("setSupportArgumentBuffers:"), 1)
                 __mg_samplers.push(__oc_p(__mg_dev, __sel("newSamplerStateWithDescriptor:"), d))
                 __mg_release(d)
-        objc_autoreleasePoolPop(pool)
+        _objc_autoreleasePoolPop(pool)
         __vg_init()
 
     __vg_init = ():
@@ -390,12 +391,12 @@ when TARGET == "macos":
     # (re)make the image of texture t (format: an MTLPixelFormat)
     __vg_tex_alloc = (t: int, w: int, h: int, format: int):
         if __vgt[t].tex != null: __mg_defer(__vgt[t].tex)
-        pool = objc_autoreleasePoolPush()
+        pool = _objc_autoreleasePoolPush()
         d = __mo_iiii(__cls("MTLTextureDescriptor"), __sel("texture2DDescriptorWithPixelFormat:width:height:mipmapped:"), format, max(w, 1), max(h, 1), 0)
         __oc_i(d, __sel("setStorageMode:"), 2)
         __oc_i(d, __sel("setUsage:"), 1 | 4)                        # shader read, render target
         tex = __mg_texture_of(d)
-        objc_autoreleasePoolPop(pool)
+        _objc_autoreleasePoolPop(pool)
         __vgt[t].tex = tex
         __vgt[t].live = true
         __vgt[t].width = max(w, 1)
@@ -442,7 +443,7 @@ when TARGET == "macos":
         __mg_defer(__mg_screen_depth)
         __mg_screen_w = max(w, 1)
         __mg_screen_h = max(h, 1)
-        pool = objc_autoreleasePoolPush()
+        pool = _objc_autoreleasePoolPush()
         d = __mo_iiii(__cls("MTLTextureDescriptor"), __sel("texture2DDescriptorWithPixelFormat:width:height:mipmapped:"), 70, __mg_screen_w, __mg_screen_h, 0)
         __oc_i(d, __sel("setStorageMode:"), 2)
         __oc_i(d, __sel("setUsage:"), 1 | 4)
@@ -451,7 +452,7 @@ when TARGET == "macos":
         __oc_i(dd, __sel("setStorageMode:"), 2)
         __oc_i(dd, __sel("setUsage:"), 1 | 4)
         __mg_screen_depth = __mg_texture_of(dd)
-        objc_autoreleasePoolPop(pool)
+        _objc_autoreleasePoolPop(pool)
 
     __vg_fb_size = (f: int) -> (int, int):
         if f == 0: return (__mg_screen_w, __mg_screen_h)
@@ -501,7 +502,7 @@ when TARGET == "macos":
         __vg_end_pass()
         f = __vg_fb
         ct, dt = __mg_fb_textures(f)
-        pool = objc_autoreleasePoolPush()
+        pool = _objc_autoreleasePoolPush()
         rp = __oc(__cls("MTLRenderPassDescriptor"), __sel("renderPassDescriptor"))
         clearing = __mg_clear_fb == f
         if ct != null:
@@ -521,7 +522,7 @@ when TARGET == "macos":
                 __mo_d(a, __sel("setClearDepth:"), 1.0)
             else: __oc_i(a, __sel("setLoadAction:"), 1)
         __mg_enc = __mg_keep(__oc_p(__vk_cb(), __sel("renderCommandEncoderWithDescriptor:"), rp))
-        objc_autoreleasePoolPop(pool)
+        _objc_autoreleasePoolPop(pool)
         if clearing: __mg_clear_fb = -1
         __vg_pass = f
         __vg_pipeline = null
@@ -534,9 +535,9 @@ when TARGET == "macos":
     __mg_blit = () -> *u8:
         __vk_begin_frame()
         __vg_end_pass()
-        pool = objc_autoreleasePoolPush()
+        pool = _objc_autoreleasePoolPush()
         enc = __mg_keep(__oc(__vk_cb(), __sel("blitCommandEncoder")))
-        objc_autoreleasePoolPop(pool)
+        _objc_autoreleasePoolPop(pool)
         enc
     __mg_end_blit = (enc: *u8):
         __oc(enc, __sel("endEncoding"))
@@ -557,35 +558,35 @@ when TARGET == "macos":
     __vg_viewport = (0, 0, 1, 1)
     __vg_clear = vec4(0, 0, 0, 0)
 
-    vgl_clear_color = (r: f32, g: f32, b: f32, a: f32): __vg_clear = vec4(r, g, b, a)
+    _vgl_clear_color = (r: f32, g: f32, b: f32, a: f32): __vg_clear = vec4(r, g, b, a)
 
     # (a clear of the whole framebuffer: the pass starts again with it; the library turns the
     # scissor off for its clears)
-    vgl_clear = (mask: u32):
+    _vgl_clear = (mask: u32):
         __vk_begin_frame()
         cf, df = __vg_fb_formats(__vg_fb)
-        __mg_clear_color = mask & u32(GL_COLOR_BUFFER_BIT) != 0 and cf != 0 and __vg_cmask != 0
-        __mg_clear_depth = mask & u32(GL_DEPTH_BUFFER_BIT) != 0 and df != 0 and __vg_depth_write
+        __mg_clear_color = mask & u32(_GL_COLOR_BUFFER_BIT) != 0 and cf != 0 and __vg_cmask != 0
+        __mg_clear_depth = mask & u32(_GL_DEPTH_BUFFER_BIT) != 0 and df != 0 and __vg_depth_write
         if not __mg_clear_color and not __mg_clear_depth: return
         __mg_clear_fb = __vg_fb
         __vg_begin_pass()
 
-    vgl_viewport = (x: i32, y: i32, w: i32, h: i32): __vg_viewport = (int(x), int(y), int(w), int(h))
-    vgl_scissor = (x: i32, y: i32, w: i32, h: i32): __vg_scissor = (int(x), int(y), int(w), int(h))
+    _vgl_viewport = (x: i32, y: i32, w: i32, h: i32): __vg_viewport = (int(x), int(y), int(w), int(h))
+    _vgl_scissor = (x: i32, y: i32, w: i32, h: i32): __vg_scissor = (int(x), int(y), int(w), int(h))
 
-    vgl_enable = (cap: u32, on: bool):
+    _vgl_enable = (cap: u32, on: bool):
         c = int(cap)
-        if c == GL_BLEND: __vg_blend = on
-        else if c == GL_DEPTH_TEST: __vg_depth = on
-        else if c == GL_CULL_FACE: __vg_cull = on
-        else if c == GL_SCISSOR_TEST: __vg_scissor_on = on
+        if c == _GL_BLEND: __vg_blend = on
+        else if c == _GL_DEPTH_TEST: __vg_depth = on
+        else if c == _GL_CULL_FACE: __vg_cull = on
+        else if c == _GL_SCISSOR_TEST: __vg_scissor_on = on
 
-    vgl_blend_func = (s: u32, d: u32, sa: u32, da: u32): __vg_bf = (int(s), int(d), int(sa), int(da))
-    vgl_depth_func = (f: u32): __vg_depth_func = int(f)
-    vgl_depth_mask = (on: u32): __vg_depth_write = on != 0
-    vgl_color_mask = (r: u32, g: u32, b: u32, a: u32): __vg_cmask = int(r != 0) | (int(g != 0) << 1) | (int(b != 0) << 2) | (int(a != 0) << 3)
-    vgl_cull_face = (mode: u32): __vg_cull_face = int(mode)
-    vgl_front_face = (mode: u32): __vg_front_cw = int(mode) == GL_CW
+    _vgl_blend_func = (s: u32, d: u32, sa: u32, da: u32): __vg_bf = (int(s), int(d), int(sa), int(da))
+    _vgl_depth_func = (f: u32): __vg_depth_func = int(f)
+    _vgl_depth_mask = (on: u32): __vg_depth_write = on != 0
+    _vgl_color_mask = (r: u32, g: u32, b: u32, a: u32): __vg_cmask = int(r != 0) | (int(g != 0) << 1) | (int(b != 0) << 2) | (int(a != 0) << 3)
+    _vgl_cull_face = (mode: u32): __vg_cull_face = int(mode)
+    _vgl_front_face = (mode: u32): __vg_front_cw = int(mode) == _GL_CW
 
     # ---------------- buffers ----------------
     struct __VgBuf:
@@ -600,26 +601,26 @@ when TARGET == "macos":
     __vg_elem = 0
     __vg_frame_no = 0
 
-    vgl_create_buffer = () -> int:
+    _vgl_create_buffer = () -> int:
         __vgb.push(__VgBuf(frame = -1))
         __vgb.len() - 1
 
-    vgl_bind_buffer = (target: u32, b: u32):
-        if int(target) == GL_ARRAY_BUFFER: __vg_array = int(b)
+    _vgl_bind_buffer = (target: u32, b: u32):
+        if int(target) == _GL_ARRAY_BUFFER: __vg_array = int(b)
         else: __vg_elem = int(b)
 
-    vgl_buffer_data = (target: u32, size: int, p: *u8, usage: u32):
+    _vgl_buffer_data = (target: u32, size: int, p: *u8, usage: u32):
         b = __vg_array
-        if int(target) != GL_ARRAY_BUFFER: b = __vg_elem
+        if int(target) != _GL_ARRAY_BUFFER: b = __vg_elem
         if b <= 0 or b >= __vgb.len(): return
-        if int(usage) != GL_STREAM_DRAW and __vgb[b].frame < 0 and __vgb[b].buf.buffer != 0 and size <= __vgb[b].buf.size:
+        if int(usage) != _GL_STREAM_DRAW and __vgb[b].frame < 0 and __vgb[b].buf.buffer != 0 and size <= __vgb[b].buf.size:
             __vgb[b].size = size
             if p != null and size > 0: __vg_copy_to_buffer(__vgb[b].buf.buffer, 0, p, size)
             return
         __vk_defer_buffer(__vgb[b].buf)
         __vgb[b].buf = __VkBuffer()
         __vgb[b].size = size
-        if int(usage) == GL_STREAM_DRAW and p != null:
+        if int(usage) == _GL_STREAM_DRAW and p != null:
             blk, off = __vk_upload(p, size)
             __vgb[b].block = blk
             __vgb[b].off = off
@@ -630,9 +631,9 @@ when TARGET == "macos":
         __vgb[b].buf = nb
         if p != null and size > 0: mem_copy(nb.ptr, p, size)
 
-    vgl_buffer_sub_data = (target: u32, off: int, size: int, p: *u8):
+    _vgl_buffer_sub_data = (target: u32, off: int, size: int, p: *u8):
         b = __vg_array
-        if int(target) != GL_ARRAY_BUFFER: b = __vg_elem
+        if int(target) != _GL_ARRAY_BUFFER: b = __vg_elem
         if b <= 0 or b >= __vgb.len() or size <= 0 or __vgb[b].frame >= 0: return
         __vg_copy_to_buffer(__vgb[b].buf.buffer, off, p, size)
 
@@ -657,7 +658,7 @@ when TARGET == "macos":
         (__vgb[b].buf.buffer as *u8, 0)
 
     # ---------------- textures (GL) ----------------
-    vgl_create_texture = () -> int:
+    _vgl_create_texture = () -> int:
         __vg_init()
         if __vgt_free.len() > 0:
             t = __vgt_free.pop()
@@ -667,23 +668,23 @@ when TARGET == "macos":
         __vgt.push(__MgTex(live = true, linear = true))
         __vgt.len() - 1
 
-    vgl_delete_texture = (t: int):
+    _vgl_delete_texture = (t: int):
         if t <= 0 or t >= __vgt.len() or not __vgt[t].live: return
         __mg_defer(__vgt[t].tex)
         __mg_defer_slot(__vgt[t].slot)
         __vgt[t] = __MgTex()
         __vgt_free.push(t)
 
-    vgl_active_texture = (unit: u32): __vg_unit = clamp(int(unit) - GL_TEXTURE0, 0, 15)
-    vgl_bind_texture = (t: u32): __vg_bound[__vg_unit] = int(t)
+    _vgl_active_texture = (unit: u32): __vg_unit = clamp(int(unit) - _GL_TEXTURE0, 0, 15)
+    _vgl_bind_texture = (t: u32): __vg_bound[__vg_unit] = int(t)
 
     # the Metal pixel format for a GL internal format
     __vg_format = (internal: int, format: int, ty: int) -> int:
-        if format == GL_DEPTH_COMPONENT or internal == GL_DEPTH_COMPONENT24: return 252
-        if internal == GL_RGBA16F: return 115
+        if format == _GL_DEPTH_COMPONENT or internal == _GL_DEPTH_COMPONENT24: return 252
+        if internal == _GL_RGBA16F: return 115
         if internal == 0x8814: return 125                  # GL_RGBA32F
         if internal == 0x8D82: return 124                  # GL_RGBA32I
-        if internal == GL_R8: return 10
+        if internal == _GL_R8: return 10
         70
 
     __vg_rgb_to_rgba = (p: *u8, n: int) -> u8[]:
@@ -694,68 +695,68 @@ when TARGET == "macos":
             out[i * 4 + 2] = p[i * 3 + 2]
         out
 
-    vgl_tex_image = (w: int, h: int, internal: int, format: int, ty: int, pixels: *u8):
+    _vgl_tex_image = (w: int, h: int, internal: int, format: int, ty: int, pixels: *u8):
         __vg_init()
         t = __vg_bound[__vg_unit]
         if t <= 0 or t >= __vgt.len(): return
         f = __vg_format(internal, format, ty)
         __vg_tex_alloc(t, w, h, f)
         if pixels == null: return
-        if format == GL_RGB and ty == GL_UNSIGNED_BYTE:
+        if format == _GL_RGB and ty == _GL_UNSIGNED_BYTE:
             px = __vg_rgb_to_rgba(pixels, w * h)
             __vg_tex_upload(t, 0, 0, w, h, data(px), 4)
         else: __vg_tex_upload(t, 0, 0, w, h, pixels, __mg_bpp(f))
 
-    vgl_tex_sub_image = (x: int, y: int, w: int, h: int, format: int, ty: int, pixels: *u8):
+    _vgl_tex_sub_image = (x: int, y: int, w: int, h: int, format: int, ty: int, pixels: *u8):
         t = __vg_bound[__vg_unit]
         if t <= 0 or t >= __vgt.len() or __vgt[t].tex == null: return
-        if format == GL_RGB and ty == GL_UNSIGNED_BYTE:
+        if format == _GL_RGB and ty == _GL_UNSIGNED_BYTE:
             px = __vg_rgb_to_rgba(pixels, w * h)
             __vg_tex_upload(t, x, y, w, h, data(px), 4)
         else: __vg_tex_upload(t, x, y, w, h, pixels, __mg_bpp(__vgt[t].format))
 
-    vgl_tex_parameter = (pname: u32, v: i32):
+    _vgl_tex_parameter = (pname: u32, v: i32):
         t = __vg_bound[__vg_unit]
         if t <= 0 or t >= __vgt.len(): return
         p = int(pname)
-        if p == GL_TEXTURE_MAG_FILTER: __vgt[t].linear = int(v) != GL_NEAREST
-        else if p == GL_TEXTURE_WRAP_S or p == GL_TEXTURE_WRAP_T: __vgt[t].repeat = int(v) == GL_REPEAT or int(v) == GL_MIRRORED_REPEAT
+        if p == _GL_TEXTURE_MAG_FILTER: __vgt[t].linear = int(v) != _GL_NEAREST
+        else if p == _GL_TEXTURE_WRAP_S or p == _GL_TEXTURE_WRAP_T: __vgt[t].repeat = int(v) == _GL_REPEAT or int(v) == _GL_MIRRORED_REPEAT
         else: return
         if __vgt[t].tex != null: __vg_tex_slot(t)
 
     # ---------------- framebuffers (GL) ----------------
-    vgl_create_framebuffer = () -> int:
+    _vgl_create_framebuffer = () -> int:
         __vg_init()
         __vgf.push(__MgFb())
         __vgf.len() - 1
 
-    vgl_delete_framebuffer = (f: int):
+    _vgl_delete_framebuffer = (f: int):
         if f <= 0 or f >= __vgf.len(): return
         if __vg_pass == f: __vg_end_pass()
         __vgf[f] = __MgFb()
 
-    vgl_bind_framebuffer = (f: u32):
+    _vgl_bind_framebuffer = (f: u32):
         __vg_init()
         __vg_fb = int(f)
         if __vg_fb >= __vgf.len(): __vg_fb = 0
 
-    vgl_framebuffer_texture = (attachment: u32, tex: u32):
+    _vgl_framebuffer_texture = (attachment: u32, tex: u32):
         if __vg_fb <= 0: return
         if __vg_pass == __vg_fb: __vg_end_pass()
-        if int(attachment) == GL_DEPTH_ATTACHMENT: __vgf[__vg_fb].depth = int(tex)
+        if int(attachment) == _GL_DEPTH_ATTACHMENT: __vgf[__vg_fb].depth = int(tex)
         else: __vgf[__vg_fb].color = int(tex)
 
-    vgl_create_renderbuffer = () -> int: vgl_create_texture()
-    vgl_bind_renderbuffer = (r: u32): __vg_rb = int(r)
-    vgl_renderbuffer_storage = (format: u32, w: i32, h: i32):
+    _vgl_create_renderbuffer = () -> int: _vgl_create_texture()
+    _vgl_bind_renderbuffer = (r: u32): __vg_rb = int(r)
+    _vgl_renderbuffer_storage = (format: u32, w: i32, h: i32):
         if __vg_rb <= 0 or __vg_rb >= __vgt.len(): return
         __vg_tex_alloc(__vg_rb, int(w), int(h), __vg_format(int(format), 0, 0))
-    vgl_framebuffer_renderbuffer = (attachment: u32, r: u32): vgl_framebuffer_texture(attachment, r)
+    _vgl_framebuffer_renderbuffer = (attachment: u32, r: u32): _vgl_framebuffer_texture(attachment, r)
 
     __vk_readback = __VkBuffer()
 
     # pixels of the bound framebuffer's color image (rows bottom first, as GL); bpp: 4 or 16
-    vgl_read_pixels = (x: int, y: int, w: int, h: int, out: *u8, bpp: int):
+    _vgl_read_pixels = (x: int, y: int, w: int, h: int, out: *u8, bpp: int):
         __vk_begin_frame()
         ct, _ = __mg_fb_textures(__vg_fb)
         if ct == null: return
@@ -793,7 +794,7 @@ when TARGET == "macos":
     # rejection is an environment failure, not a caller precondition.
     # an MTLFunction from Metal source (entry point name)
     __mg_function = (src: str, name: str) -> *u8:
-        pool = objc_autoreleasePoolPush()
+        pool = _objc_autoreleasePoolPush()
         err: *u8 = null
         lib = __mo_ppp(__mg_dev, __sel("newLibraryWithSource:options:error:"), __nsstr_tmp(src), null, (&err) as *u8)
         if lib == null:
@@ -801,7 +802,7 @@ when TARGET == "macos":
             __environment_failure("Metal: a shader did not compile: {__mg_err_text(err)}")
         f = __oc_p(lib, __sel("newFunctionWithName:"), __nsstr(name))
         __mg_release(lib)
-        objc_autoreleasePoolPop(pool)
+        _objc_autoreleasePoolPop(pool)
         if f == null: __environment_failure("Metal: no function {name} in a shader")
         f
 
@@ -852,7 +853,7 @@ when TARGET == "macos":
         key = cls | (cf << 2) | (df << 12) | (__vg_cmask << 22)
         if blend_on: key = key | (1 << 26) | (__vg_factor(__vg_bf.0) << 27) | (__vg_factor(__vg_bf.1) << 31) | (__vg_factor(__vg_bf.2) << 35) | (__vg_factor(__vg_bf.3) << 39)
         if let pl = __vgp[p].pipelines.get(key): return pl
-        pool = objc_autoreleasePoolPush()
+        pool = _objc_autoreleasePoolPush()
         d = __oc(__oc(__cls("MTLRenderPipelineDescriptor"), __sel("alloc")), __sel("init"))
         __oc_p(d, __sel("setVertexFunction:"), __vgp[p].vs)
         __oc_p(d, __sel("setFragmentFunction:"), __vgp[p].fs)
@@ -875,7 +876,7 @@ when TARGET == "macos":
         pl = __oc_pp(__mg_dev, __sel("newRenderPipelineStateWithDescriptor:error:"), d, (&err) as *u8)
         __mg_release(d)
         if pl == null: __environment_failure("Metal: a pipeline could not be made: {__mg_err_text(err)}")
-        objc_autoreleasePoolPop(pool)
+        _objc_autoreleasePoolPop(pool)
         __vgp[p].pipelines[key] = pl
         pl
 
@@ -884,7 +885,7 @@ when TARGET == "macos":
         key = 0
         if on: key = 1 | ((__vg_depth_func - 0x200) << 1) | (int(__vg_depth_write) << 4)
         if let s = __mg_depth_states.get(key): return s
-        pool = objc_autoreleasePoolPush()
+        pool = _objc_autoreleasePoolPush()
         d = __oc(__oc(__cls("MTLDepthStencilDescriptor"), __sel("alloc")), __sel("init"))
         if on:
             __oc_i(d, __sel("setDepthCompareFunction:"), __vg_depth_func - 0x200)
@@ -894,16 +895,16 @@ when TARGET == "macos":
             __oc_i(d, __sel("setDepthWriteEnabled:"), 0)
         s = __oc_p(__mg_dev, __sel("newDepthStencilStateWithDescriptor:"), d)
         __mg_release(d)
-        objc_autoreleasePoolPop(pool)
+        _objc_autoreleasePoolPop(pool)
         __mg_depth_states[key] = s
         s
 
     # GL modes as Metal primitive types (fans become lists of triangles: see __mg_fan)
     __mg_prim = (mode: int) -> int:
-        if mode == GL_POINTS: return 0
-        if mode == GL_LINES: return 1
-        if mode == GL_LINE_STRIP: return 2
-        if mode == GL_TRIANGLE_STRIP: return 4
+        if mode == _GL_POINTS: return 0
+        if mode == _GL_LINES: return 1
+        if mode == _GL_LINE_STRIP: return 2
+        if mode == _GL_TRIANGLE_STRIP: return 4
         3
 
     __mg_class = (prim: int) -> int:
@@ -951,7 +952,7 @@ when TARGET == "macos":
         __oc_p(enc, __sel("setScissorRect:"), data(r) as *u8)
         cull = 0
         if __vg_cull:
-            if __vg_cull_face == GL_FRONT: cull = 1
+            if __vg_cull_face == _GL_FRONT: cull = 1
             else: cull = 2
         __oc_i(enc, __sel("setCullMode:"), cull)
         # (y is turned over: GL's counter-clockwise is clockwise here)
@@ -981,7 +982,7 @@ when TARGET == "macos":
         prim = __mg_prim(mode)
         n = max(ninst, 1)
         # (a fan: its triangles through indices of their own)
-        if mode == GL_TRIANGLE_FAN and ind == 0:
+        if mode == _GL_TRIANGLE_FAN and ind == 0:
             count = nverts
             if indexed: count = nidx
             fb, fo = __mg_fan(ibo, indexed, count)
@@ -1041,18 +1042,18 @@ when TARGET == "macos":
         blk, off = __vk_upload(uni, usize)
         __vg_tex_slots(prog, __vk_blocks[blk].ptr + off)
         pc = __VgPush(params = __vk_addr(blk, off), verts = verts, vstride = i32(stride))
-        if not __vg_prepare(prog, GL_TRIANGLES): return
+        if not __vg_prepare(prog, _GL_TRIANGLES): return
         __mg_set_constants(pc)
         __mo_iiii(__mg_enc, __sel("drawPrimitives:vertexStart:vertexCount:instanceCount:"), 3, 0, nverts, 1)
 
     # ---------------- compute ----------------
     __vk_compute_pipeline = (code: str) -> int:
         f = __mg_function(code, "sl_main")
-        pool = objc_autoreleasePoolPush()
+        pool = _objc_autoreleasePoolPush()
         err: *u8 = null
         pl = __oc_pp(__mg_dev, __sel("newComputePipelineStateWithFunction:error:"), f, (&err) as *u8)
         if pl == null: __environment_failure("Metal: a compute pipeline could not be made: {__mg_err_text(err)}")
-        objc_autoreleasePoolPop(pool)
+        _objc_autoreleasePoolPop(pool)
         pl as int
 
     # run compute pipeline pl, its parameters the n bytes at p: over count ids (count2 0), a grid of
@@ -1061,9 +1062,9 @@ when TARGET == "macos":
         blk, off = __vk_upload(p, n)
         __vk_begin_frame()
         __vg_end_pass()
-        pool = objc_autoreleasePoolPush()
+        pool = _objc_autoreleasePoolPush()
         enc = __mg_keep(__oc(__vk_cb(), __sel("computeCommandEncoder")))
-        objc_autoreleasePoolPop(pool)
+        _objc_autoreleasePoolPop(pool)
         __mg_use_heaps(enc)
         __oc_p(enc, __sel("setComputePipelineState:"), pl as *u8)
         pc = __VgPush(params = __vk_addr(blk, off), vstride = i32(count), istride = i32(count2), pad = 0.0)
@@ -1110,7 +1111,7 @@ when TARGET == "macos":
     __mg_make_present = ():
         vs = __mg_function(__MG_PRESENT, "sl_pvs")
         fs = __mg_function(__MG_PRESENT, "sl_pfs")
-        pool = objc_autoreleasePoolPush()
+        pool = _objc_autoreleasePoolPush()
         d = __oc(__oc(__cls("MTLRenderPipelineDescriptor"), __sel("alloc")), __sel("init"))
         __oc_p(d, __sel("setVertexFunction:"), vs)
         __oc_p(d, __sel("setFragmentFunction:"), fs)
@@ -1120,13 +1121,13 @@ when TARGET == "macos":
         __mg_present_pl = __oc_pp(__mg_dev, __sel("newRenderPipelineStateWithDescriptor:error:"), d, (&err) as *u8)
         __mg_release(d)
         if __mg_present_pl == null: __environment_failure("Metal: the present pipeline could not be made: {__mg_err_text(err)}")
-        objc_autoreleasePoolPop(pool)
+        _objc_autoreleasePoolPop(pool)
 
     # the window's layer (cocoa.jo puts it on the view)
     __mg_make_layer = () -> *u8:
-        pool = objc_autoreleasePoolPush()
+        pool = _objc_autoreleasePoolPush()
         l = __mg_keep(__oc(__cls("CAMetalLayer"), __sel("layer")))
-        objc_autoreleasePoolPop(pool)
+        _objc_autoreleasePoolPop(pool)
         __oc_p(l, __sel("setDevice:"), __mg_dev)
         __oc_i(l, __sel("setPixelFormat:"), 80)
         __oc_i(l, __sel("setFramebufferOnly:"), 1)
@@ -1143,7 +1144,7 @@ when TARGET == "macos":
             return
         if __mg_present_pl == null: __mg_make_present()
         __oc_size(__mg_layer, __sel("setDrawableSize:"), f64(__win_w), f64(__win_h))
-        pool = objc_autoreleasePoolPush()
+        pool = _objc_autoreleasePoolPush()
         dr = __oc(__mg_layer, __sel("nextDrawable"))
         if dr != null:
             rp = __oc(__cls("MTLRenderPassDescriptor"), __sel("renderPassDescriptor"))
@@ -1158,6 +1159,6 @@ when TARGET == "macos":
             __oc(enc, __sel("endEncoding"))
             __oc_p(cb, __sel("presentDrawable:"), dr)
         __oc(cb, __sel("commit"))
-        objc_autoreleasePoolPop(pool)
+        _objc_autoreleasePoolPop(pool)
         __vk_recording = false
         __vk_frame = (__vk_frame + 1) % __VK_FRAMES

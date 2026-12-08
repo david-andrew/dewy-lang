@@ -80,6 +80,7 @@ def oracle_cases():
 @pytest.mark.parametrize('release', [False, True], ids=['default', 'release'])
 def test_core_regex_oracle(compiler, tmp_path, target, release):
     cases = dict(oracle_cases())
+    (tmp_path / 'raw_str.jo').write_text('raw_str = (b: u8[]) -> str: str_from_bytes(b)\n')
     results = run_value_batch(compiler, tmp_path, cases, release, target)
     for name, (code, output) in results.items():
         assert code == '42', (name, cases[name], code, output)
@@ -112,12 +113,14 @@ if last is?Missing return 4
 if last.start not=?403 return 4
 if "".find(regex("") 1) isnt?Missing return 5
 return 42}''',
-        'regex-malformed': r'''main=()=>{
-let text="{"x".repeat(300)}{str_from_bytes([195 65] as array<uint8>)}{"B".repeat(3)}"
+        'regex-malformed': r'''from p"raw_str.jo" import raw_str
+main=()=>{
+let text="{"x".repeat(300)}{raw_str([195 65] as array<uint8>)}{"B".repeat(3)}"
 let found=text.find_all(regex("[A-Z]+"))
 if found.length not=?1 or found[0].start not=?301 or found[0].text not=?"ABBB" return 1
 return 42}''',
-        'regex-errors': r'''main=()=>{
+        'regex-errors': r'''from p"@lib/std/regex.jo" import regex_error
+main=()=>{
 loop pattern in ["(" "[" "*" r"a{4,2}" "(?x)a"] {
 if regex_error(pattern) is?none return 1
 }
@@ -126,6 +129,7 @@ if regex_error(pattern) isnt?none return 2
 }
 return 42}''',
     }
+    (tmp_path / 'raw_str.jo').write_text('raw_str = (b: u8[]) -> str: str_from_bytes(b)\n')
     results = run_value_batch(compiler, tmp_path, cases, release, target)
     for name, (code, output) in results.items():
         assert code == '42', (name, code, output)

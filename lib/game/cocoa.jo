@@ -11,13 +11,17 @@
 
 when TARGET == "macos":
     @lib("/usr/lib/libobjc.A.dylib")
-    extern objc_getClass = (name: *u8) -> *u8
+    @symbol("objc_getClass")
+    extern _objc_getClass = (name: *u8) -> *u8
     @lib("/usr/lib/libobjc.A.dylib")
-    extern sel_registerName = (name: *u8) -> *u8
+    @symbol("sel_registerName")
+    extern _sel_registerName = (name: *u8) -> *u8
     @lib("/usr/lib/libobjc.A.dylib")
-    extern objc_autoreleasePoolPush = () -> *u8
+    @symbol("objc_autoreleasePoolPush")
+    extern _objc_autoreleasePoolPush = () -> *u8
     @lib("/usr/lib/libobjc.A.dylib")
-    extern objc_autoreleasePoolPop = (pool: *u8)
+    @symbol("objc_autoreleasePoolPop")
+    extern _objc_autoreleasePoolPop = (pool: *u8)
     @lib("/usr/lib/libobjc.A.dylib")
     @symbol("objc_msgSend")
     extern __oc = (o: *u8, s: *u8) -> *u8
@@ -54,21 +58,29 @@ when TARGET == "macos":
     extern __oc_event = (o: *u8, s: *u8, mask: int, until: *u8, mode: *u8, dequeue: int) -> *u8
 
     @lib("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
-    extern CGColorSpaceCreateDeviceRGB = () -> *u8
+    @symbol("CGColorSpaceCreateDeviceRGB")
+    extern _CGColorSpaceCreateDeviceRGB = () -> *u8
     @lib("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
-    extern CGDataProviderCreateWithCFData = (d: *u8) -> *u8
+    @symbol("CGDataProviderCreateWithCFData")
+    extern _CGDataProviderCreateWithCFData = (d: *u8) -> *u8
     @lib("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
-    extern CGDataProviderRelease = (p: *u8)
+    @symbol("CGDataProviderRelease")
+    extern _CGDataProviderRelease = (p: *u8)
     @lib("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
-    extern CGImageCreate = (w: int, h: int, bpc: int, bpp: int, stride: int, cs: *u8, info: u32, provider: *u8, decode: *u8, interpolate: int, intent: int) -> *u8
+    @symbol("CGImageCreate")
+    extern _CGImageCreate = (w: int, h: int, bpc: int, bpp: int, stride: int, cs: *u8, info: u32, provider: *u8, decode: *u8, interpolate: int, intent: int) -> *u8
     @lib("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
-    extern CGImageRelease = (img: *u8)
+    @symbol("CGImageRelease")
+    extern _CGImageRelease = (img: *u8)
     @lib("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
-    extern CGAssociateMouseAndMouseCursorPosition = (on: i32) -> i32
+    @symbol("CGAssociateMouseAndMouseCursorPosition")
+    extern _CGAssociateMouseAndMouseCursorPosition = (on: i32) -> i32
     @lib("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
-    extern CFDataCreate = (alloc: *u8, p: *u8, n: int) -> *u8
+    @symbol("CFDataCreate")
+    extern _CFDataCreate = (alloc: *u8, p: *u8, n: int) -> *u8
     @lib("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
-    extern CFRelease = (x: *u8)
+    @symbol("CFRelease")
+    extern _CFRelease = (x: *u8)
 
     __ns_app: *u8 = null
     __ns_gl: *u8 = null
@@ -87,10 +99,10 @@ when TARGET == "macos":
     __ns_sels: {str: *u8} = {}
     __ns_strs: {str: *u8} = {}
 
-    __cls = (name: str) -> *u8: objc_getClass(data(__zstr(name)))
+    __cls = (name: str) -> *u8: _objc_getClass(data(__zstr(name)))
     __sel = (name: str) -> *u8:
         if let s = __ns_sels.get(name): return s
-        s = sel_registerName(data(__zstr(name)))
+        s = _sel_registerName(data(__zstr(name)))
         __ns_sels[name] = s
         s
 
@@ -108,8 +120,8 @@ when TARGET == "macos":
 
     __platform_open = () -> str:
         __soft = __soft_kept or (env("DEWY_SOFTWARE") ?? "") == "1"
-        pool = objc_autoreleasePoolPush()
-        if dl_open("/System/Library/Frameworks/AppKit.framework/AppKit") == null: return "AppKit is missing"
+        pool = _objc_autoreleasePoolPush()
+        if _dl_open("/System/Library/Frameworks/AppKit.framework/AppKit") == null: return "AppKit is missing"
         __ns_app = __oc(__cls("NSApplication"), __sel("sharedApplication"))
         __oc_i(__ns_app, __sel("setActivationPolicy:"), 0)                  # regular: a Dock icon, a menu bar
         if len(PROGRAM_ICON) > 0:
@@ -131,7 +143,7 @@ when TARGET == "macos":
         __oc(__ns_app, __sel("finishLaunching"))
         __oc_i(__ns_app, __sel("activateIgnoringOtherApps:"), 1)
         __ns_mode = __nsstr("kCFRunLoopDefaultMode")
-        __ns_cs = CGColorSpaceCreateDeviceRGB()
+        __ns_cs = _CGColorSpaceCreateDeviceRGB()
         # (screenshot runs keep the size asked for)
         if env("DEWY_SCREENSHOT") == none: __ns_size()
         if not __soft and __vk_wanted():
@@ -146,7 +158,7 @@ when TARGET == "macos":
         if __soft:
             __oc_i(__ns_view, __sel("setWantsLayer:"), 1)
             __sw_init_window(__win_w, __win_h)
-        objc_autoreleasePoolPop(pool)
+        _objc_autoreleasePoolPop(pool)
         ""
 
     # Metal drawing into the view's layer (lib/game/metal.jo); "" or why not
@@ -167,7 +179,7 @@ when TARGET == "macos":
 
     # an OpenGL 4.1 core context drawing into the view, with vsync; "" or why not
     __ns_gl_open = () -> str:
-        if dl_open("libGLESv2.so.2") == null: return "OpenGL is missing"
+        if _dl_open("libGLESv2.so.2") == null: return "OpenGL is missing"
         # core profile 4.1, double buffered, 24-bit color, 8-bit alpha, 24-bit depth, 8-bit stencil,
         # accelerated (DEWY_GL_SOFTWARE=1: Apple's software renderer instead, as on machines with no GPU)
         attrs: u32[] = [99, 0x4100, 5, 8, 24, 11, 8, 12, 24, 13, 8, 73, 0]
@@ -208,7 +220,7 @@ when TARGET == "macos":
 
     __platform_poll = ():
         if __ns_win == null: return
-        pool = objc_autoreleasePoolPush()
+        pool = _objc_autoreleasePoolPush()
         past = __oc(__cls("NSDate"), __sel("distantPast"))
         loop true:
             ev = __oc_event(__ns_app, __sel("nextEventMatchingMask:untilDate:inMode:dequeue:"), -1, past, __ns_mode, 1)
@@ -228,7 +240,7 @@ when TARGET == "macos":
             __mouse_dy += y - __mouse_y
         __mouse_x = x
         __mouse_y = y
-        objc_autoreleasePoolPop(pool)
+        _objc_autoreleasePoolPop(pool)
 
     # an event the game takes (true), or one for the application (its window's buttons, moving
     # and resizing it)
@@ -390,17 +402,17 @@ when TARGET == "macos":
         h = __win_h
         if __ns_pixels.len() != w * h * 4: __ns_pixels = fill(u8(0), w * h * 4)
         __sw_present_pixels(data(__ns_pixels), w, h)
-        pool = objc_autoreleasePoolPush()
-        d = CFDataCreate(null, data(__ns_pixels), w * h * 4)
-        prov = CGDataProviderCreateWithCFData(d)
-        img = CGImageCreate(w, h, 8, 32, w * 4, __ns_cs, u32(0x2006), prov, null, 0, 0)    # little-endian, no alpha first: BGRX
+        pool = _objc_autoreleasePoolPush()
+        d = _CFDataCreate(null, data(__ns_pixels), w * h * 4)
+        prov = _CGDataProviderCreateWithCFData(d)
+        img = _CGImageCreate(w, h, 8, 32, w * 4, __ns_cs, u32(0x2006), prov, null, 0, 0)    # little-endian, no alpha first: BGRX
         layer = __oc(__ns_view, __sel("layer"))
         if layer != null and img != null: __oc_p(layer, __sel("setContents:"), img)
         __oc(__cls("CATransaction"), __sel("flush"))
-        if img != null: CGImageRelease(img)
-        CGDataProviderRelease(prov)
-        CFRelease(d)
-        objc_autoreleasePoolPop(pool)
+        if img != null: _CGImageRelease(img)
+        _CGDataProviderRelease(prov)
+        _CFRelease(d)
+        _objc_autoreleasePoolPop(pool)
 
     __platform_fullscreen = (on: bool):
         if __ns_win == null: return
@@ -411,7 +423,7 @@ when TARGET == "macos":
     __platform_mouse_lock = (on: bool) -> bool:
         if __ns_win == null: return false
         if on == __ns_locked: return true
-        CGAssociateMouseAndMouseCursorPosition(i32(int(not on)))
+        _CGAssociateMouseAndMouseCursorPosition(i32(int(not on)))
         __ns_locked = on
         __ns_cursor_update()
         true
@@ -429,22 +441,22 @@ when TARGET == "macos":
         __ns_cursor_shown = v
 
     __platform_clipboard = () -> str:
-        pool = objc_autoreleasePoolPush()
+        pool = _objc_autoreleasePoolPush()
         pb = __oc(__cls("NSPasteboard"), __sel("generalPasteboard"))
         s = __oc_p(pb, __sel("stringForType:"), __nsstr("public.utf8-plain-text"))
         out = ""
         if s != null: out = __cstr(__oc(s, __sel("UTF8String")))
-        objc_autoreleasePoolPop(pool)
+        _objc_autoreleasePoolPop(pool)
         out
 
     __platform_set_clipboard = (s: str):
-        pool = objc_autoreleasePoolPush()
+        pool = _objc_autoreleasePoolPush()
         pb = __oc(__cls("NSPasteboard"), __sel("generalPasteboard"))
         __oc(pb, __sel("clearContents"))
         ns = __oc_p(__oc(__cls("NSString"), __sel("alloc")), __sel("initWithUTF8String:"), data(__zstr(s)))
         __oc_pp(pb, __sel("setString:forType:"), ns, __nsstr("public.utf8-plain-text"))
         __oc(ns, __sel("release"))
-        objc_autoreleasePoolPop(pool)
+        _objc_autoreleasePoolPop(pool)
     __platform_paste = (): pass
     __platform_pasted = () -> bool: (key_down(.ctrl) or key_down(.super)) and key_pressed(.v)
     __platform_can_share = () -> bool: false

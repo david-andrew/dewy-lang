@@ -8,11 +8,11 @@
 # If anything is missing (no ld.so, unusual system) dl_init() returns false and the
 # caller falls back to software rendering.
 
-dl_ready = false
-dl_failed = false
-dl_open_fn: cfn(*u8, int) -> *u8 = null
-dl_sym_fn: cfn(*u8, *u8) -> *u8 = null
-dl_error_fn: cfn() -> *u8 = null
+_dl_ready = false
+_dl_failed = false
+_dl_open_fn: cfn(*u8, int) -> *u8 = null
+_dl_sym_fn: cfn(*u8, *u8) -> *u8 = null
+_dl_error_fn: cfn() -> *u8 = null
 __dl_ctx: *u8 = null
 __dl_got: *u8 = null
 
@@ -305,20 +305,20 @@ __put64 = (b: mut u8[], v: int):
 @cabi
 __dl_entry = (got: *u8):
     g = got as *int
-    dl_open_fn = g[0] as cfn(*u8, int) -> *u8
-    dl_sym_fn = g[1] as cfn(*u8, *u8) -> *u8
-    dl_error_fn = g[2] as cfn() -> *u8
+    _dl_open_fn = g[0] as cfn(*u8, int) -> *u8
+    _dl_sym_fn = g[1] as cfn(*u8, *u8) -> *u8
+    _dl_error_fn = g[2] as cfn() -> *u8
     __longjmp(__dl_ctx, 1)
 
-dl_init = () -> bool:
+_dl_init = () -> bool:
     when TARGET == "wasm":
         return false
     else when TARGET == "macos":
         return true
     else:
-        if dl_ready: return true
-        if dl_failed: return false
-        dl_failed = true
+        if _dl_ready: return true
+        if _dl_failed: return false
+        _dl_failed = true
         if not __find_ldso(): return false
         ld_base, ld_entry = __map_elf(__ldso_path)
         if ld_base == null: return false
@@ -375,34 +375,34 @@ dl_init = () -> bool:
         if __setjmp(__dl_ctx) == 0:
             __jump(ld_base + ld_entry, sp as *u8)
         # back from the helper: libc is initialized and dlopen/dlsym are available
-        dl_ready = dl_open_fn != null and dl_sym_fn != null
-        dl_failed = not dl_ready
-        dl_ready
+        _dl_ready = _dl_open_fn != null and _dl_sym_fn != null
+        _dl_failed = not _dl_ready
+        _dl_ready
 
 # open a shared library (RTLD_NOW | RTLD_GLOBAL); null if unavailable
-dl_open = (name: str) -> *u8:
+_dl_open = (name: str) -> *u8:
     when TARGET == "macos":
         # (gl.jo's OpenGL ES functions: OpenGL's)
         if name == "libGLESv2.so.2": return __mac_dlopen(data("/System/Library/Frameworks/OpenGL.framework/OpenGL"), i32(0xA))
         return __mac_dlopen(data(__zstr(name)), i32(0xA))
     else:
-        if not dl_init(): return null
-        return dl_open_fn(data(__zstr(name)), 0x102)
+        if not _dl_init(): return null
+        return _dl_open_fn(data(__zstr(name)), 0x102)
 
-dl_sym = (lib: *u8, name: str) -> *u8:
+_dl_sym = (lib: *u8, name: str) -> *u8:
     when TARGET == "macos":
         if lib == null: return null
         return __mac_dlsym(lib, data(__zstr(name)))
     else:
-        if lib == null or not dl_ready: return null
-        return dl_sym_fn(lib, data(__zstr(name)))
+        if lib == null or not _dl_ready: return null
+        return _dl_sym_fn(lib, data(__zstr(name)))
 
-dl_error = () -> str:
+_dl_error = () -> str:
     when TARGET == "macos":
         return __cstr(__mac_dlerror())
     else:
-        if not dl_ready: return "dynamic loading unavailable"
-        return __cstr(dl_error_fn())
+        if not _dl_ready: return "dynamic loading unavailable"
+        return __cstr(_dl_error_fn())
 
 # (macOS: a program is dynamically linked, so dlopen is libSystem's)
 when TARGET == "macos":
@@ -425,9 +425,9 @@ when TARGET != "windows":
         __task_lock(&__ffi_lock)
         h = __lib_handle(lib)
         p: *u8 = null
-        if h != null: p = dl_sym(h, name)
+        if h != null: p = _dl_sym(h, name)
         __task_unlock(&__ffi_lock)
-        if h == null: panic("cannot load library {lib} (needed for {name}): {dl_error()}")
+        if h == null: panic("cannot load library {lib} (needed for {name}): {_dl_error()}")
         if p == null: panic("function {name} not found in {lib}")
         p
 
@@ -436,28 +436,28 @@ when TARGET != "windows":
     __lib_handle = (lib: str) -> *u8:
         loop i in 0.. and n in __lib_names:
             if n == lib: return __lib_handles[i]
-        h = dl_open(lib)
+        h = _dl_open(lib)
         __lib_names.push(lib)
         __lib_handles.push(h)
         # (C's libraries are in: libc's fflush, for the end)
         when TARGET != "macos":
             if h != null and __c_fflush == null:
-                c = dl_open("libc.so.6")
+                c = _dl_open("libc.so.6")
                 if c != null:
-                    __c_fflush = dl_sym(c, "fflush") as cfn(*u8) -> i32
+                    __c_fflush = _dl_sym(c, "fflush") as cfn(*u8) -> i32
                     # (the program ends through C's exit, which runs C's handlers: end_flush.jo)
                     when TARGET == "linux":
-                        at = dl_sym(c, "__cxa_atexit") as cfn(cfn(*u8), *u8, *u8) -> i32
+                        at = _dl_sym(c, "__cxa_atexit") as cfn(cfn(*u8), *u8, *u8) -> i32
                         if at != null:
                             flush: cfn(*u8) = __libc_exit_flush
-                            if at(flush, null, null) == 0: __libc_exit = dl_sym(c, "exit") as cfn(i32) -> void
+                            if at(flush, null, null) == 0: __libc_exit = _dl_sym(c, "exit") as cfn(i32) -> void
         h
 
     # true if the library can be loaded on this system
-    lib_available = (lib: str) -> bool: __lib_handle(lib) != null
+    __lib_available = (lib: str) -> bool: __lib_handle(lib) != null
 
 # (Linux: a program with tasks that calls C loads C's library first, on its main thread: C's
 # start sets up the thread it runs on (its thread pointer, the exit notification), and the
 # tasks, which share the main thread's, are made after it)
 __ffi_start = ():
-    when TARGET == "linux": dl_init()
+    when TARGET == "linux": _dl_init()

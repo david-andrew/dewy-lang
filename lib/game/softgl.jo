@@ -120,8 +120,8 @@ __s_blend = false
 __s_depth = false
 __s_cull = false
 __s_scissor_on = false
-__s_bf = (GL_ONE, GL_ZERO, GL_ONE, GL_ZERO)
-__s_depth_func = GL_LESS
+__s_bf = (_GL_ONE, _GL_ZERO, _GL_ONE, _GL_ZERO)
+__s_depth_func = _GL_LESS
 __s_depth_write = true
 __s_cmask = (true, true, true, true)
 __s_clear = vec4(0, 0, 0, 1)
@@ -166,14 +166,14 @@ __sw_target_size = () -> (int, int):
     (1, 1)
 
 # ---------------- GL entry points (called by gl.jo in software mode) ----------------
-sgl_clear_color = (r: f32, g: f32, b: f32, a: f32): __s_clear = vec4(r, g, b, a)
+_sgl_clear_color = (r: f32, g: f32, b: f32, a: f32): __s_clear = vec4(r, g, b, a)
 
-sgl_clear = (mask: u32):
+_sgl_clear = (mask: u32):
     c, d = __sw_target()
-    if mask & u32(GL_COLOR_BUFFER_BIT) != 0 and c > 0:
+    if mask & u32(_GL_COLOR_BUFFER_BIT) != 0 and c > 0:
         cc = __s_clear
         __sw_fill(__st[c].p, __st[c].w * __st[c].h, cc)
-    if mask & u32(GL_DEPTH_BUFFER_BIT) != 0 and d > 0:
+    if mask & u32(_GL_DEPTH_BUFFER_BIT) != 0 and d > 0:
         __sw_fill(__st[d].p, __st[d].w * __st[d].h, vec4(1, 0, 0, 0))
 
 # n pixels at p set to c (the first one, then copies of what is set, doubling)
@@ -189,109 +189,109 @@ __sw_fill = (p: *f32, n: int, c: vec4):
         mem_copy((p + done * 4) as *u8, p as *u8, k * 16)
         done += k
 
-sgl_viewport = (x: i32, y: i32, w: i32, h: i32):
+_sgl_viewport = (x: i32, y: i32, w: i32, h: i32):
     s = __s_fb_scale[__s_fb]
     __s_vp = (int(f64(x) * s), int(f64(y) * s), max(int(f64(w) * s), 1), max(int(f64(h) * s), 1))
 
-sgl_scissor = (x: i32, y: i32, w: i32, h: i32):
+_sgl_scissor = (x: i32, y: i32, w: i32, h: i32):
     s = __s_fb_scale[__s_fb]
     __s_scissor = (int(f64(x) * s), int(f64(y) * s), int(f64(w) * s), int(f64(h) * s))
 
-sgl_enable = (cap: u32, on: bool):
+_sgl_enable = (cap: u32, on: bool):
     c = int(cap)
-    if c == GL_BLEND: __s_blend = on
-    else if c == GL_DEPTH_TEST: __s_depth = on
-    else if c == GL_CULL_FACE: __s_cull = on
-    else if c == GL_SCISSOR_TEST: __s_scissor_on = on
+    if c == _GL_BLEND: __s_blend = on
+    else if c == _GL_DEPTH_TEST: __s_depth = on
+    else if c == _GL_CULL_FACE: __s_cull = on
+    else if c == _GL_SCISSOR_TEST: __s_scissor_on = on
 
-sgl_blend_func = (s: u32, d: u32, sa: u32, da: u32): __s_bf = (int(s), int(d), int(sa), int(da))
-sgl_depth_func = (f: u32): __s_depth_func = int(f)
-sgl_depth_mask = (on: u32): __s_depth_write = on != 0
-sgl_color_mask = (r: u32, g: u32, b: u32, a: u32): __s_cmask = (r != 0, g != 0, b != 0, a != 0)
-sgl_cull_face = (mode: u32): __s_cull_back = int(mode) != GL_FRONT
+_sgl_blend_func = (s: u32, d: u32, sa: u32, da: u32): __s_bf = (int(s), int(d), int(sa), int(da))
+_sgl_depth_func = (f: u32): __s_depth_func = int(f)
+_sgl_depth_mask = (on: u32): __s_depth_write = on != 0
+_sgl_color_mask = (r: u32, g: u32, b: u32, a: u32): __s_cmask = (r != 0, g != 0, b != 0, a != 0)
+_sgl_cull_face = (mode: u32): __s_cull_back = int(mode) != _GL_FRONT
 
-sgl_create_buffer = () -> int:
+_sgl_create_buffer = () -> int:
     __s_buffers.push([])
     __s_buffers.len() - 1
 
-sgl_bind_buffer = (target: u32, b: u32):
-    if int(target) == GL_ARRAY_BUFFER: __s_array_buf = int(b)
+_sgl_bind_buffer = (target: u32, b: u32):
+    if int(target) == _GL_ARRAY_BUFFER: __s_array_buf = int(b)
     else: __s_elem_buf = int(b)
 
-sgl_buffer_data = (target: u32, size: int, p: *u8):
+_sgl_buffer_data = (target: u32, size: int, p: *u8):
     b = __s_array_buf
-    if int(target) != GL_ARRAY_BUFFER: b = __s_elem_buf
+    if int(target) != _GL_ARRAY_BUFFER: b = __s_elem_buf
     if b <= 0 or b >= __s_buffers.len(): return
     d = fill(u8(0), size)
     if p != null and size > 0: mem_copy(data(d), p, size)
     __s_buffers[b] = d
 
-sgl_buffer_sub_data = (target: u32, off: int, size: int, p: *u8):
+_sgl_buffer_sub_data = (target: u32, off: int, size: int, p: *u8):
     b = __s_array_buf
-    if int(target) != GL_ARRAY_BUFFER: b = __s_elem_buf
+    if int(target) != _GL_ARRAY_BUFFER: b = __s_elem_buf
     if b <= 0 or b >= __s_buffers.len() or size <= 0: return
     if __s_buffers[b].len() < off + size: __s_buffers[b].resize(off + size)
     mem_copy(data(__s_buffers[b]) + off, p, size)
 
-sgl_create_texture = () -> int: __st_new()
-sgl_active_texture = (unit: u32): __s_unit = int(unit) - GL_TEXTURE0
-sgl_bind_texture = (t: u32):
+_sgl_create_texture = () -> int: __st_new()
+_sgl_active_texture = (unit: u32): __s_unit = int(unit) - _GL_TEXTURE0
+_sgl_bind_texture = (t: u32):
     if __s_unit >= 0 and __s_unit < 8: __s_bound[__s_unit] = int(t)
 
-sgl_tex_image = (w: int, h: int, format: int, ty: int, pixels: *u8):
+_sgl_tex_image = (w: int, h: int, format: int, ty: int, pixels: *u8):
     id = __s_bound[__s_unit]
     __st_alloc(id, w, h)
     if pixels == null or id <= 0: return
     p = __st[id].p
     n = w * h
-    if format == GL_RGBA and ty == GL_UNSIGNED_BYTE:
+    if format == _GL_RGBA and ty == _GL_UNSIGNED_BYTE:
         loop i in [0..n * 4): p[i] = f32(int(pixels[i])) / 255.0
-    else if format == GL_RED and ty == GL_UNSIGNED_BYTE:
+    else if format == _GL_RED and ty == _GL_UNSIGNED_BYTE:
         loop i in [0..n):
             p[i * 4] = f32(int(pixels[i])) / 255.0
             p[i * 4 + 3] = 1.0
-    else if format == GL_RGB and ty == GL_UNSIGNED_BYTE:
+    else if format == _GL_RGB and ty == _GL_UNSIGNED_BYTE:
         loop i in [0..n):
             loop k in [0..3): p[i * 4 + k] = f32(int(pixels[i * 3 + k])) / 255.0
             p[i * 4 + 3] = 1.0
 
-sgl_tex_sub_image = (x: int, y: int, w: int, h: int, format: int, ty: int, pixels: *u8):
+_sgl_tex_sub_image = (x: int, y: int, w: int, h: int, format: int, ty: int, pixels: *u8):
     id = __s_bound[__s_unit]
-    if id <= 0 or pixels == null or format != GL_RGBA or ty != GL_UNSIGNED_BYTE: return
+    if id <= 0 or pixels == null or format != _GL_RGBA or ty != _GL_UNSIGNED_BYTE: return
     p = __st[id].p
     tw = __st[id].w
     loop r in [0..h):
         loop c in [0..w):
             loop k in [0..4): p[((y + r) * tw + x + c) * 4 + k] = f32(int(pixels[(r * w + c) * 4 + k])) / 255.0
 
-sgl_tex_parameter = (pname: u32, v: i32):
+_sgl_tex_parameter = (pname: u32, v: i32):
     id = __s_bound[__s_unit]
     if id <= 0 or id >= __st.len(): return
     pn = int(pname)
-    if pn == GL_TEXTURE_MAG_FILTER: __st[id].linear = int(v) != GL_NEAREST
-    else if pn == GL_TEXTURE_WRAP_S: __st[id].rep = int(v) == GL_REPEAT
+    if pn == _GL_TEXTURE_MAG_FILTER: __st[id].linear = int(v) != _GL_NEAREST
+    else if pn == _GL_TEXTURE_WRAP_S: __st[id].rep = int(v) == _GL_REPEAT
 
-sgl_create_framebuffer = () -> int:
+_sgl_create_framebuffer = () -> int:
     __s_fb_color.push(0)
     __s_fb_depth.push(0)
     __s_fb_scale.push(1.0)
     __s_fb_color.len() - 1
 
-sgl_bind_framebuffer = (f: u32): __s_fb = int(f)
+_sgl_bind_framebuffer = (f: u32): __s_fb = int(f)
 
-sgl_framebuffer_texture = (attachment: u32, tex: u32):
+_sgl_framebuffer_texture = (attachment: u32, tex: u32):
     if __s_fb <= 0: return
-    if int(attachment) == GL_DEPTH_ATTACHMENT: __s_fb_depth[__s_fb] = int(tex)
+    if int(attachment) == _GL_DEPTH_ATTACHMENT: __s_fb_depth[__s_fb] = int(tex)
     else: __s_fb_color[__s_fb] = int(tex)
 
-sgl_create_renderbuffer = () -> int:
+_sgl_create_renderbuffer = () -> int:
     __s_rb_tex.push(__st_new())
     __s_rb_tex.len() - 1
 
-sgl_bind_renderbuffer = (r: u32): __s_rb = int(r)
-sgl_renderbuffer_storage = (w: i32, h: i32):
+_sgl_bind_renderbuffer = (r: u32): __s_rb = int(r)
+_sgl_renderbuffer_storage = (w: i32, h: i32):
     if __s_rb > 0: __st_alloc(__s_rb_tex[__s_rb], int(w), int(h))
-sgl_framebuffer_renderbuffer = (attachment: u32, r: u32):
+_sgl_framebuffer_renderbuffer = (attachment: u32, r: u32):
     if __s_fb > 0 and int(r) > 0: __s_fb_depth[__s_fb] = __s_rb_tex[int(r)]
 
 # store a render target's pixels at the reduced internal resolution, like the window's
@@ -310,7 +310,7 @@ __sw_exact_target = (fbo: int, w: int, h: int):
     if __s_fb_depth[fbo] > 0: __st_alloc(__s_fb_depth[fbo], w, h)
     __s_fb_scale[fbo] = 1.0
 
-sgl_create_program = () -> int:
+_sgl_create_program = () -> int:
     __sp_vs.push(null)
     __sp_fs.push(null)
     __sp_out.push(0)
@@ -334,7 +334,7 @@ __sw_program_info = (prog: int, src: ShaderSource):
     __sw_tls_init()
 
 # read the window (or bound target) as RGBA bytes, bottom row first, scaled to w x h
-sgl_read_pixels = (x: int, y: int, w: int, h: int, out: *u8):
+_sgl_read_pixels = (x: int, y: int, w: int, h: int, out: *u8):
     c, d = __sw_target()
     if c <= 0: return
     p = __st[c].p
@@ -353,11 +353,11 @@ sgl_read_pixels = (x: int, y: int, w: int, h: int, out: *u8):
 const __SW_BANDS = 32
 
 __blend_factor = (f: int, src: vec4, dst: vec4, ch: int) -> f32:
-    if f == GL_ZERO: return 0.0
-    if f == GL_ONE: return 1.0
-    if f == GL_SRC_ALPHA: return src.w
-    if f == GL_ONE_MINUS_SRC_ALPHA: return 1.0 - src.w
-    if f == GL_DST_COLOR: return dst[ch]
+    if f == _GL_ZERO: return 0.0
+    if f == _GL_ONE: return 1.0
+    if f == _GL_SRC_ALPHA: return src.w
+    if f == _GL_ONE_MINUS_SRC_ALPHA: return 1.0 - src.w
+    if f == _GL_DST_COLOR: return dst[ch]
     1.0
 
 # the blend equation as one of a few common cases (0 = replace, 5 = general)
@@ -366,10 +366,10 @@ __s_bmode = 0
 __sw_blend_mode = ():
     bf = __s_bf
     m = 5
-    if not __s_blend or (bf.0 == GL_ONE and bf.1 == GL_ZERO and bf.2 == GL_ONE and bf.3 == GL_ZERO): m = 0
-    else if bf.0 == GL_SRC_ALPHA and bf.1 == GL_ONE_MINUS_SRC_ALPHA and bf.2 == GL_ONE and bf.3 == GL_ONE_MINUS_SRC_ALPHA: m = 1
-    else if bf.0 == GL_SRC_ALPHA and bf.1 == GL_ONE and bf.2 == GL_SRC_ALPHA and bf.3 == GL_ONE: m = 2
-    else if bf.0 == GL_ONE and bf.1 == GL_ONE_MINUS_SRC_ALPHA and bf.2 == GL_ONE and bf.3 == GL_ONE_MINUS_SRC_ALPHA: m = 3
+    if not __s_blend or (bf.0 == _GL_ONE and bf.1 == _GL_ZERO and bf.2 == _GL_ONE and bf.3 == _GL_ZERO): m = 0
+    else if bf.0 == _GL_SRC_ALPHA and bf.1 == _GL_ONE_MINUS_SRC_ALPHA and bf.2 == _GL_ONE and bf.3 == _GL_ONE_MINUS_SRC_ALPHA: m = 1
+    else if bf.0 == _GL_SRC_ALPHA and bf.1 == _GL_ONE and bf.2 == _GL_SRC_ALPHA and bf.3 == _GL_ONE: m = 2
+    else if bf.0 == _GL_ONE and bf.1 == _GL_ONE_MINUS_SRC_ALPHA and bf.2 == _GL_ONE and bf.3 == _GL_ONE_MINUS_SRC_ALPHA: m = 3
     m4 = __s_cmask
     if not (m4.0 and m4.1 and m4.2 and m4.3): m = 5
     __s_bmode = m
@@ -419,8 +419,8 @@ __sw_put_general = (q: *f32, c: vec4):
 
 __depth_ok = (z: f32, cur: f32) -> bool:
     f = __s_depth_func
-    if f == GL_LESS: return z < cur
-    if f == GL_LEQUAL: return z <= cur
+    if f == _GL_LESS: return z < cur
+    if f == _GL_LEQUAL: return z <= cur
     true
 
 # A full-screen pass: f(uv) for the center of every pixel of the viewport (uv 0..1 across it),
@@ -632,7 +632,7 @@ __sw_warned_lines = false
 # (first: the first index, or vertex, drawn; ndraw: how many vertices, without indices (-1: all
 # from first); base_vertex: added to each index; ibase: added to instance_id(): see draw_indirect)
 __sw_draw_mesh = (prog: int, mode: int, vbo: int, stride: int, nverts: int, ibo: int, nidx: int, uni: *u8, ibuf: int, istride: int, ninst: int, ioff: int, first: int = 0, ndraw: int = -1, base_vertex: int = 0, ibase: int = 0):
-    if mode != GL_TRIANGLES and mode != GL_TRIANGLE_STRIP and mode != GL_TRIANGLE_FAN:
+    if mode != _GL_TRIANGLES and mode != _GL_TRIANGLE_STRIP and mode != _GL_TRIANGLE_FAN:
         if not __sw_warned_lines:
             __sw_warned_lines = true
             eprint("note: the software renderer draws triangles only (lines and points are skipped)")
@@ -665,7 +665,7 @@ __sw_draw_mesh = (prog: int, mode: int, vbo: int, stride: int, nverts: int, ibo:
     else if ndraw >= 0: count = ndraw
     else: count = nverts - first
     ntri = count / 3
-    if mode != GL_TRIANGLES: ntri = max(count - 2, 0)
+    if mode != _GL_TRIANGLES: ntri = max(count - 2, 0)
     reps = max(ninst, 1)
     instb: *u8 = null
     if ninst > 0 and ibuf > 0:
@@ -724,12 +724,12 @@ __sw_draw_mesh = (prog: int, mode: int, vbo: int, stride: int, nverts: int, ibo:
             j0 = 3 * t
             j1 = 3 * t + 1
             j2 = 3 * t + 2
-            if mode == GL_TRIANGLE_STRIP:
+            if mode == _GL_TRIANGLE_STRIP:
                 # every other strip triangle is reversed to keep the winding
                 j0 = t + (t & 1)
                 j1 = t + 1 - (t & 1)
                 j2 = t + 2
-            else if mode == GL_TRIANGLE_FAN:
+            else if mode == _GL_TRIANGLE_FAN:
                 j0 = 0
                 j1 = t + 1
                 j2 = t + 2

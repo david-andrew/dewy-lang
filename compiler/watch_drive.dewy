@@ -461,18 +461,18 @@ ws_settle=():>void=>{
 }
 
 ws_terminate=():>void=>$unsafe {
-    if $target.os =? 'windows' {TerminateProcess(w_pid as ptr<uint8> uint32(1));}
+    if $target.os =? 'windows' {__TerminateProcess(w_pid as ptr<uint8> uint32(1));}
 }
 
 # (Windows) the program ended: its exit code, and its handles closed
 ws_reap=():>DriveWord=>$unsafe {
     if $target.os =? 'windows' {
-        WaitForSingleObject(w_pid as ptr<uint8> uint32(0xFFFFFFFF));
+        __WaitForSingleObject(w_pid as ptr<uint8> uint32(0xFFFFFFFF));
         let code:array<uint32>=[uint32(0)]
-        GetExitCodeProcess(w_pid as ptr<uint8> code.data());
-        CloseHandle(w_pid as ptr<uint8>);
-        CloseHandle(w_to as ptr<uint8>);
-        CloseHandle(w_from as ptr<uint8>);
+        __GetExitCodeProcess(w_pid as ptr<uint8> code.data());
+        __CloseHandle(w_pid as ptr<uint8>);
+        __CloseHandle(w_to as ptr<uint8>);
+        __CloseHandle(w_from as ptr<uint8>);
         # (a running program's file cannot go before)
         delete_file(w_out);
         return DriveWord(code[0])
@@ -485,7 +485,7 @@ ws_reap=():>DriveWord=>$unsafe {
 ws_write_some=(fd:DriveWord b:array<uint8> at:DriveWord):>DriveWord=>$unsafe {
     if $target.os =? 'windows' {
         let n:array<uint32>=[uint32(0)]
-        if WriteFile(fd as ptr<uint8> b.data() + at uint32(min(b.length - at 1 << 30)) n.data() (uint64(0) as ptr<uint8>)) not=? 0 {return DriveWord(n[0])}
+        if __WriteFile(fd as ptr<uint8> b.data() + at uint32(min(b.length - at 1 << 30)) n.data() (uint64(0) as ptr<uint8>)) not=? 0 {return DriveWord(n[0])}
         return 0
     } else {
         return syscall(1 fd b.data() + at b.length - at)
@@ -496,7 +496,7 @@ ws_write_some=(fd:DriveWord b:array<uint8> at:DriveWord):>DriveWord=>$unsafe {
 ws_read_some=(fd:DriveWord @b:array<uint8> at:DriveWord):>DriveWord=>$unsafe {
     if $target.os =? 'windows' {
         let n:array<uint32>=[uint32(0)]
-        if ReadFile(fd as ptr<uint8> b.data() + at uint32(8 - at) n.data() (uint64(0) as ptr<uint8>)) not=? 0 {return DriveWord(n[0])}
+        if __ReadFile(fd as ptr<uint8> b.data() + at uint32(8 - at) n.data() (uint64(0) as ptr<uint8>)) not=? 0 {return DriveWord(n[0])}
         return 0
     } else {
         return ps_read(fd @b at 8 - at)
@@ -511,16 +511,16 @@ ws_read_some=(fd:DriveWord @b:array<uint8> at:DriveWord):>DriveWord=>$unsafe {
 # r or q typed in the terminal (0: nothing; 114 r, 113 q)
 w32_key=():>int64=>$unsafe {
     if $target.os =? 'windows' {
-        let h=GetStdHandle(uint32(0xFFFFFFF6))
+        let h=__GetStdHandle(uint32(0xFFFFFFF6))
         let mode:array<uint32>=[uint32(0)]
-        if GetConsoleMode(h mode.data()) not=? 0 {
+        if __GetConsoleMode(h mode.data()) not=? 0 {
             let n:array<uint32>=[uint32(0)]
-            GetNumberOfConsoleInputEvents(h n.data());
+            __GetNumberOfConsoleInputEvents(h n.data());
             if n[0] =? 0 {return 0}
             # INPUT_RECORDs
             let rec:array<uint8>=fill(uint8(0) 20 * 16)
             let got:array<uint32>=[uint32(0)]
-            ReadConsoleInputW(h rec.data() uint32(16) got.data());
+            __ReadConsoleInputW(h rec.data() uint32(16) got.data());
             loop i in [0..int64(got[0])) {
                 let r=rec.data() + i * 20
                 # a key going down: its character
@@ -534,10 +534,10 @@ w32_key=():>int64=>$unsafe {
         }
         # (not a terminal: lines, as on Linux)
         let avail:array<uint32>=[uint32(0)]
-        if PeekNamedPipe(h (uint64(0) as ptr<uint8>) uint32(0) (uint64(0) as ptr<uint32>) avail.data() (uint64(0) as ptr<uint32>)) =? 0 or avail[0] =? 0 {return 0}
+        if __PeekNamedPipe(h (uint64(0) as ptr<uint8>) uint32(0) (uint64(0) as ptr<uint32>) avail.data() (uint64(0) as ptr<uint32>)) =? 0 or avail[0] =? 0 {return 0}
         let b:array<uint8>=fill(uint8(0) int64(avail[0]))
         let got:array<uint32>=[uint32(0)]
-        ReadFile(h b.data() avail[0] got.data() (uint64(0) as ptr<uint8>));
+        __ReadFile(h b.data() avail[0] got.data() (uint64(0) as ptr<uint8>));
         w32_line="{w32_line}{__str_from_bytes(b[0..int64(got[0])))}"
         let k=byte_find(w32_line "\n")
         if k <? 0 {return 0}
@@ -559,7 +559,7 @@ w32_wait=():>int64=>$unsafe {
             if w_pid >=? 0 {
                 # the program: gone, or saying (once its game loop starts) whether it takes patches
                 let avail:array<uint32>=[uint32(0)]
-                if PeekNamedPipe(w_from as ptr<uint8> (uint64(0) as ptr<uint8>) uint32(0) (uint64(0) as ptr<uint32>) avail.data() (uint64(0) as ptr<uint32>)) =? 0 {return 2}
+                if __PeekNamedPipe(w_from as ptr<uint8> (uint64(0) as ptr<uint8>) uint32(0) (uint64(0) as ptr<uint32>) avail.data() (uint64(0) as ptr<uint32>)) =? 0 {return 2}
                 if avail[0] >=? 8 {
                     let v=w_read8()
                     if v <? 0 {return 2}
@@ -571,7 +571,7 @@ w32_wait=():>int64=>$unsafe {
             let k=w32_key()
             if k =? 114 {return 3}
             if k =? 113 {return 4}
-            Sleep(uint32(40));
+            __Sleep(uint32(40));
         }
         return 0
     } else {
@@ -590,14 +590,14 @@ w32_run=():>void=>$unsafe {
         let to_w:array<int64>=[0]
         let from_r:array<int64>=[0]
         let from_w:array<int64>=[0]
-        CreatePipe(to_r.data() as ptr<ptr<uint8>> to_w.data() as ptr<ptr<uint8>> sa.data() as ptr<uint8> uint32(0));
-        CreatePipe(from_r.data() as ptr<ptr<uint8>> from_w.data() as ptr<ptr<uint8>> sa.data() as ptr<uint8> uint32(0));
+        __CreatePipe(to_r.data() as ptr<ptr<uint8>> to_w.data() as ptr<ptr<uint8>> sa.data() as ptr<uint8> uint32(0));
+        __CreatePipe(from_r.data() as ptr<ptr<uint8>> from_w.data() as ptr<ptr<uint8>> sa.data() as ptr<uint8> uint32(0));
         # (this side's ends stay here)
-        SetHandleInformation(to_w[0] as ptr<uint8> uint32(1) uint32(0));
-        SetHandleInformation(from_r[0] as ptr<uint8> uint32(1) uint32(0));
+        __SetHandleInformation(to_w[0] as ptr<uint8> uint32(1) uint32(0));
+        __SetHandleInformation(from_r[0] as ptr<uint8> uint32(1) uint32(0));
         let name=__wide("DEWY_WATCH_PIPES")
         let val=__wide("{to_r[0]},{from_w[0]}")
-        SetEnvironmentVariableW(name.data() val.data());
+        __SetEnvironmentVariableW(name.data() val.data());
         let argv:array<string>=[w_out]
         loop x in w_args {argv.push(x)}
         let wcmd=__wide(__w32_cmdline(argv))
@@ -605,17 +605,17 @@ w32_run=():>void=>$unsafe {
         let si:array<int64>=fill(int64(0) 13)
         si[0]=104
         let pi:array<int64>=fill(int64(0) 3)
-        let ok=CreateProcessW(wexe.data() wcmd.data() (uint64(0) as ptr<uint8>) (uint64(0) as ptr<uint8>) int32(1) uint32(0) (uint64(0) as ptr<uint8>) (uint64(0) as ptr<uint16>) si.data() as ptr<uint8> pi.data() as ptr<uint8>) not=? 0
-        SetEnvironmentVariableW(name.data() (uint64(0) as ptr<uint16>));
-        CloseHandle(to_r[0] as ptr<uint8>);
-        CloseHandle(from_w[0] as ptr<uint8>);
+        let ok=__CreateProcessW(wexe.data() wcmd.data() (uint64(0) as ptr<uint8>) (uint64(0) as ptr<uint8>) int32(1) uint32(0) (uint64(0) as ptr<uint8>) (uint64(0) as ptr<uint16>) si.data() as ptr<uint8> pi.data() as ptr<uint8>) not=? 0
+        __SetEnvironmentVariableW(name.data() (uint64(0) as ptr<uint16>));
+        __CloseHandle(to_r[0] as ptr<uint8>);
+        __CloseHandle(from_w[0] as ptr<uint8>);
         if not ok {
-            CloseHandle(to_w[0] as ptr<uint8>);
-            CloseHandle(from_r[0] as ptr<uint8>);
+            __CloseHandle(to_w[0] as ptr<uint8>);
+            __CloseHandle(from_r[0] as ptr<uint8>);
             eprint("dewy-core watch: could not start {w_out}")
             return
         }
-        CloseHandle(pi[1] as ptr<uint8>);
+        __CloseHandle(pi[1] as ptr<uint8>);
         w_pid=pi[0]
         w_to=to_w[0]
         w_from=from_r[0]
@@ -636,8 +636,8 @@ w32_compile=(path:string first:bool):>bool=>$unsafe {
         sa[2]=1
         let er:array<int64>=[0]
         let ew:array<int64>=[0]
-        CreatePipe(er.data() as ptr<ptr<uint8>> ew.data() as ptr<ptr<uint8>> sa.data() as ptr<uint8> uint32(0));
-        SetHandleInformation(er[0] as ptr<uint8> uint32(1) uint32(0));
+        __CreatePipe(er.data() as ptr<ptr<uint8>> ew.data() as ptr<ptr<uint8>> sa.data() as ptr<uint8> uint32(0));
+        __SetHandleInformation(er[0] as ptr<uint8> uint32(1) uint32(0));
         let exe=exe_path()
         let f="0"
         if first {f="1"}
@@ -653,31 +653,31 @@ w32_compile=(path:string first:bool):>bool=>$unsafe {
         let flags=si.data() as ptr<uint32>
         flags[15]=uint32(0x100)
         let handles=si.data() as ptr<ptr<uint8>>
-        handles[10]=GetStdHandle(uint32(0xFFFFFFF6))
-        handles[11]=GetStdHandle(uint32(0xFFFFFFF5))
+        handles[10]=__GetStdHandle(uint32(0xFFFFFFF6))
+        handles[11]=__GetStdHandle(uint32(0xFFFFFFF5))
         si[12]=ew[0]
         let pi:array<int64>=fill(int64(0) 3)
-        let started=CreateProcessW(wexe.data() wcmd.data() (uint64(0) as ptr<uint8>) (uint64(0) as ptr<uint8>) int32(1) uint32(0) (uint64(0) as ptr<uint8>) (uint64(0) as ptr<uint16>) si.data() as ptr<uint8> pi.data() as ptr<uint8>) not=? 0
-        CloseHandle(ew[0] as ptr<uint8>);
+        let started=__CreateProcessW(wexe.data() wcmd.data() (uint64(0) as ptr<uint8>) (uint64(0) as ptr<uint8>) int32(1) uint32(0) (uint64(0) as ptr<uint8>) (uint64(0) as ptr<uint16>) si.data() as ptr<uint8> pi.data() as ptr<uint8>) not=? 0
+        __CloseHandle(ew[0] as ptr<uint8>);
         w_errors=""
         if not started {
-            CloseHandle(er[0] as ptr<uint8>);
+            __CloseHandle(er[0] as ptr<uint8>);
             eprint("dewy-core watch: could not start the compiler ({exe})")
             return false
         }
-        CloseHandle(pi[1] as ptr<uint8>);
+        __CloseHandle(pi[1] as ptr<uint8>);
         let buf:array<uint8>=fill(uint8(0) 4096)
         let got:array<uint32>=[uint32(0)]
-        loop ReadFile(er[0] as ptr<uint8> buf.data() uint32(4096) got.data() (uint64(0) as ptr<uint8>)) not=? 0 and got[0] >? 0 {
+        loop __ReadFile(er[0] as ptr<uint8> buf.data() uint32(4096) got.data() (uint64(0) as ptr<uint8>)) not=? 0 and got[0] >? 0 {
             let n=int64(got[0])
             __write_fd(2 buf.data() n)
             if (w_errors as array<uint8>).length <? 4000 {w_errors="{w_errors}{__str_from_bytes(buf[0..n))}"}
         }
-        CloseHandle(er[0] as ptr<uint8>);
-        WaitForSingleObject(pi[0] as ptr<uint8> uint32(0xFFFFFFFF));
+        __CloseHandle(er[0] as ptr<uint8>);
+        __WaitForSingleObject(pi[0] as ptr<uint8> uint32(0xFFFFFFFF));
         let code:array<uint32>=[uint32(0)]
-        GetExitCodeProcess(pi[0] as ptr<uint8> code.data());
-        CloseHandle(pi[0] as ptr<uint8>);
+        __GetExitCodeProcess(pi[0] as ptr<uint8> code.data());
+        __CloseHandle(pi[0] as ptr<uint8>);
         delete_file(state);
         if code[0] not=? 0 {
             watch_read_failed_inputs("{res}.inputs");

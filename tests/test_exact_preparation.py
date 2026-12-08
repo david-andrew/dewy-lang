@@ -47,6 +47,7 @@ main=(args:array<string>)=>printl(mixed(int64(int(args[1]) ?? 0) 3))
 @pytest.mark.parametrize('release', [False, True])
 def test_power_of_two_conversion_rounds_once(compiler, tmp_path, release):
     binary = build(compiler, tmp_path, '''
+from p"@lib/core/math.jo" import (f32_bits f64_bits)
 f=(a:int64):>float64=>float64(a*8)
 g=(a:int64):>float32=>float32(a*4611686018427387904)
 wide=(a:int64):>float64=>float64((a*a)*8)

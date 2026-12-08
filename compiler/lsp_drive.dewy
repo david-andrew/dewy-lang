@@ -48,18 +48,18 @@ lsp_wait_input=(ms:LspWord):>bool=>$unsafe {
     if lsp_have_msg() {return true}
     if $target.os =? 'windows' {
         # (standard input is a pipe from the editor: look into it until there is something)
-        let h=GetStdHandle(uint32(0xFFFFFFF6))
+        let h=__GetStdHandle(uint32(0xFFFFFFF6))
         let avail:array<uint32>=[uint32(0)]
         let until=time() + float64(ms) / 1000.0
         loop true {
-            if PeekNamedPipe(h (uint64(0) as ptr<uint8>) uint32(0) (uint64(0) as ptr<uint32>) avail.data() (uint64(0) as ptr<uint32>)) =? 0 {
+            if __PeekNamedPipe(h (uint64(0) as ptr<uint8>) uint32(0) (uint64(0) as ptr<uint32>) avail.data() (uint64(0) as ptr<uint32>)) =? 0 {
                 # (input that cannot be looked into, as under Wine: there is nothing until a read
                 # finds something; otherwise the editor is gone, and reading says so)
-                return GetLastError() not=? uint32(50)
+                return __GetLastError() not=? uint32(50)
             }
             if avail[0] >? 0 {return true}
             if time() >=? until {return false}
-            Sleep(uint32(1));
+            __Sleep(uint32(1));
         }
         return false
     } else {
@@ -197,14 +197,14 @@ run_child_w32=(main_path:string doc_path:string sentinel:bool skips:array<string
         let in_w:array<int64>=[0]
         let out_r:array<int64>=[0]
         let out_w:array<int64>=[0]
-        if CreatePipe(in_r.data() as ptr<ptr<uint8>> in_w.data() as ptr<ptr<uint8>> sa.data() as ptr<uint8> uint32(1 << 16)) =? 0 {return RunOut([] false)}
-        if CreatePipe(out_r.data() as ptr<ptr<uint8>> out_w.data() as ptr<ptr<uint8>> sa.data() as ptr<uint8> uint32(1 << 16)) =? 0 {
-            CloseHandle(in_r[0] as ptr<uint8>);
-            CloseHandle(in_w[0] as ptr<uint8>);
+        if __CreatePipe(in_r.data() as ptr<ptr<uint8>> in_w.data() as ptr<ptr<uint8>> sa.data() as ptr<uint8> uint32(1 << 16)) =? 0 {return RunOut([] false)}
+        if __CreatePipe(out_r.data() as ptr<ptr<uint8>> out_w.data() as ptr<ptr<uint8>> sa.data() as ptr<uint8> uint32(1 << 16)) =? 0 {
+            __CloseHandle(in_r[0] as ptr<uint8>);
+            __CloseHandle(in_w[0] as ptr<uint8>);
             return RunOut([] false)
         }
-        SetHandleInformation(in_w[0] as ptr<uint8> uint32(1) uint32(0));
-        SetHandleInformation(out_r[0] as ptr<uint8> uint32(1) uint32(0));
+        __SetHandleInformation(in_w[0] as ptr<uint8> uint32(1) uint32(0));
+        __SetHandleInformation(out_r[0] as ptr<uint8> uint32(1) uint32(0));
         # STARTUPINFOW
         let si:array<int64>=fill(int64(0) 13)
         si[0]=104
@@ -214,60 +214,60 @@ run_child_w32=(main_path:string doc_path:string sentinel:bool skips:array<string
         si[10]=in_r[0]
         si[11]=out_w[0]
         let handles=si.data() as ptr<ptr<uint8>>
-        handles[12]=GetStdHandle(uint32(0xFFFFFFF4))
+        handles[12]=__GetStdHandle(uint32(0xFFFFFFF4))
         let pi:array<int64>=fill(int64(0) 3)
         let exe=exe_path()
         let wcmd=__wide("\"{exe}\" lsp --child")
         let wexe=__wide(exe)
         # CREATE_NO_WINDOW
-        let started=CreateProcessW(wexe.data() wcmd.data() (uint64(0) as ptr<uint8>) (uint64(0) as ptr<uint8>) int32(1) uint32(0x08000000) (uint64(0) as ptr<uint8>) (uint64(0) as ptr<uint16>) si.data() as ptr<uint8> pi.data() as ptr<uint8>) not=? 0
-        CloseHandle(in_r[0] as ptr<uint8>);
-        CloseHandle(out_w[0] as ptr<uint8>);
+        let started=__CreateProcessW(wexe.data() wcmd.data() (uint64(0) as ptr<uint8>) (uint64(0) as ptr<uint8>) int32(1) uint32(0x08000000) (uint64(0) as ptr<uint8>) (uint64(0) as ptr<uint16>) si.data() as ptr<uint8> pi.data() as ptr<uint8>) not=? 0
+        __CloseHandle(in_r[0] as ptr<uint8>);
+        __CloseHandle(out_w[0] as ptr<uint8>);
         if not started {
-            CloseHandle(in_w[0] as ptr<uint8>);
-            CloseHandle(out_r[0] as ptr<uint8>);
+            __CloseHandle(in_w[0] as ptr<uint8>);
+            __CloseHandle(out_r[0] as ptr<uint8>);
             lsp_log("could not start the checker ({exe})")
             return RunOut([] false)
         }
         let proc=pi[0] as ptr<uint8>
-        CloseHandle(pi[1] as ptr<uint8>);
+        __CloseHandle(pi[1] as ptr<uint8>);
         let w:array<uint32>=[uint32(0)]
         let n:LspWord=(msg as array<uint8>).length
         let off:LspWord=0
         loop off <? n {
-            if WriteFile(in_w[0] as ptr<uint8> msg.data() + off uint32(min(n - off 1 << 20)) w.data() (uint64(0) as ptr<uint8>)) =? 0 {break}
+            if __WriteFile(in_w[0] as ptr<uint8> msg.data() + off uint32(min(n - off 1 << 20)) w.data() (uint64(0) as ptr<uint8>)) =? 0 {break}
             off += int64(w[0])
         }
-        CloseHandle(in_w[0] as ptr<uint8>);
+        __CloseHandle(in_w[0] as ptr<uint8>);
         let out:array<uint8>=[]
         let deadline=time() + 20.0
         let killed=false
         let avail:array<uint32>=[uint32(0)]
         loop true {
             if lsp_should_stop() or time() >? deadline {
-                TerminateProcess(proc uint32(1));
+                __TerminateProcess(proc uint32(1));
                 killed=true
                 break
             }
             # (fails once the child has ended and everything it wrote is read)
-            if PeekNamedPipe(out_r[0] as ptr<uint8> (uint64(0) as ptr<uint8>) uint32(0) (uint64(0) as ptr<uint32>) avail.data() (uint64(0) as ptr<uint32>)) =? 0 {break}
+            if __PeekNamedPipe(out_r[0] as ptr<uint8> (uint64(0) as ptr<uint8>) uint32(0) (uint64(0) as ptr<uint32>) avail.data() (uint64(0) as ptr<uint32>)) =? 0 {break}
             if avail[0] =? 0 {
-                WaitForSingleObject(proc uint32(5));
+                __WaitForSingleObject(proc uint32(5));
                 continue
             }
             let k=out.length
             out.resize(k + int64(avail[0]))
-            if ReadFile(out_r[0] as ptr<uint8> out.data() + k avail[0] w.data() (uint64(0) as ptr<uint8>)) =? 0 {
+            if __ReadFile(out_r[0] as ptr<uint8> out.data() + k avail[0] w.data() (uint64(0) as ptr<uint8>)) =? 0 {
                 out.resize(k)
                 break
             }
             out.resize(k + int64(w[0]))
         }
-        CloseHandle(out_r[0] as ptr<uint8>);
-        WaitForSingleObject(proc uint32(0xFFFFFFFF));
+        __CloseHandle(out_r[0] as ptr<uint8>);
+        __WaitForSingleObject(proc uint32(0xFFFFFFFF));
         let code:array<uint32>=[uint32(0)]
-        GetExitCodeProcess(proc code.data());
-        CloseHandle(proc);
+        __GetExitCodeProcess(proc code.data());
+        __CloseHandle(proc);
         if lsp_stop not=? 0 {return RunOut([] false)}
         if killed {
             lsp_log("checking {doc_path} took too long")

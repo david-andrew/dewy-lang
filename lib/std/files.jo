@@ -301,7 +301,7 @@ __fsys_write = (path: str, contents: str, private: bool = false) -> bool:
         if r >= 0: r = -5                            # (a host that does not say why)
         return __ferr(r)
     else when TARGET == "windows":
-        a = GetFileAttributesW(data(__wide(path)))
+        a = __GetFileAttributesW(data(__wide(path)))
         if a != u32(0xFFFFFFFF):
             if a & u32(0x400) != u32(0): return __ferr(-40)      # (a reparse point: a link)
             if a & u32(0x10) != u32(0): return __ferr(-21)
@@ -312,31 +312,31 @@ __fsys_write = (path: str, contents: str, private: bool = false) -> bool:
         sa: int[] = [24, 0, 0]                       # SECURITY_ATTRIBUTES: length, descriptor, inherit
         sd: int[] = [0]
         if private:
-            if ConvertStringSecurityDescriptorToSecurityDescriptorW(data(__wide("D:P(A;;FA;;;OW)(A;;FA;;;SY)(A;;FA;;;BA)")), u32(1), data(sd), null) == 0: return __w32_ferr()
+            if __ConvertStringSecurityDescriptorToSecurityDescriptorW(data(__wide("D:P(A;;FA;;;OW)(A;;FA;;;SY)(A;;FA;;;BA)")), u32(1), data(sd), null) == 0: return __w32_ferr()
             sa[1] = sd[0]
         sec: *u8 = null
         if private: sec = data(sa) as *u8
         loop attempt in [0..100):
             tmp = __fsys_temp_name(path, attempt)
-            h = CreateFileW(data(__wide(tmp)), u32(0x40000000), 0, sec, 1, 0x80, null)  # GENERIC_WRITE, CREATE_NEW
-            if (h as int) != -1 or int(GetLastError()) != 80: break           # (80: it exists)
+            h = __CreateFileW(data(__wide(tmp)), u32(0x40000000), 0, sec, 1, 0x80, null)  # GENERIC_WRITE, CREATE_NEW
+            if (h as int) != -1 or int(__GetLastError()) != 80: break           # (80: it exists)
         if (h as int) == -1:
             failed = __w32_ferr()                    # (why, before LocalFree)
-            if private: LocalFree(sd[0] as *u8)
+            if private: __LocalFree(sd[0] as *u8)
             return failed
-        if private: LocalFree(sd[0] as *u8)
+        if private: __LocalFree(sd[0] as *u8)
         off = 0
         n = len(contents)
         w: u32[] = [0]
         ok = true
         loop off < n and ok:
-            if WriteFile(h, data(contents) + off, u32(min(n - off, 1 << 30)), data(w), null) == 0: ok = __w32_ferr()
+            if __WriteFile(h, data(contents) + off, u32(min(n - off, 1 << 30)), data(w), null) == 0: ok = __w32_ferr()
             else: off += int(w[0])
-        if ok and FlushFileBuffers(h) == 0: ok = __w32_ferr()
-        CloseHandle(h)
+        if ok and __FlushFileBuffers(h) == 0: ok = __w32_ferr()
+        __CloseHandle(h)
         # (MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)
-        if ok and MoveFileExW(data(__wide(tmp)), data(__wide(path)), u32(9)) == 0: ok = __w32_ferr()
-        if not ok: DeleteFileW(data(__wide(tmp)))
+        if ok and __MoveFileExW(data(__wide(tmp)), data(__wide(path)), u32(9)) == 0: ok = __w32_ferr()
+        if not ok: __DeleteFileW(data(__wide(tmp)))
         return ok
     else:
         if is_symlink(path): return __ferr(-40)
@@ -549,12 +549,12 @@ __fsys_sync = (path: str) -> bool | __FileFailure:
     else when TARGET == "windows":
         # (a directory's entries are durable once written: only files are flushed)
         if __w32_is_dir(path): return true
-        h = CreateFileW(data(__wide(path)), u32(0x40000000), 7, null, 3, 0x80, null)    # GENERIC_WRITE, OPEN_EXISTING
+        h = __CreateFileW(data(__wide(path)), u32(0x40000000), 7, null, 3, 0x80, null)    # GENERIC_WRITE, OPEN_EXISTING
         if (h as int) == -1:
             __w32_ferr()
             return __file_failure(path, "syncing file")
-        ok = FlushFileBuffers(h) != 0
-        CloseHandle(h)
+        ok = __FlushFileBuffers(h) != 0
+        __CloseHandle(h)
         if ok: return true
         __w32_ferr()
         return __file_failure(path, "syncing file")

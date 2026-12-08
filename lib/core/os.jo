@@ -337,7 +337,7 @@ read_bytes = (f: mut File, n: int) -> u8[]:
 
 close = (f: mut File):
     when TARGET == "windows":
-        if f.handle != -1: CloseHandle(f.handle as *u8)
+        if f.handle != -1: __CloseHandle(f.handle as *u8)
     else when TARGET != "wasm":
         if f.handle >= 0: syscall(3, f.handle)
     f.handle = -1
@@ -358,8 +358,8 @@ __file_fill = (f: mut File):
     got = 0
     when TARGET == "windows":
         r: u32[] = [0]
-        if ReadFile(f.handle as *u8, data(f.buf) + old, u32(65536), data(r), null) != 0: got = int(r[0])
-        else if int(GetLastError()) != 109: f.err = -5          # (109: a pipe's other end closed)
+        if __ReadFile(f.handle as *u8, data(f.buf) + old, u32(65536), data(r), null) != 0: got = int(r[0])
+        else if int(__GetLastError()) != 109: f.err = -5          # (109: a pipe's other end closed)
     else when TARGET != "wasm":
         got = __read_fd(f.handle, data(f.buf) + old, 65536)
         loop got == -4: got = __read_fd(f.handle, data(f.buf) + old, 65536)    # (EINTR: again)
@@ -875,7 +875,7 @@ delete_dir = (path: str) -> bool:
     when TARGET == "wasm":
         return false
     else when TARGET == "windows":
-        return RemoveDirectoryW(data(__wide(path))) != 0 or __w32_ferr()
+        return __RemoveDirectoryW(data(__wide(path))) != 0 or __w32_ferr()
     else:
         return __ferr(syscall(84, data(__zstr(path))))
 
@@ -888,7 +888,7 @@ rename_file = (from: str, to: str, replace: bool = true) -> bool:
     else when TARGET == "windows":
         flags = u32(1)                                   # MOVEFILE_REPLACE_EXISTING
         if not replace: flags = u32(0)
-        return MoveFileExW(data(__wide(from)), data(__wide(to)), flags) != 0 or __w32_ferr()
+        return __MoveFileExW(data(__wide(from)), data(__wide(to)), flags) != 0 or __w32_ferr()
     else:
         if not replace: return __ferr(syscall(316, -100, data(__zstr(from)), -100, data(__zstr(to)), 1))   # renameat2(RENAME_NOREPLACE)
         return __ferr(syscall(82, data(__zstr(from)), data(__zstr(to))))
@@ -930,7 +930,7 @@ __file_time_ns = (path: str) -> int?:
         return none
     else when TARGET == "windows":
         info = fill(u8(0), 40)                        # WIN32_FILE_ATTRIBUTE_DATA
-        if GetFileAttributesExW(data(__wide(path)), 0, data(info)) == 0: return none
+        if __GetFileAttributesExW(data(__wide(path)), 0, data(info)) == 0: return none
         ft = int(((data(info) + 20) as *u32)[0]) | (int(((data(info) + 24) as *u32)[0]) << 32)
         return (ft - 116444736000000000) * 100        # (100 ns steps since 1601)
     else when TARGET == "macos":
@@ -1069,12 +1069,12 @@ __test_process_group = ():
         if __test_job != null: return
         # A non-inherited handle owned for this process's lifetime. Closing it
         # on exit/termination ends descendants, including nested test jobs.
-        __test_job = CreateJobObjectW(null, null)
+        __test_job = __CreateJobObjectW(null, null)
         if __test_job == null: panic("could not create the test process group")
         limits = fill(u8(0), 144)  # x64 JOBOBJECT_EXTENDED_LIMIT_INFORMATION
         ((data(limits) + 16) as *u32)[0] = u32(0x2000)  # KILL_ON_JOB_CLOSE
-        if SetInformationJobObject(__test_job, 9, data(limits), 144) == 0 or AssignProcessToJobObject(__test_job, GetCurrentProcess()) == 0:
-            CloseHandle(__test_job)
+        if __SetInformationJobObject(__test_job, 9, data(limits), 144) == 0 or __AssignProcessToJobObject(__test_job, __GetCurrentProcess()) == 0:
+            __CloseHandle(__test_job)
             panic("could not configure the test process group")
 
 __test_run_begin = ():
@@ -1090,7 +1090,7 @@ __test_run_begin = ():
                 __test_selected = parts[0]
                 if let h = to_int(parts[1]):
                     __test_mirror = h
-                    SetHandleInformation(h as *u8, 1, 0)   # (not passed on to what the test runs)
+                    __SetHandleInformation(h as *u8, 1, 0)   # (not passed on to what the test runs)
     else:
         loop i in [1..a.len()):
             if a[i] == "--json" and i == 1: __test_json = true

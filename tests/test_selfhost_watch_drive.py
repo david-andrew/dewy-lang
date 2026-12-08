@@ -25,7 +25,7 @@ def test_watch_drive_game_matches_twin(compiler, tmp_path, monkeypatch):
 
 
 def test_watch_drive_asset_matches_twin(compiler, tmp_path, monkeypatch):
-    game = GAME.replace('let shown=""', 'let shown=""\nlet word=str_from_bytes($include_bytes(p"word.txt"))').replace(
+    game = GAME.replace('let shown=""', 'let shown=""\nlet word=($include_bytes(p"word.txt") as string | none) ?? ""').replace(
         'value={pick()}', 'value={pick()} word={word}')
     steps = [
         ('expect', 'word=one'),

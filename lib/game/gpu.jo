@@ -69,8 +69,8 @@ make_shader = (src: ShaderSource) -> Shader:
     prog = 0
     when TARGET != "wasm":
         if __vk: prog = __vk_program(src)
-        else: prog = gl_create_program(src.vs, src.fs)
-    else: prog = gl_create_program(src.vs, src.fs)
+        else: prog = _gl_create_program(src.vs, src.fs)
+    else: prog = _gl_create_program(src.vs, src.fs)
     sh = Shader(prog = prog)
     halves = split(src.layout, "|")
     loop part in split(halves[0], ";"):
@@ -94,48 +94,48 @@ make_shader = (src: ShaderSource) -> Shader:
         kind = f[1][0]
         if kind == 'v': kind = f[1][1]
         if kind == 'B':
-            sh.uniforms.push(ShaderUniform(gl_uniform_location(prog, "u.{f[0]}_.t_"), kind, to_int(f[2]) ?? 0, loc2 = gl_uniform_location(prog, "u.{f[0]}_.n_")))
+            sh.uniforms.push(ShaderUniform(_gl_uniform_location(prog, "u.{f[0]}_.t_"), kind, to_int(f[2]) ?? 0, loc2 = _gl_uniform_location(prog, "u.{f[0]}_.n_")))
         else if f.len() > 3:
-            loc = gl_uniform_location(prog, "u.{f[0]}_[0]")
+            loc = _gl_uniform_location(prog, "u.{f[0]}_[0]")
             sh.uniforms.push(ShaderUniform(loc, kind, to_int(f[2]) ?? 0, to_int(f[3]) ?? 0, to_int(f[4]) ?? 0))
-        else: sh.uniforms.push(ShaderUniform(gl_uniform_location(prog, "u.{f[0]}_"), kind, to_int(f[2]) ?? 0))
-    sh.ibase_loc = gl_uniform_location(prog, "sl_ibase")
+        else: sh.uniforms.push(ShaderUniform(_gl_uniform_location(prog, "u.{f[0]}_"), kind, to_int(f[2]) ?? 0))
+    sh.ibase_loc = _gl_uniform_location(prog, "sl_ibase")
     if __soft: __sw_program_info(prog, src)
     sh
 
 # upload vertices (any struct type matching the shader's vertex input) and optional indices
-mesh[V] = (vertices: V[], indices: u32[] = [], mode: int = GL_TRIANGLES) -> Mesh:
+mesh[V] = (vertices: V[], indices: u32[] = [], mode: int = _GL_TRIANGLES) -> Mesh:
     __gfx_init_gl_only()
     m = Mesh(mode = mode)
-    m.vao = gl_create_vertex_array()
-    glBindVertexArray(u32(m.vao))
-    m.vbo = gl_create_buffer()
-    glBindBuffer(GL_ARRAY_BUFFER, u32(m.vbo))
+    m.vao = _gl_create_vertex_array()
+    _glBindVertexArray(u32(m.vao))
+    m.vbo = _gl_create_buffer()
+    _glBindBuffer(_GL_ARRAY_BUFFER, u32(m.vbo))
     m.stride = size_of(V)
-    glBufferData(GL_ARRAY_BUFFER, vertices.len() * m.stride, data(vertices) as *u8, GL_STATIC_DRAW)
+    _glBufferData(_GL_ARRAY_BUFFER, vertices.len() * m.stride, data(vertices) as *u8, _GL_STATIC_DRAW)
     m.count = vertices.len()
     if indices.len() > 0:
-        m.ibo = gl_create_buffer()
-        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, u32(m.ibo))
-        glBufferData(GL_ELEMENT_ARRAY_BUFFER, indices.len() * 4, data(indices) as *u8, GL_STATIC_DRAW)
+        m.ibo = _gl_create_buffer()
+        _glBindBuffer(_GL_ELEMENT_ARRAY_BUFFER, u32(m.ibo))
+        _glBufferData(_GL_ELEMENT_ARRAY_BUFFER, indices.len() * 4, data(indices) as *u8, _GL_STATIC_DRAW)
         m.index_count = indices.len()
-    glBindVertexArray(0)
+    _glBindVertexArray(0)
     m
 
 update_mesh[V] = (m: mut Mesh, vertices: V[]):
-    glBindBuffer(GL_ARRAY_BUFFER, u32(m.vbo))
-    glBufferData(GL_ARRAY_BUFFER, vertices.len() * m.stride, data(vertices) as *u8, GL_DYNAMIC_DRAW)
+    _glBindBuffer(_GL_ARRAY_BUFFER, u32(m.vbo))
+    _glBufferData(_GL_ARRAY_BUFFER, vertices.len() * m.stride, data(vertices) as *u8, _GL_DYNAMIC_DRAW)
     m.count = vertices.len()
 
 # (base: the vertex read for vertex 0)
 __bind_attribs = (sh: Shader, m: Mesh, base: int = 0):
-    glBindVertexArray(u32(m.vao))
-    glBindBuffer(GL_ARRAY_BUFFER, u32(m.vbo))
+    _glBindVertexArray(u32(m.vao))
+    _glBindBuffer(_GL_ARRAY_BUFFER, u32(m.vbo))
     loop i in 0.. and a in sh.attribs:
-        glEnableVertexAttribArray(u32(i))
-        glVertexAttribDivisor(u32(i), 0)
-        glVertexAttribPointer(u32(i), i32(a.comps), GL_FLOAT, 0, i32(m.stride), a.offset + base * m.stride)
-        glVertexAttribDivisor(u32(i), 0)
+        _glEnableVertexAttribArray(u32(i))
+        _glVertexAttribDivisor(u32(i), 0)
+        _glVertexAttribPointer(u32(i), i32(a.comps), _GL_FLOAT, 0, i32(m.stride), a.offset + base * m.stride)
+        _glVertexAttribDivisor(u32(i), 0)
 
 __bind_uniforms = (sh: Shader, p: *u8):
     unit = 0
@@ -148,20 +148,20 @@ __bind_uniforms = (sh: Shader, p: *u8):
         if u.count > 0:
             unit = __bind_uniform_array(u, loc, q, unit)
             continue
-        if k == 'f': glUniform1f(loc, f[0])
-        else if k == 'd': glUniform1f(loc, f32((q as *f64)[0]))
-        else if k == 'i': glUniform1i(loc, i32((q as *int)[0]))
-        else if k == 'b': glUniform1i(loc, i32(q[0]))
-        else if k == '2': glUniform2f(loc, f[0], f[1])
-        else if k == '3': glUniform3f(loc, f[0], f[1], f[2])
-        else if k == '4': glUniform4f(loc, f[0], f[1], f[2], f[3])
-        else if k == 'm': glUniformMatrix4fv(loc, 1, 0, q)
-        else if k == 'I': glUniform2iv(loc, 1, q)
+        if k == 'f': _glUniform1f(loc, f[0])
+        else if k == 'd': _glUniform1f(loc, f32((q as *f64)[0]))
+        else if k == 'i': _glUniform1i(loc, i32((q as *int)[0]))
+        else if k == 'b': _glUniform1i(loc, i32(q[0]))
+        else if k == '2': _glUniform2f(loc, f[0], f[1])
+        else if k == '3': _glUniform3f(loc, f[0], f[1], f[2])
+        else if k == '4': _glUniform4f(loc, f[0], f[1], f[2], f[3])
+        else if k == 'm': _glUniformMatrix4fv(loc, 1, 0, q)
+        else if k == 'I': _glUniform2iv(loc, 1, q)
         else if k == 'B': unit = __gb_bind_gl(q, loc, u.loc2, unit)
         else if k == 't':
-            glActiveTexture(GL_TEXTURE0 + u32(unit))
-            glBindTexture(GL_TEXTURE_2D, u32((q as *int)[0]))
-            glUniform1i(loc, i32(unit))
+            _glActiveTexture(_GL_TEXTURE0 + u32(unit))
+            _glBindTexture(_GL_TEXTURE_2D, u32((q as *int)[0]))
+            _glUniform1i(loc, i32(unit))
             unit += 1
 
 # a uniform array (a T[N] field): returns the next free texture unit
@@ -169,16 +169,16 @@ __bind_uniform_array = (u: ShaderUniform, loc: i32, q: *u8, unit0: int) -> int:
     n = i32(u.count)
     k = u.kind
     unit = unit0
-    if k == 'f': glUniform1fv(loc, n, q)
-    else if k == '2': glUniform2fv(loc, n, q)
-    else if k == '3': glUniform3fv(loc, n, q)
-    else if k == '4': glUniform4fv(loc, n, q)
-    else if k == 'm': glUniformMatrix4fv(loc, n, 0, q)
-    else if k == 'I': glUniform2iv(loc, n, q)
+    if k == 'f': _glUniform1fv(loc, n, q)
+    else if k == '2': _glUniform2fv(loc, n, q)
+    else if k == '3': _glUniform3fv(loc, n, q)
+    else if k == '4': _glUniform4fv(loc, n, q)
+    else if k == 'm': _glUniformMatrix4fv(loc, n, 0, q)
+    else if k == 'I': _glUniform2iv(loc, n, q)
     else if k == 'd':
         fs = fill(f32(0), u.count)
         loop j in [0..u.count): fs[j] = f32(((q + j * u.stride) as *f64)[0])
-        glUniform1fv(loc, n, data(fs) as *u8)
+        _glUniform1fv(loc, n, data(fs) as *u8)
     else if k == 'i' or k == 'b' or k == 't':
         # (ints and bools are 32-bit in GLSL; textures get a unit each)
         ints: i32[] = fill(i32(0), u.count)
@@ -187,11 +187,11 @@ __bind_uniform_array = (u: ShaderUniform, loc: i32, q: *u8, unit0: int) -> int:
             if k == 'i': ints[j] = i32((p as *int)[0])
             else if k == 'b': ints[j] = i32(p[0])
             else:
-                glActiveTexture(GL_TEXTURE0 + u32(unit))
-                glBindTexture(GL_TEXTURE_2D, u32((p as *int)[0]))
+                _glActiveTexture(_GL_TEXTURE0 + u32(unit))
+                _glBindTexture(_GL_TEXTURE_2D, u32((p as *int)[0]))
                 ints[j] = i32(unit)
                 unit += 1
-        glUniform1iv(loc, n, data(ints) as *u8)
+        _glUniform1iv(loc, n, data(ints) as *u8)
     unit
 
 # draw a mesh with a shader; `params` is the uniforms struct the shader functions take
@@ -207,14 +207,14 @@ draw[U] = (sh: Shader, m0: Mesh, params: U):
         if __soft:
             __sw_draw_mesh(sh.prog, m.mode, m.vbo, m.stride, m.count, m.ibo, m.index_count, (&p) as *u8, 0, 0, 0, 0)
             return
-    glUseProgram(u32(sh.prog))
+    _glUseProgram(u32(sh.prog))
     __bind_uniforms_sized(sh, (&p) as *u8)
     __bind_attribs(sh, m)
     if m.index_count > 0:
-        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, u32(m.ibo))
-        glDrawElements(u32(m.mode), i32(m.index_count), GL_UNSIGNED_INT, 0)
-    else: glDrawArrays(u32(m.mode), 0, i32(m.count))
-    glBindVertexArray(0)
+        _glBindBuffer(_GL_ELEMENT_ARRAY_BUFFER, u32(m.ibo))
+        _glDrawElements(u32(m.mode), i32(m.index_count), _GL_UNSIGNED_INT, 0)
+    else: _glDrawArrays(u32(m.mode), 0, i32(m.count))
+    _glBindVertexArray(0)
 
 __bind_uniforms_sized = (sh: Shader, p: *u8): __bind_uniforms(sh, p)
 
@@ -225,9 +225,9 @@ draw_instanced[U, I] = (sh: Shader, m: mut Mesh, instances: I[], params: U):
     if instances.len() == 0: return
     flush()
     p = params
-    if m.instance_vbo == 0: m.instance_vbo = gl_create_buffer()
-    glBindBuffer(GL_ARRAY_BUFFER, u32(m.instance_vbo))
-    glBufferData(GL_ARRAY_BUFFER, instances.len() * size_of(I), data(instances) as *u8, GL_STREAM_DRAW)
+    if m.instance_vbo == 0: m.instance_vbo = _gl_create_buffer()
+    _glBindBuffer(_GL_ARRAY_BUFFER, u32(m.instance_vbo))
+    _glBufferData(_GL_ARRAY_BUFFER, instances.len() * size_of(I), data(instances) as *u8, _GL_STREAM_DRAW)
     __draw_inst(sh, m, m.instance_vbo, size_of(I), 0, instances.len(), (&p) as *u8, size_of(U))
 
 # per-instance shader input kept on the GPU: uploaded once (and again by set_instances),
@@ -238,14 +238,14 @@ struct InstanceBuffer[I]:
 
 instance_buffer[I] = (instances: I[]) -> InstanceBuffer[I]:
     __gfx_init_gl_only()
-    b = InstanceBuffer[I](vbo = gl_create_buffer())
+    b = InstanceBuffer[I](vbo = _gl_create_buffer())
     set_instances(b, instances)
     b
 
 # replace what an instance buffer holds
 set_instances[I] = (b: mut InstanceBuffer[I], instances: I[]):
-    glBindBuffer(GL_ARRAY_BUFFER, u32(b.vbo))
-    glBufferData(GL_ARRAY_BUFFER, instances.len() * size_of(I), data(instances) as *u8, GL_DYNAMIC_DRAW)
+    _glBindBuffer(_GL_ARRAY_BUFFER, u32(b.vbo))
+    _glBufferData(_GL_ARRAY_BUFFER, instances.len() * size_of(I), data(instances) as *u8, _GL_DYNAMIC_DRAW)
     b.count = instances.len()
 
 # draw instances first .. first + count of a buffer (count -1: to the end)
@@ -286,29 +286,29 @@ __draw_full = (sh: Shader, m0: Mesh, vbo: int, istride: int, first: int, n: int,
             if m.index_count > 0: nidx = cnt
             __sw_draw_mesh(sh.prog, m.mode, m.vbo, m.stride, m.count, m.ibo, nidx, p, ivbo, istride, n, first * istride, from, cnt, base, ibase)
             return
-    glUseProgram(u32(sh.prog))
+    _glUseProgram(u32(sh.prog))
     __bind_uniforms(sh, p)
-    if ibase != 0 and sh.ibase_loc >= 0: glUniform1i(i32(sh.ibase_loc), i32(ibase))
+    if ibase != 0 and sh.ibase_loc >= 0: _glUniform1i(i32(sh.ibase_loc), i32(ibase))
     __bind_attribs(sh, m, base)
     base_loc = sh.attribs.len()
     if ivbo > 0:
-        glBindBuffer(GL_ARRAY_BUFFER, u32(ivbo))
+        _glBindBuffer(_GL_ARRAY_BUFFER, u32(ivbo))
         loop i in 0.. and a in sh.iattribs:
             loc = u32(base_loc + i)
-            glEnableVertexAttribArray(loc)
-            glVertexAttribPointer(loc, i32(a.comps), GL_FLOAT, 0, i32(sh.istride), a.offset + first * istride)
-            glVertexAttribDivisor(loc, 1)
+            _glEnableVertexAttribArray(loc)
+            _glVertexAttribPointer(loc, i32(a.comps), _GL_FLOAT, 0, i32(sh.istride), a.offset + first * istride)
+            _glVertexAttribDivisor(loc, 1)
     ni = max(n, 1)
     if m.index_count > 0:
-        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, u32(m.ibo))
-        glDrawElementsInstanced(u32(m.mode), i32(cnt), GL_UNSIGNED_INT, from * 4, i32(ni))
-    else: glDrawArraysInstanced(u32(m.mode), i32(from), i32(cnt), i32(ni))
+        _glBindBuffer(_GL_ELEMENT_ARRAY_BUFFER, u32(m.ibo))
+        _glDrawElementsInstanced(u32(m.mode), i32(cnt), _GL_UNSIGNED_INT, from * 4, i32(ni))
+    else: _glDrawArraysInstanced(u32(m.mode), i32(from), i32(cnt), i32(ni))
     if ivbo > 0:
         loop i in [0..sh.iattribs.len()):
-            glVertexAttribDivisor(u32(base_loc + i), 0)
-            glDisableVertexAttribArray(u32(base_loc + i))
-    if ibase != 0 and sh.ibase_loc >= 0: glUniform1i(i32(sh.ibase_loc), 0)
-    glBindVertexArray(0)
+            _glVertexAttribDivisor(u32(base_loc + i), 0)
+            _glDisableVertexAttribArray(u32(base_loc + i))
+    if ibase != 0 and sh.ibase_loc >= 0: _glUniform1i(i32(sh.ibase_loc), 0)
+    _glBindVertexArray(0)
 
 # texture lookup inside shader functions (maps to GLSL texture()); outside the software
 # renderer, calling it on the CPU returns white

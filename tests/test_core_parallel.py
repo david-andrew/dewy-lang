@@ -40,7 +40,8 @@ $runtime_assert(product.length =? [rows cols] and flatten(a) =? flatten(saved))
 product[0 0]=0.0
 $runtime_assert(a[0 0] =? 1.0 and b[0 0] =? 1.0)
 }''',
-    'managed-lifetimes': '''work=():>void=>{
+    'managed-lifetimes': '''from p"@lib/core/rt.jo" import alloc_count
+work=():>void=>{
 let values=parallel_range(257 (i:int64)=>[name="item {i}" items=[i i+1]])
 parallel_update(@values (p)=>{p.items.push(42) p.name="{p.name}!" return p})
 parallel_map(values (p)=>[p.items p.items]);

@@ -21,7 +21,7 @@ __task_initialize = () -> bool:
         n = __TASK_SLOTS << __TASK_SHIFT
         # (reserved, not committed: a task's stack is committed when it starts)
         when TARGET == "windows":
-            p = VirtualAlloc(null, n, u32(0x2000), 4) as int                   # MEM_RESERVE
+            p = __VirtualAlloc(null, n, u32(0x2000), 4) as int                   # MEM_RESERVE
             if p == 0: return false
         else:
             p = syscall(9, 0, n, 3, 0x22 | 0x4000, -1, 0)
@@ -30,7 +30,7 @@ __task_initialize = () -> bool:
         __task_states = __os_pages(__TASK_SLOTS * __TS_WORDS * 8) as *int
         __task_slots = __os_pages(__TASK_SLOTS * 8) as *int
         if not __task_install_interrupt():
-            when TARGET == "windows": VirtualFree(__task_stacks, 0, u32(0x8000))
+            when TARGET == "windows": __VirtualFree(__task_stacks, 0, u32(0x8000))
             else: syscall(11, __task_stacks, n)
             __os_free_pages(__task_states as *u8, __TASK_SLOTS * __TS_WORDS * 8)
             __os_free_pages(__task_slots as *u8, __TASK_SLOTS * 8)
@@ -216,7 +216,7 @@ __task_start_thread = (slot: int, j: *__TaskJob) -> bool:
     else when TARGET == "windows":
         start: cfn(int) -> int = __task_w32_start
         # (64 KB reserved for the system's stack: STACK_SIZE_PARAM_IS_A_RESERVATION)
-        h = CreateThread(null, 65536, start as *u8, slot as *u8, u32(0x10000), null)
+        h = _CreateThread(null, 65536, start as *u8, slot as *u8, u32(0x10000), null)
         if h == null: return false
         j.tid = h as int
         return true
@@ -225,8 +225,8 @@ __task_start_thread = (slot: int, j: *__TaskJob) -> bool:
 __task_end_thread = (j: *__TaskJob):
     when TARGET == "macos": __mac_pthread_join(j.tid as *u8, null)
     else when TARGET == "windows":
-        WaitForSingleObject(j.tid as *u8, u32(0xFFFFFFFF))
-        CloseHandle(j.tid as *u8)
+        __WaitForSingleObject(j.tid as *u8, u32(0xFFFFFFFF))
+        __CloseHandle(j.tid as *u8)
 
 # A slot's guards and stack, before its task starts. macOS commits pages on demand, as Linux
 # does, but its pages are 16 KB: the guards are a page each. Windows commits when asked, so
@@ -236,15 +236,15 @@ __task_end_thread = (j: *__TaskJob):
 __task_prepare_stack = (low: *u8) -> bool:
     when TARGET == "windows":
         size = 1 << __TASK_SHIFT
-        if VirtualAlloc(low + 4096, 65536, u32(0x1000), 4) == null: return false
-        if VirtualAlloc(low + 4096 + 65536, 4096, u32(0x1000), 0x104) == null: return false
-        return VirtualAlloc(low + 8192 + 65536, size - 8192 - 65536, u32(0x1000), 4) != null
+        if __VirtualAlloc(low + 4096, 65536, u32(0x1000), 4) == null: return false
+        if __VirtualAlloc(low + 4096 + 65536, 4096, u32(0x1000), 0x104) == null: return false
+        return __VirtualAlloc(low + 8192 + 65536, size - 8192 - 65536, u32(0x1000), 4) != null
     else when TARGET == "macos":
         return syscall(10, low, 16384, 0) == 0 and syscall(10, low + 16384 + 65536, 16384, 0) == 0
     else: return false
 
 __task_release_stack = (low: *u8):
-    when TARGET == "windows": VirtualFree(low + 4096, (1 << __TASK_SHIFT) - 4096, u32(0x4000))       # MEM_DECOMMIT
+    when TARGET == "windows": __VirtualFree(low + 4096, (1 << __TASK_SHIFT) - 4096, u32(0x4000))       # MEM_DECOMMIT
     else when TARGET == "macos": __c_madvise(low + 32768 + 65536, (1 << __TASK_SHIFT) - 32768 - 65536, i32(5))   # MADV_FREE
 
 __task_launch = (g: TaskGroup, f: () -> void) -> bool:

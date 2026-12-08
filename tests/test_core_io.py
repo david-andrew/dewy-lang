@@ -32,7 +32,7 @@ let f=opened
 if args.length>?2 {
  let data=f.read_bytes(3)
  if data is?Canceled return 6
- write(str_from_bytes(data)) write("|")
+ write((data as string | none) ?? "") write("|")
 }
 loop true {
     let line=f.read_line()

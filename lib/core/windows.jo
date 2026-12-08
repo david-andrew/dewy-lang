@@ -22,7 +22,7 @@ when TARGET == "windows":
         loop __atomic_cas(lk, 0, 1) != 0: pass
         h = __w32_lib(__w32_dll_name(lib))
         p: *u8 = null
-        if h != null: p = GetProcAddress(h, data(__zstr(name)))
+        if h != null: p = __GetProcAddress(h, data(__zstr(name)))
         __atomic_cas(lk, 1, 0)
         if h == null: panic("cannot load {lib} (needed for {name})")
         if p == null: panic("function {name} not found in {lib}")
@@ -31,7 +31,7 @@ when TARGET == "windows":
     __w32_lib = (lib: str) -> *u8:
         loop i in 0.. and n in __w32_libs:
             if n == lib: return __w32_handles[i]
-        h = LoadLibraryA(data(__zstr(lib)))
+        h = __LoadLibraryA(data(__zstr(lib)))
         __w32_libs.push(lib)
         __w32_handles.push(h)
         h
@@ -42,125 +42,183 @@ when TARGET == "windows":
         lib
 
     # true if the library can be loaded on this system
-    lib_available = (lib: str) -> bool: __w32_lib(__w32_dll_name(lib)) != null
+    __lib_available = (lib: str) -> bool: __w32_lib(__w32_dll_name(lib)) != null
 
     # (these are imported by the program: compiler/pe.jo, pe_imports)
     @lib("kernel32.dll")
-    extern ExitProcess = (code: u32)
+    @symbol("ExitProcess")
+    extern __ExitProcess = (code: u32)
     @lib("kernel32.dll")
-    extern TerminateProcess = (process: *u8, code: u32) -> i32
+    @symbol("TerminateProcess")
+    extern __TerminateProcess = (process: *u8, code: u32) -> i32
     @lib("kernel32.dll")
-    extern IsDebuggerPresent = () -> i32
+    @symbol("IsDebuggerPresent")
+    extern __IsDebuggerPresent = () -> i32
     @lib("kernel32.dll")
-    extern DebugBreak = ()
+    @symbol("DebugBreak")
+    extern __DebugBreak = ()
     @lib("kernel32.dll")
-    extern LoadLibraryA = (name: *u8) -> *u8
+    @symbol("LoadLibraryA")
+    extern __LoadLibraryA = (name: *u8) -> *u8
     @lib("kernel32.dll")
-    extern GetProcAddress = (h: *u8, name: *u8) -> *u8
+    @symbol("GetProcAddress")
+    extern __GetProcAddress = (h: *u8, name: *u8) -> *u8
     @lib("kernel32.dll")
-    extern GetStdHandle = (which: u32) -> *u8
+    @symbol("GetStdHandle")
+    extern __GetStdHandle = (which: u32) -> *u8
     @lib("kernel32.dll")
-    extern WriteFile = (h: *u8, buf: *u8, n: u32, written: *u32, ov: *u8) -> i32
+    @symbol("WriteFile")
+    extern __WriteFile = (h: *u8, buf: *u8, n: u32, written: *u32, ov: *u8) -> i32
     @lib("kernel32.dll")
-    extern ReadFile = (h: *u8, buf: *u8, n: u32, got: *u32, ov: *u8) -> i32
+    @symbol("ReadFile")
+    extern __ReadFile = (h: *u8, buf: *u8, n: u32, got: *u32, ov: *u8) -> i32
     @lib("kernel32.dll")
-    extern CreateFileW = (name: *u16, access: u32, share: u32, sec: *u8, disposition: u32, flags: u32, template: *u8) -> *u8
+    @symbol("CreateFileW")
+    extern __CreateFileW = (name: *u16, access: u32, share: u32, sec: *u8, disposition: u32, flags: u32, template: *u8) -> *u8
     @lib("kernel32.dll")
-    extern GetFileSizeEx = (h: *u8, size: *int) -> i32
+    @symbol("GetFileSizeEx")
+    extern __GetFileSizeEx = (h: *u8, size: *int) -> i32
     @lib("kernel32.dll")
-    extern LocalFree = (p: *u8) -> *u8
+    @symbol("LocalFree")
+    extern __LocalFree = (p: *u8) -> *u8
     @lib("advapi32.dll")
-    extern ConvertStringSecurityDescriptorToSecurityDescriptorW = (sddl: *u16, revision: u32, sd: *int, size: *u32) -> i32
+    @symbol("ConvertStringSecurityDescriptorToSecurityDescriptorW")
+    extern __ConvertStringSecurityDescriptorToSecurityDescriptorW = (sddl: *u16, revision: u32, sd: *int, size: *u32) -> i32
     @lib("kernel32.dll")
-    extern CloseHandle = (h: *u8) -> i32
+    @symbol("CloseHandle")
+    extern __CloseHandle = (h: *u8) -> i32
     @lib("kernel32.dll")
-    extern FlushFileBuffers = (h: *u8) -> i32
+    @symbol("FlushFileBuffers")
+    extern __FlushFileBuffers = (h: *u8) -> i32
     @lib("kernel32.dll")
-    extern DeleteFileW = (name: *u16) -> i32
+    @symbol("DeleteFileW")
+    extern __DeleteFileW = (name: *u16) -> i32
     @lib("kernel32.dll")
-    extern GetFileAttributesW = (name: *u16) -> u32
+    @symbol("GetFileAttributesW")
+    extern __GetFileAttributesW = (name: *u16) -> u32
     @lib("kernel32.dll")
-    extern CreateDirectoryW = (name: *u16, sec: *u8) -> i32
+    @symbol("CreateDirectoryW")
+    extern __CreateDirectoryW = (name: *u16, sec: *u8) -> i32
     @lib("kernel32.dll")
-    extern FindFirstFileW = (pattern: *u16, found: *u8) -> *u8
+    @symbol("FindFirstFileW")
+    extern __FindFirstFileW = (pattern: *u16, found: *u8) -> *u8
     @lib("kernel32.dll")
-    extern FindNextFileW = (h: *u8, found: *u8) -> i32
+    @symbol("FindNextFileW")
+    extern __FindNextFileW = (h: *u8, found: *u8) -> i32
     @lib("kernel32.dll")
-    extern FindClose = (h: *u8) -> i32
+    @symbol("FindClose")
+    extern __FindClose = (h: *u8) -> i32
     @lib("kernel32.dll")
-    extern GetModuleFileNameW = (module: *u8, buf: *u16, n: u32) -> u32
+    @symbol("GetModuleFileNameW")
+    extern __GetModuleFileNameW = (module: *u8, buf: *u16, n: u32) -> u32
     @lib("kernel32.dll")
-    extern GetCommandLineW = () -> *u16
+    @symbol("GetCommandLineW")
+    extern __GetCommandLineW = () -> *u16
     @lib("shell32.dll")
-    extern CommandLineToArgvW = (cmd: *u16, argc: *i32) -> **u16
+    @symbol("CommandLineToArgvW")
+    extern __CommandLineToArgvW = (cmd: *u16, argc: *i32) -> **u16
     @lib("kernel32.dll")
-    extern GetEnvironmentVariableW = (name: *u16, buf: *u16, n: u32) -> u32
+    @symbol("GetEnvironmentVariableW")
+    extern __GetEnvironmentVariableW = (name: *u16, buf: *u16, n: u32) -> u32
     @lib("kernel32.dll")
-    extern GetDynamicTimeZoneInformation = (info: *u16) -> u32
+    @symbol("GetDynamicTimeZoneInformation")
+    extern __GetDynamicTimeZoneInformation = (info: *u16) -> u32
     @lib("kernel32.dll")
-    extern QueryPerformanceCounter = (count: *int) -> i32
+    @symbol("QueryPerformanceCounter")
+    extern __QueryPerformanceCounter = (count: *int) -> i32
     @lib("kernel32.dll")
-    extern QueryPerformanceFrequency = (freq: *int) -> i32
+    @symbol("QueryPerformanceFrequency")
+    extern __QueryPerformanceFrequency = (freq: *int) -> i32
     @lib("kernel32.dll")
-    extern Sleep = (ms: u32)
+    @symbol("Sleep")
+    extern __Sleep = (ms: u32)
     @lib("kernel32.dll")
-    extern VirtualAlloc = (p: *u8, size: int, kind: u32, protect: u32) -> *u8
+    @symbol("VirtualAlloc")
+    extern __VirtualAlloc = (p: *u8, size: int, kind: u32, protect: u32) -> *u8
     @lib("kernel32.dll")
-    extern VirtualFree = (p: *u8, size: int, kind: u32) -> i32
+    @symbol("VirtualFree")
+    extern __VirtualFree = (p: *u8, size: int, kind: u32) -> i32
     @lib("kernel32.dll")
-    extern SetConsoleOutputCP = (cp: u32) -> i32
+    @symbol("SetConsoleOutputCP")
+    extern __SetConsoleOutputCP = (cp: u32) -> i32
     @lib("kernel32.dll")
-    extern CreateProcessW = (app: *u16, cmd: *u16, psec: *u8, tsec: *u8, inherit: i32, flags: u32, envb: *u8, dir: *u16, si: *u8, pi: *u8) -> i32
+    @symbol("CreateProcessW")
+    extern __CreateProcessW = (app: *u16, cmd: *u16, psec: *u8, tsec: *u8, inherit: i32, flags: u32, envb: *u8, dir: *u16, si: *u8, pi: *u8) -> i32
     @lib("kernel32.dll")
-    extern WaitForSingleObject = (h: *u8, ms: u32) -> u32
+    @symbol("WaitForSingleObject")
+    extern __WaitForSingleObject = (h: *u8, ms: u32) -> u32
     @lib("kernel32.dll")
-    extern GetExitCodeProcess = (h: *u8, code: *u32) -> i32
+    @symbol("GetExitCodeProcess")
+    extern __GetExitCodeProcess = (h: *u8, code: *u32) -> i32
     @lib("kernel32.dll")
-    extern TerminateProcess = (h: *u8, code: u32) -> i32
+    @symbol("TerminateProcess")
+    extern __TerminateProcess = (h: *u8, code: u32) -> i32
     @lib("kernel32.dll")
-    extern CreatePipe = (r: **u8, w: **u8, sec: *u8, size: u32) -> i32
+    @symbol("CreatePipe")
+    extern __CreatePipe = (r: **u8, w: **u8, sec: *u8, size: u32) -> i32
     @lib("kernel32.dll")
-    extern SetHandleInformation = (h: *u8, mask: u32, flags: u32) -> i32
+    @symbol("SetHandleInformation")
+    extern __SetHandleInformation = (h: *u8, mask: u32, flags: u32) -> i32
     @lib("kernel32.dll")
-    extern PeekNamedPipe = (h: *u8, buf: *u8, size: u32, got: *u32, avail: *u32, left: *u32) -> i32
+    @symbol("PeekNamedPipe")
+    extern __PeekNamedPipe = (h: *u8, buf: *u8, size: u32, got: *u32, avail: *u32, left: *u32) -> i32
     @lib("kernel32.dll")
-    extern GetLastError = () -> u32
+    @symbol("GetLastError")
+    extern __GetLastError = () -> u32
     @lib("kernel32.dll")
-    extern VirtualQuery = (p: *u8, info: *u8, n: int) -> int
+    @symbol("VirtualQuery")
+    extern __VirtualQuery = (p: *u8, info: *u8, n: int) -> int
     @lib("kernel32.dll")
-    extern SetEnvironmentVariableW = (name: *u16, value: *u16) -> i32
+    @symbol("SetEnvironmentVariableW")
+    extern __SetEnvironmentVariableW = (name: *u16, value: *u16) -> i32
     @lib("kernel32.dll")
-    extern GetCurrentProcessId = () -> u32
+    @symbol("GetCurrentProcessId")
+    extern __GetCurrentProcessId = () -> u32
     @lib("kernel32.dll")
-    extern GetCurrentProcess = () -> *u8
+    @symbol("GetCurrentProcess")
+    extern __GetCurrentProcess = () -> *u8
     @lib("kernel32.dll")
-    extern CreateJobObjectW = (sec: *u8, name: *u16) -> *u8
+    @symbol("CreateJobObjectW")
+    extern __CreateJobObjectW = (sec: *u8, name: *u16) -> *u8
     @lib("kernel32.dll")
-    extern SetInformationJobObject = (job: *u8, kind: i32, info: *u8, size: u32) -> i32
+    @symbol("SetInformationJobObject")
+    extern __SetInformationJobObject = (job: *u8, kind: i32, info: *u8, size: u32) -> i32
     @lib("kernel32.dll")
-    extern AssignProcessToJobObject = (job: *u8, process: *u8) -> i32
+    @symbol("AssignProcessToJobObject")
+    extern __AssignProcessToJobObject = (job: *u8, process: *u8) -> i32
     @lib("kernel32.dll")
-    extern GetFileAttributesExW = (name: *u16, level: i32, info: *u8) -> i32
+    @symbol("GetFileAttributesExW")
+    extern __GetFileAttributesExW = (name: *u16, level: i32, info: *u8) -> i32
     @lib("kernel32.dll")
-    extern GetConsoleMode = (h: *u8, mode: *u32) -> i32
+    @symbol("GetConsoleMode")
+    extern __GetConsoleMode = (h: *u8, mode: *u32) -> i32
     @lib("kernel32.dll")
-    extern GetNumberOfConsoleInputEvents = (h: *u8, n: *u32) -> i32
+    @symbol("GetNumberOfConsoleInputEvents")
+    extern __GetNumberOfConsoleInputEvents = (h: *u8, n: *u32) -> i32
     @lib("kernel32.dll")
-    extern ReadConsoleInputW = (h: *u8, records: *u8, n: u32, got: *u32) -> i32
+    @symbol("ReadConsoleInputW")
+    extern __ReadConsoleInputW = (h: *u8, records: *u8, n: u32, got: *u32) -> i32
     @lib("kernel32.dll")
-    extern MoveFileExW = (from: *u16, to: *u16, flags: u32) -> i32
+    @symbol("MoveFileExW")
+    extern __MoveFileExW = (from: *u16, to: *u16, flags: u32) -> i32
     @lib("kernel32.dll")
-    extern RemoveDirectoryW = (path: *u16) -> i32
+    @symbol("RemoveDirectoryW")
+    extern __RemoveDirectoryW = (path: *u16) -> i32
     @lib("kernel32.dll")
-    extern AddVectoredExceptionHandler = (first: u32, h: *u8) -> *u8
+    @symbol("AddVectoredExceptionHandler")
+    extern __AddVectoredExceptionHandler = (first: u32, h: *u8) -> *u8
     @lib("kernel32.dll")
-    extern GetCurrentThreadStackLimits = (low: *int, high: *int)
+    @symbol("GetCurrentThreadStackLimits")
+    extern __GetCurrentThreadStackLimits = (low: *int, high: *int)
     @lib("kernel32.dll")
-    extern VirtualProtect = (p: *u8, size: int, protect: u32, old: *u32) -> i32
+    @symbol("VirtualProtect")
+    extern __VirtualProtect = (p: *u8, size: int, protect: u32, old: *u32) -> i32
     @lib("kernel32.dll")
-    extern GetCurrentDirectoryW = (n: u32, buf: *u16) -> u32
+    @symbol("GetCurrentDirectoryW")
+    extern __GetCurrentDirectoryW = (n: u32, buf: *u16) -> u32
     @lib("kernel32.dll")
-    extern GetTempPathW = (n: u32, buf: *u16) -> u32
+    @symbol("GetTempPathW")
+    extern __GetTempPathW = (n: u32, buf: *u16) -> u32
 
     # ---------------- text: UTF-8 <-> UTF-16 ----------------
     # a NUL-terminated UTF-16 copy of s (what the W functions take)
@@ -227,13 +285,13 @@ when TARGET == "windows":
 
     __w32_stdout_console = () -> bool:
         m = [u32(0)]
-        GetConsoleMode(GetStdHandle(u32(0xFFFFFFF5)), data(m)) != 0
+        __GetConsoleMode(__GetStdHandle(u32(0xFFFFFFF5)), data(m)) != 0
 
     __w32_write = (fd: int, p: *u8, n: int):
         if __w32_out == null:
-            SetConsoleOutputCP(65001)                         # (UTF-8)
-            __w32_out = GetStdHandle(u32(0xFFFFFFF5))
-            __w32_err = GetStdHandle(u32(0xFFFFFFF4))
+            __SetConsoleOutputCP(65001)                         # (UTF-8)
+            __w32_out = __GetStdHandle(u32(0xFFFFFFF5))
+            __w32_err = __GetStdHandle(u32(0xFFFFFFF4))
         h = __w32_out
         if fd == 2: h = __w32_err
         __w32_write_handle(h, p, n)
@@ -242,9 +300,9 @@ when TARGET == "windows":
         w: u32[] = [0]
         off = 0
         loop off < n:
-            if WriteFile(h, p + off, u32(min(n - off, 1 << 30)), data(w), null) == 0 or w[0] == 0:
+            if __WriteFile(h, p + off, u32(min(n - off, 1 << 30)), data(w), null) == 0 or w[0] == 0:
                 # (109, 232: a closed pipe, not a failure to report)
-                if h == __w32_out and int(GetLastError()) != 109 and int(GetLastError()) != 232: __stdout_failed = true
+                if h == __w32_out and int(__GetLastError()) != 109 and int(__GetLastError()) != 232: __stdout_failed = true
                 return
             off += int(w[0])
 
@@ -252,17 +310,17 @@ when TARGET == "windows":
 
     __w32_read = (fd: int, p: *u8, n: int) -> int:
         if fd != 0: return -1
-        if __w32_in == null: __w32_in = GetStdHandle(u32(0xFFFFFFF6))
+        if __w32_in == null: __w32_in = __GetStdHandle(u32(0xFFFFFFF6))
         r: u32[] = [0]
         # (a pipe whose writer is gone: the end)
-        if ReadFile(__w32_in, p, u32(min(n, 1 << 30)), data(r), null) == 0: return 0
+        if __ReadFile(__w32_in, p, u32(min(n, 1 << 30)), data(r), null) == 0: return 0
         int(r[0])
 
     __w32_open_file = (path: str, write: bool) -> *u8:
         wp = __wide(path)
         h: *u8 = null
-        if write: h = CreateFileW(data(wp), u32(0x40000000), 1, null, 2, 0x80, null)      # GENERIC_WRITE, CREATE_ALWAYS
-        else: h = CreateFileW(data(wp), u32(0x80000000), 7, null, 3, 0x80, null)          # GENERIC_READ, OPEN_EXISTING
+        if write: h = __CreateFileW(data(wp), u32(0x40000000), 1, null, 2, 0x80, null)      # GENERIC_WRITE, CREATE_ALWAYS
+        else: h = __CreateFileW(data(wp), u32(0x80000000), 7, null, 3, 0x80, null)          # GENERIC_READ, OPEN_EXISTING
         if (h as int) == -1:
             # (a directory: Windows says access is denied)
             if __w32_is_dir(path): __ferr(-21)
@@ -273,14 +331,14 @@ when TARGET == "windows":
     __w32_read_file = (path: str) -> str?:
         h = __w32_open_file(path, false)
         if h == null: return none
-        defer CloseHandle(h)
+        defer __CloseHandle(h)
         size = [0]
-        if GetFileSizeEx(h, data(size)) == 0: return none
+        if __GetFileSizeEx(h, data(size)) == 0: return none
         p = __str_new(size[0])
         got = 0
         r: u32[] = [0]
         loop got < size[0]:
-            if ReadFile(h, p + 24 + got, u32(min(size[0] - got, 1 << 30)), data(r), null) == 0 or r[0] == 0: break
+            if __ReadFile(h, p + 24 + got, u32(min(size[0] - got, 1 << 30)), data(r), null) == 0 or r[0] == 0: break
             got += int(r[0])
         (p as *int)[1] = got
         p[24 + got] = 0
@@ -289,26 +347,26 @@ when TARGET == "windows":
     __w32_write_file = (path: str, contents: str) -> bool:
         h = __w32_open_file(path, true)
         if h == null: return false
-        defer CloseHandle(h)
+        defer __CloseHandle(h)
         off = 0
         n = len(contents)
         w: u32[] = [0]
         loop off < n:
-            if WriteFile(h, data(contents) + off, u32(min(n - off, 1 << 30)), data(w), null) == 0: return __w32_ferr()
+            if __WriteFile(h, data(contents) + off, u32(min(n - off, 1 << 30)), data(w), null) == 0: return __w32_ferr()
             off += int(w[0])
         true
 
     __w32_exists = (path: str) -> bool:
         wp = __wide(path)
-        GetFileAttributesW(data(wp)) != u32(0xFFFFFFFF)
+        __GetFileAttributesW(data(wp)) != u32(0xFFFFFFFF)
 
     __w32_is_dir = (path: str) -> bool:
-        a = GetFileAttributesW(data(__wide(path)))
+        a = __GetFileAttributesW(data(__wide(path)))
         a != u32(0xFFFFFFFF) and a & u32(0x10) != u32(0)
 
     # (false, with why the last call failed kept for file_error: Windows' error, as Linux's)
     __w32_ferr = () -> bool:
-        c = int(GetLastError())
+        c = int(__GetLastError())
         e = 0
         if c == 2 or c == 3: e = 2                      # (no file; no directory on the way)
         else if c == 5: e = 13
@@ -327,33 +385,33 @@ when TARGET == "windows":
 
     __w32_delete = (path: str) -> bool:
         wp = __wide(path)
-        DeleteFileW(data(wp)) != 0 or __w32_ferr()
+        __DeleteFileW(data(wp)) != 0 or __w32_ferr()
 
     __w32_mkdir = (path: str) -> bool:
         wp = __wide(path)
-        CreateDirectoryW(data(wp), null) != 0 or __w32_exists(path) or __w32_ferr()
+        __CreateDirectoryW(data(wp), null) != 0 or __w32_exists(path) or __w32_ferr()
 
     # (WIN32_FIND_DATAW: the name, 260 UTF-16 units, is at 44)
     __w32_list_dir = (path: str) -> str[]:
         out: str[]
         wp = __wide(path + "\\*")
         found = fill(u8(0), 600)
-        h = FindFirstFileW(data(wp), data(found))
+        h = __FindFirstFileW(data(wp), data(found))
         if (h as int) == -1:
             __w32_ferr()
             return out
         loop true:
             name = __narrow((data(found) + 44) as *u16, -1)
             if name != "." and name != "..": out.push(name)
-            if FindNextFileW(h, data(found)) == 0: break
-        FindClose(h)
+            if __FindNextFileW(h, data(found)) == 0: break
+        __FindClose(h)
         out
 
     # ---------------- the process ----------------
     __w32_args = () -> str[]:
         out: str[]
         n: i32[] = [0]
-        argv = CommandLineToArgvW(GetCommandLineW(), data(n))
+        argv = __CommandLineToArgvW(__GetCommandLineW(), data(n))
         if argv == null: return out
         loop i in [0..int(n[0])): out.push(__narrow(argv[i], -1))
         out
@@ -361,34 +419,34 @@ when TARGET == "windows":
     __w32_env = (name: str) -> str?:
         wn = __wide(name)
         buf = fill(u16(0), 512)
-        n = int(GetEnvironmentVariableW(data(wn), data(buf), 512))
+        n = int(__GetEnvironmentVariableW(data(wn), data(buf), 512))
         if n == 0: return none
         if n > 512:
             buf = fill(u16(0), n)
-            n = int(GetEnvironmentVariableW(data(wn), data(buf), u32(n)))
+            n = int(__GetEnvironmentVariableW(data(wn), data(buf), u32(n)))
         __narrow(data(buf), n)
 
     __w32_exe_path = () -> str:
         buf = fill(u16(0), 4096)
-        n = int(GetModuleFileNameW(null, data(buf), 4096))
+        n = int(__GetModuleFileNameW(null, data(buf), 4096))
         __narrow(data(buf), n)
 
     __w32_cwd = () -> str:
         buf = fill(u16(0), 4096)
-        n = int(GetCurrentDirectoryW(4096, data(buf)))
+        n = int(__GetCurrentDirectoryW(4096, data(buf)))
         __narrow(data(buf), n)
 
     # (without the backslash it ends with)
     __w32_temp_dir = () -> str:
         buf = fill(u16(0), 4096)
-        n = int(GetTempPathW(4096, data(buf)))
+        n = int(__GetTempPathW(4096, data(buf)))
         if n > 1 and buf[n - 1] == u16('\\'): n -= 1
         __narrow(data(buf), n)
 
     # (DYNAMIC_TIME_ZONE_INFORMATION: its key name, 128 wide characters from byte 172)
     __w32_zone_name = () -> str:
         info = fill(u16(0), 216)
-        if GetDynamicTimeZoneInformation(data(info)) == 0xFFFFFFFF: return ""
+        if __GetDynamicTimeZoneInformation(data(info)) == 0xFFFFFFFF: return ""
         n = 0
         loop n < 128 and info[86 + n] != u16(0): n += 1
         __narrow(data(info) + 86, n)
@@ -397,37 +455,37 @@ when TARGET == "windows":
 
     __w32_time_acquire = () -> bool:
         f = [0]
-        if QueryPerformanceFrequency(data(f)) == 0 or f[0] <= 0: return false
+        if __QueryPerformanceFrequency(data(f)) == 0 or f[0] <= 0: return false
         c = [0]
-        if QueryPerformanceCounter(data(c)) == 0: return false
+        if __QueryPerformanceCounter(data(c)) == 0: return false
         __w32_qpf = f[0]
         true
 
     __w32_time_ns = () -> int:
         if __w32_qpf == 0:
             f = [0]
-            if QueryPerformanceFrequency(data(f)) == 0 or f[0] <= 0: __environment_failure("monotonic clock provider lost after entry")
+            if __QueryPerformanceFrequency(data(f)) == 0 or f[0] <= 0: __environment_failure("monotonic clock provider lost after entry")
             __w32_qpf = f[0]
         c = [0]
-        if QueryPerformanceCounter(data(c)) == 0: __environment_failure("monotonic clock provider lost after entry")
+        if __QueryPerformanceCounter(data(c)) == 0: __environment_failure("monotonic clock provider lost after entry")
         # (in two parts: count * 1e9 overflows after some hours of uptime)
         (c[0] / __w32_qpf) * 1000000000 + (c[0] % __w32_qpf) * 1000000000 / __w32_qpf
 
     __w32_sleep = (seconds: f64):
-        if seconds > 0.0: Sleep(u32(seconds * 1000.0))
+        if seconds > 0.0: __Sleep(u32(seconds * 1000.0))
 
-    __w32_exit = (code: int): ExitProcess(u32(code))
+    __w32_exit = (code: int): __ExitProcess(u32(code))
 
     # (a panic: a debugger, if one is attached, stops here, with the stack and its variables)
     __w32_debug_break = ():
-        if IsDebuggerPresent() != 0: DebugBreak()
+        if __IsDebuggerPresent() != 0: __DebugBreak()
 
     __w32_pages = (size: int) -> *u8:
-        p = VirtualAlloc(null, size, u32(0x3000), 4)           # MEM_COMMIT | MEM_RESERVE, read/write
+        p = __VirtualAlloc(null, size, u32(0x3000), 4)           # MEM_COMMIT | MEM_RESERVE, read/write
         if p == null: __out_of_memory()
         p
 
-    __w32_free_pages = (p: *u8): VirtualFree(p, 0, u32(0x8000))   # MEM_RELEASE
+    __w32_free_pages = (p: *u8): __VirtualFree(p, 0, u32(0x8000))   # MEM_RELEASE
 
     # run a program and wait for it: its exit code (-1: it could not be started)
     # run a program (looked for on the PATH by Windows when path is ""), its output collected:
@@ -439,46 +497,46 @@ when TARGET == "windows":
         sa[2] = 1                                       # bInheritHandle
         out_r: *u8[] = [null]
         out_w: *u8[] = [null]
-        if show: out_w[0] = GetStdHandle(u32(0xFFFFFFF5))  # (its output: this program's)
+        if show: out_w[0] = __GetStdHandle(u32(0xFFFFFFF5))  # (its output: this program's)
         else:
-            if CreatePipe(data(out_r), data(out_w), data(sa) as *u8, u32(1 << 16)) == 0: return (-1, "")
-            SetHandleInformation(out_r[0], 1, 0)
+            if __CreatePipe(data(out_r), data(out_w), data(sa) as *u8, u32(1 << 16)) == 0: return (-1, "")
+            __SetHandleInformation(out_r[0], 1, 0)
         si = fill(0, 13)                                # STARTUPINFOW
         si[0] = 104
         (data(si) as *u32)[15] = u32(0x100)             # STARTF_USESTDHANDLES
-        si[10] = GetStdHandle(u32(0xFFFFFFF6)) as int   # (its input: this program's)
+        si[10] = __GetStdHandle(u32(0xFFFFFFF6)) as int   # (its input: this program's)
         si[11] = out_w[0] as int
-        si[12] = GetStdHandle(u32(0xFFFFFFF4)) as int   # (its errors: this program's)
+        si[12] = __GetStdHandle(u32(0xFFFFFFF4)) as int   # (its errors: this program's)
         pi = fill(0, 3)
         wcmd = __wide(__w32_cmdline(argv))
         wdir = __wide(cwd)
         dir: *u16 = null
         if len(cwd) > 0: dir = data(wdir)
         started = false
-        if len(path) == 0: started = CreateProcessW(null, data(wcmd), null, null, 1, u32(0x08000000), null, dir, data(si) as *u8, data(pi) as *u8) != 0
+        if len(path) == 0: started = __CreateProcessW(null, data(wcmd), null, null, 1, u32(0x08000000), null, dir, data(si) as *u8, data(pi) as *u8) != 0
         else:
             wpath = __wide(path)
-            started = CreateProcessW(data(wpath), data(wcmd), null, null, 1, u32(0x08000000), null, dir, data(si) as *u8, data(pi) as *u8) != 0
-        if not show: CloseHandle(out_w[0])
+            started = __CreateProcessW(data(wpath), data(wcmd), null, null, 1, u32(0x08000000), null, dir, data(si) as *u8, data(pi) as *u8) != 0
+        if not show: __CloseHandle(out_w[0])
         if not started:
-            if not show: CloseHandle(out_r[0])
+            if not show: __CloseHandle(out_r[0])
             return (-1, "")
         proc = pi[0] as *u8
-        CloseHandle(pi[1] as *u8)
+        __CloseHandle(pi[1] as *u8)
         out: u8[]
         got: u32[] = [0]
         loop not show:
             n = out.len()
             out.resize(n + 65536)
-            if ReadFile(out_r[0], data(out) + n, u32(65536), data(got), null) == 0 or got[0] == 0:
+            if __ReadFile(out_r[0], data(out) + n, u32(65536), data(got), null) == 0 or got[0] == 0:
                 out.resize(n)
                 break
             out.resize(n + int(got[0]))
-        if not show: CloseHandle(out_r[0])
-        WaitForSingleObject(proc, u32(0xFFFFFFFF))
+        if not show: __CloseHandle(out_r[0])
+        __WaitForSingleObject(proc, u32(0xFFFFFFFF))
         code: u32[] = [0]
-        GetExitCodeProcess(proc, data(code))
-        CloseHandle(proc)
+        __GetExitCodeProcess(proc, data(code))
+        __CloseHandle(proc)
         (int(code[0]), str_from_bytes(out))
 
     # run test number index in a process of its own (this executable again): its exit code (-1: not
@@ -491,17 +549,17 @@ when TARGET == "windows":
         sa[2] = 1                                       # bInheritHandle
         pr: *u8[] = [null, null]
         pw: *u8[] = [null, null]
-        if CreatePipe(data(pr), data(pw), data(sa) as *u8, u32(1 << 16)) == 0: return (-1, "", "")
-        if CreatePipe(data(pr) + 1, data(pw) + 1, data(sa) as *u8, u32(1 << 16)) == 0:
-            CloseHandle(pr[0])
-            CloseHandle(pw[0])
+        if __CreatePipe(data(pr), data(pw), data(sa) as *u8, u32(1 << 16)) == 0: return (-1, "", "")
+        if __CreatePipe(data(pr) + 1, data(pw) + 1, data(sa) as *u8, u32(1 << 16)) == 0:
+            __CloseHandle(pr[0])
+            __CloseHandle(pw[0])
             return (-1, "", "")
-        SetHandleInformation(pr[0], 1, 0)
-        SetHandleInformation(pr[1], 1, 0)
+        __SetHandleInformation(pr[0], 1, 0)
+        __SetHandleInformation(pr[1], 1, 0)
         si = fill(0, 13)                                # STARTUPINFOW
         si[0] = 104
         (data(si) as *u32)[15] = u32(0x100)             # STARTF_USESTDHANDLES
-        si[10] = GetStdHandle(u32(0xFFFFFFF6)) as int   # (its input: this program's)
+        si[10] = __GetStdHandle(u32(0xFFFFFFF6)) as int   # (its input: this program's)
         si[11] = pw[0] as int
         si[12] = pw[0] as int
         pi = fill(0, 3)
@@ -509,15 +567,15 @@ when TARGET == "windows":
         argv = [exe, "--dewy-internal-test", "{index}:{mirror}"] + user_args
         wcmd = __wide(__w32_cmdline(argv))
         wexe = __wide(exe)
-        started = CreateProcessW(data(wexe), data(wcmd), null, null, 1, u32(0x08000000), null, null, data(si) as *u8, data(pi) as *u8) != 0
-        CloseHandle(pw[0])
-        CloseHandle(pw[1])
+        started = __CreateProcessW(data(wexe), data(wcmd), null, null, 1, u32(0x08000000), null, null, data(si) as *u8, data(pi) as *u8) != 0
+        __CloseHandle(pw[0])
+        __CloseHandle(pw[1])
         if not started:
-            CloseHandle(pr[0])
-            CloseHandle(pr[1])
+            __CloseHandle(pr[0])
+            __CloseHandle(pr[1])
             return (-1, "", "")
         proc = pi[0] as *u8
-        CloseHandle(pi[1] as *u8)
+        __CloseHandle(pi[1] as *u8)
         both: u8[]
         out: u8[]
         open = [true, true]
@@ -529,11 +587,11 @@ when TARGET == "windows":
             loop i in [0..2):
                 if not open[i]: continue
                 # (fails once every writer has ended and everything written is read)
-                ok = PeekNamedPipe(pr[i], null, 0, null, data(avail), null) != 0
+                ok = __PeekNamedPipe(pr[i], null, 0, null, data(avail), null) != 0
                 if ok and avail[0] == 0: continue
-                if ReadFile(pr[i], data(chunk), u32(65536), data(got), null) == 0 or got[0] == 0:
+                if __ReadFile(pr[i], data(chunk), u32(65536), data(got), null) == 0 or got[0] == 0:
                     if not ok:
-                        CloseHandle(pr[i])
+                        __CloseHandle(pr[i])
                         open[i] = false
                     continue
                 moved = true
@@ -541,11 +599,11 @@ when TARGET == "windows":
                     if i == 0: both.push(chunk[k])
                     else: out.push(chunk[k])
             # (neither pipe has anything: wait a little, or for the test to end)
-            if not moved and WaitForSingleObject(proc, 5) == 0: Sleep(1)
-        WaitForSingleObject(proc, u32(0xFFFFFFFF))
+            if not moved and __WaitForSingleObject(proc, 5) == 0: __Sleep(1)
+        __WaitForSingleObject(proc, u32(0xFFFFFFFF))
         code: u32[] = [0]
-        GetExitCodeProcess(proc, data(code))
-        CloseHandle(proc)
+        __GetExitCodeProcess(proc, data(code))
+        __CloseHandle(proc)
         (int(code[0]), str_from_bytes(both), str_from_bytes(out))
 
     # (-2: a batch file, refused)
@@ -558,13 +616,13 @@ when TARGET == "windows":
         pi = fill(u8(0), 24)
         flags = u32(0)
         if not wait: flags = u32(0x00000008)                    # DETACHED_PROCESS
-        if CreateProcessW(data(wpath), data(wcmd), null, null, 0, flags, null, null, data(si), data(pi)) == 0: return -1
+        if __CreateProcessW(data(wpath), data(wcmd), null, null, 0, flags, null, null, data(si), data(pi)) == 0: return -1
         h = (data(pi) as **u8)[0]
         if not wait:
-            CloseHandle(h)
-            CloseHandle((data(pi) as **u8)[1])
+            __CloseHandle(h)
+            __CloseHandle((data(pi) as **u8)[1])
             return 0
-        WaitForSingleObject(h, u32(0xFFFFFFFF))
+        __WaitForSingleObject(h, u32(0xFFFFFFFF))
         code: u32[] = [0]
-        GetExitCodeProcess(h, data(code))
+        __GetExitCodeProcess(h, data(code))
         int(code[0])

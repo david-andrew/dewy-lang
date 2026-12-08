@@ -137,7 +137,7 @@ __gb_make = (bytes: int, elem: int, src: *u8) -> int:
     size = (max(max(bytes, elem), 16) + 3) / 4 * 4
     if gpu_compute():
         when TARGET != "wasm":
-            vb = __vk_buffer(size, u32(0x1 | 0x2 | 0x20 | 0x40 | 0x100 | 0x20000), u32(VK_MEM_DEVICE_LOCAL), 0)
+            vb = __vk_buffer(size, u32(0x1 | 0x2 | 0x20 | 0x40 | 0x100 | 0x20000), u32(_VK_MEM_DEVICE_LOCAL), 0)
             b.buffer = vb.buffer
             b.mem = vb.mem
             b.addr = vb.addr
@@ -164,8 +164,8 @@ __gb_reclaim = ():
             when TARGET != "wasm":
                 if b.buffer != 0: __vk_defer(0, b.buffer, b.mem)
             if b.host != null: __free(b.host)
-            if b.gl_tex != 0: gl_delete_texture(b.gl_tex)
-            if b.gl_buf != 0: gl_delete_buffer(b.gl_buf)
+            if b.gl_tex != 0: _gl_delete_texture(b.gl_tex)
+            if b.gl_buf != 0: _gl_delete_buffer(b.gl_buf)
             __gb[i] = __GpuBuf()
             __gb_free_ids.push(i)
 
@@ -399,9 +399,9 @@ __gb_op = (op: int, cur: u32, v: u32, w: u32) -> u32:
 
 # ---------------- drawing with buffers ----------------
 # a mesh whose vertices are a buffer's (a compute function may change them between draws)
-gpu_mesh[V] = (vertices: GpuBuffer[V], mode: int = GL_TRIANGLES) -> Mesh:
+gpu_mesh[V] = (vertices: GpuBuffer[V], mode: int = _GL_TRIANGLES) -> Mesh:
     __gfx_init_gl_only()
-    Mesh(vao = gl_create_vertex_array(), mode = mode, count = vertices.n, stride = size_of(V), gbuf = vertices.id, keep = vertices.token)
+    Mesh(vao = _gl_create_vertex_array(), mode = mode, count = vertices.n, stride = size_of(V), gbuf = vertices.id, keep = vertices.token)
 
 # instances drawn with their data in a buffer: count of them from first (count -1: to the end)
 draw_instanced[U, I] = (sh: Shader, m: Mesh, instances: GpuBuffer[I], params: U, first: int = 0, count: int = -1):
@@ -511,11 +511,11 @@ when TARGET != "wasm":
 
 # (OpenGL) a vertex buffer holding a copy of a buffer's bytes
 __gb_gl_buffer = (id: int) -> int:
-    if __gb[id].gl_buf == 0: __gb[id].gl_buf = gl_create_buffer()
+    if __gb[id].gl_buf == 0: __gb[id].gl_buf = _gl_create_buffer()
     if __gb[id].gl_buf_at != __gb_writes or __gb[id].host == null:
         bs = __gb_bytes(id)
-        glBindBuffer(GL_ARRAY_BUFFER, u32(__gb[id].gl_buf))
-        glBufferData(GL_ARRAY_BUFFER, max(bs.len(), 4), data(bs), GL_DYNAMIC_DRAW)
+        _glBindBuffer(_GL_ARRAY_BUFFER, u32(__gb[id].gl_buf))
+        _glBufferData(_GL_ARRAY_BUFFER, max(bs.len(), 4), data(bs), _GL_DYNAMIC_DRAW)
         __gb[id].gl_buf_at = __gb_writes
     __gb[id].gl_buf
 
@@ -525,24 +525,24 @@ __gb_gl_buffer = (id: int) -> int:
 __gb_bind_gl = (q: *u8, loc: int, loc2: int, unit: int) -> int:
     n = (q as *int)[1]
     id = (q as *int)[2]
-    if loc2 >= 0: glUniform1i(i32(loc2), i32(n))
+    if loc2 >= 0: _glUniform1i(i32(loc2), i32(n))
     if loc < 0 or id <= 0 or id >= __gb.len() or not __gb[id].live: return unit
     if __gb[id].gl_tex == 0 or __gb[id].gl_tex_at != __gb_writes or __gb[id].host == null:
         bs = __gb_bytes(id)
         texels = max((bs.len() + 15) / 16, 1)
         w = min(texels, 1024)
         h = (texels + 1023) / 1024
-        if h > gl_max_texture_size(): __environment_failure("a GPU buffer of {bs.len()} bytes is too large for OpenGL here")
+        if h > _gl_max_texture_size(): __environment_failure("a GPU buffer of {bs.len()} bytes is too large for OpenGL here")
         bs.resize(w * h * 16)
         if __gb[id].gl_tex == 0:
-            __gb[id].gl_tex = gl_create_texture()
-            glBindTexture(GL_TEXTURE_2D, u32(__gb[id].gl_tex))
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, i32(GL_NEAREST))
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, i32(GL_NEAREST))
-        glBindTexture(GL_TEXTURE_2D, u32(__gb[id].gl_tex))
-        gl_tex_image(w, h, __GL_RGBA32I, __GL_RGBA_INTEGER, __GL_INT, data(bs), bs.len())
+            __gb[id].gl_tex = _gl_create_texture()
+            _glBindTexture(_GL_TEXTURE_2D, u32(__gb[id].gl_tex))
+            _glTexParameteri(_GL_TEXTURE_2D, _GL_TEXTURE_MIN_FILTER, i32(_GL_NEAREST))
+            _glTexParameteri(_GL_TEXTURE_2D, _GL_TEXTURE_MAG_FILTER, i32(_GL_NEAREST))
+        _glBindTexture(_GL_TEXTURE_2D, u32(__gb[id].gl_tex))
+        _gl_tex_image(w, h, __GL_RGBA32I, __GL_RGBA_INTEGER, __GL_INT, data(bs), bs.len())
         __gb[id].gl_tex_at = __gb_writes
-    glActiveTexture(GL_TEXTURE0 + u32(unit))
-    glBindTexture(GL_TEXTURE_2D, u32(__gb[id].gl_tex))
-    glUniform1i(i32(loc), i32(unit))
+    _glActiveTexture(_GL_TEXTURE0 + u32(unit))
+    _glBindTexture(_GL_TEXTURE_2D, u32(__gb[id].gl_tex))
+    _glUniform1i(i32(loc), i32(unit))
     unit + 1

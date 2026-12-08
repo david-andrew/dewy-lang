@@ -6,13 +6,17 @@
 
 when TARGET != "wasm":
     @lib("libEGL.so.1")
-    extern eglGetProcAddress = (name: *u8) -> *u8
+    @symbol("eglGetProcAddress")
+    extern _eglGetProcAddress = (name: *u8) -> *u8
     @lib("libGLESv2.so.2")
-    extern glBlitFramebuffer = (sx0: i32, sy0: i32, sx1: i32, sy1: i32, dx0: i32, dy0: i32, dx1: i32, dy1: i32, mask: u32, filter: u32)
+    @symbol("glBlitFramebuffer")
+    extern _glBlitFramebuffer = (sx0: i32, sy0: i32, sx1: i32, sy1: i32, dx0: i32, dy0: i32, dx1: i32, dy1: i32, mask: u32, filter: u32)
     @lib("libGLESv2.so.2")
-    extern glFlush = ()
+    @symbol("glFlush")
+    extern _glFlush = ()
     @lib("libGLESv2.so.2")
-    extern glFinish = ()
+    @symbol("glFinish")
+    extern _glFinish = ()
 
     const __GL_READ_FRAMEBUFFER = 0x8CA8
     const __GL_DRAW_FRAMEBUFFER = 0x8CA9
@@ -40,7 +44,7 @@ when TARGET != "wasm":
     __bar_tex = 0
     __bar_fbo = 0
 
-    __egl_proc = (name: str) -> *u8: eglGetProcAddress(data(__zstr(name)))
+    __egl_proc = (name: str) -> *u8: _eglGetProcAddress(data(__zstr(name)))
 
     # look up the EGL extension functions; false if the driver lacks them
     __dmabuf_init = () -> bool:
@@ -80,17 +84,17 @@ when TARGET != "wasm":
         if not __dmabuf_init(): return false
         loop k in [0..n):
             tex = __gen_tex()
-            __glBindTexture(GL_TEXTURE_2D, u32(tex))
-            __glTexImage2D(GL_TEXTURE_2D, 0, i32(GL_RGBA8), i32(w), i32(h), 0, GL_RGBA, GL_UNSIGNED_BYTE, null)
-            __glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, i32(GL_LINEAR))
-            __glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, i32(GL_LINEAR))
+            __glBindTexture(_GL_TEXTURE_2D, u32(tex))
+            __glTexImage2D(_GL_TEXTURE_2D, 0, i32(_GL_RGBA8), i32(w), i32(h), 0, _GL_RGBA, _GL_UNSIGNED_BYTE, null)
+            __glTexParameteri(_GL_TEXTURE_2D, _GL_TEXTURE_MIN_FILTER, i32(_GL_LINEAR))
+            __glTexParameteri(_GL_TEXTURE_2D, _GL_TEXTURE_MAG_FILTER, i32(_GL_LINEAR))
             fbo = __gen_fbo()
-            __glBindFramebuffer(GL_FRAMEBUFFER, u32(fbo))
-            __glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, u32(tex), 0)
+            __glBindFramebuffer(_GL_FRAMEBUFFER, u32(fbo))
+            __glFramebufferTexture2D(_GL_FRAMEBUFFER, _GL_COLOR_ATTACHMENT0, _GL_TEXTURE_2D, u32(tex), 0)
             # (the driver allocates the texture's memory when it is first drawn to)
             __glClearColor(0.0, 0.0, 0.0, 1.0)
-            __glClear(GL_COLOR_BUFFER_BIT)
-            glFlush()
+            __glClear(_GL_COLOR_BUFFER_BIT)
+            _glFlush()
             s = __SwapImage(tex, fbo, null, -1, 0, 0, 0, 0)
             __swap.push(s)
             s.img = __egl_create_image(__egl_dpy, __egl_ctx, 0x30B1, tex as *u8, null)      # EGL_GL_TEXTURE_2D
@@ -111,7 +115,7 @@ when TARGET != "wasm":
             if not ok:
                 __swap_free()
                 return false
-        __glBindFramebuffer(GL_FRAMEBUFFER, u32(__screen_fbo))
+        __glBindFramebuffer(_GL_FRAMEBUFFER, u32(__screen_fbo))
         true
 
     __swap_free = ():
@@ -129,32 +133,32 @@ when TARGET != "wasm":
         if __bar_tex == 0:
             __bar_tex = __gen_tex()
             __bar_fbo = __gen_fbo()
-        __glBindTexture(GL_TEXTURE_2D, u32(__bar_tex))
-        __glPixelStorei(GL_UNPACK_ALIGNMENT, 1)
-        __glTexImage2D(GL_TEXTURE_2D, 0, i32(GL_RGBA8), i32(w), i32(h), 0, GL_RGBA, GL_UNSIGNED_BYTE, data(pixels))
-        __glBindFramebuffer(GL_FRAMEBUFFER, u32(__bar_fbo))
-        __glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, u32(__bar_tex), 0)
-        __glBindFramebuffer(GL_FRAMEBUFFER, u32(__screen_fbo))
+        __glBindTexture(_GL_TEXTURE_2D, u32(__bar_tex))
+        __glPixelStorei(_GL_UNPACK_ALIGNMENT, 1)
+        __glTexImage2D(_GL_TEXTURE_2D, 0, i32(_GL_RGBA8), i32(w), i32(h), 0, _GL_RGBA, _GL_UNSIGNED_BYTE, data(pixels))
+        __glBindFramebuffer(_GL_FRAMEBUFFER, u32(__bar_fbo))
+        __glFramebufferTexture2D(_GL_FRAMEBUFFER, _GL_COLOR_ATTACHMENT0, _GL_TEXTURE_2D, u32(__bar_tex), 0)
+        __glBindFramebuffer(_GL_FRAMEBUFFER, u32(__screen_fbo))
 
     # draw the frame into swap image k: the screen (w x h) below a title bar bar_h pixels tall;
     # returns once the compositor can safely be handed the image
     __swap_draw = (k: int, w: int, h: int, bar_h: int):
         s = __swap[k]
-        __glDisable(GL_SCISSOR_TEST)
+        __glDisable(_GL_SCISSOR_TEST)
         __glBindFramebuffer(__GL_READ_FRAMEBUFFER, u32(__screen_fbo))
         __glBindFramebuffer(__GL_DRAW_FRAMEBUFFER, u32(s.fbo))
-        glBlitFramebuffer(0, 0, i32(w), i32(h), 0, i32(bar_h + h), i32(w), i32(bar_h), GL_COLOR_BUFFER_BIT, GL_NEAREST)
+        _glBlitFramebuffer(0, 0, i32(w), i32(h), 0, i32(bar_h + h), i32(w), i32(bar_h), _GL_COLOR_BUFFER_BIT, _GL_NEAREST)
         if bar_h > 0:
             __glBindFramebuffer(__GL_READ_FRAMEBUFFER, u32(__bar_fbo))
-            glBlitFramebuffer(0, 0, i32(w), i32(bar_h), 0, 0, i32(w), i32(bar_h), GL_COLOR_BUFFER_BIT, GL_NEAREST)
+            _glBlitFramebuffer(0, 0, i32(w), i32(bar_h), 0, 0, i32(w), i32(bar_h), _GL_COLOR_BUFFER_BIT, _GL_NEAREST)
         # the compositor would blend with whatever alpha the frame was drawn with
-        __glBindFramebuffer(GL_FRAMEBUFFER, u32(s.fbo))
+        __glBindFramebuffer(_GL_FRAMEBUFFER, u32(s.fbo))
         __glColorMask(0, 0, 0, 1)
         __glClearColor(0.0, 0.0, 0.0, 1.0)
-        __glClear(GL_COLOR_BUFFER_BIT)
+        __glClear(_GL_COLOR_BUFFER_BIT)
         __glColorMask(1, 1, 1, 1)
-        __glBindFramebuffer(GL_FRAMEBUFFER, u32(__screen_fbo))
-        if not __swap_fence(s.fd): glFinish()
+        __glBindFramebuffer(_GL_FRAMEBUFFER, u32(__screen_fbo))
+        if not __swap_fence(s.fd): _glFinish()
 
     # attach a fence for the drawing so far to the dma-buf (the compositor waits for it)
     __swap_fence = (fd: int) -> bool:
@@ -164,7 +168,7 @@ when TARGET != "wasm":
         if sync == null:
             __dmabuf_fences = false
             return false
-        glFlush()
+        _glFlush()
         fence = int(__egl_dup_fence(__egl_dpy, sync))
         __egl_destroy_sync(__egl_dpy, sync)
         ok = false

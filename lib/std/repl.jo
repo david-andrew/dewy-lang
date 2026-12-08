@@ -24,7 +24,7 @@ __repl_read_all = (fd: int, p: *u8, n: int) -> bool:
         r = 0
         when TARGET == "windows":
             k: u32[] = [0]
-            if ReadFile(__repl_hin, p + got, u32(min(n - got, 1 << 30)), data(k), null) != 0: r = int(k[0])
+            if __ReadFile(__repl_hin, p + got, u32(min(n - got, 1 << 30)), data(k), null) != 0: r = int(k[0])
         else:
             r = syscall(0, fd, p + got, n - got)
         if r <= 0: return false
@@ -36,7 +36,7 @@ __repl_reply = (v: int):
     w = [v]
     when TARGET == "windows":
         k: u32[] = [0]
-        WriteFile(__repl_hout, data(w) as *u8, 8, data(k), null)
+        __WriteFile(__repl_hout, data(w) as *u8, 8, data(k), null)
     else:
         __write_fd(__REPL_OUT, data(w) as *u8, 8)
 
@@ -130,21 +130,29 @@ __repl_serve = (region: int, size: int):
 
 when TARGET == "windows":
     @lib("kernel32.dll")
-    extern SetConsoleCtrlHandler = (f: *u8, add: i32) -> i32
+    @symbol("SetConsoleCtrlHandler")
+    extern _SetConsoleCtrlHandler = (f: *u8, add: i32) -> i32
     @lib("kernel32.dll")
-    extern GetCurrentThread = () -> *u8
+    @symbol("GetCurrentThread")
+    extern _GetCurrentThread = () -> *u8
     @lib("kernel32.dll")
-    extern GetCurrentProcess = () -> *u8
+    @symbol("GetCurrentProcess")
+    extern _GetCurrentProcess = () -> *u8
     @lib("kernel32.dll")
-    extern DuplicateHandle = (from_proc: *u8, h: *u8, to_proc: *u8, out: **u8, access: u32, inherit: i32, options: u32) -> i32
+    @symbol("DuplicateHandle")
+    extern _DuplicateHandle = (from_proc: *u8, h: *u8, to_proc: *u8, out: **u8, access: u32, inherit: i32, options: u32) -> i32
     @lib("kernel32.dll")
-    extern SuspendThread = (h: *u8) -> u32
+    @symbol("SuspendThread")
+    extern _SuspendThread = (h: *u8) -> u32
     @lib("kernel32.dll")
-    extern ResumeThread = (h: *u8) -> u32
+    @symbol("ResumeThread")
+    extern _ResumeThread = (h: *u8) -> u32
     @lib("kernel32.dll")
-    extern GetThreadContext = (h: *u8, ctx: *u8) -> i32
+    @symbol("GetThreadContext")
+    extern _GetThreadContext = (h: *u8, ctx: *u8) -> i32
     @lib("kernel32.dll")
-    extern SetThreadContext = (h: *u8, ctx: *u8) -> i32
+    @symbol("SetThreadContext")
+    extern _SetThreadContext = (h: *u8, ctx: *u8) -> i32
 
     __repl_hin: *u8 = null
     __repl_hout: *u8 = null
@@ -161,24 +169,24 @@ when TARGET == "windows":
         __repl_hin = (to_int(hs[0]) ?? 0) as *u8
         __repl_hout = (to_int(hs[1]) ?? 0) as *u8
         # the code of later inputs goes here (read, write, execute; committed as it comes)
-        if VirtualAlloc(region as *u8, size, u32(0x2000), u32(0x40)) != region as *u8:   # MEM_RESERVE
+        if __VirtualAlloc(region as *u8, size, u32(0x2000), u32(0x40)) != region as *u8:   # MEM_RESERVE
             __repl_reply(-1)
             exit(1)
         __repl_lo = region
         __repl_hi = region + size
         th: *u8[] = [null]
-        DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), data(th), 0, 0, u32(2))   # DUPLICATE_SAME_ACCESS
+        _DuplicateHandle(_GetCurrentProcess(), _GetCurrentThread(), _GetCurrentProcess(), data(th), 0, 0, u32(2))   # DUPLICATE_SAME_ACCESS
         __repl_thread = th[0]
         __repl_ctx = __alloc(1232 + 16)
         __repl_ctx = ((__repl_ctx as int + 15) & ~15) as *u8
         h: cfn(u32) -> i32 = __repl_ctrl
-        SetConsoleCtrlHandler(h as *u8, 1)
+        _SetConsoleCtrlHandler(h as *u8, 1)
         # (the functions it calls, looked up now: that allocates, which it cannot on its thread)
-        SuspendThread(null)
-        ResumeThread(null)
-        GetThreadContext(null, __repl_ctx)
-        SetThreadContext(null, __repl_ctx)
-        Sleep(u32(0))
+        _SuspendThread(null)
+        _ResumeThread(null)
+        _GetThreadContext(null, __repl_ctx)
+        _SetThreadContext(null, __repl_ctx)
+        __Sleep(u32(0))
         jb = __alloc(192)
         __repl_reply(0)
         hdr = [0, 0, 0]
@@ -186,7 +194,7 @@ when TARGET == "windows":
             if not __repl_read_all(0, data(hdr) as *u8, 24): exit(0)
             op = hdr[0]
             if op == 1:
-                VirtualAlloc(hdr[1] as *u8, hdr[2], u32(0x1000), u32(0x40))           # MEM_COMMIT
+                __VirtualAlloc(hdr[1] as *u8, hdr[2], u32(0x1000), u32(0x40))           # MEM_COMMIT
                 if not __repl_read_all(0, hdr[1] as *u8, hdr[2]): exit(0)
             else if op == 2:
                 lo, n = __image_data()
@@ -220,9 +228,9 @@ when TARGET == "windows":
         if not __repl_running: return 1
         tries = 0
         loop __repl_running:
-            SuspendThread(__repl_thread)
+            _SuspendThread(__repl_thread)
             ((__repl_ctx + 0x30) as *u32)[0] = u32(0x100003)                  # CONTEXT_CONTROL | INTEGER
-            if GetThreadContext(__repl_thread, __repl_ctx) != 0:
+            if _GetThreadContext(__repl_thread, __repl_ctx) != 0:
                 rip = ((__repl_ctx + 0xF8) as *int)[0]
                 ours = rip >= __repl_lo and rip < __repl_hi or rip >= 0x400000 and rip < 0x400000 + __w32_image_size()
                 if ours or tries >= 20:
@@ -231,12 +239,12 @@ when TARGET == "windows":
                     ((__repl_ctx + 0x98) as *int)[0] = ((rsp - 256) & ~15) - 8
                     ((__repl_ctx + 0xF8) as *int)[0] = f as int
                     __repl_why = 256 + 2
-                    SetThreadContext(__repl_thread, __repl_ctx)
-                    ResumeThread(__repl_thread)
+                    _SetThreadContext(__repl_thread, __repl_ctx)
+                    _ResumeThread(__repl_thread)
                     return 1
-            ResumeThread(__repl_thread)
+            _ResumeThread(__repl_thread)
             tries += 1
-            Sleep(10)
+            __Sleep(10)
         1
 
     # (where a crash in an input, or ctrl-c, sends the main thread: back to __repl_serve_w32)

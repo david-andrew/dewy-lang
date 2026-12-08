@@ -22,6 +22,7 @@ TEXT = 'Dewy café🙂\0' + 'x' * 200
 ECHO = '''$runtime_checks
 
 import net
+from p"@lib/core/os.jo" import time_ns
 payload=():>array<uint8>=>{
     let data:array<uint8>=[]
     loop i in [0..512) {data.push(uint8<overflow='wrap'>(int64(i)))}
@@ -362,6 +363,7 @@ def test_core_online_starter_room(compiler, room_binaries, tmp_path):
     source = source.replace('update = (dt:float64) => {', 'advance_game = (dt:float64) => {')
     source += '''
 import rtc
+from p"@lib/core/os.jo" import time
 
 rtc.rtc_stun_servers=[]
 if env("ROLE")=?"host" invite.start(reliable=false)

@@ -77,7 +77,7 @@ when TARGET == "windows":
     __crash_install = () -> bool:
         if env("DEWY_NO_CRASH_HANDLER") != none: return false
         f: cfn(*u8) -> i32 = __w32_crash
-        AddVectoredExceptionHandler(1, f as *u8)
+        __AddVectoredExceptionHandler(1, f as *u8)
         __w32_stack_guard()
         true
 
@@ -85,9 +85,9 @@ when TARGET == "windows":
     __w32_stack_guard = ():
         lo = [0]
         hi = [0]
-        GetCurrentThreadStackLimits(data(lo), data(hi))
+        __GetCurrentThreadStackLimits(data(lo), data(hi))
         old: u32[] = [0]
-        if lo[0] != 0: VirtualProtect((lo[0] + (64 << 10)) as *u8, 4096, u32(0x104), data(old))   # PAGE_READWRITE | PAGE_GUARD
+        if lo[0] != 0: __VirtualProtect((lo[0] + (64 << 10)) as *u8, 4096, u32(0x104), data(old))   # PAGE_READWRITE | PAGE_GUARD
 
     __w32_image_size = () -> int:
         base = 0x400000 as *u8
@@ -102,7 +102,7 @@ when TARGET == "windows":
     # on the faulting thread -- a worker's stack is its own, not the one Windows knows, and a
     # library's stack probe there faults again, ending the process with that fault's code)
     __w32_crash_exit = ():
-        TerminateProcess((-1) as *u8, u32(101))                            # (the current process)
+        __TerminateProcess((-1) as *u8, u32(101))                            # (the current process)
 
     @cabi
     __w32_crash = (ep: *u8) -> i32:
@@ -131,7 +131,7 @@ when TARGET == "windows":
         else if code == 0xC000001D or code == 0xC0000096: what = "illegal instruction"
         # (the first thread to fault reports; threads faulting while it does wait for its exit)
         if __atomic_cas(&__crash_reporter, 0, me) != 0:
-            loop true: Sleep(u32(1000))
+            loop true: __Sleep(u32(1000))
         __write_err("panic: {what}\n")
         __backtrace_from(rbp, rip)
         if __repl_crashed(ctx):

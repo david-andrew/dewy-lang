@@ -21,9 +21,11 @@ when TARGET == "wasm":
     extern __wasm_tz = (unix_ms: f64) -> f64
 else when TARGET == "windows":
     @lib("kernel32.dll")
-    extern GetSystemTimeAsFileTime = (ft: *int)
+    @symbol("GetSystemTimeAsFileTime")
+    extern _GetSystemTimeAsFileTime = (ft: *int)
     @lib("kernel32.dll")
-    extern GetTimeZoneInformation = (tzi: *u8) -> u32
+    @symbol("GetTimeZoneInformation")
+    extern _GetTimeZoneInformation = (tzi: *u8) -> u32
 
 # seconds since 1970-01-01 00:00 UTC, now (the wall clock: it can jump when it is set)
 unix_time = () -> f64:
@@ -31,7 +33,7 @@ unix_time = () -> f64:
         return __wasm_clock() / 1000.0
     else when TARGET == "windows":
         ft = [0]
-        GetSystemTimeAsFileTime(data(ft))
+        _GetSystemTimeAsFileTime(data(ft))
         # (100 ns steps since 1601)
         return f64(ft[0] / 10000000 - 11644473600) + f64(ft[0] % 10000000) * 1e-7
     else:
@@ -71,7 +73,7 @@ __time_wall_read = () -> (int, bool):
             return (value, false)
     else when TARGET == "windows":
         ft = [0]
-        GetSystemTimeAsFileTime(data(ft))
+        _GetSystemTimeAsFileTime(data(ft))
         if ft[0] != 0:
             value = (ft[0] - 116444736000000000) * 100
             __time_wall_save(value)
@@ -95,7 +97,7 @@ __time_wall_acquire = () -> bool:
         __time_wall_save(int(sample) * 1000000)
     else when TARGET == "windows":
         ft = [0]
-        GetSystemTimeAsFileTime(data(ft))
+        _GetSystemTimeAsFileTime(data(ft))
         if ft[0] == 0: return false
         __time_wall_save((ft[0] - 116444736000000000) * 100)
     else:
@@ -232,7 +234,7 @@ utc_offset = (t: int) -> int:
     else when TARGET == "windows":
         # (as it is now: Windows keeps the rules, not a table of when they changed)
         tzi = fill(u8(0), 172)
-        r = GetTimeZoneInformation(data(tzi))
+        r = _GetTimeZoneInformation(data(tzi))
         bias = __le32(tzi, 0)
         if r == 2: bias += __le32(tzi, 168)           # daylight saving time
         else: bias += __le32(tzi, 84)

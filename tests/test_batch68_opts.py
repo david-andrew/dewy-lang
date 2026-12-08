@@ -31,15 +31,18 @@ def _build_and_compare_default_vs_release(compiler, tmp_path, name, code, expect
 
 
 def test_direct_rt_string_mem_and_find_byte_edges(compiler, tmp_path):  # noqa: F811
+    (tmp_path / 'raw_str.jo').write_text('raw_str = (b: u8[]) -> str: str_from_bytes(b)\n')
     code = '''
 $runtime_checks
+from p"raw_str.jo" import raw_str
+from p"@lib/core/str.jo" import find_byte
 
 make_str=(n:int64 seed:int64):>string=>{
     let bs:array<uint8>=[]
     loop i in [0..n) {
         bs.push(uint8((i * 13 + seed) % 251))
     }
-    str_from_bytes(bs)
+    raw_str(bs)
 }
 
 main=():>void=>{
@@ -67,7 +70,7 @@ main=():>void=>{
             loop pos in probes {
                 let saved=bs[pos]
                 bs[pos]=uint8((int64(saved) + 1) % 251)
-                let c=str_from_bytes(bs)
+                let c=raw_str(bs)
                 if a not=? c {ne_ok += 1}
                 let lt=a <? c
                 let gt=a >? c
@@ -122,13 +125,13 @@ main=():>void=>{
     loop n in [0..45) {
         let bs:array<uint8>=[]
         loop j in [0..n) {bs.push(uint8(65 + (j + n) % 26))}
-        let k=str_from_bytes(bs)
+        let k=(bs as string | none) ?? ""
         d[k]=n * 7 + 1
     }
     loop n in [0..45) {
         let bs:array<uint8>=[]
         loop j in [0..n) {bs.push(uint8(65 + (j + n) % 26))}
-        let k=str_from_bytes(bs)
+        let k=(bs as string | none) ?? ""
         ksum += d.get(k) ?? -1
     }
     # Exercise signed/unsigned/narrow max overloads.
