@@ -1,6 +1,6 @@
 """LSP diagnostics, hover, and quick fixes for AoC day 4 diagnostic items (F4b, F8-F12)."""
 # Covers compiler/checks_thin.dewy, compiler/checks_assign_hooks.dewy, compiler/checks_stmt_hooks.dewy,
-# compiler/dewy_reader.dewy, compiler/checks_ident_hooks.dewy, compiler/lsp_fixes.dewy.
+# compiler/dewy_reader.dewy, compiler/checks_ident_hooks.dewy, compiler/checks_hints.dewy, compiler/lsp_fixes.dewy.
 import pytest
 
 from tests.test_core_editor_features import Client, compiler_path
@@ -115,3 +115,22 @@ def test_f9_missing_in_diagnostic_and_quickfix(client, tmp_path):
     edits = actions[0]['edit']['changes'][path.as_uri()]
     fixed = apply_edits(source, edits)
     assert 'loop i₀ in 0.. and p in pattern' in fixed, fixed
+
+
+def test_f8_scope_ended_diagnostic_in_lsp(client, tmp_path):
+    source = (
+        'minprogsize = (line:string) => {\n'
+        '    loop size in 1..\n'
+        '        pattern = [loop _ in 1..size "?"]\n'
+        '        loop i in 0,size.. {}\n'
+        '    return 1\n'
+        '}\n'
+        'main = () => printl\'{minprogsize"abc"}\'\n'
+    )
+    path = tmp_path / 'f8.dewy'
+    path.write_text(source)
+    diags = client.set_text(path.as_uri(), source, 1)
+    want = "`size` here is not the loop variable from line 2: that loop's unbraced body ended at line 3. The global `size(path)` needs arguments."
+    hit = [d for d in diags if want in d['message']]
+    assert hit, diags
+    assert '__' not in hit[0]['message'], hit

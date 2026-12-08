@@ -20,7 +20,7 @@ from p"lexer_helpers.dewy" import (is_ident_char)
 from p"prelude_ops.dewy" import (prelude_demand_all)
 from p"spelling.dewy" import (did_you_mean)
 from p"types.jo" import (prune ts_dewy types)
-from p"util.jo" import (files intern name_of pos_file pos_in_lib)
+from p"util.jo" import (files intern mkpos name_of pos_file pos_in_lib pos_off)
 from p"source_queries.dewy" import (line_col)
 HintWord:type=int64<overflow='wrap'>
 # ---------------- "did you mean" ----------------
@@ -124,6 +124,184 @@ parallel_braced_decl=(nm:HintWord at:HintWord):>bool=>$unsafe {
     }
     false
 }
+# Scan from `off` (at `{`) to the matching `}` (skipping strings and comments), or -1.
+hint_matching_brace=(src:string off:HintWord):>int64=>$unsafe {
+    let bytes=(src as array<uint8>).ptr
+    let n=(src as array<uint8>).length
+    if off <? 0 or off >=? n or bytes[off] not=? b'\{' {return -1}
+    let i=off
+    let depth:HintWord=0
+    let q:uint8=0
+    let cdepth:HintWord=0
+    loop i <? n {
+        let ch=bytes[i]
+        if cdepth >? 0 {
+            if ch =? b'#' and i + 1 <? n and bytes[i + 1] =? b'\{' {cdepth += 1; i += 2; continue}
+            if ch =? b'}' and i + 1 <? n and bytes[i + 1] =? b'#' {cdepth -= 1; i += 2; continue}
+            i += 1
+            continue
+        }
+        if q not=? 0 {
+            if ch =? b'\\' and i + 1 <? n {i += 2; continue}
+            if ch =? q {q=0}
+            i += 1
+            continue
+        }
+        if ch =? b'#' {
+            if i + 1 <? n and bytes[i + 1] =? b'\{' {cdepth=1; i += 2; continue}
+            loop i <? n and bytes[i] not=? b'\n' {i += 1}
+            continue
+        }
+        if ch =? b'\'' or ch =? b'"' {q=ch; i += 1; continue}
+        if ch =? b'\{' {depth += 1}
+        else if ch =? b'}' {
+            depth -= 1
+            if depth =? 0 {return i}
+        }
+        i += 1
+    }
+    -1
+}
+# Describe the ended scope of a Dewy loop variable declared at `lpos` before `at`.
+# Returns [is_loop unbraced end_line], where is_loop=0 means not a loop variable.
+ended_loop_scope_info=(lpos:HintWord at:HintWord):>[int64 int64 int64]=>$unsafe {
+    let f=pos_file(lpos)
+    if f <? 0 or f >=? files.length or not files[f].is_dewy {return [0 0 0]}
+    let src=files[f].src
+    let bytes=(src as array<uint8>).ptr
+    let n=(src as array<uint8>).length
+    let loff=pos_off(lpos)
+    let aoff=pos_off(at)
+    if loff <? 0 or loff >=? n {return [0 0 0]}
+    # Find start of line containing lpos, and check for `loop` at or before lpos on that line.
+    let ls=loff
+    loop ls >? 0 and bytes[ls - 1] not=? b'\n' {ls -= 1}
+    let loop_at:HintWord=(-1)
+    let k=ls
+    loop k <=? loff and k + 4 <=? n {
+        if bytes[k] =? b'l' and bytes[k + 1] =? b'o' and bytes[k + 2] =? b'o' and bytes[k + 3] =? b'p' {
+            let ok_before=k =? ls or not is_ident_char(bytes[k - 1])
+            let ok_after=k + 4 =? n or not is_ident_char(bytes[k + 4])
+            if ok_before and ok_after {loop_at=k}
+        }
+        k += 1
+    }
+    if loop_at <? 0 {return [0 0 0]}
+    # Check if the loop is inside brackets on the same line (e.g. a comprehension `[loop ...]`).
+    let bdepth:HintWord=0
+    let j=ls
+    loop j <? loop_at {
+        if bytes[j] =? b'[' or bytes[j] =? b'(' {bdepth += 1}
+        else if (bytes[j] =? b']' or bytes[j] =? b')') and bdepth >? 0 {bdepth -= 1}
+        j += 1
+    }
+    if bdepth >? 0 {return [0 0 0]}
+    # Scan forward from loff on the header line looking for `{` at depth 0 or end of header line.
+    let i=loff
+    let depth:HintWord=0
+    let q:uint8=0
+    loop i <? n {
+        let ch=bytes[i]
+        if q not=? 0 {
+            if ch =? b'\\' and i + 1 <? n {i += 2; continue}
+            if ch =? q {q=0}
+            i += 1
+            continue
+        }
+        if ch =? b'\'' or ch =? b'"' {q=ch; i += 1; continue}
+        if ch =? b'#' {
+            loop i <? n and bytes[i] not=? b'\n' {i += 1}
+            break
+        }
+        if ch =? b'(' or ch =? b'[' {depth += 1; i += 1; continue}
+        if depth >? 0 and (ch =? b')' or ch =? b']') {depth -= 1; i += 1; continue}
+        if depth =? 0 and ch =? b'\{' {
+            let close=hint_matching_brace(src i)
+            if close >? i and close <? aoff {return [1 0 line_col(mkpos(f close))[0]]}
+            return [0 0 0]
+        }
+        if depth =? 0 and ch =? b'\n' {break}
+        i += 1
+    }
+    # Skip whitespace/comments after the header line to the first token of the body.
+    loop i <? n {
+        let ch=bytes[i]
+        if ch =? b' ' or ch =? b'\t' or ch =? b'\r' or ch =? b'\n' {i += 1; continue}
+        if ch =? b'#' {
+            if i + 1 <? n and bytes[i + 1] =? b'\{' {
+                let cd:HintWord=1
+                i += 2
+                loop i + 1 <? n and cd >? 0 {
+                    if bytes[i] =? b'#' and bytes[i + 1] =? b'\{' {cd += 1; i += 2}
+                    else if bytes[i] =? b'}' and bytes[i + 1] =? b'#' {cd -= 1; i += 2}
+                    else {i += 1}
+                }
+                continue
+            }
+            loop i <? n and bytes[i] not=? b'\n' {i += 1}
+            continue
+        }
+        break
+    }
+    if i >=? n {return [0 0 0]}
+    if bytes[i] =? b'\{' {
+        let close=hint_matching_brace(src i)
+        if close >? i and close <? aoff {return [1 0 line_col(mkpos(f close))[0]]}
+        return [0 0 0]
+    }
+    # Unbraced single-statement body starting at `i`: scan to its end.
+    let body_start=i
+    depth=0
+    q=0
+    let last_tok=i
+    loop i <? n {
+        let ch=bytes[i]
+        if q not=? 0 {
+            if ch =? b'\\' and i + 1 <? n {last_tok=i + 1; i += 2; continue}
+            if ch =? q {q=0}
+            last_tok=i
+            i += 1
+            continue
+        }
+        if ch =? b'\'' or ch =? b'"' {q=ch; last_tok=i; i += 1; continue}
+        if ch =? b'#' {
+            loop i <? n and bytes[i] not=? b'\n' {i += 1}
+            if depth =? 0 {break}
+            continue
+        }
+        if ch =? b'(' or ch =? b'[' or ch =? b'\{' {depth += 1; last_tok=i; i += 1; continue}
+        if depth >? 0 and (ch =? b')' or ch =? b']' or ch =? b'}') {depth -= 1; last_tok=i; i += 1; continue}
+        if depth =? 0 and (ch =? b'\n' or ch =? b';') {break}
+        if ch not=? b' ' and ch not=? b'\t' and ch not=? b'\r' {last_tok=i}
+        i += 1
+    }
+    if last_tok >=? body_start and last_tok <? aoff {
+        return [1 1 line_col(mkpos(f last_tok))[0]]
+    }
+    [0 0 0]
+}
+# Scope-ended note when a name resolved to a global (or failed to resolve) while a local
+# of the same name ended earlier in this function.
+ended_local_scope_note=(nm:HintWord at:HintWord):>string=>$unsafe {
+    if cx <? 0 {return ""}
+    let inst=HintWord(ctxs[cx].inst)
+    let l=locals.length - 1
+    loop l >? 0 {
+        if HintWord(locals.ptr[l].name) =? nm and HintWord(locals.ptr[l].owner) =? inst and locals.ptr[l].pos <? at and pos_file(locals.ptr[l].pos) =? pos_file(at) {
+            let [decl_ln _]=line_col(locals.ptr[l].pos)
+            let [is_loop unbraced end_ln]=ended_loop_scope_info(locals.ptr[l].pos at)
+            if is_loop =? 1 {
+                if unbraced =? 1 {
+                    return "`{name_of(nm)}` here is not the loop variable from line {decl_ln}: that loop's unbraced body ended at line {end_ln}."
+                }
+                return "`{name_of(nm)}` here is not the loop variable from line {decl_ln}: that loop ended at line {end_ln}."
+            }
+            return "`{name_of(nm)}` here is not the local from line {decl_ln}: its scope ended before this line."
+        }
+        l -= 1
+    }
+    ""
+}
 # a variable of this name was declared earlier in the function, in a block that has ended
 gone_local_hint=(nm:HintWord at:HintWord):>string=>$unsafe {
     if cx <? 0 {return ""}
@@ -133,6 +311,13 @@ gone_local_hint=(nm:HintWord at:HintWord):>string=>$unsafe {
         if HintWord(locals.ptr[l].name) =? nm and HintWord(locals.ptr[l].owner) =? inst and locals.ptr[l].pos <? at and pos_file(locals.ptr[l].pos) =? pos_file(at) {
             let [ln c]=line_col(locals.ptr[l].pos)
             if parallel_braced_decl(nm locals.ptr[l].pos) {return " (the '{name_of(nm)}' made on line {ln} is inside `parallel \{ ... }`, whose names stay inside; write `parallel ( ... )` to use it after the block)"}
+            let [is_loop unbraced end_ln]=ended_loop_scope_info(locals.ptr[l].pos at)
+            if is_loop =? 1 {
+                if unbraced =? 1 {
+                    return " (`{name_of(nm)}` here is not the loop variable from line {ln}: that loop's unbraced body ended at line {end_ln})"
+                }
+                return " (`{name_of(nm)}` here is not the loop variable from line {ln}: that loop ended at line {end_ln})"
+            }
             return " (the '{name_of(nm)}' made on line {ln} is inside a block that has ended; give it a value before that block to use it here)"
         }
         l -= 1
