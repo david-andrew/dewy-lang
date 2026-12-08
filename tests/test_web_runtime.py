@@ -14,7 +14,13 @@ const vm = require('node:vm');
 
 const scriptPath = process.argv[2];
 const search = process.argv[3] || '';
+const clockStepMs = Number(process.argv[4] || '0');
 const code = fs.readFileSync(scriptPath, 'utf8');
+
+let fakeNow = 0;
+const perfObj = clockStepMs > 0
+  ? { now() { fakeNow += clockStepMs; return fakeNow; } }
+  : performance;
 
 const logDivs = [];
 const consoleLogs = [];
@@ -83,7 +89,7 @@ const sandbox = {
   atob,
   btoa,
   crypto,
-  performance,
+  performance: perfObj,
   Intl,
   setTimeout,
   clearTimeout,
@@ -114,7 +120,9 @@ process.stdout.write(JSON.stringify({
 """
 
 
-def build_and_run_browser(compiler, tmp_path: Path, source: str, *, release: bool = False, search: str = '') -> dict:
+def build_and_run_browser(
+    compiler, tmp_path: Path, source: str, *, release: bool = False, search: str = '', clock_step_ms: int = 0
+) -> dict:
     node = shutil.which('node')
     if node is None:
         pytest.skip('Node is needed to execute the generated web runner')
@@ -135,7 +143,10 @@ def build_and_run_browser(compiler, tmp_path: Path, source: str, *, release: boo
     script_file.write_text('\n'.join(scripts.parts))
     harness = tmp_path / 'harness.cjs'
     harness.write_text(BROWSER_HARNESS)
-    ran = subprocess.run([node, str(harness), str(script_file), search], capture_output=True, text=True, timeout=60, check=False)
+    ran = subprocess.run(
+        [node, str(harness), str(script_file), search, str(clock_step_ms)],
+        capture_output=True, text=True, timeout=60, check=False,
+    )
     assert ran.returncode == 0, ran.stderr
     return json.loads(ran.stdout)
 
@@ -223,3 +234,67 @@ def test_browser_trace_cap_after_collapsing(compiler, tmp_path):
     assert texts[-1] == '    ... and more'
     # 1 panic line + 24 frame lines + 1 "... and more" line = 26 lines
     assert len(texts) == 26
+
+
+def test_browser_watchdog_allows_progress_and_stops_hangs(compiler, tmp_path):
+    # Virtual clock advances 2000 ms per performance.now() call so 3 watchdog checks
+    # without progress cross the 5000 ms threshold immediately, without sleeping.
+    # 1) Pure infinite loop is still caught.
+    stuck = build_and_run_browser(
+        compiler, tmp_path / 'stuck',
+        'main = ():>void => {\n'
+        '    let x:int64<overflow=\'wrap\'> = 0\n'
+        '    loop true { x += 1 }\n'
+        '    printl(x)\n'
+        '}\n',
+        clock_step_ms=2000,
+    )
+    assert stuck['exitCode'] == 101
+    assert any('5 seconds without stopping' in d['text'] for d in stuck['divs'])
+
+    # 2) Long loop printing periodic progress survives past 5 virtual seconds.
+    prog_print = build_and_run_browser(
+        compiler, tmp_path / 'prog_print',
+        'main = ():>void => {\n'
+        '    let acc:int64<overflow=\'wrap\'> = 0\n'
+        '    loop step in [0..6) {\n'
+        '        loop i in [0..1_200_000) { acc += i }\n'
+        '        printl"step={step}"\n'
+        '    }\n'
+        '    printl"done={acc >? 0}"\n'
+        '}\n',
+        clock_step_ms=2000,
+    )
+    assert prog_print['exitCode'] == 0
+    assert prog_print['divs'][-1] == {'text': 'done=true', 'color': ''}
+
+    # 3) Long loop growing wasm memory survives past 5 virtual seconds.
+    prog_grow = build_and_run_browser(
+        compiler, tmp_path / 'prog_grow',
+        'main = ():>void => {\n'
+        '    let chunks:array<array<uint8>> = []\n'
+        '    loop step in [0..6) {\n'
+        '        let b:array<uint8> = fill(uint8(step) 1_200_000)\n'
+        '        chunks.push(b)\n'
+        '    }\n'
+        '    printl"chunks={chunks.length}"\n'
+        '}\n',
+        clock_step_ms=2000,
+    )
+    assert prog_grow['exitCode'] == 0
+    assert prog_grow['divs'] == [{'text': 'chunks=6', 'color': ''}]
+
+    # 4) Infinite printing loop still hits the write-reset cap and stops.
+    spam = build_and_run_browser(
+        compiler, tmp_path / 'spam',
+        'main = ():>void => {\n'
+        '    let i:int64<overflow=\'wrap\'> = 0\n'
+        '    loop true {\n'
+        '        i += 1\n'
+        '        if (i & 262143) =? 0 { printl(i) }\n'
+        '    }\n'
+        '}\n',
+        clock_step_ms=2000,
+    )
+    assert spam['exitCode'] == 101
+    assert any('5 seconds without stopping' in d['text'] for d in spam['divs'])
