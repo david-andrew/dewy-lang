@@ -201,21 +201,22 @@ wit_text=(e0:WitnessNodeWord depth:WitnessNodeWord=0):>string=>$unsafe {
     ""
 }
 
-wit_slice_at=(n:WitnessNodeWord @s:FactState lo:WitnessNodeWord hi:WitnessNodeWord length:WitnessNodeWord checks:array<int64> receiver:WitnessNodeWord lo_node:WitnessNodeWord hi_node:WitnessNodeWord inclusive:bool clamp:bool=false):>void=>{
+wit_slice_at=(n:WitnessNodeWord @s:FactState lo:WitnessNodeWord hi:WitnessNodeWord length:WitnessNodeWord checks:array<int64> receiver:WitnessNodeWord lo_node:WitnessNodeWord hi_node:WitnessNodeWord inclusive:bool clamp:bool=false bytes:bool=false):>void=>{
     wit_plain=true
-    wit_slice_report(n @s lo hi length checks receiver lo_node hi_node inclusive clamp)
+    wit_slice_report(n @s lo hi length checks receiver lo_node hi_node inclusive clamp bytes)
     wit_plain=false
 }
-wit_slice_report=(n:WitnessNodeWord @s:FactState lo:WitnessNodeWord hi:WitnessNodeWord length:WitnessNodeWord checks:array<int64> receiver:WitnessNodeWord lo_node:WitnessNodeWord hi_node:WitnessNodeWord inclusive:bool clamp:bool):>void=>$unsafe {
+wit_slice_report=(n:WitnessNodeWord @s:FactState lo:WitnessNodeWord hi:WitnessNodeWord length:WitnessNodeWord checks:array<int64> receiver:WitnessNodeWord lo_node:WitnessNodeWord hi_node:WitnessNodeWord inclusive:bool clamp:bool bytes:bool):>void=>$unsafe {
     if dir_defer_silent(n true) {return}
     let deferring=dir_will_defer(n true)
     let base=wit_text(receiver)
+    let limit=if base not=? "" {if bytes {"({base} as array<uint8>).length"} else {"{base}.length"}} else {""}
     let start=if lo_node not=? 0 {wit_side(lo lo_node)} else {WitSide(lo 0 "0" false true)}
-    let stop=if hi_node not=? 0 {wit_side(hi hi_node)} else {WitSide(hi 0 (if base not=? "" {"{base}.length"} else {""}) true)}
+    let stop=if hi_node not=? 0 {wit_side(hi hi_node)} else {WitSide(hi 0 limit true)}
     # (an inclusive end stands for the position after it: its text is the end as written)
     if hi_node not=? 0 and inclusive {stop.shift=1}
     let zero=WitSide(fact_constant(@s 0) 0 "0" false true)
-    let size=WitSide(length receiver (if base not=? "" {"{base}.length"} else {""}) true)
+    let size=WitSide(length receiver limit true)
     let pairs:array<[WitSide WitSide]>=[[zero start] [start stop] [stop size]]
     let refuted=checks.contains(0)
     # (what the slice needs, as a check would say it: `start >=? 0`, `xs.length >=? stop`)
