@@ -199,25 +199,10 @@ def test_f12_no_internal_names_in_obligation_corpus(client, tmp_path):
         '}\n'
         'main = () => f"abc"\n'
     )
-    path = tmp_path / 't4.dewy'
-    path.write_text(t4)
-    diags = client.set_text(path.as_uri(), t4, 1)
-    if not diags:
-        # Panic obligations are reported by the idle lowering pass's second publishDiagnostics.
-        while True:
-            msg = client.receive()
-            if msg.get('method') == 'textDocument/publishDiagnostics' and msg.get('params', {}).get('uri') == path.as_uri():
-                diags = msg['params']['diagnostics']
-                break
-    hit = [d for d in diags if 'the open range `0,size..` could run past int64' in d['message']]
-    assert hit, diags
-    for d in diags:
-        assert not INTERNAL_LEAK.search(d['message']), d['message']
-
+    # (t4's open range is now proven bounded by `i <? line.length`, so it reports nothing; the corpus
+    # below still checks every obligation message for internal names.)
     compiler = str(compiler_path())
     corpus = {
-        'open_range': t4,
-        'open_range_runtime_obligations': '$runtime_checks\n' + t4,
         'string_index': 'f = (s:string i:int64) => s[i]\nmain = () => printl(f("abc" 1))\n',
         'string_slice': 'f = (s:string i:int64) => s[i..]\nmain = () => printl(f("abc" 1))\n',
         'array_slice': 'f = (xs:array<int64> a:int64 b:int64) => xs[a..b]\nmain = () => printl(f([1 2 3] 0 1))\n',
@@ -238,17 +223,6 @@ def test_f12_no_internal_names_in_obligation_corpus(client, tmp_path):
             '    $bulletproof=false\n'
             '    printl(relay(3) or_throw)\n'
             '}\n'
-        ),
-        'no_panics_open_range': (
-            '$runtime_checks\n'
-            'f = (line:string):>void & no panics => {\n'
-            '    loop size in 1.. {\n'
-            '        loop i in 0,size.. and i <? line.length {\n'
-            '            if i >? 10 return\n'
-            '        }\n'
-            '    }\n'
-            '}\n'
-            'main = () => f("abc")\n'
         ),
     }
     checked_count = 0
