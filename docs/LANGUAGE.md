@@ -355,10 +355,12 @@ and an explicit discard is silent in both. Under `$no_implicitly_ignored_errors`
 `$bulletproof`) such a statement is an error instead; `or_throw`, handling the failure and
 `f();` stay allowed. See the [design](design/multi_expressions.md).
 
-One bare parameter name may omit the parentheses: `x => x+1`, as in
-`apply(x => x*2 21)`, where the lambda ends at the next argument. The name is
-always the parameter, even when a type has that spelling; annotated parameters
-and result types need the parenthesized form, `(x:int64):>int64 => x+1`.
+One parameter may omit the parentheses, bare or typed and optionally with a
+result type: `x => x+1`, `line:string => line.length`,
+`line:string :> int64 => line.length`, as in `apply(x => x*2 21)`, where the
+lambda ends at the next argument. The name is always the parameter, even when a
+type has that spelling; multiple parameters, defaults, patterns, and `@` place
+parameters use the parenthesized form, `(x:int64 y:int64):>int64 => x+y`.
 
 Unannotated string bindings retain the finite domain of all their literal
 writes, including later writes, loop iterations and shared closure writes.
