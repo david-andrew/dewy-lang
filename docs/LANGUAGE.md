@@ -6170,8 +6170,8 @@ whole graphemes as indexing counts them, so `"x\u0301".trim("x")` keeps its acce
 blank text). Whitespace for `trim`, `trim_start`, `trim_end` and `split` is what
 `is_space` counts, a grapheme at a time: Unicode's spaces such as U+00A0 and
 U+3000 as well as ASCII's, a space with combining marks over it included;
-`text.lines` gives the lines without their breaks (a final break adds no empty
-line), `text.chars` its graphemes (as `graphemes(text)`), `text.count(part)` the
+`text.lines` gives the lines without their `\n` or `\r\n` breaks (a lone `\r` stays in
+the text; a final break adds no empty line), `text.chars` its graphemes (as `graphemes(text)`), `text.count(part)` the
 nonoverlapping occurrences and `text.is_empty` whether it has none (when it is
 false, `text.length` is positive).
 `text.is_alpha`, `.is_digit`, `.is_space` and `.is_alnum` are true when the text is nonempty and every Unicode grapheme belongs to that class; combining marks follow their leading character.
