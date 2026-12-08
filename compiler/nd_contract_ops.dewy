@@ -885,14 +885,23 @@ fact_nd_make=(n:NdWord @s:FactState dims:array<int64> data:NdWord=0 result_type:
         }
         if b.lo not=? b.hi or b.lo <? 0 or math_word_overflow(2 count b.lo) {known=false} else if known {count *= b.lo}
     }
+    let res_gpu=is_gpu_array(representation_type(fact_terms[result].type))
     if known or zero {
-        let length=fact_nd_data_length(@s result)
         let extent=if zero {0} else {count}
-        fact_set_bound(@s length FactBound(extent extent))
+        if res_gpu {
+            if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(result intern("n") false fact_constant(@s extent)))}
+        } else {
+            let length=fact_nd_data_length(@s result)
+            fact_set_bound(@s length FactBound(extent extent))
+        }
     }
     else if frees =? 1 and count =? 1 and s.projections.length <? FACT_CAP {
-        let storage=fact_project(@s result intern("data") false mk_array(nd_elem(representation_type(fact_terms[result].type))))
-        if fact_projection_find(s storage (-1) false) <? 0 {fact_add_projection(@s FactProjection(storage (-1) false free))}
+        if res_gpu {
+            fact_add_projection(@s FactProjection(result intern("n") false free))
+        } else {
+            let storage=fact_project(@s result intern("data") false mk_array(nd_elem(representation_type(fact_terms[result].type))))
+            if fact_projection_find(s storage (-1) false) <? 0 {fact_add_projection(@s FactProjection(storage (-1) false free))}
+        }
     }
     result
 }

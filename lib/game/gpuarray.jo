@@ -654,6 +654,85 @@ when TARGET != "wasm":
 
 __gpu_compact_int[T] = (xs: T[]) -> GpuArray[__GpuInt]: gpu(__gpu_words_signed(xs))
 
+# ---------------- matrix products ----------------
+struct __GvkMatMulF:
+    a: GpuBuffer[f32]
+    b: GpuBuffer[f32]
+    c: GpuBuffer[f32]
+    ar: i32
+    ac: i32
+    bc: i32
+__gvk_matmul_f = (id: ivec2, u: __GvkMatMulF):
+    col = int(id.x)
+    row = int(id.y)
+    if col < 0 or row < 0 or col >= int(u.bc) or row >= int(u.ar): return
+    acc = f32(0)
+    ac = int(u.ac)
+    bc = int(u.bc)
+    arow = row * ac
+    loop k in [0..ac):
+        acc += u.a[arow + k] * u.b[k * bc + col]
+    u.c[row * bc + col] = acc
+
+struct __GvkMatMulI:
+    a: GpuBuffer[__GpuInt]
+    b: GpuBuffer[__GpuInt]
+    c: GpuBuffer[__GpuInt]
+    ar: i32
+    ac: i32
+    bc: i32
+__gvk_matmul_i = (id: ivec2, u: __GvkMatMulI):
+    col = int(id.x)
+    row = int(id.y)
+    if col < 0 or row < 0 or col >= int(u.bc) or row >= int(u.ar): return
+    acc = __GpuInt(0)
+    ac = int(u.ac)
+    bc = int(u.bc)
+    arow = row * ac
+    loop k in [0..ac):
+        acc += u.a[arow + k] * u.b[k * bc + col]
+    u.c[row * bc + col] = acc
+
+(*) = (a: GpuArray[f32], b: GpuArray[f32]) -> GpuArray[f32]:
+    if a.shape.len() != 2: panic("rows expects a 2-D array, got shape {__shape_str(a.shape)}")
+    if b.shape.len() != 2: panic("rows expects a 2-D array, got shape {__shape_str(b.shape)}")
+    ar = a.shape[0]
+    ac = a.shape[1]
+    br = b.shape[0]
+    bc = b.shape[1]
+    if ac != br: panic("matrix product of {ar}x{ac} and {br}x{bc}: inner sizes differ")
+    when TARGET != "wasm":
+        if a.tex != 0 and b.tex != 0 and __gpu_vk and ar <= 65535 * 8 and bc <= 65535 * 8 and ac <= 0x7FFFFFFF:
+            out = __gpu_alloc_n([] as f32[], [ar, bc], ar * bc)
+            if ar > 0 and bc > 0:
+                k = compute(__gvk_matmul_f)
+                ba = GpuBuffer[f32](__gvk[a.tex].addr, a.n, 0, null, fill(u8(0), 1))
+                bb = GpuBuffer[f32](__gvk[b.tex].addr, b.n, 0, null, fill(u8(0), 1))
+                bc_buf = GpuBuffer[f32](__gvk[out.tex].addr, out.n, 0, null, fill(u8(0), 1))
+                dispatch(k, ivec2(i32(bc), i32(ar)), __GvkMatMulF(ba, bb, bc_buf, i32(ar), i32(ac), i32(bc)))
+            return out
+    gpu(cpu(a) * cpu(b))
+
+(*) = (a: GpuArray[__GpuInt], b: GpuArray[__GpuInt]) -> GpuArray[__GpuInt]:
+    if a.shape.len() != 2: panic("rows expects a 2-D array, got shape {__shape_str(a.shape)}")
+    if b.shape.len() != 2: panic("rows expects a 2-D array, got shape {__shape_str(b.shape)}")
+    ar = a.shape[0]
+    ac = a.shape[1]
+    br = b.shape[0]
+    bc = b.shape[1]
+    if ac != br: panic("matrix product of {ar}x{ac} and {br}x{bc}: inner sizes differ")
+    when TARGET != "wasm":
+        if a.tex != 0 and b.tex != 0 and __gpu_vk and ar <= 65535 * 8 and bc <= 65535 * 8 and ac <= 0x7FFFFFFF:
+            out = __gpu_alloc_n([] as __GpuInt[], [ar, bc], ar * bc)
+            if ar > 0 and bc > 0:
+                k = compute(__gvk_matmul_i)
+                ba = GpuBuffer[__GpuInt](__gvk[a.tex].addr, a.n, 0, null, fill(u8(0), 1))
+                bb = GpuBuffer[__GpuInt](__gvk[b.tex].addr, b.n, 0, null, fill(u8(0), 1))
+                bc_buf = GpuBuffer[__GpuInt](__gvk[out.tex].addr, out.n, 0, null, fill(u8(0), 1))
+                dispatch(k, ivec2(i32(bc), i32(ar)), __GvkMatMulI(ba, bb, bc_buf, i32(ar), i32(ac), i32(bc)))
+            return out
+    gpu(cpu(a) * cpu(b))
+
 # ---------------- boolean mask indexing ----------------
 struct __GvkMaskSetF:
     src: GpuBuffer[f32]
