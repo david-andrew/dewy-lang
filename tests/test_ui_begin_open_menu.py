@@ -8,6 +8,7 @@ import pytest
 from tests.support import compiler  # noqa: F401
 
 SOURCE = '''$runtime_checks
+import game
 
 menu=():>void=>{
     ui_begin("first" vec2(0 0))

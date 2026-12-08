@@ -564,6 +564,7 @@ def test_core_exact_float_conversions(compiler, tmp_path, target, release):
     expected = ['|'.join(map(str, bits(Fraction(v.numerator))+bits(v))) for v in values]
     source = tmp_path / 'conversions.dewy'
     source.write_text((RUNTIME_CHECKS) + ('''from rational import rational
+from p"@lib/core/math.jo" import (f32_bits f64_bits)
 main=():>void=>{
 let input=$include_bytes(p"cases.txt") as string|none
 if input is? none panic("invalid test data")
@@ -626,7 +627,7 @@ def test_core_magnitude_reference(compiler, tmp_path, target, release):
 
     rows = '\n'.join('[' + ' '.join(str(bits(v)) for v in values) + ']' for values in cases)
     source = tmp_path / 'magnitudes.dewy'
-    source.write_text((RUNTIME_CHECKS) + ('let rows:array<array<uint64>>=[\n' + rows + '''\n]
+    source.write_text((RUNTIME_CHECKS) + ('from p"@lib/core/math.jo" import (f64_bits f64_from_bits)\nlet rows:array<array<uint64>>=[\n' + rows + '''\n]
 main=():>void=>exit(entry()) entry=()=>{
 loop words in rows {
 let values=[loop word in words f64_from_bits(word)]
@@ -2378,7 +2379,8 @@ def test_core_numeric_array_vectors(compiler, tmp_path, release):
     if platform.machine().lower() not in ('x86_64', 'amd64'):
         pytest.skip('AVX2/SSE2 code generation targets native x86-64')
     source = tmp_path / 'vectors.dewy'
-    source.write_text((RUNTIME_CHECKS) + ('''looped=<T>(a:array<T> b:array<T>):>array<T>=>[loop i in [0..a.length) a[i]*2.0+b[i]*0.5+1.0]
+    source.write_text((RUNTIME_CHECKS) + ('''from p"@lib/core/math.jo" import (f32_bits f64_bits f32_from_bits f64_from_bits)
+looped=<T>(a:array<T> b:array<T>):>array<T>=>[loop i in [0..a.length) a[i]*2.0+b[i]*0.5+1.0]
 valued=<T>(a:array<T> b:array<T>):>array<T>=>[loop i in 0.. and x in a x*2.0+b[i]*0.5+1.0]
 mapped=<T>(a:array<T>):>array<T>=>[loop x in a x*2.5+1.0]
 fused=<T>(a:array<T> b:array<T>):>array<T>=>a .* 2.0 .+ b .* 0.5 .+ 1.0
@@ -2602,7 +2604,7 @@ def test_core_rollback_model(compiler, tmp_path, target, release):
     ('input=():>int64=>if key_down(Key.space) 1 else 0\ntick=(state:int64 _inputs:array<int64>)=>state+input()', '@tick', 'int64(0)', 'reads the input'),
     ('helper=(n:int64):>int64=>if n>?0 helper(n-1) else int64(time())\ntick=(state:int64 _inputs:array<int64>)=>state+helper(1)', '@tick', 'int64(0)', 'reads the clock'),
     ('tick=(state:Rng _inputs:array<int64>)=>{state.next_int(0 10); return state}', '@tick', 'rng(7)', None),
-    ('tick=(state:Rng _inputs:array<int64>)=>{let xs=[1 2 3] shuffle(@state @xs) return state}', '@tick', 'rng(7)', None),
+    ('tick=(state:Rng _inputs:array<int64>)=>{let xs=[1 2 3] state.shuffle(@xs) return state}', '@tick', 'rng(7)', None),
     ('tick=(state:int64 _inputs:array<int64>)=>state+(date"2026-01-01" - date"2025-01-01").total_days', '@tick', 'int64(0)', None),
     ('let random_state=rng(7)\ntick=(state:int64 _inputs:array<int64>)=>state+random_state.next_int(0 10)', '@tick', 'int64(0)', "changes the global 'random_state'"),
     ('random=(value:int64)=>value\ntick=(state:int64 _inputs:array<int64>)=>state+random(1)', '@tick', 'int64(0)', None),
@@ -2615,7 +2617,7 @@ def test_core_netplay_tick_warnings(compiler, tmp_path, setup, callback, start, 
     source = tmp_path / 'tick.dewy'
     session = f'let game=netplay.session({start} {callback} players=2 me=0)'
     program = f'{session}\nmain=()=>printl(game.tick+42)' if at_top else f'main=()=>{{{session} printl(game.tick+42)}}'
-    source.write_text((RUNTIME_CHECKS) + (f'import netplay\n{setup}\n{program}'))
+    source.write_text((RUNTIME_CHECKS) + (f'import game\nimport netplay\nfrom p"@lib/core/os.jo" import time\n{setup}\n{program}'))
     flags = ['--release'] if release else []
     built = subprocess.run([compiler, 'build', source, '--target', target_name(target), '-o', tmp_path / 'tick', *flags],
                            capture_output=True, text=True, timeout=30, check=False)
@@ -2774,7 +2776,8 @@ def test_core_reaction_model(compiler, tmp_path, target, release):
     model = Path(__file__).resolve().parents[1] / 'examples/reaction_model.dewy'
     shutil.copy2(model, tmp_path)
     source = tmp_path / 'reaction_test.dewy'
-    source.write_text((RUNTIME_CHECKS) + ('''from p"reaction_model.dewy" import fresh, paint, advance
+    source.write_text((RUNTIME_CHECKS) + ('''from p"@lib/core/rt.jo" import alloc_count
+from p"reaction_model.dewy" import fresh, paint, advance
 simulate=()=>{
 let field=fresh(8 6) let saved=field
 paint(@field 4 3 1)
@@ -2913,8 +2916,8 @@ fetch=(tex:Texture uv:vec2):>vec4=>sample(tex uv)
 fragment=(i:Output u:Uniform):>vec4=>fetch(u.surface.tex i.uv)*u.surface.tint
 """
         pair = '@vertex @fragment'
-    body += f"""main=():>void=>exit(entry()) entry=()=>{{let source=shader({pair})
-write_text("shader.vert" source.vs); write_text("shader.frag" source.fs); return 0}}
+    body = 'import game\n' + body + f"""main=():>void=>exit(entry()) entry=()=>{{let source=shader({pair})
+Path("shader.vert").write_text(source.vs); Path("shader.frag").write_text(source.fs); return 0}}
 """
     source = tmp_path / 'shaders.dewy'
     source.write_text(body)
@@ -3173,9 +3176,9 @@ def test_core_repl_imports(compiler, tmp_path):
 
 
 def test_core_repl_failed_import(compiler, tmp_path):
-    (tmp_path / 'gate.dewy').write_text('if not file_exists("ready") panic("retry import")\n'
+    (tmp_path / 'gate.dewy').write_text('if not Path("ready").exists panic("retry import")\n'
                                        'let answer=42\n')
-    text = ('import gate as g\ng.answer\nwrite_text("ready" "yes") isnt? error\n'
+    text = ('import gate as g\ng.answer\nPath("ready").write_text("yes") isnt? error\n'
             'import gate as g\ng.answer\n:quit\n')
     ran = run_repl(compiler, text, tmp_path, {**os.environ, 'TMPDIR': str(tmp_path)})
     assert ran.returncode == 0, ran.stdout + ran.stderr
@@ -3318,7 +3321,7 @@ def test_core_new_project(compiler, tmp_path, kind):
 def test_core_platformer_starter_model(compiler, tmp_path, target, release):
     template = Path(__file__).resolve().parents[1] / 'lib/new/dewy/platformer.dewy'
     model = template.read_text().split('# Presentation and live game state.', 1)[0]
-    body = model + r'''
+    body = model.replace('$runtime_checks\n', '$runtime_checks\nimport game\n', 1) + r'''
 main=()=>{
     let map=make_level("........\n........\n........\n........\n########")
     let at=vec2(72 168)
@@ -3448,7 +3451,7 @@ main=()=>{
 def test_core_arcade_starter_model(compiler, tmp_path, target, release):
     template = Path(__file__).resolve().parents[1] / 'lib/new/dewy/arcade.dewy'
     model = template.read_text().split('# Presentation and live game state.', 1)[0]
-    body = model + r'''
+    body = model.replace('$runtime_checks\n', '$runtime_checks\nimport game\n', 1) + r'''
 main=()=>{
     let game=fresh(42)
     let saved=game
@@ -3874,8 +3877,9 @@ main = ():
 @pytest.mark.parametrize('target', ['native', 'wasm'])
 @pytest.mark.parametrize('release', [False, True], ids=['debug', 'release'])
 def test_core_streaming_graphemes(compiler, tmp_path, target, release):
+    (tmp_path / 'raw_str.jo').write_text('raw_str = (b: u8[]) -> str: str_from_bytes(b)\n')
     source = tmp_path / 'stream.dewy'
-    source.write_text(('$runtime_checks\n\n') + ('''let calls:int64=0
+    source.write_text(('$runtime_checks\nfrom p"@lib/core/rt.jo" import alloc_count\nfrom p"raw_str.jo" import raw_str\n\n') + ('''let calls:int64=0
 let shared="abc"
 input=()=>{calls+=1 return shared}
 replace=()=>{shared="changed" return "12"}
@@ -3883,7 +3887,7 @@ first=(text:string):>string=>{loop c in text return c return ""}
 main=():>void=>exit(entry()) entry=()=>{
     let before=alloc_count()
     {
-        let large=repeat("a" 20000)
+        let large="a".repeat(20000)
         let ready=alloc_count()
         loop c in large {
             # A loop keeps one cluster, not an array of 20,000 cluster strings.
@@ -3912,7 +3916,7 @@ main=():>void=>exit(entry()) entry=()=>{
         if count not=? 2 return 8
         if first("") not=? "" or first("🙂x") not=? "🙂" return 9
         # Foreign bytes are checked as visited; an untouched tail is not scanned.
-        let bad_tail=str_from_bytes([97 98 99 255] as array<uint8>)
+        let bad_tail=raw_str([97 98 99 255] as array<uint8>)
         if first(bad_tail) not=? "a" return 10
         loop i in [0..100) {if first(large) not=? "a" return 11}
         if alloc_count()-ready >? 25 return 12
@@ -3955,7 +3959,8 @@ def test_core_embedded_png(compiler, tmp_path, release, target):
                       + chunk(b'IDAT', zlib.compress(bytes([0, 42, 0, 0, 255])))
                       + chunk(b'IEND', b''))
     source = tmp_path / 'image.dewy'
-    source.write_text((RUNTIME_CHECKS) + ('''$include_bytes(p"pixel.png") as pixel
+    source.write_text((RUNTIME_CHECKS) + ('''import game
+$include_bytes(p"pixel.png") as pixel
 main=():>void=>exit(entry()) entry=()=>{let image=load_image(pixel)
 return if image.width =? 1 and image.height =? 1 and image.pixels.length =? 4 image.pixels[0] as int64 else 1}
 '''))
@@ -5581,13 +5586,15 @@ def test_core_text_case_bytes(compiler, tmp_path, release, target):
         pairs.append((raw, raw.upper(), raw.lower()))
     arrays = [f'[{" ".join("0x\"" + row[k].hex() + "\"" for row in pairs)}]'
               for k in range(3)]
+    (tmp_path / 'raw_str.jo').write_text('raw_str = (b: u8[]) -> str: str_from_bytes(b)\n')
     source = tmp_path / 'case-bytes.dewy'
-    source.write_text((RUNTIME_CHECKS) + ('''main=():>void=>{
+    source.write_text((RUNTIME_CHECKS) + ('''from p"raw_str.jo" import raw_str
+main=():>void=>{
 let inputs:array<array<uint8>>=INPUTS
 let uppers:array<array<uint8>>=UPPERS
 let lowers:array<array<uint8>>=LOWERS
 loop i in [0..inputs.length) {
-    let text=str_from_bytes(inputs[i])
+    let text=raw_str(inputs[i])
     let saved=text
     let hi=upper(text)
     let lo=lower(text)
@@ -5863,8 +5870,9 @@ def test_core_grapheme_length_blocks(compiler, tmp_path, release, target):
 
 @pytest.mark.parametrize('prefix', [0, 7, 8, 15, 16, 31, 32, 65])
 def test_core_grapheme_length_invalid_tail(compiler, tmp_path, prefix):
+    (tmp_path / 'raw_str.jo').write_text('raw_str = (b: u8[]) -> str: str_from_bytes(b)\n')
     source = tmp_path / 'invalid.dewy'
-    source.write_text('main=():>void=>{let text=str_from_bytes([' + '97 '*prefix +
+    source.write_text('from p"raw_str.jo" import raw_str\nmain=():>void=>{let text=raw_str([' + '97 '*prefix +
                       '226 130]) exit(text.length & 255)}\n')
     binary = tmp_path / 'invalid'
     built = subprocess.run([compiler, 'build', source, '-o', binary],

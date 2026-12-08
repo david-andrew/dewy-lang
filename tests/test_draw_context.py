@@ -54,7 +54,7 @@ def test_draw_context_rejects_outside_paths(compiler, name):
 
 def test_draw_context_deferred_check_still_traps(compiler, tmp_path):
     path = tmp_path / 'outside.dewy'
-    path.write_text('$runtime_checks\ncircle(vec2(100 100) 20 RED)\n')
+    path.write_text('import game\n$runtime_checks\ncircle(vec2(100 100) 20 RED)\n')
     checked = invoke(compiler, path, 'check', '--obligations')
     assert checked.returncode == 0, checked.stdout + checked.stderr
     assert 'drawing runs only inside runtime-invoked draw' in checked.stdout

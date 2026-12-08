@@ -118,7 +118,7 @@ demand_result = () -> str:
     __demand_order
 ''')
     source = tmp_path / 'main.dewy'
-    source.write_text('printl("{demand_result()} {demand_pick(2)}")\n')
+    source.write_text('import game\nprintl("{demand_result()} {demand_pick(2)}")\n')
     binary = tmp_path / 'program'
     env = dict(os.environ, DEWY_CORE_LIB=str(library))
     run([compiler, 'build', source, '-o', binary], env=env)

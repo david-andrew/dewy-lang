@@ -22,6 +22,7 @@ from p"errors.jo" import (nominal_ready)
 from p"module_paths.dewy" import (missing_module_hint module_search_stems package_file package_name use_path)
 from p"pkg.jo" import (pkg_dirs pkg_errs)
 from p"pkg_ops.dewy" import (pkg_main)
+from p"prelude.jo" import (prelude_game_allowed)
 from p"source_warnings.dewy" import (warn)
 from p"util.jo" import (files name_of pos_in_lib)
 from p"watch_ops.dewy" import (watch_missing_input)
@@ -133,6 +134,15 @@ register_decls=(m:ModuleDeclWord decls:array<int64>):>void=>$unsafe {
             scope_add_module(m name 'const_' ModuleDeclWord(globals.length) - 1 d);
         } else if kind =? 'import_' {
             let rel=name_of(ModuleDeclWord(node_sval(nodes[d].op_ext)))
+            if rel =? "game" and node_aux2(nodes[d].op_ext) =? 0 and nodes[d].aux =? 0 and pkg_dirs.get("game") =? none and pkg_errs.get("game") =? none {
+                let file=ModuleDeclWord(modules[m].file)
+                let stems=module_search_stems(modules[m].dir lib_dir rel)
+                if module_source(stems[0] files[file].is_dewy files[file].path true true) =? "" {
+                    let ga=@prelude_game_allowed
+                    ga=true
+                    continue
+                }
+            }
             let path=registration_import_path(m d rel)
             if path =? "{lib_dir}/bigint.dewy" and not starts_with(name_of(ModuleDeclWord(nodes[d].name)) "$") and files[ModuleDeclWord(modules[m].file)].is_dewy and not pos_in_lib(nodes[d].pos) {
                 fatal(nodes[d].pos "`bigint` is built in, so there is nothing to import: `let n:bigint = 2^100`, and `int(text)` reads decimal text (or `int(text base=16)`, from 2 to 36)")

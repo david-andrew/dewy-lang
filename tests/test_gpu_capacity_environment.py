@@ -76,7 +76,7 @@ def test_input_end_reports_and_exits(compiler, tmp_path):
 
 @pytest.mark.skipif(sys.platform != 'linux', reason='Vulkan slot allocator is native Linux')
 def test_texture_slots_exhaust_before_driver_call(compiler, tmp_path):
-    (tmp_path / 'main.dewy').write_text('main=()=>{\n__vk_slot_next=__VK_MAX_TEXTURES\nprintl(__vk_slot_new())\n}\n')
+    (tmp_path / 'main.dewy').write_text('import game\nmain=()=>{\n__vk_slot_next=__VK_MAX_TEXTURES\nprintl(__vk_slot_new())\n}\n')
     ran = invoke(compiler, tmp_path, '--internal-library-names', 'run', 'main.dewy', DEWY_NO_GPU='1')
     assert ran.returncode == 1, ran.stdout + ran.stderr
     assert ran.stdout == '' and ran.stderr == 'fatal: too many textures (at most 16384)\n', ran.stdout + ran.stderr

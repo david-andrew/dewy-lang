@@ -8,6 +8,7 @@ from p"checker_home_index.dewy" import (home_add)
 from p"checker_state.dewy" import (SK cs_prelude_syms_n cs_prelude_syms_p cs_prelude_ver)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"prelude_ops.dewy" import (prelude_decl_before)
+from p"prelude.jo" import (prelude_game_allowed)
 from p"source_queries.dewy" import (pos_str)
 from p"util.jo" import (name_of)
 
@@ -86,6 +87,7 @@ scope_add_module=(m:ModuleNameWord name:ModuleNameWord kind:SK r:ModuleNameWord 
     ml_bump_name(name)
     let is_pre=modules.ptr[m].is_prelude
     let is_dp=not is_pre and m <? mod_bits.length and (mod_bits.ptr[m] & 4) not=? 0
+    let is_game_only=is_pre and not prelude_game_allowed and m <? mod_bits.length and (mod_bits.ptr[m] & 8) not=? 0
     let ex:ModuleNameWord=0
     if is_pre {
         if name <? prelude_syms.length {ex=ModuleNameWord(prelude_syms.ptr[name])}
@@ -106,7 +108,8 @@ scope_add_module=(m:ModuleNameWord name:ModuleNameWord kind:SK r:ModuleNameWord 
     if ex not=? 0 {
         if syms.ptr[ex].kind =? 'fns' and kind =? 'fns' {
             let s=new_sym(name kind r decl)
-            if decl not=? 0 and (is_pre or is_dp) {syms.ptr[s].surface=ModuleNameI32(dewy_surface(name decl))}
+            if is_game_only {syms.ptr[s].surface=ModuleNameI32(2)}
+            else if decl not=? 0 and (is_pre or is_dp) {syms.ptr[s].surface=ModuleNameI32(dewy_surface(name decl))}
             if is_pre {
                 let prev:ModuleNameWord=0
                 let e=ex
@@ -131,7 +134,8 @@ scope_add_module=(m:ModuleNameWord name:ModuleNameWord kind:SK r:ModuleNameWord 
         }
     }
     let s=new_sym(name kind r decl)
-    if kind =? 'fns' and decl not=? 0 and (is_pre or is_dp) {syms.ptr[s].surface=ModuleNameI32(dewy_surface(name decl))}
+    if is_game_only {syms.ptr[s].surface=ModuleNameI32(2)}
+    else if kind =? 'fns' and decl not=? 0 and (is_pre or is_dp) {syms.ptr[s].surface=ModuleNameI32(dewy_surface(name decl))}
     if is_pre {prelude_bind(name s)}
     else {
         bind_module_name(m name s)
