@@ -1034,7 +1034,13 @@ xe_binary_slow=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
     if not is_cmp and expected not=? 0 {
         let tp0=(((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>)
         let ek=if (XEWord(tp0[expected].flags) & 1) =? 0 {tp0[expected].kind} else {xe_kind_of(expected)}
-        if ek =? 'int_' or ek =? 'float_' or ek =? 'vec' {hint=expected}
+        if ek =? 'int_' or ek =? 'float_' or ek =? 'vec' {
+            let ak=np[a].kind
+            if ek =? 'int_' and (ak =? 'if_' or ak =? 'iflet' or ak =? 'match_' or ak =? 'coalesce' or ak =? 'block') and xe_dewy_at(nd[0].pos) {
+                let pex=if (XEWord(tp0[expected].flags) & 1) =? 0 {expected} else {tu_prune(expected)}
+                if pex =? xe_math_int[0] or tp0[pex].st not=? 0 {hint=expected}
+            } else {hint=expected}
+        }
         else if ek =? 'quantity' {hint=binary_quantity_hint(expected)}
     }
     if (op =? 69 or op =? 70) and xe_watch[0].decimal_adapted >? 0 {xe_decimals(a b); np=(((xe_nodes as ptr<ptr<uint8>>)[0] + 24) as ptr<Node>); nd=np + n}
@@ -1105,11 +1111,15 @@ xe_binary_slow=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
         let h:XEWord=0
         let tk=tp[ta].kind
         if (XEWord(np[a].flags) & 256) =? 0 and not is_shift and (tk =? 'int_' or tk =? 'float_') {
-            h=ta
-            # (exact_potential is pure: the cheaper test first)
-            if is_cmp and (bk =? 'int_lit' or bk =? 'unary') {
-                let akp=np[a].kind
-                if (akp =? 'binary' or akp =? 'unary' or akp =? 'intrinsic' or akp =? 'conv' or akp =? 'if_' or akp =? 'iflet' or akp =? 'coalesce' or akp =? 'match_' or akp =? 'block' or akp =? 'exprstmt') and exact_potential(a) {h=if xe_flag(b 2097152) {xe_u64_type[0]} else {xe_int_type[0]}}
+            if tk =? 'int_' and ta not=? xe_math_int[0] and tp[ta].st =? 0 and (bk =? 'if_' or bk =? 'iflet' or bk =? 'match_' or bk =? 'coalesce' or bk =? 'block') and xe_dewy_at(np[n].pos) {
+                h=0
+            } else {
+                h=ta
+                # (exact_potential is pure: the cheaper test first)
+                if is_cmp and (bk =? 'int_lit' or bk =? 'unary') {
+                    let akp=np[a].kind
+                    if (akp =? 'binary' or akp =? 'unary' or akp =? 'intrinsic' or akp =? 'conv' or akp =? 'if_' or akp =? 'iflet' or akp =? 'coalesce' or akp =? 'match_' or akp =? 'block' or akp =? 'exprstmt') and exact_potential(a) {h=if xe_flag(b 2097152) {xe_u64_type[0]} else {xe_int_type[0]}}
+                }
             }
         }
         if not a_literal and b_literal {h=xe_literal_hint(b ta op h)}
