@@ -6166,7 +6166,7 @@ that end when it has it (once), and the text unchanged otherwise.
 `text.trim(chars)` drops any of the graphemes in `chars` from both ends instead,
 whole graphemes as indexing counts them, so `"x\u0301".trim("x")` keeps its accented `x`),
 `text.split(sep)` gives the pieces between separators (`"a,,b".split(",")` is
-`["a" "" "b"]`) and `text.split` the words between runs of whitespace (none for
+`["a" "" "b"]`, and `""` splits into extended grapheme clusters) and `text.split` the words between runs of whitespace (none for
 blank text). Whitespace for `trim`, `trim_start`, `trim_end` and `split` is what
 `is_space` counts, a grapheme at a time: Unicode's spaces such as U+00A0 and
 U+3000 as well as ASCII's, a space with combining marks over it included;
