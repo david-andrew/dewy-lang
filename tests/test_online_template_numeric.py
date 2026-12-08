@@ -21,7 +21,7 @@ main=()=>{
     let same=true
     loop i in [0..40) {
         let n=int64(i)
-        if hash(int(n)*2) not=?hash(n*2) or hash(int(n)*2+1) not=?hash(n*2+1) same=false
+        if (int(n)*2).hash not=?(n*2).hash or (int(n)*2+1).hash not=?(n*2+1).hash same=false
     }
     printl(same)
     let before=Game[coin=vec2(400 360)]
@@ -30,7 +30,7 @@ main=()=>{
     printl(after.players[0].score)
     printl(after.taken)
     printl(after.players[0].pos=?vec2(406 360))
-    printl(after.coin=?vec2(float32(100+int64(hash(int64(2))%1080)) float32(100+int64(hash(int64(3))%520))))
+    printl(after.coin=?vec2(float32(100+int64(int64(2).hash%1080)) float32(100+int64(int64(3).hash%520))))
 }
 '''
     path = tmp_path / 'model.dewy'

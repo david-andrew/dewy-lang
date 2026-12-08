@@ -12,6 +12,7 @@ pytestmark = pytest.mark.nightly
 DRIVER = RESOLVER.split('main = ():')[0] + r'''
 last_checked = 0
 secret_reveal_name = 2
+secret_hash_name = 3
 secret_checks: {int: bool}
 secret_compares: {int: bool}
 check_result = 0
@@ -131,7 +132,7 @@ for module, names in {
     'ast.jo': ('nodes',),
     'types.jo': ('types', 'T_BOOL', 'T_MATH_INT', 'T_NEVER'),
     'expr.jo': ('last_checked',),
-    'secrets.jo': ('secret_reveal_name', 'secret_checks', 'secret_compares'),
+    'secrets.jo': ('secret_reveal_name', 'secret_hash_name', 'secret_checks', 'secret_compares'),
 }.items():
     for name in names:
         declaration = re.search(r'(?m)^' + name + r'\s*[:=][^\n]*\n', DRIVER)

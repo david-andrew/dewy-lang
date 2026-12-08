@@ -5596,8 +5596,8 @@ let lowers:array<array<uint8>>=LOWERS
 loop i in [0..inputs.length) {
     let text=raw_str(inputs[i])
     let saved=text
-    let hi=upper(text)
-    let lo=lower(text)
+    let hi=text.upper
+    let lo=text.lower
     if bytes(hi) not=? uppers[i] exit(1)
     if bytes(lo) not=? lowers[i] exit(2)
     if bytes(text) not=? inputs[i] or saved not=? text exit(3)

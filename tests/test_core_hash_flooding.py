@@ -85,7 +85,7 @@ main=()=>{
     loop i in [0..50) {d["k{(i*37)%50}"]=i}
     let keys:array<string>=[]
     loop k in d.keys() {keys.push(k)}
-    printl"{hash(12345)} {hash("abc")} {hash(P[1 "x"])} {keys[0]} {keys[1]} {keys[49]}"
+    printl"{(12345).hash} {"abc".hash} {P[1 "x"].hash} {keys[0]} {keys[1]} {keys[49]}"
 }
 '''
 

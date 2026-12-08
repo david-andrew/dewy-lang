@@ -175,7 +175,7 @@ printl("one two  three".split)
 printl("x\ny\n".lines)
 printl("banana".count("an"))
 printl("file.txt".remove_suffix(".txt"))
-printl(upper("straße"))
+printl("straße".upper)
 printl("a-b-c".replace("-" "+"))
 ```
 

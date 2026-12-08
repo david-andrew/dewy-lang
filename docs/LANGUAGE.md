@@ -5028,14 +5028,14 @@ Anything else that would use a secret as its `T` is a compile error that names
 - a `secret<T>` where a `T` is wanted (a binding, an argument, a result, a
   condition);
 - `s as T`;
-- members and methods other than `reveal` (`s.length`);
+- members and methods other than `reveal` and `hash` (`s.length`);
 - indexing and iteration.
 
 Operators work on the values. Equality (`=?`, `not=?`) gives a plain `bool`,
 deliberately revealing one bit. Ordering (`<?`, `<=?`, `>?`, `>=?`) gives
 `secret<bool>`; use `.reveal` to branch on it.
 Arithmetic, the other binary operators and unary `-` give a secret of the
-result, as `k + 1` or `k += 1` does. `hash(s)` is a secret too; the `hash` of a
+result, as `k + 1` or `k += 1` does. `s.hash` is a secret too; the `hash` of a
 container holding secrets is not available yet. Secrets can be dictionary keys
 and set members, and they work in generic code.
 
@@ -6147,11 +6147,11 @@ In `loop i in 0.. and c in line`, `i` is the grapheme index of `c`. The compiler
 can prove `line[i]` and `line[i..]` are in bounds while `line` holds the loop's
 input snapshot.
 
-`upper(text)` and `lower(text)` (also `text.upper` and `text.lower`)
+`text.upper` and `text.lower`
 return independent strings using Unicode's default full case mapping (as
 Python's `str.upper` and `str.lower`, locale-free), so a result may be longer or
-shorter than the text: `upper("café")` is `"CAFÉ"`, `upper("straße")` is
-`"STRASSE"`, `lower("İ")` is `"i̇"` and `upper("ǅ")` is `"Ǆ"`. A capital sigma that
+shorter than the text: `"café".upper` is `"CAFÉ"`, `"straße".upper` is
+`"STRASSE"`, `"İ".lower` is `"i̇"` and `"ǅ".upper` is `"Ǆ"`. A capital sigma that
 ends a word lowers to `ς`. Unmapped characters and malformed UTF-8 bytes are
 preserved; these byte-oriented transformations do not perform grapheme validation.
 `text.startswith(prefix)` and `text.endswith(suffix)` test the ends of a string.
