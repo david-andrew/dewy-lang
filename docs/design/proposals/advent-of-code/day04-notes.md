@@ -1,6 +1,6 @@
 # Advent of Code day 4 part 1: notes (David, 2026-12-07)
 
-Solution: [day04-solution.dewy](day04-solution.dewy).
+Solution (parts 1 and 2; part 2 raised no new issues): [day04-solution.dewy](day04-solution.dewy).
 
 ```dewy
 minprogsize = line:string => {}
