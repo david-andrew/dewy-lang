@@ -1,0 +1,44 @@
+# Time-series sensor statistics and spike detection.
+# Demonstrates: global core reductions (mean, sum, min, max),
+# array transforms as members (.diff, .cumsum, .argsort, .argmax, .sorted),
+# and `import stats` for descriptive statistics.
+
+import stats
+
+Report:type = [
+    count:int64
+    mean_val:float64
+    median_val:float64
+    spread:float64
+    p95:float64
+    peak_index:int64
+    max_jump:float64
+]
+
+analyze = (readings:array<float64 length >? 1>):>Report => {
+    let jumps = abs.(readings.diff)
+    let peak = readings.argmax
+    let top_jump = max(jumps)
+    return Report[
+        count = readings.length
+        mean_val = mean(readings)
+        median_val = stats.median(readings)
+        spread = stats.std_dev(readings)
+        p95 = stats.quantile(readings 0.95)
+        peak_index = peak
+        max_jump = top_jump
+    ]
+}
+
+main = ():>void => {
+    $runtime_checks
+    let raw:array<float64> = [21.1 21.3 21.2 21.5 29.8 21.6 21.4 21.3 21.7 21.5]
+    let report = analyze(raw)
+    let order = raw.argsort
+    let running = raw.cumsum
+    let [bins edges] = stats.histogram(raw 4)
+    printl"n={report.count} mean={fmt'.2f'(report.mean_val)} median={fmt'.2f'(report.median_val)} sd={fmt'.2f'(report.spread)}"
+    printl"p95={fmt'.2f'(report.p95)} peak@{report.peak_index} max_jump={fmt'.2f'(report.max_jump)}"
+    printl"top3 indices={order[end-2..]} cumulative_end={fmt'.1f'(running.last)}"
+    printl"histogram bins={bins} edges={edges}"
+}

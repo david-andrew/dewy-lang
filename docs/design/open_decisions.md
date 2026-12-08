@@ -2719,6 +2719,79 @@ Your 2026-10-23 answer approved `b.read<uint64>(i)` (little-endian). Cold reader
 
 Dogfooded: 10 programs (base64, CRC32, a bytecode VM, a binary header parser, a bitboard, LEB128, hash mixing, a packet header, a tzcnt probe, an emulator's flags), 49 of 50 marks at 5, all running without `$runtime_checks`. Design, cold reads and probes: [proposals/bits/round1.md](proposals/bits/round1.md).
 
+
+### D72. Few global functions: what leaves the prelude
+
+```dewy
+cells = grid.element_count                  # was size(grid): 12 for a 3×4 grid
+dims  = grid.ndim                           # was ndim(grid): 2
+small = linspace(0.0 1.0 6).reshape(2 3)    # was reshape(xs 2 3)
+import linalg
+x = linalg.solve(a b) or_throw              # was solve(a b)
+size = 4                                    # a local named size no longer collides with anything
+```
+
+Your rule from discussion_points.md ("Only in very rare instances will there be globally available functions… Python's `len` absolutely would not qualify"), reaffirmed after day 4 when a loop variable `size` fell out of scope and the error came from the global `size(m)`. An audit found 410 functions visible in every program without an import. Most are leaks (library methods reachable as bare names, Win32 and GPU bindings, the game library in non-game programs); those are being hidden as a fix, since they were never documented as globals. What stays global: math and numeric reductions (`abs min max sin sqrt sum product mean any all dot`), constructors named after types (`zeros ones linspace int64(x)`), `print`/`printl`, structured concurrency (`channel mutex select within race first_ok`) and introspection. These questions cover globals the docs do name.
+
+#### Q1. Element count and dimension count as array members
+
+`m.element_count` replaces `size(m)` (the product of the shape; for 1-D, the same as `.length`); `m.ndim` replaces `ndim(m)`. `.length` stays the shape.
+
+- **Rec:** yes. **Tested cold** (three readers, 3×4 example): `element_count`, `num_elements` and `flat_length` read correctly by all (`element_count` 5, 5, 5); `numel` read correctly at 4, 4, 4; `m.size` read correctly but at 3, 3, 3, with readers unsure between count, shape and bytes. `ndim` and `dim_count` 5, 5, 5; `rank` 4, 3, 3 (two readers flagged matrix rank); `dimensions` and `axes` failed (read as the shape or axis list). `m.count` is out: `xs.count(pred)` exists. **Reversible:** yes.
+
+#### Q2. `reshape`, and the other single-array operations, as members
+
+`xs.reshape(2 3)` (keeping D60's one argument per dimension) chains as `linspace(0.0 1.0 6).reshape(2 3).transpose`, like the existing `m.transpose`, `m.row(i)` and `m.col(j)`. The same applies to `rows`, `cols`, `argmax`, `argmin`, `argsort`, `cumsum` and `diff`: `m.rows`, `xs.argmax`, `xs.cumsum`.
+
+- **Rec:** yes. **Reversible:** yes.
+
+#### Q3. Specialist math behind imports
+
+```dewy
+import linalg
+import stats
+inv    = linalg.inverse(a) or_throw          # also solve, det, trace, outer
+spread = stats.std_dev(readings)              # also median, variance, quantile, percentile, covariance, correlation, histogram
+```
+
+`sum product min max mean any all dot` stay global. This frees `trace`, a common debugging name, and removes a clash between two `histogram` functions.
+
+- **Rec:** yes, with `linalg` and `stats`. **Tested cold:** `linalg` and `linear_algebra` 5, 5, 5; `la` weak (3, 3, 2); `statistics` 5, 5, 5; `stats` correct at 3, 4, 4 (shorter, so recommended anyway); `stat` failed (read as file status). **Reversible:** yes.
+
+#### Q4. JSON, random numbers and child processes behind imports
+
+```dewy
+import json
+import random
+import process
+cfg  = json.read<Config>(raw) or_throw
+roll = random.int(1 7)
+out  = process.capture("/usr/bin/git" ["status"]) or_throw
+```
+
+Like `import csv` (D69). `rng(seed)` (taking an `int` since 12-06) becomes `random.rng(seed)`, and its methods (`r.next_float`) are unchanged. This frees `run`, `spawn`, `capture` and `random` as names. Function names inside each module follow csv's pattern and come back with the implementation.
+
+- **Rec:** yes. **Tested cold:** `json` and `random` 5, 5, 5; `process` 4, 4, 4. **Reversible:** yes. Lock-free queues and atomics (`mpmc`, `spsc`, `atomic`: `import sync`, 4, 4, 4) follow if you agree; `tasks` (4, 3, 4) for `ticker`, `serve` and `pipeline` is weaker and will get its own round.
+
+#### Q5. Standard input on `console`, with no bare `input`
+
+```dewy
+input  = p"input".read_text or_throw         # a common local name, free again
+answer = console.input("Proceed? [y/N] ") or_throw
+```
+
+`print`/`printl` stay the only global console aliases; the readers `input`, `input_int`, `input_float`, `read_line` and `read_stdin` move to `console`.
+
+- **Rec:** yes. **Reversible:** yes.
+
+#### Q6. `born.age` and `char(code)`
+
+`date"2000-02-29".age(on=today)` becomes a `Date` member (freeing `age`), and `char(65)` replaces `chr(65)`, returning `char | OutOfRange` for a value that isn't a Unicode scalar.
+
+- **Rec:** yes. **Reversible:** yes.
+
+Dogfooded: 12 programs (regression, convolution, sensor statistics, a matrix chain, file tools, a config migrator, three AoC-style puzzles, an arcade loop, a worker pipeline), 60 of 60 marks at 5 after one iteration that added `m.is_empty` on N-D arrays (as on every other container). Rarer libraries (`story`, `base64`, `crypto`, save data, OS and memory helpers) are placed in a later round. Audit, cold read and programs: [proposals/prelude-globals/round1.md](proposals/prelude-globals/round1.md).
+
 ---
 
 ## P4: open-ended

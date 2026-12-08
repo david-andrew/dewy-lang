@@ -1,0 +1,56 @@
+# AoC-style sensor/beacon interval merger + shortest path with regex, sets, and Heap.
+# Demonstrates: global `regex`, `set`, `abs`, `min`, `max`, `sum`,
+# and member-only methods on string (`s.find_all`, `s.lines`), array (`xs.sorted`, `xs.first`, `xs.last`),
+# Set (`seen.push`, `seen.contains`), and Heap (`pq.push`, `pq.pop`, `pq.peek`).
+
+Interval:type = [lo:int64 hi:int64]
+
+merge_intervals = (raw:array<Interval>):>array<Interval> => {
+    $runtime_checks
+    if raw.is_empty return []
+    let ordered = raw.sorted(key=(iv) => iv.lo)
+    let out:array<Interval> = [ordered.first]
+    loop iv in ordered[1..] {
+        let prev = out.last
+        if iv.lo <=? prev.hi + 1 {
+            out[end] = Interval[prev.lo max(prev.hi iv.hi)]
+        } else {
+            out.push(iv)
+        }
+    }
+    return out
+}
+
+main = ():>void | RegexError | ValidationError => {
+    $runtime_checks
+    let num_re = regex"-?[0-9]+" or_throw
+    let input = """
+Sensor at x=2, y=18: closest beacon is at x=-2, y=15
+Sensor at x=9, y=16: closest beacon is at x=10, y=16
+Sensor at x=13, y=2: closest beacon is at x=15, y=3
+Sensor at x=12, y=14: closest beacon is at x=10, y=16
+Sensor at x=10, y=20: closest beacon is at x=10, y=16
+Sensor at x=14, y=17: closest beacon is at x=10, y=16
+Sensor at x=8, y=7: closest beacon is at x=2, y=10
+""".trim
+    let target_y = 10
+    let spans:array<Interval> = []
+    let beacons_on_row:set<int64> = set[]
+    let pq:Heap<int64> = []
+    loop line in input.lines {
+        let ms = line.find_all(num_re)
+        if ms.length not=? 4 continue
+        let sx = int64(ms[0].text) or_throw
+        let sy = int64(ms[1].text) or_throw
+        let bx = int64(ms[2].text) or_throw
+        let by = int64(ms[3].text) or_throw
+        let dist = abs(sx - bx) + abs(sy - by)
+        pq.push(sx float64(dist))
+        if by =? target_y beacons_on_row.push(bx)
+        let rem = dist - abs(sy - target_y)
+        if rem >=? 0 spans.push(Interval[sx - rem sx + rem])
+    }
+    let merged = merge_intervals(spans)
+    let covered = sum([loop iv in merged iv.hi - iv.lo + 1]) - beacons_on_row.length
+    printl"merged={merged} covered_y10={covered} nearest_sensor_x={pq.peek}"
+}

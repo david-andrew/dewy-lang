@@ -1,0 +1,46 @@
+# Release preflight CLI tool: checks git status, confirms with user, runs build.
+# Demonstrates: `import process`, `import argparse`, `console.input`, `console.warn`,
+# `out.stdout_text`, `exit`, and local variables `run`, `input` with zero collision.
+
+import argparse
+import process
+
+Cli:type = [
+    dry_run = argparse.Flag(help="print actions without tagging")
+    tag = argparse.Positional<string>(help="release tag, e.g. v1.2.0")
+]
+
+git_output = (args:array<string>):>string | SpawnError | FileError | Canceled | error => {
+    let out = process.capture("/usr/bin/git" args) or_throw
+    if out.status not=? 0 {
+        let err = out.stderr_text ?? "git failed"
+        return error"git {args.join(" ")} failed ({out.status}): {err.trim}"
+    }
+    return (out.stdout_text ?? "").trim
+}
+
+main = (argv:array<string>):>void | error | Canceled => {
+    let cli = argparse.parse(Cli argv about="verify and tag a release")
+    let status = git_output(["status" "--porcelain"]) or_throw
+    if not status.is_empty {
+        console.warn("working tree has uncommitted changes")
+        exit(1)
+    }
+    let branch = git_output(["rev-parse" "--abbrev-ref" "HEAD"]) or_throw
+    printl"branch={branch} tag={cli.tag}"
+    if cli.dry_run {
+        printl"dry run: skipping tag"
+        return
+    }
+    let input = console.input("Create tag {cli.tag}? [y/N] ") or_throw
+    if input.trim.lower not=? "y" {
+        printl"aborted"
+        return
+    }
+    let run = process.run("/usr/bin/git" ["tag" cli.tag]) or_throw
+    if run not=? 0 {
+        let code = clamp(run 1 255)
+        exit(uint8(code))
+    }
+    printl"tagged {cli.tag}"
+}

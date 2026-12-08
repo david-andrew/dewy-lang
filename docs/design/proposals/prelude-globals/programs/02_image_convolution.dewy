@@ -1,0 +1,41 @@
+# 2-D box/Gaussian stencil blur and contrast normalization.
+# Demonstrates: local variables named `size`, `rows`, `cols`, `count` with zero prelude collision,
+# N-D members (.rows, .cols, .ndim, .element_count, .flatten), global reductions (min, max, sum),
+# and dotted broadcasting.
+
+blur3x3 = (img:array<float64 length=[h w]>):>array<float64 length=[h w]> => {
+    let out = zeros(h w)
+    if h <? 3 or w <? 3 return img
+    let interior = img[[1..h-1) [1..w-1)] .* 4.0
+        .+ img[[0..h-2) [1..w-1)] .+ img[[2..h) [1..w-1)]
+        .+ img[[1..h-1) [0..w-2)] .+ img[[1..h-1) [2..w)]
+        .+ (img[[0..h-2) [0..w-2)] .+ img[[0..h-2) [2..w)]
+            .+ img[[2..h) [0..w-2)] .+ img[[2..h) [2..w)]) .* 0.5
+    out[[1..h-1) [1..w-1)] = interior ./ 10.0
+    return out
+}
+
+normalize = (img:array<float64 length=[h w]>):>array<float64 length=[h w]> => {
+    if img.is_empty return img
+    let lo = min(img)
+    let hi = max(img)
+    let span = hi - lo
+    if span <=? 1e-12 return zeros(h w)
+    return (img .- lo) ./ span
+}
+
+main = ():>void => {
+    $runtime_checks
+    let size = 6
+    let grid:array<float64 length=[size size]> = zeros(size size)
+    grid[2 2] = 10.0
+    grid[2 3] = 10.0
+    grid[3 2] = 10.0
+    grid[3 3] = 10.0
+    let smooth = normalize(blur3x3(grid))
+    let rows = smooth.rows
+    let cols = smooth.cols
+    let count = smooth.element_count
+    printl"rank={smooth.ndim} shape=[{rows} {cols}] elements={count}"
+    printl"sum={fmt'.3f'(sum(smooth))} center={fmt'.3f'(smooth[2 2])}"
+}

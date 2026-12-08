@@ -1,0 +1,50 @@
+# Ordinary least squares polynomial fit and residual analysis.
+# Demonstrates: global math/constructors (zeros, sum, mean, abs, sqrt),
+# array/matrix members (.rows, .cols, .transpose, .reshape, .flatten, .norm, .element_count),
+# and `import linalg` for linear solves.
+
+import linalg
+
+fit_poly = (xs:array<float64> ys:array<float64> degree:int64):>array<float64> | Singular | error => {
+    $runtime_checks
+    if xs.length not=? ys.length or xs.length <=? degree {
+        return error"need more samples than polynomial degree"
+    }
+    let cols = degree + 1
+    let design = zeros(xs.length cols)
+    loop i in [0..xs.length) {
+        let power = 1.0
+        loop j in [0..cols) {
+            design[i j] = power
+            power *= xs[i]
+        }
+    }
+    let at = design.transpose
+    let coeffs = linalg.solve(at * design at * ys) or_throw
+    return coeffs
+}
+
+evaluate = (coeffs:array<float64> xs:array<float64>):>array<float64> => {
+    [loop x in xs {
+        let total = 0.0
+        let power = 1.0
+        loop c in coeffs {
+            total += c * power
+            power *= x
+        }
+        total
+    }]
+}
+
+main = ():>void | Singular | error => {
+    let times:array<float64> = [0.0 0.25 0.5 0.75 1.0 1.25 1.5]
+    let heights:array<float64> = [1.50 3.19 4.27 4.74 4.60 3.84 2.47]
+    let coeffs = fit_poly(times heights 2) or_throw
+    let predicted = evaluate(coeffs times)
+    let residuals = heights .- predicted
+    let rmse = sqrt(mean(residuals .^ 2))
+    let l2 = residuals.norm
+    printl"coeffs = {coeffs}"
+    printl"rmse   = {fmt'.5f'(rmse)}  |r|_2 = {fmt'.5f'(l2)}"
+    printl"max |r| = {fmt'.5f'(max(abs.(residuals)))}"
+}

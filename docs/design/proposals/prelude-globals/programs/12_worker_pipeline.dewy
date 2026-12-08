@@ -1,0 +1,55 @@
+# Concurrent worker pool with deadline, heartbeat ticker, and zoned timestamps.
+# Demonstrates: core prelude concurrency (`channel`, `mutex`, `select`, `within`),
+# prelude clocks/time literals (`now`, `monotonic`, `date"..."`, `zone"..."`),
+# time members (`born.age`, `t.in_zone(z)`), and specialized `import tasks` / `import sync`.
+
+import sync
+import tasks
+
+Job:type = [id:int64 payload:string]
+
+produce = (jobs:Channel<Job>):>void | Unsent<Job> | Canceled => {
+    loop i in [0..4) {
+        jobs.send(Job[i "item-{i}"]) or_throw;
+    }
+    jobs.close()
+}
+
+consume = (jobs:Channel<Job> done:sync.Atomic<int64> log:Mutex<array<string>>):>void => {
+    let tick = tasks.ticker(20ms)
+    loop true {
+        match select(@jobs.receive @tick.next) {
+            j:Job => {
+                let n = done.add(1)
+                let entries = @(log.lock())
+                entries.push("{j.payload} (#{n})")
+            }
+            <Tick> => {}
+            <Closed> => break
+            _ => break
+        }
+    }
+}
+
+main = ():>void | error | Canceled | Timeout | OutOfMemory => {
+    let t0 = monotonic
+    let jobs = channel<Job>(8)
+    let done = sync.atomic(0)
+    let log = mutex<array<string>>([])
+
+    let launched = date"2020-06-15"
+    let nyc = zone"America/New_York" or_throw
+    let stamp = now.nominal.in_zone(nyc)
+    printl"service age={launched.age(on=date"2026-12-07")}y started={stamp}"
+
+    within(500ms () => {
+        concurrent {
+            spawn produce(jobs)
+            spawn consume(jobs done log)
+        }
+    }) or_throw;
+
+    let elapsed = monotonic - t0
+    let entries = @(log.lock())
+    printl"processed {done.load} jobs in {elapsed}: {entries.join(", ")}"
+}

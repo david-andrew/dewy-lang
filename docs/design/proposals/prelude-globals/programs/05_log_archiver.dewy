@@ -1,0 +1,50 @@
+# Log file scanner and archiver using Path methods exclusively.
+# Demonstrates: zero free file functions (`p.size`, `p.modified`, `p.walk`, `p.glob`,
+# `p.read_text`, `p.write_text`, `p.copy_to`, `p.make_dirs`, `p.unlink`),
+# while local variables `size`, `name`, `parts`, `list` stay completely free.
+
+Summary:type = [files:int64 total_bytes:int largest_name:string largest_bytes:int64]
+
+scan_logs = (root:Path):>Summary | error | Canceled => {
+    let list = root.glob"*.log"
+    let total:int = 0
+    let largest_name = ""
+    let largest_bytes = 0
+    loop file in list {
+        let size = file.size or_throw
+        let name = file.name
+        total += size
+        if size >? largest_bytes {
+            largest_bytes = size
+            largest_name = name
+        }
+    }
+    return Summary[list.length total largest_name largest_bytes]
+}
+
+archive_log = (root:SafePath raw_name:string archive_dir:SafePath):>int64 | PathEscape | FileError | FileNotFound | FileAccessDenied | IsDirectory | FileExists | Canceled => {
+    let src = root.confine(p"{root}/{raw_name}") or_throw
+    let parts = src.parts
+    let dst_name = src.with_suffix(".bak").name
+    let dst = archive_dir.confine(p"{archive_dir}/{dst_name}") or_throw
+    archive_dir.make_dirs or_throw;
+    let copied = src.copy_to(dst) or_throw
+    printl"archived {src.stem} ({parts.length} path parts, {copied} bytes)"
+    return copied
+}
+
+main = ():>void | error | Canceled => {
+    let scratch = p"scratch_logs"
+    scratch.make_dirs or_throw;
+    p"{scratch}/app.log".write_text("INFO started\nWARN slow query\n") or_throw;
+    p"{scratch}/db.log".write_text("INFO connected\n") or_throw;
+    let summary = scan_logs(scratch) or_throw
+    printl"scanned {summary.files} logs, {summary.total_bytes} bytes, largest={summary.largest_name}"
+    let archive = p"{scratch}/archive"
+    archive_log(scratch "app.log" archive) or_throw;
+    p"{scratch}/app.log".unlink or_throw;
+    p"{scratch}/db.log".unlink or_throw;
+    p"{archive}/app.bak".unlink or_throw;
+    archive.rmdir or_throw;
+    scratch.rmdir or_throw;
+}

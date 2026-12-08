@@ -1,0 +1,41 @@
+# Config loader, migrator, and checksum signer.
+# Demonstrates: `import json`, `import base64`, `import crypto`,
+# `Path` methods, `env`, `now`, and zero serialization globals in the prelude.
+
+import json
+import base64
+import crypto
+
+Config:type = [
+    version:int64
+    host:string
+    port:int64
+    token_b64:string
+]
+
+migrate = (raw:string):>[Config string] | json.JsonError | TextError | error => {
+    let cfg = json.from_text<Config>(raw) or_throw
+    if cfg.version <? 2 {
+        let token = base64.decode(cfg.token_b64) ?? return error"bad base64 token"
+        let reencoded = base64.encode(token)
+        let upgraded = Config[version=2 host=cfg.host port=cfg.port token_b64=reencoded]
+        let out = json.to_text(upgraded indent=2)
+        let digest = crypto.sha256(out as array<uint8>)
+        return [upgraded digest]
+    }
+    let out = json.to_text(cfg indent=2)
+    return [cfg crypto.sha256(out as array<uint8>)]
+}
+
+main = ():>void | error | Canceled => {
+    let home = env("HOME") ?? "/tmp"
+    let cfg_path = p"{home}/.config/myapp/config.json"
+    let raw = if cfg_path.exists {
+        cfg_path.read_text or_throw
+    } else {
+        r'{"version":1,"host":"127.0.0.1","port":8080,"token_b64":"aGVsbG8="}'
+    }
+    let [cfg digest] = migrate(raw) or_throw
+    printl"migrated v{cfg.version} ({cfg.host}:{cfg.port}) at {now.nominal}"
+    printl"sha256={digest}"
+}

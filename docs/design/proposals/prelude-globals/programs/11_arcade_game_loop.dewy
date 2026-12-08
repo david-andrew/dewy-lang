@@ -1,0 +1,57 @@
+# Small 2-D arcade dodge/orbit game loop (implicit game prelude when update/draw exist).
+# Demonstrates: implicit game drawing (`clear`, `circle`, `rect`, `text`, `rgb`, `mouse_pos`),
+# global math (`clamp`, `lerp`, `sin`, `cos`, `atan2`), `v.norm` member,
+# `Pool<Enemy>` members (`add`, `retain`), and `import random` (`random.rng`, `r.next_float`).
+
+import random
+from units import rad
+
+Enemy:type = [pos:vec2 vel:vec2 radius:float32]
+
+let player = vec2(640.0 360.0)
+let enemies:Pool<Enemy> = []
+let gen = random.rng(2026)
+let spawn_timer = 0.0
+let elapsed = 0.0
+let alive = true
+
+spawn_enemy = ():>void => {
+    let angle = gen.next_float * TAU * rad
+    let speed = float32(lerp(90.0 210.0 gen.next_float))
+    let edge = vec2(float32(640.0 + cos(angle) * 520.0) float32(360.0 + sin(angle) * 340.0))
+    let dir = player - edge
+    let d = dir.norm
+    let vel = if d >? 1e-4 { dir * (speed / d) } else { vec2(speed 0.0) }
+    enemies.add(Enemy[edge vel float32(lerp(10.0 22.0 gen.next_float))]);
+}
+
+update = (dt:float64):>void => {
+    if not alive return
+    let step = min(dt 0.05)
+    elapsed += step
+    let target = mouse_pos
+    player = vec2(
+        float32(clamp(lerp(float64(player.x) float64(target.x) step * 10.0) 24.0 1256.0))
+        float32(clamp(lerp(float64(player.y) float64(target.y) step * 10.0) 24.0 696.0))
+    )
+    spawn_timer -= step
+    if spawn_timer <=? 0.0 {
+        spawn_enemy()
+        spawn_timer = max(0.25 0.9 - elapsed * 0.02)
+    }
+    loop @e in enemies.items {
+        e.pos = e.pos + e.vel * float32(step)
+        if (e.pos - player).norm <? e.radius + 14.0 alive = false
+    }
+    enemies.retain((e) => e.pos.x >=? -60.0 and e.pos.x <=? 1340.0 and e.pos.y >=? -60.0 and e.pos.y <=? 780.0)
+}
+
+draw = ():>void => {
+    clear(rgb(0.04 0.06 0.10))
+    circle(player 14.0 rgb(0.3 0.9 0.8))
+    loop e in enemies.items {
+        circle(e.pos e.radius rgb(0.95 0.35 0.3))
+    }
+    text("Time: {fmt'.1f'(elapsed)}s  Enemies: {enemies.length}" vec2(24.0 24.0) 24.0 rgb(0.9 0.95 1.0))
+    if not alive text("GAME OVER" vec2(520.0 340.0) 48.0 rgb(1.0 0.4 0.3))
+}
