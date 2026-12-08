@@ -3813,7 +3813,8 @@ matrix; `xs[new ..]` makes it an explicit `[1 n]` row and `xs[.. new]` an
 `[n 1]` column, and `m[new ..]` inserts a leading axis into a matrix. Nested
 rows of numbers, such as `[[1 2] [3 4]]`, combine as a 2-D operand. In an
 elementwise product a `bool` counts as 1 or 0, so `xs .* (xs .>? 0.0)` keeps
-the positive elements. Empty dimensions produce empty results when the other dimension is
+the positive elements. For floating-point elements a masked negative gives
+`-0.0`, which prints as `-0.0` and compares equal to `0.0`. Empty dimensions produce empty results when the other dimension is
 zero or one; incompatible shapes raise an error. Fixed-size array operands are
 accepted and produce ordinary dynamic arrays. Results are independent values.
 `xs .+= amount` is the update form of `xs = xs .+ amount`; `.-=`, `.*=`, `./=`,
