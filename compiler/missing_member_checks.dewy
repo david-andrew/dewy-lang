@@ -103,6 +103,19 @@ member_missing=(n:int64 bt:int64 expected:int64 @bypass:bool):>int64=>$unsafe {
             bypass=true
             return check_expr(n expected)
         }
+        # (console.read_line, console.read_stdin, console.input, console.input_int, console.input_float:
+        # zero-argument console input methods called without parentheses)
+        if files.ptr[pos_file(nodes.ptr[n].pos)].is_dewy and bk =? 'struct_' and structs.ptr[MissingMemberChecksWord(types.ptr[bt].st)].name =? "Console" and pos_in_lib(nodes.ptr[MissingMemberChecksWord(structs.ptr[MissingMemberChecksWord(types.ptr[bt].st)].decl)].pos) and not (cur_assign not=? 0 and MissingMemberChecksWord(nodes.ptr[cur_assign].a) =? n) {
+            let mn=name_of(fname)
+            if mn =? "input" or mn =? "input_int" or mn =? "input_float" or mn =? "read_line" or mn =? "read_stdin" {
+                let method=mk('field' nodes.ptr[n].pos)
+                nodes[method].a = nodes.ptr[n].a
+                nodes[method].name = int32<overflow='wrap'>(fname)
+                nodes[n] = Node(kind = 'call' pos = nodes.ptr[n].pos flags = nodes.ptr[n].flags & int32(NF_SPREAD) a = int32<overflow='wrap'>(method))
+                bypass=true
+                return check_expr(n expected)
+            }
+        }
         if fn_name_for(bt fname) {
             if files.ptr[pos_file(nodes.ptr[n].pos)].is_dewy {
                 # Zero-argument calls may omit their parentheses:

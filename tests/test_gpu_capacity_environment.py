@@ -68,7 +68,7 @@ def test_exhaustion_reports_and_exits(compiler, tmp_path):
 
 def test_input_end_reports_and_exits(compiler, tmp_path):
     # An end of input that a program passes on reaches `main` as a value.
-    (tmp_path / 'main.dewy').write_text('main=()=>printl(input_int() or_throw)\n')
+    (tmp_path / 'main.dewy').write_text('main=()=>printl(console.input_int() or_throw)\n')
     ran = subprocess.run([compiler, 'run', 'main.dewy'], capture_output=True, text=True, timeout=120, cwd=tmp_path, stdin=subprocess.DEVNULL)
     assert ran.returncode == 1, ran.stdout + ran.stderr
     assert ran.stderr == 'error: EndOfInput\n', ran.stderr

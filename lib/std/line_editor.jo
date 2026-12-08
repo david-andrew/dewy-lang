@@ -59,12 +59,7 @@ __stdin_is_tty = () -> bool:
         syscall(16, 0, 0x5401, data(b)) == 0
 
 __le_write_all = (p: *u8, n: int):
-    off = 0
-    loop off < n:
-        r = __write_fd(1, p + off, n - off)
-        if r == -4: continue
-        if r <= 0: break
-        off += r
+    if n > 0: __write_fd(1, p, n)
 
 __le_write_str = (s: str):
     if len(s) > 0: __le_write_all(data(s), len(s))
@@ -386,7 +381,8 @@ __le_utf8_step = (s: str, pos: int) -> int:
     pos + 1
 
 # Grapheme boundary immediately before byte offset pos (0 when pos <= 0).
-__le_grapheme_prev = (s: str, pos: int) -> int:
+__le_grapheme_prev = (s: str, pos0: int) -> int:
+    pos = pos0
     if pos <= 0: return 0
     if pos > len(s): pos = len(s)
     c = __GraphemeCursor()
@@ -401,8 +397,9 @@ __le_grapheme_prev = (s: str, pos: int) -> int:
     prev
 
 # Grapheme boundary immediately after byte offset pos (len(s) when pos >= len(s)).
-__le_grapheme_next = (s: str, pos: int) -> int:
+__le_grapheme_next = (s: str, pos0: int) -> int:
     n = len(s)
+    pos = pos0
     if pos < 0: pos = 0
     if pos >= n: return n
     c = __GraphemeCursor()
@@ -471,7 +468,8 @@ __le_cluster_width = (s: str, start: int, end_: int) -> int:
     w
 
 # Terminal column width of s[0..end_byte), skipping ANSI CSI escape sequences.
-__le_display_width = (s: str, end_byte: int) -> int:
+__le_display_width = (s: str, end_byte0: int) -> int:
+    end_byte = end_byte0
     if end_byte > len(s): end_byte = len(s)
     if end_byte <= 0: return 0
     cols = 0
@@ -532,7 +530,9 @@ __le_insert_scalar = (ed: mut __LineEditor, cp: int, limit: int) -> bool:
     ed.cursor += add
     true
 
-__le_delete_range = (ed: mut __LineEditor, start: int, end_: int):
+__le_delete_range = (ed: mut __LineEditor, start0: int, end0: int):
+    start = start0
+    end_ = end0
     if start < 0: start = 0
     if end_ > ed.buf.len(): end_ = ed.buf.len()
     if start >= end_: return

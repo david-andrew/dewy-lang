@@ -5001,7 +5001,7 @@ back. It is the only way out, and it is visible in the code.
 ```dewy
 Login:type = [user:string pass:secret<string>]
 check = (pw:secret<string> attempt:string):>bool => pw =? attempt
-let login = Login["ann" read_line() ?? ""]
+let login = Login["ann" readl ?? ""]
 printl(login)                          # [user="ann" pass=<redacted>]
 send_password(login.pass.reveal)
 ```
@@ -5517,21 +5517,32 @@ A function prefixed with `$intrinsic` declares one the compiler provides
 ## Loops, text and optional values
 
 `printl(x)` writes a value and a line break; `print(x)` writes it without one.
-`read_line` reads the next line of standard input, without its line break. It
-gives `string | Canceled | FileError | none`: `none` at the end of the input, and
-the others as a file operation's (see "Files, paths and processes"), so a loop over
-the input stops at any of them with `if line is? exception break`, after which
-`line` is the `string`.
-`input(prompt)` shows the prompt and reads a line; `input_int` and `input_float` ask
-again until a number comes. `input_int` explains a bad line as
-`'<text>' is not a whole number: try again` before asking again. They give
-`string`, `int64` and `float64` with
-`InputFailure`, the alias for `EndOfInput | FileError | Canceled`, so a program
-decides what the end of the input means: `input("name? ") or_throw` passes it on,
-and an unhandled one reaches `main` as `error: EndOfInput`, exit 1 (its own
-`exit_code`, unless the program's errors pin that code);
-`input_int("n? ") ?? 0` gives 0 for input failures other than `Canceled`, which
-leaves the enclosing function. `read_stdin` gives `string | FileError | Canceled`.
+`readl` is the input counterpart of `printl`: it reads one line of standard
+input without its line break and gives `string | InputFailure`, where
+`InputFailure` is the alias for `EndOfInput | FileError | Canceled`. It can be
+written bare (`name = readl or_throw`), with parentheses (`readl()`), or with a
+prompt printed first (`readl("name? ")`, or provisionally `readl"name? "`). When
+standard input is a terminal, `readl` provides an interactive line editor
+(cursor movement by UTF-8 grapheme cluster, Home/End and Ctrl+A/E,
+Backspace/Delete, Ctrl+W/U/K, word moves, in-process history with Up/Down,
+Ctrl+R reverse search, wide characters, and terminal restoration on exit,
+Ctrl+C as `Canceled`, and Ctrl+D on an empty line as `EndOfInput`); when
+standard input is piped or redirected, it reads plainly with no escape codes.
+An unhandled `EndOfInput` reaching `main` is reported as `error: EndOfInput`,
+exit 1 (its own `exit_code`, unless the program's errors pin that code).
+
+The rest of console input lives on `console`, leaving `input` free as a local
+name. `console.input(prompt)` shows the prompt and reads a line (`string |
+InputFailure`); `console.input_int(prompt)` and `console.input_float(prompt)`
+ask again until a number comes (`int64 | InputFailure` and `float64 |
+InputFailure`), with `console.input_int` explaining a bad line as
+`'<text>' is not a whole number: try again`; `console.input_int("n? ") ?? 0`
+gives 0 for input failures other than `Canceled`, which leaves the enclosing
+function. `console.read_line` reads the next line of standard input without its
+line break and gives `string | Canceled | FileError | none` (`none` at the end
+of the input, so a loop stops on any non-string with `if line is? exception
+break`). `console.read_stdin` reads all of standard input and gives
+`string | FileError | Canceled`.
 A failed write to standard output does not stop `printl`, which stays `void`: the
 program ends with `error: could not write standard output` and exit 1. Output to a
 closed pipe (`| head`) ends the program quietly.

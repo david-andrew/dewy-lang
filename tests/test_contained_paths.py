@@ -33,7 +33,7 @@ handle=(req:Request):>void | PathEscape | FileError=>{
     printl(n is? error)
 }
 main=():>void | PathEscape | FileError=>{
-    let line=read_line()
+    let line=console.read_line()
     let name=if line is? string line else "index.html"
     handle(Request[name]) or_throw
 }

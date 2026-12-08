@@ -162,7 +162,7 @@ main=()=>{
 """)
 
 
-@pytest.mark.parametrize('operation', ['read_stdin()', 'read_line()', 'input()', 'input_int()', 'input_float()'])
+@pytest.mark.parametrize('operation', ['readl()', 'console.read_stdin()', 'console.read_line()', 'console.input()', 'console.input_int()', 'console.input_float()'])
 def test_deadline_interrupts_stdin(compiler, tmp_path, operation):
     path = tmp_path / 'stdin.dewy'
     path.write_text(f'''main=()=>{{

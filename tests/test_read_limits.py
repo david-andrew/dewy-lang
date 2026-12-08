@@ -27,7 +27,7 @@ LINES = '''main=()=>{
         return
     }
     loop true {
-        let line=read_line()
+        let line=console.read_line()
         if line is? none break
         if line is? Canceled exit(3)
         if line is? FileError printl"error" else printl(line.length)

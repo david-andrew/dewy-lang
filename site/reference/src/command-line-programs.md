@@ -192,24 +192,27 @@ printl"done"
 
 | Call | Gives |
 |---|---|
-| `read_line` | the next line without its line break: `string \| Canceled \| FileError \| none` (`none` at the end) |
-| `read_stdin()` | all of standard input: `string \| FileError \| Canceled` |
-| `input(prompt)` | shows the prompt, reads a line: `string \| InputFailure` |
-| `input_int(prompt)`, `input_float(prompt)` | asks again until a number comes: `int64` or `float64` `\| InputFailure` |
+| `readl`, `readl"prompt"` | one line without its line break (prints prompt first if given; edits interactively on a terminal): `string \| InputFailure` |
+| `console.input(prompt)` | shows the prompt, reads a line: `string \| InputFailure` |
+| `console.input_int(prompt)`, `console.input_float(prompt)` | asks again until a number comes: `int64` or `float64` `\| InputFailure` |
+| `console.read_line` | the next line without its line break: `string \| Canceled \| FileError \| none` (`none` at the end) |
+| `console.read_stdin()` | all of standard input: `string \| FileError \| Canceled` |
 
 `InputFailure` is `EndOfInput | FileError | Canceled`. An unhandled `EndOfInput` reaching `main` is reported as `error: EndOfInput`, exit 1.
 
 <!-- dewy-example: {"mode":"check"} -->
 ```dewy
 main = () => {
+    let name = readl"name? " or_throw
+    printl"hello {name}"
     let count = 0
     loop true {
-        let line = read_line
+        let line = console.read_line
         if line is? exception break       # end of input, a read error or cancellation
         count += line.length
     }
     printl"{count} characters"
-    let level = input_int("level? ") ?? 1
+    let level = console.input_int("level? ") ?? 1
     printl"level {level}"
 }
 ```

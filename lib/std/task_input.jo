@@ -4,12 +4,16 @@
 # reading goes on with the next), as is input that cannot be read; none is the end alone.
 const __LINE_LIMIT = 16 << 20
 __task_stdin_lock = 0
-__task_input_line = () -> (str | Canceled | FileError)?:
+
+__task_input_line_prompted = (prompt: str) -> (str | Canceled | FileError)?:
     loop __atomic_cas(&__task_stdin_lock, 0, 1) != 0:
         if __task_canceled(): return Canceled
         __task_pause()
     defer __task_unlock(&__task_stdin_lock)
     if __task_canceled(): return Canceled
+    if __stdin_is_tty() and __stdin_pos >= __stdin_buf.len():
+        return __line_editor_read(__default_line_editor, prompt, __LINE_LIMIT)
+    if len(prompt) > 0: write(prompt)
     line: u8[]
     r = __stdin_line(line, __LINE_LIMIT)
     if __task_canceled(): return Canceled
@@ -20,8 +24,8 @@ __task_input_line = () -> (str | Canceled | FileError)?:
         return FileError()
     str_from_bytes(line)
 
-read_line = () -> (str | Canceled | FileError)?: __task_input_line()
-read_stdin = () -> (str | Canceled | FileError): __task_read_stdin()
+__task_input_line = () -> (str | Canceled | FileError)?: __task_input_line_prompted("")
+
 __task_read_stdin = () -> (str | Canceled | FileError):
     loop __atomic_cas(&__task_stdin_lock, 0, 1) != 0:
         if __task_canceled(): return Canceled
@@ -37,37 +41,43 @@ __task_read_stdin = () -> (str | Canceled | FileError):
         return FileError()
     str_from_bytes(out)
 
-input = (prompt: str = "") -> (str | InputFailure): __task_input(prompt)
-__task_input = (prompt: str) -> (str | InputFailure):
-    write(prompt)
-    result = __task_input_line()
-    if result is str: return result
-    __task_input_failure(result)
-
 # (what a line that did not come means: its end is EndOfInput)
 __task_input_failure = (result: (str | Canceled | FileError)?) -> InputFailure:
     if result is Canceled: return Canceled
     if result is FileError: return result
     EndOfInput()
 
-# (asking again until a number comes)
-input_int = (prompt: str = "") -> (int | InputFailure):
+__task_readl = (prompt: str) -> (str | InputFailure):
+    result = __task_input_line_prompted(prompt)
+    if result is str: return result
+    __task_input_failure(result)
+
+# Read one line of standard input without its line break (prints prompt first when given).
+# Provides interactive line editing when standard input is a terminal.
+readl = (prompt: str = "") -> (str | InputFailure): __task_readl(prompt)
+
+# Console input helpers (reached as console.input, console.input_int, console.input_float,
+# console.read_line and console.read_stdin in Dewy).
+__console_input = (prompt: str = "") -> (str | InputFailure): __task_readl(prompt)
+
+__console_input_int = (prompt: str = "") -> (int | InputFailure):
     loop:
-        write(prompt)
-        result = __task_input_line()
+        result = __task_input_line_prompted(prompt)
         if result is str:
             text = trim(result)
             if let value = to_int(text): return value
             print("'{text}' is not a whole number: try again")
         else: return __task_input_failure(result)
 
-input_float = (prompt: str = "") -> (f64 | InputFailure):
+__console_input_float = (prompt: str = "") -> (f64 | InputFailure):
     loop:
-        write(prompt)
-        result = __task_input_line()
+        result = __task_input_line_prompted(prompt)
         if result is str:
             if let value = to_float(trim(result)): return value
         else: return __task_input_failure(result)
+
+__console_read_line = () -> (str | Canceled | FileError)?: __task_input_line()
+__console_read_stdin = () -> (str | Canceled | FileError): __task_read_stdin()
 
 # Streaming handles retain their established close discipline. Cancellation is
 # reported separately from EOF; an open completed during cancellation is closed.

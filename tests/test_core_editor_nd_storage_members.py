@@ -27,7 +27,7 @@ def test_data_member_points_to_flatten(client, tmp_path):
 
 def test_rank_need_names_the_access(client, tmp_path):
     source = ('make = (dims:array<int64>) => {\n    $runtime_checks\n    reshape(fill(0 4) dims...)\n}\n'
-              'main = () => {\n    let dims = [loop w in (read_line() ?? "2 2").split int64(w) ?? 1]\n'
+              'main = () => {\n    let dims = [loop w in (console.read_line() ?? "2 2").split int64(w) ?? 1]\n'
               '    let g = make(dims)\n    printl(g[0 0])\n}\n')
     found = messages(client, tmp_path, source, later=True)
     lines = [line for message in found for line in message.split('\n')]
@@ -36,7 +36,7 @@ def test_rank_need_names_the_access(client, tmp_path):
 
 
 def test_slice_selector_says_what_it_needs(client, tmp_path):
-    source = 'main = () => {\n    let m = zeros<int64>(3 3)\n    let picks = [int64(read_line() ?? "0") ?? 0]\n    printl(flatten(m[picks [..]]))\n}\n'
+    source = 'main = () => {\n    let m = zeros<int64>(3 3)\n    let picks = [int64(console.read_line() ?? "0") ?? 0]\n    printl(flatten(m[picks [..]]))\n}\n'
     found = messages(client, tmp_path, source, later=True)
     text = '\n'.join(found)
     assert 'cannot prove index is in bounds: `m[picks [..]]` needs every index on axis 0 to be at least 0' in text, found

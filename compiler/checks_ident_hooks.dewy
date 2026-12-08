@@ -38,6 +38,7 @@ from p"expr_source_hints.dewy" import (node_within written_interpolation)
 from p"callable_checks.dewy" import (bare_fn_value)
 from p"expr_hints.dewy" import (private_hint surface_names unit_library_names unused_file_hint)
 from p"checks_thin_expr.dewy" import (bare_fn_error ce_expected int_intervals is_fn_type is_map_type)
+from p"surface_names.dewy" import (dewy_surface_check)
 from p"checks_call_hints.dewy" import (braced_alone file_ext_after in_text_call is_word_arg member_after phaser_hint)
 from p"checks_compare_hints.dewy" import (bare_variant_hint variant_names)
 from p"ide.jo" import (ide_on)
@@ -293,6 +294,10 @@ ident_function=(n:int64 expected:int64 is_callee:bool):>int64=>$unsafe {
         if (ex_fn and calls not=? 2) or calls =? 0 {
             let decls:array<int64>=[]
             collect_named(nm (-1) @decls)
+            if decls.length =? 0 {
+                dewy_surface_check(n nm)
+                ident_unknown(n expected nm)
+            }
             if ide_on and decls.length >? 0 {ide_fn_decl_ref(fpos nm decls[0])}
             let ended=ended_local_scope_note(nm fpos)
             if (ended as array<uint8>).length >? 0 {
@@ -301,6 +306,9 @@ ident_function=(n:int64 expected:int64 is_callee:bool):>int64=>$unsafe {
                     fatal(fpos "{ended} The global `{sig}` needs arguments.")
                 }
                 fatal(fpos "{ended} The global `{sig}` is a function: write `@{name_of(nm)}` for the function itself.")
+            }
+            if name_of(nm) =? "read_line" and not (ex_fn and calls not=? 2) {
+                fatal(fpos "'read_line' reads from a File (`f.read_line()`): for standard input, use `readl` or `console.read_line()`")
             }
             bare_fn_error(n name_of(nm) not (ex_fn and calls not=? 2))
         }

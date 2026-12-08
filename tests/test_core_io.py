@@ -10,20 +10,20 @@ PROGRAM = '''$runtime_checks
 
 main=(args:array<string>):>void=>exit(entry(args)) entry=(args:array<string>):>int64=>{
 if args[1]=?"stdin" {
-    let all=read_stdin()
+    let all=console.read_stdin()
     if all is? exception return 6
     write(all)
-    let tail=read_stdin()
-    return if tail is? string and tail=?"" and read_line() is?none 0 else 1
+    let tail=console.read_stdin()
+    return if tail is? string and tail=?"" and console.read_line() is?none 0 else 1
 }
 if args[1]=?"after-line" {
-    let line=read_line()
+    let line=console.read_line()
     if line is?none return 2
     if line is?(Canceled|FileError) return 6
-    let tail=read_stdin()
+    let tail=console.read_stdin()
     if tail is?exception return 6
     write(line) write("|") write(tail)
-    return if read_line() is?none 0 else 3
+    return if console.read_line() is?none 0 else 3
 }
 let opened=open_file(args[1])
 if opened is?none return 4
