@@ -1,0 +1,46 @@
+$runtime_checks
+
+mandel = (cx:float32 cy:float32):>float32 => {
+    let zx:float32 = 0.0
+    let zy:float32 = 0.0
+    let it:int32 = 0
+    loop k in [0..100) {
+        let zx2 = zx * zx
+        let zy2 = zy * zy
+        if zx2 + zy2 >? float32(4.0) { break }
+        let nzx = zx2 - zy2 + cx
+        zy = float32(2.0) * zx * zy + cy
+        zx = nzx
+        it += 1
+    }
+    float32(it)
+}
+
+P:type = [ out: GpuBuffer<float32> ]
+
+kfn = (id:int64 u:P):>void => {
+    if id <? 0 or id >=? u.out.length { return }
+    let cx = float32(id) * float32(0.5)
+    let zx:float32 = 0.0
+    let zy:float32 = 0.0
+    let it:int32 = 0
+    loop k in [0..1000) {
+        let zx2 = zx * zx
+        let zy2 = zy * zy
+        if zx2 + zy2 >? float32(4.0) { break }
+        let nzx = zx2 - zy2 + cx
+        zy = float32(2.0) * zx * zy
+        zx = nzx
+        it += 1
+    }
+    u.out[id] = float32(it)
+}
+
+main = ():>void => {
+    let gx = gpu([float32(0.0) float32(0.5) float32(2.5)])
+    let gy = gpu([float32(0.0) float32(0.0) float32(0.0)])
+    printl(cpu(mandel.(gx gy)))
+    let b = gpu_buffer([float32(0.0) float32(0.0)])
+    dispatch(compute(@kfn) 2 P(b))
+    printl(cpu(b))
+}
