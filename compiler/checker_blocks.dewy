@@ -247,6 +247,29 @@ bk_stmt=(s:BWord):>void=>$unsafe {
         _ => {bk_stmt_err(s 2)}
     }
 }
+bk_if_has_vardecl=(s:BWord):>bool=>$unsafe {
+    let fi=BWord(bk_nodes[0].ptr[s].pos >> 40)
+    if fi <? 0 or fi >=? bk_files[0].length or not bk_files[0][fi].is_dewy {return false}
+    let b=BWord(bk_nodes[0].ptr[s].b)
+    if b >? 0 and bk_nodes[0].ptr[b].kind =? 'block' {
+        let nb=BWord(bk_nodes[0].ptr[b].nlist)
+        let bl=BWord(bk_nodes[0].ptr[b].list)
+        loop i in [0..nb) {
+            let st=BWord(bk_lists[0].ptr[bl + i])
+            if bk_nodes[0].ptr[st].kind =? 'vardecl' and bk_nodes[0].ptr[st].sym >? 0 {return true}
+        }
+    }
+    let c=BWord(bk_nodes[0].ptr[s].c)
+    if c >? 0 and bk_nodes[0].ptr[c].kind =? 'block' {
+        let nc=BWord(bk_nodes[0].ptr[c].nlist)
+        let cl=BWord(bk_nodes[0].ptr[c].list)
+        loop i in [0..nc) {
+            let st=BWord(bk_lists[0].ptr[cl + i])
+            if bk_nodes[0].ptr[st].kind =? 'vardecl' and bk_nodes[0].ptr[st].sym >? 0 {return true}
+        }
+    }
+    false
+}
 # An `if` statement (NF_STMT 16); one checked before (NF_CHECKED 128 with its type) goes
 # to the host whole. (A frame of its own: the dispatcher's stays as small as it was.)
 bk_if=(s:BWord):>void=>$unsafe {
@@ -259,6 +282,7 @@ bk_if=(s:BWord):>void=>$unsafe {
     bk_nodes[0].ptr[s].flags=int32<overflow='wrap'>(f | 16)
     xl_finish(s xf_if(s 0) 0);
     if bk_watch[0].expectations >? 0 {stmt_special(s 5)}
+    if bk_if_has_vardecl(s) {stmt_special(s 6)}
 }
 # How a block's values go (sink modes: 1 one value, 2 a function body's, 3 an arm's,
 # 4 a collector's, 6 a binding's; -1 none): a body's mode set by its function, else a Dewy

@@ -20,14 +20,16 @@ from p"error_ops.dewy" import (infer_note_return)
 from p"error_ops.dewy" import (exception_member infer_finish)
 from p"refine_rare.dewy" import (ref_holder_arm)
 from p"expr.jo" import (CV)
+from p"@lib/core/rt.jo" import (__str_slice)
 from p"@lib/core/str.jo" import (starts_with)
 from p"ast.jo" import (NF_AT NF_INCLUSIVE NF_STEP NF_CHECKED NF_FLOW_RETURNS NF_INBOUNDS NF_MUT NF_STMT add_flag clone dewy_live_sources has_flag kid kids mk nkids nodes set_list)
-from p"check.jo" import (FK_INIT SINK_NONE or_throw_returns ctxs cx expectation_ifs fns locals map_loop_values modules lib_dir sink_body_mode sink_fn sinks)
+from p"check.jo" import (FK_INIT LF_ADDR LF_BYREF LF_CAPTURE LF_CAPTURED LF_DECL LF_ELEMALIAS LF_MUTPARAM LF_QUIET LF_READ LF_SHARED LF_SOAELEM SINK_NONE or_throw_returns ctxs cx dewy_target_dropped expectation_ifs fns locals map_loop_values modules lib_dir sink_body_mode sink_fn sinks)
 from p"checker_decl_slots.dewy" import (collide_local)
 from p"checker_iterator_rewrites.dewy" import (dewy_cursor_loop dewy_iterator_loop dewy_sequence_loop)
 from p"checker_generators.dewy" import (gen_for_check)
 from p"checker_loop_bindings.dewy" import (dewy_nested_loop_bindings map_tidy_first soa_loop unpack_loop)
 from p"checker_local_warnings.dewy" import (copy_write_warnings)
+from p"checker_warning_queries.dewy" import (target_dropped_use)
 from p"checker_place_escapes.dewy" import (returned_place)
 from p"checker_tree_queries.dewy" import (has_break)
 from p"checker_loop_routes.dewy" import (route_text)
@@ -40,7 +42,7 @@ from p"checks_thin.dewy" import (check_stmt jd library_exit_call mutable_loop_sy
 from p"checks_assign_hooks.dewy" import (sink_failure_warning return_group_error)
 from p"bang_names.dewy" import (bang_assign_warning)
 from p"checked_eval.dewy" import (LF_ALIAS)
-from p"checker_expr.dewy" import (check_expr)
+from p"checker_expr.dewy" import (check_expr lookup)
 from p"string_domain_ops.dewy" import (string_domain_elements)
 from p"checker_sinks.dewy" import (sink_body_kind sink_express sink_open sink_pack_body sink_written)
 from p"checks_hints.dewy" import (empty_hint)
@@ -88,8 +90,9 @@ from p"type_ops.dewy" import (dt is_soa is_values)
 from p"type_inference.dewy" import (tu_unify)
 from p"checker_values.dewy" import (values_init)
 from p"rational_types.dewy" import (bundled_rational_type)
-from p"util.jo" import (files intern mkpos name_of names pos_file pos_off)
+from p"util.jo" import (files intern mkpos name_of names pos_file pos_in_lib pos_off)
 from p"source_queries.dewy" import (line_col)
+from p"source_warnings.dewy" import (warn)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"checker_binding_inputs.dewy" import (binding_leaves check_binding_input)
 
@@ -544,8 +547,110 @@ decl_error=(s:int64 t:int64 code:int64):>void=>$unsafe {
     if code =? 4 {fatal(pos "`null` is for C's pointers; a value that may be missing is `none`, with its type written: {jd(pos "`{nm}: Enemy? = none`" "`let {nm}:Enemy? = none`")}")}
     fatal(pos "'{nm}' cannot hold a type or module (a value of a type is made by calling it: `T()`)")
 }
+if_dead_let_cond_text=(if_pos:StmtHookWord st_pos:StmtHookWord):>string=>$unsafe {
+    let f=pos_file(if_pos)
+    if f <? 0 or f >=? files.length or f not=? pos_file(st_pos) {return ""}
+    let src=files[f].src
+    let bytes=(src as array<uint8>).ptr
+    let n=(src as array<uint8>).length
+    let start=pos_off(if_pos)
+    let stop=pos_off(st_pos)
+    if start <? 0 or stop <=? start + 2 or stop >? n {return ""}
+    if bytes[start] not=? b'i' or bytes[start + 1] not=? b'f' {return ""}
+    start += 2
+    loop start <? stop and (bytes[start] =? b' ' or bytes[start] =? b'\t') {start += 1}
+    # If st_pos points at the variable name after `let `, step back before `let`.
+    let end_=stop
+    loop end_ >? start and (bytes[end_ - 1] =? b' ' or bytes[end_ - 1] =? b'\t' or bytes[end_ - 1] =? b'\{') {end_ -= 1}
+    if end_ - start >=? 3 and bytes[end_ - 3] =? b'l' and bytes[end_ - 2] =? b'e' and bytes[end_ - 1] =? b't' and (end_ - 3 =? start or bytes[end_ - 4] =? b' ' or bytes[end_ - 4] =? b'\t' or bytes[end_ - 4] =? b'\{' or bytes[end_ - 4] =? b'\n') {
+        end_ -= 3
+        loop end_ >? start and (bytes[end_ - 1] =? b' ' or bytes[end_ - 1] =? b'\t' or bytes[end_ - 1] =? b'\{') {end_ -= 1}
+    }
+    if end_ <=? start or end_ - start >? 60 {return ""}
+    loop i in [start..end_) {if bytes[i] =? b'\n' {return ""}}
+    __str_slice(src start end_)
+}
+if_dead_let_val_text=(st_pos:StmtHookWord):>string=>$unsafe {
+    let f=pos_file(st_pos)
+    if f <? 0 or f >=? files.length {return ""}
+    let src=files[f].src
+    let bytes=(src as array<uint8>).ptr
+    let n=(src as array<uint8>).length
+    let i=pos_off(st_pos)
+    if i <? 0 or i >=? n {return ""}
+    # Advance to the `=` of `let x = val`.
+    loop i <? n and bytes[i] not=? b'=' and bytes[i] not=? b'\n' and bytes[i] not=? b';' and bytes[i] not=? b'}' {i += 1}
+    if i >=? n or bytes[i] not=? b'=' {return ""}
+    i += 1
+    loop i <? n and (bytes[i] =? b' ' or bytes[i] =? b'\t') {i += 1}
+    let start=i
+    let depth:StmtHookWord=0
+    let q:uint8=0
+    loop i <? n {
+        let ch=bytes[i]
+        if q not=? 0 {
+            if ch =? b'\\' and i + 1 <? n {i += 2; continue}
+            if ch =? q {q=0}
+            i += 1
+            continue
+        }
+        if ch =? b'\'' or ch =? b'"' {q=ch; i += 1; continue}
+        if ch =? b'(' or ch =? b'[' or ch =? b'\{' {depth += 1; i += 1; continue}
+        if depth >? 0 and (ch =? b')' or ch =? b']' or ch =? b'}') {depth -= 1; i += 1; continue}
+        if depth =? 0 and (ch =? b'\n' or ch =? b'\r' or ch =? b'#' or ch =? b';' or ch =? b'}') {break}
+        i += 1
+    }
+    loop i >? start and (bytes[i - 1] =? b' ' or bytes[i - 1] =? b'\t') {i -= 1}
+    if i <=? start or i - start >? 60 {return ""}
+    __str_slice(src start i)
+}
+src_has_let_at=(st_pos:StmtHookWord):>bool=>$unsafe {
+    let f=pos_file(st_pos)
+    if f <? 0 or f >=? files.length {return false}
+    let bytes=(files[f].src as array<uint8>).ptr
+    let n=(files[f].src as array<uint8>).length
+    let off=pos_off(st_pos)
+    if off <? 0 or off >=? n {return false}
+    if off + 3 <? n and bytes[off] =? b'l' and bytes[off + 1] =? b'e' and bytes[off + 2] =? b't' and (bytes[off + 3] =? b' ' or bytes[off + 3] =? b'\t') {return true}
+    let i=off
+    loop i >? 0 and (bytes[i - 1] =? b' ' or bytes[i - 1] =? b'\t') {i -= 1}
+    i >=? 3 and bytes[i - 3] =? b'l' and bytes[i - 2] =? b'e' and bytes[i - 1] =? b't' and (i =? 3 or bytes[i - 4] =? b' ' or bytes[i - 4] =? b'\t' or bytes[i - 4] =? b'\{' or bytes[i - 4] =? b'\n' or bytes[i - 4] =? b';')
+}
+if_dead_let_branch=(s:StmtHookWord br:StmtHookWord sole_then:bool):>void=>$unsafe {
+    if br <=? 0 or nodes.ptr[br].kind not=? 'block' {return}
+    let skip=LF_READ | LF_PARAM | LF_MUTPARAM | LF_CAPTURE | LF_CAPTURED | LF_ADDR | LF_ALIAS | LF_BYREF | LF_ELEMALIAS | LF_SOAELEM | LF_SHARED | LF_QUIET
+    loop i in [0..nkids(br)) {
+        let st=kid(br i)
+        if nodes.ptr[st].kind not=? 'vardecl' or nodes.ptr[st].sym <=? 0 {continue}
+        let l=StmtHookWord(nodes.ptr[st].sym)
+        let flags=StmtHookWord(locals.ptr[l].flags)
+        if flags & LF_DECL =? 0 or flags & skip not=? 0 {continue}
+        let nm=name_of(StmtHookWord(locals.ptr[l].name))
+        if nm =? "" or starts_with(nm "_") or starts_with(nm "#") or starts_with(nm "$") or pos_in_lib(locals.ptr[l].pos) {continue}
+        if dewy_target_dropped.length >? 0 and cx >=? 0 and cx <? ctxs.length and target_dropped_use(StmtHookWord(ctxs[cx].inst) l) {continue}
+        locals.ptr[l].flags=int32(flags | LF_QUIET)
+        let has_let=src_has_let_at(nodes.ptr[st].pos)
+        let what=if has_let {"this `let {nm}`"} else {"`{nm}`"}
+        if sole_then and nodes.ptr[st].b not=? 0 and lookup(StmtHookWord(locals.ptr[l].name)) not=? 0 {
+            let cond_txt=if_dead_let_cond_text(nodes.ptr[s].pos nodes.ptr[st].pos)
+            let val_txt=if_dead_let_val_text(nodes.ptr[st].pos)
+            if (cond_txt as array<uint8>).length >? 0 and (val_txt as array<uint8>).length >? 0 {
+                warn(nodes.ptr[st].pos "{what} ends with the `if` and is never read; to choose a value, write `{nm}2 = if {cond_txt} {val_txt} else {nm}`")
+                continue
+            }
+        }
+        warn(nodes.ptr[st].pos "{what} ends with the `if` and is never read")
+    }
+}
+if_dead_let_warning=(s:StmtHookWord):>void=>$unsafe {
+    if nodes.ptr[s].kind not=? 'if_' or pos_in_lib(nodes.ptr[s].pos) {return}
+    let b=StmtHookWord(nodes.ptr[s].b)
+    let c=StmtHookWord(nodes.ptr[s].c)
+    if_dead_let_branch(s b (c =? 0 and b >? 0 and nodes.ptr[b].kind =? 'block' and nkids(b) =? 1))
+    if_dead_let_branch(s c false)
+}
 # (1 an exact-width measure's owner, 2 a shaped parameter's dimension, 3 a reflected scope,
-# 4 an `if` statement checked whole, 5 a `$expect` test after its `if`)
+# 4 an `if` statement checked whole, 5 a `$expect` test after its `if`, 6 dead `let` in `if`)
 stmt_special=(s:int64 code:int64):>void=>$unsafe {
     if code =? 1 {
         let owner=StmtHookWord(ctxs[cx].inst)
@@ -567,11 +672,15 @@ stmt_special=(s:int64 code:int64):>void=>$unsafe {
     else if code =? 5 {
         if expectation_ifs.has(s) {expectation_refuted(s)}
     }
+    else if code =? 6 {
+        if_dead_let_warning(s)
+    }
     else {
         add_flag(s NF_STMT)
         check_expr(s 0);
         if last_checked not=? s {nodes.ptr[s]=nodes.ptr[last_checked]; psite_move(last_checked s)}
         if expectation_ifs.has(s) {expectation_refuted(s)}
+        if_dead_let_warning(s)
     }
 }
 stmt_error=(s:int64 code:int64):>void=>$unsafe {

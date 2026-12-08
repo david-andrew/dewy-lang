@@ -1,6 +1,7 @@
 """LSP diagnostics, hover, and quick fixes for AoC day 4 diagnostic items (F4b, F8-F12)."""
 # Covers compiler/checks_thin.dewy, compiler/checks_assign_hooks.dewy, compiler/checks_stmt_hooks.dewy,
-# compiler/dewy_reader.dewy, compiler/checks_ident_hooks.dewy, compiler/checks_hints.dewy, compiler/lsp_fixes.dewy.
+# compiler/checker_blocks.dewy, compiler/dewy_reader.dewy, compiler/checks_ident_hooks.dewy,
+# compiler/checks_hints.dewy, compiler/lsp_fixes.dewy.
 import pytest
 
 from tests.test_core_editor_features import Client, compiler_path
@@ -134,3 +135,41 @@ def test_f8_scope_ended_diagnostic_in_lsp(client, tmp_path):
     hit = [d for d in diags if want in d['message']]
     assert hit, diags
     assert '__' not in hit[0]['message'], hit
+
+
+def test_f10_dead_let_warnings_in_lsp(client, tmp_path):
+    source = (
+        "color:type = 'r'|'o'|'y'|'g'|'b'|'v'\n"
+        'f = (line:string) => {\n'
+        '    loop c in line {\n'
+        "        if c =? '?' let c = none\n"
+        "        if c isnt? color and c isnt? none return error'unexpected value in line: {c}'\n"
+        '    }\n'
+        '    return 0\n'
+        '}\n'
+        'main = () => printl\'{f"abc" or_throw}\'\n'
+    )
+    path = tmp_path / 'f10.dewy'
+    path.write_text(source)
+    diags = client.set_text(path.as_uri(), source, 1)
+    want = "this `let c` ends with the `if` and is never read; to choose a value, write `c2 = if c =? '?' none else c`"
+    hit = [d for d in diags if want in d['message'] and d['severity'] == 2]
+    assert hit, diags
+    assert '__' not in hit[0]['message'], hit
+
+    clean = (
+        'main = () => {\n'
+        '    let _ignored = 1\n'
+        '    if true let _also = 2\n'
+        '    let unused_val = 3\n'
+        '    if true let dead_in_if = 4\n'
+        '    printl("ok")\n'
+        '}\n'
+    )
+    path2 = tmp_path / 'f10_clean.dewy'
+    path2.write_text(clean)
+    diags2 = client.set_text(path2.as_uri(), clean, 1)
+    msgs2 = [d['message'] for d in diags2 if d['severity'] == 2]
+    assert any('this `let dead_in_if` ends with the `if` and is never read' in m for m in msgs2), msgs2
+    assert any("'unused_val' is given a value here but never used" in m for m in msgs2), msgs2
+    assert not any('_ignored' in m or '_also' in m for m in msgs2), msgs2
