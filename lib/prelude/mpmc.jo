@@ -25,14 +25,18 @@ __q_park = (seq: *int, s: int, waiting: *int, spins: int):
     when TARGET == "linux":
         if spins < 16: return
         __q_add(waiting, 1)
+        when __CORE_CAPS: suspended = __settings_core_suspend()
         timeout = (0, 1000000)
         syscall(202, seq, 128, s, &timeout)
         __q_add(waiting, -1)
+        when __CORE_CAPS: __settings_core_resume(suspended)
     else when TARGET == "macos" or TARGET == "windows":
         if spins < 16: return
         __q_add(waiting, 1)
+        when __CORE_CAPS: suspended = __settings_core_suspend()
         __task_os_wait(seq, s, 1000)
         __q_add(waiting, -1)
+        when __CORE_CAPS: __settings_core_resume(suspended)
     else: __task_pause()
 
 # The shared state of Dewy's `mpmc<T>(capacity)` (lib/prelude/queues.dewy): Vyukov's

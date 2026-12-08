@@ -1,0 +1,30 @@
+# modes: native native-release
+# Blocked Mpmc and Spsc send/receive must release $program.max_cores permits so peer tasks run.
+$runtime_checks
+$program.max_cores = 1
+
+main = () => {
+    let jobs = mpmc<int64>(2)
+    let [tx rx] = spsc<int64 2>.split
+    let total:int64 = 0
+    concurrent {
+        spawn {
+            loop i in [0..20) { jobs.send(i) or_throw }
+            jobs.close()
+        }
+        spawn {
+            loop true {
+                let m = jobs.receive
+                if m is? Closed { break }
+                let v = m or_throw
+                tx.send(v + 1) or_throw
+            }
+        }
+        loop true {
+            let r = rx.receive
+            if r is? Closed { break }
+            total += r or_throw
+        }
+    }
+    printl(total)
+}

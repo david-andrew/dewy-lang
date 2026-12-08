@@ -1,0 +1,37 @@
+# modes: native native-release
+# Blocked Channel send/receive must release $program.max_cores permits so peer tasks run.
+$runtime_checks
+$program.max_cores = 1
+
+main = () => {
+    let jobs = channel<int64>(2)
+    let results = channel<int64>(2)
+    let total:int64 = 0
+    concurrent {
+        spawn {
+            loop i in [0..20) { jobs.send(i) or_throw }
+            jobs.close()
+        }
+        spawn {
+            concurrent {
+                loop _ in [0..2) {
+                    spawn {
+                        loop true {
+                            let m = jobs.receive
+                            if m is? Closed { break }
+                            let v = m or_throw
+                            results.send(v * 2) or_throw
+                        }
+                    }
+                }
+            }
+            results.close()
+        }
+        loop true {
+            let r = results.receive
+            if r is? Closed { break }
+            total += r or_throw
+        }
+    }
+    printl(total)
+}

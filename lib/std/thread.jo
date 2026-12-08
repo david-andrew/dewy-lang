@@ -324,17 +324,21 @@ __chan_park = (seq: *int, s: int, lock: *int, waiting: *int, spins: int):
             return
         __atomic_add(waiting, 1)
         __chan_unlock(lock)
+        when __CORE_CAPS: suspended = __settings_core_suspend()
         timeout = (0, 1000000)
         syscall(202, seq, 128, s, &timeout)
         __atomic_add(waiting, -1)
+        when __CORE_CAPS: __settings_core_resume(suspended)
     else when TARGET == "macos" or TARGET == "windows":
         if spins < 16:
             __chan_unlock(lock)
             return
         __atomic_add(waiting, 1)
         __chan_unlock(lock)
+        when __CORE_CAPS: suspended = __settings_core_suspend()
         __task_os_wait(seq, s, 1000)
         __atomic_add(waiting, -1)
+        when __CORE_CAPS: __settings_core_resume(suspended)
     else:
         __chan_unlock(lock)
         __task_pause()
