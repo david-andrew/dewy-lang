@@ -137,11 +137,17 @@ select_written_priority=(n:SelectWord):>void=>$unsafe {
     args[args.length - 1]=wrapped
     set_list(n args)
 }
+select_spsc_wait=(a:SelectWord):>bool=>$unsafe {
+    if nodes.ptr[a].kind not=? 'partial' or nodes.ptr[a].sym <=? 0 {return false}
+    let d=SelectWord(fns.ptr[SelectWord(nodes.ptr[a].sym)].decl)
+    d not=? 0 and files[pos_file(nodes.ptr[d].pos)].path =? "{lib_dir}/prelude/spsc.dewy"
+}
 select_check_waits=(n:SelectWord):>void=>$unsafe {
     let waits:array<int64>=[]
     loop a0 in kids(n) {
         let a=select_wait_arg(a0)
         if tkind(ntype(a)) not=? 'fn_' {continue}
+        if select_spsc_wait(a) {fatal(nodes.ptr[a].pos "spsc waits cannot be prepared for select yet: use channel or mpmc instead")}
         let w=wait_partial(a)
         let l=named_wait_local(a)
         if w =? 0 and l not=? 0 {

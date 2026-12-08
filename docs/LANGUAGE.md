@@ -4610,8 +4610,8 @@ dropped permit's room is free at once, and a receive on a closed queue waits for
 permits before it gives `Closed<T>` (`try_receive` gives `Busy` meanwhile).
 `Closed<Reserved<T>>` is the queue closing to reservations, distinct from a
 receive's `Closed<T>`. In `select`, `@out.reserve` is "send or stop": a reserve that
-loses claims nothing, and the value stays with the caller until the permit's arm; an
-spsc sender's waits cannot be prepared for `select` yet.
+loses claims nothing, and the value stays with the caller until the permit's arm; spsc
+waits cannot be prepared for `select` yet.
 `$no_deadlocks` rejects `reserve`, called or prepared as a wait: a permit may be
 dropped unsent, so no certificate counts it as a send.
 
