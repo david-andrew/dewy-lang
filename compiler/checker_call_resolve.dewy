@@ -645,6 +645,20 @@ resolve_fn_call=(n:CRWord name:CRWord decls:array<int64> args:array<int64> expec
                     let an=nodes.ptr + a
                     let ak=an[0].kind
                     let afl=CRWord(an[0].flags)
+                    let pt=CRWord(sig_p[i])
+                    if (afl & 12417) =? 0 and ak =? 'int_lit' and (mutmask =? 0 or (mutmask & bit) =? 0) and (afl & 2097152) =? 0 and pt <=? CRWord(tb_prim_hi) and (CRWord(ident_cold_flags) & 8) =? 0 {
+                        let pti=types.ptr + pt
+                        if pti[0].kind =? 'int_' and (pti[0].st =? -1 or (pti[0].st =? 0 and ((pti[0].bits =? 64 and pti[0].sign) or (an[0].ival >=? 0 and an[0].ival <=? 127)))) {
+                            let nhdr=(nodes.ptr as ptr<int64>) - 3
+                            if nhdr[0] =? 1 {
+                                an[0].type=int32<overflow='wrap'>(pt)
+                                an[0].flags=int32<overflow='wrap'>((afl & ~256) | 128)
+                                exact_mask |= bit
+                                bit += bit
+                                continue
+                            }
+                        }
+                    }
                     let ktag=CRU64((an as ptr<uint8>)[0])
                     if (afl & 128) =? 0 or ktag >=? CRU64(64) or ((safe_mask >> (ktag & CRU64(63))) & CRU64(1)) =? CRU64(0) {
                         xe_untyped(a)
@@ -653,6 +667,7 @@ resolve_fn_call=(n:CRWord name:CRWord decls:array<int64> args:array<int64> expec
                         afl=CRWord(an[0].flags)
                         ktag=CRU64((an as ptr<uint8>)[0])
                         sig_p=decl_infos.ptr[di].sig.params.ptr
+                        pt=CRWord(sig_p[i])
                     }
                     let nt=CRWord(an[0].type)
                     if (afl & 4096) not=? 0 or ktag >=? CRU64(64) or ((safe_mask >> (ktag & CRU64(63))) & CRU64(1)) =? CRU64(0) {
@@ -661,7 +676,6 @@ resolve_fn_call=(n:CRWord name:CRWord decls:array<int64> args:array<int64> expec
                             if ctx_dependent(a) {ok=false; fail_at=i + 1; break}
                         }
                     }
-                    let pt=CRWord(sig_p[i])
                     if mutmask not=? 0 and (mutmask & bit) not=? 0 {
                         if call_mutable_cost(a pt @rfc_empty_arr @recv_fits0 i =? 0) <? 0 {ok=false; fail_at=i + 1; break}
                         sig_p=decl_infos.ptr[di].sig.params.ptr

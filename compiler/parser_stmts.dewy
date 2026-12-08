@@ -491,26 +491,27 @@ parse_simple_stmt_tail=(e0:StmtWord pos:int64 t20:StmtWord):>int64=>$unsafe {
 parse_simple_stmt=():>int64=>$unsafe {
     let tp=p_toks
     let t=StmtWord(ti)
-    let pos=tp[t].pos
-    let k=tp[t].kind
+    let tc=tp + t
+    let pos=tc[0].pos
+    let k=tc[0].kind
     if k =? 'ident' {
-        let k1=tp[t + 1].kind
+        let k1=tc[1].kind
         if k1 =? 'assign' or k1 =? 'pluseq' or k1 =? 'minuseq' {
-            let iv=tp[t].ival
+            let iv=tc[0].ival
             if StmtWord(iv) >? pe_special_hi {
                 let sp=nodes.ptr
                 let sh=(sp as ptr<int64>) - 3
                 let idx=StmtWord(sh[1])
                 if (sh as uint64) =? ast_zero_sh and sh[0] =? 1 and idx + 2 <=? ast_zero_hi {
-                    let op:int32=int32(((tp + t + 1) as ptr<uint8>)[0])
+                    let op:int32=int32(((tc + 1) as ptr<uint8>)[0])
                     sh[1]=int64(idx + 2)
                     let dst=sp + idx
                     dst[0].kind='ident'
                     dst[0].pos=pos
                     dst[0].name=int32<overflow='wrap'>(iv)
                     dst[1].kind='assign'
-                    dst[1].pos=tp[t + 1].pos
-                    dst[1].op_ext=node_with_op(0 op)
+                    dst[1].pos=tc[1].pos
+                    dst[1].op_ext=uint32<overflow='wrap'>(op)
                     dst[1].a=int32<overflow='wrap'>(idx)
                     ti=t + 2
                     let v=parse_expr()
@@ -520,10 +521,10 @@ parse_simple_stmt=():>int64=>$unsafe {
                 }
             }
         } else if k1 =? 'colon' {
-            let k2=tp[t + 2].kind
+            let k2=tc[2].kind
             if k2 =? 'ident' {
-                let k3=tp[t + 3].kind
-                let tiv=tp[t + 2].ival
+                let k3=tc[3].kind
+                let tiv=tc[2].ival
                 if (k3 =? 'assign' or k3 =? 'newline' or k3 =? 'dedent' or k3 =? 'semi' or k3 =? 'eof') and tiv not=? id_cfn and tiv not=? id_soa {
                     let sp=nodes.ptr
                     let sh=(sp as ptr<int64>) - 3
@@ -533,10 +534,10 @@ parse_simple_stmt=():>int64=>$unsafe {
                         let dst=sp + idx
                         dst[0].kind='vardecl'
                         dst[0].pos=pos
-                        dst[0].name=int32<overflow='wrap'>(tp[t].ival)
+                        dst[0].name=int32<overflow='wrap'>(tc[0].ival)
                         dst[0].a=int32<overflow='wrap'>(idx + 1)
                         dst[1].kind='tname'
-                        dst[1].pos=tp[t + 2].pos
+                        dst[1].pos=tc[2].pos
                         dst[1].name=int32<overflow='wrap'>(tiv)
                         if k3 =? 'assign' {
                             ti=t + 4
@@ -551,7 +552,7 @@ parse_simple_stmt=():>int64=>$unsafe {
                 parse_simple_check_try(t pos)
             }
             let d=mk('vardecl' pos)
-            nodes.ptr[d].name=int32<overflow='wrap'>(tp[t].ival)
+            nodes.ptr[d].name=int32<overflow='wrap'>(tc[0].ival)
             ti=t + 2
             nodes.ptr[d].a=int32<overflow='wrap'>(parse_type())
             if tp[ti].kind =? 'assign' {ti=StmtWord(ti) + 1; nodes.ptr[d].b=int32<overflow='wrap'>(parse_expr())}
@@ -559,11 +560,11 @@ parse_simple_stmt=():>int64=>$unsafe {
         }
     } else {
         # (a struct's field named by a keyword: `build: Rect`, `when: f64`)
-        if (struct_body as array<uint8>).length not=? 0 and is_keyword_tok(k) and k not=? 'kw_pass' and (pkn(1) =? 'colon' or pkn(1) =? 'assign') {keyword_name_error(ti)}
+        if (struct_body as array<uint8>).length not=? 0 and is_keyword_tok(k) and k not=? 'kw_pass' and (tc[1].kind =? 'colon' or tc[1].kind =? 'assign') {keyword_name_error(t)}
         if k =? 'kw_return' {
-            let nk=tp[t + 1].kind
-            if nk =? 'ident' and StmtWord(tp[t + 1].ival) >? pe_special_hi {
-                let nk2=tp[t + 2].kind
+            let nk=tc[1].kind
+            if nk =? 'ident' and StmtWord(tc[1].ival) >? pe_special_hi {
+                let nk2=tc[2].kind
                 if nk2 =? 'newline' or nk2 =? 'semi' or nk2 =? 'dedent' or nk2 =? 'eof' {
                     let sp=nodes.ptr
                     let sh=(sp as ptr<int64>) - 3
@@ -575,15 +576,15 @@ parse_simple_stmt=():>int64=>$unsafe {
                         dst[0].pos=pos
                         dst[0].a=int32<overflow='wrap'>(idx + 1)
                         dst[1].kind='ident'
-                        dst[1].pos=tp[t + 1].pos
-                        dst[1].name=int32<overflow='wrap'>(tp[t + 1].ival)
+                        dst[1].pos=tc[1].pos
+                        dst[1].name=int32<overflow='wrap'>(tc[1].ival)
                         ti=t + 2
                         p_val_ret_seen += 1
                         return int64(idx)
                     }
                 }
             } else if nk =? 'int_lit' {
-                let nk2=tp[t + 2].kind
+                let nk2=tc[2].kind
                 if nk2 =? 'newline' or nk2 =? 'semi' or nk2 =? 'dedent' or nk2 =? 'eof' {
                     let sp=nodes.ptr
                     let sh=(sp as ptr<int64>) - 3
@@ -594,9 +595,9 @@ parse_simple_stmt=():>int64=>$unsafe {
                         dst[0].kind='return_'
                         dst[0].pos=pos
                         dst[0].a=int32<overflow='wrap'>(idx + 1)
-                        let iv=tp[t + 1].ival
+                        let iv=tc[1].ival
                         dst[1].kind='int_lit'
-                        dst[1].pos=tp[t + 1].pos
+                        dst[1].pos=tc[1].pos
                         dst[1].ival=iv
                         dst[1].flags=int32<overflow='wrap'>(if iv <? 0 {StmtWord(NF_LITERAL) | StmtWord(NF_U64)} else {StmtWord(NF_LITERAL)})
                         ti=t + 2
@@ -621,23 +622,51 @@ parse_simple_stmt=():>int64=>$unsafe {
     }
     let e=parse_expr()
     let t2=StmtWord(ti)
-    let k2=tp[t2].kind
+    let tc2=tp + t2
+    let k2=tc2[0].kind
     if k2 =? 'newline' or ((k2 =? 'dedent' or k2 =? 'semi' or k2 =? 'eof') and nodes.ptr[e].kind not=? 'tuple') {
+        let sp=nodes.ptr
+        let ef=sp[e].flags
+        let sh=(sp as ptr<int64>) - 3
+        let idx=StmtWord(sh[1])
+        if (sh as uint64) =? ast_zero_sh and sh[0] =? 1 and idx <? ast_zero_hi {
+            sh[1]=int64(idx + 1)
+            let dst=sp + idx
+            dst[0].kind='exprstmt'
+            dst[0].pos=pos
+            dst[0].a=int32<overflow='wrap'>(e)
+            if (ef & int32<overflow='wrap'>(NF_TERMINATED)) not=? 0 {dst[0].flags=int32<overflow='wrap'>(NF_TERMINATED)}
+            return int64(idx)
+        }
         let s=mk('exprstmt' pos)
         nodes.ptr[s].a=int32<overflow='wrap'>(e)
         if has_flag(e NF_TERMINATED) {nodes.ptr[s].flags |= int32<overflow='wrap'>(NF_TERMINATED)}
         return s
     }
     if k2 =? 'assign' {
-        let a=mk('assign' tp[t2].pos)
+        let apos=tc2[0].pos
         ti=t2 + 1
-        # Frozen Tok.assign ordinal.
-        nodes.ptr[a].op_ext=node_with_op(nodes.ptr[a].op_ext 47)
-        nodes.ptr[a].a=int32<overflow='wrap'>(e)
+        let a:StmtWord=0
+        let sp=nodes.ptr
+        let sh=(sp as ptr<int64>) - 3
+        let idx=StmtWord(sh[1])
+        if (sh as uint64) =? ast_zero_sh and sh[0] =? 1 and idx <? ast_zero_hi {
+            sh[1]=int64(idx + 1)
+            let dst=sp + idx
+            dst[0].kind='assign'
+            dst[0].pos=apos
+            dst[0].op_ext=uint32(47)
+            dst[0].a=int32<overflow='wrap'>(e)
+            a=idx
+        } else {
+            a=StmtWord(mk('assign' apos))
+            nodes.ptr[a].op_ext=node_with_op(nodes.ptr[a].op_ext 47)
+            nodes.ptr[a].a=int32<overflow='wrap'>(e)
+        }
         let v=parse_expr()
         if tp[ti].kind =? 'comma' and not p_no_tuple {v=tuple_from(v)}
         nodes.ptr[a].b=int32<overflow='wrap'>(v)
-        return a
+        return int64(a)
     }
     parse_simple_stmt_tail(e pos t2)
 }
@@ -678,12 +707,12 @@ end_stmt=(s:StmtWord):>void=>$unsafe {
 parse_stmt=():>int64=>$unsafe {
     let tp=p_toks
     let t=StmtWord(ti)
-    let k=tp[t].kind
+    let tc=tp + t
+    let k=tc[0].kind
     if k =? 'newline' {
         ti=t + 1
         return 0
     }
-    let pos=tp[t].pos
     let s:int64=0
     if k =? 'ident' {
         s=parse_simple_stmt()
@@ -697,6 +726,7 @@ parse_stmt=():>int64=>$unsafe {
         end_stmt_slow(s t1)
         return s
     }
+    let pos=tc[0].pos
     # ([a, b] = xs, {x, y} = p: destructuring from JavaScript)
     if (k =? 'lbrack' or k =? 'lbrace') and partner(t) >? t and partner(t) + 1 <? p_ntoks and tp[StmtWord(partner(t)) + 1].kind =? 'assign' {
         if k =? 'lbrack' {fatal(pos "an array is unpacked without brackets: `a, b = xs` (it must have exactly that many elements)")}

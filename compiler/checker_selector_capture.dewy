@@ -29,44 +29,49 @@ index_update_path=(n:SelectorCaptureWord):>array<int64>=>{
 # A compound update reads its target and writes it back. Each selector that
 # can run code is evaluated exactly once, from the root outward (left to
 # right), before both: `d[f()]["x"] += 1` calls f once. O(path).
-compound_selector_capture=(s:SelectorCaptureWord):>SelectorCaptureWord=>{
-    if node_op(nodes[s].op_ext) =? 47 or has_flag(s NF_BROADCAST) or has_flag(s NF_INDEX_CAPTURED) {return 0}
-    let lhs=SelectorCaptureWord(nodes[s].a)
-    let lk=nodes[lhs].kind
+compound_selector_capture=(s:SelectorCaptureWord):>SelectorCaptureWord=>$unsafe {
+    if node_op(nodes.ptr[s].op_ext) =? 47 or has_flag(s NF_BROADCAST) or has_flag(s NF_INDEX_CAPTURED) {return 0}
+    let lhs=SelectorCaptureWord(nodes.ptr[s].a)
+    let lk=nodes.ptr[lhs].kind
     if lk not=? 'index' and lk not=? 'field' {return 0}
-    let need_capture=false
-    let scan=lhs
+    let part=lhs
+    let needs_capture=false
     loop true {
-        let sk=nodes[scan].kind
-        if sk not=? 'field' and sk not=? 'index' {break}
-        if sk =? 'index' and not has_flag(scan NF_LIB_INDEX) {
-            let b=SelectorCaptureWord(nodes[scan].b)
-            if b not=? 0 {
-                let bk=nodes[b].kind
-                if bk not=? 'range' and bk not=? 'hole' and compound_selector_runs(b) {need_capture=true; break}
-            } else {
-                let nk=nkids(scan)
-                loop ki in [0..nk) {
-                    let sel=kid(scan ki)
-                    let sk2=nodes[sel].kind
-                    if sk2 not=? 'range' and sk2 not=? 'hole' and compound_selector_runs(sel) {need_capture=true; break}
+        let pk=nodes.ptr[part].kind
+        if pk =? 'index' {
+            if not has_flag(part NF_LIB_INDEX) {
+                let b=SelectorCaptureWord(nodes.ptr[part].b)
+                if b not=? 0 {
+                    let bk=nodes.ptr[b].kind
+                    if bk not=? 'range' and bk not=? 'hole' and compound_selector_runs(b) {
+                        needs_capture=true; break
+                    }
+                } else {
+                    let nk=nkids(part)
+                    loop j in [0..nk) {
+                        let sel=kid(part j)
+                        let sk=nodes.ptr[sel].kind
+                        if sk not=? 'range' and sk not=? 'hole' and compound_selector_runs(sel) {
+                            needs_capture=true; break
+                        }
+                    }
+                    if needs_capture {break}
                 }
-                if need_capture {break}
             }
-        }
-        scan=SelectorCaptureWord(nodes[scan].a)
+        } else if pk not=? 'field' {break}
+        part=SelectorCaptureWord(nodes.ptr[part].a)
     }
-    if not need_capture {return 0}
-    let pos=nodes[s].pos
+    if not needs_capture {return 0}
+    let pos=nodes.ptr[s].pos
     let stmts:array<int64>=[]
     let path=index_update_path(lhs)
     let i=SelectorCaptureWord(path.length) - 1
     let counter = @bc_count
     loop i >=? 0 {
-        let part=path[i]
+        let p=path[i]
         i -= 1
-        if nodes[part].kind not=? 'index' or has_flag(part NF_LIB_INDEX) {continue}
-        let selectors:array<int64>=if nodes[part].b not=? 0 {[int64(nodes[part].b)]} else {kids(part)}
+        if nodes[p].kind not=? 'index' or has_flag(p NF_LIB_INDEX) {continue}
+        let selectors:array<int64>=if nodes[p].b not=? 0 {[int64(nodes[p].b)]} else {kids(p)}
         let captured:array<int64>=[]
         loop selector in selectors {
             if nodes[selector].kind =? 'range' or nodes[selector].kind =? 'hole' or not compound_selector_runs(selector) {
@@ -81,8 +86,8 @@ compound_selector_capture=(s:SelectorCaptureWord):>SelectorCaptureWord=>{
             stmts.push(bc_let(name selector pos))
             captured.push(bc_ident(name pos))
         }
-        if nodes[part].b not=? 0 {nodes[part].b=SelectorCaptureI32(captured[0])}
-        else {set_list(part captured)}
+        if nodes[p].b not=? 0 {nodes[p].b=SelectorCaptureI32(captured[0])}
+        else {set_list(p captured)}
     }
     if stmts.length =? 0 {return 0}
     let update=SelectorCaptureWord(nodes.length)
@@ -97,16 +102,17 @@ compound_selector_capture=(s:SelectorCaptureWord):>SelectorCaptureWord=>{
 # and ordinary indices before the old-value read/RHS, never entry positions.
 # Each dictionary's receiver copy contains at most the preceding path.
 # Plain RHSs retain the existing single-lookup compound update.
-map_update_capture=(lhs:SelectorCaptureWord rhs:SelectorCaptureWord @before:array<int64>):>void=>{
-    let lk=nodes[lhs].kind
+map_update_capture=(lhs:SelectorCaptureWord rhs:SelectorCaptureWord @before:array<int64>):>void=>$unsafe {
+    let lk=nodes.ptr[lhs].kind
     if lk not=? 'field' and lk not=? 'index' {return}
+    let part=lhs
     let found=false
-    let scan=lhs
     loop true {
-        let sk=nodes[scan].kind
-        if sk not=? 'field' and sk not=? 'index' {break}
-        if map_place_index(scan) {found=true; break}
-        scan=SelectorCaptureWord(nodes[scan].a)
+        let pk=nodes.ptr[part].kind
+        if pk =? 'index' {
+            if map_place_index(part) {found=true; break}
+        } else if pk not=? 'field' {break}
+        part=SelectorCaptureWord(nodes.ptr[part].a)
     }
     if not found or not compound_selector_runs(rhs) {return}
     let path=index_update_path(lhs)

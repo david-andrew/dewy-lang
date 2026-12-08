@@ -6,7 +6,7 @@ from p"check_metadata.dewy" import (dewy_type_word)
 from p"lexer_helpers.dewy" import (is_ident_char)
 from p"ast.jo" import (kid kid2 nkids nkids2 nodes)
 from p"check.jo" import (check_scopes ctxs cx fns globals jo_type_names locals ml_struct mod_bits modules syms universe)
-from p"checker_state.dewy" import (ml_slots_p ml_slots_n)
+from p"checker_state.dewy" import (ml_slots_p ml_slots_n rtn_prim_p rtn_prim_n)
 from p"checker_expr.dewy" import (lookup)
 from p"checks_hints.dewy" import (habit_name suggestion type_names)
 from p"checks_thin.dewy" import (jd rational_one_spelling resolve_type)
@@ -38,6 +38,7 @@ let generator_name:TypeNameWord=0
 let rtn_flags:array<uint8>=[]
 let rtn_flags_p:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
 let rtn_flags_n:TypeNameWord=0
+let rtn_prim_struct:TypeNameWord=-1
 let rtn_last_file:TypeNameWord=-1
 let rtn_last_dewy:bool=false
 rtn_noinline_noop=():>void=>{}
@@ -165,7 +166,8 @@ rtn_build_flags=():>void=>$unsafe {
     if rational_name >=? lim {lim=rational_name + 1}
     if secret_name >=? lim {lim=secret_name + 1}
     if generator_name >=? lim {lim=generator_name + 1}
-    if lim <=? 0 {rtn_flags=[]; rtn_flags_p=uint64(0) as ptr<uint8>; rtn_flags_n=0; return}
+    loop [k _] in universe {if k >=? lim {lim=k + 1}}
+    if lim <=? 0 {rtn_flags=[]; rtn_flags_p=uint64(0) as ptr<uint8>; rtn_flags_n=0; rtn_prim_p=rtn_flags_p; rtn_prim_n=0; rtn_prim_struct=-1; return}
     let tbl=fill(uint8(0) lim)
     let jn=jo_type_names.length
     let jp=jo_type_names.ptr
@@ -178,6 +180,9 @@ rtn_build_flags=():>void=>$unsafe {
     rtn_flags=tbl
     rtn_flags_p=rtn_flags.ptr
     rtn_flags_n=rtn_flags.length
+    rtn_prim_p=rtn_flags_p
+    rtn_prim_n=rtn_flags_n
+    rtn_prim_struct=ml_struct
     rtn_last_file=-1
 }
 
@@ -314,7 +319,8 @@ resolve_type_name=(tn:TypeNameWord):>int64=>$unsafe {
     let tnd=nodes.ptr + tn
     if tnd[0].aux =? 0 and (tnd[0].op_ext >> uint32(8)) =? uint32(0) and ide_sentinel =? 0 and not ide_on and rtn_flags_n >? 0 {
         let nm=TypeNameWord(tnd[0].name)
-        let fl:uint8=if nm <? rtn_flags_n {rtn_flags_p[nm]} else {uint8(0)}
+        let b:uint8=if nm <? rtn_flags_n {rtn_flags_p[nm]} else {uint8(0)}
+        let fl:uint8=b & uint8(3)
         let fl_ok=fl =? uint8(0)
         if not fl_ok and fl =? uint8(1) {
             let tpos=TypeNameWord(tnd[0].pos)
@@ -342,19 +348,39 @@ resolve_type_name=(tn:TypeNameWord):>int64=>$unsafe {
                 let entry=TypeNameWord(check_scopes.top.ptr[nm])
                 if (entry >> 32) >=? floor {s=TypeNameWord(int32<overflow='wrap'>(entry)); hit=true}
             }
-            if not hit and nm <? ml_slots_n {
-                let e=ml_slots_p + nm
-                let stamp=int32<overflow='wrap'>(ml_struct)
-                let tk=e[0].tick
-                if tk >? stamp {stamp=tk}
-                if e[0].at =? stamp {
-                    let em=TypeNameWord(e[0].mod)
-                    if em =? -3 {
-                        s=TypeNameWord(e[0].sym); hit=true
-                    } else {
-                        let m:TypeNameWord=if c >=? 0 {TypeNameWord(ctxs.ptr[c].mod)} else {-1}
-                        let mk:TypeNameWord=if m >=? 0 and m <? mod_bits.length and (mod_bits.ptr[m] & 3) =? 1 {-2} else {m}
-                        if em =? mk {s=TypeNameWord(e[0].sym); hit=true}
+            if not hit {
+                let pt:uint8=b >> uint8(2)
+                if nl =? 0 and pt not=? uint8(0) and ml_struct =? rtn_prim_struct {
+                    return TypeNameWord(pt)
+                }
+                if nm <? ml_slots_n {
+                    let e=ml_slots_p + nm
+                    let stamp=int32<overflow='wrap'>(ml_struct)
+                    let tk=e[0].tick
+                    if tk >? stamp {stamp=tk}
+                    if e[0].at =? stamp {
+                        let em=TypeNameWord(e[0].mod)
+                        if em =? -3 {
+                            s=TypeNameWord(e[0].sym); hit=true
+                            if nl =? 0 and s not=? 0 and nm <? rtn_flags_n {
+                                let sp0=syms.ptr + s
+                                if sp0[0].kind =? 'type_' {
+                                    let t0=TypeNameWord(sp0[0].ref)
+                                    if t0 >? 0 and t0 <=? TypeNameWord(tb_prim_hi) and t0 <? 64 {
+                                        if ml_struct not=? rtn_prim_struct {
+                                            loop ri in [0..rtn_flags_n) {rtn_flags_p[ri] &= uint8(3)}
+                                            rtn_prim_struct=ml_struct
+                                        }
+                                        rtn_flags_p[nm]=uint8<overflow='wrap'>((t0 << 2) | TypeNameWord(fl))
+                                        return t0
+                                    }
+                                }
+                            }
+                        } else {
+                            let m:TypeNameWord=if c >=? 0 {TypeNameWord(ctxs.ptr[c].mod)} else {-1}
+                            let mk:TypeNameWord=if m >=? 0 and m <? mod_bits.length and (mod_bits.ptr[m] & 3) =? 1 {-2} else {m}
+                            if em =? mk {s=TypeNameWord(e[0].sym); hit=true}
+                        }
                     }
                 }
             }
@@ -391,6 +417,8 @@ register_jo_type_names=():>void=>{
         jo_type_names[id]=true
     }
     rtn_flags_n=0
+    rtn_prim_n=0
+    rtn_prim_struct=-1
 }
 
 reject_spelled_jo_type=(nm:TypeNameWord pos:TypeNameWord):>void=>{

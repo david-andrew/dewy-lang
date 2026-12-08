@@ -20,7 +20,7 @@ from p"refine.jo" import (refine_active)
 from p"host_target.dewy" import (host_target_name)
 from p"settings.jo" import (build_target_at build_target_seen cli_mode cli_target file_mode_at file_mode_seen native_only settings_path)
 from p"targets.dewy" import (supported_target_names target_names target_problem)
-from p"util.jo" import (files intern pos_file pos_off)
+from p"util.jo" import (files intern pos_file pos_in_lib pos_off)
 from p"source_warnings.dewy" import (warn)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"node_store.dewy" import (node_with_aux2)
@@ -29,9 +29,17 @@ DwRareWord:type=int64<overflow='wrap'>
 dw_renamed_init=():>void=>{
     dc_parser.reader.dw_renamed=[intern("printl") intern("print") intern("print") intern("__dewy_print") intern("int") intern("__dewy_int") intern("bigint")]
 }
-dw_target_dropped_name=(nm:DwRareWord pos:DwRareWord):>void=>{
-    if not dewy_target_dropped.has(nm) {dewy_target_dropped[nm]=[]}
-    dewy_target_dropped[nm].push(pos)
+let td_last_file:DwRareWord=-1
+let td_last_in_lib:bool=false
+dw_target_dropped_name=(nm:DwRareWord pos:DwRareWord):>void=>$unsafe {
+    let f=pos_file(pos)
+    if f not=? td_last_file {
+        td_last_file=f
+        td_last_in_lib=pos_in_lib(pos)
+    }
+    if td_last_in_lib {return}
+    if dewy_target_dropped.get(nm) =? none {dewy_target_dropped[nm]=[pos]}
+    else {dewy_target_dropped[nm].push(pos)}
 }
 # `$target = 'name'` (target) or `$build.mode = 'name'` (text, as written) set at pos, its value
 # at value_pos: checked and applied (dw_build_setting, dc_build_setting).

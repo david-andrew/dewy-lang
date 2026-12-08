@@ -77,7 +77,7 @@ from p"watch_ops.dewy" import (draw_present watch_lower_inits watch_lower_migrat
 from p"witness_ops.dewy" import (wit_skip_close)
 from p"x64.jo" import (code entry_end_lf ra_spill_cost ra_total ra_verbose)
 from p"x64_ops.dewy" import (x64_entry x64_entry_win x64_resolve x64_stubs)
-from p"x64_baseline.dewy" import (x64_baseline_try)
+from p"x64_baseline.dewy" import (x64_baseline_try x64_baseline_try_pinit)
 from p"x64_encode.dewy" import (x_code_pre_reserve)
 from p"node_store.dewy" import (node_mod)
 
@@ -336,14 +336,21 @@ compile=(path:string out0:string):>string=>$unsafe {
         # library globals: initialize only the ones compiled code refers to (fixed point)
         let nglob=global_off.length
         let decls:array<int64>=[]
+        let last_d:DriverWord=-1
         loop g in global_ids {
             if not modules[DriverWord(globals.ptr[g].mod)].is_prelude or global_off.get(g) =? none {continue}
             let d=DriverWord(globals.ptr[g].decl)
-            if not decls.contains(d) {decls.push(d)}
+            if d =? last_d {continue}
+            if not decls.contains(d) {decls.push(d); last_d=d}
         }
         order_prelude_globals(@decls)
         set_list(DriverWord(fns.ptr[pinit].body) decls)
         let nl=lfuncs.length
+        if bl_ok {
+            let pr=x64_baseline_try_pinit(pinit_lf nl nglob)
+            if pr =? 1 {break}
+            if pr =? 2 {continue}
+        }
         lower_function(pinit_lf)
         if lfuncs.length >? nl or global_off.length >? nglob {continue}
         if opt_release_slot {rel_collect()}

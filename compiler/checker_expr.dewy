@@ -14,7 +14,7 @@ from p"checker_call_services.dewy" import (call_head call_typeapply call_ident_s
 from p"checker_call_convert.dewy" import arg_finish_rest
 from p"checker_call_resolve.dewy" import (resolve_fn_call rfc_direct_fast)
 from p"node_store.dewy" import (Node node_aux2 node_kids node_mod node_op node_set_list node_when_known node_with_aux2 node_with_op)
-from p"checker_types.dewy" import (TypeInfo StructInfo TK decimal_compound_consts_flag ident_cold_flags tb_nominal_parent tb_prim_hi tb_prim_types)
+from p"checker_types.dewy" import (TypeInfo StructInfo TK decimal_compound_consts_flag ident_cold_flags tb_nominal_has_parent tb_nominal_parent tb_nominal_parent_len tb_prim_hi tb_prim_types)
 from p"source_types.dewy" import SrcFile
 from p"type_inference.dewy" import tu_prune
 from p"type_constructors.dewy" import tb_mk_array
@@ -1518,14 +1518,14 @@ check_call_expr=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
         let ar=cce_aux2_rare(n aux2 expected)
         if ar >=? 0 {return ar}
     }
-    if count >? 0 and aux2 =? int32(0) and xe_dewy_at(npos0) and not values_settled_in(n ident_cold_flags =? 0 and (XEWord(xe_nodes[0].ptr[n].flags) & 536870912) =? 0) and not xe_numeric_head(n) {
+    if count >? 0 and aux2 =? int32(0) and xe_dewy_at(npos0) and not values_settled_in(n ident_cold_flags =? 0 and (not is_ident or (fmask & uint16(17)) =? uint16(0))) and not xe_numeric_head(n) {
         let vt=values_call(n expected)
         if vt >=? 0 {return xl_finish(n vt expected)}
     }
     let t:XEWord=-1
     if is_ident and (fmask & uint16(4031)) =? uint16(0) and xe_sentinel[0] =? 0 {
         let nd1=xe_nodes[0].ptr + n
-        if (nd1[0].op_ext >> uint32(8)) =? uint32(0) and XEWord(nd1[0].a) =? callee and XEWord(nd1[0].nlist) =? count and (XEWord(nd1[0].flags) & 536870920) =? 0 and (count =? 0 or xe_nodes[0].ptr[XEWord(xe_lists[0].ptr[XEWord(nd1[0].list)])].kind not=? 'array') {
+        if (nd1[0].op_ext >> uint32(8)) =? uint32(0) and XEWord(nd1[0].a) =? callee and XEWord(nd1[0].nlist) =? count and (XEWord(nd1[0].flags) & 8) =? 0 and (count =? 0 or xe_nodes[0].ptr[XEWord(xe_lists[0].ptr[XEWord(nd1[0].list)])].kind not=? 'array') {
             if cx_fast_inst >=? 0 and nid >=? 0 and nid <? ml_slots_n {
                 let fhi=XEWord(cx_fast_floor_hi)
                 let th=(xe_scopes as ptr<ptr<int64>>)[1]
@@ -1813,15 +1813,38 @@ check_call=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
     if cn[0].kind =? 'ident' and fm not=? (uint64(0) as ptr<uint16>) {
         let name=XEWord(cn[0].name)
         let bits:uint16=if name >=? 0 and name <? cd_fast_mask_len {fm[name]} else {uint16(0)}
-        # NF_PRIVATE_COORD 8 | NF_JUXT 536870912 = 536870920
-        if (XEWord(nd[0].flags) & 536870920) =? 0 and (bits & uint16(1)) =? uint16(0) {
+        # NF_PRIVATE_COORD 8; NF_JUXT 536870912 only needs call_ident_special when nlist > 0 and lookup(name) is local/global/const_
+        let nfl=XEWord(nd[0].flags)
+        if (nfl & 8) =? 0 and (bits & uint16(1)) =? uint16(0) {
             let nlist=XEWord(nd[0].nlist)
             if nlist =? 0 {
                 let empty_args:array<int64>=[]
                 if (bits & uint16(8)) not=? uint16(0) and not pos_in_lib(xe_nodes[0].ptr[n].pos) {habit_call_check(n name empty_args)}
                 return call_by_name(n name -1 empty_args expected false)
             }
-            if xe_nodes[0].ptr[XEWord(xe_lists[0].ptr[XEWord(nd[0].list)])].kind not=? 'array' {
+            let juxt_ok=(nfl & 536870912) =? 0
+            if not juxt_ok and cx_fast_inst >=? 0 and name >=? 0 and name <? ml_slots_n {
+                let fhi=XEWord(cx_fast_floor_hi)
+                let th=(xe_scopes as ptr<ptr<int64>>)[1]
+                if th =? (uint64(0) as ptr<int64>) or name >=? th[1] or XEWord((th + 3)[name]) <? fhi {
+                    let m=XEWord(cx_fast_mod)
+                    let mk:XEWord=if m >=? 0 and ml_mod_bits not=? (uint64(0) as ptr<array<int64>>) and m <? ml_mod_bits[0].length and (ml_mod_bits[0].ptr[m] & 3) =? 1 {-2} else {m}
+                    let e=ml_slots_p + name
+                    let stamp=int32<overflow='wrap'>(xe_ml_struct[0])
+                    let tk=e[0].tick
+                    if tk >? stamp {stamp=tk}
+                    if e[0].at =? stamp and (XEWord(e[0].mod) =? -3 or XEWord(e[0].mod) =? mk) {
+                        let es=XEWord(e[0].sym)
+                        if es =? 0 or e[0].sym_fns not=? uint8(0) {
+                            juxt_ok=true
+                        } else {
+                            let sk=xe_syms[0].ptr[es].kind
+                            if sk not=? 'local' and sk not=? 'global' and sk not=? 'const_' {juxt_ok=true}
+                        }
+                    }
+                }
+            }
+            if juxt_ok and xe_nodes[0].ptr[XEWord(xe_lists[0].ptr[XEWord(nd[0].list)])].kind not=? 'array' {
                 let args=xe_args_pop(n)
                 if (bits & uint16(8)) not=? uint16(0) and not pos_in_lib(xe_nodes[0].ptr[n].pos) {habit_call_check(n name args)}
                 let r=call_by_name(n name -1 args expected false)
@@ -2016,7 +2039,7 @@ call_by_name=(n:XEWord name:XEWord mod_scope:XEWord args:array<int64> expected:X
                 let enc:XEWord=0
                 if rk0 not=? 'struct_' and rk0 not=? 'enum_' and rk0 not=? 'refined' and rk0 not=? 'var' {
                     enc=-2
-                } else if (rk0 =? 'struct_' or (rk0 =? 'enum_' and not cd_str_sets_any)) and xn_structs not=? (uint64(0) as ptr<array<StructInfo>>) and tb_nominal_parent not=? (uint64(0) as ptr<dict<int64 int64>>) and (tb_nominal_parent[0].length =? 0 or not tb_nominal_parent[0].has(rt0)) {
+                } else if (rk0 =? 'struct_' or (rk0 =? 'enum_' and not cd_str_sets_any)) and xn_structs not=? (uint64(0) as ptr<array<StructInfo>>) and tb_nominal_parent not=? (uint64(0) as ptr<dict<int64 int64>>) and (tb_nominal_parent[0].length =? 0 or (if tb_nominal_parent[0].length =? tb_nominal_parent_len {rt0 >=? tb_nominal_has_parent.length or tb_nominal_has_parent.ptr[rt0] =? uint8(0)} else {not tb_nominal_parent[0].has(rt0)})) {
                     let sdecl=XEWord(xn_structs[0].ptr[XEWord(xe_types[0].ptr[rt0].st)].decl)
                     let tm=XEWord(node_mod(xe_nodes[0].ptr[sdecl].op_ext))
                     let c0=xe_context[0]

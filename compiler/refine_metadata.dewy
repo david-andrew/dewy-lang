@@ -509,61 +509,85 @@ ref_validate_signature=(params:array<int64> ret:int64 mask:int64 pos:int64):>voi
 # (a record's own declaration errors: the notes of the statement whose type named
 # it first, a tuple slot write's among them, are not theirs)
 ref_validate_record=(t:int64 pos:int64):>void=>$unsafe {
+    if not ref_sync_field_pred() {return}
     let held=err_notes
     err_notes=[]
     ref_validate_record_fields(t pos)
     err_notes=held
 }
 ref_validate_record_fields=(t:int64 pos:int64):>void=>$unsafe {
+    if not ref_sync_field_pred() {return}
     let si=RefineWord(types.ptr[prune(t)].st)
     ref_sib_fields(si pos)
     let count=RefineWord(structs.ptr[si].nfields)
+    if count <=? 0 {return}
+    let fbase=RefineWord(structs.ptr[si].fields)
+    let any_ref=false
+    loop i in [RefineWord(0)..count) {
+        let ft=prune(RefineWord(fields.ptr[fbase + i].type))
+        let fk=types.ptr[ft].kind
+        if fk =? 'refined' {
+            any_ref=true
+        } else if fk =? 'array' or fk =? 'fixed' or fk =? 'opt' {
+            ref_self_misplaced(ft i RefineWord(fields.ptr[fbase + i].name) pos 0)
+        }
+    }
+    if not any_ref {return}
     let done=fill(false count)
-    loop _ in [0..count) {
-        loop i in [0..count) {
-            if done[i] {continue}
-            let ft=prune(RefineWord(fields.ptr[RefineWord(structs.ptr[si].fields) + i].type))
-            if types.ptr[ft].kind not=? 'refined' {ref_self_misplaced(ft i RefineWord(fields.ptr[RefineWord(structs.ptr[si].fields) + i].name) pos 0)}
+    let rem=count
+    loop i in [RefineWord(0)..count) {
+        let ft=prune(RefineWord(fields.ptr[fbase + i].type))
+        if types.ptr[ft].kind not=? 'refined' {
+            done.ptr[i]=true
+            rem -= 1
+        }
+    }
+    let changed=true
+    loop rem >? 0 and changed {
+        changed=false
+        loop i in [RefineWord(0)..count) {
+            if done.ptr[i] {continue}
+            let ft=prune(RefineWord(fields.ptr[fbase + i].type))
             let ready=true
-            if types.ptr[ft].kind =? 'refined' {
-                loop atom in ref_predicates[RefineWord(types.ptr[ft].st)] {
-                    loop term in [atom.a atom.b] {
-                        if term.kind not=? 5 {continue}
-                        let j=term.value
-                        if j >=? count {fatal(pos "refinement field is outside its record");}
-                        # (a membership names its container, any value: `player:Body<(in? world)>`)
-                        if atom.op =? 'kw_in' {
-                            if j =? i {fatal(pos "a membership field contract names another field, its container")}
-                            if not done[j] {ready=false}
-                            continue
-                        }
-                        # (an alias's free name met the field it types: written on the field,
-                        # its own name is its value, but the alias cannot know that name)
-                        if j =? i {
-                            let name=name_of(RefineWord(fields.ptr[RefineWord(structs.ptr[si].fields) + i].name))
-                            fatal(pos "the refinement of field '{name}' names '{name}', the field itself, through a type alias: name the value with a binder in the alias (`int64<v => 0 <=? v and v <? 10>`), or write the refinement on the field, where its own name is its value");
-                        }
-                        if not done[j] {ready=false}
-                        let dep=RefineWord(fields.ptr[RefineWord(structs.ptr[si].fields) + j].type)
-                        let bound=ref_projection_type(dep term.path pos)
-                        let rep=representation_type(ft)
-                        let expected=if tkind(rep) =? 'array' or tkind(rep) =? 'str_' or is_nd(rep) or is_map_type(rep) {T_INT} else {rep}
-                        if not ref_repr_match(bound expected term.path) {
-                            # (`head:int<v => v <? items.length>`: a length is an int64, so the
-                            # field holding a position is one too)
-                            let name=name_of(RefineWord(fields.ptr[RefineWord(structs.ptr[si].fields) + i].name))
-                            if tkind(ft) =? 'refined' and is_int(expected) and is_int(bound) {fatal(pos "dependent field refinement requires matching integer representations: field '{name}' is {dt(expected)} and what it is compared with is {dt(bound)}, so declare it `{name}:{dt(bound)}<...>`");}
-                            fatal(pos "dependent field refinement requires matching integer representations");
-                        }
+            loop atom in ref_predicates[RefineWord(types.ptr[ft].st)] {
+                loop term in [atom.a atom.b] {
+                    if term.kind not=? 5 {continue}
+                    let j=term.value
+                    if j >=? count {fatal(pos "refinement field is outside its record");}
+                    # (a membership names its container, any value: `player:Body<(in? world)>`)
+                    if atom.op =? 'kw_in' {
+                        if j =? i {fatal(pos "a membership field contract names another field, its container")}
+                        if not done.ptr[j] {ready=false}
+                        continue
+                    }
+                    # (an alias's free name met the field it types: written on the field,
+                    # its own name is its value, but the alias cannot know that name)
+                    if j =? i {
+                        let name=name_of(RefineWord(fields.ptr[fbase + i].name))
+                        fatal(pos "the refinement of field '{name}' names '{name}', the field itself, through a type alias: name the value with a binder in the alias (`int64<v => 0 <=? v and v <? 10>`), or write the refinement on the field, where its own name is its value");
+                    }
+                    if not done.ptr[j] {ready=false}
+                    let dep=RefineWord(fields.ptr[fbase + j].type)
+                    let bound=ref_projection_type(dep term.path pos)
+                    let rep=representation_type(ft)
+                    let expected=if tkind(rep) =? 'array' or tkind(rep) =? 'str_' or is_nd(rep) or is_map_type(rep) {T_INT} else {rep}
+                    if not ref_repr_match(bound expected term.path) {
+                        # (`head:int<v => v <? items.length>`: a length is an int64, so the
+                        # field holding a position is one too)
+                        let name=name_of(RefineWord(fields.ptr[fbase + i].name))
+                        if tkind(ft) =? 'refined' and is_int(expected) and is_int(bound) {fatal(pos "dependent field refinement requires matching integer representations: field '{name}' is {dt(expected)} and what it is compared with is {dt(bound)}, so declare it `{name}:{dt(bound)}<...>`");}
+                        fatal(pos "dependent field refinement requires matching integer representations");
                     }
                 }
             }
-            if ready {done[i]=true}
+            if ready {
+                done.ptr[i]=true
+                rem -= 1
+                changed=true
+            }
         }
     }
-    loop yes in done {
-        if not yes {fatal(pos "cyclic dependent field refinements");}
-    }
+    if rem >? 0 {fatal(pos "cyclic dependent field refinements");}
 }
 # Predicate tables stay with their owner; the leaf borrows the interner.
 ref_intern=(atoms:array<RefAtom>):>int64=>{

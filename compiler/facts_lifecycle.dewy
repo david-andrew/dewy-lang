@@ -22,7 +22,8 @@ from p"directive_rules.dewy" import (dir_defer)
 from p"directive_ops.dewy" import (directives_after_facts)
 from p"draw_ops.dewy" import (draw_context_finalize draw_context_reset)
 from p"effects.jo" import (effect_panic_nodes effect_panic_pending effect_panic_texts effect_panics_demanded effect_unavailable loan_owners)
-from p"exact.jo" import (exact_count_nodes exact_marks exact_measure_on exact_proof_demands exact_range_meta exact_ranges exact_rep_demands exact_shader_owners exact_stores)
+from p"exact.jo" import (exact_count_nodes exact_marks exact_measure_on exact_proof_demands exact_range_meta exact_ranges exact_rep_demands exact_rep_owners exact_shader_owners exact_stores)
+from p"checker_state.dewy" import (fact_decided_any fact_decided_bits fact_decided_reset fact_deferred_bits fact_deferred_count fact_deferred_reset)
 from p"exact_finalization.dewy" import (exact_finish)
 from p"exact_lifecycle.dewy" import (exact_reset)
 from p"exact_marks.dewy" import (exact_decide exact_decided exact_has_node exact_has_store exact_owner_has exact_owner_ids)
@@ -44,7 +45,7 @@ from p"facts_slice_prep.dewy" import (fact_slice_push_children fsp_is_lib_sp fsp
 from p"facts_values.dewy" import (fact_domain fact_type)
 from p"facts_projection_queries.dewy" import (fact_proj_neg_reset)
 from p"facts_elements.dewy" import (fact_fixed_check fact_fixed_node)
-from p"facts_forgets.dewy" import (fact_drop_exit fact_drop_footprint fact_drop_forget fact_holds_contract fact_written_root)
+from p"facts_forgets.dewy" import (fact_drop_exit fact_drop_footprint fact_drop_forget fact_holds_contract fact_panic_reset fact_panic_set fact_text_sink_reset fact_written_root)
 from p"facts_forks.dewy" import (fact_fork_seed fact_seed_creator fact_seed_lambdas fact_seed_note fact_seed_reset)
 from p"facts_guards.dewy" import (fact_init_begin fact_init_reset fact_call_budget fact_call_facts_on fact_call_retry_armed fact_call_retry_begin fact_call_retry_exact fact_call_retry_needed fact_call_retry_unproven fact_guard_reset fact_precond_armed fact_precond_collecting fact_precond_needed fact_try_active fact_try_dead_ref fact_try_note_exm fact_try_note_val)
 from p"facts_preconds.dewy" import (fact_precond_assume_entry fact_precond_can_try fact_precond_collect_begin fact_precond_enqueue_callers fact_precond_finish_collect fact_precond_prepare_callers fact_precond_recheck fact_precond_reset fact_precond_serial fact_preconds)
@@ -58,7 +59,7 @@ from p"icount.jo" import (IC_FACTS)
 from p"icount_ops.dewy" import (ic_fn ic_restore)
 from p"ide.jo" import (ide_on)
 from p"isolation.jo" import (isolation_limit)
-from p"member_replay.jo" import (member_uniform_owners)
+from p"member_replay.jo" import (member_templates member_uniform_owners)
 from p"ownership.jo" import (ownership_decls ownership_fact_cleanup)
 from p"ownership_types.dewy" import (ownership_fact_type)
 from p"predicate_facts.jo" import (FactPredicate fact_predicate_lambdas fact_predicate_nodes fact_predicates)
@@ -118,7 +119,7 @@ fn_in_lib=(f:LifeWord):>bool=>$unsafe {
 }
 
 fact_exact_demand=(n:LifeWord):>bool=>$unsafe {
-    (exact_has_store(n) and not exact_decided(n) and (fact_deferred_proving or dir_obligations or dir_policy(nodes.ptr[n].pos) =? DIR_STATIC or exact_shader_owners.has(exact_stores.get(n) ?? 0))) or (n >=? 0 and n <? exact_marks.length and exact_marks[n] & 128 not=? 0)
+    (exact_has_store(n) and not exact_decided(n) and (fact_deferred_proving or dir_obligations or dir_policy(nodes.ptr[n].pos) =? DIR_STATIC or (exact_shader_owners.length >? 0 and exact_shader_owners.has(exact_stores.get(n) ?? 0)))) or (n >=? 0 and n <? exact_marks.length and exact_marks[n] & 128 not=? 0)
 }
 
 fn_dewy=(f:LifeWord):>bool=>$unsafe {
@@ -277,8 +278,8 @@ fact_foreign_bound=(t0:LifeWord owner:LifeWord depth:LifeWord):>bool=>$unsafe {
     }
     fact_foreign_bound(LifeWord(types.ptr[t].elem) owner depth + 1)
 }
-let fact_deferred_bits:array<uint8>=[]
-let fact_deferred_count:LifeWord=0
+let fl_iv_has_em:bool=false
+let fl_iv_has_erd:bool=false
 fact_terms_reset=():>void=>$unsafe {
     fact_cmp_invalidate()
     fact_proj_neg_reset()
@@ -318,8 +319,8 @@ fact_local_iv_fast_ok=():>bool=>$unsafe {
 fact_local_iv_walk=(n:LifeWord depth:LifeWord is_exact_owner:bool):>bool=>$unsafe {
     if n <=? 0 {return true}
     if depth >? 64 {return false}
-    if n <? exact_marks.length and (exact_marks.ptr[n] & uint8(128)) not=? uint8(0) {return false}
-    if n <? exact_rep_demands.length and exact_rep_demands.ptr[n] {return false}
+    if fl_iv_has_em and n <? exact_marks.length and (exact_marks.ptr[n] & uint8(128)) not=? uint8(0) {return false}
+    if fl_iv_has_erd and n <? exact_rep_demands.length and exact_rep_demands.ptr[n] {return false}
     if is_exact_owner and exact_has_node(n) {
         if exact_representation(ntype(n)) not=? T_U64 {
             let [ok lo hi]=ec_eval_bound(n 0)
@@ -330,7 +331,7 @@ fact_local_iv_walk=(n:LifeWord depth:LifeWord is_exact_owner:bool):>bool=>$unsaf
     }
     let k=nodes.ptr[n].kind
     if k =? 'bool_lit' or k =? 'float_lit' or k =? 'none_lit' or k =? 'null_lit' or k =? 'dotname' or k =? 'hole' or k =? 'break_' or k =? 'continue_' or k =? 'lambda' or (k =? 'str_lit' and nodes.ptr[n].nlist =? int32(0)) {return true}
-    if k not=? 'conv' and exact_has_store(n) and not exact_decided(n) {return false}
+    if is_exact_owner and k not=? 'conv' and exact_has_store(n) and not exact_decided(n) {return false}
     if k =? 'int_lit' {return true}
     if k =? 'ident' {
         if nodes.ptr[n].aux =? int32(1) {
@@ -439,7 +440,7 @@ fact_local_iv_walk=(n:LifeWord depth:LifeWord is_exact_owner:bool):>bool=>$unsaf
         if not fact_local_iv_walk(LifeWord(nodes.ptr[n].a) depth + 1 is_exact_owner) {return false}
         if ff_integer_demand(n) {return false}
         let aux=nodes.ptr[n].aux
-        if exact_has_store(n) and not exact_decided(n) {
+        if is_exact_owner and exact_has_store(n) and not exact_decided(n) {
             if (exact_marks.ptr[n] & uint8(32)) not=? uint8(0) {return false}
             if effect_narrow_proved(n) {fl_iv_sk.push(int8(3)); fl_iv_sn.push(n)}
             else {return false}
@@ -518,6 +519,8 @@ fact_local_interval_decide=(f:LifeWord):>bool=>$unsafe {
     if fl_iv_elo.length >? 0 {fl_iv_elo.truncate(0)}
     if fl_iv_ehi.length >? 0 {fl_iv_ehi.truncate(0)}
     let is_exact_owner=exact_owner_has(f)
+    fl_iv_has_em=fo_fn_has_em(f)
+    fl_iv_has_erd=f >=? 0 and f <? exact_rep_owners.length and exact_rep_owners.ptr[f]
     effect_loop_bound_reset()
     let ok=fact_local_iv_walk(body 0 is_exact_owner)
     effect_loop_bound_reset()
@@ -782,13 +785,23 @@ facts_finalize=():>void=>$unsafe {
             waiting=later
         }
     }
-    let had_decided=fact_decided.length >? 0
+    let had_decided=fact_decided_any or fact_decided.length >? 0
+    if fact_decided_bits.length <=? nf {fact_decided_bits.resize(nf + 1)}
+    let fd_bits_p=fact_decided_bits.ptr
     let pc_checked_at=dict<int64 int64>()
     loop f in order {
         # (another process's body: it decides its own; a body already
         # decided here is not decided again)
-        if (effect_unavailable.length >? 0 and effect_unavailable.has(f)) or ((had_decided or f <? 0 or f >=? nf) and fact_decided.length >? 0 and fact_decided.has(f)) {continue}
-        fact_decided[f]=true
+        if effect_unavailable.length >? 0 and effect_unavailable.has(f) {continue}
+        if f >=? 0 and f <=? nf {
+            if had_decided and (fd_bits_p[f] not=? uint8(0) or (fact_decided.length >? 0 and fact_decided.has(f))) {continue}
+            fd_bits_p[f]=uint8(1)
+            fact_decided_any=true
+        } else {
+            if fact_decided.length >? 0 and fact_decided.has(f) {continue}
+            fact_decided[f]=true
+            fact_decided_any=true
+        }
         if f <=? 0 or f >=? isolation_limit or fns.ptr[f].state not=? 2 {fatal((-1) "cannot prove assertion: unsettled checked body")}
         # (a body left out after an error, in the run for the next errors: not checked)
         if errors_only and wit_skipped.has(f) {continue}
@@ -819,21 +832,26 @@ facts_finalize=():>void=>$unsafe {
         let uniform_defer=not dir_obligations and not ide_on and not dir_forced and (exact_proof_demands.length =? 0 or not exact_proof_demands.has(f)) and dir_uniform_runtime(nodes.ptr[LifeWord(fns.ptr[f].body)].pos)
         if (f <? 0 or f >=? nf or ffp[f] & uint8(2) =? uint8(0)) and not (result_active and result_contracts.has(LifeWord(fns.ptr[f].decl))) and not (proof_active and proof_decls.has(LifeWord(fns.ptr[f].decl))) and ownership_decls.length =? 0 and (loan_owners.length =? 0 or not loan_owners.has(f)) and (uniform_defer or not fact_obliged_fn(LifeWord(fns.ptr[f].body) fo_fn_has_alias(f) fo_fn_has_em(f))) {
             if not uniform_defer and fact_panic_collect {
-                fact_panic_sites[f]=fact_panic_pending
+                fact_panic_set(f fact_panic_pending)
                 if fact_panic_pending.length >? 0 {fact_panic_pending=[]}
             }
             fact_panic_collect=false
             if uniform_defer or fact_has_deferred {
-                fact_deferred[f]=true
                 let lf:LifeWord=LifeWord(f)
-                if lf >=? LifeWord(fact_deferred_bits.length) {
-                    let f1:LifeWord=lf + 1
-                    fact_deferred_bits.resize(if f1 >? nf {f1} else {nf})
+                if lf >=? 0 {
+                    if lf >=? LifeWord(fact_deferred_bits.length) {
+                        let f1:LifeWord=lf + 1
+                        fact_deferred_bits.resize(if f1 >? nf {f1} else {nf})
+                    }
+                    if fact_deferred_bits.ptr[lf] =? uint8(0) {
+                        fact_deferred_bits.ptr[lf]=uint8(1)
+                        fact_deferred_count += 1
+                    }
+                } else {
+                    fact_deferred[f]=true
                 }
-                fact_deferred_bits.ptr[lf]=uint8(1)
-                fact_deferred_count=fact_deferred.length
             }
-            member_uniform_owners[f]=true
+            if member_templates.length >? 0 {member_uniform_owners[f]=true}
             fact_policy=previous_policy
             ic_restore(icb)
             continue
@@ -1095,6 +1113,7 @@ facts_reset=():>void=>{
     fact_sum_operand=0
     fact_constant_globals=dict<int64 int64>()
     fact_text_sinks=dict<int64 bool>()
+    fact_text_sink_reset()
     fact_regex_counts=dict<int64 int64>()
     fact_call_field_types=dict<[int64 int64] int64>()
     draw_context_reset()
@@ -1113,12 +1132,13 @@ facts_reset=():>void=>{
     fact_parallel_bounds=dict<int64 FactBound>()
     fact_key_params=dict<int64 FactKeyParam>()
     fact_decided=dict<int64 bool>()
+    fact_decided_reset()
     fact_deferred=dict<int64 bool>()
-    if fact_deferred_bits.length >? 0 {mem_set(fact_deferred_bits.ptr as ptr<uint8> 0 fact_deferred_bits.length)}
-    fact_deferred_count=0
+    fact_deferred_reset()
     fact_deferred_checks=dict<int64 array<int64>>()
     fact_deferred_proving=false
     fact_panic_sites=dict<int64 array<int64>>()
+    fact_panic_reset()
     fact_panic_collect=false
     fact_panic_pending=[]
     fact_policy_default=false
@@ -1217,14 +1237,15 @@ fact_deferred_implicit=(f:LifeWord):>bool=>$unsafe {
 # Runtime-enabled bodies need no proof until a static caller asks whether
 # they can panic. Each deferred body is visited at most once on that demand.
 fact_complete_deferred=(f:LifeWord):>void=>$unsafe {
-    if fact_deferred.length =? 0 {return}
-    if fact_deferred_count =? fact_deferred.length {
-        if f <? 0 or f >=? fact_deferred_bits.length or fact_deferred_bits.ptr[f] =? uint8(0) {return}
-    } else if not fact_deferred.has(f) {return}
+    if fact_deferred_count =? 0 and fact_deferred.length =? 0 {return}
+    let in_bits=f >=? 0 and f <? fact_deferred_bits.length and fact_deferred_bits.ptr[f] not=? uint8(0)
+    if not in_bits and (fact_deferred.length =? 0 or not fact_deferred.has(f)) {return}
     if fact_deferred_implicit(f) {return}
-    fact_deferred.remove(f);
-    if f >=? 0 and f <? fact_deferred_bits.length {fact_deferred_bits.ptr[f]=uint8(0)}
-    fact_deferred_count=fact_deferred.length
+    if in_bits {
+        fact_deferred_bits.ptr[f]=uint8(0)
+        fact_deferred_count -= 1
+    }
+    if fact_deferred.length >? 0 {fact_deferred.remove(f);}
     let previous_proving=fact_deferred_proving
     fact_deferred_proving=true
     fact_plan_forget(f);
@@ -1252,7 +1273,7 @@ fact_complete_deferred=(f:LifeWord):>void=>$unsafe {
         fact_panic_pending=[]
         let obliged=fact_obliged_fn(LifeWord(fns.ptr[f].body) fo_fn_has_alias(f) fo_fn_has_em(f))
         if not obliged and not fact_has_deferred {
-            if fact_panic_collect {fact_panic_sites[f]=fact_panic_pending}
+            if fact_panic_collect {fact_panic_set(f fact_panic_pending)}
             fact_panic_collect=false
             fact_deferred_proving=previous_proving
             ic_restore(icb)

@@ -16,6 +16,7 @@ from p"ast.jo" import (nodes lists nkids nkids2 kid kid2 has_flag NF_MUT NF_AT N
 from p"check.jo" import (locals fns LF_CAPTURED LF_CAPTURE LF_SHARED LF_ADDR LF_BYREF LF_ALIAS LF_MUTPARAM)
 from p"expr.jo" import (IN)
 from p"types.jo" import (tkind)
+from p"type_inference.dewy" import (tu_types)
 from p"lower.jo" import (cur_fn)
 from p"node_store.dewy" import (NK node_d node_list2 node_nlist2 node_op)
 from p"checker_tokens.dewy" import (Tok)
@@ -31,9 +32,12 @@ let pr_stack:array<int32>=[]
 let pr_kflags_arr:array<uint8>=[]
 let pr_kflags_p:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
 let pr_tok_amp:PRWord=-1
+let pr_last_f:PRWord=-1
+let pr_last_body:PRWord=-1
 ptr_reads_reset=():>void=>{
     pr_parent.clear();pr_written.clear();pr_exposed.clear()
     pr_done.clear();pr_busy.clear();pr_sites=[]
+    pr_last_f=-1;pr_last_body=-1
 }
 pr_init_kflags=():>void=>$unsafe {
     pr_kflags_arr=fill(uint8(0) 256)
@@ -58,13 +62,19 @@ pr_init_kflags=():>void=>$unsafe {
     pr_kflags_p=p
 }
 pr_find=(k:PRWord):>PRWord=>$unsafe {
-    if not pr_parent.has(k) {
+    let p=pr_parent.get(k)
+    if p =? none {
         pr_parent[k] = k
         if k <? 0 and PRWord(locals.ptr[-k].flags) & (LF_CAPTURED | LF_CAPTURE | LF_SHARED | LF_ADDR | LF_BYREF | LF_ALIAS | LF_MUTPARAM) not=? 0 {pr_written[k] = true}
         return k
     }
-    let x=k
-    loop pr_parent[x] not=? x {x=pr_parent[x]}
+    let x:PRWord=p
+    if x =? k {return k}
+    loop true {
+        let nx:PRWord=pr_parent[x]
+        if nx =? x {return x}
+        x=nx
+    }
     x
 }
 pr_union=(a:PRWord b:PRWord):>PRWord=>$unsafe {
@@ -74,7 +84,7 @@ pr_union=(a:PRWord b:PRWord):>PRWord=>$unsafe {
     let rb=pr_find(b)
     if ra =? rb {return ra}
     pr_parent[ra] = rb
-    if pr_written.has(ra) {pr_written[rb] = true}
+    if pr_written.length >? 0 and pr_written.has(ra) {pr_written[rb] = true}
     rb
 }
 pr_write=(k:PRWord):>void=>$unsafe {
@@ -216,6 +226,7 @@ pr_walk=(root:PRWord):>void=>$unsafe {
     let scap:PRWord=PRWord(pr_stack.length)
     let sp=sp0
     let lists_p=lists.ptr
+    let types_p=tu_types[0].ptr
     let n=root
     loop true {
         let nd=nodes_p + n
@@ -224,7 +235,7 @@ pr_walk=(root:PRWord):>void=>$unsafe {
             pr_sp=sp
             pr_walk_action(n)
             sp=pr_sp; st=pr_stack.ptr; scap=PRWord(pr_stack.length)
-            nodes_p=nodes.ptr; lists_p=lists.ptr
+            nodes_p=nodes.ptr; lists_p=lists.ptr; types_p=tu_types[0].ptr
             nd=nodes_p + n
         }
         let k=nd[0].kind
@@ -244,11 +255,14 @@ pr_walk=(root:PRWord):>void=>$unsafe {
                 if c >? 0 {
                     let cn=nodes_p + c
                     let ct=PRWord(cn[0].type)
-                    if ct not=? 0 and tkind(ct) =? 'ptr' {
-                        pr_child_ptr_slow(n c -1 sp)
-                        st=pr_stack.ptr; scap=PRWord(pr_stack.length)
-                        nodes_p=nodes.ptr; lists_p=lists.ptr
-                        cn=nodes_p + c
+                    if ct not=? 0 {
+                        let ctk=types_p[ct].kind
+                        if ctk =? 'ptr' or (ctk =? 'var' and tkind(ct) =? 'ptr') {
+                            pr_child_ptr_slow(n c -1 sp)
+                            st=pr_stack.ptr; scap=PRWord(pr_stack.length)
+                            nodes_p=nodes.ptr; lists_p=lists.ptr; types_p=tu_types[0].ptr
+                            cn=nodes_p + c
+                        }
                     }
                     if (kf_p[int64((cn as ptr<uint8>)[0])] & uint8(128)) =? uint8(0) {
                         st[sp]=int32<overflow='wrap'>(c); sp += 1
@@ -270,11 +284,14 @@ pr_walk=(root:PRWord):>void=>$unsafe {
                 if c >? 0 {
                     let cn=nodes_p + c
                     let ct=PRWord(cn[0].type)
-                    if ct not=? 0 and tkind(ct) =? 'ptr' {
-                        pr_child_ptr_slow(n c if positional {i} else {-1} sp)
-                        st=pr_stack.ptr; scap=PRWord(pr_stack.length)
-                        nodes_p=nodes.ptr; lists_p=lists.ptr
-                        cn=nodes_p + c
+                    if ct not=? 0 {
+                        let ctk=types_p[ct].kind
+                        if ctk =? 'ptr' or (ctk =? 'var' and tkind(ct) =? 'ptr') {
+                            pr_child_ptr_slow(n c if positional {i} else {-1} sp)
+                            st=pr_stack.ptr; scap=PRWord(pr_stack.length)
+                            nodes_p=nodes.ptr; lists_p=lists.ptr; types_p=tu_types[0].ptr
+                            cn=nodes_p + c
+                        }
                     }
                     if (kf_p[int64((cn as ptr<uint8>)[0])] & uint8(128)) =? uint8(0) {
                         st[sp]=int32<overflow='wrap'>(c); sp += 1
@@ -289,11 +306,14 @@ pr_walk=(root:PRWord):>void=>$unsafe {
                 if cd >? 0 {
                     let cn=nodes_p + cd
                     let ct=PRWord(cn[0].type)
-                    if ct not=? 0 and tkind(ct) =? 'ptr' {
-                        pr_child_ptr_slow(n cd -1 sp)
-                        st=pr_stack.ptr; scap=PRWord(pr_stack.length)
-                        nodes_p=nodes.ptr; lists_p=lists.ptr
-                        cn=nodes_p + cd
+                    if ct not=? 0 {
+                        let ctk=types_p[ct].kind
+                        if ctk =? 'ptr' or (ctk =? 'var' and tkind(ct) =? 'ptr') {
+                            pr_child_ptr_slow(n cd -1 sp)
+                            st=pr_stack.ptr; scap=PRWord(pr_stack.length)
+                            nodes_p=nodes.ptr; lists_p=lists.ptr; types_p=tu_types[0].ptr
+                            cn=nodes_p + cd
+                        }
                     }
                     if (kf_p[int64((cn as ptr<uint8>)[0])] & uint8(128)) =? uint8(0) {
                         st[sp]=int32<overflow='wrap'>(cd); sp += 1
@@ -305,11 +325,14 @@ pr_walk=(root:PRWord):>void=>$unsafe {
             if cc >? 0 {
                 let cn=nodes_p + cc
                 let ct=PRWord(cn[0].type)
-                if ct not=? 0 and tkind(ct) =? 'ptr' {
-                    pr_child_ptr_slow(n cc -1 sp)
-                    st=pr_stack.ptr; scap=PRWord(pr_stack.length)
-                    nodes_p=nodes.ptr; lists_p=lists.ptr
-                    cn=nodes_p + cc
+                if ct not=? 0 {
+                    let ctk=types_p[ct].kind
+                    if ctk =? 'ptr' or (ctk =? 'var' and tkind(ct) =? 'ptr') {
+                        pr_child_ptr_slow(n cc -1 sp)
+                        st=pr_stack.ptr; scap=PRWord(pr_stack.length)
+                        nodes_p=nodes.ptr; lists_p=lists.ptr; types_p=tu_types[0].ptr
+                        cn=nodes_p + cc
+                    }
                 }
                 if (kf_p[int64((cn as ptr<uint8>)[0])] & uint8(128)) =? uint8(0) {
                     st[sp]=int32<overflow='wrap'>(cc); sp += 1
@@ -349,11 +372,14 @@ pr_walk=(root:PRWord):>void=>$unsafe {
         if cb >? 0 {
             let cn=nodes_p + cb
             let ct=PRWord(cn[0].type)
-            if ct not=? 0 and tkind(ct) =? 'ptr' {
-                pr_child_ptr_slow(n cb -1 sp)
-                st=pr_stack.ptr; scap=PRWord(pr_stack.length)
-                nodes_p=nodes.ptr; lists_p=lists.ptr
-                cn=nodes_p + cb
+            if ct not=? 0 {
+                let ctk=types_p[ct].kind
+                if ctk =? 'ptr' or (ctk =? 'var' and tkind(ct) =? 'ptr') {
+                    pr_child_ptr_slow(n cb -1 sp)
+                    st=pr_stack.ptr; scap=PRWord(pr_stack.length)
+                    nodes_p=nodes.ptr; lists_p=lists.ptr; types_p=tu_types[0].ptr
+                    cn=nodes_p + cb
+                }
             }
             if (kf_p[int64((cn as ptr<uint8>)[0])] & uint8(128)) =? uint8(0) {
                 st[sp]=int32<overflow='wrap'>(cb); sp += 1
@@ -363,11 +389,14 @@ pr_walk=(root:PRWord):>void=>$unsafe {
         if ca >? 0 {
             let cn=nodes_p + ca
             let ct=PRWord(cn[0].type)
-            if ct not=? 0 and tkind(ct) =? 'ptr' {
-                pr_child_ptr_slow(n ca -1 sp)
-                st=pr_stack.ptr; scap=PRWord(pr_stack.length)
-                nodes_p=nodes.ptr; lists_p=lists.ptr
-                cn=nodes_p + ca
+            if ct not=? 0 {
+                let ctk=types_p[ct].kind
+                if ctk =? 'ptr' or (ctk =? 'var' and tkind(ct) =? 'ptr') {
+                    pr_child_ptr_slow(n ca -1 sp)
+                    st=pr_stack.ptr; scap=PRWord(pr_stack.length)
+                    nodes_p=nodes.ptr; lists_p=lists.ptr; types_p=tu_types[0].ptr
+                    cn=nodes_p + ca
+                }
             }
             if (kf_p[int64((cn as ptr<uint8>)[0])] & uint8(128)) =? uint8(0) {
                 n=ca
@@ -382,32 +411,44 @@ pr_walk=(root:PRWord):>void=>$unsafe {
 }
 ptr_reads=(f:PRWord):>void=>$unsafe {
     let body=if f >? 0 and f <? fns.length {PRWord(fns.ptr[f].body)} else {0}
-    if pr_done.has(f) and pr_done[f] =? body {return}
+    if pr_done.length >? 0 {
+        if f =? pr_last_f and body =? pr_last_body {return}
+        let prev=pr_done.get(f)
+        if prev not=? none and prev =? body {
+            pr_last_f=f; pr_last_body=body
+            return
+        }
+    }
     pr_done[f] = body
-    let saved=pr_sites
-    pr_sites=[]
+    pr_last_f=f; pr_last_body=body
+    let s0=pr_sites.length
     pr_busy[f] = true
     pr_walk(body)
     pr_busy.remove(f);
-    loop true {
-        let before=pr_written.length
-        loop site in pr_sites {
-            if pr_written.has(pr_find(site)) {pr_target(kid(site 0))}
+    let sn=pr_sites.length
+    if sn >? s0 and pr_written.length >? 0 {
+        loop true {
+            let before=pr_written.length
+            loop i in [s0..sn) {
+                let site=pr_sites.ptr[i]
+                if pr_written.has(pr_find(site)) {pr_target(kid(site 0))}
+            }
+            if pr_written.length =? before {break}
         }
-        if pr_written.length =? before {break}
+        loop i in [s0..sn) {
+            let site=pr_sites.ptr[i]
+            if pr_written.has(pr_find(site)) {pr_expose(kid(site 0))}
+        }
     }
-    loop site in pr_sites {
-        if pr_written.has(pr_find(site)) {pr_expose(kid(site 0))}
-    }
-    pr_sites=saved
+    pr_sites.truncate(s0)
 }
 ptr_read_only=(e:PRWord):>bool=>$unsafe {
     ptr_reads(cur_fn)
-    pr_parent.has(e) and not pr_written.has(pr_find(e))
+    pr_parent.length >? 0 and pr_parent.has(e) and (pr_written.length =? 0 or not pr_written.has(pr_find(e)))
 }
 ptr_param_read=(f:PRWord i:PRWord n:PRWord):>bool=>$unsafe {
     if f <=? 0 or f >=? fns.length or fns.ptr[f].body =? 0 or fns.ptr[f].decl =? 0 or has_flag(PRWord(fns.ptr[f].decl) NF_EXTERN) or fns.ptr[f].cabi {return false}
-    if i >=? fns.ptr[f].params.length or n not=? fns.ptr[f].params.length or pr_busy.has(f) {return false}
+    if i >=? fns.ptr[f].params.length or n not=? fns.ptr[f].params.length or (pr_busy.length >? 0 and pr_busy.has(f)) {return false}
     ptr_reads(f)
-    not pr_written.has(pr_find(-fns.ptr[f].params.ptr[i]))
+    pr_written.length =? 0 or not pr_written.has(pr_find(-fns.ptr[f].params.ptr[i]))
 }

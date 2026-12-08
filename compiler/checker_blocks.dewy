@@ -146,18 +146,23 @@ bk_stmt_loop_plain=(b:BWord n:BWord):>void=>$unsafe {
         } else {
             let snd=bn[0].ptr + s
             let sk=snd[0].kind
-            if sk =? 'vardecl' {
-                let voe=snd[0].op_ext
-                if (voe >> uint32(8)) not=? uint32(0) and node_aux2(voe) =? 1789 {bk_stmt_dim_slow(s)}
-                else if BWord(snd[0].flags) & 128 =? 0 {vd_decl(s)}
-            } else if sk =? 'exprstmt' {es_statement(s)}
-            else if sk =? 'assign' {bk_assign(s)}
-            else if sk =? 'if_' {bk_if(s)}
-            else if sk =? 'return_' {xt_return(s)}
-            else if sk =? 'for_' {fl_for(s)}
-            else if sk =? 'while_' {xb_while(s)}
-            else if sk =? 'break_' or sk =? 'continue_' {xb_jump(s)}
-            else {bk_stmt(s)}
+            if sk =? 'if_' {bk_if(s)}
+            else {
+                match sk {
+                    <'vardecl'> => {
+                        let voe=snd[0].op_ext
+                        if (voe >> uint32(8)) not=? uint32(0) and node_aux2(voe) =? 1789 {bk_stmt_dim_slow(s)}
+                        else if BWord(snd[0].flags) & 128 =? 0 {vd_decl(s)}
+                    }
+                    <'assign'> => {bk_assign(s)}
+                    <'exprstmt'> => {es_statement(s)}
+                    <'while_'> => {xb_while(s)}
+                    <'for_'> => {fl_for(s)}
+                    <'return_'> => {xt_return(s)}
+                    <'break_' | 'continue_'> => {xb_jump(s)}
+                    _ => {bk_stmt(s)}
+                }
+            }
         }
         let l=flp[0]
         if l not=? 0 {
@@ -189,18 +194,23 @@ bk_stmt_loop_counted=(b:BWord n:BWord expected:BWord mode:BWord want_value:bool)
             } else {
                 let snd=bn[0].ptr + s
                 let sk=snd[0].kind
-                if sk =? 'vardecl' {
-                    let voe=snd[0].op_ext
-                    if (voe >> uint32(8)) not=? uint32(0) and node_aux2(voe) =? 1789 {bk_stmt_dim_slow(s)}
-                    else if BWord(snd[0].flags) & 128 =? 0 {vd_decl(s)}
-                } else if sk =? 'exprstmt' {es_statement(s)}
-                else if sk =? 'assign' {bk_assign(s)}
-                else if sk =? 'if_' {bk_if(s)}
-                else if sk =? 'return_' {xt_return(s)}
-                else if sk =? 'for_' {fl_for(s)}
-                else if sk =? 'while_' {xb_while(s)}
-                else if sk =? 'break_' or sk =? 'continue_' {xb_jump(s)}
-                else {bk_stmt(s)}
+                if sk =? 'if_' {bk_if(s)}
+                else {
+                    match sk {
+                        <'vardecl'> => {
+                            let voe=snd[0].op_ext
+                            if (voe >> uint32(8)) not=? uint32(0) and node_aux2(voe) =? 1789 {bk_stmt_dim_slow(s)}
+                            else if BWord(snd[0].flags) & 128 =? 0 {vd_decl(s)}
+                        }
+                        <'assign'> => {bk_assign(s)}
+                        <'exprstmt'> => {es_statement(s)}
+                        <'while_'> => {xb_while(s)}
+                        <'for_'> => {fl_for(s)}
+                        <'return_'> => {xt_return(s)}
+                        <'break_' | 'continue_'> => {xb_jump(s)}
+                        _ => {bk_stmt(s)}
+                    }
+                }
             }
             let l=flp[0]
             if l not=? 0 {
@@ -244,8 +254,6 @@ bk_stmt=(s:BWord):>void=>$unsafe {
     }
 }
 bk_if_has_vardecl=(s:BWord):>bool=>$unsafe {
-    let fi=BWord(bk_nodes[0].ptr[s].pos >> 40)
-    if fi <? 0 or fi >=? bk_files[0].length or not bk_files[0][fi].is_dewy {return false}
     let b=BWord(bk_nodes[0].ptr[s].b)
     if b >? 0 and bk_nodes[0].ptr[b].kind =? 'block' {
         let nb=BWord(bk_nodes[0].ptr[b].nlist)
@@ -278,7 +286,8 @@ bk_if=(s:BWord):>void=>$unsafe {
     bk_nodes[0].ptr[s].flags=int32<overflow='wrap'>(f | 16)
     xl_finish(s xf_if(s 0) 0);
     if bk_watch[0].expectations >? 0 {stmt_special(s 5)}
-    if bk_if_has_vardecl(s) {stmt_special(s 6)}
+    let fi=BWord(bk_nodes[0].ptr[s].pos >> 40)
+    if fi >=? 0 and fi <? bk_files[0].length and bk_files[0].ptr[fi].is_dewy and bk_if_has_vardecl(s) {stmt_special(s 6)}
 }
 # How a block's values go (sink modes: 1 one value, 2 a function body's, 3 an arm's,
 # 4 a collector's, 6 a binding's; -1 none): a body's mode set by its function, else a Dewy

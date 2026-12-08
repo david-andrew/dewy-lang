@@ -32,18 +32,29 @@ from p"type_ops.dewy" import (dt get_struct_inst mk_union unify)
 from p"source_queries.dewy" import (pos_str)
 from p"util.jo" import (err_notes files intern name_of pos_file)
 from p"diagnostic_exit.dewy" import (fatal)
+from p"checker_types.dewy" import (tb_nominal_has_parent tb_nominal_parent_len)
 from p"node_store.dewy" import (node_mod node_with_aux2)
 
 ErrWord:type=int64<overflow='wrap'>
 let nominal_has_parent:array<bool>=[]
 nominal_set_parent=(t:ErrWord p:ErrWord):>void=>$unsafe {
-    if nominal_parent.length =? 0 and nominal_has_parent.length >? 0 {nominal_has_parent.clear()}
+    if nominal_parent.length =? 0 {
+        if nominal_has_parent.length >? 0 {nominal_has_parent.clear()}
+        if tb_nominal_has_parent.length >? 0 {tb_nominal_has_parent.clear()}
+    }
     nominal_parent[t]=p
     if t >=? nominal_has_parent.length {nominal_has_parent.resize(t + 64)}
     nominal_has_parent.ptr[t]=true
+    if t >=? tb_nominal_has_parent.length {tb_nominal_has_parent.resize(t + 64)}
+    tb_nominal_has_parent.ptr[t]=uint8(1)
+    tb_nominal_parent_len=nominal_parent.length
 }
 exception_builtins=():>void=>$unsafe {
-    if nominal_parent.length =? 0 and nominal_has_parent.length >? 0 {nominal_has_parent.clear()}
+    if nominal_parent.length =? 0 {
+        if nominal_has_parent.length >? 0 {nominal_has_parent.clear()}
+        if tb_nominal_has_parent.length >? 0 {tb_nominal_has_parent.clear()}
+        tb_nominal_parent_len=0
+    }
     loop name in ["exception" "error" "Canceled" "Timeout" "OutOfMemory"] {
         let nm=intern(name)
         let d=mk('struct_' 0)
@@ -79,8 +90,8 @@ value_members=(t:int64):>array<int64>=>{
     if is_union(t) {return union_members(t)}
     [t]
 }
-nominal_family=(t:ErrWord):>ErrWord=>$unsafe {
-    if not nominal_ready or (t not=? exception_type and t not=? error_type and (nominal_parent.length =? 0 or t >=? nominal_has_parent.length or not nominal_has_parent.ptr[t])) {return t}
+nominal_family_slow=(t:ErrWord):>ErrWord=>$unsafe {
+    if t <? -999999 {return nominal_family_slow(0)}
     if error_context.length >? 0 and error_context.has(t) {return t}
     if (ownership_nominals.length >? 0 and ownership_nominals.has(t)) or nominal_generic_instance(t) {return t}
     let found=nominal_families.get(t)
@@ -101,6 +112,10 @@ nominal_family=(t:ErrWord):>ErrWord=>$unsafe {
     nominal_families[t]=result
     if bare_generic_ok and error_context.length >? 0 {return context_family(t result)}
     result
+}
+nominal_family=(t:ErrWord):>ErrWord=>$unsafe {
+    if not nominal_ready or (t not=? exception_type and t not=? error_type and (nominal_parent.length =? 0 or t >=? nominal_has_parent.length or not nominal_has_parent.ptr[t])) {return t}
+    nominal_family_slow(t)
 }
 # A family written as a pattern (`e:error`) against union u: the family's members u holds,
 # as one type (0 when t is no family's, or u holds none of it). O(members).
@@ -233,7 +248,7 @@ nominal_generic_instance=(t:ErrWord):>bool=>$unsafe {
 # kinds are thrown, joined to the result when the body is done (false: an ordinary value)
 infer_throw=(s:ErrWord t0:ErrWord):>bool=>{
     let f=ErrWord(ctxs[cx].inst)
-    if not ctxs[cx].infer_ret or not infer_throws.has(f) {return false}
+    if not ctxs[cx].infer_ret or infer_throws.length =? 0 or not infer_throws.has(f) {return false}
     let t=prune(t0)
     let members=value_members(t)
     let thrown:array<int64>=[]
@@ -369,7 +384,7 @@ entry_propagation=(n:ErrWord inst:ErrWord):>void=>$unsafe {
     infer_returns[inst]=[]
 }
 propagate_inferring=(inst:int64):>bool=>{
-    infer_throws.has(inst)
+    infer_throws.length >? 0 and infer_throws.has(inst)
 }
 propagate_error=(n:int64 code:int64 t:int64 at:int64):>void=>$unsafe {
     let pos=nodes.ptr[n].pos

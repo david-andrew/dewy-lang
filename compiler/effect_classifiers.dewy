@@ -12,15 +12,29 @@ from p"refine_metadata.dewy" import (representation_type)
 from p"effect_values.dewy" import (effect_scalar effect_share effect_value)
 # Demanded library classification; shared state has one owner in effect_library.jo.
 ClassWord:type=int64<overflow='wrap'>
+let effect_class_arr:array<uint8>=[]
 effect_library_reset=():>void=>$unsafe {
     effect_class_cache=dict<int64 EffectClass>()
     effect_class_text=dict<int64 bool>()
+    if effect_class_arr.length >? 0 {mem_set(effect_class_arr.ptr 0 effect_class_arr.length)}
 }
 effect_library_class=(g:ClassWord):>EffectClass=>$unsafe {
-    let known=effect_class_cache.get(g)
-    if known not=? none {return known}
+    if g >=? 0 and g <? effect_class_arr.length {
+        let v=effect_class_arr.ptr[g]
+        if v not=? uint8(0) {
+            if v =? uint8(1) {return EffectClass.unclassified}
+            if v =? uint8(2) {return EffectClass.reads}
+            if v =? uint8(3) {return EffectClass.allocates}
+            return EffectClass.allocates_panics
+        }
+    }
     let c=effect_library_classify(g)
-    effect_class_cache[g] = c;
+    if g >=? 0 {
+        if g >=? effect_class_arr.length {effect_class_arr.resize(max(max(g + 64 fns.length + 64) effect_class_arr.length * 2))}
+        effect_class_arr.ptr[g]=if c =? EffectClass.unclassified {uint8(1)} else if c =? EffectClass.reads {uint8(2)} else if c =? EffectClass.allocates {uint8(3)} else {uint8(4)}
+    } else {
+        effect_class_cache[g] = c;
+    }
     return c
 }
 # What a formatting leaf writes without a hook: text, a flag, a number or `int`.

@@ -437,20 +437,17 @@ parse_postfix_index_tail=(ix:FormWord b:FormWord):>void=>$unsafe {
 }
 
 pf_mk_a=(kind:NK pos:int64 a:FormWord name:int64):>FormWord=>$unsafe {
-    let np=ast_nodes_p
-    if np not=? (uint64(0) as ptr<array<Node>>) {
-        let sh=(np as ptr<ptr<int64>>)[0]
-        if (sh as uint64) =? ast_zero_sh and sh[0] =? 1 {
-            let idx=FormWord(sh[1])
-            if idx <? ast_zero_hi {
-                sh[1]=int64(idx + 1)
-                let dst=((sh + 3) as ptr<Node>) + idx
-                dst[0].kind=kind
-                dst[0].pos=pos
-                dst[0].a=int32<overflow='wrap'>(a)
-                if name not=? 0 {dst[0].name=int32<overflow='wrap'>(name)}
-                return idx
-            }
+    let sh=(ast_nodes_p as ptr<ptr<int64>>)[0]
+    if (sh as uint64) =? ast_zero_sh and sh[0] =? 1 {
+        let idx=FormWord(sh[1])
+        if idx <? ast_zero_hi {
+            sh[1]=int64(idx + 1)
+            let dst=((sh + 3) as ptr<Node>) + idx
+            dst[0].kind=kind
+            dst[0].pos=pos
+            dst[0].a=int32<overflow='wrap'>(a)
+            if name not=? 0 {dst[0].name=int32<overflow='wrap'>(name)}
+            return idx
         }
     }
     let n=mk(kind pos)
@@ -461,51 +458,56 @@ pf_mk_a=(kind:NK pos:int64 a:FormWord name:int64):>FormWord=>$unsafe {
 
 parse_postfix=(e0:FormWord):>int64=>$unsafe {
     let tp=p_toks
-    let k0=tp[FormWord(ti)].kind
-    if k0 not=? 'dot' and k0 not=? 'lparen' and k0 not=? 'lbrack' and k0 not=? 'bang' {return e0}
+    let t=FormWord(ti)
+    let tc=tp + t
+    let k=tc[0].kind
+    if k not=? 'dot' and k not=? 'lparen' and k not=? 'lbrack' and k not=? 'bang' {return e0}
     let e=e0
     loop true {
-        let t=FormWord(ti)
-        let k=tp[t].kind
         if k =? 'dot' {
-            let t1=t + 1
-            if tp[t1].kind =? 'ident' {
-                let pos=tp[t].pos
-                ti=t + 2
-                e=pf_mk_a('field' pos e tp[t1].ival)
-            } else {
-                e=parse_postfix_dot_slow(e t)
+            if tc[1].kind =? 'ident' {
+                let pos=tc[0].pos
+                let iv1=tc[1].ival
+                t += 2
+                ti=t
+                e=pf_mk_a('field' pos e iv1)
+                tc += 2
+                k=tc[0].kind
+                continue
             }
+            e=parse_postfix_dot_slow(e t)
         }
         else if k =? 'lparen' {
             if p_matrix >? 0 and space_before(t) {return e}
             let ek=nodes.ptr[e].kind
             if (ek =? 'int_lit' or ek =? 'float_lit' or ek =? 'array' or ek =? 'matrix') and not space_before(t) and is_unit_group(t) {
                 e=apply_unit(e)
-                continue
-            }
-            let pos=tp[t].pos
-            let k1=tp[t + 1].kind
+            } else {
+            let pos=tc[0].pos
+            let k1=tc[1].kind
             if k1 =? 'rparen' {
-                ti=t + 2
+                t += 2
+                ti=t
                 let c=pf_mk_a('call' pos e 0)
                 nodes.ptr[c].list=int32<overflow='wrap'>(lists.length)
                 e=c
+                tc += 2
+                k=tc[0].kind
                 continue
             }
-            if (k1 =? 'ident' and FormWord(tp[t + 1].ival) >? pe_special_hi) or k1 =? 'int_lit' {
-                let k2=tp[t + 2].kind
+            if (k1 =? 'ident' and FormWord(tc[1].ival) >? pe_special_hi) or k1 =? 'int_lit' {
+                let k2=tc[2].kind
                 if k2 =? 'rparen' {
-                    let np=ast_nodes_p
                     let lp=lists.ptr
-                    if np not=? (uint64(0) as ptr<array<Node>>) and lp not=? (uint64(0) as ptr<int32>) {
-                        let sh=(np as ptr<ptr<int64>>)[0]
+                    if lp not=? (uint64(0) as ptr<int32>) {
+                        let sh=(ast_nodes_p as ptr<ptr<int64>>)[0]
                         let lh=(lp as ptr<int64>) - 3
                         if (sh as uint64) =? ast_zero_sh and sh[0] =? 1 and lh[0] =? 1 {
                             let idx=FormWord(sh[1])
                             let lidx=FormWord(lh[1])
                             if idx + 2 <=? ast_zero_hi and lidx + 1 <=? FormWord(lh[2]) {
-                                ti=t + 3
+                                t += 3
+                                ti=t
                                 sh[1]=int64(idx + 2)
                                 lh[1]=int64(lidx + 1)
                                 lp[lidx]=int32<overflow='wrap'>(idx + 1)
@@ -515,8 +517,8 @@ parse_postfix=(e0:FormWord):>int64=>$unsafe {
                                 dst[0].a=int32<overflow='wrap'>(e)
                                 dst[0].list=int32<overflow='wrap'>(lidx)
                                 dst[0].nlist=int32(1)
-                                dst[1].pos=tp[t + 1].pos
-                                let iv1=tp[t + 1].ival
+                                dst[1].pos=tc[1].pos
+                                let iv1=tc[1].ival
                                 if k1 =? 'ident' {
                                     dst[1].kind='ident'
                                     dst[1].name=int32<overflow='wrap'>(iv1)
@@ -526,23 +528,25 @@ parse_postfix=(e0:FormWord):>int64=>$unsafe {
                                     dst[1].flags=int32<overflow='wrap'>(if iv1 <? 0 {FormWord(NF_LITERAL) | FormWord(NF_U64)} else {FormWord(NF_LITERAL)})
                                 }
                                 e=idx
+                                tc += 3
+                                k=tc[0].kind
                                 continue
                             }
                         }
                     }
                 } else if k2 =? 'comma' {
-                    let k3=tp[t + 3].kind
-                    if ((k3 =? 'ident' and FormWord(tp[t + 3].ival) >? pe_special_hi) or k3 =? 'int_lit') and tp[t + 4].kind =? 'rparen' {
-                        let np=ast_nodes_p
+                    let k3=tc[3].kind
+                    if ((k3 =? 'ident' and FormWord(tc[3].ival) >? pe_special_hi) or k3 =? 'int_lit') and tc[4].kind =? 'rparen' {
                         let lp=lists.ptr
-                        if np not=? (uint64(0) as ptr<array<Node>>) and lp not=? (uint64(0) as ptr<int32>) {
-                            let sh=(np as ptr<ptr<int64>>)[0]
+                        if lp not=? (uint64(0) as ptr<int32>) {
+                            let sh=(ast_nodes_p as ptr<ptr<int64>>)[0]
                             let lh=(lp as ptr<int64>) - 3
                             if (sh as uint64) =? ast_zero_sh and sh[0] =? 1 and lh[0] =? 1 {
                                 let idx=FormWord(sh[1])
                                 let lidx=FormWord(lh[1])
                                 if idx + 3 <=? ast_zero_hi and lidx + 2 <=? FormWord(lh[2]) {
-                                    ti=t + 5
+                                    t += 5
+                                    ti=t
                                     sh[1]=int64(idx + 3)
                                     lh[1]=int64(lidx + 2)
                                     lp[lidx]=int32<overflow='wrap'>(idx + 1)
@@ -553,8 +557,8 @@ parse_postfix=(e0:FormWord):>int64=>$unsafe {
                                     dst[0].a=int32<overflow='wrap'>(e)
                                     dst[0].list=int32<overflow='wrap'>(lidx)
                                     dst[0].nlist=int32(2)
-                                    dst[1].pos=tp[t + 1].pos
-                                    let iv1=tp[t + 1].ival
+                                    dst[1].pos=tc[1].pos
+                                    let iv1=tc[1].ival
                                     if k1 =? 'ident' {
                                         dst[1].kind='ident'
                                         dst[1].name=int32<overflow='wrap'>(iv1)
@@ -563,8 +567,8 @@ parse_postfix=(e0:FormWord):>int64=>$unsafe {
                                         dst[1].ival=iv1
                                         dst[1].flags=int32<overflow='wrap'>(if iv1 <? 0 {FormWord(NF_LITERAL) | FormWord(NF_U64)} else {FormWord(NF_LITERAL)})
                                     }
-                                    dst[2].pos=tp[t + 3].pos
-                                    let iv3=tp[t + 3].ival
+                                    dst[2].pos=tc[3].pos
+                                    let iv3=tc[3].ival
                                     if k3 =? 'ident' {
                                         dst[2].kind='ident'
                                         dst[2].name=int32<overflow='wrap'>(iv3)
@@ -574,6 +578,8 @@ parse_postfix=(e0:FormWord):>int64=>$unsafe {
                                         dst[2].flags=int32<overflow='wrap'>(if iv3 <? 0 {FormWord(NF_LITERAL) | FormWord(NF_U64)} else {FormWord(NF_LITERAL)})
                                     }
                                     e=idx
+                                    tc += 5
+                                    k=tc[0].kind
                                     continue
                                 }
                             }
@@ -585,42 +591,42 @@ parse_postfix=(e0:FormWord):>int64=>$unsafe {
             let c=pf_mk_a('call' pos e 0)
             parse_args(c)
             e=c
+            }
         }
         else if k =? 'lbrack' {
             if p_matrix >? 0 and space_before(t) {return e}
-            let pos=tp[t].pos
-            let k1=tp[t + 1].kind
+            let pos=tc[0].pos
+            let k1=tc[1].kind
             if k1 =? 'rbrack' and not space_before(t) {
                 e=parse_postfix_type_array(e pos t)
-                continue
-            }
-            if ((k1 =? 'ident' and FormWord(tp[t + 1].ival) >? pe_special_hi) or k1 =? 'int_lit') and tp[t + 2].kind =? 'rbrack' {
-                let np=ast_nodes_p
-                if np not=? (uint64(0) as ptr<array<Node>>) {
-                    let sh=(np as ptr<ptr<int64>>)[0]
-                    if (sh as uint64) =? ast_zero_sh and sh[0] =? 1 {
-                        let idx=FormWord(sh[1])
-                        if idx + 2 <=? ast_zero_hi {
-                            ti=t + 3
-                            sh[1]=int64(idx + 2)
-                            let dst=((sh + 3) as ptr<Node>) + idx
-                            dst[0].kind='index'
-                            dst[0].pos=pos
-                            dst[0].a=int32<overflow='wrap'>(e)
-                            dst[0].b=int32<overflow='wrap'>(idx + 1)
-                            dst[1].pos=tp[t + 1].pos
-                            let iv1=tp[t + 1].ival
-                            if k1 =? 'ident' {
-                                dst[1].kind='ident'
-                                dst[1].name=int32<overflow='wrap'>(iv1)
-                            } else {
-                                dst[1].kind='int_lit'
-                                dst[1].ival=iv1
-                                dst[1].flags=int32<overflow='wrap'>(if iv1 <? 0 {FormWord(NF_LITERAL) | FormWord(NF_U64)} else {FormWord(NF_LITERAL)})
-                            }
-                            e=idx
-                            continue
+            } else {
+            if ((k1 =? 'ident' and FormWord(tc[1].ival) >? pe_special_hi) or k1 =? 'int_lit') and tc[2].kind =? 'rbrack' {
+                let sh=(ast_nodes_p as ptr<ptr<int64>>)[0]
+                if (sh as uint64) =? ast_zero_sh and sh[0] =? 1 {
+                    let idx=FormWord(sh[1])
+                    if idx + 2 <=? ast_zero_hi {
+                        t += 3
+                        ti=t
+                        sh[1]=int64(idx + 2)
+                        let dst=((sh + 3) as ptr<Node>) + idx
+                        dst[0].kind='index'
+                        dst[0].pos=pos
+                        dst[0].a=int32<overflow='wrap'>(e)
+                        dst[0].b=int32<overflow='wrap'>(idx + 1)
+                        dst[1].pos=tc[1].pos
+                        let iv1=tc[1].ival
+                        if k1 =? 'ident' {
+                            dst[1].kind='ident'
+                            dst[1].name=int32<overflow='wrap'>(iv1)
+                        } else {
+                            dst[1].kind='int_lit'
+                            dst[1].ival=iv1
+                            dst[1].flags=int32<overflow='wrap'>(if iv1 <? 0 {FormWord(NF_LITERAL) | FormWord(NF_U64)} else {FormWord(NF_LITERAL)})
                         }
+                        e=idx
+                        tc += 3
+                        k=tc[0].kind
+                        continue
                     }
                 }
             }
@@ -629,7 +635,7 @@ parse_postfix=(e0:FormWord):>int64=>$unsafe {
             let saved_m=p_matrix
             p_matrix=0
             p_index.push(e)
-            if k1 =? 'dotdot' and tp[t + 2].kind not=? 'comma' {
+            if k1 =? 'dotdot' and tc[2].kind not=? 'comma' {
                 parse_postfix_range_index(ix pos t)
             } else {
                 let b=if k1 =? 'dotdot' {parse_index_item()} else {parse_expr()}
@@ -644,13 +650,21 @@ parse_postfix=(e0:FormWord):>int64=>$unsafe {
             p_index.pop();
             p_matrix=saved_m
             e=ix
+            }
         }
         else if k =? 'bang' {
-            let pos=tp[t].pos
-            ti=t + 1
+            let pos=tc[0].pos
+            t += 1
+            ti=t
             e=pf_mk_a('unwrap' pos e 0)
+            tc += 1
+            k=tc[0].kind
+            continue
         }
         else {return e}
+        t=FormWord(ti)
+        tc=tp + t
+        k=tc[0].kind
     }
     e
 }

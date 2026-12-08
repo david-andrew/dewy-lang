@@ -465,29 +465,24 @@ dw_line_section=(text_addr:DWord text_len:DWord dir:string):>array<uint8>=>$unsa
     # This private index has its final size before either line-table walk.
     let file_index=fidx.ptr
     let fnames:array<string>=[]
-    let k:DWord=0
+    let rp=rows
+    let rend=rows + rows_count
     let prev_pid:DWord=0
     let last_f:DWord=-1
-    loop k <? rows_count {
-        let pid=rows[k + 1]
-        if pid =? prev_pid {
-            k += 2
-            continue
-        }
+    loop rp <? rend {
+        let pid=rp[1]
+        rp += 2
+        if pid =? prev_pid {continue}
         prev_pid=pid
-        if pid =? 0 {
-            k += 2
-            continue
-        }
+        if pid =? 0 {continue}
         let f=dw_pos_file(positions[pid])
         if f not=? last_f {
             last_f=f
-            if f >=? 0 and f <? sources_count and file_index[f] =? 0 {
+            if DUWord(f) <? DUWord(sources_count) and file_index[f] =? 0 {
                 fnames.push(dw_abs(dir  sources[f].path))
                 file_index[f] = DWord(fnames.length)
             }
         }
-        k += 2
     }
     # .debug_line: 10-byte unit prefix + header + program written in one buffer.
     let hdr=dw_line_hdr_build(fnames)

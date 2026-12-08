@@ -45,7 +45,7 @@ from p"fused.jo" import (fused_on)
 from p"integer_conversions.dewy" import (integer_constant)
 from p"ir.jo" import (ir_lines ir_pos ir_positions)
 from p"ir_builders.dewy" import (ir_line_fill)
-from p"lower.jo" import (BOX_HDR HK LK_HELPER LK_INST VC_AGG VC_FLT VC_INT VC_VOID cur_fn lfuncs lower_epoch mt_active_off once_slots ro_starts rodata stack_closure_passed)
+from p"lower.jo" import (BOX_HDR HK LK_HELPER LK_INST VC_AGG VC_FLT VC_INT VC_VOID cur_fn global_off lfuncs lower_epoch mt_active_off once_slots ro_starts rodata stack_closure_passed)
 from p"lower_analysis.dewy" import (assign_rhs_effects borrow_may_change fn_leaves_globals index_stable mut_alias_check mut_alias_check_span place_text place_var same_var shares_mut_root write_root)
 from p"lower_closure_borrow.dewy" import (closure_borrow_param)
 from p"lower_closures.dewy" import (closure_env_shareable env_layout spawn_owned_capture stack_closure_local)
@@ -16661,17 +16661,24 @@ bl_emit_block=(bnode:BlWord val_off:XWord val_ty:BlWord unscoped_mode:BlWord=0):
     }
 }
 
-bl_rollback_emit=(lf:BlWord code_mark:BlWord lr_mark:BlWord cs_mark:BlWord cf_mark:BlWord df_mark:BlWord sf_mark:BlWord):>void=>$unsafe {
-    if lf <? -999999 {bl_rollback_emit(0 code_mark lr_mark cs_mark cf_mark df_mark sf_mark); return}
+let bl_rb_code:BlWord=0
+let bl_rb_lr:BlWord=0
+let bl_rb_cs:BlWord=0
+let bl_rb_cf:BlWord=0
+let bl_rb_df:BlWord=0
+let bl_rb_sf:BlWord=0
+
+bl_rollback_emit=(lf:BlWord):>void=>$unsafe {
+    if lf <? -999999 {bl_rollback_emit(0); return}
     bl_clear_hdrs()
     x_encode_end()
-    __set_len(code code_mark)
+    __set_len(code bl_rb_code)
     fn_addr[lf]=-1
-    if line_rows.length >? lr_mark {line_rows.truncate(lr_mark)}
-    if call_sites.length >? cs_mark {call_sites.truncate(cs_mark)}
-    if call_fix.length >? cf_mark {call_fix.truncate(cf_mark)}
-    if x_data_fix[0].length >? df_mark {x_data_fix[0].truncate(df_mark)}
-    if stub_fix.length >? sf_mark {stub_fix.truncate(sf_mark)}
+    if line_rows.length >? bl_rb_lr {line_rows.truncate(bl_rb_lr)}
+    if call_sites.length >? bl_rb_cs {call_sites.truncate(bl_rb_cs)}
+    if call_fix.length >? bl_rb_cf {call_fix.truncate(bl_rb_cf)}
+    if x_data_fix[0].length >? bl_rb_df {x_data_fix[0].truncate(bl_rb_df)}
+    if stub_fix.length >? bl_rb_sf {stub_fix.truncate(bl_rb_sf)}
     bl_sp_mode=false
     bl_count_nodes=false
     bl_alias_depth=0
@@ -16680,7 +16687,198 @@ bl_rollback_emit=(lf:BlWord code_mark:BlWord lr_mark:BlWord cs_mark:BlWord cf_ma
     bl_in_shortcircuit=0
 }
 
+bl_emit_inst_alloc_pview=(fi:BlWord nloc:BlWord nparams:BlWord lo:BlWord body_l0:BlWord body_n:BlWord par_sp0:XWord alias_guard:bool):>BlWord=>$unsafe {
+    if fi <? -999999 {return bl_emit_inst_alloc_pview(0 nloc nparams lo body_l0 body_n par_sp0 alias_guard)}
+    let fp=fns.ptr + fi
+    let floc_p=fp[0].locals.ptr
+    let lmap_p=bl_loc_map.ptr
+    let locs_p=bl_locs.ptr
+    let locs_q=locs_p as ptr<uint64>
+    let hpp=bl_hdr_pinfo.ptr
+    let hlp=bl_hdr_linfo.ptr
+    loop i in [0..nloc) {
+        lmap_p[BlWord(floc_p[i]) - lo]=int32<overflow='wrap'>(i + 1)
+        locs_q[i * 2]=uint64(0)
+        locs_q[i * 2 + 1]=uint64(0)
+    }
+    let parp=fp[0].params.ptr
+    let sp:XWord=par_sp0
+    loop i in [0..nparams) {
+        let idx=BlWord(lmap_p[BlWord(parp[i]) - lo]) - 1
+        let pi_raw=BlWord(hpp[i])
+        let byptr=(pi_raw & (BlWord(1) << 62)) not=? 0 or (pi_raw & 12) =? 12
+        sp += 8
+        let ls=locs_p + idx
+        ls[0].off=int32<overflow='wrap'>(sp)
+        ls[0].kind=if byptr {int8(1)} else {int8(0)}
+        ls[0].inited=true
+        if not byptr and not alias_guard and (pi_raw & 13) =? 5 and bl_ti_size(pi_raw) =? 8 {
+            ls[0].pad=if sp <=? 128 {uint8(2)} else {uint8(1)}
+        }
+    }
+    bl_sp=sp
+    if sp >? bl_frame_max {bl_frame_max=sp}
+    let param_view_end:BlWord=0
+    loop i in [0..body_n) {
+        let s=BlWord(lists.ptr[body_l0 + i])
+        let snd=nodes.ptr + s
+        if snd[0].kind not=? 'vardecl' {break}
+        let soe=snd[0].op_ext
+        if (soe >> uint32(8)) =? uint32(0) or node_aux2(soe) not=? 1 {break}
+        param_view_end=i + 1
+        if not bl_is_param_view_decl(s) {continue}
+        snd=nodes.ptr + s
+        let l:BlWord=BlWord(snd[0].sym)
+        let src:BlWord=BlWord(nodes.ptr[BlWord(snd[0].b)].sym)
+        let idx=bl_loc_idx(l)
+        let sidx=bl_loc_idx(src)
+        if idx >=? 0 and sidx >=? 0 {
+            let ls=locs_p + idx
+            let sls=locs_p + sidx
+            ls[0].off=sls[0].off
+            ls[0].kind=sls[0].kind
+            ls[0].pad=sls[0].pad
+            ls[0].src1=int32<overflow='wrap'>(sidx + 1)
+            ls[0].inited=true
+        }
+    }
+    loop i in [0..nloc) {
+        let ls=locs_p + i
+        if ls[0].off not=? int32(0) {continue}
+        let info=BlWord(hlp[i])
+        if info =? -1 {continue}
+        if info =? -2 {
+            ls[0].kind=int8(2)
+            continue
+        }
+        if info <? 0 {
+            sp += 8
+            ls[0].off=int32<overflow='wrap'>(sp)
+            ls[0].kind=int8(1)
+            if info =? -3 {ls[0].inited=true}
+            continue
+        }
+        let lsz=bl_ti_size(info)
+        let lal=bl_ti_align(info)
+        if lal <=? 8 {
+            let step:XWord=if lsz <=? 8 {8} else {(lsz + 7) & -8}
+            sp += step
+            ls[0].off=int32<overflow='wrap'>(sp)
+            if not alias_guard and (info & 13) =? 5 and lsz =? 8 {
+                ls[0].pad=if sp <=? 128 {uint8(2)} else {uint8(1)}
+            }
+        } else {
+            bl_sp=sp
+            ls[0].off=int32<overflow='wrap'>(bl_tmp_alloc(lsz  lal))
+            sp=bl_sp
+        }
+    }
+    bl_sp=sp
+    if sp >? bl_frame_max {bl_frame_max=sp}
+    param_view_end
+}
+
+bl_emit_inst_store_params_slow=(fi:BlWord nparams:BlWord int_i0:BlWord is_cabi:bool):>void=>$unsafe {
+    if fi <? -999999 {bl_emit_inst_store_params_slow(0 nparams int_i0 is_cabi); return}
+    let fp=fns.ptr + fi
+    let locs_p=bl_locs.ptr
+    let hpp=bl_hdr_pinfo.ptr
+    let int_i=int_i0
+    let flt_i:BlWord=0
+    let stack_k:BlWord=0
+    loop i in [0..nparams) {
+        let p:BlWord=BlWord(fp[0].params.ptr[i])
+        let idx=bl_loc_idx(p)
+        let ls=locs_p + idx
+        let off=XWord(ls[0].off)
+        let pinfo:BlWord=if ls[0].kind =? int8(0) {BlWord(hpp[i])} else {0}
+        if (pinfo & 12) =? 8 {
+            if flt_i <? 8 {
+                sse_rm(if bl_ti_size(pinfo) =? 4 {0xF3} else {0xF2}  0x11  XWord(flt_i)  RBP  -off)
+            } else {
+                mov_rm_rbp(RAX  XWord(16 + 8 * stack_k))
+                mov_mr_rbp(-off  RAX)
+                stack_k += 1
+            }
+            flt_i += 1
+        } else {
+            let norm_cabi=is_cabi and (BlWord(locals.ptr[p].flags) & LF_MUTPARAM) =? 0
+            let pt_cabi:BlWord=if norm_cabi {prune(BlWord(locals.ptr[p].type))} else {0}
+            let need_norm=norm_cabi and ((types.ptr[pt_cabi].kind =? 'int_' and tsize(pt_cabi) <? 8) or types.ptr[pt_cabi].kind =? 'bool_')
+            if int_i <? 6 {
+                let areg=XWord(int_arg_regs.ptr[int_i])
+                if need_norm {
+                    mov_rr(RAX  areg)
+                    bl_norm(RAX  pt_cabi)
+                    mov_mr_rbp(-off  RAX)
+                } else {
+                    mov_mr_rbp(-off  areg)
+                }
+            } else {
+                mov_rm_rbp(RAX  XWord(16 + 8 * stack_k))
+                if need_norm {bl_norm(RAX  pt_cabi)}
+                mov_mr_rbp(-off  RAX)
+                stack_k += 1
+            }
+            int_i += 1
+        }
+    }
+}
+
+bl_emit_inst_cabi_ts_main=(fi:BlWord):>void=>$unsafe {
+    if fi <? -999999 {bl_emit_inst_cabi_ts_main(0); return}
+    let ct=prelude_sym(intern("__ts_main"))
+    if ct not=? 0 and syms.ptr[ct].kind =? SK.global {
+        rel_fixup_lea(RAX  1  XWord(global_addr_off(BlWord(syms.ptr[ct].ref))))
+        mov_imm(RCX  1)
+        mov_mr(RAX  0  RCX)
+    }
+}
+
+bl_emit_inst_lambda_caps=(fi:BlWord int_i:BlWord):>void=>$unsafe {
+    if fi <? -999999 {bl_emit_inst_lambda_caps(0 int_i); return}
+    let fp=fns.ptr + fi
+    let locs_p=bl_locs.ptr
+    let env_reg=XWord(int_arg_regs.ptr[int_i])
+    loop ci in [0..BlWord(fp[0].caps.length)) {
+        let inn:BlWord=BlWord(fp[0].caps.ptr[ci].inner)
+        let idx=bl_loc_idx(inn)
+        if idx >=? 0 {
+            lea(RAX  env_reg  XWord(local_env_off(int64(inn))))
+            mov_mr_rbp(-XWord(locs_p[idx].off)  RAX)
+        }
+    }
+}
+
+bl_emit_inst_pview_stmts=(body_l0:BlWord param_view_end:BlWord sp_mode:bool):>void=>$unsafe {
+    if body_l0 <? -999999 {bl_emit_inst_pview_stmts(0 param_view_end sp_mode); return}
+    loop i in [0..param_view_end) {
+        let st=BlWord(lists.ptr[body_l0 + i])
+        let lidx=bl_loc_idx(BlWord(nodes.ptr[st].sym))
+        if lidx >=? 0 and bl_locs.ptr[lidx].src1 >? int32(0) {
+            if sp_mode {bl_scan_nodes += 2}
+            continue
+        }
+        bl_emit_stmt(st)
+        if bl_bail {break}
+    }
+}
+
+bl_emit_inst_probe_frame=(sub_rsp_pos:XWord fsize:XWord decl:BlWord):>void=>$unsafe {
+    if decl <? -999999 {bl_emit_inst_probe_frame(sub_rsp_pos fsize 0); return}
+    let pro=x_code[0].ptr + sub_rsp_pos - 3
+    pro[0]=0x66; pro[1]=0x90; pro[2]=0xE9
+    patch_here(sub_rsp_pos)
+    if decl not=? 0 {bl_set_pos(nodes.ptr[decl].pos)}
+    x_probe_frame(fsize false)
+    jmp_back(sub_rsp_pos + 4)
+}
+
 let bl_has_loop_regs:bool=false
+let bl_pinit_guard:bool=false
+let bl_pinit_nl:BlWord=0
+let bl_pinit_nglob:BlWord=0
+let bl_pinit_grew:bool=false
 bl_quick_has_loop=(blk:BlWord depth:BlWord=0):>bool=>$unsafe {
     if blk <=? 0 or depth >? 1 {return true}
     let nk=nkids(blk)
@@ -16864,84 +17062,7 @@ bl_emit_inst=(lf:BlWord fi:BlWord):>bool=>$unsafe {
                 }
             }
         } else {
-            loop i in [0..nloc) {
-                lmap_p[BlWord(floc_p[i]) - lo]=int32<overflow='wrap'>(i + 1)
-                locs_q[i * 2]=uint64(0)
-                locs_q[i * 2 + 1]=uint64(0)
-            }
-            let parp=fp[0].params.ptr
-            let sp:XWord=par_sp0
-            loop i in [0..nparams) {
-                let idx=BlWord(lmap_p[BlWord(parp[i]) - lo]) - 1
-                let pi_raw=BlWord(hpp[i])
-                let byptr=(pi_raw & (BlWord(1) << 62)) not=? 0 or (pi_raw & 12) =? 12
-                sp += 8
-                let ls=locs_p + idx
-                ls[0].off=int32<overflow='wrap'>(sp)
-                ls[0].kind=if byptr {int8(1)} else {int8(0)}
-                ls[0].inited=true
-                if not byptr and not alias_guard and (pi_raw & 13) =? 5 and bl_ti_size(pi_raw) =? 8 {
-                    ls[0].pad=if sp <=? 128 {uint8(2)} else {uint8(1)}
-                }
-            }
-            bl_sp=sp
-            if sp >? bl_frame_max {bl_frame_max=sp}
-            loop i in [0..body_n) {
-                let s=BlWord(lists.ptr[body_l0 + i])
-                let snd=nodes.ptr + s
-                if snd[0].kind not=? 'vardecl' {break}
-                let soe=snd[0].op_ext
-                if (soe >> uint32(8)) =? uint32(0) or node_aux2(soe) not=? 1 {break}
-                param_view_end=i + 1
-                if not bl_is_param_view_decl(s) {continue}
-                snd=nodes.ptr + s
-                let l:BlWord=BlWord(snd[0].sym)
-                let src:BlWord=BlWord(nodes.ptr[BlWord(snd[0].b)].sym)
-                let idx=bl_loc_idx(l)
-                let sidx=bl_loc_idx(src)
-                if idx >=? 0 and sidx >=? 0 {
-                    let ls=locs_p + idx
-                    let sls=locs_p + sidx
-                    ls[0].off=sls[0].off
-                    ls[0].kind=sls[0].kind
-                    ls[0].pad=sls[0].pad
-                    ls[0].src1=int32<overflow='wrap'>(sidx + 1)
-                    ls[0].inited=true
-                }
-            }
-            loop i in [0..nloc) {
-                let ls=locs_p + i
-                if ls[0].off not=? int32(0) {continue}
-                let info=BlWord(hlp[i])
-                if info =? -1 {continue}
-                if info =? -2 {
-                    ls[0].kind=int8(2)
-                    continue
-                }
-                if info <? 0 {
-                    sp += 8
-                    ls[0].off=int32<overflow='wrap'>(sp)
-                    ls[0].kind=int8(1)
-                    if info =? -3 {ls[0].inited=true}
-                    continue
-                }
-                let lsz=bl_ti_size(info)
-                let lal=bl_ti_align(info)
-                if lal <=? 8 {
-                    let step:XWord=if lsz <=? 8 {8} else {(lsz + 7) & -8}
-                    sp += step
-                    ls[0].off=int32<overflow='wrap'>(sp)
-                    if not alias_guard and (info & 13) =? 5 and lsz =? 8 {
-                        ls[0].pad=if sp <=? 128 {uint8(2)} else {uint8(1)}
-                    }
-                } else {
-                    bl_sp=sp
-                    ls[0].off=int32<overflow='wrap'>(bl_tmp_alloc(lsz  lal))
-                    sp=bl_sp
-                }
-            }
-            bl_sp=sp
-            if sp >? bl_frame_max {bl_frame_max=sp}
+            param_view_end=bl_emit_inst_alloc_pview(fi nloc nparams lo body_l0 body_n par_sp0 alias_guard)
         }
     } else if bl_locs.length not=? 0 {
         __set_len(bl_locs 0)
@@ -16949,19 +17070,13 @@ bl_emit_inst=(lf:BlWord fi:BlWord):>bool=>$unsafe {
     }
 
     # Save rollback marks before beginning code emission (only needed in single-pass mode).
-    let code_mark:BlWord=0
-    let lr_mark:BlWord=0
-    let cs_mark:BlWord=0
-    let cf_mark:BlWord=0
-    let df_mark:BlWord=0
-    let sf_mark:BlWord=0
-    if sp_mode {
-        code_mark=BlWord(code.length)
-        lr_mark=BlWord(line_rows.length)
-        cs_mark=BlWord(call_sites.length)
-        cf_mark=BlWord(call_fix.length)
-        df_mark=BlWord(x_data_fix[0].length)
-        sf_mark=BlWord(stub_fix.length)
+    if sp_mode or bl_pinit_guard {
+        bl_rb_code=BlWord(code.length)
+        bl_rb_lr=BlWord(line_rows.length)
+        bl_rb_cs=BlWord(call_sites.length)
+        bl_rb_cf=BlWord(call_fix.length)
+        bl_rb_df=BlWord(x_data_fix[0].length)
+        bl_rb_sf=BlWord(stub_fix.length)
     }
 
     # Begin machine code emission.
@@ -16991,24 +17106,12 @@ bl_emit_inst=(lf:BlWord fi:BlWord):>bool=>$unsafe {
 
     # Store incoming arguments into their stack slots (register + stack overflow args).
     let int_i:BlWord=0
-    let flt_i:BlWord=0
-    let stack_k:BlWord=0
     if has_sret {
         mov_mr_rbp(-bl_sret_off  RDI)
         int_i=1
     }
     if fp[0].has_env {
-        if fp[0].kind =? FK_LAMBDA and fp[0].caps.length >? 0 {
-            let env_reg=XWord(int_arg_regs.ptr[int_i])
-            loop ci in [0..BlWord(fp[0].caps.length)) {
-                let inn:BlWord=BlWord(fp[0].caps.ptr[ci].inner)
-                let idx=bl_loc_idx(inn)
-                if idx >=? 0 {
-                    lea(RAX  env_reg  XWord(local_env_off(int64(inn))))
-                    mov_mr_rbp(-XWord(locs_p[idx].off)  RAX)
-                }
-            }
-        }
+        if fp[0].kind =? FK_LAMBDA and fp[0].caps.length >? 0 {bl_emit_inst_lambda_caps(fi int_i)}
         int_i += 1
     }
     let is_cabi=fp[0].cabi
@@ -17024,69 +17127,26 @@ bl_emit_inst=(lf:BlWord fi:BlWord):>bool=>$unsafe {
             }
             pheader[1]=old + XWord(nparams * 4)
         } else {
-            loop i in [0..nparams) {
-                let p:BlWord=BlWord(fp[0].params.ptr[i])
-                let idx=bl_loc_idx(p)
-                let ls=locs_p + idx
-                let off=XWord(ls[0].off)
-                let pinfo:BlWord=if ls[0].kind =? int8(0) {BlWord(hpp[i])} else {0}
-                if (pinfo & 12) =? 8 {
-                    if flt_i <? 8 {
-                        sse_rm(if bl_ti_size(pinfo) =? 4 {0xF3} else {0xF2}  0x11  XWord(flt_i)  RBP  -off)
-                    } else {
-                        mov_rm_rbp(RAX  XWord(16 + 8 * stack_k))
-                        mov_mr_rbp(-off  RAX)
-                        stack_k += 1
-                    }
-                    flt_i += 1
-                } else {
-                    let norm_cabi=is_cabi and (BlWord(locals.ptr[p].flags) & LF_MUTPARAM) =? 0
-                    let pt_cabi:BlWord=if norm_cabi {prune(BlWord(locals.ptr[p].type))} else {0}
-                    let need_norm=norm_cabi and ((types.ptr[pt_cabi].kind =? 'int_' and tsize(pt_cabi) <? 8) or types.ptr[pt_cabi].kind =? 'bool_')
-                    if int_i <? 6 {
-                        let areg=XWord(int_arg_regs.ptr[int_i])
-                        if need_norm {
-                            mov_rr(RAX  areg)
-                            bl_norm(RAX  pt_cabi)
-                            mov_mr_rbp(-off  RAX)
-                        } else {
-                            mov_mr_rbp(-off  areg)
-                        }
-                    } else {
-                        mov_rm_rbp(RAX  XWord(16 + 8 * stack_k))
-                        if need_norm {bl_norm(RAX  pt_cabi)}
-                        mov_mr_rbp(-off  RAX)
-                        stack_k += 1
-                    }
-                    int_i += 1
-                }
-            }
+            bl_emit_inst_store_params_slow(fi nparams int_i is_cabi)
         }
     }
-    if is_cabi {
-        let ct=prelude_sym(intern("__ts_main"))
-        if ct not=? 0 and syms.ptr[ct].kind =? SK.global {
-            rel_fixup_lea(RAX  1  XWord(global_addr_off(BlWord(syms.ptr[ct].ref))))
-            mov_imm(RCX  1)
-            mov_mr(RAX  0  RCX)
-        }
-    }
+    if is_cabi {bl_emit_inst_cabi_ts_main(fi)}
 
     # Emit body statements (including Dewy implicit return on last exprstmt).
     if sp_mode {
         if bl_fn_exact and not bl_sp_exact_check(body) {
-            bl_rollback_emit(lf code_mark lr_mark cs_mark cf_mark df_mark sf_mark)
+            bl_rollback_emit(lf)
             return false
         }
         if (body_fl & NF_UNSCOPED) not=? 0 or body_aux =? 5 {
             if dir_runtime_settings {
-                bl_rollback_emit(lf code_mark lr_mark cs_mark cf_mark df_mark sf_mark)
+                bl_rollback_emit(lf)
                 return false
             }
             bl_fn_has_unscoped_block=true
         }
         if body_ty >? 0 and (bl_ty_info.ptr[body_ty] & 1) =? 0 and bl_sp_tinfo_miss(body_ty) =? 0 {
-            bl_rollback_emit(lf code_mark lr_mark cs_mark cf_mark df_mark sf_mark)
+            bl_rollback_emit(lf)
             return false
         }
         bl_scan_nodes=1
@@ -17095,18 +17155,7 @@ bl_emit_inst=(lf:BlWord fi:BlWord):>bool=>$unsafe {
     let n=body_n
     let implicit_ret=(fp[0].kind =? FK_NORMAL or fp[0].kind =? FK_LAMBDA) and body_aux not=? 0 and bl_cur_ret not=? T_NEVER and (ret_info & 12) not=? 0
     let did_fallthrough_ret=false
-    if param_view_end >? 0 {
-        loop i in [0..param_view_end) {
-            let st=BlWord(lists.ptr[body_l0 + i])
-            let lidx=bl_loc_idx(BlWord(nodes.ptr[st].sym))
-            if lidx >=? 0 and bl_locs.ptr[lidx].src1 >? int32(0) {
-                if sp_mode {bl_scan_nodes += 2}
-                continue
-            }
-            bl_emit_stmt(st)
-            if bl_bail {break}
-        }
-    }
+    if param_view_end >? 0 {bl_emit_inst_pview_stmts(body_l0 param_view_end sp_mode)}
     if not bl_bail {
         let last_expr:BlWord=0
         let n_main=n
@@ -17137,17 +17186,22 @@ bl_emit_inst=(lf:BlWord fi:BlWord):>bool=>$unsafe {
 
     if sp_mode {
         if bl_bail {
-            bl_rollback_emit(lf code_mark lr_mark cs_mark cf_mark df_mark sf_mark)
+            bl_rollback_emit(lf)
             return false
         }
         # Fallthrough defers may bail on an unsupported deferred statement; run unwind before post-emit gate.
         if not did_fallthrough_ret and (bl_scope_n >? 0 or bl_defer_n >? 0) {bl_emit_unwind(0  0  0)}
         if bl_bail or not bl_post_emit_ok(fi  body) {
-            bl_rollback_emit(lf code_mark lr_mark cs_mark cf_mark df_mark sf_mark)
+            bl_rollback_emit(lf)
             return false
         }
     } else {
         if not did_fallthrough_ret and (bl_scope_n >? 0 or bl_defer_n >? 0) {bl_emit_unwind(0  0  0)}
+    }
+    if bl_pinit_guard and (lfuncs.length >? bl_pinit_nl or global_off.length >? bl_pinit_nglob) {
+        bl_pinit_grew=true
+        bl_rollback_emit(lf)
+        return false
     }
     bl_blk_n -= 1
     if not did_fallthrough_ret {
@@ -17199,15 +17253,7 @@ bl_emit_inst=(lf:BlWord fi:BlWord):>bool=>$unsafe {
     # Patch frame size (aligned to 16 bytes so RSP stays 16-byte aligned at calls).
     let fsize=align_up(bl_frame_max  16)
     if fsize >=? 4096 {
-        # Temporaries can push the frame over a page after the body was emitted.
-        # Replace sub rsp, imm32 with nopw; jmp rel32 to the allocation, keeping
-        # every offset already recorded for branches, calls and source lines.
-        let pro=x_code[0].ptr + sub_rsp_pos - 3
-        pro[0]=0x66; pro[1]=0x90; pro[2]=0xE9
-        patch_here(sub_rsp_pos)
-        if decl not=? 0 {bl_set_pos(nodes.ptr[decl].pos)}
-        x_probe_frame(fsize false)
-        jmp_back(sub_rsp_pos + 4)
+        bl_emit_inst_probe_frame(sub_rsp_pos fsize decl)
     } else {patch32(sub_rsp_pos fsize)}
     bl_fn_end(lf  fn_start)
     bl_sp_mode=false
@@ -18730,6 +18776,16 @@ bl_try_emit_map_probe_find=(lf:BlWord fi:BlWord):>bool=>$unsafe {
     if pf =? bl_str_file_id and bl_str_file_id >=? 0 {return bl_emit_str_fast_body(lf fi decl)}
     if pf =? bl_math_file_id and bl_math_file_id >=? 0 {return bl_emit_math_fast_body(lf fi decl)}
     false
+}
+
+x64_baseline_try_pinit=(lf:BlWord nl:BlWord nglob:BlWord):>int64=>$unsafe {
+    bl_pinit_guard=true
+    bl_pinit_nl=nl
+    bl_pinit_nglob=nglob
+    bl_pinit_grew=false
+    let ok=x64_baseline_try(lf)
+    bl_pinit_guard=false
+    if ok {1} else if bl_pinit_grew {2} else {0}
 }
 
 x64_baseline_try=(lf:BlWord):>bool=>$unsafe {

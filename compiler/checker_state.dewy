@@ -297,6 +297,8 @@ let ml_slots:array<MlSlot>=[]
 let ml_slots_p:ptr<MlSlot>=$unsafe (uint64(0) as ptr<MlSlot>)
 let ml_slots_n:int64=0
 let ml_mod_bits:ptr<array<int64>>=$unsafe (uint64(0) as ptr<array<int64>>)
+let rtn_prim_p:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+let rtn_prim_n:int64=0
 
 # A name's binding: its kind and the arena entry it refers to (check.jo `syms`).
 SK:type='none_' | 'local' | 'global' | 'fns' | 'struct_' | 'enum_' | 'const_' | 'module' | 'type_' | 'builtin' | 'alias_' | 'reflected'
@@ -566,4 +568,23 @@ iu_maybe_array=(nm:StateWord cur_len:StateWord):>bool=>$unsafe {
     if cur_len =? 0 {return false}
     if cur_len not=? iu_arr_count {return true}
     (iu_arr_mask & (StateUWord(1) << (StateUWord(nm) & 63))) not=? StateUWord(0)
+}
+
+let fact_decided_bits:array<uint8>=[]
+let fact_decided_any:bool=false
+let fact_deferred_bits:array<uint8>=[]
+let fact_deferred_count:StateWord=0
+fact_decided_reset=():>void=>$unsafe {
+    if fact_decided_bits.length >? 0 {mem_set(fact_decided_bits.ptr as ptr<uint8> 0 fact_decided_bits.length)}
+    fact_decided_any=false
+}
+fact_is_decided=(f:int64):>bool=>$unsafe {
+    fact_decided_any and uint64<overflow='wrap'>(f) <? uint64<overflow='wrap'>(fact_decided_bits.length) and fact_decided_bits.ptr[f] not=? uint8(0)
+}
+fact_deferred_reset=():>void=>$unsafe {
+    if fact_deferred_bits.length >? 0 {mem_set(fact_deferred_bits.ptr as ptr<uint8> 0 fact_deferred_bits.length)}
+    fact_deferred_count=0
+}
+fact_is_deferred_fast=(f:int64):>bool=>$unsafe {
+    fact_deferred_count >? 0 and uint64<overflow='wrap'>(f) <? uint64<overflow='wrap'>(fact_deferred_bits.length) and fact_deferred_bits.ptr[f] not=? uint8(0)
 }

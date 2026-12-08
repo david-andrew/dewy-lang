@@ -34,8 +34,18 @@ from p"checker_state.dewy" import (prelude_sym)
 from p"node_store.dewy" import (Node node_mod)
 
 PreludeWord:type=int64<overflow='wrap'>
+PreludeU64:type=uint64<overflow='wrap'>
 # (the index's 32-bit fields truncate as the twin's i32 did)
 PreludeI32:type=int32<overflow='wrap'>
+let pn_var_bloom:array<PreludeU64 length=32>=[0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0]
+let pn_var_count:PreludeWord=0
+pn_var_mark=(h:PreludeWord):>void=>$unsafe {
+    let hu:PreludeU64=PreludeU64(h)
+    let w:PreludeWord=PreludeWord(hu & PreludeU64(31))
+    let mask:PreludeU64=(PreludeU64(1) << ((hu >> PreludeU64(5)) & PreludeU64(63))) | (PreludeU64(1) << ((hu >> PreludeU64(11)) & PreludeU64(63)))
+    pn_var_bloom[w] |= mask
+    pn_var_count += 1
+}
 # Jo entries in the Dewy prelude use the shared prelude namespace even when
 # imported explicitly first. Decide before module_added and register_module.
 let prelude_jo_lib_dir:string=""
@@ -321,6 +331,7 @@ pn_spec_probe_slow=(h:PreludeWord np:ptr<uint8> nl:PreludeWord u:PreludeWord is_
             posts[pp_len]=PnPost(PreludeI32(u) -1)
             pp_len += 1
             entries[pe_len]=PnEntry(h np nl pk pk false is_var)
+            if is_var {pn_var_mark(h)}
             slots[si]=PreludeI32((tag << 18) | (pe_len + 1))
             pe_len += 1
             pending += 1
@@ -329,7 +340,10 @@ pn_spec_probe_slow=(h:PreludeWord np:ptr<uint8> nl:PreludeWord u:PreludeWord is_
         if (s0 >> 18) =? tag {
             let e=(s0 & 0x3FFFF) - 1
             if entries[e].hash =? h and entries[e].len =? nl and __mem_eq(entries[e].at np nl) {
-                if is_var {entries[e].has_var=true}
+                if is_var {
+                    if not entries[e].has_var {pn_var_mark(h)}
+                    entries[e].has_var=true
+                }
                 let last=PreludeWord(entries[e].last)
                 if not (last >=? 0 and PreludeWord(posts[last].unit) =? u) {
                     let pk=PreludeI32(pp_len)
@@ -469,6 +483,7 @@ defer_prelude_from_spec=(sub:string path:string slash:PreludeWord src:string mi:
                 posts[pp_len]=PnPost(PreludeI32(u) -1)
                 pp_len += 1
                 entries[pe_len]=PnEntry(h np nl pk pk false is_var)
+                if is_var {pn_var_mark(h)}
                 slots[si]=PreludeI32((tag << 18) | (pe_len + 1))
                 pe_len += 1
                 pending += 1
@@ -564,13 +579,26 @@ defer_prelude_from_spec=(sub:string path:string slash:PreludeWord src:string mi:
                 if not is_eager {
                     let is_var=(fl & SU_VAR) not=? 0
                     let np=src_p + at
-                    pn_sp_pe=pe_len
-                    pn_sp_pp=pp_len
-                    pn_sp_pend=pending
-                    pn_spec_probe_slow(h np nl u is_var)
-                    pe_len=pn_sp_pe
-                    pp_len=pn_sp_pp
-                    pending=pn_sp_pend
+                    let si=h & mask
+                    if slots[si] =? int32(0) {
+                        let tag:PreludeWord=(h >> 16) & 0x1FFF
+                        let pk=PreludeI32(pp_len)
+                        posts[pp_len]=PnPost(PreludeI32(u) -1)
+                        pp_len += 1
+                        entries[pe_len]=PnEntry(h np nl pk pk false is_var)
+                        if is_var {pn_var_mark(h)}
+                        slots[si]=PreludeI32((tag << 18) | (pe_len + 1))
+                        pe_len += 1
+                        pending += 1
+                    } else {
+                        pn_sp_pe=pe_len
+                        pn_sp_pp=pp_len
+                        pn_sp_pend=pending
+                        pn_spec_probe_slow(h np nl u is_var)
+                        pe_len=pn_sp_pe
+                        pp_len=pn_sp_pp
+                        pending=pn_sp_pend
+                    }
                 }
             }
         }
@@ -644,8 +672,10 @@ defer_prelude=(path:string sub:string):>bool=>$unsafe {
 pn_init=():>void=>$unsafe {
     if pn_slots.length <? 0 {pn_init(); return}
     pn_slots=fill(int32(0) 1 << 13)
-    pn_entries.reserve(1024)
-    pn_posts.reserve(1024)
+    pn_entries.reserve(2048)
+    pn_posts.reserve(2048)
+    pn_var_count=0
+    loop bi in [0..32) {pn_var_bloom[bi]=PreludeU64(0)}
 }
 pn_grow=():>void=>$unsafe {
     if pn_slots.length <? 0 {pn_grow(); return}
@@ -676,7 +706,10 @@ pn_entry_post_hashed=(p:ptr<uint8> n:PreludeWord u:PreludeWord h:PreludeWord is_
         if (s0 >> 18) =? tag {
             let e=(s0 & 0x3FFFF) - 1
             if entries[e].hash =? h and entries[e].len =? n and __mem_eq(entries[e].at p n) {
-                if is_var {entries[e].has_var=true}
+                if is_var {
+                    if not entries[e].has_var {pn_var_mark(h)}
+                    entries[e].has_var=true
+                }
                 let last=PreludeWord(entries[e].last)
                 if last >=? 0 and PreludeWord(pn_posts.ptr[last].unit) =? u {return}
                 let k=PreludeI32(pn_posts.length)
@@ -696,6 +729,7 @@ pn_entry_post_hashed=(p:ptr<uint8> n:PreludeWord u:PreludeWord h:PreludeWord is_
     let k=PreludeI32(pn_posts.length)
     pn_posts.push(PnPost(PreludeI32(u) -1))
     pn_entries.push(PnEntry(h p n k k false is_var))
+    if is_var {pn_var_mark(h)}
     pn_pending += 1
     slots[i]=PreludeI32((tag << 18) | (e + 1))
     if PreludeWord(pn_entries.length) * 2 >? PreludeWord(pn_slots.length) {pn_grow()}
@@ -781,16 +815,25 @@ pn_find_raw=(name:PreludeWord):>int64=>$unsafe {
     let s0=PreludeWord(pn_slots.ptr[i])
     if s0 =? 0 {return -1}
     let tag:PreludeWord=(h >> 16) & 0x1FFF
-    if (s0 >> 18) not=? tag {
-        let i1=(i + 1) & mask
-        let s1=PreludeWord(pn_slots.ptr[i1])
-        if s1 =? 0 {return -1}
-        return pn_find_probe(name h i1 s1 mask)
+    if (s0 >> 18) =? tag {
+        let e=(s0 & 0x3FFFF) - 1
+        let ep=pn_entries.ptr + e
+        if ep[0].hash =? h {
+            let hdr=(names.ptr as ptr<ptr<uint8>>)[name]
+            let n=if hdr =? (uint64(0) as ptr<uint8>) {PreludeWord(0)} else {PreludeWord((hdr as ptr<int64>)[1])}
+            if ep[0].len =? n and (n =? 0 or __mem_eq(ep[0].at hdr + 24 n)) {return e}
+        }
     }
-    pn_find_probe(name h i s0 mask)
+    let i1=(i + 1) & mask
+    let s1=PreludeWord(pn_slots.ptr[i1])
+    if s1 =? 0 {return -1}
+    pn_find_probe(name h i1 s1 mask)
 }
 pn_has_var=(name:PreludeWord):>bool=>$unsafe {
-    if pn_pending =? 0 {return false}
+    if pn_pending =? 0 or pn_var_count =? 0 {return false}
+    let hu:PreludeU64=PreludeU64(name_hash.ptr[name])
+    let bmask:PreludeU64=(PreludeU64(1) << ((hu >> PreludeU64(5)) & PreludeU64(63))) | (PreludeU64(1) << ((hu >> PreludeU64(11)) & PreludeU64(63)))
+    if (pn_var_bloom[PreludeWord(hu & PreludeU64(31))] & bmask) not=? bmask {return false}
     let e=pn_find_raw(name)
     e >=? 0 and pn_entries.ptr[e].has_var
 }

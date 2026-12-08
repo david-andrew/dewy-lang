@@ -10,6 +10,7 @@ from p"directive_queries.dewy" import (dir_policy)
 from p"exact.jo" import (exact_shader_owners)
 from p"effects.jo" import (effect_panic_nodes effect_panic_pending effect_panics_demanded effect_syntax effects_active)
 from p"facts.jo" import (fact_deferred fact_deferred_checks fact_member_failed fact_member_shared fact_owner fact_policy fact_probe_on fact_query fact_retry_owner)
+from p"checker_state.dewy" import (fact_is_deferred_fast)
 from p"facts_guards.dewy" import (fact_call_retry_armed fact_call_retry_needed fact_try_aborted fact_try_active fact_try_allow_rt fact_try_epn_clean fact_try_saw_unproven)
 from p"ide.jo" import (ide_on)
 from p"ide_index.dewy" import (ide_esc)
@@ -55,7 +56,7 @@ dir_defer_silent=(n:DirRuleWord deferrable:bool):>bool=>$unsafe {
     if policy =? DIR_STATIC or policy =? DIR_PROTOTYPE {return false}
     let owner=fact_retry_owner
     if fact_owner >? 0 {owner=fact_owner}
-    let deferred=fact_deferred.length >? 0 and fact_deferred.has(owner)
+    let deferred=fact_is_deferred_fast(owner) or (fact_deferred.length >? 0 and fact_deferred.has(owner))
     if (policy not=? DIR_IMPLICIT or not pos_in_lib(p)) and not lib_index and owner >? 0 {
         let old=effect_panic_nodes.get(owner)
         if old =? none {return false}
@@ -138,7 +139,7 @@ dir_defer=(n:DirRuleWord what:string deferrable:bool):>bool=>$unsafe {
     if fact_owner >? 0 {owner=fact_owner}
     # (a pool update's own failure is its `__pool_index` membership, an obligation of its
     # own: the index it answers is the library's invariant, no panic of the caller's)
-    let deferred=fact_deferred.length >? 0 and fact_deferred.has(owner)
+    let deferred=fact_is_deferred_fast(owner) or (fact_deferred.length >? 0 and fact_deferred.has(owner))
     if (policy not=? DIR_IMPLICIT or not pos_in_lib(p)) and not lib_index {effect_panic_note(owner n what deferred)}
     if deferred {
         let pending=fact_deferred_checks.get(owner) ?? []
@@ -182,8 +183,9 @@ dir_apply_rows=(first:DirRuleWord):>void=>$unsafe {
 # Synthetic entry bindings keep parameter locations for diagnostics but use
 # their function body's policy. Index only parameter syntax, never body nodes;
 # nested blocks keep their own scopes. O(signature nodes), once per declaration.
-dir_function_entry=(decl:DirRuleWord body:DirRuleWord):>void=>$unsafe {
-    if decl =? 0 or body =? 0 or dir_mixed_files.length =? 0 or not dir_mixed_files.has(pos_file(nodes.ptr[decl].pos)) or dir_entry_functions.has(decl) or not dewy_at(nodes.ptr[decl].pos) {return}
+dir_function_entry_slow=(decl:DirRuleWord body:DirRuleWord):>void=>$unsafe {
+    if decl <? -999999 {dir_function_entry_slow(0 0); return}
+    if decl =? 0 or body =? 0 or not dir_mixed_files.has(pos_file(nodes.ptr[decl].pos)) or dir_entry_functions.has(decl) or not dewy_at(nodes.ptr[decl].pos) {return}
     dir_entry_functions[decl]=true
     if dir_policy(nodes.ptr[body].pos) =? dir_policy(nodes.ptr[decl].pos) {return}
     let work:array<int64>=[]
@@ -201,4 +203,7 @@ dir_function_entry=(decl:DirRuleWord body:DirRuleWord):>void=>$unsafe {
         if nodes.ptr[n].b not=? 0 {work.push(DirRuleWord(nodes.ptr[n].b))}
         loop i in [0..nkids(n)) {work.push(kid(n i))}
     }
+}
+dir_function_entry=(decl:DirRuleWord body:DirRuleWord):>void=>$unsafe {
+    if dir_mixed_files.length >? 0 {dir_function_entry_slow(decl body)}
 }

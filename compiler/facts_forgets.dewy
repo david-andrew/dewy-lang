@@ -945,18 +945,46 @@ fact_opaque_callee=(f:ForgetWord):>bool=>$unsafe {
     }
     false
 }
+let fact_text_sink_cache:array<uint8>=[]
+fact_text_sink_reset=():>void=>$unsafe {
+    if fact_text_sink_cache.length >? 0 {mem_set(fact_text_sink_cache.ptr 0 fact_text_sink_cache.length)}
+}
+let fact_panic_has:array<uint8>=[]
+let fact_panic_arr:array<array<int64>>=[]
+fact_panic_reset=():>void=>$unsafe {
+    if fact_panic_has.length >? 0 {mem_set(fact_panic_has.ptr 0 fact_panic_has.length)}
+    if fact_panic_arr.length >? 0 {fact_panic_arr=[]}
+}
+fact_panic_set=(f:ForgetWord sites:array<int64>):>void=>$unsafe {
+    if f <? 0 {return}
+    if f >=? fact_panic_has.length {
+        fact_panic_has.resize(max(max(f + 64 fns.length + 64) fact_panic_has.length * 2))
+    }
+    if sites.length =? 0 {
+        fact_panic_has.ptr[f]=uint8(1)
+        return
+    }
+    if f >=? fact_panic_arr.length {
+        fact_panic_arr.resize(max(max(f + 64 fns.length + 64) fact_panic_arr.length * 2))
+    }
+    fact_panic_arr[f]=sites
+    fact_panic_has.ptr[f]=uint8(2)
+}
 fact_text_sink=(f:ForgetWord):>bool=>$unsafe {
-    if f <=? 0 or f >=? fns.length {return false}
-    let known=fact_text_sinks.get(f)
-    if known not=? none {return known}
+    if f <=? 0 or f >=? fns.length or fns.ptr[f].params.length not=? 1 {return false}
+    if f <? fact_text_sink_cache.length {
+        let v=fact_text_sink_cache.ptr[f]
+        if v not=? uint8(0) {return v =? uint8(2)}
+    }
     let d=ForgetWord(fns.ptr[f].decl)
     let sink=false
-    if d not=? 0 and nodes.ptr[d].kind =? 'fn_' and fns.ptr[f].params.length =? 1 {
+    if d not=? 0 and nodes.ptr[d].kind =? 'fn_' {
         let name=name_of(ForgetWord(nodes.ptr[d].name))
         let path=files[pos_file(nodes.ptr[d].pos)].path
         sink=(name =? "__print_str" and path_eq_lib(path lib_dir "/core/rt.jo") or name =? "write" and path_eq_lib(path lib_dir "/core/os.jo")) and ForgetWord(locals.ptr[fns.ptr[f].params[0]].type) =? T_STR
     }
-    fact_text_sinks[f]=sink
+    if f >=? fact_text_sink_cache.length {fact_text_sink_cache.resize(max(max(f + 64 fns.length + 64) fact_text_sink_cache.length * 2))}
+    fact_text_sink_cache.ptr[f]=if sink {uint8(2)} else {uint8(1)}
     sink
 }
 fact_call_field_type=(t:ForgetWord selector:ForgetWord):>ForgetWord=>{

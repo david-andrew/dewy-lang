@@ -26,7 +26,7 @@ from p"member_plan.dewy" import (member_expand_owner)
 from p"member_replay.jo" import (member_compact_owners)
 from p"facts_arrays.dewy" import (fact_array_call fact_array_get_call)
 from p"facts_changes.dewy" import (fact_enum_cast fact_handle_opaque fact_partial_opaque fact_pure_binary fact_pure_conversion fact_pure_intrinsic)
-from p"facts_forgets.dewy" import (fact_exposed fact_fn_in_lib fact_own_local fact_pointer_cast fact_written_root)
+from p"facts_forgets.dewy" import (fact_exposed fact_fn_in_lib fact_own_local fact_panic_has fact_panic_set fact_pointer_cast fact_written_root)
 from p"refine_rare.dewy" import (ref_named_globals ref_named_locals)
 from p"facts_forks.dewy" import (fact_arm_argument fact_union_arms_argument fact_inline_forks fact_key_callback fact_parallel_array fact_parallel_endpoint fact_parallel_range_source fact_regex_replace_callback fact_seed_lambdas)
 from p"facts_joins.dewy" import (fact_payload_node)
@@ -68,6 +68,7 @@ from p"util.jo" import (intern name_of)
 from p"warn_if.jo" import (wi_fact_calls)
 
 SlicePrepWord:type=int64<overflow='wrap'>
+SlicePrepU32:type=uint32<overflow='wrap'>
 
 # Preserve the syntax mask's child order. Arena IDs are checked syntax IDs;
 # each raw read is reacquired and no arena view survives an append or call.
@@ -113,9 +114,11 @@ fact_slice_flags=(n:SlicePrepWord):>int64=>$unsafe {
     if i <? 0 or i >=? fact_slice.flags.length {return 0}
     fact_slice.flags.ptr[i]
 }
-let fsp_wr_gen:array<uint16>=[]
-let fsp_wr_head:array<int32>=[]
-let fsp_rt_gen:array<uint16>=[]
+# Dense per-local and per-global root tables: gen packs [rt_gen:u16 (16..31) | wr_gen:u16 (0..15)]; head uses untouched reserve.
+let fsp_loc_gen:array<SlicePrepU32>=[]
+let fsp_loc_head:array<int32>=[]
+let fsp_glob_gen:array<SlicePrepU32>=[]
+let fsp_glob_head:array<int32>=[]
 let fsp_acc_gen:array<uint16>=[]
 let fsp_push_gen:array<uint16>=[]
 let fsp_has_local_push:bool=false
@@ -136,7 +139,9 @@ fsp_wr_reset=():>void=>$unsafe {
     fsp_has_int_push=false
     fsp_has_map_store=false
     if fsp_wr_g =? uint16(0) {
-        fsp_zero_u16(@fsp_wr_gen); fsp_zero_u16(@fsp_rt_gen); fsp_zero_u16(@fsp_acc_gen); fsp_zero_u16(@fsp_push_gen)
+        if fsp_loc_gen.length >? 0 {mem_set(fsp_loc_gen.ptr as ptr<uint8> 0 fsp_loc_gen.length * 4)}
+        if fsp_glob_gen.length >? 0 {mem_set(fsp_glob_gen.ptr as ptr<uint8> 0 fsp_glob_gen.length * 4)}
+        fsp_zero_u16(@fsp_acc_gen); fsp_zero_u16(@fsp_push_gen)
         fsp_zero_u16(@fsp_dep_gen); fsp_zero_u16(@fsp_pw_gen); fsp_zero_u16(@fsp_sw_gen)
         fsp_wr_g=uint16(1)
     }
@@ -150,7 +155,13 @@ fsp_has_mark=(@arr:array<uint16> idx:SlicePrepWord):>bool=>$unsafe {
     idx >=? 0 and idx <? arr.length and arr.ptr[idx] =? fsp_wr_g
 }
 fsp_wr_get=(key:SlicePrepWord):>int64=>$unsafe {
-    if key >=? 0 and key <? fsp_wr_gen.length and fsp_wr_gen.ptr[key] =? fsp_wr_g {return SlicePrepWord(fsp_wr_head.ptr[key])}
+    let idx=key >> 3
+    let g32=SlicePrepU32(fsp_wr_g)
+    if (key & 7) =? 0 {
+        if idx >=? 0 and idx <? fsp_loc_gen.length and (fsp_loc_gen.ptr[idx] & 0xFFFF) =? g32 {return SlicePrepWord(fsp_loc_head.ptr[idx])}
+        return -1
+    }
+    if idx >=? 0 and idx <? fsp_glob_gen.length and (fsp_glob_gen.ptr[idx] & 0xFFFF) =? g32 {return SlicePrepWord(fsp_glob_head.ptr[idx])}
     -1
 }
 fact_slice_edge=(@edges:FactSliceEdges key:SlicePrepWord node:SlicePrepWord):>void=>$unsafe {
@@ -158,26 +169,51 @@ fact_slice_edge=(@edges:FactSliceEdges key:SlicePrepWord node:SlicePrepWord):>vo
     fact_index_put(@edges.heads key edges.nodes.length)
     edges.nodes.push(node)
 }
-fsp_wr_grow=(key:SlicePrepWord):>void=>$unsafe {
-    if key <? -999999 {fsp_wr_grow(0); return}
-    let need=max(key + 64 max(fsp_wr_gen.length * 2 16384))
-    fsp_wr_gen.resize(need)
-    let hc=SlicePrepWord(fsp_wr_head.cap())
+fsp_loc_grow=(idx:SlicePrepWord):>void=>$unsafe {
+    if idx <? -999999 {fsp_loc_grow(0); return}
+    let need=max(idx + 64 max(fsp_loc_gen.length * 2 2048))
+    fsp_loc_gen.resize(need)
+    let hc=SlicePrepWord(fsp_loc_head.cap())
     if hc <? need {
         let nc=if hc * 2 >? need {hc * 2} else {need}
-        fsp_wr_head.reserve(nc)
+        fsp_loc_head.reserve(nc)
     }
-    __set_len(fsp_wr_head need)
+    __set_len(fsp_loc_head need)
+}
+fsp_glob_grow=(idx:SlicePrepWord):>void=>$unsafe {
+    if idx <? -999999 {fsp_glob_grow(0); return}
+    let need=max(idx + 64 max(fsp_glob_gen.length * 2 256))
+    fsp_glob_gen.resize(need)
+    let hc=SlicePrepWord(fsp_glob_head.cap())
+    if hc <? need {
+        let nc=if hc * 2 >? need {hc * 2} else {need}
+        fsp_glob_head.reserve(nc)
+    }
+    __set_len(fsp_glob_head need)
 }
 fact_slice_writer=(@writers:FactSliceEdges p:PlaceIdentity n:SlicePrepWord):>void=>$unsafe {
     if p.declaration =? 0 {return}
     let key=fact_root_key(p)
-    if fsp_in_prepare and key >=? 0 and key <? 262144 {
-        if key >=? fsp_wr_gen.length {fsp_wr_grow(key)}
-        let prev:SlicePrepWord=if fsp_wr_gen.ptr[key] =? fsp_wr_g {SlicePrepWord(fsp_wr_head.ptr[key])} else {-1}
+    let tag=key & 7
+    let idx=key >> 3
+    if fsp_in_prepare and key >=? 0 and tag <=? 1 and idx <? 262144 {
+        let g32=SlicePrepU32(fsp_wr_g)
+        if tag =? 0 {
+            if idx >=? fsp_loc_gen.length {fsp_loc_grow(idx)}
+            let w=fsp_loc_gen.ptr[idx]
+            let prev:SlicePrepWord=if (w & 0xFFFF) =? g32 {SlicePrepWord(fsp_loc_head.ptr[idx])} else {-1}
+            writers.next.push(prev)
+            fsp_loc_gen.ptr[idx]=(w & 0xFFFF0000) | g32
+            fsp_loc_head.ptr[idx]=int32<overflow='wrap'>(writers.nodes.length)
+            writers.nodes.push(n)
+            return
+        }
+        if idx >=? fsp_glob_gen.length {fsp_glob_grow(idx)}
+        let w=fsp_glob_gen.ptr[idx]
+        let prev:SlicePrepWord=if (w & 0xFFFF) =? g32 {SlicePrepWord(fsp_glob_head.ptr[idx])} else {-1}
         writers.next.push(prev)
-        fsp_wr_gen.ptr[key]=fsp_wr_g
-        fsp_wr_head.ptr[key]=int32<overflow='wrap'>(writers.nodes.length)
+        fsp_glob_gen.ptr[idx]=(w & 0xFFFF0000) | g32
+        fsp_glob_head.ptr[idx]=int32<overflow='wrap'>(writers.nodes.length)
         writers.nodes.push(n)
         return
     }
@@ -295,7 +331,7 @@ fact_slice_term_globals=(t0:SlicePrepWord @out:array<int64> depth:SlicePrepWord)
     }
 }
 fact_slice_push_root_writers=(rkey:SlicePrepWord writers:FactSliceEdges):>void=>$unsafe {
-    let edge=if rkey >=? 0 and rkey <? 262144 {fsp_wr_get(rkey)} else {fact_index_get_raw(writers.heads.ptr writers.heads.length rkey)}
+    let edge=if rkey >=? 0 and (rkey & 7) <=? 1 and (rkey >> 3) <? 262144 {fsp_wr_get(rkey)} else {fact_index_get_raw(writers.heads.ptr writers.heads.length rkey)}
     loop edge >=? 0 {
         let definition=writers.nodes.ptr[edge]
         edge=writers.next.ptr[edge]
@@ -931,13 +967,14 @@ fsp_l1_vardecl=(n:SlicePrepWord @writers:FactSliceEdges has_own:bool):>void=>$un
     if has_own and init not=? 0 and ownership_fact_type(ntype(init)) {fsp_push_act(n)}
     let l=SlicePrepWord(nodes.ptr[n].sym)
     if l not=? 0 {
-        if not has_flag(n NF_GLOBAL) and l >? 0 and (l << 3) <? 262144 {
-            let key=l << 3
-            if key >=? fsp_wr_gen.length {fsp_wr_grow(key)}
-            let prev:SlicePrepWord=if fsp_wr_gen.ptr[key] =? fsp_wr_g {SlicePrepWord(fsp_wr_head.ptr[key])} else {-1}
+        if not has_flag(n NF_GLOBAL) and l >? 0 and l <? 262144 {
+            if l >=? fsp_loc_gen.length {fsp_loc_grow(l)}
+            let g32=SlicePrepU32(fsp_wr_g)
+            let w=fsp_loc_gen.ptr[l]
+            let prev:SlicePrepWord=if (w & 0xFFFF) =? g32 {SlicePrepWord(fsp_loc_head.ptr[l])} else {-1}
             writers.next.push(prev)
-            fsp_wr_gen.ptr[key]=fsp_wr_g
-            fsp_wr_head.ptr[key]=int32<overflow='wrap'>(writers.nodes.length)
+            fsp_loc_gen.ptr[l]=(w & 0xFFFF0000) | g32
+            fsp_loc_head.ptr[l]=int32<overflow='wrap'>(writers.nodes.length)
             writers.nodes.push(n)
         } else {
             let p=if has_flag(n NF_GLOBAL) {PlaceIdentity('global' 0 l)} else {PlaceIdentity('local' SlicePrepWord(locals_p[l].owner) l)}
@@ -970,13 +1007,14 @@ fsp_l1_assign=(n:SlicePrepWord f:SlicePrepWord @writers:FactSliceEdges @exposed_
         if tl >? 0 {
             let tfl=SlicePrepWord(locals.ptr[tl].flags)
             if (tfl & (LF_CAPTURE | LF_ALIAS)) =? 0 {
-                let key=tl << 3
-                if key <? 262144 {
-                    if key >=? fsp_wr_gen.length {fsp_wr_grow(key)}
-                    let prev:SlicePrepWord=if fsp_wr_gen.ptr[key] =? fsp_wr_g {SlicePrepWord(fsp_wr_head.ptr[key])} else {-1}
+                if tl <? 262144 {
+                    if tl >=? fsp_loc_gen.length {fsp_loc_grow(tl)}
+                    let g32=SlicePrepU32(fsp_wr_g)
+                    let w=fsp_loc_gen.ptr[tl]
+                    let prev:SlicePrepWord=if (w & 0xFFFF) =? g32 {SlicePrepWord(fsp_loc_head.ptr[tl])} else {-1}
                     writers.next.push(prev)
-                    fsp_wr_gen.ptr[key]=fsp_wr_g
-                    fsp_wr_head.ptr[key]=int32<overflow='wrap'>(writers.nodes.length)
+                    fsp_loc_gen.ptr[tl]=(w & 0xFFFF0000) | g32
+                    fsp_loc_head.ptr[tl]=int32<overflow='wrap'>(writers.nodes.length)
                     writers.nodes.push(n)
                 } else {
                     fact_slice_writer(@writers PlaceIdentity('local' SlicePrepWord(locals.ptr[tl].owner) tl) n)
@@ -1173,11 +1211,6 @@ fsp_l1_intrinsic=(n:SlicePrepWord flags:SlicePrepWord @writers:FactSliceEdges @e
     rows
 }
 
-fsp_rt_gen_grow=(root:SlicePrepWord):>void=>$unsafe {
-    if root <? -999999 {fsp_rt_gen_grow(0); return}
-    fsp_rt_gen.resize(max(root + 64 fsp_rt_gen.length * 2 + 256))
-}
-
 fsp_l2_ident=(n:SlicePrepWord flags:SlicePrepWord @writers:FactSliceEdges @roots:array<int64> @exposed_writes:array<int64> @opaque_writes:array<int64> wnodes_p:ptr<int64> wnext_p:ptr<int64>):>SlicePrepWord=>$unsafe {
     if n <? 0 {return fsp_l2_ident(0 flags @writers @roots @exposed_writes @opaque_writes wnodes_p wnext_p)}
     let any_root=(flags & 1) not=? 0
@@ -1205,18 +1238,36 @@ fsp_l2_ident=(n:SlicePrepWord flags:SlicePrepWord @writers:FactSliceEdges @roots
         root=SlicePrepWord(fact_root_key(p))
     }
     let seen_root=false
-    if root >=? 0 and root <? 262144 {
-        if root >=? fsp_rt_gen.length {fsp_rt_gen_grow(root)}
-        if fsp_rt_gen.ptr[root] =? fsp_wr_g {seen_root=true}
-        else {fsp_rt_gen.ptr[root]=fsp_wr_g}
+    let edge:SlicePrepWord=-1
+    let g32=SlicePrepU32(fsp_wr_g)
+    let rtag=root & 7
+    let ridx=root >> 3
+    if root >=? 0 and rtag =? 0 and ridx <? 262144 {
+        if ridx >=? fsp_loc_gen.length {fsp_loc_grow(ridx)}
+        let w=fsp_loc_gen.ptr[ridx]
+        if (w >> 16) =? g32 {seen_root=true}
+        else {
+            fsp_loc_gen.ptr[ridx]=(w & 0xFFFF) | (g32 << 16)
+            if (w & 0xFFFF) =? g32 {edge=SlicePrepWord(fsp_loc_head.ptr[ridx])}
+        }
+    } else if root >=? 0 and rtag =? 1 and ridx <? 262144 {
+        if ridx >=? fsp_glob_gen.length {fsp_glob_grow(ridx)}
+        let w=fsp_glob_gen.ptr[ridx]
+        if (w >> 16) =? g32 {seen_root=true}
+        else {
+            fsp_glob_gen.ptr[ridx]=(w & 0xFFFF) | (g32 << 16)
+            if (w & 0xFFFF) =? g32 {edge=SlicePrepWord(fsp_glob_head.ptr[ridx])}
+        }
     } else {
         if fact_index_get_raw(roots.ptr roots.length root) >=? 0 {seen_root=true}
-        else {fact_index_put(@roots root 0)}
+        else {
+            fact_index_put(@roots root 0)
+            edge=fact_index_get_raw(writers.heads.ptr writers.heads.length root)
+        }
     }
     if not seen_root {
         let nt=fact_type(ntype(n))
         let map_like=fact_call_facts_on and tkind(nt) =? 'struct_' and (is_map_type(nt) or fact_record_maps(nt))
-        let edge=if root >=? 0 and root <? 262144 {fsp_wr_get(root)} else {fact_index_get_raw(writers.heads.ptr writers.heads.length root)}
         loop edge >=? 0 {
             let definition=wnodes_p[edge]
             edge=wnext_p[edge]
@@ -1274,7 +1325,7 @@ fsp_l2_ident=(n:SlicePrepWord flags:SlicePrepWord @writers:FactSliceEdges @roots
         let l=SlicePrepWord(nodes.ptr[n].sym)
         if SlicePrepWord(locals.ptr[l].flags) & LF_ALIAS not=? 0 and locals.ptr[l].alias not=? 0 {fsp_push_val(SlicePrepWord(locals.ptr[l].alias))}
     }
-    if refine_active and not seen_root {
+    if refine_active and not seen_root and (ref_named_locals.length >? 0 or ref_named_globals.length >? 0) {
         fact_slice_local_writers(ntype(n) writers)
         # (a local's declared type, as a generator loop's element's, may carry one too)
         if nodes.ptr[n].aux =? int32(1) {fact_slice_local_writers(SlicePrepWord(locals.ptr[SlicePrepWord(nodes.ptr[n].sym)].type) writers)}
@@ -1297,7 +1348,7 @@ fsp_l2_call=(n:SlicePrepWord writers:FactSliceEdges):>void=>$unsafe {
             let outer=SlicePrepWord(caps.ptr[ci].outer)
             if outer >? 0 {
                 let rkey=fact_root_key(PlaceIdentity('local' SlicePrepWord(locals.ptr[outer].owner) outer))
-                let edge=if rkey >=? 0 and rkey <? 262144 {fsp_wr_get(rkey)} else {fact_index_get_raw(writers.heads.ptr writers.heads.length rkey)}
+                let edge=if rkey >=? 0 and (rkey & 7) <=? 1 and (rkey >> 3) <? 262144 {fsp_wr_get(rkey)} else {fact_index_get_raw(writers.heads.ptr writers.heads.length rkey)}
                 loop edge >=? 0 {
                     let definition=writers.nodes.ptr[edge]
                     edge=writers.next.ptr[edge]
@@ -1364,14 +1415,17 @@ fsp_l2_call=(n:SlicePrepWord writers:FactSliceEdges):>void=>$unsafe {
 fsp_mark_int_elem=(l:SlicePrepWord writers:FactSliceEdges):>void=>$unsafe {
     if l <=? 0 or not fsp_has_mark(@fsp_push_gen l) or fsp_has_mark(@fsp_acc_gen l) {return}
     fsp_set_mark(@fsp_acc_gen l)
-    let rk=l << 3
-    if rk >=? 0 and rk <? fsp_rt_gen.length and fsp_rt_gen.ptr[rk] =? fsp_wr_g {
-        let edge=if rk <? 262144 {fsp_wr_get(rk)} else {fact_index_get_raw(writers.heads.ptr writers.heads.length rk)}
-        loop edge >=? 0 {
-            let definition=writers.nodes.ptr[edge]
-            edge=writers.next.ptr[edge]
-            if nodes.ptr[definition].kind =? 'intrinsic' and nodes.ptr[definition].aux =? int32(int64(IN.push)) and nodes.ptr[definition].nlist =? int32(2) {
-                fsp_push_val(SlicePrepWord(lists.ptr[SlicePrepWord(nodes.ptr[definition].list) + 1]))
+    let g32=SlicePrepU32(fsp_wr_g)
+    if l <? fsp_loc_gen.length {
+        let w=fsp_loc_gen.ptr[l]
+        if (w >> 16) =? g32 {
+            let edge:SlicePrepWord=if (w & 0xFFFF) =? g32 {SlicePrepWord(fsp_loc_head.ptr[l])} else {-1}
+            loop edge >=? 0 {
+                let definition=writers.nodes.ptr[edge]
+                edge=writers.next.ptr[edge]
+                if nodes.ptr[definition].kind =? 'intrinsic' and nodes.ptr[definition].aux =? int32(int64(IN.push)) and nodes.ptr[definition].nlist =? int32(2) {
+                    fsp_push_val(SlicePrepWord(lists.ptr[SlicePrepWord(nodes.ptr[definition].list) + 1]))
+                }
             }
         }
     }
@@ -1473,7 +1527,7 @@ fsp_l1_forks=(forks:array<int64> writers:FactSliceEdges):>void=>$unsafe {
             let o=SlicePrepWord(cap_.outer)
             if o <=? 0 {continue}
             let rkey=fact_root_key(PlaceIdentity('local' SlicePrepWord(locals.ptr[o].owner) o))
-            let edge=if rkey >=? 0 and rkey <? 262144 {fsp_wr_get(rkey)} else {fact_index_get_raw(writers.heads.ptr writers.heads.length rkey)}
+            let edge=if rkey >=? 0 and (rkey & 7) <=? 1 and (rkey >> 3) <? 262144 {fsp_wr_get(rkey)} else {fact_index_get_raw(writers.heads.ptr writers.heads.length rkey)}
             loop edge >=? 0 {
                 let definition=writers.nodes.ptr[edge]
                 edge=writers.next.ptr[edge]
@@ -1749,8 +1803,7 @@ fsp_loop2=(@writers:FactSliceEdges @roots:array<int64> @exposed_writes:array<int
                 if l >? 0 {
                     let lfl=SlicePrepWord(locals.ptr[l].flags)
                     if (lfl & (LF_CAPTURE | LF_ALIAS)) =? 0 and ((id_flags & 2) not=? 0 or (lfl & (LF_MUTPARAM | LF_SHARED | LF_ADDR | LF_BYREF | LF_EXPOSED)) =? 0) {
-                        let rk=l << 3
-                        if rk <? fsp_rt_gen.length and fsp_rt_gen.ptr[rk] =? fsp_wr_g {fast_done=true}
+                        if l <? fsp_loc_gen.length and (fsp_loc_gen.ptr[l] >> 16) =? SlicePrepU32(fsp_wr_g) {fast_done=true}
                     }
                 }
             }
@@ -1928,7 +1981,7 @@ fsp_prepare_miss=(f:SlicePrepWord summary:bool key:SlicePrepWord share:bool):>vo
             }
         }
     }
-    let collect_panic=not summary and not members and (fact_panic_sites.length =? 0 or not fact_panic_sites.has(f))
+    let collect_panic=not summary and not members and (f <? 0 or f >=? fact_panic_has.length or fact_panic_has.ptr[f] =? uint8(0))
     let psites:array<int64>=[]
     let iso_p=iso_child_p
     let em_p=exact_marks.ptr
@@ -2064,7 +2117,7 @@ fsp_prepare_miss=(f:SlicePrepWord summary:bool key:SlicePrepWord share:bool):>vo
         }
         if not summary and has_nd_mut and nd_mutable_handle(n) {fsp_push_val(n)}
     }
-    if collect_panic {fact_panic_sites[f]=psites}
+    if collect_panic {fact_panic_set(f psites)}
     if forks.length >? 0 {fsp_l1_forks(forks writers)}
     if fsp_val_h[1] >? 0 or fsp_act_h[1] >? 0 {
         fsp_loop2(@writers @roots @exposed_writes @opaque_writes @exits)
