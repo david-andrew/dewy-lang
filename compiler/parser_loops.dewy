@@ -163,7 +163,7 @@ desugar_loopx=(lx:LoopWord):>int64=>$unsafe {
         let ok=true
         loop t in terms {
             if node_op(nodes.ptr[t].op_ext) =? 1 {
-                if terms.length >? 1 and has_flag(LoopWord(nodes.ptr[t].a) NF_STEP) {fatal(nodes.ptr[t].pos "stepped ranges are only supported in single loops for now")}
+                if not files[pos_file(pos)].is_dewy and terms.length >? 1 and has_flag(LoopWord(nodes.ptr[t].a) NF_STEP) {fatal(nodes.ptr[t].pos "stepped ranges are only supported in single loops for now")}
                 if nkids(t) not=? 1 or has_flag(t NF_MUT) and is_open_range(t) {ok=false}
                 else if not is_open_range(t) {
                     seq=t
@@ -417,6 +417,18 @@ lx_binder=(t:LoopWord tag:string @setup:array<int64> @head:array<int64> @tail:ar
         add_flag(d NF_ALIASDECL)
         head.push(d)
         return 0
+    }
+    if nodes.ptr[it].kind =? 'range' and has_flag(it NF_STEP) and files[pos_file(pos)].is_dewy {
+        let rpos=nodes.ptr[it].pos
+        if nodes.ptr[it].b =? 0 {
+            let args:array<int64>=[LoopWord(nodes.ptr[it].a) LoopWord(nodes.ptr[it].c)]
+            it=lx_call("__dewy_open_range_iter" args rpos)
+        }
+        else {
+            let rargs:array<int64>=[LoopWord(nodes.ptr[it].a) LoopWord(nodes.ptr[it].c) LoopWord(nodes.ptr[it].b) lx_bool(true rpos) lx_bool(has_flag(it NF_INCLUSIVE) rpos)]
+            let rv=lx_call("__dewy_range" rargs rpos)
+            it=lx_call("__dewy_iter" [rv] rpos)
+        }
     }
     if nodes.ptr[it].kind =? 'range' {
         if has_flag(it NF_STEP) {fatal(nodes.ptr[it].pos "stepped ranges are only supported in single loops for now")}

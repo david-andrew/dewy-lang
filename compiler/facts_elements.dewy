@@ -283,11 +283,16 @@ fact_stepped=(n:ElementWord @s:FactState):>void=>$unsafe {
     after=FactState(live=false)
 }
 # A stepped range loop's body with its loop value bound and, when the step's
-# sign is known, between first and end.
+# sign is known (non-negative or non-positive; zero step traps before entry),
+# between first and end.
 fact_stepped_body_in=(@body:FactState n:ElementWord first:ElementWord second:ElementWord end_:ElementWord):>void=>$unsafe {
     let iterator=ElementWord(nodes.ptr[n].a)
-    let up=fact_compare(body 'lt' first second) =? 1
-    let down=fact_compare(body 'lt' second first) =? 1
+    let up=fact_compare(body 'le' first second) =? 1
+    let down=fact_compare(body 'le' second first) =? 1
+    if up and down {
+        body.live=false
+        return
+    }
     let l=ElementWord(nodes.ptr[n].sym)
     let v=fact_fresh(@body ElementWord(locals.ptr[l].type))
     fact_bind(@body PlaceIdentity('local' ElementWord(locals.ptr[l].owner) l) v)
