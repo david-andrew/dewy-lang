@@ -1,0 +1,87 @@
+color:type = 'r'|'o'|'y'|'g'|'b'|'v'
+pos:type = int<(>? 0)>
+
+# t9 pattern: isnt? and not=? -> early return, then =? -> continue
+fill_and = (line:string):>array<color?>|error => {
+    pattern:array<color?> = [none none none]
+    loop i in 0.. and pc in pattern and c in line {
+        if c isnt? color and c not=? '?' return error'unexpected: {c}'
+        if c =? '?' continue
+        if pc is? none {
+            pattern[i] = c
+        } else if pc not=? c return error'mismatch'
+    }
+    pattern
+}
+
+# Negated disjunction: not (A or B)
+fill_not_or = (c:string):>color|error => {
+    if not (c is? color or c =? '?') return error'bad'
+    if c =? '?' return error'wild'
+    return c
+}
+
+# Reversed operand order: c not=? '?' first
+fill_rev_and = (c:string):>color|error => {
+    if c not=? '?' and c isnt? color return error'bad'
+    if c =? '?' return error'wild'
+    return c
+}
+
+fill_rev_not_or = (c:string):>color|error => {
+    if not (c =? '?' or c is? color) return error'bad'
+    if c =? '?' return error'wild'
+    return c
+}
+
+# break early exit and symbolic sentinel
+pick_break = (xs:array<string> skip:string):>color => {
+    out:color = 'r'
+    loop c in xs {
+        if c isnt? color and c not=? skip break
+        if c =? skip continue
+        out = c
+    }
+    out
+}
+
+# if pc is? none ... else if pc not=? c -> c is color via equality with pc
+match_pc = (pc:color? c:string):>color => {
+    if pc is? none return 'o'
+    else if pc not=? c return 'y'
+    return c
+}
+
+match_pc_rev = (pc:color? c:string):>color => {
+    if pc is? none return 'o'
+    else if c not=? pc return 'y'
+    return c
+}
+
+# Refined integer type through early exits
+check_pos = (x:int):>pos => {
+    if x isnt? pos and x not=? -1 return 1
+    if x =? -1 return 1
+    return x
+}
+
+check_pos_rev = (x:int):>pos => {
+    if x not=? -1 and x isnt? pos return 1
+    if x =? -1 return 1
+    return x
+}
+
+# Union narrowing through De Morgan `x isnt? A and x isnt? B`
+pick_int = (x:int|string|bool):>int => {
+    if x isnt? int and x isnt? bool return 0
+    if x is? bool return 0
+    return x
+}
+
+main = () => {
+    p = fill_and('?rv') or_throw
+    printl'{p.length}'
+    printl'{fill_not_or("g") or_throw} {fill_rev_and("b") or_throw} {fill_rev_not_or("v") or_throw}'
+    printl'{pick_break(["?" "y" "z"] "?")} {match_pc("g" "g")} {match_pc_rev("v" "v")}'
+    printl'{check_pos(5)} {check_pos_rev(6)} {pick_int(42)}'
+}

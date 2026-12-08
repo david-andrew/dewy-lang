@@ -723,12 +723,26 @@ fact_leaf_literal=(@s:FactState v:ConditionWord @vs:FactState truth:bool):>[Tok 
         if x.wide or x.lo not=? x.hi {return blank}
         ka=1
         a=x.lo
+    } else {
+        let x=fact_bound_ref(@s a)
+        if not x.wide and x.lo =? x.hi {
+            ka=1
+            a=x.lo
+        }
     }
-    if kb =? 0 and fact_slot_ref(@s b) <? 0 {
-        let y=fact_bound_ref(@vs b)
-        if y.wide or y.lo not=? y.hi {return blank}
-        kb=1
-        b=y.lo
+    if kb =? 0 {
+        if fact_slot_ref(@s b) <? 0 {
+            let y=fact_bound_ref(@vs b)
+            if y.wide or y.lo not=? y.hi {return blank}
+            kb=1
+            b=y.lo
+        } else {
+            let y=fact_bound_ref(@s b)
+            if not y.wide and y.lo =? y.hi {
+                kb=1
+                b=y.lo
+            }
+        }
     }
     # (two constants: decided where it was evaluated, so it says nothing more)
     if ka =? 1 and kb =? 1 {return blank}
@@ -751,16 +765,27 @@ fact_implication=(@s:FactState ante:[Tok int64 int64 int64 int64] then:[Tok int6
     s.conditional.push(ResultEvidence((if ante[1] =? 0 {ante[2]} else {ante[4]}) (-2) 0 [] [] 0 fact_implications.length))
 }
 # Whether implication e's antecedent (part 0) or consequent (part 1) holds
-# in s, allocating nothing: intervals against a constant, else fact_compare.
+# in s, allocating nothing: intervals against a constant, else fact_compare,
+# or (for a disequality antecedent) the just-assumed leaf itself.
 # O(1) or one bounded relation query.
-fact_implied=(s:FactState e:ResultEvidence part:ConditionWord):>bool=>{
+fact_implied=(s:FactState e:ResultEvidence part:ConditionWord leaf:ConditionWord=0):>bool=>{
     let r=fact_implications[e.base - 1]
     let op=if part =? 0 {r.op0} else {r.op1}
     let x=if part =? 0 {r.a0} else {r.a1}
     let y=if part =? 0 {r.b0} else {r.b1}
     let kx=(r.k >> (part * 2)) & 1
     let ky=(r.k >> (part * 2 + 1)) & 1
-    if kx =? 0 and ky =? 0 {return fact_compare(s op x y) =? 1}
+    if kx =? 0 and ky =? 0 {
+        if fact_compare(s op x y) =? 1 {return true}
+        if op =? 'ne' and part =? 0 and leaf >? 0 {
+            let lt=fact_terms[leaf]
+            if (lt.op =? 'eq' or lt.op =? 'ne') and ((lt.a =? x and lt.b =? y) or (lt.a =? y and lt.b =? x)) {
+                let lb=fact_bound(s leaf)
+                if not lb.wide and lb.lo =? lb.hi and ((lt.op =? 'eq' and lb.lo =? 0) or (lt.op =? 'ne' and lb.lo =? 1)) {return true}
+            }
+        }
+        return false
+    }
     let v=x
     let c=y
     if kx =? 1 {
@@ -769,13 +794,27 @@ fact_implied=(s:FactState e:ResultEvidence part:ConditionWord):>bool=>{
         op=if op =? 'lt' {Tok.gt} else if op =? 'le' {Tok.ge} else if op =? 'gt' {Tok.lt} else if op =? 'ge' {Tok.le} else {op}
     }
     let b=fact_bound(s v)
-    if b.wide {return false}
-    if op =? 'lt' {return b.hi <? c}
-    if op =? 'le' {return b.hi <=? c}
-    if op =? 'gt' {return b.lo >? c}
-    if op =? 'ge' {return b.lo >=? c}
-    if op =? 'eq' {return b.lo =? c and b.hi =? c}
-    if op =? 'ne' {return b.hi <? c or b.lo >? c or c =? 0 and b.nz}
+    if not b.wide {
+        if op =? 'lt' {return b.hi <? c}
+        if op =? 'le' {return b.hi <=? c}
+        if op =? 'gt' {return b.lo >? c}
+        if op =? 'ge' {return b.lo >=? c}
+        if op =? 'eq' {return b.lo =? c and b.hi =? c}
+        if op =? 'ne' and (b.hi <? c or b.lo >? c or c =? 0 and b.nz) {return true}
+    }
+    if op =? 'ne' and part =? 0 and leaf >? 0 {
+        let lt=fact_terms[leaf]
+        if (lt.op =? 'eq' or lt.op =? 'ne') and lt.a not=? 0 and lt.b not=? 0 {
+            let lb=fact_bound(s leaf)
+            if not lb.wide and lb.lo =? lb.hi and ((lt.op =? 'eq' and lb.lo =? 0) or (lt.op =? 'ne' and lb.lo =? 1)) {
+                let other:ConditionWord=if lt.a =? v {lt.b} else if lt.b =? v {lt.a} else {0}
+                if other >? 0 {
+                    let ob=fact_bound(s other)
+                    if not ob.wide and ob.lo =? c and ob.hi =? c {return true}
+                }
+            }
+        }
+    }
     false
 }
 # Whether leaf condition v tests a value implication e's antecedent reads.

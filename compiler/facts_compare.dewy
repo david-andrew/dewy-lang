@@ -10,7 +10,7 @@ from p"facts_arith.dewy" import (fact_u64_literal)
 from p"facts_changes.dewy" import (fact_length_comparison)
 from p"facts_collect.dewy" import (fact_guarded_word fact_remainder_decided)
 from p"facts_index_writes.dewy" import (fact_add_projection fact_cmp_gen fact_cmp_hash fact_cmp_head fact_cmp_id fact_cmp_indexed fact_cmp_n fact_cmp_next fact_cmp_slot_gen fact_cmp_state fact_cmp_sync_hash fact_constant fact_diff_epoch fact_last_diffs_len fact_last_diffs_ptr fact_named_mask fact_new fact_set_bool_bound fact_set_bound)
-from p"facts_projection_queries.dewy" import (fact_projection_after fact_projection_find fact_projection_find_ref fact_projection_first)
+from p"facts_projection_queries.dewy" import (fact_projection_after fact_projection_find fact_projection_find_ref fact_projection_first fact_projection_after_ref fact_projection_first_ref fact_projection_origin_ref)
 from p"facts_lengths.dewy" import (fact_difference)
 from p"facts_ranges.dewy" import (fact_host_endpoint fact_host_value)
 from p"facts_row_queries.dewy" import (fact_difference_head fact_difference_next fact_row_find)
@@ -1776,6 +1776,34 @@ fact_assume=(@s:FactState v:CompareWord truth:bool known0:CompareWord=-2):>void=
         if lo =? hi and (hi =? FACT_MAX or lo =? FACT_MIN) {
             let upper=hi =? FACT_MAX
             exact=not fact_open_endpoint(s a upper) or not fact_open_endpoint(s b upper)
+        }
+        # Equal text values share string-set membership projections (`pc =? c` with `pc: color`).
+        # Demand-driven on string equality with FACT_TEXT_ID projections; indexed O(deg(sa) + deg(sb)).
+        if t_origin >? 0 and nodes.ptr[t_origin].kind =? 'binary' and nodes.ptr[t_origin].aux =? 2 and s.projections.length >? 0 {
+            let pa=fact_projection_origin_ref(@s a)
+            let pb=fact_projection_origin_ref(@s b)
+            if pa >=? 0 and pb >=? 0 and not s.projections[pa].element and not s.projections[pb].element and s.projections[pa].selector =? FACT_TEXT_ID and s.projections[pb].selector =? FACT_TEXT_ID {
+                let sa=s.projections[pa].base
+                let sb=s.projections[pb].base
+                if sa not=? sb {
+                    let pi=fact_projection_first_ref(@s sa)
+                    loop pi >=? 0 {
+                        let p=s.projections[pi]
+                        pi=fact_projection_after_ref(@s pi)
+                        if not p.element and p.selector <=? -1073741824 and fact_projection_find_ref(@s sb p.selector false) <? 0 and s.projections.length <? FACT_CAP {
+                            fact_add_projection(@s FactProjection(sb p.selector false p.value))
+                        }
+                    }
+                    let qi=fact_projection_first_ref(@s sb)
+                    loop qi >=? 0 {
+                        let p=s.projections[qi]
+                        qi=fact_projection_after_ref(@s qi)
+                        if not p.element and p.selector <=? -1073741824 and fact_projection_find_ref(@s sa p.selector false) <? 0 and s.projections.length <? FACT_CAP {
+                            fact_add_projection(@s FactProjection(sa p.selector false p.value))
+                        }
+                    }
+                }
+            }
         }
     }
     else if op =? 'ne' {
