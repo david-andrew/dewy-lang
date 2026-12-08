@@ -184,7 +184,16 @@ call_name_unknown=(n:int64 name:int64 mod_scope:int64 args:array<int64> expected
     # (physics3d.world(): the names of that module, World among them)
     if mod_scope >=? 0 and not ufcs and not modules.ptr[mod_scope].is_prelude {
         all=[]
-        loop [k _] in modules.ptr[mod_scope].names {all.push(k)}
+        loop [k v] in modules.ptr[mod_scope].names {
+            if syms.ptr[v].kind not=? 'module' {all.push(k)}
+        }
+        let mlabel=name_of(UnresolvedCallNamesWord(modules.ptr[mod_scope].name))
+        let callee=UnresolvedCallNamesWord(nodes.ptr[n].a)
+        if callee >? 0 and nodes.ptr[callee].kind =? 'field' {
+            let recv=UnresolvedCallNamesWord(nodes.ptr[callee].a)
+            if recv >? 0 and nodes.ptr[recv].kind =? 'ident' {mlabel=name_of(UnresolvedCallNamesWord(nodes.ptr[recv].name))}
+        }
+        fatal(nodes.ptr[n].pos "module '{mlabel}' has no function '{name_of(name)}'{suggestion(name_of(name) surface_names(all nodes.ptr[n].pos))}")
     }
     # (import net, then tcp_connect(...): the module's, written with its name; not a
     # name this file sees, nor one of the module it is written with)
