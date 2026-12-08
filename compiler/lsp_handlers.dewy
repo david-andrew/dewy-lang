@@ -259,8 +259,10 @@ on_definition=(id:LspHandlerWord params:LspHandlerWord):>int64=>{
     if p[0] <? 0 or p[0] >=? h.res.paths.length {return lsp_reply(id "null")}
     if ends_with(docs[d].path ".dewy") and starts_with(h.res.paths[p[0]] "{root_lib}/") and ends_with(h.res.paths[p[0]] ".jo") {return lsp_reply(id "null")}
     let n:LspHandlerWord=0
-    let dc=h.res.decls.get(h.ref.decl)
-    if dc not=? none {n=dc.len}
+    if h.ref.kind not=? IK_MODULE {
+        let dc=h.res.decls.get(h.ref.decl)
+        if dc not=? none {n=dc.len}
+    }
     lsp_reply(id loc_json(h.res p[0] p[1] n))
 }
 # document i's result with all the uses in its program (r: its result, when that is the
@@ -299,10 +301,11 @@ refs_of=(d:LspHandlerWord off:LspHandlerWord with_decl:bool):>array<string>=>{
         }
         return out
     }
+    let want_mod=h.ref.kind =? IK_MODULE
     let seen=dict<string bool>()
     loop u in uses_of(d h) {
         loop x in u.res.refs {
-            if x.decl not=? u.decl or x.file <? 0 {continue}
+            if x.decl not=? u.decl or x.file <? 0 or (x.kind =? IK_MODULE) not=? want_mod {continue}
             if not with_decl and "{x.file}:{x.off}" =? x.decl {continue}
             let k="{u.res.paths[x.file]}:{x.off}"
             if seen.get(k) not=? none {continue}
@@ -326,13 +329,14 @@ on_highlight=(id:LspHandlerWord params:LspHandlerWord):>int64=>{
     let h=ref_at(d req_off(d params))
     let is_builtin=h.found and (h.ref.decl as array<uint8>).length =? 0 and starts_with(h.ref.info "(builtin) ")
     if not h.found or ((h.ref.decl as array<uint8>).length =? 0 and not is_builtin) {return lsp_reply(id "[]")}
+    let want_mod=h.ref.kind =? IK_MODULE
     let f=file_in(h.res docs[d].path)
     let out:array<string>=[]
     let seen=dict<int64 bool>()
     let text=docs[d].text
     let ls=line_starts_of(text)
     loop x in h.res.refs {
-        let same=if is_builtin {(x.decl as array<uint8>).length =? 0 and x.info =? h.ref.info} else {x.decl =? h.ref.decl}
+        let same=if is_builtin {(x.decl as array<uint8>).length =? 0 and x.info =? h.ref.info} else {x.decl =? h.ref.decl and (x.kind =? IK_MODULE) =? want_mod}
         if not same or x.file not=? f or seen.get(x.off) not=? none {continue}
         seen[x.off]=true
         let o=unmap_off(h.res docs[d].path x.off)
@@ -346,9 +350,18 @@ on_highlight=(id:LspHandlerWord params:LspHandlerWord):>int64=>{
 # why the name at h cannot be renamed ("" if it can)
 no_rename=(d:LspHandlerWord h:Hit):>string=>{
     if not h.found or (h.ref.decl as array<uint8>).length =? 0 {return "nothing to rename here"}
+    if h.ref.kind =? IK_MODULE {return "nothing to rename here: this is a module"}
+    let text=docs[d].text
+    let o=unmap_off(h.res docs[d].path h.ref.off)
+    if o >=? 0 and o + h.ref.len <=? (text as array<uint8>).length and h.ref.len >? 0 {
+        if not is_ident_start((text as array<uint8>)[o]) {return "nothing to rename here: this is an operator"}
+        let tok=__str_slice(text o o + h.ref.len)
+        if (tok as array<uint8>).length >? 4 and starts_with(tok "__") and ends_with(tok "__") {return "nothing to rename here: this is an operator"}
+    }
     let dc=h.res.decls.get(h.ref.decl)
     if dc not=? none {
         if dc.kind =? IK_MODULE {return "nothing to rename here: this is a module"}
+        if dc.kind =? IK_FN and (dc.name as array<uint8>).length >? 4 and starts_with(dc.name "__") and ends_with(dc.name "__") {return "nothing to rename here: this is an operator"}
     }
     # (a name imported as another is this file's)
     if (h.ref.alias as array<uint8>).length >? 0 {return ""}
@@ -396,7 +409,7 @@ on_rename=(id:LspHandlerWord params:LspHandlerWord):>int64=>{
     let touched=dict<string bool>()
     loop u in us {
         loop x in u.res.refs {
-            if x.file <? 0 {continue}
+            if x.file <? 0 or x.kind =? IK_MODULE {continue}
             if (h.ref.alias as array<uint8>).length >? 0 {
                 if x.alias not=? h.ref.alias {continue}
             }
@@ -447,7 +460,7 @@ rename_clash=(us:array<Use> h:Hit kind:LspHandlerWord touched:dict<string bool> 
         }
         if member {continue}
         loop x in u.res.refs {
-            if x.file <? 0 or x.len not=? (nn as array<uint8>).length or x.decl =? u.decl {continue}
+            if x.file <? 0 or x.len not=? (nn as array<uint8>).length or (x.decl =? u.decl and x.kind not=? IK_MODULE) {continue}
             let path=u.res.paths[x.file]
             if touched.get(path) =? none {continue}
             if local and (path not=? dpath or x.off <? it.a or x.off >=? it.b) {continue}
