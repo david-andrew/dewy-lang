@@ -1,0 +1,37 @@
+# Each float32 form is the float64 result rounded once to float32 (exp's own float32 form is within
+# an ulp of it): the largest difference in ulps over 20000 arguments, per function.
+$runtime_checks
+from units import turn
+ulps = (a:float32 b:float32):>int64 => {
+    if (a not=? a and b not=? b) or a =? b { return 0 }
+    let ia = int64(a transmute int32)
+    let ib = int64(b transmute int32)
+    if ia <? 0 { ia = -2147483648 - ia }
+    if ib <? 0 { ib = -2147483648 - ib }
+    abs(ia - ib)
+}
+main = ():>void => {
+    let worst:array<int64> = [0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0]
+    let s:uint64<overflow='wrap'> = 88172645463325252
+    loop i in [0..20000) {
+        s = s xor (s << 13)
+        s = s xor (s >> 7)
+        s = s xor (s << 17)
+        let x = float32(float64(int64(s >> 40)) / 16777216.0 * 20.0 - 10.0)
+        let y = float32(float64(int64((s >> 8) & 0xFFFFFF)) / 16777216.0 * 2.0 - 1.0)
+        let p = abs(x) + 0.01
+        let x6 = float64(x)
+        let y6 = float64(y)
+        let p6 = float64(p)
+        let got:array<float32> = [sin(x * turn) cos(x * turn) tan(x * turn) float32(asin(y) / turn) float32(acos(y) / turn) float32(atan(x) / turn) float32(atan2(x y) / turn) hypot(x y) exp(y * 4.0) log(p) log2(p) log10(p) pow(p y * 4.0) tanh(x) floor(x) fract(x)]
+        let want:array<float32> = [float32(sin(x6 * turn)) float32(cos(x6 * turn)) float32(tan(x6 * turn)) float32(asin(y6) / turn) float32(acos(y6) / turn) float32(atan(x6) / turn) float32(atan2(x6 y6) / turn) float32(hypot(x6 y6)) float32(exp(float64(y * 4.0))) float32(log(p6)) float32(log2(p6)) float32(log10(p6)) float32(pow(p6 float64(y * 4.0))) float32(tanh(x6)) float32(floor(x6)) float32(fract(x6))]
+        loop j in [0..16) {
+            if j <? got.length and j <? want.length {
+                let e = ulps(got[j] want[j])
+                if e >? worst[j] { worst[j] = e }
+            }
+        }
+    }
+    printl("sin cos tan asin acos atan atan2 hypot exp log log2 log10 pow tanh floor fract")
+    printl(worst)
+}

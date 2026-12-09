@@ -75,10 +75,16 @@ gpu_f64_call=(e:GpuTypeWord):>bool=>{
 }
 # the math functions a GPU computes in float64 as the CPU does: GLSL.std.450 and Metal have no
 # float64 sin, exp, pow..., and others round differently
+# (the library's float64 angle forms a program's asin, acos, atan and atan2 call)
+gpu_f64_turns=(nm:string):>bool=>{
+    nm =? "__asin_turns" or nm =? "__acos_turns" or nm =? "__atan_turns" or nm =? "__atan2_turns"
+}
 gpu_f64_math=(nm:string):>bool=>{
     nm =? "abs" or nm =? "floor" or nm =? "ceil" or nm =? "fract" or nm =? "min" or nm =? "max" or nm =? "clamp" or nm =? "sign" or nm =? "sqrt"
 }
-gpu_f64_math_error=(nm:string):>string=>{
+gpu_f64_math_error=(nm0:string):>string=>{
+    # (the library's angle forms by the name the program wrote: __sin_turns is sin)
+    let nm=if nm0.startswith("__") and nm0.endswith("_turns") {nm0.remove_prefix("__").remove_suffix("_turns")} else {nm0}
     "{nm}() of a float64 is not available in compute functions: GPUs compute it only in float32, which would change the answer. Convert first (`{nm}(float32(x))`), or compute it on the CPU"
 }
 gpu_buffer_elem=(t0:GpuTypeWord):>int64=>$unsafe {

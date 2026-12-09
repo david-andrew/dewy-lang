@@ -15,8 +15,8 @@ from p"checker_tokens.dewy" import (Tok)
 from p"checks_assign_hooks.dewy" import (block_value)
 from p"checks_thin_expr.dewy" import (is_gpu_buffer)
 from p"expr.jo" import (CV)
-from p"gpu_type_checks.dewy" import (gpu_buffer_elem gpu_f64_call gpu_f64_math gpu_f64_math_error gpu_is_f64)
-from p"glsl.jo" import (sl_exact_defs sl_turns_fns)
+from p"gpu_type_checks.dewy" import (gpu_buffer_elem gpu_f64_call gpu_f64_math gpu_f64_math_error gpu_f64_turns gpu_is_f64)
+from p"glsl.jo" import (sl_aturns_fns sl_exact_defs sl_turns_fns)
 from p"glsl_emit.dewy" import (gl_narrow gl_struct_fields)
 from p"glsl_ops.dewy" import (gl_store_check gl_unsigned ind sl_exact_range sl_type sl_word_check)
 from p"glsl_stmts.dewy" import (gl_binop gl_compound_op sl_hypot_body sl_pow_body)
@@ -559,9 +559,13 @@ ml_call=(e:MslStmtWord):>string=>$unsafe {
             let tx="tx[{ml_expr(kid(e 0))}]"
             return "int2({tx}.t.get_width(), {tx}.t.get_height())"
         }
-        if ml_stage =? "compute" and (sl_turns_fns.get(nm) not=? none or ml_math_names.get(nm) not=? none) and gpu_f64_call(e) and not gpu_f64_math(nm) {ml_err(pos gpu_f64_math_error(nm))}
+        if ml_stage =? "compute" and (sl_turns_fns.get(nm) not=? none or ml_math_names.get(nm) not=? none or gpu_f64_turns(nm)) and gpu_f64_call(e) and not gpu_f64_math(nm) {ml_err(pos gpu_f64_math_error(nm))}
         let g=sl_turns_fns.get(nm)
         if g not=? none {return "{g}(6.283185307179586f * fract({ml_expr(kid(e 0))}))"}
+        let ag=sl_aturns_fns.get(nm)
+        if ag =? "atan2" {return "(atan2({ml_expr(kid(e 0))}, {ml_expr(kid(e 1))}) * 0.15915494309189535f)"}
+        if ag =? "atan" {return "(atan({ml_expr(kid(e 0))}) * 0.15915494309189535f)"}
+        if ag not=? none {return "({ag}(clamp({ml_expr(kid(e 0))}, -1.0f, 1.0f)) * 0.15915494309189535f)"}
         if ml_math_names.get(nm) not=? none {return ml_math(nm e)}
         if nkids(e) >? 0 and is_gpu_buffer(ntype(kid(e 0))) {
             if nm =? "len" {return "({ml_expr(kid(e 0))}).n"}

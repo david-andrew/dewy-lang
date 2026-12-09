@@ -598,13 +598,19 @@ quantity_to_f64=(a:UnitWord):>int64=>$unsafe {
 # Dewy's sleep and its trigonometry take quantities (physical-quantities.md): sleep a time,
 # converted to whole nanoseconds; sin, cos and tan an angle, which counts whole turns, reduced
 # exactly before evaluation; a plain number is an error (radians are `x*rad`). asin, acos,
-# atan and atan2 return an Angle (turns), and atan2 and hypot accept matching quantities.
+# atan and atan2 return an Angle (turns), and atan2 and hypot accept matching quantities. A
+# float32's (or a float32 angle's) are float32, as its arithmetic is; others' are float64.
 dewy_quantity_call=(n:UnitWord name:UnitWord a:UnitWord expected:UnitWord):>int64=>$unsafe {
     let fname=name_of(name)
     if fname =? "abs" {return quantity_abs(n a expected)}
     if fname =? "asin" or fname =? "acos" or fname =? "atan" {
         let t=prune(ntype(a))
         if is_quantity(t) {fatal(nodes.ptr[a].pos "{fname} takes a dimensionless number (found {dt(t)})")}
+        if t =? T_F32 {
+            add_flag(a NF_CHECKED)
+            runtime_call(n "__{fname}_turns_f32" [a] T_F32);
+            return quantity_result(n base_dimension(7))
+        }
         let v=quantity_to_f64(a)
         if v =? 0 {fatal(nodes.ptr[a].pos "{fname} takes a number (found {dt(t)})")}
         runtime_call(n "__{fname}_turns" [v] T_FLOAT);
@@ -621,6 +627,27 @@ dewy_quantity_call=(n:UnitWord name:UnitWord a:UnitWord expected:UnitWord):>int6
         if quantity_dimension(t0) not=? quantity_dimension(t1) {quantity_mismatch(nodes.ptr[n].pos t0 t1)}
         if quantity_point(t0) {quantity_point_scaled(nodes.ptr[a0].pos a0 t0)}
         if quantity_point(t1) {quantity_point_scaled(nodes.ptr[a1].pos a1 t1)}
+        # (a float32 with a float32, or with a literal, which takes its width)
+        let b0=if q0 {prune(quantity_base(t0))} else {t0}
+        let b1=if q1 {prune(quantity_base(t1))} else {t1}
+        let wide=if (b0 =? T_F32 or unit_literal(a0)) and (b1 =? T_F32 or unit_literal(a1)) and (b0 =? T_F32 or b1 =? T_F32) {T_F32} else {T_FLOAT}
+        if wide =? T_F32 {
+            let f0=quantity_number(a0)
+            let f1=quantity_number(a1)
+            if prune(ntype(f0)) not=? T_F32 {f0=coerce(f0 T_F32)}
+            if prune(ntype(f1)) not=? T_F32 {f1=coerce(f1 T_F32)}
+            add_flag(f0 NF_CHECKED)
+            add_flag(f1 NF_CHECKED)
+            if fname =? "atan2" {
+                runtime_call(n "__atan2_turns_f32" [f0 f1] T_F32);
+                return quantity_result(n base_dimension(7))
+            }
+            runtime_call(n "__hypot_f32" [f0 f1] T_F32);
+            let res=quantity_result(n quantity_dimension(t0))
+            let tag=if quantity_is_delta(t0) {quantity_tag(t0)} else if quantity_tag(t0) =? quantity_tag(t1) {quantity_tag(t0)} else {0}
+            if tag not=? 0 {return quantity_retag(n tag)}
+            return res
+        }
         let v0=quantity_to_f64(a0)
         if v0 =? 0 {fatal(nodes.ptr[a0].pos "{fname} takes numbers or matching quantities (found {dt(t0)})")}
         let v1=quantity_to_f64(a1)
@@ -629,7 +656,7 @@ dewy_quantity_call=(n:UnitWord name:UnitWord a:UnitWord expected:UnitWord):>int6
             runtime_call(n "__atan2_turns" [v0 v1] T_FLOAT);
             return quantity_result(n base_dimension(7))
         }
-        runtime_call(n "hypot" [v0 v1] T_FLOAT);
+        runtime_call(n "__hypot_f64" [v0 v1] T_FLOAT);
         let res=quantity_result(n quantity_dimension(t0))
         let tag=if quantity_is_delta(t0) {quantity_tag(t0)} else if quantity_tag(t0) =? quantity_tag(t1) {quantity_tag(t0)} else {0}
         if tag not=? 0 {return quantity_retag(n tag)}
@@ -673,9 +700,18 @@ dewy_quantity_call=(n:UnitWord name:UnitWord a:UnitWord expected:UnitWord):>int6
     if not is_quantity(t) {fatal(nodes.ptr[a].pos "{fname} takes an angle, not a plain number: `{fname}(x*rad)` for radians, or `{fname}(45°)`, `{fname}(t*turn)` (`from units import rad`; found {dt(t)})")}
     if quantity_dimension(t) not=? base_dimension(7) {fatal(nodes.ptr[a].pos "{fname} takes an angle, such as `{fname}(45°)` (found {dt(t)})")}
     if bundled_rational_type(base) {return rational_helper_call(n "_{fname}_turns" number expected)}
+    if prune(base) =? T_F32 {return runtime_call(n "__{fname}_turns_f32" [number] T_F32)}
     let turns=quantity_float(number)
     if turns =? 0 {fatal(nodes.ptr[a].pos "{fname} takes an angle counted in an integer, rational or float (found {dt(t)})")}
     runtime_call(n "__{fname}_turns" [turns] T_FLOAT)
+}
+# a number written as a literal (or its negation), or a quantity of one: it takes the width of
+# the float32 it is used with
+unit_literal=(a:UnitWord):>bool=>$unsafe {
+    let k=nodes.ptr[a].kind
+    if k =? 'unary' or k =? 'conv' {return nodes.ptr[a].a not=? 0 and unit_literal(UnitWord(nodes.ptr[a].a))}
+    if k =? 'binary' and is_quantity(ntype(a)) {return unit_literal(UnitWord(nodes.ptr[a].a))}
+    k =? 'float_lit' or k =? 'int_lit'
 }
 # abs(q) on a physical quantity: rejects temperature points, preserves dimension and display/delta tag.
 quantity_abs=(n:UnitWord a:UnitWord expected:UnitWord):>int64=>$unsafe {

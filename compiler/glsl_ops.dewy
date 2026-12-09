@@ -29,18 +29,25 @@ sl_type=(t0:GlslWord):>int64=>$unsafe {
 }
 # A float64 value in shader code (GLSL and Metal have no float64, nor the SPIR-V of graphics
 # shaders): in a GPU array's kernel it makes the kernel run on the CPU, exactly (glsl_kernel
-# returns no program).
+# returns no program); in a graphics shader, Dewy code's float64 is an error, never a float32 in
+# disguise (a float32's math is float32: lib/core/math.jo).
 gl_f64=(e:GlslWord):>void=>$unsafe {
-    if gl_stage =? "kernel" and gl_is_f64(ntype(e)) {gl_done["sl_float64"]=true}
+    if not gl_is_f64(ntype(e)) {return}
+    if gl_stage =? "kernel" {
+        gl_done["sl_float64"]=true
+        return
+    }
+    if not dewy_at(nodes.ptr[e].pos) {return}
+    let what=if nodes.ptr[e].kind =? 'ident' and nodes.ptr[e].aux =? int32(1) {"`{name_of(GlslWord(locals.ptr[GlslWord(nodes.ptr[e].sym)].name))}` is"} else {"this value is"}
+    gl_err(nodes.ptr[e].pos "{what} float64, and graphics shaders compute in float32: make it a `float32` (`float32(...)`, or float32 operands); float64 work goes in a compute function")
 }
 gl_is_f64=(t0:GlslWord):>bool=>$unsafe {
     let t=sl_type(t0)
     types.ptr[t].kind =? 'float_' and GlslWord(types.ptr[t].bits) =? 64
 }
 # A float64 the program declares in a graphics shader (a local's or parameter's type, a result
-# type: `what` names it) is an error, never a float32 in disguise: graphics shaders compute in
-# float32. (Jo's library shaders hold their floats in float32 by design; so, until float32 forms
-# of them exist, do the float64 results of the library's math on float32 values, as sin(x*rad).)
+# type: `what` names it) is an error too, where it is declared. (Jo's library shaders hold their
+# floats in float32 by design.)
 gl_f64_declared=(t:GlslWord pos:GlslWord what:string):>void=>$unsafe {
     if gl_stage =? "kernel" or not gl_is_f64(t) or not dewy_at(pos) {return}
     gl_err(pos "{what} float64, and graphics shaders compute in float32: declare it `float32`; float64 work goes in a compute function")
