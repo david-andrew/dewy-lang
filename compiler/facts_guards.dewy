@@ -31,6 +31,7 @@ GuardWord:type=int64<overflow='wrap'>
 let fact_init_candidates:dict<int64 array<int64>>=[]
 let fact_init_ready:bool=false
 let fact_init_ordered:bool=false
+let fact_init_library_ordered:bool=false
 let fact_init_declarations:dict<int64 int64>=[]
 let fact_init_unknown:GuardWord=-1
 let fact_init_assertions:dict<int64 array<[int64 int64]>>=[]
@@ -119,15 +120,18 @@ fact_init_register=(guard:GuardWord):>void=>{
 # A callback made during initialization may run immediately. Reuse the
 # checker's inventory of calls, closures, partials and implicit value helpers.
 # Prefixes are visited in execution order, so each reachable body is read once.
-fact_init_reach=(f:GuardWord at:GuardWord):>void=>$unsafe {
+fact_init_reach=(f:GuardWord at:GuardWord library:bool=false):>void=>$unsafe {
     let work=[f]
     loop work.length >? 0 {
         let next=work.pop()
-        if next <=? 0 or fact_init_earliest.has(next) {continue}
+        if next <=? 0 or (fact_init_earliest.get(next) ?? (at + 1)) <=? at {continue}
+        # (a library function names no function of the program: one it calls was handed to it
+        # where the program made the function value, an edge of its own)
+        if not library and fns.ptr[next].decl not=? 0 and fns.ptr[next].targs.length =? 0 and fns.ptr[next].kind not=? FK_LAMBDA and pos_in_lib(nodes.ptr[GuardWord(fns.ptr[next].decl)].pos) {continue}
         fact_init_earliest[next]=at
         # A partial checker can leave an early callee's body in another worker.
         if pc_missing.has(next) or fns.ptr[next].state not=? 2 and fns.ptr[next].decl not=? 0 and not has_flag(GuardWord(fns.ptr[next].decl) NF_EXTERN) {
-            if fact_init_unknown <? 0 {fact_init_unknown=at}
+            if fact_init_unknown <? 0 or fact_init_unknown >? at {fact_init_unknown=at}
         }
         loop callee in panic_call_edges(next) {work.push(callee)}
         if fns.ptr[next].kind =? FK_LAMBDA {
@@ -143,6 +147,7 @@ fact_init_begin=():>void=>{
     # Parallel checking can retry in the parent with restored bodies.
     if fact_init_ordered {
         fact_init_ordered=false
+        fact_init_library_ordered=false
         fact_init_declarations=dict<int64 int64>()
         fact_init_earliest=dict<int64 int64>()
         fact_init_unknown=-1
@@ -182,15 +187,22 @@ fact_init_index=():>void=>$unsafe {
         }
     }
 }
-fact_init_call_order=():>void=>$unsafe {
-    if fact_init_ordered {return}
-    fact_init_ordered=true
+# The library's own calls are followed only where a library binding is asked about (library):
+# its modules' statements run before the program's, and reach none of the program's functions.
+fact_init_call_order=(library:bool=false):>void=>$unsafe {
+    if library {
+        if fact_init_library_ordered {return}
+        fact_init_library_ordered=true
+    } else {
+        if fact_init_ordered {return}
+        fact_init_ordered=true
+    }
     # Native exports and implicit lifecycle hooks may be entered without a
     # source-level call or closure expression.
-    loop f in export_fns {fact_init_reach(f 0)}
+    loop f in export_fns {fact_init_reach(f 0 library)}
     if ownership_hooks.length >? 0 {
         loop f in [1..fns.length) {
-            if ownership_hooks.has(GuardWord(fns.ptr[f].decl)) {fact_init_reach(f 0)}
+            if ownership_hooks.has(GuardWord(fns.ptr[f].decl)) {fact_init_reach(f 0 library)}
         }
     }
     let at:GuardWord=0
@@ -198,7 +210,7 @@ fact_init_call_order=():>void=>$unsafe {
         if not fact_init_earliest.has(f) {fact_init_earliest[f]=at}
         let body=GuardWord(fns.ptr[f].body)
         if body =? 0 or nodes.ptr[body].kind not=? 'block' {
-            loop callee in panic_call_edges(f) {fact_init_reach(callee at)}
+            loop callee in panic_call_edges(f) {fact_init_reach(callee at library)}
             continue
         }
         let enters=true
@@ -206,7 +218,9 @@ fact_init_call_order=():>void=>$unsafe {
             at += 1
             let stmt=kid(body i)
             if enters and nodes.ptr[stmt].kind =? 'vardecl' {fact_init_declarations[stmt]=at}
-            loop callee in panic_call_edges(f stmt) {fact_init_reach(callee at)}
+            if library or not pos_in_lib(nodes.ptr[stmt].pos) {
+                loop callee in panic_call_edges(f stmt) {fact_init_reach(callee at library)}
+            }
             if enters and fact_may_return(stmt) {enters=false}
         }
     }
@@ -226,6 +240,7 @@ fact_init_available=(g:GuardWord):>bool=>$unsafe {
     let owner=if fact_summary_owner not=? 0 {fact_summary_owner} else {fact_owner}
     if not fact_init_ready or owner <=? 0 {return false}
     fact_init_call_order()
+    if pos_in_lib(nodes.ptr[GuardWord(globals.ptr[g].decl)].pos) {fact_init_call_order(library=true)}
     let at=fact_init_declarations.get(GuardWord(globals.ptr[g].decl))
     if at =? none or fact_init_unknown >=? 0 and fact_init_unknown <=? (at ?? 0) {return false}
     let earliest=fact_init_earliest.get(owner)
@@ -234,12 +249,13 @@ fact_init_available=(g:GuardWord):>bool=>$unsafe {
 # Only a first demanded read of an asserted global replays its predicates.
 # Indexing costs O(initializer syntax + early reachable syntax and edges);
 # each read visits just its indexed guards, each capped at 128 syntax nodes.
-fact_init_read=(g:GuardWord @s:FactState):>void=>{
+fact_init_read=(g:GuardWord @s:FactState):>void=>$unsafe {
     let owner=if fact_summary_owner not=? 0 {fact_summary_owner} else {fact_owner}
     if owner <=? 0 {return}
     let guards=fact_init_assertions.get(g)
     if guards =? none {return}
     fact_init_call_order()
+    if pos_in_lib(nodes.ptr[GuardWord(globals.ptr[g].decl)].pos) {fact_init_call_order(library=true)}
     let earliest=fact_init_earliest.get(owner)
     loop [at cond] in (guards ?? []) {
         if earliest not=? none and (earliest ?? 0) <=? at or fact_init_unknown >=? 0 and fact_init_unknown <=? at or fact_init_pending.has(cond) {continue}
@@ -411,6 +427,7 @@ fact_init_reset=():>void=>{
     fact_init_candidates=dict<int64 array<int64>>()
     fact_init_ready=false
     fact_init_ordered=false
+    fact_init_library_ordered=false
     fact_init_declarations=dict<int64 int64>()
     fact_init_unknown=-1
     fact_init_assertions=dict<int64 array<[int64 int64]>>()
