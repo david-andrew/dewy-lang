@@ -33,3 +33,14 @@ def test_bitwise_and_fallback_narrowing_diagnostics_in_lsp(client, tmp_path):
     assert 'cannot prove the value fits in uint8' in text2, found2
     assert 'if the value' not in text2, found2
     assert '$runtime_assert the value' not in text2, found2
+
+
+def test_transmute_help_does_not_suggest_same_type(client, tmp_path):
+    src = (
+        'f = (n:int64):>uint64 => (n >> 63) transmute uint64\n'
+        'main = () => printl(f(-1))\n'
+    )
+    found = messages(client, tmp_path, src, later=True)
+    text = '\n'.join(found)
+    assert 'let w:int64 = ...`, then `w transmute uint64`' in text, found
+    assert 'let w:uint64 = ...`, then `w transmute uint64`' not in text, found
