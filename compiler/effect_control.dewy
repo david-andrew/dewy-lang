@@ -5,6 +5,7 @@ from p"effect_types.dewy" import (EffectAtom EffectContract EffectEvent PlaceIde
 from p"effects.jo" import (EffectBody EffectEventKey EffectPolicy EffectSummary effect_bodies effect_body_cache effect_body_owner effect_body_panics effect_bound_sites effect_bounds_proven effect_contracts effect_declared effect_event_index effect_final effect_footprints_only effect_for_marks effect_inference_busy effect_ix_locals effect_ix_nodes effect_limit effect_obligations effect_panics_demanded effect_plain_cache effect_policy effect_seen effect_serial effect_share_cache effect_solving effect_stack effect_summaries effect_syntax effect_value_cache effect_tree_facts effects_active loan_owners)
 from p"check.jo" import (FK_LAMBDA decl_infos fns globals main_fn)
 from p"checker_decl_slots.dewy" import (decl_info)
+from p"decl_rows.dewy" import (decl_row)
 from p"checks_thin.dewy" import (check_fn_body)
 from p"icount.jo" import (IC_EFFECTS)
 from p"icount_ops.dewy" import (ic_phase ic_restore)
@@ -32,7 +33,6 @@ from p"directive_ops.dewy" import (dir_row_origin)
 from p"panic_inventory.dewy" import (effect_panics_reset)
 from p"effect_sources.dewy" import (effect_source_row)
 from p"isolation_ops.dewy" import (isolation_children)
-from p"node_store.dewy" import (node_sval)
 from p"expression_types.dewy" import ntype
 from p"type_ops.dewy" import fn_label_names
 from p"types.jo" import types
@@ -237,12 +237,11 @@ effect_witness=(f:ControlWord event0:EffectEvent):>string=>$unsafe {
     }
     return chain
 }
-# A declared contract, or main under the internal policy. (A generator's `lazy_` node keeps
-# its label in sval and its instance in sym: neither is a declaration's row.)
+# A declared contract, or main under the internal policy.
 effect_root=(f:ControlWord):>bool=>$unsafe {
     let d:ControlWord=ControlWord(fns.ptr[f].decl)
     let policy_root=effect_policy.prohibitions not=? 0 and f =? main_fn
-    if d =? 0 or ((node_sval(nodes.ptr[d].op_ext) =? 0 or nodes.ptr[d].kind =? 'lazy_') and not policy_root) {return false}
+    if d =? 0 or (decl_row(d) =? 0 and not policy_root) {return false}
     return not (fns.ptr[f].kind =? FK_LAMBDA and has_flag(d NF_GENERIC) and fns.ptr[f].body =? 0 and not fns.ptr[f].has_env)
 }
 # Summaries first charge every unproven element access a possible failure.
