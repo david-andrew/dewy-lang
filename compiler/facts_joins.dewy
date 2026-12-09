@@ -1585,6 +1585,10 @@ fj_members_by_handle=(@s:FactState):>dict<int64 array<[int64 int64]>>=>$unsafe {
     }
     out
 }
+# A row both paths hold of a renamed value, carried to the merged value, `last` after a
+# loop: it stands for the paths' own rows, so it may join a value (a length several
+# siblings equal) already holding the usual 8 rows, as record invariants' rows do.
+const FJ_RENAMED_CAP:int64=16
 fj_join_diff_side=(@s:FactState @src:FactState @peer:FactState common_rows:JoinWord chg_mask:JoinWord m_gen_p:ptr<int32> m_val_p:ptr<int32> r_gen_p:ptr<int32> r_val_p:ptr<int32> rg:int32 rcap:JoinWord):>void=>$unsafe {
     let dp=src.differences.ptr
     let ndiffs:JoinWord=src.differences.length
@@ -1612,7 +1616,7 @@ fj_join_diff_side=(@s:FactState @src:FactState @peer:FactState common_rows:JoinW
         if ra =? 0 {continue}
         let rb:JoinWord=if rb0 >=? 0 and rb0 <? rcap and r_gen_p[rb0] =? rg {JoinWord(r_val_p[rb0])} else if pn_ids >? 0 and ((rb0 >? 0 and rb0 <? ngterms and gterms[rb0].slot >=? 0 and gterms[rb0].slot <? pn_ids and pids[gterms[rb0].slot] =? rb0) or fact_slot_slow_raw(pslots pslots_n rb0 pn_ids pids) >=? 0) {rb0} else {0}
         if rb =? 0 {continue}
-        if fact_distance_ref(@peer ra rb row.limit) {fact_difference(@s aa bb row.limit row.at)}
+        if fact_distance_ref(@peer ra rb row.limit) {fact_difference(@s aa bb row.limit row.at FJ_RENAMED_CAP)}
         else if aa not=? ra0 and bb =? rb0 and ra =? rb and row.limit <? 0 {fact_difference(@s aa bb 0 row.at)}
         else if aa =? ra0 and bb not=? rb0 and ra =? rb and row.limit <? 0 {fact_difference(@s aa bb 0 row.at)}
     }
@@ -1634,7 +1638,7 @@ fj_join_diff_side=(@s:FactState @src:FactState @peer:FactState common_rows:JoinW
         let rb:JoinWord=if rb0 >=? 0 and rb0 <? rcap and r_gen_p[rb0] =? rg {JoinWord(r_val_p[rb0])} else if pn_ids >? 0 and ((rb0 >? 0 and rb0 <? ngterms and gterms[rb0].slot >=? 0 and gterms[rb0].slot <? pn_ids and pids[gterms[rb0].slot] =? rb0) or fact_slot_slow_raw(pslots pslots_n rb0 pn_ids pids) >=? 0) {rb0} else {0}
         if rb =? 0 {continue}
         let same_dist=not kept and in_s and ra =? ra0 and rb =? rb0
-        if not same_dist and fact_distance_ref(@peer ra rb row.limit) {fact_difference(@s aa bb row.limit row.at)}
+        if not same_dist and fact_distance_ref(@peer ra rb row.limit) {fact_difference(@s aa bb row.limit row.at (if aa not=? ra0 or bb not=? rb0 {FJ_RENAMED_CAP} else {8}))}
         else if aa not=? ra0 and bb =? rb0 and ra =? rb and row.limit <? 0 {fact_difference(@s aa bb 0 row.at)}
         else if aa =? ra0 and bb not=? rb0 and ra =? rb and row.limit <? 0 {fact_difference(@s aa bb 0 row.at)}
     }
