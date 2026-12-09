@@ -5,6 +5,7 @@ from p"check.jo" import (fns)
 from p"directives.jo" import (dir_assumed_bounds_any dir_name_assumed_bounds dir_scopes dir_scopes_gen dir_value)
 from p"facts.jo" import (FACT_CAP FACT_ELEMENT_AT_MOST FACT_ELEMENT_BELOW FACT_ELEMENT_COPY FACT_ELEMENT_LENGTH_AT_MOST FACT_ELEMENT_VALUE FactDifference FactProjection FactState fact_length_forced fact_length_gen fact_length_owner fact_length_owner_strict fact_length_strict_fns fact_owner fact_retry_owner)
 from p"facts_elements.dewy" import (fact_inventory)
+from p"fact_drops.dewy" import (fact_drop_total fact_drop_value)
 from p"facts_index_writes.dewy" import (fact_add_difference fact_add_projection fact_bump_diff_epoch fact_new fact_set_bound ft_is_active ft_record_diff)
 from p"facts_projection_queries.dewy" import (fact_projection_find)
 from p"facts_row_queries.dewy" import (fact_incident fact_row_find)
@@ -15,9 +16,13 @@ from p"types.jo" import (ptr_size)
 
 LengthWord:type=int64<overflow='wrap'>
 
-# (cap: incident rows per term; a constant offset's exact rows get twice
-# the usual eight, so `b[p+1] … b[p+4]` after one guard all keep theirs)
-fact_difference=(@s:FactState a:LengthWord b:LengthWord limit:LengthWord at:LengthWord=0 cap:LengthWord=8):>void=>$unsafe {
+# Rows per value: a value related to many others (a length that every column of a
+# record equals, plus element bounds and loop counters) holds up to this many.
+# A row past it, or past the state's 256 rows, is dropped: fact_drops.dewy counts
+# it (`--internal-fact-drops`). Raising 8 to 32 cost the flagship panel nothing measurable.
+const FACT_ROW_CAP:int64=32
+fact_difference=(@s:FactState a:LengthWord b:LengthWord limit:LengthWord at:LengthWord=0):>void=>$unsafe {
+    let cap:LengthWord=FACT_ROW_CAP
     if a =? 0 or b =? 0 or a =? b {return}
     let n:LengthWord=s.differences.length
     if s.index.ptr[0].difference_next.length =? 0 {
@@ -86,17 +91,18 @@ fact_difference=(@s:FactState a:LengthWord b:LengthWord limit:LengthWord at:Leng
                 if a_hit {
                     if ra =? a {inc_a += 1}
                     if rb =? a {inc_a += 1}
-                    if inc_a >=? cap {return}
+                    if inc_a >=? cap {fact_drop_value(); return}
                 }
                 if b_hit {
                     if ra =? b {inc_b += 1}
                     if rb =? b {inc_b += 1}
-                    if inc_b >=? cap {return}
+                    if inc_b >=? cap {fact_drop_value(); return}
                 }
                 i -= 1
             }
         }
         if inc_a <? cap and inc_b <? cap {fact_add_difference(@s FactDifference(a b limit at))}
+        else {fact_drop_value()}
         return
     }
     let i:LengthWord=fact_row_find(s a b)
@@ -108,7 +114,9 @@ fact_difference=(@s:FactState a:LengthWord b:LengthWord limit:LengthWord at:Leng
         }
         return
     }
-    if n <? 256 and max(0 fact_incident(s a)) <? cap and max(0 fact_incident(s b)) <? cap {fact_add_difference(@s FactDifference(a b limit at))}
+    if n >=? 256 {fact_drop_total(); return}
+    if max(0 fact_incident(s a)) <? cap and max(0 fact_incident(s b)) <? cap {fact_add_difference(@s FactDifference(a b limit at))}
+    else {fact_drop_value()}
 }
 # What held of every element of base holds of what a shrink left of them: its copy, hull and
 # bound, and a literal's inventory as a hull, positions being gone. O(inventory), only with a

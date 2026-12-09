@@ -1,0 +1,26 @@
+$runtime_checks
+# Relation rows the fact state declined to keep (fact_difference, facts_lengths.dewy): a value
+# already holding its cap of rows, or a state at its total row limit, silently loses the new
+# row, and a proof that needed it fails as "cannot prove". These counters make those losses
+# visible to the test tools: `dewy-core --internal-fact-drops=DIR check ...` appends one line
+# per compile to DIR/drops.txt, `<value cap> <total cap> <program>`. O(1) per drop.
+from p"@lib/core/os.jo" import (append_file)
+
+DropWord:type=int64<overflow='wrap'>
+
+let fact_drops_dir:string=""
+# (rows dropped because an end of the row already had `cap` rows)
+let fact_drops_value:DropWord=0
+# (rows dropped because the state held its total row limit)
+let fact_drops_total:DropWord=0
+let fact_drops_program:string=""
+
+fact_drop_value=():>void=>{fact_drops_value += 1}
+fact_drop_total=():>void=>{fact_drops_total += 1}
+
+# (once, at the end of compiling: driver_main and stop)
+fact_drops_flush=():>void=>{
+    if (fact_drops_dir as array<uint8>).length =? 0 {return}
+    append_file("{fact_drops_dir}/drops.txt" "{fact_drops_value} {fact_drops_total} {fact_drops_program}\n");
+    fact_drops_dir=""
+}
