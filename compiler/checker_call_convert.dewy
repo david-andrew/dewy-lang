@@ -1,4 +1,6 @@
 $runtime_checks
+from p"member_receivers.dewy" import (is_dewy_range_type)
+from p"dotted_checks.dewy" import (written_range range_elements)
 from p"decimal_ops.dewy" import list_argument
 from p"coerce_expression.dewy" import (coerce)
 from p"storage_place_checks.dewy" import (check_place)
@@ -11,7 +13,7 @@ from p"checker_type_entries.dewy" import (check_struct_fields subst)
 from p"expression_types.dewy" import (ntype)
 
 from p"node_store.dewy" import (call_waits_hook node_aux2)
-from p"types.jo" import (T_FLOAT T_INT T_MATH_INT T_NEVER T_U64 fields has_var is_float is_int is_union prune struct_targ structs targ tkind type_eq types)
+from p"types.jo" import (T_FLOAT T_INT T_MATH_INT T_NEVER T_U64 fields has_var is_float is_int is_union prune struct_targ structs targ telem tkind type_eq types)
 from p"type_ops.dewy" import (mk_array)
 from p"ast.jo" import (NF_CHECKED NF_U64 NF_COMPREHENSION NF_GENERIC NF_SPREAD add_flag clone has_flag kid kids nkids nodes)
 from p"checker_call_cost.dewy" import (arg_cost)
@@ -447,6 +449,10 @@ arg_cost_ctx=(a:CVWord pat:CVWord p0:CVWord target0:CVWord @binds:array<int64>):
                 else if has_flag(element NF_SPREAD) and is_dewy_set_type(spread_source(ntype(element))) {
                     r=match_type(et struct_targ(CVWord(types.ptr[spread_source(ntype(element))].st) 0) @binds 0)
                 }
+                # (a range's integers)
+                else if has_flag(element NF_SPREAD) and nodes.ptr[element].type not=? 0 and is_dewy_range_type(ntype(element) "IntRange") {
+                    r=if range_elements(mk_array(et)) {1} else {match_type(et T_MATH_INT @binds 1)}
+                }
                 # (an element or spread that may be Canceled: its collector forwards that,
                 # collection_cancellation.dewy)
                 else if nodes.ptr[element].type not=? 0 and spread_source(ntype(element)) not=? prune(ntype(element)) {
@@ -790,6 +796,12 @@ arg_cost_rest=(a:CVWord pat:CVWord @binds:array<int64>):>CVWord=>$unsafe {
         if tk0 =? 'array' and ak0 =? 'array' and list_argument(a target false) {return 2}
         if tk0 =? 'array' and ak0 =? 'tuple' and (CVWord(types.ptr[target].flags) & 1) =? 0 and sibling_array_source(a at0 CVWord(types.ptr[target].elem)) {return 2}
         if tk0 =? 'fn_' and ak0 =? 'fn_' and (CVWord(types.ptr[target].flags) & 1) =? 0 and fn_value_adapts(a at0 target) {return 2}
+        # (a range written where an array is expected: coerce_expression builds it)
+        if tk0 =? 'array' and ak0 =? 'struct_' and range_elements(target) and written_range(a) {return 4}
+        if tk0 =? 'opt' and ak0 =? 'struct_' and written_range(a) {
+            let inner=representation_type(telem(target))
+            if tkind(inner) =? 'array' and range_elements(inner) {return 5}
+        }
         if tk0 =? 'array' and ak0 =? 'struct_' and is_nd(at0) {
             r=match_type(pat mk_array(nd_elem(at0)) @binds 0)
             if r >=? 0 {return r + 2}

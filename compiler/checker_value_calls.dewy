@@ -1,8 +1,9 @@
 $runtime_checks
+from p"dotted_checks.dewy" import (bc_range_sequence)
 from p"checker_call_queries.dewy" import (collect_fns collect_module collect_named ctx_dependent)
 from p"coerce_expression.dewy" import (coerce)
 from p"argument_order.dewy" import (map_args)
-from p"member_receivers.dewy" import (dewy_member_name receiver_literal_hint)
+from p"member_receivers.dewy" import (dewy_member_name receiver_literal_hint is_dewy_range_type)
 from p"checker_type_entries.dewy" import (check_struct_fields subst)
 from p"checker_method_receiver.dewy" import (method_modules)
 from p"checker_contexts.dewy" import (cur_mod)
@@ -96,6 +97,14 @@ values_expand=(items0:array<int64> @pre:array<int64> call:int64):>array<int64>=>
             add_flag(items.ptr[i] NF_CHECKED)
             any=true
             info.ptr[i].spread = true
+            # (a range is the integers it produces: `add([3..4]...)`)
+            let ranged=is_dewy_range_type(t "IntRange")
+            if ranged and not values_rest_call(call) {
+                items.ptr[i]=bc_range_sequence(VCWord(items.ptr[i]) VCWord(nodes.ptr[VCWord(items.ptr[i])].pos))
+                t=prune(check_expr(items.ptr[i] 0))
+                items.ptr[i]=last_checked
+                add_flag(items.ptr[i] NF_CHECKED)
+            }
             let k:VCWord=0
             if hit or is_values(t) {
                 k=values_count(items.ptr[i])
@@ -105,7 +114,7 @@ values_expand=(items0:array<int64> @pre:array<int64> call:int64):>array<int64>=>
             }
             else if types.ptr[t].kind =? 'fixed' {k=fixed_len(t)}
             else if types.ptr[t].kind =? 'tuple' {k=VCWord(types.ptr[t].nargs)}
-            else if types.ptr[t].kind =? 'array' {
+            else if types.ptr[t].kind =? 'array' or ranged {
                 k=-1
                 if values_rest_call(call) {
                     # (a rest parameter takes it whole: map_args)

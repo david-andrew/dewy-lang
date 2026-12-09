@@ -5862,6 +5862,12 @@ printl(sum(evens))
 printl(42 in? evens)
 ```
 
+A range is the sequence of integers it produces. Spread, `[r...]`, `set[r...]` and
+`add([3..4]...)` take those; `xs.extend([0..n))` appends them. A range written where an
+array is expected builds it, its elements proven to fit as usual: `let xs:array<int64> = [0..n)`,
+`total([1..10])` for a parameter `xs:array<int>`. A stored range does not convert by itself:
+write `[r...]`.
+
 `IntRange` is a small lazy value with signed `int64` endpoints. It captures its
 bounds once, retains no array, and each loop gets an independent cursor. Copies,
 arrays, record fields, `and`/`or` loops and membership work normally. Ordinary

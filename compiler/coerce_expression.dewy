@@ -1,4 +1,6 @@
 $runtime_checks
+from p"dotted_checks.dewy" import (bc_range_sequence written_range range_elements)
+from p"member_receivers.dewy" import (is_dewy_range_type)
 from p"checker_call_queries.dewy" import (collect_fns)
 from p"collection_checks.dewy" import (comprehension_binding)
 from p"function_value_checks.dewy" import (fn_value)
@@ -147,6 +149,15 @@ coerce_struct_special=(n:int64 source_type:CoerceExpressionWord to:CoerceExpress
     if n <? -999999 {return coerce_struct_special(n source_type to)}
     let sk=types.ptr[source_type].kind
     let tk=types.ptr[to].kind
+    # (a range written where an array is expected builds it, as `[loop i in [0..n) i]` does)
+    if sk =? 'struct_' and (tk =? 'array' or tk =? 'fixed') and range_elements(to) and written_range(n) {
+        let source=nodes.length
+        nodes.push(nodes.ptr[n])
+        psite_move(n source)
+        nodes[n]=nodes.ptr[bc_range_sequence(source nodes.ptr[n].pos)]
+        check_expr(n to);
+        return coerce(n to)
+    }
     if sk =? 'array' and tk =? 'struct_' and is_nd(to) and not is_packed_nd(to) and dewy_at(nodes.ptr[n].pos) {
         let row=representation_type(telem(source_type))
         if tkind(row) =? 'array' and type_eq(prune(telem(row)) prune(nd_elem(to))) {
@@ -738,6 +749,10 @@ coerce_mismatch_error=(n:int64 source_type:CoerceExpressionWord to:CoerceExpress
             let held=name_of(CoerceExpressionWord(nodes.ptr[n].name))
             why=" (`{held}` names a {dt(source_type)} here, not the function `{held}`: give that {dt(source_type)} another name to reach the function)"
         }
+    }
+    if dewy and tk =? 'array' and range_elements(to) and is_dewy_range_type(source_type "IntRange") {
+        let held=if nodes.ptr[n].kind =? 'ident' {name_of(CoerceExpressionWord(nodes.ptr[n].name))} else {"r"}
+        why=" (a range is not an array until it is spread into one: `[{held}...]` holds its integers)"
     }
     # (`[1 2 ; 3 4]` where one row is wanted: a row break makes the literal 2-D)
     if dewy and tk =? 'array' and is_nd(source_type) and pos_off(nodes.ptr[n].pos) <? (files.ptr[pos_file(nodes.ptr[n].pos)].src as array<uint8>).length and (files.ptr[pos_file(nodes.ptr[n].pos)].src as array<uint8>).ptr[pos_off(nodes.ptr[n].pos)] =? b'[' {why=" (this literal has rows, so it is 2-D: for one row, leave out the row breaks, and end a line with `\\` to continue the row on the next line)"}

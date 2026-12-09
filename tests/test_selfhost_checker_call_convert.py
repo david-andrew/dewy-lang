@@ -26,6 +26,9 @@ word_rational_source = (a: int, t: int) -> bool: false
 decimal_literal_tree = (a: int) -> bool: nodes[a].kind == .float_lit
 oversized_literal = (a: int) -> bool: node_aux2(nodes[a].op_ext) == 101
 dewy_set_literal = (a: int) -> bool: false
+is_dewy_range_type = (t: int, name: str) -> bool: false
+range_elements = (t: int) -> bool: false
+written_range = (n: int) -> bool: false
 is_dewy_set_type = (t: int) -> bool: false
 variant_enum = (t: int, name: int) -> int: t
 find_variant = (s: int, name: int) -> int: name - 1
@@ -112,7 +115,7 @@ refine_storage = (a: int, t: int) -> int: t
 ref_storage_contract = (t: int) -> bool: false
 is_total_dict = (t: int) -> bool: false
 '''
-JO['types.jo'] += 'unify = (a: int, b: int) -> bool: a == b\n'
+JO['types.jo'] += 'unify = (a: int, b: int) -> bool: a == b\ntelem = (t: int) -> int: int(types[t].elem)\n'
 
 JO['services.jo'] = JO['services.jo'].replace(
     'nodes[a].kind == .lambda or nodes[a].kind == .hole',

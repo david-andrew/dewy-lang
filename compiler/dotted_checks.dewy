@@ -1,4 +1,5 @@
 $runtime_checks
+from p"rational_types.dewy" import (bundled_rational_type)
 from p"coerce_expression.dewy" import (coerce)
 from p"numeric_library_types.dewy" import (is_nd)
 from p"checker_source_positions.dewy" import (dewy_at)
@@ -570,6 +571,18 @@ dotted_const_i32=(e0:DottedWord):>[bool int64]=>$unsafe {
     }
     if v <? -2147483648 or v >? 2147483647 {return [false 0]}
     [true v]
+}
+# Whether an array's elements may be a range's integers: whole numbers, or floats and
+# fractions, which an integer converts to.
+range_elements=(t:int64):>bool=>{
+    let e=representation_type(telem(t))
+    is_int(e) or tkind(e) =? 'float_' or bundled_rational_type(e)
+}
+# A range written here, `[0..n)`, checked: not one a name holds.
+written_range=(n:int64):>bool=>$unsafe {
+    if nodes.ptr[n].kind not=? 'call' or nodes.ptr[n].aux not=? 0 or nodes.ptr[n].sym <=? 0 or nkids(n) not=? 5 {return false}
+    let d=DottedWord(fns.ptr[DottedWord(nodes.ptr[n].sym)].decl)
+    d >? 0 and name_of(DottedWord(nodes.ptr[d].name)) =? "__dewy_range" and is_dewy_range_type(ntype(n) "IntRange")
 }
 # Convert a bounded IntRange operand into an array comprehension so elementwise
 # operators accept bounded ranges as sequences and keep range bounds and lengths.

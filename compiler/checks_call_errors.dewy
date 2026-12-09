@@ -1,4 +1,5 @@
 $runtime_checks
+from p"member_receivers.dewy" import (is_dewy_range_type)
 from p"checker_call_queries.dewy" import (collect_fns)
 from p"surface_names.dewy" import (shown_fn_name)
 from p"checker_source_positions.dewy" import (dewy_at)
@@ -144,6 +145,10 @@ rfc_arg_message=(d:CallErrorWord fi:CallErrorWord a:CallErrorWord ptx:CallErrorW
         let at=if nodes.ptr[a].kind =? 'float_lit' and has_flag(a NF_LITERAL) and node_sval(nodes.ptr[a].op_ext) not=? 0 and dewy_at(nodes.ptr[a].pos) {lit_default(a)} else {ntype(a)}
         let [exp_s got_s]=dt_disambiguate(ptx at param_type_text(d kid(d fi) ptx) dt(at))
         last_err="argument '{name_of(CallErrorWord(nodes.ptr[kid(d fi)].name))}' expects {exp_s}, found {got_s}{generic_binding_origin(d fi cd)}{variant_hint(a ptx)}{array_elems_gap_text(at ptx)}{if dewy_at(nodes.ptr[a].pos) {hidden_unit_in(a)} else {""}}"
+        if tkind(prune(ptx)) =? 'array' and is_dewy_range_type(at "IntRange") {
+            let held=if nodes.ptr[a].kind =? 'ident' {name_of(CallErrorWord(nodes.ptr[a].name))} else {"r"}
+            last_err="{last_err} (a range is not an array until it is spread into one: `[{held}...]` holds its integers)"
+        }
         # (`sum_all(sizes)`, sizes an `array<int64>` where an `array<int>` is wanted)
         # (`counts[d]`-style calls with d from `t.in_zone(z).date`: the failure it may hold, for the program to answer)
         if dewy_at(nodes.ptr[a].pos) and is_union(ntype(a)) and not is_union(ptx) and tkind(ptx) not=? 'opt' {
@@ -443,7 +448,8 @@ call_no_candidate=(n:CallErrorWord name:CallErrorWord decls:array<int64> args:ar
         if name_of(name) =? "join" and types.ptr[t0].kind =? 'array' and str_set_of(CallErrorWord(types.ptr[t0].elem)) not=? 0 {
             fatal(nodes.ptr[n].pos "{dt(t0)} has no member 'join': its elements are members of a literal union, not strings; collect their text first, `[loop x in xs \"\{x}\"].join(\" \")`")
         }
-        fatal(nodes.ptr[n].pos "{dt(t0)} has no member '{name_of(name)}'")
+        let down=if name_of(name) =? "reversed" and is_dewy_range_type(t0 "IntRange") {" (a range counts down by its first two values: `[n-1, n-2..0]` for `[0..n)`)"} else {""}
+        fatal(nodes.ptr[n].pos "{dt(t0)} has no member '{name_of(name)}'{down}")
     }
     # (an operator the library implements with a function: told as the operator)
     let opn=if nodes.ptr[n].name >? 0 {name_of(CallErrorWord(nodes.ptr[n].name))} else {dewy_operator_fn_text(name_of(name))}
