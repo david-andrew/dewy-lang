@@ -3,16 +3,17 @@ $runtime_checks
 from p"@lib/core/str.jo" import (find_byte)
 from p"@lib/core/os.jo" import (cwd delete_file env eprint exit mkdir read_file)
 from p"@lib/core/rt.jo" import (__str_slice)
-from p"@lib/core/str.jo" import (is_alnum split starts_with trim)
+from p"@lib/core/str.jo" import (is_alnum rfind split starts_with trim)
 from p"check.jo" import (fns global_ids globals init_fns mod_bits modules repl_sig repl_sig_query)
 from p"ide.jo" import (ide_doc ide_texts)
 from p"lower.jo" import (data_size global_off late_binding lfuncs rodata)
 from p"main.jo" import (bss_reserve img_data_addr img_ro_addr img_text_addr repl_image)
 from p"driver_compile.dewy" import (compile)
+from p"driver_cli.dewy" import (declares_top)
 from p"module_paths.dewy" import (os_path path_norm)
 from p"proc_sys.dewy" import (ps_close ps_dup2 ps_exe_ext ps_exit ps_fork ps_pipe ps_self_id)
 from p"repl.jo" import (REPL_DATA_RESERVE REPL_REGION_SIZE lf_abs repl_cabi_abs repl_from repl_help repl_hist_path repl_history repl_inited repl_inputs repl_jbuf repl_mainm repl_modules_inited repl_next repl_to repl_tty ro_segs ro_shipped)
-from p"repl_session.dewy" import (repl_end repl_out repl_raw repl_region repl_run repl_send repl_try repl_wait_reply repl_write rs_complete rs_console_keys rs_start_windows rs_terminal)
+from p"repl_session.dewy" import (repl_end repl_out repl_raw repl_region repl_run repl_run_status repl_send repl_try repl_wait_reply repl_write rs_complete rs_console_keys rs_start_windows rs_terminal)
 from p"repl_ops.dewy" import (repl_builtin_doc repl_read repl_save_history repl_started)
 from p"util.jo" import (files quiet_errors)
 from p"x64.jo" import (fn_addr)
@@ -147,8 +148,32 @@ repl_load_history=():>void=>{
         }
     }
 }
-repl_main=():>void=>{
+# `dewy -i file.dewy`: the file runs as the prompt's first input (its declarations stay in
+# scope), then its `main`, if it has one; a failure is reported and the prompt still opens.
+# Imports in the file resolve from its own directory.
+repl_load_file=(path:string src:string):>bool=>{
+    let dir=cwd()
+    let slash=rfind(path "/")
+    if slash >=? 0 {dir=if slash =? 0 {"/"} else {__str_slice(path 0 slash)}}
+    modules[repl_mainm].dir=dir
+    let status=repl_run_status(src)
+    modules[repl_mainm].dir=cwd()
+    if status =? 0 and declares_top(src "main") {return repl_run("main()\n")}
+    status not=? 2
+}
+repl_main=(file:string):>void=>{
     ide_doc="<input>.dewy"
+    let src=""
+    let path=""
+    if (file as array<uint8>).length >? 0 {
+        path=os_path(file)
+        let text=read_file(path)
+        if text =? none {
+            eprint("dewy-core: cannot read '{file}'")
+            exit(1)
+        }
+        src=text ?? ""
+    }
     repl_tty=rs_terminal()
     let why=repl_start()
     if (why as array<uint8>).length >? 0 {
@@ -159,6 +184,13 @@ repl_main=():>void=>{
     if repl_tty {
         repl_out("Dewy (:help for help; braces may span lines; ctrl-d quits)\n")
         repl_load_history()
+    }
+    if (path as array<uint8>).length >? 0 {
+        if not repl_load_file(path src) {
+            repl_save_history()
+            repl_end()
+            exit(0)
+        }
     }
     loop true {
         repl_raw(true)

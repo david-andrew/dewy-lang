@@ -18,14 +18,14 @@ REDRAW = re.compile(rb'(?:\r+(?:>>> |\.\.\. )[^\r\n]*)+(?:\r*\n)?')
 BANNER = b'Dewy (:help for help; braces may span lines; ctrl-d quits)\n'
 
 
-def run_repl(compiler, text, cwd, env=None, timeout=20):
+def run_repl(compiler, text, cwd, env=None, timeout=20, args=()):
     """Feed text to the prompt; return a CompletedProcess whose stdout has no prompt drawing."""
     if os.name == 'nt':
         pytest.skip('the prompt is driven through a POSIX pseudo-terminal')
     import pty
     master, slave = pty.openpty()
     env = {**os.environ, **(env or {}), 'DEWY_REPL_HISTORY': str(cwd / 'repl-history')}
-    process = subprocess.Popen([compiler], cwd=cwd, env=env, stdin=slave,
+    process = subprocess.Popen([compiler, *args], cwd=cwd, env=env, stdin=slave,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                start_new_session=True)
     os.close(slave)

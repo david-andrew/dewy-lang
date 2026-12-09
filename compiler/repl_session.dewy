@@ -135,7 +135,10 @@ repl_try=(text:string keep:bool):>ReplTry=>$unsafe {
 }
 
 # run an input: compile, send, run; false if the session ended
-repl_run=(text:string):>bool=>$unsafe {
+repl_run=(text:string):>bool=>repl_run_status(text) not=? 2
+
+# 0: ran, 1: failed (the session is as it was), 2: the session ended
+repl_run_status=(text:string):>int64=>$unsafe {
     # A failed runtime input must roll back its declarations and compiled-code
     # bookkeeping too. Keep owned compilation temporaries in the helper, so
     # they are released before restoring the compiler's heap.
@@ -144,7 +147,7 @@ repl_run=(text:string):>bool=>$unsafe {
     let status=repl_run_input(text)
     if status not=? 0 {__snap_restore(snapshot)}
     __snap_drop(snapshot)
-    status not=? 2
+    status
 }
 
 # ---- reading input ----

@@ -248,6 +248,13 @@ A decimal binding declared and written a float in the same input is a `float64`
 (`let acc = 0.0; acc += dt`). One declared in an earlier input already ran as an
 exact fraction, so writing it a float later is a type error; annotate it instead.
 
+`dewy -i file.dewy` runs the file as the prompt's first input (its declarations,
+top-level statements, then its `main` when it has one) and opens the prompt with
+the file's declarations in scope, like `python -i`. A compile error or panic in the
+file is reported and the prompt still opens; the file's own `use` and `from`
+imports resolve from its directory, later inputs from the current one. The prompt
+also opens when standard input is a pipe.
+
 Terminal history lives in `~/.dewy_history`. `DEWY_REPL_HISTORY` selects another
 file; an empty value disables history persistence. The prompt is currently
 validated on the Linux compiler host.
