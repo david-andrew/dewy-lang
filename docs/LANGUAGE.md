@@ -6434,9 +6434,9 @@ or checked at run time under `$runtime_checks`.
 
 Use `text as array<uint8>` for explicit UTF-8 bytes; binary literals such as `0x"ff00"`
 also produce bytes. Byte literals spell them directly: `b'a'` is the `uint8` 97
-(one byte, escapes allowed: `b'\n'`, `b'\{'`) and works as a constant and a
+(one byte, escapes allowed: `b'\n'`; a brace is plain, `b'{'`, and `b'\{'` also works) and works as a constant and a
 `match` arm, and `b"abc"` is an `array<uint8>` of the text's UTF-8 bytes,
-without interpolation. `bytes as string | none` decodes UTF-8, giving `none` for
+without interpolation (bytes are not text, so `b"{1}"` is the three bytes `{1}`). `bytes as string | none` decodes UTF-8, giving `none` for
 invalid input; plain `bytes as string` is an error, since nothing proves the
 bytes valid. `bytes as string ?? ""` decodes or falls back: no type has a
 fallback, so a conversion to `T ?? fallback` is `(bytes as T?) ?? fallback`. `$include_bytes(p"asset.png") as image` embeds an asset at

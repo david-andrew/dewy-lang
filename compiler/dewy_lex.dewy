@@ -249,6 +249,8 @@ dx_quote_end=(@lx:DewyLexer p:ptr<uint8> start:int64 stop:int64 nesting:int64 ra
     let i:DxScanWord=DxScanWord(start) + width
     let first_brace:DxScanWord=-1
     if nesting =? 0 {lx.interpolation_open=-1}
+    # (a byte literal, `b'..'` or `b".."`, holds bytes, not text: its `{` never interpolates)
+    let bytes_literal=start >? 0 and p[start - 1] =? b'b' and (start <? 2 or not dx_ident_part(p[start - 2]))
     loop i <? st {
         let c=p[i]
         if not raw and c =? b'\\' {
@@ -259,7 +261,7 @@ dx_quote_end=(@lx:DewyLexer p:ptr<uint8> start:int64 stop:int64 nesting:int64 ra
             if width =? 1 {return int64(i + 1)}
             if i + 2 <? st and p[i + 1] =? quote and p[i + 2] =? quote {return int64(i + 3)}
         }
-        if not raw and c =? b'\{' {
+        if not raw and not bytes_literal and c =? b'\{' {
             if first_brace <? 0 {first_brace=i}
             if nesting =? 0 {lx.interpolation_open=int64(first_brace)}
             let bq:DxScanWord=i + 1

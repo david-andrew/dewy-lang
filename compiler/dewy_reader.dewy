@@ -2648,6 +2648,22 @@ rd_dc_bundle=(@reader_ctx:ParserContext token:DewyLexeme):>int64=>$unsafe {
     rd_module_empty(@reader_ctx token.start)
 }
 
+# A byte literal's bytes, source[i..stop) onto out, its escapes read: bytes are not text, so
+# a `{` is itself, never an interpolation (a mistake is in p)
+rd_dc_byte_text=(@p:LiteralProblem @out:array<uint8> source:string i0:int64 stop:int64):>void=>{
+    let i:int64=i0
+    loop (i <? stop) {
+        i = literal_string_text(@p @out source i stop)
+        if ((p.message as array<uint8>).length >? 0) {
+            return
+        }
+        if (i <? stop) {
+            out.push(b'\{');
+            i = (i + 1)
+        }
+    }
+}
+
 # A byte literal's string, as dw_byte_literal makes it: 0 where that reports a
 # mistake (is left unread (dc_unread))
 rd_dc_byte_literal=(@reader_ctx:ParserContext @reader_nodes:array<Node> token:DewyLexeme):>int64=>$unsafe {
@@ -2660,16 +2676,10 @@ rd_dc_byte_literal=(@reader_ctx:ParserContext @reader_nodes:array<Node> token:De
     let problem:LiteralProblem=LiteralProblem[message="" at=0 unsupported=false]
     let text:array<uint8>=[]
     let pos:int64=rd_mkpos(reader_ctx.file token.start)
-    if ((literal_string_text(@problem @text source (int64<overflow='wrap'>(token.start) + int64<overflow='wrap'>(width)) stop) <? stop) or ((problem.message as array<uint8>).length >? 0)) {
-        # (`b"x{n}"`: dw_byte_literal's mistake, noted; `b'\q'`, dn_string's, should nothing else read it)
-        if ((problem.message as array<uint8>).length >? 0) {
-            return rd_dc_hint(@reader_ctx rd_mkpos(reader_ctx.file problem.at) problem.message)
-        }
-        if (not reader_ctx.flags.report_now) {
-            return 0
-        }
-        rd_dc_report(@reader_ctx pos "a byte literal is not interpolated: write `\\\{` for a brace, or convert text, as in `\"...\" as array<uint8>`");
-        return rd_bc_int(@reader_nodes 0 pos)
+    rd_dc_byte_text(@problem @text source (int64<overflow='wrap'>(token.start) + int64<overflow='wrap'>(width)) stop)
+    if ((problem.message as array<uint8>).length >? 0) {
+        # (`b'\q'`, dn_string's mistake, should nothing else read it)
+        return rd_dc_hint(@reader_ctx rd_mkpos(reader_ctx.file problem.at) problem.message)
     }
     let single:bool=((source as array<uint8>)[token.start] =? b'\'')
     if (single and (text.length not=? 1)) {
@@ -11149,11 +11159,16 @@ rd_dc_pattern=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$uns
         # `<b'x'>`: a byte (dw_byte_char)
         let quote:DewyLexeme=reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 1)]
         if (((((literal.kind =? 'identifier') and (literal.symbol =? 'none')) and (rd_dc_word(@reader_ctx int64<overflow='wrap'>(literal.name)) =? DC_B)) and (quote.kind =? 'quoted')) and (not quote.space)) {
-            if (((reader_ctx.source as array<uint8>)[quote.start] not=? b'\'') or (not rd_dc_plain_quote(@reader_ctx quote))) {
+            if ((reader_ctx.source as array<uint8>)[quote.start] not=? b'\'') {
                 return 0
             }
-            let text:int64=rd_dn_string(@reader_ctx @reader_nodes quote)
-            if ((text =? 0) or ((rd_name_of(@reader_ctx int64<overflow='wrap'>(node_sval(reader_nodes[text].op_ext))) as array<uint8>).length not=? 1)) {
+            let problem:LiteralProblem=LiteralProblem[message="" at=0 unsupported=false]
+            let text:array<uint8>=[]
+            rd_dc_byte_text(@problem @text reader_ctx.source (int64<overflow='wrap'>(quote.start) + 1) (int64<overflow='wrap'>(quote.stop) - 1))
+            if ((problem.message as array<uint8>).length >? 0) {
+                return rd_dc_hint(@reader_ctx rd_mkpos(reader_ctx.file problem.at) problem.message)
+            }
+            if (text.length not=? 1) {
                 return 0
             }
             reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 2)
@@ -11161,7 +11176,7 @@ rd_dc_pattern=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$uns
                 return 0
             }
             let p:int64=node_mk(@reader_nodes 'plit' pos)
-            reader_nodes[p].a = int32<overflow='wrap'>(rd_bc_int(@reader_nodes int64<overflow='wrap'>((rd_name_of(@reader_ctx int64<overflow='wrap'>(node_sval(reader_nodes[text].op_ext))) as array<uint8>)[0]) pos))
+            reader_nodes[p].a = int32<overflow='wrap'>(rd_bc_int(@reader_nodes int64<overflow='wrap'>(text[0]) pos))
             return p
         }
         # `<Busy>`, `<int64|string>`, `<'e'|'w'>`, `<(int64:>int64)>`: a type (dw_pattern's `<>`)

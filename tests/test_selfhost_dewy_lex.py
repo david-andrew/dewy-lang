@@ -129,6 +129,8 @@ class Scanner:
         first = -1
         if nesting == 0:
             self.open = -1
+        # (a byte literal, `b'..'` or `b".."`, holds bytes, not text: its `{` never interpolates)
+        bytes_literal = start > 0 and s[start - 1] == 98 and (start < 2 or not ident_part(s[start - 2]))
         while i < stop:
             c = s[i]
             if not raw and c == 92:
@@ -139,7 +141,7 @@ class Scanner:
                     return i + 1
                 if i + 2 < stop and s[i + 1] == q and s[i + 2] == q:
                     return i + 3
-            if not raw and c == 123:
+            if not raw and not bytes_literal and c == 123:
                 if first < 0:
                     first = i
                 if nesting == 0:
