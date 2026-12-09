@@ -1585,7 +1585,12 @@ A by-value parameter may name what a mutable one projects:
 `set = (@xs:array<int64> i:int64<0 <=? i <? xs.length> v:int64):>void => { xs[i] = v }`.
 The caller proves it, and it holds at entry; a write that changes the length ends it.
 
-Mutable `@` access requires an equivalent storage contract. A dependent record
+Mutable `@` access requires an equivalent storage contract, with one exception: a plain
+number, flag or float place (a local, or a field of one) may be passed with `@` for a parameter
+`@p:T<R>`. The place must satisfy `R` when the call starts, which is an obligation like any
+refinement's (`pos >=? 0` for `@pos:int64<(>=? 0)>`; the help names the check, or the
+declaration that makes it hold everywhere), and the callee keeps `R` on every write, so `R`
+holds of the place after the call, until its next write. A dependent record
 must be passed as a whole so its field updates retain invariant authority.
 Raw mutable access cannot expose refined storage; changing a container's element
 contract through an alias is rejected. An element contract naming a constant

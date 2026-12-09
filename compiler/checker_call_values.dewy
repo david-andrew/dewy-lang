@@ -3,6 +3,7 @@ from p"directive_code.dewy" import (dir_code_parameter)
 $runtime_checks
 from p"argument_order.dewy" import (map_args)
 from p"expression_types.dewy" import (ntype)
+from p"checker_state.dewy" import (mut_widen_off)
 
 from p"checker_call_queries.dewy" import (check_mutable_arguments save_call_order)
 from p"expr.jo" import (AUX2_PARTIAL)
@@ -61,9 +62,11 @@ value_call=(n:int64 callee:int64 args:array<int64> expected:int64=0):>int64=>$un
         if message not=? "" {fatal(nodes.ptr[n].pos message)}
     }
     let mm=HVWord(types.ptr[ft].mutmask)
+    mut_widen_off += 1
     loop i in [0..final.length) and a in final {
         finish_arg(a targ(ft i) mm not=? 0 and i <? 64 and (mm & (HVWord(1) << (i & 63))) not=? 0)
     }
+    mut_widen_off -= 1
     check_mutable_arguments(final HVWord(types.ptr[ft].mutmask) nodes.ptr[n].pos)
     set_list(n final)
     if named {save_call_order(n args final)}
@@ -107,7 +110,11 @@ value_call_defaults=(n:int64 callee:int64 ft:int64 f:int64 args:array<int64>):>i
         if a =? 0 {
             a=default_arg(decl i targ(ft i) final false fns.ptr[f].targs)
         }
-        else {finish_arg(a targ(ft i) mm not=? 0 and i <? 64 and (mm & (HVWord(1) << (i & 63))) not=? 0)}
+        else {
+            mut_widen_off += 1
+            finish_arg(a targ(ft i) mm not=? 0 and i <? 64 and (mm & (HVWord(1) << (i & 63))) not=? 0)
+            mut_widen_off -= 1
+        }
         final.push(a)
     }
     check_mutable_arguments(final HVWord(types.ptr[ft].mutmask) nodes.ptr[n].pos)

@@ -5,9 +5,10 @@ from p"call_lookup_context.dewy" import (decl_in_prelude)
 from p"checker_type_entries.dewy" import (get_fn_inst)
 from p"expression_types.dewy" import (ntype)
 from p"checked_expression_nodes.dewy" import (capture_value)
+from p"mut_widen.dewy" import (mut_widen_wrap)
 
 from p"node_store.dewy" import (call_waits_hook node_aux2 node_mod node_with_aux2)
-from p"checker_state.dewy" import (live_body_indexes decl_mono_enabled cd_fast_member_ok cd_str_sets_any psite_note psite_note_slow live_psite_fn cac_fast_ready cac_fast_ref_self cac_fast_total_dict cx_fast_inst)
+from p"checker_state.dewy" import (mut_widen_decls mut_widen_places live_body_indexes decl_mono_enabled cd_fast_member_ok cd_str_sets_any psite_note psite_note_slow live_psite_fn cac_fast_ready cac_fast_ref_self cac_fast_total_dict cx_fast_inst)
 from p"checker_types.dewy" import (StructInfo ident_cold_flags tb_prim_hi tb_structs tb_intersection_parts tf_nd_seen)
 from p"type_constructors.dewy" import (tb_packed_seen)
 from p"ast.jo" import (decl_has_rest lists rest_bundles nodes dewy_param_kinds nkids nkids2 kid has_flag add_flag set_list NF_MUT NF_CHECKED)
@@ -382,7 +383,14 @@ rfc_direct_fallback=(n:CRWord name:CRWord decls:array<int64> expected:CRWord):>C
 # ident with no cd_fast_mask special bits (including exact_family_name) and aux2 == 0.
 # Returns -1 without side effects if pre-check conditions miss; once xe_untyped runs on
 # arguments, any rejection falls through to rfc_direct_fallback so xe_untyped never runs twice.
-rfc_direct_fast=(n:CRWord name:CRWord decl:CRWord n_args:CRWord expected:CRWord):>CRWord=>$unsafe {
+rfc_direct_fast=(n:CRWord name:CRWord decl:CRWord n_args:CRWord expected:CRWord):>CRWord=>{
+    let decls_mark=mut_widen_decls.length
+    let places_mark=mut_widen_places.length
+    let r=rfc_direct_fast_inner(n name decl n_args expected)
+    if r >=? 0 and mut_widen_places.length >? places_mark {return mut_widen_wrap(n decls_mark places_mark r)}
+    r
+}
+rfc_direct_fast_inner=(n:CRWord name:CRWord decl:CRWord n_args:CRWord expected:CRWord):>CRWord=>$unsafe {
     if name >=? rfc_dim_n {rfc_sync_dim_ids()}
     if rfc_dim_any and (name =? rfc_id_zeros or name =? rfc_id_ones or name =? rfc_id_rand or name =? rfc_id_randn or name =? rfc_id_eye) {return -1}
     if member_record >=? 0 or call_targs.length >? 0 {return -1}
@@ -579,7 +587,15 @@ rfc_direct_fast=(n:CRWord name:CRWord decl:CRWord n_args:CRWord expected:CRWord)
     result_type
 }
 
-resolve_fn_call=(n:CRWord name:CRWord decls:array<int64> args:array<int64> expected:CRWord closure:CRWord=0 ufcs:bool=false):>CRWord=>$unsafe {
+resolve_fn_call=(n:CRWord name:CRWord decls:array<int64> args:array<int64> expected:CRWord closure:CRWord=0 ufcs:bool=false):>CRWord=>{
+    let decls_mark=mut_widen_decls.length
+    let places_mark=mut_widen_places.length
+    let r=resolve_fn_call_inner(n name decls args expected closure ufcs)
+    # (arguments `@x` passed for a refined mutable parameter: copied in and out, mut_widen.dewy)
+    if mut_widen_places.length >? places_mark {return mut_widen_wrap(n decls_mark places_mark r)}
+    r
+}
+resolve_fn_call_inner=(n:CRWord name:CRWord decls:array<int64> args:array<int64> expected:CRWord closure:CRWord=0 ufcs:bool=false):>CRWord=>$unsafe {
     let n_args=CRWord(args.length)
     if decls.length >? 1 and closure =? 0 and n_args >? 0 and (refine_active or cd_str_sets_any or not cd_fast_member_ok) {
         let dispatched=call_value_dispatch(n name decls args expected)

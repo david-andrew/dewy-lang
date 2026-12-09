@@ -83,6 +83,12 @@ def build_leaf_driver(compiler, release, driver, extra_stems=(), doubles=None, j
             'open_error_admit_type=(f:int64 t:int64):>void=>{}\n'
             'resolve_error_row=(lhs:int64 row:int64 at:int64):>int64=>0\n'
             'error_message_value=(n:int64 arg:int64 expected:int64):>int64=>0\n')
+    # These isolated resolver drivers have no passing of `@x` for a refined mutable parameter.
+    if 'main.jo' not in jo_doubles and 'mut_widen' not in stems:
+        jo_doubles.setdefault('mut_widen.dewy',
+            'mut_widen_eligible=(a:int64 pt:int64 storage:int64):>bool=>false\n'
+            'mut_widen_apply=(a:int64 pt:int64):>void=>{}\n'
+            'mut_widen_wrap=(n:int64 decls_mark:int64 places_mark:int64 r:int64):>int64=>r\n')
     # These isolated leaves have no inferred list declarations. The complete
     # compiler exercises local and global rechecking in the inference tests.
     if 'main.jo' not in jo_doubles:

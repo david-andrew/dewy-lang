@@ -11,7 +11,7 @@ from p"@lib/core/os.jo" import (eprint)
 from p"@lib/core/str.jo" import (ends_with split starts_with)
 from p"ast.jo" import (NF_FLOW_RETURNS NF_GENERIC NF_INCLUSIVE NF_LIB_INDEX NF_RDONLY has_flag kid kid_c kid_d kids nkids nodes rest_bundles)
 from p"check.jo" import (FK_LAMBDA LF_VALUECAP LF_MUTPARAM LF_PARAM LF_VALUEPARAM decl_infos fns globals index_update_sources locals)
-from p"checker_state.dewy" import (iu_maybe_source)
+from p"checker_state.dewy" import (iu_maybe_source mut_widen_inits)
 from p"checker_decl_slots.dewy" import (decl_info)
 from p"effect_contracts.dewy" import (callable_contract effect_subst)
 from p"effect_types.dewy" import (EffectAtom)
@@ -2152,7 +2152,10 @@ wit_refinement=(n:WitWord t:WitWord atom:RefAtom self:WitWord a:WitWord b:WitWor
     # (an argument's contract names the call that needs it: `g(x)`)
     let call=if relation =? "" or deferring {""} else {wit_call_text(wit_call_holding(n) 0)}
     let what=if relation =? "" {"refinement"} else if call not=? "" {"refinement `{relation}` for `{call}`"} else {"refinement `{relation}`"}
-    wit_unknown(n fact_bound(s self) what contract relation bare=relation not=? "")
+    # (`@x` for a mutable `T<R>` parameter, x a plain `T`: x needs R at the call)
+    let declare=""
+    if not deferring and mut_widen_inits.length >? 0 and mut_widen_inits.has(n) {declare="declare `{shown}` as `{dt(mut_widen_inits[n])}` where it is made, so that everything written to it is checked against that"}
+    wit_unknown(n fact_bound(s self) what contract relation bare=relation not=? "" also=declare)
 }
 # A conversion that may overflow, said by what the value could be, not by
 # the limit's digits: "`sum` fits in int64: it could be larger than

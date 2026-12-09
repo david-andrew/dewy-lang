@@ -1,0 +1,40 @@
+# quick
+# `@x` for `@p:int64<(>=? 0)>`, x a plain int64: x satisfies the contract now, the callee keeps it on
+# what it writes, and so x satisfies it after the call, until x's next write.
+Cursor:type=[pos:int64 name:string]
+
+next_byte=(data:array<uint8> @pos:int64<(>=? 0)>):>uint8|none=>{
+    if pos >=? data.length return none
+    let b=data[pos]
+    pos += 1
+    b
+}
+skip=(@pos:int64<(>=? 0) (<=? 100)> by:int64<(>=? 0) (<=? 100)>):>void=>{
+    if pos + by <=? 100 {pos += by}
+}
+read_all=(data:array<uint8>):>int=>{
+    let pos:int64 = 0
+    let total:int = 0
+    loop pos <? data.length {
+        let b=next_byte(data @pos) ?? 0
+        total += b
+    }
+    total
+}
+main=()=>{
+    let data:array<uint8> = [10 20 30 40]
+    printl(read_all(data))
+    let x:int64 = 3
+    skip(@x 4)
+    skip(@x 200 - 150)
+    printl(x)
+    let table:array<int64> = [1 2 3 4 5 6 7 8 9 10 11 12 13 14 15]
+    if x <? table.length {printl(table[x])}
+    # (after the call x is known to be at least 0: the index lower bound needs no check)
+    let c=Cursor[2 "c"]
+    let first=next_byte(data @c.pos)
+    printl"{first} {c.pos} {c.name}"
+    let y:int64 = 98
+    skip(@y 5)
+    printl(y)
+}

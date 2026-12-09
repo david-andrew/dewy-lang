@@ -35,6 +35,7 @@ from p"checks_thin.dewy" import (resolve_type)
 from p"rational_types.dewy" import (bundled_rational_type bundled_word_rational_type)
 from p"unit_rare.dewy" import (time_constant_duration)
 from p"checker_state.dewy" import (cac_fast_ready psite_pause psite_resume)
+from p"mut_widen.dewy" import (mut_widen_apply mut_widen_eligible)
 from p"unit_ops.dewy" import (quantity_constant_fits quantity_int_promotes)
 from p"effects.jo" import (effects_active)
 from p"checker_expr.dewy" import (check_expr lookup)
@@ -921,7 +922,10 @@ arg_finish_rest=(a:CVWord pt:CVWord is_mut:bool):>void=>$unsafe {
         cached_storage=storage
         if storage not=? pt and not type_eq(storage pt) and (ref_storage_contract(storage) or ref_storage_contract(pt)) and not ref_self_direct_place(a) {
             if is_total_dict(storage) and type_eq(CVWord(types.ptr[prune(storage)].elem) pt) {call_argument_error(5 a storage)}
-            call_argument_error(1 a pt)
+            if not mut_widen_eligible(a pt storage) {call_argument_error(1 a pt)}
+            # (`@x` for `@p:T<R>`, x a plain `T`: x satisfies R now, and the callee keeps R on what it writes)
+            mut_widen_apply(a pt)
+            cached_storage=pt
         }
     }
     if is_mut and not has_flag(a NF_MUT) and files.ptr[pos_file(nodes.ptr[a].pos)].is_dewy {call_argument_error(2 a pt)}

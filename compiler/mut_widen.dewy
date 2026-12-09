@@ -1,0 +1,98 @@
+$runtime_checks
+# Passing `@x` for a parameter `@p:T<R>` where `x` is a plain `T`: the borrow is exclusive and
+# the callee keeps `R` on every write, so the call is read as `let tmp:T<R> = x` (an obligation:
+# `x` satisfies `R` now), the call on `@tmp`, then `x = tmp` (so `R` holds of `x` until its next
+# write). Only for a scalar `x` named directly or through fields, where the copy costs nothing.
+from p"checked_expression_nodes.dewy" import (capture_value mk_ident_local type_node_of)
+from p"map_entry_places.dewy" import (copy_place)
+from p"checks_builders.dewy" import (bc_block bc_stmt)
+from p"checks_thin.dewy" import (check_assign check_vardecl)
+from p"parser_ops.dewy" import (lx_assign)
+from p"util.jo" import (intern)
+from p"checker_state.dewy" import (mut_widen_off mut_widen_serial mut_widen_decls mut_widen_inits mut_widen_places psite_move)
+from p"check.jo" import (LF_ALIAS locals)
+from p"ast.jo" import (NF_AT NF_CHECKED NF_MUT add_flag mk nodes)
+from p"types.jo" import (T_VOID prune tkind type_eq types)
+from p"refine.jo" import (refine_active)
+from p"refine_metadata.dewy" import (representation_type)
+
+MutWidenWord:type=int64<overflow='wrap'>
+
+# Whether argument a (a place of storage type `storage`, wanted as the contract type pt) is
+# such a plain scalar variable. O(path length).
+mut_widen_eligible=(a:MutWidenWord pt:MutWidenWord storage:MutWidenWord):>bool=>$unsafe {
+    if not refine_active or mut_widen_off >? 0 or types.ptr[pt].kind not=? 'refined' {return false}
+    let base=representation_type(pt)
+    let bk=tkind(base)
+    if bk not=? 'int_' and bk not=? 'float_' and bk not=? 'bool_' {return false}
+    if not type_eq(prune(storage) prune(base)) {return false}
+    let e=a
+    loop nodes.ptr[e].kind =? 'field' and nodes.ptr[e].b =? 0 {e=MutWidenWord(nodes.ptr[e].a)}
+    if nodes.ptr[e].kind not=? 'ident' or nodes.ptr[e].aux not=? int32(1) {return false}
+    MutWidenWord(locals.ptr[MutWidenWord(nodes.ptr[e].sym)].flags) & LF_ALIAS =? 0
+}
+# The copy of the place a, as a value and not a borrow.
+mut_widen_copy=(a:MutWidenWord):>MutWidenWord=>$unsafe {
+    let c=copy_place(a)
+    nodes.ptr[c].flags=int32<overflow='wrap'>(MutWidenWord(nodes.ptr[c].flags) & ~(MutWidenWord(NF_MUT) | MutWidenWord(NF_AT)))
+    c
+}
+# Declare the temporary holding init (already converted to the contract type pt) and remember
+# the place to write it back to: the identifier standing for it in the call.
+mut_widen_bind=(init:MutWidenWord pt:MutWidenWord place:MutWidenWord):>MutWidenWord=>$unsafe {
+    let pos=nodes.ptr[init].pos
+    let binding=mk('vardecl' pos)
+    mut_widen_serial += 1
+    nodes[binding].name=int32(intern("$widened{mut_widen_serial}"))
+    nodes[binding].a=int32(type_node_of(pt pos))
+    nodes[binding].b=int32(init)
+    check_vardecl(binding)
+    let local=MutWidenWord(nodes[binding].sym)
+    mut_widen_decls.push(binding)
+    mut_widen_inits[init]=pt
+    mut_widen_places.push(place)
+    mut_widen_places.push(local)
+    mk_ident_local(local pos)
+}
+# Pass the temporary of contract type pt for argument a in its place: a copy of `a` converted to
+# pt starts it, and the place is written back from it after the call.
+mut_widen_apply=(a:MutWidenWord pt:MutWidenWord):>void=>$unsafe {
+    let init=mut_widen_copy(a)
+    let place=mut_widen_copy(a)
+    let ident=mut_widen_bind(init pt place)
+    let written=nodes.ptr[a].flags
+    nodes.ptr[a]=nodes.ptr[ident]
+    nodes.ptr[a].flags=nodes.ptr[ident].flags | (written & int32<overflow='wrap'>(MutWidenWord(NF_MUT) | MutWidenWord(NF_AT)))
+}
+# Finish call n (its result type r) whose arguments were widened since the marks: the
+# temporaries, the call, then each written back to its place, and the call's value.
+mut_widen_wrap=(n:MutWidenWord decls_mark:MutWidenWord places_mark:MutWidenWord r:MutWidenWord):>MutWidenWord=>$unsafe {
+    let pos=nodes.ptr[n].pos
+    let before:array<int64>=[]
+    loop i in [decls_mark..MutWidenWord(mut_widen_decls.length)) {before.push(mut_widen_decls[i])}
+    let operation=nodes.length
+    nodes.push(nodes.ptr[n])
+    psite_move(n operation)
+    add_flag(operation NF_CHECKED)
+    let result:MutWidenWord=0
+    if r not=? T_VOID {result=capture_value(operation r @before)}
+    else {before.push(bc_stmt(operation pos))}
+    let i=places_mark
+    loop i <? MutWidenWord(mut_widen_places.length) {
+        let held=mk_ident_local(mut_widen_places[i + 1] pos)
+        # (read as the plain value it holds, as `x = tmp` is: the contract is the storage's)
+        nodes.ptr[held].type=int32(representation_type(MutWidenWord(locals.ptr[mut_widen_places[i + 1]].type)))
+        let assigned=lx_assign(mut_widen_places[i] 'assign' held pos)
+        before.push(check_assign(assigned))
+        i += 2
+    }
+    if result not=? 0 {before.push(bc_stmt(result pos))}
+    mut_widen_decls.truncate(decls_mark)
+    mut_widen_places.truncate(places_mark)
+    let block=bc_block(before pos)
+    nodes.ptr[n]=nodes.ptr[block]
+    nodes.ptr[n].type=int32(r)
+    if r not=? T_VOID {nodes.ptr[n].aux=1}
+    add_flag(n NF_CHECKED)
+    r
+}
