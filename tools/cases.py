@@ -968,15 +968,19 @@ def clean_environment() -> dict:
     return dict(headless({key: value for key, value in os.environ.items() if not key.startswith('DEWY_')}))
 
 
-def start_container(target: str, scratch: Path) -> str | None:
-    """The target's container for this run, mounting its scratch and program run directories."""
+def start_container(target: str, scratch: Path, root: Path = CASES) -> str | None:
+    """The target's container for this run, mounting its scratch and program run directories, and
+    the repository (and the cases' root): a relative path literal starts at its source file's
+    folder (LANGUAGE.md, "Files, paths and processes"), so cases read and write there."""
     podman = shutil.which('podman')
     image = CROSS_IMAGES[target][0]
     if podman is None or subprocess.run([podman, 'image', 'exists', image], capture_output=True,
                                         timeout=60).returncode:
         return None
     name = f'dewy-cases-{target}-{os.getpid()}'
-    mounts = [scratch] + ([scratch_space.SHM] if scratch_space.SHM.is_dir() else [])
+    mounts = [scratch, ROOT] + ([scratch_space.SHM] if scratch_space.SHM.is_dir() else [])
+    if not root.resolve().is_relative_to(ROOT):
+        mounts.append(root.resolve())
     started = subprocess.run([podman, 'run', '-d', '--rm', '--name', name, '--security-opt', 'label=disable',
                               *[arg for path in mounts for arg in ('-v', f'{path}:{path}')],
                               image, 'sleep', 'infinity'], capture_output=True, text=True, timeout=120)
@@ -997,7 +1001,7 @@ def run(compiler: Path, cases: list[Case], *, workers: int = 2, update: bool = F
     scratch = Path(tempfile.mkdtemp(prefix='dewy-cases-'))
     runner = Runner(compiler, scratch, clean_environment(), node, target)
     if target is not None:
-        runner.container = start_container(target, scratch)
+        runner.container = start_container(target, scratch, root)
         if runner.container is None and (target != 'aarch64-linux' or shutil.which('qemu-aarch64') is None):
             print(f'cases: --target {target} needs podman and {CROSS_IMAGES[target][0]}'
                   + (', or qemu-aarch64' if target == 'aarch64-linux' else ''), file=sys.stderr)
