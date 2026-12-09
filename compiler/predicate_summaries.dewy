@@ -165,6 +165,42 @@ fact_predicate_pure=(n:PredicateWord @budget:PredicateWord):>bool=>$unsafe {
     }
 }
 
+let fact_predicate_highwater:PredicateWord=1
+
+fact_predicate_inline=(root:PredicateWord args:array<int64> @budget:PredicateWord):>PredicateWord=>{
+    if root <=? 0 or budget <=? 0 {return 0}
+    budget -= 1
+    let term=fact_predicate_nodes[root]
+    if term.true_only or term.capture >? 0 or term.map_get {return 0}
+    if term.parameter >=? 0 {return if term.parameter <? args.length {args[term.parameter]} else {0}}
+    let copy=term
+    if term.a >? 0 {
+        copy.a=fact_predicate_inline(term.a args @budget)
+        if copy.a =? 0 {return 0}
+    }
+    if term.b >? 0 {
+        copy.b=fact_predicate_inline(term.b args @budget)
+        if copy.b =? 0 {return 0}
+    }
+    fact_predicate_nodes.push(copy)
+    fact_predicate_nodes.length - 1
+}
+
+fact_predicate_inline_call=(n:PredicateWord scope:dict<int64 int64> @budget:PredicateWord):>PredicateWord=>$unsafe {
+    if nodes.ptr[n].aux not=? int32(0) or nodes.ptr[n].sym <=? 0 or fact_type(ntype(n)) not=? T_BOOL {return 0}
+    let callee=PredicateWord(nodes.ptr[n].sym)
+    if callee <=? 0 or callee >=? fns.length or fns.ptr[callee].caps.length not=? 0 or nkids(n) not=? fns.ptr[callee].params.length {return 0}
+    let sub=fact_predicate_summary(callee)
+    if sub <=? 0 {return 0}
+    let args:array<int64>=[]
+    loop i in [0..nkids(n)) {
+        let av=fact_predicate_tree(kid(n i) scope @budget)
+        if av =? 0 {return 0}
+        args.push(av)
+    }
+    fact_predicate_inline(sub args @budget)
+}
+
 fact_predicate_tree=(n:PredicateWord scope:dict<int64 int64> @budget:PredicateWord):>PredicateWord=>$unsafe {
     if n <=? 0 or budget <=? 0 {return 0}
     budget -= 1
@@ -265,32 +301,33 @@ fact_predicate_tree=(n:PredicateWord scope:dict<int64 int64> @budget:PredicateWo
         term.a=fact_predicate_tree(kid(n 0) scope @budget)
         if term.a =? 0 {return 0}
     }
-    else if k =? 'call' and nodes.ptr[n].aux =? int32(0) and nkids(n) =? 1 {
-        let nd=fact_nd_call(n)
-        if nd =? 100 or nd =? 101 {
-            term.nd_dim=true
-            term.a=fact_predicate_tree(kid(n 0) scope @budget)
-            if term.a =? 0 {return 0}
-            fact_predicate_nodes.push(FactPredicate(literal=if nd =? 100 {0} else {1}))
-            term.b=fact_predicate_nodes.length - 1
-        } else {return 0}
-    }
-    else if k =? 'call' and nodes.ptr[n].aux =? int32(0) and nkids(n) =? 2 {
-        let nd=fact_nd_call(n)
-        if nd =? 6 {
-            term.nd_dim=true
-            term.a=fact_predicate_tree(kid(n 0) scope @budget)
-            term.b=fact_predicate_tree(kid(n 1) scope @budget)
-            if term.a =? 0 or term.b =? 0 {return 0}
-        } else {
-            let mc=fact_map_call(n)
-            if (mc =? 1 or (mc =? 6 and fact_map_optional(n))) and fact_map_builtin_key(representation_type(ntype(kid(n 1)))) {
-                if mc =? 1 {term.map_has=true} else {term.map_get=true}
+    else if k =? 'call' and nodes.ptr[n].aux =? int32(0) {
+        if nkids(n) =? 1 {
+            let nd=fact_nd_call(n)
+            if nd =? 100 or nd =? 101 {
+                term.nd_dim=true
+                term.a=fact_predicate_tree(kid(n 0) scope @budget)
+                if term.a =? 0 {return 0}
+                fact_predicate_nodes.push(FactPredicate(literal=if nd =? 100 {0} else {1}))
+                term.b=fact_predicate_nodes.length - 1
+            } else {return fact_predicate_inline_call(n scope @budget)}
+        } else if nkids(n) =? 2 {
+            let nd=fact_nd_call(n)
+            if nd =? 6 {
+                term.nd_dim=true
                 term.a=fact_predicate_tree(kid(n 0) scope @budget)
                 term.b=fact_predicate_tree(kid(n 1) scope @budget)
                 if term.a =? 0 or term.b =? 0 {return 0}
-            } else {return 0}
-        }
+            } else {
+                let mc=fact_map_call(n)
+                if (mc =? 1 or (mc =? 6 and fact_map_optional(n))) and fact_map_builtin_key(representation_type(ntype(kid(n 1)))) {
+                    if mc =? 1 {term.map_has=true} else {term.map_get=true}
+                    term.a=fact_predicate_tree(kid(n 0) scope @budget)
+                    term.b=fact_predicate_tree(kid(n 1) scope @budget)
+                    if term.a =? 0 or term.b =? 0 {return 0}
+                } else {return fact_predicate_inline_call(n scope @budget)}
+            }
+        } else {return fact_predicate_inline_call(n scope @budget)}
     }
     else if k =? 'index' and nodes.ptr[n].b not=? 0 {
         let t=fact_type(ntype(PredicateWord(nodes.ptr[n].a)))
@@ -360,12 +397,13 @@ fact_predicate_summary=(f:PredicateWord):>PredicateWord=>$unsafe {
     if f <=? 0 or f >=? fns.length or fns.ptr[f].state not=? 2 {return 0}
     fact_predicates[f]=0
     if fns.ptr[f].body =? 0 or fns.ptr[f].kind =? FK_INIT {return 0}
+    if fact_predicate_nodes.length <=? 1 {fact_predicate_highwater=1}
     let start=fact_predicate_nodes.length
     let scope=dict<int64 int64>()
     loop i in [0..fns.ptr[f].params.length) {
         let l=fns.ptr[f].params[i]
         if PredicateWord(locals.ptr[l].flags) & LF_MUTPARAM not=? 0 {
-            fact_predicate_nodes.truncate(start)
+            fact_predicate_nodes.truncate(max(start fact_predicate_highwater))
             return 0
         }
         fact_predicate_nodes.push(FactPredicate(parameter=i))
@@ -375,7 +413,7 @@ fact_predicate_summary=(f:PredicateWord):>PredicateWord=>$unsafe {
         let inn=PredicateWord(cap.inner)
         let outer=PredicateWord(cap.outer)
         if inn <=? 0 or outer <=? 0 or PredicateWord(locals.ptr[inn].flags) & (LF_ASSIGNED | LF_SHARED | LF_ADDR | LF_EXPOSED) not=? 0 or PredicateWord(locals.ptr[outer].flags) & PF_IMMUT_MASK not=? 0 {
-            fact_predicate_nodes.truncate(start)
+            fact_predicate_nodes.truncate(max(start fact_predicate_highwater))
             return 0
         }
         fact_predicate_nodes.push(FactPredicate(capture=outer))
@@ -389,7 +427,8 @@ fact_predicate_summary=(f:PredicateWord):>PredicateWord=>$unsafe {
     # The syntax walk is bounded at 64 nodes; footprint work is cached per
     # body/type by facts_forgets, with indexed lookups on later demands.
     if root not=? 0 and ownership_fact_cleanup and fact_drop_pending(f) {root=0}
-    if root =? 0 {fact_predicate_nodes.truncate(start)}
+    if root =? 0 {fact_predicate_nodes.truncate(max(start fact_predicate_highwater))}
+    else if fact_predicate_nodes.length >? fact_predicate_highwater {fact_predicate_highwater=fact_predicate_nodes.length}
     fact_predicates[f]=root
     root
 }

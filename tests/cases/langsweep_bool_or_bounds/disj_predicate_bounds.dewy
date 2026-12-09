@@ -1,0 +1,28 @@
+# Disjunctive boolean predicate helpers (including nested calls) propagate
+# the joined interval bounds of their arms to callers.
+
+is_digit_b = (b:uint8):>bool => b >=? b'0' and b <=? b'9'
+is_ident_start = (b:uint8):>bool => (b >=? b'A' and b <=? b'Z') or (b >=? b'a' and b <=? b'z') or b =? b'_'
+is_ident_cont = (b:uint8):>bool => is_ident_start(b) or is_digit_b(b)
+in_small_bands = (x:int64):>bool => (x >=? 0 and x <=? 2) or (x >=? 4 and x <=? 6)
+
+slice_from_ident = (s:string i:int64):>string => {
+    let bytes = s as array<uint8>
+    if i >=? 0 and i <? bytes.length and is_ident_start(bytes[i]) {
+        return s.byte_slice(i bytes.length)
+    }
+    if i >=? 0 and i <? bytes.length and is_ident_cont(bytes[i]) {
+        return s.byte_slice(i bytes.length)
+    }
+    ""
+}
+
+pick_band = (xs:array<int64 length=8> i:int64):>int64 => {
+    if in_small_bands(i) { return xs[i] }
+    -1
+}
+
+main = ():>void => {
+    printl"{slice_from_ident("hello" 0)} {slice_from_ident("9ok" 0)}"
+    printl"{pick_band([10 20 30 40 50 60 70 80] 5)}"
+}

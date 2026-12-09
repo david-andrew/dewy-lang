@@ -1705,6 +1705,154 @@ fact_assume_wide=(@s:FactState op:Tok a:CompareWord b:CompareWord @x:FactBound @
     x.wide or y.wide
 }
 
+fact_disj_target=(@s:FactState v:CompareWord @budget:CompareWord):>CompareWord=>$unsafe {
+    if v <=? 0 or budget <=? 0 {return 0}
+    budget -= 1
+    let tp=fact_terms.ptr + v
+    let op=tp[0].op
+    if op =? 'kw_or' or op =? 'kw_and' {
+        let r=fact_disj_target(@s CompareWord(tp[0].a) @budget)
+        return if r >? 0 {r} else {fact_disj_target(@s CompareWord(tp[0].b) @budget)}
+    }
+    if op =? 'kw_not' {return fact_disj_target(@s CompareWord(tp[0].a) @budget)}
+    if not fact_comparison(op) {return 0}
+    let a=CompareWord(tp[0].a)
+    let b=CompareWord(tp[0].b)
+    if a >? 0 {
+        let ba=fact_bound_ref(@s a)
+        if not ba.wide and ba.lo <? ba.hi {return a}
+    }
+    if b >? 0 {
+        let bb=fact_bound_ref(@s b)
+        if not bb.wide and bb.lo <? bb.hi {return b}
+    }
+    0
+}
+
+# Pure single-term interval extraction over a boolean predicate tree.
+# Zero FactState copies, O(nodes <= 32). Returns 1 constrained, 0 unconstrained, -1 dead.
+fact_disj_interval=(@s:FactState v:CompareWord truth:bool target:CompareWord cur:FactBound @lo:CompareWord @hi:CompareWord @nz:bool @budget:CompareWord):>CompareWord=>$unsafe {
+    if v <=? 0 or budget <=? 0 {return 0}
+    budget -= 1
+    let tp=fact_terms.ptr + v
+    let t_op=tp[0].op
+    let t_a=CompareWord(tp[0].a)
+    let t_b=CompareWord(tp[0].b)
+    if t_op =? 'kw_not' {
+        return fact_disj_interval(@s t_a not truth target cur @lo @hi @nz @budget)
+    }
+    if t_op =? 'kw_and' and truth or t_op =? 'kw_or' and not truth {
+        let lo1:CompareWord=cur.lo
+        let hi1:CompareWord=cur.hi
+        let nz1=cur.nz
+        let r1=fact_disj_interval(@s t_a truth target cur @lo1 @hi1 @nz1 @budget)
+        if r1 <? 0 {return -1}
+        let lo2:CompareWord=cur.lo
+        let hi2:CompareWord=cur.hi
+        let nz2=cur.nz
+        let r2=fact_disj_interval(@s t_b truth target cur @lo2 @hi2 @nz2 @budget)
+        if r2 <? 0 {return -1}
+        if r1 =? 0 and r2 =? 0 {return 0}
+        let nlo=if r1 =? 0 {lo2} else if r2 =? 0 {lo1} else if lo1 >? lo2 {lo1} else {lo2}
+        let nhi=if r1 =? 0 {hi2} else if r2 =? 0 {hi1} else if hi1 <? hi2 {hi1} else {hi2}
+        let nnz=(if r1 >? 0 {nz1} else {false}) or (if r2 >? 0 {nz2} else {false}) or nlo >? 0 or nhi <? 0
+        if nlo >? nhi or nlo =? 0 and nhi =? 0 and nnz {return -1}
+        lo=nlo
+        hi=nhi
+        nz=nnz
+        return 1
+    }
+    if t_op =? 'kw_or' and truth or t_op =? 'kw_and' and not truth {
+        let lo1:CompareWord=cur.lo
+        let hi1:CompareWord=cur.hi
+        let nz1=cur.nz
+        let r1=fact_disj_interval(@s t_a truth target cur @lo1 @hi1 @nz1 @budget)
+        let lo2:CompareWord=cur.lo
+        let hi2:CompareWord=cur.hi
+        let nz2=cur.nz
+        let r2=fact_disj_interval(@s t_b truth target cur @lo2 @hi2 @nz2 @budget)
+        if r1 <? 0 and r2 <? 0 {return -1}
+        if r1 <? 0 {
+            if r2 =? 0 {return 0}
+            lo=lo2; hi=hi2; nz=nz2
+            return 1
+        }
+        if r2 <? 0 {
+            if r1 =? 0 {return 0}
+            lo=lo1; hi=hi1; nz=nz1
+            return 1
+        }
+        if r1 =? 0 or r2 =? 0 {return 0}
+        lo=if lo1 <? lo2 {lo1} else {lo2}
+        hi=if hi1 >? hi2 {hi1} else {hi2}
+        nz=nz1 and nz2 or lo >? 0 or hi <? 0
+        return 1
+    }
+    if not fact_comparison(t_op) {return 0}
+    let op=if truth {t_op} else {fact_inverse(t_op)}
+    let other:CompareWord=0
+    if t_a =? target {other=t_b}
+    else if t_b =? target {
+        other=t_a
+        if op =? 'lt' {op='gt'}
+        else if op =? 'le' {op='ge'}
+        else if op =? 'gt' {op='lt'}
+        else if op =? 'ge' {op='le'}
+    } else {return 0}
+    let ob=fact_bound_ref(@s other)
+    if ob.wide {return 0}
+    let nlo:CompareWord=cur.lo
+    let nhi:CompareWord=cur.hi
+    let nnz=cur.nz
+    if op =? 'eq' {
+        if ob.lo >? nlo {nlo=ob.lo}
+        if ob.hi <? nhi {nhi=ob.hi}
+        if ob.nz {nnz=true}
+    } else if op =? 'ne' {
+        if ob.lo =? 0 and ob.hi =? 0 {nnz=true}
+        if ob.lo =? ob.hi {
+            if ob.lo =? nlo and nlo <? FACT_MAX {nlo += 1}
+            if ob.hi =? nhi and nhi >? FACT_MIN {nhi -= 1}
+        }
+    } else if op =? 'lt' {
+        if ob.hi <=? FACT_MIN {return -1}
+        let lim=ob.hi - 1
+        if lim <? nhi {nhi=lim}
+    } else if op =? 'le' {
+        if ob.hi <? nhi {nhi=ob.hi}
+    } else if op =? 'gt' {
+        if ob.lo >=? FACT_MAX {return -1}
+        let lim=ob.lo + 1
+        if lim >? nlo {nlo=lim}
+    } else if op =? 'ge' {
+        if ob.lo >? nlo {nlo=ob.lo}
+    }
+    nnz=nnz or nlo >? 0 or nhi <? 0
+    if nlo >? nhi or nlo =? 0 and nhi =? 0 and nnz {return -1}
+    if nlo =? cur.lo and nhi =? cur.hi and nnz =? cur.nz {return 0}
+    lo=nlo
+    hi=nhi
+    nz=nnz
+    1
+}
+
+fact_assume_disj=(@s:FactState v:CompareWord):>void=>$unsafe {
+    let tbudget:CompareWord=16
+    let target=fact_disj_target(@s v @tbudget)
+    if target <=? 0 {return}
+    let cur=fact_bound_ref(@s target)
+    if cur.wide {return}
+    let lo:CompareWord=cur.lo
+    let hi:CompareWord=cur.hi
+    let nz=cur.nz
+    let budget:CompareWord=32
+    let r=fact_disj_interval(@s v true target cur @lo @hi @nz @budget)
+    if r <? 0 {s.live=false; return}
+    if r >? 0 and (lo >? cur.lo or hi <? cur.hi or nz and not cur.nz) {
+        fact_set_bound(@s target FactBound(lo hi nz false cur.reason cur.witness))
+    }
+}
+
 fact_assume=(@s:FactState v:CompareWord truth:bool known0:CompareWord=-2):>void=>$unsafe {
     if v =? 0 or not s.live {return}
     let known:CompareWord=if known0 >=? -1 {known0} else {fact_truth_ref(@s v)}
@@ -1718,6 +1866,10 @@ fact_assume=(@s:FactState v:CompareWord truth:bool known0:CompareWord=-2):>void=
     if t_op =? 'kw_and' and truth or t_op =? 'kw_or' and not truth {
         fact_assume(@s t_a truth)
         fact_assume(@s t_b truth)
+        return
+    }
+    if t_op =? 'kw_or' and truth {
+        fact_assume_disj(@s v)
         return
     }
     if t_op =? 'kw_not' {
