@@ -2909,6 +2909,22 @@ Your D3c: a non-waiting `mpmc` attempt that collides with another task returns `
 
 Also found: the library `Mutex` sleeps 1 ms when contended, which made it 10× slower than a spinning lock on the 4-core benchmark; that is being fixed as a performance bug. Dogfooded: 12 programs (a cache with background refresh, a phased stencil, a rate-limited crawler, a connection pool, pub/sub with slow consumers, a bounded worker pool, …), 60 of 60 marks at 5; the three written only with existing constructs compile and run today. Design, measurements and cold read: [proposals/concurrency-library/round1.md](proposals/concurrency-library/round1.md).
 
+### D76. A type name in an object pattern: `EAdd[left right]`
+
+```dewy
+Expr:type = EAdd | EMul | ENeg            # EAdd and EMul both have [left:int right:int]
+
+eval = (e:Expr):>int => match e {
+    EAdd[left right] => left + right      # proposed: the type and its fields in one arm
+    EMul[left right] => left * right
+    [operand] => -operand                 # today: fields alone pick the member when they're unique
+}
+```
+
+A match arm can already pick a union member by its fields alone, `[op:"+" left right] => …`, when only one member has those fields. When two members share their field names, as many syntax-tree and message types do, today's arm is `a:EAdd => a.left + a.right`, and the plain `[left right]` pattern gives "several members of EAdd | EMul have the fields this pattern names". This lets a type name come before an object pattern, mirroring how the value is built (`EAdd[left=1 right=2]`). Fields inside follow the existing pattern spelling (`op:"+"`, not `op="+"`), and nested patterns compose (`EAdd[left:EInt[value:0] right]`).
+
+- **Rec:** yes. It came from a sweep of seven language tools written in Dewy (lexer, parser, interpreter, VM, formatter, type checker), where this was the one place Rust and OCaml read clearly shorter. **Reversible:** yes. **Not yet dogfooded or tested cold** beyond that sweep; it's a pattern form, not a new name.
+
 ---
 
 ## P4: open-ended
