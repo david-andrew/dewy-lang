@@ -9,7 +9,7 @@ from p"set_type_queries.dewy" import (is_dewy_set_type)
 from p"checks_thin_expr.dewy" import (is_gpu_array is_gpu_buffer is_map_type nd_elem)
 from p"facts.jo" import (FACT_CAP FACT_CLAMPED FACT_ELEMENT_ASCII FACT_ELEMENT_AT_MOST FACT_ELEMENT_BELOW FACT_ELEMENT_COPY FACT_ELEMENT_GROUPS FACT_ELEMENT_LENGTH FACT_ELEMENT_LENGTH_AT_MOST FACT_ELEMENT_MATCH_VIEW FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_SOURCE FACT_ELEMENT_SUPERSET FACT_ELEMENT_VALUE FACT_LENGTHS_SOURCE FACT_SELF_INDEX FactProjection FactState fact_gpu_file fact_gpu_files_seen fact_hull_owner fact_name_count fact_name_first fact_name_gpu_atomics fact_name_gpu_read fact_name_gpu_write fact_name_graphemes fact_name_last fact_name_least fact_name_len fact_name_max_by fact_name_min_by fact_name_most fact_name_peek fact_name_peek_priority fact_name_push fact_name_sorted fact_name_sorted_by fact_name_sorted_with fact_name_sum fact_name_take fact_owner fact_policy fact_probe_on fact_query fact_speculating fact_terms)
 from p"facts_values.dewy" import (fact_domain fact_scalar fact_type fact_project)
-from p"facts_compare.dewy" import (fact_compare)
+from p"facts_compare.dewy" import (fact_add_fits fact_compare)
 from p"facts_lengths.dewy" import (fact_difference fact_length_max)
 from p"facts_index_writes.dewy" import (fact_constant fact_new fact_set_bound)
 from p"facts_index_writes.dewy" import (fact_add_projection)
@@ -47,6 +47,29 @@ fact_clamped=(@s:FactState count:LibraryWord at:LibraryWord=0):>LibraryWord=>{
     fact_difference(@s count size 0 at)
     if c.lo >=? 0 {fact_difference(@s size count 0 at)}
     size
+}
+# The operand and constant of an exact sum that may pass a word, `n + 1`; else the value and 0. O(1).
+fact_sum_offset=(s:FactState sum:LibraryWord):>[int64 int64]=>{
+    if sum =? 0 or not fact_bound(s sum).wide {return [sum 0]}
+    let t=fact_terms[sum]
+    if t.op not=? 'plus' and t.op not=? 'minus' or t.a =? 0 or t.b =? 0 {return [sum 0]}
+    let base=t.a
+    let k=fact_bound(s t.b)
+    if t.op =? 'plus' and (k.wide or k.lo not=? k.hi) {
+        base=t.b
+        k=fact_bound(s t.a)
+    }
+    if k.wide or k.lo not=? k.hi or k.lo =? FACT_MIN {return [sum 0]}
+    [base (if t.op =? 'minus' {-k.lo} else {k.lo})]
+}
+# size is max(0, value + offset), the length of an array that was made. O(1).
+fact_clamped_offset=(@s:FactState size:LibraryWord value:LibraryWord offset:LibraryWord at:LibraryWord):>void=>{
+    let [base inner]=fact_sum_offset(s value)
+    let x=fact_bound(s base)
+    if base =? 0 or size =? 0 or x.wide or offset =? FACT_MIN or not fact_add_fits(inner offset) {return}
+    let k=LibraryWord(inner) + offset
+    fact_difference(@s base size (-k) at)
+    if fact_add_fits(x.lo k) and LibraryWord(x.lo) + k >=? 0 {fact_difference(@s size base k at)}
 }
 # A direct call of the prelude function named name (parallel_lower.jo's test).
 fact_prelude_call=(n:LibraryWord name:string):>bool=>$unsafe {

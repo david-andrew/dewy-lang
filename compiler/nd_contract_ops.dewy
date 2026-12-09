@@ -21,7 +21,7 @@ from p"facts_projection_queries.dewy" import (fact_projection_find)
 from p"facts_arith.dewy" import (fact_arithmetic fact_fresh)
 from p"facts_changes.dewy" import (fact_change_route)
 from p"facts_forgets.dewy" import (fact_path_call_effects)
-from p"facts_library.dewy" import (fact_clamped fact_element_hull fact_refined_hull)
+from p"facts_library.dewy" import (fact_clamped fact_element_hull fact_refined_hull fact_sum_offset)
 from p"facts_guards.dewy" import (fact_precond_collecting)
 from p"facts_preconds.dewy" import (fact_precond_lift_cmp)
 from p"facts_probes.dewy" import (fact_probe_record)
@@ -946,6 +946,14 @@ fact_nd_capture=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>int64=>
             }
         } else {
             count=fact_new(@s FactBound(b.lo b.hi) FactTerm(a=v origin=n type=T_INT))
+        }
+        # A count that returned is its sum, `fill(x n+1)` (or above one below int64.min).
+        if b.wide and v not=? 0 and count not=? 0 {
+            let [base offset]=fact_sum_offset(s v)
+            if base not=? v and not fact_bound(s base).wide and offset >? FACT_MIN {
+                fact_difference(@s base count (-offset) n)
+                if b.lo >? FACT_MIN {fact_difference(@s count base offset n)}
+            }
         }
         # max(0, n) is unchanged even when a very negative n was clamped.
         # Share that projection without assuming any allocation has succeeded.
