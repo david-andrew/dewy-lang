@@ -974,19 +974,29 @@ fact_below=(s:FactState v:CompareWord b:CompareWord d:CompareWord):>bool=>{
     }
     best not=? FACT_MAX and fact_add_fits(best (-CompareWord(low.lo))) and best - CompareWord(low.lo) <=? d
 }
+# Same factor term, or two constant terms holding the same exact integer. O(1).
+fact_same_factor=(s:FactState w:CompareWord wb:FactBound c:CompareWord):>bool=>{
+    if c =? w {return true}
+    if wb.wide or wb.lo not=? wb.hi {return false}
+    let cb=fact_signed_bound(s c)
+    not cb.wide and cb.lo =? cb.hi and cb.lo =? wb.lo
+}
 # Cancel a common (or bounded) variable addend between a = y*w + x (+ x2) and
 # a retained sum u = off_b + h*w, then relate u to b: `base + r*cols + c <? buf.length`
 # from `buf.length =? base + rows*cols`, `r <? rows` and `0 <=? c <? cols`.
 # O(1) per candidate retained sum term.
-fact_product_offset_below=(s:FactState u:CompareWord b:CompareWord limit:CompareWord y:CompareWord w:CompareWord wl:CompareWord x:CompareWord x2:CompareWord):>bool=>{
+fact_product_offset_below=(s:FactState u:CompareWord b:CompareWord limit:CompareWord y:CompareWord w:CompareWord wb:FactBound wl:CompareWord x:CompareWord x2:CompareWord depth:CompareWord=0):>bool=>{
     let ut=fact_terms[u]
     if ut.op not=? 'plus' or ut.a =? 0 or ut.b =? 0 or fact_bound(s u).wide {return false}
     loop uside in [0..2) {
         let off_b:CompareWord=if uside =? 0 {ut.a} else {ut.b}
         let v:CompareWord=if uside =? 0 {ut.b} else {ut.a}
         let vt=fact_terms[v]
-        if vt.op not=? 'star' or vt.a not=? w and vt.b not=? w {continue}
-        let h:CompareWord=if vt.a =? w {vt.b} else {vt.a}
+        if vt.op not=? 'star' or vt.a =? 0 or vt.b =? 0 {continue}
+        let match_a=fact_same_factor(s w wb vt.a)
+        let match_b=not match_a and fact_same_factor(s w wb vt.b)
+        if not match_a and not match_b {continue}
+        let h:CompareWord=if match_a {vt.b} else {vt.a}
         if h =? 0 or fact_bound(s v).wide {continue}
         let dy:CompareWord=fact_gap(s y h)
         if dy =? FACT_MAX or dy >? 0 {continue}
@@ -1008,10 +1018,23 @@ fact_product_offset_below=(s:FactState u:CompareWord b:CompareWord limit:Compare
                 if CompareWord(rem_b.hi) not=? FACT_MAX and fact_add_fits(dy * wl_eff CompareWord(rem_b.hi)) {up=dy * wl_eff + CompareWord(rem_b.hi)}
                 if dy <=? -1 and drem not=? FACT_MAX and not math_word_overflow(2 dy + 1 wl_eff) and fact_add_fits((dy + 1) * wl_eff drem) {up=min(up (dy + 1) * wl_eff + drem)}
             }
-            if up =? FACT_MAX or up =? FACT_MIN or not fact_add_fits(up doff) {continue}
-            up += doff
-            if up =? FACT_MAX or up =? FACT_MIN or not fact_add_fits(limit (-up)) {continue}
-            if fact_below(s u b limit - up) {return true}
+            if up not=? FACT_MAX and up not=? FACT_MIN and fact_add_fits(up doff) {
+                let tot=up + doff
+                if tot not=? FACT_MAX and tot not=? FACT_MIN and fact_add_fits(limit (-tot)) and fact_below(s u b limit - tot) {return true}
+            }
+            # Nested strided product addend (`base + row * stride + x * k + c < len`
+            # where `x * k <= stride - k` via `width * k <= stride`): 1-level bounded check.
+            if depth <? 2 and dy <=? -1 and rem not=? 0 and fact_terms[rem].op =? 'star' and not math_word_overflow(2 dy + 1 wl_eff) {
+                let ub_gap:CompareWord=if u =? b {0} else {fact_shortest(s u b)}
+                if ub_gap not=? FACT_MAX and ub_gap not=? FACT_MIN and fact_add_fits(limit (-ub_gap)) {
+                    let rem_lim=limit - ub_gap
+                    let base_up=(dy + 1) * wl_eff
+                    if fact_add_fits(base_up doff) and fact_add_fits(rem_lim (-(base_up + doff))) {
+                        let need_drem=rem_lim - (base_up + doff)
+                        if fact_product_compare(s rem w need_drem 2) {return true}
+                    }
+                }
+            }
         }
     }
     false
@@ -1026,7 +1049,7 @@ fact_product_offset_below=(s:FactState u:CompareWord b:CompareWord limit:Compare
 # once, `(k*n + col) + j`), gets here.
 # O(active terms) per factor order, plus two bounded relaxations and 16
 # incident rows per retained product sharing w.
-fact_product_compare=(s:FactState a:CompareWord b:CompareWord limit:CompareWord):>bool=>{
+fact_product_compare=(s:FactState a:CompareWord b:CompareWord limit:CompareWord depth:CompareWord=0):>bool=>{
     if a =? 0 or b =? 0 {return false}
     let t=fact_terms[a]
     if t.a =? 0 or t.b =? 0 {return false}
@@ -1073,15 +1096,18 @@ fact_product_compare=(s:FactState a:CompareWord b:CompareWord limit:CompareWord)
             let dx:CompareWord=if x =? 0 {FACT_MAX} else if x2 =? 0 {fact_gap(s x w)} else {fact_pair_gap(s x x2 w)}
             # (x <= w + dx with x >= x.lo: w >= x.lo - dx)
             if wl <? 0 and dx not=? FACT_MAX and dx not=? FACT_MIN and CompareWord(xb.lo) not=? FACT_MIN and fact_add_fits(CompareWord(xb.lo) (-dx)) {wl=max(wl CompareWord(xb.lo) - dx)}
-            if x not=? 0 and fact_terms[b].op =? 'plus' and fact_product_offset_below(s b b limit y w wl x x2) {return true}
+            if x not=? 0 and fact_terms[b].op =? 'plus' and fact_product_offset_below(s b b limit y w wb wl x x2 depth) {return true}
             loop v in s.ids {
                 let tt=fact_terms[v]
                 if tt.op =? 'plus' {
-                    if x not=? 0 and fact_product_offset_below(s v b limit y w wl x x2) {return true}
+                    if x not=? 0 and fact_product_offset_below(s v b limit y w wb wl x x2 depth) {return true}
                     continue
                 }
-                if wl <? 0 or tt.op not=? 'star' or tt.a not=? w and tt.b not=? w {continue}
-                let h:CompareWord=if tt.a =? w {tt.b} else {tt.a}
+                if wl <? 0 or tt.op not=? 'star' or tt.a =? 0 or tt.b =? 0 {continue}
+                let match_a=fact_same_factor(s w wb tt.a)
+                let match_b=not match_a and fact_same_factor(s w wb tt.b)
+                if not match_a and not match_b {continue}
+                let h:CompareWord=if match_a {tt.b} else {tt.a}
                 if h =? 0 or fact_bound(s v).wide {continue}
                 let dy:CompareWord=fact_gap(s y h)
                 if dy =? FACT_MAX or dy >? 0 or math_word_overflow(2 dy wl) {continue}
@@ -1093,6 +1119,17 @@ fact_product_compare=(s:FactState a:CompareWord b:CompareWord limit:CompareWord)
                 }
                 if up =? FACT_MAX or up =? FACT_MIN or not fact_add_fits(limit (-up)) {continue}
                 if fact_below(s v b limit - up) {return true}
+            }
+        }
+    }
+    # Peel one constant channel/byte offset (`(base + row * stride + x * k) + c`).
+    if depth =? 0 and t.op =? 'plus' {
+        loop cside in [0..2) {
+            let base_n:CompareWord=if cside =? 0 {t.a} else {t.b}
+            let off_n:CompareWord=if cside =? 0 {t.b} else {t.a}
+            let ob=fact_signed_bound(s off_n)
+            if not ob.wide and ob.lo =? ob.hi and ob.lo not=? FACT_MIN and fact_add_fits(limit (-CompareWord(ob.lo))) {
+                if fact_product_compare(s base_n b limit - CompareWord(ob.lo) 1) {return true}
             }
         }
     }
