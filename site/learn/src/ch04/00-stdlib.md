@@ -69,7 +69,7 @@ A repeating decimal prints with its repeat in parentheses. `rational("-7/3")` re
 
 Time needs no import. `now` reads the clock, and subtracting two readings measures elapsed time. A date is written `date"2026-12-25"`, checked while compiling. Subtracting dates gives a period you can divide by a calendar unit.
 
-<!-- dewy-example: {"mode": "run", "stdout": "62\n2026-12-26\n90min\n"} -->
+<!-- dewy-example: {"mode": "run", "stdout": "62\n2026-12-26\n90minute\n"} -->
 ```dewy
 printl((date"2026-12-25" - date"2026-10-24") / 1day)
 printl(date"2026-12-25" + 1day)

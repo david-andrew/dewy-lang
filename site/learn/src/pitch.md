@@ -245,7 +245,7 @@ printl"{energy/J} J  {force/N} N  {power/W} W"
 
 Seconds, minutes and hours are always available, and time has its own types: `now`, instants, durations and calendar dates.
 
-<!-- dewy-example: {"mode": "run", "stdout": "2026-10-24T13:30:00Z\n150min\n"} -->
+<!-- dewy-example: {"mode": "run", "stdout": "2026-10-24T13:30:00Z\n150minute\n"} -->
 ```dewy
 const launch = instant"2026-10-24T12:00:00Z"
 printl(launch + 90minute)

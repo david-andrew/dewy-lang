@@ -48,7 +48,7 @@ An `Instant` is a count of nanoseconds on one continuous axis, held in 128 bits:
 - A constant quantity off the nanosecond grid (`t + 1ns/3`) is a compile error. At run time such a sum is `Instant | OffGrid`.
 - `t.checked_add(d)` gives `Instant | OutOfRange`. Plain arithmetic that leaves the 128-bit range ends the program with a report.
 
-<!-- dewy-example: {"mode":"run","stdout":"2026-10-24T13:30:00Z\n90 3/14min 12857142857ns\n90s true\n"} -->
+<!-- dewy-example: {"mode":"run","stdout":"2026-10-24T13:30:00Z\n90 3/14minute 12857142857ns\n90s true\n"} -->
 ```dewy
 let t = instant"2026-10-24T12:00:00Z"
 printl"{t + 90minute}"
@@ -128,7 +128,7 @@ main = () => {
 
 `Duration(text)` reads one number and one unit, as a duration prints or a time literal is written (`90s`, `250ms`, `1.5hour`), giving `Duration | ValidationError`. A day is a calendar period and is refused.
 
-<!-- dewy-example: {"mode":"run","stdout":"90min 250ms\n'1day' is a calendar period, whose length depends on the date: give hours, like 24hour\n"} -->
+<!-- dewy-example: {"mode":"run","stdout":"90minute 250ms\n'1day' is a calendar period, whose length depends on the date: give hours, like 24hour\n"} -->
 ```dewy
 printl(Duration("1.5hour") Duration("250ms"))
 let r = Duration("1day")
@@ -148,7 +148,7 @@ if r is? ValidationError { printl(r.message) }
 - Mixed periods compose in order: `1month + 2day` and `2day + 1month` are different recipes.
 - On a zoned time, a period keeps the local time; an exact length of time (`168hour`) keeps the elapsed time.
 
-<!-- dewy-example: {"mode":"run","stdout":"2027-02-01 2027 Sunday\n2027-02-28 2027-03-01 true\n62\n9916 27 1 23\n26\n2026-11-02T09:00:00-05:00[America/New_York]\n2026-11-02T08:00:00-05:00[America/New_York]\n169h\n"} -->
+<!-- dewy-example: {"mode":"run","stdout":"2027-02-01 2027 Sunday\n2027-02-28 2027-03-01 true\n62\n9916 27 1 23\n26\n2026-11-02T09:00:00-05:00[America/New_York]\n2026-11-02T08:00:00-05:00[America/New_York]\n169hour\n"} -->
 ```dewy
 let d = date"2027-01-31"
 printl"{d + 1day} {d.year} {d.weekday_name}"
