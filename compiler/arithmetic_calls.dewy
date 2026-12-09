@@ -136,6 +136,12 @@ ac_init_ids=():>void=>{
     ac_id_dpow2=intern("__floor_div_pow2")
 }
 
+# a number written as a literal: a decimal or whole one, negated or converted. O(depth).
+ac_decimal_literal=(e:int64):>bool=>$unsafe {
+    let k=nodes.ptr[e].kind
+    if (k =? 'unary' or k =? 'conv') and nodes.ptr[e].a not=? 0 {return ac_decimal_literal(int64(nodes.ptr[e].a))}
+    k =? 'float_lit' or k =? 'int_lit'
+}
 dewy_arithmetic_call=(n:int64 name:int64 args:array<int64> expected:int64):>int64=>$unsafe {
     if ac_id_div =? 0 {ac_init_ids()}
     let written=ArithmeticCallsWord(nodes.ptr[n].name)
@@ -166,6 +172,13 @@ dewy_arithmetic_call=(n:int64 name:int64 args:array<int64> expected:int64):>int6
             checked[0] = a; checked[1] = b
         }
     }
+    # (a decimal literal combined with a float takes that float's width, as in every arithmetic
+    # operator, whatever the place it sits in expects: x / 4.0 of a float32 is a float32)
+    # (a literal the place's float type was given to is still one: ac_decimal_literal)
+    let lit_a=is_lit(a) or ac_decimal_literal(a)
+    let lit_b=is_lit(b) or ac_decimal_literal(b)
+    if lit_a and not lit_b and is_float(ntype(a)) and is_float(ntype(b)) and prune(ntype(a)) not=? prune(ntype(b)) {coerce(a ntype(b));}
+    if lit_b and not lit_a and is_float(ntype(b)) and is_float(ntype(a)) and prune(ntype(b)) not=? prune(ntype(a)) {coerce(b ntype(a));}
     let na=if is_quantity(ntype(a)) {quantity_base(ntype(a))} else {ntype(a)}
     let nb=if is_quantity(ntype(b)) {quantity_base(ntype(b))} else {ntype(b)}
     let exp_base=if is_quantity(expected) {quantity_base(expected)} else {expected}
