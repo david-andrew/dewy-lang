@@ -3,6 +3,8 @@ from p"checker_source_positions.dewy" import (dewy_at)
 from p"checker_state.dewy" import (cx_sync)
 from p"checker_type_entries.dewy" import (get_fn_inst)
 from p"checker_module_lookup.dewy" import (ml_bump_name)
+from p"checker_module_names.dewy" import (scope_add_module)
+from p"checker_global_instances.dewy" import (new_global)
 from p"expression_types.dewy" import (ntype)
 
 from p"dewy_lex.dewy" import dewy_block_comment_end
@@ -22,8 +24,8 @@ from p"arm64_emit.dewy" import a_call_fix
 from p"@lib/core/rt.jo" import (__str_from_bytes __str_slice)
 from p"@lib/core/str.jo" import (byte_str is_alnum)
 from p"arm64_encode.dewy" import (a_bl a_br a_patch_adrp a_ret rd32 w32 wr32)
-from p"ast.jo" import (NF_EXTERN has_flag mk nodes set_list)
-from p"check.jo" import (FK_INIT ctxs cx dfs_state fns from_imports global_ids globals init_fns main_fn module_ctx module_frames modules open_globals repl_sig repl_sig_query syms target_arm64)
+from p"ast.jo" import (NF_EXTERN NF_GLOBAL add_flag has_flag mk nodes set_list)
+from p"check.jo" import (FK_INIT bp_sites ctxs cx dfs_state fns from_imports global_ids globals init_fns locals main_fn module_ctx module_frames modules open_globals repl_sig repl_sig_query syms target_arm64)
 from p"checker_contexts.dewy" import (enter_module_context setup_module_contexts)
 from p"checker_module_decls.dewy" import (register_decls)
 from p"checker_module_edges.dewy" import (order_modules)
@@ -42,12 +44,12 @@ from p"source_frontend.dewy" import (source_declarations)
 from p"lower.jo" import (LK_INST global_off lfuncs rodata)
 from p"lower_ffi.dewy" import (lower_extern_thunk)
 from p"lower_functions.dewy" import (lower_function)
-from p"lower_primitives.dewy" import (lf_full_name lf_of_inst)
+from p"lower_primitives.dewy" import (global_addr_off lf_full_name lf_of_inst)
 from p"main.jo" import (img_data_addr img_text_addr)
 from p"repl.jo" import (ReplOut lf_abs repl_cabi_abs repl_history repl_inited repl_mainm repl_modules_inited repl_next ro_segs ro_shipped)
 from p"source_types.dewy" import (SrcFile)
 from p"type_ops.dewy" import (type_str zonk)
-from p"types.jo" import (T_NEVER T_VOID prune tkind)
+from p"types.jo" import (T_NEVER T_VOID prune tkind tsize)
 from p"util.jo" import (files intern mkpos)
 from p"diagnostic_exit.dewy" import (fatal ice)
 from p"x64.jo" import (code data_fix fn_addr)
@@ -66,6 +68,36 @@ repl_set_main=():>void=>$unsafe {
     if s not=? none {
         main_fn=get_fn_inst(ReplWord(syms.ptr[s].decl) [] 0)
     }
+}
+# `$breakpoint` site's live bindings, named in the input module as globals of their types: the
+# prompt's code reads and writes them, and the program's frame is copied to them before an input
+# and back after (lib/std/repl.jo, __bp_hit). Returns, for each binding, the frame's address, the
+# global's address and its size.
+bp_bind=(site:ReplWord frame:array<int64>):>array<int64>=>$unsafe {
+    let m=repl_mainm
+    let table:array<int64>=[]
+    let ids=bp_sites[site]
+    loop i in 0.. and l in ids {
+        if i >=? frame.length {break}
+        let nm=ReplWord(locals.ptr[l].name)
+        let t=prune(ReplWord(locals.ptr[l].type))
+        if modules[m].names.get(nm) not=? none {
+            ml_bump_name(nm)
+            name_unbind(m nm)
+        }
+        let d=mk('vardecl' 0)
+        nodes.ptr[d].name=int32(nm)
+        let g=new_global(nm d m)
+        nodes.ptr[d].sym=int32(g)
+        add_flag(d NF_GLOBAL)
+        scope_add_module(m nm 'global' g d);
+        globals[g].type=int32(t)
+        globals[g].state=int32(2)
+        table.push(frame[i])
+        table.push(img_data_addr + global_addr_off(g))
+        table.push(tsize(t))
+    }
+    table
 }
 # the session's first reply: where the region for inputs' code is (0: where it was asked to be)
 repl_started=():>bool=>{

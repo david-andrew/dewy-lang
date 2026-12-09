@@ -7,19 +7,39 @@ from p"@lib/core/str.jo" import (is_alnum rfind split starts_with trim)
 from p"check.jo" import (fns global_ids globals init_fns mod_bits modules repl_sig repl_sig_query)
 from p"ide.jo" import (ide_doc ide_texts)
 from p"lower.jo" import (data_size global_off late_binding lfuncs rodata)
-from p"main.jo" import (bss_reserve img_data_addr img_ro_addr img_text_addr repl_image)
+from p"main.jo" import (bp_image bss_reserve img_data_addr img_ro_addr img_text_addr repl_image)
 from p"driver_compile.dewy" import (compile)
 from p"driver_cli.dewy" import (declares_top)
 from p"module_paths.dewy" import (os_path path_norm)
-from p"proc_sys.dewy" import (ps_close ps_dup2 ps_exe_ext ps_exit ps_fork ps_pipe ps_self_id)
-from p"repl.jo" import (REPL_DATA_RESERVE REPL_REGION_SIZE lf_abs repl_cabi_abs repl_from repl_help repl_hist_path repl_history repl_inited repl_input_name repl_inputs repl_jbuf repl_mainm repl_modules_inited repl_next repl_to repl_tty ro_segs ro_shipped)
+from p"proc_sys.dewy" import (ps_close ps_dup2 ps_exe_ext ps_exit ps_fork ps_pipe ps_reap_into ps_self_id ps_subreaper ps_wait_into)
+from p"repl.jo" import (REPL_DATA_RESERVE REPL_REGION_SIZE lf_abs repl_cabi_abs repl_from repl_help repl_hist_path repl_history repl_hosted repl_hosted_pid repl_inited repl_input_name repl_inputs repl_jbuf repl_mainm repl_modules_inited repl_next repl_to repl_tty ro_segs ro_shipped)
 from p"repl_session.dewy" import (repl_end repl_out repl_raw repl_region repl_run repl_run_status repl_send repl_try repl_wait_reply repl_write rs_complete rs_console_keys rs_start_windows rs_terminal)
-from p"repl_ops.dewy" import (repl_builtin_doc repl_read repl_save_history repl_started)
-from p"util.jo" import (files quiet_errors)
+from p"repl_ops.dewy" import (bp_bind repl_builtin_doc repl_read repl_save_history repl_started)
+from p"util.jo" import (error_exit files quiet_errors)
 from p"x64.jo" import (fn_addr)
 from p"x64_module.dewy" import (cabi_adapter)
 
 DriveWord:type=int64<overflow='wrap'>
+# what later inputs link against, once the program they join is built: where its functions and
+# data went, and the module they add to
+repl_attach=():>void=>$unsafe {
+    loop i in 0.. and m in modules {
+        if m.is_main {repl_mainm=i}
+    }
+    late_binding=true
+    loop f in init_fns {repl_modules_inited[DriveWord(fns.ptr[f].mod)]=true}
+    loop i in [0..lfuncs.length) {
+        let a:DriveWord=0
+        if i <? fn_addr.length and fn_addr[i] >=? 0 {a=img_text_addr + fn_addr[i]}
+        lf_abs.push(a)
+    }
+    ro_segs.push([0 rodata.length img_ro_addr])
+    ro_shipped=rodata.length
+    loop [lf off] in cabi_adapter {repl_cabi_abs[lf]=img_text_addr + off}
+    loop g in global_ids {
+        if modules[DriveWord(globals.ptr[g].mod)].is_prelude and global_off.get(g) not=? none {repl_inited[g]=true}
+    }
+}
 repl_start=():>string=>$unsafe {
     repl_next=repl_region()
     let src="__repl_main = (): __repl_serve({repl_next}, {REPL_REGION_SIZE})\n"
@@ -35,26 +55,12 @@ repl_start=():>string=>$unsafe {
     # (the session's module is the one the inputs add to)
     let built=compile(main_src path)
     if (built as array<uint8>).length =? 0 {return "could not build the session program"}
-    loop i in 0.. and m in modules {
-        if m.is_main {repl_mainm=i}
-    }
-    late_binding=true
-    # (inputs `use` files relative to the current directory)
+    repl_attach()
+    # (the session's module is the one the inputs add to; inputs `use` files relative to the
+    # current directory)
     modules[repl_mainm].dir=cwd()
     files[DriveWord(modules[repl_mainm].file)].is_dewy=true
     mod_bits[repl_mainm] |= 2
-    loop f in init_fns {repl_modules_inited[DriveWord(fns.ptr[f].mod)]=true}
-    loop i in [0..lfuncs.length) {
-        let a:DriveWord=0
-        if i <? fn_addr.length and fn_addr[i] >=? 0 {a=img_text_addr + fn_addr[i]}
-        lf_abs.push(a)
-    }
-    ro_segs.push([0 rodata.length img_ro_addr])
-    ro_shipped=rodata.length
-    loop [lf off] in cabi_adapter {repl_cabi_abs[lf]=img_text_addr + off}
-    loop g in global_ids {
-        if modules[DriveWord(globals.ptr[g].mod)].is_prelude and global_off.get(g) not=? none {repl_inited[g]=true}
-    }
     if $target.os =? 'windows' {
         # start it with two pipes, their handles in DEWY_REPL_PIPES
         let why=rs_start_windows(path)
@@ -163,6 +169,24 @@ repl_load_file=(path:string src:string):>bool=>{
     if status =? 0 and declares_top(src "main") {return repl_run("main()\n")}
     status not=? 2
 }
+# `:type expr` and `:doc name`
+repl_type_command=(t1:string):>void=>{
+    let what=trim(__str_slice(t1 find_byte(t1 b' ') + 1 (t1 as array<uint8>).length))
+    # (built into the language: print, len of an array, ...: what they are, as API.md says)
+    let bi=repl_builtin_doc(what)
+    if (bi as array<uint8>).length >? 0 {repl_out(bi)}
+    repl_sig_query=true
+    repl_sig=""
+    let quiet=(bi as array<uint8>).length >? 0
+    if quiet {quiet_errors=true}
+    let c=repl_try("{what}\n" false)
+    quiet_errors=false
+    repl_sig_query=false
+    repl_sig=""
+    if c.ok {
+        if c.show {repl_out("{c.type}\n")} else if not quiet {repl_out("void\n")}
+    }
+}
 repl_main=(file:string):>void=>{
     ide_doc="<input>.dewy"
     let src=""
@@ -208,21 +232,7 @@ repl_main=(file:string):>void=>{
             continue
         }
         if starts_with(t1 ":type ") or starts_with(t1 ":t ") or starts_with(t1 ":doc ") {
-            let what=trim(__str_slice(t1 find_byte(t1 b' ') + 1 (t1 as array<uint8>).length))
-            # (built into the language: print, len of an array, ...: what they are, as API.md says)
-            let bi=repl_builtin_doc(what)
-            if (bi as array<uint8>).length >? 0 {repl_out(bi)}
-            repl_sig_query=true
-            repl_sig=""
-            let quiet=(bi as array<uint8>).length >? 0
-            if quiet {quiet_errors=true}
-            let c=repl_try("{what}\n" false)
-            quiet_errors=false
-            repl_sig_query=false
-            repl_sig=""
-            if c.ok {
-                if c.show {repl_out("{c.type}\n")} else if not quiet {repl_out("void\n")}
-            }
+            repl_type_command(t1)
             continue
         }
         if not repl_run(text) {break}
@@ -230,4 +240,180 @@ repl_main=(file:string):>void=>{
     repl_save_history()
     repl_end()
     exit(0)
+}
+
+# ---- `dewy file.dewy`, when the file has a `$breakpoint` ----
+# The program is built to take code later, as the prompt's session is, and run as this process's
+# child (lib/std/repl.jo, __bp_hit). At a breakpoint it hands over its frame; the prompt that
+# follows is the prompt of `dewy`, with the frame's bindings declared as the program's own
+# names. `\c` continues the program, `\q` ends it with status 130.
+bp_started=false
+bp_statuses=dict<int64 int64>()
+
+bp_help="Type Dewy expressions, declarations and statements, as at the `dewy` prompt: the names
+of the paused function (its parameters, locals and captures) and of the program are in scope,
+and assigning one changes it in the program.
+  \\c  or an empty line   continue the program
+  \\q                     quit the program (status 130)
+  :type expr              show a type without running it
+"
+
+# the whole words the program sent (none: it is gone)
+bp_read=(n:DriveWord):>array<int64>=>$unsafe {
+    let w:array<int64>=fill(int64(0) n)
+    let got:DriveWord=0
+    let bytes=n * 8
+    loop got <? bytes {
+        let r=syscall(0 repl_from (w.data() as ptr<uint8>) + got bytes - got)
+        if r <=? 0 {return []}
+        got += r
+    }
+    w
+}
+
+bp_send=(op:DriveWord a:DriveWord b:DriveWord):>void=>$unsafe {
+    let h:array<int64>=[op a b]
+    repl_write(h.data() as ptr<uint8> 24)
+}
+
+# an input of the prompt: 0 it ran, 1 it failed (the program is as it was), 2 the program ended
+bp_run_input=(text:string):>int64=>{
+    let c=repl_try(text true)
+    if not c.ok {return 1}
+    let o=c.out
+    repl_inputs += 1
+    repl_send(1 o.addr o.code)
+    bp_send(2 o.addr + o.entry 0)
+    let r=repl_wait_reply()
+    if r <? 0 {return 2}
+    if r >=? 512 {
+        # (the input ended the program: its status is the program's)
+        if r - 512 =? 101 {return 1}
+        bp_finish(r - 512)
+    }
+    if r =? 256 + 2 {eprint("interrupted; the program is as it was before this input")} else if r >=? 256 {eprint("crashed (signal {r - 256}); the program is as it was before this input")}
+    if r >=? 256 {return 1}
+    0
+}
+
+# the program's end: this process ends with its status
+bp_finish=(code:DriveWord):>void=>{
+    repl_save_history()
+    exit(code)
+}
+
+bp_hit=(site:DriveWord frame:array<int64>):>void=>$unsafe {
+    if not bp_started {
+        bp_send(8 repl_next REPL_REGION_SIZE)
+        let r=repl_wait_reply()
+        if r <? 0 {
+            eprint("dewy-core: no room for the prompt's code near {repl_next}: the program continues")
+            bp_send(6 0 0)
+            return
+        }
+        if r >? 0 {repl_next=r}
+        bp_started=true
+        repl_hosted=true
+    }
+    let table=bp_bind(site frame)
+    bp_send(9 table.length // 3 0)
+    if table.length >? 0 {repl_write(table.data() as ptr<uint8> 8 * table.length)}
+    loop true {
+        repl_raw(true)
+        let text0=repl_read()
+        repl_raw(false)
+        if text0 =? none {break}
+        let t1=trim(text0 ?? "")
+        if (t1 as array<uint8>).length =? 0 or t1 =? "\\c" {break}
+        if t1 =? "\\q" or t1 =? ":q" or t1 =? ":quit" {
+            bp_send(7 0 0)
+            bp_finish(130)
+        }
+        if t1 =? "\\h" or t1 =? ":help" or t1 =? ":h" {
+            repl_out(bp_help)
+            continue
+        }
+        if starts_with(t1 ":type ") or starts_with(t1 ":t ") or starts_with(t1 ":doc ") {
+            repl_type_command(t1)
+            continue
+        }
+        if bp_run_input(t1) =? 2 {bp_finish(1)}
+    }
+    bp_send(6 0 0)
+}
+
+bp_reap=():>void=>$unsafe {
+    let st:array<int64>=[0]
+    loop true {
+        let p=ps_reap_into(@st)
+        if p <=? 0 {break}
+        bp_statuses[p]=st[0]
+    }
+}
+
+# run path as the child of this process; returns with its status
+bp_main=(path:string run_args:array<string>):>void=>$unsafe {
+    ide_doc="<input>.dewy"
+    repl_tty=rs_terminal()
+    repl_next=repl_region()
+    let cache="{os_path(temp_dir())}/dewy-repl"
+    mkdir(cache);
+    let out="{cache}/bp-{ps_self_id()}{ps_exe_ext()}"
+    repl_image=true
+    bp_image=true
+    bss_reserve=REPL_DATA_RESERVE
+    let built=compile(path out)
+    if (built as array<uint8>).length =? 0 {exit(error_exit)}
+    repl_attach()
+    repl_jbuf=__alloc(192)
+    ps_subreaper()
+    let a=ps_pipe(false)
+    let b=ps_pipe(false)
+    let pid=ps_fork()
+    if pid =? 0 {
+        ps_dup2(a[0] 3)
+        ps_dup2(b[1] 4)
+        loop f in [a[0] a[1] b[0] b[1]] {
+            if f >? 4 {ps_close(f)}
+        }
+        __exec_unslid(built run_args);
+        ps_exit(127)
+    }
+    ps_close(a[0])
+    ps_close(b[1])
+    repl_to=a[1]
+    repl_from=b[0]
+    repl_hosted_pid=pid
+    # the mark that a compiler hosts the program (its first word on the program's fd 3)
+    let magic:array<int64>=[0x4457594250]
+    repl_write(magic.data() as ptr<uint8> 8)
+    rs_console_keys()
+    if repl_tty {repl_load_history()}
+    loop true {
+        let h=bp_read(3)
+        if h.length =? 0 {break}
+        if h[0] =? 5 {
+            let frame:array<int64>=[]
+            if h[2] >? 0 {
+                frame=bp_read(h[2])
+                if frame.length =? 0 {break}
+            }
+            bp_hit(h[1] frame)
+        }
+        bp_reap()
+    }
+    # the program is gone: its status, wherever it carried on
+    delete_file(built);
+    bp_reap()
+    if bp_statuses.get(repl_hosted_pid) =? none {
+        let st:array<int64>=[0]
+        let r=ps_wait_into(repl_hosted_pid @st)
+        loop r =? -4 {r=ps_wait_into(repl_hosted_pid @st)}
+        if r >? 0 {bp_statuses[repl_hosted_pid]=st[0]}
+    }
+    let bp_status:DriveWord=bp_statuses.get(repl_hosted_pid) ?? -1
+    repl_save_history()
+    if bp_status <? 0 {exit(1)}
+    if (bp_status & 0x7F) not=? 0 {exit(128 + (bp_status & 0x7F))}
+    exit((bp_status >> 8) & 255)
 }

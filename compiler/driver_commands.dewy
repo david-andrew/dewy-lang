@@ -2,15 +2,17 @@ $runtime_checks
 
 from p"check.jo" import test_mode
 from p"diagnostic_exit.dewy" import fatal
-from p"@lib/core/os.jo" import (__test_process_group cwd env eprint exit file_exists is_dir)
+from p"@lib/core/os.jo" import (__test_process_group cwd env eprint exit file_exists is_dir read_file)
 from p"@lib/core/rt.jo" import __str_slice
-from p"@lib/core/str.jo" import (ends_with find rfind starts_with)
+from p"@lib/core/str.jo" import (ends_with find rfind split starts_with)
 from p"driver_cli.dewy" import (build_and_exec cli_option_refused run_stdin stdin_is_terminal test_directory usage)
 from p"main.jo" import (build_output debug_vars dump exit_codes_only host_ir lower_only timing)
+from p"host_target.dewy" import (host_target_name)
 from p"module_paths.dewy" import (is_abs_path os_path path_stem strip_ext)
 from p"settings.jo" import (cli_mode cli_target native_only)
 from p"spelling.dewy" import edit_distance
 from p"util.jo" import (error_exit errors_only)
+from p"repl_drive.dewy" import (bp_main)
 from p"watch_drive.dewy" import watch_main
 
 CommandWord:type=int64<overflow='wrap'>
@@ -93,7 +95,24 @@ driver_run_command=(arguments:array<string>):>void=>{
     let run_args=[path]
     if test_json {run_args.push("--json");}
     loop i in 0.. and x in a {let at:CommandWord=i; if at >? first {run_args.push(x);}}
+    # a program with `$breakpoint`: run by this process, so the breakpoint has the prompt
+    if not test_mode and $target.os =? 'linux' and (cli_target =? "" or cli_target =? host_target_name()) and cli_mode not=? "release" and bp_wanted(path) {
+        bp_main(path run_args);
+        return
+    }
     build_and_exec(path base full run_args);
+}
+
+# does the program's main file name `$breakpoint` (not in a comment)?
+bp_wanted=(path:string):>bool=>{
+    let text=read_file(path)
+    if text =? none {return false}
+    loop line in split(text ?? "" "\n") {
+        let at=find(line "$breakpoint")
+        let hash=find(line "#")
+        if at >=? 0 and (hash <? 0 or hash >? at) {return true}
+    }
+    false
 }
 
 # The output name when -o was omitted: the program's build setting is relative

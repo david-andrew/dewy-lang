@@ -7,7 +7,7 @@ from p"@lib/std/snapshot.jo" import (__image_data __snap_drop __snap_keep __snap
 from p"checker_types.dewy" import (ident_cold_flags)
 from p"ide.jo" import (ide_fd ide_on ide_out ide_sentinel)
 from p"macho_format.dewy" import (MACHO_BASE)
-from p"repl.jo" import (REPL_REGION ReplTry repl_termios_saved repl_exe repl_from repl_inputs repl_jbuf repl_mode_saved repl_pending repl_pid repl_set_jmp repl_to repl_tty)
+from p"repl.jo" import (REPL_REGION ReplTry repl_hosted repl_hosted_pid repl_termios_saved repl_exe repl_from repl_inputs repl_jbuf repl_mode_saved repl_pending repl_pid repl_set_jmp repl_to repl_tty)
 from p"repl_drive.dewy" import (repl_run_input)
 from p"repl_ops.dewy" import (repl_compile repl_started)
 from p"util.jo" import (intern)
@@ -77,10 +77,15 @@ repl_wait_reply=():>int64=>$unsafe {
         }
         got += r
     }
-    if $target.os not=? 'windows' {
+    if $target.os not=? 'windows' and not repl_hosted {
         # (reap the processes the session left behind)
         let st:array<int64>=[0]
         loop syscall(61 -1 st.data() 1 0) >? 0 {}
+    }
+    # (a program's reply carries the process that finished the run: it goes on as the program)
+    if repl_hosted and w[0] >=? 65536 {
+        repl_hosted_pid=w[0] >> 16
+        return w[0] & 0xFFFF
     }
     w[0]
 }
