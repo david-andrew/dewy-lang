@@ -1,0 +1,32 @@
+# modes: native native-release
+# Without `or_throw`, `loop item in ch` yields `T | Canceled`, ending on Closed or after one Canceled.
+$runtime_checks
+
+drain_until_cancel = (ch:Channel<int64>):>int64 => {
+    let seen_vals:int64 = 0
+    let seen_cancels:int64 = 0
+    loop item in ch {
+        if item is? Canceled {
+            seen_cancels += 1
+        } else {
+            seen_vals += item
+        }
+    }
+    seen_vals * 10 + seen_cancels
+}
+
+main = () => {
+    let ch = channel<int64>(4)
+    ch.send(3) or_throw
+    ch.send(4) or_throw
+    ch.close()
+    let normal = drain_until_cancel(ch)
+
+    let quiet = channel<int64>(1)
+    let got = atomic<int64>(-1)
+    let r = within(15ms () => {
+        got.store(drain_until_cancel(quiet))
+    })
+    let timed_out = if r is? Timeout {1} else {0}
+    printl"{normal} {got.load} {timed_out}"
+}

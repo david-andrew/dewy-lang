@@ -267,6 +267,19 @@ dewy_iterator_type=(t:ThinWord):>bool=>$unsafe {
     let members=dewy_decl_members.get(ThinWord(structs.ptr[ThinWord(types.ptr[t].st)].decl)) ?? dict<int64 int64>()
     (members.get(intern("next")) ?? -1) >=? 0
 }
+# Receive-loop sources: Channel (1), Mpmc (2), SpscReceiver (3).
+dewy_channel_loop_kind=(t:ThinWord):>int64=>$unsafe {
+    if types.ptr[t].kind not=? 'struct_' {return 0}
+    let d=ThinWord(structs.ptr[ThinWord(types.ptr[t].st)].decl)
+    if d =? 0 or nodes.ptr[d].name =? 0 {return 0}
+    let nm=name_of(ThinWord(nodes.ptr[d].name))
+    let path=files.ptr[pos_file(nodes.ptr[d].pos)].path
+    if nm =? "Channel" and path.endswith("/prelude/channels.dewy") {return 1}
+    if nm =? "Mpmc" and path.endswith("/prelude/mpmc.dewy") {return 2}
+    if nm =? "SpscReceiver" and path.endswith("/prelude/spsc.dewy") {return 3}
+    0
+}
+dewy_channel_loop_type=(t:ThinWord):>bool=>dewy_channel_loop_kind(t) >? 0
 # After a loop's body: each written binder gets its declaration, and the loop a hidden
 # element binder to copy from.
 for_copied_binders=(s:ThinWord):>void=>$unsafe {

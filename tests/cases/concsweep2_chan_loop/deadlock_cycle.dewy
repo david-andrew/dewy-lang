@@ -1,0 +1,20 @@
+# modes: native native-release
+# Deadlock analysis understands `loop item in ch or_throw` and catches a receive-before-send cycle.
+$runtime_checks
+
+main = () => {
+    let a = channel<int64>(1)
+    let b = channel<int64>(1)
+    concurrent {
+        spawn {
+            loop x in a or_throw {
+                b.send(x) or_throw
+            }
+            b.close()
+        }
+        loop y in b or_throw {
+            a.send(y) or_throw
+        }
+        a.close()
+    }
+}

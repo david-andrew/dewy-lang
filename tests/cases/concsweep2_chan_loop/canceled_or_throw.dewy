@@ -1,0 +1,22 @@
+# modes: native native-release
+# `loop item in ch or_throw` forwards Canceled out of the enclosing function.
+$runtime_checks
+
+read_all = (ch:Channel<int64>):>int64 | Canceled => {
+    let total:int64 = 0
+    loop item in ch or_throw {
+        total += item
+    }
+    total
+}
+
+main = () => {
+    let quiet = channel<int64>(1)
+    let got_canceled = atomic<int64>(0)
+    let r = within(15ms () => {
+        let res = read_all(quiet)
+        if res is? Canceled { got_canceled.store(1) }
+    })
+    let timed_out = if r is? Timeout {1} else {0}
+    printl"{got_canceled.load} {timed_out}"
+}

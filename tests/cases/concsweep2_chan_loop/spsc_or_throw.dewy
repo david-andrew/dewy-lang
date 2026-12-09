@@ -1,0 +1,41 @@
+# modes: native native-release
+# `loop item in rx or_throw` over SpscReceiver borrows rx (works on params and early break).
+$runtime_checks
+
+sum_spsc = (rx:SpscReceiver<int64>):>int64 | Canceled => {
+    let total:int64 = 0
+    loop item in rx or_throw {
+        total += item
+    }
+    total
+}
+
+main = () => {
+    let [tx1 rx1] = spsc<int64 4>.split
+    let a:int64 = 0
+    concurrent {
+        spawn {
+            loop i in 1..6 { tx1.send(i) or_throw }
+        }
+        a = sum_spsc(rx1) or_throw
+    }
+
+    let [tx2 rx2] = spsc<int64 4>.split
+    let first:int64 = 0
+    let rest:int64 = 0
+    concurrent {
+        spawn {
+            tx2.send(10) or_throw
+            tx2.send(20) or_throw
+            tx2.send(30) or_throw
+        }
+        loop item in rx2 or_throw {
+            first += item
+            if item =? 10 break
+        }
+        loop item in rx2 or_throw {
+            rest += item
+        }
+    }
+    printl"{a} {first} {rest}"
+}

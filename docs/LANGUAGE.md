@@ -4563,6 +4563,9 @@ open. An open but empty channel is idle; `stop_when_idle=0s` drains values alrea
 then stops without waiting. `loop item in inbox or_throw { … }` leaves the function with the
 `Canceled` and gives the loop the payload alone (`or_throw<Canceled>` names it); after an
 ordinary iterable, `or_throw` forwards that value's own failure before the loop starts.
+A `Channel`, `Mpmc` or `SpscReceiver` iterates the same way (`loop item in ch or_throw { … }` or
+`loop item in ch { … }`), stopping on `Closed` and passing `Canceled` through `or_throw` (or
+yielding one `Canceled` before stopping).
 Inside `select`, `@inbox.next` is one wait, which gives `none` once the inbox has finished.
 A merged inbox can itself be a source, as in `merged(@inner.next @other.receive)`:
 it stays one source until it finishes; an inner channel closing does not retire it

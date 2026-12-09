@@ -18,7 +18,7 @@ from p"checks_thin.dewy" import (resolve_type)
 from p"type_inference.dewy" import (tu_unify)
 from p"checks_builders.dewy" import (bc_bool bc_call bc_field bc_ident bc_int bc_let bc_method)
 from p"checks_stmt_hooks.dewy" import (for_date_range_value)
-from p"checks_thin.dewy" import (check_stmt dewy_iterator_type)
+from p"checks_thin.dewy" import (check_stmt dewy_channel_loop_kind dewy_iterator_type)
 from p"checker_generators.dewy" import (gen_in_lazy)
 from p"checks_thin_expr.dewy" import (is_dewy_cursor_iter is_dewy_grapheme_iter is_map_type sequence_length_name)
 from p"diagnostic_exit.dewy" import (fatal)
@@ -180,42 +180,63 @@ text_collects_chars=(body:IteratorRewriteWord name:IteratorRewriteWord char_type
     }
 }
 
+dewy_chan_pure_place=(n:IteratorRewriteWord):>bool=>$unsafe {
+    let k=nodes.ptr[n].kind
+    if k =? 'ident' {return true}
+    if k =? 'field' {return dewy_chan_pure_place(IteratorRewriteWord(nodes.ptr[n].a))}
+    if k =? 'index' {
+        let idx=IteratorRewriteWord(nodes.ptr[n].b)
+        let ik=nodes.ptr[idx].kind
+        if ik =? 'ident' or ik =? 'int_lit' {return dewy_chan_pure_place(IteratorRewriteWord(nodes.ptr[n].a))}
+    }
+    false
+}
+
 dewy_iterator_loop=(s:IteratorRewriteWord place:IteratorRewriteWord=0):>bool=>{
     let it=IteratorRewriteWord(nodes[s].a)
     let pos=nodes[s].pos
-    if place =? 0 and (nodes[it].kind =? 'range' or not dewy_at(pos) or not dewy_iterator_type(prune(ntype(it)))) {return false}
+    let it_t=if nodes[it].kind =? 'range' {0} else {prune(ntype(it))}
+    let chan_kind=if it_t =? 0 {0} else {dewy_channel_loop_kind(it_t)}
+    let is_chan=chan_kind >? 0
+    if place =? 0 and (nodes[it].kind =? 'range' or not dewy_at(pos) or (not dewy_iterator_type(it_t) and not is_chan)) {return false}
     let throwing=place =? 0 and throwing_iters.has(it)
     if has_flag(s NF_MUT) {fatal(pos "an iterator yields values; `loop @item in items` needs stored array elements")}
     if nkids(s) not=? 1 {fatal(pos "an iterator loop binds one value; unpack it in the body")}
     let serial = @bc_count
     let step="__step{serial}"
+    let canceled_flag="__chan_canceled{serial}"
     let setup:array<int64>=[]
     let receiver=place
     if place =? 0 {
-        let iterator="__iterator{serial}"
         add_flag(it NF_CHECKED)
-        setup.push(bc_let(iterator it pos))
-        receiver=bc_ident(iterator pos)
+        if chan_kind =? 3 and dewy_chan_pure_place(it) {
+            receiver=it
+        } else {
+            let iterator="__iterator{serial}"
+            setup.push(bc_let(iterator it pos))
+            receiver=bc_ident(iterator pos)
+        }
     }
     serial=IteratorRewriteWord(serial) + 1
-    add_flag(receiver NF_MUT)
-    let taken=bc_let(step bc_method(receiver "next" [] pos) pos)
+    if not is_chan {add_flag(receiver NF_MUT)}
+    let step_method=if is_chan {"receive"} else {"next"}
+    let taken=bc_let(step bc_method(receiver step_method [] pos) pos)
     let finished=mk('istype' pos)
     nodes[finished].a=IteratorRewriteI32(bc_ident(step pos))
     let none_type=mk('tname' pos)
     nodes[none_type].name=IteratorRewriteI32(intern("none"))
     nodes[finished].b=IteratorRewriteI32(none_type)
     # An event source exhausts normally on Closed<T>.
-    let outcomes=handle_outcomes(prune(ntype(it)))
+    let outcomes=handle_outcomes(it_t)
     let terminal:array<int64>=[]
     let canceled=false
     let event_source=false
     if outcomes not=? 0 {
         loop outcome in value_members(outcomes) {
-            if outcome =? T_NONE {terminal.push(none_type)}
+            if not is_chan and outcome =? T_NONE {terminal.push(none_type)}
             if standard_wait_outcome(outcome) =? intern("Closed") {
                 terminal.push(type_node_of(outcome pos))
-                event_source=true
+                if not is_chan {event_source=true}
             }
             if outcome =? IteratorRewriteWord(syms[universe[intern("Canceled")]].ref) {canceled=true}
         }
@@ -245,10 +266,30 @@ dewy_iterator_loop=(s:IteratorRewriteWord place:IteratorRewriteWord=0):>bool=>{
     if throwing {
         let thrown=mk('propagate' nodes[binder].pos)
         nodes[thrown].a=nodes[element].b
-        nodes[thrown].b=IteratorRewriteI32(throwing_iters[it])
+        let filter=throwing_iters[it]
+        if is_chan and filter =? 0 and canceled {
+            nodes[thrown].b=IteratorRewriteI32(type_node_of(IteratorRewriteWord(syms[universe[intern("Canceled")]].ref) pos))
+        } else {
+            nodes[thrown].b=IteratorRewriteI32(filter)
+        }
         nodes[element].b=IteratorRewriteI32(thrown)
     }
-    let stmts:array<int64>=[taken lx_if(finished mk('break_' pos) pos) element]
+    # Without bare `or_throw`, a channel loop yields one `Canceled` and ends on the next iteration, matching `merged`.
+    let stop_after_cancel=is_chan and canceled and (not throwing or throwing_iters[it] not=? 0)
+    let stmts:array<int64>=[]
+    if stop_after_cancel {
+        setup.push(bc_let(canceled_flag bc_bool(false pos) pos))
+        stmts.push(lx_if(bc_ident(canceled_flag pos) mk('break_' pos) pos))
+    }
+    stmts.push(taken)
+    stmts.push(lx_if(finished mk('break_' pos) pos))
+    if stop_after_cancel {
+        let is_canceled=mk('istype' pos)
+        nodes[is_canceled].a=IteratorRewriteI32(bc_ident(step pos))
+        nodes[is_canceled].b=IteratorRewriteI32(type_node_of(IteratorRewriteWord(syms[universe[intern("Canceled")]].ref) pos))
+        stmts.push(lx_if(is_canceled lx_assign(bc_ident(canceled_flag pos) 'eq' bc_bool(true pos) pos) pos))
+    }
+    stmts.push(element)
     loop x in kids(IteratorRewriteWord(nodes[s].b)) {stmts.push(x)}
     let body=lx_block(stmts pos)
     let steps=mk('while_' pos)
