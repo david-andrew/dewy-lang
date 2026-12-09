@@ -3392,7 +3392,7 @@ fc_coalesce_iflet=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe 
         let optional=fact_type(ntype(CaptureWord(nodes.ptr[n].a)))
         let payload=if tkind(optional) =? 'opt' {telem(optional)} else {ntype(n)}
         let y:CaptureWord=if nodes.ptr[n].aux =? 1 {value} else {fact_project(@s value (-4) false payload)}
-        let payload_only=s.live and y not=? 0 and tkind(optional) =? 'opt' and mem_handle_type(telem(optional))
+        let payload_only=s.live and y not=? 0
         let joined:CaptureWord=y
         if not payload_only {
             let yb=fact_bound_ref(@s y)
@@ -3408,8 +3408,7 @@ fc_coalesce_iflet=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe 
         if refine_active {
             let opt2=prune(ntype(CaptureWord(nodes.ptr[n].a)))
             let pay2=if tkind(opt2) =? 'opt' {prune(telem(opt2))} else {0}
-            let checked=nodes.ptr[fallback].kind =? 'conv' and nodes.ptr[fallback].aux =? int32(int64(CV.refinement)) and prune(CaptureWord(node_aux2(nodes.ptr[fallback].op_ext))) =? pay2
-            if pay2 not=? 0 and tkind(pay2) =? 'refined' and (checked or prune(ntype(fallback)) =? pay2) {ref_assume(pay2 joined [] @s)}
+            if pay2 not=? 0 and tkind(pay2) =? 'refined' {ref_assume(pay2 joined [] @s)}
         }
         return joined
     }
@@ -3448,9 +3447,10 @@ fc_coalesce_iflet=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe 
     let hull=fact_hull_type(ntype(n) yes y s z)
     if not yes.live {result=fact_bound_ref(@s z); hull=fact_terms[z].type}
     if not s.live {result=fact_bound_ref(@yes y); hull=fact_terms[y].type}
-    # (a fallback that leaves, `?? return none`, of an optional handle: the result is the
-    # payload itself, with what holds of it, a membership of an `Entity<(in? f)> | none` arm)
-    let payload_only=k =? 'coalesce' and not s.live and yes.live and y not=? 0 and tkind(fact_type(ntype(CaptureWord(nodes.ptr[n].a)))) =? 'opt' and mem_handle_type(telem(fact_type(ntype(CaptureWord(nodes.ptr[n].a)))))
+    # (a fallback that leaves, `?? return none`, gives the payload itself, retaining
+    # its symbolic bounds, lengths, refinements and handle memberships)
+    let payload_only=k =? 'coalesce' and not s.live and yes.live and y not=? 0
+    let fallback_dead=not s.live
     let no=if mark & FACT_VALUE not=? 0 {s} else {FactState(live=false)}
     if mark & FACT_VALUE =? 0 {
         fact_join_into(@yes @s n)
@@ -3466,13 +3466,13 @@ fc_coalesce_iflet=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe 
     yes=FactState(live=false)
     no=FactState(live=false)
     # (`d.get(k) ?? 0` of a refined payload type: the fallback was converted to that
-    # type, so either arm holds its contract, as the payload alone did)
+    # type, or diverged, so the result holds the payload's contract)
     if refine_active and k =? 'coalesce' {
         let optional=prune(ntype(CaptureWord(nodes.ptr[n].a)))
         let payload=if tkind(optional) =? 'opt' {prune(telem(optional))} else {0}
         let fallback=CaptureWord(nodes.ptr[n].b)
         let checked=nodes.ptr[fallback].kind =? 'conv' and nodes.ptr[fallback].aux =? int32(int64(CV.refinement)) and prune(CaptureWord(node_aux2(nodes.ptr[fallback].op_ext))) =? payload
-        if payload not=? 0 and tkind(payload) =? 'refined' and (checked or prune(ntype(fallback)) =? payload) {ref_assume(payload joined [] @s)}
+        if payload not=? 0 and tkind(payload) =? 'refined' and (fallback_dead or checked or prune(ntype(fallback)) =? payload) {ref_assume(payload joined [] @s)}
     }
     return joined
 }
