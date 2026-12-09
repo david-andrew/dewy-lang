@@ -124,7 +124,7 @@ def test_float64_metal_runs_on_cpu(compiler, tmp_path):
 
 
 def test_float64_kernel_programs(compiler, tmp_path):
-    """A GPU array kernel that computes in float64 is a real f64 SPIR-V module with a float64 number passed
+    """(compiler/dotted_checks.dewy) A GPU array kernel that computes in float64 is a real f64 SPIR-V module with a float64 number passed
     whole (array_function), and one that needs exp or sin of a float64 has no program: it runs on the CPU
     (array_math). Neither has an OpenGL program."""
     for case, real in (('array_function', True), ('array_math', False)):
