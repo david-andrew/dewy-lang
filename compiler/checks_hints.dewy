@@ -14,7 +14,8 @@ from p"checker_method_receiver.dewy" import (method_decl_for method_modules)
 from p"check_metadata.dewy" import (dewy_type_word)
 from p"call_style_lookup.dewy" import (dewy_prelude_method_module)
 from p"expr_node_queries.dewy" import (receiver_fits)
-from p"checks_thin_expr.dewy" import (is_map_type)
+from p"checks_thin.dewy" import (is_private)
+from p"checks_thin_expr.dewy" import (is_map_type surface_sees_member)
 from p"habits.dewy" import (habit sloppy_shaped)
 from p"lexer_helpers.dewy" import (is_ident_char)
 from p"prelude_ops.dewy" import (prelude_demand_all)
@@ -353,6 +354,14 @@ unseen_here=(s:int64 dewy:bool):>bool=>$unsafe {
     }
     true
 }
+# Prelude types that Dewy spells with its own keywords (`array`, `dict`, `set`) rather than
+# exposing the underlying library type name.
+dewy_hidden_prelude=(k:HintWord s:HintWord):>bool=>$unsafe {
+    let sk=syms.ptr[s].kind
+    if sk not=? 'alias_' and sk not=? 'struct_' {return false}
+    let w=name_of(k)
+    w =? "Array" or w =? "Map" or w =? "Set"
+}
 # names visible from the current scope: locals, the module, the standard library, built-ins
 visible_names=():>array<int64>=>{
     prelude_demand_all()
@@ -362,10 +371,10 @@ visible_names=():>array<int64>=>{
     let dewy=files[HintWord(modules[cur_mod()].file)].is_dewy
     loop [k v] in modules[cur_mod()].names {out.push(k)}
     loop [k v] in prelude {
-        if not unseen_here(v dewy) {out.push(k)}
+        if not is_private(k) and not unseen_here(v dewy) and not (dewy and dewy_hidden_prelude(k v)) {out.push(k)}
     }
     loop [k v] in universe {
-        if not unseen_here(v dewy) {out.push(k)}
+        if not is_private(k) and not unseen_here(v dewy) and not (dewy and dewy_type_word(name_of(k)) not=? "") {out.push(k)}
     }
     out
 }
@@ -374,13 +383,21 @@ type_names=():>array<int64>=>$unsafe {
     prelude_demand_all()
     prelude_ensure_dict()
     let dewy=files[HintWord(modules[cur_mod()].file)].is_dewy
-    loop tbl in [modules[cur_mod()].names prelude universe] {
-        loop [k s] in tbl {
-            let sk=syms.ptr[s].kind
-            if dewy and universe.get(k) =? s and dewy_type_word(name_of(k)) not=? "" {continue}
-            if dewy and syms.ptr[s].surface =? 2 {continue}
-            if sk =? 'type_' or sk =? 'struct_' or sk =? 'enum_' {out.push(k)}
-        }
+    loop [k s] in modules[cur_mod()].names {
+        let sk=syms.ptr[s].kind
+        if sk =? 'type_' or sk =? 'struct_' or sk =? 'enum_' {out.push(k)}
+    }
+    loop [k s] in prelude {
+        if is_private(k) {continue}
+        if dewy and (syms.ptr[s].surface =? 2 or dewy_hidden_prelude(k s)) {continue}
+        let sk=syms.ptr[s].kind
+        if sk =? 'type_' or sk =? 'struct_' or sk =? 'enum_' {out.push(k)}
+    }
+    loop [k s] in universe {
+        if is_private(k) {continue}
+        if dewy and (syms.ptr[s].surface =? 2 or dewy_type_word(name_of(k)) not=? "") {continue}
+        let sk=syms.ptr[s].kind
+        if sk =? 'type_' or sk =? 'struct_' or sk =? 'enum_' {out.push(k)}
     }
     out
 }
@@ -390,15 +407,17 @@ method_names=(recv:HintWord):>array<int64>=>$unsafe {
     prelude_ensure_dict()
     let out:array<int64>=[]
     let rt=prune(recv)
+    let dewy=files[HintWord(modules[cur_mod()].file)].is_dewy
     let tables=[modules[cur_mod()].names prelude]
     loop tm in method_modules(rt) {
         if tm not=? cur_mod() {tables.push(modules[tm].names)}
     }
-    loop tbl in tables {
+    loop ti in 0.. and tbl in tables {
         loop [k s0] in tbl {
+            if ti >? 0 and is_private(k) {continue}
             let s=s0
             loop s not=? 0 {
-                if syms.ptr[s].kind =? 'fns' and syms.ptr[s].decl not=? 0 and nkids(HintWord(syms.ptr[s].decl)) >? 0 {
+                if syms.ptr[s].kind =? 'fns' and syms.ptr[s].decl not=? 0 and nkids(HintWord(syms.ptr[s].decl)) >? 0 and surface_sees_member(s dewy) {
                     if method_receiver_for(HintWord(syms.ptr[s].decl) rt) {
                         out.push(k)
                         break

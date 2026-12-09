@@ -5408,13 +5408,23 @@ rd_dc_expr_lbrack=(@reader_ctx:ParserContext @reader_nodes:array<Node> left:int6
     if left =? (int64<overflow='wrap'>(reader_nodes.length) - 1) and reader_nodes.ptr[left].kind =? 'ident' {
         let lnm:int64=int64<overflow='wrap'>(reader_nodes.ptr[left].name)
         let cls_v:int64=if lnm <? reader_ctx.classes.length {int64(reader_ctx.classes.ptr[lnm])} else {0}
-        let is_set:bool=if cls_v not=? 0 {(cls_v - 1) =? DC_SET} else {rd_dc_word(@reader_ctx lnm) =? DC_SET}
-        if is_set {
+        let word:int64=if cls_v not=? 0 {cls_v - 1} else {rd_dc_word(@reader_ctx lnm)}
+        if word =? DC_SET {
             let elements:int64=rd_dc_atom(@reader_ctx @reader_nodes)
             if (elements =? 0) {
                 return 0
             }
             return rd_dc_set_call(@reader_ctx @reader_nodes elements pos)
+        }
+        if word =? DC_ARRAY {
+            let s1:DewyToken=tok_p[1].symbol
+            if s1 =? 'rbrack' or s1 =? 'kw_loop' or s1 =? 'kw_parallel' or s1 =? 'kw_if' or s1 =? 'kw_match' or s1 =? 'lbrace' {
+                let elements:int64=rd_dc_atom(@reader_ctx @reader_nodes)
+                if (elements =? 0) {
+                    return 0
+                }
+                return elements
+            }
         }
     }
     if int64<overflow='wrap'>(reader_ctx.depth) + int64<overflow='wrap'>(reader_ctx.reader.dn_depth) <? 256 and tok_p[1].kind not=? 'eof' and tok_p[2].symbol =? 'rbrack' {
