@@ -29,7 +29,7 @@ def test_splat_shadowing_the_prelude_warns(compiler, tmp_path):  # noqa: F811
     found = warnings_of(compiler, source)
     assert len(found) == 2, found
     mean = next(line for line in found if '`mean`' in line)
-    assert ':1:1: warning: `mean` from the splat import of helpers.dewy shadows the prelude\'s `mean` (lib/std/nd.jo)' in mean
+    assert ':1:1: warning: `mean` from the splat import of helpers.dewy shadows the prelude\'s `mean` (lib/std/dewy_ranges.jo)' in mean
     assert '`from p"helpers.dewy" import mean`' in mean and '`import p"helpers.dewy" as helpers`' in mean
     assert any("the prelude's `first` (lib/prelude/arrays.dewy)" in line for line in found)
     run = subprocess.run([compiler, 'run', source], capture_output=True, text=True, timeout=60, check=False)
