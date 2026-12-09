@@ -257,6 +257,59 @@ tk_note=(difference:bool site:TempWord name:TempWord mediated:bool):>void=>{
     if tks.p_use =? 0 {tks.p_use=site}
     if not mediated {tks.p_direct=true}
 }
+# Plain dimensionless scalar expression (for literal-only temperature scaling:
+# `rise * 2`, `2 * rise`, `rise / 2`, `rise * k`). Rejects physical quantities
+# so compound products like `area * indoor / 20.0R` stay explicit.
+tk_scalar=(x:TempWord depth:TempWord=0):>bool=>$unsafe {
+    if x =? 0 or depth >? 8 {return false}
+    if has_flag(x NF_CHECKED) {
+        let t=prune(ntype(x))
+        return t >? 0 and not is_quantity(t)
+    }
+    let k=nodes.ptr[x].kind
+    if k =? 'int_lit' or k =? 'float_lit' {return true}
+    if k =? 'unary' {
+        let op=cx_token(node_op(nodes.ptr[x].op_ext))
+        if op =? 'plus' or op =? 'minus' {return tk_scalar(TempWord(nodes.ptr[x].a) depth + 1)}
+        return false
+    }
+    if k =? 'binary' {
+        if has_flag(x NF_JUXT) {return false}
+        let op=cx_token(node_op(nodes.ptr[x].op_ext))
+        if op =? 'plus' or op =? 'minus' or op =? 'star' or op =? 'slash' {
+            return tk_scalar(TempWord(nodes.ptr[x].a) depth + 1) and tk_scalar(TempWord(nodes.ptr[x].b) depth + 1)
+        }
+        return false
+    }
+    if tk_is_dewy_div(x) {
+        return tk_scalar(kid(x 0) depth + 1) and tk_scalar(kid(x 1) depth + 1)
+    }
+    if k =? 'ident' {
+        let nm=TempWord(nodes.ptr[x].name)
+        let i=tk_find(nm)
+        if i >=? 0 {
+            let d=tk_decls[i].decl
+            return d not=? 0 and tk_scalar(TempWord(nodes.ptr[d].b) depth + 1)
+        }
+        let s=lookup(nm)
+        if s =? 0 {return false}
+        if syms.ptr[s].kind =? 'local' {
+            let l=TempWord(syms.ptr[s].ref)
+            let t=prune(TempWord(locals.ptr[l].type))
+            return t >? 0 and not is_quantity(t)
+        }
+        if syms.ptr[s].kind =? 'global' {
+            let g=TempWord(syms.ptr[s].ref)
+            if globals.ptr[g].state =? 2 {
+                let t=prune(TempWord(globals.ptr[g].type))
+                return t >? 0 and not is_quantity(t)
+            }
+            if globals.ptr[g].init >? 0 {return tk_scalar(TempWord(globals.ptr[g].init) depth + 1)}
+        }
+        return false
+    }
+    false
+}
 # A use of the binding, judged where it sits: n holds it as an operand.
 tk_use=(n:TempWord):>void=>$unsafe {
     let k=nodes.ptr[n].kind
@@ -278,11 +331,12 @@ tk_use=(n:TempWord):>void=>$unsafe {
         if sa and sb {return}
         let me=if sa {a} else {b}
         let x=if sa {b} else {a}
-        # (a point is not scaled; t/°C reads either kind in °C)
-        if op =? 'star' or (op =? 'slash' and not (sa and tk_unit_name(b))) {
+        # (plain scalar scaling decides difference; compound products stay ambiguous)
+        if (op =? 'star' and tk_scalar(x)) or (op =? 'slash' and sa and not tk_unit_name(b) and tk_scalar(b)) {
             tk_note(true n me false)
             return
         }
+        if op =? 'star' or op =? 'slash' {return}
         let cmp=op =? 'eq' or op =? 'ne' or op =? 'lt' or op =? 'le' or op =? 'gt' or op =? 'ge'
         if op not=? 'plus' and op not=? 'minus' and not cmp {return}
         let c=tk_other(x)
@@ -302,7 +356,7 @@ tk_use=(n:TempWord):>void=>$unsafe {
         let sb=tk_self(b)
         if not sa and not sb or sa and sb {return}
         let me=if sa {a} else {b}
-        if not (sa and tk_unit_name(b)) {tk_note(true n me false)}
+        if sa and not tk_unit_name(b) and tk_scalar(b) {tk_note(true n me false)}
         return
     }
     if k =? 'unary' and node_op(nodes.ptr[n].op_ext) =? int32(59) and tk_self(TempWord(nodes.ptr[n].a)) {

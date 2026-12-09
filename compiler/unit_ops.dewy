@@ -11,11 +11,12 @@ from p"checks_text.dewy" import (sym_kind_of)
 from p"checked_eval.dewy" import (cx_token_values)
 from p"@lib/core/str.jo" import (starts_with)
 from p"ast.jo" import (NF_BROADCAST NF_CHECKED NF_EXCL_FIRST NF_JUXT NF_U64 add_flag has_flag kid mk nkids nodes set_list)
-from p"check.jo" import (game_lookup_ok lib_dir syms target_wasm universe)
+from p"check.jo" import (LF_CAPTURE game_lookup_ok lib_dir locals syms target_wasm universe)
 from p"check_metadata.dewy" import (no_web_check written_op)
 from p"checks_thin.dewy" import (resolve_type)
 from p"checker_expr.dewy" import (check_expr lookup)
-from p"checker_state.dewy" import (SK psite_move psite_note)
+from p"checker_state.dewy" import (SK local_outer psite_move psite_note)
+from p"temperature_kinds.jo" import (tk_bindings)
 from p"checker_tokens.dewy" import (Tok)
 from p"checker_types.dewy" import (TypeInfo)
 from p"checks_builders.dewy" import (bc_bool bc_call bc_field bc_ident bc_int bc_str)
@@ -860,11 +861,25 @@ quantity_point_scaled=(pos:UnitWord point:UnitWord t:UnitWord):>void=>{
     let unit=quantity_point_unit(t)
     fatal(pos "cannot scale a temperature point: `{p}` is a reading on the {unit} scale, and scaling one depends on where the scale's zero sits (2 × 20°C is 40°C, but 2 × 68°F, the same temperature, is 136°F). Scale a difference instead (`({p} - ref)*2`); for an average write `mean[t1 t2]`; `{p}/K` is its reading in kelvins")
 }
+quantity_is_literal_binding=(point:UnitWord):>bool=>$unsafe {
+    if point =? 0 or nodes.ptr[point].kind not=? 'ident' {return false}
+    let k=sym_kind_of(UnitWord(nodes.ptr[point].aux))
+    if k =? 'local' {
+        let l=UnitWord(nodes.ptr[point].sym)
+        loop UnitWord(locals.ptr[l].flags) & LF_CAPTURE not=? 0 and UnitWord(local_outer(int64(l))) not=? 0 {l=UnitWord(local_outer(int64(l)))}
+        return tk_bindings.has(l)
+    }
+    if k =? 'global' {return tk_bindings.has(-UnitWord(nodes.ptr[point].sym) - 1)}
+    false
+}
 # (a point times or over another quantity: A*t/R, where only a difference has a meaning)
 quantity_point_in_compound=(pos:UnitWord point:UnitWord t:UnitWord):>void=>{
     let p=quantity_operand_text(point "")
     let what=if p =? "" {"this temperature"} else {"`{p}`"}
     let unit=quantity_point_unit(t)
+    if quantity_is_literal_binding(point) and p not=? "" {
+        fatal(pos "a temperature point cannot be a factor of a compound quantity: `{p}` holds a {unit} literal and is ambiguous here — it could be read as a temperature point (a reading on the {unit} scale) or a temperature difference (a span of {unit}). Write a difference explicitly as two points (`(70{unit} - 30{unit})`) or in kelvin (`5K`), or read a point in kelvin (`{p}/K * 1K`); for one degree in a compound unit, write the unit alone (`J/(g*{unit})`)")
+    }
     fatal(pos "a temperature point cannot be a factor of a compound quantity: {what} is a reading on the {unit} scale, and the result would depend on where the scale's zero sits. Use a difference: subtract two points (`(70{unit} - 30{unit})`) or use kelvin (`5K`); for one degree in a compound unit, write the unit alone (`J/(g*{unit})`)")
 }
 # (the checked x is a canonical plain unit constant like K or 1K, not a runtime value or 2K)
@@ -901,7 +916,7 @@ quantity_offset_product=(n:UnitWord a:UnitWord b:UnitWord op:Tok expected:UnitWo
         quantity_point_scaled(pos a ta)
     }
     if quantity_point(tb) and not quantity_is_unit(b b_name) {
-        if aq {quantity_point_in_compound(pos b tb)}
+        if aq or op =? 'slash' {quantity_point_in_compound(pos b tb)}
         quantity_point_scaled(pos b tb)
     }
     if aq and not bq {return quantity_become(n quantity_scaled(a b op true pos) quantity_tag(ta))}

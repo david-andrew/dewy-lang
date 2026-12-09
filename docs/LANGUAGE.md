@@ -1914,10 +1914,12 @@ difference has no dedicated spelling. A literal written as an operand next to a
 point is a difference: `start + 20°C`, `t += 5°C`, and `start - 5°C` is `15°C`.
 A binding that holds only temperature literals in one unit (`let rise = 20°C`)
 takes its kind from all of its uses, once for the binding. If some use needs a
-difference (`t + rise`, `t -= rise`, `rise*2`, `-rise`, a comparison with a
+difference (`t + rise`, `t -= rise`, plain scalar scaling `rise*2` or `rise/2`, `-rise`, a comparison with a
 difference) and none needs a point (`rise <? t`, `rise - t`), it is a
 difference, so `rise as °F` is `36°F`. Uses either kind allows (`t - rise`,
-printing, `as`) do not decide it, and a binding no use decides is a point.
+printing, `as`) do not decide it, and a binding no use decides is a point; a
+compound product or quotient (`area * indoor / 20R`, `indoor * 2m`, `1 / indoor`)
+does not guess and is an error naming both readings.
 When `t - rise` is the only use relevant to its kind, the compiler warns that
 the result could be a point or a difference. Write `rise` in kelvin or as a
 subtraction of two points (`25°C - 5°C`) to settle it.
