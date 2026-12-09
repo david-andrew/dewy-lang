@@ -538,10 +538,7 @@ wit_tomb=(s:FactState side:WitSide):>[int64 int64]=>$unsafe {
         return [binding.event binding.prior]
     }
     if wit_projection(s binding.value (-1)) not=? side.value {return [0 0]}
-    # (an element's store, or a loop of them, leaves the length as it was)
-    let before=wit_projection(s binding.prior (-1))
-    if before not=? 0 and (before =? side.value or fact_compare(s 'eq' before side.value) =? 1) or wit_element_store(binding.event) {return [0 0]}
-    [binding.event before]
+    [binding.event wit_projection(s binding.prior (-1))]
 }
 # Where an operand named in a failed bound last lost its value: the call or loop a guard before
 # it no longer reaches past. O(bindings).
@@ -950,6 +947,9 @@ wit_relation=(s:FactState cex:FactState op:Tok a:WitSide b:WitSide refuted:bool 
         else if shown =? "" and not unsigned {known=wit_plain_known(bound side.length found[0])}
         # (a declaration makes the binding; it does not change an earlier value)
         if tomb[0] not=? 0 and nodes.ptr[tomb[0]].kind =? 'vardecl' and tomb[1] =? 0 {tomb=[0 0]}
+        # (an element's store, or a loop of them, leaves a length as it was; one known exactly
+        # still says what it is)
+        if tomb[0] not=? 0 and shown =? "" and side.length and (tomb[1] not=? 0 and (tomb[1] =? side.value or fact_compare(s 'eq' tomb[1] side.value) =? 1) or wit_element_store(tomb[0])) {tomb=[0 0]}
         # (the call that replaced the value: the repair checks after it)
         let changed=if tomb[0] =? 0 and not refuted {wit_projection_call(side)} else {wit_call_node(tomb[0])}
         if tomb[0] =? 0 and changed not=? 0 {wit_note(nodes.ptr[changed].pos "{name} may have changed at this {wit_event(changed)}")}
