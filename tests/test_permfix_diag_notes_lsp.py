@@ -1,5 +1,6 @@
 """CLI and LSP hover/diagnostics show note and help lines once without tentative err_notes leaks."""
-# Covers compiler/witness_ops.dewy, compiler/exact_fact_transfer.dewy, compiler/directive_rules.dewy.
+# Covers compiler/witness_ops.dewy, compiler/exact_fact_transfer.dewy, compiler/directive_rules.dewy,
+# compiler/pcheck_drive.dewy.
 from collections import Counter
 import os
 from pathlib import Path
@@ -107,11 +108,17 @@ def test_cli_and_lsp_hover_show_notes_and_help_once(tmp_path, name, src, headlin
         client.close()
 
 
+def _error_lines(text: str) -> list[str]:
+    return [line.split(': error: ', 1)[1] for line in text.splitlines() if ': error: ' in line]
+
+
 @pytest.mark.skipif(
     not sys.platform.startswith('linux') or platform.machine().lower() not in ('x86_64', 'amd64'),
     reason='partitioned checking is x86-64 Linux only',
 )
-def test_tentative_pcheck_does_not_leak_err_notes(tmp_path):
+def test_partitioned_and_sequential_checks_report_the_same_errors(tmp_path):
+    """A tentative proof pass (partitioned checking) leaves a failed store undecided, so the
+    serial pass after it reports it as a sequential check does (exact_fact_transfer.dewy)."""
     compiler = compiler_path()
     names = []
     for k in range(4):
@@ -142,12 +149,24 @@ def test_tentative_pcheck_does_not_leak_err_notes(tmp_path):
     main = tmp_path / 'main.dewy'
     main.write_text('\n'.join(lines) + '\n')
 
-    env = {**os.environ, 'DEWY_PAR_TIME': '1'}
-    res = subprocess.run([str(compiler), str(main)], text=True, capture_output=True, timeout=60, env=env)
-    assert res.returncode != 0
-    combined = res.stdout + '\n' + res.stderr
-    if 'pcheck: ' not in combined:
+    def run(**extra):
+        env = {**os.environ, 'DEWY_PAR_TIME': '1', **extra}
+        res = subprocess.run([str(compiler), str(main)], text=True, capture_output=True, timeout=60, env=env)
+        assert res.returncode != 0
+        return res.stdout + '\n' + res.stderr
+
+    # (x is any int64, so `x * 2` can overflow: both obligations fail, in source order)
+    expected = [
+        'cannot prove index is in bounds: `xs[idx]` needs `0 <=? idx <? xs.length`',
+        "cannot prove `x*2` fits in int64: it could be outside int64's range",
+    ]
+    sequential = run(DEWY_PCHECK='0')
+    assert 'pcheck: ' not in sequential, sequential
+    assert _error_lines(sequential) == expected, sequential
+    _assert_no_duplicate_note_or_help(sequential)
+
+    partitioned = run()
+    if 'pcheck: ' not in partitioned:
         pytest.skip('partitioned checking did not run on this host (too few cores)')
-    assert 'cannot prove index is in bounds' in combined, combined
-    assert "cannot prove `x*2` fits in int64" not in combined, combined
-    _assert_no_duplicate_note_or_help(combined)
+    assert _error_lines(partitioned) == expected, partitioned
+    _assert_no_duplicate_note_or_help(partitioned)
