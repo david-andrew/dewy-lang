@@ -6,6 +6,7 @@ from p"checker_call_resolve.dewy" import (resolve_fn_call)
 from p"refine_metadata.dewy" import (representation_type)
 from p"checks_thin_expr.dewy" import (quantity_record_operand)
 from p"unit_ops.dewy" import (quantity_arithmetic quantity_name_syntax)
+from p"time_grid_types.dewy" import (duration_as_time_expr is_stored_duration)
 from p"operator_lookup.dewy" import (op_overload)
 from p"expression_types.dewy" import (ntype)
 from p"member_receivers.dewy" import (is_struct_like)
@@ -174,10 +175,30 @@ dewy_arithmetic_call=(n:int64 name:int64 args:array<int64> expected:int64):>int6
     }
     if (is_quantity(ntype(a)) or is_quantity(ntype(b))) and quantity_record_operand(prune(ntype(a)) prune(ntype(b))) {
         let op=if name =? ac_id_div {"/"} else if name =? ac_id_fdiv {"//"} else if name =? ac_id_mod {"%"} else {"**"}
+        let saved_n=nodes[n]
         nodes[n] = Node(kind = 'binary' pos = nodes.ptr[n].pos a = int32<overflow='wrap'>(a) b = int32<overflow='wrap'>(b))
         let r=op_overload(n op)
         if r not=? 0 {return r}
-        fatal(nodes.ptr[n].pos "operator {op} is not defined for {dt(ntype(a))} and {dt(ntype(b))}{calendar_period_why(a b)}")
+        if name =? ac_id_div {
+            let ta_q=prune(ntype(a))
+            let tb_q=prune(ntype(b))
+            if is_quantity(ta_q) and is_stored_duration(tb_q) {
+                nodes[n]=saved_n
+                b=duration_as_time_expr(b tb_q nodes.ptr[b].pos)
+                checked[1]=b
+            }
+            else if is_quantity(tb_q) and is_stored_duration(ta_q) {
+                nodes[n]=saved_n
+                a=duration_as_time_expr(a ta_q nodes.ptr[a].pos)
+                checked[0]=a
+            }
+            else {
+                fatal(nodes.ptr[n].pos "operator {op} is not defined for {dt(ntype(a))} and {dt(ntype(b))}{calendar_period_why(a b)}")
+            }
+        }
+        else {
+            fatal(nodes.ptr[n].pos "operator {op} is not defined for {dt(ntype(a))} and {dt(ntype(b))}{calendar_period_why(a b)}")
+        }
     }
     if is_quantity(ntype(a)) or is_quantity(ntype(b)) {
         let quantity_left_literal_slot=@quantity_left_literal

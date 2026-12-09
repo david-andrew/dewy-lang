@@ -2004,7 +2004,7 @@ time quantity never rounds or narrows that quantity: `d <? 1ns/3` with `d:Durati
 and comparisons beyond the stored 128-bit range remain exact. A constant time is a `Duration` where one is wanted, so `let total:Duration = 0s`, `totals[k] = 0s` and
 `f(90s)` work, and `totals.get(k) ?? 0s`; one known only at run time goes through `convert<Duration>`. `d/1s` is an exact `rational`, `d/3`
 an exact quantity, `d//7` a `Duration`; a divisor known only at run time may be zero, so
-that result also has `OutOfRange`, and a constant zero is a compile error. A constant
+that result also has `OutOfRange`, and a constant zero is a compile error. In `*` and `/` with a physical quantity, a `Duration` acts as its exact `Time` quantity (`rate * elapsed`, `power * elapsed`, `distance / elapsed`). A constant
 quantity off the nanosecond grid (`t + 1ns/3`) is a compile error; at run time such a sum
 is `Instant | OffGrid`.
 

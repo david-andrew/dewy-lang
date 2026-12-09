@@ -1014,10 +1014,12 @@ fact_rational_zero_test=(n:NumericWord):>NumericWord=>$unsafe {
         fact_name_rational_eq=intern("__eq__")
         fact_name_rational_lt=intern("__lt__")
     }
-    if NumericWord(nodes.ptr[d].name) not=? fact_name_rational_eq and NumericWord(nodes.ptr[d].name) not=? fact_name_rational_lt or files[pos_file(nodes.ptr[d].pos)].path not=? "{lib_dir}/rational.dewy" {return -1}
+    let path=files[pos_file(nodes.ptr[d].pos)].path
+    if NumericWord(nodes.ptr[d].name) not=? fact_name_rational_eq and NumericWord(nodes.ptr[d].name) not=? fact_name_rational_lt or (path not=? "{lib_dir}/rational.dewy" and path not=? "{lib_dir}/time/core.dewy") {return -1}
     loop i in [0..2) {
         let e=kid(n i)
         loop nodes.ptr[e].kind =? 'conv' {e=NumericWord(nodes.ptr[e].a)}
+        if nodes.ptr[e].kind =? 'int_lit' and nodes.ptr[e].ival =? 0 {return 1 - i}
         let parts=rational_constants.get(e)
         if parts not=? none {
             if parts[0] =? 0 {return 1 - i}
@@ -1098,7 +1100,14 @@ fact_rational_arith=(n:NumericWord):>NumericWord=>$unsafe {
     let nk=nkids(n)
     if nk not=? 1 and nk not=? 2 {return 0}
     let d=NumericWord(fns.ptr[NumericWord(nodes.ptr[n].sym)].decl)
-    if d =? 0 or files[pos_file(nodes.ptr[d].pos)].path not=? "{lib_dir}/rational.dewy" {return 0}
+    if d =? 0 {return 0}
+    let path=files[pos_file(nodes.ptr[d].pos)].path
+    if nk =? 1 and name_of(NumericWord(nodes.ptr[d].name)) =? "_as_time" and (path =? "{lib_dir}/time/core.dewy" or path =? "{lib_dir}/time/grid.dewy") {
+        let rt=fact_quantity_number(ntype(n))
+        if types.ptr[rt].kind =? 'struct_' and structs.ptr[NumericWord(types.ptr[rt].st)].name =? "Rational" {return 6}
+        return 0
+    }
+    if path not=? "{lib_dir}/rational.dewy" {return 0}
     if fact_name_rat_mul =? 0 {
         fact_name_rat_mul=intern("__mul__")
         fact_name_rat_div=intern("__truediv__")
@@ -1137,7 +1146,40 @@ fact_rational_arith_result=(@s:FactState n:NumericWord kind:NumericWord values:a
     let a_nz=a.nz or a_pos or a_neg
     let r=fact_domain(T_MATH_INT)
     let have=false
-    if kind =? 3 {
+    if kind =? 6 {
+        if a_zero {r=FactBound(0 0); have=true}
+        else if a_pos {r=FactBound(1 FACT_MAX true true); have=true}
+        else if a_neg {r=FactBound(FACT_MIN (-1) true true); have=true}
+        else if a_nz {r.nz=true; have=true}
+        else {
+            let hi_f=intern("_hi")
+            let lo_f=intern("_lo")
+            let cnt_f=intern("_count")
+            let hi_v:NumericWord=0
+            let lo_v:NumericWord=0
+            let cnt_v:NumericWord=0
+            loop p in s.projections {
+                if p.base =? values[0] and not p.element {
+                    if p.selector =? hi_f {hi_v=p.value}
+                    else if p.selector =? lo_f {lo_v=p.value}
+                    else if p.selector =? cnt_f {cnt_v=p.value}
+                }
+            }
+            if hi_v not=? 0 and lo_v not=? 0 {
+                let hb=fact_bound(s hi_v)
+                let lb=fact_bound(s lo_v)
+                if hb.lo >? 0 or (hb.lo >=? 0 and not lb.wide and lb.lo >? 0) {r=FactBound(1 FACT_MAX true true); have=true}
+                else if hb.hi <? 0 {r=FactBound(FACT_MIN (-1) true true); have=true}
+                else if not hb.wide and hb.lo =? 0 and hb.hi =? 0 and not lb.wide and lb.lo =? 0 and lb.hi =? 0 {r=FactBound(0 0); have=true}
+            } else if cnt_v not=? 0 {
+                let cb=fact_bound(s cnt_v)
+                if cb.lo >? 0 {r=FactBound(1 FACT_MAX true true); have=true}
+                else if cb.hi <? 0 {r=FactBound(FACT_MIN (-1) true true); have=true}
+                else if not cb.wide and cb.lo =? 0 and cb.hi =? 0 {r=FactBound(0 0); have=true}
+                else if cb.nz {r.nz=true; have=true}
+            }
+        }
+    } else if kind =? 3 {
         if a_zero {r=FactBound(0 0); have=true}
         else if a_pos {r=FactBound(FACT_MIN (-1) true true); have=true}
         else if a_neg {r=FactBound(1 FACT_MAX true true); have=true}

@@ -14,6 +14,7 @@ from p"checker_call_queries.dewy" import (save_call_order)
 from p"refine.jo" import (refine_active str_sets)
 from p"refine_strings.dewy" import (ref_str_set_index)
 from p"unit_ops.dewy" import (quantity_binary)
+from p"time_grid_types.dewy" import (duration_as_time_expr is_stored_duration)
 from p"units.jo" import (quantity_base quantity_left_literal quantity_right_literal)
 from p"check_metadata.dewy" import (dewy_op_text op_text written_op)
 from p"operator_lookup.dewy" import (op_overload)
@@ -782,6 +783,18 @@ binary_rest_slow=(n:int64 expected:int64 a0:int64 b0:int64 ta0:int64 tb0:int64 h
         if exact_operands and not is_float(hint) and not (is_float(na) and not is_lit(a)) and not (is_float(nb) and not is_lit(b)) {
             if nodes.ptr[a].kind =? 'float_lit' and node_sval(nodes.ptr[a].op_ext) not=? 0 and is_lit(a) {ta=exact_decimal(a)}
             if nodes.ptr[b].kind =? 'float_lit' and node_sval(nodes.ptr[b].op_ext) not=? 0 and is_lit(b) {tb=exact_decimal(b)}
+        }
+    }
+    if (types.ptr[ta].kind =? 'quantity' or types.ptr[tb].kind =? 'quantity') and (op =? 'star' or op =? 'slash') and quantity_record_operand(ta tb) {
+        if types.ptr[ta].kind =? 'quantity' and is_stored_duration(tb) {
+            b=duration_as_time_expr(b tb nodes.ptr[b].pos)
+            nodes.ptr[n].b=int32<overflow='wrap'>(b)
+            tb=prune(ntype(b))
+        }
+        else if types.ptr[tb].kind =? 'quantity' and is_stored_duration(ta) {
+            a=duration_as_time_expr(a ta nodes.ptr[a].pos)
+            nodes.ptr[n].a=int32<overflow='wrap'>(a)
+            ta=prune(ntype(a))
         }
     }
     if (types.ptr[ta].kind =? 'quantity' or types.ptr[tb].kind =? 'quantity') and not quantity_record_operand(ta tb) {
