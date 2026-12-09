@@ -5983,12 +5983,21 @@ into that loop without heap allocation.
 
 `$breakpoint` is a statement that prints `── breakpoint at file.dewy:LINE ──` and
 the function's live bindings (`name = value`, strings quoted; functions, types,
-ranges and hidden bindings are left out) to standard error, then reads commands
-from standard input at a `>>> ` prompt: `\c` or an empty line continues, `\q`
-quits with status 130, `\h` lists the commands, and anything else is refused (a
-compiled program cannot evaluate an expression yet). The end of input continues.
-At the top level it shows only local bindings, and it does not yet trap into an
-attached debugger.
+ranges and hidden bindings are left out) to standard error, then opens a prompt.
+Run with `dewy file.dewy` (Linux, a debug build), the prompt is the prompt of
+`dewy` (see "Interactive prompt"): the paused function's parameters, locals and
+captures, and the program's own names, are in scope, any input the prompt takes
+evaluates the same way, and assigning to a binding changes it in the program.
+Declarations an input makes stay for later breakpoints. `\c` (or an empty line, or the
+end of input) continues, `\q` quits with status 130, `\h` lists the commands; a
+panic or error in an input leaves the program as it was before that input. A
+`$breakpoint` an input reaches does not stop again. The program keeps its output
+and its exit status. A program that was built (`dewy build`, `--release`, other
+targets, or run with threads running) has no compiler beside it: it prints the
+bindings and reads `\c`, `\q` and `\h` from standard input, refusing anything
+else. At the top level it shows only local bindings, and it does not yet trap
+into an attached debugger. The breakpoint must be in the file run, not one it
+imports, for the hosted prompt.
 
 Assertions are directives with their own argument grammar:
 `$runtime_assert condition` or `$runtime_assert condition, "message"` checks
