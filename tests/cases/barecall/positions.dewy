@@ -1,0 +1,81 @@
+# Bare zero-argument function names call in every value position.
+$runtime_checks
+import p"../../fixtures/barecall/helper.dewy" as h
+
+d_line = ():>int64 => 42
+d_def = (x:int64=7):>int64 => x
+flag_fn = ():>bool => true
+opt_fn = ():>int64? => none
+str_fn = ():>string => "hi"
+ov = ():>int64 => 10
+ov = (x:int64):>int64 => x + 1
+empty = <T>():>array<T> => []
+maker = ():>(():>int64) => @d_line
+G = @d_line
+
+Box:type = [val:int64]
+Worker:type = [tick:(():>int64)]
+Counter:type = [v:int64 get=():>int64=>v]
+
+take_int = (x:int64):>int64 => x
+take_arr = (xs:array<int64>):>int64 => xs.length
+take_box = (b:Box):>int64 => b.val
+take_map = (m:dict<string int64>):>int64 => m.get("a") ?? 0
+take_set = (s:set<int64>):>int64 => s.length
+take_fn = (f:(():>int64)):>int64 => f()
+ret_fn = ():>int64 => { return d_line }
+block_fn = ():>int64 => { d_line }
+
+main = ():>void => {
+    let a = d_line
+    let b:int64 = d_def
+    b = d_line
+    let r1 = ret_fn
+    let r2 = block_fn
+    let arg1 = take_int(d_line)
+    let arg2 = take_int(x=d_line)
+    let arr1 = [d_line]
+    let arr2 = take_arr([d_line d_def])
+    let rec1 = Box[val=d_line]
+    let rec2 = take_box([val=d_line])
+    let rec3 = take_box(Box[d_line])
+    let map1 = ["a" -> d_line]
+    let map2 = take_map(["a" -> d_line])
+    let set1 = take_set(set[d_line])
+    let ops = (d_line + 1) + (1 + d_line) + (d_line + d_line) + (-d_line)
+    let cmp = d_line =? 42 and not (not flag_fn)
+    let coal = opt_fn ?? d_line
+    let interp = "{d_line}:{str_fn}"
+    let br = take_int(if flag_fn d_line else d_def)
+    let mt = take_int(match d_line { 42 => d_line _ => 0 })
+    let comp = take_arr([loop i in [0..2) d_line])
+    let ov1 = take_int(ov)
+    let ov2 = take_arr([ov])
+    let ov3 = ov(5)
+    let gen1 = take_arr(empty)
+    let gen2 = take_arr(empty<int64>)
+    let g = @d_line
+    let loc1 = take_int(g)
+    let loc2 = take_arr([g])
+    let glob1 = take_int(G)
+    let w = Worker[@d_line]
+    let fld1 = take_int(w.tick)
+    let c = Counter[5]
+    let mth1 = take_int(c.get)
+    let mod1 = take_int(h.d_line)
+    let mod2 = take_arr([h.d_line])
+    let mod3 = take_arr(h.empty<int64>)
+    let mod4 = take_arr(h.empty)
+    let mk1 = take_fn(maker)
+    let mkf:(():>int64) = maker
+    let mk2 = mkf
+    let shadow = {
+        let d_line:int64 = 99
+        take_int(d_line)
+    }
+    printl"{a} {b} {r1} {r2} {arg1} {arg2}"
+    printl"{arr1[0]} {arr2} {rec1.val} {rec2} {rec3} {map1.get("a") ?? 0} {map2} {set1}"
+    printl"{ops} {cmp} {coal} {interp} {br} {mt} {comp}"
+    printl"{ov1} {ov2} {ov3} {gen1} {gen2} {loc1} {loc2} {glob1} {fld1} {mth1}"
+    printl"{mod1} {mod2} {mod3} {mod4} {mk1} {mk2} {shadow}"
+}

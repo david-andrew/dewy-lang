@@ -31,7 +31,7 @@ from p"expr_rare.dewy" import (union_dispatch)
 from p"expr_hints.dewy" import (array_elems_gap_text map_args_text refuted_literal_contract)
 from p"checks_thin_expr.dewy" import (is_map_type)
 from p"checks_read_code.dewy" import (call_text overloads_text param_type_text sig_dt)
-from p"checks_compare_hints.dewy" import (dewy_operator_fn_text uncalled_hint variant_hint variant_hint_for)
+from p"checks_compare_hints.dewy" import (bare_call_handle_note dewy_operator_fn_text uncalled_hint variant_hint variant_hint_for)
 from p"ide.jo" import (IK_PARAM)
 from p"ide_decls.dewy" import (ide_dewy_alt)
 from p"ide_text.dewy" import (ide_named_args)
@@ -471,6 +471,10 @@ call_no_candidate=(n:CallErrorWord name:CallErrorWord decls:array<int64> args:ar
         let ep=nodes.ptr[n].pos
         if failure.last_err_pos >? 0 {ep=failure.last_err_pos}
         if name_of(name) =? "__dewy_make_set" and args.length =? 1 {set_spread_failure(unnamed(args[0]))}
+        if failure.rejected.length >? 0 {
+            let rej=failure.rejected[failure.rejected.length - 1]
+            if rej.d >? 0 {bare_call_handle_note(rej.a rej.ptx)}
+        }
         fatal(ep call_error_text(decls[0] failure.last_err))
     }
     let ts=""
@@ -497,6 +501,10 @@ call_no_candidate=(n:CallErrorWord name:CallErrorWord decls:array<int64> args:ar
     }
     let what="({ts})"
     if byte_find(ts "?") >=? 0 {what="these arguments"}
+    if failure.rejected.length >? 0 {
+        let rej=failure.rejected[failure.rejected.length - 1]
+        if rej.d >? 0 {bare_call_handle_note(rej.a rej.ptx)}
+    }
     fatal(nodes.ptr[n].pos "no version of '{shown_fn_name(name_of(name))}' takes {what}{sep}{failure.last_err}{ot}")
     0
 }
@@ -539,7 +547,7 @@ call_explicit_row_error=(n:CallErrorWord args:array<int64> params:array<int64> s
     }
     fatal(nodes[n].pos "callback effects exceed the explicit generic argument")
 }
-call_resolve_error=(kind:CallErrorWord n:CallErrorWord name:CallErrorWord decl:CallErrorWord i:CallErrorWord partial:bool):>void=>$unsafe {
+call_resolve_error=(kind:CallErrorWord n:CallErrorWord name:CallErrorWord decl:CallErrorWord i:CallErrorWord partial:bool expected:CallErrorWord=0):>void=>$unsafe {
     if kind =? 1 {effect_callback_error(n callable_contract(ntype(n)) callable_contract(i) i generic=true)}
     if kind =? 3 {fatal(nodes.ptr[n].pos "defaults referring to earlier parameters cannot yet be combined with mutable arguments; supply those defaults explicitly")}
     if kind =? 5 {
@@ -552,6 +560,7 @@ call_resolve_error=(kind:CallErrorWord n:CallErrorWord name:CallErrorWord decl:C
             loop j in [0..CallErrorWord(node_nlist2(nodes.ptr[decl].op_ext))) {shown.push(if j =? i {"4"} else {name_of(CallErrorWord(nodes.ptr[kid2(decl j)].name))})}
             fatal(nodes.ptr[n].pos "{tp} is a value no argument gives, so the call gives it: write it in the call, as in `{name_of(name)}<{shown.join(" ")}>(...)`")
         }
+        bare_call_handle_note(n expected)
         fatal(nodes.ptr[n].pos "cannot infer type parameter {tp} of '{name_of(name)}' from the arguments")
     }
 }

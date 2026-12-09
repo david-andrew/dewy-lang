@@ -1,5 +1,5 @@
 $runtime_checks
-from p"checker_call_queries.dewy" import (collect_fns ctx_dependent)
+from p"checker_call_queries.dewy" import (collect_fns collect_module ctx_dependent)
 from p"coercion_queries.dewy" import (can_coerce)
 from p"call_argument_checks.dewy" import (match_type)
 from p"expression_types.dewy" import (ntype)
@@ -36,7 +36,30 @@ call_waits=(a:int64):>int64=>$unsafe {
         }
         return 0
     }
-    if nodes.ptr[a].kind not=? 'call' or nodes.ptr[a].type not=? 0 or nodes.ptr[WaitWord(nodes.ptr[a].a)].kind not=? 'ident' {return 0}
+    if nodes.ptr[a].kind not=? 'call' or nodes.ptr[a].type not=? 0 {return 0}
+    let head=WaitWord(nodes.ptr[a].a)
+    let hk=nodes.ptr[head].kind
+    if hk =? 'field' {
+        if nkids(a) not=? 0 or nodes.ptr[WaitWord(nodes.ptr[head].a)].kind not=? 'ident' {return 0}
+        let ms=lookup(WaitWord(nodes.ptr[WaitWord(nodes.ptr[head].a)].name))
+        if ms =? 0 or syms.ptr[ms].kind not=? 'module' {return 0}
+        let own:array<int64>=[]
+        collect_module(WaitWord(syms.ptr[ms].ref) WaitWord(nodes.ptr[head].name) @own)
+        if own.length not=? 1 or node_nlist2(nodes.ptr[own[0]].op_ext) =? 0 {return 0}
+        let d=own[0]
+        let sig=fn_sig(d)
+        if sig.ret =? 0 {return 0}
+        loop id in [0..WaitWord(node_nlist2(nodes.ptr[d].op_ext))) {
+            let binds=call_waits_binds(int64(sig.ntp) id)
+            let mentioned=false
+            loop p in sig.params {
+                if subst_partial(p @binds) not=? p {mentioned=true}
+            }
+            if not mentioned and subst_partial(int64(sig.ret) @binds) not=? int64(sig.ret) {return 1}
+        }
+        return 0
+    }
+    if hk not=? 'ident' {return 0}
     if literal_typed_elements.has(a) {return 2}
     let name=WaitWord(nodes.ptr[WaitWord(nodes.ptr[a].a)].name)
     if nkids(a) =? 2 and name_of(name) =? "__shape_value" {

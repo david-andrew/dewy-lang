@@ -7,6 +7,7 @@ from p"checks_thin.dewy" import (jd)
 from p"expr_error_context.dewy" import (time_policy_why time_zone_failure)
 from p"unit_rare.dewy" import (time_core_type)
 from p"checked_eval.dewy" import (cx_token_values)
+from p"@lib/core/rt.jo" import (__str_slice)
 from p"@lib/core/str.jo" import (is_digit lower starts_with upper)
 from p"ast.jo" import (NF_RDONLY has_flag kid kid_c kid_d kids kids2 nkids nodes)
 from p"check.jo" import (LF_DECL LF_PARAM LF_VALUEPARAM fns globals locals modules syms)
@@ -21,12 +22,12 @@ from p"checks_call_hints.dewy" import (a_type)
 from p"ownership_checks.dewy" import (NF_GLOBAL)
 from p"prelude_ops.dewy" import (prelude_demand_all)
 from p"secret_checks.dewy" import (secret_hint)
-from p"types.jo" import (T_MATH_INT ts_dewy T_U8 T_VEC2 T_VEC3 T_VEC4 is_int is_numeric is_union is_vec prune structs tkind type_eq types union_members variants)
+from p"types.jo" import (T_MATH_INT ts_dewy T_U8 T_VEC2 T_VEC3 T_VEC4 is_int is_numeric is_union is_vec prune structs telem tkind type_eq types union_members variants)
 from p"type_ops.dewy" import (dt dt_named union_index)
 from p"refine.jo" import (str_sets)
 from p"refine_metadata.dewy" import (str_set_of)
 from p"rational_types.dewy" import (bundled_rational_type)
-from p"util.jo" import (name_of pos_in_lib)
+from p"util.jo" import (err_notes files name_of pos_file pos_in_lib pos_off)
 from p"source_queries.dewy" import (line_col)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"node_store.dewy" import (node_op node_sval)
@@ -376,4 +377,93 @@ void_rec_hint=(n:CompareWord):>string=>$unsafe {
     if f >=? fns.length or not fns.ptr[f].aux_void or fns.ptr[f].decl =? 0 {return ""}
     let nm=name_of(CompareWord(nodes.ptr[CompareWord(fns.ptr[f].decl)].name))
     " ('{nm}' calls itself, directly or through another function, with no branch that gives its result's type: write it, {jd(nodes.ptr[n].pos "`{nm} = (...) -> int: ...`" "`{nm} = (...):>int64 => ...`")})"
+}
+expects_fn_type=(t0:CompareWord):>bool=>$unsafe {
+    if t0 <=? 0 {return false}
+    let t=prune(t0)
+    let k=types.ptr[t].kind
+    if k =? 'fn_' or k =? 'cfn' or k =? 'polyfn' or k =? 'callable' {return true}
+    if k =? 'opt' {return expects_fn_type(CompareWord(types.ptr[t].elem))}
+    if is_union(t) {
+        loop m in union_members(t) {
+            if expects_fn_type(m) {return true}
+        }
+    }
+    false
+}
+bare_ident_start=(b:uint8):>bool=>b >=? uint8(128) or (b >=? uint8(65) and b <=? uint8(90)) or (b >=? uint8(97) and b <=? uint8(122)) or b =? uint8(95)
+bare_ident_cont=(b:uint8):>bool=>bare_ident_start(b) or (b >=? uint8(48) and b <=? uint8(57))
+# Source spelling of a bare Dewy zero-arg call (`d_line`, `h.d_line`, `w.tick`, `empty<int64>`),
+# or "" when n is not one (explicit `d_line()`, operator call, or non-zero-arg call). Error-path only.
+bare_call_spelling=(n:CompareWord):>string=>$unsafe {
+    if n <=? 0 or nodes.ptr[n].kind not=? 'call' or not dewy_at(nodes.ptr[n].pos) {return ""}
+    let aux=nodes.ptr[n].aux
+    if aux =? 0 {
+        if nodes.ptr[n].sym >? 0 and CompareWord(nodes.ptr[n].sym) <? fns.length {
+            let d=CompareWord(fns.ptr[CompareWord(nodes.ptr[n].sym)].decl)
+            if d <=? 0 or starts_with(name_of(CompareWord(nodes.ptr[d].name)) "__") {return ""}
+            let first=if nkids(d) >? 0 and starts_with(name_of(CompareWord(nodes.ptr[kid(d 0)].name)) "$self") {1} else {0}
+            loop i in [first..nkids(d)) {
+                if nodes.ptr[kid(d i)].b =? 0 {return ""}
+            }
+        } else if nkids(n) not=? 0 {
+            return ""
+        }
+    } else if aux =? 1 {
+        if nkids(n) not=? 0 {return ""}
+    } else {
+        return ""
+    }
+    let pos=nodes.ptr[n].pos
+    let f=pos_file(pos)
+    if f <? 0 or f >=? files.length {return ""}
+    let src=files[f].src
+    let bs=src as array<uint8>
+    let start=pos_off(pos)
+    if start <? 0 or start >=? bs.length or not bare_ident_start(bs[start]) {return ""}
+    if start >? 0 and bs[start - 1] =? uint8(64) {return ""}
+    let i=start
+    loop i <? bs.length and bare_ident_cont(bs[i]) {i += 1}
+    loop i + 1 <? bs.length and bs[i] =? uint8(46) and bare_ident_start(bs[i + 1]) {
+        i += 1
+        loop i <? bs.length and bare_ident_cont(bs[i]) {i += 1}
+    }
+    if i <? bs.length and bs[i] =? uint8(60) {
+        let depth=1
+        let j=i + 1
+        loop j <? bs.length and depth >? 0 and bs[j] not=? uint8(10) {
+            if bs[j] =? uint8(60) {depth += 1}
+            else if bs[j] =? uint8(62) {depth -= 1}
+            j += 1
+        }
+        if depth =? 0 {i=j}
+    }
+    if i <=? start or (i <? bs.length and bs[i] =? uint8(40)) {return ""}
+    __str_slice(src start i)
+}
+push_bare_handle_note=(shown:string):>void=>{
+    let line="help: `{shown}` calls the function here; write `@{shown}` for the function itself"
+    loop e in err_notes {
+        if e[1] =? line {return}
+    }
+    err_notes.push([(-1) line])
+}
+# When a bare zero-arg call meets an expected function type, offer `@name` for the handle.
+bare_call_handle_note=(n:CompareWord want:CompareWord):>void=>$unsafe {
+    if n <=? 0 or want <=? 0 {return}
+    let p=prune(want)
+    if expects_fn_type(p) {
+        let shown=bare_call_spelling(n)
+        if (shown as array<uint8>).length >? 0 {push_bare_handle_note(shown)}
+        return
+    }
+    if nodes.ptr[n].kind =? 'array' and types.ptr[p].kind =? 'array' and expects_fn_type(telem(p)) {
+        loop el in kids(n) {
+            let shown=bare_call_spelling(el)
+            if (shown as array<uint8>).length >? 0 {
+                push_bare_handle_note(shown)
+                return
+            }
+        }
+    }
 }

@@ -13,7 +13,7 @@ from p"checker_value_calls.dewy" import (values_call)
 from p"checker_call_services.dewy" import (call_head call_typeapply call_ident_special call_dotname call_member_prepare call_member_type call_member_callable call_member_tail call_index call_value call_name_early call_name_intrinsic call_name_array call_name_sym call_name_collect)
 from p"checker_call_convert.dewy" import arg_finish_rest
 from p"checker_call_resolve.dewy" import (resolve_fn_call rfc_direct_fast)
-from p"node_store.dewy" import (Node node_aux2 node_kids node_mod node_op node_set_list node_when_known node_with_aux2 node_with_op)
+from p"node_store.dewy" import (Node node_aux2 node_kids node_mod node_nlist2 node_op node_set_list node_when_known node_with_aux2 node_with_op)
 from p"checker_types.dewy" import (TypeInfo StructInfo TK decimal_compound_consts_flag ident_cold_flags tb_nominal_has_parent tb_nominal_parent tb_nominal_parent_len tb_prim_hi tb_prim_types)
 from p"source_types.dewy" import SrcFile
 from p"type_inference.dewy" import tu_prune
@@ -37,7 +37,7 @@ from p"checker_in_range.dewy" import xy_check
 from p"checker_numeric.dewy" import (xw_exact_int xw_numeric)
 from p"checker_exact.dewy" import (exact_potential exact_math_operand)
 from p"checker_coerce.dewy" import cq_settled
-from p"checker_call_queries.dewy" import (collect_named_clean ctx_dependent map_float_key habit_call_check intrinsic_of)
+from p"checker_call_queries.dewy" import (collect_named collect_named_clean ctx_dependent map_float_key habit_call_check intrinsic_of)
 from p"expr.jo" import (take_name relocate_name release_name type_receiver_at)
 from p"member_receivers.dewy" import (dewy_len_check expr_module receiver_literal_hint)
 from p"call_lookup_context.dewy" import (is_unchecked_at path_literal_module)
@@ -544,7 +544,9 @@ xe_untyped_slow=(a0:XEWord):>void=>$unsafe {
         if s not=? 0 {
             let sp=((((xe_syms as ptr<ptr<uint8>>)[0] + 24) as ptr<Sym>) + s)
             let sk=sp[0].kind
-            if sk =? 'fns' {xe_add_flag(a 4096); return}
+            if sk =? 'fns' {
+                if not xe_files[0].ptr[node0[0].pos >> 40].is_dewy or (XEWord(node0[0].flags) & 1) not=? 0 {xe_add_flag(a 4096); return}
+            }
             if sk =? 'local' and c >=? 0 and ident_cold_flags =? 0 {
                 let ref=XEWord(sp[0].ref)
                 let lhdr=(xe_locals as ptr<ptr<int64>>)[0]
@@ -663,21 +665,80 @@ xe_untyped=(a0:XEWord):>void=>$unsafe {
     }
     xe_untyped_slow(a0)
 }
-# A function named alone; or a Dewy function-typed local named alone, not with `@`
-# (NF_MUT 1): its parameter's type says whether that is a call or a mistaken `@`.
+xe_args_fit_zero=(d:XEWord):>bool=>$unsafe {
+    let nd=xe_nodes[0].ptr + d
+    let params=XEWord(nd[0].nlist)
+    let base=XEWord(nd[0].list)
+    let lp=xe_lists[0].ptr
+    let i:XEWord=0
+    loop i <? params {
+        if xe_nodes[0].ptr[XEWord(lp[base + i])].b =? 0 {return false}
+        i=i + 1
+    }
+    true
+}
+# A bare Dewy function name that can be called with zero arguments is the call, not a
+# handle: concrete (or explicitly type-applied) calls are checked immediately; generic
+# zero-arg calls become unchecked call nodes so `call_waits` can infer from expected type.
+# Functions that need arguments, `@fn` handles, and `.jo` function values stay NF_FNREF_ARG.
+xe_bare_fn_arg=(a:XEWord name:XEWord mod:XEWord is_apply:bool):>void=>$unsafe {
+    let an=xe_nodes[0].ptr + a
+    if not xe_files[0].ptr[an[0].pos >> 40].is_dewy or (XEWord(an[0].flags) & 1) not=? 0 {
+        xe_add_flag(a 4096)
+        return
+    }
+    if an[0].kind =? 'ident' {
+        if node_aux2(an[0].op_ext) =? 1 {xe_add_flag(a 4096); return}
+        let hdr=(xe_names[0].ptr as ptr<ptr<uint8>>)[name]
+        if hdr not=? (uint64(0) as ptr<uint8>) and (hdr as ptr<int64>)[1] >=? 1 and hdr[24] =? uint8(36) {xe_add_flag(a 4096); return}
+    }
+    let decls:array<int64>=[]
+    collect_named(name mod @decls)
+    let has_concrete=false
+    let has_generic=false
+    loop d in decls {
+        if xe_args_fit_zero(d) {
+            if is_apply or node_nlist2(xe_nodes[0].ptr[d].op_ext) =? 0 {has_concrete=true; break}
+            has_generic=true
+        }
+    }
+    if has_concrete {return}
+    if has_generic {
+        let callee=xe_nodes[0].length
+        let orig=xe_nodes[0].ptr[a]
+        let spread=XEWord(orig.flags) & 1024
+        xe_nodes[0].push(orig)
+        xe_nodes[0].ptr[callee].flags=int32<overflow='wrap'>(XEWord(xe_nodes[0].ptr[callee].flags) & ~128)
+        xe_nodes[0].ptr[callee].type=0
+        xe_nodes[0].ptr[a]=Node(kind='call' pos=orig.pos a=int32<overflow='wrap'>(callee) flags=int32<overflow='wrap'>(spread))
+        return
+    }
+    xe_add_flag(a 4096)
+}
+# A function named alone; or a Dewy function-typed local that needs arguments, not with `@`
+# (NF_MUT 1): zero-arg bare names are calls in every position.
 xe_fnref=(a:XEWord base:XEWord):>void=>$unsafe {
-    let s=lookup(XEWord(xe_nodes[0].ptr[base].name))
+    let nm=XEWord(xe_nodes[0].ptr[base].name)
+    let s=lookup(nm)
     if s =? 0 {return}
     let sk=xe_syms[0].ptr[s].kind
-    if sk =? 'fns' {xe_add_flag(a 4096)}
-    else if sk =? 'local' and a =? base and not xe_flag(a 1) and xe_files[0][xe_nodes[0].ptr[a].pos >> 40].is_dewy and xe_fn_kind(XEWord(xe_locals[0].ptr[XEWord(xe_syms[0].ptr[s].ref)].type)) {xe_add_flag(a 4096)}
+    if sk =? 'fns' {xe_bare_fn_arg(a nm (-1) a not=? base)}
+    else if sk =? 'local' and a =? base and not xe_flag(a 1) and xe_files[0].ptr[xe_nodes[0].ptr[a].pos >> 40].is_dewy {
+        let lt=XEWord(xe_locals[0].ptr[XEWord(xe_syms[0].ptr[s].ref)].type)
+        if xe_fn_kind(lt) {
+            let ft=callable_base(tu_prune(lt))
+            if xe_types[0].ptr[ft].kind =? 'polyfn' or XEWord(xe_types[0].ptr[ft].nargs) not=? 0 {xe_add_flag(a 4096)}
+        }
+    }
 }
 # `cm.step`: a module's function, checked with the parameter's type as a plain one is.
 xe_module_fn=(a:XEWord base:XEWord):>void=>$unsafe {
     let ms=lookup(XEWord(xe_nodes[0].ptr[XEWord(xe_nodes[0].ptr[base].a)].name))
     if ms =? 0 or xe_syms[0].ptr[ms].kind not=? 'module' {return}
-    let fs=expr_module(XEWord(xe_syms[0].ptr[ms].ref) XEWord(xe_nodes[0].ptr[base].name))
-    if fs not=? 0 and xe_syms[0].ptr[fs].kind =? 'fns' {xe_add_flag(a 4096)}
+    let mod=XEWord(xe_syms[0].ptr[ms].ref)
+    let nm=XEWord(xe_nodes[0].ptr[base].name)
+    let fs=expr_module(mod nm)
+    if fs not=? 0 and xe_syms[0].ptr[fs].kind =? 'fns' {xe_bare_fn_arg(a nm mod a not=? base)}
 }
 # Frozen SK ordinals past `local`, the ABI checker_idents.dewy reads.
 xe_kind=(k:SK):>XEWord=>{

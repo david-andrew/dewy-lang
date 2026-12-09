@@ -1,0 +1,663 @@
+# 05_formatter.dewy: Wadler-Lindig pretty-printer / formatter with line-width fitting and AST round-trip verification.
+
+TokKind:type = 'int' | 'str' | 'ident'
+    | 'kw_let' | 'kw_fn' | 'kw_if' | 'kw_else' | 'kw_while' | 'kw_return' | 'kw_true' | 'kw_false'
+    | 'plus' | 'minus' | 'star' | 'slash' | 'percent'
+    | 'eq' | 'eq_eq' | 'bang' | 'bang_eq' | 'lt' | 'le' | 'gt' | 'ge'
+    | 'lparen' | 'rparen' | 'lbrace' | 'rbrace' | 'lbracket' | 'rbracket' | 'comma' | 'semi'
+    | 'eof'
+
+Span:type = [start:int64 stop:int64 line:int64 col:int64]
+Token:type = [kind:TokKind text:string span:Span]
+
+EInt:type = [value:int64 span:Span]
+EBool:type = [value:bool span:Span]
+EStr:type = [value:string span:Span]
+EVar:type = [name:string span:Span]
+EUnary:type = [op:string operand:Expr span:Span]
+EBin:type = [op:string left:Expr right:Expr span:Span]
+ECall:type = [callee:Expr args:array<Expr> span:Span]
+EList:type = [items:array<Expr> span:Span]
+EIndex:type = [target:Expr index:Expr span:Span]
+EFn:type = [name:string params:array<string> body:array<Stmt> span:Span]
+EBad:type = [span:Span]
+Expr:type = EInt | EBool | EStr | EVar | EUnary | EBin | ECall | EList | EIndex | EFn | EBad
+
+SLet:type = [name:string value:Expr span:Span]
+SAssign:type = [name:string value:Expr span:Span]
+SIndexAssign:type = [target:Expr index:Expr value:Expr span:Span]
+SIf:type = [cond:Expr then_body:array<Stmt> else_body:array<Stmt> span:Span]
+SWhile:type = [cond:Expr body:array<Stmt> span:Span]
+SReturn:type = [value:Expr? span:Span]
+SExpr:type = [expr:Expr span:Span]
+Stmt:type = SLet | SAssign | SIndexAssign | SIf | SWhile | SReturn | SExpr
+
+Parser:type = [tokens:array<Token> pos:int64 errors:array<string>]
+
+# --- Lexer & Parser ---
+
+is_digit_b = (b:uint8):>bool => b >=? b'0' and b <=? b'9'
+is_ident_start = (b:uint8):>bool => (b >=? b'A' and b <=? b'Z') or (b >=? b'a' and b <=? b'z') or b =? b'_'
+is_ident_cont = (b:uint8):>bool => is_ident_start(b) or is_digit_b(b)
+
+keyword_kind = (word:string):>TokKind => {
+    match word {
+        "let" => 'kw_let'
+        "fn" => 'kw_fn'
+        "if" => 'kw_if'
+        "else" => 'kw_else'
+        "while" => 'kw_while'
+        "return" => 'kw_return'
+        "true" => 'kw_true'
+        "false" => 'kw_false'
+        _ => 'ident'
+    }
+}
+
+lex = (src:string):>array<Token> => {
+    let bytes = src as array<uint8>
+    let n = bytes.length
+    let i:int64 = 0
+    let line:int64 = 1
+    let col:int64 = 1
+    let tokens:array<Token> = []
+    loop i <? n {
+        let b = bytes[i]
+        if b =? b' ' or b =? b'\t' or b =? b'\r' { i += 1; col += 1; continue }
+        if b =? b'\n' { i += 1; line += 1; col = 1; continue }
+        if b =? b'#' {
+            loop i <? n and bytes[i] not=? b'\n' { i += 1; col += 1 }
+            continue
+        }
+        let start = i; let sl = line; let sc = col
+        if is_digit_b(b) {
+            loop i <? n and is_digit_b(bytes[i]) { i += 1; col += 1 }
+            let text = if i =? n src.byte_slice(start n) else if bytes[i] <? uint8(128) src.byte_slice(start i) else if bytes[i] >=? uint8(192) src.byte_slice(start i) else ""
+            tokens.push(Token['int' text Span[start i sl sc]])
+            continue
+        }
+        if b <? uint8(128) and is_ident_start(b) {
+            loop i <? n and is_ident_cont(bytes[i]) { i += 1; col += 1 }
+            let text = if i =? n src.byte_slice(start n) else if bytes[i] <? uint8(128) src.byte_slice(start i) else if bytes[i] >=? uint8(192) src.byte_slice(start i) else ""
+            tokens.push(Token[keyword_kind(text) text Span[start i sl sc]])
+            continue
+        }
+        if b =? b'"' {
+            i += 1; col += 1
+            let out:array<uint8> = []
+            loop i <? n and bytes[i] not=? b'"' and bytes[i] not=? b'\n' {
+                if bytes[i] =? b'\\' and i + 1 <? n {
+                    i += 1; col += 1
+                    let esc = bytes[i]
+                    if esc =? b'n' { out.push(b'\n') }
+                    else if esc =? b't' { out.push(b'\t') }
+                    else { out.push(esc) }
+                    i += 1; col += 1
+                } else {
+                    out.push(bytes[i])
+                    i += 1; col += 1
+                }
+            }
+            if i <? n and bytes[i] =? b'"' { i += 1; col += 1 }
+            tokens.push(Token['str' (out as string ?? "") Span[start i sl sc]])
+            continue
+        }
+        i += 1; col += 1
+        if b =? b'=' {
+            if i <? n and bytes[i] =? b'=' { i += 1; col += 1; tokens.push(Token['eq_eq' "==" Span[start i sl sc]]) }
+            else { tokens.push(Token['eq' "=" Span[start i sl sc]]) }
+        } else if b =? b'!' {
+            if i <? n and bytes[i] =? b'=' { i += 1; col += 1; tokens.push(Token['bang_eq' "!=" Span[start i sl sc]]) }
+            else { tokens.push(Token['bang' "!" Span[start i sl sc]]) }
+        } else if b =? b'<' {
+            if i <? n and bytes[i] =? b'=' { i += 1; col += 1; tokens.push(Token['le' "<=" Span[start i sl sc]]) }
+            else { tokens.push(Token['lt' "<" Span[start i sl sc]]) }
+        } else if b =? b'>' {
+            if i <? n and bytes[i] =? b'=' { i += 1; col += 1; tokens.push(Token['ge' ">=" Span[start i sl sc]]) }
+            else { tokens.push(Token['gt' ">" Span[start i sl sc]]) }
+        } else if b =? b'+' { tokens.push(Token['plus' "+" Span[start i sl sc]]) }
+        else if b =? b'-' { tokens.push(Token['minus' "-" Span[start i sl sc]]) }
+        else if b =? b'*' { tokens.push(Token['star' "*" Span[start i sl sc]]) }
+        else if b =? b'/' { tokens.push(Token['slash' "/" Span[start i sl sc]]) }
+        else if b =? b'%' { tokens.push(Token['percent' "%" Span[start i sl sc]]) }
+        else if b =? b'(' { tokens.push(Token['lparen' "(" Span[start i sl sc]]) }
+        else if b =? b')' { tokens.push(Token['rparen' ")" Span[start i sl sc]]) }
+        else if b =? b'\{' { tokens.push(Token['lbrace' "\{" Span[start i sl sc]]) }
+        else if b =? b'\}' { tokens.push(Token['rbrace' "\}" Span[start i sl sc]]) }
+        else if b =? b'[' { tokens.push(Token['lbracket' "[" Span[start i sl sc]]) }
+        else if b =? b']' { tokens.push(Token['rbracket' "]" Span[start i sl sc]]) }
+        else if b =? b',' { tokens.push(Token['comma' "," Span[start i sl sc]]) }
+        else if b =? b';' { tokens.push(Token['semi' ";" Span[start i sl sc]]) }
+    }
+    tokens.push(Token['eof' "" Span[i i line col]])
+    tokens
+}
+
+peek = (p:Parser):>Token => {
+    if p.pos >=? 0 and p.pos <? p.tokens.length { return p.tokens[p.pos] }
+    Token['eof' "" Span[0 0 0 0]]
+}
+
+advance = (@p:Parser):>Token => {
+    let t = peek(p)
+    if t.kind not=? 'eof' and p.pos <? p.tokens.length { p.pos += 1 }
+    t
+}
+
+at = (p:Parser kind:TokKind):>bool => peek(p).kind =? kind
+
+eat = (@p:Parser kind:TokKind):>bool => {
+    if at(p kind) { advance(@p); return true }
+    false
+}
+
+expect = (@p:Parser kind:TokKind what:string):>Token => {
+    let t = peek(p)
+    if t.kind =? kind { return advance(@p) }
+    p.errors.push("line {t.span.line}:{t.span.col}: expected {what}, found '{t.text}'")
+    t
+}
+
+parse_block = (@p:Parser):>array<Stmt> => {
+    expect(@p 'lbrace' "'\{'");
+    let stmts:array<Stmt> = []
+    loop not at(p 'rbrace') and not at(p 'eof') { stmts.push(parse_stmt(@p)) }
+    expect(@p 'rbrace' "'\}'");
+    stmts
+}
+
+parse_stmt = (@p:Parser):>Stmt => {
+    let t = peek(p)
+    if t.kind =? 'kw_let' {
+        advance(@p);
+        let nm = expect(@p 'ident' "variable name")
+        expect(@p 'eq' "'='");
+        let val = parse_expr(@p)
+        expect(@p 'semi' "';'");
+        return SLet[nm.text val t.span]
+    }
+    if t.kind =? 'kw_if' {
+        advance(@p);
+        let cond = parse_expr(@p)
+        let then_body = parse_block(@p)
+        let else_body:array<Stmt> = []
+        if eat(@p 'kw_else') {
+            if at(p 'kw_if') { else_body.push(parse_stmt(@p)) }
+            else { else_body = parse_block(@p) }
+        }
+        return SIf[cond then_body else_body t.span]
+    }
+    if t.kind =? 'kw_while' {
+        advance(@p);
+        let cond = parse_expr(@p)
+        let body = parse_block(@p)
+        return SWhile[cond body t.span]
+    }
+    if t.kind =? 'kw_return' {
+        advance(@p);
+        if eat(@p 'semi') { return SReturn[none t.span] }
+        let val = parse_expr(@p)
+        expect(@p 'semi' "';'");
+        return SReturn[val t.span]
+    }
+    if t.kind =? 'kw_fn' {
+        let f = parse_fn_expr(@p)
+        return SExpr[f t.span]
+    }
+    let lhs = parse_expr(@p)
+    if eat(@p 'eq') {
+        let rhs = parse_expr(@p)
+        expect(@p 'semi' "';'");
+        match lhs {
+            v:EVar => return SAssign[v.name rhs t.span]
+            ix:EIndex => return SIndexAssign[ix.target ix.index rhs t.span]
+            _ => { p.errors.push("invalid assignment target"); return SExpr[rhs t.span] }
+        }
+    }
+    expect(@p 'semi' "';'");
+    SExpr[lhs t.span]
+}
+
+parse_fn_expr = (@p:Parser):>Expr => {
+    let t = expect(@p 'kw_fn' "'fn'")
+    let name = ""
+    if at(p 'ident') { name = advance(@p).text }
+    expect(@p 'lparen' "'('");
+    let params:array<string> = []
+    if not at(p 'rparen') {
+        params.push(expect(@p 'ident' "parameter name").text)
+        loop eat(@p 'comma') { params.push(expect(@p 'ident' "parameter name").text) }
+    }
+    expect(@p 'rparen' "')'");
+    let body = parse_block(@p)
+    EFn[name params body t.span]
+}
+
+parse_expr = (@p:Parser):>Expr => parse_eq(@p)
+
+parse_eq = (@p:Parser):>Expr => {
+    let left = parse_cmp(@p)
+    loop at(p 'eq_eq') or at(p 'bang_eq') {
+        let op = advance(@p)
+        let right = parse_cmp(@p)
+        left = EBin[op.text left right op.span]
+    }
+    left
+}
+
+parse_cmp = (@p:Parser):>Expr => {
+    let left = parse_add(@p)
+    loop at(p 'lt') or at(p 'le') or at(p 'gt') or at(p 'ge') {
+        let op = advance(@p)
+        let right = parse_add(@p)
+        left = EBin[op.text left right op.span]
+    }
+    left
+}
+
+parse_add = (@p:Parser):>Expr => {
+    let left = parse_mul(@p)
+    loop at(p 'plus') or at(p 'minus') {
+        let op = advance(@p)
+        let right = parse_mul(@p)
+        left = EBin[op.text left right op.span]
+    }
+    left
+}
+
+parse_mul = (@p:Parser):>Expr => {
+    let left = parse_unary(@p)
+    loop at(p 'star') or at(p 'slash') or at(p 'percent') {
+        let op = advance(@p)
+        let right = parse_unary(@p)
+        left = EBin[op.text left right op.span]
+    }
+    left
+}
+
+parse_unary = (@p:Parser):>Expr => {
+    if at(p 'minus') or at(p 'bang') {
+        let op = advance(@p)
+        return EUnary[op.text parse_unary(@p) op.span]
+    }
+    parse_postfix(@p)
+}
+
+parse_postfix = (@p:Parser):>Expr => {
+    let expr = parse_primary(@p)
+    loop true {
+        if eat(@p 'lparen') {
+            let args:array<Expr> = []
+            if not at(p 'rparen') {
+                args.push(parse_expr(@p))
+                loop eat(@p 'comma') { args.push(parse_expr(@p)) }
+            }
+            let close = expect(@p 'rparen' "')'")
+            expr = ECall[expr args close.span]
+        } else if eat(@p 'lbracket') {
+            let idx = parse_expr(@p)
+            let close = expect(@p 'rbracket' "']'")
+            expr = EIndex[expr idx close.span]
+        } else {
+            break
+        }
+    }
+    expr
+}
+
+parse_primary = (@p:Parser):>Expr => {
+    let t = peek(p)
+    match t.kind {
+        <'int'> => { advance(@p); EInt[(int64(t.text) ?? 0) t.span] }
+        <'kw_true'> => { advance(@p); EBool[true t.span] }
+        <'kw_false'> => { advance(@p); EBool[false t.span] }
+        <'str'> => { advance(@p); EStr[t.text t.span] }
+        <'ident'> => { advance(@p); EVar[t.text t.span] }
+        <'kw_fn'> => parse_fn_expr(@p)
+        <'lparen'> => {
+            advance(@p);
+            let inner = parse_expr(@p)
+            expect(@p 'rparen' "')'");
+            inner
+        }
+        <'lbracket'> => {
+            advance(@p);
+            let items:array<Expr> = []
+            if not at(p 'rbracket') {
+                items.push(parse_expr(@p))
+                loop eat(@p 'comma') { items.push(parse_expr(@p)) }
+            }
+            expect(@p 'rbracket' "']'");
+            EList[items t.span]
+        }
+        _ => {
+            p.errors.push("expected expression, found '{t.text}'")
+            advance(@p);
+            EBad[t.span]
+        }
+    }
+}
+
+parse_program = (src:string):>[stmts:array<Stmt> errors:array<string>] => {
+    let p = Parser[lex(src) 0 []]
+    let stmts:array<Stmt> = []
+    loop not at(p 'eof') { stmts.push(parse_stmt(@p)) }
+    [stmts=stmts errors=p.errors]
+}
+
+# --- Wadler-Lindig Doc Algebra ---
+
+Indent:type = int64<overflow='saturate'>
+
+DNil:type = []
+DText:type = [text:string]
+DLine:type = [flat_text:string]
+DHardLine:type = []
+DConcat:type = [left:Doc right:Doc]
+DNest:type = [indent:Indent doc:Doc]
+DGroup:type = [doc:Doc]
+Doc:type = DNil | DText | DLine | DHardLine | DConcat | DNest | DGroup
+
+d_text = (s:string):>Doc => DText[s]
+d_line = ():>Doc => DLine[" "]
+d_soft = ():>Doc => DLine[""]
+d_hard = ():>Doc => DHardLine[]
+d_cat = (a:Doc b:Doc):>Doc => DConcat[a b]
+d_nest = (n:Indent d:Doc):>Doc => DNest[n d]
+d_group = (d:Doc):>Doc => DGroup[d]
+
+d_concat_all = (docs:array<Doc>):>Doc => {
+    let acc:Doc = DNil[]
+    loop d in docs { acc = d_cat(acc d) }
+    acc
+}
+
+d_join = (docs:array<Doc> sep:Doc):>Doc => {
+    let acc:Doc = DNil[]
+    let i:int64 = 0
+    loop i <? docs.length {
+        if i >? 0 { acc = d_cat(acc sep) }
+        acc = d_cat(acc docs[i])
+        i += 1
+    }
+    acc
+}
+
+Cmd:type = [indent:Indent flat:bool doc:Doc]
+
+spaces = (n:Indent):>string => {
+    let out:array<uint8> = []
+    let i:Indent = 0
+    loop i <? n { out.push(b' '); i += 1 }
+    out as string ?? ""
+}
+
+fits = (rem_init:Indent work:array<Cmd>):>bool => {
+    let rem = rem_init
+    let st:array<Cmd> = []
+    loop c in work { st.push(c) }
+    loop rem >=? 0 and st.length >? 0 {
+        let cmd = st.pop()
+        match cmd.doc {
+            <DNil> => {}
+            t:DText => { rem -= t.text.length }
+            l:DLine => {
+                if cmd.flat { rem -= l.flat_text.length }
+                else { return true }
+            }
+            <DHardLine> => {
+                if cmd.flat { return false }
+                return true
+            }
+            c:DConcat => {
+                st.push(Cmd[cmd.indent cmd.flat c.right])
+                st.push(Cmd[cmd.indent cmd.flat c.left])
+            }
+            n:DNest => {
+                st.push(Cmd[cmd.indent + n.indent cmd.flat n.doc])
+            }
+            g:DGroup => {
+                st.push(Cmd[cmd.indent true g.doc])
+            }
+        }
+    }
+    rem >=? 0
+}
+
+layout = (width:Indent doc:Doc):>string => {
+    let out:array<string> = []
+    let col:Indent = 0
+    let st:array<Cmd> = [Cmd[0 false doc]]
+    loop st.length >? 0 {
+        let cmd = st.pop()
+        match cmd.doc {
+            <DNil> => {}
+            t:DText => {
+                out.push(t.text)
+                col += t.text.length
+            }
+            l:DLine => {
+                if cmd.flat {
+                    out.push(l.flat_text)
+                    col += l.flat_text.length
+                } else {
+                    out.push("\n")
+                    out.push(spaces(cmd.indent))
+                    col = cmd.indent
+                }
+            }
+            <DHardLine> => {
+                out.push("\n")
+                out.push(spaces(cmd.indent))
+                col = cmd.indent
+            }
+            c:DConcat => {
+                st.push(Cmd[cmd.indent cmd.flat c.right])
+                st.push(Cmd[cmd.indent cmd.flat c.left])
+            }
+            n:DNest => {
+                st.push(Cmd[cmd.indent + n.indent cmd.flat n.doc])
+            }
+            g:DGroup => {
+                let probe:array<Cmd> = []
+                loop item in st { probe.push(item) }
+                probe.push(Cmd[cmd.indent true g.doc])
+                if fits(width - col probe) {
+                    st.push(Cmd[cmd.indent true g.doc])
+                } else {
+                    st.push(Cmd[cmd.indent false g.doc])
+                }
+            }
+        }
+    }
+    out.join("")
+}
+
+# --- AST -> Doc Formatter ---
+
+escape_str = (s:string):>string => {
+    let bytes = s as array<uint8>
+    let out:array<uint8> = [b'"']
+    loop b in bytes {
+        if b =? b'\n' { out.push(b'\\'); out.push(b'n') }
+        else if b =? b'\t' { out.push(b'\\'); out.push(b't') }
+        else if b =? b'"' { out.push(b'\\'); out.push(b'"') }
+        else if b =? b'\\' { out.push(b'\\'); out.push(b'\\') }
+        else { out.push(b) }
+    }
+    out.push(b'"')
+    out as string ?? "\"\""
+}
+
+prec_of = (op:string):>int64 => {
+    if op =? "==" or op =? "!=" { return 1 }
+    if op =? "<" or op =? "<=" or op =? ">" or op =? ">=" { return 2 }
+    if op =? "+" or op =? "-" { return 3 }
+    if op =? "*" or op =? "/" or op =? "%" { return 4 }
+    0
+}
+
+doc_delimited = (open:string items:array<Doc> close:string):>Doc => {
+    if items.length =? 0 { return d_text("{open}{close}") }
+    let sep = d_cat(d_text(",") d_line)
+    let inner = d_nest(2 d_cat(d_soft d_join(items sep)))
+    d_group(d_concat_all([d_text(open) inner d_soft d_text(close)]))
+}
+
+doc_block = (stmts:array<Stmt>):>Doc => {
+    if stmts.length =? 0 { return d_text("\{\}") }
+    let body_docs:array<Doc> = []
+    loop st in stmts { body_docs.push(doc_stmt(st)) }
+    let inner = d_nest(2 d_cat(d_hard d_join(body_docs d_hard)))
+    d_concat_all([d_text("\{") inner d_hard d_text("\}")])
+}
+
+doc_expr = (e:Expr min_prec:int64):>Doc => {
+    match e {
+        i:EInt => d_text("{i.value}")
+        b:EBool => d_text("{b.value}")
+        s:EStr => d_text(escape_str(s.value))
+        v:EVar => d_text(v.name)
+        u:EUnary => d_cat(d_text(u.op) doc_expr(u.operand 5))
+        b:EBin => {
+            let p = prec_of(b.op)
+            let ld = doc_expr(b.left p)
+            let rd = doc_expr(b.right p + 1)
+            let body = d_group(d_concat_all([ld d_nest(2 d_concat_all([d_line d_text("{b.op} ") rd]))]))
+            if p <? min_prec { d_concat_all([d_text("(") body d_text(")")]) }
+            else { body }
+        }
+        c:ECall => {
+            let arg_docs:array<Doc> = []
+            loop a in c.args { arg_docs.push(doc_expr(a 0)) }
+            d_cat(doc_expr(c.callee 6) doc_delimited("(" arg_docs ")"))
+        }
+        l:EList => {
+            let item_docs:array<Doc> = []
+            loop it in l.items { item_docs.push(doc_expr(it 0)) }
+            doc_delimited("[" item_docs "]")
+        }
+        ix:EIndex => d_concat_all([doc_expr(ix.target 6) d_text("[") doc_expr(ix.index 0) d_text("]")])
+        f:EFn => {
+            let p_docs:array<Doc> = []
+            loop pn in f.params { p_docs.push(d_text(pn)) }
+            let head = if f.name.length >? 0 d_text("fn {f.name}") else d_text("fn")
+            d_concat_all([head doc_delimited("(" p_docs ")") d_text(" ") doc_block(f.body)])
+        }
+        <EBad> => d_text("/*bad*/")
+    }
+}
+
+doc_stmt = (st:Stmt):>Doc => {
+    match st {
+        l:SLet => d_group(d_concat_all([d_text("let {l.name} =") d_nest(2 d_cat(d_line d_cat(doc_expr(l.value 0) d_text(";"))))]))
+        a:SAssign => d_group(d_concat_all([d_text("{a.name} =") d_nest(2 d_cat(d_line d_cat(doc_expr(a.value 0) d_text(";"))))]))
+        ia:SIndexAssign => d_group(d_concat_all([doc_expr(ia.target 6) d_text("[") doc_expr(ia.index 0) d_text("] =") d_nest(2 d_cat(d_line d_cat(doc_expr(ia.value 0) d_text(";"))))]))
+        i:SIf => {
+            let base = d_concat_all([d_text("if ") doc_expr(i.cond 0) d_text(" ") doc_block(i.then_body)])
+            if i.else_body.length =? 0 { base }
+            else { d_concat_all([base d_text(" else ") doc_block(i.else_body)]) }
+        }
+        w:SWhile => d_concat_all([d_text("while ") doc_expr(w.cond 0) d_text(" ") doc_block(w.body)])
+        r:SReturn => {
+            match r.value {
+                v:Expr => d_group(d_concat_all([d_text("return") d_nest(2 d_cat(d_line d_cat(doc_expr(v 0) d_text(";"))))]))
+                <none> => d_text("return;")
+            }
+        }
+        ex:SExpr => {
+            match ex.expr {
+                f:EFn => {
+                    if f.name.length >? 0 { doc_expr(ex.expr 0) }
+                    else { d_cat(doc_expr(ex.expr 0) d_text(";")) }
+                }
+                _ => d_cat(doc_expr(ex.expr 0) d_text(";"))
+            }
+        }
+    }
+}
+
+format_program = (stmts:array<Stmt> width:Indent):>string => {
+    let docs:array<Doc> = []
+    loop st in stmts { docs.push(doc_stmt(st)) }
+    layout(width d_join(docs d_hard))
+}
+
+# --- S-expr for round-trip AST equality ---
+
+sexp_expr = (e:Expr):>string => {
+    match e {
+        i:EInt => "{i.value}"
+        b:EBool => "{b.value}"
+        s:EStr => "\"{s.value}\""
+        v:EVar => v.name
+        u:EUnary => "({u.op} {sexp_expr(u.operand)})"
+        b:EBin => "({b.op} {sexp_expr(b.left)} {sexp_expr(b.right)})"
+        c:ECall => {
+            let parts = [sexp_expr(c.callee)]
+            loop a in c.args { parts.push(sexp_expr(a)) }
+            "(call {parts.join(" ")})"
+        }
+        l:EList => {
+            let parts:array<string> = []
+            loop it in l.items { parts.push(sexp_expr(it)) }
+            "(list {parts.join(" ")})"
+        }
+        ix:EIndex => "(idx {sexp_expr(ix.target)} {sexp_expr(ix.index)})"
+        f:EFn => {
+            let bs:array<string> = []
+            loop st in f.body { bs.push(sexp_stmt(st)) }
+            "(fn {f.name} ({f.params.join(" ")}) {bs.join(" ")})"
+        }
+        <EBad> => "<bad>"
+    }
+}
+
+sexp_stmt = (st:Stmt):>string => {
+    match st {
+        l:SLet => "(let {l.name} {sexp_expr(l.value)})"
+        a:SAssign => "(set {a.name} {sexp_expr(a.value)})"
+        ia:SIndexAssign => "(set-idx {sexp_expr(ia.target)} {sexp_expr(ia.index)} {sexp_expr(ia.value)})"
+        i:SIf => {
+            let ts:array<string> = []; loop s in i.then_body { ts.push(sexp_stmt(s)) }
+            let es:array<string> = []; loop s in i.else_body { es.push(sexp_stmt(s)) }
+            "(if {sexp_expr(i.cond)} (do {ts.join(" ")}) (do {es.join(" ")}))"
+        }
+        w:SWhile => {
+            let bs:array<string> = []; loop s in w.body { bs.push(sexp_stmt(s)) }
+            "(while {sexp_expr(w.cond)} (do {bs.join(" ")}))"
+        }
+        r:SReturn => {
+            match r.value {
+                v:Expr => "(return {sexp_expr(v)})"
+                <none> => "(return)"
+            }
+        }
+        ex:SExpr => sexp_expr(ex.expr)
+    }
+}
+
+sexp_prog = (stmts:array<Stmt>):>string => {
+    let parts:array<string> = []
+    loop st in stmts { parts.push(sexp_stmt(st)) }
+    parts.join(" ")
+}
+
+run_case = (label:string src:string):>void => {
+    let parsed = parse_program(src)
+    let orig_sexp = sexp_prog(parsed.stmts)
+    let widths:array<Indent> = [80 40 24]
+    printl"=== {label} ==="
+    loop w in widths {
+        let formatted = format_program(parsed.stmts w)
+        let reparsed = parse_program(formatted)
+        let ok = reparsed.errors.length =? 0 and sexp_prog(reparsed.stmts) =? orig_sexp
+        printl"--- width={w} roundtrip={ok} ---"
+        printl"{formatted}"
+    }
+}
+
+main = ():>void => {
+    run_case("compute" "fn compute(alpha,beta,gamma,delta)\{let total=alpha*beta+gamma*delta-alpha/2;let items=[alpha,beta,gamma,delta,total];if total>100\{return helper(alpha,beta,gamma,delta,total);\}else\{return items[0]+items[4];\}\}")
+    run_case("precedence" "let x=(1+2)*(3+4);let y=10-(3-1);let z=fn(a,b)\{return a+b;\}(x,y);")
+}

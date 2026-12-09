@@ -81,6 +81,7 @@ main = ():
     xa_calls = 2
     run(apply(named(.ident, 1), [targ(T_INT)]), fn_t)
     xa_calls = 1
+    run(apply(named(.ident, 1), [targ(T_INT)]), fn_t)
     run(apply(named(.ident, 1), [targ(T_INT)]))
     xa_bare = false
     # Generic callables held in locals, globals or fields; other bases name types.
@@ -121,7 +122,6 @@ def test_checker_type_apply_twins(compiler, tmp_path, release):  # noqa: F811
 
 @pytest.mark.parametrize('case,code', [
     ('xa_kind = 3; xa_bare = true; xa_calls = 0; run(apply(named(.ident, 1), []))', 1),
-    ('xa_kind = 3; xa_bare = true; xa_calls = 1; run(apply(named(.ident, 1), []), int(tb_mk_fn([T_INT], T_INT, 0, 0, 0, false)))', 2),
     ('xa_kind = 3; xa_bare = true; xa_calls = 0; run(apply(named(.ident, 1), []), int(tb_mk_fn([T_INT], T_INT, 0, 0, 0, false)))', 2),
     ('xa_kind = 1; xa_bare = true; run(apply(named(.ident, 1), []))', 3),
     ('xa_kind = 2; xa_symbol = 9; run(apply(operand_of(T_INT), []))', 4),

@@ -298,7 +298,7 @@ ident_function=(n:int64 expected:int64 is_callee:bool):>int64=>$unsafe {
     if dewy_bare_fn(n is_callee) {
         let ex_fn=expected not=? 0 and is_fn_type(ex)
         let calls=bare_fns_call(nm (-1))
-        if (ex_fn and calls not=? 2) or calls =? 0 {
+        if calls =? 0 {
             let decls:array<int64>=[]
             collect_named(nm (-1) @decls)
             if decls.length =? 0 {
@@ -309,15 +309,15 @@ ident_function=(n:int64 expected:int64 is_callee:bool):>int64=>$unsafe {
             let ended=ended_local_scope_note(nm fpos)
             if (ended as array<uint8>).length >? 0 {
                 let sig=global_fn_sig(name_of(nm) decls)
-                if not (ex_fn and calls not=? 2) {
+                if not ex_fn {
                     fatal(fpos "{ended} The global `{sig}` needs arguments.")
                 }
                 fatal(fpos "{ended} The global `{sig}` is a function: write `@{name_of(nm)}` for the function itself.")
             }
-            if name_of(nm) =? "read_line" and not (ex_fn and calls not=? 2) {
+            if name_of(nm) =? "read_line" and not ex_fn {
                 fatal(fpos "'read_line' reads from a File (`f.read_line()`): for standard input, use `readl` or `console.read_line()`")
             }
-            bare_fn_error(n name_of(nm) not (ex_fn and calls not=? 2))
+            bare_fn_error(n name_of(nm) not ex_fn)
         }
         return bare_call(n expected)
     }
@@ -413,10 +413,7 @@ ident_self_use=(n:int64 l:int64 is_callee:bool expected:int64):>int64=>$unsafe {
     }
     let ft=callable_base(t)
     if dewy_bare_fn(n false) and types.ptr[ft].kind =? 'fn_' and IdentHookWord(types.ptr[ft].nargs) =? 0 {
-        let ex=prune(expected)
-        if not (expected not=? 0 and is_fn_type(ex) and not is_fn_type(IdentHookWord(types.ptr[ft].elem))) {
-            return bare_call(n expected)
-        }
+        return bare_call(n expected)
     }
     fatal(nodes.ptr[n].pos "local recursive function '{nm}' can only be called directly inside its own body")
 }

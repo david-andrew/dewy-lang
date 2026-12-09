@@ -19,6 +19,7 @@ from p"checker_tokens.dewy" import (Tok)
 from p"checks_builders.dewy" import (bc_block bc_call bc_field bc_ident bc_if bc_int bc_let bc_stmt)
 from p"checks_call_hints.dewy" import (a_type)
 from p"checks_thin.dewy" import (check_stmt check_vardecl discarded_annotated_lambda_hint jd pool_library_fn resolve_binding_type resolve_type)
+from p"checks_compare_hints.dewy" import (bare_call_handle_note)
 from p"checks_thin_expr.dewy" import (array_has_spread is_fn_type)
 from p"expr.jo" import (last_checked)
 from p"position_indexing.dewy" import (dewy_position_known)
@@ -326,7 +327,7 @@ tuple_slot_write=(s:PlaceUpdateWord bt:PlaceUpdateWord):>int64=>$unsafe {
     block
 }
 # x = value where x is a variable of another type: where x was made, and the ways out
-var_type_error=(lhs:PlaceUpdateWord lt:PlaceUpdateWord rt:PlaceUpdateWord at:PlaceUpdateWord):>void=>$unsafe {
+var_type_error=(lhs:PlaceUpdateWord lt:PlaceUpdateWord rt:PlaceUpdateWord at:PlaceUpdateWord rhs:PlaceUpdateWord=0):>void=>$unsafe {
     let nm=name_of(PlaceUpdateWord(nodes.ptr[lhs].name))
     let made=""
     let p:PlaceUpdateWord=0
@@ -366,6 +367,7 @@ var_type_error=(lhs:PlaceUpdateWord lt:PlaceUpdateWord rt:PlaceUpdateWord at:Pla
         }
         if has_tz_failure and not has_error_root {how="the result may land in a clock change{time_policy_why}"}
     }
+    if rhs not=? 0 {bare_call_handle_note(rhs lt)}
     fatal(at "'{nm}' has type {dt(lt)}{made} and cannot hold this {dt(rt)}: {how}")
 }
 # `let v:T = @xs`: the written type must be the place's own; a place has the type of what it

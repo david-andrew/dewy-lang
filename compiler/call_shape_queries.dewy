@@ -5,8 +5,6 @@ from p"call_style.dewy" import (call_style_implicit)
 from p"checker_expr.dewy" import (check_expr)
 from p"node_store.dewy" import (Node)
 from p"ast.jo" import (NF_CHECKED clear_flag kid nkids nodes)
-from p"checker_signature.dewy" import (fn_sig)
-from p"checks_thin_expr.dewy" import (is_fn_type)
 from p"expr.jo" import (last_checked)
 from p"types.jo" import (fields is_union prune structs telem tkind types union_members)
 from p"util.jo" import (name_of)
@@ -46,16 +44,13 @@ call_style_has_field=(t0:CallShapeWord name:CallShapeWord):>bool=>{
     false
 }
 
-# How a bare use of the visible functions `name` behaves: 0 when none can be
-# called with no arguments, 1 when one can, 2 when that call makes a function.
+# Whether any visible function `name` can be called with no arguments: 0 when none can,
+# 1 when one can.
 bare_fns_call=(name:int64 mod:int64):>int64=>{
     let decls:array<int64>=[]
     collect_named(name mod @decls)
     loop d in decls {
-        if args_fit(d 0) {
-            let sig=fn_sig(d)
-            return if sig.ret not=? 0 and is_fn_type(CallShapeWord(sig.ret)) {2} else {1}
-        }
+        if args_fit(d 0) {return 1}
     }
     0
 }
@@ -68,7 +63,8 @@ bare_call=(n:int64 expected:int64):>int64=>{
     nodes[callee].type=0
     nodes[n]=Node(kind='call' pos=nodes[n].pos a=int32(callee))
     let t=check_expr(n expected)
-    call_style_implicit(n CallShapeWord(nodes[callee].name)*8 + 1 t)
+    let cn=if nodes[callee].kind =? 'typeapply' {CallShapeWord(nodes[CallShapeWord(nodes[callee].a)].name)} else {CallShapeWord(nodes[callee].name)}
+    call_style_implicit(n cn*8 + 1 t)
     let last = @last_checked
     last=n
     t

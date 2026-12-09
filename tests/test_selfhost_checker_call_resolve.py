@@ -139,7 +139,7 @@ default_arg = (d: int, i: int, pt: int, given: int[] = [], captured: bool = fals
     a
 capture_value = (a: int, pt: int, ss: mut int[]) -> int: ss.push(a); events.push("capture:{a}"); a
 finish_partial = (n: int, ps: int[], mask: int, ret: int) -> int: events.push("partial:{ps}:{mask}"); ret
-call_resolve_error = (kind: int, n: int, name: int, d: int, i: int, partial: bool): print(events); print("error:{kind}:{i}:{partial}"); exit(32)
+call_resolve_error = (kind: int, n: int, name: int, d: int, i: int, partial: bool, expected: int = 0): print(events); print("error:{kind}:{i}:{partial}"); exit(32)
 call_explicit_row_error = (n: int, args: int[], params: int[], supplied: int[]): print(events); print("error:2:0:false"); exit(32)
 remember_sort_key = (pos: int, name: int, args: int[]): pass
 call_ide_ref = (n: int, name: int, xs: int[], d: int, f: int): events.push("ide")
