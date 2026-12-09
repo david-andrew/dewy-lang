@@ -280,13 +280,22 @@ fact_loop_header=(@entry:FactState @back:FactState @old:FactState at:LoopWord wi
             if not fact_loop_is_ch(v) {continue}
             let term=fact_terms[v]
             let joined=term.op =? 'eof' and term.a =? 0
-            if not joined {
-                if term.op not=? 'plus' and term.op not=? 'minus' or term.a =? 0 or term.b =? 0 {continue}
+            # (a quotient or shift, `r = r // 2`: at most the value the loop started with)
+            let shrunk=false
+            if not joined and term.op not=? 'plus' and term.op not=? 'minus' {
+                let o=LoopWord(term.origin)
+                if o <=? 0 or binding.place.root not=? 'local' or types.ptr[fact_type(LoopWord(locals.ptr[binding.place.declaration].type))].kind not=? 'int_' {continue}
+                let e=fact_binding(entry binding.place)
+                if e <? 0 or not fact_entails(back v entry.bindings[e].value 0) {continue}
+                shrunk=true
+            }
+            if not joined and not shrunk {
+                if term.a =? 0 or term.b =? 0 {continue}
                 # (a step of one sign, whatever its size: `k -= k and -k`, `left -= taken`)
                 let step=fact_bound(back term.b)
                 if step.wide or step.lo =? FACT_MIN or step.lo <? 0 and step.hi >? 0 or step.lo =? 0 and step.hi =? 0 {continue}
             }
-            let falling=joined or (fact_bound(back term.b).lo <? 0) =? (term.op =? 'plus')
+            let falling=joined or shrunk or (fact_bound(back term.b).lo <? 0) =? (term.op =? 'plus')
             let e=fact_binding(entry binding.place)
             if e <? 0 {continue}
             let start=entry.bindings[e].value
