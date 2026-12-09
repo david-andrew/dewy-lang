@@ -2018,6 +2018,9 @@ printl(room / 1°C)                                          # compile error: di
 
 Dogfooded; names read cold. Full rules: `proposals/time/units-and-format-round1.md` and `proposals/integration/amendments.md`.
 
+**Evidence (2026-12-08):** a sweep of 10 engineering programs found today's inference of a temperature binding from its literal silently turning a reading into a difference inside compound products (`let indoor = 70.0°F` then `area * indoor / 20.0R`). As a stopgap the inference is being limited to plain scalar `*` and `/`, with an error where it would be ambiguous; the reading/difference split here removes the guess.
+
+
 ### D35. `in_zone` on a zoned time, and a total `in_zone`
 
 `in_zone` shows the same moment in another zone and always returns a value. Its strict twin reports when the answer extends beyond the zone's recorded transitions.
@@ -2100,6 +2103,9 @@ main = () => {
 ```
 
 Dogfooded; names read cold. Full rules: `proposals/time/units-and-format-round1.md` and `proposals/integration/amendments.md`.
+
+**Evidence (2026-12-08):** a sweep of 10 engineering programs reached for `Ω`/`ohm`, `kΩ`, `mA`, `kPa`, `psi`, `lb`, `oz`, `cup`, `tbsp`, `tsp`, `gal` and `AU`; most are in Q1's list, while `Ω`/`ohm`, `mA` and `AU` aren't. The printer also produced units that can't be written back (`Ω`, `kPa`, `mW`, `h`, `min`); that is being fixed to print only writable names, as the Details require.
+
 
 ### D37. `fmt` patterns for dates, times, durations and units
 
