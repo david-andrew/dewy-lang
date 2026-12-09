@@ -211,6 +211,20 @@ static_datum=(v:LSWord):>bool=>$unsafe {
     }
     return false
 }
+even_math_val=(v:LSWord):>bool=>$unsafe {
+    if is_kv(v) and (kv_of(v) & 1) =? 0 {return true}
+    let i=ir.code.length - 1
+    let floor=i - 4
+    loop i >=? 0 and i >=? floor {
+        let ci=ir.code.ptr + i
+        if LSWord(ci[0].dst) =? v {
+            if ci[0].op =? 'shl' and is_kv(LSWord(ci[0].b)) and kv_of(LSWord(ci[0].b)) >=? 1 {return true}
+            return false
+        }
+        i -= 1
+    }
+    false
+}
 retain=(v:LSWord t0:LSWord):>void=>$unsafe {
     if static_datum(v) {return}
     let t=quantity_base(t0)
@@ -223,10 +237,17 @@ retain=(v:LSWord t0:LSWord):>void=>$unsafe {
         return
     }
     if t =? T_MATH_INT {
-        iff(math_tag(v));
+        if even_math_val(v) {return}
+        blk();
+        let done=ctl
+        blk();
+        let slow=ctl
+        brif_to(math_tag(v) slow);
+        br_to(done);
+        endc();
         let was=ir_cold
         ir_cold=true
-        retain(e_addi(v -1) math_payload_type());
+        e_call1(rt("__rc_inc") e_addi(v -1) -1);
         ir_cold=was
         endc();
         return
@@ -301,7 +322,14 @@ release=(v:LSWord t0:LSWord):>void=>$unsafe {
         return
     }
     if t =? T_MATH_INT {
-        iff(math_tag(v));
+        if even_math_val(v) {return}
+        blk();
+        let done=ctl
+        blk();
+        let slow=ctl
+        brif_to(math_tag(v) slow);
+        br_to(done);
+        endc();
         let was=ir_cold
         ir_cold=true
         release_call(e_addi(v -1) math_payload_type());

@@ -268,6 +268,10 @@ __grapheme_seek_unicode = (s: str, target: int, offset0: int, at0: int) -> int:
     loop at < target:
         i = c.offset
         if i >= n: return -1
+        if i + 8 <= n and at + 8 <= target:
+            w = ((p + i) as *u64)[0]; cr = w xor 0x0d0d0d0d0d0d0d0d
+            if w & 0x8080808080808080 == 0 and (cr - 0x0101010101010101) & (cr xor 0xffffffffffffffff) & 0x8080808080808080 == 0 and (i + 8 == n or p[i + 8] < 128):
+                c.offset = i + 8; at += 8; dirty = true; continue
         b = int(p[i])
         if b < 128 and b != 13 and (i + 1 == n or p[i + 1] < 128): c.offset = i + 1; at += 1; dirty = true; continue
         if dirty: c = __GraphemeCursor(); c.offset = i; dirty = false
@@ -279,6 +283,29 @@ __dewy_string_index = (s: str, index: int) -> str:
     if let g = get(s, index): return g
     panic("string index out of bounds")
 
+__dewy_string_index_at = (s: str, index: int, cache: *int) -> str:
+    if index < 0: panic("string index out of bounds")
+    n = len(s); p = data(s)
+    cg = cache[0]; cb = cache[1]
+    if index < cg: cg = 0; cb = 0
+    a = cb; at = cg
+    loop at < index and a < n:
+        b = int(p[a])
+        if b >= 128 or b == 13 or (a + 1 < n and p[a + 1] >= 128): break
+        a += 1; at += 1
+    if at < index:
+        a = if a >= n: -1 else: __grapheme_seek(s, index, a, at)
+    if a < 0 or a >= n: panic("string index out of bounds")
+    c0 = int(p[a])
+    if c0 < 128 and c0 != 13 and (a + 1 == n or p[a + 1] < 128):
+        cache[0] = index + 1; cache[1] = a + 1
+        return __ascii_char(c0)
+    b = __grapheme_seek(s, index + 1, a, index)
+    if b < 0: panic("string index out of bounds")
+    cache[0] = index + 1; cache[1] = b
+    if b - a == 1 and c0 < 128: return __ascii_char(c0)
+    s[a..b)
+
 __dewy_string_slice = (s: str, lo: int, hi: int, inclusive: bool, has_stop: bool) -> str:
     if lo < 0 or has_stop and (hi < 0 and not (inclusive and hi == -1) or inclusive and hi == 9223372036854775807): panic("string slice out of bounds")
     stop = if has_stop and inclusive: hi + 1 else: hi
@@ -288,6 +315,43 @@ __dewy_string_slice = (s: str, lo: int, hi: int, inclusive: bool, has_stop: bool
     end_byte = if not has_stop: len(s) else if stop == lo: start_byte else: __grapheme_seek(s, stop, start_byte, lo)
     if end_byte < 0: panic("string slice out of bounds")
     if end_byte - start_byte == 1 and data(s)[start_byte] < 128: return __ascii_char(int(data(s)[start_byte]))
+    s[start_byte..end_byte)
+
+__dewy_string_slice_at = (s: str, lo: int, hi: int, inclusive: bool, has_stop: bool, cache: *int) -> str:
+    if lo < 0 or has_stop and (hi < 0 and not (inclusive and hi == -1) or inclusive and hi == 9223372036854775807): panic("string slice out of bounds")
+    stop = if has_stop and inclusive: hi + 1 else: hi
+    if has_stop and lo > stop: panic("string slice out of bounds")
+    n = len(s); p = data(s)
+    cg = cache[0]; cb = cache[1]
+    if lo < cg: cg = 0; cb = 0
+    # Single-pass ASCII fast path when the entire span [cg..stop] is ASCII non-CR.
+    target = if has_stop: stop else: lo
+    end_try = cb + (target - cg)
+    if end_try <= n and (end_try == n or p[end_try] < 128):
+        i = cb
+        loop i + 8 <= end_try:
+            w = ((p + i) as *u64)[0]; cr = w xor 0x0d0d0d0d0d0d0d0d
+            if w & 0x8080808080808080 != 0 or (cr - 0x0101010101010101) & (cr xor 0xffffffffffffffff) & 0x8080808080808080 != 0: break
+            i += 8
+        loop i < end_try:
+            b = int(p[i])
+            if b >= 128 or b == 13: break
+            i += 1
+        if i == end_try:
+            start_byte = cb + (lo - cg)
+            end_byte = if has_stop: end_try else: n
+            cache[0] = target; cache[1] = end_try
+            if end_byte - start_byte == 1 and p[start_byte] < 128: return __ascii_char(int(p[start_byte]))
+            return s[start_byte..end_byte)
+    start_byte = if lo == cg: cb else: __grapheme_seek(s, lo, cb, cg)
+    if start_byte < 0: panic("string slice out of bounds")
+    end_byte = if not has_stop: n else if stop == lo: start_byte else: __grapheme_seek(s, stop, start_byte, lo)
+    if end_byte < 0: panic("string slice out of bounds")
+    if has_stop:
+        cache[0] = stop; cache[1] = end_byte
+    else:
+        cache[0] = lo; cache[1] = start_byte
+    if end_byte - start_byte == 1 and p[start_byte] < 128: return __ascii_char(int(p[start_byte]))
     s[start_byte..end_byte)
 
 # Dewy loops retain only the input snapshot and a boundary cursor. The current

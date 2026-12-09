@@ -3074,6 +3074,8 @@ emit_memeq=(d:XWord a:XWord bb:XWord count:XWord flags:bool=false strings:bool=f
     let same:XWord=-1
     let nil_left:XWord=-1
     let nil_right:XWord=-1
+    let one_byte:XWord=-1
+    let empty:XWord=-1
     if strings {
         # Runtime strings have length at +8 and bytes at +24. Nil is empty;
         # handle it before reading either header. The input values stay live.
@@ -3090,14 +3092,21 @@ emit_memeq=(d:XWord a:XWord bb:XWord count:XWord flags:bool=false strings:bool=f
         cmp_branch_pad(10)
         op_rm(0x3B  true  RDX  RCX  8)
         unequal.push(jcc32(5))
+        cmp_branch_pad(10)
+        b24(0xFA8348)
+        b(1) # cmp rdx, 1
+        empty=jcc32(12) # jl: len <= 0
+        one_byte=jcc32(4) # je: len == 1
         lea(RAX  RAX  24)
         lea(RCX  RCX  24)
     }
-    else {ld(RDX  count)}
-    cmp_branch_pad(10)
-    b24(0xFA8348)
-    b(0) # cmp rdx, 0
-    let empty=jcc32(14) # jle: portable n <= 0 behavior
+    else {
+        ld(RDX  count)
+        cmp_branch_pad(10)
+        b24(0xFA8348)
+        b(0) # cmp rdx, 0
+        empty=jcc32(14) # jle: portable n <= 0 behavior
+    }
     cmp_branch_pad(10)
     b24(0xFA8348)
     b(16)
@@ -3161,10 +3170,16 @@ emit_memeq=(d:XWord a:XWord bb:XWord count:XWord flags:bool=false strings:bool=f
         patch_here(smaller)
         width = width >> 1
     }
-    load_sized(RDX  RAX  0  1  false)
-    load_sized(RAX  RCX  0  1  false)
-    op_rr(0x39  true  RDX  RAX)
+    if not strings {
+        load_sized(RDX  RAX  0  1  false)
+        load_sized(RAX  RCX  0  1  false)
+        op_rr(0x39  true  RDX  RAX)
+    }
     if strings {
+        patch_here(one_byte)
+        load_sized(RDX  RAX  24  1  false)
+        load_sized(RAX  RCX  24  1  false)
+        op_rr(0x39  true  RDX  RAX)
         results.push(jmp8())
         patch_here(nil_left)
         rex(true  0  0  RCX  false)
@@ -4913,7 +4928,19 @@ x_emit_overflow_pair=(pos:XWord ins:ptr<Ins>):>bool=>$unsafe {
     let expected=if op =? 'add' {Op.overflow_add} else {if op =? 'sub' {Op.overflow_sub} else {Op.overflow_mul}}
     if flag[0].op not=? expected or flag[0].a not=? ins[0].a or flag[0].b not=? ins[0].b {return false}
     let branch=ins + 2
-    if(branch[0].op not=? 'if_' and branch[0].op not=? 'brif') or branch[0].a not=? flag[0].dst or v_live[XWord(flag[0].dst)].nuse not=? 1 {return false}
+    let cc:XWord=0
+    let skip_to:XWord=pos + 1
+    if (branch[0].op =? 'if_' or branch[0].op =? 'brif') and branch[0].a =? flag[0].dst and v_live[XWord(flag[0].dst)].nuse =? 1 {
+        cc=0
+    }
+    else if (branch[0].op =? 'eq' or branch[0].op =? 'ne') and pos + 3 <? xe_ncode and v_live[XWord(flag[0].dst)].nuse =? 1 and ((branch[0].a =? flag[0].dst and vloc[XWord(branch[0].b)] =? LOC_CONST and vcval[XWord(branch[0].b)] =? 0) or (branch[0].b =? flag[0].dst and vloc[XWord(branch[0].a)] =? LOC_CONST and vcval[XWord(branch[0].a)] =? 0)) {
+        let bt=XWord(branch[0].dst)
+        let br2=ins + 3
+        if v_live[bt].nuse not=? 1 or (br2[0].op not=? 'if_' and br2[0].op not=? 'brif') or XWord(br2[0].a) not=? bt {return false}
+        cc=if branch[0].op =? 'eq' {1} else {0}
+        skip_to=pos + 2
+    }
+    else {return false}
     let d=XWord(ins[0].dst)
     let a=XWord(ins[0].a)
     let bb=XWord(ins[0].b)
@@ -4938,8 +4965,8 @@ x_emit_overflow_pair=(pos:XWord ins:ptr<Ins>):>bool=>$unsafe {
         }
     }
     st(d  r)
-    fused_cc=0
-    fuse_skip=pos + 1
+    fused_cc=cc
+    fuse_skip=skip_to
     true
 }
 x_emit_overflow_add=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
@@ -9380,10 +9407,33 @@ x_emit_brif=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
             if p2 <? xe_ncode and xe_instructions[p2].op =? 'end' {
                 let d2=XWord(xe_instructions[p1].imm)
                 if d2 >=? 1 and d2 <? xctl_n {
-                    depth=d2
-                    invert=true
-                    bpos=p1
-                    x_skip_end=p1
+                    let is_cold_tail=false
+                    if x_loop_line =? 32 and d2 <=? 3 and p1 + 1 =? p2 and xctl_n >? d2 and not x_sw_active and not x_lazy_vsave_frame and rsp_extra =? 0 and nchk_open <? 0 and fold_load <? 0 and cmp_load <? 0 and cmp_reload_at <? 0 and sel_fused <? 0 and store_val_skip <? 0 and store_in_rax <? 0 and store_addr_in_rax <? 0 and load_addr_in_rax <? 0 and ret_in_rax <? 0 {
+                        let c_ok=true
+                        let ctgt=xctl_n - 1 - d2
+                        loop ci in [ctgt..xctl_n) {
+                            if xctl_p[ci].kind not=? 0 or xctl_p[ci].nifx not=? 0 {c_ok=false; break}
+                        }
+                        if c_ok {
+                            let cqlim=min(xe_ncode  p2 + 16)
+                            let cq=p2 + 1
+                            let cob=d2
+                            loop cq <? cqlim {
+                                let cop=xe_instructions[cq].op
+                                if cop =? 'block' or cop =? 'if_' {cob += 1}
+                                else if cop =? 'end' {cob -= 1; if cob =? 0 {break}}
+                                else if cop =? 'call' and (xe_instructions[cq].c =? 1 or xe_instructions[cq].c =? 2) {is_cold_tail=true; break}
+                                else if cop =? 'loop' or cop =? 'brtable' {break}
+                                cq += 1
+                            }
+                        }
+                    }
+                    if not is_cold_tail {
+                        depth=d2
+                        invert=true
+                        bpos=p1
+                        x_skip_end=p1
+                    }
                 }
             }
         }

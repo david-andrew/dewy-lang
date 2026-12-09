@@ -1,6 +1,7 @@
 from p"@lib/core/math.jo" import (f64_bits)
 from p"facts_index_proofs.dewy" import (fact_storage_loop)
 from p"checker_state.dewy" import (local_env_off local_set_vreg local_vreg)
+from p"checks_index_hooks.dewy" import (str_slice_loop_fns)
 $runtime_checks
 from p"checker_runtime_functions.dewy" import (runtime_fn)
 from p"checker_source_positions.dewy" import (dewy_at)
@@ -21,7 +22,7 @@ from p"type_constructors.dewy" import (tb_generators_seen tb_packed_seen)
 from p"lower_analysis.dewy" import (assign_rhs_effects borrow_may_change copy_through index_stable lm_change_at lm_resizing_call lpath_key lpath_root may_write_heap may_write_root mentions_local mut_alias_check mut_may_reach path_within place_steps place_text place_var same_var shares_mut_root unchanged_by write_root)
 from p"lower_helpers.dewy" import (field_list fixed_elem_addr fixed_loop_begin fixed_loop_end)
 from p"lower_generators.dewy" import (gen_for_generator gen_fuse_active gen_fuse_brk_scope gen_fuse_init_decl gen_fuse_try_while gen_fuse_yield gen_intrinsic_iter_done gen_intrinsic_iter_value gen_lazy)
-from p"lower.jo" import (once_slots BOX_HDR BuildItem CopyBack FixedPath HK LF_ELEMENTVIEW LF_HELDVIEW LoanCapacity LoopInfo Place VC_AGG VC_FLT VC_INT VC_VOID Val arg_snapshots box_slot building comprehension_push_index cond_depth copy_backs ctl cur_block cur_block_i cur_fn cur_ret env_v fixed_fill_count fixed_fill_exact fixed_fill_push fixed_fill_slot fixed_fill_type fixed_paths fp_bases fp_calls fp_escape fp_kill fp_lambda fp_written frozen held_views loan_capacities loops lower_entry lower_epoch opt_release pinned_box pinned_type scope_defers scope_locals sret_v stack_closure_passed stack_closure_targets tl_items tl_values uniq_fields uniq_locals zero_ctls)
+from p"lower.jo" import (once_slots BOX_HDR BuildItem CopyBack FixedPath HK LF_ELEMENTVIEW LF_HELDVIEW LoanCapacity LoopInfo Place VC_AGG VC_FLT VC_INT VC_VOID Val arg_snapshots box_slot building comprehension_push_index cond_depth copy_backs ctl cur_block cur_block_i cur_fn cur_ret env_v fixed_fill_count fixed_fill_exact fixed_fill_push fixed_fill_slot fixed_fill_type fixed_paths fp_bases fp_calls fp_escape fp_kill fp_lambda fp_written frozen held_views loan_capacities loops lower_entry lower_epoch opt_release pinned_box pinned_type scope_defers scope_locals sret_v stack_closure_passed stack_closure_targets tl_items tl_values uniq_fields uniq_locals zero_ctls zero_state)
 from p"expr.jo" import (CV FMT_DEWY IN format_word_inst)
 from p"integer_conversions.dewy" import (int_widens integer_constant)
 from p"vector_swizzles.dewy" import (swizzle_run)
@@ -119,7 +120,7 @@ gen_borrowed=(e:LGWord):>Val=>$unsafe {
     borrow(v ntype(e));
     return Val[v.v false -1]
 }
-emit_scope_exit=(i:LGWord skip_local:LGWord=-1 skip_local2:LGWord=-1):>void=>$unsafe {
+emit_scope_exit=(i:LGWord skip_local:LGWord=-1 skip_local2:LGWord=-1 popping:bool=false):>void=>$unsafe {
     let ds=scope_defers.ptr[i]
     let k:LGWord=LGWord(ds.length) - 1
     loop k >=? 0 {
@@ -130,7 +131,7 @@ emit_scope_exit=(i:LGWord skip_local:LGWord=-1 skip_local2:LGWord=-1):>void=>$un
         if nodes.ptr[d].kind =? 'block' {
             scope_push();
             gen_block_stmts(d);
-            emit_scope_exit(LGWord(scope_locals.length) - 1);
+            emit_scope_exit(LGWord(scope_locals.length) - 1 -1 -1 true);
             scope_locals.pop();
             scope_defers.pop();
             zero_ctls.pop();
@@ -146,6 +147,7 @@ emit_scope_exit=(i:LGWord skip_local:LGWord=-1 skip_local2:LGWord=-1):>void=>$un
         let l=ls.ptr[k]
         if LGWord(l) =? skip_local or LGWord(l) =? skip_local2 {k -= 1; continue}
         let t=store_type(l)
+        let dead_after=popping and not dbg_on and not ownership_type(t) and LGWord(l) <? zero_state.length and zero_state.ptr[l] =? (1 << 32) and (LGWord(locals.ptr[l].flags) & (LF_ADDR | LF_CAPTURED | LF_EXPOSED)) =? 0
         if parallel_owned.length >? 0 and parallel_owned.has(l) {
             loop value in parallel_scalars[l] {
                 release(value parallel_owned[l]);
@@ -158,11 +160,11 @@ emit_scope_exit=(i:LGWord skip_local:LGWord=-1 skip_local2:LGWord=-1):>void=>$un
             let target:LGWord=if tkind(t) =? 'fn_' or tkind(t) =? 'polyfn' {LGWord(stack_closure_target(l))} else {LGWord(-1)}
             if target >=? 0 {drop_stack_closure(a target);}
             else {drop_at(a t);}
-            if target <? 0 or not closure_scalar_environment(target) {e_zero(a tsize(t));}
+            if not dead_after and (target <? 0 or not closure_scalar_environment(target)) {e_zero(a tsize(t));}
         }
         else {
             release(LGWord(local_vreg(int64(l))) t);
-            e_mov(LGWord(local_vreg(int64(l))) e_iconst(0));
+            if not dead_after {e_mov(LGWord(local_vreg(int64(l))) e_iconst(0));}
         }
         k -= 1;
     }
@@ -191,7 +193,7 @@ gen_unscoped_settings=(mark:LGWord):>void=>$unsafe {
     scope_defers.ptr[scope]=pending
 }
 scope_pop=():>void=>$unsafe {
-    emit_scope_exit(scope_locals.length - 1);
+    emit_scope_exit(scope_locals.length - 1 -1 -1 true);
     scope_locals.pop();
     scope_defers.pop();
     zero_ctls.pop();
@@ -4268,6 +4270,10 @@ lg_classify_call=(f:LGWord):>int8=>$unsafe {
                     }
                 } else if c2 =? 100 and (name =? "__dewy_read_u64" or name =? "__dewy_read_u32" or name =? "__dewy_read_u16") {
                     if path_eq_lib(files.ptr[pos_file(nodes.ptr[d].pos)].path lib_dir "/std/dewy.jo") {res=int8(3)}
+                } else if c2 =? 100 and name =? "__dewy_string_slice" and fns.ptr[f].params.length =? 5 {
+                    if path_eq_lib(files.ptr[pos_file(nodes.ptr[d].pos)].path lib_dir "/std/graphemes.jo") {res=int8(17)}
+                } else if c2 =? 100 and name =? "__dewy_string_index" and fns.ptr[f].params.length =? 2 {
+                    if path_eq_lib(files.ptr[pos_file(nodes.ptr[d].pos)].path lib_dir "/std/graphemes.jo") {res=int8(18)}
                 } else if tb_packed_seen and c2 =? 100 {
                     if name =? "__dewy_index_of" and fns.ptr[f].params.length =? 2 and path_eq_lib(files.ptr[pos_file(nodes.ptr[d].pos)].path lib_dir "/std/dewy.jo") {res=int8(10)}
                     else if name =? "__dewy_put_slice" and fns.ptr[f].params.length =? 8 and path_eq_lib(files.ptr[pos_file(nodes.ptr[d].pos)].path lib_dir "/std/dewy_ranges.jo") {res=int8(11)}
@@ -4442,6 +4448,24 @@ gen_value_call=(e:LGWord):>Val=>$unsafe {
             } else if ck >=? int8(14) and ck <=? int8(16) and nkids(e) =? 1 {
                 let fop:Op=if ck =? int8(14) {'ffloor'} else if ck =? int8(15) {'fceil'} else {'ftrunc'}
                 return V(e_un(fop VF gen_expr(kid(e 0)).v) false)
+            } else if (ck =? int8(17) or ck =? int8(18)) and str_slice_cache_l.length >? 0 and nkids(e) >=? 2 {
+                let s0=kid(e 0)
+                if nodes.ptr[s0].kind =? 'ident' and nodes.ptr[s0].aux =? LGI32(1) {
+                    let slot=str_slice_cache_slot(LGWord(nodes.ptr[s0].sym))
+                    if slot >=? 0 {
+                        let a0=gen_borrowed(s0).v
+                        if ck =? int8(17) and nkids(e) =? 5 {
+                            let a1=math_count(kid(e 1))
+                            let a2=math_count(kid(e 2))
+                            let a3=gen_borrowed(kid(e 3)).v
+                            let a4=gen_borrowed(kid(e 4)).v
+                            return V(e_call(rt("__dewy_string_slice_at") [a0 a1 a2 a3 a4 e_slot(slot)] VI) true)
+                        } else if ck =? int8(18) and nkids(e) =? 2 {
+                            let a1=math_count(kid(e 1))
+                            return V(e_call(rt("__dewy_string_index_at") [a0 a1 e_slot(slot)] VI) true)
+                        }
+                    }
+                }
             }
         }
         let fn_p=fns.ptr + sym
@@ -4686,11 +4710,124 @@ gen_value_cast=(e:LGWord):>Val=>$unsafe {
     if types.ptr[t].kind =? 'int_' {return V(norm(val.v t) false)}
     return V(val.v false)
 }
+let str_slice_cache_l:array<int64>=[]
+let str_slice_cache_s:array<int64>=[]
+str_slice_cache_slot=(l:LGWord):>LGWord=>$unsafe {
+    let i=str_slice_cache_l.length - 1
+    loop i >=? 0 {
+        if str_slice_cache_l.ptr[i] =? l {return str_slice_cache_s.ptr[i]}
+        i -= 1
+    }
+    -1
+}
+str_slice_cache_scan=(node:LGWord):>void=>$unsafe {
+    if node <=? 0 or str_slice_cache_l.length >=? 4 {return}
+    let k=nodes.ptr[node].kind
+    if k =? 'lambda' or k =? 'lazy_' or k =? 'ident' or k =? 'int_lit' or k =? 'float_lit' or k =? 'bool_lit' or k =? 'none_lit' or k =? 'null_lit' or k =? 'str_lit' or k =? 'dotname' or k =? 'hole' or k =? 'break_' or k =? 'continue_' or k =? 'pwild' {return}
+    if k =? 'call' and nodes.ptr[node].aux =? LGI32(0) and nodes.ptr[node].sym >? LGI32(0) and nkids(node) >=? 2 {
+        let sym=LGWord(nodes.ptr[node].sym)
+        let ck:int8=if lg_call_kind_epoch =? lower_epoch and sym <? lg_call_kind.length {lg_call_kind.ptr[sym]} else {int8(0)}
+        if ck =? int8(0) {ck=lg_classify_call(sym)}
+        if ck =? int8(17) or ck =? int8(18) {
+            let s0=kid(node 0)
+            if nodes.ptr[s0].kind =? 'ident' and nodes.ptr[s0].aux =? LGI32(1) {
+                let l=LGWord(nodes.ptr[s0].sym)
+                if str_slice_cache_slot(l) <? 0 and prune(LGWord(locals.ptr[l].type)) =? T_STR {
+                    let fl=LGWord(locals.ptr[l].flags)
+                    if fl & (LF_ASSIGNED | LF_ADDR | LF_BYREF | LF_MUTPARAM | LF_CAPTURED | LF_SHARED | LF_ALIAS) =? 0 and (fl & LF_PARAM not=? 0 or declared_in_scope(l)) {
+                        let slot=new_slot(16 8)
+                        e_zero(e_slot(slot) 16);
+                        str_slice_cache_l.push(l)
+                        str_slice_cache_s.push(slot)
+                        if str_slice_cache_l.length >=? 4 {return}
+                    }
+                }
+            }
+        }
+    }
+    let a=LGWord(nodes.ptr[node].a)
+    let b=LGWord(nodes.ptr[node].b)
+    if a >? 0 {str_slice_cache_scan(a)}
+    if b >? 0 {str_slice_cache_scan(b)}
+    if k not=? 'for_' and k not=? 'call' {
+        let c=LGWord(nodes.ptr[node].c)
+        if c >? 0 {str_slice_cache_scan(c)}
+    }
+    let nk=nkids(node)
+    if nk >? 0 {
+        let off=LGWord(nodes.ptr[node].list)
+        loop i in [0..nk) {
+            str_slice_cache_scan(LGWord(lists.ptr[off + i]))
+            if str_slice_cache_l.length >=? 4 {return}
+        }
+    }
+}
+str_slice_cache_begin=(body:LGWord):>LGWord=>$unsafe {
+    let mark=str_slice_cache_l.length
+    if str_slice_loop_fns.length =? 0 or mark >=? 4 or body =? 0 or not str_slice_loop_fns.has(cur_fn) {return mark}
+    str_slice_cache_scan(body)
+    mark
+}
+str_slice_cache_end=(mark:LGWord):>void=>$unsafe {
+    if str_slice_cache_l.length >? mark {
+        str_slice_cache_l.truncate(mark)
+        str_slice_cache_s.truncate(mark)
+    }
+}
 gen_value_coalesce=(e:LGWord):>Val=>$unsafe {
     let t=prune(ntype(e))
     let a:LGWord=LGWord(nodes.ptr[e].a)
     let ot=prune(ntype(a))
     let inner:LGWord=LGWord(types.ptr[ot].elem)
+    # Direct lowering for `arr.get(i) ?? fallback`: avoid materializing `T?`, zero-filling
+    # the option slot, and copying aggregates twice.
+    if nodes.ptr[e].aux =? 0 and nodes.ptr[a].kind =? 'call' and nodes.ptr[a].aux =? LGI32(0) and nkids(a) =? 2 and type_eq(t inner) and not ownership_type(ot) and not ownership_type(t) {
+        let cf=LGWord(nodes.ptr[a].sym)
+        if cf >? 0 {
+            let cd=LGWord(fns.ptr[cf].decl)
+            if cd >? 0 and name_of(LGWord(nodes.ptr[cd].name)) =? "get" and path_eq_lib(files.ptr[pos_file(nodes.ptr[cd].pos)].path lib_dir "/core/array.jo") {
+                let xs_e=kid(a 0)
+                let idx_e=kid(a 1)
+                let arr_t=prune(ntype(xs_e))
+                let idx_t=prune(ntype(idx_e))
+                if types.ptr[arr_t].kind =? 'array' and types.ptr[arr_t].st =? LGI32(0) and (idx_t =? T_INT or idx_t =? T_MATH_INT) and plain_read(idx_e) {
+                    let el_t=prune(telem(arr_t))
+                    if type_eq(t el_t) {
+                        let arr_v=gen_expr(xs_e)
+                        let idx_i=if idx_t =? T_MATH_INT {math_count(idx_e)} else {gen_expr(idx_e).v}
+                        borrow(arr_v arr_t);
+                        let is_agg=vc(t) =? VC_AGG
+                        let rs:LGWord=if is_agg {new_temp(t)} else {-1}
+                        let res_v:LGWord=if is_agg {e_slot(rs)} else {vreg(vt_of(t))}
+                        let in_b=vreg(VI)
+                        e_mov(in_b e_iconst(0));
+                        iff(e_bin('ne' VI arr_v.v e_iconst(0)));
+                        let alen=hdr_load(arr_v.v 8)
+                        e_mov(in_b e_bin('ltu' VI idx_i alen));
+                        endc();
+                        iff(in_b);
+                        let elem_addr=e_bin('add' VI e_addi(arr_v.v 24) e_bin('mul' VI idx_i e_iconst(owner_stride(el_t))))
+                        if is_agg {
+                            store_val(t res_v 0 elem_addr);
+                            if is_managed(t) {copy_at(res_v t);}
+                        } else {
+                            let v0=load_val(el_t elem_addr 0)
+                            if is_managed(t) {retain(v0 t);}
+                            e_mov(res_v v0);
+                        }
+                        els();
+                        enter_cond();
+                        let vb=gen_owned(LGWord(nodes.ptr[e].b))
+                        if is_agg {store_val(t res_v 0 vb.v);}
+                        else {e_mov(res_v vb.v);}
+                        leave_cond();
+                        endc();
+                        return if is_agg {result_from_slot(rs t)} else {V(res_v is_managed(t))}
+                    }
+                }
+            }
+        }
+    }
     # Move directly out of an owned temporary aggregate optional (e.g. arr.get(i) ?? default)
     # without a second retain/copy and without dropping the temporary optional.
     if nodes.ptr[e].aux =? 0 and vc(ot) =? VC_AGG and type_eq(t inner) and not ownership_type(ot) and not ownership_type(t) {
@@ -6643,6 +6780,11 @@ gen_for=(s:LGWord):>void=>$unsafe {
         gen_for(bounded);
         return
     }
+    let sc_mark=str_slice_cache_begin(LGWord(nodes.ptr[s].b))
+    gen_for_inner(s);
+    str_slice_cache_end(sc_mark)
+}
+gen_for_inner=(s:LGWord):>void=>$unsafe {
     scope_push();
     let aux:LGWord=LGWord(nodes.ptr[s].aux)
     if aux =? 5 {
@@ -7205,6 +7347,7 @@ gen_while=(s:LGWord):>void=>$unsafe {
 }
 gen_while_scalar=(s:LGWord):>void=>$unsafe {
     scope_push();
+    let sc_mark=str_slice_cache_begin(LGWord(nodes.ptr[s].b))
     let rotate=nodes.ptr[s].aux not=? 1 and simple_cond(LGWord(nodes.ptr[s].a))
     let nfp=fp_begin(s -1 0 0)
     blk();
@@ -7268,6 +7411,7 @@ gen_while_scalar=(s:LGWord):>void=>$unsafe {
     endc();
     endc();
     fp_end(nfp);
+    str_slice_cache_end(sc_mark);
     scope_pop();
 }
 gen_assign_ib=(s:LGWord):>void=>$unsafe {

@@ -60,9 +60,14 @@ math_word=(word:MathWord):>Val=>$unsafe {
     }
     let out=vreg(VI)
     let tagged=e_bin('shl' VI word e_iconst(1))
-    iff(e_bin('eq' VI e_bin('shrs' VI tagged e_iconst(1)) word));
+    blk();
+    let done=ctl
+    blk();
+    let slow=ctl
+    brif_to(e_bin('ne' VI e_bin('shrs' VI tagged e_iconst(1)) word) slow);
     e_mov(out tagged);
-    els();
+    br_to(done);
+    endc();
     let old=ir_cold
     ir_cold=true
     e_mov(out e_call(rt("__mi_word") [word] VI));
@@ -109,8 +114,14 @@ math_untag=(a:MathWord):>int64=>$unsafe {
 }
 math_signed=(a:MathWord):>int64=>$unsafe {
     let result=vreg(VI)
+    blk();
+    let done=ctl
+    blk();
+    let slow=ctl
+    brif_to(math_tag(a) slow);
     e_mov(result math_untag(a));
-    iff(math_tag(a));
+    br_to(done);
+    endc();
     let old=ir_cold
     ir_cold=true
     e_mov(result e_call(rt("__mi_signed") [a] VI));
@@ -144,9 +155,14 @@ math_tag_pair=(a:MathWord b:MathWord):>int64=>$unsafe {
 math_compare=(op:Tok a:MathWord b:MathWord secret:bool=false):>int64=>$unsafe {
     let result=vreg(VI)
     let tag=math_tag_pair(a b)
-    iff(e_bin('eq' VI tag e_iconst(0)));
+    blk();
+    let done=ctl
+    blk();
+    let slow=ctl
+    brif_to(tag slow);
     e_mov(result e_bin(int_op(op true) VI a b));
-    els();
+    br_to(done);
+    endc();
     let old=ir_cold
     ir_cold=true
     let comparison=e_call(rt(if secret {"__mi_ct_compare"} else {"__mi_compare"}) [a b] VI)
@@ -161,7 +177,9 @@ math_binary=(op:Tok a:MathWord b:MathWord):>Val=>$unsafe {
     let operation=if op =? 'plus' {0} else if op =? 'minus' {1} else if op =? 'star' {2} else if op =? 'slash' {3} else if op =? 'percent' {4} else if op =? 'amp' {5} else if op =? 'pipe' {6} else {7}
     blk();
     let done=ctl
-    iff(e_bin('eq' VI tag e_iconst(0)));
+    blk();
+    let slow=ctl
+    brif_to(tag slow);
     let x=a
     let y=b
     if op =? 'star' {x=math_untag(a)}
@@ -169,47 +187,45 @@ math_binary=(op:Tok a:MathWord b:MathWord):>Val=>$unsafe {
         x=math_untag(a)
         y=math_untag(b)
     }
-    let result:MathWord=0
-    let bad=e_iconst(0)
     if op =? 'plus' or op =? 'minus' {
-        result=e_bin(int_op(op true) VI x y)
-        if not target_wasm {
-            bad=e_bin((if op =? 'plus' {Op.overflow_add} else {Op.overflow_sub}) VI x y)
+        emit(int_op(op true) VI out x y 0 0);
+        let bad=if not target_wasm {
+            e_bin((if op =? 'plus' {Op.overflow_add} else {Op.overflow_sub}) VI x y)
         }
         else {
-            let left=e_bin('xor' VI x result)
-            let right=e_bin('xor' VI (if op =? 'plus' {y} else {x}) (if op =? 'plus' {result} else {y}))
-            bad=e_bin('lts' VI e_bin('and_' VI left right) e_iconst(0))
+            let left=e_bin('xor' VI x out)
+            let right=e_bin('xor' VI (if op =? 'plus' {y} else {x}) (if op =? 'plus' {out} else {y}))
+            e_bin('lts' VI e_bin('and_' VI left right) e_iconst(0))
         }
+        brif_to(bad slow);
     }
     else if op =? 'star' {
-        result=e_bin('mul' VI x y)
-        if not target_wasm {
-            bad=e_bin('overflow_mul' VI x y)
+        emit('mul' VI out x y 0 0);
+        let bad=if not target_wasm {
+            e_bin('overflow_mul' VI x y)
         }
         else {
-            bad=vreg(VI)
-            e_mov(bad e_iconst(0));
+            let bw=vreg(VI)
+            e_mov(bw e_iconst(0));
             iff(e_bin('eq' VI x e_iconst(-1)));
-            e_mov(bad e_bin('eq' VI y e_iconst(-9223372036854775807 - 1)));
+            e_mov(bw e_bin('eq' VI y e_iconst(-9223372036854775807 - 1)));
             els();
             iff(e_bin('ne' VI x e_iconst(0)));
-            e_mov(bad e_bin('ne' VI e_bin('divs' VI result x) y));
+            e_mov(bw e_bin('ne' VI e_bin('divs' VI out x) y));
             endc();
             endc();
+            bw
         }
+        brif_to(bad slow);
     }
     else if op =? 'slash' or op =? 'percent' {
-        bad=e_bin('or_' VI e_bin('eq' VI y e_iconst(0)) e_bin('and_' VI e_bin('eq' VI x e_iconst(-4611686018427387904)) e_bin('eq' VI y e_iconst(-1))))
+        let bad=e_bin('or_' VI e_bin('eq' VI y e_iconst(0)) e_bin('and_' VI e_bin('eq' VI x e_iconst(-4611686018427387904)) e_bin('eq' VI y e_iconst(-1))))
         # The hardware division must remain inside the proven-safe arm.
+        brif_to(bad slow);
+        e_mov(out e_bin('shl' VI e_bin(int_op(op true) VI x y) e_iconst(1)));
     }
-    else {result=e_bin(int_op(op true) VI x y)}
-    iff(e_bin('eq' VI bad e_iconst(0)));
-    if op =? 'slash' or op =? 'percent' {result=e_bin(int_op(op true) VI x y)}
-    if op =? 'slash' or op =? 'percent' {result=e_bin('shl' VI result e_iconst(1))}
-    e_mov(out result);
+    else {emit(int_op(op true) VI out x y 0 0);}
     br_to(done);
-    endc();
     endc();
     # Both source values are still live here, including their original words.
     let old=ir_cold

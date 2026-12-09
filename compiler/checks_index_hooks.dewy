@@ -1,5 +1,6 @@
 $runtime_checks
-from p"check.jo" import (fns lib_dir)
+from p"check.jo" import (ctxs cx fns lib_dir)
+from p"checker_runtime_functions.dewy" import (runtime_fn)
 from p"expression_types.dewy" import ntype
 from p"refine_metadata.dewy" import representation_type
 from p"struct_construction.dewy" import (struct_ctor)
@@ -83,6 +84,7 @@ index_stepped=(n:int64 bt:int64 expected:int64):>int64=>$unsafe {
     nodes.ptr[n]=nodes.ptr[call]
     check_expr(n expected)
 }
+let str_slice_loop_fns:dict<int64 bool>=dict<int64 bool>()
 index_text=(n:int64 expected:int64):>int64=>$unsafe {
     let b=IndexHookWord(nodes.ptr[n].b)
     let base=last_checked
@@ -100,11 +102,19 @@ index_text=(n:int64 expected:int64):>int64=>$unsafe {
         let stop=mk('bool_lit' pos)
         nodes.ptr[stop].ival=if has_stop {1} else {0}
         call=bc_call("__dewy_string_slice" [base lo hi incl stop] pos)
+        if cx >=? 0 and ctxs.ptr[cx].loop_depth >? int32(0) {
+            runtime_fn("__dewy_string_slice_at");
+            str_slice_loop_fns[int64(ctxs.ptr[cx].inst)] = true
+        }
     }
     else {
         if b =? 0 {fatal(pos "invalid string index")}
         # (a position's grapheme: one character, a `char`'s length, facts_capture)
         call=bc_call("__dewy_string_index" [base b] pos)
+        if cx >=? 0 and ctxs.ptr[cx].loop_depth >? int32(0) {
+            runtime_fn("__dewy_string_index_at");
+            str_slice_loop_fns[int64(ctxs.ptr[cx].inst)] = true
+        }
     }
     nodes.ptr[n]=nodes.ptr[call]
     check_expr(n expected)

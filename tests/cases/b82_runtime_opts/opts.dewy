@@ -1,0 +1,113 @@
+Item:type = [tag:string label:string val:int pos:int64]
+
+test_grapheme_cache = ():>void => {
+    # Mixed ASCII, combining mark, CRLF, emoji, regional indicator flags
+    let s = "ab# café\r\n12+34 🇦🇧🇨🇩 end"
+    let n = s.length
+    let out:array<string> = []
+    let i:int64 = 0
+    loop i <? n {
+        let one = s[i]
+        if i + 2 <=? n {
+            let sl = s[i..i + 2)
+            if i =? 0 or i =? 4 or i =? 9 or i =? 11 or i =? 15 {
+                out.push("{one}|{sl}")
+            }
+        }
+        i += 1
+    }
+    let crlf_ok = s[8] =? "\r\n"
+    # Non-monotonic (backward) slice in same loop must reset cache cleanly
+    let back:array<string> = []
+    let pts:array<int64> = [15 10 4 0 11 16]
+    loop p in pts {
+        if p + 2 <=? n { back.push(s[p..p + 2)) }
+    }
+    # Loop-local string variable changes every iteration: must NOT reuse cursor
+    let words = ["café12" "ab3456" "日本語78"]
+    let local_res:array<string> = []
+    loop w in words {
+        let local_s = w
+        local_res.push(local_s[1..3))
+    }
+    printl"g1={out.join(",")},{crlf_ok}"
+    printl"g2={back.join(",")}"
+    printl"g3={local_res.join(",")}"
+}
+
+test_get_coalesce = ():>void => {
+    let items = [
+        Item[tag="num" label="42" val=42 pos=0]
+        Item[tag="op" label="+" val=0 pos=3]
+    ]
+    let eof = Item[tag="eof" label="" val=-1 pos=99]
+    let a = items.get(0) ?? eof
+    let b = items.get(1) ?? eof
+    let c = items.get(2) ?? eof
+    let d = items.get(-1) ?? eof
+    let empty:array<Item> = []
+    let e = empty.get(0) ?? eof
+    let nums:array<int64> = [10 20 30]
+    let x = nums.get(1) ?? -1
+    let y = nums.get(5) ?? -1
+    let z = nums.get(-3) ?? -1
+    let mi:int = 2
+    let w = nums.get(mi) ?? -1
+    printl"gc={a.tag}:{a.val},{b.tag}:{b.pos},{c.tag}:{c.val},{d.tag}:{d.pos},{e.tag},{x},{y},{z},{w}"
+}
+
+test_tagged_int = ():>void => {
+    let big:int = 4611686018427387903
+    let over = big + 1
+    let back = over - 1
+    let neg:int = -4611686018427387904
+    let under = neg - 1
+    let prod = big * 3
+    let q = prod // 3
+    let r = prod % 3
+    let acc:int = 0
+    loop i in [0..20) {
+        let a:int = i * 2 + 1
+        let b:int = i + 5
+        let best = a
+        if b <? best { best = b }
+        if a =? 7 { continue }
+        acc += best
+    }
+    printl"mi={over},{back},{under},{q},{r},{over >? big},{under <? neg},{acc}"
+}
+
+test_streq_and_classes = ():>void => {
+    let cs = ["a" "a" "b" "" "" "ab" "ab" "ac" "0123456789abcdef" "0123456789abcdef" "0123456789abcdeg"]
+    let eqs:array<string> = []
+    let pairs:array<[int64 int64]> = [[0 1] [0 2] [0 3] [3 4] [5 6] [5 7] [8 9] [8 10]]
+    loop pr in pairs {
+        let x = cs[pr[0]]
+        let y = cs[pr[1]]
+        eqs.push(if x =? y { "1" } else { "0" })
+    }
+    let sp = "\t\n\r ".chars
+    let nsp = "09AZaz!@".chars
+    let sc:int64 = 0
+    loop c in sp { if c.is_space { sc += 1 } }
+    let dc:int64 = 0
+    let ac:int64 = 0
+    loop c in nsp {
+        if c.is_digit { dc += 1 }
+        if c.is_alpha { ac += 1 }
+    }
+    let p0 = int("0") ?? -9
+    let p9 = int("9") ?? -9
+    let pm = int("-") ?? -9
+    let pa = int("a") ?? -9
+    let pe = int("") ?? -9
+    let pn = int("-42") ?? -9
+    printl"sc={eqs.join("")},{sc},{dc},{ac},{p0},{p9},{pm},{pa},{pe},{pn}"
+}
+
+main = ():>void => {
+    test_grapheme_cache()
+    test_get_coalesce()
+    test_tagged_int()
+    test_streq_and_classes()
+}

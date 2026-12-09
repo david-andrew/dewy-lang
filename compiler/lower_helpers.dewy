@@ -124,6 +124,21 @@ helper_drop=(t:LHWord copy:bool):>void=>$unsafe {
         layout(t);
         let tsz=if structs.ptr[si].simple_enum {tsize(t)} else {4}
         let tag=e_load(VI a 0 tsz)
+        let nman_v:LHWord=0
+        loop v in [0..LHWord(structs.ptr[si].nvariants)) {
+            let vi:LHWord=LHWord(structs.ptr[si].variants) + v
+            let any=false
+            loop i in [0..LHWord(variants.ptr[vi].nfields)) {
+                if is_managed(field_store_type(LHWord(variants.ptr[vi].fields) + i)) {any=true; break}
+            }
+            if any {nman_v += 1}
+        }
+        let use_blk=nman_v >=? 2
+        let done:LHWord=0
+        if use_blk {
+            blk();
+            done=ctl
+        }
         loop v in [0..LHWord(structs.ptr[si].nvariants)) {
             let vi:LHWord=LHWord(structs.ptr[si].variants) + v
             let any=false
@@ -139,8 +154,10 @@ helper_drop=(t:LHWord copy:bool):>void=>$unsafe {
                 else if ownership_type(ft) {drop_embedded(e_addi(a LHWord(fields.ptr[f].offset)) ft);}
                 else {drop_at(e_addi(a LHWord(fields.ptr[f].offset)) ft);}
             }
+            if use_blk {br_to(done);}
             endc();
         }
+        if use_blk {endc();}
     }
     else if k =? 'fixed' {
         let et:LHWord=LHWord(types.ptr[t].elem)

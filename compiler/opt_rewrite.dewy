@@ -949,6 +949,13 @@ ow_def_is=(v:int64 op:int64):>bool=>$unsafe {
     }
     ((o_regs[int64(reg[0].da)].ver =? reg[0].dva) and (o_regs[int64(reg[0].db)].ver =? reg[0].dvb))
 }
+ow_is_even=(v:int64):>bool=>$unsafe {
+    let reg=o_regs + v
+    if reg[0].constant {return (reg[0].cval & 1) =? 0}
+    if ow_def_is(v 14) {return o_regs[int64(reg[0].db)].constant and o_regs[int64(reg[0].db)].cval >=? 1}
+    if ow_def_is(v 11) {return o_regs[int64(reg[0].db)].constant and (o_regs[int64(reg[0].db)].cval & 1) =? 0}
+    false
+}
 # Bounded expression queries use CSE's operand-version checks, so a changed
 # loop variable cannot lend an old range or rotate identity to its new value.
 
@@ -2466,6 +2473,20 @@ ow_transfer=(ins:ptr<Ins> simplify:bool):>void=>$unsafe {
         if ((k =? 0) and (((op =? 'mul') or (op =? 'and_')))) {
             ins[0]=Ins('iconst' 0 OptIndex(d) 0 0 0 0)
             continue
+        }
+        if op =? 'and_' and k =? 1 {
+            let adop=int64(o_regs[a].dop)
+            if adop =? 14 or adop =? 11 {
+                if ow_is_even(a) {
+                    ins[0]=Ins('iconst' 0 OptIndex(d) 0 0 0 0)
+                    continue
+                }
+            } else if adop =? 12 and ow_def_is(a 12) {
+                let oa=int64(o_regs[a].da)
+                let ob=int64(o_regs[a].db)
+                if ow_is_even(oa) {a=ob; ins[0].a=OptIndex(a)}
+                else if ow_is_even(ob) {a=oa; ins[0].a=OptIndex(a)}
+            }
         }
         if op =? 'add' or op =? 'sub' {
             let a_is_add=ow_def_is(a 4)
@@ -4092,6 +4113,17 @@ fl_p2_bin_cold=(cur_p:ptr<Ins> w_ins:ptr<Ins> a0:int64 b0:int64 depth:OptWord lo
         let k=rb[0].cval
         let known:int64=-1
         if k =? 0 and (op =? 'mul' or op =? 'and_') {known=0}
+        else if op =? 'and_' and k =? 1 {
+            let adop=int64(ra[0].dop)
+            if adop =? 14 or adop =? 11 {
+                if ow_is_even(a) {known=0}
+            } else if adop =? 12 and fl_def_is(a 12) {
+                let oa=int64(ra[0].da)
+                let ob=int64(ra[0].db)
+                if ow_is_even(oa) {a=ob; ra=regs + a; if ow_is_even(a) {known=0}}
+                else if ow_is_even(ob) {a=oa; ra=regs + a; if ow_is_even(a) {known=0}}
+            }
+        }
         else {
             let tag=int64((cur_p as ptr<uint8>)[0])
             if (tag >=? 21 and tag <=? 28) or tag =? 9 or tag =? 10 {known=fl_bin_const_b(op a k)}
