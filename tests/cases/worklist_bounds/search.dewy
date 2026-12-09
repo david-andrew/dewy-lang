@@ -1,0 +1,80 @@
+# What a worklist is given stays in range, so what is read back is.
+Graph:type = [edges:array<array<int64>> name:string]
+
+distances = (g:Graph start:int64):>array<int64> => {
+    let n = g.edges.length
+    let dist:array<int64> = fill(-1 n)
+    if not (0 <=? start <? n) return dist
+    let queue = [start]
+    dist[start] = 0
+    loop u in @queue {
+        loop v in g.edges[u] {
+            if not (0 <=? v <? n) continue
+            if dist[v] <? 0 { dist[v] = dist[u] + 1; queue.push(v) }
+        }
+    }
+    dist
+}
+order = (edges:array<array<int64>>):>array<int64> => {
+    let n = edges.length
+    let waiting:array<int64> = fill(0 n)
+    loop row in edges { loop v in row { if 0 <=? v <? n waiting[v] += 1 } }
+    let queue:array<int64> = []
+    loop i in [0..n) { if waiting[i] =? 0 queue.push(i) }
+    let out:array<int64> = []
+    loop u in @queue {
+        out.push(u)
+        loop v in edges[u] {
+            if not (0 <=? v <? n) continue
+            waiting[v] -= 1
+            if waiting[v] =? 0 queue.push(v)
+        }
+    }
+    out
+}
+components = (edges:array<array<int64>>):>int64 => {
+    let n = edges.length
+    let seen:array<bool> = fill(false n)
+    let count:int64 = 0
+    loop s in [0..n) {
+        if seen[s] continue
+        count += 1
+        let stack = [s]
+        seen[s] = true
+        loop stack.length >? 0 {
+            let u = stack.pop()
+            loop v in edges[u] {
+                if not (0 <=? v <? n) or seen[v] continue
+                seen[v] = true
+                stack.push(v)
+            }
+        }
+    }
+    count
+}
+last_found = (edges:array<array<int64>> start:int64):>int64 => {
+    let n = edges.length
+    if not (0 <=? start <? n) return -1
+    let seen:array<bool> = fill(false n)
+    let queue = [start]
+    let head = 0
+    let last:int64 = start
+    loop head <? queue.length {
+        let u = queue[head]
+        head += 1
+        if seen[u] continue
+        seen[u] = true
+        last = u
+        loop v in edges[u] {
+            if 0 <=? v <? n { queue.push(v) }
+        }
+    }
+    last
+}
+main = () => {
+    let edges:array<array<int64>> = [[1 2] [3] [3 9] [] [5] [4 -1]]
+    printl(distances(Graph[edges "g"] 0))
+    printl(order([[1 2] [3] [3] []]))
+    printl(components(edges))
+    printl(last_found(edges 0))
+}

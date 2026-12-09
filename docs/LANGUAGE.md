@@ -5768,6 +5768,10 @@ loop node in @order {
 }
 ```
 
+An index read back from a local integer array is in bounds where every one put there was:
+if `order` starts with indices of `edges` and the loop only pushes indices of `edges`,
+`edges[node]` needs no check. The same holds of a stack emptied with `pop`.
+
 Changing the length of an array that a loop iterates by value (`push`, `pop`,
 `insert`, `remove`, `clear`, `extend`, `resize`, `truncate` on the same binding
 or field path in the body) is a compile error with both fixes: iterate `@xs` to
