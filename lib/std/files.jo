@@ -27,6 +27,7 @@ __path_at = (path: str, base: str) -> Path:
     when TARGET != "windows":
         if len(t) >= 2 and t[0] == '/' and t[1] == '/' and (len(t) == 2 or t[2] != '/'): t = t[1..]  # (cwd "/" and "/x" or "/")
     if len(b) == 0: return Path(path = t)
+    __path_note_base(b)
     ps = __fsys_parts(t)
     if ps.len() > 0 and __fsys_root(ps[0]):
         when TARGET == "windows":
@@ -39,10 +40,33 @@ __path_at = (path: str, base: str) -> Path:
         if bs.len() > 0 and not __fsys_root(bs[bs.len() - 1]): bs.pop()
         i += 1
     out = __fsys_text(bs, bs.len())
+    if i > 0: __path_note_base(out)
     loop j in [i..ps.len()):
         if not __fsys_root(out): out = out + "/"
         out = out + ps[j]
     Path(path = out)
+
+# The source folders relative paths have started at on the main thread, for the help an error
+# reaching main gives when a built program runs where its build folder is missing
+# (lib/std/error_detail.jo). Each distinct folder once, at most 16: a module has one.
+__path_bases: str[]
+
+__path_note_base = (base: str):
+    if __ts_main == 1 and __ts_by_stack() != __tstate: return
+    loop known in __path_bases:
+        if known == base: return
+    if __path_bases.len() < 16: __path_bases.push(base)
+
+# The noted source folder a failed path lies in, when that folder is missing ("" otherwise):
+# the program was built where that folder was, and runs where it isn't.
+__path_missing_base = (path: str) -> str:
+    when TARGET == "wasm": return ""
+    else:
+        loop b in __path_bases:
+            n = len(b)
+            inside = len(path) > n and starts_with(path, b) and (path[n] == '/' or b[n - 1] == '/')
+            if inside and __fsys_kind(b) == 0: return b
+        ""
 
 # (`p"{cwd}/{text}"`: text from the working directory, as the system reads it, so an absolute
 # one stays as it is: "/home/me//etc/hosts" is "/etc/hosts" when /home/me is the working
