@@ -3795,9 +3795,17 @@ A `vec2`, `vec3` or `vec4` has its magnitude as the method `v.norm`;
 `v.norm(p=1)` is the p-norm (`p` at least 1; shaders have only the default
 `p = 2`). `.length` always means element count, so a vector has none.
 
-GPU `hypot` uses the shader's `float32` arithmetic and a corresponding scaled
-implementation. Shader precision and handling of subnormal values still depend
-on the graphics driver; the CPU and WebAssembly routines use `float64`.
+A math function of `float32` values returns a `float32` and computes in `float32`, as
+`float32` arithmetic does (`sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `hypot`,
+`sqrt`, `exp`, `log`, `log2`, `log10`, `pow`, `tanh`, `floor`, `ceil`, `round`, `trunc`,
+`fract`, `sign`); of integers, rationals or `float64` values it returns a `float64`. On the
+CPU each is the `float64` result rounded once to `float32` (`exp`'s is within an ulp of it).
+On the GPU they use the driver's `float32` functions, which are not correctly rounded:
+Vulkan bounds `sin` and `cos` by an absolute error of 2^-11 on [-π, π], `exp` by
+3 + 2·|x| ulps and `log` by 3 ulps outside [0.5, 2] (an absolute 2^-21 inside), and leaves
+`asin`, `acos` and `atan` at up to 4096 ulps (lavapipe measured 2000 ulps; the GTX 1070,
+3). `hypot` is a scaled `float32` implementation, and subnormal handling depends on the
+driver.
 
 Dotted operators apply scalar arithmetic to each element. Adjacent dotted
 operations and calls fuse into one traversal without intermediate result arrays:
