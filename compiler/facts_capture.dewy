@@ -2226,13 +2226,15 @@ fc_intrinsic=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         let fresh=fact_new(@s FactBound() FactTerm(type=ntype(a)))
         let result:CaptureWord=0
         let plain=ownership_decls.length =? 0 or not ownership_fact_type(ntype(a))
-        if plain and id =? IN.pop {
-            let last=fact_arithmetic(@s a 'minus' length fact_constant(@s 1))
+        if plain and (id =? IN.pop or id =? IN.remove and position not=? 0) {
+            # (`pop()` takes the last element, `pop(i)` the one at i, read
+            # before the removal)
+            let at_index=if id =? IN.pop {fact_arithmetic(@s a 'minus' length fact_constant(@s 1))} else {position}
             # (the element read as its stored type, as `xs[i]` reads it: a
             # refined element's contract held when it was stored)
             let at=fact_type(ntype(a))
             let et=if types.ptr[at].kind =? 'array' and tkind(CaptureWord(types.ptr[at].elem)) =? 'refined' {CaptureWord(types.ptr[at].elem)} else {ntype(n)}
-            result=fact_project(@s base last true et)
+            result=fact_project(@s base at_index true et)
             if fact_arena_active {fact_arena_apply_array_read(@s n a result)}
         }
         let size=fact_new(@s FactBound(0 fact_length_max() reason='write' witness=n))
