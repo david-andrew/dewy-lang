@@ -1172,10 +1172,12 @@ An `int` that only ever holds fixed-width values or literals (a branch, a functi
 returns, a loop's running `max`) stays within `int64`. A counter that a loop changes
 at most once per iteration by a small fixed step (`n += 1`, `t += b` for a byte `b`)
 stays within its entry value plus that many steps per element or range position.
-A 64-bit table is such a counter too: a local array made from small values (a `fill(0 n)`,
-not a `fill(int64.max n)`), whose cells are only ever set to small values, to other cells or
-to a cell plus a step (`dp[i][j] = dp[i-1][j-1] + 1`, `best[c] = max(best[c] best[c-w] + v)`).
-A step that reads the table itself (`f[i-1] + f[i-2]`) needs a guard or `int` cells.
+A 64-bit table grows so too: a local array made from small values (a `fill(0 n)`, not a
+`fill(int64.max n)`), whose cells are only ever set to small values, to other cells or to a cell
+plus a step of at most 65536 either way (`dp[i][j] = dp[i-1][j-1] + 1`,
+`best[c] = max(best[c] best[c-w] + v)` for a `v` of an `array<0..1000>`). The step is bounded by its
+type, a literal, or a guard where it is stored. An `int64` that may be any, as in prefix sums of
+an `array<int64>`, needs a guard, a narrower type or `int` cells.
 A narrower counter a loop changes only under a guard against a constant
 (`if near <? 10 { near += 1 }`) stays within that constant.
 A bounded stepped loop can use its unchanged index as that increment when

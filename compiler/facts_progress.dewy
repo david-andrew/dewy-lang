@@ -12,10 +12,14 @@ from p"exact_check_hooks.dewy" import (exact_representation)
 from p"exact_cold_walk.dewy" import (exact_reserve)
 from p"expr.jo" import (CV IN)
 from p"checks_thin_expr.dewy" import (is_fn_type)
+from p"exact_count_bounds.dewy" import (exact_count_bound exact_count_refined)
+from p"facts.jo" import (FactState fact_terms)
+from p"facts_value_queries.dewy" import (fact_bound)
+from p"refine_metadata.dewy" import (refine_storage)
 from p"facts_index_proofs.dewy" import (positive_bound)
 from p"facts_index_proofs.dewy" import (stable_loop_index)
 from p"isolation_ops.dewy" import (isolation_children)
-from p"types.jo" import (T_MATH_INT is_int types)
+from p"types.jo" import (T_MATH_INT is_int prune types)
 from p"type_ops.dewy" import (int_policy)
 from p"util.jo" import (name_of)
 from p"node_store.dewy" import (node_mod node_op node_sval)
@@ -25,8 +29,14 @@ ProgressWord:type=int64<overflow='wrap'>
 # syntactic bound at preparation time (1: rhs is operand b; 2: rhs is operand a).
 # Checked only on the cold failing path of exact_fact_store / fact_narrow_check.
 let fact_progress_deferred:dict<int64 int64>=dict<int64 int64>()
+# (a table's store whose step facts are to bound: that sum's node. A fact of another sum, its
+# operands in the other order, is not it)
+let fact_progress_table_sums:dict<int64 int64>=dict<int64 int64>()
 fact_progress_reset=():>void=>{
-    if fact_progress_deferred.length >? 0 {fact_progress_deferred=dict<int64 int64>()}
+    if fact_progress_deferred.length >? 0 {
+        fact_progress_deferred=dict<int64 int64>()
+        fact_progress_table_sums=dict<int64 int64>()
+    }
 }
 # The default progress axiom covers additive updates of 64-bit storage by a
 # stored machine-word amount. It is not a proof of a multiply, an unbounded
@@ -109,8 +119,6 @@ fact_progress_control_depends=(head0:ProgressWord target:ProgressWord):>bool=>{
 }
 fact_progress_place_depends=(n:ProgressWord target:ProgressWord):>bool=>$unsafe {
     let root=fact_progress_root(n)
-    # (a whole table asked about: any of its cells is it)
-    if nodes.ptr[target].kind =? 'ident' and fact_progress_same(root target) {return true}
     if nodes.ptr[root].kind =? 'array' or nodes.ptr[root].kind =? 'tuple' {return fact_progress_depends(root target)}
     if nodes.ptr[root].kind =? 'ident' and nodes.ptr[root].aux =? int32(2) {
         let g=ProgressWord(nodes.ptr[root].sym)
@@ -281,26 +289,37 @@ fact_progress_bound=(n0:ProgressWord):>ProgressWord=>$unsafe {
 # A table's cells under the progress axiom: every value stored in it is small, another
 # of its cells, or a cell plus a step (`dp[i][j] = dp[i-1][j-1] + 1`,
 # `dist[next] = dist[cur] + 1`, through `min`, `max`, `if` and an immutable local). One
-# store then raises the largest cell by at most one step, as one pass raises a counter.
+# store then raises the largest cell by at most one step. Unlike a counter's, a table's
+# step must be shown bounded, by FP_STEP: 2^63 is then 2^47 such stores away, days of
+# nothing else (docs/design/assumptions.md). By its type or syntax (exact_count_bound: a
+# literal, `0..100`, an int16, a literal array's element), or, for one step stored directly
+# where every other is bounded so, by what facts know at its store. A word that may be any
+# is no step: prefix sums of an `array<int64>` overflow on two of its values.
 # The table is a private local built here from small cells (a `fill` of int64.max is
-# not), together with the locals it is copied from or to (`prev = cur`). A step is what
-# an additive counter's may be, and never reads the table (`f[i-1] + f[i-2]` is geometric).
+# not), together with the locals it is copied from or to (`prev = cur`).
 # Asked only of an exact store whose own fit is unproven syntax, once per store; a
 # budget of FP_TABLE_STEPS nodes per question.
 const FP_TABLE_STEPS:int64=512
 const FP_SMALL:int64=1 << 57
+const FP_STEP:int64=1 << 16
 let fp_table_budget:int64=0
-# (the tables and one expression naming each; steps to check once all are known)
 let fp_tables:array<int64>=[]
-let fp_table_names:array<int64>=[]
-let fp_table_steps:array<int64>=[]
-fact_progress_note_table=(store:ProgressWord target:ProgressWord):>void=>$unsafe {
+# (what is asked: the assignment's value; and which operand of it facts are to bound, 0 for none)
+let fp_table_value:int64=0
+let fp_table_side:int64=0
+let fp_table_sum:int64=0
+fact_progress_note_table=(store:ProgressWord target:ProgressWord value:ProgressWord):>void=>$unsafe {
     if nodes.ptr[fact_progress_strip(target)].kind not=? 'index' {return}
     let t=exact_representation(ntype(target))
     if not types.ptr[t].sign {return}
     fp_table_budget=FP_TABLE_STEPS
-    fp_tables.clear(); fp_table_names.clear(); fp_table_steps.clear()
-    if fact_progress_table_place(target) and fact_progress_table_holds() {fact_progress_deferred[store]=FP_TABLE_STORE}
+    fp_tables.clear()
+    fp_table_value=value
+    fp_table_side=0
+    if fact_progress_table_place(target) and fact_progress_table_holds() {
+        fact_progress_deferred[store]=FP_TABLE_STORE + fp_table_side
+        if fp_table_side not=? 0 {fact_progress_table_sums[store]=fp_table_sum}
+    }
 }
 fact_progress_note_arm=(arm:ProgressWord target:ProgressWord):>void=>$unsafe {
     let store=fact_progress_branch(arm)
@@ -314,7 +333,7 @@ fact_progress_note_arm=(arm:ProgressWord target:ProgressWord):>void=>$unsafe {
     let t=exact_representation(ntype(target))
     if not is_int(t) or t =? T_MATH_INT or types.ptr[t].bits not=? 64 or int_policy(t) not=? 0 {return}
     if dir_scopes.length >? 0 and dir_value(dir_name_assumed_bounds nodes.ptr[store].pos) =? 1 {return}
-    fact_progress_note_table(store target)
+    fact_progress_note_table(store target 0)
 }
 # Whether place names a table's cell or row by indexes alone, adding the table to the question.
 fact_progress_table_place=(place:ProgressWord):>bool=>$unsafe {
@@ -331,7 +350,6 @@ fact_progress_table_place=(place:ProgressWord):>bool=>$unsafe {
     if ProgressWord(locals.ptr[l].flags) & (LF_PARAM | LF_CAPTURE | LF_CAPTURED | LF_ALIAS | LF_BYREF | LF_ADDR | LF_SHARED | LF_EXPOSED | LF_MUTPARAM | LF_ELEMALIAS | LF_SOAELEM) not=? 0 {return false}
     if l <? exact_progress_opaque.length and exact_progress_opaque[l] {return false}
     fp_tables.push(l)
-    fp_table_names.push(n)
     true
 }
 # Whether everything any table of the question holds is small, a cell or a cell plus a step.
@@ -344,20 +362,36 @@ fact_progress_table_holds=():>bool=>$unsafe {
         loop edge >? 0 {
             fp_table_budget -= 1
             let value=exact_write_values[edge - 1]
-            if fp_table_budget <? 0 or not (fact_progress_table_cell(value) or fact_progress_table_rows(value)) {return false}
+            if fp_table_budget <? 0 or not (fact_progress_table_cell(value) or fact_progress_table_rows(value) or value =? fp_table_value and fact_progress_table_asked(value)) {return false}
             edge=exact_write_next[edge - 1]
         }
         at += 1
     }
-    loop step in fp_table_steps {
-        if fact_progress_bound(step) >=? 0 {continue}
-        loop name in fp_table_names {
-            exact_dependency_epoch += 1
-            exact_dependency_budget=64
-            if fact_progress_depends(step name) {return false}
-        }
-    }
     true
+}
+# The stored value asked about, a cell plus a step that only facts at the store can bound.
+fact_progress_table_asked=(value:ProgressWord):>bool=>$unsafe {
+    let n=fact_progress_table_strip(value)
+    if nodes.ptr[n].kind =? 'ident' {
+        n=fact_progress_table_local(n)
+        if n =? 0 {return false}
+        n=fact_progress_table_strip(n)
+    }
+    if nodes.ptr[n].kind not=? 'binary' or nodes.ptr[n].aux not=? 0 {return false}
+    let op=cx_token_values.ptr[ProgressWord(node_op(nodes.ptr[n].op_ext))]
+    if op not=? 'plus' and op not=? 'minus' {return false}
+    if fact_progress_table_cell(ProgressWord(nodes.ptr[n].a)) {fp_table_side=1}
+    else if op =? 'plus' and fact_progress_table_cell(ProgressWord(nodes.ptr[n].b)) {fp_table_side=2}
+    fp_table_sum=n
+    fp_table_side not=? 0
+}
+# The initializer of an immutable local, or 0.
+fact_progress_table_local=(n:ProgressWord):>ProgressWord=>$unsafe {
+    if nodes.ptr[n].aux not=? int32(1) {return 0}
+    let l=ProgressWord(nodes.ptr[n].sym)
+    if l <=? 0 or l >=? exact_initializers.length or exact_initializers[l] <=? 0 {return 0}
+    if ProgressWord(locals.ptr[l].flags) & (LF_ASSIGNED | LF_PARAM | LF_CAPTURE | LF_CAPTURED | LF_ALIAS | LF_BYREF | LF_ADDR | LF_SHARED | LF_EXPOSED) not=? 0 {return 0}
+    ProgressWord(exact_initializers[l])
 }
 fact_progress_table_strip=(n0:ProgressWord):>ProgressWord=>$unsafe {
     let n=n0
@@ -403,13 +437,7 @@ fact_progress_table_cell=(n0:ProgressWord):>bool=>$unsafe {
     if fact_progress_small(n) {return true}
     let k=nodes.ptr[n].kind
     if k =? 'index' {return fact_progress_table_place(n)}
-    if k =? 'ident' {
-        if nodes.ptr[n].aux not=? int32(1) {return false}
-        let l=ProgressWord(nodes.ptr[n].sym)
-        if l <=? 0 or l >=? exact_initializers.length or exact_initializers[l] <=? 0 {return false}
-        if ProgressWord(locals.ptr[l].flags) & (LF_ASSIGNED | LF_PARAM | LF_CAPTURE | LF_CAPTURED | LF_ALIAS | LF_BYREF | LF_ADDR | LF_SHARED | LF_EXPOSED) not=? 0 {return false}
-        return fact_progress_table_cell(exact_initializers[l])
-    }
+    if k =? 'ident' {return fact_progress_table_cell(fact_progress_table_local(n))}
     if k =? 'binary' and nodes.ptr[n].aux =? 0 {
         let op=cx_token_values.ptr[ProgressWord(node_op(nodes.ptr[n].op_ext))]
         if op not=? 'plus' and op not=? 'minus' {return false}
@@ -417,31 +445,41 @@ fact_progress_table_cell=(n0:ProgressWord):>bool=>$unsafe {
         let b=ProgressWord(nodes.ptr[n].b)
         # (a table it names in trying one side is not one it has to hold)
         let tables=fp_tables.length
-        let steps=fp_table_steps.length
-        if not fact_progress_small(a) and fact_progress_table_cell(a) and fact_progress_table_step(b) {return true}
-        fp_tables.truncate(tables); fp_table_names.truncate(tables); fp_table_steps.truncate(steps)
-        return op =? 'plus' and fact_progress_table_cell(b) and fact_progress_table_step(a)
+        if fact_progress_table_step(b) and fact_progress_table_cell(a) {return true}
+        fp_tables.truncate(tables)
+        return op =? 'plus' and fact_progress_table_step(a) and fact_progress_table_cell(b)
     }
     if fact_progress_prelude_call(n "min" 2) or fact_progress_prelude_call(n "max" 2) {return fact_progress_table_cell(kid(n 0)) and fact_progress_table_cell(kid(n 1))}
     if k =? 'if_' {return nodes.ptr[n].c not=? 0 and fact_progress_table_cell(fact_progress_branch(ProgressWord(nodes.ptr[n].b))) and fact_progress_table_cell(fact_progress_branch(ProgressWord(nodes.ptr[n].c)))}
     false
 }
-# What a step may be: bounded by its syntax (through a conditional of such), or a stored word
-# (as an accumulator's increment is), checked not to read the tables once they are known.
+# What a step may be: within FP_STEP by its type or syntax, through a conditional of such.
 fact_progress_table_step=(n0:ProgressWord):>bool=>$unsafe {
     fp_table_budget -= 1
     if n0 =? 0 or fp_table_budget <? 0 {return false}
     let n=fact_progress_table_strip(n0)
-    if fact_progress_small(n) {return true}
-    if nodes.ptr[n].kind =? 'ident' and nodes.ptr[n].aux =? int32(1) {
-        let l=ProgressWord(nodes.ptr[n].sym)
-        if l >? 0 and l <? exact_initializers.length and exact_initializers[l] >? 0 and ProgressWord(locals.ptr[l].flags) & (LF_ASSIGNED | LF_PARAM | LF_CAPTURE | LF_CAPTURED | LF_ALIAS | LF_BYREF | LF_ADDR | LF_SHARED | LF_EXPOSED) =? 0 and fact_progress_table_step(exact_initializers[l]) {return true}
+    let k=nodes.ptr[n].kind
+    let b=exact_count_bound(n)
+    if not b.wide and b.lo >=? -FP_STEP and b.hi <=? FP_STEP {return true}
+    # (a stored word of a refined type: `weights[i]` of an `array<0..100>`, or an element a loop draws)
+    if not exact_has_node(n) {
+        let t=refine_storage(n ntype(n))
+        if k =? 'ident' and nodes.ptr[n].aux =? int32(1) {
+            let l=ProgressWord(nodes.ptr[n].sym)
+            if l <? exact_iteration_sources.length and exact_iteration_sources[l] >? 0 and ProgressWord(locals.ptr[l].flags) & (LF_ASSIGNED | LF_ALIAS | LF_BYREF | LF_ADDR | LF_SHARED | LF_EXPOSED) =? 0 {
+                let source=prune(ntype(exact_iteration_sources[l]))
+                if types.ptr[source].kind =? 'refined' {source=prune(ProgressWord(types.ptr[source].elem))}
+                if types.ptr[source].kind =? 'array' or types.ptr[source].kind =? 'fixed' {t=ProgressWord(types.ptr[source].elem)}
+            }
+        }
+        b=exact_count_refined(t)
+        if not b.wide and b.lo >=? -FP_STEP and b.hi <=? FP_STEP {return true}
     }
-    if nodes.ptr[n].kind =? 'if_' {return nodes.ptr[n].c not=? 0 and fact_progress_table_step(fact_progress_branch(ProgressWord(nodes.ptr[n].b))) and fact_progress_table_step(fact_progress_branch(ProgressWord(nodes.ptr[n].c)))}
-    let t=exact_representation(ntype(n))
-    if exact_has_node(n) or not is_int(t) or t =? T_MATH_INT or types.ptr[t].bits >? 64 or not types.ptr[t].sign and types.ptr[t].bits =? 64 {return false}
-    fp_table_steps.push(n)
-    true
+    if k =? 'ident' {
+        let init=fact_progress_table_local(n)
+        return init not=? 0 and fact_progress_table_step(init)
+    }
+    k =? 'if_' and nodes.ptr[n].c not=? 0 and fact_progress_table_step(fact_progress_branch(ProgressWord(nodes.ptr[n].b))) and fact_progress_table_step(fact_progress_branch(ProgressWord(nodes.ptr[n].c)))
 }
 # Whether n builds (or is) rows of small cells: `fill(0 n)`, `[0 1 2]`, a comprehension of
 # such, or another table whole.
@@ -491,8 +529,20 @@ fact_progress_table_pushes=(n:ProgressWord @out:array<int64>):>bool=>$unsafe {
     }
     true
 }
-# (fact_progress_deferred: a table's store, whose steps are checked already)
+# (fact_progress_deferred: a table's store, whose steps are all bounded; plus 1 or 2, one whose
+# step, the right or left operand, facts are to bound by FP_STEP)
 const FP_TABLE_STORE:int64=3
+# Whether the store's value is a table's by that: side is fact_progress_deferred's. O(1).
+fact_progress_table_fits=(s:FactState store:ProgressWord side:int64 value:ProgressWord):>bool=>{
+    if side =? FP_TABLE_STORE {return true}
+    if side <? FP_TABLE_STORE or value <=? 0 {return false}
+    let term=fact_terms[value]
+    if term.op not=? 'plus' and term.op not=? 'minus' or term.origin not=? (fact_progress_table_sums.get(store) ?? -1) {return false}
+    let step=if side =? FP_TABLE_STORE + 1 {term.b} else {term.a}
+    if step <=? 0 {return false}
+    let b=fact_bound(s step)
+    not b.wide and b.lo >=? -FP_STEP and b.hi <=? FP_STEP
+}
 fact_progress_note=(assignment:ProgressWord):>void=>$unsafe {
     if nodes.ptr[assignment].kind =? 'call' {
         fact_progress_note_entry(assignment)
@@ -531,7 +581,7 @@ fact_progress_note=(assignment:ProgressWord):>void=>$unsafe {
         }
     }
     if nodes.ptr[operation].kind not=? 'binary' or nodes.ptr[operation].aux not=? 0 {
-        fact_progress_note_table(store target)
+        fact_progress_note_table(store target ProgressWord(nodes.ptr[assignment].b))
         return
     }
     let op=cx_token_values.ptr[ProgressWord(node_op(nodes.ptr[operation].op_ext))]
@@ -540,7 +590,7 @@ fact_progress_note=(assignment:ProgressWord):>void=>$unsafe {
     let inc_side:ProgressWord=1
     if not fact_progress_same(target ProgressWord(nodes.ptr[operation].a)) {
         if op not=? 'plus' or not fact_progress_same(target increment) {
-            fact_progress_note_table(store target)
+            fact_progress_note_table(store target ProgressWord(nodes.ptr[assignment].b))
             return
         }
         increment=ProgressWord(nodes.ptr[operation].a)
