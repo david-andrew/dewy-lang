@@ -39,6 +39,7 @@ from p"facts_library.dewy" import (fact_copy_length_call fact_element_hull fact_
 from p"set_type_queries.dewy" import (is_dewy_set_type)
 from p"facts_loops.dewy" import (fact_entails fact_loop_body fact_loop_header fact_loop_stable fact_may_return)
 from p"facts_progress.dewy" import (fact_progress_same fact_progress_strip)
+from p"integer_conversions.dewy" import (integer_constant)
 from p"isolation_ops.dewy" import (isolation_children)
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactTerm)
 from p"types.jo" import (T_BOOL T_INT T_MATH_INT T_STR T_U64 is_int prune struct_targ targ telem tkind types)
@@ -287,7 +288,7 @@ let fact_text_loops:dict<int64 TextLoop>=[]
 let fact_text_whiles:dict<int64 TextLoop>=[]
 let fact_text_shapes:dict<int64 [int64 int64 int64]>=[]
 let fact_grapheme_counts:dict<int64 int64>=[]
-let fact_sum_units:array<[int64 int64]>=[]
+let fact_sum_units:array<[int64 int64 int64]>=[]
 let fact_sum_body:array<[int64 FactBound]>=[]
 let fact_push_any:bool=false
 fact_text_shape=(block:PushWord):>[int64 int64 int64]=>$unsafe {
@@ -880,7 +881,7 @@ fact_counted_sums=(n:PushWord s:FactState count:PushWord induction:PushWord=0 bo
     let out:array<[int64 FactBound]>=[]
     let exact=count >=? 0 and exact_proof_demands.has(fact_owner) and count <=? 1048576
     let work:array<[int64 int64]>=[[PushWord(nodes.ptr[n].b) 1]]
-    let stores:array<[int64 int64]>=[]
+    let stores:array<[int64 int64 int64]>=[]
     let shifts:array<[int64 int64 int64 int64 int64]>=[]
     let seen=dict<int64 bool>()
     let bad=dict<int64 bool>()
@@ -931,7 +932,7 @@ fact_counted_sums=(n:PushWord s:FactState count:PushWord induction:PushWord=0 bo
                     operation=fact_progress_strip(PushWord(nodes.ptr[store].a))
                 }
                 if step_mult =? 1 and operation >? 0 and nodes.ptr[operation].kind =? 'binary' and nodes.ptr[operation].aux =? 0 and (node_op(nodes.ptr[operation].op_ext) =? int32(58) or node_op(nodes.ptr[operation].op_ext) =? int32(59)) and fact_progress_same(a PushWord(nodes.ptr[operation].a)) {
-                    stores.push([l operation])
+                    stores.push([l operation e])
                 }
                 else if count >=? 1 and step_mult <=? 64 and count <=? 64 // step_mult {
                     let sh_op:PushWord=if operation >? 0 {operation} else {store}
@@ -1038,9 +1039,12 @@ fact_counted_sums=(n:PushWord s:FactState count:PushWord induction:PushWord=0 bo
             fact_sum_body.push([l FactBound(PushWord(e_lo) PushWord(body_hi))])
         }
     }
+    let every_pass:int64=0
     loop item in stores {
         let l=item[0]
         let e=item[1]
+        # (a +1 counter stepped on every pass equals its entry plus the passes so far)
+        let exact:int64=if dlo_one(e item[2] induction bounds) and fact_every_pass(n item[2] @every_pass) {1} else {0}
         if bad.has(l) or PushWord(locals.ptr[l].flags) & (LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_ADDR | LF_BYREF | LF_ALIAS | LF_MUTPARAM | LF_EXPOSED) not=? 0 {continue}
         let i=fact_binding(s PlaceIdentity('local' PushWord(locals.ptr[l].owner) l))
         if i <? 0 {continue}
@@ -1075,7 +1079,7 @@ fact_counted_sums=(n:PushWord s:FactState count:PushWord induction:PushWord=0 bo
                 let lt=fact_type(PushWord(locals.ptr[l].type))
                 let dom=fact_domain(lt)
                 out.push([l FactBound(entry.lo dom.hi wide=dom.wide)])
-                fact_sum_units.push([l entry.lo])
+                fact_sum_units.push([l entry.lo exact])
             }
             continue
         }
@@ -1094,7 +1098,7 @@ fact_counted_sums=(n:PushWord s:FactState count:PushWord induction:PushWord=0 bo
         }
         out.push([l FactBound(nlo nhi)])
         if not is_sub and dlo >=? 0 and dhi <=? 1 and entry.lo =? entry.hi {
-            fact_sum_units.push([l entry.lo])
+            fact_sum_units.push([l entry.lo exact])
         }
     }
     out
@@ -1102,7 +1106,8 @@ fact_counted_sums=(n:PushWord s:FactState count:PushWord induction:PushWord=0 bo
 # Each monotone +0/+1 counter (starting at constant entry_lo) is at most
 # entry_lo + limit (at iteration index `limit` inside the body, or total trips
 # `limit` at exit). O(units), zero work when empty.
-fact_apply_unit_counters=(@s:FactState units:array<[int64 int64]> limit:PushWord at:PushWord):>void=>$unsafe {
+# One stepped on every pass (u[2]) is exactly entry_lo + limit: the row both ways.
+fact_apply_unit_counters=(@s:FactState units:array<[int64 int64 int64]> limit:PushWord at:PushWord):>void=>$unsafe {
     if units.length =? 0 or limit <=? 0 or fact_slot(s limit) <? 0 {return}
     loop u in units {
         let l=u[0]
@@ -1110,6 +1115,137 @@ fact_apply_unit_counters=(@s:FactState units:array<[int64 int64]> limit:PushWord
         if i <? 0 {continue}
         let v=s.bindings[i].value
         fact_difference(@s v limit u[1] at)
+        if u[2] not=? 0 and u[1] not=? FACT_MIN {fact_difference(@s limit v (-PushWord(u[1])) at)}
+    }
+}
+# (`x += 1` or `x = x + 1`, the step exactly 1)
+dlo_one=(op:PushWord e:PushWord induction:PushWord bounds:FactBound):>bool=>$unsafe {
+    if node_op(nodes.ptr[op].op_ext) not=? int32(58) {return false}
+    let d=fact_delta_bound(PushWord(nodes.ptr[op].b) induction bounds)
+    not d.wide and d.lo =? 1 and d.hi =? 1 and e >? 0
+}
+# Whether assign e runs exactly once on every pass of loop n: a statement of n's body itself,
+# in a body no `break` or `continue` leaves early (a nested loop's or lambda's own are theirs
+# only when unlabeled). @known caches the body walk: 0 unknown, 1 yes, 2 no. O(body), once
+# per loop, only for a +1 counter.
+fact_every_pass=(n:PushWord e:PushWord @known:int64):>bool=>$unsafe {
+    let body=PushWord(nodes.ptr[n].b)
+    if body =? 0 or nodes.ptr[body].kind not=? 'block' {return false}
+    let direct=false
+    loop i in [0..nkids(body)) {
+        let st=kid(body i)
+        if st =? e or nodes.ptr[st].kind =? 'exprstmt' and PushWord(nodes.ptr[st].a) =? e {direct=true}
+    }
+    if not direct {return false}
+    if known =? 0 {
+        known=1
+        let work=[body]
+        loop work.length >? 0 and known =? 1 {
+            let x=work.pop()
+            if x =? 0 {continue}
+            let k=nodes.ptr[x].kind
+            if k =? 'break_' or k =? 'continue_' {known=2; break}
+            if k =? 'lambda' or k =? 'lazy_' {continue}
+            let mask=isolation_children(k)
+            if mask <? 0 {known=2; break}
+            if mask & 1 not=? 0 {work.push(PushWord(nodes.ptr[x].a))}
+            if mask & 2 not=? 0 {work.push(PushWord(nodes.ptr[x].b))}
+            if mask & 4 not=? 0 {work.push(PushWord(nodes.ptr[x].c))}
+            if mask & 16 not=? 0 {
+                loop j in [0..nkids(x)) {work.push(kid(x j))}
+            }
+        }
+    }
+    known =? 1
+}
+# Fields of a local record that loop n counts up by one on every pass, `k.a += 1` (or
+# `k.a = k.a + 1`) as a statement of its body, with a constant start: each is its entry plus
+# the passes so far, as a counted local is (fact_apply_unit_counters). The body leaves early
+# by no `break` or `continue` and writes the record nowhere else (reads are free).
+# [local selector entry field-type] each. O(body), only for a loop whose body has such a
+# statement.
+fact_field_units=(n:PushWord s:FactState):>array<[int64 int64 int64 int64]>=>$unsafe {
+    let out:array<[int64 int64 int64 int64]>=[]
+    let body=PushWord(nodes.ptr[n].b)
+    if body =? 0 or nodes.ptr[body].kind not=? 'block' {return out}
+    let counters:array<int64>=[]
+    loop i in [0..nkids(body)) {
+        let st0=kid(body i)
+        let st=if nodes.ptr[st0].kind =? 'exprstmt' {PushWord(nodes.ptr[st0].a)} else {st0}
+        if nodes.ptr[st].kind not=? 'assign' {continue}
+        let target=PushWord(nodes.ptr[st].a)
+        if nodes.ptr[target].kind not=? 'field' or nodes.ptr[target].aux <? 0 {continue}
+        let root=PushWord(nodes.ptr[target].a)
+        if nodes.ptr[root].kind not=? 'ident' or nodes.ptr[root].aux not=? int32(1) {continue}
+        let ft=fact_type(ntype(target))
+        if not is_int(ft) or ft =? T_U64 {continue}
+        # (a fixed-width field's store holds the exact sum, `k.a + 1`, in a conversion)
+        let rhs=PushWord(nodes.ptr[st].b)
+        loop nodes.ptr[rhs].kind =? 'conv' and (nodes.ptr[rhs].aux =? int32(int64(CV.fixed_store)) or nodes.ptr[rhs].aux =? int32(int64(CV.refinement))) {rhs=PushWord(nodes.ptr[rhs].a)}
+        rhs=fact_progress_strip(rhs)
+        let op=node_op(nodes.ptr[st].op_ext)
+        let one=false
+        if op =? int32(48) {
+            let [known k]=integer_constant(rhs)
+            one=known and k =? 1
+        } else if op =? int32(47) and nodes.ptr[rhs].kind =? 'binary' and nodes.ptr[rhs].aux =? 0 and node_op(nodes.ptr[rhs].op_ext) =? int32(58) and fact_progress_same(target PushWord(nodes.ptr[rhs].a)) {
+            let [known k]=integer_constant(PushWord(nodes.ptr[rhs].b))
+            one=known and k =? 1
+        }
+        if one {counters.push(st)}
+    }
+    if counters.length =? 0 {return out}
+    let every:int64=0
+    if not fact_every_pass(n counters[0] @every) {return out}
+    loop st in counters {
+        let target=PushWord(nodes.ptr[st].a)
+        let l=PushWord(nodes.ptr[PushWord(nodes.ptr[target].a)].sym)
+        let sel=PushWord(nodes.ptr[target].name)
+        if PushWord(locals.ptr[l].flags) & (LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_ADDR | LF_BYREF | LF_ALIAS | LF_MUTPARAM | LF_EXPOSED) not=? 0 {continue}
+        if not fact_field_counted_only(body l counters) {continue}
+        let bi=fact_binding(s PlaceIdentity('local' PushWord(locals.ptr[l].owner) l))
+        if bi <? 0 {continue}
+        let pi=fact_projection_find(s s.bindings[bi].value sel false)
+        if pi <? 0 {continue}
+        let entry=fact_bound(s s.projections[pi].value)
+        if entry.wide or entry.lo not=? entry.hi or entry.lo =? FACT_MIN {continue}
+        out.push([l sel entry.lo ntype(target)])
+    }
+    out
+}
+# (local l is written in body only by the counter statements: no other assignment to it or
+# its fields, no `@l`, no intrinsic changing it. O(body))
+fact_field_counted_only=(body:PushWord l:PushWord counters:array<int64>):>bool=>$unsafe {
+    let work=[body]
+    loop work.length >? 0 {
+        let x=work.pop()
+        if x =? 0 {continue}
+        let k=nodes.ptr[x].kind
+        if k =? 'assign' and not counters.contains(x) and fact_mentions(PushWord(nodes.ptr[x].a) l) {return false}
+        if k =? 'addr' and fact_mentions(x l) {return false}
+        if k =? 'intrinsic' and nodes.ptr[x].aux not=? int32(int64(IN.len)) and fact_mentions(x l) {return false}
+        let mask=isolation_children(k)
+        if mask <? 0 {return false}
+        if mask & 1 not=? 0 {work.push(PushWord(nodes.ptr[x].a))}
+        if mask & 2 not=? 0 {work.push(PushWord(nodes.ptr[x].b))}
+        if mask & 4 not=? 0 {work.push(PushWord(nodes.ptr[x].c))}
+        if mask & 16 not=? 0 {
+            loop j in [0..nkids(x)) {work.push(kid(x j))}
+        }
+    }
+    true
+}
+# Each counted field is its entry plus limit (the passes so far inside the body, all of them
+# at exit): the row both ways on the field's value. O(fields).
+fact_apply_field_units=(@s:FactState fields:array<[int64 int64 int64 int64]> limit:PushWord at:PushWord):>void=>$unsafe {
+    if fields.length =? 0 or limit <=? 0 or fact_slot(s limit) <? 0 {return}
+    loop f in fields {
+        let l=f[0]
+        let i=fact_binding(s PlaceIdentity('local' PushWord(locals.ptr[l].owner) l))
+        if i <? 0 or s.projections.length >=? FACT_CAP {continue}
+        let v=fact_project(@s s.bindings[i].value f[1] false f[3])
+        fact_difference(@s v limit f[2] at)
+        fact_difference(@s limit v (-PushWord(f[2])) at)
     }
 }
 fact_carried_assigns=(n:PushWord):>array<int64>=>$unsafe {

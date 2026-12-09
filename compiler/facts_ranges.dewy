@@ -34,7 +34,7 @@ from p"facts_guards.dewy" import (fact_call_facts_on fact_precond_collecting fac
 from p"facts_preconds.dewy" import (fact_precond_lift_range)
 from p"facts_maps.dewy" import (fact_arena_assume fact_arena_close fact_arena_has_live fact_arena_open fact_arena_round_reset fact_arena_verify_round fact_key_push_assume fact_key_push_close fact_key_push_open fact_key_push_round_reset fact_key_push_verify_while fact_map_range_close fact_map_val_close fact_map_val_open fact_map_val_round_reset)
 from p"facts_probes.dewy" import (fact_probe_record)
-from p"facts_pushes.dewy" import (fact_apply_unit_counters fact_carried_exit fact_counted_lengths fact_counted_pushes fact_growing_lengths fact_growing_pushes fact_iterate fact_push_any fact_push_close fact_push_open fact_range_body fact_range_body_in fact_range_invariants fact_range_sums fact_scaled_lengths fact_scaled_pushes fact_store_close fact_store_open fact_sum_body fact_sum_units)
+from p"facts_pushes.dewy" import (fact_apply_field_units fact_apply_unit_counters fact_field_units fact_carried_exit fact_counted_lengths fact_counted_pushes fact_growing_lengths fact_growing_pushes fact_iterate fact_push_any fact_push_close fact_push_open fact_range_body fact_range_body_in fact_range_invariants fact_range_sums fact_scaled_lengths fact_scaled_pushes fact_store_close fact_store_open fact_sum_body fact_sum_units)
 from p"facts_summaries.dewy" import (fact_summary_payload)
 from p"facts_membership.dewy" import (MEM_LOOP_PASSES MemProbe mem_loop_assume mem_loop_candidates mem_loop_kept mem_loop_routes mem_probes mem_probes_assume mem_probes_held mem_routes_assume mem_routes_kept mem_wanted)
 from p"facts_loops.dewy" import (FACT_GENERATOR_ELEMENT fact_array_contracts)
@@ -588,7 +588,8 @@ fact_range=(n:RangeWord @s:FactState):>void=>$unsafe {
     let growers:array<[int64 int64]>=if fact_push_any {fact_growing_pushes(n @s pushes)} else {[]}
     let scaled:array<[int64 int64 int64]>=if fact_push_any {fact_scaled_pushes(n @s)} else {[]}
     let sums=fact_range_sums(n s lo hi)
-    let units:array<[int64 int64]>=if fact_sum_units.length >? 0 {[fact_sum_units...]} else {[]}
+    let units:array<[int64 int64 int64]>=if fact_sum_units.length >? 0 {[fact_sum_units...]} else {[]}
+    let field_units=fact_field_units(n s)
     let shift_body:array<[int64 FactBound]>=if fact_sum_body.length >? 0 {[fact_sum_body...]} else {[]}
     # A local the body sets only to the loop's value (`best=i`, the argmax)
     # holds its entry value or some earlier i: at most hi-1 whenever its
@@ -678,12 +679,15 @@ fact_range=(n:RangeWord @s:FactState):>void=>$unsafe {
         let i=fact_binding(body PlaceIdentity('local' RangeWord(locals.ptr[sb[0]].owner) sb[0]))
         if i >=? 0 {fact_set_bound(@body body.bindings[i].value sb[1])}
     }
-    if units.length >? 0 and RangeWord(nodes.ptr[n].sym) not=? 0 {
+    if (units.length >? 0 or field_units.length >? 0) and RangeWord(nodes.ptr[n].sym) not=? 0 {
         let xb=fact_bound(body lo)
         if not xb.wide and xb.lo =? 0 and xb.hi =? 0 {
             let il=RangeWord(nodes.ptr[n].sym)
             let ib=fact_binding(body PlaceIdentity('local' RangeWord(locals.ptr[il].owner) il))
-            if ib >=? 0 {fact_apply_unit_counters(@body units body.bindings[ib].value n)}
+            if ib >=? 0 {
+                fact_apply_unit_counters(@body units body.bindings[ib].value n)
+                fact_apply_field_units(@body field_units body.bindings[ib].value n)
+            }
         }
     }
     fact_growing_lengths(@body pushes)
@@ -741,7 +745,7 @@ fact_range=(n:RangeWord @s:FactState):>void=>$unsafe {
     if map_vals {fact_map_val_close(n @edges.back has_exits @s)}
     if arenas {fact_arena_close(n @s true)}
     fact_growing_lengths(@s growers)
-    if (pushes.length >? 0 or scaled.length >? 0 or units.length >? 0) and nodes.ptr[iterator].b not=? 0 {
+    if (pushes.length >? 0 or scaled.length >? 0 or units.length >? 0 or field_units.length >? 0) and nodes.ptr[iterator].b not=? 0 {
         # (the iteration count, hi-lo or hi-lo+1, when the range is not reversed)
         let extra:RangeWord=if has_flag(iterator NF_INCLUSIVE) {1} else {0}
         let x=fact_bound(s lo)
@@ -759,6 +763,7 @@ fact_range=(n:RangeWord @s:FactState):>void=>$unsafe {
                 if pushes.length >? 0 {fact_counted_lengths(n @s pushes count)}
                 if scaled.length >? 0 {fact_scaled_lengths(n @s scaled count)}
                 if units.length >? 0 {fact_apply_unit_counters(@s units count n)}
+                if field_units.length >? 0 {fact_apply_field_units(@s field_units count n)}
                 return
             }
         }
