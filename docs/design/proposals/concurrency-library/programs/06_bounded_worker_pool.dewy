@@ -1,0 +1,40 @@
+# 06: Bounded worker pool with backpressure-before-spawn (moving Permit into each task).
+# Acquires a Permit BEFORE spawning so unbounded task stacks are never created,
+# then transfers ownership of the Permit into the task — released automatically when
+# the task finishes (before group join), even on failure or cancellation!
+# (Note: for a single loop over a channel, `$parallel.max_concurrent = 4` is even shorter;
+# this pattern covers dynamic/heterogeneous spawns from a server accept loop or event stream.)
+$runtime_checks
+
+Job:type = [id:int64 work_ms:int64]
+
+run_job = (job:Job permit:Permit done:Atomic<int64> active:Atomic<int64> peak:Atomic<int64>):>void | Canceled => {
+    # `permit` is owned by this task; its $__drop__ releases the slot automatically
+    # when run_job finishes (or on cancellation), before group join.
+    let cur = active.add(1)
+    peak.set_max(cur)
+    sleep(job.work_ms * 1ms) or_throw
+    active.add(-1);
+    done.add(1);
+}
+
+main = () => {
+    let max_workers:int64 = 4
+    let limit = semaphore(max_workers)
+    let done = atomic(0)
+    let active = atomic(0)
+    let peak = atomic(0)
+
+    concurrent g {
+        loop i in [0..20) {
+            # Backpressure BEFORE spawning: never more than 4 live tasks at once!
+            let permit = limit.acquire or_throw
+            spawn(g) run_job(Job[i (i % 3) + 1] permit done active peak)
+        }
+    }
+
+    $runtime_assert(done.load =? 20)
+    $runtime_assert(peak.load <=? max_workers)
+    $runtime_assert(limit.available =? max_workers)
+    printl"06 ok: done={done.load} peak={peak.load}/{max_workers}"
+}

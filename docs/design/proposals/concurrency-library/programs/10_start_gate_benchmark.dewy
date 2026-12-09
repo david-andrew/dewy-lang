@@ -1,0 +1,53 @@
+# 10: Coordinated multi-worker start gate (load-test / benchmark harness).
+# Runs TODAY: demonstrates why a one-shot barrier needs NO `Barrier` type —
+# 2 channels (`ready` + `start.close()` broadcast) compose cleanly in 4 lines,
+# are cancellable, and work cleanly with `concurrent`.
+$runtime_checks
+
+worker = (
+    id:int64
+    ready:Channel<bool>
+    start:Channel<bool>
+    started_before_go:Atomic<int64>
+    go_flag:Atomic<int64>
+    done:Atomic<int64>
+):>void | Unsent<bool> | Canceled => {
+    # Phase 1: independent warm-up
+    sleep((id % 3 + 1) * 1ms) or_throw
+    ready.send(true) or_throw
+
+    # Wait on start gate: closing `start` wakes ALL N workers simultaneously!
+    let gate = start.receive
+    if gate is? Canceled { return Canceled }
+
+    # Phase 2: synchronized run
+    if go_flag.load =? 0 { started_before_go.add(1); }
+    done.add(1);
+}
+
+main = () => {
+    let n_workers:int64 = 6
+    let ready = channel<bool>(n_workers)
+    let start = channel<bool>(1)
+    let go_flag = atomic(0)
+    let started_before_go = atomic(0)
+    let done = atomic(0)
+
+    concurrent {
+        loop i in [0..n_workers) {
+            spawn worker(i ready start started_before_go go_flag done)
+        }
+        # Coordinator waits until all N workers report ready, then opens the gate for all at once.
+        loop _ in [0..n_workers) {
+            let r = ready.receive
+            if r is? Closed { break }
+            r or_throw;
+        }
+        go_flag.store(1)
+        start.close()
+    }
+
+    $runtime_assert(done.load =? n_workers)
+    $runtime_assert(started_before_go.load =? 0)
+    printl"10 ok: workers={done.load} early_starts={started_before_go.load}"
+}

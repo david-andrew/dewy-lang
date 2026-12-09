@@ -1,0 +1,72 @@
+# 01: Read-heavy cache with background ticker refresh and 4 stateless readers.
+# Uses proposed RwLock<T> (const s = @(cache.read), let s = @(cache.write)).
+$runtime_checks
+
+CacheState:type = [version:int64 refreshes:int64 data:dict<string int64>]
+
+build_snapshot = (ver:int64):>dict<string int64> => {
+    let d:dict<string int64> = []
+    loop i in [0..64) { d["k{i}"] = (i + 1) * 100 + ver }
+    d
+}
+
+# Stateless lookup helper: no per-reader local state needed, runs concurrently across all cores.
+lookup = (cache:RwLock<CacheState> key:string):>[int64 int64] => {
+    const s = @(cache.read)
+    [s.version s.data[key]]
+}
+
+reader = (cache:RwLock<CacheState> reads_done:Atomic<int64>):>void | Canceled => {
+    let last_ver:int64 = 0
+    let keys = [loop i in [0..64) "k{i}"]
+    loop i in [0..400) {
+        let idx = i % 64
+        let [ver val] = lookup(cache keys[idx])
+        $runtime_assert(ver >=? last_ver)
+        $runtime_assert(val =? (idx + 1) * 100 + ver)
+        last_ver = ver
+        reads_done.add(1);
+        if i % 50 =? 0 { sleep(1ms) or_throw }
+    }
+}
+
+refresher = (cache:RwLock<CacheState> stop:Channel<bool>):>void | Canceled => {
+    let tick = ticker(3ms)
+    let next_ver:int64 = 2
+    loop true {
+        match select(@tick.next @stop.receive) {
+            <Tick> => {
+                # Build fresh snapshot outside the write lock, install briefly.
+                let fresh = build_snapshot(next_ver)
+                let s = @(cache.write)
+                s.version = next_ver
+                s.refreshes += 1
+                s.data = fresh
+                next_ver += 1
+            }
+            _ => break
+        }
+    }
+}
+
+main = () => {
+    let cache = rw_lock(CacheState[1 0 build_snapshot(1)])
+    let stop = channel<bool>(1)
+    let reads_done = atomic(0)
+
+    concurrent {
+        spawn refresher(cache stop)
+        concurrent {
+            loop _ in [0..4) {
+                spawn reader(cache reads_done)
+            }
+        }
+        stop.close()
+    }
+
+    const final_state = @(cache.read)
+    $runtime_assert(reads_done.load =? 1600)
+    $runtime_assert(final_state.refreshes >=? 1)
+    $runtime_assert(final_state.version =? final_state.refreshes + 1)
+    printl"01 ok: reads={reads_done.load} refreshes={final_state.refreshes}"
+}

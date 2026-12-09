@@ -1,0 +1,79 @@
+# 07: In-memory routing table with O(1) incremental writes, lock_all across RwLock + Mutex,
+# and `$no_deadlocks` enabled!
+# Demonstrates:
+# - O(1) single-key route updates under RwLock (no COW cloning of the whole table!)
+# - Mixed `lock_all(@routes.read @stats.lock)` acquiring RwLock(read) + Mutex in canonical order
+# - Full `$no_deadlocks` certification (all waits are checked lock order + structured join)
+$runtime_checks
+$no_deadlocks
+
+Route:type = [backend:string weight:int64]
+Stats:type = [hits:int64 misses:int64]
+
+# Fast concurrent read path: zero writes, shared across cores.
+resolve = (routes:RwLock<dict<string Route>> path:string):>Route | Missing => {
+    const tbl = @(routes.read)
+    tbl.get(path) ?? Missing
+}
+
+# Incremental O(1) single-key write in place.
+set_route = (routes:RwLock<dict<string Route>> path:string route:Route):>void => {
+    let tbl = @(routes.write)
+    tbl[path] = route
+}
+
+# Cross-lock operation: read `routes` and update `stats` atomically without lock-order cycles.
+# Another path may lock `stats` and `routes` in any order — `lock_all` sorts by lock identity!
+resolve_and_count = (
+    routes:RwLock<dict<string Route>>
+    stats:Mutex<Stats>
+    path:string
+):>Route | Missing | DuplicateLock | Canceled => {
+    let [tbl st] = @(lock_all(@routes.read @stats.lock)) or_throw
+    let hit = tbl.get(path)
+    if hit =? none {
+        st.misses += 1
+        return Missing
+    }
+    st.hits += 1
+    hit
+}
+
+# Admin snapshot: locks stats and routes together in the opposite textual order — still deadlock-free!
+audit_snapshot = (
+    stats:Mutex<Stats>
+    routes:RwLock<dict<string Route>>
+):>[int64 int64 int64] | DuplicateLock | Canceled => {
+    let [st tbl] = @(lock_all(@stats.lock @routes.read)) or_throw
+    [tbl.length st.hits st.misses]
+}
+
+main = () => {
+    let init:dict<string Route> = [loop i in [0..512) "/svc/{i}" -> Route["node-{i % 8}" 10]]
+    let routes = rw_lock(init)
+    let stats = mutex(Stats[0 0])
+
+    concurrent {
+        # 4 reader workers
+        loop tid in [0..4) {
+            spawn {
+                loop i in [0..200) {
+                    let path = if i % 10 =? 0 { "/missing" } else { "/svc/{(tid * 100 + i) % 512}" }
+                    let _ = resolve_and_count(routes stats path)
+                }
+            }
+        }
+        # 1 admin updater doing O(1) incremental writes + audited snapshots
+        spawn {
+            loop i in [0..20) {
+                set_route(routes "/svc/{i}" Route["canary" 50])
+                let _ = audit_snapshot(stats routes)
+            }
+        }
+    }
+
+    let [n_routes hits misses] = audit_snapshot(stats routes) or_throw
+    $runtime_assert(n_routes =? 512)
+    $runtime_assert(hits + misses =? 800)
+    printl"07 ok: routes={n_routes} hits={hits} misses={misses}"
+}

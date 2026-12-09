@@ -1,0 +1,81 @@
+# 05: Pub/sub event bus with dynamic subscribers and non-blocking drop policy for slow consumers.
+# Uses proposed RwLock (concurrent broadcasts, rare subscribe/unsubscribe) + Q3 no-Busy try_send
+# (drops ONLY when a slow subscriber's buffer is genuinely Full, never spuriously under contention!).
+$runtime_checks
+
+Event:type = [id:int64 tag:int64]
+
+Bus:type = [
+    subs:RwLock<array<Channel<Event>>>
+    dropped:Atomic<int64>
+]
+
+make_bus = ():>Bus => Bus[rw_lock(array<Channel<Event>>()) atomic(0)]
+
+subscribe = (bus:Bus buf:int64<(>? 0)>):>Channel<Event> => {
+    let ch = channel<Event>(buf)
+    let list = @(bus.subs.write)
+    list.push(ch)
+    ch
+}
+
+# Broadcast runs under a shared read lock: multiple publishers can broadcast concurrently!
+publish = (bus:Bus ev:Event):>void => {
+    const list = @(bus.subs.read)
+    loop ch in list {
+        match ch.try_send(ev) {
+            failed:Unsent<Event> => {
+                # Q3: failed.reason is ONLY Full or Closed (never spurious Busy!).
+                if failed.reason is? Full { bus.dropped.add(1); }
+            }
+            _ => {}
+        }
+    }
+}
+
+close_all = (bus:Bus):>void => {
+    const list = @(bus.subs.read)
+    loop ch in list { ch.close() }
+}
+
+fast_sub = (ch:Channel<Event> count:Atomic<int64>):>void | Canceled => {
+    loop ev in ch or_throw {
+        count.add(1);
+    }
+}
+
+slow_sub = (ch:Channel<Event> count:Atomic<int64>):>void | Canceled => {
+    loop ev in ch or_throw {
+        sleep(2ms) or_throw
+        count.add(1);
+    }
+}
+
+main = () => {
+    let bus = make_bus()
+    let s1 = subscribe(bus 64)
+    let s2 = subscribe(bus 64)
+    let slow = subscribe(bus 2)
+
+    let c1 = atomic(0)
+    let c2 = atomic(0)
+    let cs = atomic(0)
+
+    concurrent {
+        spawn fast_sub(s1 c1)
+        spawn fast_sub(s2 c2)
+        spawn slow_sub(slow cs)
+
+        loop i in [0..40) {
+            publish(bus Event[i i * 3 + 1])
+            sleep(1ms) or_throw
+        }
+        close_all(bus)
+    }
+
+    # Fast subscribers never lose an event to spurious Busy!
+    $runtime_assert(c1.load =? 40)
+    $runtime_assert(c2.load =? 40)
+    $runtime_assert(cs.load + bus.dropped.load =? 40)
+    printl"05 ok: fast1={c1.load} fast2={c2.load} slow={cs.load} dropped={bus.dropped.load}"
+}

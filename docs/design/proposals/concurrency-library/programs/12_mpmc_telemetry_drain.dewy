@@ -1,0 +1,67 @@
+# 12: Multi-producer telemetry ring with non-blocking drop-on-full and batch drain.
+# Uses proposed Q3 semantics on Mpmc<T>: `try_send` and `try_receive` NEVER return spurious `Busy`!
+# Producers never drop metrics when the ring has free room, and the drain loop never needs
+# a `Busy` retry branch or risks terminating early on contention.
+$runtime_checks
+
+Metric:type = [source:int64 value:int64]
+
+producer = (id:int64 ring:Mpmc<Metric> sent:Atomic<int64> dropped:Atomic<int64>):>void => {
+    loop i in [0..5000) {
+        match ring.try_send(Metric[id i]) {
+            failed:Unsent<Metric> => {
+                # Q3: failed.reason is ONLY Full or Closed — never spurious Busy!
+                if failed.reason is? Full { dropped.add(1); }
+            }
+            _ => { sent.add(1); }
+        }
+    }
+}
+
+# Drain a batch without waiting: stops ONLY on Empty or Closed (no Busy arm needed!).
+drain_batch = (ring:Mpmc<Metric> max_items:int64):>array<Metric> => {
+    let batch:array<Metric> = []
+    loop batch.length <? max_items {
+        match ring.try_receive {
+            m:Metric => batch.push(m)
+            <Empty> | <Closed> => break
+        }
+    }
+    batch
+}
+
+main = () => {
+    let ring = mpmc<Metric>(256)
+    let sent = atomic(0)
+    let dropped = atomic(0)
+    let flushed = atomic(0)
+
+    concurrent {
+        # Consumer flushes batches periodically and drains completely on close.
+        spawn {
+            loop true {
+                let batch = drain_batch(ring 64)
+                flushed.add(batch.length);
+                if batch.length =? 0 {
+                    # Wait briefly or until closed
+                    match ring.receive(timeout=1ms) {
+                        m:Metric => { flushed.add(1); }
+                        <Closed> => break
+                        <Timeout> => {}
+                        <Canceled> => break
+                    }
+                }
+            }
+        }
+        concurrent {
+            loop id in [0..4) {
+                spawn producer(id ring sent dropped)
+            }
+        }
+        ring.close()
+    }
+
+    $runtime_assert(sent.load + dropped.load =? 20000)
+    $runtime_assert(flushed.load =? sent.load)
+    printl"12 ok: sent={sent.load} dropped={dropped.load} flushed={flushed.load}"
+}

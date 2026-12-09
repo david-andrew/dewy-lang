@@ -1,0 +1,57 @@
+# 11: Reusable multi-phase waiting-lane protocol simulation (persistent stateful actors).
+# Runs TODAY: double-turnstile 3-channel barrier (`go_even`, `go_odd`, `arrived`) works for
+# ANY number of workers (no array of N channels, no token-stealing race, no mutexes,
+# coordinator owns between-phase aggregation, clean shutdown via close()).
+$runtime_checks
+
+step_worker = (
+    id:int64
+    go_even:Channel<int64>
+    go_odd:Channel<int64>
+    arrived:Channel<int64>
+):>void | Unsent<int64> | Canceled => {
+    let local_state:int64 = id + 1
+    let phase:int64 = 0
+    loop true {
+        let msg = if phase % 2 =? 0 { go_even.receive } else { go_odd.receive }
+        if msg is? Closed { break }
+        let phase_input = msg or_throw
+        local_state = (local_state * 3 + phase_input + id) % 997
+        arrived.send(local_state) or_throw
+        phase += 1
+    }
+}
+
+main = () => {
+    let n_workers:int64 = 4
+    let phases:int64 = 20
+    let go_even = channel<int64>(n_workers)
+    let go_odd = channel<int64>(n_workers)
+    let arrived = channel<int64>(n_workers)
+    let global_state:int64 = 1
+
+    concurrent {
+        loop i in [0..n_workers) {
+            spawn step_worker(i go_even go_odd arrived)
+        }
+        loop phase in [0..phases) {
+            if phase % 2 =? 0 {
+                loop _ in [0..n_workers) { go_even.send(global_state) or_throw }
+            } else {
+                loop _ in [0..n_workers) { go_odd.send(global_state) or_throw }
+            }
+            let phase_sum:int64 = 0
+            loop _ in [0..n_workers) {
+                let r = arrived.receive
+                if r is? Closed { break }
+                phase_sum += r or_throw
+            }
+            global_state = phase_sum % 997
+        }
+        go_even.close()
+        go_odd.close()
+    }
+
+    $runtime_assert(global_state >=? 0 and global_state <? 997)
+    printl"11 ok: phases={phases} final_state={global_state}"
+}

@@ -1,0 +1,53 @@
+# 02: Iterative 1D heat-diffusion stencil with bulk-synchronous phases.
+# Runs TODAY: demonstrates why `parallel` loops eliminate the need for a `Barrier` type
+# (zero locks, zero channels, work-stealing across any core count, deterministic, $no_deadlocks-safe).
+$runtime_checks
+$no_deadlocks
+
+step_tile = (grid:array<int64> lo:int64 hi:int64):>array<int64> => {
+    let n = grid.length
+    [loop i in [lo..hi) {
+        let left = if i >? 0 { grid[i - 1] } else { grid[0] }
+        let right = if i + 1 <? n { grid[i + 1] } else { grid[n - 1] }
+        (left + 2 * grid[i] + right) // 4
+    }]
+}
+
+sim_parallel_tiled = (init:array<int64> steps:int64 tiles:int64<(>? 0)>):>array<int64> => {
+    let cur = init
+    let n = cur.length
+    let chunk = max(n // tiles 1)
+    loop _ in [0..steps) {
+        # Each `parallel` comprehension forks tiles and joins (implicit phase barrier).
+        let parts = [parallel t in [0..tiles) {
+            let lo = t * chunk
+            let hi = if t + 1 =? tiles { n } else { min(lo + chunk n) }
+            step_tile(cur lo hi)
+        }]
+        cur = [loop part in parts  loop v in part  v]
+    }
+    cur
+}
+
+sim_serial = (init:array<int64> steps:int64):>array<int64> => {
+    let cur = init
+    loop _ in [0..steps) {
+        cur = step_tile(cur 0 cur.length)
+    }
+    cur
+}
+
+main = () => {
+    let n:int64 = 1024
+    let steps:int64 = 40
+    let init:array<int64> = [loop i in [0..n) if i <? 256 { 1000000 } else { 0 }]
+    let expected = sim_serial(init steps)
+    let got = sim_parallel_tiled(init steps 8)
+    $runtime_assert(got.length =? expected.length)
+    let checksum:int64 = 0
+    loop i in [0..n) {
+        $runtime_assert(got[i] =? expected[i])
+        checksum = (checksum * 31 + got[i]) % 1000000007
+    }
+    printl"02 ok: n={n} steps={steps} checksum={checksum}"
+}

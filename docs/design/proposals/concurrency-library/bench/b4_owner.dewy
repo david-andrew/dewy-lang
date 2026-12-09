@@ -1,0 +1,120 @@
+# Q1 benchmark: Channel-fed owner task (actor pattern, existing constructs).
+$runtime_checks
+
+ReadReq:type = [start:int64 span:int64 reply:Channel<int64>]
+WriteReq:type = [ver:int64 data:dict<string int64>]
+CacheMsg:type = ReadReq | WriteReq
+
+make_keys = (n:int64):>array<string> => [loop i in [0..n) "k{i}"]
+
+build_dict = (keys:array<string> ver:int64):>dict<string int64> => {
+    let d:dict<string int64> = []
+    loop i in [0..keys.length) { d[keys[i]] = i * 7 + ver }
+    d
+}
+
+owner_loop = (reqs:Channel<CacheMsg> keys:array<string> init:dict<string int64>):>void | Unsent<int64> | Canceled => {
+    let data = init
+    let n = keys.length
+    loop true {
+        let m = reqs.receive
+        if m is? Closed { break }
+        let msg = m or_throw
+        match msg {
+            r:ReadReq => {
+                let acc:int64 = 0
+                if r.span =? 1 {
+                    acc = data[keys[r.start % n]]
+                } else {
+                    loop j in [0..r.span) { acc += data[keys[(r.start + j) % n]] }
+                }
+                r.reply.send(acc) or_throw
+            }
+            w:WriteReq => {
+                data = w.data
+            }
+        }
+    }
+}
+
+run_1t = (n_ops:int64 span:int64):>int64 | Unsent<CacheMsg> | Canceled => {
+    let keys = make_keys(64)
+    let reqs = channel<CacheMsg>(64)
+    let reply = channel<int64>(1)
+    let total:int64 = 0
+    let ver:int64 = 1
+    let refresh_every = max(n_ops // 20 1)
+    concurrent {
+        spawn owner_loop(reqs keys build_dict(keys 1))
+        loop i in [0..n_ops) {
+            if i >? 0 and i % refresh_every =? 0 {
+                ver += 1
+                reqs.send(WriteReq[ver build_dict(keys ver)]) or_throw
+            }
+            reqs.send(ReadReq[i span reply]) or_throw
+            let v = reply.receive
+            if v is? Closed { break }
+            total += v or_throw
+        }
+        reqs.close()
+    }
+    total
+}
+
+reader_4c = (reqs:Channel<CacheMsg> n_ops:int64 span:int64 out:Atomic<int64>):>void | Unsent<CacheMsg> | Canceled => {
+    let reply = channel<int64>(1)
+    let acc:int64 = 0
+    loop i in [0..n_ops) {
+        reqs.send(ReadReq[i span reply]) or_throw
+        let v = reply.receive
+        if v is? Closed { break }
+        acc += v or_throw
+    }
+    out.add(acc);
+}
+
+writer_4c = (reqs:Channel<CacheMsg> keys:array<string> stop:Channel<bool>):>void | Unsent<CacheMsg> | Canceled => {
+    let tick = ticker(5ms)
+    let ver:int64 = 2
+    loop true {
+        match select(@tick.next @stop.receive) {
+            <Tick> => {
+                let fresh = build_dict(keys ver)
+                let _ = reqs.try_send(WriteReq[ver fresh])
+                ver += 1
+            }
+            _ => break
+        }
+    }
+}
+
+run_4c = (n_ops:int64 span:int64):>int64 => {
+    let keys = make_keys(64)
+    let reqs = channel<CacheMsg>(64)
+    let stop = channel<bool>(1)
+    let out = atomic(0)
+    concurrent {
+        spawn owner_loop(reqs keys build_dict(keys 1))
+        spawn writer_4c(reqs keys stop)
+        concurrent {
+            loop _ in [0..4) {
+                spawn reader_4c(reqs n_ops span out)
+            }
+        }
+        stop.close()
+        reqs.close()
+    }
+    out.load
+}
+
+main = (argv:array<string>) => {
+    let mode = if argv.length >? 1 { argv[1] } else { "1t_short" }
+    let res:int64 = match mode {
+        "1t_short" => run_1t(200000 1) or_throw
+        "1t_med"   => run_1t(20000 32) or_throw
+        "4c_short" => run_4c(100000 1)
+        "4c_med"   => run_4c(10000 32)
+        _ => 0
+    }
+    printl"{mode} {res}"
+}

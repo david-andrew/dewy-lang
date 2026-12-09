@@ -1,0 +1,148 @@
+# Q1 benchmark: Mutex<CacheState> + COW snapshot copy out of the lock.
+$runtime_checks
+
+CacheState:type = [version:int64 data:dict<string int64>]
+
+make_keys = (n:int64):>array<string> => [loop i in [0..n) "k{i}"]
+
+build_dict = (keys:array<string> ver:int64):>dict<string int64> => {
+    let d:dict<string int64> = []
+    loop i in [0..keys.length) { d[keys[i]] = i * 7 + ver }
+    d
+}
+
+read_one = (cache:Mutex<CacheState> key:string):>int64 => {
+    let snap = {
+        let s = @(cache.lock)
+        s
+    }
+    snap.data[key]
+}
+
+read_batch = (cache:Mutex<CacheState> keys:array<string> start:int64 span:int64):>int64 => {
+    let snap = {
+        let s = @(cache.lock)
+        s
+    }
+    let acc:int64 = 0
+    let n = keys.length
+    loop j in [0..span) {
+        acc += snap.data[keys[(start + j) % n]]
+    }
+    acc
+}
+
+run_1t = (n_ops:int64 span:int64):>int64 => {
+    let keys = make_keys(64)
+    let cache = mutex(CacheState[1 build_dict(keys 1)])
+    let total:int64 = 0
+    let ver:int64 = 1
+    let refresh_every = max(n_ops // 20 1)
+    loop i in [0..n_ops) {
+        if i >? 0 and i % refresh_every =? 0 {
+            ver += 1
+            let fresh = build_dict(keys ver)
+            let s = @(cache.lock)
+            s.version = ver
+            s.data = fresh
+        }
+        if span =? 1 {
+            total += read_one(cache keys[i % 64])
+        } else {
+            total += read_batch(cache keys i span)
+        }
+    }
+    total
+}
+
+reader_4c = (cache:Mutex<CacheState> keys:array<string> n_ops:int64 span:int64 out:Atomic<int64>):>void => {
+    let acc:int64 = 0
+    loop i in [0..n_ops) {
+        if span =? 1 {
+            acc += read_one(cache keys[i % 64])
+        } else {
+            acc += read_batch(cache keys i span)
+        }
+    }
+    out.add(acc);
+}
+
+writer_4c = (cache:Mutex<CacheState> keys:array<string> stop:Channel<bool>):>void | Canceled => {
+    let tick = ticker(5ms)
+    let ver:int64 = 2
+    loop true {
+        match select(@tick.next @stop.receive) {
+            <Tick> => {
+                let fresh = build_dict(keys ver)
+                {
+                    let s = @(cache.lock)
+                    s.version = ver
+                    s.data = fresh
+                }
+                ver += 1
+            }
+            _ => break
+        }
+    }
+}
+
+run_4c = (n_ops:int64 span:int64):>int64 => {
+    let keys = make_keys(64)
+    let cache = mutex(CacheState[1 build_dict(keys 1)])
+    let stop = channel<bool>(1)
+    let out = atomic(0)
+    concurrent {
+        spawn writer_4c(cache keys stop)
+        concurrent {
+            loop _ in [0..4) {
+                spawn reader_4c(cache keys n_ops span out)
+            }
+        }
+        stop.close()
+    }
+    out.load
+}
+
+inc_writer_4c = (cache:Mutex<CacheState> keys:array<string> stop:Channel<bool>):>void | Canceled => {
+    let ver:int64 = 2
+    loop i in [0..200) {
+        if stop.try_receive is? Closed { break }
+        {
+            let s = @(cache.lock)
+            s.version = ver
+            s.data[keys[i % keys.length]] = i * 7 + ver
+        }
+        ver += 1
+        sleep(100us) or_throw
+    }
+}
+
+run_4c_incwrite = ():>int64 => {
+    let keys = make_keys(2048)
+    let cache = mutex(CacheState[1 build_dict(keys 1)])
+    let stop = channel<bool>(1)
+    let out = atomic(0)
+    concurrent {
+        spawn inc_writer_4c(cache keys stop)
+        concurrent {
+            loop _ in [0..4) {
+                spawn reader_4c(cache keys 10000 16 out)
+            }
+        }
+        stop.close()
+    }
+    out.load
+}
+
+main = (argv:array<string>) => {
+    let mode = if argv.length >? 1 { argv[1] } else { "1t_short" }
+    let res:int64 = match mode {
+        "1t_short" => run_1t(200000 1)
+        "1t_med"   => run_1t(20000 32)
+        "4c_short" => run_4c(100000 1)
+        "4c_med"   => run_4c(10000 32)
+        "4c_inc"   => run_4c_incwrite()
+        _ => 0
+    }
+    printl"{mode} {res}"
+}

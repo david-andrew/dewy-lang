@@ -2876,6 +2876,39 @@ Taken without asking: a module's public names are its own non-`_` declarations p
 
 Dogfooded: 12 multi-file programs (61 files: a network facade, a package index, private invariants, a CLI with config flags, per-test flags, a library with internal helpers, …), 60 of 60 marks at 5. The round proposed `$internal` and `$program const`; the cold read moved both recommendations. Design, programs and cold read: [proposals/module-boundaries/round1.md](proposals/module-boundaries/round1.md).
 
+
+### D75. Concurrency library: `RwLock`, `Semaphore`, and `Busy` on channels
+
+```dewy
+let routes = rw_lock(dict<string Route>())
+const tbl = @(routes.read)              # many readers at once; writing through it is an error
+let slots = semaphore(8)
+let permit = slots.acquire or_throw     # released when it goes out of scope
+let sent = ch.try_send(x)               # Sent, or Full: no longer a spurious Busy
+```
+
+A sweep of 10 concurrent apps (Go, tokio and trio style) hand-rolled three things. A read-heavy cache serialized its readers behind `Mutex`; a crawler and a connection pool hand-built permit counting from channels (which leaked values, drew false deadlock warnings and couldn't do weighted permits); and a drop-policy publisher had to handle `Busy` beside `Full` from `try_send`. Following your rule, the round tried existing constructs first. A `Barrier` isn't needed: `parallel` covers phased stencils, and two or three channels cover start gates and lockstep phases (programs in the proposal).
+
+#### Q1. `RwLock<T>`
+
+`rw_lock(value)`; `@(rw.read)` lends a read-only place to any number of readers, `@(rw.write)` an exclusive one, `try_read`/`try_write` give `Busy`, and `lock_all(@a.read @b.lock)` mixes it with `Mutex` in the same lock-order checking (and `$no_deadlocks` certificates).
+
+- **Rec:** yes. Measured on redfox (4-core wall, read-heavy cache): a reader-striped prototype ran 14.9 ms against 884 ms for `Mutex`, and 3–5× faster than a spinning mutex; an immutable snapshot swapped by version number was as fast for reads but copies the whole table on each write. **Tested cold:** `rw_lock` 4, 5, 5 and `read_write_lock` 4, 5, 5; `read`/`write` 4, 4, 4 (one reader noted `write` could look like performing a write); `read_lock`/`write_lock` 3–4; `shared_lock` weak. **Reversible:** yes.
+
+#### Q2. `Semaphore`, with permits released automatically
+
+`semaphore(n)`; `s.acquire` gives a `Permit` (or `Canceled`; optional `timeout=`), released at the end of its scope or early with `permit.release()`, and it can move into a spawned task. `s.acquire(k)` takes several at once and gives `ExceedsCapacity` instead of hanging when `k` is more than the total. `s.try_acquire` gives `Busy`; `s.available` counts free permits.
+
+- **Rec:** yes, and no `Barrier`. **Tested cold:** `semaphore` 4, 5, 5; `acquire`, `try_acquire`, `release` and `available` 4–5; `Permit` 3, 4, 4 (`Lease` weaker, read as expiring); `ExceedsCapacity` 4, 4, 4 (`OverCapacity` ambiguous); `capacity_limiter` and `permit_pool` also read correctly; `limiter` was read once as a rate limiter. **Reversible:** yes.
+
+#### Q3. No spurious `Busy` from channels (amends D3c)
+
+Your D3c: a non-waiting `mpmc` attempt that collides with another task returns `Busy` rather than a misleading `Empty`. The round measured the cost of that collision: `Busy` came back on 19% of `try_send` calls under contention, and on 16% of calls to a 65,536-slot channel that was never full, so drop-policy code dropped messages it had room for. Retrying the internal compare-and-swap instead costs no instructions when uncontended. With this, `try_send` gives `Sent`/`Full`/`Closed` and `try_receive` the value, `Empty` or `Closed`, and `Busy` stays only on locks and semaphores (`try_lock`, `try_read`, `try_write`, `try_acquire`).
+
+- **Rec:** yes. Hard real-time code that can't afford a retry loop uses `spsc`, which is wait-free. **Reversible:** yes.
+
+Also found: the library `Mutex` sleeps 1 ms when contended, which made it 10× slower than a spinning lock on the 4-core benchmark; that is being fixed as a performance bug. Dogfooded: 12 programs (a cache with background refresh, a phased stencil, a rate-limited crawler, a connection pool, pub/sub with slow consumers, a bounded worker pool, …), 60 of 60 marks at 5; the three written only with existing constructs compile and run today. Design, measurements and cold read: [proposals/concurrency-library/round1.md](proposals/concurrency-library/round1.md).
+
 ---
 
 ## P4: open-ended

@@ -1,0 +1,53 @@
+# 08: Non-blocking load-shedding API gateway with hot-reloaded config.
+# Uses Semaphore.try_acquire (Permit | Busy) to reject excess load immediately (503)
+# without queuing, and RwLock.try_read (const @Config | Busy) for fallback reads.
+$runtime_checks
+
+Config:type = [version:int64 max_body:int64]
+Response:type = [status:int64 body:string]
+
+handle_request = (
+    req_id:int64
+    gate:Semaphore
+    cfg:RwLock<Config>
+):>Response | Canceled => {
+    # Non-blocking admission control: shed load immediately when saturated!
+    let permit = gate.try_acquire ??<Busy> return Response[503 "overloaded"]
+    let ver = match @(cfg.try_read) {
+        <Busy> => -1          # reload in flight: serve with fallback marker
+        c:Config => c.version
+    }
+    sleep(3ms) or_throw
+    Response[200 "ok req={req_id} cfg={ver}"]
+}
+
+main = () => {
+    let gate = semaphore(4)
+    let cfg = rw_lock(Config[1 65536])
+    let ok = atomic(0)
+    let shed = atomic(0)
+
+    concurrent {
+        # Occasional config hot-reload
+        spawn {
+            loop v in [2..5) {
+                sleep(2ms) or_throw
+                let c = @(cfg.write)
+                c.version = v
+            }
+        }
+        # Burst of 16 simultaneous requests against capacity 4
+        loop i in [0..16) {
+            spawn {
+                let resp = handle_request(i gate cfg) or_throw
+                if resp.status =? 200 { ok.add(1); }
+                else if resp.status =? 503 { shed.add(1); }
+            }
+        }
+    }
+
+    $runtime_assert(ok.load + shed.load =? 16)
+    $runtime_assert(ok.load >=? 1)
+    $runtime_assert(gate.available =? gate.capacity)
+    printl"08 ok: served={ok.load} shed_503={shed.load}"
+}

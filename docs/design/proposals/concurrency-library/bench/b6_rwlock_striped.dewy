@@ -1,0 +1,210 @@
+# Q1 benchmark: Prototype reader-striped (8 cache-line-padded stripes) RwLock<CacheState>.
+# Each reader locks its own padded stripe (zero cross-core cache-line bouncing on reads!).
+# A writer acquires all 8 stripes in order (serialized by wlock).
+$runtime_checks
+
+CacheState:type = [version:int64 data:dict<string int64>]
+
+$unsafe
+StripedRw:type = [
+    wlock:Atomic<int64>
+    stripes:array<CachePadded<Atomic<int64>>>
+    cell:array<CacheState>
+    p:ptr<CacheState>
+    $send
+    $sync
+]
+
+make_srw = (init:CacheState):>StripedRw => $unsafe {
+    let cell = [init]
+    let p = cell.ptr
+    let pads:array<array<int64>> = []
+    let stripes:array<CachePadded<Atomic<int64>>> = []
+    loop _ in [0..8) {
+        pads.push(fill(int64(0) 32))
+        stripes.push(CachePadded<Atomic<int64>>[atomic(0)])
+    }
+    StripedRw[atomic(0) stripes cell p]
+}
+
+srw_read_lock = (rw:StripedRw slot:int64):>void => {
+    let st = rw.stripes[slot].value
+    loop true {
+        let s = st.load('acquire')
+        if (s & 1) =? 0 {
+            if st.compare_swap(s s + 2 'acq_rel') { return }
+        }
+    }
+}
+
+srw_read_unlock = (rw:StripedRw slot:int64):>void => {
+    rw.stripes[slot].value.add(-2 'release');
+}
+
+srw_write_lock = (rw:StripedRw):>void => {
+    loop not rw.wlock.compare_swap(0 1 'acq_rel') {}
+    loop i in [0..8) {
+        let st = rw.stripes[i].value
+        loop true {
+            let s = st.load('acquire')
+            if s =? 0 {
+                if st.compare_swap(0 1 'acq_rel') { break }
+            }
+        }
+    }
+}
+
+srw_write_unlock = (rw:StripedRw):>void => {
+    loop i in [0..8) {
+        rw.stripes[i].value.store(0 'release')
+    }
+    rw.wlock.store(0 'release')
+}
+
+make_keys = (n:int64):>array<string> => [loop i in [0..n) "k{i}"]
+
+build_dict = (keys:array<string> ver:int64):>dict<string int64> => {
+    let d:dict<string int64> = []
+    loop i in [0..keys.length) { d[keys[i]] = i * 7 + ver }
+    d
+}
+
+read_one = (rw:StripedRw slot:int64 key:string):>int64 => {
+    srw_read_lock(rw slot)
+    let v = $unsafe { rw.p[0].data[key] }
+    srw_read_unlock(rw slot)
+    v
+}
+
+read_batch = (rw:StripedRw slot:int64 keys:array<string> start:int64 span:int64):>int64 => {
+    srw_read_lock(rw slot)
+    let acc:int64 = 0
+    let n = keys.length
+    $unsafe {
+        loop j in [0..span) {
+            acc += rw.p[0].data[keys[(start + j) % n]]
+        }
+    }
+    srw_read_unlock(rw slot)
+    acc
+}
+
+run_1t = (n_ops:int64 span:int64):>int64 => {
+    let keys = make_keys(64)
+    let rw = make_srw(CacheState[1 build_dict(keys 1)])
+    let total:int64 = 0
+    let ver:int64 = 1
+    let refresh_every = max(n_ops // 20 1)
+    loop i in [0..n_ops) {
+        if i >? 0 and i % refresh_every =? 0 {
+            ver += 1
+            let fresh = build_dict(keys ver)
+            srw_write_lock(rw)
+            $unsafe {
+                rw.p[0].version = ver
+                rw.p[0].data = fresh
+            }
+            srw_write_unlock(rw)
+        }
+        if span =? 1 {
+            total += read_one(rw 0 keys[i % 64])
+        } else {
+            total += read_batch(rw 0 keys i span)
+        }
+    }
+    total
+}
+
+reader_4c = (rw:StripedRw slot:int64 keys:array<string> n_ops:int64 span:int64 out:Atomic<int64>):>void => {
+    let acc:int64 = 0
+    loop i in [0..n_ops) {
+        if span =? 1 {
+            acc += read_one(rw slot keys[i % 64])
+        } else {
+            acc += read_batch(rw slot keys i span)
+        }
+    }
+    out.add(acc);
+}
+
+writer_4c = (rw:StripedRw keys:array<string> stop:Channel<bool>):>void | Canceled => {
+    let tick = ticker(5ms)
+    let ver:int64 = 2
+    loop true {
+        match select(@tick.next @stop.receive) {
+            <Tick> => {
+                let fresh = build_dict(keys ver)
+                srw_write_lock(rw)
+                $unsafe {
+                    rw.p[0].version = ver
+                    rw.p[0].data = fresh
+                }
+                srw_write_unlock(rw)
+                ver += 1
+            }
+            _ => break
+        }
+    }
+}
+
+run_4c = (n_ops:int64 span:int64):>int64 => {
+    let keys = make_keys(64)
+    let rw = make_srw(CacheState[1 build_dict(keys 1)])
+    let stop = channel<bool>(1)
+    let out = atomic(0)
+    concurrent {
+        spawn writer_4c(rw keys stop)
+        concurrent {
+            loop tid in [0..4) {
+                spawn reader_4c(rw tid keys n_ops span out)
+            }
+        }
+        stop.close()
+    }
+    out.load
+}
+
+inc_writer_4c = (rw:StripedRw keys:array<string> stop:Channel<bool>):>void | Canceled => {
+    let ver:int64 = 2
+    loop i in [0..200) {
+        if stop.try_receive is? Closed { break }
+        srw_write_lock(rw)
+        $unsafe {
+            rw.p[0].version = ver
+            rw.p[0].data[keys[i % keys.length]] = i * 7 + ver
+        }
+        srw_write_unlock(rw)
+        ver += 1
+        sleep(100us) or_throw
+    }
+}
+
+run_4c_incwrite = ():>int64 => {
+    let keys = make_keys(2048)
+    let rw = make_srw(CacheState[1 build_dict(keys 1)])
+    let stop = channel<bool>(1)
+    let out = atomic(0)
+    concurrent {
+        spawn inc_writer_4c(rw keys stop)
+        concurrent {
+            loop tid in [0..4) {
+                spawn reader_4c(rw tid keys 10000 16 out)
+            }
+        }
+        stop.close()
+    }
+    out.load
+}
+
+main = (argv:array<string>) => {
+    let mode = if argv.length >? 1 { argv[1] } else { "1t_short" }
+    let res:int64 = match mode {
+        "1t_short" => run_1t(200000 1)
+        "1t_med"   => run_1t(20000 32)
+        "4c_short" => run_4c(100000 1)
+        "4c_med"   => run_4c(10000 32)
+        "4c_inc"   => run_4c_incwrite()
+        _ => 0
+    }
+    printl"{mode} {res}"
+}

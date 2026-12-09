@@ -1,0 +1,79 @@
+# 04: Lazy database connection pool with timeout checkout and broken-connection recovery.
+# Uses proposed Semaphore (RAII Permit) + Mutex<array<Conn>>.
+# Even when a query fails or a connection breaks and is discarded, Permit.$__drop__
+# returns the capacity slot automatically — never leaks, never over-releases.
+$runtime_checks
+
+ConnError:type = type of error & [message:string]
+Conn:type = [id:int64 broken:bool]
+
+Pool:type = [
+    slots:Semaphore
+    idle:Mutex<array<Conn>>
+    next_id:Atomic<int64>
+]
+
+make_pool = (max_conns:int64<(>? 0)>):>Pool => {
+    Pool[semaphore(max_conns) mutex(array<Conn>()) atomic(0)]
+}
+
+dial = (pool:Pool):>Conn => {
+    let id = pool.next_id.add(1)
+    Conn[id false]
+}
+
+# Checkout acquires a permit (with timeout), pops an idle connection or dials lazily.
+checkout = (pool:Pool wait:Duration):>[Conn Permit] | Timeout | Canceled => {
+    let permit = pool.slots.acquire(timeout=wait) or_throw
+    let conn = {
+        let q = @(pool.idle.lock)
+        if q.length >? 0 { q.pop() } else { none }
+    }
+    let ready = if conn not=? none { conn } else { dial(pool) }
+    [ready permit]
+}
+
+# Return healthy connections to idle list; broken ones are simply discarded while permit drops.
+checkin = (pool:Pool conn:Conn permit:Permit):>void => {
+    if not conn.broken {
+        let q = @(pool.idle.lock)
+        q.push(conn)
+    }
+    permit.release()
+}
+
+run_query = (pool:Pool qid:int64):>int64 | ConnError | Timeout | Canceled => {
+    let [conn permit] = checkout(pool 50ms) or_throw
+    # If sleep is canceled or query fails via or_throw, `permit` still drops cleanly!
+    sleep(2ms) or_throw
+    if qid % 7 =? 0 {
+        # Simulated broken connection: discard without returning to idle; permit drops!
+        return ConnError["connection reset on {conn.id}"]
+    }
+    let answer = qid * 10 + conn.id
+    checkin(pool conn permit)
+    answer
+}
+
+main = () => {
+    let pool = make_pool(3)
+    let ok_count = atomic(0)
+    let err_count = atomic(0)
+
+    concurrent {
+        loop i in [1..25) {
+            spawn {
+                match run_query(pool i) {
+                    _:int64 => { ok_count.add(1); }
+                    _:ConnError => { err_count.add(1); }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    # Every single slot is guaranteed returned: available == capacity!
+    $runtime_assert(pool.slots.available =? pool.slots.capacity)
+    $runtime_assert(ok_count.load + err_count.load =? 24)
+    printl"04 ok: ok={ok_count.load} err={err_count.load} dialed={pool.next_id.load}"
+}

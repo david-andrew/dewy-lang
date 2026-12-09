@@ -1,0 +1,117 @@
+# 03: Rate-limited & per-host concurrency-limited web crawler.
+# Combines:
+# - ticker + Channel token bucket for global QPS rate limiting (clean once Q3 removes Busy!)
+# - Semaphore per host for bounded concurrent in-flight requests per domain (RAII Permit)
+# - RwLock<dict<string Semaphore>> for dynamic per-host limiter registry
+$runtime_checks
+
+Page:type = [host:string url:string links:array<string>]
+FetchResult:type = [url:string links:array<string>]
+
+host_of = (url:string):>string => {
+    let parts = url.split("/")
+    if parts.length >? 1 { parts[1] } else { "root" }
+}
+
+# Look up or lazily create a per-host Semaphore under RwLock (fast read path, rare write).
+host_limiter = (hosts:RwLock<dict<string Semaphore>> host:string max_per_host:int64<(>? 0)>):>Semaphore => {
+    {
+        const tbl = @(hosts.read)
+        let existing = tbl.get(host)
+        if existing not=? none { return existing }
+    }
+    let tbl = @(hosts.write)
+    let existing = tbl.get(host)
+    if existing not=? none { return existing }
+    let sem = semaphore(max_per_host)
+    tbl[host] = sem
+    sem
+}
+
+crawler_worker = (
+    web:dict<string array<string>>
+    frontier:Channel<string>
+    tokens:Channel<bool>
+    hosts:RwLock<dict<string Semaphore>>
+    done:Channel<FetchResult>
+):>void | Unsent<FetchResult> | Canceled => {
+    loop url in frontier or_throw {
+        # Global QPS token bucket (channel): consumes 1 token, stops cleanly on Closed.
+        tokens.receive ??<Closed> break or_throw;
+
+        # Per-host concurrency cap (Semaphore): permit auto-releases at block end on every exit.
+        let sem = host_limiter(hosts host_of(url) 2)
+        let links = {
+            let permit = sem.acquire or_throw
+            sleep(1ms) or_throw
+            web.get(url) ?? []
+        }
+        done.send(FetchResult[url links]) or_throw
+    }
+}
+
+main = () => {
+    let web:dict<string array<string>> = [
+        "/a/0" -> ["/a/1" "/b/0" "/c/0"]
+        "/a/1" -> ["/a/2" "/b/1"]
+        "/a/2" -> []
+        "/b/0" -> ["/b/1" "/c/1"]
+        "/b/1" -> ["/a/0"]
+        "/c/0" -> ["/c/1" "/c/2"]
+        "/c/1" -> []
+        "/c/2" -> ["/b/0"]
+    ]
+    let frontier = channel<string>(32)
+    let tokens = channel<bool>(4)
+    let done = channel<FetchResult>(32)
+    let stop_rate = channel<bool>(1)
+    let hosts = rw_lock(dict<string Semaphore>())
+    let visited:array<string> = []
+
+    concurrent {
+        # Global rate limiter: refills 1 token/ms up to burst 4. No spurious Busy on try_send!
+        spawn {
+            let tick = ticker(1ms)
+            loop _ in [0..4) { tokens.try_send(true); }
+            loop true {
+                match select(@tick.next @stop_rate.receive) {
+                    <Tick> => { tokens.try_send(true); }   # drops only when genuinely Full
+                    _ => break
+                }
+            }
+            tokens.close()
+        }
+
+        spawn {
+            concurrent {
+                loop _ in [0..4) {
+                    spawn crawler_worker(web frontier tokens hosts done)
+                }
+            }
+            done.close()
+        }
+
+        let seen:dict<string bool> = ["/a/0" -> true]
+        frontier.send("/a/0") or_throw
+        let in_flight:int64 = 1
+        loop in_flight >? 0 {
+            let res = done.receive
+            if res is? Closed { break }
+            let r = res or_throw
+            in_flight -= 1
+            visited.push(r.url)
+            loop link in r.links {
+                if not seen.has(link) {
+                    seen[link] = true
+                    frontier.send(link) or_throw
+                    in_flight += 1
+                }
+            }
+        }
+        frontier.close()
+        stop_rate.close()
+    }
+
+    $runtime_assert(visited.length =? 8)
+    printl"03 ok: visited={visited.length}"
+}

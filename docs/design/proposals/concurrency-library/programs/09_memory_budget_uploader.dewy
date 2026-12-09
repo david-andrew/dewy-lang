@@ -1,0 +1,55 @@
+# 09: Memory-budgeted concurrent uploader using a weighted Semaphore.
+# Limits total in-flight payload size (in KB) to 64 KB across concurrent uploads.
+# Demonstrates two things impossible with channels:
+# 1. Atomic FIFO multi-permit acquisition (channel loops deadlock when partial claims sum to cap).
+# 2. Safe `ExceedsCapacity` error instead of silent deadlock when an oversized upload (> 64 KB) arrives!
+$runtime_checks
+
+Upload:type = [id:int64 size_kb:int64<(>? 0)>]
+
+upload_chunk = (
+    u:Upload
+    budget:Semaphore
+    in_flight_kb:Atomic<int64>
+    peak_kb:Atomic<int64>
+):>string | ExceedsCapacity | Timeout | Canceled => {
+    # Atomic weighted acquire: returns ExceedsCapacity immediately if u.size_kb > budget.capacity!
+    let permit = budget.acquire(u.size_kb timeout=200ms) or_throw
+    let cur = in_flight_kb.add(u.size_kb)
+    peak_kb.set_max(cur)
+    sleep(2ms) or_throw
+    in_flight_kb.add(-u.size_kb);
+    permit.release()
+    "uploaded #{u.id} ({u.size_kb} KB)"
+}
+
+main = () => {
+    let budget = semaphore(64)    # 64 KB budget
+    let in_flight = atomic(0)
+    let peak = atomic(0)
+    let ok = atomic(0)
+    let too_big = atomic(0)
+
+    let uploads = [
+        Upload[1 32] Upload[2 40] Upload[3 24] Upload[4 48]
+        Upload[5 16] Upload[6 96] Upload[7 32] Upload[8 20]
+    ]
+
+    concurrent {
+        loop u in uploads {
+            spawn {
+                match upload_chunk(u budget in_flight peak) {
+                    _:string => { ok.add(1); }
+                    <ExceedsCapacity> => { too_big.add(1); }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    $runtime_assert(ok.load =? 7)
+    $runtime_assert(too_big.load =? 1)       # Upload #6 (96 KB > 64 KB) failed fast, never deadlocked!
+    $runtime_assert(peak.load <=? 64)
+    $runtime_assert(budget.available =? 64)
+    printl"09 ok: ok={ok.load} rejected_too_big={too_big.load} peak_kb={peak.load}/64"
+}

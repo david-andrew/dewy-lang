@@ -1,0 +1,94 @@
+# Q3 probe: compare instruction counts of Channel.try_send (single CAS, returns Busy)
+# vs Channel.send(timeout=0s) (acquires __chan_lock, never returns Busy) uncontended,
+# plus 4-core contended drop-policy pub/sub Busy rate!
+$runtime_checks
+
+run_1t_try = (n:int64):>int64 => {
+    let ch = channel<int64>(16)
+    let ok:int64 = 0
+    loop i in [0..n) {
+        if not (ch.try_send(i) is? Unsent<int64>) { ok += 1 }
+        if ch.try_receive is? int64 { ok += 1 }
+    }
+    ok
+}
+
+run_1t_t0 = (n:int64):>int64 => {
+    let ch = channel<int64>(16)
+    let ok:int64 = 0
+    loop i in [0..n) {
+        if not (ch.send(i timeout=0s) is? Unsent<int64>) { ok += 1 }
+        if ch.receive(timeout=0s) is? int64 { ok += 1 }
+    }
+    ok
+}
+
+# Contended channel: cap 64 (NEVER genuinely full when consumer keeps up!) — measure spurious Busy drops!
+run_4c_busy = ():>void => {
+    let ch = channel<int64>(64)
+    let sent = atomic(0)
+    let full = atomic(0)
+    let busy = atomic(0)
+    let got = atomic(0)
+    concurrent {
+        spawn {
+            loop true {
+                let r = ch.receive
+                if r is? Closed { break }
+                let _ = r or_throw
+                got.add(1);
+            }
+        }
+        loop i in [0..200000) {
+            match ch.try_send(i) {
+                u:Unsent<int64> => {
+                    if u.reason is? Busy { busy.add(1); }
+                    else if u.reason is? Full { full.add(1); }
+                }
+                _ => { sent.add(1); }
+            }
+        }
+        ch.close()
+    }
+    printl"contended_chan sent={sent.load} full={full.load} busy={busy.load} got={got.load}"
+}
+
+run_nonfull_busy = ():>void => {
+    let ch = channel<int64>(65536)
+    let sent = atomic(0)
+    let full = atomic(0)
+    let busy = atomic(0)
+    let got = atomic(0)
+    concurrent {
+        spawn {
+            loop true {
+                let r = ch.receive
+                if r is? Closed { break }
+                let _ = r or_throw
+                got.add(1);
+            }
+        }
+        loop i in [0..50000) {
+            match ch.try_send(i) {
+                u:Unsent<int64> => {
+                    if u.reason is? Busy { busy.add(1); }
+                    else if u.reason is? Full { full.add(1); }
+                }
+                _ => { sent.add(1); }
+            }
+        }
+        ch.close()
+    }
+    printl"nonfull_chan sent={sent.load} full={full.load} busy={busy.load} got={got.load}"
+}
+
+main = (argv:array<string>) => {
+    let mode = if argv.length >? 1 { argv[1] } else { "busy" }
+    match mode {
+        "try" => printl"try {run_1t_try(200000)}"
+        "t0"  => printl"t0 {run_1t_t0(200000)}"
+        "busy" => run_4c_busy()
+        "nonfull" => run_nonfull_busy()
+        _ => {}
+    }
+}
