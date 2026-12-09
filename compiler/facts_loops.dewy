@@ -2271,24 +2271,31 @@ fact_loop_contract_length=(@s:FactState m:LoopWord):>LoopWord=>$unsafe {
 # Carried assignments are demanded at most once, after position filtering.
 fact_loop_bound_demands=(n:LoopWord):>array<int64>=>$unsafe {
     let out:array<int64>=[]
-    if fact_slice.loop_indexes.length =? 0 {return out}
+    let steps=nodes.ptr[n].kind =? 'for_' and fact_slice.loop_steps.length >? 0
+    if fact_slice.loop_indexes.length =? 0 and not steps {return out}
     let carried:array<int64>=[]
     let walked=false
-    loop m in fact_slice.loop_indexes {
-        if nodes.ptr[m].pos <? nodes.ptr[n].pos {continue}
-        let x=fact_loop_index_local(m)
-        if locals.ptr[x].pos >=? nodes.ptr[n].pos {continue}
-        if not walked {
-            carried=fact_carried_assigns(n)
-            walked=true
-        }
-        loop e in carried {
-            if LoopWord(nodes.ptr[LoopWord(nodes.ptr[e].a)].sym) =? x and LoopWord(fact_slice_flags(e)) & (FACT_MEMBER | FACT_ACTIVE) not=? FACT_MEMBER {
-                out.push(m)
-                break
+    # (a position the body steps, `k += 1`: a range or array loop's own. A condition loop
+    # settles what it steps, and asking would cost it its first round)
+    loop stepped in [false true] {
+        if stepped and not steps {continue}
+        let wanted=if stepped {fact_slice.loop_steps} else {fact_slice.loop_indexes}
+        loop m in wanted {
+            if out.length >=? 4 {break}
+            if nodes.ptr[m].pos <? nodes.ptr[n].pos {continue}
+            let x=fact_loop_index_local(m)
+            if locals.ptr[x].pos >=? nodes.ptr[n].pos {continue}
+            if not walked {
+                carried=fact_carried_assigns(n)
+                walked=true
+            }
+            loop e in carried {
+                if LoopWord(nodes.ptr[LoopWord(nodes.ptr[e].a)].sym) =? x and LoopWord(fact_slice_flags(e)) & (FACT_MEMBER | FACT_ACTIVE) not=? FACT_MEMBER {
+                    out.push(m)
+                    break
+                }
             }
         }
-        if out.length >=? 4 {break}
     }
     out
 }
@@ -2398,10 +2405,16 @@ fact_loop_bounds=(n:LoopWord @s:FactState held_at_entry:array<int64> prep:LoopWo
         loop_bound_speculation[0]=outer
         if fact_loop_exhausted {break}
         let held:array<int64>=[]
+        let weakened=false
         loop m in kept {
             if fact_loop_bound_holds(@edges.back m) {held.push(m)}
+            # (below the length at entry, but only up to it after an iteration, `st[top] = x; top += 1`)
+            else if m >? 0 and fact_loop_weak_demand(m) and fact_loop_bound_holds(@edges.back (-m)) {
+                held.push(-m)
+                weakened=true
+            }
         }
-        if held.length =? kept.length {
+        if held.length =? kept.length and not weakened {
             verified=true
             break
         }

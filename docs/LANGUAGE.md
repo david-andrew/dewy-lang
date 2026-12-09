@@ -1185,7 +1185,8 @@ its index bounds and trip limit prove the accumulator stays in range.
 Array and range loops settle what they carry the way condition loops do (a running
 `max` over `loop x in xs` stays within `int64`), and an integer array built by a
 loop that only pushes onto it (a comprehension, filtered or not) keeps the range of
-what it pushed. A counter stepped down while the condition keeps it above a bound
+what it pushed. A position the body moves (`if k + 1 <? t.length { k += 1 }`) stays an
+index where each iteration leaves it one. A counter stepped down while the condition keeps it above a bound
 the loop leaves alone (`loop stop >? start ... stop -= 1`) stays at least that bound
 afterwards, and one stepped down on some paths only (`if a[i-1] >=? b[j-1] i -= 1 else j -= 1`)
 stays at most the value it started with. A dictionary's or set's `length` is a length like an array's, and its
