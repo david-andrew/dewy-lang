@@ -4,6 +4,9 @@ from p"surface_names.dewy" import (shown_fn_name)
 from p"checker_source_positions.dewy" import (dewy_at)
 from p"expr_source_hints.dewy" import (node_within row_break_note written_group written_update)
 from p"expression_types.dewy" import (ntype)
+from p"integer_conversions.dewy" import (integer_constant)
+from p"facts_membership.dewy" import (mem_pure)
+from p"fact_pure_memo.dewy" import (fact_pure_class fact_pure_literal fact_pure_scalar)
 
 from p"ast.jo" import NF_LOOPCOUNT
 from p"checked_eval.dewy" import (cx_token_values)
@@ -1571,16 +1574,34 @@ wit_assertable_walk=(n:WitWord @budget:WitWord):>bool=>$unsafe {
         # (a text's length, `line.length`)
         let d=WitWord(fns.ptr[WitWord(nodes.ptr[n].sym)].decl)
         if d >? 0 and pos_in_lib(nodes.ptr[d].pos) and name_of(WitWord(nodes.ptr[d].name)) =? "__dewy_string_length" {return wit_assertable_walk(kid(n 0) @budget)}
-        return false
     }
+    # (a pure function of one or two scalars, `abs(n)`, `int`'s `n % 7`: the same value for
+    # the same arguments, fact_pure_memo)
+    if k =? 'call' and (nkids(n) =? 1 or nkids(n) =? 2) and nodes.ptr[n].aux =? 0 and nodes.ptr[n].sym >? 0 and fact_pure_class(ntype(n)) not=? 0 and fact_pure_scalar(ntype(kid(n 0))) and (nkids(n) =? 1 or fact_pure_scalar(ntype(kid(n 1)))) {
+        if not wit_assertable_walk(kid(n 0) @budget) or nkids(n) =? 2 and not wit_pure_operand(kid(n 1) @budget) {return false}
+        return mem_pure(WitWord(nodes.ptr[n].sym))
+    }
+    if k =? 'call' {return false}
     if k =? 'field' or k =? 'unary' {return wit_assertable_walk(WitWord(nodes.ptr[n].a) @budget)}
     if k =? 'conv' {return nodes.ptr[n].aux =? int32(int64(CV.int_)) and wit_assertable_walk(WitWord(nodes.ptr[n].a) @budget)}
     if k =? 'binary' {
         let op=node_op(nodes.ptr[n].op_ext)
-        if op not=? int32(58) and op not=? int32(59) and op not=? int32(60) {return false}
-        return wit_assertable_walk(WitWord(nodes.ptr[n].a) @budget) and wit_assertable_walk(WitWord(nodes.ptr[n].b) @budget)
+        if op =? int32(58) or op =? int32(59) or op =? int32(60) {
+            return wit_assertable_walk(WitWord(nodes.ptr[n].a) @budget) and wit_assertable_walk(WitWord(nodes.ptr[n].b) @budget)
+        }
+        # (`/ % & | ^ << >>` of integers: one value for the same operands, fact_pure_memo)
+        if nodes.ptr[n].aux =? 0 and op >=? int32(61) and op <=? int32(68) and op not=? int32(66) and fact_pure_class(ntype(n)) not=? 0 {
+            return wit_assertable_walk(WitWord(nodes.ptr[n].a) @budget) and wit_pure_operand(WitWord(nodes.ptr[n].b) @budget)
+        }
+        return false
     }
     false
+}
+# (a second operand that keys a remembered result: a small literal, or one assertable)
+wit_pure_operand=(n:WitWord @budget:WitWord):>bool=>$unsafe {
+    let [known k]=integer_constant(n)
+    if known {return fact_pure_literal(k)}
+    wit_assertable_walk(n @budget)
 }
 # (`tokens[pos]` with `pos` a parameter: a position that cannot be negative says so where it is
 # declared, and each caller proves it. O(1))

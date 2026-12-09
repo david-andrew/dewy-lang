@@ -35,13 +35,14 @@ from p"facts_joins.dewy" import (fact_hull fact_hull_type fact_join fact_join_in
 from p"facts_lengths.dewy" import (fact_difference fact_heap_length fact_length_max fact_shrunk_elements)
 from p"facts_library.dewy" import (fact_args_call fact_array_extremum fact_chosen fact_chosen_call fact_clamped fact_copy_length_call fact_count_call fact_count_length fact_element_hull fact_empty_array_call fact_endpoint fact_endpoint_call fact_entry_count_call fact_exact_sum_bound fact_exact_sum_call fact_field_args fact_gpu_buffer_call fact_gpu_buffer_check fact_gpu_index_call fact_gpu_index_check fact_heap_call fact_heap_type fact_integer_gcd_call fact_length_through fact_library_call fact_nonempty_call fact_nonempty_check fact_prelude_call fact_same_length_call fact_set_made_call fact_set_push_call fact_some_elements)
 from p"integer_conversions.dewy" import (integer_constant)
+from p"fact_pure_memo.dewy" import (fact_pure_call_key fact_pure_class fact_pure_scalar fact_pure_find fact_pure_join fact_pure_keep fact_pure_key fact_pure_table)
 from p"facts_lifecycle.dewy" import (fact_owner_value fact_parallel_count_check fact_parallel_range_call fact_refinements_unreachable fact_scope_exit)
 from p"facts_loops.dewy" import (FACT_GENERATOR_ELEMENT fact_array_contracts fact_array_element fact_generator_call fact_loop_body fact_loop_bound_demands fact_loop_bound_entry fact_loop_bounds fact_loop_prepare fact_while)
 from p"facts_maps.dewy" import (fact_arena_active fact_arena_apply_array_read fact_arena_apply_map_read fact_arena_assume fact_arena_close fact_arena_has_live fact_arena_is_arena fact_arena_open fact_arena_record_array_store fact_arena_record_push fact_arena_round_reset fact_arena_verify_round fact_key_push_assume fact_key_push_close fact_key_push_frames fact_key_push_open fact_key_push_record fact_key_push_round_reset fact_key_push_verify_while fact_map_val_close fact_map_val_open fact_map_val_round_reset fact_map_builtin_key fact_ensured_close fact_keys_copy fact_keys_element fact_map_bounded fact_map_bounded_call fact_map_call fact_map_check fact_map_clear fact_map_clear_call fact_map_entry fact_map_insert_call fact_map_reserve_call fact_map_key fact_literal_coverage fact_map_total fact_map_literal fact_map_member fact_map_of fact_map_optional fact_map_position fact_map_receiver fact_map_snapshot fact_map_snapshot_call fact_map_store fact_map_store_call fact_map_value_refined fact_reflexive_key fact_snapshot_length)
 from p"facts_members.dewy" import (fact_member_block fact_member_literal)
 from p"facts_numeric.dewy" import (fact_abs fact_abs_call fact_bit_count fact_bit_count_call fact_bitwise fact_clamp fact_clamp_call fact_divisor fact_extremum fact_extremum_call fact_floor fact_floor_unsigned fact_mod_call fact_power_call fact_power_check fact_rational_arith fact_rational_arith_result fact_rational_constructor fact_rational_divmod fact_rational_made fact_rational_promotion fact_rational_zero_test fact_shift_obliged)
 from p"facts_pools.dewy" import (fact_pool_call fact_pool_capture)
-from p"facts_membership.dewy" import (mem_pass_exit mem_passing mem_capture mem_contains_fn mem_field_read mem_handle_type mem_note mem_result_fresh mem_wanted)
+from p"facts_membership.dewy" import (mem_pass_exit mem_passing mem_capture mem_contains_fn mem_field_read mem_handle_type mem_note mem_pure mem_result_fresh mem_wanted)
 from p"refine_rare.dewy" import (ref_membership_fields)
 from p"facts_probes.dewy" import (fact_probe_divisor fact_probe_index fact_probe_record)
 from p"facts_projection_queries.dewy" import (fact_projection_after fact_projection_find fact_projection_first)
@@ -1785,6 +1786,11 @@ fc_binary=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     }
     if nodes.ptr[n].aux =? 0 and (op =? 'slash' or op =? 'percent') and fact_scalar(ntype(n)) and fact_type(ntype(n)) not=? T_U64 and fact_scalar(ntype(CaptureWord(nodes.ptr[n].a))) and fact_scalar(ntype(CaptureWord(nodes.ptr[n].b))) {
         let r=fact_floor(@s n (if op =? 'slash' {1} else {2}) a b files[pos_file(nodes.ptr[n].pos)].is_dewy)
+        # (the same quotient or remainder of the same operands: one value, fact_pure_memo)
+        let key=fact_pure_key(n CaptureWord(nodes.ptr[n].b) b false)
+        let before=fact_pure_find(s a key)
+        if before not=? 0 {return fact_pure_join(@s before r)}
+        fact_pure_keep(@s a key r)
         # (`n % 2`: n's parity, kept on n for a stepped loop over it, facts_elements)
         if op =? 'percent' and r >? 0 and a >? 0 and files[pos_file(nodes.ptr[n].pos)].is_dewy and s.projections.length <? FACT_CAP {
             let two=fact_bound(s b)
@@ -1794,7 +1800,12 @@ fc_binary=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     }
     if nodes.ptr[n].aux =? 0 and (op =? 'amp' or op =? 'pipe' or op =? 'caret' or op =? 'shr' or op =? 'shl') and fact_scalar(ntype(n)) and is_int(ntype(n)) {
         exact_shift_fact(n b @s)
-        return fact_bitwise(@s n op a b)
+        let r=fact_bitwise(@s n op a b)
+        let key=fact_pure_key(n CaptureWord(nodes.ptr[n].b) b false)
+        let before=fact_pure_find(s a key)
+        if before not=? 0 {return fact_pure_join(@s before r)}
+        fact_pure_keep(@s a key r)
+        return r
     }
     if fact_length_comparison(n) {
         let at=fact_type(ntype(CaptureWord(nodes.ptr[n].a)))
@@ -3272,6 +3283,29 @@ fc_call_args_prune=(n:CaptureWord @s:FactState):>[int64 int64]=>$unsafe {
     if arg <=? 0 or nodes.ptr[arg].kind not=? 'array' or not fc_nd_pure_stack_arg(arg) {return [0 0]}
     [s.projections.length fact_terms.length]
 }
+# (the call fc_call last evaluated with one or two scalar arguments, and their values)
+let fc_pure_call:array<int64>=[0 0 0]
+# A call evaluated again on the same argument values: a pure function's result is the value
+# it gave before (fact_pure_memo). fc_call runs in full first, so the call's own obligations
+# are checked here as well. O(1) projection lookups; purity is asked only on a repeat.
+fc_call_pure=(n:CaptureWord @s:FactState):>int64=>$unsafe {
+    let r=fc_call(n @s)
+    if fc_pure_call[0] not=? n or r <=? 0 or not s.live {return r}
+    fc_pure_call[0]=0
+    let f=CaptureWord(nodes.ptr[n].sym)
+    let a=CaptureWord(fc_pure_call[1])
+    let one=nkids(n) =? 1
+    let key=fact_pure_call_key(n (if one {0} else {kid(n 1)}) CaptureWord(fc_pure_call[2]) one)
+    if key =? 0 {return r}
+    let table=fact_pure_table(@s a f false)
+    let before=if table =? 0 {0} else {fact_pure_find(s table key)}
+    if before not=? 0 {
+        if before not=? r and mem_pure(f) {return fact_pure_join(@s before r)}
+        return r
+    }
+    fact_pure_keep(@s (if table not=? 0 {table} else {fact_pure_table(@s a f true)}) key r)
+    r
+}
 fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     if rational_constants.length >? 0 {
         let fraction=rational_constants.get(n)
@@ -3304,6 +3338,13 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         stack_terms_mark=tm
     }
     let values=fact_call_arguments(n @s)
+    # (a direct call of one or two scalars giving a scalar: its arguments, for fc_call_pure)
+    # (scalars only: an array or record keeps its value through a write to an element or field)
+    if aux =? 0 and nodes.ptr[n].sym >? 0 and values.length >=? 1 and values.length <=? 2 and fact_pure_class(ntype(n)) not=? 0 and fact_pure_scalar(ntype(kid(n 0))) and (values.length =? 1 or fact_pure_scalar(ntype(kid(n 1)))) {
+        fc_pure_call[0]=n
+        fc_pure_call[1]=values[0]
+        fc_pure_call[2]=if values.length =? 2 {values[1]} else {0}
+    }
     capture_sum_operand[0]=sum_operand
     capture_route_call[0]=outer_call
     if wi_fact_calls.length >? 0 and wi_fact_calls.has(n) {wi_fact_check(n values @s)}
@@ -3720,7 +3761,12 @@ fc_unary=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     if n <? -999999 {return fc_unary(0 @s)}
     let a=fact_capture(CaptureWord(nodes.ptr[n].a) @s)
     if node_op(nodes.ptr[n].op_ext) =? int32(59) and fact_scalar(ntype(n)) {
-        return fact_arithmetic(@s n 'minus' fact_constant(@s 0) a)
+        let r=fact_arithmetic(@s n 'minus' fact_constant(@s 0) a)
+        let key=fact_pure_key(n 0 0 true)
+        let before=fact_pure_find(s a key)
+        if before not=? 0 {return fact_pure_join(@s before r)}
+        fact_pure_keep(@s a key r)
+        return r
     }
     fact_unmodeled(@s n 'unsupported')
 }
@@ -3822,7 +3868,7 @@ fact_capture_value_body=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$u
         <'cast'> => fc_cast(n @s)
         <'conv'> => fc_conv(n @s mark)
         <'intrinsic'> => fc_intrinsic(n @s)
-        <'call'> => fc_call(n @s)
+        <'call'> => fc_call_pure(n @s)
         <'coalesce'|'iflet'> => fc_coalesce_iflet(n @s mark)
         <'match_'> => fc_match(n @s)
         _ => fc_opaque_fallback(n @s)

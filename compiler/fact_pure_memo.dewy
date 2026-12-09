@@ -1,0 +1,144 @@
+$runtime_checks
+# One value for one pure computation: a scalar `a / b`, `a % b`, `a & b`, `a | b`, `a ^ b`,
+# `a << b`, `a >> b`, `-a`, or a call of a pure function (`abs(n)`, `min(a b)`, `int`'s
+# `n % 7`, which is `__floor_mod(n 7)`), evaluated again on the same operand values, is the
+# value it was before. So what a guard or `$runtime_assert` learned about `n % 7` holds for
+# the `n % 7` after it. (`+`, `-` and `*` relate their results through rows already.)
+#
+# The later evaluation still runs in full, so each one's own obligations (a divisor, an
+# overflow, a callee's preconditions) are checked where it is; its value then joins the
+# earlier one: their bounds meet and rows make them equal, and the earlier value is the
+# result. An operand written in between is a new value, so nothing earlier answers for it.
+#
+# Where: a projection of the first operand `a`, keyed by the operator and the result's
+# integer type, then the second operand: its value, or the literal when it is a small integer
+# literal (a literal is a fresh value at each use). A call keys a table value on `a` by its
+# function, and the second argument on that table. Projections live in the fact state: forks
+# copy them, joins keep only what both paths hold. A call's earlier value is reused only when
+# the function is pure (mem_pure: no writes, no I/O, no global read), asked only then.
+# Selectors lie between -2^30 (text ids) and the named ones (above -1000):
+#   unary operators   [-2^20 - 2^11, -2^20]
+#   operand values    (-2^24 - 2^28, -2^24]
+#   literals          (-2^24 - 2^28 - 2^27, -2^24 - 2^28]
+#   call tables       (-2^29 - 2^28, -2^29]
+# O(1) indexed projection lookups per evaluation.
+from p"ast.jo" import (nodes)
+from p"node_store.dewy" import (node_op)
+from p"facts.jo" import (FACT_CAP FactProjection FactState)
+from p"facts_index_writes.dewy" import (fact_add_projection fact_new fact_set_bound)
+from p"facts_lengths.dewy" import (fact_difference)
+from p"facts_projection_queries.dewy" import (fact_projection_find)
+from p"facts_value_queries.dewy" import (fact_bound)
+from p"facts_values.dewy" import (fact_type)
+from p"expression_types.dewy" import (ntype)
+from p"integer_conversions.dewy" import (integer_constant)
+from p"refinement_types.dewy" import (FactBound)
+from p"types.jo" import (T_BOOL T_U64 T_I8 T_I16 T_I32 T_INT T_MATH_INT T_U8 T_U16 T_U32)
+
+MemoWord:type=int64<overflow='wrap'>
+
+const FACT_PURE_UNARY:int64=-1048576
+const FACT_PURE_VALUES:int64=-16777216
+const FACT_PURE_LITERALS:int64=-285212672
+const FACT_PURE_CALLS:int64=-536870912
+# (projections left free for the facts that need them, so remembered results never crowd them out)
+const FACT_PURE_ROOM:int64=64
+
+# (an integer type as 1..8, 0 for one whose results are not remembered)
+fact_pure_class=(t0:MemoWord):>MemoWord=>{
+    let t=fact_type(t0)
+    if t =? T_INT {return 1}
+    if t =? T_MATH_INT {return 2}
+    if t =? T_I32 {return 3}
+    if t =? T_I16 {return 4}
+    if t =? T_I8 {return 5}
+    if t =? T_U32 {return 6}
+    if t =? T_U16 {return 7}
+    if t =? T_U8 {return 8}
+    0
+}
+# (an operand whose value is a number: an integer or a bool, never an array or a record,
+# whose value stays the same through a write to one of its elements or fields)
+fact_pure_scalar=(t0:MemoWord):>bool=>{
+    let t=fact_type(t0)
+    t =? T_BOOL or fact_pure_class(t) not=? 0 or t =? T_U64
+}
+# (the second operand under slot: the literal under b_node when it is a small integer, else
+# the value b; 0 when neither can key it)
+# (a literal second operand that keys a result: |k| below 2^15)
+fact_pure_literal=(k:MemoWord):>bool=>k >=? -32768 and k <? 32768
+fact_pure_operand=(b_node:MemoWord b:MemoWord slot:MemoWord):>MemoWord=>{
+    if b_node >? 0 {
+        let [known k]=integer_constant(b_node)
+        if known and fact_pure_literal(k) {return FACT_PURE_LITERALS - (((MemoWord(k) + 32768) << 11) + slot)}
+    }
+    if b >? 0 and b <? 131072 {return FACT_PURE_VALUES - ((b << 11) + slot)}
+    0
+}
+# The key of operator node n (its operator and result type) applied to b; 0 for none.
+# unary: `-a`.
+fact_pure_key=(n:MemoWord b_node:MemoWord b:MemoWord unary:bool):>MemoWord=>$unsafe {
+    let class=fact_pure_class(ntype(n))
+    if class =? 0 {return 0}
+    let op:MemoWord=MemoWord(node_op(nodes.ptr[n].op_ext))
+    if op <=? 0 or op >=? 128 {return 0}
+    let slot:MemoWord=(op << 4) | class
+    if unary {return FACT_PURE_UNARY - slot}
+    fact_pure_operand(b_node b slot)
+}
+# (a constant operand gains nothing: its results are constants, and values two places hold
+# apart, `br = -1` and `bc = -1`, must stay apart for the relations kept between places)
+fact_pure_constant=(s:FactState a:MemoWord):>bool=>{
+    let b=fact_bound(s a)
+    not b.wide and b.lo =? b.hi
+}
+# (what a's computation under key gave before in this state, 0 for none)
+fact_pure_find=(s:FactState a:MemoWord key:MemoWord):>MemoWord=>{
+    if a <=? 0 or key =? 0 or fact_pure_constant(s a) {return 0}
+    let i=fact_projection_find(s a key false)
+    if i <? 0 {return 0}
+    MemoWord(s.projections[i].value)
+}
+fact_pure_keep=(@s:FactState a:MemoWord key:MemoWord r:MemoWord):>void=>{
+    if a <=? 0 or key =? 0 or r <=? 0 or s.projections.length >=? FACT_CAP - FACT_PURE_ROOM or fact_pure_constant(s a) {return}
+    if fact_projection_find(s a key false) >=? 0 {return}
+    fact_add_projection(@s FactProjection(a key false r))
+}
+# The earlier value `before` of a computation just evaluated again as r: the same number,
+# so r's bound narrows it and rows make them equal. Returns the value to use.
+fact_pure_join=(@s:FactState before:MemoWord r:MemoWord):>MemoWord=>{
+    if before =? 0 {return r}
+    if r =? 0 or r =? before {return before}
+    let x=fact_bound(s before)
+    let y=fact_bound(s r)
+    if not y.wide and y.lo <=? y.hi {
+        let lo=if x.wide {y.lo} else {max(x.lo y.lo)}
+        let hi=if x.wide {y.hi} else {min(x.hi y.hi)}
+        if lo <=? hi {
+            let met=FactBound(lo hi x.nz or y.nz or lo >? 0 or hi <? 0)
+            if x.wide or lo not=? x.lo or hi not=? x.hi or met.nz not=? x.nz {fact_set_bound(@s before met)}
+        }
+    }
+    fact_difference(@s before r 0)
+    fact_difference(@s r before 0)
+    before
+}
+# A call's table on its first argument a for function f: the value keyed by f, made when
+# make (0 when there is none or no room).
+fact_pure_table=(@s:FactState a:MemoWord f:MemoWord make:bool):>MemoWord=>{
+    if a <=? 0 or f <=? 0 or f >=? 268435456 or fact_pure_constant(s a) {return 0}
+    let key=FACT_PURE_CALLS - f
+    let i=fact_projection_find(s a key false)
+    if i >=? 0 {return MemoWord(s.projections[i].value)}
+    if not make or s.projections.length + 2 >=? FACT_CAP - FACT_PURE_ROOM {return 0}
+    let t=fact_new(@s FactBound())
+    fact_add_projection(@s FactProjection(a key false t))
+    t
+}
+# (the key of a call's second argument, or of its only one, on its function's table)
+fact_pure_call_key=(n:MemoWord b_node:MemoWord b:MemoWord one:bool):>MemoWord=>{
+    let class=fact_pure_class(ntype(n))
+    if class =? 0 {return 0}
+    if one {return FACT_PURE_UNARY - class}
+    fact_pure_operand(b_node b class)
+}
