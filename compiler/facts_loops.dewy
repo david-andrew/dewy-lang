@@ -1603,6 +1603,7 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
     # dependencies between changing counters settle before validation.
     let dummy_s=FactState(live=false)
     let edges=FactLoop()
+    let entry_true=false
     let prev_back_only=ft_set_back_only(outer =? 0)
     loop attempt in [0..3) {
         if kp {fact_key_push_assume(@header)}
@@ -1641,6 +1642,7 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
                 fact_try_allow_rt=allow_rt
                 fact_try_epn_clean=my_epn_clean
                 fact_cond_out(cond @body_s @exit_no true true true);
+                if attempt =? 0 and iteration =? 0 and entry.live and body_s.live and not exit_no.live and nodes.ptr[cond].kind not=? 'bool_lit' {entry_true=true}
                 edges=fact_loop_body(n @body_s)
                 body_s=FactState(live=false)
                 fact_speculating=1
@@ -1674,7 +1676,9 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
                             let off_ls=fact_while_offset_lockstep_find(@entry @header @edges)
                             if not prev_try_active {fact_try_commit()}
                             else {fact_try_active=false}
-                            if not same {
+                            if entry_true {
+                                exit_no=fact_while_back_exit(n cond @edges.back @header)
+                            } else if not same {
                                 header=FactState(live=false)
                                 entry=FactState(live=false)
                                 loop m in demands_entry {fact_loop_bound_assume(@final_h m n)}
@@ -1711,7 +1715,8 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
             if kp {fact_key_push_round_reset()}
             if map_vals {fact_map_val_round_reset()}
             if arenas {fact_arena_round_reset()}
-            fact_cond_out(cond @body_s @dummy_s true false true);
+            let cm=fact_cond_out(cond @body_s @dummy_s true false true)
+            if attempt =? 0 and iteration =? 0 and entry.live and body_s.live and cm.always and nodes.ptr[cond].kind not=? 'bool_lit' {entry_true=true}
             edges=fact_loop_body(n @body_s)
             body_s=FactState(live=false)
             let next=fact_loop_header(@entry @edges.back @header n true)
@@ -1754,7 +1759,11 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
         # header that narrowing left unchanged—or with no live breaks—exits directly)
         if (same or not edges.exits.live) and outer >? 0 {
             entry=FactState(live=false)
-            fact_cond_out(LoopWord(nodes.ptr[n].a) @header @dummy_s true false false);
+            if entry_true {
+                header=fact_while_back_exit(n LoopWord(nodes.ptr[n].a) @edges.back @header)
+            } else {
+                fact_cond_out(LoopWord(nodes.ptr[n].a) @header @dummy_s true false false);
+            }
             fact_speculating=outer
             if prev_try_active {
                 fact_try_active=true
@@ -1811,7 +1820,7 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
     }
     if map_vals {fact_map_val_round_reset()}
     if arenas {fact_arena_round_reset()}
-    s=fact_while_exit_demands(n exit_demands @header off_cands)
+    s=fact_while_exit_demands(n exit_demands @header off_cands entry_true)
     if kp {fact_key_push_close(n @s true)}
     if map_vals {fact_map_val_close(n @dummy_s true @s true)}
     if arenas {fact_arena_close(n @s true)}
@@ -1945,7 +1954,31 @@ fact_while_offset_lockstep_apply=(n:LoopWord @s:FactState pairs:array<[PlaceIden
         fact_difference(@s si sum_v 0 n)
     }
 }
-fact_while_exit_demands=(n:LoopWord demands:array<int64> @header:FactState off_cands:array<[PlaceIdentity int64 int64 int64]>=[]):>FactState=>$unsafe {
+# When a `while_` loop's condition is known true on entry, the loop cannot exit
+# before running its body once, so every non-break exit comes from the backedge.
+fact_while_back_exit=(n:LoopWord cond:LoopWord @back:FactState @header:FactState):>FactState=>$unsafe {
+    if not back.live {return FactState(live=false)}
+    let back_s=back
+    let back_no=FactState(live=false)
+    let saved_spec=fact_speculating
+    let saved_try=fact_try_active
+    fact_speculating += 1
+    fact_try_active=false
+    fact_cond_out(cond @back_s @back_no false true true);
+    fact_speculating=saved_spec
+    fact_try_active=saved_try
+    if back_no.live and header.live {
+        loop i in [LoopWord(0)..back_no.bindings.length) {
+            let b=back_no.bindings[i]
+            let hi=fact_binding_ref(@header b.place)
+            if hi >=? 0 and header.bindings.ptr[hi].value not=? b.value {
+                back_no.bindings[i]=FactBinding(b.place b.value n header.bindings.ptr[hi].prior)
+            }
+        }
+    }
+    back_no
+}
+fact_while_exit_demands=(n:LoopWord demands:array<int64> @header:FactState off_cands:array<[PlaceIdentity int64 int64 int64]>=[] entry_true:bool=false):>FactState=>$unsafe {
     if demands.length >? 0 {fact_loop_bounds(n @header demands FACT_PREP_CONDITION 0 0 0 []);}
     let exit_no=FactState(live=false)
     # (`loop i <? a or j <? b`: the body keeps that the refuted side implies the other,
@@ -1955,6 +1988,7 @@ fact_while_exit_demands=(n:LoopWord demands:array<int64> @header:FactState off_c
     fact_cond_out(LoopWord(nodes.ptr[n].a) @header @exit_no true true true);
     fact_either_wanted=outer_either
     let edges=fact_loop_body(n @header)
+    if entry_true {exit_no=fact_while_back_exit(n LoopWord(nodes.ptr[n].a) @edges.back @header)}
     let off_ls=if off_cands.length >? 0 {fact_while_offset_lockstep_check(off_cands @edges)} else {[]}
     let out=fact_join_take(@exit_no @edges.exits n)
     if off_ls.length >? 0 {fact_while_offset_lockstep_apply(n @out off_ls)}

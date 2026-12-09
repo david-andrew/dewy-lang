@@ -30,7 +30,7 @@ from p"types.jo" import (T_BOOL T_INT T_U64 is_union types)
 from p"node_store.dewy" import (node_aux2 node_op)
 
 ConditionWord:type=int64<overflow='wrap'>
-FactCondMeta:type=[reason:FactBound value:int64=0 negated:bool=false]
+FactCondMeta:type=[reason:FactBound value:int64=0 negated:bool=false always:bool=false]
 
 fact_cond_implications_only=(@s:FactState):>bool=>$unsafe {
     let nc:ConditionWord=s.conditional.length
@@ -350,7 +350,7 @@ fact_cond_and_or=(n:ConditionWord is_and:bool @state:FactState @other:FactState 
         }
         if not need_other {
             let mb=fact_cond_out(ConditionWord(nodes.ptr[n].b) @state @other need_state false sense)
-            return FactCondMeta(mb.reason 0)
+            return FactCondMeta(mb.reason 0 false (ma.always and mb.always))
         }
         let other_b=FactState(live=false)
         let mb=fact_cond_out(ConditionWord(nodes.ptr[n].b) @state @other_b need_state true sense)
@@ -368,7 +368,7 @@ fact_cond_and_or=(n:ConditionWord is_and:bool @state:FactState @other:FactState 
         } else {
             fact_join_into(@other @other_b n)
         }
-        return FactCondMeta(reason 0)
+        return FactCondMeta(reason 0 false (ma.always and mb.always))
     }
     let want_bit:ConditionWord=if sense {1} else {2}
     if need_state and not ownership_fact_cleanup and fact_cond_implications_only(@state) {
@@ -397,7 +397,7 @@ fact_cond_and_or=(n:ConditionWord is_and:bool @state:FactState @other:FactState 
                         if state.live and state.conditional.length >? 0 {result_activate(@state v0)}
                         if need_other and other.live {other=FactState(live=false)}
                         fco_leaves_pool=leaves
-                        return FactCondMeta(r0 0)
+                        return FactCondMeta(r0 0 false true)
                     }
                     if tr0 <? 0 {
                         let can_sc=false
@@ -431,7 +431,7 @@ fact_cond_and_or=(n:ConditionWord is_and:bool @state:FactState @other:FactState 
     if not a_cont_live and refine_owners.length =? 0 {
         if need_other and other.live {other=FactState(live=false)}
         if need_state {state=sc_a}
-        return FactCondMeta(ma.reason 0)
+        return FactCondMeta(ma.reason 0 false true)
     }
     if not need_state {
         let mb=fact_cond_out(ConditionWord(nodes.ptr[n].b) @state @sc_a need_other false (not sense))
@@ -479,7 +479,7 @@ fact_cond_out=(n:ConditionWord @state:FactState @other:FactState need_state:bool
     let membership=membership_owner and string_set_tests.has(n)
     if not membership and k =? 'not_' {
         let m=fact_cond_out(ConditionWord(nodes.ptr[n].a) @state @other need_state need_other (not sense))
-        return FactCondMeta(m.reason m.value (not m.negated))
+        return FactCondMeta(m.reason m.value (not m.negated) m.always)
     }
     if not membership and (k =? 'and_' or k =? 'or_') {
         return fact_cond_and_or(n k =? 'and_' @state @other need_state need_other sense membership_owner)
@@ -494,13 +494,15 @@ fact_cond_out=(n:ConditionWord @state:FactState @other:FactState need_state:bool
         return FactCondMeta(reason v)
     }
     if not need_other {
-        fact_assume(@state v sense)
+        let tr=fact_truth_ref(@state v)
+        let always=(tr =? 1 and sense) or (tr =? 0 and not sense)
+        fact_assume(@state v sense tr)
         if ownership_fact_cleanup {
             let drops=fact_drop_statement(n)
             fact_drop_forget(@state n drops)
         }
         if state.live and state.conditional.length >? 0 {result_activate(@state v)}
-        return FactCondMeta(reason v)
+        return FactCondMeta(reason v false always)
     }
     if not need_state {
         let tr=fact_truth_ref(@state v)
@@ -523,7 +525,7 @@ fact_cond_out=(n:ConditionWord @state:FactState @other:FactState need_state:bool
         }
         if state.live and state.conditional.length >? 0 {result_activate(@state v)}
         if other.live {other=FactState(live=false)}
-        return FactCondMeta(reason v)
+        return FactCondMeta(reason v false true)
     }
     if (tr =? 0 and sense) or (tr =? 1 and not sense) {
         fact_assume(@state v (not sense) tr)
