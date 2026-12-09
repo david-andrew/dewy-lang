@@ -1,13 +1,15 @@
 # modes: native native-release
 # A single non-looped receive cannot drain arbitrary sends after try_send: still warns.
+# (try_send comes before the spawn: with the receiver already running, it may find the
+# channel's lock held and give Busy, and the second receive would then wait forever)
 main = ():>void => {
     let c = channel<int64>(1)
     concurrent {
+        c.try_send(1);
         spawn {
             let _ = c.receive
             let _ = c.receive
         }
-        c.try_send(1);
         let _ = c.send(2)
     }
     printl"single_recv ok"
