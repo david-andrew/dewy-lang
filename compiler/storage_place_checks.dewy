@@ -1,6 +1,6 @@
 $runtime_checks
 from p"vector_swizzles.dewy" import (swizzle_run)
-from p"checker_state.dewy" import (local_outer)
+from p"checker_state.dewy" import (local_outer place_growth)
 from p"string_domains.jo" import (string_domains)
 from p"@lib/core/str.jo" import (starts_with)
 from p"sibling_types.jo" import (sibling_known)
@@ -9,7 +9,7 @@ from p"expression_types.dewy" import (ntype)
 from p"checker_captures.dewy" import (note_write)
 from p"nd_contracts.jo" import (nd_result_bindings)
 from p"numeric_library_types.dewy" import (is_nd)
-from p"refine.jo" import (ref_nd_receivers)
+from p"refine.jo" import (ref_nd_receivers ref_predicates)
 from p"refine_metadata.dewy" import (nd_replaced_locals representation_type)
 from p"checks_thin.dewy" import (jd mutable_loop_syntax note_global_write readonly_global)
 from p"checks_loop_copies.dewy" import (loop_copy_write)
@@ -59,8 +59,25 @@ place_stable_global_write=(g:StoragePlaceChecksWord pos:StoragePlaceChecksWord):
     err_notes.push([(-1) "help: a contract names a module binding the program never changes: pass it in as a parameter, or bind an unchanged copy"])
     fatal(pos "'{nm}' is changed here, but a contract names it")
 }
+# Whether every contract that names local l bounds a value above by `l.length` (`<? l.length`,
+# `<=? l.length`, a constant added): growing l keeps each of them true. O(contract atoms), run
+# only for a push or extend of a local some contract names.
+place_stable_grows=(l:StoragePlaceChecksWord):>bool=>$unsafe {
+    loop atoms in ref_predicates {
+        loop atom in atoms {
+            let named_a=atom.a.kind =? 3 and atom.a.value =? l
+            let named_b=atom.b.kind =? 3 and atom.b.value =? l
+            if not named_a and not named_b {continue}
+            if named_a or atom.a.kind not=? 0 or atom.a.path.length not=? 0 {return false}
+            if atom.b.path.length not=? 1 or atom.b.path[0] not=? -1 {return false}
+            if atom.op not=? 'lt' and atom.op not=? 'le' {return false}
+        }
+    }
+    true
+}
 place_stable_write=(l:StoragePlaceChecksWord pos:StoragePlaceChecksWord):>void=>$unsafe {
     if not place_stable_deps.has(l) {return}
+    if place_growth and place_stable_grows(l) {return}
     let dep=place_stable_deps[l]
     let nm=name_of(StoragePlaceChecksWord(locals.ptr[l].name))
     let whose=if dep[1] not=? 0 {" of '{name_of(dep[1])}'"} else {""}

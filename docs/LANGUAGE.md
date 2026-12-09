@@ -1562,6 +1562,11 @@ Reading such an array into a plain binding (`let c = p`) or through a generic fo
 the contract and can't change `p`. Making a value with the contract again needs a proof:
 a slice or a call's result is unproven. A function result has no name to write in the
 contract, so return a record with such a field or fill an `@` parameter.
+An element contract may also name another local array's length as an upper bound,
+`let active:array<addr<(<? nodes.length)>> = []` (`<=?` too). `nodes.push` and `nodes.extend`
+only grow `nodes.length`, so they stay allowed; any other change of `nodes` (`pop`, `truncate`,
+`clear`, `insert`, an assignment or an element write) is an error, as for any binding a contract
+names.
 A record field's elements can be valid indexes of a sibling array in the same way,
 `next:array<int64<(<? nodes.length)>>`; see the record fields below.
 
