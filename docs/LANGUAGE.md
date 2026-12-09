@@ -697,8 +697,10 @@ must be distinct. Other referenced locals become private, read-only snapshots.
 Shared locals remain alive after the enclosing
 call returns, and copies retain that deliberate sharing. A mutable parameter
 or loop element place cannot escape through a shared capture; copy its value
-into a local first. Shared cells that could hold functions are rejected to
-avoid reference cycles. Module globals retain their module-wide identity.
+into a local first. A shared local may hold functions, but storing a closure
+that shares it (directly, inside another value or closure, or through a
+function that could do so) back into it is rejected: the two would never be
+freed. Module globals retain their module-wide identity.
 
 Inside a method, a closure reads the object's members as a snapshot and
 changes one only through an explicit capture of that member:
