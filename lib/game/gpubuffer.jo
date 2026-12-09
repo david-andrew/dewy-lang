@@ -365,19 +365,24 @@ __gb_f64_probe = (id: int, u: __GbF64Probe):
 
 when TARGET != "wasm":
     # whether the GPU runs a compute program: not the one of a compute function that computes in
-    # float64 (in SPIR-V: OpCapability Float64; Metal has none: no program, compiler/msl_stmts.dewy)
-    # where the device's float64 is not the CPU's
+    # float64 (Metal has none: no program, compiler/msl_stmts.dewy) where the device's float64 is
+    # not the CPU's
     __gb_gpu_runs = (prog: str) -> bool:
         if len(prog) == 0: return false
-        if len(prog) < 28 or __gb_word(prog, 0) != 0x07230203: return true
-        i = 5
-        loop i + 1 < len(prog) / 4 and __gb_word(prog, i) == 0x00020011:
-            if __gb_word(prog, i + 1) == 10: return __gb_float64()
-            i += 2
-        true
+        not __gb_needs_f64(prog, 0) or __gb_float64()
 
-    __gb_word = (s: str, i: int) -> int:
-        b = data(s) + 4 * i
+    # whether a SPIR-V module (prog's bytes from at on) computes in float64: OpCapability Float64
+    __gb_needs_f64 = (prog: str, at: int) -> bool:
+        n = len(prog) - at
+        if n < 28 or __gb_word(prog, at, 0) != 0x07230203: return false
+        i = 5
+        loop i + 1 < n / 4 and __gb_word(prog, at, i) == 0x00020011:
+            if __gb_word(prog, at, i + 1) == 10: return true
+            i += 2
+        false
+
+    __gb_word = (s: str, at: int, i: int) -> int:
+        b = data(s) + at + 4 * i
         int(b[0]) | (int(b[1]) << 8) | (int(b[2]) << 16) | (int(b[3]) << 24)
 
     # whether the device computes float64 as the CPU does: it has shaderFloat64, and keeps
@@ -385,7 +390,7 @@ when TARGET != "wasm":
     __gb_float64 = () -> bool:
         if __gb_f64_state == 0:
             __gb_f64_state = 2
-            if __vk_float64:
+            if __vk_float64 and gpu_compute():
                 __gb_f64_state = 1
                 xs = [f64_from_bits(0x0170000000000000), f64_from_bits(0x3D70000000000000), f64_from_bits(0x4000), f64_from_bits(0x43B0000000000000), 0.0, 0.0]
                 b = gpu_buffer(xs)

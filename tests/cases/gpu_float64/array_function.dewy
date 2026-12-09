@@ -1,0 +1,22 @@
+# A float64 function applied to a GPU array computes in float64, as on the CPU, then rounds to the
+# array's float32: (x + 1.0e8) - 1.0e8 keeps x's low bits, which float32 work would lose. A float64
+# number in the expression stays whole too (as a float32, 1.00000006 would be 1.0000001).
+$runtime_checks
+shift = (x:float64):>float64 => (x + 1.0e8) - 1.0e8
+main = ():>void => {
+    let xs:array<float32> = [0.1  1.5  -3.25  1.0e-3]
+    let g = gpu(xs)
+    let a = flatten(cpu(shift.(g)))
+    let s:float64 = 1.00000006
+    let b = flatten(cpu(g .* s))
+    printl(a)
+    printl(b)
+    let same = a.length =? 4 and b.length =? 4
+    loop i in [0..4) {
+        if i <? a.length and i <? b.length {
+            if a[i] not=? float32(shift(float64(xs[i]))) { same = false }
+            if b[i] not=? float32(float64(xs[i]) * s) { same = false }
+        }
+    }
+    printl("as on the CPU: {same}")
+}

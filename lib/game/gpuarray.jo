@@ -813,6 +813,42 @@ __gpu_run_qi[T] = (src: str, ins: __GpuIn[], fs: f32[], ints: i32[], shape: int[
     __gpu_run(src, ins, fs, ints, out.tex, out.w, out.h, out.shape)
     out
 
+# whether the GPU runs a GPU array expression's kernel (src: the GLSL program, then past a 0 byte
+# the SPIR-V or Metal one): not one that computes in float64 where the GPU cannot as the CPU does
+# (OpenGL and Metal have no float64: no program; in SPIR-V, OpCapability Float64 on a device
+# without the CPU's float64, __gb_gpu_runs). Then the expression's loop runs on the CPU.
+__gpu_kernel_runs = (src: str) -> bool:
+    z = find_byte(src, 0)
+    when TARGET != "wasm":
+        if __gpu_vk:
+            if z < 0: return true
+            if len(src) == z + 1: return false
+            return not __gb_needs_f64(src, z + 1) or __gpu_float64()
+    if z < 0: return len(src) > 0
+    z > 0
+
+when TARGET != "wasm":
+    # whether the device computes a kernel's float64 as the CPU does (__gb_f64_state, which compute
+    # functions share): a product with a subnormal result and one with a subnormal operand, each
+    # scaled back to 1, which a device that flushes subnormals (lavapipe) makes 0. (A GPU array
+    # kernel, as the expression asking runs: that cannot fail. __gb_float64 is the compute
+    # functions' own.)
+    __gpu_float64 = () -> bool:
+        if __gb_f64_state == 0:
+            __gb_f64_state = 2
+            if __vk_float64:
+                ints: i32[]
+                loop x in [f64_from_bits(0x0170000000000000), f64_from_bits(0x3D70000000000000), f64_from_bits(0x6070000000000000), f64_from_bits(0x4000), f64_from_bits(0x43B0000000000000), f64_from_bits(0x5F30000000000000)]:
+                    ints.push(__gpu_f64_word(x, 0))
+                    ints.push(__gpu_f64_word(x, 1))
+                src = __gpu_kernel((a: f64, b: f64, s: f64, c: f64, d: f64, t: f64) -> f64: a * b * s * s + c * d * t * t, "dddddd")
+                vals = __gpu_values(__gpu_run_f(src, [], [], ints, [1]))
+                if vals.len() == 1 and vals[0] == 2.0: __gb_f64_state = 1
+        __gb_f64_state == 1
+
+# word i (0: the low one, 1: the high one) of a float64 number's bits, for a kernel's parameters
+__gpu_f64_word = (x: f64, i: int) -> i32: u32((f64_bits(x) >> u64(32 * i)) & u64(0xFFFFFFFF)) as i32
+
 __gpu_run = (src: str, ins: __GpuIn[], fs: f32[], ints: i32[], tex: int, w: int, h: int, shp: int[]):
     when TARGET != "wasm":
         if __gpu_vk:

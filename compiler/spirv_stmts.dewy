@@ -926,7 +926,12 @@ sv_call=(e:SpirvStmtWord):>int64=>$unsafe {
             if nm =? "texture_size" {return sv_val(103 sv_veci(2) [img sv_ci(0)])}
             return sv_val(95 sv_vecf(4) [img sv_expr(kid(e 1)) 2 sv_ci(0)])
         }
-        if sv_stage =? "compute" and (sl_turns_fns.get(nm) not=? none or builtin_map.get(nm) not=? none) and gpu_f64_call(e) and not gpu_f64_math(nm) {sv_err(pos gpu_f64_math_error(nm))}
+        if (sv_stage =? "compute" or sv_stage =? "kernel") and (sl_turns_fns.get(nm) not=? none or builtin_map.get(nm) not=? none) and gpu_f64_call(e) and not gpu_f64_math(nm) {
+            if sv_stage =? "compute" {sv_err(pos gpu_f64_math_error(nm))}
+            # (a GPU array's kernel has its loop on the CPU, where it runs instead: no program)
+            sv_cache["sl_float64_cpu"]=1
+            return sv_val(1 sv_type(t pos) [])
+        }
         let g=sl_turns_fns.get(nm)
         if g not=? none {
             # (GLSL.std.450 Fract, then Sin, Cos or Tan of 2π times it)
@@ -1414,6 +1419,12 @@ spirv_kernel=(f:SpirvStmtWord desc:string):>string=>$unsafe {
             args.push(sv_val(171 bo [sv_val(124 i [sv_word(params sbase + 4 * (nf + ki) 0)]) sv_ci(0)]))
             ki += 1
         }
+        else if c =? b'd' {
+            # (a float64 number: its low and high words among the integers)
+            let w=sv_val(80 sv_uv2() [sv_word(params sbase + 4 * (nf + ki) 0) sv_word(params sbase + 4 * (nf + ki + 1) 0)])
+            args.push(sv_val(124 sv_f64() [w]))
+            ki += 2
+        }
         else {
             args.push(sv_val(124 i [sv_word(params sbase + 4 * (nf + ki) 0)]))
             ki += 1
@@ -1424,6 +1435,8 @@ spirv_kernel=(f:SpirvStmtWord desc:string):>string=>$unsafe {
     loop a in args {call.push(a)}
     let r=sv_val(57 sv_type(rt pos) call)
     let bits:SpirvStmtWord=0
+    # (a GPU array's elements are float32: a float64 result rounded to one, as on the CPU)
+    if sv_is_f64(rt) {r=sv_val(115 sv_f32() [r])}
     if types.ptr[rt].kind =? 'int_' {bits=sv_val(124 sv_u32() [r])} else if types.ptr[rt].kind =? 'bool_' {bits=sv_val(169 sv_u32() [r sv_cu(1) sv_cu(0)])}
     else {bits=sv_val(124 sv_u32() [r])}
     let out=sv_addr_at(params 0 sv_rawptr_w())
@@ -1436,6 +1449,7 @@ spirv_kernel=(f:SpirvStmtWord desc:string):>string=>$unsafe {
     sv_finish_fn(head)
     sv_drain()
     let m=sv_module(5 main)
+    if sv_cache.get("sl_float64_cpu") not=? none {m=""}
     let dir=env("DEWY_SPIRV_DUMP")
     if dir not=? none {
         write_file("{dir}/{sv_dumped}.comp.spv" m);

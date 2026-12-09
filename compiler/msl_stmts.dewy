@@ -265,7 +265,7 @@ ml_expr=(e:MslStmtWord):>string=>$unsafe {
     # (an integer the shader's 32-bit word holds: sl_word_check)
     sl_word_check(e)
     # (a float64 value: no Metal program, msl_compute)
-    if ml_stage =? "compute" and gpu_is_f64(t) {ml_done["sl_float64"]=true}
+    if (ml_stage =? "compute" or ml_stage =? "kernel") and gpu_is_f64(t) {ml_done["sl_float64"]=true}
     let pos=nodes.ptr[e].pos
     # (the uniforms, or a part of them: read from memory)
     if k =? 'ident' or k =? 'field' or k =? 'index' or ml_is_gbuf_op(e "[]") {
@@ -855,6 +855,9 @@ msl_kernel=(f:MslStmtWord desc:string):>string=>$unsafe {
     ml_mem_decls()
     let name=ml_fn(f)
     ml_drain()
+    # (no Metal program for a kernel that computes in float64, or takes a float64 number:
+    # lib/game/gpuarray.jo runs it on the CPU)
+    if ml_done.get("sl_float64") not=? none or find(desc "d") >=? 0 {return ""}
     let m="kernel void sl_main(uint3 gid [[thread_position_in_grid]], constant SlPC& pc [[buffer(0)]], constant SlTex* tx [[buffer(1)]]) \{\n"
     m="{m}    device const uint* q = pc.params;\n    int idx = int(gid.x);\n    if (idx >= as_type<int>(q[6])) return;\n"
     m="{m}    int od3 = as_type<int>(q[5]), od2 = as_type<int>(q[4]), od1 = as_type<int>(q[3]);\n"

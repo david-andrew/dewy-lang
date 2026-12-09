@@ -1,7 +1,9 @@
-"""float64 in compute functions (tests/cases/gpu_float64): real f64 in SPIR-V (compiler/spirv_stmts.dewy,
-spirv_ops.dewy, gpu_type_checks.dewy), the CPU's answers to the bit on every driver, and the CPU fallback
-where a device has no float64 or flushes subnormals (lib/game/gpubuffer.jo, __gb_gpu_runs), or on Metal,
-which has none (compiler/msl_stmts.dewy, msl_compute)."""
+"""float64 on the GPU (tests/cases/gpu_float64): real f64 in SPIR-V compute functions and GPU array kernels
+(compiler/spirv_stmts.dewy, spirv_ops.dewy, gpu_type_checks.dewy), the CPU's answers to the bit on every
+driver, and the CPU fallback where a device has no float64 or flushes subnormals (lib/game/gpubuffer.jo,
+__gb_gpu_runs; lib/game/gpuarray.jo, __gpu_kernel_runs), on OpenGL (compiler/glsl_stmts.dewy, glsl_kernel;
+glsl_ops.dewy) and on Metal (compiler/msl_stmts.dewy, msl_compute, msl_kernel). Graphics shaders reject the
+float64 a program declares (glsl_ops.dewy, gl_f64_declared; intrinsic_expressions.dewy, gpu_graphics_f64)."""
 import os
 import shutil
 import subprocess
@@ -48,7 +50,7 @@ def test_gpu_float64_cases(compiler, tmp_path, target):
         built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
                                env=env, capture_output=True, text=True, timeout=120)
         if source.with_suffix('.err').exists():
-            if target == 'wasm':
+            if target == 'wasm' and source.read_text().startswith('# modes: native'):
                 # (the web has no compute programs: there it runs on the CPU, in float64)
                 assert built.returncode == 0, built.stderr
                 continue
@@ -119,3 +121,23 @@ def test_float64_metal_runs_on_cpu(compiler, tmp_path):
     bad = subprocess.run([compiler, 'build', '--target', 'aarch64-mac', CASES / 'exp_bad.dewy', '-o', tmp_path / 'bad'],
                          env=_env(), capture_output=True, text=True, timeout=120)
     assert bad.returncode != 0 and (CASES / 'exp_bad.err').read_text().strip() in bad.stderr, bad.stderr
+
+
+def test_float64_kernel_programs(compiler, tmp_path):
+    """A GPU array kernel that computes in float64 is a real f64 SPIR-V module with a float64 number passed
+    whole (array_function), and one that needs exp or sin of a float64 has no program: it runs on the CPU
+    (array_math). Neither has an OpenGL program."""
+    for case, real in (('array_function', True), ('array_math', False)):
+        dump = tmp_path / case
+        dump.mkdir()
+        built = subprocess.run([compiler, 'build', CASES / f'{case}.dewy', '-o', tmp_path / f'{case}.bin'],
+                               env=dict(_env(), DEWY_SPIRV_DUMP=str(dump)), capture_output=True, text=True,
+                               timeout=120)
+        assert built.returncode == 0, built.stderr
+        modules = [m.read_bytes() for m in sorted(dump.glob('*.comp.spv'))]
+        user = [m for m in modules if m and 10 in _capabilities(m)]
+        if real:
+            # (the user's kernels, and the library's subnormal probes)
+            assert len(user) >= 3, len(user)
+        else:
+            assert any(len(m) == 0 for m in modules), [len(m) for m in modules]

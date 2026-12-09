@@ -4,7 +4,7 @@ from p"expression_types.dewy" import (ntype)
 from p"type_ops.dewy" import tsd
 from p"checked_eval.dewy" import cx_token_values
 from p"checked_eval.dewy" import (cx_token)
-from p"@lib/core/str.jo" import (join split starts_with)
+from p"@lib/core/str.jo" import (find join split starts_with)
 from p"ast.jo" import (NF_INCLUSIVE has_flag kid nkids nodes)
 from p"check.jo" import (LF_ALIAS LF_MUTPARAM fns locals modules)
 from p"checker_tokens.dewy" import (Tok)
@@ -14,7 +14,7 @@ from p"expr.jo" import (CV IN)
 from p"gpu_type_checks.dewy" import (gpu_buffer_elem)
 from p"glsl.jo" import (builtin_map gl_decls gl_done gl_done_fns gl_done_structs gl_out gl_param_copies gl_stage sl_exact_defs sl_turns_fns)
 from p"glsl_emit.dewy" import (gl_float gl_attrib_comps gl_block gl_float_to_int gl_gbuf_reader gl_narrow gl_floor gl_param_copy gl_sdiv gl_shift_decls gl_stmt_if gl_struct_fields gl_target gl_type gl_udesc gl_zero sl_abs_body)
-from p"glsl_ops.dewy" import (gl_err gl_store_check gl_first gl_fn_name gl_local gl_unsigned gl_wrap gl_wrapped ind sl_exact_range sl_type sl_word_check)
+from p"glsl_ops.dewy" import (gl_err gl_f64 gl_f64_declared gl_store_check gl_first gl_fn_name gl_local gl_unsigned gl_wrap gl_wrapped ind sl_exact_range sl_type sl_word_check)
 from p"type_ops.dewy" import (dt fixed_len is_lib_texture layout)
 from p"types.jo" import (T_I32 T_MAT4 T_MATH_INT T_VEC4 fields is_float is_vec prune structs tkind tsize types)
 from p"util.jo" import (name_of)
@@ -61,8 +61,10 @@ gl_function=(f:GlslStmtWord):>void=>$unsafe {
     if decl =? 0 or (nodes.ptr[decl].kind not=? 'fn_' and nodes.ptr[decl].kind not=? 'lambda') {gl_err(0 "only named functions can be used in shaders")}
     if fns.ptr[f].caps.length >? 0 {gl_err(nodes.ptr[decl].pos "a function that captures variables cannot run on the GPU")}
     let ret=gl_type(GlslStmtWord(fns.ptr[f].ret) nodes.ptr[decl].pos)
+    gl_f64_declared(GlslStmtWord(fns.ptr[f].ret) nodes.ptr[decl].pos "`{name_of(GlslStmtWord(nodes.ptr[decl].name))}`'s result is")
     let sig="{ret} {gl_fn_name(f)}("
     loop i in 0.. and l in fns.ptr[f].params {
+        gl_f64_declared(GlslStmtWord(locals.ptr[l].type) locals.ptr[l].pos "`{name_of(GlslStmtWord(locals.ptr[l].name))}` is")
         if i >? 0 {sig="{sig}, "}
         if GlslStmtWord(locals.ptr[l].flags) & LF_MUTPARAM not=? 0 {sig="{sig}inout "}
         sig="{sig}{gl_type(GlslStmtWord(locals.ptr[l].type) locals.ptr[l].pos)} {gl_local(l)}"
@@ -106,6 +108,7 @@ gl_stmt=(s:GlslStmtWord depth:GlslStmtWord):>void=>$unsafe {
         if gl_param_copy(s) {return}
         let l=GlslStmtWord(nodes.ptr[s].sym)
         if prune(GlslStmtWord(locals.ptr[l].type)) =? T_MATH_INT {sl_exact_defs[l]=s}
+        if nodes.ptr[s].a not=? 0 {gl_f64_declared(GlslStmtWord(locals.ptr[l].type) nodes.ptr[s].pos "`{name_of(GlslStmtWord(locals.ptr[l].name))}` is")}
         if is_gpu_buffer(GlslStmtWord(locals.ptr[l].type)) {gl_err(nodes.ptr[s].pos "a GpuBuffer cannot be kept in a variable in shaders (use it where it is, e.g. u.particles[i])")}
         let t=gl_type(GlslStmtWord(locals.ptr[l].type) nodes.ptr[s].pos)
         if nodes.ptr[s].b not=? 0 {gl_out.push("{pre}{t} {gl_local(l)} = {gl_expr(GlslStmtWord(nodes.ptr[s].b))};\n")} else {gl_out.push("{pre}{t} {gl_local(l)} = {gl_zero(GlslStmtWord(locals.ptr[l].type) nodes.ptr[s].pos)};\n")}
@@ -200,6 +203,7 @@ gl_expr=(e:GlslStmtWord):>string=>$unsafe {
     let t=sl_type(ntype(e))
     # (an integer the shader's 32-bit word holds: sl_word_check)
     sl_word_check(e)
+    gl_f64(e)
     if k =? 'int_lit' {
         if types.ptr[t].kind =? 'float_' {return gl_float(float64(nodes.ptr[e].ival))}
         if nodes.ptr[e].ival <? -2147483648 or nodes.ptr[e].ival >? 4294967295 {gl_err(nodes.ptr[e].pos "shader integers are 32 bits, and this number does not fit in one (a hash written for 64 bits gives other values here)")}
@@ -632,7 +636,11 @@ glsl_kernel=(f:GlslStmtWord desc:string):>string=>$unsafe {
     gl_done_structs=dict<int64 bool>()
     gl_done=dict<string bool>()
     gl_stage="kernel"
+    # (a float64 number: no program, as below)
+    if find(desc "d") >=? 0 {return ""}
     gl_function(f)
+    # (no program: lib/game/gpuarray.jo runs a kernel that computes in float64 on the CPU)
+    if gl_done.get("sl_float64") not=? none {return ""}
     let pos=nodes.ptr[GlslStmtWord(fns.ptr[f].decl)].pos
     let src="#version 300 es\nprecision highp float;\nprecision highp int;\nuniform ivec4 od;\nuniform int ow;\n"
     # desc: one letter per operand: t a float texture, i an integer one, s a float number, n an

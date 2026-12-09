@@ -42,6 +42,23 @@ gpu_word_memory=(t0:GpuTypeWord what:string pos:GpuTypeWord depth:GpuTypeWord f6
         gpu_word_memory(GpuTypeWord(fields.ptr[f].type) "{what}.{name_of(GpuTypeWord(fields.ptr[f].name))}" pos depth + 1 f64_ok)
     }
 }
+# A float64 in what a graphics shader's stages pass on (the vertex function's result: `what`), or
+# read as vertices or instances, is an error: graphics shaders compute in float32. O(fields).
+gpu_graphics_f64=(t0:GpuTypeWord what:string pos:GpuTypeWord depth:GpuTypeWord):>void=>$unsafe {
+    let t=representation_type(prune(t0))
+    if depth >? 8 {return}
+    if gpu_is_f64(t) {fatal(pos "`{what}` is float64, which graphics shaders compute in 32-bit float: declare it `float32`, or compute it in a compute function")}
+    let k=types.ptr[t].kind
+    if k =? 'fixed' {gpu_graphics_f64(GpuTypeWord(types.ptr[t].elem) "{what}[i]" pos depth + 1)}
+    if k not=? 'struct_' {return}
+    let si=GpuTypeWord(types.ptr[t].st)
+    if is_lib_texture(si) or is_gpu_buffer(t) {return}
+    check_struct_fields(si)
+    loop i in [0..GpuTypeWord(structs.ptr[si].nfields)) {
+        let f=GpuTypeWord(structs.ptr[si].fields) + i
+        gpu_graphics_f64(GpuTypeWord(fields.ptr[f].type) "{what}.{name_of(GpuTypeWord(fields.ptr[f].name))}" pos depth + 1)
+    }
+}
 # whether t is float64 (or a quantity held in one)
 gpu_is_f64=(t0:GpuTypeWord):>bool=>$unsafe {
     let t=representation_type(prune(t0))

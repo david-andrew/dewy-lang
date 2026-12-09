@@ -702,6 +702,14 @@ check_dotted=(n:int64 expected:int64):>int64=>$unsafe {
                     desc="{desc}n"
                     iscal.push(bc_call("i32" [bc_ident("{pre}d{k}" pos)] pos))
                 }
+                else if prune(lt) =? T_FLOAT and not dotted_decimal_literal(lf_k) {
+                    # (a float64 number, whole: its two words among the integers; a decimal
+                    # literal is exact, and becomes the arrays' float32)
+                    et=T_FLOAT
+                    desc="{desc}d"
+                    iscal.push(bc_call("__gpu_f64_word" [bc_ident("{pre}d{k}" pos) bc_int(0 pos)] pos))
+                    iscal.push(bc_call("__gpu_f64_word" [bc_ident("{pre}d{k}" pos) bc_int(1 pos)] pos))
+                }
                 else {
                     desc="{desc}s"
                     fscal.push(bc_call("f32" [bc_ident("{pre}d{k}" pos)] pos))
@@ -755,7 +763,10 @@ check_dotted=(n:int64 expected:int64):>int64=>$unsafe {
         }
         set_list(gs gshapes)
         stmts.push(bc_let("{pre}gsh" bc_call("__bcast_shape" [gs] pos) pos))
-        let run_args=[bc_call("__gpu_kernel" [lam ds] pos) ga typed_array(fscal T_F32 pos) typed_array(iscal T_I32 pos) bc_ident("{pre}gsh" pos)]
+        # (the kernel runs on the CPU where the GPU cannot compute it as the CPU does: one that
+        # computes in float64 on a device without the CPU's float64, OpenGL or Metal)
+        stmts.push(bc_let("{pre}gk" bc_call("__gpu_kernel" [lam ds] pos) pos))
+        let run_args=[bc_ident("{pre}gk" pos) ga typed_array(fscal T_F32 pos) typed_array(iscal T_I32 pos) bc_ident("{pre}gsh" pos)]
         let run:DottedWord=0
         if run_targ not=? 0 {
             let ta=mk('typeapply' pos)
@@ -774,7 +785,10 @@ check_dotted=(n:int64 expected:int64):>int64=>$unsafe {
         let hb=bc_block(hstmts pos)
         let cpu=bc_call("__gpu_from" [hb] pos)
         let iff=mk('if_' pos)
-        nodes.ptr[iff].a=int32(bc_call("gpu_available" [] pos))
+        let on_gpu=mk('and_' pos)
+        nodes.ptr[on_gpu].a=int32(bc_call("gpu_available" [] pos))
+        nodes.ptr[on_gpu].b=int32(bc_call("__gpu_kernel_runs" [bc_ident("{pre}gk" pos)] pos))
+        nodes.ptr[iff].a=int32(on_gpu)
         nodes.ptr[iff].b=int32(bc_block([bc_stmt(run pos)] pos))
         nodes.ptr[iff].c=int32(bc_block([bc_stmt(cpu pos)] pos))
         result=iff
@@ -814,4 +828,10 @@ check_dotted=(n:int64 expected:int64):>int64=>$unsafe {
         }
     }
     result_type
+}
+# a decimal literal, or its negation (exact: in a GPU array expression, a float32)
+dotted_decimal_literal=(e:DottedWord):>bool=>$unsafe {
+    let k=nodes.ptr[e].kind
+    if k =? 'unary' {return dotted_decimal_literal(DottedWord(nodes.ptr[e].a))}
+    k =? 'float_lit' or k =? 'int_lit'
 }

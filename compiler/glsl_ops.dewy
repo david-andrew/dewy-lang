@@ -8,7 +8,7 @@ from p"checked_eval.dewy" import (cx_token_values)
 from p"exact.jo" import (exact_ranges)
 from p"exact_marks.dewy" import (exact_proved)
 from p"expr.jo" import (CV)
-from p"glsl.jo" import (gl_done gl_param_copies sl_exact_defs sl_proved)
+from p"glsl.jo" import (gl_done gl_param_copies gl_stage sl_exact_defs sl_proved)
 from p"glsl_emit.dewy" import (gl_elem_type gl_name)
 from p"types.jo" import (T_MATH_INT prune types)
 from p"type_ops.dewy" import (dt)
@@ -26,6 +26,24 @@ sl_type=(t0:GlslWord):>int64=>$unsafe {
     let t=prune(t0)
     if types.ptr[t].kind =? 'quantity' {return prune(GlslWord(types.ptr[t].elem))}
     t
+}
+# A float64 value in shader code (GLSL and Metal have no float64, nor the SPIR-V of graphics
+# shaders): in a GPU array's kernel it makes the kernel run on the CPU, exactly (glsl_kernel
+# returns no program).
+gl_f64=(e:GlslWord):>void=>$unsafe {
+    if gl_stage =? "kernel" and gl_is_f64(ntype(e)) {gl_done["sl_float64"]=true}
+}
+gl_is_f64=(t0:GlslWord):>bool=>$unsafe {
+    let t=sl_type(t0)
+    types.ptr[t].kind =? 'float_' and GlslWord(types.ptr[t].bits) =? 64
+}
+# A float64 the program declares in a graphics shader (a local's or parameter's type, a result
+# type: `what` names it) is an error, never a float32 in disguise: graphics shaders compute in
+# float32. (Jo's library shaders hold their floats in float32 by design; so, until float32 forms
+# of them exist, do the float64 results of the library's math on float32 values, as sin(x*rad).)
+gl_f64_declared=(t:GlslWord pos:GlslWord what:string):>void=>$unsafe {
+    if gl_stage =? "kernel" or not gl_is_f64(t) or not dewy_at(pos) {return}
+    gl_err(pos "{what} float64, and graphics shaders compute in float32: declare it `float32`; float64 work goes in a compute function")
 }
 # A fixed-width store of an exact result (`x + 1` into an int32), as shader words compute it:
 # exact when the facts proved the stored value fits and every operation under it is a ring
