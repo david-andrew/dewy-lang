@@ -16,7 +16,7 @@ from p"diagnostic_exit.dewy" import (fatal)
 from p"concurrency.jo" import (concurrency_task_module concurrency_tasks concurrency_calls)
 from p"directives.jo" import (dir_deadlocks_any)
 from p"lower_helpers.dewy" import value_helper_calls
-from p"lower_races.dewy" import in_lib
+from p"lower_races.dewy" import (in_lib local_literal_fn)
 from p"isolation_ops.dewy" import isolation_children
 
 GraphWord:type=int64<overflow='wrap'>
@@ -24,6 +24,14 @@ dl_scan_calls=(f:GraphWord n:GraphWord):>void=>$unsafe {
     if n =? 0 {return}
     let k=nodes.ptr[n].kind
     if dir_deadlocks_any and nodes.ptr[n].sym >? 0 and (k =? 'lambda' or k =? 'fnref' or k =? 'partial') {nd_indirect[GraphWord(nodes.ptr[n].sym)]=true}
+    if k =? 'call' and nodes.ptr[n].aux =? 1 {
+        let g=local_literal_fn(GraphWord(nodes.ptr[n].a) 0)
+        if g >? 0 and g not=? f and g <? fns.length {
+            let list=dl_callers.get(g) ?? []
+            list.push(f)
+            dl_callers[g]=list
+        }
+    }
     if (k =? 'call' and nodes.ptr[n].aux =? 0 or k =? 'lambda' or k =? 'fnref') and nodes.ptr[n].sym >? 0 {
         let g=GraphWord(nodes.ptr[n].sym)
         if g not=? f and g <? fns.length {

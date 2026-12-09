@@ -4,6 +4,7 @@ from p"expression_types.dewy" import (ntype)
 from p"expr.jo" import (IN)
 from p"policy_value_queries.dewy" import (setting_value_target)
 from p"check.jo" import (FK_NORMAL LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE fns lib_dir locals)
+from p"checker_state.dewy" import (local_outer)
 from p"checks_compare_hints.dewy" import (local_decl_in)
 from p"ast.jo" import (NF_MUT has_flag kid kid2 kids nkids nkids2 nodes)
 from p"lower_analysis.dewy" import (checked_call_mutmask place_var)
@@ -48,6 +49,13 @@ race_arg=(a:LRWord who:string):>void=>$unsafe {
             }
         }
     }
+    else if k =? 'ident' and local_literal_fn(a 0) >? 0 {
+        let lit=local_literal_fn(a 0)
+        if not race_done.has(lit) {
+            race_done[lit]=true
+            race_scan(LRWord(fns.ptr[lit].body) lit who true)
+        }
+    }
     else {fatal(nodes.ptr[a].pos "{who} runs this function on many threads at once, so the compiler checks it for data races, which it can only do for a function it can see: pass a function by name or a lambda");}
 }
 # A function a parallel call runs gets its arguments from the array: a function among them is
@@ -65,6 +73,14 @@ race_given=(a0:LRWord who:string):>void=>$unsafe {
     loop nodes.ptr[a].kind =? 'conv' {a=LRWord(nodes.ptr[a].a)}
     let k=nodes.ptr[a].kind
     if k =? 'lambda' or k =? 'fnref' or k =? 'partial' or k =? 'hole' or race_direct_param(a) or parsafe_vouched(a) or who.startswith("spawn") and parsafe_demand_task(a a) {return}
+    let lit=local_literal_fn(a 0)
+    if lit >? 0 {
+        if not race_done.has(lit) {
+            race_done[lit]=true
+            race_scan(LRWord(fns.ptr[lit].body) lit who true)
+        }
+        return
+    }
     fatal(nodes.ptr[a].pos "{who} runs this code on many threads at once, so the compiler checks it for data races, which it can only do for a function it can see: pass a function by name or a lambda");
 }
 # A parameter of the named function being checked, itself: reached only through a call whose
@@ -77,13 +93,24 @@ race_direct_param=(a0:LRWord):>bool=>$unsafe {
     if LRWord(locals.ptr[l].flags) & LF_CAPTURE not=? 0 {return false}
     return parsafe_is_param(a) and fns.ptr[LRWord(locals.ptr[l].owner)].kind =? FK_NORMAL
 }
-# The function literal a local is bound to once (`let twice = (x:int64) => x * 2`), or 0;
-# with owner > 0, only a local of that function. O(the owning function's body), on demand.
-local_literal_fn=(a0:LRWord owner:LRWord):>LRWord=>$unsafe {
-    let a=setting_value_target(a0)
-    loop nodes.ptr[a].kind =? 'conv' {a=LRWord(nodes.ptr[a].a)}
-    if nodes.ptr[a].kind not=? 'ident' or nodes.ptr[a].aux not=? int32<overflow='wrap'>(1) {return 0}
-    let l:LRWord=LRWord(nodes.ptr[a].sym)
+# The function literal a local (or captured single-assignment local) is bound to once
+# (`let twice = (x:int64) => x * 2`), or 0; with owner > 0, only a local of that function.
+# O(the owning function's body), on demand.
+local_literal_fn_local=(l0:LRWord owner:LRWord=0):>LRWord=>$unsafe {
+    let l=l0
+    if owner =? 0 {
+        loop depth in [0..8) {
+            if l <=? 0 or l >=? locals.length {return 0}
+            if LRWord(locals.ptr[l].flags) & LF_CAPTURE not=? 0 {
+                let out=local_outer(int64(l))
+                if out <=? 0 {return 0}
+                l=LRWord(out)
+                continue
+            }
+            break
+        }
+    }
+    if l <=? 0 or l >=? locals.length {return 0}
     let f:LRWord=LRWord(locals.ptr[l].owner)
     if owner >? 0 and f not=? owner or f <=? 0 or f >=? fns.length {return 0}
     if LRWord(locals.ptr[l].flags) & (LF_ASSIGNED | LF_BYREF | LF_ADDR | LF_ALIAS | LF_CAPTURE) not=? 0 {return 0}
@@ -93,6 +120,12 @@ local_literal_fn=(a0:LRWord owner:LRWord):>LRWord=>$unsafe {
     loop init not=? 0 and nodes.ptr[init].kind =? 'conv' {init=LRWord(nodes.ptr[init].a)}
     if init =? 0 or nodes.ptr[init].kind not=? 'lambda' {return 0}
     LRWord(nodes.ptr[init].sym)
+}
+local_literal_fn=(a0:LRWord owner:LRWord):>LRWord=>$unsafe {
+    let a=setting_value_target(a0)
+    loop nodes.ptr[a].kind =? 'conv' {a=LRWord(nodes.ptr[a].a)}
+    if nodes.ptr[a].kind not=? 'ident' or nodes.ptr[a].aux not=? int32<overflow='wrap'>(1) {return 0}
+    local_literal_fn_local(LRWord(nodes.ptr[a].sym) owner)
 }
 parallel_direct=(f:LRWord pos:LRWord):>void=>$unsafe {
     if f >? 0 and fns.ptr[f].parallel_api and not in_lib(pos) {
@@ -251,8 +284,17 @@ race_scan=(n0:LRWord f:LRWord who:string captures:bool):>void=>$unsafe {
             # (calling a function value: which one, the compiler cannot tell unless a local of f holds a
             # literal race_scan checks where it is written; the library's are its own,
             # and a callback parameter's are its function's callers' to check, which a task's call demands)
-            else if aux =? 1 and not in_lib(nodes.ptr[n].pos) and not parsafe_vouched(LRWord(nodes.ptr[n].a)) and not race_direct_param(LRWord(nodes.ptr[n].a)) and local_literal_fn(LRWord(nodes.ptr[n].a) f) =? 0 and not (who.startswith("spawn") and parsafe_demand_task(LRWord(nodes.ptr[n].a) n)) {
-                fatal(nodes.ptr[n].pos "{who} runs this code on many threads at once, so the compiler checks it for data races, which it cannot do through a call of a function value it cannot trace to its caller: call a function by name, or take the function as a parameter, so each call's argument is checked");
+            else if aux =? 1 and not in_lib(nodes.ptr[n].pos) {
+                let lit=local_literal_fn(LRWord(nodes.ptr[n].a) 0)
+                if lit >? 0 {
+                    if not race_done.has(lit) {
+                        race_done[lit]=true
+                        race_scan(LRWord(fns.ptr[lit].body) lit who true);
+                    }
+                }
+                else if not parsafe_vouched(LRWord(nodes.ptr[n].a)) and not race_direct_param(LRWord(nodes.ptr[n].a)) and not (who.startswith("spawn") and parsafe_demand_task(LRWord(nodes.ptr[n].a) n)) {
+                    fatal(nodes.ptr[n].pos "{who} runs this code on many threads at once, so the compiler checks it for data races, which it cannot do through a call of a function value it cannot trace to its caller: call a function by name, or take the function as a parameter, so each call's argument is checked");
+                }
             }
             sp=lr_sp; st=lr_stack_p; cap=lr_stack_cap; np=nodes.ptr; nd=np + n
         }

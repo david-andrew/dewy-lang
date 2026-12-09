@@ -7,7 +7,7 @@ from p"deadlock_waits.dewy" import (dl_wait dl_join dl_undecided)
 from p"deadlock_locations.dewy" import (dl_lib dl_resolve dl_receiver dl_subst dl_name dl_line)
 from p"deadlock_summaries.dewy" import (dl_summary dl_drop dl_add_acq dl_add_edge)
 from p"ast.jo" import (nodes kids kids2 kid nkids)
-from p"check.jo" import (fns locals LF_CAPTURE)
+from p"check.jo" import (fns locals LF_ASSIGNED LF_CAPTURE)
 from p"util.jo" import (files pos_file name_of pos_in_lib)
 from p"effect_control.dewy" import effect_name
 from p"lower_helpers.dewy" import value_helper_calls
@@ -121,7 +121,8 @@ dl_fn_arg=(a0:LockWalkWord depth:LockWalkWord=0):>int64=>$unsafe {
     if (nodes.ptr[a].kind =? 'lambda' or nodes.ptr[a].kind =? 'fnref' or nodes.ptr[a].kind =? 'partial') and nodes.ptr[a].sym >? 0 {return LockWalkWord(nodes.ptr[a].sym)}
     if nodes.ptr[a].kind =? 'ident' and nodes.ptr[a].aux =? int32(1) and nodes.ptr[a].sym >? 0 and depth <? 8 {
         let l=LockWalkWord(nodes.ptr[a].sym)
-        if LockWalkWord(locals.ptr[l].flags) & LF_CAPTURE not=? 0 and local_outer(int64(l)) >? 0 {l=LockWalkWord(local_outer(int64(l)))}
+        loop LockWalkWord(locals.ptr[l].flags) & LF_CAPTURE not=? 0 and local_outer(int64(l)) >? 0 {l=LockWalkWord(local_outer(int64(l)))}
+        if LockWalkWord(locals.ptr[l].flags) & LF_ASSIGNED not=? 0 {return 0}
         let d=dl_inits.get(l)
         if d not=? none {return dl_fn_arg(LockWalkWord(nodes.ptr[d].b) depth + 1)}
     }
@@ -167,6 +168,11 @@ dl_call=(n:LockWalkWord @held:array<DlHeld>):>void=>$unsafe {
     if nodes.ptr[n].aux =? 1 or nodes.ptr[n].aux =? 4 {
         dl_walk(LockWalkWord(nodes.ptr[n].a) @held)
         let callee=LockWalkWord(nodes.ptr[n].a)
+        let lit=dl_fn_arg(callee)
+        if lit >? 0 {
+            dl_callee(lit n @held pos)
+            return
+        }
         if nodes.ptr[callee].kind =? 'ident' and nodes.ptr[callee].aux =? int32(1) {
             let i=dl_param_of(LockWalkWord(nodes.ptr[callee].sym))
             if i >=? 0 {

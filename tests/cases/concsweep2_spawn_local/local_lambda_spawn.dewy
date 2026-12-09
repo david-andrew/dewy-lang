@@ -1,0 +1,32 @@
+# modes: native native-release
+# Spawning a single-assignment local lambda (both `spawn run_worker(...)` and `spawn(g) run_worker(...)`) works and is deadlock-checked.
+$runtime_checks
+
+main = () => {
+    let ch = channel<int64>(8)
+    let mu = mutex<int64>(0)
+    let count = atomic<int64>(0)
+    let run_worker = (id:int64 mult:int64):>void | Unsent<int64> => {
+        { let v = @(mu.lock()); v += id * mult }
+        count.add(1);
+        ch.send(id * mult) or_throw
+    }
+    let total:int64 = 0
+    concurrent {
+        spawn {
+            concurrent inner {
+                loop i in 1..3 {
+                    spawn run_worker(i 10)
+                }
+                spawn(inner) run_worker(4 10)
+            }
+            ch.close()
+        }
+        loop item in ch or_throw {
+            total += item
+        }
+    }
+    let final_mu:int64 = 0
+    { let v = @(mu.lock()); final_mu = v }
+    printl"{total} {final_mu} {count.load}"
+}
