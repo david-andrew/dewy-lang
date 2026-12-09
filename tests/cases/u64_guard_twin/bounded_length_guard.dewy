@@ -1,0 +1,49 @@
+# A bounded uint64 compared with a signed length (`n >? data.length - pos`) keeps
+# that relation for its later `as int64`, so `pos + (n as int64)` stays in bounds.
+
+next_byte = (data:array<uint8> @pos:int64<(>=? 0)>):>uint64 => {
+    if pos <? data.length {
+        let b = data[pos]
+        pos += 1
+        return b as uint64
+    }
+    0
+}
+
+from_byte = (data:array<uint8> b:uint8):>int64 => {
+    let pos:int64 = 0
+    let n = b as uint64
+    if n >? data.length - pos return -1
+    let stop = pos + (n as int64)
+    data[pos..stop).length
+}
+
+from_mask = (data:array<uint8> b:uint64):>int64 => {
+    let pos:int64 = 0
+    let n = b & 255
+    if n >? data.length - pos return -1
+    data[pos..pos + (n as int64)).length
+}
+
+from_contract = (data:array<uint8> b:uint64<(<=? 255)> pos:int64<(>=? 0)>):>int64 => {
+    if not (b <=? data.length - pos) return -1
+    data[pos..pos + (b as int64)).length
+}
+
+# Length-prefixed records: each record's length byte, then that many bytes.
+records = (data:array<uint8>):>array<int64> => {
+    let sizes:array<int64> = []
+    let pos:int64 = 0
+    loop pos <? data.length {
+        let n = next_byte(data @pos)
+        if n >? data.length - pos return []
+        let stop = pos + (n as int64)
+        sizes.push(data[pos..stop).length)
+        pos = stop
+    }
+    sizes
+}
+
+printl"{from_byte([1 2 3] 2)} {from_byte([1 2 3] 9)}"
+printl"{from_mask([1 2 3] 258)} {from_contract([1 2 3] 2 1)} {from_contract([1 2 3] 3 1)}"
+printl"{records([2 7 7 0 1 9])} {records([4 1])}"
