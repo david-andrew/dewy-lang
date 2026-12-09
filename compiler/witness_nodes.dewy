@@ -33,6 +33,9 @@ WitnessNodeWord:type=int64<overflow='wrap'>
 # Frozen checked-node symbol/token tags, shared with the Jo reader and twin.
 const WN_LOCAL=1
 const WN_PERCENT=62
+const WN_AMP=63
+const WN_PIPE=64
+const WN_CARET=65
 const WN_SLASH=61
 const WN_PLUS=58
 const WN_MINUS=59
@@ -40,6 +43,7 @@ const WN_STAR=60
 const WN_SHL=67
 const WN_SHR=68
 const WN_STARSTAR=79
+const WN_XOR=82
 
 
 # Input IDs are valid checked nodes. Reacquire arena elements after services;
@@ -152,6 +156,14 @@ wit_text=(e0:WitnessNodeWord depth:WitnessNodeWord=0):>string=>$unsafe {
         if left =? "" or right =? "" {return ""}
         let op=node_op(nodes.ptr[e].op_ext)
         let operator=if op =? int32(WN_SHL) {"<<"} else if op =? int32(WN_SHR) {">>"} else if dewy_at(nodes.ptr[e].pos) {"^"} else {"**"}
+        return "{left} {operator} {right}"
+    }
+    if k =? 'binary' and (node_op(nodes.ptr[e].op_ext) =? int32(WN_AMP) or node_op(nodes.ptr[e].op_ext) =? int32(WN_PIPE) or node_op(nodes.ptr[e].op_ext) =? int32(WN_CARET) or node_op(nodes.ptr[e].op_ext) =? int32(WN_XOR)) {
+        let left=wit_operand(WitnessNodeWord(nodes.ptr[e].a) depth + 1)
+        let right=wit_operand(WitnessNodeWord(nodes.ptr[e].b) depth + 1)
+        if left =? "" or right =? "" {return ""}
+        let op=node_op(nodes.ptr[e].op_ext)
+        let operator=if op =? int32(WN_AMP) {"&"} else if op =? int32(WN_PIPE) {"|"} else if dewy_at(nodes.ptr[e].pos) {"xor"} else {"^"}
         return "{left} {operator} {right}"
     }
     if k =? 'block' and nkids(e) >=? 3 and nkids(e) <=? 10 and nodes.ptr[kid(e 0)].kind =? 'vardecl' and starts_with(name_of(WitnessNodeWord(nodes.ptr[kid(e 0)].name)) "$spread") {
