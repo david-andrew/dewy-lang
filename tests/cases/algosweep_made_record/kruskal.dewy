@@ -1,0 +1,74 @@
+# Union-find with path compression and union by rank; Kruskal's minimum spanning tree.
+
+UnionFind:type = [
+    parent:array<int64>
+    rank:array<int64>
+
+    find = (x:int64):>int64 => {
+        let root = x
+        loop parent[root] not=? root {
+            root = parent[root]
+        }
+        # path compression
+        let cur = x
+        loop parent[cur] not=? root {
+            let next = parent[cur]
+            parent[cur] = root
+            cur = next
+        }
+        root
+    }
+
+    union = (a:int64 b:int64):>bool => {
+        let ra = find(a)
+        let rb = find(b)
+        if ra =? rb return false
+        if rank[ra] <? rank[rb] {
+            parent[ra] = rb
+        } else if rank[ra] >? rank[rb] {
+            parent[rb] = ra
+        } else {
+            parent[rb] = ra
+            rank[ra] += 1
+        }
+        true
+    }
+]
+
+make_union_find = (n:int64):>UnionFind => UnionFind[[loop i in [0..n) i] fill(0 n)]
+
+WEdge:type = [u:int64 v:int64 w:int64]
+
+kruskal = (n:int64 edges:array<WEdge>):>array<WEdge> => {
+    let sorted = edges.sorted(key=(e:WEdge) => e.w)
+    let uf = make_union_find(n)
+    let tree:array<WEdge> = []
+    loop e in sorted {
+        if not (0 <=? e.u <? n and 0 <=? e.v <? n) continue
+        if uf.union(e.u e.v) {
+            tree.push(e)
+            if tree.length =? n - 1 break
+        }
+    }
+    tree
+}
+
+main = () => {
+    let edges = [ \
+        WEdge[0 1 7] WEdge[0 3 5] WEdge[1 2 8] WEdge[1 3 9] WEdge[1 4 7] \
+        WEdge[2 4 5] WEdge[3 4 15] WEdge[3 5 6] WEdge[4 5 8] WEdge[4 6 9] WEdge[5 6 11]
+    ]
+    let mst = kruskal(7 edges)
+    let total = 0
+    loop e in mst {
+        printl("{e.u}-{e.v} {e.w}")
+        total += e.w
+    }
+    printl("total {total}")
+
+    let uf = make_union_find(10)
+    uf.union(1 2);
+    uf.union(3 4);
+    uf.union(2 4);
+    printl("{uf.find(1) =? uf.find(3)} {uf.find(1) =? uf.find(5)}")
+}

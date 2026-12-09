@@ -61,7 +61,7 @@ let fact_guard_seen:bool=false
 let fact_guard_last:array<FactBound>=[]
 let fact_summary_vacuous_at:int64=-1
 # Summarize only a demanded array field or integer tuple slot, over every
-# return. Expected O(1) lookup; at most 32 syntax nodes per callee, 128 transfer visits per field query.
+# return. Expected O(1) lookup; at most 96 syntax nodes per callee, 128 transfer visits per field query.
 fact_constructor_field=(@s:FactState base:SummaryWord selector:SummaryWord v:SummaryWord):>void=>$unsafe {
     let call=fact_terms[base].origin
     let tuple=tkind(fact_type(fact_terms[base].type)) =? 'tuple'
@@ -93,6 +93,19 @@ fact_constructor_field=(@s:FactState base:SummaryWord selector:SummaryWord v:Sum
             let lo=if o.lo >=? 0 and fact_add_fits(o.lo sdelta) {max(b.lo o.lo + sdelta)} else {b.lo}
             let hi=if o.hi <=? fact_length_max() and fact_add_fits(o.hi sdelta) {min(b.hi o.hi + sdelta)} else {b.hi}
             fact_set_bound(@s length FactBound(lo hi))
+        }
+    }
+}
+# The array fields of a record a call made, asked for at the call: a loop or a later call
+# that changes the record keeps only the lengths it already has. O(fields), at most eight.
+fact_constructor_lengths=(@s:FactState result:SummaryWord):>void=>$unsafe {
+    let t=fact_type(fact_terms[result].type)
+    if types.ptr[t].kind not=? 'struct_' or is_nd(t) or is_map_type(t) or fact_pool_type(t) {return}
+    let si=SummaryWord(types.ptr[t].st)
+    loop k in [0..min(SummaryWord(structs.ptr[si].nfields) 8)) {
+        let f=fields.ptr[SummaryWord(structs.ptr[si].fields) + k]
+        if types.ptr[fact_type(SummaryWord(f.type))].kind =? 'array' and s.projections.length + 4 <? FACT_CAP {
+            fact_project(@s result SummaryWord(f.name) false SummaryWord(f.type));
         }
     }
 }
@@ -1026,7 +1039,7 @@ fact_constructor_body=(f:SummaryWord):>bool=>$unsafe {
     if known not=? none {return known}
     let work:array<int64>=[SummaryWord(fns.ptr[f].body)]
     let cursor:SummaryWord=0
-    loop cursor <? work.length and work.length <=? 32 {
+    loop cursor <? work.length and work.length <=? 96 {
         let n=work[cursor]
         cursor += 1
         if n not=? 0 and nodes.ptr[n].kind not=? 'lambda' {
@@ -1037,7 +1050,7 @@ fact_constructor_body=(f:SummaryWord):>bool=>$unsafe {
             fact_slice_push_children(@work n)
         }
     }
-    let small=work.length <=? 32
+    let small=work.length <=? 96
     fact_constructor_bodies[f]=small
     small
 }
