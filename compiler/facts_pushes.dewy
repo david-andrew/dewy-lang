@@ -547,7 +547,19 @@ fact_counted_lengths=(n:PushWord @s:FactState pushes:array<[int64 int64]> count:
             fact_difference(@s count total (-e.lo) n)
         }
         let v=s.bindings[i].value
-        if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(v (-1) false total))}
+        let known=fact_projection_find(s v (-1) false)
+        if known >=? 0 {
+            # (a length the loop's own head related to another's, fact_loop_header: the same one)
+            let length=s.projections[known].value
+            let b=fact_bound(s length)
+            let t=fact_bound(s total)
+            b.lo=max(b.lo t.lo)
+            b.hi=min(b.hi t.hi)
+            fact_set_bound(@s length b)
+            fact_difference(@s length total 0 n)
+            fact_difference(@s total length 0 n)
+        }
+        else if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(v (-1) false total))}
         if fact_projection_find(s v FACT_SELF_INDEX false) <? 0 and s.projections.length <? FACT_CAP {
             let hv=fact_projection_find(s v FACT_ELEMENT_VALUE false)
             let bv=fact_projection_find(s v FACT_ELEMENT_BELOW false)
