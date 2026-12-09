@@ -771,6 +771,17 @@ Pipes call a callable expression: `x |> @f` is `f(x)` and chains left to right
 function is written `@name`, and a function literal or a function-valued binding
 pipes as written. Pipes bind more loosely than `=>` and arithmetic.
 
+A parenthesized group of two or more values, or one that names an argument, is
+the call's arguments: `(a b c) |> f` is `f(a b c)`, and
+`(x base=8) |> as_digits` is `as_digits(x base=8)`, as is
+`as_digits <| (x base=8)`. The group may spread (`(xs... 9) |> f`) and name
+arguments in any order. One value in parentheses stays one value (`(x) |> f` is
+`f(x)`), and a list or array is a single argument (`[1 2 3] |> f`). A group that
+names arguments must be the pipe's whole operand: in `w => (w base=8) |> f` the
+pipe takes the function, so write `w => ((w base=8) |> f)`. Function literals
+take their parameter types from the group's items as from a direct call:
+`(4 2) |> ((a b) => a * 10 + b)`.
+
 Function signatures can bound direct place effects with `reads<place>`,
 `mutates<place>`, and `no_effects`:
 

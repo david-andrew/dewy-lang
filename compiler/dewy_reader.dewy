@@ -8072,7 +8072,7 @@ rd_dc_group=(@reader_ctx:ParserContext @reader_nodes:array<Node> pos:int64):>int
     let opening=reader_ctx.at - 1
     let saved_spread:int64=reader_ctx.reader.dc_spread_depth
     reader_ctx.reader.dc_spread_depth = (int64<overflow='wrap'>(reader_ctx.depth) + 1)
-    let n:int64=rd_dc_expr(@reader_ctx @reader_nodes 0)
+    let n:int64=rd_dc_group_item(@reader_ctx @reader_nodes opening)
     let items:array<int64>=[]
     loop (n not=? 0) and (not rd_dn_accept(@reader_ctx 'rparen')) {
         if rd_dn_peek(@reader_ctx) =? 'semi' {
@@ -8088,7 +8088,7 @@ rd_dc_group=(@reader_ctx:ParserContext @reader_nodes:array<Node> pos:int64):>int
             break
         }
         reader_ctx.reader.dc_spread_depth = (int64<overflow='wrap'>(reader_ctx.depth) + 1)
-        let item:int64=rd_dc_expr(@reader_ctx @reader_nodes 0)
+        let item:int64=rd_dc_group_item(@reader_ctx @reader_nodes opening)
         if (item =? 0) {
             n = 0
         }
@@ -8101,6 +8101,10 @@ rd_dc_group=(@reader_ctx:ParserContext @reader_nodes:array<Node> pos:int64):>int
         return 0
     }
     if (items.length =? 0) {
+        if reader_nodes[n].kind =? 'namedarg' {
+            rd_dc_group_names(@reader_ctx opening n)
+            return n
+        }
         # (`(xs...)`: dw_expr's mistake, should nothing else read it; allowed inside lazy)
         if rd_has_flag(@reader_nodes n NF_SPREAD) and (reader_ctx.reader.dc_in_lazy =? 0) {
             return rd_dc_hint(@reader_ctx reader_nodes[n].pos "spread is supported inside array or record literals and call arguments: `[values... item]`, `[base... field=value]`, `add(pair...)`")
@@ -8110,7 +8114,48 @@ rd_dc_group=(@reader_ctx:ParserContext @reader_nodes:array<Node> pos:int64):>int
     let values:int64=node_mk(@reader_nodes 'tuple' pos)
     reader_nodes[values].aux = int32<overflow='wrap'>(TUPLE_VALUES)
     node_set_list(@reader_nodes @reader_ctx.stores.lists[0] values items);
+    loop item in items {
+        if reader_nodes[item].kind =? 'namedarg' {
+            rd_dc_group_names(@reader_ctx opening values)
+            break
+        }
+    }
     return values
+}
+
+# The group `n` opened at `opening` names arguments: the pipe beside it must take it whole
+# (rd_dc_pipe checks). `f <| (x b=1) |> g` gives it to `g`.
+rd_dc_group_names=(@reader_ctx:ParserContext opening:int64 n:int64):>void=>$unsafe {
+    reader_ctx.reader.dc_piped_group = n
+    if reader_ctx.tokens[reader_ctx.at].symbol =? 'pipe_right' {
+        reader_ctx.reader.dc_piped_at = reader_ctx.at
+    } else {
+        reader_ctx.reader.dc_piped_at = int64<overflow='wrap'>(opening) - 1
+    }
+}
+
+# One item of the group opened at `opening`. A group supplied to a pipe, `(x base=8) |> f` or
+# `f <| (x base=8)`, is the call's arguments (rd_dc_pipe), so it may name some; the closing
+# bracket is looked up only when a `name=` appears. O(group length) then, O(1) otherwise.
+rd_dc_group_item=(@reader_ctx:ParserContext @reader_nodes:array<Node> opening:int64):>int64=>$unsafe {
+    if not rd_dc_named_next(@reader_ctx) or not rd_dc_group_piped(@reader_ctx opening) {
+        return rd_dc_expr(@reader_ctx @reader_nodes 0)
+    }
+    let token:DewyLexeme=reader_ctx.tokens[reader_ctx.at]
+    reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 2)
+    let value:int64=rd_dc_expr(@reader_ctx @reader_nodes 11)
+    if value =? 0 {return 0}
+    let named:int64=node_mk(@reader_nodes 'namedarg' rd_mkpos(reader_ctx.file token.start))
+    reader_nodes[named].name = token.name
+    reader_nodes[named].a = int32<overflow='wrap'>(value)
+    named
+}
+
+# Whether the group opened at `opening` is supplied to a pipe: `f <| (...)` or `(...) |> f`.
+rd_dc_group_piped=(@reader_ctx:ParserContext opening:int64):>bool=>$unsafe {
+    if opening >? 0 and reader_ctx.tokens[int64<overflow='wrap'>(opening) - 1].symbol =? 'pipe_left' {return true}
+    let close:int64=rd_dc_closing(@reader_ctx opening)
+    close >=? 0 and reader_ctx.tokens[int64<overflow='wrap'>(close) + 1].symbol =? 'pipe_right'
 }
 
 # A group followed by `in` introduces a loop binding; otherwise it can be a block or condition.
@@ -11272,11 +11317,14 @@ rd_dc_pattern=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$uns
 
 # `x |> f`, `f <| x` at the operator: the value supplied to the callable (dw_expr's pipes).
 rd_dc_pipe=(@reader_ctx:ParserContext @reader_nodes:array<Node> op:DewyToken left:int64 power:int64 pos:int64):>int64=>$unsafe {
+    let at:int64=reader_ctx.at
+    if op =? 'pipe_right' and not rd_dc_pipe_takes_group(@reader_ctx at left) {return 0}
     reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
     let right:int64=rd_dc_expr(@reader_ctx @reader_nodes (if dn_right_associative(op) power else (int64<overflow='wrap'>(power) + 1)))
     if (right =? 0) {
         return 0
     }
+    if op =? 'pipe_left' and not rd_dc_pipe_takes_group(@reader_ctx at right) {return 0}
     let n:int64=node_mk(@reader_nodes 'call' pos)
     let callee:int64=right
     let supplied:int64=left
@@ -11285,8 +11333,31 @@ rd_dc_pipe=(@reader_ctx:ParserContext @reader_nodes:array<Node> op:DewyToken lef
         supplied = right
     }
     reader_nodes[n].a = int32<overflow='wrap'>(callee)
+    # (`(a b) |> f`, `(x base=8) |> f`: a written group of two or more, or naming one, is the
+    # call's arguments, `f(a b)`; `(x)` is `x`, and a list or array is one argument)
+    let sk:NK=reader_nodes[supplied].kind
+    if sk =? 'namedarg' {
+        node_set_list_1(@reader_nodes @reader_ctx.stores.lists[0] n supplied);
+        return n
+    }
+    if sk =? 'tuple' and reader_nodes[supplied].aux =? int32<overflow='wrap'>(TUPLE_VALUES) {
+        node_set_list(@reader_nodes @reader_ctx.stores.lists[0] n node_kids(@reader_nodes @reader_ctx.stores.lists[0] supplied));
+        return n
+    }
     node_set_list_1(@reader_nodes @reader_ctx.stores.lists[0] n supplied);
     n
+}
+
+# A group naming arguments beside the pipe at `at` must be its whole operand `supplied`:
+# `w => (w base=8) |> f` pipes the function (pipes bind more loosely than `=>`).
+rd_dc_pipe_takes_group=(@reader_ctx:ParserContext at:int64 supplied:int64):>bool=>$unsafe {
+    if reader_ctx.reader.dc_piped_group =? 0 or reader_ctx.reader.dc_piped_at not=? at {return true}
+    let group:int64=reader_ctx.reader.dc_piped_group
+    reader_ctx.reader.dc_piped_group = 0
+    if group =? supplied {return true}
+    let pos:int64=rd_mkpos(reader_ctx.file reader_ctx.tokens[at].start)
+    rd_dc_hint(@reader_ctx pos "a group naming arguments must be the whole side of the pipe, as in `(x base=8) |> f`; here the pipe takes more (pipes bind more loosely than `=>` and arithmetic), so parenthesize the pipe: `w => ((w base=8) |> f)`");
+    false
 }
 
 rd_dc_plain_operand=(@reader_nodes:array<Node> n:int64):>bool=>$unsafe {
