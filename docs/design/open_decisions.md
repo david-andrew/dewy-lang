@@ -2943,9 +2943,11 @@ total_of = (xs:array<int64>):>int64 => {
 
 Your 2026-10-23 rule: a 64-bit counter or accumulator that "grows by a bounded amount per iteration" is assumed not to overflow. The compiler takes any `int64` step as bounded, so two large values from a file wrap around to a wrong total with no error or warning. `sum(xs)` into an `int64` is already a compile error for the same array.
 
-With this, a step needs a real bound: a small constant, a narrower type (`array<int32>`), or a proven range. `count += 1`, `total += xs.length` and `total += x` over `int32`s keep compiling with nothing to prove. An unknown `int64` step becomes a compile error whose help gives the easy way out: drop the annotation (`let total = 0` is an exact `int` and already gives the right total).
+With this, a step needs a real bound: a small constant, a narrower type (`array<int32>`), or a proven range. `count += 1`, `total += xs.length` and `total += x` over `int32`s keep compiling with nothing to prove. An unknown `int64` step becomes a compile error, fixed by making the total an exact `int` (`let total = 0`, and the function's result too if it returns it), or by bounding the values where they're declared (`dx:int8`, `array<0..50>`).
 
-- **Rec:** yes. It matches `sum`, and a silent wrong answer is worse than an error with a one-word fix. **You give up:** `let total:int64 = 0` followed by `total += x` over plain `int64`s compiling as is. **Reversible:** yes. **Not yet measured:** how many existing programs this affects.
+- **Rec:** yes. It matches `sum`, and a silent wrong answer is worse than an error with a short fix. **You give up:** `let total:int64 = 0` followed by `total += x` over plain `int64`s compiling as is. **Reversible:** yes.
+- **Measured:** 57 places stop compiling: 37 of 8,882 test cases, 10 of 190 ladder programs, 4 of 550 site examples, 1 in `examples/`, and 4 in about 920 AoC-style test programs. None of the benchmarks or AoC solutions break. About 15 of the 57 add up real outside data, where the error is deserved. The rest are values that are small in practice but typed plain `int64` (parameters, array elements, fields); 7 of those are function results, a few of which the compiler could work out itself with prover work.
+- **Rejected:** adding a run-time overflow check to these steps. It breaks nothing, but it can stop a program by default, against your no-traps rule.
 
 ---
 
