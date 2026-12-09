@@ -30,7 +30,7 @@ def test_failing_file_still_opens_prompt(compiler, tmp_path):
     (tmp_path / 'bad.dewy').write_text('good = 1\nbad = nope + 1\nmain = () => printl"unreachable"\n')
     ran = prompt(compiler, tmp_path, '1+1\n', 'bad.dewy')
     assert ran.returncode == 0 and ran.stdout.splitlines() == ['2'], ran.stdout + ran.stderr
-    assert "unknown name 'nope'" in ran.stderr and 'unreachable' not in ran.stdout
+    assert "bad.dewy:2:7: error: unknown name 'nope'" in ran.stderr and 'unreachable' not in ran.stdout
 
 
 def test_panic_in_main_still_opens_prompt(compiler, tmp_path):
