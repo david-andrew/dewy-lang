@@ -1,0 +1,19 @@
+# A compute function computes float64 in float64, as the CPU does: 1.0e100 stays finite and
+# 16777217.0 keeps its last bit (in float32 they would be inf and 33554436.0).
+$runtime_checks
+P:type = [buf:GpuBuffer<float64>]
+k = (id:int64 u:P):>void => {
+    if id >=? 0 and id <? u.buf.length { u.buf[id] = u.buf[id] * 2.0 + 0.5 }
+}
+main = ():>void => {
+    let xs:array<float64> = [1.5  16777217.0  1.0e100  -3.25]
+    let b = gpu_buffer(xs)
+    dispatch(compute(@k) 4 P(b))
+    let gs = cpu(b)
+    printl(gs)
+    let same = true
+    loop i in [0..xs.length) {
+        if (gs[i] transmute int64) not=? ((xs[i] * 2.0 + 0.5) transmute int64) { same = false }
+    }
+    printl("as on the CPU: {same}")
+}

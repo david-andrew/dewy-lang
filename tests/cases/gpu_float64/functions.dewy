@@ -1,0 +1,46 @@
+# The float64 math a GPU computes as the CPU does, and conversions between float64 and integers.
+$runtime_checks
+P:type = [a:GpuBuffer<float64> b:GpuBuffer<float64> out:GpuBuffer<float64> ints:GpuBuffer<int32>]
+k = (id:int64 u:P):>void => {
+    if id >=? 0 and id <? 1000 and id <? u.a.length and id <? u.b.length and 10 * id + 9 <? u.out.length and id <? u.ints.length {
+        let x = u.a[id]
+        let y = u.b[id]
+        u.out[10 * id] = min(x y)
+        u.out[10 * id + 1] = max(x y)
+        u.out[10 * id + 2] = abs(x)
+        u.out[10 * id + 3] = floor(x)
+        u.out[10 * id + 4] = ceil(x)
+        u.out[10 * id + 5] = sqrt(abs(y))
+        u.out[10 * id + 6] = clamp(x -1.5 2.5)
+        u.out[10 * id + 7] = -x
+        u.out[10 * id + 8] = float64(int32(id) - 3)
+        u.out[10 * id + 9] = if x <? y {x} else {y / 7.0}
+        u.ints[id] = int32(clamp(x -1.0e9 1.0e9))
+    }
+}
+main = ():>void => {
+    let a:array<float64> = [0.1  -0.0  2.75  -7.25  1.0e300  -2.5  3.0000000000000004  1.0e9]
+    let b:array<float64> = [0.0  0.0  -1.0e-310  2.0  1.0e-300  16777217.0  3.0  -0.5]
+    let n = a.length
+    let out = gpu_buffer<float64>(10 * n)
+    let ints = gpu_buffer<int32>(n)
+    dispatch(compute(@k) n P(gpu_buffer(a) gpu_buffer(b) out ints))
+    let g = cpu(out)
+    let gi = cpu(ints)
+    let same = true
+    loop i in [0..n) {
+        let x = a[i]
+        let y = b[i]
+        let want:array<float64> = [min(x y) max(x y) abs(x) floor(x) ceil(x) sqrt(abs(y)) clamp(x -1.5 2.5) -x float64(int32(i) - 3) (if x <? y {x} else {y / 7.0})]
+        loop j in [0..10) {
+            if (want[j] transmute int64) not=? (g[10 * i + j] transmute int64) {
+                same = false
+                printl("{i} {j}: cpu {want[j]} gpu {g[10 * i + j]}")
+            }
+        }
+        if int32(clamp(x -1.0e9 1.0e9)) not=? gi[i] { same = false }
+    }
+    printl(g)
+    printl(gi)
+    printl("as on the CPU: {same}")
+}

@@ -1,0 +1,20 @@
+# A float64 field of the parameters, and a compute function over a grid.
+$runtime_checks
+P:type = [dst:GpuBuffer<float64> scale:float64]
+k = (id:ivec2 u:P):>void => {
+    if id.x >=? 0 and id.x <? 4 and id.y >=? 0 and id.y <? 3 {
+        let i = int64(id.x) + 4 * int64(id.y)
+        if i <? u.dst.length { u.dst[i] = u.scale * float64(i) + 1.0e-17 }
+    }
+}
+main = ():>void => {
+    let dst = gpu_buffer<float64>(12)
+    dispatch(compute(@k) ivec2(4 3) P(dst 0.1))
+    let g = cpu(dst)
+    printl(g)
+    let same = true
+    loop i in [0..12) {
+        if (g[i] transmute int64) not=? ((0.1 * float64(i) + 1.0e-17) transmute int64) { same = false }
+    }
+    printl("as on the CPU: {same}")
+}

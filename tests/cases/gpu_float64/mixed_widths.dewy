@@ -1,0 +1,36 @@
+# float32 and float64 in one compute function: float32 widens exactly, float64 narrows to the
+# nearest float32 only where the program says so; a float32 compute function then reads what it
+# wrote (on the GPU, or after the run on the CPU where the device has no float64).
+$runtime_checks
+P:type = [a:GpuBuffer<float32> b:GpuBuffer<float64> wide:GpuBuffer<float64> narrow:GpuBuffer<float32> scale:float64]
+k = (id:int64 u:P):>void => {
+    if id >=? 0 and id <? u.a.length and id <? u.b.length and id <? u.wide.length and id <? u.narrow.length {
+        let x:float64 = float64(u.a[id])
+        let y = x * u.b[id] + u.scale
+        u.wide[id] = y
+        u.narrow[id] = float32(y / 3.0)
+    }
+}
+Q:type = [xs:GpuBuffer<float32>]
+twice = (id:int64 u:Q):>void => {
+    if id >=? 0 and id <? u.xs.length { u.xs[id] = u.xs[id] * 2.0 }
+}
+main = ():>void => {
+    let a:array<float32> = [0.1  16777216.0  -2.5  3.0e38]
+    let b:array<float64> = [3.0  1.0000000000000002  1.0e-300  1.0e10]
+    let wide = gpu_buffer<float64>(4)
+    let narrow = gpu_buffer<float32>(4)
+    dispatch(compute(@k) 4 P(gpu_buffer(a) gpu_buffer(b) wide narrow 0.25))
+    dispatch(compute(@twice) 4 Q(narrow))
+    let gw = cpu(wide)
+    let gn = cpu(narrow)
+    printl(gw)
+    printl(gn)
+    let same = true
+    loop i in [0..4) {
+        let y = float64(a[i]) * b[i] + 0.25
+        if (gw[i] transmute int64) not=? (y transmute int64) { same = false }
+        if (gn[i] transmute int32) not=? ((float32(y / 3.0) * 2.0) transmute int32) { same = false }
+    }
+    printl("as on the CPU: {same}")
+}

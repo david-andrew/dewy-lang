@@ -4008,6 +4008,17 @@ at compilation even if execution will use the CPU fallback. Exact rational
 integer division is therefore a CPU-array operation; use floating GPU inputs
 for `./`. Single-precision GPU math can differ slightly from CPU results.
 
+A compute function (`compute(@k)`) computes `float64` in `float64`: a
+`GpuBuffer<float64>` or a `float64` parameter field holds the whole value, and
+`+`, `-`, `*`, `/`, comparisons, `sqrt`, `abs`, `floor`, `ceil`, `fract`, `min`,
+`max`, `clamp` and `sign` give the CPU's answers to the bit. A device without
+`float64` (or one that flushes subnormal numbers to 0, as lavapipe does) runs that
+compute function on the CPU instead, with its buffers brought to CPU memory for
+the run, and so does Metal, which has no `float64`. GPUs have no `float64` `sin`,
+`exp`, `pow` and the like that match the CPU, so those are a compile error in a
+compute function: convert first (`exp(float32(x))`), or compute them on the CPU.
+Graphics shaders compute in `float32`, so `float64` in their memory is an error.
+
 [`terrain_array.dewy`](../examples/terrain_array.dewy) broadcasts two
 axes into a height field using a Dewy function, then compares the downloaded
 field with its CPU reference. Regression checks exercise native/web CPU fallback

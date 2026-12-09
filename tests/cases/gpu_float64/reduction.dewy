@@ -1,0 +1,32 @@
+# A float64 reduction: each invocation adds up a run of values in order, as the CPU does, so the
+# partial sums (and their total) are the CPU's to the last bit.
+$runtime_checks
+P:type = [xs:GpuBuffer<float64> sums:GpuBuffer<float64>]
+part = (id:int64 u:P):>void => {
+    if id <? 0 or id >=? u.sums.length or id >=? 1000 { return }
+    let s:float64 = 0.0
+    loop j in [0..64) {
+        let i = id * 64 + j
+        if i <? u.xs.length { s = s + u.xs[i] }
+    }
+    u.sums[id] = s
+}
+main = ():>void => {
+    let xs:array<float64> = []
+    loop i in [0..4096) { xs.push(float64(i) * 0.1 + 1.0 / float64(i + 1)) }
+    let sums = gpu_buffer<float64>(64)
+    dispatch(compute(@part) 64 P(gpu_buffer(xs) sums))
+    let gs = cpu(sums)
+    let total:float64 = 0.0
+    loop s in gs { total = total + s }
+    let want:float64 = 0.0
+    let same = true
+    loop p in [0..64) {
+        let s:float64 = 0.0
+        loop j in [0..64) { s = s + xs[p * 64 + j] }
+        if (s transmute int64) not=? (gs[p] transmute int64) { same = false }
+        want = want + s
+    }
+    printl("total {total}")
+    printl("as on the CPU: {same and (total transmute int64) =? (want transmute int64)}")
+}
