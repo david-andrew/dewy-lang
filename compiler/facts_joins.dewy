@@ -6,6 +6,7 @@ from p"ast.jo" import (nodes)
 from p"checker_tokens.dewy" import (Tok)
 from p"facts.jo" import (FACT_CAP FACT_CHAR_BOUNDARY FACT_MAP_GROWN FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_TOTAL FACT_MAP_POSITIONS FactBinding FactIndexes FactProjection FactState fact_byte_view_ids fact_empty_index fact_grown_roots fact_implications fact_slice fact_terms)
 from p"facts_values.dewy" import (fact_type fact_pair_key)
+from p"fact_drops.dewy" import (fact_drop_limit)
 from p"facts_compare.dewy" import (fact_add_fits fact_apart_on fact_compare fact_distance fact_distance_ref)
 from p"facts_lengths.dewy" import (fact_difference)
 from p"facts_index_writes.dewy" import (fact_bind fact_constant fact_new fact_rebind)
@@ -1334,6 +1335,7 @@ fact_join_full=(@a:FactState @b:FactState at:JoinWord flags:JoinWord take:bool):
     if a.differences.length >? 0 or b.differences.length >? 0 {
         fj_join_diffs_tail(@s @a @b at renamed ids_match_a ids_match_b a_sorted_hi b_sorted_hi left right merged binding_pairs)
     }
+    if renamed and s.live and nodes.ptr[at].kind not=? 'while_' and nodes.ptr[at].kind not=? 'for_' {fj_join_steps(@s @a @b left right merged)}
     if renamed and s.live and fact_slice.loop_indexes.length >? 0 and s.conditional.length <? 32 {
         let has_ls=(a.conditional.length >? 0 and fj_has_lockstep(@a)) or (b.conditional.length >? 0 and fj_has_lockstep(@b))
         if has_ls or fj_diff_indexed(@s @a @b) {
@@ -1756,6 +1758,72 @@ fj_join_offsets=(@s:FactState @a:FactState @b:FactState left:array<int64> right:
             if fp[k] =? 1 {fact_difference(@s m c d)} else {fact_difference(@s c m d)}
             k += 3
         }
+    }
+}
+# How many values stepped by constants a join relates in pairs.
+const FJ_STEP_CAP:int64=8
+# Values the paths hold at different constants, `n` and `m` at 0 or 1 after
+# `if c { n += 1; m += 1 }`, stay as far apart as on either path: their intervals alone
+# would forget it. A row each way to the first value that moved as far; and, where only
+# one path's values are constants, the rows the other proves (fj_join_half_steps). O(pairs).
+fj_join_steps=(@s:FactState @a:FactState @b:FactState left:array<int64> right:array<int64> merged:array<int64>):>void=>$unsafe {
+    # (merged value, its constant in a, and how far b's is from it)
+    let steps:array<[int64 int64 int64]>=[]
+    # (merged value, the one path's constant, the other's value)
+    let from_a:array<[int64 int64 int64]>=[]
+    let from_b:array<[int64 int64 int64]>=[]
+    loop i in [0..merged.length) {
+        let lv:JoinWord=JoinWord(left.ptr[i])
+        let rv:JoinWord=JoinWord(right.ptr[i])
+        let m:JoinWord=JoinWord(merged.ptr[i])
+        if lv =? rv or m =? lv or m =? rv or fact_slot_ref(@s m) <? 0 {continue}
+        let x=fact_bound_ref(@a lv)
+        let y=fact_bound_ref(@b rv)
+        if x.wide or y.wide or x.lo =? FACT_MIN or y.lo =? FACT_MIN {continue}
+        let x_one=x.lo =? x.hi
+        let y_one=y.lo =? y.hi
+        if not x_one and not y_one {continue}
+        let t:JoinWord=fact_type(JoinWord(fact_terms.ptr[m].type))
+        if t not=? 0 and (tkind(t) not=? 'int_' or t =? T_U64) {continue}
+        if not y_one {
+            if from_a.length <? FJ_STEP_CAP {from_a.push([m x.lo rv])} else {fact_drop_limit()}
+            continue
+        }
+        if not x_one {
+            if from_b.length <? FJ_STEP_CAP {from_b.push([m y.lo lv])} else {fact_drop_limit()}
+            continue
+        }
+        if x.lo =? y.lo or not fact_add_fits(y.lo (-x.lo)) {continue}
+        let moved:JoinWord=JoinWord(y.lo) - x.lo
+        let related=false
+        loop j in [0..steps.length) {
+            if steps[j][2] not=? moved or not fact_add_fits(x.lo (-steps[j][1])) {continue}
+            let apart:JoinWord=JoinWord(x.lo) - steps[j][1]
+            if apart =? FACT_MIN {continue}
+            fact_difference(@s m steps[j][0] apart)
+            fact_difference(@s steps[j][0] m (-apart))
+            related=true
+            break
+        }
+        if not related {
+            if steps.length >=? FJ_STEP_CAP {fact_drop_limit(); return}
+            steps.push([m x.lo moved])
+        }
+    }
+    if from_a.length >? 1 {fj_join_half_steps(@s @b from_a)}
+    if from_b.length >? 1 {fj_join_half_steps(@s @a from_b)}
+}
+# Each value against the one before it: one path's constants say how far apart they are
+# there, and other, the path with neither, proves the same or not. O(values x a distance).
+fj_join_half_steps=(@s:FactState @other:FactState values:array<[int64 int64 int64]>):>void=>$unsafe {
+    loop i in [1..values.length) {
+        let p=values[i - 1]
+        let q=values[i]
+        if not fact_add_fits(p[1] (-q[1])) {continue}
+        let apart:JoinWord=JoinWord(p[1]) - q[1]
+        if apart =? FACT_MIN {continue}
+        if fact_distance_ref(@other p[2] q[2] apart) {fact_difference(@s p[0] q[0] apart)}
+        if fact_distance_ref(@other q[2] p[2] (-apart)) {fact_difference(@s q[0] p[0] (-apart))}
     }
 }
 # v as a common value plus a constant: `x + 2` is [x 2], `x - 1` [x -1],

@@ -1352,11 +1352,27 @@ fact_iteration_body=(n:PushWord header:FactState range:bool base:PushWord lo:Pus
 # from it does too. Counted sums bound every head. Demanded by fact_iterates;
 # unsettled or exhausted, the caller havocs instead. O(rounds x body), within
 # the nest's shared speculation budget.
+# Whether loop n pushes to two or more arrays: iterating its header keeps the lengths of
+# arrays pushed together equal (fact_loop_header's lockstep), on whichever passes they are.
+# Only where an index is to be proven; O(body).
+fact_lockstep_pushes=(n:PushWord):>bool=>$unsafe {
+    if fact_slice.index_demands.length =? 0 {return false}
+    let body=PushWord(nodes.ptr[n].b)
+    let pushed:array<int64>=[]
+    fact_push_candidates(body @pushed)
+    if pushed.length <? 2 {return false}
+    let some:PushWord=0
+    loop l in pushed {
+        if tkind(fact_type(PushWord(locals.ptr[l].type))) =? 'array' and locals.ptr[l].pos <? nodes.ptr[n].pos {some += 1}
+    }
+    some >=? 2
+}
 # Whether a range or array loop modifies >=2 active outer scalars by plain
 # replacement with a sentinel constant at entry (or an incoming implication),
 # so iterating its header can discover lockstep implications (`br = -1; bc = -1`).
 # Demand-only: O(carried assigns), cached per loop.
 fact_lockstep_iterates=(n:PushWord s:FactState):>bool=>$unsafe {
+    if fact_lockstep_pushes(n) {return true}
     if fact_slice.loop_indexes.length =? 0 {return false}
     let seen:array<int64>=[]
     let has_sentinel=s.conditional.length >? 0
