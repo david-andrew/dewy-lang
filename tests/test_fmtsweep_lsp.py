@@ -1,5 +1,5 @@
 """Format-sweep diagnostic checks in the LSP server."""
-# Covers compiler/witness_nodes.dewy, compiler/witness_ops.dewy, compiler/checks_cast_hooks.dewy.
+# Covers compiler/witness_nodes.dewy, compiler/witness_ops.dewy, compiler/checks_cast_hooks.dewy, compiler/habit_warnings.dewy.
 from tests.test_core_editor_features import Client, compiler_path
 from tests.test_core_editor_diagnostic_help import messages
 import pytest
@@ -44,3 +44,14 @@ def test_transmute_help_does_not_suggest_same_type(client, tmp_path):
     text = '\n'.join(found)
     assert 'let w:int64 = ...`, then `w transmute uint64`' in text, found
     assert 'let w:uint64 = ...`, then `w transmute uint64`' not in text, found
+
+
+def test_as_after_comparison_warns_in_lsp(client, tmp_path):
+    src = (
+        'check = (a:uint64 b:int64):>uint64 => a >? b as uint64\n'
+        'main = () => printl(check(5 3))\n'
+    )
+    found = messages(client, tmp_path, src, later=True)
+    text = '\n'.join(found)
+    assert '`as` binds looser than `>?`' in text, found
+    assert 'write `a >? (b as uint64)`' in text, found
