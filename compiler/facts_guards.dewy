@@ -20,7 +20,7 @@ from p"pcheck.jo" import pc_missing
 from p"refinement_types.dewy" import (FactBound)
 from p"set_type_queries.dewy" import (is_dewy_set_type)
 from p"types.jo" import (T_NEVER T_STR T_U64 is_int is_union telem tkind union_members)
-from p"util.jo" import (pos_in_lib)
+from p"util.jo" import (name_of pos_in_lib)
 
 # Facts that cross a call boundary: a guard callee's facts about its arguments,
 # and a returned union's, optional's, or sized value's bounds. Enabled on demand
@@ -187,6 +187,11 @@ fact_init_index=():>void=>$unsafe {
         }
     }
 }
+fact_init_protocol=(name:GuardWord):>bool=>$unsafe {
+    let text=name_of(name)
+    let bytes=text as array<uint8>
+    bytes.length >? 2 and bytes[0] =? b'_' and bytes[1] =? b'_' or text =? "hash" or text =? "length" or text =? "next"
+}
 # The library's own calls are followed only where a library binding is asked about (library):
 # its modules' statements run before the program's, and reach none of the program's functions.
 fact_init_call_order=(library:bool=false):>void=>$unsafe {
@@ -204,6 +209,11 @@ fact_init_call_order=(library:bool=false):>void=>$unsafe {
         loop f in [1..fns.length) {
             if ownership_hooks.has(GuardWord(fns.ptr[f].decl)) {fact_init_reach(f 0 library)}
         }
+    }
+    # (a protocol's function runs where no call names it: `hash` for a dictionary literal)
+    loop f in [1..fns.length) {
+        let d=GuardWord(fns.ptr[f].decl)
+        if d not=? 0 and fact_init_protocol(GuardWord(nodes.ptr[d].name)) and not pos_in_lib(nodes.ptr[d].pos) {fact_init_reach(f 0 library)}
     }
     let at:GuardWord=0
     loop f in init_fns {
