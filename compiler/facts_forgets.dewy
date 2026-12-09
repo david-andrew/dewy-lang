@@ -13,7 +13,9 @@ from p"checks_thin.dewy" import (library_exit_call readonly_global)
 from p"effect_classifiers.dewy" import (effect_library_class)
 from p"effect_control.dewy" import (effects_demand)
 from p"effect_scan.dewy" import (effect_seen_bump)
-from p"facts_guards.dewy" import (fact_call_facts_on fact_summary_pool)
+from p"effect_sites.dewy" import (effect_scalar_sites)
+from p"checker_state.dewy" import (local_outer)
+from p"facts_guards.dewy" import (fact_call_facts_on fact_summary_cap_assumed fact_summary_cap_lengths fact_summary_pool)
 from p"effect_costs.dewy" import (effect_method_borrows effect_signature_opaque)
 from p"effect_lattice.dewy" import (place_base)
 from p"effect_types.dewy" import (EffectEvent PlaceIdentity)
@@ -114,17 +116,74 @@ fact_dewy_local=(l:ForgetWord):>bool=>$unsafe {
     if fns.ptr[f].decl =? 0 {return fns.ptr[f].kind =? FK_INIT and files[ForgetWord(modules[ForgetWord(fns.ptr[f].mod)].file)].is_dewy}
     files[pos_file(nodes.ptr[ForgetWord(fns.ptr[f].decl)].pos)].is_dewy
 }
-# Distinct `@` parameters of one Dewy function are disjoint storage: each call
-# passes them places the mutable-argument check proves apart (provisional).
+# Unwrap shared-reference captures to the outer local holding the cell. O(capture depth).
+fact_share_root=(l0:ForgetWord):>ForgetWord=>$unsafe {
+    let r=l0
+    loop r >? 0 and r <? locals.length and ForgetWord(locals.ptr[r].flags) & LF_CAPTURE not=? 0 and ForgetWord(locals.ptr[r].flags) & LF_VALUECAP =? 0 {
+        let out=ForgetWord(local_outer(int64(r)))
+        if out <=? 0 or out =? r {break}
+        r=out
+    }
+    r
+}
+# A Dewy local owning its own storage slot (neither an alias, a mutable
+# parameter, nor raw-pointer exposed). Distinct slots never alias. O(1).
+fact_own_storage=(r:ForgetWord):>bool=>$unsafe {
+    if r <=? 0 or r >=? locals.length or not fact_dewy_local(r) {return false}
+    let fl=ForgetWord(locals.ptr[r].flags)
+    if fl & (LF_MUTPARAM | LF_ALIAS | LF_BYREF | LF_EXPOSED | LF_ELEMALIAS | LF_SOAELEM | LF_OWNERBORROW | LF_PARTBORROW) not=? 0 {return false}
+    fl & LF_CAPTURE =? 0 or fl & LF_VALUECAP not=? 0
+}
+# Direct or resolved single-assignment local closure callee of call n, or 0. O(1).
+fact_resolved_callee=(n:ForgetWord):>ForgetWord=>$unsafe {
+    let aux=ForgetWord(nodes.ptr[n].aux)
+    if aux =? 0 and nodes.ptr[n].sym >? 0 {return ForgetWord(nodes.ptr[n].sym)}
+    if aux not=? 1 {return 0}
+    let ca=ForgetWord(nodes.ptr[n].a)
+    loop ca >? 0 and nodes.ptr[ca].kind =? 'conv' {ca=ForgetWord(nodes.ptr[ca].a)}
+    if ca <=? 0 {return 0}
+    if nodes.ptr[ca].kind =? 'fnref' and nodes.ptr[ca].aux =? int32<overflow='wrap'>(16) and nodes.ptr[ca].sym >? 0 {
+        return ForgetWord(nodes.ptr[ca].sym)
+    }
+    if nodes.ptr[ca].kind =? 'ident' and nodes.ptr[ca].aux =? int32<overflow='wrap'>(1) {
+        let l=ForgetWord(nodes.ptr[ca].sym)
+        if l >? 0 and l <? locals.length {
+            let r=fact_share_root(l)
+            if r >? 0 and r <? locals.length and ForgetWord(locals.ptr[r].flags) & (LF_ASSIGNED | LF_MUTPARAM | LF_ADDR | LF_EXPOSED | LF_SHARED) =? 0 {
+                let init:ForgetWord=if ForgetWord(locals.ptr[r].flags) & LF_CONST not=? 0 {ForgetWord(locals.ptr[r].const_init)} else {0}
+                if init =? 0 {
+                    let writes=effect_scalar_sites(r)
+                    if writes.length =? 1 and nodes.ptr[writes[0]].kind =? 'vardecl' {init=ForgetWord(nodes.ptr[writes[0]].b)}
+                }
+                loop init >? 0 and (nodes.ptr[init].kind =? 'conv' or nodes.ptr[init].kind =? 'fnref' and nodes.ptr[init].aux =? int32<overflow='wrap'>(2)) {init=ForgetWord(nodes.ptr[init].a)}
+                if init >? 0 and nodes.ptr[init].kind =? 'lambda' and not has_flag(init NF_GENERIC) and nodes.ptr[init].sym >? 0 {
+                    return ForgetWord(nodes.ptr[init].sym)
+                }
+            }
+        }
+    }
+    0
+}
+# Distinct `@` parameters of one Dewy function, and distinct own-storage Dewy
+# locals (including distinct `$capture @` cells), are disjoint storage.
 fact_disjoint=(p:PlaceIdentity q:PlaceIdentity):>bool=>$unsafe {
     # (a written local only lent to calls is its own storage: fact_own_local)
     if fact_own_local(p) and not (q.root =? p.root and q.declaration =? p.declaration) {return true}
     # (two globals are two storages: neither is ever a place of the other)
     if p.root =? 'global' and q.root =? 'global' {return p.declaration not=? q.declaration and p.declaration >? 0 and q.declaration >? 0}
+    if p.root =? 'local' and q.root =? 'global' {return q.declaration >? 0 and not globals.ptr[q.declaration].exposed and fact_own_storage(fact_share_root(p.declaration))}
+    if p.root =? 'global' and q.root =? 'local' {return p.declaration >? 0 and not globals.ptr[p.declaration].exposed and fact_own_storage(fact_share_root(q.declaration))}
     if p.root not=? 'local' or q.root not=? 'local' or p.declaration =? q.declaration or p.declaration =? 0 or q.declaration =? 0 {return false}
-    let a=p.declaration
-    let b=q.declaration
-    if locals.ptr[a].owner not=? locals.ptr[b].owner or ForgetWord(locals.ptr[a].flags) & LF_MUTPARAM =? 0 or ForgetWord(locals.ptr[b].flags) & LF_MUTPARAM =? 0 {return false}
+    let a=fact_share_root(p.declaration)
+    let b=fact_share_root(q.declaration)
+    if a =? b or a <=? 0 or b <=? 0 {return false}
+    let own_a=fact_own_storage(a)
+    let own_b=fact_own_storage(b)
+    if own_a and own_b {return true}
+    if locals.ptr[a].owner not=? locals.ptr[b].owner {return false}
+    let mut_a=ForgetWord(locals.ptr[a].flags) & LF_MUTPARAM not=? 0
+    let mut_b=ForgetWord(locals.ptr[b].flags) & LF_MUTPARAM not=? 0
+    if not ((mut_a and mut_b) or (mut_a and own_b and ForgetWord(locals.ptr[b].flags) & LF_PARAM =? 0) or (mut_b and own_a and ForgetWord(locals.ptr[a].flags) & LF_PARAM =? 0)) {return false}
     let f=ForgetWord(locals.ptr[a].owner)
     f >? 0 and f <? fns.length and fns.ptr[f].decl not=? 0 and files[pos_file(nodes.ptr[ForgetWord(fns.ptr[f].decl)].pos)].is_dewy
 }
@@ -252,11 +311,31 @@ fact_ends_path=(n:ForgetWord):>bool=>$unsafe {
 fact_path_call_effects=(n:ForgetWord @s:FactState entry:array<int64>=[]):>void=>$unsafe {
     if fact_ends_path(n) {effects_demand(0 true); return}
     let lengths:array<[int64 int64 int64]>=[]
+    let cap_lengths:array<[int64 int64 int64 int64]>=[]
     let shapes:array<[int64 int64 int64 int64]>=[]
     let record_lengths:array<[int64 int64 int64 int64]>=[]
     let map_places:array<[int64 int64 int64]>=[]
     let map_keys:array<array<int64>>=[]
     let map_meta:array<[int64 int64 int64]>=[]
+    let cf_resolved=fact_resolved_callee(n)
+    if cf_resolved >? 0 and cf_resolved <? fns.length and fns.ptr[cf_resolved].caps.length >? 0 {
+        let nc=ForgetWord(fns.ptr[cf_resolved].caps.length)
+        loop ci in [0..nc) {
+            let inn=ForgetWord(fns.ptr[cf_resolved].caps.ptr[ci].inner)
+            if ForgetWord(locals.ptr[inn].flags) & LF_VALUECAP not=? 0 or tkind(fact_type(ForgetWord(locals.ptr[inn].type))) not=? 'array' {continue}
+            let root=fact_share_root(inn)
+            if root <=? 0 {continue}
+            loop bi in [0..s.bindings.length) {
+                let bp=s.bindings.ptr[bi].place
+                if bp.root not=? 'local' or bp.declaration <=? 0 {continue}
+                if fact_share_root(bp.declaration) not=? root {continue}
+                let bv=s.bindings.ptr[bi].value
+                let lp=fact_projection_find(s bv (-1) false)
+                if lp >=? 0 {cap_lengths.push([ci bp.declaration s.projections[lp].value bv])}
+                break
+            }
+        }
+    }
     if nodes.ptr[n].aux =? 0 and nodes.ptr[n].sym >? 0 and checked_call_mutmask(n) not=? 0 {
         let f=ForgetWord(nodes.ptr[n].sym)
         let track_maps=fact_call_facts_on and not fact_fn_in_lib(f) and (fact_policy =? 'RequireStatic' or fact_query or fact_probe_on)
@@ -367,7 +446,7 @@ fact_path_call_effects=(n:ForgetWord @s:FactState entry:array<int64>=[]):>void=>
             }
         }
     }
-    if lengths.length =? 0 and shapes.length =? 0 and record_lengths.length =? 0 and map_places.length =? 0 {return}
+    if lengths.length =? 0 and cap_lengths.length =? 0 and shapes.length =? 0 and record_lengths.length =? 0 and map_places.length =? 0 {return}
     # Only demand the callee's body summary when fact_call_effects actually
     # replaced or invalidated at least one tracked length, shape or map place.
     let need_summary=false
@@ -379,6 +458,12 @@ fact_path_call_effects=(n:ForgetWord @s:FactState entry:array<int64>=[]):>void=>
         loop pair in lengths {
             let v=fact_summary_actual(n pair[0] @s true)
             if v not=? pair[2] {need_summary=true; break}
+        }
+    }
+    if not need_summary {
+        loop cl in cap_lengths {
+            let bi=fact_binding(s PlaceIdentity('local' ForgetWord(locals.ptr[cl[1]].owner) cl[1]))
+            if bi <? 0 or s.bindings[bi].value not=? cl[3] {need_summary=true; break}
         }
     }
     if not need_summary {
@@ -398,18 +483,20 @@ fact_path_call_effects=(n:ForgetWord @s:FactState entry:array<int64>=[]):>void=>
     let sidx:ForgetWord=0
     let keep_one=false
     let assumed_len=false
+    let assumed_cap=false
     let shape_mask:ForgetWord=0
-    if shapes.length >? 0 {effects_demand(ForgetWord(nodes.ptr[n].sym) true);}
+    if shapes.length >? 0 and cf_resolved >? 0 {effects_demand(cf_resolved true);}
     # (a library function marked `@keeps_length`, such as std/thread.jo's `parallel_update(@xs f)`:
     # it stores f's results in place, so xs keeps its length; f cannot reach xs, which the call borrows)
     if lengths.length >? 0 and lengths[0][0] =? 0 and fact_keeps_length_call(n) {keep_one=true}
-    else if ForgetWord(nodes.ptr[n].sym) =? fact_summary_owner and fact_summary_assumed.length >? 0 {
+    else if cf_resolved >? 0 and cf_resolved =? fact_summary_owner and (fact_summary_assumed.length >? 0 or fact_summary_cap_assumed.length >? 0) {
         fact_summary_used=true
-        assumed_len=true
+        assumed_len=fact_summary_assumed.length >? 0
+        assumed_cap=fact_summary_cap_assumed.length >? 0
     }
-    else {
-        sidx=fact_summary_idx(ForgetWord(nodes.ptr[n].sym) true)
-        if shapes.length >? 0 and fact_shape_summaries.length >? 0 {shape_mask=fact_shape_summaries.get(ForgetWord(nodes.ptr[n].sym)) ?? 0}
+    else if cf_resolved >? 0 {
+        sidx=fact_summary_idx(cf_resolved true)
+        if shapes.length >? 0 and fact_shape_summaries.length >? 0 {shape_mask=fact_shape_summaries.get(cf_resolved) ?? 0}
     }
     # Only an already demanded shape requests the bounded body summary. On
     # every returning path it must preserve both immutable identities; an
@@ -458,6 +545,42 @@ fact_path_call_effects=(n:ForgetWord @s:FactState entry:array<int64>=[]):>void=>
         let old=fact_bound(s pair[1])
         let high=if mode_i =? 1 {min(b.hi old.hi)} else {b.hi}
         fact_set_bound(@s after FactBound(max(b.lo old.lo) high))
+    }
+    if cap_lengths.length >? 0 {
+        let cap_modes:array<int64>=if assumed_cap {fact_summary_cap_assumed} else if sidx >? 0 and fact_summary_cap_lengths.length >? 0 {fact_summary_cap_lengths.get(sidx) ?? []} else {[]}
+        loop cl in cap_lengths {
+            let ci=cl[0]
+            if ci >=? cap_modes.length {continue}
+            let mode_i:ForgetWord=ForgetWord(cap_modes[ci])
+            if mode_i =? 0 {continue}
+            let bi=fact_binding(s PlaceIdentity('local' ForgetWord(locals.ptr[cl[1]].owner) cl[1]))
+            if bi <? 0 {continue}
+            let v=s.bindings[bi].value
+            if v =? 0 or v =? cl[3] {continue}
+            if mode_i =? 1 and s.projections.length <? FACT_CAP {
+                fact_add_projection(@s FactProjection(v (-1) false cl[2]))
+                continue
+            }
+            if mode_i >=? 3 and not fact_changing() {
+                let d:ForgetWord=mode_i - 2
+                let after=fact_project(@s v (-1) false T_INT)
+                fact_difference(@s after cl[2] d n)
+                fact_difference(@s cl[2] after (-d) n)
+                let b=fact_bound(s after)
+                let old=fact_bound(s cl[2])
+                let lo=if not old.wide and old.lo >=? 0 and fact_add_fits(old.lo d) {max(b.lo old.lo + d)} else {max(b.lo old.lo)}
+                let hi=if not old.wide and old.hi <=? fact_length_max() and fact_add_fits(old.hi d) {min(b.hi old.hi + d)} else {b.hi}
+                fact_set_bound(@s after FactBound(lo hi))
+                continue
+            }
+            let after=fact_project(@s v (-1) false T_INT)
+            fact_difference(@s cl[2] after 0 n)
+            if mode_i =? 1 {fact_difference(@s after cl[2] 0 n)}
+            let b=fact_bound(s after)
+            let old=fact_bound(s cl[2])
+            let high=if mode_i =? 1 {min(b.hi old.hi)} else {b.hi}
+            fact_set_bound(@s after FactBound(max(b.lo old.lo) high))
+        }
     }
     # Record fields reuse exact lengths or carry the old length as a lower bound.
     # Sibling array fields of the same record that started equal and moved by the

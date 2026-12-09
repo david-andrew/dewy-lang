@@ -14,7 +14,8 @@ from p"exact.jo" import (exact_demands exact_marks exact_proof_demands)
 from p"exact_marks.dewy" import (exact_has_node exact_has_store)
 from p"expr.jo" import (CV IN)
 from p"checks_thin_expr.dewy" import (oversized_literal)
-from p"facts.jo" import (FACT_ACTIVE FACT_CAP FACT_ELEMENT_BELOW FACT_ELEMENT_COPY FACT_ELEMENT_LENGTH FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_VALUE FACT_MEMBER FACT_ROW_ELEMENTS FACT_ROW_SOURCE FACT_SELF_INDEX FactLoop FactProjection FactPushes FactState fact_carried_cache fact_comprehensions fact_hull_owner fact_loop_exhausted fact_owner fact_push_frames fact_pushed_rows_cache fact_slice fact_speculating fact_summary_owner fact_terms)
+from p"facts.jo" import (FACT_ACTIVE FACT_CAP FACT_ELEMENT_BELOW FACT_ELEMENT_COPY FACT_ELEMENT_LENGTH FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_VALUE FACT_MEMBER FACT_ROW_ELEMENTS FACT_ROW_SOURCE FACT_SELF_INDEX FactLoop FactProjection FactPushes FactState fact_carried_cache fact_comprehensions fact_hull_owner fact_loop_exhausted fact_owner fact_push_frames fact_pushed_rows_cache fact_slice fact_speculating fact_summary_assumed fact_summary_owner fact_terms)
+from p"facts_guards.dewy" import (fact_summary_cap_assumed fact_summary_iterating)
 from p"facts_slice_prep.dewy" import (fact_slice_flags)
 from p"facts_values.dewy" import (fact_domain fact_scalar fact_type fact_place fact_project)
 from p"facts_compare.dewy" import (fact_assume fact_compare fact_distance fact_shortest fact_add_fits)
@@ -1242,11 +1243,59 @@ fact_lockstep_iterates=(n:PushWord s:FactState):>bool=>$unsafe {
     }
     false
 }
+# During a length-preservation summary, iterate a counted loop whose body both
+# pushes and pops the same array local so balanced push/pop keeps entry length.
+# Demand-only; O(body <= 128 nodes).
+fact_balanced_push_pop_loop=(n:PushWord):>bool=>$unsafe {
+    if fact_summary_owner =? 0 or (fact_summary_assumed.length =? 0 and fact_summary_cap_assumed.length =? 0) {return false}
+    let body=PushWord(nodes.ptr[n].b)
+    if body <=? 0 {return false}
+    let pushed:array<int64>=[]
+    let popped:array<int64>=[]
+    let work:array<int64>=[body]
+    let steps:PushWord=0
+    loop work.length >? 0 and steps <? 128 {
+        steps += 1
+        let e=work.pop()
+        if e <=? 0 {continue}
+        let k=nodes.ptr[e].kind
+        if k =? 'lambda' or k =? 'lazy_' {continue}
+        if k =? 'intrinsic' and nkids(e) >? 0 {
+            let id=nodes.ptr[e].aux as IN
+            if id =? IN.push or id =? IN.insert or id =? IN.pop or id =? IN.remove {
+                let r=kid(e 0)
+                loop r >? 0 and (nodes.ptr[r].kind =? 'addr' or nodes.ptr[r].kind =? 'conv') {r=PushWord(nodes.ptr[r].a)}
+                if r >? 0 and nodes.ptr[r].kind =? 'ident' and nodes.ptr[r].aux =? int32(1) {
+                    let l=PushWord(nodes.ptr[r].sym)
+                    if id =? IN.push or id =? IN.insert {
+                        if popped.contains(l) {return true}
+                        if not pushed.contains(l) {pushed.push(l)}
+                    } else {
+                        if pushed.contains(l) {return true}
+                        if not popped.contains(l) {popped.push(l)}
+                    }
+                }
+            }
+        }
+        let mask=isolation_children(k)
+        if mask <=? 0 {continue}
+        if mask & 1 not=? 0 {work.push(PushWord(nodes.ptr[e].a))}
+        if mask & 2 not=? 0 {work.push(PushWord(nodes.ptr[e].b))}
+        if mask & 4 not=? 0 {work.push(PushWord(nodes.ptr[e].c))}
+        if mask & 16 not=? 0 {
+            loop i in [0..nkids(e)) {work.push(kid(e i))}
+        }
+    }
+    false
+}
 fact_iterate=(n:PushWord @s:FactState range:bool base:PushWord lo:PushWord hi:PushWord pushes:array<[int64 int64]> sums:array<[int64 FactBound]>):>bool=>$unsafe {
-    if fact_loop_exhausted or (not fact_iterates(n sums) and not fact_lockstep_iterates(n s)) {return false}
+    let sum_balanced=not fact_loop_exhausted and fact_balanced_push_pop_loop(n)
+    if fact_loop_exhausted or (not sum_balanced and not fact_iterates(n sums) and not fact_lockstep_iterates(n s)) {return false}
     # (a summary run that skips the body has no backedge to iterate)
-    if fact_summary_owner not=? 0 and not fact_may_return(PushWord(nodes.ptr[n].b)) {return false}
+    if fact_summary_owner not=? 0 and not sum_balanced and not fact_may_return(PushWord(nodes.ptr[n].b)) {return false}
     let outer=fact_speculating
+    let prev_sum_iter=fact_summary_iterating
+    if sum_balanced {fact_summary_iterating=true}
     let entry=s
     let header=s
     let settled=false
@@ -1271,6 +1320,7 @@ fact_iterate=(n:PushWord @s:FactState range:bool base:PushWord lo:PushWord hi:Pu
         edges=FactLoop()
         fact_counted_bounds(@header sums)
     }
+    fact_summary_iterating=prev_sum_iter
     fact_speculating=outer
     if not settled or fact_loop_exhausted {return false}
     # A place the loop's syntactic changes leave alone keeps its entry value

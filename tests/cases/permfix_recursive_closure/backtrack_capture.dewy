@@ -1,0 +1,41 @@
+# Recursive local closure with $capture @out, @work, @picked preserves
+# work.length (no resize) and picked.length (balanced push/pop) across
+# recursive calls and back to the enclosing caller.
+arrangements = <T>(xs:array<T> k:int64):>array<array<T>> => {
+    let out:array<array<T>> = []
+    let work = xs.copy
+    let picked:array<T> = []
+    go = ($capture @out $capture @work $capture @picked pos:int64<(>=? 0)>):>void => {
+        if pos =? k { out.push(picked.copy) return }
+        loop j in pos..work.length-1 {
+            work.swap(pos j)
+            picked.push(work[pos])
+            go(pos + 1)
+            picked.pop();
+            work.swap(pos j)
+        }
+    }
+    go(0)
+    if xs.length >? 0 and work.length =? xs.length {
+        # work.length survives go(0) in the enclosing caller too
+        let _ = work[0]
+    }
+    return out
+}
+
+main = () => {
+    let orders = arrangements([1 2 3 4] 3)
+    printl(orders.length)
+    let work = [10 20 30]
+    let out:array<int> = []
+    step = ($capture @out $capture @work pos:int64<(>=? 0)>):>void => {
+        if pos >=? work.length { return }
+        out.push(work[pos])
+        work.swap(pos work.length - 1)
+        step(pos + 1)
+        work.swap(pos work.length - 1)
+    }
+    step(0)
+    # work.length is preserved across step(0) without re-checking
+    printl(work[0] + work[1] + work[2] + out.length)
+}

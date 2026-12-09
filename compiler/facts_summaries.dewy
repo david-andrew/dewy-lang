@@ -5,7 +5,7 @@ from p"checked_expression_nodes.dewy" import (mk_ident_local)
 
 from p"ast.jo" import (NF_EXTERN has_flag kid lists nkids nodes)
 from p"isolation_ops.dewy" import (iso_child_p)
-from p"check.jo" import (FK_INIT LF_ADDR LF_ASSIGNED LF_EXPOSED LF_MUTPARAM LF_SHARED export_fns fns globals locals)
+from p"check.jo" import (FK_INIT LF_ADDR LF_ASSIGNED LF_EXPOSED LF_MUTPARAM LF_SHARED LF_VALUECAP export_fns fns globals locals)
 from p"node_store.dewy" import (node_aux2)
 from p"effect_types.dewy" import (PlaceIdentity)
 from p"effects.jo" import (effect_unavailable)
@@ -45,7 +45,7 @@ from p"types.jo" import (T_BOOL T_INT T_MATH_INT T_U64 T_VOID fields is_int is_u
 from p"error_ops.dewy" import (exception_member)
 from p"refine_metadata.dewy" import (ref_intern representation_type)
 from p"facts_membership.dewy" import (mem_last_restore mem_last_save)
-from p"facts_guards.dewy" import (fact_call_budget fact_call_facts_on fact_call_summaries fact_call_summary_idx_map fact_guard_cached fact_guard_callee fact_guard_drop fact_guard_member fact_guard_sized fact_guard_store fact_guard_type fact_summary_guarding fact_summary_idx_map fact_summary_pool)
+from p"facts_guards.dewy" import (fact_call_budget fact_call_facts_on fact_call_summaries fact_call_summary_idx_map fact_guard_cached fact_guard_callee fact_guard_drop fact_guard_member fact_guard_sized fact_guard_store fact_guard_type fact_summary_cap_acc fact_summary_cap_assumed fact_summary_cap_entry fact_summary_cap_lengths fact_summary_cap_seen fact_summary_guarding fact_summary_idx_map fact_summary_pool)
 from p"facts_preconds.dewy" import (fact_precond_assume_entry fact_preconds)
 from p"facts_record_invs.dewy" import (fact_rec_inv_active fact_rec_inv_assume_entry)
 from p"type_ops.dewy" import (fixed_len)
@@ -564,6 +564,37 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
         useful=useful or mode not=? 0
     }
     if not useful {lengths=[]}
+    if fact_summary_cap_entry.length >? 0 {
+        let cap_modes:array<int64>=[]
+        let cap_useful=false
+        loop ci in [0..fact_summary_cap_entry.length) {
+            let mode:SummaryWord=0
+            let ev=fact_summary_cap_entry[ci]
+            let prior=if not fact_summary_cap_seen {1} else if ci <? fact_summary_cap_acc.length {fact_summary_cap_acc[ci]} else {0}
+            if ev not=? 0 and prior not=? 0 and fact_pending_defers =? 0 and not fact_drop_pending(fact_summary_owner) {
+                let inn=SummaryWord(fns.ptr[fact_summary_owner].caps.ptr[ci].inner)
+                let b=fact_binding(s PlaceIdentity('local' SummaryWord(locals.ptr[inn].owner) inn))
+                if b >=? 0 {
+                    let current=fact_project(@s s.bindings[b].value (-1) false T_INT)
+                    if fact_entails(s ev current 0) {
+                        if prior =? 1 and fact_entails(s current ev 0) {mode=1}
+                        else {
+                            let hi_d=fact_shortest(s current ev)
+                            let lo_d=fact_shortest(s ev current)
+                            if hi_d >=? 1 and hi_d <=? 64 and lo_d =? -hi_d {
+                                let cand=2 + hi_d
+                                mode=if not fact_summary_cap_seen or prior =? cand {cand} else {2}
+                            } else {mode=2}
+                        }
+                    }
+                }
+            }
+            cap_modes.push(mode)
+            cap_useful=cap_useful or mode not=? 0
+        }
+        fact_summary_cap_acc=if cap_useful {cap_modes} else {[]}
+        fact_summary_cap_seen=true
+    }
     # Demanded record array fields: intersect exact and non-shrinking length
     # certificates across returns. At most eight fields, bounded distance queries;
     # no new traversal or state outside the existing summary demand/budget.
@@ -882,7 +913,7 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
     # not, and no argument-length relation survives (once lost, it stays
     # lost), the rest of the run cannot bound anything a caller asks: stop it
     # (an unbounded summary counts the same as none).
-    if same <? 0 and upper <? 0 and post <? 0 and global_post =? 0 and lower_param <? 0 and upper_cond_param <? 0 and nd_rank =? 0 and not map_total and map_key_lo >? map_key_hi and field_summaries.length =? 0 and kept_maps.length =? 0 and inserted_keys.length =? 0 and tuple_slots.length =? 0 and tuple_rels.length =? 0 and fact_summary_shape_mask =? 0 and fact_summary_vacuous(fact_summary_acc t) and not fact_guard_useful() {
+    if same <? 0 and upper <? 0 and post <? 0 and global_post =? 0 and lower_param <? 0 and upper_cond_param <? 0 and nd_rank =? 0 and not map_total and map_key_lo >? map_key_hi and field_summaries.length =? 0 and kept_maps.length =? 0 and inserted_keys.length =? 0 and tuple_slots.length =? 0 and tuple_rels.length =? 0 and fact_summary_shape_mask =? 0 and fact_summary_cap_acc.length =? 0 and fact_summary_vacuous(fact_summary_acc t) and not fact_guard_useful() {
         fact_summary_vacuous_at=fact_loop_steps
         fact_loop_steps=FACT_STEPS + 1
         fact_loop_exhausted=true
@@ -1087,7 +1118,8 @@ fact_summary_idx=(f:SummaryWord places:bool=false field:SummaryWord=0):>int64=>$
     let ret_t=fact_type(SummaryWord(fns.ptr[f].ret))
     # Payload bounds describe only present/member returns. A caller's array facts
     # must also hold on absent/error returns; cache that demand independently.
-    let places_only=places and field =? 0 and (fact_summary_payload(ret_t) not=? 0 or call_facts and (tkind(ret_t) =? 'opt' and fact_summary_record_type(ret_t) not=? 0 or fact_guard_member(ret_t)[0] not=? 0 or fact_nd_member(ret_t)[0] not=? 0))
+    let has_caps=fns.ptr[f].caps.length not=? 0
+    let places_only=places and field =? 0 and (has_caps or fact_summary_payload(ret_t) not=? 0 or call_facts and (tkind(ret_t) =? 'opt' and fact_summary_record_type(ret_t) not=? 0 or fact_guard_member(ret_t)[0] not=? 0 or fact_nd_member(ret_t)[0] not=? 0))
     let key0=if places_only {fact_pair_key(f 0x80000000)} else if field =? 0 {f} else {fact_pair_key(f (if field <? 0 {0x80000000 - field} else {field}))}
     # (a strict caller's summaries are cached apart: fact_length_max)
     let key=if strict {-1 - key0} else {key0}
@@ -1100,7 +1132,7 @@ fact_summary_idx=(f:SummaryWord places:bool=false field:SummaryWord=0):>int64=>$
     }
     let d=SummaryWord(fns.ptr[f].decl)
     let t=ret_t
-    if fns.ptr[f].state not=? 2 or fns.ptr[f].body =? 0 or fns.ptr[f].kind =? FK_INIT or fns.ptr[f].caps.length not=? 0 or d not=? 0 and has_flag(d NF_EXTERN) or fact_summary_exported(f) or effect_unavailable.has(f) {return 0}
+    if fns.ptr[f].state not=? 2 or fns.ptr[f].body =? 0 or fns.ptr[f].kind =? FK_INIT or has_caps and (not places or field not=? 0) or d not=? 0 and has_flag(d NF_EXTERN) or fact_summary_exported(f) or effect_unavailable.has(f) {return 0}
     let in_lib=d not=? 0 and pos_in_lib(nodes.ptr[d].pos)
     let rec_t:SummaryWord=0
     if field >? 0 {t=fact_summary_field_type(t field)}
@@ -1166,6 +1198,10 @@ fact_summary_idx=(f:SummaryWord places:bool=false field:SummaryWord=0):>int64=>$
     fact_summary_shape_mask=0
     let saved_assumed=fact_summary_assumed
     let saved_used=fact_summary_used
+    let saved_cap_entry=fact_summary_cap_entry
+    let saved_cap_assumed=fact_summary_cap_assumed
+    let saved_cap_acc=fact_summary_cap_acc
+    let saved_cap_seen=fact_summary_cap_seen
     let saved_guard_entry=fact_guard_entry
     let saved_guard_acc=fact_guard_acc
     let saved_guard_seen=fact_guard_seen
@@ -1176,6 +1212,10 @@ fact_summary_idx=(f:SummaryWord places:bool=false field:SummaryWord=0):>int64=>$
     fact_summary_vacuous_at=-1
     fact_summary_assumed=[]
     fact_summary_used=false
+    fact_summary_cap_entry=[]
+    fact_summary_cap_assumed=[]
+    fact_summary_cap_acc=[]
+    fact_summary_cap_seen=false
     let saved_forced=fact_length_forced
     let saved_member_call=mem_last_save()
     fact_length_forced=strict
@@ -1337,37 +1377,75 @@ fact_summary_idx=(f:SummaryWord places:bool=false field:SummaryWord=0):>int64=>$
             let l=fns.ptr[f].params[i]
             fact_summary_assumed.push(if fact_summary_entry[i] not=? 0 and tkind(fact_type(SummaryWord(locals.ptr[l].type))) =? 'array' and SummaryWord(locals.ptr[l].flags) & LF_MUTPARAM not=? 0 {1} else {0})
         }
+        if has_caps and field =? 0 {
+            loop ci in [0..fns.ptr[f].caps.length) {
+                let inn=SummaryWord(fns.ptr[f].caps.ptr[ci].inner)
+                let ct=fact_type(SummaryWord(locals.ptr[inn].type))
+                let cv:SummaryWord=0
+                if SummaryWord(locals.ptr[inn].flags) & LF_VALUECAP =? 0 and tkind(ct) =? 'array' {
+                    let place=PlaceIdentity('local' SummaryWord(locals.ptr[inn].owner) inn)
+                    let bi=fact_binding(state place)
+                    let av=if bi >=? 0 {state.bindings[bi].value} else {
+                        let nv=fact_new(@state FactBound() FactTerm(type=ct))
+                        fact_bind(@state place nv)
+                        nv
+                    }
+                    cv=fact_project(@state av (-1) false T_INT)
+                }
+                fact_summary_cap_entry.push(cv)
+                fact_summary_cap_assumed.push(if cv not=? 0 {1} else {0})
+            }
+        }
     }
     if guarding {fact_guard_begin(f @state)}
     if fact_rec_inv_active {fact_rec_inv_assume_entry(f @state)}
     if fact_preconds.length >? 0 and fact_preconds.has(f) {fact_precond_assume_entry(f @state)}
     let entry=state
-    let r=fact_capture(SummaryWord(fns.ptr[f].body) @state)
-    if state.live {fact_summary_record(@state r)}
-    let verified=true
-    if fact_summary_used {
+    # Greatest-fixpoint refinement over assumed length-preserving parameters and
+    # shared captures: drop only candidates that failed verification and retry,
+    # within the shared speculation step budget.
+    loop attempt in [0..4) {
+        let r=fact_capture(SummaryWord(fns.ptr[f].body) @state)
+        if state.live {fact_summary_record(@state r)}
+        if not fact_summary_used or fact_loop_exhausted {break}
+        let verified=true
+        let any_kept=false
+        let next_assumed:array<int64>=[]
         loop i in [0..fact_summary_assumed.length) {
-            if fact_summary_assumed[i] not=? 0 and (i >=? fact_summary_acc.lengths.length or fact_summary_acc.lengths[i] not=? 1) {verified=false}
+            let keep=fact_summary_assumed[i] not=? 0 and i <? fact_summary_acc.lengths.length and fact_summary_acc.lengths[i] =? 1
+            if fact_summary_assumed[i] not=? 0 and not keep {verified=false}
+            if keep {any_kept=true}
+            next_assumed.push(if keep {1} else {0})
         }
-    }
-    # A failed candidate establishes nothing, even about other parameters or
-    # the result. Retry without it, spending the SAME speculation budget.
-    # At most two body walks, demanded only by a tracked mutable length.
-    if not verified and not fact_loop_exhausted {
-        fact_summary_assumed=[]
+        let next_cap_assumed:array<int64>=[]
+        loop ci in [0..fact_summary_cap_assumed.length) {
+            let keep=fact_summary_cap_assumed[ci] not=? 0 and ci <? fact_summary_cap_acc.length and fact_summary_cap_acc[ci] =? 1
+            if fact_summary_cap_assumed[ci] not=? 0 and not keep {verified=false}
+            if keep {any_kept=true}
+            next_cap_assumed.push(if keep {1} else {0})
+        }
+        if verified {break}
+        if attempt <? 2 and any_kept {
+            fact_summary_assumed=next_assumed
+            fact_summary_cap_assumed=next_cap_assumed
+        } else {
+            fact_summary_assumed=[]
+            fact_summary_cap_assumed=[]
+        }
         fact_summary_used=false
         fact_summary_acc=FactSummary()
+        fact_summary_cap_acc=[]
+        fact_summary_cap_seen=false
         fact_summary_shape_mask=0
         fact_guard_seen=false
         state=entry
-        r=fact_capture(SummaryWord(fns.ptr[f].body) @state)
-        if state.live {fact_summary_record(@state r)}
     }
     let sidx:int64=0
-    if not fact_loop_exhausted and fact_constructor_budget not=? 0 and fact_summary_acc.seen {
+    if not fact_loop_exhausted and fact_constructor_budget not=? 0 and (fact_summary_acc.seen or fact_summary_cap_seen) {
         if fact_summary_pool.length =? 0 {fact_summary_pool.push(FactSummary(FactBound() FactBound()))}
         sidx=fact_summary_pool.length
         fact_summary_pool.push(fact_summary_acc)
+        if fact_summary_cap_acc.length >? 0 {fact_summary_cap_lengths[sidx]=fact_summary_cap_acc}
     }
     let guard_result=if fact_loop_exhausted or fact_constructor_budget =? 0 or not fact_guard_seen {[]} else {fact_guard_acc}
     let budget_cut=false
@@ -1408,6 +1486,10 @@ fact_summary_idx=(f:SummaryWord places:bool=false field:SummaryWord=0):>int64=>$
     fact_summary_shape_mask=saved_shape_mask
     fact_summary_assumed=saved_assumed
     fact_summary_used=saved_used
+    fact_summary_cap_entry=saved_cap_entry
+    fact_summary_cap_assumed=saved_cap_assumed
+    fact_summary_cap_acc=saved_cap_acc
+    fact_summary_cap_seen=saved_cap_seen
     fact_guard_entry=saved_guard_entry
     fact_guard_acc=saved_guard_acc
     fact_guard_seen=saved_guard_seen

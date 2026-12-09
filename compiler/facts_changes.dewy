@@ -17,7 +17,7 @@ from p"facts_index_writes.dewy" import (fact_add_projection)
 from p"facts_value_queries.dewy" import (fact_binding fact_bound fact_truth)
 from p"facts_projection_queries.dewy" import (fact_projection_after fact_projection_find fact_projection_first)
 from p"facts_row_queries.dewy" import (fact_incident)
-from p"facts_forgets.dewy" import (fact_drop_forget fact_drop_region fact_call_write fact_forget fact_forget_call fact_holds_contract fact_path_call_effects fact_exposed)
+from p"facts_forgets.dewy" import (fact_drop_forget fact_drop_region fact_call_write fact_forget fact_forget_call fact_holds_contract fact_path_call_effects fact_resolved_callee fact_exposed)
 from p"facts_ranges.dewy" import (fact_floor_call)
 from p"facts_arrays.dewy" import (fact_array_call)
 from p"facts_library.dewy" import (fact_keeps_length_call)
@@ -254,7 +254,7 @@ fact_pure_conversion=(n:ChangeWord):>bool=>$unsafe {
 fact_hook_free_resize=(n:ChangeWord):>bool=>$unsafe {
     let id=nodes.ptr[n].aux as IN
     if id not=? IN.push and id not=? IN.pop and id not=? IN.insert and id not=? IN.remove and id not=? IN.clear and id not=? IN.extend and id not=? IN.resize and id not=? IN.truncate {return false}
-    nkids(n) >? 0 and tkind(fact_type(ntype(kid(n 0)))) =? 'array' and effect_value(ntype(kid(n 0)))
+    nkids(n) >? 0 and tkind(fact_type(ntype(kid(n 0)))) =? 'array' and (effect_value(ntype(kid(n 0))) or ownership_decls.length =? 0 or not ownership_fact_type(ntype(kid(n 0))))
 }
 # A dictionary's entry snapshot for a loop (`loop [k v] in d`, `__map_entries`) whose
 # keys and values copy as shares (effect_value: no lifecycle or copy hook) runs none of
@@ -662,7 +662,7 @@ fact_changes_walk=(n:ChangeWord @s:FactState at:ChangeWord reason:FactReason='lo
     else if k =? 'call' and nodes.ptr[n].aux =? 0 and (fact_pool_call(n) =? 4 or fact_pool_call(n) =? 5) {fact_pool_store_changes(n @s)}
     else if k =? 'call' and nodes.ptr[n].aux =? 0 and (fact_map_store_call(n) or fact_map_insert_call(n)) {fact_map_store_changes(n @s at reason)}
     else if k =? 'call' and nodes.ptr[n].aux =? 0 and (fact_map_reads_only(n) or fact_nd_reads_only(n) or fact_map_entries_call(n)) {s=s}
-    else if k =? 'call' and nodes.ptr[n].aux =? 0 {fact_path_call_effects(n @s)}
+    else if k =? 'call' and (nodes.ptr[n].aux =? 0 or fact_resolved_callee(n) >? 0) {fact_path_call_effects(n @s)}
     else if k =? 'call' and nodes.ptr[n].aux =? 2 {s=s}
     else if k =? 'intrinsic' and (fact_reads_only(nodes.ptr[n].aux as IN) or fact_hook_free_resize(n)) {s=s}
     else if k =? 'call' {fact_forget_call(@s n reason at)}
