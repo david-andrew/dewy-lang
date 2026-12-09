@@ -97,11 +97,22 @@ ref_value=(term:RefTerm self:int64 args:array<int64> base:int64 @s:FactState):>i
     else if term.kind not=? 0 {fatal((-1) "unresolved generic refinement bound");}
     value=ref_project(term value @s)
     if value not=? 0 and term.offset not=? 0 {
+        # Reuse an existing shifted term (value + offset) so repeated result
+        # activation does not allocate duplicate synthetic terms or rows.
+        let di:RefineTransferWord=RefineTransferWord(s.differences.length) - 1
+        loop di >=? 0 {
+            let row=s.differences.ptr[di]
+            if row.b =? value and row.limit =? term.offset and fact_terms.ptr[row.a].op =? 'plus' and fact_terms.ptr[row.a].a =? value {
+                let c=fact_bound(s fact_terms.ptr[row.a].b)
+                if not c.wide and c.lo =? term.offset and c.hi =? term.offset {return row.a}
+            }
+            di -= 1
+        }
         # (a mathematical sum: exact rows, and an interval only where it fits)
         let b=fact_bound(s value)
         let shifted=FactBound(wide=true)
         if not b.wide and b.lo not=? FACT_MIN and b.hi not=? FACT_MAX and fact_add_fits(b.lo term.offset) and fact_add_fits(b.hi term.offset) {shifted=FactBound(RefineTransferWord(b.lo) + RefineTransferWord(term.offset) RefineTransferWord(b.hi) + RefineTransferWord(term.offset))}
-        let sum=fact_new(@s shifted FactTerm(type=T_INT))
+        let sum=fact_new(@s shifted FactTerm('plus' value fact_constant(@s term.offset) 0 T_INT))
         fact_difference(@s sum value term.offset 0 16)
         fact_difference(@s value sum (-RefineTransferWord(term.offset)) 0 16)
         return sum

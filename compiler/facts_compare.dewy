@@ -2060,10 +2060,35 @@ fact_assume=(@s:FactState v:CompareWord truth:bool known0:CompareWord=-2):>void=
     }
     let ft=fact_terms.ptr
     if op =? 'lt' or op =? 'le' {
+        let d_off:CompareWord=if op =? 'lt' {1} else {0}
         let ta_op=ft[a].op
-        if (ta_op =? 'plus' or ta_op =? 'minus') and ft[a].a not=? 0 and ft[a].b not=? 0 {fact_offset_narrow(@s a x t_origin x.lo >? x0.lo x.hi <? x0.hi)}
+        if (ta_op =? 'plus' or ta_op =? 'minus') and ft[a].a not=? 0 and ft[a].b not=? 0 {
+            fact_offset_narrow(@s a x t_origin x.lo >? x0.lo x.hi <? x0.hi)
+            let cb=fact_bound_ref(@s ft[a].b)
+            let base:CompareWord=ft[a].a
+            if (cb.wide or cb.lo not=? cb.hi or cb.lo =? FACT_MIN or cb.lo =? FACT_MAX) and ta_op =? 'plus' {
+                cb=fact_bound_ref(@s ft[a].a)
+                base=ft[a].b
+            }
+            if not cb.wide and cb.lo =? cb.hi and cb.lo not=? FACT_MIN and cb.lo not=? FACT_MAX {
+                let k:CompareWord=if ta_op =? 'plus' {cb.lo} else {-CompareWord(cb.lo)}
+                if k not=? FACT_MIN and fact_add_fits((-k) (-d_off)) {fact_difference(@s base b (-k) - d_off t_origin 16)}
+            }
+        }
         let tb_op=ft[b].op
-        if (tb_op =? 'plus' or tb_op =? 'minus') and ft[b].a not=? 0 and ft[b].b not=? 0 {fact_offset_narrow(@s b y t_origin y.lo >? y0.lo y.hi <? y0.hi)}
+        if (tb_op =? 'plus' or tb_op =? 'minus') and ft[b].a not=? 0 and ft[b].b not=? 0 {
+            fact_offset_narrow(@s b y t_origin y.lo >? y0.lo y.hi <? y0.hi)
+            let cb=fact_bound_ref(@s ft[b].b)
+            let base:CompareWord=ft[b].a
+            if (cb.wide or cb.lo not=? cb.hi or cb.lo =? FACT_MIN or cb.lo =? FACT_MAX) and tb_op =? 'plus' {
+                cb=fact_bound_ref(@s ft[b].a)
+                base=ft[b].b
+            }
+            if not cb.wide and cb.lo =? cb.hi and cb.lo not=? FACT_MIN and cb.lo not=? FACT_MAX {
+                let k:CompareWord=if tb_op =? 'plus' {cb.lo} else {-CompareWord(cb.lo)}
+                if fact_add_fits(k (-d_off)) {fact_difference(@s a base k - d_off t_origin 16)}
+            }
+        }
     }
     else if op =? 'eq' {
         if ft[a].op =? 'minus' and ft[a].a not=? 0 and ft[a].b not=? 0 and (x.lo >? x0.lo or x.hi <? x0.hi) {fact_offset_narrow(@s a x t_origin x.lo >? x0.lo x.hi <? x0.hi)}
