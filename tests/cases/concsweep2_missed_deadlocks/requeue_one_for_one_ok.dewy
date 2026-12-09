@@ -1,0 +1,25 @@
+# modes: native native-release
+# Single-requeue (at most 1 send back per receive across exclusive branches) is safe and warning-free.
+$runtime_checks
+
+main = () => {
+    let q = channel<int64>(4)
+    q.send(4) or_throw
+    let steps = atomic<int64>(0)
+    concurrent {
+        spawn {
+            loop item in q or_throw {
+                steps.add(1);
+                if item <=? 1 {
+                    q.close()
+                    break
+                } else if item % 2 =? 0 {
+                    q.send(item // 2) or_throw
+                } else {
+                    q.send(item - 1) or_throw
+                }
+            }
+        }
+    }
+    printl"{steps.load}"
+}

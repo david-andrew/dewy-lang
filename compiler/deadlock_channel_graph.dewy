@@ -1,6 +1,6 @@
 $runtime_checks
 
-from p"deadlock.jo" import (DcEdge dc_actors dc_precise dc_complete dc_exclusive dc_attempts dc_edges dc_edge_at dc_cancelable_groups dc_ends dc_unknown_attempt dc_unknown_attempt_types dc_loc_types dl_global_edges)
+from p"deadlock.jo" import (DcEdge dc_actors dc_precise dc_complete dc_exclusive dc_attempts dc_edges dc_edge_at dc_cancelable_groups dc_ends dc_unknown_attempt dc_unknown_attempt_types dc_loc_types dc_loop_flags dc_unknown_close dl_global_edges)
 from p"deadlock_channels.dewy" import (dc_capacity dc_mult dc_may_fail dc_cancelable dc_join_line dl_report_warn)
 from p"deadlock_channel_walk.dewy" import dc_collect
 from p"deadlock_locations.dewy" import (dl_key dl_name dl_line dl_must dl_path)
@@ -9,6 +9,75 @@ from p"util.jo" import (err_notes)
 from p"diagnostic_exit.dewy" import (fatal)
 
 ChannelGraphWord:type=int64<overflow='wrap'>
+dc_loop_flag=(lid:ChannelGraphWord):>int64=>$unsafe {
+    if lid >=? 0 and lid <? dc_loop_flags.length {return dc_loop_flags.ptr[lid]}
+    0
+}
+dc_producer_exceeds_one_drain=(key:string):>bool=>$unsafe {
+    loop p in [0..dc_actors.length) {
+        let evs=dc_actors.ptr[p].events
+        let sure:ChannelGraphWord=0
+        let cap:ChannelGraphWord=-1
+        loop j in [0..evs.length) {
+            let e=evs.ptr[j]
+            if dl_key(e.loc) not=? key {continue}
+            if e.kind =? 1 {
+                cap=dc_capacity(e.loc)
+                let m=ChannelGraphWord(dc_mult(e.loops []))
+                if m >? 0 and not e.branch {sure+=m}
+            } else if e.kind =? 2 or e.kind >=? 7 {
+                sure=0
+            }
+        }
+        if cap >=? 0 and sure >? cap + 1 and dc_precise and dc_complete {return true}
+    }
+    false
+}
+dc_self_send_check=(a:ChannelGraphWord key:string):>[bool int64 int64 int64]=>$unsafe {
+    let evs=dc_actors.ptr[a].events
+    loop i in [0..evs.length) {
+        let r=evs.ptr[i]
+        if (r.kind not=? 2 and r.kind not=? 8) or dl_key(r.loc) not=? key or r.loops.length =? 0 {continue}
+        let lid=r.loops.ptr[ChannelGraphWord(r.loops.length) - 1]
+        let recvs:ChannelGraphWord=0
+        let releases:ChannelGraphWord=0
+        loop j in [0..evs.length) {
+            let e=evs.ptr[j]
+            if dl_key(e.loc) not=? key or lid not in? e.loops {continue}
+            let m=ChannelGraphWord(dc_mult(e.loops r.loops))
+            if m <=? 0 {continue}
+            if (e.kind =? 2 or e.kind =? 8) and not e.branch {recvs+=m}
+            else if e.kind =? 9 and not e.branch {releases+=m}
+        }
+        if recvs <? 1 {recvs=1}
+        let sure:ChannelGraphWord=0
+        let by_bid:dict<int64 int64>=[]
+        let max_bid:ChannelGraphWord=0
+        let inner_loop=false
+        let send_site:ChannelGraphWord=0
+        loop j in [i + 1..evs.length) {
+            let s=evs.ptr[j]
+            if s.kind not=? 1 or dl_key(s.loc) not=? key or lid not in? s.loops {continue}
+            if send_site =? 0 {send_site=s.site}
+            let m=ChannelGraphWord(dc_mult(s.loops r.loops))
+            if m <? 0 {
+                inner_loop=true
+            } else {
+                if not s.branch {sure+=m}
+                let prev=by_bid.get(s.branch_id) ?? 0
+                let cur=prev + m
+                by_bid[s.branch_id]=cur
+                if cur >? max_bid {max_bid=cur}
+            }
+        }
+        let net_sure=sure - releases
+        let net_max=max_bid - releases
+        if inner_loop or net_sure >? recvs or net_max >? recvs {
+            return [true i send_site net_sure]
+        }
+    }
+    [false -1 0 0]
+}
 dc_send_waits=(a:ChannelGraphWord ch:string upto:ChannelGraphWord through:bool):>int64=>$unsafe {
     let evs=dc_actors.ptr[a].events
     let at:array<int64>=if through {[]} else {evs.ptr[upto].loops}
@@ -104,11 +173,19 @@ dc_edges_build=():>void=>$unsafe {
         if actor.ret not=? 0 and dc_may_fail(actor.ret) {dc_cancelable_groups[actor.group]=true}
     }
     let drainers:dict<string array<int64>>=[]
+    let receivers:dict<string array<int64>>=[]
     let fillers:dict<string array<int64>>=[]
+    let closers:dict<string bool>=[]
     loop a in [0..dc_actors.length) {
         loop e in dc_actors.ptr[a].events {
             if e.kind =? 4 or e.kind =? 5 or e.loc.root =? 0 {continue}
             let key=dl_key(e.loc)
+            if e.kind =? 3 {closers[key]=true}
+            if e.kind =? 2 or e.kind =? 7 or e.kind =? 8 {
+                let rlist=receivers.get(key) ?? []
+                if a not in? rlist {rlist.push(a)}
+                receivers[key]=rlist
+            }
             if e.kind =? 2 or e.kind =? 3 or e.kind =? 7 or e.kind =? 8 {
                 let list=drainers.get(key) ?? []
                 if a not in? list {list.push(a)}
@@ -187,6 +264,81 @@ dc_edges_build=():>void=>$unsafe {
             if implicit {what="no explicit peer operation was found (an owned end may close on drop)"}
             if canceled {what="{what} (group cancellation may end the wait)"}
             if dl_report_warn(e.site) {dl_undecided(e.site "{dc_actors.ptr[a].name} {text}, and {what}: it may wait forever")}
+        }
+        # Unbounded receive loop on a non-spsc channel that nothing ever closes.
+        loop i in [0..evs.length) {
+            let e=evs.ptr[i]
+            if e.kind not=? 2 or e.branch or e.loops.length =? 0 or e.loc.root =? 0 {continue}
+            let exact=(e.loc.root =? 1 or e.loc.root =? 2) and e.loc.exact and e.loc.route.length =? 0
+            if not exact {continue}
+            let key=dl_key(e.loc)
+            if not fillers.has(key) or closers.has(key) or dc_ends.has(key) {continue}
+            let lid=e.loops.ptr[ChannelGraphWord(e.loops.length) - 1]
+            let fl=dc_loop_flag(lid)
+            if fl & 1 =? 0 or fl & 2 not=? 0 {continue}
+            let canceled=dc_cancelable(dc_actors.ptr[a].group) or (dc_actors.ptr[a].group.length =? 0 and dc_cancelable_groups.length >? 0)
+            if dc_precise and dc_complete and not dc_unknown_close and not canceled {
+                fatal(e.site "{dc_actors.ptr[a].name} receives in a loop from {dl_name(e.loc)} ({dl_line(e.site)}) that only ends on Closed, and nothing closes it: it waits forever")
+            }
+            if dl_report_warn(e.site) {
+                dl_undecided(e.site "{dc_actors.ptr[a].name} receives in a loop from {dl_name(e.loc)} ({dl_line(e.site)}) that only ends on Closed, and nothing closes it: it may wait forever")
+            }
+        }
+        # Consumer breaking early out of an unbounded receive loop without closing the channel
+        # before waiting on a later join or blocking wait.
+        let last_recv:dict<string int64>=[]
+        loop i in [0..evs.length) {
+            let e=evs.ptr[i]
+            if e.kind =? 2 and e.loc.root not=? 0 {last_recv[dl_key(e.loc)]=i}
+        }
+        loop [key ri] in last_recv {
+            if (receivers.get(key) ?? []).length not=? 1 or dc_actors.ptr[a].multi {continue}
+            let re=evs.ptr[ri]
+            if re.loops.length =? 0 {continue}
+            let lid=re.loops.ptr[ChannelGraphWord(re.loops.length) - 1]
+            let fl=dc_loop_flag(lid)
+            if fl & 1 =? 0 or fl & 2 =? 0 {continue}
+            let uncond=fl & 4 not=? 0
+            let prod_exceeds=uncond and dc_producer_exceeds_one_drain(key)
+            loop k in [ri + 1..evs.length) {
+                let ke=evs.ptr[k]
+                if lid in? ke.loops {continue}
+                if ke.kind =? 3 and dl_key(ke.loc) =? key {break}
+                let res=dc_wait_node(a k k true)
+                let w=res[0]
+                let text=res[1]
+                let sure=res[2]
+                if w.length =? 0 {continue}
+                dc_add_edge("S{key}" w sure =? 2 and prod_exceeds "{dc_actors.ptr[a].name} {text} after breaking early out of its receive loop on {dl_name(re.loc)} ({dl_line(re.site)})" ke.site)
+            }
+        }
+    }
+    # Self-cycle on one bounded channel: every receiver receives from and sends >1 back into it.
+    loop [key readers] in receivers {
+        if readers.length =? 0 {continue}
+        let all_self=true
+        let first_a:ChannelGraphWord=-1
+        let first_ri:ChannelGraphWord=-1
+        let first_site:ChannelGraphWord=0
+        let first_sure:ChannelGraphWord=0
+        loop a in readers {
+            let check=dc_self_send_check(a key)
+            if not check[0] {
+                all_self=false
+                break
+            }
+            if first_a <? 0 {
+                first_a=a
+                first_ri=check[1]
+                first_site=check[2]
+                first_sure=check[3]
+            }
+        }
+        if all_self and first_a >=? 0 {
+            let re=dc_actors.ptr[first_a].events.ptr[first_ri]
+            let cap=dc_capacity(re.loc)
+            let certain=cap >=? 0 and first_sure >? cap + 1 and readers.length =? 1 and not dc_cancelable(dc_actors.ptr[first_a].group)
+            dc_add_edge("S{key}" "S{key}" certain "{dc_actors.ptr[first_a].name} receives from {dl_name(re.loc)} ({dl_line(re.site)}) and sends more than one value back into it ({dl_line(first_site)})" first_site)
         }
     }
     loop e in dl_global_edges {
