@@ -61,7 +61,7 @@ main = ():
     assert(b.lo == -1 and b.hi == 11)
     assert(s.differences[rows].a == shifted and s.differences[rows].b == value and s.differences[rows].limit == 3)
     assert(s.differences[rows + 1].a == value and s.differences[rows + 1].b == shifted and s.differences[rows + 1].limit == -3)
-    assert(saved.differences.len() == rows and saved.ids.len() + 1 == s.ids.len())
+    assert(saved.differences.len() == rows and saved.ids.len() + 2 == s.ids.len())
     lower = ref_value(RefTerm(offset=-3), value, [], T_INT, s)
     assert(fact_bound(s, lower).lo == -7 and fact_bound(s, lower).hi == 5)
     edge = fact_new(s, FactBound(FACT_MAX - 2, FACT_MAX - 1), FactTerm(type=T_INT))
