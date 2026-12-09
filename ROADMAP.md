@@ -14,7 +14,7 @@ day; keep it under 150 lines. Accepted designs live in [docs/design](docs/design
 | No traps by default | census 2,073 sites in 929 of 2,252 programs (11-21, `tools/compiler/census.py`), down from 3,600 on 10-26 | ordinary code proves without opt-ins |
 | Compile throughput, single thread, default build, every processed line | flagships 701k lines/s total (12-06, moonshot slices) | 200–250k on every flagship |
 | Hello-world compile | 7.5 ms (instruction-derived) | ≤20 ms |
-| Kernels vs C -O2 (time, default, `bench` on redfox) | 18 of 28 at ≤1.2×; worst byte_find 2.85×, callbacks_literal 2.34× (fair C about 1.47×), name_table 1.67×, graph 1.54×, dict_words 1.51×, arena 1.43× | ≤1.2× |
+| Kernels vs C -O2 (time, default, `bench` on redfox) | 21 of 32 at ≤1.2× (12-09, 1c4703b4b); worst lz_compress 1.76×, graph 1.57×, priority_queue 1.43×, push 1.36×, arena 1.33× | ≤1.2× |
 | Quick / full suite | about 25 s / about 9.5 min at 4 workers | ≤30 s / ≤5 min |
 
 Ladder: `python3 -m tools.core ladder` (`tests/ladder/ladder.json`). Compile:
