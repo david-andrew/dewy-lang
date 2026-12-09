@@ -2,7 +2,7 @@ $runtime_checks
 from p"expression_types.dewy" import (ntype)
 from p"checker_state.dewy" import (local_outer)
 
-from p"ast.jo" import (NF_GENERIC has_flag kid nkids nodes)
+from p"ast.jo" import (NF_COMPREHENSION NF_GENERIC NF_SPREAD NF_U64 has_flag kid nkids nodes)
 from p"check.jo" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_PARAM LF_RESIZED LF_SHARED LF_SOAELEM fns globals locals modules)
 from p"checked_eval.dewy" import (cx_token_values)
 from p"directives.jo" import (dir_name_assumed_bounds dir_scopes dir_value)
@@ -109,6 +109,8 @@ fact_progress_control_depends=(head0:ProgressWord target:ProgressWord):>bool=>{
 }
 fact_progress_place_depends=(n:ProgressWord target:ProgressWord):>bool=>$unsafe {
     let root=fact_progress_root(n)
+    # (a whole table asked about: any of its cells is it)
+    if nodes.ptr[target].kind =? 'ident' and fact_progress_same(root target) {return true}
     if nodes.ptr[root].kind =? 'array' or nodes.ptr[root].kind =? 'tuple' {return fact_progress_depends(root target)}
     if nodes.ptr[root].kind =? 'ident' and nodes.ptr[root].aux =? int32(2) {
         let g=ProgressWord(nodes.ptr[root].sym)
@@ -276,6 +278,221 @@ fact_progress_bound=(n0:ProgressWord):>ProgressWord=>$unsafe {
     if a >? 9223372036854775807-b {return -1}
     return a+b
 }
+# A table's cells under the progress axiom: every value stored in it is small, another
+# of its cells, or a cell plus a step (`dp[i][j] = dp[i-1][j-1] + 1`,
+# `dist[next] = dist[cur] + 1`, through `min`, `max`, `if` and an immutable local). One
+# store then raises the largest cell by at most one step, as one pass raises a counter.
+# The table is a private local built here from small cells (a `fill` of int64.max is
+# not), together with the locals it is copied from or to (`prev = cur`). A step is what
+# an additive counter's may be, and never reads the table (`f[i-1] + f[i-2]` is geometric).
+# Asked only of an exact store whose own fit is unproven syntax, once per store; a
+# budget of FP_TABLE_STEPS nodes per question.
+const FP_TABLE_STEPS:int64=512
+const FP_SMALL:int64=1 << 57
+let fp_table_budget:int64=0
+# (the tables and one expression naming each; steps to check once all are known)
+let fp_tables:array<int64>=[]
+let fp_table_names:array<int64>=[]
+let fp_table_steps:array<int64>=[]
+fact_progress_note_table=(store:ProgressWord target:ProgressWord):>void=>$unsafe {
+    if nodes.ptr[fact_progress_strip(target)].kind not=? 'index' {return}
+    let t=exact_representation(ntype(target))
+    if not types.ptr[t].sign {return}
+    fp_table_budget=FP_TABLE_STEPS
+    fp_tables.clear(); fp_table_names.clear(); fp_table_steps.clear()
+    if fact_progress_table_place(target) and fact_progress_table_holds() {fact_progress_deferred[store]=FP_TABLE_STORE}
+}
+fact_progress_note_arm=(arm:ProgressWord target:ProgressWord):>void=>$unsafe {
+    let store=fact_progress_branch(arm)
+    if store =? 0 {return}
+    if nodes.ptr[store].kind =? 'if_' {
+        fact_progress_note_arm(ProgressWord(nodes.ptr[store].b) target)
+        fact_progress_note_arm(ProgressWord(nodes.ptr[store].c) target)
+        return
+    }
+    if not exact_has_store(store) and (nodes.ptr[store].kind not=? 'conv' or nodes.ptr[store].aux not=? int32(int64(CV.int_))) {return}
+    let t=exact_representation(ntype(target))
+    if not is_int(t) or t =? T_MATH_INT or types.ptr[t].bits not=? 64 or int_policy(t) not=? 0 {return}
+    if dir_scopes.length >? 0 and dir_value(dir_name_assumed_bounds nodes.ptr[store].pos) =? 1 {return}
+    fact_progress_note_table(store target)
+}
+# Whether place names a table's cell or row by indexes alone, adding the table to the question.
+fact_progress_table_place=(place:ProgressWord):>bool=>$unsafe {
+    let n=fact_progress_strip(place)
+    loop depth in [0..8) {
+        if nodes.ptr[n].kind not=? 'index' or nodes.ptr[n].aux not=? 0 {break}
+        n=fact_progress_strip(ProgressWord(nodes.ptr[n].a))
+    }
+    if nodes.ptr[n].kind not=? 'ident' or nodes.ptr[n].aux not=? int32(1) {return false}
+    let l=ProgressWord(nodes.ptr[n].sym)
+    if fp_tables.contains(l) {return true}
+    if fp_tables.length >=? 4 or l <=? 0 or l >=? exact_initializers.length or exact_initializers[l] <=? 0 {return false}
+    if types.ptr[exact_representation(ProgressWord(locals.ptr[l].type))].kind not=? 'array' {return false}
+    if ProgressWord(locals.ptr[l].flags) & (LF_PARAM | LF_CAPTURE | LF_CAPTURED | LF_ALIAS | LF_BYREF | LF_ADDR | LF_SHARED | LF_EXPOSED | LF_MUTPARAM | LF_ELEMALIAS | LF_SOAELEM) not=? 0 {return false}
+    if l <? exact_progress_opaque.length and exact_progress_opaque[l] {return false}
+    fp_tables.push(l)
+    fp_table_names.push(n)
+    true
+}
+# Whether everything any table of the question holds is small, a cell or a cell plus a step.
+fact_progress_table_holds=():>bool=>$unsafe {
+    let at:ProgressWord=0
+    loop at <? fp_tables.length {
+        let l=ProgressWord(fp_tables[at])
+        if not fact_progress_table_rows(exact_initializers[l]) {return false}
+        let edge=if l <? exact_write_heads.length {exact_write_heads[l]} else {0}
+        loop edge >? 0 {
+            fp_table_budget -= 1
+            let value=exact_write_values[edge - 1]
+            if fp_table_budget <? 0 or not (fact_progress_table_cell(value) or fact_progress_table_rows(value)) {return false}
+            edge=exact_write_next[edge - 1]
+        }
+        at += 1
+    }
+    loop step in fp_table_steps {
+        if fact_progress_bound(step) >=? 0 {continue}
+        loop name in fp_table_names {
+            exact_dependency_epoch += 1
+            exact_dependency_budget=64
+            if fact_progress_depends(step name) {return false}
+        }
+    }
+    true
+}
+fact_progress_table_strip=(n0:ProgressWord):>ProgressWord=>$unsafe {
+    let n=n0
+    loop nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].a not=? 0 and is_int(exact_representation(ntype(n))) and is_int(exact_representation(ntype(ProgressWord(nodes.ptr[n].a)))) {n=ProgressWord(nodes.ptr[n].a)}
+    n
+}
+fact_progress_small=(n:ProgressWord):>bool=>$unsafe {
+    if nodes.ptr[n].kind =? 'int_lit' {return not has_flag(n NF_U64) and nodes.ptr[n].ival >=? -FP_SMALL and nodes.ptr[n].ival <=? FP_SMALL}
+    if nodes.ptr[n].kind =? 'unary' {return nodes.ptr[n].a not=? 0 and nodes.ptr[fact_progress_table_strip(ProgressWord(nodes.ptr[n].a))].kind =? 'int_lit' and fact_progress_small(fact_progress_table_strip(ProgressWord(nodes.ptr[n].a)))}
+    # (a loop's position, below its range's small end)
+    let e=n
+    if nodes.ptr[n].kind =? 'ident' and nodes.ptr[n].aux =? int32(1) {
+        let l=ProgressWord(nodes.ptr[n].sym)
+        if l <? exact_iteration_sources.length and exact_iteration_sources[l] >? 0 and ProgressWord(locals.ptr[l].flags) & (LF_ASSIGNED | LF_CAPTURE | LF_ALIAS | LF_BYREF | LF_ADDR | LF_SHARED | LF_EXPOSED) =? 0 {
+            let range=exact_iteration_sources[l]
+            if nodes.ptr[range].kind not=? 'range' or nodes.ptr[range].a =? 0 or nodes.ptr[range].b =? 0 {return false}
+            exact_dependency_budget=64
+            let first=fact_progress_bound(fact_progress_table_strip(ProgressWord(nodes.ptr[range].a)))
+            if first <? 0 or first >? FP_SMALL {return false}
+            e=fact_progress_table_strip(ProgressWord(nodes.ptr[range].b))
+        }
+    }
+    exact_dependency_budget=64
+    let bound=fact_progress_bound(e)
+    bound >=? 0 and bound <=? FP_SMALL
+}
+# The value a branch gives: its last expression.
+fact_progress_branch=(n0:ProgressWord):>ProgressWord=>$unsafe {
+    let n=n0
+    loop depth in [0..8) {
+        if n =? 0 {return 0}
+        if nodes.ptr[n].kind =? 'block' and not has_flag(n NF_COMPREHENSION) and nkids(n) =? 1 {n=kid(n 0)}
+        else if nodes.ptr[n].kind =? 'exprstmt' {n=ProgressWord(nodes.ptr[n].a)}
+        else {return n}
+    }
+    0
+}
+fact_progress_table_cell=(n0:ProgressWord):>bool=>$unsafe {
+    fp_table_budget -= 1
+    if n0 =? 0 or fp_table_budget <? 0 {return false}
+    let n=fact_progress_table_strip(n0)
+    if not is_int(exact_representation(ntype(n))) {return false}
+    if fact_progress_small(n) {return true}
+    let k=nodes.ptr[n].kind
+    if k =? 'index' {return fact_progress_table_place(n)}
+    if k =? 'ident' {
+        if nodes.ptr[n].aux not=? int32(1) {return false}
+        let l=ProgressWord(nodes.ptr[n].sym)
+        if l <=? 0 or l >=? exact_initializers.length or exact_initializers[l] <=? 0 {return false}
+        if ProgressWord(locals.ptr[l].flags) & (LF_ASSIGNED | LF_PARAM | LF_CAPTURE | LF_CAPTURED | LF_ALIAS | LF_BYREF | LF_ADDR | LF_SHARED | LF_EXPOSED) not=? 0 {return false}
+        return fact_progress_table_cell(exact_initializers[l])
+    }
+    if k =? 'binary' and nodes.ptr[n].aux =? 0 {
+        let op=cx_token_values.ptr[ProgressWord(node_op(nodes.ptr[n].op_ext))]
+        if op not=? 'plus' and op not=? 'minus' {return false}
+        let a=ProgressWord(nodes.ptr[n].a)
+        let b=ProgressWord(nodes.ptr[n].b)
+        # (a table it names in trying one side is not one it has to hold)
+        let tables=fp_tables.length
+        let steps=fp_table_steps.length
+        if not fact_progress_small(a) and fact_progress_table_cell(a) and fact_progress_table_step(b) {return true}
+        fp_tables.truncate(tables); fp_table_names.truncate(tables); fp_table_steps.truncate(steps)
+        return op =? 'plus' and fact_progress_table_cell(b) and fact_progress_table_step(a)
+    }
+    if fact_progress_prelude_call(n "min" 2) or fact_progress_prelude_call(n "max" 2) {return fact_progress_table_cell(kid(n 0)) and fact_progress_table_cell(kid(n 1))}
+    if k =? 'if_' {return nodes.ptr[n].c not=? 0 and fact_progress_table_cell(fact_progress_branch(ProgressWord(nodes.ptr[n].b))) and fact_progress_table_cell(fact_progress_branch(ProgressWord(nodes.ptr[n].c)))}
+    false
+}
+# What a step may be: bounded by its syntax (through a conditional of such), or a stored word
+# (as an accumulator's increment is), checked not to read the tables once they are known.
+fact_progress_table_step=(n0:ProgressWord):>bool=>$unsafe {
+    fp_table_budget -= 1
+    if n0 =? 0 or fp_table_budget <? 0 {return false}
+    let n=fact_progress_table_strip(n0)
+    if fact_progress_small(n) {return true}
+    if nodes.ptr[n].kind =? 'ident' and nodes.ptr[n].aux =? int32(1) {
+        let l=ProgressWord(nodes.ptr[n].sym)
+        if l >? 0 and l <? exact_initializers.length and exact_initializers[l] >? 0 and ProgressWord(locals.ptr[l].flags) & (LF_ASSIGNED | LF_PARAM | LF_CAPTURE | LF_CAPTURED | LF_ALIAS | LF_BYREF | LF_ADDR | LF_SHARED | LF_EXPOSED) =? 0 and fact_progress_table_step(exact_initializers[l]) {return true}
+    }
+    if nodes.ptr[n].kind =? 'if_' {return nodes.ptr[n].c not=? 0 and fact_progress_table_step(fact_progress_branch(ProgressWord(nodes.ptr[n].b))) and fact_progress_table_step(fact_progress_branch(ProgressWord(nodes.ptr[n].c)))}
+    let t=exact_representation(ntype(n))
+    if exact_has_node(n) or not is_int(t) or t =? T_MATH_INT or types.ptr[t].bits >? 64 or not types.ptr[t].sign and types.ptr[t].bits =? 64 {return false}
+    fp_table_steps.push(n)
+    true
+}
+# Whether n builds (or is) rows of small cells: `fill(0 n)`, `[0 1 2]`, a comprehension of
+# such, or another table whole.
+fact_progress_table_rows=(n0:ProgressWord):>bool=>$unsafe {
+    fp_table_budget -= 1
+    if n0 =? 0 or fp_table_budget <? 0 {return false}
+    let n=n0
+    loop nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].a not=? 0 {n=ProgressWord(nodes.ptr[n].a)}
+    let k=nodes.ptr[n].kind
+    if k =? 'ident' or k =? 'index' {return fact_progress_table_place(n)}
+    if k =? 'array' {
+        loop i in [0..nkids(n)) {
+            let cell=kid(n i)
+            if has_flag(cell NF_SPREAD) or not (fact_progress_table_cell(cell) or fact_progress_table_rows(cell)) {return false}
+        }
+        return true
+    }
+    if k =? 'block' and has_flag(n NF_COMPREHENSION) {
+        let pushes:array<int64>=[]
+        if not fact_progress_table_pushes(n @pushes) or pushes.length =? 0 {return false}
+        loop cell in pushes {
+            if not (fact_progress_table_cell(cell) or fact_progress_table_rows(cell)) {return false}
+        }
+        return true
+    }
+    false
+}
+# The values a comprehension's own loop collects (a nested one's are its value's).
+fact_progress_table_pushes=(n:ProgressWord @out:array<int64>):>bool=>$unsafe {
+    if n =? 0 {return true}
+    fp_table_budget -= 1
+    if fp_table_budget <? 0 {return false}
+    let k=nodes.ptr[n].kind
+    if k =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN.push)) and nkids(n) =? 2 {
+        out.push(kid(n 1))
+        return true
+    }
+    let mask=isolation_children(k)
+    if mask <? 0 {return false}
+    if mask & 1 not=? 0 and not fact_progress_table_pushes(ProgressWord(nodes.ptr[n].a) @out) {return false}
+    if mask & 2 not=? 0 and not fact_progress_table_pushes(ProgressWord(nodes.ptr[n].b) @out) {return false}
+    if mask & 4 not=? 0 and not fact_progress_table_pushes(ProgressWord(nodes.ptr[n].c) @out) {return false}
+    if mask & 16 not=? 0 {
+        loop i in [0..nkids(n)) {
+            if not fact_progress_table_pushes(kid(n i) @out) {return false}
+        }
+    }
+    true
+}
+# (fact_progress_deferred: a table's store, whose steps are checked already)
+const FP_TABLE_STORE:int64=3
 fact_progress_note=(assignment:ProgressWord):>void=>$unsafe {
     if nodes.ptr[assignment].kind =? 'call' {
         fact_progress_note_entry(assignment)
@@ -291,7 +508,14 @@ fact_progress_note=(assignment:ProgressWord):>void=>$unsafe {
         }
     }
     let mathematical=nodes.ptr[store].kind =? 'conv' and nodes.ptr[store].aux =? int32(int64(CV.int_)) and exact_representation(ntype(ProgressWord(nodes.ptr[store].a))) =? T_MATH_INT
-    if not exact_has_store(store) and not mathematical {return}
+    if not exact_has_store(store) and not mathematical {
+        # (a conditional's arms are stored each)
+        if nodes.ptr[store].kind =? 'if_' and nodes.ptr[target].kind =? 'index' {
+            fact_progress_note_arm(ProgressWord(nodes.ptr[store].b) target)
+            fact_progress_note_arm(ProgressWord(nodes.ptr[store].c) target)
+        }
+        return
+    }
     let t=exact_representation(ntype(target))
     if not is_int(t) or t =? T_MATH_INT or types.ptr[t].bits not=? 64 or int_policy(t) not=? 0 {return}
     if dir_scopes.length >? 0 and dir_value(dir_name_assumed_bounds nodes.ptr[store].pos) =? 1 {return}
@@ -306,13 +530,19 @@ fact_progress_note=(assignment:ProgressWord):>void=>$unsafe {
             if initial >? 0 {operation=fact_progress_strip(initial)}
         }
     }
-    if nodes.ptr[operation].kind not=? 'binary' or nodes.ptr[operation].aux not=? 0 {return}
+    if nodes.ptr[operation].kind not=? 'binary' or nodes.ptr[operation].aux not=? 0 {
+        fact_progress_note_table(store target)
+        return
+    }
     let op=cx_token_values.ptr[ProgressWord(node_op(nodes.ptr[operation].op_ext))]
     if op not=? 'plus' and op not=? 'minus' {return}
     let increment=ProgressWord(nodes.ptr[operation].b)
     let inc_side:ProgressWord=1
     if not fact_progress_same(target ProgressWord(nodes.ptr[operation].a)) {
-        if op not=? 'plus' or not fact_progress_same(target increment) {return}
+        if op not=? 'plus' or not fact_progress_same(target increment) {
+            fact_progress_note_table(store target)
+            return
+        }
         increment=ProgressWord(nodes.ptr[operation].a)
         inc_side=2
     }

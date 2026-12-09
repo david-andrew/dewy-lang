@@ -22,7 +22,7 @@ from p"facts_guards.dewy" import (fact_call_retry_armed fact_call_retry_exact fa
 from p"facts_arith.dewy" import (fact_relational)
 from p"facts_compare.dewy" import (fact_compare fact_open_endpoint)
 from p"facts_index_proofs.dewy" import (positive_bound)
-from p"facts_progress.dewy" import (fact_progress_deferred)
+from p"facts_progress.dewy" import (FP_TABLE_STORE fact_progress_deferred)
 from p"facts_index_writes.dewy" import (fact_constant fact_new fact_set_bound)
 from p"facts_joins.dewy" import (fact_host_finite)
 from p"facts_ranges.dewy" import (fact_floor_call)
@@ -339,7 +339,14 @@ exact_fact_store=(n:TransferWord value:TransferWord @s:FactState):>int64=>$unsaf
     }
     if not ok and not shader and t =? T_INT and value >? 0 and fact_progress_deferred.length >? 0 {
         let side=fact_progress_deferred.get(n)
-        if side not=? none {
+        if side =? FP_TABLE_STORE {
+            let bounded=fact_domain(t)
+            bounded.lo=max(bounded.lo b.lo)
+            bounded.hi=min(bounded.hi b.hi)
+            fact_set_bound(@s value bounded)
+            ok=true
+        }
+        else if side not=? none {
             let term=fact_terms[value]
             if term.op =? 'plus' or term.op =? 'minus' {
                 let step_v=if side =? 1 {term.b} else {term.a}
