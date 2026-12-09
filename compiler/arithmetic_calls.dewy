@@ -138,6 +138,7 @@ ac_init_ids=():>void=>{
 
 dewy_arithmetic_call=(n:int64 name:int64 args:array<int64> expected:int64):>int64=>$unsafe {
     if ac_id_div =? 0 {ac_init_ids()}
+    let written=ArithmeticCallsWord(nodes.ptr[n].name)
     let literal_divisor=nodes.ptr[args[1]].kind =? 'int_lit'
     # (t/°C: a unit written by name)
     let q_name_a=quantity_name_syntax(args[0])
@@ -175,6 +176,7 @@ dewy_arithmetic_call=(n:int64 name:int64 args:array<int64> expected:int64):>int6
     }
     if (is_quantity(ntype(a)) or is_quantity(ntype(b))) and quantity_record_operand(prune(ntype(a)) prune(ntype(b))) {
         let op=if name =? ac_id_div {"/"} else if name =? ac_id_fdiv {"//"} else if name =? ac_id_mod {"%"} else {"**"}
+        let label=if written >? 0 {name_of(written)} else if name =? ac_id_pow {"^"} else {op}
         let saved_n=nodes[n]
         nodes[n] = Node(kind = 'binary' pos = nodes.ptr[n].pos a = int32<overflow='wrap'>(a) b = int32<overflow='wrap'>(b))
         let r=op_overload(n op)
@@ -193,11 +195,11 @@ dewy_arithmetic_call=(n:int64 name:int64 args:array<int64> expected:int64):>int6
                 checked[0]=a
             }
             else {
-                fatal(nodes.ptr[n].pos "operator {op} is not defined for {dt(ntype(a))} and {dt(ntype(b))}{calendar_period_why(a b)}")
+                fatal(nodes.ptr[n].pos "operator {label} is not defined for {dt(ntype(a))} and {dt(ntype(b))}{calendar_period_why(a b)}")
             }
         }
         else {
-            fatal(nodes.ptr[n].pos "operator {op} is not defined for {dt(ntype(a))} and {dt(ntype(b))}{calendar_period_why(a b)}")
+            fatal(nodes.ptr[n].pos "operator {label} is not defined for {dt(ntype(a))} and {dt(ntype(b))}{calendar_period_why(a b)}")
         }
     }
     if is_quantity(ntype(a)) or is_quantity(ntype(b)) {
@@ -234,7 +236,7 @@ dewy_arithmetic_call=(n:int64 name:int64 args:array<int64> expected:int64):>int6
             if dir_panics_demanded() {fact_divisors[n] = 1}
         }
         else {
-            nodes[n] = Node(kind = 'binary' pos = pos op_ext = uint32(61) a = int32<overflow='wrap'>(a) b = int32<overflow='wrap'>(b))
+            nodes[n] = Node(kind = 'binary' pos = pos op_ext = uint32(61) a = int32<overflow='wrap'>(a) b = int32<overflow='wrap'>(b) name = int32<overflow='wrap'>(written))
         }
         return check_expr(n expected)
     }
@@ -268,7 +270,7 @@ dewy_arithmetic_call=(n:int64 name:int64 args:array<int64> expected:int64):>int6
         nodes[n] = Node(kind = 'binary' pos = nodes.ptr[n].pos a = int32<overflow='wrap'>(a) b = int32<overflow='wrap'>(b))
         let result=op_overload(n op)
         if result =? 0 {
-            let label=if power {"^"} else {op}
+            let label=if written >? 0 {name_of(written)} else if power {"^"} else {op}
             fatal(nodes.ptr[n].pos "operator {label} is not defined for {dt(ntype(a))} and {dt(ntype(b))}")
         }
         return result
@@ -287,8 +289,9 @@ dewy_arithmetic_call=(n:int64 name:int64 args:array<int64> expected:int64):>int6
     # (`//` and `%` are integer and exact operations; floats have no floor quotient)
     if not power and (is_float(ntype(a)) or is_float(ntype(b))) {
         let ft=if is_float(ntype(a)) {ntype(a)} else {ntype(b)}
-        if modulo {fatal(nodes.ptr[n].pos "`%` is not defined for {dt(ft)}: the remainder is an integer and exact-number operation")}
-        fatal(nodes.ptr[n].pos "`//` is not defined for {dt(ft)}: floor division is an integer and exact-number operation; `(a / b).floor()` rounds a float quotient down")
+        let label=if written >? 0 {name_of(written)} else if modulo {"%"} else {"//"}
+        if modulo {fatal(nodes.ptr[n].pos "`{label}` is not defined for {dt(ft)}: the remainder is an integer and exact-number operation")}
+        fatal(nodes.ptr[n].pos "`{label}` is not defined for {dt(ft)}: floor division is an integer and exact-number operation; `(a / b).floor()` rounds a float quotient down")
     }
     # Only built-in arithmetic may replace a literal divisor with a shift or
     # mask. Custom protocols receive the original operand, including 1 or 2^k.

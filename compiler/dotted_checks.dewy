@@ -7,8 +7,10 @@ from p"checked_expression_nodes.dewy" import (bc_bin type_node_of)
 
 from p"ast.jo" import NF_SQUOTE
 from p"checked_eval.dewy" import (cx_token_values)
-from p"ast.jo" import (NF_BROADCAST NF_CHECKED NF_COMPREHENSION NF_INBOUNDS NF_MUT NF_PRIVATE_SETLEN NF_U64 add_flag clone has_flag kid kid_c kid_d kids mk nkids nodes set_list)
-from p"check.jo" import (ctxs cx index_update_sources)
+from p"ast.jo" import (NF_BROADCAST NF_CHECKED NF_COMPREHENSION NF_INBOUNDS NF_INCLUSIVE NF_MUT NF_PRIVATE_SETLEN NF_STEP NF_U64 add_flag clone has_flag kid kid_c kid_d kids mk nkids nodes set_list)
+from p"check.jo" import (ctxs cx fns index_update_sources)
+from p"check_metadata.dewy" import (op_text)
+from p"member_receivers.dewy" import (is_dewy_range_type)
 from p"checker_expr.dewy" import (check_expr)
 from p"index_operand_checks.dewy" import (check_speculative_clone)
 from p"checker_tokens.dewy" import (Tok)
@@ -232,9 +234,15 @@ dot_template=(n:DottedWord @leaves:array<int64> tag:string):>int64=>$unsafe {
         let a=dot_template(DottedWord(nodes.ptr[n].a) @leaves tag)
         let b=dot_template(DottedWord(nodes.ptr[n].b) @leaves tag)
         let op=dot_base_op(n)
-        if op =? 'caret' {return bc_call("pow" [a b] pos)}
+        if op =? 'caret' {
+            let c=bc_call("pow" [a b] pos)
+            nodes.ptr[c].name=int32(intern(".^"))
+            return c
+        }
         let result=bc_bin(op a b pos)
         add_flag(result NF_BROADCAST)
+        let spell=op_text(op pos)
+        nodes.ptr[result].name=int32(intern(if nodes.ptr[n].ival not=? 0 {".not{spell}"} else {".{spell}"}))
         # Dewy's .not<? negates the comparison, including unordered floats.
         if nodes.ptr[n].ival not=? 0 {
             let negated=mk('not_' pos)
@@ -246,6 +254,14 @@ dot_template=(n:DottedWord @leaves:array<int64> tag:string):>int64=>$unsafe {
     if k =? 'call' and has_flag(n NF_BROADCAST) {
         let c=mk('call' pos)
         nodes.ptr[c].a=nodes.ptr[n].a
+        let callee=DottedWord(nodes.ptr[n].a)
+        if callee >? 0 and nodes.ptr[callee].kind =? 'ident' {
+            let fnm=name_of(DottedWord(nodes.ptr[callee].name))
+            if fnm =? "__dewy_power" or fnm =? "pow" {nodes.ptr[c].name=int32(intern(".^"))}
+            else if fnm =? "__floor_div" {nodes.ptr[c].name=int32(intern(".//"))}
+            else if fnm =? "__floor_mod" {nodes.ptr[c].name=int32(intern(".%"))}
+            else if fnm =? "__dewy_divide" {nodes.ptr[c].name=int32(intern("./"))}
+        }
         # (`@load.(sources)`: each element a partial, `@load(source)`, an argument group of an
         # ungrouped `@` chain; nothing is called. decisions.md batch 7, select-v6.md)
         if node_aux2(nodes.ptr[n].op_ext) =? int32(AUX2_PARTIAL) {nodes.ptr[c].op_ext=node_with_aux2(nodes.ptr[c].op_ext (node_aux2(nodes.ptr[n].op_ext)))}
@@ -555,6 +571,46 @@ dotted_const_i32=(e0:DottedWord):>[bool int64]=>$unsafe {
     if v <? -2147483648 or v >? 2147483647 {return [false 0]}
     [true v]
 }
+# Convert a bounded IntRange operand into an array comprehension so elementwise
+# operators accept bounded ranges as sequences and keep range bounds and lengths.
+bc_range_sequence=(lf:DottedWord pos:DottedWord):>int64=>$unsafe {
+    let coll="$bc_rng{bc_count}"
+    let item="$bc_ri{bc_count}"
+    bc_count += 1
+    let f=mk('for_' pos)
+    set_list(f [bc_ident(item pos)])
+    let is_lit_range=false
+    if nodes.ptr[lf].kind =? 'call' and nodes.ptr[lf].aux =? 0 and nodes.ptr[lf].sym >? 0 and nkids(lf) =? 5 {
+        let decl=DottedWord(fns.ptr[DottedWord(nodes.ptr[lf].sym)].decl)
+        if decl >? 0 and name_of(DottedWord(nodes.ptr[decl].name)) =? "__dewy_range" {
+            let st=kid(lf 3)
+            let inc=kid(lf 4)
+            if nodes.ptr[st].kind =? 'bool_lit' and nodes.ptr[inc].kind =? 'bool_lit' {
+                let rg=mk('range' pos)
+                nodes.ptr[rg].a=int32(kid(lf 0))
+                nodes.ptr[rg].b=int32(kid(lf 2))
+                if nodes.ptr[st].ival not=? 0 {
+                    nodes.ptr[rg].c=int32(kid(lf 1))
+                    add_flag(rg NF_STEP)
+                }
+                if nodes.ptr[inc].ival not=? 0 {add_flag(rg NF_INCLUSIVE)}
+                nodes.ptr[f].a=int32(rg)
+                is_lit_range=true
+            }
+        }
+    }
+    if not is_lit_range {
+        add_flag(lf NF_CHECKED)
+        nodes.ptr[f].a=int32(bc_call("__dewy_iter" [lf] pos))
+    }
+    let recv=bc_ident(coll pos)
+    add_flag(recv NF_MUT)
+    let push=bc_method(recv "push" [bc_ident(item pos)] pos)
+    nodes.ptr[f].b=int32(bc_block([bc_stmt(push pos)] pos))
+    let blk=bc_block([bc_let(coll mk('array' pos) pos) f bc_stmt(bc_ident(coll pos) pos)] pos)
+    add_flag(blk NF_COMPREHENSION)
+    blk
+}
 check_dotted=(n:int64 expected:int64):>int64=>$unsafe {
     let pos=nodes.ptr[n].pos
     bc_count += 1
@@ -576,6 +632,11 @@ check_dotted=(n:int64 expected:int64):>int64=>$unsafe {
         if types.ptr[t].kind =? 'fixed' {
             t=mk_array(DottedWord(types.ptr[t].elem))
             lf=coerce(lf t)
+        }
+        if is_dewy_range_type(t "IntRange") {
+            lf=bc_range_sequence(lf pos)
+            t=prune(check_expr(lf 0))
+            lf=last_checked
         }
         # (nested rows of numbers, `xs[new ..]` or `[[1 2] [3 4]]`, are a 2-D operand)
         if types.ptr[t].kind =? 'array' and tkind(DottedWord(types.ptr[t].elem)) =? 'array' and (is_numeric(DottedWord(types.ptr[prune(DottedWord(types.ptr[t].elem))].elem)) or tkind(DottedWord(types.ptr[prune(DottedWord(types.ptr[t].elem))].elem)) =? 'bool_') {
