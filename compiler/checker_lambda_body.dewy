@@ -16,7 +16,7 @@ from p"checker_expr.dewy" import (check_expr lookup)
 from p"index_operand_checks.dewy" import (check_speculative_clone)
 from p"checker_sinks.dewy" import (pack_written sink_body_kind sink_pack_body sink_written)
 from p"checker_state.dewy" import (FnCtx cx_sync lambda_self_name lambda_self_node lambda_self_pos live_body_global_mod live_body_indexes live_body_user_globals pending_set_count psite_begin psite_end psite_pause psite_resume)
-from p"one_off_errors.dewy" import (open_error_finish open_error_instance open_error_results open_error_returns open_error_start)
+from p"one_off_errors.dewy" import (open_error_admit_type open_error_finish open_error_instance open_error_results open_error_returns open_error_start)
 from p"pending_sets.dewy" import (pending_set_check_locals pending_set_flush)
 from p"checks_assign_hooks.dewy" import (block_value)
 from p"checks_stmt_hooks.dewy" import (body_result_throws)
@@ -278,7 +278,10 @@ check_lambda_body=(f:LambdaBodyWord lam:LambdaBodyWord ret_hint:LambdaBodyWord):
     sink=sinks.length
     psite_begin(f);
     let bt=check_block(body exp want)
-    if open_error_returns.length >? 0 and open_error_returns.has(f) {open_error_finish(f)}
+    if open_error_returns.length >? 0 and open_error_returns.has(f) {
+        if nodes[body].aux not=? 0 {open_error_admit_type(f bt)}
+        open_error_finish(f)
+    }
     sink=saved_sink
     let r=prune(LambdaBodyWord(ctxs[context].ret))
     if not infer and nodes[body].aux not=? 0 and not type_eq(bt r) and can_coerce(block_value(body) bt r) {

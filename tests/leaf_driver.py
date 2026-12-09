@@ -80,6 +80,7 @@ def build_leaf_driver(compiler, release, driver, extra_stems=(), doubles=None, j
         jo_doubles.setdefault('one_off_errors.dewy',
             'let open_error_returns:dict<int64 array<int64>>=[]\n'
             'open_error_return=(f:int64 s:int64):>void=>{}\n'
+            'open_error_admit_type=(f:int64 t:int64):>void=>{}\n'
             'resolve_error_row=(lhs:int64 row:int64 at:int64):>int64=>0\n'
             'error_message_value=(n:int64 arg:int64 expected:int64):>int64=>0\n')
     # These isolated leaves have no inferred list declarations. The complete

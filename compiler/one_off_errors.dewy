@@ -11,9 +11,9 @@ from p"checks_main.dewy" import main_error_said_field
 from p"dewy_reader.dewy" import rd_context_record
 from p"decimals.jo" import decimal_again
 from p"diagnostic_exit.dewy" import fatal
-from p"error_ops.dewy" import (nominal_descends nominal_family nominal_set_parent value_members)
+from p"error_ops.dewy" import (family_annotation nominal_descends nominal_family nominal_family_parent nominal_set_parent value_members)
 from p"expr.jo" import bare_generic_ok
-from p"errors.jo" import (error_type nominal_parent)
+from p"errors.jo" import (error_type exception_type nominal_parent)
 from p"node_store.dewy" import node_with_mod
 from p"refine_metadata.dewy" import representation_type
 from p"record_construction.dewy" import dewy_record_schema
@@ -33,7 +33,6 @@ let error_context:dict<int64 int64>=[]
 let open_error_results:dict<int64 int64>=[]
 let open_error_bases:dict<int64 array<int64>>=[]
 let open_error_returns:dict<int64 array<int64>>=[]
-let open_error_frames:array<int64>=[]
 open_error_instance=(d:ShapeWord f:ShapeWord):>void=>$unsafe {
     let t=ShapeWord(fns.ptr[f].ret)
     if t =? 0 {return}
@@ -61,7 +60,7 @@ open_error_admits=(f:ShapeWord shape:ShapeWord):>bool=>{
 # A Dewy parameter admits the known contextual alternatives of each written
 # error family. The resulting union is immutable once its instance is used.
 context_parameter=(declared:ShapeWord):>ShapeWord=>{
-    if not nominal_parent.has(declared) and not is_union(declared) {return declared}
+    if not nominal_parent.has(declared) and not is_union(declared) and tkind(declared) not=? 'opt' {return declared}
     let wanted=value_members(declared)
     let members=wanted.copy
     loop [shape _] in error_context {
@@ -71,19 +70,35 @@ context_parameter=(declared:ShapeWord):>ShapeWord=>{
         }
     }
     if members.length =? wanted.length {return declared}
-    mk_union(members)
+    let widened=mk_union(members)
+    if nominal_parent.has(declared) or declared =? exception_type {
+        error_selector_types[widened]=true
+        context_family_parents[widened]=declared
+    }
+    else if family_annotation(declared) {
+        error_selector_types[widened]=true
+        let parent=nominal_family_parent(declared)
+        if parent >? 0 {context_family_parents[widened]=parent}
+    }
+    widened
 }
 open_error_start=(f:ShapeWord):>void=>$unsafe {
-    let t=open_error_results[f]
-    if error_context.length >? 0 {
-        let members=value_members(t)
-        loop [shape _] in error_context {if open_error_admits(f shape) {members.push(shape)}}
-        t=mk_union(members)
-    }
-    ctxs.ptr[cx].ret=int32(t)
+    ctxs.ptr[cx].ret=int32(open_error_results[f])
     ctxs.ptr[cx].infer_ret=false
-    open_error_frames.push(cx)
     open_error_returns[f]=[]
+}
+open_error_admit_type=(f:ShapeWord t:ShapeWord):>void=>$unsafe {
+    if error_context.length =? 0 or not open_error_returns.has(f) {return}
+    let cur=ShapeWord(ctxs.ptr[cx].ret)
+    let have=value_members(cur)
+    let added=false
+    loop m in value_members(t) {
+        if error_context.has(m) and open_error_admits(f m) and not have.contains(m) {
+            have.push(m)
+            added=true
+        }
+    }
+    if added {ctxs.ptr[cx].ret=int32(mk_union(have))}
 }
 open_error_return=(f:ShapeWord s:ShapeWord):>void=>{
     let returns=open_error_returns[f]
@@ -96,6 +111,7 @@ open_error_finish=(f:ShapeWord):>void=>$unsafe {
     if exposed not=? 0 and not type_eq(exposed result) {
         # The body snapshot includes nested function bodies and their checks.
         # Replay it with the larger family before publishing the recursive ABI.
+        open_error_results[f]=result
         decimal_again=true
     }
     loop s in open_error_returns[f] {
@@ -103,7 +119,6 @@ open_error_finish=(f:ShapeWord):>void=>$unsafe {
         if a not=? 0 {nodes.ptr[s].a=int32(coerce(a result))}
     }
     open_error_returns.remove(f);
-    open_error_frames.pop();
     fns.ptr[f].ret=int32(result)
 }
 shape_entry=(name:ShapeWord t:ShapeWord pos:ShapeWord):>ShapeWord=>$unsafe {
@@ -140,18 +155,13 @@ error_shape=(base:ShapeWord row:ShapeWord at:ShapeWord):>ShapeWord=>$unsafe {
         ancestor=nominal_parent.get(ancestor 0)
     }
     check_struct_fields(ShapeWord(types.ptr[t].st))
-    loop frame in open_error_frames {
-        if not open_error_admits(ShapeWord(ctxs.ptr[frame].inst) t) {continue}
-        let members=value_members(ShapeWord(ctxs.ptr[frame].ret))
-        members.push(t)
-        ctxs.ptr[frame].ret=int32(mk_union(members))
-    }
     t
 }
 # Named parameters and library signatures keep their declared representation.
 # A tested family also includes the contextual alternatives of its descendants.
 let error_selector_types:dict<int64 bool>=[]
 let named_context_families:dict<int64 int64>=[]
+let context_family_parents:dict<int64 int64>=[]
 context_family=(base:ShapeWord declared:ShapeWord):>ShapeWord=>{
     let cached=named_context_families.get(base)
     if cached not=? none {return cached}
@@ -161,7 +171,10 @@ context_family=(base:ShapeWord declared:ShapeWord):>ShapeWord=>{
     }
     let family=mk_union(members)
     named_context_families[base]=family
-    if family not=? declared {error_selector_types[family]=true}
+    if family not=? declared {
+        error_selector_types[family]=true
+        context_family_parents[family]=base
+    }
     family
 }
 resolve_error_row=(lhs:ShapeWord row:ShapeWord at:ShapeWord):>ShapeWord=>{

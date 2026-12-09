@@ -19,7 +19,7 @@ from p"checker_generators.dewy" import (gen_in_lazy gen_propagate)
 from p"checker_state.dewy" import (FnCtx cd_fast_mask_p cd_fast_member_ok cx_sync psite_move)
 from p"checker_resolve.dewy" import (ct_resolve_family)
 from p"errors.jo" import (error_type exception_type infer_returns infer_throws nominal_families nominal_generic nominal_parent nominal_ready nominal_resolving nominal_types out_of_memory_type)
-from p"one_off_errors.dewy" import (context_family error_context error_selector_types)
+from p"one_off_errors.dewy" import (context_family context_family_parents error_context error_selector_types open_error_admit_type open_error_returns)
 from p"expr.jo" import (bare_generic_ok cur_assign last_checked union_field_sources)
 from p"call_argument_checks.dewy" import (unnamed)
 from p"task_failure_values.dewy" import (nominal_erased)
@@ -232,12 +232,26 @@ nominal_instance=(decl:ErrWord t:ErrWord):>void=>{
     if parent =? 0 {return}
     nominal_set_parent(t parent)
 }
+nominal_family_parent=(family:ErrWord):>ErrWord=>{
+    if context_family_parents.length >? 0 {
+        let base=context_family_parents.get(family)
+        if base not=? none {return base}
+    }
+    loop [parent found] in nominal_families {
+        if found =? family and parent >? 0 {return parent}
+    }
+    0
+}
 # Whether family (a family's union, written as a pattern) holds m, a generic instance
 # descending from its parent: the union itself never lists one
 family_holds_generic=(family:ErrWord m:ErrWord):>bool=>{
     if not nominal_generic_instance(m) {return false}
+    if context_family_parents.length >? 0 {
+        let base=context_family_parents.get(family)
+        if base not=? none and nominal_descends(m base) {return true}
+    }
     loop [parent found] in nominal_families {
-        if found =? family and nominal_descends(m parent) {return true}
+        if found =? family and parent >? 0 and nominal_descends(m parent) {return true}
     }
     false
 }
@@ -354,7 +368,7 @@ check_propagate=(n:ErrWord expected:ErrWord):>ErrWord=>$unsafe {
     let lacking:array<string>=[]
     loop t in exceptions {
         if inferring and t =? T_NONE {propagate_error(n 2 t at)}
-        if not inferring and not can_coerce(0 t ErrWord(ctxs[cx].ret)) {lacking.push(dt(t))}
+        if not inferring and not propagate_can_coerce(0 t ErrWord(ctxs[cx].ret)) {lacking.push(dt(t))}
     }
     if lacking.length >? 0 {
         let missing=lacking.join(" | ")
@@ -385,6 +399,17 @@ entry_propagation=(n:ErrWord inst:ErrWord):>void=>$unsafe {
 }
 propagate_inferring=(inst:int64):>bool=>{
     infer_throws.length >? 0 and infer_throws.has(inst)
+}
+propagate_can_coerce=(n:int64 source:int64 target:int64):>bool=>$unsafe {
+    if can_coerce(n source target) {return true}
+    if open_error_returns.length >? 0 {
+        let inst=ErrWord(ctxs[cx].inst)
+        if open_error_returns.has(inst) {
+            open_error_admit_type(inst source)
+            return can_coerce(n source ErrWord(ctxs[cx].ret))
+        }
+    }
+    false
 }
 propagate_error=(n:int64 code:int64 t:int64 at:int64):>void=>$unsafe {
     let pos=nodes.ptr[n].pos
