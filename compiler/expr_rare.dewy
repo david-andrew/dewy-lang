@@ -195,7 +195,17 @@ dewy_record_type=(n:int64):>int64=>$unsafe {
         else if tkind(t) =? 'struct_' {decimal_record_propagate(n name value)}
         # (`[Png = Png]`: a field whose value is a type, comptime only, decisions.md batch 7)
         if tkind(t) =? 'typeval' and not has_var(telem(t)) {t=type_member_type(telem(t))} else if has_var(t) or tkind(t) =? 'void_' or tkind(t) =? 'typeval' {
-            fatal(nodes.ptr[value].pos "cannot infer record field '{name_of(name)}'; give the record a type annotation")
+            let nm=name_of(name)
+            if dewy_at(nodes.ptr[field].pos) {
+                if nodes.ptr[value].kind =? 'array' and nkids(value) =? 0 {
+                    fatal(nodes.ptr[field].pos "cannot infer record field '{nm}'; annotate the field: `{nm}:array<int> = []`")
+                }
+                if nodes.ptr[value].kind =? 'none_lit' {
+                    fatal(nodes.ptr[field].pos "cannot infer record field '{nm}'; annotate the field: `{nm}:int? = none`")
+                }
+                fatal(nodes.ptr[field].pos "cannot infer record field '{nm}'; annotate the field, e.g. `{nm}:T = ...`")
+            }
+            fatal(nodes.ptr[value].pos "cannot infer record field '{nm}'; give the record a type annotation")
         }
         let contract=if widened {0} else {field_contract(value t)}
         if contract not=? 0 {t=contract}
