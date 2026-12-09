@@ -252,6 +252,13 @@ dx_lex_unicode=(@state:DewyLexState host:ptr<DewyLexHost> source:string bytes:pt
     i
 }
 
+dx_unexpected_char_msg=(bytes:ptr<uint8> src_len:DxWord begin:DxWord stopw:DxWord):>string=>$unsafe {
+    if begin >? 0 and stopw <? src_len and bytes[begin - 1] =? b'\{' and bytes[stopw] =? b'\}' {
+        return "unexpected character inside string interpolation (`\{...}` in a string holds an expression: write `\\\{` and `\\\}` for literal braces, or use a raw string `r\"...\"`)"
+    }
+    "unexpected character in Dewy source"
+}
+
 dx_lex_no_intern=(@state:DewyLexState host:ptr<DewyLexHost> @lx:DewyLexer @comments:array<int64> source:string begin:int64 stop:int64 classes:ptr<uint8> symbols:ptr<DewyToken> words:ptr<DewyToken> @out:array<DewyLexeme> capacity:int64):>int64=>$unsafe {
     let bytes=(source as array<uint8>).ptr
     let slots=out.ptr
@@ -314,7 +321,7 @@ dx_lex_no_intern=(@state:DewyLexState host:ptr<DewyLexHost> @lx:DewyLexer @comme
             loop e <? stopw and (bytes[e] =? b' ' or bytes[e] =? b'\t' or bytes[e] =? b'\r') {e+=1}
             if e <? stopw and bytes[e] =? b'\n' {spaced=true; i=e + 1; continue}
             symbol=dx_symbol(bytes start stopw)
-            if symbol =? 'none' {host[0].error(start "unexpected character in Dewy source");}
+            if symbol =? 'none' {host[0].error(start dx_unexpected_char_msg(bytes (source as array<uint8>).length DxWord(begin) stopw));}
             i+=dx_token_width(symbol)
         } else if c =? b'$' {
             state.metatags+=1; i+=1
@@ -341,12 +348,12 @@ dx_lex_no_intern=(@state:DewyLexState host:ptr<DewyLexHost> @lx:DewyLexer @comme
                 else if stag not=? 0 {i+=dx_token_width(symbol)}
                 else {
                     symbol=dx_symbol(bytes start stopw)
-                    if symbol =? 'none' {host[0].error(start "unexpected character in Dewy source");}
+                    if symbol =? 'none' {host[0].error(start dx_unexpected_char_msg(bytes (source as array<uint8>).length DxWord(begin) stopw));}
                     i+=dx_token_width(symbol)
                 }
             } else {
                 symbol=dx_symbol(bytes start stopw)
-                if symbol =? 'none' {host[0].error(start "unexpected character in Dewy source");}
+                if symbol =? 'none' {host[0].error(start dx_unexpected_char_msg(bytes (source as array<uint8>).length DxWord(begin) stopw));}
                 i+=dx_token_width(symbol)
             }
         }
@@ -471,6 +478,7 @@ let dx_g_cap_guard:DxWord=0
 let dx_g_count:DxWord=0
 let dx_g_flags:DxWord=0
 let dx_g_nesting:DxWord=0
+let dx_g_begin:DxWord=0
 let dx_g_stopw:DxWord=0
 let dx_g_skip:bool=false
 let dx_g_tmp_sym:DewyToken='none'
@@ -780,7 +788,7 @@ dx_member_line=(bytes:ptr<uint8> i:DxWord flags:DxWord):>DxWord=>$unsafe {
 dx_handle_op_slow=(bytes:ptr<uint8> start:DxWord stopw:DxWord flags:DxWord sl:ptr<uint64>):>DxWord=>$unsafe {
     if start <? 0 {return dx_handle_op_slow(bytes 0 stopw flags sl)}
     let symbol=dx_symbol(bytes start stopw)
-    if symbol =? 'none' {dx_g_host[0].error(start "unexpected character in Dewy source");}
+    if symbol =? 'none' {dx_g_host[0].error(start dx_unexpected_char_msg(bytes (dx_g_source as array<uint8>).length dx_g_begin stopw));}
     let ni:DxWord=start + dx_token_width(symbol)
     if flags >=? 256 and symbol =? 'dot' {flags=dx_member_line(bytes ni flags)}
     sl[0]=1
@@ -885,7 +893,7 @@ dx_handle_other=(bytes:ptr<uint8> i:DxWord stopw:DxWord dk:uint8 count:DxWord fl
             return e + 1
         }
     }
-    dx_g_host[0].error(i "unexpected character in Dewy source");
+    dx_g_host[0].error(i dx_unexpected_char_msg(bytes (dx_g_source as array<uint8>).length dx_g_begin stopw));
     dx_g_count=count
     dx_g_flags=flags
     i + 1
@@ -1195,6 +1203,7 @@ dx_lex=(@state:DewyLexState host:ptr<DewyLexHost> @lx:DewyLexer @comments:array<
         mem_set(tmp_bytes.ptr + stopw uint8(0) 16)
         bytes=tmp_bytes.ptr
     }
+    dx_g_begin=DxWord(begin)
     dx_g_stopw=stopw
     let count=dx_lex_loop(bytes DxWord(begin))
     dx_ic_min_len=DxWord(state.texts[0].length)
