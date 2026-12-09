@@ -862,6 +862,37 @@ rd_dc_array_literal=(@reader_ctx:ParserContext @reader_nodes:array<Node> pos:int
             named = true
             continue
         }
+        # (`[current:array<int> = []]`: a typed named field in an object literal)
+        let typed_tok:DewyLexeme=reader_ctx.tokens[reader_ctx.at]
+        if (typed_tok.kind =? 'identifier' and (typed_tok.symbol =? 'none' or typed_tok.symbol =? 'kw_test') and reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 1)].symbol =? 'colon' and not rd_dn_reserved(@reader_ctx int64<overflow='wrap'>(typed_tok.name)) and reader_nodes[n].kind not=? 'map_lit' and not rd_dc_bare_typed_opens(@reader_ctx reader_ctx.at)) {
+            let save_at:int64=reader_ctx.at
+            let save_nodes:int64=reader_nodes.length
+            let save_lists:int64=reader_ctx.stores.lists[0].length
+            let save_edits:int64=reader_ctx.reader.dn_edit_at.length
+            reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 2)
+            let outer_binder:int64=reader_ctx.reader.dc_pattern_binder
+            reader_ctx.reader.dc_pattern_binder = int64<overflow='wrap'>(typed_tok.name)
+            let annotation:int64=rd_dc_annotation(@reader_ctx @reader_nodes)
+            reader_ctx.reader.dc_pattern_binder = outer_binder
+            if (annotation not=? 0 and rd_dn_accept(@reader_ctx 'assign')) {
+                let method:bool=(rd_dc_lambda_next(@reader_ctx) or ((rd_dn_peek(@reader_ctx) =? 'langle') and rd_dc_generic_lambda_next(@reader_ctx)))
+                let value:int64=rd_dc_expr(@reader_ctx @reader_nodes 11)
+                if ((value =? 0) or (method not=? (reader_nodes[value].kind =? 'lambda'))) {
+                    return 0
+                }
+                let entry:int64=node_mk(@reader_nodes 'namedarg' rd_mkpos(reader_ctx.file typed_tok.start))
+                reader_nodes[entry].name = typed_tok.name
+                reader_nodes[entry].a = int32<overflow='wrap'>(value)
+                reader_nodes[entry].c = int32<overflow='wrap'>(annotation)
+                items.push(entry);
+                named = true
+                continue
+            }
+            reader_ctx.at = save_at
+            node_zero_truncate(@reader_nodes save_nodes);
+            reader_ctx.stores.lists[0].truncate(save_lists);
+            rd_dn_edits_undo(@reader_ctx save_edits);
+        }
         # (`[$field("answer")=42]`: a field named by a compile-time string, dw_field_name)
         if rd_dc_field_next(@reader_ctx) {
             let entry:int64=rd_dc_field_entry(@reader_ctx @reader_nodes)

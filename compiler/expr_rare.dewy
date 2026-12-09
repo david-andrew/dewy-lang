@@ -18,6 +18,7 @@ from p"rational_types.dewy" import (bundled_rational_type)
 from p"units.jo" import (is_quantity)
 from p"checker_signature.dewy" import (fn_sig)
 from p"checks_builders.dewy" import (bc_block bc_call bc_field bc_ident bc_int bc_let bc_stmt)
+from p"checks_thin.dewy" import (resolve_type)
 from p"checks_thin_expr.dewy" import (array_has_spread is_map_type nd_elem ud_path)
 from p"expr.jo" import (bc_count last_checked type_sequences)
 from p"call_argument_checks.dewy" import (unnamed)
@@ -114,6 +115,7 @@ dewy_record_spread_entries=(n:RareExprWord expected:RareExprWord @stmts:array<in
                 let name="$record_field{bc_count}"
                 bc_count += 1
                 let decl=bc_let(name RareExprWord(nodes.ptr[entry].a) pos)
+                if nodes.ptr[entry].c not=? 0 {nodes.ptr[decl].a=nodes.ptr[entry].c}
                 stmts.push(decl)
                 field=mk('namedarg' pos)
                 nodes.ptr[field].name=nodes.ptr[entry].name
@@ -136,7 +138,7 @@ dewy_record_spread_entries=(n:RareExprWord expected:RareExprWord @stmts:array<in
     if capture and target_si >=? 0 {
         loop field in out {
             let decl=field_decls.get(field)
-            if decl not=? none {
+            if decl not=? none and nodes.ptr[decl].a =? 0 {
                 loop i in [0..RareExprWord(structs.ptr[target_si].nfields)) {
                     let fi=RareExprWord(structs.ptr[target_si].fields) + i
                     if fields.ptr[fi].name =? nodes.ptr[field].name {nodes.ptr[decl].a=int32(type_node_of(RareExprWord(fields.ptr[fi].type) nodes.ptr[field].pos)); break}
@@ -156,6 +158,18 @@ dewy_record_type=(n:int64):>int64=>$unsafe {
         if names.has(name) {fatal(nodes.ptr[field].pos "duplicate record field '{name_of(name)}'")}
         names[name]=true
         let value=RareExprWord(nodes.ptr[field].a)
+        let ann=RareExprWord(nodes.ptr[field].c)
+        if ann not=? 0 {
+            let at=resolve_type(ann)
+            if tkind(at) =? 'void_' {fatal(nodes.ptr[ann].pos "record field '{name_of(name)}' cannot have type void")}
+            check_expr(value at);
+            value=last_checked
+            let coerced=coerce(value at)
+            nodes.ptr[field].a=int32(coerced)
+            add_flag(coerced NF_CHECKED)
+            nodes.ptr[field].type=int32(at)
+            continue
+        }
         let raw_decimal=decimal_literal_tree(value)
         let widened=nodes.ptr[value].kind =? 'cast'   # (`c as int64` keeps the field plain)
         check_expr(value 0);

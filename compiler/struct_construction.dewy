@@ -18,7 +18,7 @@ from p"record_construction.dewy" import (default_is_zero)
 from p"checker_call_queries.dewy" import (ctx_dependent save_call_order)
 from p"concurrency.jo" import (concurrency_task_core_module concurrency_task_module concurrency_thread_module)
 from p"concurrency_types.dewy" import (concurrency_require_zero)
-from p"expr.jo" import (ctor_fills_zero)
+from p"expr.jo" import (ctor_fills_zero last_checked)
 from p"coerce_expression.dewy" import (coerce)
 from p"checker_type_entries.dewy" import (check_struct_fields note_struct_inst_pos type_param_defaults)
 from p"check.jo" import (check_scopes ctxs cx)
@@ -26,7 +26,7 @@ from p"checker_expr.dewy" import (check_args_untyped check_expr finish_arg)
 from p"checked_expression_nodes.dewy" import (capture_value)
 from p"types.jo" import (T_STR T_VOID fields has_var is_int prune struct_targ structs tkind types)
 from p"node_store.dewy" import (Node node_mod)
-from p"ast.jo" import (NF_CHECKED add_flag clone dewy_param_kinds kid kid2 mk nkids nkids2 nodes set_list)
+from p"ast.jo" import (NF_CHECKED add_flag clone dewy_param_kinds has_flag kid kid2 mk nkids nkids2 nodes set_list)
 from p"ide.jo" import (IK_FIELD ide_on)
 from p"checker_import_discovery.dewy" import (ensure_bundled_import)
 from p"checks_builders.dewy" import (bc_field bc_ident)
@@ -360,6 +360,22 @@ struct_ctor=(n:int64 st_type:int64 decl:int64 args:array<int64> expected:int64):
         let np0=nodes.ptr
         loop i in [StructConstructionWord(0)..nargs) {
             if np0[ap[i]].kind =? 'namedarg' {positional=false; break}
+        }
+    }
+    if not positional {
+        loop i in [StructConstructionWord(0)..nargs) {
+            let arg=args.ptr[i]
+            if nodes.ptr[arg].kind =? 'namedarg' and nodes.ptr[arg].c not=? 0 {
+                let val=StructConstructionWord(nodes.ptr[arg].a)
+                if not has_flag(val NF_CHECKED) {
+                    let at=resolve_type(StructConstructionWord(nodes.ptr[arg].c))
+                    if tkind(at) =? 'void_' {fatal(nodes.ptr[StructConstructionWord(nodes.ptr[arg].c)].pos "record field '{name_of(StructConstructionWord(nodes.ptr[arg].name))}' cannot have type void")}
+                    check_expr(val at);
+                    val=coerce(last_checked at)
+                    nodes.ptr[arg].a=int32(val)
+                    add_flag(val NF_CHECKED)
+                }
+            }
         }
     }
     let mapped:array<int64>=[]
