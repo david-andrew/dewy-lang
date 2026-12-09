@@ -1,0 +1,55 @@
+$runtime_checks
+
+hide = (x:int):>int => x
+
+check_narrow = (x:int):>int64 => {
+    let a:uint8 = (97 + x % 26) as uint8
+    let b:uint16 = (x % 65536) as uint16
+    let c:int8 = (x % 128) as int8
+    let d:int16 = (x % 32768) as int16
+    int64(a) + int64(b) + int64(c) + int64(d)
+}
+
+main = ():>void => {
+    # Proven-bound narrowing
+    printl"proven {check_narrow(hide(0))} {check_narrow(hide(25))} {check_narrow(hide(1000))}"
+
+    # Single-word runtime-checked narrowing at exact type boundaries
+    let u8_lo:uint8 = hide(0) as uint8
+    let u8_hi:uint8 = hide(255) as uint8
+    let u16_hi:uint16 = hide(65535) as uint16
+    let u32_hi:uint32 = hide(4294967295) as uint32
+    let u64_lo:uint64 = hide(0) as uint64
+    let u64_hi:uint64 = hide(9223372036854775807) as uint64
+    let i8_lo:int8 = hide(-128) as int8
+    let i8_hi:int8 = hide(127) as int8
+    let i16_lo:int16 = hide(-32768) as int16
+    let i16_hi:int16 = hide(32767) as int16
+    let i32_lo:int32 = hide(-2147483648) as int32
+    let i32_hi:int32 = hide(2147483647) as int32
+    printl"u {u8_lo} {u8_hi} {u16_hi} {u32_hi} {u64_lo} {u64_hi}"
+    printl"i {i8_lo} {i8_hi} {i16_lo} {i16_hi} {i32_lo} {i32_hi}"
+
+    # Slice bounds checks across byte_range (=?), extend, and loop iteration
+    let buf:array<uint8> = [10 20 30 40 50 60]
+    let mid:array<uint8> = [20 30 40]
+    let empty:array<uint8> = []
+    let lo1:int64 = int64(hide(1))
+    let hi4:int64 = int64(hide(4))
+    let lo0:int64 = int64(hide(0))
+    let hi6:int64 = int64(hide(6))
+    let lo6:int64 = int64(hide(6))
+    printl"eq {mid =? buf[lo1..hi4)} {empty =? buf[lo0..lo0)} {empty =? buf[lo6..hi6)} {buf =? buf[lo0..hi6)}"
+
+    let dst:array<uint8> = [1]
+    dst.extend(buf[lo1..hi4))
+    dst.extend(buf[lo6..hi6))
+    dst.extend(buf[lo0..lo0))
+    let s1:int64 = 0
+    loop v in dst { s1 += int64(v) }
+    let s2:int64 = 0
+    loop v in buf[lo1..hi4) { s2 += int64(v) }
+    let s3:int64 = 0
+    loop v in buf[lo6..hi6) { s3 += int64(v) }
+    printl"slice {dst.length} {s1} {s2} {s3}"
+}

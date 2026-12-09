@@ -25,6 +25,7 @@ from p"lower_generators.dewy" import (gen_for_generator gen_fuse_active gen_fuse
 from p"lower.jo" import (once_slots BOX_HDR BuildItem CopyBack FixedPath HK LF_ELEMENTVIEW LF_HELDVIEW LoanCapacity LoopInfo Place VC_AGG VC_FLT VC_INT VC_VOID Val arg_snapshots box_slot building comprehension_push_index cond_depth copy_backs ctl cur_block cur_block_i cur_fn cur_ret env_v fixed_fill_count fixed_fill_exact fixed_fill_push fixed_fill_slot fixed_fill_type fixed_paths fp_bases fp_calls fp_escape fp_kill fp_lambda fp_written frozen held_views loan_capacities loops lower_entry lower_epoch opt_release pinned_box pinned_type scope_defers scope_locals sret_v stack_closure_passed stack_closure_targets tl_items tl_values uniq_fields uniq_locals zero_ctls zero_state)
 from p"expr.jo" import (CV FMT_DEWY IN format_word_inst)
 from p"integer_conversions.dewy" import (int_widens integer_constant)
+from p"checker_constant_queries.dewy" import (sa_fits)
 from p"vector_swizzles.dewy" import (swizzle_run)
 from p"checks_thin_expr.dewy" import (fmt_field_order fmt_hidden fmt_minted is_map_type swizzle_index)
 from p"check.jo" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_CONST LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_PARAM LF_PARTBORROW LF_RESIZED LF_SHARED LF_VALUECAP LF_VALUEITER LF_VALUEPARAM fns globals lib_dir locals target_macos target_wasm target_windows)
@@ -2043,9 +2044,10 @@ byte_range=(x:LGWord t:LGWord keep:bool):>[int64 int64]=>$unsafe {
     e_mov(p source.v);
     let [lo hi]=gen_slice_bounds(x p)
     let n=arr_len(p)
-    let bad=e_bin('or_' VI e_bin('lts' VI lo e_iconst(0)) e_bin('gts' VI hi n))
-    bad=e_bin('or_' VI bad e_bin('gts' VI lo hi))
-    iff(bad);
+    iff(e_bin('gtu' VI lo hi));
+    e_call_nr4(rt("__panic_slice") e_daddr(str_data("slice")) lo hi n -1);
+    endc();
+    iff(e_bin('gtu' VI hi n));
     e_call_nr4(rt("__panic_slice") e_daddr(str_data("slice")) lo hi n -1);
     endc();
     return [e_bin('add' VI e_addi(p 24) e_bin('mul' VI lo e_iconst(owner_stride(LGWord(types.ptr[bt].elem))))) e_bin('sub' VI hi lo)];
@@ -3034,9 +3036,10 @@ gen_intrinsic_extend=(e:LGWord arg_start:LGWord):>Val=>$unsafe {
         e_mov(p source.v);
         let [lo hi]=gen_slice_bounds(arg1 p)
         let n=if types.ptr[bt].kind =? 'fixed' {e_iconst(fixed_len(bt))} else {arr_len(p)}
-        let bad=e_bin('or_' VI e_bin('lts' VI lo e_iconst(0)) e_bin('gts' VI hi n))
-        bad=e_bin('or_' VI bad e_bin('gts' VI lo hi))
-        iff(bad);
+        iff(e_bin('gtu' VI lo hi));
+        e_call_nr4(rt("__panic_slice") e_daddr(str_data("slice")) lo hi n -1);
+        endc();
+        iff(e_bin('gtu' VI hi n));
         e_call_nr4(rt("__panic_slice") e_daddr(str_data("slice")) lo hi n -1);
         endc();
         # Freeze both bounds before destination evaluation, which may run
@@ -3671,16 +3674,23 @@ gen_conv=(e:LGWord):>Val=>$unsafe {
         }
         if source_type =? T_MATH_INT and math_proven_word(a) {
             let v=math_word_expr(a)
+            let bound=positive_bound(a true)
+            if bound >=? 0 and sa_fits(bound to) {return V(v false)}
             # The proof removes only the representation check, not narrowing.
             let bits:LGWord=LGWord(types.ptr[to].bits)
-            if not types.ptr[to].sign {math_int_guard(e_bin('lts' VI v e_iconst(0)));}
-            if bits <? 64 {
-                let hi:LGWord=(LGWord(1) << ((bits - LGWord(int64(types.ptr[to].sign))) & 63)) - 1
-                let lo:LGWord=if types.ptr[to].sign {-hi - 1} else {0}
-                math_int_guard(e_bin('lts' VI v e_iconst(lo)));
-                math_int_guard(e_bin('gts' VI v e_iconst(hi)));
+            if not types.ptr[to].sign {
+                if bits <? 64 {
+                    let hi:LGWord=(LGWord(1) << (bits & 63)) - 1
+                    math_int_guard(e_bin('gtu' VI v e_iconst(hi)));
+                    return V(v false)
+                }
+                math_int_guard(e_bin('lts' VI v e_iconst(0)));
+                return V(v false)
             }
-            return V(norm(v to) false)
+            if bits =? 64 {return V(v false)}
+            let normalized=norm(v to)
+            math_int_guard(e_bin('ne' VI normalized v));
+            return V(normalized false)
         }
         let v=gen_borrowed(a).v
         if to =? T_MATH_INT {
@@ -7030,9 +7040,10 @@ gen_for_inner=(s:LGWord):>void=>$unsafe {
             let p=read_place(local_place(snap false) ct)
             (slice_lo slice_hi)=gen_slice_bounds(it p)
             let n=arr_len(p)
-            let bad=e_bin('or_' VI e_bin('lts' VI slice_lo e_iconst(0)) e_bin('gts' VI slice_hi n))
-            bad=e_bin('or_' VI bad e_bin('gts' VI slice_lo slice_hi))
-            iff(bad);
+            iff(e_bin('gtu' VI slice_lo slice_hi));
+            e_call_nr4(rt("__panic_slice") e_daddr(str_data("slice")) slice_lo slice_hi n -1);
+            endc();
+            iff(e_bin('gtu' VI slice_hi n));
             e_call_nr4(rt("__panic_slice") e_daddr(str_data("slice")) slice_lo slice_hi n -1);
             endc();
         }

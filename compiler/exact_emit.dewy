@@ -612,12 +612,26 @@ exact_gen_store=(n:ExactEmitWord):>Val=>$unsafe {
     }
     let words=exact_value(source)
     if not proven {
+        if words.length =? 1 {
+            let w=words[0]
+            if not signed {
+                if bits <? 64 {
+                    let hi:ExactEmitWord=(ExactEmitWord(1) << (bits & 63)) - 1
+                    math_int_guard(e_bin('gtu' VI w e_iconst(int64(hi))));
+                    return V(w false)
+                }
+                math_int_guard(e_bin('lts' VI w e_iconst(0)));
+                return V(w false)
+            }
+            if bits =? 64 {return V(w false)}
+            let normalized=norm(w t)
+            math_int_guard(e_bin('ne' VI normalized w));
+            return V(normalized false)
+        }
         let normalized=norm(words[0] t)
         let bad=e_bin('ne' VI normalized words[0])
         let sign=if signed {e_bin('shrs' VI normalized e_iconst(63))} else {e_iconst(0)}
         loop i in [1..words.length) {bad=e_bin('or_' VI bad e_bin('ne' VI words[i] sign))}
-        # A signed single-word result stored unsigned must be nonnegative.
-        if not signed and words.length =? 1 {bad=e_bin('or_' VI bad e_bin('lts' VI words[0] e_iconst(0)))}
         math_int_guard(bad);
     }
     V(words[0] false)

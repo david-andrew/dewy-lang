@@ -116,8 +116,19 @@ __parallel_range_count = (r: IntRange) -> int:
 
 @parallel
 __dewy_parallel_collect[U] = (r: IntRange, f: (int) -> U) -> U[]:
+    n = __parallel_range_count(r)
+    if r._first == 0 and r._up and r._stride == 1: return parallel_range(n, f)
+    out: U[]
+    if n <= 0: return out
+    out.reserve(n)
+    __set_len(out, n)
+    op = __permutable_data(out)
+    first = u64(r._first)
     delta = if r._up: r._stride else: u64(0) - r._stride
-    parallel_range(__parallel_range_count(r), (i: int): f(int(u64(r._first) + u64(i) * delta)))
+    __parallel_run(n, (lo: int, hi: int):
+        loop i in [lo..hi): op[i] = f(int(first + u64(i) * delta))
+    )
+    out
 
 @parallel
 __dewy_parallel_each[T] = (xs: T[], f: (T) -> void):
@@ -129,9 +140,17 @@ __dewy_parallel_each[T] = (xs: T[], f: (T) -> void):
 
 @parallel
 __dewy_parallel_each = (r: IntRange, f: (int) -> void):
+    n = __parallel_range_count(r)
+    if n <= 0: return
+    if r._first == 0 and r._up and r._stride == 1:
+        __parallel_run(n, (lo: int, hi: int):
+            loop i in [lo..hi): f(i)
+        )
+        return
+    first = u64(r._first)
     delta = if r._up: r._stride else: u64(0) - r._stride
-    __parallel_run(__parallel_range_count(r), (lo: int, hi: int):
-        loop i in [lo..hi): f(int(u64(r._first) + u64(i) * delta))
+    __parallel_run(n, (lo: int, hi: int):
+        loop i in [lo..hi): f(int(first + u64(i) * delta))
     )
 
 # ---------------- atomics ----------------

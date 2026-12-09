@@ -1,0 +1,36 @@
+$runtime_checks
+$program.max_cores = 4
+
+main = ():>void => {
+    # Fast path: [0..n) unit stride from 0
+    loop n in [0 1 7 64 513] {
+        let xs = [parallel i in [0..n) i * 3 + 1]
+        let s:int64 = 0
+        loop v in xs { s += v }
+        printl"fast {n} {xs.length} {s}"
+    }
+
+    # General paths: non-zero start, inclusive negative, strided, descending, empty
+    let r1 = [parallel i in [5..20) i]
+    let r2 = [parallel i in [-5..5] i * i]
+    let r3 = [parallel i in [0,3..20) i]
+    let r4 = [parallel i in [20,18..0) i]
+    let r5 = [parallel i in [5..5) i]
+    printl"gen {r1.length}:{r1.sum} {r2.length}:{r2.sum} {r3.length}:{r3.sum} {r4.length}:{r4.sum} {r5.length}:{r5.sum}"
+
+    # Managed element type (string) on both fast and general paths
+    let s1 = [parallel i in [0..6) "k{i}"]
+    let s2 = [parallel i in [10,12..20) "v{i}"]
+    printl"str {s1.join(",")} | {s2.join(",")}"
+
+    # __dewy_parallel_each on fast, strided, descending, and empty ranges
+    let a1 = atomic(int64(0))
+    parallel i in [0..100) { a1.add(i) }
+    let a2 = atomic(int64(0))
+    parallel i in [10,13..40) { a2.add(i) }
+    let a3 = atomic(int64(0))
+    parallel i in [30,27..0) { a3.add(i) }
+    let a4 = atomic(int64(0))
+    parallel i in [5..5) { a4.add(1) }
+    printl"each {a1.load} {a2.load} {a3.load} {a4.load}"
+}
