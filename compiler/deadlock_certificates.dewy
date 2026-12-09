@@ -4,13 +4,13 @@ $runtime_checks
 from p"expression_types.dewy" import (ntype)
 
 from p"deadlock_channels.dewy" import (dc_module dc_chan_call)
-from p"deadlock.jo" import (DlHeld DlLoc NdSum ND_LOCK ND_WAIT ND_ASK ND_BAD nd_order_limit nd_mixed nd_sums nd_index nd_path nd_low nd_stack nd_fns deadlock_atomics dc_mod dc_qmod dc_smod pc_mod)
+from p"deadlock.jo" import (DlHeld DlLoc NdSum ND_LOCK ND_WAIT ND_ASK ND_BAD nd_order_limit nd_mixed nd_sums nd_index nd_path nd_low nd_stack nd_fns deadlock_atomics dc_mod dc_qmod dc_smod pc_mod dc_certified dc_uncertified dl_inits)
 from p"deadlock_locations.dewy" import (dl_name dl_resolve dl_receiver)
 from p"deadlock_summaries.dewy" import dl_drop
 from p"deadlock_walk.dewy" import (dl_param_of dl_fn_arg dl_lock_call)
 from p"deadlock_waits.dewy" import (dl_atomic_reads dl_atomic_written)
 from p"ast.jo" import (nodes kids kids2 kid nkids has_flag NF_EXTERN)
-from p"check.jo" import (fns locals LF_CAPTURE decl_infos)
+from p"check.jo" import (fns locals LF_ASSIGNED LF_CAPTURE decl_infos)
 from p"checker_decl_slots.dewy" import (decl_info)
 from p"checks_thin_expr.dewy" import (is_fn_type)
 from p"util.jo" import (name_of pos_in_lib pos_file files)
@@ -164,9 +164,25 @@ nd_reserve=(n:CertificateWord):>bool=>$unsafe {
     let nm=name_of(CertificateWord(nodes.ptr[CertificateWord(fns.ptr[g].decl)].name))
     nm =? "reserve" or nm =? "__spsc_wait_reserve"
 }
-# `select`, `race`, `first_ok`, `merged` (with the `next` of its inbox, which `loop` calls) and `within`
-# wait on a choice among alternatives (select-v6.md): no certificate counts that yet, so each is
-# a wait nothing covers. The name of the construct a library call or prepared wait `n` is, else "".
+nd_dc_certified=(pos:CertificateWord):>bool=>dc_certified.has(pos) and not dc_uncertified.has(pos)
+nd_merged_next_certified=(n:CertificateWord):>bool=>$unsafe {
+    if nkids(n) =? 0 {return false}
+    let r=kid(n 0)
+    loop nodes.ptr[r].kind =? 'conv' {r=CertificateWord(nodes.ptr[r].a)}
+    if nodes.ptr[r].kind =? 'call' {return nd_dc_certified(nodes.ptr[r].pos)}
+    if nodes.ptr[r].kind not=? 'ident' or nodes.ptr[r].aux not=? int32(1) or nodes.ptr[r].sym <=? 0 {return false}
+    let l=CertificateWord(nodes.ptr[r].sym)
+    loop CertificateWord(locals.ptr[l].flags) & LF_CAPTURE not=? 0 and local_outer(int64(l)) >? 0 {l=CertificateWord(local_outer(int64(l)))}
+    if CertificateWord(locals.ptr[l].flags) & LF_ASSIGNED not=? 0 {return false}
+    let d=dl_inits.get(l)
+    if d =? none {return false}
+    let init=CertificateWord(nodes.ptr[d].b)
+    loop init not=? 0 and nodes.ptr[init].kind =? 'conv' {init=CertificateWord(nodes.ptr[init].a)}
+    init not=? 0 and nodes.ptr[init].kind =? 'call' and nd_dc_certified(nodes.ptr[init].pos)
+}
+# `select`, `race`, `first_ok` and `merged` (with the `next` of its inbox) wait on a choice
+# among alternatives. `select` and `merged` pass when the channel deadlock analysis certifies
+# their waits; `within` passes when its inner work is certified.
 nd_alternative=(n:CertificateWord):>string=>$unsafe {
     let g=CertificateWord(nodes.ptr[n].sym)
     if g <=? 0 or fns.ptr[g].decl =? 0 {return ""}
@@ -174,8 +190,7 @@ nd_alternative=(n:CertificateWord):>string=>$unsafe {
     if not pos_in_lib(nodes.ptr[d].pos) {return ""}
     let nm=name_of(CertificateWord(nodes.ptr[d].name))
     let m=CertificateWord(fns.ptr[g].mod)
-    if (nm =? "select" or nm =? "within") and m =? concurrency_task_module {return "`{nm}`"}
-    if nm =? "select" and files.ptr[pos_file(nodes.ptr[d].pos)].path.endswith("/prelude/select.dewy") {return "`select`"}
+    if nm =? "select" and (m =? concurrency_task_module or files.ptr[pos_file(nodes.ptr[d].pos)].path.endswith("/prelude/select.dewy")) {return "`select`"}
     if (nm =? "race" or nm =? "first_ok") and m =? concurrency_first_ok_module {return "`{nm}`"}
     if nm not=? "merged" and nm not=? "next" or not files.ptr[pos_file(nodes.ptr[d].pos)].path.endswith("/prelude/inbox.dewy") {return ""}
     if nm =? "merged" {return "`{nm}`"}
@@ -311,7 +326,10 @@ nd_call=(n:CertificateWord @held:array<DlHeld>):>void=>$unsafe {
         loop i in [1..nkids(n)) {nd_walk(kid(n i) @held)}
         let verb=if op =? 1 {"waits to send into"} else {"waits to receive from"}
         nd_wait(pos "{verb} {dl_name(dl_resolve(kid(n 0) nd_fn()))}")
-        nd_bad(pos "{verb} the channel {dl_name(dl_resolve(kid(n 0) nd_fn()))}" "structured joins certify the join only when the tasks' own waits are certified; raw channel waits have no certificate, even inside `concurrent`; use nonblocking `try_send`/`try_receive`, or opt this scope out with `$no_deadlocks = false`")
+        nd_held_across(held pos "{verb} {dl_name(dl_resolve(kid(n 0) nd_fn()))}")
+        if not nd_dc_certified(pos) {
+            nd_bad(pos "{verb} the channel {dl_name(dl_resolve(kid(n 0) nd_fn()))}" "the deadlock analysis could not prove this wait safe; close or drain the channel on a peer, fit its literal capacity, use nonblocking `try_send`/`try_receive`, or opt this scope out with `$no_deadlocks = false`")
+        }
         return
     }
     if op >? 0 {
@@ -354,8 +372,30 @@ nd_call=(n:CertificateWord @held:array<DlHeld>):>void=>$unsafe {
         nd_held_across(held pos "joins its tasks")
         return
     }
+    if gname =? "within" and CertificateWord(fns.ptr[g].mod) =? concurrency_task_module and nkids(n) >=? 2 {
+        # `within` alone is never a certificate (timeouts are recovery, not proofs); certify the inner work itself.
+        nd_wait(pos "runs work under `within`")
+        nd_held_across(held pos "waits in `within`")
+        let h=dl_fn_arg(kid(n 1))
+        let none_held:array<DlHeld>=[]
+        if h >? 0 {nd_callee(h none_held pos "the task inside `within`")}
+        else {nd_bad(pos "runs a function value inside `within` that the compiler cannot follow" "give `within` a function literal or a named function whose waits are certified")}
+        return
+    }
     let alt=nd_alternative(n)
     if alt.length >? 0 {
+        if alt =? "`select`" or alt =? "`merged`" {
+            nd_wait(pos "waits on {alt}")
+            nd_held_across(held pos "waits on {alt}")
+            if not nd_dc_certified(pos) {nd_alternative_bad(n alt)}
+            return
+        }
+        if alt =? "a merged inbox's `next`" {
+            nd_wait(pos "waits on a merged inbox")
+            nd_held_across(held pos "waits on a merged inbox")
+            if not nd_merged_next_certified(n) {nd_alternative_bad(n alt)}
+            return
+        }
         nd_alternative_bad(n alt)
         loop c in kids(n) {nd_walk(c @held)}
         return

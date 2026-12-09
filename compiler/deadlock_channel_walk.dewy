@@ -1,12 +1,13 @@
 $runtime_checks
 
-from p"deadlock.jo" import (DlLoc DlHeld DcPermit dc_permits DcEvent DcSpawn DcActor dc_count DC_EVENTS DC_ACTORS DC_DEPTH dc_complete dc_loops dc_held dc_ev dc_branch dc_branch_id dc_branch_seq dc_trips dc_loop_flags dc_precise dc_closes dc_unknown_close dc_attempts dc_unknown_attempt dc_unknown_attempt_types dc_loc_types dc_smod dc_ends dc_pending dc_ffns dc_fcalls dc_multi dc_cancels dl_relevant dc_actors)
+from p"deadlock.jo" import (DlLoc DlHeld DcPermit dc_permits DcEvent DcSpawn DcActor dc_count DC_EVENTS DC_ACTORS DC_DEPTH dc_complete dc_loops dc_held dc_ev dc_branch dc_branch_id dc_branch_seq dc_trips dc_loop_flags dc_precise dc_closes dc_unknown_close dc_attempts dc_unknown_attempt dc_unknown_attempt_types dc_loc_types dc_smod dc_ends dc_pending dc_ffns dc_fcalls dc_multi dc_cancels dl_relevant dc_actors dc_select_kind dc_select_ticker dc_select_bad)
 from p"deadlock_channels.dewy" import (dc_loc dc_chan_call dc_trip_count dc_wait_set dc_wait_locs dc_wait_is_ticker dc_propagate_inner dc_reserve_call dc_strip dc_protocols)
 from p"deadlock_locations.dewy" import (dl_receiver dl_key dl_line)
 from p"deadlock_walk.dewy" import (dl_lock_call dl_fn_arg)
 from p"ast.jo" import (nodes kids kids2 kid nkids)
-from p"ast_rest.dewy" import (written_args)
+from p"ast_rest.dewy" import (rest_bundle_of)
 from p"check.jo" import (fns init_fns main_fn)
+from p"concurrency.jo" import (concurrency_task_module)
 from p"expression_types.dewy" import (ntype)
 from p"refine_metadata.dewy" import (representation_type)
 from p"types.jo" import (T_NONE prune struct_targ structs tkind types)
@@ -437,20 +438,50 @@ dc_call=(n:ChannelWalkWord):>void=>$unsafe {
     # (a select in a loop, or a merged inbox, lists receives: a consumer of each channel, whichever it takes
     # from; a select that runs once takes one value)
     let waits=dc_wait_set(n)
-    if waits =? 2 or waits =? 1 and dc_loops.length >? 0 {
+    if waits >? 0 {
+        dc_select_kind[pos]=waits
         let has_ticker=false
-        loop c in written_args(n) {
-            if waits =? 1 and dc_wait_is_ticker(c) {has_ticker=true}
+        let ev_kind:ChannelWalkWord=if waits =? 2 or dc_loops.length >? 0 {8} else {11}
+        let items:array<int64>=[]
+        loop a in kids(n) {
+            if nodes.ptr[a].kind =? 'namedarg' {continue}
+            let b=rest_bundle_of(a)
+            if b not=? 0 {
+                if nodes.ptr[b].kind =? 'block' {
+                    loop i in [1..nkids(b) - 1) {items.push(kid(b i))}
+                } else {
+                    loop x in kids(b) {items.push(x)}
+                }
+                continue
+            }
+            let ct=ntype(a)
+            let is_wait_arg=tkind(ct) =? 'fn_' or tkind(ct) =? 'array' or tkind(ct) =? 'fixed'
+            if is_wait_arg {items.push(a)}
+        }
+        if items.length =? 0 {dc_select_bad[pos]=true}
+        loop c in items {
+            if waits =? 1 and dc_wait_is_ticker(c) {
+                has_ticker=true
+                continue
+            }
             let locs:array<DlLoc>=[]
             dc_wait_locs(c @locs)
+            if locs.length =? 0 {dc_select_bad[pos]=true}
             loop loc in locs {
-                if loc.root =? 0 or not loc.exact or loc.route.length >? 0 or loc.root not=? 2 and loc.root not=? 1 {dc_precise=false}
-                dc_event(8 loc pos)
+                let exact=(loc.root =? 1 or loc.root =? 2) and loc.exact and loc.route.length =? 0
+                if not exact {
+                    dc_precise=false
+                    dc_select_bad[pos]=true
+                }
+                dc_event(ev_kind loc pos)
             }
         }
-        if has_ticker and dc_loops.length >? 0 {
-            let lid=dc_loops.ptr[ChannelWalkWord(dc_loops.length) - 1]
-            if lid >=? 0 and lid <? dc_loop_flags.length {dc_loop_flags.ptr[lid]=dc_loop_flags.ptr[lid] | 8}
+        if has_ticker {
+            dc_select_ticker[pos]=true
+            if waits =? 1 and dc_loops.length >? 0 {
+                let lid=dc_loops.ptr[ChannelWalkWord(dc_loops.length) - 1]
+                if lid >=? 0 and lid <? dc_loop_flags.length {dc_loop_flags.ptr[lid]=dc_loop_flags.ptr[lid] | 8}
+            }
         }
     }
     loop c in kids(n) {dc_walk(c)}
@@ -483,6 +514,28 @@ dc_call=(n:ChannelWalkWord):>void=>$unsafe {
             fcalls.push(0)
             dc_pending.push(DcSpawn(h ffns fcalls dc_multi or dc_loops.length >? 0 dl_key(dc_loc(kid(n 0))) pos))
         }
+        return
+    }
+    if gname =? "within" and ChannelWalkWord(fns.ptr[g].mod) =? concurrency_task_module and nkids(n) >=? 2 {
+        let arg=kid(n 1)
+        loop nodes.ptr[arg].kind =? 'conv' or nodes.ptr[arg].kind =? 'namedarg' {arg=ChannelWalkWord(nodes.ptr[arg].a)}
+        let h=dl_fn_arg(arg)
+        if h >? 0 and fns.ptr[h].body not=? 0 {
+            if dc_pending.length >=? DC_ACTORS {
+                dc_complete=false
+                return
+            }
+            let call_arg:ChannelWalkWord=if nodes.ptr[arg].kind =? 'partial' {arg} else {0}
+            let ffns:array<int64>=[]
+            let fcalls:array<int64>=[]
+            loop x in dc_ffns {ffns.push(x)}
+            loop x in dc_fcalls {fcalls.push(x)}
+            ffns.push(h)
+            fcalls.push(call_arg)
+            let wgroup="within:{pos}"
+            dc_pending.push(DcSpawn(h ffns fcalls dc_multi or dc_loops.length >? 0 wgroup pos))
+        }
+        else if h <=? 0 {dc_complete=false}
         return
     }
     if gname =? "cancel" and pos_in_lib(nodes.ptr[d].pos) {dc_cancels=true}
@@ -532,7 +585,7 @@ dc_collect=():>void=>$unsafe {
         dc_loops=[]
         dc_held=[]
         dc_permits=[]
-        dc_branch=0
+        dc_branch=if s.group.startswith("within:") {1} else {0}
         dc_multi=s.multi
         if dl_relevant.has(s.h) {dc_walk(ChannelWalkWord(fns.ptr[s.h].body))}
         dc_actors.push(DcActor(dc_ev "the task spawned at {dl_line(s.site)}" s.multi s.group ChannelWalkWord(fns.ptr[s.h].ret)))

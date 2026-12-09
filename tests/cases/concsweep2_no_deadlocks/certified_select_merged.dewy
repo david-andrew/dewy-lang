@@ -1,0 +1,55 @@
+# modes: native
+# `$no_deadlocks`: `select` and `merged` (including spread waits and ticker+close loops) pass
+# when the deadlock analysis decides their waits are safe.
+$no_deadlocks
+
+main = ():>void | Unsent<int64> | Closed<int64> | Canceled => {
+    let a = mpmc<int64>(2)
+    let b = mpmc<int64>(2)
+    let seen = 0
+    concurrent {
+        spawn {
+            a.send(3) or_throw
+            a.close()
+            b.send(4) or_throw
+            b.close()
+        }
+        loop item in merged(@a.receive @b.receive) or_throw { seen += item }
+    }
+
+    let c = mpmc<int64>(2)
+    let d = mpmc<int64>(2)
+    let spread_sum = 0
+    concurrent {
+        spawn {
+            c.send(5) or_throw
+            c.close()
+            d.send(6) or_throw
+            d.close()
+        }
+        let waits = [@c.receive @d.receive]
+        loop item in merged(waits...) or_throw { spread_sum += item }
+    }
+
+    let done = channel<int64>(1)
+    let tokens = channel<int64>(4)
+    let got = 0
+    concurrent {
+        spawn {
+            let tick = ticker(1ms)
+            loop true {
+                match select(@done.receive @tick.next) {
+                    _:Closed<int64> => break
+                    _:Canceled => break
+                    _:int64 => break
+                    _:Tick => { tokens.try_send(1); }
+                }
+            }
+            tokens.close()
+        }
+        got = tokens.receive or_throw
+        done.close()
+    }
+
+    printl"{seen} {spread_sum} {got}"
+}

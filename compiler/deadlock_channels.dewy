@@ -13,6 +13,7 @@ from p"types.jo" import (T_NONE tkind structs types struct_targ)
 from p"error_ops.dewy" import (value_members exception_member)
 from p"checks_thin_expr.dewy" import (int_intervals)
 from p"expr.jo" import (IN select_wrapped_waits)
+from p"directives.jo" import (dir_deadlocks_any)
 
 ChannelWord:type=int64<overflow='wrap'>
 dc_module=(path:string="/prelude/channels.dewy"):>int64=>$unsafe {
@@ -111,7 +112,7 @@ dc_strip=(e0:ChannelWord):>int64=>$unsafe {
 # `select(@a.receive ...)` is 1 and `merged(@a.receive ...)` 2: calls whose receives consume
 # from every channel they list, in a loop for as long as it runs. 0 for any other call.
 dc_wait_set=(n:ChannelWord):>int64=>$unsafe {
-    if not dc_on() or nodes.ptr[n].kind not=? 'call' or nodes.ptr[n].aux not=? 0 or nodes.ptr[n].sym <=? 0 {return 0}
+    if (not dc_on() and not dir_deadlocks_any) or nodes.ptr[n].kind not=? 'call' or nodes.ptr[n].aux not=? 0 or nodes.ptr[n].sym <=? 0 {return 0}
     let g=ChannelWord(nodes.ptr[n].sym)
     let d=ChannelWord(fns.ptr[g].decl)
     if d =? 0 {return 0}
@@ -123,7 +124,18 @@ dc_wait_set=(n:ChannelWord):>int64=>$unsafe {
 # Whether an argument to `select(...)` is a `Ticker.next` wait (which always fires on the clock).
 dc_wait_is_ticker=(a0:ChannelWord depth:ChannelWord=0):>bool=>$unsafe {
     let a=a0
-    loop nodes.ptr[a].kind =? 'conv' {a=ChannelWord(nodes.ptr[a].a)}
+    loop nodes.ptr[a].kind =? 'conv' or nodes.ptr[a].kind =? 'exprstmt' {a=ChannelWord(nodes.ptr[a].a)}
+    if select_wrapped_waits.has(a) and depth <? 8 {return dc_wait_is_ticker(select_wrapped_waits[a] depth + 1)}
+    if nodes.ptr[a].kind =? 'intrinsic' and nodes.ptr[a].aux =? int32(int64(IN.push)) and nkids(a) =? 2 and depth <? 8 {
+        return dc_wait_is_ticker(kid(a 1) depth + 1)
+    }
+    if nodes.ptr[a].kind =? 'call' and nodes.ptr[a].aux =? 0 and nodes.ptr[a].sym >? 0 and nkids(a) =? 2 and depth <? 8 {
+        let g0=ChannelWord(nodes.ptr[a].sym)
+        let d0=ChannelWord(fns.ptr[g0].decl)
+        if d0 not=? 0 and name_of(ChannelWord(nodes.ptr[d0].name)) =? "push" {
+            return dc_wait_is_ticker(kid(a 1) depth + 1)
+        }
+    }
     if nodes.ptr[a].kind =? 'ident' and nodes.ptr[a].aux =? int32(1) and nodes.ptr[a].sym >? 0 and depth <? 8 {
         let l=ChannelWord(nodes.ptr[a].sym)
         if ChannelWord(locals.ptr[l].flags) & LF_CAPTURE not=? 0 and local_outer(int64(l)) >? 0 {l=ChannelWord(local_outer(int64(l)))}
@@ -207,6 +219,10 @@ dc_wait_locs=(a0:ChannelWord @out:array<DlLoc> depth:ChannelWord=0):>void=>$unsa
     }
     if nodes.ptr[a].kind =? 'array' and depth <? 8 {
         loop i in [0..nkids(a)) {dc_wait_locs(kid(a i) @out depth + 1)}
+        return
+    }
+    if nodes.ptr[a].kind =? 'block' and nkids(a) >=? 3 and nodes.ptr[kid(a 0)].kind =? 'vardecl' and name_of(ChannelWord(nodes.ptr[kid(a 0)].name)).startswith("$spread") and depth <? 8 {
+        loop i in [1..nkids(a) - 1) {dc_wait_locs(kid(a i) @out depth + 1)}
         return
     }
     if nodes.ptr[a].kind =? 'block' and has_flag(a NF_COMPREHENSION) and nkids(a) =? 3 and depth <? 8 {

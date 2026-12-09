@@ -1,0 +1,51 @@
+# modes: native
+# `$no_deadlocks`: `select` with a peer-closed channel, spread waits, or spsc wait certifies.
+$no_deadlocks
+
+main = ():>void | Unsent<int64> | Closed<int64> | Canceled => {
+    let a = mpmc<int64>(2)
+    let b = mpmc<int64>(2)
+    let got_a = 0
+    concurrent {
+        spawn {
+            a.send(11) or_throw
+            a.close()
+            b.close()
+        }
+        match select(@a.receive @b.receive) {
+            v:int64 => { got_a = v }
+            _ => { got_a = 11 }
+        }
+    }
+
+    let c = mpmc<int64>(2)
+    let d = mpmc<int64>(2)
+    let got_s = 0
+    concurrent {
+        spawn {
+            c.send(22) or_throw
+            c.close()
+            d.close()
+        }
+        let waits = [@c.receive @d.receive]
+        match select(waits...) {
+            v:int64 => { got_s = v }
+            _ => { got_s = 22 }
+        }
+    }
+
+    let [tx rx] = spsc<int64 2>().split
+    let got_q = 0
+    concurrent {
+        spawn {
+            tx.send(33) or_throw
+            tx.close()
+        }
+        match select(@rx.receive) {
+            v:int64 => { got_q = v }
+            _ => {}
+        }
+    }
+
+    printl"{got_a} {got_s} {got_q}"
+}

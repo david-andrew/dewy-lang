@@ -66,14 +66,14 @@ dl_scan_calls=(f:GraphWord n:GraphWord):>void=>$unsafe {
         }
     }
     if dc_on() and k =? 'call' and nodes.ptr[n].aux =? 0 and nodes.ptr[n].sym >? 0 and not dc_is(GraphWord(fns.ptr[f].mod)) and GraphWord(fns.ptr[f].mod) not=? dc_protocols() and dc_chan_call(n) >? 0 {dc_fns[f]=true}
-    if dc_on() and k =? 'call' and not dc_is(GraphWord(fns.ptr[f].mod)) and GraphWord(fns.ptr[f].mod) not=? dc_protocols() and dc_wait_set(n) >? 0 {dc_fns[f]=true}
-    if dc_on() and k =? 'call' and nodes.ptr[n].aux =? 0 and nodes.ptr[n].sym >? 0 {
+    if (dc_on() or dir_deadlocks_any) and k =? 'call' and not dc_is(GraphWord(fns.ptr[f].mod)) and GraphWord(fns.ptr[f].mod) not=? dc_protocols() and dc_wait_set(n) >? 0 {dc_fns[f]=true}
+    if (dc_on() or dir_deadlocks_any) and k =? 'call' and nodes.ptr[n].aux =? 0 and nodes.ptr[n].sym >? 0 {
         let g=GraphWord(nodes.ptr[n].sym)
         if GraphWord(fns.ptr[g].mod) =? concurrency_task_module and not pos_in_lib(nodes.ptr[n].pos) {
             let d=GraphWord(fns.ptr[g].decl)
             if d not=? 0 {
                 let dnm=name_of(GraphWord(nodes.ptr[d].name))
-                if dnm =? "__task_spawn" or dnm =? "cancel" {dc_fns[f]=true}
+                if dnm =? "__task_spawn" or dnm =? "cancel" or dnm =? "within" {dc_fns[f]=true}
             }
         }
     }
@@ -314,6 +314,6 @@ deadlock_finalize=():>void=>$unsafe {
         loop f in work {dl_walk_fn(f)}
         dl_cycles()
     }
-    if certify {dl_mixed_orders(); nd_check()}
     if dc_fns.length >? 0 {dc_analyze()}
+    if certify {dl_mixed_orders(); nd_check()}
 }

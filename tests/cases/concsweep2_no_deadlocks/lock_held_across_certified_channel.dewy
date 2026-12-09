@@ -1,0 +1,18 @@
+# modes: native
+# `$no_deadlocks`: holding a mutex across even a certified channel receive is still an error.
+$no_deadlocks
+
+main = ():>void | Unsent<int64> | Closed<int64> | Canceled => {
+    let mu = mutex(0)
+    let ch = channel<int64>(1)
+    concurrent {
+        spawn {
+            ch.send(1) or_throw
+            ch.close()
+        }
+        let v = @(mu.lock())
+        let x = ch.receive or_throw
+        v += x
+        printl"{v}"
+    }
+}

@@ -1,0 +1,30 @@
+# modes: native
+# `$no_deadlocks`: `within` passes when the work inside it is pure or certified.
+$no_deadlocks
+
+pure_work = ():>int64 => 7
+main = () => {
+    let a = within(10s @pure_work())
+    let mu = mutex(10)
+    let b = within(10s () => {
+        let v = @(mu.lock())
+        v += 5
+        v
+    })
+    let ch = channel<int64>(1)
+    let c = 0
+    concurrent {
+        spawn {
+            ch.send(42) or_throw
+            ch.close()
+        }
+        match within(10s () => match ch.receive {
+            v:int64 => v
+            _ => -1
+        }) {
+            v:int64 => { c = v }
+            _ => { c = -2 }
+        }
+    }
+    printl"{a} {b} {c}"
+}

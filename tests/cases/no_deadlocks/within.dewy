@@ -1,8 +1,13 @@
 # modes: native
-# `$no_deadlocks`: `within` races its task against a deadline, a choice no certificate counts.
+# `$no_deadlocks`: `within` alone is not a certificate (timeouts are recovery, not proofs); an
+# unproven wait inside `within` is still an error.
 $no_deadlocks
 
-work = ():>int64 => 7
+cond = ():>bool => false
 main = () => {
-    printl"{within(10s @work())}"
+    let c = channel<int64>(1)
+    concurrent {
+        spawn { if cond() { c.send(1) or_throw } }
+        printl"{within(10s () => c.receive)}"
+    }
 }

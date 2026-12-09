@@ -1,0 +1,37 @@
+# modes: native
+# `$no_deadlocks`: channel, mpmc and spsc waits proven safe by the deadlock analysis pass.
+$no_deadlocks
+
+main = ():>void | Unsent<int64> | Closed<int64> | Canceled => {
+    let ch = channel<int64>(4)
+    let sum_ch = 0
+    concurrent {
+        spawn {
+            loop i in [1..5) { ch.send(i) or_throw }
+            ch.close()
+        }
+        loop x in ch or_throw { sum_ch += x }
+    }
+
+    let q = mpmc<int64>(4)
+    let sum_q = 0
+    concurrent {
+        spawn {
+            loop i in [10..14) { q.send(i) or_throw }
+            q.close()
+        }
+        loop x in q or_throw { sum_q += x }
+    }
+
+    let [tx rx] = spsc<int64 4>().split
+    let sum_s = 0
+    concurrent {
+        spawn {
+            loop i in [100..103) { tx.send(i) or_throw }
+            tx.close()
+        }
+        loop x in rx or_throw { sum_s += x }
+    }
+
+    printl"{sum_ch} {sum_q} {sum_s}"
+}

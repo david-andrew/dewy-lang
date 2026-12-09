@@ -481,6 +481,7 @@ Where counts or capacities are not literal, or a group's failure may cancel the 
 
 - **the checked lock order**, for locks taken one inside another or together;
 - **a structured join**: the end of `concurrent`, when every child's waits are certified and no lock is held across it;
+- **a proven channel or choice wait**: a channel, `mpmc`, `spsc`, `select` or `merged` wait that the deadlock analysis decides is safe, with no lock held across it;
 - **an audited adapter**: a foreign function declared with `$audited_wait` (provisional spelling), checked by a person to wait only on the outside world. A foreign function whose row excludes `blocks` is trusted not to wait.
 
 <!-- dewy-example: {"mode":"run","stdout":"42\n"} -->
@@ -495,15 +496,16 @@ main = () => {
 }
 ```
 
-A raw channel's or queue's `send` and `receive`, a loop polling an atomic another task sets, a call through a function value the compiler cannot follow, and a wait in a lifecycle hook have no certificate. Non-waiting attempts need none.
+Undecided channel, queue, `select` or `merged` waits (and `race`, `first_ok`, `reserve`, a loop polling an atomic another task sets, a call through a function value the compiler cannot follow, and a wait in a lifecycle hook) have no certificate; a timeout (`within` or `select`'s `timeout=`) is recovery, not a certificate. Non-waiting attempts need none.
 
 <!-- dewy-example: {"mode":"reject","diagnostic":"no certificate covers it (`$no_deadlocks`)"} -->
 ```dewy
 $no_deadlocks
+maybe = ():>bool => true
 main = () => {
     let c = channel<int64>(4)
     concurrent {
-        spawn { c.send(1) or_throw }
+        spawn { if maybe() { c.send(1) or_throw } }
         printl(c.receive or_throw)
     }
 }
