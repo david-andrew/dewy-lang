@@ -1966,7 +1966,10 @@ exactly in whole turns. A float angle gives a `float64`; an exact one gives a
 `float64` rounded to fixed's 32 fraction bits until `fixed` exists. A plain
 number is rejected too, and so is `@sin` as a function of one: radians are
 `x*rad` (`rad`, `radian` or `radians` from `units`, 1/2π turn as a fraction
-within 1e-31 of it, so a float angle rounds once). Conversions involving `rad`
+within 1e-31 of it, so a float angle rounds once). `asin`, `acos`, `atan` and
+`atan2` return a `float64 * Angle`, so `sin(atan2(y x))` composes directly;
+`atan2` and `hypot` also accept two quantities of the same dimension
+(`atan2(dy dx)` gives an `Angle`, `hypot(a b)` keeps that dimension). Conversions involving `rad`
 display as decimals, while retaining the exact fraction internally. In shader code a quantity is
 its plain canonical number (an angle counts turns), and `sin` is the GPU's.
 

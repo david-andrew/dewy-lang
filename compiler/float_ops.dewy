@@ -637,9 +637,9 @@ ff_math=(n:FloatWord name:string args:array<FR>):>FR=>$unsafe {
     else if name =? "tan" or name =? "__tan_turns" {
         nan=ff_may_inf(x)
     }
-    else if name =? "asin" or name =? "acos" {
+    else if name =? "asin" or name =? "acos" or name =? "__asin_turns" or name =? "__acos_turns" {
         nan=x.lo <? -1.0 or x.hi >? 1.0
-        r=FR((-4.0) 4.0)
+        r=if name =? "__asin_turns" or name =? "__acos_turns" {FR((-0.5) 0.5)} else {FR((-4.0) 4.0)}
     }
     else if name =? "pow" {
         nan=true
@@ -677,12 +677,12 @@ ff_math=(n:FloatWord name:string args:array<FR>):>FR=>$unsafe {
     else if name =? "sign" and args.length =? 1 {
         r=FR((-1.0) 1.0)
     }
-    else if name =? "atan" and args.length =? 1 {
-        r=FR((-2.0) 2.0)
+    else if (name =? "atan" or name =? "__atan_turns") and args.length =? 1 {
+        r=if name =? "__atan_turns" {FR((-0.25) 0.25)} else {FR((-2.0) 2.0)}
     }
-    else if name =? "atan2" and args.length =? 2 {
+    else if (name =? "atan2" or name =? "__atan2_turns") and args.length =? 2 {
         nan=ff_may_inf(args[0]) and ff_may_inf(args[1])
-        r=FR((-4.0) 4.0)
+        r=if name =? "__atan2_turns" {FR((-0.5) 0.5)} else {FR((-4.0) 4.0)}
     }
     else if name =? "radians" and args.length =? 1 {
         r=FR(x.lo * 0.017453292519943295 x.hi * 0.017453292519943295)
@@ -714,7 +714,7 @@ ff_math=(n:FloatWord name:string args:array<FR>):>FR=>$unsafe {
         # bit-casts, mod/fract/lerp/remap/hypot, and statistics)
         return ff_enter()
     }
-    let shown_name=if name =? "__sin_turns" {"sin"} else if name =? "__cos_turns" {"cos"} else if name =? "__tan_turns" {"tan"} else {name}
+    let shown_name=if name =? "__sin_turns" {"sin"} else if name =? "__cos_turns" {"cos"} else if name =? "__tan_turns" {"tan"} else if name =? "__asin_turns" {"asin"} else if name =? "__acos_turns" {"acos"} else if name =? "__atan_turns" {"atan"} else if name =? "__atan2_turns" {"atan2"} else {name}
     if nan and m & FF_NAN not=? 0 {ff_obligation(n FF_NAN "`{shown_name}` produces no NaN")}
     if inf and m & FF_INF not=? 0 {ff_obligation(n FF_INF "`{shown_name}` produces no infinity")}
     if m & FF_INF not=? 0 {r=ff_finite_for(r ff_is_f32(ntype(n)))}
@@ -863,7 +863,7 @@ ff_eval_node=(n:FloatWord):>FR=>$unsafe {
         if not ff_float_or_opt(t) {return ff_top()}
         if decl >? 0 and pos_in_lib(nodes.ptr[decl].pos) {
             let name=name_of(FloatWord(nodes.ptr[decl].name))
-            if name =? "log" or name =? "log2" or name =? "log10" or name =? "exp" or name =? "sin" or name =? "cos" or name =? "tan" or name =? "__sin_turns" or name =? "__cos_turns" or name =? "__tan_turns" or name =? "asin" or name =? "acos" or name =? "pow" or name =? "tanh" or name =? "floor" or name =? "ceil" or name =? "round" or name =? "clamp" or name =? "abs" or name =? "min" or name =? "max" or name =? "trunc" or name =? "sign" or name =? "atan" or name =? "atan2" or name =? "radians" or name =? "random" {
+            if name =? "log" or name =? "log2" or name =? "log10" or name =? "exp" or name =? "sin" or name =? "cos" or name =? "tan" or name =? "__sin_turns" or name =? "__cos_turns" or name =? "__tan_turns" or name =? "asin" or name =? "acos" or name =? "__asin_turns" or name =? "__acos_turns" or name =? "pow" or name =? "tanh" or name =? "floor" or name =? "ceil" or name =? "round" or name =? "clamp" or name =? "abs" or name =? "min" or name =? "max" or name =? "trunc" or name =? "sign" or name =? "atan" or name =? "atan2" or name =? "__atan_turns" or name =? "__atan2_turns" or name =? "radians" or name =? "random" {
                 loop i in 0.. and c in kids(n) {
                     if ff_float(c) {args[i]=ff_use(c args[i])}
                 }

@@ -139,6 +139,11 @@ cd_init_masks=():>void=>$unsafe {
     cd_mark_name(intern("sin") uint16(2))
     cd_mark_name(intern("cos") uint16(2))
     cd_mark_name(intern("tan") uint16(2))
+    cd_mark_name(intern("asin") uint16(2))
+    cd_mark_name(intern("acos") uint16(2))
+    cd_mark_name(intern("atan") uint16(2))
+    cd_mark_name(intern("atan2") uint16(2))
+    cd_mark_name(intern("hypot") uint16(2))
     cd_mark_name(ci(28 "abs") uint16(2))
     cd_mark_name(intern("popcount") uint16(2))
     cd_mark_name(intern("leading_zeros") uint16(2))
@@ -666,14 +671,28 @@ call_name_early_slow=(n:CDWord name:CDWord mod_scope:CDWord args:array<int64> ex
         let r=dewy_range_tail_ordered(n args expected)
         if r >=? 0 {return r}
     }
-    if not ufcs and mod_scope <? 0 and args.length =? 1 and dewy_quantity_name(name) and nodes.ptr[args.ptr[0]].kind not=? 'namedarg' and files.ptr[pos_file(nodes.ptr[n].pos)].is_dewy and not bound_here(name) {
-        let s=lookup(name)
-        if s not=? 0 and syms.ptr[s].kind =? 'fns' and decl_in_prelude(CDWord(syms.ptr[s].decl)) {
-            let a0=args.ptr[0]
-            check_expr(a0 0);
-            add_flag(a0 NF_CHECKED)
-            let r=dewy_quantity_call(n name a0 expected)
-            if r not=? 0 {return r}
+    if not ufcs and mod_scope <? 0 and (args.length =? 1 or args.length =? 2) and files.ptr[pos_file(nodes.ptr[n].pos)].is_dewy and not bound_here(name) {
+        let q1=args.length =? 1 and (dewy_quantity_name(name) or name_of(name) =? "asin" or name_of(name) =? "acos" or name_of(name) =? "atan")
+        let q2=args.length =? 2 and (name_of(name) =? "atan2" or name_of(name) =? "hypot")
+        if (q1 and nodes.ptr[args.ptr[0]].kind not=? 'namedarg') or (q2 and nodes.ptr[args.ptr[0]].kind not=? 'namedarg' and nodes.ptr[args.ptr[1]].kind not=? 'namedarg') {
+            let s=lookup(name)
+            if s not=? 0 and syms.ptr[s].kind =? 'fns' and decl_in_prelude(CDWord(syms.ptr[s].decl)) {
+                let a0=args.ptr[0]
+                if not has_flag(a0 NF_CHECKED) {
+                    check_expr(a0 0);
+                    add_flag(a0 NF_CHECKED)
+                }
+                if q2 {
+                    let a1=args.ptr[1]
+                    if not has_flag(a1 NF_CHECKED) {
+                        check_expr(a1 0);
+                        add_flag(a1 NF_CHECKED)
+                    }
+                    set_list(n [a0 a1])
+                }
+                let r=dewy_quantity_call(n name a0 expected)
+                if r not=? 0 {return r}
+            }
         }
     }
     if name =? ci(28 "abs") and mod_scope <? 0 and args.length =? 1 and dewy_at(nodes.ptr[n].pos) and not bound_here(name) {

@@ -51,10 +51,18 @@ fn_value=(n:int64 expected:int64 explicit_types:array<int64>=[] mod:int64=-1 clo
         }
     }
     # (`@sin`: the trigonometry takes angles, so it is no function of a plain number)
-    if mod <? 0 and closure =? 0 and dewy_quantity_name(FunctionValueChecksWord(nodes.ptr[n].name)) and nodes.ptr[n].name not=? int32<overflow='wrap'>(quantity_call_names[0]) and dewy_at(nodes.ptr[n].pos) and decls.length >? 0 and decl_in_prelude(decls[0]) and not bound_here(FunctionValueChecksWord(nodes.ptr[n].name)) {
-        if ide_on {ide_fn_decl_ref(nodes.ptr[n].pos FunctionValueChecksWord(nodes.ptr[n].name) decls[0])}
-        let fname=name_of(FunctionValueChecksWord(nodes.ptr[n].name))
-        fatal(nodes.ptr[n].pos "{fname} takes an angle, so `@{fname}` is no function of a plain number: write `(x:float64) => {fname}(x * rad)` for radians (`from units import rad`)")
+    if mod <? 0 and closure =? 0 and dewy_at(nodes.ptr[n].pos) and decls.length >? 0 and decl_in_prelude(decls[0]) and not bound_here(FunctionValueChecksWord(nodes.ptr[n].name)) {
+        let nm=FunctionValueChecksWord(nodes.ptr[n].name)
+        let fname=name_of(nm)
+        if dewy_quantity_name(nm) and nodes.ptr[n].name not=? int32<overflow='wrap'>(quantity_call_names[0]) {
+            if ide_on {ide_fn_decl_ref(nodes.ptr[n].pos nm decls[0])}
+            fatal(nodes.ptr[n].pos "{fname} takes an angle, so `@{fname}` is no function of a plain number: write `(x:float64) => {fname}(x * rad)` for radians (`from units import rad`)")
+        }
+        if fname =? "asin" or fname =? "acos" or fname =? "atan" or fname =? "atan2" {
+            if ide_on {ide_fn_decl_ref(nodes.ptr[n].pos nm decls[0])}
+            let ex=if fname =? "atan2" {"(y:float64 x:float64) => atan2(y x)"} else {"(x:float64) => {fname}(x)"}
+            fatal(nodes.ptr[n].pos "{fname} returns an Angle, so `@{fname}` is not a plain float function: write `{ex}`")
+        }
     }
     let et=callable_base(expected)
     if expected =? 0 {et=0}

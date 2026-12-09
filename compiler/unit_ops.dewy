@@ -573,13 +573,65 @@ quantity_float=(a:UnitWord):>int64=>$unsafe {
     add_flag(c NF_CHECKED)
     c
 }
+# (the checked number or quantity operand a unwrapped to float64; 0 if non-numeric)
+quantity_to_f64=(a:UnitWord):>int64=>$unsafe {
+    let t=prune(ntype(a))
+    let num=quantity_number(a)
+    add_flag(num NF_CHECKED)
+    let base=prune(quantity_base(t))
+    if bundled_rational_type(base) {
+        let c=mk('call' nodes.ptr[a].pos)
+        rational_helper_call(c "to_float64" num T_FLOAT);
+        add_flag(last_checked NF_CHECKED)
+        return last_checked
+    }
+    if base =? T_MATH_INT {
+        let c=coerce(num T_FLOAT)
+        add_flag(c NF_CHECKED)
+        return c
+    }
+    quantity_float(num)
+}
 # Dewy's sleep and its trigonometry take quantities (physical-quantities.md): sleep a time,
 # converted to whole nanoseconds; sin, cos and tan an angle, which counts whole turns, reduced
-# exactly before evaluation; a plain number is an error (radians are `x*rad`). a is the
-# checked argument.
+# exactly before evaluation; a plain number is an error (radians are `x*rad`). asin, acos,
+# atan and atan2 return an Angle (turns), and atan2 and hypot accept matching quantities.
 dewy_quantity_call=(n:UnitWord name:UnitWord a:UnitWord expected:UnitWord):>int64=>$unsafe {
     let fname=name_of(name)
     if fname =? "abs" {return quantity_abs(n a expected)}
+    if fname =? "asin" or fname =? "acos" or fname =? "atan" {
+        let t=prune(ntype(a))
+        if is_quantity(t) {fatal(nodes.ptr[a].pos "{fname} takes a dimensionless number (found {dt(t)})")}
+        let v=quantity_to_f64(a)
+        if v =? 0 {fatal(nodes.ptr[a].pos "{fname} takes a number (found {dt(t)})")}
+        runtime_call(n "__{fname}_turns" [v] T_FLOAT);
+        return quantity_result(n base_dimension(7))
+    }
+    if fname =? "atan2" or fname =? "hypot" {
+        let a0=kid(n 0)
+        let a1=kid(n 1)
+        let t0=prune(ntype(a0))
+        let t1=prune(ntype(a1))
+        let q0=is_quantity(t0)
+        let q1=is_quantity(t1)
+        if fname =? "hypot" and not q0 and not q1 {return 0}
+        if quantity_dimension(t0) not=? quantity_dimension(t1) {quantity_mismatch(nodes.ptr[n].pos t0 t1)}
+        if quantity_point(t0) {quantity_point_scaled(nodes.ptr[a0].pos a0 t0)}
+        if quantity_point(t1) {quantity_point_scaled(nodes.ptr[a1].pos a1 t1)}
+        let v0=quantity_to_f64(a0)
+        if v0 =? 0 {fatal(nodes.ptr[a0].pos "{fname} takes numbers or matching quantities (found {dt(t0)})")}
+        let v1=quantity_to_f64(a1)
+        if v1 =? 0 {fatal(nodes.ptr[a1].pos "{fname} takes numbers or matching quantities (found {dt(t1)})")}
+        if fname =? "atan2" {
+            runtime_call(n "__atan2_turns" [v0 v1] T_FLOAT);
+            return quantity_result(n base_dimension(7))
+        }
+        runtime_call(n "hypot" [v0 v1] T_FLOAT);
+        let res=quantity_result(n quantity_dimension(t0))
+        let tag=if quantity_is_delta(t0) {quantity_tag(t0)} else if quantity_tag(t0) =? quantity_tag(t1) {quantity_tag(t0)} else {0}
+        if tag not=? 0 {return quantity_retag(n tag)}
+        return res
+    }
     let t=prune(ntype(a))
     let base=quantity_base(t)
     let number=quantity_number(a)
