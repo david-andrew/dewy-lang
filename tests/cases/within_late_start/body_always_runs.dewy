@@ -1,0 +1,30 @@
+# modes: native native-release
+# A `within` body is written code: it runs even when its deadline passes before its thread
+# starts, and its waits then give Canceled. A 1ns deadline has always passed by then, so a
+# runtime that skips a late-starting body fails every run, not only under load.
+$runtime_checks
+
+read_all = (ch:Channel<int64>):>int64 | Canceled => {
+    let total:int64 = 0
+    loop item in ch or_throw {
+        total += item
+    }
+    total
+}
+
+main = () => {
+    let quiet = channel<int64>(1)
+    let started = atomic<int64>(0)
+    let got_canceled = atomic<int64>(0)
+    let timeouts = atomic<int64>(0)
+    loop i in [0..20) {
+        let r = within(1ns () => {
+            started.store(started.load + 1)
+            let res = read_all(quiet)
+            if res is? Canceled { got_canceled.store(got_canceled.load + 1) }
+        })
+        if r is? Timeout { timeouts.store(timeouts.load + 1) }
+    }
+    let slept = within(1ns () => sleep(1minute))
+    printl"{started.load} {got_canceled.load} {timeouts.load} {slept is? Timeout}"
+}

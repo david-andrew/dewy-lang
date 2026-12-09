@@ -497,7 +497,19 @@ __task_deadline = (ns: int) -> int:
 within[D, T] = (duration: D, f: () -> T) -> (T | Timeout | Canceled | OutOfMemory):
     g = __task_new_group(__task_deadline(__task_nanoseconds(duration)), false)
     previous = __task_enter(g)
-    task = __task_spawn(g, f)
+    # The body is written code, as a `parallel` item is: it always runs, even when the deadline
+    # or the parent's cancellation comes before its thread starts (its waits then give
+    # Canceled). Only a spawned task's body may be skipped (__task_spawn).
+    storage: (T | Canceled | OutOfMemory)[] = [Canceled]
+    task = Task[T](storage, __task_data(storage), atomic(0))
+    runner = () -> void:
+        task.__p[0] = f()
+        __task_report(g, task.__p[0])
+        task.__ready.store(1)
+    if not __task_launch(g, runner):
+        task.__p[0] = OutOfMemory
+        __task_fail(g, OutOfMemory)
+        task.__ready.store(1)
     __task_join(g)
     __task_restore(previous)
     if g.__state.len() != 0 and __atomic_add(&g.__p.canceled, 0) == 2: return Timeout
