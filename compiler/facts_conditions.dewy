@@ -715,7 +715,9 @@ fact_leaf_literal=(@s:FactState v:ConditionWord @vs:FactState truth:bool):>[Tok 
     }
     else if (t.op not=? 'eof' and t.op not=? 'kw_and' and t.op not=? 'kw_or' and t.op not=? 'kw_not' and t.op not=? 'kw_in' and t.op not=? 'arrow') or t.type not=? 0 and fact_type(t.type) not=? T_BOOL {return blank}
     let ka:ConditionWord=0
-    if fact_type(fact_terms[a].type) =? T_U64 or kb =? 0 and fact_type(fact_terms[b].type) =? T_U64 {return blank}
+    let a_u64=fact_type(fact_terms[a].type) =? T_U64
+    let b_u64=kb =? 0 and fact_type(fact_terms[b].type) =? T_U64
+    if a_u64 not=? b_u64 {return blank}
     a=fact_leaf_operand(@s a @vs)
     if kb =? 0 {b=fact_leaf_operand(@s b @vs)}
     if fact_slot_ref(@s a) <? 0 {
@@ -800,7 +802,7 @@ fact_implied=(s:FactState e:ResultEvidence part:ConditionWord leaf:ConditionWord
         if op =? 'gt' {return b.lo >? c}
         if op =? 'ge' {return b.lo >=? c}
         if op =? 'eq' {return b.lo =? c and b.hi =? c}
-        if op =? 'ne' and (b.hi <? c or b.lo >? c or c =? 0 and b.nz) {return true}
+        if op =? 'ne' and (b.hi <? c or b.lo >? c or c =? 0 and b.nz and fact_type(fact_terms[v].type) not=? T_U64) {return true}
     }
     if op =? 'ne' and part =? 0 and leaf >? 0 {
         let lt=fact_terms[leaf]
@@ -830,8 +832,11 @@ fact_implication_reads=(e:ResultEvidence v:ConditionWord):>bool=>$unsafe {
 # Assume implication e's consequent in s.
 fact_imply=(@s:FactState e:ResultEvidence):>void=>{
     let r=fact_implications[e.base - 1]
-    let a=if r.k & 4 =? 0 {r.a1} else {fact_constant(@s r.a1)}
-    let b=if r.k & 8 =? 0 {r.b1} else {fact_constant(@s r.b1)}
+    let a_const=r.k & 4 not=? 0
+    let b_const=r.k & 8 not=? 0
+    let u64=not a_const and fact_type(fact_terms[r.a1].type) =? T_U64 or not b_const and fact_type(fact_terms[r.b1].type) =? T_U64
+    let a=if not a_const {r.a1} else if u64 {fact_new(@s FactBound(r.a1 r.a1 r.a1 not=? (-9223372036854775807 - 1)) FactTerm(type=T_U64))} else {fact_constant(@s r.a1)}
+    let b=if not b_const {r.b1} else if u64 {fact_new(@s FactBound(r.b1 r.b1 r.b1 not=? (-9223372036854775807 - 1)) FactTerm(type=T_U64))} else {fact_constant(@s r.b1)}
     fact_assume(@s fact_new(@s fact_domain(T_BOOL) FactTerm(r.op1 a b)) true)
 }
 # Assume an optional's or union's tag is (or is not) wanted.

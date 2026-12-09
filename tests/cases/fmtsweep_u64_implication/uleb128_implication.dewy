@@ -1,0 +1,27 @@
+# Disjunctive guard implications (`if shift =? 63 and low >? 1 return`) retain uint64 bounds (facts_conditions).
+decode_uleb128 = (data:array<uint8>):>uint64? => {
+    let result:uint64 = 0
+    let shift:int64 = 0
+    let pos:int64 = 0
+    loop pos <? data.length {
+        let b = data[pos]
+        pos += 1
+        let low:uint64 = (b & 0x7F) as uint64
+        if shift =? 63 and low >? 1 return none
+        if shift <=? 56 {
+            result = (result | (low << shift)) as uint64
+        } else if shift =? 63 {
+            result = (result | (low << shift)) as uint64
+        }
+        if (b & 0x80) =? 0 return result
+        shift += 7
+        if shift >=? 70 return none
+    }
+    return none
+}
+
+main = () => {
+    let a = decode_uleb128([0xE5 0x8E 0x26]) ?? 0
+    let b = decode_uleb128([0xFF 0xFF 0xFF 0xFF 0xFF 0xFF 0xFF 0xFF 0xFF 0x01]) ?? 0
+    printl"{a} {b}"
+}
