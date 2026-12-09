@@ -40,7 +40,7 @@ from p"facts_numeric.dewy" import (fact_abs_call fact_bit_count_call fact_clamp_
 from p"facts_plans.dewy" import (fact_int_components fact_plan_current)
 from p"facts_pools.dewy" import (fact_pool_call fact_pool_type)
 from p"facts_membership.dewy" import (mem_call mem_handle_type mem_holder_call)
-from p"facts_pushes.dewy" import (fact_text_shape fact_carried_type fact_literal_replaced fact_push_receiver fact_row_array)
+from p"facts_pushes.dewy" import (fact_text_shape fact_carried_type fact_literal_replaced fact_push_receiver fact_row_array fact_store_target_local)
 from p"facts_ranges.dewy" import (fact_floor_call fact_open_range fact_range_call fact_range_first fact_stepped_loop)
 from p"facts_summaries.dewy" import (fact_constructor_body fact_constructor_type fact_record_arrays fact_record_maps fact_summary_payload fact_summary_record_type)
 from p"refine_metadata.dewy" import (representation_type)
@@ -124,6 +124,8 @@ let fsp_push_gen:array<uint16>=[]
 let fsp_has_local_push:bool=false
 let fsp_has_int_push:bool=false
 let fsp_has_map_store:bool=false
+let fsp_has_int_store:bool=false
+let fsp_has_int_read:bool=false
 let fsp_dep_gen:array<uint16>=[]
 let fsp_pw_gen:array<uint16>=[]
 let fsp_sw_gen:array<uint16>=[]
@@ -138,6 +140,8 @@ fsp_wr_reset=():>void=>$unsafe {
     fsp_has_local_push=false
     fsp_has_int_push=false
     fsp_has_map_store=false
+    fsp_has_int_store=false
+    fsp_has_int_read=false
     if fsp_wr_g =? uint16(0) {
         if fsp_loc_gen.length >? 0 {mem_set(fsp_loc_gen.ptr as ptr<uint8> 0 fsp_loc_gen.length * 4)}
         if fsp_glob_gen.length >? 0 {mem_set(fsp_glob_gen.ptr as ptr<uint8> 0 fsp_glob_gen.length * 4)}
@@ -997,6 +1001,10 @@ fsp_l1_assign=(n:SlicePrepWord f:SlicePrepWord @writers:FactSliceEdges @exposed_
     let carried=false
     let target=SlicePrepWord(nodes.ptr[n].a)
     let tnd=nodes.ptr + target
+    if not fsp_has_int_store and tnd[0].kind =? 'index' {
+        let tt=fact_type(ntype(target))
+        if types.ptr[tt].kind =? 'int_' and fact_store_target_local(target) >? 0 {fsp_has_int_store=true}
+    }
     if tnd[0].kind =? 'ident' and tnd[0].aux =? int32(1) {
         let tl=SlicePrepWord(tnd[0].sym)
         if fact_carried_type(SlicePrepWord(locals.ptr[tl].type) f) or fact_literal_replaced(n) {carried=true}
@@ -1448,6 +1456,7 @@ fsp_l2_intrinsic=(n:SlicePrepWord writers:FactSliceEdges):>void=>$unsafe {
             if tkind(ft1) =? 'array' or (fsp_has_map_store and tkind(ft1) =? 'struct_' and fact_record_maps(ft1)) {fsp_push_val(a1)}
             if fsp_has_mark(@fsp_acc_gen fact_push_receiver(a0)) and (ft1 =? T_STR or fact_scalar(t1) and is_int(t1) or fact_int_components(ft1) >? 0) {fsp_push_val(a1)}
         } else if fsp_has_int_push and aux =? int32(int64(IN.pop)) and fact_scalar(ntype(n)) and is_int(ntype(n)) {
+            fsp_has_int_read=true
             fsp_mark_int_elem(fact_push_receiver(a0) writers)
         }
     } else {fsp_push_children_val(n)}
@@ -2107,6 +2116,10 @@ fsp_prepare_miss=(f:SlicePrepWord summary:bool key:SlicePrepWord share:bool):>vo
             if demand_static and not has_flag(n NF_INBOUNDS) and fact_bounded_index(n) {
                 if share or index_demands.length =? 0 {index_demands.push(n)}
                 if fact_loop_index_local(n) >? 0 {loop_indexes.push(n)}
+                if not fsp_has_int_read and fact_store_target_local(n) >? 0 {
+                    let et=fact_type(ntype(n))
+                    if types.ptr[et].kind =? 'int_' and types.ptr[et].sign and (types.ptr[et].bits <? 0 or types.ptr[et].bits >=? 32) {fsp_has_int_read=true}
+                }
                 fsp_push_act(n)
                 fsp_push_val(SlicePrepWord(nodes.ptr[n].b))
                 let a=SlicePrepWord(nodes.ptr[n].a)
@@ -2132,7 +2145,7 @@ fsp_prepare_miss=(f:SlicePrepWord summary:bool key:SlicePrepWord share:bool):>vo
     if fsp_val_h[1] >? 0 or fsp_act_h[1] >? 0 {
         fsp_loop2(@writers @roots @exposed_writes @opaque_writes @exits)
     }
-    if fsp_has_local_push and (fsp_has_map_store or fsp_has_int_push) {fact_arena_mark_possible(f)}
+    if fsp_has_local_push and (fsp_has_map_store or fsp_has_int_push) or fsp_has_int_store and fsp_has_int_read {fact_arena_mark_possible(f fsp_has_int_read)}
     fsp_finish_slice(probe_only carried rows share members key callees versions exact_demands index_demands loop_indexes (str_flags & 3) =? 3 (str_flags & 4) not=? 0)
     fsp_exposed=exposed_writes
     fsp_opaque=opaque_writes

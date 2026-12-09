@@ -622,53 +622,80 @@ fact_range=(n:RangeWord @s:FactState):>void=>$unsafe {
     let stores=fact_store_open(n @s)
     let key_pushes=fact_key_push_open(n @s)
     let map_vals=fact_map_val_open(n @s)
-    let arenas=fact_push_any and fact_arena_open(n @s)
-    let iterated=fact_iterate(n @s true 0 lo hi [pushes... growers...] sums)
-    if not iterated {
+    let arenas=fact_arena_open(n @s)
+    # (the head settles under the arenas' invariants, which a pass over the body then
+    # verifies: it starts over without the ones the body breaks)
+    let unassumed=if arenas {s} else {FactState(live=false)}
+    let verified=false
+    let iterated=false
+    loop attempt in [0..4) {
+        if arenas and attempt =? 3 {
+            fact_arena_close(n @s false)
+            arenas=false
+        }
+        if arenas {fact_arena_assume(@s)}
+        iterated=fact_iterate(n @s true 0 lo hi [pushes... growers...] sums)
+        if not iterated {
+            fact_changes(n @s n)
+            loop sum in sums {
+                let i=fact_binding(s PlaceIdentity('local' RangeWord(locals.ptr[sum[0]].owner) sum[0]))
+                if i >=? 0 {fact_set_bound(@s s.bindings[i].value sum[1])}
+            }
+        }
+        loop entry in kept {
+            let i=fact_binding(s PlaceIdentity('local' RangeWord(locals.ptr[entry[0]].owner) entry[0]))
+            if i <? 0 {continue}
+            let v=s.bindings[i].value
+            let x=fact_bound(s lo)
+            let y=fact_bound(s hi)
+            let b=fact_bound(s v)
+            b.lo=max(b.lo min(entry[1].lo x.lo))
+            if y.hi not=? FACT_MIN {b.hi=min(b.hi max(entry[1].hi y.hi - 1))}
+            fact_set_bound(@s v b)
+            if entry[2] =? 1 {fact_difference(@s v hi (-1) n)}
+            else if entry[2] =? 2 {fact_difference(@s v hi 0 n)}
+        }
+        loop l in found {fact_found_payload(@s l lo hi)}
+        if s.live and RangeWord(nodes.ptr[n].sym) not=? 0 {fact_range_invariants(n pre @s lo hi)}
+        if s.live and RangeWord(nodes.ptr[n].sym) not=? 0 {fact_range_length_rows(n pre @s lo hi)}
+        if s.live and mem_wanted() {fact_range_memberships(n pre @s lo hi)}
+        if not arenas {verified=true}
+        if verified or fact_loop_exhausted {break}
+        let spec=s
+        fact_range_body_in(@spec n lo hi)
+        fact_growing_lengths(@spec pushes)
+        fact_growing_lengths(@spec growers)
+        fact_arena_assume(@spec)
+        fact_arena_round_reset()
+        let outer_spec=fact_speculating
+        let prev_bo=ft_set_back_only(true)
+        fact_speculating += 1
+        fact_loop_body(n @spec);
+        spec=FactState(live=false)
+        ft_set_back_only(prev_bo);
+        fact_speculating=outer_spec
+        if fact_loop_exhausted {break}
+        if not fact_arena_verify_round() {
+            verified=true
+            break
+        }
+        s=unassumed
+        if not fact_arena_has_live() {
+            fact_arena_close(n @s false)
+            arenas=false
+        }
+    }
+    if not verified {
+        if arenas {fact_arena_close(n @s false)}
+        arenas=false
+        iterated=false
+        s=unassumed
         fact_changes(n @s n)
-        loop sum in sums {
-            let i=fact_binding(s PlaceIdentity('local' RangeWord(locals.ptr[sum[0]].owner) sum[0]))
-            if i >=? 0 {fact_set_bound(@s s.bindings[i].value sum[1])}
-        }
     }
-    loop entry in kept {
-        let i=fact_binding(s PlaceIdentity('local' RangeWord(locals.ptr[entry[0]].owner) entry[0]))
-        if i <? 0 {continue}
-        let v=s.bindings[i].value
-        let x=fact_bound(s lo)
-        let y=fact_bound(s hi)
-        let b=fact_bound(s v)
-        b.lo=max(b.lo min(entry[1].lo x.lo))
-        if y.hi not=? FACT_MIN {b.hi=min(b.hi max(entry[1].hi y.hi - 1))}
-        fact_set_bound(@s v b)
-        if entry[2] =? 1 {fact_difference(@s v hi (-1) n)}
-        else if entry[2] =? 2 {fact_difference(@s v hi 0 n)}
-    }
-    loop l in found {fact_found_payload(@s l lo hi)}
-    if s.live and RangeWord(nodes.ptr[n].sym) not=? 0 {fact_range_invariants(n pre @s lo hi)}
-    if s.live and RangeWord(nodes.ptr[n].sym) not=? 0 {fact_range_length_rows(n pre @s lo hi)}
-    if s.live and mem_wanted() {fact_range_memberships(n pre @s lo hi)}
+    unassumed=FactState(live=false)
     pre=FactState(live=false)
-    if arenas and not fact_loop_exhausted {
-        loop attempt in [0..3) {
-            if not fact_arena_has_live() or fact_loop_exhausted {break}
-            let spec=s
-            fact_range_body_in(@spec n lo hi)
-            fact_growing_lengths(@spec pushes)
-            fact_growing_lengths(@spec growers)
-            fact_arena_assume(@spec)
-            fact_arena_round_reset()
-            let outer_spec=fact_speculating
-            let prev_bo=ft_set_back_only(true)
-            fact_speculating += 1
-            fact_loop_body(n @spec);
-            spec=FactState(live=false)
-            ft_set_back_only(prev_bo);
-            fact_speculating=outer_spec
-            if fact_loop_exhausted or not fact_arena_verify_round() {break}
-        }
-        if not fact_loop_exhausted {fact_arena_assume(@s)}
-        else {fact_arena_close(n @s false); arenas=false}
+    if arenas {
+        fact_arena_assume(@s)
         fact_arena_round_reset()
     }
     let bounded=demands.length >? 0 and fact_loop_bounds(n @s demands FACT_PREP_RANGE 0 lo hi [pushes... growers...])

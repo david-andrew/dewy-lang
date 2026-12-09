@@ -46,7 +46,7 @@ from p"facts_membership.dewy" import (mem_pass_exit mem_passing mem_capture mem_
 from p"refine_rare.dewy" import (ref_membership_fields)
 from p"facts_probes.dewy" import (fact_probe_divisor fact_probe_index fact_probe_record)
 from p"facts_projection_queries.dewy" import (fact_projection_after fact_projection_find fact_projection_first)
-from p"facts_pushes.dewy" import (fact_apply_unit_counters fact_text_shape fact_literal_collection_length fact_counted_lengths fact_counted_pushes fact_counted_sums fact_growing_lengths fact_growing_pushes fact_iterate fact_push_any fact_push_close fact_push_open fact_push_record fact_scaled_lengths fact_scaled_pushes fact_store_close fact_store_frames fact_store_open fact_store_record fact_sum_body fact_sum_units)
+from p"facts_pushes.dewy" import (fact_apply_unit_counters fact_text_shape fact_literal_collection_length fact_counted_lengths fact_counted_pushes fact_counted_sums fact_growing_lengths fact_growing_pushes fact_iterate fact_push_close fact_push_open fact_push_record fact_scaled_lengths fact_scaled_pushes fact_store_close fact_store_frames fact_store_open fact_store_record fact_sum_body fact_sum_units)
 from p"facts_ranges.dewy" import (fact_floor_call fact_narrow_check fact_nonnegative fact_range fact_range_assumed fact_range_first fact_range_memberships fact_refinement_covers fact_step_check)
 from p"facts_routes.dewy" import (fact_after_call fact_component fact_default_value fact_read fact_receiver_route fact_replace fact_route fact_route_last fact_store_pattern fact_store_route)
 from p"facts_row_queries.dewy" import (fact_incident)
@@ -1635,36 +1635,62 @@ fc_loop=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     let stores=fact_store_open(n @s)
     let key_pushes=fact_key_push_open(n @s)
     let map_vals=fact_map_val_open(n @s)
-    let arenas=(not (indexed or mapped) or fact_push_any) and fact_arena_open(n @s)
-    let iterated=indexed and fact_iterate(n @s false base 0 0 [pushes... growers...] sums)
-    if not iterated {
-        fact_changes(n @s n)
-        loop sum in sums {
-            let i=fact_binding(s PlaceIdentity('local' CaptureWord(locals.ptr[sum[0]].owner) sum[0]))
-            if i >=? 0 {fact_set_bound(@s s.bindings[i].value sum[1])}
+    let arenas=fact_arena_open(n @s)
+    let prep=if indexed {FACT_PREP_INDEXED} else if mapped {FACT_PREP_MAPPED} else {FACT_PREP_CAPTURE}
+    # (as in fact_range: the head settles under the arenas' invariants, then they are verified)
+    let unassumed=if arenas {s} else {FactState(live=false)}
+    let verified=false
+    let iterated=false
+    loop attempt in [0..4) {
+        if arenas and attempt =? 3 {
+            fact_arena_close(n @s false)
+            arenas=false
+        }
+        if arenas {fact_arena_assume(@s)}
+        iterated=indexed and fact_iterate(n @s false base 0 0 [pushes... growers...] sums)
+        if not iterated {
+            fact_changes(n @s n)
+            loop sum in sums {
+                let i=fact_binding(s PlaceIdentity('local' CaptureWord(locals.ptr[sum[0]].owner) sum[0]))
+                if i >=? 0 {fact_set_bound(@s s.bindings[i].value sum[1])}
+            }
+        }
+        if indexed and s.live and mem_wanted() {fact_range_memberships(n pre @s 0 0 prep base [pushes... growers...])}
+        if not arenas {verified=true}
+        if verified or fact_loop_exhausted {break}
+        let spec=s
+        fact_loop_prepare(n @spec prep base [pushes... growers...])
+        fact_arena_assume(@spec)
+        fact_arena_round_reset()
+        let outer_spec=fact_speculating
+        let prev_bo=ft_set_back_only(true)
+        fact_speculating += 1
+        fact_loop_body(n @spec);
+        spec=FactState(live=false)
+        ft_set_back_only(prev_bo);
+        fact_speculating=outer_spec
+        if fact_loop_exhausted {break}
+        if not fact_arena_verify_round() {
+            verified=true
+            break
+        }
+        s=unassumed
+        if not fact_arena_has_live() {
+            fact_arena_close(n @s false)
+            arenas=false
         }
     }
-    let prep=if indexed {FACT_PREP_INDEXED} else if mapped {FACT_PREP_MAPPED} else {FACT_PREP_CAPTURE}
-    if indexed and s.live and mem_wanted() {fact_range_memberships(n pre @s 0 0 prep base [pushes... growers...])}
+    if not verified {
+        if arenas {fact_arena_close(n @s false)}
+        arenas=false
+        iterated=false
+        s=unassumed
+        fact_changes(n @s n)
+    }
+    unassumed=FactState(live=false)
     pre=FactState(live=false)
-    if arenas and not fact_loop_exhausted {
-        loop attempt in [0..3) {
-            if not fact_arena_has_live() or fact_loop_exhausted {break}
-            let spec=s
-            fact_loop_prepare(n @spec prep base [pushes... growers...])
-            fact_arena_assume(@spec)
-            fact_arena_round_reset()
-            let outer_spec=fact_speculating
-            let prev_bo=ft_set_back_only(true)
-            fact_speculating += 1
-            fact_loop_body(n @spec);
-            spec=FactState(live=false)
-            ft_set_back_only(prev_bo);
-            fact_speculating=outer_spec
-            if fact_loop_exhausted or not fact_arena_verify_round() {break}
-        }
-        if not fact_loop_exhausted {fact_arena_assume(@s)}
-        else {fact_arena_close(n @s false); arenas=false}
+    if arenas {
+        fact_arena_assume(@s)
         fact_arena_round_reset()
     }
     let bounded=demands.length >? 0 and fact_loop_bounds(n @s demands prep base 0 0 [pushes... growers...])
