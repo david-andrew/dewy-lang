@@ -204,7 +204,7 @@ effect_member_contract=(f:EffectScanWord n:EffectScanWord t0:EffectScanWord):>bo
 # or the union's remaining members re-tagged in place; n itself otherwise.
 effect_narrowed=(n:EffectScanWord):>int64=>$unsafe {
     let k=nodes.ptr[n].kind
-    if k =? 'unwrap' or k =? 'narrow' or k =? 'conv' and nodes.ptr[n].aux =? int32<overflow='wrap'>(9) and effect_share(ntype(n)) and effect_share(ntype(EffectScanWord(nodes.ptr[n].a))) {return EffectScanWord(nodes.ptr[n].a)}
+    if k =? 'unwrap' or k =? 'narrow' or k =? 'conv' and nodes.ptr[n].aux =? int32<overflow='wrap'>(9) and (effect_share(ntype(n)) or effect_tree_facts and effect_tree_value(ntype(n))) and (effect_share(ntype(EffectScanWord(nodes.ptr[n].a))) or effect_tree_facts and effect_tree_value(ntype(EffectScanWord(nodes.ptr[n].a)))) {return EffectScanWord(nodes.ptr[n].a)}
     return n
 }
 # `xs[i]`: one index. The checker keeps the written selector as the only kid
@@ -1175,9 +1175,9 @@ es_slow_call=(f:EffectScanWord n:EffectScanWord):>int64=>$unsafe {
     }
     let supported=false
     # (an owner record of values is built in place; its drop's hook edge is pushed above)
-    if aux =? 2 {supported=effect_share(ntype(n)) or effect_owner_record(ntype(n))}
-    # (a member into a union of shares: `return Oops` from `:>(int64|Oops)`)
-    else if aux =? 3 {supported=effect_share(ntype(n))}
+    if aux =? 2 {supported=effect_share(ntype(n)) or effect_owner_record(ntype(n)) or effect_tree_facts and effect_tree_value(ntype(n))}
+    # (a member into a union of values: `return Oops` from `:>(int64|Oops)`)
+    else if aux =? 3 {supported=effect_share(ntype(n)) or effect_tree_facts and effect_tree_value(ntype(n))}
     if not supported {effect_opaque(f n);}
     0
 }
@@ -1487,7 +1487,7 @@ es_slow_conv=(f:EffectScanWord n:EffectScanWord):>int64=>$unsafe {
     # (wrapping a value as an optional, or one union as a wider one, fills the
     # flag or tag and the payload in place)
     }
-    else if aux =? int32<overflow='wrap'>(5) or aux =? int32<overflow='wrap'>(9) {supported=effect_share(ntype(n)) and effect_share(ntype(EffectScanWord(nodes.ptr[n].a)))}
+    else if aux =? int32<overflow='wrap'>(5) or aux =? int32<overflow='wrap'>(9) {supported=(effect_share(ntype(n)) or effect_tree_facts and effect_tree_value(ntype(n))) and (effect_share(ntype(EffectScanWord(nodes.ptr[n].a))) or effect_tree_facts and effect_tree_value(ntype(EffectScanWord(nodes.ptr[n].a))))}
     else if aux =? int32<overflow='wrap'>(11) {
         supported=effect_share(ntype(n))
         if not has_flag(n NF_INBOUNDS) {effect_failure(f n);}
@@ -1655,7 +1655,7 @@ es_slow_match=(f:EffectScanWord n:EffectScanWord):>void=>$unsafe {
     # no wildcard arm may find no arm, which fails. Bindings and arm bodies
     # answer for their own operations)
     let subject:EffectScanWord=EffectScanWord(nodes.ptr[n].sym)
-    let supported=effect_share(ntype(EffectScanWord(nodes.ptr[n].a))) and (subject <=? 0 or EffectScanWord(locals.ptr[subject].flags) & (LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_BYREF) =? 0)
+    let supported=(effect_share(ntype(EffectScanWord(nodes.ptr[n].a))) or effect_tree_facts and effect_tree_value(ntype(EffectScanWord(nodes.ptr[n].a)))) and (subject <=? 0 or EffectScanWord(locals.ptr[subject].flags) & (LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_BYREF) =? 0)
     let wild=false
     loop j in [0..nkids(n)) {
         let arm=kid(n j)
@@ -1703,7 +1703,7 @@ es_slow_other=(f:EffectScanWord n:EffectScanWord):>int64=>$unsafe {
         <'istype'> => {
             let reason=isolation_effect(n @hidden)
             if reason not=? IsolationReason.none_ {effect_isolation_block(f reason n);}
-            supported=effect_share(ntype(EffectScanWord(nodes.ptr[n].a)))
+            supported=effect_share(ntype(EffectScanWord(nodes.ptr[n].a))) or effect_tree_facts and effect_tree_value(ntype(EffectScanWord(nodes.ptr[n].a)))
         }
         <'pair'> => {
             # (an interpolated part: its formatter writes the interpolation's own buffer)
@@ -1736,16 +1736,17 @@ es_slow_other=(f:EffectScanWord n:EffectScanWord):>int64=>$unsafe {
             supported=effect_scalar(ntype(n)) or effect_count_literal(n) or effect_small(n) >=? 0 or k =? 'int_lit' and prune(ntype(n)) =? T_MATH_INT and not has_flag(n NF_U64)
         }
         <'float_lit'> => {supported=effect_float(ntype(n))}
-        <'tuple'> => {supported=effect_share(ntype(n))}
+        <'tuple'> => {supported=effect_share(ntype(n)) or effect_tree_facts and effect_tree_value(ntype(n))}
         <'unwrap'> => {
             # (an optional's payload, `x!` or a match binding's: an inline read that
             # fails when the value is none)
-            supported=effect_share(ntype(EffectScanWord(nodes.ptr[n].a))) and effect_share(ntype(n))
+            supported=(effect_share(ntype(EffectScanWord(nodes.ptr[n].a))) or effect_tree_facts and effect_tree_value(ntype(EffectScanWord(nodes.ptr[n].a)))) and (effect_share(ntype(n)) or effect_tree_facts and effect_tree_value(ntype(n)))
             if supported {effect_failure(f n);}
         }
         <'arm'> => {supported=nodes.ptr[n].a =? 0 and nodes.ptr[n].c =? 0}
-        <'dotname'|'none_lit'> => {supported=effect_share(ntype(n))}
-        <'narrow'|'coalesce'> => {supported=effect_share(ntype(EffectScanWord(nodes.ptr[n].a))) and effect_share(ntype(n))}
+        <'pvariant'> => {supported=nkids(n) =? 0}
+        <'dotname'|'none_lit'> => {supported=effect_share(ntype(n)) or effect_tree_facts and effect_tree_value(ntype(n))}
+        <'narrow'|'coalesce'> => {supported=(effect_share(ntype(EffectScanWord(nodes.ptr[n].a))) or effect_tree_facts and effect_tree_value(ntype(EffectScanWord(nodes.ptr[n].a)))) and (effect_share(ntype(n)) or effect_tree_facts and effect_tree_value(ntype(n)))}
         <'unary'> => {
             if effect_exact_rep and prune(ntype(n)) =? T_MATH_INT and exact_raw_value(n) {supported=true}
             else {

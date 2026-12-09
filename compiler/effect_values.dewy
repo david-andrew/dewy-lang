@@ -248,7 +248,7 @@ effect_value_record=(t:ValueWord depth:ValueWord):>bool=>$unsafe {
 effect_tree_value=(t0:ValueWord):>bool=>$unsafe {
     let t=representation_type(t0)
     let k=tkind(t)
-    if k not=? 'struct_' and k not=? 'array' {return false}
+    if k not=? 'struct_' and k not=? 'array' and k not=? 'enum_' and k not=? 'opt' and k not=? 'tuple' and k not=? 'fixed' {return false}
     let known=effect_value_cache.get(-t)
     if known isnt? none {return known}
     if effect_value_cache.length =? 0 and ev_fast.length >? 0 {__set_len(ev_fast 0)}
@@ -264,14 +264,24 @@ effect_tree_fields=(root:ValueWord):>bool=>$unsafe {
         if seen.has(t) {continue}
         seen[t]=true
         if effect_base_value(t) {continue}
+        if ownership_type(t) {return false}
         let k=tkind(t)
-        if k =? 'array' {
-            t=representation_type(telem(t))
-            if tkind(t) not=? 'struct_' {return false}
-            pending.push(t)
-        } else if k =? 'opt' {pending.push(telem(t))}
+        if k =? 'array' or k =? 'fixed' or k =? 'opt' {pending.push(telem(t))}
         else if k =? 'tuple' {
             loop i in [0..ValueWord(types.ptr[t].nargs)) {pending.push(targ(t i))}
+        } else if k =? 'enum_' {
+            layout(t)
+            let si=ValueWord(types.ptr[t].st)
+            if structs.ptr[si].drop_fn not=? 0 {return false}
+            loop v in [0..ValueWord(structs.ptr[si].nvariants)) {
+                let vi=ValueWord(structs.ptr[si].variants) + v
+                loop j in [0..ValueWord(variants.ptr[vi].nfields)) {
+                    let fi=ValueWord(variants.ptr[vi].fields) + j
+                    if representation_type(ValueWord(fields.ptr[fi].type)) =? T_VOID {continue}
+                    if fields.ptr[fi].boxed {return false}
+                    pending.push(ValueWord(fields.ptr[fi].type))
+                }
+            }
         } else if k =? 'struct_' {
             layout(t)
             let si=ValueWord(types.ptr[t].st)
