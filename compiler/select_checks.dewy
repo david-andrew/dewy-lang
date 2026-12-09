@@ -2,19 +2,20 @@ $runtime_checks
 from p"checker_global_initialization.dewy" import (ensure_global)
 from p"checker_source_positions.dewy" import (dewy_at)
 from p"expression_types.dewy" import (ntype)
-from p"checked_expression_nodes.dewy" import (bc_bin)
+from p"checked_expression_nodes.dewy" import (bc_bin type_node_of)
+from p"call_lookup_context.dewy" import (check_expr_in_module)
 
 from p"@lib/core/str.jo" import (starts_with)
-from p"ast.jo" import (NF_CHECKED NF_MUT NF_STMT UNPACK_OBLIGATION add_flag clone has_flag kid kids mk nkids nodes set_list)
+from p"ast.jo" import (NF_AT NF_CHECKED NF_LANG_BODY NF_LOOPCOUNT NF_MUT NF_SPREAD NF_STMT UNPACK_OBLIGATION add_flag clone decl_has_rest has_flag kid kids mk nkids nodes set_list)
 from p"ast_rest.dewy" import (lambda_captures spreads_rest written_args)
 from p"check.jo" import (LF_PARAM ctxs cx fns globals lib_dir locals syms)
 from p"checker_expr.dewy" import (check_expr check_intrinsic lookup)
 from p"index_operand_checks.dewy" import (check_speculative_clone)
-from p"checks_builders.dewy" import (bc_block bc_call bc_ident bc_int bc_let bc_stmt bc_str)
+from p"checks_builders.dewy" import (bc_block bc_call bc_field bc_ident bc_int bc_let bc_stmt bc_str)
 from p"checks_thin.dewy" import (resolve_type)
 from p"error_ops.dewy" import (family_holds_generic value_members)
 from p"errors.jo" import nominal_parent
-from p"expr.jo" import (IN last_checked nw_at nw_call nw_call_at nw_call_end nw_call_loops nw_decl nw_decl_at nw_decl_loops nw_local nw_loop_end nw_loop_start nw_loops nw_name nw_write_at nw_writes select_source_calls select_source_matches)
+from p"expr.jo" import (AUX2_PARTIAL IN last_checked nw_at nw_call nw_call_at nw_call_end nw_call_loops nw_decl nw_decl_at nw_decl_loops nw_local nw_loop_end nw_loop_start nw_loops nw_name nw_write_at nw_writes select_source_calls select_source_matches select_wrapped_waits)
 from p"set_type_queries.dewy" import (bare_generic_set)
 from p"expr_cold_queries.dewy" import (type_short_name)
 from p"partial_checks.dewy" import (wait_partial)
@@ -23,7 +24,7 @@ from p"type_member_checks.dewy" import (handle_outcomes record_type_member)
 from p"facts.jo" import (fact_requests)
 from p"isolation_ops.dewy" import (isolation_children)
 from p"lower_analysis.dewy" import checked_call_mutmask
-from p"node_store.dewy" import (Node node_fval node_sval node_with_aux2 node_with_op)
+from p"node_store.dewy" import (Node node_aux2 node_fval node_mod node_sval node_with_aux2 node_with_op)
 from p"ownership.jo" import (ownership_consumers)
 from p"ownership_checks.dewy" import (NF_GLOBAL)
 from p"refine.jo" import (str_sets)
@@ -81,7 +82,8 @@ select_call=(n:SelectWord):>bool=>$unsafe {
     let f=SelectWord(nodes.ptr[n].sym)
     if f <=? 0 or nodes.ptr[n].aux not=? 0 or fns.ptr[f].decl =? 0 {return false}
     let d=SelectWord(fns.ptr[f].decl)
-    name_of(SelectWord(nodes.ptr[d].name)) =? "select" and files[pos_file(nodes.ptr[d].pos)].path =? "{lib_dir}/std/tasks.jo"
+    let path=files[pos_file(nodes.ptr[d].pos)].path
+    name_of(SelectWord(nodes.ptr[d].name)) =? "select" and (path =? "{lib_dir}/prelude/select.dewy" or path =? "{lib_dir}/std/tasks.jo")
 }
 # (a call whose result a match can tell apart by source: select, race or first_ok, which record
 # the argument that gave it)
@@ -115,6 +117,8 @@ select_check=(n:SelectWord):>void=>$unsafe {
     select_check_waits(n)
 }
 select_written_priority=(n:SelectWord):>void=>$unsafe {
+    let f=SelectWord(nodes.ptr[n].sym)
+    if f >? 0 and fns.ptr[f].decl not=? 0 and decl_has_rest(SelectWord(fns.ptr[f].decl)) {return}
     let args=kids(n)
     let priority=select_wait_arg(args[args.length - 1])
     # Argument evaluation metadata already records written parameter slots.
@@ -137,17 +141,16 @@ select_written_priority=(n:SelectWord):>void=>$unsafe {
     args[args.length - 1]=wrapped
     set_list(n args)
 }
-select_spsc_wait=(a:SelectWord):>bool=>$unsafe {
-    if nodes.ptr[a].kind not=? 'partial' or nodes.ptr[a].sym <=? 0 {return false}
-    let d=SelectWord(fns.ptr[SelectWord(nodes.ptr[a].sym)].decl)
-    d not=? 0 and files[pos_file(nodes.ptr[d].pos)].path =? "{lib_dir}/prelude/spsc.dewy"
-}
 select_check_waits=(n:SelectWord):>void=>$unsafe {
     let waits:array<int64>=[]
-    loop a0 in kids(n) {
+    let spread=spreads_rest(n)
+    loop a0 in written_args(n) {
         let a=select_wait_arg(a0)
+        if spread and (tkind(ntype(a)) =? 'array' or tkind(ntype(a)) =? 'fixed') {
+            # Spread array of prepared waits (e.g. `select(waits...)`).
+            continue
+        }
         if tkind(ntype(a)) not=? 'fn_' {continue}
-        if select_spsc_wait(a) {fatal(nodes.ptr[a].pos "spsc waits cannot be prepared for select yet: use channel or mpmc instead")}
         let w=wait_partial(a)
         let l=named_wait_local(a)
         if w =? 0 and l not=? 0 {
@@ -162,13 +165,20 @@ select_check_waits=(n:SelectWord):>void=>$unsafe {
         waits.push(w)
     }
 }
-# (a select argument with conversions and `if cond ... else none`'s `__select_when` taken off)
+# (a select argument with conversions, synthetic union-wrapper lambdas and `if cond ... else none`'s `__select_when` taken off)
 select_wait_arg=(a0:SelectWord):>int64=>$unsafe {
     let a=a0
-    loop nodes.ptr[a].kind =? 'conv' {a=SelectWord(nodes.ptr[a].a)}
-    if nodes.ptr[a].kind =? 'call' and nkids(a) =? 2 and nodes.ptr[a].sym >? 0 and nodes.ptr[a].aux =? 0 and fns.ptr[SelectWord(nodes.ptr[a].sym)].decl not=? 0 and name_of(SelectWord(nodes.ptr[SelectWord(fns.ptr[SelectWord(nodes.ptr[a].sym)].decl)].name)) =? "__select_when" {
-        a=kid(a 1)
+    loop true {
         loop nodes.ptr[a].kind =? 'conv' {a=SelectWord(nodes.ptr[a].a)}
+        if select_wrapped_waits.has(a) {
+            a=select_wrapped_waits[a]
+            continue
+        }
+        if nodes.ptr[a].kind =? 'call' and nkids(a) =? 2 and nodes.ptr[a].sym >? 0 and nodes.ptr[a].aux =? 0 and fns.ptr[SelectWord(nodes.ptr[a].sym)].decl not=? 0 and name_of(SelectWord(nodes.ptr[SelectWord(fns.ptr[SelectWord(nodes.ptr[a].sym)].decl)].name)) =? "__select_when" {
+            a=kid(a 1)
+            continue
+        }
+        break
     }
     a
 }
@@ -315,22 +325,128 @@ select_turned_off=(a0:SelectWord):>int64=>$unsafe {
     if nodes.ptr[off].kind not=? 'none_lit' {return 0}
     a
 }
+# Rewrite `@rx.receive` / `@tx.reserve` on an SpscReceiver/SpscSender into a non-owning
+# prepared wait borrowing `__h`, so `select` never moves or drops the owning end.
+select_adapt_spsc_wait=(a:SelectWord):>int64=>$unsafe {
+    if a =? 0 or has_flag(a NF_CHECKED) or has_flag(a NF_SPREAD) {return a}
+    let field=a
+    let prepared=false
+    if nodes.ptr[a].kind =? 'call' and node_aux2(nodes.ptr[a].op_ext) =? int32(AUX2_PARTIAL) and nkids(a) =? 0 {
+        field=SelectWord(nodes.ptr[a].a)
+        prepared=true
+    }
+    if nodes.ptr[field].kind not=? 'field' or not (has_flag(field NF_AT) or prepared) {return a}
+    let mname=name_of(SelectWord(nodes.ptr[field].name))
+    if mname not=? "receive" and mname not=? "reserve" {return a}
+    let receiver_arg=SelectWord(nodes.ptr[field].a)
+    let saved_pf=psite_pause()
+    let probe=clone(receiver_arg)
+    let t=prune(check_expr(probe 0))
+    psite_resume(saved_pf)
+    if tkind(t) not=? 'struct_' {return a}
+    let decl=SelectWord(structs.ptr[SelectWord(types.ptr[t].st)].decl)
+    if decl =? 0 or files[pos_file(nodes.ptr[decl].pos)].path not=? "{lib_dir}/prelude/spsc.dewy" {return a}
+    let sname=name_of(SelectWord(nodes.ptr[decl].name))
+    let helper=""
+    if mname =? "receive" and sname =? "SpscReceiver" {helper="__spsc_wait_receive"}
+    else if mname =? "reserve" and sname =? "SpscSender" {helper="__spsc_wait_reserve"}
+    else {return a}
+    if not select_place(receiver_arg) {fatal(nodes.ptr[a].pos "a wait's receiver is a local or a field chain: an index is not stable. Bind `let ch = channels[i]` and prepare `@ch.receive`")}
+    check_expr(receiver_arg 0);
+    let receiver=last_checked
+    add_flag(receiver NF_CHECKED)
+    let pos=nodes.ptr[a].pos
+    let handle=bc_field(receiver "__h" nodes.ptr[decl].pos)
+    let adapted=bc_call(helper [handle] pos)
+    nodes.ptr[adapted].op_ext=node_with_aux2(nodes.ptr[adapted].op_ext (int32(AUX2_PARTIAL)))
+    check_expr_in_module(adapted SelectWord(node_mod(nodes.ptr[decl].op_ext)));
+    let checked=last_checked
+    add_flag(checked NF_CHECKED)
+    checked
+}
+# Wrap >4 heterogeneous written waits in zero-arg union lambdas so the rest-parameter
+# `select<R>(...waits)` handles any number of waits of differing types.
+select_adapt_many_heterogeneous=(@args:array<int64> pos:SelectWord):>bool=>$unsafe {
+    let wait_indices:array<int64>=[]
+    loop i in [0..args.length) {
+        let a=args[i]
+        if nodes.ptr[a].kind =? 'namedarg' {continue}
+        if has_flag(a NF_SPREAD) {return false}
+        wait_indices.push(i)
+    }
+    if wait_indices.length <=? 4 {return false}
+    let rets:array<int64>=[]
+    let probes:array<int64>=[]
+    let heterogeneous=false
+    loop wi in wait_indices {
+        let saved_pf=psite_pause()
+        let probe=clone(args[wi])
+        let t=prune(check_expr(probe 0))
+        let checked=last_checked
+        psite_resume(saved_pf)
+        if tkind(t) not=? 'fn_' {return false}
+        let r=prune(telem(t))
+        if rets.length >? 0 and not type_eq(r rets[0]) {heterogeneous=true}
+        rets.push(r)
+        probes.push(checked)
+    }
+    if not heterogeneous {return false}
+    let union_t=mk_union(rets)
+    loop idx in [0..wait_indices.length) {
+        let wi=wait_indices[idx]
+        let raw=args[wi]
+        let wpos=nodes.ptr[raw].pos
+        let inv=mk('call' wpos)
+        # If raw was already adapted/checked (e.g. an spsc wait), re-check inside the lambda so its receiver is captured.
+        let inner=if has_flag(raw NF_CHECKED) and nodes.ptr[raw].kind =? 'partial' and nkids(raw) =? 1 {
+            let fn_decl=SelectWord(fns.ptr[SelectWord(nodes.ptr[raw].sym)].decl)
+            let recv_clone=clone(kid(raw 0))
+            let c=bc_call(name_of(SelectWord(nodes.ptr[fn_decl].name)) [recv_clone] wpos)
+            nodes.ptr[c].op_ext=node_with_aux2(nodes.ptr[c].op_ext (int32(AUX2_PARTIAL)))
+            c
+        } else {raw}
+        nodes.ptr[inv].a=int32(inner)
+        let lam=mk('lambda' wpos)
+        add_flag(lam NF_LANG_BODY)
+        nodes.ptr[lam].a=int32(type_node_of(union_t wpos))
+        nodes.ptr[lam].b=int32(bc_block([bc_stmt(inv wpos)] wpos))
+        check_expr(lam 0);
+        select_wrapped_waits[last_checked]=probes[idx]
+        args[wi]=last_checked
+        add_flag(last_checked NF_CHECKED)
+    }
+    true
+}
 select_conditions=(n:SelectWord expected:SelectWord):>int64=>$unsafe {
     if not dewy_at(nodes.ptr[n].pos) {return -1}
     let conditions:array<int64>=[]
     let waits:SelectWord=0
     let args=kids(n)
+    let modified=false
     loop i in [0..args.length) {
         if nodes.ptr[args[i]].kind =? 'namedarg' {continue}
         waits += 1
         let c=select_turned_off(args[i])
-        if c =? 0 {continue}
-        conditions.push(SelectWord(nodes.ptr[c].a))
-        let on=SelectWord(nodes.ptr[c].b)
-        loop nodes.ptr[on].kind =? 'block' and nkids(on) =? 1 and nodes.ptr[kid(on 0)].kind =? 'exprstmt' {on=SelectWord(nodes.ptr[kid(on 0)].a)}
-        args[i]=bc_call("__select_when" [SelectWord(nodes.ptr[c].a) on] nodes.ptr[args[i]].pos)
+        if c not=? 0 {
+            conditions.push(SelectWord(nodes.ptr[c].a))
+            let on=SelectWord(nodes.ptr[c].b)
+            loop nodes.ptr[on].kind =? 'block' and nkids(on) =? 1 and nodes.ptr[kid(on 0)].kind =? 'exprstmt' {on=SelectWord(nodes.ptr[kid(on 0)].a)}
+            on=select_adapt_spsc_wait(on)
+            args[i]=bc_call("__select_when" [SelectWord(nodes.ptr[c].a) on] nodes.ptr[args[i]].pos)
+            modified=true
+            continue
+        }
+        let adapted=select_adapt_spsc_wait(args[i])
+        if adapted not=? args[i] {
+            args[i]=adapted
+            modified=true
+        }
     }
-    if conditions.length =? 0 {return -1}
+    if select_adapt_many_heterogeneous(@args nodes.ptr[n].pos) {modified=true}
+    if conditions.length =? 0 {
+        if modified {set_list(n args)}
+        return -1
+    }
     let pos=nodes.ptr[n].pos
     if conditions.length <? waits {
         set_list(n args)
@@ -448,6 +564,10 @@ source_qualifier=(p:SelectWord):>int64=>$unsafe {
 source_receiver=(n0:SelectWord):>int64=>$unsafe {
     let n=n0
     loop nodes.ptr[n].kind =? 'conv' {n=SelectWord(nodes.ptr[n].a)}
+    if nodes.ptr[n].kind =? 'field' and name_of(SelectWord(nodes.ptr[n].name)) =? "__h" {
+        n=SelectWord(nodes.ptr[n].a)
+        loop nodes.ptr[n].kind =? 'conv' {n=SelectWord(nodes.ptr[n].a)}
+    }
     if nodes.ptr[n].kind not=? 'ident' {return 0}
     SelectWord(nodes.ptr[n].name)
 }
@@ -812,9 +932,10 @@ select_poll=(c0:SelectWord):>bool=>$unsafe {
     loop nodes.ptr[c].kind =? 'conv' or nodes.ptr[c].kind =? 'propagate' {c=SelectWord(nodes.ptr[c].a)}
     if nodes.ptr[c].kind =? 'block' and nkids(c) >? 0 and nodes.ptr[kid(c nkids(c) - 1)].kind =? 'exprstmt' {c=SelectWord(nodes.ptr[kid(c nkids(c) - 1)].a)}
     loop nodes.ptr[c].kind =? 'conv' or nodes.ptr[c].kind =? 'propagate' {c=SelectWord(nodes.ptr[c].a)}
-    if nodes.ptr[c].kind not=? 'call' or not select_call(c) or nkids(c) =? 0 {return false}
+    if nodes.ptr[c].kind not=? 'call' or not select_call(c) or nkids(c) <? 2 {return false}
     let last=kid(c nkids(c) - 2)
-    if tkind(ntype(last)) =? 'fn_' {return false}
+    let lk=tkind(ntype(last))
+    if lk =? 'fn_' or lk =? 'array' or lk =? 'fixed' {return false}
     loop nodes.ptr[last].kind =? 'conv' {last=SelectWord(nodes.ptr[last].a)}
     nodes.ptr[last].kind =? 'int_lit' and nodes.ptr[last].ival =? 0 or nodes.ptr[last].kind =? 'float_lit' and node_fval(nodes.ptr[last].op_ext) =? 0.0
 }

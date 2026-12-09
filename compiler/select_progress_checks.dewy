@@ -3,6 +3,7 @@ from p"coercion_queries.dewy" import (can_coerce)
 from p"expression_types.dewy" import (ntype)
 
 from p"ast.jo" import (kid kids nkids nodes)
+from p"ast_rest.dewy" import (written_args)
 from p"check.jo" import (ctxs cx fns)
 from p"error_ops.dewy" import value_members
 from p"expr.jo" import (select_source_calls select_source_matches)
@@ -108,8 +109,9 @@ progress_assignment=(n:ProgressWord m:ProgressWord call:ProgressWord slot:Progre
         if progress_changes(n ProgressWord(nodes.ptr[enclosing].a)) {return true}
         enclosing=progress_parents.get(enclosing) ?? 0
     }
-    if slot <? 0 or slot >=? nkids(call) {return false}
-    let arg=kid(call slot)
+    let wargs=written_args(call)
+    if slot <? 0 or slot >=? wargs.length {return false}
+    let arg=wargs[slot]
     loop nodes.ptr[arg].kind =? 'conv' {arg=ProgressWord(nodes.ptr[arg].a)}
     let wait=select_wait_arg(arg)
     if wait not=? arg and nodes.ptr[arg].kind =? 'call' and nkids(arg) =? 2 {
@@ -199,8 +201,9 @@ select_progress_rule=(m:ProgressWord):>void=>$unsafe {
             if slot >=? -1 {advances=progress_body(ProgressWord(nodes.ptr[arm].b) m call slot)}
             else {
                 let source=false
-                loop i in [0..nkids(call)) {
-                    let a=select_wait_arg(kid(call i))
+                let wargs=written_args(call)
+                loop i in [0..wargs.length) {
+                    let a=select_wait_arg(wargs[i])
                     if tkind(ntype(a)) not=? 'fn_' {continue}
                     if not value_members(prune(telem(ntype(a)))).contains(t) {continue}
                     source=true

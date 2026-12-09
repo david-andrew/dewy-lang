@@ -1,0 +1,24 @@
+# modes: native native-release
+# `select(@rx.receive @stop.receive)` works on SpscReceiver (borrowing rx, supporting source patterns).
+$runtime_checks
+
+main = () => {
+    let [tx rx] = spsc<int64 4>.split
+    let stop = channel<bool>(1)
+    let total:int64 = 0
+    concurrent {
+        spawn {
+            loop i in 1..10 { tx.send(i) or_throw }
+        }
+        loop true {
+            match select(@rx.receive @stop.receive) {
+                v:rx.int64 => { total += v }
+                <rx.Closed> => break
+                _:stop.bool => break
+                <stop.Closed> => break
+                <Canceled> => break
+            }
+        }
+    }
+    printl"{total}"
+}

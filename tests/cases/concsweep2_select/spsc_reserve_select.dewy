@@ -1,0 +1,25 @@
+# modes: native native-release
+# `select(@tx.reserve @stop.receive)` reserves an spsc slot without moving tx.
+$runtime_checks
+
+main = () => {
+    let [tx rx] = spsc<int64 2>.split
+    let stop = channel<bool>(1)
+    let sum:int64 = 0
+    concurrent {
+        spawn {
+            loop i in 1..6 {
+                match select(@tx.reserve @stop.receive) {
+                    p:Reserved<int64> => p.send(i * 10)
+                    _:bool => break
+                    <Closed> => break
+                    <Canceled> => break
+                }
+            }
+        }
+        loop item in rx or_throw {
+            sum += item
+        }
+    }
+    printl"{sum}"
+}

@@ -88,3 +88,20 @@ SpscReceiver:type = <T>[
 # (N, the capacity, proven positive where the queue is made)
 __spsc_capacity = (capacity:int64<(>? 0)>):>int64 => capacity
 spsc = <T N>():>Spsc<T N> => Spsc<T N>[__spsc_new<T>(__spsc_capacity(N))]
+
+# Prepared waits for `select`: borrow the ring handle for the duration of `select`
+# without moving or closing the owning SpscSender/SpscReceiver end.
+$unsafe
+__spsc_wait_receive = <T>(h:__Spsc<T>):>T | Closed<T> | Canceled => {
+    let code = __spsc_receive_wait(h)
+    if code =? 1 return Closed<T>[]
+    if code =? 2 return Canceled
+    __spsc_take(h)
+}
+$unsafe
+__spsc_wait_reserve = <T>(h:__Spsc<T>) => {
+    let code = __spsc_reserve_wait(h)
+    if code =? 1 return Closed<Reserved<T>>[]
+    if code =? 2 return Canceled
+    Reserved<T>[__chan_none<T>() __mpmc_none<T>() h -2 false]
+}

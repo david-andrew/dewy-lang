@@ -553,8 +553,7 @@ __select_canceled = () -> Canceled:
 __select_timeout = () -> Timeout:
     __wait_frontier_end()
     Timeout
-
-select[A] = (a: () -> A, priority: str = "fair") -> (A | Canceled):
+__select_1[A] = (a: () -> A, priority: str = "fair") -> (A | Canceled):
     s = __ts()
     s[__TS_SELECT_WON] = 0
     first = 0
@@ -572,7 +571,7 @@ select[A] = (a: () -> A, priority: str = "fair") -> (A | Canceled):
             if __select_won(s, 0): return ra
         __select_nap(spins)
     __select_canceled()
-select[A, D] = (a: () -> A, timeout: D, priority: str = "fair") -> (A | Canceled | Timeout):
+__select_1_t[A, D] = (a: () -> A, timeout: D, priority: str = "fair") -> (A | Canceled | Timeout):
     s = __ts()
     s[__TS_SELECT_WON] = 0
     deadline = __task_deadline(__task_nanoseconds(timeout))
@@ -592,7 +591,7 @@ select[A, D] = (a: () -> A, timeout: D, priority: str = "fair") -> (A | Canceled
         if time_ns() >= deadline: return __select_timeout()
         __select_nap(spins)
     __select_canceled()
-select[A, B] = (a: () -> A, b: () -> B, priority: str = "fair") -> (A | B | Canceled):
+__select_2[A, B] = (a: () -> A, b: () -> B, priority: str = "fair") -> (A | B | Canceled):
     s = __ts()
     s[__TS_SELECT_WON] = 0
     first = 0
@@ -617,7 +616,7 @@ select[A, B] = (a: () -> A, b: () -> B, priority: str = "fair") -> (A | B | Canc
                 if __select_won(s, 1): return rb
         __select_nap(spins)
     __select_canceled()
-select[A, B, D] = (a: () -> A, b: () -> B, timeout: D, priority: str = "fair") -> (A | B | Canceled | Timeout):
+__select_2_t[A, B, D] = (a: () -> A, b: () -> B, timeout: D, priority: str = "fair") -> (A | B | Canceled | Timeout):
     s = __ts()
     s[__TS_SELECT_WON] = 0
     deadline = __task_deadline(__task_nanoseconds(timeout))
@@ -644,7 +643,7 @@ select[A, B, D] = (a: () -> A, b: () -> B, timeout: D, priority: str = "fair") -
         if time_ns() >= deadline: return __select_timeout()
         __select_nap(spins)
     __select_canceled()
-select[A, B, C] = (a: () -> A, b: () -> B, c: () -> C, priority: str = "fair") -> (A | B | C | Canceled):
+__select_3[A, B, C] = (a: () -> A, b: () -> B, c: () -> C, priority: str = "fair") -> (A | B | C | Canceled):
     s = __ts()
     s[__TS_SELECT_WON] = 0
     first = 0
@@ -674,7 +673,7 @@ select[A, B, C] = (a: () -> A, b: () -> B, c: () -> C, priority: str = "fair") -
                 if __select_won(s, 2): return rc
         __select_nap(spins)
     __select_canceled()
-select[A, B, C, D] = (a: () -> A, b: () -> B, c: () -> C, timeout: D, priority: str = "fair") -> (A | B | C | Canceled | Timeout):
+__select_3_t[A, B, C, D] = (a: () -> A, b: () -> B, c: () -> C, timeout: D, priority: str = "fair") -> (A | B | C | Canceled | Timeout):
     s = __ts()
     s[__TS_SELECT_WON] = 0
     deadline = __task_deadline(__task_nanoseconds(timeout))
@@ -706,7 +705,7 @@ select[A, B, C, D] = (a: () -> A, b: () -> B, c: () -> C, timeout: D, priority: 
         if time_ns() >= deadline: return __select_timeout()
         __select_nap(spins)
     __select_canceled()
-select[A, B, C, D] = (a: () -> A, b: () -> B, c: () -> C, d: () -> D, priority: str = "fair") -> (A | B | C | D | Canceled):
+__select_4[A, B, C, D] = (a: () -> A, b: () -> B, c: () -> C, d: () -> D, priority: str = "fair") -> (A | B | C | D | Canceled):
     s = __ts()
     s[__TS_SELECT_WON] = 0
     first = 0
@@ -741,7 +740,7 @@ select[A, B, C, D] = (a: () -> A, b: () -> B, c: () -> C, d: () -> D, priority: 
                 if __select_won(s, 3): return rd
         __select_nap(spins)
     __select_canceled()
-select[A, B, C, D, E] = (a: () -> A, b: () -> B, c: () -> C, d: () -> D, timeout: E, priority: str = "fair") -> (A | B | C | D | Canceled | Timeout):
+__select_4_t[A, B, C, D, E] = (a: () -> A, b: () -> B, c: () -> C, d: () -> D, timeout: E, priority: str = "fair") -> (A | B | C | D | Canceled | Timeout):
     s = __ts()
     s[__TS_SELECT_WON] = 0
     deadline = __task_deadline(__task_nanoseconds(timeout))
@@ -775,6 +774,59 @@ select[A, B, C, D, E] = (a: () -> A, b: () -> B, c: () -> C, d: () -> D, timeout
             else:
                 rd = d()
                 if __select_won(s, 3): return rd
+        if time_ns() >= deadline: return __select_timeout()
+        __select_nap(spins)
+    __select_canceled()
+__select_many[R] = (waits: (() -> R)[], priority: str = "fair") -> (R | Canceled):
+    n = waits.len()
+    if n == 0:
+        loop:
+            if __task_canceled(): return __select_canceled()
+            __task_pause()
+    s = __ts()
+    s[__TS_SELECT_WON] = 0
+    first = 0
+    if priority == "fair": first = __select_first(n)
+    loop spins in 0..:
+        if __task_canceled(): return __select_canceled()
+        if __task_signal_frontier:
+            __wait_probe_begin(false)
+            loop i in [0..n):
+                s[__TS_SELECT] = 1
+                waits[i]()
+            __wait_probe_end()
+        loop k in [0..n):
+            idx = (first + k) % n
+            s[__TS_SELECT] = 1
+            r = waits[idx]()
+            if __select_won(s, idx): return r
+        __select_nap(spins)
+    __select_canceled()
+__select_many_t[R, D] = (waits: (() -> R)[], timeout: D, priority: str = "fair") -> (R | Canceled | Timeout):
+    deadline = __task_deadline(__task_nanoseconds(timeout))
+    n = waits.len()
+    if n == 0:
+        loop:
+            if __task_canceled(): return __select_canceled()
+            if time_ns() >= deadline: return __select_timeout()
+            __task_pause()
+    s = __ts()
+    s[__TS_SELECT_WON] = 0
+    first = 0
+    if priority == "fair": first = __select_first(n)
+    loop spins in 0..:
+        if __task_canceled(): return __select_canceled()
+        if __task_signal_frontier:
+            __wait_probe_begin(true)
+            loop i in [0..n):
+                s[__TS_SELECT] = 1
+                waits[i]()
+            __wait_probe_end()
+        loop k in [0..n):
+            idx = (first + k) % n
+            s[__TS_SELECT] = 1
+            r = waits[idx]()
+            if __select_won(s, idx): return r
         if time_ns() >= deadline: return __select_timeout()
         __select_nap(spins)
     __select_canceled()

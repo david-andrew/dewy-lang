@@ -4551,7 +4551,8 @@ poll, an arm that can take the poll's `Timeout` needs the same progress; a recei
 `Timeout` payload is data and consumes a message.
 
 To send inside `select`, prepare `@c.reserve` and send through the winning permit.
-A spread of waits is not yet built; `select` takes up to four waits for now.
+`select` accepts any number of waits (written directly, including mixed types, or spread
+as `select(waits...)`), including `spsc` `@rx.receive` and `@tx.reserve` waits.
 
 `merged(@a.receive @b.receive)` drains any number of receives of one payload type as one
 inbox (decisions.md, batch 7); `merged(waits...)` spreads an array of them. `loop item in inbox` takes each value as it comes (an item is
@@ -4619,8 +4620,8 @@ dropped permit's room is free at once, and a receive on a closed queue waits for
 permits before it gives `Closed<T>` (`try_receive` gives `Busy` meanwhile).
 `Closed<Reserved<T>>` is the queue closing to reservations, distinct from a
 receive's `Closed<T>`. In `select`, `@out.reserve` is "send or stop": a reserve that
-loses claims nothing, and the value stays with the caller until the permit's arm; spsc
-waits cannot be prepared for `select` yet.
+loses claims nothing, and the value stays with the caller until the permit's arm; channels,
+mpmc queues and spsc ends all work in `select`.
 `$no_deadlocks` rejects `reserve`, called or prepared as a wait: a permit may be
 dropped unsent, so no certificate counts it as a send.
 

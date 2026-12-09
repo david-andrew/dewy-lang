@@ -1,0 +1,33 @@
+# modes: native native-release
+# `select` accepts more than 4 heterogeneous waits (distinct types) and source patterns.
+$runtime_checks
+
+main = () => {
+    let ints = channel<int64>(2)
+    let strs = channel<string>(2)
+    let bools = channel<bool>(2)
+    let flts = channel<float64>(2)
+    let tick = ticker(5ms)
+
+    ints.send(7) or_throw
+    strs.send("ok") or_throw
+    bools.send(true) or_throw
+    flts.send(2.5) or_throw
+
+    let got_i:int64 = 0
+    let got_s:string = ""
+    let got_b:bool = false
+    let got_f:int64 = 0
+    let got_t:int64 = 0
+    loop _ in [0..5) {
+        match select(@ints.receive @strs.receive @bools.receive @flts.receive @tick.next priority="index") {
+            n:ints.int64 => { got_i = n }
+            s:strs.string => { got_s = s }
+            b:bools.bool => { got_b = b }
+            f:flts.float64 => { got_f = int64(f * 2.0) }
+            <tick.Tick> => { got_t = 1 }
+            _ => break
+        }
+    }
+    printl"{got_i} {got_s} {got_b} {got_f} {got_t}"
+}
