@@ -1,0 +1,49 @@
+$runtime_checks
+# Which function values a call may run, for the order of a program's start
+# (cycle_ops.dewy cyc_held_calls): by the types alone, so a value only stored for later is
+# kept apart from the calls of other shapes that run meanwhile.
+from p"ast.jo" import (nodes)
+from p"effect_contracts.dewy" import (callable_base)
+from p"expr.jo" import (IN)
+from p"expression_types.dewy" import (ntype)
+from p"refine_metadata.dewy" import (representation_type)
+from p"types.jo" import (prune targ types)
+
+HandleWord:type=int64<overflow='wrap'>
+# A call through a value (its callee's value unknown), or a thread's start: some function
+# value made earlier runs there.
+handle_site=(n:HandleWord):>bool=>$unsafe {
+    let k=nodes.ptr[n].kind
+    k =? 'call' and nodes.ptr[n].aux =? 1 or k =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN.clone_thread))
+}
+# An intrinsic whose function arguments are compiled for the GPU, never run here.
+handle_gpu=(n:HandleWord):>bool=>$unsafe {
+    if nodes.ptr[n].kind not=? 'intrinsic' {return false}
+    let id=nodes.ptr[n].aux as IN
+    id =? IN.shader or id =? IN.gpu_kernel or id =? IN.compute or id =? IN.compute_spirv or id =? IN.compute_textures
+}
+handle_open=(t:HandleWord):>bool=>$unsafe {
+    let k=types.ptr[t].kind
+    k =? 'var' or k =? 'param' or k =? 'opt' or k =? 'enum_' or k =? 'callable' or k =? 'fn_' or k =? 'null_'
+}
+handle_like=(x0:HandleWord y0:HandleWord):>bool=>$unsafe {
+    let x=prune(representation_type(prune(x0)))
+    let y=prune(representation_type(prune(y0)))
+    if x =? y or x <=? 0 or y <=? 0 or handle_open(x) or handle_open(y) {return true}
+    if types.ptr[x].kind not=? types.ptr[y].kind {return false}
+    types.ptr[x].kind not=? 'struct_' or types.ptr[x].st =? types.ptr[y].st
+}
+# Whether the function value handle may be what site calls: the same number of parameters,
+# of like types, and a like result. O(parameters).
+handle_fits=(handle:HandleWord site:HandleWord):>bool=>$unsafe {
+    if nodes.ptr[site].kind not=? 'call' or nodes.ptr[site].a =? 0 {return true}
+    let a=prune(callable_base(ntype(handle)))
+    let b=prune(callable_base(ntype(HandleWord(nodes.ptr[site].a))))
+    if a <=? 0 or b <=? 0 or types.ptr[a].kind not=? 'fn_' or types.ptr[b].kind not=? 'fn_' {return true}
+    if types.ptr[a].nargs not=? types.ptr[b].nargs {return false}
+    loop i in [0..HandleWord(types.ptr[a].nargs)) {
+        if not handle_like(targ(a i) targ(b i)) {return false}
+    }
+    let result=HandleWord(types.ptr[b].elem)
+    result <=? 0 or types.ptr[prune(result)].kind =? 'void_' or handle_like(HandleWord(types.ptr[a].elem) result)
+}

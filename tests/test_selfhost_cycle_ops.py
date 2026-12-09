@@ -45,6 +45,11 @@ order_modules = (m: int, out: mut int[]):
     loop edge in modules[m].imports: order_modules(edge.0, out)
     out.push(m)
 value_helper_calls = (n: int) -> int[]: helper_targets.get(n) ?? []
+# A call through a value (aux 1 with nothing resolved) may run any handle of its name.
+handle_site = (n: int) -> bool: nodes[n].kind == .call and int(nodes[n].aux) == 1
+handle_fits = (handle: int, site: int) -> bool: nodes[handle].name == nodes[site].name
+handle_gpu = (n: int) -> bool: nodes[n].kind == .intrinsic and int(nodes[n].aux) == 42
+pos_in_lib = (pos: int) -> bool: pos == 77
 isolation_children = (k: NK) -> int:
     if k == .int_lit or k == .ident or k == .bool_lit: return 0
     if k == .str_lit or k == .block or k == .tuple: return 16
@@ -395,7 +400,7 @@ def test_cycle_ops_twins(compiler, tmp_path, release):  # noqa: F811
                              ('checker_tokens', 'source_types', 'node_store', 'checker_types', 'checker_state', 'cycle_ops'), DRIVER,
                              doubles={'services.jo': SERVICES, 'import_cycles.jo': state},
                              invocations=CASES,
-                             services=('ast', 'check', 'isolation', 'isolation_ops', 'lower', 'lower_helpers', 'prelude', 'util'))
+                             services=('ast', 'check', 'init_handles', 'isolation', 'isolation_ops', 'lower', 'lower_helpers', 'prelude', 'util'))
     assert outputs[0].endswith(b'all ok\n')
     for output, text in zip(outputs[1:], (b'is used before it has its value', b'a value cycle across modules', b'has no order that gives it first', b' -> accesses ', b'which needs ')):
         assert text in output, (text, output)

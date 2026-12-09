@@ -10,7 +10,7 @@ from p"lower_analysis.dewy" import (fn_writes)
 from p"lower.jo" import (BOX_HDR VC_AGG VC_FLT VC_INT Val ctl hk_key lfuncs opt_release value_member_cache)
 from p"check.jo" import (FK_PARTIAL LF_ASSIGNED LF_EXPOSED LF_VALUECAP fns locals prelude syms target_wasm value_equal_fns value_hash_fns)
 from p"ir.jo" import (M_FLOAT VI VS ir ir_cold mulh_ok)
-from p"types.jo" import (T_MATH_INT T_STR fields prune secrets_seen ptr_size structs targ telem tkind tsize types variants)
+from p"types.jo" import (T_MATH_INT T_STR fields prune secrets_seen ptr_size struct_targ structs targ telem tkind tsize types variants)
 from p"type_ops.dewy" import (fixed_len is_managed layout math_optional type_has_fn)
 from p"checker_state.dewy" import (SK local_env_off prelude_sym)
 from p"lower.jo" import (HK)
@@ -412,6 +412,13 @@ value_helper_calls=(n:LHWord):>array<int64>=>$unsafe {
     if nodes.ptr[n].kind =? 'intrinsic' and nodes.ptr[n].aux =? int32(24) and nkids(n) >? 0 {
         t=ntype(kid(n 0))
         hashing=true
+    }
+    # (a dictionary literal hashes and compares its keys; an empty one has none)
+    else if nodes.ptr[n].kind =? 'map_lit' and nkids(n) >? 0 {
+        let m=prune(ntype(n))
+        if types.ptr[m].kind not=? 'struct_' or structs.ptr[LHWord(types.ptr[m].st)].ntargs =? 0 {return []}
+        let key=struct_targ(LHWord(types.ptr[m].st) 0)
+        return [helper_value_members(key true)... helper_value_members(key)...]
     }
     else if nodes.ptr[n].kind =? 'binary' and nodes.ptr[n].aux =? 1 {
         let op=cx_token_values.ptr[LHWord(node_op(nodes.ptr[n].op_ext))]

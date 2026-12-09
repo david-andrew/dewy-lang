@@ -5,15 +5,29 @@ from p"ast.jo" import (NF_GENERIC NF_GLOBAL has_flag kid kid2 kids lists nkids n
 from p"check.jo" import (LF_ASSIGNED dfs_state fns globals init_fns locals modules value_equal_fns value_hash_fns)
 from p"checker_module_edges.dewy" import (order_modules)
 from p"import_cycles.jo" import (cr_comp cr_decls cr_ev cr_events cr_helpers cr_index cr_low cr_mark cr_member cr_next cr_on cr_owner cr_sets cr_stack cr_stamp cr_stmt cr_taken cr_targets cycle_groups cycle_merged ensuring_globals tj_comps tj_index tj_low tj_next tj_on tj_stack)
+from p"init_handles.dewy" import (handle_fits handle_gpu handle_site)
 from p"isolation_ops.dewy" import (iso_child_p isolation_children)
 from p"lower_helpers.dewy" import (value_helper_calls)
 from p"prelude.jo" import (dp_loaded)
-from p"util.jo" import (files name_of pos_file)
+from p"util.jo" import (files name_of pos_file pos_in_lib)
 from p"source_queries.dewy" import (line_col)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"node_store.dewy" import (node_nlist2)
 
 CycleWord:type=int64<overflow='wrap'>
+# In what is being walked: the program's function values made, and the calls through values
+# (with, negated, the functions the library makes values of). Per visit; the values also per
+# component, transitively, as cr_sets holds accesses.
+let cyc_handles:array<int64>=[]
+let cyc_sites:array<int64>=[]
+let cyc_own_handles:array<array<int64>>=[]
+let cyc_own_sites:array<array<int64>>=[]
+let cyc_handle_sets:array<array<int64>>=[]
+let cyc_called:array<int64>=[]    # the functions a statement calls directly
+let cyc_held:array<int64>=[]      # the values made so far by a module's start
+let cyc_held_seen:dict<int64 bool>=dict<int64 bool>()
+let cyc_done:dict<int64 bool>=dict<int64 bool>()   # the declarations already run
+let cyc_gpu:array<int64>=[]       # function arguments for the GPU
 # (a Dewy module initializes after the Dewy prelude's loaded modules, as in
 # order_modules; those do not depend on one another by that rule)
 cycle_edges=(m:CycleWord):>array<int64>=>{
@@ -136,6 +150,11 @@ cyc_reads_start=(group:array<int64>):>void=>{
     cr_stamp=0
     cr_taken=fill(0 globals.length)
     cr_stmt=0
+    cyc_handle_sets=[]
+    cyc_own_handles=[]
+    cyc_own_sites=[]
+    cyc_held=[]
+    cyc_held_seen=dict<int64 bool>()
     cr_decls=dict<int64 bool>()
     loop g in globals {
         if g.decl >? 0 and cr_member[int64(g.mod)] and (g.fn_accessed or g.exposed) {cr_decls[int64(g.decl)]=true}
@@ -148,8 +167,80 @@ cyc_reads=(s:CycleWord @out:array<int64>):>void=>{
     cr_stmt += 1
     cr_owner=0
     cr_ev=[]
+    cyc_handles=[]
+    cyc_sites=[]
+    cyc_called=[]
     cyc_walk(s)
+    cyc_held_calls(s)
     out=cr_ev
+}
+# What statement s runs through function values made by it or before it (`apply(@f)`, a
+# callback record's `r.cb()`): where it calls through a value, every such value that fits
+# the call, with what that calls in turn. One only stored (`button.on_click = @draw`) fits
+# no call until something calls. Asked only where a value's function accesses something not
+# declared yet; then O(reachable functions + values x calls through values).
+cyc_held_calls=(s:CycleWord):>void=>$unsafe {
+    loop h in cyc_handles {cyc_hold(h)}
+    loop f in cyc_called {
+        loop h in cyc_handle_sets[cr_comp[f]] {cyc_hold(h)}
+    }
+    let early=false
+    loop h in cyc_held {
+        loop g in cr_sets[cyc_component(cyc_callable(h))] {
+            if not cyc_done.has(CycleWord(globals.ptr[g].decl)) {early=true; break}
+        }
+        if early {break}
+    }
+    if not early {return}
+    let sites:array<int64>=[]
+    let reached=dict<int64 bool>()
+    loop e in cyc_sites {
+        if e <? 0 {cyc_reach_sites(-e @reached @sites)} else {sites.push(e)}
+    }
+    loop f in cyc_called {cyc_reach_sites(f @reached @sites)}
+    let ran=fill(false cyc_held.length)
+    let more=true
+    loop more {
+        more=false
+        loop i in [0..ran.length) {
+            if ran[i] {continue}
+            let h=cyc_held[i]
+            loop n in sites {
+                if not handle_fits(h n) {continue}
+                ran[i]=true
+                more=true
+                break
+            }
+            if not ran[i] {continue}
+            let f=cyc_callable(h)
+            loop g in cr_sets[cyc_component(f)] {cyc_take(g nodes.ptr[s].pos f)}
+            cyc_reach_sites(f @reached @sites)
+            loop made in cyc_handle_sets[cyc_component(f)] {cyc_hold(made)}
+        }
+        loop ran.length <? cyc_held.length {ran.push(false)}
+    }
+}
+# The calls through values in function f0 and all it calls.
+cyc_reach_sites=(f0:CycleWord @reached:dict<int64 bool> @sites:array<int64>):>void=>$unsafe {
+    let work=[f0]
+    loop work.length >? 0 {
+        let f=work.pop()
+        if f <=? 0 or f >=? fns.length or reached.has(f) {continue}
+        reached[f]=true
+        cyc_component(f);
+        let v=cr_index[f]
+        loop e in cyc_own_sites[v] {
+            if e <? 0 {work.push(-e)} else {sites.push(e)}
+        }
+        loop e in cr_events[v] {
+            if e <? 0 {work.push(-e)}
+        }
+    }
+}
+cyc_hold=(h:CycleWord):>void=>{
+    if cyc_held_seen.has(h) or cyc_callable(h) <=? 0 {return}
+    cyc_held_seen[h]=true
+    cyc_held.push(h)
 }
 cyc_take=(g:CycleWord pos:CycleWord via:CycleWord):>void=>{
     if cr_taken[g] =? cr_stmt {return}
@@ -200,6 +291,16 @@ cyc_walk=(root:CycleWord):>void=>$unsafe {
                 if target >? 0 {cyc_local_targets[l]=target}
             }
         }
+        if k =? 'fnref' or k =? 'lambda' or k =? 'partial' {
+            if pos_in_lib(nodes[n].pos) {
+                let made=cyc_callable(n)
+                if made >? 0 {cyc_sites.push(-made)}
+            }
+            else if cyc_gpu.length =? 0 or not cyc_gpu.contains(n) {cyc_handles.push(n)}
+        }
+        else if k =? 'intrinsic' and handle_gpu(n) {
+            loop i in [CycleWord(0)..CycleWord(nodes[n].nlist)) {cyc_gpu.push(int64(lists[CycleWord(nodes[n].list) + i]))}
+        }
         let h:CycleWord=0
         if k =? 'call' {
             if nodes[n].aux =? 0 {h=CycleWord(nodes[n].sym)}
@@ -211,7 +312,8 @@ cyc_walk=(root:CycleWord):>void=>$unsafe {
             st=cyc_wstack.ptr
             scap=cyc_wstack.length
         }
-        if cr_helpers and (k =? 'binary' or k =? 'intrinsic') {
+        else if (k =? 'call' or k =? 'intrinsic') and handle_site(n) {cyc_sites.push(n)}
+        if cr_helpers and (k =? 'binary' or k =? 'intrinsic' or k =? 'map_lit') {
             cyc_wsp=sp
             loop helper in value_helper_calls(n) {cyc_call(helper n)}
             st=cyc_wstack.ptr
@@ -251,8 +353,9 @@ cyc_walk=(root:CycleWord):>void=>$unsafe {
     cyc_wsp=base
 }
 # Resolve literal function values at a call site. Handles returned by calls,
-# passed as parameters or stored in mutable places remain opaque; guessing
-# their targets would reject callbacks that are only stored and called later.
+# passed as parameters or stored in mutable places remain opaque here: a call
+# through one may run any value made by then that fits (cyc_held_calls), and a
+# callback only stored, to be called later, runs nowhere.
 cyc_callable=(n:CycleWord):>CycleWord=>$unsafe {
     if n <=? 0 {return 0}
     let k=nodes.ptr[n].kind
@@ -275,15 +378,23 @@ cyc_callable=(n:CycleWord):>CycleWord=>$unsafe {
     }
     0
 }
+cyc_index=():>void=>{
+    if cr_index.length not=? 0 {return}
+    cr_index=fill((-1) fns.length)
+    cr_low=fill(0 fns.length)
+    cr_on=fill(false fns.length)
+    cr_comp=fill((-1) fns.length)
+}
+# The component of function h, walked first if it has not been.
+cyc_component=(h:CycleWord):>CycleWord=>{
+    cyc_index()
+    if cr_index[h] <? 0 {cyc_visit(h)}
+    cr_comp[h]
+}
 cyc_call=(h:CycleWord n:CycleWord):>void=>$unsafe {
     let f=cr_owner
     if h <=? 0 or h >=? fns.length {return}
-    if cr_index.length =? 0 {
-        cr_index=fill((-1) fns.length)
-        cr_low=fill(0 fns.length)
-        cr_on=fill(false fns.length)
-        cr_comp=fill((-1) fns.length)
-    }
+    cyc_index()
     if cr_index[h] <? 0 {
         cyc_visit(h)
         if f >? 0 and cr_low[h] <? cr_low[f] {cr_low[f]=cr_low[h]}
@@ -292,6 +403,7 @@ cyc_call=(h:CycleWord n:CycleWord):>void=>$unsafe {
     if f >? 0 {cr_ev.push(-h)}
     else {
         loop g in cr_sets[cr_comp[h]] {cyc_take(g nodes.ptr[n].pos h)}
+        cyc_called.push(h)
     }
 }
 # Walk f's body; when f closes a component, its set is the members' events in
@@ -304,14 +416,24 @@ cyc_visit=(f:CycleWord):>void=>$unsafe {
     cr_stack.push(f)
     cr_on[f]=true
     cr_events.push([])
+    cyc_own_handles.push([])
+    cyc_own_sites.push([])
     let parent=cr_owner
     let parent_ev=cr_ev
+    let parent_handles=cyc_handles
+    let parent_sites=cyc_sites
     cr_owner=f
     cr_ev=[]
+    cyc_handles=[]
+    cyc_sites=[]
     cyc_walk(CycleWord(fns.ptr[f].body))
     cr_events[v]=cr_ev
+    cyc_own_handles[v]=cyc_handles
+    cyc_own_sites[v]=cyc_sites
     cr_owner=parent
     cr_ev=parent_ev
+    cyc_handles=parent_handles
+    cyc_sites=parent_sites
     if cr_low[f] not=? v {return}
     let c=cr_sets.length
     let comp:array<int64>=[]
@@ -324,20 +446,24 @@ cyc_visit=(f:CycleWord):>void=>$unsafe {
     }
     cr_stamp += 1
     let acc:array<int64>=[]
+    let handles:array<int64>=[]
     let i=comp.length
     loop i >? 0 {
         i -= 1
         let x=cr_index[comp[i]]
+        loop n in cyc_own_handles[x] {if not handles.contains(n) {handles.push(n)}}
         loop e in cr_events[x] {
             if e >=? 0 {
                 cyc_add(e @acc)
             }
             else if cr_comp[-e] not=? c {
                 loop g in cr_sets[cr_comp[-e]] {cyc_add(g @acc)}
+                loop n in cyc_handle_sets[cr_comp[-e]] {if not handles.contains(n) {handles.push(n)}}
             }
         }
     }
     cr_sets.push(acc)
+    cyc_handle_sets.push(handles)
 }
 cyc_add=(g:CycleWord @acc:array<int64>):>void=>{
     if cr_mark[g] =? cr_stamp {return}
@@ -397,10 +523,14 @@ merge_cycle_group=(group:array<int64>):>void=>$unsafe {
     }
     # (per statement: waited-for statement code, global, use, called function)
     let needs:array<array<int64>>=[]
+    cyc_held=[]
+    cyc_held_seen=dict<int64 bool>()
+    cyc_done=dict<int64 bool>()
     loop mi in [0..n) {
         loop si in [0..start[mi + 1] - start[mi]) {
             let reads:array<int64>=[]
             if n >? 1 or si <=? last {cyc_reads(flat[start[mi] + si] @reads)}
+            if n =? 1 and si <=? last {cyc_done[flat[si]]=true}
             let need:array<int64>=[]
             let i:CycleWord=0
             loop i <? reads.length {
@@ -487,7 +617,8 @@ cyc_stuck=(group:array<int64> flat:array<int64> start:array<int64> needs:array<a
                 let parts:array<string>=[]
                 loop h in path {
                     let d=CycleWord(fns.ptr[h].decl)
-                    parts.push("'{name_of(CycleWord(nodes.ptr[d].name))}' ({cyc_where(nodes.ptr[d].pos)})")
+                    let called=name_of(CycleWord(nodes.ptr[d].name))
+                    parts.push(if called =? "" {"a function ({cyc_where(nodes.ptr[d].pos)})"} else {"'{called}' ({cyc_where(nodes.ptr[d].pos)})"})
                 }
                 route="; {cyc_where(nodes.ptr[s].pos)} calls {join(parts " -> ")} -> accesses '{name_of(CycleWord(globals.ptr[g].name))}'"
             }

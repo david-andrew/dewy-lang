@@ -6914,7 +6914,9 @@ values read or written by its functions have been initialized, including through
 recursive call chains. In one file, calling such a function before the value's declaration
 is an error naming the statement, functions, value and declaration; statements
 are never reordered to make the call work. Defining a function, or passing and
-storing it for a later call, does not read the values in its body.
+storing it for a later call, does not read the values in its body. A top-level line that
+calls through a function value (`h.run()`, `xs.sorted(key=@f)`) may run any function value
+made by then that takes and gives the same types, so it too waits for what those read.
 
 This check follows statically known calls. Reads and writes on all branches of
 a called function count, even if the branch will not run; move the call after the value's
