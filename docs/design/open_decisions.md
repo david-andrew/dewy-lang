@@ -2732,6 +2732,8 @@ Dogfooded: 10 programs (base64, CRC32, a bytecode VM, a binary header parser, a 
 
 **Evidence (2026-12-08):** a text sweep's Huffman coder packed its bit codes as `"0"`/`"1"` strings, for lack of the bit and byte-push methods in Q1 and Q2.
 
+**Evidence (2026-12-09):** a binary-formats sweep (CRC-32, base64, varint and header parsers) found that the library's only big-endian reads and byte-order writes panic, while `read<T>(i)` is little-endian only, so big-endian formats had to be decoded byte by byte. Q2 unblocks them.
+
 
 ### D72. Few global functions: what leaves the prelude
 
