@@ -1,0 +1,90 @@
+get_action = line:string => {
+    if '*' in? line {
+        $runtime_assert line.length =? 4
+        @mul(x=int(line[2]) or_throw)
+    }
+    else if '/' in? line {
+        $runtime_assert line.length =? 4
+        x = int(line[2]) or_throw
+        $runtime_assert x >? 0  # technically since we're only taking a single digit from the line and converting it to int, it has to be positive. but it complained when I did `x not=? 0`
+        @div(x=x)
+    }
+    else if '>' in? line {
+        $runtime_assert line.length =? 6
+        @A2B(
+            target=int(line[1]) or_throw
+            replacement=int(line[4]) or_throw
+        )
+    }
+    else if 'oct' in? line @oct
+    else if 'bksp' in? line @bksp
+    else { $runtime_assert line.length =? 3 @append(x=int(line[1]) or_throw) }
+}
+
+# type annotating this as :>array<Digits:>Digits>|error didn't work, though I think it probably should have worked...
+get_actions = ()=> {
+    [
+        loop line in p'input'.read_text.trim.split' ' or_throw {
+            get_action(line) or_throw
+        }
+    ]
+}
+
+Digits:type = array<int length>=?1>
+as_number = (digits:Digits) => [loop pow in 0.. and digit in digits digit*10^pow].sum
+# would be cool to be able to do something like 10.^[1..] for successive powers of 10
+as_digits = (x:int base:int<(>?0)>=10):>Digits => {res = if x>?0 [loop x >? 0 (x%base x//=base)] else [0] $runtime_assert res.length>=?1 res} # really dumb I needed this runtime assert
+mul = (digits:Digits x:int):>Digits => as_number(digits) * x |> as_digits
+div = (digits:Digits x:int<(>?0)>):>Digits => as_number(digits) // x |> as_digits
+oct = (digits:Digits):>Digits => as_digits(as_number(digits) base=8)  # syntax gap, wanted a way to do `|>` instead of nested call(inner() ...), but can't do it if you have `(... base=8), you have to have `8` by itself/not named. I think we could support named arguments in pipes like that
+bksp = (digits:Digits):>Digits => if digits.length =? 1 [0] else digits[1..]
+append = (digits:Digits x:int):>Digits => [x digits...]
+A2B = (digits:Digits target:int replacement:int):>Digits => [loop digit in digits if digit =? target replacement else digit]
+
+
+
+# TODO: evaluate this arrangements function for my satisfaction
+# every ordering of k elements chosen from xs
+arrangements = <T>(xs:array<T> k:int64):>array<array<T>> => {
+    if k <=? 0 return [[]]
+    let out:array<array<T>> = []
+    loop i in 0.. and x in xs {
+        others = [loop j in 0.. and y in xs if j not=? i y]
+        loop rest in arrangements(others k - 1) {
+            let order = [x]
+            order.extend(rest)
+            out.push(order)
+        }
+    }
+    return out
+}
+
+
+p1 = () => {
+    actions = get_actions  or_throw
+    answer = [set[loop aᵢ in actions loop aⱼ in actions loop aₖ in actions [0] |> aᵢ |> aⱼ |> aₖ |> as_number]...].sum
+    printl'answer={answer}'
+
+}
+p2 = () => {
+    actions = get_actions or_throw
+    # any number of presses; a press that would show more than 4 digits does nothing
+    let found:set<int> = set[0]
+    let pending:array<int> = [0]
+    loop pending.length >? 0 {
+        cur = as_digits(pending.pop())
+        loop action in actions {
+            next = action(cur)
+            if next.length >? 4 continue
+            n = as_number(next)
+            if n in? found continue
+            found.push(n)
+            pending.push(n)
+        }
+    }
+    printl"answer={[found...].sum}"
+}
+main = () => {
+    p1() or_throw;
+    p2() or_throw;
+}
