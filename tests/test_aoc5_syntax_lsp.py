@@ -31,7 +31,7 @@ def _hover(client, path, pos):
     (
         'f2_record_field.dewy',
         'main = () => {\n    let s = [\n        digits = []\n        n = 1\n    ]\n    printl(s.n)\n}\n',
-        "cannot infer record field 'digits'; annotate the field: `digits:array<int> = []`",
+        "cannot infer record field 'digits'; annotate the field, e.g. `digits:array<T> = []`",
         ('__', 'Array'),
     ),
     (
