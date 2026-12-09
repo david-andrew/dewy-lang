@@ -1,0 +1,280 @@
+$runtime_checks
+# Reference cycles through a shared cell (a local changed after a closure captured it lives in a
+# heap cell the closures and the function share, lower_storage.dewy). A closure that holds the
+# cell, kept in the cell's own value, would keep both alive forever. Asked only for a cell whose
+# type can hold functions: is there a store that can put such a closure (directly, or inside a
+# value or another closure) into the cell?
+#
+# A flow-insensitive taint over the owning function's body and the bodies of the closures made
+# in it. Tainted: closures capturing the cell or a tainted variable, and the variables a
+# tainted value is stored into (only those whose type can hold functions). A tainted value
+# given to a call, returned or written to a global "escapes": the parameters of the closures
+# (whose callers are then unknown) and the globals become tainted, and a call given the cell
+# by place may store anything it reaches. The cell becoming tainted is the cycle.
+#
+# Cost: N nodes in the owner and its closures, T variables tainted: each pass is O(N) (a
+# binding construct's subtree once more), passes at most T + 3: O(N * (T + 3)), with state in
+# hash maps keyed by local and instance. It runs only where a function-holding cell exists,
+# which was an error before.
+from p"ast.jo" import (NF_GENERIC has_flag lists nodes)
+from p"check.jo" import (LF_ALIAS LF_BYREF LF_CAPTURE LF_ELEMALIAS LF_SELF LF_SOAELEM fns locals)
+from p"checker_state.dewy" import (local_outer)
+from p"expression_types.dewy" import (ntype)
+from p"lower_analysis.dewy" import (checked_call_mutmask)
+from p"node_store.dewy" import (node_d node_list2 node_nlist2)
+from p"type_ops.dewy" import (type_has_fn)
+
+CellCycleWord:type=int64<overflow='wrap'>
+
+let cc_cell:CellCycleWord=0
+let cc_taint:dict<int64 bool>=dict<int64 bool>()
+let cc_lam_taint:dict<int64 bool>=dict<int64 bool>()
+let cc_params:dict<int64 bool>=dict<int64 bool>()
+let cc_lams:array<int64>=[]
+let cc_escaped=false
+let cc_changed=false
+let cc_unknown=false
+let cc_site:CellCycleWord=0
+
+# The variable a local stands for: a capture's outer variable, followed out.
+cc_root=(l0:CellCycleWord):>CellCycleWord=>$unsafe {
+    let l=l0
+    loop l >? 0 and CellCycleWord(locals.ptr[l].flags) & LF_CAPTURE not=? 0 and local_outer(int64(l)) >? 0 {l=CellCycleWord(local_outer(int64(l)))}
+    l
+}
+
+cc_is_tainted=(r:CellCycleWord):>bool=>{
+    cc_taint.has(r) or (cc_escaped and cc_params.has(r))
+}
+
+cc_escape=():>void=>{
+    if not cc_escaped {
+        cc_escaped=true
+        cc_changed=true
+    }
+}
+
+# a tainted value may be stored into local l (at node `at`)
+cc_taint_local=(l:CellCycleWord at:CellCycleWord):>void=>$unsafe {
+    if l <=? 0 {return}
+    let r=cc_root(l)
+    if r =? cc_cell {
+        if cc_site =? 0 {cc_site=at}
+        return
+    }
+    let fl=CellCycleWord(locals.ptr[r].flags)
+    # (a name for a place elsewhere: the place is written)
+    if fl & (LF_ALIAS | LF_ELEMALIAS) not=? 0 and locals.ptr[r].alias >? 0 {
+        if cc_taint.has(r) {return}
+        cc_taint[r] = true
+        cc_changed=true
+        cc_taint_place(CellCycleWord(locals.ptr[r].alias) at)
+        return
+    }
+    if fl & (LF_BYREF | LF_SOAELEM) not=? 0 {
+        cc_unknown=true
+        return
+    }
+    if not type_has_fn(CellCycleWord(locals.ptr[r].type)) or cc_taint.has(r) {return}
+    cc_taint[r] = true
+    cc_changed=true
+}
+
+# the root variable of a place expression: a local (> 0), a global (-2) or none (0, a temporary)
+cc_place_root=(n0:CellCycleWord):>CellCycleWord=>$unsafe {
+    let n=n0
+    loop n >? 0 {
+        let k=nodes.ptr[n].kind
+        if k =? 'field' or k =? 'index' or k =? 'unwrap' or k =? 'addr' or k =? 'narrow' {n=CellCycleWord(nodes.ptr[n].a)}
+        else {break}
+    }
+    if n <=? 0 or nodes.ptr[n].kind not=? 'ident' {return 0}
+    if nodes.ptr[n].aux =? int32(1) {return CellCycleWord(nodes.ptr[n].sym)}
+    if nodes.ptr[n].aux =? int32(2) {return -2}
+    0
+}
+
+cc_taint_place=(p:CellCycleWord at:CellCycleWord):>void=>{
+    let r=cc_place_root(p)
+    if r >? 0 {cc_taint_local(r at)}
+    else if r =? -2 {cc_escape()}
+}
+
+# every local a subtree names may receive a tainted value (a binding construct: a loop's
+# variable, a pattern's names)
+cc_taint_refs=(n:CellCycleWord at:CellCycleWord):>void=>$unsafe {
+    if n <=? 0 {return}
+    let k=nodes.ptr[n].kind
+    if k =? 'ident' {
+        if nodes.ptr[n].aux =? int32(1) {cc_taint_local(CellCycleWord(nodes.ptr[n].sym) at)}
+        return
+    }
+    if k =? 'lambda' or k =? 'lazy_' or k =? 'fn_' {return}
+    if k =? 'vardecl' {cc_taint_local(CellCycleWord(nodes.ptr[n].sym) at)}
+    cc_taint_refs(CellCycleWord(nodes.ptr[n].a) at)
+    cc_taint_refs(CellCycleWord(nodes.ptr[n].b) at)
+    if k not=? 'for_' {cc_taint_refs(CellCycleWord(nodes.ptr[n].c) at)}
+    let oe=nodes.ptr[n].op_ext
+    if (oe >> uint32(8)) not=? uint32(0) {
+        if k not=? 'for_' and k not=? 'partial' {cc_taint_refs(CellCycleWord(node_d(oe)) at)}
+        let l2=CellCycleWord(node_list2(oe))
+        loop i in [0..CellCycleWord(node_nlist2(oe))) {cc_taint_refs(CellCycleWord(lists.ptr[l2 + i]) at)}
+    }
+    let l1=CellCycleWord(nodes.ptr[n].list)
+    loop i in [0..CellCycleWord(nodes.ptr[n].nlist)) {cc_taint_refs(CellCycleWord(lists.ptr[l1 + i]) at)}
+}
+
+cc_add_lambda=(f:CellCycleWord):>void=>$unsafe {
+    if cc_lam_taint.has(f) {return}
+    cc_lam_taint[f] = false
+    cc_lams.push(f)
+    cc_changed=true
+    loop p in fns.ptr[f].params {
+        if type_has_fn(CellCycleWord(locals.ptr[p].type)) {cc_params[p] = true}
+    }
+}
+
+# visit a node of a scanned body: whether its value may be tainted
+cc_visit=(n:CellCycleWord):>bool=>$unsafe {
+    if n <=? 0 {return false}
+    let k=nodes.ptr[n].kind
+    if k =? 'ident' {
+        let aux=nodes.ptr[n].aux
+        if aux =? int32(1) {
+            let l=CellCycleWord(nodes.ptr[n].sym)
+            let fl=CellCycleWord(locals.ptr[l].flags)
+            # (a recursive local closure's own name inside its body)
+            if fl & LF_SELF not=? 0 {return cc_lam_taint.get(CellCycleWord(locals.ptr[l].owner) true)}
+            if fl & (LF_ALIAS | LF_ELEMALIAS) not=? 0 and locals.ptr[l].alias >? 0 {
+                if cc_is_tainted(l) {return true}
+                return cc_visit(CellCycleWord(locals.ptr[l].alias))
+            }
+            return cc_is_tainted(cc_root(l))
+        }
+        if aux =? int32(2) {return cc_escaped and type_has_fn(ntype(n))}
+        return false
+    }
+    if k =? 'lambda' or k =? 'lazy_' {
+        let f=CellCycleWord(nodes.ptr[n].sym)
+        if f <=? 0 or has_flag(n NF_GENERIC) {
+            cc_unknown=true
+            return true
+        }
+        cc_add_lambda(f)
+        let t=false
+        loop cap in fns.ptr[f].caps {
+            let r=cc_root(CellCycleWord(cap.outer))
+            if r =? cc_cell or cc_is_tainted(r) {t=true}
+        }
+        if t and not cc_lam_taint.get(f false) {
+            cc_lam_taint[f] = true
+            cc_changed=true
+        }
+        return t
+    }
+    if k =? 'fn_' {return false}
+    # (a recursive local closure calling itself)
+    if k =? 'fnref' and nodes.ptr[n].aux =? int32(16) {return cc_lam_taint.get(CellCycleWord(nodes.ptr[n].sym) true)}
+    let a=CellCycleWord(nodes.ptr[n].a)
+    let b=CellCycleWord(nodes.ptr[n].b)
+    if k =? 'vardecl' {
+        if cc_visit(b) {cc_taint_local(CellCycleWord(nodes.ptr[n].sym) n)}
+        return false
+    }
+    if k =? 'assign' {
+        let t=cc_visit(b)
+        cc_visit(a);
+        if t {
+            let r=cc_place_root(a)
+            if r >? 0 {cc_taint_local(r n)}
+            else if r =? -2 {cc_escape()}
+            else {cc_unknown=true}
+        }
+        return false
+    }
+    if k =? 'return_' or k =? 'yield_' {
+        if cc_visit(a) {cc_escape()}
+        return false
+    }
+    # the other children, generically (as lower_analysis.dewy's scans)
+    let c=if k =? 'for_' {0} else {CellCycleWord(nodes.ptr[n].c)}
+    let oe=nodes.ptr[n].op_ext
+    let has_ext=(oe >> uint32(8)) not=? uint32(0)
+    let d=if has_ext and k not=? 'for_' and k not=? 'partial' {CellCycleWord(node_d(oe))} else {0}
+    let t_head=cc_visit(a)
+    let t_args=false
+    let l1=CellCycleWord(nodes.ptr[n].list)
+    let n1=CellCycleWord(nodes.ptr[n].nlist)
+    loop i in [0..n1) {
+        if cc_visit(CellCycleWord(lists.ptr[l1 + i])) {t_args=true}
+    }
+    let t_rest=cc_visit(b)
+    if cc_visit(c) {t_rest=true}
+    if cc_visit(d) {t_rest=true}
+    if has_ext {
+        let l2=CellCycleWord(node_list2(oe))
+        loop i in [0..CellCycleWord(node_nlist2(oe))) {
+            if cc_visit(CellCycleWord(lists.ptr[l2 + i])) {t_rest=true}
+        }
+    }
+    let holds=type_has_fn(ntype(n))
+    if k =? 'call' or k =? 'partial' or k =? 'intrinsic' {
+        let tainted=t_head or t_args or t_rest
+        let mm:CellCycleWord=-1
+        if k =? 'call' {
+            let aux=nodes.ptr[n].aux
+            if aux =? int32(0) or aux =? int32(1) or aux =? int32(4) {mm=checked_call_mutmask(n)}
+        }
+        loop i in [0..n1) {
+            let arg=CellCycleWord(lists.ptr[l1 + i])
+            if i <? 64 and mm & (CellCycleWord(1) << i) =? 0 {continue}
+            let r=cc_place_root(arg)
+            if r =? -2 {
+                if tainted {cc_escape()}
+                continue
+            }
+            if r <=? 0 {continue}
+            # (given the cell by place after a tainted value escaped: the callee may store it)
+            if tainted or (cc_escaped and cc_root(r) =? cc_cell) {cc_taint_local(r n)}
+        }
+        if t_args or t_rest {cc_escape()}
+        return holds and (tainted or cc_escaped)
+    }
+    let any=t_head or t_args or t_rest
+    if any and not (k =? 'field' or k =? 'index' or k =? 'unary' or k =? 'binary' or k =? 'and_' or k =? 'or_' or k =? 'not_' or k =? 'coalesce' or k =? 'unwrap' or k =? 'narrow' or k =? 'cast' or k =? 'conv' or k =? 'addr' or k =? 'array' or k =? 'map_lit' or k =? 'tuple' or k =? 'record_lit' or k =? 'matrix' or k =? 'range' or k =? 'pair' or k =? 'if_' or k =? 'str_lit' or k =? 'namedarg' or k =? 'block' or k =? 'exprstmt') {
+        # (a binding construct with a tainted value in it: its names may hold it)
+        cc_taint_refs(n n)
+    }
+    holds and any
+}
+
+# The node of a store that can put a closure holding local l's cell into the cell (0: none
+# possible; -1: a construct the scan does not follow, so assume one).
+cell_cycle_site=(l:CellCycleWord):>CellCycleWord=>$unsafe {
+    let owner=CellCycleWord(locals.ptr[l].owner)
+    if owner <=? 0 or owner >=? fns.length or fns.ptr[owner].body =? 0 {return -1}
+    cc_cell=cc_root(l)
+    cc_taint=dict<int64 bool>()
+    cc_lam_taint=dict<int64 bool>()
+    cc_params=dict<int64 bool>()
+    cc_lams=[owner]
+    cc_lam_taint[owner] = false
+    cc_escaped=false
+    cc_unknown=false
+    cc_site=0
+    loop true {
+        cc_changed=false
+        let i:CellCycleWord=0
+        loop i <? cc_lams.length {
+            cc_visit(CellCycleWord(fns.ptr[cc_lams[i]].body));
+            i += 1
+        }
+        if cc_site not=? 0 or cc_unknown or not cc_changed {break}
+    }
+    let site=if cc_unknown and cc_site =? 0 {-1} else {cc_site}
+    cc_taint=dict<int64 bool>()
+    cc_lam_taint=dict<int64 bool>()
+    cc_params=dict<int64 bool>()
+    cc_lams=[]
+    site
+}

@@ -30,6 +30,7 @@ from p"packed_bits.dewy" import (pack_msb pack_word_bytes pack_word_mask pack_wo
 from p"refine.jo" import (ref_predicates)
 from p"math_ops.dewy" import (math_payload_type math_tag)
 from p"node_store.dewy" import (node_aux2)
+from p"cell_cycles.dewy" import (cell_cycle_site)
 # Value storage, lifetime and structured control; state stays in lower.jo.
 LSWord:type=int64<overflow='wrap'>
 hdr_load=(p:LSWord off:LSWord):>int64=>$unsafe {
@@ -903,10 +904,13 @@ cell_place=(l:LSWord):>Place=>$unsafe {
     return Place[false LSWord(local_vreg(int64(l)))]
 }
 check_cell_type=(l:LSWord):>void=>$unsafe {
-    # (a cell holding a closure that holds the cell would never be freed: values that can hold
-    # functions are not shared like this)
+    # (a cell holding a closure that holds the cell would never be freed: a cell whose values can
+    # be functions is refused where such a closure can be stored into it, cell_cycles.dewy)
     if type_has_fn(LSWord(locals.ptr[l].type)) {
         let nm=name_of(LSWord(locals.ptr[l].name))
+        let site=cell_cycle_site(l)
+        if site =? 0 {return}
+        if site >? 0 {fatal(LSWord(nodes.ptr[site].pos) "this can store a closure that shares '{nm}' (or a value holding one) into '{nm}' itself ({dt(LSWord(locals.ptr[l].type))}): a closure kept in it would keep it alive forever. Make '{nm}' a global, or pass it to the closure as {jd(LSWord(nodes.ptr[site].pos) "a `mut`" "an `@`")} parameter");}
         fatal(LSWord(locals.ptr[l].pos) "'{nm}' is changed after a closure captured it, and it can hold functions ({dt(LSWord(locals.ptr[l].type))}): a closure kept in it would keep it alive forever. Make it a global, or pass it to the closure as {jd(LSWord(locals.ptr[l].pos) "a `mut`" "an `@`")} parameter");
     }
 }
