@@ -1,12 +1,14 @@
 # modes: native native-release
 # A branched close does not prove the peer closes the channel: still warns.
+# (try_send comes before the spawn: with the receiver already running, it may find the
+# channel's lock held and give Busy, and the loop would then see only the close)
 main = ():>void => {
     let inbox = channel<string>(4)
     let do_close = atomic(1)
     let got = ""
     concurrent {
+        inbox.try_send("hi");
         spawn {
-            inbox.try_send("hi");
             if do_close.load not=? 0 { inbox.close() }
         }
         loop true {
