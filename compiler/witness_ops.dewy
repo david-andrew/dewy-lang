@@ -519,6 +519,12 @@ wit_projection=(s:FactState base:WitWord selector:WitWord):>WitWord=>{
     }
     0
 }
+# Whether event stores one element, `xs[i] = v` or `xs[i] += v`.
+wit_element_store=(event:WitWord):>bool=>$unsafe {
+    let e=event
+    if nodes.ptr[e].kind =? 'exprstmt' {e=WitWord(nodes.ptr[e].a)}
+    nodes.ptr[e].kind =? 'assign' and nodes.ptr[WitWord(nodes.ptr[e].a)].kind =? 'index'
+}
 # The tombstone of a side's place when it describes the side's CURRENT value:
 # (event, replaced value). The replaced value of a length is the old length.
 wit_tomb=(s:FactState side:WitSide):>[int64 int64]=>$unsafe {
@@ -532,7 +538,10 @@ wit_tomb=(s:FactState side:WitSide):>[int64 int64]=>$unsafe {
         return [binding.event binding.prior]
     }
     if wit_projection(s binding.value (-1)) not=? side.value {return [0 0]}
-    [binding.event wit_projection(s binding.prior (-1))]
+    # (an element's store, or a loop of them, leaves the length as it was)
+    let before=wit_projection(s binding.prior (-1))
+    if before not=? 0 and (before =? side.value or fact_compare(s 'eq' before side.value) =? 1) or wit_element_store(binding.event) {return [0 0]}
+    [binding.event before]
 }
 # Where an operand named in a failed bound last lost its value: the call or loop a guard before
 # it no longer reaches past. O(bindings).
