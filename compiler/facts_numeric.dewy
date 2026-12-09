@@ -841,11 +841,20 @@ fact_bitwise=(@s:FactState n:NumericWord op:Tok a:NumericWord b:NumericWord):>Nu
         # Arithmetic right shift is monotone in x. For negative x increasing
         # the count raises the result; for nonnegative x it lowers it.
         # Mathematical int's endpoint sentinels are not finite bounds.
-        if (fact_type(ntype(NumericWord(nodes.ptr[n].a))) =? T_MATH_INT or fact_type(fact_terms[a].type) =? T_MATH_INT) and (not fact_host_endpoint(s a false) or not fact_host_endpoint(s a true)) {return fact_unmodeled(@s n 'unsupported')}
+        # An open end stays open (`n >> 2` of an `int` above a word is still above one) and a
+        # real end shifts, so `n >=? 0` gives `n >> 2 >=? 0` on `int` as on int64.
+        let math=fact_type(ntype(NumericWord(nodes.ptr[n].a))) =? T_MATH_INT or fact_type(fact_terms[a].type) =? T_MATH_INT
+        let lo_open=math and x.lo =? FACT_MIN and not fact_host_endpoint(s a false)
+        let hi_open=math and x.hi =? FACT_MAX and not fact_host_endpoint(s a true)
+        if lo_open and hi_open {return fact_unmodeled(@s n 'unsupported')}
         let low_count:NumericWord=if x.lo <? 0 {y.lo} else {y.hi}
         let high_count:NumericWord=if x.hi <? 0 {y.hi} else {y.lo}
-        r.lo=NumericWord(x.lo) >> low_count
-        r.hi=NumericWord(x.hi) >> high_count
+        r.lo=if lo_open {FACT_MIN} else {NumericWord(x.lo) >> low_count}
+        r.hi=if hi_open {FACT_MAX} else {NumericWord(x.hi) >> high_count}
+        if lo_open or hi_open {
+            r=fact_open_bound(r.lo r.hi lo_open hi_open)
+            open=true
+        }
     }
     else if op =? 'shl' and y.lo >=? 0 and y.hi <=? 62 and not x_open and (x.lo >=? 0 or fact_host_finite(s a)) {
         let lo_ok=x.lo >=? 0 or x.lo >=? (NumericWord(FACT_MIN) >> NumericWord(y.hi))

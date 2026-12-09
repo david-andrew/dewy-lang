@@ -377,12 +377,14 @@ fact_arithmetic=(@s:FactState n:ArithWord op:Tok a:ArithWord b:ArithWord):>Arith
                 if term.op =? 'minus' and term.b =? b and fact_compare(s 'eq' term.a a) =? 1 {return last}
             }
         }
-        if y.lo =? FACT_MIN {
+        # (an `int`'s open end, beyond a word, negates to the other open end: `-n` of an
+        # `n <=? 0` is at least 0; a real int64.min has no negation in a word)
+        if y.lo =? FACT_MIN and not ylo_open {
             if exact_has_node(n) or n =? fact_sum_operand and fact_type(ntype(n)) =? T_MATH_INT and fact_host_finite(s a) and fact_host_finite(s b) {return fact_new(@s FactBound(wide=true) FactTerm(op a b n ntype(n)))}
             return fact_unmodeled(@s n 'unsupported')
         }
-        let lo=-ArithWord(y.hi)
-        y.hi=-ArithWord(y.lo)
+        let lo=if yhi_open {FACT_MIN} else {-ArithWord(y.hi)}
+        y.hi=if ylo_open {FACT_MAX} else {-ArithWord(y.lo)}
         y.lo=lo
         let swapped=ylo_open
         ylo_open=yhi_open
