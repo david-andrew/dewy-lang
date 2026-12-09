@@ -32,7 +32,7 @@ from p"types.jo" import (T_BOOL T_F32 T_FLOAT T_INT T_MATH_INT T_STR T_VOID is_f
 from p"type_ops.dewy" import (dt mk_array mk_union)
 from p"units.jo" import (is_quantity quantity_base quantity_internal quantity_left_literal quantity_right_literal quantity_scales quantity_tags quantity_unary_literal quantity_units)
 from p"rational_types.dewy" import (bundled_rational_type)
-from p"util.jo" import (files intern name_of pos_file)
+from p"util.jo" import (files intern name_of pos_file pos_in_lib)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"x64_emit.dewy" import (st)
 from p"unit_rare.dewy" import (hidden_unit_in hidden_unit_why)
@@ -313,6 +313,7 @@ quantity_fold=(n:UnitWord a:UnitWord b:UnitWord dim:UnitWord op:Tok expected:Uni
         bn=bn // g
         ad=ad // g
         if not quantity_product_fits(an bn) or not quantity_product_fits(ad bd) {return false}
+        if op =? 'slash' and av.shown =? 0 and bv.shown =? 0 and abs(ad * bd) not=? 1 and not pos_in_lib(nodes.ptr[n].pos) {shown=2}
         quantity_constant(n an * bn ad * bd dim expected shown);
         return true
     }
@@ -418,7 +419,10 @@ quantity_arithmetic_plain=(n:UnitWord name:UnitWord a:UnitWord b:UnitWord expect
                 num *= q.numerator
                 den *= q.denominator
             }
-            if fits {return quantity_constant(n num den dim expected q.shown)}
+            if fits {
+                let pshown=if exponent <? 0 and q.shown =? 0 and abs(den) not=? 1 and not pos_in_lib(nodes.ptr[n].pos) {2} else {q.shown}
+                return quantity_constant(n num den dim expected pshown)
+            }
         }
     }
     else if divide {

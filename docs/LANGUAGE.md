@@ -1875,12 +1875,13 @@ printl"{d} {d/1000}"  # 1.5km 1.5m
 ```
 
 Each kind has a list of candidate units (every printed unit is one you can write):
-time `ns us ms s minute hour`, length `mm m km`, mass `mg g kg`, energy `J kJ`,
+time `ns us ms s minute hour`, length `mm m km`, volume `mL L m^3`, mass `mg g kg`, energy `J kJ`,
 power `W kW`, and `A mol Hz N Pa V`; temperatures print in `K`, angles in `°`
 and luminosity in `cd`. A float prints in the largest candidate
 not above its magnitude. An exact value prints in the largest such candidate
-that keeps a whole count (`2.5m` is `2500mm`), and otherwise in the candidate
-with the simplest fraction (`m/3` is `1/3m`). Zero prints in the kind's own
+that keeps a whole count (`2.5m` is `2500mm`, `0.75L` is `750mL`), and otherwise in the candidate
+with the simplest fraction (`m/3` is `1/3m`), following the rational printing rule
+for decimals and fractions (`1.0inch as mm` is `25.4mm`, `1m/3 + 0.5m` is `5/6m`). Zero prints in the kind's own
 unit (`0s`). The unit attaches to the number, as it is written; a unit with
 nothing above the line puts the number there (`1/s^2`, not `1 1/s^2`). Other dimensions print in canonical units, using one named unit
 where that needs fewer factors (`m/s^2`, `N*s`, `kg/m^3`, `V/Hz^(1/2)`,
