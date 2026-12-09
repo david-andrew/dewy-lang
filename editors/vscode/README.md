@@ -83,8 +83,10 @@ Runs and tests save open files first; compiler errors also appear in Problems. U
 
 ## Debugging
 
-Install [CodeLLDB](https://marketplace.visualstudio.com/items?itemName=vadimcn.vscode-lldb)
-(also on Open VSX). **Dewy: Debug Current File**, the Debug lens or F5 builds the program with
+Installing Dewy also installs [CodeLLDB](https://marketplace.visualstudio.com/items?itemName=vadimcn.vscode-lldb)
+(also on Open VSX); if it is missing, the first debug start offers to install it. Open a `.dewy`
+file and press F5, or use **Dewy: Debug Current File** or the Debug lens: no `launch.json` is
+needed. It builds the program with
 variable information and starts it: breakpoints in `.dewy` files, locals and record fields, and
 formatters for strings, arrays and other Dewy values. Panics stop in the debugger. For
 arguments, add a configuration:

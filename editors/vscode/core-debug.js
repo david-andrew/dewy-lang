@@ -4,6 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { promisify } = require('node:util');
 const run = promisify(cp.execFile);
+const lldbExtension = 'vadimcn.vscode-lldb';
 const { compilerFor, processCommand, missing } = require('./compiler');
 const execFile = (command, args, options) => run(...processCommand(command, args, options));
 
@@ -17,6 +18,16 @@ function activate(context, vscode, splitArguments) {
     const configuration = (program) => ({
         type: 'dewy-core', request: 'launch', name: `Dewy core: ${path.basename(program)}`, program,
     });
+    // CodeLLDB is the debug engine. When it is missing, one click installs it and starts the
+    // session again with the same configuration.
+    const offerLldb = (folder, config) => {
+        const install = 'Install CodeLLDB';
+        Promise.resolve(vscode.window.showErrorMessage('Dewy debugging needs the CodeLLDB extension.', install)).then(async (choice) => {
+            if (choice !== install) return;
+            await vscode.commands.executeCommand('workbench.extensions.installExtension', lldbExtension);
+            await vscode.debug.startDebugging(folder, config);
+        }, () => {});
+    };
     const provider = {
         provideDebugConfigurations() { return [configuration('${file}')]; },
         resolveDebugConfiguration(_folder, config) {
@@ -34,7 +45,10 @@ function activate(context, vscode, splitArguments) {
                 const compiler = compilerFor(vscode, folder?.uri);
                 if (!compiler) throw new Error(missing);
                 if (!config.program || !config.program.endsWith('.dewy')) throw new Error('The debug program must be a .dewy source file.');
-                if (!vscode.extensions.getExtension('vadimcn.vscode-lldb')) throw new Error('Install the CodeLLDB extension to debug with the compact core.');
+                if (!vscode.extensions.getExtension(lldbExtension)) {
+                    offerLldb(folder, config);
+                    return undefined;
+                }
                 const args = typeof config.args === 'string' ? splitArguments(config.args) : (config.args || []);
                 if (!Array.isArray(args) || args.some((arg) => typeof arg !== 'string')) throw new Error('Debug arguments must be strings.');
                 if (!await vscode.workspace.saveAll(false)) return undefined;
@@ -70,6 +84,10 @@ function activate(context, vscode, splitArguments) {
     };
     context.subscriptions.push(output,
         vscode.debug.registerDebugConfigurationProvider('dewy-core', provider),
+        // (so the Run and Debug menu offers the open file with no launch.json)
+        ...(vscode.DebugConfigurationProviderTriggerKind
+            ? [vscode.debug.registerDebugConfigurationProvider('dewy-core', provider, vscode.DebugConfigurationProviderTriggerKind.Dynamic)]
+            : []),
         vscode.debug.onDidTerminateDebugSession((session) => {
             if (session.configuration.program) removeBuild(path.dirname(session.configuration.program));
         }),

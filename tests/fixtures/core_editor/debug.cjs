@@ -18,11 +18,14 @@ let body = 'main=():>void=>exit(42)';
 let setting = compilerLink;
 let save = true;
 let installed = true;
+let offer = false;
 let provider, terminate;
 const commands = new Map();
 const errors = [];
 const log = [];
 const starts = [];
+const registrations = [];
+const executed = [];
 const disposable = { dispose() {} };
 const folder = { uri: { scheme: 'file', fsPath: directory } };
 const document = { languageId: 'dewy', uri: { scheme: 'file', fsPath: source } };
@@ -30,7 +33,7 @@ const vscode = {
     window: {
         activeTextEditor: { document },
         createOutputChannel: () => ({ ...disposable, append: (s) => log.push(s), appendLine: (s) => log.push(s), show() {} }),
-        showErrorMessage: (s) => errors.push(s),
+        showErrorMessage: (s, ...items) => { errors.push(s); return Promise.resolve(offer ? items[0] : undefined); },
     },
     workspace: {
         isTrusted: false,
@@ -43,9 +46,13 @@ const vscode = {
         },
     },
     extensions: { getExtension: () => installed ? {} : undefined },
-    commands: { registerCommand: (name, fn) => { commands.set(name, fn); return disposable; } },
+    commands: {
+        registerCommand: (name, fn) => { commands.set(name, fn); return disposable; },
+        executeCommand: async (...args) => { executed.push(args); },
+    },
+    DebugConfigurationProviderTriggerKind: { Initial: 1, Dynamic: 2 },
     debug: {
-        registerDebugConfigurationProvider: (type, p) => { assert.equal(type, 'dewy-core'); provider = p; return disposable; },
+        registerDebugConfigurationProvider: (type, p, kind) => { assert.equal(type, 'dewy-core'); provider = p; registrations.push(kind); return disposable; },
         onDidTerminateDebugSession: (fn) => { terminate = fn; return disposable; },
         startDebugging: async (f, config) => { starts.push({ f, config }); return true; },
     },
@@ -67,7 +74,16 @@ const resolve = (c = config) => provider.resolveDebugConfigurationWithSubstitute
         installed = false;
         assert.equal(await resolve(), undefined);
         assert.match(errors.at(-1), /CodeLLDB/);
+        // (one click installs the debug engine and starts the session again)
+        offer = true;
+        assert.equal(await resolve(), undefined);
+        await new Promise((done) => setImmediate(done));
+        assert.deepEqual(executed.at(-1), ['workbench.extensions.installExtension', 'vadimcn.vscode-lldb']);
+        assert.equal(starts.at(-1).config.program, source);
+        offer = false;
+        starts.length = 0;
         installed = true;
+        assert.deepEqual(registrations, [undefined, 2]);
         assert.equal(await resolve({ ...config, args: '"unclosed' }), undefined);
         assert.match(errors.at(-1), /unbalanced/);
         save = false;
