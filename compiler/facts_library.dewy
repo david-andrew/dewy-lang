@@ -243,11 +243,20 @@ fact_args_call=(n:LibraryWord):>bool=>$unsafe {
     if fact_name_args =? 0 {fact_name_args=intern("args")}
     LibraryWord(nodes.ptr[d].name) =? fact_name_args and path_eq_lib(files[pos_file(nodes.ptr[d].pos)].path lib_dir "/core/os.jo")
 }
+fact_is_int_range=(t0:LibraryWord):>bool=>$unsafe {
+    let t=prune(t0)
+    if types.ptr[t].kind not=? 'struct_' {return false}
+    let si=LibraryWord(types.ptr[t].st)
+    if structs.ptr[si].name not=? "IntRange" {return false}
+    let d=LibraryWord(structs.ptr[si].decl)
+    d not=? 0 and path_eq_lib(files.ptr[pos_file(nodes.ptr[d].pos)].path lib_dir "/std/dewy_ranges.jo")
+}
 fact_empty_array_call=(n:LibraryWord):>bool=>$unsafe {
     if nkids(n) not=? 1 or not fact_library_call(n "is_empty") {return false}
     let d=LibraryWord(fns.ptr[LibraryWord(nodes.ptr[n].sym)].decl)
     let path=files.ptr[pos_file(nodes.ptr[d].pos)].path
     if is_dewy_set_type(representation_type(ntype(kid(n 0)))) {return path_eq_lib(path lib_dir "/std/dewy_sets.jo")}
+    if fact_is_int_range(representation_type(ntype(kid(n 0)))) {return path_eq_lib(path lib_dir "/std/dewy_ranges.jo")}
     if is_map_type(representation_type(ntype(kid(n 0)))) {return path_eq_lib(path lib_dir "/core/map.jo")}
     let t=fact_type(ntype(kid(n 0)))
     # Text has no bytes exactly when it has no graphemes, so either length projection is zero.
@@ -556,14 +565,19 @@ fact_nonempty_call=(n:LibraryWord):>bool=>$unsafe {
     if name not=? fact_name_take and name not=? fact_name_peek and name not=? fact_name_peek_priority and name not=? fact_name_least and name not=? fact_name_most and name not=? fact_name_mean {return false}
     let path=files.ptr[pos_file(nodes.ptr[d].pos)].path
     if name =? fact_name_mean {
+        let rt0=representation_type(ntype(kid(n 0)))
         let rk=tkind(fact_type(ntype(kid(n 0))))
-        return path_eq_lib(path lib_dir "/std/nd.jo") and (is_nd(representation_type(ntype(kid(n 0)))) or rk =? 'array' or rk =? 'fixed')
+        if path_eq_lib(path lib_dir "/std/dewy_ranges.jo") {return fact_is_int_range(rt0)}
+        return path_eq_lib(path lib_dir "/std/nd.jo") and (is_nd(rt0) or is_dewy_set_type(rt0) or rk =? 'array' or rk =? 'fixed')
     }
     if name =? fact_name_least or name =? fact_name_most {
+        let rt0=representation_type(ntype(kid(n 0)))
         let rk=tkind(fact_type(ntype(kid(n 0))))
-        if path_eq_lib(path lib_dir "/game/gpuarray.jo") {return is_gpu_array(representation_type(ntype(kid(n 0))))}
+        if path_eq_lib(path lib_dir "/game/gpuarray.jo") {return is_gpu_array(rt0)}
+        if path_eq_lib(path lib_dir "/std/dewy_sets.jo") {return is_dewy_set_type(rt0)}
+        if path_eq_lib(path lib_dir "/std/dewy_ranges.jo") {return fact_is_int_range(rt0)}
         # (an N-D array's reduces its flat storage: `m.data.length >? 0`)
-        if path_eq_lib(path lib_dir "/std/nd.jo") {return is_nd(representation_type(ntype(kid(n 0)))) or rk =? 'array' or rk =? 'fixed'}
+        if path_eq_lib(path lib_dir "/std/nd.jo") {return is_nd(rt0) or rk =? 'array' or rk =? 'fixed'}
         return path_eq_lib(path lib_dir "/core/array.jo") and (rk =? 'array' or rk =? 'fixed')
     }
     if path_eq_lib(path lib_dir "/std/heap.jo") {return true}
@@ -597,9 +611,10 @@ fact_nonempty_check=(n:LibraryWord @s:FactState values:array<int64>):>void=>$uns
     let receiver=wit_text(kid(n 0))
     if not gpu and nd and receiver not=? "" {receiver="{receiver}.data"}
     let rk=tkind(t)
-    let what=if rk =? 'array' or rk =? 'fixed' or nd or gpu {"array"} else if is_dewy_set_type(representation_type(ntype(kid(n 0)))) {"set"} else {"heap"}
+    let is_rng=fact_is_int_range(representation_type(ntype(kid(n 0))))
+    let what=if rk =? 'array' or rk =? 'fixed' or nd or gpu {"array"} else if is_dewy_set_type(representation_type(ntype(kid(n 0)))) {"set"} else if is_rng {"range"} else {"heap"}
     let shown=if receiver not=? "" {"`{receiver}`"} else {"the {what}"}
-    let relation=if not gpu and receiver not=? "" {"{receiver}.length >? 0"} else {""}
+    let relation=if not gpu and receiver not=? "" {if is_rng {"not {receiver}.is_empty"} else {"{receiver}.length >? 0"}} else {""}
     if c =? 0 {
         if not gpu {wit_help(relation)}
         if dir_defer(n "{shown} is empty" true) {return}

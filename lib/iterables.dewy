@@ -1,0 +1,196 @@
+# Aggregate reductions on generators and custom iterators (matching arrays;
+# empty min, max, mean, min_by, and max_by return none).
+
+_sum = ((g:generator<int>):>int => {
+    let t:int = 0
+    loop x in g { t += x }
+    t
+}) & ((g:generator<int64>):>int => {
+    let t:int = 0
+    loop x in g { t += int(x) }
+    t
+}) & ((g:generator<float64>):>float64 => {
+    let xs:array<float64> = [g...]
+    xs.sum
+}) & ((g:generator<float32>):>float32 => {
+    let xs:array<float32> = [g...]
+    xs.sum
+}) & ((g:generator<bool>):>int => {
+    let n:int = 0
+    loop x in g { if x { n += 1 } }
+    n
+}) & (<T>(g:generator<T>) => {
+    let xs:array<T> = [g...]
+    xs.sum
+})
+
+_product = ((g:generator<int>):>int => {
+    let t:int = 1
+    loop x in g { t *= x }
+    t
+}) & ((g:generator<int64>):>int => {
+    let t:int = 1
+    loop x in g { t *= int(x) }
+    t
+}) & ((g:generator<float64>):>float64 => {
+    let t:float64 = 1.0
+    loop x in g { t *= x }
+    t
+}) & ((g:generator<float32>):>float32 => {
+    let t:float32 = float32(1.0)
+    loop x in g { t *= x }
+    t
+}) & (<T>(g:generator<T>) => {
+    let xs:array<T> = [g...]
+    xs.product
+})
+
+_min = ((g:generator<float64>):>float64? => {
+    let best:float64? = none
+    loop x in g {
+        if best is? none { best = x }
+        else { best = min(best x) }
+    }
+    best
+}) & ((g:generator<float32>):>float32? => {
+    let best:float32? = none
+    loop x in g {
+        if best is? none { best = x }
+        else { best = min(best x) }
+    }
+    best
+}) & (<T>(g:generator<T>):>T? => {
+    let best:T? = none
+    loop x in g {
+        if best is? none { best = x }
+        else if x <? best { best = x }
+    }
+    best
+})
+
+_max = ((g:generator<float64>):>float64? => {
+    let best:float64? = none
+    loop x in g {
+        if best is? none { best = x }
+        else { best = max(best x) }
+    }
+    best
+}) & ((g:generator<float32>):>float32? => {
+    let best:float32? = none
+    loop x in g {
+        if best is? none { best = x }
+        else { best = max(best x) }
+    }
+    best
+}) & (<T>(g:generator<T>):>T? => {
+    let best:T? = none
+    loop x in g {
+        if best is? none { best = x }
+        else if best <? x { best = x }
+    }
+    best
+})
+
+_mean = ((g:generator<float64>):>float64? => {
+    let total:float64 = 0.0
+    let n:int64 = 0
+    loop x in g {
+        total += x
+        n += 1
+    }
+    if n =? 0 none else total / float64(n)
+}) & ((g:generator<int64>):>float64? => {
+    let total:int = 0
+    let n:int64 = 0
+    loop x in g {
+        total += int(x)
+        n += 1
+    }
+    if n =? 0 none else float64(total) / float64(n)
+}) & (<T>(g:generator<T>) => {
+    let xs:array<T> = [g...]
+    if xs.length >? 0 {
+        let first = xs[0]
+        let total = first - first
+        loop i in [1..xs.length) { total = total + (xs[i] - first) }
+        first + total / xs.length
+    } else none
+})
+
+_median = ((g:generator<float64>):>float64 => {
+    let xs:array<float64> = [g...]
+    xs.median
+}) & ((g:generator<int64>):>float64 => {
+    let xs:array<int64> = [g...]
+    xs.median
+})
+
+_std_dev = ((g:generator<float64>):>float64 => {
+    let xs:array<float64> = [g...]
+    xs.std_dev
+}) & ((g:generator<int64>):>float64 => {
+    let xs:array<int64> = [g...]
+    xs.std_dev
+})
+
+_variance = ((g:generator<float64>):>float64 => {
+    let xs:array<float64> = [g...]
+    xs.variance
+}) & ((g:generator<int64>):>float64 => {
+    let xs:array<int64> = [g...]
+    xs.variance
+})
+
+_any = ((g:generator<bool>):>bool => {
+    loop x in g { if x return true }
+    false
+}) & (<T>(g:generator<T> f:<(x:T):>bool>):>bool => {
+    loop x in g { if f(x) return true }
+    false
+})
+
+_all = ((g:generator<bool>):>bool => {
+    loop x in g { if not x return false }
+    true
+}) & (<T>(g:generator<T> f:<(x:T):>bool>):>bool => {
+    loop x in g { if not f(x) return false }
+    true
+})
+
+_count = (<T>(g:generator<T> f:<(x:T):>bool>):>int64 => {
+    let n:int64 = 0
+    loop x in g { if f(x) { n += 1 } }
+    n
+}) & (<T>(g:generator<T> value:T):>int64 => {
+    let n:int64 = 0
+    loop x in g { if x =? value { n += 1 } }
+    n
+})
+
+_reduce = <T A>(g:generator<T> init:A f:<(acc:A x:T):>A>):>A => {
+    let acc = init
+    loop x in g { acc = f(acc x) }
+    acc
+}
+
+_min_by = <T K>(g:generator<T> key:<(value:T):>K>):>T? => {
+    let best:T? = none
+    let best_key:K? = none
+    loop value in g {
+        let value_key = key(value)
+        if best is? none { best = value; best_key = value_key }
+        else if best_key isnt? none and __sort_lt(value_key best_key) { best = value; best_key = value_key }
+    }
+    best
+}
+
+_max_by = <T K>(g:generator<T> key:<(value:T):>K>):>T? => {
+    let best:T? = none
+    let best_key:K? = none
+    loop value in g {
+        let value_key = key(value)
+        if best is? none { best = value; best_key = value_key }
+        else if best_key isnt? none and __sort_lt(best_key value_key) { best = value; best_key = value_key }
+    }
+    best
+}

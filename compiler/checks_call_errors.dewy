@@ -13,14 +13,16 @@ from p"literal_context.dewy" import (lit_default)
 from p"check.jo" import (decl_infos fns syms)
 from p"checker_startup.dewy" import (load_game_for_name load_std_for_name)
 from p"prelude.jo" import (prelude_game_pending prelude_std_pending)
-from p"checks_thin.dewy" import (jd)
+from p"checks_thin.dewy" import (dewy_iterator_type jd)
 from p"checker_call_cost.dewy" import (Cand)
 from p"checker_call_resolve.dewy" import (resolve_fn_call)
 from p"checker_expr.dewy" import (call_by_name check_expr lookup)
-from p"checks_builders.dewy" import (bc_block bc_bool bc_call bc_ident bc_let bc_stmt)
+from p"checks_builders.dewy" import (bc_block bc_bool bc_call bc_field bc_ident bc_let bc_stmt)
+from p"checker_import_discovery.dewy" import (ensure_bundled_import)
+from p"checker_state.dewy" import (psite_move)
 from p"checks_hints.dewy" import (habit_name map_habit_name)
 from p"error_ops.dewy" import (forward_call forwards_exceptions value_members exception_member)
-from p"expr.jo" import (CallFailure call_targs intrinsics)
+from p"expr.jo" import (CallFailure call_targs intrinsics last_checked)
 from p"call_argument_checks.dewy" import (unnamed)
 from p"call_lookup_context.dewy" import (caller_dewy decl_in_prelude program_fn_named)
 from p"array_element_conversion.dewy" import (array_elems_subsume)
@@ -295,6 +297,50 @@ union_hash=(n:CallErrorWord a:CallErrorWord t:CallErrorWord expected:CallErrorWo
     nodes.ptr[n]=nodes.ptr[built]
     check_expr(n expected)
 }
+# Generators and custom iterators (structs with a `next` method) share lib/iterables.dewy.
+# Demand-driven: runs only when no direct overload matched. O(1).
+is_iterable_aggregate=(nm:string):>bool=>{
+    nm =? "sum" or nm =? "product" or nm =? "min" or nm =? "max" or nm =? "mean" or nm =? "median" or nm =? "std_dev" or nm =? "variance" or nm =? "any" or nm =? "all" or nm =? "count" or nm =? "reduce" or nm =? "min_by" or nm =? "max_by"
+}
+iterator_aggregate_call=(n:CallErrorWord name:CallErrorWord args:array<int64> expected:CallErrorWord ufcs:bool):>int64=>$unsafe {
+    if args.length =? 0 or not caller_dewy() or not is_iterable_aggregate(name_of(name)) {return -1}
+    let a0=unnamed(args[0])
+    if nodes.ptr[a0].type =? 0 {return -1}
+    let rt0=prune(ntype(a0))
+    let is_gen=tkind(rt0) =? 'generator'
+    let is_it=not is_gen and dewy_iterator_type(rt0)
+    if not is_gen and not is_it {return -1}
+    let pos=nodes.ptr[n].pos
+    let next_args=[args...]
+    if is_it {
+        let apos=nodes.ptr[a0].pos
+        let each="$iteach{a0}"
+        let held="$itstream{a0}"
+        add_flag(a0 NF_CHECKED)
+        let step=mk('for_' apos)
+        nodes.ptr[step].a=int32<overflow='wrap'>(bc_ident(held apos))
+        nodes.ptr[step].b=int32<overflow='wrap'>(bc_block([bc_stmt(bc_ident(each apos) apos)] apos))
+        set_list(step [bc_ident(each apos)])
+        let stream=mk('lazy_' apos)
+        nodes.ptr[stream].a=int32<overflow='wrap'>(bc_block([step] apos))
+        let made=bc_block([bc_let(held a0 apos) bc_stmt(stream apos)] apos)
+        check_expr(made 0);
+        let checked=last_checked
+        add_flag(checked NF_CHECKED)
+        next_args[0]=checked
+    } else {
+        add_flag(a0 NF_CHECKED)
+    }
+    ensure_bundled_import("iterables.dewy" "$dewy_iterables" pos)
+    let c=mk('call' pos)
+    nodes.ptr[c].a=int32<overflow='wrap'>(bc_field(bc_ident("$dewy_iterables" pos) "_{name_of(name)}" pos))
+    set_list(c next_args)
+    let r=check_expr(c expected)
+    nodes.ptr[n]=nodes.ptr[last_checked]
+    psite_move(last_checked n)
+    last_checked=n
+    r
+}
 call_no_candidate=(n:CallErrorWord name:CallErrorWord decls:array<int64> args:array<int64> expected:CallErrorWord ufcs:bool recv_fits:bool @failure:CallFailure):>int64=>$unsafe {
     if call_targs.length =? 0 {
         let ud=union_dispatch(n name decls args expected)
@@ -309,6 +355,8 @@ call_no_candidate=(n:CallErrorWord name:CallErrorWord decls:array<int64> args:ar
         if prelude_std_pending and load_std_for_name(nm_s) {return call_by_name(n name -1 args expected ufcs)}
         if prelude_game_pending and load_game_for_name(nm_s true) {return call_by_name(n name -1 args expected ufcs)}
     }
+    let it_res=iterator_aggregate_call(n name args expected ufcs)
+    if it_res >=? 0 {return it_res}
     if call_targs.length >? 0 {
         call_targs=[]
         let ud=union_dispatch(n name decls args expected)

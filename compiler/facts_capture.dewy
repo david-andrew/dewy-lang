@@ -25,7 +25,7 @@ from p"facts_arith.dewy" import (fact_arithmetic fact_fresh fact_preread fact_se
 from p"facts_arrays.dewy" import (fact_array_call fact_array_call_check fact_array_get fact_array_get_call fact_single_bcast_call fact_slice_elements)
 from p"facts_changes.dewy" import (fact_changes fact_enum_cast fact_handle_opaque fact_length_comparison fact_partial_opaque fact_partial_place fact_pure_binary fact_pure_conversion fact_pure_intrinsic fact_unit_erased)
 from p"facts_collect.dewy" import (fact_collect)
-from p"facts_compare.dewy" import (fact_apart_on fact_add_fits fact_assume fact_compare fact_compare_ref fact_note_handle_compare fact_open_endpoint fact_saved_boolean)
+from p"facts_compare.dewy" import (fact_apart_on fact_add_fits fact_assume fact_compare fact_compare_ref fact_distance fact_note_handle_compare fact_open_endpoint fact_saved_boolean)
 from p"facts_conditions.dewy" import (fact_cond_out fact_condition fact_condition_in fact_element_length_of fact_pattern_tag fact_present_test fact_tag)
 from p"facts_elements.dewy" import (fact_fixed_check fact_inventory fact_permuted_elements fact_stepped fact_validated_close)
 from p"facts_forgets.dewy" import (fact_builtin_formatter fact_call_effects fact_callback_writes_nothing fact_drop_block fact_drop_exit fact_drop_footprint fact_drop_forget fact_drop_statement fact_ends_path fact_exposed fact_fn_in_lib fact_forget fact_path_call_effects fact_pointer_cast)
@@ -2620,6 +2620,41 @@ fc_call_lib_pre=(n:CaptureWord @s:FactState @values:array<int64>):>int64=>$unsaf
     let nd=fact_nd_call(n)
     if nd not=? 0 {
         let result=fact_nd_capture(n @s values nd)
+        if result not=? 0 and s.projections.length <? FACT_CAP {
+            if nd =? 13 and nkids(n) =? 5 {
+                let st=kid(n 3)
+                let inc=kid(n 4)
+                if nodes.ptr[st].kind =? 'bool_lit' and nodes.ptr[inc].kind =? 'bool_lit' {
+                    let stepped=nodes.ptr[st].ival not=? 0
+                    let inclusive=nodes.ptr[inc].ival not=? 0
+                    let up:CaptureWord=if not stepped {1} else if fact_compare(s 'gt' values[1] values[0]) =? 1 {1} else if fact_compare(s 'lt' values[1] values[0]) =? 1 {0} else {-1}
+                    if up =? 1 {
+                        let c=fact_compare(s (if inclusive {'le'} else {'lt'}) values[0] values[2])
+                        if c =? 1 {
+                            let b0=fact_bound(s values[0])
+                            let b2=fact_bound(s values[2])
+                            let two_excl=(not b0.wide and not b2.wide and fact_add_fits(b0.hi 2) and b0.hi + 2 <=? b2.lo) or fact_distance(s values[0] values[2] (-2))
+                            let lo:CaptureWord=if not stepped and ((inclusive and fact_compare(s 'lt' values[0] values[2]) =? 1) or (not inclusive and two_excl)) {2} else {1}
+                            fact_add_projection(@s FactProjection(result (-1) false fact_new(@s FactBound(lo fact_length_max()) FactTerm(type=T_INT))))
+                        } else if c =? 0 {
+                            fact_add_projection(@s FactProjection(result (-1) false fact_new(@s FactBound(0 0) FactTerm(type=T_INT))))
+                        }
+                    } else if up =? 0 {
+                        let c=fact_compare(s (if inclusive {'ge'} else {'gt'}) values[0] values[2])
+                        if c =? 1 {fact_add_projection(@s FactProjection(result (-1) false fact_new(@s FactBound(1 fact_length_max()) FactTerm(type=T_INT))))}
+                        else if c =? 0 {fact_add_projection(@s FactProjection(result (-1) false fact_new(@s FactBound(0 0) FactTerm(type=T_INT))))}
+                    }
+                }
+            } else if nd =? 15 and nkids(n) =? 1 {
+                let prev=fact_project(@s values[0] (-1) false T_INT)
+                let pb=fact_bound(s prev)
+                if not pb.wide {
+                    let lo:CaptureWord=if pb.lo >? 0 {pb.lo - 1} else {0}
+                    let hi:CaptureWord=if pb.hi >? 0 {pb.hi - 1} else {0}
+                    if lo >? 0 or hi =? 0 {fact_add_projection(@s FactProjection(result (-1) false fact_new(@s FactBound(lo hi) FactTerm(type=T_INT))))}
+                }
+            }
+        }
         if refine_active and result not=? 0 and nodes.ptr[n].aux =? 0 and nodes.ptr[n].sym >? 0 {
             ref_assume(CaptureWord(fns.ptr[CaptureWord(nodes.ptr[n].sym)].ret) result values @s)
         }
@@ -3023,8 +3058,12 @@ fc_call_lib_post=(n:CaptureWord @s:FactState result:CaptureWord @entry:array<int
         fact_some_elements(@s entry[0] result)
         let src_len=fact_project(@s entry[0] (-1) false T_INT)
         let sb=fact_bound(s src_len)
-        if not sb.wide and sb.hi =? 0 and s.projections.length <? FACT_CAP {
-            fact_add_projection(@s FactProjection(result (-1) false fact_new(@s FactBound(0 0) FactTerm(type=T_INT))))
+        if not sb.wide and s.projections.length <? FACT_CAP {
+            if sb.hi =? 0 {
+                fact_add_projection(@s FactProjection(result (-1) false fact_new(@s FactBound(0 0) FactTerm(type=T_INT))))
+            } else if sb.lo >=? 1 {
+                fact_add_projection(@s FactProjection(result (-1) false fact_new(@s FactBound(1 sb.hi) FactTerm(type=T_INT))))
+            }
         }
         contracted=true
     }

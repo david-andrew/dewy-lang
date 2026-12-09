@@ -144,3 +144,84 @@ __dewy_put_slice[A, T] = (xs: mut A, first: int, second: int, last: int, inclusi
 __dewy_range_cursor = (value: int) -> __wrapi64: __wrapi64(value)
 __dewy_range_remaining = (value: __wrap64) -> __wrap64: __wrap64(value)
 __dewy_range_word = (value: __wrapi64) -> int: int(value)
+
+is_empty = (r: IntRange) -> bool: r._empty or r._stride == 0
+
+__dewy_range_last = (r: IntRange) -> int:
+    delta = if r._up: r._stride else: __wrap64(0) - r._stride
+    int(__wrap64(r._first) + (r._count - 1) * delta)
+
+__dewy_range_count = (r: IntRange) -> __dewy_int:
+    if r._empty or r._stride == 0: return __mi_word(0)
+    if r._count == 0: return __mi_unsigned(u64(18446744073709551615)) + 1
+    __mi_unsigned(u64(r._count))
+
+# Closed-form arithmetic series sum: exact int, O(1), handles full 64-bit ranges.
+sum = (r: IntRange) -> __dewy_int:
+    if r._empty or r._stride == 0: return __mi_word(0)
+    first = __mi_word(r._first)
+    last = __mi_word(__dewy_range_last(r))
+    n = __dewy_range_count(r)
+    (n * (first + last)) / 2
+
+product = (r: IntRange) -> __dewy_int:
+    if r._empty or r._stride == 0: return __mi_word(1)
+    if contains(r, 0): return __mi_word(0)
+    it = __dewy_range_iter(r)
+    t: __dewy_int = 1
+    loop not it.done: t *= __mi_word(__dewy_range_value(it))
+    t
+
+min = (r: IntRange) -> int:
+    if r._empty or r._stride == 0: panic("min of an empty range")
+    if r._up: r._first else: __dewy_range_last(r)
+
+max = (r: IntRange) -> int:
+    if r._empty or r._stride == 0: panic("max of an empty range")
+    if r._up: __dewy_range_last(r) else: r._first
+
+mean = (r: IntRange) -> f64:
+    if r._empty or r._stride == 0: panic("mean of an empty range")
+    f64(r._first) * 0.5 + f64(__dewy_range_last(r)) * 0.5
+
+median = (r: IntRange) -> f64:
+    if r._empty or r._stride == 0: return 0.0
+    f64(r._first) * 0.5 + f64(__dewy_range_last(r)) * 0.5
+
+variance = (r: IntRange) -> f64:
+    if r._empty or r._stride == 0: return 0.0
+    n = if r._count == 0: 18446744073709551616.0 else: f64(u64(r._count))
+    s = f64(u64(r._stride))
+    (n * n - 1.0) / 12.0 * (s * s)
+
+std_dev = (r: IntRange) -> f64:
+    if r._empty or r._stride == 0: return 0.0
+    sqrt(variance(r))
+
+any = (r: IntRange, f: (int) -> bool) -> bool:
+    it = __dewy_range_iter(r)
+    loop not it.done:
+        if f(__dewy_range_value(it)): return true
+    false
+
+all = (r: IntRange, f: (int) -> bool) -> bool:
+    it = __dewy_range_iter(r)
+    loop not it.done:
+        if not f(__dewy_range_value(it)): return false
+    true
+
+count = (r: IntRange, value: int) -> int:
+    if contains(r, value): 1 else: 0
+
+count = (r: IntRange, f: (int) -> bool) -> int:
+    it = __dewy_range_iter(r)
+    n = 0
+    loop not it.done:
+        if f(__dewy_range_value(it)): n += 1
+    n
+
+reduce[A] = (r: IntRange, init: A, f: (A, int) -> A) -> A:
+    it = __dewy_range_iter(r)
+    acc = init
+    loop not it.done: acc = f(acc, __dewy_range_value(it))
+    acc

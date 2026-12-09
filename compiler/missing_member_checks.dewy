@@ -1,5 +1,5 @@
 $runtime_checks
-from p"checks_thin.dewy" import (jd)
+from p"checks_thin.dewy" import (dewy_iterator_type jd)
 from p"union_fields.dewy" import (union_field)
 from p"expr_hints.dewy" import (surface_names)
 from p"member_receivers.dewy" import (receiver_text)
@@ -158,6 +158,17 @@ member_missing=(n:int64 bt:int64 expected:int64 @bypass:bool):>int64=>$unsafe {
         }
         if bk =? 'generator' and name_of(fname) =? "next" {
             fatal(nodes.ptr[n].pos "a generator has no `.next` member in v1 (not decided yet): pull from it with a loop (`loop x in g \{ ... break }`) or collect with `[g...]`")
+        }
+        if files.ptr[pos_file(nodes.ptr[n].pos)].is_dewy and (bk =? 'generator' or dewy_iterator_type(bt)) and not (cur_assign not=? 0 and MissingMemberChecksWord(nodes.ptr[cur_assign].a) =? n) {
+            let mn=name_of(fname)
+            if mn =? "sum" or mn =? "product" or mn =? "min" or mn =? "max" or mn =? "mean" or mn =? "median" or mn =? "std_dev" or mn =? "variance" or mn =? "any" or mn =? "all" {
+                let method=mk('field' nodes.ptr[n].pos)
+                nodes[method].a = nodes.ptr[n].a
+                nodes[method].name = int32<overflow='wrap'>(fname)
+                nodes[n] = Node(kind = 'call' pos = nodes.ptr[n].pos flags = nodes.ptr[n].flags & int32(NF_SPREAD) a = int32<overflow='wrap'>(method) op_ext = node_with_aux2(uint32(0) int32(-9)))
+                bypass=true
+                return check_expr(n expected)
+            }
         }
         if is_map_type(bt) {fatal(nodes.ptr[n].pos "{dt(bt)} has no field '{name_of(fname)}' (a map's entries are `m[\"{name_of(fname)}\"]`; for fields by name, make a struct)")}
         # (an element of enemies = [] read before anything checked so far pushed one)
