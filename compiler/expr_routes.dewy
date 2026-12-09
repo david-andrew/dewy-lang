@@ -4,7 +4,7 @@ from p"checked_expression_nodes.dewy" import (mk_ident_local)
 
 from p"@lib/core/rt.jo" import (__str_slice)
 from p"ast.jo" import (NF_CHECKED NF_MUT add_flag clone has_flag kid mk nkids nodes set_list)
-from p"check.jo" import (LF_READ check_scopes ctxs cx locals release_build syms)
+from p"check.jo" import (LF_ADDR LF_ALIAS LF_READ bp_sites check_scopes ctxs cx locals release_build syms)
 from p"checker_call_resolve.dewy" import (resolve_fn_call)
 from p"checker_call_values.dewy" import (value_call)
 from p"checker_expr.dewy" import (check_expr)
@@ -16,7 +16,7 @@ from p"expr.jo" import (callee_at dewy_literal_method_name last_checked)
 from p"ide.jo" import (ide_on)
 from p"ide_ops.dewy" import (ide_builtin_ref)
 from p"type_ops.dewy" import (dt)
-from p"types.jo" import (T_RANGE T_U16 T_U32 T_U64 T_U8 prune structs tkind types)
+from p"types.jo" import (T_INT T_RANGE T_U16 T_U32 T_U64 T_U8 prune structs tkind types)
 from p"util.jo" import (files intern name_of pos_file)
 from p"source_queries.dewy" import (line_col)
 from p"diagnostic_exit.dewy" import (fatal)
@@ -152,6 +152,7 @@ breakpoint_call=(n:RouteWord):>int64=>$unsafe {
     let slash=byte_rfind(path "/")
     if slash >=? 0 {path=__str_slice(path slash + 1 (path as array<uint8>).length)}
     let pieces:array<int64>=[]
+    let frame:array<int64>=[]
     let floor=if cx >=? 0 {RouteWord(ctxs[cx].floor)} else {0}
     loop i in [floor..check_scopes.entries.length) {
         let nm=RouteWord(check_scopes.entries[i].name)
@@ -165,6 +166,11 @@ breakpoint_call=(n:RouteWord):>int64=>$unsafe {
         locals.ptr[l].flags=int32(RouteWord(locals.ptr[l].flags) | LF_READ)
         if t =? T_RANGE or k =? 'typeval' or k =? 'module' or k =? 'polyfn' {continue}
         if k =? 'fn_' or k =? 'callable' or k =? 'cfn' {continue}
+        # (the frame: its place in memory, for a hosting compiler's prompt: bp_sites)
+        if k not=? 'var' and (RouteWord(locals.ptr[l].flags) & LF_ALIAS) =? 0 {
+            locals.ptr[l].flags=int32(RouteWord(locals.ptr[l].flags) | LF_ADDR)
+            frame.push(l)
+        }
         let prefix=if pieces.length >? 0 {"\n  "} else {"  "}
         if k =? 'ptr' or k =? 'var' {
             pieces.push(bc_str("{prefix}{text} : {dt(t)}" pos))
@@ -184,7 +190,18 @@ breakpoint_call=(n:RouteWord):>int64=>$unsafe {
         set_list(snapshot pieces)
     }
     else {nodes.ptr[snapshot].op_ext=node_with_sval(nodes.ptr[snapshot].op_ext (int32(intern(""))))}
-    let replacement=bc_call("__dewy_breakpoint" [bc_str("{path}:{line}" pos) snapshot] pos)
+    # the frame's addresses, collected by nested calls (each `addr` is the place of a binding)
+    let id=bp_sites.length
+    bp_sites.push(frame)
+    let table=bc_call("__bp_begin" [] pos)
+    loop l in frame {
+        let place=mk('addr' pos)
+        nodes.ptr[place].a=int32(mk_ident_local(l pos))
+        nodes.ptr[place].type=int32(T_INT)
+        add_flag(place NF_CHECKED)
+        table=bc_call("__bp_add" [table place] pos)
+    }
+    let replacement=bc_call("__dewy_breakpoint" [bc_str("{path}:{line}" pos) snapshot bc_int(id pos) table] pos)
     nodes.ptr[n]=nodes.ptr[replacement]
     n
 }
