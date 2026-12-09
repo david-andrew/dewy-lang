@@ -178,15 +178,19 @@ qa_quantity_ladder=(dim:QWord):>QuantityLadder=>$unsafe {
     let powers=qa_inputs[0].quantity_dimensions[0][dim]
     if dim =? qa_base_dimension(0) {
         let units:array<int64>=[]
-        let steps:array<[string int64 int64]>=[["ns"  1  1000000000]  ["µs"  1  1000000]  ["ms"  1  1000]  ["s"  1  1]  ["min"  60  1]  ["h"  3600  1]]
+        let steps:array<[string int64 int64]>=[["ns"  1  1000000000]  ["us"  1  1000000]  ["ms"  1  1000]  ["s"  1  1]  ["minute"  60  1]  ["hour"  3600  1]]
         loop item in steps {
             units.push(qa_intern_quantity_unit(item[0]  item[1]  item[2]  0  1))
         }
         return QuantityLadder[units  3]
     }
     if dim =? qa_base_dimension(1) {
-        let ladder=qa_quantity_si_ladder("m")
-        return QuantityLadder[ladder.units[0..5)  3]
+        let units:array<int64>=[]
+        let steps:array<[string int64 int64]>=[["mm"  1  1000]  ["m"  1  1]  ["km"  1000  1]]
+        loop item in steps {
+            units.push(qa_intern_quantity_unit(item[0]  item[1]  item[2]  0  1))
+        }
+        return QuantityLadder[units  1]
     }
     if dim =? qa_base_dimension(2) {
         let units:array<int64>=[]
@@ -199,10 +203,16 @@ qa_quantity_ladder=(dim:QWord):>QuantityLadder=>$unsafe {
     if dim =? qa_base_dimension(7) {return qa_quantity_one_unit("°"  1  360)}
     if dim =? qa_base_dimension(4) {return qa_quantity_one_unit("K"  1  1)}
     if dim =? qa_base_dimension(6) {return qa_quantity_one_unit("cd"  1  1)}
-    if dim =? qa_base_dimension(3) {return qa_quantity_si_ladder("A")}
-    if dim =? qa_base_dimension(5) {return qa_quantity_si_ladder("mol")}
+    if dim =? qa_base_dimension(3) {return qa_quantity_one_unit("A"  1  1)}
+    if dim =? qa_base_dimension(5) {return qa_quantity_one_unit("mol"  1  1)}
     loop i in [0..qa_inputs[0].quantity_named_symbols[0].length) {
-        if qa_quantity_named_dimension(i) =? dim {return qa_quantity_si_ladder(qa_inputs[0].quantity_named_symbols[0][i])}
+        if qa_quantity_named_dimension(i) =? dim {
+            let sym=qa_inputs[0].quantity_named_symbols[0][i]
+            if sym =? "J" or sym =? "W" {
+                return QuantityLadder[[qa_intern_quantity_unit(sym  1  1  0  1)  qa_intern_quantity_unit("k{sym}"  1000  1  0  1)]  0]
+            }
+            return qa_quantity_one_unit(sym  1  1)
+        }
     }
     # Fewest factors: base units alone, or one named unit times base units.
     let best=qa_quantity_composite_text(""  powers)

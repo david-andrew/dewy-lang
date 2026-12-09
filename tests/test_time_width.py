@@ -25,7 +25,7 @@ printl(w)
 """
     ran = run(compiler, tmp_path, source)
     assert ran.returncode == 0, ran.stderr
-    assert ran.stdout.splitlines() == ['2026-10-24T12:00:00Z true', '90min', '2026-10-24T13:30:00Z',
+    assert ran.stdout.splitlines() == ['2026-10-24T12:00:00Z true', '90minute', '2026-10-24T13:30:00Z',
                                        '2026-10-24T12:00:01Z', '2 true false', '2026-10-24T12:00:00Z']
 
 

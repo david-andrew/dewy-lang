@@ -52,9 +52,10 @@ def trip_splitter():
     return '\n'.join(out)
 
 # ---------------------------------------------------------------- 103: garden physics
-LENGTH=[('nm',F(1,10**9)),('µm',F(1,10**6)),('mm',F(1,1000)),('m',F(1)),('km',F(1000))]
+LENGTH=[('mm',F(1,1000)),('m',F(1)),('km',F(1000))]
 MASS=[('mg',F(1,10**6)),('g',F(1,1000)),('kg',F(1))]
-def si(name):return [('n'+name,F(1,10**9)),('µ'+name,F(1,10**6)),('m'+name,F(1,1000)),(name,F(1)),('k'+name,F(1000)),('M'+name,F(10**6)),('G'+name,F(10**9))]
+NEWTON=[('N',F(1))]
+JOULE=[('J',F(1)),('kJ',F(1000))]
 def frac(q):
     q=F(q);return str(q.numerator) if q.denominator==1 else f'{q.numerator}/{q.denominator}'
 def qty(v,cands):
@@ -71,7 +72,7 @@ def garden_physics():
     out=['-- bricks --']
     for rows in [3,5,8]:
         n=rows*(rows+1)//2
-        out.append(f'{rows} rows: {n} bricks, {qty(n*3,MASS)}, weighs {qty(n*3*10,si("N"))}')
+        out.append(f'{rows} rows: {n} bricks, {qty(n*3,MASS)}, weighs {qty(n*3*10,NEWTON)}')
     out.append('-- gravel border --')
     l,b=F(3),F(3,2)
     for w in [F(10,100),F(25,100),F(40,100)]:
@@ -82,10 +83,10 @@ def garden_physics():
         ring=(n+2)**2-n**2;out.append(f'{n}x{n} pond: {ring} tiles, {frac(ring*F(1,4))} m^2 of paving')
     out.append('-- wheelbarrow ramp --')
     for run in [2,4]:
-        h=F(3,4)*run;out.append(f'run {qty(run,LENGTH)}: rise {qty(h,LENGTH)}, lifting 40kg takes {qty(40*10*h,si("J"))}')
+        h=F(3,4)*run;out.append(f'run {qty(run,LENGTH)}: rise {qty(h,LENGTH)}, lifting 40kg takes {qty(40*10*h,JOULE)}')
     out.append('-- spring trellis --')
     for x in [F(2,100),F(5,100),F(8,100)]:
-        out.append(f'stretch {qty(x,LENGTH)}: {qty(400*x*x/2,si("J"))}')
+        out.append(f'stretch {qty(x,LENGTH)}: {qty(400*x*x/2,JOULE)}')
     out.append('-- path sag --')
     sag=lambda x:3*x*x-2*x+1
     for x in [F(0),F(1,3),F(1),F(2)]:out.append(f'x={frac(x)}: {frac(sag(x))} cm')

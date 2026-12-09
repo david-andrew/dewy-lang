@@ -87,7 +87,7 @@ def duration(td):
     ns = (td.days * 86400 + td.seconds) * 10**9 + td.microseconds * 1000
     if ns == 0:
         return '0s'
-    for unit, size in (('h', 3600 * 10**9), ('min', 60 * 10**9), ('s', 10**9), ('ms', 10**6), ('us', 10**3)):
+    for unit, size in (('hour', 3600 * 10**9), ('minute', 60 * 10**9), ('s', 10**9), ('ms', 10**6), ('us', 10**3)):
         if ns % size == 0:
             return f'{ns // size}{unit}'
     return f'{ns}ns'

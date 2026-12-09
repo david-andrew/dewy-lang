@@ -20,7 +20,7 @@ def show(ns):
     """A duration in nanoseconds as Dewy prints one: in the largest unit it is a whole number of."""
     if ns == 0:
         return '0s'
-    for unit, size in (('h', 3600 * NS), ('min', 60 * NS), ('s', NS), ('ms', 10 ** 6)):
+    for unit, size in (('hour', 3600 * NS), ('minute', 60 * NS), ('s', NS), ('ms', 10 ** 6)):
         if ns % size == 0:
             return f'{ns // size}{unit}'
     raise ValueError(ns)

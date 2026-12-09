@@ -1874,10 +1874,10 @@ let d:float64 * Length = 1500m
 printl"{d} {d/1000}"  # 1.5km 1.5m
 ```
 
-Each kind has a list of candidate units: time `ns µs ms s min h`, length
-`nm µm mm m km`, mass `mg g kg`, and SI prefixes `n` to `G` for amperes,
-moles and the named units `Hz N Pa J W C V Ω`; temperatures print in `K`,
-angles in `°` and luminosity in `cd`. A float prints in the largest candidate
+Each kind has a list of candidate units (every printed unit is one you can write):
+time `ns us ms s minute hour`, length `mm m km`, mass `mg g kg`, energy `J kJ`,
+power `W kW`, and `A mol Hz N Pa V`; temperatures print in `K`, angles in `°`
+and luminosity in `cd`. A float prints in the largest candidate
 not above its magnitude. An exact value prints in the largest such candidate
 that keeps a whole count (`2.5m` is `2500mm`), and otherwise in the candidate
 with the simplest fraction (`m/3` is `1/3m`). Zero prints in the kind's own
@@ -2059,7 +2059,7 @@ printl(age(date"2000-02-29" on=date"2027-02-28"))       # 26
 const meet = zoned"2026-10-26T09:00[America/New_York]"
 printl"{meet + 1week}"    # 2026-11-02T09:00:00-05:00[America/New_York]: the same local time
 printl"{meet + 168hour}"  # 2026-11-02T08:00:00-05:00[America/New_York]: exactly 168 hours
-printl"{(meet + 1week).nominal - meet.nominal}"  # 169h
+printl"{(meet + 1week).nominal - meet.nominal}"  # 169hour
 ```
 
 `Instant<width=64>` and `Duration<width=64>` hold a word each, for huge columns; they cover

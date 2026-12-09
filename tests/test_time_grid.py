@@ -128,7 +128,7 @@ printl"{d/1s} {d/2} {d//7} {d//1s} {(d/d) is? OutOfRange}"
 """
     ran = run(compiler, tmp_path, source)
     assert ran.returncode == 0, ran.stderr
-    assert ran.stdout.splitlines() == ['true true true', '5400 45min 771428571428ns 5400 false']
+    assert ran.stdout.splitlines() == ['true true true', '5400 45minute 771428571428ns 5400 false']
     ran = run(compiler, tmp_path, 'let t = instant"2026-10-24T12:00:00Z"\nprintl((t-t)/0s)\n')
     assert ran.returncode != 0
     assert 'this divides by zero' in ran.stderr

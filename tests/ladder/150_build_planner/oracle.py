@@ -17,7 +17,7 @@ def show(seconds):
     """A duration as Dewy prints one: in the largest unit it is a whole number of."""
     if seconds == 0:
         return '0s'
-    for unit, size in (('h', 3600), ('min', 60), ('s', 1)):
+    for unit, size in (('hour', 3600), ('minute', 60), ('s', 1)):
         if seconds % size == 0:
             return f'{seconds // size}{unit}'
     raise ValueError(seconds)
