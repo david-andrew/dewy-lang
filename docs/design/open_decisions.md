@@ -17,6 +17,7 @@
 
 **Questions at a glance**
 - **(a) Changes something you decided:**
+  - D77 Q1: adding unknown 64-bit values in a loop: assume it can't overflow (today, wraps silently), or prove it;
   - D44 Q1, Q2, Q5, Q6, Q8, Q9: `Canceled` inferred, never written; confined to its own work; loops end at cancellation; `race`/`first_ok` discard losers except a failed undo; the documented-behaviour changes (Ctrl-C keeps the OS default); a lazy body passes a cancellation on;
   - D42 Q3: one leaf per operation, families never returned bare; `FileError` becomes the file failures' parent;
   - D40 Q1, Q2, Q5, Q6: who handles a failed cleanup (reopened), cleanup timing, `defer`, and visible cleanup exits;
@@ -2315,6 +2316,7 @@ the same values walked the other way as a lazy range with no storage? On an inte
 - **Rec:** yes. **Reversible:** yes, additive.
 - **Unblocks:** ladder 153's descending bounds; pages and frames without ceiling division; AoC
   span counts without `hi - lo + 1`.
+- **Evidence (2026-12-09):** a sweep of 10 classic algorithms asked for `.reversed` on ranges.
 
 #### Q4 (c). Names
 
@@ -2926,6 +2928,24 @@ eval = (e:Expr):>int => match e {
 A match arm can already pick a union member by its fields alone, `[op:"+" left right] => …`, when only one member has those fields. When two members share their field names, as many syntax-tree and message types do, today's arm is `a:EAdd => a.left + a.right`, and the plain `[left right]` pattern gives "several members of EAdd | EMul have the fields this pattern names". This lets a type name come before an object pattern, mirroring how the value is built (`EAdd[left=1 right=2]`). Fields inside follow the existing pattern spelling (`op:"+"`, not `op="+"`), and nested patterns compose (`EAdd[left:EInt[value:0] right]`).
 
 - **Rec:** yes. It came from a sweep of seven language tools written in Dewy (lexer, parser, interpreter, VM, formatter, type checker), where this was the one place Rust and OCaml read clearly shorter. **Reversible:** yes. **Not yet dogfooded or tested cold** beyond that sweep; it's a pattern form, not a new name.
+
+### D77. Adding up unknown `int64` values in a loop
+
+```dewy
+total_of = (xs:array<int64>):>int64 => {
+    let total:int64 = 0
+    loop x in xs total += x         # compiles today; for [int64.max int64.max 5] it returns 3
+    return total
+}
+```
+
+#### Q1 (a). Does the counter assumption cover any `int64` step, or only a bounded one?
+
+Your 2026-10-23 rule: a 64-bit counter or accumulator that "grows by a bounded amount per iteration" is assumed not to overflow. The compiler takes any `int64` step as bounded, so two large values from a file wrap around to a wrong total with no error or warning. `sum(xs)` into an `int64` is already a compile error for the same array.
+
+With this, a step needs a real bound: a small constant, a narrower type (`array<int32>`), or a proven range. `count += 1`, `total += xs.length` and `total += x` over `int32`s keep compiling with nothing to prove. An unknown `int64` step becomes a compile error whose help gives the easy way out: drop the annotation (`let total = 0` is an exact `int` and already gives the right total).
+
+- **Rec:** yes. It matches `sum`, and a silent wrong answer is worse than an error with a one-word fix. **You give up:** `let total:int64 = 0` followed by `total += x` over plain `int64`s compiling as is. **Reversible:** yes. **Not yet measured:** how many existing programs this affects.
 
 ---
 
