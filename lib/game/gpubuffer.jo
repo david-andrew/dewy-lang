@@ -24,7 +24,9 @@
 # program (compiler/spirv.jo); elements are laid out as the CPU lays them out. Elsewhere (OpenGL,
 # the software renderer, the web) buffers are in CPU memory and compute functions run on the CPU,
 # on every core; shaders read buffers through a copy in an integer texture. So programs run
-# everywhere: gpu_compute() tells which way.
+# everywhere: gpu_compute() tells which way. A compute function that computes in float64 runs on
+# the GPU only where the device's float64 gives the CPU's answers (__gb_float64); elsewhere it
+# runs on the CPU, its buffers brought to CPU memory for it.
 
 struct GpuBuffer[T]:
     addr: int             # its address in GPU memory (Vulkan): what GPU programs read
@@ -239,12 +241,14 @@ dispatch[P] = (k: Compute[P], n: int, params: P):
     p = params
     if gpu_compute():
         when TARGET != "wasm":
-            groups = (n + 63) / 64
-            gx = min(groups, 65535)
-            __gb_dispatch(k.spirv, k.textures, (&p) as *u8, size_of(P), gx, (groups + gx - 1) / gx, n, 0)
-            return
+            if __gb_gpu_runs(k.spirv):
+                groups = (n + 63) / 64
+                gx = min(groups, 65535)
+                __gb_dispatch(k.spirv, k.textures, (&p) as *u8, size_of(P), gx, (groups + gx - 1) / gx, n, 0)
+                return
     run = k.run
     toks = __gb_token_offsets(k.textures)
+    moved = __gb_bring((&p) as *u8, toks)
     __gb_in_dispatch = true
     # (a copy of the parameters for each run of ids with GpuBuffer.token cleared: outer `p` keeps
     # every buffer live across __parallel_run, avoiding per-invocation atomic refcount contention)
@@ -255,6 +259,7 @@ dispatch[P] = (k: Compute[P], n: int, params: P):
         loop id in [lo..hi): f(id, lp)
     )
     __gb_in_dispatch = false
+    __gb_put_back(moved)
     __gb_writes += 1
 
 # k's function run for each cell of a size.x by size.y grid, id from ivec2(0, 0) to size - 1 (in
@@ -267,10 +272,12 @@ dispatch[P] = (k: Compute2[P], size: ivec2, params: P):
     p = params
     if gpu_compute():
         when TARGET != "wasm":
-            __gb_dispatch(k.spirv, k.textures, (&p) as *u8, size_of(P), (w + 7) / 8, (h + 7) / 8, w, h)
-            return
+            if __gb_gpu_runs(k.spirv):
+                __gb_dispatch(k.spirv, k.textures, (&p) as *u8, size_of(P), (w + 7) / 8, (h + 7) / 8, w, h)
+                return
     run = k.run
     toks = __gb_token_offsets(k.textures)
+    moved = __gb_bring((&p) as *u8, toks)
     __gb_in_dispatch = true
     __parallel_run(h, (lo: int, hi: int):
         lp = p
@@ -280,6 +287,7 @@ dispatch[P] = (k: Compute2[P], size: ivec2, params: P):
             loop x in [0..w): f(ivec2(i32(x), i32(y)), lp)
     )
     __gb_in_dispatch = false
+    __gb_put_back(moved)
     __gb_writes += 1
 
 # k's function run for each cell of a size.x by size.y by size.z grid (in groups of 4 by 4 by 4
@@ -293,10 +301,12 @@ dispatch[P] = (k: Compute3[P], size: ivec3, params: P):
     p = params
     if gpu_compute():
         when TARGET != "wasm":
-            __gb_dispatch(k.spirv, k.textures, (&p) as *u8, size_of(P), (w + 3) / 4, (h + 3) / 4, w, h, (d + 3) / 4, d)
-            return
+            if __gb_gpu_runs(k.spirv):
+                __gb_dispatch(k.spirv, k.textures, (&p) as *u8, size_of(P), (w + 3) / 4, (h + 3) / 4, w, h, (d + 3) / 4, d)
+                return
     run = k.run
     toks = __gb_token_offsets(k.textures)
+    moved = __gb_bring((&p) as *u8, toks)
     __gb_in_dispatch = true
     __parallel_run(h * d, (lo: int, hi: int):
         lp = p
@@ -306,9 +316,84 @@ dispatch[P] = (k: Compute3[P], size: ivec3, params: P):
             loop x in [0..w): f(ivec3(i32(x), i32(r % h), i32(r / h)), lp)
     )
     __gb_in_dispatch = false
+    __gb_put_back(moved)
     __gb_writes += 1
 
+# the fields of a GpuBuffer before its token (__gb_bring finds a buffer by its token's offset)
+struct __GbHead:
+    addr: int
+    n: int
+    id: int
+    host: *u8
+
+# (a compute function run on the CPU) the buffers among its parameters at p (toks: their tokens'
+# offsets, __gb_token_offsets) that are in GPU memory, copied to CPU memory for the run: their
+# ids, for __gb_put_back to copy them back and free
+__gb_bring = (p: *u8, toks: int[]) -> int[]:
+    ids: int[]
+    loop o in toks:
+        h = (p + o - size_of(__GbHead)) as *__GbHead
+        id = h.id
+        if h.host != null or id <= 0 or id >= __gb.len() or not __gb[id].live: continue
+        if __gb[id].host == null:
+            m = __alloc(max(__gb[id].bytes, 16))
+            if __gb[id].bytes > 0: __gb_read(id, 0, __gb[id].bytes, m)
+            __gb[id].host = m
+            ids.push(id)
+        h.host = __gb[id].host
+    ids
+
+__gb_put_back = (ids: int[]):
+    loop id in ids:
+        m = __gb[id].host
+        __gb[id].host = null
+        if __gb[id].bytes > 0: __gb_write(id, 0, m, __gb[id].bytes)
+        __free(m)
+
+__gb_f64_state = 0        # whether the device's float64 is the CPU's: 0 not known yet, 1 yes, 2 no
+
+struct __GbF64Probe:
+    xs: GpuBuffer[f64]
+
+# products whose result, and whose operand, is subnormal: a device without the CPU's float64
+# makes them 0 (lavapipe does, flushing subnormals, which Vulkan allows unless the device has
+# shaderDenormPreserveFloat64)
+__gb_f64_probe = (id: int, u: __GbF64Probe):
+    if id == 0:
+        u.xs[4] = u.xs[0] * u.xs[1]
+        u.xs[5] = u.xs[2] * u.xs[3]
+
 when TARGET != "wasm":
+    # whether the GPU runs a compute program: not the one of a compute function that computes in
+    # float64 (in SPIR-V: OpCapability Float64; Metal has none: no program, compiler/msl_stmts.dewy)
+    # where the device's float64 is not the CPU's
+    __gb_gpu_runs = (prog: str) -> bool:
+        if len(prog) == 0: return false
+        if len(prog) < 28 or __gb_word(prog, 0) != 0x07230203: return true
+        i = 5
+        loop i + 1 < len(prog) / 4 and __gb_word(prog, i) == 0x00020011:
+            if __gb_word(prog, i + 1) == 10: return __gb_float64()
+            i += 2
+        true
+
+    __gb_word = (s: str, i: int) -> int:
+        b = data(s) + 4 * i
+        int(b[0]) | (int(b[1]) << 8) | (int(b[2]) << 16) | (int(b[3]) << 24)
+
+    # whether the device computes float64 as the CPU does: it has shaderFloat64, and keeps
+    # subnormal numbers (found out the first time it is asked)
+    __gb_float64 = () -> bool:
+        if __gb_f64_state == 0:
+            __gb_f64_state = 2
+            if __vk_float64:
+                __gb_f64_state = 1
+                xs = [f64_from_bits(0x0170000000000000), f64_from_bits(0x3D70000000000000), f64_from_bits(0x4000), f64_from_bits(0x43B0000000000000), 0.0, 0.0]
+                b = gpu_buffer(xs)
+                dispatch(compute(__gb_f64_probe), 1, __GbF64Probe(b))
+                r = cpu(b)
+                if f64_bits(r[4]) != f64_bits(xs[0] * xs[1]) or f64_bits(r[5]) != f64_bits(xs[2] * xs[3]): __gb_f64_state = 2
+        __gb_f64_state == 1
+
     # (Vulkan) a compute program run in gx by gy (by gz) groups, its parameters at p; a, b and c
     # are the count of ids (or the grid's width, height and depth)
     __gb_dispatch = (spirv: str, textures: str, p: *u8, psize: int, gx: int, gy: int, a: int, b: int, gz: int = 1, c: int = 0):

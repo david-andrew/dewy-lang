@@ -1,7 +1,8 @@
 $runtime_checks
 from p"checker_type_entries.dewy" import (check_struct_fields)
 
-from p"ast.jo" import (mk nodes set_list)
+from p"expression_types.dewy" import (ntype)
+from p"ast.jo" import (kid mk nkids nodes set_list)
 from p"checks_thin_expr.dewy" import (is_gpu_buffer)
 from p"refine_metadata.dewy" import (representation_type)
 from p"type_ops.dewy" import (dt is_lib_texture mk_array)
@@ -12,9 +13,11 @@ from p"diagnostic_exit.dewy" import (fatal)
 GpuTypeWord:type=int64<overflow='wrap'>
 # What a GPU function reads and writes in GPU memory -- its parameters' struct and the elements of
 # the buffers in it -- shaders hold in 32-bit words: a 64-bit integer there would lose its high
-# word (5000000000 reads as 705032704), so it is an error naming the 32-bit type to use. `what`
-# names the place. O(fields).
-gpu_word_memory=(t0:GpuTypeWord what:string pos:GpuTypeWord depth:GpuTypeWord):>void=>$unsafe {
+# word (5000000000 reads as 705032704), so it is an error naming the 32-bit type to use. A
+# float64 is whole in a compute function (f64_ok: a real f64 where the device has one, else the
+# function runs on the CPU); graphics shaders compute in float32, so there it is an error too.
+# `what` names the place. O(fields).
+gpu_word_memory=(t0:GpuTypeWord what:string pos:GpuTypeWord depth:GpuTypeWord f64_ok:bool):>void=>$unsafe {
     let t=representation_type(prune(t0))
     if depth >? 8 {return}
     let k=types.ptr[t].kind
@@ -22,22 +25,44 @@ gpu_word_memory=(t0:GpuTypeWord what:string pos:GpuTypeWord depth:GpuTypeWord):>
         let want=if types.ptr[t].sign {"int32"} else {"uint32"}
         fatal(pos "`{what}` is {dt(t)} in GPU memory, which shaders read and write as 32-bit words: declare it `{want}`, a width a shader holds whole")
     }
-    if k =? 'float_' and GpuTypeWord(types.ptr[t].bits) >? 32 {
-        fatal(pos "`{what}` is {dt(t)} in GPU memory, which shaders compute in 32-bit float: declare it `float32`, or keep this work on the CPU")
+    if k =? 'float_' and GpuTypeWord(types.ptr[t].bits) >? 32 and not f64_ok {
+        fatal(pos "`{what}` is {dt(t)} in GPU memory, which graphics shaders compute in 32-bit float: declare it `float32`, or compute it in a compute function")
     }
-    if k =? 'fixed' {gpu_word_memory(GpuTypeWord(types.ptr[t].elem) "{what}[i]" pos depth + 1)}
+    if k =? 'fixed' {gpu_word_memory(GpuTypeWord(types.ptr[t].elem) "{what}[i]" pos depth + 1 f64_ok)}
     if k not=? 'struct_' {return}
     let si=GpuTypeWord(types.ptr[t].st)
     if is_lib_texture(si) {return}
     if is_gpu_buffer(t) {
-        gpu_word_memory(gpu_buffer_elem(t) "{what}[i]" pos depth + 1)
+        gpu_word_memory(gpu_buffer_elem(t) "{what}[i]" pos depth + 1 f64_ok)
         return
     }
     check_struct_fields(si)
     loop i in [0..GpuTypeWord(structs.ptr[si].nfields)) {
         let f=GpuTypeWord(structs.ptr[si].fields) + i
-        gpu_word_memory(GpuTypeWord(fields.ptr[f].type) "{what}.{name_of(GpuTypeWord(fields.ptr[f].name))}" pos depth + 1)
+        gpu_word_memory(GpuTypeWord(fields.ptr[f].type) "{what}.{name_of(GpuTypeWord(fields.ptr[f].name))}" pos depth + 1 f64_ok)
     }
+}
+# whether t is float64 (or a quantity held in one)
+gpu_is_f64=(t0:GpuTypeWord):>bool=>$unsafe {
+    let t=representation_type(prune(t0))
+    if types.ptr[t].kind =? 'quantity' {t=prune(GpuTypeWord(types.ptr[t].elem))}
+    types.ptr[t].kind =? 'float_' and GpuTypeWord(types.ptr[t].bits) =? 64
+}
+# whether a call in a compute function takes or gives a float64. O(arguments).
+gpu_f64_call=(e:GpuTypeWord):>bool=>{
+    if gpu_is_f64(ntype(e)) {return true}
+    loop i in [0..nkids(e)) {
+        if kid(e i) not=? 0 and gpu_is_f64(ntype(kid(e i))) {return true}
+    }
+    false
+}
+# the math functions a GPU computes in float64 as the CPU does: GLSL.std.450 and Metal have no
+# float64 sin, exp, pow..., and others round differently
+gpu_f64_math=(nm:string):>bool=>{
+    nm =? "abs" or nm =? "floor" or nm =? "ceil" or nm =? "fract" or nm =? "min" or nm =? "max" or nm =? "clamp" or nm =? "sign" or nm =? "sqrt"
+}
+gpu_f64_math_error=(nm:string):>string=>{
+    "{nm}() of a float64 is not available in compute functions: GPUs compute it only in float32, which would change the answer. Convert first (`{nm}(float32(x))`), or compute it on the CPU"
 }
 gpu_buffer_elem=(t0:GpuTypeWord):>int64=>$unsafe {
     let si=GpuTypeWord(types.ptr[prune(t0)].st)

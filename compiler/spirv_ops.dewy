@@ -5,7 +5,7 @@ from p"ast.jo" import (kid nkids nodes)
 from p"check.jo" import (fns modules)
 from p"checks_thin_expr.dewy" import (is_gpu_buffer)
 from p"glsl_ops.dewy" import (sl_type)
-from p"spirv.jo" import (SC_FUNCTION SC_INPUT SC_PUSH sv_body sv_bound sv_cache sv_caps sv_dead sv_dec sv_iid sv_label sv_vars sv_vid)
+from p"spirv.jo" import (SC_FUNCTION SC_INPUT SC_PUSH sv_body sv_bound sv_cache sv_caps sv_cf sv_dead sv_dec sv_glob sv_iid sv_label sv_stage sv_vars sv_vid)
 from p"spirv_stmts.dewy" import (sv_stmt sv_type)
 from p"spirv_emit.dewy" import (sv_const sv_global sv_pc_var sv_rawptr sv_rawptr_w sv_type_key sv_val sv_word sv_word_ptr)
 from p"types.jo" import (T_MAT4 types)
@@ -63,6 +63,37 @@ sv_bool=():>int64=>{
 }
 sv_f32=():>int64=>{
     sv_type_key("f32" 22 [32])
+}
+# float64 is a real f64 (capability Float64: the device's shaderFloat64; lib/game/gpubuffer.jo
+# runs a program that needs it on the CPU where the device has none)
+sv_f64=():>int64=>{
+    sv_cap(10)
+    sv_type_key("f64" 22 [64])
+}
+# (in compute functions; graphics shaders and GPU arrays' kernels compute in float32, a float64
+# too, as they do on OpenGL and Metal, and the checks keep float64 out of graphics shaders'
+# memory: gpu_word_memory)
+sv_is_f64=(t0:SpirvWord):>bool=>$unsafe {
+    let t=sl_type(t0)
+    types.ptr[t].kind =? 'float_' and SpirvWord(types.ptr[t].bits) =? 64 and sv_stage =? "compute"
+}
+# the float type of scalar type t's arithmetic: f64 for float64, else f32
+sv_ft=(t:SpirvWord):>int64=>{
+    if sv_is_f64(t) {return sv_f64()}
+    sv_f32()
+}
+# x as a constant of t's float type (sv_ft)
+sv_cft=(t:SpirvWord x:float64):>int64=>{
+    if not sv_is_f64(t) {return sv_cf(x)}
+    let ty=sv_f64()
+    let bits=SpirvWord(x transmute int64)
+    let key="c{ty}:{bits}"
+    let cached=sv_cache.get(key)
+    if cached not=? none {return cached}
+    let id=sv_new()
+    sv_ins(@sv_glob 43 [ty id bits & 0xFFFFFFFF (bits >> 32) & 0xFFFFFFFF])
+    sv_cache[key]=id
+    id
 }
 sv_i32=():>int64=>{
     sv_type_key("i32" 21 [32 1])
