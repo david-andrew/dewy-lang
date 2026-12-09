@@ -137,6 +137,7 @@ es_statement=(s:ESWord):>void=>$unsafe {
     }
     if k =? 'match_' {en[0].flags=en[0].flags | 16}
     let named=k =? 'ident' or k =? 'field'
+    let at_handle=named and es_flag(e 2147483648)
     let eoe=en[0].op_ext
     let op=ESWord(node_op(eoe))
     let a=ESWord(en[0].a)
@@ -147,7 +148,7 @@ es_statement=(s:ESWord):>void=>$unsafe {
     es_pack_site[0]=e
     let dropped=es_discarding[0]
     let top=es_sinks[0].length - 1
-    let hint=if not dropped and k =? 'call' and top >=? 0 and es_sinks[0].ptr[top].mode =? 4 {es_sinks[0].ptr[top].elem} else {0}
+    let hint=if not dropped and (k =? 'call' or at_handle) and top >=? 0 and es_sinks[0].ptr[top].mode =? 4 {es_sinks[0].ptr[top].elem} else {0}
     let t=check_expr(e hint)
     es_pack_site[0]=saved_site
     let pack=es_pack_hit[0] not=? 0 and es_pack_hit[0] =? e
@@ -157,15 +158,16 @@ es_statement=(s:ESWord):>void=>$unsafe {
         let ti=es_types[0].ptr + t
         if (ESWord(ti[0].flags) & 1) =? 0 and ti[0].kind =? 'void_' {return}
     }
-    if named {
+    let count=es_sinks[0].length
+    let expresses=not dropped and not spawned and count >? 0 and es_sinks[0].ptr[count - 1].mode not=? 0
+    if named and not (at_handle and expresses) {
         let tk=es_kind(t)
         if tk =? 'fn_' or tk =? 'cfn' {es_host[0].error(e)}
     }
     # A Dewy block expresses the value (multi_expressions.md); `[loop x in xs spawn
     # work(x)]`: a spawn gives the collection nothing.
-    let count=es_sinks[0].length
     if spawned and not dropped and count >? 0 and es_sinks[0].ptr[count - 1].mode =? 4 {es_host[0].spawned(pos)}
-    if not dropped and not spawned and count >? 0 and es_sinks[0].ptr[count - 1].mode not=? 0 and t not=? es_never_type[0] and es_kind(t) not=? 'void_' {
+    if expresses and t not=? es_never_type[0] and es_kind(t) not=? 'void_' {
         es_host[0].express(s t pack)
         return
     }
