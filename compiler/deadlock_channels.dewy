@@ -120,6 +120,26 @@ dc_wait_set=(n:ChannelWord):>int64=>$unsafe {
     if nm =? "merged" and files.ptr[pos_file(nodes.ptr[d].pos)].path.endswith("/prelude/inbox.dewy") {return 2}
     0
 }
+# Whether an argument to `select(...)` is a `Ticker.next` wait (which always fires on the clock).
+dc_wait_is_ticker=(a0:ChannelWord depth:ChannelWord=0):>bool=>$unsafe {
+    let a=a0
+    loop nodes.ptr[a].kind =? 'conv' {a=ChannelWord(nodes.ptr[a].a)}
+    if nodes.ptr[a].kind =? 'ident' and nodes.ptr[a].aux =? int32(1) and nodes.ptr[a].sym >? 0 and depth <? 8 {
+        let l=ChannelWord(nodes.ptr[a].sym)
+        if ChannelWord(locals.ptr[l].flags) & LF_CAPTURE not=? 0 and local_outer(int64(l)) >? 0 {l=ChannelWord(local_outer(int64(l)))}
+        let d=dl_inits.get(l)
+        if d not=? none {return dc_wait_is_ticker(ChannelWord(nodes.ptr[d].b) depth + 1)}
+    }
+    if nodes.ptr[a].kind not=? 'partial' or nodes.ptr[a].sym <=? 0 or nkids(a) not=? 1 {return false}
+    let g=ChannelWord(nodes.ptr[a].sym)
+    let d=ChannelWord(fns.ptr[g].decl)
+    if d =? 0 or name_of(ChannelWord(nodes.ptr[d].name)) not=? "next" {return false}
+    if not files.ptr[pos_file(nodes.ptr[d].pos)].path.endswith("/prelude/inbox.dewy") {return false}
+    let rt=ntype(kid(a 0))
+    if tkind(rt) not=? 'struct_' {return false}
+    let sd=ChannelWord(structs.ptr[ChannelWord(types.ptr[rt].st)].decl)
+    sd not=? 0 and name_of(ChannelWord(nodes.ptr[sd].name)) =? "Ticker"
+}
 # The channel of a receive written, conditionally enabled or named in such a call. The
 # declaration index already built for channel identities resolves named waits; no body scan.
 # O(the argument's wrappers + at most eight local aliases).

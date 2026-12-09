@@ -430,6 +430,32 @@ dc_has_peer=(m:dict<string int64> key:string a:ChannelGraphWord):>bool=>{
     let who=m.get(key)
     who not=? none and (who =? -2 or who not=? a)
 }
+dc_ticker_loop_decides=(p:ChannelGraphWord at:ChannelGraphWord lid:ChannelGraphWord @recv_decider:dict<string int64>):>bool=>$unsafe {
+    let evs=dc_actors.ptr[p].events
+    let refilled:dict<string bool>=[]
+    loop i in [at + 1..evs.length) {
+        let ev=evs.ptr[i]
+        if lid not in? ev.loops {break}
+        if ev.kind =? 1 or ev.kind =? 2 or ev.kind =? 4 or ev.kind =? 5 {return false}
+        if ev.kind =? 6 {
+            let exact=(ev.loc.root =? 1 or ev.loc.root =? 2) and ev.loc.exact and ev.loc.route.length =? 0
+            if exact {refilled[dl_key(ev.loc)]=true}
+        }
+    }
+    if refilled.length =? 0 {return false}
+    let changed=false
+    loop i in [at + 1..evs.length) {
+        let ev=evs.ptr[i]
+        if lid in? ev.loops {continue}
+        let exact=(ev.loc.root =? 1 or ev.loc.root =? 2) and ev.loc.exact and ev.loc.route.length =? 0
+        if ev.kind =? 3 and exact and not ev.branch {
+            let k=dl_key(ev.loc)
+            if refilled.has(k) and dc_mark_decider(@recv_decider k p) {changed=true}
+        }
+        if ev.kind =? 1 or ev.kind =? 2 or ev.kind =? 4 or ev.kind =? 5 or ev.kind =? 8 {break}
+    }
+    changed
+}
 dc_peer_deciders=(@send_decider:dict<string int64> @recv_decider:dict<string int64>):>void=>$unsafe {
     let changed=true
     loop changed {
@@ -459,7 +485,17 @@ dc_peer_deciders=(@send_decider:dict<string int64> @recv_decider:dict<string int
                     if not exact {break}
                     let k=dl_key(ev.loc)
                     if not dc_has_peer(recv_decider k p) {break}
-                } else if ev.kind =? 4 or ev.kind =? 5 or ev.kind =? 8 {
+                } else if ev.kind =? 8 {
+                    if not exact {break}
+                    let k=dl_key(ev.loc)
+                    if not dc_has_peer(recv_decider k p) {
+                        if ev.loops.length >? 0 and (dc_loop_flag(ev.loops.ptr[ChannelGraphWord(ev.loops.length) - 1]) & 8) not=? 0 {
+                            let lid=ev.loops.ptr[ChannelGraphWord(ev.loops.length) - 1]
+                            if dc_ticker_loop_decides(p j lid @recv_decider) {changed=true}
+                        }
+                        break
+                    }
+                } else if ev.kind =? 4 or ev.kind =? 5 {
                     break
                 }
             }

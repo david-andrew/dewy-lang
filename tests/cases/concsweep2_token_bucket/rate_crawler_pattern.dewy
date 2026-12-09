@@ -1,0 +1,57 @@
+# modes: native native-release
+# Rate-limited crawler topology (workers wait on tokens, main waits on done before stop.close) is warning-free.
+$runtime_checks
+
+worker = (frontier:Channel<int64> tokens:Channel<bool> done:Channel<int64>):>void | Unsent<int64> | Canceled => {
+    loop x in frontier or_throw {
+        let tok = tokens.receive
+        if tok is? Closed { break }
+        let _ = tok or_throw
+        done.send(x * 10) or_throw
+    }
+}
+
+main = () => {
+    let frontier = channel<int64>(8)
+    let tokens = channel<bool>(2)
+    let done = channel<int64>(8)
+    let stop_rate = channel<bool>(1)
+    let total:int64 = 0
+    concurrent {
+        spawn {
+            let tick = ticker(1ms)
+            loop _ in [0..2) {
+                if tokens.try_send(true) is? Unsent<bool> { break }
+            }
+            loop true {
+                match select(@tick.next @stop_rate.receive) {
+                    <Tick> => { let _ = tokens.try_send(true) }
+                    _:bool => break
+                    <Closed> => break
+                    <Canceled> => break
+                }
+            }
+            tokens.close()
+        }
+        spawn {
+            concurrent {
+                loop _ in [0..2) {
+                    spawn worker(frontier tokens done)
+                }
+            }
+            done.close()
+        }
+        loop i in 1..4 { frontier.send(i) or_throw }
+        let remaining:int64 = 4
+        loop remaining >? 0 {
+            let r = done.receive
+            if r is? Closed { break }
+            let v = r or_throw
+            total += v
+            remaining -= 1
+        }
+        frontier.close()
+        stop_rate.close()
+    }
+    printl"{total}"
+}

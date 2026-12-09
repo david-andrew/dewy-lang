@@ -1,0 +1,37 @@
+# modes: native native-release
+# Token-bucket limiter using select(@tick.next @stop.receive) + try_send + close is warning-free.
+$runtime_checks
+
+main = () => {
+    let tokens = channel<bool>(2)
+    let stop = channel<bool>(1)
+    let work = channel<int64>(4)
+    let total:int64 = 0
+    concurrent {
+        spawn {
+            let tick = ticker(1ms)
+            let _ = tokens.try_send(true)
+            loop true {
+                match select(@tick.next @stop.receive) {
+                    <Tick> => { let _ = tokens.try_send(true) }
+                    _:bool => break
+                    <Closed> => break
+                    <Canceled> => break
+                }
+            }
+            tokens.close()
+        }
+        spawn {
+            loop i in 1..4 { work.send(i) or_throw }
+            work.close()
+        }
+        loop item in work or_throw {
+            let tok = tokens.receive
+            if tok is? Closed { break }
+            let _ = tok or_throw
+            total += item
+        }
+        stop.close()
+    }
+    printl"{total}"
+}
