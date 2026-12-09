@@ -50,6 +50,7 @@ when TARGET == "windows":
         cmp = v
         _WaitOnAddress(p as *u8, (&cmp) as *u8, 8, u32(0xFFFFFFFF))
     __futex_wake = (p: *int): _WakeByAddressAll(p as *u8)
+    __futex_wake_one = (p: *int): _WakeByAddressAll(p as *u8)
 
     # a worker starts on a small stack of Windows' and moves to its own in __tstack_base (where
     # __tid finds which worker it is), entering __w32_worker as if called
@@ -77,6 +78,7 @@ else when TARGET == "macos":
 
     __futex_wait = (p: *int, v: int): __mac_ulock_wait(u32(5), p as *u8, v, u32(0))
     __futex_wake = (p: *int): __mac_ulock_wake(u32(5 | 0x100), p as *u8, 0)
+    __futex_wake_one = (p: *int): __mac_ulock_wake(u32(5), p as *u8, 0)
 
     # as on Windows: a worker starts on a stack of the system's and moves to its own
     @cabi
@@ -97,6 +99,7 @@ else when TARGET == "macos":
 else:
     __futex_wait = (p: *int, v: int): syscall(202, p, 128, v, 0)      # FUTEX_WAIT_PRIVATE
     __futex_wake = (p: *int): syscall(202, p, 129, 0x7FFFFFFF)        # FUTEX_WAKE_PRIVATE (all)
+    __futex_wake_one = (p: *int): syscall(202, p, 129, 1)             # FUTEX_WAKE_PRIVATE (one)
 
     # A worker's own signal stack, as the main thread has one (lib/std/backtrace.jo): the crash
     # handler of an overflow in the worker's guard runs there and reports it

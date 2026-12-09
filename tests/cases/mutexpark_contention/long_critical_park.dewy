@@ -1,0 +1,32 @@
+# modes: native native-release
+# Contended Mutex with critical sections longer than the spin window so waiters
+# actually park and wake on futex: verify exact counts, sums, and zero lost wakeups.
+$runtime_checks
+
+State:type = [count:int64 sum:int64]
+
+const WORKERS = 6
+const ITERS = 400
+
+worker = (m:Mutex<State> id:int64):>void => {
+    loop i in [0..ITERS) {
+        let st = @(m.lock())
+        let acc:int64 = 0
+        loop j in [0..600) { acc += j }
+        if acc >? 0 {
+            st.count += 1
+            st.sum += i * 10 + id
+        }
+    }
+}
+
+main = ():>void => {
+    let m = mutex(State[0 0])
+    concurrent {
+        loop w in [0..WORKERS) {
+            spawn worker(m w)
+        }
+    }
+    let st = @(m.lock())
+    printl("count={st.count} sum={st.sum}")
+}

@@ -201,9 +201,14 @@ set_max[T] = (a: Atomic[T], v: T, order: str = "seq_cst"):
 # The shared state of Dewy's `Mutex<T>` (lib/prelude/locks.dewy). The allocation
 # owns the word and the payload, copied handles retain it, and the word's
 # address is the lock's identity: `lock_all` acquires in increasing address
-# order, one canonical order for any set of locks. Word: 0 free, 1 held.
+# order, one canonical order for any set of locks.
+# Word layout (word at offset 0, wake semaphore sema at offset 1):
+#   bit 0 (1):    LOCKED  (0 free, 1 held)
+#   bit 1 (2):    WOKEN   (1 iff sema + active woken waiter == 1; prevents wake storms)
+#   bits 2..30:   WAITERS (+4 per parked waiter not yet given a sema permit)
 struct __LockState[T]:
     word: int
+    sema: int
     value: T
 
 struct __Lock[T]:
@@ -211,7 +216,7 @@ struct __Lock[T]:
     __p: *__LockState[T]
 
 __lock_new[T] = (v: T) -> __Lock[T]:
-    cell: __LockState[T][] = [__LockState[T](0, v)]
+    cell: __LockState[T][] = [__LockState[T](0, 0, v)]
     p = data(cell)
     __Lock[T](cell, p)
 
@@ -226,18 +231,177 @@ __lock_cas = (w: int, expected: int, v: int) -> int:
         return old
     else: return __atomic_cas(p, expected, v)
 
-__lock_try_word = (w: int) -> bool: __lock_cas(w, 0, 1) == 0
+@noinline
+__lock_peek = (p: *int) -> int: p[0]
+
+__lock_park = (p: *int, expected: int, timed: bool) -> void:
+    when TARGET == "linux":
+        when __CORE_CAPS: suspended = __settings_core_suspend()
+        if timed:
+            timeout = (0, 1000000)
+            syscall(202, p, 128, expected, &timeout)
+        else:
+            __futex_wait(p, expected)
+        when __CORE_CAPS: __settings_core_resume(suspended)
+    else when TARGET == "macos" or TARGET == "windows":
+        when __CORE_CAPS: suspended = __settings_core_suspend()
+        if timed: __task_os_wait(p, expected, 1000)
+        else: __futex_wait(p, expected)
+        when __CORE_CAPS: __settings_core_resume(suspended)
+    else: __task_pause()
+
+__lock_sema_post = (sema: *int) -> void:
+    __atomic_add(sema, 1)
+    __futex_wake_one(sema)
+
+__lock_sema_wait = (sema: *int) -> void:
+    loop:
+        v = __lock_peek(sema)
+        if v > 0:
+            if __atomic_cas(sema, v, v - 1) == v: return
+        else:
+            __lock_park(sema, 0, false)
+
+__lock_try_word = (w: int) -> bool:
+    p = w as *int
+    when TARGET == "wasm":
+        if p[0] != 0: return false
+        p[0] = 1
+        return true
+    else:
+        s = __lock_peek(p)
+        if (s & 1) != 0: return false
+        return __atomic_cas(p, s, s | 1) == s
+
+@noinline
+__lock_wait_slow = (w: int):
+    when TARGET == "wasm":
+        loop __lock_cas(w, 0, 1) != 0: __task_pause()
+    else:
+        p = w as *int
+        sema = p + 1
+        awoke = false
+        loop:
+            # Brief read-only TTAS spin so short critical sections hand off in userspace.
+            spins = 0
+            limit = if awoke: 128 else: 64
+            loop spins < limit:
+                s = __lock_peek(p)
+                if (s & 1) == 0:
+                    next = (if awoke: s & (-3) else: s) | 1
+                    if __atomic_cas(p, s, next) == s: return
+                else if not awoke and s >= 4 and spins >= 16: break
+                spins += 1
+            # Register as a waiter (+4) and clear WOKEN if we held it, then sleep on sema.
+            loop:
+                s = __lock_peek(p)
+                if (s & 1) == 0:
+                    next = (if awoke: s & (-3) else: s) | 1
+                    if __atomic_cas(p, s, next) == s: return
+                else:
+                    next = (if awoke: s & (-3) else: s) + 4
+                    if __atomic_cas(p, s, next) == s:
+                        awoke = false
+                        __lock_sema_wait(sema)
+                        awoke = true
+                        break
 
 # Waits for the word; not a cancellation point (a holder's critical section has no
 # wait that needs the lock: the compiler's lock-order analysis, compiler/deadlock.jo).
 __lock_wait_word = (w: int):
-    spins = 0
-    loop __lock_cas(w, 0, 1) != 0:
-        spins += 1
-        if spins > 64: __task_pause()
+    if __lock_cas(w, 0, 1) == 0: return
+    __lock_wait_slow(w)
+
+@noinline
+__lock_wake_slow = (p: *int) -> void:
+    loop:
+        s = __lock_peek(p)
+        if s >= 4 and (s & 2) == 0:
+            # Release LOCKED (-1), claim one waiter (-4) and set WOKEN (+2) => s - 3.
+            if __atomic_cas(p, s, s - 3) == s:
+                __lock_sema_post(p + 1)
+                return
+        else:
+            if __atomic_cas(p, s, s - 1) == s: return
 
 __lock_release_word = (w: int) -> void:
-    __lock_cas(w, 1, 0)
+    when TARGET == "wasm":
+        (w as *int)[0] = 0
+    else:
+        p = w as *int
+        if __atomic_cas(p, 1, 0) != 1: __lock_wake_slow(p)
+
+__lock_cancel_handoff = (p: *int, sema: *int, awoke: bool) -> void:
+    if not awoke: return
+    loop:
+        s = __lock_peek(p)
+        if s >= 4 and (s & 1) == 0:
+            if __atomic_cas(p, s, s - 4) == s:
+                __lock_sema_post(sema)
+                return
+        else:
+            if __atomic_cas(p, s, s & (-3)) == s: return
+
+# Wait on sema until either a permit is consumed (true) or the task is canceled (false).
+__lock_sema_wait_cancel = (p: *int, sema: *int) -> bool:
+    loop:
+        v = __lock_peek(sema)
+        if v > 0:
+            if __atomic_cas(sema, v, v - 1) == v: return true
+        else:
+            if __task_canceled():
+                # Unregister our +4 waiter slot; if an unlocker already converted it
+                # into a sema permit, consume and hand off that wake cleanly.
+                loop:
+                    s = __lock_peek(p)
+                    if s >= 4:
+                        if __atomic_cas(p, s, s - 4) == s: return false
+                    else:
+                        v2 = __lock_peek(sema)
+                        if v2 > 0 and __atomic_cas(sema, v2, v2 - 1) == v2:
+                            __lock_cancel_handoff(p, sema, true)
+                            return false
+            __lock_park(sema, 0, true)
+
+__lock_wait_cancelable = (w: int) -> bool:
+    if __lock_cas(w, 0, 1) == 0: return true
+    when TARGET == "wasm":
+        loop __lock_cas(w, 0, 1) != 0:
+            if __task_canceled(): return false
+            __task_pause()
+        return true
+    else:
+        p = w as *int
+        sema = p + 1
+        awoke = false
+        loop:
+            if __task_canceled():
+                __lock_cancel_handoff(p, sema, awoke)
+                return false
+            spins = 0
+            limit = if awoke: 128 else: 64
+            loop spins < limit:
+                s = __lock_peek(p)
+                if (s & 1) == 0:
+                    next = (if awoke: s & (-3) else: s) | 1
+                    if __atomic_cas(p, s, next) == s: return true
+                else if not awoke and s >= 4 and spins >= 16: break
+                spins += 1
+            if __task_canceled():
+                __lock_cancel_handoff(p, sema, awoke)
+                return false
+            loop:
+                s = __lock_peek(p)
+                if (s & 1) == 0:
+                    next = (if awoke: s & (-3) else: s) | 1
+                    if __atomic_cas(p, s, next) == s: return true
+                else:
+                    next = (if awoke: s & (-3) else: s) + 4
+                    if __atomic_cas(p, s, next) == s:
+                        awoke = false
+                        if not __lock_sema_wait_cancel(p, sema): return false
+                        awoke = true
+                        break
 
 # Acquires every word in increasing address order. 0: all held; 1: a word appears
 # twice (nothing held); 2: canceled while waiting (everything released).
@@ -249,14 +413,9 @@ __lock_all_words = (ws: int[]) -> int:
         if order[i] == order[i - 1]: return 1
     if __task_canceled(): return 2
     loop i in [0..n):
-        spins = 0
-        loop __lock_cas(order[i], 0, 1) != 0:
-            spins += 1
-            if spins > 64:
-                if __task_canceled():
-                    loop j in [0..i): __lock_cas(order[j], 1, 0)
-                    return 2
-                __task_pause()
+        if not __lock_wait_cancelable(order[i]):
+            loop j in [0..i): __lock_release_word(order[j])
+            return 2
     0
 
 # ---------------- channels ----------------

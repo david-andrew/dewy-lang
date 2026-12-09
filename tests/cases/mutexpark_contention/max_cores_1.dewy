@@ -1,0 +1,48 @@
+# modes: native native-release
+# Contended Mutex and lock_all with $program.max_cores = 1: parked waiters must release
+# core permits so the lock holder makes progress and no wakeup is lost.
+$runtime_checks
+$program.max_cores = 1
+
+State:type = [count:int64 sum:int64]
+
+const WORKERS = 4
+const ITERS = 1000
+
+worker = (m:Mutex<State> a:Mutex<int64> b:Mutex<int64> id:int64):>void | Canceled | DuplicateLock => {
+    loop i in [0..ITERS) {
+        {
+            let st = @(m.lock())
+            # Short work inside the lock so sibling waiters exceed the spin window and park.
+            let acc:int64 = 0
+            loop j in [0..200) { acc += j }
+            if acc >? 0 {
+                st.count += 1
+                st.sum += i + id
+            }
+        }
+        if (id & 1) =? 0 {
+            let [x y] = @(lock_all(a b)) or_throw
+            x -= 1
+            y += 1
+        } else {
+            let [y x] = @(lock_all(b a)) or_throw
+            y -= 1
+            x += 1
+        }
+    }
+}
+
+main = ():>void | Canceled | DuplicateLock => {
+    let m = mutex(State[0 0])
+    let a = mutex<int64>(10000)
+    let b = mutex<int64>(10000)
+    concurrent {
+        loop w in [0..WORKERS) {
+            spawn worker(m a b w)
+        }
+    }
+    let st = @(m.lock())
+    let [x y] = @(lock_all(a b)) or_throw
+    printl("count={st.count} sum={st.sum} conserved={x + y}")
+}

@@ -1,0 +1,48 @@
+# modes: native native-release
+# Contended Mutex: 6 workers update counts and sums, plus try_lock under contention.
+$runtime_checks
+
+State:type = [
+    count:int64
+    sum:int64
+    by_worker:array<int64>
+]
+
+const WORKERS = 6
+const ITERS = 4000
+
+worker = (m:Mutex<State> id:int64):>void => {
+    loop i in [0..ITERS) {
+        if (i & 7) =? 0 {
+            let got = match @(m.try_lock()) {
+                <Busy> => false
+                st:State => {
+                    st.count += 1
+                    st.sum += i + id
+                    if st.by_worker.length >? id { st.by_worker[id] += 1 }
+                    true
+                }
+            }
+            if got { continue }
+        }
+        let st = @(m.lock())
+        st.count += 1
+        st.sum += i + id
+        if st.by_worker.length >? id { st.by_worker[id] += 1 }
+    }
+}
+
+main = ():>void => {
+    let m = mutex(State[0 0 [0 0 0 0 0 0]])
+    concurrent {
+        loop w in [0..WORKERS) {
+            spawn worker(m w)
+        }
+    }
+    let st = @(m.lock())
+    let ok_workers = st.by_worker.length =? WORKERS
+    loop c in st.by_worker {
+        if c not=? ITERS { ok_workers = false }
+    }
+    printl("count={st.count} sum={st.sum} workers_ok={ok_workers}")
+}
