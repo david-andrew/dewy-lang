@@ -7758,6 +7758,14 @@ rd_dc_function_literal=(@reader_ctx:ParserContext @reader_nodes:array<Node> name
             return 0
         }
     }
+    else if ((not bare) and (rd_dn_peek(@reader_ctx) =? 'colon')) {
+        let colon_at:int64=reader_ctx.at
+        let arrow_at:int64=rd_dc_colon_result_arrow(@reader_ctx colon_at)
+        if arrow_at >? (int64<overflow='wrap'>(colon_at) + 1) {
+            let ret:string=reader_ctx.stores.host[0].bytes_slice(reader_ctx.source reader_ctx.tokens[(int64<overflow='wrap'>(colon_at) + 1)].start reader_ctx.tokens[(int64<overflow='wrap'>(arrow_at) - 1)].stop)
+            return rd_dc_hint(@reader_ctx rd_mkpos(reader_ctx.file reader_ctx.tokens[colon_at].start) "a result type is written `):>{ret}` (use `:>`, not `:`)")
+        }
+    }
     if callable_tag >? 0 {
         return rd_dc_fn_callable_tag(@reader_ctx @reader_nodes n ps name_id callable_tag has_type_params)
     }
@@ -9138,6 +9146,40 @@ rd_dc_bare_typed_opens=(@reader_ctx:ParserContext start:int64):>bool=>$unsafe {
     false
 }
 
+# Whether `:Type =>` follows a function parameter list at `colon_at` (missing `>` in `:>`).
+# Returns the token index of `=>`, or -1. O(|return type|), zero allocations.
+rd_dc_colon_result_arrow=(@reader_ctx:ParserContext colon_at:int64):>int64=>$unsafe {
+    let toks_p=reader_ctx.tokens.ptr
+    let n:int64=reader_ctx.tokens.length
+    let at:int64=int64<overflow='wrap'>(colon_at) + 1
+    if at >=? n or toks_p[at].kind =? 'eof' or toks_p[at].newline {return -1}
+    let pdepth:int64=0
+    let bdepth:int64=0
+    let adepth:int64=0
+    let seen:bool=false
+    loop at <? n {
+        let t=toks_p + at
+        let s:DewyToken=t[0].symbol
+        if t[0].kind =? 'eof' {return -1}
+        if pdepth =? 0 and bdepth =? 0 and adepth =? 0 {
+            if s =? 'function' {return if seen {at} else {-1}}
+            if t[0].newline or s =? 'semi' or s =? 'assign' or s =? 'lbrace' or s =? 'rbrace' or s =? 'rparen' or s =? 'rbrack' {return -1}
+        }
+        seen = true
+        if s =? 'lparen' {pdepth = int64<overflow='wrap'>(pdepth) + 1}
+        else if s =? 'rparen' {pdepth = int64<overflow='wrap'>(pdepth) - 1}
+        else if s =? 'lbrack' {bdepth = int64<overflow='wrap'>(bdepth) + 1}
+        else if s =? 'rbrack' {bdepth = int64<overflow='wrap'>(bdepth) - 1}
+        else if s =? 'langle' {adepth = int64<overflow='wrap'>(adepth) + 1}
+        else if s =? 'shl' and adepth >? 0 {adepth = int64<overflow='wrap'>(adepth) + 2}
+        else if adepth >? 0 and (s =? 'rangle' or (s =? 'gt' and not t[0].space and rd_dn_gt_is_closer(reader_ctx.tokens at))) {adepth = int64<overflow='wrap'>(adepth) - 1}
+        else if adepth >? 1 and s =? 'shr' {adepth = int64<overflow='wrap'>(adepth) - 2}
+        if pdepth <? 0 or bdepth <? 0 or adepth <? 0 {return -1}
+        at = int64<overflow='wrap'>(at) + 1
+    }
+    -1
+}
+
 rd_dc_lambda_opens=(@reader_ctx:ParserContext):>bool=>$unsafe {
     if (reader_ctx.tokens[reader_ctx.at].kind =? 'identifier') {
         if (reader_ctx.tokens[reader_ctx.at].symbol not=? 'none') and (reader_ctx.tokens[reader_ctx.at].symbol not=? 'kw_test') {
@@ -9173,8 +9215,9 @@ rd_dc_lambda_opens=(@reader_ctx:ParserContext):>bool=>$unsafe {
         }
         at = (int64<overflow='wrap'>(at) + 1)
     }
-    let after:DewyToken=reader_ctx.tokens[(int64<overflow='wrap'>(at) + 1)].symbol
-    ((after =? 'function') or (after =? 'returns'))
+    let after_at:int64=(int64<overflow='wrap'>(at) + 1)
+    let after:DewyToken=reader_ctx.tokens[after_at].symbol
+    ((after =? 'function') or (after =? 'returns') or ((after =? 'colon') and (rd_dc_colon_result_arrow(@reader_ctx after_at) >? 0)))
 }
 
 rd_dc_last_kind=(@reader_ctx:ParserContext @reader_nodes:array<Node> block:int64):>int64=>$unsafe {
