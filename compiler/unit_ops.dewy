@@ -28,8 +28,8 @@ from p"integer_conversions.dewy" import (int_fits wrap_conv)
 from p"rational_literals.dewy" import (rational_constant rational_constant_parts)
 from p"node_store.dewy" import (Node node_aux2 node_fval node_op node_sval node_with_aux2 node_with_fval)
 from p"quantity_algebra.dewy" import (QuantityLadder QuantityScale qa_base_dimension qa_combine_dimensions qa_dimension_str qa_intern_quantity_tag qa_intern_quantity_unit qa_power_dimension qa_quantity_gcd qa_quantity_ladder qa_quantity_scale)
-from p"types.jo" import (T_BOOL T_F32 T_FLOAT T_INT T_MATH_INT T_STR T_VOID is_float is_int is_numeric mk_type prune structs tkind type_eq types)
-from p"type_ops.dewy" import (dt mk_array mk_union)
+from p"types.jo" import (T_BOOL T_F32 T_FLOAT T_I32 T_INT T_MATH_INT T_STR T_VOID is_float is_int is_numeric mk_type prune structs tkind type_eq types)
+from p"type_ops.dewy" import (dt int_policy mk_array mk_union policy_int)
 from p"units.jo" import (is_quantity quantity_base quantity_internal quantity_left_literal quantity_right_literal quantity_scales quantity_tags quantity_unary_literal quantity_units)
 from p"rational_types.dewy" import (bundled_rational_type)
 from p"util.jo" import (files intern name_of pos_file pos_in_lib)
@@ -1246,6 +1246,29 @@ quantity_shown_number=(x:UnitWord):>int64=>$unsafe {
     set_list(c [number bc_int(u.num pos) bc_int(u.den pos) offset])
     check_expr(c 0);
     last_checked
+}
+# Target element type and upload category for gpu(xs) / __gpu_from(m) on a physical quantity:
+#   1: float32 * Dim (direct), 2: float64/rational * Dim -> float32 * Dim,
+#   3: small/wrapping int * Dim -> __GpuInt * Dim, 4: wide signed int * Dim, 5: wide unsigned int * Dim.
+quantity_gpu_upload_spec=(et0:UnitWord pos:UnitWord):>array<int64>=>$unsafe {
+    let t=prune(et0)
+    if not is_quantity(t) {return [0 0]}
+    let dim=quantity_dimension(t)
+    let tag=quantity_tag(t)
+    let base=prune(quantity_base(t))
+    if base =? T_F32 {return [1 t]}
+    if is_float(base) or bundled_rational_type(base) {return [2 mk_quantity(T_F32 dim pos tag)]}
+    let gpu_int=mk_quantity(policy_int(T_I32 1 pos) dim pos tag)
+    if base =? T_MATH_INT {return [4 gpu_int]}
+    if is_int(base) {
+        let pol=int_policy(base)
+        let bits=UnitWord(types.ptr[base].bits)
+        let signed=types.ptr[base].sign
+        if pol =? 1 or bits <? 32 or (bits =? 32 and signed) {return [3 gpu_int]}
+        if signed {return [4 gpu_int]}
+        return [5 gpu_int]
+    }
+    [0 0]
 }
 quantity_array=(items:array<int64> elem:UnitWord pos:UnitWord):>int64=>{
     let a=mk('array' pos)

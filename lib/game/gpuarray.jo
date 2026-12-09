@@ -189,9 +189,16 @@ __gpu_upload_nd[T] = (xs: T[], shape: int[]) -> GpuArray[T]:
     __gpu_upload(xs, shape)
 
 # (shape: at most 4 nonnegative dimensions, xs.len() values)
-__gpu_upload[T] = (xs: T[], shape: int[]) -> GpuArray[T]:
+__gpu_upload[T] = (xs: T[], shape: int[]) -> GpuArray[T]: __gpu_upload_q(xs, shape, __gpu_is_int(xs))
+
+__gpu_upload_nd_q[T] = (xs: T[], shape: int[], int_: bool) -> GpuArray[T]:
+    if shape.len() > 4: panic("GPU arrays have at most 4 dimensions (this one has shape {__shape_str(shape)})")
+    if __nd_storage_valid(shape, xs.len()) == 0: panic("array data does not match its shape")
+    __gpu_upload_q(xs, shape, int_)
+
+__gpu_upload_q[T] = (xs: T[], shape: int[], int_: bool) -> GpuArray[T]:
     if not gpu_available(): return GpuArray(n = xs.len(), host = xs, token = fill(u8(0), 1), shape = shape)
-    g = __gpu_alloc_n(xs, shape, xs.len())
+    g = __gpu_alloc_n_q(xs, shape, xs.len(), int_)
     when TARGET != "wasm":
         if __gpu_vk:
             if xs.len() > 0: __vg_copy_to_buffer(__gvk[g.tex].buffer, 0, data(xs) as *u8, xs.len() * 4)
@@ -200,9 +207,14 @@ __gpu_upload[T] = (xs: T[], shape: int[]) -> GpuArray[T]:
     buf = xs
     buf.resize(g.w * g.h * 4)
     _glBindTexture(_GL_TEXTURE_2D, u32(g.tex))
-    if __gpu_is_int(xs): _gl_tex_sub_image(0, 0, g.w, g.h, __GL_RGBA_INTEGER, __GL_INT, data(buf) as *u8, buf.len() * 4)
+    if int_: _gl_tex_sub_image(0, 0, g.w, g.h, __GL_RGBA_INTEGER, __GL_INT, data(buf) as *u8, buf.len() * 4)
     else: _gl_tex_sub_image(0, 0, g.w, g.h, _GL_RGBA, _GL_FLOAT, data(buf) as *u8, buf.len() * 4)
     g
+
+__gpu_tex_is_int = (tex: int) -> bool:
+    loop t in __gpu_live:
+        if t.tex == tex: return t.int_
+    false
 
 __gpu_upload_nd_b = (xs: bool[], shape: int[]) -> GpuArray[bool]:
     if shape.len() > 4: panic("GPU arrays have at most 4 dimensions (this one has shape {__shape_str(shape)})")
@@ -259,7 +271,7 @@ __gpu_values[T] = (g: GpuArray[T]) -> T[]:
     out.resize(g.w * g.h * 4)
     _glBindFramebuffer(_GL_FRAMEBUFFER, u32(__gpu_fbo))
     _glFramebufferTexture2D(_GL_FRAMEBUFFER, _GL_COLOR_ATTACHMENT0, _GL_TEXTURE_2D, u32(g.tex), 0)
-    if __gpu_is_int(out): _gl_read_pixels_i32(0, 0, g.w, g.h, data(out) as *u8)
+    if __gpu_tex_is_int(g.tex): _gl_read_pixels_i32(0, 0, g.w, g.h, data(out) as *u8)
     else: _gl_read_pixels_f32(0, 0, g.w, g.h, data(out) as *u8)
     __gpu_restore()
     out.truncate(g.n)
@@ -696,7 +708,9 @@ __gpu_unused = (token: u8[]) -> bool: (token as *int)[0] == 1
 __gpu_alloc[T] = (xs: T[], shape: int[]) -> GpuArray[T]: __gpu_alloc_n(xs, shape, __nd_size(shape))
 
 # (n: the count of shape's values)
-__gpu_alloc_n[T] = (xs: T[], shape: int[], n: int) -> GpuArray[T]:
+__gpu_alloc_n[T] = (xs: T[], shape: int[], n: int) -> GpuArray[T]: __gpu_alloc_n_q(xs, shape, n, __gpu_is_int(xs))
+
+__gpu_alloc_n_q[T] = (xs: T[], shape: int[], n: int, int_: bool) -> GpuArray[T]:
     texels = max((n + 3) / 4, 1)
     w = min(texels, __gpu_maxw)
     h = (texels + w - 1) / w
@@ -705,7 +719,6 @@ __gpu_alloc_n[T] = (xs: T[], shape: int[], n: int) -> GpuArray[T]:
         w = max(n, 1)
         h = 1
     if h > __gpu_maxw: __environment_failure("a GPU array of {n} values does not fit in a texture (at most {__gpu_maxw * __gpu_maxw * 4} here)")
-    int_ = __gpu_is_int(xs)
     token = fill(u8(0), 1)
     tex = 0
     keep: __GpuTex[]
@@ -789,6 +802,14 @@ __gpu_run_i = (src: str, ins: __GpuIn[], fs: f32[], ints: i32[], shape: int[]) -
     out
 __gpu_run_b = (src: str, ins: __GpuIn[], fs: f32[], ints: i32[], shape: int[]) -> GpuArray[bool]:
     out = __gpu_alloc_n([] as bool[], shape, __nd_count(shape))
+    __gpu_run(src, ins, fs, ints, out.tex, out.w, out.h, out.shape)
+    out
+__gpu_run_qf[T] = (src: str, ins: __GpuIn[], fs: f32[], ints: i32[], shape: int[]) -> GpuArray[T]:
+    out = __gpu_alloc_n_q([] as T[], shape, __nd_count(shape), false)
+    __gpu_run(src, ins, fs, ints, out.tex, out.w, out.h, out.shape)
+    out
+__gpu_run_qi[T] = (src: str, ins: __GpuIn[], fs: f32[], ints: i32[], shape: int[]) -> GpuArray[T]:
+    out = __gpu_alloc_n_q([] as T[], shape, __nd_count(shape), true)
     __gpu_run(src, ins, fs, ints, out.tex, out.w, out.h, out.shape)
     out
 
@@ -1098,3 +1119,78 @@ __nd_mask_set = (g: mut GpuArray[bool], mask: GpuArray[bool], values: bool[]):
     if k != values.len(): panic("{values.len()} values for the {k} elements in the mask")
     g = __gpu_upload_b(vals, g.shape)
 __gpu_compact_int_nd[T] = (m: T[,]) -> GpuArray[__GpuInt]: __gpu_upload_nd(__gpu_words_signed(m.data), m.shape)
+
+# ---------------- physical quantity GPU arrays ----------------
+__gpu_qty_words_signed[T, U] = (xs: T[]) -> U[]:
+    out: U[]
+    out.reserve(xs.len())
+    loop i in 0.. and x in xs:
+        y = x as U
+        if (y as T) != x: __gpu_word_panic(i, "{x}")
+        out.push(y)
+    out
+__gpu_qty_words_unsigned[T, U] = (xs: T[]) -> U[]:
+    out: U[]
+    out.reserve(xs.len())
+    loop i in 0.. and x in xs:
+        y = x as U
+        out.push(y)
+        if (data(out) as *i32)[i] < 0 or (y as T) != x: __gpu_word_panic(i, "{x}")
+    out
+
+__gpu_qty_f32[T] = (xs: T[]) -> GpuArray[T]: __gpu_upload_q(xs, [xs.len()], false)
+__gpu_qty_f32_nd[T] = (m: T[,]) -> GpuArray[T]: __gpu_upload_nd_q(m.data, m.shape, false)
+__gpu_qty_f64[T, U] = (xs: T[]) -> GpuArray[U]: __gpu_upload_q([loop x in xs: x as U], [xs.len()], false)
+__gpu_qty_f64_nd[T, U] = (m: T[,]) -> GpuArray[U]: __gpu_upload_nd_q([loop x in m.data: x as U], m.shape, false)
+__gpu_qty_i32[T, U] = (xs: T[]) -> GpuArray[U]: __gpu_upload_q([loop x in xs: x as U], [xs.len()], true)
+__gpu_qty_i32_nd[T, U] = (m: T[,]) -> GpuArray[U]: __gpu_upload_nd_q([loop x in m.data: x as U], m.shape, true)
+__gpu_qty_signed[T, U] = (xs: T[]) -> GpuArray[U]: __gpu_upload_q(__gpu_qty_words_signed[T, U](xs), [xs.len()], true)
+__gpu_qty_signed_nd[T, U] = (m: T[,]) -> GpuArray[U]: __gpu_upload_nd_q(__gpu_qty_words_signed[T, U](m.data), m.shape, true)
+__gpu_qty_unsigned[T, U] = (xs: T[]) -> GpuArray[U]: __gpu_upload_q(__gpu_qty_words_unsigned[T, U](xs), [xs.len()], true)
+__gpu_qty_unsigned_nd[T, U] = (m: T[,]) -> GpuArray[U]: __gpu_upload_nd_q(__gpu_qty_words_unsigned[T, U](m.data), m.shape, true)
+
+sum[T] = (g: GpuArray[T]): sum(cpu(g))
+mean[T] = (g: GpuArray[T]): mean(cpu(g))
+min[T] = (g: GpuArray[T]) -> T: min(cpu(g))
+max[T] = (g: GpuArray[T]) -> T: max(cpu(g))
+sum[T] = (g: GpuArray[T], axis: int) -> GpuArray[T]:
+    m = __nd_reduce(cpu(g), axis, 0)
+    __gpu_upload_nd_q(m.data, m.shape, __gpu_tex_is_int(g.tex))
+min[T] = (g: GpuArray[T], axis: int) -> GpuArray[T]:
+    m = __nd_reduce(cpu(g), axis, 1)
+    __gpu_upload_nd_q(m.data, m.shape, __gpu_tex_is_int(g.tex))
+max[T] = (g: GpuArray[T], axis: int) -> GpuArray[T]:
+    m = __nd_reduce(cpu(g), axis, 2)
+    __gpu_upload_nd_q(m.data, m.shape, __gpu_tex_is_int(g.tex))
+__gpu_qty_cumsum[T] = (g: GpuArray[T]) -> GpuArray[T]:
+    if g.shape.len() != 1: panic("cumsum expects a 1-D array, got shape {__shape_str(g.shape)}")
+    __gpu_upload_q(__qty_cumsum(__gpu_values(g)), g.shape, __gpu_tex_is_int(g.tex))
+__nd_mask_pick[T] = (g: GpuArray[T], mask: GpuArray[bool]) -> GpuArray[T]:
+    if g.shape != mask.shape: panic("mask shape {__nd_mask_shape_text(mask.shape)} does not match array shape {__nd_mask_shape_text(g.shape)}")
+    vals = __gpu_values(g)
+    ms = __gpu_values_b(mask)
+    out: T[]
+    loop i in [0..vals.len()):
+        if ms[i]: out.push(vals[i])
+    __gpu_upload_q(out, [out.len()], __gpu_tex_is_int(g.tex))
+__nd_mask_set[T] = (g: mut GpuArray[T], mask: GpuArray[bool], value: T):
+    if g.shape != mask.shape: panic("mask shape {__nd_mask_shape_text(mask.shape)} does not match array shape {__nd_mask_shape_text(g.shape)}")
+    vals = __gpu_values(g)
+    ms = __gpu_values_b(mask)
+    loop i in [0..vals.len()):
+        if ms[i]: vals[i] = value
+    g = __gpu_upload_q(vals, g.shape, __gpu_tex_is_int(g.tex))
+__nd_mask_set[T] = (g: mut GpuArray[T], mask: GpuArray[bool], values: GpuArray[T]):
+    __nd_mask_set(g, mask, __gpu_values(values))
+__nd_mask_set[T] = (g: mut GpuArray[T], mask: GpuArray[bool], values: T[]):
+    if g.shape != mask.shape: panic("mask shape {__nd_mask_shape_text(mask.shape)} does not match array shape {__nd_mask_shape_text(g.shape)}")
+    vals = __gpu_values(g)
+    ms = __gpu_values_b(mask)
+    k = 0
+    loop i in [0..vals.len()):
+        if ms[i]:
+            if k >= values.len(): panic("{values.len()} values for more elements than that in the mask")
+            vals[i] = values[k]
+            k += 1
+    if k != values.len(): panic("{values.len()} values for the {k} elements in the mask")
+    g = __gpu_upload_q(vals, g.shape, __gpu_tex_is_int(g.tex))

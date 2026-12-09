@@ -25,13 +25,21 @@ from p"gpu_type_checks.dewy" import (typed_array)
 from p"refine_metadata.dewy" import (representation_type)
 from p"type_ops.dewy" import (dt mk_array policy_int)
 from p"types.jo" import (T_BOOL T_F32 T_FLOAT T_I32 T_MATH_INT is_float is_int is_numeric prune struct_targ telem tkind types)
-from p"unit_ops.dewy" import (quantity_literal_syntax)
+from p"unit_ops.dewy" import (mk_quantity quantity_dimension quantity_literal_syntax quantity_tag)
+from p"units.jo" import (quantity_base)
 from p"util.jo" import (intern name_of)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"node_store.dewy" import (node_aux2 node_op node_sval node_with_aux2 node_with_op node_with_sval)
 from p"checker_state.dewy" import (iu_note_source)
 
 DottedWord:type=int64<overflow='wrap'>
+dotted_cast=(a:DottedWord t:DottedWord bits:bool pos:DottedWord):>int64=>$unsafe {
+    let c=mk('cast' pos)
+    nodes.ptr[c].a=int32(a)
+    nodes.ptr[c].b=int32(type_node_of(t pos))
+    if bits {nodes.ptr[c].op_ext=node_with_aux2(nodes.ptr[c].op_ext 1)}
+    c
+}
 # (`m[0 [..]] =? [1 2]`: a 1-D selection against a literal of its elements; `m * [1.0 0.0]`:
 # a matrix times a column vector written out, in the matrix's elements)
 binary_nd_hint=(n:DottedWord ta:DottedWord h:DottedWord):>int64=>$unsafe {
@@ -634,7 +642,12 @@ check_dotted=(n:int64 expected:int64):>int64=>$unsafe {
             if ranks[k] =? 3 {
                 let gt=prune(ntype(d0_leaf(stmts k)))
                 let ge=prune(struct_targ(DottedWord(types.ptr[gt].st) 0))
-                if types.ptr[ge].kind =? 'bool_' {
+                if types.ptr[ge].kind =? 'quantity' {
+                    let gb=prune(quantity_base(ge))
+                    et=ge
+                    if is_int(gb) {desc="{desc}i"} else {desc="{desc}t"}
+                }
+                else if types.ptr[ge].kind =? 'bool_' {
                     et=T_BOOL
                     desc="{desc}b"
                 }
@@ -650,7 +663,24 @@ check_dotted=(n:int64 expected:int64):>int64=>$unsafe {
             else if ranks[k] =? 0 {
                 let lf_k=d0_leaf(stmts k)
                 let lt=prune(ntype(lf_k))
-                if types.ptr[lt].kind =? 'bool_' {
+                if types.ptr[lt].kind =? 'quantity' {
+                    let lb=prune(quantity_base(lt))
+                    let dim=quantity_dimension(lt)
+                    let tag=quantity_tag(lt)
+                    if is_int(lb) or lb =? T_MATH_INT {
+                        let wi=policy_int(T_I32 1 pos)
+                        et=mk_quantity(wi dim pos tag)
+                        desc="{desc}n"
+                        let raw=dotted_cast(dotted_cast(bc_ident("{pre}d{k}" pos) et false pos) wi true pos)
+                        iscal.push(bc_call("i32" [raw] pos))
+                    }
+                    else {
+                        et=mk_quantity(T_F32 dim pos tag)
+                        desc="{desc}s"
+                        fscal.push(dotted_cast(dotted_cast(bc_ident("{pre}d{k}" pos) et false pos) T_F32 true pos))
+                    }
+                }
+                else if types.ptr[lt].kind =? 'bool_' {
                     et=T_BOOL
                     desc="{desc}k"
                     iscal.push(bc_call("__gpu_b2i" [bc_ident("{pre}d{k}" pos)] pos))
@@ -694,11 +724,24 @@ check_dotted=(n:int64 expected:int64):>int64=>$unsafe {
         let lt=prune(check_expr(lam 0))
         lam=last_checked
         let rt=prune(DottedWord(types.ptr[lt].elem))
-        if not is_int(rt) and not is_float(rt) and types.ptr[rt].kind not=? 'bool_' {
+        let rt_q=types.ptr[rt].kind =? 'quantity'
+        let rbase=if rt_q {prune(quantity_base(rt))} else {rt}
+        if not is_int(rbase) and not is_float(rbase) and types.ptr[rbase].kind not=? 'bool_' {
             fatal(pos "GPU array expressions must return a fixed-width integer, float or bool, found {dt(rt)}; use CPU arrays for exact rationals and managed values")
         }
         let runf="__gpu_run_f"
-        if types.ptr[rt].kind =? 'bool_' {runf="__gpu_run_b"}
+        let run_targ:DottedWord=0
+        if rt_q {
+            if is_int(rbase) {
+                runf="__gpu_run_qi"
+                run_targ=mk_quantity(policy_int(T_I32 1 pos) quantity_dimension(rt) pos quantity_tag(rt))
+            }
+            else {
+                runf="__gpu_run_qf"
+                run_targ=if rbase =? T_F32 {rt} else {mk_quantity(T_F32 quantity_dimension(rt) pos quantity_tag(rt))}
+            }
+        }
+        else if types.ptr[rt].kind =? 'bool_' {runf="__gpu_run_b"}
         else if is_int(rt) {runf="__gpu_run_i"}
         let ds=mk('str_lit' pos)
         nodes.ptr[ds].op_ext=node_with_sval(nodes.ptr[ds].op_ext (int32(intern(desc))))
@@ -712,7 +755,17 @@ check_dotted=(n:int64 expected:int64):>int64=>$unsafe {
         }
         set_list(gs gshapes)
         stmts.push(bc_let("{pre}gsh" bc_call("__bcast_shape" [gs] pos) pos))
-        let run=bc_call(runf [bc_call("__gpu_kernel" [lam ds] pos) ga typed_array(fscal T_F32 pos) typed_array(iscal T_I32 pos) bc_ident("{pre}gsh" pos)] pos)
+        let run_args=[bc_call("__gpu_kernel" [lam ds] pos) ga typed_array(fscal T_F32 pos) typed_array(iscal T_I32 pos) bc_ident("{pre}gsh" pos)]
+        let run:DottedWord=0
+        if run_targ not=? 0 {
+            let ta=mk('typeapply' pos)
+            nodes.ptr[ta].a=int32(bc_ident(runf pos))
+            set_list(ta [type_node_of(run_targ pos)])
+            run=mk('call' pos)
+            nodes.ptr[run].a=int32(ta)
+            set_list(run run_args)
+        }
+        else {run=bc_call(runf run_args pos)}
         let hkinds:array<int64>=[]
         loop k in [0..leaves.length) {
             if ranks[k] =? 3 {hkinds.push(2)} else {hkinds.push(0)}

@@ -23,7 +23,7 @@ from p"checks_value_hooks.dewy" import (call_value_dispatch value_dispatched)
 from p"default_arguments.dewy" import (default_arg default_uses_params)
 from p"call_wait_inference.dewy" import (expected_binds)
 from p"partial_checks.dewy" import (finish_partial)
-from p"checks_thin_expr.dewy" import (call_warn_unsettled has_hole nd_elem subst_partial param_in_union)
+from p"checks_thin_expr.dewy" import (call_warn_unsettled has_hole is_gpu_array nd_elem subst_partial param_in_union)
 from p"checks_call_errors.dewy" import (call_type_arity call_rejection_text call_no_candidate call_resolve_error call_explicit_row_error call_ide_ref call_capture_block)
 from p"member_replay.jo" import (member_record)
 from p"member_admit.dewy" import (member_candidates)
@@ -56,6 +56,7 @@ from p"effect_contracts.dewy" import (callable_base mk_callable_contract callabl
 from p"checks_thin.dewy" import (resolve_type)
 from p"expr_error_context.dewy" import remember_sort_key
 from p"numeric_library_types.dewy" import (is_nd is_packed_nd packed_nd_pack)
+from p"unit_ops.dewy" import (quantity_gpu_upload_spec)
 # O(candidates * arguments), with candidate-local binding arrays.
 # Services may re-enter checking or grow arenas; retain indices, never elements.
 CRWord:type=int64<overflow='wrap'>
@@ -1158,14 +1159,43 @@ rfc_finish_rare=(n:CRWord f:CRWord decl:CRWord closure:CRWord partial:bool captu
 
 rfc_collect_no_cand=(n:CRWord name:CRWord decls:array<int64> args:array<int64> expected:CRWord ufcs:bool targs_here:array<int64> positional:bool):>CRWord=>$unsafe {
     let n_args=CRWord(args.length)
-    if n_args =? 1 and targs_here.length =? 0 and positional and name_of(name) =? "gpu" {
+    let call_nm=if n_args =? 1 and targs_here.length =? 0 and positional {name_of(name)} else {""}
+    if call_nm =? "cumsum" or call_nm =? "diff" {
         let a0=CRWord(args.ptr[0])
+        if a0 >? 0 and nodes.ptr[a0].type >? 0 {
+            let at0=representation_type(ntype(a0))
+            let atk=types.ptr[at0].kind
+            let gpu_arg=call_nm =? "cumsum" and is_gpu_array(at0)
+            let et0:CRWord=if gpu_arg {prune(nd_elem(at0))} else if atk =? 'array' or atk =? 'fixed' {prune(CRWord(types.ptr[at0].elem))} else {0}
+            if et0 >? 0 and types.ptr[et0].kind =? 'quantity' {
+                let helper_name=intern(if gpu_arg {"__gpu_qty_cumsum"} else if call_nm =? "cumsum" {"__qty_cumsum"} else {"__qty_diff"})
+                let hdecls:array<int64>=[]
+                loop d in decls {
+                    let gm=CRWord(node_mod(nodes.ptr[d].op_ext))
+                    if gm >=? 0 {
+                        collect_module(gm helper_name @hdecls)
+                        if hdecls.length >? 0 {break}
+                    }
+                }
+                if hdecls.length >? 0 {
+                    call_targs=[et0]
+                    return resolve_fn_call(n helper_name hdecls args expected 0 ufcs)
+                }
+            }
+        }
+    }
+    if call_nm =? "gpu" or call_nm =? "__gpu_from" {
+        let a0=CRWord(args.ptr[0])
+        if a0 >? 0 and nodes.ptr[a0].type =? 0 and call_nm =? "gpu" and nodes.ptr[a0].kind =? 'array' {
+            check_expr(a0 0);
+            add_flag(a0 NF_CHECKED)
+        }
         if a0 >? 0 and nodes.ptr[a0].type >? 0 {
             let at0=representation_type(ntype(a0))
             let atk=types.ptr[at0].kind
             let nd_arg=is_nd(at0)
             let et0:CRWord=if nd_arg {prune(nd_elem(at0))} else if atk =? 'array' or atk =? 'fixed' {prune(CRWord(types.ptr[at0].elem))} else {0}
-            if et0 >? 0 and types.ptr[et0].kind =? 'refined' and types.ptr[et0].bits >? 0 and is_int(representation_type(et0)) {
+            if call_nm =? "gpu" and et0 >? 0 and types.ptr[et0].kind =? 'refined' and types.ptr[et0].bits >? 0 and is_int(representation_type(et0)) {
                 let helper_name=intern(if nd_arg {"__gpu_compact_int_nd"} else {"__gpu_compact_int"})
                 let hdecls:array<int64>=[]
                 loop d in decls {
@@ -1178,6 +1208,27 @@ rfc_collect_no_cand=(n:CRWord name:CRWord decls:array<int64> args:array<int64> e
                 if hdecls.length >? 0 {
                     call_targs=[et0]
                     return resolve_fn_call(n helper_name hdecls args expected 0 ufcs)
+                }
+            }
+            if et0 >? 0 and types.ptr[et0].kind =? 'quantity' {
+                let spec=quantity_gpu_upload_spec(et0 nodes.ptr[n].pos)
+                let kind=spec[0]
+                if kind >? 0 {
+                    let dst=spec[1]
+                    let hbase=if kind =? 1 {"__gpu_qty_f32"} else if kind =? 2 {"__gpu_qty_f64"} else if kind =? 3 or call_nm =? "__gpu_from" {"__gpu_qty_i32"} else if kind =? 4 {"__gpu_qty_signed"} else {"__gpu_qty_unsigned"}
+                    let helper_name=intern(if nd_arg {"{hbase}_nd"} else {hbase})
+                    let hdecls:array<int64>=[]
+                    loop d in decls {
+                        let gm=CRWord(node_mod(nodes.ptr[d].op_ext))
+                        if gm >=? 0 {
+                            collect_module(gm helper_name @hdecls)
+                            if hdecls.length >? 0 {break}
+                        }
+                    }
+                    if hdecls.length >? 0 {
+                        call_targs=if kind =? 1 {[et0]} else {[et0 dst]}
+                        return resolve_fn_call(n helper_name hdecls args expected 0 ufcs)
+                    }
                 }
             }
         }
