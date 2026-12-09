@@ -106,14 +106,18 @@ __task_slot = () -> int:
 __task_canceled = () -> bool:
     c = __task_context()
     if c == null: return __atomic_add(&__task_root_interrupted, 0) != 0
-    if c.shield != 0: return c.grace != 0 and time_ns() >= c.grace
-    __task_scope_canceled(__task_context().scope)
+    if c.shield != 0:
+        if c.grace == 0:
+            c.grace = max(time_ns() + 100000000, 1)
+            return false
+        return time_ns() >= c.grace
+    __task_scope_canceled(c.scope)
 
-# Cleanup runs shielded, with a 100 ms grace deadline.
+# Cleanup runs shielded, with a 100 ms grace deadline seeded lazily on first cancellation check.
 __task_shield_enter = () -> void:
     c = __task_context()
     if c == null: return
-    if c.shield == 0: c.grace = time_ns() + 100000000
+    if c.shield == 0: c.grace = 0
     c.shield += 1
 
 __task_shield_leave = () -> void:

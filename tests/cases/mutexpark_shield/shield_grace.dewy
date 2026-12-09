@@ -1,0 +1,115 @@
+# modes: native native-release
+# Lazy cancellation shield: drop hooks and defer cleanups during cancellation run
+# shielded and complete work within the 100 ms grace window (including nested drops),
+# while cleanup that exceeds the 100 ms grace deadline is canceled on time.
+$runtime_checks
+
+Stop:type = type of error
+
+let drop_hits:int64<overflow='wrap'> = 0
+
+DropHook:type = type of [
+    n:int64<overflow='wrap'>
+    $__drop__ = ():>void => {
+        drop_hits += n
+    }
+]
+
+ShortResult:type = [
+    sleep_ok:bool
+    drop_ran:bool
+]
+
+LongResult:type = [
+    first_ok:bool
+    second_canceled:bool
+    grace_ms_ok:bool
+]
+
+bump_lock = (m:Mutex<int64> delta:int64):>void => {
+    let h = @(m.lock())
+    h += delta
+}
+
+run_drop_hook = (n:int64<overflow='wrap'>):>void => {
+    let _inner = DropHook[n]
+}
+
+drop_worker = (ready:Channel<bool>):>int64 | Canceled | Unsent<bool> => {
+    let _hook = DropHook[int64<overflow='wrap'>(1)]
+    ready.send(true) or_throw
+    sleep(5s) or_throw
+    0
+}
+
+short_worker = (ready:Channel<bool> out:Mutex<ShortResult> held_lock:Mutex<int64>):>int64 | Canceled | Unsent<bool> => {
+    defer {
+        # Cancelable sleep inside shielded cleanup must complete within 100 ms grace.
+        let slept = sleep(5ms)
+        let ok = not (slept is? Canceled)
+        # Nested drops (DropHook.$__drop__ and Mutex.__Held.$__drop__) inside shield.
+        run_drop_hook(int64<overflow='wrap'>(2))
+        bump_lock(held_lock 1)
+        let r = @(out.lock())
+        r.sleep_ok = ok
+        r.drop_ran = true
+    }
+    ready.send(true) or_throw
+    sleep(5s) or_throw
+    0
+}
+
+long_worker = (ready:Channel<bool> out:Mutex<LongResult> held_lock:Mutex<int64>):>int64 | Canceled | Unsent<bool> => {
+    defer {
+        let t0 = monotonic
+        # First cancelable check lazily seeds the 100 ms grace deadline and succeeds.
+        let first = sleep(5ms)
+        # Nested drops/shields must not reset or extend the outer grace deadline.
+        run_drop_hook(int64<overflow='wrap'>(4))
+        bump_lock(held_lock 10)
+        # Second sleep exceeds the 100 ms grace deadline and must return Canceled.
+        let second = sleep(2s)
+        let elapsed = monotonic - t0
+        let r = @(out.lock())
+        r.first_ok = not (first is? Canceled)
+        r.second_canceled = second is? Canceled
+        r.grace_ms_ok = elapsed >=? 60ms and elapsed <? 1500ms
+    }
+    ready.send(true) or_throw
+    sleep(5s) or_throw
+    0
+}
+
+stopper = (ready:Channel<bool>):>int64 | Stop | Canceled | Closed<bool> => {
+    ready.receive or_throw;
+    Stop
+}
+
+main = ():>void => {
+    let d_ready = channel<bool>(1)
+    let d_outcome = concurrent {
+        spawn drop_worker(d_ready)
+        spawn stopper(d_ready)
+    }
+    printl("drop: stop={d_outcome is? Stop} hits={drop_hits}")
+
+    let held_lock = mutex<int64>(0)
+    let s_out = mutex(ShortResult[false false])
+    let s_ready = channel<bool>(1)
+    let s_outcome = concurrent {
+        spawn short_worker(s_ready s_out held_lock)
+        spawn stopper(s_ready)
+    }
+    let sr = @(s_out.lock())
+    printl("short: stop={s_outcome is? Stop} sleep_ok={sr.sleep_ok} drop_ran={sr.drop_ran}")
+
+    let l_out = mutex(LongResult[false false false])
+    let l_ready = channel<bool>(1)
+    let l_outcome = concurrent {
+        spawn long_worker(l_ready l_out held_lock)
+        spawn stopper(l_ready)
+    }
+    let lr = @(l_out.lock())
+    let hl = @(held_lock.lock())
+    printl("long: stop={l_outcome is? Stop} first_ok={lr.first_ok} second_canceled={lr.second_canceled} grace_ok={lr.grace_ms_ok} held={hl} drops={drop_hits}")
+}
