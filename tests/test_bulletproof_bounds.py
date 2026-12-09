@@ -30,7 +30,7 @@ main=():>void=>{f(1);}
     assert result.returncode != 0
     assert "cannot prove `count + step` fits in int64: it could be outside int64's range" in result.stderr, result.stderr
     assert 'help: check it first (`if int64.min <=? (count + step) and (count + step) <=? int64.max …`)' in result.stderr, result.stderr
-    assert "help: or keep it an `int`, or use `int64<overflow='wrap'>`" in result.stderr, result.stderr
+    assert "help: or keep it an `int` (and the result of `f` too), or use `int64<overflow='wrap'>`" in result.stderr, result.stderr
     assert '$runtime_assert' not in result.stderr, result.stderr
 
 

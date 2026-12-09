@@ -2177,7 +2177,7 @@ wit_refinement=(n:WitWord t:WitWord atom:RefAtom self:WitWord a:WitWord b:WitWor
                 else {"v >=? {v_lo}"}
             repair="bind it first (`let v = {shown}`), then check `if {v_check} …` and convert `v`"
         }
-        wit_unknown(n b_self wit_fit_claim(shown ref_narrowing[n] upper not upper) contract (if repair not=? "" {""} else {relation}) repair=repair bare=true also=wit_fit_repair(ref_narrowing[n]))
+        wit_unknown(n b_self wit_fit_claim(shown ref_narrowing[n] upper not upper) contract (if repair not=? "" {""} else {relation}) repair=repair bare=true also=wit_fit_repair(n ref_narrowing[n]))
         return
     }
     # (an argument's contract names the call that needs it: `g(x)`)
@@ -2199,11 +2199,68 @@ wit_fit_claim=(shown:string to0:WitWord upper:bool lower:bool):>string=>$unsafe 
     if shown =? "" or shown =? "the value" {return "the value fits in {name}: it could be {could}"}
     "`{shown}` fits in {name}: it could be {could}"
 }
+# Whether expression e's value is n's or one of the locals', through arithmetic. (error path only)
+wit_carries=(e:WitWord n:WitWord locals_:array<int64>):>bool=>$unsafe {
+    if e <=? 0 {return false}
+    if e =? n {return true}
+    let k=nodes.ptr[e].kind
+    if k =? 'ident' {return nodes.ptr[e].aux =? int32(1) and locals_.contains(WitWord(nodes.ptr[e].sym))}
+    if k =? 'conv' or k =? 'narrow' or k =? 'unwrap' or k =? 'unary' or k =? 'exprstmt' or k =? 'return_' {return wit_carries(WitWord(nodes.ptr[e].a) n locals_)}
+    if k =? 'binary' {return is_int(prune(ntype(e))) and (wit_carries(WitWord(nodes.ptr[e].a) n locals_) or wit_carries(WitWord(nodes.ptr[e].b) n locals_))}
+    if k =? 'if_' {return wit_carries(WitWord(nodes.ptr[e].b) n locals_) or wit_carries(WitWord(nodes.ptr[e].c) n locals_)}
+    if k =? 'block' and nkids(e) >? 0 {return wit_carries(kid(e nkids(e) - 1) n locals_)}
+    false
+}
+# Where the function returning the value that conversion n makes says a fixed-width integer,
+# keeping an `int` takes its result type too: that help, else "". O(body). (error path only)
+wit_int_result=(n:WitWord):>string=>$unsafe {
+    if fact_owner <=? 0 or fact_owner >=? fns.length {return ""}
+    let f:WitWord=fact_owner
+    let ret=representation_type(WitWord(fns.ptr[f].ret))
+    let d=WitWord(fns.ptr[f].decl)
+    if d <=? 0 or prune(ret) =? T_MATH_INT or not is_int(prune(ret)) {return ""}
+    let stores:array<[int64 int64]>=[]
+    let results=[WitWord(fns.ptr[f].body)]
+    let work=[WitWord(fns.ptr[f].body)]
+    loop work.length >? 0 {
+        let e=work.pop()
+        if e <=? 0 {continue}
+        let k=nodes.ptr[e].kind
+        if k =? 'lambda' {continue}
+        if k =? 'return_' {results.push(WitWord(nodes.ptr[e].a))}
+        else if k =? 'vardecl' and nodes.ptr[e].sym >? 0 and nodes.ptr[e].b >? 0 {stores.push([WitWord(nodes.ptr[e].sym) WitWord(nodes.ptr[e].b)])}
+        else if k =? 'assign' {
+            let target=WitWord(nodes.ptr[e].a)
+            if nodes.ptr[target].kind =? 'ident' and nodes.ptr[target].aux =? int32(1) {stores.push([WitWord(nodes.ptr[target].sym) WitWord(nodes.ptr[e].b)])}
+        }
+        let mask=isolation_children(k)
+        if mask <? 0 {continue}
+        if mask & 1 not=? 0 {work.push(WitWord(nodes.ptr[e].a))}
+        if mask & 2 not=? 0 {work.push(WitWord(nodes.ptr[e].b))}
+        if mask & 4 not=? 0 {work.push(WitWord(nodes.ptr[e].c))}
+        if mask & 16 not=? 0 {
+            loop i in [0..nkids(e)) {work.push(kid(e i))}
+        }
+    }
+    let held:array<int64>=[]
+    loop _ in [0..4) {
+        loop store in stores {
+            if not held.contains(store[0]) and wit_carries(store[1] n held) {held.push(store[0])}
+        }
+    }
+    loop result in results {
+        if wit_carries(result n held) {
+            let name=name_of(WitWord(nodes.ptr[d].name))
+            return if name =? "" {" (and the function's result too)"} else {" (and the result of `{name}` too)"}
+        }
+    }
+    ""
+}
 # The other repairs for such a conversion: keep the wider type, or wrap or
 # saturate on purpose.
-wit_fit_repair=(to0:WitWord):>string=>{
+wit_fit_repair=(n:WitWord to0:WitWord):>string=>{
     let name=dt(representation_type(to0))
-    "keep it an `int`, or convert to `{name}<overflow='wrap'>` or `{name}<overflow='saturate'>` to wrap or saturate it"
+    "keep it an `int`{wit_int_result(n)}, or convert to `{name}<overflow='wrap'>` or `{name}<overflow='saturate'>` to wrap or saturate it"
 }
 # An argument's contract said by the callee's names, `n >? 0`, or "" (and for the library's
 # functions, which may stand for an operator such as an indexed store). (error path only)

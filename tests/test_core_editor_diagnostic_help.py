@@ -57,7 +57,7 @@ def test_help_and_notes_reach_the_editor_on_their_own_lines(client, tmp_path):
     assert 'cannot prove `abs(step)` fits in int64: it overflows when `step` is `int64.min`' in text, found
     lines = [line for message in found for line in message.split('\n')]
     assert 'help: check it first (`if step >? int64.min …`)' in lines, lines
-    assert "help: or keep it an `int`, or use `int64<overflow='wrap'>` or `int64<overflow='saturate'>` to wrap or saturate it" in lines, lines
+    assert "help: or keep it an `int` (and the result of `magnitude` too), or use `int64<overflow='wrap'>` or `int64<overflow='saturate'>` to wrap or saturate it" in lines, lines
     assert 'help: or stop the program when it fails: `$runtime_assert step >? int64.min`' in lines, lines
     assert sum(line.startswith('help: ') for line in lines) >= 3, lines
 

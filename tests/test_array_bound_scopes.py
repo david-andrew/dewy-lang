@@ -32,7 +32,7 @@ main=()=>printl(f([1 2 3]))
                 assert '$runtime_assert' not in result.stderr, result.stderr
             else:
                 assert f'help: check it first (`if ({expression}*16) <=? int64.max …`)' in result.stderr, result.stderr
-            assert "help: or keep it an `int`, or use `int64<overflow='wrap'>`" in result.stderr, result.stderr
+            assert "help: or keep it an `int` (and the result of `f` too), or use `int64<overflow='wrap'>`" in result.stderr, result.stderr
 
 
 def test_runtime_optout_retains_check_after_length_alias(compiler, tmp_path):

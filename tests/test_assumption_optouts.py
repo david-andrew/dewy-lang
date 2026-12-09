@@ -29,7 +29,7 @@ def test_no_assumed_bounds_demand_proof_with_repair(compiler, tmp_path, expressi
     assert strict.returncode != 0, strict.stderr
     assert f'cannot prove `{expression}` fits in int64:' in strict.stderr, strict.stderr
     assert 'help: check it first (' in strict.stderr, strict.stderr
-    assert "help: or keep it an `int`, or use `int64<overflow='wrap'>`" in strict.stderr, strict.stderr
+    assert "help: or keep it an `int` (and the result of `f` too), or use `int64<overflow='wrap'>`" in strict.stderr, strict.stderr
 
 
 def test_local_assert_optout_demand_proof_with_repair(compiler, tmp_path):

@@ -31,7 +31,7 @@ def test_integer_overflow_report_reaches_the_editor(client, tmp_path):
     helps = [line for line in lines if line.startswith('help: ')]
     assert helps == [
         'help: check it first (`if a <? int64.max …`)',
-        "help: or keep it an `int`, or use `int64<overflow='wrap'>` or `int64<overflow='saturate'>` to wrap or saturate it",
+        "help: or keep it an `int` (and the result of `inc` too), or use `int64<overflow='wrap'>` or `int64<overflow='saturate'>` to wrap or saturate it",
         'help: or stop the program when it fails: `$runtime_assert a <? int64.max`',
     ], helps
 

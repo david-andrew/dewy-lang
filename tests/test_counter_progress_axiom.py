@@ -30,7 +30,7 @@ main=()=>printl(f(1))
     assert strict.returncode != 0
     assert f'cannot prove `count + step` fits in {kind}: {want}' in strict.stderr, strict.stderr
     assert 'help: check it first (' in strict.stderr, strict.stderr
-    assert f"help: or keep it an `int`, or use `{kind}<overflow='wrap'>`" in strict.stderr, strict.stderr
+    assert f"help: or keep it an `int` (and the result of `f` too), or use `{kind}<overflow='wrap'>`" in strict.stderr, strict.stderr
 
 
 @pytest.mark.parametrize('kind', ['int32', 'uint32', 'int8'])
@@ -44,7 +44,7 @@ main=()=>printl(f(1))
     assert result.returncode != 0
     assert f'cannot prove `count + step` fits in {kind}: {want}' in result.stderr, result.stderr
     assert 'help: check it first (' in result.stderr, result.stderr
-    assert f"help: or keep it an `int`, or use `{kind}<overflow='wrap'>`" in result.stderr, result.stderr
+    assert f"help: or keep it an `int` (and the result of `f` too), or use `{kind}<overflow='wrap'>`" in result.stderr, result.stderr
 
 
 def test_progress_optout_accepts_real_proof(compiler, tmp_path):
