@@ -1,0 +1,99 @@
+# Dewy's prelude: whole numbers in byte arrays (file formats, network messages), in little- or
+# big-endian order. Every Dewy module sees these unless it declares its own. `size` is the
+# number of bytes, written as a literal 1, 2, 4 or 8 (a `size` that is not one of those has no
+# form here), and the bounds are the caller's obligation, proven where the arguments show them:
+# `get_le` and `get_be` need `0 <=? at` and `at + size <=? b.length`, and `put_le`, `put_be`,
+# `append_le` and `append_be` write at a place inside the array or at its end, growing it to
+# hold the bytes (`0 <=? at <=? b.length`).
+#   header:array<uint8> = []
+#   header.append_le(0x46464952 4)                 # "RIFF"
+#   if buf.length >=? 8 { size = buf.get_le(4 4) } # 4 bytes at offset 4, little-endian
+#   rate = packet.get_be(0 2)
+# get_le and get_be give the bytes as a uint64, get_le_signed and get_be_signed as an int64
+# with their sign.
+
+ByteOrderWord:type=int64<overflow='wrap'>
+
+# (the unchecked readers behind the family below: each form states its own bounds)
+__bytes_le_at=(b:array<uint8> at:int64 size:int64<(>=? 0) (<=? 8)>):>uint64=>$unsafe {
+    let v:uint64<overflow='wrap'> = 0
+    let p=b.ptr + ByteOrderWord(at)
+    loop i in [0..size) {
+        v |= (p[i] as uint64) << (8 * i)
+    }
+    v
+}
+__bytes_be_at=(b:array<uint8> at:int64 size:int64<(>=? 0) (<=? 8)>):>uint64=>$unsafe {
+    let v:uint64<overflow='wrap'> = 0
+    let p=b.ptr + ByteOrderWord(at)
+    loop i in [0..size) {
+        v = (v << 8) | (p[i] as uint64)
+    }
+    v
+}
+# the size bytes of v (its low bytes, two's complement) at b[at..], growing b to hold them
+__bytes_put_at=(@b:array<uint8> at:int64<0 <=? at and at <=? b.length> size:int64<(>=? 0) (<=? 8)> v:int big:bool):>void=>$unsafe {
+    let stop:int=at + size
+    loop b.length <? stop {b.push(0)}
+    let p=b.ptr + ByteOrderWord(at)
+    let w:uint64<overflow='wrap'> = uint64<overflow='wrap'>(v)
+    loop i in [0..size) {
+        let shift:int64 = if big {8 * (size - 1 - i)} else {8 * i}
+        p[i] = uint8<overflow='wrap'>((w >> shift) & 0xFF)
+    }
+}
+# the value of the size-byte two's-complement number whose bytes read as u
+__bytes_sign=(u:uint64 size:int64<(>=? 1) (<=? 8)>):>int64=>{
+    let k:int64 = 64 - 8 * size
+    let high:uint64<overflow='wrap'> = u
+    let s:int64<overflow='wrap'> = int64<overflow='wrap'>(high << k)
+    int64(s >> k)
+}
+
+# the size-byte number at b[at..], least significant byte first
+get_le = ((b:array<uint8> at:int64<0 <=? at and at + 1 <=? b.length> size:int64<(=? 1)>):>uint64=>__bytes_le_at(b at size))
+    & ((b:array<uint8> at:int64<0 <=? at and at + 2 <=? b.length> size:int64<(=? 2)>):>uint64=>__bytes_le_at(b at size))
+    & ((b:array<uint8> at:int64<0 <=? at and at + 4 <=? b.length> size:int64<(=? 4)>):>uint64=>__bytes_le_at(b at size))
+    & ((b:array<uint8> at:int64<0 <=? at and at + 8 <=? b.length> size:int64<(=? 8)>):>uint64=>__bytes_le_at(b at size))
+
+# the size-byte number at b[at..], most significant byte first (network order)
+get_be = ((b:array<uint8> at:int64<0 <=? at and at + 1 <=? b.length> size:int64<(=? 1)>):>uint64=>__bytes_be_at(b at size))
+    & ((b:array<uint8> at:int64<0 <=? at and at + 2 <=? b.length> size:int64<(=? 2)>):>uint64=>__bytes_be_at(b at size))
+    & ((b:array<uint8> at:int64<0 <=? at and at + 4 <=? b.length> size:int64<(=? 4)>):>uint64=>__bytes_be_at(b at size))
+    & ((b:array<uint8> at:int64<0 <=? at and at + 8 <=? b.length> size:int64<(=? 8)>):>uint64=>__bytes_be_at(b at size))
+
+# the same with its sign
+get_le_signed = ((b:array<uint8> at:int64<0 <=? at and at + 1 <=? b.length> size:int64<(=? 1)>):>int64=>__bytes_sign(__bytes_le_at(b at size) size))
+    & ((b:array<uint8> at:int64<0 <=? at and at + 2 <=? b.length> size:int64<(=? 2)>):>int64=>__bytes_sign(__bytes_le_at(b at size) size))
+    & ((b:array<uint8> at:int64<0 <=? at and at + 4 <=? b.length> size:int64<(=? 4)>):>int64=>__bytes_sign(__bytes_le_at(b at size) size))
+    & ((b:array<uint8> at:int64<0 <=? at and at + 8 <=? b.length> size:int64<(=? 8)>):>int64=>__bytes_sign(__bytes_le_at(b at size) size))
+
+# the same with its sign
+get_be_signed = ((b:array<uint8> at:int64<0 <=? at and at + 1 <=? b.length> size:int64<(=? 1)>):>int64=>__bytes_sign(__bytes_be_at(b at size) size))
+    & ((b:array<uint8> at:int64<0 <=? at and at + 2 <=? b.length> size:int64<(=? 2)>):>int64=>__bytes_sign(__bytes_be_at(b at size) size))
+    & ((b:array<uint8> at:int64<0 <=? at and at + 4 <=? b.length> size:int64<(=? 4)>):>int64=>__bytes_sign(__bytes_be_at(b at size) size))
+    & ((b:array<uint8> at:int64<0 <=? at and at + 8 <=? b.length> size:int64<(=? 8)>):>int64=>__bytes_sign(__bytes_be_at(b at size) size))
+
+# v as size bytes at b[at..] (b grows to hold them), least significant byte first
+put_le = ((@b:array<uint8> at:int64<0 <=? at and at <=? b.length> size:int64<(=? 1)> v:int):>void=>__bytes_put_at(@b at size v false))
+    & ((@b:array<uint8> at:int64<0 <=? at and at <=? b.length> size:int64<(=? 2)> v:int):>void=>__bytes_put_at(@b at size v false))
+    & ((@b:array<uint8> at:int64<0 <=? at and at <=? b.length> size:int64<(=? 4)> v:int):>void=>__bytes_put_at(@b at size v false))
+    & ((@b:array<uint8> at:int64<0 <=? at and at <=? b.length> size:int64<(=? 8)> v:int):>void=>__bytes_put_at(@b at size v false))
+
+# v as size bytes at b[at..] (b grows to hold them), most significant byte first
+put_be = ((@b:array<uint8> at:int64<0 <=? at and at <=? b.length> size:int64<(=? 1)> v:int):>void=>__bytes_put_at(@b at size v true))
+    & ((@b:array<uint8> at:int64<0 <=? at and at <=? b.length> size:int64<(=? 2)> v:int):>void=>__bytes_put_at(@b at size v true))
+    & ((@b:array<uint8> at:int64<0 <=? at and at <=? b.length> size:int64<(=? 4)> v:int):>void=>__bytes_put_at(@b at size v true))
+    & ((@b:array<uint8> at:int64<0 <=? at and at <=? b.length> size:int64<(=? 8)> v:int):>void=>__bytes_put_at(@b at size v true))
+
+# v as size bytes at the end of b
+append_le = ((@b:array<uint8> v:int size:int64<(=? 1)>):>void=>__bytes_put_at(@b b.length size v false))
+    & ((@b:array<uint8> v:int size:int64<(=? 2)>):>void=>__bytes_put_at(@b b.length size v false))
+    & ((@b:array<uint8> v:int size:int64<(=? 4)>):>void=>__bytes_put_at(@b b.length size v false))
+    & ((@b:array<uint8> v:int size:int64<(=? 8)>):>void=>__bytes_put_at(@b b.length size v false))
+
+# v as size bytes at the end of b
+append_be = ((@b:array<uint8> v:int size:int64<(=? 1)>):>void=>__bytes_put_at(@b b.length size v true))
+    & ((@b:array<uint8> v:int size:int64<(=? 2)>):>void=>__bytes_put_at(@b b.length size v true))
+    & ((@b:array<uint8> v:int size:int64<(=? 4)>):>void=>__bytes_put_at(@b b.length size v true))
+    & ((@b:array<uint8> v:int size:int64<(=? 8)>):>void=>__bytes_put_at(@b b.length size v true))

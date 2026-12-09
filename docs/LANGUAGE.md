@@ -6432,6 +6432,14 @@ little-endian `uint64`, at any alignment and without `$unsafe`; `read<uint32>` a
 `i + 8 <=? bytes.length` (4, 2): proven (`loop i + 8 <=? b.length {... b.read<uint64>(i) ...}`)
 or checked at run time under `$runtime_checks`.
 
+`b.get_le(at size)` and `b.get_be(at size)` read a whole number of `size` bytes (a literal 1,
+2, 4 or 8) at offset `at` as a `uint64`, least or most significant byte first;
+`get_le_signed` and `get_be_signed` give an `int64` with its sign. The offset is an
+obligation like `read`'s: `0 <=? at` and `at + size <=? b.length`, proven or a compile error.
+`b.put_le(at size v)` and `b.put_be(at size v)` write the low `size` bytes of `v` at `at`
+(`0 <=? at <=? b.length`), growing `b` to hold them, and `b.append_le(v size)` and
+`b.append_be(v size)` write them at the end.
+
 Use `text as array<uint8>` for explicit UTF-8 bytes; binary literals such as `0x"ff00"`
 also produce bytes. Byte literals spell them directly: `b'a'` is the `uint8` 97
 (one byte, escapes allowed: `b'\n'`; a brace is plain, `b'{'`, and `b'\{'` also works) and works as a constant and a
