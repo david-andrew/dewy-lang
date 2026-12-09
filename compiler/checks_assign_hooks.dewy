@@ -23,7 +23,7 @@ from p"checker_tree_queries.dewy" import (place_root)
 from p"checker_block_entries.dewy" import (expand_when)
 from p"checker_body_end.dewy" import (union_has_void value_capable)
 from p"checks_place_updates.dewy" import (dewy_selection_update tuple_slot_write var_type_error)
-from p"checks_thin.dewy" import (check_assign check_stmt oom_written_name unused_value_message)
+from p"checks_thin.dewy" import (check_assign check_stmt discarded_annotated_lambda_hint oom_written_name unused_value_message)
 from p"checker_expr.dewy" import (check_expr)
 from p"checker_sinks.dewy" import (sink_express sink_open sink_root)
 from p"checker_tokens.dewy" import (Tok)
@@ -101,6 +101,8 @@ sink_void_error=(s:int64 t:int64):>void=>$unsafe {
         return
     }
     void_written_error(nodes.ptr[v].pos)
+    let lh=discarded_annotated_lambda_hint(v)
+    if (lh as array<uint8>).length >? 0 {fatal(nodes.ptr[v].pos lh)}
     let rt=prune(AssignHookWord(ctxs[cx].ret))
     let gives=if union_has_void(rt) {"nothing, or the errors it returns"} else {"nothing"}
     let keep=sink_keep_help(t)
@@ -159,6 +161,13 @@ values_shown=(v:int64):>string=>$unsafe {
 # An accumulator for sink i's values: `$packN = []`, declared first in its block at the end.
 # (values of two types expressed in main's body: main gives back none, so the first one
 # expressed is the mistake to name, as sink_close does)
+sink_main_lambda_check=(v:int64):>void=>$unsafe {
+    if cx <? 0 {return}
+    let d=AssignHookWord(fns.ptr[AssignHookWord(ctxs[cx].inst)].decl)
+    if d =? 0 or nodes.ptr[d].kind not=? 'fn_' or name_of(AssignHookWord(nodes.ptr[d].name)) not=? "main" {return}
+    let lh=discarded_annotated_lambda_hint(v)
+    if (lh as array<uint8>).length >? 0 {fatal(nodes.ptr[v].pos lh)}
+}
 sink_main_value=(i:int64 pos:int64):>void=>$unsafe {
     if sinks[i].mode not=? SINK_BODY {return}
     let d=AssignHookWord(fns.ptr[AssignHookWord(ctxs[cx].inst)].decl)

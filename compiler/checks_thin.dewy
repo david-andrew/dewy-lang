@@ -463,7 +463,43 @@ unused_value_message=(pos:ThinWord):>string=>{
     }
     "the value of this expression is not used: end the line with `;` to discard it"
 }
+# A bare `name:Type => rhs` function literal discarded as a statement looks like an annotated
+# binding with `=>` instead of `=`: hint `name:Type = rhs`. O(|line|), error path only.
+discarded_annotated_lambda_hint=(v:ThinWord):>string=>$unsafe {
+    if v <=? 0 or nodes.ptr[v].kind not=? 'lambda' or nkids(v) not=? 1 or nodes.ptr[v].a not=? 0 {return ""}
+    let p=kid(v 0)
+    if nodes.ptr[p].kind not=? 'param' or nodes.ptr[p].name =? 0 or nodes.ptr[p].a =? 0 {return ""}
+    let pos=nodes.ptr[v].pos
+    let f=pos_file(pos)
+    if pos <=? 0 or f <? 0 or f >=? files.length or not files[f].is_dewy {return ""}
+    let src=files[f].src
+    let bytes=src as array<uint8>
+    let off=ThinWord(pos_off(pos))
+    if off <? 0 or off >=? bytes.length or bytes[off] =? b'(' {return ""}
+    let body=ThinWord(nodes.ptr[v].b)
+    if body >? 0 and pos_file(nodes.ptr[body].pos) =? f {
+        let boff=ThinWord(pos_off(nodes.ptr[body].pos))
+        if boff >? off and boff <=? bytes.length {
+            let j=boff
+            loop j >? off and (bytes[j - 1] =? b' ' or bytes[j - 1] =? b'\t' or bytes[j - 1] =? b'\r' or bytes[j - 1] =? b'\n') {j -= 1}
+            if j >=? off + 2 and bytes[j - 1] =? b'>' and bytes[j - 2] =? b'=' {
+                let lhs_end=j - 2
+                loop lhs_end >? off and (bytes[lhs_end - 1] =? b' ' or bytes[lhs_end - 1] =? b'\t') {lhs_end -= 1}
+                if lhs_end >? off and lhs_end - off <=? 80 {
+                    let lhs=__str_slice(src off lhs_end)
+                    let rhs=unused_value_expr_text(nodes.ptr[body].pos)
+                    if (rhs as array<uint8>).length =? 0 {rhs="..."}
+                    return "this builds a function literal and discards it: did you mean `{lhs} = {rhs}`?"
+                }
+            }
+        }
+    }
+    let nm=name_of(ThinWord(nodes.ptr[p].name))
+    "this builds a function literal and discards it: did you mean `{nm}:... = ...`?"
+}
 sink_error2=(v:ThinWord):>void=>$unsafe {
+    let lh=discarded_annotated_lambda_hint(v)
+    if (lh as array<uint8>).length >? 0 {fatal(nodes.ptr[v].pos lh)}
     fatal(nodes.ptr[v].pos unused_value_message(nodes.ptr[v].pos))
 }
 sink_error3=(v:ThinWord):>void=>$unsafe {
