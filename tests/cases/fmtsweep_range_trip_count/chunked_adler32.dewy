@@ -1,0 +1,23 @@
+# Symbolic range span (`chunk_end = min(i + 5552 n)`) bounds fixed-width accumulators across `as T` stores (facts_pushes).
+const ADLER_MOD:uint32 = 65521
+AdlerState:type = [s1:uint32<(<? 65521)> = 1 s2:uint32<(<? 65521)> = 0]
+
+adler32 = (data:array<uint8>):>uint32<overflow='wrap'> => {
+    let st = AdlerState
+    let s1:uint32 = st.s1
+    let s2:uint64 = st.s2
+    let i:int64 = 0
+    loop i <? data.length {
+        let chunk_end = min(i + 5552 data.length)
+        loop j in [i..chunk_end) {
+            s1 = (s1 + data[j]) as uint32
+            s2 = (s2 + s1) as uint64
+        }
+        s1 = (s1 % ADLER_MOD) as uint32
+        s2 = (s2 % ADLER_MOD) as uint64
+        i = chunk_end
+    }
+    return ((s2 as uint32<overflow='wrap'>) << 16) | (s1 as uint32<overflow='wrap'>)
+}
+
+main = () => printl(fmt'08x'(adler32(b"Wikipedia")))

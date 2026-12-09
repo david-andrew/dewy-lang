@@ -660,10 +660,23 @@ fact_range_sums=(n:PushWord s:FactState lo:PushWord hi:PushWord):>array<[int64 F
     if nodes.ptr[it].b =? 0 {return []}
     let x=fact_bound(s lo)
     let y=fact_bound(s hi)
-    if x.wide or y.wide or x.lo =? FACT_MIN or y.hi =? FACT_MAX or not fact_add_fits(y.hi (-x.lo)) {
+    let have=false
+    let count:PushWord=FACT_MAX
+    if not x.wide and not y.wide and x.lo not=? FACT_MIN and y.hi not=? FACT_MAX and fact_add_fits(y.hi (-x.lo)) {
+        count=max(0 y.hi - x.lo)
+        have=true
+    }
+    let span=fact_shortest(s hi lo)
+    if span <? FACT_MAX {
+        let sc=max(0 span)
+        if not have or sc <? count {
+            count=sc
+            have=true
+        }
+    }
+    if not have {
         return fact_counted_sums(n s (-1))
     }
-    let count=max(0 y.hi - x.lo)
     if has_flag(it NF_INCLUSIVE) {
         if count =? FACT_MAX {return fact_counted_sums(n s (-1))}
         count += 1
@@ -891,6 +904,9 @@ fact_counted_sums=(n:PushWord s:FactState count:PushWord induction:PushWord=0 bo
                 if seen.has(l) {bad[l]=true}
                 seen[l]=true
                 let store=PushWord(nodes.ptr[e].b)
+                loop store >? 0 and not exact_has_store(store) and nodes.ptr[store].kind =? 'conv' and (nodes.ptr[store].aux =? int32(int64(CV.refinement)) or nodes.ptr[store].aux =? int32(int64(CV.none_))) {
+                    store=PushWord(nodes.ptr[store].a)
+                }
                 let operation:PushWord=0
                 if exact_has_store(store) {
                     if exact and fact_exact_demand(store) or store <? exact_marks.length and (exact_marks[store] & 32) not=? 0 {
@@ -901,7 +917,7 @@ fact_counted_sums=(n:PushWord s:FactState count:PushWord induction:PushWord=0 bo
                 else if nodes.ptr[store].kind =? 'conv' and nodes.ptr[store].aux =? int32(int64(CV.int_)) and fact_type(ntype(PushWord(nodes.ptr[store].a))) =? T_MATH_INT {
                     # The checked conversion preserves the exact sum on every
                     # path that completes the assignment.
-                    operation=PushWord(nodes.ptr[store].a)
+                    operation=fact_progress_strip(PushWord(nodes.ptr[store].a))
                 }
                 if step_mult =? 1 and operation >? 0 and nodes.ptr[operation].kind =? 'binary' and nodes.ptr[operation].aux =? 0 and (node_op(nodes.ptr[operation].op_ext) =? int32(58) or node_op(nodes.ptr[operation].op_ext) =? int32(59)) and fact_progress_same(a PushWord(nodes.ptr[operation].a)) {
                     stores.push([l operation])
