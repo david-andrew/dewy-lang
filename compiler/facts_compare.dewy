@@ -2008,9 +2008,13 @@ fact_assume=(@s:FactState v:CompareWord truth:bool known0:CompareWord=-2):>void=
     if exact or x.lo not=? x0.lo or x.hi not=? x0.hi or x.nz not=? x0.nz or x.lo >? x.hi or x.lo =? x.hi and (x.hi =? FACT_MAX or x.lo =? FACT_MIN) {
         fact_set_bound(@s a x exact)
         if not s.live {return}
+        if op =? 'lt' or op =? 'le' or op =? 'eq' {fact_narrow_u64_source(@s a x)}
+        if not s.live {return}
     }
     if exact or y.lo not=? y0.lo or y.hi not=? y0.hi or y.nz not=? y0.nz or y.lo >? y.hi or y.lo =? y.hi and (y.hi =? FACT_MAX or y.lo =? FACT_MIN) {
         fact_set_bound(@s b y exact)
+        if not s.live {return}
+        if op =? 'lt' or op =? 'le' or op =? 'eq' {fact_narrow_u64_source(@s b y)}
         if not s.live {return}
     }
     if (op =? 'lt' or op =? 'le') and s.differences.length >? 0 {
@@ -2079,6 +2083,30 @@ fact_twin_below=(@s:FactState a:CompareWord b:CompareWord d:CompareWord at:Compa
     if y.wide or x.wide or y.hi <? d or x.lo >=? 0 {return}
     let ta=fact_signed_twin(@s a FactBound(x.lo xor FACT_MIN y.hi - d))
     fact_difference(@s ta tb (-d) at)
+}
+# A uint64 widened to `int` for a mixed-width comparison (`n <=? data.length - pos`)
+# narrows the original uint64 and links its signed twin once bounded within int64. O(1).
+fact_narrow_u64_source=(@s:FactState v:CompareWord b:FactBound):>void=>$unsafe {
+    if b.wide or b.lo <? 0 or b.lo >? b.hi or b.hi =? FACT_MAX and fact_open_endpoint(s v true) {return}
+    let t=fact_terms.ptr[v]
+    if t.op not=? 'eof' or t.origin <=? 0 or t.origin >=? nodes.length or nodes.ptr[t.origin].kind not=? 'conv' {return}
+    let u=fact_twin_of(@s v)
+    if u <=? 0 or fact_type(CompareWord(fact_terms.ptr[u].type)) not=? T_U64 {return}
+    let ub=fact_bound_ref(@s u)
+    if ub.wide {return}
+    let lo_u=CompareWord(b.lo) xor FACT_MIN
+    let hi_u=CompareWord(b.hi) xor FACT_MIN
+    if lo_u >? CompareWord(ub.lo) {ub.lo=lo_u}
+    if hi_u <? CompareWord(ub.hi) {ub.hi=hi_u}
+    if ub.lo >? ub.hi {s.live=false; return}
+    ub.nz=ub.nz or b.nz or b.lo >? 0
+    fact_set_bound(@s u ub)
+    if not s.live {return}
+    let twin=fact_signed_twin(@s u b)
+    if twin not=? v {
+        fact_difference(@s twin v 0 0 16)
+        fact_difference(@s v twin 0 0 16)
+    }
 }
 # A compared offset `i+c` (or `i-c`) narrows i too: `i+1 <? stop` bounds i
 # below stop-1, so a counter guarded at an offset stays below a length. O(1).
