@@ -295,6 +295,7 @@ __bp_state = 0
 __bp_frame: int[] = []
 __bp_table: int[] = []
 __bp_region = false
+__bp_busy = false                       # (an input is running: a breakpoint it reaches does not stop)
 
 # (the compiler's mark on fd 3 that it hosts this program: the first word a pipe holds)
 __bp_hosted = () -> bool:
@@ -325,15 +326,16 @@ __bp_reply = (v: int):
 __bp_hit = (site: int) -> bool:
     when TARGET == "linux":
         if not __bp_hosted(): return false
+        if __bp_busy: return true
         __out_flush()
         hdr = [5, site, __bp_frame.len()]
         __write_fd(__REPL_OUT, data(hdr) as *u8, 24)
         if __bp_frame.len() > 0: __write_fd(__REPL_OUT, data(__bp_frame) as *u8, 8 * __bp_frame.len())
         loop true:
-            if not __repl_read_all(__REPL_IN, data(hdr) as *u8, 24): return true
+            if not __repl_read_all(__REPL_IN, data(hdr) as *u8, 24): exit(1)             # (the compiler is gone)
             op = hdr[0]
             if op == 1:
-                if not __repl_read_all(__REPL_IN, hdr[1] as *u8, hdr[2]): return true
+                if not __repl_read_all(__REPL_IN, hdr[1] as *u8, hdr[2]): exit(1)
                 __code_sync(hdr[1] as *u8, hdr[2])
             else if op == 8:
                 if not __bp_region:
@@ -345,7 +347,7 @@ __bp_hit = (site: int) -> bool:
                 __repl_reply(hdr[1])
             else if op == 9:
                 __bp_table = fill(0, 3 * hdr[1])
-                if hdr[1] > 0 and not __repl_read_all(__REPL_IN, data(__bp_table) as *u8, 24 * hdr[1]): return true
+                if hdr[1] > 0 and not __repl_read_all(__REPL_IN, data(__bp_table) as *u8, 24 * hdr[1]): exit(1)
             else if op == 2:
                 # run it in a copy of this process; the copy tells us (through a pipe) when it finished
                 __out_flush()
@@ -356,15 +358,31 @@ __bp_hit = (site: int) -> bool:
                     syscall(3, int(fds[0]))
                     __repl_sigint(false)
                     __repl_after_fork()
+                    # (what the frame held, to write back only what the input changed: a closure may
+                    # have changed the frame's own copy meanwhile)
+                    total = 0
+                    i = 0
+                    loop i < __bp_table.len():
+                        total += __bp_table[i + 2]
+                        i += 3
+                    orig = fill(u8(0), total)
+                    at = 0
                     i = 0
                     loop i < __bp_table.len():
                         __mem_move(__bp_table[i + 1] as *u8, __bp_table[i] as *u8, __bp_table[i + 2])
+                        __mem_move(data(orig) + at, __bp_table[i] as *u8, __bp_table[i + 2])
+                        at += __bp_table[i + 2]
                         i += 3
                     entry = (hdr[1] as *u8) as cfn()
+                    __bp_busy = true
                     entry()
+                    __bp_busy = false
+                    at = 0
                     i = 0
                     loop i < __bp_table.len():
-                        __mem_move(__bp_table[i] as *u8, __bp_table[i + 1] as *u8, __bp_table[i + 2])
+                        if not __mem_eq(data(orig) + at, __bp_table[i + 1] as *u8, __bp_table[i + 2]):
+                            __mem_move(__bp_table[i] as *u8, __bp_table[i + 1] as *u8, __bp_table[i + 2])
+                        at += __bp_table[i + 2]
                         i += 3
                     __repl_sigint(true)
                     __bp_reply(0)
@@ -384,7 +402,8 @@ __bp_hit = (site: int) -> bool:
                 if st & 0x7F != 0: how = 256 + (st & 0x7F)
                 __bp_reply(how)
             else if op == 7: exit(130)
-            else: return true
+            else if op == 6: return true
+            else: exit(1)
         true
     else:
         false

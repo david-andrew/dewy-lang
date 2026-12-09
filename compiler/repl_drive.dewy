@@ -369,6 +369,11 @@ bp_main=(path:string run_args:array<string>):>void=>$unsafe {
     ps_subreaper()
     let a=ps_pipe(false)
     let b=ps_pipe(false)
+    # the mark that a compiler hosts the program (the first word its fd 3 holds, put there before
+    # it starts, so it is there when it looks)
+    repl_to=a[1]
+    let magic:array<int64>=[0x4457594250]
+    repl_write(magic.data() as ptr<uint8> 8)
     let pid=ps_fork()
     if pid =? 0 {
         ps_dup2(a[0] 3)
@@ -381,12 +386,8 @@ bp_main=(path:string run_args:array<string>):>void=>$unsafe {
     }
     ps_close(a[0])
     ps_close(b[1])
-    repl_to=a[1]
     repl_from=b[0]
     repl_hosted_pid=pid
-    # the mark that a compiler hosts the program (its first word on the program's fd 3)
-    let magic:array<int64>=[0x4457594250]
-    repl_write(magic.data() as ptr<uint8> 8)
     rs_console_keys()
     if repl_tty {repl_load_history()}
     loop true {
@@ -405,11 +406,14 @@ bp_main=(path:string run_args:array<string>):>void=>$unsafe {
     # the program is gone: its status, wherever it carried on
     delete_file(built);
     bp_reap()
-    if bp_statuses.get(repl_hosted_pid) =? none {
-        let st:array<int64>=[0]
-        let r=ps_wait_into(repl_hosted_pid @st)
-        loop r =? -4 {r=ps_wait_into(repl_hosted_pid @st)}
-        if r >? 0 {bp_statuses[repl_hosted_pid]=st[0]}
+    # (a process ending closes its pipe before it can be waited for, and its child comes to us
+    # when it has ended: wait for each in turn, until the program's is here)
+    let st:array<int64>=[0]
+    loop bp_statuses.get(repl_hosted_pid) =? none {
+        let r=ps_wait_into(-1 @st)
+        if r =? -4 {continue}
+        if r <=? 0 {break}
+        bp_statuses[r]=st[0]
     }
     let bp_status:DriveWord=bp_statuses.get(repl_hosted_pid) ?? -1
     repl_save_history()
