@@ -2173,6 +2173,14 @@ gen_binary=(e:LGWord):>Val=>$unsafe {
         return V(d false)
     }
     if lt =? T_MATH_INT {
+        if is_cmp and math_proven_word(a) and math_proven_word(b) {
+            let va=freeze_scalar(math_word_expr(a) T_INT)
+            return V(e_bin(int_op(op true) VI va math_word_expr(b)) false)
+        }
+        if is_cmp {
+            let r=math_sum_compare(e)
+            if r >=? 0 {return V(r false)}
+        }
         if is_cmp or math_static_regs.length >? 0 {
             let aw=math_static_bits(a); let bw=math_static_bits(b)
             if aw >? 0 and bw >? 0 {
@@ -2180,13 +2188,6 @@ gen_binary=(e:LGWord):>Val=>$unsafe {
                 let width=math_static_bits(e)
                 if width >? 0 and width <=? 256 {return exact_pack_words(e math_static_value(e))}
             }
-        }
-        if is_cmp and math_proven_word(a) and math_proven_word(b) {
-            return V(e_bin(int_op(op true) VI math_word_expr(a) math_word_expr(b)) false)
-        }
-        if is_cmp {
-            let r=math_sum_compare(e)
-            if r >=? 0 {return V(r false)}
         }
         if not is_cmp and math_proven_word(e) {return math_pack_word(e math_word_expr(e))}
         let va=gen_left(a lt keep_left)
@@ -4270,6 +4271,12 @@ lg_classify_call=(f:LGWord):>int8=>$unsafe {
                     }
                 } else if c2 =? 100 and (name =? "__dewy_read_u64" or name =? "__dewy_read_u32" or name =? "__dewy_read_u16") {
                     if path_eq_lib(files.ptr[pos_file(nodes.ptr[d].pos)].path lib_dir "/std/dewy.jo") {res=int8(3)}
+                } else if c2 =? 100 and name =? "__dewy_power" and fns.ptr[f].params.length =? 2 {
+                    if path_eq_lib(files.ptr[pos_file(nodes.ptr[d].pos)].path lib_dir "/std/dewy.jo") {
+                        let rt0=fns.ptr[f].ret
+                        if rt0 =? T_FLOAT and fns.ptr[f].ptypes[0] =? T_FLOAT and fns.ptr[f].ptypes[1] =? T_FLOAT {res=int8(19)}
+                        else if rt0 =? T_F32 and fns.ptr[f].ptypes[0] =? T_F32 and fns.ptr[f].ptypes[1] =? T_F32 {res=int8(20)}
+                    }
                 } else if c2 =? 100 and name =? "__dewy_string_slice" and fns.ptr[f].params.length =? 5 {
                     if path_eq_lib(files.ptr[pos_file(nodes.ptr[d].pos)].path lib_dir "/std/graphemes.jo") {res=int8(17)}
                 } else if c2 =? 100 and name =? "__dewy_string_index" and fns.ptr[f].params.length =? 2 {
@@ -4298,13 +4305,83 @@ lg_classify_call=(f:LGWord):>int8=>$unsafe {
                 if name =? "count" and fns.ptr[f].params.length =? 2 and path_eq_lib(files.ptr[pos_file(nodes.ptr[d].pos)].path lib_dir "/std/dewy.jo") {res=int8(7)}
                 else if name =? "index_of" and fns.ptr[f].params.length =? 2 and path_eq_lib(files.ptr[pos_file(nodes.ptr[d].pos)].path lib_dir "/core/array.jo") {res=int8(10)}
             }
-        } else if tb_packed_seen and nlen =? 3 and fns.ptr[f].params.length =? 1 {
-            if name =? "any" and path_eq_lib(files.ptr[pos_file(nodes.ptr[d].pos)].path lib_dir "/std/dewy.jo") {res=int8(8)}
-            else if name =? "all" and path_eq_lib(files.ptr[pos_file(nodes.ptr[d].pos)].path lib_dir "/std/dewy.jo") {res=int8(9)}
+        } else if nlen =? 3 {
+            if fns.ptr[f].params.length =? 2 and name =? "pow" and path_eq_lib(files.ptr[pos_file(nodes.ptr[d].pos)].path lib_dir "/core/math.jo") {
+                let rt0=fns.ptr[f].ret
+                if rt0 =? T_FLOAT and fns.ptr[f].ptypes[0] =? T_FLOAT and fns.ptr[f].ptypes[1] =? T_FLOAT {res=int8(19)}
+                else if rt0 =? T_F32 and fns.ptr[f].ptypes[0] =? T_F32 and fns.ptr[f].ptypes[1] =? T_F32 {res=int8(20)}
+                else if rt0 =? T_INT and fns.ptr[f].ptypes[0] =? T_INT and fns.ptr[f].ptypes[1] =? T_INT {res=int8(21)}
+            } else if tb_packed_seen and fns.ptr[f].params.length =? 1 {
+                if name =? "any" and path_eq_lib(files.ptr[pos_file(nodes.ptr[d].pos)].path lib_dir "/std/dewy.jo") {res=int8(8)}
+                else if name =? "all" and path_eq_lib(files.ptr[pos_file(nodes.ptr[d].pos)].path lib_dir "/std/dewy.jo") {res=int8(9)}
+            }
         }
     }
     lg_call_kind.ptr[f]=res
     res
+}
+lg_const_small_int_exp=(n0:LGWord):>int64=>$unsafe {
+    let n=n0
+    let neg=false
+    loop true {
+        let k=nodes.ptr[n].kind
+        if k =? 'conv' {
+            let ax=nodes.ptr[n].aux
+            if ax =? LGI32(int64(CV.none_)) or ax =? LGI32(int64(CV.int_)) or ax =? LGI32(int64(CV.int2float)) or ax =? LGI32(int64(CV.float_)) or ax =? LGI32(int64(CV.quantity_const)) or ax =? LGI32(int64(CV.promote)) {
+                n=LGWord(nodes.ptr[n].a)
+                continue
+            }
+            return 999
+        }
+        if k =? 'unary' and node_op(nodes.ptr[n].op_ext) =? LGI32(59) {
+            neg=not neg
+            n=LGWord(nodes.ptr[n].a)
+            continue
+        }
+        if k =? 'int_lit' and not has_flag(n NF_U64) {
+            let v=nodes.ptr[n].ival
+            if neg {v=-v}
+            if v >=? -2 and v <=? 4 {return v}
+            return 999
+        }
+        if k =? 'float_lit' {
+            let f=node_fval(nodes.ptr[n].op_ext)
+            if neg {f=-f}
+            if f =? 2.0 {return 2}
+            if f =? 3.0 {return 3}
+            if f =? 4.0 {return 4}
+            if f =? 1.0 {return 1}
+            if f =? 0.0 {return 0}
+            if f =? -1.0 {return -1}
+            if f =? -2.0 {return -2}
+            return 999
+        }
+        return 999
+    }
+}
+gen_const_pow=(e:LGWord ck:int8):>Val=>$unsafe {
+    let exp=lg_const_small_int_exp(kid(e 1))
+    if exp =? 999 {return V(-1 false)}
+    if ck =? int8(21) {
+        if exp <? 0 {return V(-1 false)}
+        let xv=gen_expr(kid(e 0)).v
+        if exp =? 0 {return V(e_iconst(1) false)}
+        if exp =? 1 {return V(xv false)}
+        let x2=e_bin('mul' VI xv xv)
+        if exp =? 2 {return V(x2 false)}
+        if exp =? 3 {return V(e_bin('mul' VI x2 xv) false)}
+        return V(e_bin('mul' VI x2 x2) false)
+    }
+    let ty=if ck =? int8(19) {VF} else {VS}
+    let xv=gen_expr(kid(e 0)).v
+    if exp =? 0 {return V(e_fconst(1.0 ty) false)}
+    if exp =? 1 {return V(xv false)}
+    if exp =? 2 {return V(e_bin('fmul' ty xv xv) false)}
+    if exp =? 3 {return V(e_bin('fmul' ty e_bin('fmul' ty xv xv) xv) false)}
+    if exp =? 4 {let x2=e_bin('fmul' ty xv xv); return V(e_bin('fmul' ty x2 x2) false)}
+    let inv=e_bin('fdiv' ty e_fconst(1.0 ty) xv)
+    if exp =? -1 {return V(inv false)}
+    return V(e_bin('fmul' ty inv inv) false)
 }
 gen_value_ident_slow=(e:LGWord):>Val=>$unsafe {
     let t=prune(ntype(e))
@@ -4466,6 +4543,9 @@ gen_value_call=(e:LGWord):>Val=>$unsafe {
                         }
                     }
                 }
+            } else if ck >=? int8(19) and ck <=? int8(21) and nkids(e) =? 2 and nodes.ptr[e].c =? 0 {
+                let pr=gen_const_pow(e ck)
+                if pr.v >=? 0 {return pr}
             }
         }
         let fn_p=fns.ptr + sym

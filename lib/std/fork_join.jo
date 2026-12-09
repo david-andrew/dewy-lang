@@ -220,7 +220,10 @@ __fj_execute = (j: *int):
         previous_credits = __settings_core_held()
         __settings_core_resume(j[10] as *__SettingsFrame)
     promoted = j[7] != 0
-    if promoted: __fj_work(j, j[2], j[3])
+    if promoted:
+        g = 1
+        if j[0] == ((&__fj_range_body) as *int)[0]: g = __fj_grain(j[3] - j[2])
+        __fj_work(j, j[2], j[3], g)
     else: __call_raw(j[5] as *u8, null, j as *u8)
 
     when __CORE_CAPS:
@@ -239,15 +242,17 @@ __fj_park = (epoch: int):
 
 @noinline
 __fj_join = (j: *int):
-    q = __fj_deques + __tid() * __fj_WORDS
-    q[34] = 0
-    __fj_tick(q)
+    id = __tid()
+    q = __fj_deques + id * __fj_WORDS
     q[36] -= 1
     if j[7] == 0:
-        __fj_unlink(__fj_deques + __tid() * __fj_WORDS, j)
-        __fj_execute(j)
+        __fj_unlink(q, j)
+        __fj_tick(q)
+        __call_raw(j[5] as *u8, null, j as *u8)
         return
-    __fj_wait(j, __tid())
+    q[34] = 0
+    __fj_tick(q)
+    __fj_wait(j, id)
 
 # Workers and joiners use the same helping loop. Read the event epoch before
 # checking completion/work, so publication between that check and parking
@@ -269,23 +274,31 @@ __fj_range_body: (*int) -> void = __fj_range_invoke
 __fj_range_invoke = (j: *int):
     __call_raw(j[4] as *u8, j[1] as *u8, j[2] as *u8, j[3] as *u8)
 
+__fj_grain = (total: int) -> int:
+    threads = __fj_workers + 1
+    if threads < 1: return 1
+    g = total / (threads * 64)
+    if g < 1: return 1
+    if g > 64: return 64
+    g
+
 # The same fixed bisection handles ordinary ranges and promoted scalar tails.
 # Entries interpret an immutable payload; splitting only changes lo/hi. Thus
 # a wide scalar join can use every worker, not just one worker for its tail.
 @noinline
-__fj_work = (parent: *int, lo: int, hi: int):
+__fj_work = (parent: *int, lo: int, hi: int, grain: int):
     when __RUNTIME_SETTINGS:
         job = __fj_SettingsJob(parent[0], parent[1], lo, hi, parent[4], parent[5], 0, 0, 0, 0, parent[10] as *__SettingsFrame)
     else:
         job = __fj_Job(parent[0], parent[1], lo, hi, parent[4], parent[5], 0, 0, 0, 0)
     j = (&job) as *int
-    if hi - lo <= 1:
+    if hi - lo <= grain:
         __call_raw(j[0] as *u8, null, j as *u8)
         return
     mid = lo + (hi - lo) / 2
     j[2] = mid
     __fj_link(j)
-    __fj_work(parent, lo, mid)
+    __fj_work(parent, lo, mid, grain)
     __fj_join(j)
 
 __fj_range = (fn: *u8, env: *u8, lo: int, hi: int):
@@ -294,7 +307,7 @@ __fj_range = (fn: *u8, env: *u8, lo: int, hi: int):
         job = __fj_SettingsJob(entry, env as int, lo, hi, fn as int, entry, 0, 0, 0, 0, __settings_current())
     else:
         job = __fj_Job(entry, env as int, lo, hi, fn as int, entry, 0, 0, 0, 0)
-    __fj_work((&job) as *int, lo, hi)
+    __fj_work((&job) as *int, lo, hi, __fj_grain(hi - lo))
 
 @cabi
 __worker_main = (id: int):

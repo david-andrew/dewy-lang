@@ -25,7 +25,7 @@ from p"union_conversion_nodes.dewy" import (move_divisor)
 from p"numeric_library_types.dewy" import (bundled_bigint_type)
 from p"integer_conversions.dewy" import (int_fits wrap_conv)
 from p"rational_literals.dewy" import (rational_constant rational_constant_parts)
-from p"node_store.dewy" import (Node node_aux2 node_op node_sval node_with_aux2 node_with_fval)
+from p"node_store.dewy" import (Node node_aux2 node_fval node_op node_sval node_with_aux2 node_with_fval)
 from p"quantity_algebra.dewy" import (QuantityLadder QuantityScale qa_base_dimension qa_combine_dimensions qa_dimension_str qa_intern_quantity_tag qa_intern_quantity_unit qa_power_dimension qa_quantity_gcd qa_quantity_ladder qa_quantity_scale)
 from p"types.jo" import (T_BOOL T_F32 T_FLOAT T_INT T_MATH_INT T_STR T_VOID is_float is_int is_numeric mk_type prune structs tkind type_eq types)
 from p"type_ops.dewy" import (dt mk_array mk_union)
@@ -155,6 +155,39 @@ quantity_constant_scale=(n:UnitWord):>int64=>$unsafe {
     let parts=rational_constants.get(n)
     if parts not=? none {return quantity_scale(parts[0] parts[1] rational_shown.get(n) ?? 0)}
     -1
+}
+quantity_float_unit_one=(n:UnitWord target_base:UnitWord):>bool=>$unsafe {
+    if not is_float(target_base) or not is_quantity(ntype(n)) {return false}
+    let nb=quantity_base(ntype(n))
+    if not type_eq(nb target_base) {return false}
+    let cur=n
+    loop cur not=? 0 {
+        if nodes.ptr[cur].kind =? 'conv' {
+            let ax=nodes.ptr[cur].aux
+            if ax =? int32(int64(CV.quantity_const)) {
+                let scale=UnitWord(node_aux2(nodes.ptr[cur].op_ext))
+                if scale >=? 0 and scale <? quantity_scales.length {
+                    let q=quantity_scales[scale]
+                    return q.numerator =? 1 and q.denominator =? 1
+                }
+                return false
+            }
+            if ax =? int32(int64(CV.none_)) {
+                cur=UnitWord(nodes.ptr[cur].a)
+                continue
+            }
+            return false
+        }
+        if nodes.ptr[cur].kind =? 'float_lit' {
+            return node_fval(nodes.ptr[cur].op_ext) =? 1.0
+        }
+        if nodes.ptr[cur].kind =? 'ident' and nodes.ptr[cur].type not=? 0 {
+            cur=binding_const_init(sym_kind_of(UnitWord(nodes.ptr[cur].aux)) UnitWord(nodes.ptr[cur].sym) nodes.ptr[cur].pos)
+            continue
+        }
+        return false
+    }
+    false
 }
 quantity_number=(n:UnitWord):>int64=>$unsafe {
     if not is_quantity(ntype(n)) {return n}
@@ -328,20 +361,25 @@ quantity_binary_plain=(n:UnitWord a:UnitWord b:UnitWord expected:UnitWord):>int6
     else {fatal(nodes.ptr[n].pos "operator {written_op(n op)} is not defined for physical quantities")}
     if quantity_fold(n a b dim op expected) {return ntype(n)}
     # Attaching/removing a canonical unit does not perform arithmetic at all.
-    # In particular float * 1 must not survive as an otherwise unoptimized fmul.
-    let unit=if op =? 'star' and is_quantity(ntype(a)) and quantity_constant_scale(a) >=? 0 {a} else {b}
+    # In particular float * 1 (or float * 1.0unit) must not survive as an
+    # otherwise unoptimized fmul.
+    let a_one=op =? 'star' and is_quantity(ntype(a)) and (quantity_constant_scale(a) >=? 0 or quantity_float_unit_one(a quantity_base(ntype(b))))
+    let unit=if a_one {a} else {b}
     let value=if unit =? a {b} else {a}
     let scale=quantity_constant_scale(unit)
-    if scale >=? 0 and is_quantity(ntype(unit)) and (op =? 'star' or (op =? 'slash' and is_float(quantity_base(ntype(value))))) {
+    let unit_one=if scale >=? 0 and is_quantity(ntype(unit)) and (op =? 'star' or (op =? 'slash' and is_float(quantity_base(ntype(value))))) {
         let q=quantity_scales[scale]
-        if q.numerator =? 1 and q.denominator =? 1 {
-            let built=quantity_number(value)
-            nodes.ptr[n]=nodes.ptr[built]
-            psite_move(built n)
-            # (n is now the number's own node: `(x / 7) * 1s` keeps x / 7's divisor proof)
-            move_divisor(built n)
-            return quantity_result(n dim)
-        }
+        q.numerator =? 1 and q.denominator =? 1
+    } else {
+        (op =? 'star' or op =? 'slash') and quantity_float_unit_one(unit quantity_base(ntype(value)))
+    }
+    if unit_one {
+        let built=quantity_number(value)
+        nodes.ptr[n]=nodes.ptr[built]
+        psite_move(built n)
+        # (n is now the number's own node: `(x / 7) * 1s` keeps x / 7's divisor proof)
+        move_divisor(built n)
+        return quantity_result(n dim)
     }
     let operands=quantity_operands(a b)
     nodes.ptr[n].a=int32(operands[0])
@@ -386,14 +424,17 @@ quantity_arithmetic_plain=(n:UnitWord name:UnitWord a:UnitWord b:UnitWord expect
         dim=combine_dimensions(dim bd (-1) nodes.ptr[n].pos)
         if quantity_fold(n a b dim 'slash' expected) {return ntype(n)}
         let scale=quantity_constant_scale(b)
-        if scale >=? 0 and is_quantity(ntype(b)) and is_float(quantity_base(ntype(a))) {
+        let div_one=if scale >=? 0 and is_quantity(ntype(b)) and is_float(quantity_base(ntype(a))) {
             let q=quantity_scales[scale]
-            if q.numerator =? 1 and q.denominator =? 1 {
-                let built=quantity_number(a)
-                nodes.ptr[n]=nodes.ptr[built]
-                psite_move(built n)
-                return quantity_result(n dim)
-            }
+            q.numerator =? 1 and q.denominator =? 1
+        } else {
+            quantity_float_unit_one(b quantity_base(ntype(a)))
+        }
+        if div_one {
+            let built=quantity_number(a)
+            nodes.ptr[n]=nodes.ptr[built]
+            psite_move(built n)
+            return quantity_result(n dim)
         }
     }
     else {fatal(nodes.ptr[n].pos "floor division and remainder are not defined for physical quantities: divide by a unit first to count in it, as `(t/s) // 60` or `(t/minute) % 1`")}

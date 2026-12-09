@@ -337,6 +337,15 @@ exact_value=(n:ExactEmitWord):>array<int64>=>$unsafe {
         }
         if op =? 'starstar' {
             let exponent_node=ExactEmitWord(nodes.ptr[n].b)
+            let [known_exp exp_k]=integer_constant(exponent_node)
+            if known_exp and not has_flag(exponent_node NF_U64) and exp_k >=? 0 and exp_k <=? 4 {
+                if exp_k =? 0 {return [e_iconst(1)]}
+                if exp_k =? 1 {return exact_extend(a count)}
+                let a2=exact_mul(a a count)
+                if exp_k =? 2 {return a2}
+                if exp_k =? 3 {return exact_mul(a2 a count)}
+                return exact_mul(a2 a2 count)
+            }
             let exponent_type=exact_representation(ntype(exponent_node))
             let [fixed_base constant]=integer_constant(ExactEmitWord(nodes.ptr[n].a))
             let exponent:int64=0
@@ -545,6 +554,16 @@ exact_gen_store=(n:ExactEmitWord):>Val=>$unsafe {
             let result=vreg(VI)
             emit(exact_emit_checked(op) VI result av bv 0 rt("__int_overflow"));
             return V(result false)
+        }
+        if op =? 'starstar' and exact_bits(a) <=? 64 {
+            let [kb exp_k]=integer_constant(b)
+            if kb and not has_flag(b NF_U64) and exp_k =? 2 {
+                let av=exact_low_word(a)
+                if proven {return V(e_bin('mul' VI av av) false)}
+                let result=vreg(VI)
+                emit('checked_mul' VI result av av 0 rt("__int_overflow"));
+                return V(result false)
+            }
         }
     }
     if not proven and not target_wasm and not target_arm64 and bits <? 64 and binary {

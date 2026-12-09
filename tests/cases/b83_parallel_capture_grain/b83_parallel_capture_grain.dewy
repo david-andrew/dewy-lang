@@ -1,0 +1,38 @@
+$runtime_checks
+
+step_cell = (grid:array<int64> i:int64):>int64 => {
+    let n = grid.length
+    let left = if i >? 0 { grid[i - 1] } else { grid[0] }
+    let right = if i + 1 <? n { grid[i + 1] } else { grid[n - 1] }
+    (left + 2 * grid[i] + right) // 4
+}
+
+checksum = (xs:array<int64>):>int64 => {
+    let acc:int64 = 0
+    loop x in xs { acc = (acc * 31 + x) % 1000000007 }
+    acc
+}
+
+main = ():>void => {
+    # Small sizes (grain == 1) and large sizes (grain > 1) with read-only captured arrays
+    loop n in [1 2 7 32 513 4096] {
+        let cur:array<int64> = [loop i in [0..n) (i * 17 + 3) % 1000]
+        let a = [parallel i in [0..cur.length) step_cell(cur i)]
+        let b:array<int64> = [parallel i in [0..n) {
+            let left = if i >? 0 { cur[i - 1] } else { cur[0] }
+            let right = if i + 1 <? n { cur[i + 1] } else { cur[n - 1] }
+            (left + 2 * cur[i] + right) // 4
+        }]
+        let c = [loop i in [0..n) step_cell(cur i)]
+        $runtime_assert(checksum(a) =? checksum(c))
+        $runtime_assert(checksum(b) =? checksum(c))
+        printl"{n} {checksum(a)}"
+    }
+    # parallel_map and parallel_update with read-only captured string
+    let tag = "dewy"
+    let base:array<int64> = [loop i in [0..256) i]
+    let mapped = [parallel x in base x + (tag as array<uint8>).length]
+    let s:int64 = 0
+    loop v in mapped { s += v }
+    printl"mapped {s}"
+}

@@ -15,7 +15,7 @@ from p"type_ops.dewy" import (mk_array)
 from p"checker_tokens.dewy" import (Tok)
 from p"checked_eval.dewy" import (cx_token_values)
 from p"lower_storage.dewy" import (V blk borrow br_to brif_to drop_at els endc enter_cond freeze_scalar iff leave_cond lop new_temp norm read_place release retain scope_add_local scope_push stmt_begin stmt_end vc vt_of write_place)
-from p"ir.jo" import (VF VI VS dbg_on ir ir_cold)
+from p"ir.jo" import (VF VI VS checked_flags dbg_on ir ir_cold)
 from p"ir_builders.dewy" import (e_addi e_bin e_call e_iconst e_load e_mov e_ret e_slot e_store e_un e_zero emit is_kv kv_of vreg)
 from p"lower_primitives.dewy" import (e_call_nr e_daddr lf_of_inst rt str_data)
 from p"exact.jo" import (exact_ranges)
@@ -28,7 +28,7 @@ from p"exact_raw_plans.dewy" import (exact_local_width)
 from p"exact_words.dewy" import (exact_add exact_extend exact_mul exact_neg exact_shift_literal)
 from p"exact_reset_loop.jo" import (exr_fast exr_locals)
 from p"facts.jo" import (positive_bounds positive_bounds_fn positive_collecting_writes)
-from p"facts_index_proofs.dewy" import (positive_bound positive_deps_clear positive_deps_finish positive_write)
+from p"facts_index_proofs.dewy" import (is_nonneg positive_bound positive_deps_clear positive_deps_finish positive_write)
 from p"facts_index_proofs.dewy" import (stable_loop_index word_integer_value)
 from p"facts_values.dewy" import (fact_domain)
 from p"facts_ranges.dewy" import (fact_floor_call)
@@ -674,6 +674,7 @@ math_proven_word=(e:MathWord):>bool=>$unsafe {
     }
     return false
 }
+math_flip_cmp=(op:Tok):>Tok=>if op =? 'lt' {'gt'} else if op =? 'gt' {'lt'} else if op =? 'le' {'ge'} else if op =? 'ge' {'le'} else {op}
 math_sum_compare=(e:MathWord):>int64=>$unsafe {
     let op=cx_token_values.ptr[MathWord(node_op(nodes.ptr[e].op_ext))]
     let x:MathWord=MathWord(nodes.ptr[e].a)
@@ -687,30 +688,75 @@ math_sum_compare=(e:MathWord):>int64=>$unsafe {
         flipped=true
     }
     if not math_proven_word(y) {return -1}
-    let a=math_word_expr(MathWord(nodes.ptr[x].a))
-    let k=math_word_expr(MathWord(nodes.ptr[x].b))
-    let sum=e_bin('add' VI a k)
-    let over=e_bin('lts' VI e_bin('and_' VI e_bin('xor' VI a sum) e_bin('xor' VI k sum)) e_iconst(0))
-    let w=math_word_expr(y)
-    let exact=if flipped {e_bin(int_op(op true) VI w sum)} else {e_bin(int_op(op true) VI sum w)}
-    # (on overflow the sum is past the end_ its wrapped sign does not show)
-    let above=e_bin('lts' VI sum e_iconst(0))
-    let beyond:MathWord=0
-    if op =? 'eq' {beyond=e_iconst(0)}
-    else if op =? 'ne' {beyond=e_iconst(1)}
-    else {
-        let sum_greater=(op =? 'gt' or op =? 'ge') not=? flipped
-        beyond=if sum_greater {above} else {e_bin('eq' VI above e_iconst(0))}
+    let is_sub=node_op(nodes.ptr[x].op_ext) =? int32<overflow='wrap'>(59)
+    let xa=MathWord(nodes.ptr[x].a)
+    let xb=MathWord(nodes.ptr[x].b)
+    let cmp=if flipped {math_flip_cmp(op)} else {op}
+    let av:int64=0
+    let kv:int64=0
+    let yv:int64=0
+    if not flipped {
+        av=freeze_scalar(math_word_expr(xa) T_INT)
+        kv=freeze_scalar(math_word_expr(xb) T_INT)
+        yv=math_word_expr(y)
+    } else {
+        yv=freeze_scalar(math_word_expr(y) T_INT)
+        av=freeze_scalar(math_word_expr(xa) T_INT)
+        kv=math_word_expr(xb)
+    }
+    if is_sub {
+        let [yk yval]=integer_constant(y)
+        if yk and not has_flag(y NF_U64) and yval =? 0 {
+            return e_bin(int_op(cmp true) VI av kv)
+        }
+        if (is_nonneg(xa) or positive_bound(xa true) >=? 0) and (is_nonneg(xb) or positive_bound(xb true) >=? 0) {
+            return e_bin(int_op(cmp true) VI e_bin('sub' VI av kv) yv)
+        }
+    } else if is_nonneg(y) or positive_bound(y true) >=? 0 {
+        let [bk bval]=integer_constant(xb)
+        if bk and not has_flag(xb NF_U64) and bval >? 0 {
+            return e_bin(int_op(cmp true) VI av e_bin('sub' VI yv kv))
+        }
+        let [ak aval]=integer_constant(xa)
+        if ak and not has_flag(xa NF_U64) and aval >? 0 {
+            return e_bin(int_op(cmp true) VI kv e_bin('sub' VI yv av))
+        }
+    }
+    let sum=e_bin(if is_sub {'sub'} else {'add'} VI av kv)
+    let over=if checked_flags {
+        e_bin(if is_sub {'overflow_sub'} else {'overflow_add'} VI av kv)
+    } else if is_sub {
+        e_bin('lts' VI e_bin('and_' VI e_bin('xor' VI av kv) e_bin('xor' VI av sum)) e_iconst(0))
+    } else {
+        e_bin('lts' VI e_bin('and_' VI e_bin('xor' VI av sum) e_bin('xor' VI kv sum)) e_iconst(0))
     }
     let r=vreg(VI)
-    e_mov(r exact);
     iff(over);
+    let old_cold=ir_cold
+    ir_cold=true
+    let beyond:MathWord=0
+    if cmp =? 'eq' {beyond=e_iconst(0)}
+    else if cmp =? 'ne' {beyond=e_iconst(1)}
+    else {
+        let [bk bval]=integer_constant(xb)
+        if bk and not has_flag(xb NF_U64) and bval not=? 0 {
+            let pos_ovf=(not is_sub and bval >? 0) or (is_sub and bval <? 0)
+            let truth=if cmp =? 'lt' or cmp =? 'le' {not pos_ovf} else {pos_ovf}
+            beyond=e_iconst(if truth {1} else {0})
+        } else {
+            beyond=e_bin(if cmp =? 'lt' or cmp =? 'le' {'ges'} else {'lts'} VI sum e_iconst(0))
+        }
+    }
     e_mov(r beyond);
+    ir_cold=old_cold
+    els();
+    e_mov(r e_bin(int_op(cmp true) VI sum yv));
     endc();
     return r
 }
 math_sum_shape=(x:MathWord):>bool=>$unsafe {
-    return nodes.ptr[x].kind =? 'binary' and nodes.ptr[x].aux =? 0 and node_op(nodes.ptr[x].op_ext) =? int32<overflow='wrap'>(58) and prune(ntype(x)) =? T_MATH_INT and math_proven_word(MathWord(nodes.ptr[x].a)) and math_proven_word(MathWord(nodes.ptr[x].b))
+    let op_i=node_op(nodes.ptr[x].op_ext)
+    return nodes.ptr[x].kind =? 'binary' and nodes.ptr[x].aux =? 0 and (op_i =? int32<overflow='wrap'>(58) or op_i =? int32<overflow='wrap'>(59)) and prune(ntype(x)) =? T_MATH_INT and math_proven_word(MathWord(nodes.ptr[x].a)) and math_proven_word(MathWord(nodes.ptr[x].b))
 }
 math_word_expr=(e:MathWord):>int64=>$unsafe {
     if math_base_type(ntype(e)) not=? T_MATH_INT {return gen_expr(e).v}

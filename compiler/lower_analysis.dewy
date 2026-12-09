@@ -6,7 +6,7 @@ from p"lower_storage.dewy" import (boxed_field_of is_shared)
 from p"lower.jo" import (FW_NEAR FnWrites LF_ELEMENTVIEW fr_direct fr_total fw_direct fw_named fw_near fw_total held_views lower_epoch lpath_ids lpath_parents mwr_direct opt_release pw_box pw_depth pw_heap)
 from p"expr.jo" import (IN)
 from p"checks_thin_expr.dewy" import (is_map_type)
-from p"check.jo" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_VALUEITER LF_CAPTURE LF_CAPTURED LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_SHARED LF_SOAELEM LF_VALUECAP fns globals lib_dir locals)
+from p"check.jo" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_VALUEITER LF_CAPTURE LF_CAPTURED LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_PARTBORROW LF_SHARED LF_SOAELEM LF_VALUECAP fns globals lib_dir locals)
 from p"ast.jo" import (NF_EXTERN NF_GLOBAL NF_MUT has_flag kid kid2 kid_c kid_d lists nkids nodes)
 from p"types.jo" import (T_MATH_INT fields is_int prune structs struct_targ targ tkind type_eq types variants)
 from p"type_ops.dewy" import (int_policy is_managed math_optional ptr_optional)
@@ -246,9 +246,10 @@ borrow_may_change=(a:LAWord args:array<int64> i:LAWord callee:LAWord):>bool=>$un
     # view_decl proved that the array root cannot change through the last use,
     # including this call and its remaining arguments. The view needs no retain.
     if flags & LF_ELEMENTVIEW not=? 0 {return false}
-    # An immutable value capture is kept alive by the active closure. Passing
-    # it to a reader needs no per-invocation retain, including across workers.
-    let immutable_capture=flags & (LF_CAPTURE | LF_VALUECAP) =? (LF_CAPTURE | LF_VALUECAP) and flags & (LF_ASSIGNED | LF_CAPTURED | LF_ADDR | LF_EXPOSED | LF_OWNERBORROW | LF_SHARED) =? 0 and not is_shared(LAWord(nodes.ptr[n].sym))
+    # An immutable capture (Dewy value capture or non-shared implementation
+    # capture) is kept alive by the active closure. Reading or invoking it needs
+    # no per-invocation retain, including across parallel workers.
+    let immutable_capture=flags & LF_CAPTURE not=? 0 and flags & (LF_ASSIGNED | LF_CAPTURED | LF_ADDR | LF_EXPOSED | LF_OWNERBORROW | LF_PARTBORROW | LF_SHARED) =? 0 and not is_shared(LAWord(nodes.ptr[n].sym))
     if flags & (LF_SHARED | LF_BYREF | LF_ALIAS) not=? 0 or flags & LF_CAPTURE not=? 0 and not immutable_capture {return true}
     # Even an ordinary local can be changed by evaluating a later argument.
     # Disjoint fields keep borrowing. A dynamic element also borrows its

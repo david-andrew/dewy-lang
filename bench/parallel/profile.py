@@ -40,7 +40,7 @@ def runtime_source(source: str, *, counters=False, mode='normal', depth=8) -> st
         '__fj_link = (j: *int):': '    __fj_dbg_add(0, 1)',
         '__fj_join = (j: *int):': '    __fj_dbg_add(1, 1)',
         '__fj_tick = (q: *int):': '    __fj_dbg_add(2, 1)',
-        '    if hi - lo <= 1:': '        __fj_dbg_add(7, 1)',
+        '    if hi - lo <= grain:': '        __fj_dbg_add(7, 1)',
     }
     for hook, line in hooks.items():
         source = replace_once(source, hook + '\n', hook + '\n' + line + '\n')
@@ -54,6 +54,9 @@ def runtime_source(source: str, *, counters=False, mode='normal', depth=8) -> st
     source = replace_once(source, '    else: __call_raw(j[5] as *u8, null, j as *u8)',
                           '    else:\n        __fj_dbg_add(8, 1)\n        __fj_dbg_add(9, j[3] - j[2])\n'
                           '        __call_raw(j[5] as *u8, null, j as *u8)')
+    source = replace_once(source, '        __call_raw(j[5] as *u8, null, j as *u8)\n        return',
+                          '        __fj_dbg_add(8, 1)\n        __fj_dbg_add(9, j[3] - j[2])\n'
+                          '        __call_raw(j[5] as *u8, null, j as *u8)\n        return')
     if mode != 'no-promotion':
         source = replace_once(source, '    now = time_ns()', '    __fj_dbg_add(3, 1)\n    now = time_ns()')
         source = replace_once(source, '    j[7] = 1', '    __fj_dbg_add(4, 1)\n    j[7] = 1')
