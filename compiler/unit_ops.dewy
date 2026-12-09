@@ -247,6 +247,9 @@ quantity_coerce=(n:UnitWord target:UnitWord):>int64=>$unsafe {
         quantity_constant(n scale.numerator scale.denominator quantity_dimension(target) target scale.shown);
         return n
     }
+    if bundled_rational_type(quantity_base(source)) and is_int(quantity_base(target)) and dewy_at(nodes.ptr[n].pos) {
+        fatal(nodes.ptr[n].pos "type mismatch: expected {dt(target)}, found {dt(source)} (`/` gives an exact `rational` quantity, not `{dt(quantity_base(target))}`: keep the exact `{dt(source)}` result, or convert to `float64` or divide by a unit and convert explicitly)")
+    }
     # Save the source before introducing an erasing conversion: that conversion
     # must not point back to n after n is replaced by the converted result.
     let source_copy=nodes.length
@@ -895,10 +898,10 @@ quantity_operand_text=(x:UnitWord alt:string):>string=>$unsafe {
     }
     alt
 }
-# (the unit a point of type t was written or shown in, for a fix-it: °C)
+# (the unit a point of type t is shown in, else its origin: °C, °F, K)
 quantity_point_unit=(t:UnitWord):>string=>{
     let q=quantity_tags[quantity_tag(t)]
-    let u=if q.origin not=? 0 {q.origin} else {q.display}
+    let u=if q.display not=? 0 {q.display} else {q.origin}
     if u =? 0 {return "K"}
     quantity_units[u].sym
 }
@@ -914,6 +917,11 @@ quantity_difference_point=(pos:UnitWord point:UnitWord t:UnitWord what:string):>
 }
 quantity_point_scaled=(pos:UnitWord point:UnitWord t:UnitWord):>void=>{
     let p=quantity_operand_text(point "t")
+    let q=quantity_tags[quantity_tag(t)]
+    if q.display not=? 0 and quantity_units[q.display].onum =? 0 {
+        let unit=quantity_units[q.display].sym
+        fatal(pos "cannot scale a temperature point: `{p}` is still a temperature point (displayed in {unit}; `as {unit}` only changes how a point prints). Scale a difference instead (`({p} - ref)*2`), or use `{p}/K * 1K` (or a `float64 * Temperature` annotation) for absolute kelvins")
+    }
     let unit=quantity_point_unit(t)
     fatal(pos "cannot scale a temperature point: `{p}` is a reading on the {unit} scale, and scaling one depends on where the scale's zero sits (2 × 20°C is 40°C, but 2 × 68°F, the same temperature, is 136°F). Scale a difference instead (`({p} - ref)*2`); for an average write `mean[t1 t2]`; `{p}/K` is its reading in kelvins")
 }
