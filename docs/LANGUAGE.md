@@ -4024,7 +4024,13 @@ compute function on the CPU instead, with its buffers brought to CPU memory for
 the run, and so does Metal, which has no `float64`. GPUs have no `float64` `sin`,
 `exp`, `pow` and the like that match the CPU, so those are a compile error in a
 compute function: convert first (`exp(float32(x))`), or compute them on the CPU.
-Graphics shaders compute in `float32`, so `float64` in their memory is an error.
+A function over GPU arrays (`f.(g)`) computes `float64` in `float64` the same way,
+and a `float64` number in a GPU array expression is passed whole; the result is
+rounded to the array's `float32`, as on the CPU. Where the GPU cannot compute it
+as the CPU does (no `float64` on the device, OpenGL, WebGL, Metal, or a `float64`
+`exp` or `sin`), that expression runs on the CPU. Graphics shaders compute in
+`float32`: a `float64` they declare (a local's, parameter's or result's type, a
+field of what the vertex function passes on) or keep in their memory is an error.
 
 [`terrain_array.dewy`](../examples/terrain_array.dewy) broadcasts two
 axes into a height field using a Dewy function, then compares the downloaded
