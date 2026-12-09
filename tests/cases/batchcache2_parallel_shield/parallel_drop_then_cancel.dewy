@@ -1,0 +1,34 @@
+# modes: native native-release
+# Fork-join workers executing shielded drops must not corrupt the main thread's
+# task context cancellation shield.
+bump = (m:Mutex<int64> times:int64):>int64 => {
+    loop i in [0..times) {
+        let c = @(m.lock())
+        c += 1
+    }
+    times
+}
+
+main = () => {
+    let total = mutex<int64>(0)
+    concurrent {
+        spawn bump(total 1000)
+        spawn bump(total 1000)
+    }
+    let sum = mutex<int64>(0)
+    parallel i in [0..2000) {
+        let s = @(sum.lock())
+        s += i
+    }
+    let ch = channel<int64>(2)
+    concurrent g {
+        cancel(g)
+        let r = ch.send(42)
+        match r {
+            u:Unsent<int64> => printl"unsent {u.value}: {u.reason is? Canceled}"
+            _ => printl"sent"
+        }
+    }
+    ch.close()
+    printl"closed: {ch.try_receive is? Closed} {ch.receive is? Closed}"
+}

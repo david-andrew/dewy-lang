@@ -38,7 +38,9 @@ __task_initialize = () -> bool:
             __task_states = null
             __task_slots = null
             return false
-        __task_contexts.resize(__TASK_SLOTS + 1)
+        # Index 0 is the main thread, 1..__TASK_SLOTS are task slots, and
+        # __TASK_SLOTS + 1..__TASK_SLOTS + __MAX_THREADS are fork-join workers.
+        __task_contexts.resize(__TASK_SLOTS + 1 + __MAX_THREADS)
         __ts_main = 1
         __out_flush()
         __out_direct = true
@@ -273,6 +275,8 @@ __task_launch = (g: TaskGroup, f: () -> void) -> bool:
     c.activity = 0
     c.waiting = null
     c.signal_wait = null
+    c.shield = 0
+    c.grace = 0
     when TARGET == "linux": entry: cfn(int) = __task_worker
     top = __task_stacks + ((slot + 1) << __TASK_SHIFT)
     # The low page is a guard, then 64 KB of signal stack and another guard; reserved virtual
