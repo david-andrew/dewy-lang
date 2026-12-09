@@ -53,6 +53,7 @@ dewy_static_call = (n: int, t: int, j: int, args: int[], expected: int) -> int: 
 dewy_surface_check = (n: int, name: int): return
 enum_from_int = (n: int, et: int, a: int) -> int: 0
 expr_as_type = (e: int) -> int: 0
+finalize_literal = (n: int) -> int: int(nodes[n].type)
 id_breakpoint = 506
 id_len = 505
 struct Intrinsic:
@@ -102,6 +103,8 @@ get_struct_inst = (decl: int, args: int[]) -> int: 0
 int_policy = (t: int) -> int: 0
 is_numeric = (t: int) -> bool: false
 is_soa = (t0: int) -> bool: false
+mk_fn = (params: int[], ret: int, mutmask: int, labels: int = 0, defaults: int = 0, pack: bool = false) -> int: T_INT
+mk_var = () -> int: T_INT
 policy_int = (base: int, policy: int, pos: int) -> int: 0
 simple_enum = (t: int) -> bool: false
 ''',

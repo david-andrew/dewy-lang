@@ -26,7 +26,7 @@ from p"call_forward.dewy" import (fmt_literal_call value_binding_forward value_c
 from p"expr.jo" import (IN call_targs callee_at id_breakpoint id_len intrinsic_names intrinsics last_checked release_name relocate_name surface_hidden take_name)
 from p"call_argument_checks.dewy" import (nargs_check)
 from p"call_lookup_context.dewy" import (check_expr_in_module ci decl_in_prelude program_fn_named)
-from p"literal_context.dewy" import (is_lit)
+from p"literal_context.dewy" import (finalize_literal is_lit)
 from p"type_expression_forms.dewy" import (expr_as_type)
 from p"call_shape_queries.dewy" import (args_fit call_numeric_member takes_seq)
 from p"enum_expressions.dewy" import (enum_from_int find_variant variant_enum)
@@ -39,10 +39,10 @@ from p"merged_checks.dewy" import merged_nested_waits
 from p"checks_thin_expr.dewy" import (call_search_name check_copy)
 from p"checks_call_errors.dewy" import (call_dispatch_error call_fixed_array_error call_type_member_error)
 from p"checks_builders.dewy" import (bc_field bc_ident release_call relocate_call take_call)
-from p"ast.jo" import (NF_EXCL_FIRST NF_SQUOTE NF_CHECKED NF_JUXT NF_PRIVATE_COORD RANGE_EXHAUSTION add_flag has_flag id_chars id_find id_index_of id_rfind kid kids mk nkids nkids2 nodes set_kid set_list)
+from p"ast.jo" import (NF_EXCL_FIRST NF_GENERIC NF_MUT NF_SQUOTE NF_CHECKED NF_JUXT NF_PRIVATE_COORD RANGE_EXHAUSTION add_flag has_flag id_chars id_find id_index_of id_rfind kid kids mk nkids nkids2 nodes set_kid set_list)
 from p"node_store.dewy" import (Node node_aux2)
 from p"types.jo" import (T_INT T_MATH_INT T_STR fields is_int is_numeric prune structs tkind types)
-from p"type_ops.dewy" import (fixed_len get_struct_inst int_policy is_soa mk_array policy_int simple_enum)
+from p"type_ops.dewy" import (fixed_len get_struct_inst int_policy is_soa mk_array mk_fn mk_var policy_int simple_enum)
 from p"rational_types.dewy" import (bundled_word_rational_type)
 from p"unit_ops.dewy" import (dewy_quantity_call)
 from p"checker_expr.dewy" import (call_by_name check_expr check_intrinsic finish_arg lookup)
@@ -63,8 +63,8 @@ from p"ide.jo" import (ide_on ide_sentinel)
 from p"ide_text.dewy" import (ide_complete_members ide_complete_variants)
 from p"ide_index.dewy" import (ide_complete_names ide_sym_ref ide_variant_ref)
 from p"ide_ops.dewy" import (ide_builtin_ref ide_field_ref)
-from p"refine.jo" import (str_sets)
-from p"refine_metadata.dewy" import (representation_type str_set_of)
+from p"refine.jo" import (refine_active str_sets)
+from p"refine_metadata.dewy" import (refine_storage representation_type str_set_of)
 from p"juxtapose.dewy" import (juxt_chain_numeric juxt_head_numeric juxt_power juxt_product juxt_text juxt_value_head)
 from p"checker_call_resolve.dewy" import (resolve_fn_call)
 from p"string_domain_ops.dewy" import (string_domain_members)
@@ -555,6 +555,47 @@ call_index=(n:CDWord expected:CDWord):>CDWord=>$unsafe {
     }
     -1
 }
+# A direct call (or `|>`, `<|`) to a lambda with unannotated parameters:
+# check the arguments for those parameters first and synthesize the expected
+# function type so parameter inference succeeds. O(parameters), demand-driven.
+call_lambda_expected=(n:CDWord callee:CDWord @args:array<int64> expected:CDWord):>CDWord=>$unsafe {
+    if has_flag(callee NF_GENERIC) {return 0}
+    let np:CDWord=nkids(callee)
+    if np =? 0 or args.length not=? np {return 0}
+    let needs=false
+    loop i in [CDWord(0)..np) {
+        if nodes.ptr[kid(callee i)].a =? 0 {needs=true; break}
+    }
+    if not needs {return 0}
+    loop a in args {
+        let ak=nodes.ptr[a].kind
+        if ak =? 'namedarg' or ak =? 'hole' {return 0}
+    }
+    let pts:array<int64>=[]
+    let mm:CDWord=0
+    loop i in [CDWord(0)..np) {
+        let p=kid(callee i)
+        let is_mut=has_flag(p NF_MUT)
+        if is_mut and i <? 64 {mm |= (CDWord(1) << (i & 63))}
+        if nodes.ptr[p].a not=? 0 {
+            pts.push(mk_var())
+        } else {
+            let a=args[i]
+            if not has_flag(a NF_CHECKED) or nodes.ptr[a].type =? 0 {
+                check_expr(a 0);
+                a=last_checked
+                finalize_literal(a);
+                add_flag(a NF_CHECKED)
+                args[i]=a
+                set_kid(n i a)
+            }
+            let at=if is_mut and refine_active {refine_storage(a ntype(a))} else {prune(ntype(a))}
+            pts.push(at)
+        }
+    }
+    let ret:CDWord=if expected not=? 0 and tkind(prune(expected)) not=? 'void_' {expected} else {mk_var()}
+    mk_fn(pts ret mm)
+}
 call_value=(n:CDWord expected:CDWord):>CDWord=>$unsafe {
     let callee:CDWord=CDWord(nodes.ptr[n].a)
     let args=kids(n)
@@ -579,8 +620,9 @@ call_value=(n:CDWord expected:CDWord):>CDWord=>$unsafe {
         }
     }
     let head_text=if head_kind =? 'call' or head_kind =? 'index' {juxt_text(callee)} else {""}
+    let lam_exp:CDWord=if head_kind =? 'lambda' {call_lambda_expected(n callee @args expected)} else {0}
     callee_at=callee
-    check_expr(callee 0);
+    check_expr(callee lam_exp);
     if juxt_value_head(n head_kind head_text ntype(last_checked)) {
         nodes.ptr[n].a = int32(last_checked)
         juxt_product(n)
