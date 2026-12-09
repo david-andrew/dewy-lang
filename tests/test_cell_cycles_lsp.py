@@ -31,13 +31,15 @@ OK_SOURCE = (
     '}\n'
 )
 
+# (the editor lowers what top-level code reaches)
 CYCLE_SOURCE = (
     'Step:type=(n:int64):>void\n'
-    'main = () => {\n'
+    'steps = () => {\n'
     '    let out:array<Step> = []\n'
     "    go = ($capture @out n:int64):>void => printl'{n} {out.length}'\n"
     '    out.push(@go)\n'
     '}\n'
+    'steps()\n'
 )
 
 
