@@ -11,7 +11,7 @@ from p"checks_thin.dewy" import (library_exit_call)
 from p"directives.jo" import (dir_assumed_bounds_any dir_floats_any)
 from p"effect_lattice.dewy" import (place_base)
 from p"effect_types.dewy" import (PlaceIdentity)
-from p"facts.jo" import (FACT_ACTIVE FACT_CONTRACT FACT_MEMBER FACT_VALUE FactSlice FactSliceEdges fact_constructor_calls fact_divisors fact_fork_nodes fact_member_admitted fact_member_owner fact_member_shared fact_name_find fact_name_rfind fact_name_string_index fact_owner fact_panic_sites fact_plan_serial fact_policy fact_probe_on fact_query fact_slice fact_slice_cache)
+from p"facts.jo" import (FACT_ACTIVE FACT_CONTRACT FACT_MEMBER FACT_VALUE FactSlice FactSliceEdges fact_constructor_calls fact_divisors fact_fork_nodes fact_member_admitted fact_member_owner fact_member_shared fact_name_byte_slice fact_name_find fact_name_rfind fact_name_string_index fact_owner fact_panic_sites fact_plan_serial fact_policy fact_probe_on fact_query fact_slice fact_slice_cache)
 from p"facts_plan_cache.dewy" import (fact_plan_version)
 from p"facts_slice_builder.dewy" import (fact_mark_begin fact_root_key)
 from p"facts_index_writes.dewy" import (fact_index_put fact_index_sized)
@@ -1841,8 +1841,8 @@ fsp_loop2=(@writers:FactSliceEdges @roots:array<int64> @exposed_writes:array<int
     }
 }
 
-fsp_finish_slice=(probe_only:bool carried:bool rows:bool share:bool members:bool key:SlicePrepWord callees:array<int64> versions:array<int64> exact_demands:array<int64> index_demands:array<int64> loop_indexes:array<int64> text_search:bool=false):>void=>$unsafe {
-    if key <? -999999999 {fsp_finish_slice(probe_only carried rows share members 0 callees versions exact_demands index_demands loop_indexes false); return}
+fsp_finish_slice=(probe_only:bool carried:bool rows:bool share:bool members:bool key:SlicePrepWord callees:array<int64> versions:array<int64> exact_demands:array<int64> index_demands:array<int64> loop_indexes:array<int64> text_search:bool=false byte_slice:bool=false):>void=>$unsafe {
+    if key <? -999999999 {fsp_finish_slice(probe_only carried rows share members 0 callees versions exact_demands index_demands loop_indexes false false); return}
     let mflags=mark_flags_p
     let lo:SlicePrepWord=nodes.length
     let hi:SlicePrepWord=-1
@@ -1895,6 +1895,7 @@ fsp_finish_slice=(probe_only:bool carried:bool rows:bool share:bool members:bool
     }
     if share {fact_slice.float_context=dir_floats_any or (ff_conversions.length >? 0 and ff_conversions.has(fact_owner))}
     fact_slice.text_search=text_search
+    fact_slice.byte_slice=byte_slice
     if fact_precond_serial =? 0 and not fact_precond_collecting {
         if not members or fact_member_admitted.length =? 0 {
             if fact_call_facts_on {fact_call_slice_cache[key]=fact_slice}
@@ -1964,6 +1965,7 @@ fsp_prepare_miss=(f:SlicePrepWord summary:bool key:SlicePrepWord share:bool):>vo
             fact_name_rfind=intern("__dewy_rfind")
         }
         if fact_name_string_index =? 0 {fact_name_string_index=intern("__dewy_string_index")}
+        if fact_name_byte_slice =? 0 {fact_name_byte_slice=intern("__dewy_byte_slice")}
     }
     let has_own=ownership_decls.length not=? 0 or ownership_fact_cleanup
     let has_nd_mut=nd_mutable_signatures.length not=? 0 or nd_shaped_mut_args.length not=? 0
@@ -2057,12 +2059,13 @@ fsp_prepare_miss=(f:SlicePrepWord summary:bool key:SlicePrepWord share:bool):>vo
             if demand_static {
                 if cnlist >? int32(0) and (refine_active or refine_owners.length >? 0) {fact_loop_contract_call(n @loop_indexes)}
                 if tf_nd_seen and cnlist >? int32(1) {fact_loop_nd_call(n @loop_indexes)}
-                if str_flags not=? 3 and nodes.ptr[n].aux =? 0 and nodes.ptr[n].sym >? 0 {
+                if str_flags not=? 7 and nodes.ptr[n].aux =? 0 and nodes.ptr[n].sym >? 0 {
                     let d=SlicePrepWord(fns.ptr[SlicePrepWord(nodes.ptr[n].sym)].decl)
                     if d >? 0 {
                         let nm=SlicePrepWord(nodes.ptr[d].name)
                         if nm =? fact_name_string_index {str_flags |= 1}
                         else if nm =? fact_name_find or nm =? fact_name_rfind {str_flags |= 2}
+                        else if nm =? fact_name_byte_slice {str_flags |= 4}
                     }
                 }
             }
@@ -2123,7 +2126,7 @@ fsp_prepare_miss=(f:SlicePrepWord summary:bool key:SlicePrepWord share:bool):>vo
         fsp_loop2(@writers @roots @exposed_writes @opaque_writes @exits)
     }
     if fsp_has_local_push and (fsp_has_map_store or fsp_has_int_push) {fact_arena_mark_possible(f)}
-    fsp_finish_slice(probe_only carried rows share members key callees versions exact_demands index_demands loop_indexes str_flags =? 3)
+    fsp_finish_slice(probe_only carried rows share members key callees versions exact_demands index_demands loop_indexes (str_flags & 3) =? 3 (str_flags & 4) not=? 0)
     fsp_exposed=exposed_writes
     fsp_opaque=opaque_writes
     fsp_forks=forks

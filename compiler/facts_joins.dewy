@@ -4,7 +4,7 @@ from p"expression_types.dewy" import (ntype)
 
 from p"ast.jo" import (nodes)
 from p"checker_tokens.dewy" import (Tok)
-from p"facts.jo" import (FACT_CAP FACT_MAP_GROWN FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_TOTAL FACT_MAP_POSITIONS FactBinding FactIndexes FactProjection FactState fact_empty_index fact_grown_roots fact_implications fact_slice fact_terms)
+from p"facts.jo" import (FACT_CAP FACT_CHAR_BOUNDARY FACT_MAP_GROWN FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_TOTAL FACT_MAP_POSITIONS FactBinding FactIndexes FactProjection FactState fact_byte_view_ids fact_empty_index fact_grown_roots fact_implications fact_slice fact_terms)
 from p"facts_values.dewy" import (fact_type fact_pair_key)
 from p"facts_compare.dewy" import (fact_add_fits fact_apart_on fact_compare fact_distance fact_distance_ref)
 from p"facts_lengths.dewy" import (fact_difference)
@@ -380,6 +380,65 @@ fact_hull_type=(t:JoinWord sa:FactState a:JoinWord sb:FactState b:JoinWord):>Joi
 # A dictionary one path grew by adding keys (`if c d[k] = x`) from the
 # comprehension dictionary the other kept, or both grew from one: the merge
 # holds every key that dictionary held. O(1) indexed lookups per renamed binding.
+fj_is_char_boundary=(@st:FactState view:JoinWord at:JoinWord):>bool=>$unsafe {
+    if at <=? 0 or view <=? 0 {return false}
+    let b=fact_bound_ref(@st at)
+    if b.hi <=? 0 {return true}
+    let li=fact_projection_find_ref(@st view (-1) false)
+    if li >=? 0 and fact_compare(st 'ge' at st.projections.ptr[li].value) =? 1 {return true}
+    let cb=fact_projection_find_ref(@st at FACT_CHAR_BOUNDARY false)
+    if cb >=? 0 and st.projections.ptr[cb].value =? view {return true}
+    let bp=fact_projection_find_ref(@st view at true)
+    if bp >=? 0 {
+        let bb=fact_bound_ref(@st st.projections.ptr[bp].value)
+        if bb.hi <? 0x80 or bb.lo >=? 0xc0 {return true}
+    }
+    false
+}
+fj_join_char_boundary=(@s:FactState @a:FactState va:JoinWord @b:FactState vb:JoinWord v:JoinWord):>void=>$unsafe {
+    if fact_byte_view_ids.length =? 0 or v <=? 0 or s.projections.length >=? FACT_CAP {return}
+    if fact_projection_find_ref(@s v FACT_CHAR_BOUNDARY false) >=? 0 {return}
+    loop view in fact_byte_view_ids {
+        if fact_slot_ref(@s view) >=? 0 and fj_is_char_boundary(@a view va) and fj_is_char_boundary(@b view vb) {
+            fact_add_projection(@s FactProjection(v FACT_CHAR_BOUNDARY false view))
+            return
+        }
+    }
+}
+fj_collect_same_char_boundaries=(@a:FactState @b:FactState):>array<int64>=>$unsafe {
+    let out:array<int64>=[]
+    loop view in fact_byte_view_ids {
+        if fact_slot_ref(@a view) <? 0 or fact_slot_ref(@b view) <? 0 {continue}
+        let qi=fact_projection_first_ref(@a view)
+        loop qi >=? 0 {
+            let q=a.projections.ptr[qi]
+            qi=fact_projection_after_ref(@a qi)
+            if q.element and q.selector >? 0 and fact_projection_find_ref(@a q.selector FACT_CHAR_BOUNDARY false) <? 0 and fj_is_char_boundary(@a view q.selector) and fj_is_char_boundary(@b view q.selector) {
+                out.push(q.selector); out.push(view)
+            }
+        }
+        let ri=fact_projection_first_ref(@b view)
+        loop ri >=? 0 {
+            let q=b.projections.ptr[ri]
+            ri=fact_projection_after_ref(@b ri)
+            if q.element and q.selector >? 0 and fact_projection_find_ref(@b q.selector FACT_CHAR_BOUNDARY false) <? 0 and fj_is_char_boundary(@a view q.selector) and fj_is_char_boundary(@b view q.selector) {
+                out.push(q.selector); out.push(view)
+            }
+        }
+    }
+    out
+}
+fj_apply_char_boundaries=(@s:FactState cbs:array<int64>):>void=>$unsafe {
+    let i:JoinWord=0
+    loop i + 1 <? cbs.length and s.projections.length <? FACT_CAP {
+        let at=cbs[i]
+        let view=cbs[i + 1]
+        if fact_slot_ref(@s at) >=? 0 and fact_slot_ref(@s view) >=? 0 and fact_projection_find_ref(@s at FACT_CHAR_BOUNDARY false) <? 0 {
+            fact_add_projection(@s FactProjection(at FACT_CHAR_BOUNDARY false view))
+        }
+        i += 2
+    }
+}
 fj_grown_root_ref=(@s:FactState map:JoinWord):>JoinWord=>$unsafe {
     if fact_grown_roots.length >? 0 and fact_grown_roots.has(map) {return map}
     let g=fact_projection_find_ref(@s map FACT_MAP_GROWN false)
@@ -603,7 +662,9 @@ fact_join_into_live=(@a:FactState @b:FactState at:JoinWord):>void=>$unsafe {
                     }
                     a.cmp_mask=JoinWord(a.cmp_mask) | JoinWord(b.cmp_mask)
                     a.full=false
+                    let cbs:array<int64>=if fact_byte_view_ids.length >? 0 {fj_collect_same_char_boundaries(@a @b)} else {[]}
                     fact_hull_all(@a @b alen at)
+                    if cbs.length >? 0 {fj_apply_char_boundaries(@a cbs)}
                     b=FactState(live=false)
                     return
                 }
@@ -744,6 +805,7 @@ fj_join_non_aligned=(@s:FactState @a:FactState @b:FactState aligned:JoinWord at:
         else if v not=? other {
             v=fact_new(@s fact_hull(fact_bound_ref(@a v) fact_bound_ref(@b other) at) fact_join_term(@a v @b other))
             fj_join_grown_ref(@s @a bval @b other v)
+            if fact_byte_view_ids.length >? 0 {fj_join_char_boundary(@s @a bval @b other v)}
         }
         fact_bind(@s binding.place v)
         if v =? bval and bbp[j].event =? binding.event {fact_rebind(@s binding.place v binding.event binding.prior)}
@@ -793,7 +855,9 @@ fact_join_ref=(@a:FactState @b:FactState at:JoinWord):>FactState=>$unsafe {
                 let out=a
                 out.cmp_mask=JoinWord(out.cmp_mask) | JoinWord(b.cmp_mask)
                 out.full=false
+                let cbs:array<int64>=if fact_byte_view_ids.length >? 0 {fj_collect_same_char_boundaries(@out @b)} else {[]}
                 fact_hull_all(@out @b out.bounds.length at)
+                if cbs.length >? 0 {fj_apply_char_boundaries(@out cbs)}
                 return out
             }
         }
@@ -818,7 +882,9 @@ fact_join=(a:FactState b:FactState at:JoinWord):>FactState=>$unsafe {
             if same_proj and a.differences.length =? b.differences.length and (a.differences.ptr =? b.differences.ptr or a.differences =? b.differences) {
                 a.cmp_mask=JoinWord(a.cmp_mask) | JoinWord(b.cmp_mask)
                 a.full=false
+                let cbs:array<int64>=if fact_byte_view_ids.length >? 0 {fj_collect_same_char_boundaries(@a @b)} else {[]}
                 fact_hull_all(@a @b a.bounds.length at)
+                if cbs.length >? 0 {fj_apply_char_boundaries(@a cbs)}
                 return a
             }
         }
@@ -1147,6 +1213,7 @@ fact_join_full=(@a:FactState @b:FactState at:JoinWord flags:JoinWord take:bool):
         else {
             v=fact_new(@s fact_hull(fact_bound_ref(@a v) fact_bound_ref(@b other) at) fact_join_term(@a v @b other))
             fj_join_grown_ref(@s @a bval @b other v)
+            if fact_byte_view_ids.length >? 0 {fj_join_char_boundary(@s @a bval @b other v)}
         }
         if v not=? bval or (ap[0].event not=? 0 and bp[0].event not=? ap[0].event) {
             let place=ap[0].place
@@ -1291,6 +1358,10 @@ fact_join_full=(@a:FactState @b:FactState at:JoinWord flags:JoinWord take:bool):
                 fj_join_lockstep_noold(@s @a @b fj_ls_a fj_ls_b fj_ls_m left right merged)
             }
         }
+    }
+    if fact_byte_view_ids.length >? 0 and s.live {
+        let cbs=fj_collect_same_char_boundaries(@a @b)
+        if cbs.length >? 0 {fj_apply_char_boundaries(@s cbs)}
     }
     fj_left_pool=left; fj_right_pool=right; fj_merged_pool=merged
     fj_chg_l_pool=chg_l; fj_chg_r_pool=chg_r; fj_chg_idx_pool=chg_idx; fj_pairs_pool=pairs

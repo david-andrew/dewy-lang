@@ -1,0 +1,35 @@
+# Scanning loop with disjunctive boundary guard `i =? n or bytes[i] <? 0x80 or bytes[i] >=? 0xc0`,
+# plus preserving proven char boundaries across if-joins and guarded loop headers.
+
+is_digit_b = (b:uint8):>bool => b >=? b'0' and b <=? b'9'
+is_ident_start = (b:uint8):>bool => (b >=? b'A' and b <=? b'Z') or (b >=? b'a' and b <=? b'z') or b =? b'_'
+is_ident_cont = (b:uint8):>bool => is_ident_start(b) or is_digit_b(b)
+
+scan_tokens = (src:string):>array<string> => {
+    let bytes = src as array<uint8>
+    let n = bytes.length
+    let i:int64 = 0
+    let out:array<string> = []
+    loop i <? n {
+        let b = bytes[i]
+        let start = i
+        if is_digit_b(b) {
+            loop i <? n and is_digit_b(bytes[i]) { i += 1 }
+            if i =? n or bytes[i] <? uint8(128) or bytes[i] >=? uint8(192) {
+                out.push(src.byte_slice(start i))
+            }
+        } else if is_ident_start(b) {
+            loop i <? n and is_ident_cont(bytes[i]) { i += 1 }
+            if i =? n or bytes[i] <? uint8(128) or bytes[i] >=? uint8(192) {
+                out.push(src.byte_slice(start i))
+            }
+        } else {
+            i += 1
+        }
+    }
+    out
+}
+
+main = ():>void => {
+    printl"{scan_tokens("123éfoo_9 café 42").join("|")}"
+}
