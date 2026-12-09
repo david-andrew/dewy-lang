@@ -2827,7 +2827,7 @@ rd_dc_chain_goes_on=(@reader_ctx:ParserContext token:DewyLexeme minimum:int64):>
             return false
         }
     }
-    else if (((reader_ctx.reader.dn_angles >? 0) and (op =? 'gt')) and (not token.space)) {
+    else if (((reader_ctx.reader.dn_angles >? 0) and (op =? 'gt')) and (not token.space) and rd_dn_gt_is_closer(reader_ctx.tokens reader_ctx.at)) {
         return false
     }
     let scalar:DewyToken=dn_token_uninvert(op)
@@ -6199,7 +6199,7 @@ rd_dc_expr_slow=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int
         if ((tok_p[0].newline and (power =? 0)) and (op_ord not=? uint8(73))) {
             break
         }
-        if ((reader_ctx.reader.dn_angles >? 0) and ((((op =? 'shr') or (op =? 'shr_assign')) or (op =? 'angle_assign')) or ((op =? 'gt') and (not tok_space)))) {
+        if ((reader_ctx.reader.dn_angles >? 0) and ((((op =? 'shr') or (op =? 'shr_assign')) or (op =? 'angle_assign')) or ((op =? 'gt') and (not tok_space) and rd_dn_gt_is_closer(reader_ctx.tokens reader_ctx.at) and not (reader_ctx.reader.dc_refining >? 0 and not (reader_nodes.ptr[left].kind =? 'and_' or (reader_nodes.ptr[left].kind =? 'binary' and rd_dc_comparison(int64<overflow='wrap'>(node_op(reader_nodes.ptr[left].op_ext))))))))) {
             break
         }
         if ((not tok_space) and ((((tok_kind =? 'identifier') or (tok_kind =? 'source_integer')) or (tok_kind =? 'source_real')) or (tok_kind =? 'integer'))) {
@@ -9079,7 +9079,7 @@ rd_dc_bare_typed_opens=(@reader_ctx:ParserContext start:int64):>bool=>$unsafe {
                 else if s =? 'rbrack' {bdepth = int64<overflow='wrap'>(bdepth) - 1}
                 else if s =? 'langle' {adepth = int64<overflow='wrap'>(adepth) + 1}
                 else if s =? 'shl' and adepth >? 0 {adepth = int64<overflow='wrap'>(adepth) + 2}
-                else if adepth >? 0 and (s =? 'rangle' or (s =? 'gt' and not toks_p[at].space)) {adepth = int64<overflow='wrap'>(adepth) - 1}
+                else if adepth >? 0 and (s =? 'rangle' or (s =? 'gt' and not toks_p[at].space and rd_dn_gt_is_closer(reader_ctx.tokens at))) {adepth = int64<overflow='wrap'>(adepth) - 1}
                 else if adepth >? 1 and s =? 'shr' {adepth = int64<overflow='wrap'>(adepth) - 2}
                 at = int64<overflow='wrap'>(at) + 1
                 if pdepth =? 0 and bdepth =? 0 and adepth =? 0 {break}
@@ -9110,7 +9110,7 @@ rd_dc_bare_typed_opens=(@reader_ctx:ParserContext start:int64):>bool=>$unsafe {
                     else if s =? 'rbrack' {bdepth = int64<overflow='wrap'>(bdepth) - 1}
                     else if s =? 'langle' {adepth = int64<overflow='wrap'>(adepth) + 1}
                     else if s =? 'shl' and (adepth >? 0 or (pdepth =? 0 and bdepth =? 0)) {adepth = int64<overflow='wrap'>(adepth) + 2}
-                    else if adepth >? 0 and (s =? 'rangle' or (s =? 'gt' and not toks_p[at].space)) {adepth = int64<overflow='wrap'>(adepth) - 1}
+                    else if adepth >? 0 and (s =? 'rangle' or (s =? 'gt' and not toks_p[at].space and rd_dn_gt_is_closer(reader_ctx.tokens at))) {adepth = int64<overflow='wrap'>(adepth) - 1}
                     else if adepth >? 1 and s =? 'shr' {adepth = int64<overflow='wrap'>(adepth) - 2}
                     at = int64<overflow='wrap'>(at) + 1
                     if pdepth =? 0 and bdepth =? 0 and adepth =? 0 {break}
@@ -15303,11 +15303,24 @@ rd_dn_assign_tok=(op:DewyToken):>int64=>$unsafe {
     }
 }
 
+# An unspaced `>?` is a closing `>` joined to an optional `?` only when no operand starts
+# immediately after it (distinguishing `array<int>?` from `array<int length>?0>`).
+rd_dn_gt_is_closer=(tokens:array<DewyLexeme> at:int64):>bool=>$unsafe {
+    let nxt:int64=int64<overflow='wrap'>(at) + 1
+    if nxt >=? tokens.length {return true}
+    let next:DewyLexeme=tokens.ptr[nxt]
+    if next.space or next.newline or next.kind =? 'eof' {return true}
+    let k:DewyKind=next.kind
+    if k =? 'identifier' or k =? 'integer' or k =? 'source_integer' or k =? 'source_real' or k =? 'boolean' or k =? 'quoted' or k =? 'rawquoted' {return false}
+    let s:DewyToken=next.symbol
+    not (s =? 'lparen' or s =? 'lbrack' or s =? 'lbrace' or s =? 'minus' or s =? 'plus' or s =? 'tilde' or s =? 'at' or s =? 'kw_not')
+}
+
 # A generic closer joined to what follows (`>>`, `>=`, `>?` unspaced) closes one angle:
 # its first `>` is consumed in place, leaving the rest for the enclosing grammar.
 rd_dn_closer_joined=(@reader_ctx:ParserContext):>bool=>$unsafe {
     let op:DewyToken=rd_dn_peek(@reader_ctx)
-    ((((op =? 'shr') or (op =? 'shr_assign')) or (op =? 'angle_assign')) or ((op =? 'gt') and (not reader_ctx.tokens[reader_ctx.at].space)))
+    ((((op =? 'shr') or (op =? 'shr_assign')) or (op =? 'angle_assign')) or ((op =? 'gt') and (not reader_ctx.tokens[reader_ctx.at].space) and rd_dn_gt_is_closer(reader_ctx.tokens reader_ctx.at)))
 }
 
 rd_dn_edits_clear=(@reader_ctx:ParserContext mark:int64=0):>void=>$unsafe {
