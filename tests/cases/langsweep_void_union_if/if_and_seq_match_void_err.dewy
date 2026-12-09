@@ -1,0 +1,56 @@
+# Conditional expressions and sequence matches expecting `void | Error`
+# wrap void branches into the union instead of dropping the error or rejecting.
+
+MyErr:type = type of error & [message:string]
+A:type = []
+B:type = []
+U:type = A | B
+
+f_void_first = (x:int64):>void | MyErr => {
+    if x =? 0 {} else MyErr["e1"]
+}
+
+f_err_first = (x:int64):>void | MyErr => {
+    if x =? 0 MyErr["e2"] else {}
+}
+
+f_local_if = (x:int64):>void | MyErr => {
+    let r:void | MyErr = if x =? 0 {} else MyErr["e3"]
+    r
+}
+
+f_seq_match = (x:U y:U):>void | MyErr => {
+    match (x y) {
+        (<A> <A>) => {}
+        (<B> <B>) => f_void_first(1)
+        _ => MyErr["mismatch"]
+    }
+}
+
+side_effect = (x:int64):>int64 => x
+
+f_stmt_if_in_match = (x:U flag:bool):>void | MyErr => {
+    match x {
+        <A> => {
+            if flag { side_effect(1); } else { side_effect(2); }
+        }
+        <B> => {
+            if flag { side_effect(3); } else { return MyErr["from_ret"] }
+        }
+    }
+}
+
+show = (r:void | MyErr):>string => {
+    match r {
+        <void> => "ok"
+        e:MyErr => "err:{e.message}"
+    }
+}
+
+main = ():>void => {
+    printl"{show(f_void_first(0))} {show(f_void_first(1))}"
+    printl"{show(f_err_first(0))} {show(f_err_first(1))}"
+    printl"{show(f_local_if(0))} {show(f_local_if(1))}"
+    printl"{show(f_seq_match(A[] A[]))} {show(f_seq_match(B[] B[]))} {show(f_seq_match(A[] B[]))}"
+    printl"{show(f_stmt_if_in_match(A[] true))} {show(f_stmt_if_in_match(B[] true))} {show(f_stmt_if_in_match(B[] false))}"
+}

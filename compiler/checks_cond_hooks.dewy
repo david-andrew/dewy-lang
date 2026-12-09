@@ -2,11 +2,11 @@ $runtime_checks
 from p"coerce_expression.dewy" import (coerce)
 from p"coercion_queries.dewy" import (can_coerce join_types)
 from p"expression_types.dewy" import (ntype)
-from p"types.jo" import (is_union prune telem tkind)
+from p"types.jo" import (T_VOID is_union prune telem tkind)
 from p"path_narrowing.dewy" import (narrow_promote)
 from p"checker_scope_symbols.dewy" import (scope_reset)
 
-from p"ast.jo" import (clone kid nkids nodes set_kid)
+from p"ast.jo" import (NF_CHECKED add_flag clone kid kids mk nkids nodes set_kid set_list)
 from p"check.jo" import (LF_UNNARROWED locals)
 from p"checks_thin.dewy" import (narrow_merge resolve_type)
 from p"checks_stmt_hooks.dewy" import (stmt_terminates)
@@ -97,4 +97,20 @@ cond_error=(n:int64 t:int64 code:int64):>void=>$unsafe {
     if code =? 2 {fatal(nodes.ptr[n].pos "an if expression needs an else branch")}
     if code =? 3 {fatal(nodes.ptr[n].pos "both branches of an if expression need a value")}
     fatal(nodes.ptr[CondHookWord(nodes.ptr[n].a)].pos "'if let x = value' needs an optional value, found {dt(t)}")
+}
+cond_void_value=(b:int64 ex:int64):>void=>$unsafe {
+    let pos=nodes.ptr[b].pos
+    let empty=mk('block' pos)
+    nodes.ptr[empty].type=int32(T_VOID)
+    add_flag(empty NF_CHECKED)
+    let wrapped=coerce(empty ex)
+    let es=mk('exprstmt' pos)
+    nodes.ptr[es].a=int32(wrapped)
+    nodes.ptr[es].type=int32(ex)
+    add_flag(es NF_CHECKED)
+    let items=kids(b)
+    items.push(es)
+    set_list(b items)
+    nodes.ptr[b].aux=1
+    nodes.ptr[b].type=int32(ex)
 }

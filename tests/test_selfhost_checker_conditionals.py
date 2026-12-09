@@ -237,6 +237,7 @@ CONDITIONAL_JO = {
         'cond_join': 'cond_join = (va: int, vb: int, ex: int, pos: int) -> int: xf_join_host(va, vb, ex, pos)',
         'narrow_optional_source': 'narrow_optional_source = (a: int) -> int: xf_source_host(a)',
         'cond_error': 'cond_error = (n: int, t: int, code: int) -> void: xf_error_host(n, t, code)',
+        'cond_void_value': 'cond_void_value = (b: int, ex: int) -> void: pass',
     },
     'check.jo': {
         'stmt_terminates': 'stmt_terminates = (s: int) -> bool: xf_terminates_host(s)',

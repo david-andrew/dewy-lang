@@ -15,7 +15,7 @@ from p"literal_context.dewy" import (check_to finalize_literal)
 from p"path_narrowing.dewy" import (narrow_optional_source)
 from p"collection_checks.dewy" import (opt_filled)
 from p"checks_thin_expr.dewy" import (is_map_type)
-from p"checks_cond_hooks.dewy" import (cond_returned cond_reset cond_restore cond_merge cond_promote cond_fill_subject cond_fill_end cond_then_literal cond_sink cond_union cond_join cond_error)
+from p"checks_cond_hooks.dewy" import (cond_returned cond_reset cond_restore cond_merge cond_promote cond_fill_subject cond_fill_end cond_then_literal cond_sink cond_union cond_join cond_error cond_void_value)
 from p"checker_body_end.dewy" import (union_has_void)
 from p"checks_stmt_hooks.dewy" import (stmt_terminates)
 # `if` and `if let` own branch order, narrowing lifetimes, chain-ending tests, fills of
@@ -153,8 +153,13 @@ xf_result=(b:XFWord c:XFWord result:XFWord):>XFWord=>$unsafe {
 xf_join=(n:XFWord ex:XFWord b:XFWord c:XFWord t1:XFWord t2:XFWord):>XFWord=>$unsafe {
     let never=xf_never_type[0]
     if t1 =? never and t2 =? never {return never}
-    if t1 not=? never and xf_nodes[0].ptr[b].aux =? 0 and xf_kind(t1) =? 'void_' {return xf_void_type[0]}
-    if t2 not=? never and xf_nodes[0].ptr[c].aux =? 0 and xf_kind(t2) =? 'void_' and ex =? 0 {return xf_void_type[0]}
+    let b_void=t1 not=? never and xf_nodes[0].ptr[b].aux =? 0 and xf_kind(t1) =? 'void_'
+    let c_void=t2 not=? never and xf_nodes[0].ptr[c].aux =? 0 and xf_kind(t2) =? 'void_'
+    if b_void and (c_void or t2 =? never) {return xf_void_type[0]}
+    if c_void and t1 =? never {return xf_void_type[0]}
+    let has_void_union=ex not=? 0 and xf_union(ex) and union_has_void(ex)
+    if b_void and not has_void_union {return xf_void_type[0]}
+    if c_void and ex =? 0 {return xf_void_type[0]}
     0 - 1
 }
 xf_statement=(cond:XFWord b:XFWord c:XFWord):>XFWord=>$unsafe {
@@ -256,6 +261,10 @@ xf_if_body=(n:XFWord ex:XFWord):>XFWord=>$unsafe {
     if settled >=? 0 {return settled}
     if t1 =? xf_never_type[0] {return xf_settle(c ex)}
     if t2 =? xf_never_type[0] {return xf_settle(b ex)}
+    if ex not=? 0 and xf_union(ex) and union_has_void(ex) {
+        if xf_nodes[0].ptr[b].aux =? 0 and xf_kind(t1) =? 'void_' {cond_void_value(b ex)}
+        if xf_nodes[0].ptr[c].aux =? 0 and xf_kind(t2) =? 'void_' {cond_void_value(c ex)}
+    }
     if xf_nodes[0].ptr[b].aux =? 0 or xf_nodes[0].ptr[c].aux =? 0 {cond_error(n 0 3)}
     let va=xf_value(b)
     let vb=xf_value(c)
@@ -312,6 +321,10 @@ xf_iflet=(n:XFWord ex:XFWord):>XFWord=>$unsafe {
     if settled >=? 0 {return settled}
     if t1 =? xf_never_type[0] {return t2}
     if t2 =? xf_never_type[0] {return t1}
+    if ex not=? 0 and xf_union(ex) and union_has_void(ex) {
+        if xf_nodes[0].ptr[b].aux =? 0 and xf_kind(t1) =? 'void_' {cond_void_value(b ex)}
+        if xf_nodes[0].ptr[c].aux =? 0 and xf_kind(t2) =? 'void_' {cond_void_value(c ex)}
+    }
     if xf_nodes[0].ptr[b].aux =? 0 or xf_nodes[0].ptr[c].aux =? 0 {cond_error(n 0 3)}
     let va=xf_value(b)
     let vb=xf_value(c)
