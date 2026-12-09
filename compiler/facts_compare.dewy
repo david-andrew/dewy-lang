@@ -20,6 +20,8 @@ from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactTerm)
 from p"types.jo" import (T_BOOL T_INT T_U64 fields structs types)
 from p"word_overflow.dewy" import (math_word_overflow)
 from p"node_store.dewy" import (node_op)
+from p"fact_drops.dewy" import (fact_drop_limit)
+from p"facts_lengths.dewy" import (FACT_ROW_CAP)
 from p"expression_types.dewy" import (ntype)
 
 CompareWord:type=int64<overflow='wrap'>
@@ -2101,14 +2103,14 @@ fact_assume=(@s:FactState v:CompareWord truth:bool known0:CompareWord=-2):>void=
 }
 # A guard that lowered v's upper end (or raised its lower one) lowers it for the values rows
 # hold below v (raises it for those above), one step: `if b <? a return` then `if b >? 255
-# return` gives a <=? 255 as well. At most 8 rows. O(rows of v).
+# return` gives a <=? 255 as well. All of v's rows, at most FACT_ROW_CAP. O(rows of v).
 fact_row_narrow=(@s:FactState v:CompareWord upper:bool):>void=>$unsafe {
     let now=fact_bound_ref(@s v)
     if now.wide or now.lo >? now.hi or upper and now.hi =? FACT_MAX or not upper and now.lo =? FACT_MIN {return}
     let direction:CompareWord=if upper {0} else {1}
     let ri=fact_difference_head(s v direction)
     let seen:CompareWord=0
-    loop ri >=? 0 and seen <? 8 {
+    loop ri >=? 0 and seen <? FACT_ROW_CAP {
         let row=s.differences[ri]
         ri=fact_difference_next(s ri direction)
         seen += 1
@@ -2134,6 +2136,7 @@ fact_row_narrow=(@s:FactState v:CompareWord upper:bool):>void=>$unsafe {
             }
         }
     }
+    if ri >=? 0 {fact_drop_limit()}
 }
 # (a <? b + 1 - d as uint64 values with b's twin bounded: a's twin, made below it. O(1))
 fact_twin_below=(@s:FactState a:CompareWord b:CompareWord d:CompareWord at:CompareWord):>void=>{

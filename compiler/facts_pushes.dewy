@@ -19,8 +19,8 @@ from p"facts_guards.dewy" import (fact_summary_cap_assumed fact_summary_iteratin
 from p"facts_slice_prep.dewy" import (fact_slice_flags)
 from p"facts_values.dewy" import (fact_domain fact_scalar fact_type fact_place fact_project)
 from p"facts_compare.dewy" import (fact_assume fact_compare fact_distance fact_shortest fact_add_fits)
-from p"facts_lengths.dewy" import (fact_difference fact_length_max)
-from p"fact_drops.dewy" import (fact_drop_value)
+from p"facts_lengths.dewy" import (FACT_ROW_CAP fact_difference fact_length_max)
+from p"fact_drops.dewy" import (fact_drop_limit fact_drop_value)
 from p"facts_index_writes.dewy" import (fact_bind fact_constant fact_new fact_set_bound ft_set_back_only)
 from p"facts_index_writes.dewy" import (fact_add_projection)
 from p"facts_value_queries.dewy" import (fact_binding fact_binding_ref fact_bound fact_slot)
@@ -562,13 +562,16 @@ fact_counted_lengths=(n:PushWord @s:FactState pushes:array<[int64 int64]> count:
 # while tracking a minimum and maximum): pairs of changed scalar places whose
 # entry values a row (or one shared value) relates. Candidates only, to be
 # validated by fact_range_invariants. A value with one known value (a
-# constant start) is left to its interval. At most 8 places, 8 rows.
+# constant start) is left to its interval. At most FACT_RANGE_PLACES places (five
+# minimum/maximum pairs and more), FACT_ROW_CAP rows; past them counted (fact_drops).
+# O(places^2) shortest-path queries, only in a loop changing that many related scalars.
+const FACT_RANGE_PLACES:int64=16
 fact_range_candidates=(pre:FactState s:FactState):>array<[PlaceIdentity PlaceIdentity int64]>=>$unsafe {
     let out:array<[PlaceIdentity PlaceIdentity int64]>=[]
     let places:array<PlaceIdentity>=[]
     let starts:array<int64>=[]
     loop binding in s.bindings {
-        if places.length >=? 8 {break}
+        if places.length >=? FACT_RANGE_PLACES {fact_drop_limit(); break}
         if binding.place.root not=? 'local' {continue}
         let i=fact_binding(pre binding.place)
         if i <? 0 or pre.bindings[i].value =? binding.value or not fact_scalar(PushWord(locals.ptr[binding.place.declaration].type)) {continue}
@@ -581,7 +584,8 @@ fact_range_candidates=(pre:FactState s:FactState):>array<[PlaceIdentity PlaceIde
     if places.length <? 2 {return out}
     loop i in [0..places.length) {
         loop j in [0..places.length) {
-            if i =? j or out.length >=? 8 {continue}
+            if i =? j {continue}
+            if out.length >=? FACT_ROW_CAP {fact_drop_limit(); continue}
             let d=fact_shortest(pre starts[i] starts[j])
             if d not=? FACT_MAX {out.push([places[i] places[j] d])}
         }

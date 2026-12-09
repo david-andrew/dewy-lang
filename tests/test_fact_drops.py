@@ -23,7 +23,7 @@ def drops(compiler, tmp_path, columns: int) -> tuple[int, int, int]:
     out.mkdir()
     res = subprocess.run([compiler, f'--internal-fact-drops={out}', 'check', str(src)],
                          capture_output=True, text=True, timeout=120)
-    value, total, program = (out / 'drops.txt').read_text().split()
+    value, total, _limit, program = (out / "drops.txt").read_text().split()
     assert program == str(src)
     return int(value), int(total), res.returncode
 
@@ -33,3 +33,26 @@ def test_fact_drops_counts_rows_past_the_cap(compiler, tmp_path):  # noqa: F811
     value, total, code = drops(compiler, tmp_path, 20)
     assert value > 0 and total == 0
     assert code != 0
+
+
+def cursors(count: int) -> str:
+    arrays = ' '.join(f'x{i}:array<int64>' for i in range(count))
+    guard = ' or '.join(f'x{i}.length <? n' for i in range(count))
+    lets = '\n'.join(f'    let i{i}:int64 = 0' for i in range(count))
+    steps = '\n'.join(f'        i{i} += 1' for i in range(count))
+    reads = ' + '.join(f'(x{i}[i{i}] % 8)' for i in range(count))
+    return (f'walk = ({arrays} n:int64<(>=? 0)>):>int64 => {{\n    if {guard} return -1\n{lets}\n'
+            f'    let s:int64 = 0\n    loop i0 <? n {{\n        s = {reads}\n{steps}\n    }}\n    s\n}}\n')
+
+
+def test_fact_drops_counts_loops_past_their_limits(compiler, tmp_path):  # noqa: F811
+    counts = {}
+    for count in (10, 20):
+        src = tmp_path / f'cursors{count}.dewy'
+        src.write_text(cursors(count))
+        out = tmp_path / f'limit{count}'
+        out.mkdir()
+        subprocess.run([compiler, f'--internal-fact-drops={out}', 'check', str(src)],
+                       capture_output=True, text=True, timeout=120)
+        counts[count] = int((out / 'drops.txt').read_text().split()[2])
+    assert counts[10] == 0 and counts[20] > 0
