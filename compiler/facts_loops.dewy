@@ -817,6 +817,7 @@ fact_loop_shape=(@s:FactState a:FactState b:FactState x:LoopWord y:LoopWord into
     let pool=fact_pool_type(fact_terms[x].type) or is_map_type(representation_type(fact_terms[x].type))
     let track_fields=depth =? 0 and not pool and tkind(fact_type(fact_terms[x].type)) =? 'struct_'
     let field_lens:array<[int64 int64 int64]>=[]
+    let field_ints:array<[int64 int64 int64]>=[]
     let pi=fact_projection_first(a x)
     loop pi >=? 0 {
         if steps <=? 0 {return}
@@ -862,6 +863,44 @@ fact_loop_shape=(@s:FactState a:FactState b:FactState x:LoopWord y:LoopWord into
                     v=fact_new(@s FactBound(lo hi lo >? 0) FactTerm(type=t))
                     if grows {fact_difference(@s p.value v 0)}
                 }
+                else if track_fields and not p.element and p.selector >=? 0 and t not=? 0 and tkind(fact_type(t)) =? 'int_' and fact_type(t) not=? T_U64 and not x0.wide and not y0.wide {
+                    let dom=fact_domain(t)
+                    let lo=if y0.lo >=? x0.lo {x0.lo} else {dom.lo}
+                    let hi=if y0.hi <=? x0.hi {x0.hi} else {dom.hi}
+                    let grows=b.live and fact_slot(b p.value) >=? 0 and fact_entails(b p.value other 0)
+                    let shrinks=b.live and fact_slot(b p.value) >=? 0 and fact_entails(b other p.value 0)
+                    let kept_hi:array<[int64 int64 int64]>=[]
+                    let kept_lo:array<[int64 int64 int64]>=[]
+                    if b.live {
+                        let ri=fact_difference_head(b other 1)
+                        let seen:LoopWord=0
+                        loop ri >=? 0 and seen <? 8 {
+                            let row=b.differences[ri]
+                            ri=fact_difference_next(b ri 1)
+                            seen += 1
+                            if row.limit <=? 0 and row.b not=? other and fact_slot(s row.b) >=? 0 and fact_entails(a p.value row.b row.limit) {
+                                kept_hi.push([row.b row.limit row.at])
+                            }
+                        }
+                        ri=fact_difference_head(b other 0)
+                        seen=0
+                        loop ri >=? 0 and seen <? 8 {
+                            let row=b.differences[ri]
+                            ri=fact_difference_next(b ri 0)
+                            seen += 1
+                            if row.limit <=? 0 and row.a not=? other and fact_slot(s row.a) >=? 0 and fact_entails(a row.a p.value row.limit) {
+                                kept_lo.push([row.a row.limit row.at])
+                            }
+                        }
+                    }
+                    if not grows and not shrinks and kept_hi.length =? 0 and kept_lo.length =? 0 and (lo <=? dom.lo and hi >=? dom.hi) {continue}
+                    v=fact_new(@s FactBound(lo hi lo >? 0 or hi <? 0) FactTerm(type=t))
+                    if grows {fact_difference(@s p.value v 0)}
+                    if shrinks {fact_difference(@s v p.value 0)}
+                    loop kr in kept_hi {fact_difference(@s v kr[0] kr[1] kr[2])}
+                    loop kr in kept_lo {fact_difference(@s kr[0] v kr[1] kr[2])}
+                    if field_ints.length <? 8 {field_ints.push([p.value other v])}
+                }
                 else if x0.wide or y0.wide or x0.lo not=? x0.hi or y0.lo not=? x0.lo or y0.hi not=? x0.hi {continue}
                 else {v=fact_new(@s FactBound(x0.lo x0.hi x0.nz) FactTerm(type=t))}
             }
@@ -892,6 +931,16 @@ fact_loop_shape=(@s:FactState a:FactState b:FactState x:LoopWord y:LoopWord into
             if fact_entails(a fi[0] fj[0] 0) and fact_entails(a fj[0] fi[0] 0) and (not b.live or fact_entails(b fi[1] fj[1] 0) and fact_entails(b fj[1] fi[1] 0)) {
                 fact_difference(@s fi[2] fj[2] 0)
                 fact_difference(@s fj[2] fi[2] 0)
+            }
+        }
+    }
+    loop fi in field_ints {
+        loop fl in field_lens {
+            if fact_entails(a fi[0] fl[0] (-1)) and (not b.live or fact_entails(b fi[1] fl[1] (-1))) {
+                fact_difference(@s fi[2] fl[2] (-1))
+            }
+            else if fact_entails(a fi[0] fl[0] 0) and (not b.live or fact_entails(b fi[1] fl[1] 0)) {
+                fact_difference(@s fi[2] fl[2] 0)
             }
         }
     }

@@ -1,0 +1,20 @@
+# Monotonic struct cursor fields (`@p.pos += 1`) retain `start <=? p.pos <=? p.src.length` across `if` and `loop` (facts_joins, facts_loops).
+Parser:type = [src:array<uint8> pos:int64<(>=? 0)> = 0]
+
+scan_number = (@p:Parser):>string => {
+    let start = p.pos
+    if p.pos <? p.src.length and p.src[p.pos] =? b'-' { p.pos += 1 }
+    if p.pos >=? p.src.length return ""
+    loop p.pos <? p.src.length and b'0' <=? p.src[p.pos] <=? b'9' { p.pos += 1 }
+    if p.pos <? p.src.length and p.src[p.pos] =? b'.' {
+        p.pos += 1
+        if p.pos >=? p.src.length return ""
+        loop p.pos <? p.src.length and b'0' <=? p.src[p.pos] <=? b'9' { p.pos += 1 }
+    }
+    return p.src[start..p.pos) as string ?? ""
+}
+
+main = () => {
+    let p = Parser[b"-12.34x"]
+    printl"{scan_number(@p)} {p.pos}"
+}
