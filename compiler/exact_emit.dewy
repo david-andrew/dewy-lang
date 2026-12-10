@@ -1,4 +1,5 @@
 $runtime_checks
+from p"proof_check.dewy" import (proof_check proof_guard)
 from p"integer_conversions.dewy" import (integer_constant)
 from p"checker_source_positions.dewy" import (dewy_at)
 from p"expression_types.dewy" import (ntype)
@@ -65,7 +66,7 @@ exact_lower_bits=(n:ExactEmitWord):>int64=>{
     let width=exact_bits(n)
     # Consumers select whole machine words. Once one word suffices, no
     # induction/range query can change their representation.
-    if width <=? 64 {return width}
+    if width <=? 64 or proof_check {return width}
     if eg_fits(n) {return 64}
     let bound=positive_bound(n true)
     if bound <? 0 {return width}
@@ -509,7 +510,21 @@ exact_gen_store=(n:ExactEmitWord):>Val=>$unsafe {
     }
     let bits=types.ptr[t].bits
     let signed=types.ptr[t].sign
-    if proven and bits <=? 64 {return V(exact_low_word(source) false)}
+    if proven and bits <=? 64 {
+        if proof_check {
+            # Compare the independently widened result against both ends of the
+            # destination. In particular the sign word matters for int64/u64.
+            let words=exact_value(source)
+            let normalized=norm(words[0] t)
+            let sign=if signed {e_bin('shrs' VI normalized e_iconst(63))} else {e_iconst(0)}
+            let bad=e_bin('ne' VI normalized words[0])
+            loop i in [1..words.length) {bad=e_bin('or_' VI bad e_bin('ne' VI words[i] sign))}
+            if not signed and bits =? 64 and words.length =? 1 {bad=e_bin('lts' VI words[0] e_iconst(0))}
+            proof_guard(n bad "fixed-width fit")
+            return V(normalized false)
+        }
+        return V(exact_low_word(source) false)
+    }
     loop exact_has_node(source) and (nodes.ptr[source].kind =? 'exprstmt' or nodes.ptr[source].kind =? 'conv' and (nodes.ptr[source].aux =? int32(int64(CV.int_)) or nodes.ptr[source].aux =? int32(int64(CV.none_)))) {
         source=ExactEmitWord(nodes.ptr[source].a)
     }

@@ -3,7 +3,7 @@ from p"facts_index_proofs.dewy" import (fact_storage_loop)
 from p"checker_state.dewy" import (local_env_off local_set_vreg local_vreg)
 from p"checks_index_hooks.dewy" import (str_slice_loop_fns)
 $runtime_checks
-from p"proof_check.dewy" import (proof_check proof_guard proof_index)
+from p"proof_check.dewy" import (proof_check proof_guard proof_index proof_static proof_call_target proof_call_divisor proof_library_panic proof_record_after)
 from p"checker_runtime_functions.dewy" import (runtime_fn)
 from p"checker_source_positions.dewy" import (dewy_at)
 from p"expression_types.dewy" import (ntype)
@@ -1261,8 +1261,13 @@ gen_direct_call=(f:LGWord args:array<int64> order:array<int64>=[] call_node:LGWo
     let target_lf=if callback_calls.length =? 0 {-1} else {callback_calls.get(callback_key(ir.fn_index call_node)) ?? (-1)}
     if exr_call_target =? f {target_lf=lf_helper(HK.reset_words 0 f)}
     if target_lf <? 0 {target_lf=lf_of_inst(f)}
+    if proof_check and call_node >? 0 {
+        target_lf=proof_call_target(call_node target_lf)
+        proof_call_divisor(call_node f argv if vc(ret) =? VC_AGG {1} else {0})
+    }
     if ib_len_var.length >? 0 {ib_len_clear()}
     let rv=if nr {e_call_nr(target_lf argv -1)} else {e_call(target_lf argv ret_vt(ret))}
+    if proof_check {proof_record_after(call_node f argv if vc(ret) =? VC_AGG {1} else {0} inst_mutmask(f))}
     lg_argv_pool.push(argv)
     copy_back(mark);
     release_arg_snapshots(snaps);
@@ -2675,6 +2680,7 @@ gen_intrinsic_push=(e:LGWord arg_start:LGWord):>Val=>$unsafe {
         let fty=representation_type(fixed_fill_type)
         let et:LGWord=LGWord(types.ptr[fty].elem)
         let val=gen_owned(arg1)
+        if proof_check and fixed_fill_exact {proof_index(e fixed_fill_count e_iconst(fixed_len(fty)))}
         if not fixed_fill_exact {
             iff(e_bin('ges' VI fixed_fill_count e_iconst(fixed_len(fty))));
             e_call_nr1(rt("__panic") e_daddr(str_data("fixed-size array needs {fixed_len(fty)} elements")) -1);
@@ -3318,6 +3324,7 @@ gen_intrinsic_memset=(e:LGWord arg_start:LGWord):>Val=>$unsafe {
     return V(-1 false)
 }
 gen_intrinsic_panic=(e:LGWord arg_start:LGWord arg_count:LGWord):>Val=>$unsafe {
+    if proof_check and proof_library_panic() {return never_after(e)}
     let arg0:LGWord=LGWord(lists.ptr[arg_start])
     let m:LGWord=0
     # Message construction only runs on the terminating path. Its calls
@@ -4554,7 +4561,7 @@ gen_value_call=(e:LGWord):>Val=>$unsafe {
             } else if ck >=? int8(14) and ck <=? int8(16) and nkids(e) =? 1 {
                 let fop:Op=if ck =? int8(14) {'ffloor'} else if ck =? int8(15) {'fceil'} else {'ftrunc'}
                 return V(e_un(fop VF gen_expr(kid(e 0)).v) false)
-            } else if (ck =? int8(17) or ck =? int8(18)) and str_slice_cache_l.length >? 0 and nkids(e) >=? 2 {
+            } else if not proof_check and (ck =? int8(17) or ck =? int8(18)) and str_slice_cache_l.length >? 0 and nkids(e) >=? 2 {
                 let s0=kid(e 0)
                 if nodes.ptr[s0].kind =? 'ident' and nodes.ptr[s0].aux =? LGI32(1) {
                     let slot=str_slice_cache_slot(LGWord(nodes.ptr[s0].sym))
@@ -5099,6 +5106,11 @@ gen_slice_bounds=(e:LGWord p:LGWord):>[int64 int64]=>$unsafe {
     else {
         let bt=prune(ntype(LGWord(nodes.ptr[e].a)))
         hi=if types.ptr[bt].kind =? 'fixed' {e_iconst(fixed_len(bt))} else {arr_len(p)}
+    }
+    if proof_check and proof_static(e) {
+        let bt=prune(ntype(LGWord(nodes.ptr[e].a)))
+        let length=if types.ptr[bt].kind =? 'fixed' {e_iconst(fixed_len(bt))} else {arr_len(p)}
+        proof_guard(e e_bin('or_' VI e_bin('gtu' VI lo hi) e_bin('gtu' VI hi length)) "slice bounds")
     }
     return [lo hi]
 }
@@ -6727,6 +6739,7 @@ gen_fixed_comprehension=(b:LGWord push:LGWord to:LGWord proven:bool):>Val=>$unsa
     gen_stmt(kid(b 1));
     scope_pop();
     fixed_fill_push=saved[0]; fixed_fill_slot=saved[1]; fixed_fill_count=saved[2]; fixed_fill_type=saved[3]; fixed_fill_exact=saved[4]
+    if proof_check and exact {proof_guard(b e_bin('ne' VI count e_iconst(n)) "fixed array length")}
     if not exact {
         iff(e_bin('ne' VI count e_iconst(n)));
         e_call_nr1(rt("__panic") e_daddr(str_data("fixed-size array needs {n} elements")) -1);
@@ -6882,7 +6895,7 @@ gen_for=(s:LGWord):>void=>$unsafe {
     if eg_stack.length >? 0 {eg_loop();}
     if nz_locals.length >? 0 {nz_clear()}
     if ib_arrs.length >? 0 {ib_clear()}
-    if exact_map_for(s) {return}
+    if not proof_check and exact_map_for(s) {return}
     if math_accumulator_for(s) {return}
     let bounded=bounded_open_for(s)
     if bounded not=? 0 {

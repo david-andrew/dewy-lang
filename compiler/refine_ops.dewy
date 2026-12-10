@@ -1,4 +1,5 @@
 $runtime_checks
+from p"proof_check.dewy" import (proof_check proof_count proof_dict_size proof_violation)
 from p"numeric_library_types.dewy" import (is_nd)
 from p"checker_state.dewy" import (cd_str_sets_any local_outer local_vreg)
 from p"checker_runtime_functions.dewy" import (runtime_fn)
@@ -281,14 +282,31 @@ ref_check_owner=(f:RefineOpWord):>RefineOpWord=>$unsafe {
     0
 }
 ref_gen_check=(n:int64 self:int64 args:array<int64> arg_types:array<int64>):>void=>$unsafe {
-    if nodes.ptr[n].ival =? 1 {return}
+    let proven=nodes.ptr[n].ival =? 1
+    if proven and not proof_check {return}
     let t=zonk(RefineOpWord(node_aux2(nodes.ptr[n].op_ext)))
+    # A total dictionary has its own finite-key contract and no scalar predicate.
+    if proven and types.ptr[t].bits =? -1 {
+        let map=representation_type(t)
+        let [_ keys]=total_dict_keys(struct_targ(RefineOpWord(types.ptr[map].st) 0))
+        proof_dict_size(n map self keys.length)
+        return
+    }
     let biased=is_int(representation_type(t)) and not types.ptr[representation_type(t)].sign
     let shown=wit_text(RefineOpWord(nodes.ptr[n].a))
     if shown =? "" {shown="the value"}
     ops_gen_site[0]=n
     if ref_self_active and nodes.ptr[n].b not=? 0 {ops_holder_text[0]=wit_text(RefineOpWord(nodes.ptr[n].b))}
     loop atom in ref_predicates[RefineOpWord(types.ptr[t].st)] {
+        if proven {
+            # A caller's lexical constant may have been erased from this
+            # generic instance's ABI. Check every atom whose operands exist.
+            let available=true
+            loop term in [atom.a atom.b] {
+                if term.kind =? 3 and RefineOpWord(locals.ptr[term.value].owner) not=? cur_fn and ref_captured_local(cur_fn term.value) <=? 0 {available=false}
+            }
+            if not available {proof_count(n "unobserved foreign bound"); continue}
+        }
         if (atom.a.kind =? 6 or atom.a.kind =? 9) and (atom.b.kind =? 5 or atom.b.kind =? 6) {
             ref_sib_gen(n t atom self args arg_types)
             continue
@@ -307,7 +325,8 @@ ref_gen_check=(n:int64 self:int64 args:array<int64> arg_types:array<int64>):>voi
             iff(e_bin('eq' VI member e_iconst(0)));
             let what=if shown =? "the value" {shown} else {"`{shown}`"}
             let message=if named =? "" {"refinement failed: {what} is not in the container its contract names"} else {"refinement failed: {what} is not in `{named}`"}
-            e_call_nr(rt("__requirement_fail") [e_daddr(str_data(message)) e_daddr(loc_data(nodes.ptr[n].pos)) e_daddr(str_data("")) e_iconst(0) e_daddr(str_data("")) e_iconst(0)] (-1));
+            if proven {proof_violation(n "refinement membership")}
+            else {e_call_nr(rt("__requirement_fail") [e_daddr(str_data(message)) e_daddr(loc_data(nodes.ptr[n].pos)) e_daddr(str_data("")) e_iconst(0) e_daddr(str_data("")) e_iconst(0)] (-1));}
             endc();
             continue
         }
@@ -374,7 +393,7 @@ ref_gen_check=(n:int64 self:int64 args:array<int64> arg_types:array<int64>):>voi
         }
         let message="refinement failed: `{left} {wit_op(relation)} {right}`"
         if ref_narrowing.has(n) {message="integer overflow: value does not fit {dt(ref_narrowing[n])}"}
-        let op:Op=if atom.op =? 'lt' {'lts'} else if atom.op =? 'le' {'les'} else {'ne'}
+        let op:Op=if atom.op =? 'lt' {'lts'} else if atom.op =? 'le' {'les'} else if atom.op =? 'eq' {'eq'} else {'ne'}
         let condition:RefineOpWord=0
         if tagged_ne not=? 0 {condition=tagged_ne}
         else if math {condition=math_compare(atom.op a sum)}
@@ -383,7 +402,7 @@ ref_gen_check=(n:int64 self:int64 args:array<int64> arg_types:array<int64>):>voi
             # holds (upward) or fails (downward). Offsets are signed only.
             let past=if c >? 0 {e_bin('lts' VI e_iconst(RefineOpWord(FACT_MAX) - RefineOpWord(c)) b)} else {e_bin('lts' VI b e_iconst(RefineOpWord(FACT_MIN) - RefineOpWord(c)))}
             let compared=e_bin(op VI a sum)
-            condition=if c >? 0 or atom.op =? 'ne' {e_bin('or_' VI past compared)} else {e_bin('and_' VI e_bin('eq' VI past e_iconst(0)) compared)}
+            condition=if atom.op =? 'ne' or c >? 0 and atom.op not=? 'eq' {e_bin('or_' VI past compared)} else {e_bin('and_' VI e_bin('eq' VI past e_iconst(0)) compared)}
         }
         else {
             if biased and atom.op not=? 'ne' {
@@ -395,7 +414,8 @@ ref_gen_check=(n:int64 self:int64 args:array<int64> arg_types:array<int64>):>voi
         }
         iff(e_bin('eq' VI condition e_iconst(0)));
         let fail=if math {"__mi_requirement_fail"} else {"__requirement_fail"}
-        e_call_nr(rt(fail) [e_daddr(str_data(message)) e_daddr(loc_data(nodes.ptr[n].pos)) e_daddr(str_data(seen_left)) first e_daddr(str_data(seen_right)) second] (-1));
+        if proven {proof_violation(n if ref_narrowing.has(n) {"fixed-width fit"} else {"refinement"})}
+        else {e_call_nr(rt(fail) [e_daddr(str_data(message)) e_daddr(loc_data(nodes.ptr[n].pos)) e_daddr(str_data(seen_left)) first e_daddr(str_data(seen_right)) second] (-1));}
         endc();
         loop v in made {release(v T_MATH_INT)}
     }
@@ -449,7 +469,7 @@ ref_gen_union_arms=(n:RefineOpWord value:RefineOpWord args:array<int64> arg_type
     let tsi=RefineOpWord(types.ptr[to].st)
     loop k in [0..arms.length >> 1) {
         let c=arms[2 * k + 1]
-        if nodes.ptr[c].ival =? 1 {continue}
+        if nodes.ptr[c].ival =? 1 and not proof_check {continue}
         let m=RefineOpWord(nodes.ptr[c].type)
         let j=union_arm_holder(to m)
         let offset=RefineOpWord(fields.ptr[RefineOpWord(variants.ptr[RefineOpWord(structs.ptr[tsi].variants) + j].fields)].offset)

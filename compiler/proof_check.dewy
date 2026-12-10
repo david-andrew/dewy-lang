@@ -1,30 +1,56 @@
 $runtime_checks
-from p"ast.jo" import nodes
-from p"util.jo" import (files pos_file)
+from p"ast.jo" import (nodes nkids)
+from p"util.jo" import (files pos_file intern name_of pos_in_lib)
 from p"source_queries.dewy" import line_col
-from p"ir.jo" import VI
+from p"ir.jo" import (VI ir)
 from p"ir_builders.dewy" import (e_addi e_bin e_call3 e_iconst)
 from p"lower_primitives.dewy" import (e_call_nr1 e_daddr rt str_data)
 from p"lower_storage.dewy" import (endc iff)
 from p"@lib/core/os.jo" import append_file
+from p"@lib/core/str.jo" import join
+
+from p"check.jo" import (fns locals)
+from p"types.jo" import (T_MATH_INT fields is_int structs tkind types)
+from p"facts_record_invs.dewy" import (fact_rec_invs fri_field_index)
+from p"facts_maps.dewy" import fact_map_call
+from p"facts_numeric.dewy" import (fact_quantity_number fact_rational_constructor fact_rational_divmod)
+from p"facts.jo" import fact_divisors
+from p"directive_queries.dewy" import dir_policy
+from p"directives.jo" import DIR_STATIC
+from p"refine_metadata.dewy" import representation_type
+from p"lower.jo" import lfuncs
+from p"lower_storage.dewy" import (arr_len field_val_addr load_val)
+from p"checker_state.dewy" import local_vreg
+
+ProofCheckWord:type=int64<overflow='wrap'>
 
 let proof_check=false
 let proof_report=""
 # Deduplicate lowering retries (notably the initializer) within one build.
 let proof_sites:dict<string bool>=dict<string bool>()
+let proof_rows:array<string>=[]
+proof_flush=():>void=>{
+    if proof_rows.length >? 0 {
+        append_file(proof_report join(proof_rows ""));
+        proof_rows.clear()
+    }
+}
+proof_count=(node:int64 kind:string):>void=>{
+    if proof_report not=? "" {
+        let key="{node} {kind}"
+        if not proof_sites.has(key) {
+            proof_sites[key]=true
+            proof_rows.push("{kind}\n")
+        }
+    }
+}
 proof_violation=(node:int64 kind:string):>void=>$unsafe {
     let pos=nodes.ptr[node].pos
     let file=pos_file(pos)
     let [line _]=line_col(pos)
     let path=if file >=? 0 and file <? files.length {files[file].path} else {"<generated>"}
     let msg="proof violated at {path}:{line}: {kind}\n"
-    if proof_report not=? "" {
-        let key="{node} {kind}"
-        if not proof_sites.has(key) {
-            proof_sites[key]=true
-            append_file(proof_report "{kind}\n");
-        }
-    }
+    proof_count(node kind)
     # Already inside the failure branch. Write directly to stderr and exit
     # without running user cleanup, allocating a message, or taking a backtrace.
     e_call3(rt("__write_fd") e_iconst(2) e_addi(e_daddr(str_data(msg)) 24) e_iconst((msg as array<uint8>).length) (-1));
@@ -37,4 +63,98 @@ proof_guard=(node:int64 bad:int64 kind:string):>void=>{
 }
 proof_index=(node:int64 index:int64 length:int64):>void=>{
     proof_guard(node e_bin('geu' VI index length) "index bounds")
+}
+
+proof_static=(n:ProofCheckWord):>bool=>$unsafe {
+    n >? 0 and dir_policy(nodes.ptr[n].pos) =? DIR_STATIC
+}
+# The existing library lookup checks its result after hashing and comparing
+# the key. Give a proven call a copy of that helper with its own failure site.
+# This preserves user-defined hash/equality calls and their evaluation order.
+let proof_helpers:dict<[int64 int64] int64>=dict<[int64 int64] int64>()
+let proof_helper_sites:dict<int64 [int64 string]>=dict<int64 [int64 string]>()
+proof_begin=():>void=>{
+    proof_sites.clear()
+    proof_rows.clear()
+    proof_helpers.clear()
+    proof_helper_sites.clear()
+}
+proof_call_target=(node:ProofCheckWord target:ProofCheckWord):>int64=>$unsafe {
+    if not proof_static(node) {return target}
+    let kind=""
+    let map=fact_map_call(node)
+    if map =? 2 or map =? 3 {kind="dictionary key"}
+    else {
+        let f=ProofCheckWord(nodes.ptr[node].sym)
+        let d=ProofCheckWord(fns.ptr[f].decl)
+        if d =? 0 or not pos_in_lib(nodes.ptr[d].pos) {return target}
+        let name=name_of(ProofCheckWord(nodes.ptr[d].name))
+        if name =? "__dewy_string_slice" {kind="slice bounds"}
+        else if name =? "__dewy_string_index" {kind="index bounds"}
+        else {return target}
+    }
+    let key:[int64 int64]=[node target]
+    let previous=proof_helpers.get(key)
+    if previous not=? none {return previous}
+    let copy=lfuncs[target]
+    let id=lfuncs.length
+    lfuncs.push(copy)
+    proof_helpers[key]=id
+    proof_helper_sites[id]=[node kind]
+    id
+}
+proof_library_panic=():>bool=>{
+    let site=proof_helper_sites.get(ir.fn_index)
+    if site =? none {return false}
+    let [node kind]=site
+    proof_violation(node kind)
+    true
+}
+proof_call_divisor=(n:ProofCheckWord f:ProofCheckWord argv:array<int64> base:ProofCheckWord):>void=>$unsafe {
+    if not proof_static(n) or nkids(n) not=? 2 {return}
+    if not fact_divisors.has(n) and not fact_rational_constructor(n) and not fact_rational_divmod(n) {return}
+    let t=fact_quantity_number(fns.ptr[f].ptypes[1])
+    let v=argv[base + 1]
+    if tkind(t) =? 'struct_' {
+        let st=ProofCheckWord(types.ptr[t].st)
+        let i=fri_field_index(st intern("numerator"))
+        if i <? 0 {return}
+        let field=ProofCheckWord(structs.ptr[st].fields) + i
+        v=load_val(ProofCheckWord(fields.ptr[field].type) field_val_addr(field v) 0)
+    } else if t not=? T_MATH_INT and not is_int(t) {return}
+    proof_guard(n e_bin('eq' VI v e_iconst(0)) "nonzero divisor")
+}
+proof_field=(st:ProofCheckWord name:ProofCheckWord value:ProofCheckWord):>int64=>$unsafe {
+    let field=ProofCheckWord(structs.ptr[st].fields) + fri_field_index(st name)
+    load_val(ProofCheckWord(fields.ptr[field].type) field_val_addr(field value) 0)
+}
+proof_dict_size=(site:ProofCheckWord map:ProofCheckWord value:ProofCheckWord count:ProofCheckWord):>void=>$unsafe {
+    let st=ProofCheckWord(types.ptr[map].st)
+    let length=arr_len(proof_field(st intern("__keys") value))
+    let live=e_bin('sub' VI length proof_field(st intern("ngone") value))
+    proof_guard(site e_bin('ne' VI live e_iconst(count)) "total dictionary")
+}
+proof_record=(site:ProofCheckWord t0:ProofCheckWord value:ProofCheckWord):>void=>$unsafe {
+    let t=representation_type(t0)
+    if tkind(t) not=? 'struct_' {return}
+    let st=ProofCheckWord(types.ptr[t].st)
+    let inv=fact_rec_invs.get(st)
+    if inv =? none {return}
+    loop pair in inv.tied_pairs {
+        let a=proof_field(st pair[0] value)
+        let b=proof_field(st pair[1] value)
+        proof_guard(site e_bin('ne' VI arr_len(a) arr_len(b)) "record length tie")
+    }
+}
+proof_record_entry=(f:ProofCheckWord):>void=>$unsafe {
+    if fact_rec_invs.length =? 0 {return}
+    loop l in fns.ptr[f].params {
+        proof_record(ProofCheckWord(fns.ptr[f].decl) ProofCheckWord(locals.ptr[l].type) local_vreg(l))
+    }
+}
+proof_record_after=(site:ProofCheckWord f:ProofCheckWord argv:array<int64> base:ProofCheckWord mask:ProofCheckWord):>void=>$unsafe {
+    if fact_rec_invs.length =? 0 or mask =? 0 or site <=? 0 {return}
+    loop i in [0..min(64 fns.ptr[f].ptypes.length)) {
+        if mask & (ProofCheckWord(1) << i) not=? 0 {proof_record(site fns.ptr[f].ptypes[i] argv[base + i])}
+    }
 }
