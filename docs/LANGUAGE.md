@@ -6379,6 +6379,10 @@ if at isnt? Missing { printl(at) }       # 3
 printl([3 1 4].index_of(9))            # Missing
 ```
 
+`text.replace(part replacement)` substitutes every nonoverlapping occurrence of
+a literal string. For example, `"one one".replace("one" "two")` gives `"two two"`.
+An empty `part` leaves the text unchanged.
+
 `regex(pattern)` prepares a reusable regular expression, or gives `RegexError`
 (an error with a `message`) for a pattern it cannot read: it returns `Regex | RegexError`. A literal
 pattern (or a constant holding one) is checked while compiling, so
