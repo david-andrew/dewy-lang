@@ -74,7 +74,7 @@ def main():
         for suite in suites:
             try:
                 if suite == 'cases':
-                    failed |= bool(cases.run(compiler, cases.discover(), workers=args.n))
+                    failed |= bool(cases.run(compiler, cases.discover(), workers=args.n, proof_check=True))
                 elif suite == 'ladder':
                     results = work / 'ladder.json'
                     failed |= bool(ladder.run(compiler, workers=args.n, json_output=results))

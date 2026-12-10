@@ -442,6 +442,7 @@ class Runner:
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _local: threading.local = field(default_factory=threading.local, repr=False)
     _node_workers: list = field(default_factory=list, repr=False)
+    proof_check: bool = False
 
     def __post_init__(self):
         workers = self._node_workers
@@ -536,6 +537,8 @@ class Runner:
 
     def judge(self, case: Case, mode: str, code, stdout: str, stderr: str = '') -> Outcome:
         problems = []
+        if self.proof_check and code == 86 and 'proof violated at ' in stderr:
+            return Outcome(case, mode, False, stdout, stderr.strip())
         expected = case.exit if case.exit is not None else 0
         if code != expected:
             problems.append(f'exit {code}, expected {expected}')
@@ -646,6 +649,9 @@ class Runner:
         if not cases:
             return outcomes
         code, stdout, stderr = self.execute(command, timeout=RUN_TIMEOUT * 6)
+        if self.proof_check and code == 86 and 'proof violated at ' in stderr:
+            # A single-case retry can lose an initializer failure in a batch.
+            return outcomes + [Outcome(case, mode, False, None, stderr.strip()) for case in cases]
         if code == 'timeout':
             # No golden expects a timeout. Retrying its current case alone can
             # hide a deadlock that requires the combined program's imports.
@@ -697,6 +703,8 @@ class Runner:
         judged = []
         for index, case in enumerate(cases):
             code, stdout, stderr = self.execute(command, select=index)
+            if self.proof_check and code == 86 and 'proof violated at ' in stderr:
+                return outcomes + [Outcome(case, mode, False, None, stderr.strip())]
             # (every run runs every module's top-level code before the selected case's marker)
             before, marked, stdout = stdout.partition(f'{MARK}B{index}\n')
             if before or not marked:
@@ -988,7 +996,8 @@ def start_container(target: str, scratch: Path, root: Path = CASES) -> str | Non
 
 
 def run(compiler: Path, cases: list[Case], *, workers: int = 2, update: bool = False,
-        explicit: bool = False, verbose: bool = True, root: Path = CASES, target: str | None = None) -> int:
+        explicit: bool = False, verbose: bool = True, root: Path = CASES, target: str | None = None,
+        proof_check: bool = False) -> int:
     started = time.perf_counter()
     if target is not None:
         cases = [case for case in cases if any(not m.startswith('web') for m in case.modes)]
@@ -999,7 +1008,7 @@ def run(compiler: Path, cases: list[Case], *, workers: int = 2, update: bool = F
     if target is None and node is None and any(m.startswith('web') for c in cases for m in c.modes):
         print('cases: Node is not available; skipping web modes', file=sys.stderr)
     scratch = Path(tempfile.mkdtemp(prefix='dewy-cases-'))
-    runner = Runner(compiler, scratch, clean_environment(), node, target)
+    runner = Runner(compiler, scratch, clean_environment(), node, target, proof_check=proof_check)
     if target is not None:
         runner.container = start_container(target, scratch, root)
         if runner.container is None and (target != 'aarch64-linux' or shutil.which('qemu-aarch64') is None):
