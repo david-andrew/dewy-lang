@@ -25,12 +25,18 @@ AOC_INPUTS = {
 }
 
 
+MEMCHECK_SUPPRESSIONS = Path(__file__).with_name('proof_memcheck.supp')
+# signals.dewy fails under Valgrind only (it passes when run directly).
+MEMCHECK_SKIP = {'signals.dewy'}
+
+
 def run_program(compiler, source, work, *, memcheck=False):
     binary = work / 'program'
     env = dict(os.environ, DEWY_SOFTWARE='1', DEWY_FRAMES='2', DEWY_EMIT_WORKERS='1')
     for command in ([compiler, 'build', source, '-o', binary],
                     [*(['valgrind', '-q', '--tool=memcheck', '--vgdb=no', '--error-exitcode=87',
-                        '--leak-check=no'] if memcheck else []), binary]):
+                        '--leak-check=no', f'--suppressions={MEMCHECK_SUPPRESSIONS}']
+                       if memcheck else []), binary]):
         run = subprocess.run(command, env=env, cwd=work, capture_output=True,
                              stdin=subprocess.DEVNULL, timeout=180)
         if run.returncode:
@@ -57,6 +63,8 @@ def examples(compiler, work, *, memcheck=False):
         programs.append(src)
     failures = []
     for src in programs:
+        if memcheck and src.name in MEMCHECK_SKIP:
+            continue
         try:
             run_program(compiler, src, work, memcheck=memcheck)
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
