@@ -1792,7 +1792,7 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
                         }
                         let narrow_ok=not edges.exits.live and not saw_ra and not exr_imp and not saw_unprov and fact_try_sh_n.length =? m_sh
                         if same or narrow_ok {
-                            let off_ls=fact_while_offset_lockstep_find(@entry @header @edges)
+                            let off_ls=fact_while_offset_lockstep_find(n @entry @header @edges)
                             if not prev_try_active {fact_try_commit()}
                             else {fact_try_active=false}
                             if entry_true {
@@ -1860,7 +1860,7 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
     }
     ft_set_back_only(prev_back_only);
     if settled and not fact_loop_exhausted {
-        let off_ls:array<[PlaceIdentity PlaceIdentity int64]>=if outer >? 0 {fact_while_offset_lockstep_find(@entry @header @edges)} else {[]}
+        let off_ls:array<[PlaceIdentity PlaceIdentity int64]>=if outer >? 0 {fact_while_offset_lockstep_find(n @entry @header @edges)} else {[]}
         # A settled round's header equals the one it ran with, so its
         # backedge is what a run with the settled header gives: narrow from
         # it rather than walking the body again. When widening changed nothing,
@@ -1914,7 +1914,7 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
     fact_speculating=outer
     let exit_demands=fact_loop_bound_entry(fact_loop_bound_demands(n) @entry)
     let keep_entry=settled and not fact_loop_exhausted
-    let off_cands:array<[PlaceIdentity int64 int64 int64]>=if keep_entry {fact_while_offset_lockstep_cands(@entry @header)} else {[]}
+    let off_cands:array<[PlaceIdentity int64 int64 int64]>=if keep_entry {fact_while_offset_lockstep_cands(n @entry @header)} else {[]}
     if not keep_entry {
         if kp {
             fact_key_push_close(n @header false)
@@ -1948,7 +1948,7 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
 # Pre-collect changing signed integer locals with either a constant-0 start
 # (kind=1) or a non-constant non-wide start (kind=2). Returns empty unless both
 # kinds exist, avoiding any FactState copy or work on ordinary loops.
-fact_while_offset_lockstep_cands=(@entry:FactState @header:FactState):>array<[PlaceIdentity int64 int64 int64]>=>$unsafe {
+fact_while_offset_lockstep_cands=(n:LoopWord @entry:FactState @header:FactState):>array<[PlaceIdentity int64 int64 int64]>=>$unsafe {
     let out:array<[PlaceIdentity int64 int64 int64]>=[]
     if fact_slice.index_demands.length =? 0 or not entry.live or not header.live {return out}
     let hlen:LoopWord=header.bindings.length
@@ -1988,7 +1988,27 @@ fact_while_offset_lockstep_cands=(@entry:FactState @header:FactState):>array<[Pl
         }
     }
     if not has_zero or not has_sym {out.clear()}
+    # (what the condition writes is not what the head held as the loop ends)
+    loop c in out {
+        let l=LoopWord(c[0].declaration)
+        if LoopWord(locals.ptr[l].flags) & (LF_CAPTURED | LF_SHARED) not=? 0 or fact_condition_writes(LoopWord(nodes.ptr[n].a) l) {return []}
+    }
     out
+}
+# Whether evaluating condition e may write local l: `i += 1` in a block of it, or `f(@i)`. O(e).
+fact_condition_writes=(e:LoopWord l:LoopWord):>bool=>$unsafe {
+    if e <=? 0 {return false}
+    let k=nodes.ptr[e].kind
+    if k =? 'assign' and fact_mentions(LoopWord(nodes.ptr[e].a) l) or k =? 'addr' and fact_mentions(e l) {return true}
+    let mask=isolation_children(k)
+    if mask <? 0 {return fact_mentions(e l)}
+    if mask & 1 not=? 0 and fact_condition_writes(LoopWord(nodes.ptr[e].a) l) {return true}
+    if mask & 2 not=? 0 and fact_condition_writes(LoopWord(nodes.ptr[e].b) l) {return true}
+    if mask & 4 not=? 0 and fact_condition_writes(LoopWord(nodes.ptr[e].c) l) {return true}
+    if mask & 16 not=? 0 {
+        loop i in [0..nkids(e)) {if fact_condition_writes(kid(e i) l) {return true}}
+    }
+    false
 }
 
 # Verify candidate lockstep pairs `(start-counter, zero-counter)` on the real
@@ -2051,8 +2071,8 @@ fact_while_offset_lockstep_check=(cands:array<[PlaceIdentity int64 int64 int64]>
     out
 }
 
-fact_while_offset_lockstep_find=(@entry:FactState @header:FactState @edges:FactLoop):>array<[PlaceIdentity PlaceIdentity int64]>=>$unsafe {
-    let cands=fact_while_offset_lockstep_cands(@entry @header)
+fact_while_offset_lockstep_find=(n:LoopWord @entry:FactState @header:FactState @edges:FactLoop):>array<[PlaceIdentity PlaceIdentity int64]>=>$unsafe {
+    let cands=fact_while_offset_lockstep_cands(n @entry @header)
     if cands.length =? 0 {return []}
     fact_while_offset_lockstep_check(cands @edges)
 }
@@ -2124,7 +2144,7 @@ fact_while_exit=(n:LoopWord @entry:FactState @header:FactState):>FactState=>$uns
 }
 
 from p"facts.jo" import (FACT_ACTIVE FACT_MEMBER FACT_PREP_INDEXED FACT_PREP_MAPPED FACT_PREP_RANGE fact_loop_steps fact_slice)
-from p"facts_pushes.dewy" import (fact_carried_assigns fact_counted_bounds fact_counted_sums fact_growing_lengths fact_iteration_body fact_literal_collection_length fact_text_whiles)
+from p"facts_pushes.dewy" import (fact_carried_assigns fact_counted_bounds fact_counted_sums fact_growing_lengths fact_iteration_body fact_literal_collection_length fact_mentions fact_text_whiles)
 from p"facts_elements.dewy" import (fact_loop_index)
 from p"facts_maps.dewy" import (fact_arena_assume fact_arena_close fact_arena_open fact_arena_round_reset fact_arena_verify_round fact_key_push_assume fact_key_push_close fact_key_push_open fact_key_push_round_reset fact_key_push_verify_while fact_map_loop fact_map_val_close fact_map_val_open fact_map_val_round_reset)
 from p"refine_siblings.dewy" import (ref_sib_loop_elements)
