@@ -1047,6 +1047,8 @@ fact_loop_paths=(@entry:FactState back:FactState v:LoopWord upper:bool @carried:
         carried.push(if upper {FactDifference(v o distances[t])} else {FactDifference(o v distances[t])})
     }
 }
+# The loop being settled made every value from here on (fact_loop_stable).
+let ls_floor:LoopWord=0
 # Nothing is known of v beyond its interval: no projections, no rows.
 fact_top=(s:FactState v:LoopWord):>bool=>{
     fact_projection_first(s v) <? 0 and fact_incident(s v) <? 0
@@ -1068,6 +1070,7 @@ fact_same_shape=(a:FactState b:FactState x:LoopWord y:LoopWord @steps:LoopWord @
         if qi <? 0 {return false}
         let other=b.projections[qi].value
         if p.value not=? other {
+            if p.value <? ls_floor {return false}
             let t=fact_terms[p.value].type
             if fact_terms[other].type not=? t or fact_bound(a p.value) not=? fact_bound(b other) {return false}
             if t =? 0 and fact_projection_first(a p.value) >=? 0 {return false}
@@ -1129,7 +1132,53 @@ fact_loop_payload=(@s:FactState a:FactState x:LoopWord b:FactState y:LoopWord in
     fact_join_payload(@s a x b y into [] [] [] bound true)
 }
 let ls_renamed:dict<int64 int64>=dict<int64 int64>()
-fact_loop_stable=(@a:FactState @b:FactState):>bool=>$unsafe {
+# Whether v is one number: what shares it shares that, whichever value holds it.
+fact_loop_constant=(@s:FactState v:LoopWord):>bool=>{
+    let b=fact_bound_ref(@s v)
+    b.lo =? b.hi and not b.wide
+}
+# Whether each value of header a is one value of the next header, b: two places that share one
+# there (or a place and a record's field or an array's length) still do. O(places + projections).
+fact_loop_renamed=(@a:FactState @b:FactState):>bool=>$unsafe {
+    let next:dict<int64 int64>=[]
+    loop i in [0..a.bindings.length) {
+        let binding=a.bindings.ptr[i]
+        let j=fact_binding_ref(@b binding.place)
+        if j <? 0 {return false}
+        let value=b.bindings.ptr[j].value
+        let held=next.get(binding.value)
+        if held not=? none and held not=? value and not fact_loop_constant(@a binding.value) {return false}
+        next[binding.value]=value
+    }
+    loop i in [0..a.projections.length) {
+        let p=a.projections.ptr[i]
+        if p.element and p.selector >? 0 and (next.get(p.selector) ?? p.selector) not=? p.selector {return false}
+        let held=next.get(p.value)
+        let base=next.get(p.base) ?? p.base
+        # (the next header may know it as several values, which are then one)
+        let value:LoopWord=0
+        let same=false
+        let q=fact_projection_first_ref(@b base)
+        loop q >=? 0 and not same {
+            let other=b.projections.ptr[q]
+            q=fact_projection_after_ref(@b q)
+            if other.selector not=? p.selector or other.element not=? p.element {continue}
+            if value =? 0 {value=LoopWord(other.value)}
+            same=held not=? none and held =? other.value
+        }
+        if held not=? none {
+            if not same and (value not=? 0 or held not=? p.value) and not fact_loop_constant(@a p.value) {return false}
+        }
+        else if value not=? 0 {next[p.value]=value}
+    }
+    true
+}
+# (a place whose value changes has, in a settled header, one the loop made, at or past floor:
+# an older one is another place's too, `let a = p`, or the base of what is known of others,
+# `let j = i * 2`, and the header would go on saying so)
+fact_loop_stable=(@a:FactState @b:FactState floor:LoopWord):>bool=>$unsafe {
+    let changed=false
+    ls_floor=floor
     let shape_steps:LoopWord=FACT_CAP
     if ls_renamed.length >? 0 {ls_renamed.clear()}
     let ab=a.bindings.ptr
@@ -1152,6 +1201,10 @@ fact_loop_stable=(@a:FactState @b:FactState):>bool=>$unsafe {
         let x=fact_bound_ref(@a av)
         let y=fact_bound_ref(@b bv)
         if x.lo not=? y.lo or x.hi not=? y.hi or x.nz not=? y.nz or (av not=? bv and fact_terms.ptr[av].type not=? fact_terms.ptr[bv].type) {return false}
+        if av not=? bv {
+            if av <? floor and not (x.lo =? x.hi and not x.wide and fact_scalar(fact_terms.ptr[av].type)) {return false}
+            changed=true
+        }
         # Aggregate identity carries its projections; an equal top interval
         # alone is not evidence that a changed aggregate has stabilized. Two
         # header aggregates with no projections or rows are both top.
@@ -1160,6 +1213,7 @@ fact_loop_stable=(@a:FactState @b:FactState):>bool=>$unsafe {
             if not fact_scalar(t) and not (fact_top(a av) and fact_top(b bv)) and not fact_same_shape(a b av bv @shape_steps @ls_renamed) {return false}
         }
     }
+    if changed and not fact_loop_renamed(@a @b) {return false}
     # Carried rows must return unchanged, renamed into the next frame.
     if a.differences.length not=? b.differences.length {return false}
     if a.differences.length =? 0 {return fact_loop_stable_implications(@a @b)}
@@ -1592,6 +1646,7 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
     let roots:LoopWord=32
     fact_loop_roots(cond @s @roots)
     let outer=fact_speculating
+    let loop_floor=LoopWord(fact_terms.length)
     let entry=s
     let header=s
     s=FactState(live=false)
@@ -1703,14 +1758,14 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
                     let saw_unprov=fact_try_saw_unproven
                     let next=fact_loop_header(@entry @edges.back @header n true)
                     if text_sums.length >? 0 {fact_counted_bounds(@next text_sums)}
-                    settled=fact_loop_stable(@header @next)
+                    settled=fact_loop_stable(@header @next loop_floor)
                     if settled {
                         let same=true
                         let final_h=FactState(live=false)
                         if loop_header_widened {
                             let nnext=fact_loop_header(@entry @edges.back @header n false)
                             if text_sums.length >? 0 {fact_counted_bounds(@nnext text_sums)}
-                            same=fact_loop_stable(@header @nnext)
+                            same=fact_loop_stable(@header @nnext loop_floor)
                             if not same {final_h=nnext}
                         }
                         let narrow_ok=not edges.exits.live and not saw_ra and not exr_imp and not saw_unprov and fact_try_sh_n.length =? m_sh
@@ -1765,7 +1820,7 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
             if text_sums.length >? 0 {fact_counted_bounds(@next text_sums)}
             if kp {fact_key_push_assume(@next)}
             if arenas {fact_arena_assume(@next)}
-            settled=fact_loop_stable(@header @next)
+            settled=fact_loop_stable(@header @next loop_floor)
             if settled {break}
             edges=FactLoop()
             header=next
@@ -1794,7 +1849,7 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
             if text_sums.length >? 0 {fact_counted_bounds(@next text_sums)}
             if kp {fact_key_push_assume(@next)}
             if arenas {fact_arena_assume(@next)}
-            same=fact_loop_stable(@header @next)
+            same=fact_loop_stable(@header @next loop_floor)
             if not same {header=next}
         }
         # (inside an enclosing loop's speculation nothing is published: a
