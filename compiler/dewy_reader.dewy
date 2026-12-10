@@ -2001,6 +2001,19 @@ rd_dc_body=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$unsafe
     n
 }
 
+# Loop statement n's label, on the loop itself where its value is discarded (`loop c {...};`);
+# false for any other statement.
+rd_dc_label=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int64 name:string):>bool=>$unsafe {
+    let named=n
+    if reader_nodes[n].kind =? 'block' and rd_has_flag(@reader_nodes n NF_DISCARD) and int64(reader_nodes[n].nlist) >? 0 {
+        named=int64(reader_ctx.stores.lists[0][int64(reader_nodes[n].list)])
+    }
+    let k:NK=reader_nodes[named].kind
+    if k not=? 'loopx' and k not=? 'for_' and k not=? 'while_' {return false}
+    reader_nodes[named].op_ext=node_with_sval(reader_nodes[named].op_ext int32(reader_ctx.stores.host[0].intern(name)))
+    true
+}
+
 # A metatag opening a braced body's statement: a setting (dc_settings), a labelled loop or a
 # mistake dc_body_tag notes, 1 (read); 0 for a directive, -1 a form left unread (dc_unread).
 rd_dc_body_metatag=(@reader_ctx:ParserContext @reader_nodes:array<Node> stmt_base:int64=0):>int64=>$unsafe {
@@ -2078,11 +2091,7 @@ rd_dc_body_metatag=(@reader_ctx:ParserContext @reader_nodes:array<Node> stmt_bas
     if (statement =? 0) {
         return (-1)
     }
-    let k:NK=reader_nodes[statement].kind
-    if (((k not=? 'loopx') and (k not=? 'for_')) and (k not=? 'while_')) {
-        return (-1)
-    }
-    reader_nodes[statement].op_ext=node_with_sval(reader_nodes[statement].op_ext (int32<overflow='wrap'>(reader_ctx.stores.host[0].intern(name))))
+    if not rd_dc_label(@reader_ctx @reader_nodes statement name) {return -1}
     rd_stmt_buf.push(statement);
     1
 }
@@ -15843,19 +15852,22 @@ rd_dn_statement_read=(@reader_ctx:ParserContext @reader_nodes:array<Node> top:bo
         if not reader_ctx.stores.host[0].dw_dir_name(name) and not dw_designed_directive(name) {
             let lazy_pos=rd_mkpos(reader_ctx.file tag.start)
             reader_ctx.at += 2
+            let lazy_at=reader_ctx.at - 1
             let lz=rd_dc_lazy(@reader_ctx @reader_nodes lazy_pos reader_ctx.stores.host[0].intern(name))
-            if lz =? 0 {return 0}
-            return rd_dc_expression_statement(@reader_ctx @reader_nodes lazy_pos lazy_pos lz)
+            let read=if lz =? 0 {0} else {rd_dc_expression_statement(@reader_ctx @reader_nodes lazy_pos lazy_pos lz)}
+            if read =? 0 {rd_dc_unread(@reader_ctx lazy_at);}
+            return read
         }
     }
     if top and reader_ctx.tokens[reader_ctx.at].kind =? 'metatag' and reader_ctx.tokens[reader_ctx.at + 1].symbol =? 'kw_loop' {
         let tag=reader_ctx.tokens[reader_ctx.at]
         let name=rd_dn_payload(@reader_ctx tag)
         if not reader_ctx.stores.host[0].dw_dir_name(name) and not dw_designed_directive(name) {
+            let label_at=reader_ctx.at
             reader_ctx.at += 1
-            let statement=rd_dc_statement(@reader_ctx @reader_nodes)
-            if statement =? 0 {return 0}
-            reader_nodes[statement].op_ext=node_with_sval(reader_nodes[statement].op_ext (int32(reader_ctx.stores.host[0].intern(name))))
+            let statement=rd_dn_statement_read(@reader_ctx @reader_nodes true)
+            if statement <=? 0 {return statement}
+            if not rd_dc_label(@reader_ctx @reader_nodes statement name) {rd_dc_unread(@reader_ctx label_at);}
             return statement
         }
     }
