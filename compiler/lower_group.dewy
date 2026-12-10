@@ -3,7 +3,7 @@ from p"facts_index_proofs.dewy" import (fact_storage_loop)
 from p"checker_state.dewy" import (local_env_off local_set_vreg local_vreg)
 from p"checks_index_hooks.dewy" import (str_slice_loop_fns)
 $runtime_checks
-from p"proof_check.dewy" import (proof_check proof_guard proof_index proof_static proof_call_target proof_call_divisor proof_library_panic proof_record proof_record_after)
+from p"proof_check.dewy" import (proof_check proof_violation proof_guard proof_index proof_static proof_call_target proof_call_divisor proof_library_panic proof_record proof_record_after)
 from p"checker_runtime_functions.dewy" import (runtime_fn)
 from p"checker_source_positions.dewy" import (dewy_at)
 from p"expression_types.dewy" import (ntype)
@@ -646,6 +646,13 @@ gen_index_ib=(n:LGWord):>LGWord=>$unsafe {
     }
     return gen_expr(n).v
 }
+# A union value a type test (`is`, a match arm) narrowed that no longer holds that member: a
+# normal build stops with the runtime's message; the proof-check build reports the narrowing
+# as a violated fact. Only the compiler makes `narrow` nodes, so each one is a proof.
+narrowing_failed=(e:LGWord):>void=>$unsafe {
+    if proof_check {proof_violation(e "type-test narrowing"); return}
+    e_call_nr1(rt("__panic_narrow") e_daddr(loc_data(nodes.ptr[e].pos)) -1);
+}
 gen_place=(e:LGWord write:bool):>Place=>$unsafe {
     let k=nodes.ptr[e].kind
     if k =? 'ident' {
@@ -884,7 +891,7 @@ gen_place=(e:LGWord write:bool):>Place=>$unsafe {
         let addr=place_addr(base ut)
         let vi:LGWord=LGWord(nodes.ptr[e].aux)
         iff(e_bin('ne' VI e_load(VI addr 0 4) e_iconst(vi)));
-        e_call_nr1(rt("__panic_narrow") e_daddr(loc_data(nodes.ptr[e].pos)) -1);
+        narrowing_failed(e)
         endc();
         let v:LGWord=LGWord(structs.ptr[LGWord(types.ptr[ut].st)].variants) + vi
         return Place[true e_addi(addr LGWord(fields.ptr[LGWord(variants.ptr[v].fields)].offset))]
