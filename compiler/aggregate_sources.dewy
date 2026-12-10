@@ -1,5 +1,5 @@
 $runtime_checks
-from p"member_receivers.dewy" import (is_dewy_range_type)
+from p"member_receivers.dewy" import (is_dewy_range_type is_interval_type)
 from p"type_expression_forms.dewy" import (type_value_expr)
 from p"expr_cold_queries.dewy" import (type_short_name)
 from p"expr_rare.dewy" import (rename_idents type_sequence)
@@ -143,6 +143,12 @@ dewy_classify_spread=(n:int64):>void=>$unsafe {
     # (`[[x]...]`: an array literal spread is an array, never a record)
     if nodes.ptr[first].kind =? 'array' and nodes.ptr[first].b =? 0 {return}
     let t=dewy_spread_source_type(first)
+    # (an interval, `[0.0..1.0)`, has ends and no values: alone in `[ ]` it makes nothing)
+    if is_interval_type(t) {
+        let alone=true
+        loop c in kids(n) {if not has_flag(c NF_SPREAD) {alone=false}}
+        if alone {fatal(nodes.ptr[first].pos "an interval holds only its two ends, so there is nothing to spread: `linspace(start stop count)` makes evenly spaced numbers")}
+    }
     # (a range is the integers it produces, not a record of its parts)
     if types.ptr[t].kind =? 'struct_' and not is_map_type(t) and not is_dewy_set_type(t) and not is_dewy_range_type(t "IntRange") {nodes.ptr[n].kind='record_lit'}
 }

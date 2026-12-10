@@ -1,6 +1,6 @@
 $runtime_checks
 from p"string_membership.dewy" import (binary_membership)
-from p"member_receivers.dewy" import (is_dewy_range_type)
+from p"member_receivers.dewy" import (is_dewy_range_type is_interval_type)
 from p"checker_import_discovery.dewy" import (ensure_bundled_import)
 
 from p"ast.jo" import (NF_CHECKED NF_EXCL_FIRST NF_INCLUSIVE NF_STEP add_flag has_flag kids mk nodes set_list)
@@ -10,13 +10,19 @@ from p"expr.jo" import (last_checked)
 from p"numeric_library_types.dewy" import (bundled_bigint_type)
 from p"slice_checks.dewy" import (dewy_slice_args)
 from p"type_ops.dewy" import (dt)
-from p"types.jo" import (T_MATH_INT is_int prune tkind)
+from p"types.jo" import (T_MATH_INT is_int prune tkind types)
 from p"util.jo" import (files pos_file)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"habit_warnings.dewy" import (hw_check_string_range)
 from p"checker_state.dewy" import (psite_move)
 
 RangeWord:type=int64<overflow='wrap'>
+# (what else is expected, an array or a number, says nothing of an interval's ends)
+interval_expected=(expected:RangeWord):>int64=>$unsafe {
+    let t=prune(expected)
+    if tkind(t) =? 'opt' {return interval_expected(RangeWord(types.ptr[t].elem))}
+    if is_interval_type(t) or tkind(t) =? 'var' or tkind(t) =? 'param' {expected} else {0}
+}
 # `[a..b)` of values that are not integers (Instant, rational, text: anything with `<?`): a Range of
 # lib/ranges.dewy rather than the IntRange of `__dewy_range`. -1 for integers, whose range this leaves.
 dewy_range_ordered=(n:RangeWord args:array<int64> expected:RangeWord):>int64=>$unsafe {
@@ -32,7 +38,7 @@ dewy_range_ordered=(n:RangeWord args:array<int64> expected:RangeWord):>int64=>$u
     let c=mk('call' pos)
     nodes.ptr[c].a=int32(bc_field(bc_ident("$dewy_ranges" pos) "_between" pos))
     set_list(c [a args[2] args[4]])
-    let r=check_expr(c expected)
+    let r=check_expr(c interval_expected(expected))
     nodes.ptr[n]=nodes.ptr[last_checked]
     psite_move(last_checked n)
     last_checked=n
@@ -49,7 +55,7 @@ dewy_range_tail_ordered=(n:RangeWord args:array<int64> expected:RangeWord):>int6
     let c=mk('call' pos)
     nodes.ptr[c].a=int32(bc_field(bc_ident("$dewy_ranges" pos) "_open_first" pos))
     set_list(c [a])
-    let r=check_expr(c expected)
+    let r=check_expr(c interval_expected(expected))
     nodes.ptr[n]=nodes.ptr[last_checked]
     psite_move(last_checked n)
     last_checked=n
