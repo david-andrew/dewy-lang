@@ -1,0 +1,144 @@
+$runtime_checks
+from p"ast.jo" import (NF_STEP NF_U64 has_flag kid nkids nodes)
+from p"check.jo" import (LF_ADDR LF_ALIAS LF_BYREF LF_CAPTURE LF_CAPTURED LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_PARTBORROW LF_SHARED LF_SOAELEM fns locals)
+from p"checked_eval.dewy" import (cx_token)
+from p"checks_thin_expr.dewy" import (oversized_literal)
+from p"effect_types.dewy" import (PlaceIdentity)
+from p"expr.jo" import (CV IN)
+from p"expression_types.dewy" import (ntype)
+from p"facts.jo" import (FACT_LENT FactState fact_owner)
+from p"facts_guards.dewy" import (fact_result_loops fact_summary_pool)
+from p"facts_index_writes.dewy" import (fact_constant fact_new fact_set_bound)
+from p"facts_value_queries.dewy" import (fact_binding_ref fact_bound_ref)
+from p"facts_values.dewy" import (fact_project fact_type)
+from p"fact_result_ranges.dewy" import (fact_result_range result_element_range)
+from p"node_store.dewy" import (node_op)
+from p"predicate_summaries.dewy" import (fact_predicate_pure)
+from p"refinement_types.dewy" import (FactBound FactTerm)
+from p"types.jo" import (T_INT T_MATH_INT telem tkind types)
+
+StepWord:type=int64<overflow='wrap'>
+ResultElementStep:type=[read:int64=0 value:FactBound=FactBound() roots:array<int64>=[] entries:array<FactBound>=[]]
+
+# The only conversions peeled here either preserve representation or store a
+# mathematical integer exactly in a word on every successful evaluation.
+step_operand=(n0:StepWord):>StepWord=>$unsafe {
+    let n=n0
+    loop n >? 0 and nodes.ptr[n].kind =? 'conv' {
+        let inner=StepWord(nodes.ptr[n].a)
+        let c=StepWord(nodes.ptr[n].aux)
+        let t=fact_type(ntype(n))
+        let src=fact_type(ntype(inner))
+        if (c =? int64(CV.int_) or c =? int64(CV.refinement) or c =? int64(CV.fixed_store)) and (t =? src or t =? T_INT and src =? T_MATH_INT) {n=inner}
+        else {break}
+    }
+    n
+}
+
+step_local=(n:StepWord):>StepWord=>$unsafe {
+    if n <=? 0 or nodes.ptr[n].kind not=? 'ident' or nodes.ptr[n].aux not=? 1 {return 0}
+    let l=StepWord(nodes.ptr[n].sym)
+    if l >? 0 and StepWord(locals.ptr[l].flags) & FACT_LENT =? 0 {l} else {0}
+}
+
+step_array=(n:StepWord induction:StepWord):>StepWord=>$unsafe {
+    if n <=? 0 or nodes.ptr[n].kind not=? 'index' {return 0}
+    let word=fact_type(ntype(n))
+    if tkind(word) not=? 'int_' or not types.ptr[word].sign or types.ptr[word].bits not=? 64 {return 0}
+    if step_local(step_operand(StepWord(nodes.ptr[n].b))) not=? induction {return 0}
+    let a=StepWord(nodes.ptr[n].a)
+    let t=fact_type(ntype(a))
+    if (tkind(t) not=? 'array' and tkind(t) not=? 'fixed') or fact_type(telem(t)) not=? T_INT {return 0}
+    step_local(a)
+}
+
+# A fresh induction value visits each slot at most once. There must be
+# exactly one pointwise write followed by a scalar update reading that same
+# slot. All roots are private, all call arguments scalar, and the rest of the
+# body consists solely of side-effect-free assertions. Nothing else can
+# write the unvisited elements, redirect the call, or change the induction.
+step_plan=(n:StepWord):>[int64 int64]=>$unsafe {
+    let induction=StepWord(nodes.ptr[n].sym)
+    let it=StepWord(nodes.ptr[n].a)
+    let body=StepWord(nodes.ptr[n].b)
+    if induction <=? 0 or StepWord(locals.ptr[induction].flags) & FACT_LENT not=? 0 or nodes.ptr[it].kind not=? 'range' or has_flag(it NF_STEP) or nodes.ptr[it].b =? 0 or nodes.ptr[body].kind not=? 'block' or nkids(body) >? 12 {return [0 0]}
+    let write:StepWord=0
+    let root:StepWord=0
+    let read:StepWord=0
+    loop i in [0..nkids(body)) {
+        let st=kid(body i)
+        if nodes.ptr[st].kind =? 'exprstmt' {st=StepWord(nodes.ptr[st].a)}
+        if nodes.ptr[st].kind =? 'intrinsic' and (nodes.ptr[st].aux =? int32(int64(IN.runtime_assert)) or nodes.ptr[st].aux =? int32(int64(IN.static_assert)) or nodes.ptr[st].aux =? int32(int64(IN.assert))) {
+            let budget:StepWord=32
+            loop j in [0..nkids(st)) {if not fact_predicate_pure(kid(st j) @budget) {return [0 0]}}
+            continue
+        }
+        if nodes.ptr[st].kind not=? 'assign' or node_op(nodes.ptr[st].op_ext) not=? int32(47) {return [0 0]}
+        let lhs=StepWord(nodes.ptr[st].a)
+        let rhs=step_operand(StepWord(nodes.ptr[st].b))
+        if write =? 0 {
+            root=step_array(lhs induction)
+            if root =? 0 or nodes.ptr[rhs].kind not=? 'call' or nodes.ptr[rhs].aux not=? 0 or nodes.ptr[rhs].sym <=? 0 or nkids(rhs) =? 0 or nkids(rhs) >? 4 {return [0 0]}
+            write=rhs
+        } else {
+            let l=step_local(lhs)
+            if read >? 0 or l =? 0 or l =? induction or nodes.ptr[rhs].kind not=? 'binary' or nodes.ptr[rhs].aux not=? 0 or step_local(StepWord(nodes.ptr[rhs].a)) not=? l {return [0 0]}
+            let op=cx_token(StepWord(node_op(nodes.ptr[rhs].op_ext)))
+            if op not=? 'plus' and op not=? 'minus' {return [0 0]}
+            read=StepWord(nodes.ptr[rhs].b)
+            if step_array(read induction) not=? root {return [0 0]}
+        }
+    }
+    [write read]
+}
+
+# The immutable syntax plan is indexed by the instantiated loop node. The
+# hulls themselves belong to this invocation. O(arguments * bounded inventory).
+result_element_step=(n:StepWord lo:StepWord hi:StepWord @s:FactState):>ResultElementStep=>$unsafe {
+    if fact_owner <=? 0 or fact_type(StepWord(fns.ptr[fact_owner].ret)) not=? T_INT {return ResultElementStep()}
+    let low=fact_bound_ref(@s lo)
+    let high=fact_bound_ref(@s hi)
+    if low.wide or high.wide or low.lo <? 0 or high.hi >? 2147483647 or high.hi <? low.lo or StepWord(high.hi) - StepWord(low.lo) >? 64 {return ResultElementStep()}
+    let plan=fact_result_loops.get(n)
+    let p:[int64 int64]=[0 0]
+    if plan =? none {p=step_plan(n); fact_result_loops[n]=p} else {p=plan}
+    if p[1] =? 0 {return ResultElementStep()}
+    let call=p[0]
+    let roots:array<int64>=[]
+    let entries:array<FactBound>=[]
+    let args:array<int64>=[]
+    let temp=FactState()
+    loop j in [0..nkids(call)) {
+        let arg=step_operand(kid(call j))
+        if nodes.ptr[arg].kind =? 'int_lit' and not oversized_literal(arg) and not has_flag(arg NF_U64) {
+            args.push(fact_constant(@temp nodes.ptr[arg].ival))
+            continue
+        }
+        let l=step_array(arg StepWord(nodes.ptr[n].sym))
+        if l =? 0 {return ResultElementStep()}
+        let bix=fact_binding_ref(@s PlaceIdentity('local' StepWord(locals.ptr[l].owner) l))
+        if bix <? 0 {return ResultElementStep()}
+        let bound=result_element_range(@s s.bindings[bix].value T_INT)
+        roots.push(l); entries.push(bound)
+        args.push(fact_new(@temp bound FactTerm(type=T_INT)))
+    }
+    let idx=fact_result_range(StepWord(nodes.ptr[call].sym) args @temp)
+    if idx =? 0 {return ResultElementStep()}
+    ResultElementStep(p[1] fact_summary_pool.ptr[idx].value roots entries)
+}
+
+result_element_head=(n:StepWord step:ResultElementStep @body:FactState):>void=>$unsafe {
+    let il=StepWord(nodes.ptr[n].sym)
+    let ii=fact_binding_ref(@body PlaceIdentity('local' StepWord(locals.ptr[il].owner) il))
+    if ii <? 0 {return}
+    let index=body.bindings[ii].value
+    loop j in [0..step.roots.length) {
+        let l=step.roots[j]
+        let bi=fact_binding_ref(@body PlaceIdentity('local' StepWord(locals.ptr[l].owner) l))
+        if bi <? 0 {continue}
+        let e=fact_project(@body body.bindings[bi].value index true T_INT)
+        let current=fact_bound_ref(@body e)
+        let bound=step.entries[j]
+        if e >? 0 and not bound.wide {fact_set_bound(@body e FactBound(max(bound.lo current.lo) min(bound.hi current.hi) bound.nz or current.nz))}
+    }
+}

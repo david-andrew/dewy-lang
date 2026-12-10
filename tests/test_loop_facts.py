@@ -74,7 +74,9 @@ def test_loop_facts_still_required(compiler, tmp_path, name):
 
 def test_call_result_named(compiler, tmp_path):
     path = tmp_path / 'call.dewy'
-    path.write_text('f=(a:int b:int):>int=>a*b\nlet y:int64=f(3 4)\nprintl(y)\n')
+    path.write_text('f=(a:int b:int):>int=>a*b\n'
+                    'narrow=(n:int):>int64=>{let y:int64=f(n 4); return y}\n'
+                    'printl(narrow(1 << 90))\n')
     checked = subprocess.run([compiler, 'check', path], capture_output=True, text=True)
     assert checked.returncode != 0
-    assert 'cannot prove `f(3 4)` fits in int64: it could be' in checked.stderr, checked.stderr
+    assert 'cannot prove `f(n 4)` fits in int64: it could be' in checked.stderr, checked.stderr

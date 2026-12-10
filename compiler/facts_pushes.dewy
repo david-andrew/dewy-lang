@@ -694,7 +694,7 @@ fact_range_invariants=(n:PushWord pre:FactState @s:FactState lo:PushWord hi:Push
 # and exposed locals remain unknown. Fixed-width targets are demanded only by
 # static exact stores. A mathematical int counter (`count += 1`) needs no
 # store proof; its sum bounds later narrowing of the counter.
-fact_range_sums=(n:PushWord s:FactState lo:PushWord hi:PushWord):>array<[int64 FactBound]>=>$unsafe {
+fact_range_sums=(n:PushWord s:FactState lo:PushWord hi:PushWord read:PushWord=0 step:FactBound=FactBound()):>array<[int64 FactBound]>=>$unsafe {
     let it=PushWord(nodes.ptr[n].a)
     if nodes.ptr[it].b =? 0 {return []}
     let x=fact_bound(s lo)
@@ -720,7 +720,7 @@ fact_range_sums=(n:PushWord s:FactState lo:PushWord hi:PushWord):>array<[int64 F
         if count =? FACT_MAX {return fact_counted_sums(n s (-1))}
         count += 1
     }
-    fact_counted_sums(n s count)
+    fact_counted_sums(n s count 0 FactBound() read step)
 }
 # Syntactic/declared interval of a loop accumulator step (strips widening
 # conversions including fixed->int and combines bounded sums/differences).
@@ -902,7 +902,7 @@ fact_inner_for_count=(outer:PushWord e:PushWord s:FactState):>PushWord=>$unsafe 
 # A stepped loop may also supply the bounds of its unmodified induction value.
 # Populates fact_sum_units with [local entry_const] for monotone +0/+1 counters
 # and fact_sum_body with [local pre-iteration bound] for shift/mul accumulators.
-fact_counted_sums=(n:PushWord s:FactState count:PushWord induction:PushWord=0 bounds:FactBound=FactBound()):>array<[int64 FactBound]>=>$unsafe {
+fact_counted_sums=(n:PushWord s:FactState count:PushWord induction:PushWord=0 bounds:FactBound=FactBound() read:PushWord=0 step:FactBound=FactBound()):>array<[int64 FactBound]>=>$unsafe {
     if fact_sum_units.length >? 0 {fact_sum_units.clear()}
     if fact_sum_body.length >? 0 {fact_sum_body.clear()}
     let out:array<[int64 FactBound]>=[]
@@ -1077,7 +1077,7 @@ fact_counted_sums=(n:PushWord s:FactState count:PushWord induction:PushWord=0 bo
         if i <? 0 {continue}
         let entry=fact_bound(s s.bindings[i].value)
         let rhs=PushWord(nodes.ptr[e].b)
-        let delta=fact_delta_bound(rhs induction bounds)
+        let delta=if read >? 0 and rhs =? read {step} else {fact_delta_bound(rhs induction bounds)}
         if delta.wide or delta.lo <? -2147483648 or delta.hi >? 2147483647 {
             let rn=fact_progress_strip(rhs)
             if rn >? 0 and nodes.ptr[rn].kind =? 'ident' and nodes.ptr[rn].aux =? int32(1) {

@@ -35,6 +35,7 @@ from p"facts_joins.dewy" import (fact_hull fact_hull_type fact_join fact_join_in
 from p"facts_lengths.dewy" import (fact_difference fact_heap_length fact_length_max fact_shrunk_elements)
 from p"facts_library.dewy" import (fact_args_call fact_array_extremum fact_chosen fact_chosen_call fact_clamped fact_copy_length_call fact_count_call fact_count_length fact_element_hull fact_empty_array_call fact_endpoint fact_endpoint_call fact_entry_count_call fact_exact_sum_bound fact_exact_sum_call fact_field_args fact_gpu_buffer_call fact_gpu_buffer_check fact_gpu_index_call fact_gpu_index_check fact_heap_call fact_heap_type fact_integer_gcd_call fact_length_through fact_library_call fact_nonempty_call fact_nonempty_check fact_prelude_call fact_same_length_call fact_set_made_call fact_set_push_call fact_some_elements)
 from p"integer_conversions.dewy" import (integer_constant)
+from p"fact_result_ranges.dewy" import (fact_result_range)
 from p"fact_pure_memo.dewy" import (fact_pure_call_key fact_pure_class fact_pure_scalar fact_pure_find fact_pure_join fact_pure_keep fact_pure_key fact_pure_table)
 from p"facts_lifecycle.dewy" import (fact_owner_value fact_parallel_count_check fact_parallel_range_call fact_refinements_unreachable fact_scope_exit)
 from p"facts_loops.dewy" import (FACT_GENERATOR_ELEMENT fact_array_contracts fact_array_element fact_generator_call fact_loop_body fact_loop_bound_demands fact_loop_bound_entry fact_loop_bounds fact_loop_prepare fact_while)
@@ -3471,7 +3472,27 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         let guarded=fact_call_facts_on and not contracted and not lib_sp and not fact_fn_in_lib(f) and fact_guard_callee(f)
         let sidx=if contracted {0} else {fact_summary_idx(f)}
         if guarded {fact_guard_apply(n f entry values @s)}
-        if sidx >? 0 {fc_call_apply_summary(n f result @entry fact_summary_pool.ptr[sidx] @s)}
+        if sidx >? 0 {
+            let summary=fact_summary_pool.ptr[sidx]
+            fc_call_apply_summary(n f result @entry summary @s)
+            # The by-value argument was captured before call effects. Its fact
+            # identity denotes that snapshot even if a later argument writes.
+            let pi=summary.result_param
+            if pi >=? 0 and pi <? entry.length and entry[pi] >? 0 {
+                return fact_pure_join(@s entry[pi] result)
+            }
+        }
+        if not contracted and not lib_sp and fact_speculating =? 0 and result >? 0 and fact_scalar(ntype(n)) and is_int(fact_type(ntype(n))) and not fact_fn_in_lib(f) {
+            let idx=fact_result_range(f entry @s)
+            if idx >? 0 {
+                let b=fact_bound_ref(@s result)
+                let v=fact_summary_pool.ptr[idx].value
+                if not v.wide {
+                    fact_set_bound(@s result FactBound(max(b.lo v.lo) min(b.hi v.hi) b.nz or v.nz))
+                    if fact_summary_pool.ptr[idx].host {capture_terms[0][result].type=T_INT}
+                }
+            }
+        }
     }
     else if aux =? 1 {
         let ft=prune(ntype(CaptureWord(nodes.ptr[n].a)))

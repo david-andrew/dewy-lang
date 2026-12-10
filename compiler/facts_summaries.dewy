@@ -11,7 +11,7 @@ from p"effect_types.dewy" import (PlaceIdentity)
 from p"effects.jo" import (effect_unavailable)
 from p"checks_thin_expr.dewy" import (is_map_type)
 from p"checks_shaped.dewy" import (shape_field_type)
-from p"facts.jo" import (FACT_CAP FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_TOTAL FACT_STEPS FactFieldSummary FactPaths FactProjection FactSlice FactState FactSummary fact_constructor_actuals fact_constructor_bodies fact_constructor_budget fact_constructor_types fact_hull_owner fact_length_forced fact_loop_exhausted fact_loop_steps fact_loops fact_owner fact_pending_defers fact_probe_on fact_push_frames fact_query fact_record_array_types fact_record_map_types fact_shape_summaries fact_slice fact_speculating fact_step_limit fact_summaries fact_summary_acc fact_summary_assumed fact_summary_entry fact_summary_field fact_summary_fields fact_summary_maps fact_summary_nd_dims fact_summary_owner fact_summary_places_only fact_summary_shape_mask fact_summary_shapes fact_summary_used fact_terms)
+from p"facts.jo" import (FACT_CAP FACT_ELEMENT_VALUE FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_TOTAL FACT_STEPS FactFieldSummary FactPaths FactProjection FactSlice FactState FactSummary fact_constructor_actuals fact_constructor_bodies fact_constructor_budget fact_constructor_types fact_hull_owner fact_length_forced fact_loop_exhausted fact_loop_steps fact_loops fact_owner fact_pending_defers fact_probe_on fact_push_frames fact_query fact_record_array_types fact_record_map_types fact_shape_summaries fact_slice fact_speculating fact_step_limit fact_summaries fact_summary_acc fact_summary_assumed fact_summary_entry fact_summary_field fact_summary_fields fact_summary_maps fact_summary_nd_dims fact_summary_owner fact_summary_places_only fact_summary_shape_mask fact_summary_shapes fact_summary_used fact_terms)
 from p"facts_slice_builder.dewy" import (fact_slice_prepare)
 from p"facts_capture.dewy" import (fact_capture)
 from p"facts_slice_prep.dewy" import (fact_slice_push_children)
@@ -919,7 +919,18 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
             }
         }
     }
+    # Each returning path must keep the same immutable entry value. A write
+    # makes a fresh fact identity, even when the local name stays the same.
+    let result_param:SummaryWord=-1
+    if r >? 0 and fact_summary_field =? 0 and not fact_summary_places_only and t =? fact_type(SummaryWord(fns.ptr[fact_summary_owner].ret)) and fact_scalar(t) and is_int(t) {
+        loop i in [0..fact_summary_entry.length) {
+            if r not=? fact_summary_entry[i] or fact_summary_acc.seen and fact_summary_acc.result_param not=? i {continue}
+            let l=fns.ptr[fact_summary_owner].params[i]
+            if fact_type(SummaryWord(locals.ptr[l].type)) =? t and SummaryWord(locals.ptr[l].flags) & LF_MUTPARAM =? 0 {result_param=i; break}
+        }
+    }
     fact_summary_acc=FactSummary(length value true same delta upper upper_delta host post lengths upper_field post_field global_post kept_fields lower_param lower_delta lower_const upper_cond_param upper_cond_delta upper_cond_const nd_rank nd_valid map_total map_key_lo map_key_hi field_summaries kept_maps inserted_keys tuple_slots tuple_rels)
+    fact_summary_acc.result_param=result_param
     fact_summary_acc.nd_lo=nd_lo
     fact_summary_acc.nd_equal=nd_equal
     # A hull only widens. Once it says nothing the result's own domain does
@@ -997,7 +1008,7 @@ fact_summary_payload=(t:SummaryWord):>SummaryWord=>$unsafe {
     if fact_scalar(e) and is_int(e) and e not=? T_U64 {e} else {0}
 }
 fact_summary_vacuous=(acc:FactSummary t:SummaryWord):>bool=>{
-    if acc.lengths.length >? 0 or acc.kept_fields.length >? 0 or acc.lower_param >=? 0 or acc.upper_cond_param >=? 0 or acc.nd_rank >? 0 or acc.map_total or acc.map_key_lo <=? acc.map_key_hi or acc.field_summaries.length >? 0 or acc.kept_maps.length >? 0 or acc.inserted_keys.length >? 0 or acc.tuple_slots.length >? 0 or acc.tuple_rels.length >? 0 {return false}
+    if acc.result_param >=? 0 or acc.lengths.length >? 0 or acc.kept_fields.length >? 0 or acc.lower_param >=? 0 or acc.upper_cond_param >=? 0 or acc.nd_rank >? 0 or acc.map_total or acc.map_key_lo <=? acc.map_key_hi or acc.field_summaries.length >? 0 or acc.kept_maps.length >? 0 or acc.inserted_keys.length >? 0 or acc.tuple_slots.length >? 0 or acc.tuple_rels.length >? 0 {return false}
     if (if fact_call_facts_on {fact_guard_sized(t)} else {tkind(t) =? 'array'}) {return acc.length.lo <=? 0 and acc.length.hi >=? fact_length_max()}
     let d=fact_domain(t)
     acc.value.lo <=? d.lo and acc.value.hi >=? d.hi and not acc.value.nz and not acc.host
@@ -1125,7 +1136,7 @@ fact_body_has_while=(root:SummaryWord):>bool=>$unsafe {
     }
     false
 }
-fact_summary_idx=(f:SummaryWord places:bool=false field:SummaryWord=0):>int64=>$unsafe {
+fact_summary_idx=(f:SummaryWord places:bool=false field:SummaryWord=0 inputs:array<FactBound>=[]):>int64=>$unsafe {
     let strict=dir_assumed_bounds_any and fact_length_strict()
     let call_facts=fact_call_facts_on
     let ret_t=fact_type(SummaryWord(fns.ptr[f].ret))
@@ -1136,10 +1147,11 @@ fact_summary_idx=(f:SummaryWord places:bool=false field:SummaryWord=0):>int64=>$
     let key0=if places_only {fact_pair_key(f 0x80000000)} else if field =? 0 {f} else {fact_pair_key(f (if field <? 0 {0x80000000 - field} else {field}))}
     # (a strict caller's summaries are cached apart: fact_length_max)
     let key=if strict {-1 - key0} else {key0}
-    let guarding=call_facts and not places_only and field =? 0 and fact_guard_callee(f)
+    let specialized=inputs.length >? 0
+    let guarding=not specialized and call_facts and not places_only and field =? 0 and fact_guard_callee(f)
     if guarding {fact_guard_last=[]}
     let known=if call_facts {fact_call_summary_idx_map.get(key)} else {fact_summary_idx_map.get(key)}
-    if known not=? none {
+    if not specialized and known not=? none {
         if guarding {fact_guard_last=fact_guard_cached(key)}
         return known
     }
@@ -1169,11 +1181,12 @@ fact_summary_idx=(f:SummaryWord places:bool=false field:SummaryWord=0):>int64=>$
         if call_facts {fact_call_summary_idx_map[key]=0} else {fact_summary_idx_map[key]=0}
         return 0
     }
-    if call_facts {
-        fact_call_summary_idx_map[key]=0
-        if guarding {fact_guard_drop(key)}
-    } else {
-        fact_summary_idx_map[key]=0
+    # Specialized runs have their own interval-keyed cache and recursion guard.
+    if not specialized {
+        if call_facts {
+            fact_call_summary_idx_map[key]=0
+            if guarding {fact_guard_drop(key)}
+        } else {fact_summary_idx_map[key]=0}
     }
     let constructor_root=field not=? 0 and fact_constructor_budget <? 0
     if constructor_root {fact_constructor_budget=128}
@@ -1249,6 +1262,21 @@ fact_summary_idx=(f:SummaryWord places:bool=false field:SummaryWord=0):>int64=>$
     # A summary/deferred walk still needs its own entry, never its caller's slots.
     refine_entry=[]
     if refine_active or refine_owners.has(f) {refine_fact_entry(f @state)}
+    if specialized {
+        loop i in [0..inputs.length) {
+            let l=fns.ptr[f].params[i]
+            let v=fact_read(@state mk_ident_local(l locals.ptr[l].pos))
+            if v =? 0 {continue}
+            let pt=fact_type(SummaryWord(locals.ptr[l].type))
+            if tkind(pt) =? 'array' {
+                fact_hull_owner=f
+                fact_add_projection(@state FactProjection(v FACT_ELEMENT_VALUE false fact_new(@state inputs[i] FactTerm(type=T_INT))))
+            } else {
+                let b=fact_bound_ref(@state v)
+                fact_set_bound(@state v FactBound(max(b.lo inputs[i].lo) min(b.hi inputs[i].hi) b.nz))
+            }
+        }
+    }
     fact_summary_entry=[]
     if field <? 0 {
         let g=-field
@@ -1257,7 +1285,7 @@ fact_summary_idx=(f:SummaryWord places:bool=false field:SummaryWord=0):>int64=>$
         fact_bind(@state PlaceIdentity('global' 0 g) v)
         fact_summary_entry.push(fact_project(@state v (-1) false T_INT))
     }
-    else if places or sized or fact_scalar(t) and is_int(t) and t not=? T_U64 or rec_t not=? 0 {
+    else if places or sized or fact_scalar(t) and is_int(t) or rec_t not=? 0 {
         let marker:SummaryWord=0
         loop i in [0..fns.ptr[f].params.length) {
             let l=fns.ptr[f].params[i]
@@ -1277,7 +1305,7 @@ fact_summary_idx=(f:SummaryWord places:bool=false field:SummaryWord=0):>int64=>$
             else if sized and fact_scalar(pt) and is_int(pt) and pt not=? T_U64 {
                 v=fact_clamped(@state fact_read(@state mk_ident_local(l locals.ptr[l].pos)))
             }
-            else if call_facts and (fact_scalar(t) and is_int(t) and t not=? T_U64 or rec_t not=? 0) and fact_scalar(pt) and is_int(pt) and pt not=? T_U64 {
+            else if (fact_scalar(t) and is_int(t) or call_facts and rec_t not=? 0) and fact_scalar(pt) and is_int(pt) and (pt not=? T_U64 or t =? T_U64) {
                 v=fact_read(@state mk_ident_local(l locals.ptr[l].pos))
             }
             else if call_facts and places and SummaryWord(locals.ptr[l].flags) & LF_MUTPARAM =? 0 and fact_map_builtin_key(representation_type(SummaryWord(locals.ptr[l].type))) {
@@ -1513,6 +1541,7 @@ fact_summary_idx=(f:SummaryWord places:bool=false field:SummaryWord=0):>int64=>$
     fact_step_limit=saved_limit
     # A constructor's tighter budget must not poison an ordinary summary
     # requested independently later. Keep its recursion sentinel only while running.
+    if specialized {return sidx}
     if fact_constructor_budget >=? 0 and field =? 0 or budget_cut {
         if call_facts {fact_call_summary_idx_map.remove(key);} else {fact_summary_idx_map.remove(key);}
     }

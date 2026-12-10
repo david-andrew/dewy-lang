@@ -1,0 +1,96 @@
+$runtime_checks
+from p"check.jo" import (FK_GENERATOR LF_MUTPARAM fns locals)
+from p"directives.jo" import (dir_assumed_bounds_any)
+from p"facts.jo" import (FactState fact_constructor_budget)
+from p"facts_elements.dewy" import (fact_inventory_ref)
+from p"facts_guards.dewy" import (ResultRangeVariant fact_call_budget fact_call_facts_on fact_result_active fact_result_variants)
+from p"facts_lengths.dewy" import (fact_length_strict)
+from p"facts_library.dewy" import (fact_element_hull)
+from p"facts_summaries.dewy" import (fact_summary_idx)
+from p"facts_value_queries.dewy" import (fact_bound_ref)
+from p"facts_values.dewy" import (fact_domain fact_scalar fact_type)
+from p"refinement_types.dewy" import (FactBound)
+from p"types.jo" import (T_INT T_MATH_INT T_U64 is_int telem tkind)
+
+ResultWord:type=int64<overflow='wrap'>
+
+# Only a complete inventory bounds every element. A partial inventory, an
+# empty array, or a lost fact contributes no additional bound.
+result_element_range=(@s:FactState arg:ResultWord et:ResultWord):>FactBound=>{
+    let bound=fact_element_hull(@s arg et)
+    let parts=fact_inventory_ref(@s arg)
+    if parts.length =? 0 {return bound}
+    let lo:int64=int64.max
+    let hi:int64=int64.min
+    loop part in parts {
+        let p=fact_bound_ref(@s part)
+        if p.wide {return bound}
+        lo=min(lo p.lo)
+        hi=max(hi p.hi)
+    }
+    FactBound(max(bound.lo lo) min(bound.hi hi))
+}
+
+# The ordinary fact slice has demanded this direct call. Start its callee
+# with fresh locals and only finite by-value input intervals. No term IDs,
+# caller storage, captures or mutable arguments cross the boundary. A nested
+# call uses its ordinary summary, so recursion never assumes the candidate.
+# Index each concrete instance, policy and input vector. The expected lookup
+# cost is O(arity); verify the full key on a hash collision. Each distinct
+# vector pays for one budgeted callee analysis.
+fact_result_range=(f:ResultWord args:array<int64> @s:FactState):>int64=>$unsafe {
+    if args.length =? 0 or args.length >? 4 or fns.ptr[f].params.length not=? args.length or fns.ptr[f].caps.length >? 0 or fns.ptr[f].kind =? FK_GENERATOR {return 0}
+    let rt=fact_type(ResultWord(fns.ptr[f].ret))
+    if not fact_scalar(rt) or not is_int(rt) or rt =? T_U64 {return 0}
+    let inputs:array<FactBound>=[]
+    let useful=false
+    loop i in [0..args.length) {
+        let l=fns.ptr[f].params[i]
+        if ResultWord(locals.ptr[l].flags) & LF_MUTPARAM not=? 0 or args[i] =? 0 {return 0}
+        let t=fact_type(ResultWord(locals.ptr[l].type))
+        let b=FactBound()
+        if tkind(t) =? 'array' and args.length =? 1 {
+            t=fact_type(telem(t))
+            if t not=? T_INT {return 0}
+            b=result_element_range(@s args[i] t)
+        } else {
+            if not fact_scalar(t) or not is_int(t) or t =? T_U64 {return 0}
+            b=fact_bound_ref(@s args[i])
+            # A mathematical endpoint sentinel can denote an unbounded integer.
+            if t =? T_MATH_INT and (b.wide or b.lo =? int64.min or b.hi =? int64.max) {return 0}
+        }
+        let domain=fact_domain(t)
+        if b.wide {b=domain}
+        useful=useful or b.lo >? domain.lo or b.hi <? domain.hi
+        inputs.push(FactBound(b.lo b.hi))
+    }
+    if not useful {return 0}
+    let mode=if fact_call_facts_on {1} else {0}
+    let base=(f << 1) | mode
+    let key=if dir_assumed_bounds_any and fact_length_strict() {-1 - base} else {base}
+    let hash:ResultWord=key
+    loop b in inputs {
+        hash=(hash xor ResultWord(b.lo)) * 1099511628211
+        hash=(hash xor ResultWord(b.hi)) * 1099511628211
+    }
+    let variants=fact_result_variants.get(hash) ?? []
+    loop v in variants {
+        if v.instance_mode not=? key or v.inputs.length not=? inputs.length {continue}
+        let same=true
+        loop i in [0..inputs.length) {
+            if v.inputs[i].lo not=? inputs[i].lo or v.inputs[i].hi not=? inputs[i].hi {same=false; break}
+        }
+        if same {return v.summary}
+    }
+    if fact_result_active.has(f) or fact_result_active.length >=? 2 {return 0}
+    fact_result_active[f]=true
+    let idx=fact_summary_idx(f false 0 inputs)
+    fact_result_active.remove(f);
+    if idx >? 0 or fact_call_budget <? 0 and fact_constructor_budget <? 0 {
+        # A nested analysis can have populated the same collision bucket.
+        variants=fact_result_variants.get(hash) ?? []
+        variants.push(ResultRangeVariant(key inputs idx))
+        fact_result_variants[hash]=variants
+    }
+    idx
+}

@@ -1412,7 +1412,10 @@ fsp_l2_call=(n:SlicePrepWord writers:FactSliceEdges):>void=>$unsafe {
         if constructor {fact_constructor_calls[n]=true}
         let eff=if fact_call_facts_on and fact_guard_member(ret)[0] not=? 0 {fact_guard_member(ret)[0]} else {ret}
         let array_result=(if fact_call_facts_on {fact_guard_sized(eff)} else {tkind(eff) =? 'array'}) or constructor
-        let scalar_result=fact_scalar(eff) and is_int(eff) and eff not=? T_U64 or fact_summary_payload(ret) not=? 0
+        # A demanded user integer result can depend on the values of its
+        # integer arguments; keep these writers in the caller's proof slice.
+        let input_ranges=fact_scalar(ret) and is_int(ret) and not fact_fn_in_lib(callee)
+        let scalar_result=input_ranges or fact_scalar(eff) and is_int(eff) and eff not=? T_U64 or fact_summary_payload(ret) not=? 0
         let rtk=tkind(ret)
         let record_result=fact_call_facts_on and (rtk =? 'struct_' or rtk =? 'opt') and fact_summary_record_type(ret) not=? 0
         if array_result or scalar_result or record_result {
@@ -1420,7 +1423,7 @@ fsp_l2_call=(n:SlicePrepWord writers:FactSliceEdges):>void=>$unsafe {
                 let arg=SlicePrepWord(lists.ptr[l0 + j])
                 let at=fact_type(ntype(arg))
                 let atk=tkind(at)
-                if atk =? 'array' or atk =? 'fixed' or fact_call_facts_on and fact_guard_sized(at) or (array_result or fact_call_facts_on) and fact_scalar(at) and is_int(at) and at not=? T_U64 or fact_call_facts_on and (scalar_result or record_result) and is_nd(at) {fsp_push_val(arg)}
+                if atk =? 'array' or atk =? 'fixed' or fact_call_facts_on and fact_guard_sized(at) or (array_result or fact_call_facts_on or input_ranges) and fact_scalar(at) and is_int(at) and (at not=? T_U64 or input_ranges and ret =? T_U64) or fact_call_facts_on and (scalar_result or record_result) and is_nd(at) {fsp_push_val(arg)}
                 else if not array_result and (fact_record_arrays(at) or scalar_result and atk =? 'struct_' and not is_nd(at) and not is_map_type(at) and not fact_pool_type(at)) {fsp_push_val(arg)}
             }
         }
