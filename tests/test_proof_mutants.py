@@ -43,7 +43,7 @@ def test_every_style_mutates_a_reachable_program():
             if mutant is not None:
                 assert mutant.source != PROGRAM and mutant.style == style
                 made.setdefault(style, mutant)
-    assert set(pm.STYLES) - set(made) <= {'global'}
+    assert set(pm.STYLES) - set(made) <= {'global', 'result'}
     assert 'x.extend(x)' in made['extend self'].source
     assert '[0..x.length]' in made['inclusive range'].source
     assert '__pm_set = <T>(@n:T v:T)' in made['helper'].source or '__pm_clear' in made['helper'].source
@@ -82,3 +82,15 @@ def test_runaway_mutants_are_inconclusive(compiler, tmp_path, monkeypatch):  # n
         status, _ = runner.check(program, text)
         assert status in ('inconclusive', 'rejected')
     assert runner.check(program, grows)[0] == 'inconclusive'
+
+
+def test_result_style_changes_what_a_function_returns():
+    text = ('half = (n:int64):>int64 => n // 2\n'
+            'last = (xs:array<int64>):>int64 => {\n    if xs.length =? 0 { return 0 }\n    return xs.length - 1\n}\n'
+            'main = () => printl(half(4))\n')
+    seen = set()
+    for seed in range(30):
+        mutant = pm.Mutator(text, [4], random.Random(seed)).mutate('result')
+        seen.add(mutant.note.split('returns ')[1])
+    assert '`(n // 2)+1`' in seen or '`(n // 2)-1`' in seen or '`-(n // 2)`' in seen
+    assert any('xs.length - 1' in note for note in seen)

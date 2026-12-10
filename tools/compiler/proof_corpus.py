@@ -10,7 +10,7 @@ import sys
 import tempfile
 
 from tools import cases, headless, ladder, scratch
-from tools.compiler import dewy_fuzz, proof_mutants, proof_scalar_mutants
+from tools.compiler import dewy_fuzz, proof_matrix, proof_mutants, proof_scalar_mutants
 
 ROOT = Path(__file__).resolve().parents[2]
 AOC = ROOT / 'docs/design/proposals/advent-of-code'
@@ -126,6 +126,10 @@ def main():
                     examples(compiler, work, memcheck=True)
                 elif suite == 'mutants':
                     # Built with the real compiler: the tester passes the checked mode itself.
+                    # Every generated fact × write × use first (seconds), then corpus mutants.
+                    failed |= bool(proof_matrix.run(
+                        args.compiler.resolve(strict=True), workers=args.n,
+                        failures=args.failures.resolve() / 'matrix', work=work / 'matrix', quiet=True))
                     failed |= bool(proof_mutants.run(
                         args.compiler.resolve(strict=True), seed=args.seed, minutes=args.minutes, workers=args.n,
                         failures=args.failures.resolve(), work=work / 'mutants', quiet=True))

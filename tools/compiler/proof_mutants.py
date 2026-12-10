@@ -47,6 +47,11 @@ RUN_MEMORY, RUN_SECONDS = 2 * GIB, 10
 BUILD_MEMORY, BUILD_SECONDS = 4 * GIB, 120
 FILE_BYTES = 256 << 20
 MAX_WORKERS = 2
+MAX_SAVED_CRASHES = 20
+RSS_POLL = 0.01
+PAGE = os.sysconf('SC_PAGE_SIZE')
+# (programs whose runtime reserves its workers' address space up front)
+RESERVES = re.compile(r'\b(parallel|spawn|concurrent)\b')
 OUT_OF_MEMORY = re.compile(rb'out of memory|cannot allocate|MemoryError', re.IGNORECASE)
 VIOLATION = re.compile(rb'proof violated at (.*?):(\d+): ([^\n]*)')
 KEYWORDS = {'let', 'loop', 'in', 'if', 'else', 'and', 'or', 'not', 'return', 'break', 'continue',
@@ -56,7 +61,7 @@ KEYWORDS = {'let', 'loop', 'in', 'if', 'else', 'and', 'or', 'not', 'return', 'br
             'capture', 'unsafe', 'const', 'from', 'import', 'as', 'with', 'self'}
 STYLES = ('direct', 'helper', 'closure', 'function value', 'unpacking', 'callee', 'defer', 'place loop',
           'copy between writes', 'extend self', 'later argument', 'global', 'empty', 'inclusive range',
-          'larger step')
+          'larger step', 'result')
 HELPERS = {
     '__pm_set': '__pm_set = <T>(@n:T v:T):>void => { n = v }',
     '__pm_set_after': '__pm_set_after = <T>(u:T @n:T v:T):>void => { n = v }',
@@ -290,6 +295,8 @@ class Mutator:
         body = self.text[offsets[d.start]:offsets[d.end + 1]]
         names = self.subjects(line, body)
         number = self.rng.randrange(1000)
+        if style == 'result':
+            return self.result()
         if style in ('empty', 'inclusive range', 'larger step'):
             return self.rewrite(style, body, offsets[d.start], line)
         if style == 'callee':
@@ -400,6 +407,30 @@ class Mutator:
         return self.finish('callee', self.insert(self.text, [(p, statement)]),
                            f'line {d.start + 1}: the callee writes {name}: {statement}')
 
+    def result(self) -> Mutant | None:
+        """Change what a function with an integer result returns: one more, one less or its
+        negation, so a range the caller relies on no longer holds."""
+        spots = []
+        header = re.compile(r'^[a-z_]\w*\s*=\s*(?:<[^>\n]*>)?\(.*\):>\s*(u?int(?:8|16|32|64)?)\b[^=\n]*=>\s*(.*)$')
+        offset = 0
+        for line in self.lines:
+            m = header.match(line)
+            tail = m[2].split('#')[0].rstrip() if m else ''
+            if tail and not tail.startswith('{') and tail.count('(') == tail.count(')'):
+                spots.append((offset + m.start(2), offset + m.start(2) + len(tail)))
+            # (a `return` in any function: one whose result is not an integer just fails to build)
+            for r in re.finditer(r'\breturn\s+([^{}\n#;]+?)\s*(?=$|[}#;])', line):
+                if r[1].count('(') == r[1].count(')') and r[1].strip() not in ('none', 'true', 'false'):
+                    spots.append((offset + r.start(1), offset + r.end(1)))
+            offset += len(line) + 1
+        if not spots:
+            return None
+        start, end = self.rng.choice(spots)
+        expression = self.text[start:end]
+        changed = self.rng.choice((f'({expression})+1', f'({expression})-1', f'-({expression})'))
+        return self.finish('result', self.text[:start] + changed + self.text[end:],
+                           f'line {self.text.count(chr(10), 0, start) + 1}: returns `{changed}`')
+
     def rewrite(self, style: str, body: str, base: int, line: int) -> Mutant | None:
         if style == 'empty':
             literal = re.compile(r'(?<![\w\])])\[(?:[ \t]*-?[\w.]+(?:\(\))?)(?:[ \t]+-?[\w.]+(?:\(\))?)*[ \t]*\]')
@@ -489,7 +520,8 @@ class Runner:
                 return 'rejected', ''
             return 'crash', f'build exit {build.returncode}: {build.stderr[-300:].decode(errors="replace")}'
         self.runs += 1
-        run = limited([binary], self.env, directory, timeout=RUN_SECONDS, memory=RUN_MEMORY)
+        run = limited([binary], self.env, directory, timeout=RUN_SECONDS, memory=RUN_MEMORY,
+                      reserves=bool(RESERVES.search(text)))
         if run is None or run.returncode < 0 or OUT_OF_MEMORY.search(run.stderr):
             # A mutant may loop for ever or grow without bound (`xs.extend(xs)` in a loop):
             # that says nothing about a proof.
@@ -499,33 +531,51 @@ class Runner:
         return ('ok', '') if run.returncode == 0 else ('failed', f'exit {run.returncode}')
 
 
-def limits(memory: int, seconds: int):
+def limits(memory: int | None, seconds: int):
     def apply():
-        resource.setrlimit(resource.RLIMIT_AS, (memory, memory))
+        if memory is not None:
+            resource.setrlimit(resource.RLIMIT_AS, (memory, memory))
         resource.setrlimit(resource.RLIMIT_CPU, (seconds, seconds + 1))
         resource.setrlimit(resource.RLIMIT_FSIZE, (FILE_BYTES, FILE_BYTES))
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     return apply
 
 
-def limited(command, env, cwd, *, timeout: int, memory: int):
+def resident(pid: int) -> int:
+    try:
+        return int(Path(f'/proc/{pid}/statm').read_text().split()[1]) * PAGE
+    except (OSError, IndexError, ValueError):
+        return 0
+
+
+def limited(command, env, cwd, *, timeout: int, memory: int, reserves: bool = False):
     """Run a command in its own process group under hard memory, CPU, file and wall-clock
-    limits; None when the wall clock ran out (the whole group is killed)."""
+    limits; None when a limit stopped it (the whole group is killed). A program that reserves
+    address space up front (`parallel` workers) cannot run under an address-space limit, so
+    for it a watchdog reads its resident memory every RSS_POLL seconds instead."""
     with subprocess.Popen(command, env=env, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE, start_new_session=True,
-                          preexec_fn=limits(memory, timeout)) as process:
+                          preexec_fn=limits(None if reserves else memory, timeout)) as process:
+        output = {}
+        reader = threading.Thread(target=lambda: output.update(zip(('out', 'err'), process.communicate())))
+        reader.start()
+        deadline = time.monotonic() + timeout
+        stopped = False
         try:
-            stdout, stderr = process.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            os.killpg(process.pid, signal.SIGKILL)
-            process.communicate()
-            return None
+            while reader.is_alive():
+                if time.monotonic() >= deadline or reserves and resident(process.pid) > memory:
+                    stopped = True
+                    break
+                reader.join(RSS_POLL if reserves else 0.05)
         finally:
             try:
                 os.killpg(process.pid, signal.SIGKILL)  # anything the program left behind
             except ProcessLookupError:
                 pass
-        return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+            reader.join()
+        if stopped:
+            return None
+        return subprocess.CompletedProcess(command, process.returncode, output.get('out', b''), output.get('err', b''))
 
 
 def sites(report: Path, program: Program, directory: Path) -> Counter:
@@ -579,8 +629,22 @@ def save(root: Path, seed: int, program: Program, mutant: Mutant, detail: str, s
     return target
 
 
+def save_crash(root: Path, seed: int, program: Program, mutant: Mutant, detail: str, compiler: Path) -> Path:
+    """Keep a mutant the compiler crashed on (not a proof failure, but a bug to reproduce)."""
+    root.mkdir(parents=True, exist_ok=True)
+    number = 1
+    while (target := root / f'crash-seed{seed}-{number}').exists():
+        number += 1
+    target.mkdir()
+    (target / 'program.dewy').write_text(mutant.source)
+    (target / 'info.txt').write_text(
+        f'compiler crash: {detail}\nfrom {program.label}, {mutant.style}: {mutant.note}\nseed {seed}\n'
+        f'reproduce: {compiler.name} --internal-proof-check build program.dewy -o program\n')
+    return target
+
+
 def run(compiler: Path, *, seed: int = 1, minutes: float = 15, workers: int = 2, per_program: int = 24,
-        failures: Path = FAILURES, work: Path = SCRATCH, only: str | None = None, styles=STYLES,
+        failures: Path = FAILURES, work: Path = SCRATCH, only: str | None = None, styles=STYLES, focus: str | None = None,
         stop_on_failure: bool = False, shrink_budget: float = 90, quiet: bool = False,
         reference_compiler: Path | None = None) -> int:
     started = time.monotonic()
@@ -625,6 +689,13 @@ def run(compiler: Path, *, seed: int = 1, minutes: float = 15, workers: int = 2,
                 kinds.update(kind for kind, _ in proven.elements())
         if not proven:
             return
+        if focus == 'calls':
+            # (only programs with a proven line that calls a function the program defines)
+            defined = set(re.findall(r'^([a-z_]\w*)\s*=\s*(?:<[^>\n]*>)?\(', program.text, re.MULTILINE))
+            rows = program.text.split('\n')
+            if not any(re.search(r'\b(' + '|'.join(map(re.escape, defined)) + r')\(', rows[line])
+                       for _, line in proven if defined and line < len(rows)):
+                return
         rng = random.Random(f'{seed}:{program.label}')
         mutator = Mutator(program.text, sorted({line for _, line in proven}), rng)
         for _ in range(per_program):
@@ -641,6 +712,10 @@ def run(compiler: Path, *, seed: int = 1, minutes: float = 15, workers: int = 2,
             with lock:
                 stats[status] += 1
                 by_style[(style, status)] += 1
+                if status == 'crash' and stats['crash'] <= MAX_SAVED_CRASHES:
+                    target = save_crash(failures, seed, program, mutant, detail, compiler)
+                    print(f'proof mutants: {program.label}, {style}: the compiler crashed ({detail.splitlines()[0]}); '
+                          f'see {target}', file=sys.stderr, flush=True)
             if status == 'violated' and reference is not None:
                 # (a failure the reference compiler shares is a known bug, not this compiler's)
                 known_status, _ = reference.check(program, mutant.source)
@@ -709,6 +784,7 @@ def main(argv=None, compiler: Path | None = None) -> int:
     cli.add_argument('--per-program', type=int, default=24, help='mutants per program and round')
     cli.add_argument('--styles', nargs='+', choices=STYLES, default=STYLES)
     cli.add_argument('--only', help='mutate only this corpus program (its label)')
+    cli.add_argument('--focus', choices=('calls',), help='mutate only programs with a proven line calling one of their functions')
     cli.add_argument('--failures', type=Path, default=FAILURES)
     cli.add_argument('--work', type=Path, default=SCRATCH)
     cli.add_argument('--stop-on-failure', action='store_true')
@@ -722,7 +798,7 @@ def main(argv=None, compiler: Path | None = None) -> int:
         cli.error('pass --compiler')
     return run(Path(compiler).resolve(), seed=options.seed, minutes=options.minutes, workers=options.workers,
                per_program=options.per_program, failures=options.failures.expanduser().resolve(),
-               work=options.work.expanduser().resolve(), only=options.only, styles=tuple(options.styles),
+               work=options.work.expanduser().resolve(), only=options.only, styles=tuple(options.styles), focus=options.focus,
                stop_on_failure=options.stop_on_failure, quiet=options.quiet,
                reference_compiler=options.reference.resolve() if options.reference else None)
 
