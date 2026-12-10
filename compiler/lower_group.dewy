@@ -2981,6 +2981,15 @@ gen_intrinsic_clear=(e:LGWord arg_start:LGWord):>Val=>$unsafe {
     note_uniq_expr(arg0);
     return V(-1 false)
 }
+# The array extend appends, held apart from the local it may name: extending that same local
+# (`xs.extend(xs)`) changes it before the source is released.
+gen_held_source=(e:LGWord):>Val=>$unsafe {
+    let held=gen_owned(e)
+    if nodes.ptr[e].kind not=? 'ident' {return held}
+    let apart=vreg(VI)
+    e_mov(apart held.v);
+    Val[apart held.owned held.slot]
+}
 gen_intrinsic_extend=(e:LGWord arg_start:LGWord):>Val=>$unsafe {
     let arg0:LGWord=LGWord(lists.ptr[arg_start])
     let arg1:LGWord=LGWord(lists.ptr[arg_start + 1])
@@ -3003,7 +3012,7 @@ gen_intrinsic_extend=(e:LGWord arg_start:LGWord):>Val=>$unsafe {
     let pk:LGWord=LGWord(types.ptr[at].st)
     if pk >? 0 {
         if is_slice(arg1) {stmt_begin();}
-        let ys=gen_owned(arg1)
+        let ys=gen_held_source(arg1)
         if is_slice(arg1) {stmt_end();}
         let pl=gen_place(arg0 true)
         let sa=place_addr(pl at)
@@ -3058,7 +3067,7 @@ gen_intrinsic_extend=(e:LGWord arg_start:LGWord):>Val=>$unsafe {
         # are the copy extend makes, which spreading `[xs... ys...]` uses)
         let whole=copies_on and not is_slice(arg1) and not costly_copy(et) and not copy_explicit.has(arg1)
         if whole {copy_explicit[arg1] = true;}
-        ys=gen_owned(arg1)
+        ys=gen_held_source(arg1)
         if whole {copy_explicit.remove(arg1);}
         if is_managed(et) {cnt=arr_len(ys.v)}
         if is_slice(arg1) {stmt_end();}
