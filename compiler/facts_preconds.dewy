@@ -27,7 +27,7 @@ from p"isolation_ops.dewy" import (iso_child_p)
 from p"lower_analysis.dewy" import (checked_call_mutmask)
 from p"nd_contracts.jo" import (ND_STORAGE_VALID fact_nd_call fact_nd_plain_store nd_shape_predicates)
 from p"nd_contract_ops.dewy" import (fact_nd_dim fact_nd_rank fact_nd_valid)
-from p"node_store.dewy" import (node_aux2 node_d node_sval)
+from p"node_store.dewy" import (node_aux2 node_sval)
 from p"numeric_library_types.dewy" import (is_nd)
 from p"ownership.jo" import (ownership_hooks)
 from p"poly_closure.jo" import (poly_families)
@@ -246,7 +246,8 @@ fact_precond_build_graph=():>void=>$unsafe {
     loop f in [PrecondWord(1)..PrecondWord(fns.length)) {
         if fns.ptr[f].state not=? 2 or fns.ptr[f].body =? 0 {continue}
         let d=PrecondWord(fns.ptr[f].decl)
-        if d not=? 0 and pos_in_lib(nodes.ptr[d].pos) {continue}
+        # (a library function calling the program's, a record's `hash` or `<?`: never asked)
+        let library=d not=? 0 and pos_in_lib(nodes.ptr[d].pos)
         work.clear()
         work.push(PrecondWord(fns.ptr[f].body))
         loop work.length >? 0 {
@@ -255,7 +256,8 @@ fact_precond_build_graph=():>void=>$unsafe {
             let k=nodes.ptr[n].kind
             if k =? 'call' {
                 if nodes.ptr[n].aux =? int32(0) and nodes.ptr[n].sym >? 0 {
-                    pc_note_caller(PrecondWord(nodes.ptr[n].sym) f)
+                    if library {fact_precond_escaped[PrecondWord(nodes.ptr[n].sym)]=true}
+                    else {pc_note_caller(PrecondWord(nodes.ptr[n].sym) f)}
                 } else if nodes.ptr[n].aux =? int32(1) {
                     let a=pc_unwrap_callee(PrecondWord(nodes.ptr[n].a))
                     if a >? 0 and nodes.ptr[a].kind =? 'ident' and nodes.ptr[a].aux =? int32(1) {
@@ -269,11 +271,9 @@ fact_precond_build_graph=():>void=>$unsafe {
                         direct_callee_nodes[a]=true
                     }
                 }
-            } else if k =? 'fnref' and nodes.ptr[n].aux =? int32(0) and nodes.ptr[n].sym >? 0 {
+            } else if (k =? 'fnref' and nodes.ptr[n].aux not=? int32(2) or k =? 'partial' and nodes.ptr[n].aux =? int32(0) or k =? 'pair') and nodes.ptr[n].sym >? 0 {
+                # (called later, or by what text is written with: `@f(x)`, `@f`, `"{x}"`)
                 fact_precond_escaped[PrecondWord(nodes.ptr[n].sym)]=true
-            } else if k =? 'partial' {
-                let target=PrecondWord(node_d(nodes.ptr[n].op_ext))
-                if target >? 0 {fact_precond_escaped[target]=true}
             } else if k =? 'lambda' and nodes.ptr[n].sym >? 0 {
                 if not lambda_init_nodes.has(n) and not direct_callee_nodes.has(n) {
                     fact_precond_escaped[PrecondWord(nodes.ptr[n].sym)]=true
