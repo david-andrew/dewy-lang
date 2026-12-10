@@ -182,8 +182,13 @@ fact_open_product=(@s:FactState n:NumericWord a:NumericWord b:NumericWord x:Fact
     # (an exact fixed-width product with an infinite end is an `int`: its
     # MIN/MAX ends are open, never the word's real ones)
     let ty=if (below or above) and exact_has_node(n) {T_MATH_INT} else {ntype(n)}
-    # (the same product again, `r*w` in a guard and in the index it guards:
-    # one value. O(values))
+    # The same exact product keeps its identity on the branch a guard narrowed.
+    # A repeated constant factor can have a different fact ID but the same value.
+    let scaled=fact_scaled_again(s a b x y)
+    if scaled not=? 0 {
+        fact_reuse_tighten(@s scaled lo hi not below not above)
+        return scaled
+    }
     if a not=? 0 and b not=? 0 {
         loop i in [0..s.ids.length) {
             let t=fact_terms[s.ids[i]]
@@ -193,7 +198,10 @@ fact_open_product=(@s:FactState n:NumericWord a:NumericWord b:NumericWord x:Fact
             }
         }
     }
-    fact_new(@s fact_open_bound(lo hi below above) FactTerm('star' a b n ty))
+    let v=fact_new(@s fact_open_bound(lo hi below above) FactTerm('star' a b n ty))
+    # The open product is exact, so a positive constant still preserves its order.
+    fact_scaled_quotient(@s n v a b x y)
+    v
 }
 # A named sum or product evaluated again keeps the bounds its guards gave it,
 # and takes any real end its operands now have: both hold for the one value.
