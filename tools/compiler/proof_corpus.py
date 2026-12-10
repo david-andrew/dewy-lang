@@ -10,6 +10,7 @@ import sys
 import tempfile
 
 from tools import cases, headless, ladder, scratch
+from tools.compiler import dewy_fuzz
 
 ROOT = Path(__file__).resolve().parents[2]
 AOC = ROOT / 'docs/design/proposals/advent-of-code'
@@ -59,9 +60,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--compiler', type=Path, required=True)
     parser.add_argument('-n', type=int, choices=range(1, 5), default=2)
-    parser.add_argument('--suite', choices=('all', 'cases', 'ladder', 'site', 'examples', 'memcheck'),
+    parser.add_argument('--suite', choices=('all', 'cases', 'ladder', 'site', 'examples', 'memcheck', 'arithmetic'),
                         default='all')
+    parser.add_argument('--minutes', type=int, default=5, help='duration of the arithmetic oracle run')
+    parser.add_argument('--seed', type=int, default=1, help='first arithmetic generator seed')
     args = parser.parse_args()
+    if args.minutes <= 0:
+        parser.error('--minutes must be positive')
     headless.activate()
     with tempfile.TemporaryDirectory(prefix='proof-corpus-') as directory:
         work = Path(directory)
@@ -92,13 +97,21 @@ def main():
                                     '--compiler', compiler, '--scratch', work], check=True)
                 elif suite == 'examples':
                     examples(compiler, work)
-                else:
+                elif suite == 'memcheck':
                     run_program(compiler, ROOT / 'tests/cases/extend_self/kinds.dewy', work, memcheck=True)
                     examples(compiler, work, memcheck=True)
+                else:
+                    failed |= bool(dewy_fuzz.fuzz(
+                        compiler, seed=args.seed, minutes=args.minutes, workers=args.n,
+                        features=('arithmetic', 'checked', 'floats'), shrink=0,
+                        work=work, quiet=True))
             except (OSError, RuntimeError, subprocess.SubprocessError) as error:
                 print(error, file=sys.stderr)
                 failed = True
-        counts = Counter(report.read_text().splitlines()) if report.exists() else {}
+        counts = Counter()
+        if report.exists():
+            with report.open() as rows:
+                counts.update(row.rstrip('\n') for row in rows)
         for kind, count in sorted(counts.items()):
             print(f'{kind}: {count} compiled sites')
         if not counts:
