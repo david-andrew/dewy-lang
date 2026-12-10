@@ -5303,6 +5303,10 @@ message: cmd.exe would read its arguments again as commands, so run
 
 ### Command-line arguments
 
+When `main` takes `argv:array<string>`, entry 0 is the program name and
+entry 1 is the first argument the user supplied. Use `argv.get(1)` if that
+argument may be missing.
+
 `import argparse` reads `main`'s `argv` into a typed record. The spec is a record of
 descriptors, each holding an argument's type, default, short and help in one place:
 
