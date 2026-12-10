@@ -45,3 +45,20 @@ def test_optional_narrowing_is_a_checked_proof(compiler, tmp_path, monkeypatch):
     run = subprocess.run([binary], capture_output=True, check=True, timeout=15)
     assert run.stdout == b'4\n4\n'
     assert f'type-test narrowing\t{program}:4' in report.read_text().splitlines()
+
+
+def test_string_set_narrowing_is_a_checked_proof(compiler, tmp_path, monkeypatch):  # noqa: F811
+    """lower_group checks the members a narrowed string-set conversion (lower_primitives) lacks."""
+    program = tmp_path / 'sets.dewy'
+    program.write_text("Color:type = 'r' | 'g' | 'b'\nWarm:type = 'r' | 'g'\n"
+                       'warm = (w:Warm):>string => "{w}"\n'
+                       "main = () => {\n    let cs:array<Color> = ['b' 'g']\n    loop c in cs {\n"
+                       '        if c is? Warm {\n            printl(warm(c))\n        }\n    }\n}\n')
+    report = tmp_path / 'sites'
+    monkeypatch.setenv('DEWY_PROOF_REPORT', str(report))
+    binary = tmp_path / 'sets'
+    subprocess.run([compiler, '--internal-proof-check', 'build', program, '-o', binary], capture_output=True,
+                   check=True, timeout=90)
+    run = subprocess.run([binary], capture_output=True, check=True, timeout=15)
+    assert run.stdout == b'g\n'
+    assert f'type-test narrowing\t{program}:7' in report.read_text().splitlines()

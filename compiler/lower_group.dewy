@@ -659,6 +659,18 @@ unwrap_failed=(e:LGWord):>void=>$unsafe {
     if proof_check and proof_narrowed_unwrap(e) {proof_violation(e "type-test narrowing"); return}
     e_call_nr1(rt("__panic_unwrap") e_daddr(loc_data(nodes.ptr[e].pos)) -1);
 }
+# A string-set value moved into a set the type test proved holds it: a member the new set
+# lacks cannot be here, so reaching one is a narrowing that failed.
+set_word_narrowed=(e:LGWord w:LGWord from_:LGWord to:LGWord):>int64=>$unsafe {
+    let lacking:array<int64>=[]
+    let d=set_word_moved(w from_ to @lacking)
+    loop k in lacking {
+        iff(e_bin('eq' VI w e_iconst(k)));
+        narrowing_failed(e)
+        endc();
+    }
+    d
+}
 gen_place=(e:LGWord write:bool):>Place=>$unsafe {
     let k=nodes.ptr[e].kind
     if k =? 'ident' {
@@ -3853,7 +3865,7 @@ gen_conv=(e:LGWord):>Val=>$unsafe {
         return V(d false)
     }
     if cv =? CV.union_ {
-        if str_set_of(source_type) not=? 0 and str_set_of(to) not=? 0 {return V(set_word_moved(gen_expr(a).v source_type to nodes.ptr[e].pos) false)}
+        if str_set_of(source_type) not=? 0 and str_set_of(to) not=? 0 {return V(set_word_narrowed(e gen_expr(a).v source_type to) false)}
         # the same value in a union with other members: the tag maps to the member's new
         # index and the payload moves along (a member the new union lacks cannot be here)
         layout(source_type);
@@ -3888,7 +3900,7 @@ gen_conv=(e:LGWord):>Val=>$unsafe {
                 let fo:LGWord=LGWord(fields.ptr[LGWord(variants.ptr[LGWord(structs.ptr[fsi].variants) + i].fields)].offset)
                 let to_off:LGWord=LGWord(fields.ptr[LGWord(variants.ptr[LGWord(structs.ptr[tsi].variants) + j].fields)].offset)
                 let tm=union_members(to)[j]
-                if str_set_of(m) not=? 0 and str_set_of(tm) not=? 0 and not type_eq(tm m) {e_store(d to_off set_word_moved(e_load(VI src fo tsize(m)) m tm nodes.ptr[e].pos) tsize(tm));}
+                if str_set_of(m) not=? 0 and str_set_of(tm) not=? 0 and not type_eq(tm m) {e_store(d to_off set_word_narrowed(e e_load(VI src fo tsize(m)) m tm) tsize(tm));}
                 else if tsize(m) not=? tsize(tm) {store_val(tm d to_off load_val(m src fo));}
                 else if tsize(m) >? 0 {e_copy(e_addi(d to_off) e_addi(src fo) tsize(m));}
             }

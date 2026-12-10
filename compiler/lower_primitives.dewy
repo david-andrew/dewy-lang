@@ -808,28 +808,20 @@ json_key=(ba:LPWord name:string indent:LPWord level:LPWord index:LPWord):>void=>
 json_field=(ba:LPWord f:LPWord t:LPWord addr:LPWord indent:LPWord level:LPWord):>void=>$unsafe {
     e_call4(lf_of_inst(f) ba load_val(t addr 0) indent level -1);
 }
-set_word_moved=(w:LPWord from_:LPWord to:LPWord pos:LPWord):>int64=>$unsafe {
+# A string-set member moved to another set's numbering: its new index. The members `to` lacks
+# go to `lacking`, for the caller to stop on (a type test proved none is here).
+set_word_moved=(w:LPWord from_:LPWord to:LPWord @lacking:array<int64>):>int64=>$unsafe {
     let fs=str_set_of(from_)
     let ts=str_set_of(to)
     let d=vreg(VI)
     e_mov(d w);
-    let lacks=false
     loop k in [0..str_sets.ptr[fs].length) and value in str_sets.ptr[fs] {
         let j:LPWord=LPWord(str_sets.ptr[ts].index_of(value) ?? -1)
-        if j <? 0 {lacks=true}
+        if j <? 0 {lacking.push(k)}
         else if j not=? k {
             iff(e_bin('eq' VI w e_iconst(k)));
             e_mov(d e_iconst(j));
             endc();
-        }
-    }
-    if lacks {
-        loop k in [0..str_sets.ptr[fs].length) and value in str_sets.ptr[fs] {
-            if not str_sets.ptr[ts].contains(value) {
-                iff(e_bin('eq' VI w e_iconst(k)));
-                e_call_nr1(rt("__panic_narrow") e_daddr(loc_data(pos)) -1);
-                endc();
-            }
         }
     }
     return d
