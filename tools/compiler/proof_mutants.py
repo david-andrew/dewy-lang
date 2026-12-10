@@ -561,12 +561,19 @@ def save(root: Path, seed: int, program: Program, mutant: Mutant, detail: str, s
 
 def run(compiler: Path, *, seed: int = 1, minutes: float = 15, workers: int = 2, per_program: int = 24,
         failures: Path = FAILURES, work: Path = SCRATCH, only: str | None = None, styles=STYLES,
-        stop_on_failure: bool = False, shrink_budget: float = 90, quiet: bool = False) -> int:
+        stop_on_failure: bool = False, shrink_budget: float = 90, quiet: bool = False,
+        reference_compiler: Path | None = None) -> int:
     started = time.monotonic()
     deadline = started + minutes * 60
     work.mkdir(parents=True, exist_ok=True)
     scratch = Path(tempfile.mkdtemp(prefix='run-', dir=work))
     runner = Runner(compiler, scratch)
+    # Judge each failure against a reference compiler too: only one it rejects counts.
+    reference = None
+    if reference_compiler:
+        (scratch / 'reference').mkdir()
+        reference = Runner(reference_compiler, scratch / 'reference')
+    known: set[str] = set()
     programs = [p for p in corpus() if only is None or p.label == only]
     random.Random(seed).shuffle(programs)
     stats = Counter()
@@ -614,6 +621,17 @@ def run(compiler: Path, *, seed: int = 1, minutes: float = 15, workers: int = 2,
             with lock:
                 stats[status] += 1
                 by_style[(style, status)] += 1
+            if status == 'violated' and reference is not None:
+                # (a failure the reference compiler shares is a known bug, not this compiler's)
+                known_status, _ = reference.check(program, mutant.source)
+                if known_status != 'rejected':
+                    with lock:
+                        stats['known'] += 1
+                        if program.label not in known:
+                            known.add(program.label)
+                            print(f'proof mutants: {program.label}, {style}: proof violated: {detail}, as with '
+                                  f'the reference compiler ({mutant.note})', file=sys.stderr, flush=True)
+                    return
             if status == 'violated':
                 kind = detail.split(' at line')[0]
                 shrunk = shrink(runner, program, mutant.source, kind, shrink_budget)
@@ -649,8 +667,9 @@ def run(compiler: Path, *, seed: int = 1, minutes: float = 15, workers: int = 2,
     print(f'proof mutants: {stats["programs"]} program runs ({stats["skipped"]} not runnable alone), '
           f'{accepted + stats["rejected"] + stats["violated"] + stats["crash"] + stats["inconclusive"]} mutants: '
           f'{accepted} accepted and run, {stats["rejected"]} rejected, {stats["inconclusive"]} at a resource limit, '
-          f'{stats["crash"]} compiler crashes, {stats["violated"]} failed checks '
-          f'in {elapsed:.0f} s', flush=True)
+          f'{stats["crash"]} compiler crashes, {stats["violated"] - stats["known"]} failed checks'
+          + (f' (and {stats["known"]} the reference shares)' if stats["known"] else '')
+          + f' in {elapsed:.0f} s', flush=True)
     if not quiet:
         for style in styles:
             row = {s: by_style[(style, s)] for s in ('ok', 'failed', 'rejected', 'inconclusive', 'violated') if by_style[(style, s)]}
@@ -673,6 +692,8 @@ def main(argv=None, compiler: Path | None = None) -> int:
     cli.add_argument('--failures', type=Path, default=FAILURES)
     cli.add_argument('--work', type=Path, default=SCRATCH)
     cli.add_argument('--stop-on-failure', action='store_true')
+    cli.add_argument('--reference', type=Path,
+                     help='count only failures this compiler rejects (others are known bugs)')
     cli.add_argument('-q', '--quiet', action='store_true')
     options = cli.parse_args(argv)
     headless.activate()
@@ -682,7 +703,8 @@ def main(argv=None, compiler: Path | None = None) -> int:
     return run(Path(compiler).resolve(), seed=options.seed, minutes=options.minutes, workers=options.workers,
                per_program=options.per_program, failures=options.failures.expanduser().resolve(),
                work=options.work.expanduser().resolve(), only=options.only, styles=tuple(options.styles),
-               stop_on_failure=options.stop_on_failure, quiet=options.quiet)
+               stop_on_failure=options.stop_on_failure, quiet=options.quiet,
+               reference_compiler=options.reference.resolve() if options.reference else None)
 
 
 if __name__ == '__main__':
