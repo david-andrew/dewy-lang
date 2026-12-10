@@ -12,7 +12,7 @@ from p"checker_module_lookup.dewy" import (module_lookup)
 from p"checker_contexts.dewy" import (cur_mod)
 from p"checker_state.dewy" import (psite_note)
 
-from p"ast.jo" import (NF_CHECKED NF_MUT NF_SPREAD add_flag decl_has_rest has_flag kid kids mk nkids nkids2 nodes rest_bundles set_list)
+from p"ast.jo" import (NF_CHECKED NF_GENERIC NF_MUT dewy_param_kinds NF_SPREAD add_flag decl_has_rest has_flag kid kids mk nkids nkids2 nodes rest_bundles set_list)
 from p"check.jo" import (FK_PARTIAL fns lib_dir syms)
 from p"checker_call_cost.dewy" import (arg_cost)
 from p"checker_call_resolve.dewy" import (resolve_fn_call)
@@ -26,7 +26,7 @@ from p"refine.jo" import (refine_active)
 from p"refine_metadata.dewy" import (ref_has_formals)
 from p"select_checks.dewy" import (select_place)
 from p"type_ops.dewy" import (dt mk_fn)
-from p"types.jo" import (fields prune structs targ tkind types)
+from p"types.jo" import (fields has_var prune structs targ tkind types)
 from p"util.jo" import (files name_of pos_file)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"node_store.dewy" import (node_mod node_with_aux2 node_with_d)
@@ -64,6 +64,24 @@ values_rest_call=(c:PartialWord):>bool=>$unsafe {
         if decl_has_rest(d) {return true}
     }
     false
+}
+# The array type call c's rest parameter takes, when its callee is one function and the type
+# holds no parameter of its own; else 0.
+values_rest_array=(c:PartialWord):>int64=>$unsafe {
+    if not values_rest_call(c) {return 0}
+    let callee=PartialWord(nodes.ptr[c].a)
+    if nodes.ptr[callee].kind not=? 'ident' {return 0}
+    let ds:array<int64>=[]
+    collect_named(PartialWord(nodes.ptr[callee].name) (-1) @ds)
+    if ds.length not=? 1 or has_flag(ds[0] NF_GENERIC) {return 0}
+    let kinds=dewy_param_kinds.get(ds[0]) ?? []
+    let sig=fn_sig(ds[0])
+    loop i in 0.. and kind in kinds {
+        if kind not=? 3 or i >=? sig.params.length {continue}
+        let t=prune(sig.params[i])
+        return if tkind(t) =? 'array' and not has_var(t) {t} else {0}
+    }
+    0
 }
 finish_partial=(n:PartialWord ptypes:array<int64> mutmask:PartialWord ret:PartialWord):>int64=>$unsafe {
     if refine_active {

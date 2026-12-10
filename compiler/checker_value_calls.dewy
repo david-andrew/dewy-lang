@@ -13,7 +13,7 @@ from p"checked_expression_nodes.dewy" import (capture_value mk_ident_local)
 from p"scope_joins.dewy" import (scope_call_alias scope_call_owns scope_call_prepare)
 
 from p"checker_sinks.dewy" import (sink_values_use)
-from p"ast.jo" import (NF_CHECKED NF_INBOUNDS NF_SPREAD TUPLE_VALUES add_flag clear_flag dewy_param_kinds has_flag kid kids mk nkids nkids2 nodes set_kid set_list)
+from p"ast.jo" import (NF_CHECKED NF_COMPREHENSION NF_INBOUNDS NF_SPREAD TUPLE_VALUES add_flag clear_flag dewy_param_kinds has_flag kid kids mk nkids nkids2 nodes set_kid set_list)
 from p"types.jo" import (T_STR fields has_var prune structs targ telem tkind type_eq types)
 from p"type_ops.dewy" import (fixed_len is_values mk_values)
 from p"check.jo" import (ValuesItem sink_pack_hit sink_pack_site spread_calls syms values_hint_first values_hint_mark values_hint_pos values_hits)
@@ -25,7 +25,7 @@ from p"call_argument_checks.dewy" import (match_type unnamed)
 from p"literal_context.dewy" import (finalize_literal)
 from p"call_lookup_context.dewy" import (decl_in_prelude program_fn_named)
 from p"call_shape_queries.dewy" import (args_fit takes_seq)
-from p"partial_checks.dewy" import (values_rest_call)
+from p"partial_checks.dewy" import (values_rest_array values_rest_call)
 from p"checks_thin_expr.dewy" import (is_map_type)
 from p"checks_builders.dewy" import (bc_block bc_stmt)
 from p"checker_expr.dewy" import (check_expr lookup)
@@ -89,7 +89,9 @@ values_expand=(items0:array<int64> @pre:array<int64> call:int64):>array<int64>=>
             clear_flag(c NF_SPREAD)
             let saved=sink_pack_site
             sink_pack_site=c
-            let t:VCWord=prune(check_expr(c 0))
+            # (a comprehension spread into a rest parameter makes that parameter's elements)
+            let made=if nodes.ptr[c].kind =? 'block' and has_flag(c NF_COMPREHENSION) {values_rest_array(call)} else {0}
+            let t:VCWord=prune(check_expr(c made))
             sink_pack_site=saved
             let hit=sink_pack_hit not=? 0 and sink_pack_hit =? c
             sink_pack_hit=0

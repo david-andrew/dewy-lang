@@ -12,6 +12,7 @@ EXTRA['ast.jo'].update({
     'clear_flag': 'clear_flag = (n: int, f: int): nodes[n].flags &= ~i32(f)',
     'set_kid': 'set_kid = (n: int, i: int, v: int): xs = kids(n); xs[i] = v; set_list(n, xs)',
 })
+EXTRA['expr.jo']['values_rest_array'] = 'values_rest_array = (c: int) -> int: 0'
 EXTRA['expr.jo']['bc_range_sequence'] = 'bc_range_sequence = (n: int, pos: int) -> int: n'
 EXTRA['types.jo']['fixed_len'] = 'fixed_len = (t: int) -> int: int(types[t].bits)'
 EXTRA['dewy_methods.jo']['DewyMethod'] = 'struct DewyMethod:\n    decl: int\n    reads: bool'
