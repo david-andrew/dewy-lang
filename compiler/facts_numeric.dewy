@@ -676,6 +676,7 @@ fact_quotient_divisor=(s:FactState q:NumericWord):>NumericWord=>$unsafe {
         kind=1
     }
     else if nodes.ptr[o].kind =? 'call' {kind=fact_floor_call(o)}
+    else if nodes.ptr[o].kind =? 'binary' and cx_token(node_op(nodes.ptr[o].op_ext)) =? 'shr' and k.lo =? 1 and fact_type(t.type) not=? T_U64 and fact_type(fact_terms[t.a].type) not=? T_U64 and fact_bound(s t.a).lo >=? 0 {kind=3}
     if kind =? 1 {return if k.lo >=? 1 {k.lo} else {0}}
     if kind =? 3 {return if k.lo >=? 0 and k.lo <=? 62 {NumericWord(1) << NumericWord(k.lo)} else {0}}
     0
@@ -739,10 +740,23 @@ fact_bitwise=(@s:FactState n:NumericWord op:Tok a:NumericWord b:NumericWord):>Nu
     # Shift counts use their numerical magnitude even when stored as uint64.
     # Decode the interval engine's order-preserving unsigned coordinates only
     # when both endpoints fit a nonnegative signed word.
-    if (op =? 'shl' or op =? 'shr') and b not=? 0 and fact_type(fact_terms[b].type) =? T_U64 {
+    let unsigned_count=(op =? 'shl' or op =? 'shr') and b not=? 0 and fact_type(fact_terms[b].type) =? T_U64
+    if unsigned_count {
         if y.wide or y.hi >=? 0 {return fact_unmodeled(@s n 'unsupported')}
         y.lo=y.lo xor FACT_MIN
         y.hi=y.hi xor FACT_MIN
+    }
+    # For an established count of one, a nonnegative dividend has exactly the
+    # same quotient as floor division by two. Reuse the power-of-two divisor
+    # transfer on the captured operands so writes cannot change the relation.
+    # Keep the shift's open mathematical result when an endpoint is unbounded.
+    if op =? 'shr' and not x.wide and not y.wide and y.lo =? 1 and y.hi =? 1 {
+        let input=fact_type(ntype(NumericWord(nodes.ptr[n].a)))
+        let output=fact_type(ntype(n))
+        if input =? T_U64 and output =? T_U64 {return fact_floor_unsigned(@s n 3 a (if unsigned_count {fact_constant(@s 1)} else {b}))}
+        if input not=? T_U64 and output not=? T_U64 and (x.lo >=? 0 or fact_relational(s a false) >=? 0) and fact_host_finite(s a) {
+            return fact_floor(@s n 3 a (if unsigned_count {fact_constant(@s 1)} else {b}) true)
+        }
     }
     # An exact sum/difference may need 65 bits before a right shift. Reuse
     # the checked quotient endpoints rather than clipping it to a host word.

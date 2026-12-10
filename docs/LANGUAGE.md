@@ -1161,7 +1161,8 @@ prove a refinement prove it, an unproven one is a compile error by default and i
 when it runs under `$runtime_checks` (`value does not fit int8`),
 and a refuted one is a compile error (`w does not fit uint64`). Bounds propagate through
 products of bounded integers, signed right shifts, and floor remainder (including
-negative divisors). Loop assignments using a constant remainder or mask retain
+negative divisors). For a nonnegative `r`, the bounds of `r >> 1` are the same
+as those of `r // 2`. Loop assignments using a constant remainder or mask retain
 that range together with the loop's entry value; other writes still participate.
 Literal-initialized script integers that are never written also supply bounds
 inside helpers. A fixed-width value widened to `int` retains its bounds;
