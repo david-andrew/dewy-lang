@@ -149,9 +149,11 @@ def main():
                 counts.update(row.rstrip('\n').split('\t')[0] for row in rows)
         for kind, count in sorted(counts.items()):
             print(f'{kind}: {count} compiled sites')
-        if not counts:
+        # (the mutation tester keeps its own site reports)
+        missing = not counts and suites != ('mutants',)
+        if missing:
             print('The compiler reported no proof checks.', file=sys.stderr)
-        return int(failed or not counts)
+        return int(failed or missing)
 
 
 if __name__ == '__main__':

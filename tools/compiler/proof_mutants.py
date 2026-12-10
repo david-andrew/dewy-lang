@@ -771,6 +771,9 @@ def run(compiler: Path, *, seed: int = 1, minutes: float = 15, workers: int = 2,
             print(f'  {style}: {row}')
         for kind, count in sorted(kinds.items()):
             print(f'  proven {kind}: {count} sites seen')
+    if only is None and not accepted:
+        print('proof mutants: no mutant ran', file=sys.stderr)
+        return 1
     return 1 if found else 0
 
 
