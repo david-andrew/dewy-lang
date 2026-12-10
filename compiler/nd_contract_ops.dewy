@@ -499,6 +499,7 @@ fact_nd_need=(n:NdWord @s:FactState op:Tok a:NdWord b:NdWord relation:string rep
         let left=fact_bound(s a)
         let right=fact_bound(s b)
         if nd_looped(n) and ends_with(relation ".length.length =? 1") {nd_loop_error(n left)}
+        else if nd_looped(n) and ends_with(relation ".length[0]") {nd_row_loop_error(n)}
         else if access not=? "" {wit_nd_bound(n @s op a b index_node extent_text access truth =? 0)}
         else if truth =? 0 and repair not=? "" and left.lo =? left.hi and right.lo =? right.hi and not left.wide and not right.wide {
             let message="array shape/index contract `{relation}` is false"
@@ -536,6 +537,13 @@ nd_looped=(n:NdWord):>bool=>$unsafe {
     e >? 0 and nodes.ptr[e].kind =? 'ident' and sequence_sources.has(NdWord(nodes.ptr[e].name))
 }
 # `loop x in m`, m a matrix: the loops that do go over its rows and its elements.
+# A loop over a row or column, whose one dimension is not its length as a list's is. O(1).
+nd_row_loop_error=(n:NdWord):>void=>{
+    let text=wit_text(kid(n 0))
+    let form=if text =? "" {"add `.flatten`, as in `loop x in m[r [..]].flatten \{ ... \}`"} else {"write `loop x in {text}.flatten \{ ... \}`"}
+    let message="a loop does not go over a matrix's row or column directly: for its elements {form}"
+    if not dir_defer(n message true) {wit_fail(nodes[n].pos message)}
+}
 nd_loop_error=(n:NdWord rank:FactBound):>void=>{
     let text=wit_text(kid(n 0))
     let name=text

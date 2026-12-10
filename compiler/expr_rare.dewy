@@ -35,6 +35,7 @@ from p"types.jo" import (fields has_var is_int is_union prune struct_targ struct
 from p"util.jo" import (files intern name_of pos_file)
 from p"habit_warnings.dewy" import (hw_check_repeat_array)
 from p"diagnostic_exit.dewy" import (fatal)
+from p"witness_nodes.dewy" import (wit_text)
 from p"node_store.dewy" import (node_d node_with_aux2)
 
 RareExprWord:type=int64<overflow='wrap'>
@@ -86,6 +87,12 @@ dewy_record_spread_entries=(n:RareExprWord expected:RareExprWord @stmts:array<in
             let source=entry
             let st=dewy_spread_source_type(entry)
             if types.ptr[st].kind not=? 'struct_' or is_map_type(st) or is_dewy_set_type(st) {fatal(pos "only records can be spread into a record (found {dt(st)})")}
+            # (a matrix is held as a record, which is no business of a program's)
+            if is_nd(representation_type(st)) and files.ptr[pos_file(pos)].is_dewy {
+                let text=wit_text(entry)
+                let shown=if text =? "" {"m"} else {text}
+                fatal(pos "`...` spreads a list's items or a record's fields, not a matrix: write `[{shown}.flatten...]` for a list of its elements")
+            }
             let si=RareExprWord(types.ptr[st].st)
             check_struct_fields(si)
             if capture {
