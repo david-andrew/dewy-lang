@@ -3,20 +3,39 @@ from p"string_membership.dewy" import (binary_membership)
 from p"member_receivers.dewy" import (is_dewy_range_type is_interval_type)
 from p"checker_import_discovery.dewy" import (ensure_bundled_import)
 
-from p"ast.jo" import (NF_CHECKED NF_EXCL_FIRST NF_INCLUSIVE NF_STEP add_flag has_flag kids mk nodes set_list)
+from p"ast.jo" import (NF_CHECKED NF_EXCL_FIRST NF_INCLUSIVE NF_STEP NF_U64 add_flag has_flag kids mk nodes set_list)
 from p"checker_expr.dewy" import (check_expr)
 from p"checks_builders.dewy" import (bc_call bc_field bc_ident bc_int)
+from p"coerce_expression.dewy" import (coerce)
 from p"expr.jo" import (last_checked)
+from p"literal_context.dewy" import (check_to)
 from p"numeric_library_types.dewy" import (bundled_bigint_type)
 from p"slice_checks.dewy" import (dewy_slice_args)
 from p"type_ops.dewy" import (dt)
-from p"types.jo" import (T_MATH_INT is_int prune tkind types)
+from p"refine_metadata.dewy" import (representation_type)
+from p"types.jo" import (T_INT T_MATH_INT T_U64 is_int prune tkind types)
 from p"util.jo" import (files pos_file)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"habit_warnings.dewy" import (hw_check_string_range)
 from p"checker_state.dewy" import (psite_move)
 
 RangeWord:type=int64<overflow='wrap'>
+# Direct integer interval membership compares captured values, without storing
+# them in a range. Keep mathematical integers exact and widen an unsigned
+# word to an exact integer so either operand can exceed a signed word.
+# This runs only for the at most three operands of a written membership.
+range_membership_check_to=(n:int64 target:int64):>int64=>$unsafe {
+    if target =? T_INT and (nodes.ptr[n].kind not=? 'int_lit' or has_flag(n NF_U64)) {
+        let t=check_expr(n 0)
+        let rep=representation_type(t)
+        if rep =? T_MATH_INT {return t}
+        if rep =? T_U64 {
+            coerce(n T_MATH_INT);
+            return T_MATH_INT
+        }
+    }
+    check_to(n target)
+}
 # (what else is expected, an array or a number, says nothing of an interval's ends)
 interval_expected=(expected:RangeWord):>int64=>$unsafe {
     let t=prune(expected)
