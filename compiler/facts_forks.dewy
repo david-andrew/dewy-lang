@@ -27,8 +27,10 @@ from p"facts_routes.dewy" import (fact_route fact_route_values)
 from p"facts_elements.dewy" import (fact_inventory)
 from p"facts_joins.dewy" import (fact_hull)
 from p"facts_library.dewy" import (fact_element_hull fact_field_args fact_library_call)
+from p"facts_summaries.dewy" import (fact_summary_actual)
 from p"facts_text.dewy" import (fact_byte_view fact_match_bounds fact_regex_replace_call fact_string_call)
 from p"isolation_ops.dewy" import (isolation_children)
+from p"lower_analysis.dewy" import (checked_call_mutmask)
 from p"lower_primitives.dewy" import (call_eval_order)
 from p"nd_contracts.jo" import (fact_nd_call fact_nd_plain_store fact_nd_reads_only nd_call_entry nd_mutable_check)
 from p"nd_contract_ops.dewy" import (fact_nd_dim fact_nd_shape fact_nd_store)
@@ -181,7 +183,7 @@ fact_fork_record=(lam:ForkWord @s:FactState):>void=>$unsafe {
     let previous=if general {fact_fork_entries.get(lam)} else {none}
     if previous not=? none {
         let before:FactForkEntry=previous
-        if before.inner not=? entry.inner or before.length not=? entry.length or before.nd_axis not=? entry.nd_axis {return}
+        if before.inner not=? entry.inner or before.length not=? entry.length or before.nd_axis not=? entry.nd_axis {fact_fork_entries[lam]=FactForkEntry(); return}
         loop i in [0..entry.bounds.length) {entry.bounds[i]=fact_hull(before.bounds[i] entry.bounds[i] lam)}
         let kept:array<FactDifference>=[]
         loop r in entry.rows {
@@ -611,6 +613,34 @@ fact_union_arms_check=(arg:ForkWord u:ForkWord values:array<int64> @s:FactState)
         ref_check(c payload values @s)
     }
 }
+# Whether evaluating e calls nothing, so it writes nothing. O(e), at most 6 deep.
+fact_argument_reads=(e:ForkWord depth:ForkWord=0):>bool=>$unsafe {
+    if e <=? 0 {return true}
+    if depth >? 6 {return false}
+    let k=nodes.ptr[e].kind
+    if k =? 'ident' or k =? 'int_lit' or k =? 'float_lit' or k =? 'bool_lit' or k =? 'none_lit' or k =? 'dotname' or k =? 'fnref' or k =? 'lambda' {return true}
+    if k =? 'str_lit' {return nkids(e) =? 0}
+    if k =? 'binary' and not fact_argument_reads(ForkWord(nodes.ptr[e].b) depth + 1) {return false}
+    if k =? 'binary' or k =? 'conv' or k =? 'field' or k =? 'addr' or k =? 'unary' {return fact_argument_reads(ForkWord(nodes.ptr[e].a) depth + 1)}
+    false
+}
+# A place argument (`@x`) is what it holds once every argument has run: one evaluated later
+# (ord, or left to right) may write it. O(arguments + their nodes).
+fact_place_arguments=(n:ForkWord ord:array<int64> @s:FactState @values:array<int64>):>void=>$unsafe {
+    let mask=checked_call_mutmask(n)
+    if mask =? 0 {return}
+    let later=false
+    let oi:ForkWord=if ord.length >? 0 {ord.length} else {values.length}
+    loop oi >? 0 {
+        oi -= 1
+        let i:ForkWord=if ord.length >? 0 {ForkWord(ord[oi])} else {oi}
+        if later and i <? 62 and mask & (ForkWord(1) << i) not=? 0 {
+            values[i]=fact_summary_actual(n i @s)
+            fact_pending.push(values[i])
+        }
+        if not later {later=not fact_argument_reads(kid(n i))}
+    }
+}
 # Both value-demanded and contract-only calls check actuals after their
 # effects, in the same source evaluation order and with the same entry.
 fact_call_arguments=(n:ForkWord @s:FactState):>array<int64>=>$unsafe {
@@ -669,6 +699,7 @@ fact_call_arguments=(n:ForkWord @s:FactState):>array<int64>=>$unsafe {
         if ownership_decls.length not=? 0 and not (i =? 0 and fact_borrowed_receiver(n)) {values[i]=fact_owner_value(arg values[i] @s)}
         fact_pending.push(values[i])
     }
+    if nk >=? 2 {fact_place_arguments(n ord @s @values)}
     nd_call_entry(n @s @values)
     loop i in [0..nkids(n)) {
         let arg=kid(n i)
