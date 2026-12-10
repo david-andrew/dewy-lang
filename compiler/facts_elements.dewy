@@ -32,7 +32,7 @@ from p"facts_maps.dewy" import (fact_keys_element)
 from p"facts_probes.dewy" import (fact_probe_record)
 from p"facts_pushes.dewy" import (fact_counted_bounds fact_counted_sums fact_iterate fact_mentions)
 from p"facts_index_proofs.dewy" import (stable_loop_index)
-from p"facts.jo" import (fact_slice)
+from p"facts.jo" import (fact_pending fact_slice)
 from p"facts_summaries.dewy" import (fact_summary_payload)
 from p"lower_analysis.dewy" import (checked_call_mutmask)
 from p"isolation_ops.dewy" import (isolation_children)
@@ -319,9 +319,15 @@ fact_index_carried=(body:ElementWord l:ElementWord):>array<int64>=>$unsafe {
 # havocked.
 fact_stepped=(n:ElementWord @s:FactState):>void=>$unsafe {
     let iterator=ElementWord(nodes.ptr[n].a)
+    # First, second and end are evaluated once. Retain their value IDs through
+    # collection, independent of changes to the places they were read from.
+    let pending=fact_pending.length
     let first=fact_capture(ElementWord(nodes.ptr[iterator].a) @s)
+    fact_pending.push(first)
     let second=fact_capture(ElementWord(nodes.ptr[iterator].c) @s)
+    fact_pending.push(second)
     let end_=if nodes.ptr[iterator].b not=? 0 {fact_capture(ElementWord(nodes.ptr[iterator].b) @s)} else {0}
+    if end_ not=? 0 {fact_pending.push(end_)}
     let up=fact_compare(s 'lt' first second) =? 1
     let down=fact_compare(s 'lt' second first) =? 1
     if not up and not down or fact_probe_on {fact_step_check(n @s first second ElementWord(nodes.ptr[iterator].a) ElementWord(nodes.ptr[iterator].c))}
@@ -370,6 +376,7 @@ fact_stepped=(n:ElementWord @s:FactState):>void=>$unsafe {
     if iterated {fact_join_into(@after @edges.exits n)}
     s=after
     after=FactState(live=false)
+    fact_pending.truncate(pending)
 }
 # A stepped range loop's body with its loop value bound and, when the step's
 # sign is known (non-negative or non-positive; zero step traps before entry),
