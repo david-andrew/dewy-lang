@@ -1,6 +1,6 @@
 $runtime_checks
-from p"ast.jo" import (NF_GLOBAL NF_MUT has_flag kid nkids nodes)
-from p"check.jo" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_PARTBORROW LF_QUIET LF_SHARED LF_SOAELEM LF_VALUEITER fns locals)
+from p"ast.jo" import (NF_GLOBAL NF_MUT NF_SPREAD has_flag kid nkids nodes)
+from p"check.jo" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_PARTBORROW LF_QUIET LF_SHARED LF_SOAELEM LF_VALUEITER fns globals locals)
 from p"exact_count_bounds.dewy" import (exact_count_bound)
 from p"exact_marks.dewy" import (exact_has_node)
 from p"facts_library.dewy" import (fact_library_call)
@@ -13,9 +13,10 @@ from p"facts_pushes.dewy" import (fact_text_whiles)
 from p"integer_conversions.dewy" import (integer_constant)
 from p"isolation_ops.dewy" import (isolation_node_children)
 from p"lower_analysis.dewy" import (checked_call_mutmask)
-from p"node_store.dewy" import (node_op)
+from p"node_store.dewy" import (node_op node_sval)
 from p"refinement_types.dewy" import (FACT_MAX)
-from p"types.jo" import (T_INT T_MATH_INT prune tkind)
+from p"util.jo" import (name_of)
+from p"types.jo" import (T_INT T_MATH_INT T_STR prune tkind)
 
 TotalWord:type=int64<overflow='wrap'>
 
@@ -338,6 +339,100 @@ total_guarded=(l:TotalWord writes:array<int64>):>bool=>$unsafe {
     total_limit_test(guard l step true)
 }
 
+total_text_literal=(n:TotalWord):>int64=>$unsafe {
+    if nodes.ptr[n].kind not=? 'str_lit' or nodes.ptr[n].aux not=? 0 or nkids(n) not=? 0 {return -1}
+    int64(node_sval(nodes.ptr[n].op_ext))
+}
+# Read a field only from the checked, positional constructor of the very
+# record type the snapshot binds. An omitted field or spread has no witness.
+total_field=(n:TotalWord row:TotalWord binder:TotalWord):>int64=>$unsafe {
+    if nodes.ptr[n].kind not=? 'field' or total_local(TotalWord(nodes.ptr[n].a)) not=? binder {return n}
+    let i=TotalWord(nodes.ptr[n].aux)
+    if i <? 0 or i >=? nkids(row) or nodes.ptr[row].kind not=? 'call' or nodes.ptr[row].aux not=? 2 or has_flag(row NF_SPREAD) {return 0}
+    if ntype(row) not=? ntype(TotalWord(nodes.ptr[n].a)) {return 0}
+    kid(row i)
+}
+total_table=(loop_:TotalWord):>int64=>$unsafe {
+    if loop_ <=? 0 or nodes.ptr[loop_].kind not=? 'for_' or nodes.ptr[loop_].aux not=? 1 {return 0}
+    let source=TotalWord(nodes.ptr[loop_].a)
+    let l=total_local(source)
+    if l >? 0 {
+        let decl=total_decls.get(l) ?? 0
+        if not total_stable(l) or decl <=? 0 {return 0}
+        source=TotalWord(nodes.ptr[decl].b)
+    } else if nodes.ptr[source].kind =? 'ident' and nodes.ptr[source].aux =? 2 {
+        # Before initialization a module array is empty. At every other
+        # reachable read its rows must still be those of this literal.
+        let g=TotalWord(nodes.ptr[source].sym)
+        if globals.ptr[g].fn_written or globals.ptr[g].init_written or globals.ptr[g].exposed {return 0}
+        source=TotalWord(nodes.ptr[TotalWord(globals.ptr[g].decl)].b)
+    }
+    if nodes.ptr[source].kind not=? 'array' or nodes.ptr[source].a not=? 0 or nodes.ptr[source].b not=? 0 or nodes.ptr[source].aux not=? 0 or nkids(source) >? 64 {return 0}
+    source
+}
+total_token_fits=(prefix:TotalWord step:TotalWord cap:TotalWord):>bool=>{
+    let key=total_text_literal(prefix)
+    if key <? 0 {return false}
+    let bytes=(name_of(key) as array<uint8>).length
+    if bytes =? 0 {return false}
+    let b=exact_count_bound(step)
+    if b.wide or b.lo <? 0 {return false}
+    # Charge at most floor(int64.max / input_limit) per removed byte.
+    # Compare the quotient and remainder to avoid overflowing the proof.
+    let per_byte=FACT_MAX // cap
+    b.hi // bytes <? per_byte or b.hi // bytes =? per_byte and b.hi % bytes =? 0
+}
+total_token_rows=(prefix:TotalWord removed:TotalWord step0:TotalWord loop_:TotalWord cap:TotalWord):>bool=>$unsafe {
+    let step=total_value(step0)
+    let literal=total_text_literal(prefix)
+    if literal >=? 0 and literal not=? total_text_literal(removed) {return false}
+    if literal >=? 0 and total_token_fits(prefix step0 cap) {return true}
+    let outer=total_enclosing(loop_ 0)
+    let table=total_table(outer)
+    if table =? 0 {return false}
+    let binder=TotalWord(nodes.ptr[outer].sym)
+    if not total_stable(binder) {return false}
+    if literal <? 0 {
+        if nodes.ptr[prefix].kind not=? 'field' or nodes.ptr[removed].kind not=? 'field' or nodes.ptr[prefix].aux not=? nodes.ptr[removed].aux or total_local(TotalWord(nodes.ptr[prefix].a)) not=? binder or total_local(TotalWord(nodes.ptr[removed].a)) not=? binder {return false}
+    }
+    loop i in [0..nkids(table)) {
+        let row=kid(table i)
+        if row <=? 0 or has_flag(row NF_SPREAD) {return false}
+        let token=total_field(prefix row binder)
+        let amount=total_field(step row binder)
+        if token <=? 0 or amount <=? 0 or not total_token_fits(token amount cap) {return false}
+    }
+    true
+}
+# The only write to the private input removes the same nonempty byte prefix
+# tested at this while header. Every charged addition is immediately after
+# that write, so across *all* passes of an outer loop there is at most one
+# charge per original byte. Reinitializing the input inside it loses the proof.
+total_consumed=(l:TotalWord decl:TotalWord writes:array<int64> cap:TotalWord):>bool=>$unsafe {
+    if writes.length not=? 1 {return false}
+    let add=writes[0]
+    let step=total_step(add l)
+    if step <=? 0 {return false}
+    let body=total_parents.get(add) ?? 0
+    let at=total_stmt_pos(body add)
+    if at not=? 1 {return false}
+    let consume=kid(body 0)
+    if nodes.ptr[consume].kind not=? 'assign' or nodes.ptr[consume].aux not=? 0 or node_op(nodes.ptr[consume].op_ext) not=? 47 {return false}
+    let text=total_local(TotalWord(nodes.ptr[consume].a))
+    if not total_private(text) {return false}
+    let mutations=total_writes.get(text) ?? []
+    if mutations.length not=? 1 or mutations[0] not=? consume {return false}
+    let td=total_decls.get(text) ?? 0
+    if td <=? 0 or total_parents.get(td) not=? total_parents.get(decl) {return false}
+    let loop_=total_parents.get(body) ?? 0
+    if loop_ <=? 0 or nodes.ptr[loop_].kind not=? 'while_' or nodes.ptr[loop_].b not=? body or nodes.ptr[loop_].aux not=? 0 {return false}
+    let guard=TotalWord(nodes.ptr[loop_].a)
+    let remove=TotalWord(nodes.ptr[consume].b)
+    if not fact_library_call(guard "starts_with") or not fact_library_call(remove "remove_prefix") or nkids(guard) not=? 2 or nkids(remove) not=? 2 {return false}
+    if total_local(kid(guard 0)) not=? text or total_local(kid(remove 0)) not=? text or representation_type(ntype(kid(remove 0))) not=? T_STR {return false}
+    total_token_rows(kid(guard 1) kid(remove 1) step loop_ cap)
+}
+
 total_word_read=(n:TotalWord):>bool=>$unsafe {
     let l=total_local(n)
     if l <=? 0 or prune(ntype(n)) not=? T_MATH_INT or TotalWord(locals.ptr[l].flags) & (LF_ASSIGNED | LF_BYREF | LF_QUIET) not=? LF_ASSIGNED {return false}
@@ -359,7 +454,7 @@ total_word_read=(n:TotalWord):>bool=>$unsafe {
     if not known or init not=? 0 {return false}
     let writes=total_writes.get(l) ?? []
     if writes.length =? 0 or writes.length >? 16 {return false}
-    let ok=total_counted(l decl writes cap) or total_guarded(l writes)
+    let ok=total_counted(l decl writes cap) or total_guarded(l writes) or total_consumed(l decl writes cap)
     total_answers[key]=ok
     ok
 }

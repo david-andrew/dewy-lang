@@ -99,3 +99,80 @@ def test_guarded_total_rejections(compiler, tmp_path, old, new):
     if not new:
         source = source.replace('loop word in xs {', 'loop word in xs { let words:array<string>=[]')
     rejects(compiler, tmp_path, 'change=(@a:array<string>)=>{a.clear()}\n' + source, 'total')
+
+
+TOKENS = '''Token:type=[cost:int64 text:string]
+tokens:array<Token>=[[10 "X"] [1 "I"]]
+f=(input:string):>int64=>{
+    let rest=input
+    let count=0
+    loop token in tokens {
+        loop rest.startswith(token.text) {
+            rest=rest.remove_prefix(token.text)
+            count+=token.cost
+        }
+    }
+    count
+}
+printl(f("XII"))
+'''
+
+
+@pytest.mark.parametrize('old,new', [
+    ('[1 "I"]', '[1 ""]'),
+    ('[10 "X"]', '[32769 "X"]'),
+    ('rest.remove_prefix(token.text)', 'rest.remove_prefix("I")'),
+    ('rest.startswith', 'input.startswith'),
+    ('count+=token.cost', 'count+=token.cost; rest=input'),
+    ('count+=token.cost', 'let copy=input; count+=token.cost; [rest copy]=[copy rest]'),
+    ('count+=token.cost', 'count+=token.cost; change(@rest)'),
+    ('count+=token.cost', 'count+=token.cost; let action=@change; action(@rest)'),
+    ('count+=token.cost', 'count+=token.cost; defer change(@rest)'),
+    ('count+=token.cost', 'count+=token.cost; later(rest @rest)'),
+    ('count+=token.cost', 'count+=token.cost; let put=($capture @rest)=>{rest=input}; put()'),
+    ('count+=token.cost', 'loop _ in tokens {count+=token.cost}'),
+    ('loop token in tokens {', 'loop token in tokens { rest=input'),
+    ('rest=rest.remove_prefix(token.text)', 'if token.cost >? 1 { rest=rest.remove_prefix(token.text) }'),
+    ('printl(f("XII"))', 'mutate=()=>{tokens.push([9223372036854775807 "Z"])}\nmutate()\nprintl(f("ZZ"))'),
+    ('printl(f("XII"))', 'tokens.extend(tokens)\ntokens[0]=[9223372036854775807 "Z"]\nprintl(f("ZZ"))'),
+    ('printl(f("XII"))', 'loop @t in tokens { t.cost=9223372036854775807 }\nprintl(f("XX"))'),
+    ('Token:type', '$no_assumed_bounds\nToken:type'),
+])
+def test_consumption_requires_stable_nonempty_tokens(compiler, tmp_path, old, new):
+    helpers = 'change=(@text:string)=>{text="XII"}\nlater=(before:string @after:string)=>{after="{before}{before}"}\n'
+    source = TOKENS.replace(old, new)
+    if source.startswith('$no_assumed_bounds'):
+        helpers = '$no_assumed_bounds\n' + helpers
+        source = source.split('\n', 1)[1]
+    rejects(compiler, tmp_path, helpers + source)
+
+
+@pytest.mark.parametrize('template,subject,addition', [
+    (WRAP, 'total', 'total+=word.length'),
+    (TOKENS, 'count', 'count+=token.cost'),
+])
+@pytest.mark.parametrize('write', [
+    'overwrite(@SUBJECT)',
+    'let action=@overwrite; action(@SUBJECT)',
+    'let action=($capture @SUBJECT)=>{SUBJECT=2^70}; action()',
+    'let spare=2^70; [SUBJECT spare]=[spare SUBJECT]',
+    'defer overwrite(@SUBJECT)',
+    'later(SUBJECT @SUBJECT)',
+    'let copy=SUBJECT; SUBJECT=copy+2^70',
+])
+def test_accumulator_cannot_be_replaced(template, subject, addition, write, compiler, tmp_path):
+    helpers = 'overwrite=(@n:int)=>{n=2^70}\nlater=(x:int @n:int)=>{n=x+2^70}\n'
+    source = template.replace(addition, addition + '; ' + write.replace('SUBJECT', subject))
+    rejects(compiler, tmp_path, helpers + source, subject)
+
+
+@pytest.mark.parametrize('directive', ['', '$no_assumed_bounds'])
+def test_arbitrary_signed_word_is_not_a_bounded_step(compiler, tmp_path, directive):
+    rejects(compiler, tmp_path, directive + """
+f=(xs:array<int64>):>int64=>{
+    let count=0
+    loop x in xs {count+=x}
+    count
+}
+printl(f([9223372036854775807 1]))
+""")
