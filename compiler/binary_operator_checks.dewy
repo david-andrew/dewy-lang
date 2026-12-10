@@ -1,4 +1,5 @@
 $runtime_checks
+from p"narrowing_lifetimes.dewy" import (narrow_lost_text)
 from p"type_inference.dewy" import (tu_unify)
 from p"one_off_errors.dewy" import error_with_record
 from p"checks_thin.dewy" import (jd)
@@ -437,7 +438,7 @@ br_struct_binary=(n:int64 a:int64 b:int64 ta:int64 tb:int64 op:Tok):>int64=>$uns
     }
     let why=""
     let dewy=hint_dewy_at(nodes.ptr[n].pos)
-    if is_union(ta) or is_union(tb) {why=union_operand_why(n if is_union(ta) {ta} else {tb})}
+    if is_union(ta) or is_union(tb) {why="{union_operand_why(n if is_union(ta) {ta} else {tb})}{narrow_lost_text(if is_union(ta) {a} else {b})}"}
     else if type_eq(ta tb) and types.ptr[ta].kind =? 'struct_' and not is_map_type(ta) {
         why=" (a struct has the operators defined for it: `({opn}) = (a: {dt(ta)}, b: {dt(ta)}) -> ...`)"
         if op =? 'gt' or op =? 'le' or op =? 'ge' {why=" (define `(<) = (a: {dt(ta)}, b: {dt(ta)}) -> bool: ...` and >, <= and >= come from it)"}
@@ -562,7 +563,7 @@ br_non_numeric=(n:int64 a:int64 b:int64 ta:int64 tb:int64 op:Tok):>int64=>$unsaf
     let tkb=types.ptr[tb].kind
     let r=op_overload(n tok_text(op))
     if r not=? 0 {return r}
-    if tka =? 'opt' and is_numeric(BinaryOperatorChecksWord(types.ptr[ta].elem)) {fatal(nodes.ptr[n].pos "this {dt(ta)} may be none (nothing), so {written_op(n op)} cannot use it: say what to use then (`x ?? 0`){jd(nodes.ptr[n].pos ", or `x!` when it cannot be none" ", or check it first: `if x isnt? none \{ ... }`")}")}
+    if tka =? 'opt' and is_numeric(BinaryOperatorChecksWord(types.ptr[ta].elem)) {fatal(nodes.ptr[n].pos "this {dt(ta)} may be none (nothing), so {written_op(n op)} cannot use it: say what to use then (`x ?? 0`){jd(nodes.ptr[n].pos ", or `x!` when it cannot be none" ", or check it first: `if x isnt? none \{ ... }`")}{narrow_lost_text(a)}")}
     let why=""
     if is_union(ta) or is_union(tb) {why=union_operand_why(n if is_union(ta) {ta} else {tb})}
     if tka =? 'array' and is_int(tb) and op =? 'star' {

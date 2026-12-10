@@ -1,0 +1,642 @@
+# How long `if best isnt? none { ... }` may read `best` as its value: until something may
+# change it. A direct assignment, or a place lent with `@`, is checker_narrow_writes' and
+# path_narrowing's; here are the changes no statement names: a loop's next pass, a call that
+# writes a global or reaches a closure sharing the variable, another name of the same place,
+# an unpacking, and a `defer` body, which runs after what follows it.
+#
+# Each narrowing is dropped, so a later read has the declared type and says what it needs; a
+# loop whose pass may end a narrowing it was entered with, and reads it, is an error. Work is
+# O(names in scope) at a call, write or loop of a function that narrows something, plus one
+# walk of the loop's body; a call there of a program's function walks the functions it may
+# reach, while a global, shared or lent place is narrowed.
+$runtime_checks
+from p"@lib/core/str.jo" import (starts_with)
+from p"ast.jo" import (NF_AT NF_MUT has_flag kid kids nkids nodes)
+from p"check.jo" import (LF_ALIAS LF_CAPTURE LF_MUTPARAM LF_SHARED LF_UNNARROWED LF_VALUECAP check_scopes ctxs cx fns globals locals name_first name_next name_sym narrow_changes syms)
+from p"checker_expr.dewy" import (lookup)
+from p"checker_narrow_rollback.dewy" import (narrow_restore)
+from p"checker_state.dewy" import (cx_fast_inst local_outer)
+from p"checks_stmt_hooks.dewy" import (stmt_terminates)
+from p"checks_thin.dewy" import (narrow_invalidate narrow_store_keeps)
+from p"checks_thin_expr.dewy" import (is_fn_type)
+from p"diagnostic_exit.dewy" import (fatal)
+from p"expr.jo" import (path_narrows path_rooted_l)
+from p"expression_types.dewy" import (ntype)
+from p"lower_analysis.dewy" import (checked_call_mutmask)
+from p"node_store.dewy" import (NK node_op)
+from p"path_narrowing.dewy" import (path_forget path_key path_rooted)
+from p"source_queries.dewy" import (line_col)
+from p"type_ops.dewy" import (dt)
+from p"types.jo" import (fields prune structs type_eq types)
+from p"util.jo" import (files name_of pos_file pos_in_lib)
+
+LifetimeWord:type=int64<overflow='wrap'>
+# A place: its variable (root 1 a local, 2 a global), the name written for it (src, local base)
+# and the fields from that name, full those from the variable; named: that name is itself a
+# place of the variable's.
+NarrowPlace:type=[root:int64=0 id:int64=0 src:int64=0 base:int64=0 path:array<int64>=[] full:array<int64>=[] named:bool=false]
+# What a body does first with a place, and whether it reads it at all, writes it, or may give
+# it a value of another kind (`n += 1` does not).
+NarrowUse:type=[first:int64=0 reads:bool=false writes:bool=false replaces:bool=false calls:bool=false]
+NarrowLoop:type=[context:int64=0 depth:int64=0 pos:int64=0 mark:int64=0 held:array<int64>=[] broke:array<int64>=[]]
+# What calls may write: every name written, or anything (a function value's body is unknown).
+NarrowWrites:type=[all:bool=false names:dict<int64 bool>=[] seen:dict<int64 bool>=[] own:dict<int64 bool>=[] left:int64=100000]
+
+let nl_loops:array<NarrowLoop>=[]
+let nl_held:array<int64>=[]
+let nl_held_body:int64=0
+let nl_kept:dict<int64 bool>=[]
+
+# What the function being checked has narrowed: 1 anything, 2 a place a call, or a write of
+# another name, may change (or 2 for a local a closure came to share). By function.
+let narrow_functions:array<uint8>=[]
+# (false while no function has: the one test nearly every call and write makes)
+let narrow_any:bool=false
+narrow_note=(inst:LifetimeWord bits:uint8):>void=>{
+    if inst <? 0 {return}
+    if inst >=? narrow_functions.length {narrow_functions.resize(inst + 256)}
+    narrow_functions[inst]=narrow_functions[inst] or bits
+}
+# Narrowing l is made.
+narrow_made=(l:int64):>void=>{
+    if cx <? 0 {return}
+    let inst=LifetimeWord(ctxs[cx].inst)
+    # (a library function's narrowings are reviewed with it)
+    let d=LifetimeWord(fns[inst].decl)
+    if d >? 0 and pos_in_lib(nodes[d].pos) {return}
+    let p=narrow_place(LifetimeWord(locals[l].alias))
+    let bits:uint8=if p.named or p.root not=? 1 or LifetimeWord(locals[p.id].flags) & (LF_MUTPARAM | LF_SHARED) not=? 0 or LifetimeWord(locals[p.base].flags) & LF_CAPTURE not=? 0 {uint8(3)} else {uint8(1)}
+    narrow_any=true
+    narrow_note(inst bits)
+    # (the same function, as narrow_in_function asks)
+    narrow_note(LifetimeWord(cx_fast_inst) bits)
+}
+# A closure shares local r, which its function may have narrowed or may yet.
+narrow_shared=(r:int64):>void=>narrow_note(LifetimeWord(locals[r].owner) uint8(2))
+narrow_in_function=():>bool=>$unsafe {
+    let inst=cx_fast_inst
+    inst >=? 0 and inst <? narrow_functions.length and narrow_functions.ptr[inst] not=? uint8(0)
+}
+narrow_watched=():>bool=>$unsafe {
+    let inst=cx_fast_inst
+    inst >=? 0 and inst <? narrow_functions.length and narrow_functions.ptr[inst] >=? uint8(2)
+}
+
+narrow_local_alias=(l:LifetimeWord):>bool=>$unsafe {
+    if LifetimeWord(locals.ptr[l].flags) & LF_ALIAS =? 0 or locals.ptr[l].alias =? 0 {return false}
+    let k=nodes.ptr[LifetimeWord(locals.ptr[l].alias)].kind
+    k =? 'narrow' or k =? 'unwrap' or k =? 'conv' or k =? 'if_'
+}
+# The narrowings in force here. O(names in scope).
+narrowed_here=():>array<int64>=>$unsafe {
+    let out:array<int64>=[]
+    if cx <? 0 {return out}
+    let floor=LifetimeWord(ctxs[cx].floor)
+    let inst=ctxs[cx].inst
+    let i=LifetimeWord(check_scopes.entries.length) - 1
+    loop i >=? floor {
+        let sy=LifetimeWord(check_scopes.entries[i].sym)
+        i -= 1
+        if syms[sy].kind not=? 'local' {continue}
+        let l=LifetimeWord(syms[sy].ref)
+        if l <=? 0 or locals.ptr[l].owner not=? inst or LifetimeWord(locals.ptr[l].flags) & LF_UNNARROWED not=? 0 or not narrow_local_alias(l) {continue}
+        if not out.contains(l) {out.push(l)}
+    }
+    out
+}
+# What dropped each narrowing: [function root id position], for the error a later read may be.
+let nl_lost:array<[int64 int64 int64 int64]>=[]
+# Narrowing l ends here, where pos may change what it names.
+narrow_drop=(l:LifetimeWord pos:LifetimeWord):>void=>{
+    let p=narrow_place(LifetimeWord(locals[l].alias))
+    nl_lost.push([int64(ctxs[cx].inst) p.root p.id pos])
+    narrow_invalidate(l)
+    if path_narrows >? 0 and l <? path_rooted_l.length and path_rooted_l[l] {path_forget("#L{l}")}
+}
+# The place n stands for. O(path and alias depth).
+narrow_place=(n:LifetimeWord):>NarrowPlace=>$unsafe {
+    let p=NarrowPlace()
+    let path:array<int64>=[]
+    let e=n
+    loop _ in [0..64) {
+        if e <=? 0 {return p}
+        let k=nodes.ptr[e].kind
+        if k =? 'ident' {
+            let id=LifetimeWord(nodes.ptr[e].sym)
+            if nodes.ptr[e].aux =? int32(2) {
+                p.root=2
+                p.id=id
+                p.full=path.reversed
+                if p.src =? 0 {p.src=int64(globals.ptr[id].name); p.path=p.full}
+                return p
+            }
+            if nodes.ptr[e].aux not=? int32(1) {return p}
+            let alias=LifetimeWord(locals.ptr[id].flags) & LF_ALIAS not=? 0 and locals.ptr[id].alias not=? 0
+            if not (alias and narrow_local_alias(id)) and p.src =? 0 {
+                p.src=int64(locals.ptr[id].name)
+                p.base=id
+                p.path=path.reversed
+                p.named=alias
+            }
+            if alias {e=LifetimeWord(locals.ptr[id].alias); continue}
+            loop LifetimeWord(locals.ptr[id].flags) & LF_CAPTURE not=? 0 and LifetimeWord(locals.ptr[id].flags) & LF_VALUECAP =? 0 and local_outer(int64(id)) >? 0 {id=LifetimeWord(local_outer(int64(id)))}
+            p.root=1
+            p.id=id
+            p.full=path.reversed
+            return p
+        }
+        if k =? 'field' {path.push(int64(nodes.ptr[e].name))}
+        else if k =? 'index' {path.push(0)}
+        else if k not=? 'narrow' and k not=? 'unwrap' and k not=? 'conv' and k not=? 'addr' and k not=? 'if_' and k not=? 'binary' {return p}
+        e=LifetimeWord(nodes.ptr[e].a)
+    }
+    p
+}
+# Where value n was known to hold one, until a narrowing of it was dropped: " (…)", or "".
+narrow_lost_text=(n:int64):>string=>{
+    if cx <? 0 or nl_lost.length =? 0 {return ""}
+    let p=narrow_place(n)
+    let i=nl_lost.length
+    loop i >? 0 {
+        i -= 1
+        if nl_lost[i][0] not=? int64(ctxs[cx].inst) or nl_lost[i][1] not=? p.root or nl_lost[i][2] not=? p.id {continue}
+        let [line _]=line_col(nl_lost[i][3])
+        return " (it was tested, but line {line} may have changed it since: test it again, or a copy of it)"
+    }
+    ""
+}
+# Whether a call may write p though nothing in the call names it: a global, a variable a
+# closure shares, or an `@` parameter, whose caller's place may be either.
+narrow_open=(p:NarrowPlace):>bool=>$unsafe {
+    if p.root =? 2 {return true}
+    if p.root =? 0 {return true}
+    let fl=LifetimeWord(locals.ptr[p.id].flags)
+    if fl & LF_MUTPARAM not=? 0 {return true}
+    if fl & LF_SHARED =? 0 and (p.base <=? 0 or LifetimeWord(locals.ptr[p.base].flags) & LF_CAPTURE =? 0 or LifetimeWord(locals.ptr[p.base].flags) & LF_VALUECAP not=? 0) {return false}
+    not narrow_kind_kept(p)
+}
+# Whether a local a closure shares keeps its kind: nothing in its function, the closures there
+# included, gives it a value that may be of another. O(its function's body), once per local.
+narrow_kind_kept=(p:NarrowPlace):>bool=>$unsafe {
+    if p.root not=? 1 or p.full.length >? 0 {return false}
+    let known=nl_kept.get(p.id)
+    if known not=? none {return known}
+    let kept=false
+    let owner=LifetimeWord(locals.ptr[p.id].owner)
+    if owner >? 0 and owner <? fns.length and fns.ptr[owner].decl >? 0 {
+        let u=NarrowUse()
+        narrow_use(LifetimeWord(nodes.ptr[LifetimeWord(fns.ptr[owner].decl)].b) p true @u)
+        kept=not u.replaces
+    }
+    nl_kept[p.id]=kept
+    kept
+}
+# Whether a value of type t0 may hold, or be, one of type u. O(fields), at most 6 deep.
+narrow_type_holds=(t0:LifetimeWord u:LifetimeWord depth:LifetimeWord=0):>bool=>$unsafe {
+    let t=prune(t0)
+    if t =? 0 or depth >? 6 {return true}
+    if type_eq(t prune(u)) {return true}
+    let k=types.ptr[t].kind
+    if k =? 'array' or k =? 'fixed' or k =? 'opt' {return narrow_type_holds(LifetimeWord(types.ptr[t].elem) u depth + 1)}
+    if k =? 'struct_' {
+        let si=LifetimeWord(types.ptr[t].st)
+        loop i in [0..LifetimeWord(structs.ptr[si].nfields)) {
+            if narrow_type_holds(LifetimeWord(fields.ptr[LifetimeWord(structs.ptr[si].fields) + i].type) u depth + 1) {return true}
+        }
+        return false
+    }
+    k not=? 'int_' and k not=? 'float_' and k not=? 'bool_' and k not=? 'str_'
+}
+narrow_root_type=(p:NarrowPlace):>int64=>if p.root =? 2 {int64(globals[p.id].type)} else {int64(locals[p.id].type)}
+
+# Place t has just been written: each narrowing of the same variable under another name, or of
+# a place that may be the same storage (a global lent as an `@` parameter), is dropped.
+narrow_after_write=(t:int64 value:int64=0):>void=>{
+    let here=narrowed_here()
+    if here.length =? 0 {return}
+    let p=narrow_place(t)
+    if p.root =? 0 {return}
+    loop l in here {
+        let q=narrow_place(LifetimeWord(locals[l].alias))
+        if q.root =? 0 {narrow_drop(l LifetimeWord(nodes[t].pos)); continue}
+        if p.root =? q.root and p.id =? q.id {
+            if not (p.named or q.named) or p.base =? q.base {continue}
+            # (the whole place, given a value of the kind it is known to hold)
+            if value >? 0 and p.full =? q.full and not p.full.contains(0) and narrow_store_keeps(l value prune(ntype(value))) {continue}
+            narrow_drop(l LifetimeWord(nodes[t].pos))
+            continue
+        }
+        let lent=if p.root =? 1 {p} else {q}
+        let global=if p.root =? 1 {q} else {p}
+        if global.root not=? 2 or lent.root not=? 1 or LifetimeWord(locals[lent.id].flags) & LF_MUTPARAM =? 0 {continue}
+        if narrow_type_holds(narrow_root_type(global) narrow_root_type(lent)) {narrow_drop(l LifetimeWord(nodes[t].pos))}
+    }
+}
+# Assignment s has been checked; an unpacking writes each of its places.
+narrow_after_assign=(s:int64):>void=>$unsafe {
+    if cx <? 0 or nodes.ptr[s].kind not=? 'assign' {return}
+    let lhs=LifetimeWord(nodes.ptr[s].a)
+    if nodes.ptr[lhs].kind not=? 'tuple' and not narrow_watched() {return}
+    if nodes.ptr[lhs].kind =? 'tuple' {
+        loop c in kids(lhs) {
+            if nodes.ptr[c].kind =? 'hole' {continue}
+            if path_narrows >? 0 and path_rooted(c) {path_forget(path_key(c))}
+            narrow_after_write(c)
+        }
+        return
+    }
+    let value=LifetimeWord(nodes.ptr[s].b)
+    # (the value as written: a conversion to the variable's union, or the union made of it)
+    loop value >? 0 {
+        if nodes.ptr[value].kind =? 'conv' {value=LifetimeWord(nodes.ptr[value].a)}
+        else if nodes.ptr[value].kind =? 'call' and nodes.ptr[value].aux =? int32(3) and nkids(value) =? 1 {value=LifetimeWord(kid(value 0))}
+        else {break}
+    }
+    if node_op(nodes.ptr[s].op_ext) not=? int32(47) or value <=? 0 or nodes.ptr[value].type <=? 0 {value=0}
+    narrow_after_write(lhs value)
+}
+
+# ---- what a call may write
+narrow_written_name=(n:LifetimeWord @w:NarrowWrites):>void=>$unsafe {
+    let e=n
+    loop e >? 0 and (nodes.ptr[e].kind =? 'field' or nodes.ptr[e].kind =? 'index' or nodes.ptr[e].kind =? 'addr' or nodes.ptr[e].kind =? 'conv' or nodes.ptr[e].kind =? 'narrow' or nodes.ptr[e].kind =? 'unwrap') {e=LifetimeWord(nodes.ptr[e].a)}
+    if e <=? 0 {return}
+    if nodes.ptr[e].kind =? 'tuple' {
+        loop c in kids(e) {narrow_written_name(c @w)}
+        return
+    }
+    if nodes.ptr[e].kind =? 'ident' {w.names[int64(nodes.ptr[e].name)]=true}
+}
+# The functions of that name, in any module; false when the name is no function's or type's.
+narrow_reach_named=(name:LifetimeWord @w:NarrowWrites):>bool=>$unsafe {
+    let known=false
+    if name >? 0 and name <? name_first.length {
+        let e=LifetimeWord(name_first.ptr[name])
+        loop e not=? 0 {
+            let s=LifetimeWord(name_sym.ptr[e - 1])
+            e=LifetimeWord(name_next.ptr[e - 1])
+            if s =? 0 or syms.ptr[s].kind =? 'local' or syms.ptr[s].kind =? 'global' {continue}
+            known=true
+            loop s not=? 0 {
+                if syms.ptr[s].kind =? 'fns' {narrow_reach(LifetimeWord(syms.ptr[s].decl) @w)}
+                s=LifetimeWord(syms.ptr[s].next)
+            }
+        }
+    }
+    if known {return true}
+    let s=lookup(name)
+    s not=? 0 and syms[s].kind not=? 'local' and syms[s].kind not=? 'global'
+}
+narrow_reach=(d:LifetimeWord @w:NarrowWrites):>void=>$unsafe {
+    if w.all or d <=? 0 or w.seen.has(d) {return}
+    w.seen[d]=true
+    if pos_in_lib(nodes.ptr[d].pos) {return}
+    narrow_scan_writes(LifetimeWord(nodes.ptr[d].b) @w)
+}
+# The names body n may write, and those the functions it calls or names may. O(nodes reached).
+narrow_scan_writes=(body:LifetimeWord @w:NarrowWrites):>void=>$unsafe {
+    let work:array<int64>=[body]
+    loop work.length >? 0 and not w.all {
+        let n=work.pop()
+        if n <=? 0 or n >=? nodes.length {continue}
+        w.left -= 1
+        if w.left <? 0 {w.all=true; return}
+        let k=nodes.ptr[n].kind
+        if (k =? 'ident' or k =? 'field' or k =? 'index') and (has_flag(n NF_AT) or has_flag(n NF_MUT)) {narrow_written_name(n @w)}
+        if k =? 'ident' {
+            narrow_reach_named(LifetimeWord(nodes.ptr[n].name) @w);
+            continue
+        }
+        if k =? 'int_lit' or k =? 'float_lit' or k =? 'bool_lit' or k =? 'none_lit' or k =? 'null_lit' or k =? 'dotname' or k =? 'hole' or k =? 'tname' or k =? 'break_' or k =? 'continue_' {continue}
+        if k =? 'fnref' {
+            if nodes.ptr[n].sym >? 0 and LifetimeWord(nodes.ptr[n].sym) <? fns.length {narrow_reach(LifetimeWord(fns.ptr[LifetimeWord(nodes.ptr[n].sym)].decl) @w)}
+            continue
+        }
+        if k =? 'vardecl' and nodes.ptr[n].b >? 0 and nodes.ptr[LifetimeWord(nodes.ptr[n].b)].kind =? 'lambda' {w.own[int64(nodes.ptr[n].name)]=true}
+        if k =? 'assign' {
+            narrow_written_name(LifetimeWord(nodes.ptr[n].a) @w)
+            if nodes.ptr[LifetimeWord(nodes.ptr[n].a)].kind =? 'ident' and nodes.ptr[LifetimeWord(nodes.ptr[n].b)].kind =? 'lambda' {w.own[int64(nodes.ptr[LifetimeWord(nodes.ptr[n].a)].name)]=true}
+        }
+        if k =? 'call' {
+            let a=LifetimeWord(nodes.ptr[n].a)
+            let direct=LifetimeWord(nodes.ptr[n].sym) >? 0 and nodes.ptr[n].aux =? int32(0) and LifetimeWord(nodes.ptr[n].sym) <? fns.length and nodes.ptr[n].type >? 0
+            let ak:NK=if a >? 0 {nodes.ptr[a].kind} else {'hole'}
+            if direct {narrow_reach(LifetimeWord(fns.ptr[LifetimeWord(nodes.ptr[n].sym)].decl) @w)}
+            else if ak =? 'ident' {
+                let name=int64(nodes.ptr[a].name)
+                if not narrow_reach_named(name @w) and not w.own.has(name) {w.all=true}
+            } else if ak =? 'field' {
+                narrow_written_name(LifetimeWord(nodes.ptr[a].a) @w)
+                let name=int64(nodes.ptr[a].name)
+                if not narrow_reach_named(name @w) {w.all=true}
+                work.push(LifetimeWord(nodes.ptr[a].a))
+            } else if ak =? 'index' or ak =? 'call' {w.all=true}
+            else if a >? 0 {work.push(a)}
+        } else {
+            work.push(LifetimeWord(nodes.ptr[n].a))
+            work.push(LifetimeWord(nodes.ptr[n].b))
+            if k not=? 'for_' {work.push(LifetimeWord(nodes.ptr[n].c))}
+        }
+        loop c in kids(n) {work.push(c)}
+    }
+}
+# What call n, checked, may write beyond the places it is given. O(functions reached).
+narrow_call_writes=(n:LifetimeWord):>NarrowWrites=>$unsafe {
+    let w=NarrowWrites()
+    let aux=nodes.ptr[n].aux
+    let f=LifetimeWord(nodes.ptr[n].sym)
+    if aux =? int32(0) and f >? 0 and f <? fns.length {narrow_reach(LifetimeWord(fns.ptr[f].decl) @w)}
+    else if aux =? int32(1) {
+        let a=LifetimeWord(nodes.ptr[n].a)
+        if a >? 0 and nodes.ptr[a].kind =? 'fnref' and nodes.ptr[a].sym >? 0 {narrow_reach(LifetimeWord(fns.ptr[LifetimeWord(nodes.ptr[a].sym)].decl) @w)}
+        else {w.all=true}
+    }
+    loop c in kids(n) {
+        let e=LifetimeWord(c)
+        loop e >? 0 and (nodes.ptr[e].kind =? 'conv' or nodes.ptr[e].kind =? 'namedarg') {e=LifetimeWord(nodes.ptr[e].a)}
+        if e <=? 0 or nodes.ptr[e].type <=? 0 {continue}
+        if types.ptr[prune(LifetimeWord(nodes.ptr[e].type))].kind =? 'generator' {w.all=true; continue}
+        if not is_fn_type(LifetimeWord(nodes.ptr[e].type)) {continue}
+        if nodes.ptr[e].kind =? 'lambda' {narrow_scan_writes(LifetimeWord(nodes.ptr[e].b) @w)}
+        else if nodes.ptr[e].kind =? 'fnref' and nodes.ptr[e].sym >? 0 {narrow_reach(LifetimeWord(fns.ptr[LifetimeWord(nodes.ptr[e].sym)].decl) @w)}
+        else {w.all=true}
+    }
+    w
+}
+# A library function given no function or generator runs nothing of the program's. O(arguments).
+narrow_library_call=(n:LifetimeWord):>bool=>$unsafe {
+    let f=LifetimeWord(nodes.ptr[n].sym)
+    if nodes.ptr[n].aux not=? int32(0) or f <=? 0 or f >=? fns.length {return false}
+    let d=LifetimeWord(fns.ptr[f].decl)
+    if d >? 0 and not pos_in_lib(nodes.ptr[d].pos) {return false}
+    loop c in kids(n) {
+        let t=prune(LifetimeWord(nodes.ptr[c].type))
+        if is_fn_type(t) or types.ptr[t].kind =? 'generator' {return false}
+    }
+    true
+}
+# Call n has been checked: the narrowings of what it may have written are dropped.
+narrow_after_call=(n:int64):>void=>$unsafe {
+    if cx <? 0 {return}
+    let k=nodes.ptr[n].kind
+    if k not=? 'call' or nodes.ptr[n].aux =? int32(2) or nodes.ptr[n].aux =? int32(3) or not files.ptr[pos_file(nodes.ptr[n].pos)].is_dewy or pos_in_lib(nodes.ptr[n].pos) {return}
+    if narrow_library_call(n) {return}
+    let pos=LifetimeWord(nodes.ptr[n].pos)
+    let w=NarrowWrites()
+    let read=false
+    loop l in narrowed_here() {
+        let p=narrow_place(LifetimeWord(locals[l].alias))
+        if not narrow_open(p) {continue}
+        if not read {
+            w=narrow_call_writes(n)
+            read=true
+        }
+        if w.all or p.root =? 0 {narrow_drop(l pos); continue}
+        if w.names.length =? 0 {return}
+        if p.root =? 2 {
+            if w.names.has(int64(globals[p.id].name)) {narrow_drop(l pos)}
+            continue
+        }
+        if LifetimeWord(locals[p.id].flags) & LF_MUTPARAM =? 0 {continue}
+        loop g in [1..globals.length) {
+            if w.names.has(int64(globals[g].name)) and narrow_type_holds(LifetimeWord(globals[g].type) LifetimeWord(locals[p.id].type)) {narrow_drop(l pos); break}
+        }
+    }
+}
+
+# The rest of a condition, checked, has run since its first part was tested (`best isnt? none
+# and step()`): what its calls and writes may change is dropped. O(the expression).
+narrow_ran=(n:int64):>void=>$unsafe {
+    if n <=? 0 or not narrow_in_function() {return}
+    let k=nodes.ptr[n].kind
+    if k =? 'ident' or k =? 'int_lit' or k =? 'float_lit' or k =? 'bool_lit' or k =? 'none_lit' or k =? 'null_lit' or k =? 'dotname' or k =? 'hole' or k =? 'lambda' or k =? 'fnref' or k =? 'tname' {return}
+    narrow_ran(int64(nodes.ptr[n].a))
+    if k not=? 'istype' {narrow_ran(int64(nodes.ptr[n].b))}
+    if k not=? 'for_' {narrow_ran(int64(nodes.ptr[n].c))}
+    loop c in kids(n) {narrow_ran(c)}
+    if k =? 'call' {
+        let mask=checked_call_mutmask(n)
+        loop i in [0..min(nkids(n) 62)) {
+            if mask & (1 << i) not=? 0 {narrow_replaced(kid(n i))}
+        }
+        narrow_after_call(n)
+    } else if k =? 'assign' {narrow_replaced(LifetimeWord(nodes.ptr[n].a))}
+}
+# Every narrowing of the variable place t is in, whatever its name there, is dropped; but the
+# value a narrowed name stands for, lent (`end.send(x)`), keeps its kind.
+narrow_replaced=(t:LifetimeWord):>void=>{
+    let p=narrow_place(t)
+    let value=nodes[t].kind =? 'ident' and nodes[t].aux =? int32(1) and narrow_local_alias(LifetimeWord(nodes[t].sym))
+    loop l in narrowed_here() {
+        let q=narrow_place(LifetimeWord(locals[l].alias))
+        if value and q.full =? p.full {continue}
+        if q.root =? 0 or p.root =? q.root and p.id =? q.id {narrow_drop(l LifetimeWord(nodes[t].pos))}
+    }
+    narrow_after_write(t)
+}
+
+# ---- what a body does with a narrowed place, as written: its names are not yet looked up
+# How node n matches place p: 2 p itself, 1 a part of it, 3 what it is part of, 0 neither.
+narrow_matches=(n:LifetimeWord p:NarrowPlace):>int64=>$unsafe {
+    let names:array<int64>=[]
+    let e=n
+    loop e >? 0 and nodes.ptr[e].kind =? 'field' {
+        names.push(int64(nodes.ptr[e].name))
+        e=LifetimeWord(nodes.ptr[e].a)
+    }
+    if e <=? 0 or nodes.ptr[e].kind not=? 'ident' {return 0}
+    names.push(int64(nodes.ptr[e].name))
+    names=names.reversed
+    let wanted=[p.src p.path...]
+    # (a method's own field, written bare)
+    if p.path.length >? 0 and names[0] not=? p.src {wanted=p.path}
+    loop i in [0..min(names.length wanted.length)) {
+        if names[i] not=? wanted[i] {return 0}
+    }
+    if names.length =? wanted.length {2} else if names.length <? wanted.length {3} else {1}
+}
+narrow_use_read=(@u:NarrowUse):>void=>{
+    u.reads=true
+    if u.first =? 0 {u.first=1}
+}
+# In the order it runs; maybe: within a branch, a nested loop or a function, which may not run.
+narrow_use=(n:LifetimeWord p:NarrowPlace maybe:bool @u:NarrowUse):>void=>$unsafe {
+    if n <=? 0 or n >=? nodes.length {return}
+    let k=nodes.ptr[n].kind
+    if k =? 'ident' or k =? 'field' {
+        let m=narrow_matches(n p)
+        if m >? 0 {
+            # (lent, or the record a narrowed field is in, which a call or method may change)
+            # (but the value a checked narrowed name stands for keeps its kind, `end.send(x)`)
+            let value=k =? 'ident' and nodes.ptr[n].aux =? int32(1) and nodes.ptr[n].sym >? 0 and narrow_local_alias(LifetimeWord(nodes.ptr[n].sym))
+            if not value and (has_flag(n NF_AT) or has_flag(n NF_MUT)) {u.writes=true; u.replaces=true}
+            if m =? 3 {u.replaces=true}
+            narrow_use_read(@u)
+            return
+        }
+        if k =? 'ident' {return}
+        let e=n
+        loop e >? 0 and nodes.ptr[e].kind =? 'field' {e=LifetimeWord(nodes.ptr[e].a)}
+        if e >? 0 and nodes.ptr[e].kind not=? 'ident' {narrow_use(e p maybe @u)}
+        return
+    }
+    if k =? 'int_lit' or k =? 'float_lit' or k =? 'bool_lit' or k =? 'none_lit' or k =? 'dotname' or k =? 'hole' or k =? 'tname' or k =? 'break_' or k =? 'continue_' {return}
+    let a=LifetimeWord(nodes.ptr[n].a)
+    let b=LifetimeWord(nodes.ptr[n].b)
+    # (what a checked narrowed name reads or, `n += 1`, writes: a value of its kind)
+    if (k =? 'narrow' or k =? 'unwrap') and narrow_matches(a p) >? 0 {
+        narrow_use_read(@u)
+        return
+    }
+    if k =? 'istype' or k =? 'match_' or k =? 'binary' and (node_op(nodes.ptr[n].op_ext) =? int32(69) or node_op(nodes.ptr[n].op_ext) =? int32(70)) and b >? 0 and nodes.ptr[b].kind =? 'none_lit' {
+        if a >? 0 and narrow_matches(a p) =? 2 {if u.first =? 0 {u.first=2}}
+        else {narrow_use(a p maybe @u)}
+        if k =? 'match_' {loop c in kids(n) {narrow_use(c p true @u)}}
+        return
+    }
+    if k =? 'assign' {
+        narrow_use(b p maybe @u)
+        # (`n += 1`, or as a checked one may stand, `n = n + 1`)
+        let updates=node_op(nodes.ptr[n].op_ext) not=? int32(47)
+        let v=b
+        loop v >? 0 and nodes.ptr[v].kind =? 'conv' {v=LifetimeWord(nodes.ptr[v].a)}
+        if v >? 0 and nodes.ptr[v].kind =? 'binary' {
+            let left=LifetimeWord(nodes.ptr[v].a)
+            loop left >? 0 and (nodes.ptr[left].kind =? 'conv' or nodes.ptr[left].kind =? 'narrow' or nodes.ptr[left].kind =? 'unwrap') {left=LifetimeWord(nodes.ptr[left].a)}
+            if left >? 0 and narrow_matches(left p) =? 2 {updates=true}
+        }
+        narrow_use_target(a p maybe or updates updates @u)
+        return
+    }
+    if k =? 'lambda' {
+        narrow_use(b p true @u)
+        return
+    }
+    if k =? 'call' {u.calls=true}
+    let branch=k =? 'if_' or k =? 'iflet' or k =? 'while_' or k =? 'for_' or k =? 'and_' or k =? 'or_' or k =? 'coalesce' or k =? 'lazy_' or k =? 'arm'
+    narrow_use(a p maybe or k =? 'arm' @u)
+    narrow_use(b p maybe or branch @u)
+    if k not=? 'for_' {narrow_use(LifetimeWord(nodes.ptr[n].c) p maybe or branch @u)}
+    loop c in kids(n) {narrow_use(c p maybe or branch @u)}
+}
+narrow_use_target=(t:LifetimeWord p:NarrowPlace maybe:bool reads:bool @u:NarrowUse):>void=>$unsafe {
+    if t <=? 0 {return}
+    let k=nodes.ptr[t].kind
+    if k =? 'tuple' {
+        loop c in kids(t) {narrow_use_target(c p maybe reads @u)}
+        return
+    }
+    let m=if k =? 'ident' or k =? 'field' {narrow_matches(t p)} else {0}
+    if m =? 0 {
+        if k not=? 'ident' {narrow_use(t p maybe @u)}
+        return
+    }
+    u.writes=true
+    if not reads {u.replaces=true}
+    if reads {narrow_use_read(@u)}
+    else if u.first =? 0 {u.first=if maybe {4} else {3}}
+}
+
+# ---- loops
+# A loop is about to check cond (0: none) and body. A narrowing its first use tests again or
+# replaces, or that it never reads, does not reach its passes; any other it reads is held,
+# and must still be in force wherever a pass ends (narrow_loop_holds).
+narrow_loop_start=(cond:int64 body:int64):>void=>{
+    nl_held=[]
+    nl_held_body=body
+    if not narrow_in_function() or body <=? 0 or pos_in_lib(nodes[body].pos) or not files[pos_file(nodes[body].pos)].is_dewy {return}
+    loop l in narrowed_here() {
+        let p=narrow_place(LifetimeWord(locals[l].alias))
+        if p.src =? 0 {continue}
+        let u=NarrowUse()
+        narrow_use(cond p false @u)
+        narrow_use(body p false @u)
+        let changes=u.writes or u.calls and narrow_open(p)
+        if changes and (u.first =? 2 or u.first =? 3 or not u.reads) {narrow_drop(l LifetimeWord(nodes[body].pos))}
+        else if u.reads {nl_held.push(l)}
+    }
+}
+narrow_loop_enter=(body:int64):>bool=>{
+    if not narrow_in_function() {return false}
+    if nl_held_body not=? body {narrow_loop_start(0 body)}
+    nl_loops.push(NarrowLoop[context=cx depth=int64(ctxs[cx].loop_depth) pos=nodes[body].pos mark=narrow_changes.length held=nl_held])
+    nl_held=[]
+    nl_held_body=0
+    true
+}
+narrow_loop_place_text=(p:NarrowPlace):>string=>{
+    # (a method's own field as it writes it)
+    let own=p.path.length >? 0 and starts_with(name_of(p.src) "$")
+    let text=if own {""} else {name_of(p.src)}
+    loop name in p.path {text=if text =? "" {name_of(name)} else {"{text}.{name_of(name)}"}}
+    text
+}
+# Each narrowing the loop was entered with, and reads, is in force where this pass ends (or
+# another of the same type is).
+narrow_loop_holds=(frame:NarrowLoop):>void=>{
+    loop l in frame.held {
+        if LifetimeWord(locals[l].flags) & LF_UNNARROWED =? 0 {continue}
+        let sy=lookup(LifetimeWord(locals[l].name))
+        if sy not=? 0 and syms[sy].kind =? 'local' {
+            let now=LifetimeWord(syms[sy].ref)
+            if now not=? l and LifetimeWord(locals[now].flags) & LF_UNNARROWED =? 0 and type_eq(prune(LifetimeWord(locals[now].type)) prune(LifetimeWord(locals[l].type))) {continue}
+        }
+        let text=narrow_loop_place_text(narrow_place(LifetimeWord(locals[l].alias)))
+        fatal(frame.pos "`{text}` is {dt(LifetimeWord(locals[l].type))} when this loop starts, but a pass may change that and the next one reads it: test it inside the loop, before its first use")
+    }
+}
+narrow_loop_leave=(body:int64):>void=>{
+    if nl_loops.length =? 0 {return}
+    let frame=nl_loops.pop()
+    if not stmt_terminates(body) {narrow_loop_holds(frame)}
+    loop l in frame.broke {narrow_invalidate(l)}
+}
+# A `break` or `continue` whose loop is depth deep: what is changed on the way to a `break` is
+# changed after that loop, and a `continue` ends a pass. False: no such loop is followed here.
+narrow_loop_jump=(breaks:bool depth:int64):>bool=>{
+    let i=nl_loops.length
+    loop i >? 0 {
+        i -= 1
+        if nl_loops[i].context not=? cx or nl_loops[i].depth not=? depth {continue}
+        if not breaks {
+            narrow_loop_holds(nl_loops[i])
+            return true
+        }
+        let broke=nl_loops[i].broke
+        loop j in [min(nl_loops[i].mark narrow_changes.length)..narrow_changes.length) {
+            if not broke.contains(narrow_changes[j]) {broke.push(narrow_changes[j])}
+        }
+        nl_loops[i].broke=broke
+        return true
+    }
+    false
+}
+# A generator's body may run here, whatever it shares or writes.
+narrow_after_generator=(pos:int64):>void=>{
+    loop l in narrowed_here() {
+        if narrow_open(narrow_place(LifetimeWord(locals[l].alias))) {narrow_drop(l pos)}
+    }
+}
+# ---- `defer`: its body runs after the statements that follow it, so it reads only the
+# narrowings nothing in the function changes; and what it changes is changed from here on.
+narrow_defer_begin=():>int64=>$unsafe {
+    let mark=narrow_changes.length
+    if cx <? 0 {return mark}
+    let d=LifetimeWord(fns[LifetimeWord(ctxs[cx].inst)].decl)
+    loop l in narrowed_here() {
+        let p=narrow_place(LifetimeWord(locals[l].alias))
+        let u=NarrowUse(writes=d <=? 0)
+        if d >? 0 {narrow_use(LifetimeWord(nodes.ptr[d].b) p true @u)}
+        if u.writes or narrow_open(p) {narrow_invalidate(l)}
+    }
+    mark
+}
+narrow_defer_end=(mark:int64 body:int64):>void=>{
+    narrow_restore(mark);
+    loop l in narrowed_here() {
+        let p=narrow_place(LifetimeWord(locals[l].alias))
+        let u=NarrowUse()
+        narrow_use(body p true @u)
+        if u.writes or u.calls and narrow_open(p) {narrow_drop(l LifetimeWord(nodes[body].pos))}
+    }
+}

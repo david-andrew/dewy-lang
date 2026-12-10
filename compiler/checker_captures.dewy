@@ -1,4 +1,5 @@
 $runtime_checks
+from p"narrowing_lifetimes.dewy" import (narrow_kind_kept narrow_place narrow_shared)
 from p"checker_narrow_writes.dewy" import (narrow_store_register narrowed_var)
 from p"checker_source_positions.dewy" import (dewy_at)
 from p"checker_scope_symbols.dewy" import (new_local)
@@ -65,6 +66,7 @@ capture_in=(c:CaptureWord l:CaptureWord):>CaptureWord=>{
         # cannot outlive the method, dewy_methods.jo)
         flags |= LF_OWNERBORROW
         locals[outer].flags |= int32<overflow='wrap'>(LF_ADDR | LF_CAPTURED)
+        narrow_shared(int64(outer))
     } else {
         let r=outer
         loop CaptureWord(locals[r].flags) & LF_CAPTURE not=? 0 and CaptureWord(locals[r].flags) & LF_VALUECAP =? 0 and local_outer(int64(r)) >? 0 {r=CaptureWord(local_outer(int64(r)))}
@@ -73,6 +75,7 @@ capture_in=(c:CaptureWord l:CaptureWord):>CaptureWord=>{
             task_copy_shared(r nodes[d].pos)
             check_shareable(r nodes[d].pos)
             locals[r].flags=locals[r].flags | int32<overflow='wrap'>(LF_SHARED)
+            narrow_shared(int64(r))
             int_domain_share(r)
         }
         capture_root(r)
@@ -116,6 +119,16 @@ check_shareable=(r:CaptureWord pos:CaptureWord):>void=>{
         fatal(pos "'{nm}' cannot be shared with a closure: only a `let` local or a by-value parameter can be (copy it first: `let v = {nm}`)")
     }
     fatal(pos "'{nm}' is captured by a closure and modified: only variables declared with `=` can be shared like that (copy it first: `let v = {nm}`)")
+}
+
+# The variable a narrowed name l stands for, where the Dewy closure being checked shares it; else 0.
+narrow_shared_root=(l:CaptureWord):>int64=>{
+    let d=CaptureWord(fns[CaptureWord(ctxs[cx].inst)].decl)
+    if d =? 0 or not files[pos_file(nodes[d].pos)].is_dewy or value_capture(CaptureWord(ctxs[cx].inst) CaptureWord(locals[l].name)) {return 0}
+    let u=narrowed_var(l)
+    loop u not=? 0 and narrowed_var(u) not=? 0 {u=narrowed_var(u)}
+    if u =? 0 or narrow_kind_kept(narrow_place(mk_ident_local(u nodes[d].pos))) {return 0}
+    u
 }
 
 # a closure using a narrowed name of the function around it: it captures the variable itself

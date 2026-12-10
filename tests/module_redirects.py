@@ -2,7 +2,7 @@
 
 
 class Redirects:
-    """Record the ordered str.replace operations used by the service-home tables."""
+    """Record the ordered str.replace operations, and any whole-text ones, used by the service-home tables."""
 
     def __init__(self):
         self.rules = []
@@ -11,9 +11,13 @@ class Redirects:
         self.rules.append((old, new))
         return self
 
+    def rewrite(self, change):
+        self.rules.append((change, None))
+        return self
+
     def __call__(self, text):
         for old, new in self.rules:
-            text = text.replace(old, new)
+            text = old(text) if callable(old) else text.replace(old, new)
         return text
 
 

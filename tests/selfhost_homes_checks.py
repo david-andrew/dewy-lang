@@ -1,4 +1,5 @@
 """Where a moved checking leaf's functions live in an isolated build that lacks the leaf: the module it left."""
+import re
 from functools import lru_cache
 
 # (each moved checking leaf stands, in an isolated driver, for the module it left: that module's table
@@ -98,7 +99,42 @@ def _doubled(text, names):
     return any('\n' + name + ' = ' in text for name in names)
 
 
+# (how long a narrowing lasts is no part of what an isolated checking leaf records: there, nothing ends one)
+LIFETIMES = {
+    'narrow_after_assign': '(s:int64):>void=>{}',
+    'narrow_after_call': '(n:int64):>void=>{}',
+    'narrow_after_generator': '(pos:int64):>void=>{}',
+    'narrow_after_write': '(t:int64 value:int64=0):>void=>{}',
+    'narrow_any': None,
+    'narrow_defer_begin': '():>int64=>0',
+    'narrow_defer_end': '(mark:int64 body:int64):>void=>{}',
+    'narrow_in_function': '():>bool=>false',
+    'narrow_kind_kept': '(p:int64):>bool=>true',
+    'narrow_loop_enter': '(body:int64):>bool=>false',
+    'narrow_loop_jump': '(breaks:bool depth:int64):>bool=>false',
+    'narrow_loop_leave': '(body:int64):>void=>{}',
+    'narrow_loop_start': '(cond:int64 body:int64):>void=>{}',
+    'narrow_lost_text': '(n:int64):>string=>""',
+    'narrow_made': '(l:int64):>void=>{}',
+    'narrow_ran': '(n:int64):>void=>{}',
+    'narrow_shared': '(r:int64):>void=>{}',
+    'narrow_watched': '():>bool=>false',
+    'narrow_place': '(n:int64):>int64=>0',
+}
+
+
+def lifetime_stubs(text):
+    """An isolated leaf's import of narrowing_lifetimes, as functions of its own that change nothing."""
+    found = re.search(r'(?m)^from p"narrowing_lifetimes\.dewy" import \(([^)]*)\)\n', text)
+    if not found:
+        return text
+    stubs = ''.join((f'{name}={LIFETIMES[name]}\n' if LIFETIMES[name] else f'let {name}:bool=false\n') for name in found[1].split())
+    return text.replace(found[0], '') + '\n' + stubs
+
+
 def checker_homes(text, modules):
+    if 'narrowing_lifetimes.dewy' not in modules:
+        text = text.rewrite(lifetime_stubs) if hasattr(text, 'rewrite') else lifetime_stubs(text)
     if 'fixed_index.jo' in modules and 'fixed_index.dewy' not in modules:
         text = text.replace('fixed_index.dewy', 'fixed_index.jo')
     if 'main.jo' not in modules:

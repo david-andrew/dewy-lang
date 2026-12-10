@@ -1,4 +1,5 @@
 $runtime_checks
+from p"narrowing_lifetimes.dewy" import (narrow_loop_enter narrow_loop_leave)
 from p"one_off_errors.dewy" import (open_error_admit_type open_error_results open_error_returns open_error_start open_error_finish)
 from p"coerce_expression.dewy" import (coerce)
 from p"storage_place_checks.dewy" import (check_place)
@@ -22,7 +23,7 @@ from p"refine_rare.dewy" import (ref_holder_arm)
 from p"expr.jo" import (CV)
 from p"@lib/core/rt.jo" import (__str_slice)
 from p"@lib/core/str.jo" import (starts_with)
-from p"ast.jo" import (NF_AT NF_INCLUSIVE NF_STEP NF_CHECKED NF_FLOW_RETURNS NF_INBOUNDS NF_MUT NF_STMT add_flag clone dewy_live_sources has_flag kid kids mk nkids nodes set_list)
+from p"ast.jo" import (NF_AT NF_INCLUSIVE NF_STEP NF_CHECKED NF_FLOW_RETURNS NF_INBOUNDS NF_MUT NF_STMT NF_UNSCOPED add_flag clear_flag clone dewy_live_sources has_flag kid kids mk nkids nodes set_list)
 from p"check.jo" import (FK_INIT LF_ADDR LF_BYREF LF_CAPTURE LF_CAPTURED LF_DECL LF_ELEMALIAS LF_MUTPARAM LF_QUIET LF_READ LF_SHARED LF_SOAELEM SINK_NONE or_throw_returns ctxs cx dewy_target_dropped expectation_ifs fns locals map_loop_values modules lib_dir sink_body_mode sink_fn sinks)
 from p"checker_decl_slots.dewy" import (collide_local)
 from p"checker_iterator_rewrites.dewy" import (dewy_cursor_loop dewy_iterator_loop dewy_sequence_loop)
@@ -250,8 +251,7 @@ for_map_value_ref=(vl:int64):>void=>{
     map_loop_values[vl]=true
 }
 for_body=(b:int64):>void=>{
-    check_block(b 0 false);
-    return
+    loop_body(b)
 }
 for_error=(n:int64 t0:int64 code:int64):>void=>$unsafe {
     let t=t0
@@ -693,9 +693,18 @@ stmt_error=(s:int64 code:int64):>void=>$unsafe {
     spawn_value_error(nodes.ptr[StmtHookWord(nodes.ptr[s].b)].pos)
 }
 # Loop statements run in checker_loops.dewy; these are its services.
+# (the body's names stay in scope to its end, where its narrowings are looked up: the loop's
+# own scope ends just after)
 loop_body=(b:int64):>void=>{
+    if not narrow_loop_enter(b) {
+        check_block(b 0 false);
+        return
+    }
+    let scoped=not has_flag(b NF_UNSCOPED)
+    if scoped {add_flag(b NF_UNSCOPED)}
     check_block(b 0 false);
-    return
+    if scoped {clear_flag(b NF_UNSCOPED)}
+    narrow_loop_leave(b)
 }
 loop_error=(n:int64 t:int64 code:int64):>void=>$unsafe {
     let pos=nodes.ptr[n].pos

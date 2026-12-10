@@ -516,14 +516,17 @@ assign_write=(s:int64 rt:int64 lt:int64 code:int64):>int64=>$unsafe {
         let rooted=path_rooted(lhs)
         let key=""
         if rooted or is_union(lt) or tkind(lt) =? 'opt' {key=path_key(lhs)}
-        if rooted {path_forget(key rt)}
+        # (`x.f = i`, x.f an int64?: an int64 now, as a variable's would be)
+        let held=rt
+        if tkind(lt) =? 'opt' and tkind(prune(AssignHookWord(types.ptr[prune(lt)].elem))) =? 'int_' and tkind(prune(rt)) =? 'int_' and can_coerce(last_checked rt AssignHookWord(types.ptr[prune(lt)].elem)) {held=AssignHookWord(types.ptr[prune(lt)].elem)}
+        if rooted {path_forget(key held)}
         # x.f = 5 where x.f is int | str: x.f is an int from here on
         if is_union(lt) and union_index(lt rt) >=? 0 and (key as array<uint8>).length >? 0 {
             path_narrows += 1
             narrow_expr(copy_path(lhs) [rt] nodes.ptr[s].pos path_name(key))
         }
         # x.f = Enemy() where x.f is an Enemy?: it holds one from here on
-        else if tkind(lt) =? 'opt' and (key as array<uint8>).length >? 0 and type_eq(AssignHookWord(types.ptr[prune(lt)].elem) rt) {narrow_path(lhs (-2) true)}
+        else if tkind(lt) =? 'opt' and (key as array<uint8>).length >? 0 and type_eq(AssignHookWord(types.ptr[prune(lt)].elem) held) {narrow_path(lhs (-2) true)}
         return 0
     }
     if code =? 6 {

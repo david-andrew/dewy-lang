@@ -20,7 +20,7 @@ from p"ast.jo" import (NF_CHECKED add_flag clone kid kids mk nkids nkids2 nodes)
 from p"check.jo" import (assign_root ctxs cx fns globals locals syms)
 from p"effect_contracts.dewy" import (callable_base)
 from p"checker_type_names.dewy" import (jo_type_spelling)
-from p"checker_captures.dewy" import (capture_local capture_narrowed)
+from p"checker_captures.dewy" import (capture_local capture_narrowed narrow_shared_root)
 from p"checks_thin.dewy" import (jd resolve_alias unused_value_expr_text)
 from p"checks_const_views.dewy" import (const_view_use)
 from p"checker_expr.dewy" import (check_expr)
@@ -201,8 +201,11 @@ ident_ide_ref=(n:int64 s:int64):>void=>{
     return
 }
 ident_capture=(l0:int64 narrowed:bool pos:int64):>int64=>{
-    if narrowed {return capture_narrowed(l0 pos)}
-    capture_local(l0)
+    if not narrowed {return capture_local(l0)}
+    # (`$capture @best`: shared, it may hold anything by the time the closure runs)
+    let shared=narrow_shared_root(l0)
+    if shared not=? 0 {return capture_local(shared)}
+    capture_narrowed(l0 pos)
 }
 ident_const_view=(l0:int64 pos:int64):>void=>{
     const_view_use(l0 pos)

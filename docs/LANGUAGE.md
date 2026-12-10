@@ -3588,6 +3588,9 @@ field or argument type collects written rows too: with
 fills a shaped field. Where the shape names its extents with words, the rows
 give them, and their lengths must be known equal, as for `[xs ; ys]`.
 
+`[]` assigned where a matrix is held is the matrix with no rows and no columns,
+of shape `[0 0]`, and prints as `[]`.
+
 An exact allocation count such as `size*size` in `fill(0 size*size)` may
 exceed a machine word. If it exceeds `int64.max`, the constructor reports
 out of memory. A successful allocation carries the length fact into
@@ -6502,6 +6505,12 @@ refinements still valid on its continuing path. Replacing a parent value
 invalidates refinements of its fields, including across block boundaries.
 An arm that returns does not invalidate refinements on paths that continue;
 writes on `break` and `continue` paths remain in effect at their destinations.
+A type found by a test lasts until something may change it, named or not: a call
+that writes the global, or that a closure sharing the variable may be reached
+from, a write through another name of the same place, a generator reading on, or
+a `defer` body, which runs later. After that, the name has its declared type
+again, and is tested again or read from a copy (`let found = best`). A loop that
+starts with a type found and may leave another for its next pass tests it inside.
 Assigning a known member to an optional or union field establishes that member's
 type for subsequent accesses. A literal builds the one union member it fits: a
 record literal the record whose fields it names (`return [name="ada"]` for
