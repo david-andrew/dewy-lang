@@ -1173,6 +1173,25 @@ fact_loop_renamed=(@a:FactState @b:FactState):>bool=>$unsafe {
     }
     true
 }
+# Whether what header a says of scalar x beyond its range (an optional's member, what `x % 7`
+# gave), the next header says of y. O(projections of x).
+fact_loop_kept=(@a:FactState @b:FactState x:LoopWord y:LoopWord @steps:LoopWord depth:LoopWord=0):>bool=>$unsafe {
+    let pi=fact_projection_first_ref(@a x)
+    if pi <? 0 {return true}
+    if depth >=? 32 {return false}
+    loop pi >=? 0 {
+        if steps <=? 0 {return false}
+        steps -= 1
+        let p=a.projections.ptr[pi]
+        pi=fact_projection_after_ref(@a pi)
+        let qi=fact_projection_find(b y p.selector p.element)
+        if qi <? 0 {return false}
+        let other=LoopWord(b.projections.ptr[qi].value)
+        if p.value =? other {continue}
+        if p.value <? ls_floor or fact_bound(a p.value) not=? fact_bound(b other) or not fact_loop_kept(@a @b p.value other @steps depth + 1) {return false}
+    }
+    true
+}
 # (a place whose value changes has, in a settled header, one the loop made, at or past floor:
 # an older one is another place's too, `let a = p`, or the base of what is known of others,
 # `let j = i * 2`, and the header would go on saying so)
@@ -1210,7 +1229,10 @@ fact_loop_stable=(@a:FactState @b:FactState floor:LoopWord):>bool=>$unsafe {
         # header aggregates with no projections or rows are both top.
         if av not=? bv {
             let t=if ap[0].place.root =? 'local' {LoopWord(locals.ptr[ap[0].place.declaration].type)} else {LoopWord(globals.ptr[ap[0].place.declaration].type)}
-            if not fact_scalar(t) and not (fact_top(a av) and fact_top(b bv)) and not fact_same_shape(a b av bv @shape_steps @ls_renamed) {return false}
+            if fact_scalar(t) {
+                if not fact_loop_kept(@a @b av bv @shape_steps) {return false}
+            }
+            else if not (fact_top(a av) and fact_top(b bv)) and not fact_same_shape(a b av bv @shape_steps @ls_renamed) {return false}
         }
     }
     if changed and not fact_loop_renamed(@a @b) {return false}
