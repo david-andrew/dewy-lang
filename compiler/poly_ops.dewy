@@ -18,7 +18,7 @@ from p"checker_lambda_body.dewy" import (check_lambda_body)
 from p"checks_thin.dewy" import (new_inst push_type_params syntactic_void zonk_tree)
 from p"checker_expr.dewy" import (check_expr)
 from p"checker_signature.dewy" import (fn_sig)
-from p"checker_state.dewy" import (FnCtx FnInstanceKey cx_sync local_env_off local_set_env_off psite_note psite_pause psite_resume)
+from p"checker_state.dewy" import (FnCtx FnInstanceKey cx_sync lambda_self_name lambda_self_node lambda_self_pos local_env_off local_set_env_off psite_note psite_pause psite_resume)
 from p"checker_types.dewy" import (TypeInfo)
 from p"dewy_method_ops.dewy" import (dewy_is_method)
 from p"effect_contracts.dewy" import (mk_callable_contract)
@@ -32,8 +32,10 @@ from p"type_ops.dewy" import (decl_fn_labels mk_fn zonk)
 from p"util.jo" import (intern name_of pl_inst_decls pl_on)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"node_store.dewy" import (node_mod node_with_aux2 node_with_mod)
+from p"one_off_errors.dewy" import (open_error_expose)
 
 PolyWord:type=int64<overflow='wrap'>
+let poly_self_bindings:dict<int64 [name:int64 pos:int64]>=[]
 poly_scope=():>PolyScope=>$unsafe {
     let scope=PolyScope(loops=loop_serials)
     let chain:array<int64>=[]
@@ -95,6 +97,9 @@ check_poly_lambda=(lam:int64 expected:int64):>int64=>$unsafe {
     nodes.ptr[d].sym=0
     nodes.ptr[d].op_ext=node_with_mod(nodes.ptr[d].op_ext (int32(cur_mod())))
     nodes.ptr[d].name=int32(intern("lambda"))
+    if lambda_self_node =? lam and lambda_self_name not=? 0 {
+        poly_self_bindings[d]=[name=lambda_self_name pos=lambda_self_pos]
+    }
     let family=poly_families.length
     let env=new_inst(FK_LAMBDA cur_mod() "generic_environment")
     fns.ptr[env].decl=int32(d)
@@ -131,7 +136,13 @@ poly_inst=(decl:PolyWord targs:array<int64> use_pos:PolyWord):>PolyWord=>$unsafe
     let found=fn_instances.get(key)
     if found not=? none {
         let f:PolyWord=found
+        if fns.ptr[f].state =? 0 {poly_check_instance(f decl); return f}
         if fns.ptr[f].ret =? 0 {
+            let result=open_error_expose(f)
+            if result not=? 0 {
+                fns.ptr[f].fntype=int32(mk_fn(fns.ptr[f].ptypes result PolyWord(fn_sig(decl).mutmask) decl_fn_labels(decl)))
+                return f
+            }
             # (called again while its body is checked: one returning no value is void,
             # as a recursive function is)
             if fns.ptr[f].state =? 1 and syntactic_void(PolyWord(nodes.ptr[decl].b)) {
@@ -173,8 +184,28 @@ poly_inst=(decl:PolyWord targs:array<int64> use_pos:PolyWord):>PolyWord=>$unsafe
     fns.ptr[f].body=int32(clone(PolyWord(nodes.ptr[decl].b)))
     fn_instances[key]=f
     decl_infos[decl_info(poly_families[family].decl)].insts.push(f)
+    poly_check_instance(f decl)
+    f
+}
+poly_check_instance=(f:PolyWord decl:PolyWord):>void=>$unsafe {
+    let sig=fn_sig(decl)
+    let family=PolyWord(nodes.ptr[decl].aux)
     let saved=poly_enter(family)
+    let old_node=lambda_self_node
+    let old_name=lambda_self_name
+    let old_pos=lambda_self_pos
+    if poly_self_bindings.length >? 0 {
+        let binding=poly_self_bindings.get(poly_families[family].decl)
+        if binding not=? none {
+            lambda_self_node=decl
+            lambda_self_name=binding.name
+            lambda_self_pos=binding.pos
+        }
+    }
     check_lambda_body(f decl PolyWord(fns.ptr[f].ret))
+    lambda_self_node=old_node
+    lambda_self_name=old_name
+    lambda_self_pos=old_pos
     let zp:array<int64>=[]
     loop pt in fns.ptr[f].ptypes {zp.push(zonk(pt))}
     fns.ptr[f].ptypes=zp
@@ -188,15 +219,18 @@ poly_inst=(decl:PolyWord targs:array<int64> use_pos:PolyWord):>PolyWord=>$unsafe
     fns.ptr[f].fntype=int32(mk_fn(zp PolyWord(fns.ptr[f].ret) int64(sig.mutmask) decl_fn_labels(decl)))
     if sig.contract not=? 0 {fns.ptr[f].fntype=int32(mk_callable_contract(PolyWord(fns.ptr[f].fntype) int64(sig.contract)))}
     poly_leave(saved)
-    f
 }
 poly_fnref=(source:PolyWord f:PolyWord):>PolyWord=>$unsafe {
     let n=mk('fnref' nodes.ptr[source].pos)
-    nodes.ptr[n].a=int32(source)
+    if nodes.ptr[source].kind =? 'fnref' and nodes.ptr[source].aux =? 16 {
+        nodes.ptr[n].aux=16
+    } else {
+        nodes.ptr[n].a=int32(source)
+        nodes.ptr[n].aux=2
+    }
     nodes.ptr[n].sym=int32(f)
     ast_note_indirect_fn(f)
     psite_note(n)
-    nodes.ptr[n].aux=2
     nodes.ptr[n].type=fns.ptr[f].fntype
     add_flag(n NF_CHECKED)
     n

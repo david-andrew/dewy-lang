@@ -664,6 +664,10 @@ main = () => {
 }
 ```
 
+A lambda bound directly to a local name can call itself, including when it
+declares type parameters. Write a result type for a recursive lambda that returns a value.
+For a non-generic lambda, a function type on its binding can supply that result.
+
 Use `$capture @name` in the parameter list to share an enclosing local binding:
 
 ```dewy

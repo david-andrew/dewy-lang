@@ -28,13 +28,15 @@ from p"refine.jo" import (refine_active refine_bindings)
 from p"refine_metadata.dewy" import (ref_validate_signature)
 from p"refine_rare.dewy" import (ref_decl_mask)
 from p"type_ops.dewy" import (decl_fn_labels dt is_values mk_fn mk_var unify)
-from p"types.jo" import (T_NEVER T_VOID has_var prune targ tkind type_binds type_eq types var_counter)
+from p"types.jo" import (T_NEVER T_VOID has_var mk_type prune targ tkind type_binds type_eq types var_counter)
+from p"checker_types.dewy" import (TypeInfo)
 from p"node_store.dewy" import (node_aux2 node_d)
 from p"nd_contract_ops.dewy" import (nd_has_shape nd_lambda_return_shape)
+from p"decimal_ops.dewy" import (body_replay_owner decimal_check_body)
 
 LambdaBodyWord:type=int64<overflow='wrap'>
 # Scan an unchecked lambda body for calls or references to its own binding name.
-# O(body nodes), demanded only when a named vardecl directly binds a non-generic lambda.
+# O(body nodes), demanded only when a named binding directly holds this lambda.
 lambda_self_mention=(n:LambdaBodyWord name:LambdaBodyWord @called:bool @referenced:bool):>void=>$unsafe {
     if n <=? 0 or called {return}
     let k=nodes.ptr[n].kind
@@ -74,7 +76,36 @@ lambda_self_mention=(n:LambdaBodyWord name:LambdaBodyWord @called:bool @referenc
     }
 }
 
+LambdaSelf:type=[name:int64=0 pos:int64=0 called:bool=false]
+lambda_self_binding=(f:LambdaBodyWord lam:LambdaBodyWord):>LambdaSelf=>{
+    if lambda_self_node not=? lam or lambda_self_name =? 0 {return LambdaSelf()}
+    let name=LambdaBodyWord(lambda_self_name)
+    let pos=lambda_self_pos
+    lambda_self_node=0
+    lambda_self_name=0
+    lambda_self_pos=0
+    loop p in kids(lam) {
+        if LambdaBodyWord(nodes[p].name) =? name {return LambdaSelf()}
+    }
+    let called=false
+    let referenced=false
+    lambda_self_mention(LambdaBodyWord(fns[f].body) name @called @referenced)
+    if referenced {LambdaSelf(name pos called)} else {LambdaSelf()}
+}
+
 check_lambda_body=(f:LambdaBodyWord lam:LambdaBodyWord ret_hint:LambdaBodyWord):>void=>{
+    let binding=lambda_self_binding(f lam)
+    # Generic instances can be reached again from their own or a sibling method's
+    # body. Retain their unchecked body when an enclosing result may restart.
+    let generic=has_flag(lam NF_GENERIC)
+    if (generic and body_replay_owner not=? 0) or (nodes[lam].a not=? 0 and (generic or binding.name not=? 0) and dewy_at(nodes[lam].pos)) {
+        decimal_check_body(f lam ret_hint binding)
+    } else {
+        check_lambda_now(f lam ret_hint binding)
+    }
+}
+
+check_lambda_now=(f:LambdaBodyWord lam:LambdaBodyWord ret_hint:LambdaBodyWord self_binding:LambdaSelf):>void=>{
     let zi_slot=@live_body_indexes
     let zg_slot=@live_body_user_globals
     let zm_slot=@live_body_global_mod
@@ -177,42 +208,25 @@ check_lambda_body=(f:LambdaBodyWord lam:LambdaBodyWord ret_hint:LambdaBodyWord):
         ctxs[context].infer_ret=true
     }
     let body=LambdaBodyWord(fns[f].body)
-    if lambda_self_node =? lam and lambda_self_name not=? 0 {
-        let self_name=LambdaBodyWord(lambda_self_name)
-        let self_pos=LambdaBodyWord(lambda_self_pos)
-        lambda_self_node=0
-        lambda_self_name=0
-        lambda_self_pos=0
-        let shadowed=false
-        loop i in [0..nkids(lam)) {
-            if LambdaBodyWord(nodes[kid(lam i)].name) =? self_name {shadowed=true; break}
-        }
-        if not shadowed {
-            let called=false
-            let referenced=false
-            lambda_self_mention(body self_name @called @referenced)
-            let bind_self=called
-            if not bind_self and referenced {
-                let outer=lookup(self_name)
-                if outer =? 0 or (nkids(lam) =? 0 and syms[outer].kind =? 'fns') {bind_self=true}
-            }
-            if bind_self {
-                let self_ret:LambdaBodyWord=if declared not=? 0 {declared} else if ret_hint not=? 0 and not has_var(prune(ret_hint)) {prune(ret_hint)} else {0}
-                let self_ft:LambdaBodyWord=0
-                if self_ret not=? 0 {
-                    let mm:LambdaBodyWord=0
-                    let has_defaults=false
-                    loop i in [0..nkids(lam)) {
-                        let p=kid(lam i)
-                        if has_flag(p NF_MUT) {mm |= LambdaBodyWord(1) << i}
-                        if nodes[p].b not=? 0 {has_defaults=true}
-                    }
-                    let lang_body=has_flag(lam NF_LANG_BODY)
-                    let self_keeps:LambdaBodyWord=if has_defaults and not lang_body {f} else {0}
-                    self_ft=mk_fn(fns[f].ptypes self_ret mm decl_fn_labels(lam) self_keeps fns[f].pack not=? 0 and not lang_body)
+    if self_binding.name not=? 0 {
+        let outer=lookup(self_binding.name)
+        if self_binding.called or outer =? 0 or (nkids(lam) =? 0 and syms[outer].kind =? 'fns') {
+            let self_ret:LambdaBodyWord=if declared not=? 0 {declared} else if ret_hint not=? 0 and not has_var(prune(ret_hint)) {prune(ret_hint)} else {0}
+            let self_ft:LambdaBodyWord=0
+            if has_flag(lam NF_GENERIC) {
+                self_ft=mk_type(TypeInfo(kind='polyfn' st=fns[f].target) [])
+            } else if self_ret not=? 0 {
+                let mm:LambdaBodyWord=0
+                let has_defaults=false
+                loop i in 0.. and p in kids(lam) {
+                    if has_flag(p NF_MUT) {mm |= LambdaBodyWord(1) << i}
+                    if nodes[p].b not=? 0 {has_defaults=true}
                 }
-                new_self_local(self_name self_ft self_pos);
+                let lang_body=has_flag(lam NF_LANG_BODY)
+                let self_keeps:LambdaBodyWord=if has_defaults and not lang_body {f} else {0}
+                self_ft=mk_fn(fns[f].ptypes self_ret mm decl_fn_labels(lam) self_keeps fns[f].pack not=? 0 and not lang_body)
             }
+            new_self_local(self_binding.name self_ft self_binding.pos);
         }
     }
     let infer=ctxs[context].infer_ret

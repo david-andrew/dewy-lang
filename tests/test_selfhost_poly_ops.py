@@ -114,6 +114,7 @@ check_lambda_body = (f: int, lam: int, hint: int):
     if body_marks_void.has(int(fns[f].decl)):
         fns[f].aux_void = true
         fns[f].ret = i32(T_NUM)
+    fns[f].state = 2
 zonk_tree = (root: int): print("zonk_tree {root}")
 zonk = (t: int) -> int:
     if t >= 9000: return t - 9000
@@ -341,6 +342,10 @@ main = ():
     src = mk(.lambda, 21)
     ref = poly_fnref(src, f)
     print("{nodes[ref].kind == .fnref} {nodes[ref].pos} {nodes[ref].a == src} {nodes[ref].sym} {nodes[ref].aux} {nodes[ref].type} {nodes[ref].flags}")
+    self_ref = mk(.fnref, 22)
+    nodes[self_ref].aux = 16
+    recursive = poly_fnref(self_ref, f)
+    print("direct self {nodes[recursive].aux == 16 and nodes[recursive].a == 0 and nodes[recursive].sym == f}")
     # Matching against a function type.
     match_family = (ptypes: int[], ret: int, mask: int, ntp: int) -> int:
         dm = mk(.fn_, 2)
@@ -424,8 +429,9 @@ def test_poly_ops_twins(compiler, tmp_path, release):  # noqa: F811
     state = state[state.index('struct PolyScope'):]
     output = compare_narrow(compiler, tmp_path, release,
                             ('node_store', 'checker_types', 'checker_state', 'poly_ops'), DRIVER,
-                            doubles={'services.jo': SERVICES, 'poly_closure.jo': "use 'checker_state.dewy'\n" + state},
+                            doubles={'services.jo': SERVICES, 'poly_closure.jo': "use 'checker_state.dewy'\n" + state,
+                                     'one_off_errors.dewy': 'open_error_expose=(f:int64):>int64=>0\n'},
                             services=('ast', 'check', 'checker_expr', 'checker_signature', 'dewy_methods', 'dewy_method_ops', 'effect_contracts', 'directives', 'expr', 'lower_storage', 'types', 'util'))
     assert output.endswith(b'poly ok\n')
-    for text in (b'cannot infer a generic', b'recursive method', b'mk_callable_contract', b'a recursive generic closure that returns', b'more than 500', b'opt_rest_rebase'):
+    for text in (b'cannot infer a generic', b'recursive method', b'mk_callable_contract', b'a recursive generic closure that returns', b'more than 500', b'opt_rest_rebase', b'direct self true'):
         assert text in output, text

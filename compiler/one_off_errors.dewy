@@ -9,7 +9,6 @@ from p"checker_type_entries.dewy" import (check_struct_fields)
 from p"checks_builders.dewy" import (bc_block bc_call bc_str bc_field bc_ident bc_let bc_stmt)
 from p"checks_main.dewy" import main_error_said_field
 from p"dewy_reader.dewy" import rd_context_record
-from p"decimals.jo" import decimal_again
 from p"diagnostic_exit.dewy" import fatal
 from p"error_ops.dewy" import (family_annotation nominal_descends nominal_family nominal_family_parent nominal_set_parent value_members)
 from p"expr.jo" import bare_generic_ok
@@ -18,7 +17,7 @@ from p"node_store.dewy" import node_with_mod
 from p"refine_metadata.dewy" import representation_type
 from p"record_construction.dewy" import dewy_record_schema
 from p"struct_construction.dewy" import struct_ctor
-from p"type_ops.dewy" import (dt get_struct_inst mk_union)
+from p"type_ops.dewy" import (dt get_struct_inst mk_fn mk_union)
 from p"types.jo" import (T_STR fields is_union structs union_members tkind type_eq types)
 from p"util.jo" import (err_notes intern name_of)
 
@@ -32,8 +31,14 @@ let error_context:dict<int64 int64>=[]
 # these instances retain return sites, which are converted to the final union.
 let open_error_results:dict<int64 int64>=[]
 let open_error_bases:dict<int64 array<int64>>=[]
-let open_error_returns:dict<int64 array<int64>>=[]
+OpenErrorBody:type=[context:int64 sites:array<int64>]
+let open_error_returns:dict<int64 OpenErrorBody>=[]
+let open_error_replays:dict<int64 bool>=[]
 open_error_instance=(d:ShapeWord f:ShapeWord):>void=>$unsafe {
+    if open_error_results.length >? 0 and open_error_results.has(f) {
+        fns.ptr[f].ret=0
+        return
+    }
     let t=ShapeWord(fns.ptr[f].ret)
     if t =? 0 {return}
     if not rd_context_record {
@@ -85,7 +90,7 @@ context_parameter=(declared:ShapeWord):>ShapeWord=>{
 open_error_start=(f:ShapeWord):>void=>$unsafe {
     ctxs.ptr[cx].ret=int32(open_error_results[f])
     ctxs.ptr[cx].infer_ret=false
-    open_error_returns[f]=[]
+    open_error_returns[f]=OpenErrorBody(cx [])
 }
 open_error_admit_type=(f:ShapeWord t:ShapeWord):>void=>$unsafe {
     if error_context.length =? 0 or not open_error_returns.has(f) {return}
@@ -100,10 +105,27 @@ open_error_admit_type=(f:ShapeWord t:ShapeWord):>void=>$unsafe {
     }
     if added {ctxs.ptr[cx].ret=int32(mk_union(have))}
 }
+# The first recursive caller exposes the result known by this point in the
+# pass. Keep its ABI fixed until the checker can replay all uses.
+open_error_expose=(f:ShapeWord):>ShapeWord=>$unsafe {
+    if open_error_returns.length =? 0 {return 0}
+    let body=open_error_returns.get(f)
+    if body =? none {return 0}
+    if fns.ptr[f].ret =? 0 {fns.ptr[f].ret=ctxs.ptr[ShapeWord(body.context)].ret}
+    ShapeWord(fns.ptr[f].ret)
+}
+open_error_self_signature=(f:ShapeWord ft:ShapeWord):>ShapeWord=>$unsafe {
+    if open_error_returns.length =? 0 or tkind(ft) not=? 'fn_' {return ft}
+    let result=open_error_expose(f)
+    if result =? 0 {return ft}
+    if ShapeWord(types.ptr[ft].elem) =? result {return ft}
+    let sig=types.ptr[ft]
+    mk_fn(fns.ptr[f].ptypes result ShapeWord(sig.mutmask) ShapeWord(sig.st) ShapeWord(sig.bits) sig.sign)
+}
 open_error_return=(f:ShapeWord s:ShapeWord):>void=>{
-    let returns=open_error_returns[f]
-    returns.push(s)
-    open_error_returns[f]=returns
+    let body=open_error_returns[f]
+    body.sites.push(s)
+    open_error_returns[f]=body
 }
 open_error_finish=(f:ShapeWord):>void=>$unsafe {
     let result=ShapeWord(ctxs.ptr[cx].ret)
@@ -112,9 +134,9 @@ open_error_finish=(f:ShapeWord):>void=>$unsafe {
         # The body snapshot includes nested function bodies and their checks.
         # Replay it with the larger family before publishing the recursive ABI.
         open_error_results[f]=result
-        decimal_again=true
+        open_error_replays[f]=true
     }
-    loop s in open_error_returns[f] {
+    loop s in open_error_returns[f].sites {
         let a=ShapeWord(nodes.ptr[s].a)
         if a not=? 0 {nodes.ptr[s].a=int32(coerce(a result))}
     }

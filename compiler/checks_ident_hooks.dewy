@@ -48,6 +48,7 @@ from p"checker_call_queries.dewy" import (collect_named)
 from p"surface_names.dewy" import (dewy_surface_table)
 from p"juxtapose.dewy" import (juxt_spaced_unit)
 from p"node_store.dewy" import (Node node_op)
+from p"one_off_errors.dewy" import (open_error_self_signature)
 from p"types.jo" import (has_var prune structs telem tkind types)
 from p"type_ops.dewy" import (dt get_struct_inst mk_modval mk_typeval)
 from p"units.jo" import (quantity_scales)
@@ -406,13 +407,14 @@ ident_self_use=(n:int64 l:int64 is_callee:bool expected:int64):>int64=>$unsafe {
         fatal(nodes.ptr[n].pos "cannot assign to local recursive function '{nm}' inside its own body")
     }
     if is_callee {
+        let self_type=open_error_self_signature(owner t)
         nodes.ptr[n].kind='fnref'
         nodes.ptr[n].aux=int32(16)
         nodes.ptr[n].sym=int32(owner)
-        nodes.ptr[n].type=int32(t)
+        nodes.ptr[n].type=int32(self_type)
         add_flag(n NF_CHECKED)
         last_checked=n
-        return t
+        return self_type
     }
     let ft=callable_base(t)
     if dewy_bare_fn(n false) and types.ptr[ft].kind =? 'fn_' and IdentHookWord(types.ptr[ft].nargs) =? 0 {
