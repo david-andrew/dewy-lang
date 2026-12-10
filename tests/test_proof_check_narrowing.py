@@ -28,3 +28,20 @@ def test_union_narrowing_is_a_checked_proof(compiler, tmp_path, monkeypatch):  #
         run = subprocess.run([binary], capture_output=True, check=True, timeout=15)
         assert run.stdout == b'5\n'
     assert f'type-test narrowing\t{program}:3' in report.read_text().splitlines()
+
+
+def test_optional_narrowing_is_a_checked_proof(compiler, tmp_path, monkeypatch):  # noqa: F811
+    """proof_check collects the unwraps narrowed names stand for; lower_group checks them."""
+    program = tmp_path / 'optional.dewy'
+    program.write_text('pick = (k:int64):>int64? => if k >? 0 { k } else { none }\n'
+                       'main = () => {\n    let b = pick(3)\n    if b isnt? none {\n        printl(b + 1)\n    }\n'
+                       '    printl(pick(4) ?? 2)\n}\n')
+    report = tmp_path / 'sites'
+    monkeypatch.setenv('DEWY_PROOF_REPORT', str(report))
+    binary = tmp_path / 'optional'
+    subprocess.run([compiler, '--internal-proof-check', 'build', program, '-o', binary], capture_output=True,
+                   check=True, timeout=90)
+    assert f'proof violated at {program}:4: type-test narrowing'.encode() in binary.read_bytes()
+    run = subprocess.run([binary], capture_output=True, check=True, timeout=15)
+    assert run.stdout == b'4\n4\n'
+    assert f'type-test narrowing\t{program}:4' in report.read_text().splitlines()

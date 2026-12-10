@@ -10,7 +10,7 @@ from p"lower_storage.dewy" import (endc iff)
 from p"@lib/core/os.jo" import append_file
 from p"@lib/core/str.jo" import join
 
-from p"check.jo" import (fns locals)
+from p"check.jo" import (LF_ALIAS fns locals)
 from p"types.jo" import (T_MATH_INT fields is_int structs tkind types)
 from p"facts_record_invs.dewy" import (fact_rec_invs fri_field_index)
 from p"facts_maps.dewy" import fact_map_call
@@ -79,11 +79,29 @@ proof_static=(n:ProofCheckWord):>bool=>$unsafe {
 # This preserves user-defined hash/equality calls and their evaluation order.
 let proof_helpers:dict<[int64 int64] int64>=dict<[int64 int64] int64>()
 let proof_helper_sites:dict<int64 [int64 string]>=dict<int64 [int64 string]>()
+let proof_narrowed:dict<int64 bool>=dict<int64 bool>()
+let proof_narrowed_seen:int64=0
 proof_begin=():>void=>{
     proof_sites.clear()
     proof_rows.clear()
     proof_helpers.clear()
     proof_helper_sites.clear()
+    proof_narrowed.clear()
+    proof_narrowed_seen=0
+}
+# The unwraps a type test made: each narrowed name (a local aliasing an `unwrap`, `if b isnt?
+# none`) stands for one. A written `x!` is the program's own check and is not among them.
+# Built only in the proof-check build, on first use and again as locals grow: O(new locals).
+proof_narrowed_unwrap=(e:ProofCheckWord):>bool=>$unsafe {
+    let n=ProofCheckWord(locals.length)
+    if proof_narrowed_seen <? n {
+        loop l in [ProofCheckWord(proof_narrowed_seen)..n) {
+            let a=ProofCheckWord(locals.ptr[l].alias)
+            if ProofCheckWord(locals.ptr[l].flags) & LF_ALIAS not=? 0 and a >? 0 and nodes.ptr[a].kind =? 'unwrap' {proof_narrowed[a]=true}
+        }
+        proof_narrowed_seen=n
+    }
+    proof_narrowed.has(e)
 }
 proof_call_target=(node:ProofCheckWord target:ProofCheckWord):>int64=>$unsafe {
     if not proof_static(node) {return target}
