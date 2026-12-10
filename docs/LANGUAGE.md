@@ -1117,7 +1117,11 @@ counts at most once per element of a text, array or dictionary. A run counter
 may reset to zero or one. A larger bounded step also fits when its maximum
 times the collection's maximum length fits in `int64`. A total of nonnegative
 steps can also fit when each update checks the proposed sum against an
-`int64` limit and resets the total on overflow.
+`int64` limit and resets the total on overflow. A decoder that removes a nonempty
+prefix on each update can bound its total by the number of bytes consumed.
+After a two-dimensional allocation succeeds, the product of its evaluated
+nonnegative dimensions fits in `int64`, including the last value of
+`[1..n*n]` after `fill(0 n n)`.
 
 By default, the counter-progress axiom assumes additive updates of 64-bit
 counters and accumulators by a bounded machine-word amount cannot overflow.

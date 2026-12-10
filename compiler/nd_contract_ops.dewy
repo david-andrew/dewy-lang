@@ -16,7 +16,7 @@ from p"facts_compare.dewy" import (fact_assume fact_compare fact_add_fits)
 from p"facts_lengths.dewy" import (fact_difference fact_length_max)
 from p"facts_index_writes.dewy" import (fact_constant fact_new fact_set_bound)
 from p"facts_index_writes.dewy" import (fact_add_projection)
-from p"facts_value_queries.dewy" import (fact_bound fact_bound_ref)
+from p"facts_value_queries.dewy" import (fact_bound fact_bound_ref fact_slot)
 from p"facts_projection_queries.dewy" import (fact_projection_find)
 from p"facts_arith.dewy" import (fact_arithmetic fact_fresh)
 from p"facts_changes.dewy" import (fact_change_route)
@@ -1072,7 +1072,7 @@ fact_nd_capture=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>int64=>
         }
         let elem=nd_elem(representation_type(ntype(n)))
         let data=fact_project(@s result intern("data") false mk_array(elem))
-        let length=fact_nd_count(@s shape)
+        let length=fact_nd_count(@s shape allocated=true)
         fact_add_projection(@s FactProjection(data (-1) false length))
         if values.length >? 0 and values[0] not=? 0 and is_int(representation_type(elem)) and s.projections.length <? FACT_CAP {
             fact_add_projection(@s FactProjection(data FACT_ELEMENT_COPY false values[0]))
@@ -1331,11 +1331,37 @@ fact_nd_capture=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>int64=>
 }
 # __nd_count returns the exact product on its normal edge (a product beyond
 # int64 exits as allocation exhaustion). O(rank <= 32), only for a demanded count.
-fact_nd_count=(@s:FactState shape:NdWord):>int64=>{
+fact_nd_count=(@s:FactState shape:NdWord allocated:bool=false):>int64=>{
     let rank_value=fact_project(@s shape (-1) false T_INT)
     let rank=fact_bound(s rank_value)
     let result=fact_new(@s FactBound(0 FACT_MAX) FactTerm(type=T_INT))
     if rank.wide or rank.lo not=? rank.hi or rank.lo <? 0 or rank.hi >? 32 {return result}
+    # On the normal edge of an unpacked allocation, the exact product of
+    # its evaluated dimensions is the length of the backing array. Keep the
+    # product on those value IDs, so replacing a dimension or its source
+    # cannot transfer the bound to the replacement. O(1) for two axes.
+    if allocated and shape >? 0 and rank.lo =? 2 {
+        let a=fact_project(@s shape fact_constant(@s 0) true T_INT)
+        let b=fact_project(@s shape fact_constant(@s 1) true T_INT)
+        if a >? 0 and b >? 0 and fact_slot(s a) >=? 0 and fact_slot(s b) >=? 0 {
+            let x=fact_bound(s a)
+            let y=fact_bound(s b)
+            if not x.wide and not y.wide and x.lo >=? 0 and y.lo >=? 0 and math_word_overflow(2 x.hi y.hi) {
+                let cap=fact_length_max()
+                if a =? b {
+                    # floor(sqrt(int64.max)); even the inclusive last cell fits.
+                    x.hi=min(x.hi 3037000499)
+                    fact_set_bound(@s a x)
+                } else {
+                    # A positive opposite axis bounds this axis, including
+                    # the common case of an array with a fixed row width.
+                    if y.lo >? 1 {x.hi=min(x.hi cap // y.lo); fact_set_bound(@s a x)}
+                    if x.lo >? 1 {y.hi=min(y.hi cap // x.lo); fact_set_bound(@s b y)}
+                }
+                return fact_new(@s FactBound(0 cap) FactTerm('star' a b type=T_INT))
+            }
+        }
+    }
     let known=true
     let zero=false
     let count:NdWord=1

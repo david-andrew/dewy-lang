@@ -176,3 +176,91 @@ f=(xs:array<int64>):>int64=>{
 }
 printl(f([9223372036854775807 1]))
 """)
+
+
+# facts_slice_prep retains the allocation's normal edge. nd_contract_ops
+# attaches its product to the dimensions evaluated on that edge.
+SQUARE = '''mutate=(@a:int64 v:int64)=>{a=v}
+later=(before:int64 @after:int64 v:int64)=>{after=v}
+f=(dim:int64<(>=? 0)> next:int64<(>=? 0)> choose:bool):>int64=>{
+    let n:int64=dim
+    let grid=fill(1 n n)
+    WRITE
+    let cells=n*n
+    cells
+}
+printl(f(3 4000000000 true))
+'''
+
+
+@pytest.mark.parametrize('write', [
+    'n=next',
+    'mutate(@n next)',
+    'let set_it=@mutate; set_it(@n next)',
+    'let set_it=($capture @n)=>{n=next}; set_it()',
+    'let another=next; [n another]=[another n]',
+    'if choose { defer mutate(@n next) }',
+    'later(n @n next)',
+    'let snapshot=n; n=next; if choose {n=snapshot}',
+])
+def test_allocation_bounds_evaluated_dimensions(compiler, tmp_path, write):
+    rejects(compiler, tmp_path, SQUARE.replace('WRITE', write), 'cells')
+
+
+@pytest.mark.parametrize('allocation', [
+    'if choose { let grid=fill(1 n n) }',
+    'let grid=fill(1 n 0)',
+    'let grid=fill(1 n n 0)',
+    'let grid=fill(1 next next)',
+    'defer { let grid=fill(1 n n) }',
+    'loop _ in [0..next) { let grid=fill(1 n n) }',
+])
+def test_missing_allocation_edge(compiler, tmp_path, allocation):
+    source = SQUARE.replace('WRITE', '').replace('let grid=fill(1 n n)', allocation)
+    rejects(compiler, tmp_path, source, 'cells')
+
+
+@pytest.mark.parametrize('flags', [[], ['--release']])
+def test_oversize_allocation_exits_before_narrowing(compiler, tmp_path, flags):
+    path = tmp_path / 'exhaust.dewy'
+    path.write_text(SQUARE.replace('WRITE', '').replace('f(3 4000000000 true)', 'f(4000000000 0 true)'))
+    binary = tmp_path / 'exhaust'
+    built = subprocess.run([compiler, 'build', path, *flags, '-o', binary], capture_output=True)
+    assert built.returncode == 0, built.stderr
+    proc = subprocess.run([binary], capture_output=True, timeout=10)
+    assert proc.returncode != 0 and b'out of memory' in proc.stderr, (proc.stdout, proc.stderr)
+
+
+def test_rectangular_allocation_has_an_inclusive_endpoint(compiler, tmp_path):
+    rejects(compiler, tmp_path, """$no_assumed_bounds
+f=(h:int64<(>=? 0)> w:int64<(>=? 0)>):>int64=>{
+    let grid=fill(1 h w)
+    let cells=h*w+1
+    cells
+}
+printl(f(2 3))
+""", 'cells')
+
+
+@pytest.mark.parametrize('change', [
+    'loop @d in dims { d=next }',
+    'dims.extend(dims); dims[0]=next',
+])
+def test_allocation_does_not_bound_replaced_element(compiler, tmp_path, change):
+    source = SQUARE.replace('let grid=fill(1 n n)', 'let dims=[n]\n    let grid=fill(1 dims[0] dims[0])')
+    source = source.replace('WRITE', change).replace('let cells=n*n', 'let side=dims[0]; let cells=side*side')
+    rejects(compiler, tmp_path, source, 'cells')
+
+
+def test_allocation_does_not_bound_global_after_call(compiler, tmp_path):
+    rejects(compiler, tmp_path, """side:int64=1
+change=(next:int64)=>{side=next}
+f=(n:int64<(>=? 0)> next:int64<(>=? 0)>):>int64=>{
+    side=n
+    let grid=fill(1 side side)
+    change(next)
+    let cells=side*side
+    cells
+}
+printl(f(3 4000000000))
+""", 'cells')
