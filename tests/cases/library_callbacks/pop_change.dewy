@@ -1,0 +1,43 @@
+# A key's own `=?` or `hash` may change the dictionary a key is popped from.
+let calls:int64 = 0
+let at:int64 = -1
+let how:int64 = 0
+K:type = [id:int64]
+let g:dict<K string> = []
+change = ():>void => {
+    calls += 1
+    if calls not=? at { return }
+    at = -1
+    if how =? 0 { g = [] }
+    if how =? 1 { loop i in [100..300) { g[K[i]] = "v{i}" } }
+    if how =? 2 { loop i in [0..6) { g.remove(K[i]); } }
+    if how =? 3 { loop i in [0..9) { g.pop(K[i] default=none); } }
+    if how =? 4 { loop [k v] in g { if v.length =? 0 { printl("empty {k.id}") } } }
+}
+__eq__ = (a:K b:K):>bool => {
+    change()
+    a.id =? b.id
+}
+hash = (k:K):>uint64 => {
+    change()
+    k.id.hash
+}
+main = () => {
+    loop h in [0..5) {
+        loop n in [1..60) {
+            at = -1
+            g = []
+            loop i in [0..9) { g[K[i]] = "v{i}" }
+            how = h
+            calls = 0
+            at = n
+            loop i in [0..9) {
+                let v = g.pop(K[i] default=none)
+                if v isnt? none { if v not=? "v{i}" { printl("{h} {n}: {i} gave {v}") } }
+                if i =? 7 { g[K[4]] = "v4" }
+                if g.get(K[i]) isnt? none and i not=? 4 and h not=? 1 { printl("{h} {n}: {i} is left") }
+            }
+        }
+    }
+    printl("done")
+}

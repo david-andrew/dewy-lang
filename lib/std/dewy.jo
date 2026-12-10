@@ -10,27 +10,39 @@ __dewy_power = (base: f32, exponent: f32) -> f32: pow(base, exponent)
 pop[K, V] = (m: mut Map[K, V], k: K) -> V:
     entry = __map_entry_present(m, k)
     v = __take_at(m.vals, entry)
-    m.remove(k)
+    __map_vacate(m, entry)
     v
 
 pop[K, V] = (m: mut Map[K, V], k: K, default: V?) -> V?:
-    when __SECRETS: e = __map_find(m, k, __map_hash(__secret_value(k)))
-    when not __SECRETS: e = __map_find(m, k, __map_hash(k))
+    when __SECRETS: h = __map_hash(__secret_value(k))
+    when not __SECRETS: h = __map_hash(k)
     when __KEY_HOOKS:
-        if e >= m.vals.len(): e = -1
+        ns = m.slots.len()
+        n = m.__keys.len()
+    e = __map_find(m, k, h)
+    when __KEY_HOOKS:
+        # (finding it changed the dictionary: once more, in what it is now)
+        if m.slots.len() != ns or m.__keys.len() != n: e = __map_find(m, k, h)
+        if not __map_live_at(m, e): e = -1
     if e < 0: return default
     v = __take_at(m.vals, e)
-    m.remove(k)
+    __map_vacate(m, e)
     v
 
 pop[K, V] = (m: mut Map[K, V], k: K, default: V) -> V:
-    when __SECRETS: e = __map_find(m, k, __map_hash(__secret_value(k)))
-    when not __SECRETS: e = __map_find(m, k, __map_hash(k))
+    when __SECRETS: h = __map_hash(__secret_value(k))
+    when not __SECRETS: h = __map_hash(k)
     when __KEY_HOOKS:
-        if e >= m.vals.len(): e = -1
+        ns = m.slots.len()
+        n = m.__keys.len()
+    e = __map_find(m, k, h)
+    when __KEY_HOOKS:
+        # (finding it changed the dictionary: once more, in what it is now)
+        if m.slots.len() != ns or m.__keys.len() != n: e = __map_find(m, k, h)
+        if not __map_live_at(m, e): e = -1
     if e < 0: return default
     v = __take_at(m.vals, e)
-    m.remove(k)
+    __map_vacate(m, e)
     v
 
 # Dewy's `xs.insert(value index)` names the value first.
