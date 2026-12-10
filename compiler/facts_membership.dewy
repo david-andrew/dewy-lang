@@ -26,7 +26,7 @@ from p"check.jo" import (LF_ALIAS LF_BYREF LF_CAPTURE LF_ELEMALIAS LF_MUTPARAM L
 from p"ownership.jo" import (ownership_decls)
 from p"ownership_types.dewy" import (ownership_fact_type)
 from p"expr.jo" import (IN)
-from p"place_routes.dewy" import (place_path place_route)
+from p"place_routes.dewy" import (place_path place_root place_route)
 from p"facts_projection_queries.dewy" import (fact_projection_after fact_projection_find fact_projection_first)
 from p"facts_routes.dewy" import (fact_route fact_route_last)
 from p"refine.jo" import (ref_predicates)
@@ -1395,7 +1395,7 @@ mem_delegated_of=(f:MemWord):>MemPath=>$unsafe {
             if x <=? 0 {continue}
             visits += 1
             if visits >? 4096 {return none_}
-            if nodes.ptr[x].kind =? 'assign' and place_route(MemWord(nodes.ptr[x].a)).declaration =? bound {return none_}
+            if nodes.ptr[x].kind =? 'assign' and place_root(MemWord(nodes.ptr[x].a)).declaration =? bound {return none_}
             stack.push(MemWord(nodes.ptr[x].a))
             stack.push(MemWord(nodes.ptr[x].b))
             stack.push(kid_c(x))
@@ -1490,7 +1490,7 @@ mem_result_fresh=(n:MemWord @s:FactState f:MemWord result:MemWord):>void=>$unsaf
 mem_field_contracts=(n:MemWord arg:MemWord @s:FactState):>void=>$unsafe {
     let e=arg
     loop nodes.ptr[e].kind =? 'addr' or nodes.ptr[e].kind =? 'conv' {e=MemWord(nodes.ptr[e].a)}
-    loop _ in [0..8) {
+    loop true {
         if nodes.ptr[e].kind not=? 'field' {return}
         let parent=MemWord(nodes.ptr[e].a)
         let rt=fact_type(representation_type(ntype(parent)))
@@ -1507,11 +1507,11 @@ mem_field_before=(n:MemWord @s:FactState):>void=>$unsafe {
     let roots:array<int64>=[]
     loop i in [0..min(nkids(n) fns.ptr[f].params.length)) {
         if MemWord(locals.ptr[fns.ptr[f].params[i]].flags) & LF_MUTPARAM =? 0 {continue}
-        roots.push(place_route(kid(n i)).declaration)
+        roots.push(place_root(kid(n i)).declaration)
     }
     loop i in [0..min(nkids(n) fns.ptr[f].params.length)) {
         if MemWord(locals.ptr[fns.ptr[f].params[i]].flags) & LF_MUTPARAM =? 0 {continue}
-        let root=place_route(kid(n i)).declaration
+        let root=place_root(kid(n i)).declaration
         let shared=0
         loop r in roots {
             if r =? root {shared += 1}
@@ -1519,7 +1519,7 @@ mem_field_before=(n:MemWord @s:FactState):>void=>$unsafe {
         if shared >? 1 {continue}
         let e=kid(n i)
         loop nodes.ptr[e].kind =? 'addr' or nodes.ptr[e].kind =? 'conv' {e=MemWord(nodes.ptr[e].a)}
-        loop _ in [0..8) {
+        loop true {
             if nodes.ptr[e].kind not=? 'field' {break}
             let parent=MemWord(nodes.ptr[e].a)
             let rt=fact_type(representation_type(ntype(parent)))
@@ -1877,7 +1877,7 @@ mem_probes=(n:MemWord routes:array<PlaceIdentity>):>array<MemProbe>=>$unsafe {
             loop nodes.ptr[x].kind =? 'conv' {x=MemWord(nodes.ptr[x].a)}
         }
         if nodes.ptr[x].kind not=? 'ident' {continue}
-        let root=place_base(place_route(x))
+        let root=place_root(x)
         loop r in routes {
             if r.root =? root.root and r.owner =? root.owner and r.declaration =? root.declaration {out.push(MemProbe[r j names tys])}
         }

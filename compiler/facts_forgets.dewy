@@ -44,7 +44,7 @@ from p"facts_record_invs.dewy" import (fact_rec_inv_active fact_rec_inv_after_ca
 from p"lower_analysis.dewy" import (checked_call_mutmask)
 from p"nd_contract_ops.dewy" import (fact_nd_data_length nd_shaped_mut_check)
 from p"nd_contract_query.dewy" import (nd_shape_stable_local)
-from p"place_routes.dewy" import (place_path place_route)
+from p"place_routes.dewy" import (place_path place_root place_route)
 from p"places.jo" import (place_locked)
 from p"refine.jo" import (refine_active)
 from p"refine_transfers.dewy" import (ref_assume)
@@ -63,13 +63,11 @@ ForgetWord:type=int64<overflow='wrap'>
 # fields (`f(@xs[i])`, and `d[k].clear()` on `d.vals[__map_entry_present(d k)]`),
 # or none. O(route depth).
 fact_written_root=(e0:ForgetWord):>PlaceIdentity=>$unsafe {
-    let p=place_base(place_route(e0))
+    let p=place_root(e0)
     if p.declaration not=? 0 {return p}
     let e=e0
     let indexed=false
-    let depth:ForgetWord=0
-    loop e not=? 0 and depth <? 32 {
-        depth += 1
+    loop e not=? 0 {
         let k=nodes.ptr[e].kind
         # (a vector's lane, `f(@id.y)`, is part of the vector: fact_lane_node)
         if k =? 'index' and nodes.ptr[e].b not=? 0 or fact_payload_node(e) or fact_lane_node(e) {indexed=true}
@@ -84,7 +82,7 @@ fact_written_root=(e0:ForgetWord):>PlaceIdentity=>$unsafe {
         e=ForgetWord(nodes.ptr[e].a)
     }
     if not indexed or e =? 0 {return p}
-    place_base(place_route(e))
+    place_root(e)
 }
 # A call's write through an element place, `f(@xs[i])` or `f(@d[k])` (on
 # `d.vals[...]`), changes that route alone: its root gets a new value keeping
@@ -101,7 +99,7 @@ fact_routed_write=(@s:FactState e0:ForgetWord at:ForgetWord reason:FactReason pa
 fact_routed_place=(e0:ForgetWord):>ForgetWord=>$unsafe {
     let e=e0
     loop nodes.ptr[e].kind =? 'addr' or nodes.ptr[e].kind =? 'conv' {e=ForgetWord(nodes.ptr[e].a)}
-    if place_base(place_route(e)).declaration not=? 0 or fact_written_root(e).declaration =? 0 {return 0}
+    if place_root(e).declaration not=? 0 or fact_written_root(e).declaration =? 0 {return 0}
     e
 }
 # An opaque call's effects: every exposed root, and each local lent to it.

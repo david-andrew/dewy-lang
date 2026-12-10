@@ -18,13 +18,10 @@ place_scalar_root_slow=(e0:RouteWord):>PlaceIdentity=>$unsafe {
     if aux =? int32(2) {return PlaceIdentity('global' 0 l)}
     if aux not=? int32(1) {return PlaceIdentity('local' 0 0)}
     let has_locked=place_locked.length >? 0
-    let depth=0
     loop RouteWord(locals.ptr[l].flags) & LF_ALIAS not=? 0 and locals.ptr[l].alias not=? 0 and (not has_locked or not place_locked.has(l)) {
         let a=RouteWord(locals.ptr[l].alias)
         if nodes.ptr[a].kind not=? 'ident' or nodes.ptr[a].aux not=? int32(1) {return PlaceIdentity('local' 0 0)}
         l=RouteWord(nodes.ptr[a].sym)
-        depth += 1
-        if depth >? 32 {return PlaceIdentity('local' 0 0)}
     }
     PlaceIdentity('local' RouteWord(locals.ptr[l].owner) l)
 }
@@ -84,6 +81,24 @@ place_route=(e:RouteWord depth:RouteWord=0):>PlaceIdentity=>$unsafe {
         if RouteWord(locals.ptr[l].flags) & LF_ALIAS not=? 0 and (place_locked.length =? 0 or not place_locked.has(l)) {
             return place_route(RouteWord(locals.ptr[l].alias) depth + 1)
         }
+    }
+    place_scalar_root(e)
+}
+# The place e's route starts at, however long the route (place_route names at most 8 fields, and
+# nothing of a longer one). O(route).
+place_root=(e0:RouteWord):>PlaceIdentity=>$unsafe {
+    let e=e0
+    loop e not=? 0 {
+        let k=nodes.ptr[e].kind
+        if k =? 'addr' or k =? 'field' and tkind(ntype(RouteWord(nodes.ptr[e].a))) =? 'struct_' {e=RouteWord(nodes.ptr[e].a); continue}
+        if k =? 'ident' and nodes.ptr[e].aux =? int32(1) {
+            let l=RouteWord(nodes.ptr[e].sym)
+            if l >? 0 and l <? locals.length and RouteWord(locals.ptr[l].flags) & LF_ALIAS not=? 0 and (place_locked.length =? 0 or not place_locked.has(l)) {
+                e=RouteWord(locals.ptr[l].alias)
+                continue
+            }
+        }
+        break
     }
     place_scalar_root(e)
 }
