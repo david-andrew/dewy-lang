@@ -329,6 +329,8 @@ fact_index_put=(@index:array<int64> key:IndexWord value:IndexWord):>void=>$unsaf
 # header mixing frames needs a hash index. Other lookups are expected O(1);
 # state occupies O(V+P+D), including the copy-on-write index box.
 fact_add_value=(@s:FactState v:IndexWord b:FactBound):>void=>$unsafe {
+    # (0 is no value: one a full state could not hold, which every other such one would share)
+    if v <=? 0 {return}
     let n:IndexWord=s.ids.length
     if v >? 0 and v <? fact_terms.length {fact_terms.ptr[v].slot=n}
     if s.index.ptr[0].slots.length =? 0 {
@@ -383,6 +385,7 @@ fact_add_projection_new=(@s:FactState p:FactProjection):>void=>$unsafe {
     fact_index_projection(@s p)
 }
 fact_add_projection=(@s:FactState p:FactProjection):>void=>$unsafe {
+    if p.base =? 0 or p.element and p.selector =? 0 {return}
     fact_mark_named(IndexWord(p.value))
     fact_mark_named(IndexWord(p.base))
     if p.selector >? 0 {fact_mark_named(IndexWord(p.selector))}
