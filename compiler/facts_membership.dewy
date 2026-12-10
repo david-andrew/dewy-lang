@@ -19,6 +19,8 @@ $runtime_checks
 # its types scans each function once over the compilation (an indexed list of
 # the functions named `contains`), then O(1) per (container, handle) type pair.
 from p"expression_types.dewy" import (ntype)
+from p"checks_thin.dewy" import (readonly_global)
+from p"storage_place_checks.dewy" import (place_stable_global)
 from p"ast.jo" import (kid kid_c kid_d nkids nodes)
 from p"check.jo" import (LF_ALIAS LF_BYREF LF_CAPTURE LF_ELEMALIAS LF_MUTPARAM LF_OWNERBORROW LF_PARTBORROW LF_SOAELEM LF_SOAMUT LF_VALUEPARAM fns globals locals)
 from p"ownership.jo" import (ownership_decls)
@@ -265,6 +267,37 @@ mem_call=(n:MemWord):>bool=>$unsafe {
     d not=? 0 and MemWord(nodes.ptr[d].name) =? mem_name and mem_contains_fn(f)
 }
 
+# Whether a call of f may read a global that something can change: the effect rows do not
+# list a read of a number or a text. Its body and those of the functions it calls, 8 deep;
+# a function value's is unknown. O(bodies), once per function asked about.
+mem_reads_global=(f:MemWord depth:MemWord=0):>bool=>$unsafe {
+    if f <=? 0 or f >=? fns.length or depth >? 8 or fns.ptr[f].body =? 0 {return true}
+    let stack=[MemWord(fns.ptr[f].body)]
+    let called:array<int64>=[]
+    loop stack.length >? 0 {
+        let e=stack.pop()
+        if e <=? 0 {continue}
+        let k=nodes.ptr[e].kind
+        if k =? 'ident' {
+            if nodes.ptr[e].aux =? int32(2) and not readonly_global(MemWord(nodes.ptr[e].sym)) and not place_stable_global(MemWord(nodes.ptr[e].sym)) {return true}
+            continue
+        }
+        if k =? 'call' or k =? 'pair' {
+            let g=MemWord(nodes.ptr[e].sym)
+            if k =? 'call' and nodes.ptr[e].aux =? int32(1) {return true}
+            if g >? 0 and (k =? 'pair' or nodes.ptr[e].aux =? 0) and g not=? f and g not in? called {called.push(g)}
+        }
+        stack.push(MemWord(nodes.ptr[e].a))
+        stack.push(MemWord(nodes.ptr[e].b))
+        stack.push(kid_c(e))
+        stack.push(kid_d(e))
+        loop c in [0..nkids(e)) {stack.push(kid(e c))}
+    }
+    loop g in called {
+        if mem_reads_global(g depth + 1) {return true}
+    }
+    false
+}
 # Whether a membership `contains` is a function of its two values alone: it
 # writes nothing, does no I/O and reads no global (its settled effect row).
 # A delegating one is as pure as its delegate. O(events), once per function.
@@ -273,6 +306,10 @@ mem_pure=(f:MemWord):>bool=>$unsafe {
     if known not=? none {return known}
     # (a body that is a predicate of its parameters' fields, elements and lengths
     # reads only them: fact_predicate_summary admits nothing else)
+    if mem_reads_global(f) {
+        mem_purity[f]=false
+        return false
+    }
     if fact_predicate_summary(f) not=? 0 {
         mem_purity[f]=true
         return true
