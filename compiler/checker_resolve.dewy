@@ -179,6 +179,14 @@ ct_resolve_tuple=(tn:CTWord values_ok:bool):>CTWord=>$unsafe {
     tb_mk_tuple(el)
 }
 
+# A member of a union or an optional: a shaped array holds the rank and extents it states there,
+# as a field or an element does, so they are known again where the member is picked.
+ct_resolve_arm=(tn:CTWord):>CTWord=>$unsafe {
+    let t=ct_resolve_type(tn)
+    let nd=ct_input[0].nodes[0].ptr + tn
+    if ct_input[0].refine[0] and nd[0].kind =? 'tarray' and nd[0].ival =? 1 {return ref_field_shape(tn t [])}
+    t
+}
 ct_resolve_union=(tn:CTWord):>CTWord=>$unsafe {
     if tn <? 0 {ct_noinline_hook()}
     let result_pack=ct_input[0].pack[0] and ct_input[0].nodes[0].ptr[tn].aux not=? 11
@@ -187,7 +195,7 @@ ct_resolve_union=(tn:CTWord):>CTWord=>$unsafe {
     let nk=ct_nkids(tn)
     loop i in [0..nk) {
         if result_pack {ct_input[0].values[0] = true}
-        ms.push(ct_resolve_type(ct_kid(tn   i)))
+        ms.push(ct_resolve_arm(ct_kid(tn   i)))
         if result_pack {ct_input[0].values[0] = false}
     }
     # (`A & B`: the types in both, decisions.md batch 7)
@@ -296,7 +304,7 @@ ct_resolve_type_other=(tn:CTWord):>CTWord=>$unsafe {
         return resolve_type_soa(et   ct_input[0].nodes[0].ptr[tn].pos)
     }
     if k =? 'tptr' {return tb_mk_ptr(ct_resolve_type(CTWord(nd0[0].a)))}
-    if k =? 'topt' {return tb_mk_opt(ct_resolve_type(CTWord(nd0[0].a)))}
+    if k =? 'topt' {return tb_mk_opt(ct_resolve_arm(CTWord(nd0[0].a)))}
     if k =? 'tmap' {
         resolve_type_ide(tn)
         let d=resolve_type_map_decl(tn)

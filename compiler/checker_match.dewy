@@ -7,7 +7,7 @@ from p"checker_types.dewy" import (TypeInfo StructInfo Field Variant TK)
 from p"source_types.dewy" import SrcFile
 from p"checker_state.dewy" import (Local CheckerScope)
 from p"type_inference.dewy" import (tu_prune tu_equal)
-from p"type_unions.dewy" import uu_index
+from p"type_unions.dewy" import (uu_index uu_refined_index)
 from p"checker_resolve.dewy" import ct_resolve_family
 from p"intervals.dewy" import (interval_missing interval_meet_all interval_text)
 # `match` owns its arms: pattern reading (type, literal, variant, range and wildcard
@@ -225,6 +225,11 @@ xh_pattern=(@ms:MatchState @arm_state:ArmState arm:XHWord p:XHWord st:XHWord hid
             let held=xh_host[0].family_part(pt whole)
             if held not=? 0 {pt=tu_prune(held)}
         }
+        # (a refined arm, named by its type, as `is?` names it: `<array<int length=[2 3]>>`)
+        if xh_union(st) and not xh_union(pt) and uu_index(st pt) <? 0 {
+            let vi=uu_refined_index(st pt)
+            if vi >=? 0 {pt=tu_prune(XHWord(xh_members(st)[vi]))}
+        } else if xh_types[0].ptr[st].kind =? 'opt' and xh_types[0].ptr[tu_prune(xh_elem(st))].kind =? 'refined' and tu_equal(XHWord(xh_types[0].ptr[tu_prune(xh_elem(st))].elem) pt) {pt=tu_prune(xh_elem(st))}
         if tu_equal(pt st) {xh_nodes[0][p].kind='pwild'}
         else if xh_union(st) and uu_index(st pt) >=? 0 {
             let vi=uu_index(st pt)
