@@ -80,14 +80,23 @@ resolve_type_map_decl=(tn:int64):>int64=>$unsafe {
 resolve_type_contract=(tn:int64 base:int64 ps:array<int64> names:array<int64> mm:int64):>int64=>{
     mk_callable_contract(base effect_contract(tn ps names mm))
 }
-resolve_type_error=(kind:int64 tn:int64 count:int64):>void=>$unsafe {
+resolve_type_error=(kind:int64 tn:int64 detail:int64):>void=>$unsafe {
     let pos=nodes.ptr[tn].pos
     if kind =? 2 {fatal(pos "duplicate record field '{name_of(TypeHookWord(nodes.ptr[tn].name))}'")}
     if kind =? 3 {fatal(pos "inline record fields need value types")}
     if kind =? 4 {fatal(pos "parentheses group several values only as a binding's type, `let p:(int64 int64) = ...`, or a function's result, `:>(int64 int64)`")}
     if kind =? 5 {fatal(pos "Effect row is not a value type")}
-    if kind =? 6 {fatal(pos "type '{name_of(TypeHookWord(nodes.ptr[tn].name))}' takes no type arguments")}
-    if kind =? 7 {fatal(pos "type '{name_of(TypeHookWord(nodes.ptr[tn].name))}' expects {count} type argument(s), got {nkids(tn)}")}
+    if kind =? 6 {
+        let name=if dewy_at(pos) {type_str(detail true)} else {name_of(TypeHookWord(nodes.ptr[tn].name))}
+        if name =? "int64" and nkids(tn) =? 1 {
+            let arg=kid(tn 0)
+            if nodes.ptr[arg].kind =? 'trefined' and nodes.ptr[arg].aux =? 1 {
+                fatal(pos "`int64` takes no type arguments. Write an integer range directly, as in `base:2..36`")
+            }
+        }
+        fatal(pos "type '{name}' takes no type arguments")
+    }
+    if kind =? 7 {fatal(pos "type '{name_of(TypeHookWord(nodes.ptr[tn].name))}' expects {detail} type argument(s), got {nkids(tn)}")}
     if kind =? 8 {fatal(pos "`rational` is the exact type and `rational<int64>` its one fixed-width form")}
     fatal(pos "invalid type")
 }

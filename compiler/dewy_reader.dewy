@@ -12279,9 +12279,28 @@ rd_dc_refined_parameter=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>i
     let direct:int64=rd_dc_type_named(@reader_ctx @reader_nodes)
     reader_ctx.reader.dc_parameter_type = true
     if (direct =? 0) {
+        if reader_ctx.flags.report_now {
+            rd_dc_parameter_range_hint(@reader_ctx start);
+        }
         rd_dc_unread(@reader_ctx start);
     }
     direct
+}
+
+# An interval value inside a numeric type argument needs a predicate.
+rd_dc_parameter_range_hint=(@reader_ctx:ParserContext start:int64):>void=>$unsafe {
+    let at=int64<overflow='wrap'>(start) + 2
+    if at + 5 >=? reader_ctx.tokens.length {return}
+    let tokens=reader_ctx.tokens.ptr
+    if tokens[at].symbol not=? 'lparen' {return}
+    let low=rd_dc_int_leaf(@reader_ctx at + 1)
+    if low =? 0 or tokens[at + 1 + low].symbol not=? 'range' {return}
+    let high_at=at + 2 + low
+    if high_at + 3 >=? reader_ctx.tokens.length {return}
+    let high=rd_dc_int_leaf(@reader_ctx high_at)
+    if high =? 0 or tokens[high_at + high].symbol not=? 'rbrack' or tokens[high_at + high + 1].symbol not=? 'rangle' {return}
+    let name=rd_dn_payload(@reader_ctx tokens[start])
+    rd_dc_hint(@reader_ctx rd_mkpos(reader_ctx.file tokens[at].start) "write a predicate for a half-open integer range, as in `{name}<n => 2 <? n <=? 36>` for `(2..36]`");
 }
 
 # The refinement of base at dc_parser.at (dw_type's condition: a `trefined` naming its value).
