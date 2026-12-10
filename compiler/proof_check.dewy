@@ -1,0 +1,40 @@
+$runtime_checks
+from p"ast.jo" import nodes
+from p"util.jo" import (files pos_file)
+from p"source_queries.dewy" import line_col
+from p"ir.jo" import VI
+from p"ir_builders.dewy" import (e_addi e_bin e_call3 e_iconst)
+from p"lower_primitives.dewy" import (e_call_nr1 e_daddr rt str_data)
+from p"lower_storage.dewy" import (endc iff)
+from p"@lib/core/os.jo" import append_file
+
+let proof_check=false
+let proof_report=""
+# Deduplicate lowering retries (notably the initializer) within one build.
+let proof_sites:dict<string bool>=dict<string bool>()
+proof_violation=(node:int64 kind:string):>void=>$unsafe {
+    let pos=nodes.ptr[node].pos
+    let file=pos_file(pos)
+    let [line _]=line_col(pos)
+    let path=if file >=? 0 and file <? files.length {files[file].path} else {"<generated>"}
+    let msg="proof violated at {path}:{line}: {kind}\n"
+    if proof_report not=? "" {
+        let key="{node} {kind}"
+        if not proof_sites.has(key) {
+            proof_sites[key]=true
+            append_file(proof_report "{kind}\n");
+        }
+    }
+    # Already inside the failure branch. Write directly to stderr and exit
+    # without running user cleanup, allocating a message, or taking a backtrace.
+    e_call3(rt("__write_fd") e_iconst(2) e_addi(e_daddr(str_data(msg)) 24) e_iconst((msg as array<uint8>).length) (-1));
+    e_call_nr1(rt("__exit_raw") e_iconst(86) (-1));
+}
+proof_guard=(node:int64 bad:int64 kind:string):>void=>{
+    iff(bad);
+    proof_violation(node kind)
+    endc();
+}
+proof_index=(node:int64 index:int64 length:int64):>void=>{
+    proof_guard(node e_bin('geu' VI index length) "index bounds")
+}

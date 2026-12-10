@@ -1,4 +1,5 @@
 $runtime_checks
+from p"proof_check.dewy" import (proof_check proof_report)
 
 # The driver's once-per-run pieces: the command line's refusals, where the library is, the target,
 # the main file's build block and settings read before checking, running from standard input and
@@ -304,6 +305,11 @@ open_in_browser=(path:string):>bool=>{
 # `dewy-core --internal-fact-policy=require-static check ...`: the test tools' fact policy
 # (facts.jo), right after the program's name, where no command or program argument goes
 internal_options=(a:array<string>):>array<string>=>{
+    if a.length >? 2 and a[1] =? "--internal-proof-check" {
+        proof_check=true
+        proof_report=dewy_env("DEWY_PROOF_REPORT") ?? ""
+        return internal_options([a[0] a[2..a.length)...])
+    }
     if a.length >? 2 and starts_with(a[1] "--internal-fact-policy=") {
         fact_internal_policy=__str_slice(a[1] ("--internal-fact-policy=" as array<uint8>).length (a[1] as array<uint8>).length)
         return [a[0] a[2..a.length)...]
@@ -359,7 +365,7 @@ stdin_is_terminal=():>bool=>$unsafe {
 # run it with run_args
 build_and_exec=(path:string base:string key:string run_args:array<string>):>void=>{
     let cache=core_cache()
-    let name="{base}-{path_hash(key)}"
+    let name=if proof_check {"{base}-proof-{path_hash(key)}"} else {"{base}-{path_hash(key)}"}
     if (time_ns() // 1000) % 64 =? 0 {clean_cache(cache)}
     let out="{cache}/{name}.bin"
     # (made beside it, then put in its place: a copy of the program still running is not

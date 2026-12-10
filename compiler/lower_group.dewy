@@ -3,6 +3,7 @@ from p"facts_index_proofs.dewy" import (fact_storage_loop)
 from p"checker_state.dewy" import (local_env_off local_set_vreg local_vreg)
 from p"checks_index_hooks.dewy" import (str_slice_loop_fns)
 $runtime_checks
+from p"proof_check.dewy" import (proof_check proof_guard proof_index)
 from p"checker_runtime_functions.dewy" import (runtime_fn)
 from p"checker_source_positions.dewy" import (dewy_at)
 from p"expression_types.dewy" import (ntype)
@@ -729,6 +730,7 @@ gen_place=(e:LGWord write:bool):>Place=>$unsafe {
                     e_call_nr3(rt("__panic_bounds") idx length e_daddr(loc_data(nodes.ptr[e].pos)) -1);
                     endc();
                 }
+                else if proof_check {proof_index(e idx length)}
                 let data=partition_data[LGWord(nodes.ptr[a].sym)]
                 let pk:LGWord=LGWord(types.ptr[bt].st)
                 if pk >? 0 {
@@ -750,6 +752,7 @@ gen_place=(e:LGWord write:bool):>Place=>$unsafe {
                     e_call_nr3(rt("__panic_bounds") idx fp.len e_daddr(loc_data(nodes.ptr[e].pos)) -1);
                     endc();
                 }
+                else if proof_check {proof_index(e idx fp.len)}
                 let pk:LGWord=LGWord(types.ptr[bt].st)
                 if pk >? 0 {return Place[true fp.data false pk idx false]}
                 let sz=owner_stride(LGWord(types.ptr[bt].elem))
@@ -777,6 +780,7 @@ gen_place=(e:LGWord write:bool):>Place=>$unsafe {
             }
             let safety=if inb or has_flag(e NF_INBOUNDS) {1} else {index_safety(a ixn)}
             if safety =? 0 {bounds_check(arr idx nodes.ptr[e].pos);}
+            else if proof_check {proof_index(e idx arr_len(arr))}
             else if safety =? 2 and opt_release {null_check(arr idx nodes.ptr[e].pos);}
             let pk:LGWord=LGWord(types.ptr[bt].st)
             if pk >? 0 {return Place[true e_addi(arr 24) false pk idx false]}
@@ -798,6 +802,7 @@ gen_place=(e:LGWord write:bool):>Place=>$unsafe {
             let safety=index_safety(a LGWord(nodes.ptr[e].b))
             if has_flag(e NF_INBOUNDS) or (safety =? 0 and ib_has(a LGWord(nodes.ptr[e].b))) {safety=1}
             if safety =? 0 {bounds_check(arr idx nodes.ptr[e].pos);}
+            else if proof_check {proof_index(e idx arr_len(arr))}
             else if safety =? 2 and opt_release {null_check(arr idx nodes.ptr[e].pos);}
             return Place[true e_bin('add' VI e_addi(arr 24) idx)]
         }
@@ -812,6 +817,7 @@ gen_place=(e:LGWord write:bool):>Place=>$unsafe {
                 e_call_nr3(rt("__panic_bounds") idx e_iconst(n) e_daddr(loc_data(nodes.ptr[e].pos)) -1);
                 endc();
             }
+            else if proof_check {proof_index(e idx e_iconst(n))}
             let pk:LGWord=LGWord(types.ptr[bt].st)
             if pk >? 0 {return Place[true place_addr(base bt) false pk idx false]}
             let esz=tsize(LGWord(types.ptr[bt].elem))
@@ -2236,6 +2242,7 @@ gen_binary=(e:LGWord):>Val=>$unsafe {
             e_call_nr1(rt("__div_zero") e_daddr(loc_data(nodes.ptr[e].pos)) -1);
             endc();
         }
+        else if proof_check {proof_guard(e e_bin('eq' VI vb e_iconst(0)) "nonzero divisor")}
     }
     if node_aux2(nodes.ptr[e].op_ext) =? -1 and (op =? 'slash' or op =? 'percent') {
         if not sg {return V(e_bin(int_op(op false) VI va vb) false)}
@@ -3872,6 +3879,7 @@ gen_conv=(e:LGWord):>Val=>$unsafe {
             e_call_nr1(rt("__panic") e_daddr(str_data("fixed-size array needs {n} elements")) -1);
             endc();
         }
+        else if proof_check {proof_guard(e e_bin('ne' VI arr_len(src) e_iconst(n)) "fixed array length")}
         let s=new_temp(to)
         let d=e_slot(s)
         let fpk:LGWord=LGWord(types.ptr[source_type].st)
