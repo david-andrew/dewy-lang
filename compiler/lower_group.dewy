@@ -752,7 +752,14 @@ gen_place=(e:LGWord write:bool):>Place=>$unsafe {
                     e_call_nr3(rt("__panic_bounds") idx fp.len e_daddr(loc_data(nodes.ptr[e].pos)) -1);
                     endc();
                 }
-                else if proof_check {proof_index(e idx fp.len)}
+                if proof_check {
+                    # A cached path is an identifier or an unboxed field chain.
+                    # Reload its header after evaluating the index, without
+                    # repeating a user expression or trusting the cached length.
+                    let live=read_place(gen_place(a false) bt)
+                    proof_guard(e e_bin('ne' VI e_addi(live 24) fp.data) "array storage")
+                    proof_index(e idx arr_len(live))
+                }
                 let pk:LGWord=LGWord(types.ptr[bt].st)
                 if pk >? 0 {return Place[true fp.data false pk idx false]}
                 let sz=owner_stride(LGWord(types.ptr[bt].elem))
@@ -826,6 +833,7 @@ gen_place=(e:LGWord write:bool):>Place=>$unsafe {
         if bk =? 'vec' {
             let base=gen_place(a write)
             let idx=gen_index(LGWord(nodes.ptr[e].b))
+            if proof_check {proof_index(e idx e_iconst(if bt =? T_MAT4 {4} else {vec_comps(bt)}))}
             let esz:LGWord=4
             if bt =? T_MAT4 {esz=16}
             return Place[true e_bin('add' VI place_addr(base bt) e_bin('mul' VI idx e_iconst(esz)))]
@@ -2744,12 +2752,15 @@ gen_intrinsic_push=(e:LGWord arg_start:LGWord):>Val=>$unsafe {
     let stored:LGWord=0
     if has_flag(e NF_INBOUNDS) {
         # (generated code that reserved room in an array of its own: no checks)
+        if proof_check {proof_guard(e e_bin('eq' VI p e_iconst(0)) "array capacity")}
         let n0:LGWord=0
         if has_flag(e NF_COMPREHENSION) {
             n0=read_place(local_place(comprehension_push_index.get(e) ?? 0 false) T_INT)
+            if proof_check {proof_guard(e e_bin('geu' VI n0 hdr_load(p 16)) "array capacity")}
         }
         else {
             n0=hdr_load(p 8)
+            if proof_check {proof_guard(e e_bin('geu' VI n0 hdr_load(p 16)) "array capacity")}
             hdr_store(p 8 e_addi(n0 1));
         }
         e_mov(slotp e_bin('add' VI e_addi(p 24) e_bin('mul' VI n0 e_iconst(esz))));
