@@ -1,0 +1,213 @@
+$runtime_checks
+from p"ast.jo" import (NF_GLOBAL NF_MUT has_flag kid nkids nodes)
+from p"check.jo" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_PARTBORROW LF_QUIET LF_SHARED LF_SOAELEM fns locals)
+from p"exact_count_bounds.dewy" import (exact_count_bound)
+from p"expr.jo" import (CV IN)
+from p"expression_types.dewy" import (ntype)
+from p"facts_lengths.dewy" import (fact_length_max)
+from p"ast.jo" import (NF_INCLUSIVE NF_STEP)
+from p"facts_pushes.dewy" import (fact_text_whiles)
+from p"integer_conversions.dewy" import (integer_constant)
+from p"isolation_ops.dewy" import (isolation_node_children)
+from p"lower_analysis.dewy" import (checked_call_mutmask)
+from p"node_store.dewy" import (node_op)
+from p"refinement_types.dewy" import (FACT_MAX)
+from p"types.jo" import (T_MATH_INT prune)
+
+TotalWord:type=int64<overflow='wrap'>
+
+# A failed int64 read requests its owner's evaluated syntax. Index parents and
+# writes once per owner, O(nodes + edges), and memoize each local's answer for
+# the active address bound. Shared control nodes have ambiguous ancestry.
+let total_owners:dict<int64 bool>=[]
+let total_parents:dict<int64 int64>=[]
+let total_decls:dict<int64 int64>=[]
+let total_writes:dict<int64 array<int64>>=[]
+let total_lent:dict<int64 bool>=[]
+let total_answers:dict<int64 bool>=[]
+
+total_reset=():>void=>{
+    if total_owners.length =? 0 {return}
+    total_owners.clear()
+    total_parents.clear()
+    total_decls.clear()
+    total_writes.clear()
+    total_lent.clear()
+    total_answers.clear()
+}
+
+total_local=(n:TotalWord):>int64=>$unsafe {
+    if n >? 0 and nodes.ptr[n].kind =? 'ident' and nodes.ptr[n].aux =? 1 {return int64(nodes.ptr[n].sym)}
+    0
+}
+total_value=(n0:TotalWord):>int64=>$unsafe {
+    let n=n0
+    loop nodes.ptr[n].kind =? 'conv' and (nodes.ptr[n].aux =? int32(int64(CV.none_)) or nodes.ptr[n].aux =? int32(int64(CV.int_)) and prune(ntype(n)) =? T_MATH_INT) {n=TotalWord(nodes.ptr[n].a)}
+    n
+}
+total_private=(l:TotalWord):>bool=>$unsafe {
+    l >? 0 and not total_lent.has(l) and TotalWord(locals.ptr[l].flags) & (LF_ADDR | LF_ALIAS | LF_CAPTURE | LF_CAPTURED | LF_ELEMALIAS | LF_EXPOSED | LF_MUTPARAM | LF_OWNERBORROW | LF_PARTBORROW | LF_SHARED | LF_SOAELEM) =? 0
+}
+
+# A write through an unpack, a projection or a loan cannot be a scalar step.
+total_target=(n:TotalWord write:TotalWord depth:TotalWord):>bool=>$unsafe {
+    if n <=? 0 {return true}
+    if depth >=? 64 {return false}
+    let l=total_local(n)
+    if l >? 0 {
+        if write =? 0 {total_lent[l]=true}
+        else {
+            let writes=total_writes.get(l) ?? []
+            # Cap the per-local copy as well as the proof search. Every
+            # consumer rejects a local with an incomplete write inventory.
+            if writes.length >=? 16 {total_lent[l]=true}
+            else {writes.push(write); total_writes[l]=writes}
+        }
+        return true
+    }
+    let k=nodes.ptr[n].kind
+    if k =? 'tuple' {
+        loop i in [0..nkids(n)) {if not total_target(kid(n i) 0 depth + 1) {return false}}
+    } else if k =? 'addr' or k =? 'index' or k =? 'field' or k =? 'unwrap' or k =? 'narrow' or k =? 'conv' {
+        return total_target(TotalWord(nodes.ptr[n].a) 0 depth + 1)
+    }
+    true
+}
+total_index=(n:TotalWord parent:TotalWord depth:TotalWord @remaining:TotalWord):>bool=>$unsafe {
+    if n <=? 0 {return true}
+    remaining -= 1
+    if remaining <? 0 or depth >? 96 {return false}
+    if total_parents.has(n) {total_parents[n]=-1; return true}
+    total_parents[n]=parent
+    let nd=nodes.ptr[n]
+    let k=nd.kind
+    if k =? 'vardecl' and nd.sym >? 0 and not has_flag(n NF_GLOBAL) {total_decls[TotalWord(nd.sym)]=n}
+    if k =? 'assign' and not total_target(TotalWord(nd.a) n 0) {return false}
+    if (k =? 'addr' or k =? 'for_' and has_flag(n NF_MUT)) and not total_target(TotalWord(nd.a) 0 0) {return false}
+    if k =? 'call' or k =? 'pair' {
+        let mask=checked_call_mutmask(n)
+        if mask not=? 0 {
+            loop i in [0..nkids(n)) {
+                if (i >=? 63 or mask & (TotalWord(1) << i) not=? 0) and not total_target(kid(n i) 0 0) {return false}
+            }
+        }
+    }
+    if k =? 'intrinsic' and nkids(n) >? 0 and (nd.aux as IN) not=? IN.len {
+        # Record even an unfamiliar intrinsic as a possible receiver write.
+        if not total_target(kid(n 0) n 0) {return false}
+    }
+    if k =? 'lambda' or k =? 'fn_' {return true} # their captures are excluded above
+    let mask=isolation_node_children(n)
+    if mask <? 0 or k =? 'lazy_' or k =? 'partial' {return false}
+    if mask & 1 not=? 0 and not total_index(TotalWord(nd.a) n depth + 1 @remaining) {return false}
+    if mask & 2 not=? 0 and not total_index(TotalWord(nd.b) n depth + 1 @remaining) {return false}
+    if mask & 4 not=? 0 and not total_index(TotalWord(nd.c) n depth + 1 @remaining) {return false}
+    if mask & 16 not=? 0 {
+        loop i in [0..nkids(n)) {if not total_index(kid(n i) n depth + 1 @remaining) {return false}}
+    }
+    true
+}
+
+# Only statements executed at most once per pass can debit that pass. A
+# condition, defer, nested loop or re-entered owner cannot stand for one visit.
+total_enclosing=(n:TotalWord stop:TotalWord):>int64=>$unsafe {
+    let child=n
+    loop child >? 0 {
+        let p=total_parents.get(child) ?? -1
+        if p =? stop {return 0}
+        if p <=? 0 {return -1}
+        let nd=nodes.ptr[p]
+        if nd.kind =? 'for_' or nd.kind =? 'while_' {return if nd.b =? child {p} else {-1}}
+        if nd.kind not=? 'block' and nd.kind not=? 'exprstmt' and not (nd.kind =? 'if_' and nd.a not=? child) {return -1}
+        child=p
+    }
+    -1
+}
+total_exclusive=(a:TotalWord b:TotalWord stop:TotalWord):>bool=>$unsafe {
+    let x=a
+    loop x >? 0 and x not=? stop {
+        let p=total_parents.get(x) ?? -1
+        if p >? 0 and nodes.ptr[p].kind =? 'if_' {
+            let other=if nodes.ptr[p].b =? x {TotalWord(nodes.ptr[p].c)} else {TotalWord(nodes.ptr[p].b)}
+            let y=b
+            loop y >? 0 and y not=? p and y not=? stop {
+                if y =? other {return true}
+                y=total_parents.get(y) ?? -1
+            }
+        }
+        x=p
+    }
+    false
+}
+total_step=(n:TotalWord l:TotalWord):>int64=>$unsafe {
+    let v=TotalWord(nodes.ptr[n].b)
+    if nodes.ptr[n].kind not=? 'assign' or nodes.ptr[n].aux not=? 0 or node_op(nodes.ptr[n].op_ext) not=? 47 {return 0}
+    if nodes.ptr[v].kind not=? 'binary' or nodes.ptr[v].aux not=? 0 or node_op(nodes.ptr[v].op_ext) not=? 58 or prune(ntype(v)) not=? T_MATH_INT {return 0}
+    if total_local(TotalWord(nodes.ptr[v].a)) =? l {return TotalWord(nodes.ptr[v].b)}
+    if total_local(TotalWord(nodes.ptr[v].b)) =? l {return TotalWord(nodes.ptr[v].a)}
+    0
+}
+total_visits=(loop_:TotalWord):>bool=>$unsafe {
+    if nodes.ptr[loop_].kind =? 'while_' {return fact_text_whiles.has(loop_)}
+    if nodes.ptr[loop_].kind not=? 'for_' {return false}
+    if nodes.ptr[loop_].aux =? 1 or nodes.ptr[loop_].aux =? 3 {return true}
+    # Unit-step indices [0..length) and ordinals [1..length] each
+    # make at most one visit per snapshot element.
+    let it=TotalWord(nodes.ptr[loop_].a)
+    if nodes.ptr[loop_].aux not=? 0 or nodes.ptr[it].kind not=? 'range' or has_flag(it NF_STEP) or nodes.ptr[it].a <=? 0 or nodes.ptr[it].b <=? 0 {return false}
+    let [known lo]=integer_constant(TotalWord(nodes.ptr[it].a))
+    let upper=total_value(TotalWord(nodes.ptr[it].b))
+    known and lo =? (if has_flag(it NF_INCLUSIVE) {1} else {0}) and nodes.ptr[upper].kind =? 'intrinsic' and nodes.ptr[upper].aux =? int32(int64(IN.len))
+}
+
+# The counter starts at zero. Each snapshot element (or grapheme of a fresh
+# cursor) pays for at most one bounded addition or reset. A reset to k costs
+# at most k because the old counter is nonnegative. Both a partial run saved
+# inside the loop and its final value satisfy the bound, even on early exit.
+total_counted=(l:TotalWord decl:TotalWord writes:array<int64> cap:TotalWord):>bool=>$unsafe {
+    let scope=total_parents.get(decl) ?? -1
+    if scope <=? 0 {return false}
+    let visit:TotalWord=0
+    let charges:array<int64>=[]
+    loop w in writes {
+        if nodes.ptr[w].kind not=? 'assign' or nodes.ptr[w].aux not=? 0 or node_op(nodes.ptr[w].op_ext) not=? 47 {return false}
+        let p=total_enclosing(w scope)
+        if p <=? 0 or not total_visits(p) or total_enclosing(p scope) not=? 0 {return false}
+        if visit not=? 0 and visit not=? p {return false}
+        visit=p
+        let step=total_step(w l)
+        let b=exact_count_bound(if step >? 0 {step} else {TotalWord(nodes.ptr[w].b)})
+        if b.wide or b.lo <? 0 or b.hi >? FACT_MAX // cap {return false}
+        if b.hi >? 0 {
+            loop other in charges {if not total_exclusive(w other visit) {return false}}
+            charges.push(w)
+        }
+    }
+    visit >? 0
+}
+
+total_word_read=(n:TotalWord):>bool=>$unsafe {
+    let l=total_local(n)
+    if l <=? 0 or prune(ntype(n)) not=? T_MATH_INT or TotalWord(locals.ptr[l].flags) & (LF_ASSIGNED | LF_BYREF | LF_QUIET) not=? LF_ASSIGNED {return false}
+    let owner=TotalWord(locals.ptr[l].owner)
+    if owner <=? 0 {return false}
+    let cap=fact_length_max()
+    let key=if cap =? FACT_MAX {-l} else {l}
+    let cached=total_answers.get(key)
+    if cached not=? none {return cached}
+    total_answers[key]=false
+    if not total_owners.has(owner) {
+        let budget:TotalWord=8192
+        total_owners[owner]=total_index(TotalWord(fns.ptr[owner].body) 0 0 @budget)
+    }
+    if not total_owners[owner] or not total_private(l) {return false}
+    let decl=total_decls.get(l) ?? 0
+    if decl <=? 0 {return false}
+    let [known init]=integer_constant(TotalWord(nodes.ptr[decl].b))
+    if not known or init not=? 0 {return false}
+    let writes=total_writes.get(l) ?? []
+    if writes.length =? 0 or writes.length >? 16 {return false}
+    let ok=total_counted(l decl writes cap)
+    total_answers[key]=ok
+    ok
+}

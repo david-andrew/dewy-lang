@@ -1112,6 +1112,11 @@ intermediates without allocating a big integer. A result that needs arbitrary
 precision uses `int`'s bigint path; `$no_hidden_costs` reports that possible
 allocation rather than introducing a fit obligation at the arithmetic.
 
+An exact `int` counter initialized to zero can be stored in `int64` when it
+counts at most once per element of a text, array or dictionary. A run counter
+may reset to zero or one. A larger bounded step also fits when its maximum
+times the collection's maximum length fits in `int64`.
+
 By default, the counter-progress axiom assumes additive updates of 64-bit
 counters and accumulators by a bounded machine-word amount cannot overflow.
 An unsigned one counting down, `n -= 1`, still needs proof that it stays at or above 0.
