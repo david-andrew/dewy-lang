@@ -19,7 +19,7 @@ def test_bounds_self_check(compiler, tmp_path, monkeypatch):  # noqa: F811
     marker = f'proof violated at {program}:2: index bounds'.encode()
     for checked in (False, True):
         binary = tmp_path / f'bounds-{checked}'
-        options = ['--internal-proof-check'] if checked else []
+        options = ['--internal-fact-policy=require-static', '--internal-proof-check'] if checked else []
         subprocess.run([compiler, *options, 'build', program, '-o', binary],
                        capture_output=True, check=True, timeout=90)
         assert (marker in binary.read_bytes()) == checked
