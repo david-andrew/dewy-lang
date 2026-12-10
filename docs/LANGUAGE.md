@@ -3546,6 +3546,23 @@ They evaluate the key once per element and choose the first of equal keys.
 The scan does not allocate a copy of the array tail, and the returned value
 remains independent of the source. An empty input raises an error.
 
+### Flattening nested arrays
+
+For a growable array of arrays, `xs.flatten` collects the elements of the inner
+arrays in order. Rows may have different lengths, and empty rows add no
+elements. It removes one level of nesting, so an array of arrays of arrays
+becomes an array of arrays.
+
+```dewy
+xs:array<array<int64>> = [[1 2] [] [3]]
+printl(xs.flatten)                     # [1 2 3]
+printl([loop r in xs loop x in r x])    # [1 2 3]
+```
+
+A comprehension collects one value per iteration. Use the nested loop form
+when each outer iteration computes a sequence to collect from, with that
+sequence as the inner iterable.
+
 ## Numeric arrays and matrices
 
 Matrix slices carry their selected shape into subsequent indexing and dotted
