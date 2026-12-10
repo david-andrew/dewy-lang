@@ -64,6 +64,8 @@ def main():
                         default='all')
     parser.add_argument('--minutes', type=int, default=5, help='duration of the arithmetic oracle run')
     parser.add_argument('--seed', type=int, default=1, help='first arithmetic generator seed')
+    parser.add_argument('--failures', type=Path, default=dewy_fuzz.FAILURES,
+                        help='where to keep arithmetic oracle failures and their seeds')
     args = parser.parse_args()
     if args.minutes <= 0:
         parser.error('--minutes must be positive')
@@ -104,7 +106,7 @@ def main():
                     failed |= bool(dewy_fuzz.fuzz(
                         compiler, seed=args.seed, minutes=args.minutes, workers=args.n,
                         features=('arithmetic', 'checked', 'floats'), shrink=0,
-                        work=work, quiet=True))
+                        work=work, failures_dir=args.failures.resolve(), quiet=True, stop_on_failure=True))
             except (OSError, RuntimeError, subprocess.SubprocessError) as error:
                 print(error, file=sys.stderr)
                 failed = True

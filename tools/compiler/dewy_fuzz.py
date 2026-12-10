@@ -318,7 +318,8 @@ def parse(stdout: str) -> tuple[dict[int, str], int | None]:
 
 def fuzz(compiler: Path, *, seed: int = 1, count: int | None = None, minutes: float | None = None,
          modes=MODES, workers: int = 2, batch_size: int = 8, shrink: int = 6, failures_dir: Path = FAILURES,
-         features=None, quiet: bool = False, work: Path = SCRATCH, target: str | None = None) -> int:
+         features=None, quiet: bool = False, work: Path = SCRATCH, target: str | None = None,
+         stop_on_failure: bool = False) -> int:
     started = time.monotonic()
     if count is None and minutes is None:
         count = 50
@@ -361,6 +362,8 @@ def fuzz(compiler: Path, *, seed: int = 1, count: int | None = None, minutes: fl
                 found = len(stats.failures)
                 print(f'fuzz: seeds {seed}..{number - 1}, {found} failure(s), {time.monotonic() - started:.0f} s',
                       file=sys.stderr, flush=True)
+            if stop_on_failure and stats.failures:
+                break
     finally:
         pool.shutdown()
     elapsed = time.monotonic() - started
