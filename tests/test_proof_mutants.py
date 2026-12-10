@@ -1,0 +1,84 @@
+"""The proof mutation tester (tools/compiler/proof_mutants.py): its mutations and its oracle."""
+import random
+
+from tests.support import compiler  # noqa: F401
+from tools.compiler import proof_mutants as pm
+
+PROGRAM = '''Counts:type = [hits:int64]
+bump = (@n:int64 v:int64):>void => { n = v }
+best = (x:array<int64> far:int64):>int64 => {
+    let k:int64 = 0
+    let j:int64 = 1
+    if x.length =? 0 return 0
+    loop i in [0..x.length) {
+        if x[i] >? 1 { k = i }
+        k = k + 0
+        j += 1
+    }
+    loop @e in x { e = e + 1 }
+    x[k]
+}
+main = () => printl(best([1 2 3] 77))
+'''
+
+
+def test_insertion_points_stay_inside_blocks():
+    defs = pm.definitions(PROGRAM)
+    assert [(d.start, d.end) for d in defs] == [(1, 1), (2, 13)]
+    body = defs[1]
+    text_points = {PROGRAM[p.offset:].split('\n')[0].strip() for p in body.points if not p.inline}
+    assert 'let k:int64 = 0' in text_points and 'x[k]' in text_points
+    # never inside a parenthesized list, a string, or before an else
+    assert not any(t.startswith(('else', '}', ')')) for t in text_points)
+    assert any(p.inline for p in body.points)
+
+
+def test_every_style_mutates_a_reachable_program():
+    sites = [i for i, line in enumerate(PROGRAM.split('\n')) if 'x[k]' in line or 'x[i]' in line]
+    made = {}
+    for seed in range(40):
+        mutator = pm.Mutator(PROGRAM, sites, random.Random(seed))
+        for style in pm.STYLES:
+            mutant = mutator.mutate(style)
+            if mutant is not None:
+                assert mutant.source != PROGRAM and mutant.style == style
+                made.setdefault(style, mutant)
+    assert set(pm.STYLES) - set(made) <= {'global'}
+    assert 'x.extend(x)' in made['extend self'].source
+    assert '[0..x.length]' in made['inclusive range'].source
+    assert '__pm_set = <T>(@n:T v:T)' in made['helper'].source or '__pm_clear' in made['helper'].source
+
+
+def test_collections_and_types_are_told_apart():
+    assert pm.collection('let xs:array<int64> = []\n', 'xs')
+    assert not pm.collection('s = xs[k]\n', 's')
+    assert pm.type_of('let k:int64<(>=? 0)> = 0', 'k') == 'int64<(>=? 0)>'
+    assert pm.type_of('let a = 0', 'a') == 'int'
+
+
+def test_a_failed_check_is_found_and_shrunk(compiler, tmp_path):  # noqa: F811
+    # A deliberately wrong premise at an FFI boundary stands in for a wrong fact rule.
+    program = pm.Program('external', "$extern(name='abs')\ntest_negative=(x:int32):>int32<(<? 0)>\n"
+                         'accept=(n:int32<(<=? 0)>):>void=>printl(n)\n'
+                         'unused=():>int64=>{\n    7\n}\n'
+                         'main=():>void=>$unsafe {accept(test_negative(-17))}\n', None, 'external.dewy')
+    runner = pm.Runner(compiler, tmp_path)
+    status, detail = runner.check(program, program.text)
+    assert (status, detail) == ('violated', 'refinement at line 7')
+    shrunk = pm.shrink(runner, program, program.text, 'refinement', 60)
+    assert 'unused' not in shrunk and runner.check(program, shrunk)[0] == 'violated'
+    assert runner.check(program, 'main=()=>printl(1)\n')[0] == 'ok'
+    assert runner.check(program, 'main=()=>printl(nope)\n')[0] == 'rejected'
+
+
+def test_runaway_mutants_are_inconclusive(compiler, tmp_path, monkeypatch):  # noqa: F811
+    # Self-extension in a loop doubles an array without bound; a mutant may also never stop.
+    monkeypatch.setattr(pm, 'RUN_SECONDS', 3)
+    program = pm.Program('runaway', '', None, 'runaway.dewy')
+    runner = pm.Runner(compiler, tmp_path)
+    grows = 'main = () => {\n    let xs = [1 2 3]\n    loop _ in [0..80) { xs.extend(xs) }\n    printl(xs.length)\n}\n'
+    spins = 'main = () => {\n    let n:int64 = 0\n    loop true { n = (n + 1) % 7 }\n    printl(n)\n}\n'
+    for text in (grows, spins):
+        status, _ = runner.check(program, text)
+        assert status in ('inconclusive', 'rejected')
+    assert runner.check(program, grows)[0] == 'inconclusive'

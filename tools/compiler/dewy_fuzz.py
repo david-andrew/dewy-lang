@@ -233,25 +233,10 @@ class Fuzzer:
     # Shrinking -------------------------------------------------------------------
 
     def shrink(self, failure: Failure, budget: float, tests: int = 600) -> gen.Program:
-        current = failure.case.program
-        deadline = time.monotonic() + budget
-        tried = 0
-        progress = True
-        while progress and time.monotonic() < deadline and tried < tests:
-            progress = False
-            current_size = gen.size(current)
-            for candidate in gen.reductions(current):
-                if time.monotonic() >= deadline or tried >= tests:
-                    break
-                if gen.size(candidate) >= current_size or not gen.valid(candidate):
-                    continue
-                tried += 1
-                kind, detail, _ = self.outcome(candidate, failure.mode, *candidate.outcome())
-                if kind == failure.kind and self.signature(kind, detail) == failure.signature:
-                    current = candidate
-                    progress = True
-                    break
-        return current
+        def keeps(candidate):
+            kind, detail, _ = self.outcome(candidate, failure.mode, *candidate.outcome())
+            return kind == failure.kind and self.signature(kind, detail) == failure.signature
+        return shrink(failure.case.program, gen.reductions, gen.size, keeps, budget, tests, gen.valid)
 
     def tracked_candidates(self, group: list[Failure]) -> list[Tracked]:
         modes = {f.mode for f in group}
@@ -300,6 +285,27 @@ class Fuzzer:
             f'reproduce: dewy-core build program.dewy -o program {flags}\n'
             f'regenerate: python3 -m tools.core fuzz --seed {case.seed} --count 1\n')
         return target
+
+
+def shrink(current, reductions, size, keeps, budget: float, tests: int = 600, valid=lambda _: True):
+    """Greedily take the first smaller reduction that keeps the failure, until none does."""
+    deadline = time.monotonic() + budget
+    tried = 0
+    progress = True
+    while progress and time.monotonic() < deadline and tried < tests:
+        progress = False
+        current_size = size(current)
+        for candidate in reductions(current):
+            if time.monotonic() >= deadline or tried >= tests:
+                break
+            if size(candidate) >= current_size or not valid(candidate):
+                continue
+            tried += 1
+            if keeps(candidate):
+                current = candidate
+                progress = True
+                break
+    return current
 
 
 def parse(stdout: str) -> tuple[dict[int, str], int | None]:
