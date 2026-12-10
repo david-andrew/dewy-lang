@@ -5283,6 +5283,17 @@ results include `Canceled`, an `exception` but not an `error`: after
 `if text is? error continue`, `text` is still a `string | Canceled`, while
 `if text is? exception continue` leaves the `string`.
 
+Use `:>void | Canceled` to let cancellation reach the caller while handling
+file errors locally. Here a failed read returns without printing. Cancellation
+passes through `??` to the program's normal cancellation handler.
+
+```dewy
+main = ():>void | Canceled => {
+    let text = p"data.txt".read_text ?? return
+    printl(text.length)
+}
+```
+
 Provisional path methods for durable stores (spellings unsettled): `sync`, `replace(target)` (atomic rename), `append_bytes(bytes)` and `read_at(offset count)`.
 
 `append_file(path text)` adds to the end of a file, making it if
