@@ -26,6 +26,7 @@ from p"isolation_ops.dewy" import (isolation_children)
 from p"nd_contracts.jo" import (fact_nd_call fact_nd_reads_only)
 from p"proofs.jo" import (proof_active proof_decls)
 from p"proof_ops.dewy" import (proof_term)
+from p"refine.jo" import (ref_narrowing)
 from p"refinement_types.dewy" import (FactBound FactRequest)
 from p"types.jo" import (T_U64 is_int targ telem tkind types)
 from p"diagnostic_exit.dewy" import (fatal)
@@ -135,8 +136,8 @@ fact_open=(e:PlanWord):>bool=>$unsafe {
     }
     false
 }
-# The erased subset has no calls (including overloaded operators), projections,
-# raw access or implicit helpers. Nonlinear arithmetic is pure but unsupported.
+# Only reviewed operations on pure fact terms may be erased. An overloaded
+# operator or a user call can have effects even when its result is known.
 fact_pure=(e:PlanWord @budget:PlanWord):>PlanWord=>$unsafe {
     if e =? 0 {return 0}
     budget -= 1
@@ -168,7 +169,11 @@ fact_pure=(e:PlanWord @budget:PlanWord):>PlanWord=>$unsafe {
     }
     if k =? 'not_' or k =? 'unary' or k =? 'conv' {
         if not fact_scalar(ntype(e)) or not fact_scalar(ntype(PlanWord(nodes.ptr[e].a))) {return e}
-        if k =? 'conv' and nodes.ptr[e].aux not=? int32(int64(CV.int_)) and nodes.ptr[e].aux not=? int32(int64(CV.none_)) {return e}
+        if k =? 'conv' and nodes.ptr[e].aux not=? int32(int64(CV.int_)) and nodes.ptr[e].aux not=? int32(int64(CV.none_)) {
+            # A fixed-width cast's generated range check is itself an obligation
+            # of the erased assertion. A user refinement can read other places.
+            if nodes.ptr[e].aux not=? int32(int64(CV.refinement)) or not ref_narrowing.has(e) {return e}
+        }
         return fact_pure(PlanWord(nodes.ptr[e].a) @budget)
     }
     if k =? 'and_' or k =? 'or_' or k =? 'binary' and nodes.ptr[e].aux =? 0 {

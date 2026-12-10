@@ -1115,6 +1115,8 @@ allocation rather than introducing a fit obligation at the arithmetic.
 By default, the counter-progress axiom assumes additive updates of 64-bit
 counters and accumulators by a bounded machine-word amount cannot overflow.
 An unsigned one counting down, `n -= 1`, still needs proof that it stays at or above 0.
+A guard keeps its comparison across a lossless integer conversion. For example,
+with `r:uint64` and `b:uint8`, `if b <=? r { r -= b as uint64 }` proves the subtraction fits.
 A bounded mathematical increment, such as `value and 65535`, `i%7+1` or `xs.length-1` (also through immutable locals), also qualifies.
 An entry read back from its own key counts too: `counts[w] = (counts.get(w) ?? 0) + 1`, when the
 default and the increment are both bounded (another key, another dictionary or an unbounded

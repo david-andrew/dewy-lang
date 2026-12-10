@@ -339,24 +339,26 @@ fact_project=(@s:FactState base:ValueBuildWord selector:ValueBuildWord element:b
     v
 }
 
-# A uint64 value's signed twin: the same number as an int64, a projection of the
-# uint64 value, so one state's conversions of it share the value and the relations
-# a guard gave (`i <? xs.length` with i:uint64, then `xs[i]`). A nonnegative int64
-# converted to uint64 has the int64 as its twin. O(1) indexed projection reads.
+# Exact integers use ordinary bounds except for uint64, whose bounds are
+# biased by 2^63. Keep the two encodings of a captured value together.
 const FACT_SIGNED_TWIN = -52
 fact_twin_of=(@s:FactState v:ValueBuildWord):>int64=>{
     let i=fact_projection_find_ref(@s v FACT_SIGNED_TWIN false)
     if i >=? 0 {s.projections[i].value} else {0}
 }
-fact_twin_link=(@s:FactState v:ValueBuildWord twin:ValueBuildWord):>void=>{
-    if v not=? 0 and twin not=? 0 and s.projections.length <? FACT_CAP and fact_twin_of(@s v) =? 0 {fact_add_projection(@s FactProjection(v FACT_SIGNED_TWIN false twin))}
-}
-# (v's twin within b, the decoded interval: made when v has none)
-fact_signed_twin=(@s:FactState v:ValueBuildWord b:FactBound):>int64=>{
+# The caller proves that this conversion preserves the mathematical value.
+# Writes replace a place's value ID, so a later read gets its own conversion.
+# Two indexed projections per demanded pair, within the existing state cap.
+fact_integer_twin=(@s:FactState v:ValueBuildWord t:ValueBuildWord b:FactBound origin:ValueBuildWord=0):>int64=>{
     let twin=fact_twin_of(@s v)
     if twin =? 0 {
-        twin=fact_new(@s b FactTerm(type=T_INT))
-        fact_twin_link(@s v twin)
+        twin=fact_new(@s b FactTerm(origin=origin type=t))
+        # Some opaque results have an untyped value ID. Only link encodings
+        # when one endpoint explicitly identifies the biased uint64 scale.
+        if v not=? 0 and twin not=? 0 and s.projections.length <=? FACT_CAP - 2 and (t =? T_U64) not=? (fact_type(fact_terms[v].type) =? T_U64) {
+            fact_add_projection_new(@s FactProjection(v FACT_SIGNED_TWIN false twin))
+            fact_add_projection_new(@s FactProjection(twin FACT_SIGNED_TWIN false v))
+        }
         return twin
     }
     let c=fact_bound_ref(@s twin)

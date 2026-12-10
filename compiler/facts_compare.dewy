@@ -5,12 +5,12 @@ from p"check.jo" import (fns)
 from p"checker_tokens.dewy" import (Tok)
 from p"facts.jo" import (FACT_CAP FACT_ENDS_LIT FACT_RECORD FACT_STARTS_LIT FACT_TEXT_ID FactAffine FactDifference FactProjection FactState fact_equal_arrays fact_name_starts_with fact_shared_literals fact_terms)
 from p"facts_slice_builder.dewy" import (fact_comparison)
-from p"facts_values.dewy" import (fact_domain fact_pair_key fact_project fact_signed_twin fact_twin_of fact_type)
+from p"facts_values.dewy" import (FACT_SIGNED_TWIN fact_domain fact_integer_twin fact_pair_key fact_project fact_twin_of fact_type)
 from p"facts_arith.dewy" import (fact_u64_literal)
 from p"facts_changes.dewy" import (fact_length_comparison)
 from p"facts_collect.dewy" import (fact_guarded_word fact_remainder_decided)
 from p"facts_index_writes.dewy" import (fact_add_projection fact_cmp_gen fact_cmp_hash fact_cmp_head fact_cmp_id fact_cmp_indexed fact_cmp_n fact_cmp_next fact_cmp_slot_gen fact_cmp_state fact_cmp_sync_hash fact_constant fact_diff_epoch fact_last_diffs_len fact_last_diffs_ptr fact_named_mask fact_new fact_set_bool_bound fact_set_bound)
-from p"facts_projection_queries.dewy" import (fact_projection_after fact_projection_find fact_projection_find_ref fact_projection_first fact_projection_after_ref fact_projection_first_ref fact_projection_origin_ref)
+from p"facts_projection_queries.dewy" import (fact_proj_neg_mask fact_projection_after fact_projection_find fact_projection_find_ref fact_projection_first fact_projection_after_ref fact_projection_first_ref fact_projection_origin_ref)
 from p"facts_lengths.dewy" import (fact_difference)
 from p"facts_ranges.dewy" import (fact_host_endpoint fact_host_value)
 from p"facts_row_queries.dewy" import (fact_difference_head fact_difference_next fact_row_find)
@@ -1299,7 +1299,41 @@ fact_affine_compare=(s:FactState op:Tok av:CompareWord bv:CompareWord):>int64=>{
     }
     -1
 }
-fact_compare=(s:FactState op0:Tok a0:CompareWord b0:CompareWord):>int64=>$unsafe {
+# A literal in a repeated comparison gets a fresh ID. On an unresolved
+# equality with a converted subject, reuse a decided equality from this
+# path whose other operand is the same singleton, on either scale. Only
+# inspect the last 32 entries of the comparison index; no new state.
+fact_twin_literal_eq=(s:FactState subject:CompareWord opposite:CompareWord value:CompareWord):>int64=>{
+    if fact_cmp_state not=? 1 {return -1}
+    let unsigned=fact_type(fact_terms[subject].type) =? T_U64
+    let encoded_pair=unsigned or fact_type(fact_terms[opposite].type) =? T_U64
+    let start=max(0 CompareWord(fact_cmp_n) - 32)
+    let i:CompareWord=fact_cmp_n
+    loop i >? start {
+        i -= 1
+        let id=CompareWord(fact_cmp_id[i])
+        let t=fact_terms[id]
+        if t.op not=? 'eq' and t.op not=? 'ne' {continue}
+        let other:CompareWord=0
+        let target=value
+        if t.a =? subject {other=t.b}
+        else if t.b =? subject {other=t.a}
+        else {
+            # Only the lower half of uint64 is an ordinary int64 singleton.
+            if not encoded_pair or (value <? 0) not=? unsigned {continue}
+            if t.a =? opposite {other=t.b}
+            else if t.b =? opposite {other=t.a}
+            else {continue}
+            target=value xor FACT_MIN
+        }
+        let ob=fact_bound(s other)
+        if ob.wide or ob.lo not=? target or ob.hi not=? target {continue}
+        let truth=fact_truth(s id)
+        if truth >=? 0 {return int64((truth =? 1) =? (t.op =? 'eq'))}
+    }
+    -1
+}
+fact_compare=(s:FactState op0:Tok a0:CompareWord b0:CompareWord twins:bool=true):>int64=>$unsafe {
     let op=op0
     let a=a0
     let b=b0
@@ -1323,6 +1357,7 @@ fact_compare=(s:FactState op0:Tok a0:CompareWord b0:CompareWord):>int64=>$unsafe
         if (op =? 'lt' or op =? 'le') and fact_guard_compare(s a b (if op =? 'lt' {-1} else {0})) {return 1}
         # (a wide value marked nonzero still differs from a zero)
         if op =? 'eq' and (x.nz and not y.wide and y.lo =? 0 and y.hi =? 0 or y.nz and not x.wide and x.lo =? 0 and x.hi =? 0) {return int64(invert)}
+        if twins and (CompareWord(fact_proj_neg_mask) & (CompareWord(1) << -FACT_SIGNED_TWIN)) not=? 0 {return fact_compare_twins(s op0 a0 b0)}
         return -1
     }
     if a not=? 0 and a =? b {
@@ -1479,6 +1514,10 @@ fact_compare=(s:FactState op0:Tok a0:CompareWord b0:CompareWord):>int64=>$unsafe
         }
     }
     if op =? 'eq' and fact_apart_on and fact_index_apart(s a b) {return int64(invert)}
+    if twins and (CompareWord(fact_proj_neg_mask) & (CompareWord(1) << -FACT_SIGNED_TWIN)) not=? 0 {
+        let result=fact_compare_twins(s op0 a0 b0)
+        if result >=? 0 {return result}
+    }
     if ta_op not=? 'plus' and ta_op not=? 'minus' and ta_op not=? 'star' and tb_op not=? 'plus' and tb_op not=? 'minus' and tb_op not=? 'star' {return -1}
     let aff:CompareWord=CompareWord(fact_affine_compare(s op a b))
     if invert and aff >=? 0 {return int64(1 - aff)}
@@ -1486,6 +1525,23 @@ fact_compare=(s:FactState op0:Tok a0:CompareWord b0:CompareWord):>int64=>$unsafe
 }
 fact_compare_ref=(@s:FactState op0:Tok a0:CompareWord b0:CompareWord):>int64=>$unsafe {
     fact_compare(s op0 a0 b0)
+}
+fact_compare_twins=(s:FactState op:Tok left:CompareWord right:CompareWord):>int64=>{
+    # Both twins denote the same mathematical operands on the opposite scale.
+    # Two indexed reads on an unresolved comparison in a function with a
+    # cast. Recheck once on the other scale, or consult its literal guard.
+    let a=fact_twin_of(@s left)
+    let b=fact_twin_of(@s right)
+    if a =? 0 or b =? 0 {
+        if op not=? 'eq' and op not=? 'ne' or a =? b {return -1}
+        let bound=fact_bound(s (if a =? 0 {left} else {right}))
+        if bound.wide or bound.lo not=? bound.hi {return -1}
+        let truth=if a =? 0 {fact_twin_literal_eq(s right b bound.lo)} else {fact_twin_literal_eq(s left a bound.lo)}
+        if truth >=? 0 and op =? 'ne' {return 1 - truth}
+        return truth
+    }
+    if (fact_type(fact_terms[a].type) =? T_U64) not=? (fact_type(fact_terms[b].type) =? T_U64) {return -1}
+    fact_compare(s op a b false)
 }
 # Disequality from element facts (handles round1 §4.5): two indexes of one
 # array value whose elements have disjoint known intervals, or a field of
@@ -2057,13 +2113,13 @@ fact_assume=(@s:FactState v:CompareWord truth:bool known0:CompareWord=-2):>void=
     if exact or x.lo not=? x0.lo or x.hi not=? x0.hi or x.nz not=? x0.nz or x.lo >? x.hi or x.lo =? x.hi and (x.hi =? FACT_MAX or x.lo =? FACT_MIN) {
         fact_set_bound(@s a x exact)
         if not s.live {return}
-        if op =? 'lt' or op =? 'le' or op =? 'eq' {fact_narrow_u64_source(@s a x)}
+        if (CompareWord(fact_proj_neg_mask) & (CompareWord(1) << -FACT_SIGNED_TWIN)) not=? 0 {fact_narrow_integer_twin(@s a x)}
         if not s.live {return}
     }
     if exact or y.lo not=? y0.lo or y.hi not=? y0.hi or y.nz not=? y0.nz or y.lo >? y.hi or y.lo =? y.hi and (y.hi =? FACT_MAX or y.lo =? FACT_MIN) {
         fact_set_bound(@s b y exact)
         if not s.live {return}
-        if op =? 'lt' or op =? 'le' or op =? 'eq' {fact_narrow_u64_source(@s b y)}
+        if (CompareWord(fact_proj_neg_mask) & (CompareWord(1) << -FACT_SIGNED_TWIN)) not=? 0 {fact_narrow_integer_twin(@s b y)}
         if not s.live {return}
     }
     if (op =? 'lt' or op =? 'le') and s.differences.length >? 0 {
@@ -2155,33 +2211,39 @@ fact_twin_below=(@s:FactState a:CompareWord b:CompareWord d:CompareWord at:Compa
     let y=fact_bound_ref(@s tb)
     let x=fact_bound_ref(@s a)
     # (b's number fits int64, so a's below it does: a's encoded low end is below 2^63)
-    if y.wide or x.wide or y.hi <? d or x.lo >=? 0 {return}
-    let ta=fact_signed_twin(@s a FactBound(x.lo xor FACT_MIN y.hi - d))
+    if y.wide or x.wide or y.hi <? d or x.lo >=? 0 or y.hi =? FACT_MAX and fact_open_endpoint(s tb true) {return}
+    let ta=fact_integer_twin(@s a T_INT FactBound(x.lo xor FACT_MIN y.hi - d))
     fact_difference(@s ta tb (-d) at)
 }
-# A uint64 widened to `int` for a mixed-width comparison (`n <=? data.length - pos`)
-# narrows the original uint64 and links its signed twin once bounded within int64. O(1).
-fact_narrow_u64_source=(@s:FactState v:CompareWord b:FactBound):>void=>$unsafe {
-    if b.wide or b.lo <? 0 or b.lo >? b.hi or b.hi =? FACT_MAX and fact_open_endpoint(s v true) {return}
-    let t=fact_terms.ptr[v]
-    if t.op not=? 'eof' or t.origin <=? 0 or t.origin >=? nodes.length or nodes.ptr[t.origin].kind not=? 'conv' {return}
-    let u=fact_twin_of(@s v)
-    if u <=? 0 or fact_type(CompareWord(fact_terms.ptr[u].type)) not=? T_U64 {return}
-    let ub=fact_bound_ref(@s u)
-    if ub.wide {return}
-    let lo_u=CompareWord(b.lo) xor FACT_MIN
-    let hi_u=CompareWord(b.hi) xor FACT_MIN
-    if lo_u >? CompareWord(ub.lo) {ub.lo=lo_u}
-    if hi_u <? CompareWord(ub.hi) {ub.hi=hi_u}
-    if ub.lo >? ub.hi {s.live=false; return}
-    ub.nz=ub.nz or b.nz or b.lo >? 0
-    fact_set_bound(@s u ub)
-    if not s.live {return}
-    let twin=fact_signed_twin(@s u b)
-    if twin not=? v {
-        fact_difference(@s twin v 0 0)
-        fact_difference(@s v twin 0 0)
+# A guard narrows both exact representations of this captured value. Translate
+# only endpoints representable on the other scale. Neither encoding's nonzero
+# bit can be copied, since encoded zero denotes 2^63 on the uint64 scale.
+# O(1) indexed lookup plus the bounded open-endpoint check.
+fact_narrow_integer_twin=(@s:FactState v:CompareWord b:FactBound):>void=>{
+    if b.wide {return}
+    let twin=fact_twin_of(@s v)
+    if twin =? 0 {return}
+    let other=fact_bound_ref(@s twin)
+    if other.wide {return}
+    let lo:CompareWord=other.lo
+    let hi:CompareWord=other.hi
+    if fact_type(fact_terms[v].type) =? T_U64 {
+        if b.lo <? 0 {lo=max(lo (CompareWord(b.lo) xor FACT_MIN))}
+        else {lo=max(lo FACT_MAX - 1)}
+        if b.hi <? 0 {hi=min(hi (CompareWord(b.hi) xor FACT_MIN))}
+    } else {
+        if fact_type(fact_terms[twin].type) not=? T_U64 {return}
+        if b.lo >=? 0 {lo=max(lo (CompareWord(b.lo) xor FACT_MIN))}
+        if b.hi >=? 0 and (b.hi not=? FACT_MAX or not fact_open_endpoint(s v true)) {
+            hi=min(hi (CompareWord(b.hi) xor FACT_MIN))
+        }
     }
+    if lo >? hi {s.live=false; return}
+    if lo =? other.lo and hi =? other.hi {return}
+    other.lo=lo
+    other.hi=hi
+    other.nz=other.nz or lo >? 0 or hi <? 0
+    fact_set_bound(@s twin other)
 }
 # A compared offset `i+c` (or `i-c`) narrows i too: `i+1 <? stop` bounds i
 # below stop-1, so a counter guarded at an offset stays below a length. O(1).
