@@ -12,6 +12,10 @@ def test_every_scenario_and_style_is_generated():
     styles = {name.split('/')[2] for name in names}
     assert styles == set(pmx.WRITE_STYLES)
     assert {name.rsplit('/', 1)[1].split('+')[0] for name in names} == {'straight', 'loop'}
+    # a record broken one invariant at a time, relied on, then restored
+    assert any(name.endswith('+tie') for name in names) and any(name.endswith('+positions') for name in names)
+    lent = dict(pmx.programs())['lent record invariant/index read/direct/u/straight+tie']
+    assert lent.index('u.parent.push(') < lent.index('s = u.last()') < lent.index('u.size.push(1)')
 
 
 def test_unwritten_scenarios_build_and_run(compiler, tmp_path):  # noqa: F811

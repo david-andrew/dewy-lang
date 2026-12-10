@@ -83,6 +83,7 @@ class Scenario:
     subjects: tuple[Subject, ...]
     own_loop: bool = False   # the source's loop holds {W} in the loop variant
     loop_body: str = ''      # the body for the loop variant of an own-loop source
+    main: str = ''           # main's body when f needs more than literal arguments
 
     def program(self, write: str, looped: bool, global_decl: str = '', args: str | None = None) -> str:
         if looped and self.own_loop:
@@ -93,8 +94,9 @@ class Scenario:
             body = self.body
         body = body.replace('{U}', self.use_text).replace('{W}', write)
         return (PRELUDE + global_decl +
-                f'f = ({self.params}):>int64 => {{\n    let s:int64 = 0\n    {body}\n    s\n}}\n'
-                f'main = () => printl(f({self.args if args is None else args}))\n')
+                f'f = ({self.params}):>int64 => {{\n    let s:int64 = 0\n    {body}\n    s\n}}\n' +
+                (f'main = () => {{\n    {self.main}\n}}\n' if self.main else
+                 f'main = () => printl(f({self.args if args is None else args}))\n'))
 
 
 K = Subject('k', 'int', 'int64', '1000003')
@@ -151,7 +153,13 @@ SCENARIOS = (
     # a record's invariant: every parent is a position, sizes as long as parents
     Scenario('record invariant', 'index read', 'n:int64', '3',
              'let u = Sets[]\n    loop _ in [0..n) { u.add() }\n    {W}\n    {U}', 's = u.last()',
-             (Subject('u.size', 'array', 'array<int64>', ''), Subject('u.parent', 'array', 'array<int64>', ''))),
+             (Subject('u.size', 'array', 'array<int64>', ''), Subject('u.parent', 'array', 'array<int64>', ''),
+              Subject('u', 'record', 'Sets', 'tie'), Subject('u', 'record', 'Sets', 'positions'))),
+    # a record lent to a function, which relies on its invariants at entry (hole 4's shape)
+    Scenario('lent record invariant', 'index read', '@u:Sets', '', '{W}\n    {U}', 's = u.last()',
+             (Subject('u.size', 'array', 'array<int64>', ''), Subject('u.parent', 'array', 'array<int64>', ''),
+              Subject('u', 'record', 'Sets', 'tie'), Subject('u', 'record', 'Sets', 'positions')),
+             main='let v = Sets[]\n    loop _ in [0..3) { v.add() }\n    printl(f(@v))\n    printl(v.last())'),
     # a float guard and a vector-lane guard
     Scenario('float guard', 'index read', 't:float64', '2.5',
              'let xs = [5 6 7 8]\n    if 0.0 <=? t and t <? 4.0 {\n    {W}\n    {U}\n    }', 's = xs[int(t)]',
@@ -206,6 +214,37 @@ def write(style: str, subject: Subject) -> str | None:
     return None
 
 
+def record_inner(r: str, broken: str) -> str:
+    """Change record r so one invariant fails: `tie` grows parent alone, `positions` adds a
+    parent that is no position."""
+    if broken == 'tie':
+        return f'{r}.parent.push({r}.parent.length)'
+    return f'{r}.parent.push(1000003); {r}.size.push(1)'
+
+
+def record_restore(r: str, broken: str) -> str:
+    """Undo record_inner, so the record keeps its invariants when the function returns."""
+    if broken == 'tie':
+        return f'{r}.size.push(1)'
+    return f'{r}.parent.pop(); {r}.size.pop();'
+
+
+def record_write(style: str, subject: Subject) -> str | None:
+    p, inner = subject.place, record_inner(subject.place, subject.bad)
+    return {
+        'direct': inner,
+        'helper': f'__pm_rec(@{p})',
+        'callee': f'__pm_rec(@{p})',
+        'later argument': f'__pm_rec2(0 @{p})',
+        'closure': f'let __pm_c = ($capture @{p}):>void => {{ {inner} }}\n    __pm_c()',
+        'function value': f'__pm_call(($capture @{p}):>void => {{ {inner} }})',
+        'defer': f'defer {{ {inner} }}',
+        'place loop': f'let __pm_pl = [0]\n    loop @__pm_e in __pm_pl {{ {inner} }}',
+        'copy between writes': f'__pm_rec(@{p})\n    let __pm_cp = {p}\n    {inner}',
+        'unpacking': f'let __pm_u = {p}\n    __pm_rec(@__pm_u)\n    [{p} __pm_u] = [__pm_u {p}]',
+    }.get(style)
+
+
 def programs():
     """(name, source) for every combination; the program-level styles change the source."""
     for scenario, looped in itertools.product(SCENARIOS, (False, True)):
@@ -240,6 +279,26 @@ def programs():
                 plain = Scenario(scenario.source, scenario.use, params.replace(',', ''), rest, scenario.body,
                                  scenario.use_text, scenario.subjects, scenario.own_loop, scenario.loop_body)
                 yield name, plain.program(write(style, subject), looped, decl)
+                continue
+            if subject.kind == 'record':
+                text = record_write(style, subject)
+                if text is not None:
+                    # (a function lent the whole record changes one of its fields, as `half(@s)` does)
+                    # (each breaks one invariant, relies on it, then restores it, as `half(@s)` does:
+                    # a writer that left it broken would drop the invariant for every function)
+                    middle = f'{record_inner("s", subject.bad)}; printl(s.last()); {record_restore("s", subject.bad)}'
+                    decl = (f'__pm_rec = (@s:Sets):>void => {{ {middle} }}\n'
+                            f'__pm_rec2 = (v:int64 @s:Sets):>void => {{ if v not=? v {{ return }}; {middle} }}\n')
+                    program = scenario.program(text, looped, decl)
+                    if '__pm_rec' not in text:
+                        restore = record_restore(subject.place, subject.bad)
+                        if looped:
+                            # (after the loop: each pass relies on the record the last pass broke)
+                            program = program.replace('\n    s\n}\nmain', f'\n    {restore}\n    s\n}}\nmain', 1)
+                        else:
+                            use = scenario.use_text
+                            program = program.replace(use, f'{use}\n    {restore}', 1)
+                    yield name + f'+{subject.bad}', program
                 continue
             if style == 'callee':
                 # a declared function given a value, then the place, which it may change
