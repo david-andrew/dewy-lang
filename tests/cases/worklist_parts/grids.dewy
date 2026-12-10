@@ -1,0 +1,67 @@
+# A worklist of `[r c]` or of records stays inside the grid its parts index.
+Cell:type = [r:int64 c:int64]
+
+# rows of one length, a stack of pairs
+reached = (h:int64 w:int64):>int64 => {
+    if h <? 1 or w <? 1 return 0
+    let dist:array<array<int64>> = [loop _ in [0..h) fill(-1 w)]
+    let todo:array<[int64 int64]> = [[0 0]]
+    dist[0][0] = 0
+    let far:int64 = 0
+    loop todo.length >? 0 {
+        let [r c] = todo.pop()
+        let d = dist[r][c]
+        far = max(far d)
+        loop [dr dc] in [[-1 0] [1 0] [0 -1] [0 1]] {
+            let nr = r + dr
+            let nc = c + dc
+            if nr <? 0 or nr >=? h or nc <? 0 or nc >=? w continue
+            if dist[nr][nc] >=? 0 continue
+            dist[nr][nc] = d + 1
+            todo.push([nr nc])
+        }
+    }
+    far
+}
+# rows of any length, a live queue of records
+steps = (g:array<array<uint8>> start:Cell):>int64 => {
+    if not (0 <=? start.r <? g.length and 0 <=? start.c <? g[start.r].length) return 0
+    let dist:array<array<int64>> = [loop row in g fill(-1 row.length)]
+    let queue = [start]
+    dist[start.r][start.c] = 0
+    let last:int64 = 0
+    loop cur in @queue {
+        last = dist[cur.r][cur.c]
+        loop [dr dc] in [[-1 0] [1 0] [0 -1] [0 1]] {
+            let nr = cur.r + dr
+            let nc = cur.c + dc
+            if nr <? 0 or nr >=? g.length or nc <? 0 or nc >=? g[nr].length continue
+            if g[nr][nc] =? b'#' or dist[nr][nc] >=? 0 continue
+            dist[nr][nc] = dist[cur.r][cur.c] + 1
+            queue.push(Cell[nr nc])
+        }
+    }
+    last
+}
+# an N-D array, a queue read by position
+cells = (h:int64 w:int64):>int64 => {
+    if h <? 1 or w <? 1 return 0
+    let seen:array<int64 length=[h w]> = fill(0 h w)
+    let queue:array<[int64 int64]> = [[0 0]]
+    seen[0 0] = 1
+    let head = 0
+    let count:int64 = 0
+    loop head <? queue.length {
+        let [r c] = queue[head]
+        head += 1
+        if seen[r c] >? 0 { count += 1 }
+        if r + 1 <? h and seen[r + 1 c] =? 0 { seen[r + 1 c] = 1; queue.push([r + 1 c]) }
+        if c + 1 <? w and seen[r c + 1] =? 0 { seen[r c + 1] = 1; queue.push([r c + 1]) }
+    }
+    count
+}
+main = () => {
+    printl(reached(3 4))
+    printl(steps(["..#" as array<uint8> "." as array<uint8> "...." as array<uint8>] Cell[0 0]))
+    printl(cells(3 4))
+}

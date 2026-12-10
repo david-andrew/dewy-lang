@@ -34,7 +34,7 @@ from p"facts_library.dewy" import (fact_chosen_call fact_copy_length_call fact_c
 from p"facts_lifecycle.dewy" import (fact_bounded_index fact_exact_demand fact_parallel_range_call fo_fn_has_alias)
 from p"facts_loops.dewy" import (fact_loop_contract_call fact_loop_index_local fact_loop_nd_call fact_loop_step fact_loop_unbounded_field)
 from p"checks_thin_expr.dewy" import (is_map_type)
-from p"facts_maps.dewy" import (fact_arena_mark_possible fact_map_bounded_call fact_map_builtin_key fact_map_call fact_map_clear_call fact_map_insert_call fact_map_store_call fact_map_reserve_call fact_map_snapshot_call)
+from p"facts_maps.dewy" import (fact_arena_mark_possible fact_arena_parts fact_map_bounded_call fact_map_builtin_key fact_map_call fact_map_clear_call fact_map_insert_call fact_map_store_call fact_map_reserve_call fact_map_snapshot_call)
 from p"facts_members.dewy" import (fact_member_admit)
 from p"facts_numeric.dewy" import (fact_abs_call fact_bit_count_call fact_clamp_call fact_extremum_call fact_mod_call fact_power_call fact_rational_arith fact_rational_constructor fact_rational_divmod fact_rational_promotion fact_rational_zero_test fact_shift_obliged)
 from p"facts_plans.dewy" import (fact_int_components fact_plan_current)
@@ -126,6 +126,8 @@ let fsp_has_int_push:bool=false
 let fsp_has_map_store:bool=false
 let fsp_has_int_store:bool=false
 let fsp_has_int_read:bool=false
+let fsp_has_part_read:bool=false
+let fsp_part_pushed:array<int64>=[]
 let fsp_dep_gen:array<uint16>=[]
 let fsp_pw_gen:array<uint16>=[]
 let fsp_sw_gen:array<uint16>=[]
@@ -142,6 +144,8 @@ fsp_wr_reset=():>void=>$unsafe {
     fsp_has_map_store=false
     fsp_has_int_store=false
     fsp_has_int_read=false
+    fsp_has_part_read=false
+    if fsp_part_pushed.length >? 0 {fsp_part_pushed.clear()}
     if fsp_wr_g =? uint16(0) {
         if fsp_loc_gen.length >? 0 {mem_set(fsp_loc_gen.ptr as ptr<uint8> 0 fsp_loc_gen.length * 4)}
         if fsp_glob_gen.length >? 0 {mem_set(fsp_glob_gen.ptr as ptr<uint8> 0 fsp_glob_gen.length * 4)}
@@ -1192,18 +1196,21 @@ fsp_l1_intrinsic=(n:SlicePrepWord flags:SlicePrepWord @writers:FactSliceEdges @e
         let t1=ntype(a1)
         let ft1=if types.ptr[t1].kind =? 'refined' {fact_type(t1)} else {t1}
         let is_i=types.ptr[ft1].kind =? 'int_' and types.ptr[ft1].sign and (types.ptr[ft1].bits <? 0 or types.ptr[ft1].bits >=? 32)
-        if not rows or not fsp_has_local_push or is_i {
+        let is_parts=not is_i and fact_arena_parts(ft1)
+        if not rows or not fsp_has_local_push or is_i or is_parts {
             let pr=fact_push_receiver(a0)
             if pr >? 0 {
                 fsp_has_local_push=true
                 if not rows and fact_row_array(ntype(a0)) {rows=true}
-                if is_i {
+                if is_parts and not fsp_part_pushed.contains(pr) {fsp_part_pushed.push(pr)}
+                if is_i or is_parts {
                     fsp_set_mark(@fsp_push_gen pr)
                     fsp_has_int_push=true
                 }
             }
         }
     }
+    if id =? IN.pop and not fsp_has_part_read and nodes.ptr[n].nlist =? int32(1) and fact_arena_parts(ntype(n)) {fsp_has_part_read=true}
     if id =? IN.push or id =? IN.pop or id =? IN.clear or id =? IN.reserve or id =? IN.insert or id =? IN.remove or id =? IN.extend or id =? IN.truncate or id =? IN.resize {
         let a0=SlicePrepWord(lists.ptr[SlicePrepWord(nodes.ptr[n].list)])
         fact_slice_target(@writers a0 n)
@@ -1454,7 +1461,7 @@ fsp_l2_intrinsic=(n:SlicePrepWord writers:FactSliceEdges):>void=>$unsafe {
             let t1=ntype(a1)
             let ft1=fact_type(t1)
             if tkind(ft1) =? 'array' or (fsp_has_map_store and tkind(ft1) =? 'struct_' and fact_record_maps(ft1)) {fsp_push_val(a1)}
-            if fsp_has_mark(@fsp_acc_gen fact_push_receiver(a0)) and (ft1 =? T_STR or fact_scalar(t1) and is_int(t1) or fact_int_components(ft1) >? 0) {fsp_push_val(a1)}
+            if fsp_has_mark(@fsp_acc_gen fact_push_receiver(a0)) and (ft1 =? T_STR or fact_scalar(t1) and is_int(t1) or fact_int_components(ft1) >? 0 or fact_arena_parts(ft1)) {fsp_push_val(a1)}
         } else if fsp_has_int_push and aux =? int32(int64(IN.pop)) and fact_scalar(ntype(n)) and is_int(ntype(n)) {
             fsp_has_int_read=true
             fsp_mark_int_elem(fact_push_receiver(a0) writers)
@@ -2113,13 +2120,15 @@ fsp_prepare_miss=(f:SlicePrepWord summary:bool key:SlicePrepWord share:bool):>vo
             else if has_own and aux =? int32(int64(CV.explicit_copy)) and ownership_fact_type(ntype(n)) {opaque_writes.push(n)}
             else if aux not=? int32(int64(CV.int_)) and aux not=? int32(int64(CV.none_)) and aux not=? int32(int64(CV.fixed2arr)) and not fact_pure_conversion(n) {exposed_writes.push(n)}
         } else if lk =? uint8(9) {
+            # (an integer element read, or a pair's or record's: fact_arena_flows)
+            if not (fsp_has_int_read and fsp_has_part_read) and fact_store_target_local(n) >? 0 {
+                let et=fact_type(ntype(n))
+                if types.ptr[et].kind =? 'int_' and types.ptr[et].sign and (types.ptr[et].bits <? 0 or types.ptr[et].bits >=? 32) {fsp_has_int_read=true}
+                else if fact_arena_parts(et) {fsp_has_part_read=true}
+            }
             if demand_static and not has_flag(n NF_INBOUNDS) and fact_bounded_index(n) {
                 if share or index_demands.length =? 0 {index_demands.push(n)}
                 if fact_loop_index_local(n) >? 0 {loop_indexes.push(n)}
-                if not fsp_has_int_read and fact_store_target_local(n) >? 0 {
-                    let et=fact_type(ntype(n))
-                    if types.ptr[et].kind =? 'int_' and types.ptr[et].sign and (types.ptr[et].bits <? 0 or types.ptr[et].bits >=? 32) {fsp_has_int_read=true}
-                }
                 fsp_push_act(n)
                 fsp_push_val(SlicePrepWord(nodes.ptr[n].b))
                 let a=SlicePrepWord(nodes.ptr[n].a)
@@ -2142,6 +2151,11 @@ fsp_prepare_miss=(f:SlicePrepWord summary:bool key:SlicePrepWord share:bool):>vo
     }
     if collect_panic {fact_panic_set(f psites)}
     if forks.length >? 0 {fsp_l1_forks(forks writers)}
+    # (pairs or records pushed to a local whose elements are read: what each push puts there)
+    if fsp_has_part_read {
+        fsp_has_int_read=true
+        loop l in fsp_part_pushed {fsp_mark_int_elem(l writers)}
+    }
     if fsp_val_h[1] >? 0 or fsp_act_h[1] >? 0 {
         fsp_loop2(@writers @roots @exposed_writes @opaque_writes @exits)
     }

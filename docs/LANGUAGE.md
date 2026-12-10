@@ -5771,7 +5771,9 @@ loop node in @order {
 
 An index read back from a local integer array is in bounds where every one put there was:
 if `order` starts with indices of `edges` and the loop only pushes indices of `edges`,
-`edges[node]` needs no check. The same holds of a stack emptied with `pop`.
+`edges[node]` needs no check. The same holds of a stack emptied with `pop`, and of the parts
+of pairs or records: with a queue of `[r c]`, each pushed where `grid[r][c]` is in bounds,
+`grid[r][c]` needs no check when `let [r c] = queue.pop()` reads one back.
 
 Changing the length of an array that a loop iterates by value (`push`, `pop`,
 `insert`, `remove`, `clear`, `extend`, `resize`, `truncate` on the same binding

@@ -8,7 +8,7 @@ from p"effect_types.dewy" import (PlaceIdentity)
 from p"expr.jo" import (IN union_field_sources)
 from p"set_type_queries.dewy" import (is_dewy_set_type)
 from p"checks_thin_expr.dewy" import (is_map_type)
-from p"facts.jo" import (fact_reflexive_keys fact_name_map_clear FACT_CAP FACT_ELEMENT_BELOW FACT_ELEMENT_COPY FACT_ELEMENT_LENGTH FACT_ELEMENT_OWNER FACT_ELEMENT_VALUE FACT_FIELD_KEYS FACT_KEYS_POSITIONS FACT_KEYS_SOURCE FACT_KEY_SOURCE FACT_MAP_DENSE FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_KEY_SUPERSET FACT_MAP_TOTAL FACT_MAP_POSITIONS FactProjection FactState fact_comprehension_sources fact_comprehensions fact_ensured_keys_cache fact_grown_roots fact_hull_owner fact_key_paths fact_map_of_name fact_map_snapshot_name fact_name_contains fact_name_entry fact_name_get fact_name_has fact_name_insert_if_absent fact_name_pop fact_name_present fact_name_read fact_name_store fact_name_vals fact_owner fact_policy fact_probe_on fact_query fact_selector_sources fact_slice fact_speculating fact_summary_owner fact_terms)
+from p"facts.jo" import (fact_reflexive_keys fact_name_map_clear FACT_CAP FACT_ELEMENT_BELOW FACT_ELEMENT_COPY FACT_ELEMENT_LENGTH FACT_ELEMENT_OWNER FACT_ELEMENT_SAME_LENGTH FACT_ROW_SOURCE FACT_ELEMENT_VALUE FACT_FIELD_KEYS FACT_KEYS_POSITIONS FACT_KEYS_SOURCE FACT_KEY_SOURCE FACT_MAP_DENSE FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_KEY_SUPERSET FACT_MAP_TOTAL FACT_MAP_POSITIONS FactProjection FactState fact_comprehension_sources fact_comprehensions fact_ensured_keys_cache fact_grown_roots fact_hull_owner fact_key_paths fact_map_of_name fact_map_snapshot_name fact_name_contains fact_name_entry fact_name_get fact_name_has fact_name_insert_if_absent fact_name_pop fact_name_present fact_name_read fact_name_store fact_name_vals fact_owner fact_policy fact_probe_on fact_query fact_selector_sources fact_slice fact_speculating fact_summary_owner fact_terms)
 from p"facts_values.dewy" import (fact_domain fact_scalar fact_type fact_place fact_project)
 from p"facts_compare.dewy" import (fact_add_fits fact_assume fact_compare fact_shortest)
 from p"facts_index_writes.dewy" import (fact_bind fact_constant fact_new fact_set_bound)
@@ -31,6 +31,9 @@ from p"facts_probes.dewy" import (fact_probe_record)
 from p"facts_pushes.dewy" import (fact_call_lends fact_mentions fact_push_flow fact_push_only fact_push_receiver fact_stored_arrays)
 from p"isolation_ops.dewy" import (isolation_children)
 from p"lower_analysis.dewy" import (checked_call_mutmask)
+from p"nd_contracts.jo" import (fact_nd_call)
+from p"nd_contract_ops.dewy" import (fact_nd_dim)
+from p"facts_plans.dewy" import (fact_component_selector)
 from p"ownership.jo" import (ownership_decls)
 from p"ownership_types.dewy" import (ownership_fact_type)
 from p"map_coverage.dewy" import (coverage_active coverage_checked)
@@ -90,7 +93,7 @@ let fact_arena_frames:array<FactArenaFrame>=[]
 let fact_arena_active:bool=false
 let fact_arena_cache:dict<int64 array<[int64 int64 int64 int64]>>=dict<int64 array<[int64 int64 int64 int64]>>()
 let fact_arena_possible_fns:array<uint8>=[]
-let fact_arena_flows_cache:dict<int64 array<[int64 int64]>>=dict<int64 array<[int64 int64]>>()
+let fact_arena_flows_cache:dict<int64 array<[int64 int64 int64]>>=dict<int64 array<[int64 int64 int64]>>()
 fact_arena_mark_possible=(f:MapWord flows:bool):>void=>$unsafe {
     if f <=? 0 {return}
     if f >=? fact_arena_possible_fns.length {fact_arena_possible_fns.resize(max(f + 64 fact_arena_possible_fns.length * 2 + 128))}
@@ -678,7 +681,7 @@ fact_map_range_reset=():>void=>{
     fact_arena_frames=[]
     fact_arena_active=false
     fact_arena_cache=dict<int64 array<[int64 int64 int64 int64]>>()
-    fact_arena_flows_cache=dict<int64 array<[int64 int64]>>()
+    fact_arena_flows_cache=dict<int64 array<[int64 int64 int64]>>()
     if fact_arena_possible_fns.length >? 0 {fact_arena_possible_fns.clear()}
 }
 fact_map_range_targets=(n:MapWord):>array<int64>=>$unsafe {
@@ -2407,6 +2410,10 @@ fact_map_literal_keys=(lit:MapWord):>dict<int64 bool>=>$unsafe {
 #     entry (`queue` in a breadth-first search, whose nodes index `edges`): that
 #     length is one value for the whole loop, whatever the loop does to the array
 #   kind 5: kind 1's holder, nonnegative only (`pi` of a prefix function)
+#   kinds 6 and 7: 4 and 5 for an integer part of a holder's tuples or records (`queue` of
+#     `[r c]` in a grid's search)
+#   kind 8: kind 6 for a part that indexes the row another part of the same element names
+#     (`c` in `grid[r][c]`, whose rows may differ)
 # maintain `0 <=? v <? arena.length` across the loop when initiation holds at
 # entry and every store in the loop body satisfies `0 <=? v <? arena.length`
 # (and every `arena.push(elem)` supplies an empty dict for kind-3 fields).
@@ -2600,9 +2607,36 @@ fact_arena_holder_dict_ast=(n:MapWord d:MapWord):>bool=>$unsafe {
     }
     true
 }
-# The arrays a function indexes by what it read from an integer array: [indexed array's
-# node, the local read from], through locals given the element itself. Only in a function
-# that pushes or stores integers in a local and reads them (fact_arena_mark_possible). O(body), once per function.
+# The arrays a function indexes by what it read from an array of integers, or of tuples or
+# records with integer parts (`queue` of `[r c]`), through locals given the element or the
+# part itself: [indexed array's node, the local read from, the part]. A part is 0 for an
+# integer element, else its tuple position or field name plus one; an N-D index's node is the
+# index call, its axis above the part (<< 40). Only in a function marked for it
+# (fact_arena_mark_possible). O(body), once per function.
+const FACT_ARENA_ROW:int64=4611686018427387904
+fact_arena_part_type=(t0:MapWord sel:MapWord):>MapWord=>$unsafe {
+    let t=fact_type(t0)
+    if tkind(t) =? 'tuple' {return if 0 <=? sel and sel <? MapWord(types.ptr[t].nargs) {targ(t sel)} else {0}}
+    if tkind(t) not=? 'struct_' or is_map_type(t) {return 0}
+    let st=MapWord(types.ptr[t].st)
+    loop f in [0..MapWord(structs.ptr[st].nfields)) {
+        let field=fields.ptr[MapWord(structs.ptr[st].fields) + f]
+        if MapWord(field.name) =? sel {return MapWord(field.type)}
+    }
+    0
+}
+fact_arena_parts=(t0:MapWord):>bool=>$unsafe {
+    let t=fact_type(t0)
+    if tkind(t) =? 'tuple' {
+        loop c in [0..MapWord(types.ptr[t].nargs)) {if fact_arena_int_elem(targ(t c)) {return true}}
+        return false
+    }
+    if tkind(t) not=? 'struct_' or is_map_type(t) or ownership_decls.length not=? 0 and ownership_fact_type(t) {return false}
+    let st=MapWord(types.ptr[t].st)
+    loop f in [0..MapWord(structs.ptr[st].nfields)) {if fact_arena_int_elem(MapWord(fields.ptr[MapWord(structs.ptr[st].fields) + f].type)) {return true}}
+    false
+}
+# (a holder's local << 32, plus the part)
 fact_arena_source=(e0:MapWord names:dict<int64 int64>):>MapWord=>$unsafe {
     let e=e0
     loop e >? 0 {
@@ -2613,36 +2647,50 @@ fact_arena_source=(e0:MapWord names:dict<int64 int64>):>MapWord=>$unsafe {
     if e <=? 0 {return 0}
     let k=nodes.ptr[e].kind
     if k =? 'ident' and nodes.ptr[e].aux =? int32(1) {return names.get(MapWord(nodes.ptr[e].sym)) ?? 0}
+    if k =? 'field' {
+        let whole=fact_arena_source(MapWord(nodes.ptr[e].a) names)
+        if whole <=? 0 or whole & 0xFFFFFFFF not=? 0 {return 0}
+        let sel=if nodes.ptr[e].aux =? -2 {MapWord(nodes.ptr[e].ival)} else if nodes.ptr[e].aux >=? 0 {MapWord(nodes.ptr[e].name)} else {-1}
+        let et=telem(fact_type(MapWord(locals.ptr[whole >> 32].type)))
+        return if sel >=? 0 and fact_arena_int_elem(fact_arena_part_type(et sel)) {whole + sel + 1} else {0}
+    }
     let l:MapWord=0
     if k =? 'index' and nkids(e) <=? 1 and nodes.ptr[e].b not=? 0 {l=fact_arena_local_id(MapWord(nodes.ptr[e].a))}
     else if k =? 'intrinsic' and nodes.ptr[e].aux =? int32(int64(IN.pop)) and nkids(e) >=? 1 {l=fact_push_receiver(kid(e 0))}
     if l <=? 0 {return 0}
-    let t=fact_type(MapWord(locals.ptr[l].type))
-    if tkind(t) =? 'array' and fact_arena_int_elem(telem(t)) {l} else {0}
+    fact_arena_holder(l)
 }
-fact_arena_flows=():>array<[int64 int64]>=>$unsafe {
+fact_arena_holder=(l:MapWord):>MapWord=>$unsafe {
+    let t=fact_type(MapWord(locals.ptr[l].type))
+    if tkind(t) =? 'array' and (fact_arena_int_elem(telem(t)) or fact_arena_parts(telem(t))) {l << 32} else {0}
+}
+fact_arena_flows=():>array<[int64 int64 int64]>=>$unsafe {
     let known=if fact_arena_flows_cache.length >? 0 {fact_arena_flows_cache.get(fact_owner)} else {none}
     if known not=? none {return known}
-    # (a function that reads no element of an integer local: marked 1)
+    # (a function that reads no element of such a local: marked 1)
     if fact_arena_possible_fns.ptr[fact_owner] not=? uint8(2) {return []}
     let names=dict<int64 int64>()
-    let bound:array<[int64 int64]>=[]
+    let bound:array<[int64 int64 int64]>=[]
     let reads:array<int64>=[]
     let work=[MapWord(fns.ptr[fact_owner].body)]
     loop work.length >? 0 {
         let e=work.pop()
         if e <=? 0 {continue}
         let k=nodes.ptr[e].kind
-        if k =? 'vardecl' and nodes.ptr[e].sym >? 0 and nodes.ptr[e].b >? 0 and not has_flag(e NF_GLOBAL) {bound.push([MapWord(nodes.ptr[e].sym) MapWord(nodes.ptr[e].b)])}
+        if k =? 'vardecl' and nodes.ptr[e].b >? 0 and not has_flag(e NF_GLOBAL) {
+            if nkids(e) =? 0 {if nodes.ptr[e].sym >? 0 {bound.push([MapWord(nodes.ptr[e].sym) MapWord(nodes.ptr[e].b) 0])}}
+            else {loop i in [0..nkids(e)) {if nodes.ptr[kid(e i)].sym >? 0 {bound.push([MapWord(nodes.ptr[kid(e i)].sym) MapWord(nodes.ptr[e].b) i + 1])}}}
+        }
         else if k =? 'assign' {
             let l=fact_arena_local_id(MapWord(nodes.ptr[e].a))
-            if l >? 0 {bound.push([l MapWord(nodes.ptr[e].b)])}
+            if l >? 0 {bound.push([l MapWord(nodes.ptr[e].b) 0])}
         }
         else if k =? 'for_' and nodes.ptr[e].sym >? 0 and (nodes.ptr[e].aux =? 1 or nodes.ptr[e].aux =? 2) {
             let l=fact_arena_local_id(MapWord(nodes.ptr[e].a))
-            if l >? 0 and tkind(fact_type(MapWord(locals.ptr[l].type))) =? 'array' and fact_arena_int_elem(telem(fact_type(MapWord(locals.ptr[l].type)))) {names[MapWord(nodes.ptr[e].sym)]=l}
+            let holder=if l >? 0 {fact_arena_holder(l)} else {0}
+            if holder >? 0 {names[MapWord(nodes.ptr[e].sym)]=holder}
         }
-        else if k =? 'index' and nkids(e) <=? 1 and nodes.ptr[e].b not=? 0 {reads.push(e)}
+        else if k =? 'index' and nkids(e) <=? 1 and nodes.ptr[e].b not=? 0 or k =? 'call' and nkids(e) >=? 2 and (fact_nd_call(e) =? 110 or fact_nd_call(e) =? 111) {reads.push(e)}
         let mask=isolation_children(k)
         if mask <? 0 {continue}
         if mask & 1 not=? 0 {work.push(MapWord(nodes.ptr[e].a))}
@@ -2657,28 +2705,95 @@ fact_arena_flows=():>array<[int64 int64]>=>$unsafe {
         loop b in bound {
             if names.has(b[0]) {continue}
             let h=fact_arena_source(b[1] names)
-            if h >? 0 {names[b[0]]=h}
+            if h <=? 0 {continue}
+            # (`let [r c] = queue.pop()`: each name its part)
+            if b[2] >? 0 {
+                if h & 0xFFFFFFFF not=? 0 {continue}
+                let et=fact_type(telem(fact_type(MapWord(locals.ptr[h >> 32].type))))
+                let sel=b[2] - 1
+                if tkind(et) =? 'struct_' {
+                    let st=MapWord(types.ptr[et].st)
+                    if sel >=? MapWord(structs.ptr[st].nfields) {continue}
+                    sel=MapWord(fields.ptr[MapWord(structs.ptr[st].fields) + sel].name)
+                }
+                if not fact_arena_int_elem(fact_arena_part_type(et sel)) {continue}
+                h += sel + 1
+            }
+            names[b[0]]=h
         }
     }
-    let out:array<[int64 int64]>=[]
+    let out:array<[int64 int64 int64]>=[]
     loop e in reads {
         if out.length >=? 16 {break}
+        if nodes.ptr[e].kind =? 'call' {
+            let axes=nkids(e) - (if fact_nd_call(e) =? 110 {1} else {2})
+            loop axis in [0..max(0 min(axes 4))) {
+                let h=fact_arena_source(kid(e 1 + axis) names)
+                if h >? 0 {out.push([e h >> 32 (h & 0xFFFFFFFF) + (axis << 40)])}
+            }
+            continue
+        }
         let h=fact_arena_source(MapWord(nodes.ptr[e].b) names)
         let base=fact_arena_peel(MapWord(nodes.ptr[e].a))
-        if h >? 0 and base >? 0 {out.push([base h])}
+        if h >? 0 and base >? 0 {
+            let part=h & 0xFFFFFFFF
+            let l=h >> 32
+            if part not=? 0 or fact_arena_int_elem(telem(fact_type(MapWord(locals.ptr[l].type)))) {out.push([base l part])}
+            # (`grid[r][c]`, both parts of one element: FACT_ARENA_ROW marks it, r's part above c's)
+            if part not=? 0 and nodes.ptr[base].kind =? 'index' and nkids(base) <=? 1 and nodes.ptr[base].b not=? 0 {
+                let row=fact_arena_source(MapWord(nodes.ptr[base].b) names)
+                let at=row & 0xFFFFFFFF
+                if row >? 0 and row >> 32 =? l and at >? 0 and at <? 16777216 {out.push([fact_arena_peel(MapWord(nodes.ptr[base].a)) l part + (at << 32) + FACT_ARENA_ROW])}
+            }
+        }
     }
     fact_arena_flows_cache[fact_owner]=out
     out
 }
-# The length array `e` (a local, or a field of one) has in s, or 0. O(fields).
-fact_arena_length=(@s:FactState e0:MapWord):>MapWord=>$unsafe {
+# The length array `e` (a local, or a field of one) has in s, or every row of it (`e` is
+# `grid[r]`); of an N-D index call, its array's extent on that axis. 0 for none. O(fields).
+fact_arena_length=(@s:FactState e0:MapWord axis:MapWord=0):>MapWord=>$unsafe {
     let e=fact_arena_peel(e0)
+    if e >? 0 and nodes.ptr[e].kind =? 'call' {
+        let array=fact_arena_peel(kid(e 0))
+        let held=fact_arena_place(@s array)
+        return if held <=? 0 {0} else {fact_nd_dim(@s held ntype(kid(e 0)) fact_constant(@s axis))}
+    }
+    if e >? 0 and nodes.ptr[e].kind =? 'index' and nkids(e) <=? 1 {
+        let held=fact_arena_place(@s fact_arena_peel(MapWord(nodes.ptr[e].a)))
+        let same=if held >? 0 {fact_projection_find(s held FACT_ELEMENT_SAME_LENGTH false)} else {-1}
+        return if same >=? 0 {s.projections[same].value} else {0}
+    }
+    if e <=? 0 or tkind(fact_type(ntype(e))) not=? 'array' {return 0}
+    let held=fact_arena_place(@s e)
+    if held <=? 0 {0} else {fact_project(@s held (-1) false T_INT)}
+}
+# The array of rows `e` names, as a value the loop's element stores leave alone: the array
+# its rows were made one for one from (FACT_ROW_SOURCE), or its own. 0 for none.
+fact_arena_rows=(@s:FactState e:MapWord):>MapWord=>$unsafe {
+    let held=fact_arena_place(@s e)
+    if held <=? 0 or tkind(fact_type(fact_terms[held].type)) not=? 'array' or tkind(fact_type(telem(fact_type(fact_terms[held].type)))) not=? 'array' {return 0}
+    let source=fact_projection_find(s held FACT_ROW_SOURCE false)
+    if source >=? 0 {s.projections[source].value} else {held}
+}
+# Whether parts `field` (kind 8's) of an element of value v are a position in their row of rows.
+fact_arena_in_row=(@s:FactState v:MapWord field:MapWord rows:MapWord):>bool=>$unsafe {
+    let at=fact_projection_find(s v (field >> 32) - 1 false)
+    let in_=fact_projection_find(s v (field & 0xFFFFFFFF) - 1 false)
+    if at <? 0 or in_ <? 0 {return false}
+    let x=s.projections[in_].value
+    let row=fact_project(@s rows s.projections[at].value true telem(fact_type(fact_terms[rows].type)))
+    fact_bound(s x).lo >=? 0 and fact_compare(s 'lt' x fact_project(@s row (-1) false T_INT)) =? 1
+}
+# The value local `e`, or a field of one, holds in s, or 0. O(fields).
+fact_arena_place=(@s:FactState e0:MapWord):>MapWord=>$unsafe {
+    let e=e0
     let fields_:array<int64>=[]
     loop e >? 0 and nodes.ptr[e].kind =? 'field' and nodes.ptr[e].aux >=? 0 and tkind(ntype(MapWord(nodes.ptr[e].a))) =? 'struct_' {
         fields_.push(e)
         e=fact_arena_peel(MapWord(nodes.ptr[e].a))
     }
-    if e <=? 0 or nodes.ptr[e].kind not=? 'ident' or nodes.ptr[e].aux not=? int32(1) or tkind(fact_type(ntype(fact_arena_peel(e0)))) not=? 'array' {return 0}
+    if e <=? 0 or nodes.ptr[e].kind not=? 'ident' or nodes.ptr[e].aux not=? int32(1) {return 0}
     let l=MapWord(nodes.ptr[e].sym)
     let i=fact_binding(s PlaceIdentity('local' MapWord(locals.ptr[l].owner) l))
     if i <? 0 {return 0}
@@ -2688,7 +2803,7 @@ fact_arena_length=(@s:FactState e0:MapWord):>MapWord=>$unsafe {
         v=fact_project(@s v MapWord(nodes.ptr[f].name) false refine_storage(f ntype(f)))
         if v <=? 0 {return 0}
     }
-    fact_project(@s v (-1) false T_INT)
+    v
 }
 fact_arena_candidates=(n:MapWord):>array<[int64 int64 int64 int64]>=>$unsafe {
     let known=if fact_arena_cache.length >? 0 {fact_arena_cache.get(n)} else {none}
@@ -2696,6 +2811,8 @@ fact_arena_candidates=(n:MapWord):>array<[int64 int64 int64 int64]>=>$unsafe {
     let pushed:array<int64>=[]
     let indexed:array<int64>=[]
     let arr_written:array<int64>=[]
+    let part_written:array<int64>=[]
+    let part_read:array<int64>=[]
     let arr_read:array<int64>=[]
     let dict_written:array<int64>=[]
     let dict_read:array<int64>=[]
@@ -2716,11 +2833,13 @@ fact_arena_candidates=(n:MapWord):>array<[int64 int64 int64 int64]>=>$unsafe {
                 if l >? 0 and locals.ptr[l].pos <? loop_pos and tkind(fact_type(MapWord(locals.ptr[l].type))) =? 'array' {
                     if pushed.length <? 4 and not pushed.contains(l) {pushed.push(l)}
                     if fact_arena_int_elem(telem(fact_type(MapWord(locals.ptr[l].type)))) and arr_written.length <? 4 and not arr_written.contains(l) {arr_written.push(l)}
+                    else if fact_arena_parts(telem(fact_type(MapWord(locals.ptr[l].type)))) and part_written.length <? 4 and not part_written.contains(l) {part_written.push(l)}
                 }
             } else if aux =? int32(int64(IN.pop)) and nkids(e) =? 1 {
                 let l=fact_push_receiver(kid(e 0))
                 if l >? 0 and locals.ptr[l].pos <? loop_pos and tkind(fact_type(MapWord(locals.ptr[l].type))) =? 'array' {
                     if fact_arena_int_elem(telem(fact_type(MapWord(locals.ptr[l].type)))) and arr_read.length <? 4 and not arr_read.contains(l) {arr_read.push(l)}
+                    else if fact_arena_parts(telem(fact_type(MapWord(locals.ptr[l].type)))) and part_read.length <? 4 and not part_read.contains(l) {part_read.push(l)}
                 }
             }
         } else if k =? 'index' and nkids(e) <=? 1 and nodes.ptr[e].b not=? 0 {
@@ -2730,6 +2849,7 @@ fact_arena_candidates=(n:MapWord):>array<[int64 int64 int64 int64]>=>$unsafe {
                 let trivial=nodes.ptr[idx_e].kind =? 'int_lit' or (loop_var >? 0 and nodes.ptr[idx_e].kind =? 'ident' and nodes.ptr[idx_e].aux =? int32(1) and MapWord(nodes.ptr[idx_e].sym) =? loop_var)
                 if not trivial and indexed.length <? 8 and not indexed.contains(l) {indexed.push(l)}
                 if fact_arena_int_elem(telem(fact_type(MapWord(locals.ptr[l].type)))) and arr_read.length <? 4 and not arr_read.contains(l) {arr_read.push(l)}
+                else if fact_arena_parts(telem(fact_type(MapWord(locals.ptr[l].type)))) and part_read.length <? 4 and not part_read.contains(l) {part_read.push(l)}
             }
         } else if k =? 'call' and nodes.ptr[e].aux =? 0 and nkids(e) >=? 2 {
             if nkids(e) =? 3 and (fact_map_store_call(e) or fact_map_insert_call(e)) {
@@ -2796,34 +2916,55 @@ fact_arena_candidates=(n:MapWord):>array<[int64 int64 int64 int64]>=>$unsafe {
         }
     }
     let stored=fact_stored_arrays(n)
-    if arr_written.length >? 0 or stored.length >? 0 {
+    if arr_written.length >? 0 or part_written.length >? 0 or stored.length >? 0 {
         loop f in fact_arena_flows() {
-            if not arr_written.contains(f[1]) and not stored.contains(f[1]) or out.length >=? 8 {continue}
+            let h=f[1]
+            let part=f[2] & 0xFFFFFFFF
+            let written=if part =? 0 {arr_written.contains(h) or stored.contains(h)} else {part_written.contains(h)}
+            if not written or out.length >=? 8 {continue}
             # (a condition loop only adding to it would give up its first round for what follows it)
-            if nodes.ptr[n].kind =? 'while_' and not arr_read.contains(f[1]) {continue}
+            if nodes.ptr[n].kind =? 'while_' and not (if part =? 0 {arr_read.contains(h)} else {part_read.contains(h)}) {continue}
             let l=fact_arena_local_id(f[0])
             let sign=false
-            loop o in out {if o[1] =? 5 and o[2] =? f[1] {sign=true; break}}
+            loop o in out {if o[1] =? 5 and o[2] =? h {sign=true; break}}
             # (a list only pushed to needs its bound, which says as much)
-            if not sign and stored.contains(f[1]) {out.push([f[1] 5 f[1] 0])}
+            if part =? 0 and not sign and stored.contains(h) {out.push([h 5 h 0])}
             let dup=false
             loop o in out {
-                if o[2] =? f[1] and (o[1] =? 1 and o[0] =? l and l >? 0 or o[1] =? 4 and fact_arena_local_id(o[0]) =? l and l >? 0) {dup=true; break}
+                if o[2] =? h and l >? 0 and (o[1] =? 1 and part =? 0 and o[0] =? l or o[1] >=? 4 and o[1] not=? 5 and o[3] =? f[2] and o[1] not=? 8 and f[2] <? FACT_ARENA_ROW and fact_arena_local_id(o[0]) =? l) {dup=true; break}
             }
-            if not dup {out.push([f[0] 4 f[1] 0])}
+            if not dup {out.push([f[0] (if f[2] >=? FACT_ARENA_ROW {8} else if part =? 0 {4} else {6}) h f[2] & (FACT_ARENA_ROW - 1)])}
         }
     }
     fact_arena_cache[n]=out
     out
 }
 fact_arena_entry_ok=(@s:FactState arena_val:MapWord arena_len:MapWord kind:MapWord holder:MapWord field:MapWord):>bool=>$unsafe {
-    if kind =? 1 or kind =? 4 or kind =? 5 {
+    if kind =? 1 or kind >=? 4 {
         let hi=fact_binding(s PlaceIdentity('local' MapWord(locals.ptr[holder].owner) holder))
         if hi <? 0 {return false}
         let hv=s.bindings[hi].value
         let hlen=fact_project(@s hv (-1) false T_INT)
         if fact_bound(s hlen).hi =? 0 {return true}
         let parts=fact_inventory(s hv)
+        if kind =? 8 {
+            loop p in parts {if not fact_arena_in_row(@s p field arena_len) {return false}}
+            return parts.length >? 0
+        }
+        if kind =? 6 {
+            let sel=(field & 0xFFFFFFFF) - 1
+            loop p in parts {
+                let v=fact_projection_find(s p sel false)
+                if v <? 0 {return false}
+                let x=s.projections[v].value
+                if fact_bound(s x).lo <? 0 or fact_compare(s 'lt' x arena_len) not=? 1 {return false}
+            }
+            if parts.length >? 0 {return true}
+            if sel >=? 8 or tkind(fact_type(telem(fact_type(MapWord(locals.ptr[holder].type))))) not=? 'tuple' {return false}
+            let hull=fact_projection_find(s hv fact_component_selector(sel false) false)
+            let below=fact_projection_find(s hv fact_component_selector(sel true) false)
+            return hull >=? 0 and below >=? 0 and fact_bound(s s.projections[hull].value).lo >=? 0 and fact_compare(s 'le' s.projections[below].value arena_len) =? 1
+        }
         if parts.length >? 0 {
             loop p in parts {
                 if fact_bound(s p).lo <? 0 or kind not=? 5 and fact_compare(s 'lt' p arena_len) not=? 1 {return false}
@@ -2904,11 +3045,17 @@ fact_arena_open=(n:MapWord @s:FactState):>bool=>$unsafe {
         let kind=c[1]
         let holder=c[2]
         let field=c[3]
-        if kind =? 4 or kind =? 5 {
+        if kind >=? 4 {
             if not fact_arena_private_local(holder loop_pos) {continue}
-            let limit:MapWord=if kind =? 5 {0} else {fact_arena_length(@s a)}
-            if kind =? 4 and (limit <=? 0 or frame.entry_lens.contains(limit) and frame.holders.contains(holder)) {continue}
-            if not fact_arena_entry_ok(@s 0 limit kind holder 0) {continue}
+            let limit:MapWord=if kind =? 5 {0} else if kind =? 8 {fact_arena_rows(@s a)} else {fact_arena_length(@s a (field >> 40))}
+            if kind not=? 5 and limit <=? 0 {continue}
+            let part=if kind =? 8 {field} else {field & 0xFFFFFFFF}
+            let same=false
+            loop q in [0..frame.kinds.length) {
+                if frame.kinds[q] =? kind and frame.entry_lens[q] =? limit and frame.holders[q] =? holder and frame.fields[q] =? part {same=true; break}
+            }
+            if same {continue}
+            if not fact_arena_entry_ok(@s 0 limit kind holder field) {continue}
             let cond=MapWord(nodes.ptr[n].a)
             let body=MapWord(nodes.ptr[n].b)
             if fact_mentions(cond holder) and not fact_arena_holder_array_ast(cond holder) or not fact_arena_holder_array_ast(body holder) {continue}
@@ -2916,7 +3063,7 @@ fact_arena_open=(n:MapWord @s:FactState):>bool=>$unsafe {
             frame.entry_lens.push(limit)
             frame.kinds.push(kind)
             frame.holders.push(holder)
-            frame.fields.push(0)
+            frame.fields.push(part)
             frame.dropped.push(false)
             frame.failed.push(false)
             frame.assumed.push(false)
@@ -3028,7 +3175,7 @@ fact_arena_is_arena=(recv_expr:MapWord):>bool=>{
 }
 # The length candidate j of frame f keeps its indices below, in s, or 0.
 fact_arena_limit=(@s:FactState f:MapWord j:MapWord):>MapWord=>$unsafe {
-    if fact_arena_frames[f].kinds[j] =? 4 {
+    if fact_arena_frames[f].kinds[j] =? 4 or fact_arena_frames[f].kinds[j] =? 6 or fact_arena_frames[f].kinds[j] =? 8 {
         let limit=fact_arena_frames[f].entry_lens[j]
         return if fact_slot(s limit) >=? 0 {limit} else {0}
     }
@@ -3059,6 +3206,22 @@ fact_arena_apply_array_read=(@s:FactState n:MapWord base_expr:MapWord result:Map
         loop j in [0..fact_arena_frames[f].arenas.length) {
             if fact_arena_frames[f].assumed[j] and (fact_arena_frames[f].kinds[j] =? 1 or fact_arena_frames[f].kinds[j] >=? 4) and fact_arena_frames[f].holders[j] =? l {
                 if fact_arena_frames[f].kinds[j] =? 5 {fact_arena_apply_bound(@s n 0 result true)}
+                else if fact_arena_frames[f].kinds[j] =? 8 {
+                    let rows=fact_arena_limit(@s f j)
+                    if rows >? 0 {
+                        let field=fact_arena_frames[f].fields[j]
+                        let et=telem(fact_type(MapWord(locals.ptr[l].type)))
+                        let at=fact_project(@s result (field >> 32) - 1 false fact_arena_part_type(et (field >> 32) - 1))
+                        let in_=fact_project(@s result (field & 0xFFFFFFFF) - 1 false fact_arena_part_type(et (field & 0xFFFFFFFF) - 1))
+                        let row=fact_project(@s rows at true telem(fact_type(fact_terms[rows].type)))
+                        fact_arena_apply_bound(@s n fact_project(@s row (-1) false T_INT) in_)
+                    }
+                }
+                else if fact_arena_frames[f].kinds[j] =? 6 {
+                    let sel=fact_arena_frames[f].fields[j] - 1
+                    let et=telem(fact_type(MapWord(locals.ptr[l].type)))
+                    fact_arena_apply_bound(@s n fact_arena_limit(@s f j) fact_project(@s result sel false fact_arena_part_type(et sel)))
+                }
                 else {fact_arena_apply_bound(@s n fact_arena_limit(@s f j) result)}
             }
         }
@@ -3087,6 +3250,13 @@ fact_arena_check_value=(@s:FactState f:MapWord j:MapWord val:MapWord):>bool=>$un
     if fact_arena_frames[f].kinds[j] =? 5 {return fact_bound(s val).lo >=? 0}
     let cur_len=fact_arena_limit(@s f j)
     if cur_len <=? 0 {return false}
+    if fact_arena_frames[f].kinds[j] =? 8 {return fact_arena_in_row(@s val fact_arena_frames[f].fields[j] cur_len)}
+    if fact_arena_frames[f].kinds[j] =? 6 {
+        let at=fact_projection_find(s val fact_arena_frames[f].fields[j] - 1 false)
+        if at <? 0 {return false}
+        let x=s.projections[at].value
+        return fact_bound(s x).lo >=? 0 and fact_compare(s 'lt' x cur_len) =? 1
+    }
     fact_bound(s val).lo >=? 0 and fact_compare(s 'lt' val cur_len) =? 1
 }
 fact_arena_record_push=(n:MapWord @s:FactState recv_expr:MapWord val:MapWord):>void=>$unsafe {
@@ -3150,7 +3320,8 @@ fact_arena_close=(n:MapWord @s:FactState publish:bool=true):>void=>$unsafe {
             }
             continue
         }
-        if frame.kinds[j] =? 4 {
+        if frame.kinds[j] =? 8 {continue}
+        if frame.kinds[j] =? 4 or frame.kinds[j] =? 6 {
             if fact_slot(s cur_len) <? 0 {continue}
         }
         else {
@@ -3166,6 +3337,18 @@ fact_arena_close=(n:MapWord @s:FactState publish:bool=true):>void=>$unsafe {
                 fact_set_bound(@s cur_len b)
             }
             if fact_slot(s elen) >=? 0 {fact_difference(@s elen cur_len 0)}
+        }
+        if frame.kinds[j] =? 6 {
+            let h=frame.holders[j]
+            let hi=fact_binding(s PlaceIdentity('local' MapWord(locals.ptr[h].owner) h))
+            let sel=frame.fields[j] - 1
+            if hi >=? 0 and sel <? 8 and s.projections.length + 2 <? FACT_CAP and tkind(fact_type(telem(fact_type(MapWord(locals.ptr[h].type))))) =? 'tuple' {
+                let hv=s.bindings[hi].value
+                fact_hull_owner=fact_owner
+                if fact_projection_find(s hv fact_component_selector(sel false) false) <? 0 {fact_add_projection(@s FactProjection(hv fact_component_selector(sel false) false fact_new(@s FactBound(0 FACT_MAX reason='loop_' witness=n))))}
+                if fact_projection_find(s hv fact_component_selector(sel true) false) <? 0 {fact_add_projection(@s FactProjection(hv fact_component_selector(sel true) false cur_len))}
+            }
+            continue
         }
         if (frame.kinds[j] =? 1 or frame.kinds[j] =? 4) and s.projections.length + 2 <? FACT_CAP {
             let h=frame.holders[j]
