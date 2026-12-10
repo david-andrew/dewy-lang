@@ -95,15 +95,11 @@ fact_probe_divisor=(n:ProbeWord @s:FactState divisor:ProbeWord operand:ProbeWord
     let zero=fact_constant(@s ref_encoded(0 ntype(operand)))
     fact_probe_record(n fact_compare_ref(@s 'ne' divisor zero) =? 1)
 }
-fact_probe_route=(@s:FactState route:FactRoute values:array<int64>):>void=>$unsafe {
-    loop i in [0..route.selectors.length) {
-        let n=route.sites[i]
-        if n =? 0 or i >=? values.length or has_flag(n NF_INBOUNDS) {continue}
-        let t=fact_type(if i =? 0 {ntype(route.root)} else {route.types[i - 1]})
-        if types.ptr[t].kind not=? 'array' and types.ptr[t].kind not=? 'fixed' {continue}
-        let length=if types.ptr[t].kind =? 'fixed' {fact_constant(@s fixed_len(t))} else {fact_project(@s values[i] (-1) false T_INT)}
-        fact_probe_index(n @s route.selectors[i] length)
-    }
+fact_probe_route=(@s:FactState route:FactRoute i:ProbeWord value:ProbeWord):>void=>$unsafe {
+    let t=fact_type(if i =? 0 {ntype(route.root)} else {route.types[i - 1]})
+    if types.ptr[t].kind not=? 'array' and types.ptr[t].kind not=? 'fixed' {return}
+    let length=if types.ptr[t].kind =? 'fixed' {fact_constant(@s fixed_len(t))} else {fact_project(@s value (-1) false T_INT)}
+    fact_probe_index(route.sites[i] @s route.selectors[i] length)
 }
 # Analyze f's body from an unknown entry (plus its checked parameter
 # refinements) and return the element accesses proven in bounds on every path

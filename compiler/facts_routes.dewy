@@ -490,10 +490,13 @@ fact_route_last=(@s:FactState route:FactRoute):>int64=>$unsafe {
     }
     v
 }
-fact_route_values=(@s:FactState route:FactRoute):>array<int64>=>{
+# (checked: each element selector's bounds before its element is named, which has an
+# element's facts, `0 <=? xs[i] <? xs.length`, only where there is one)
+fact_route_values=(@s:FactState route:FactRoute checked:bool=false):>array<int64>=>{
     if route.root =? 0 {return []}
     let values:array<int64>=[fact_read(@s route.root)]
     loop i in [0..route.selectors.length) {
+        if checked {fact_route_bounds(@s route i values[i])}
         values.push(fact_project(@s values[i] route.selectors[i] route.elements[i] route.types[i]))
     }
     values
@@ -513,11 +516,9 @@ fact_store_route=(@s:FactState route:FactRoute value0:RouteWord at:RouteWord bou
         fact_rebind(@s p value at old)
         return
     }
-    let values=fact_route_values(@s route)
-    if bounds and fact_speculating =? 0 and fact_probe_on {fact_probe_route(@s route values)}
-    else if bounds and fact_speculating =? 0 and (fact_policy =? 'RequireStatic' or fact_query) {fact_route_bounds(@s route values)}
+    let values=fact_route_values(@s route bounds and fact_speculating =? 0)
     # (a member pass's path past a store is one where its indexes were in bounds)
-    else if bounds and fact_speculating >? 0 and mem_passing(fact_owner) {fact_route_success(@s route values)}
+    if bounds and fact_speculating >? 0 and mem_passing(fact_owner) {fact_route_success(@s route values)}
     if values.length >? 0 and s.conditional.length >? 0 {result_replaced(values[RouteWord(values.length) - 1] at @s)}
     let value=value0
     let i:RouteWord=RouteWord(route.selectors.length) - 1
@@ -583,23 +584,26 @@ fact_route_success=(@s:FactState route:FactRoute values:array<int64>):>void=>$un
         fact_index_success(n @s route.selectors[i] fact_project(@s values[i] (-1) false T_INT))
     }
 }
-# A store's element selectors carry the obligation a load's do (fact_capture's index).
-fact_route_bounds=(@s:FactState route:FactRoute values:array<int64>):>void=>$unsafe {
-    loop i in [0..route.selectors.length) {
-        let n=route.sites[i]
-        if n =? 0 or i >=? values.length or has_flag(n NF_INBOUNDS) {continue}
-        let before=if i =? 0 {ntype(route.root)} else {route.types[i - 1]}
-        let t=fact_type(before)
-        if types.ptr[t].kind not=? 'array' and types.ptr[t].kind not=? 'fixed' {continue}
-        let index=route.selectors[i]
-        let length=if types.ptr[t].kind =? 'fixed' {fact_constant(@s fixed_len(t))} else {fact_project(@s values[i] (-1) false T_INT)}
-        let zero=fact_constant(@s 0)
-        let lo=fact_compare(s 'le' zero index)
-        let hi=fact_compare(s 'lt' index length)
-        dir_index(n lo =? 1 and hi =? 1)
-        if lo not=? 1 or hi not=? 1 {
-            wit_index(n @s index length lo hi)
-            fact_index_success(n @s index length)
-        }
+# A store's element selector carries the obligation a load's does (fact_capture's index).
+fact_route_bounds=(@s:FactState route:FactRoute i:RouteWord value:RouteWord):>void=>$unsafe {
+    let n=route.sites[i]
+    if n =? 0 or has_flag(n NF_INBOUNDS) {return}
+    if fact_probe_on {
+        fact_probe_route(@s route i value)
+        return
+    }
+    if fact_policy not=? 'RequireStatic' and not fact_query {return}
+    let before=if i =? 0 {ntype(route.root)} else {route.types[i - 1]}
+    let t=fact_type(before)
+    if types.ptr[t].kind not=? 'array' and types.ptr[t].kind not=? 'fixed' {return}
+    let index=route.selectors[i]
+    let length=if types.ptr[t].kind =? 'fixed' {fact_constant(@s fixed_len(t))} else {fact_project(@s value (-1) false T_INT)}
+    let zero=fact_constant(@s 0)
+    let lo=fact_compare(s 'le' zero index)
+    let hi=fact_compare(s 'lt' index length)
+    dir_index(n lo =? 1 and hi =? 1)
+    if lo not=? 1 or hi not=? 1 {
+        wit_index(n @s index length lo hi)
+        fact_index_success(n @s index length)
     }
 }
