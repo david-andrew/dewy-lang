@@ -22,7 +22,7 @@ from p"facts_preconds.dewy" import (fact_precond_assume_entry fact_precond_can_t
 from p"facts_projection_queries.dewy" import (fact_projection_find)
 from p"facts_routes.dewy" import (fact_read fact_route fact_route_last)
 from p"facts_slice_builder.dewy" import (fact_slice_prepare)
-from p"facts_summaries.dewy" import (fact_summary_actual fact_summary_invalidate)
+from p"facts_summaries.dewy" import (fact_summaries_forget fact_summary_actual fact_summary_invalidate)
 from p"facts_value_queries.dewy" import (fact_binding fact_bound)
 from p"facts_values.dewy" import (fact_place fact_project fact_scalar fact_type)
 from p"isolation_ops.dewy" import (iso_child_p)
@@ -66,7 +66,6 @@ let fri_graph_ready:bool=false
 let fri_ineligible:dict<int64 bool>=dict<int64 bool>()
 let fri_writers:dict<int64 array<[int64 int64]>>=dict<int64 array<[int64 int64]>>()
 let fri_ctors:dict<int64 array<[int64 int64]>>=dict<int64 array<[int64 int64]>>()
-let fri_all_fns:dict<int64 array<int64>>=dict<int64 array<int64>>()
 
 let fri_ver_st:int64=0
 let fri_ver_param:int64=0
@@ -90,7 +89,6 @@ fact_rec_inv_reset=():>void=>{
     fri_ineligible=dict<int64 bool>()
     fri_writers=dict<int64 array<[int64 int64]>>()
     fri_ctors=dict<int64 array<[int64 int64]>>()
-    fri_all_fns=dict<int64 array<int64>>()
     fri_ver_st=0
     fri_ver_param=0
     fri_ver_inv=FactRecordInv()
@@ -162,15 +160,6 @@ fri_fn_exported=(f:RecInvWord):>bool=>$unsafe {
         if ef =? f {return true}
     }
     false
-}
-
-fri_note_fn=(st:RecInvWord f:RecInvWord):>void=>{
-    let existing=fri_all_fns.get(st)
-    if existing =? none {fri_all_fns[st]=[f]; return}
-    let arr=existing
-    loop x in arr {if x =? f {return}}
-    arr.push(f)
-    fri_all_fns[st]=arr
 }
 
 fri_note_writer=(st:RecInvWord f:RecInvWord pi:RecInvWord):>void=>{
@@ -325,10 +314,7 @@ fri_build_graph=():>void=>$unsafe {
         if d not=? 0 and pos_in_lib(nodes.ptr[d].pos) {continue}
         let exp=fri_fn_exported(f)
         let rt_st=fri_struct_eligible_shape(RecInvWord(fns.ptr[f].ret))
-        if rt_st >? 0 {
-            if exp {fri_ineligible[rt_st]=true}
-            else {fri_note_fn(rt_st f)}
-        }
+        if rt_st >? 0 and exp {fri_ineligible[rt_st]=true}
         loop pi in [RecInvWord(0)..RecInvWord(fns.ptr[f].params.length)) {
             let l=RecInvWord(fns.ptr[f].params[pi])
             let lt=fact_type(RecInvWord(locals.ptr[l].type))
@@ -343,7 +329,6 @@ fri_build_graph=():>void=>$unsafe {
                 fri_ineligible[st]=true
                 continue
             }
-            fri_note_fn(st f)
             if fl & (LF_MUTPARAM | LF_BYREF) not=? 0 {
                 fri_note_writer(st f pi)
             }
@@ -810,12 +795,6 @@ fri_inv_eq=(a:FactRecordInv b:FactRecordInv):>bool=>{
     a.self_arrays.length =? b.self_arrays.length and a.tied_pairs.length =? b.tied_pairs.length and a.map_targets.length =? b.map_targets.length
 }
 
-fri_invalidate_st=(st:RecInvWord):>void=>{
-    let f_list=fri_all_fns.get(st)
-    if f_list =? none {return}
-    loop fn_id in f_list {fact_summary_invalidate(fn_id)}
-}
-
 fri_verify_ctors=(st:RecInvWord @inv:FactRecordInv):>void=>$unsafe {
     let ctors=fri_ctors.get(st)
     if ctors =? none or ctors.length =? 0 {
@@ -1145,7 +1124,7 @@ fri_verify_struct=(st:RecInvWord):>bool=>$unsafe {
     if writers =? none or writers.length =? 0 {
         fact_rec_invs[st]=inv
         fact_rec_inv_active=true
-        fri_invalidate_st(st)
+        fact_summaries_forget()
         return true
     }
     let lifted_pcs:array<int64>=[]
@@ -1155,7 +1134,7 @@ fri_verify_struct=(st:RecInvWord):>bool=>$unsafe {
         if fri_inv_empty(inv) {break}
         fact_rec_invs[st]=inv
         fact_rec_inv_active=true
-        fri_invalidate_st(st)
+        fact_summaries_forget()
         fri_ver_fail_self=dict<int64 bool>()
         fri_ver_fail_tied=dict<int64 bool>()
         fri_ver_fail_map=dict<int64 bool>()
@@ -1190,7 +1169,7 @@ fri_verify_struct=(st:RecInvWord):>bool=>$unsafe {
     if converged and not fri_inv_empty(inv) {
         fact_rec_invs[st]=inv
         fact_rec_inv_active=true
-        fri_invalidate_st(st)
+        fact_summaries_forget()
         loop lf in lifted_pcs {fact_precond_enqueue_callers(lf)}
         return true
     }
@@ -1200,7 +1179,7 @@ fri_verify_struct=(st:RecInvWord):>bool=>$unsafe {
         fact_preconds.remove(lf);
         fact_summary_invalidate(lf)
     }
-    fri_invalidate_st(st)
+    fact_summaries_forget()
     false
 }
 
