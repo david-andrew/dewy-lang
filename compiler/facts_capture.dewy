@@ -1765,7 +1765,37 @@ fc_word_literal=(@s:FactState node:CaptureWord other:CaptureWord):>int64=>$unsaf
     let encoded=bits xor FACT_MIN
     fact_new(@s FactBound(encoded encoded encoded not=? 0) FactTerm(type=T_U64))
 }
+# For builtin text equality, a plain literal fallback and comparison operand
+# have a known equality on the absent path and run no user code. Only the
+# optional source is evaluated here. Its tag describes that captured value,
+# so an intervening write still invalidates bounds on the corresponding place.
+# Constant work and an indexed tag lookup, only at this comparison form.
+fc_coalesce_text_compare=(n:CaptureWord choice:CaptureWord literal:CaptureWord @s:FactState):>int64=>$unsafe {
+    if nodes.ptr[choice].kind not=? 'coalesce' or nodes.ptr[literal].kind not=? 'str_lit' or nodes.ptr[literal].aux not=? 0 {return -1}
+    let fallback=CaptureWord(nodes.ptr[choice].b)
+    let source=CaptureWord(nodes.ptr[choice].a)
+    if nodes.ptr[fallback].kind not=? 'str_lit' or nodes.ptr[fallback].aux not=? 0 or nkids(fallback) not=? 0 or nkids(literal) not=? 0 {return -1}
+    let optional=fact_type(ntype(source))
+    if tkind(optional) not=? 'opt' or fact_type(telem(optional)) not=? T_STR {return -1}
+    let same=node_sval(nodes.ptr[fallback].op_ext) =? node_sval(nodes.ptr[literal].op_ext)
+    let value=fact_capture(source @s)
+    let unknown=fact_unmodeled(@s n 'unsupported')
+    if value =? 0 or fact_projection_find(s value (-3) false) <? 0 {return unknown}
+    let tag=fact_present_test(@s value (if same {0} else {1}))
+    let equal=fact_new(@s fact_domain(T_BOOL) FactTerm((if same {'kw_or'} else {'kw_and'}) tag unknown))
+    if node_op(nodes.ptr[n].op_ext) =? int32(69) {return equal}
+    fact_new(@s fact_domain(T_BOOL) FactTerm('kw_not' equal 0))
+}
 fc_binary=(n:CaptureWord @s:FactState):>int64=>$unsafe {
+    if nodes.ptr[n].aux =? 2 {
+        let a=CaptureWord(nodes.ptr[n].a)
+        let b=CaptureWord(nodes.ptr[n].b)
+        let op=node_op(nodes.ptr[n].op_ext)
+        if (op =? int32(69) or op =? int32(70)) and (nodes.ptr[a].kind =? 'coalesce' or nodes.ptr[b].kind =? 'coalesce') {
+            let value=if nodes.ptr[a].kind =? 'coalesce' {fc_coalesce_text_compare(n a b @s)} else {fc_coalesce_text_compare(n b a @s)}
+            if value >=? 0 {return value}
+        }
+    }
     let sum_operand=fact_sum_operand
     if node_op(nodes.ptr[n].op_ext) =? int32(68) or node_op(nodes.ptr[n].op_ext) =? int32(61) {capture_sum_operand[0]=fact_sum_source(CaptureWord(nodes.ptr[n].a))}
     let a=fact_capture(CaptureWord(nodes.ptr[n].a) @s)
@@ -3356,6 +3386,22 @@ fc_call_args_prune=(n:CaptureWord @s:FactState):>[int64 int64]=>$unsafe {
     if arg <=? 0 or nodes.ptr[arg].kind not=? 'array' or not fc_nd_pure_stack_arg(arg) {return [0 0]}
     [s.projections.length fact_terms.length]
 }
+# For the bundled array get, clamping an exact index to either signed
+# 64-bit endpoint cannot turn it into an element position. Its presence test
+# can compare the original value. Capture the original at the argument's
+# actual evaluation point, never by rereading its place after other arguments.
+fc_get_index_source=(n:CaptureWord):>int64=>$unsafe {
+    if nkids(n) not=? 2 {return 0}
+    let arg=kid(n 1)
+    if nodes.ptr[arg].kind not=? 'conv' {return 0}
+    let cast=if nodes.ptr[arg].aux =? int32(int64(CV.int_)) and fact_type(ntype(arg)) =? T_INT {CaptureWord(nodes.ptr[arg].a)} else {arg}
+    if nodes.ptr[cast].kind not=? 'conv' or nodes.ptr[cast].aux not=? int32(int64(CV.saturate_int)) {return 0}
+    let target=fact_type(ntype(cast))
+    if types.ptr[target].kind not=? 'int_' or not types.ptr[target].sign or types.ptr[target].bits not=? 64 {return 0}
+    let source=CaptureWord(nodes.ptr[cast].a)
+    if fact_type(ntype(source)) =? T_MATH_INT and fact_array_get_call(n) {return source}
+    0
+}
 # (the call fc_call last evaluated with one or two scalar arguments, and their values)
 let fc_pure_call:array<int64>=[0 0 0]
 # A call evaluated again on the same argument values: a pure function's result is the value
@@ -3410,7 +3456,8 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         stack_proj_mark=pm
         stack_terms_mark=tm
     }
-    let values=fact_call_arguments(n @s)
+    let get_index=if lib_sp and (fact_policy =? 'RequireStatic' or fact_query or fact_probe_on) {fc_get_index_source(n)} else {0}
+    let values=fact_call_arguments(n @s get_index)
     # (a direct call of one or two scalars giving a scalar: its arguments, for fc_call_pure)
     # (scalars only: an array or record keeps its value through a write to an element or field)
     if aux =? 0 and nodes.ptr[n].sym >? 0 and values.length >=? 1 and values.length <=? 2 and fact_pure_class(ntype(n)) not=? 0 and fact_pure_scalar(ntype(kid(n 0))) and (values.length =? 1 or fact_pure_scalar(ntype(kid(n 1)))) {
