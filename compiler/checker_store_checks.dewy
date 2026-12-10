@@ -1,4 +1,5 @@
 $runtime_checks
+from p"narrowing_lifetimes.dewy" import (narrow_after_hooks narrow_hooked)
 from p"coerce_expression.dewy" import (coerce)
 from p"storage_place_checks.dewy" import (check_place)
 from p"coercion_queries.dewy" import (can_coerce)
@@ -94,7 +95,13 @@ stmt_assign=(s:StoreCheckWord):>bool=>$unsafe {
     false
 }
 
-decl_values=(e:StoreCheckWord expected:StoreCheckWord):>StoreCheckWord=>$unsafe {
+decl_values=(e:StoreCheckWord expected:StoreCheckWord):>StoreCheckWord=>{
+    let t=decl_values_checked(e expected)
+    # (a value's `$__copy__` may run here, and write a global)
+    if narrow_hooked {narrow_after_hooks($unsafe nodes.ptr[e].pos)}
+    t
+}
+decl_values_checked=(e:StoreCheckWord expected:StoreCheckWord):>StoreCheckWord=>$unsafe {
     if not dewy_at(nodes.ptr[e].pos) {return check_expr(e expected)}
     let ek=nodes.ptr[e].kind
     if expected =? 0 or not values_any or expected <=? StoreCheckWord(tb_prim_hi) {

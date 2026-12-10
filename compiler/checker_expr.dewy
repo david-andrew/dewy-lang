@@ -1,5 +1,5 @@
 $runtime_checks
-from p"narrowing_lifetimes.dewy" import (narrow_after_call narrow_any narrow_watched)
+from p"narrowing_lifetimes.dewy" import (narrow_after_call narrow_after_expr narrow_any narrow_hooked narrow_watched)
 from p"unresolved_call_names.dewy" import (call_name_unknown)
 from p"binary_operator_checks.dewy" import (binary_rest)
 from p"coercion_queries.dewy" import (num_join)
@@ -2169,6 +2169,21 @@ check_call_narrowed=(n:XEWord expected:XEWord):>XEWord=>{
     narrow_after_call(n)
     t
 }
+# So may any other expression, in a program whose operators or hooks may write a global.
+check_expr_hooked=(n:XEWord expected:XEWord):>XEWord=>{
+    let k=$unsafe xe_nodes[0].ptr[n].kind
+    let t=match k {
+        <'binary'> => xe_binary(n expected)
+        <'int_lit'> => xl_check_int(n expected)
+        <'field'> => xs_field(n expected)
+        <'index'> => xe_index_expr(n expected)
+        <'bool_lit'> => xl_check_scalar(n expected)
+        <'str_lit'> => xl_check_str(n expected)
+        _ => xe_other(n expected)
+    }
+    if narrow_watched() {narrow_after_expr(n)}
+    t
+}
 # Host records and Jo callers take machine words: the ABI of `(int, int) -> int`.
 check_expr_collected=(n:XEWord expected:XEWord):>int64=>$unsafe {
     let contribution=collection_check(n expected)
@@ -2179,11 +2194,11 @@ check_expr_collected=(n:XEWord expected:XEWord):>int64=>$unsafe {
     match nd2[0].kind {
         <'ident'> => {return xe_ident(n expected)}
         <'int_lit'> => {return xl_check_int(n expected)}
-        <'binary'> => {return xe_binary(n expected)}
+        <'binary'> => {return if narrow_hooked {check_expr_hooked(n expected)} else {xe_binary(n expected)}}
         <'call'> => {return if narrow_any and narrow_watched() {check_call_narrowed(n expected)} else {check_call_expr(n expected)}}
         <'field'> => {return xs_field(n expected)}
         <'str_lit'> => {return xl_check_str(n expected)}
-        _ => {return xe_other(n expected)}
+        _ => {return if narrow_hooked {check_expr_hooked(n expected)} else {xe_other(n expected)}}
     }
 }
 xe_index_expr=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
@@ -2210,11 +2225,15 @@ check_expr=(n0:int64 expected0:int64):>int64=>$unsafe {
     }
     let k=nd[0].kind
     if k =? 'ident' {return xe_ident(n expected)}
-    if k =? 'binary' {return xe_binary(n expected)}
+    if k =? 'binary' {
+        if narrow_hooked {return check_expr_hooked(n expected)}
+        return xe_binary(n expected)
+    }
     if k =? 'call' {
         if narrow_any and narrow_watched() {return check_call_narrowed(n expected)}
         return check_call_expr(n expected)
     }
+    if narrow_hooked {return check_expr_hooked(n expected)}
     match k {
         <'int_lit'> => {
             if nhdr[0] =? 1 and not xl_exact_measure[0] {
