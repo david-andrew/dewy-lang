@@ -2947,8 +2947,8 @@ With this, a step needs a real bound of at most 32 bits: a small constant, a nar
 
 - **Rec:** yes. It matches `sum`, and a silent wrong answer is worse than an error with a short fix. **You give up:** `let total:int64 = 0` followed by `total += x` over plain `int64`s compiling as is. **Reversible:** yes.
 - **Why 32 bits:** overflowing takes at least two billion additions of the largest value, which real data won't reach but a loop written to do it can, in seconds. The stricter choice is 16 bits (over a day of nothing but adding), which would also reject `int32` totals.
-- **Lengths count as bounded:** memory keeps an array's or string's length small, so `total += line.length` needs nothing. Without this, 7 more places break.
-- **Measured** at 32 bits: 57 places stop compiling: 37 of 8,937 test cases, 10 of 190 ladder programs (11 places), 4 of 550 site examples, 1 in `examples/`, and 4 in about 920 AoC-style test programs. None of the benchmarks or AoC solutions break. At 16 bits it's 60. Of the 57, 11 add up real outside data, where the error is deserved; 38 are values that are small in practice but typed plain `int64`; and 8 are function results, some of which the compiler could work out itself with prover work.
+- **Lengths count as bounded:** memory keeps an array's or string's length small, so `total += line.length` needs nothing. Without this, 6 more places break.
+- **Measured** at 32 bits: 58 places stop compiling: 37 of 8,937 test cases, 10 of 190 ladder programs (11 places), 4 of 550 site examples, 1 in `examples/`, and 5 in about 920 AoC-style test programs. None of the benchmarks or AoC solutions break. At 16 bits it's 61. Of the 58, 11 add up real outside data, where the error is deserved; 39 are values that are small in practice but typed plain `int64`; and 8 are function results, some of which the compiler could work out itself with prover work.
 - **Rejected:** adding a run-time overflow check to these steps. It breaks nothing, but it can stop a program by default, against your no-traps rule.
 
 ---
