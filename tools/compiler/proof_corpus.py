@@ -5,7 +5,6 @@ import json
 import os
 from pathlib import Path
 import shlex
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -38,15 +37,21 @@ def run_program(compiler, source, work, *, memcheck=False):
             raise RuntimeError(f'{source}: exit {run.returncode}\n{log[-3000:]}')
 
 
-def examples(compiler, work):
+def examples(compiler, work, *, memcheck=False):
     sources = sorted((ROOT / 'examples').glob('*.dewy'))
     for src in sources:
-        run_program(compiler, src, work)
+        run_program(compiler, src, work, memcheck=memcheck)
     for stem, data in AOC_INPUTS.items():
         src = work / f'{stem}.dewy'
-        shutil.copyfile(AOC / src.name, src)
+        source = (AOC / src.name).read_text()
+        if stem == 'day01-solution':
+            # This historical solution predates the int(text) spelling and
+            # explicit zero-argument calls. Keep the proposal itself intact.
+            source = source.replace('to_int(line)', 'int(line)').replace(
+                'get_counts or_throw', 'get_counts() or_throw')
+        src.write_text(source)
         (work / 'input').write_text(data)
-        run_program(compiler, src, work)
+        run_program(compiler, src, work, memcheck=memcheck)
     print(f'Ran {len(sources)} examples and {len(AOC_INPUTS)} Advent of Code programs.')
 
 
@@ -69,7 +74,7 @@ def main():
                             f'exec {shlex.quote(str(args.compiler.resolve(strict=True)))} '
                             '--internal-proof-check "$@"\n')
         compiler.chmod(0o700)
-        suites = ('cases', 'ladder', 'site', 'examples', 'memcheck') if args.suite == 'all' else (args.suite,)
+        suites = ('cases', 'ladder', 'site', 'memcheck') if args.suite == 'all' else (args.suite,)
         failed = False
         for suite in suites:
             try:
@@ -89,6 +94,7 @@ def main():
                     examples(compiler, work)
                 else:
                     run_program(compiler, ROOT / 'tests/cases/extend_self/kinds.dewy', work, memcheck=True)
+                    examples(compiler, work, memcheck=True)
             except (OSError, RuntimeError, subprocess.SubprocessError) as error:
                 print(error, file=sys.stderr)
                 failed = True
