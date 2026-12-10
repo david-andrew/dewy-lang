@@ -136,7 +136,7 @@ def main():
         counts = Counter()
         if report.exists():
             with report.open() as rows:
-                counts.update(row.rstrip('\n') for row in rows)
+                counts.update(row.rstrip('\n').split('\t')[0] for row in rows)
         for kind, count in sorted(counts.items()):
             print(f'{kind}: {count} compiled sites')
         if not counts:

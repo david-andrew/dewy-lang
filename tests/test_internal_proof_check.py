@@ -26,7 +26,7 @@ def test_bounds_self_check(compiler, tmp_path, monkeypatch):  # noqa: F811
         assert report.exists() == checked
         run = subprocess.run([binary], capture_output=True, check=True, timeout=15)
         assert (run.stdout, run.stderr) == (b'12\n', b'')
-    assert 'index bounds' in report.read_text().splitlines()
+    assert f'index bounds\t{program}:2' in report.read_text().splitlines()
 
 
 @pytest.mark.parametrize('options', [[], ['--release']])
@@ -62,7 +62,7 @@ def test_generic_length_equality_and_failed_decode(compiler, tmp_path, monkeypat
                         '-o', binary], capture_output=True, check=True, timeout=90)
         run = subprocess.run([binary], capture_output=True, check=True, timeout=15)
         assert run.stdout == (root / (name + '.out')).read_bytes()
-    assert 'refinement' in report.read_text().splitlines()
+    assert 'refinement' in {row.split('\t')[0] for row in report.read_text().splitlines()}
 
 
 def test_scalar_corpus_rewrites_keep_the_original_value(compiler, tmp_path):  # noqa: F811

@@ -37,21 +37,25 @@ proof_flush=():>void=>{
         proof_rows.clear()
     }
 }
+proof_where=(node:int64):>string=>$unsafe {
+    let pos=nodes.ptr[node].pos
+    let file=pos_file(pos)
+    let [line _]=line_col(pos)
+    let path=if file >=? 0 and file <? files.length {files[file].path} else {"<generated>"}
+    "{path}:{line}"
+}
+# One row per compiled site: its kind, a tab, and its source location.
 proof_count=(node:int64 kind:string):>void=>{
     if proof_report not=? "" {
         let key="{node} {kind}"
         if not proof_sites.has(key) {
             proof_sites[key]=true
-            proof_rows.push("{kind}\n")
+            proof_rows.push("{kind}\t{proof_where(node)}\n")
         }
     }
 }
 proof_violation=(node:int64 kind:string):>void=>$unsafe {
-    let pos=nodes.ptr[node].pos
-    let file=pos_file(pos)
-    let [line _]=line_col(pos)
-    let path=if file >=? 0 and file <? files.length {files[file].path} else {"<generated>"}
-    let msg="proof violated at {path}:{line}: {kind}\n"
+    let msg="proof violated at {proof_where(node)}: {kind}\n"
     proof_count(node kind)
     # Already inside the failure branch. Write directly to stderr and exit
     # without running user cleanup, allocating a message, or taking a backtrace.
