@@ -212,7 +212,13 @@ fact_read=(@s:FactState e:RouteWord):>RouteWord=>$unsafe {
     let i=fact_binding(s p)
     if i >=? 0 {
         if ref_self_active {ref_self_place_read(e s.bindings[i].value @s)}
-        return s.bindings[i].value
+        let held=s.bindings.ptr[i].value
+        # (one given no value, 0: a value of its own from here, as 0 would be any other's too)
+        if held =? 0 {
+            held=fact_new(@s fact_domain(ntype(e)) FactTerm(type=ntype(e)))
+            if held not=? 0 {fact_bind(@s p held)}
+        }
+        return held
     }
     if p.root =? 'global' and fact_settled_global(p.declaration) and fact_constant_global(p.declaration) {
         let value=fact_capture(RouteWord(nodes.ptr[RouteWord(globals.ptr[p.declaration].decl)].b) @s)
