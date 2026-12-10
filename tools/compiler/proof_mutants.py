@@ -5,7 +5,7 @@
 Each program the compiler accepts (run cases, ladder, examples, published site examples) is
 built once with --internal-proof-check; the compiler reports where it compiled a proven
 site. The tester then inserts writes to the variables those sites read, in the shapes the
-fact rules must account for: through an `@` parameter of a generated helper, a closure that
+fact rules must account for: directly, through an `@` parameter of a generated helper, a closure that
 shares the variable, a function value, an unpacking assignment, a called function, a `defer`,
 a place loop, a copy between two writes, `xs.extend(xs)`, a place lent as a later argument
 of the same call, and a global written behind a call that looks pure; it also starts
@@ -54,7 +54,7 @@ KEYWORDS = {'let', 'loop', 'in', 'if', 'else', 'and', 'or', 'not', 'return', 'br
             'int16', 'int32', 'int64', 'uint8', 'uint16', 'uint32', 'uint64', 'float64', 'float32',
             'bool', 'string', 'array', 'dict', 'length', 'printl', 'print', 'main', 'parallel',
             'capture', 'unsafe', 'const', 'from', 'import', 'as', 'with', 'self'}
-STYLES = ('helper', 'closure', 'function value', 'unpacking', 'callee', 'defer', 'place loop',
+STYLES = ('direct', 'helper', 'closure', 'function value', 'unpacking', 'callee', 'defer', 'place loop',
           'copy between writes', 'extend self', 'later argument', 'global', 'empty', 'inclusive range',
           'larger step')
 HELPERS = {
@@ -285,7 +285,10 @@ class Mutator:
         is_coll = collection(body, name)
         p = self.point(d)
         edits = []
-        if style == 'helper':
+        if style == 'direct':
+            # (written where the program writes it: a narrowed name's own assignment)
+            edits.append((p, self.write(name, body, inner=True)))
+        elif style == 'helper':
             edits.append((p, self.write(name, body)))
         elif style == 'later argument':
             if is_coll:
