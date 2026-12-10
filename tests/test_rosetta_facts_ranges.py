@@ -77,6 +77,10 @@ main = () => {{
     else:
         source = WHOLE_PROGRAMS[name]
     source = source.replace('loop i in [0..', f'loop i in [{range_start}')
+    assert_index_rejected(compiler, tmp_path, name, source)
+
+
+def assert_index_rejected(compiler, tmp_path, name, source):
     path = tmp_path / f'{name}.dewy'
     path.write_text(source)
     result = subprocess.run([compiler, 'check', path], capture_output=True, text=True, timeout=patience(10))

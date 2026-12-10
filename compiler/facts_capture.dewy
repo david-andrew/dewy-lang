@@ -33,7 +33,7 @@ from p"facts_forks.dewy" import (fact_call_arguments fact_fork_record fact_key_c
 from p"facts_index_writes.dewy" import (fact_add_projection fact_add_value fact_bind fact_constant fact_mark_named fact_new fact_prune_nd_temps fact_set_bound ft_back_only ft_begin ft_depth ft_is_active ft_rollback ft_set_back_only)
 from p"facts_joins.dewy" import (fact_hull fact_hull_type fact_join fact_join_into fact_join_length fact_join_nd_shape fact_join_ref)
 from p"facts_lengths.dewy" import (fact_difference fact_heap_length fact_length_max fact_shrunk_elements)
-from p"facts_library.dewy" import (fact_args_call fact_array_extremum fact_chosen fact_chosen_call fact_clamped fact_copy_length_call fact_count_call fact_count_length fact_element_hull fact_empty_array_call fact_endpoint fact_endpoint_call fact_entry_count_call fact_exact_sum_bound fact_exact_sum_call fact_field_args fact_gpu_buffer_call fact_gpu_buffer_check fact_gpu_index_call fact_gpu_index_check fact_heap_call fact_heap_type fact_integer_gcd_call fact_length_through fact_library_call fact_nonempty_call fact_nonempty_check fact_prelude_call fact_same_length_call fact_set_made_call fact_set_push_call fact_some_elements)
+from p"facts_library.dewy" import (fact_args_call fact_array_extremum fact_chosen fact_chosen_call fact_clamped fact_copy_length_call fact_count_call fact_count_length fact_element_hull fact_empty_array_call fact_endpoint fact_endpoint_call fact_entry_count_call fact_exact_sum_bound fact_exact_sum_call fact_field_args fact_gpu_buffer_call fact_gpu_buffer_check fact_gpu_index_call fact_gpu_index_check fact_heap_call fact_heap_type fact_integer_divmod_call fact_integer_gcd_call fact_length_through fact_library_call fact_nonempty_call fact_nonempty_check fact_prelude_call fact_same_length_call fact_set_made_call fact_set_push_call fact_some_elements)
 from p"integer_conversions.dewy" import (integer_constant)
 from p"fact_result_ranges.dewy" import (fact_result_range)
 from p"fact_pure_memo.dewy" import (fact_pure_call_key fact_pure_class fact_pure_scalar fact_pure_find fact_pure_join fact_pure_keep fact_pure_key fact_pure_table)
@@ -3061,6 +3061,13 @@ fc_call_lib_effects=(n:CaptureWord @s:FactState @values:array<int64> @gcd_nonzer
 fc_call_lib_post=(n:CaptureWord @s:FactState result:CaptureWord @entry:array<int64> contracted0:bool):>bool=>$unsafe {
     if n <? -999999 {return fc_call_lib_post(n @s result @entry contracted0)}
     let contracted=contracted0
+    if result not=? 0 and entry.length =? 2 and s.projections.length <? FACT_CAP and fact_integer_divmod_call(n) {
+        let d=fact_bound(s entry[1])
+        if not d.wide and (d.lo >? 0 or d.hi <? 0) and fact_type(fact_terms[entry[1]].type) not=? T_U64 {
+            let remainder=fact_floor(@s n 2 entry[0] entry[1] true T_MATH_INT)
+            if remainder not=? 0 {fact_add_projection(@s FactProjection(result intern("remainder") false remainder))}
+        }
+    }
     if fact_grapheme_steps.length >? 0 and fact_grapheme_steps.has(n) and result not=? 0 and s.projections.length <? FACT_CAP {
         # A generated step executes after the cursor's exhaustion check: it is one
         # grapheme, so its length (graphemes; its byte view is another value) is 1.

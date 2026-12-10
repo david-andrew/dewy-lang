@@ -472,7 +472,8 @@ fact_ne_const=(s:FactState v:NumericWord k:NumericWord):>bool=>$unsafe {
     }
     false
 }
-fact_floor=(@s:FactState n:NumericWord kind:NumericWord a:NumericWord b:NumericWord floor:bool):>NumericWord=>{
+fact_floor=(@s:FactState n:NumericWord kind:NumericWord a:NumericWord b:NumericWord floor:bool result_type:int64=0):>NumericWord=>{
+    let rt=if result_type =? 0 {ntype(n)} else {result_type}
     let x=fact_bound(s a)
     let y=fact_bound(s b)
     if kind =? 1 {
@@ -528,7 +529,7 @@ fact_floor=(@s:FactState n:NumericWord kind:NumericWord a:NumericWord b:NumericW
             low=FACT_MIN
             high=max(ll lh)
         }
-        return fact_new(@s FactBound(low high low >? 0 or high <? 0) FactTerm(type=ntype(n)))
+        return fact_new(@s FactBound(low high low >? 0 or high <? 0) FactTerm(type=rt))
     }
     else if kind =? 1 and y.lo <=? 0 and y.hi >=? 0 and not open_top and fact_host_finite(s a) and (y.nz or fact_ne_const(s b 0)) {
         # A nonzero divisor spanning zero splits into [y.lo, -1] (or -2 when b != -1)
@@ -563,7 +564,7 @@ fact_floor=(@s:FactState n:NumericWord kind:NumericWord a:NumericWord b:NumericW
                 high=phi
             }
         }
-        return fact_new(@s FactBound(low high low >? 0 or high <? 0) FactTerm(type=ntype(n)))
+        return fact_new(@s FactBound(low high low >? 0 or high <? 0) FactTerm(type=rt))
     }
     else if kind =? 2 and floor and y.hi <? 0 {
         # Floor remainder has its divisor's sign, including for a wide
@@ -571,7 +572,7 @@ fact_floor=(@s:FactState n:NumericWord kind:NumericWord a:NumericWord b:NumericW
         # divisor floor leaves the remainder's floor open. O(1).
         let low:NumericWord=FACT_MIN
         if fact_host_endpoint(s b false) {low=y.lo + 1}
-        let v=fact_new(@s FactBound(low 0) FactTerm('eof' a b n ntype(n)))
+        let v=fact_new(@s FactBound(low 0) FactTerm('eof' a b n rt))
         fact_difference(@s b v (-1) n)
         return v
     }
@@ -585,7 +586,7 @@ fact_floor=(@s:FactState n:NumericWord kind:NumericWord a:NumericWord b:NumericW
         let high=fact_trunc_div(x.hi divisor)
         if floor and x.hi <? 0 and fact_trunc_rem(x.hi divisor) not=? 0 {high -= 1}
         if x.hi <? 0 and y_open {high=if floor {-1} else {0}}
-        return fact_new(@s FactBound(low high low >? 0 or high <? 0) FactTerm(type=ntype(n)))
+        return fact_new(@s FactBound(low high low >? 0 or high <? 0) FactTerm(type=rt))
     }
     if x.lo <? 0 and (not floor or kind =? 1 or kind =? 3) {return fact_unmodeled(@s n 'unsupported')}
     let r=FactBound()
@@ -603,7 +604,7 @@ fact_floor=(@s:FactState n:NumericWord kind:NumericWord a:NumericWord b:NumericW
         r.hi=NumericWord(x.hi) >> NumericWord(y.lo)
     }
     if open_top {r.hi=FACT_MAX}
-    let v=fact_new(@s r FactTerm('eof' a b n ntype(n)))
+    let v=fact_new(@s r FactTerm('eof' a b n rt))
     fact_set_bound(@s v r)
     if kind =? 2 {fact_difference(@s v b (-1) n)}
     if kind =? 4 {fact_difference(@s v b 0 n)}
