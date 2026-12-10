@@ -29,7 +29,7 @@ def run_program(compiler, source, work, *, memcheck=False):
     binary = work / 'program'
     env = dict(os.environ, DEWY_SOFTWARE='1', DEWY_FRAMES='2', DEWY_EMIT_WORKERS='1')
     for command in ([compiler, 'build', source, '-o', binary],
-                    [*(['valgrind', '-q', '--tool=memcheck', '--error-exitcode=87',
+                    [*(['valgrind', '-q', '--tool=memcheck', '--vgdb=no', '--error-exitcode=87',
                         '--leak-check=no'] if memcheck else []), binary]):
         run = subprocess.run(command, env=env, cwd=work, capture_output=True,
                              stdin=subprocess.DEVNULL, timeout=180)
