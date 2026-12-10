@@ -3,7 +3,7 @@ from p"facts_index_proofs.dewy" import (fact_storage_loop)
 from p"checker_state.dewy" import (local_env_off local_set_vreg local_vreg)
 from p"checks_index_hooks.dewy" import (str_slice_loop_fns)
 $runtime_checks
-from p"proof_check.dewy" import (proof_check proof_guard proof_index proof_static proof_call_target proof_call_divisor proof_library_panic proof_record_after)
+from p"proof_check.dewy" import (proof_check proof_guard proof_index proof_static proof_call_target proof_call_divisor proof_library_panic proof_record proof_record_after)
 from p"checker_runtime_functions.dewy" import (runtime_fn)
 from p"checker_source_positions.dewy" import (dewy_at)
 from p"expression_types.dewy" import (ntype)
@@ -4546,24 +4546,24 @@ gen_value_call=(e:LGWord):>Val=>$unsafe {
             return never_value(t)
         }
     }
-    if t =? T_MATH_INT and math_word_helper(e) >? 0 {return math_pack_word(e math_word_expr(e))}
+    if t =? T_MATH_INT and not proof_check and math_word_helper(e) >? 0 {return math_pack_word(e math_word_expr(e))}
     ir_set_pos(nodes[e].pos);
     if aux =? 0 {
         let ck:int8=if lg_call_kind_epoch =? lower_epoch and sym >? 0 and sym <? lg_call_kind.length {lg_call_kind.ptr[sym]} else {int8(0)}
         if ck =? int8(0) and sym >? 0 {ck=lg_classify_call(sym)}
         if ck >? int8(0) {
-            if ck =? int8(1) {
+            if ck =? int8(1) and not proof_check {
                 let remainder=gen_positive_mod(e)
                 if remainder >=? 0 {return V(remainder false)}
                 let arithmetic=gen_constant_floor(e)
                 if arithmetic >=? 0 {return V(arithmetic false)}
-            } else if ck =? int8(2) {
+            } else if ck =? int8(2) and not proof_check {
                 let arithmetic=gen_constant_floor(e)
                 if arithmetic >=? 0 {return V(arithmetic false)}
             } else if ck =? int8(3) {
                 let word=gen_byte_read(e)
                 if word >=? 0 {return V(word false)}
-            } else if ck =? int8(4) {
+            } else if ck =? int8(4) and not proof_check {
                 if gen_fixed_swap(e) {return V(-1 false)}
             } else if ck =? int8(5) or ck =? int8(6) {
                 let matched=gen_str_affix_lit(e ck =? int8(6))
@@ -4678,6 +4678,7 @@ gen_value_call=(e:LGWord):>Val=>$unsafe {
                 if a not=? 0 and nodes.ptr[a].kind =? 'conv' and nodes.ptr[a].aux =? LGI32(14) {ref_gen_check(a values.ptr[i] values arg_types);}
             }
         }
+        if proof_check {proof_record(e t d)}
         loop field in owner_fields {
             owner_forget_slot(field[0]);
             building.pop();
