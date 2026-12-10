@@ -5,7 +5,7 @@ from p"checker_module_lookup.dewy" import (module_lookup)
 from p"decimal_ops.dewy" import list_argument
 from p"expression_types.dewy" import (ntype)
 from p"ast.jo" import (decl_has_rest kid lists nkids nodes rest_bundles)
-from p"check.jo" import (decl_infos syms universe)
+from p"check.jo" import (decl_infos lib_dir syms universe)
 from p"checker_call_cost.dewy" import (Cand)
 from p"checker_types.dewy" import (tf_nd_seen)
 from p"coercion_queries.dewy" import (can_coerce)
@@ -17,7 +17,8 @@ from p"type_ops.dewy" import (dt)
 from p"types.jo" import (T_MATH_INT structs tkind types)
 from p"type_inference.dewy" import (tu_prune tu_struct_targ)
 from p"refine_metadata.dewy" import (str_set_of)
-from p"util.jo" import (err_notes name_of)
+from p"util.jo" import (err_notes files name_of pos_file)
+from p"util_ops.dewy" import (path_eq_lib)
 from p"node_store.dewy" import (node_aux2 node_list2 node_mod node_nlist2 node_sval)
 
 OverloadDiagWord:type=int64<overflow='wrap'>
@@ -81,6 +82,12 @@ cand_narrower=(a:Cand b:Cand):>bool=>$unsafe {
     }
     narrower
 }
+byte_order_size_argument=(cd:Cand):>int64=>$unsafe {
+    let d=cd.decl
+    if cd.args.length <=? 2 or nkids(d) <=? 2 or name_of(OverloadDiagWord(nodes.ptr[kid(d 2)].name)) not=? "size" {return 0}
+    if not path_eq_lib(files.ptr[pos_file(nodes.ptr[d].pos)].path lib_dir "/prelude/byte_order.dewy") {return 0}
+    cd.args[2]
+}
 call_tie_error=(n:OverloadDiagWord name:OverloadDiagWord args:array<int64> cands:array<Cand> best:OverloadDiagWord):>void=>$unsafe {
     loop index in 0.. and cd in cands {
         if index not=? best and (cand_narrower(cands[best] cd) or cand_narrower(cd cands[best])) {continue}
@@ -89,6 +96,10 @@ call_tie_error=(n:OverloadDiagWord name:OverloadDiagWord args:array<int64> cands
         if index =? best or cd.cost not=? cands[best].cost or cd_gen not=? best_gen {continue}
         if cd_gen and generic_specificity(cd) not=? generic_specificity(cands[best]) {continue}
         if decl_in_prelude(cd.decl) not=? decl_in_prelude(cands[best].decl) or rest_bundles.length not=? 0 and decl_has_rest(cd.decl) not=? decl_has_rest(cands[best].decl) {continue}
+        let size=byte_order_size_argument(cd)
+        if size not=? 0 and size =? byte_order_size_argument(cands[best]) and nodes.ptr[size].kind not=? 'int_lit' and dewy_at(nodes.ptr[n].pos) {
+            fatal(nodes.ptr[size].pos "the size for `{name_of(name)}` must be 1, 2, 4 or 8, written as a literal")
+        }
         let ats=""
         loop ai in 0.. and a0 in args {
             if ai >? 0 {ats="{ats}, "}

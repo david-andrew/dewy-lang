@@ -24,6 +24,7 @@ TypeFormatHost:type=[
     bundled_word_rational_type:<(p0:int64):>bool>
     is_dewy_set_type:<(p0:int64):>bool>
     refinement_text:<(p0:int64):>string>
+    shape_text:<(p0:int64):>string>
 ]
 TypeFormatInput:type=[
     types:ptr<array<TypeInfo>>
@@ -49,8 +50,19 @@ let tf_written:dict<int64 string>=[]
 let tf_refinements_shown:int64=0
 tf_refinement=(ti:TypeInfo dewy:bool):>string=>$unsafe {
     tf_refinements_shown += 1
-    let base=tf_string(FWord(ti.elem)  dewy)
     let predicate=int64(ti.st)
+    if dewy {
+        let target=tu_prune(FWord(ti.elem))
+        if tf_inputs[0].types[0].ptr[target].kind =? 'struct_' {
+            let si=FWord(tf_inputs[0].types[0].ptr[target].st)
+            let info=tf_inputs[0].structs[0].ptr[si]
+            if info.name =? "NDArray" and info.ntargs =? 1 or info.name =? "__PackedNDArray" and info.ntargs =? 2 {
+                let shape=tf_inputs[0].host[0].shape_text(predicate)
+                if shape not=? "" {return tf_nd_type(si info.name =? "__PackedNDArray" shape)}
+            }
+        }
+    }
+    let base=tf_string(FWord(ti.elem)  dewy)
     let w=tf_written.get(predicate) ?? ""
     if (w as array<uint8>).length =? 0 {
         w=tf_inputs[0].host[0].refinement_text(predicate)
@@ -84,6 +96,15 @@ tf_kind=(t:FWord):>TK=>$unsafe {
 tf_values=(t0:FWord):>bool=>$unsafe {
     let t=tu_prune(t0)
     tf_inputs[0].types[0].ptr[t].kind =? 'tuple' and tf_inputs[0].types[0].ptr[t].sign
+}
+tf_nd_type=(si:FWord packed:bool shape:string):>string=>$unsafe {
+    let arg=tu_struct_targ(si 0)
+    let dims=if shape =? "" {""} else {" length={shape}"}
+    if packed {
+        let data=tf_inputs[0].types[0].ptr[tu_prune(arg)]
+        return "array<{tf_string(FWord(data.elem) true)}{dims}{tf_pack_suffix(FWord(data.st))}>"
+    }
+    "array<{tf_string(arg true)}{dims}>"
 }
 tf_postfix=(t:FWord dewy:bool=false):>string=>$unsafe {
     if tf_kind(t) =? 'fn_' and not dewy or tu_is_union(t) {return "({tf_string(t  dewy)})"}
@@ -283,13 +304,10 @@ tf_string_in=(t0:FWord dewy:bool):>string=>$unsafe {
             if dewy and nm =? "Map" and FWord(tf_inputs[0].structs[0].ptr[si].ntargs) =? 2 {
                 return "dict<{tf_string(tu_struct_targ(si  0)  true)} {tf_string(tu_struct_targ(si  1)  true)}>"
             }
-            if dewy and nm =? "__PackedNDArray" and FWord(tf_inputs[0].structs[0].ptr[si].ntargs) =? 2 {
-                let da=tu_prune(tu_struct_targ(si  0))
-                return "array<{tf_string(FWord(tf_inputs[0].types[0].ptr[da].elem)  true)}{tf_pack_suffix(FWord(tf_inputs[0].types[0].ptr[da].st))}>"
-            }
+            if dewy and nm =? "__PackedNDArray" and FWord(tf_inputs[0].structs[0].ptr[si].ntargs) =? 2 {return tf_nd_type(si true "")}
             if not dewy and nm =? "NDArray" and FWord(tf_inputs[0].structs[0].ptr[si].ntargs) =? 1 {return "{tf_postfix(tu_struct_targ(si  0)  false)}[,]"}
             # (Dewy has one array type, its shape in the type: the rank is the value's)
-            if dewy and nm =? "NDArray" and FWord(tf_inputs[0].structs[0].ptr[si].ntargs) =? 1 {return "array<{tf_string(tu_struct_targ(si  0)  true)} length=[…]>"}
+            if dewy and nm =? "NDArray" and FWord(tf_inputs[0].structs[0].ptr[si].ntargs) =? 1 {return tf_nd_type(si false "[…]")}
             if nm =? "Map" and FWord(tf_inputs[0].structs[0].ptr[si].ntargs) =? 2 {return "\{{tf_string(tu_struct_targ(si  0)  dewy)}: {tf_string(tu_struct_targ(si  1)  dewy)}}"}
             let s=nm
             if FWord(tf_inputs[0].structs[0].ptr[si].ntargs) >? 0 {

@@ -60,6 +60,24 @@ NdWord:type=int64<overflow='wrap'>
 nd_has_shape=(t:NdWord):>bool=>$unsafe {
     t not=? 0 and nodes.ptr[t].kind =? 'tarray' and nodes.ptr[t].ival =? 1
 }
+# The constant extents of a shape in axis order, with -1 for an unknown one.
+# Zero-length output means there is no known rank. O(atoms + rank), for diagnostics.
+nd_constant_extents=(predicate:NdWord):>array<int64>=>$unsafe {
+    let rank:NdWord=0
+    let atoms=ref_predicates[predicate]
+    # Shape equalities are stored as two inequalities; collect the upper half.
+    loop atom in atoms {
+        if atom.op =? 'le' and atom.a.kind =? 0 and atom.a.path.length =? 1 and atom.a.path[0] =? -2 and atom.b.kind =? 1 {rank=atom.b.value; break}
+    }
+    if rank <=? 0 {return []}
+    let dims:array<int64>=fill(-1 rank)
+    loop atom in atoms {
+        if atom.op not=? 'le' or atom.a.kind not=? 0 or atom.a.path.length not=? 1 or atom.a.offset not=? 0 or atom.b.kind not=? 1 or atom.b.path.length not=? 0 or atom.b.offset not=? 0 {continue}
+        let axis=-3 - atom.a.path[0]
+        if 0 <=? axis <? rank {dims[axis]=atom.b.value}
+    }
+    dims
+}
 nd_shape_term=(n:NdWord bound:dict<int64 RefTerm>):>RefTerm=>$unsafe {
     if nodes.ptr[n].kind =? 'ident' {
         let term=bound.get(NdWord(nodes.ptr[n].name))

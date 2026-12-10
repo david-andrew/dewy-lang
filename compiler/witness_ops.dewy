@@ -45,8 +45,9 @@ from p"ide.jo" import (ide_skip)
 from p"isolation_ops.dewy" import (isolation_children)
 from p"lower_analysis.dewy" import (checked_call_mutmask)
 from p"nd_contracts.jo" import (fact_nd_call nd_shape_predicates)
+from p"nd_contract_ops.dewy" import (nd_constant_extents)
 from p"proofs.jo" import (proof_active proof_decls)
-from p"refine.jo" import (ref_length_operands ref_narrowing ref_predicates ref_spans ref_union_arms)
+from p"refine.jo" import (ref_length_operands ref_narrowing ref_spans ref_union_arms)
 from p"refine_metadata.dewy" import (representation_type)
 from p"refine_ops.dewy" import (total_dict_keys)
 from p"refinement_types.dewy" import (FACT_MIN FactBound RefAtom RefTerm)
@@ -2096,21 +2097,8 @@ wit_contract_span=(n0:WitWord t:WitWord):>WitWord=>$unsafe {
 # Spell out the two shapes when their concrete dimensions are available. This
 # runs on the error path and reads only the value's shape projections.
 wit_shape_mismatch=(s:FactState self:WitWord predicate:WitWord):>string=>$unsafe {
-    let rank:WitWord=-1
-    let atoms=ref_predicates[predicate]
-    # Shapes store each equality as its two inequalities. Collect the upper
-    # half of every constant extent, including the rank at selector -2.
-    loop atom in atoms {
-        if atom.op =? 'le' and atom.a.kind =? 0 and atom.a.path.length =? 1 and atom.a.path[0] =? -2 and atom.b.kind =? 1 {rank=atom.b.value; break}
-    }
-    if rank <=? 0 {return ""}
-    let expected:array<int64>=fill(-1 rank)
-    loop atom in atoms {
-        if atom.op not=? 'le' or atom.a.kind not=? 0 or atom.a.path.length not=? 1 or atom.a.offset not=? 0 or atom.b.kind not=? 1 or atom.b.path.length not=? 0 or atom.b.offset not=? 0 {continue}
-        let axis=-3 - atom.a.path[0]
-        if 0 <=? axis <? rank {expected[axis]=atom.b.value}
-    }
-    if expected.contains(-1) {return ""}
+    let expected=nd_constant_extents(predicate)
+    if expected.length =? 0 or expected.contains(-1) {return ""}
     let si=fact_projection_find(s self intern("shape") false)
     if si <? 0 {return ""}
     let shape=s.projections.ptr[si].value

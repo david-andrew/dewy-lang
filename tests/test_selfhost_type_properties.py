@@ -144,7 +144,8 @@ rational = (t: int) -> bool: structs[int(types[t].st)].decl == 91
 word_rational = (t: int) -> bool: structs[int(types[t].st)].decl == 92
 set_type = (t: int) -> bool: structs[int(types[t].st)].decl == 93
 written = (predicate: int) -> str: ""
-format_host = TypeFormatHost(intervals, span, dimension, name_text, set_text, resolve, rational, word_rational, set_type, written)
+shape_text = (p: int) -> str: ""
+format_host = TypeFormatHost(intervals, span, dimension, name_text, set_text, resolve, rational, word_rational, set_type, written, shape_text)
 format_input = TypeFormatInput(&types, &structs, &args, &fields, &params, &parents, &math_id, &word_id, &mat_id, &format_host)
 add = (t: TypeInfo) -> int:
     types.push(t)

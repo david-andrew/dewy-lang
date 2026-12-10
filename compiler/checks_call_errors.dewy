@@ -40,7 +40,7 @@ from p"ide_text.dewy" import (ide_named_args)
 from p"ide_ops.dewy" import (ide_fn_ref)
 from p"node_store.dewy" import (Node node_aux2 node_nlist2 node_sval node_with_aux2)
 from p"refine.jo" import (str_sets)
-from p"refine_metadata.dewy" import (str_set_of)
+from p"refine_metadata.dewy" import (representation_type str_set_of)
 from p"types.jo" import (T_NEVER T_NONE has_var is_int is_numeric is_union prune struct_targ structs telem tkind types union_members)
 from p"type_ops.dewy" import (dt dt_disambiguate)
 from p"util.jo" import (err_notes files intern name_of pos_file pos_in_lib)
@@ -380,6 +380,17 @@ call_no_candidate=(n:CallErrorWord name:CallErrorWord decls:array<int64> args:ar
         # (when nothing of the name takes the object, what its argument expects is beside the point)
         let why=if (failure.last_err as array<uint8>).length >? 0 and recv_fits {": {failure.last_err}"} else {""}
         fatal(nodes.ptr[n].pos "{dt(ntype(unnamed(args[0])))} has no field '{name_of(name)}' or matching zero-argument member{why}")
+    }
+    # Both types already admit none. A mutable borrow must keep the
+    # argument's matrix shape even when the callee replaces its payload.
+    loop r in failure.rejected {
+        if r.d >=? 0 or tkind(r.ptx) not=? 'opt' or not is_nd(representation_type(telem(r.ptx))) {continue}
+        let a=unnamed(r.cd.args[r.fi])
+        if a =? 0 or nodes.ptr[a].type =? 0 {continue}
+        let at=ntype(a)
+        if tkind(at) not=? 'opt' or not is_nd(representation_type(telem(at))) {continue}
+        let mutable=jd(nodes.ptr[a].pos "mut parameters" "`@` parameters")
+        fatal(nodes.ptr[a].pos call_error_text((-r.d) mutable_mismatch_text((-r.d) r.fi a r.ptx mutable)))
     }
     # (x.f() with an x that may be none: the function is there for its value)
     if args.length >? 0 and nodes.ptr[unnamed(args[0])].type not=? 0 and types.ptr[prune(ntype(unnamed(args[0])))].kind =? 'opt' {

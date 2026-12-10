@@ -23,6 +23,9 @@ from p"ide_index.dewy" import (ide_completion_name ide_dewy_fn_header ide_emit_c
 from p"ide_ops.dewy" import (ide_decl ide_emit ide_is_name_byte ide_type_info ide_type_str)
 from p"lexer_helpers.dewy" import (is_ident_char is_ident_start)
 from p"type_ops.dewy" import (type_str zonk)
+from p"checks_place_updates.dewy" import (place_shape_text)
+from p"nd_contract_ops.dewy" import (nd_constant_extents)
+from p"nd_contracts.jo" import (nd_shape_predicates)
 from p"types.jo" import (T_MAT4 fields is_int prune structs targ tkind types variants)
 from p"module_paths.dewy" import (path_norm)
 from p"util.jo" import (files intern mkpos name_of pos_file pos_in_lib pos_off)
@@ -218,6 +221,62 @@ refinement_text=(predicate:int64):>string=>{
     let pos=ref_spans.get(predicate) ?? 0
     if pos <=? 0 {return ""}
     ide_predicate_text(pos)
+}
+# Read the dimensions of the outer array annotation, where its span is known.
+# This preserves a dimension's name or expression. On shared or inferred
+# predicates, use the literal dimensions carried by the type instead.
+refinement_shape_text=(predicate:int64):>string=>$unsafe {
+    if nd_shape_predicates.length =? 0 or not nd_shape_predicates.has(predicate) {return ""}
+    let pos=ref_spans.get(predicate) ?? 0
+    if pos >? 0 {
+        let shown=ide_shape_source(pos)
+        if shown not=? "" {return shown}
+    }
+    let dims=nd_constant_extents(predicate)
+    if dims.length =? 0 {""} else {place_shape_text(dims)}
+}
+ide_shape_source=(pos:IdeTextWord):>string=>$unsafe {
+    let file=pos_file(pos)
+    if file <? 0 or file >=? files.length or not files[file].is_dewy {return ""}
+    let src=files[file].src
+    let bytes=src as array<uint8>
+    let start=pos_off(pos)
+    let limit=min(bytes.length start + 240)
+    let i=start
+    let angle:IdeTextWord=0
+    let group:IdeTextWord=0
+    loop i <? limit {
+        if ide_str_start(src i) {i=ide_skip_str(src i); continue}
+        let c=bytes.ptr[i]
+        if c =? b'\n' {return ""}
+        if c =? b'(' or c =? b'[' or c =? b'\{' {group += 1}
+        else if c =? b')' or c =? b']' or c =? b'\}' {group -= 1}
+        else if group =? 0 and c =? b'<' {angle += 1}
+        else if group =? 0 and c =? b'>' {angle -= 1; if angle =? 0 {return ""}}
+        else if group =? 0 and angle =? 1 and c =? b'l' and i + 6 <=? limit and (i =? start or not ide_is_name_byte(bytes.ptr[i - 1])) and __mem_eq(bytes.ptr + i "length".data() 6) {
+            let j=i + 6
+            loop j <? limit and (bytes.ptr[j] =? b' ' or bytes.ptr[j] =? b'\t') {j += 1}
+            if j >=? limit or bytes.ptr[j] not=? b'=' {i += 1; continue}
+            j += 1
+            loop j <? limit and (bytes.ptr[j] =? b' ' or bytes.ptr[j] =? b'\t') {j += 1}
+            if j >=? limit or bytes.ptr[j] not=? b'[' {i += 1; continue}
+            let bracket=j
+            let depth:IdeTextWord=1
+            j += 1
+            loop j <? limit {
+                if ide_str_start(src j) {j=ide_skip_str(src j); continue}
+                if bytes.ptr[j] =? b'[' {depth += 1}
+                else if bytes.ptr[j] =? b']' {
+                    depth -= 1
+                    if depth =? 0 {return __str_slice(src bracket j + 1)}
+                }
+                j += 1
+            }
+            return ""
+        }
+        i += 1
+    }
+    ""
 }
 # A form of a function family written on a line of its own, `    & ((w h)=>w*h)`: the comment
 # lines right above it and one after it on its line ("" for other forms: see ide_doc_of).
