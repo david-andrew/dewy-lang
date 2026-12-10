@@ -2442,7 +2442,7 @@ fact_arena_map_field=(e0:MapWord):>[int64 int64]=>$unsafe {
     }
     [0 0]
 }
-fact_arena_map_empty=(s:FactState dv:MapWord):>bool=>$unsafe {
+fact_arena_empty=(s:FactState dv:MapWord):>bool=>$unsafe {
     if dv <=? 0 {return false}
     let lp=fact_projection_find(s dv (-1) false)
     if lp >=? 0 {return fact_bound(s s.projections[lp].value).hi =? 0}
@@ -2939,6 +2939,63 @@ fact_arena_candidates=(n:MapWord):>array<[int64 int64 int64 int64]>=>$unsafe {
     fact_arena_cache[n]=out
     out
 }
+fact_arena_scalar_entry=(s:FactState hv:MapWord parts:array<int64> arena_len:MapWord kind:MapWord):>bool=>$unsafe {
+    if parts.length >? 0 {
+        loop p in parts {
+            if fact_bound(s p).lo <? 0 or kind not=? 5 and fact_compare(s 'lt' p arena_len) not=? 1 {return false}
+        }
+        return true
+    }
+    let copy=fact_projection_find(s hv FACT_ELEMENT_COPY false)
+    if copy >=? 0 {
+        let each=s.projections[copy].value
+        return fact_bound(s each).lo >=? 0 and (kind =? 5 or fact_compare(s 'lt' each arena_len) =? 1)
+    }
+    let val_p=fact_projection_find(s hv FACT_ELEMENT_VALUE false)
+    if val_p <? 0 or fact_bound(s s.projections[val_p].value).lo <? 0 {return false}
+    if kind =? 5 {return true}
+    let bel_p=fact_projection_find(s hv FACT_ELEMENT_BELOW false)
+    bel_p >=? 0 and fact_compare(s 'le' s.projections[bel_p].value arena_len) =? 1
+}
+# The empty side of an if contributes no elements. For a demanded index
+# worklist, keep the other side's element bounds against a length represented
+# by the same term after the join. These are universal element facts, never
+# a proof that a queue position exists. Later writes follow the normal kills.
+# The flow list is already indexed by function and capped at sixteen. Each
+# wanted holder uses a binding lookup and a scan of the joined binding pairs.
+fact_arena_join_seeds=(@s:FactState @a:FactState @b:FactState left:array<int64> right:array<int64> merged:array<int64> binding_pairs:MapWord at:MapWord):>void=>$unsafe {
+    if fact_owner <=? 0 or fact_owner >=? fact_arena_possible_fns.length or fact_arena_possible_fns.ptr[fact_owner] not=? uint8(2) {return}
+    if fact_speculating not=? 0 or fact_summary_owner not=? 0 or fact_slice.index_demands.length =? 0 {return}
+    if nodes.ptr[at].kind not=? 'if_' and nodes.ptr[at].kind not=? 'iflet' {return}
+    loop flow in fact_arena_flows() {
+        let holder=flow[1]
+        if flow[2] not=? 0 or not fact_arena_private_local(holder nodes.ptr[at].pos) {continue}
+        let hi=fact_binding(s PlaceIdentity('local' MapWord(locals.ptr[holder].owner) holder))
+        if hi <? 0 or s.projections.length + 2 >=? FACT_CAP {continue}
+        let v=s.bindings.ptr[hi].value
+        if fact_projection_find(s v FACT_ELEMENT_BELOW false) >=? 0 {continue}
+        let pair:MapWord=-1
+        loop i in [0..binding_pairs) {
+            if merged.ptr[i] =? v and left.ptr[i] not=? right.ptr[i] {pair=i; break}
+        }
+        if pair <? 0 {continue}
+        let lv=left.ptr[pair]
+        let rv=right.ptr[pair]
+        let left_empty=fact_arena_empty(a lv)
+        let right_empty=fact_arena_empty(b rv)
+        if left_empty =? right_empty {continue}
+        let nonempty=if left_empty {b} else {a}
+        let seed=if left_empty {rv} else {lv}
+        let limit=fact_arena_length(@s flow[0])
+        if limit <=? 0 or fact_slot(nonempty limit) <? 0 or not fact_arena_scalar_entry(nonempty seed fact_inventory(nonempty seed) limit 4) {continue}
+        let elem=fact_type(telem(fact_type(MapWord(locals.ptr[holder].type))))
+        fact_hull_owner=fact_owner
+        if fact_projection_find(s v FACT_ELEMENT_VALUE false) <? 0 {
+            fact_add_projection(@s FactProjection(v FACT_ELEMENT_VALUE false fact_new(@s FactBound(0 FACT_MAX) FactTerm(type=elem))))
+        }
+        fact_add_projection(@s FactProjection(v FACT_ELEMENT_BELOW false limit))
+    }
+}
 fact_arena_entry_ok=(@s:FactState arena_val:MapWord arena_len:MapWord kind:MapWord holder:MapWord field:MapWord):>bool=>$unsafe {
     if kind =? 1 or kind >=? 4 {
         let hi=fact_binding(s PlaceIdentity('local' MapWord(locals.ptr[holder].owner) holder))
@@ -2965,27 +3022,12 @@ fact_arena_entry_ok=(@s:FactState arena_val:MapWord arena_len:MapWord kind:MapWo
             let below=fact_projection_find(s hv fact_component_selector(sel true) false)
             return hull >=? 0 and below >=? 0 and fact_bound(s s.projections[hull].value).lo >=? 0 and fact_compare(s 'le' s.projections[below].value arena_len) =? 1
         }
-        if parts.length >? 0 {
-            loop p in parts {
-                if fact_bound(s p).lo <? 0 or kind not=? 5 and fact_compare(s 'lt' p arena_len) not=? 1 {return false}
-            }
-            return true
-        }
-        let val_p=fact_projection_find(s hv FACT_ELEMENT_VALUE false)
-        let bel_p=fact_projection_find(s hv FACT_ELEMENT_BELOW false)
-        let copy=fact_projection_find(s hv FACT_ELEMENT_COPY false)
-        if copy >=? 0 {
-            let each=s.projections[copy].value
-            return fact_bound(s each).lo >=? 0 and (kind =? 5 or fact_compare(s 'lt' each arena_len) =? 1)
-        }
-        if kind =? 5 {return val_p >=? 0 and fact_bound(s s.projections[val_p].value).lo >=? 0}
-        if val_p >=? 0 and bel_p >=? 0 and fact_bound(s s.projections[val_p].value).lo >=? 0 and fact_compare(s 'le' s.projections[bel_p].value arena_len) =? 1 {return true}
-        return false
+        return fact_arena_scalar_entry(s hv parts arena_len kind)
     }
     if kind =? 2 {
         let hi=fact_binding(s PlaceIdentity('local' MapWord(locals.ptr[holder].owner) holder))
         if hi <? 0 {return false}
-        return fact_arena_map_empty(s s.bindings[hi].value)
+        return fact_arena_empty(s s.bindings[hi].value)
     }
     if kind =? 3 {
         if fact_bound(s arena_len).hi =? 0 {return true}
@@ -2993,7 +3035,7 @@ fact_arena_entry_ok=(@s:FactState arena_val:MapWord arena_len:MapWord kind:MapWo
         if parts.length =? 0 {return false}
         loop el in parts {
             let fp=fact_projection_find(s el field false)
-            if fp <? 0 or not fact_arena_map_empty(s s.projections[fp].value) {return false}
+            if fp <? 0 or not fact_arena_empty(s s.projections[fp].value) {return false}
         }
         return true
     }
@@ -3271,7 +3313,7 @@ fact_arena_record_push=(n:MapWord @s:FactState recv_expr:MapWord val:MapWord):>v
                 if not fact_arena_check_value(@s f j val) {fact_arena_frames[f].failed[j]=true}
             } else if k =? 3 and fact_arena_frames[f].arenas[j] =? l {
                 let fp=if val >? 0 {fact_projection_find(s val fact_arena_frames[f].fields[j] false)} else {-1}
-                if fp <? 0 or not fact_arena_map_empty(s s.projections[fp].value) {fact_arena_frames[f].failed[j]=true}
+                if fp <? 0 or not fact_arena_empty(s s.projections[fp].value) {fact_arena_frames[f].failed[j]=true}
             }
         }
     }
