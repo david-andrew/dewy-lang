@@ -1,6 +1,8 @@
 """Exercise driver_cli, driver_compile, lower_group and proof_check through a native build."""
 import subprocess
 
+import pytest
+
 from tests.support import compiler  # noqa: F401
 
 
@@ -27,7 +29,8 @@ def test_bounds_self_check(compiler, tmp_path, monkeypatch):  # noqa: F811
     assert 'index bounds' in report.read_text().splitlines()
 
 
-def test_external_integer_contract_reports_the_call_site(compiler, tmp_path):  # noqa: F811
+@pytest.mark.parametrize('options', [[], ['--release']])
+def test_external_integer_contract_reports_the_call_site(compiler, tmp_path, options):  # noqa: F811
     # Supply a deliberately false numeric premise at an FFI boundary. The
     # program only prints an integer, so the failure path is safe to test.
     program = tmp_path / 'external.dewy'
@@ -38,7 +41,7 @@ def test_external_integer_contract_reports_the_call_site(compiler, tmp_path):  #
         'main=():>void=>$unsafe {accept(test_negative(-17))}\n'
     )
     binary = tmp_path / 'external'
-    subprocess.run([compiler, '--internal-proof-check', 'build', program, '-o', binary],
+    subprocess.run([compiler, '--internal-proof-check', 'build', program, *options, '-o', binary],
                    check=True, capture_output=True, timeout=90)
     run = subprocess.run([binary], capture_output=True, text=True, timeout=15)
     assert (run.returncode, run.stdout) == (86, '')
