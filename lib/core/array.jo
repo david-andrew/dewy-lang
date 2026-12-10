@@ -52,10 +52,12 @@ filter[T] = (xs: T[], f: (T) -> bool) -> T[]:
 retain[T] = (xs: mut T[], keep: (T) -> bool):
     n = 0
     loop i in [0..xs.len()):
-        if keep(xs[i]):
+        # (keep may shorten xs itself, a global)
+        if i >= xs.len(): break
+        if keep(xs[i]) and i < xs.len():
             if n != i: xs[n] = xs[i]
             n += 1
-    xs.truncate(n)
+    xs.truncate(min(n, xs.len()))
 
 each[T] = (xs: T[], f: (T) -> void):
     loop x in xs: f(x)
@@ -598,9 +600,12 @@ sort = (xs: mut f32[], reverse: bool = false):
 # reverse: true puts the largest first
 sort[T] = (xs: mut T[], reverse: bool = false):
     # (largest first and still stable: equal elements reversed twice keep their order)
-    if reverse: xs.reverse()
-    __merge_sort_lt(xs)
-    if reverse: xs.reverse()
+    # (xs as it is now: T's own < may change it, a global)
+    ys = xs
+    if reverse: ys.reverse()
+    __merge_sort_lt(ys)
+    if reverse: ys.reverse()
+    xs = ys
 
 # sort in place by a key, Dewy's xs.sort(key=f reverse=true): as sort_by
 # key: a function giving what to sort by
@@ -622,12 +627,14 @@ sorted_with[T] = (xs: T[], less: (T, T) -> bool) -> T[]:
 # key: a function giving what to sort by
 # descending: true puts the largest first
 sort_by[T, K] = (xs: mut T[], key: (T) -> K, descending: bool = false):
-    n = xs.len()
+    # (xs as it is now: key may change it, a global)
+    ys = xs
+    n = ys.len()
     if n < 2: return
     # (each key worked out once, then the positions sorted by them: not twice a comparison)
     ks: K[]
     ks.reserve(n)
-    loop x in xs: ks.push(key(x))
+    loop x in ys: ks.push(key(x))
     idx = fill(0, n)
     loop i in [0..n): idx[i] = i
     # Keep key comparison statically typed instead of calling a closure for
@@ -639,7 +646,7 @@ sort_by[T, K] = (xs: mut T[], key: (T) -> K, descending: bool = false):
     # and then replacing every copied element (including managed fields).
     out: T[]
     out.reserve(n)
-    loop i in [0..n): out.push(xs[idx[i]])
+    loop i in [0..n): out.push(ys[idx[i]])
     xs = out
 
 # Stable sorting of positions by cached keys. Keys and managed values stay in

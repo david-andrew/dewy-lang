@@ -1,0 +1,46 @@
+# A key's own `=?` or `hash` may change the dictionary it is looked up in.
+let calls:int64 = 0
+let at:int64 = -1
+let grows:bool = false
+K:type = [id:int64]
+let g:dict<K int64> = []
+change = ():>void => {
+    calls += 1
+    if calls not=? at { return }
+    if grows { loop i in [100..300) { g[K[i]] = i } }
+    else { g = [] }
+}
+__eq__ = (a:K b:K):>bool => {
+    change()
+    a.id =? b.id
+}
+hash = (k:K):>uint64 => {
+    change()
+    k.id.hash
+}
+main = () => {
+    loop grow in [false true] {
+        loop n in [0..80) {
+            at = -1
+            g = []
+            loop i in [0..9) { g[K[i]] = i }
+            grows = grow
+            calls = 0
+            at = n
+            loop i in [0..9) {
+                g[K[i]] = i + 10
+                g.remove(K[(i + 4) % 9]);
+                g.pop(K[(i + 5) % 9] none);
+            }
+            at = -1
+            # (what it has is found in it)
+            let n = 0
+            loop [k _] in g {
+                n += 1
+                if not (k in? g) { printl("lost {k.id}") }
+            }
+            if n not=? g.length { printl("{n} of {g.length}") }
+        }
+    }
+    printl("done")
+}
