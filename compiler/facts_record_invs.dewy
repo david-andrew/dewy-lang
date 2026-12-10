@@ -76,7 +76,6 @@ let fri_ver_fail_self:dict<int64 bool>=dict<int64 bool>()
 let fri_ver_fail_tied:dict<int64 bool>=dict<int64 bool>()
 let fri_ver_fail_map:dict<int64 bool>=dict<int64 bool>()
 let fri_ver_pending_map:array<array<int64>>=[]
-let fri_ver_map_dirty:array<bool>=[]
 let fact_rec_inv_ctor_checking:bool=false
 let fri_ver_ctor_node:int64=0
 let fri_ver_ctor_seen:bool=false
@@ -100,7 +99,6 @@ fact_rec_inv_reset=():>void=>{
     fri_ver_fail_tied=dict<int64 bool>()
     fri_ver_fail_map=dict<int64 bool>()
     fri_ver_pending_map=[]
-    fri_ver_map_dirty=[]
     fact_rec_inv_ctor_checking=false
     fri_ver_ctor_node=0
     fri_ver_ctor_seen=false
@@ -516,7 +514,10 @@ fri_cur_param_val=(s:FactState):>RecInvWord=>$unsafe {
     s.bindings[bi].value
 }
 
-fri_flush_pending_map=(@s:FactState k:RecInvWord):>bool=>$unsafe {
+# Whether every value stored in map k past its array's end is a position by now. Each exit asks
+# again, for the stores of the ways not taken here. O(stores).
+fri_pending_map_held=(@s:FactState k:RecInvWord):>bool=>$unsafe {
+    if fri_ver_pending_map[k].length =? 0 {return true}
     let rv=fri_cur_param_val(s)
     if rv <=? 0 {return false}
     let a_fld=fri_ver_inv.map_targets[k][1]
@@ -525,16 +526,10 @@ fri_flush_pending_map=(@s:FactState k:RecInvWord):>bool=>$unsafe {
     let av=fact_project(@s rv a_fld false ft_a)
     let cur_len=if av >? 0 {fact_project(@s av (-1) false T_INT)} else {0}
     if cur_len <=? 0 {return false}
-    let rem:array<int64>=[]
     loop pv in fri_ver_pending_map[k] {
-        if fact_compare(s 'lt' pv cur_len) not=? 1 {rem.push(pv)}
+        if fact_compare(s 'lt' pv cur_len) not=? 1 {return false}
     }
-    fri_ver_pending_map[k]=rem
-    if rem.length =? 0 {
-        fri_ver_map_dirty[k]=false
-        return true
-    }
-    false
+    true
 }
 
 fact_rec_inv_apply_map_read=(@s:FactState n:RecInvWord recv_expr:RecInvWord result:RecInvWord is_opt:bool):>void=>$unsafe {
@@ -555,9 +550,9 @@ fact_rec_inv_apply_map_read=(@s:FactState n:RecInvWord recv_expr:RecInvWord resu
         if inv.map_targets[k][0] =? f_map {a_fld=inv.map_targets[k][1]; mi=k; break}
     }
     if a_fld =? 0 {return}
-    if fact_rec_inv_verifying and fact_rec_inv_ver_owner =? fact_owner and fact_summary_owner =? 0 and st =? fri_ver_st and mi >=? 0 and mi <? fri_ver_map_dirty.length {
+    if fact_rec_inv_verifying and fact_rec_inv_ver_owner =? fact_owner and fact_summary_owner =? 0 and st =? fri_ver_st and mi >=? 0 and mi <? fri_ver_pending_map.length {
         if fri_ver_fail_map.has(mi) {return}
-        if fri_ver_map_dirty[mi] and not fri_flush_pending_map(@s mi) {
+        if not fri_pending_map_held(@s mi) {
             fri_ver_fail_map[mi]=true
             return
         }
@@ -602,8 +597,9 @@ fact_rec_inv_record_map_store=(@s:FactState target_expr:RecInvWord val:RecInvWor
         let av=if rv >? 0 and ft_a not=? 0 {fact_project(@s rv a_fld false ft_a)} else {0}
         let cur_len=if av >? 0 {fact_project(@s av (-1) false T_INT)} else {0}
         if cur_len >? 0 and fact_compare(s 'lt' val cur_len) =? 1 {continue}
+        # (one pass's value is not what the exit knows of it)
+        if fact_loops.length >? 0 {fri_ver_fail_map[k]=true; continue}
         fri_ver_pending_map[k].push(val)
-        fri_ver_map_dirty[k]=true
     }
 }
 
@@ -729,6 +725,7 @@ fri_check_map_ast_hygiene=(st:RecInvWord @inv:FactRecordInv):>void=>$unsafe {
     let writers=fri_writers.get(st)
     if writers =? none {return}
     let bad=dict<int64 bool>()
+    let short=dict<int64 bool>()
     let work:array<int64>=[]
     loop w in writers {
         let f=w[0]
@@ -744,6 +741,13 @@ fri_check_map_ast_hygiene=(st:RecInvWord @inv:FactRecordInv):>void=>$unsafe {
                 if fst =? st and bl =? pl {
                     let rhs=RecInvWord(nodes.ptr[n].b)
                     if not fri_expr_is_empty_map(rhs) {bad[fnm]=true}
+                    if nodes.ptr[RecInvWord(nodes.ptr[n].a)].kind =? 'field' {short[fnm]=true}
+                }
+            } else if k =? 'intrinsic' {
+                let id=IN(int64(nodes.ptr[n].aux))
+                if nkids(n) >? 0 and (id =? IN.pop or id =? IN.remove or id =? IN.clear or id =? IN.truncate or id =? IN.resize or id =? IN.setlen) {
+                    let [fst bl fnm]=fri_root_field_struct(kid(n 0))
+                    if fst =? st and bl =? pl {short[fnm]=true}
                 }
             } else if k =? 'call' and nodes.ptr[n].aux =? int32(0) and nodes.ptr[n].sym >? 0 {
                 let mm=checked_call_mutmask(n)
@@ -757,7 +761,7 @@ fri_check_map_ast_hygiene=(st:RecInvWord @inv:FactRecordInv):>void=>$unsafe {
                             let mc=fact_map_call(n)
                             if mc =? 1 or mc =? 2 or mc =? 4 or mc =? 6 {ok=true}
                         }
-                        if not ok {bad[fnm]=true}
+                        if not ok {bad[fnm]=true; short[fnm]=true}
                     }
                 }
             }
@@ -774,10 +778,11 @@ fri_check_map_ast_hygiene=(st:RecInvWord @inv:FactRecordInv):>void=>$unsafe {
             }
         }
     }
-    if bad.length >? 0 {
+    if bad.length >? 0 or short.length >? 0 {
         let kept:array<[int64 int64]>=[]
         loop p in inv.map_targets {
-            if not bad.has(p[0]) {kept.push(p)}
+            # (an array made shorter leaves the map's positions past its end)
+            if not bad.has(p[0]) and not short.has(p[1]) {kept.push(p)}
         }
         inv.map_targets=kept
     }
@@ -982,10 +987,8 @@ fri_verify_writer_once=(f:RecInvWord pi:RecInvWord st:RecInvWord inv:FactRecordI
         }
     }
     fri_ver_pending_map=[]
-    fri_ver_map_dirty=[]
     loop k in [RecInvWord(0)..RecInvWord(inv.map_targets.length)) {
         fri_ver_pending_map.push([])
-        fri_ver_map_dirty.push(false)
     }
     fact_slice=FactSlice()
     fact_rec_inv_verifying=true
