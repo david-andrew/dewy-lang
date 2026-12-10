@@ -251,9 +251,25 @@ class Mutator:
             text = text[:point.offset] + insertion + text[point.offset:]
         return text
 
-    def point(self, d: Definition) -> Point:
+    def point(self, d: Definition, anchors: list[Point] | None = None) -> Point:
+        if anchors and self.rng.random() < 0.5:
+            return self.rng.choice(anchors)
         inside = [p for p in d.points if p.loop]
         return self.rng.choice(inside if inside and self.rng.random() < 0.5 else d.points)
+
+    def anchors(self, d: Definition, root: str, site: int, offsets: list[int]) -> list[Point]:
+        """The statements just after the proven read and after each line that writes root: a
+        write there undoes what the program just established, on the same pass of a loop.
+        O(definition lines)."""
+        written = re.compile(r'(?<![\w.])' + re.escape(root) + r'(\.\w+)?(\[[^\]\n]*\])?\s*'
+                             r'([-+*/]?=(?!=)|\.(push|insert|pop|clear|extend|remove)\()')
+        found = []
+        for i in range(d.start, d.end + 1):
+            if i == site or written.search(self.lines[i].split('#')[0]):
+                after = [q for q in d.points if q.offset >= offsets[i + 1]]
+                if after:
+                    found.append(min(after, key=lambda q: q.offset))
+        return found
 
     def finish(self, style: str, text: str, note: str) -> Mutant | None:
         if text == self.text:
@@ -283,7 +299,8 @@ class Mutator:
         name = self.rng.choice(names)
         root = name.split('.')[0]
         is_coll = collection(body, name)
-        p = self.point(d)
+        anchors = self.anchors(d, root, line, offsets)
+        p = self.point(d, anchors)
         edits = []
         if style == 'direct':
             # (written where the program writes it: a narrowed name's own assignment)
@@ -298,7 +315,7 @@ class Mutator:
         elif style == 'closure':
             closure = f'__pm_c{number}'
             made = f'let {closure} = ($capture @{root}):>void => {{ {self.write(name, body, inner=True)} }}'
-            q = self.point(d)
+            q = self.point(d, anchors)
             first, second = sorted((p, q), key=lambda x: x.offset)
             if first.offset == second.offset:
                 edits.append((first, f'{made}; {closure}()'))
