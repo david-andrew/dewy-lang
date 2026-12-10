@@ -10,7 +10,7 @@ import sys
 import tempfile
 
 from tools import cases, headless, ladder, scratch
-from tools.compiler import dewy_fuzz
+from tools.compiler import dewy_fuzz, proof_scalar_mutants
 
 ROOT = Path(__file__).resolve().parents[2]
 AOC = ROOT / 'docs/design/proposals/advent-of-code'
@@ -71,15 +71,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--compiler', type=Path, required=True)
     parser.add_argument('-n', type=int, choices=range(1, 5), default=2)
-    parser.add_argument('--suite', choices=('all', 'cases', 'ladder', 'site', 'examples', 'memcheck', 'arithmetic'),
+    parser.add_argument('--suite', choices=('all', 'cases', 'ladder', 'site', 'examples', 'memcheck',
+                                            'scalar', 'arithmetic'),
                         default='all')
     parser.add_argument('--minutes', type=int, default=5, help='duration of the arithmetic oracle run')
-    parser.add_argument('--seed', type=int, default=1, help='first arithmetic generator seed')
+    parser.add_argument('--seed', type=int, default=1, help='seed for scalar rewrites and arithmetic programs')
+    parser.add_argument('--samples', type=int, default=256, help='maximum number of scalar corpus rewrites')
     parser.add_argument('--failures', type=Path, default=dewy_fuzz.FAILURES,
                         help='where to keep arithmetic oracle failures and their seeds')
     args = parser.parse_args()
-    if args.minutes <= 0:
-        parser.error('--minutes must be positive')
+    if args.minutes <= 0 or args.samples <= 0:
+        parser.error('--minutes and --samples must be positive')
     headless.activate()
     with tempfile.TemporaryDirectory(prefix='proof-corpus-') as directory:
         work = Path(directory)
@@ -92,7 +94,7 @@ def main():
                             f'exec {shlex.quote(str(args.compiler.resolve(strict=True)))} '
                             '--internal-proof-check "$@"\n')
         compiler.chmod(0o700)
-        suites = ('cases', 'ladder', 'site', 'memcheck') if args.suite == 'all' else (args.suite,)
+        suites = ('cases', 'ladder', 'site', 'memcheck', 'scalar') if args.suite == 'all' else (args.suite,)
         failed = False
         for suite in suites:
             try:
@@ -113,6 +115,8 @@ def main():
                 elif suite == 'memcheck':
                     run_program(compiler, ROOT / 'tests/cases/extend_self/kinds.dewy', work, memcheck=True)
                     examples(compiler, work, memcheck=True)
+                elif suite == 'scalar':
+                    proof_scalar_mutants.check(compiler, work, args.seed, args.samples)
                 else:
                     failed |= bool(dewy_fuzz.fuzz(
                         compiler, seed=args.seed, minutes=args.minutes, workers=args.n,

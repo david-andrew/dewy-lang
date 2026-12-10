@@ -63,3 +63,19 @@ def test_generic_length_equality_and_failed_decode(compiler, tmp_path, monkeypat
         run = subprocess.run([binary], capture_output=True, check=True, timeout=15)
         assert run.stdout == (root / (name + '.out')).read_bytes()
     assert 'refinement' in report.read_text().splitlines()
+
+
+def test_scalar_corpus_rewrites_keep_the_original_value(compiler, tmp_path):  # noqa: F811
+    from tools.compiler.proof_scalar_mutants import VARIANTS, execute, fragments
+
+    original = 'square=(x:int64<x >=? 0 and x <=? 20>):>int64=>x*x+1\nprintl(square(8))\n'
+    scalar, = fragments('square.dewy', original)
+    assert execute(compiler, tmp_path, scalar.program()) == b'65\n'
+    accepted = 0
+    for variant in VARIANTS:
+        assert scalar.program(variant) != scalar.program()
+        output = execute(compiler, tmp_path, scalar.program(variant))
+        # Rewriting a fixed-width expression can require a fresh static proof.
+        assert output is None or output == b'65\n'
+        accepted += output is not None
+    assert accepted
