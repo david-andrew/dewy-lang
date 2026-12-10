@@ -15,6 +15,7 @@ from p"ast.jo" import (NF_AT NF_MUT has_flag kid kids nkids nodes)
 from p"check.jo" import (LF_ALIAS LF_CAPTURE LF_MUTPARAM LF_SHARED LF_UNNARROWED LF_VALUECAP check_scopes ctxs cx fns globals locals mod_bits name_first name_mod name_next name_sym narrow_changes syms universe)
 from p"checker_expr.dewy" import (lookup)
 from p"checker_narrow_rollback.dewy" import (narrow_restore)
+from p"checker_narrow_writes.dewy" import (narrow_store_finish)
 from p"checker_state.dewy" import (cx_fast_inst local_outer)
 from p"checks_stmt_hooks.dewy" import (stmt_terminates)
 from p"checks_thin.dewy" import (narrow_invalidate narrow_store_keeps)
@@ -254,7 +255,10 @@ narrow_after_assign=(s:int64):>void=>$unsafe {
     # (what it held may end here, and its hook run)
     if narrow_hooked {narrow_after_hooks(nodes.ptr[s].pos)}
     let lhs=LifetimeWord(nodes.ptr[s].a)
-    if nodes.ptr[lhs].kind not=? 'tuple' and not narrow_watched() {return}
+    if nodes.ptr[lhs].kind not=? 'tuple' and not narrow_watched() {
+        narrow_store_finish(s)
+        return
+    }
     if nodes.ptr[lhs].kind =? 'tuple' {
         loop c in kids(lhs) {
             if nodes.ptr[c].kind =? 'hole' {continue}
@@ -272,6 +276,7 @@ narrow_after_assign=(s:int64):>void=>$unsafe {
     }
     if node_op(nodes.ptr[s].op_ext) not=? int32(47) or value <=? 0 or nodes.ptr[value].type <=? 0 {value=0}
     narrow_after_write(lhs value)
+    narrow_store_finish(s)
 }
 
 # ---- what a call may write

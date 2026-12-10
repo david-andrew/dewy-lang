@@ -1,19 +1,22 @@
 $runtime_checks
 from p"narrowing_lifetimes.dewy" import (narrow_made)
+from p"checker_source_positions.dewy" import (dewy_at)
 from p"checker_scope_symbols.dewy" import (new_sym push_scope_sym)
-from p"path_narrowing.dewy" import (path_forget)
+from p"path_narrowing.dewy" import (narrow_local path_forget)
 from p"ast.jo" import (NF_CHECKED add_flag nodes)
-from p"check.jo" import (LF_ALIAS LF_UNNARROWED ctxs cx locals narrow_store_heads narrow_store_next syms)
+from p"check.jo" import (LF_ADDR LF_ALIAS LF_BYREF LF_CAPTURE LF_EXPOSED LF_MUTPARAM LF_SHARED LF_UNNARROWED ctxs cx locals narrow_store_heads narrow_store_next syms)
 from p"checker_expr.dewy" import (check_expr lookup)
 from p"checks_thin.dewy" import (narrow_invalidate narrow_store_keeps)
 from p"expr.jo" import (CV last_checked opt_rest_aliases path_narrows path_rooted_l)
-from p"types.jo" import (prune)
+from p"node_store.dewy" import (node_aux2)
+from p"types.jo" import (is_union prune type_eq union_members)
 
 NarrowWriteWord:type=int64<overflow='wrap'>
 let ns_heads:array<int32>=[]
 let ns_next:array<int32>=[]
 let ns_active:bool=false
 let ns_min_locals:NarrowWriteWord=0
+let ns_replacements:dict<int64 int64>=[]
 
 narrow_store_root=(l0:NarrowWriteWord):>NarrowWriteWord=>$unsafe {
     let l=l0
@@ -70,6 +73,29 @@ unnarrow_assign=(s:NarrowWriteWord):>void=>$unsafe {
     narrow_invalidate(l)
     let nm=NarrowWriteWord(nodes.ptr[lhs].name)
     push_scope_sym(nm new_sym(nm 'local' u 0))
+    let flags=NarrowWriteWord(locals.ptr[u].flags)
+    if locals.ptr[u].owner =? cur_inst and flags & (LF_ADDR | LF_ALIAS | LF_BYREF | LF_CAPTURE | LF_EXPOSED | LF_MUTPARAM | LF_SHARED) =? 0 and dewy_at(nodes.ptr[s].pos) and is_union(prune(NarrowWriteWord(locals.ptr[u].type))) {
+        ns_replacements[s]=u
+    }
+}
+
+# A whole store to a private local installs the tag chosen by the checked
+# union injection. Install its scoped alias after the assignment's usual
+# invalidations. Later writes and borrows retire it like a tested alias.
+# The pending store is indexed by node, with one lookup per replacement.
+narrow_store_finish=(s:NarrowWriteWord):>void=>$unsafe {
+    if ns_replacements.length =? 0 {return}
+    let l=ns_replacements.get(s) ?? 0
+    if l =? 0 {return}
+    ns_replacements.remove(s);
+    let rhs=NarrowWriteWord(nodes.ptr[s].b)
+    let lhs=NarrowWriteWord(nodes.ptr[s].a)
+    if nodes.ptr[rhs].kind not=? 'call' or nodes.ptr[rhs].aux not=? 3 or nodes.ptr[lhs].kind not=? 'ident' or nodes.ptr[lhs].sym not=? int32(l) {return}
+    let t=prune(NarrowWriteWord(locals.ptr[l].type))
+    if not type_eq(t NarrowWriteWord(nodes.ptr[rhs].type)) {return}
+    let members=union_members(t)
+    let vi=NarrowWriteWord(node_aux2(nodes.ptr[rhs].op_ext))
+    if 0 <=? vi <? members.length {narrow_local(l [members[vi]] nodes.ptr[lhs].pos)}
 }
 
 # the global a narrowed name's place (g.f narrowed by `is`) belongs to, or -1
