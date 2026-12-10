@@ -265,6 +265,14 @@ Arguments and array elements are separated by whitespace. Calls use adjacent
 parentheses. A single delimited argument may also follow a function directly:
 `total[1 2 3]` passes the array `[1 2 3]`, and `printl"hi"` and `printl'hi'`
 pass the string. A function's final expression is its result; `return` exits early.
+A line break between items of an array literal starts a new row. To wrap a
+flat list across source lines, end each continued line with a backslash:
+
+```dewy
+let primes = [2 3 5 \
+              7 11]
+```
+
 A function declared `:>never` never returns: every path ends in `exit(...)`, a
 panic or an endless loop, and a call to it ends its branch like `exit` does.
 How deep calls can nest depends on the target. On native targets the main thread and each task have
