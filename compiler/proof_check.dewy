@@ -4,9 +4,9 @@ from p"util.jo" import (files pos_file intern name_of pos_in_lib)
 from p"source_queries.dewy" import line_col
 from p"diagnostic_exit.dewy" import fatal
 from p"ir.jo" import (VI ir)
-from p"ir_builders.dewy" import (e_addi e_bin e_call3 e_iconst)
+from p"ir_builders.dewy" import (e_addi e_bin e_call3 e_iconst e_mov vreg)
 from p"lower_primitives.dewy" import (e_call_nr1 e_daddr rt str_data)
-from p"lower_storage.dewy" import (endc iff)
+from p"lower_storage.dewy" import (blk br_to brif_to endc iff lop read_place)
 from p"@lib/core/os.jo" import append_file
 from p"@lib/core/str.jo" import join
 
@@ -20,7 +20,8 @@ from p"facts.jo" import fact_divisors
 from p"directive_queries.dewy" import dir_policy
 from p"directives.jo" import DIR_STATIC
 from p"refine_metadata.dewy" import representation_type
-from p"lower.jo" import lfuncs
+from p"lower.jo" import (Place ctl lfuncs)
+from p"ownership_lower.dewy" import owner_stride
 from p"lower_storage.dewy" import (arr_len field_val_addr load_val)
 from p"checker_state.dewy" import local_vreg
 
@@ -169,6 +170,35 @@ proof_record=(site:ProofCheckWord t0:ProofCheckWord value:ProofCheckWord):>void=
         let b=proof_field(st pair[1] value)
         proof_guard(site e_bin('ne' VI arr_len(a) arr_len(b)) "record length tie")
     }
+    # (every element a position in its own array, `parent`; with the ties, in its siblings too)
+    loop f_arr in inv.self_arrays {proof_positions(site st f_arr value)}
+}
+# Every element of the record's array field `name` is a position in that array: a loop over its
+# elements, read through the lowering's own places, so packed storage reads as it is stored.
+# O(elements) at run time, emitted only where a record's invariants are relied on.
+proof_positions=(site:ProofCheckWord st:ProofCheckWord name:ProofCheckWord value:ProofCheckWord):>void=>$unsafe {
+    let index=fri_field_index(st name)
+    if index <? 0 {return}
+    let at=ProofCheckWord(fields.ptr[ProofCheckWord(structs.ptr[st].fields) + index].type)
+    if tkind(at) not=? 'array' {return}
+    let elem=ProofCheckWord(types.ptr[at].elem)
+    let pack=ProofCheckWord(types.ptr[at].st)
+    let arr=proof_field(st name value)
+    let n=arr_len(arr)
+    let i=vreg(VI)
+    e_mov(i e_iconst(0));
+    blk();
+    let done=ctl
+    lop();
+    let top=ctl
+    brif_to(e_bin('ges' VI i n) done);
+    let element=if pack >? 0 {read_place(Place[true e_addi(arr 24) false pack i false] elem)}
+        else {load_val(elem e_bin('add' VI e_addi(arr 24) e_bin('mul' VI i e_iconst(owner_stride(elem)))) 0)}
+    proof_guard(site e_bin('geu' VI element n) "record element positions")
+    e_mov(i e_addi(i 1));
+    br_to(top);
+    endc();
+    endc();
 }
 proof_record_entry=(f:ProofCheckWord):>void=>$unsafe {
     if fact_rec_invs.length =? 0 {return}
