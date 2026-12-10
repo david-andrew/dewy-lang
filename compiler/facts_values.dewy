@@ -20,6 +20,7 @@ from p"checker_types.dewy" import (tb_prim_hi)
 from p"effect_types.dewy" import (PlaceIdentity)
 from p"place_routes.dewy" import (place_scalar_root)
 from p"facts_compare.dewy" import (fact_compare fact_compare_ref)
+from p"facts_row_queries.dewy" import (fact_difference_head fact_difference_next)
 from p"facts_lengths.dewy" import (fact_difference fact_length_max)
 from p"facts_value_queries.dewy" import (fact_bound fact_bound_ref)
 from p"facts_plans.dewy" import (fact_component_bounds fact_row_bounds)
@@ -346,6 +347,22 @@ fact_twin_of=(@s:FactState v:ValueBuildWord):>int64=>{
     let i=fact_projection_find_ref(@s v FACT_SIGNED_TWIN false)
     if i >=? 0 {s.projections[i].value} else {0}
 }
+# Moving both endpoints by the same uint64 bias preserves their difference.
+# Copy only incident rows whose other captured operand already has a twin on
+# the target scale. O(incident rows) capped indexed lookups on demanded casts.
+fact_twin_rows=(@s:FactState source:ValueBuildWord target:ValueBuildWord unsigned:bool):>void=>{
+    loop side in [0..2) {
+        let i=fact_difference_head(s source side)
+        loop i >=? 0 {
+            let row=s.differences[i]
+            i=fact_difference_next(s i side)
+            let peer=fact_twin_of(@s (if side =? 0 {row.a} else {row.b}))
+            if peer =? 0 or (fact_type(fact_terms[peer].type) =? T_U64) not=? unsigned {continue}
+            if side =? 0 {fact_difference(@s peer target row.limit row.at)}
+            else {fact_difference(@s target peer row.limit row.at)}
+        }
+    }
+}
 # The caller proves that this conversion preserves the mathematical value.
 # Writes replace a place's value ID, so a later read gets its own conversion.
 # Two indexed projections per demanded pair, within the existing state cap.
@@ -358,15 +375,16 @@ fact_integer_twin=(@s:FactState v:ValueBuildWord t:ValueBuildWord b:FactBound or
         if v not=? 0 and twin not=? 0 and s.projections.length <=? FACT_CAP - 2 and (t =? T_U64) not=? (fact_type(fact_terms[v].type) =? T_U64) {
             fact_add_projection_new(@s FactProjection(v FACT_SIGNED_TWIN false twin))
             fact_add_projection_new(@s FactProjection(twin FACT_SIGNED_TWIN false v))
+        } else {return twin}
+    } else {
+        let c=fact_bound_ref(@s twin)
+        if not c.wide and not b.wide and max(c.lo b.lo) <=? min(c.hi b.hi) {
+            c.lo=max(c.lo b.lo)
+            c.hi=min(c.hi b.hi)
+            c.nz=c.nz or b.nz
+            fact_set_bound(@s twin c)
         }
-        return twin
     }
-    let c=fact_bound_ref(@s twin)
-    if not c.wide and not b.wide and max(c.lo b.lo) <=? min(c.hi b.hi) {
-        c.lo=max(c.lo b.lo)
-        c.hi=min(c.hi b.hi)
-        c.nz=c.nz or b.nz
-        fact_set_bound(@s twin c)
-    }
+    if v not=? 0 and twin not=? 0 and s.differences.length >? 0 {fact_twin_rows(@s v twin t =? T_U64)}
     twin
 }
