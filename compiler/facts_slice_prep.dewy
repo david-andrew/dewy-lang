@@ -1535,14 +1535,27 @@ fsp_l1_rare=(n:SlicePrepWord mask:SlicePrepWord demand_static:bool has_own:bool 
     }
 }
 
-fsp_l1_forks=(forks:array<int64> writers:FactSliceEdges):>void=>$unsafe {
-    if forks.length <? 0 {fsp_l1_forks(forks writers); return}
+# A recorded closure's captures are read where it is made: their writers are demanded as a
+# named read's are, those that may write any exposed place (a call of a closure sharing the
+# capture) with them.
+fsp_l1_forks=(forks:array<int64> writers:FactSliceEdges exposed_writes:array<int64> opaque_writes:array<int64>):>void=>$unsafe {
+    if forks.length <? 0 {fsp_l1_forks(forks writers exposed_writes opaque_writes); return}
+    loop write in opaque_writes {fsp_push_val(write)}
+    let exposed=false
     loop lam in forks {
         fsp_push_val(lam)
         loop cap_ in fns.ptr[SlicePrepWord(nodes.ptr[lam].sym)].caps {
             let o=SlicePrepWord(cap_.outer)
             if o <=? 0 {continue}
-            let rkey=fact_root_key(PlaceIdentity('local' SlicePrepWord(locals.ptr[o].owner) o))
+            let place=PlaceIdentity('local' SlicePrepWord(locals.ptr[o].owner) o)
+            if not exposed and fact_exposed(place) {
+                exposed=true
+                loop write in exposed_writes {
+                    if nodes.ptr[write].kind =? 'call' {fsp_push_act(write)}
+                    else {fsp_push_val(write)}
+                }
+            }
+            let rkey=fact_root_key(place)
             let edge=if rkey >=? 0 and (rkey & 7) <=? 1 and (rkey >> 3) <? 262144 {fsp_wr_get(rkey)} else {fact_index_get_raw(writers.heads.ptr writers.heads.length rkey)}
             loop edge >=? 0 {
                 let definition=writers.nodes.ptr[edge]
@@ -2150,7 +2163,7 @@ fsp_prepare_miss=(f:SlicePrepWord summary:bool key:SlicePrepWord share:bool):>vo
         if not summary and has_nd_mut and nd_mutable_handle(n) {fsp_push_val(n)}
     }
     if collect_panic {fact_panic_set(f psites)}
-    if forks.length >? 0 {fsp_l1_forks(forks writers)}
+    if forks.length >? 0 {fsp_l1_forks(forks writers exposed_writes opaque_writes)}
     # (pairs or records pushed to a local whose elements are read: what each push puts there)
     if fsp_has_part_read {
         fsp_has_int_read=true
