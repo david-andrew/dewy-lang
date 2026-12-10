@@ -117,11 +117,9 @@ xr_default=(n:XRWord):>XRWord=>$unsafe {
 xr_record_target=(expected:XRWord):>XRWord=>$unsafe {
     let target=tu_prune(expected)
     if target =? 0 {return 0}
-    if xr_types[0].ptr[target].kind =? 'opt' {
-        target=tu_prune(XRWord(xr_types[0].ptr[target].elem))
-        # (a matrix of a stated shape, `array<int length=[_ 3]>?`)
-        loop xr_types[0].ptr[target].kind =? 'refined' {target=tu_prune(XRWord(xr_types[0].ptr[target].elem))}
-    }
+    if xr_types[0].ptr[target].kind =? 'opt' {target=tu_prune(XRWord(xr_types[0].ptr[target].elem))}
+    # (a matrix of a stated shape, from an optional or as a selected union member)
+    loop xr_types[0].ptr[target].kind =? 'refined' {target=tu_prune(XRWord(xr_types[0].ptr[target].elem))}
     if xr_types[0].ptr[target].kind =? 'struct_' and not xr_host[0].map_type(target) {return target}
     0
 }
@@ -242,7 +240,10 @@ xr_array=(n:XRWord expected:XRWord ex:XRWord exk:TK):>CheckerAggregateResult=>$u
     if repeat =? 0 and xr_has_spread(n) {return [type=xr_host[0].spread(n ex expected) bypass=true]}
     if xr_count(n) =? 0 and repeat =? 0 {
         let target=xr_record_target(ex)
-        if target not=? 0 and xr_in_dewy(n) {return [type=xr_host[0].construct(n target false expected) bypass=false]}
+        if target not=? 0 and xr_in_dewy(n) {
+            let context=if xr_kind(ex) =? 'refined' {ex} else {expected}
+            return [type=xr_host[0].construct(n target false context) bypass=false]
+        }
     }
     # `[3 4]` where a Dewy object type is expected: its fields in declaration order.
     if repeat =? 0 {
