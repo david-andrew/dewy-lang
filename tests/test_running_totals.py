@@ -61,3 +61,41 @@ f=(xs:array<int>):>int64=>{
 }
 printl(f([1]))
 ''')
+
+
+WRAP = '''f=(xs:array<string> width:int64):>int64=>{
+    let words:array<string>=[]
+    let total=0
+    loop word in xs {
+        if not words.is_empty and total + words.length + word.length >? width {
+            words.clear()
+            total=0
+        }
+        words.push(word)
+        total+=word.length
+    }
+    total
+}
+printl(f(["abc" "x"] 2))
+'''
+
+
+@pytest.mark.parametrize('old,new', [
+    ('total + words.length', 'width + words.length'),
+    ('+ word.length >?', '+ 1 >?'),
+    ('total=0\n        }', 'if width >? 4 { total=0 }\n        }'),
+    ('total+=word.length', 'total+=word.length; words.clear()'),
+    ('words.clear()', 'words.clear(); if width >? 4 { continue }'),
+    ('words.push(word)', 'words.push(word); words.extend(words)'),
+    ('words.push(word)', 'words.push(word); change(@words)'),
+    ('words.push(word)', 'words.push(word); let f=@change; f(@words)'),
+    ('total+=word.length', 'loop other in xs { total+=word.length }'),
+    ('total+=word.length', 'total+=word.length; total+=word.length'),
+    ('word.length >? width', 'word.length >? 2^70'),
+    ('let words:array<string>=[]', ''),
+])
+def test_guarded_total_rejections(compiler, tmp_path, old, new):
+    source = WRAP.replace(old, new)
+    if not new:
+        source = source.replace('loop word in xs {', 'loop word in xs { let words:array<string>=[]')
+    rejects(compiler, tmp_path, 'change=(@a:array<string>)=>{a.clear()}\n' + source, 'total')

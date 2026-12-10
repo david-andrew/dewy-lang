@@ -1,7 +1,10 @@
 $runtime_checks
 from p"ast.jo" import (NF_GLOBAL NF_MUT has_flag kid nkids nodes)
-from p"check.jo" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_PARTBORROW LF_QUIET LF_SHARED LF_SOAELEM fns locals)
+from p"check.jo" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_PARTBORROW LF_QUIET LF_SHARED LF_SOAELEM LF_VALUEITER fns locals)
 from p"exact_count_bounds.dewy" import (exact_count_bound)
+from p"exact_marks.dewy" import (exact_has_node)
+from p"facts_library.dewy" import (fact_library_call)
+from p"refine_metadata.dewy" import (representation_type)
 from p"expr.jo" import (CV IN)
 from p"expression_types.dewy" import (ntype)
 from p"facts_lengths.dewy" import (fact_length_max)
@@ -12,7 +15,7 @@ from p"isolation_ops.dewy" import (isolation_node_children)
 from p"lower_analysis.dewy" import (checked_call_mutmask)
 from p"node_store.dewy" import (node_op)
 from p"refinement_types.dewy" import (FACT_MAX)
-from p"types.jo" import (T_MATH_INT prune)
+from p"types.jo" import (T_INT T_MATH_INT prune tkind)
 
 TotalWord:type=int64<overflow='wrap'>
 
@@ -21,6 +24,7 @@ TotalWord:type=int64<overflow='wrap'>
 # the active address bound. Shared control nodes have ambiguous ancestry.
 let total_owners:dict<int64 bool>=[]
 let total_parents:dict<int64 int64>=[]
+let total_positions:dict<int64 int64>=[]
 let total_decls:dict<int64 int64>=[]
 let total_writes:dict<int64 array<int64>>=[]
 let total_lent:dict<int64 bool>=[]
@@ -30,6 +34,7 @@ total_reset=():>void=>{
     if total_owners.length =? 0 {return}
     total_owners.clear()
     total_parents.clear()
+    total_positions.clear()
     total_decls.clear()
     total_writes.clear()
     total_lent.clear()
@@ -103,7 +108,11 @@ total_index=(n:TotalWord parent:TotalWord depth:TotalWord @remaining:TotalWord):
     if mask & 2 not=? 0 and not total_index(TotalWord(nd.b) n depth + 1 @remaining) {return false}
     if mask & 4 not=? 0 and not total_index(TotalWord(nd.c) n depth + 1 @remaining) {return false}
     if mask & 16 not=? 0 {
-        loop i in [0..nkids(n)) {if not total_index(kid(n i) n depth + 1 @remaining) {return false}}
+        loop i in [0..nkids(n)) {
+            let child=kid(n i)
+            if k =? 'block' and (nodes.ptr[child].kind =? 'assign' or nodes.ptr[child].kind =? 'if_') {total_positions[child]=i}
+            if not total_index(child n depth + 1 @remaining) {return false}
+        }
     }
     true
 }
@@ -186,6 +195,149 @@ total_counted=(l:TotalWord decl:TotalWord writes:array<int64> cap:TotalWord):>bo
     visit >? 0
 }
 
+# Recognize the same evaluated step at the comparison and the assignment.
+# A length is stable only when its receiver cannot be rebound or mutated
+# between them. A value iteration binding is a snapshot for the current pass.
+total_stable=(l:TotalWord):>bool=>$unsafe {
+    if not total_private(l) or total_writes.has(l) {return false}
+    let flags=TotalWord(locals.ptr[l].flags)
+    flags & LF_ASSIGNED =? 0 and (flags & LF_BYREF =? 0 or flags & LF_VALUEITER not=? 0)
+}
+total_length=(n:TotalWord):>bool=>$unsafe {
+    if nkids(n) not=? 1 {return false}
+    if nodes.ptr[n].kind =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN.len)) {return true}
+    fact_library_call(n "__dewy_string_length")
+}
+total_nonnegative_word=(n:TotalWord):>bool=>{
+    if total_length(total_value(n)) {return true}
+    let b=exact_count_bound(n)
+    not b.wide and b.lo >=? 0
+}
+total_same_step=(a0:TotalWord b0:TotalWord):>bool=>{
+    let a=total_value(a0)
+    let b=total_value(b0)
+    if total_length(a) and total_length(b) {
+        if nodes[a].kind not=? nodes[b].kind {return false}
+        a=kid(a 0)
+        b=kid(b 0)
+    }
+    let l=total_local(a)
+    if l >? 0 {return total_local(b) =? l and total_stable(l)}
+    let [known x]=integer_constant(a)
+    let [other y]=integer_constant(b)
+    known and other and x =? y
+}
+# A sum may include other nonnegative terms (the gaps between words).
+# The bits indicate which of the old total and the actual step it includes.
+total_guard_terms=(n0:TotalWord l:TotalWord step:TotalWord depth:TotalWord):>int64=>$unsafe {
+    if depth >? 12 {return -1}
+    let n=total_value(n0)
+    if total_local(n) =? l {return 1}
+    if total_same_step(n step) {return 2}
+    if nodes.ptr[n].kind =? 'binary' and nodes.ptr[n].aux =? 0 and node_op(nodes.ptr[n].op_ext) =? 58 and (prune(ntype(n)) =? T_MATH_INT or exact_has_node(n)) {
+        let a=total_guard_terms(TotalWord(nodes.ptr[n].a) l step depth + 1)
+        let b=total_guard_terms(TotalWord(nodes.ptr[n].b) l step depth + 1)
+        if a >=? 0 and b >=? 0 {return a | b}
+        return -1
+    }
+    if total_nonnegative_word(n0) {return 0}
+    -1
+}
+total_limit_test=(guard:TotalWord l:TotalWord step:TotalWord over:bool):>bool=>$unsafe {
+    if nodes.ptr[guard].kind not=? 'binary' or nodes.ptr[guard].aux not=? 0 {return false}
+    let op=node_op(nodes.ptr[guard].op_ext)
+    let sum=TotalWord(nodes.ptr[guard].a)
+    let limit=TotalWord(nodes.ptr[guard].b)
+    if op =? 71 or op =? 72 { # < or <=
+        if over {[sum limit]=[limit sum]}
+    } else if op =? 73 or op =? 74 { # > or >=
+        if not over {[sum limit]=[limit sum]}
+    } else {return false}
+    # On the branch where an over-limit test is false, or a within-limit
+    # test true, sum <= limit (strict comparisons only strengthen it).
+    let cap=total_value(limit)
+    if total_local(cap) <=? 0 or representation_type(ntype(cap)) not=? T_INT {
+        if exact_count_bound(limit).wide {return false}
+    }
+    total_guard_terms(sum l step 0) =? 3
+}
+total_stmt_pos=(block:TotalWord n:TotalWord):>int64=>$unsafe {
+    if block <=? 0 or total_parents.get(n) not=? block {return -1}
+    total_positions.get(n) ?? -1
+}
+total_stmt_value=(n:TotalWord):>int64=>$unsafe {
+    if nodes.ptr[n].kind =? 'exprstmt' {return TotalWord(nodes.ptr[n].a)}
+    n
+}
+# For a short-circuited overflow test, the empty receiver must imply total
+# zero at the test. Every addition follows a push. Every clear is immediately
+# followed by the direct reset. No other writer may empty the receiver.
+total_empty_reset=(test:TotalWord addition:TotalWord reset:TotalWord):>bool=>$unsafe {
+    if nodes.ptr[test].kind not=? 'not_' {return false}
+    let empty=TotalWord(nodes.ptr[test].a)
+    if not fact_library_call(empty "is_empty") or nkids(empty) not=? 1 {return false}
+    let receiver=total_local(kid(empty 0))
+    if not total_private(receiver) or tkind(representation_type(ntype(kid(empty 0)))) not=? 'array' {return false}
+    let decl=total_decls.get(receiver) ?? 0
+    if decl <=? 0 {return false}
+    let initial=TotalWord(nodes.ptr[decl].b)
+    if nodes.ptr[initial].kind not=? 'array' or nkids(initial) not=? 0 {return false}
+    let body=total_parents.get(addition) ?? 0
+    let before=total_stmt_pos(body addition)
+    if before <=? 0 {return false}
+    let push=total_stmt_value(kid(body before - 1))
+    if nodes.ptr[push].kind not=? 'intrinsic' or nodes.ptr[push].aux not=? int32(int64(IN.push)) or total_local(kid(push 0)) not=? receiver {return false}
+    let branch=total_parents.get(reset) ?? 0
+    let index=total_stmt_pos(branch reset)
+    let clear=if index >? 0 {total_stmt_value(kid(branch index - 1))} else {0}
+    loop w in (total_writes.get(receiver) ?? []) {
+        if w =? push {continue}
+        if w not=? clear or nodes.ptr[w].kind not=? 'intrinsic' or nodes.ptr[w].aux not=? int32(int64(IN.clear)) {return false}
+    }
+    let total_decl=total_decls[total_local(TotalWord(nodes.ptr[addition].a))]
+    # Reinitializing the array inside a loop would also empty it.
+    total_parents.get(total_decl) =? total_parents.get(decl)
+}
+# On every completed update the new total is either a single bounded step
+# after reset, or the very sum bounded by the guard. This induction does not
+# depend on a trip count, the sign of width, or an address-space assumption.
+total_guarded=(l:TotalWord writes:array<int64>):>bool=>$unsafe {
+    let add:TotalWord=0
+    let reset:TotalWord=0
+    if writes.length >? 2 {return false}
+    loop w in writes {
+        if nodes.ptr[w].kind not=? 'assign' or nodes.ptr[w].aux not=? 0 or node_op(nodes.ptr[w].op_ext) not=? 47 {return false}
+        if total_step(w l) >? 0 {if add not=? 0 {return false}; add=w}
+        else {reset=w}
+    }
+    if add =? 0 {return false}
+    let step=total_step(add l)
+    if not total_nonnegative_word(step) {return false}
+    let block=total_parents.get(add) ?? 0
+    if total_stmt_pos(block add) <? 0 {return false}
+    let branch=total_parents.get(block) ?? 0
+    if branch >? 0 and nodes.ptr[branch].kind =? 'if_' and nkids(block) =? 1 {
+        if reset >? 0 and not total_nonnegative_word(TotalWord(nodes.ptr[reset].b)) {return false}
+        let over=nodes.ptr[branch].c =? block
+        if (over or nodes.ptr[branch].b =? block) and total_limit_test(TotalWord(nodes.ptr[branch].a) l step over) {return true}
+    }
+    if reset =? 0 {return false}
+    let [known initial]=integer_constant(TotalWord(nodes.ptr[reset].b))
+    if not known or initial not=? 0 {return false}
+    let arm=total_parents.get(reset) ?? 0
+    branch=total_parents.get(arm) ?? 0
+    if branch <=? 0 or nodes.ptr[branch].kind not=? 'if_' or nodes.ptr[branch].b not=? arm or total_stmt_pos(arm reset) <? 0 {return false}
+    if total_parents.get(branch) not=? block {return false}
+    let before=total_stmt_pos(block branch)
+    if before <? 0 or before >=? total_stmt_pos(block add) {return false}
+    let guard=TotalWord(nodes.ptr[branch].a)
+    if nodes.ptr[guard].kind =? 'and_' {
+        if not total_empty_reset(TotalWord(nodes.ptr[guard].a) add reset) {return false}
+        guard=TotalWord(nodes.ptr[guard].b)
+    }
+    total_limit_test(guard l step true)
+}
+
 total_word_read=(n:TotalWord):>bool=>$unsafe {
     let l=total_local(n)
     if l <=? 0 or prune(ntype(n)) not=? T_MATH_INT or TotalWord(locals.ptr[l].flags) & (LF_ASSIGNED | LF_BYREF | LF_QUIET) not=? LF_ASSIGNED {return false}
@@ -207,7 +359,7 @@ total_word_read=(n:TotalWord):>bool=>$unsafe {
     if not known or init not=? 0 {return false}
     let writes=total_writes.get(l) ?? []
     if writes.length =? 0 or writes.length >? 16 {return false}
-    let ok=total_counted(l decl writes cap)
+    let ok=total_counted(l decl writes cap) or total_guarded(l writes)
     total_answers[key]=ok
     ok
 }

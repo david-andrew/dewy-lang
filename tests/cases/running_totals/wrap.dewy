@@ -1,0 +1,61 @@
+fill_template = (template:string fields:dict<string string>):>string => {
+    let result = ""
+    let key = ""
+    let in_field = false
+    loop character in template {
+        if character =? r"{" and not in_field {
+            in_field = true
+            key = ""
+        } else if character =? r"}" and in_field {
+            let value = fields.get(key) ?? "\{{key}\}"
+            result = "{result}{value}"
+            in_field = false
+        } else if in_field {
+            key = "{key}{character}"
+        } else {
+            result = "{result}{character}"
+        }
+    }
+    if in_field { result = "{result}\{{key}" }
+    return result
+}
+
+justify = (words:array<string> letters:int64 width:int64):>string => {
+    if words.length <=? 1 { return words.join }
+    let gaps = words.length - 1
+    let spaces = width - letters
+    let base = spaces // gaps
+    let extra = spaces % gaps
+    let line = words[0]
+    loop i in [1..words.length) {
+        let padding = " " * (base + (if i <=? extra 1 else 0))
+        line = "{line}{padding}{words[i]}"
+    }
+    return line
+}
+
+wrap = (text:string width:int64):>array<string> => {
+    let lines:array<string> = []
+    let words:array<string> = []
+    let letters = 0
+    loop word in text.split {
+        if not words.is_empty and letters + words.length + word.length >? width {
+            lines.push(justify(words letters width))
+            words.clear()
+            letters = 0
+        }
+        words.push(word)
+        letters += word.length
+    }
+    if not words.is_empty { lines.push(words.join(" ")) }
+    return lines
+}
+
+main = () => {
+    let template = r"Hello {name}, I hope you have a lovely day."
+    let fields:dict<string string> = ["name"->"Dewy"]
+    loop line in wrap(fill_template(template fields) 18) {
+        printl(line)
+    }
+    printl(fill_template(r"{known} {missing}" ["known"->"hi"]))
+}
