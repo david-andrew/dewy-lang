@@ -2196,23 +2196,25 @@ gen_binary=(e:LGWord):>Val=>$unsafe {
         return V(d false)
     }
     if lt =? T_MATH_INT {
-        if is_cmp and math_proven_word(a) and math_proven_word(b) {
-            let va=freeze_scalar(math_word_expr(a) T_INT)
-            return V(e_bin(int_op(op true) VI va math_word_expr(b)) false)
-        }
-        if is_cmp {
-            let r=math_sum_compare(e)
-            if r >=? 0 {return V(r false)}
-        }
-        if is_cmp or math_static_regs.length >? 0 {
-            let aw=math_static_bits(a); let bw=math_static_bits(b)
-            if aw >? 0 and bw >? 0 {
-                if is_cmp {return V(exact_compare(op math_static_value(a) math_static_value(b)) false)}
-                let width=math_static_bits(e)
-                if width >? 0 and width <=? 256 {return exact_pack_words(e math_static_value(e))}
+        if not proof_check {
+            if is_cmp and math_proven_word(a) and math_proven_word(b) {
+                let va=freeze_scalar(math_word_expr(a) T_INT)
+                return V(e_bin(int_op(op true) VI va math_word_expr(b)) false)
             }
+            if is_cmp {
+                let r=math_sum_compare(e)
+                if r >=? 0 {return V(r false)}
+            }
+            if is_cmp or math_static_regs.length >? 0 {
+                let aw=math_static_bits(a); let bw=math_static_bits(b)
+                if aw >? 0 and bw >? 0 {
+                    if is_cmp {return V(exact_compare(op math_static_value(a) math_static_value(b)) false)}
+                    let width=math_static_bits(e)
+                    if width >? 0 and width <=? 256 {return exact_pack_words(e math_static_value(e))}
+                }
+            }
+            if not is_cmp and math_proven_word(e) {return math_pack_word(e math_word_expr(e))}
         }
-        if not is_cmp and math_proven_word(e) {return math_pack_word(e math_word_expr(e))}
         let va=gen_left(a lt keep_left)
         if op =? 'shl' or op =? 'shr' {return math_shift(op va math_shift_count(b) types.ptr[prune(ntype(b))].sign)}
         let vb=gen_borrowed(b).v
@@ -6481,7 +6483,7 @@ gen_vardecl=(s:LGWord):>void=>$unsafe {
     if copies_on and copy_shared_decl(s l) {return}
     if view_decl(s l) {return}
     if exact_map_active and exm_declaration(s) {return}
-    if prune(t) =? T_MATH_INT {
+    if prune(t) =? T_MATH_INT and not proof_check {
         if math_word_local_decl(s) {return}
         if math_reset_local_decl(s) {return}
         if math_static_local_decl(s) {return}
@@ -6907,7 +6909,7 @@ gen_for=(s:LGWord):>void=>$unsafe {
     if nz_locals.length >? 0 {nz_clear()}
     if ib_arrs.length >? 0 {ib_clear()}
     if not proof_check and exact_map_for(s) {return}
-    if math_accumulator_for(s) {return}
+    if not proof_check and math_accumulator_for(s) {return}
     let bounded=bounded_open_for(s)
     if bounded not=? 0 {
         gen_for(bounded);

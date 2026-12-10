@@ -1,4 +1,5 @@
 $runtime_checks
+from p"proof_check.dewy" import (proof_check proof_guard)
 from p"integer_conversions.dewy" import (integer_constant)
 from p"checker_constant_queries.dewy" import (sa_fits)
 from p"checker_runtime_functions.dewy" import (runtime_fn)
@@ -77,6 +78,7 @@ math_word=(word:MathWord):>Val=>$unsafe {
     return V(out true)
 }
 math_pack_word=(e:MathWord word:MathWord):>Val=>$unsafe {
+    if proof_check {return math_word(word)}
     if exact_small_math(e) >=? 0 {return V(e_bin('shl' VI word e_iconst(1)) false)}
     if e >? 0 and e <? exact_ranges.length and exact_ranges.ptr[e] >? int8(0) and exact_ranges.ptr[e] <=? int8(63) {
         return V(e_bin('shl' VI word e_iconst(1)) false)
@@ -609,6 +611,20 @@ math_static_local_decl=(s:MathWord):>bool=>$unsafe {
     return true
 }
 math_static_narrow=(n:MathWord to:MathWord):>Val=>$unsafe {
+    if proof_check {
+        let bound=positive_bound(n true)
+        if to =? T_INT and math_proven_word(n) or bound >=? 0 and sa_fits(bound to) {
+            # Reconstruct the proposed storage value at mathematical precision.
+            # An equal round trip proves that every discarded bit was redundant.
+            let original=gen_expr(n)
+            let low=norm(e_call(rt("__mi_low_word") [original.v] VI) to)
+            let wide=if not types.ptr[to].sign and types.ptr[to].bits =? 64 {math_call("__mi_unsigned" [low])} else {math_word(low)}
+            proof_guard(n math_compare('ne' original.v wide.v) "fixed-width fit")
+            if wide.owned {release(wide.v T_MATH_INT);}
+            if original.owned {release(original.v T_MATH_INT);}
+            return V(low false)
+        }
+    }
     if to =? T_INT and math_proven_word(n) {return V(math_word_expr(n) false)}
     let bound=positive_bound(n true)
     if bound >=? 0 and sa_fits(bound to) {return V(math_word_expr(n) false)}
