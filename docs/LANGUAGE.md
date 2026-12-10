@@ -1527,6 +1527,8 @@ Constructors, defaults, structural record conversions and stores check the decla
 A field may depend on a sibling, as in `[low:int64 high:int64<(>=? low)>]`;
 a field's (or a `let`'s) own name in its refinement is its value, `high:int64<high >=? low>`;
 a dependent write checks a private candidate before replacing the record.
+A contract may name a private local after its earlier writes finish. The binding
+must stay stable from then on, including across deferred code and loop iterations.
 Missing initialization must satisfy the contract too. Fixed-width increments
 whose fit is not proven by facts or the enabled 64-bit counter-progress
 assumption are unproven like any other obligation. `xs.swap(i j)` keeps an

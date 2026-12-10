@@ -1,7 +1,7 @@
 $runtime_checks
 from p"proof_check.dewy" import (proof_check proof_violation)
 from p"coerce_expression.dewy" import (coerce)
-from p"storage_place_checks.dewy" import (check_place place_stable_global_note place_stable_note place_stable_reset)
+from p"storage_place_checks.dewy" import (check_place place_stable_global_note place_stable_note place_stable_reset place_write_may_repeat)
 from p"coercion_queries.dewy" import (can_coerce)
 from p"integer_conversions.dewy" import (wrap_conv)
 from p"numeric_library_types.dewy" import (is_nd)
@@ -16,7 +16,7 @@ from p"checked_expression_nodes.dewy" import (bc_assign bc_bin capture_value typ
 from p"expr.jo" import (CV)
 from p"call_argument_checks.dewy" import (unnamed)
 from p"ast.jo" import (NF_CHECKED NF_MUT NF_RDONLY add_flag clone has_flag kid kids mk nkids nodes set_list NF_RECORD)
-from p"check.jo" import (FK_GENERATOR FK_LAMBDA LF_ADDR LF_ALIAS LF_ASSIGNED LF_CAPTURE LF_CONST LF_EXPOSED LF_MUTPARAM LF_READ LF_SHARED ctxs cx fns globals locals syms lib_dir refine_deferred)
+from p"check.jo" import (FK_GENERATOR FK_LAMBDA LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CONST LF_EXPOSED LF_MUTPARAM LF_READ LF_SHARED ctxs cx fns globals locals syms lib_dir refine_deferred)
 from p"checker_store_checks.dewy" import (assign_value)
 from p"checker_compound_values.dewy" import (compound_checked)
 from p"checker_selector_capture.dewy" import (index_update_path)
@@ -325,12 +325,15 @@ ref_resolve_value=(n:int64):>RefTerm=>$unsafe {
                 capture_local(l);
             }
         }
-        # (a parameter or local the function never changes is stable: a later
-        # write of it is an error, storage_place_checks place_stable_write)
+        # The current value of a private Dewy local is stable after completed
+        # writes. Deferred and loop-carried writes can still run. Subsequent
+        # writes are refused by place_stable_write.
         if RefineRareWord(locals.ptr[root].flags) & LF_CONST =? 0 {
             let nm=name_of(name)
-            if RefineRareWord(locals.ptr[root].flags) & (LF_ASSIGNED | LF_SHARED | LF_ADDR | LF_EXPOSED) not=? 0 {
-                err_notes.push([(-1) "help: a contract names a binding the function never changes: copy it first, `let fixed = {nm}`, and name the copy"])
+            let flags=RefineRareWord(locals.ptr[root].flags)
+            let prior=flags & LF_ASSIGNED not=? 0 and (flags & (LF_ALIAS | LF_BYREF | LF_MUTPARAM) not=? 0 or owner not=? cur or not files.ptr[pos_file(locals.ptr[root].pos)].is_dewy or place_write_may_repeat(root))
+            if prior or flags & (LF_SHARED | LF_ADDR | LF_EXPOSED) not=? 0 {
+                err_notes.push([(-1) "help: the binding must stay stable after the contract is made: copy it first, `let fixed = {nm}`, and name the copy"])
                 fatal(nodes.ptr[n].pos "'{nm}' is changed in this function, so a contract cannot name it")
             }
             place_stable_note(root nodes.ptr[n].pos ref_declaring)

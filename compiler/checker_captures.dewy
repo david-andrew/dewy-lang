@@ -7,7 +7,7 @@ from p"checked_expression_nodes.dewy" import (mk_ident_local)
 from p"@lib/core/str.jo" import (starts_with)
 from p"ast.jo" import (NF_CHECKED NF_LANG_BODY NF_LOOPCOUNT NF_MUT add_flag has_flag mk nodes)
 from p"ast_rest.dewy" import (lambda_captures)
-from p"check.jo" import (LF_ADDR LF_ALIAS LF_BYREF LF_CAPTURE LF_CAPTURED LF_CONST LF_DECL LF_MUTPARAM LF_OWNERBORROW LF_PARTBORROW LF_SHARED LF_VALUECAP ctxs cx fns locals loop_serials)
+from p"check.jo" import (LF_ADDR LF_ALIAS LF_BYREF LF_CAPTURE LF_CAPTURED LF_CONST LF_DECL LF_MUTPARAM LF_OWNERBORROW LF_PARTBORROW LF_SHARED LF_VALUECAP ctxs cx fns locals loop_serials refine_deferred)
 from p"checker_state.dewy" import (Capture Local local_outer local_set_outer local_set_wloop local_wloop local_wloop_n local_wloop_p)
 from p"checks_thin.dewy" import (jd)
 from p"checks_loop_copies.dewy" import (loop_copy_write)
@@ -16,7 +16,9 @@ from p"narrowing_checks.dewy" import (opt_rest_rebase)
 from p"ownership.jo" import (ownership_decls)
 from p"ownership_types.dewy" import (ownership_fact_type)
 from p"partition.jo" import (partition_active)
+from p"refine.jo" import (refine_active)
 from p"string_domain_ops.dewy" import (int_domain_capture int_domain_share string_domain_capture)
+from p"storage_place_checks.dewy" import (place_write_order)
 from p"types.jo" import (T_MATH_INT T_STR tkind)
 from p"util.jo" import (files name_of pos_file)
 from p"node_store.dewy" import (node_aux2)
@@ -157,7 +159,10 @@ capture_narrowed=(l:CaptureWord pos:CaptureWord):>CaptureWord=>{
 
 # root variable r is modified (inside a closure if via_closure)
 note_write=(r:CaptureWord via_closure:bool pos:CaptureWord):>void=>$unsafe {
-    if files.ptr[pos_file(locals.ptr[r].pos)].is_dewy {return}
+    if files.ptr[pos_file(locals.ptr[r].pos)].is_dewy {
+        if refine_active or refine_deferred.length >? 0 {place_write_order(r)}
+        return
+    }
     let f=CaptureWord(locals.ptr[r].flags)
     if via_closure or f & LF_CAPTURED not=? 0 {
         locals[r].flags=int32<overflow='wrap'>(f | LF_SHARED)
