@@ -1518,8 +1518,8 @@ instances retain contracts. Callable conversion requires compatible
 preconditions and guarantees; it cannot silently strengthen a result promise.
 Exact fixed-width arithmetic meets the refinement before the final storage narrowing.
 
-Refinements also apply to record fields and array elements. Constructors,
-defaults, structural record conversions and stores check the declared contracts.
+Refinements also apply to record fields, array elements and dictionary values.
+Constructors, defaults, structural record conversions and stores check the declared contracts.
 A field may depend on a sibling, as in `[low:int64 high:int64<(>=? low)>]`;
 a field's (or a `let`'s) own name in its refinement is its value, `high:int64<high >=? low>`;
 a dependent write checks a private candidate before replacing the record.
@@ -1539,6 +1539,11 @@ place stays invariant: the callee could store an element its type allows and the
 array's does not, so take the parameter by value, or pass a copy made with the
 looser type. Elements that may hold values the wanted ones do not admit are an
 error naming those values.
+
+A dictionary can likewise be read or copied as `dict<K int64>` from
+`dict<K int64<(>=? 0)>>`. The key type and value layout must match, and every
+stored value must fit the destination type. Writes to a copy belong to that
+copy. An `@` parameter still requires the dictionary's original type.
 
 An array can require that its elements are valid indexes of itself, by naming its
 own length in its direct element's refinement:

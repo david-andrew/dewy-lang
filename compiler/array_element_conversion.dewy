@@ -1,9 +1,10 @@
 $runtime_checks
-from p"checks_thin_expr.dewy" import (int_intervals_wide nd_elem)
+from p"checks_thin_expr.dewy" import (int_intervals_wide is_map_type nd_elem)
 from p"intervals.dewy" import (interval_missing)
 from p"numeric_library_types.dewy" import (is_nd is_packed_nd)
 from p"refine_metadata.dewy" import (representation_type)
-from p"types.jo" import (T_MATH_INT prune tsize type_eq types)
+from p"set_type_queries.dewy" import (is_value_collection_type)
+from p"types.jo" import (T_MATH_INT prune struct_targ structs tsize type_eq types)
 
 ElementConversionWord:type=int64<overflow='wrap'>
 
@@ -17,7 +18,7 @@ elem_subsumes=(f0:ElementConversionWord t0:ElementConversionWord):>bool=>$unsafe
     if f =? t or type_eq(f t) {return true}
     let fk=types.ptr[f].kind
     let tk=types.ptr[t].kind
-    if fk not=? 'refined' and tk not=? 'refined' {return array_elems_subsume(f t)}
+    if fk not=? 'refined' and tk not=? 'refined' {return collection_elems_subsume(f t)}
     if fk =? 'refined' and types.ptr[f].bits =? -1 or tk =? 'refined' and types.ptr[t].bits =? -1 {return false}
     let base=representation_type(f)
     if base not=? representation_type(t) or types.ptr[base].kind not=? 'int_' or base =? T_MATH_INT {return false}
@@ -26,19 +27,22 @@ elem_subsumes=(f0:ElementConversionWord t0:ElementConversionWord):>bool=>$unsafe
     fknown and tknown and interval_missing(flow tlow).length =? 0 and interval_missing(fhigh thigh).length =? 0
 }
 
-# An array whose elements carry a tighter refinement, read where a looser one is
-# wanted: every value its element type admits, the wanted element type admits
-# (constant bounds), with the same representation and length; arrays nested inside
-# follow the same rule. The value is an immutable share, so no write through the
-# looser type can reach the tighter array; `@` places stay invariant (refine.jo).
+# A collection read at a looser value type keeps its layout and every stored
+# value fits the wanted type. This relies on value semantics: modifying the
+# copy detaches its storage. Mutable places go through invariant place checking.
 # O(intervals) per level.
-array_elems_subsume=(source:ElementConversionWord target:ElementConversionWord):>bool=>$unsafe {
+collection_elems_subsume=(source:ElementConversionWord target:ElementConversionWord):>bool=>$unsafe {
     let f=prune(source)
     let t=prune(target)
     let fk=types.ptr[f].kind
     if fk not=? types.ptr[t].kind {return false}
     if fk =? 'struct_' {
-        return is_nd(f) and is_nd(t) and not is_packed_nd(f) and not is_packed_nd(t) and storage_elem_subsumes(nd_elem(f) nd_elem(t))
+        if is_nd(f) {return is_nd(t) and not is_packed_nd(f) and not is_packed_nd(t) and storage_elem_subsumes(nd_elem(f) nd_elem(t))}
+        if not is_map_type(f) {return false}
+        let fs=ElementConversionWord(types.ptr[f].st)
+        let ts=ElementConversionWord(types.ptr[t].st)
+        # Keys stay identical: the shared hash table was built for their equality and hash.
+        return structs.ptr[fs].decl =? structs.ptr[ts].decl and is_value_collection_type(f) and type_eq(struct_targ(fs 0) struct_targ(ts 0)) and storage_elem_subsumes(struct_targ(fs 1) struct_targ(ts 1))
     }
     if fk not=? 'array' and fk not=? 'fixed' {return false}
     if types.ptr[f].st not=? types.ptr[t].st {return false}
