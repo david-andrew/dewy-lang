@@ -25,3 +25,37 @@ def test_bounds_self_check(compiler, tmp_path, monkeypatch):  # noqa: F811
         run = subprocess.run([binary], capture_output=True, check=True, timeout=15)
         assert (run.stdout, run.stderr) == (b'12\n', b'')
     assert 'index bounds' in report.read_text().splitlines()
+
+
+def test_external_integer_contract_reports_the_call_site(compiler, tmp_path):  # noqa: F811
+    # Supply a deliberately false numeric premise at an FFI boundary. The
+    # program only prints an integer, so the failure path is safe to test.
+    program = tmp_path / 'external.dewy'
+    program.write_text(
+        "$extern(name='abs')\n"
+        'test_negative=(x:int32):>int32<(<? 0)>\n'
+        'accept=(n:int32<(<=? 0)>):>void=>printl(n)\n'
+        'main=():>void=>$unsafe {accept(test_negative(-17))}\n'
+    )
+    binary = tmp_path / 'external'
+    subprocess.run([compiler, '--internal-proof-check', 'build', program, '-o', binary],
+                   check=True, capture_output=True, timeout=90)
+    run = subprocess.run([binary], capture_output=True, text=True, timeout=15)
+    assert (run.returncode, run.stdout) == (86, '')
+    assert run.stderr == f'proof violated at {program}:4: refinement\n'
+
+
+def test_generic_length_equality_and_failed_decode(compiler, tmp_path, monkeypatch):  # noqa: F811
+    """refine_ops compares lengths, and the JSON reader publishes only decoded elements."""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent / 'cases'
+    report = tmp_path / 'checks'
+    monkeypatch.setenv('DEWY_PROOF_REPORT', str(report))
+    for name in ('decided_generic_lengths/functions', 'json_refined_elements/elements'):
+        binary = tmp_path / 'program'
+        subprocess.run([compiler, '--internal-proof-check', 'build', root / (name + '.dewy'),
+                        '-o', binary], capture_output=True, check=True, timeout=90)
+        run = subprocess.run([binary], capture_output=True, check=True, timeout=15)
+        assert run.stdout == (root / (name + '.out')).read_bytes()
+    assert 'refinement' in report.read_text().splitlines()

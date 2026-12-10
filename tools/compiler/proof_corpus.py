@@ -1,0 +1,110 @@
+"""Run the internal proof self-check on the executable examples and golden suites."""
+import argparse
+from collections import Counter
+import json
+import os
+from pathlib import Path
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+
+from tools import cases, headless, ladder, scratch
+
+ROOT = Path(__file__).resolve().parents[2]
+AOC = ROOT / 'docs/design/proposals/advent-of-code'
+# Small inputs for the solutions checked into the repository. Each reads a
+# source-relative file named 'input', so copy the source into its own directory.
+AOC_INPUTS = {
+    'day01-solution': '1\n2\n3\n1\n2\n1\n',
+    'day02-solution': 'roygbv\n',
+    'day02-part2': 'roygbv\n',
+    'day04-solution': 'rg?g\nrgog\n',
+    'day05-solution': '[1] [*2] [bksp]\n',
+}
+
+
+def run_program(compiler, source, work, *, memcheck=False):
+    binary = work / 'program'
+    env = dict(os.environ, DEWY_SOFTWARE='1', DEWY_FRAMES='2', DEWY_EMIT_WORKERS='1')
+    for command in ([compiler, 'build', source, '-o', binary],
+                    [*(['valgrind', '-q', '--tool=memcheck', '--error-exitcode=87',
+                        '--leak-check=no'] if memcheck else []), binary]):
+        run = subprocess.run(command, env=env, cwd=work, capture_output=True,
+                             stdin=subprocess.DEVNULL, timeout=180)
+        if run.returncode:
+            log = (run.stderr + run.stdout).decode(errors='replace')
+            raise RuntimeError(f'{source}: exit {run.returncode}\n{log[-3000:]}')
+
+
+def examples(compiler, work):
+    sources = sorted((ROOT / 'examples').glob('*.dewy'))
+    for src in sources:
+        run_program(compiler, src, work)
+    for stem, data in AOC_INPUTS.items():
+        src = work / f'{stem}.dewy'
+        shutil.copyfile(AOC / src.name, src)
+        (work / 'input').write_text(data)
+        run_program(compiler, src, work)
+    print(f'Ran {len(sources)} examples and {len(AOC_INPUTS)} Advent of Code programs.')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--compiler', type=Path, required=True)
+    parser.add_argument('-n', type=int, choices=range(1, 5), default=2)
+    parser.add_argument('--suite', choices=('all', 'cases', 'ladder', 'site', 'examples', 'memcheck'),
+                        default='all')
+    args = parser.parse_args()
+    headless.activate()
+    with tempfile.TemporaryDirectory(prefix='proof-corpus-') as directory:
+        work = Path(directory)
+        report = work / 'sites'
+        # The suite launchers clean DEWY_* from their child environments.
+        # A private compiler launcher also instruments their check/test commands.
+        compiler = work / 'dewy-core'
+        compiler.write_text('#!/bin/sh\nexport DEWY_EMIT_WORKERS=1\n'
+                            f'export DEWY_PROOF_REPORT={shlex.quote(str(report))}\n'
+                            f'exec {shlex.quote(str(args.compiler.resolve(strict=True)))} '
+                            '--internal-proof-check "$@"\n')
+        compiler.chmod(0o700)
+        suites = ('cases', 'ladder', 'site', 'examples', 'memcheck') if args.suite == 'all' else (args.suite,)
+        failed = False
+        for suite in suites:
+            try:
+                if suite == 'cases':
+                    failed |= bool(cases.run(compiler, cases.discover(), workers=args.n))
+                elif suite == 'ladder':
+                    results = work / 'ladder.json'
+                    failed |= bool(ladder.run(compiler, workers=args.n, json_output=results))
+                    for row in json.loads(results.read_text())['results']:
+                        if 'proof violated at ' in row['error']:
+                            print(f"{row['program']} ({row['version']}): {row['error']}", file=sys.stderr)
+                            failed = True
+                elif suite == 'site':
+                    subprocess.run([sys.executable, ROOT / 'site/scripts/check_dewy_examples.py',
+                                    '--compiler', compiler, '--scratch', work], check=True)
+                elif suite == 'examples':
+                    examples(compiler, work)
+                else:
+                    run_program(compiler, ROOT / 'tests/cases/extend_self/kinds.dewy', work, memcheck=True)
+            except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+                print(error, file=sys.stderr)
+                failed = True
+        counts = Counter(report.read_text().splitlines()) if report.exists() else {}
+        for kind, count in sorted(counts.items()):
+            print(f'{kind}: {count} compiled sites')
+        if not counts:
+            print('The compiler reported no proof checks.', file=sys.stderr)
+        return int(failed or not counts)
+
+
+if __name__ == '__main__':
+    scratch.activate()
+    status = 1
+    try:
+        status = main()
+    finally:
+        scratch.finish(status)
+    raise SystemExit(status)
