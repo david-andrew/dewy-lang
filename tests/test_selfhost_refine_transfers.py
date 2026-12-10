@@ -85,8 +85,11 @@ main = ():
     assert(fact_bound(s, value).hi == 9)
     rows = s.ids.len(); ref_assume(T_INT, value, [], s)
     assert(s.ids.len() == rows)
-    capped = FactState(full=true, ids=fill(1, FACT_CAP))
-    assert(ref_value(RefTerm(1, 7), 0, [], T_INT, capped) == 0)
+    large = FactState(full=true)
+    loop i in [0..FACT_CAP): fact_constant(large, i)
+    literal = ref_value(RefTerm(1, 7), 0, [], T_INT, large)
+    b = fact_bound(large, literal)
+    assert(large.ids.len() == FACT_CAP + 1 and literal != 0 and b.lo == 7 and b.hi == 7)
     print("refinement transfers preserve projections, bounds, rows and snapshots")
 '''
 

@@ -1,7 +1,10 @@
 $runtime_checks
 
+from p"ast.jo" import (nodes)
+from p"check.jo" import (fns)
+from p"diagnostic_exit.dewy" import (fatal)
 from p"effect_types.dewy" import (PlaceIdentity)
-from p"facts.jo" import (FACT_CAP FACT_PROJECTION_SCAN FACT_RECORD FACT_ROW_SCAN FactBinding FactDifference FactProjection FactState fact_terms)
+from p"facts.jo" import (FACT_CAP FACT_PROJECTION_SCAN FACT_RECORD FACT_ROW_SCAN FactBinding FactDifference FactProjection FactState fact_owner fact_terms)
 from p"facts_slice_builder.dewy" import (fact_comparison fact_root_key)
 from p"facts_compare.dewy" import (fact_open_endpoint)
 from p"facts_collect.dewy" import (fact_compact)
@@ -595,17 +598,23 @@ fact_new_push_slow=(@s:FactState v:IndexWord b:FactBound):>int64=>$unsafe {
     s.bounds.push(b)
     v
 }
+# Value IDs also occur in packed pairs and int32 indexes. Report exhaustion
+# at the owning function before issuing an ID those indexes cannot represent.
+const FACT_VALUE_ID_LIMIT = 0x80000000
+fact_value_limit=():>never=>$unsafe {
+    let pos=if fact_owner >? 0 and fact_owner <? fns.length {nodes.ptr[IndexWord(fns.ptr[fact_owner].decl)].pos} else {-1}
+    fatal(pos "this function has too many values for the prover to track; split it into smaller functions")
+}
 fact_new=(@s:FactState b:FactBound term:FactTerm=FactTerm[]):>int64=>$unsafe {
     let n:IndexWord=s.ids.length
-    if n >=? FACT_CAP {
-        if not s.full and ft_active =? 0 {
-            fact_compact(@s)
-            n=s.ids.length
-        }
-        if n >=? FACT_CAP {return 0}
+    # Reclaim temporaries at the usual threshold. When the remaining values
+    # are live, the indexed arrays grow on append, just like the term arena.
+    if n >=? FACT_CAP and not s.full and ft_active =? 0 {
+        fact_compact(@s)
+        n=s.ids.length
     }
     let v:IndexWord=fact_terms.length
-    if v >=? 0x80000000 {return 0}
+    if v >=? FACT_VALUE_ID_LIMIT {fact_value_limit()}
     if v =? 1 {fact_named_mask=0; fact_cmp_state=0}
     let ta=IndexWord(term.a)
     let tb=IndexWord(term.b)
@@ -738,7 +747,7 @@ fact_constant_slow=(@s:FactState x:IndexWord at:IndexWord):>int64=>$unsafe {
 fact_constant=(@s:FactState x:IndexWord at:IndexWord=0):>int64=>$unsafe {
     let n:IndexWord=s.ids.length
     let v:IndexWord=fact_terms.length
-    if n >? 0 and n <? FACT_CAP and v >? 1 and v <? 0x80000000 and v <? IndexWord(fact_terms.cap()) and n <? IndexWord(s.ids.cap()) and n <? IndexWord(s.bounds.cap()) {
+    if n >? 0 and n <? FACT_CAP and v >? 1 and v <? FACT_VALUE_ID_LIMIT and v <? IndexWord(fact_terms.cap()) and n <? IndexWord(s.ids.cap()) and n <? IndexWord(s.bounds.cap()) {
         let ftp=fact_terms.ptr
         let fth=(ftp as ptr<int64>) - 3
         let idsp=s.ids.ptr
@@ -778,7 +787,7 @@ fact_bind=(@s:FactState p:PlaceIdentity v:IndexWord):>void=>$unsafe {
         if s.bindings.ptr[i].value =? v {return}
         if ft_active >? 0 {ft_record_bind(i s.bindings.ptr[i])}
         s.bindings[i].value=v
-    } else if s.bindings.length <? FACT_CAP {
+    } else {
         let idx:IndexWord=s.bindings.length
         if s.index.ptr[0].roots.length not=? 0 {
             fact_index_put(@s.index[0].roots fact_root_key(p) idx)
@@ -803,7 +812,7 @@ fact_rebind=(@s:FactState p:PlaceIdentity v:IndexWord at:IndexWord prior:IndexWo
         if ft_active >? 0 {ft_record_bind(i cur[0])}
         if at not=? 0 {s.bindings[i]=FactBinding(cur[0].place v at prior)}
         else {s.bindings[i].value=v}
-    } else if s.bindings.length <? FACT_CAP {
+    } else {
         let idx:IndexWord=s.bindings.length
         if s.index.ptr[0].roots.length not=? 0 {
             fact_index_put(@s.index[0].roots fact_root_key(p) idx)
