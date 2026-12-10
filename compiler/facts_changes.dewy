@@ -211,6 +211,12 @@ fact_pure_intrinsic=(id:IN):>bool=>{
 fact_pure_binary=(n:ChangeWord):>bool=>$unsafe {
     let aux=ChangeWord(nodes.ptr[n].aux)
     if aux =? 2 or aux >=? 7 and aux <=? 11 {return true}
+    # A plain optional comparison with none reads only the tag, after the
+    # operands have run. A lowered map lookup can call hash/equality callbacks,
+    # and an owning temporary can run lifecycle hooks. Leave both conservative.
+    if aux =? 6 and node_aux2(nodes.ptr[n].op_ext) =? 0 {
+        return ownership_decls.length =? 0 or not ownership_fact_type(ntype(ChangeWord(nodes.ptr[n].a)))
+    }
     # Structural equality without member callbacks or lifecycle hooks only
     # reads its operands. The existing type-indexed helper inventory is lazy.
     if aux not=? 1 or (node_op(nodes.ptr[n].op_ext) not=? int32(69) and node_op(nodes.ptr[n].op_ext) not=? int32(70)) {return false}
