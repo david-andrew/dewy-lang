@@ -35,15 +35,17 @@ def run_program(compiler, source, work, *, memcheck=False):
                              stdin=subprocess.DEVNULL, timeout=180)
         if run.returncode:
             log = (run.stderr + run.stdout).decode(errors='replace')
-            raise RuntimeError(f'{source}: exit {run.returncode}\n{log[-3000:]}')
+            raise RuntimeError(f'{source}: exit {run.returncode}\n{log[:5000]}')
 
 
 def examples(compiler, work, *, memcheck=False):
     sources = sorted((ROOT / 'examples').glob('*.dewy'))
-    for src in sources:
-        run_program(compiler, src, work, memcheck=memcheck)
+    programs = list(sources)
     for stem, data in AOC_INPUTS.items():
-        src = work / f'{stem}.dewy'
+        # Source-relative inputs must stay with their individual solutions.
+        directory = work / stem
+        directory.mkdir()
+        src = directory / f'{stem}.dewy'
         source = (AOC / src.name).read_text()
         if stem == 'day01-solution':
             # This historical solution predates the int(text) spelling and
@@ -51,9 +53,18 @@ def examples(compiler, work, *, memcheck=False):
             source = source.replace('to_int(line)', 'int(line)').replace(
                 'get_counts or_throw', 'get_counts() or_throw')
         src.write_text(source)
-        (work / 'input').write_text(data)
-        run_program(compiler, src, work, memcheck=memcheck)
+        (directory / 'input').write_text(data)
+        programs.append(src)
+    failures = []
+    for src in programs:
+        try:
+            run_program(compiler, src, work, memcheck=memcheck)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            print(error, file=sys.stderr, flush=True)
+            failures.append(src.name)
     print(f'Ran {len(sources)} examples and {len(AOC_INPUTS)} Advent of Code programs.')
+    if failures:
+        raise RuntimeError(f'{len(failures)} failed: {", ".join(failures)}')
 
 
 def main():
