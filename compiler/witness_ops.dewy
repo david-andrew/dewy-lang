@@ -21,6 +21,7 @@ from p"effect_contracts.dewy" import (callable_contract effect_subst)
 from p"effect_types.dewy" import (EffectAtom)
 from p"checks_thin.dewy" import (library_exit_call)
 from p"checks_static.dewy" import (assertion_refuted)
+from p"checks_place_updates.dewy" import place_shape_text
 from p"checks_stmt_hooks.dewy" import (stmt_terminates)
 from p"checker_tokens.dewy" import (Tok)
 from p"directives.jo" import (DIR_STATIC)
@@ -37,6 +38,7 @@ from p"facts_guards.dewy" import (fact_call_retry_armed fact_call_retry_needed f
 from p"facts_slice_builder.dewy" import (fact_comparison_raw)
 from p"facts_compare.dewy" import (fact_compare fact_inverse)
 from p"facts_index_writes.dewy" import (fact_constant)
+from p"facts_projection_queries.dewy" import (fact_projection_after fact_projection_find fact_projection_first)
 from p"facts_value_queries.dewy" import (fact_binding fact_bound)
 from p"facts_conditions.dewy" import (fact_condition)
 from p"ide.jo" import (ide_skip)
@@ -44,13 +46,13 @@ from p"isolation_ops.dewy" import (isolation_children)
 from p"lower_analysis.dewy" import (checked_call_mutmask)
 from p"nd_contracts.jo" import (fact_nd_call nd_shape_predicates)
 from p"proofs.jo" import (proof_active proof_decls)
-from p"refine.jo" import (ref_length_operands ref_narrowing ref_spans ref_union_arms)
+from p"refine.jo" import (ref_length_operands ref_narrowing ref_predicates ref_spans ref_union_arms)
 from p"refine_metadata.dewy" import (representation_type)
 from p"refine_ops.dewy" import (total_dict_keys)
 from p"refinement_types.dewy" import (FACT_MIN FactBound RefAtom RefTerm)
 from p"types.jo" import (T_BOOL T_MATH_INT T_NEVER T_U64 fields is_int prune struct_targ structs tkind types)
 from p"type_ops.dewy" import (dt dt_named type_str zonk)
-from p"util.jo" import (err_held_on err_notes errors_only files name_of pos_file pos_in_lib pos_off)
+from p"util.jo" import (err_held_on err_notes errors_only files intern name_of pos_file pos_in_lib pos_off)
 from p"source_queries.dewy" import (line_col pos_str)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"error_display.dewy" import (err_binary_span err_hold)
@@ -2091,6 +2093,48 @@ wit_contract_span=(n0:WitWord t:WitWord):>WitWord=>$unsafe {
     }
     0
 }
+# Spell out the two shapes when their concrete dimensions are available. This
+# runs on the error path and reads only the value's shape projections.
+wit_shape_mismatch=(s:FactState self:WitWord predicate:WitWord):>string=>$unsafe {
+    let rank:WitWord=-1
+    let atoms=ref_predicates[predicate]
+    # Shapes store each equality as its two inequalities. Collect the upper
+    # half of every constant extent, including the rank at selector -2.
+    loop atom in atoms {
+        if atom.op =? 'le' and atom.a.kind =? 0 and atom.a.path.length =? 1 and atom.a.path[0] =? -2 and atom.b.kind =? 1 {rank=atom.b.value; break}
+    }
+    if rank <=? 0 {return ""}
+    let expected:array<int64>=fill(-1 rank)
+    loop atom in atoms {
+        if atom.op not=? 'le' or atom.a.kind not=? 0 or atom.a.path.length not=? 1 or atom.a.offset not=? 0 or atom.b.kind not=? 1 or atom.b.path.length not=? 0 or atom.b.offset not=? 0 {continue}
+        let axis=-3 - atom.a.path[0]
+        if 0 <=? axis <? rank {expected[axis]=atom.b.value}
+    }
+    if expected.contains(-1) {return ""}
+    let si=fact_projection_find(s self intern("shape") false)
+    if si <? 0 {return ""}
+    let shape=s.projections.ptr[si].value
+    let li=fact_projection_find(s shape (-1) false)
+    if li <? 0 {return ""}
+    let size=fact_bound(s s.projections.ptr[li].value)
+    if size.wide or size.lo not=? size.hi or size.lo <=? 0 or size.lo >? 64 {return ""}
+    let found:array<int64>=fill(-1 size.lo)
+    let pi=fact_projection_first(s shape)
+    loop pi >=? 0 {
+        let p=s.projections.ptr[pi]
+        if p.element {
+            let axis=fact_bound(s p.selector)
+            let extent=fact_bound(s p.value)
+            if not axis.wide and axis.lo =? axis.hi and 0 <=? axis.lo <? found.length and not extent.wide and extent.lo =? extent.hi {found[axis.lo]=extent.lo}
+        }
+        pi=fact_projection_after(s pi)
+    }
+    if found.contains(-1) {return ""}
+    let wanted=place_shape_text(expected)
+    let actual=place_shape_text(found)
+    if wanted =? actual {return ""}
+    ": expected shape {wanted}, found {actual}"
+}
 # A refinement obligation at its use, with the contract's declaration span.
 wit_refinement=(n:WitWord t:WitWord atom:RefAtom self:WitWord a:WitWord b:WitWord s:FactState refuted:bool):>void=>$unsafe {
     if not refuted and dir_defer_silent(n true) {return}
@@ -2146,9 +2190,11 @@ wit_refinement=(n:WitWord t:WitWord atom:RefAtom self:WitWord a:WitWord b:WitWor
     if not deferring and relation =? "" and (fact_query or dir_policy(nodes.ptr[n].pos) =? DIR_STATIC) {relation=wit_field_relation(t atom)}
     if not deferring {wit_relation(s s op x y refuted site=n);}
     if refuted {
+        let predicate=WitWord(types.ptr[t].st)
+        let shape=if nd_shape_predicates.has(predicate) {wit_shape_mismatch(s self predicate)} else {""}
         wit_context(contract)
         wit_help(relation formal=wit_formal_relation(n atom))
-        wit_fail(nodes.ptr[n].pos "refinement refuted: {shown} violates the declared contract")
+        wit_fail(nodes.ptr[n].pos "refinement refuted: {shown} violates the declared contract{shape}")
         return
     }
     if (relation not=? "" or shown =? "the value") and ref_narrowing.has(n) {
