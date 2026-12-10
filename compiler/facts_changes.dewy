@@ -21,7 +21,7 @@ from p"facts_forgets.dewy" import (fact_drop_forget fact_drop_region fact_call_w
 from p"facts_ranges.dewy" import (fact_floor_call)
 from p"facts_arrays.dewy" import (fact_array_call)
 from p"facts_library.dewy" import (fact_keeps_length_call)
-from p"facts_joins.dewy" import (fact_field_node fact_hull fact_payload_node)
+from p"facts_joins.dewy" import (fact_field_node fact_hull fact_lane_node fact_payload_node)
 from p"facts_routes.dewy" import (fact_route fact_route_last)
 from p"facts_maps.dewy" import (fact_map_insert_call fact_map_reads_only fact_map_store_call fact_map_store_changes)
 from p"facts_pools.dewy" import (fact_pool_call fact_pool_keep fact_pool_store_changes fact_pool_type)
@@ -57,9 +57,16 @@ fact_change_route=(@s:FactState target:ChangeWord resize:bool at:ChangeWord reas
     let chain:array<int64>=[]
     let e=target
     let depth:ChangeWord=0
+    # (a vector's lane: all of the vector may change, whatever is written in it)
+    let lane=false
     loop e not=? 0 and depth <? 32 {
         depth += 1
-        if fact_field_node(e) or nodes.ptr[e].kind =? 'index' and nodes.ptr[e].b not=? 0 or fact_payload_node(e) {
+        if fact_lane_node(e) {
+            chain.clear()
+            lane=true
+            e=ChangeWord(nodes.ptr[e].a)
+        }
+        else if fact_field_node(e) or nodes.ptr[e].kind =? 'index' and nodes.ptr[e].b not=? 0 or fact_payload_node(e) {
             chain.push(e)
             e=ChangeWord(nodes.ptr[e].a)
         }
@@ -84,7 +91,8 @@ fact_change_route=(@s:FactState target:ChangeWord resize:bool at:ChangeWord reas
     let fresh=fact_new(@s fact_domain(ntype(e) reason at) FactTerm(type=ntype(e)))
     fact_holds_contract(@s refine_storage(e ntype(e)) fresh)
     fact_bind(@s p fresh)
-    fact_change_shape(@s old fresh chain chain.length - 1 resize at reason paths)
+    if lane {fact_change_shape(@s old fresh chain chain.length - 1 false at reason)}
+    else {fact_change_shape(@s old fresh chain chain.length - 1 resize at reason paths)}
 }
 # Whether a store route indexes a raw pointer. O(route depth).
 fact_route_through_pointer=(chain:array<int64>):>bool=>$unsafe {

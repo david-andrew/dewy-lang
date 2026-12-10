@@ -25,7 +25,7 @@ from p"numeric_library_types.dewy" import (is_nd)
 from p"refine_metadata.dewy" import (representation_type)
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactReason FactTerm)
 from p"type_ops.dewy" import (mk_array)
-from p"types.jo" import (T_INT T_MATH_INT T_U64 tkind)
+from p"types.jo" import (T_INT T_MATH_INT T_U64 tkind is_vec)
 from p"util.jo" import (intern)
 from p"checks_thin_expr.dewy" import (is_gpu_array nd_elem)
 
@@ -2058,6 +2058,11 @@ fact_payload_node=(e:JoinWord):>bool=>$unsafe {
 }
 fact_field_node=(e:JoinWord):>bool=>$unsafe {
     nodes.ptr[e].kind =? 'field' and (nodes.ptr[e].aux >=? 0 and tkind(ntype(JoinWord(nodes.ptr[e].a))) =? 'struct_' or nodes.ptr[e].aux =? -2 and tkind(ntype(JoinWord(nodes.ptr[e].a))) =? 'tuple')
+}
+# Whether e is part of a vector: a lane or swizzle, `v.y` or `v.xy`, or `v[i]`. One storage has
+# several names (`v.y`, `v.g`, `v[1]`, `v.xy`): a write through any changes the vector. O(1).
+fact_lane_node=(e:JoinWord):>bool=>$unsafe {
+    (nodes.ptr[e].kind =? 'field' or nodes.ptr[e].kind =? 'index') and nodes.ptr[e].a >? 0 and nodes.ptr[JoinWord(nodes.ptr[e].a)].type >? 0 and is_vec(ntype(JoinWord(nodes.ptr[e].a)))
 }
 # Branches often change only intervals and guard rows. Their storage identities
 # need no phi pairs or projection matching, only the common relation facts.

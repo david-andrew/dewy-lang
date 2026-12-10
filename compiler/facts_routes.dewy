@@ -9,7 +9,7 @@ from p"check.jo" import (LF_ALIAS globals locals)
 from p"checks_thin.dewy" import (readonly_global)
 from p"directive_queries.dewy" import (dir_index)
 from p"expr.jo" import (CV IN rational_constants)
-from p"checks_thin_expr.dewy" import (is_map_type oversized_literal)
+from p"checks_thin_expr.dewy" import (is_map_type oversized_literal swizzle_index)
 from p"facts.jo" import (FACT_CAP FACT_ELEMENT_AT_MOST FACT_ELEMENT_BELOW FACT_ELEMENT_COPY FACT_ELEMENT_LENGTH FACT_ELEMENT_LENGTH_AT_MOST FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_SOURCE FACT_ELEMENT_SUPERSET FACT_ELEMENT_VALUE FACT_FIELD_KEYS FACT_KEYS_POSITIONS FACT_KEYS_SOURCE FACT_LENGTHS_SOURCE FACT_MAP_DENSE FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_KEY_SUPERSET FACT_MAP_TOTAL FACT_MAP_POSITIONS FACT_MASK_COUNT FACT_POOL_POSITIONS FACT_ROW_SOURCE FACT_SELF_BOUND FACT_SELF_INDEX FACT_SIB_BOUND FACT_SIB_NESTED FactProjection FactRoute FactState fact_constant_globals fact_covered fact_hull_owner fact_owner fact_name_vals fact_policy fact_probe_on fact_query fact_route_reuse fact_route_selectors fact_speculating fact_terms)
 from p"facts_capture.dewy" import (fact_capture fact_index_success)
 from p"facts_values.dewy" import (fact_domain fact_scalar fact_type fact_place fact_project)
@@ -39,7 +39,7 @@ from p"refine_rare.dewy" import (ref_self_place_read)
 from p"refine_ops.dewy" import (ref_self_contract)
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactTerm)
 from p"string_domains.jo" import (domain_leaf)
-from p"types.jo" import (T_INT T_MATH_INT T_STR T_U64 is_int struct_targ telem tkind types)
+from p"types.jo" import (T_INT T_MATH_INT T_STR T_U64 is_int is_vec struct_targ telem tkind types)
 from p"type_ops.dewy" import (fixed_len)
 from p"util.jo" import (intern name_of pos_in_lib)
 from p"witness_ops.dewy" import (wit_index)
@@ -57,8 +57,32 @@ fact_default_value=(n:RouteWord @s:FactState):>RouteWord=>$unsafe {
     if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(value (-1) false fact_constant(@s 0 n)))}
     value
 }
+# Vector v is base with one lane written (`v.y`, whatever letter names it): it has the others'
+# values and, under that name, the one written. A swizzle or `v[i]` leaves none known. O(lanes).
+fact_replace_lane=(@s:FactState base:RouteWord v:RouteWord selector:RouteWord element:bool value:RouteWord):>void=>{
+    if element or selector <=? 0 {return}
+    let letters=name_of(selector) as array<uint8>
+    if letters.length not=? 1 {return}
+    let written=swizzle_index(letters[0])
+    let old=s.projections
+    let links=s.index[0].projection_next
+    let pi=fact_projection_first(s base)
+    loop pi >=? 0 {
+        let p=old[pi]
+        pi=fact_projection_next_in(old links pi)
+        if p.element or p.selector <=? 0 {continue}
+        let lane=name_of(p.selector) as array<uint8>
+        if lane.length not=? 1 or swizzle_index(lane[0]) =? written {continue}
+        if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(v p.selector false p.value))}
+    }
+    if value not=? 0 and s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(v selector false value))}
+}
 fact_replace=(@s:FactState base:RouteWord selector:RouteWord element:bool value:RouteWord t:RouteWord):>RouteWord=>{
     let v=fact_new(@s fact_domain(t) FactTerm(type=t))
+    if t >? 0 and is_vec(t) {
+        fact_replace_lane(@s base v selector element value)
+        return v
+    }
     # (a pool's slot tables are its memberships: fact_pool_call)
     let private=not element and selector >=? 0 and fact_pool_type(t) and starts_with(name_of(selector) "__")
     let old=s.projections

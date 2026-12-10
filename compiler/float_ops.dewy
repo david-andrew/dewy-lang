@@ -2,6 +2,7 @@ from p"@lib/core/math.jo" import (f64_bits f64_from_bits)
 from p"directives.jo" import (dir_code_owner dir_find dir_module_start)
 from p"directive_code.dewy" import (dir_code_inst)
 $runtime_checks
+from p"lower_analysis.dewy" import (checked_call_mutmask)
 from p"checker_source_positions.dewy" import (dewy_at)
 from p"expression_types.dewy" import (ntype)
 
@@ -15,7 +16,7 @@ from p"directives.jo" import (dir_floats_any dir_name_no_inf dir_name_no_nan dir
 from p"directive_rules.dewy" import (dir_defer dir_panics_demanded)
 from p"expr.jo" import (CV IN rational_constants)
 from p"set_type_queries.dewy" import (is_dewy_set_type)
-from p"checks_thin_expr.dewy" import (array_has_spread is_map_type)
+from p"checks_thin_expr.dewy" import (array_has_spread is_map_type swizzle_index)
 from p"facts.jo" import (fact_retry_owner FactState fact_owner fact_speculating)
 from p"facts_values.dewy" import (fact_domain fact_type)
 from p"facts_compare.dewy" import (fact_open_endpoint)
@@ -31,7 +32,7 @@ from p"lower_storage.dewy" import (arr_len blk br_to brif_to els endc iff load_v
 from p"panic_inventory.dewy" import (effect_panic_note)
 from p"refine_metadata.dewy" import (ref_interval refine_storage)
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN)
-from p"types.jo" import (T_MATH_INT T_NEVER T_U64 fields is_float is_int prune struct_targ structs targ tkind tsize types)
+from p"types.jo" import (T_MATH_INT T_NEVER T_U64 fields is_float is_int is_vec prune struct_targ structs targ tkind tsize types)
 from p"type_ops.dewy" import (dt)
 from p"units.jo" import (quantity_base)
 from p"rational_types.dewy" import (bundled_rational_type bundled_word_rational_type)
@@ -725,8 +726,9 @@ ff_math=(n:FloatWord name:string args:array<FR>):>FR=>$unsafe {
     r
 }
 # The bounds of n's value (when it is a float), visiting everything it evaluates.
-ff_eval=(n:FloatWord):>FR=>{
+ff_eval=(n:FloatWord):>FR=>$unsafe {
     let r=ff_eval_node(n)
+    if n >? 0 and nodes.ptr[n].kind =? 'call' {ff_forget_lent(n)}
     if r.nan and ff_keys.length >? 0 and ff_keys.has(n) and not ff_probing {
         # (a dictionary key or set element under `$no_nan` that may be NaN)
         float_key_unproven(n ff_keys[n])
@@ -968,7 +970,20 @@ ff_eval_node=(n:FloatWord):>FR=>$unsafe {
     if k =? 'block' {
         let r=ff_top()
         loop c in kids(n) {r=ff_eval(c)}
+        # (what its `defer`s write is written as it ends)
+        loop c in kids(n) {
+            if nodes.ptr[c].kind =? 'defer_' {ff_forget_assigned(c)}
+        }
         return r
+    }
+    if k =? 'defer_' {
+        # (its body runs as the block ends: what follows it may have written anything, and what
+        # it writes is not yet written)
+        let before=ff_env
+        ff_forget_all()
+        ff_eval(FloatWord(nodes.ptr[n].a));
+        ff_env=before
+        return ff_top()
     }
     if k =? 'exprstmt' {return ff_eval(FloatWord(nodes.ptr[n].a))}
     if k =? 'return_' {
@@ -978,13 +993,7 @@ ff_eval_node=(n:FloatWord):>FR=>$unsafe {
     }
     if k =? 'addr' {
         # (a place lent out, `@x`: what it holds afterwards is unknown)
-        let l=ff_local(FloatWord(nodes.ptr[n].a))
-        if l >? 0 {
-            ff_env.remove(l);
-            ff_forget_fields(l)
-        }
-        let key=ff_field_key(FloatWord(nodes.ptr[n].a))
-        if key not=? 0 {ff_env.remove(key);}
+        ff_forget_place(FloatWord(nodes.ptr[n].a))
     }
     let mask=isolation_children(k)
     if mask <? 0 or k =? 'lambda' {
@@ -1125,6 +1134,7 @@ ff_children=(n:FloatWord):>void=>$unsafe {
 }
 ff_assign=(n:FloatWord):>FR=>$unsafe {
     let target=FloatWord(nodes.ptr[n].a)
+    if nodes.ptr[target].kind =? 'tuple' {return ff_unpack(n)}
     let op=cx_token_values.ptr[FloatWord(node_op(nodes.ptr[n].op_ext))]
     let t=ntype(target)
     let float=t >? 0 and is_float(t)
@@ -1148,15 +1158,98 @@ ff_assign=(n:FloatWord):>FR=>$unsafe {
         }
         else if ff_float_or_opt(t) {r=ff_enter()}
     }
+    ff_forget_place(target)
     let l=ff_local(target)
-    if l >? 0 {
-        if ff_float_or_opt(t) {ff_env[l]=r}
-        else {ff_env.remove(l);}
-        ff_forget_fields(l)
-    }
-    let key=ff_field_key(target)
-    if key not=? 0 {ff_env.remove(key);}
+    if l >? 0 and ff_float_or_opt(t) {ff_env[l]=r}
     r
+}
+# `[a b] = value`: each target takes its part, where the value is a list written part by part,
+# which the checker holds first: `{ let $x = [b a]; [$x[0] $x[1]] }`.
+ff_unpack=(n:FloatWord):>FR=>$unsafe {
+    let target=FloatWord(nodes.ptr[n].a)
+    loop c in kids(target) {
+        if ff_local(c) =? 0 {ff_eval(c);}
+    }
+    let value=FloatWord(nodes.ptr[n].b)
+    let elements:array<int64>=[]
+    let parts:array<FR>=[]
+    if value >? 0 and nodes.ptr[value].kind =? 'block' {
+        loop c in kids(value) {
+            let init=if nodes.ptr[c].kind =? 'vardecl' and nkids(c) =? 0 {FloatWord(nodes.ptr[c].b)} else {0}
+            if parts.length =? 0 and init >? 0 and nodes.ptr[init].kind =? 'array' and nodes.ptr[init].b =? 0 and nkids(init) =? nkids(target) and not array_has_spread(init) {
+                elements=kids(init)
+                loop e in elements {parts.push(ff_eval(e))}
+            } else {ff_eval(c);}
+        }
+    } else {ff_eval(value);}
+    loop i in 0.. and c in kids(target) {
+        let l=ff_local(c)
+        let r=if l >? 0 and ff_float(c) and i <? parts.length {ff_use(elements[i] parts[i])} else {ff_enter()}
+        ff_forget_place(c)
+        if l >? 0 and ff_float_or_opt(ntype(c)) {ff_env[l]=r}
+    }
+    ff_top()
+}
+# The lanes of vector l that a write of those letters changes, `v.y`, `v.g` or `v.xy`.
+ff_forget_lanes=(l:FloatWord letters:array<uint8>):>void=>{
+    let keys:array<int64>=[]
+    loop [k _] in ff_env {
+        if k <? (FloatWord(1) << 32) or k & 4294967295 not=? l {continue}
+        let lane=name_of((k >> 32) - 1) as array<uint8>
+        loop letter in letters {
+            if lane.length not=? 1 or swizzle_index(lane[0]) =? swizzle_index(letter) {keys.push(k); break}
+        }
+    }
+    loop k in keys {ff_env.remove(k);}
+}
+# What a write of place n may change is known no more: its local and that local's fields, or the
+# field alone where no other name reaches it (a vector's lane has several). What names only
+# lead to, as `i` in `z[i]`, is read. O(n's depth and the guarded fields).
+ff_forget_place=(n0:FloatWord):>void=>$unsafe {
+    let n=n0
+    let depth:FloatWord=0
+    if ff_env.length =? 0 {return}
+    loop n >? 0 and depth <? 64 {
+        depth += 1
+        let k=nodes.ptr[n].kind
+        if k =? 'tuple' {
+            loop c in kids(n) {ff_forget_place(c)}
+            return
+        }
+        if k =? 'ident' {
+            if nodes.ptr[n].aux not=? int32(1) {return}
+            let l=FloatWord(nodes.ptr[n].sym)
+            ff_env.remove(l);
+            ff_forget_fields(l)
+            # (a narrowed name, or `loop @x in xs`, is another's place)
+            if FloatWord(locals.ptr[l].flags) & LF_ALIAS =? 0 or locals.ptr[l].alias =? 0 {return}
+            n=FloatWord(locals.ptr[l].alias)
+            continue
+        }
+        if k =? 'field' and tkind(ntype(FloatWord(nodes.ptr[n].a))) =? 'struct_' {
+            let key=ff_field_key(n)
+            if key not=? 0 {
+                ff_env.remove(key);
+                return
+            }
+        }
+        if k =? 'field' and ff_local(FloatWord(nodes.ptr[n].a)) >? 0 and is_vec(ntype(FloatWord(nodes.ptr[n].a))) {
+            ff_forget_lanes(ff_local(FloatWord(nodes.ptr[n].a)) name_of(FloatWord(nodes.ptr[n].name)) as array<uint8>)
+            return
+        }
+        if k =? 'call' and nkids(n) >? 0 {n=kid(n 0)}
+        else if k =? 'field' or k =? 'index' or k =? 'narrow' or k =? 'unwrap' or k =? 'conv' or k =? 'addr' {n=FloatWord(nodes.ptr[n].a)}
+        else {return}
+    }
+}
+# The places call n is lent, `f(@x)`, it may write. O(its arguments).
+ff_forget_lent=(n:FloatWord):>void=>$unsafe {
+    if ff_env.length =? 0 {return}
+    let mask=checked_call_mutmask(n)
+    if mask =? 0 {return}
+    loop i in [0..nkids(n)) {
+        if i >=? 63 or mask & (1 << i) not=? 0 {ff_forget_place(kid(n i))}
+    }
 }
 # Clear tight bounds for all tracked locals, keeping any possible NaN or infinity.
 ff_forget_all=():>void=>{
@@ -1172,26 +1265,32 @@ ff_forget_all=():>void=>{
     }
     ff_env=kept
 }
+# Place n is written on some path: one that may hold an entering NaN or infinity still may.
+ff_forget_written=(n:FloatWord):>void=>$unsafe {
+    if nodes.ptr[n].kind =? 'tuple' {
+        loop c in kids(n) {ff_forget_written(c)}
+        return
+    }
+    let l=ff_local(n)
+    let had=if l >? 0 {ff_env.get(l)} else {none}
+    ff_forget_place(n)
+    if had not=? none and (had.nan or ff_may_inf(had)) {
+        let top=ff_top()
+        let lo=if ff_may_inf(had) {-__INF} else {top.lo}
+        let hi=if ff_may_inf(had) {__INF} else {top.hi}
+        ff_env[l]=FR(lo hi had.nan or top.nan)
+    }
+}
 # Every tracked local assigned inside n forgets its bounds.
 ff_forget_assigned=(n:FloatWord):>void=>$unsafe {
     if n <=? 0 or ff_env.length =? 0 {return}
     let k=nodes.ptr[n].kind
-    if k =? 'assign' {
-        let l=ff_local(FloatWord(nodes.ptr[n].a))
-        if l >? 0 {
-            # (one that may hold an entering NaN or infinity still may)
-            let had=ff_env.get(l)
-            ff_env.remove(l);
-            if had not=? none and (had.nan or ff_may_inf(had)) {
-                let top=ff_top()
-                let lo=if ff_may_inf(had) {-__INF} else {top.lo}
-                let hi=if ff_may_inf(had) {__INF} else {top.hi}
-                ff_env[l]=FR(lo hi had.nan or top.nan)
-            }
-            ff_forget_fields(l)
+    if k =? 'assign' or k =? 'addr' {ff_forget_written(FloatWord(nodes.ptr[n].a))}
+    if k =? 'call' {
+        let lent=checked_call_mutmask(n)
+        loop i in [0..nkids(n)) {
+            if lent not=? 0 and (i >=? 63 or lent & (1 << i) not=? 0) {ff_forget_written(kid(n i))}
         }
-        let key=ff_field_key(FloatWord(nodes.ptr[n].a))
-        if key not=? 0 {ff_env.remove(key);}
     }
     let mask=isolation_children(k)
     if mask <=? 0 {return}
