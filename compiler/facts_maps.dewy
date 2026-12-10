@@ -28,7 +28,7 @@ from p"facts_guards.dewy" import (fact_call_facts_on fact_precond_collecting)
 from p"facts_preconds.dewy" import (fact_precond_lift_map)
 from p"facts_record_invs.dewy" import (fact_rec_inv_record_map_store fact_rec_inv_verifying)
 from p"facts_probes.dewy" import (fact_probe_record)
-from p"facts_pushes.dewy" import (fact_mentions fact_push_flow fact_push_only fact_push_receiver fact_stored_arrays)
+from p"facts_pushes.dewy" import (fact_call_lends fact_mentions fact_push_flow fact_push_only fact_push_receiver fact_stored_arrays)
 from p"isolation_ops.dewy" import (isolation_children)
 from p"lower_analysis.dewy" import (checked_call_mutmask)
 from p"ownership.jo" import (ownership_decls)
@@ -1144,6 +1144,21 @@ fact_map_entry_subplace=(e:MapWord d:MapWord @extras:array<int64>):>MapWord=>$un
     }
     0
 }
+# Whether call n may change dictionary d's keys through an `@` argument: any place in d but an
+# entry's own value, `by_hour[h]`. O(call subtree), only for a call with `@` parameters.
+fact_call_lends_keys=(n:MapWord d:MapWord):>bool=>$unsafe {
+    if not fact_call_lends(n d) {return false}
+    let mask=checked_call_mutmask(n)
+    if nodes.ptr[n].kind not=? 'call' {return true}
+    loop i in [0..nkids(n)) {
+        if i <? 63 and mask & (1 << i) =? 0 or not fact_mentions(kid(n i) d) {continue}
+        let e=kid(n i)
+        loop nodes.ptr[e].kind =? 'addr' or nodes.ptr[e].kind =? 'conv' {e=MapWord(nodes.ptr[e].a)}
+        let extras:array<int64>=[]
+        if fact_map_entry_subplace(e d @extras) <=? 0 {return true}
+    }
+    false
+}
 fact_dict_keys_monotone_ast=(n:MapWord d:MapWord):>bool=>$unsafe {
     if n <=? 0 {return true}
     let k=nodes.ptr[n].kind
@@ -1164,6 +1179,7 @@ fact_dict_keys_monotone_ast=(n:MapWord d:MapWord):>bool=>$unsafe {
         }
         if fact_mentions(MapWord(nodes.ptr[n].a) d) {return false}
     }
+    if fact_call_lends_keys(n d) {return false}
     if k =? 'intrinsic' {
         let aux=nodes.ptr[n].aux
         if aux =? int32(int64(IN.len)) or aux =? int32(int64(IN.live_len)) {return fact_dict_keys_monotone_ast(kid(n 0) d)}
@@ -1531,6 +1547,7 @@ fact_map_val_nonempty_only=(n:MapWord d:MapWord @stores:array<int64>):>bool=>$un
         }
         if fact_mentions(MapWord(nodes.ptr[n].a) d) {return false}
     }
+    if fact_call_lends(n d) {return false}
     if k =? 'assign' {
         let target=MapWord(nodes.ptr[n].a)
         if nodes.ptr[target].kind =? 'index' and nkids(target) <=? 1 and MapWord(nodes.ptr[target].b) not=? 0 {
@@ -1736,6 +1753,7 @@ fact_map_kk_stores_only=(n:MapWord d:MapWord @stores:array<int64>):>bool=>$unsaf
         }
         if fact_mentions(MapWord(nodes.ptr[n].a) d) {return false}
     }
+    if fact_call_lends_keys(n d) {return false}
     if k =? 'assign' {
         let target=MapWord(nodes.ptr[n].a)
         let extras:array<int64>=[]
@@ -1914,6 +1932,7 @@ fact_map_vk_stores_only=(n:MapWord d:MapWord @stores:array<int64>):>bool=>$unsaf
         }
         if fact_mentions(MapWord(nodes.ptr[n].a) d) {return false}
     }
+    if fact_call_lends(n d) {return false}
     if k =? 'assign' and fact_mentions(MapWord(nodes.ptr[n].a) d) {return false}
     if k =? 'addr' and fact_mentions(n d) {return false}
     if k =? 'for_' and nodes.ptr[n].aux =? 2 and fact_mentions(MapWord(nodes.ptr[n].a) d) {return false}
@@ -2437,19 +2456,6 @@ fact_arena_int_dict_type=(t0:MapWord):>bool=>$unsafe {
     if not is_map_type(t) {return false}
     fact_arena_int_elem(struct_targ(MapWord(types.ptr[t].st) 1))
 }
-# Whether call n is given local l, or a place in it, as an `@` argument: it may write
-# anything there. O(call subtree), only for a call with `@` parameters.
-fact_arena_lent=(n:MapWord l:MapWord):>bool=>$unsafe {
-    let k=nodes.ptr[n].kind
-    if k =? 'partial' {return fact_mentions(n l)}
-    if k not=? 'call' and k not=? 'pair' {return false}
-    let mask=checked_call_mutmask(n)
-    if mask =? 0 {return false}
-    loop i in [0..nkids(n)) {
-        if (i >=? 63 or mask & (1 << i) not=? 0) and fact_mentions(kid(n i) l) {return true}
-    }
-    false
-}
 fact_arena_elem_field_target=(target:MapWord arena:MapWord forbidden_field:MapWord):>[bool int64]=>$unsafe {
     let cur=target
     let inner_field:MapWord=0
@@ -2504,7 +2510,7 @@ fact_arena_monotone_ast=(n:MapWord arena:MapWord forbidden_field:MapWord):>bool=
     }
     if (k =? 'addr' or k =? 'intrinsic') and fact_mentions(n arena) {return false}
     if k =? 'call' and fact_mentions(MapWord(nodes.ptr[n].a) arena) {return false}
-    if fact_arena_lent(n arena) {return false}
+    if fact_call_lends(n arena) {return false}
     if k =? 'for_' and nodes.ptr[n].aux =? 2 and fact_mentions(MapWord(nodes.ptr[n].a) arena) {return false}
     let mask=isolation_children(k)
     if mask <? 0 {return k =? 'lambda' or not fact_mentions(n arena)}
@@ -2543,7 +2549,7 @@ fact_arena_holder_array_ast=(n:MapWord arr:MapWord):>bool=>$unsafe {
     }
     if (k =? 'addr' or k =? 'intrinsic') and fact_mentions(n arr) {return false}
     if k =? 'call' and fact_mentions(MapWord(nodes.ptr[n].a) arr) {return false}
-    if fact_arena_lent(n arr) {return false}
+    if fact_call_lends(n arr) {return false}
     if k =? 'for_' and nodes.ptr[n].aux =? 2 and fact_mentions(MapWord(nodes.ptr[n].a) arr) {return false}
     let mask=isolation_children(k)
     if mask <? 0 {return k =? 'lambda' or not fact_mentions(n arr)}
@@ -2580,7 +2586,7 @@ fact_arena_holder_dict_ast=(n:MapWord d:MapWord):>bool=>$unsafe {
     if k =? 'assign' and fact_mentions(MapWord(nodes.ptr[n].a) d) {return false}
     if (k =? 'addr' or k =? 'intrinsic') and fact_mentions(n d) {return false}
     if k =? 'call' and fact_mentions(MapWord(nodes.ptr[n].a) d) {return false}
-    if fact_arena_lent(n d) {return false}
+    if fact_call_lends(n d) {return false}
     if k =? 'for_' and nodes.ptr[n].aux =? 2 and fact_mentions(MapWord(nodes.ptr[n].a) d) {return false}
     let mask=isolation_children(k)
     if mask <? 0 {return k =? 'lambda' or not fact_mentions(n d)}
