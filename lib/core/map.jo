@@ -19,12 +19,10 @@ __map_slot_equal = (keys: int[], e: int, k: int) -> bool: true
 __map_slot_equal = (keys: u64[], e: int, k: u64) -> bool: true
 __map_slot_equal[K] = (keys: K[], e: int, k: K) -> bool: __at(keys, e) == k
 # A key type's own equality and hash may change the dictionary, a global, while a key is looked
-# up in it: what a probe gave is used only where it is still within the dictionary.
-# Whether it may have just now, by the dictionary's slots and entries before and after.
-__map_moved = (k: int, ns: int, n: int, ns1: int, n1: int) -> bool: false
-__map_moved = (k: u64, ns: int, n: int, ns1: int, n1: int) -> bool: false
-__map_moved = (k: str, ns: int, n: int, ns1: int, n1: int) -> bool: false
-__map_moved[K] = (k: K, ns: int, n: int, ns1: int, n1: int) -> bool: ns != ns1 or n != n1
+# up in it: what a probe gave is then used only where it is still within the dictionary. The
+# compiler gives each instance's answer, whether its keys (or a list's elements) have such
+# operations: built-in keys pay nothing. (Older compilers building this library: no.)
+const __KEY_HOOKS = false
 
 # Secret keys have their value's representation. Full-word tags still identify
 # integer keys completely, so equality needs no dense-array read.
@@ -267,7 +265,9 @@ __map_rehash[K, V] = (m: mut Map[K, V], ns: int):
     when __SECRETS: h = __map_hash(__secret_value(k))
     when not __SECRETS: h = __map_hash(k)
     e = __map_probe(m, k, h)
-    if e >= 0 and e < m.vals.len():
+    when __KEY_HOOKS:
+        if e >= m.vals.len(): e = -1
+    if e >= 0:
         m.vals[e] = v
         return
     __map_add(m, k, v, h, -2 - e)
@@ -289,7 +289,9 @@ __map_entry[K, V] = (m: mut Map[K, V], k: K) -> int:
     when __SECRETS: h = __map_hash(__secret_value(k))
     when not __SECRETS: h = __map_hash(k)
     e = __map_probe(m, k, h)
-    if e >= 0 and e < m.vals.len(): return e
+    when __KEY_HOOKS:
+        if e >= m.vals.len(): e = -1
+    if e >= 0: return e
     z: V
     __map_add(m, k, z, h, -2 - e)
     m.__keys.len() - 1
@@ -298,7 +300,9 @@ __map_entry[K, V] = (m: mut Map[K, V], k: K, d: V) -> int:
     when __SECRETS: h = __map_hash(__secret_value(k))
     when not __SECRETS: h = __map_hash(k)
     e = __map_probe(m, k, h)
-    if e >= 0 and e < m.vals.len(): return e
+    when __KEY_HOOKS:
+        if e >= m.vals.len(): e = -1
+    if e >= 0: return e
     __map_add(m, k, d, h, -2 - e)
     m.__keys.len() - 1
 
@@ -308,7 +312,9 @@ __map_entry_present[K, V] = (m: mut Map[K, V], k: K) -> int:
     when not __SECRETS: h = __map_hash(k)
     e = __map_find(m, k, h)
     # (the key is not said, nor any key that is there: either may be a secret)
-    if e < 0 or e >= m.vals.len(): panic("the dictionary has no entry for this key to change: d[k] += 1 changes an entry that is there; to count, write `if k in? d \{d[k] += 1} else \{d[k] = 1}`")
+    when __KEY_HOOKS:
+        if e >= m.vals.len(): e = -1
+    if e < 0: panic("the dictionary has no entry for this key to change: d[k] += 1 changes an entry that is there; to count, write `if k in? d \{d[k] += 1} else \{d[k] = 1}`")
     e
 
 # room for n entries without growing (when many are to come)
@@ -332,7 +338,7 @@ __map_add[K, V] = (m: mut Map[K, V], k: K, v: V, h0: u64, slot0: int = -1):
         if __hash_key == 0: __hash_key_init()
         when __SECRETS: h = __map_hash(__secret_value(k))
         when not __SECRETS: h = __map_hash(k)
-        n = m.__keys.len()
+        when __KEY_HOOKS: n = m.__keys.len()
         slot = -1
     tag = __map_tag(k, h)
     if (n + 1) * 4 > m.slots.len() * 3:
@@ -354,7 +360,9 @@ __map_add[K, V] = (m: mut Map[K, V], k: K, v: V, h0: u64, slot0: int = -1):
     m.hashes.push(h)
     slots = data(m.slots)
     i = slot
-    if i < 0 or i >= m.slots.len() or slots[i].entry > 0:
+    when __KEY_HOOKS:
+        if i >= m.slots.len() or (i >= 0 and slots[i].entry > 0): i = -1
+    if i < 0:
         mask = m.slots.len() - 1
         i = int(h) & mask
         loop slots[i].entry != 0: i = (i + 1) & mask
@@ -440,12 +448,14 @@ clear[K, V] = (m: mut Map[K, V]):
 # remove a key; returns true if it was present. The others keep their order.
 # k: the key to remove
 remove[K, V] = (m: mut Map[K, V], k: K) -> bool:
-    if m.slots.len() == 0: return false
-    when __SECRETS: h = __map_hash(__secret_value(k))
-    when not __SECRETS: h = __map_hash(k)
     ns = m.slots.len()
     if ns == 0: return false
-    n = m.__keys.len()
+    when __SECRETS: h = __map_hash(__secret_value(k))
+    when not __SECRETS: h = __map_hash(k)
+    when __KEY_HOOKS:
+        ns = m.slots.len()
+        if ns == 0: return false
+        n = m.__keys.len()
     mask = ns - 1
     i = int(h) & mask
     tag = __map_tag(k, h)
@@ -455,14 +465,15 @@ remove[K, V] = (m: mut Map[K, V], k: K) -> bool:
         if s.entry > 0 and s.tag == tag:
             e = s.entry - 1
             same = __map_slot_equal(m.__keys, e, k)
-            if __map_moved(k, ns, n, m.slots.len(), m.__keys.len()):
-                # (from the start, in what the dictionary is now)
-                ns = m.slots.len()
-                if ns == 0: return false
-                n = m.__keys.len()
-                mask = ns - 1
-                i = int(h) & mask
-                continue
+            when __KEY_HOOKS:
+                if m.slots.len() != ns or m.__keys.len() != n:
+                    # (from the start, in what the dictionary is now)
+                    ns = m.slots.len()
+                    if ns == 0: return false
+                    n = m.__keys.len()
+                    mask = ns - 1
+                    i = int(h) & mask
+                    continue
             if same:
                 # (a tombstone where its slot was; the entry gone, letting go of what it held)
                 m.slots[i] = __MapSlot(0, -1)

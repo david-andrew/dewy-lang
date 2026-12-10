@@ -40,7 +40,7 @@ from p"checks_thin_expr.dewy" import (is_dewy_cursor_iter is_map_type)
 from p"module_paths.dewy" import (module_key)
 from p"pcheck.jo" import (pc_child)
 from p"refine.jo" import (ref_predicates refine_active)
-from p"types.jo" import (T_MATH_INT is_numeric is_union prune structs tkind types variants)
+from p"types.jo" import (T_MATH_INT is_numeric is_union prune structs targ tkind types variants)
 from p"type_ops.dewy" import (dt get_struct_inst mk_fixed)
 from p"type_constructors.dewy" import (tb_mk_packed_array tb_mk_packed_fixed)
 from p"packed_bits.dewy" import (packed_two_values)
@@ -392,8 +392,27 @@ hidden_method_message=(dn:string first:ThinWord):>string=>{
 zonk_tree=(root:ThinWord):>void=>{
     xz_tree(root)
 }
-const_eval_bool=(e:int64):>bool=>{
+const_eval_bool=(e:int64):>bool=>$unsafe {
+    # (`when __KEY_HOOKS` in a library function: whether comparing or hashing its first type's
+    # values may run code of the program's own. For each instance, so built-in keys pay nothing)
+    if nodes.ptr[e].kind =? 'ident' and cx >=? 0 and name_of(ThinWord(nodes.ptr[e].name)) =? "__KEY_HOOKS" {
+        let f=ThinWord(ctxs.ptr[cx].inst)
+        return f <=? 0 or fns.ptr[f].targs.length =? 0 or type_may_hook(fns.ptr[f].targs.ptr[0])
+    }
     ceval(e).i not=? 0
+}
+# Whether comparing, ordering or hashing values of type t0 may run a function of the program's:
+# not for numbers, text, bools, or lists, optionals and tuples of them. O(the type).
+type_may_hook=(t0:int64):>bool=>$unsafe {
+    let t=prune(t0)
+    let k=types.ptr[t].kind
+    if k =? 'int_' or k =? 'float_' or k =? 'bool_' or k =? 'str_' {return false}
+    if k =? 'refined' or k =? 'opt' or k =? 'array' or k =? 'fixed' {return type_may_hook(int64(types.ptr[t].elem))}
+    if k not=? 'tuple' {return true}
+    loop i in [0..ThinWord(types.ptr[t].nargs)) {
+        if type_may_hook(int64(targ(t i))) {return true}
+    }
+    false
 }
 runtime_demand=(name:string):>void=>{
     if runtime_insts.has(name) {return}
