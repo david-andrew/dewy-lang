@@ -1,5 +1,5 @@
 $runtime_checks
-from p"checks_value_hooks.dewy" import (call_shaped_rows nested_rows)
+from p"checks_value_hooks.dewy" import (call_shaped_rows empty_shapes nested_rows)
 from p"coerce_expression.dewy" import (coerce)
 from p"overload_type_lookup.dewy" import (resolve_by_types)
 from p"expression_types.dewy" import (ntype)
@@ -493,6 +493,11 @@ shape_dim_decl=(s:PlaceUpdateWord):>void=>$unsafe {
     let check=bc_call("__shape_check" [kid(dim 0) kid(dim 1) known] nodes.ptr[s].pos)
     nodes.ptr[s]=Node(kind='exprstmt' pos=nodes.ptr[s].pos a=int32(check))
 }
+# Whether shape type tn leaves its first dimension open, `[_ 3]`, or makes it 0.
+place_first_open=(tn:PlaceUpdateWord):>bool=>$unsafe {
+    let dim=kid(tn 0)
+    nodes.ptr[dim].kind =? 'ident' and name_of(PlaceUpdateWord(nodes.ptr[dim].name)) =? "_" or nodes.ptr[dim].kind =? 'int_lit' and nodes.ptr[dim].ival =? 0
+}
 # `let m:array<T length=[2 3]>=value`: the value's rank and dimensions are
 # checked against the type's as it is bound (the dimensions are known values).
 shape_checked_value=(s:PlaceUpdateWord):>void=>$unsafe {
@@ -533,6 +538,16 @@ shape_checked_value=(s:PlaceUpdateWord):>void=>$unsafe {
         let ragged=false
         loop row in kids(value) {if array_has_spread(row) or nkids(row) not=? width {ragged=true}}
         if not ragged {known=[nkids(value) width]}
+    }
+    # (`[]` under a type that leaves its first dimension open: no rows, as wide as it says)
+    else if nkids(tn) >=? 2 and nodes.ptr[value].kind =? 'array' and nkids(value) =? 0 and place_first_open(tn) {
+        let sizes:array<int64>=[]
+        loop i in 0.. and dim in kids(tn) {
+            let open=i =? 0 or nodes.ptr[dim].kind =? 'ident' and name_of(PlaceUpdateWord(nodes.ptr[dim].name)) =? "_"
+            sizes.push(if open {bc_int(0 pos)} else {clone(dim)})
+            known.push(if open or nodes.ptr[dim].kind not=? 'int_lit' {0} else {PlaceUpdateWord(nodes.ptr[dim].ival)})
+        }
+        empty_shapes[value]=sizes
     }
     else if nodes.ptr[value].kind =? 'array' and not array_has_spread(value) {known=[nkids(value)]}
     let proven=false

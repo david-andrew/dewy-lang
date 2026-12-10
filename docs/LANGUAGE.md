@@ -3589,7 +3589,8 @@ fills a shaped field. Where the shape names its extents with words, the rows
 give them, and their lengths must be known equal, as for `[xs ; ys]`.
 
 `[]` assigned where a matrix is held is the matrix with no rows and no columns,
-of shape `[0 0]`, and prints as `[]`.
+of shape `[0 0]`, and prints as `[]`. Where its type gives the other dimensions and
+leaves the first open, `array<int length=[_ 3]>`, it takes them: `[0 3]`.
 
 An exact allocation count such as `size*size` in `fill(0 size*size)` may
 exceed a machine word. If it exceeds `int64.max`, the constructor reports

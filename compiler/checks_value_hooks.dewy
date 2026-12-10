@@ -51,6 +51,8 @@ from p"check.jo" import (decl_infos)
 from p"ide_index.dewy" import (ide_complete_names never_cascade)
 from p"nd_contracts.jo" import (nd_mutable_instances nd_mutable_signatures nd_shape_predicates)
 from p"nd_contract_ops.dewy" import (nd_signature)
+from p"refinement_types.dewy" import (RefTerm)
+from p"checked_expression_nodes.dewy" import (mk_ident_local)
 from p"refine.jo" import (ref_predicates refine_active refine_bindings str_sets)
 from p"refine_metadata.dewy" import (is_total_dict representation_type ref_validate_signature)
 from p"refine_rare.dewy" import (total_literal_check)
@@ -504,6 +506,44 @@ aggregate_reflect=(entry:int64):>void=>{
     reflect_name(entry)
     return
 }
+# The dimensions `[]` takes where an annotation writes them: checks_place_updates.
+let empty_shapes:dict<int64 array<int64>>=[]
+# The dimensions of a `[]` expected to be a t0: where its type leaves the first one open (or
+# makes it 0), that type's others, 0 for an open one; else none by none. O(atoms).
+empty_shape=(t0:ValueHookWord pos:ValueHookWord):>array<int64>=>$unsafe {
+    let t=prune(t0)
+    if t >? 0 and types.ptr[t].kind =? 'opt' {t=prune(ValueHookWord(types.ptr[t].elem))}
+    let none_by_none=[bc_int(0 pos) bc_int(0 pos)]
+    if t <=? 0 or types.ptr[t].kind not=? 'refined' {return none_by_none}
+    let rank:int64=0
+    let sizes=dict<int64 RefTerm>()
+    # (a dimension's `=?` is kept as its two `<=?`)
+    let atoms=ref_predicates[ValueHookWord(types.ptr[t].st)]
+    loop atom in atoms {
+        if atom.op not=? 'le' or atom.a.kind not=? 0 or atom.a.path.length not=? 1 or atom.b.path.length not=? 0 or atom.b.kind =? 0 {continue}
+        let both=false
+        loop other in atoms {
+            if other.op =? 'le' and other.b.kind =? 0 and other.b.path =? atom.a.path and other.b.offset =? -atom.b.offset and other.a.kind =? atom.b.kind and other.a.value =? atom.b.value and other.a.path.length =? 0 {both=true}
+        }
+        if not both {continue}
+        let axis=-3 - atom.a.path[0]
+        if axis =? -1 and atom.b.kind =? 1 {rank=atom.b.value}
+        else if axis >=? 0 {sizes[axis]=atom.b}
+    }
+    if rank <? 2 {return none_by_none}
+    let first=sizes.get(0)
+    if first isnt? none and (first.kind not=? 1 or first.value not=? 0) {return none_by_none}
+    let out:array<int64>=[]
+    loop axis in [0..rank) {
+        let size=sizes.get(axis)
+        if size is? none {out.push(bc_int(0 pos)); continue}
+        if size.kind =? 1 {out.push(bc_int(size.value pos)); continue}
+        # (a constant or parameter the type names)
+        if size.kind not=? 3 or size.offset not=? 0 {return none_by_none}
+        out.push(mk_ident_local(ValueHookWord(size.value) pos))
+    }
+    out
+}
 aggregate_construct=(n:int64 target:int64 entries:bool expected:int64):>int64=>$unsafe {
     let args:array<int64>=[]
     if entries {args=kids(n)}
@@ -511,7 +551,7 @@ aggregate_construct=(n:int64 target:int64 entries:bool expected:int64):>int64=>$
     else if is_nd(target) or is_packed_nd(target) {
         let pos=nodes.ptr[n].pos
         let shape=mk('array' pos)
-        set_list(shape [bc_int(0 pos) bc_int(0 pos)])
+        set_list(shape (empty_shapes.get(n) ?? empty_shape(expected pos)))
         let named=mk('namedarg' pos)
         nodes.ptr[named].name=int32(intern("shape"))
         nodes.ptr[named].a=int32(shape)
