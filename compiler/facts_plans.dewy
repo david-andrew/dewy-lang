@@ -23,6 +23,7 @@ from p"facts_projection_queries.dewy" import (fact_projection_find)
 from p"facts_arith.dewy" import (fact_unknown)
 from p"floats.jo" import (ff_conversions)
 from p"isolation_ops.dewy" import (isolation_children)
+from p"facts_numeric.dewy" import (fact_extremum_call)
 from p"nd_contracts.jo" import (fact_nd_call fact_nd_reads_only)
 from p"proofs.jo" import (proof_active proof_decls)
 from p"proof_ops.dewy" import (proof_term)
@@ -156,7 +157,9 @@ fact_pure=(e:PlanWord @budget:PlanWord):>PlanWord=>$unsafe {
     if k =? 'field' and (nodes.ptr[e].aux >=? 0 and tkind(ntype(PlanWord(nodes.ptr[e].a))) =? 'struct_' or nodes.ptr[e].aux =? -2 and tkind(ntype(PlanWord(nodes.ptr[e].a))) =? 'tuple') {
         return fact_pure(PlanWord(nodes.ptr[e].a) @budget)
     }
-    if k =? 'call' and fact_nd_reads_only(e) and (fact_nd_call(e) =? 4 or fact_nd_call(e) =? 5 or fact_nd_call(e) =? 6) {
+    # The prelude's two-integer min/max only compare their value arguments.
+    # Erasing the call is sound exactly when each evaluated argument is pure.
+    if k =? 'call' and (fact_extremum_call(e) or fact_nd_reads_only(e) and (fact_nd_call(e) =? 4 or fact_nd_call(e) =? 5 or fact_nd_call(e) =? 6)) {
         loop i in [0..nkids(e)) {
             let arg=kid(e i)
             let bad=fact_pure(arg @budget)

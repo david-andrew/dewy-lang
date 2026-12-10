@@ -978,7 +978,7 @@ fact_abs=(@s:FactState n:NumericWord a:NumericWord):>NumericWord=>{
     fact_new(@s FactBound(lo hi nz or lo >? 0) FactTerm(type=ntype(n)))
 }
 fact_extremum_call=(n:NumericWord):>bool=>{
-    nkids(n) =? 2 and fact_scalar(ntype(n)) and is_int(ntype(n)) and fact_type(ntype(n)) not=? T_U64 and (fact_prelude_call(n "min") or fact_prelude_call(n "max"))
+    nkids(n) =? 2 and fact_scalar(ntype(n)) and is_int(ntype(n)) and (fact_prelude_call(n "min") or fact_prelude_call(n "max"))
 }
 # The prelude's integer `clamp(x lo hi)`: when `lo <=? hi`, equal to `max(lo min(x hi))`. O(1) + incident rows.
 fact_clamp_call=(n:NumericWord):>bool=>{
@@ -996,6 +996,10 @@ fact_clamp=(@s:FactState n:NumericWord x:NumericWord lo:NumericWord hi:NumericWo
 fact_extremum=(@s:FactState n:NumericWord a:NumericWord b:NumericWord lower:bool):>NumericWord=>{
     let x=fact_bound(s a)
     let y=fact_bound(s b)
+    # The two captured arguments of a uint64 overload use the same biased
+    # scale: its order and difference rows are unchanged by that bias. A
+    # wide intermediate has no interval on this scale.
+    if fact_type(ntype(n)) =? T_U64 and (x.wide or y.wide) {return fact_unmodeled(@s n 'unsupported')}
     let r=if lower {FactBound(min(x.lo y.lo) min(x.hi y.hi))} else {FactBound(max(x.lo y.lo) max(x.hi y.hi))}
     # A wide side uses MIN/MAX as infinity. Clamping can replace both with
     # finite endpoints, even when the clamped intermediate exceeded a word.
