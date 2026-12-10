@@ -52,7 +52,8 @@ def test_generic_length_equality_and_failed_decode(compiler, tmp_path, monkeypat
     root = Path(__file__).resolve().parent / 'cases'
     report = tmp_path / 'checks'
     monkeypatch.setenv('DEWY_PROOF_REPORT', str(report))
-    for name in ('decided_generic_lengths/functions', 'json_refined_elements/elements'):
+    for name in ('decided_generic_lengths/functions', 'json_refined_elements/elements',
+                 'json_refined_elements/whole'):
         binary = tmp_path / 'program'
         subprocess.run([compiler, '--internal-proof-check', 'build', root / (name + '.dewy'),
                         '-o', binary], capture_output=True, check=True, timeout=90)
