@@ -105,8 +105,11 @@ def test_a_recorded_draft_that_stops_compiling_fails_with_its_new_error(compiler
     record(tmp_path, {'one/good': 'correct', 'one/rejected': 'correct'})
     assert newcomer.run(compiler, root=tmp_path) == 1
     assert 'one/rejected no longer compiles: 2:9: `from` is a keyword' in capsys.readouterr().err
-    # --record refuses too: losing a draft is a deliberate edit of record.json, not a re-record.
-    assert newcomer.run(compiler, root=tmp_path, record=True) == 1
+    # A deliberate drop is recorded by name, and the score check passes again.
+    assert newcomer.run(compiler, root=tmp_path, record=True) == 0
+    assert 'Recorded: one/rejected no longer compiles' in capsys.readouterr().out
+    assert newcomer.load_record(tmp_path) == {'one/good': 'correct'}
+    assert newcomer.run(compiler, root=tmp_path) == 0
 
 
 def test_a_wrong_run_fails_unless_recorded(compiler, tmp_path, capsys):
@@ -129,6 +132,8 @@ def test_an_edited_draft_fails_the_score(compiler, tmp_path, capsys):
     (directory / 'good.dewy').write_text(GOOD.replace('hello', 'hi'))
     assert newcomer.run(compiler, root=tmp_path) == 1
     assert 'one/good.dewy: changed since it was frozen' in capsys.readouterr().err
+    assert newcomer.run(compiler, root=tmp_path, record=True) == 1
+    assert not (tmp_path / 'record.json').exists()
 
 
 def test_runs_see_the_sweeps_input_files_and_arguments(compiler, tmp_path, monkeypatch):

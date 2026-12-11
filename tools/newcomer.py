@@ -13,8 +13,9 @@ checked (`expected/NAME.out`, `expected/NAME.err`, or a property check below).
 The command fails when a draft's hash no longer matches, when a recorded draft
 stops compiling, or when a draft's run differs from its record (a newly
 compiling draft must be correct, or be recorded). A draft that starts
-compiling is reported; `--record` rewrites record.json with today's results,
-so a deliberate change of the score is a commit that updates the record.
+compiling is reported. `--record` rewrites record.json with today's results
+(naming any draft it drops), so a deliberate change of the score is a commit
+that updates the record.
 """
 from __future__ import annotations
 
@@ -221,11 +222,11 @@ def run(compiler: Path, *, root: Path = NEWCOMER, workers: int = 2, record: bool
         status = ('compiles' if result.run == CORRECT else 'compiles, run') if result.compiles else 'rejected'
         detail = '' if result.run == CORRECT else result.run or result.error
         print(f'  {result.name:<{width}}  {status:<13}  {shorten(detail)}'.rstrip())
-    started_compiling, wrong_runs = [], []
+    started_compiling, stopped, wrong_runs = [], [], []
     for result in results:
         before = recorded.get(result.name)
         if before is not None and not result.compiles:
-            problems.append(f'{result.name} no longer compiles: {result.error}')
+            stopped.append(f'{result.name} no longer compiles: {result.error}')
         elif result.compiles and result.run != CORRECT and result.run != before:
             wrong_runs.append(f'{result.name} compiles but its run is wrong: {result.run}')
         elif result.compiles and before is None:
@@ -242,13 +243,16 @@ def run(compiler: Path, *, root: Path = NEWCOMER, workers: int = 2, record: bool
         if not record:
             print('Record them with `python3 -m tools.core newcomer --record` and commit record.json.')
     if record:
+        # A changed draft is never recorded; a drop or a wrong run is, deliberately and by name.
         if problems:
             print('\n'.join(['Not recorded:', *problems]), file=sys.stderr)
             return 1
         write_record(root, results)
+        for line in stopped + wrong_runs:
+            print(f'Recorded: {line}')
         print(f'Recorded {sum(r.compiles for r in results)} compiling drafts in {root / "record.json"}')
         return 0
-    problems += wrong_runs
+    problems += stopped + wrong_runs
     if problems:
         print('\n'.join(['Newcomer score check failed:', *problems]), file=sys.stderr)
         return 1
