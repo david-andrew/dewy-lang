@@ -476,7 +476,9 @@ def corpus() -> list[Program]:
     for example in published:
         if example.metadata['mode'] == 'run':
             found.append(Program(example.id, example.source, None, 'example.dewy'))
-    return [p for p in found if re.search(r'\w\[', p.text) and '$' not in p.text.split('\n', 1)[0]]
+    # (every program: one whose run proves nothing is dropped after its first build, by its
+    # site report; a text filter here once skipped half the corpus, push/pop stacks among it)
+    return found
 
 
 class Runner:
@@ -513,7 +515,9 @@ class Runner:
         self.builds += 1
         build = limited([self.compiler, '--internal-proof-check', 'build', source, '-o', binary], env, directory,
                         timeout=BUILD_SECONDS, memory=BUILD_MEMORY)
-        if build is None or build.returncode < 0:
+        if build is None or build.returncode < 0 or build.returncode and OUT_OF_MEMORY.search(build.stderr):
+            # (a mutant evaluated at compile time, `primes.extend(primes)` in a `const` table, can
+            # grow until the compiler's own memory or time runs out: that is no compiler crash)
             return 'inconclusive', 'the build reached a resource limit'
         if build.returncode:
             if build.returncode == 1 and b': error:' in build.stderr:
@@ -643,10 +647,19 @@ def save_crash(root: Path, seed: int, program: Program, mutant: Mutant, detail: 
     return target
 
 
+def added_programs(ref: str) -> list[str]:
+    """The corpus programs a branch adds since ref (by their labels): its new cases, ladder
+    programs and examples."""
+    names = subprocess.run(['git', 'diff', '--name-only', '--diff-filter=A', f'{ref}...HEAD', '--',
+                            'tests/cases', 'tests/ladder', 'examples'],
+                           cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()
+    return [n for n in names if n.endswith('.dewy')]
+
+
 def run(compiler: Path, *, seed: int = 1, minutes: float = 15, workers: int = 2, per_program: int = 24,
         failures: Path = FAILURES, work: Path = SCRATCH, only: str | None = None, styles=STYLES, focus: str | None = None,
         stop_on_failure: bool = False, shrink_budget: float = 90, quiet: bool = False,
-        reference_compiler: Path | None = None) -> int:
+        reference_compiler: Path | None = None, added_since: str | None = None) -> int:
     started = time.monotonic()
     deadline = started + minutes * 60
     work.mkdir(parents=True, exist_ok=True)
@@ -659,6 +672,13 @@ def run(compiler: Path, *, seed: int = 1, minutes: float = 15, workers: int = 2,
         reference = Runner(reference_compiler, scratch / 'reference')
     known: set[str] = set()
     programs = [p for p in corpus() if only is None or p.label == only]
+    if added_since is not None:
+        added = set(added_programs(added_since))
+        programs = [p for p in programs if p.label in added]
+        print(f'proof mutants: {len(programs)} accepted programs added since {added_since}', file=sys.stderr,
+              flush=True)
+        if not programs:
+            return 0
     random.Random(seed).shuffle(programs)
     stats = Counter()
     by_style = Counter()
@@ -784,9 +804,12 @@ def main(argv=None, compiler: Path | None = None) -> int:
     cli.add_argument('--seed', type=int, default=1)
     cli.add_argument('--minutes', type=float, default=15)
     cli.add_argument('-n', '--workers', type=int, default=2)
-    cli.add_argument('--per-program', type=int, default=24, help='mutants per program and round')
+    cli.add_argument('--per-program', type=int, help='mutants per program and round (default 24)')
     cli.add_argument('--styles', nargs='+', choices=STYLES, default=STYLES)
     cli.add_argument('--only', help='mutate only this corpus program (its label)')
+    cli.add_argument('--added-since', metavar='REF',
+                     help='mutate only the programs added since REF (a branch\'s new cases); '
+                          'mutants per program default to 500')
     cli.add_argument('--focus', choices=('calls',), help='mutate only programs with a proven line calling one of their functions')
     cli.add_argument('--failures', type=Path, default=FAILURES)
     cli.add_argument('--work', type=Path, default=SCRATCH)
@@ -800,10 +823,11 @@ def main(argv=None, compiler: Path | None = None) -> int:
     if compiler is None:
         cli.error('pass --compiler')
     return run(Path(compiler).resolve(), seed=options.seed, minutes=options.minutes, workers=options.workers,
-               per_program=options.per_program, failures=options.failures.expanduser().resolve(),
+               per_program=options.per_program or (500 if options.added_since else 24), failures=options.failures.expanduser().resolve(),
                work=options.work.expanduser().resolve(), only=options.only, styles=tuple(options.styles), focus=options.focus,
                stop_on_failure=options.stop_on_failure, quiet=options.quiet,
-               reference_compiler=options.reference.resolve() if options.reference else None)
+               reference_compiler=options.reference.resolve() if options.reference else None,
+               added_since=options.added_since)
 
 
 if __name__ == '__main__':
