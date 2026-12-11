@@ -152,6 +152,25 @@ dc_wait_is_ticker=(a0:ChannelWord depth:ChannelWord=0):>bool=>$unsafe {
     let sd=ChannelWord(structs.ptr[ChannelWord(types.ptr[rt].st)].decl)
     sd not=? 0 and name_of(ChannelWord(nodes.ptr[sd].name)) =? "Ticker"
 }
+# Whether a wait of `select` may be turned off (`if c @a.receive else none`).
+dc_wait_optional=(a0:ChannelWord depth:ChannelWord=0):>bool=>$unsafe {
+    let a=a0
+    loop nodes.ptr[a].kind =? 'conv' or nodes.ptr[a].kind =? 'exprstmt' {a=ChannelWord(nodes.ptr[a].a)}
+    if depth >=? 8 {return true}
+    if select_wrapped_waits.has(a) {return dc_wait_optional(select_wrapped_waits[a] depth + 1)}
+    if nodes.ptr[a].kind =? 'call' and nodes.ptr[a].sym >? 0 {
+        let d=ChannelWord(fns.ptr[ChannelWord(nodes.ptr[a].sym)].decl)
+        if d not=? 0 and nodes.ptr[d].name =? int32(intern("__select_when")) {return true}
+        if nkids(a) =? 2 {return dc_wait_optional(kid(a 1) depth + 1)}
+    }
+    if nodes.ptr[a].kind =? 'ident' and nodes.ptr[a].aux =? int32(1) and nodes.ptr[a].sym >? 0 {
+        let l=ChannelWord(nodes.ptr[a].sym)
+        if ChannelWord(locals.ptr[l].flags) & LF_CAPTURE not=? 0 and local_outer(int64(l)) >? 0 {l=ChannelWord(local_outer(int64(l)))}
+        let d=dl_inits.get(l)
+        if d not=? none {return dc_wait_optional(ChannelWord(nodes.ptr[d].b) depth + 1)}
+    }
+    not (nodes.ptr[a].kind =? 'partial' or nodes.ptr[a].kind =? 'intrinsic' or nodes.ptr[a].kind =? 'array' or nodes.ptr[a].kind =? 'block')
+}
 # The channel of a receive written, conditionally enabled or named in such a call. The
 # declaration index already built for channel identities resolves named waits; no body scan.
 # O(the argument's wrappers + at most eight local aliases).

@@ -1,0 +1,21 @@
+# modes: native native-release
+# A stage between two channels.
+$no_deadlocks
+let flag=atomic(1)
+yes=():>bool=>flag.load =? 1
+main=()=>{
+  let c=channel<int64>(1)
+  let d=channel<int64>(1)
+  concurrent {
+    spawn {
+      loop i in [0..5) {c.send(i) or_throw}
+      c.close()
+    }
+    spawn {
+      loop v in c or_throw {d.send(v) or_throw}
+      d.close()
+    }
+    loop v in d or_throw {printl"{v}"}
+  }
+  printl"done {yes()}"
+}

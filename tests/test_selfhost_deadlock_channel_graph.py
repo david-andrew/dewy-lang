@@ -18,12 +18,27 @@ struct DcEvent:
     held_sites: int[]
     site: int
     branch_id: int = 0
+    skips: int[] = []
+    frame: int = 0
+    depth: int = 0
+    bits: int = 0
 struct DcActor:
     events: DcEvent[]
     name: str
     multi: bool
     group: str
     ret: int
+    parent: int = -1
+    at: int = 0
+    sure: bool = true
+    skips: int[] = []
+struct DcExit:
+    actor: int
+    kind: int
+    ev: int
+    frame: int
+    fails: bool
+    ends: bool
 struct DcEdge:
     src: str
     dst: str
@@ -31,6 +46,10 @@ struct DcEdge:
     text: str
     site: int
 dc_actors: DcActor[]
+dc_exits: DcExit[]
+dc_loop_left: bool[]
+dc_loop_throws: int[][]
+dc_cancels = false
 dc_edges: DcEdge[]
 dc_edge_at: {str: int}
 dc_precise = true

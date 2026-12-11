@@ -1,16 +1,16 @@
 $runtime_checks
 
-from p"deadlock.jo" import (DlLoc DlHeld DcPermit dc_permits DcEvent DcSpawn DcActor dc_count DC_EVENTS DC_ACTORS DC_DEPTH dc_complete dc_loops dc_held dc_ev dc_branch dc_branch_id dc_branch_seq dc_trips dc_loop_flags dc_precise dc_closes dc_unknown_close dc_attempts dc_unknown_attempt dc_unknown_attempt_types dc_loc_types dc_smod dc_ends dc_pending dc_ffns dc_fcalls dc_multi dc_cancels dl_relevant dc_actors dc_select_kind dc_select_ticker dc_select_bad)
-from p"deadlock_channels.dewy" import (dc_loc dc_chan_call dc_trip_count dc_wait_set dc_wait_locs dc_wait_is_ticker dc_propagate_inner dc_reserve_call dc_strip dc_protocols)
+from p"deadlock.jo" import (DlLoc DlHeld DcPermit dc_permits DcEvent DcSpawn DcActor DcExit dc_exits dc_skips dc_loop_left dc_loop_throws dc_actor dc_frame dc_frame_seq dc_frame_loops dc_fails dc_ends_task dc_tail_fails dc_tail_ends dc_tick dc_defers dc_defer_marks dc_count DC_EVENTS DC_ACTORS DC_DEPTH dc_complete dc_loops dc_held dc_ev dc_branch dc_branch_id dc_branch_seq dc_trips dc_loop_flags dc_precise dc_closes dc_unknown_close dc_attempts dc_unknown_attempt dc_unknown_attempt_types dc_loc_types dc_smod dc_ends dc_pending dc_ffns dc_fcalls dc_multi dc_cancels dl_relevant dc_actors dc_select_kind dc_select_ticker dc_select_bad)
+from p"deadlock_channels.dewy" import (dc_loc dc_chan_call dc_trip_count dc_wait_set dc_wait_locs dc_wait_is_ticker dc_wait_optional dc_propagate_inner dc_reserve_call dc_strip dc_protocols)
 from p"deadlock_locations.dewy" import (dl_receiver dl_key dl_line)
-from p"deadlock_walk.dewy" import (dl_lock_call dl_fn_arg)
+from p"deadlock_walk.dewy" import (dl_lock_call dl_fn_arg dl_partial_arg)
 from p"ast.jo" import (nodes kids kids2 kid nkids)
 from p"ast_rest.dewy" import (rest_bundle_of)
 from p"check.jo" import (fns init_fns main_fn)
 from p"concurrency.jo" import (concurrency_task_module)
 from p"expression_types.dewy" import (ntype)
 from p"refine_metadata.dewy" import (representation_type)
-from p"types.jo" import (T_NONE prune struct_targ structs tkind types)
+from p"types.jo" import (T_NONE T_VOID prune struct_targ structs tkind types)
 from p"error_ops.dewy" import (value_members)
 from p"util.jo" import (name_of pos_in_lib files pos_file)
 from p"lower_helpers.dewy" import value_helper_calls
@@ -33,8 +33,8 @@ dc_queue_type=(n:ChannelWalkWord):>int64=>$unsafe {
     }
     t
 }
-dc_event=(kind:ChannelWalkWord loc:DlLoc site:ChannelWalkWord):>void=>dc_event_at(kind loc site dc_branch >? 0)
-dc_event_at=(kind:ChannelWalkWord loc:DlLoc site:ChannelWalkWord branch:bool):>void=>{
+dc_event=(kind:ChannelWalkWord loc:DlLoc site:ChannelWalkWord):>void=>dc_event_at(kind loc site dc_branch >? 0 (if dc_tick >? 0 {ChannelWalkWord(1)} else {0}))
+dc_event_at=(kind:ChannelWalkWord loc:DlLoc site:ChannelWalkWord branch:bool bits:ChannelWalkWord=0):>void=>{
     dc_count=ChannelWalkWord(dc_count) + 1
     if dc_count >? DC_EVENTS {
         dc_complete=false
@@ -48,9 +48,93 @@ dc_event_at=(kind:ChannelWalkWord loc:DlLoc site:ChannelWalkWord branch:bool):>v
         locs.push(h.loc)
         sites.push(h.site)
     }
-    dc_ev.push(DcEvent(kind loc loops branch locs sites site dc_branch_id))
+    let skips:array<int64>=[]
+    loop x in dc_skips {skips.push(x)}
+    dc_ev.push(DcEvent(kind loc loops branch locs sites site dc_branch_id skips dc_frame dc_branch bits))
 }
-dc_is_terminal_name=(nm:string):>bool=>nm =? "Closed" or nm =? "Canceled" or nm =? "Timeout" or nm =? "Empty" or nm =? "none" or nm.startswith("Closed<") or nm.startswith("Closed[")
+# A `break`, `return` or `or_throw` here may skip what comes after it: the rest of its loop's turn,
+# or of its function. DcExit's kinds.
+dc_leave=(kind:ChannelWalkWord):>void=>$unsafe {
+    let x=ChannelWalkWord(dc_exits.length)
+    dc_exits.push(DcExit(dc_actor kind dc_ev.length dc_frame dc_fails dc_ends_task))
+    dc_skips.push(x)
+    loop i in [ChannelWalkWord(dc_frame_loops)..dc_loops.length) {
+        let lid=dc_loops.ptr[i]
+        if kind <? 2 or kind =? 4 {dc_loop_left[lid]=true}
+        if kind =? 2 or kind =? 3 {
+            let list=dc_loop_throws[lid]
+            list.push(x)
+            dc_loop_throws[lid]=list
+        }
+    }
+}
+dc_loop_open=(trips:ChannelWalkWord flags:ChannelWalkWord):>void=>{
+    dc_loops.push(dc_trips.length)
+    dc_trips.push(trips)
+    dc_loop_flags.push(flags)
+    dc_loop_left.push(false)
+    dc_loop_throws.push([])
+}
+# (an exit of a loop's own turn skips nothing after the loop)
+dc_loop_close=(mark:ChannelWalkWord):>void=>$unsafe {
+    dc_loops.pop();
+    let kept:array<int64>=[]
+    loop i in [0..dc_skips.length) {
+        if i <? mark or dc_exits.ptr[dc_skips.ptr[i]].kind not=? 0 {kept.push(dc_skips.ptr[i])}
+    }
+    dc_skips=kept
+}
+# What an `or_throw` on e leaves with: a failure (2), or perhaps an ordinary value such as `none` (3).
+dc_throw_kind=(e:ChannelWalkWord):>int64=>$unsafe {
+    if T_NONE in? value_members(ntype(e)) {return 3}
+    2
+}
+# The call that e is (through conversions) is the last of its function: it leaves with its failure,
+# and with its answer if ends.
+dc_tail=(e0:ChannelWalkWord ends:bool):>void=>$unsafe {
+    let e=e0
+    loop e not=? 0 {
+        let k=nodes.ptr[e].kind
+        if k =? 'conv' or k =? 'exprstmt' or k =? 'narrow' {e=ChannelWalkWord(nodes.ptr[e].a) continue}
+        if k =? 'block' and nkids(e) >? 0 and dc_propagate_inner(e) =? 0 {e=kid(e nkids(e) - 1) continue}
+        break
+    }
+    if e =? 0 or nodes.ptr[e].kind not=? 'call' {return}
+    dc_tail_fails[e]=true
+    if ends {dc_tail_ends[e]=true}
+}
+# Function h may run here, any number of times (a `parallel` body, a generator).
+dc_maybe=(h:ChannelWalkWord):>void=>{
+    dc_branch=ChannelWalkWord(dc_branch) + 1
+    let mark=ChannelWalkWord(dc_skips.length)
+    dc_loop_open(-1 0)
+    dc_enter(h 0)
+    dc_loop_close(mark)
+    dc_branch=ChannelWalkWord(dc_branch) - 1
+}
+dc_run_defers=(mark:ChannelWalkWord):>void=>$unsafe {
+    loop dc_defers.length >? mark {
+        let body=dc_defers.pop()
+        let keep=dc_defer_marks.pop()
+        let saved=dc_skips
+        let kept:array<int64>=[]
+        loop i in [0..min(keep saved.length)) {kept.push(saved.ptr[i])}
+        dc_skips=kept
+        dc_walk(body)
+        dc_skips=saved
+    }
+}
+# An arm that takes only a tick.
+dc_tick_arm=(arm:ChannelWalkWord):>bool=>$unsafe {
+    loop p in kids(arm) {
+        if nodes.ptr[p].kind not=? 'pvariant' or name_of(ChannelWalkWord(nodes.ptr[p].name)) not=? "Tick" {return false}
+    }
+    nkids(arm) >? 0
+}
+# (strictly, only the end of the queue itself: an empty or late attempt is data)
+let dc_strict_exits:bool=false
+dc_is_terminal_name=(nm:string):>bool=>nm =? "Closed" or nm =? "Canceled" or nm.startswith("Closed<") or nm.startswith("Closed[") or not dc_strict_exits and dc_is_late_name(nm)
+dc_is_late_name=(nm:string):>bool=>nm =? "Timeout" or nm =? "Empty" or nm =? "none" or nm.startswith("Closed<") or nm.startswith("Closed[")
 dc_is_terminal_type_id=(t0:ChannelWalkWord):>bool=>$unsafe {
     let t=prune(t0)
     if t =? 0 {return false}
@@ -58,7 +142,7 @@ dc_is_terminal_type_id=(t0:ChannelWalkWord):>bool=>$unsafe {
     if members.length =? 0 {return false}
     loop m0 in members {
         let m=prune(m0)
-        if m =? T_NONE {continue}
+        if m =? T_NONE and not dc_strict_exits {continue}
         if tkind(m) not=? 'struct_' {return false}
         let d=ChannelWalkWord(structs.ptr[ChannelWalkWord(types.ptr[m].st)].decl)
         if d =? 0 or not dc_is_terminal_name(name_of(ChannelWalkWord(nodes.ptr[d].name))) {return false}
@@ -179,6 +263,11 @@ dc_loop_scan=(lp:ChannelWalkWord):>int64=>$unsafe {
     if k =? 'while_' and cond not=? 0 and nodes.ptr[cond].kind =? 'bool_lit' and nodes.ptr[cond].ival =? 1 {flags|=1}
     let label=ChannelWalkWord(node_sval(nodes.ptr[lp].op_ext))
     dc_scan_exits(ChannelWalkWord(nodes.ptr[lp].b) 0 true label @flags)
+    dc_strict_exits=true
+    let strict:int64=0
+    dc_scan_exits(ChannelWalkWord(nodes.ptr[lp].b) 0 true label @strict)
+    dc_strict_exits=false
+    if strict & 2 not=? 0 {flags|=16}
     flags
 }
 dc_drop=(mark:ChannelWalkWord):>void=>{
@@ -262,16 +351,47 @@ dc_walk=(n:ChannelWalkWord):>void=>$unsafe {
         return
     }
     if k =? 'ident' and dc_permits.length >? 0 {dc_permit_use(n)}
+    if k =? 'lazy_' {
+        if nodes.ptr[n].sym >? 0 {dc_maybe(ChannelWalkWord(nodes.ptr[n].sym))}
+        return
+    }
+    if k =? 'defer_' {
+        dc_defers.push(nodes.ptr[n].a)
+        dc_defer_marks.push(dc_skips.length)
+        return
+    }
+    if k =? 'break_' or k =? 'continue_' {
+        dc_leave(if node_sval(nodes.ptr[n].op_ext) not=? 0 {ChannelWalkWord(4)} else {0})
+        return
+    }
+    if k =? 'return_' {
+        dc_tail(ChannelWalkWord(nodes.ptr[n].a) true)
+        dc_walk(ChannelWalkWord(nodes.ptr[n].a))
+        dc_leave(1)
+        return
+    }
+    if k =? 'and_' or k =? 'or_' or k =? 'coalesce' {
+        loop g in value_helper_calls(n) {dc_enter(g 0)}
+        dc_walk(ChannelWalkWord(nodes.ptr[n].a))
+        dc_branch=ChannelWalkWord(dc_branch) + 1
+        dc_walk(ChannelWalkWord(nodes.ptr[n].b))
+        dc_branch=ChannelWalkWord(dc_branch) - 1
+        return
+    }
     if k =? 'block' {
         let inner=dc_propagate_inner(n)
         if inner not=? 0 {
+            dc_tail(inner false)
             dc_walk(inner)
+            dc_leave(dc_throw_kind(inner))
             return
         }
         let mark=dc_held.length
+        let dmark=ChannelWalkWord(dc_defers.length)
         let pmark=ChannelWalkWord(dc_permits.length)
         loop c in kids(n) {dc_walk(c)}
         if nodes.ptr[n].aux not=? 5 {
+            dc_run_defers(dmark)
             dc_drop(mark)
             dc_release(pmark)
         }
@@ -333,16 +453,15 @@ dc_walk=(n:ChannelWalkWord):>void=>$unsafe {
         if k =? 'for_' {dc_walk(ChannelWalkWord(nodes.ptr[n].a))}
         let cond=ChannelWalkWord(nodes.ptr[n].a)
         let maybe=trips =? 0 or trips <? 0 and not (k =? 'while_' and nodes.ptr[cond].kind =? 'bool_lit' and nodes.ptr[cond].ival =? 1)
-        dc_loops.push(dc_trips.length)
-        dc_trips.push(trips)
-        dc_loop_flags.push(dc_loop_scan(n))
+        let smark=ChannelWalkWord(dc_skips.length)
+        dc_loop_open(trips dc_loop_scan(n))
         if maybe {dc_branch=ChannelWalkWord(dc_branch) + 1}
         if k =? 'while_' {dc_walk(cond)}
         let mark=dc_held.length
         dc_walk(ChannelWalkWord(nodes.ptr[n].b))
         dc_drop(mark)
         if maybe {dc_branch=ChannelWalkWord(dc_branch) - 1}
-        dc_loops.pop();
+        dc_loop_close(smark)
         return
     }
     if k =? 'call' {
@@ -350,13 +469,19 @@ dc_walk=(n:ChannelWalkWord):>void=>$unsafe {
         return
     }
     if k =? 'propagate' or k =? 'parallel_region' {
+        if k =? 'propagate' {dc_tail(ChannelWalkWord(nodes.ptr[n].a) false)}
         dc_walk(ChannelWalkWord(nodes.ptr[n].a))
+        if k =? 'propagate' {dc_leave(dc_throw_kind(ChannelWalkWord(nodes.ptr[n].a)))}
         return
     }
     loop g in value_helper_calls(n) {dc_enter(g 0)}
+    let ticks=k =? 'arm' and dc_tick_arm(n)
+    if ticks {dc_tick=ChannelWalkWord(dc_tick) + 1}
     let branches=k =? 'match_' or k =? 'arm'
+    if k =? 'match_' {dc_walk(ChannelWalkWord(nodes.ptr[n].a))}
     if branches {dc_branch=ChannelWalkWord(dc_branch) + 1}
     let mask=isolation_children(k)
+    if k =? 'match_' {mask=16}
     if mask <? 0 {
         dc_walk(ChannelWalkWord(nodes.ptr[n].a))
         dc_walk(ChannelWalkWord(nodes.ptr[n].b))
@@ -382,6 +507,7 @@ dc_walk=(n:ChannelWalkWord):>void=>$unsafe {
         if mask & 32 not=? 0 {loop c in kids2(n) {dc_walk(c)}}
     }
     if branches {dc_branch=ChannelWalkWord(dc_branch) - 1}
+    if ticks {dc_tick=ChannelWalkWord(dc_tick) - 1}
 }
 dc_call=(n:ChannelWalkWord):>void=>$unsafe {
     let pos=nodes.ptr[n].pos
@@ -473,7 +599,7 @@ dc_call=(n:ChannelWalkWord):>void=>$unsafe {
                     dc_precise=false
                     dc_select_bad[pos]=true
                 }
-                dc_event(ev_kind loc pos)
+                dc_event_at(ev_kind loc pos dc_branch >? 0 (if dc_wait_optional(c) {ChannelWalkWord(2)} else {0}))
             }
         }
         if has_ticker {
@@ -488,7 +614,7 @@ dc_call=(n:ChannelWalkWord):>void=>$unsafe {
     if nodes.ptr[n].aux =? 1 or nodes.ptr[n].aux =? 4 {
         let h=dl_fn_arg(ChannelWalkWord(nodes.ptr[n].a))
         if h >? 0 {
-            dc_enter(h n)
+            dc_enter(h (if dl_partial_arg(ChannelWalkWord(nodes.ptr[n].a)) {ChannelWalkWord(0)} else {n}))
             return
         }
         dc_walk(ChannelWalkWord(nodes.ptr[n].a))
@@ -512,8 +638,9 @@ dc_call=(n:ChannelWalkWord):>void=>$unsafe {
             loop x in dc_fcalls {fcalls.push(x)}
             ffns.push(h)
             fcalls.push(0)
-            dc_pending.push(DcSpawn(h ffns fcalls dc_multi or dc_loops.length >? 0 dl_key(dc_loc(kid(n 0))) pos))
+            dc_spawn(h ffns fcalls dl_key(dc_loc(kid(n 0))) pos)
         }
+        else if h <=? 0 {dc_complete=false}
         return
     }
     if gname =? "within" and ChannelWalkWord(fns.ptr[g].mod) =? concurrency_task_module and nkids(n) >=? 2 {
@@ -533,7 +660,7 @@ dc_call=(n:ChannelWalkWord):>void=>$unsafe {
             ffns.push(h)
             fcalls.push(call_arg)
             let wgroup="within:{pos}"
-            dc_pending.push(DcSpawn(h ffns fcalls dc_multi or dc_loops.length >? 0 wgroup pos))
+            dc_spawn(h ffns fcalls wgroup pos)
         }
         else if h <=? 0 {dc_complete=false}
         return
@@ -543,7 +670,13 @@ dc_call=(n:ChannelWalkWord):>void=>$unsafe {
         dc_event(5 dc_loc(kid(n 0)) pos)
         return
     }
-    if fns.ptr[g].parallel_api {return}
+    if fns.ptr[g].parallel_api {
+        loop c in kids(n) {
+            let h=dl_fn_arg(c)
+            if h >? 0 {dc_maybe(h)}
+        }
+        return
+    }
     let pmod=dc_protocols()
     if not dl_relevant.has(g) or pmod >=? 0 and ChannelWalkWord(fns.ptr[g].mod) =? pmod {
         loop c in kids(n) {
@@ -554,17 +687,46 @@ dc_call=(n:ChannelWalkWord):>void=>$unsafe {
     }
     dc_enter(g n)
 }
+dc_spawn=(h:ChannelWalkWord ffns:array<int64> fcalls:array<int64> group:string pos:ChannelWalkWord):>void=>{
+    let skips:array<int64>=[]
+    loop x in dc_skips {skips.push(x)}
+    dc_pending.push(DcSpawn(h ffns fcalls dc_multi or dc_loops.length >? 0 group pos dc_actor dc_ev.length dc_branch =? 0 skips))
+}
 dc_enter=(g:ChannelWalkWord n:ChannelWalkWord):>void=>$unsafe {
     if not dl_relevant.has(g) or fns.ptr[g].body =? 0 {return}
     if g in? dc_ffns or dc_ffns.length >? DC_DEPTH {
         dc_complete=false
         return
     }
+    let fails=dc_fails
+    let ends=dc_ends_task
+    if dc_ffns.length >? 0 {
+        dc_fails=fails and n >? 0 and dc_tail_fails.has(n)
+        dc_ends_task=ends and n >? 0 and dc_tail_ends.has(n)
+    }
     dc_ffns.push(g)
     dc_fcalls.push(n)
-    dc_walk(ChannelWalkWord(fns.ptr[g].body))
+    dc_body(g)
     dc_ffns.pop();
     dc_fcalls.pop();
+    dc_fails=fails
+    dc_ends_task=ends
+}
+# Function g's body, as one call: its early exits skip only its own rest.
+dc_body=(g:ChannelWalkWord):>void=>$unsafe {
+    let frame=dc_frame
+    let floops=dc_frame_loops
+    let mark=ChannelWalkWord(dc_skips.length)
+    let dmark=ChannelWalkWord(dc_defers.length)
+    dc_frame_seq=ChannelWalkWord(dc_frame_seq) + 1
+    dc_frame=dc_frame_seq
+    dc_frame_loops=dc_loops.length
+    if ChannelWalkWord(fns.ptr[g].ret) not=? T_VOID {dc_tail(ChannelWalkWord(fns.ptr[g].body) true)}
+    dc_walk(ChannelWalkWord(fns.ptr[g].body))
+    dc_run_defers(dmark)
+    loop dc_skips.length >? mark {dc_skips.pop();}
+    dc_frame=frame
+    dc_frame_loops=floops
 }
 dc_collect=():>void=>$unsafe {
     dc_ev=[]
@@ -587,7 +749,14 @@ dc_collect=():>void=>$unsafe {
         dc_permits=[]
         dc_branch=if s.group.startswith("within:") {1} else {0}
         dc_multi=s.multi
-        if dl_relevant.has(s.h) {dc_walk(ChannelWalkWord(fns.ptr[s.h].body))}
-        dc_actors.push(DcActor(dc_ev "the task spawned at {dl_line(s.site)}" s.multi s.group ChannelWalkWord(fns.ptr[s.h].ret)))
+        dc_actor=dc_actors.length
+        dc_skips=[]
+        dc_defers=[]
+        dc_defer_marks=[]
+        dc_fails=true
+        dc_ends_task=true
+        dc_tick=0
+        if dl_relevant.has(s.h) {dc_body(ChannelWalkWord(s.h))}
+        dc_actors.push(DcActor(dc_ev "the task spawned at {dl_line(s.site)}" s.multi s.group ChannelWalkWord(fns.ptr[s.h].ret) s.parent s.at s.sure s.skips))
     }
 }

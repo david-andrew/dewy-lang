@@ -1,0 +1,19 @@
+# modes: native native-release
+# Several tasks drain the channel.
+$no_deadlocks
+let flag=atomic(1)
+yes=():>bool=>flag.load =? 1
+main=()=>{
+  let c=channel<int64>(1)
+  concurrent {
+    loop w in [0..3) {
+      spawn {
+        let t=0
+        loop v in c or_throw {t+=v}
+      }
+    }
+    loop i in [0..20) {c.send(i) or_throw}
+    c.close()
+  }
+  printl"done {yes()}"
+}

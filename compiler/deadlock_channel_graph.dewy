@@ -1,6 +1,6 @@
 $runtime_checks
 
-from p"deadlock.jo" import (DcEdge dc_actors dc_precise dc_complete dc_exclusive dc_attempts dc_edges dc_edge_at dc_cancelable_groups dc_ends dc_unknown_attempt dc_unknown_attempt_types dc_loc_types dc_loop_flags dc_unknown_close dc_warned dc_certified dc_uncertified dc_select_kind dc_select_ticker dc_select_bad dl_global_edges)
+from p"deadlock.jo" import (DcEdge DcEvent dc_actors dc_exits dc_loop_left dc_loop_throws dc_cancels dc_precise dc_complete dc_exclusive dc_attempts dc_edges dc_edge_at dc_cancelable_groups dc_ends dc_unknown_attempt dc_unknown_attempt_types dc_loc_types dc_loop_flags dc_unknown_close dc_warned dc_certified dc_uncertified dc_select_kind dc_select_ticker dc_select_bad dl_global_edges)
 from p"deadlock_channels.dewy" import (dc_capacity dc_mult dc_may_fail dc_cancelable dc_join_line dl_report_warn)
 from p"deadlock_channel_walk.dewy" import dc_collect
 from p"deadlock_locations.dewy" import (dl_key dl_name dl_line dl_must dl_path)
@@ -78,6 +78,16 @@ dc_self_send_check=(a:ChannelGraphWord key:string):>[bool int64 int64 int64]=>$u
     }
     [false -1 0 0]
 }
+# Whether some exit may have kept e, before w in the same task, from running as often as its loops
+# say. An `or_throw` counts if strict (without it, a failure is what the caller asks about).
+dc_cut=(e:DcEvent w:DcEvent strict:bool):>bool=>$unsafe {
+    loop x in e.skips {if x not in? w.skips and (strict or dc_exits.ptr[x].kind <? 2 or dc_exits.ptr[x].kind =? 4) {return true}}
+    loop lid in e.loops {
+        if lid in? w.loops or lid <? 0 or lid >=? dc_loop_left.length {continue}
+        if dc_loop_left.ptr[lid] or strict and dc_loop_throws.ptr[lid].length >? 0 {return true}
+    }
+    false
+}
 dc_send_waits=(a:ChannelGraphWord ch:string upto:ChannelGraphWord through:bool):>int64=>$unsafe {
     let evs=dc_actors.ptr[a].events
     let at:array<int64>=if through {[]} else {evs.ptr[upto].loops}
@@ -91,12 +101,14 @@ dc_send_waits=(a:ChannelGraphWord ch:string upto:ChannelGraphWord through:bool):
         if dl_key(e.loc) not=? ch or e.kind not=? 1 and e.kind not=? 2 and e.kind not=? 6 and e.kind not=? 7 and e.kind not=? 8 and e.kind not=? 9 and e.kind not=? 10 {continue}
         cap=dc_capacity(e.loc)
         let m=ChannelGraphWord(dc_mult(e.loops at))
+        # (a turn or a loop that some exit cuts short)
+        let cut=dc_cut(e evs.ptr[upto] false)
         if m <? 0 {
             unknown=true
             if e.kind =? 2 or e.kind >=? 7 {sure=0}
         } else if e.kind =? 1 or e.kind =? 6 {
             any+=m
-            if not e.branch {
+            if not e.branch and not cut {
                 if e.kind =? 1 {sure+=m}
                 else if dc_exclusive.get(ch false) and cap >=? 0 {sure=min(cap sure + m)}
             }
@@ -104,10 +116,10 @@ dc_send_waits=(a:ChannelGraphWord ch:string upto:ChannelGraphWord through:bool):
             # (a reservation given back: the slot its reserve counted is free; one that may be given back
             # lowers what is certain only)
             if not e.branch {sure=max(ChannelGraphWord(0) sure - m)}
-            if e.kind =? 9 {any=max(ChannelGraphWord(0) any - m)}
+            if e.kind =? 9 and not dc_cut(e evs.ptr[upto] true) {any=max(ChannelGraphWord(0) any - m)}
         } else {
             sure=max(ChannelGraphWord(0) sure - m)
-            if e.kind =? 2 and not e.branch {any=max(ChannelGraphWord(0) any - m)}
+            if e.kind =? 2 and not e.branch and not dc_cut(e evs.ptr[upto] true) {any=max(ChannelGraphWord(0) any - m)}
         }
     }
     if cap >=? 0 and not unknown and any <=? cap {return 0}
@@ -418,93 +430,336 @@ dc_report=(path:array<int64> sure:bool):>void=>$unsafe {
     }
     dl_undecided(first.site "{msg}, so they may wait forever{undecided}" sites)
 }
-dc_mark_decider=(@m:dict<string int64> key:string p:ChannelGraphWord):>bool=>{
-    let prev=m.get(key)
-    if prev =? none {
-        m[key]=p
-        return true
+# ---------------- certificates ----------------
+# Which waits end, by a least fixpoint: a wait passes when something certain ends it, and what
+# comes after a wait is certain only once the wait passes.
+#   dc_pass[a][i]   task a's wait i ends
+#   dc_past[a][i]   and so does the loop it is in (a `select` a ticker wakes passes without that)
+#   dc_reach[a]     a's first event that may never be passed
+# Something certain (dc_sure) is not under a condition, in a task spawned on every path, after no
+# exit that may skip it (dc_ok_exit: a failure that cancels the waiting task strands nothing).
+let dc_pass:array<array<bool>>=[]
+let dc_past:array<array<bool>>=[]
+let dc_reach:array<int64>=[]
+let dc_closing:dict<string array<DcAt>>=[]
+let dc_draining:dict<string array<DcAt>>=[]
+let dc_filling:dict<string array<DcAt>>=[]
+let dc_ticking:dict<string array<DcAt>>=[]
+# (open: the ticker's `select` in whose loop the task may stay)
+DcAt:type=[task:int64 event:int64 open:int64=0]
+dc_named=(e:DcEvent):>bool=>(e.loc.root =? 1 or e.loc.root =? 2) and e.loc.exact and e.loc.route.length =? 0
+dc_blocks=(kind:ChannelGraphWord):>bool=>kind =? 1 or kind =? 2 or kind =? 4 or kind =? 5 or kind =? 8 or kind =? 11
+dc_ok_exit=(x:ChannelGraphWord a:ChannelGraphWord i:ChannelGraphWord):>bool=>$unsafe {
+    if x in? dc_actors.ptr[a].events.ptr[i].skips {return true}
+    let e=dc_exits.ptr[x]
+    if e.kind =? 0 or e.kind =? 4 {return false}
+    let leaves=if e.kind =? 2 {e.fails} else {e.ends}
+    # (the program's own end takes every task with it)
+    if leaves and e.actor =? 0 {return true}
+    if e.actor >=? dc_actors.length {return false}
+    let failing=e.kind =? 2 and leaves and not dc_cancels
+    let home=dc_actors.ptr[e.actor].group
+    # leaving a `concurrent` block early cancels its tasks, and a failed task its siblings
+    let b=a
+    loop depth in [0..64) {
+        let group=dc_actors.ptr[b].group
+        if group.length =? 0 {break}
+        if failing and group =? home {return true}
+        loop j in [e.ev..dc_actors.ptr[e.actor].events.length) {
+            let ev=dc_actors.ptr[e.actor].events.ptr[j]
+            if ev.kind =? 5 and ev.frame =? e.frame and dl_key(ev.loc) =? group {return true}
+        }
+        b=dc_actors.ptr[b].parent
+        if b <? 0 {break}
     }
-    if prev not=? p and prev not=? -2 {
-        m[key]=-2
-        return true
+    # a failed task cancels what its block's own task waits on inside the block
+    if failing and home.length >? 0 {
+        loop j in [i..dc_actors.ptr[a].events.length) {
+            let ev=dc_actors.ptr[a].events.ptr[j]
+            if ev.kind =? 5 and dl_key(ev.loc) =? home {return true}
+        }
     }
     false
 }
-dc_has_peer=(m:dict<string int64> key:string a:ChannelGraphWord):>bool=>{
-    let who=m.get(key)
-    who not=? none and (who =? -2 or who not=? a)
+# Event j of task p happens, however task a's wait i turns out, if p's own waits before it end.
+dc_sure=(p:ChannelGraphWord j:ChannelGraphWord a:ChannelGraphWord i:ChannelGraphWord):>bool=>$unsafe {
+    if p =? a or dc_reach.ptr[p] <? j {return false}
+    let ev=dc_actors.ptr[p].events.ptr[j]
+    if ev.branch {return false}
+    loop x in ev.skips {if not dc_ok_exit(x a i) {return false}}
+    # p was spawned
+    let q=p
+    loop depth in [0..64) {
+        let up=dc_actors.ptr[q].parent
+        if up <? 0 {return true}
+        let b=a
+        loop rounds in [0..64) {
+            if b =? q {return true}
+            if b <? 0 {break}
+            b=dc_actors.ptr[b].parent
+        }
+        if not dc_actors.ptr[q].sure {return false}
+        loop x in dc_actors.ptr[q].skips {if not dc_ok_exit(x a i) {return false}}
+        if up =? a {return dc_actors.ptr[q].at <=? i}
+        if dc_reach.ptr[up] <? dc_actors.ptr[q].at {return false}
+        q=up
+    }
+    false
 }
-dc_ticker_loop_decides=(p:ChannelGraphWord at:ChannelGraphWord lid:ChannelGraphWord @recv_decider:dict<string int64>):>bool=>$unsafe {
+dc_closed=(key:string a:ChannelGraphWord i:ChannelGraphWord):>bool=>{
+    loop at in (dc_closing.get(key) ?? []) {if dc_sure(at.task at.event a i) {return true}}
+    false
+}
+# Whether the loop at.event drains its queue in goes on until the queue ends: every other wait in
+# it ends too, and no exit leaves it that strands a's wait i.
+dc_drained=(key:string a:ChannelGraphWord i:ChannelGraphWord):>bool=>$unsafe {
+    loop at in (dc_draining.get(key) ?? []) {
+        if not dc_sure(at.task at.event a i) {continue}
+        let evs=dc_actors.ptr[at.task].events
+        let loops=evs.ptr[at.event].loops
+        let lid=loops.ptr[ChannelGraphWord(loops.length) - 1]
+        let ok=true
+        loop x in dc_loop_throws.ptr[lid] {if not dc_ok_exit(x a i) {ok=false}}
+        loop m in [0..evs.length) {
+            let e=evs.ptr[m]
+            if lid not in? e.loops {continue}
+            let same=(e.kind =? 2 or e.kind =? 8) and dl_key(e.loc) =? key
+            # (another queue's end may be what leaves the loop)
+            if not same and (e.kind =? 2 or e.kind =? 7 or e.kind =? 8 or e.kind =? 11) {ok=false}
+            if not same and dc_blocks(e.kind) and not dc_past.ptr[at.task].ptr[m] {ok=false}
+        }
+        if ok {return true}
+    }
+    false
+}
+dc_filled=(key:string a:ChannelGraphWord i:ChannelGraphWord):>bool=>{
+    loop at in (dc_filling.get(key) ?? []) {if dc_sure(at.task at.event a i) {return true}}
+    false
+}
+# A ticker's loop that offers the queue a value at each tick, and closes it when it ends.
+dc_ticked=(key:string a:ChannelGraphWord i:ChannelGraphWord):>bool=>$unsafe {
+    loop at in (dc_ticking.get(key) ?? []) {
+        let saved=dc_reach.ptr[at.task]
+        # (staying in the loop is enough: each tick offers a value)
+        if saved <? at.event {
+            if saved <? at.open or dc_actors.ptr[at.task].events.ptr[saved].site not=? dc_actors.ptr[at.task].events.ptr[at.open].site {continue}
+            dc_reach.ptr[at.task]=at.event
+        }
+        let ok=dc_sure(at.task at.event a i)
+        dc_reach.ptr[at.task]=saved
+        if ok {return true}
+    }
+    false
+}
+dc_index=():>void=>$unsafe {
+    dc_pass=[]
+    dc_past=[]
+    dc_reach=[]
+    dc_closing.clear()
+    dc_draining.clear()
+    dc_filling.clear()
+    dc_ticking.clear()
+    loop p in [0..dc_actors.length) {
+        let evs=dc_actors.ptr[p].events
+        dc_pass.push(fill(false evs.length))
+        dc_past.push(fill(false evs.length))
+        dc_reach.push(0)
+        loop j in [0..evs.length) {
+            let ev=evs.ptr[j]
+            if ev.loops.length >? 0 and ev.kind =? 8 and (j =? 0 or evs.ptr[j - 1].site not=? ev.site) {
+                let lid=ev.loops.ptr[ChannelGraphWord(ev.loops.length) - 1]
+                if dc_loop_flag(lid) & 8 not=? 0 {dc_tick_fills(p j lid)}
+            }
+            if not dc_named(ev) or ev.branch {continue}
+            let key=dl_key(ev.loc)
+            let at=DcAt[p j]
+            if ev.kind =? 3 {
+                let list=dc_closing.get(key) ?? []
+                list.push(at)
+                dc_closing[key]=list
+            }
+            else if ev.kind =? 1 {
+                let list=dc_filling.get(key) ?? []
+                list.push(at)
+                dc_filling[key]=list
+            }
+            else if (ev.kind =? 2 or ev.kind =? 8 and dc_lone_select(evs j)) and ev.loops.length >? 0 {
+                let lid=ev.loops.ptr[ChannelGraphWord(ev.loops.length) - 1]
+                let fl=dc_loop_flag(lid)
+                if fl & 1 =? 0 or fl & 18 not=? 0 {continue}
+                let list=dc_draining.get(key) ?? []
+                list.push(at)
+                dc_draining[key]=list
+            }
+        }
+    }
+}
+# A `select` (not a `merged`) that waits on one queue only.
+dc_lone_select=(evs:array<DcEvent> j:ChannelGraphWord):>bool=>$unsafe {
+    let site=evs.ptr[j].site
+    if (dc_select_kind.get(site) ?? 0) not=? 1 or dc_select_ticker.has(site) {return false}
+    if j >? 0 and evs.ptr[j - 1].site =? site {return false}
+    j + 1 >=? evs.length or evs.ptr[j + 1].site not=? site
+}
+# The loop lid of task p, whose `select` at event at a ticker wakes: each queue it offers a value at
+# every tick and closes once it ends.
+dc_tick_fills=(p:ChannelGraphWord at:ChannelGraphWord lid:ChannelGraphWord):>void=>$unsafe {
     let evs=dc_actors.ptr[p].events
+    let site=evs.ptr[at].site
+    let depth=evs.ptr[at].depth
     let refilled:dict<string bool>=[]
     loop i in [at + 1..evs.length) {
         let ev=evs.ptr[i]
         if lid not in? ev.loops {break}
-        if ev.kind =? 1 or ev.kind =? 2 or ev.kind =? 4 or ev.kind =? 5 {return false}
-        if ev.kind =? 6 {
-            let exact=(ev.loc.root =? 1 or ev.loc.root =? 2) and ev.loc.exact and ev.loc.route.length =? 0
-            if exact {refilled[dl_key(ev.loc)]=true}
-        }
+        if ev.kind =? 1 or ev.kind =? 2 or ev.kind =? 4 or ev.kind =? 5 or dc_blocks(ev.kind) and ev.site not=? site {return}
+        if ev.kind =? 6 and dc_named(ev) and ev.bits & 1 not=? 0 and ev.depth <=? depth + 2 and ev.loops.length =? evs.ptr[at].loops.length {refilled[dl_key(ev.loc)]=true}
     }
-    if refilled.length =? 0 {return false}
-    let changed=false
     loop i in [at + 1..evs.length) {
         let ev=evs.ptr[i]
         if lid in? ev.loops {continue}
-        let exact=(ev.loc.root =? 1 or ev.loc.root =? 2) and ev.loc.exact and ev.loc.route.length =? 0
-        if ev.kind =? 3 and exact and not ev.branch {
-            let k=dl_key(ev.loc)
-            if refilled.has(k) and dc_mark_decider(@recv_decider k p) {changed=true}
+        if dc_blocks(ev.kind) {break}
+        if ev.kind =? 3 and dc_named(ev) and not ev.branch and refilled.has(dl_key(ev.loc)) {
+            let key=dl_key(ev.loc)
+            let list=dc_ticking.get(key) ?? []
+            list.push(DcAt[p i at])
+            dc_ticking[key]=list
         }
-        if ev.kind =? 1 or ev.kind =? 2 or ev.kind =? 4 or ev.kind =? 5 or ev.kind =? 8 {break}
     }
-    changed
 }
-dc_peer_deciders=(@send_decider:dict<string int64> @recv_decider:dict<string int64>):>void=>$unsafe {
+dc_unknown_for=(key:string):>bool=>{
+    let qt=dc_loc_types.get(key) ?? 0
+    dc_unknown_attempt or (if qt not=? 0 {dc_unknown_attempt_types.has(qt)} else {dc_unknown_attempt_types.length >? 0})
+}
+let dc_filler_owner:dict<string int64>=[]
+let dc_receiver_counts:dict<string int64>=[]
+let dc_receiver_actor:dict<string int64>=[]
+let dc_unresolved_filler:bool=false
+let dc_unresolved_taker:bool=false
+# The tasks that send into and take from each queue.
+dc_users=():>void=>$unsafe {
+    dc_filler_owner.clear()
+    dc_receiver_counts.clear()
+    dc_receiver_actor.clear()
+    dc_unresolved_filler=false
+    dc_unresolved_taker=false
+    loop a in [0..dc_actors.length) {
+        let multi=dc_actors.ptr[a].multi
+        let seen_r:dict<string bool>=[]
+        loop e in dc_actors.ptr[a].events {
+            if e.kind =? 2 or e.kind =? 7 or e.kind =? 8 or e.kind =? 11 {
+                if not dc_named(e) {dc_unresolved_taker=true}
+                if e.loc.root not=? 0 {
+                    let k=dl_key(e.loc)
+                    if not seen_r.has(k) {
+                        seen_r[k]=true
+                        dc_receiver_counts[k]=(dc_receiver_counts.get(k) ?? 0) + (if multi {2} else {1})
+                        dc_receiver_actor[k]=a
+                    }
+                }
+            }
+            if e.kind not=? 1 and e.kind not=? 6 {continue}
+            if not dc_named(e) {
+                dc_unresolved_filler=true
+                continue
+            }
+            let k=dl_key(e.loc)
+            let prev=dc_filler_owner.get(k)
+            if multi or prev not=? none and prev not=? a {dc_filler_owner[k]=-2}
+            else {dc_filler_owner[k]=a}
+        }
+    }
+}
+# Task a is the queue's only taker, and nothing else takes from it without waiting.
+dc_alone=(key:string a:ChannelGraphWord):>bool=>{
+    not dc_unresolved_taker and not dc_unknown_for(key) and not dc_attempts.has(key) and (dc_receiver_counts.get(key) ?? 2) =? 1 and (dc_receiver_actor.get(key) ?? -1) =? a and not dc_actors[a].multi
+}
+# The queue holds a value when task a comes to its wait i, or a task sends it one.
+dc_supplied=(key:string a:ChannelGraphWord i:ChannelGraphWord):>bool=>$unsafe {
+    let evs=dc_actors.ptr[a].events
+    if evs.ptr[i].loops.length >? 0 or not dc_alone(key a) {return false}
+    if dc_local_buffered_before(a key i) >? 0 {return true}
+    let takes:ChannelGraphWord=0
+    loop e in evs {
+        if (e.kind =? 2 or e.kind =? 7 or e.kind =? 8 or e.kind =? 11) and dl_key(e.loc) =? key {takes+=1}
+    }
+    takes =? 1 and dc_filled(key a i)
+}
+# The send has room: the queue's only sender has not sent more than it holds.
+dc_fits=(key:string a:ChannelGraphWord i:ChannelGraphWord):>bool=>{
+    not dc_unresolved_filler and not dc_unknown_for(key) and (dc_filler_owner.get(key) ?? -2) =? a and dc_send_waits(a key i true) =? 0
+}
+# Something another task does ends the wait.
+dc_peer_ends=(key:string a:ChannelGraphWord i:ChannelGraphWord kind:ChannelGraphWord):>bool=>{
+    if dc_closed(key a i) {return true}
+    if kind =? 1 {return dc_drained(key a i)}
+    dc_ticked(key a i)
+}
+dc_solve=():>void=>$unsafe {
+    dc_users()
+    dc_index()
     let changed=true
-    loop changed {
+    let rounds:ChannelGraphWord=0
+    loop changed and rounds <? 256 {
         changed=false
-        loop p in [0..dc_actors.length) {
-            let evs=dc_actors.ptr[p].events
-            loop j in [0..evs.length) {
-                let ev=evs.ptr[j]
-                let exact=(ev.loc.root =? 1 or ev.loc.root =? 2) and ev.loc.exact and ev.loc.route.length =? 0
-                if exact and not ev.branch {
-                    let k=dl_key(ev.loc)
-                    if ev.kind =? 3 {
-                        if dc_mark_decider(@send_decider k p) {changed=true}
-                        if dc_mark_decider(@recv_decider k p) {changed=true}
-                    } else if (ev.kind =? 2 or ev.kind =? 8) and ev.loops.length >? 0 {
-                        if dc_mark_decider(@send_decider k p) {changed=true}
+        rounds+=1
+        loop a in [0..dc_actors.length) {
+            let evs=dc_actors.ptr[a].events
+            let open=false
+            loop i in [0..evs.length) {
+                let e=evs.ptr[i]
+                if not dc_blocks(e.kind) {continue}
+                if not dc_pass.ptr[a].ptr[i] and dc_named(e) and dc_wait_passes(a i) {
+                    dc_pass.ptr[a].ptr[i]=true
+                    changed=true
+                }
+                if not dc_past.ptr[a].ptr[i] {
+                    let past=dc_pass.ptr[a].ptr[i]
+                    if past and e.kind =? 8 {past=dc_closed(dl_key(e.loc) a i) or dc_local_closed_before(a dl_key(e.loc) i)}
+                    if past {
+                        dc_past.ptr[a].ptr[i]=true
+                        changed=true
                     }
                 }
-                if ev.kind =? 1 {
-                    if not exact {break}
-                    let k=dl_key(ev.loc)
-                    let qt=dc_loc_types.get(k) ?? 0
-                    let unk=dc_unknown_attempt or (if qt not=? 0 {dc_unknown_attempt_types.has(qt)} else {dc_unknown_attempt_types.length >? 0})
-                    let known_safe=dc_send_waits(p k j true) =? 0 and not dc_attempts.has(k) and not unk
-                    if not known_safe and not dc_has_peer(send_decider k p) {break}
-                } else if ev.kind =? 2 {
-                    if not exact {break}
-                    let k=dl_key(ev.loc)
-                    if not dc_has_peer(recv_decider k p) {break}
-                } else if ev.kind =? 8 {
-                    if not exact {break}
-                    let k=dl_key(ev.loc)
-                    if not dc_has_peer(recv_decider k p) {
-                        if ev.loops.length >? 0 and (dc_loop_flag(ev.loops.ptr[ChannelGraphWord(ev.loops.length) - 1]) & 8) not=? 0 {
-                            let lid=ev.loops.ptr[ChannelGraphWord(ev.loops.length) - 1]
-                            if dc_ticker_loop_decides(p j lid @recv_decider) {changed=true}
-                        }
-                        break
+                if not dc_past.ptr[a].ptr[i] and not open {
+                    open=true
+                    if dc_reach.ptr[a] not=? i {
+                        dc_reach.ptr[a]=i
+                        changed=true
                     }
-                } else if ev.kind =? 4 or ev.kind =? 5 {
-                    break
                 }
+            }
+            if not open and dc_reach.ptr[a] not=? evs.length {
+                dc_reach.ptr[a]=evs.length
+                changed=true
             }
         }
     }
+}
+dc_wait_passes=(a:ChannelGraphWord i:ChannelGraphWord):>bool=>$unsafe {
+    let evs=dc_actors.ptr[a].events
+    let e=evs.ptr[i]
+    let key=dl_key(e.loc)
+    if e.kind =? 1 {return dc_fits(key a i) or dc_peer_ends(key a i 1)}
+    if e.kind =? 2 {return dc_peer_ends(key a i 2) or dc_local_closed_before(a key i) or dc_supplied(key a i)}
+    if e.kind not=? 8 and e.kind not=? 11 {return false}
+    # (the waits of one `select` or `merged` are events together)
+    let first=i
+    loop first >? 0 and evs.ptr[first - 1].site =? e.site and dc_blocks(evs.ptr[first - 1].kind) {first-=1}
+    let all=true
+    let any=dc_select_ticker.has(e.site)
+    let j=first
+    loop j <? evs.length and evs.ptr[j].site =? e.site and dc_blocks(evs.ptr[j].kind) {
+        let w=evs.ptr[j]
+        if not dc_named(w) {return false}
+        let k=dl_key(w.loc)
+        let ends=dc_closed(k a j) or dc_local_closed_before(a k j) or w.kind =? 11 and dc_supplied(k a j)
+        # (a wait that may be turned off wakes nothing)
+        if ends and w.bits & 2 =? 0 {any=true}
+        if not dc_closed(k a j) and not dc_local_closed_before(a k j) {all=false}
+        j+=1
+    }
+    let kind=dc_select_kind.get(e.site) ?? 0
+    kind =? 2 and all or kind =? 1 and any
 }
 dc_mark_cert=(site:ChannelGraphWord ok:bool):>void=>{
     if ok {dc_certified[site]=true}
@@ -514,7 +769,11 @@ dc_local_closed_before=(a:ChannelGraphWord key:string upto:ChannelGraphWord):>bo
     let evs=dc_actors.ptr[a].events
     loop j in [0..upto) {
         let e=evs.ptr[j]
-        if e.kind =? 3 and not e.branch and dl_key(e.loc) =? key {return true}
+        if e.kind =? 3 and not e.branch and dl_key(e.loc) =? key {
+            let skipped=false
+            loop x in e.skips {if x not in? evs.ptr[upto].skips {skipped=true}}
+            if not skipped {return true}
+        }
     }
     false
 }
@@ -526,6 +785,10 @@ dc_local_buffered_before=(a:ChannelGraphWord key:string upto:ChannelGraphWord):>
         if dl_key(e.loc) not=? key {continue}
         if e.kind =? 1 and not e.branch {
             let m=ChannelGraphWord(dc_mult(e.loops []))
+            let skipped=false
+            loop x in e.skips {if x not in? evs.ptr[upto].skips {skipped=true}}
+            if skipped {continue}
+            if m >? 1 and dc_cut(e evs.ptr[upto] true) {m=1}
             if m >? 0 {sure+=m}
         } else if e.kind =? 2 or e.kind =? 7 or e.kind =? 8 or e.kind =? 11 or e.kind >=? 9 {
             let m=ChannelGraphWord(dc_mult(e.loops []))
@@ -534,73 +797,13 @@ dc_local_buffered_before=(a:ChannelGraphWord key:string upto:ChannelGraphWord):>
     }
     sure
 }
-dc_has_uncond_peer_fill=(a:ChannelGraphWord key:string send_decider:dict<string int64> recv_decider:dict<string int64>):>bool=>$unsafe {
-    loop p in [0..dc_actors.length) {
-        if p =? a {continue}
-        let evs=dc_actors.ptr[p].events
-        loop j in [0..evs.length) {
-            let ev=evs.ptr[j]
-            let exact=(ev.loc.root =? 1 or ev.loc.root =? 2) and ev.loc.exact and ev.loc.route.length =? 0
-            if ev.kind =? 1 and exact and not ev.branch and dl_key(ev.loc) =? key {return true}
-            if ev.kind =? 1 {
-                if not exact {break}
-                let k=dl_key(ev.loc)
-                if dc_send_waits(p k j true) not=? 0 and not dc_has_peer(send_decider k p) {break}
-            } else if ev.kind =? 2 or ev.kind =? 8 {
-                if not exact {break}
-                if not dc_has_peer(recv_decider dl_key(ev.loc) p) {break}
-            } else if ev.kind =? 4 or ev.kind =? 5 or ev.kind =? 11 {
-                break
-            }
-        }
-    }
-    false
-}
 dc_analyze=():>void=>$unsafe {
     dc_collect()
     dc_edges_build()
     dc_cycles()
-    let send_decider:dict<string int64>=[]
-    let recv_decider:dict<string int64>=[]
-    dc_peer_deciders(@send_decider @recv_decider)
-    let filler_owner:dict<string int64>=[]
-    let receiver_counts:dict<string int64>=[]
-    let receiver_actor:dict<string int64>=[]
-    let unresolved_filler=false
-    loop a in [0..dc_actors.length) {
-        let multi=dc_actors[a].multi
-        let seen_r:dict<string bool>=[]
-        loop e in dc_actors[a].events {
-            if e.kind =? 2 or e.kind =? 7 or e.kind =? 8 or e.kind =? 11 {
-                if e.loc.root not=? 0 {
-                    let k=dl_key(e.loc)
-                    if not seen_r.has(k) {
-                        seen_r[k]=true
-                        receiver_counts[k]=(receiver_counts.get(k) ?? 0) + (if multi {2} else {1})
-                        receiver_actor[k]=a
-                    }
-                }
-            }
-            if e.kind not=? 1 and e.kind not=? 6 {continue}
-            let exact_f=(e.loc.root =? 1 or e.loc.root =? 2) and e.loc.exact and e.loc.route.length =? 0
-            if not exact_f {
-                unresolved_filler=true
-                continue
-            }
-            let k=dl_key(e.loc)
-            if multi {filler_owner[k]=-2}
-            else {dc_mark_decider(@filler_owner k a);}
-        }
-    }
+    dc_solve()
     loop a in [0..dc_actors.length) {
         let actor=dc_actors[a]
-        let recv_per_key:dict<string int64>=[]
-        loop ev in actor.events {
-            if ev.kind =? 2 and ev.loc.root not=? 0 {
-                let k=dl_key(ev.loc)
-                recv_per_key[k]=(recv_per_key.get(k) ?? 0) + 1
-            }
-        }
         let seen_sel:dict<int64 bool>=[]
         loop i in [0..actor.events.length) {
             let e=actor.events[i]
@@ -608,48 +811,7 @@ dc_analyze=():>void=>$unsafe {
                 let pos=e.site
                 if seen_sel.has(pos) {continue}
                 seen_sel[pos]=true
-                let kind=dc_select_kind.get(pos) ?? 0
-                let ok=dc_complete and not dc_warned.has(pos) and not dc_select_bad.has(pos)
-                if ok and kind =? 2 {
-                    # merged: every source channel must be unconditionally closed.
-                    let all_closed=true
-                    let count:ChannelGraphWord=0
-                    loop j in [i..actor.events.length) {
-                        let se=actor.events[j]
-                        if se.site not=? pos or (se.kind not=? 8 and se.kind not=? 11) {continue}
-                        count+=1
-                        let sexact=(se.loc.root =? 1 or se.loc.root =? 2) and se.loc.exact and se.loc.route.length =? 0
-                        let sk=dl_key(se.loc)
-                        if not sexact or (not dc_has_peer(recv_decider sk a) and not dc_local_closed_before(a sk i)) {
-                            all_closed=false
-                            break
-                        }
-                    }
-                    ok=count >? 0 and all_closed
-                } else if ok and kind =? 1 {
-                    # select: at least one wait is guaranteed ready/terminating (ticker or decided channel).
-                    let any_decided=dc_select_ticker.has(pos)
-                    loop j in [i..actor.events.length) {
-                        let se=actor.events[j]
-                        if se.site not=? pos or (se.kind not=? 8 and se.kind not=? 11) {continue}
-                        let sexact=(se.loc.root =? 1 or se.loc.root =? 2) and se.loc.exact and se.loc.route.length =? 0
-                        if not sexact {
-                            ok=false
-                            break
-                        }
-                        let sk=dl_key(se.loc)
-                        let sqt=dc_loc_types.get(sk) ?? 0
-                        let sunk=dc_unknown_attempt or (if sqt not=? 0 {dc_unknown_attempt_types.has(sqt)} else {dc_unknown_attempt_types.length >? 0})
-                        if dc_has_peer(recv_decider sk a) or dc_local_closed_before(a sk i) {
-                            any_decided=true
-                        } else if se.kind =? 11 and not sunk and not dc_attempts.has(sk) and (receiver_counts.get(sk) ?? 2) =? 1 and (dc_local_buffered_before(a sk i) >? 0 or dc_has_uncond_peer_fill(a sk send_decider recv_decider)) {
-                            any_decided=true
-                        }
-                    }
-                    ok=ok and any_decided
-                } else {
-                    ok=false
-                }
+                let ok=dc_complete and not dc_warned.has(pos) and not dc_select_bad.has(pos) and dc_pass[a][i]
                 dc_mark_cert(pos ok)
                 continue
             }
@@ -659,26 +821,13 @@ dc_analyze=():>void=>$unsafe {
                 dl_undecided(e.site "queue wait with an unresolved queue identity: the compiler cannot follow its peer; it may wait forever")
             }
             let key=dl_key(e.loc)
-            let qt=dc_loc_types.get(key) ?? 0
-            let unknown_hit=dc_unknown_attempt or (if qt not=? 0 {dc_unknown_attempt_types.has(qt)} else {dc_unknown_attempt_types.length >? 0})
-            let peer_decided=exact and (if e.kind =? 1 {dc_has_peer(send_decider key a)} else {dc_has_peer(recv_decider key a)})
-            let fits_cap=exact and e.kind =? 1 and dc_complete and not unresolved_filler and not unknown_hit and (filler_owner.get(key) ?? -2) =? a and dc_send_waits(a key i true) =? 0
+            let unknown_hit=dc_unknown_for(key)
+            let peer_decided=exact and dc_peer_ends(key a i e.kind)
+            let fits_cap=exact and e.kind =? 1 and dc_complete and dc_fits(key a i)
             if not peer_decided and not fits_cap and (unknown_hit or dc_attempts.has(key)) and dl_report_warn(e.site) {
                 dl_undecided(e.site "queue wait on {dl_name(e.loc)} after non-waiting attempts: the compiler cannot prove the queue's occupancy or that an attempt succeeds; it may wait forever")
             }
-            let ok=false
-            if dc_complete and exact and not dc_warned.has(e.site) {
-                if e.kind =? 1 {
-                    ok=peer_decided or (fits_cap and not dc_attempts.has(key))
-                } else {
-                    let single_r=(receiver_counts.get(key) ?? 2) =? 1 and (receiver_actor.get(key) ?? -1) =? a and not actor.multi
-                    let clean_occ=not unknown_hit and not dc_attempts.has(key)
-                    let local_closed=dc_local_closed_before(a key i)
-                    let local_filled=clean_occ and single_r and e.loops.length =? 0 and dc_local_buffered_before(a key i) >? 0
-                    let peer_filled=clean_occ and single_r and e.loops.length =? 0 and (recv_per_key.get(key) ?? 2) =? 1 and dc_has_uncond_peer_fill(a key send_decider recv_decider)
-                    ok=peer_decided or local_closed or local_filled or peer_filled
-                }
-            }
+            let ok=dc_complete and exact and not dc_warned.has(e.site) and dc_pass[a][i]
             dc_mark_cert(e.site ok)
         }
     }

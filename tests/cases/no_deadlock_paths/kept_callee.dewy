@@ -1,0 +1,19 @@
+# modes: native native-release
+# A failure in the callee leaves the task, which cancels the wait.
+$no_deadlocks
+let flag=atomic(1)
+yes=():>bool=>flag.load =? 1
+fill=(c:Channel<int64>):>void|Unsent<int64>=>{
+  loop i in [0..5) {c.send(i) or_throw}
+}
+main=()=>{
+  let c=channel<int64>(1)
+  concurrent {
+    spawn {
+      fill(c) or_throw
+      c.close()
+    }
+    loop v in c or_throw {printl"{v}"}
+  }
+  printl"done {yes()}"
+}

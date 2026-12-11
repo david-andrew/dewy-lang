@@ -1,0 +1,26 @@
+# modes: native
+# A ticker's loop that offers a value under a condition may never offer it.
+$no_deadlocks
+let flag=atomic(1)
+yes=():>bool=>flag.load =? 1
+main=()=>{
+  let c=channel<int64>(1)
+  let d=channel<int64>(1)
+  concurrent {
+    spawn {
+      let tick=ticker(1ms)
+      loop true {
+        match select(@d.receive @tick.next) {
+          _:Closed<int64> => break
+          _:Canceled => break
+          _:int64 => break
+          _:Tick => {if not yes() {c.try_send(1);}}
+        }
+      }
+      c.close()
+    }
+    printl"{c.receive}"
+    d.close()
+  }
+  printl"done"
+}

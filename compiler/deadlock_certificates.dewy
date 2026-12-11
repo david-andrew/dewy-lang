@@ -8,7 +8,7 @@ from p"deadlock.jo" import (DlHeld DlLoc NdSum ND_LOCK ND_WAIT ND_ASK ND_BAD nd_
 from p"deadlock_locations.dewy" import (dl_name dl_resolve dl_receiver)
 from p"deadlock_summaries.dewy" import dl_drop
 from p"deadlock_walk.dewy" import (dl_param_of dl_fn_arg dl_lock_call)
-from p"deadlock_waits.dewy" import (dl_atomic_reads dl_atomic_written)
+from p"deadlock_waits.dewy" import (dl_atomic_name dl_atomic_written)
 from p"ast.jo" import (nodes kids kids2 kid nkids has_flag NF_EXTERN)
 from p"check.jo" import (fns locals LF_ASSIGNED LF_CAPTURE decl_infos)
 from p"checker_decl_slots.dewy" import (decl_info)
@@ -208,6 +208,15 @@ nd_walk=(n:CertificateWord @held:array<DlHeld>):>void=>$unsafe {
     if n =? 0 {return}
     let k=nodes.ptr[n].kind
     if k =? 'lambda' or k =? 'fnref' {return}
+    if k =? 'lazy_' and nodes.ptr[n].sym >? 0 {
+        # (a generator's body runs wherever it is read, with whatever is held there)
+        let s=nd_summary(CertificateWord(nodes.ptr[n].sym))
+        if s.flags & (ND_LOCK | ND_WAIT | ND_BAD) not=? 0 {
+            let what=if s.wait.length >? 0 {s.wait} else if s.bad.length >? 0 {s.bad} else {"takes a lock"}
+            nd_bad(nodes.ptr[n].pos "generator waits each time a value is taken from it: it {what}" "its reader may hold a lock or be what it waits for; take the values in a function instead")
+        }
+        return
+    }
     if k =? 'partial' and nd_reserve(n) {
         nd_bad(nodes.ptr[n].pos "reserves a slot in the channel {dl_name(dl_resolve(kid(n 0) nd_fn()))}" "a permit may be dropped unsent, so a reservation has no certificate; structured joins certify the join only when the tasks' own waits are certified; raw channel waits have no certificate, even inside `concurrent`; use nonblocking `try_send`/`try_receive`, or opt this scope out with `$no_deadlocks = false`")
         return
@@ -277,15 +286,80 @@ nd_walk=(n:CertificateWord @held:array<DlHeld>):>void=>$unsafe {
     }
     if mask & 32 not=? 0 {loop c in kids2(n) {nd_walk(c @held)}}
 }
+# A loop that only another task's doing ends: its condition, or every way out of it, waits for an
+# atomic to change.
 nd_poll=(lp:CertificateWord):>void=>$unsafe {
-    let polled:array<DlLoc>=[]
-    dl_atomic_reads(CertificateWord(nodes.ptr[lp].a) nd_fn() @polled)
-    loop p in polled {
-        if dl_atomic_written(CertificateWord(nodes.ptr[lp].b) nd_fn() p) {continue}
-        nd_wait(nodes.ptr[lp].pos "polls {dl_name(p)}")
-        nd_bad(nodes.ptr[lp].pos "loop waits for another task to set {dl_name(p)}, by polling it" "an atomic set elsewhere is an event no certificate covers; wait for a join instead")
-        return
+    let what=nd_polled(CertificateWord(nodes.ptr[lp].a) lp 0)
+    let cond=CertificateWord(nodes.ptr[lp].a)
+    if what.length =? 0 and nodes.ptr[cond].kind =? 'bool_lit' {
+        let ways:array<string>=[]
+        let free=false
+        nd_exits(CertificateWord(nodes.ptr[lp].b) lp "" true @ways @free)
+        if not free and ways.length >? 0 {what=ways.ptr[0]}
     }
+    if what.length =? 0 {return}
+    nd_wait(nodes.ptr[lp].pos "polls {what}")
+    nd_bad(nodes.ptr[lp].pos "loop waits for another task to set {what}, by polling it" "an atomic set elsewhere is an event no certificate covers; wait for a join instead")
+}
+# What the expression n polls, in loop lp: an atomic it reads that lp's body does not set (through
+# the locals the body declares and the functions called), or one it keeps trying to swap. Else "".
+nd_polled=(n:CertificateWord lp:CertificateWord depth:CertificateWord):>string=>$unsafe {
+    if n =? 0 or depth >? 4 {return ""}
+    let k=nodes.ptr[n].kind
+    if k =? 'lambda' or k =? 'fnref' {return ""}
+    if k =? 'call' and nodes.ptr[n].aux =? 0 and nodes.ptr[n].sym >? 0 {
+        if dl_atomic_name(n ["load" "get"]) {
+            let p=dl_resolve(kid(n 0) nd_fn())
+            if p.root =? 0 or depth >? 0 and p.root not=? 1 {return ""}
+            return if dl_atomic_written(CertificateWord(nodes.ptr[lp].b) nd_fn() p) {""} else {dl_name(p)}
+        }
+        # (a swap from a value the loop reads goes on as soon as no other task's comes between)
+        if dl_atomic_name(n ["compare_swap"]) and nkids(n) >? 1 {
+            let p=dl_resolve(kid(n 0) nd_fn())
+            if p.root =? 0 or nodes.ptr[kid(n 1)].kind =? 'ident' {return ""}
+            return dl_name(p)
+        }
+        let g=CertificateWord(nodes.ptr[n].sym)
+        if not pos_in_lib(nodes.ptr[n].pos) and fns.ptr[g].body not=? 0 and not pos_in_lib(nodes.ptr[CertificateWord(fns.ptr[g].body)].pos) {
+            let inner=nd_polled(CertificateWord(fns.ptr[g].body) lp depth + 1)
+            if inner.length >? 0 {return inner}
+        }
+    }
+    if k =? 'ident' and nodes.ptr[n].aux =? int32(1) and nodes.ptr[n].sym >? 0 {
+        let d=CertificateWord(dl_inits.get(CertificateWord(nodes.ptr[n].sym)) ?? 0)
+        if d not=? 0 and nodes.ptr[d].pos >? nodes.ptr[lp].pos and CertificateWord(locals.ptr[CertificateWord(nodes.ptr[n].sym)].flags) & LF_ASSIGNED =? 0 {return nd_polled(CertificateWord(nodes.ptr[d].b) lp depth + 1)}
+        return ""
+    }
+    loop c in [CertificateWord(nodes.ptr[n].a) CertificateWord(nodes.ptr[n].b) CertificateWord(nodes.ptr[n].c)] {
+        let inner=nd_polled(c lp depth)
+        if inner.length >? 0 {return inner}
+    }
+    loop c in kids(n) {
+        let inner=nd_polled(c lp depth)
+        if inner.length >? 0 {return inner}
+    }
+    ""
+}
+# The ways out of loop lp in its body: what each one's nearest condition polls (ways), or free.
+nd_exits=(n:CertificateWord lp:CertificateWord polled:string inner:bool @ways:array<string> @free:bool):>void=>$unsafe {
+    if n =? 0 or free {return}
+    let k=nodes.ptr[n].kind
+    if k =? 'lambda' or k =? 'fnref' {return}
+    if k =? 'return_' or k =? 'propagate' or k =? 'break_' and (inner or node_sval(nodes.ptr[n].op_ext) not=? 0) {
+        if polled.length >? 0 {ways.push(polled)}
+        else {
+            free=true
+            return
+        }
+    }
+    let here=polled
+    if k =? 'if_' or k =? 'match_' {
+        let cond=nd_polled(CertificateWord(nodes.ptr[n].a) lp 0)
+        if cond.length >? 0 {here=cond}
+    }
+    let mine=inner and k not=? 'while_' and k not=? 'for_'
+    loop c in [CertificateWord(nodes.ptr[n].a) CertificateWord(nodes.ptr[n].b) CertificateWord(nodes.ptr[n].c)] {nd_exits(c lp here mine @ways @free)}
+    loop c in kids(n) {nd_exits(c lp here mine @ways @free)}
 }
 nd_syscall=(n:CertificateWord):>void=>$unsafe {
     let op:CertificateWord=if nkids(n) >? 0 {kid(n 0)} else {0}
