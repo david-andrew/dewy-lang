@@ -15,6 +15,7 @@ from p"types.jo" import (T_MATH_INT fields is_int structs tkind types)
 from p"facts_record_invs.dewy" import (fact_rec_invs fri_field_index)
 from p"facts_maps.dewy" import fact_map_call
 from p"facts_library.dewy" import fact_nonempty_call
+from p"nd_contract_query.dewy" import (fact_nd_classify_file nd_query_call)
 from p"facts_pools.dewy" import fact_pool_call
 from p"facts_numeric.dewy" import (fact_quantity_number fact_rational_constructor fact_rational_divmod)
 from p"numeric_library_types.dewy" import bundled_bigint_type
@@ -106,8 +107,33 @@ proof_narrowed_unwrap=(e:ProofCheckWord):>bool=>$unsafe {
     }
     proof_narrowed.has(e)
 }
+# A library call inside a copied N-D function (`*` calls its blocked kernel) is copied for the
+# same site: the contract it checks is the one the copy's call site proved. O(1) per call.
+proof_nested_target=(node:ProofCheckWord target:ProofCheckWord):>int64=>$unsafe {
+    let site=proof_helper_sites.get(ir.fn_index)
+    if site =? none or site[1] not=? "shape contract" or nodes.ptr[node].kind not=? 'call' or nodes.ptr[node].sym <=? 0 {return target}
+    let d=ProofCheckWord(fns.ptr[ProofCheckWord(nodes.ptr[node].sym)].decl)
+    if d =? 0 or not pos_in_lib(nodes.ptr[d].pos) {return target}
+    let cls=fact_nd_classify_file(ProofCheckWord(pos_file(nodes.ptr[d].pos)))
+    if cls not=? uint8(6) and cls not=? uint8(7) {return target}
+    let key:[int64 int64]=[site[0] target]
+    let previous=proof_helpers.get(key)
+    if previous not=? none {return previous}
+    let copy=lfuncs[target]
+    let id=lfuncs.length
+    lfuncs.push(copy)
+    proof_helpers[key]=id
+    proof_helper_sites[id]=site
+    id
+}
+# The calls whose N-D shape contract the static fact checks proved: stacked and comprehension
+# rows, reshape, a matrix product, and a function's declared result shape (`__shape_*`).
+proof_nd_contract=(node:ProofCheckWord):>bool=>$unsafe {
+    let k=nd_query_call(node)
+    k =? 116 or k =? 117 or k =? 127 or k =? 106 or k =? 130 or k =? 131 or k =? 102 or k =? 103 or k =? 104
+}
 proof_call_target=(node:ProofCheckWord target:ProofCheckWord):>int64=>$unsafe {
-    if not proof_static(node) {return target}
+    if not proof_static(node) {return proof_nested_target(node target)}
     let kind=""
     let map=fact_map_call(node)
     let pool=fact_pool_call(node)
@@ -118,6 +144,7 @@ proof_call_target=(node:ProofCheckWord target:ProofCheckWord):>int64=>$unsafe {
     else if pool =? 2 or pool =? 3 or pool =? 4 or pool =? 6 {kind="pool handle"}
     # (`min`, `max`, `mean`, a heap's `peek` and `pop`, a set's `pop`: the library panics when empty)
     else if fact_nonempty_call(node) {kind="non-empty collection"}
+    else if proof_nd_contract(node) {kind="shape contract"}
     else {
         let f=ProofCheckWord(nodes.ptr[node].sym)
         let d=ProofCheckWord(fns.ptr[f].decl)
