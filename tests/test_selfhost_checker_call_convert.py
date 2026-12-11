@@ -65,8 +65,6 @@ JO['types.jo'] += r'''
 use 'type_constructors.dewy'
 structs: StructInfo[]
 fields: Field[]
-T_INT = 0
-T_MATH_INT = 0
 T_U64 = 0
 T_FLOAT = 0
 is_int = (t: int) -> bool: tkind(t) == .int_

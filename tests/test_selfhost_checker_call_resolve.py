@@ -28,7 +28,8 @@ use 'checker_types.dewy'
 types: TypeInfo[] = [TypeInfo()]
 T_VOID = 0
 T_BOOL = 0
-T_MATH_INT = 4
+T_INT = 0
+T_MATH_INT = 0
 T_STR = 0
 T_NEVER = 0
 prune = (t: int) -> int: int(tu_prune(t))
@@ -242,9 +243,8 @@ xe_args_put=(@xs:array<int64>):>void=>{xs=[]}
 ctx_dependent=(a:int64):>bool=>cr_context(a)
 check_mutable_arguments=(xs:array<int64> mask:int64 pos:int64):>void=>cr_mutable(xs mask pos)
 save_call_order=(n:int64 xs:array<int64> fin:array<int64>):>void=>cr_order(n xs fin)
-collect_named=(name:int64 mod:int64 @out:array<int64>):>void=>{}
 ''',
-        'jo': "use 'services.jo'\nctx_dependent = (a: int) -> bool: cr_context(a)\ncheck_mutable_arguments = (xs: int[], mask: int, pos: int): cr_mutable(xs, mask, pos)\nsave_call_order = (n: int, xs: int[], fin: int[]): cr_order(n, xs, fin)\ncollect_named = (name: int, mod: int, out: mut int[]): pass\n",
+        'jo': "use 'services.jo'\nctx_dependent = (a: int) -> bool: cr_context(a)\ncheck_mutable_arguments = (xs: int[], mask: int, pos: int): cr_mutable(xs, mask, pos)\nsave_call_order = (n: int, xs: int[], fin: int[]): cr_order(n, xs, fin)\n",
     },
     'checker_signature': {
         'dewy': 'from p"checker_state.dewy" import FnSig\nfrom p"services.jo" import (cr_signature cr_signature_ensure)\nfn_sig=(d:int64):>FnSig=>cr_signature(d)\nfn_sig_ensure=(d:int64):>int64=>cr_signature_ensure(d)\n',
@@ -359,8 +359,12 @@ JO_RESOLVE['util.jo'] += 'name_of = (n: int) -> str: ""\nnames: str[] = [""]\nin
 JO_RESOLVE['numeric_library_types.dewy'] = 'is_nd=(t:int64):>bool=>false\nis_packed_nd=(t:int64):>bool=>false\npacked_nd_pack=(t:int64):>int64=>0\n'
 JO_RESOLVE['unit_ops.dewy'] = 'from p"driver.jo" import quantity\nresolve_quantity_type=(n:int64):>int64=>quantity(n)\nquantity_gpu_upload_spec=(et0:int64 pos:int64):>array<int64>=>[0 0]\n'
 DOUBLES_RESOLVE = {**DOUBLES, 'checker_call_queries': {
-    'dewy': DOUBLES['checker_call_queries']['dewy'] + 'collect_module=(m:int64 name:int64 @out:array<int64>):>void=>{}\n',
-    'jo': DOUBLES['checker_call_queries']['jo'] + 'collect_module = (m: int, name: int, out: mut int[]): pass\n',
+    'dewy': DOUBLES['checker_call_queries']['dewy'] + (
+        'collect_module=(m:int64 name:int64 @out:array<int64>):>void=>{}\n'
+        'collect_named=(name:int64 mod:int64 @out:array<int64>):>void=>{}\n'),
+    'jo': DOUBLES['checker_call_queries']['jo'] + (
+        'collect_module = (m: int, name: int, out: mut int[]): pass\n'
+        'collect_named = (name: int, mod: int, out: mut int[]): pass\n'),
 }}
 
 
