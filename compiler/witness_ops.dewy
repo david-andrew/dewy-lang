@@ -1109,15 +1109,16 @@ wit_field_divisor_help=(operand:WitWord):>void=>$unsafe {
     if d =? 0 or pos_in_lib(nodes.ptr[d].pos) {return}
     err_notes.push([(-1) "help: or give the field a contract where `{dt(record)}` declares it, `{name_of(WitWord(nodes.ptr[e].name))}:{dt(prune(ntype(e)))}<(>? 0)>`: every write to it is checked, so each read is a nonzero divisor"])
 }
-# (`let n = 0`, `n += 1` in a loop, then `n` given as an int64: the counter-progress
-# assumption covers 64-bit counters, not an `int` converted afterwards. O(1))
+# A loop's exact accumulator may need a fixed-width declaration or an exact
+# destination, depending on whether its total is bounded. O(1).
 wit_counter_help=(n:WitWord b:FactBound):>void=>$unsafe {
     if b.reason not=? 'loop_' or n <=? 0 or nodes.ptr[n].a =? 0 or not is_int(ntype(n)) or types.ptr[prune(ntype(n))].bits not=? 64 {return}
     let v=WitWord(nodes.ptr[n].a)
     loop nodes.ptr[v].kind =? 'narrow' {v=WitWord(nodes.ptr[v].a)}
     if nodes.ptr[v].kind not=? 'ident' or nodes.ptr[v].aux not=? int32(1) or prune(ntype(v)) not=? T_MATH_INT or not dewy_at(nodes.ptr[n].pos) {return}
     let name=name_of(WitWord(nodes.ptr[v].name))
-    err_notes.push([(-1) "help: or declare `{name}` a 64-bit counter where it is made (`let {name}:{dt(ntype(n))} = 0`): the counter-progress assumption covers 64-bit counters, not an `int` converted afterwards"])
+    let width=dt(ntype(n))
+    err_notes.push([(-1) "help: a bounded counter can declare its width where it is made (`let {name}:{width} = 0`). For totals that can fall outside `{width}`, keep the destination an `int` (write `:>int` for a function result)"])
 }
 # (`loop i in [0..n)` with `n` a C length declared `uint64`, then `p[i]`: a uint64 may exceed
 # int64, and the C declaration is where the length's real range is stated. O(1))
