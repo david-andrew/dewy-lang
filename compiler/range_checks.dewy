@@ -2,6 +2,7 @@ $runtime_checks
 from p"string_membership.dewy" import (binary_membership)
 from p"member_receivers.dewy" import (is_dewy_range_type is_interval_type)
 from p"checker_import_discovery.dewy" import (ensure_bundled_import)
+from p"checker_call_queries.dewy" import (ctx_dependent)
 
 from p"ast.jo" import (NF_CHECKED NF_EXCL_FIRST NF_INCLUSIVE NF_SQUOTE NF_STEP NF_U64 add_flag has_flag kids mk nkids kid nodes set_list)
 from p"checker_expr.dewy" import (check_expr)
@@ -90,7 +91,10 @@ dewy_range_integer=(n:RangeWord args:array<int64> expected:RangeWord):>int64=>$u
     loop i in [RangeWord(0)..RangeWord(3)) {
         if i =? 1 and not stepped {continue}
         let value=args[i]
-        if nodes.ptr[value].kind =? 'int_lit' or nodes.ptr[value].kind =? 'namedarg' {continue}
+        let k=nodes.ptr[value].kind
+        # A generic call with no settled result takes the constructor's
+        # eventual endpoint type, like a literal.
+        if k =? 'int_lit' or k =? 'namedarg' or k =? 'call' and ctx_dependent(value) {continue}
         let t=check_expr(value 0)
         let v=last_checked
         checked[i]=v
@@ -107,7 +111,7 @@ dewy_range_integer=(n:RangeWord args:array<int64> expected:RangeWord):>int64=>$u
 # lib/ranges.dewy rather than the IntRange of `__dewy_range`. -1 for integers, whose range this leaves.
 dewy_range_ordered=(n:RangeWord args:array<int64> expected:RangeWord):>int64=>$unsafe {
     let a=args[0]
-    if nodes.ptr[a].kind =? 'int_lit' {return dewy_range_integer(n args expected)}
+    if nodes.ptr[a].kind =? 'int_lit' or nodes.ptr[a].kind =? 'call' and ctx_dependent(a) {return dewy_range_integer(n args expected)}
     if nodes.ptr[a].kind =? 'namedarg' {return -1}
     let t=prune(check_expr(a 0))
     add_flag(a NF_CHECKED)

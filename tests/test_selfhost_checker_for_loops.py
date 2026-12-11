@@ -153,6 +153,10 @@ main = ():
 
 # The Jo services checker_for_loops calls, routed to the driver.
 FOR_JO = {
+    'isolation.jo': {
+        'node_store.dewy': "use 'node_store.dewy'",
+        'isolation_children': 'isolation_children = (k: NK) -> int: 0',
+    },
     'check.jo': {
         'for_rewrite': 'for_rewrite = (s: int) -> bool: fl_rewrite_host(s)',
         'new_local': 'new_local = (name: int, t: int, pos: int) -> int: fl_binding_host(name, t, pos)',

@@ -1,5 +1,5 @@
 """Other obligation reports reach the editor whole: headline, witness and repairs."""
-from tests.test_core_editor_features import Client, compiler_path, position
+from tests.test_core_editor_features import Client, compiler_path
 from tests.test_core_editor_diagnostic_help import messages
 import pytest
 
@@ -53,12 +53,19 @@ def test_conversion_report_reaches_the_editor(client, tmp_path):
 
 
 def test_exact_integer_destination_help_reaches_hover(client, tmp_path):
-    _, lines = lines_of(client, tmp_path, TOTAL)
-    assert any('use `int` for the destination' in line for line in lines), lines
     path = tmp_path / 'main.dewy'
+    path.write_text(TOTAL)
+    diagnostics = client.set_text(path.as_uri(), TOTAL, 1)
+    if not diagnostics:
+        while True:
+            message = client.receive()
+            if message.get('method') == 'textDocument/publishDiagnostics':
+                diagnostics = message['params']['diagnostics']
+                break
+    exact = next(d for d in diagnostics if 'use `int` for the destination' in d['message'])
     hover = client.request('textDocument/hover', {
         'textDocument': {'uri': path.as_uri()},
-        'position': position(TOTAL, 'int64(sum)', len('int64(')),
+        'position': exact['range']['start'],
     })
     assert hover is not None
     assert 'use `int` for the destination' in hover['contents']['value'], hover

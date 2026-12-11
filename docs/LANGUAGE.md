@@ -5988,6 +5988,8 @@ building an intermediate array. A written `int` bound makes an integer range
 yield `int` values, in either endpoint order. For example, `[items.length..n)`
 works for an `n:int` outside `int64`, including when the range is empty.
 An integer literal takes the type it ordinarily takes from the other values.
+An inferred array of counter values can take its `int64` element type from a
+later consumer when the bounds are proven to fit.
 Comprehensions and membership use the same exact integers. Slices still require
 proof that their selected positions are within the sequence's bounds.
 
