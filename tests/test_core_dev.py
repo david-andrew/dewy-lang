@@ -190,8 +190,8 @@ def test_core_driver_rejects_source_edit_during_build(checkout, monkeypatch):
 
 
 def stub_stages(monkeypatch):
-    """Record the golden-case and ladder stages instead of running them."""
-    from tools import cases, ladder, merge_leaf_fixtures
+    """Record the golden-case, ladder and newcomer-draft stages instead of running them."""
+    from tools import cases, ladder, merge_leaf_fixtures, newcomer
     calls = []
     monkeypatch.setattr(merge_leaf_fixtures, 'configure', lambda root: None)
     # The stages are mocked: never acquire a real shared full-gate slot.
@@ -202,6 +202,8 @@ def stub_stages(monkeypatch):
         ('cases', len(chosen), options['workers'])) or 0)
     monkeypatch.setattr(ladder, 'run', lambda binary, **options: calls.append(
         ('ladder', options['keyword'], options['workers'])) or 0)
+    monkeypatch.setattr(newcomer, 'run', lambda binary, **options: calls.append(
+        ('newcomer', '', options['workers'])) or 0)
     return calls
 
 
@@ -285,7 +287,8 @@ def test_core_driver_worker_selection(monkeypatch, tmp_path, arguments, cpus, av
     stages = stub_stages(monkeypatch)
     assert core.main(['test', *arguments]) == 0
     assert stages[0][2] == (int(expected_workers) or 1 if '-n' in arguments else min(4, cpus))
-    assert [stage[0] for stage in stages] == ['cases', 'ladder']  # -k json matches 16_json_roundtrip
+    # -k json matches 16_json_roundtrip; the newcomer drafts run in the full suite only (no -k)
+    assert [stage[0] for stage in stages] == ['cases', 'ladder', *(['newcomer'] if '-k' not in arguments else [])]
     command = received['command']
     if expected_workers is None:
         assert 'xdist.plugin' not in command
