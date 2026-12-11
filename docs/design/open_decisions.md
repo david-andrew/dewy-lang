@@ -254,6 +254,7 @@ Should these changes be accepted together?
 
 - **Rec:** accept all. Each is **reversible** before release.
 - **You give up:** what the "Against" column names: in each, a documented rule changes to the one in the row.
+- **Evidence (2026-12-11):** a concurrency review found that a receive loop in a canceled task can spin forever, taking `Canceled` again on every pass. The `jobs.receive ?? continue` row, and Q5, would each close part of it.
 
 #### Q9 (a). A lazy body must pass on a cancellation (from the generators design)
 
