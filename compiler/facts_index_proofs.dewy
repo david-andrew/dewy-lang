@@ -128,18 +128,22 @@ open_range_cond_bits=(c0:IndexWord keep0:bool l:IndexWord t:IndexWord):>IndexWor
     if is_l_a =? is_l_b {return 0}
     let other=if is_l_a {rb} else {la}
     let st=prune(ntype(other))
+    # (a strict bound also ends the loop before its counter can pass the type's end, bit 4
+    # above and bit 8 below: `i <=? 127` of an int8 does not, and reaching the end is then
+    # how the range finishes)
     if is_l_a {
-        if (op =? 'lt' or op =? 'le') and open_range_fits_hi(st t) {return 1}
-        if (op =? 'gt' or op =? 'ge') and open_range_fits_lo(st t) {return 2}
+        if (op =? 'lt' or op =? 'le') and open_range_fits_hi(st t) {return if op =? 'lt' {5} else {1}}
+        if (op =? 'gt' or op =? 'ge') and open_range_fits_lo(st t) {return if op =? 'gt' {10} else {2}}
     }
     else {
-        if (op =? 'gt' or op =? 'ge') and open_range_fits_hi(st t) {return 1}
-        if (op =? 'lt' or op =? 'le') and open_range_fits_lo(st t) {return 2}
+        if (op =? 'gt' or op =? 'ge') and open_range_fits_hi(st t) {return if op =? 'gt' {5} else {1}}
+        if (op =? 'lt' or op =? 'le') and open_range_fits_lo(st t) {return if op =? 'lt' {10} else {2}}
     }
     0
 }
 # Whether an open fixed-width range loop s starts with pure break guards that
-# bound its counter within its integer type (bit 1: upper bound, bit 2: lower bound).
+# bound its counter within its integer type (bit 1: upper bound, bit 2: lower bound; bits 4
+# and 8: that bound is strict).
 # O(leading guards).
 open_range_head_bound=(s:IndexWord):>IndexWord=>$unsafe {
     if s <=? 0 or nodes.ptr[s].kind not=? 'for_' or nodes.ptr[s].aux not=? 0 {return 0}
