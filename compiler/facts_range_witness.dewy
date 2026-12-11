@@ -1,0 +1,153 @@
+$runtime_checks
+from p"ast.jo" import (NF_ALIASDECL NF_EXCL_FIRST NF_GLOBAL NF_INCLUSIVE NF_LOOP_SETUP NF_SOA NF_STEP NF_U64 has_flag kid nkids nodes)
+from p"check.jo" import (LF_ASSIGNED LF_ADDR LF_MUTPARAM LF_SHARED LF_CAPTURE LF_CAPTURED LF_BYREF LF_EXPOSED LF_ALIAS LF_ELEMALIAS LF_SOAELEM LF_PARTBORROW LF_OWNERBORROW locals)
+from p"checked_eval.dewy" import (cx_token)
+from p"effect_types.dewy" import (PlaceIdentity)
+from p"expr.jo" import (CV)
+from p"expression_types.dewy" import (ntype)
+from p"facts.jo" import (FACT_LENT FactState fact_owner fact_slice)
+from p"facts_compare.dewy" import (fact_compare)
+from p"facts_index_writes.dewy" import (fact_bind fact_constant fact_set_bound)
+from p"facts_value_queries.dewy" import (fact_binding fact_bound)
+from p"nd_contracts.jo" import (fact_nd_call)
+from p"node_store.dewy" import (node_op)
+from p"types.jo" import (T_MATH_INT is_int prune)
+WitWord:type=int64<overflow='wrap'>
+
+fw_local=(n:WitWord):>WitWord=>$unsafe {
+    if nodes.ptr[n].kind =? 'ident' and nodes.ptr[n].aux =? 1 and not has_flag(n NF_GLOBAL) {return WitWord(nodes.ptr[n].sym)}
+    0
+}
+fw_private=(l:WitWord):>bool=>$unsafe {
+    l >? 0 and WitWord(locals.ptr[l].owner) =? fact_owner and WitWord(locals.ptr[l].flags) & FACT_LENT =? 0
+}
+fw_literal=(n:WitWord):>bool=>$unsafe {
+    n >? 0 and nodes.ptr[n].kind =? 'int_lit' and not has_flag(n NF_U64)
+}
+fw_visits_zero=(n:WitWord):>bool=>$unsafe {
+    let r=WitWord(nodes.ptr[n].a)
+    if nodes.ptr[n].aux not=? 0 or has_flag(n NF_LOOP_SETUP) or nodes.ptr[n].c not=? 0 or nkids(n) >? 1 or nodes.ptr[r].kind not=? 'range' or has_flag(r NF_STEP) or has_flag(r NF_EXCL_FIRST) {return false}
+    let a=WitWord(nodes.ptr[r].a)
+    let b=WitWord(nodes.ptr[r].b)
+    fw_literal(a) and fw_literal(b) and nodes.ptr[a].ival <=? 0 and (nodes.ptr[b].ival >? 0 or has_flag(r NF_INCLUSIVE) and nodes.ptr[b].ival =? 0)
+}
+# Substitute the zero offsets in exact integer expressions. Only unaliased,
+# unassigned locals may influence the witness on successive real iterations.
+fw_value=(n:WitWord @s:FactState depth:WitWord):>WitWord=>$unsafe {
+    if depth >? 20 {return 0}
+    if fw_literal(n) {return fact_constant(@s WitWord(nodes.ptr[n].ival))}
+    let l=fw_local(n)
+    if l >? 0 {
+        if not fw_private(l) or not is_int(prune(WitWord(locals.ptr[l].type))) or WitWord(locals.ptr[l].flags) & LF_ASSIGNED not=? 0 {return 0}
+        let i=fact_binding(s PlaceIdentity('local' fact_owner l))
+        if i >=? 0 {return s.bindings[i].value}
+    }
+    let a=WitWord(nodes.ptr[n].a)
+    if nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(CV.int_) and prune(ntype(n)) =? T_MATH_INT and is_int(prune(ntype(a))) {return fw_value(a @s depth+1)}
+    if nodes.ptr[n].kind =? 'binary' and nodes.ptr[n].aux =? 0 and prune(ntype(n)) =? T_MATH_INT and cx_token(node_op(nodes.ptr[n].op_ext)) =? 'plus' {
+        let x=fw_value(a @s depth+1)
+        let y=fw_value(WitWord(nodes.ptr[n].b) @s depth+1)
+        if x >? 0 and y >? 0 {
+            let b=fact_bound(s y)
+            if not b.wide and b.lo =? 0 and b.hi =? 0 {return x}
+            let c=fact_bound(s x)
+            if not c.wide and c.lo =? 0 and c.hi =? 0 {return y}
+        }
+    }
+    0
+}
+fw_guard=(n:WitWord @s:FactState depth:WitWord):>bool=>$unsafe {
+    if depth >? 20 {return false}
+    let a=WitWord(nodes.ptr[n].a)
+    let b=WitWord(nodes.ptr[n].b)
+    if nodes.ptr[n].kind =? 'and_' {return fw_guard(a @s depth+1) and fw_guard(b @s depth+1)}
+    if nodes.ptr[n].kind not=? 'binary' or nodes.ptr[n].aux not=? 0 {return false}
+    let op=cx_token(node_op(nodes.ptr[n].op_ext))
+    if op not=? 'lt' and op not=? 'le' and op not=? 'gt' and op not=? 'ge' and op not=? 'eq' {return false}
+    let x=fw_value(a @s depth+1)
+    let y=fw_value(b @s depth+1)
+    x >? 0 and y >? 0 and fact_compare(s op x y) =? 1
+}
+# Only side-effect-free reads may be discarded when checking another accumulator.
+fw_read=(n:WitWord depth:WitWord):>bool=>$unsafe {
+    if depth >? 20 {return false}
+    if fw_literal(n) or fw_local(n) >? 0 {return true}
+    let a=WitWord(nodes.ptr[n].a)
+    if nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(CV.int_) and is_int(prune(ntype(a))) {return fw_read(a depth+1)}
+    if nodes.ptr[n].kind =? 'binary' and nodes.ptr[n].aux =? 0 and cx_token(node_op(nodes.ptr[n].op_ext)) =? 'plus' and is_int(prune(ntype(n))) {
+        return fw_read(a depth+1) and fw_read(WitWord(nodes.ptr[n].b) depth+1)
+    }
+    if nodes.ptr[n].kind =? 'call' and fact_nd_call(n) =? 110 {
+        loop i in [0..nkids(n)) {if not fw_read(kid(n i) depth+1) {return false}}
+        return true
+    }
+    false
+}
+# A completed loop reaches the selected tuple of zero offsets. Every guard
+# on that path must hold and every write to the count must increase it.
+# Refuse other statements (including control transfers and hidden writes).
+fw_walk=(n:WitWord count:WitWord @s:FactState depth:WitWord):>WitWord=>$unsafe {
+    if depth >? 20 {return -1}
+    let k=nodes.ptr[n].kind
+    let a=WitWord(nodes.ptr[n].a)
+    let b=WitWord(nodes.ptr[n].b)
+    let l=WitWord(nodes.ptr[n].sym)
+    if k =? 'block' {
+        let found:WitWord=0
+        loop i in [0..nkids(n)) {
+            let amount=fw_walk(kid(n i) count @s depth+1)
+            if amount <? 0 {return -1}
+            found=max(found amount)
+        }
+        return found
+    }
+    if k =? 'for_' and fw_private(l) and fw_visits_zero(n) {
+        let zero=fact_constant(@s 0)
+        fact_bind(@s PlaceIdentity('local' fact_owner l) zero)
+        return fw_walk(b count @s depth+1)
+    }
+    if k =? 'vardecl' and fw_private(l) and not has_flag(n NF_ALIASDECL) and not has_flag(n NF_GLOBAL) and nkids(n) =? 0 and l not=? count and b >? 0 and prune(WitWord(locals.ptr[l].type)) =? prune(ntype(b)) {
+        let v=fw_value(b @s 0)
+        if v <=? 0 {return -1}
+        fact_bind(@s PlaceIdentity('local' fact_owner l) v)
+        return 0
+    }
+    if k =? 'if_' and nodes.ptr[n].c =? 0 and fw_guard(a @s 0) {return fw_walk(b count @s depth+1)}
+    if k =? 'assign' and cx_token(node_op(nodes.ptr[n].op_ext)) =? 'assign' {
+        let target=fw_local(a)
+        if not fw_private(target) or not is_int(prune(WitWord(locals.ptr[target].type))) {return -1}
+        if target not=? count {return if fw_read(b 0) {0} else {-1}}
+        if nodes.ptr[b].kind =? 'binary' and nodes.ptr[b].aux =? 0 and prune(ntype(b)) =? T_MATH_INT and cx_token(node_op(nodes.ptr[b].op_ext)) =? 'plus' and fw_local(WitWord(nodes.ptr[b].a)) =? count {
+            let step=WitWord(nodes.ptr[b].b)
+            if fw_literal(step) and nodes.ptr[step].ival >? 0 {return 1}
+        }
+    }
+    -1
+}
+# O(body) per demanded divisor (at most four); independent of range extents.
+range_positive_counts=(n:WitWord s:FactState):>array<int64>=>$unsafe {
+    let out:array<int64>=[]
+    if fact_slice.divisor_locals.length =? 0 or not fw_visits_zero(n) {return out}
+    loop l in fact_slice.divisor_locals {
+        if not fw_private(l) or prune(WitWord(locals.ptr[l].type)) not=? T_MATH_INT {continue}
+        let i=fact_binding(s PlaceIdentity('local' fact_owner l))
+        if i <? 0 {continue}
+        let b=fact_bound(s s.bindings[i].value)
+        if b.wide or b.lo <? 0 {continue}
+        let trial=s
+        if fw_walk(n l @trial 0) =? 1 {out.push(l)}
+    }
+    out
+}
+range_positive_exit=(@s:FactState counts:array<int64>):>void=>{
+    loop l in counts {
+        let i=fact_binding(s PlaceIdentity('local' fact_owner l))
+        if i >=? 0 {
+            let v=s.bindings[i].value
+            let b=fact_bound(s v)
+            b.lo=max(1 b.lo)
+            b.nz=true
+            fact_set_bound(@s v b)
+        }
+    }
+}

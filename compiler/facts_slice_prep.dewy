@@ -127,6 +127,7 @@ let fsp_has_map_store:bool=false
 let fsp_has_int_store:bool=false
 let fsp_has_int_read:bool=false
 let fsp_has_part_read:bool=false
+let fsp_divisor_locals:array<int64>=[]
 let fsp_part_pushed:array<int64>=[]
 let fsp_dep_gen:array<uint16>=[]
 let fsp_pw_gen:array<uint16>=[]
@@ -141,6 +142,7 @@ fsp_wr_reset=():>void=>$unsafe {
     fsp_wr_g=uint16<overflow='wrap'>(int64(fsp_wr_g) + 1)
     fsp_has_local_push=false
     fsp_has_int_push=false
+    if fsp_divisor_locals.length >? 0 {fsp_divisor_locals=[]}
     fsp_has_map_store=false
     fsp_has_int_store=false
     fsp_has_int_read=false
@@ -1072,6 +1074,10 @@ fsp_l1_call=(n:SlicePrepWord f:SlicePrepWord flags:SlicePrepWord @writers:FactSl
     let in_lib=direct and fact_fn_in_lib(callee)
     let nk=SlicePrepWord(nodes.ptr[n].nlist)
     let l0=SlicePrepWord(nodes.ptr[n].list)
+    if demand_static and nk =? 2 and fact_divisors.length >? 0 and fact_divisors.has(n) and fsp_divisor_locals.length <? 4 {
+        let e=SlicePrepWord(lists.ptr[l0 + 1])
+        if nodes.ptr[e].kind =? 'ident' and nodes.ptr[e].aux =? 1 and not has_flag(e NF_GLOBAL) and not fsp_divisor_locals.contains(SlicePrepWord(nodes.ptr[e].sym)) {fsp_divisor_locals.push(SlicePrepWord(nodes.ptr[e].sym))}
+    }
     if ntype(n) =? T_NEVER {fsp_push_act(n)}
     let lib_sp=in_lib and fsp_is_lib_sp(n callee)
     if lib_sp {
@@ -1929,6 +1935,7 @@ fsp_finish_slice=(probe_only:bool carried:bool rows:bool share:bool members:bool
     if share {fact_slice.float_context=dir_floats_any or (ff_conversions.length >? 0 and ff_conversions.has(fact_owner))}
     fact_slice.text_search=text_search
     fact_slice.byte_slice=byte_slice
+    fact_slice.divisor_locals=fsp_divisor_locals
     if fact_precond_serial =? 0 and not fact_precond_collecting {
         if not members or fact_member_admitted.length =? 0 {
             if fact_call_facts_on {fact_call_slice_cache[key]=fact_slice}

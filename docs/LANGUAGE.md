@@ -5921,6 +5921,10 @@ pushed are keys of a local dictionary that retains its keys, a queue element
 can index that dictionary directly. In a predecessor table whose stored values
 are also keys, following the predecessor preserves membership at each step.
 
+For a neighborhood average, the offset ranges `[-1..1]` both visit zero.
+When the center pixel is in bounds and its branch increments the local pixel
+count, that count is positive after the loops and can divide the sum.
+
 Changing the length of an array that a loop iterates by value is a compile error
 if the loop can repeat after the change. This applies to a binding or field path
 in a single or combined header. Use `loop x in @xs` for a live loop with one
