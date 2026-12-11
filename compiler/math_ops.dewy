@@ -1,5 +1,5 @@
 $runtime_checks
-from p"proof_check.dewy" import (proof_check proof_guard)
+from p"proof_check.dewy" import (proof_check proof_guard proof_static proof_violation)
 from p"integer_conversions.dewy" import (integer_constant)
 from p"checker_constant_queries.dewy" import (sa_fits)
 from p"checker_runtime_functions.dewy" import (runtime_fn)
@@ -330,7 +330,9 @@ gen_math_for=(s:MathWord):>void=>$unsafe {
     if not open_end {e_store(endv 0 gen_owned(MathWord(nodes.ptr[it].b)).v 8);}
     let zero=math_word(e_iconst(0)).v
     iff(math_compare('eq' e_load(VI step 0 8) zero));
-    e_call_nr(rt("__panic") [e_daddr(str_data("range step must be nonzero"))] -1);
+    # (the strict policy proves a stepped range's step is nonzero: then zero is a failed proof)
+    if proof_check and has_flag(it NF_STEP) and proof_static(s) {proof_violation(s "range step")}
+    else {e_call_nr(rt("__panic") [e_daddr(str_data("range step must be nonzero"))] -1);}
     endc();
     let up=math_compare('gt' e_load(VI step 0 8) zero)
     stmt_end();

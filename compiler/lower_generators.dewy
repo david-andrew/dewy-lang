@@ -16,6 +16,7 @@ from p"lower_group.dewy" import (emit_scope_exit gen_borrowed gen_block_stmts ge
 from p"lower_helpers.dewy" import (drop_embedded field_list helper_params)
 from p"lower_primitives.dewy" import (e_call_nr1 e_daddr e_faddr lf_helper rt str_data tuple_off)
 from p"lower_scalars.dewy" import (stepped_done)
+from p"proof_check.dewy" import (proof_check proof_static proof_violation)
 from p"lower_storage.dewy" import (V arr_len blk borrow br_to brif_to cell_place check_cell_type drop_at drop_held els endc iff is_shared load_val lop new_cell new_temp opt_has opt_value own read_place release retain scope_add_local scope_push stmt_begin stmt_end store_type store_val vc vt_of write_place zero_declare)
 from p"math_ops.dewy" import (math_binary math_compare math_word)
 from p"ownership_lower.dewy" import (owner_begin owner_end owner_forget_slot owner_stride)
@@ -1080,7 +1081,9 @@ gen_emit_for_init=(s:LGnWord lay:GenLayout):>void=>$unsafe {
             let step_v=e_load(VI env_v fs.step_off 8)
             let zero=if fs.is_math {math_compare('eq' step_v math_word(e_iconst(0)).v)} else {e_bin('eq' VI step_v e_iconst(0))}
             iff(zero);
-            e_call_nr1(rt("__panic") e_daddr(str_data("range step must be nonzero")) -1);
+            # (the strict policy proves a stepped range's step is nonzero: then zero is a failed proof)
+            if proof_check and proof_static(s) {proof_violation(s "range step")}
+            else {e_call_nr1(rt("__panic") e_daddr(str_data("range step must be nonzero")) -1);}
             endc();
         }
     } else if aux =? 4 {
