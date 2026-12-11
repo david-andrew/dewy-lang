@@ -265,7 +265,8 @@ fact_map_entry=(@s:FactState n:MapWord map:MapWord key:MapWord):>MapWord=>$unsaf
     # entry is read as the stored type, as an array element is)
     let et=ntype(n)
     if tkind(vt) =? 'array' and tkind(telem(vt)) =? 'refined' and fact_type(representation_type(telem(vt))) =? fact_type(et) {et=telem(vt)}
-    let entry=fact_project(@s fact_project(@s map fact_name_vals false vt) position true et)
+    let values=fact_project(@s map fact_name_vals false vt)
+    let entry=fact_keys_element(@s values fact_project(@s values position true et))
     if fact_projection_find(s map FACT_KEYS_SOURCE false) >=? 0 {fact_keys_element(@s map entry);}
     let ft=fact_type(et)
     # Only an unmodified literal's value identity certifies every possible payload.
@@ -421,6 +422,16 @@ fact_map_store=(n:MapWord @s:FactState values:array<int64> before:MapWord):>MapW
     }
     loop key in keys {fact_assume(@s fact_project(@s after key true T_BOOL) true)}
     fact_assume(@s fact_map_member(@s n after values[1]) true)
+    if fact_key_push_frames.length >? 0 and route.selectors.length =? 0 and written.root =? 'local' and values.length >=? 3 {
+        loop f in [0..fact_key_push_frames.length) {
+            loop j in [0..fact_key_push_frames[f].arrs.length) {
+                let d=MapWord(written.declaration)
+                if fact_key_push_frames[f].arrs[j] not=? d or fact_key_push_frames[f].dicts[j] not=? d or fact_key_push_frames[f].failed[j] {continue}
+                if fact_truth_ref(@s fact_map_member_key(@s after kid(n 2) values[2])) =? 1 {fact_key_push_frames[f].recorded[j][n]=true}
+                else {fact_key_push_frames[f].failed[j]=true}
+            }
+        }
+    }
     let length=fact_project(@s after (-1) false T_INT)
     let bound=fact_bound(s length)
     bound.lo=max(1 bound.lo)
@@ -433,6 +444,33 @@ fact_map_store=(n:MapWord @s:FactState values:array<int64> before:MapWord):>MapW
 fact_literal_coverage=(n:MapWord @s:FactState value:MapWord):>void=>{
     if value not=? 0 and s.projections.length <? FACT_CAP and coverage_checked(n 0) {
         fact_add_projection(@s FactProjection(value FACT_MAP_TOTAL false fact_constant(@s 1)))
+    }
+}
+# The values array is immutable. Updating an entry rebuilds this projection,
+# so a proof about its old payloads cannot describe the new ones.
+fact_parent_values=(@s:FactState map:MapWord dt:MapWord):>MapWord=>$unsafe {
+    let f=fields.ptr[MapWord(structs.ptr[MapWord(types.ptr[dt].st)].fields) + 1]
+    fact_project(@s map MapWord(f.name) false MapWord(f.type))
+}
+fact_parent_literal=(n:MapWord @s:FactState map:MapWord raw:array<int64> payloads:array<int64>):>void=>$unsafe {
+    if map <=? 0 or raw.length =? 0 or raw.length >? 32 or fact_owner <=? 0 or fact_owner >=? fact_arena_possible_fns.length or fact_arena_possible_fns.ptr[fact_owner] =? uint8(0) {return}
+    # The evaluated key is a member even when the lookup's canonical key is
+    # a declaration ID. Only attach provenance to a captured, typed key value.
+    let dt=fact_type(ntype(n))
+    let kt=fact_type(struct_targ(MapWord(types.ptr[dt].st) 0))
+    if kt =? T_STR or is_int(kt) and kt not=? T_U64 {
+        let self_keys=fact_type(struct_targ(MapWord(types.ptr[dt].st) 1)) =? kt
+        loop i in [0..raw.length) {
+            if raw[i] >? 0 and fact_type(fact_terms[raw[i]].type) =? kt and s.projections.length <? FACT_CAP {
+                fact_add_projection(@s FactProjection(raw[i] FACT_KEY_SOURCE false map))
+            }
+        }
+        if self_keys {
+            loop i in [0..payloads.length) {
+                if payloads[i] <=? 0 or fact_truth_ref(@s fact_map_member_key(@s map MapWord(nodes.ptr[kid(n i)].b) payloads[i])) not=? 1 {self_keys=false; break}
+            }
+            if self_keys and s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(fact_parent_values(@s map dt) FACT_KEYS_SOURCE false map))}
+        }
     }
 }
 # A literal dictionary with literal scalar keys has a dense entry inventory.
@@ -1395,6 +1433,26 @@ fact_key_push_open=(n:MapWord @s:FactState):>bool=>$unsafe {
         frame.assumed.push(false)
         frame.recorded.push(dict<int64 bool>())
     }
+    # A predecessor map has the same key and value type. Check its seed,
+    # require every store to be observed, and verify it in the same induction
+    # round as its queue. O(body) per candidate, at most four queues.
+    let queue_dicts=frame.dicts
+    loop d in queue_dicts {
+        if frame.arrs.contains(d) {continue}
+        let dt=fact_type(MapWord(locals.ptr[d].type))
+        if fact_type(struct_targ(MapWord(types.ptr[dt].st) 0)) not=? fact_type(struct_targ(MapWord(types.ptr[dt].st) 1)) {continue}
+        let di=fact_binding(s PlaceIdentity('local' MapWord(locals.ptr[d].owner) d))
+        let dv=s.bindings[di].value
+        if not fact_arena_empty(s dv) and not fact_array_all_keys(@s fact_parent_values(@s dv dt) dv) {continue}
+        let sites:array<int64>=[]
+        if not fact_map_vk_stores_only(MapWord(nodes.ptr[n].a) d @sites) or sites.length not=? 0 or not fact_map_vk_stores_only(MapWord(nodes.ptr[n].b) d @sites) or sites.length =? 0 {continue}
+        frame.arrs.push(d)
+        frame.dicts.push(d)
+        frame.sites.push(sites)
+        frame.failed.push(false)
+        frame.assumed.push(false)
+        frame.recorded.push(dict<int64 bool>())
+    }
     if frame.arrs.length =? 0 {return false}
     fact_key_push_frames.push(frame)
     true
@@ -1411,6 +1469,7 @@ fact_key_push_assume=(@s:FactState):>void=>$unsafe {
         if ai <? 0 or di <? 0 {continue}
         let av=s.bindings[ai].value
         let dv=s.bindings[di].value
+        if arr =? d {av=fact_parent_values(@s dv fact_type(MapWord(locals.ptr[d].type)))}
         if fact_name_vals =? 0 {fact_name_vals=intern("vals")}
         fact_project(@s dv FACT_MAP_POSITIONS false T_INT);
         fact_grown_roots[dv]=true
@@ -1488,6 +1547,7 @@ fact_key_push_close=(n:MapWord @s:FactState publish:bool=true):>void=>$unsafe {
         if ai <? 0 or di <? 0 {continue}
         let av=s.bindings[ai].value
         let dv=s.bindings[di].value
+        if arr =? d {av=fact_parent_values(@s dv fact_type(MapWord(locals.ptr[d].type)))}
         if fact_name_vals =? 0 {fact_name_vals=intern("vals")}
         fact_project(@s dv FACT_MAP_POSITIONS false T_INT);
         fact_grown_roots[dv]=true
@@ -1945,6 +2005,7 @@ fact_map_kk_paired_stores=(root:MapWord src:MapWord dst:MapWord @paired:dict<int
 fact_map_vk_stores_only=(n:MapWord d:MapWord @stores:array<int64>):>bool=>$unsafe {
     if n <=? 0 {return true}
     let k=nodes.ptr[n].kind
+    if k =? 'defer_' and fact_mentions(n d) {return false}
     if k =? 'lambda' {return true}
     if k =? 'intrinsic' {
         let aux=nodes.ptr[n].aux

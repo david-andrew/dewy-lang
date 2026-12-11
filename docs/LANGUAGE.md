@@ -5916,6 +5916,11 @@ supply those coordinates to `extend`, or provide candidates to pick by index.
 On a rectangular grid, averaging two in-bounds coordinates with `(a+b)//2`
 keeps the result within the same axis.
 
+A queue can also carry dictionary membership. If its seed and every value
+pushed are keys of a local dictionary that retains its keys, a queue element
+can index that dictionary directly. In a predecessor table whose stored values
+are also keys, following the predecessor preserves membership at each step.
+
 Changing the length of an array that a loop iterates by value is a compile error
 if the loop can repeat after the change. This applies to a binding or field path
 in a single or combined header. Use `loop x in @xs` for a live loop with one
