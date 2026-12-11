@@ -26,7 +26,7 @@
   - D31 Q1: default gap and fold policies;
   - D31 Q2: `$program.time_zone*` settings under your entry-point rule;
   - D31 Q6: the prefix (`strict_`, `try_`, or per function);
-  - D49 Q1, Q2: `end` and `new` as field names; a `=>` body that is one assignment.
+  - D49 Q1, Q2, Q4: `end` and `new` as field names; a `=>` body that is one assignment; `from` as an ordinary name.
   - D71 Q2: `buf.read_le<T>(i)` and `buf.read_be<T>(i)` replace `buf.read<T>(i)`, with `write_le`/`write_be`/`push_le`/`push_be`;
   - D67 Q2: `text.find(part)` matches only at grapheme boundaries, so `line[eq + 1..]` after a find proves;
   - D68 Q2: plain `and`/`or`/`xor`/`not` on same-shape bool arrays work element by element (today only `not m` does);
@@ -1689,7 +1689,7 @@ Dogfooded (12 programs; 4.08 as landed, 4.98 with these answers; the one 4 left 
 
 ### D49. Newcomer friction: `end` fields, one-assignment arms
 
-Two first attempts that are compile errors today, each following from a decided rule. Answering yes makes each one work as written; nothing that compiles today changes meaning.
+Three first attempts that are compile errors today, each following from a decided rule or a keyword. Answering yes makes each one work as written; nothing that compiles today changes meaning.
 
 #### Q1 (a). `end` and `new` as field names
 
@@ -1705,6 +1705,7 @@ Let a data field be named `end` or `new`: `s.end`, `Event[start=1 end=2]`, `Even
 - **Rec:** yes. Today a JSON object with an `"end"` key (calendar events, LSP ranges) can't be read into a typed record at all, and the library's regex `Match.end` is a field no user type can have. **Reversible:** yes.
 - **You give up:** in such a type's methods, `xs[end]` needs `xs.length - 1` or a hoisted field.
 - **Evidence (2026-12-08):** a text-processing program reached for `end` as a local name (a slice's end) and hit the reservation; Q1 keeps locals reserved, so it wrote `stop`.
+- **Evidence (2026-12-10):** of 30 programs by a newcomer who had read only LANGUAGE.md, one first failed on a parameter named `end` and one on a local named `new`. Q1 wouldn't have helped either.
 
 #### Q2 (a). A `=>` body that is one assignment
 
@@ -1716,6 +1717,18 @@ visit_all(cfg (s h $capture @targets) => targets += 1)
 Read `p => t op= v` as `p => (t op= v)`? Assignment stays below `=>` in the table. The parser moves an assignment whose target is a function (never assignable) into that function's body. Two statements still take braces. Method rows already accept `grow = (by:int) => stop += by` today, while a match arm and a lambda don't.
 
 - **Rec:** yes. **Reversible:** yes.
+
+#### Q4 (a). `from` as an ordinary name
+
+```dewy
+transfer = (from:string to:string cents:int) => ...
+Message:type = [from:string to:string body:string]
+let inbox = from_json<array<Message>>(export)      # {"from":"ada","to":"bob","body":"hi"}
+```
+
+Let `from` name a variable, parameter or field, keeping its meaning only in an import (`from p"lib.dewy" import f`). Today it's a keyword everywhere, though `to` is free, so mail and transfers need another name, and JSON with a `"from"` key can't be read into a typed record.
+
+- **Rec:** yes. Two of the same 30 newcomer programs failed on it first. **Reversible:** yes. **Not dogfooded** beyond that sweep.
 
 #### Taken and not asked
 
@@ -2594,6 +2607,8 @@ Today `find` can match inside a grapheme cluster, as LANGUAGE.md documents (`"e\
 **Evidence from a network sweep (2026-12-07).** A CR LF pair is one grapheme, so `"\r\n\r\n".length` is 2. The Go and Python habit `text[idx + 4..]` after finding `"\r\n\r\n"` silently drops two characters of every HTTP body, and a line reader's `buf[nl + 1..]` after `find("\n")` in `"a\r\n"` (2, the length) drops the next character. `split_once` (Q1) and `lines` avoid both; a habit warning now catches `idx + 4` after such a find. **For Q2:** under boundary-only matching, `"a\r\n".find("\n")` is `Missing`, since the `\n` is inside the CR LF pair, as in Swift. A reader looking for `"\n"` in CRLF text then never finds it, and has to search for `"\r\n"`, use `lines`, or search the bytes.
 
 **Evidence from a text sweep (2026-12-08)** (10 programs with accents, decomposed marks, CJK, emoji and CRLF). The same question reaches the prefix and suffix tests: `"e\u0301".startswith("e")` is true today and `remove_prefix("e")` leaves a lone combining mark; `"a\r\n".endswith("\n")` is true. Answering yes applies the boundary rule to `startswith`, `endswith`, `remove_prefix` and `remove_suffix` as well, so all of them agree with `find`. CR LF as one grapheme broke both the sweep's CSV reader and its expression parser.
+
+**Evidence from a newcomer sweep (2026-12-10).** An INI parser sliced its value from `find("=") + 1` and was rejected, correctly: when the `=` joins the character before it (`"\u0600="`), that starts past the end. Q1 or Q2 would each let it compile.
 
 Dogfooded in the proof-burden round (programs 06–08) and the third AoC sweep. Cold read and evidence: [proposals/split-once/round1.md](proposals/split-once/round1.md).
 
