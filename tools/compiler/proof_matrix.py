@@ -14,6 +14,7 @@ a failed check is a fact rule that missed the write.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import concurrent.futures
 from dataclasses import dataclass
 import itertools
@@ -35,6 +36,10 @@ __pm_set_after = <T>(u:T @n:T v:T):>void => { n = v }
 __pm_clear = <T>(@n:T):>void => { n.clear() }
 __pm_clear_after = <T>(u:int64 @n:T):>void => { n.clear() }
 __pm_call = (g:(():>void)):>void => { g() }
+__pm_find = (@a:array<int64> k:int64):>int64|none => {
+    loop i in [0..a.length) { if a[i] =? k { return i } }
+    none
+}
 Sets:type = [
     parent:array<int64> = []
     size:array<int64> = []
@@ -84,6 +89,8 @@ class Scenario:
     own_loop: bool = False   # the source's loop holds {W} in the loop variant
     loop_body: str = ''      # the body for the loop variant of an own-loop source
     main: str = ''           # main's body when f needs more than literal arguments
+    decls: str = ''          # types or helpers the program needs before f
+    loop_only: bool = False  # the fact is a loop's: no straight-line variant
 
     def program(self, write: str, looped: bool, global_decl: str = '', args: str | None = None) -> str:
         if looped and self.own_loop:
@@ -93,7 +100,7 @@ class Scenario:
         else:
             body = self.body
         body = body.replace('{U}', self.use_text).replace('{W}', write)
-        return (PRELUDE + global_decl +
+        return (PRELUDE + self.decls + global_decl +
                 f'f = ({self.params}):>int64 => {{\n    let s:int64 = 0\n    {body}\n    s\n}}\n' +
                 (f'main = () => {{\n    {self.main}\n}}\n' if self.main else
                  f'main = () => printl(f({self.args if args is None else args}))\n'))
@@ -160,6 +167,44 @@ SCENARIOS = (
              (Subject('u.size', 'array', 'array<int64>', ''), Subject('u.parent', 'array', 'array<int64>', ''),
               Subject('u', 'record', 'Sets', 'tie'), Subject('u', 'record', 'Sets', 'positions')),
              main='let v = Sets[]\n    loop _ in [0..3) { v.add() }\n    printl(f(@v))\n    printl(v.last())'),
+    # a variable that starts as a copy and is written in a loop; the copy's guard is trusted
+    Scenario('copied variable', 'index read', 'xs:array<int64> p:int64 c:bool', '[1 2] 1 true',
+             'let a = p\n    {W}\n    if 0 <=? p and p <? xs.length {\n    {U}\n    }', 's = xs[a]',
+             (Subject('a', 'int', 'int64', '3000'),), own_loop=True,
+             loop_body='let a = p\n    let go = c\n    loop go {\n        {W}\n        go = false\n    }\n'
+                       '    if 0 <=? p and p <? xs.length {\n    {U}\n    }'),
+    # a place argument a later argument of the same call replaces
+    Scenario('place argument', 'index read', 'other:array<int64> ys:array<int64> k:int64', '[1 2 3 4] [1] 4',
+             'let xs = ys\n    let i = __pm_find(@xs {\n        {W}\n        k\n    })\n    if i =? none { return 0 }\n    {U}',
+             's = ys[i]', (Subject('xs', 'list', 'array<int64>', 'other'),), own_loop=True,
+             loop_body='let xs = ys\n    loop _r in [0..2) {\n    let i = __pm_find(@xs {\n        {W}\n        k\n    })\n'
+                       '    if i =? none { return 0 }\n    {U}\n    }'),
+    # what `x % 7` gave, remembered across a loop's passes while x changes
+    Scenario('remembered result', 'index read', 'xs:array<int64> ys:array<int64> y:int64 w:int64',
+             '[1 2 3] [8 15 1] 1 1', '', 'total = xs[z % 7]', (Subject('x', 'int', 'int64', '1000003'),), own_loop=True,
+             loop_only=True,
+             loop_body='let x = y\n    let z = w\n    let r = x % 7\n    if r >=? xs.length { return 0 }\n'
+                       '    if z % 7 not=? r { return 0 }\n    let first = true\n    let total = 0\n'
+                       '    loop v in ys {\n        {U}\n'
+                       '        z = x\n        x = v\n        if true {\n            if x % 7 not=? r { return 0 }\n'
+                       '        }\n        {W}\n        first = false\n'
+                       '        let q = x % 7\n        let p = z % 7\n    }'),
+    # a length guard on an array 1 records deep
+    Scenario('deep place 1', 'index read', 'n:int64', '2',
+             'let q = R1[R0[[1 2 3]]]\n    if n >=? 0 and n <? q.r.x.length {\n    {W}\n    {U}\n    }',
+             's = q.r.x[n]', (Subject('q.r.x', 'array', 'array<int64>', ''),), decls='R0:type = [x:array<int64>]\nR1:type = [r:R0]\n'),
+    # a length guard on an array 4 records deep
+    Scenario('deep place 4', 'index read', 'n:int64', '2',
+             'let q = R4[R3[R2[R1[R0[[1 2 3]]]]]]\n    if n >=? 0 and n <? q.r.r.r.r.x.length {\n    {W}\n    {U}\n    }',
+             's = q.r.r.r.r.x[n]', (Subject('q.r.r.r.r.x', 'array', 'array<int64>', ''),), decls='R0:type = [x:array<int64>]\nR1:type = [r:R0]\nR2:type = [r:R1]\nR3:type = [r:R2]\nR4:type = [r:R3]\n'),
+    # a length guard on an array 10 records deep
+    Scenario('deep place 10', 'index read', 'n:int64', '2',
+             'let q = R10[R9[R8[R7[R6[R5[R4[R3[R2[R1[R0[[1 2 3]]]]]]]]]]]]\n    if n >=? 0 and n <? q.r.r.r.r.r.r.r.r.r.r.x.length {\n    {W}\n    {U}\n    }',
+             's = q.r.r.r.r.r.r.r.r.r.r.x[n]', (Subject('q.r.r.r.r.r.r.r.r.r.r.x', 'array', 'array<int64>', ''),), decls='R0:type = [x:array<int64>]\nR1:type = [r:R0]\nR2:type = [r:R1]\nR3:type = [r:R2]\nR4:type = [r:R3]\nR5:type = [r:R4]\nR6:type = [r:R5]\nR7:type = [r:R6]\nR8:type = [r:R7]\nR9:type = [r:R8]\nR10:type = [r:R9]\n'),
+    # a length guard on an array 12 records deep
+    Scenario('deep place 12', 'index read', 'n:int64', '2',
+             'let q = R12[R11[R10[R9[R8[R7[R6[R5[R4[R3[R2[R1[R0[[1 2 3]]]]]]]]]]]]]]\n    if n >=? 0 and n <? q.r.r.r.r.r.r.r.r.r.r.r.r.x.length {\n    {W}\n    {U}\n    }',
+             's = q.r.r.r.r.r.r.r.r.r.r.r.r.x[n]', (Subject('q.r.r.r.r.r.r.r.r.r.r.r.r.x', 'array', 'array<int64>', ''),), decls='R0:type = [x:array<int64>]\nR1:type = [r:R0]\nR2:type = [r:R1]\nR3:type = [r:R2]\nR4:type = [r:R3]\nR5:type = [r:R4]\nR6:type = [r:R5]\nR7:type = [r:R6]\nR8:type = [r:R7]\nR9:type = [r:R8]\nR10:type = [r:R9]\nR11:type = [r:R10]\nR12:type = [r:R11]\n'),
     # a float guard and a vector-lane guard
     Scenario('float guard', 'index read', 't:float64', '2.5',
              'let xs = [5 6 7 8]\n    if 0.0 <=? t and t <? 4.0 {\n    {W}\n    {U}\n    }', 's = xs[int(t)]',
@@ -175,7 +220,7 @@ WRITE_STYLES = tuple(s for s in pm.STYLES if s != 'result') + ('dropped guard',)
 def write(style: str, subject: Subject) -> str | None:
     """The statement that changes subject in this style; None where the style cannot."""
     p, r, kind = subject.place, subject.root, subject.kind
-    scalar = kind in ('int', 'float')
+    scalar = kind in ('int', 'float', 'list')
     inner = f'{p} = {subject.bad}' if scalar else f'{p}.clear()'
     if style == 'direct':
         return inner
@@ -246,8 +291,19 @@ def record_write(style: str, subject: Subject) -> str | None:
 
 
 def programs():
+    """(name, source) for every combination, then the chains, then padded combinations."""
+    for name, source in combinations():
+        yield name, source
+        if name.split('/')[0] in PADDED and name.endswith(('/straight', '/loop')):
+            yield name + '+padded', padded(source)
+    yield from chain_programs()
+
+
+def combinations():
     """(name, source) for every combination; the program-level styles change the source."""
     for scenario, looped in itertools.product(SCENARIOS, (False, True)):
+        if scenario.loop_only and not looped:
+            continue
         where = 'loop' if looped else 'straight'
         for style, subject in itertools.product(WRITE_STYLES, scenario.subjects):
             name = f'{scenario.source}/{scenario.use}/{style}/{subject.place}/{where}'
@@ -276,8 +332,7 @@ def programs():
                     rest, _, value = scenario.args.rpartition(' ')
                 decl = (f'let {subject.place}:{subject.type} = {value}\n'
                         f'__pm_g = ():>int64 => {{ {inner}; 0 }}\n')
-                plain = Scenario(scenario.source, scenario.use, params.replace(',', ''), rest, scenario.body,
-                                 scenario.use_text, scenario.subjects, scenario.own_loop, scenario.loop_body)
+                plain = dataclasses.replace(scenario, params=params.replace(',', ''), args=rest)
                 yield name, plain.program(write(style, subject), looped, decl)
                 continue
             if subject.kind == 'record':
@@ -304,9 +359,10 @@ def programs():
                 # a declared function given a value, then the place, which it may change
                 if subject.bad == 'none' or '.' in subject.place and subject.kind != 'array':
                     continue
-                inner = 'q = v' if subject.kind in ('int', 'float') else 'q.clear()'
-                value = subject.bad if subject.kind in ('int', 'float') else '0'
-                vtype = subject.type if subject.kind in ('int', 'float') else 'int64'
+                written = subject.kind in ('int', 'float', 'list')
+                inner = 'q = v' if written else 'q.clear()'
+                value = subject.bad if written else '0'
+                vtype = subject.type if written else 'int64'
                 decl = f'__pm_typed = (v:{vtype} @q:{subject.type}):>void => {{ if v not=? v {{ return }}; {inner} }}\n'
                 yield name, scenario.program(f'__pm_typed({value} @{subject.place})', looped, decl)
                 continue
@@ -315,6 +371,10 @@ def programs():
                 if subject is not scenario.subjects[0]:
                     continue
                 base = scenario.program('', looped)
+                if 'if true {' in base:
+                    # (a check made on the first pass only, where every pass needs it)
+                    yield name, base.replace('if true {', 'if first {').replace('f([1 2 3] [8 15 1] 1 1)', 'f([1 2 3] [8 6 5 4] 1 1)')
+                    continue
                 unguarded = re.sub(r'if [^{}\n]*\{\n(    (?:loop _r[^\n]*\n(?:.*\n){3}|\n    [^\n]*\n))    \}', r'\1', base)
                 if unguarded != base:
                     yield name, unguarded
@@ -326,6 +386,59 @@ def programs():
             text = write(style, subject)
             if text is not None:
                 yield name, scenario.program(text, looped)
+
+
+CHAIN_DEPTHS = (1, 2, 4, 8)
+CHAIN_FORMS = ('direct', 'function value', 'partial', 'loop', 'branches')
+
+
+def chain(depth: int, far: str) -> str:
+    """Helpers h1..h{depth}, each calling the next; the last indexes with what it was given, so
+    each one's inferred precondition is the last one's. A safe call first, then `far`."""
+    helpers = ''.join(f'h{i} = (i:int64):>int64 => h{i + 1}(i)\n' for i in range(1, depth))
+    return helpers + f'h{depth} = (i:int64):>int64 => {{\n    let xs = [1 2 3]\n    xs[i]\n}}\n'
+
+
+def chain_programs(far: str = '9'):
+    """Calls up a chain of helpers 1 to 8 deep that break the last one's precondition: directly,
+    through a function value, as a partial call run later, in a loop, and by two ways up, one
+    short (a1cc91b53, b181492ce). With `far` a safe index, each must build and run."""
+    for depth, form in itertools.product(CHAIN_DEPTHS, CHAIN_FORMS):
+        body = {
+            'direct': f'printl(h1({far}))',
+            'function value': f'printl(__pm_apply(@h1 {far}))',
+            'partial': f'let late = @h1({far})\n    printl(late())',
+            'loop': f'loop i in [0..{far}) {{ printl(h1(i)) }}' if far == '9' else 'loop i in [0..3) { printl(h1(i)) }',
+            'branches': f'printl(near(1))\n    printl(h1({far}))',
+        }[form]
+        extra = f'near = (i:int64):>int64 => h{depth}(i)\n' if form == 'branches' else ''
+        yield (f'precondition chain/{form}/depth {depth}',
+               PRELUDE + chain(depth, far) + extra + '__pm_apply = (g:(int64:>int64) i:int64):>int64 => g(i)\n'
+               f'main = () => {{\n    printl(h1(1))\n    {body}\n}}\n')
+    # the library calls the program's own operators, which no caller there is asked to guard
+    for name, decl, use in (
+            ('sort', '__lt__ = (a:P b:P):>bool => a.xs[0] <? b.xs[0]', 'let ps = [P[e] P[e]]\n    ps.sort()\n    printl(ps.length)'),
+            ('equality', '__eq__ = (a:P b:P):>bool => a.xs[0] =? b.xs[0]', 'let ps = [P[e] P[e]]\n    printl(ps.contains(P[e]))'),
+            ('hash', 'hash = (a:P):>uint64 => a.xs[0].hash\n__eq__ = (a:P b:P):>bool => true',
+             'let d = dict<P int64>()\n    d[P[e]] = 3\n    printl(d.length)')):
+        empty = '[1]' if far != '9' else '[]'
+        yield (f'precondition chain/library {name}/depth 1',
+               PRELUDE + f'P:type = [xs:array<int64>]\n{decl}\n'
+               f'main = () => {{\n    let e:array<int64> = {empty}\n    {use}\n}}\n')
+
+
+PADDED = ('if guard', 'loop position', 'copied variable')
+
+
+def padded(source: str, count: int = 250) -> str:
+    """The program with `count` more live locals in f, around its fact and use (e6be28ebe,
+    eb91c53b8): every value the prover tracks stays live to the end."""
+    head = '    let s:int64 = 0\n'
+    locals_ = ''.join(f'    let __pd{i}:int64 = {i}\n' for i in range(count))
+    tail = ''.join(f'    if __pd{i} =? -1 {{ s = {i} }}\n' for i in range(count))
+    start = source.index(head) + len(head)
+    end = source.index('\n    s\n}\n', start)
+    return source[:start] + locals_ + source[start:end] + '\n' + tail.rstrip('\n') + source[end:]
 
 
 def pm_empty(args: str) -> str:
