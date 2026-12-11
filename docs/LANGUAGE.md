@@ -4926,7 +4926,7 @@ certificate is one of:
 
 Undecided channel, `mpmc`, `spsc`, `select`, and `merged` waits (and `race`, `first_ok`,
 `reserve`, a loop polling an atomic another task sets, a call of a function value the
-compiler cannot follow, and a wait in a lifecycle hook) have no certificate and stay
+compiler cannot follow, and a wait in a lifecycle hook or a generator's body) have no certificate and stay
 errors under `$no_deadlocks` (and `$bulletproof`). A timeout (`within` or `select`'s
 `timeout=`) is recovery, not a certificate: `within` passes when the work inside it is
 otherwise certified, and rejects unproven waits. A structured join is certified only
