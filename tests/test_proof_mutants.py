@@ -94,3 +94,27 @@ def test_result_style_changes_what_a_function_returns():
         seen.add(mutant.note.split('returns ')[1])
     assert '`(n // 2)+1`' in seen or '`(n // 2)-1`' in seen or '`-(n // 2)`' in seen
     assert any('xs.length - 1' in note for note in seen)
+
+
+def test_a_compile_time_runaway_is_inconclusive(compiler, tmp_path):  # noqa: F811
+    # `primes.extend(primes)` in a loop a `const` table runs at compile time grows until the
+    # compiler's memory runs out: inconclusive, never a compiler crash.
+    ladder = pm.ROOT / 'tests/ladder/63_compiletime_tables/design.dewy'
+    lines = ladder.read_text().split('\n')
+    lines.insert(24, '                primes.extend(primes)')  # (where the nightly's mutant put it)
+    text = '\n'.join(lines)
+    runner = pm.Runner(compiler, tmp_path)
+    status, detail = runner.check(pm.Program('tables', text, None, 'tables.dewy'), text)
+    assert status in ('inconclusive', 'rejected'), detail
+
+
+def test_the_corpus_keeps_programs_without_indexing():
+    # A push/pop stack proves lengths with no `x[i]`: it is mutated too.
+    labels = {program.label for program in pm.corpus()}
+    assert 'tests/cases/lent_stack/array.dewy' in labels
+
+
+def test_added_programs_lists_a_branchs_new_programs():
+    assert pm.added_programs('HEAD') == []
+    added = pm.added_programs('HEAD~3')
+    assert all(name.endswith('.dewy') for name in added)
