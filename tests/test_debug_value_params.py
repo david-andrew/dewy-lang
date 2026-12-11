@@ -40,12 +40,12 @@ def test_gdb_value_parameters(compiler, tmp_path):
         pytest.skip('native Linux x86-64 with GDB required')
     source, binary = build(compiler, tmp_path)
     debugged = subprocess.run([
-        'gdb', '--batch', '-nx', '-ex', f'break {source}:6', '-ex', 'run',
+        'gdb', '--batch', '-nx', '-ex', f'break {source}:7', '-ex', 'run',
         '-ex', 'info args', '-ex', 'echo --locals--\\n', '-ex', 'info locals', str(binary),
     ], capture_output=True, text=True, timeout=60, check=False)
     assert debugged.returncode == 0, debugged.stdout + debugged.stderr
     args, local_vars = debugged.stdout.split('--locals--\n')
-    # (in source order, once each: the reassigned k with its value now)
+    # (in source order, once each: the reassigned k with its value now; a local only once it is made)
     assert re.findall(r'^(\w+) = (\d+)$', args, re.M)[-3:] == [('n', '20'), ('acc', '25'), ('k', '22')], args
     assert re.findall(r'^(\w+) = ', local_vars, re.M) == ['total'], local_vars
 

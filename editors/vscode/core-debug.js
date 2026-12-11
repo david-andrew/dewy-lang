@@ -29,9 +29,23 @@ function activate(context, vscode, splitArguments) {
     // CodeLLDB's adapter, once it is here. Installing Dewy installs CodeLLDB, whose own part for
     // this platform downloads when the editor next starts: the first F5 may be before that ends.
     const engine = async () => {
+        // (its download can land in a directory beside the one this window loaded it from, and a
+        // newer version in another, which the window knows only after a reload: any copy will do)
         const find = () => {
             const extension = vscode.extensions.getExtension(lldbExtension);
-            return extension ? adapterIn(extension.extensionPath) : null;
+            const places = new Set([extension?.extensionPath, context.extensionPath].filter(Boolean).map((place) => path.dirname(place)));
+            const copies = extension ? [extension.extensionPath] : [];
+            for (const place of places) {
+                try {
+                    copies.push(...fs.readdirSync(place).filter((name) => name.startsWith(`${lldbExtension}-`))
+                        .sort((a, b) => b.localeCompare(a, undefined, { numeric: true })).map((name) => path.join(place, name)));
+                } catch { /* no such directory */ }
+            }
+            for (const copy of copies) {
+                const adapter = adapterIn(copy);
+                if (adapter) return adapter;
+            }
+            return null;
         };
         const found = find();
         if (found) return found;

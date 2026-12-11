@@ -1,9 +1,7 @@
 """Debugging a Dewy program from an editor works with no setup: a breakpoint in a .dewy file stops
 there with its locals, steps, continues, and a panic stops in the program's own frames. The Debug
 Adapter Protocol is driven headlessly, as VS Code does, against the adapters installed here: gdb's
-built-in one, and CodeLLDB (the engine of editors/vscode) when found in DEWY_CODELLDB or in
-~/.vscode/extensions."""
-import glob
+built-in one, and CodeLLDB (the engine of editors/vscode) when found (dap_client.codelldb)."""
 import os
 import platform
 import random
@@ -12,7 +10,7 @@ import subprocess
 
 import pytest
 
-from tests.dap_client import Dap, DapError, socket_adapter, stdio_adapter  # noqa: F401
+from tests.dap_client import Dap, DapError, codelldb, socket_adapter, stdio_adapter  # noqa: F401
 from tests.support import compiler  # noqa: F401
 
 SOURCE = '''pick = (n:int):>int => {
@@ -41,12 +39,6 @@ main = () => {
     printl"{risky(n)}"
 }
 '''
-
-
-def codelldb():
-    found = os.environ.get('DEWY_CODELLDB') or next(iter(sorted(glob.glob(os.path.expanduser(
-        '~/.vscode*/extensions/vadimcn.vscode-lldb-*/adapter/codelldb')))), None)
-    return found if found and os.access(found, os.X_OK) else None
 
 
 def gdb_has_dap():

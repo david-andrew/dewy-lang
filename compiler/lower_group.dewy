@@ -6308,6 +6308,17 @@ assign_to=(target:LGWord t:LGWord v:LGWord):>void=>$unsafe {
         else {owner_register(owner_address_slot(pl.v) st);}
     }
 }
+# (for a debugger) An `int` whose value is kept in plain words has it in its own place too, where a
+# debugger reads it: whether l is one.
+debug_int=(l:LGWord pos:LGWord):>bool=>$unsafe {
+    if not (math_static_regs.has(l) or math_word_regs.has(l)) {return false}
+    let t=LGWord(locals.ptr[l].type)
+    let id=mk_ident_local(l pos)
+    let val=own_at(id gen_expr(id) t)
+    drop_at(place_addr(local_place(l true) t) t);
+    write_place(local_place(l true) t val.v);
+    true
+}
 gen_assign=(s:LGWord):>void=>$unsafe {
     if exact_map_active and exm_math_output and exm_store(s) {return}
     let a:LGWord=LGWord(nodes.ptr[s].a)
@@ -6318,11 +6329,13 @@ gen_assign=(s:LGWord):>void=>$unsafe {
         if words not=? none {
             let values=exact_extend(math_static_value(LGWord(nodes.ptr[s].b)) words.length)
             loop i in [0..words.length) {e_mov(words.ptr[i] values.ptr[i]);}
+            if dbg_on {debug_int(LGWord(nodes.ptr[a].sym) LGWord(nodes.ptr[a].pos));}
             return
         }
         let word=math_word_regs.get(LGWord(nodes.ptr[a].sym))
         if word not=? none {
             e_mov(word math_word_expr(LGWord(nodes.ptr[s].b)));
+            if dbg_on {debug_int(LGWord(nodes.ptr[a].sym) LGWord(nodes.ptr[a].pos));}
             return
         }
     }
@@ -7896,6 +7909,7 @@ gen_stmt=(s:LGWord):>void=>$unsafe {
         let at=ir.code.length
         gen_vardecl(s);
         if dbg_on {
+            if nodes.ptr[s].nlist =? 0 and nodes.ptr[s].sym >? 0 and not has_flag(s NF_GLOBAL) and debug_int(LGWord(nodes.ptr[s].sym) LGWord(nodes.ptr[s].pos)) {scope_add_local(LGWord(nodes.ptr[s].sym) true)}
             debug_declared(at ir.code.length)
             # (a closure is named for the variable it is made for)
             let value=LGWord(nodes.ptr[s].b)

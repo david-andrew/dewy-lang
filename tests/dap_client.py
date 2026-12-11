@@ -1,11 +1,21 @@
 """A small Debug Adapter Protocol client: drive a debug adapter headlessly, as an editor would."""
+import glob
 import json
+import os
 import queue
 import re
 import socket
 import subprocess
 import threading
 import time
+
+
+def codelldb():
+    """CodeLLDB's adapter: DEWY_CODELLDB, ~/.cache/dewy/codelldb (its .vsix's extension/, unpacked),
+    or an editor's installed extension; else None."""
+    places = [os.environ.get('DEWY_CODELLDB') or '', os.path.expanduser('~/.cache/dewy/codelldb/adapter/codelldb'),
+              *sorted(glob.glob(os.path.expanduser('~/.vscode*/extensions/vadimcn.vscode-lldb-*/adapter/codelldb')))]
+    return next((found for found in places if found and os.access(found, os.X_OK)), None)
 
 
 class DapError(AssertionError):

@@ -3,6 +3,7 @@ $runtime_checks
 from p"checker_types.dewy" import (Field StructInfo TK TypeInfo Variant)
 from p"checker_state.dewy" import (Global Local)
 from p"source_types.dewy" import (SrcFile)
+from p"debug_scopes.dewy" import (DBG_CLOSURE)
 from p"elf_format.dewy" import (elf_append_bytes elf_syms put16 put32 put64)
 from p"leb128.dewy" import (sleb uleb)
 from p"module_paths.dewy" import (is_abs_path)
@@ -61,7 +62,6 @@ const DL_CONST=4
 const DL_FCONST=5
 const DL_ADDR=6
 const DL_ENV=7 # in a closure's environment, at the kind's bits from 8 up past its address: that is in register r, or in the frame at r's off (bit 8 of r set)
-const DL_WORD=32 # (with DL_REG or DL_MEM) an `int` kept as a plain word
 const DL_CELL=64 # (with DL_MEM, DL_MEMAT or DL_ENV) a cell closures share, whose value is 24 bytes into it
 const DL_DEREF=128 # (with DL_ENV) the value's address is there
 
@@ -469,10 +469,10 @@ dw_line_encode_slow=(rows:ptr<int64> rows_count:DWord positions:ptr<int64> sourc
 const DW_BODY_ROW=1 << 48
 dw_body_rows=():>array<int64>=>$unsafe {
     let cfi=dw_inputs[0].dbg_cfi[0].ptr
-    let functions:array<[int64 int64 int64]>=[] # start, end, where the body starts
+    let functions:array<[int64 int64 int64 bool]>=[] # start, end, where the body starts, a closure
     let k:DWord=0
     loop k <? DWord(dw_inputs[0].dbg_cfi[0].length) {
-        functions.push([cfi[k] (cfi[k] + cfi[k + 1]) (cfi[k] + cfi[k + 2])])
+        functions.push([cfi[k] (cfi[k] + cfi[k + 1]) (cfi[k] + (cfi[k + 2] & ~DBG_CLOSURE)) (cfi[k + 2] & DBG_CLOSURE not=? 0)])
         k += 4 + 2 * cfi[k + 3]
         k += 1 + cfi[k]
     }
@@ -498,7 +498,8 @@ dw_body_rows=():>array<int64>=>$unsafe {
             last += 2
         }
         if last =? at {continue}
-        if second >=? 0 {
+        # (a closure's first line is its first statement's: its parameters' code is there too)
+        if second >=? 0 and not f[3] {
             loop at <? last {
                 out.push(rows[at])
                 out.push(rows[at + 1] + (if at =? second {DW_BODY_ROW} else {0}))
@@ -615,7 +616,6 @@ dw_line_section=(text_addr:DWord text_len:DWord dir:string):>array<uint8>=>$unsa
 # the type of the variable of dbg_raw's entry e, as a debugger reads it where the entry says
 dw_var_type=(e:DWord):>DWord=>$unsafe {
     let l=dw_inputs[0].dbg_raw[0].ptr[e]
-    if dw_inputs[0].dbg_raw[0].ptr[e + 1] & DL_WORD not=? 0 {return dw_inputs[0].T_INT[0]}
     if dw_inputs[0].dbg_raw[0].ptr[e + 1] & (DL_CELL | DL_DEREF) not=? 0 {return dw_inputs[0].locals[0].ptr[l].type}
     dw_inputs[0].host[0].store_type(l)
 }
@@ -860,7 +860,7 @@ dw_frames=(text_addr:DWord):>array<uint8>=>$unsafe {
     loop k <? cfi_count {
         let start=cfi[k]
         let len_=cfi[k + 1]
-        let body=cfi[k + 2]
+        let body=cfi[k + 2] & ~DBG_CLOSURE
         let ns=cfi[k + 3]
         k += 4
         x.clear()
