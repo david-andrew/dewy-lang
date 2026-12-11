@@ -1,5 +1,5 @@
 """Other obligation reports reach the editor whole: headline, witness and repairs."""
-from tests.test_core_editor_features import Client, compiler_path
+from tests.test_core_editor_features import Client, compiler_path, position
 from tests.test_core_editor_diagnostic_help import messages
 import pytest
 
@@ -50,3 +50,15 @@ def test_conversion_report_reaches_the_editor(client, tmp_path):
     assert "help: or use `int` for the destination (and the result of `total` too), or convert to `int64<overflow='wrap'>` or " \
         "`int64<overflow='saturate'>` to wrap or saturate it" in lines, lines
     assert not any('9223372036854775807' in line for line in lines), lines
+
+
+def test_exact_integer_destination_help_reaches_hover(client, tmp_path):
+    _, lines = lines_of(client, tmp_path, TOTAL)
+    assert any('use `int` for the destination' in line for line in lines), lines
+    path = tmp_path / 'main.dewy'
+    hover = client.request('textDocument/hover', {
+        'textDocument': {'uri': path.as_uri()},
+        'position': position(TOTAL, 'int64(sum)', len('int64(')),
+    })
+    assert hover is not None
+    assert 'use `int` for the destination' in hover['contents']['value'], hover

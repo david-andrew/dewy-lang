@@ -3,7 +3,7 @@ from p"integer_conversions.dewy" import (integer_constant wrap_conv)
 from p"checker_source_positions.dewy" import (dewy_at)
 from p"expression_types.dewy" import (ntype)
 
-from p"ast.jo" import (NF_BROADCAST NF_CHECKED NF_EXPLICIT_INTEGER NF_RECORD NF_GLOBAL NF_MUT lists nodes add_flag has_flag kid kids mk nkids)
+from p"ast.jo" import (NF_BROADCAST NF_CHECKED NF_EXPLICIT_INTEGER NF_RECORD NF_GLOBAL NF_MUT NF_MIXED_RANGE lists nodes add_flag has_flag kid kids mk nkids)
 from p"check.jo" import (LF_CONST LF_MUTPARAM fns globals locals)
 from p"checker_compound_values.dewy" import (compound_op)
 from p"checker_exact.dewy" import (exact_math_operand)
@@ -13,7 +13,7 @@ from p"directive_queries.dewy" import (dir_policy)
 from p"directives.jo" import (DIR_STATIC)
 from p"effect_scan.dewy" import (effect_seen_grow_if_active)
 from p"effects.jo" import (effect_ix_locals effect_ix_nodes effect_seen effect_unavailable)
-from p"exact.jo" import (ExactMeasure exact_candidate_heads exact_candidate_next exact_candidate_nodes exact_collect_writes exact_control_head exact_control_parents exact_control_values exact_count_nodes exact_demands exact_effect_owners exact_float_purity exact_full_owners exact_initializers exact_iteration_sources exact_local_widths exact_lower_sites exact_marks exact_measure_on exact_measure_sites exact_progress_assignments exact_progress_opaque exact_proof_demands exact_raw_values exact_rep_demands exact_rep_owners exact_shader_owners exact_shader_roots exact_shifts exact_stores exact_type_values exact_type_widths exact_word_reads exact_write_controls exact_write_heads exact_write_next exact_write_plain exact_write_seen exact_write_targets exact_write_values)
+from p"exact.jo" import (ExactMeasure exact_candidate_heads exact_candidate_next exact_candidate_nodes exact_collect_writes exact_control_head exact_control_parents exact_control_values exact_count_nodes exact_demands exact_effect_owners exact_float_purity exact_full_owners exact_initializers exact_iteration_sources exact_local_widths exact_lower_sites exact_marks exact_measure_on exact_measure_sites exact_progress_assignments exact_progress_opaque exact_proof_demands exact_raw_values exact_rep_demands exact_rep_owners exact_mixed_range_owners exact_shader_owners exact_shader_roots exact_shifts exact_stores exact_type_values exact_type_widths exact_word_reads exact_write_controls exact_write_heads exact_write_next exact_write_plain exact_write_seen exact_write_targets exact_write_values)
 from p"exact_marks.dewy" import (exact_decided exact_has_node exact_has_store exact_has_word_read exact_mark exact_match_literals exact_owner_ids exact_unmark exact_word_read_mark)
 from p"exact_check_hooks.dewy" import (exact_operation exact_representation exact_type)
 from p"exact_cold_walk.dewy" import (exact_marks_len exact_marks_p exact_reserve exact_shader_calls exact_sync_marks)
@@ -325,6 +325,9 @@ exact_prep_post_for=(n:PrepareWord owner:PrepareWord):>void=>$unsafe {
         if ep0 not=? 0 and prune(ntype(ep0)) =? T_MATH_INT and exact_count_bound(ep0).wide {exact_prep_post_shl_rep(ep0 owner)}
         if ep1 not=? 0 and prune(ntype(ep1)) =? T_MATH_INT and exact_count_bound(ep1).wide {exact_prep_post_shl_rep(ep1 owner)}
         if ep2 not=? 0 and prune(ntype(ep2)) =? T_MATH_INT and exact_count_bound(ep2).wide {exact_prep_post_shl_rep(ep2 owner)}
+        # Reuse static scopes' flow proofs for representation. A runtime-check
+        # scope still uses bounds found by its normal lowering and proof passes.
+        if has_flag(it NF_MIXED_RANGE) and dir_policy(nodes.ptr[it].pos) =? DIR_STATIC {exact_mixed_range_owners[owner]=true}
     }
     if (nodes[n].aux =? 0 or nodes[n].aux =? 1) and nodes[n].sym >? 0 and not has_flag(n NF_MUT) {
         let l=PrepareWord(nodes[n].sym)

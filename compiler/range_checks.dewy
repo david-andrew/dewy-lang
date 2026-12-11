@@ -45,6 +45,15 @@ range_to_word=(n:RangeWord target:RangeWord):>int64=>$unsafe {
     check_expr(n target);
     n
 }
+range_from_word=(n:RangeWord target:RangeWord):>int64=>$unsafe {
+    let source=nodes.length
+    nodes.push(nodes.ptr[n])
+    psite_move(n source)
+    add_flag(source NF_CHECKED)
+    nodes.ptr[n]=nodes.ptr[bc_call("__dewy_range_as_exact" [source] nodes.ptr[source].pos)]
+    check_expr(n target);
+    n
+}
 # Direct integer interval membership compares captured values, without storing
 # them in a range. Keep mathematical integers exact and widen an unsigned
 # word to an exact integer so either operand can exceed a signed word.
@@ -76,7 +85,7 @@ dewy_range_integer=(n:RangeWord args:array<int64> expected:RangeWord):>int64=>$u
     if tkind(target) =? 'opt' {target=prune(RangeWord(types.ptr[target].elem))}
     if is_dewy_range_type(target "IntRange") {return -1}
     let checked=[args...]
-    let exact=false
+    let exact=is_dewy_range_type(target "__DewyExactRange")
     let stepped=nodes.ptr[args[3]].ival not=? 0
     loop i in [RangeWord(0)..RangeWord(3)) {
         if i =? 1 and not stepped {continue}

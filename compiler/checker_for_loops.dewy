@@ -8,7 +8,9 @@ from p"node_store.dewy" import (Node node_with_aux2 node_with_d)
 from p"checker_types.dewy" import (TypeInfo StructInfo Field TK)
 from p"source_types.dewy" import SrcFile
 from p"checker_state.dewy" import (Local CheckerScope ValueLoop)
-from p"type_inference.dewy" import tu_prune
+from p"type_inference.dewy" import (tu_prune tu_unify)
+from p"type_constructors.dewy" import tb_mk_var
+from p"isolation_ops.dewy" import isolation_children
 from p"checker_loops.dewy" import (xb_enter xb_leave)
 from p"checker_loop_routes.dewy" import (value_loop_open value_loop_validate)
 from p"checker_expr.dewy" import check_expr
@@ -86,10 +88,52 @@ fl_named=(t:FWord name:string):>bool=>$unsafe {
     fl_types[0].ptr[t].kind =? 'struct_' and fl_structs[0].ptr[FWord(fl_types[0].ptr[t].st)].name =? name
 }
 fl_or_flags=(l:FWord f:FWord):>void=>$unsafe {fl_locals[0][l].flags=int32<overflow='wrap'>(FWord(fl_locals[0].ptr[l].flags) | f)}
+# A local literal made from copies of the counter can get its array element
+# type from a later fixed-array consumer. A scalar use gets the exact integer
+# immediately. This inspects at most 96 indexed nodes of a newly mixed loop.
+fl_array_only=(body:FWord binder:FWord):>bool=>$unsafe {
+    let work=[int64(body)]
+    let found=false
+    let remaining:FWord=96
+    loop remaining >? 0 {
+        if work.length =? 0 {return found}
+        remaining -= 1
+        let id=FWord(work.pop())
+        if id =? 0 {continue}
+        let node=fl_nodes[0].ptr[id]
+        if node.kind =? 'ident' and FWord(node.name) =? binder {return false}
+        if node.kind =? 'vardecl' and node.a =? 0 and fl_counter_array(FWord(node.b) binder @remaining) {
+            found=true
+            continue
+        }
+        let mask=FWord(isolation_children(node.kind))
+        if mask <? 0 or mask & 32 not=? 0 {return false}
+        if mask & 1 not=? 0 {work.push(FWord(node.a))}
+        if mask & 2 not=? 0 {work.push(FWord(node.b))}
+        if mask & 4 not=? 0 {work.push(FWord(node.c))}
+        if mask & 16 not=? 0 {
+            let length=FWord(node.nlist)
+            if work.length + length >? remaining {return false}
+            loop j in [FWord(0)..length) {work.push(fl_kid(id j))}
+        }
+    }
+    false
+}
+fl_counter_array=(n:FWord binder:FWord @remaining:FWord):>bool=>$unsafe {
+    let node=fl_nodes[0].ptr[n]
+    if node.kind not=? 'array' or node.b not=? 0 or node.nlist <=? 0 or FWord(node.nlist) >? remaining {return false}
+    loop i in [FWord(0)..FWord(node.nlist)) {
+        remaining -= 1
+        let child=fl_kid(n i)
+        let item=fl_nodes[0].ptr[child]
+        if item.kind not=? 'ident' or FWord(item.name) not=? binder or fl_flag(child 1024) {return false}
+    }
+    true
+}
 # `loop i in [a..b)` (NF_LITERAL 256, NF_STEP 32768): the endpoints (and step) checked
 # and joined; literal ones take the other's type, or their default. A written
 # exact integer among the bounds makes a Dewy range exact in either order.
-fl_range=(s:FWord it:FWord nv:FWord n1:FWord is_mut:bool pos:FWord):>void=>$unsafe {
+fl_range=(s:FWord it:FWord nv:FWord n1:FWord is_mut:bool pos:FWord):>FWord=>$unsafe {
     if fl_nodes[0].ptr[it].a =? 0 {for_error(it 0 1)}
     let t=check_expr(FWord(fl_nodes[0].ptr[it].a) 0)
     fl_nodes[0][it].a=int32<overflow='wrap'>(fl_last[0])
@@ -110,10 +154,11 @@ fl_range=(s:FWord it:FWord nv:FWord n1:FWord is_mut:bool pos:FWord):>void=>$unsa
     if la and lb and (not step or fl_flag(FWord(fl_nodes[0].ptr[it].c) 256)) {t=lit_default(FWord(fl_nodes[0].ptr[it].a))}
     if fl_kind(t) =? 'str_' {for_error(it 0 2)}
     if fl_kind(t) not=? 'int_' or fl_nodes[0].ptr[FWord(fl_nodes[0].ptr[it].a)].kind =? 'float_lit' or fl_nodes[0].ptr[FWord(fl_nodes[0].ptr[it].b)].kind =? 'float_lit' {
-        if for_date_range(s it t) {return}
+        if for_date_range(s it t) {return 0}
         for_error(it t 3)
     }
     let exact=fl_math_int[0]
+    let original=t
     let promoted=false
     if tu_prune(t) not=? exact and fl_dewy_at(pos) {
         let last=FWord(fl_nodes[0].ptr[it].b)
@@ -126,12 +171,30 @@ fl_range=(s:FWord it:FWord nv:FWord n1:FWord is_mut:bool pos:FWord):>void=>$unsa
     if step {fl_nodes[0][it].c=int32<overflow='wrap'>(coerce(FWord(fl_nodes[0].ptr[it].c) t))}
     if nv not=? 1 {for_error(s 0 4)}
     if is_mut {for_error(s 0 5)}
-    let l=new_local(n1 t pos)
+    let pending=promoted and original =? fl_int_type[0] and fl_array_only(FWord(fl_nodes[0].ptr[s].b) n1)
+    let l=new_local(n1 (if pending {tb_mk_var()} else {t}) pos)
     fl_nodes[0][s].sym=int32<overflow='wrap'>(l)
     fl_nodes[0][s].aux=0
-    if promoted {for_exact_range()}
+    if promoted and not pending {
+        fl_nodes[0][it].flags |= 8 # NF_MIXED_RANGE
+        for_exact_range()
+    }
     # An unbounded range in Dewy may ask for an exact, promoting cursor.
     if fl_nodes[0].ptr[it].b =? 0 and fl_dewy_at(pos) {for_open_range(s)}
+    if pending {l} else {0}
+}
+fl_settle_array_range=(s:FWord it:FWord l:FWord):>void=>$unsafe {
+    let inferred=FWord(fl_locals[0].ptr[l].type)
+    let t=tu_prune(inferred)
+    if t =? fl_int_type[0] {
+        fl_nodes[0][it].a=int32<overflow='wrap'>(coerce(FWord(fl_nodes[0].ptr[it].a) t))
+        if fl_nodes[0].ptr[it].b not=? 0 {fl_nodes[0][it].b=int32<overflow='wrap'>(coerce(FWord(fl_nodes[0].ptr[it].b) t))}
+        if fl_flag(it 32768) {fl_nodes[0][it].c=int32<overflow='wrap'>(coerce(FWord(fl_nodes[0].ptr[it].c) t))}
+        return
+    }
+    if not tu_unify(inferred fl_math_int[0]) {for_error(s t 9)}
+    fl_nodes[0][it].flags |= 8 # NF_MIXED_RANGE
+    for_exact_range()
 }
 # The element bindings over an array, text or fixed array (LF_BYREF 32,
 # LF_VALUEITER 33554432): by value, or in place (`loop @x in xs`).
@@ -205,7 +268,8 @@ fl_for=(s:FWord):>void=>$unsafe {
     let n2:FWord=0
     if nv >? 1 {n2=FWord(fl_nodes[0].ptr[fl_kid(s 1)].name)}
     let pos=fl_nodes[0].ptr[s].pos
-    if fl_nodes[0].ptr[it].kind =? 'range' {fl_range(s it nv n1 is_mut pos)}
+    let pending_range:FWord=0
+    if fl_nodes[0].ptr[it].kind =? 'range' {pending_range=fl_range(s it nv n1 is_mut pos)}
     else {
         let t=tu_prune(check_expr(it 0))
         it=fl_last[0]
@@ -227,6 +291,7 @@ fl_for=(s:FWord):>void=>$unsafe {
     if fl_flag(s 131072) {value_loop_open(s);}
     xb_enter(s)
     for_body(FWord(fl_nodes[0].ptr[s].b))
+    if pending_range not=? 0 {fl_settle_array_range(s it pending_range)}
     for_copied_binders(s)
     if fl_value_loops[0].length >? value_mark {value_loop_validate(value_mark s)}
     loop fl_value_loops[0].length >? value_mark {fl_value_loops[0].pop();}
