@@ -1,6 +1,6 @@
 $runtime_checks
 from p"checked_expression_nodes.dewy" import (type_node_of)
-from p"ast.jo" import (NF_MUT has_flag kid kids mk nkids nodes set_list)
+from p"ast.jo" import (NF_MUT add_flag has_flag kid kids mk nkids nodes set_list)
 from p"checker_source_positions.dewy" import (dewy_at)
 from p"coercion_queries.dewy" import (can_coerce)
 from p"checker_expr.dewy" import (check_expr)
@@ -71,6 +71,7 @@ callable_fits=(source:CallableCompatWord target:CallableCompatWord):>bool=>{
 }
 
 # `(a b) => f(a b)` in place of `@f`, checked against the expected function type.
+# A place parameter passes its place on: `(@a b) => f(@a b)`.
 fn_adapter=(n:CallableCompatWord et:CallableCompatWord expected:CallableCompatWord):>CallableCompatWord=>{
     let pos=nodes[n].pos
     let params:array<int64>=[]
@@ -79,8 +80,13 @@ fn_adapter=(n:CallableCompatWord et:CallableCompatWord expected:CallableCompatWo
         let param=mk('param' pos)
         nodes[param].name=int32(intern("$arg{i}"))
         nodes[param].a=int32(type_node_of(targ(et i) pos))
+        let arg=bc_ident("$arg{i}" pos)
+        if i <? 31 and (CallableCompatWord(types[et].mutmask) & (CallableCompatWord(1) << i)) not=? 0 {
+            add_flag(param NF_MUT)
+            add_flag(arg NF_MUT)
+        }
         params.push(param)
-        args.push(bc_ident("$arg{i}" pos))
+        args.push(arg)
     }
     let callee=mk('ident' pos)
     nodes[callee].name=nodes[n].name
