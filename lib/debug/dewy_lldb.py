@@ -18,6 +18,7 @@ import re
 import struct
 
 import lldb
+from dewy_format import rational_text
 
 LIMIT = 200         # elements shown of a long array
 TEXT_LIMIT = 10000  # bytes shown of a long string
@@ -113,19 +114,7 @@ def _range(v):
 
 def _fraction(v):
     n, d = (int(show(v.GetChildMemberWithName(f))) for f in FRACTION[:2])
-    if v.GetChildMemberWithName("_shown").GetValueAsUnsigned(0) == 1 and d:
-        rest = d
-        for p in (2, 5):
-            while rest % p == 0:
-                rest //= p
-        if rest == 1:  # (a decimal)
-            places = 0
-            while 10 ** places % d:
-                places += 1
-            digits = "%0*d" % (places + 1, abs(n) * 10 ** places // d)
-            whole = digits[:-places] + "." + digits[-places:] if places else digits
-            return "-" + whole if n < 0 else whole
-    return str(n) if d == 1 else "%d/%d" % (n, d)
+    return rational_text(n, d, v.GetChildMemberWithName("_shown").GetValueAsUnsigned(0))
 
 
 def _element_type(t):

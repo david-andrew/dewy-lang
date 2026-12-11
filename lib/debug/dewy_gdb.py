@@ -13,7 +13,17 @@
 # `int` is a word: even, the value shifted left one bit; odd, one more than the
 # address of a one-element BigInt array header ([sign:int64 limbs:array<uint64>],
 # each limb 32 bits of the magnitude, least significant first).
+import os
+import sys
+
 import gdb
+
+# GDB's `source` executes this file without putting its directory on sys.path.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    from dewy_format import rational_text
+finally:
+    sys.path.pop(0)
 
 LIMIT = 200         # elements shown of a long array
 TEXT_LIMIT = 10000  # bytes shown of a long string
@@ -46,6 +56,14 @@ def _length(pointer):
 
 def _name(t):
     return t.name or t.strip_typedefs().name or ""
+
+
+def _tagged_type(t):
+    while t.code == gdb.TYPE_CODE_TYPEDEF:
+        if t.name == "int":
+            return True
+        t = t.target()
+    return False
 
 
 def _text(pointer):
@@ -104,7 +122,7 @@ def show(val):
     name = _name(val.type)
     if name.startswith("secret<") or name.startswith("secret["):
         return "<redacted>"
-    if name == "int" and t.code == gdb.TYPE_CODE_INT:
+    if _tagged_type(val.type):
         return str(tagged_int(int(val)))
     if _word_optional(name, t):
         word = int(val) & MASK
@@ -135,6 +153,8 @@ def show(val):
     if t.code != gdb.TYPE_CODE_STRUCT:
         return str(val)
     fields = [f.name for f in t.fields()]
+    if name in ("rational", "rational<int64>") and set(fields) == {"numerator", "denominator", "_shown"}:
+        return rational_text(int(show(val["numerator"])), int(show(val["denominator"])), int(val["_shown"]))
     if fields == ["value", "has"] and name.endswith("?"):
         return show(val["value"]) if bool(val["has"]) else "none"
     if fields == ["__keys", "vals", "slots", "hashes", "gone", "ngone"]:
@@ -186,7 +206,7 @@ class DewyPrinter:
 def lookup(val):
     t = val.type.strip_typedefs()
     name = _name(val.type)
-    if name == "int" and t.code == gdb.TYPE_CODE_INT:
+    if _tagged_type(val.type):
         return DewyPrinter(val)
     if _word_optional(name, t):
         return DewyPrinter(val)
