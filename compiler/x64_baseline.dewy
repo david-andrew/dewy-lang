@@ -9,7 +9,7 @@ $runtime_checks
 from p"@lib/core/math.jo" import (f32_bits f64_bits)
 from p"arena.jo" import (arena_runtime_ready)
 from p"checker_state.dewy" import (SK local_env_off prelude_sym)
-from p"ast.jo" import (NF_COMPREHENSION NF_GENERIC NF_GLOBAL NF_INBOUNDS NF_INCLUSIVE NF_INDEX_CAPTURED NF_MUT NF_RELOOKUP NF_STEP NF_STMT NF_U64 NF_UNSCOPED has_flag kid kid2 kids lists nkids nkids2 nodes)
+from p"ast.jo" import (NF_COMPREHENSION NF_GENERIC NF_GLOBAL NF_INBOUNDS NF_INCLUSIVE NF_INDEX_CAPTURED NF_MIXED_RANGE NF_MUT NF_RELOOKUP NF_STEP NF_STMT NF_U64 NF_UNSCOPED has_flag kid kid2 kids lists nkids nkids2 nodes)
 from p"callback_ops.dewy" import (callback_key)
 from p"callback_specialize.jo" import (callback_calls)
 from p"check.jo" import (FK_INIT FK_LAMBDA FK_NORMAL FK_PARTIAL LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_CONST LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_PARAM LF_PARTBORROW LF_RESIZED LF_SHARED LF_VALUECAP decl_infos fns globals lib_dir locals modules runtime_memeq runtime_streq syms value_equal_fns want_loop_watch)
@@ -60,7 +60,7 @@ from p"type_refinement.dewy" import (tr_compact_seen)
 from p"lower_storage.dewy" import (box_dflt_off boxed_field_of field_store_type is_shared note_mt_active place_storage_type st_rc_only storage_signed store_type vc)
 from p"lower_views.dewy" import (is_forced_fresh_array is_uniq_array)
 from p"math_lower.jo" import (math_word_captures)
-from p"math_ops.dewy" import (math_default_formatter math_payload_type)
+from p"math_ops.dewy" import (math_default_formatter math_payload_type math_word_bound)
 from p"member_admit.dewy" import (member_seen_owners)
 from p"member_replay.jo" import (member_compact_enabled member_compact_owners member_trace)
 from p"native_debug.dewy" import (sym_name)
@@ -5032,6 +5032,13 @@ bl_scan_intrinsic=(e:BlWord):>bool=>$unsafe {
     false
 }
 
+# A mixed unit range starting at a sequence length can use the shared word
+# loop when the exact end fits. The direct emitter would tag each counter.
+bl_mixed_word_range=(a:BlWord start:BlWord end_:BlWord stepped:bool):>bool=>$unsafe {
+    if stepped or not has_flag(a NF_MIXED_RANGE) or nodes.ptr[start].kind not=? 'conv' {return false}
+    let original=BlWord(nodes.ptr[start].a)
+    nodes.ptr[original].kind =? 'intrinsic' and nodes.ptr[original].aux =? int32(int64(IN.len)) and math_word_bound(end_)
+}
 bl_scan_for=(e:BlWord):>bool=>$unsafe {
     let aux=nodes.ptr[e].aux
     let a:BlWord=BlWord(nodes.ptr[e].a)
@@ -5048,6 +5055,7 @@ bl_scan_for=(e:BlWord):>bool=>$unsafe {
         if (linfo & (13 | BL_TI_SAT)) not=? 5 {return false}
         let ra=BlWord(nodes.ptr[a].a)
         let rb=BlWord(nodes.ptr[a].b)
+        if bl_mixed_word_range(a ra rb stepped) {return false}
         if stepped and (linfo & 64) not=? 0 {
             let rc=BlWord(nodes.ptr[a].c)
             if (fl & (LF_ASSIGNED | LF_ADDR | LF_MUTPARAM | LF_EXPOSED)) not=? 0 or not bl_is_small_math(ra) or not bl_is_small_math(rb) or not bl_is_small_math(rc) {return false}
@@ -6041,6 +6049,7 @@ bl_sp_for_ok=(e:BlWord):>bool=>$unsafe {
         if (linfo & (13 | BL_TI_SAT)) not=? 5 {return false}
         let ra=BlWord(nodes.ptr[a].a)
         let rb=BlWord(nodes.ptr[a].b)
+        if bl_mixed_word_range(a ra rb stepped) {return false}
         if stepped and (linfo & 64) not=? 0 {
             let rc=BlWord(nodes.ptr[a].c)
             if (fl & (LF_ASSIGNED | LF_ADDR | LF_MUTPARAM | LF_EXPOSED)) not=? 0 or not bl_is_small_math(ra) or not bl_is_small_math(rb) or not bl_is_small_math(rc) {return false}

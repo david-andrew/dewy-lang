@@ -153,6 +153,9 @@ main = ():
 
 # The Jo services checker_for_loops calls, routed to the driver.
 FOR_JO = {
+    'util.jo': {
+        'name_of': 'name_of = (n: int) -> str: ""',
+    },
     'isolation.jo': {
         'node_store.dewy': "use 'node_store.dewy'",
         'isolation_children': 'isolation_children = (k: NK) -> int: 0',

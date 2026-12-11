@@ -1,4 +1,4 @@
-"""A guarded mixed range uses word lowering in checker_for_loops and math_ops."""
+"""Guarded mixed ranges use word lowering in math_ops and x64_baseline."""
 import re
 import subprocess
 from pathlib import Path
@@ -9,10 +9,14 @@ from tests.support import compiler  # noqa: F401
 
 
 @pytest.mark.core_quick
+@pytest.mark.parametrize('mode', ['--debug', '--release'])
 @pytest.mark.parametrize('policy', ['', '$runtime_checks\n'])
-def test_proven_mixed_range_uses_word_counter(compiler, tmp_path, policy):
+@pytest.mark.parametrize('derived', [False, True])
+def test_proven_mixed_range_uses_word_counter(compiler, tmp_path, policy, mode, derived):
     source = tmp_path / 'word_range.dewy'
-    source.write_text(policy + '''count = (xs:array<int64> n:int):>int64<overflow='wrap'> => {
+    parameter = 'offset' if derived else 'n'
+    setup = '    let n = offset\n' if derived else ''
+    source.write_text(policy + f"count = (xs:array<int64> {parameter}:int):>int64<overflow='wrap'> => {{\n" + setup + '''\
     let result:int64<overflow='wrap'> = 0
     if 0 <=? n <=? 500000 {
         loop i in [xs.length..n) {result += 1}
@@ -23,7 +27,7 @@ main = () => printl(count([1 2 3] 10))
 ''')
     binary = tmp_path / 'word_range'
     build = subprocess.run(
-        [compiler, 'build', '--release', '--ir', source, '-o', binary],
+        [compiler, 'build', mode, '--ir', source, '-o', binary],
         capture_output=True, text=True, timeout=30,
     )
     assert build.returncode == 0, build.stderr
