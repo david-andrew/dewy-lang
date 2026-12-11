@@ -4988,7 +4988,11 @@ main = ():>void => {
 
 The optional second argument indents by that many spaces. Records become JSON
 objects, arrays and tuples become arrays, dictionaries become objects with string
-keys, and `none` becomes `null`. Typed writing preserves all signed and unsigned
+keys, and `none` becomes `null`. Record fields are written in declaration order.
+For an anonymous record literal, or a binding initialized with one, this is the
+order of the fields in the literal. Where the writer has only the anonymous
+record's type, such as for a function parameter, it uses name order.
+Typed writing preserves all signed and unsigned
 integer values through 64 bits, plus round-tripping finite float representations
 including negative zero. Readers in other languages must also support the number
 range if they need to preserve large IDs exactly. A `rational` is written as an exact

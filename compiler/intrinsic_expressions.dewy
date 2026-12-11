@@ -12,6 +12,7 @@ from p"string_domains.jo" import (string_set_obligations string_set_owners)
 from p"secret_checks.dewy" import (secret_reveal secret_wrap)
 from p"checker_startup.dewy" import (load_game_file)
 from p"checker_runtime_functions.dewy" import (runtime_fn)
+from p"checker_constant_queries.dewy" import (constant_binding)
 from p"checker_call_resolve.dewy" import (resolve_fn_call)
 from p"refine_ops.dewy" import (representation_deep)
 from p"refine.jo" import (refine_active str_sets)
@@ -44,7 +45,7 @@ from p"type_expression_forms.dewy" import (expr_as_type)
 from p"exact.jo" import (exact_shader_roots)
 from p"util.jo" import (err_notes files intern name_of pos_file pos_in_lib)
 from p"embed_walk.dewy" import (embed_dir_walk)
-from p"type_ops.dewy" import (dt get_struct_inst int_policy layout mk_array mk_fn mk_generator mk_packed_ptr mk_ptr unify)
+from p"type_ops.dewy" import (dt fixed_len get_struct_inst int_policy layout mk_array mk_fixed mk_fn mk_generator mk_packed_ptr mk_ptr mk_tuple unify)
 from p"checker_generators.dewy" import (gen_extend_rewrite gen_iter_value_wrap)
 from p"program_settings.dewy" import (dir_program_setting)
 from p"directives.jo" import (dir_find dir_module_start dir_program_values dir_runtime_caps dir_runtime_policies dir_runtime_settings dir_scopes)
@@ -54,14 +55,14 @@ from p"checks_thin.dewy" import (dewy_channel_loop_type dewy_iterator_type fs_em
 from p"checker_source_positions.dewy" import (dewy_at)
 from p"checker_module_lookup.dewy" import (demand_name module_lookup)
 from p"data_access.dewy" import (data_access_note)
-from p"check.jo" import (FK_INIT lib_dir ctxs cx fns locals prelude syms throwing_iters value_loops)
-from p"checker_state.dewy" import (place_growth live_body_indexes pending_set_node psite_move psite_note prelude_sym)
+from p"check.jo" import (FK_INIT lib_dir ctxs cx fns globals locals prelude syms throwing_iters value_loops)
+from p"checker_state.dewy" import (place_growth live_body_indexes local_record_literals pending_set_node psite_move psite_note prelude_sym)
 from p"pending_sets.dewy" import (pending_set_create pending_set_is pending_set_unsettled_node_error)
 from p"concurrency_types.dewy" import (concurrency_require_zero)
 from p"concurrency_tasks.dewy" import (concurrency_report)
 from p"call_lookup_context.dewy" import (ci program_str_fn)
 from p"literal_context.dewy" import (check_to finalize_literal is_lit)
-from p"checker_type_entries.dewy" import (check_struct_fields)
+from p"checker_type_entries.dewy" import (check_struct_fields get_fn_inst)
 from p"checker_expr.dewy" import (check_expr check_intrinsic)
 from p"checks_value_hooks.dewy" import (call_shaped_rows expr_shaped_rows nested_rows)
 from p"rational_types.dewy" import (bundled_rational_type bundled_word_rational_type)
@@ -1039,10 +1040,85 @@ ir_fmt_struct=(n:int64 args:array<int64> nargs:int64 expected:int64):>int64=>$un
     ir_finish(n r)
 }
 
+json_literal_source=(value:int64):>int64=>$unsafe {
+    let source=value
+    if nodes.ptr[value].kind =? 'ident' {
+        let ref=IntrinsicExpressionsWord(nodes.ptr[value].sym)
+        source=0
+        if nodes.ptr[value].aux =? 1 {source=local_record_literals.get(ref) ?? 0}
+        else if nodes.ptr[value].aux =? 2 and globals.ptr[ref].decl not=? 0 {
+            source=IntrinsicExpressionsWord(nodes.ptr[globals.ptr[ref].decl].b)
+        }
+        if source =? 0 {source=constant_binding(value)}
+    }
+    # A spread is checked as a block that captures its operands and returns
+    # their constructed record.
+    loop source not=? 0 and nodes.ptr[source].kind =? 'block' and nkids(source) >? 0 {
+        let tail=kid(source nkids(source) - 1)
+        if nodes.ptr[tail].kind not=? 'exprstmt' {break}
+        source=IntrinsicExpressionsWord(nodes.ptr[tail].a)
+    }
+    source
+}
+
+# O(fields of the anonymous literals visible to this call). The canonical
+# schema is unchanged. An order is a compile-time tuple: each entry is a
+# fixed array whose length encodes the field slot plus one, or a pair of
+# that slot and the order of its nested record.
+json_literal_order=(value:int64 t:int64):>int64=>$unsafe {
+    if value =? 0 or types.ptr[t].kind not=? 'struct_' {return 0}
+    let si=IntrinsicExpressionsWord(types.ptr[t].st)
+    if not structs.ptr[si].record_ {return 0}
+    let source=json_literal_source(value)
+    if source =? 0 or nodes.ptr[source].kind not=? 'call' or nodes.ptr[source].aux not=? 2 or prune(ntype(source)) not=? t {return 0}
+    let count=IntrinsicExpressionsWord(structs.ptr[si].nfields)
+    let first=IntrinsicExpressionsWord(structs.ptr[si].fields)
+    let metadata=IntrinsicExpressionsWord(nodes.ptr[source].c)
+    if metadata not=? 0 and nkids(metadata) not=? count {return 0}
+    let changed=metadata not=? 0
+    let children:array<int64>=[]
+    loop i in [0..count) {
+        let slot=if metadata =? 0 {i} else {nodes.ptr[kid(metadata i)].ival}
+        let ft=prune(IntrinsicExpressionsWord(fields.ptr[first + slot].type))
+        let child=json_literal_order(kid(source slot) ft)
+        if child not=? 0 {changed=true}
+        children.push(child)
+    }
+    if not changed {return 0}
+    let order:array<int64>=[]
+    loop i in [0..count) {
+        let slot=if metadata =? 0 {i} else {nodes.ptr[kid(metadata i)].ival}
+        let field=mk_fixed(T_U8 slot + 1)
+        let child=children[i]
+        order.push(if child =? 0 {field} else {mk_tuple([field child])})
+    }
+    mk_tuple(order)
+}
+
+json_ordered_instance=(name:string module:int64 t:int64 order:int64 pos:int64):>int64=>$unsafe {
+    let id=intern(name)
+    demand_name(id)
+    let s=module_lookup(module id)
+    if s =? 0 {return 0}
+    get_fn_inst(IntrinsicExpressionsWord(syms.ptr[s].decl) [t order] pos)
+}
+
+json_ordered_call=(n:int64 called:int64):>void=>$unsafe {
+    let value=kid(n 0)
+    let t=prune(ntype(value))
+    let order=json_literal_order(value t)
+    if order =? 0 {return}
+    let f=json_ordered_instance("__json_ordered_record" IntrinsicExpressionsWord(fns.ptr[called].mod) t order nodes.ptr[n].pos)
+    if f not=? 0 {nodes.ptr[n].sym=int32(f)}
+}
+
 ir_json_fields=(n:int64 args:array<int64> nargs:int64 expected:int64):>int64=>$unsafe {
     if n <? -999999 {return ir_json_fields(0 args nargs expected)}
     let r=T_VOID
-        nargs_check(n nargs 4 4 "__json_fields")
+        let ordered=nargs =? 5 and pos_in_lib(nodes.ptr[n].pos)
+        nargs_check(n nargs 4 (if ordered {5} else {4}) "__json_fields")
+        let order=if ordered {expr_as_type(args[4])} else {0}
+        if order not=? 0 {set_list(n [args[0] args[1] args[2] args[3]])}
         # These calls are emitted by lowering, so check and finalize their
         # bodies now rather than instantiating new functions during emission.
         loop name in ["__json_key" "__json_sep" "__json_newline" "__json_write_str"] {runtime_fn(name);}
@@ -1095,12 +1171,18 @@ ir_json_fields=(n:int64 args:array<int64> nargs:int64 expected:int64):>int64=>$u
         else if k =? 'secret' {fatal(nodes.ptr[n].pos "a {dt(t)} is never written as JSON: its value is hidden (a field holding `x.reveal` writes it, where showing it is intended)")}
         else {fatal(nodes.ptr[n].pos "a value of type {dt(t)} cannot be written as JSON")}
         let refs:array<int64>=[]
-        loop ft in fts {
+        loop i in [0..fts.length) {
+            let entry=if order =? 0 {0} else {targ(order i)}
+            let nested=entry not=? 0 and tkind(entry) =? 'tuple'
+            let slot=if entry =? 0 {i} else {fixed_len(if nested {targ(entry 0)} else {entry}) - 1}
+            let ft=fts[slot]
             let ref=mk('fnref' nodes.ptr[n].pos)
+            nodes.ptr[ref].ival=slot
             # Lowering passes the field's exact storage. Do not select an
             # array overload that expects an implicit fixed-to-dynamic copy.
             let writer=if tkind(ft) =? 'fixed' {"__json_write_fixed"} else {"__json_write_value"}
-            let wf=resolve_by_types(intern(writer) [bt ft T_INT T_INT] nodes.ptr[n].pos true)
+            let wf=if nested {json_ordered_instance("__json_write_ordered" IntrinsicExpressionsWord(ctxs.ptr[cx].mod) ft targ(entry 1) nodes.ptr[n].pos)}
+                else {resolve_by_types(intern(writer) [bt ft T_INT T_INT] nodes.ptr[n].pos true)}
             nodes[ref].sym = int32<overflow='wrap'>(wf)
             ast_note_indirect_fn(wf)
             refs.push(ref)

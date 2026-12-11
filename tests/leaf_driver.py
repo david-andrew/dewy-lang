@@ -75,6 +75,12 @@ def build_leaf_driver(compiler, release, driver, extra_stems=(), doubles=None, j
              'packed_bits', 'type_queries',
              'type_intern', 'type_inference', 'type_constructors', 'type_labels',
              'type_unions', 'checker_alias', 'checker_resolve', 'checker_coerce') + tuple(doubles) + extra_stems
+    if ('main.jo' not in jo_doubles and 'checker_expr' in stems
+            and 'intrinsic_expressions' not in stems and 'expr.jo' in jo_doubles):
+        # The isolated call checker has no bundled JSON writer to specialize.
+        expr = jo_doubles['expr.jo']
+        if 'json_ordered_call = ' not in expr:
+            jo_doubles['expr.jo'] = expr + '\njson_ordered_call = (n: int, called: int): return\n'
     # These isolated resolver drivers have no nominal error hierarchy.
     if 'main.jo' not in jo_doubles:
         jo_doubles.setdefault('one_off_errors.dewy',
