@@ -641,6 +641,25 @@ fact_nd_stack_shape=(n:NdWord @s:FactState parts:NdWord):>array<int64>=>$unsafe 
     }
     dims
 }
+# The element type may hold the shape of every frame, including after a
+# filter with a data-dependent count. Prove it for an arbitrary member in a
+# separate state, since an empty array need not contain any such value.
+fact_nd_frames_match=(n:NdWord s:FactState dims:array<int64>):>bool=>$unsafe {
+    let t=prune(telem(representation_type(ntype(kid(n 0)))))
+    if tkind(t) not=? 'refined' or not nd_shape_predicates.has(NdWord(types.ptr[t].st)) {return false}
+    let trial=s
+    let frame=fact_new(@trial FactBound() FactTerm(type=t))
+    ref_assume(t frame [] @trial)
+    if not trial.live {return false}
+    let rank=fact_nd_rank(@trial frame t)
+    let wanted=fact_constant(@trial NdWord(dims.length) - 1)
+    if fact_compare(trial 'eq' rank wanted) not=? 1 {return false}
+    loop axis in [NdWord(1)..NdWord(dims.length)) {
+        let extent=fact_nd_dim(@trial frame t fact_constant(@trial axis - 1))
+        if fact_compare(trial 'eq' extent dims[axis]) not=? 1 {return false}
+    }
+    true
+}
 # Literal rows written alike (`[[0 1] [1 0]]`) all have the length written. O(rows).
 fact_nd_literal_width=(@s:FactState rows0:NdWord):>int64=>$unsafe {
     let rows=rows0
@@ -691,11 +710,18 @@ fact_nd_check=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>void=>{
         let height=fact_project(@s values[0] (-1) false T_INT)
         fact_nd_need(n @s 'eq' height values[1] "the comprehension produces {wit_text(kid(n 1))} rows");
         fact_nd_need(n @s 'le' fact_constant(@s 0) values[2] "the annotated row length is nonnegative");
-        let empty=fact_bound(s height).hi =? 0
-        let i=fact_projection_find(s values[0] FACT_ELEMENT_SAME_LENGTH false)
-        if i <? 0 {i=fact_projection_find(s values[0] FACT_ELEMENT_LENGTH false)}
-        let width=if i >=? 0 {s.projections[i].value} else {fact_nd_literal_width(@s kid(n 0))}
-        let proven=empty or fact_nd_need(n @s 'eq' width values[2] "each comprehension row has length {wit_text(kid(n 2))}")
+        let empty=fact_bound_ref(@s height).hi =? 0
+        let width=if empty {0} else {fact_nd_rows_width(n @s values[0])}
+        let source=kid(n 0)
+        let named=$unsafe (nodes.ptr[source].kind =? 'ident')
+        let proven=false
+        if empty {proven=true}
+        else if width =? 0 and named {
+            proven=fact_nd_need(n @s 'eq' fact_constant(@s 0) fact_constant(@s 1) "every stacked row has the same length")
+        } else {
+            let known=if width >? 0 {width} else {fact_nd_literal_width(@s source)}
+            proven=fact_nd_need(n @s 'eq' known values[2] "each comprehension row has length {wit_text(kid(n 2))}")
+        }
         if not fact_probe_on and nodes[kid(n 3)].kind =? 'bool_lit' {dir_index(kid(n 3) proven)}
         return
     }
@@ -1060,6 +1086,37 @@ fact_nd_capture=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>int64=>
         fact_nd_need(n @s 'eq' product length "reshape's dimensions multiply to its element count" "change the dimensions so their product equals the number of data elements, or supply data of the requested size");
         return fact_nd_make(n @s dims data)
     }
+    if kind =? 159 {
+        # A shaped stack checks the captured frame count and each present
+        # frame's shape. An empty source has no constraints on its inner axes.
+        # Use indexed projections and the same cap as the inferred stack.
+        let shape=values[1]
+        let rank=fact_bound(s fact_project(@s shape (-1) false T_INT))
+        let one=fact_constant(@s 1)
+        if rank.wide or rank.lo not=? rank.hi or rank.lo <? 2 or rank.hi >? 32 {
+            fact_nd_need(n @s 'eq' fact_fresh(@s T_INT) one "stack has a declared shape of at least two dimensions");
+            return fact_fresh(@s ntype(n))
+        }
+        let height=fact_project(@s values[0] (-1) false T_INT)
+        let dims:array<int64>=[]
+        loop axis in [0..rank.lo) {
+            let extent=fact_project(@s shape fact_constant(@s axis) true T_INT)
+            dims.push(extent)
+            if axis >? 0 {fact_nd_need(n @s 'le' fact_constant(@s 0) extent "the annotated frame dimensions are nonnegative");}
+        }
+        fact_nd_need(n @s 'eq' height dims[0] "stack produces the declared number of frames");
+        if fact_bound_ref(@s height).hi not=? 0 and not fact_nd_frames_match(n s dims) {
+            let actual=fact_nd_stack_shape(n @s values[0])
+            if actual.length not=? dims.length {
+                fact_nd_need(n @s 'eq' fact_constant(@s 0) one "every stacked array has the same shape");
+            } else {
+                loop axis in [1..rank.lo) {
+                    fact_nd_need(n @s 'eq' actual[axis] dims[axis] "the stacked frames have the declared shape");
+                }
+            }
+        }
+        return fact_nd_make(n @s dims)
+    }
     if kind >=? 100 or kind =? 6 {fact_nd_check(n @s values (if kind =? 6 {107} else {kind}))}
     if kind =? 17 {
         let shape=values[1]
@@ -1096,9 +1153,17 @@ fact_nd_capture=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>int64=>
     if kind =? 116 {return fact_nd_make(n @s [values[1] values[2]])}
     if kind =? 117 {
         let height=fact_project(@s values[0] (-1) false T_INT)
-        let width=fact_nd_rows_width(n @s values[0])
-        if fact_bound(s height).hi =? 0 {width=fact_constant(@s 0)}
-        return fact_nd_make(n @s [height (if width not=? 0 {width} else {fact_fresh(@s T_INT)})])
+        let count=fact_bound_ref(@s height)
+        let width=if count.hi =? 0 {fact_constant(@s 0)} else {fact_nd_rows_width(n @s values[0])}
+        # A shared row-length fact describes existing rows. In an inferred
+        # stack an empty input yields width zero. A square stack's width
+        # agrees with its height on both paths.
+        let common=fact_bound(s width)
+        let always=common.lo =? 0 and common.hi =? 0 and not common.wide
+        if width not=? 0 and (count.lo >? 0 or always or fact_compare(s 'eq' width height) =? 1) {
+            return fact_nd_make(n @s [height width])
+        }
+        return fact_nd_make(n @s [height fact_new(@s FactBound(0 FACT_MAX) FactTerm(type=T_INT))])
     }
     if kind =? 127 {
         let height=fact_project(@s values[0] (-1) false T_INT)

@@ -353,6 +353,7 @@ main = ():
 EXPR_JO = r'''use 'driver.jo'
 use 'node_store.dewy'
 use 'checker_types.dewy'
+use 'checker_expr.dewy'
 expr_complete = (): xe_complete_host()
 ident_unknown = (n: int, expected: int, nm: int): xe_unknown_host(n, expected, nm)
 expr_module = (m: int, name: int) -> int: xe_module_host(m, name)
@@ -445,7 +446,12 @@ call_int_literal = (n: int, ex: int) -> int:
     if zc_literal == -2: print("literal-error:{n}"); exit(19)
     if zc_literal >= 0: nodes[n].op_ext = node_with_aux2(nodes[n].op_ext, i32(0))
     zc_literal
-call_shaped_rows = (n: int, dims: int[], ex: int) -> int: 0
+call_shaped_value = (n: int, ex: int) -> int:
+    at = int(nodes[n].list)
+    check_expr(int(lists[at]), ex)
+    nodes[xe_checked].flags |= 128
+    lists[at] = i32(xe_checked)
+    -1
 call_stack_alike = (n: int) -> bool: false
 expr_shaped_rows = (n: int, expected: int) -> int: 0
 call_map_rows = (n: int, ex: int): events.push("map-rows:{n}:{ex}")

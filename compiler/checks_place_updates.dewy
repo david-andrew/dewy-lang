@@ -1,5 +1,5 @@
 $runtime_checks
-from p"checks_value_hooks.dewy" import (call_shaped_rows empty_shapes nested_rows)
+from p"checks_value_hooks.dewy" import (empty_shapes nested_rows)
 from p"coerce_expression.dewy" import (coerce)
 from p"overload_type_lookup.dewy" import (resolve_by_types)
 from p"expression_types.dewy" import (ntype)
@@ -561,7 +561,17 @@ shape_checked_value=(s:PlaceUpdateWord):>void=>$unsafe {
         }
         empty_shapes[value]=sizes
     }
-    else if nodes.ptr[value].kind =? 'array' and not array_has_spread(value) {known=[nkids(value)]}
+    else if nodes.ptr[value].kind =? 'array' and not array_has_spread(value) {
+        # A full annotation can reshape zero cells using a proven zero extent.
+        if nkids(value) >? 0 or nkids(tn) <? 2 or shape_annotation_dims(tn).length =? 0 {known=[nkids(value)]}
+        else {
+            let all_positive=true
+            loop dim in kids(tn) {
+                if nodes.ptr[dim].kind not=? 'int_lit' or nodes.ptr[dim].ival <=? 0 {all_positive=false; break}
+            }
+            if all_positive {known=[0]}
+        }
+    }
     let proven=false
     if known.length >? 0 {
         let written:array<int64>=[]
@@ -593,8 +603,12 @@ shape_checked_value=(s:PlaceUpdateWord):>void=>$unsafe {
     }
     if not has_wild {
         shape_from_annotation(value tn)
-        let grid=call_shaped_rows(value dims t)
-        if grid not=? 0 {nodes.ptr[s].b=int32(grid); return}
+        if not proven or nested_rows(value) {
+            let sizes=mk('array' pos)
+            set_list(sizes dims)
+            nodes.ptr[s].b=int32(bc_call("__shape_value" [value sizes] pos))
+            return
+        }
     }
     check_expr(value t);
     let typed=coerce(last_checked t)
@@ -603,22 +617,16 @@ shape_checked_value=(s:PlaceUpdateWord):>void=>$unsafe {
         nodes.ptr[s].b=int32(typed)
         return
     }
-    if has_wild {
-        let held="__shape_{s}"
-        let bind=bc_let(held typed pos)
-        add_flag(bind NF_LOOPCOUNT)
-        let stmts:array<int64>=[bind bc_stmt(bc_call("__shape_rank" [bc_ident(held pos) bc_int(dims.length pos)] pos) pos)]
-        loop i in 0.. and dim in dims {
-            if nodes.ptr[dim].kind =? 'ident' and name_of(PlaceUpdateWord(nodes.ptr[dim].name)) =? "_" {continue}
-            stmts.push(bc_stmt(bc_call("__shape_check" [bc_ident(held pos) bc_int(i pos) dim] pos) pos))
-        }
-        stmts.push(bc_stmt(bc_ident(held pos) pos))
-        nodes.ptr[s].b=int32(bc_block(stmts pos))
-        return
+    let held="__shape_{s}"
+    let bind=bc_let(held typed pos)
+    add_flag(bind NF_LOOPCOUNT)
+    let stmts:array<int64>=[bind bc_stmt(bc_call("__shape_rank" [bc_ident(held pos) bc_int(dims.length pos)] pos) pos)]
+    loop i in 0.. and dim in dims {
+        if nodes.ptr[dim].kind =? 'ident' and name_of(PlaceUpdateWord(nodes.ptr[dim].name)) =? "_" {continue}
+        stmts.push(bc_stmt(bc_call("__shape_check" [bc_ident(held pos) bc_int(i pos) dim] pos) pos))
     }
-    let sizes=mk('array' pos)
-    set_list(sizes dims)
-    nodes.ptr[s].b=int32(bc_call("__shape_value" [typed sizes] pos))
+    stmts.push(bc_stmt(bc_ident(held pos) pos))
+    nodes.ptr[s].b=int32(bc_block(stmts pos))
 }
 place_shape_text=(ds:array<int64>):>string=>{
     let out=""

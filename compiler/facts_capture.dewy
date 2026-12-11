@@ -1599,7 +1599,18 @@ fc_loop=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     let indexed=k =? 'for_' and (nodes.ptr[n].aux =? 1 or nodes.ptr[n].aux =? 2) and nodes.ptr[n].c not=? 0 and files[pos_file(nodes.ptr[n].pos)].is_dewy
     let mapped=k =? 'for_' and nodes.ptr[n].aux =? 3 and is_map_entries_type(fact_type(ntype(CaptureWord(nodes.ptr[n].a))))
     if indexed or mapped {base=fact_capture(CaptureWord(nodes.ptr[n].a) @s)}
-    if indexed and fact_comprehensions.length >? 0 and fact_comprehensions.has(n) {capture_comprehension_sources[0][n]=base}
+    if indexed and fact_comprehensions.length >? 0 and fact_comprehensions.has(n) {
+        capture_comprehension_sources[0][n]=base
+        # An ordinary array comprehension iterates the captured source. If
+        # that source has no elements, the body cannot change its accumulator.
+        if base >? 0 and nodes.ptr[n].aux =? 1 and tkind(fact_type(ntype(CaptureWord(nodes.ptr[n].a)))) =? 'array' {
+            let length=fact_projection_find(s base (-1) false)
+            if length >=? 0 and fact_bound_ref(@s s.projections[length].value).hi =? 0 {
+                ft_set_back_only(saved_back_only);
+                return 0
+            }
+        }
+    }
     let pushes:array<[int64 int64]>=[]
     let growers:array<[int64 int64]>=[]
     let sums:array<[int64 FactBound]>=[]

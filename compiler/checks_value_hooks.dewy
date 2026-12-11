@@ -5,6 +5,7 @@ from p"coerce_expression.dewy" import (coerce)
 from p"checker_source_positions.dewy" import (dewy_at)
 from p"checker_block_entries.dewy" import (check_block)
 from p"checker_contexts.dewy" import (cur_mod)
+from p"checker_import_discovery.dewy" import (ensure_bundled_import)
 from p"expression_types.dewy" import (ntype)
 from p"checked_expression_nodes.dewy" import (type_node_of)
 
@@ -33,6 +34,7 @@ from p"checker_call_queries.dewy" import (collect_fns)
 from p"call_lookup_context.dewy" import (ci)
 from p"aggregate_sources.dewy" import (dewy_classify_spread dewy_spread_source_type fixed_literal literal_union_member values_spread_call)
 from p"numeric_library_types.dewy" import (bundled_bigint_type is_nd is_packed_nd)
+from p"prelude_ops.dewy" import (dewy_prelude_lookup)
 from p"callable_compatibility.dewy" import (lambda_member lambda_param_widens lambda_widen_param)
 from p"operator_lookup.dewy" import (op_overload)
 from p"soa_helpers.dewy" import (check_soa_method)
@@ -40,7 +42,7 @@ from p"expr_rare.dewy" import (check_matrix dewy_record_spread_entries)
 from p"dotted_checks.dewy" import (dewy_new_axis)
 from p"checks_thin_expr.dewy" import (ce_expected ce_finish check_lambda check_range_value is_map_type nd_elem)
 from p"checks_call_hints.dewy" import (name_before_eq)
-from p"checks_builders.dewy" import (bc_bool bc_block bc_call bc_ident bc_int bc_let bc_stmt bc_str mk_name)
+from p"checks_builders.dewy" import (bc_bool bc_block bc_call bc_field bc_ident bc_int bc_let bc_stmt bc_str mk_name)
 from p"checked_expression_nodes.dewy" import (bc_bin)
 from p"checker_signature.dewy" import (fn_sig_ensure)
 from p"call_lookup_context.dewy" import (decl_in_prelude)
@@ -58,7 +60,7 @@ from p"refine_metadata.dewy" import (is_total_dict representation_type ref_valid
 from p"refine_rare.dewy" import (total_literal_check)
 from p"reflect_ops.dewy" import (reflect_name reflect_record)
 from p"sibling_ops.dewy" import (sibling_index_narrow)
-from p"types.jo" import (T_BOOL T_MATH_INT T_STR has_var is_int prune struct_targ structs targ tkind type_eq types)
+from p"types.jo" import (T_BOOL T_MATH_INT T_STR has_var is_int prune struct_targ structs targ telem tkind type_eq types)
 from p"type_ops.dewy" import (dt is_soa is_values mk_array mk_tuple)
 from p"units.jo" import (quantity_unary_literal)
 from p"unit_ops.dewy" import (quantity_constant quantity_unary)
@@ -199,12 +201,117 @@ call_int_literal=(n:int64 ex:int64):>int64=>$unsafe {
 # A shaped annotation supplies both extents and the type of the cells.
 # Check the comprehension as rows before dispatching to the flat constructor.
 call_shaped_rows=(value:int64 dims:array<int64> ex:int64):>int64=>$unsafe {
-    if dims.length not=? 2 or not nested_rows(value) or not is_nd(ex) {return 0}
-    check_expr(value mk_array(mk_array(nd_elem(ex))));
-    let rows=last_checked
+    if dims.length not=? 2 or not is_nd(ex) {return 0}
+    let rows=value
+    if nodes.ptr[value].type =? 0 {
+        if not nested_rows(value) {return 0}
+        check_expr(value mk_array(mk_array(nd_elem(ex))));
+        rows=last_checked
+    } else {
+        let source=representation_type(ntype(value))
+        if tkind(source) not=? 'array' {return 0}
+        let row=representation_type(telem(source))
+        if tkind(row) not=? 'array' or not type_eq(telem(row) nd_elem(ex)) {return 0}
+    }
     add_flag(rows NF_CHECKED)
     let pos=nodes.ptr[value].pos
     bc_call("__nd_grid_rows" [rows dims[0] dims[1] bc_bool(true pos)] pos)
+}
+# A bare library stack can take its shape from the annotation. A handled
+# stack keeps its own result and user-defined functions keep their arguments.
+shape_stack_input=(value:ValueHookWord):>int64=>$unsafe {
+    if nodes.ptr[value].kind not=? 'call' or nkids(value) not=? 1 or nodes.ptr[value].type not=? 0 {return 0}
+    let callee=ValueHookWord(nodes.ptr[value].a)
+    if nodes.ptr[callee].kind not=? 'ident' or name_of(ValueHookWord(nodes.ptr[callee].name)) not=? "stack" {return 0}
+    let name=ValueHookWord(nodes.ptr[callee].name)
+    let own=lookup(name)
+    let prelude=dewy_prelude_lookup(name)
+    if prelude =? 0 or own not=? 0 and own not=? prelude {return 0}
+    let arg=kid(value 0)
+    if has_flag(arg NF_SPREAD) or nodes.ptr[arg].kind =? 'namedarg' {return 0}
+    arg
+}
+shape_empty_grid=(dims:array<int64> cell:ValueHookWord pos:ValueHookWord):>int64=>$unsafe {
+    let flat=mk('array' pos)
+    check_expr(flat mk_array(cell));
+    add_flag(flat NF_CHECKED)
+    ensure_bundled_import("prelude/nd.dewy" "$dewy_grid" pos)
+    let construct=mk('call' pos)
+    nodes.ptr[construct].a=int32(bc_field(bc_ident("$dewy_grid" pos) "reshape" pos))
+    set_list(construct [flat dims...])
+    construct
+}
+# A typed nest of the declared depth can supply an empty grid. Check that the
+# source has no rows before building from the declared extents.
+shape_empty_nest=(rows:ValueHookWord dims:array<int64> cell:ValueHookWord):>int64=>$unsafe {
+    let t=representation_type(ntype(rows))
+    loop _ in dims {
+        if tkind(t) not=? 'array' {return 0}
+        t=representation_type(telem(t))
+    }
+    if not type_eq(t representation_type(cell)) {return 0}
+    let pos=nodes.ptr[rows].pos
+    let zero=mk('array' pos)
+    set_list(zero [bc_int(0 pos)])
+    let checked=bc_let("$empty_grid_{rows}" bc_call("__shape_value" [rows zero] pos) pos)
+    let grid=shape_empty_grid(dims cell pos)
+    bc_block([checked bc_stmt(grid pos)] pos)
+}
+# Shape construction must see the source before generic row conversion
+# discards the width of an empty input. This runs only for an explicit shape.
+# O(rank) plus the source's ordinary expression check.
+call_shaped_value=(n:ValueHookWord ex:ValueHookWord):>int64=>$unsafe {
+    let value=kid(n 0)
+    let sizes=kid(n 1)
+    if nodes.ptr[sizes].kind =? 'array' and nkids(sizes) >=? 2 and is_nd(ex) and dewy_at(nodes.ptr[value].pos) {
+        let dims=kids(sizes)
+        if nodes.ptr[value].kind =? 'array' and nkids(value) =? 0 {
+            return check_expr(shape_empty_grid(dims nd_elem(ex) nodes.ptr[value].pos) ex)
+        }
+        let stack=shape_stack_input(value)
+        let source=if stack =? 0 {value} else {stack}
+        let written=call_shaped_rows(source dims ex)
+        if written not=? 0 {return check_expr(written ex)}
+        # Higher-rank comprehensions first collect their frames. A rank-two
+        # row comprehension already took its element type above.
+        if stack not=? 0 and nodes.ptr[source].kind =? 'array' and nkids(source) =? 0 {
+            let part=if dims.length =? 2 {mk_array(nd_elem(ex))} else {ex}
+            check_expr(source mk_array(part));
+        } else if stack not=? 0 or dims.length >? 2 and nested_rows(source) {check_expr(source 0);}
+        else {check_expr(source ex);}
+        let rows=last_checked
+        let grid=call_shaped_rows(rows dims ex)
+        if grid not=? 0 {return check_expr(grid ex)}
+        add_flag(rows NF_CHECKED)
+        if dims.length >? 2 {
+            let t=representation_type(ntype(rows))
+            if tkind(t) =? 'array' {
+                let part=telem(t)
+                let frame=representation_type(part)
+                if is_nd(frame) and not is_packed_nd(frame) and type_eq(nd_elem(frame) nd_elem(ex)) {
+                    let pos=nodes.ptr[value].pos
+                    let call=bc_call("__nd_grid_frames" [rows sizes] pos)
+                    let callee=mk('typeapply' pos)
+                    nodes.ptr[callee].a=nodes.ptr[call].a
+                    set_list(callee [type_node_of(nd_elem(frame) pos) type_node_of(part pos)])
+                    nodes.ptr[call].a=int32(callee)
+                    return check_expr(call ex)
+                }
+                let empty=shape_empty_nest(rows dims nd_elem(ex))
+                if empty not=? 0 {return check_expr(empty ex)}
+            }
+        }
+        if stack =? 0 {
+            set_kid(n 0 rows)
+            return -1
+        }
+        set_kid(value 0 rows)
+    }
+    check_expr(value ex);
+    let checked=last_checked
+    add_flag(checked NF_CHECKED)
+    set_kid(n 0 checked)
+    -1
 }
 # Rows written for a grid: a comprehension, or a literal whose every element is a
 # literal row (`[[0 1] [1 0]]`). O(rows).

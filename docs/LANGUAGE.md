@@ -3703,6 +3703,13 @@ field or argument type collects written rows too: with
 fills a shaped field. Where the shape names its extents with words, the rows
 give them, and their lengths must be known equal, as for `[xs ; ys]`.
 
+A binding or function result that gives every extent supplies the width even
+when its collection of rows is empty. For example, empty `rows` in
+`let grid:array<int length=[rows.length 4]> = rows` makes a grid whose
+`.length` is `[0 4]`. A full shape can also give `stack(frames)` its inner
+dimensions when there are no frames. Arrays with no cells print as `[]`,
+and `.length` gives each of their extents.
+
 `[]` assigned where a matrix is held is the matrix with no rows and no columns,
 of shape `[0 0]`, and prints as `[]`. Where its type gives the other dimensions and
 leaves the first open, `array<int length=[_ 3]>`, it takes them: `[0 3]`. An
