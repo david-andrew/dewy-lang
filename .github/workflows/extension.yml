@@ -109,6 +109,20 @@ jobs:
           python -m pip install pytest==9.0.2
           "$DEWY_CORE_COMPILER" --version
           python -m pytest -q -o addopts='' tests/test_core_editor.py -k vscode_core_client
+      - name: Check debugging, with the CodeLLDB an editor would install
+        if: matrix.target == 'linux-x64'
+        env:
+          DEWY_CORE_COMPILER: ${{ runner.temp }}/host/dewy-core/bin/dewy-core
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/codelldb.vsix" https://github.com/vadimcn/codelldb/releases/download/v1.12.3/codelldb-linux-x64.vsix
+          echo "1cd7f386598022b51a5b93b9ffa23e812b23f519cfe1833384ec4bef4bfd1be1  $RUNNER_TEMP/codelldb.vsix" | sha256sum -c
+          unzip -q "$RUNNER_TEMP/codelldb.vsix" 'extension/*' -d "$RUNNER_TEMP/codelldb"
+          chmod +x "$RUNNER_TEMP"/codelldb/extension/adapter/codelldb "$RUNNER_TEMP"/codelldb/extension/bin/* "$RUNNER_TEMP"/codelldb/extension/lldb/bin/*
+          touch "$RUNNER_TEMP/codelldb/extension/platform.ok"
+          export DEWY_CODELLDB="$RUNNER_TEMP/codelldb/extension/adapter/codelldb"
+          python -m pytest -q -rs -o addopts='' tests/test_debug_adapter.py tests/test_core_editor.py -k "debug"
+          # (they skip where something is missing: not here)
+          python -m pytest -q -rs -o addopts='' tests/test_debug_adapter.py | grep -q ' passed'
       - name: Package the toolchain and the extension for ${{ matrix.target }}
         run: |
           toolchain="$RUNNER_TEMP/toolchains/${{ matrix.archive }}.tar.gz"

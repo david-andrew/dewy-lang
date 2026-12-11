@@ -83,12 +83,20 @@ Runs and tests save open files first; compiler errors also appear in Problems. U
 
 ## Debugging
 
+Open a `.dewy` file, click beside a line to set a breakpoint, and press F5: no `launch.json` or
+other setup is needed. The program is built with variable information and runs in a terminal,
+where you can type its input; it stops at the breakpoint with its variables, which open to show
+an array's elements or a record's fields, and its output stays in the terminal when it ends.
+
+- **Expressions are Dewy**: in a watch, a hover, the Debug Console and a breakpoint's condition
+  (`i >? 3 and xs[i] =? 0`). They read variables; calls are not run.
+- **Panics stop on their line**, with the message. Turn that off under Breakpoints → Panics.
+- **Changed the program?** F5, or the restart button, builds it again.
+- F5 in a file that a program imports runs that program.
+
 Installing Dewy also installs [CodeLLDB](https://marketplace.visualstudio.com/items?itemName=vadimcn.vscode-lldb)
-(also on Open VSX); if it is missing, the first debug start offers to install it. Open a `.dewy`
-file and press F5, or use **Dewy: Debug Current File** or the Debug lens: no `launch.json` is
-needed. It builds the program with
-variable information and starts it: breakpoints in `.dewy` files, locals and record fields, and
-formatters for strings, arrays and other Dewy values. Panics stop in the debugger. For
+(also on Open VSX), the debugger underneath. It downloads its own part once, the first time the
+editor starts; F5 waits for that. For
 arguments, add a configuration:
 
 ```json
