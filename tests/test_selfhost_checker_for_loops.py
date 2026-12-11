@@ -68,7 +68,7 @@ fl_error_host = (n: int, t: int, code: int):
     print(events)
     print("error:{n}:{t}:{code}")
     exit(19)
-fl_inputs = CheckerForInput(&nodes, &lists, &types, &structs, &fields, &files, &locals, &scopes, &serials, &serial_next, &value_loops, &cx, &last, &T_INT, &T_U8)
+fl_inputs = CheckerForInput(&nodes, &lists, &types, &structs, &fields, &files, &locals, &scopes, &serials, &serial_next, &value_loops, &cx, &last, &T_INT, &T_U8, &T_MATH_INT)
 fl_bound = checker_for_loops_bind(&fl_inputs)
 DEWY = 1 << 40
 named_var = (name: int) -> int:

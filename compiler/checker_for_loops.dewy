@@ -38,6 +38,7 @@ CheckerForInput:type=[
     last:ptr<int64>
     int_type:ptr<int64>
     u8_type:ptr<int64>
+    math_int:ptr<int64>
 ]
 let fl_nodes:ptr<array<Node>>=$unsafe (uint64(0) as ptr<array<Node>>)
 let fl_lists:ptr<array<int32>>=$unsafe (uint64(0) as ptr<array<int32>>)
@@ -54,6 +55,7 @@ let fl_context:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
 let fl_last:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
 let fl_int_type:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
 let fl_u8_type:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
+let fl_math_int:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
 checker_for_loops_bind=(input:ptr<CheckerForInput>):>FWord=>$unsafe {
     fl_nodes=input[0].nodes
     fl_lists=input[0].lists
@@ -70,6 +72,7 @@ checker_for_loops_bind=(input:ptr<CheckerForInput>):>FWord=>$unsafe {
     fl_last=input[0].last
     fl_int_type=input[0].int_type
     fl_u8_type=input[0].u8_type
+    fl_math_int=input[0].math_int
     0
 }
 fl_kind=(t:FWord):>TK=>$unsafe {fl_types[0].ptr[tu_prune(t)].kind}
@@ -84,7 +87,8 @@ fl_named=(t:FWord name:string):>bool=>$unsafe {
 }
 fl_or_flags=(l:FWord f:FWord):>void=>$unsafe {fl_locals[0][l].flags=int32<overflow='wrap'>(FWord(fl_locals[0].ptr[l].flags) | f)}
 # `loop i in [a..b)` (NF_LITERAL 256, NF_STEP 32768): the endpoints (and step) checked
-# and joined; literal ones take the other's type, or their default.
+# and joined; literal ones take the other's type, or their default. A written
+# exact integer among the bounds makes a Dewy range exact in either order.
 fl_range=(s:FWord it:FWord nv:FWord n1:FWord is_mut:bool pos:FWord):>void=>$unsafe {
     if fl_nodes[0].ptr[it].a =? 0 {for_error(it 0 1)}
     let t=check_expr(FWord(fl_nodes[0].ptr[it].a) 0)
@@ -108,6 +112,12 @@ fl_range=(s:FWord it:FWord nv:FWord n1:FWord is_mut:bool pos:FWord):>void=>$unsa
     if fl_kind(t) not=? 'int_' or fl_nodes[0].ptr[FWord(fl_nodes[0].ptr[it].a)].kind =? 'float_lit' or fl_nodes[0].ptr[FWord(fl_nodes[0].ptr[it].b)].kind =? 'float_lit' {
         if for_date_range(s it t) {return}
         for_error(it t 3)
+    }
+    let exact=fl_math_int[0]
+    if tu_prune(t) not=? exact and fl_dewy_at(pos) {
+        let last=FWord(fl_nodes[0].ptr[it].b)
+        let second=FWord(fl_nodes[0].ptr[it].c)
+        if (not lb and tu_prune(FWord(fl_nodes[0].ptr[last].type)) =? exact) or (step and not fl_flag(second 256) and tu_prune(FWord(fl_nodes[0].ptr[second].type)) =? exact) {t=exact}
     }
     fl_nodes[0][it].a=int32<overflow='wrap'>(coerce(FWord(fl_nodes[0].ptr[it].a) t))
     if fl_nodes[0].ptr[it].b not=? 0 {fl_nodes[0][it].b=int32<overflow='wrap'>(coerce(FWord(fl_nodes[0].ptr[it].b) t))}
