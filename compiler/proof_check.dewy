@@ -14,7 +14,7 @@ from p"check.jo" import (LF_ALIAS fns locals)
 from p"types.jo" import (T_MATH_INT fields is_int structs tkind types)
 from p"facts_record_invs.dewy" import (fact_rec_invs fri_field_index)
 from p"facts_maps.dewy" import fact_map_call
-from p"facts_library.dewy" import fact_nonempty_call
+from p"facts_library.dewy" import (fact_gpu_buffer_call fact_gpu_index_call fact_nonempty_call)
 from p"nd_contract_query.dewy" import (fact_nd_classify_file nd_query_call)
 from p"facts_pools.dewy" import fact_pool_call
 from p"facts_numeric.dewy" import (fact_quantity_number fact_rational_constructor fact_rational_divmod)
@@ -132,6 +132,10 @@ proof_nd_contract=(node:ProofCheckWord):>bool=>$unsafe {
     let k=nd_query_call(node)
     k =? 116 or k =? 117 or k =? 127 or k =? 106 or k =? 130 or k =? 131 or k =? 102 or k =? 103 or k =? 104
 }
+proof_gpu_buffer=(node:ProofCheckWord):>bool=>$unsafe {
+    let g=fact_gpu_buffer_call(node)
+    g =? 1 or g >=? 4
+}
 proof_call_target=(node:ProofCheckWord target:ProofCheckWord):>int64=>$unsafe {
     if not proof_static(node) {return proof_nested_target(node target)}
     let kind=""
@@ -145,6 +149,10 @@ proof_call_target=(node:ProofCheckWord target:ProofCheckWord):>int64=>$unsafe {
     # (`min`, `max`, `mean`, a heap's `peek` and `pop`, a set's `pop`: the library panics when empty)
     else if fact_nonempty_call(node) {kind="non-empty collection"}
     else if proof_nd_contract(node) {kind="shape contract"}
+    # (a buffer's element, `b[i]` and its atomics: the strict policy proves the index in range)
+    else if fact_gpu_index_call(node) {kind="GPU buffer index"}
+    # (a buffer's size, read or upload range, and dispatch size: 1, 4, 5, 6, 7 and 8)
+    else if proof_gpu_buffer(node) {kind="GPU buffer range"}
     else {
         let f=ProofCheckWord(nodes.ptr[node].sym)
         let d=ProofCheckWord(fns.ptr[f].decl)
