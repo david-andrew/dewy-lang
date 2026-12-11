@@ -122,3 +122,36 @@ def test_added_programs_lists_a_branchs_new_programs():
         return
     added = pm.added_programs('HEAD~3')
     assert all(name.endswith('.dewy') for name in added)
+
+
+def test_the_corpus_takes_programs_that_exit_panic_or_read_input():
+    by_label = {program.label: program for program in pm.corpus()}
+    # a program that exits or panics on purpose, with the code its own run gives
+    assert by_label['tests/cases/coverffi_exit/on_exit_code.dewy'].exit == 7
+    assert any(program.exit == 101 for program in by_label.values())
+    # a case's arguments and standard input, and a ladder program's (`{dir}` its directory)
+    assert any(program.args for program in by_label.values() if program.label.startswith('tests/cases/'))
+    assert any(program.stdin for program in by_label.values() if program.label.startswith('tests/ladder/'))
+    tally = by_label['tests/ladder/140_word_tally/design.dewy']
+    assert tally.args and '{dir}' not in ' '.join(tally.args)
+    # nothing the compiler must reject, and nothing that runs only on the web
+    assert 'tests/ladder/66_reject_implicit_copy/design.dewy' in by_label  # (a ladder reject is found rejected)
+    assert not any(label.endswith('.err') for label in by_label)
+
+
+def test_a_program_keeps_its_relative_imports(tmp_path):
+    # `p"../../fixtures/x.dewy"` and the siblings beside the program resolve in the copy
+    home = pm.mirror(pm.ROOT / 'tests/cases/modules', 'import_lists.dewy', tmp_path)
+    assert home == tmp_path / 'tests/cases/modules'
+    assert (home / 'splat.dewy').is_symlink() and not (home / 'import_lists.dewy').exists()
+    assert (home / '../../fixtures/import_lists/lib.dewy').resolve().is_file()
+
+
+def test_programs_with_a_failing_exit_are_run_to_that_exit(compiler, tmp_path):  # noqa: F811
+    runner = pm.Runner(compiler, tmp_path)
+    text = 'main = () => {\n    printl("done")\n    exit(7)\n}\n'
+    quits = pm.Program('quits', text, None, 'quits.dewy', exit=7)
+    assert runner.check(quits, text) == ('ok', '')
+    assert runner.check(pm.Program('quits', text, None, 'quits.dewy'), text) == ('failed', 'exit 7')
+    echo = 'main = () => printl(console.read_line)\n'
+    assert runner.check(pm.Program('echo', echo, None, 'echo.dewy', stdin=b'hi\n'), echo) == ('ok', '')

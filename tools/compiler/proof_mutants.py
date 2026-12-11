@@ -23,6 +23,7 @@ import concurrent.futures
 import os
 from pathlib import Path
 import random
+import json
 import re
 import resource
 import runpy
@@ -51,7 +52,7 @@ MAX_SAVED_CRASHES = 20
 RSS_POLL = 0.01
 PAGE = os.sysconf('SC_PAGE_SIZE')
 # (programs whose runtime reserves its workers' address space up front)
-RESERVES = re.compile(r'\b(parallel|spawn|concurrent)\b')
+RESERVES = re.compile(r'\b(parallel|spawn|concurrent|race|first_ok|fastest|select)\b')
 OUT_OF_MEMORY = re.compile(rb'out of memory|cannot allocate|MemoryError', re.IGNORECASE)
 VIOLATION = re.compile(rb'proof violated at (.*?):(\d+): ([^\n]*)')
 KEYWORDS = {'let', 'loop', 'in', 'if', 'else', 'and', 'or', 'not', 'return', 'break', 'continue',
@@ -460,18 +461,38 @@ class Program:
     text: str
     directory: Path | None  # siblings the program may import
     name: str
+    exit: int = 0  # the exit code its own run has (a case that exits or panics on purpose)
+    args: tuple[str, ...] = ()
+    stdin: bytes | None = None
+    internals: bool = False  # a case naming the library's own `__` names
 
 
 def corpus() -> list[Program]:
     found = []
     seen = set()
+    runs: dict[Path, cases.Case] = {}
     for case in cases.discover():
-        if case.kind == 'run' and case.exit in (None, 0) and not case.args and case.stdin is None:
-            seen.add(case.path)
+        # (a program that exits or panics on purpose is mutated up to that point; one the
+        # compiler must reject has nothing to run, nor one that runs only on the web)
+        if case.kind != 'reject' and any(mode.startswith('native') for mode in case.modes):
+            runs[case.path] = case
+    seen.update(runs)
     seen.update((ROOT / 'examples').glob('*.dewy'))
     seen.update((ROOT / 'tests/ladder').glob('*/*.dewy'))
+    ladder = json.loads((ROOT / 'tests/ladder/ladder.json').read_text())['programs']
     for path in sorted(seen):
-        found.append(Program(str(path.relative_to(ROOT)), path.read_text(), path.parent, path.name))
+        case = runs.get(path)
+        if path.parent.parent == ROOT / 'tests/ladder':
+            # (the ladder runs a program with its arguments, with `{dir}` its directory, and stdin.txt)
+            entry = ladder.get(path.parent.name, {})
+            stdin = path.parent / 'stdin.txt'
+            found.append(Program(str(path.relative_to(ROOT)), path.read_text(), path.parent, path.name, 0,
+                                 tuple(str(word).replace('{dir}', str(path.parent)) for word in entry.get('args', [])),
+                                 stdin.read_bytes() if stdin.exists() else None))
+            continue
+        found.append(Program(str(path.relative_to(ROOT)), path.read_text(), path.parent, path.name,
+                             (case.exit or 0) if case else 0, case.args if case else (),
+                             case.stdin if case else None, case.internals if case else False))
     published = runpy.run_path(str(ROOT / 'site/scripts/check_dewy_examples.py'))['discover']()
     for example in published:
         if example.metadata['mode'] == 'run':
@@ -479,6 +500,29 @@ def corpus() -> list[Program]:
     # (every program: one whose run proves nothing is dropped after its first build, by its
     # site report; a text filter here once skipped half the corpus, push/pop stacks among it)
     return found
+
+
+def mirror(source: Path, name: str, into: Path) -> Path:
+    """Lay `source`'s files out in `into` so the program's relative imports find their siblings
+    and the fixtures beside its ancestors (`p"../../fixtures/x.dewy"`): every directory from
+    the repository root down is rebuilt with symlinks to its other entries."""
+    try:
+        parts = source.relative_to(ROOT).parts
+    except ValueError:
+        parts = ()
+    target = into
+    original = ROOT if parts else source
+    for part in parts:
+        for entry in original.iterdir():
+            if entry.name != part:
+                (target / entry.name).symlink_to(entry)
+        target, original = target / part, original / part
+        target.mkdir()
+    # (the program's own directory sits at the same depth, so its relative imports resolve alike)
+    for sibling in source.iterdir():
+        if sibling.name != name:
+            (target / sibling.name).symlink_to(sibling)
+    return target
 
 
 class Runner:
@@ -496,12 +540,9 @@ class Runner:
             old = getattr(self.local, 'directory', None)
             if old:
                 shutil.rmtree(old, ignore_errors=True)
-            if program.directory:
-                for sibling in program.directory.iterdir():
-                    if sibling.name != program.name:
-                        (directory / sibling.name).symlink_to(sibling)
-            self.local.label, self.local.directory = program.label, directory
-        return self.local.directory
+            home = mirror(program.directory, program.name, directory) if program.directory else directory
+            self.local.label, self.local.directory, self.local.home = program.label, directory, home
+        return self.local.home
 
     def check(self, program: Program, text: str, report: Path | None = None):
         """('rejected' | 'crash' | 'inconclusive' | 'ok' | 'failed' | 'violated', detail)."""
@@ -513,7 +554,8 @@ class Runner:
         if report is not None:
             env['DEWY_PROOF_REPORT'] = str(report)
         self.builds += 1
-        build = limited([self.compiler, '--internal-proof-check', 'build', source, '-o', binary], env, directory,
+        build = limited([self.compiler, '--internal-proof-check', 'build',
+                         *(['--internal-library-names'] if program.internals else []), source, '-o', binary], env, directory,
                         timeout=BUILD_SECONDS, memory=BUILD_MEMORY)
         if build is None or build.returncode < 0 or build.returncode and OUT_OF_MEMORY.search(build.stderr):
             # (a mutant evaluated at compile time, `primes.extend(primes)` in a `const` table, can
@@ -524,15 +566,15 @@ class Runner:
                 return 'rejected', ''
             return 'crash', f'build exit {build.returncode}: {build.stderr[-300:].decode(errors="replace")}'
         self.runs += 1
-        run = limited([binary], self.env, directory, timeout=RUN_SECONDS, memory=RUN_MEMORY,
-                      reserves=bool(RESERVES.search(text)))
+        run = limited([binary, *program.args], self.env, directory, timeout=RUN_SECONDS, memory=RUN_MEMORY,
+                      reserves=bool(RESERVES.search(text)), stdin=program.stdin)
         if run is None or run.returncode < 0 or OUT_OF_MEMORY.search(run.stderr):
             # A mutant may loop for ever or grow without bound (`xs.extend(xs)` in a loop):
             # that says nothing about a proof.
             return 'inconclusive', 'the run reached a resource limit'
         if run.returncode == 86 and (m := VIOLATION.search(run.stderr)):
             return 'violated', f'{m[3].decode()} at line {m[2].decode()}'
-        return ('ok', '') if run.returncode == 0 else ('failed', f'exit {run.returncode}')
+        return ('ok', '') if run.returncode in (0, program.exit) else ('failed', f'exit {run.returncode}')
 
 
 def limits(memory: int | None, seconds: int):
@@ -552,16 +594,17 @@ def resident(pid: int) -> int:
         return 0
 
 
-def limited(command, env, cwd, *, timeout: int, memory: int, reserves: bool = False):
+def limited(command, env, cwd, *, timeout: int, memory: int, reserves: bool = False, stdin: bytes | None = None):
     """Run a command in its own process group under hard memory, CPU, file and wall-clock
     limits; None when a limit stopped it (the whole group is killed). A program that reserves
     address space up front (`parallel` workers) cannot run under an address-space limit, so
     for it a watchdog reads its resident memory every RSS_POLL seconds instead."""
-    with subprocess.Popen(command, env=env, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+    with subprocess.Popen(command, env=env, cwd=cwd, stdin=subprocess.DEVNULL if stdin is None else subprocess.PIPE,
+                          stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE, start_new_session=True,
                           preexec_fn=limits(None if reserves else memory, timeout)) as process:
         output = {}
-        reader = threading.Thread(target=lambda: output.update(zip(('out', 'err'), process.communicate())))
+        reader = threading.Thread(target=lambda: output.update(zip(('out', 'err'), process.communicate(stdin))))
         reader.start()
         deadline = time.monotonic() + timeout
         stopped = False
