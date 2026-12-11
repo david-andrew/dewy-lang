@@ -3,23 +3,48 @@ from p"string_membership.dewy" import (binary_membership)
 from p"member_receivers.dewy" import (is_dewy_range_type is_interval_type)
 from p"checker_import_discovery.dewy" import (ensure_bundled_import)
 
-from p"ast.jo" import (NF_CHECKED NF_EXCL_FIRST NF_INCLUSIVE NF_STEP NF_U64 add_flag has_flag kids mk nodes set_list)
+from p"ast.jo" import (NF_CHECKED NF_EXCL_FIRST NF_INCLUSIVE NF_SQUOTE NF_STEP NF_U64 add_flag has_flag kids mk nkids kid nodes set_list)
 from p"checker_expr.dewy" import (check_expr)
-from p"checks_builders.dewy" import (bc_call bc_field bc_ident bc_int)
+from p"checks_builders.dewy" import (bc_block bc_call bc_field bc_ident bc_int bc_let bc_stmt)
 from p"coerce_expression.dewy" import (coerce)
-from p"expr.jo" import (last_checked)
-from p"literal_context.dewy" import (check_to)
+from p"expr.jo" import (bc_count last_checked)
+from p"literal_context.dewy" import (check_to is_lit)
 from p"numeric_library_types.dewy" import (bundled_bigint_type)
 from p"slice_checks.dewy" import (dewy_slice_args)
 from p"type_ops.dewy" import (dt)
 from p"refine_metadata.dewy" import (representation_type)
 from p"types.jo" import (T_INT T_MATH_INT T_U64 is_int prune tkind types)
-from p"util.jo" import (files pos_file)
+from p"util.jo" import (files pos_file name_of)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"habit_warnings.dewy" import (hw_check_string_range)
 from p"checker_state.dewy" import (psite_move)
 
 RangeWord:type=int64<overflow='wrap'>
+# Call flag reserved here for range literals feeding a word-only consumer.
+range_force_word=(n:RangeWord):>void=>$unsafe {
+    if nodes.ptr[n].kind not=? 'call' {return}
+    let a=RangeWord(nodes.ptr[n].a)
+    if nodes.ptr[a].kind not=? 'ident' {return}
+    let name=name_of(RangeWord(nodes.ptr[a].name))
+    if name =? "__dewy_range" {add_flag(n NF_SQUOTE)}
+    else if name =? "__dewy_range_tail" and nkids(n) =? 1 {range_force_word(kid(n 0))}
+}
+# Narrow only the evaluated endpoints of a stored exact range. Ordinary
+# integer conversions make all three proofs at this consumer, after capture.
+range_to_word=(n:RangeWord target:RangeWord):>int64=>$unsafe {
+    let source=nodes.length
+    nodes.push(nodes.ptr[n])
+    psite_move(n source)
+    let pos=nodes.ptr[source].pos
+    let name="$range_word{bc_count}"
+    bc_count += 1
+    add_flag(source NF_CHECKED)
+    let args=[bc_ident(name pos) bc_field(bc_ident(name pos) "_first" pos) bc_field(bc_ident(name pos) "_second" pos) bc_field(bc_ident(name pos) "_last" pos)]
+    let call=bc_call("__dewy_range_as_word" args pos)
+    nodes.ptr[n]=nodes.ptr[bc_block([bc_let(name source pos) bc_stmt(call pos)] pos)]
+    check_expr(n target);
+    n
+}
 # Direct integer interval membership compares captured values, without storing
 # them in a range. Keep mathematical integers exact and widen an unsigned
 # word to an exact integer so either operand can exceed a signed word.
@@ -42,14 +67,43 @@ interval_expected=(expected:RangeWord):>int64=>$unsafe {
     if tkind(t) =? 'opt' {return interval_expected(RangeWord(types.ptr[t].elem))}
     if is_interval_type(t) or tkind(t) =? 'var' or tkind(t) =? 'param' {expected} else {0}
 }
+# Keep the literal's existing word representation unless a written operand
+# already has exact integer type. An explicit IntRange context and a parallel
+# source retain the signed-word contract. At most three operands are checked.
+dewy_range_integer=(n:RangeWord args:array<int64> expected:RangeWord):>int64=>$unsafe {
+    if has_flag(n NF_SQUOTE) or not files.ptr[pos_file(nodes.ptr[n].pos)].is_dewy {return -1}
+    let target=prune(expected)
+    if tkind(target) =? 'opt' {target=prune(RangeWord(types.ptr[target].elem))}
+    if is_dewy_range_type(target "IntRange") {return -1}
+    let checked=[args...]
+    let exact=false
+    let stepped=nodes.ptr[args[3]].ival not=? 0
+    loop i in [RangeWord(0)..RangeWord(3)) {
+        if i =? 1 and not stepped {continue}
+        let value=args[i]
+        if nodes.ptr[value].kind =? 'int_lit' or nodes.ptr[value].kind =? 'namedarg' {continue}
+        let t=check_expr(value 0)
+        let v=last_checked
+        checked[i]=v
+        add_flag(v NF_CHECKED)
+        if representation_type(t) =? T_MATH_INT and not is_lit(v) {exact=true}
+    }
+    if not exact {return -1}
+    let pos=nodes.ptr[n].pos
+    let call=bc_call("__dewy_exact_range" checked pos)
+    nodes.ptr[n]=nodes.ptr[call]
+    check_expr(n expected)
+}
 # `[a..b)` of values that are not integers (Instant, rational, text: anything with `<?`): a Range of
 # lib/ranges.dewy rather than the IntRange of `__dewy_range`. -1 for integers, whose range this leaves.
 dewy_range_ordered=(n:RangeWord args:array<int64> expected:RangeWord):>int64=>$unsafe {
     let a=args[0]
-    if nodes.ptr[a].kind =? 'int_lit' or nodes.ptr[a].kind =? 'namedarg' {return -1}
+    if nodes.ptr[a].kind =? 'int_lit' {return dewy_range_integer(n args expected)}
+    if nodes.ptr[a].kind =? 'namedarg' {return -1}
     let t=prune(check_expr(a 0))
     add_flag(a NF_CHECKED)
-    if is_int(t) or t =? T_MATH_INT or bundled_bigint_type(t) or tkind(t) =? 'var' or tkind(t) =? 'param' {return -1}
+    if is_int(representation_type(t)) {return dewy_range_integer(n args expected)}
+    if bundled_bigint_type(t) or tkind(t) =? 'var' or tkind(t) =? 'param' {return -1}
     let pos=nodes.ptr[n].pos
     if tkind(t) =? 'str_' {hw_check_string_range(pos nodes.ptr[a].pos nodes.ptr[args[2]].pos)}
     if nodes.ptr[args[3]].ival not=? 0 {fatal(pos "only a range of integers has a step for now: this is a range of {dt(t)}. Count instead: `loop x <? last \{ ... }`")}
@@ -66,9 +120,9 @@ dewy_range_ordered=(n:RangeWord args:array<int64> expected:RangeWord):>int64=>$u
 # `(a..b)` of the same: the range with its first end left out. -1 for an integer range.
 dewy_range_tail_ordered=(n:RangeWord args:array<int64> expected:RangeWord):>int64=>$unsafe {
     let a=args[0]
-    let t=prune(check_expr(a 0))
+    let t=prune(check_expr(a expected))
     add_flag(a NF_CHECKED)
-    if is_dewy_range_type(t "IntRange") {return -1}
+    if is_dewy_range_type(t "IntRange") or is_dewy_range_type(t "__DewyExactRange") {return -1}
     let pos=nodes.ptr[n].pos
     ensure_bundled_import("ranges.dewy" "$dewy_ranges" pos)
     let c=mk('call' pos)

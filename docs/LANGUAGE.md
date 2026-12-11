@@ -5984,7 +5984,14 @@ The step is the second value minus the first; it can ascend or descend but must
 be nonzero: distinct literals or facts that order the two values (`if step >? 0`, `if step not=? 0`)
 prove it, and an unproven one is an error, or a check where the scope allows one. `]` includes the endpoint and `)` excludes it. Starting values and
 the endpoint evaluate once in source order. Iteration uses counters without
-building an intermediate array. Bounded integer loops terminate safely at the integer type's limits, including
+building an intermediate array. A written `int` bound makes an integer range
+yield `int` values, in either endpoint order. For example, `[items.length..n)`
+works for an `n:int` outside `int64`, including when the range is empty.
+An integer literal takes the type it ordinarily takes from the other values.
+Comprehensions and membership use the same exact integers. Slices still require
+proof that their selected positions are within the sequence's bounds.
+
+Bounded integer loops terminate safely at the integer type's limits, including
 an inclusive maximum endpoint. Open-ended ranges such as `[0..]` or `[1,3..]` panic if they exhaust their fixed-width
 integer type; `break` and `continue` work normally. Exhaustion is an obligation: prove that
 the loop stops first, or allow a runtime check and its `panics` effect. Narrow counters
@@ -5996,9 +6003,9 @@ yet prove the counter's exhaustion obligation, so this needs `$runtime_checks`).
 
 counter, and comprehensions use the same forms. `or` headers expose optional
 values as usual; the open counter continues after a finite partner ends, until
-the body exits or another requested counter value would overflow. Combined
-stepped counters use `int64`, as stored ranges do; single-header loops retain
-their inferred integer width. Arrays support stepped slicing as described above;
+the body exits or another requested counter value would overflow. Bounded
+combined counters use a stored range's element type. Open stepped counters in
+combined headers use `int64`. Arrays support stepped slicing as described above;
 strings support contiguous grapheme slices.
 
 Store a bounded range to reuse it, pass it to functions or return it:
@@ -6029,7 +6036,11 @@ storage; use `break` to consume a prefix. Use a comprehension to materialize an
 array when needed. Stored ranges currently require both endpoints; open ranges
 remain available directly in loops and unit-range membership.
 
-For bounded signed-word ranges, `(` excludes the first specified value:
+A stored range with an `int` bound captures its bounds as exact integers and
+yields `int` values. A destination of type `IntRange` requires the captured
+bounds to fit in `int64`. Parallel ranges also require that proof.
+
+For bounded integer ranges, `(` excludes the first specified value:
 `(0..3]` yields `1, 2, 3`, `(0..3)` yields `1, 2`, and `(0,3..10]` yields
 `3, 6, 9`. This works in ordinary/combined loops, stored values and membership.
 Excluding a single-element interval makes it empty, even at an integer limit.

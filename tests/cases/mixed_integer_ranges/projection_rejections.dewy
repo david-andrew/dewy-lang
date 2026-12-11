@@ -1,0 +1,123 @@
+# One out-of-word written end must not inherit a previous stored range's proof.
+word = (r:IntRange):>int => r.sum
+make = (n:int) => [0..n]
+replace = <T>(@r:T next:T):>void => {r = next}
+write_later = <T>(seen:T @r:T next:T):>void => {r = next; printl(seen)}
+from_callee = (n:int) => make(n)
+let global_range = make(2)
+change_global = (n:int):>int => {
+    global_range = make(n)
+    0
+}
+
+via_place = (small:int big:int):>int => {
+    if 0 <=? small <=? 20 {
+        let r = [0..small]
+        replace(@r [0..big])
+        return word(r)
+    }
+    0
+}
+via_capture = (small:int big:int):>int => {
+    if 0 <=? small <=? 20 {
+        let r = [0..small]
+        let update = ($capture @r $capture big) => {r = [0..big]}
+        update()
+        return word(r)
+    }
+    0
+}
+via_function_value = (small:int big:int):>int => {
+    if 0 <=? small <=? 20 {
+        let r = [0..small]
+        let update = @replace<__DewyExactRange>
+        update(@r [0..big])
+        return word(r)
+    }
+    0
+}
+via_unpack = (small:int big:int):>int => {
+    if 0 <=? small <=? 20 {
+        let r = [0..small]
+        let dummy = 0
+        [r dummy] = [[0..big] 12]
+        return word(r) + dummy
+    }
+    0
+}
+via_callee = (small:int big:int):>int => {
+    if 0 <=? small <=? 20 {
+        let r = [0..small]
+        r = from_callee(big)
+        return word(r)
+    }
+    0
+}
+via_defer = (small:int big:int):>int => {
+    if 0 <=? small <=? 20 {
+        let r = [0..small]
+        if small >=? 0 {defer {r = [0..big]}}
+        return word(r)
+    }
+    0
+}
+via_place_loop = (small:int big:int):>int => {
+    if 0 <=? small <=? 20 {
+        let rs = [[0..small]]
+        loop @r in rs {r = [0..big]}
+        return word(rs[0])
+    }
+    0
+}
+via_copy_between_writes = (small:int big:int):>int => {
+    if 0 <=? small <=? 20 {
+        let r = [0..small]
+        r = [0..big]
+        let saved = r
+        r = [1..small]
+        printl(r)
+        return word(saved)
+    }
+    0
+}
+via_extend_self = (small:int big:int):>int => {
+    if 0 <=? small <=? 20 {
+        let rs = [[0..small] [0..big]]
+        rs.extend(rs)
+        return word(rs[3])
+    }
+    0
+}
+via_later_arg = (small:int big:int):>int => {
+    if 0 <=? small <=? 20 {
+        let r = [0..small]
+        write_later(r @r [0..big])
+        return word(r)
+    }
+    0
+}
+via_global = (big:int):>int => {
+    let code = change_global(big)
+    return word(global_range) + code
+}
+via_empty_array = (big:int):>int => {
+    let xs:array<int> = []
+    let middle = xs.length
+    let r = [middle..big]
+    return word(r)
+}
+main = () => {
+    const huge = 2^100
+    printl(via_place(5 huge))
+    printl(via_capture(5 huge))
+    printl(via_function_value(5 huge))
+    printl(via_unpack(5 huge))
+    printl(via_callee(5 huge))
+    printl(via_defer(5 huge))
+    printl(via_place_loop(5 huge))
+    printl(via_copy_between_writes(5 huge))
+    printl(via_extend_self(5 huge))
+    printl(via_later_arg(5 huge))
+    printl(via_global(huge))
+    printl(via_empty_array(huge))
+}

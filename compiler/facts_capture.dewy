@@ -1,4 +1,6 @@
 $runtime_checks
+from p"member_receivers.dewy" import (is_dewy_range_type)
+from p"nd_slices.dewy" import (fact_nd_remember)
 from p"map_coverage.dewy" import (coverage_active coverage_merge)
 from p"map_entry_places.dewy" import (is_map_entries_type)
 from p"expression_types.dewy" import (ntype)
@@ -2637,6 +2639,44 @@ fc_call_enum_ctor=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     }
     value
 }
+# The word adapter retains the captured range's flags and uses its three
+# evaluated word arguments. A mutated value without a known origin has no
+# selector shape. For a tail, verify the word arguments still equal its fields.
+fc_word_range_shape=(n:CaptureWord @s:FactState values:array<int64>):>int64=>$unsafe {
+    let source=values[0]
+    if source =? 0 {return -1}
+    let original=CaptureWord(fact_terms.ptr[source].origin)
+    if original =? 0 {return -1}
+    let operands=fact_constructor_actuals.get(source) ?? []
+    let kind=fact_nd_call(original)
+    if kind =? 13 and operands.length =? 5 {
+        return fact_nd_remember(original @s [values[1] values[2] values[3] operands[3] operands[4]] ntype(n))
+    }
+    if kind =? 15 and operands.length =? 1 {
+        let names=["_first" "_second" "_last"]
+        loop i in [CaptureWord(0)..CaptureWord(3)) {
+            let old=fact_projection_find(s source intern(names[i]) false)
+            if old <? 0 or fact_compare(s 'eq' s.projections[old].value values[i + 1]) not=? 1 {return -1}
+        }
+        return fact_nd_remember(original @s operands ntype(n))
+    }
+    -1
+}
+# The exact constructor stores its evaluated operands once. A left-open
+# range changes only its opening flag; record writes still replace its facts.
+fc_exact_range_fields=(@s:FactState result:CaptureWord values:array<int64> tail:bool):>void=>$unsafe {
+    let names=["_first" "_second" "_last"]
+    loop i in [CaptureWord(0)..CaptureWord(3)) {
+        if s.projections.length >=? FACT_CAP {return}
+        let name=intern(names[i])
+        let value=if tail {0} else {values[i]}
+        if tail {
+            let projection=fact_projection_find(s values[0] name false)
+            value=if projection >=? 0 {s.projections[projection].value} else {0}
+        }
+        if value not=? 0 {fact_add_projection(@s FactProjection(result name false value))}
+    }
+}
 fc_call_lib_pre=(n:CaptureWord @s:FactState @values:array<int64>):>int64=>$unsafe {
     if n <? -999999 {return fc_call_lib_pre(n @s @values)}
     if n =? fc_text_constructor and values.length =? 1 and values[0] not=? 0 {
@@ -2731,6 +2771,7 @@ fc_call_lib_pre=(n:CaptureWord @s:FactState @values:array<int64>):>int64=>$unsaf
     if nd not=? 0 {
         let result=fact_nd_capture(n @s values nd)
         if result not=? 0 and s.projections.length <? FACT_CAP {
+            if (nd =? 13 or nd =? 15) and is_dewy_range_type(ntype(n) "__DewyExactRange") {fc_exact_range_fields(@s result values nd =? 15)}
             if nd =? 13 and nkids(n) =? 5 {
                 let st=kid(n 3)
                 let inc=kid(n 4)
@@ -2769,6 +2810,10 @@ fc_call_lib_pre=(n:CaptureWord @s:FactState @values:array<int64>):>int64=>$unsaf
             ref_assume(CaptureWord(fns.ptr[CaptureWord(nodes.ptr[n].sym)].ret) result values @s)
         }
         return result
+    }
+    if values.length =? 4 and fact_library_call(n "__dewy_range_as_word") {
+        let shape=fc_word_range_shape(n @s values)
+        if shape >=? 0 {return shape}
     }
     if values.length =? 2 and (fact_policy =? 'RequireStatic' or fact_query or fact_probe_on) and fact_array_get_call(n) {return fact_array_get(@s n values[0] values[1])}
     let array=fact_array_call(n)

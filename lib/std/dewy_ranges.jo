@@ -9,10 +9,13 @@ struct IntRange:
     _empty: bool
 
 __dewy_range = (first: int, second: int, last: int, stepped: bool, inclusive: bool) -> IntRange:
+    if stepped and second == first: panic("range step must be nonzero")
+    __dewy_range_nonzero(first, second, last, stepped, inclusive)
+
+__dewy_range_nonzero = (first: int, second: int, last: int, stepped: bool, inclusive: bool) -> IntRange:
     up = not stepped or second > first
     stride: __wrap64 = 1
     if stepped:
-        if second == first: panic("range step must be nonzero")
         stride = if up: __wrap64(second) - __wrap64(first) else: __wrap64(first) - __wrap64(second)
     empty = if up: first > last or (first == last and not inclusive) else: first < last or (first == last and not inclusive)
     if empty: return IntRange(first, stride, 0, up, true)
@@ -31,6 +34,164 @@ contains = (r: IntRange, value: int) -> bool:
     if r._up and value < r._first or not r._up and value > r._first: return false
     distance = if r._up: __wrap64(value) - __wrap64(r._first) else: __wrap64(r._first) - __wrap64(value)
     distance % r._stride == 0 and (r._count == 0 or distance / r._stride < r._count)
+
+contains = (r: IntRange, value: __dewy_int) -> bool:
+    if value < -9223372036854775807 - 1 or value > 9223372036854775807: return false
+    contains(r, int(value))
+
+# Capture the exact operands as written. Their word-fit proofs are still
+# available if a caller subsequently puts the stored value in an IntRange.
+struct __DewyExactRange:
+    _first: __dewy_int
+    _second: __dewy_int
+    _last: __dewy_int
+    _stepped: bool
+    _inclusive: bool
+    _open_first: bool
+
+__dewy_exact_range = (first: __dewy_int, second: __dewy_int, last: __dewy_int, stepped: bool, inclusive: bool) -> __DewyExactRange:
+    if stepped and first == second: panic("range step must be nonzero")
+    __DewyExactRange(first, second, last, stepped, inclusive, false)
+
+__dewy_range_tail = (r: __DewyExactRange) -> __DewyExactRange:
+    __DewyExactRange(r._first, r._second, r._last, r._stepped, r._inclusive, true)
+
+# An exact cursor's count can exceed uint64. Zero always means empty.
+struct __DewyExactRangeIter:
+    cursor: __dewy_int
+    delta: __dewy_int
+    remaining: __dewy_int
+
+__dewy_exact_range_iter = (r: __DewyExactRange) -> __DewyExactRangeIter:
+    delta: __dewy_int = if r._stepped: r._second - r._first else: 1
+    if delta == 0: return __DewyExactRangeIter(r._first, delta, 0)
+    first = if r._open_first: r._first + delta else: r._first
+    distance = if delta > 0: r._last - first else: first - r._last
+    if not r._inclusive: distance -= 1
+    remaining: __dewy_int = if distance < 0: 0 else: distance / (if delta > 0: delta else: -delta) + 1
+    __DewyExactRangeIter(first, delta, remaining)
+
+__dewy_exact_range_done = (it: __DewyExactRangeIter) -> bool: it.remaining == 0
+
+__dewy_exact_range_value = (it: mut __DewyExactRangeIter) -> __dewy_int:
+    value = it.cursor
+    it.cursor += it.delta
+    it.remaining -= 1
+    value
+
+contains = (r: __DewyExactRange, value: __dewy_int) -> bool:
+    it = __dewy_exact_range_iter(r)
+    if it.remaining == 0: return false
+    distance = value - it.cursor
+    # Use a nonnegative distance and stride for both directions.
+    if it.delta < 0: distance = -distance
+    if distance < 0: return false
+    stride = if it.delta < 0: -it.delta else: it.delta
+    distance % stride == 0 and distance / stride < it.remaining
+
+is_empty = (r: __DewyExactRange) -> bool: __dewy_exact_range_iter(r).remaining == 0
+
+__dewy_exact_range_last = (it: __DewyExactRangeIter) -> __dewy_int:
+    it.cursor + (it.remaining - 1) * it.delta
+
+__dewy_fmt = (buf: mut u8[], r: __DewyExactRange):
+    it = __dewy_exact_range_iter(r)
+    __buf_byte(buf, '[')
+    __fmt(buf, it.cursor)
+    if it.remaining == 0:
+        __buf_append_str(buf, "..")
+        __fmt(buf, it.cursor)
+        __buf_byte(buf, ')')
+        return
+    if it.delta != 1:
+        __buf_byte(buf, ',')
+        __fmt(buf, it.cursor + it.delta)
+    __buf_append_str(buf, "..")
+    __fmt(buf, __dewy_exact_range_last(it))
+    __buf_byte(buf, ']')
+
+__dewy_fmt_elem = (buf: mut u8[], r: __DewyExactRange): __dewy_fmt(buf, r)
+
+sum = (r: __DewyExactRange) -> __dewy_int:
+    it = __dewy_exact_range_iter(r)
+    if it.remaining == 0: return 0
+    ((it.cursor + __dewy_exact_range_last(it)) * it.remaining) / 2
+
+product = (r: __DewyExactRange) -> __dewy_int:
+    if contains(r, __mi_word(0)): return 0
+    it = __dewy_exact_range_iter(r)
+    result: __dewy_int = 1
+    loop not __dewy_exact_range_done(it): result *= __dewy_exact_range_value(it)
+    result
+
+min = (r: __DewyExactRange) -> __dewy_int:
+    it = __dewy_exact_range_iter(r)
+    if it.remaining == 0: panic("min of an empty range")
+    if it.delta > 0: it.cursor else: __dewy_exact_range_last(it)
+
+max = (r: __DewyExactRange) -> __dewy_int:
+    it = __dewy_exact_range_iter(r)
+    if it.remaining == 0: panic("max of an empty range")
+    if it.delta > 0: __dewy_exact_range_last(it) else: it.cursor
+
+__dewy_exact_range_center = (it: __DewyExactRangeIter) -> f64:
+    twice = it.cursor + __dewy_exact_range_last(it)
+    f64(twice / 2) + f64(twice % 2) * 0.5
+
+mean = (r: __DewyExactRange) -> f64:
+    it = __dewy_exact_range_iter(r)
+    if it.remaining == 0: panic("mean of an empty range")
+    __dewy_exact_range_center(it)
+
+median = (r: __DewyExactRange) -> f64:
+    it = __dewy_exact_range_iter(r)
+    if it.remaining == 0: return 0.0
+    __dewy_exact_range_center(it)
+
+variance = (r: __DewyExactRange) -> f64:
+    it = __dewy_exact_range_iter(r)
+    if it.remaining <= 1: return 0.0
+    n = f64(it.remaining)
+    stride = f64(it.delta)
+    (n * n - 1.0) / 12.0 * (stride * stride)
+
+std_dev = (r: __DewyExactRange) -> f64: sqrt(variance(r))
+
+any = (r: __DewyExactRange, f: (__dewy_int) -> bool) -> bool:
+    it = __dewy_exact_range_iter(r)
+    loop not __dewy_exact_range_done(it):
+        if f(__dewy_exact_range_value(it)): return true
+    false
+
+all = (r: __DewyExactRange, f: (__dewy_int) -> bool) -> bool:
+    it = __dewy_exact_range_iter(r)
+    loop not __dewy_exact_range_done(it):
+        if not f(__dewy_exact_range_value(it)): return false
+    true
+
+count = (r: __DewyExactRange, value: __dewy_int) -> int:
+    if contains(r, value): 1 else: 0
+
+count = (r: __DewyExactRange, f: (__dewy_int) -> bool) -> __dewy_int:
+    it = __dewy_exact_range_iter(r)
+    result: __dewy_int = 0
+    loop not __dewy_exact_range_done(it):
+        if f(__dewy_exact_range_value(it)): result += 1
+    result
+
+reduce[A] = (r: __DewyExactRange, init: A, f: (A, __dewy_int) -> A) -> A:
+    it = __dewy_exact_range_iter(r)
+    result = init
+    loop not __dewy_exact_range_done(it): result = f(result, __dewy_exact_range_value(it))
+    result
+
+# The compiler proves these three conversions at the consumer. Calculate the
+# packed progression from those captured word operands and the written flags.
+__dewy_range_as_word = (r: __DewyExactRange, first: int, second: int, last: int) -> IntRange:
+    if r._stepped and first == second: return IntRange()
+    result = __dewy_range_nonzero(first, second, last, r._stepped, r._inclusive)
+    if r._open_first: return __dewy_range_tail(result)
+    result
 
 struct __DewyRangeIter:
     cursor: int

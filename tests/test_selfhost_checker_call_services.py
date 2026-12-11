@@ -49,6 +49,7 @@ dewy_method_field = (t0: int) -> int: 0
 dewy_quantity_name = (name: int) -> bool: false
 dewy_range_ordered = (n: int, args: int[], expected: int) -> int: -1
 dewy_range_tail_ordered = (n: int, args: int[], expected: int) -> int: -1
+range_force_word = (n: int): return
 dewy_static_call = (n: int, t: int, j: int, args: int[], expected: int) -> int: 0
 dewy_surface_check = (n: int, name: int): return
 enum_from_int = (n: int, et: int, a: int) -> int: 0

@@ -582,7 +582,9 @@ range_elements=(t:int64):>bool=>{
 written_range=(n:int64):>bool=>$unsafe {
     if nodes.ptr[n].kind not=? 'call' or nodes.ptr[n].aux not=? 0 or nodes.ptr[n].sym <=? 0 or nkids(n) not=? 5 {return false}
     let d=DottedWord(fns.ptr[DottedWord(nodes.ptr[n].sym)].decl)
-    d >? 0 and name_of(DottedWord(nodes.ptr[d].name)) =? "__dewy_range" and is_dewy_range_type(ntype(n) "IntRange")
+    if d <=? 0 or not is_dewy_range_type(ntype(n) "IntRange" exact_ok=true) {return false}
+    let name=name_of(DottedWord(nodes.ptr[d].name))
+    name =? "__dewy_range" or name =? "__dewy_exact_range"
 }
 # Convert a bounded IntRange operand into an array comprehension so elementwise
 # operators accept bounded ranges as sequences and keep range bounds and lengths.
@@ -593,23 +595,20 @@ bc_range_sequence=(lf:DottedWord pos:DottedWord):>int64=>$unsafe {
     let f=mk('for_' pos)
     set_list(f [bc_ident(item pos)])
     let is_lit_range=false
-    if nodes.ptr[lf].kind =? 'call' and nodes.ptr[lf].aux =? 0 and nodes.ptr[lf].sym >? 0 and nkids(lf) =? 5 {
-        let decl=DottedWord(fns.ptr[DottedWord(nodes.ptr[lf].sym)].decl)
-        if decl >? 0 and name_of(DottedWord(nodes.ptr[decl].name)) =? "__dewy_range" {
-            let st=kid(lf 3)
-            let inc=kid(lf 4)
-            if nodes.ptr[st].kind =? 'bool_lit' and nodes.ptr[inc].kind =? 'bool_lit' {
-                let rg=mk('range' pos)
-                nodes.ptr[rg].a=int32(kid(lf 0))
-                nodes.ptr[rg].b=int32(kid(lf 2))
-                if nodes.ptr[st].ival not=? 0 {
-                    nodes.ptr[rg].c=int32(kid(lf 1))
-                    add_flag(rg NF_STEP)
-                }
-                if nodes.ptr[inc].ival not=? 0 {add_flag(rg NF_INCLUSIVE)}
-                nodes.ptr[f].a=int32(rg)
-                is_lit_range=true
+    if written_range(lf) {
+        let st=kid(lf 3)
+        let inc=kid(lf 4)
+        if nodes.ptr[st].kind =? 'bool_lit' and nodes.ptr[inc].kind =? 'bool_lit' {
+            let rg=mk('range' pos)
+            nodes.ptr[rg].a=int32(kid(lf 0))
+            nodes.ptr[rg].b=int32(kid(lf 2))
+            if nodes.ptr[st].ival not=? 0 {
+                nodes.ptr[rg].c=int32(kid(lf 1))
+                add_flag(rg NF_STEP)
             }
+            if nodes.ptr[inc].ival not=? 0 {add_flag(rg NF_INCLUSIVE)}
+            nodes.ptr[f].a=int32(rg)
+            is_lit_range=true
         }
     }
     if not is_lit_range {
@@ -646,7 +645,7 @@ check_dotted=(n:int64 expected:int64):>int64=>$unsafe {
             t=mk_array(DottedWord(types.ptr[t].elem))
             lf=coerce(lf t)
         }
-        if is_dewy_range_type(t "IntRange") {
+        if is_dewy_range_type(t "IntRange" exact_ok=true) {
             lf=bc_range_sequence(lf pos)
             t=prune(check_expr(lf 0))
             lf=last_checked

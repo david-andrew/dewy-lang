@@ -1,6 +1,7 @@
 $runtime_checks
 from p"dotted_checks.dewy" import (bc_range_sequence written_range range_elements)
-from p"member_receivers.dewy" import (is_dewy_range_type is_interval_type)
+from p"member_receivers.dewy" import (is_dewy_range_type is_interval_type range_word_conversion)
+from p"range_checks.dewy" import (range_to_word)
 from p"checker_call_queries.dewy" import (collect_fns)
 from p"collection_checks.dewy" import (comprehension_binding)
 from p"function_value_checks.dewy" import (fn_value)
@@ -149,6 +150,7 @@ coerce_struct_special=(n:int64 source_type:CoerceExpressionWord to:CoerceExpress
     if n <? -999999 {return coerce_struct_special(n source_type to)}
     let sk=types.ptr[source_type].kind
     let tk=types.ptr[to].kind
+    if sk =? 'struct_' and tk =? 'struct_' and range_word_conversion(source_type to) {return range_to_word(n to)}
     # (a range written where an array is expected builds it, as `[loop i in [0..n) i]` does)
     if sk =? 'struct_' and (tk =? 'array' or tk =? 'fixed') and range_elements(to) and written_range(n) {
         let source=nodes.length
@@ -750,7 +752,7 @@ coerce_mismatch_error=(n:int64 source_type:CoerceExpressionWord to:CoerceExpress
             why=" (`{held}` names a {dt(source_type)} here, not the function `{held}`: give that {dt(source_type)} another name to reach the function)"
         }
     }
-    if dewy and tk =? 'array' and range_elements(to) and is_dewy_range_type(source_type "IntRange") {
+    if dewy and tk =? 'array' and range_elements(to) and is_dewy_range_type(source_type "IntRange" exact_ok=true) {
         let held=if nodes.ptr[n].kind =? 'ident' {name_of(CoerceExpressionWord(nodes.ptr[n].name))} else {"r"}
         why=" (a range is not an array until it is spread into one: `[{held}...]` holds its integers)"
     }
