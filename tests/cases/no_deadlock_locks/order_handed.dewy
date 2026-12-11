@@ -1,0 +1,33 @@
+# modes: native
+# The order of two locks through a function handed on.
+$no_deadlocks
+run=(f:(():>void)):>void=>{
+  run2(@f)
+}
+run2=(f:(():>void)):>void=>{
+  f()
+}
+main=()=>{
+  let m1=mutex<int64>(0)
+  let m3=m1
+  let m2=mutex<int64>(0)
+  concurrent {
+    spawn {
+      let a=@(m3.lock())
+      run(()=>{
+        let b=@(m2.lock())
+        b+=1
+      })
+      a+=1
+    }
+    spawn {
+      let m4=m2
+      let a=@(m4.lock())
+      let m5=m3
+      let b=@(m5.lock())
+      b+=a
+      a+=1
+    }
+  }
+  printl"done"
+}

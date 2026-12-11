@@ -57,7 +57,7 @@ dc_qmod = -1                     # the mpmc prelude's (lib/prelude/mpmc.dewy), o
 dc_smod = -1                     # the spsc prelude's; both ends name the split's ring
 pc_mod = -2                      # the protocols prelude's module (-1 none; -2 not looked up)
 
-const DL_PASSES = 8
+const DL_PASSES = 32
 
 struct DlLoc:
     root: int        # 0 unknown, 1 global, 2 declaration, 3 parameter, 4 a local itself
@@ -108,7 +108,6 @@ dl_global_edges: DlEdge[]
 nd_address: DlEdge[]             # unordered links within an address-ordered group
 nd_fixed: DlEdge[]               # source-order waits, including unresolved handles
 nd_indirect: {int: bool}         # a function value may receive arguments outside direct calls
-nd_group_seen = false            # a multi-lock group requires an order proof
 nd_order_limit = false           # the bounded summary iteration stopped before convergence
 nd_mixed: {int: str}             # waits missing an order certificate, by source position
 dl_global_keys: {str: bool}
@@ -122,6 +121,7 @@ dl_cur: DlSummary
 
 dl_callers: {int: int[]}
 dl_givens: {int: int[]}          # function -> the function values its calls are given
+dl_param_calls: {int: int}       # a called function value -> the function calling it
 
 # ---------------- channel waits ----------------
 # A bounded channel's send waits while it is full and its receive while it is empty, so a task
@@ -162,6 +162,10 @@ struct DcEvent:
     held_sites: int[]
     site: int
     branch_id: int = 0  # mutually exclusive branch path id (distinguishes if/else arms)
+    skips: int[] = []   # the early exits before it that may skip it (indexes into dc_exits)
+    frame: int = 0      # the call of the walk it is in
+    depth: int = 0      # how many conditions it is under
+    bits: int = 0       # 1 in a ticker's arm of a match, 2 a wait that may be turned off
 
 struct DcPermit:
     loc: DlLoc
@@ -179,6 +183,10 @@ struct DcActor:
     multi: bool      # spawned in a loop: several may run at once
     group: str       # the key of the group that joins it ("" for the program's thread)
     ret: int         # its result type (a failure cancels its group), 0 for the program's thread
+    parent: int = -1 # the task that spawned it, at its event number at, on every path but after skips
+    at: int = 0
+    sure: bool = true
+    skips: int[] = []
 
 struct DcSpawn:
     h: int
@@ -187,6 +195,19 @@ struct DcSpawn:
     multi: bool
     group: str
     site: int
+    parent: int = 0
+    at: int = 0
+    sure: bool = true
+    skips: int[] = []
+
+# An early exit: what comes after it may not run.
+struct DcExit:
+    actor: int
+    kind: int        # 0 break or continue, 1 return, 2 a failure's or_throw, 3 another or_throw
+    ev: int          # how many of the task's events come before it
+    frame: int
+    fails: bool      # a failure leaving this function leaves the task
+    ends: bool       # this function's return is the task's
 
 struct DcEdge:
     src: str
@@ -221,6 +242,21 @@ dc_multi = false
 dc_held: DlHeld[]
 dc_permits: DcPermit[]           # the reservations whose permits are in scope
 dc_pending: DcSpawn[]
+dc_exits: DcExit[]
+dc_skips: int[]                  # the exits before this point that may skip it
+dc_loop_left: bool[]             # loop -> some exit may leave it or its turn early
+dc_loop_throws: int[][]          # loop -> the or_throw exits leaving it
+dc_actor = 0
+dc_frame = 0
+dc_frame_seq = 0
+dc_frame_loops = 0               # how many loops are around the function being walked
+dc_fails = true
+dc_ends_task = true
+dc_tail_fails: {int: bool}       # a call whose failure leaves its function
+dc_tail_ends: {int: bool}        # a call whose answer is its function's
+dc_tick = 0                      # inside the arm of a match that takes a tick
+dc_defers: int[]                 # the defers registered, and the length of dc_skips at each
+dc_defer_marks: int[]
 dc_edges: DcEdge[]
 dc_edge_at: {str: int}
 dc_attempts: {str: bool}          # occupancy may change without a blocking event

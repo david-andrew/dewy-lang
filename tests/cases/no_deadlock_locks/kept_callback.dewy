@@ -1,0 +1,20 @@
+# modes: native native-release
+# Another lock in a callback keeps one order.
+$no_deadlocks
+let flag=atomic(1)
+yes=():>bool=>flag.load =? 1
+main=()=>{
+  let c=channel<int64>(1)
+  let m1=mutex<int64>(0)
+  let m2=mutex<int64>(0)
+  let m3=m2
+  let p=@(m1.lock())
+  let xs=[3 1 2].sorted(key=(x:int64):>int64=>{
+    let q=@(m3.lock())
+    q+=1
+    return x
+  })
+  p+=xs[0]
+  c.close()
+  printl"done {yes()}"
+}

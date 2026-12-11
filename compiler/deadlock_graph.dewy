@@ -2,14 +2,14 @@ $runtime_checks
 from p"expression_types.dewy" import (ntype)
 
 from p"deadlock_channels.dewy" import (dc_split dc_on dc_is dc_protocols dc_chan_call dc_wait_set dc_module dc_called pc_module)
-from p"deadlock.jo" import (DlEdge dl_global_edges nd_address nd_fixed nd_indirect nd_group_seen nd_order_limit nd_mixed dl_callers dl_givens dl_inits dl_relevant dl_param_index dl_report dl_changed deadlock_parallel deadlock_atomics deadlock_fns dc_fns dc_mod dc_qmod dc_smod pc_mod DL_PASSES)
+from p"deadlock.jo" import (DlEdge dl_global_edges nd_address nd_fixed nd_indirect nd_order_limit nd_mixed dl_callers dl_givens dl_param_calls dl_inits dl_relevant dl_param_index dl_report dl_changed deadlock_parallel deadlock_atomics deadlock_fns dc_fns dc_mod dc_qmod dc_smod pc_mod DL_PASSES)
 from p"deadlock_certificates.dewy" import (nd_check nd_where)
 from p"deadlock_channel_graph.dewy" import dc_analyze
 from p"deadlock_locations.dewy" import (dl_key dl_path dl_name dl_named dl_symbolic)
-from p"deadlock_walk.dewy" import (dl_fn_arg dl_walk_fn)
+from p"deadlock_walk.dewy" import (dl_fn_arg dl_param_root dl_walk_fn)
 from p"deadlock_waits.dewy" import (dl_undecided dl_polling)
 from p"ast.jo" import (nodes kids kids2 nkids has_flag NF_GLOBAL)
-from p"check.jo" import (fns)
+from p"check.jo" import (fns locals)
 from p"checks_thin_expr.dewy" import (is_fn_type)
 from p"util.jo" import (pos_in_lib name_of err_notes)
 from p"diagnostic_exit.dewy" import (fatal)
@@ -25,6 +25,7 @@ dl_scan_calls=(f:GraphWord n:GraphWord):>void=>$unsafe {
     let k=nodes.ptr[n].kind
     if dir_deadlocks_any and nodes.ptr[n].sym >? 0 and (k =? 'lambda' or k =? 'fnref' or k =? 'partial') {nd_indirect[GraphWord(nodes.ptr[n].sym)]=true}
     if k =? 'call' and nodes.ptr[n].aux =? 1 {
+        dl_param_calls[GraphWord(nodes.ptr[n].a)]=f
         let g=local_literal_fn(GraphWord(nodes.ptr[n].a) 0)
         if g >? 0 and g not=? f and g <? fns.length {
             let list=dl_callers.get(g) ?? []
@@ -32,7 +33,7 @@ dl_scan_calls=(f:GraphWord n:GraphWord):>void=>$unsafe {
             dl_callers[g]=list
         }
     }
-    if (k =? 'call' and nodes.ptr[n].aux =? 0 or k =? 'lambda' or k =? 'fnref') and nodes.ptr[n].sym >? 0 {
+    if (k =? 'call' and nodes.ptr[n].aux =? 0 or k =? 'lambda' or k =? 'lazy_' or k =? 'fnref') and nodes.ptr[n].sym >? 0 {
         let g=GraphWord(nodes.ptr[n].sym)
         if g not=? f and g <? fns.length {
             let list=dl_callers.get(g) ?? []
@@ -280,6 +281,8 @@ deadlock_finalize=():>void=>$unsafe {
         }
     }
     let given_to:dict<int64 array<int64>>=[]
+    # (function -> the functions it hands its own function parameters to, and its closures calling them)
+    let takes:dict<int64 array<int64>>=[]
     loop [g values] in dl_givens {
         loop a in values {
             let h=dl_fn_arg(a)
@@ -288,8 +291,25 @@ deadlock_finalize=():>void=>$unsafe {
                 list.push(g)
                 given_to[h]=list
             }
+            else {
+                let p=dl_param_root(a)
+                if p >? 0 {
+                    let list=takes.get(GraphWord(locals.ptr[p].owner)) ?? []
+                    list.push(g)
+                    takes[GraphWord(locals.ptr[p].owner)]=list
+                }
+            }
         }
     }
+    loop [callee f] in dl_param_calls {
+        let p=dl_param_root(callee)
+        if p >? 0 and GraphWord(locals.ptr[p].owner) not=? f {
+            let list=takes.get(GraphWord(locals.ptr[p].owner)) ?? []
+            list.push(f)
+            takes[GraphWord(locals.ptr[p].owner)]=list
+        }
+    }
+    let takers:dict<int64 bool>=[]
     let i:GraphWord=0
     loop i <? work.length {
         let f=work.ptr[i]
@@ -300,6 +320,18 @@ deadlock_finalize=():>void=>$unsafe {
                 work.push(c)
             }
         }
+        # (a function given f may hand it on: those that take it from there call it too)
+        let hand=given_to.get(f) ?? []
+        loop hand.length >? 0 {
+            let g=hand.pop()
+            if takers.has(g) {continue}
+            takers[g]=true
+            if not dl_relevant.has(g) {
+                dl_relevant[g]=true
+                work.push(g)
+            }
+            hand.extend(takes.get(g) ?? [])
+        }
     }
     if deadlock_fns.length >? 0 {
         let passes:GraphWord=0
@@ -309,7 +341,7 @@ deadlock_finalize=():>void=>$unsafe {
             passes+=1
             loop f in work {dl_walk_fn(f)}
         }
-        nd_order_limit=nd_group_seen and dl_changed
+        if dl_changed {nd_order_limit=true}
         dl_report=true
         loop f in work {dl_walk_fn(f)}
         dl_cycles()

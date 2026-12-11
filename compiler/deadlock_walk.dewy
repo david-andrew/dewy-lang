@@ -2,9 +2,9 @@ from p"directives.jo" import (dir_code_owner dir_deadlocks_any)
 from p"checker_state.dewy" import (local_outer)
 $runtime_checks
 
-from p"deadlock.jo" import (DlLoc DlAcq DlHeld DlEdge DlCallback dl_fn dl_cur dl_groups dl_summaries dl_inits dl_param_index dl_changed dl_report dl_relevant deadlock_parallel)
+from p"deadlock.jo" import (DlLoc DlAcq DlHeld DlEdge DlCallback dl_fn dl_cur dl_groups dl_summaries dl_inits dl_param_index dl_changed dl_report dl_relevant nd_order_limit deadlock_parallel)
 from p"deadlock_waits.dewy" import (dl_wait dl_join dl_undecided)
-from p"deadlock_locations.dewy" import (dl_lib dl_resolve dl_receiver dl_subst dl_name dl_line)
+from p"deadlock_locations.dewy" import (dl_key dl_lib dl_resolve dl_receiver dl_subst dl_name dl_line)
 from p"deadlock_summaries.dewy" import (dl_summary dl_drop dl_add_acq dl_add_edge)
 from p"ast.jo" import (nodes kids kids2 kid nkids)
 from p"check.jo" import (fns locals LF_ASSIGNED LF_CAPTURE)
@@ -102,6 +102,7 @@ dl_walk=(n:LockWalkWord @held:array<DlHeld>):>void=>$unsafe {
 dl_param_of=(l0:LockWalkWord):>int64=>$unsafe {
     let l=l0
     loop depth in [0..8) {
+        if LockWalkWord(locals.ptr[l].flags) & LF_ASSIGNED not=? 0 {return -1}
         let i=dl_param_index.get(l)
         if i not=? none {return i}
         let d=dl_inits.get(l) ?? 0
@@ -112,6 +113,100 @@ dl_param_of=(l0:LockWalkWord):>int64=>$unsafe {
         l=LockWalkWord(nodes.ptr[init].sym)
     }
     -1
+}
+# The parameter function value a is here: its index in dl_fn, or -2 - l for the parameter l of an
+# enclosing function that this one captures (through its aliases); -1 for anything else.
+dl_given_param=(a0:LockWalkWord):>int64=>$unsafe {
+    let p=dl_param_root(a0)
+    if p =? 0 {return -1}
+    if LockWalkWord(locals.ptr[p].owner) =? dl_fn {return dl_param_index.get(p) ?? -1}
+    -2 - p
+}
+# The parameter local that a is, through aliases and captures, of whatever function; else 0.
+dl_param_root=(a0:LockWalkWord):>int64=>$unsafe {
+    let a=a0
+    loop nodes.ptr[a].kind =? 'conv' or nodes.ptr[a].kind =? 'namedarg' {a=LockWalkWord(nodes.ptr[a].a)}
+    if nodes.ptr[a].kind not=? 'ident' or nodes.ptr[a].aux not=? int32(1) or nodes.ptr[a].sym <=? 0 {return 0}
+    let l=LockWalkWord(nodes.ptr[a].sym)
+    loop depth in [0..16) {
+        if dl_param_of(l) >=? 0 {return dl_param_local(l)}
+        if LockWalkWord(locals.ptr[l].flags) & LF_ASSIGNED not=? 0 or LockWalkWord(locals.ptr[l].flags) & LF_CAPTURE =? 0 or local_outer(int64(l)) <=? 0 {return 0}
+        l=LockWalkWord(local_outer(int64(l)))
+    }
+    0
+}
+# Whether the function value a came from a partial application, whose call lacks its first arguments.
+dl_partial_arg=(a0:LockWalkWord depth:LockWalkWord=0):>bool=>$unsafe {
+    let a=a0
+    loop nodes.ptr[a].kind =? 'conv' or nodes.ptr[a].kind =? 'namedarg' {a=LockWalkWord(nodes.ptr[a].a)}
+    if nodes.ptr[a].kind =? 'partial' {return true}
+    if nodes.ptr[a].kind not=? 'ident' or nodes.ptr[a].aux not=? int32(1) or nodes.ptr[a].sym <=? 0 {return false}
+    if depth >=? 8 {return true}
+    let l=LockWalkWord(nodes.ptr[a].sym)
+    loop LockWalkWord(locals.ptr[l].flags) & LF_CAPTURE not=? 0 and local_outer(int64(l)) >? 0 {l=LockWalkWord(local_outer(int64(l)))}
+    let d=dl_inits.get(l) ?? 0
+    d not=? 0 and dl_partial_arg(LockWalkWord(nodes.ptr[d].b) depth + 1)
+}
+# The parameter local that dl_param_of(l) found.
+dl_param_local=(l0:LockWalkWord):>int64=>$unsafe {
+    let l=l0
+    loop depth in [0..8) {
+        if dl_param_index.has(l) {return l}
+        let init=LockWalkWord(nodes.ptr[LockWalkWord(dl_inits.get(l) ?? 0)].b)
+        loop init not=? 0 and nodes.ptr[init].kind =? 'conv' {init=LockWalkWord(nodes.ptr[init].a)}
+        l=LockWalkWord(nodes.ptr[init].sym)
+    }
+    l
+}
+dl_add_callback=(param:LockWalkWord held:array<DlHeld> pos:LockWalkWord):>void=>$unsafe {
+    let key="{param}:{pos}"
+    loop h in held {key="{key};{dl_key(h.loc)}"}
+    if dl_cur.cb_keys.has(key) {return}
+    let locs:array<DlLoc>=[]
+    let sites:array<int64>=[]
+    loop h in held {
+        locs.push(h.loc)
+        sites.push(h.site)
+    }
+    dl_cur.cb_keys[key]=true
+    dl_cur.callbacks.push(DlCallback(param locs sites pos))
+    dl_changed=true
+}
+# g, called at n (0: not a call with its arguments), calls the function values it was given: each
+# runs here with what g held at the call and what this function holds. One given to this function
+# in turn is this one's callback.
+dl_callbacks=(g:LockWalkWord n:LockWalkWord held:array<DlHeld> pos:LockWalkWord depth:LockWalkWord):>void=>$unsafe {
+    let s=dl_summary(g)
+    loop cb in s.callbacks {
+        let h=LockWalkWord(0)
+        let given=LockWalkWord(-1)
+        if cb.param >=? 0 {
+            if n =? 0 or cb.param >=? nkids(n) {continue}
+            h=dl_fn_arg(kid(n cb.param))
+            given=dl_given_param(kid(n cb.param))
+        }
+        else {
+            let l=LockWalkWord(-2 - cb.param)
+            given=if LockWalkWord(locals.ptr[l].owner) =? dl_fn {LockWalkWord(dl_param_index.get(l) ?? -1)} else {LockWalkWord(cb.param)}
+        }
+        if h <=? 0 and given =? -1 {continue}
+        let inner:array<DlHeld>=[]
+        loop i in [0..cb.held.length) {inner.push(DlHeld(dl_subst(cb.held.ptr[i] g n dl_fn) cb.sites.ptr[i] 0))}
+        loop h2 in held {
+            let known=false
+            loop x in inner {if dl_key(x.loc) =? dl_key(h2.loc) {known=true}}
+            if not known {inner.push(h2)}
+        }
+        if h <=? 0 {
+            dl_add_callback(given inner pos)
+            continue
+        }
+        if depth >=? 8 {
+            nd_order_limit=true
+            continue
+        }
+        dl_callee(h 0 @inner pos "the function given to {effect_name(g)}, called back at {dl_line(cb.site)}" depth + 1)
+    }
 }
 dl_fn_arg=(a0:LockWalkWord depth:LockWalkWord=0):>int64=>$unsafe {
     let a=a0
@@ -170,26 +265,13 @@ dl_call=(n:LockWalkWord @held:array<DlHeld>):>void=>$unsafe {
         let callee=LockWalkWord(nodes.ptr[n].a)
         let lit=dl_fn_arg(callee)
         if lit >? 0 {
-            dl_callee(lit n @held pos)
+            dl_callee(lit (if dl_partial_arg(callee) {LockWalkWord(0)} else {n}) @held pos)
             return
         }
-        if nodes.ptr[callee].kind =? 'ident' and nodes.ptr[callee].aux =? int32(1) {
-            let i=dl_param_of(LockWalkWord(nodes.ptr[callee].sym))
-            if i >=? 0 {
-                let locs:array<DlLoc>=[]
-                let sites:array<int64>=[]
-                loop h in held {
-                    locs.push(h.loc)
-                    sites.push(h.site)
-                }
-                let key="{i}:{pos}"
-                if not dl_cur.cb_keys.has(key) {
-                    dl_cur.cb_keys[key]=true
-                    dl_cur.callbacks.push(DlCallback(i locs sites pos))
-                    dl_changed=true
-                }
-                return
-            }
+        let i=dl_given_param(callee)
+        if i not=? -1 {
+            dl_add_callback(i held pos)
+            return
         }
         if held.length >? 0 and dl_report {dl_undecided(pos "this calls a function value while holding {dl_name(held.ptr[held.length - 1].loc)} (since {dl_line(held.ptr[held.length - 1].site)}): if it takes that lock, it waits forever. Call it after the place's last use, or pass a function the compiler can see")}
         return
@@ -230,16 +312,6 @@ dl_call=(n:LockWalkWord @held:array<DlHeld>):>void=>$unsafe {
         return
     }
     dl_callee(g n @held pos)
-    let s=dl_summary(g)
-    loop cb in s.callbacks {
-        if cb.param >=? nkids(n) {continue}
-        let h=dl_fn_arg(kid(n cb.param))
-        if h <=? 0 {continue}
-        let inner:array<DlHeld>=[]
-        loop i in [0..cb.held.length) {inner.push(DlHeld(dl_subst(cb.held.ptr[i] g n dl_fn) cb.sites.ptr[i] 0))}
-        loop h2 in held {inner.push(h2)}
-        dl_callee(h 0 @inner pos "the function given to {effect_name(g)}, called back at {dl_line(cb.site)}")
-    }
 }
 dl_callee_name=(g:LockWalkWord n:LockWalkWord pos:LockWalkWord named:string):>string=>$unsafe {
     if named.length >? 0 {return named}
@@ -249,7 +321,7 @@ dl_callee_name=(g:LockWalkWord n:LockWalkWord pos:LockWalkWord named:string):>st
     if n not=? 0 and not pos_in_lib(pos) {return "{nm} at {dl_line(pos)}"}
     nm
 }
-dl_callee=(g:LockWalkWord n:LockWalkWord @held:array<DlHeld> pos:LockWalkWord named:string=""):>void=>{
+dl_callee=(g:LockWalkWord n:LockWalkWord @held:array<DlHeld> pos:LockWalkWord named:string="" depth:LockWalkWord=0):>void=>{
     if not dl_relevant.has(g) {return}
     let s=dl_summary(g)
     let gname=dl_callee_name(g n pos named)
@@ -263,9 +335,12 @@ dl_callee=(g:LockWalkWord n:LockWalkWord @held:array<DlHeld> pos:LockWalkWord na
         let via=if e.via.length >? 0 {"{gname} -> {e.via}"} else {gname}
         dl_add_edge(DlEdge(dl_subst(e.held g n dl_fn) dl_subst(e.taken g n dl_fn) e.held_site e.taken_site via pos e.address))
     }
+    dl_callbacks(g n held pos depth)
 }
 dl_spawned=(h:LockWalkWord):>void=>{
     if not dl_relevant.has(h) {return}
     let s=dl_summary(h)
     loop e in s.edges {dl_add_edge(e)}
+    let none_held:array<DlHeld>=[]
+    $unsafe dl_callbacks(h 0 none_held nodes.ptr[LockWalkWord(fns.ptr[h].body)].pos 0)
 }

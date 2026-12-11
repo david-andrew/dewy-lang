@@ -29,6 +29,8 @@ JO = jo_doubles({
     },
     'ast.jo': {
         'node_store': "use 'node_store.dewy'",
+        'NF_COMPREHENSION': 'const NF_COMPREHENSION = 1',
+        'has_flag': 'has_flag = (n: int, f: int) -> bool: (int(nodes[n].flags) & f) != 0',
         'nodes': 'nodes: Node[] = [Node()]',
         'lists': 'lists: i32[]',
         'nkids': 'nkids = (n: int) -> int: int(nodes[n].nlist)',
@@ -112,7 +114,9 @@ main = ():
     assert(not dl_resolve(local(4), 1).exact)
     decl = node(.vardecl); nodes[decl].name = 2; nodes[decl].b = i32(g); dl_inits[1] = decl
     assert(dl_must(global, dl_resolve(local(1), 1)))
-    nodes[decl].b = i32(node(.int_lit))
+    nodes[decl].b = i32(node(.if_))
+    assert(dl_resolve(local(1), 1).root == 0)
+    nodes[decl].b = i32(node(.array))
     assert(dl_named(dl_resolve(local(1), 1)) and dl_name(dl_resolve(local(1), 1)) == "'beta'")
     split_node = node(.call); children(split_node, [g]); nodes[decl].b = i32(split_node)
     assert(dl_must(global, dl_resolve(local(1), 1)))

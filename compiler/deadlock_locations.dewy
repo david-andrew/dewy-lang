@@ -4,7 +4,7 @@ from p"deadlock_channels.dewy" import (dc_split)
 from p"checker_state.dewy" import (local_outer)
 from p"deadlock.jo" import (DlLoc DlEdge dl_param_index dl_inits)
 from p"check.jo" import (lib_dir globals locals fns LF_ASSIGNED LF_ALIAS LF_CAPTURE)
-from p"ast.jo" import (nodes nkids kid)
+from p"ast.jo" import (NF_COMPREHENSION has_flag nodes nkids kid)
 from p"util.jo" import (name_of files pos_file)
 from p"source_queries.dewy" import (line_col)
 from p"directives.jo" import (dir_deadlocks_any)
@@ -79,10 +79,17 @@ dl_resolve_local_once=(l:LocationWord f:LocationWord depth:LocationWord):>DlLoc=
             return DlLoc(2 d 0 "" true)
         }
         if init not=? 0 and (nodes.ptr[init].kind =? 'ident' or nodes.ptr[init].kind =? 'field' or nodes.ptr[init].kind =? 'index') {return dl_resolve(init f depth + 1)}
-        if dir_deadlocks_any and init not=? 0 and nodes.ptr[init].kind =? 'call' and not dl_makes_handle(init) {return dl_unknown()}
+        # (anything else may be another handle: a call's answer, `if`, `match`, `??`, `or_throw`)
+        if init not=? 0 and dl_other_handle(init) {return dl_unknown()}
         return DlLoc(2 d 0 "" true)
     }
     DlLoc(4 l 0 "" true)
+}
+# Whether a local with this initial value may hold a handle made elsewhere.
+dl_other_handle=(init:LocationWord):>bool=>$unsafe {
+    let k=nodes.ptr[init].kind
+    if k =? 'call' {return dir_deadlocks_any and not dl_makes_handle(init)}
+    k not=? 'array' and k not=? 'tuple' and k not=? 'map_lit' and k not=? 'record_lit' and not (k =? 'block' and has_flag(init NF_COMPREHENSION))
 }
 dl_makes_handle=(n:LocationWord):>bool=>$unsafe {
     if nodes.ptr[n].aux not=? 0 or nodes.ptr[n].sym <=? 0 {return false}
