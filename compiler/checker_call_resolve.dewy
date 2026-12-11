@@ -1,6 +1,7 @@
 $runtime_checks
 from p"intrinsic_expressions.dewy" import (allocation_dimensions fill_annotated_targ fill_value_check shaped_row_arguments)
 from p"coercion_queries.dewy" import (can_coerce)
+from p"member_receivers.dewy" import (is_dewy_range_type)
 from p"call_lookup_context.dewy" import (decl_in_prelude)
 from p"checker_type_entries.dewy" import (get_fn_inst)
 from p"expression_types.dewy" import (ntype)
@@ -30,7 +31,7 @@ from p"member_replay.jo" import (member_record)
 from p"member_admit.dewy" import (member_candidates)
 from p"checker_call_cost.dewy" import (Cand arg_cost call_candidate_cost call_candidate_cost_pos)
 from p"checker_call_convert.dewy" import (call_mutable_cost)
-from p"checker_call_queries.dewy" import (ctx_dependent check_mutable_arguments collect_module save_call_order)
+from p"checker_call_queries.dewy" import (ctx_dependent check_mutable_arguments collect_module collect_named save_call_order)
 from p"checker_expr.dewy" import (check_expr finish_arg check_args_untyped xe_untyped xe_args_pop xe_args_put)
 from p"check.jo" import (decl_infos fns lib_dir)
 from p"checker_decl_slots.dewy" import (decl_info)
@@ -51,7 +52,7 @@ from p"warn_if.jo" import (wi_any)
 from p"directives.jo" import (dir_floats_any)
 from p"check_constant.jo" import cc_any
 from p"constant_checks.dewy" import (cc_call cc_choose)
-from p"types.jo" import (is_int types tkind prune has_var type_eq targ T_BOOL T_STR T_NEVER T_VOID)
+from p"types.jo" import (is_int types tkind prune has_var type_eq targ T_BOOL T_INT T_MATH_INT T_STR T_NEVER T_VOID)
 from p"checker_signature.dewy" import (fn_sig_ensure)
 from p"effect_contracts.dewy" import (callable_base mk_callable_contract callable_contract)
 from p"checks_thin.dewy" import (resolve_type)
@@ -825,6 +826,39 @@ resolve_fn_call_inner=(n:CRWord name:CRWord decls:array<int64> args:array<int64>
     if n_args >? 0 {check_args_untyped(args)}
     resolve_fn_call_slow(n name decls args expected closure ufcs rfc_empty_arr)
 }
+# A deferred `@f` takes its signature from the chosen overload. For a range
+# callback that explicitly takes a word, prefer proving the range conversion
+# once at the call over generating a narrowing adapter for every element.
+rfc_range_callback_cost=(args:array<int64> @cands:array<Cand>):>void=>$unsafe {
+    if args.length <? 2 or not is_dewy_range_type(ntype(args[0]) "__DewyExactRange") {return}
+    let decls:array<int64>=[]
+    loop a in args {
+        if nodes.ptr[a].kind not=? 'ident' or not has_flag(a 4096) {continue}
+        collect_named(CRWord(nodes.ptr[a].name) -1 @decls)
+        if decls.length =? 1 {
+            let sig=decl_infos.ptr[fn_sig_ensure(decls[0])].sig
+            if not sig.generic {
+                loop i in [CRWord(0)..cands.length) {
+                    let candidate=cands.ptr[i]
+                    let params=decl_infos.ptr[candidate.di].sig.params
+                    if params.length =? 0 or not is_dewy_range_type(params[0] "__DewyExactRange") {continue}
+                    loop j in [CRWord(1)..min(candidate.args.length params.length)) {
+                        if candidate.args[j] not=? a {continue}
+                        let pt=prune(params[j])
+                        if types.ptr[pt].kind not=? 'fn_' or CRWord(types.ptr[pt].nargs) not=? sig.params.length {continue}
+                        loop k in [CRWord(0)..sig.params.length) {
+                            if prune(sig.params[k]) =? T_INT and prune(targ(pt k)) =? T_MATH_INT {
+                                cands.ptr[i].cost += 5
+                                break
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        decls.clear()
+    }
+}
 rfc_pick_best=(n:CRWord name:CRWord args:array<int64> @cands:array<Cand> @first:Cand @nfit:CRWord):>CRWord=>$unsafe {
     if n <? 0 {return rfc_pick_best(0 name args @cands @first @nfit)}
     # (overloads told apart by their constant checks: the argument chooses, constant_checks.dewy)
@@ -847,6 +881,7 @@ rfc_pick_best=(n:CRWord name:CRWord args:array<int64> @cands:array<Cand> @first:
             if nfit =? 1 {return 0}
         }
     }
+    rfc_range_callback_cost(args @cands)
     let best:CRWord=-1
     loop ci in [0..cands.length) and cd in cands {
         if best <? 0 or cd.cost <? cands.ptr[best].cost {best=ci}
@@ -1552,7 +1587,8 @@ resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> 
             a0_incompat=if rat_on {rfc_m_struct_rat} else {rfc_m_struct_norat}
             if not a0_is_blk and sp_ptr not=? (uint64(0) as ptr<array<StructInfo>>) and tb_intersection_parts not=? (uint64(0) as ptr<dict<int64 array<int64>>>) and tb_intersection_parts[0].length =? 0 {
                 let sd=CRWord(sp_ptr[0].ptr[CRWord(types.ptr[a0t].st)].decl)
-                if sd >? 0 {a0_struct_decl=sd}
+                # Word and exact range arguments have a checked adapter.
+                if sd >? 0 and not is_dewy_range_type(a0t "IntRange" exact_ok=true) {a0_struct_decl=sd}
             }
         }
     }

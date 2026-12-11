@@ -26,7 +26,6 @@ word_rational_source = (a: int, t: int) -> bool: false
 decimal_literal_tree = (a: int) -> bool: nodes[a].kind == .float_lit
 oversized_literal = (a: int) -> bool: node_aux2(nodes[a].op_ext) == 101
 dewy_set_literal = (a: int) -> bool: false
-is_dewy_range_type = (t: int, name: str, exact_ok: bool = false) -> bool: false
 integer_range_conversion = (from_type: int, to_type: int) -> bool: false
 range_elements = (t: int) -> bool: false
 written_range = (n: int) -> bool: false

@@ -28,6 +28,7 @@ use 'checker_types.dewy'
 types: TypeInfo[] = [TypeInfo()]
 T_VOID = 0
 T_BOOL = 0
+T_MATH_INT = 4
 T_STR = 0
 T_NEVER = 0
 prune = (t: int) -> int: int(tu_prune(t))
@@ -82,6 +83,7 @@ exact_members_for = (ds: int[], n: int, xs: int[]) -> int[]:
 written_int_param = (d: int, i: int) -> bool: node_sval(nodes[d].op_ext) == 1
 written_param_incompat = (d: int, a0i: int, a0t: int, a0_incompat: u32, a0_is_num: bool, a0_is_flt: bool, a0_is_arr: bool, a0_struct_decl: int, rat_on: bool) -> bool: a0_is_flt and written_int_param(d, a0i)
 can_coerce = (n: int, a: int, b: int) -> bool: a == b
+is_dewy_range_type = (t: int, name: str, exact_ok: bool = false) -> bool: false
 ntype = (a: int) -> int: int(nodes[a].type)
 is_lit = (a: int) -> bool: int(nodes[a].flags) & 256 != 0
 unnamed = (a: int) -> int:
@@ -240,8 +242,9 @@ xe_args_put=(@xs:array<int64>):>void=>{xs=[]}
 ctx_dependent=(a:int64):>bool=>cr_context(a)
 check_mutable_arguments=(xs:array<int64> mask:int64 pos:int64):>void=>cr_mutable(xs mask pos)
 save_call_order=(n:int64 xs:array<int64> fin:array<int64>):>void=>cr_order(n xs fin)
+collect_named=(name:int64 mod:int64 @out:array<int64>):>void=>{}
 ''',
-        'jo': "use 'services.jo'\nctx_dependent = (a: int) -> bool: cr_context(a)\ncheck_mutable_arguments = (xs: int[], mask: int, pos: int): cr_mutable(xs, mask, pos)\nsave_call_order = (n: int, xs: int[], fin: int[]): cr_order(n, xs, fin)\n",
+        'jo': "use 'services.jo'\nctx_dependent = (a: int) -> bool: cr_context(a)\ncheck_mutable_arguments = (xs: int[], mask: int, pos: int): cr_mutable(xs, mask, pos)\nsave_call_order = (n: int, xs: int[], fin: int[]): cr_order(n, xs, fin)\ncollect_named = (name: int, mod: int, out: mut int[]): pass\n",
     },
     'checker_signature': {
         'dewy': 'from p"checker_state.dewy" import FnSig\nfrom p"services.jo" import (cr_signature cr_signature_ensure)\nfn_sig=(d:int64):>FnSig=>cr_signature(d)\nfn_sig_ensure=(d:int64):>int64=>cr_signature_ensure(d)\n',
