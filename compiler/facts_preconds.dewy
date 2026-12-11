@@ -37,6 +37,7 @@ from p"type_ops.dewy" import (fixed_len)
 from p"types.jo" import (T_BOOL T_INT T_STR T_U64 fields is_int prune structs tkind types)
 from p"source_queries.dewy" import (line_col)
 from p"util.jo" import (err_notes errors_only files name_of pos_file pos_in_lib)
+from p"witness.jo" import (wit_skip_users)
 from p"witness_nodes.dewy" import (wit_text)
 from p"witness_ops.dewy" import (wit_fail)
 
@@ -116,7 +117,7 @@ fact_precond_exported=(f:PrecondWord):>bool=>$unsafe {
 }
 
 fact_precond_can_try=(f:PrecondWord):>bool=>$unsafe {
-    if errors_only or dir_obligations or effect_panics_demanded or f <=? 0 or f >=? fns.length or f =? main_fn {return false}
+    if dir_obligations or effect_panics_demanded or f <=? 0 or f >=? fns.length or f =? main_fn {return false}
     if fns.ptr[f].state not=? 2 or fns.ptr[f].body =? 0 or fns.ptr[f].kind =? FK_INIT {return false}
     if fact_preconds.has(f) {return false}
     if fact_precond_exported(f) {return false}
@@ -331,6 +332,9 @@ fact_precond_prepare_callers=(f:PrecondWord):>bool=>$unsafe {
     let fmod=fns.ptr[f].mod
     loop c in callers {
         if c <=? 0 or c >=? fns.length or fns.ptr[c].mod not=? fmod {return false}
+        # Recovery suppresses proof diagnostics in callers of a skipped body.
+        # Keep this obligation here if moving it would leave no checked witness.
+        if errors_only and wit_skip_users.has(c) {return false}
     }
     # For a lambda capturing outer locals, require every caller to be in the capture's owner.
     if fns.ptr[f].caps.length >? 0 {
