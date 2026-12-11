@@ -36,6 +36,8 @@ __pm_set_after = <T>(u:T @n:T v:T):>void => { n = v }
 __pm_clear = <T>(@n:T):>void => { n.clear() }
 __pm_clear_after = <T>(u:int64 @n:T):>void => { n.clear() }
 __pm_call = (g:(():>void)):>void => { g() }
+__pm_push = <T>(@n:array<T> v:T):>void => { n.push(v) }
+__pm_push_after = <T>(u:int64 @n:array<T> v:T):>void => { n.push(v) }
 __pm_find = (@a:array<int64> k:int64):>int64|none => {
     loop i in [0..a.length) { if a[i] =? k { return i } }
     none
@@ -205,6 +207,40 @@ SCENARIOS = (
     Scenario('deep place 12', 'index read', 'n:int64', '2',
              'let q = R12[R11[R10[R9[R8[R7[R6[R5[R4[R3[R2[R1[R0[[1 2 3]]]]]]]]]]]]]]\n    if n >=? 0 and n <? q.r.r.r.r.r.r.r.r.r.r.r.r.x.length {\n    {W}\n    {U}\n    }',
              's = q.r.r.r.r.r.r.r.r.r.r.r.r.x[n]', (Subject('q.r.r.r.r.r.r.r.r.r.r.r.r.x', 'array', 'array<int64>', ''),), decls='R0:type = [x:array<int64>]\nR1:type = [r:R0]\nR2:type = [r:R1]\nR3:type = [r:R2]\nR4:type = [r:R3]\nR5:type = [r:R4]\nR6:type = [r:R5]\nR7:type = [r:R6]\nR8:type = [r:R7]\nR9:type = [r:R8]\nR10:type = [r:R9]\nR11:type = [r:R10]\nR12:type = [r:R11]\n'),
+    # cells whose coordinate was checked when they were pushed, popped from a stack (318b08af4)
+    Scenario('coordinate stack', 'index read', 'grid:array<int64> dirs:array<int64>', '[3 7] [1 0 (-7) 2]', '',
+             's = grid[cur.col]', (Subject('stack', 'stack', 'array<Cell>', 'Cell["last" 1000003]'),),
+             own_loop=True, loop_only=True, decls='Cell:type = [label:string col:int64]\n',
+             loop_body='if grid.length =? 0 { return 0 }\n    let stack = [Cell["first" 0]]\n'
+                       '    loop stack.length >? 0 {\n        let cur = stack.pop()\n        {U}\n'
+                       '        if cur.label =? "first" {\n'
+                       '            stack.extend([loop d in dirs if 0 <=? d <? grid.length Cell["last" d]])\n'
+                       '            {W}\n        }\n    }'),
+    # keys queued once the dictionary holds them (79fd10a9e)
+    Scenario('key queue', 'dict read', 'n:int64', '5', '', 's = d[k]',
+             (Subject('queue', 'stack', 'array<int64>', '1000003'),), own_loop=True, loop_only=True,
+             loop_body='let d = dict<int64 int64>()\n    d[0] = 0\n    let queue:array<int64> = [0]\n    let i = 0\n'
+                       '    loop i <? queue.length {\n        let k = queue[i]\n        i += 1\n        {U}\n'
+                       '        if k <? n {\n            d[k + 1] = k\n            queue.push(k + 1)\n            {W}\n'
+                       '        }\n    }'),
+    # a count a neighborhood loop's center pass makes positive, then divided by (57659e2ee)
+    Scenario('neighborhood count', 'divisor', 'image:array<int length=[h w]>', '', '',
+             'sum // pixels', (Subject('pixels', 'int', 'int', '0'),), own_loop=True, loop_only=True,
+             loop_body='let out = [loop y in [0..h) [loop x in [0..w) {\n        let sum = 0\n        let pixels = 0\n'
+                       '        loop dy in [-1..1] loop dx in [-1..1] {\n            let r = y+dy\n            let c = x+dx\n'
+                       '            if 0 <=? r <? h and 0 <=? c <? w {\n                sum += image[r c]\n'
+                       '                pixels += 1\n            }\n        }\n        {W}\n        {U}\n    }]]\n'
+                       '    printl(out.length)',
+             main='let image:array<int length=[3 3]> = [[0 0 0] [0 90 0] [0 0 0]]\n    printl(f(image))'),
+    # a stack lent through mutually recursive helpers, each pushing before it pops (06331faef)
+    Scenario('lent stack', 'stack pop', 'depth:int', '3', '{W}\n    {U}', 'printl(__pm_cell(@st depth))',
+             (Subject('st', 'array', 'array<int>', ''),),
+             decls='__pm_cell = (@s:array<int> depth:int):>int => {\n    s.push(depth)\n'
+                   '    if depth <=? 0 { return s.pop() }\n    let result = __pm_expr(@s depth - 1)\n'
+                   '    let here = s.pop()\n    result + here\n}\n'
+                   '__pm_expr = (@s:array<int> depth:int):>int => {\n'
+                   '    if depth =? 5 { return 0 }\n    __pm_cell(@s depth)\n}\n'
+                   'let st:array<int> = []\n'),
     # a float guard and a vector-lane guard
     Scenario('float guard', 'index read', 't:float64', '2.5',
              'let xs = [5 6 7 8]\n    if 0.0 <=? t and t <? 4.0 {\n    {W}\n    {U}\n    }', 's = xs[int(t)]',
@@ -220,6 +256,21 @@ WRITE_STYLES = tuple(s for s in pm.STYLES if s != 'result') + ('dropped guard',)
 def write(style: str, subject: Subject) -> str | None:
     """The statement that changes subject in this style; None where the style cannot."""
     p, r, kind = subject.place, subject.root, subject.kind
+    if kind == 'stack':
+        # (a stack or queue given an element the fact does not cover)
+        inner = f'{p}.push({subject.bad})'
+        return {
+            'direct': inner,
+            'helper': f'__pm_push(@{p} {subject.bad})',
+            'later argument': f'__pm_push_after({p}.length @{p} {subject.bad})',
+            'closure': f'let __pm_c = ($capture @{r}):>void => {{ {inner} }}\n    __pm_c()',
+            'function value': f'__pm_call(($capture @{r}):>void => {{ {inner} }})',
+            'unpacking': f'let __pm_u = {p}\n    __pm_u.push({subject.bad})\n    [{p} __pm_u] = [__pm_u {p}]',
+            'defer': f'defer {{ {inner} }}',
+            'place loop': f'let __pm_pl = [0]\n    loop @__pm_e in __pm_pl {{ {inner} }}',
+            'copy between writes': f'{p}.extend([])\n    let __pm_cp = {r}\n    {inner}',
+            'extend self': f'{inner}\n    {p}.extend({p})',
+        }.get(style)
     scalar = kind in ('int', 'float', 'list')
     inner = f'{p} = {subject.bad}' if scalar else f'{p}.clear()'
     if style == 'direct':
