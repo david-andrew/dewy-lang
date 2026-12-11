@@ -82,6 +82,9 @@ def main():
     parser.add_argument('--suite', choices=('all', 'cases', 'ladder', 'site', 'examples', 'memcheck',
                                             'scalar', 'arithmetic', 'mutants'),
                         default='all')
+    parser.add_argument('--reference', type=Path,
+                        help='mutants suite: count only the failures this compiler (a known-good build, '
+                             'master) rejects, so a failure it shares does not fail an unrelated gate')
     parser.add_argument('--minutes', type=int, default=5,
                         help='duration of the arithmetic oracle or mutation run')
     parser.add_argument('--seed', type=int, default=1, help='seed for scalar rewrites and arithmetic programs')
@@ -92,6 +95,7 @@ def main():
     if args.minutes <= 0 or args.samples <= 0:
         parser.error('--minutes and --samples must be positive')
     headless.activate()
+    reference = args.reference.resolve(strict=True) if args.reference else None
     with tempfile.TemporaryDirectory(prefix='proof-corpus-') as directory:
         work = Path(directory)
         report = work / 'sites'
@@ -128,11 +132,12 @@ def main():
                     # Built with the real compiler: the tester passes the checked mode itself.
                     # Every generated fact × write × use first (seconds), then corpus mutants.
                     failed |= bool(proof_matrix.run(
-                        args.compiler.resolve(strict=True), workers=args.n,
+                        args.compiler.resolve(strict=True), workers=args.n, reference=reference,
                         failures=args.failures.resolve() / 'matrix', work=work / 'matrix', quiet=True))
                     failed |= bool(proof_mutants.run(
                         args.compiler.resolve(strict=True), seed=args.seed, minutes=args.minutes, workers=args.n,
-                        failures=args.failures.resolve(), work=work / 'mutants', quiet=True))
+                        failures=args.failures.resolve(), work=work / 'mutants', quiet=True,
+                        reference_compiler=reference))
                 elif suite == 'scalar':
                     proof_scalar_mutants.check(compiler, work, args.seed, args.samples)
                 else:

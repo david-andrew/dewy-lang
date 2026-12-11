@@ -155,3 +155,16 @@ def test_programs_with_a_failing_exit_are_run_to_that_exit(compiler, tmp_path): 
     assert runner.check(pm.Program('quits', text, None, 'quits.dewy'), text) == ('failed', 'exit 7')
     echo = 'main = () => printl(console.read_line)\n'
     assert runner.check(pm.Program('echo', echo, None, 'echo.dewy', stdin=b'hi\n'), echo) == ('ok', '')
+
+
+def test_the_corpus_runner_passes_its_reference_compiler_to_the_mutation_suite(monkeypatch, tmp_path):
+    import sys
+    from tools.compiler import proof_corpus, proof_matrix
+    seen = {}
+    monkeypatch.setattr(proof_matrix, 'run', lambda compiler, **kw: seen.setdefault('matrix', kw) and 0)
+    monkeypatch.setattr(pm, 'run', lambda compiler, **kw: seen.setdefault('mutants', kw) and 0)
+    monkeypatch.setattr(proof_corpus.proof_mutants, 'run', pm.run)
+    monkeypatch.setattr(sys, 'argv', ['proof_corpus', '--compiler', sys.executable, '--suite', 'mutants',
+                                      '--reference', sys.executable, '--minutes', '1'])
+    proof_corpus.main()
+    assert seen['matrix']['reference'] == seen['mutants']['reference_compiler'] == proof_corpus.Path(sys.executable).resolve()
