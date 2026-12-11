@@ -3605,6 +3605,47 @@ A comprehension collects one value per iteration. Use the nested loop form
 when each outer iteration computes a sequence to collect from, with that
 sequence as the inner iterable.
 
+### Splitting a program into files
+
+Put a record and the methods that maintain it in one file, then import its
+type where you use it. For example, `calendar.dewy` can keep its own queue and
+return `none` when the queue runs out.
+
+```dewy
+Calendar:type = [pending:array<int>
+    next = ():>int? => {
+        if pending.is_empty return none
+        return pending.pop(0)
+    }
+]
+```
+
+The entry file can use the same type and methods after the move.
+
+```dewy
+from p"calendar.dewy" import Calendar
+
+main = () => {
+    let calendar = Calendar[[7 15]]
+    loop true {
+        let event = calendar.next ?? break
+        printl(event)
+    }
+}
+```
+
+The guard and array read are checked together in `next`. A caller can use a
+function's result contract and the facts the compiler derives about its
+arguments and effects. A caller's own check helps a callee when it proves the
+callee's requirement, such as a refinement on a parameter.
+
+A `$runtime_assert` inside `next` can justify a bounds proof at that line and
+still panic at run time. By default its module treats the assertion as local
+handling. A caller in another module sees the possible panic and needs to prove
+the requirement or opt in with `$runtime_checks`. When the condition is about
+the calendar's internal queue, handle it in `calendar.dewy` with a guard that
+returns `none` or an error, as `next` does above.
+
 ## Numeric arrays and matrices
 
 Matrix slices carry their selected shape into subsequent indexing and dotted
@@ -6579,8 +6620,20 @@ also produce bytes. Byte literals spell them directly: `b'a'` is the `uint8` 97
 without interpolation (bytes are not text, so `b"{1}"` is the three bytes `{1}`). `bytes as string | none` decodes UTF-8, giving `none` for
 invalid input; plain `bytes as string` is an error, since nothing proves the
 bytes valid. `bytes as string ?? ""` decodes or falls back: no type has a
-fallback, so a conversion to `T ?? fallback` is `(bytes as T?) ?? fallback`. `$include_bytes(p"asset.png") as image` embeds an asset at
-compile time, including for web builds.
+fallback, so a conversion to `T ?? fallback` is `(bytes as T?) ?? fallback`.
+When grouping the conversion yourself, write the optional explicitly.
+`(bytes as string)` alone asks for a proven conversion before the fallback.
+
+```dewy
+let input = b"café"
+let direct = input as string ?? "invalid UTF-8"
+let grouped = (input as string | none) ?? "invalid UTF-8"
+printl(direct)
+printl(grouped)
+```
+
+`$include_bytes(p"asset.png") as image` embeds an asset at compile time,
+including for web builds.
 
 `Type?` holds a value or `none`. `is?` narrows optional and union values:
 
