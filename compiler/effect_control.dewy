@@ -20,7 +20,7 @@ from p"effect_scan.dewy" import (effect_seen_bump effect_seen_ensure effect_seen
 from p"effect_classifiers.dewy" import (effect_library_reset)
 from p"facts.jo" import (fact_policy)
 from p"facts_probes.dewy" import (fact_probe_function)
-from p"util.jo" import (err_notes name_of pos_in_lib)
+from p"util.jo" import (err_notes files name_of pos_file pos_in_lib pos_off)
 from p"source_queries.dewy" import (line_col pos_str)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"float_ops.dewy" import (ff_probe_function ff_rational_float_call)
@@ -349,6 +349,16 @@ effect_kind_bit=(k:EffectKind):>ControlWord=>{
         <'remainder'> => 2048
     }
 }
+effect_breakpoint_site=(n:ControlWord):>bool=>$unsafe {
+    if n <=? 0 {return false}
+    let pos=nodes.ptr[n].pos
+    if pos <=? 0 or pos_in_lib(pos) {return false}
+    let src=files[pos_file(pos)].src
+    let at=pos_off(pos)
+    let limit:ControlWord=at + ("$breakpoint" as array<uint8>).length
+    # The generated snapshot and its helpers inherit the directive's span.
+    limit <=? (src as array<uint8>).length and __str_slice(src at limit) =? "$breakpoint"
+}
 effect_contract_violation_fatal=(f:ControlWord d:ControlWord contract:ControlWord event:EffectEvent):>void=>$unsafe {
     if f <? -999999 {effect_contract_violation_fatal(0 0 0 event); return}
     let atom=event.atom
@@ -365,6 +375,9 @@ effect_contract_violation_fatal=(f:ControlWord d:ControlWord contract:ControlWor
     let row=if contract not=? 0 {effect_contracts.ptr[contract]} else {EffectContract[]}
     let why=if contract =? 0 {"is forbidden by the effect policy"} else if row.exclusions.length >? 0 and effect_excluded(row atom) {"exceeds the contract (its row excludes it)"} else if row.atoms.length =? 0 and row.variables.length =? 0 and not row.open {"exceeds the closed row (no_effects permits none)"} else {"exceeds the closed row (the contract does not permit it)"}
     let hint=if arena_fns.length >? 0 and event.witness >? 0 {arena_capacity_hint(event.witness)} else {""}
+    if effect_breakpoint_site(at) or effect_breakpoint_site(event.witness) {
+        err_notes.push([(-1) "note: `$breakpoint` collects live values and pauses execution in the debugger or at a terminal prompt"])
+    }
     # (an `int` binding's storage: which one, why it is `int`, and the fixes)
     if atom.kind =? 'alloc' and event.via =? 0 and event.witness >? 0 {int_cost_notes(f event.witness)}
     fatal(nodes.ptr[at].pos "effect contract violation in '{effect_name(f)}': {what} {why}; {chain}{origin}{hint}{dir_row_origin(d)}");
