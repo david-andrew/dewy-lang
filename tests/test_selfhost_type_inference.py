@@ -96,6 +96,8 @@ make_struct = (decl: int, values: int[]) -> int:
 host = TypeInferenceHost(callable, effect_subst, effect, refined, ref_subst, quantity, make_struct, make, make_union)
 input = TypeInferenceInput(&types, &structs, &args, &binds, &host)
 binding = type_inference_bind(&input)
+none_id = 0
+none_binding = type_inference_none_bind(&none_id)
 reset = ():
     types = [TypeInfo(), TypeInfo(kind=.int_, bits=64, sign=true), TypeInfo(kind=.str_), TypeInfo(kind=.bool_), TypeInfo(kind=.var, flags=1, id=1), TypeInfo(kind=.var, flags=1, id=2), TypeInfo(kind=.array, elem=4, flags=1), TypeInfo(kind=.array, elem=1), TypeInfo(kind=.tuple, args=0, nargs=2, flags=1), TypeInfo(kind=.tuple, args=2, nargs=2), TypeInfo(kind=.fn_, args=4, nargs=2, elem=4, flags=1, mutmask=1), TypeInfo(kind=.fn_, args=6, nargs=2, elem=1, mutmask=1), TypeInfo(kind=.struct_, st=1, flags=1), TypeInfo(kind=.struct_, st=2), TypeInfo(kind=.enum_, st=3, flags=1), TypeInfo(kind=.enum_, st=4), TypeInfo(kind=.callable, elem=4, st=5, bits=2, flags=1), TypeInfo(kind=.effect, st=7, flags=1), TypeInfo(kind=.refined, elem=4, st=9, flags=1), TypeInfo(kind=.quantity, elem=4, st=42, bits=6, flags=1), TypeInfo(kind=.secret, elem=4, flags=1), TypeInfo(kind=.typeval, elem=4, flags=1), TypeInfo(kind=.module, flags=1), TypeInfo(kind=.param, flags=1), TypeInfo(kind=.var, ref=4, flags=1)]
     args = [i32(4), i32(2), i32(1), i32(2), i32(4), i32(2), i32(1), i32(2), i32(4), i32(1), i32(4), i32(2), i32(1), i32(2), i32(3)]
@@ -126,6 +128,20 @@ main = ():
     loop t in [0..25): print(tu_zonk(t))
     assert(grew and old.len() == 25, "constructors grow arenas behind borrowed headers")
     render()
+    # (`T | string` against `(int | string | bool)?`, the canonical `int? | string | bool`:
+    # T takes int, bool and the none; an optional with no union inside stays closed)
+    reset()
+    types.push(TypeInfo(kind=.none_lit)); types.push(TypeInfo(kind=.opt, elem=15)); types.push(TypeInfo(kind=.opt, elem=1))
+    none_id = 25
+    tu_unify(14, 26)
+    assert(types[4].ref != 0 and tu_union_members(int(types[4].ref)) == [1, 3, 25], "an optional's none joins the variable")
+    reset()
+    types.push(TypeInfo(kind=.none_lit)); types.push(TypeInfo(kind=.opt, elem=15)); types.push(TypeInfo(kind=.opt, elem=1))
+    assert(not tu_unify(14, 27) and types[4].ref == 0, "a plain optional is no union")
+    none_id = 0
+    reset()
+    types.push(TypeInfo(kind=.none_lit)); types.push(TypeInfo(kind=.opt, elem=15))
+    assert(not tu_unify(14, 26) and types[4].ref == 0, "without a none type optionals stay closed")
     print("ok")
 '''
 

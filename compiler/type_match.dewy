@@ -14,9 +14,10 @@ let tm_inference:ptr<TypeInferenceInput>=$unsafe (uint64(0) as ptr<TypeInference
 let tm_active:ptr<bool>=$unsafe (uint64(0) as ptr<bool>)
 let tm_never:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
 let tm_math:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-type_match_bind=(input:ptr<TypeInferenceInput> active:ptr<bool> never:ptr<int64> math:ptr<int64>):>MWord=>$unsafe {
+let tm_none:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
+type_match_bind=(input:ptr<TypeInferenceInput> active:ptr<bool> never:ptr<int64> math:ptr<int64> none_:ptr<int64>):>MWord=>$unsafe {
     tm_inference=input; tm_types=input[0].types; tm_structs=input[0].structs
-    tm_active=active; tm_never=never; tm_math=math; 0
+    tm_active=active; tm_never=never; tm_math=math; tm_none=none_; 0
 }
 tm_quantity_base=(t:MWord):>MWord=>$unsafe {MWord(tm_types[0].ptr[tu_prune(t)].elem)}
 tm_match=(pat0:MWord a0:MWord @binds:array<int64> depth:MWord):>MWord=>$unsafe {
@@ -95,7 +96,9 @@ tm_match_slow=(pat0:MWord a0:MWord @binds:array<int64> depth:MWord):>MWord=>$uns
         }
         if cur =? a or (((MWord(tm_types[0].ptr[cur].flags) | MWord(tm_types[0].ptr[a].flags)) & 1) not=? 0 and tu_equal(cur  a)) {return 0}
         let cp=if tm_types[0].ptr[cur].kind =? 'var' and tm_types[0].ptr[cur].ref not=? 0 {tu_prune(cur)} else {cur}
-        if tu_has_var(cp) and tu_unify(cur  a) {return 0}
+        # (an open variable the call seeded takes the matched type: coercing into it
+        # would leave it for a later, different binding)
+            if (tu_has_var(cp) or tm_types[0].ptr[cp].kind =? 'var') and tu_unify(cur  a) {return 0}
         if can_coerce(0  a  cur) {return 1}
         return - 1
     }
@@ -228,7 +231,19 @@ tm_same_decl=(p0:MWord a0:MWord):>bool=>$unsafe {
 tm_union=(pat:MWord a:MWord @binds:array<int64> depth:MWord):>MWord=>$unsafe {
     let pms=tu_union_members(pat)
     let ams:array<int64>=[a]
+    let opened=false
     if tu_is_union(a) {ams=tu_union_members(a)}
+    else {
+        # `int? | Oops` is held as `(int | Oops)?`: its members are int, Oops and none, so
+        # `T | Oops` binds T to `int?`, never to the whole optional with Oops inside it.
+        let ap=tu_prune(a)
+        if tm_types[0].ptr[ap].kind =? 'opt' and tm_none[0] not=? 0 {
+            let e=tu_prune(MWord(tm_types[0].ptr[ap].elem))
+            ams=if tu_is_union(e) {tu_union_members(e)} else {[e]}
+            ams.push(tm_none[0])
+            opened=tu_is_union(e)
+        }
+    }
     let rest:array<int64>=[]
     let generic=false
     loop pm in pms {
@@ -249,12 +264,22 @@ tm_union=(pat:MWord a:MWord @binds:array<int64> depth:MWord):>MWord=>$unsafe {
         if not named {rest.push(m)}
     }
     let params:array<int64>=[]
+    let optional_param=false
     loop pm in pms {
-        if tu_has_var(pm) and tm_types[0].ptr[tu_prune(pm)].kind =? 'param' {params.push(pm)}
+        if tu_has_var(pm) {
+            let pp=tu_prune(pm)
+            if tm_types[0].ptr[pp].kind =? 'param' {params.push(pm)}
+            # (`T? | Oops`: the optional member takes the none, T the rest)
+            else if tm_types[0].ptr[pp].kind =? 'opt' and tm_types[0].ptr[tu_prune(MWord(tm_types[0].ptr[pp].elem))].kind =? 'param' {
+                params.push(MWord(tm_types[0].ptr[pp].elem))
+                optional_param=true
+            }
+        }
     }
     if params.length not=? 1 or tm_types[0].ptr[tu_prune(params[0])].kind not=? 'param' {return - 1}
+    if optional_param and tm_none[0] not=? 0 {rest=[loop m in rest if m not=? tm_none[0] m]}
     let widen:MWord=0
-    if not tu_is_union(a) {widen=1}
+    if not tu_is_union(a) and not opened {widen=1}
     if rest.length =? 0 {return widen} # (the parameter is decided by other arguments)
     let r=tm_match(params[0]  tm_inference[0].host[0].mk_union(rest)  @binds  depth + 1)
     if r <? 0 {return - 1}

@@ -30,7 +30,7 @@ match_effect = (source: int, dest: int, values: mut int[]) -> bool:
     values[1] = T_STR
     loop i in [0..160]: types.push(TypeInfo()); args.push(0)
     true
-match_binding = type_match_bind(&inference_input, &active, &T_NEVER, &T_MATH_INT)
+match_binding = type_match_bind(&inference_input, &active, &T_NEVER, &T_MATH_INT, &T_NONE)
 union_of = (values: int[]) -> int:
     if values.len() == 0: return T_NEVER
     if values.len() == 1: return values[0]
@@ -105,6 +105,13 @@ main = ():
         assert(tu_union_members(values[0]) == [T_STR, T_INT])
         values = [0, 0]
         assert(tm_match(pat, T_STR, values, 0) == 1 and values[0] == T_STR)
+        # (`int? | bool`, held as `(int | bool)?`: T takes int and the none, not the bool)
+        ov = [0, 0]
+        assert(tm_match(pat, int(tb_mk_opt(union_of([T_INT, T_BOOL]))), ov, 0) == 0)
+        assert(tu_union_members(ov[0]) == [T_INT, T_NONE])
+        # (`T? | bool`: the optional member takes the none)
+        ov = [0, 0]
+        assert(tm_match(union_of([int(tb_mk_opt(p)), T_BOOL]), tb_mk_opt(union_of([T_INT, T_BOOL])), ov, 0) == 0 and ov[0] == T_INT)
         assert(tm_param_in_union(tb_mk_array(pat), 0) and not tm_param_in_union(pat, 1))
         assert(not tm_param_in_union(T_INT, 0))
         allow_source = T_INT; allow_dest = T_MATH_INT

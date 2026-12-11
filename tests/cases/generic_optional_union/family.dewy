@@ -1,0 +1,31 @@
+# A type parameter beside an error, `T | Oops`, takes an optional argument's
+# none as part of T: `int? | Oops` (held as `(int | Oops)?`) gives T = int?, and
+# every value keeps its payload through callbacks, results, fields and collections.
+Oops:type = type of error
+Box:type = <T>[value:T | Oops]
+
+maybe = (x:int):>int? | Oops => if x <? 0 none else if x >? 99 Oops else x
+apply = <T>(x:int item:(int:>T | Oops)):>T | Oops => item(x)
+apply_opt = <T>(x:int item:(int:>T? | Oops)):>T? | Oops => item(x)
+apply_whole = <T>(x:int item:(int:>(T | Oops)?)):>(T | Oops)? => item(x)
+ident = <T>(v:T | Oops):>T | Oops => v
+boxed = <T>(v:T | Oops):>Box<T> => Box<T>[v]
+gather = <T>(xs:array<int> item:(int:>T | Oops)):>array<T | Oops> => [loop x in xs item(x)]
+keyed = <T>(xs:array<int> item:(int:>T | Oops)):>dict<int T | Oops> => [loop x in xs x -> item(x)]
+show = (v:int? | Oops):>string => match v {
+    n:int => "{n}"
+    <none> => "none"
+    <Oops> => "Oops"
+}
+
+main = () => {
+    loop x in [5 (-1) 100] {
+        printl"handle {show(apply(x @maybe))} lambda {show(apply(x (n:int) => maybe(n)))} bare {show(apply(x n => maybe(n)))}"
+        printl"optional {show(apply_opt(x @maybe))} whole {show(apply_whole(x @maybe))} explicit {show(apply<int?>(x @maybe))}"
+        let m:int? | Oops = maybe(x)
+        printl"ident {show(ident(m))} field {show(boxed(m).value)}"
+    }
+    printl([loop v in gather([1 (-1) 200] @maybe) show(v)])
+    let d = keyed([3 (-3)] @maybe)
+    loop k in d.keys.sorted { printl"{k}: {show(d[k])}" }
+}

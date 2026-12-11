@@ -37,6 +37,25 @@ type_inference_bind=(input:ptr<TypeInferenceInput>):>TWord=>$unsafe {
     tu_args=input[0].args
     0
 }
+# The none type, once the host has made it (0 leaves optionals closed to union unification).
+let tu_none:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
+type_inference_none_bind=(none_:ptr<int64>):>TWord=>$unsafe {
+    tu_none=none_
+    0
+}
+# An optional with a union inside, `(int | Oops)?`, the canonical `int? | Oops`.
+tu_open_optional=(t:TWord):>bool=>$unsafe {
+    if tu_none =? (uint64(0) as ptr<int64>) or tu_none[0] =? 0 {return false}
+    let p=tu_prune(t)
+    tu_types[0].ptr[p].kind =? 'opt' and tu_is_union(TWord(tu_types[0].ptr[p].elem))
+}
+# A union's members; an opened optional's are its payload's members and none.
+tu_open_members=(t:TWord):>array<int64>=>$unsafe {
+    if tu_is_union(t) {return tu_union_members(t)}
+    let out=tu_union_members(TWord(tu_types[0].ptr[tu_prune(t)].elem))
+    out.push(tu_none[0])
+    out
+}
 tu_prune_var=(tp:ptr<TypeInfo> t0:TWord):>TWord=>$unsafe {
     if t0 <? -999999 {return tu_prune_var(tp 0)}
     let t=t0
@@ -148,6 +167,9 @@ tu_unify_pair=(a:TWord b:TWord):>bool=>$unsafe {
         return true
     }
     if tu_is_union(a) and tu_is_union(b) and(tu_has_var(a) or tu_has_var(b)) {return tu_unify_unions(a  b)}
+    # (`T | Oops` against `int? | Oops`, held as `(int | Oops)?`: T is `int?`)
+    if tu_is_union(a) and tu_has_var(a) and not tu_has_var(b) and tu_open_optional(b) {return tu_unify_unions(a  b)}
+    if tu_is_union(b) and tu_has_var(b) and not tu_has_var(a) and tu_open_optional(a) {return tu_unify_unions(b  a)}
     let ta=tu_inputs[0].types[0].ptr[a]
     let tb=tu_inputs[0].types[0].ptr[b]
     if ta.kind not=? tb.kind or ta.nargs not=? tb.nargs or ta.bits not=? tb.bits or ta.sign not=? tb.sign {return false}
@@ -178,7 +200,7 @@ tu_unify_pair=(a:TWord b:TWord):>bool=>$unsafe {
 tu_unify_unions=(a:TWord b:TWord):>bool=>$unsafe {
     if tu_has_var(b) and not tu_has_var(a) {return tu_unify_unions(b  a)}
     let ams=tu_union_members(a)
-    let bms=tu_union_members(b)
+    let bms=tu_open_members(b)
     let rest:array<int64>=[]
     loop m in bms {
         let same=false
