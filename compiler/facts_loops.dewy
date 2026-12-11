@@ -2312,11 +2312,13 @@ fact_loop_weak_demand=(m:LoopWord):>bool=>$unsafe {
 fact_loop_index_local=(m:LoopWord):>LoopWord=>$unsafe {
     if fact_loop_nd_args.length >? 0 and fact_loop_nd_args.has(m) {return fact_loop_expr_local(m)}
     if nodes.ptr[m].kind =? 'conv' {return fact_loop_contract_local(m)}
-    if tkind(fact_type(ntype(LoopWord(nodes.ptr[m].a)))) not=? 'array' {return 0}
-    let a:LoopWord=LoopWord(nodes.ptr[m].a)
+    let removal=nodes.ptr[m].kind =? 'intrinsic'
+    let a=if removal {kid(m 0)} else {LoopWord(nodes.ptr[m].a)}
+    if tkind(fact_type(ntype(a))) not=? 'array' {return 0}
+    loop nodes.ptr[a].kind =? 'addr' {a=LoopWord(nodes.ptr[a].a)}
     loop fact_field_node(a) {a=LoopWord(nodes.ptr[a].a)}
     if nodes.ptr[a].kind not=? 'ident' or nodes.ptr[a].aux not=? 1 {return 0}
-    fact_loop_expr_local(LoopWord(nodes.ptr[m].b))
+    fact_loop_expr_local(if removal {kid(m 1)} else {LoopWord(nodes.ptr[m].b)})
 }
 
 # `use(net prev)` against `a:addr<(<? net.names.length)>`: a refined argument that is a local,
@@ -2442,7 +2444,12 @@ fact_loop_bound_terms=(@s:FactState m:LoopWord):>[int64 int64]=>$unsafe {
         let length=fact_loop_contract_length(@s m)
         return if length =? 0 {[0 0]} else {[s.bindings[i].value length]}
     }
-    let held=fact_route_last(@s fact_route(LoopWord(nodes.ptr[m].a) @s))
+    # `pop(i)` asks for the same position as indexing. A loop may retain
+    # that relation only if it holds at entry and on every backedge, using
+    # the collection's current place on each edge, not its loop snapshot.
+    let base=if nodes.ptr[m].kind =? 'intrinsic' {kid(m 0)} else {LoopWord(nodes.ptr[m].a)}
+    loop nodes.ptr[base].kind =? 'addr' {base=LoopWord(nodes.ptr[base].a)}
+    let held=fact_route_last(@s fact_route(base @s))
     if held =? 0 {return [0 0]}
     [s.bindings[i].value fact_project(@s held (-1) false T_INT)]
 }
