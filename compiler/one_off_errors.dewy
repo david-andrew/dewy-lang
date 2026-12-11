@@ -19,7 +19,7 @@ from p"refine_metadata.dewy" import representation_type
 from p"record_construction.dewy" import dewy_record_schema
 from p"struct_construction.dewy" import struct_ctor
 from p"type_ops.dewy" import (dt get_struct_inst mk_fn mk_union)
-from p"types.jo" import (T_STR fields is_union structs union_members tkind type_eq types)
+from p"types.jo" import (T_STR fields is_union structs telem union_members tkind type_eq types)
 from p"util.jo" import (err_notes intern name_of)
 
 ShapeWord:type=int64<overflow='wrap'>
@@ -42,10 +42,13 @@ open_error_instance=(d:ShapeWord f:ShapeWord):>void=>$unsafe {
     }
     let t=ShapeWord(fns.ptr[f].ret)
     if t =? 0 {return}
+    # The exception family includes none, so a result containing it is an
+    # optional. Find its error bases without removing none from the result.
+    let present=if tkind(t) =? 'opt' {telem(t)} else {t}
     if not rd_context_record {
-        if t not=? error_type and (not is_union(t) or not union_members(t).contains(error_type)) {return}
+        if present not=? error_type and (not is_union(present) or not union_members(present).contains(error_type)) {return}
     }
-    else if not nominal_parent.has(t) and not is_union(t) {return}
+    else if not nominal_parent.has(present) and not is_union(present) {return}
     if not dewy_at(nodes.ptr[d].pos) or has_flag(d NF_EXTERN) or nodes.ptr[d].a =? 0 {return}
     let bases:array<int64>=[]
     loop m in value_members(t) {
