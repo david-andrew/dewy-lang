@@ -6196,19 +6196,27 @@ into that loop without heap allocation.
 the function's live bindings (`name = value`, strings quoted; functions, types,
 ranges and hidden bindings are left out) to standard error, then opens a prompt.
 Run with `dewy file.dewy` (Linux, a debug build), the prompt is the prompt of
-`dewy` (see "Interactive prompt"): the paused function's parameters, locals and
-captures, and the program's own names, are in scope, any input the prompt takes
-evaluates the same way, and assigning to a binding changes it in the program.
-Declarations an input makes stay for later breakpoints. `\c` (or an empty line, or the
-end of input) continues, `\q` quits with status 130, `\h` lists the commands; a
-panic or error in an input leaves the program as it was before that input. A
-`$breakpoint` an input reaches does not stop again. The program keeps its output
-and its exit status. A program that was built (`dewy build`, `--release`, other
-targets, or run with threads running) has no compiler beside it: it prints the
-bindings and reads `\c`, `\q` and `\h` from standard input, refusing anything
-else. At the top level it shows only local bindings, and it does not yet trap
-into an attached debugger. The breakpoint must be in the file run, not one it
-imports, for the hosted prompt.
+`dewy` (see "Interactive prompt"): the paused function's parameters and locals,
+what a closure's code captures, the fields of a method's receiver, and the names
+of the file it is in are in scope, any input the prompt takes evaluates the same
+way, and assigning to a binding changes it in the program. It can be in any file
+of the program, and in any function: a method, a closure, a generic function, a
+task, the body of a `parallel`. Declarations an input makes stay for later
+breakpoints in the same file. `\c` (or an empty line, or the end of input)
+continues, `\q` quits with status 130, `\h` lists the commands; a panic or error
+in an input leaves the program as it was before that input. A `$breakpoint` an
+input reaches does not stop again. The program keeps its output and its exit
+status.
+
+While the prompt is open, the program's other threads (its tasks, a `parallel`
+loop's other steps) wait, and go on when it continues; breakpoints that several
+reach open one after another. An input that waits for one of them, as for a
+channel it would send on, waits for ever: Ctrl-C stops the input.
+
+A program that was built (`dewy build`, `--release`, other targets) has no
+compiler beside it: it prints the bindings and reads `\c`, `\q` and `\h` from
+standard input, refusing anything else. At the top level `$breakpoint` shows only
+local bindings, and it does not yet trap into an attached debugger.
 
 Assertions are directives with their own argument grammar:
 `$runtime_assert condition` or `$runtime_assert condition, "message"` checks
