@@ -93,3 +93,23 @@ main = () => show([10 20 30] 1)
     expected = {'xs': '[10 20 30]', 'start': '1', 'i': '0', 'x': '20'}
     assert editor.locals() == expected
     gdb_values(compiler, editor, at, expected)
+
+
+def test_floats_match_printl_at_each_width(debug, compiler):
+    program = '''show = (rounded:float64 whole:float64 fixed:float64 tiny:float32 huge:float64 zero:float32) => {
+    printl"{rounded} {whole} {fixed} {tiny} {huge} {zero}"
+}
+main = () => show(0.07 1.0 0.00001 0.0000001 1e16 -0.0)
+'''
+    at = line('printl', program)
+    editor = debug(program, [at])
+    editor.stop()
+    expected = {'rounded': '0.07', 'whole': '1.0', 'fixed': '0.00001', 'tiny': '1e-7', 'huge': '1e+16', 'zero': '-0.0'}
+    assert editor.locals() == expected
+    assert editor.evaluate('tiny') == expected['tiny']
+    assert editor.evaluate('tiny + zero') == expected['tiny']
+    gdb_values(compiler, editor, at, expected)
+    editor.go()
+    editor.dap.event('terminated')
+    out = ''.join(e['body']['output'] for e in editor.dap.events if e['event'] == 'output' and e['body'].get('category') == 'stdout')
+    assert out.strip() == ' '.join(expected.values())

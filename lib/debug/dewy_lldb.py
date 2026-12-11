@@ -15,10 +15,9 @@
 # each limb 32 bits of the magnitude, least significant first).
 import fractions
 import re
-import struct
 
 import lldb
-from dewy_format import quoted_text, rational_text
+from dewy_format import float_text, quoted_text, rational_text
 
 LIMIT = 200         # elements shown of a long array
 TEXT_LIMIT = 10000  # bytes shown of a long string
@@ -84,14 +83,10 @@ DICTIONARY = ["__keys", "vals", "slots", "hashes", "gone", "ngone"]
 def _float(v, size):
     """a float, with the fewest digits that give it back"""
     err = lldb.SBError()
+    data = v.GetData()
     if size == 8:
-        return repr(v.GetData().GetDouble(err, 0))
-    x = v.GetData().GetFloat(err, 0)
-    for digits in range(1, 10):
-        text = "%.*g" % (digits, x)
-        if struct.pack("f", float(text)) == struct.pack("f", x):
-            return repr(float(text))
-    return repr(x)
+        return float_text(data.GetDouble(err, 0))
+    return float_text(data.GetFloat(err, 0), single=True)
 
 
 def _function(v):
@@ -648,6 +643,8 @@ def _written(x):
         return "true" if x else "false"
     if isinstance(x, str):
         return quoted_text(x)
+    if isinstance(x, float):
+        return float_text(x)
     if isinstance(x, list):
         return "[" + " ".join(_written(i) for i in x) + "]"
     return str(x)

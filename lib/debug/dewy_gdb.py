@@ -21,7 +21,7 @@ import gdb
 # GDB's `source` executes this file without putting its directory on sys.path.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
-    from dewy_format import quoted_text, rational_text
+    from dewy_format import float_text, quoted_text, rational_text
 finally:
     sys.path.pop(0)
 
@@ -146,7 +146,7 @@ def show(val):
     if t.code == gdb.TYPE_CODE_INT:
         return str(int(val))
     if t.code == gdb.TYPE_CODE_FLT:
-        return str(val)
+        return float_text(float(val), t.sizeof == 4) if t.sizeof in (4, 8) else str(val)
     if t.code == gdb.TYPE_CODE_ENUM:
         if name.startswith("'"):
             number = int(val)
@@ -223,6 +223,8 @@ def lookup(val):
     if _tagged_type(val.type):
         return DewyPrinter(val)
     if t.code == gdb.TYPE_CODE_INT and t.sizeof == 1:
+        return DewyPrinter(val)
+    if t.code == gdb.TYPE_CODE_FLT and t.sizeof in (4, 8):
         return DewyPrinter(val)
     if t.code == gdb.TYPE_CODE_ENUM and name.startswith("'"):
         return DewyPrinter(val)
