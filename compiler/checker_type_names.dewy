@@ -25,7 +25,7 @@ from p"secrets.jo" import (secret_name)
 from p"select_checks.dewy" import (named_wait_type)
 from p"type_factory.dewy" import (tc_struct_inst_mono)
 from p"type_inference.dewy" import (tu_prune)
-from p"type_member_checks.dewy" import (generic_family_type handle_member_error)
+from p"type_member_checks.dewy" import (generic_family_type handle_member_error record_has_field)
 from p"type_ops.dewy" import (get_struct_inst)
 from p"type_value_arguments.dewy" import (named_integer_type)
 from p"time_grid_types.dewy" import stored_time_type
@@ -44,6 +44,18 @@ let rtn_last_file:TypeNameWord=-1
 let rtn_last_dewy:bool=false
 rtn_noinline_noop=():>void=>{}
 let rtn_noinline_hook:<():>void>=@rtn_noinline_noop
+
+# A failed qualified type lookup can be an inequality written as a type test.
+# Match the operator immediately before the qualified name on this error path.
+rtn_after_isnt=(pos:TypeNameWord):>bool=>{
+    if not dewy_at(pos) {return false}
+    let source=files[pos_file(pos)].src as array<uint8>
+    let end_=pos_off(pos)
+    loop end_ >? 0 and source[end_ - 1] in? [b' ' b'\t' b'\n' b'\r'] {end_ -= 1}
+    let start=end_ - 5
+    if start <? 0 or start >? 0 and is_ident_char(source[start - 1]) {return false}
+    source[start..end_) =? b"isnt?"
+}
 
 rtn_qualified=(tn:TypeNameWord nm:TypeNameWord tsval:TypeNameWord):>TypeNameWord=>$unsafe {
     if tn <? 0 {rtn_noinline_hook()}
@@ -87,6 +99,9 @@ rtn_qualified_special=(tn:TypeNameWord nm:TypeNameWord tsval:TypeNameWord):>int6
             let vt=if syms.ptr[ms].kind =? 'local' {locals.ptr[ref].type} else {globals.ptr[ref].type}
             let why=handle_member_error(q TypeNameWord(vt) nm)
             if (why as array<uint8>).length >? 0 {fatal(nodes.ptr[tn].pos why)}
+            if rtn_after_isnt(nodes.ptr[tn].pos) and record_has_field(TypeNameWord(vt) nm) {
+                fatal(nodes.ptr[tn].pos "`isnt?` tests a type; `{q}.{name_of(nm)}` is a value field. To compare values, write `x not =? {q}.{name_of(nm)}`")
+            }
             fatal(nodes.ptr[tn].pos "'{q}' has no member '{name_of(nm)}' that is a type")
         }
     }
