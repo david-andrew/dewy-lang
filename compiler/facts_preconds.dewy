@@ -76,7 +76,8 @@ let fact_precond_serial:int64=0
 
 let fact_precond_graph_ready:bool=false
 let fact_precond_callers:dict<int64 array<int64>>=dict<int64 array<int64>>()
-let fact_precond_escaped:dict<int64 bool>=dict<int64 bool>()
+# An escaping use's checked node, 0 for internal uses, or -1 for library callbacks.
+let fact_precond_escaped:dict<int64 int64>=dict<int64 int64>()
 let fact_precond_lambdas:dict<int64 int64>=dict<int64 int64>()
 let fact_precond_lambda_names:dict<int64 int64>=dict<int64 int64>()
 let fact_precond_mutated:dict<int64 bool>=dict<int64 bool>()
@@ -96,7 +97,7 @@ fact_precond_reset=():>void=>{
     fact_precond_serial=0
     fact_precond_graph_ready=false
     fact_precond_callers=dict<int64 array<int64>>()
-    fact_precond_escaped=dict<int64 bool>()
+    fact_precond_escaped=dict<int64 int64>()
     fact_precond_lambdas=dict<int64 int64>()
     fact_precond_lambda_names=dict<int64 int64>()
     fact_precond_mutated=dict<int64 bool>()
@@ -177,15 +178,15 @@ pc_mark_mutated_expr=(e0:PrecondWord):>void=>$unsafe {
 fact_precond_build_graph=():>void=>$unsafe {
     if fact_precond_graph_ready {return}
     fact_precond_graph_ready=true
-    loop ef in export_fns {fact_precond_escaped[ef]=true}
-    loop inf in init_fns {fact_precond_escaped[inf]=true}
-    loop [_ hf] in value_hash_fns {if hf >? 0 {fact_precond_escaped[hf]=true}}
-    loop [_ ef] in value_equal_fns {if ef >? 0 {fact_precond_escaped[ef]=true}}
+    loop ef in export_fns {fact_precond_escaped[ef]=0}
+    loop inf in init_fns {fact_precond_escaped[inf]=0}
+    loop [_ hf] in value_hash_fns {if hf >? 0 {fact_precond_escaped[hf]=-1}}
+    loop [_ ef] in value_equal_fns {if ef >? 0 {fact_precond_escaped[ef]=-1}}
     loop fam in poly_families {
-        if fam.envfn >? 0 {fact_precond_escaped[fam.envfn]=true}
+        if fam.envfn >? 0 {fact_precond_escaped[fam.envfn]=0}
         if fam.decl >? 0 {
             let di=decl_info(fam.decl)
-            loop inst in decl_infos[di].insts {fact_precond_escaped[inst]=true}
+            loop inst in decl_infos[di].insts {fact_precond_escaped[inst]=0}
         }
     }
     let lambda_init_nodes=dict<int64 bool>()
@@ -256,7 +257,7 @@ fact_precond_build_graph=():>void=>$unsafe {
             let k=nodes.ptr[n].kind
             if k =? 'call' {
                 if nodes.ptr[n].aux =? int32(0) and nodes.ptr[n].sym >? 0 {
-                    if library {fact_precond_escaped[PrecondWord(nodes.ptr[n].sym)]=true}
+                    if library {pc_note_escape(PrecondWord(nodes.ptr[n].sym) (-1))}
                     else {pc_note_caller(PrecondWord(nodes.ptr[n].sym) f)}
                 } else if nodes.ptr[n].aux =? int32(1) {
                     let a=pc_unwrap_callee(PrecondWord(nodes.ptr[n].a))
@@ -273,15 +274,15 @@ fact_precond_build_graph=():>void=>$unsafe {
                 }
             } else if (k =? 'fnref' and nodes.ptr[n].aux not=? int32(2) or k =? 'partial' and nodes.ptr[n].aux =? int32(0) or k =? 'pair') and nodes.ptr[n].sym >? 0 {
                 # (called later, or by what text is written with: `@f(x)`, `@f`, `"{x}"`)
-                fact_precond_escaped[PrecondWord(nodes.ptr[n].sym)]=true
+                pc_note_escape(PrecondWord(nodes.ptr[n].sym) if library {(-1)} else {n})
             } else if k =? 'lambda' and nodes.ptr[n].sym >? 0 {
                 if not lambda_init_nodes.has(n) and not direct_callee_nodes.has(n) {
-                    fact_precond_escaped[PrecondWord(nodes.ptr[n].sym)]=true
+                    pc_note_escape(PrecondWord(nodes.ptr[n].sym) if library {(-1)} else {n})
                 }
                 continue
             } else if k =? 'ident' and nodes.ptr[n].aux =? int32(1) and not direct_callee_nodes.has(n) {
                 let target=fact_precond_lambdas.get(PrecondWord(nodes.ptr[n].sym))
-                if target not=? none {fact_precond_escaped[target]=true}
+                if target not=? none {pc_note_escape(target if library {(-1)} else {n})}
             }
             let mask:PrecondWord=int64(iso_child_p[int64(((nodes.ptr + n) as ptr<uint8>)[0])])
             if mask <=? 0 {continue}
@@ -295,6 +296,29 @@ fact_precond_build_graph=():>void=>$unsafe {
             }
         }
     }
+}
+
+pc_note_escape=(f:PrecondWord use_node:PrecondWord):>void=>{
+    let previous=fact_precond_escaped.get(f) ?? 0
+    if previous =? 0 or (previous <? 0 and use_node >? 0) {fact_precond_escaped[f]=use_node}
+}
+
+fact_precond_escape_note=(f:PrecondWord pos:PrecondWord subject:string):>bool=>$unsafe {
+    let use_node=fact_precond_escaped.get(f) ?? 0
+    if use_node =? 0 {return false}
+    let name=pc_callee_name(f)
+    let who=if name =? "helper" {"this function"} else {"`{name}`"}
+    let every=if subject =? "" {"every call"} else {"every `{subject}`"}
+    if use_node <? 0 {
+        err_notes.push([(-1) "note: {who} is called by the library, so this must hold for {every}"])
+        return true
+    }
+    let use_pos=nodes.ptr[use_node].pos
+    let where=if use_pos <? 0 {""} else if pos_file(use_pos) =? pos_file(pos) {" on line {line_col(use_pos)[0]}"} else {" at {files[pos_file(use_pos)].path}:{line_col(use_pos)[0]}"}
+    let kind=nodes.ptr[use_node].kind
+    let how=if kind =? 'partial' {"partially applied"} else if kind =? 'pair' {"used to format text"} else {"used as a value"}
+    err_notes.push([(-1) "note: {who} is {how}{where}, so this must hold for {every}"])
+    true
 }
 
 fact_precond_prepare_callers=(f:PrecondWord):>bool=>$unsafe {

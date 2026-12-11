@@ -13,7 +13,7 @@ from p"checked_eval.dewy" import (cx_token_values)
 from p"@lib/core/os.jo" import (eprint)
 from p"@lib/core/str.jo" import (ends_with split starts_with)
 from p"ast.jo" import (NF_FLOW_RETURNS NF_GENERIC NF_INCLUSIVE NF_LIB_INDEX NF_RDONLY has_flag kid kid_c kid_d kids nkids nodes rest_bundles)
-from p"check.jo" import (FK_LAMBDA LF_VALUECAP LF_MUTPARAM LF_PARAM LF_VALUEPARAM decl_infos fns globals index_update_sources locals)
+from p"check.jo" import (FK_LAMBDA LF_ADDR LF_ASSIGNED LF_EXPOSED LF_RESIZED LF_SHARED LF_VALUECAP LF_MUTPARAM LF_PARAM LF_VALUEPARAM decl_infos fns globals index_update_sources locals)
 from p"checker_state.dewy" import (iu_maybe_source mut_widen_inits)
 from p"checker_decl_slots.dewy" import (decl_info)
 from p"decl_rows.dewy" import (decl_row)
@@ -39,6 +39,7 @@ from p"facts_slice_builder.dewy" import (fact_comparison_raw)
 from p"facts_compare.dewy" import (fact_compare fact_inverse)
 from p"facts_index_writes.dewy" import (fact_constant)
 from p"facts_projection_queries.dewy" import (fact_projection_after fact_projection_find fact_projection_first)
+from p"facts_preconds.dewy" import (fact_precond_escape_note)
 from p"facts_value_queries.dewy" import (fact_binding fact_bound)
 from p"facts_conditions.dewy" import (fact_condition)
 from p"ide.jo" import (ide_skip)
@@ -1444,6 +1445,9 @@ wit_index_report=(n:WitWord @s:FactState index:WitWord length:WitWord lo:WitWord
         repair="evaluate the position once with `let pos = {i.text}`, then use `pos` in this operation inside `if 0 <=? pos {upper} {base}.length`"
     }
     let b=fact_bound(s index)
+    let parameter=wit_index_parameter(shown_index)
+    let parameter_name=if parameter >? 0 {name_of(WitWord(locals.ptr[parameter].name))} else {""}
+    let escaped=fact_precond_escape_note(fact_owner nodes.ptr[n].pos parameter_name)
     if b.reason =? 'unsupported' or b.reason =? 'budget' or b.reason =? 'callee' {
         wit_unknown(n b "{read} is in bounds" 0 relation repair=repair needs=needs)
         return
@@ -1458,7 +1462,7 @@ wit_index_report=(n:WitWord @s:FactState index:WitWord length:WitWord lo:WitWord
     let what=if i.literal {"the length"} else {"the index"}
     if repair not=? "" {err_notes.push([(-1) "help: {repair}"])} else if relation not=? "" {wit_bounds_help(relation relation what getter wit_assertable(i.node))}
     if hi not=? 1 {wit_position_help(n shown_index a)}
-    if lo not=? 1 {wit_parameter_lower_help(shown_index)}
+    wit_index_parameter_help(parameter a lo not=? 1 escaped and hi not=? 1 inclusive)
     if dir_defer(n headline true) {return}
     wit_fail(nodes.ptr[n].pos headline)
 }
@@ -1615,16 +1619,56 @@ wit_pure_operand=(n:WitWord @budget:WitWord):>bool=>$unsafe {
     if known {return fact_pure_literal(k)}
     wit_assertable_walk(n @budget)
 }
-# (`tokens[pos]` with `pos` a parameter: a position that cannot be negative says so where it is
-# declared, and each caller proves it. O(1))
-wit_parameter_lower_help=(index0:WitWord):>void=>$unsafe {
+# The signature can only constrain an index that is itself a parameter.
+wit_index_parameter=(index0:WitWord):>WitWord=>$unsafe {
     let e=index0
-    loop e >? 0 and (nodes.ptr[e].kind =? 'narrow' or nodes.ptr[e].kind =? 'conv') {e=WitWord(nodes.ptr[e].a)}
-    if e <=? 0 or nodes.ptr[e].kind not=? 'ident' or nodes.ptr[e].aux not=? int32(1) or not dewy_at(nodes.ptr[e].pos) {return}
-    let flags=WitWord(locals.ptr[WitWord(nodes.ptr[e].sym)].flags)
-    if flags & (LF_PARAM | LF_MUTPARAM | LF_VALUEPARAM) =? 0 {return}
+    loop e >? 0 and (nodes.ptr[e].kind =? 'narrow' or nodes.ptr[e].kind =? 'conv' and wit_same_value(e)) {e=WitWord(nodes.ptr[e].a)}
+    if e <=? 0 or nodes.ptr[e].kind not=? 'ident' or nodes.ptr[e].aux not=? int32(1) or not dewy_at(nodes.ptr[e].pos) {return 0}
+    let l=WitWord(nodes.ptr[e].sym)
+    let flags=WitWord(locals.ptr[l].flags)
+    if flags & (LF_PARAM | LF_MUTPARAM | LF_VALUEPARAM) =? 0 {return 0}
+    l
+}
+wit_parameter_lower_help=(index0:WitWord):>void=>{
+    wit_index_parameter_help(wit_index_parameter(index0) 0 true false false)
+}
+# Show a length predicate only when the receiver is an earlier parameter in
+# the same signature. The scan is O(parameters) and runs only on an error.
+wit_index_parameter_help=(l:WitWord base:WitWord lower:bool upper:bool inclusive:bool):>void=>$unsafe {
+    if l <=? 0 {return}
+    let lt=WitWord(locals.ptr[l].type)
+    let lower_bound=if lower {"(>=? 0)"} else {""}
+    let upper_bound=""
+    if upper and fact_owner >? 0 and WitWord(locals.ptr[l].owner) =? fact_owner and WitWord(locals.ptr[l].flags) & LF_ASSIGNED =? 0 {
+        let receiver_node=base
+        loop receiver_node >? 0 and nodes.ptr[receiver_node].kind =? 'addr' {receiver_node=WitWord(nodes.ptr[receiver_node].a)}
+        let receiver=wit_index_parameter(receiver_node)
+        let can_change=LF_ADDR | LF_EXPOSED | LF_MUTPARAM | LF_RESIZED | LF_SHARED
+        if receiver >? 0 and receiver not=? l and WitWord(locals.ptr[receiver].owner) =? fact_owner and WitWord(locals.ptr[receiver].flags) & can_change =? 0 {
+            # Dewy reads its value parameters through private locals with the same names.
+            let index_name=locals.ptr[l].name
+            let receiver_name=locals.ptr[receiver].name
+            loop p in fns.ptr[fact_owner].params {
+                if locals.ptr[p].name =? index_name {break}
+                if locals.ptr[p].name =? receiver_name {
+                    let rel=if inclusive {"<=?"} else {"<?"}
+                    let name=name_of(WitWord(locals.ptr[p].name))
+                    upper_bound="({rel} {name}.length)"
+                    break
+                }
+            }
+        }
+    }
+    if lower_bound =? "" and upper_bound =? "" {return}
+    let flags=WitWord(locals.ptr[l].flags)
     let mark=if flags & LF_MUTPARAM not=? 0 {"@"} else {""}
-    err_notes.push([(-1) "help: or state it where the parameter is declared, `{mark}{name_of(WitWord(nodes.ptr[e].name))}:{dt(prune(ntype(e)))}<(>=? 0)>`: each caller then proves it"])
+    let bounds=if lower_bound =? "" {upper_bound} else if upper_bound =? "" {lower_bound} else {"{lower_bound} {upper_bound}"}
+    let name=name_of(WitWord(locals.ptr[l].name))
+    if tkind(prune(lt)) =? 'refined' {
+        err_notes.push([(-1) "help: add `{bounds}` to the refinement on parameter `{name}`: each caller then proves it"])
+    } else {
+        err_notes.push([(-1) "help: or state it where the parameter is declared, `{mark}{name}:{dt(prune(lt))}<{bounds}>`: each caller then proves it"])
+    }
 }
 # (`xs[argmax(xs)]`, argmax returning a plain `int`: what its body proves
 # holds for every input, an empty xs among them, where no index is below the
