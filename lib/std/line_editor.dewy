@@ -875,7 +875,9 @@ __le_append_str = (@out:array<uint8> s:string):>void => {
 
 __le_render = (@ed:LineEditor):>void => {
     let out:array<uint8> = []
-    out.push(uint8(13))  # '\r'
+    # Without its own prompt, edit from where the caller's output ended.
+    let start = if ed.prompt =? "" {"\u{1b}[u"} else {"\r"}
+    __le_append_str(@out start)
     if ed.searching {
         let matched = if ed.search_idx >=? 0 and ed.search_idx <? ed.history.length {ed.history[ed.search_idx]} else {""}
         let prefix = if ed.search_idx >=? 0 {"(reverse-i-search)`{ed.search_query}': "} else {"(failed reverse-i-search)`{ed.search_query}': "}
@@ -883,7 +885,7 @@ __le_render = (@ed:LineEditor):>void => {
         __le_append_str(@out matched)
         __le_append_str(@out "\u{1b}[K")
         let col = __le_display_width(prefix (prefix as array<uint8>).length)
-        out.push(uint8(13))
+        __le_append_str(@out start)
         if col >? 0 {__le_append_str(@out "\u{1b}[{col}C")}
         __le_write_bytes(@out)
         return
@@ -893,7 +895,7 @@ __le_render = (@ed:LineEditor):>void => {
     __le_append_str(@out s)
     __le_append_str(@out "\u{1b}[K")
     let col = int64(LineWord(ed.prompt_cols) + LineWord(__le_display_width(s ed.cursor)))
-    out.push(uint8(13))
+    __le_append_str(@out start)
     if col >? 0 {__le_append_str(@out "\u{1b}[{col}C")}
     __le_write_bytes(@out)
 }
@@ -935,6 +937,7 @@ read_line_interactive = (@ed:LineEditor prompt:string limit:int64):>string | Can
     ed.search_idx = -1
     ed.search_saved = ""
     ed.search_saved_cursor = 0
+    if ed.prompt =? "" {__le_write_str("\u{1b}[s")}
     __le_render(@ed)
 
     loop true {
@@ -1055,6 +1058,7 @@ read_line_interactive = (@ed:LineEditor prompt:string limit:int64):>string | Can
             __le_search_enter(@ed)
         } else if key =? 12 {  # Ctrl+L: clear screen and redraw
             __le_write_str("\u{1b}[H\u{1b}[2J")
+            if ed.prompt =? "" {__le_write_str("\u{1b}[s")}
         } else if key >=? 32 and key not=? 127 {
             if not __le_insert_scalar(@ed key limit) {
                 __le_write_str("\r\n")
