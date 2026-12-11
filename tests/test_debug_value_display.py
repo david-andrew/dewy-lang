@@ -54,3 +54,25 @@ main = () => show(1 255 -127 Move[1 18 255 -127])
     }
     assert editor.evaluate('move.delta') == '-127'
     gdb_values(compiler, editor, at, expected)
+
+
+def test_string_literal_union_members_are_quoted(debug, compiler):
+    program = """Kind:type = ' ' | '-' | 'int' | '"' | '' | '<anonymous enumerator>'
+Token:type = [kind:Kind]
+show = (space:Kind dash:Kind word:Kind token:Token empty:Kind named:Kind) => {
+    printl"{[space dash word token.kind empty named]}"
+}
+main = () => show(' ' '-' 'int' Token['"'] '' '<anonymous enumerator>')
+"""
+    at = line('printl', program)
+    editor = debug(program, [at])
+    editor.stop()
+    expected = {
+        'space': '" "', 'dash': '"-"', 'word': '"int"', 'token': r'[kind="\""]',
+        'empty': '""', 'named': '"<anonymous enumerator>"',
+    }
+    assert editor.locals() == expected
+    assert editor.evaluate('token.kind') == r'"\""'
+    assert editor.evaluate("space =? ' '") == 'true'
+    assert editor.evaluate("empty =? ''") == 'true'
+    gdb_values(compiler, editor, at, expected)

@@ -1,6 +1,15 @@
 """Value spellings shared by the native debugger formatters."""
 
 
+def quoted_text(text):
+    """A string inside a Dewy container, as in lib/core/fmt.jo."""
+    escapes = {'"': r'\"', "\\": r"\\", "{": r"\{", "\n": r"\n", "\t": r"\t", "\r": r"\r", "\0": r"\0"}
+    return '"' + "".join(
+        escapes.get(c, f"\\u{{{ord(c):x}}}" if ord(c) < 32 or ord(c) == 127 else c)
+        for c in text
+    ) + '"'
+
+
 def rational_text(numerator, denominator, shown):
     """The spelling selected by lib/rational.dewy's __as__."""
     if denominator == 1:

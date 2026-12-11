@@ -21,7 +21,7 @@ import gdb
 # GDB's `source` executes this file without putting its directory on sys.path.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
-    from dewy_format import rational_text
+    from dewy_format import quoted_text, rational_text
 finally:
     sys.path.pop(0)
 
@@ -71,8 +71,8 @@ def _text(pointer):
     if n <= 0:
         return '""'
     raw = _memory(pointer + DATA, min(n, TEXT_LIMIT))
-    text = raw.decode("utf-8", "replace").replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
-    return '"' + text + ('..."' if n > TEXT_LIMIT else '"')
+    text = quoted_text(raw.decode("utf-8", "replace"))
+    return text[:-1] + '..."' if n > TEXT_LIMIT else text
 
 
 def tagged_int(word):
@@ -148,6 +148,18 @@ def show(val):
     if t.code == gdb.TYPE_CODE_FLT:
         return str(val)
     if t.code == gdb.TYPE_CODE_ENUM:
+        if name.startswith("'"):
+            number = int(val)
+            offset = 0
+            for member in t.fields():
+                text = member.name or ""
+                # GDB fills in the empty DWARF name. Check its position in the
+                # type spelling since the literal itself could match GDB's name.
+                if text == "<anonymous enumerator>" and name.startswith("''", offset):
+                    text = ""
+                if member.enumval == number:
+                    return quoted_text(text)
+                offset += len(text) + len("' | '")
         return str(val)
     if t.code == gdb.TYPE_CODE_ARRAY:
         low, high = t.range()
@@ -211,6 +223,8 @@ def lookup(val):
     if _tagged_type(val.type):
         return DewyPrinter(val)
     if t.code == gdb.TYPE_CODE_INT and t.sizeof == 1:
+        return DewyPrinter(val)
+    if t.code == gdb.TYPE_CODE_ENUM and name.startswith("'"):
         return DewyPrinter(val)
     if _word_optional(name, t):
         return DewyPrinter(val)

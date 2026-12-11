@@ -18,7 +18,7 @@ import re
 import struct
 
 import lldb
-from dewy_format import rational_text
+from dewy_format import quoted_text, rational_text
 
 LIMIT = 200         # elements shown of a long array
 TEXT_LIMIT = 10000  # bytes shown of a long string
@@ -55,8 +55,8 @@ def _text(process, pointer):
     raw = process.ReadMemory(pointer + DATA, min(n, TEXT_LIMIT), err)
     if not err.Success():
         return "<unreadable>"
-    text = raw.decode("utf-8", "replace").replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
-    return '"' + text + ('..."' if n > TEXT_LIMIT else '"')
+    text = quoted_text(raw.decode("utf-8", "replace"))
+    return text[:-1] + '..."' if n > TEXT_LIMIT else text
 
 
 def tagged_int(process, word):
@@ -115,6 +115,22 @@ def _range(v):
 def _fraction(v):
     n, d = (int(show(v.GetChildMemberWithName(f))) for f in FRACTION[:2])
     return rational_text(n, d, v.GetChildMemberWithName("_shown").GetValueAsUnsigned(0))
+
+
+def _enum_member(v, t):
+    """The declared member text, including an empty string literal."""
+    name = t.GetName() or ""
+    if name.startswith("'"):
+        tag = v.GetValueAsUnsigned(0)
+        members = t.GetEnumMembers()
+        for member in members:
+            if member.GetValueAsUnsigned() == tag:
+                return member.GetName() or ""
+        # LLDB omits the DWARF enumerator with an empty name. Literal unions
+        # number their members consecutively and have at most one empty member.
+        if "''" in name and tag <= members.GetSize():
+            return ""
+    return None
 
 
 def _element_type(t):
@@ -184,7 +200,8 @@ def show(v, depth=0):
             return str(v.GetValueAsSigned(0) if signed else v.GetValueAsUnsigned(0))
         return v.GetValue() or ""
     if c.GetTypeClass() == lldb.eTypeClassEnumeration:
-        return v.GetValue() or ""
+        member = _enum_member(v, c)
+        return quoted_text(member) if member is not None else v.GetValue() or ""
     if c.GetTypeClass() == lldb.eTypeClassArray and v.GetName() == "result" and name.startswith("char["):
         # (a text this file's evaluate computed)
         data = v.GetData()
@@ -574,7 +591,8 @@ def _plain(v):
             return {"true": True, "false": False, "none": None}[shown]
         return float(shown) if c.GetBasicType() in (lldb.eBasicTypeFloat, lldb.eBasicTypeDouble) else int(shown)
     if c.GetTypeClass() == lldb.eTypeClassEnumeration:
-        return v.GetValue()
+        member = _enum_member(v, c)
+        return member if member is not None else v.GetValue()
     if c.IsAggregateType() and sorted(_fields(c)) == sorted(FRACTION):
         return fractions.Fraction(*(int(show(v.GetChildMemberWithName(f))) for f in FRACTION[:2]))
     if c.IsAggregateType() and _fields(c) == DICTIONARY:
@@ -629,7 +647,7 @@ def _written(x):
     if isinstance(x, bool):
         return "true" if x else "false"
     if isinstance(x, str):
-        return '"' + x.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") + '"'
+        return quoted_text(x)
     if isinstance(x, list):
         return "[" + " ".join(_written(i) for i in x) + "]"
     return str(x)
@@ -662,6 +680,8 @@ def _is_dewy(t, internal_dict):
     name = t.GetName() or ""
     if c.IsPointerType():
         return (c.GetPointeeType().GetName() or "").endswith(" box")
+    if c.GetTypeClass() == lldb.eTypeClassEnumeration:
+        return name.startswith("'")
     return c.IsAggregateType() and c.GetTypeClass() != lldb.eTypeClassArray and \
         not name.endswith(" header") and not name.endswith(" box")
 
