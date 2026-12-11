@@ -52,24 +52,15 @@ __run_end_fns = ():
 # puts memory back as it was (lib/std/snapshot.jo)
 __repl_jmp: *u8 = null
 
+# (Linux: the thread that goes there, an input's at a `$breakpoint`'s prompt; 0: the main one)
+__repl_at = 0
+
 __repl_unwind = ():
     when TARGET != "wasm":
-        __bp_unwind(512 + 101)
-        if __repl_jmp == null or __tid() != 0: return
+        if __repl_jmp == null: return
+        when TARGET == "linux":
+            if __repl_at != 0 and __repl_at != syscall(186): return
+        if __repl_at == 0 and __tid() != 0: return
         j = __repl_jmp
         __repl_jmp = null
-        __longjmp(j, 1)
-
-# The same for an input at a `$breakpoint`'s prompt that runs among a program's threads
-# (lib/std/repl.jo, __bp_run_here), on the thread at the prompt: why it failed
-__bp_jmp: *u8 = null
-__bp_lock = 0                           # the thread at a breakpoint's prompt (0: none)
-__bp_why = 0
-
-__bp_unwind = (why: int):
-    when TARGET == "linux":
-        if __bp_jmp == null or __bp_lock != syscall(186): return
-        j = __bp_jmp
-        __bp_jmp = null
-        __bp_why = why
         __longjmp(j, 1)

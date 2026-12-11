@@ -376,11 +376,17 @@ __bp_stack_top = (sp: int) -> int:
         if at >= 0 and at < __TASK_SLOTS << __TASK_SHIFT: return (__task_stacks as int) + (((at >> __TASK_SHIFT) + 1) << __TASK_SHIFT)
     __main_sp
 
+# (an input that fails while it runs in this process goes back to __bp_run_here, as a panic does:
+# __repl_unwind)
+__bp_lock = 0                           # the thread at the prompt (0: none)
+__bp_stopped = false                    # (it was ctrl-c)
+
 # (ctrl-c while an input runs here; on another thread of the input's, to the one at the prompt)
 @cabi
 __bp_interrupted = (sig: int):
     when TARGET == "linux":
-        __bp_unwind(256 + 2)
+        __bp_stopped = __repl_at == syscall(186)
+        __repl_unwind()
         syscall(234, syscall(39), __bp_lock, sig)           # tgkill
 
 # run the code at entry, the bindings copied in before it and out after: the reply
@@ -436,17 +442,26 @@ __bp_run_here = (entry: int, end: int) -> int:
         g, size = __image_data()
         snap = __snap_take(g, max(end, g))
         if __setjmp(jb) == 0:
-            __bp_jmp = jb
+            __bp_stopped = false
+            __repl_at = __bp_lock
+            __repl_jmp = jb
             h: cfn(int) = __bp_interrupted
             act = [h as int, 0x40000000 | 0x04000000, h as int, 0]      # SA_NODEFER | SA_RESTORER (not returned to, but for a thread about to end)
             syscall(13, 2, data(act), 0, 8)
             __bp_run(entry)
             syscall(13, 2, data(saved), 0, 8)
-            __bp_jmp = null
+            __repl_jmp = null
+            __repl_at = 0
             __snap_drop(snap)
             __os_raw_free(stack, n + 16)
             return 0
-        why = __bp_why
+        why = 512 + 101
+        if __bp_stopped: why = 256 + 2
+        if __crash_reporter != 0:
+            # (a crash, told: its signal comes again only once let through)
+            why = 256 + 11
+            set = [1 << 3 | 1 << 6 | 1 << 7 | 1 << 10]
+            syscall(14, 1, data(set), 0, 8)                 # rt_sigprocmask(SIG_UNBLOCK)
         __snap_restore(snap)
         __snap_drop(snap)
         mem_copy(lo as *u8, stack, n)
