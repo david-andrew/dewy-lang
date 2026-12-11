@@ -26,6 +26,21 @@ Graphemes: 4 1
 Optional match: 4
 ```
 
+## Coming from Python
+
+| Python | Dewy |
+| --- | --- |
+| `a != b` | `a not=? b` |
+| `a == b` | `a =? b` |
+| `s += "x"` | `s = "{s}x"`. Collect many pieces in an array and join them, as in `[s "x"].join("")`. |
+| `def f(x: int) -> int:` | `f = (x:int):>int => x + 1`. Put the at-sign before a parameter the function changes, as in `bump = (@n:int):>void => { n += 1 }`. Put it before the argument too, as in `bump(@x)`. |
+| Names such as `end`, `new` and `from_` | **end**, **new** and **from** are reserved. Choose another name, as in `let finish = 0`. |
+| `None` | `let value:int? = none` gives an optional integer no value. |
+| `str.find` gives −1 when absent | `let found = "abc".find("z")` gives the Missing error value. Test it with `if found is? Missing { printl"not found" }`. |
+| `{}` for an empty dictionary | `let counts:dict<string int> = []` |
+| Wrap a list across lines inside brackets | A line break starts a row. For one flat array, write `let xs = [1 2 \` and continue with `3 4]` on the next line. |
+| `sys.argv[1]` | `main = (argv:array<string>) => printl(argv.get(1) ?? "")` reads the first user argument if present. |
+
 For day-to-day work in the checkout, `python3 -m tools.core test` builds or reuses
 an up-to-date compiler and runs the focused gate. `python3 -m tools.core run
 examples/tour.dewy` runs the tour with the same cached toolchain.
