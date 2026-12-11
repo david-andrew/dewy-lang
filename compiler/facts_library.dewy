@@ -13,6 +13,7 @@ from p"facts_compare.dewy" import (fact_add_fits fact_compare)
 from p"facts_lengths.dewy" import (fact_difference fact_length_max)
 from p"facts_index_writes.dewy" import (fact_constant fact_new fact_set_bound)
 from p"facts_index_writes.dewy" import (fact_add_projection)
+from p"facts_joins.dewy" import (fact_hull_type)
 from p"facts_value_queries.dewy" import (fact_bound fact_bound_ref fact_slot)
 from p"facts_projection_queries.dewy" import (fact_projection_after fact_projection_find fact_projection_first)
 from p"facts_numeric.dewy" import (fact_offset_value)
@@ -717,6 +718,20 @@ fact_array_extremum=(n:LibraryWord @s:FactState values:array<int64>):>LibraryWor
     let name=LibraryWord(nodes.ptr[LibraryWord(fns.ptr[LibraryWord(nodes.ptr[n].sym)].decl)].name)
     if name not=? fact_name_least and name not=? fact_name_most {return 0}
     let t=fact_type(ntype(kid(n 0)))
+    # If the range is nonempty, either extremum lies between its captured
+    # first and last operands. This holds for both directions and for either
+    # excluded endpoint. Only projections of the evaluated receiver count.
+    if tkind(t) =? 'struct_' and fact_type(ntype(n)) =? T_MATH_INT and fact_is_int_range(t) {
+        let first_at=fact_projection_find(s values[0] intern("_first") false)
+        let last_at=fact_projection_find(s values[0] intern("_last") false)
+        if first_at <? 0 or last_at <? 0 {return 0}
+        let first=s.projections.ptr[first_at].value
+        let last=s.projections.ptr[last_at].value
+        let lo=fact_bound_ref(@s first)
+        let hi=fact_bound_ref(@s last)
+        if lo.wide or hi.wide {return 0}
+        return fact_new(@s FactBound(min(lo.lo hi.lo) max(lo.hi hi.hi)) FactTerm(type=fact_hull_type(ntype(n) s first s last)))
+    }
     if tkind(t) not=? 'array' and tkind(t) not=? 'fixed' {return 0}
     let e=fact_type(telem(t))
     if e not=? fact_type(ntype(n)) or not fact_scalar(e) {return 0}

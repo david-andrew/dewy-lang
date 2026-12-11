@@ -831,32 +831,36 @@ resolve_fn_call_inner=(n:CRWord name:CRWord decls:array<int64> args:array<int64>
 # once at the call over generating a narrowing adapter for every element.
 rfc_range_callback_cost=(args:array<int64> @cands:array<Cand>):>void=>$unsafe {
     if args.length <? 2 or not is_dewy_range_type(ntype(args[0]) "__DewyExactRange") {return}
-    let decls:array<int64>=[]
     loop a in args {
-        if nodes.ptr[a].kind not=? 'ident' or not has_flag(a 4096) {continue}
-        collect_named(CRWord(nodes.ptr[a].name) -1 @decls)
-        if decls.length =? 1 {
-            let sig=decl_infos.ptr[fn_sig_ensure(decls[0])].sig
-            if not sig.generic {
-                loop i in [CRWord(0)..cands.length) {
-                    let candidate=cands.ptr[i]
-                    let params=decl_infos.ptr[candidate.di].sig.params
-                    if params.length =? 0 or not is_dewy_range_type(params[0] "__DewyExactRange") {continue}
-                    loop j in [CRWord(1)..min(candidate.args.length params.length)) {
-                        if candidate.args[j] not=? a {continue}
-                        let pt=prune(params[j])
-                        if types.ptr[pt].kind not=? 'fn_' or CRWord(types.ptr[pt].nargs) not=? sig.params.length {continue}
-                        loop k in [CRWord(0)..sig.params.length) {
-                            if prune(sig.params[k]) =? T_INT and prune(targ(pt k)) =? T_MATH_INT {
-                                cands.ptr[i].cost += 5
-                                break
-                            }
-                        }
+        let actual:array<int64>=[]
+        let ft=prune(callable_base(ntype(a)))
+        if types.ptr[ft].kind =? 'fn_' {
+            loop k in [CRWord(0)..CRWord(types.ptr[ft].nargs)) {actual.push(prune(targ(ft k)))}
+        } else if nodes.ptr[a].kind =? 'ident' and has_flag(a 4096) {
+            let decls:array<int64>=[]
+            collect_named(CRWord(nodes.ptr[a].name) -1 @decls)
+            if decls.length =? 1 {
+                let sig=decl_infos.ptr[fn_sig_ensure(decls[0])].sig
+                if not sig.generic {actual=sig.params}
+            }
+        }
+        if actual.length =? 0 {continue}
+        loop i in [CRWord(0)..cands.length) {
+            let candidate=cands.ptr[i]
+            let params=decl_infos.ptr[candidate.di].sig.params
+            if params.length =? 0 or not is_dewy_range_type(params[0] "__DewyExactRange") {continue}
+            loop j in [CRWord(1)..min(candidate.args.length params.length)) {
+                if candidate.args[j] not=? a {continue}
+                let pt=prune(params[j])
+                if types.ptr[pt].kind not=? 'fn_' or CRWord(types.ptr[pt].nargs) not=? actual.length {continue}
+                loop k in [CRWord(0)..actual.length) {
+                    if prune(actual[k]) =? T_INT and prune(targ(pt k)) =? T_MATH_INT {
+                        cands.ptr[i].cost += 5
+                        break
                     }
                 }
             }
         }
-        decls.clear()
     }
 }
 rfc_pick_best=(n:CRWord name:CRWord args:array<int64> @cands:array<Cand> @first:Cand @nfit:CRWord):>CRWord=>$unsafe {
