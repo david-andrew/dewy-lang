@@ -151,6 +151,10 @@ class DewyAdapter {
     }
 
     async on_setBreakpoints(request, args) {
+        if (this.config.noDebug) {
+            this.answer(request, { breakpoints: (args.breakpoints || []).map((b) => ({ verified: true, line: b.line })) });
+            return;
+        }
         const file = args.source?.path;
         let lines = [];
         try { lines = fs.readFileSync(file, 'utf8').split('\n'); } catch { /* not a file here */ }
@@ -185,24 +189,35 @@ class DewyAdapter {
         else if (breakpoint.message) breakpoint.message = 'No code runs on this line.';
     }
 
-    on_setFunctionBreakpoints(request, args) {
+    async on_setFunctionBreakpoints(request, args) {
+        if (this.config.noDebug) { this.answer(request, { breakpoints: [] }); return; }
         this.functions = args.breakpoints || [];
-        this.functionsSet = true;
-        this.pass(request, { breakpoints: this.functionBreakpoints() }, (response) => {
-            if (response.body?.breakpoints) response.body.breakpoints.length = this.functions.length;
-        });
+        const response = await this.setFunctions();
+        this.answer(request, response.success ? { breakpoints: (response.body?.breakpoints || []).slice(0, this.functions.length) } : undefined,
+            response.success ? undefined : response.message);
     }
 
+    // The editor's, then Dewy's: a panic, and where a `$breakpoint` would open its own prompt.
     functionBreakpoints() {
-        return [...this.functions, ...(this.panics && this.config.stopOnPanic !== false ? [{ name: '__panic' }] : [])];
+        return [
+            ...this.functions, { name: '__breakpoint_prompt' },
+            ...(this.panics && this.config.stopOnPanic !== false ? [{ name: '__panic' }] : []),
+        ];
+    }
+
+    async setFunctions() {
+        const response = await this.ask('setFunctionBreakpoints', { breakpoints: this.functionBreakpoints() });
+        const list = (response.body?.breakpoints || []).map((b) => b.id);
+        const mine = this.functions.length;
+        this.promptBreakpoint = list[mine];
+        this.panicBreakpoint = list[mine + 1];
+        return response;
     }
 
     async on_setExceptionBreakpoints(request, args) {
+        if (this.config.noDebug) { this.answer(request); return; }
         this.panics = (args.filters || []).includes('panic') || (args.filterOptions || []).some((f) => f.filterId === 'panic');
-        const response = await this.ask('setFunctionBreakpoints', { breakpoints: this.functionBreakpoints() });
-        // (which number the debugger gave the panic's)
-        const list = response.body?.breakpoints || [];
-        this.panicBreakpoint = this.panics ? list[list.length - 1]?.id : undefined;
+        await this.setFunctions();
         this.pass(request, { ...args, filters: [], filterOptions: [] }, (answer) => { delete answer.body; });
     }
 
@@ -354,10 +369,14 @@ class DewyAdapter {
             if (message.event === 'module') return;
             if (message.event === 'breakpoint') {
                 this.clean(message.body.breakpoint);
-                if (message.body.breakpoint.id === this.panicBreakpoint) return;
+                if ([this.panicBreakpoint, this.promptBreakpoint].includes(message.body.breakpoint.id)) return;
             }
-            if (message.event === 'continued') this.stopped = null;
+            if (message.event === 'continued') {
+                if (this.leaving) return;
+                this.stopped = null;
+            }
             if (message.event === 'stopped') {
+                if (this.atPrompt(message.body)) { this.leavePrompt(message); return; }
                 this.stop(message).then(() => this.sendMessage(message), () => this.sendMessage(message));
                 return;
             }
@@ -378,11 +397,31 @@ class DewyAdapter {
         return text.trim() !== '';
     }
 
+    // A `$breakpoint`: the program is about to open its own prompt, in the terminal. The editor is
+    // the prompt here: skip it, and stop in the function that has the `$breakpoint`.
+    atPrompt(body) {
+        return this.promptBreakpoint !== undefined && (body.hitBreakpointIds || []).includes(this.promptBreakpoint);
+    }
+
+    async leavePrompt(message) {
+        const { threadId } = message.body;
+        const frame = async () => (await this.ask('stackTrace', { threadId, startFrame: 0, levels: 1 })).body?.stackFrames?.[0];
+        this.leaving = true;
+        await this.ask('evaluate', { expression: '/cmd thread return', context: 'repl', frameId: (await frame())?.id });
+        await this.ask('stepOut', { threadId });
+    }
+
     // Why the program stopped, in an editor's words: a panic is an error, shown at its line.
     async stop(message) {
         const body = message.body;
         this.scopes.clear();
         this.stopped = null;
+        if (this.leaving) {
+            this.leaving = false;
+            body.reason = 'breakpoint';
+            body.description = 'Paused on $breakpoint';
+            return;
+        }
         if (body.reason === 'exception') {
             this.stopped = { name: 'The program crashed', text: body.description || body.text || '' };
             return;

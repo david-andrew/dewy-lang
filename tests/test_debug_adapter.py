@@ -66,7 +66,7 @@ def line(text, program=PROGRAM):
 class Editor:
     """an editor's side of one session"""
 
-    def __init__(self, compiler, tmp_path, text, breakpoints=(), panics=True, args=()):  # noqa: F811
+    def __init__(self, compiler, tmp_path, text, breakpoints=(), panics=True, args=(), **launch):  # noqa: F811
         if platform.system() != 'Linux' or platform.machine() != 'x86_64':
             pytest.skip('native Linux x86-64 required')
         if not codelldb() or not shutil.which('node'):
@@ -86,7 +86,7 @@ class Editor:
         self.dap.send('launch', {
             'type': 'dewy-core', 'request': 'launch', 'name': 'test', 'program': str(self.source), 'binary': str(binary),
             'args': list(args), 'cwd': str(tmp_path), 'terminal': 'console',
-            'printers': str(library / 'debug/dewy_lldb.py'), 'lib': str(library)})
+            'printers': str(library / 'debug/dewy_lldb.py'), 'lib': str(library), **launch})
         self.dap.event('initialized')
         self.breakpoints = self.dap.request('setBreakpoints', {
             'source': {'path': str(self.source)},
@@ -230,3 +230,33 @@ def test_the_console_says_what_the_program_said(debug):
     editor.dap.event('terminated')
     said = [e['body']['output'] for e in editor.dap.events if e['event'] == 'output']
     assert ''.join(said).replace('\r', '') == 'total 6\nThe program exited with status 0.\n', said
+
+
+def test_running_without_debugging_stops_nowhere(debug):
+    editor = debug(SCRIPT, [line('total += ', SCRIPT)], noDebug=True)
+    editor.dap.event('terminated')
+    assert not [e for e in editor.dap.events if e['event'] == 'stopped']
+
+
+def test_a_breakpoint_statement_stops_in_the_editor(debug):
+    # (its own prompt, in the terminal, does not open)
+    program = '''f = (x:int):>int => {
+    let y = x * 2
+    $breakpoint
+    let z = y + 1
+    z
+}
+main = () => {
+    printl"{f(1)} {f(2)}"
+}
+'''
+    editor = debug(program)
+    for x in (1, 2):
+        assert editor.stop()[0] == ('f', 3)
+        assert (editor.why['reason'], editor.why['description']) == ('breakpoint', 'Paused on $breakpoint')
+        assert editor.locals() == {'x': str(x), 'y': str(2 * x)}
+        editor.go('next')
+        assert editor.stop()[0] == ('f', 4)
+        editor.go()
+    editor.dap.event('terminated')
+    assert '3 5' in ''.join(e['body']['output'] for e in editor.dap.events if e['event'] == 'output')

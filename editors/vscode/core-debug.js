@@ -131,7 +131,8 @@ function activate(context, vscode, splitArguments) {
         resolveDebugConfiguration(_folder, config) {
             const editor = vscode.window.activeTextEditor;
             if (!config.type && !config.request && editor?.document.languageId === 'dewy') {
-                return configuration(programOf(editor.document.uri.fsPath));
+                // (what it has says how to run it: without debugging, as Ctrl+F5 does)
+                return { ...config, ...configuration(programOf(editor.document.uri.fsPath)) };
             }
             return config;
         },

@@ -6215,8 +6215,8 @@ channel it would send on, waits for ever: Ctrl-C stops the input.
 
 A program that was built (`dewy build`, `--release`, other targets) has no
 compiler beside it: it prints the bindings and reads `\c`, `\q` and `\h` from
-standard input, refusing anything else. At the top level `$breakpoint` shows only
-local bindings, and it does not yet trap into an attached debugger.
+standard input, refusing anything else. Under the VS Code debugger (F5) it stops
+in the editor instead. At the top level `$breakpoint` shows only local bindings.
 
 Assertions are directives with their own argument grammar:
 `$runtime_assert condition` or `$runtime_assert condition, "message"` checks

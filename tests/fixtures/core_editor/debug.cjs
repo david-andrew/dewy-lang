@@ -191,6 +191,7 @@ const directories = () => fs.readdirSync(process.env.TMPDIR).sort();
         const provider = providers[0][0];
         assert.equal(provider.provideDebugConfigurations()[0].program, '${file}');
         assert.equal(provider.resolveDebugConfiguration(folder, {}).program, source);
+        assert.equal(provider.resolveDebugConfiguration(folder, { noDebug: true }).noDebug, true);
         fs.writeFileSync(source, 'from p"module.dewy" import value\nmain = () => {}\n');
         const module = path.join(directory, 'module.dewy');
         fs.writeFileSync(module, 'value = 3\n');
