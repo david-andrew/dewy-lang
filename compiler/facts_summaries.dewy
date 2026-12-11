@@ -28,6 +28,7 @@ from p"facts_routes.dewy" import (fact_read fact_route fact_route_last)
 from p"facts_conditions.dewy" import (fact_tag)
 from p"facts_joins.dewy" import (fact_host_finite fact_hull fact_hull_type fact_join fact_join_take)
 from p"facts_library.dewy" import (fact_clamped fact_prelude_call)
+from p"facts_lent_fields.dewy" import (fact_lent_return lent_current lent_seen lent_exact)
 from p"facts_loops.dewy" import (fact_entails)
 from p"facts_maps.dewy" import (fact_key_push_frames fact_map_builtin_key fact_map_val_frames)
 from p"facts_numeric.dewy" import (fact_extremum_call)
@@ -249,6 +250,7 @@ fact_summary_has_inserted_key=(ins:array<int64> p:SummaryWord f:SummaryWord kk:S
     false
 }
 fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
+    if lent_current[0] >? 0 {fact_lent_return(@s); return}
     # A negative selector asks only whether one written global keeps its length.
     # Check every return, including absent optionals, before examining the result.
     if fact_summary_field <? 0 {
@@ -1162,22 +1164,23 @@ fact_body_has_while=(root:SummaryWord):>bool=>$unsafe {
     }
     false
 }
-fact_summary_idx=(f:SummaryWord places:bool=false field:SummaryWord=0 inputs:array<FactBound>=[]):>int64=>$unsafe {
+fact_summary_idx=(f:SummaryWord places:bool=false field:SummaryWord=0 inputs:array<FactBound>=[] trial:bool=false):>int64=>$unsafe {
+    if not trial and lent_current[0] >? 0 {return 0}
     let strict=dir_assumed_bounds_any and fact_length_strict()
     let call_facts=fact_call_facts_on
     let ret_t=fact_type(SummaryWord(fns.ptr[f].ret))
     # Payload bounds describe only present/member returns. A caller's array facts
     # must also hold on absent/error returns; cache that demand independently.
     let has_caps=fns.ptr[f].caps.length not=? 0
-    let places_only=places and field =? 0 and (has_caps or fact_summary_payload(ret_t) not=? 0 or call_facts and (tkind(ret_t) =? 'opt' and fact_summary_record_type(ret_t) not=? 0 or fact_guard_member(ret_t)[0] not=? 0 or fact_nd_member(ret_t)[0] not=? 0 or (tkind(ret_t) =? 'opt' or is_union(ret_t)) and fact_summary_tuple_type(ret_t)[1] >=? 0))
+    let places_only=trial or places and field =? 0 and (has_caps or fact_summary_payload(ret_t) not=? 0 or call_facts and (tkind(ret_t) =? 'opt' and fact_summary_record_type(ret_t) not=? 0 or fact_guard_member(ret_t)[0] not=? 0 or fact_nd_member(ret_t)[0] not=? 0 or (tkind(ret_t) =? 'opt' or is_union(ret_t)) and fact_summary_tuple_type(ret_t)[1] >=? 0))
     let key0=if places_only {fact_pair_key(f 0x80000000)} else if field =? 0 {f} else {fact_pair_key(f (if field <? 0 {0x80000000 - field} else {field}))}
     # (a strict caller's summaries are cached apart: fact_length_max)
     let key=if strict {-1 - key0} else {key0}
     let specialized=inputs.length >? 0
-    let guarding=not specialized and call_facts and not places_only and field =? 0 and fact_guard_callee(f)
+    let guarding=not trial and not specialized and call_facts and not places_only and field =? 0 and fact_guard_callee(f)
     if guarding {fact_guard_last=[]}
     let known=if call_facts {fact_call_summary_idx_map.get(key)} else {fact_summary_idx_map.get(key)}
-    if not specialized and known not=? none {
+    if not trial and not specialized and known not=? none {
         if guarding {fact_guard_last=fact_guard_cached(key)}
         return known
     }
@@ -1208,7 +1211,7 @@ fact_summary_idx=(f:SummaryWord places:bool=false field:SummaryWord=0 inputs:arr
         return 0
     }
     # Specialized runs have their own interval-keyed cache and recursion guard.
-    if not specialized {
+    if not trial and not specialized {
         if call_facts {
             fact_call_summary_idx_map[key]=0
             if guarding {fact_guard_drop(key)}
@@ -1379,7 +1382,20 @@ fact_summary_idx=(f:SummaryWord places:bool=false field:SummaryWord=0 inputs:arr
     }
     fact_summary_fields=[]
     let scalar_ret=fact_scalar(t) and is_int(t) and t not=? T_U64
-    if (places or scalar_ret) and field =? 0 {
+    if trial {
+        let i=lent_current[1]
+        let name=lent_current[2]
+        let l=fns.ptr[f].params[i]
+        let pt=fact_type(SummaryWord(locals.ptr[l].type))
+        let root=PlaceIdentity('local' f l)
+        let binding=fact_binding(state root)
+        let value=if binding >=? 0 {state.bindings[binding].value} else {fact_new(@state FactBound() FactTerm(type=pt))}
+        fact_bind(@state root value)
+        let array_value=if name =? 0 {value} else {fact_record_field(@state value pt name)}
+        let length=fact_project(@state array_value (-1) false T_INT)
+        if length >? 0 {fact_summary_fields.push([i name length])}
+    }
+    else if (places or scalar_ret) and field =? 0 {
         loop i in [0..fns.ptr[f].params.length) {
             let l=fns.ptr[f].params[i]
             let pt=fact_type(SummaryWord(locals.ptr[l].type))
@@ -1438,8 +1454,8 @@ fact_summary_idx=(f:SummaryWord places:bool=false field:SummaryWord=0 inputs:arr
     }
     # A global may be written without feeding the return or a mutable formal.
     # Visit the complete small body under the same shared 128-step budget.
-    if field <? 0 {fact_slice=FactSlice()} else {fact_slice_prepare(f true)}
-    if places and field >=? 0 {
+    if trial or field <? 0 {fact_slice=FactSlice()} else {fact_slice_prepare(f true)}
+    if not trial and places and field >=? 0 {
         loop i in [0..fact_summary_entry.length) {
             let l=fns.ptr[f].params[i]
             fact_summary_assumed.push(if fact_summary_entry[i] not=? 0 and tkind(fact_type(SummaryWord(locals.ptr[l].type))) =? 'array' and SummaryWord(locals.ptr[l].flags) & LF_MUTPARAM not=? 0 {1} else {0})
@@ -1508,7 +1524,8 @@ fact_summary_idx=(f:SummaryWord places:bool=false field:SummaryWord=0 inputs:arr
         state=entry
     }
     let sidx:int64=0
-    if not fact_loop_exhausted and fact_constructor_budget not=? 0 and (fact_summary_acc.seen or fact_summary_cap_seen) {
+    if trial {sidx=if lent_seen and lent_exact and not fact_loop_exhausted {1} else {0}}
+    else if not fact_loop_exhausted and fact_constructor_budget not=? 0 and (fact_summary_acc.seen or fact_summary_cap_seen) {
         if fact_summary_pool.length =? 0 {fact_summary_pool.push(FactSummary(FactBound() FactBound()))}
         sidx=fact_summary_pool.length
         fact_summary_pool.push(fact_summary_acc)
@@ -1521,7 +1538,7 @@ fact_summary_idx=(f:SummaryWord places:bool=false field:SummaryWord=0 inputs:arr
         fact_call_budget=max(0 fact_call_budget - spent)
         if fact_loop_exhausted and fact_summary_vacuous_at <? 0 and fact_step_limit <? FACT_STEPS and field =? 0 {budget_cut=true}
     }
-    if fact_summary_shapes.length >? 0 and fact_constructor_budget <? 0 and field =? 0 {
+    if not trial and fact_summary_shapes.length >? 0 and fact_constructor_budget <? 0 and field =? 0 {
         fact_shape_summaries[f]=if sidx >? 0 {fact_summary_shape_mask} else {0}
     }
     fact_length_forced=saved_forced
@@ -1567,7 +1584,7 @@ fact_summary_idx=(f:SummaryWord places:bool=false field:SummaryWord=0 inputs:arr
     fact_step_limit=saved_limit
     # A constructor's tighter budget must not poison an ordinary summary
     # requested independently later. Keep its recursion sentinel only while running.
-    if specialized {return sidx}
+    if trial or specialized {return sidx}
     if fact_constructor_budget >=? 0 and field =? 0 or budget_cut {
         if call_facts {fact_call_summary_idx_map.remove(key);} else {fact_summary_idx_map.remove(key);}
     }

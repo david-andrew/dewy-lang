@@ -5,6 +5,7 @@ from p"storage_place_checks.dewy" import (place_stable_global raw_globals)
 from p"checker_source_positions.dewy" import (dewy_at)
 from p"expression_types.dewy" import (ntype)
 
+from p"facts_lent_fields.dewy" import (fact_verify_lent_field)
 from p"facts_summaries.dewy" import (fact_record_arrays fact_record_direct_arrays fact_record_maps fact_nested_field fact_record_field fact_record_field_known fact_summary_has_kept_map)
 from p"effect_library.jo" import EffectClass
 from p"ast.jo" import (NF_ALIASDECL NF_GENERIC NF_GLOBAL has_flag kid nkids nodes)
@@ -516,8 +517,12 @@ fact_path_call_effects=(n:ForgetWord @s:FactState entry:array<int64>=[]):>void=>
     let slen_n:ForgetWord=if keep_one {1} else if assumed_len {ForgetWord(fact_summary_assumed.length)} else if sidx >? 0 {ForgetWord(fact_summary_pool.ptr[sidx].lengths.length)} else {0}
     loop pair in lengths {
         let i=pair[0]
-        if i >=? slen_n or pair[1] =? 0 {continue}
-        let mode_i:ForgetWord=if keep_one {1} else {ForgetWord(slen_p[i])}
+        if pair[1] =? 0 {continue}
+        let mode_i:ForgetWord=if i >=? slen_n {0} else if keep_one {1} else {ForgetWord(slen_p[i])}
+        if mode_i =? 0 and fact_call_facts_on and cf_resolved >? 0 {
+            let old=fact_bound_ref(@s pair[1])
+            if fact_verify_lent_field(n cf_resolved i 0 not old.wide and old.lo >? 0) {mode_i=1}
+        }
         if mode_i =? 0 {continue}
         let v=fact_summary_actual(n i @s)
         if v =? 0 or v =? pair[2] {continue}
@@ -588,10 +593,14 @@ fact_path_call_effects=(n:ForgetWord @s:FactState entry:array<int64>=[]):>void=>
     # same exact delta stay equal after the call (lockstep push/pop helpers).
     let pair_fields=record_lengths.length >=? 2
     let rec_after:array<[int64 int64 int64 int64]>=[]
-    if sidx >? 0 and record_lengths.length >? 0 and fact_summary_pool.ptr[sidx].kept_fields.length >? 0 {
+    if record_lengths.length >? 0 {
         loop entry in record_lengths {
             if entry[2] =? 0 {continue}
-            let mode=fact_field_mode(fact_summary_pool.ptr[sidx].kept_fields entry[0] entry[1])
+            let mode:ForgetWord=if sidx >? 0 {fact_field_mode(fact_summary_pool.ptr[sidx].kept_fields entry[0] entry[1])} else {0}
+            if mode =? 0 and fact_call_facts_on and cf_resolved >? 0 {
+                let old=fact_bound_ref(@s entry[2])
+                if fact_verify_lent_field(n cf_resolved entry[0] entry[1] not old.wide and old.lo >? 0) {mode=1}
+            }
             if mode =? 0 or s.projections.length >=? FACT_CAP {continue}
             let v=fact_summary_actual(n entry[0] @s)
             if v =? 0 {continue}

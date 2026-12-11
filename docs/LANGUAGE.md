@@ -5925,6 +5925,10 @@ For a neighborhood average, the offset ranges `[-1..1]` both visit zero.
 When the center pixel is in bounds and its branch increments the local pixel
 count, that count is positive after the loops and can divide the sum.
 
+A stack can also be lent to mutually recursive functions. When every returning
+path preserves its entry length, a caller can push, lend the stack, and pop
+again. The same rule applies to an array field of a lent record.
+
 Changing the length of an array that a loop iterates by value is a compile error
 if the loop can repeat after the change. This applies to a binding or field path
 in a single or combined header. Use `loop x in @xs` for a live loop with one

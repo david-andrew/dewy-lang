@@ -1,0 +1,85 @@
+$runtime_checks
+from p"ast.jo" import (has_flag NF_GLOBAL kid nodes)
+from p"check.jo" import (LF_MUTPARAM fns locals)
+from p"effect_types.dewy" import (PlaceIdentity)
+from p"facts.jo" import (FactState fact_constructor_budget fact_loop_exhausted fact_owner fact_pending_defers fact_speculating fact_summary_fields fact_summary_owner)
+from p"facts_forgets.dewy" import (fact_call_field_type fact_drop_pending)
+from p"facts_guards.dewy" import (fact_call_budget fact_call_facts_on)
+from p"facts_loops.dewy" import (fact_entails)
+from p"facts_projection_queries.dewy" import (fact_projection_find)
+from p"facts_summaries.dewy" import (fact_is_nested_field fact_record_field_known fact_summary_idx)
+from p"facts_value_queries.dewy" import (fact_binding)
+from p"facts_values.dewy" import (fact_type)
+from p"types.jo" import (tkind)
+from p"util.jo" import (pos_in_lib)
+LentWord:type=int64<overflow='wrap'>
+
+# A tracked length lost at a direct loan can demand a preservation proof.
+# Each assumed (function, parameter, field) must preserve its own entry
+# length on every return. Publish the answer only after the entire group
+# verifies. At most eight bounded body walks, independent of recursion depth.
+let lent_pending:array<[int64 int64 int64]>=[]
+let lent_current:[int64 int64 int64]=[0 0 0]
+let lent_seen=false
+let lent_exact=false
+fact_verify_lent_field=(call:LentWord f:LentWord param:LentWord field:LentWord positive:bool):>bool=>$unsafe {
+    if not fact_call_facts_on or f <=? 0 or nodes.ptr[call].aux not=? 0 or LentWord(nodes.ptr[call].sym) not=? f or fact_is_nested_field(field) {return false}
+    if fns.ptr[f].caps.length not=? 0 or fns.ptr[f].decl <=? 0 or pos_in_lib(nodes.ptr[LentWord(fns.ptr[f].decl)].pos) {return false}
+    let arg=kid(call param)
+    let root=if nodes.ptr[arg].kind =? 'addr' {LentWord(nodes.ptr[arg].a)} else {arg}
+    if nodes.ptr[root].kind not=? 'ident' or nodes.ptr[root].aux not=? 1 or has_flag(root NF_GLOBAL) {return false}
+    let l=fns.ptr[f].params[param]
+    if LentWord(locals.ptr[l].flags) & LF_MUTPARAM =? 0 {return false}
+    let pt=fact_type(LentWord(locals.ptr[l].type))
+    let ft=if field =? 0 {pt} else {fact_call_field_type(pt field)}
+    if ft <=? 0 or tkind(fact_type(ft)) not=? 'array' {return false}
+    let key:[int64 int64 int64]=[f param field]
+    if lent_current[0] >? 0 {
+        # A nested membership or invariant pass owns a different entry state.
+        # Its cached results must never see this group's tentative guarantee.
+        if fact_summary_owner not=? lent_current[0] or fact_owner not=? lent_current[0] or lent_current[2] not=? field {return false}
+        if lent_pending.contains(key) {return true}
+        if lent_pending.length >=? 8 {return false}
+        lent_pending.push(key)
+        return true
+    }
+    if not positive or fact_summary_owner not=? 0 or fact_speculating not=? 0 or fact_constructor_budget >=? 0 {return false}
+    # The result/payload pass can consume its budget before it reaches the
+    # loan. The whole group shares one separate 2048-step allowance.
+    let prior_budget=fact_call_budget
+    fact_call_budget=2048
+    lent_pending=[key]
+    let ok=true
+    let i:LentWord=0
+    loop i <? lent_pending.length {
+        lent_current=lent_pending[i]
+        lent_exact=true
+        lent_seen=false
+        if fact_summary_idx(lent_current[0] true 0 [] true) =? 0 {ok=false; break}
+        i += 1
+    }
+    lent_current=[0 0 0]
+    lent_pending=[]
+    fact_call_budget=prior_budget
+    ok
+}
+fact_lent_return=(@s:FactState):>void=>$unsafe {
+    lent_seen=true
+    let keep=false
+    if fact_pending_defers =? 0 and not fact_drop_pending(fact_summary_owner) {
+        loop row in fact_summary_fields {
+            if row[0] not=? lent_current[1] or row[1] not=? lent_current[2] or row[2] <=? 0 {continue}
+            let l=fns.ptr[fact_summary_owner].params[row[0]]
+            let i=fact_binding(s PlaceIdentity('local' fact_summary_owner l))
+            if i <? 0 {break}
+            let v=if row[1] =? 0 {s.bindings[i].value} else {fact_record_field_known(s s.bindings[i].value row[1])}
+            if v <=? 0 {break}
+            let q=fact_projection_find(s v (-1) false)
+            if q <? 0 {break}
+            let length=s.projections[q].value
+            keep=length >? 0 and (length =? row[2] or fact_entails(s length row[2] 0) and fact_entails(s row[2] length 0))
+            break
+        }
+    }
+    if not keep {lent_exact=false; fact_loop_exhausted=true}
+}
