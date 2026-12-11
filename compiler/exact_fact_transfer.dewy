@@ -118,14 +118,14 @@ exact_op_noun=(n:TransferWord):>string=>$unsafe {
 }
 
 exact_unsigned_operand=(e:TransferWord):>bool=>$unsafe {
-    if e <=? 0 {return false}
+    if e <=? 0 or exact_has_node(e) {return false}
     let rt=exact_representation(ntype(e))
     is_int(rt) and not types.ptr[rt].sign
 }
 
 # Headline, check condition and plain witness note for an exact store that may
 # overflow `t`: names the operation and when it overflows. Error path only; O(1).
-exact_overflow_describe=(inner:TransferWord shown:string value:TransferWord s:FactState t:TransferWord):>[string string string]=>$unsafe {
+exact_overflow_describe=(inner:TransferWord shown:string value:TransferWord s:FactState t:TransferWord bind:bool=false):>[string string string]=>$unsafe {
     let width=dt(t)
     let signed=types.ptr[t].sign
     let subject=if shown not=? "" {"`{shown}`"} else {exact_op_noun(inner)}
@@ -210,17 +210,40 @@ exact_overflow_describe=(inner:TransferWord shown:string value:TransferWord s:Fa
     let lo_ok=false
     let hi_ok=false
     if t =? T_U64 {
-        lo_ok=not b.wide and b.reason not=? 'unsupported' and b.lo >=? 0
+        if not b.wide and b.reason not=? 'unsupported' and value >? 0 and fact_terms[value].type not=? T_U64 {
+            lo_ok=b.lo >=? 0
+            hi_ok=b.hi not=? FACT_MAX or not fact_open_endpoint(s value true)
+        }
+        # The transfer may drop a uint64 result when either end fails. The
+        # cached signed syntax interval still describes a small exact result.
+        let syntax=exact_count_bound(inner)
+        if not syntax.wide {
+            lo_ok=lo_ok or syntax.lo >=? 0
+            hi_ok=true
+        }
     } else if not b.wide and b.reason not=? 'unsupported' {
         lo_ok=sa_fits(b.lo t) and not (b.lo =? FACT_MIN and fact_open_endpoint(s value false))
         hi_ok=sa_fits(b.hi t) and not (b.hi =? FACT_MAX and fact_open_endpoint(s value true))
     }
-    if not lo_ok and k =? 'binary' and nodes.ptr[inner].aux =? 0 and (op =? HOOK_TOK_PLUS or op =? HOOK_TOK_STAR) {
-        if exact_unsigned_operand(TransferWord(nodes.ptr[inner].a)) and exact_unsigned_operand(TransferWord(nodes.ptr[inner].b)) {lo_ok=true}
+    if k =? 'binary' and nodes.ptr[inner].aux =? 0 and (op =? HOOK_TOK_PLUS or op =? HOOK_TOK_STAR) {
+        let left=TransferWord(nodes.ptr[inner].a)
+        let right=TransferWord(nodes.ptr[inner].b)
+        let left_unsigned=exact_unsigned_operand(left)
+        let right_unsigned=exact_unsigned_operand(right)
+        if left_unsigned and right_unsigned {lo_ok=true}
+        else if t =? T_U64 and op =? HOOK_TOK_PLUS and (left_unsigned or right_unsigned) {
+            # A stored unsigned addend fits a word. A nonpositive exact step
+            # cannot overflow its top, and a nonnegative step cannot underflow.
+            let step=exact_count_bound(if left_unsigned {right} else {left})
+            if not step.wide {
+                lo_ok=lo_ok or step.lo >=? 0
+                hi_ok=hi_ok or step.hi <=? 0
+            }
+        }
     }
     if (not lo_ok or not hi_ok) and value >? 0 and value <? fact_terms.length and k =? 'binary' and nodes.ptr[inner].aux =? 0 {
         let term=fact_terms[value]
-        if term.a >? 0 and term.b >? 0 {
+        if term.a >? 0 and term.b >? 0 and fact_type(fact_terms[term.a].type) not=? T_U64 and fact_type(fact_terms[term.b].type) not=? T_U64 {
             let ba=fact_bound(s term.a)
             let bb=fact_bound(s term.b)
             if not ba.wide and not bb.wide {
@@ -236,13 +259,15 @@ exact_overflow_describe=(inner:TransferWord shown:string value:TransferWord s:Fa
             }
         }
     }
-    let when=if lo_ok and not hi_ok {"it could be larger than `{width}.max`"} else if hi_ok and not lo_ok {if signed {"it could be smaller than `{width}.min`"} else {"it could be negative"}} else {"it could be outside {width}'s range"}
+    let mixed_unsigned=not signed and not lo_ok and not hi_ok and k =? 'binary' and op =? HOOK_TOK_PLUS
+    let when=if lo_ok and not hi_ok {"it could be larger than `{width}.max`"} else if hi_ok and not lo_ok {if signed {"it could be smaller than `{width}.min`"} else {"it could be negative"}} else if mixed_unsigned {"it could be negative or larger than `{width}.max`"} else {"it could be outside {width}'s range"}
     let guard=""
     if shown not=? "" and wit_assertable(inner) {
         let lo_name=if signed {"{width}.min"} else {"0"}
-        if lo_ok and not hi_ok {guard="({shown}) <=? {width}.max"}
-        else if hi_ok and not lo_ok {guard="({shown}) >=? {lo_name}"}
-        else {guard="{lo_name} <=? ({shown}) and ({shown}) <=? {width}.max"}
+        let operand=if bind {"next"} else {"({shown})"}
+        if lo_ok and not hi_ok {guard="{operand} <=? {width}.max"}
+        else if hi_ok and not lo_ok {guard="{operand} >=? {lo_name}"}
+        else {guard="{lo_name} <=? {operand} and {operand} <=? {width}.max"}
     }
     let witness=""
     if shown not=? "" and t not=? T_U64 and not b.wide and b.reason not=? 'unsupported' {
@@ -409,7 +434,10 @@ exact_fact_store=(n:TransferWord value:TransferWord @s:FactState):>int64=>$unsaf
             let inner=n
             loop inner not=? 0 and nodes.ptr[inner].kind =? 'conv' {inner=TransferWord(nodes.ptr[inner].a)}
             let shown=wit_text(n)
-            let [what guard witness]=exact_overflow_describe(inner shown value s t)
+            # The fixed-width expression and its exact spelling can have
+            # different proof terms. Check and store one evaluated exact sum.
+            let bind=t =? T_U64 and nodes.ptr[inner].kind =? 'binary' and nodes.ptr[inner].aux =? 0 and node_op(nodes.ptr[inner].op_ext) =? HOOK_TOK_PLUS and (exact_has_node(TransferWord(nodes.ptr[inner].a)) or exact_has_node(TransferWord(nodes.ptr[inner].b)))
+            let [what guard witness]=exact_overflow_describe(inner shown value s t bind)
             if not dir_defer(n what true) {
                 if fact_call_retry_armed {
                     fact_call_retry_needed=true
@@ -438,7 +466,8 @@ exact_fact_store=(n:TransferWord value:TransferWord @s:FactState):>int64=>$unsaf
                     let no_panics=wit_forbids_panics(fact_owner)
                     let width=dt(t)
                     if guard not=? "" {
-                        if erased {err_notes.push([(-1) "help: check it first (`if {guard} …`), require it in the proof's preconditions, or call another proof that gives it: an erased proof cannot check at run time"])}
+                        if bind {err_notes.push([(-1) "help: save the exact result with `let next = int({shown})`, then use `uint64(next)` inside `if {guard}`"])}
+                        else if erased {err_notes.push([(-1) "help: check it first (`if {guard} …`), require it in the proof's preconditions, or call another proof that gives it: an erased proof cannot check at run time"])}
                         else if shader {err_notes.push([(-1) "help: check it first (`if {guard} …`): GPU code cannot stop at run time"])}
                         else {err_notes.push([(-1) "help: check it first (`if {guard} …`)"])}
                     } else if not shader {
