@@ -86,6 +86,26 @@ function activate(context, vscode, splitArguments) {
             throw error;
         }
     };
+    // The program F5 means in a file: itself, unless it is a module (no `main` of its own) that a
+    // program imports: the one last debugged, or else the only one beside it. Stopping in an
+    // imported file shows it, and starting again from there is for the program.
+    let last = null;
+    const programOf = (file) => {
+        const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } };
+        const hasMain = (text) => /^main\s*=/m.test(text);
+        const imports = (program, seen = new Set()) => {
+            if (seen.has(program) || seen.size > 500) return seen;
+            seen.add(program);
+            for (const found of read(program).matchAll(/\bp"([^"@]+\.dewy)"/g)) imports(path.resolve(path.dirname(program), found[1]), seen);
+            return seen;
+        };
+        if (hasMain(read(file))) return file;
+        if (last && last !== file && imports(last).has(file)) return last;
+        let beside = [];
+        try { beside = fs.readdirSync(path.dirname(file)).filter((f) => f.endsWith('.dewy')).slice(0, 200); } catch { /* none */ }
+        const programs = beside.map((f) => path.join(path.dirname(file), f)).filter((f) => f !== file && hasMain(read(f)) && imports(f).has(file));
+        return programs.length === 1 ? programs[0] : file;
+    };
     const failed = (error) => {
         output.appendLine(error.stderr || error.message);
         output.show(true);
@@ -97,7 +117,7 @@ function activate(context, vscode, splitArguments) {
         resolveDebugConfiguration(_folder, config) {
             const editor = vscode.window.activeTextEditor;
             if (!config.type && !config.request && editor?.document.languageId === 'dewy') {
-                return configuration(editor.document.uri.fsPath);
+                return configuration(programOf(editor.document.uri.fsPath));
             }
             return config;
         },
@@ -122,6 +142,7 @@ function activate(context, vscode, splitArguments) {
                 if (!built) return undefined;
                 if (!await engine()) { removeBuild(built.directory); return undefined; }
                 ready.set(resolved.build, built);
+                last = program;
                 return resolved;
             } catch (error) {
                 vscode.window.showErrorMessage(`Dewy: ${failed(error)}`);

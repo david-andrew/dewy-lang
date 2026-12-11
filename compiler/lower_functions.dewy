@@ -119,6 +119,17 @@ lower_inst=(lf:LFnWord f:LFnWord):>void=>$unsafe {
     if fns.ptr[f].decl not=? 0 {
         ir_set_pos(nodes.ptr[LFnWord(fns.ptr[f].decl)].pos);
         ir.decl_pos = ir_pos;
+        if dbg_on and fns.ptr[f].kind =? FK_LAMBDA {
+            # (a closure starts at its body: its first line is where it is made, and a debugger
+            # stopping there should not stop again at each call)
+            let body=LFnWord(fns.ptr[f].body)
+            let i:LFnWord=0
+            loop i <? nkids(body) and nodes.ptr[kid(body i)].kind =? 'vardecl' and node_aux2(nodes.ptr[kid(body i)].op_ext) =? 1 {i += 1}
+            if i <? nkids(body) {
+                ir_set_pos(nodes.ptr[kid(body i)].pos);
+                ir.decl_pos = ir_pos;
+            }
+        }
     }
     cur_fn=f
     let has_arr_loc=false

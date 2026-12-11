@@ -211,7 +211,7 @@ class DewyAdapter {
     async frames(threadId) {
         const response = await this.ask('stackTrace', { threadId, startFrame: 0, levels: 1000 });
         if (!response.success) throw new Error(response.message || 'no stack');
-        let frames = (response.body.stackFrames || []).filter((f) => f.name !== '_start');
+        let frames = (response.body.stackFrames || []).filter((f) => f.name !== '_start' && f.name !== '__main_entry');
         const library = (f) => f.source?.path && (f.source.path.endsWith('.jo') || (this.config.lib && path.resolve(f.source.path).startsWith(path.resolve(this.config.lib) + path.sep)));
         const own = frames.findIndex((f) => f.source?.path && !library(f));
         if (own > 0 && frames.slice(0, own).some((f) => /^__panic/.test(f.name))) frames = frames.slice(own);
@@ -305,7 +305,9 @@ class DewyAdapter {
             else if (!(/^(u?int\d+|float\d+)$/.test(old.type) && /^-?[\d.e+-]+$/.test(text)) && !(old.type === 'bool' && /^(true|false)$/.test(text))) {
                 throw new Error('only a number or a truth can be changed here');
             }
-            const response = await this.ask('setVariable', { ...args, variablesReference: reference, value });
+            let response = await this.ask('setVariable', { ...args, variablesReference: reference, value });
+            // (lldb reads a number for some places as if none could be negative)
+            if (!response.success && /^-\d+$/.test(value)) response = await this.ask('setVariable', { ...args, variablesReference: reference, value: String(BigInt.asUintN(64, BigInt(value))) });
             if (!response.success) throw new Error(response.message);
             const now = (await this.variables(reference)).find((v) => v.name === args.name);
             this.answer(request, { value: now ? now.value : text, type: now?.type, variablesReference: 0 });
