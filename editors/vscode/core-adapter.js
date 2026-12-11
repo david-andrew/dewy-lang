@@ -138,15 +138,18 @@ class DewyAdapter {
         });
     }
 
-    on_launch(request, args) {
+    async on_launch(request, args) {
         args = { ...args, ...this.launch };
         this.config = args;
         const init = [];
         if (args.printers) init.push(`command script import ${JSON.stringify(args.printers)}`);
         this.source = args.program;
+        // Use the same canonical path for the launch and the runtime's identity check.
+        const binary = fs.realpathSync(args.binary);
+        const env = { ...args.env, __DEWY_DEBUG_EXE: binary, __DEWY_DEBUG_SOURCE: args.program };
         this.pass(request, {
-            type: 'lldb', request: 'launch', name: args.name, program: args.binary, args: args.args, cwd: args.cwd,
-            env: args.env, initCommands: init, noDebug: args.noDebug,
+            type: 'lldb', request: 'launch', name: args.name, program: binary, args: args.args, cwd: args.cwd,
+            env, initCommands: init, noDebug: args.noDebug,
             terminal: args.terminal || 'integrated',
         });
     }

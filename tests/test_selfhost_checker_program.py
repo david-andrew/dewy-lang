@@ -7,7 +7,8 @@ from tests.selfhost_expr_double import jo_doubles
 from tests.test_selfhost_checker_values import DRIVER as BASE, JO as BASE_JO, DOUBLES as BASE_DOUBLES
 JO = dict(BASE_JO)
 DOUBLES = dict(BASE_DOUBLES)
-EXTRA = {'check.jo': {'FK_INIT': 'const FK_INIT = 4',
+EXTRA = {'ir.jo': {'dbg_on': 'dbg_on = false'},
+         'check.jo': {'FK_INIT': 'const FK_INIT = 4',
               'add_universe': 'add_universe = (): events.push("add_universe"); return',
               'bind_from_imports': 'bind_from_imports = (start: int = 0): events.push("bind_from_imports"); '
                                    'return',
