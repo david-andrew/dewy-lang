@@ -1318,10 +1318,15 @@ fact_carried_type=(t0:PushWord f:PushWord):>bool=>$unsafe {
 # Whether a range or array loop needs its header iterated: an active carried
 # assignment that no counted sum already bounds.
 fact_iterates=(n:PushWord sums:array<[int64 FactBound]>):>bool=>$unsafe {
-    if not fact_slice.carried {return false}
+    let remainder_locals=fact_slice.loop_remainder_locals
+    if not fact_slice.carried and remainder_locals.length =? 0 {return false}
     loop e in fact_carried_assigns(n) {
         if fact_slice_flags(e) & (FACT_MEMBER | FACT_ACTIVE) =? FACT_MEMBER {continue}
         let l=PushWord(nodes.ptr[PushWord(nodes.ptr[e].a)].sym)
+        # A remainder of this local is used as an index. This only requests the
+        # existing fixed point, which must establish the bounds at entry and on
+        # every backedge, including any writes to the numerator or the array.
+        if remainder_locals.length >? 0 and remainder_locals.has(l) {return true}
         # (or an array the loop sets to a literal, `start = [r c]`: its length settles at once)
         if not fact_carried_type(PushWord(locals.ptr[l].type) fact_owner) and not fact_literal_replaced(e) {continue}
         if not fact_carried_demanded(n l) {continue}

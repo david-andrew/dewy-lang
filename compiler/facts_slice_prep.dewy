@@ -1879,8 +1879,25 @@ fsp_loop2=(@writers:FactSliceEdges @roots:array<int64> @exposed_writes:array<int
     }
 }
 
-fsp_finish_slice=(probe_only:bool carried:bool rows:bool share:bool members:bool key:SlicePrepWord callees:array<int64> versions:array<int64> exact_demands:array<int64> index_demands:array<int64> loop_indexes:array<int64> text_search:bool=false byte_slice:bool=false):>void=>$unsafe {
-    if key <? -999999999 {fsp_finish_slice(probe_only carried rows share members 0 callees versions exact_demands index_demands loop_indexes false false); return}
+# The written local in `xs[x % d]`, if any. This is a demand for iteration,
+# independent of the assignment receiving the indexed value. O(conversions).
+fsp_remainder_local=(index:SlicePrepWord):>SlicePrepWord=>$unsafe {
+    let n=SlicePrepWord(nodes.ptr[index].b)
+    loop n >? 0 and nodes.ptr[n].kind =? 'conv' {n=SlicePrepWord(nodes.ptr[n].a)}
+    let e:SlicePrepWord=0
+    if n >? 0 and nodes.ptr[n].kind =? 'call' {
+        let kind=fact_floor_call(n)
+        if kind =? 2 or kind =? 4 {e=kid(n 0)}
+    } else if n >? 0 and nodes.ptr[n].kind =? 'binary' and nodes.ptr[n].aux =? 0 and node_op(nodes.ptr[n].op_ext) =? int32(62) {
+        e=SlicePrepWord(nodes.ptr[n].a)
+    }
+    loop e >? 0 and nodes.ptr[e].kind =? 'conv' {e=SlicePrepWord(nodes.ptr[e].a)}
+    if e >? 0 and nodes.ptr[e].kind =? 'ident' and nodes.ptr[e].aux =? 1 {return SlicePrepWord(nodes.ptr[e].sym)}
+    0
+}
+
+fsp_finish_slice=(probe_only:bool carried:bool rows:bool share:bool members:bool key:SlicePrepWord callees:array<int64> versions:array<int64> exact_demands:array<int64> index_demands:array<int64> loop_indexes:array<int64> remainders:dict<int64 bool> text_search:bool=false byte_slice:bool=false):>void=>$unsafe {
+    if key <? -999999999 {fsp_finish_slice(probe_only carried rows share members 0 callees versions exact_demands index_demands loop_indexes remainders false false); return}
     let mflags=mark_flags_p
     let lo:SlicePrepWord=nodes.length
     let hi:SlicePrepWord=-1
@@ -1927,6 +1944,7 @@ fsp_finish_slice=(probe_only:bool carried:bool rows:bool share:bool members:bool
     fact_slice.versions=versions
     fact_slice.exact_demands=exact_demands
     fact_slice.index_demands=index_demands
+    fact_slice.loop_remainder_locals=remainders
     loop m in loop_indexes {
         let x=fact_loop_index_local(m)
         if fsp_has_mark(@fsp_sw_gen x) {fact_slice.loop_steps.push(m)}
@@ -1990,6 +2008,7 @@ fsp_prepare_miss=(f:SlicePrepWord summary:bool key:SlicePrepWord share:bool):>vo
     let versions:array<int64>=[]
     let exact_demands:array<int64>=[]
     let index_demands:array<int64>=[]
+    let remainders:dict<int64 bool>=dict<int64 bool>()
     let loop_indexes:array<int64>=[]
     let carried=false
     let rows=false
@@ -2152,6 +2171,8 @@ fsp_prepare_miss=(f:SlicePrepWord summary:bool key:SlicePrepWord share:bool):>vo
             if demand_static and not has_flag(n NF_INBOUNDS) and fact_bounded_index(n) {
                 if share or index_demands.length =? 0 {index_demands.push(n)}
                 if fact_loop_index_local(n) >? 0 {loop_indexes.push(n)}
+                let remainder=fsp_remainder_local(n)
+                if remainder >? 0 {remainders[remainder]=true}
                 fsp_push_act(n)
                 fsp_push_val(SlicePrepWord(nodes.ptr[n].b))
                 let a=SlicePrepWord(nodes.ptr[n].a)
@@ -2184,7 +2205,7 @@ fsp_prepare_miss=(f:SlicePrepWord summary:bool key:SlicePrepWord share:bool):>vo
         fsp_loop2(@writers @roots @exposed_writes @opaque_writes @exits)
     }
     if fsp_has_local_push and (fsp_has_map_store or fsp_has_int_push) or fsp_has_int_store and fsp_has_int_read {fact_arena_mark_possible(f fsp_has_int_read)}
-    fsp_finish_slice(probe_only carried rows share members key callees versions exact_demands index_demands loop_indexes (str_flags & 3) =? 3 (str_flags & 4) not=? 0)
+    fsp_finish_slice(probe_only carried rows share members key callees versions exact_demands index_demands loop_indexes remainders (str_flags & 3) =? 3 (str_flags & 4) not=? 0)
     fsp_exposed=exposed_writes
     fsp_opaque=opaque_writes
     fsp_forks=forks
