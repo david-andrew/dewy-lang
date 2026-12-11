@@ -7827,6 +7827,7 @@ rd_dc_function_literal=(@reader_ctx:ParserContext @reader_nodes:array<Node> name
         }
     }
     if callable_tag >? 0 {
+        if ps.length >? 32 and not rd_dc_place_arity(@reader_ctx @reader_nodes ps) {return 0}
         return rd_dc_fn_callable_tag(@reader_ctx @reader_nodes n ps name_id callable_tag has_type_params)
     }
     # (a value no shape gives is the call's to give, `find_marker<4>(chars)`: a type parameter
@@ -7837,6 +7838,7 @@ rd_dc_function_literal=(@reader_ctx:ParserContext @reader_nodes:array<Node> name
     if (not rd_dn_accept(@reader_ctx 'function')) {
         return 0
     }
+    if ps.length >? 32 and not rd_dc_place_arity(@reader_ctx @reader_nodes ps) {return 0}
     reader_ctx.depth = (int64<overflow='wrap'>(reader_ctx.depth) - 1)
     # (`() => $extern` as a value: dw_extern_finish's mistake)
     if (((lambda and (reader_ctx.tokens.ptr[reader_ctx.at].kind =? 'metatag')) and reader_ctx.flags.report_now) and rd_dc_lambda_extern(@reader_ctx)) {
@@ -8006,6 +8008,7 @@ rd_dc_function_result=(@reader_ctx:ParserContext @reader_nodes:array<Node> pos:i
     if (not rd_dn_accept(@reader_ctx 'returns')) {
         return 0
     }
+    if types_.length >? 32 and not rd_dc_place_arity(@reader_ctx @reader_nodes types_) {return 0}
     if (((reader_ctx.tokens[reader_ctx.at].kind =? 'identifier') and (int64<overflow='wrap'>(reader_ctx.tokens[reader_ctx.at].name) =? reader_ctx.reader.dn_void_id)) and (reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 1)].symbol not=? 'pipe')) {
         reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
     }
@@ -8036,6 +8039,19 @@ rd_dc_function_result=(@reader_ctx:ParserContext @reader_nodes:array<Node> pos:i
     node_set_list(@reader_nodes @reader_ctx.stores.lists[0] n types_);
     node_set_list2(@reader_nodes @reader_ctx.stores.lists[0] n labels);
     n
+}
+
+# Callable signatures store mutable positions in a signed 32-bit mask. Wider
+# all-value signatures keep a zero mask; a wider signature with places cannot
+# be represented faithfully. Only signatures over the limit need this scan.
+rd_dc_place_arity=(@reader_ctx:ParserContext @reader_nodes:array<Node> params:array<int64>):>bool=>{
+    loop p in params {
+        if rd_has_flag(@reader_nodes p NF_MUT) {
+            rd_dc_hint(@reader_ctx reader_nodes[p].pos "a signature with a place parameter (`@`) can have at most 32 parameters. Group related values into a record and pass it as one parameter");
+            return false
+        }
+    }
+    true
 }
 
 # Inside `()` or `<>` of a type: a function type (`T:>R`, `x:T:>R`, `@T:>R`, `(x:T):>R`) or just a
