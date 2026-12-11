@@ -61,7 +61,7 @@ const DL_CONST=4
 const DL_FCONST=5
 const DL_ADDR=6
 const DL_ENV=7 # in a closure's environment, at the kind's bits from 8 up past its address: that is in register r, or in the frame at r's off (bit 8 of r set)
-const DL_CELL=64 # (with DL_MEMAT or DL_ENV) a cell closures share: its address is there, its value 24 bytes into it
+const DL_CELL=64 # (with DL_MEM, DL_MEMAT or DL_ENV) a cell closures share, whose value is 24 bytes into it
 const DL_DEREF=128 # (with DL_ENV) the value's address is there
 
 # DIEs of types go in dw_tb (the unit's first children), of functions in dw_sb; a reference to a
@@ -1159,6 +1159,12 @@ dw_type_die=(t0:DWord):>void=>$unsafe {
         if dw_inputs[0].types[0].ptr[t].sign {enc=0x05}
         dw_base_type(dw_name(t)  enc  size)
     }
+    else if (k =? 'refined' or k =? 'quantity') and dw_inputs[0].types[0].ptr[t].elem >? 0 and dw_tsize(dw_inputs[0].types[0].ptr[t].elem) =? size {
+        # (a name over what it refines: `int<(>? 0)>` shows as an int does)
+        dw_tb.push(4)
+        cstr(@dw_tb  dw_name(t))
+        dw_ref(0  DWord(dw_inputs[0].types[0].ptr[t].elem))
+    }
     else if k =? 'bool_' {dw_base_type("bool"  0x02  1)}
     else if k =? 'float_' {dw_base_type(dw_name(t)  0x04  size)}
     else if k =? 'str_' {
@@ -1368,7 +1374,7 @@ dw_loc_expr=(@e:array<uint8> kind:DWord r:DWord off:DWord):>void=>$unsafe {
             uleb(@e  r)
         }
     }
-    else if kind =? DL_MEM {dw_breg(@e  r  off)}
+    else if kind & 63 =? DL_MEM {dw_breg(@e  r  off)}
     else if kind & 63 =? DL_MEMAT or kind & 63 =? DL_ENV {
         dw_breg(@e  r & 255  off)
         if kind & 63 =? DL_MEMAT or r >? 255 {e.push(0x06)} # DW_OP_deref

@@ -20,7 +20,7 @@ from p"ir_types.dewy" import (Ins Op)
 from p"ast.jo" import (NF_GLOBAL has_flag kid mk nkids nodes)
 from p"types.jo" import (T_MATH_INT fields prune structs talign tkind tsize types)
 from p"type_ops.dewy" import (is_managed)
-from p"debug_scopes.dewy" import (debug_scopes_begin debug_scopes_finish debug_scopes_move debug_scopes_shift)
+from p"debug_scopes.dewy" import (debug_close_brace debug_scopes_begin debug_scopes_finish debug_scopes_move debug_scopes_shift)
 from p"ir.jo" import (VI dbg_on ir ir_pos)
 from p"copies.jo" import (copies_on copy_inputs)
 from p"copy_ops.dewy" import (copies_prepare)
@@ -33,7 +33,7 @@ from p"exact_marks.dewy" import (exact_owner_has)
 from p"exact_reset_walks.dewy" import (exr_plan)
 from p"facts.jo" import (fact_storage_cache lower_length_guards positive_epoch)
 from p"facts_index_proofs.dewy" import (lower_length_guard)
-from p"util.jo" import (files intern pos_file pos_in_lib)
+from p"util.jo" import (files mkpos intern pos_file pos_off pos_in_lib)
 from p"lower_views.dewy" import (find_views param_view_decl)
 from p"lower_group.dewy" import (cur_fn_has_array_local cur_fn_has_struct_array_local gen_block_stmts gen_return gen_stmt gen_stmt_popping scope_pop try_gen_stmt_pair uq_fn_finish uq_fn_prepare)
 from p"lower_helpers.dewy" import (lower_helper)
@@ -534,6 +534,15 @@ lower_inst_body=(f:LFnWord body:LFnWord):>void=>$unsafe {
     }
     lower_length_guards.truncate(guarded);
     uq_fn_finish(uq_mark);
+    if dbg_on and vc(cur_ret) =? VC_VOID and fns.ptr[f].kind not=? FK_INIT {
+        # (a function that gives nothing ends at its closing brace, where a debugger can stop)
+        let at=nodes.ptr[body].pos
+        let file=files.ptr[pos_file(at)]
+        if file.is_dewy {
+            let close=debug_close_brace(file.src pos_off(at))
+            if close >=? 0 {ir_set_pos(mkpos(pos_file(at) close));}
+        }
+    }
     scope_pop();
 }
 lower_function=(lf:LFnWord):>void=>$unsafe {

@@ -68,3 +68,43 @@ debug_scope_of=(scopes:array<int64> at:int64 n:int64 decl:bool):>[int64 int64]=>
     }
     [int64(first) int64(last)]
 }
+
+# In source, the offset of the `}` that closes the `{` at open, or -1: where a debugger stops
+# on a function's last line. Strings, whose `{...}` hold code, and comments are read past.
+# O(the bytes between).
+debug_close_brace=(source:string open:int64):>int64=>{
+    let b=source as array<uint8>
+    if open <? 0 or open >=? b.length or b[open] not=? b'{' {return -1}
+    let inside:array<uint8>=[] # the open `{`s and quotes, outermost first
+    let n=b.length
+    let i=open
+    loop i >=? 0 and i <? n {
+        let c=b[i]
+        let quote=inside.length >? 0 and inside[inside.length - 1] not=? b'{'
+        if quote and c =? 92 {i += 2; continue} # (an escape)
+        if quote and c =? inside[inside.length - 1] {inside.pop();}
+        else if c =? b'{' {inside.push(c)}
+        else if quote {}
+        else if c =? 34 or c =? 39 {inside.push(c)}
+        else if c =? b'}' {
+            if inside.length >? 0 {inside.pop();}
+            if inside.length =? 0 {return i}
+        }
+        else if c =? b'#' {
+            let nested=i + 1 <? n and b[i + 1] =? b'{'
+            let depth=0
+            loop i >=? 0 and i <? n {
+                if nested and i + 1 <? n and b[i] =? b'#' and b[i + 1] =? b'{' {depth += 1; i += 1}
+                else if nested and i + 1 <? n and b[i] =? b'}' and b[i + 1] =? b'#' {
+                    depth -= 1
+                    i += 1
+                    if depth =? 0 {break}
+                }
+                else if not nested and b[i] =? 10 {break}
+                i += 1
+            }
+        }
+        i += 1
+    }
+    -1
+}
