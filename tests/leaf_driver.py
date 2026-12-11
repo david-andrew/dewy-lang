@@ -94,6 +94,11 @@ def build_leaf_driver(compiler, release, driver, extra_stems=(), doubles=None, j
     # These isolated leaves have no inferred list declarations. The complete
     # compiler exercises local and global rechecking in the inference tests.
     if 'main.jo' not in jo_doubles:
+        if ('checker_loops' in stems or 'checker_for_loops' in stems) and 'checker_loop_routes' not in stems:
+            jo_doubles.setdefault('checker_loop_routes.dewy',
+                'value_loop_open=(loop_:int64):>int64=>0\n'
+                'value_loop_validate=(mark:int64 loop_:int64):>void=>{}\n'
+                'value_loop_close=(mark:int64):>void=>{}\n')
         if 'integer_list_inference' not in stems:
             jo_doubles.setdefault('integer_list_inference.dewy',
                 'let list_sites:dict<int64 int64>=[]\n'

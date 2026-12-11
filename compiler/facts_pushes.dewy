@@ -6,7 +6,7 @@ from p"ownership.jo" import ownership_decls
 from p"ownership_types.dewy" import ownership_fact_type
 from p"util.jo" import name_of
 from p"@lib/std/graphemes.jo" import grapheme_boundaries
-from p"ast.jo" import (NF_COMPREHENSION NF_INCLUSIVE NF_SPREAD NF_STEP NF_U64 has_flag kid kids nkids nodes)
+from p"ast.jo" import (NF_COMPREHENSION NF_FLOW_RETURNS NF_INCLUSIVE NF_SPREAD NF_STEP NF_TERMINAL_RESIZE NF_U64 has_flag kid kids nkids nodes)
 from p"check.jo" import (LF_ADDR LF_ALIAS LF_BYREF LF_CAPTURE LF_CAPTURED LF_EXPOSED LF_MUTPARAM LF_SHARED locals)
 from p"checker_tokens.dewy" import (Tok)
 from p"effect_types.dewy" import (PlaceIdentity)
@@ -1483,7 +1483,11 @@ fact_balanced_push_pop_loop=(n:PushWord):>bool=>$unsafe {
 }
 fact_iterate=(n:PushWord @s:FactState range:bool base:PushWord lo:PushWord hi:PushWord pushes:array<[int64 int64]> sums:array<[int64 FactBound]>):>bool=>$unsafe {
     let sum_balanced=not fact_loop_exhausted and fact_balanced_push_pop_loop(n)
-    if fact_loop_exhausted or (not sum_balanced and not fact_iterates(n sums) and not fact_lockstep_iterates(n s)) {return false}
+    # A terminal pop needs the ordinary bounds proof on its actual path.
+    # Iterate to keep entry facts that hold on every real backedge; the mark
+    # only requests the existing solver and supplies no fact about a length.
+    let terminal_pop=has_flag(n NF_TERMINAL_RESIZE)
+    if fact_loop_exhausted or (not sum_balanced and not terminal_pop and not fact_iterates(n sums) and not fact_lockstep_iterates(n s)) {return false}
     # (a summary run that skips the body has no backedge to iterate)
     if fact_summary_owner not=? 0 and not sum_balanced and not fact_may_return(PushWord(nodes.ptr[n].b)) {return false}
     let outer=fact_speculating

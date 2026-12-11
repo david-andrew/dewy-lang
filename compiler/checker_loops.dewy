@@ -8,6 +8,7 @@ from p"checker_state.dewy" import (FnCtx CheckerScope)
 from p"type_inference.dewy" import tu_prune
 from p"checker_coerce.dewy" import cq_settled
 from p"checker_expr.dewy" import check_expr
+from p"checker_loop_routes.dewy" import (value_loop_open value_loop_validate value_loop_close)
 # Loop statements: `loop cond` and `loop let x = v` (scope, loop serial, guard
 # narrowing, label and body), `break` and `continue` (label resolution and the
 # narrowing log of the jump), and the active-label stack every loop checker enters
@@ -121,8 +122,13 @@ xb_while_body=(s:XBWord):>void=>$unsafe {
         let k=xb_nodes[0].ptr[cond].kind
         if k =? 'istype' or k =? 'not_' or k =? 'and_' or k =? 'or_' or xb_none_test(cond) {xb_host[0].narrow(cond true)}
     }
+    let value_mark=if (XBWord(xb_nodes[0].ptr[s].flags) & 131072) not=? 0 {value_loop_open(s)} else {-1}
     xb_enter(s)
     xb_host[0].body(XBWord(xb_nodes[0].ptr[s].b))
+    if value_mark >=? 0 {
+        value_loop_validate(value_mark s)
+        value_loop_close(value_mark)
+    }
     xb_leave(s)
     xb_serials[0].pop();
     if xb_scopes[0].entries.length not=? mark {xb_host[0].reset(mark)}

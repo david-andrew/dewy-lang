@@ -42,7 +42,8 @@ through=(xs:array<int64> ys:array<int64>):>int=>{
 }
 snapshot=(@xs:array<int64> ys:array<int64>):>int=>{
     let t:int=0
-    loop x in xs and y in ys { xs.push(y); t=t+x }
+    let saved=xs
+    loop x in saved and y in ys { xs.push(y); t=t+x }
     return t+xs.length
 }
 either=(xs:array<int64> ys:array<int64>):>int=>{
@@ -109,7 +110,7 @@ main=()=>{ let a:array<int64>=[1 2 3]; printl(sum(@a)) }
 '''
 LATER = '''sum=(@xs:array<int64>):>int=>{
     let t:int=0
-    loop i in 0.. and x in xs { t=t+xs[i]; xs.pop() }
+    loop i in 0.. and x in xs { t=t+xs[i]; xs.pop(); }
     return t
 }
 main=()=>{ let a:array<int64>=[1 2 3]; printl(sum(@a)) }
@@ -218,8 +219,10 @@ def lockstep_case(body):
 # An offset counter, a resize, a rebinding or unequal steps break the relation.
 LOCKSTEP_NEGATIVE = {
     'offset': (lockstep_case('loop i in 1.. and x in xs and y in ys { t=t+ys[i] }'), '3:49'),
-    'resize': (lockstep_case('loop i in 0.. and x in xs and y in ys { if ys.length >? 0 {ys.pop()}; t=t+ys[i] }'), '3:79'),
-    'later_resize': (lockstep_case('loop i in 0.. and x in xs and y in ys { t=t+ys[i]; ys.pop(); }'), '3:49'),
+    'resize': (lockstep_case('let saved=ys\n    loop i in 0.. and x in xs and y in saved { if ys.length >? 0 {ys.pop()}; t=t+ys[i] }'),
+               '4:82'),
+    'later_resize': (lockstep_case('let saved=ys\n    loop i in 0.. and x in xs and y in saved { t=t+ys[i]; ys.pop(); }'),
+                     '4:52'),
     'rebound': (lockstep_case('loop i in 0.. and x in xs and y in ys { i=i+1; t=t+ys[i] }'), '3:56'),
     'unequal': ('f=(@xs:array<int64> @ys:array<int64>):>int=>{\n    let t:int=0\n    let i:int64=0\n'
                 '    let j:int64=0\n    loop j <? ys.length { t=t+ys[i]; i=i+2; j=j+1 }\n    return t\n}\n'

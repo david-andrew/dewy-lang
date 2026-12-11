@@ -5913,12 +5913,19 @@ emptied with `pop`, and of the parts
 of pairs or records: with a queue of `[r c]`, each pushed where `grid[r][c]` is in bounds,
 `grid[r][c]` needs no check when `let [r c] = queue.pop()` reads one back.
 
-Changing the length of an array that a loop iterates by value (`push`, `pop`,
-`insert`, `remove`, `clear`, `extend`, `resize`, `truncate` on the same binding
-or field path in the body) is a compile error with both fixes: iterate `@xs` to
-see the changes, or bind a snapshot first (`let snapshot = xs` then
-`loop x in snapshot`). A live loop binds one name over a growable array named by
-a binding or field path, and cannot be part of a combined header.
+Changing the length of an array that a loop iterates by value is a compile error
+if the loop can repeat after the change. This applies to a binding or field path
+in a single or combined header. Use `loop x in @xs` for a live loop with one
+binding, or bind a snapshot first (`let snapshot = xs`) and write `x in snapshot`
+in the header. Combined headers use the snapshot form.
+
+The body may change the length once on a path that leaves every active by-value
+loop over that array with `break`, `return` or an `or_throw` that returns an error.
+For example, `loop i in 0.. and x in xs { if x =? wanted { xs.pop(i); break } }`
+removes the first match. The loop index is in bounds while `xs` retains its
+length. If an earlier operation could have shortened `xs`, prove the index is
+in bounds at `pop(i)`. A `defer` that changes the length inside the loop is an
+error.
 
 The name in `loop x in xs` holds the step's own copy of the element, so it can be
 changed like any local (`loop x in xs { x += 1; total += x }`); the array stays as

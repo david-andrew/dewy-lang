@@ -13,6 +13,7 @@ DRIVER = EXPR + r'''
 drv_loops: ValueLoop[]
 drv_refine = false
 drv_grow = false
+drv_site = 0
 xn_rest = (n: int, id: int, args: int[], expected: int) -> int:
     events.push("rest:{n}:{id}:{args}:{expected}")
     T_STR
@@ -31,7 +32,9 @@ xn_coerce_stub = (n: int, t: int) -> int:
 xn_length = (n: int, a: int, t: int, expected: int) -> int:
     events.push("length:{n}:{a}:{t}:{expected}")
     T_INT
-xn_resize = (a: int, operation: str, pos: int): events.push("resize:{a}:{operation}:{pos}")
+xn_resize = (a: int, operation: str, site: int):
+    assert(site == drv_site)
+    events.push("resize:{a}:{operation}:{nodes[site].pos}")
 xn_place = (a: int, for_mut: bool):
     events.push("place:{a}:{for_mut}")
     # (a place check may grow every arena: the leaf rereads by ID)
@@ -62,6 +65,7 @@ typed = (k: NK, t: int, flags: int = 0) -> int:
     n
 run = (id: int, args: int[], expected: int = 0):
     c = node(.call)
+    drv_site = c
     nodes[c].a = 7
     count = events.len()
     r = check_intrinsic(c, id, args, expected)

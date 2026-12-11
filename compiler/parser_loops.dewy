@@ -156,6 +156,7 @@ desugar_loopx=(lx:LoopWord):>int64=>$unsafe {
         return st
     }
     let terms:array<int64>=[]
+    let dewy=files[pos_file(pos)].is_dewy
     if head_terms(h @terms) {
         # one sequence + counters + conditions: an indexed loop over the sequence
         let seq:LoopWord=0
@@ -163,7 +164,7 @@ desugar_loopx=(lx:LoopWord):>int64=>$unsafe {
         let ok=true
         loop t in terms {
             if node_op(nodes.ptr[t].op_ext) =? 1 {
-                if not files[pos_file(pos)].is_dewy and terms.length >? 1 and has_flag(LoopWord(nodes.ptr[t].a) NF_STEP) {fatal(nodes.ptr[t].pos "stepped ranges are only supported in single loops for now")}
+                if not dewy and terms.length >? 1 and has_flag(LoopWord(nodes.ptr[t].a) NF_STEP) {fatal(nodes.ptr[t].pos "stepped ranges are only supported in single loops for now")}
                 if nkids(t) not=? 1 or has_flag(t NF_MUT) and is_open_range(t) {ok=false}
                 else if not is_open_range(t) {
                     seq=t
@@ -189,6 +190,7 @@ desugar_loopx=(lx:LoopWord):>int64=>$unsafe {
         }
         if direct_binder {
             let f=mk('for_' pos)
+            if dewy and terms.length >? 1 {add_flag(f NF_LOOP_SETUP)}
             nodes.ptr[f].op_ext=node_with_sval(nodes.ptr[f].op_ext (node_sval(nodes.ptr[lx].op_ext)))
             nodes.ptr[f].a=nodes.ptr[first].a
             if has_flag(first NF_MUT) {add_flag(f NF_MUT)}
@@ -209,6 +211,7 @@ desugar_loopx=(lx:LoopWord):>int64=>$unsafe {
         }
         if ok and nseq =? 1 and nodes.ptr[LoopWord(nodes.ptr[seq].a)].kind not=? 'range' {
             let f=mk('for_' pos)
+            if dewy {add_flag(f NF_LOOP_SETUP)}
             nodes.ptr[f].op_ext=node_with_sval(nodes.ptr[f].op_ext (node_sval(nodes.ptr[lx].op_ext)))
             let ixname=intern("__ix{tag}")
             let pre:array<int64>=[]
@@ -235,7 +238,7 @@ desugar_loopx=(lx:LoopWord):>int64=>$unsafe {
             nodes.ptr[f].b=int32<overflow='wrap'>(lx_block(pre pos))
             return f
         }
-        if files[pos_file(pos)].is_dewy {
+        if dewy {
             if range_led(terms) {return lx_range_led(lx terms tag pos)}
         }
     }
@@ -246,6 +249,7 @@ desugar_loopx=(lx:LoopWord):>int64=>$unsafe {
     lx_lower_head(h tag @setup @head @tail pos)
     loop t in tail {head.push(t)}
     let wl=mk('while_' pos)
+    if dewy {add_flag(wl NF_LOOP_SETUP)}
     let tr=mk('bool_lit' pos)
     nodes.ptr[tr].ival=1
     nodes.ptr[wl].a=int32<overflow='wrap'>(tr)
@@ -319,6 +323,7 @@ lx_range_led=(lx:LoopWord terms:array<int64> tag:string pos:LoopWord):>int64=>$u
     nodes.ptr[r].b=int32<overflow='wrap'>(hi)
     if has_flag(it NF_INCLUSIVE) {add_flag(r NF_INCLUSIVE)}
     let f=mk('for_' pos)
+    add_flag(f NF_LOOP_SETUP)
     nodes.ptr[f].op_ext=node_with_sval(nodes.ptr[f].op_ext (node_sval(nodes.ptr[lx].op_ext)))
     nodes.ptr[f].a=int32<overflow='wrap'>(r)
     set_list(f [lx_ident(counter pos)])
@@ -559,7 +564,11 @@ lx_binder=(t:LoopWord tag:string @setup:array<int64> @head:array<int64> @tail:ar
     }
     let seq="__s{id}"
     let k="__k{id}"
-    setup.push(lx_let(intern(seq) it pos))
+    let snapshot=lx_let(intern(seq) it pos)
+    # Mark the declaration so the checker can find the original route before
+    # checking the lowered loop, whose element reads use only the snapshot.
+    if files[pos_file(pos)].is_dewy {nodes.ptr[snapshot].ival=-1}
+    setup.push(snapshot)
     let led=not optional and lx_led_counter not=? ""
     if led {
         # (each partner's own name for it: a generator's pulled value is kept by name)

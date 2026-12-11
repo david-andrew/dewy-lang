@@ -10,6 +10,7 @@ from p"source_types.dewy" import SrcFile
 from p"checker_state.dewy" import (Local CheckerScope ValueLoop)
 from p"type_inference.dewy" import tu_prune
 from p"checker_loops.dewy" import (xb_enter xb_leave)
+from p"checker_loop_routes.dewy" import (value_loop_open value_loop_validate)
 from p"checker_expr.dewy" import check_expr
 from p"checks_thin.dewy" import (for_copied_binders)
 from p"checks_stmt_hooks.dewy" import (for_rewrite for_open_range for_map_view for_collide for_element for_route for_struct_fields for_map_value for_map_value_ref for_body for_error for_date_range for_element_domain)
@@ -142,7 +143,7 @@ fl_elements=(s:FWord it:FWord t:FWord k:TK nv:FWord n1:FWord n2:FWord is_mut:boo
         let dewy=fl_dewy_at(pos)
         if k =? 'array' and dewy {fl_or_flags(el 33554432)}
         fl_nodes[0][s].aux=1
-        if k =? 'array' and dewy and for_route(it) {fl_value_loops[0].push(ValueLoop[context=fl_context[0] route=it name=name])}
+        if k =? 'array' and dewy and for_route(it) {fl_value_loops[0].push(ValueLoop[context=fl_context[0] route=it name=name combined=fl_flag(s 131072)])}
         # (`loop s in ['none' 'solar']`: s is one of those literals)
         if k =? 'array' and dewy {for_element_domain(el it)}
     }
@@ -210,9 +211,11 @@ fl_for=(s:FWord):>void=>$unsafe {
         else if fl_named(t "Map") or (fl_named(t "__MapEntries") and is_map_entries_type(t)) {fl_entries(s it t nv n1 n2 is_mut pos)}
         else {for_error(it t 8)}
     }
+    if fl_flag(s 131072) {value_loop_open(s);}
     xb_enter(s)
     for_body(FWord(fl_nodes[0].ptr[s].b))
     for_copied_binders(s)
+    if fl_value_loops[0].length >? value_mark {value_loop_validate(value_mark s)}
     loop fl_value_loops[0].length >? value_mark {fl_value_loops[0].pop();}
     fl_serials[0].pop();
     xb_leave(s)

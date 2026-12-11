@@ -2,7 +2,14 @@ $runtime_checks
 from p"diagnostic_exit.dewy" import (fatal)
 from p"check.jo" import (value_loops cx)
 from p"@lib/core/str.jo" import (starts_with)
-from p"ast.jo" import (nodes)
+from p"ast.jo" import (NF_FLOW_RETURNS NF_LOOP_SETUP NF_SOA NF_TERMINAL_RESIZE add_flag has_flag kid nkids nodes)
+from p"node_store.dewy" import (node_aux2 node_op)
+from p"expr.jo" import IN
+from p"checker_state.dewy" import (ValueLoop)
+from p"expression_types.dewy" import (ntype)
+from p"isolation_ops.dewy" import (isolation_children)
+from p"sibling_types.jo" import (sibling_block sibling_index)
+from p"types.jo" import (tkind)
 from p"util.jo" import (name_of)
 
 LoopRouteWord:type=int64<overflow='wrap'>
@@ -16,8 +23,11 @@ route_text=(n:LoopRouteWord):>string=>{
         return name
     }
     if kind =? 'field' {
-        let base=route_text(LoopRouteWord(nodes[n].a))
-        if base not=? "" {return "{base}.{name_of(LoopRouteWord(nodes[n].name))}"}
+        let object=LoopRouteWord(nodes[n].a)
+        let field=name_of(LoopRouteWord(nodes[n].name))
+        if nodes[object].kind =? 'ident' and starts_with(name_of(LoopRouteWord(nodes[object].name)) "$self") {return field}
+        let base=route_text(object)
+        if base not=? "" {return "{base}.{field}"}
     }
     ""
 }
@@ -29,15 +39,158 @@ same_route=(a:LoopRouteWord b:LoopRouteWord):>bool=>{
     kind =? 'field' and nodes[a].name =? nodes[b].name and same_route(LoopRouteWord(nodes[a].a) LoopRouteWord(nodes[b].a))
 }
 
-value_loop_resize=(receiver:int64 operation:string pos:int64):>void=>$unsafe {
+# Combined range-led and general loops have already checked their snapshot
+# declarations in the enclosing setup block. Register the original places,
+# never the hidden copies from which the loop then reads its elements.
+value_loop_open=(loop_:LoopRouteWord):>int64=>$unsafe {
+    let mark=value_loops.length
+    let block=sibling_block
+    if block <=? 0 or not has_flag(block NF_LOOP_SETUP) or sibling_index >=? nkids(block) or kid(block sibling_index) not=? loop_ {return mark}
+    loop i in [0..sibling_index) {
+        let d=kid(block i)
+        if nodes.ptr[d].kind not=? 'vardecl' or nodes.ptr[d].ival not=? -1 {continue}
+        let route=LoopRouteWord(nodes.ptr[d].b)
+        if tkind(ntype(route)) =? 'array' and route_text(route) not=? "" {
+            value_loops.push(ValueLoop[context=cx route=route combined=true])
+        }
+    }
+    mark
+}
+value_loop_close=(mark:int64):>void=>{value_loops.truncate(mark)}
+
+value_loop_resize=(receiver:int64 operation:string site:int64):>void=>$unsafe {
     let i=LoopRouteWord(value_loops.length) - 1
     loop i >=? 0 {
-        let v=value_loops.ptr[i]
-        if v.context =? cx and same_route(v.route receiver) {
-            let src=route_text(v.route)
-            let el=if v.name not=? 0 {name_of(v.name)} else {"item"}
-            fatal(pos "`{operation}` changes the length of `{src}`, which `loop {el} in {src}` iterates by its value at loop entry, so the loop would not see the change: write `loop {el} in @{src}` to iterate the live array, or bind a snapshot first (`let snapshot = {src}` then `loop {el} in snapshot`)")
+        if value_loops.ptr[i].context =? cx and same_route(value_loops.ptr[i].route receiver) {
+            value_loops[i].writes[site]=operation
         }
         i -= 1
+    }
+}
+
+# Walk backward only for a route with a recorded length change. `after`
+# means every continuing path exits this loop before another such write.
+# A break inherits the continuation of its own target; a continue can repeat.
+# The checked AST has resolved jump depths, and rewrites `or_throw` into
+# ordinary conditional returns, so its success arm must exit independently.
+# O(body nodes + writes times nesting depth) per affected loop and route.
+value_loop_exit=(n:LoopRouteWord after:bool @breaks:array<[int64 bool]> writes:dict<int64 string> @seen:dict<int64 bool> delayed:bool=false):>bool=>$unsafe {
+    if n <=? 0 {return after}
+    let k=nodes.ptr[n].kind
+    let a=LoopRouteWord(nodes.ptr[n].a)
+    let b=LoopRouteWord(nodes.ptr[n].b)
+    let c=LoopRouteWord(nodes.ptr[n].c)
+    if k =? 'break_' {
+        let at=LoopRouteWord(breaks.length) - 1 - nodes.ptr[n].ival
+        return at <? 0 or breaks[at][1]
+    }
+    if k =? 'continue_' {return false}
+    if k =? 'return_' {return value_loop_exit(a true @breaks writes @seen delayed)}
+    if k =? 'defer_' {
+        value_loop_exit(a false @breaks writes @seen true);
+        return after
+    }
+    if k =? 'if_' or k =? 'iflet' {
+        let yes=value_loop_exit(b after @breaks writes @seen delayed)
+        let no=value_loop_exit(c after @breaks writes @seen delayed)
+        if k =? 'if_' and nodes.ptr[a].kind =? 'bool_lit' {return if nodes.ptr[a].ival not=? 0 {yes} else {no}}
+        return value_loop_exit(a yes and no @breaks writes @seen delayed)
+    }
+    if k =? 'and_' or k =? 'or_' or k =? 'coalesce' {
+        let right=value_loop_exit(b after @breaks writes @seen delayed)
+        return value_loop_exit(a after and right @breaks writes @seen delayed)
+    }
+    if k =? 'for_' or k =? 'while_' {
+        breaks.push([n after])
+        value_loop_exit(b false @breaks writes @seen delayed);
+        breaks.pop();
+        return value_loop_exit(a false @breaks writes @seen delayed)
+    }
+    if k =? 'match_' {
+        let next=after or node_aux2(nodes.ptr[n].op_ext) not=? 0
+        let i=LoopRouteWord(nkids(n)) - 1
+        loop i >=? 0 {
+            let arm=kid(n i)
+            let branch=value_loop_exit(LoopRouteWord(nodes.ptr[arm].b) after @breaks writes @seen delayed)
+            let wild=false
+            loop j in [0..nkids(arm)) {if nodes.ptr[kid(arm j)].kind =? 'pwild' {wild=true}}
+            let guard=LoopRouteWord(nodes.ptr[arm].a)
+            let test=LoopRouteWord(nodes.ptr[arm].c)
+            if guard not=? 0 or test not=? 0 {
+                let fallback=next
+                let guarded=value_loop_exit(test branch and fallback @breaks writes @seen delayed)
+                next=value_loop_exit(guard guarded and fallback @breaks writes @seen delayed)
+            }
+            else {next=branch and (wild or next)}
+            i -= 1
+        }
+        return value_loop_exit(a next @breaks writes @seen delayed)
+    }
+    let before=after
+    if writes.has(n) {
+        let exits=after and not delayed
+        seen[n]=(seen.get(n) ?? true) and exits
+        let op=nodes.ptr[n].aux
+        if exits and k =? 'intrinsic' and (op =? int32(int64(IN.pop)) or op =? int32(int64(IN.remove))) {
+            # A nested counted loop needs the same backedge analysis when
+            # proving an outer position at a pop in its body.
+            loop target in breaks {
+                let inside=target[0]
+                if nodes.ptr[inside].kind =? 'for_' {add_flag(inside NF_TERMINAL_RESIZE)}
+            }
+        }
+        before=false
+    }
+    # Plain assignment evaluates the value before finding the target place.
+    if k =? 'assign' and node_op(nodes.ptr[n].op_ext) =? 47 {
+        let target=value_loop_exit(a before @breaks writes @seen delayed)
+        return value_loop_exit(b target @breaks writes @seen delayed)
+    }
+    if k =? 'range' and c not=? 0 {
+        let end_=value_loop_exit(b before @breaks writes @seen delayed)
+        let step=value_loop_exit(c end_ @breaks writes @seen delayed)
+        return value_loop_exit(a step @breaks writes @seen delayed)
+    }
+    if k =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN.extend)) {
+        let target=value_loop_exit(kid(n 0) before @breaks writes @seen delayed)
+        return value_loop_exit(kid(n 1) target @breaks writes @seen delayed)
+    }
+    let mask=isolation_children(k)
+    if mask <=? 0 {return before}
+    if mask & 16 not=? 0 {
+        # Calls store actuals by parameter slot. The optional order list in c
+        # records the order evaluated by the lowerer, including named actuals.
+        let reordered=k =? 'call' and c not=? 0
+        let ordered=if reordered {c} else {n}
+        let i=LoopRouteWord(nkids(ordered)) - 1
+        loop i >=? 0 {
+            let slot=if reordered {nodes.ptr[kid(ordered i)].ival} else {i}
+            before=value_loop_exit(kid(n slot) before @breaks writes @seen delayed)
+            i -= 1
+        }
+    }
+    if mask & 4 not=? 0 {before=value_loop_exit(c before @breaks writes @seen delayed)}
+    # An index keeps its first selector in b as well as in its selector list.
+    if mask & 2 not=? 0 and not (k =? 'index' and nkids(n) >? 0 and b =? kid(n 0)) {before=value_loop_exit(b before @breaks writes @seen delayed)}
+    if mask & 1 not=? 0 {before=value_loop_exit(a before @breaks writes @seen delayed)}
+    before
+}
+
+value_loop_validate=(mark:int64 loop_:LoopRouteWord):>void=>$unsafe {
+    loop i in [mark..value_loops.length) {
+        let v=value_loops[i]
+        if v.writes.length =? 0 {continue}
+        let seen:dict<int64 bool>=[]
+        let breaks:array<[int64 bool]>=[[loop_ true]]
+        value_loop_exit(LoopRouteWord(nodes.ptr[loop_].b) false @breaks v.writes @seen);
+        loop [site operation] in v.writes {
+            if seen.get(site) =? true {continue}
+            let src=route_text(v.route)
+            let el=if v.name not=? 0 {name_of(v.name)} else {"item"}
+            let header=if v.combined {"the combined loop"} else {"`loop {el} in {src}`"}
+            let help=if v.combined {"bind a snapshot first (`let snapshot = {src}`) and use `snapshot` in the header"}
+                else {"write `loop {el} in @{src}` to iterate the live array, or bind a snapshot first (`let snapshot = {src}` then `loop {el} in snapshot`)"}
+            fatal(nodes.ptr[site].pos "`{operation}` changes the length of `{src}`, which {header} iterates by its value at loop entry, so the loop would not see the change: {help}, or leave the loop on every path after the change")
+        }
     }
 }
