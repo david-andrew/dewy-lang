@@ -39,7 +39,7 @@ from p"nd_contracts.jo" import (fact_nd_reads_only nd_shape_predicates)
 from p"ownership.jo" import (ownership_decls)
 from p"ownership_hooks.dewy" import (ownership_literal_print)
 from p"ownership_types.dewy" import (ownership_scalar)
-from p"panic_inventory.dewy" import (panic_literal_step)
+from p"panic_inventory.dewy" import (panic_atomic_progress panic_literal_step)
 from p"place_routes.dewy" import (place_append place_project place_route place_scalar_root)
 from p"lower_analysis.dewy" import (raw_view)
 from p"refine.jo" import (ref_predicates)
@@ -1140,10 +1140,12 @@ es_slow_call=(f:EffectScanWord n:EffectScanWord):>int64=>$unsafe {
         loop j in [0..nkids(n)) {effect_scan_node(f kid(n j));}
         return 1
     }
-    if aux =? 0 and nodes.ptr[n].sym >? 0 and nkids(n) =? 3 and nodes.ptr[kid(n 0)].kind =? 'ident' and nodes.ptr[kid(n 0)].aux =? int32<overflow='wrap'>(2) and effect_atomic_add(EffectScanWord(nodes.ptr[n].sym)) {
+    if aux =? 0 and nodes.ptr[n].sym >? 0 and nkids(n) =? 3 and nodes.ptr[kid(n 0)].kind =? 'ident' and nodes.ptr[kid(n 0)].aux =? int32<overflow='wrap'>(2) and effect_atomic_add(EffectScanWord(nodes.ptr[n].sym)) not=? 0 {
         let p=effect_export(f place_route(kid(n 0)))
         if p.root =? 'global' {
             effect_add(f EffectEvent[EffectAtom['write' p] n]);
+            # (a bounded step is the counter-progress axiom's: LANGUAGE.md, `$no_assumed_bounds`)
+            if not effect_skip_panics and effect_atomic_add(EffectScanWord(nodes.ptr[n].sym)) =? 1 and not panic_atomic_progress(n) {effect_add(f EffectEvent[EffectAtom['panic'] n]);}
             effect_isolation_block(f IsolationReason.node n);
             effect_scan_node(f kid(n 1));
             effect_scan_node(f kid(n 2));

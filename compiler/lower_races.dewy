@@ -257,6 +257,7 @@ race_value=(n:LRWord who:string):>void=>$unsafe {
         if l >? 0 and l <? locals.length and not (k =? 'vardecl' and has_flag(n NF_GLOBAL)) {race_hooks(LRWord(locals.ptr[l].type) who)}
     }
 }
+let race_in_hook:LRWord=0
 # The drop, copy and move hooks a value of type t0 may run. (race_done holds -1 - t once asked.)
 race_hooks=(t0:LRWord who:string):>void=>$unsafe {
     if t0 <=? 0 or ownership_decls.length =? 0 {return}
@@ -272,10 +273,12 @@ race_hooks=(t0:LRWord who:string):>void=>$unsafe {
     if k not=? 'struct_' and k not=? 'tuple' {return}
     if k =? 'struct_' {
         let drop=LRWord(structs.ptr[LRWord(types.ptr[t].st)].drop_fn)
+        race_in_hook+=1
         if drop >? 0 {race_named(drop who)}
         loop hook in [ownership_copies.get(t) ownership_moves.get(t) owner_map_copies.get(t)] {
             if hook not=? none {race_named(hook who)}
         }
+        race_in_hook-=1
     }
     loop ft in ow_field_types(t) {race_hooks(ft who)}
 }
@@ -293,6 +296,10 @@ race_target=(t:LRWord f:LRWord who:string captures:bool pos:LRWord):>void=>$unsa
     let nm=name_of(LRWord(nodes.ptr[n].name))
     let item=race_item[0] =? 1
     if nodes.ptr[n].aux =? int32<overflow='wrap'>(2) {
+        # (a hook gives nothing back: a count it keeps is an atomic's)
+        if race_in_hook >? 0 and tkind(ntype(n)) =? 'int_' {
+            fatal(pos "{if item {"a task of this `parallel` block"} else {who}} runs this hook beside other code, so it must not change the global '{nm}' (a data race): count in an atomic, `let {nm} = atomic(0)`, with `{nm}.add(1);` here and `{nm}.load` to read it");
+        }
         if item {fatal(pos "this `parallel` item runs as a task beside the block's other items, so it must not change the global '{nm}' (a data race): change '{nm}' before or after the block");}
         fatal(pos "{who} runs this function on many threads at once, so it must not change the global '{nm}' (a data race): return values instead");
     }

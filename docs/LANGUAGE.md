@@ -1164,6 +1164,8 @@ increment still needs proof).
 `Atomic<int64>.add` also uses this axiom for literal or bounded increments and
 immutable scalar parameters. Loading the counter as its own increment still
 needs proof; `$no_assumed_bounds` keeps the atomic overflow obligation.
+A drop hook, which must not fail, can count this way: `let drops = atomic(0)` and
+`drops.add(1);` in the hook.
 It does not cover 32-bit or narrower storage, multiplication, or a wider exact
 increment. `$no_assumed_bounds` disables this axiom and the array-length bound
 (at most the target's `addr` range: 2^48 native, 2^32 WebAssembly) in its scope, requiring ordinary proofs or explicitly
