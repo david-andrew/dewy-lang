@@ -17,6 +17,7 @@
 
 **Questions at a glance**
 - **(a) Changes something you decided:**
+  - D78 Q1: a zero-argument call that changes what it's called on keeps `()`, as a void call does;
   - D77 Q1: adding unknown 64-bit values in a loop: assume it can't overflow (today, wraps silently), or prove it;
   - D44 Q1, Q2, Q5, Q6, Q8, Q9: `Canceled` inferred, never written; confined to its own work; loops end at cancellation; `race`/`first_ok` discard losers except a failed undo; the documented-behaviour changes (Ctrl-C keeps the OS default); a lazy body passes a cancellation on;
   - D42 Q3: one leaf per operation, families never returned bare; `FileError` becomes the file failures' parent;
@@ -2609,6 +2610,8 @@ Today `find` can match inside a grapheme cluster, as LANGUAGE.md documents (`"e\
 
 **Evidence from a text sweep (2026-12-08)** (10 programs with accents, decomposed marks, CJK, emoji and CRLF). The same question reaches the prefix and suffix tests: `"e\u0301".startswith("e")` is true today and `remove_prefix("e")` leaves a lone combining mark; `"a\r\n".endswith("\n")` is true. Answering yes applies the boundary rule to `startswith`, `endswith`, `remove_prefix` and `remove_suffix` as well, so all of them agree with `find`. CR LF as one grapheme broke both the sweep's CSV reader and its expression parser.
 
+**Evidence from a sweep of growing programs (2026-12-11):** a third program wrote its own split at the first separator.
+
 **Evidence from a newcomer sweep (2026-12-10).** An INI parser sliced its value from `find("=") + 1` and was rejected, correctly: when the `=` joins the character before it (`"\u0600="`), that starts past the end. Q1 or Q2 would each let it compile.
 
 Dogfooded in the proof-burden round (programs 06–08) and the third AoC sweep. Cold read and evidence: [proposals/split-once/round1.md](proposals/split-once/round1.md).
@@ -2966,6 +2969,22 @@ With this, a step needs a real bound of at most 32 bits: a small constant, a nar
 - **Lengths count as bounded:** memory keeps an array's or string's length small, so `total += line.length` needs nothing. Without this, 6 more places break.
 - **Measured** at 32 bits: 58 places stop compiling: 37 of 8,937 test cases, 10 of 190 ladder programs (11 places), 4 of 550 site examples, 1 in `examples/`, and 5 in about 920 AoC-style test programs. None of the benchmarks or AoC solutions break. At 16 bits it's 61. Of the 58, 11 add up real outside data, where the error is deserved; 39 are values that are small in practice but typed plain `int64`; and 8 are function results, some of which the compiler could work out itself with prover work.
 - **Rejected:** adding a run-time overflow check to these steps. It breaks nothing, but it can stop a program by default, against your no-traps rule.
+
+### D78. `()` on a zero-argument call that changes something
+
+```dewy
+let next = queue.pop()      # changes queue: keeps ()
+let size = queue.length     # reads only: bare
+c.advance()                 # a method that moves c on and returns its new position
+```
+
+#### Q1 (a). Should a zero-argument call that changes what it's called on keep `()`, even when it returns a value?
+
+Your rule: a void zero-argument call keeps `()`, a value-returning one drops it, "because it should be clear that a side effect happens". A call that both changes something and returns a value falls between the two. Today a user's `c.advance()` is told "drop the `()`", while the library's `xs.pop()` isn't, and `xs.pop` without them is accepted too.
+
+With this, a zero-argument call that changes its receiver (or a place passed with `@`) keeps `()`: `xs.pop()`, `s.pop()`, `it.next()`, `c.advance()`. Written bare, it warns "keep the `()`: it changes `xs`". Reading calls (`xs.length`, `now`, `m.transpose`) stay bare.
+
+- **Rec:** yes. It is your rule's own reason applied to the calls in between. **Reversible:** yes, it's a warning. **You give up:** `xs.pop` and `s.pop` without parentheses, which LANGUAGE.md shows in places. **Meanwhile:** the "drop the `()`" warning no longer fires on such calls.
 
 ---
 
