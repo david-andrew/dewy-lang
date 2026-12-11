@@ -153,9 +153,6 @@ main = ():
 
 # The Jo services checker_for_loops calls, routed to the driver.
 FOR_JO = {
-    'util.jo': {
-        'name_of': 'name_of = (n: int) -> str: ""',
-    },
     'isolation.jo': {
         'node_store.dewy': "use 'node_store.dewy'",
         'isolation_children': 'isolation_children = (k: NK) -> int: 0',
@@ -165,6 +162,7 @@ FOR_JO = {
         'new_local': 'new_local = (name: int, t: int, pos: int) -> int: fl_binding_host(name, t, pos)',
         'for_open_range': 'for_open_range = (s: int): fl_open_host(s)',
         'for_exact_range': 'for_exact_range = (): return',
+        'for_push_name': 'for_push_name = (name: int) -> bool: false',
         'for_map_view': 'for_map_view = (s: int, t0: int) -> int: fl_view_host(s, t0)',
         'for_collide': 'for_collide = (s: int): fl_collide_host(s)',
         'for_element': 'for_element = (s: int, name: int, et: int, idx: int, fixed: bool) -> int: fl_element_host(s, name, et, idx, fixed)',
