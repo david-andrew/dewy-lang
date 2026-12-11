@@ -1182,12 +1182,20 @@ fact_sum_above_operand=(s:FactState operand:CompareWord total:CompareWord strict
     let sum=fact_terms.ptr[total]
     if sum.op not=? 'plus' or (sum.a not=? operand and sum.b not=? operand) {return false}
     let other=if sum.a =? operand {sum.b} else {sum.a}
-    if other =? 0 or fact_type(sum.type) =? T_U64 or fact_type(fact_terms.ptr[operand].type) =? T_U64 {return false}
+    let sum_type=fact_type(sum.type)
+    if other =? 0 or sum_type =? T_U64 or fact_type(fact_terms.ptr[operand].type) =? T_U64 {return false}
     # Only an exact source addition supplies this identity. Synthetic counts
     # and explicit overflow policies can have a different transfer.
     let at=sum.origin
     if at <=? 0 or nodes.ptr[at].kind not=? 'binary' or nodes.ptr[at].aux not=? 0 or node_op(nodes.ptr[at].op_ext) not=? HOOK_TOK_PLUS {return false}
     if ntype(at) not=? T_MATH_INT and not exact_has_node(at) {return false}
+    # An overflow-expanded word can keep its storage type in the proof term.
+    # Require word-fit facts before using that intermediate for strict order.
+    if strict and sum_type not=? T_MATH_INT {
+        let bound=fact_bound(s total)
+        let word=fact_domain(sum_type)
+        if bound.wide or bound.reason =? 'unsupported' or bound.lo <? word.lo or bound.hi >? word.hi or not fact_real_ends(s total bound) {return false}
+    }
     let b=fact_signed_bound(s other)
     not b.wide and b.lo >=? int64(strict)
 }
