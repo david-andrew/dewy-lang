@@ -970,7 +970,7 @@ effect_shown_name=(f:PanicWord):>string=>$unsafe {
     effect_construct_name(name)
 }
 # Why f may panic, following its witnesses without exposing internal names or lib paths.
-effect_panic_reason=(f:PanicWord):>string=>$unsafe {
+effect_panic_reason=(f:PanicWord caller_pos:PanicWord=0):>string=>$unsafe {
     let raw=effect_name(f)
     if raw =? "__array2_rows" {return "all rows must have the same length"}
     if raw =? "__array_stack" {return "all arrays must have the same shape"}
@@ -1020,6 +1020,11 @@ effect_panic_reason=(f:PanicWord):>string=>$unsafe {
         return what
     }
     let at=pos_str(nodes.ptr[n].pos)
+    let cross_module=caller_pos >? 0 and pos_file(caller_pos) not=? pos_file(nodes.ptr[n].pos)
+    if cross_module and nodes.ptr[n].kind =? 'intrinsic' and (nodes.ptr[n].aux as IN) =? IN.runtime_assert {
+        what="{what} at {at}; replace the assertion at that line with a guard that returns a failure value"
+        return if chain =? "" {what} else {"{chain}: {what}"}
+    }
     if (chain as array<uint8>).length >? 0 {return "{chain}: {what} at {at}"}
     return "{what} at {at}"
 }
