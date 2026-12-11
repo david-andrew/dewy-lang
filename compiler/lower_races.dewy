@@ -11,7 +11,7 @@ from p"lower_analysis.dewy" import (checked_call_mutmask place_var)
 from p"util.jo" import (files name_of pos_file)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"lower.jo" import (race_done race_item)
-from p"types.jo" import (structs telem tkind types)
+from p"types.jo" import (prune structs telem tkind types)
 from p"ownership.jo" import (owner_map_copies ownership_copies ownership_decls ownership_moves)
 from p"ownership_types.dewy" import (ow_field_types ow_representation ow_variant_types)
 from p"lower_helpers.dewy" import (value_helper_calls)
@@ -178,23 +178,65 @@ race_named=(f:LRWord who:string):>void=>$unsafe {
     }
     race_scan(LRWord(fns.ptr[f].body) f who false);
 }
+# A library function that can run none of the program's: it takes no type, no function and none of its
+# values. O(parameters).
+library_alone=(f:LRWord):>bool=>$unsafe {
+    let d=LRWord(fns.ptr[f].decl)
+    if d =? 0 or nodes.ptr[d].kind not=? 'fn_' or fns.ptr[f].targs.length >? 0 {return false}
+    loop l in fns.ptr[f].params {
+        let t=LRWord(locals.ptr[l].type)
+        let k=tkind(t)
+        if k =? 'struct_' {
+            let s=structs.ptr[LRWord(types.ptr[prune(t)].st)]
+            if s.ntargs >? 0 or s.decl =? 0 or not in_lib(LRWord(nodes.ptr[LRWord(s.decl)].pos)) {return false}
+        }
+        else if k not=? 'int_' and k not=? 'float_' and k not=? 'bool_' and k not=? 'str_' and k not=? 'void_' {return false}
+    }
+    true
+}
 # The program's functions that a library function f runs, which know nothing of threads: a
 # record's `<?` or `hash`, a hook of what it holds. O(its body), once per function.
 race_library=(f:LRWord who:string):>void=>$unsafe {
+    if library_alone(f) {return}
+    if ownership_decls.length =? 0 {
+        loop g in library_calls(f) {race_named(g who)}
+        return
+    }
     loop l in fns.ptr[f].params {race_hooks(LRWord(locals.ptr[l].type) who)}
+    library_walk(f true who);
+}
+let library_calls_memo:dict<int64 array<int64>>=[]
+let library_calls_found:array<int64>=[]
+# The functions library function f names or runs. O(its body), once.
+library_calls=(f:LRWord):>array<int64>=>{
+    let known=library_calls_memo.get(f)
+    if known not=? none {return known}
+    library_calls_found=[]
+    library_walk(f false "")
+    let found=library_calls_found
+    library_calls_memo[f]=found
+    found
+}
+library_walk=(f:LRWord hooks:bool who:string):>void=>$unsafe {
     let work:array<int64>=[LRWord(fns.ptr[f].body)]
     loop work.length >? 0 {
         let n=work.pop()
         if n <=? 0 or lr_is_leaf(nodes.ptr[n].kind) {continue}
         let k=nodes.ptr[n].kind
         let sym=LRWord(nodes.ptr[n].sym)
-        if k =? 'lambda' {
+        if k =? 'lambda' or k =? 'lazy_' {
             if sym >? 0 {work.push(LRWord(fns.ptr[sym].body))}
             continue
         }
-        if sym >? 0 and (k =? 'call' and nodes.ptr[n].aux =? 0 or k =? 'fnref' or k =? 'pair' or k =? 'partial' and nodes.ptr[n].aux not=? 1) {race_named(sym who)}
-        loop called in value_helper_calls(n) {race_named(called who)}
-        race_value(n who)
+        if sym >? 0 and (k =? 'call' and nodes.ptr[n].aux =? 0 or k =? 'fnref' or k =? 'pair' or k =? 'partial' and nodes.ptr[n].aux not=? 1) {
+            if hooks {race_named(sym who)}
+            else {library_calls_found.push(sym)}
+        }
+        loop called in value_helper_calls(n) {
+            if hooks {race_named(called who)}
+            else {library_calls_found.push(called)}
+        }
+        if hooks {race_value(n who)}
         work.push(LRWord(nodes.ptr[n].a))
         work.push(LRWord(nodes.ptr[n].b))
         if k not=? 'for_' {
