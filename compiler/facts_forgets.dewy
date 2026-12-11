@@ -303,8 +303,8 @@ fact_holds_contract=(@s:FactState t:ForgetWord v:ForgetWord):>void=>{
 fact_ends_path=(n:ForgetWord):>bool=>$unsafe {
     ntype(n) =? T_NEVER or nodes.ptr[n].aux =? 0 and library_exit_call(n)
 }
-# A call needs length transfer only when its caller already tracks a mutable
-# array's length. Reuse the bounded return summary, cached per function; no
+# A call needs length transfer only when its caller tracks a mutable place's
+# value or length. Reuse the bounded return summary, cached per function; no
 # analysis for untouched/undemanded arrays. O(actual route depths + affected
 # lengths), plus the existing once-per-callee, budgeted summary traversal.
 fact_path_call_effects=(n:ForgetWord @s:FactState entry:array<int64>=[]):>void=>$unsafe {
@@ -313,7 +313,7 @@ fact_path_call_effects=(n:ForgetWord @s:FactState entry:array<int64>=[]):>void=>
     let lengths:array<[int64 int64 int64]>=[]
     let cap_lengths:array<[int64 int64 int64 int64]>=[]
     let shapes:array<[int64 int64 int64 int64]>=[]
-    let record_lengths:array<[int64 int64 int64 int64]>=[]
+    let record_lengths:array<[int64 int64 int64 int64 int64]>=[]
     let map_places:array<[int64 int64 int64]>=[]
     let map_keys:array<array<int64>>=[]
     let map_meta:array<[int64 int64 int64]>=[]
@@ -338,12 +338,12 @@ fact_path_call_effects=(n:ForgetWord @s:FactState entry:array<int64>=[]):>void=>
     }
     if nodes.ptr[n].aux =? 0 and nodes.ptr[n].sym >? 0 and checked_call_mutmask(n) not=? 0 {
         let f=ForgetWord(nodes.ptr[n].sym)
-        let track_maps=fact_call_facts_on and not fact_fn_in_lib(f) and (fact_policy =? 'RequireStatic' or fact_query or fact_probe_on)
+        let track_places=fact_call_facts_on and not fact_fn_in_lib(f) and (fact_policy =? 'RequireStatic' or fact_query or fact_probe_on)
         loop i in [0..min(nkids(n) fns.ptr[f].params.length)) {
             let l=fns.ptr[f].params[i]
             if ForgetWord(locals.ptr[l].flags) & LF_MUTPARAM =? 0 {continue}
             let pt=fact_type(ForgetWord(locals.ptr[l].type))
-            if track_maps and map_places.length <? 4 and tkind(pt) =? 'struct_' and (is_map_type(pt) or fact_record_maps(pt)) {
+            if track_places and map_places.length <? 4 and tkind(pt) =? 'struct_' and (is_map_type(pt) or fact_record_maps(pt)) {
                 let rv=fact_summary_actual(n i @s true)
                 if is_map_type(pt) {
                     let ks:array<int64>=[]
@@ -394,7 +394,7 @@ fact_path_call_effects=(n:ForgetWord @s:FactState entry:array<int64>=[]):>void=>
                 }
             }
             if fact_record_arrays(pt) {
-                fact_tracked_record_lengths(n i pt @s @record_lengths)
+                fact_tracked_record_lengths(n i pt @s @record_lengths track_places)
                 continue
             }
             if tkind(pt) not=? 'array' and (tkind(pt) not=? 'struct_' or not is_nd(pt)) {continue}
@@ -407,6 +407,7 @@ fact_path_call_effects=(n:ForgetWord @s:FactState entry:array<int64>=[]):>void=>
             else {
                 let p=fact_projection_find(s v (-1) false)
                 if p >=? 0 {lengths.push([i s.projections[p].value v])}
+                else if track_places {lengths.push([i 0 v])}
             }
         }
     }
@@ -469,7 +470,7 @@ fact_path_call_effects=(n:ForgetWord @s:FactState entry:array<int64>=[]):>void=>
     if not need_summary {
         loop entry in record_lengths {
             let v=fact_summary_actual(n entry[0] @s true)
-            if v =? 0 {need_summary=true; break}
+            if v =? 0 or entry[3] =? 0 and v not=? entry[4] {need_summary=true; break}
             if fact_record_field_known(s v entry[1]) not=? entry[3] {need_summary=true; break}
         }
     }
@@ -515,7 +516,7 @@ fact_path_call_effects=(n:ForgetWord @s:FactState entry:array<int64>=[]):>void=>
     let slen_n:ForgetWord=if keep_one {1} else if assumed_len {ForgetWord(fact_summary_assumed.length)} else if sidx >? 0 {ForgetWord(fact_summary_pool.ptr[sidx].lengths.length)} else {0}
     loop pair in lengths {
         let i=pair[0]
-        if i >=? slen_n {continue}
+        if i >=? slen_n or pair[1] =? 0 {continue}
         let mode_i:ForgetWord=if keep_one {1} else {ForgetWord(slen_p[i])}
         if mode_i =? 0 {continue}
         let v=fact_summary_actual(n i @s)
@@ -589,6 +590,7 @@ fact_path_call_effects=(n:ForgetWord @s:FactState entry:array<int64>=[]):>void=>
     let rec_after:array<[int64 int64 int64 int64]>=[]
     if sidx >? 0 and record_lengths.length >? 0 and fact_summary_pool.ptr[sidx].kept_fields.length >? 0 {
         loop entry in record_lengths {
+            if entry[2] =? 0 {continue}
             let mode=fact_field_mode(fact_summary_pool.ptr[sidx].kept_fields entry[0] entry[1])
             if mode =? 0 or s.projections.length >=? FACT_CAP {continue}
             let v=fact_summary_actual(n entry[0] @s)
@@ -676,6 +678,23 @@ fact_path_call_effects=(n:ForgetWord @s:FactState entry:array<int64>=[]):>void=>
             }
         }
     }
+    if sidx >? 0 and nodes.ptr[n].aux =? 0 and nodes.ptr[n].sym >? 0 {
+        let f=ForgetWord(nodes.ptr[n].sym)
+        loop p in fact_summary_pool.ptr[sidx].nonempty_places {
+            if s.projections.length + 3 >=? FACT_CAP or p[0] >=? nkids(n) or p[0] >=? fns.ptr[f].params.length {break}
+            # A direct place route names the same slot before and after the call.
+            # Apply only to the post-call value, after the write footprint is applied.
+            if place_route(kid(n p[0])).declaration =? 0 {continue}
+            let v=fact_summary_actual(n p[0] @s)
+            if v =? 0 {continue}
+            let pt=fact_type(ForgetWord(locals.ptr[fns.ptr[f].params[p[0]]].type))
+            let place=if p[1] =? 0 {v} else {fact_record_field(@s v pt p[1])}
+            if place =? 0 {continue}
+            let length=fact_project(@s place (-1) false T_INT)
+            let b=fact_bound_ref(@s length)
+            if not b.wide and b.lo <? 1 {fact_set_bound(@s length FactBound(1 b.hi true))}
+        }
+    }
 }
 # Triples (parameter, field, mode): 1 same length, 2 non-shrinking, 2+d exact +d.
 # At most eight demanded fields per summary, no scan of unrelated state.
@@ -690,21 +709,26 @@ fact_field_mode=(kept:array<int64> parameter:ForgetWord field:ForgetWord):>Forge
 fact_kept_field=(kept:array<int64> parameter:ForgetWord field:ForgetWord):>bool=>$unsafe {
     fact_field_mode(kept parameter field) =? 1
 }
-# (the array fields of a mutable record actual whose length this state tracks: the demand for
-# their summary. O(fields), at most eight, as the summary's own list)
-fact_tracked_record_lengths=(n:ForgetWord i:ForgetWord pt:ForgetWord @s:FactState @out:array<[int64 int64 int64 int64]>):>void=>$unsafe {
+# The demand for a mutable record's array field summaries. Each row holds
+# the argument, field, old length (or 0), old field and old record identities.
+# Scan up to eight fields at each of the two known field depths.
+fact_tracked_record_lengths=(n:ForgetWord i:ForgetWord pt:ForgetWord @s:FactState @out:array<[int64 int64 int64 int64 int64]> track_places:bool):>void=>$unsafe {
     let v=fact_summary_actual(n i @s true)
     if v =? 0 {return}
     let si=ForgetWord(types.ptr[pt].st)
     loop k in [0..min(ForgetWord(structs.ptr[si].nfields) 8)) {
         let name=ForgetWord(fields.ptr[ForgetWord(structs.ptr[si].fields) + k].name)
+        let ft=fact_call_field_type(pt name)
         let p=fact_projection_find(s v name false)
-        if p <? 0 {continue}
+        if p <? 0 {
+            if track_places and ft not=? 0 and tkind(fact_type(ft)) =? 'array' {out.push([i name 0 0 v])}
+            continue
+        }
         let fv=s.projections[p].value
         let q=fact_projection_find(s fv (-1) false)
-        if q >=? 0 {out.push([i name s.projections[q].value fv])}
+        if q >=? 0 {out.push([i name s.projections[q].value fv v])}
+        else if track_places and ft not=? 0 and tkind(fact_type(ft)) =? 'array' {out.push([i name 0 fv v])}
         # (a record field's own array fields, `e.graph.slots`: facts_summaries fact_nested_field)
-        let ft=fact_call_field_type(pt name)
         if ft =? 0 or not fact_record_direct_arrays(fact_type(ft)) {continue}
         let fsi=ForgetWord(types.ptr[fact_type(ft)].st)
         loop j in [0..min(ForgetWord(structs.ptr[fsi].nfields) 8)) {
@@ -713,7 +737,7 @@ fact_tracked_record_lengths=(n:ForgetWord i:ForgetWord pt:ForgetWord @s:FactStat
             if r <? 0 {continue}
             let av=s.projections[r].value
             let lq=fact_projection_find(s av (-1) false)
-            if lq >=? 0 {out.push([i fact_nested_field(name inner) s.projections[lq].value av])}
+            if lq >=? 0 {out.push([i fact_nested_field(name inner) s.projections[lq].value av v])}
         }
     }
 }

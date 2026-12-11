@@ -207,6 +207,21 @@ fact_summary_has_kept_map=(kept:array<int64> p:SummaryWord f:SummaryWord):>bool=
     }
     false
 }
+# Only the final value on each normal exit counts, after all modeled writes.
+# Intersect up to eight parameter/field pairs within the existing summary walk.
+fact_summary_keep_nonempty=(@out:array<[int64 int64]> @s:FactState param:SummaryWord field:SummaryWord length:SummaryWord):>void=>{
+    if out.length >=? 8 {return}
+    let b=fact_bound_ref(@s length)
+    if b.wide or b.lo <=? 0 {return}
+    if fact_summary_acc.seen {
+        let kept=false
+        loop p in fact_summary_acc.nonempty_places {
+            if p[0] =? param and p[1] =? field {kept=true; break}
+        }
+        if not kept {return}
+    }
+    out.push([param field])
+}
 fact_summary_param_key=(@s:FactState f:SummaryWord ki:SummaryWord):>SummaryWord=>$unsafe {
     let body=SummaryWord(fns.ptr[f].body)
     if body <=? 0 or nodes.ptr[body].kind not=? 'block' {return 0}
@@ -549,6 +564,7 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
         if fact_summary_acc.same not=? same or fact_summary_acc.delta not=? delta {same=-1}
     }
     let lengths:array<int64>=[]
+    let nonempty:array<[int64 int64]>=[]
     let useful=false
     loop i in [0..fact_summary_entry.length) {
         let mode:SummaryWord=0
@@ -556,11 +572,13 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
         let pt=fact_type(SummaryWord(locals.ptr[l].type))
         let sized_param=if fact_call_facts_on {fact_guard_sized(pt)} else {tkind(pt) =? 'array'}
         let prior=if not fact_summary_acc.seen {1} else if i <? fact_summary_acc.lengths.length {fact_summary_acc.lengths[i]} else {0}
-        if sized_param and prior not=? 0 and fact_summary_entry[i] not=? 0 and SummaryWord(locals.ptr[l].flags) & LF_MUTPARAM not=? 0 and fact_pending_defers =? 0 and not fact_drop_pending(fact_summary_owner) {
+        let check_nonempty=fact_call_facts_on and tkind(pt) =? 'array' and (not fact_summary_acc.seen or fact_summary_acc.nonempty_places.length >? 0)
+        if sized_param and (prior not=? 0 or check_nonempty) and fact_summary_entry[i] not=? 0 and SummaryWord(locals.ptr[l].flags) & LF_MUTPARAM not=? 0 and fact_pending_defers =? 0 and not fact_drop_pending(fact_summary_owner) {
             let b=fact_binding(s PlaceIdentity('local' SummaryWord(locals.ptr[l].owner) l))
             if b >=? 0 {
                 let current=fact_project(@s s.bindings[b].value (-1) false T_INT)
-                if fact_entails(s fact_summary_entry[i] current 0) {
+                if check_nonempty {fact_summary_keep_nonempty(@nonempty @s i 0 current)}
+                if prior not=? 0 and fact_entails(s fact_summary_entry[i] current 0) {
                     if prior =? 1 and fact_entails(s current fact_summary_entry[i] 0) {mode=1}
                     else {
                         let hi_d=fact_shortest(s current fact_summary_entry[i])
@@ -612,12 +630,13 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
     # certificates across returns. At most eight fields, bounded distance queries;
     # no new traversal or state outside the existing summary demand/budget.
     let kept_fields:array<int64>=[]
+    let check_nonempty=fact_call_facts_on and (not fact_summary_acc.seen or fact_summary_acc.nonempty_places.length >? 0)
     if fact_pending_defers =? 0 and not fact_drop_pending(fact_summary_owner) {
         loop entry in fact_summary_fields {
             let l=fns.ptr[fact_summary_owner].params[entry[0]]
             if SummaryWord(locals.ptr[l].flags) & LF_MUTPARAM =? 0 {continue}
             let prior=if fact_summary_acc.seen {fact_field_mode(fact_summary_acc.kept_fields entry[0] entry[1])} else {1}
-            if prior =? 0 {continue}
+            if prior =? 0 and not check_nonempty {continue}
             let b=fact_binding(s PlaceIdentity('local' SummaryWord(locals.ptr[l].owner) l))
             if b <? 0 {continue}
             let pt=fact_type(SummaryWord(locals.ptr[l].type))
@@ -628,6 +647,8 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
             let field=fact_record_field(@s s.bindings[b].value pt entry[1])
             if field =? 0 {continue}
             let current=fact_project(@s field (-1) false T_INT)
+            if check_nonempty {fact_summary_keep_nonempty(@nonempty @s entry[0] entry[1] current)}
+            if prior =? 0 {continue}
             if current not=? entry[2] and not fact_entails(s entry[2] current 0) {continue}
             let same=prior =? 1 and (current =? entry[2] or fact_entails(s current entry[2] 0))
             let mode:SummaryWord=if same {1} else {2}
@@ -763,6 +784,10 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
             let pt=fact_type(SummaryWord(locals.ptr[l].type))
             let mv=if fld =? 0 {s.bindings[b].value} else {fact_project(@s s.bindings[b].value fld false fact_call_field_type(pt fld))}
             if mv =? 0 {continue}
+            if check_nonempty {
+                let lp=fact_projection_find(s mv (-1) false)
+                if lp >=? 0 {fact_summary_keep_nonempty(@nonempty @s pi fld s.projections[lp].value)}
+            }
             if not fact_summary_acc.seen or fact_summary_has_kept_map(fact_summary_acc.kept_maps pi fld) {
                 let mp=fact_project(@s mv marker true T_BOOL)
                 if fact_truth_ref(@s mp) =? 1 {
@@ -933,6 +958,7 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
     fact_summary_acc.result_param=result_param
     fact_summary_acc.nd_lo=nd_lo
     fact_summary_acc.nd_equal=nd_equal
+    fact_summary_acc.nonempty_places=nonempty
     # A hull only widens. Once it says nothing the result's own domain does
     # not, and no argument-length relation survives (once lost, it stays
     # lost), the rest of the run cannot bound anything a caller asks: stop it
@@ -1008,7 +1034,7 @@ fact_summary_payload=(t:SummaryWord):>SummaryWord=>$unsafe {
     if fact_scalar(e) and is_int(e) and e not=? T_U64 {e} else {0}
 }
 fact_summary_vacuous=(acc:FactSummary t:SummaryWord):>bool=>{
-    if acc.result_param >=? 0 or acc.lengths.length >? 0 or acc.kept_fields.length >? 0 or acc.lower_param >=? 0 or acc.upper_cond_param >=? 0 or acc.nd_rank >? 0 or acc.map_total or acc.map_key_lo <=? acc.map_key_hi or acc.field_summaries.length >? 0 or acc.kept_maps.length >? 0 or acc.inserted_keys.length >? 0 or acc.tuple_slots.length >? 0 or acc.tuple_rels.length >? 0 {return false}
+    if acc.result_param >=? 0 or acc.lengths.length >? 0 or acc.kept_fields.length >? 0 or acc.lower_param >=? 0 or acc.upper_cond_param >=? 0 or acc.nd_rank >? 0 or acc.map_total or acc.map_key_lo <=? acc.map_key_hi or acc.field_summaries.length >? 0 or acc.kept_maps.length >? 0 or acc.inserted_keys.length >? 0 or acc.tuple_slots.length >? 0 or acc.tuple_rels.length >? 0 or acc.nonempty_places.length >? 0 {return false}
     if (if fact_call_facts_on {fact_guard_sized(t)} else {tkind(t) =? 'array'}) {return acc.length.lo <=? 0 and acc.length.hi >=? fact_length_max()}
     let d=fact_domain(t)
     acc.value.lo <=? d.lo and acc.value.hi >=? d.hi and not acc.value.nz and not acc.host
@@ -1143,7 +1169,7 @@ fact_summary_idx=(f:SummaryWord places:bool=false field:SummaryWord=0 inputs:arr
     # Payload bounds describe only present/member returns. A caller's array facts
     # must also hold on absent/error returns; cache that demand independently.
     let has_caps=fns.ptr[f].caps.length not=? 0
-    let places_only=places and field =? 0 and (has_caps or fact_summary_payload(ret_t) not=? 0 or call_facts and (tkind(ret_t) =? 'opt' and fact_summary_record_type(ret_t) not=? 0 or fact_guard_member(ret_t)[0] not=? 0 or fact_nd_member(ret_t)[0] not=? 0))
+    let places_only=places and field =? 0 and (has_caps or fact_summary_payload(ret_t) not=? 0 or call_facts and (tkind(ret_t) =? 'opt' and fact_summary_record_type(ret_t) not=? 0 or fact_guard_member(ret_t)[0] not=? 0 or fact_nd_member(ret_t)[0] not=? 0 or (tkind(ret_t) =? 'opt' or is_union(ret_t)) and fact_summary_tuple_type(ret_t)[1] >=? 0))
     let key0=if places_only {fact_pair_key(f 0x80000000)} else if field =? 0 {f} else {fact_pair_key(f (if field <? 0 {0x80000000 - field} else {field}))}
     # (a strict caller's summaries are cached apart: fact_length_max)
     let key=if strict {-1 - key0} else {key0}
