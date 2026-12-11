@@ -3,9 +3,9 @@ from p"checker_runtime_functions.dewy" import (runtime_fn)
 from p"expression_types.dewy" import (ntype)
 from p"checked_expression_nodes.dewy" import (type_node_of)
 
-from p"check.jo" import (LF_ADDR LF_PARTBORROW fns globals lib_dir locals modules target_macos target_wasm target_windows)
+from p"check.jo" import (LF_ADDR LF_ALIAS LF_PARTBORROW fns globals lib_dir locals modules target_macos target_wasm target_windows)
 from p"checks_thin.dewy" import (check_pending_functions)
-from p"ast.jo" import (NF_CHECKED NF_EXTERN NF_STMT add_flag has_flag kid kid2 kids mk nkids nkids2 nodes)
+from p"ast.jo" import (NF_CHECKED NF_EXTERN NF_STMT add_flag has_flag kid kid2 kid_c kid_d kids mk nkids nkids2 nodes)
 from p"types.jo" import (T_MATH_INT T_NONE T_VOID tkind)
 from p"expr.jo" import (last_checked)
 from p"policy_value_queries.dewy" import (setting_value_target)
@@ -259,12 +259,40 @@ concurrency_report=(n:TaskWord args:array<int64>):>int64=>$unsafe {
 concurrency_task_globals=(f:TaskWord @seen:dict<int64 bool>):>void=>$unsafe {
     if f <=? 0 or f >=? fns.length or seen.has(f) {return}
     seen[f] = true;
-    if modules.ptr[TaskWord(fns.ptr[f].mod)].is_prelude {return}
+    if modules.ptr[TaskWord(fns.ptr[f].mod)].is_prelude {
+        # (what it reads of its own is its own; the program's functions it runs, `hash` or `<?`, are not)
+        concurrency_task_library(f @seen)
+        return
+    }
     concurrency_task_globals_node(TaskWord(fns.ptr[f].body) @seen);
+}
+# The program's functions a library function f runs. O(its body), once per function.
+concurrency_task_library=(f:TaskWord @seen:dict<int64 bool>):>void=>$unsafe {
+    let work:array<int64>=[TaskWord(fns.ptr[f].body)]
+    loop work.length >? 0 {
+        let n=work.pop()
+        if n <=? 0 {continue}
+        let k=nodes.ptr[n].kind
+        let sym=TaskWord(nodes.ptr[n].sym)
+        if sym >? 0 and (k =? 'call' and nodes.ptr[n].aux =? 0 or k =? 'fnref' or k =? 'pair' or k =? 'lambda' or k =? 'partial' and nodes.ptr[n].aux not=? 1) {concurrency_task_globals(sym @seen)}
+        if k =? 'lambda' {continue}
+        loop called in value_helper_calls(n) {concurrency_task_globals(called @seen)}
+        work.push(TaskWord(nodes.ptr[n].a))
+        work.push(TaskWord(nodes.ptr[n].b))
+        work.push(kid_c(n))
+        work.push(kid_d(n))
+        loop i in [0..nkids(n)) {work.push(kid(n i))}
+        loop i in [0..nkids2(n)) {work.push(kid2(n i))}
+    }
 }
 concurrency_task_globals_node=(n:TaskWord @seen:dict<int64 bool>):>void=>$unsafe {
     if n =? 0 {return}
     let k=nodes.ptr[n].kind
+    # (a name of a place, `let p = @hits`, reads that place)
+    if k =? 'ident' and nodes.ptr[n].aux =? int32(1) {
+        let l=TaskWord(nodes.ptr[n].sym)
+        if TaskWord(locals.ptr[l].flags) & LF_ALIAS not=? 0 and locals.ptr[l].alias not=? 0 {concurrency_task_globals_node(TaskWord(locals.ptr[l].alias) @seen)}
+    }
     if k =? 'ident' and nodes.ptr[n].aux =? int32(2) {
         let t=ntype(n)
         let g:TaskWord=TaskWord(nodes.ptr[n].sym)
@@ -280,8 +308,8 @@ concurrency_task_globals_node=(n:TaskWord @seen:dict<int64 bool>):>void=>$unsafe
         if lit >? 0 {concurrency_task_globals(lit @seen);}
     }
     # (a closure or function value made here may run here, through a library's callback call)
-    if (k =? 'lambda' or k =? 'fnref' or k =? 'partial' and nodes.ptr[n].aux not=? 1) and nodes.ptr[n].sym >? 0 {concurrency_task_globals(TaskWord(nodes.ptr[n].sym) @seen);}
-    if (k =? 'intrinsic' and nodes.ptr[n].aux =? int32(24)) or (k =? 'binary' and nodes.ptr[n].aux =? int32(1)) {
+    if (k =? 'lambda' or k =? 'lazy_' or k =? 'fnref' or k =? 'pair' or k =? 'partial' and nodes.ptr[n].aux not=? 1) and nodes.ptr[n].sym >? 0 {concurrency_task_globals(TaskWord(nodes.ptr[n].sym) @seen);}
+    if (k =? 'intrinsic' and nodes.ptr[n].aux =? int32(24)) or (k =? 'binary' and nodes.ptr[n].aux =? int32(1)) or k =? 'map_lit' {
         loop f in value_helper_calls(n) {concurrency_task_globals(f @seen);}
     }
     let mask=isolation_children(k)

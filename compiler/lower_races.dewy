@@ -6,12 +6,14 @@ from p"policy_value_queries.dewy" import (setting_value_target)
 from p"check.jo" import (FK_NORMAL LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE fns lib_dir locals)
 from p"checker_state.dewy" import (local_outer)
 from p"checks_compare_hints.dewy" import (local_decl_in)
-from p"ast.jo" import (NF_MUT has_flag kid kid2 kids nkids nkids2 nodes)
+from p"ast.jo" import (NF_GLOBAL NF_MUT has_flag kid kid2 kids nkids nkids2 nodes)
 from p"lower_analysis.dewy" import (checked_call_mutmask place_var)
 from p"util.jo" import (files name_of pos_file)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"lower.jo" import (race_done race_item)
-from p"types.jo" import (tkind)
+from p"types.jo" import (structs telem tkind types)
+from p"ownership.jo" import (owner_map_copies ownership_copies ownership_decls ownership_moves)
+from p"ownership_types.dewy" import (ow_field_types ow_representation ow_variant_types)
 from p"lower_helpers.dewy" import (value_helper_calls)
 from p"concurrency_parsafe.dewy" import (parsafe_demand_task parsafe_is_param parsafe_vouched)
 from p"node_store.dewy" import (NK node_d)
@@ -168,12 +170,81 @@ race_named=(f:LRWord who:string):>void=>$unsafe {
         let dpos=LRWord(nodes.ptr[LRWord(fns.ptr[f].decl)].pos)
         if in_lib(dpos) {
             let fi=pos_file(dpos)
-            if (files.ptr[fi].path.find("/core/") ?? -1) >=? 0 or (files.ptr[fi].path.find("/std/") ?? -1) >=? 0 {return}
+            if (files.ptr[fi].path.find("/core/") ?? -1) >=? 0 or (files.ptr[fi].path.find("/std/") ?? -1) >=? 0 {
+                race_library(f who)
+                return
+            }
         }
     }
     race_scan(LRWord(fns.ptr[f].body) f who false);
 }
+# The program's functions that a library function f runs, which know nothing of threads: a
+# record's `<?` or `hash`, a hook of what it holds. O(its body), once per function.
+race_library=(f:LRWord who:string):>void=>$unsafe {
+    loop l in fns.ptr[f].params {race_hooks(LRWord(locals.ptr[l].type) who)}
+    let work:array<int64>=[LRWord(fns.ptr[f].body)]
+    loop work.length >? 0 {
+        let n=work.pop()
+        if n <=? 0 or lr_is_leaf(nodes.ptr[n].kind) {continue}
+        let k=nodes.ptr[n].kind
+        let sym=LRWord(nodes.ptr[n].sym)
+        if k =? 'lambda' {
+            if sym >? 0 {work.push(LRWord(fns.ptr[sym].body))}
+            continue
+        }
+        if sym >? 0 and (k =? 'call' and nodes.ptr[n].aux =? 0 or k =? 'fnref' or k =? 'pair' or k =? 'partial' and nodes.ptr[n].aux not=? 1) {race_named(sym who)}
+        loop called in value_helper_calls(n) {race_named(called who)}
+        race_value(n who)
+        work.push(LRWord(nodes.ptr[n].a))
+        work.push(LRWord(nodes.ptr[n].b))
+        if k not=? 'for_' {
+            work.push(LRWord(nodes.ptr[n].c))
+            if k not=? 'partial' {work.push(LRWord(node_d(nodes.ptr[n].op_ext)))}
+        }
+        loop i in [0..nkids(n)) {work.push(kid(n i))}
+        loop i in [0..nkids2(n)) {work.push(kid2(n i))}
+    }
+}
+# The hooks that what node n makes, reads or declares may run here. O(its type), once per type.
+race_value=(n:LRWord who:string):>void=>$unsafe {
+    if ownership_decls.length =? 0 {return}
+    let k=nodes.ptr[n].kind
+    if k =? 'call' or k =? 'index' or k =? 'field' or k =? 'intrinsic' {race_hooks(ntype(n) who)}
+    else if k =? 'vardecl' or k =? 'for_' or k =? 'iflet' {
+        let l=LRWord(nodes.ptr[n].sym)
+        if l >? 0 and l <? locals.length and not (k =? 'vardecl' and has_flag(n NF_GLOBAL)) {race_hooks(LRWord(locals.ptr[l].type) who)}
+    }
+}
+# The drop, copy and move hooks a value of type t0 may run. (race_done holds -1 - t once asked.)
+race_hooks=(t0:LRWord who:string):>void=>$unsafe {
+    if t0 <=? 0 or ownership_decls.length =? 0 {return}
+    let t=ow_representation(t0)
+    if t <=? 0 or race_done.has(-1 - t) {return}
+    race_done[-1 - t]=true
+    let k=tkind(t)
+    if k =? 'array' or k =? 'fixed' or k =? 'opt' or k =? 'box' {race_hooks(telem(t) who); return}
+    if k =? 'enum_' {
+        loop ft in ow_variant_types(t) {race_hooks(ft who)}
+        return
+    }
+    if k not=? 'struct_' and k not=? 'tuple' {return}
+    if k =? 'struct_' {
+        let drop=LRWord(structs.ptr[LRWord(types.ptr[t].st)].drop_fn)
+        if drop >? 0 {race_named(drop who)}
+        loop hook in [ownership_copies.get(t) ownership_moves.get(t) owner_map_copies.get(t)] {
+            if hook not=? none {race_named(hook who)}
+        }
+    }
+    loop ft in ow_field_types(t) {race_hooks(ft who)}
+}
 race_target=(t:LRWord f:LRWord who:string captures:bool pos:LRWord):>void=>$unsafe {
+    # (an unpacking writes each of its places)
+    if nodes.ptr[t].kind =? 'tuple' {
+        loop part in kids(t) {
+            if part >? 0 and nodes.ptr[part].kind not=? 'hole' {race_target(part f who captures pos)}
+        }
+        return
+    }
     # (writing through a pointer changes memory the program manages itself, not the variable)
     let n=place_var(t)
     if n =? 0 {return}
@@ -210,6 +281,10 @@ lr_is_leaf=(k:NK):>bool=>match k {
 }
 race_scan=(n0:LRWord f:LRWord who:string captures:bool):>void=>$unsafe {
     if n0 =? 0 {return}
+    if ownership_decls.length >? 0 and f >? 0 {
+        loop l in fns.ptr[f].params {race_hooks(LRWord(locals.ptr[l].type) who)}
+        loop cap in fns.ptr[f].caps {race_hooks(LRWord(locals.ptr[LRWord(cap.inner)].type) who)}
+    }
     let np=nodes.ptr
     if lr_is_leaf(np[n0].kind) {return}
     let sp0=lr_sp
@@ -221,9 +296,14 @@ race_scan=(n0:LRWord f:LRWord who:string captures:bool):>void=>$unsafe {
     loop true {
         let nd=np + n
         let k=nd[0].kind
-        if (k =? 'intrinsic' and nd[0].aux =? int32(24)) or (k =? 'binary' and nd[0].aux =? int32(1)) {
+        if (k =? 'intrinsic' and nd[0].aux =? int32(24)) or (k =? 'binary' and nd[0].aux =? int32(1)) or k =? 'map_lit' {
             lr_sp=sp
             loop called in value_helper_calls(n) {race_named(called who);}
+            sp=lr_sp; st=lr_stack_p; cap=lr_stack_cap; np=nodes.ptr; nd=np + n
+        }
+        if ownership_decls.length >? 0 {
+            lr_sp=sp
+            race_value(n who);
             sp=lr_sp; st=lr_stack_p; cap=lr_stack_cap; np=nodes.ptr; nd=np + n
         }
         # (a closure or function value made here may run here, through a library's callback call,

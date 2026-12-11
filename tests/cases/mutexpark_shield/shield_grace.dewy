@@ -6,12 +6,12 @@ $runtime_checks
 
 Stop:type = type of error
 
-let drop_hits:int64<overflow='wrap'> = 0
+let drop_hits = atomic<int64<overflow='wrap'>>(0)
 
 DropHook:type = type of [
     n:int64<overflow='wrap'>
     $__drop__ = ():>void => {
-        drop_hits += n
+        drop_hits.add(n);
     }
 ]
 
@@ -91,7 +91,7 @@ main = ():>void => {
         spawn drop_worker(d_ready)
         spawn stopper(d_ready)
     }
-    printl("drop: stop={d_outcome is? Stop} hits={drop_hits}")
+    printl("drop: stop={d_outcome is? Stop} hits={drop_hits.load}")
 
     let held_lock = mutex<int64>(0)
     let s_out = mutex(ShortResult[false false])
@@ -111,5 +111,5 @@ main = ():>void => {
     }
     let lr = @(l_out.lock())
     let hl = @(held_lock.lock())
-    printl("long: stop={l_outcome is? Stop} first_ok={lr.first_ok} second_canceled={lr.second_canceled} grace_ok={lr.grace_ms_ok} held={hl} drops={drop_hits}")
+    printl("long: stop={l_outcome is? Stop} first_ok={lr.first_ok} second_canceled={lr.second_canceled} grace_ok={lr.grace_ms_ok} held={hl} drops={drop_hits.load}")
 }

@@ -3,7 +3,7 @@ from p"expression_types.dewy" import (ntype)
 
 from p"effect_types.dewy" import (EffectAtom EffectEvent PlaceIdentity)
 from p"effects.jo" import (EffectEdge effect_callback_add effect_contracts effect_counters effect_exact_rep effect_footprints_only effect_for_marks effect_limit effect_moved_out effect_policy effect_tree_facts effect_seen effect_summaries effects_active)
-from p"effect_costs.dewy" import (effect_bounds effect_cleanup effect_const_i64 effect_failure effect_intrinsic_cost effect_loop_bound_mark effect_loop_bound_pop effect_loop_bound_push effect_loop_bound_reset effect_narrow_discharged effect_note_let_bound effect_plan_cost effect_refine_discharged)
+from p"effect_costs.dewy" import (effect_atomic_add effect_bounds effect_cleanup effect_const_i64 effect_failure effect_intrinsic_cost effect_loop_bound_mark effect_loop_bound_pop effect_loop_bound_push effect_loop_bound_reset effect_narrow_discharged effect_note_let_bound effect_plan_cost effect_refine_discharged)
 from p"dewy_reader_types.dewy" import (EffectKind)
 from p"expr.jo" import (IN)
 from p"checks_thin_expr.dewy" import (is_fn_type is_map_type)
@@ -1139,6 +1139,16 @@ es_slow_call=(f:EffectScanWord n:EffectScanWord):>int64=>$unsafe {
     if effect_footprints_only and fact_nd_reads_only(n) and effect_value(ntype(kid(n 0))) {
         loop j in [0..nkids(n)) {effect_scan_node(f kid(n j));}
         return 1
+    }
+    if aux =? 0 and nodes.ptr[n].sym >? 0 and nkids(n) =? 3 and effect_atomic_add(EffectScanWord(nodes.ptr[n].sym)) {
+        let p=effect_export(f place_route(kid(n 0)))
+        if p.root =? 'global' {
+            effect_add(f EffectEvent[EffectAtom['write' p] n]);
+            effect_isolation_block(f IsolationReason.node n);
+            effect_scan_node(f kid(n 1));
+            effect_scan_node(f kid(n 2));
+            return 1
+        }
     }
     if aux =? 0 or self_callee >? 0 {
         let g:EffectScanWord=if self_callee >? 0 {self_callee} else {EffectScanWord(nodes.ptr[n].sym)}
