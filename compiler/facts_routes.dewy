@@ -34,7 +34,7 @@ from p"places.jo" import (place_locked)
 from p"proof_ops.dewy" import (result_replaced)
 from p"refine.jo" import (ref_self_active refine_active)
 from p"refine_transfers.dewy" import (ref_assume)
-from p"refine_metadata.dewy" import (int_shared_bound int_shared_bounds refine_storage representation_type)
+from p"refine_metadata.dewy" import (int_shared_bound int_shared_bounds refine_storage representation_type str_set_of)
 from p"refine_rare.dewy" import (ref_self_place_read)
 from p"refine_ops.dewy" import (ref_self_contract)
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactTerm)
@@ -359,10 +359,22 @@ fact_constant_tree=(n:RouteWord @budget:RouteWord @needs_init:bool scope:dict<in
     if k =? 'conv' and (nodes.ptr[n].aux =? int32(int64(CV.fixed2arr)) or nodes.ptr[n].aux =? int32(int64(CV.int_)) or nodes.ptr[n].aux =? int32(int64(CV.none_))) {return fact_constant_tree(RouteWord(nodes.ptr[n].a) @budget @needs_init scope)}
     if k =? 'map_lit' {
         let kt=struct_targ(RouteWord(types.ptr[fact_type(ntype(n))].st) 0)
-        if not fact_scalar(kt) and kt not=? T_STR {return false}
+        let text_set=str_set_of(kt) not=? 0
+        if not fact_scalar(kt) and kt not=? T_STR and not text_set {return false}
         loop i in [0..nkids(n)) {
             let pair=kid(n i)
-            if not fact_constant_tree(RouteWord(nodes.ptr[pair].a) @budget @needs_init scope) or not fact_constant_tree(RouteWord(nodes.ptr[pair].b) @budget @needs_init scope) {return false}
+            let key=RouteWord(nodes.ptr[pair].a)
+            if text_set and nodes.ptr[key].kind =? 'dotname' {budget -= 1}
+            else {
+                if fact_scalar(kt) and nodes.ptr[key].kind =? 'conv' and nodes.ptr[key].aux =? int32(int64(CV.refinement)) {
+                    # The actual initializer must complete its check first.
+                    needs_init=true
+                    budget -= 1
+                    key=RouteWord(nodes.ptr[key].a)
+                }
+                if not fact_constant_tree(key @budget @needs_init scope) {return false}
+            }
+            if not fact_constant_tree(RouteWord(nodes.ptr[pair].b) @budget @needs_init scope) {return false}
         }
         return true
     }
