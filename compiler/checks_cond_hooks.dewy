@@ -21,6 +21,7 @@ from p"type_ops.dewy" import (dt mk_union)
 from p"util.jo" import (name_of)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"checker_narrow_rollback.dewy" import (narrow_restore narrow_returned)
+from p"one_off_errors.dewy" import (open_error_returns open_error_tail_join)
 
 CondHookWord:type=int64<overflow='wrap'>
 cond_returned=(changes:int64 jumps:int64 body:int64):>void=>{
@@ -58,16 +59,17 @@ cond_union=(a:int64 b:int64):>int64=>{
     mk_union([a b])
 }
 # (both values take the expected type; without one, their join)
-cond_join=(va:int64 vb:int64 ex:int64 pos:int64):>int64=>{
+cond_join=(va:int64 vb:int64 ex:int64 conditional:int64):>int64=>{
     if ex =? 0 {
         let wide=cond_widen_literal(va vb)
         if wide =? 0 {wide=cond_widen_literal(vb va)}
         if wide not=? 0 {return wide}
-        return join_types(va vb pos)
+        return join_types(va vb nodes[conditional].pos)
     }
-    coerce(va ex);
-    coerce(vb ex);
-    ex
+    let result=if open_error_returns.length >? 0 {open_error_tail_join(conditional ntype(va) ntype(vb) ex)} else {ex}
+    coerce(va result);
+    coerce(vb result);
+    result
 }
 # `if a is? int [a] else a`, a an `int | array<...>`: an array literal of values the other
 # branch's union (or optional) elements hold is an array of those, so the two join.

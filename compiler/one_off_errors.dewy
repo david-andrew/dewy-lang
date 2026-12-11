@@ -1,5 +1,5 @@
 $runtime_checks
-from p"ast.jo" import (NF_CHECKED NF_EXTERN add_flag has_flag mk nodes set_list)
+from p"ast.jo" import (NF_CHECKED NF_EXTERN add_flag has_flag mk nkids nodes set_list)
 from p"check.jo" import (ctxs cx fns)
 from p"checked_expression_nodes.dewy" import (type_node_of)
 from p"coerce_expression.dewy" import coerce
@@ -8,6 +8,7 @@ from p"checker_expr.dewy" import (check_expr)
 from p"checker_type_entries.dewy" import (check_struct_fields)
 from p"checks_builders.dewy" import (bc_block bc_call bc_str bc_field bc_ident bc_let bc_stmt)
 from p"checks_main.dewy" import main_error_said_field
+from p"checks_thin_expr.dewy" import block_tail
 from p"dewy_reader.dewy" import rd_context_record
 from p"diagnostic_exit.dewy" import fatal
 from p"error_ops.dewy" import (family_annotation nominal_descends nominal_family nominal_family_parent nominal_set_parent value_members)
@@ -104,6 +105,19 @@ open_error_admit_type=(f:ShapeWord t:ShapeWord):>void=>$unsafe {
         }
     }
     if added {ctxs.ptr[cx].ret=int32(mk_union(have))}
+}
+# A direct tail conditional returns whichever arm runs. Admit their contextual
+# error types before coercing either arm to the result's union. Other
+# conditionals can have the same expected type without returning from here.
+open_error_tail_join=(n:ShapeWord left:ShapeWord right:ShapeWord expected:ShapeWord):>ShapeWord=>$unsafe {
+    if cx <? 0 {return expected}
+    let f=ShapeWord(ctxs.ptr[cx].inst)
+    if not open_error_returns.has(f) {return expected}
+    let body=ShapeWord(fns.ptr[f].body)
+    if nkids(body) =? 0 or block_tail(body) not=? n {return expected}
+    open_error_admit_type(f left)
+    open_error_admit_type(f right)
+    ShapeWord(ctxs.ptr[cx].ret)
 }
 # The first recursive caller exposes the result known by this point in the
 # pass. Keep its ABI fixed until the checker can replay all uses.
@@ -346,6 +360,9 @@ select_error_shape=(row:ShapeWord n:ShapeWord):>ShapeWord=>$unsafe {
     if matches.length =? 0 {
         let help=if nearest =? "" {"check the field names and types on the errors this program constructs"} else {nearest}
         err_notes.push([(-1) "help: {help}"])
+        if open_error_returns.length >? 0 and open_error_returns.has(ShapeWord(ctxs.ptr[cx].inst)) {
+            err_notes.push([(-1) "help: if the matching error is built later in this function, write `error & {dt(row)}` in the function's result type so the pattern can see it"])
+        }
         fatal(nodes.ptr[n].pos "no error in this program matches error & {dt(row)}")
     }
     let selected=mk_union(matches)
