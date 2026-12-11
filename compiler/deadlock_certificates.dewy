@@ -258,6 +258,7 @@ nd_walk=(n:CertificateWord @held:array<DlHeld>):>void=>$unsafe {
         return
     }
     if k =? 'while_' and deadlock_atomics {nd_poll(n)}
+    if k =? 'while_' and nodes.ptr[CertificateWord(nodes.ptr[n].a)].kind =? 'bool_lit' and dc_mod + dc_qmod + dc_smod >? -3 {nd_spins(n)}
     if k =? 'intrinsic' and nodes.ptr[n].aux =? int32(IN.syscall) {nd_syscall(n)}
     if k =? 'call' {nd_call(n @held)}
     else if k =? 'propagate' or k =? 'parallel_region' {
@@ -339,6 +340,51 @@ nd_polled=(n:CertificateWord lp:CertificateWord depth:CertificateWord):>string=>
         if inner.length >? 0 {return inner}
     }
     ""
+}
+# A loop over a queue's values that only the queue's end leaves: once its task is canceled each
+# wait gives `Canceled` at once, and it goes around for good.
+nd_spins=(lp:CertificateWord):>void=>$unsafe {
+    let waits=false
+    let left=false
+    nd_closes(CertificateWord(nodes.ptr[lp].b) false true @waits @left)
+    if not waits or left {return}
+    nd_wait(nodes.ptr[lp].pos "goes around a queue's values")
+    nd_bad(nodes.ptr[lp].pos "loop is left only when its queue closes, and goes around forever once its task is canceled" "leave it on `Canceled` too, or loop over the queue (`loop x in queue or_throw`)")
+}
+# Whether n waits on a queue (waits) and has a way out that is not a close's (left).
+nd_closes=(n:CertificateWord closed:bool inner:bool @waits:bool @left:bool):>void=>$unsafe {
+    if n =? 0 {return}
+    let k=nodes.ptr[n].kind
+    if k =? 'lambda' or k =? 'fnref' {return}
+    if k =? 'call' and (dc_chan_call(n) =? 1 or dc_chan_call(n) =? 2) {waits=true}
+    if (k =? 'return_' or k =? 'propagate' or k =? 'break_' and (inner or node_sval(nodes.ptr[n].op_ext) not=? 0)) and not closed {left=true}
+    let mine=inner and k not=? 'while_' and k not=? 'for_'
+    if k =? 'if_' and nd_is_closed(CertificateWord(nodes.ptr[n].a)) {
+        nd_closes(CertificateWord(nodes.ptr[n].b) true mine @waits @left)
+        nd_closes(CertificateWord(nodes.ptr[n].c) closed mine @waits @left)
+        return
+    }
+    let only=closed
+    if k =? 'arm' and nkids(n) >? 0 {
+        only=true
+        loop p in kids(n) {
+            if nodes.ptr[p].kind not=? 'pvariant' or not name_of(CertificateWord(nodes.ptr[p].name)).startswith("Closed") {only=closed}
+        }
+    }
+    loop c in [CertificateWord(nodes.ptr[n].a) CertificateWord(nodes.ptr[n].b) CertificateWord(nodes.ptr[n].c)] {nd_closes(c only mine @waits @left)}
+    loop c in kids(n) {nd_closes(c only mine @waits @left)}
+}
+nd_is_closed=(c0:CertificateWord):>bool=>$unsafe {
+    let c=c0
+    loop c not=? 0 and (nodes.ptr[c].kind =? 'conv' or nodes.ptr[c].kind =? 'block' and nkids(c) =? 1 or nodes.ptr[c].kind =? 'exprstmt') {
+        c=if nodes.ptr[c].kind =? 'block' {kid(c 0)} else {CertificateWord(nodes.ptr[c].a)}
+    }
+    if c =? 0 {return false}
+    if nodes.ptr[c].kind =? 'or_' {return nd_is_closed(CertificateWord(nodes.ptr[c].a)) and nd_is_closed(CertificateWord(nodes.ptr[c].b))}
+    if nodes.ptr[c].kind not=? 'istype' {return false}
+    let t=CertificateWord(nodes.ptr[c].b)
+    if nodes.ptr[t].kind =? 'typeapply' {t=CertificateWord(nodes.ptr[t].a)}
+    nodes.ptr[t].kind =? 'tname' and (if nodes.ptr[t].aux =? int32(-7) {type_str(CertificateWord(nodes.ptr[t].ival))} else {name_of(CertificateWord(nodes.ptr[t].name))}).startswith("Closed")
 }
 # The ways out of loop lp in its body: what each one's nearest condition polls (ways), or free.
 nd_exits=(n:CertificateWord lp:CertificateWord polled:string inner:bool @ways:array<string> @free:bool):>void=>$unsafe {

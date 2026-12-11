@@ -1,0 +1,31 @@
+# modes: native
+# A loop that only a close leaves goes around forever once canceled.
+$no_deadlocks
+let flag=atomic(1)
+yes=():>bool=>flag.load =? 1
+no=():>bool=>flag.load =? 2
+main=()=>{
+  let c=channel<int64>(1)
+  concurrent {
+    spawn {
+      c.close()
+      c.send(5);
+      c.send(5);
+      c.send(0);
+    }
+    sleep(0s);
+    spawn {
+      loop i in [0..5) {
+        c.send(i) or_throw
+      }
+      c.send(2);
+    }
+    sleep(1ms);
+    loop true {
+      let v=c.receive
+      if v is? Closed<int64> {break}
+    }
+    sleep(1ms);
+  }
+  printl"done"
+}
