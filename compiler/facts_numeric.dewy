@@ -695,7 +695,16 @@ fact_quotient_divisor=(s:FactState q:NumericWord):>NumericWord=>$unsafe {
 # `lo <? hi` gives `lo <=? mid <? hi` (a binary search's probe). O(1) row lookups.
 fact_midpoint=(@s:FactState n:NumericWord v:NumericWord sum:NumericWord):>void=>{
     let t=fact_terms[sum]
-    if t.op not=? 'plus' or t.a =? 0 or t.b =? 0 or t.a =? t.b {return}
+    if t.op not=? 'plus' or t.a =? 0 or t.b =? 0 {return}
+    # If both captured addends are strictly below a common bound, so is their
+    # floor average, in either order. Only inspect the first addend's indexed
+    # upper rows when evaluating a midpoint. The sum term denotes exact addition.
+    let ri=fact_difference_head(s t.a 1)
+    loop ri >=? 0 {
+        let row=s.differences[ri]
+        ri=fact_difference_next(s ri 1)
+        if row.limit <? 0 and fact_compare(s 'lt' t.b row.b) =? 1 {fact_difference(@s v row.b (-1) n)}
+    }
     loop side in [0..2) {
         let p=if side =? 0 {t.a} else {t.b}
         let q=if side =? 0 {t.b} else {t.a}

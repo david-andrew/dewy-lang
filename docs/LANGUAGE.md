@@ -5911,7 +5911,10 @@ if `order` starts with indices of `edges` and the loop only pushes indices of `e
 guard, as in `if edges.length >? 0 { order.push(0) }`. The same holds of a stack
 emptied with `pop`, and of the parts
 of pairs or records: with a queue of `[r c]`, each pushed where `grid[r][c]` is in bounds,
-`grid[r][c]` needs no check when `let [r c] = queue.pop()` reads one back.
+`grid[r][c]` needs no check when `let [r c] = queue.pop()` reads one back. A filtered comprehension can
+supply those coordinates to `extend`, or provide candidates to pick by index.
+On a rectangular grid, averaging two in-bounds coordinates with `(a+b)//2`
+keeps the result within the same axis.
 
 Changing the length of an array that a loop iterates by value is a compile error
 if the loop can repeat after the change. This applies to a binding or field path

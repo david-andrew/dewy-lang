@@ -20,6 +20,9 @@ from p"facts_index_writes.dewy" import (fact_set_bound)
 from p"facts_index_writes.dewy" import (fact_add_projection)
 from p"facts_value_queries.dewy" import (fact_bound)
 from p"facts_projection_queries.dewy" import (fact_projection_find)
+from p"ownership.jo" import (ownership_decls)
+from p"ownership_types.dewy" import (ownership_fact_type)
+from p"checks_thin_expr.dewy" import (is_map_type)
 from p"facts_arith.dewy" import (fact_unknown)
 from p"floats.jo" import (ff_conversions)
 from p"isolation_ops.dewy" import (isolation_children)
@@ -29,7 +32,7 @@ from p"proofs.jo" import (proof_active proof_decls)
 from p"proof_ops.dewy" import (proof_term)
 from p"refine.jo" import (ref_narrowing)
 from p"refinement_types.dewy" import (FactBound FactRequest)
-from p"types.jo" import (T_U64 is_int targ telem tkind types)
+from p"types.jo" import (T_U64 fields structs is_int targ telem tkind types)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"util.jo" import (err_notes)
 from p"witness_nodes.dewy" import (wit_text)
@@ -68,18 +71,30 @@ fact_int_rows=(t:PlanWord):>bool=>{
     let e=fact_type(telem(r))
     fact_scalar(e) and is_int(e) and e not=? T_U64
 }
-# Whether component c of tuple type t is an integer such facts describe.
-fact_int_component=(t:PlanWord c:PlanWord):>bool=>$unsafe {
-    if tkind(t) not=? 'tuple' or c >=? 8 or c >=? PlanWord(types.ptr[t].nargs) {return false}
-    let ct=fact_type(targ(t c))
+# Component facts are stored by position; record values are projected by field name.
+# Copy hooks can construct a different value, so only plain records qualify.
+fact_component_count=(t:PlanWord):>PlanWord=>$unsafe {
+    if tkind(t) =? 'tuple' {return min(PlanWord(types.ptr[t].nargs) 8)}
+    if tkind(t) not=? 'struct_' or is_map_type(t) {return 0}
+    let st=structs.ptr[PlanWord(types.ptr[t].st)]
+    if st.nvariants not=? 0 or st.union_ or st.soa_ or ownership_decls.length >? 0 and ownership_fact_type(t) {return 0}
+    min(PlanWord(st.nfields) 8)
+}
+fact_component_type=(t:PlanWord c:PlanWord):>PlanWord=>$unsafe {
+    if tkind(t) =? 'tuple' {return fact_type(targ(t c))}
+    fact_type(PlanWord(fields.ptr[PlanWord(structs.ptr[PlanWord(types.ptr[t].st)].fields) + c].type))
+}
+fact_component_key=(t:PlanWord c:PlanWord):>PlanWord=>$unsafe {
+    if tkind(t) =? 'tuple' {return c}
+    PlanWord(fields.ptr[PlanWord(structs.ptr[PlanWord(types.ptr[t].st)].fields) + c].name)
+}
+fact_int_component=(t:PlanWord c:PlanWord):>bool=>{
+    let ct=fact_component_type(t c)
     fact_scalar(ct) and is_int(ct) and ct not=? T_U64
 }
-# The tuple components with such facts, or 0 for any other type.
-fact_int_components=(t:PlanWord):>PlanWord=>$unsafe {
-    if tkind(t) not=? 'tuple' {return 0}
-    loop c in [0..min(PlanWord(types.ptr[t].nargs) 8)) {
-        if fact_int_component(t c) {return min(PlanWord(types.ptr[t].nargs) 8)}
-    }
+fact_int_components=(t:PlanWord):>PlanWord=>{
+    let count=fact_component_count(t)
+    loop c in [0..count) {if fact_int_component(t c) {return count}}
     0
 }
 # Bound element v of base (of tuple type t) by base's component facts. O(components).
@@ -90,7 +105,7 @@ fact_component_bounds=(@s:FactState base:PlanWord v:PlanWord t:PlanWord):>void=>
         let below=fact_projection_find(s base fact_component_selector(c true) false)
         if hull <? 0 and below <? 0 {continue}
         if s.projections.length + 1 >=? FACT_CAP {return}
-        let part=fact_project(@s v c false fact_type(targ(t c)))
+        let part=fact_project(@s v fact_component_key(t c) false fact_component_type(t c))
         if hull >=? 0 {
             let b=fact_bound(s part)
             let h=fact_bound(s s.projections[hull].value)
