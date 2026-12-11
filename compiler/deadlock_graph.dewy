@@ -25,7 +25,7 @@ dl_scan_calls=(f:GraphWord n:GraphWord):>void=>$unsafe {
     let k=nodes.ptr[n].kind
     if dir_deadlocks_any and nodes.ptr[n].sym >? 0 and (k =? 'lambda' or k =? 'fnref' or k =? 'partial') {nd_indirect[GraphWord(nodes.ptr[n].sym)]=true}
     if k =? 'call' and nodes.ptr[n].aux =? 1 {
-        dl_param_calls[GraphWord(nodes.ptr[n].a)]=f
+        dl_param_calls[n]=f
         let g=local_literal_fn(GraphWord(nodes.ptr[n].a) 0)
         if g >? 0 and g not=? f and g <? fns.length {
             let list=dl_callers.get(g) ?? []
@@ -280,6 +280,21 @@ deadlock_finalize=():>void=>$unsafe {
             work.push(f)
         }
     }
+    # (a call of a local that holds a function is a call of it)
+    loop [call f] in dl_param_calls {
+        let g=dl_fn_arg(GraphWord(nodes.ptr[call].a))
+        if g <=? 0 or g >=? fns.length {continue}
+        let list=dl_callers.get(g) ?? []
+        list.push(f)
+        dl_callers[g]=list
+        loop a in kids(call) {
+            if is_fn_type(ntype(a)) {
+                let given=dl_givens.get(g) ?? []
+                given.push(a)
+                dl_givens[g]=given
+            }
+        }
+    }
     let given_to:dict<int64 array<int64>>=[]
     # (function -> the functions it hands its own function parameters to, and its closures calling them)
     let takes:dict<int64 array<int64>>=[]
@@ -301,8 +316,8 @@ deadlock_finalize=():>void=>$unsafe {
             }
         }
     }
-    loop [callee f] in dl_param_calls {
-        let p=dl_param_root(callee)
+    loop [call f] in dl_param_calls {
+        let p=dl_param_root(GraphWord(nodes.ptr[call].a))
         if p >? 0 and GraphWord(locals.ptr[p].owner) not=? f {
             let list=takes.get(GraphWord(locals.ptr[p].owner)) ?? []
             list.push(f)

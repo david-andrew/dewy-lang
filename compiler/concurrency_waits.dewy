@@ -246,11 +246,11 @@ concurrency_given_blocks=(n:WaitingWord @seen:dict<int64 bool>):>bool=>$unsafe {
 # Frozen NK action mask table (child walk bits + bit 7 for special checks, bit 6 for sharing-only ident; 256-entry uint8-indexed).
 const CW_ACT_TAB:array<uint8 length=256>=[
     0 0 0 16 0 0 0 64 1 0 145 19 1 131 3 3 \
-    1 3 1 0 18 16 16 7 17 1 7 1 0 0 147 16 \
+    1 3 1 0 18 144 16 7 17 1 7 1 0 0 147 16 \
     7 1 0 0 145 2 3 1 3 3 1 0 0 1 0 23 \
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
     0 1 3 16 0 1 0 0 1 0 0 0 16 0 0 0 \
-    0 0 0 0 0 0 0 1 0 0 1 0 0 0 0 0 \
+    0 0 0 0 0 0 0 1 0 128 1 0 0 0 0 0 \
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
@@ -315,7 +315,14 @@ cw_check_special=(n:WaitingWord @seen:dict<int64 bool> sharing:bool):>bool=>$uns
             }
             return false
         }
-        <'pair'> => {
+        <'map_lit'> => {
+            loop f in value_helper_calls(n) {
+                if concurrency_blocks(f @seen sharing) {return true}
+            }
+            return false
+        }
+        # (a generator's body runs where it is read; its arguments and captures come from here)
+        <'pair' | 'lazy_'> => {
             if nodes.ptr[n].sym >? 0 and concurrency_blocks(WaitingWord(nodes.ptr[n].sym) @seen sharing) {return true}
             return false
         }
