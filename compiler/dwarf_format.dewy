@@ -61,6 +61,7 @@ const DL_CONST=4
 const DL_FCONST=5
 const DL_ADDR=6
 const DL_ENV=7 # in a closure's environment, at the kind's bits from 8 up past its address: that is in register r, or in the frame at r's off (bit 8 of r set)
+const DL_WORD=32 # (with DL_REG or DL_MEM) an `int` kept as a plain word
 const DL_CELL=64 # (with DL_MEM, DL_MEMAT or DL_ENV) a cell closures share, whose value is 24 bytes into it
 const DL_DEREF=128 # (with DL_ENV) the value's address is there
 
@@ -614,6 +615,7 @@ dw_line_section=(text_addr:DWord text_len:DWord dir:string):>array<uint8>=>$unsa
 # the type of the variable of dbg_raw's entry e, as a debugger reads it where the entry says
 dw_var_type=(e:DWord):>DWord=>$unsafe {
     let l=dw_inputs[0].dbg_raw[0].ptr[e]
+    if dw_inputs[0].dbg_raw[0].ptr[e + 1] & DL_WORD not=? 0 {return dw_inputs[0].T_INT[0]}
     if dw_inputs[0].dbg_raw[0].ptr[e + 1] & (DL_CELL | DL_DEREF) not=? 0 {return dw_inputs[0].locals[0].ptr[l].type}
     dw_inputs[0].host[0].store_type(l)
 }
@@ -715,7 +717,7 @@ dw_function_vars=(text_addr:DWord k0:DWord @loc:array<uint8>):>void=>$unsafe {
     loop _ in ends {dw_sb.push(0)}
 }
 dw_receiver_fields=(@loc:array<uint8> e:DWord names:dict<string bool>):>void=>$unsafe {
-    let kind=dw_inputs[0].dbg_raw[0].ptr[e + 1] & 63
+    let kind=dw_inputs[0].dbg_raw[0].ptr[e + 1] & 31
     if kind not=? DL_MEM and kind not=? DL_MEMAT and kind not=? DL_ENV {return}
     let t=dw_prune(dw_inputs[0].locals[0].ptr[dw_inputs[0].dbg_raw[0].ptr[e]].type)
     if dw_inputs[0].types[0].ptr[t].kind not=? 'struct_' {return}
@@ -1367,22 +1369,22 @@ dbg_vars=(k0:DWord):>array<[int64 bool]>=>$unsafe {
 
 # a variable's place (x64.jo's dbg_function: kind, r, off) as a DWARF expression, at the end of e
 dw_loc_expr=(@e:array<uint8> kind:DWord r:DWord off:DWord):>void=>$unsafe {
-    if kind & 63 =? DL_REG {
+    if kind & 31 =? DL_REG {
         if r <? 32 {e.push(uint8((0x50 + r) & 0xff))}
         else {
             e.push(0x90)
             uleb(@e  r)
         }
     }
-    else if kind & 63 =? DL_MEM {dw_breg(@e  r  off)}
-    else if kind & 63 =? DL_MEMAT or kind & 63 =? DL_ENV {
+    else if kind & 31 =? DL_MEM {dw_breg(@e  r  off)}
+    else if kind & 31 =? DL_MEMAT or kind & 31 =? DL_ENV {
         dw_breg(@e  r & 255  off)
-        if kind & 63 =? DL_MEMAT or r >? 255 {e.push(0x06)} # DW_OP_deref
+        if kind & 31 =? DL_MEMAT or r >? 255 {e.push(0x06)} # DW_OP_deref
         if kind >> 8 not=? 0 {
             e.push(0x23) # DW_OP_plus_uconst
             uleb(@e  kind >> 8)
         }
-        if kind & (DL_CELL | DL_DEREF) not=? 0 and kind & 63 =? DL_ENV {e.push(0x06)}
+        if kind & (DL_CELL | DL_DEREF) not=? 0 and kind & 31 =? DL_ENV {e.push(0x06)}
         if kind & DL_CELL not=? 0 {
             e.push(0x23)
             uleb(@e  24)

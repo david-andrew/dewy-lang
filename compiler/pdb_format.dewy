@@ -6,7 +6,7 @@ $runtime_checks
 from p"@lib/core/rt.jo" import (__str_slice)
 from p"elf_format.dewy" import (elf_append_bytes elf_syms put16 put32 put64)
 from p"module_paths.dewy" import (is_abs_path)
-from p"dwarf_format.dewy" import (DL_CONST DL_MEM DL_MEMAT DL_REG DW_BOX DW_BOXP DW_BYTE DW_FLEX DW_HDR DW_LONG DW_PTR DW_STRHDR DW_STRPTR DW_TAGS DW_VARIANT DW_VOIDP dbg_vars dw_align_up dw_inputs dw_pos_file dw_prune dw_talign dw_targ dw_tkind dw_tsize dw_word_optional)
+from p"dwarf_format.dewy" import (DL_CELL DL_CONST DL_MEM DL_MEMAT DL_REG DW_BOX DW_BOXP DW_BYTE DW_FLEX DW_HDR DW_LONG DW_PTR DW_STRHDR DW_STRPTR DW_TAGS DW_VARIANT DW_VOIDP dbg_vars dw_align_up dw_inputs dw_pos_file dw_prune dw_talign dw_targ dw_tkind dw_tsize dw_var_type dw_word_optional)
 PWord:type=int64<overflow='wrap'>
 const PDB_BLOCK=4096
 
@@ -1057,12 +1057,13 @@ cv_locals=(@out:array<uint8> k0:PWord):>void=>$unsafe {
     loop v in dbg_vars(k0) {
         let k=v[0]
         let l=dw_inputs[0].dbg_raw[0].ptr[k]
-        let kind=dw_inputs[0].dbg_raw[0].ptr[k + 1]
+        let raw_kind=dw_inputs[0].dbg_raw[0].ptr[k + 1]
+        let kind=if raw_kind & DL_CELL not=? 0 and raw_kind & 31 =? DL_MEMAT {0} else {raw_kind & 31}
         let r=dw_inputs[0].dbg_raw[0].ptr[k + 2]
         let off=dw_inputs[0].dbg_raw[0].ptr[k + 3]
         let lo=dw_inputs[0].dbg_raw[0].ptr[k + 4]
         let hi=dw_inputs[0].dbg_raw[0].ptr[k + 5]
-        let ti=cv_type(dw_inputs[0].host[0].store_type(l))
+        let ti=cv_type(dw_var_type(k))
         let nm=dw_inputs[0].names[0].ptr[PWord(dw_inputs[0].locals[0].ptr[l].name)]
         if kind =? DL_CONST and lo <? hi {
             let b:array<uint8>=[]

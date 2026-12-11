@@ -2,10 +2,10 @@ $runtime_checks
 
 from p"@lib/core/rt.jo" import (__str_slice)
 from p"checker_state.dewy" import (local_env_off local_vreg)
-from p"debug_scopes.dewy" import (dbg_scopes debug_scope_of)
+from p"debug_scopes.dewy" import (dbg_scopes dbg_words debug_scope_of)
 from p"lower_storage.dewy" import (is_shared)
 from p"ir_types.dewy" import (IrFn)
-from p"dwarf_format.dewy" import (DL_ADDR DL_CELL DL_CONST DL_DEREF DL_ENV DL_FCONST DL_MEM DL_MEMAT DL_NONE DL_REG LF_MUTPARAM LF_PARAM dw_inputs dw_pos_file)
+from p"dwarf_format.dewy" import (DL_ADDR DL_CELL DL_CONST DL_DEREF DL_ENV DL_FCONST DL_MEM DL_MEMAT DL_NONE DL_REG DL_WORD LF_MUTPARAM LF_PARAM dw_inputs dw_pos_file)
 from p"x64_allocate.dewy" import (slot_off vspill)
 from p"x64_emit.dewy" import (call_sites dbg_pos rsp_rows)
 from p"backend_analysis.dewy" import (LOC_CONST LOC_FCONST LOC_SLOT LOC_SPILL v_live vcval vloc vslot vsoff)
@@ -87,7 +87,8 @@ native_debug_function=(input:ptr<IrFn> code_end:NWord start:NWord body:NWord dwr
             off=slot_offsets[NWord(locals[l].offset)]
         }
         else {
-            let v=NWord(local_vreg(int64(l)))
+            let word=dbg_words.get(l)
+            let v=NWord(word ?? local_vreg(int64(l)))
             if v >=? np and v <? NWord(first_vreg.length) {wrote=NWord(first_vreg[int64(v)])}
             if v >=? 0 and v <? nt {
                 # (the vreg holds the variable's address: by reference, a mut parameter, a struct parameter)
@@ -129,6 +130,7 @@ native_debug_function=(input:ptr<IrFn> code_end:NWord start:NWord body:NWord dwr
                     off=vcval[v]
                 }
                 if e <? 0 {hi=lo}
+                if word isnt? none {kind=kind | DL_WORD}
             }
         }
         if fl & LF_PARAM =? 0 and wrote >=? 0 {
