@@ -32,7 +32,7 @@ def test_unwritten_scenarios_build_and_run(compiler, tmp_path):  # noqa: F811
     runner = pm.Runner(compiler, tmp_path)
     for index, scenario in enumerate(pmx.SCENARIOS):
         for looped in (False, True):
-            if scenario.loop_only and not looped:
+            if scenario.loop_only and not looped or scenario.straight_only and looped:
                 continue
             source = scenario.program('', looped)
             status, detail = runner.check(pm.Program(f'base-{index}', source, None, 'base.dewy'), source)

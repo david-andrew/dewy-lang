@@ -73,7 +73,7 @@ class Subject:
 
     @property
     def root(self) -> str:
-        return self.place.split('.')[0]
+        return re.split(r'[.\[]', self.place)[0]
 
 
 @dataclass(frozen=True)
@@ -93,6 +93,7 @@ class Scenario:
     main: str = ''           # main's body when f needs more than literal arguments
     decls: str = ''          # types or helpers the program needs before f
     loop_only: bool = False  # the fact is a loop's: no straight-line variant
+    straight_only: bool = False  # the use consumes the fact (a pop): no looped variant
 
     def program(self, write: str, looped: bool, global_decl: str = '', args: str | None = None) -> str:
         if looped and self.own_loop:
@@ -241,6 +242,28 @@ SCENARIOS = (
                    '__pm_expr = (@s:array<int> depth:int):>int => {\n'
                    '    if depth =? 5 { return 0 }\n    __pm_cell(@s depth)\n}\n'
                    'let st:array<int> = []\n'),
+    # a small literal dictionary's values bound what is read from it (ad087b9d4)
+    Scenario('literal dictionary', 'divisor', 'key:0..1', '0',
+             'let table:totaldict<0..1 int> = [0 -> 2 1 -> 4]\n    {W}\n    {U}', 'printl(8 // table[key])',
+             (Subject('table[0]', 'int', 'int', '0'),)),
+    # a helper that always adds to the collection it is lent (d6191cf6a)
+    Scenario('always-pushing helper', 'index read', 'n:int64', '0',
+             'let xs:array<int64> = []\n    __pm_fill(@xs)\n    {W}\n    {U}', 's = xs[0]',
+             (Subject('xs', 'array', 'array<int64>', ''),),
+             decls='__pm_fill = (@xs:array<int64>):>void => {\n    if xs.length >? 0 {xs.pop();}\n    xs.push(7)\n}\n'),
+    Scenario('always-pushing helper', 'stack pop', 'n:int64', '0',
+             'let xs:array<int64> = []\n    __pm_fill(@xs)\n    {W}\n    {U}', 's = xs.pop()',
+             (Subject('xs', 'array', 'array<int64>', ''),), straight_only=True,
+             decls='__pm_fill = (@xs:array<int64>):>void => {\n    if xs.length >? 0 {xs.pop();}\n    xs.push(7)\n}\n'),
+    # a counter stepped under a guard on its type's end (3dc1b767d, tests/cases/guarded_step)
+    Scenario('guarded step', 'fixed-width fit', 'b:int64 step:int64', '9 2', '', 's = k',
+             (Subject('k', 'int', 'int64', 'step + k'),), own_loop=True, loop_only=True,
+             loop_body='if step <? 1 { return 0 }\n    let k:int64 = 0\n    loop k <? b {\n'
+                       '        if k >? int64.max - step { break }\n        k += step\n        {W}\n    }\n    {U}'),
+    Scenario('guarded range step', 'fixed-width fit', 'a:int64 step:int64 b:int64', '4 2 9',
+             'if step <? 1 or a >? int64.max - step { return a }\n    {W}\n    {U}',
+             'loop k in [a, a + step..b) { s = k }',
+             (Subject('step', 'int', 'int64', 'int64.max'), Subject('a', 'int', 'int64', 'int64.max'))),
     # a float guard and a vector-lane guard
     Scenario('float guard', 'index read', 't:float64', '2.5',
              'let xs = [5 6 7 8]\n    if 0.0 <=? t and t <? 4.0 {\n    {W}\n    {U}\n    }', 's = xs[int(t)]',
@@ -353,7 +376,7 @@ def programs():
 def combinations():
     """(name, source) for every combination; the program-level styles change the source."""
     for scenario, looped in itertools.product(SCENARIOS, (False, True)):
-        if scenario.loop_only and not looped:
+        if scenario.loop_only and not looped or scenario.straight_only and looped:
             continue
         where = 'loop' if looped else 'straight'
         for style, subject in itertools.product(WRITE_STYLES, scenario.subjects):
