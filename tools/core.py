@@ -9,6 +9,7 @@
     python3 -m tools.core path
     python3 -m tools.core cases [-k expression] [--update]
     python3 -m tools.core ladder [--update-ratchet]
+    python3 -m tools.core newcomer [--record]
     python3 -m tools.core speed [--base REV] [--checkpoint TAG] [--limit 1.0] [--release]
     python3 -m tools.core bench [-k WORDS] [--instructions] [--baseline REV]
     python3 -m tools.core fuzz [--seed N] [--count N] [--minutes M]
@@ -308,6 +309,9 @@ def test(binary: Path, arguments: list[str], quick: bool, base: str | None = Non
             site = subprocess.call([sys.executable, str(ROOT / 'site/scripts/check_dewy_examples.py'),
                                     '--compiler', str(binary), '--scratch', str(CACHE / 'site-examples')], cwd=ROOT)
             failed = site != 0 or failed
+            # The frozen newcomer first drafts (~2 s): a change that starts rejecting them must say so.
+            from tools import newcomer
+            failed = newcomer.run(binary, workers=count or 1) != 0 or failed
         if failed and not every:
             return 1
     env = {k: v for k, v in os.environ.items()
@@ -333,14 +337,14 @@ def test(binary: Path, arguments: list[str], quick: bool, base: str | None = Non
 
 
 # Their children never open a window; `run`, `watch` and the others keep the caller's display.
-HARNESSES = ('test', 'cases', 'ladder', 'speed', 'bench', 'fuzz')
+HARNESSES = ('test', 'cases', 'ladder', 'newcomer', 'speed', 'bench', 'fuzz')
 
 
 def main(argv: list[str] | None = None) -> int:
     cli = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     cli.add_argument('--bootstrap', '--bootstrap-archive', action='store_true', help='build with the pinned G2 and verify convergence')
     cli.add_argument('--seed-cache', type=Path, help='G2 cache directory for --bootstrap')
-    cli.add_argument('command', choices=('path', 'test', 'cases', 'ladder', 'build', 'check', 'run', 'watch', 'new', 'lsp',
+    cli.add_argument('command', choices=('path', 'test', 'cases', 'ladder', 'newcomer', 'build', 'check', 'run', 'watch', 'new', 'lsp',
                                         'fmt', 'speed', 'bench', 'fuzz'))
     cli.add_argument('arguments', nargs=argparse.REMAINDER,
                      help='arguments for pytest, speed, bench or the compiler; test --quick selects the smoke suite')
@@ -375,7 +379,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == 'fuzz' and any(a.split('=')[0] in ('--compiler', '--print') for a in args.arguments):
         from tools.compiler import dewy_fuzz
         return dewy_fuzz.main(args.arguments)
-    if args.command in ('cases', 'ladder',) and any(a.split('=')[0] == '--compiler' for a in args.arguments):
+    if args.command in ('cases', 'ladder', 'newcomer') and any(a.split('=')[0] == '--compiler' for a in args.arguments):
         from importlib import import_module
         return import_module(f'tools.{args.command}').main(args.arguments)
     try:
@@ -386,7 +390,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == 'path':
         print(binary)
         return 0
-    if args.command in ('cases', 'ladder',):
+    if args.command in ('cases', 'ladder', 'newcomer'):
         from importlib import import_module
         scratch.activate()
         status = 1
