@@ -38,6 +38,8 @@ function activate(context, vscode, splitArguments) {
             return config;
         },
         async resolveDebugConfigurationWithSubstitutedVariables(folder, config) {
+            // (VS Code runs every provider of the type in turn: one already resolved stays so)
+            if (config.type !== 'dewy-core') return config;
             let directory;
             try {
                 if (!vscode.workspace.isTrusted) throw new Error('Trust this workspace before debugging.');
@@ -84,9 +86,12 @@ function activate(context, vscode, splitArguments) {
     };
     context.subscriptions.push(output,
         vscode.debug.registerDebugConfigurationProvider('dewy-core', provider),
-        // (so the Run and Debug menu offers the open file with no launch.json)
+        // So the Run and Debug menu offers the open file with no launch.json. It only provides:
+        // a second registered resolver would be handed the first one's resolved configuration.
         ...(vscode.DebugConfigurationProviderTriggerKind
-            ? [vscode.debug.registerDebugConfigurationProvider('dewy-core', provider, vscode.DebugConfigurationProviderTriggerKind.Dynamic)]
+            ? [vscode.debug.registerDebugConfigurationProvider('dewy-core',
+                { provideDebugConfigurations: () => provider.provideDebugConfigurations() },
+                vscode.DebugConfigurationProviderTriggerKind.Dynamic)]
             : []),
         vscode.debug.onDidTerminateDebugSession((session) => {
             if (session.configuration.program) removeBuild(path.dirname(session.configuration.program));
