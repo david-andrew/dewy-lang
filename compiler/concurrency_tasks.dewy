@@ -298,7 +298,8 @@ concurrency_task_globals_node=(n:TaskWord @seen:dict<int64 bool>):>void=>$unsafe
         let g:TaskWord=TaskWord(nodes.ptr[n].sym)
         # (a binding nothing writes after its declaration, nor exposes, is as constant as a `const`)
         let written=globals.ptr[g].fn_written or globals.ptr[g].init_written or globals.ptr[g].exposed
-        if not globals.ptr[g].is_const and written and not concurrency_builtin_type(t "Atomic") and not concurrency_builtin_type(t "TaskGroup") {
+        # (an atomic handle may be used from every task, but not while another is assigned to its name)
+        if not globals.ptr[g].is_const and written and (globals.ptr[g].fn_written or globals.ptr[g].exposed or not concurrency_builtin_type(t "Atomic")) and not concurrency_builtin_type(t "TaskGroup") {
             fatal(nodes.ptr[n].pos "a task cannot read an unsynchronized global while its parent runs; capture a value or use Atomic");
         }
     }
@@ -313,7 +314,7 @@ concurrency_task_globals_node=(n:TaskWord @seen:dict<int64 bool>):>void=>$unsafe
         loop f in value_helper_calls(n) {concurrency_task_globals(f @seen);}
     }
     let mask=isolation_children(k)
-    if mask <? 0 {return}
+    if mask <? 0 {mask=1 | 2 | 4 | 16}
     if mask & 1 not=? 0 {
         let ca=TaskWord(nodes.ptr[n].a)
         if ca not=? 0 {concurrency_task_globals_node(ca @seen);}

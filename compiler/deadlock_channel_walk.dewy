@@ -256,6 +256,15 @@ dc_scan_exits=(n:ChannelWalkWord depth:ChannelWalkWord top_level:bool label:Chan
     dc_scan_exits(ChannelWalkWord(nodes.ptr[n].c) depth false label @flags)
     loop c in kids(n) {dc_scan_exits(c depth false label @flags)}
 }
+dc_goes_around=(n:ChannelWalkWord):>bool=>$unsafe {
+    if n =? 0 {return false}
+    let k=nodes.ptr[n].kind
+    if k =? 'continue_' {return true}
+    if k =? 'lambda' or k =? 'fnref' or k =? 'for_' or k =? 'while_' {return false}
+    if dc_goes_around(ChannelWalkWord(nodes.ptr[n].a)) or dc_goes_around(ChannelWalkWord(nodes.ptr[n].b)) or dc_goes_around(ChannelWalkWord(nodes.ptr[n].c)) {return true}
+    loop c in kids(n) {if dc_goes_around(c) {return true}}
+    false
+}
 dc_loop_scan=(lp:ChannelWalkWord):>int64=>$unsafe {
     let flags:int64=0
     let k=nodes.ptr[lp].kind
@@ -268,6 +277,8 @@ dc_loop_scan=(lp:ChannelWalkWord):>int64=>$unsafe {
     dc_scan_exits(ChannelWalkWord(nodes.ptr[lp].b) 0 true label @strict)
     dc_strict_exits=false
     if strict & 2 not=? 0 {flags|=16}
+    # (a turn that goes around again first leaves nothing certain)
+    if dc_goes_around(ChannelWalkWord(nodes.ptr[lp].b)) {flags&=~4}
     flags
 }
 dc_drop=(mark:ChannelWalkWord):>void=>{
@@ -461,7 +472,11 @@ dc_walk=(n:ChannelWalkWord):>void=>$unsafe {
         dc_walk(ChannelWalkWord(nodes.ptr[n].b))
         dc_drop(mark)
         if maybe {dc_branch=ChannelWalkWord(dc_branch) - 1}
+        let lid=dc_loops.ptr[ChannelWalkWord(dc_loops.length) - 1]
+        let endless=dc_loop_flags.ptr[lid] & 1 not=? 0 and not dc_loop_left[lid] and dc_loop_throws[lid].length =? 0
         dc_loop_close(smark)
+        # (nothing leaves the loop)
+        if endless {dc_leave(4)}
         return
     }
     if k =? 'call' {
@@ -558,7 +573,7 @@ dc_call=(n:ChannelWalkWord):>void=>$unsafe {
                 else {dc_unknown_attempt=true}
             }
         }
-        dc_event(op loc pos)
+        dc_event_at(op loc pos dc_branch >? 0 ((if dc_tick >? 0 {ChannelWalkWord(1)} else {0}) + (if dc_reserve_call(n) not=? 0 {ChannelWalkWord(4)} else {0})))
         return
     }
     # (a select in a loop, or a merged inbox, lists receives: a consumer of each channel, whichever it takes

@@ -1,0 +1,23 @@
+# modes: native
+# A task whose sibling fails is canceled, and sends nothing.
+$no_deadlocks
+bad=():>int64|Closed<int64>|Canceled=>{
+  let d=channel<int64>(1)
+  d.close()
+  d.receive or_throw
+}
+main=()=>{
+  let c=channel<int64>(1)
+  concurrent {
+    spawn {printl"{c.receive}"}
+    let r=concurrent {
+      spawn bad()
+      spawn {
+        sleep(50ms) or_throw
+        c.send(1) or_throw
+      }
+    }
+    printl"{r}"
+  }
+  printl"done"
+}

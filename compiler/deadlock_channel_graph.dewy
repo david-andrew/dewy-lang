@@ -481,12 +481,73 @@ dc_ok_exit=(x:ChannelGraphWord a:ChannelGraphWord i:ChannelGraphWord):>bool=>$un
     }
     false
 }
+# Task p runs to its end while task a waits at its wait i: no group p is in may be canceled unless
+# a's wait ends with it.
+dc_lives=(p:ChannelGraphWord a:ChannelGraphWord i:ChannelGraphWord):>bool=>$unsafe {
+    let q=p
+    loop depth in [0..64) {
+        let group=dc_actors.ptr[q].group
+        if group.length =? 0 {return true}
+        if not dc_dies_with(group a i) and (dc_cancels or dc_fails_beside(group q) or dc_left_early(group dc_actors.ptr[q].parent a i)) {return false}
+        q=dc_actors.ptr[q].parent
+        if q <? 0 {return true}
+    }
+    false
+}
+# Task a's wait i ends when the group is canceled: a is in it, below it, or waits in its block.
+dc_dies_with=(group:string a:ChannelGraphWord i:ChannelGraphWord):>bool=>$unsafe {
+    let b=a
+    loop depth in [0..64) {
+        if dc_actors.ptr[b].group =? group {return true}
+        if dc_actors.ptr[b].group.length =? 0 {break}
+        let up=dc_actors.ptr[b].parent
+        if up <? 0 {break}
+        # (what runs under `within` in the group's block)
+        if dc_actors.ptr[b].group.startswith("within:") {
+            loop j in [dc_actors.ptr[b].at..dc_actors.ptr[up].events.length) {
+                let ev=dc_actors.ptr[up].events.ptr[j]
+                if ev.kind =? 5 and dl_key(ev.loc) =? group {return true}
+            }
+        }
+        b=up
+    }
+    loop j in [i..dc_actors.ptr[a].events.length) {
+        let ev=dc_actors.ptr[a].events.ptr[j]
+        if ev.kind =? 5 and dl_key(ev.loc) =? group {return true}
+    }
+    false
+}
+# A task of the group beside task q may fail, which cancels it.
+dc_fails_beside=(group:string q:ChannelGraphWord):>bool=>$unsafe {
+    loop x in [0..dc_actors.length) {
+        let actor=dc_actors.ptr[x]
+        if actor.group =? group and (x not=? q or actor.multi) and actor.ret not=? 0 and dc_may_fail(actor.ret) {return true}
+    }
+    false
+}
+# The block of the group, in task q, may be left before its end, which cancels its tasks (and a
+# still comes to its wait i).
+dc_left_early=(group:string q:ChannelGraphWord a:ChannelGraphWord i:ChannelGraphWord):>bool=>$unsafe {
+    if q <? 0 {return false}
+    let evs=dc_actors.ptr[q].events
+    loop j in [0..evs.length) {
+        let ev=evs.ptr[j]
+        if ev.kind not=? 5 or dl_key(ev.loc) not=? group {continue}
+        loop x in [0..dc_exits.length) {
+            let e=dc_exits.ptr[x]
+            if x in? dc_actors.ptr[a].events.ptr[i].skips {continue}
+            if e.actor =? q and e.frame =? ev.frame and e.ev <=? j {return true}
+        }
+    }
+    false
+}
 # Event j of task p happens, however task a's wait i turns out, if p's own waits before it end.
 dc_sure=(p:ChannelGraphWord j:ChannelGraphWord a:ChannelGraphWord i:ChannelGraphWord):>bool=>$unsafe {
     if p =? a or dc_reach.ptr[p] <? j {return false}
     let ev=dc_actors.ptr[p].events.ptr[j]
     if ev.branch {return false}
     loop x in ev.skips {if not dc_ok_exit(x a i) {return false}}
+    if not dc_lives(p a i) {return false}
     # p was spawned
     let q=p
     loop depth in [0..64) {
@@ -578,7 +639,7 @@ dc_index=():>void=>$unsafe {
                 list.push(at)
                 dc_closing[key]=list
             }
-            else if ev.kind =? 1 {
+            else if ev.kind =? 1 and ev.bits & 4 =? 0 {
                 let list=dc_filling.get(key) ?? []
                 list.push(at)
                 dc_filling[key]=list

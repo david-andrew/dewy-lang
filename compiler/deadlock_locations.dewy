@@ -50,7 +50,10 @@ dl_resolve=(e0:LocationWord f:LocationWord depth:LocationWord=0):>DlLoc=>$unsafe
     if k =? 'field' {return dl_extend(dl_resolve(LocationWord(nodes.ptr[e].a) f depth + 1) ".{name_of(LocationWord(nodes.ptr[e].name))}" true)}
     if k =? 'index' {return dl_extend(dl_resolve(LocationWord(nodes.ptr[e].a) f depth + 1) "[]" false)}
     if k not=? 'ident' {return dl_unknown()}
-    if nodes.ptr[e].aux =? int32(2) {return DlLoc(1 LocationWord(nodes.ptr[e].sym) 0 "" true)}
+    if nodes.ptr[e].aux =? int32(2) {
+        let g=LocationWord(nodes.ptr[e].sym)
+        return DlLoc(1 g 0 "" not (globals.ptr[g].fn_written or globals.ptr[g].init_written or globals.ptr[g].exposed))
+    }
     if nodes.ptr[e].aux not=? int32(1) or nodes.ptr[e].sym <=? 0 {return dl_unknown()}
     dl_resolve_local(LocationWord(nodes.ptr[e].sym) f depth)
 }
@@ -97,7 +100,7 @@ dl_makes_handle=(n:LocationWord):>bool=>$unsafe {
     if d =? 0 {return false}
     let nm=name_of(LocationWord(nodes.ptr[d].name))
     let path=files.ptr[pos_file(nodes.ptr[d].pos)].path
-    nm =? "mutex" and path =? dl_lib() or (nm =? "channel" and path.endswith("/prelude/channels.dewy") or nm =? "mpmc" and path.endswith("/prelude/mpmc.dewy") or nm =? "spsc" and path.endswith("/prelude/spsc.dewy")) or nm =? "atomic" and path =? "{lib_dir}/std/thread.jo"
+    nm =? "mutex" and path =? dl_lib() or (nm =? "channel" and path.endswith("/prelude/channels.dewy") or nm =? "mpmc" and path.endswith("/prelude/mpmc.dewy") or nm =? "spsc" and path.endswith("/prelude/spsc.dewy") or nm =? "__task_new_group" and path.startswith(lib_dir)) or nm =? "atomic" and path =? "{lib_dir}/std/thread.jo"
 }
 dl_named=(l:DlLoc):>bool=>$unsafe {
     if not l.exact or l.route.length >? 0 {return false}
