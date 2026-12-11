@@ -20,6 +20,7 @@ from p"ir_types.dewy" import (Ins Op)
 from p"ast.jo" import (NF_GLOBAL has_flag kid mk nkids nodes)
 from p"types.jo" import (T_MATH_INT fields prune structs talign tkind tsize types)
 from p"type_ops.dewy" import (is_managed)
+from p"debug_scopes.dewy" import (debug_scopes_begin debug_scopes_finish debug_scopes_move debug_scopes_shift)
 from p"ir.jo" import (VI dbg_on ir ir_pos)
 from p"copies.jo" import (copies_on copy_inputs)
 from p"copy_ops.dewy" import (copies_prepare)
@@ -407,6 +408,7 @@ lower_inst=(lf:LFnWord f:LFnWord):>void=>$unsafe {
     if exm_censuses.length >? 0 {exm_censuses.clear()}; lower_entry=[]
     if exm_produced_flags.length >? 0 {exm_produced_flags.clear()}; if exm_produced_widths.length >? 0 {exm_produced_widths.clear()}
     let exm_start=ir.code.length
+    if dbg_on {debug_scopes_begin()}
     if proof_check {proof_record_entry(f)}
     if not proof_check and exact_loop_plan(f body) {
         let guard=exact_loop_guard(body)
@@ -421,6 +423,11 @@ lower_inst=(lf:LFnWord f:LFnWord):>void=>$unsafe {
         loop i in [0..lower_zeros.length) {
             if lower_zeros.ptr[i].mark >> 32 >=? exm_start {lower_zeros.ptr[i].mark += lower_entry.length << 32;}
         }
+        if dbg_on {
+            # (made at entry: at the function's line, not where the source has it)
+            loop i in [0..lower_entry.length) {lower_entry.ptr[i].pos = int32<overflow='wrap'>(ir.decl_pos);}
+            debug_scopes_shift(lower_entry.length)
+        }
         ir.code = [ir.code[..exm_start)... lower_entry... ir.code[exm_start..]...];
     }
     zero_finish(f);
@@ -429,6 +436,7 @@ lower_inst=(lf:LFnWord f:LFnWord):>void=>$unsafe {
     else {e_trap();}
     owner_end();
     if dbg_on {
+        debug_scopes_finish(lf (exm_start + lower_entry.length) env_v)
         loop l in fns.ptr[f].params {ir.dbg_locals.push(l);}
         loop l in fns.ptr[f].locals {
             if LFnWord(locals.ptr[l].flags) & LF_PARAM =? 0 {ir.dbg_locals.push(l);}
@@ -570,13 +578,19 @@ lower_finish=():>void=>$unsafe {
         let k:LFnWord=0
         let n=ir.code.length
         let p=ir.code.ptr
+        let moved:array<int64>=if dbg_on {fill(int64(0) n + 1)} else {[]}
         loop i in [0..n) {
+            if dbg_on {moved[i]=k}
             if p[i].op not=? 'nop' {
                 if k not=? i {p[k] = p[i]}
                 k += 1
             }
         }
         ir.code.truncate(k);
+        if dbg_on {
+            moved[n]=k
+            debug_scopes_move(ir.fn_index moved)
+        }
         return
     }
     if lower_zeros.length >? 1 {lower_zeros.sort(key=(z:LowerZero):>int64=>z.mark);}
@@ -590,6 +604,7 @@ lower_finish=():>void=>$unsafe {
     let zp=lower_zeros.ptr
     let w:LFnWord=0
     let next:LFnWord=0
+    let moved:array<int64>=if dbg_on {fill(int64(0) n + 1)} else {[]}
     loop i in [0..n + 1) {
         loop next <? nz and zp[next].mark >> 32 =? i {
             let z=zp[next]
@@ -597,6 +612,7 @@ lower_finish=():>void=>$unsafe {
             w += 1
             next += 1
         }
+        if dbg_on {moved[i]=w}
         if i <? n and ip[i].op not=? 'nop' {
             op[w]=ip[i]
             w += 1
@@ -604,6 +620,7 @@ lower_finish=():>void=>$unsafe {
     }
     __set_len(out w);
     ir.code = out;
+    if dbg_on {debug_scopes_move(ir.fn_index moved)}
 }
 lower_partial_thunk=(lf:LFnWord th:LFnWord):>void=>$unsafe {
 

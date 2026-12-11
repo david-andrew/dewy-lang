@@ -60,6 +60,9 @@ const DL_MEMAT=3
 const DL_CONST=4
 const DL_FCONST=5
 const DL_ADDR=6
+const DL_ENV=7 # in a closure's environment, at the kind's bits from 8 up past its address: that is in register r, or in the frame at r's off (bit 8 of r set)
+const DL_CELL=64 # (with DL_MEMAT or DL_ENV) a cell closures share: its address is there, its value 24 bytes into it
+const DL_DEREF=128 # (with DL_ENV) the value's address is there
 
 # DIEs of types go in dw_tb (the unit's first children), of functions in dw_sb; a reference to a
 # type is patched in at the end (dw_fix: (0 dw_tb or 1 dw_sb, position, type)), so types can
@@ -113,8 +116,8 @@ dw_name=(t:DWord):>string=>$unsafe {
     dw_inputs[0].host[0].type_str(t  dw_dewy)
 }
 dw_abs=(dir:string p:string):>string=>{
-    if is_abs_path(p) {return p}
-    "{dir}/{p}"
+    if is_abs_path(p) {return p.replace("/./" "/")}
+    "{dir}/{p}".replace("/./" "/")
 }
 dw_line_grow=(@buf:array<uint8> cap:DWord):>ptr<uint8>=>$unsafe {
     buf.reserve(cap)
@@ -377,7 +380,9 @@ dw_line_encode_slow=(rows:ptr<int64> rows_count:DWord positions:ptr<int64> sourc
     let k:DWord=0
     loop k <? rows_count {
         let pos_id=rows[k + 1]
-        if pos_id =? last_pos_id {
+        let body=pos_id >=? DW_BODY_ROW
+        if body {pos_id -= DW_BODY_ROW}
+        if pos_id =? last_pos_id and not body {
             k += 2
             continue
         }
@@ -393,7 +398,7 @@ dw_line_encode_slow=(rows:ptr<int64> rows_count:DWord positions:ptr<int64> sourc
             }
             l=dw_inputs[0].host[0].ir_line(pos_id)
             last_pos_id=pos_id
-            if f =? file and l =? line and k >? 0 {
+            if f =? file and l =? line and k >? 0 and not body {
                 k += 2
                 continue
             }
@@ -447,12 +452,81 @@ dw_line_encode_slow=(rows:ptr<int64> rows_count:DWord positions:ptr<int64> sourc
             }
             addr=rk
         }
+        if body {pp[pu]=10; pu += 1} # DW_LNS_set_prologue_end
         pp[pu]=1; pu += 1
         k += 2
     }
     out_addr=addr
     out_pcap=pcap
     pu
+}
+# The rows of a build with variables, with the one of each function where its body starts marked
+# (DW_BODY_ROW): its first row of a second line, or for a function all on one line, a row added
+# past the code that places its parameters. A debugger stops there for a breakpoint on the
+# function's first line. (Every function has one: lldb takes the next marked row it finds, even
+# a later function's.) O(rows log functions).
+const DW_BODY_ROW=1 << 48
+dw_body_rows=():>array<int64>=>$unsafe {
+    let cfi=dw_inputs[0].dbg_cfi[0].ptr
+    let functions:array<[int64 int64 int64]>=[] # start, end, where the body starts
+    let k:DWord=0
+    loop k <? DWord(dw_inputs[0].dbg_cfi[0].length) {
+        functions.push([cfi[k] (cfi[k] + cfi[k + 1]) (cfi[k] + cfi[k + 2])])
+        k += 4 + 2 * cfi[k + 3]
+        k += 1 + cfi[k]
+    }
+    functions.sort()
+    let rows=dw_inputs[0].line_rows[0].ptr
+    let n=DWord(dw_inputs[0].line_rows[0].length)
+    let out:array<int64>=[]
+    out.reserve(n + 2 * functions.length)
+    let at:DWord=0
+    loop f in functions {
+        loop at <? n and rows[at] <? f[0] {
+            out.push(rows[at])
+            out.push(rows[at + 1])
+            at += 2
+        }
+        let last=at
+        let line:DWord=-1
+        let second:DWord=-1
+        loop last <? n and rows[last] <? f[1] {
+            let l=dw_inputs[0].host[0].ir_line(rows[last + 1])
+            if line >=? 0 and l not=? line and l not=? 0 and second <? 0 {second=last}
+            if line <? 0 {line=l}
+            last += 2
+        }
+        if last =? at {continue}
+        if second >=? 0 {
+            loop at <? last {
+                out.push(rows[at])
+                out.push(rows[at + 1] + (if at =? second {DW_BODY_ROW} else {0}))
+                at += 2
+            }
+            continue
+        }
+        loop at <? last {
+            if at + 2 >=? last or rows[at + 2] >? f[2] {
+                if rows[at] <? f[2] {
+                    out.push(rows[at])
+                    out.push(rows[at + 1])
+                }
+                out.push(max(rows[at] f[2]))
+                out.push(rows[at + 1] + DW_BODY_ROW)
+                at += 2
+                break
+            }
+            out.push(rows[at])
+            out.push(rows[at + 1])
+            at += 2
+        }
+    }
+    loop at <? n {
+        out.push(rows[at])
+        out.push(rows[at + 1])
+        at += 2
+    }
+    out
 }
 dw_line_section=(text_addr:DWord text_len:DWord dir:string):>array<uint8>=>$unsafe {
     let rows_count=DWord(dw_inputs[0].line_rows[0].length)
@@ -501,7 +575,11 @@ dw_line_section=(text_addr:DWord text_len:DWord dir:string):>array<uint8>=>$unsa
     tp[0]=text_addr; pu += 8
     let addr:DWord=0
     let has_ir_lines=dw_inputs[0].ir_lines not=? (uint64(0) as ptr<array<int64>>)
-    if has_ir_lines {
+    if DWord(dw_inputs[0].dbg_cfi[0].length) >? 0 {
+        let body_rows=dw_body_rows()
+        pu=dw_line_encode_slow(body_rows.ptr DWord(body_rows.length) positions sources_count file_index @line_sec pu pcap @addr @pcap)
+    }
+    else if has_ir_lines {
         dw_inputs[0].host[0].ir_line(0);
         let ir_lines_p=dw_inputs[0].ir_lines[0].ptr
         let ir_lines_n:DWord=DWord(dw_inputs[0].ir_lines[0].length)
@@ -533,6 +611,123 @@ dw_line_section=(text_addr:DWord text_len:DWord dir:string):>array<uint8>=>$unsa
     __set_len(line_sec pu)
     line_sec
 }
+# the type of the variable of dbg_raw's entry e, as a debugger reads it where the entry says
+dw_var_type=(e:DWord):>DWord=>$unsafe {
+    let l=dw_inputs[0].dbg_raw[0].ptr[e]
+    if dw_inputs[0].dbg_raw[0].ptr[e + 1] & (DL_CELL | DL_DEREF) not=? 0 {return dw_inputs[0].locals[0].ptr[l].type}
+    dw_inputs[0].host[0].store_type(l)
+}
+# in the location list: from lo to hi, where entry e says and at bytes past it
+dw_loc_entry=(@loc:array<uint8> lo:DWord hi:DWord e:DWord at:DWord):>void=>$unsafe {
+    let raw=dw_inputs[0].dbg_raw[0].ptr
+    dw_w64(@loc  lo)
+    dw_w64(@loc  hi)
+    let start=DWord(loc.length)
+    put16(@loc  0)
+    dw_loc_expr(@loc  raw[e + 1]  raw[e + 2]  raw[e + 3])
+    if at >? 0 {
+        loc.push(0x23) # DW_OP_plus_uconst
+        uleb(@loc  at)
+    }
+    let n=DWord(loc.length) - start - 2
+    loc[start] = uint8((n & 255) & 0xff)
+    loc[start + 1] = uint8((n >> 8) & 0xff)
+}
+# a variable's DIE: named name, of type t, where entry e says (at bytes past it), and before that
+# where entry before says (-1: nowhere)
+dw_var_die=(@loc:array<uint8> name:string t:DWord e:DWord param:bool at:DWord before:DWord=-1):>void=>$unsafe {
+    let raw=dw_inputs[0].dbg_raw[0].ptr
+    let lo=raw[e + 4]
+    let hi=raw[e + 5]
+    let c:DWord=16
+    if param {c=15}
+    if lo <? hi {c -= 2}
+    dw_sb.push(uint8((c) & 0xff))
+    cstr(@dw_sb  name)
+    dw_w32(@dw_sb  dw_off[t])
+    if lo <? hi {
+        dw_w32(@dw_sb  DWord(loc.length))
+        if before >=? 0 and raw[before + 4] <? min(lo raw[before + 5]) {dw_loc_entry(@loc raw[before + 4] min(lo raw[before + 5]) before at)}
+        dw_loc_entry(@loc lo hi e at)
+        dw_w64(@loc  0)
+        dw_w64(@loc  0)
+    }
+}
+# The variables of the function whose dbg_raw entry is at k0: its parameters, then its other
+# variables in lexical blocks as their ranges nest, so a debugger lists
+# a variable only where it is in scope. A method's receiver shows as its fields, by the names
+# the method's code has for them. O(v log v).
+dw_function_vars=(text_addr:DWord k0:DWord @loc:array<uint8>):>void=>$unsafe {
+    let raw=dw_inputs[0].dbg_raw[0].ptr
+    let blocks:array<[int64 int64 int64]>=[] # from, -to, entry
+    let names:dict<string bool>=[]
+    let vars=dbg_vars(k0)
+    # (a value parameter's own binding is made by the function's first code: until then, the
+    # parameter is where the caller left it)
+    let passed:dict<int64 int64>=[]
+    loop i in [0..DWord(raw[k0 + 4])) {
+        let e=k0 + 5 + 6 * i
+        let local=dw_inputs[0].locals[0].ptr[raw[e]]
+        if DWord(local.flags) & (LF_PARAM | LF_MUTPARAM) =? LF_PARAM {passed[local.name]=e}
+    }
+    loop v in vars {
+        let name=dw_inputs[0].names[0].ptr[DWord(dw_inputs[0].locals[0].ptr[raw[v[0]]].name)]
+        if not name.startswith("$") {names[name]=true}
+    }
+    loop v in vars {
+        let e=v[0]
+        let name=dw_inputs[0].names[0].ptr[DWord(dw_inputs[0].locals[0].ptr[raw[e]].name)]
+        if name.startswith("$self") {
+            dw_receiver_fields(@loc e names)
+            continue
+        }
+        if name.startswith("$") or name.startswith("__") {continue}
+        if v[1] {
+            let first=passed.get(dw_inputs[0].locals[0].ptr[raw[e]].name) ?? e
+            dw_var_die(@loc name dw_var_type(e) e true 0 (if first =? e {-1} else {first}))
+            continue
+        }
+        if raw[e + 4] >=? raw[e + 5] {continue}
+        blocks.push([raw[e + 4] (0 - raw[e + 5]) e])
+    }
+    blocks.sort()
+    let ends:array<int64>=[]
+    let first:DWord=-1
+    loop b in blocks {
+        let lo=b[0]
+        let hi=0 - b[1]
+        loop ends.length >? 0 and ends[ends.length - 1] <=? lo {
+            dw_sb.push(0)
+            ends.pop();
+            first=-1
+        }
+        if ends.length >? 0 and hi >? ends[ends.length - 1] {hi=ends[ends.length - 1]}
+        if not (ends.length >? 0 and first =? lo and hi =? ends[ends.length - 1]) {
+            dw_sb.push(21)
+            dw_w64(@dw_sb  text_addr + lo)
+            dw_w64(@dw_sb  hi - lo)
+            ends.push(hi)
+            first=lo
+        }
+        let e=b[2]
+        dw_var_die(@loc dw_inputs[0].names[0].ptr[DWord(dw_inputs[0].locals[0].ptr[raw[e]].name)] dw_var_type(e) e false 0)
+    }
+    loop _ in ends {dw_sb.push(0)}
+}
+dw_receiver_fields=(@loc:array<uint8> e:DWord names:dict<string bool>):>void=>$unsafe {
+    let kind=dw_inputs[0].dbg_raw[0].ptr[e + 1] & 63
+    if kind not=? DL_MEM and kind not=? DL_MEMAT and kind not=? DL_ENV {return}
+    let t=dw_prune(dw_inputs[0].locals[0].ptr[dw_inputs[0].dbg_raw[0].ptr[e]].type)
+    if dw_inputs[0].types[0].ptr[t].kind not=? 'struct_' {return}
+    dw_tsize(t);
+    let s=dw_inputs[0].structs[0].ptr[DWord(dw_inputs[0].types[0].ptr[t].st)]
+    loop i in [0..DWord(s.nfields)) {
+        let f=DWord(s.fields) + i
+        let name=dw_inputs[0].names[0].ptr[DWord(dw_inputs[0].fields[0].ptr[f].name)]
+        if name in? names or name.startswith("$") or name.startswith("__") {continue}
+        dw_var_die(@loc name dw_inputs[0].host[0].field_store_type(f) e false DWord(dw_inputs[0].fields[0].ptr[f].offset))
+    }
+}
 dwarf_image=(text_addr:DWord text_len:DWord main_path:string version:string dir:string):>array<[string array<uint8>]>=>$unsafe {
     if DWord(dw_inputs[0].line_rows[0].length) =? 0 {return []}
     dw_dewy=main_path.endswith(".dewy")
@@ -562,7 +757,7 @@ dwarf_image=(text_addr:DWord text_len:DWord main_path:string version:string dir:
         let nv=dw_inputs[0].dbg_raw[0].ptr[k + 4]
         k += 5
         loop _ in [0..nv) {
-            dw_type_die(dw_inputs[0].host[0].store_type(dw_inputs[0].dbg_raw[0].ptr[k]))
+            dw_type_die(dw_var_type(k))
             k += 6
         }
     }
@@ -591,31 +786,7 @@ dwarf_image=(text_addr:DWord text_len:DWord main_path:string version:string dir:
         if not cabi {dw_sb.push(3)} # DW_AT_calling_convention: DW_CC_nocall
         let k0=k
         k += 5 + 6 * dw_inputs[0].dbg_raw[0].ptr[k + 4]
-        loop v in dbg_vars(k0) {
-            let e=v[0]
-            let l=dw_inputs[0].dbg_raw[0].ptr[e]
-            let lo=dw_inputs[0].dbg_raw[0].ptr[e + 4]
-            let hi=dw_inputs[0].dbg_raw[0].ptr[e + 5]
-            let c:DWord=16
-            if v[1] {c=15}
-            if lo <? hi {c -= 2}
-            dw_sb.push(uint8((c) & 0xff))
-            cstr(@dw_sb  dw_inputs[0].names[0].ptr[DWord(dw_inputs[0].locals[0].ptr[l].name)])
-            dw_w32(@dw_sb  dw_off[dw_inputs[0].host[0].store_type(l)])
-            if lo <? hi {
-                dw_w32(@dw_sb  DWord(loc.length))
-                dw_w64(@loc  lo)
-                dw_w64(@loc  hi)
-                let at=DWord(loc.length)
-                put16(@loc  0)
-                dw_loc_expr(@loc  dw_inputs[0].dbg_raw[0].ptr[e + 1]  dw_inputs[0].dbg_raw[0].ptr[e + 2]  dw_inputs[0].dbg_raw[0].ptr[e + 3])
-                let n=DWord(loc.length) - at - 2
-                loc[at] = uint8((n & 255) & 0xff)
-                loc[at + 1] = uint8((n >> 8) & 0xff)
-                dw_w64(@loc  0)
-                dw_w64(@loc  0)
-            }
-        }
+        dw_function_vars(text_addr k0 @loc)
         dw_sb.push(0)
     }
     loop g in gl {
@@ -822,6 +993,7 @@ dw_abbrevs=():>array<uint8>=>$unsafe {
     dw_abbrev(18  0x0f  false  [[0x0b  D1]]) # pointer to nothing
     dw_abbrev(19  0x34  false  [[0x03  STR]  [0x49  REF]  [0x02  0x18]]) # a global: at an address
     dw_abbrev(20  0x2e  true  [[0x03  STR]  [0x11  0x01]  [0x12  0x07]  [0x40  0x18]  [0x36  D1]]) # non-C function
+    dw_abbrev(21  0x0b  true  [[0x11  0x01]  [0x12  0x07]]) # lexical block
     dw_ab.push(0)
     dw_ab
 }
@@ -1189,7 +1361,7 @@ dbg_vars=(k0:DWord):>array<[int64 bool]>=>$unsafe {
 
 # a variable's place (x64.jo's dbg_function: kind, r, off) as a DWARF expression, at the end of e
 dw_loc_expr=(@e:array<uint8> kind:DWord r:DWord off:DWord):>void=>$unsafe {
-    if kind =? DL_REG {
+    if kind & 63 =? DL_REG {
         if r <? 32 {e.push(uint8((0x50 + r) & 0xff))}
         else {
             e.push(0x90)
@@ -1197,9 +1369,18 @@ dw_loc_expr=(@e:array<uint8> kind:DWord r:DWord off:DWord):>void=>$unsafe {
         }
     }
     else if kind =? DL_MEM {dw_breg(@e  r  off)}
-    else if kind =? DL_MEMAT {
-        dw_breg(@e  r  off)
-        e.push(0x06) # DW_OP_deref
+    else if kind & 63 =? DL_MEMAT or kind & 63 =? DL_ENV {
+        dw_breg(@e  r & 255  off)
+        if kind & 63 =? DL_MEMAT or r >? 255 {e.push(0x06)} # DW_OP_deref
+        if kind >> 8 not=? 0 {
+            e.push(0x23) # DW_OP_plus_uconst
+            uleb(@e  kind >> 8)
+        }
+        if kind & (DL_CELL | DL_DEREF) not=? 0 and kind & 63 =? DL_ENV {e.push(0x06)}
+        if kind & DL_CELL not=? 0 {
+            e.push(0x23)
+            uleb(@e  24)
+        }
     }
     else if kind =? DL_ADDR {
         dw_breg(@e  r  off)

@@ -1,9 +1,11 @@
 $runtime_checks
 
 from p"@lib/core/rt.jo" import (__str_slice)
-from p"checker_state.dewy" import (local_vreg)
+from p"checker_state.dewy" import (local_env_off local_vreg)
+from p"debug_scopes.dewy" import (dbg_scopes debug_scope_of)
+from p"lower_storage.dewy" import (is_shared)
 from p"ir_types.dewy" import (IrFn)
-from p"dwarf_format.dewy" import (DL_ADDR DL_CONST DL_FCONST DL_MEM DL_MEMAT DL_NONE DL_REG LF_MUTPARAM LF_PARAM dw_inputs dw_pos_file)
+from p"dwarf_format.dewy" import (DL_ADDR DL_CELL DL_CONST DL_DEREF DL_ENV DL_FCONST DL_MEM DL_MEMAT DL_NONE DL_REG LF_MUTPARAM LF_PARAM dw_inputs dw_pos_file)
 from p"x64_allocate.dewy" import (slot_off vspill)
 from p"x64_emit.dewy" import (call_sites dbg_pos rsp_rows)
 from p"backend_analysis.dewy" import (LOC_CONST LOC_FCONST LOC_SLOT LOC_SPILL v_live vcval vloc vslot vsoff)
@@ -14,6 +16,9 @@ NWord:type=int64<overflow='wrap'>
 const LF_CAPTURE=4
 const LF_ALIAS=8
 const LF_BYREF=32
+const LF_VALUEPARAM=524288
+const LF_OWNERBORROW=8388608
+const LF_PARTBORROW=16777216
 const VS=2
 const DBG_FRAME_CABI=256
 let dbg_raw:array<int64>=[]
@@ -37,25 +42,53 @@ native_debug_function=(input:ptr<IrFn> code_end:NWord start:NWord body:NWord dwr
     dbg_raw.push(0)
     let n=NWord(input[0].code.length)
     let end_=code_end
+    let scopes=dbg_scopes.get(input[0].fn_index) ?? []
+    let env:NWord=if scopes.length >=? 2 {NWord(scopes[1])} else {-1}
+    let first_slot:array<int64>=[]
+    let first_vreg:array<int64>=[]
+    if scopes.length >=? 2 {native_debug_first_writes(input NWord(scopes[0]) @first_slot @first_vreg)}
     let nv:NWord=0
     loop li in [NWord(0)..nb) {
         let l=bindings[li]
         let fl=NWord(locals[l].flags)
-        if fl & (LF_CAPTURE | LF_ALIAS) not=? 0 or locals[l].name =? 0 {continue}
-        nv += 1
+        if fl & LF_ALIAS not=? 0 or locals[l].name =? 0 {continue}
+        let captured=fl & LF_CAPTURE not=? 0
+        # (a variable a closure shares is in a cell: its place holds the cell's address)
+        let cell=is_shared(l)
+        if captured and (env <? 0 or local_env_off(int64(l)) =? 0) {continue}
         let kind:NWord=DL_NONE
         let r:NWord=0
         let off:NWord=0
         let lo=body
         let hi=end_
-        if locals[l].offset >=? 0 {
-            # (in a slot of the frame, all along)
+        # where it is first written (-1: not known, as of a parameter)
+        let wrote:NWord=-1
+        if captured {
+            # (in the closure's environment, whose address is in a register or the frame)
+            kind=DL_ENV | (NWord(local_env_off(int64(l))) << 8)
+            if cell {kind=kind | DL_CELL}
+            else if fl & (LF_OWNERBORROW | LF_PARTBORROW) not=? 0 {kind=kind | DL_DEREF}
+            let loc=vloc[env]
+            if loc >=? 0 and loc <? fp_base {r=registers[loc]}
+            else if loc =? LOC_SPILL {
+                r=frame | 256
+                off=spills[env]
+            }
+            else {kind=DL_NONE}
+        }
+        else if locals[l].offset >=? 0 {
+            # (in a slot of the frame, all along; nothing reads or writes one unused)
+            if NWord(locals[l].offset) <? NWord(first_slot.length) {
+                wrote=NWord(first_slot[int64(locals[l].offset)])
+                if wrote <? 0 and fl & (LF_PARAM | LF_VALUEPARAM) =? 0 {continue}
+            }
             kind=DL_MEM
             r=frame
             off=slot_offsets[NWord(locals[l].offset)]
         }
         else {
             let v=NWord(local_vreg(int64(l)))
+            if v >=? np and v <? NWord(first_vreg.length) {wrote=NWord(first_vreg[int64(v)])}
             if v >=? 0 and v <? nt {
                 # (the vreg holds the variable's address: by reference, a mut parameter, a struct parameter)
                 let at=fl & LF_BYREF not=? 0 or fl & LF_PARAM not=? 0 and(fl & LF_MUTPARAM not=? 0 or aggregate(NWord(locals[l].type)))
@@ -98,7 +131,17 @@ native_debug_function=(input:ptr<IrFn> code_end:NWord start:NWord body:NWord dwr
                 if e <? 0 {hi=lo}
             }
         }
-        if kind =? DL_NONE {hi=lo}
+        if fl & LF_PARAM =? 0 and wrote >=? 0 {
+            # (in scope after the code of its declaration, to the end of its block)
+            let [_ last]=debug_scope_of(scopes int64(wrote) int64(n) false)
+            let [decl made]=debug_scope_of(scopes int64(wrote) int64(n) true)
+            let after=positions[if decl =? 0 {native_debug_after(input wrote)} else {NWord(made)}]
+            if after >? lo {lo=after}
+            if positions[last] <? hi {hi=positions[last]}
+        }
+        if cell and not captured and kind =? DL_MEM {kind=DL_MEMAT | DL_CELL}
+        if kind =? DL_NONE or lo >? hi {hi=lo}
+        nv += 1
         dbg_raw.push(l)
         dbg_raw.push(kind)
         dbg_raw.push(r)
@@ -107,6 +150,30 @@ native_debug_function=(input:ptr<IrFn> code_end:NWord start:NWord body:NWord dwr
         dbg_raw.push(hi)
     }
     dbg_raw[count_at] = nv
+}
+# By slot and by vreg, the instruction after the function's entry code (which zeroes what it
+# must) that first takes the slot's address or writes the vreg; -1 for none. O(instructions).
+native_debug_first_writes=(input:ptr<IrFn> body:NWord @first_slot:array<int64> @first_vreg:array<int64>):>void=>$unsafe {
+    first_slot=fill(int64(-1) input[0].slot_size.length)
+    first_vreg=fill(int64(-1) input[0].vtypes.length)
+    let code=input[0].code.ptr
+    loop i in [body..NWord(input[0].code.length)) {
+        let d=NWord(code[i].dst)
+        if code[i].op =? 'slot' {
+            let s=NWord(code[i].a)
+            if s >=? 0 and s <? NWord(first_slot.length) and first_slot[s] <? 0 {first_slot[s]=i}
+        }
+        else if d >=? 0 and d <? NWord(first_vreg.length) and first_vreg[d] <? 0 {first_vreg[d]=i}
+    }
+}
+# the instruction where the statement that at is in has ended: the next one of another source
+# position, or the function's end
+native_debug_after=(input:ptr<IrFn> at:NWord):>NWord=>$unsafe {
+    let code=input[0].code.ptr
+    let n=NWord(input[0].code.length)
+    let i=at + 1
+    loop i <? n and code[i].pos =? code[at].pos {i += 1}
+    i
 }
 sym_name=(n:string):>string=>$unsafe {
     let nlen=NWord((n as array<uint8>).length)

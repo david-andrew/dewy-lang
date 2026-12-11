@@ -32,6 +32,7 @@ from p"checks_thin_expr.dewy" import (fmt_field_order fmt_hidden fmt_minted is_m
 from p"check.jo" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_CONST LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_PARAM LF_PARTBORROW LF_RESIZED LF_SHARED LF_VALUECAP LF_VALUEITER LF_VALUEPARAM fns globals lib_dir locals target_macos target_wasm target_windows)
 from p"checker_compound_values.dewy" import (compound_op)
 from p"checks_thin.dewy" import (jd mutable_loop_syntax readonly_global)
+from p"debug_scopes.dewy" import (debug_declared debug_scope_pop)
 from p"ir.jo" import (A_RC1 M_FLOAT M_SIGNED VF VI VOP_SPLAT_B VOP_SPLAT_C VS dbg_on ir ir_cold mulh_ok)
 from p"ast.jo" import (NF_COMPREHENSION NF_EXTERN NF_GENERIC NF_GLOBAL NF_INBOUNDS NF_INDEX_CAPTURED NF_INCLUSIVE NF_MUT NF_RELOOKUP NF_STEP NF_STMT NF_U64 NF_UNSCOPED has_flag kid kid2 kids lists mk nkids nkids2 nodes)
 from p"ir_types.dewy" import (Op)
@@ -199,6 +200,7 @@ scope_pop=():>void=>$unsafe {
     scope_locals.pop();
     scope_defers.pop();
     zero_ctls.pop();
+    if dbg_on {debug_scope_pop(ir.code.length)}
 }
 let nz_locals:array<int64>=[]
 let ib_arrs:array<int64>=[]
@@ -7056,7 +7058,8 @@ gen_for_inner=(s:LGWord):>void=>$unsafe {
         let top=ctl
         if not direct {
             if prune(lt) =? T_MATH_INT {
-                if stable_loop_index(l) {math_word_regs[l] = ctr;}
+                # (a debugger reads the index from its own place: it gets one there each step)
+                if stable_loop_index(l) and not dbg_on {math_word_regs[l] = ctr;}
                 else {
                     drop_at(place_addr(local_place(l true) lt) lt);
                     write_place(local_place(l true) lt math_word(ctr).v);
@@ -7889,7 +7892,9 @@ gen_stmt=(s:LGWord):>void=>$unsafe {
     let k=nodes.ptr[s].kind
     if k =? 'vardecl' {
         stmt_begin();
+        let at=ir.code.length
         gen_vardecl(s);
+        if dbg_on {debug_declared(at ir.code.length)}
         stmt_end();
     }
     else if k =? 'assign' {

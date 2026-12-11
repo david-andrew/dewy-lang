@@ -1,0 +1,70 @@
+$runtime_checks
+# Where a function's variables live, for a debugger (`dewy build -g`): the instructions each of
+# its blocks spans. A variable is in scope from the instruction that first writes it to the end
+# of the innermost block holding that instruction (compiler/native_debug.dewy turns the two into
+# addresses), so a debugger never shows one before its value is there or after its block.
+
+ScopeWord:type=int64<overflow='wrap'>
+let dbg_open:array<int64>=[] # where each open block starts, outermost first
+let dbg_spans:array<int64>=[] # the closed blocks of the function being lowered: [from to) pairs
+let dbg_decls:array<int64>=[] # its declarations' instructions: [from to) pairs
+# by lowered function: its body's first instruction, the vreg of its captured environment (-1:
+# none), how many pairs of declarations there are, those pairs, then its blocks' pairs
+let dbg_scopes:dict<int64 array<int64>>=[]
+
+debug_scopes_begin=():>void=>{
+    dbg_open.clear()
+    dbg_spans.clear()
+    dbg_decls.clear()
+}
+# a declaration's code is the instructions [at stop)
+debug_declared=(at:int64 stop:int64):>void=>{
+    dbg_decls.push(at)
+    dbg_decls.push(stop)
+}
+debug_scope_push=(at:int64):>void=>{dbg_open.push(at)}
+debug_scope_pop=(at:int64):>void=>{
+    if dbg_open.length =? 0 {return}
+    dbg_spans.push(dbg_open.pop())
+    dbg_spans.push(at)
+}
+# n instructions were put before the body's
+debug_scopes_shift=(n:int64):>void=>{
+    loop @at in dbg_spans {at += n}
+    loop @at in dbg_decls {at += n}
+}
+debug_scopes_finish=(lf:int64 body:int64 env:int64):>void=>{
+    dbg_scopes[lf] = [body env (dbg_decls.length // 2) dbg_decls... dbg_spans...]
+    debug_scopes_begin()
+}
+# the function's instructions moved: the one at i is now at moved[i]
+debug_scopes_move=(lf:int64 moved:array<int64>):>void=>{
+    let s=dbg_scopes.get(lf)
+    if s is? none or s.length =? 0 {return}
+    loop i in [0..s.length) {
+        if i =? 1 or i =? 2 {continue}
+        let at=s[i]
+        if at >=? 0 and at <? moved.length {s[i]=moved[at]}
+    }
+    dbg_scopes[lf] = s
+}
+# [from to) of the innermost block (or declaration, where decl) of scopes, a dbg_scopes entry,
+# holding instruction at: the whole function (0, n) when none does. O(blocks).
+debug_scope_of=(scopes:array<int64> at:int64 n:int64 decl:bool):>[int64 int64]=>{
+    let first:ScopeWord=0
+    let last:ScopeWord=ScopeWord(n)
+    if scopes.length <? 3 {return [0 n]}
+    let blocks:ScopeWord=3 + 2 * ScopeWord(scopes[2])
+    let i:ScopeWord=if decl {3} else {blocks}
+    let stop:ScopeWord=if decl {blocks} else {ScopeWord(scopes.length)}
+    loop i + 1 <? stop {
+        let a=ScopeWord(scopes[int64(i)])
+        let b=ScopeWord(scopes[int64(i + 1)])
+        if a <=? ScopeWord(at) and ScopeWord(at) <? b and b - a <? last - first {
+            first=a
+            last=b
+        }
+        i += 2
+    }
+    [int64(first) int64(last)]
+}
