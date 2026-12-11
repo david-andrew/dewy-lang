@@ -47,6 +47,7 @@ class DewyAdapter {
         this.panics = true;
         this.stopped = null;           // what an exception stop was
         this.scopes = new Map();       // a variables reference -> what it is
+        this.hidden = new Map();       // threads stopped in code the stack leaves out -> the frame it starts at
         this.input = Buffer.alloc(0);
         this.child = cp.spawn(options.adapter, ['--settings', JSON.stringify({ consoleMode: 'evaluate', showDisassembly: 'never' })],
             { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
@@ -229,7 +230,11 @@ class DewyAdapter {
         let frames = (response.body.stackFrames || []).filter((f) => f.name !== '_start' && f.name !== '__main_entry' && !(f.line === 0 && /\.jo$/.test(f.source?.path || '')));
         const library = (f) => f.source?.path && (f.source.path.endsWith('.jo') || (this.config.lib && path.resolve(f.source.path).startsWith(path.resolve(this.config.lib) + path.sep)));
         const own = frames.findIndex((f) => f.source?.path && !library(f));
-        if (own > 0 && frames.slice(0, own).some((f) => /^__panic/.test(f.name))) frames = frames.slice(own);
+        this.hidden.delete(threadId);
+        if (own > 0 && frames.slice(0, own).some((f) => /^(__panic|__dewy_breakpoint$)/.test(f.name))) {
+            frames = frames.slice(own);
+            this.hidden.set(threadId, frames[0]);
+        }
         for (const f of frames) {
             const initializer = /^init_(.+)$/.exec(f.name);
             if (initializer && f.source?.path && path.basename(f.source.path, '.dewy') === initializer[1]) f.name = path.basename(f.source.path);
@@ -241,6 +246,38 @@ class DewyAdapter {
             this.frameNames.set(f.id, f);
         }
         return frames;
+    }
+
+    // A step from code the stack leaves out (what a `$breakpoint` calls): first out of it, to the
+    // line the editor shows, then as asked.
+    async stepFrom(request, args) {
+        const { threadId } = args;
+        const shown = this.hidden.get(threadId);
+        if (!shown) { this.write(request); return; }
+        this.hidden.delete(threadId);
+        this.stepping = { threadId, command: request.command, name: shown.name, line: shown.line };
+        this.answer(request);
+        await this.ask('stepOut', { threadId });
+    }
+
+    on_next(request, args) { return this.stepFrom(request, args); }
+
+    on_stepIn(request, args) { return this.stepFrom(request, args); }
+
+    on_stepOut(request, args) { return this.stepFrom(request, args); }
+
+    // Whether a stop is one a step goes on from (stepFrom).
+    async goesOn(body) {
+        const { stepping } = this;
+        if (!stepping || body.threadId !== stepping.threadId || body.reason !== 'step') { this.stepping = null; return false; }
+        const { threadId } = stepping;
+        const response = await this.ask('stackTrace', { threadId, startFrame: 0, levels: 1 });
+        const frame = response.body?.stackFrames?.[0];
+        if (!frame || /^__/.test(frame.name)) { this.ask('stepOut', { threadId }); return true; }
+        this.stepping = null;
+        if (frame.name !== stepping.name || frame.line !== stepping.line) return false;
+        this.ask(stepping.command === 'stepIn' ? 'next' : stepping.command, { threadId });
+        return true;
     }
 
     async on_stackTrace(request, args) {
@@ -377,7 +414,11 @@ class DewyAdapter {
             }
             if (message.event === 'stopped') {
                 if (this.atPrompt(message.body)) { this.leavePrompt(message); return; }
-                this.stop(message).then(() => this.sendMessage(message), () => this.sendMessage(message));
+                this.goesOn(message.body).catch(() => false).then(async (on) => {
+                    if (on) return;
+                    try { await this.stop(message); } catch { /* as the debugger has it */ }
+                    this.sendMessage(message);
+                });
                 return;
             }
             if (message.event === 'terminated') this.over = true;
@@ -389,16 +430,18 @@ class DewyAdapter {
 
     // The console keeps what the program wrote and what went wrong.
     keep(body) {
-        if (body.category !== 'console' && body.category) return true;
         const text = body.output || '';
+        if (/^Stop reason: signal SIGTRAP/.test(text)) return false;
+        if (body.category !== 'console' && body.category) return true;
         if (/^(Launching|Launched process|Launching:|Console is in|Executing script|Breakpoint |Process \d+ launched)/.test(text)) return false;
         const exit = /^Process exited with code (-?\d+)/.exec(text);
         if (exit) body.output = `The program exited with status ${exit[1]}.\n`;
         return text.trim() !== '';
     }
 
-    // A `$breakpoint`: the program is about to open its own prompt, in the terminal. The editor is
-    // the prompt here: skip it, and stop in the function that has the `$breakpoint`.
+    // A `$breakpoint`, where the program cannot tell that a debugger is there (on Linux it can, and
+    // stops by itself: lib/core/os.jo, __debugger_stop): it is about to open its own prompt, in the
+    // terminal. The editor is the prompt here: skip it, and stop in the function it is in.
     atPrompt(body) {
         return this.promptBreakpoint !== undefined && (body.hitBreakpointIds || []).includes(this.promptBreakpoint);
     }
@@ -423,6 +466,12 @@ class DewyAdapter {
             return;
         }
         if (body.reason === 'exception') {
+            const top = await this.ask('stackTrace', { threadId: body.threadId, startFrame: 0, levels: 1 });
+            if (top.body?.stackFrames?.[0]?.name === '__debugger_stop') {
+                body.reason = 'breakpoint';
+                body.description = 'Paused on $breakpoint';
+                return;
+            }
             this.stopped = { name: 'The program crashed', text: body.description || body.text || '' };
             return;
         }

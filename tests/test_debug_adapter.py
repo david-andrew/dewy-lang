@@ -260,3 +260,28 @@ main = () => {
         editor.go()
     editor.dap.event('terminated')
     assert '3 5' in ''.join(e['body']['output'] for e in editor.dap.events if e['event'] == 'output')
+
+
+def test_a_breakpoint_statement_in_tasks_stops_each_in_the_editor(debug):
+    program = '''work = (n:int):>int => {
+    let y = n * 2
+    $breakpoint
+    y + 1
+}
+main = () => {
+    concurrent {
+        let a = spawn work(1)
+        let b = spawn work(2)
+    }
+    printl"{a} {b}"
+}
+'''
+    editor = debug(program)
+    seen = []
+    for _ in (1, 2):
+        assert editor.stop()[0] == ('work', 3)
+        seen.append(editor.locals()['n'])
+        editor.go()
+    editor.dap.event('terminated')
+    said = ''.join(e['body']['output'] for e in editor.dap.events if e['event'] == 'output')
+    assert sorted(seen) == ['1', '2'] and said.replace('\r', '') == '3 5\nThe program exited with status 0.\n', said

@@ -634,6 +634,9 @@ eprint = (s: str):
 # reading commands from standard input until one continues (or the input ends)
 __dewy_breakpoint = (site: str, snapshot: str, id: int, frame: int):
     if __bp_nested(): return
+    if __debugger_stop():
+        __bp_end()
+        return
     hosted = __bp_hosted()
     others = 0
     if hosted:
@@ -647,6 +650,20 @@ __dewy_breakpoint = (site: str, snapshot: str, id: int, frame: int):
     if hosted: __bp_hit(id, others)
     else: __breakpoint_prompt()
     __bp_end()
+
+# a debugger is attached: stop in it (told a trap, which nothing else of the program sees)
+__debugger_stop = () -> bool:
+    when TARGET == "linux":
+        if let status = read_file("/proc/self/status"):
+            at = find(status, "TracerPid:")
+            if at >= 0 and status[at + 11] != '0':
+                old = [0, 0, 0, 0]
+                ignored = [1, 0, 0, 0]
+                syscall(13, 5, data(ignored), data(old), 8)         # rt_sigaction(SIGTRAP): ignored, but by the debugger
+                syscall(234, syscall(39), syscall(186), 5)          # tgkill
+                syscall(13, 5, data(old), 0, 8)
+                return true
+    false
 
 __breakpoint_prompt = ():
     loop true:
