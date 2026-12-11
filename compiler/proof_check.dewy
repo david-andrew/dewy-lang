@@ -115,7 +115,7 @@ proof_nested_target=(node:ProofCheckWord target:ProofCheckWord):>int64=>$unsafe 
     let d=ProofCheckWord(fns.ptr[ProofCheckWord(nodes.ptr[node].sym)].decl)
     if d =? 0 or not pos_in_lib(nodes.ptr[d].pos) {return target}
     let cls=fact_nd_classify_file(ProofCheckWord(pos_file(nodes.ptr[d].pos)))
-    if cls not=? uint8(6) and cls not=? uint8(7) {return target}
+    if cls not=? uint8(3) and cls not=? uint8(4) and cls not=? uint8(6) and cls not=? uint8(7) {return target}
     let key:[int64 int64]=[site[0] target]
     let previous=proof_helpers.get(key)
     if previous not=? none {return previous}
@@ -133,6 +133,7 @@ proof_nested_target=(node:ProofCheckWord target:ProofCheckWord):>int64=>$unsafe 
 proof_nd_contract=(node:ProofCheckWord):>bool=>$unsafe {
     let k=nd_query_call(node)
     k =? 116 or k =? 117 or k =? 127 or k =? 106 or k =? 130 or k =? 131 or k =? 104
+        or k >=? 150 and k <=? 158 or k >=? 160 and k <=? 170
 }
 proof_gpu_buffer=(node:ProofCheckWord):>bool=>$unsafe {
     let g=fact_gpu_buffer_call(node)
@@ -164,6 +165,11 @@ proof_call_target=(node:ProofCheckWord target:ProofCheckWord):>int64=>$unsafe {
         else if name =? "__dewy_string_index" {kind="index bounds"}
         # (`xs.insert(value index)`: the strict policy proves the index within 0 to the length)
         else if name =? "__dewy_insert" {kind="insert position"}
+        # (`text.byte_slice(start stop)` and `(start)`: the bounds and the char boundaries)
+        else if name =? "__dewy_byte_slice" {kind="byte slice"}
+        # (`text.find(sub start)`: the start within the text; the length of what an unpacking takes)
+        else if name =? "__dewy_find" and fns.ptr[f].params.length =? 3 {kind="find start"}
+        else if name =? "__unpack2" or name =? "__unpack3" or name =? "__unpack4" {kind="unpack length"}
         else {return target}
     }
     let key:[int64 int64]=[node target]

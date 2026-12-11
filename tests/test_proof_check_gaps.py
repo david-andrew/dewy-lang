@@ -80,6 +80,19 @@ main = () => {
     printl(a)
 }
 '''
+BYTES = '''whole = (s:string):>string => s.byte_slice(0 (s as array<uint8>).length)
+rest = (s:string):>string => s.byte_slice(0)
+word = (b:array<uint8> i:int64):>uint32 => if i >=? 0 and i + 4 <=? b.length { b.read<uint32>(i) } else { 0 }
+after = (s:string i:int64):>int64 => if i >=? 0 and i <=? s.length { s.find("b" i) ?? 0 } else { 0 }
+pick = (xs:array<int64> ms:array<bool>):>array<int64> => if ms.length =? xs.length { xs[ms] } else { [] }
+main = () => {
+    printl(whole("abc"))
+    printl(rest("abc"))
+    printl(word([uint8(1) 2 3 4 5] 1))
+    printl(after("abc" 0))
+    printl(pick([1 2] [true false]))
+}
+'''
 OPEN_RANGES = '''up = ():>int64 => {
     let count:int64 = 0
     loop i in int8(120),int8(125).. and i <=? int8(127) { count += 1 }
@@ -117,6 +130,7 @@ def build(compiler, source, tmp_path, name, *, checked, monkeypatch):  # noqa: F
     ('steps', STEPS, {'range step'}),
     ('truncate', TRUNCATE, {'truncate count'}),
     ('removals', REMOVALS, {'insert position', 'index bounds'}),
+    ('bytes', BYTES, {'byte slice', 'byte read', 'find start', 'shape contract'}),
     ('gpu', GPU, {'GPU buffer index', 'GPU buffer range'}),
 ])
 def test_library_contracts_ranges_and_buffers_are_checked_proofs(compiler, tmp_path, monkeypatch, name, source, kinds):  # noqa: F811
