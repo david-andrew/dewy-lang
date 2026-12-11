@@ -1731,9 +1731,10 @@ es_slow_other=(f:EffectScanWord n:EffectScanWord):>int64=>$unsafe {
         }
         <'array'> => {
             if (nkids(n) >? 0 or nodes.ptr[n].b not=? 0) and not effect_fixed_literal(n) {effect_plan_cost(f n 1 << 2);}
-            # (a growable array of shares is a fresh allocation, counted above; its
-            # elements, spreads and collected loops answer for their own operations)
-            supported=effect_fixed_literal(n) or tkind(representation_type(ntype(n))) =? 'array' and effect_share(telem(representation_type(ntype(n))))
+            # A literal allocates its own storage. Copying a tree whose fields are all
+            # hook-free values shares its arrays. Element expressions still run.
+            let t=representation_type(ntype(n))
+            supported=effect_fixed_literal(n) or tkind(t) =? 'array' and (effect_share(telem(t)) or effect_tree_facts and effect_tree_value(t))
         }
         <'int_lit'|'bool_lit'> => {
             # (an `int` literal is a constant, whatever its sign)
