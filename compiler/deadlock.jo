@@ -108,7 +108,9 @@ dl_global_edges: DlEdge[]
 nd_address: DlEdge[]             # unordered links within an address-ordered group
 nd_fixed: DlEdge[]               # source-order waits, including unresolved handles
 nd_indirect: {int: bool}         # a function value may receive arguments outside direct calls
-nd_order_limit = false           # the bounded summary iteration stopped before convergence
+nd_order_limit = ""              # why the order of locks could not be followed to the end
+nd_locks: DlHeld[]               # the locks certified scopes wait for
+nd_long: DlHeld[]                # the locks held across a wait no certificate covers
 nd_mixed: {int: str}             # waits missing an order certificate, by source position
 dl_global_keys: {str: bool}
 dl_param_index: {int: int}       # parameter local -> its index
@@ -154,7 +156,8 @@ dl_param_calls: {int: int}       # a call of a function value -> the function ma
 
 struct DcEvent:
     kind: int        # 1 send, 2 receive, 3 close, 4 lock wait, 5 join, 6 try_send, 7 try_receive, 8 a select or merged receive,
-                     # 9 a reservation given back unsent, 10 one that may be (the slot it held is free again)
+                     # 9 a reservation given back unsent, 10 one that may be (the slot it held is free again),
+                     # 12 polling, which nothing is known to end
     loc: DlLoc       # the channel, lock or task group
     loops: int[]     # the loops around it, outermost first (indexes into dc_trips)
     branch: bool     # under a condition
@@ -269,6 +272,7 @@ dc_ends: {str: bool}              # SPSC ends can also close through ownership c
 dc_warned: {int: bool} = {}
 dc_certified: {int: bool} = {}      # wait sites the channel deadlock analysis proved safe
 dc_uncertified: {int: bool} = {}    # wait sites with at least one unproven occurrence
+dc_polled: {int: int} = {}         # wait sites not proved, whose peer polls first (where)
 dc_select_kind: {int: int} = {}     # select/merged site -> 1 select, 2 merged
 dc_select_ticker: {int: bool} = {}  # select site includes a Ticker.next wait
 dc_select_bad: {int: bool} = {}     # select/merged site has an unresolved or uncertified wait
@@ -326,6 +330,7 @@ use 'deadlock_locations.dewy'
 use 'deadlock_summaries.dewy'
 use 'deadlock_walk.dewy'
 use 'deadlock_waits.dewy'
+use 'deadlock_polling.dewy'
 use 'deadlock_graph.dewy'
 use 'deadlock_certificates.dewy'
 use 'deadlock_channels.dewy'

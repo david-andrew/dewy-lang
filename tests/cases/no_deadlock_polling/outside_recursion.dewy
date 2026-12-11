@@ -1,0 +1,22 @@
+# modes: native
+# The task that sends calls itself until the atomic changes, outside the scope.
+let flag=atomic(1)
+wait=():>void=>{
+  if flag.load =? 5 {return}
+  sleep(1ms);
+  wait()
+}
+main=()=>{
+  let c=channel<int64>(1)
+  concurrent {
+    spawn {
+      wait()
+      c.send(1)
+    }
+    take(c)
+  }
+}
+take=(c:Channel<int64>):>void=>{
+  $no_deadlocks
+  printl"{c.receive}"
+}

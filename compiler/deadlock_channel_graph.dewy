@@ -1,6 +1,6 @@
 $runtime_checks
 
-from p"deadlock.jo" import (DcEdge DcEvent dc_actors dc_exits dc_loop_left dc_loop_throws dc_cancels dc_precise dc_complete dc_exclusive dc_attempts dc_edges dc_edge_at dc_cancelable_groups dc_ends dc_unknown_attempt dc_unknown_attempt_types dc_loc_types dc_loop_flags dc_unknown_close dc_warned dc_certified dc_uncertified dc_select_kind dc_select_ticker dc_select_bad dl_global_edges)
+from p"deadlock.jo" import (DcEdge DcEvent dc_actors dc_exits dc_loop_left dc_loop_throws dc_cancels dc_precise dc_complete dc_exclusive dc_attempts dc_edges dc_edge_at dc_cancelable_groups dc_ends dc_unknown_attempt dc_unknown_attempt_types dc_loc_types dc_loop_flags dc_unknown_close dc_warned dc_certified dc_uncertified dc_polled dc_select_kind dc_select_ticker dc_select_bad dl_global_edges)
 from p"deadlock_channels.dewy" import (dc_capacity dc_mult dc_may_fail dc_cancelable dc_join_line dl_report_warn)
 from p"deadlock_channel_walk.dewy" import dc_collect
 from p"deadlock_locations.dewy" import (dl_key dl_name dl_line dl_must dl_path)
@@ -448,7 +448,7 @@ let dc_ticking:dict<string array<DcAt>>=[]
 # (open: the ticker's `select` in whose loop the task may stay)
 DcAt:type=[task:int64 event:int64 open:int64=0]
 dc_named=(e:DcEvent):>bool=>(e.loc.root =? 1 or e.loc.root =? 2) and e.loc.exact and e.loc.route.length =? 0
-dc_blocks=(kind:ChannelGraphWord):>bool=>kind =? 1 or kind =? 2 or kind =? 4 or kind =? 5 or kind =? 8 or kind =? 11
+dc_blocks=(kind:ChannelGraphWord):>bool=>kind =? 1 or kind =? 2 or kind =? 4 or kind =? 5 or kind =? 8 or kind =? 11 or kind =? 12
 dc_ok_exit=(x:ChannelGraphWord a:ChannelGraphWord i:ChannelGraphWord):>bool=>$unsafe {
     if x in? dc_actors.ptr[a].events.ptr[i].skips {return true}
     let e=dc_exits.ptr[x]
@@ -863,6 +863,14 @@ dc_analyze=():>void=>$unsafe {
     dc_edges_build()
     dc_cycles()
     dc_solve()
+    let polled:dict<string int64>=[]
+    loop actor in dc_actors {
+        let site:ChannelGraphWord=0
+        loop e in actor.events {
+            if e.kind =? 12 and site =? 0 {site=e.site}
+            else if site >? 0 and dc_named(e) {polled[dl_key(e.loc)]=site}
+        }
+    }
     loop a in [0..dc_actors.length) {
         let actor=dc_actors[a]
         let seen_sel:dict<int64 bool>=[]
@@ -889,6 +897,8 @@ dc_analyze=():>void=>$unsafe {
                 dl_undecided(e.site "queue wait on {dl_name(e.loc)} after non-waiting attempts: the compiler cannot prove the queue's occupancy or that an attempt succeeds; it may wait forever")
             }
             let ok=dc_complete and exact and not dc_warned.has(e.site) and dc_pass[a][i]
+            let after=polled.get(key)
+            if not ok and after not=? none {dc_polled[e.site]=after}
             dc_mark_cert(e.site ok)
         }
     }

@@ -1,0 +1,452 @@
+$runtime_checks
+from p"expression_types.dewy" import (ntype)
+
+from p"deadlock.jo" import (DlLoc deadlock_atomics deadlock_fns dl_inits)
+from p"deadlock_channels.dewy" import (dc_chan_call dc_on)
+from p"deadlock_locations.dewy" import (dl_key dl_name dl_receiver dl_resolve)
+from p"deadlock_walk.dewy" import (dl_fn_arg dl_lock_call)
+from p"deadlock_waits.dewy" import (dl_atomic_name)
+from p"ast.jo" import (nodes kids kid nkids)
+from p"check.jo" import (fns locals LF_ALIAS LF_CAPTURE LF_MUTPARAM)
+from p"checker_state.dewy" import (local_outer)
+from p"expr.jo" import (IN)
+from p"node_store.dewy" import (node_sval)
+from p"types.jo" import (prune structs tkind types)
+from p"checks_thin_expr.dewy" import (is_map_type)
+from p"numeric_library_types.dewy" import (is_nd)
+from p"refine_metadata.dewy" import (representation_type)
+from p"util.jo" import (files name_of pos_file pos_in_lib)
+
+# Polling: code that goes around until another task changes something it shares, which no
+# certificate covers. What is shared is an atomic, what a lock holds, and whether an attempt on a
+# queue succeeds. A loop polls when every way out of it depends on one of those; a recursion when
+# a condition in it does. What cannot be followed counts as shared.
+#
+# A loop's own progress is not polling: an `add` each turn, or a swap from the value it read
+# (which another task's swap alone can undo), or taking an item each turn out of what the lock holds.
+#
+# Demand and cost: only under `$no_deadlocks`, for a program with atomics, locks or queues.
+# O(a loop's body) for each of its at most three rounds, and once per function it calls.
+PollWord:type=int64<overflow='wrap'>
+const POLL_UNKNOWN = "a function value"
+# (the region being read: what its locals took from shared state, and the locals it changes)
+let poll_taint:dict<int64 string>=[]
+let poll_changed:dict<int64 bool>=[]
+let poll_own:dict<string bool>=[]
+let poll_fn:PollWord=0
+# function -> what its answer or its course depends on ("" nothing), "?" while asked
+let poll_answers:dict<int64 string>=[]
+# function -> whether it, or what it calls, polls
+let poll_loops:dict<int64 bool>=[]
+
+# Whether the program shares anything that can be polled.
+poll_on=():>bool=>deadlock_atomics or deadlock_fns.length >? 0 or dc_on()
+poll_user=(g:PollWord):>bool=>$unsafe {
+    g >? 0 and g <? fns.length and fns.ptr[g].body not=? 0 and not pos_in_lib(nodes.ptr[PollWord(fns.ptr[g].body)].pos)
+}
+poll_local=(l0:PollWord):>int64=>$unsafe {
+    let l=l0
+    loop PollWord(locals.ptr[l].flags) & LF_CAPTURE not=? 0 and local_outer(int64(l)) >? 0 {l=PollWord(local_outer(int64(l)))}
+    l
+}
+# What the value of n depends on, or "".
+poll_what=(n:PollWord):>string=>$unsafe {
+    if n =? 0 {return ""}
+    let k=nodes.ptr[n].kind
+    if k =? 'lambda' or k =? 'fnref' {return ""}
+    if k =? 'ident' {
+        if nodes.ptr[n].aux not=? int32(1) or nodes.ptr[n].sym <=? 0 {return ""}
+        let l=PollWord(nodes.ptr[n].sym)
+        # (a place a lock lends names what the mutex holds: `m.__h.__p.value`)
+        if PollWord(locals.ptr[l].flags) & LF_ALIAS not=? 0 and locals.ptr[l].alias not=? 0 and not poll_taint.has(l) {return poll_what(PollWord(locals.ptr[l].alias))}
+        return poll_taint.get(PollWord(nodes.ptr[n].sym)) ?? (poll_taint.get(poll_local(PollWord(nodes.ptr[n].sym))) ?? "")
+    }
+    if k =? 'field' and name_of(PollWord(nodes.ptr[n].name)) =? "__h" {return poll_shared(dl_resolve(PollWord(nodes.ptr[n].a) poll_fn))}
+    if k =? 'call' {
+        let own=poll_call(n)
+        if own.length >? 0 {return own}
+    }
+    # (a swap that claims a value the loop read is the loop's own)
+    if k =? 'call' and dl_atomic_name(n ["compare_swap" "add" "set_max"]) {return ""}
+    loop c in [PollWord(nodes.ptr[n].a) PollWord(nodes.ptr[n].b) PollWord(nodes.ptr[n].c)] {
+        let inner=poll_what(c)
+        if inner.length >? 0 {return inner}
+    }
+    loop c in kids(n) {
+        let inner=poll_what(c)
+        if inner.length >? 0 {return inner}
+    }
+    ""
+}
+poll_call=(n:PollWord):>string=>$unsafe {
+    if nodes.ptr[n].aux =? 0 and nodes.ptr[n].sym >? 0 {
+        if dl_atomic_name(n ["load" "get"]) {return poll_shared(dl_resolve(kid(n 0) poll_fn))}
+        if dl_atomic_name(n ["compare_swap"]) and nkids(n) >? 1 {
+            let expected=kid(n 1)
+            loop nodes.ptr[expected].kind =? 'conv' {expected=PollWord(nodes.ptr[expected].a)}
+            return if nodes.ptr[expected].kind =? 'ident' {""} else {dl_name(dl_resolve(kid(n 0) poll_fn))}
+        }
+        if dl_atomic_name(n ["add"]) and nkids(n) >? 1 and nodes.ptr[kid(n 1)].kind =? 'int_lit' and nodes.ptr[kid(n 1)].ival =? 0 {return dl_name(dl_resolve(kid(n 0) poll_fn))}
+        if dl_lock_call(n).length >? 0 {return poll_shared(dl_resolve(dl_receiver(n) poll_fn))}
+        let op=dc_chan_call(n)
+        if op =? 6 or op =? 7 {return "an attempt on {dl_name(dl_resolve(kid(n 0) poll_fn))}"}
+        let g=PollWord(nodes.ptr[n].sym)
+        if poll_user(g) {
+            let inner=poll_answer(g)
+            if inner.length >? 0 {return inner}
+        }
+    }
+    if nodes.ptr[n].aux =? 1 or nodes.ptr[n].aux =? 4 {
+        let h=dl_fn_arg(PollWord(nodes.ptr[n].a))
+        if h <=? 0 {return POLL_UNKNOWN}
+        let inner=poll_answer(h)
+        if inner.length >? 0 {return inner}
+    }
+    loop a in kids(n) {
+        if tkind(ntype(a)) not=? 'fn_' {continue}
+        let h=dl_fn_arg(a)
+        if h <=? 0 {continue}
+        let inner=poll_answer(h)
+        if inner.length >? 0 {return inner}
+    }
+    ""
+}
+poll_shared=(l:DlLoc):>string=>{
+    if poll_own.has(dl_key(l)) and l.root not=? 0 {return ""}
+    dl_name(l)
+}
+# What function g's answer, or the conditions it goes by, depend on.
+poll_answer=(g:PollWord):>string=>$unsafe {
+    let known=poll_answers.get(g)
+    if known not=? none {return if known =? "?" {""} else {known}}
+    poll_answers[g]="?"
+    let saved=poll_enter(g PollWord(fns.ptr[g].body) true)
+    let what=poll_reads(PollWord(fns.ptr[g].body))
+    poll_leave(saved)
+    poll_answers[g]=what
+    what
+}
+# The first shared value read anywhere in n.
+poll_reads=(n:PollWord):>string=>$unsafe {
+    if n =? 0 or nodes.ptr[n].kind =? 'lambda' {return ""}
+    if nodes.ptr[n].kind =? 'call' {
+        let what=poll_call(n)
+        if what.length >? 0 {return what}
+    }
+    loop c in [PollWord(nodes.ptr[n].a) PollWord(nodes.ptr[n].b) PollWord(nodes.ptr[n].c)] {
+        let inner=poll_reads(c)
+        if inner.length >? 0 {return inner}
+    }
+    loop c in kids(n) {
+        let inner=poll_reads(c)
+        if inner.length >? 0 {return inner}
+    }
+    ""
+}
+PollSaved:type=[taint:dict<int64 string> changed:dict<int64 bool> own:dict<string bool> f:int64]
+# Start reading region n of function f.
+poll_enter=(f:PollWord n:PollWord whole:bool):>PollSaved=>{
+    let saved=PollSaved[poll_taint poll_changed poll_own poll_fn]
+    poll_taint=dict<int64 string>()
+    poll_changed=dict<int64 bool>()
+    poll_own=dict<string bool>()
+    poll_fn=f
+    poll_progress(n whole);
+    loop round in [0..3) {poll_mark(n "")}
+    saved
+}
+poll_leave=(saved:PollSaved):>void=>{
+    poll_taint=saved.taint
+    poll_changed=saved.changed
+    poll_own=saved.own
+    poll_fn=saved.f
+}
+# What the region itself changes every turn: the statements under no condition, before one that
+# may go around without the rest (in a function, may leave it: whole).
+poll_progress=(n:PollWord whole:bool):>bool=>$unsafe {
+    if n =? 0 {return true}
+    let k=nodes.ptr[n].kind
+    if k =? 'block' {
+        loop c in kids(n) {
+            if not poll_progress(c whole) or poll_skips(c whole) {return false}
+        }
+        return true
+    }
+    # (an own swap is tried each turn, as a statement or the condition of one)
+    if k =? 'if_' {
+        poll_swaps(PollWord(nodes.ptr[n].a))
+        return true
+    }
+    if k =? 'lambda' or k =? 'fnref' or k =? 'iflet' or k =? 'match_' or k =? 'while_' or k =? 'for_' or k =? 'and_' or k =? 'or_' or k =? 'coalesce' {return true}
+    poll_swaps(n)
+    if k =? 'call' and dl_atomic_name(n ["add"]) and nkids(n) >? 1 and nodes.ptr[kid(n 1)].kind =? 'int_lit' and nodes.ptr[kid(n 1)].ival not=? 0 {poll_own[dl_key(dl_resolve(kid(n 0) poll_fn))]=true}
+    if k =? 'intrinsic' and nkids(n) >? 0 and (nodes.ptr[n].aux =? int32(IN.pop) or nodes.ptr[n].aux =? int32(IN.remove)) {poll_own_place(kid(n 0))}
+    poll_progress(PollWord(nodes.ptr[n].a) whole);
+    poll_progress(PollWord(nodes.ptr[n].b) whole);
+    if k not=? 'vardecl' {poll_progress(PollWord(nodes.ptr[n].c) whole);}
+    loop c in kids(n) {poll_progress(c whole);}
+    true
+}
+poll_skips=(n:PollWord whole:bool):>bool=>$unsafe {
+    if n =? 0 {return false}
+    let k=nodes.ptr[n].kind
+    if k =? 'lambda' or k =? 'fnref' {return false}
+    if k =? 'continue_' or whole and (k =? 'return_' or k =? 'propagate') {return true}
+    if poll_skips(PollWord(nodes.ptr[n].a) whole) or poll_skips(PollWord(nodes.ptr[n].b) whole) or poll_skips(PollWord(nodes.ptr[n].c) whole) {return true}
+    loop c in kids(n) {if poll_skips(c whole) {return true}}
+    false
+}
+poll_swaps=(n:PollWord):>void=>$unsafe {
+    if n =? 0 or nodes.ptr[n].kind =? 'and_' or nodes.ptr[n].kind =? 'or_' or nodes.ptr[n].kind =? 'lambda' {return}
+    if dl_atomic_name(n ["compare_swap"]) and nkids(n) >? 1 {
+        let expected=kid(n 1)
+        loop nodes.ptr[expected].kind =? 'conv' {expected=PollWord(nodes.ptr[expected].a)}
+        if nodes.ptr[expected].kind =? 'ident' {poll_own[dl_key(dl_resolve(kid(n 0) poll_fn))]=true}
+        return
+    }
+    if nodes.ptr[n].kind =? 'not_' or nodes.ptr[n].kind =? 'conv' {poll_swaps(PollWord(nodes.ptr[n].a))}
+}
+# An item is taken each turn out of what a lock holds.
+poll_own_place=(t0:PollWord):>void=>$unsafe {
+    let t=t0
+    loop t not=? 0 {
+        let k=nodes.ptr[t].kind
+        if k =? 'field' and name_of(PollWord(nodes.ptr[t].name)) =? "__h" {
+            poll_own[dl_key(dl_resolve(PollWord(nodes.ptr[t].a) poll_fn))]=true
+            return
+        }
+        if k =? 'ident' and nodes.ptr[t].aux =? int32(1) and nodes.ptr[t].sym >? 0 and PollWord(locals.ptr[PollWord(nodes.ptr[t].sym)].flags) & LF_ALIAS not=? 0 {
+            t=PollWord(locals.ptr[PollWord(nodes.ptr[t].sym)].alias)
+            continue
+        }
+        if k not=? 'field' and k not=? 'index' and k not=? 'addr' and k not=? 'conv' and k not=? 'narrow' {return}
+        t=PollWord(nodes.ptr[t].a)
+    }
+}
+# Mark the locals that n gives a shared value, or any value where a shared one decides (by).
+poll_mark=(n:PollWord by:string):>void=>$unsafe {
+    if n =? 0 {return}
+    let k=nodes.ptr[n].kind
+    if k =? 'lambda' or k =? 'fnref' {return}
+    let here=by
+    if k =? 'vardecl' {
+        let what=poll_what(PollWord(nodes.ptr[n].b))
+        if what.length =? 0 {what=by}
+        if nodes.ptr[n].sym >? 0 {
+            poll_changed[PollWord(nodes.ptr[n].sym)]=true
+            poll_note(PollWord(nodes.ptr[n].sym) what)
+        }
+        loop c in kids(n) {
+            if nodes.ptr[c].sym >? 0 {
+                poll_changed[PollWord(nodes.ptr[c].sym)]=true
+                poll_note(PollWord(nodes.ptr[c].sym) what)
+            }
+        }
+    }
+    else if k =? 'assign' {
+        let what=poll_what(PollWord(nodes.ptr[n].b))
+        if what.length =? 0 {what=by}
+        poll_mark_place(PollWord(nodes.ptr[n].a) what)
+    }
+    else if k =? 'if_' or k =? 'iflet' or k =? 'match_' or k =? 'while_' or k =? 'for_' {
+        let what=poll_what(PollWord(nodes.ptr[n].a))
+        if what.length >? 0 {here=what}
+        if nodes.ptr[n].sym >? 0 and k not=? 'if_' and k not=? 'while_' {
+            poll_changed[PollWord(nodes.ptr[n].sym)]=true
+            poll_note(PollWord(nodes.ptr[n].sym) what)
+        }
+    }
+    else if (k =? 'pvariant' or k =? 'ptype' or k =? 'arm') and nodes.ptr[n].sym >? 0 and by.length >? 0 {poll_note(PollWord(nodes.ptr[n].sym) by)}
+    else if k =? 'call' and nodes.ptr[n].aux =? 0 and nodes.ptr[n].sym >? 0 {
+        let g=PollWord(nodes.ptr[n].sym)
+        loop i in [0..nkids(n)) {
+            if i <? fns.ptr[g].params.length and PollWord(locals.ptr[PollWord(fns.ptr[g].params.ptr[i])].flags) & LF_MUTPARAM not=? 0 {
+                let what=if poll_user(g) {poll_answer(g)} else {""}
+                if what.length =? 0 {what=by}
+                poll_mark_place(kid(n i) what)
+            }
+        }
+    }
+    poll_mark(PollWord(nodes.ptr[n].a) by)
+    poll_mark(PollWord(nodes.ptr[n].b) here)
+    poll_mark(PollWord(nodes.ptr[n].c) here)
+    loop c in kids(n) {poll_mark(c here)}
+}
+poll_note=(l:PollWord what:string):>void=>{
+    if what.length =? 0 or poll_taint.has(l) {return}
+    poll_taint[l]=what
+}
+poll_mark_place=(t0:PollWord what:string):>void=>$unsafe {
+    let t=t0
+    loop t not=? 0 and (nodes.ptr[t].kind =? 'field' or nodes.ptr[t].kind =? 'index' or nodes.ptr[t].kind =? 'addr' or nodes.ptr[t].kind =? 'conv' or nodes.ptr[t].kind =? 'narrow') {t=PollWord(nodes.ptr[t].a)}
+    if t =? 0 or nodes.ptr[t].kind not=? 'ident' or nodes.ptr[t].aux not=? int32(1) or nodes.ptr[t].sym <=? 0 {return}
+    let l=PollWord(nodes.ptr[t].sym)
+    if PollWord(locals.ptr[l].flags) & LF_ALIAS not=? 0 {return}
+    poll_changed[l]=true
+    poll_note(l what)
+}
+# Whether the loop's own turns decide n: it reads a local the loop changes, or asks what is outside.
+poll_moves=(n:PollWord):>bool=>$unsafe {
+    if n =? 0 or nodes.ptr[n].kind =? 'lambda' {return false}
+    if nodes.ptr[n].kind =? 'call' {return true}
+    if nodes.ptr[n].kind =? 'ident' and nodes.ptr[n].aux =? int32(1) and nodes.ptr[n].sym >? 0 and poll_changed.has(PollWord(nodes.ptr[n].sym)) {return true}
+    if poll_moves(PollWord(nodes.ptr[n].a)) or poll_moves(PollWord(nodes.ptr[n].b)) or poll_moves(PollWord(nodes.ptr[n].c)) {return true}
+    loop c in kids(n) {if poll_moves(c) {return true}}
+    false
+}
+# (the ways out of the loop being read)
+let poll_polled:string=""
+let poll_free:bool=false
+poll_way=(what:string moves:bool):>void=>{
+    if what.length >? 0 {
+        if poll_polled.length =? 0 {poll_polled=what}
+    }
+    else if moves {poll_free=true}
+}
+# Each way the condition of a loop ends it: `a and b` either, `not (a or b)` either.
+poll_ends=(n:PollWord negated:bool):>void=>$unsafe {
+    let k=nodes.ptr[n].kind
+    if k =? 'not_' {
+        poll_ends(PollWord(nodes.ptr[n].a) not negated)
+        return
+    }
+    if k =? 'and_' and not negated or k =? 'or_' and negated {
+        poll_ends(PollWord(nodes.ptr[n].a) negated)
+        poll_ends(PollWord(nodes.ptr[n].b) negated)
+        return
+    }
+    if k =? 'conv' {
+        poll_ends(PollWord(nodes.ptr[n].a) negated)
+        return
+    }
+    poll_way(poll_what(n) poll_moves(n))
+}
+# The ways out of the loop in n, under conditions that depend on by, or (moves) on the loop's turns.
+poll_exits=(n:PollWord by:string moves:bool inner:bool):>void=>$unsafe {
+    if n =? 0 {return}
+    let k=nodes.ptr[n].kind
+    if k =? 'lambda' or k =? 'fnref' {return}
+    if k =? 'return_' or k =? 'break_' and (inner or node_sval(nodes.ptr[n].op_ext) not=? 0) {poll_way(by moves)}
+    # (leaving on a failure is no progress, but a queue's end is)
+    if k =? 'propagate' or k =? 'block' {
+        if poll_receives(PollWord(nodes.ptr[n].a)) and k =? 'propagate' {poll_way(by true)}
+        if k =? 'block' and nkids(n) >? 1 and nodes.ptr[kid(n 0)].kind =? 'vardecl' and name_of(PollWord(nodes.ptr[kid(n 0)].name)).startswith("$propagate") {
+            if poll_receives(PollWord(nodes.ptr[kid(n 0)].b)) {poll_way(by true)}
+            poll_exits(PollWord(nodes.ptr[kid(n 0)].b) by moves inner)
+            return
+        }
+    }
+    let mine=inner and k not=? 'while_' and k not=? 'for_'
+    if k =? 'if_' or k =? 'iflet' or k =? 'match_' or k =? 'while_' or k =? 'for_' {
+        let cond=PollWord(nodes.ptr[n].a)
+        poll_exits(cond by moves inner)
+        let what=poll_what(cond)
+        let here=if what.length >? 0 {what} else {by}
+        let turns=moves or poll_moves(cond)
+        poll_exits(PollWord(nodes.ptr[n].b) here turns mine)
+        poll_exits(PollWord(nodes.ptr[n].c) here turns mine)
+        loop c in kids(n) {poll_exits(c here turns mine)}
+        return
+    }
+    loop c in [PollWord(nodes.ptr[n].a) PollWord(nodes.ptr[n].b) PollWord(nodes.ptr[n].c)] {poll_exits(c by moves mine)}
+    loop c in kids(n) {poll_exits(c by moves mine)}
+}
+# Whether n waits on a queue for its value.
+poll_receives=(n:PollWord):>bool=>$unsafe {
+    if n =? 0 or nodes.ptr[n].kind =? 'lambda' {return false}
+    if nodes.ptr[n].kind =? 'call' and dc_chan_call(n) =? 2 {return true}
+    if poll_receives(PollWord(nodes.ptr[n].a)) {return true}
+    loop c in kids(n) {if poll_receives(c) {return true}}
+    false
+}
+# Whether a `for` loop may go on without end: over anything but a closed range, an array, a
+# dictionary or text.
+poll_endless=(lp:PollWord):>bool=>$unsafe {
+    let over=PollWord(nodes.ptr[lp].a)
+    if over =? 0 {return true}
+    if nodes.ptr[over].kind =? 'range' {return nodes.ptr[over].b =? 0}
+    let t=representation_type(ntype(over))
+    let k=tkind(t)
+    # (a dictionary's entries: the core library's iterators end)
+    if k =? 'struct_' and not is_map_type(t) and not is_nd(t) {
+        let d=PollWord(structs.ptr[PollWord(types.ptr[prune(t)].st)].decl)
+        return d =? 0 or (files.ptr[pos_file(nodes.ptr[d].pos)].path.find("/core/") ?? -1) <? 0 or not pos_in_lib(nodes.ptr[d].pos)
+    }
+    k =? 'generator' or k =? 'fn_' or k =? 'enum_' or k =? 'opt'
+}
+# What the loop lp of function f polls, or "".
+poll_loop=(lp:PollWord f:PollWord):>string=>$unsafe {
+    if not poll_on() {return ""}
+    let k=nodes.ptr[lp].kind
+    if k =? 'for_' and not poll_endless(lp) {return ""}
+    let saved=poll_enter(f PollWord(nodes.ptr[lp].b) false)
+    let outer=poll_polled
+    let was=poll_free
+    poll_polled=""
+    poll_free=false
+    if k =? 'while_' {
+        let cond=PollWord(nodes.ptr[lp].a)
+        poll_swaps(cond)
+        if nodes.ptr[cond].kind not=? 'bool_lit' {poll_ends(cond false)}
+    }
+    poll_exits(PollWord(nodes.ptr[lp].b) "" false true)
+    let what=if poll_free {""} else {poll_polled}
+    poll_polled=outer
+    poll_free=was
+    poll_leave(saved)
+    what
+}
+# What a condition in function f depends on, if it is shared: a recursion through f polls it.
+poll_recursion=(f:PollWord):>string=>$unsafe {
+    if not poll_on() or not poll_user(f) {return ""}
+    let body=PollWord(fns.ptr[f].body)
+    let saved=poll_enter(f body true)
+    let what=poll_condition(body)
+    poll_leave(saved)
+    what
+}
+poll_condition=(n:PollWord):>string=>$unsafe {
+    if n =? 0 or nodes.ptr[n].kind =? 'lambda' {return ""}
+    let k=nodes.ptr[n].kind
+    if k =? 'if_' or k =? 'iflet' or k =? 'match_' or k =? 'while_' or k =? 'and_' or k =? 'or_' or k =? 'coalesce' {
+        let what=poll_what(PollWord(nodes.ptr[n].a))
+        if what.length >? 0 {return what}
+    }
+    loop c in [PollWord(nodes.ptr[n].a) PollWord(nodes.ptr[n].b) PollWord(nodes.ptr[n].c)] {
+        let inner=poll_condition(c)
+        if inner.length >? 0 {return inner}
+    }
+    loop c in kids(n) {
+        let inner=poll_condition(c)
+        if inner.length >? 0 {return inner}
+    }
+    ""
+}
+# Whether function f, or one it calls, polls (by a loop, or by calling itself).
+poll_in=(f:PollWord):>bool=>$unsafe {
+    if not poll_on() or not poll_user(f) {return false}
+    let known=poll_loops.get(f)
+    if known not=? none {return known}
+    # (asked again before it is answered: it calls itself)
+    poll_loops[f]=poll_recursion(f).length >? 0
+    let answer=poll_in_node(PollWord(fns.ptr[f].body) f)
+    poll_loops[f]=answer
+    answer
+}
+poll_in_node=(n:PollWord f:PollWord):>bool=>$unsafe {
+    if n =? 0 {return false}
+    let k=nodes.ptr[n].kind
+    if k =? 'lambda' or k =? 'fnref' {return false}
+    if (k =? 'while_' or k =? 'for_') and poll_loop(n f).length >? 0 {return true}
+    if k =? 'call' {
+        if nodes.ptr[n].aux =? 0 and poll_in(PollWord(nodes.ptr[n].sym)) {return true}
+        let h=if nodes.ptr[n].aux =? 1 {dl_fn_arg(PollWord(nodes.ptr[n].a))} else {PollWord(0)}
+        if h >? 0 and poll_in(PollWord(h)) {return true}
+        loop a in kids(n) {
+            if tkind(ntype(a)) =? 'fn_' and poll_in(PollWord(dl_fn_arg(a))) {return true}
+        }
+    }
+    if poll_in_node(PollWord(nodes.ptr[n].a) f) or poll_in_node(PollWord(nodes.ptr[n].b) f) or poll_in_node(PollWord(nodes.ptr[n].c) f) {return true}
+    loop c in kids(n) {if poll_in_node(c f) {return true}}
+    false
+}

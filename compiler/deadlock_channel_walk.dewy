@@ -2,7 +2,9 @@ $runtime_checks
 
 from p"deadlock.jo" import (DlLoc DlHeld DcPermit dc_permits DcEvent DcSpawn DcActor DcExit dc_exits dc_skips dc_loop_left dc_loop_throws dc_actor dc_frame dc_frame_seq dc_frame_loops dc_fails dc_ends_task dc_tail_fails dc_tail_ends dc_tick dc_defers dc_defer_marks dc_count DC_EVENTS DC_ACTORS DC_DEPTH dc_complete dc_loops dc_held dc_ev dc_branch dc_branch_id dc_branch_seq dc_trips dc_loop_flags dc_precise dc_closes dc_unknown_close dc_attempts dc_unknown_attempt dc_unknown_attempt_types dc_loc_types dc_smod dc_ends dc_pending dc_ffns dc_fcalls dc_multi dc_cancels dl_relevant dc_actors dc_select_kind dc_select_ticker dc_select_bad)
 from p"deadlock_channels.dewy" import (dc_loc dc_chan_call dc_trip_count dc_wait_set dc_wait_locs dc_wait_is_ticker dc_wait_optional dc_propagate_inner dc_reserve_call dc_strip dc_protocols)
-from p"deadlock_locations.dewy" import (dl_receiver dl_key dl_line)
+from p"deadlock_locations.dewy" import (dl_receiver dl_key dl_line dl_unknown)
+from p"deadlock_polling.dewy" import (poll_in poll_loop)
+from p"directives.jo" import (dir_deadlocks_any)
 from p"deadlock_walk.dewy" import (dl_lock_call dl_fn_arg dl_partial_arg)
 from p"ast.jo" import (nodes kids kids2 kid nkids)
 from p"ast_rest.dewy" import (rest_bundle_of)
@@ -461,6 +463,7 @@ dc_walk=(n:ChannelWalkWord):>void=>$unsafe {
     }
     if k =? 'for_' or k =? 'while_' {
         let trips=dc_trip_count(n)
+        if dir_deadlocks_any and poll_loop(n dc_ffns.ptr[ChannelWalkWord(dc_ffns.length) - 1]).length >? 0 {dc_event(12 dl_unknown() nodes.ptr[n].pos)}
         if k =? 'for_' {dc_walk(ChannelWalkWord(nodes.ptr[n].a))}
         let cond=ChannelWalkWord(nodes.ptr[n].a)
         let maybe=trips =? 0 or trips <? 0 and not (k =? 'while_' and nodes.ptr[cond].kind =? 'bool_lit' and nodes.ptr[cond].ival =? 1)
@@ -691,6 +694,15 @@ dc_call=(n:ChannelWalkWord):>void=>$unsafe {
             if h >? 0 {dc_maybe(h)}
         }
         return
+    }
+    if dir_deadlocks_any {
+        # (what polls in a call that is not walked)
+        let polls=not dl_relevant.has(g) and poll_in(g)
+        loop c in kids(n) {
+            let h=ChannelWalkWord(dl_fn_arg(c))
+            if h >? 0 and not dl_relevant.has(h) and poll_in(h) {polls=true}
+        }
+        if polls {dc_event(12 dl_unknown() pos)}
     }
     let pmod=dc_protocols()
     if not dl_relevant.has(g) or pmod >=? 0 and ChannelWalkWord(fns.ptr[g].mod) =? pmod {

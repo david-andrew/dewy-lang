@@ -4,11 +4,11 @@ $runtime_checks
 from p"expression_types.dewy" import (ntype)
 
 from p"deadlock_channels.dewy" import (dc_module dc_chan_call)
-from p"deadlock.jo" import (DlHeld DlLoc NdSum ND_LOCK ND_WAIT ND_ASK ND_BAD nd_order_limit nd_mixed nd_sums nd_index nd_path nd_low nd_stack nd_fns deadlock_atomics dc_mod dc_qmod dc_smod pc_mod dc_certified dc_uncertified dl_inits)
-from p"deadlock_locations.dewy" import (dl_name dl_resolve dl_receiver)
+from p"deadlock.jo" import (DlHeld DlLoc NdSum ND_LOCK ND_WAIT ND_ASK ND_BAD nd_order_limit nd_locks nd_long nd_mixed nd_sums nd_index nd_path nd_low nd_stack nd_fns deadlock_fns dc_mod dc_qmod dc_smod pc_mod dc_certified dc_uncertified dc_polled dl_inits)
+from p"deadlock_locations.dewy" import (dl_key dl_name dl_named dl_receiver dl_resolve dl_symbolic dl_unknown)
 from p"deadlock_summaries.dewy" import dl_drop
 from p"deadlock_walk.dewy" import (dl_param_of dl_fn_arg dl_lock_call)
-from p"deadlock_waits.dewy" import (dl_atomic_name dl_atomic_written)
+from p"deadlock_polling.dewy" import (POLL_UNKNOWN poll_loop poll_recursion)
 from p"ast.jo" import (nodes kids kids2 kid nkids has_flag NF_EXTERN)
 from p"check.jo" import (fns locals LF_ASSIGNED LF_CAPTURE decl_infos)
 from p"checker_decl_slots.dewy" import (decl_info)
@@ -62,6 +62,7 @@ nd_wait=(site:CertificateWord text:string):>void=>$unsafe {
 nd_held_across=(held:array<DlHeld> site:CertificateWord what:string):>void=>$unsafe {
     if held.length =? 0 {return}
     let h=held.ptr[CertificateWord(held.length) - 1]
+    loop x in held {nd_long.push(DlHeld(x.loc site 0))}
     nd_bad(site "{what} while holding {dl_name(h.loc)} (since {nd_where(h.site site)})" "a lock is held only across other locks taken in the checked order; let the place end before this wait")
 }
 nd_summary=(f:CertificateWord):>NdSum=>$unsafe {
@@ -106,6 +107,7 @@ nd_summary=(f:CertificateWord):>NdSum=>$unsafe {
 }
 nd_callee=(h:CertificateWord held:array<DlHeld> pos:CertificateWord name:string):>void=>$unsafe {
     let busy=nd_index.has(h)
+    if busy {nd_recursion(h pos)}
     let s=nd_summary(h)
     let t=nd_top()
     nd_stack.ptr[t].flags|=s.flags & (ND_LOCK | ND_WAIT | ND_ASK)
@@ -200,7 +202,7 @@ nd_alternative=(n:CertificateWord):>string=>$unsafe {
 }
 nd_alternative_bad=(n:CertificateWord what:string):>void=>$unsafe {
     let text="waits on a choice among alternatives with {what}"
-    let fix="a choice among waits has no certificate; structured joins certify the join only when the tasks' own waits are certified; raw channel waits have no certificate, even inside `concurrent`; use nonblocking `try_send`/`try_receive`, or opt this scope out with `$no_deadlocks = false`"
+    let fix="a choice among waits has no certificate; structured joins certify the join only when the tasks' own waits are certified; raw channel waits have no certificate, even inside `concurrent`; try once with `try_send`/`try_receive`, or opt this scope out with `$no_deadlocks = false`"
     nd_wait(nodes.ptr[n].pos text)
     nd_bad(nodes.ptr[n].pos text fix)
 }
@@ -218,7 +220,7 @@ nd_walk=(n:CertificateWord @held:array<DlHeld>):>void=>$unsafe {
         return
     }
     if k =? 'partial' and nd_reserve(n) {
-        nd_bad(nodes.ptr[n].pos "reserves a slot in the channel {dl_name(dl_resolve(kid(n 0) nd_fn()))}" "a permit may be dropped unsent, so a reservation has no certificate; structured joins certify the join only when the tasks' own waits are certified; raw channel waits have no certificate, even inside `concurrent`; use nonblocking `try_send`/`try_receive`, or opt this scope out with `$no_deadlocks = false`")
+        nd_bad(nodes.ptr[n].pos "reserves a slot in the channel {dl_name(dl_resolve(kid(n 0) nd_fn()))}" "a permit may be dropped unsent, so a reservation has no certificate; structured joins certify the join only when the tasks' own waits are certified; raw channel waits have no certificate, even inside `concurrent`; try once with `try_send`/`try_receive`, or opt this scope out with `$no_deadlocks = false`")
         return
     }
     if k =? 'partial' {
@@ -240,7 +242,7 @@ nd_walk=(n:CertificateWord @held:array<DlHeld>):>void=>$unsafe {
         if init not=? 0 and nodes.ptr[init].kind =? 'call' {
             let what=dl_lock_call(init)
             if what =? "lock" or what =? "try_lock$acquire" or what =? "__take" {
-                if what =? "lock" {nd_lock(nodes.ptr[init].pos)}
+                if what =? "lock" {nd_lock(nodes.ptr[init].pos dl_resolve(dl_receiver(init) nd_fn()))}
                 held.push(DlHeld(dl_resolve(dl_receiver(init) nd_fn()) nodes.ptr[init].pos CertificateWord(nodes.ptr[n].sym)))
                 return
             }
@@ -257,7 +259,7 @@ nd_walk=(n:CertificateWord @held:array<DlHeld>):>void=>$unsafe {
         dl_drop(@held mark)
         return
     }
-    if k =? 'while_' and deadlock_atomics {nd_poll(n)}
+    if k =? 'while_' or k =? 'for_' {nd_poll(n held)}
     if k =? 'while_' and nodes.ptr[CertificateWord(nodes.ptr[n].a)].kind =? 'bool_lit' and dc_mod + dc_qmod + dc_smod >? -3 {nd_spins(n)}
     if k =? 'intrinsic' and nodes.ptr[n].aux =? int32(IN.syscall) {nd_syscall(n)}
     if k =? 'call' {nd_call(n @held)}
@@ -287,59 +289,33 @@ nd_walk=(n:CertificateWord @held:array<DlHeld>):>void=>$unsafe {
     }
     if mask & 32 not=? 0 {loop c in kids2(n) {nd_walk(c @held)}}
 }
-# A loop that only another task's doing ends: its condition, or every way out of it, waits for an
-# atomic to change.
-nd_poll=(lp:CertificateWord):>void=>$unsafe {
-    let what=nd_polled(CertificateWord(nodes.ptr[lp].a) lp 0)
-    let cond=CertificateWord(nodes.ptr[lp].a)
-    if what.length =? 0 and nodes.ptr[cond].kind =? 'bool_lit' {
-        let ways:array<string>=[]
-        let free=false
-        nd_exits(CertificateWord(nodes.ptr[lp].b) lp "" true @ways @free)
-        if not free and ways.length >? 0 {what=ways.ptr[0]}
-    }
+# A loop that only another task's doing ends: every way out of it polls something shared.
+nd_poll=(lp:CertificateWord held:array<DlHeld>):>void=>$unsafe {
+    let what=poll_loop(lp nd_fn())
     if what.length =? 0 {return}
-    nd_wait(nodes.ptr[lp].pos "polls {what}")
-    nd_bad(nodes.ptr[lp].pos "loop waits for another task to set {what}, by polling it" "an atomic set elsewhere is an event no certificate covers; wait for a join instead")
+    let pos=nodes.ptr[lp].pos
+    nd_wait(pos "polls {what}")
+    nd_held_across(held pos "polls {what}")
+    let [does fix]=nd_polls(what)
+    nd_bad(pos "loop {does}" fix)
 }
-# What the expression n polls, in loop lp: an atomic it reads that lp's body does not set (through
-# the locals the body declares and the functions called), or one it keeps trying to swap. Else "".
-nd_polled=(n:CertificateWord lp:CertificateWord depth:CertificateWord):>string=>$unsafe {
-    if n =? 0 or depth >? 4 {return ""}
-    let k=nodes.ptr[n].kind
-    if k =? 'lambda' or k =? 'fnref' {return ""}
-    if k =? 'call' and nodes.ptr[n].aux =? 0 and nodes.ptr[n].sym >? 0 {
-        if dl_atomic_name(n ["load" "get"]) {
-            let p=dl_resolve(kid(n 0) nd_fn())
-            if p.root =? 0 or depth >? 0 and p.root not=? 1 {return ""}
-            return if dl_atomic_written(CertificateWord(nodes.ptr[lp].b) nd_fn() p) {""} else {dl_name(p)}
-        }
-        # (a swap from a value the loop reads goes on as soon as no other task's comes between)
-        if dl_atomic_name(n ["compare_swap"]) and nkids(n) >? 1 {
-            let p=dl_resolve(kid(n 0) nd_fn())
-            if p.root =? 0 or nodes.ptr[kid(n 1)].kind =? 'ident' {return ""}
-            return dl_name(p)
-        }
-        let g=CertificateWord(nodes.ptr[n].sym)
-        if not pos_in_lib(nodes.ptr[n].pos) and fns.ptr[g].body not=? 0 and not pos_in_lib(nodes.ptr[CertificateWord(fns.ptr[g].body)].pos) {
-            let inner=nd_polled(CertificateWord(fns.ptr[g].body) lp depth + 1)
-            if inner.length >? 0 {return inner}
-        }
+# What polling it does, and what certifies instead.
+nd_polls=(what:string):>[string string]=>{
+    if what.startswith("an attempt on ") {return ["waits for {what} to succeed, by trying again" "wait with `receive` or `send`, which is certified when a peer closes the queue, or drains it, after its own certified waits"]}
+    if what =? POLL_UNKNOWN {return ["goes on for as long as a function value the compiler cannot follow says, which may wait for another task" "call a function literal or a named function"]}
+    ["waits for another task to set {what}, by polling it" "an atomic or a lock's value set elsewhere is an event no certificate covers; wait for a join instead, or for a `receive` from a channel the other task closes"]
+}
+# A call of a function that is being read: a recursion, which polls where a condition in it does.
+nd_recursion=(h:CertificateWord pos:CertificateWord):>void=>$unsafe {
+    let at=CertificateWord(nd_index.get(h) ?? 0)
+    loop i in [at..nd_path.length) {
+        let what=poll_recursion(nd_path.ptr[i])
+        if what.length =? 0 {continue}
+        nd_wait(pos "polls {what}")
+        let [does fix]=nd_polls(what)
+        nd_bad(pos "recursion {does}" fix)
+        return
     }
-    if k =? 'ident' and nodes.ptr[n].aux =? int32(1) and nodes.ptr[n].sym >? 0 {
-        let d=CertificateWord(dl_inits.get(CertificateWord(nodes.ptr[n].sym)) ?? 0)
-        if d not=? 0 and nodes.ptr[d].pos >? nodes.ptr[lp].pos and CertificateWord(locals.ptr[CertificateWord(nodes.ptr[n].sym)].flags) & LF_ASSIGNED =? 0 {return nd_polled(CertificateWord(nodes.ptr[d].b) lp depth + 1)}
-        return ""
-    }
-    loop c in [CertificateWord(nodes.ptr[n].a) CertificateWord(nodes.ptr[n].b) CertificateWord(nodes.ptr[n].c)] {
-        let inner=nd_polled(c lp depth)
-        if inner.length >? 0 {return inner}
-    }
-    loop c in kids(n) {
-        let inner=nd_polled(c lp depth)
-        if inner.length >? 0 {return inner}
-    }
-    ""
 }
 # A loop over a queue's values that only the queue's end leaves: once its task is canceled each
 # wait gives `Canceled` at once, and it goes around for good.
@@ -386,27 +362,6 @@ nd_is_closed=(c0:CertificateWord):>bool=>$unsafe {
     if nodes.ptr[t].kind =? 'typeapply' {t=CertificateWord(nodes.ptr[t].a)}
     nodes.ptr[t].kind =? 'tname' and (if nodes.ptr[t].aux =? int32(-7) {type_str(CertificateWord(nodes.ptr[t].ival))} else {name_of(CertificateWord(nodes.ptr[t].name))}).startswith("Closed")
 }
-# The ways out of loop lp in its body: what each one's nearest condition polls (ways), or free.
-nd_exits=(n:CertificateWord lp:CertificateWord polled:string inner:bool @ways:array<string> @free:bool):>void=>$unsafe {
-    if n =? 0 or free {return}
-    let k=nodes.ptr[n].kind
-    if k =? 'lambda' or k =? 'fnref' {return}
-    if k =? 'return_' or k =? 'propagate' or k =? 'break_' and (inner or node_sval(nodes.ptr[n].op_ext) not=? 0) {
-        if polled.length >? 0 {ways.push(polled)}
-        else {
-            free=true
-            return
-        }
-    }
-    let here=polled
-    if k =? 'if_' or k =? 'match_' {
-        let cond=nd_polled(CertificateWord(nodes.ptr[n].a) lp 0)
-        if cond.length >? 0 {here=cond}
-    }
-    let mine=inner and k not=? 'while_' and k not=? 'for_'
-    loop c in [CertificateWord(nodes.ptr[n].a) CertificateWord(nodes.ptr[n].b) CertificateWord(nodes.ptr[n].c)] {nd_exits(c lp here mine @ways @free)}
-    loop c in kids(n) {nd_exits(c lp here mine @ways @free)}
-}
 nd_syscall=(n:CertificateWord):>void=>$unsafe {
     let op:CertificateWord=if nkids(n) >? 0 {kid(n 0)} else {0}
     let number:CertificateWord=if op not=? 0 and nodes.ptr[op].kind =? 'int_lit' {nodes.ptr[op].ival} else {-1}
@@ -418,7 +373,13 @@ nd_call=(n:CertificateWord @held:array<DlHeld>):>void=>$unsafe {
     let pos=nodes.ptr[n].pos
     let what=dl_lock_call(n)
     if what =? "__lock_all" {
-        nd_lock(pos)
+        let words=kid(n 1)
+        if nodes.ptr[words].kind =? 'namedarg' {words=CertificateWord(nodes.ptr[words].a)}
+        loop c in kids(words) {
+            let call=c
+            loop nodes.ptr[call].kind =? 'conv' {call=CertificateWord(nodes.ptr[call].a)}
+            nd_lock(pos (if nodes.ptr[call].kind =? 'call' {dl_resolve(dl_receiver(call) nd_fn())} else {dl_unknown()}))
+        }
         return
     }
     if what.endswith("$release") {
@@ -438,7 +399,7 @@ nd_call=(n:CertificateWord @held:array<DlHeld>):>void=>$unsafe {
     if what.length >? 0 {return}
     if nodes.ptr[n].aux =? 0 and nd_reserve(n) {
         loop i in [1..nkids(n)) {nd_walk(kid(n i) @held)}
-        nd_bad(pos "reserves a slot in the channel {dl_name(dl_resolve(kid(n 0) nd_fn()))}" "a permit may be dropped unsent, so a reservation has no certificate; structured joins certify the join only when the tasks' own waits are certified; raw channel waits have no certificate, even inside `concurrent`; use nonblocking `try_send`/`try_receive`, or opt this scope out with `$no_deadlocks = false`")
+        nd_bad(pos "reserves a slot in the channel {dl_name(dl_resolve(kid(n 0) nd_fn()))}" "a permit may be dropped unsent, so a reservation has no certificate; structured joins certify the join only when the tasks' own waits are certified; raw channel waits have no certificate, even inside `concurrent`; try once with `try_send`/`try_receive`, or opt this scope out with `$no_deadlocks = false`")
         return
     }
     let op=dc_chan_call(n)
@@ -448,7 +409,9 @@ nd_call=(n:CertificateWord @held:array<DlHeld>):>void=>$unsafe {
         nd_wait(pos "{verb} {dl_name(dl_resolve(kid(n 0) nd_fn()))}")
         nd_held_across(held pos "{verb} {dl_name(dl_resolve(kid(n 0) nd_fn()))}")
         if not nd_dc_certified(pos) {
-            nd_bad(pos "{verb} the channel {dl_name(dl_resolve(kid(n 0) nd_fn()))}" "the deadlock analysis could not prove this wait safe; close or drain the channel on a peer, fit its literal capacity, use nonblocking `try_send`/`try_receive`, or opt this scope out with `$no_deadlocks = false`")
+            let polled=dc_polled.get(pos)
+            if polled not=? none {nd_bad(pos "{verb} the channel {dl_name(dl_resolve(kid(n 0) nd_fn()))}, which a task reaches only after polling ({nd_where(CertificateWord(polled) pos)})" "nothing is known to end the polling; have that task wait for a join, or for a `receive` from a channel another task closes")}
+            else {nd_bad(pos "{verb} the channel {dl_name(dl_resolve(kid(n 0) nd_fn()))}" "the deadlock analysis could not prove this wait safe; close or drain the channel on a peer, fit its literal capacity, try once with `try_send`/`try_receive`, or opt this scope out with `$no_deadlocks = false`")}
         }
         return
     }
@@ -549,7 +512,7 @@ nd_foreign=(n:CertificateWord g:CertificateWord d:CertificateWord):>void=>$unsaf
 # `serve` (with its `request`) and `pipeline` have no proof yet: until a library gate proves them,
 # their certificates are withdrawn, and the checks below are what the gate's certificate will add.
 nd_withdrawn=(pos:CertificateWord what:string):>void=>{
-    nd_bad(pos "{what}, whose protocol has no proof yet (its certificate waits for a library gate)" "structured joins certify the join only when the tasks' own waits are certified; raw channel waits have no certificate, even inside `concurrent`; use nonblocking `try_send`/`try_receive`, or opt this scope out with `$no_deadlocks = false`")
+    nd_bad(pos "{what}, whose protocol has no proof yet (its certificate waits for a library gate)" "structured joins certify the join only when the tasks' own waits are certified; raw channel waits have no certificate, even inside `concurrent`; try once with `try_send`/`try_receive`, or opt this scope out with `$no_deadlocks = false`")
 }
 nd_protocol=(n:CertificateWord gname:string held:array<DlHeld>):>void=>$unsafe {
     let pos=nodes.ptr[n].pos
@@ -599,11 +562,29 @@ nd_check=():>void=>$unsafe {
         if not files_in.has(pos_file(nodes.ptr[CertificateWord(fns.ptr[f].body)].pos)) {continue}
         nd_summary(f);
     }
+    if nd_locks.length =? 0 {return}
+    # (what the rest of the program holds across a wait: its functions that take locks)
+    loop [f _] in deadlock_fns {
+        if fns.ptr[f].state =? 2 and fns.ptr[f].body not=? 0 {nd_summary(f);}
+    }
+    nd_held_elsewhere()
 }
 
-nd_lock=(site:CertificateWord):>void=>$unsafe {
+nd_lock=(site:CertificateWord loc:DlLoc):>void=>$unsafe {
     nd_stack.ptr[nd_top()].flags|=ND_LOCK
-    if nd_order_limit {nd_bad(site "takes a lock whose transitive order did not converge" "shorten the chain of lock-taking helpers so the compiler can establish their order")}
+    if dir_no_deadlocks(site) {nd_locks.push(DlHeld(loc site 0))}
+    if nd_order_limit.length >? 0 {nd_bad(site "takes a lock whose place in the order of locks is not known, because {nd_order_limit}" "give functions directly, as literals or by name, and keep the calls between one lock and the next few")}
     let why=nd_mixed.get(site)
     if why not=? none {nd_bad(site why "use `lock_all` on all these paths, or nest the locks in one consistent order everywhere")}
+}
+# Two locks that cannot be one.
+nd_apart=(a:DlLoc b:DlLoc):>bool=>dl_named(a) and dl_named(b) and not dl_symbolic(a) and not dl_symbolic(b) and dl_key(a) not=? dl_key(b)
+# A lock a certified scope waits for must be let go: no code holds it across a wait that has no certificate.
+nd_held_elsewhere=():>void=>$unsafe {
+    loop w in nd_locks {
+        loop h in nd_long {
+            if nd_apart(w.loc h.loc) {continue}
+            fatal(w.site "this waits for {dl_name(w.loc)}, and no certificate covers it (`$no_deadlocks`): code outside this scope may hold it while it waits ({nd_where(h.site w.site)}); let that place end before the wait, or write that code under `$no_deadlocks` too")
+        }
+    }
 }

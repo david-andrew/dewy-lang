@@ -4927,9 +4927,13 @@ certificate is one of:
   a row excluding `blocks` (`& no_effects`) is trusted not to wait.
 
 Undecided channel, `mpmc`, `spsc`, `select`, and `merged` waits (and `race`, `first_ok`,
-`reserve`, a loop polling an atomic another task sets, a call of a function value the
+`reserve`, polling, a call of a function value the
 compiler cannot follow, and a wait in a lifecycle hook or a generator's body) have no certificate and stay
-errors under `$no_deadlocks` (and `$bulletproof`). A timeout (`within` or `select`'s
+errors under `$no_deadlocks` (and `$bulletproof`). Polling is a loop or a recursion that
+goes on until another task changes an atomic or what a mutex holds, or until a `try_send`,
+`try_receive` or timed wait succeeds; a loop that also ends by itself is not. A wait for a
+task that polls first, or for a lock held elsewhere while polling, has no certificate either,
+wherever that code is. A timeout (`within` or `select`'s
 `timeout=`) is recovery, not a certificate: `within` passes when the work inside it is
 otherwise certified, and rejects unproven waits. A structured join is certified only
 when every child wait is certified. A lock is held only across other locks: holding one

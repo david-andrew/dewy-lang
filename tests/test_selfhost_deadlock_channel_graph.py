@@ -67,6 +67,7 @@ dc_warned: {int: bool}
 dc_certified: {int: bool}
 dc_uncertified: {int: bool}
 dc_select_kind: {int: int}
+dc_polled: {int: int}
 dc_select_ticker: {int: bool}
 dc_select_bad: {int: bool}
 collects = 0
