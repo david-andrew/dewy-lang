@@ -103,14 +103,34 @@ driver_run_command=(arguments:array<string>):>void=>{
     build_and_exec(path base full run_args);
 }
 
-# does the program's main file name `$breakpoint` (not in a comment)?
+# does the program name `$breakpoint` (not in a comment), in its main file or one it imports?
+# O(the program's own text)
 bp_wanted=(path:string):>bool=>{
-    let text=read_file(path)
-    if text =? none {return false}
-    loop line in split(text ?? "" "\n") {
-        let at=find(line "$breakpoint")
-        let hash=find(line "#")
-        if at >=? 0 and (hash <? 0 or hash >? at) {return true}
+    let todo=[path]
+    let seen:dict<string bool>=[]
+    loop todo.length >? 0 {
+        let at=todo.pop()
+        if at in? seen {continue}
+        seen[at]=true
+        let text=read_file(at) ?? ""
+        let here=find(text "$breakpoint") >=? 0
+        if not here and find(text "p\"") <? 0 {continue}
+        let slash=rfind(at "/")
+        let directory=if slash >=? 0 {__str_slice(at 0 slash + 1)} else {""}
+        loop line in split(text "\n") {
+            let hash=find(line "#")
+            if here {
+                let stop=find(line "$breakpoint")
+                if stop >=? 0 and (hash <? 0 or hash >? stop) {return true}
+            }
+            let quote=find(line "p\"")
+            if quote <? 0 or hash >=? 0 and hash <? quote {continue}
+            let named=__str_slice(line quote + 2 (line as array<uint8>).length)
+            let stop=find(named "\"")
+            if stop <=? 0 or starts_with(named "@") {continue}
+            let file=__str_slice(named 0 stop)
+            todo.push(if is_abs_path(file) {file} else {"{directory}{file}"})
+        }
     }
     false
 }

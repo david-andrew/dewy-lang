@@ -31,6 +31,7 @@ from p"checker_module_decls.dewy" import (register_decls)
 from p"checker_module_edges.dewy" import (order_modules)
 from p"checker_registration.dewy" import (register_module)
 from p"open_globals.dewy" import (settle_open_globals)
+from p"checker_module_names.dewy" import (name_bind)
 from p"checker_tree_queries.dewy" import (name_unbind)
 from p"checker_hooks.dewy" import (check_init_now)
 from p"checker_signature.dewy" import (fn_sig)
@@ -74,14 +75,17 @@ repl_set_main=():>void=>$unsafe {
 # and back after (lib/std/repl.jo, __bp_hit). Returns, for each binding, the frame's address, the
 # global's address and its size.
 bp_bind=(site:ReplWord frame:array<int64>):>array<int64>=>$unsafe {
-    let m=repl_mainm
     let table:array<int64>=[]
     let ids=bp_sites[site]
-    loop i in 0.. and l in ids {
-        if i >=? frame.length {break}
+    # (the prompt is in the module the breakpoint is in, where the names it can reach are)
+    let m=ReplWord(ids[0])
+    repl_mainm=m
+    loop i in [0..min(frame.length ids.length - 1)) {
+        let l=ReplWord(ids[i + 1])
         let nm=ReplWord(locals.ptr[l].name)
         let t=prune(ReplWord(locals.ptr[l].type))
-        if modules[m].names.get(nm) not=? none {
+        let hidden=modules[m].names.get(nm) ?? 0
+        if hidden not=? 0 {
             ml_bump_name(nm)
             name_unbind(m nm)
         }
@@ -93,11 +97,28 @@ bp_bind=(site:ReplWord frame:array<int64>):>array<int64>=>$unsafe {
         scope_add_module(m nm 'global' g d);
         globals[g].type=int32(t)
         globals[g].state=int32(2)
+        bp_bound.push([nm hidden (modules[m].names.get(nm) ?? 0)])
         table.push(frame[i])
         table.push(img_data_addr + global_addr_off(g))
         table.push(tsize(t))
     }
     table
+}
+# the names bp_bind declared, as [name, what it named before (0: nothing), what it names]: as the
+# program goes on they name what they did, unless an input has declared them anew
+let bp_bound:array<[int64 int64 int64]>=[]
+bp_unbind=():>void=>$unsafe {
+    let m=repl_mainm
+    loop b in bp_bound {
+        if (modules[m].names.get(b[0]) ?? 0) not=? b[2] {continue}
+        ml_bump_name(ReplWord(b[0]))
+        name_unbind(m ReplWord(b[0]))
+        if b[1] not=? 0 {
+            modules[m].names[b[0]]=b[1]
+            name_bind(m ReplWord(b[0]) ReplWord(b[1]))
+        }
+    }
+    bp_bound.clear()
 }
 # the session's first reply: where the region for inputs' code is (0: where it was asked to be)
 repl_started=():>bool=>{

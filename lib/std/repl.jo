@@ -283,10 +283,20 @@ __dewy_repl_show = (x):
 #              addresses
 #   6 0 0      continue the program
 #   7 0 0      quit with status 130
+#   10 n 0     (asked with 10 pid tid on fd 4) the process's other n threads are stopped until the
+#              program continues; -1: they could not be
+#   11 0 0     (asked with 11 0 0) they run again
 #   8 addr len reserve the region for inputs' code (the reply: where, or -1)
 #   9 n 0      then n triples: where a binding is in the frame, where its copy is for the
 #              inputs' code, its size. An input runs on the copies, which are copied from the
 #              frame before it and back after it (an input that fails leaves the frame as it was)
+#
+# With other threads (tasks, parallel jobs), a copy made by fork would have only the one at the
+# breakpoint, so an input runs in this process: the compiler stops the other threads, as a
+# debugger does, and the memory they and this one have is copied first (lib/std/snapshot.jo, and
+# the stacks), to be put back if the input fails. One breakpoint at a time has the prompt: the
+# others wait their turn.
+#
 # A reply to a run is the status, as __repl_reply's, plus 65536 times the process that finished
 # it (the copy that carries on as the program).
 
@@ -310,9 +320,142 @@ __bp_hosted = () -> bool:
     else:
         return false
 
+# (a `$breakpoint` begins: this thread's turn at the prompt, unless an input it runs reached one)
 __bp_begin = () -> int:
+    when TARGET == "linux":
+        if __bp_nested(): return 0
+        me = syscall(186)                                   # gettid
+        loop:
+            held = __atomic_cas(&__bp_lock, 0, me)
+            if held == 0: break
+            __futex_wait(&__bp_lock, held)
     __bp_frame = []
     0
+
+__bp_end = ():
+    when TARGET == "linux":
+        if __bp_nested(): return
+        __atomic_cas(&__bp_lock, syscall(186), 0)
+        __futex_wake(&__bp_lock)
+
+# (while an input runs, only its own threads do: a breakpoint one reaches does not stop)
+__bp_nested = () -> bool: __bp_busy
+
+# Stop the program's other threads: how many there are (-1: they cannot be stopped). Not while
+# one holds a lock an input may need: it runs on a little, and stops again.
+__bp_stop_threads = () -> int:
+    when TARGET == "linux":
+        tries = 0
+        hdr = [0, 0, 0]
+        loop:
+            hdr[0] = 10
+            hdr[1] = syscall(39)
+            hdr[2] = syscall(186)
+            __write_fd(__REPL_OUT, data(hdr) as *u8, 24)
+            if not __repl_read_all(__REPL_IN, data(hdr) as *u8, 24): exit(1)
+            if hdr[1] <= 0: return hdr[1]
+            held = __os_list_lock | __ts_lock | __task_slot_lock | __task_frontier_lock
+            tries += 1
+            if held == 0 or tries == 2000: return hdr[1]
+            hdr[0] = 11
+            __write_fd(__REPL_OUT, data(hdr) as *u8, 24)
+            if not __repl_read_all(__REPL_IN, data(hdr) as *u8, 24): exit(1)
+            ts = (0, 100000)
+            syscall(35, &ts, 0)                             # nanosleep
+        0
+    else:
+        0
+
+# where the stack holding sp ends
+__bp_stack_top = (sp: int) -> int:
+    if __tstack_base != null:
+        at = sp - (__tstack_base as int)
+        if at >= 0 and at < __MAX_THREADS << __TSTACK_SHIFT: return (__tstack_base as int) + (((at >> __TSTACK_SHIFT) + 1) << __TSTACK_SHIFT)
+    if __task_stacks != null:
+        at = sp - (__task_stacks as int)
+        if at >= 0 and at < __TASK_SLOTS << __TASK_SHIFT: return (__task_stacks as int) + (((at >> __TASK_SHIFT) + 1) << __TASK_SHIFT)
+    __main_sp
+
+# (ctrl-c while an input runs here; on another thread of the input's, to the one at the prompt)
+@cabi
+__bp_interrupted = (sig: int):
+    when TARGET == "linux":
+        __bp_unwind(256 + 2)
+        syscall(234, syscall(39), __bp_lock, sig)           # tgkill
+
+# run the code at entry, the bindings copied in before it and out after: the reply
+__bp_run = (entry: int):
+    total = 0
+    i = 0
+    loop i < __bp_table.len():
+        total += __bp_table[i + 2]
+        i += 3
+    # (what the frame held, to write back only what the input changed: a closure may
+    # have changed the frame's own copy meanwhile)
+    orig = fill(u8(0), total)
+    at = 0
+    i = 0
+    loop i < __bp_table.len():
+        __mem_move(__bp_table[i + 1] as *u8, __bp_table[i] as *u8, __bp_table[i + 2])
+        __mem_move(data(orig) + at, __bp_table[i] as *u8, __bp_table[i + 2])
+        at += __bp_table[i + 2]
+        i += 3
+    # (an input that fails drops what it owns, not what the program does)
+    owners = __ts()[__TS_OWNERS]
+    __ts()[__TS_OWNERS] = 0
+    run = (entry as *u8) as cfn()
+    __bp_busy = true
+    run()
+    __bp_busy = false
+    __ts()[__TS_OWNERS] = owners
+    at = 0
+    i = 0
+    loop i < __bp_table.len():
+        if not __mem_eq(data(orig) + at, __bp_table[i + 1] as *u8, __bp_table[i + 2]):
+            __mem_move(__bp_table[i] as *u8, __bp_table[i + 1] as *u8, __bp_table[i + 2])
+        at += __bp_table[i + 2]
+        i += 3
+
+# run an input in this process, its other threads stopped: the reply. (end: where the globals end)
+@noinline
+__bp_run_here = (entry: int, end: int) -> int:
+    when TARGET == "linux":
+        jb = __alloc(192)
+        __setjmp(jb)
+        # (the frames of the program's own functions on this stack: those above this one's)
+        when ARCH == "arm64":
+            lo = (jb as *int)[10] + 16
+        else:
+            lo = (jb as *int)[1] + 16
+        n = __bp_stack_top(lo) - lo
+        stack = __os_raw_pages(n + 16)
+        mem_copy(stack, lo as *u8, n)
+        owners = __ts()[__TS_OWNERS]
+        saved = [0, 0, 0, 0]
+        syscall(13, 2, 0, data(saved), 8)                   # rt_sigaction(SIGINT)
+        g, size = __image_data()
+        snap = __snap_take(g, max(end, g))
+        if __setjmp(jb) == 0:
+            __bp_jmp = jb
+            h: cfn(int) = __bp_interrupted
+            act = [h as int, 0x40000000 | 0x04000000, h as int, 0]      # SA_NODEFER | SA_RESTORER (not returned to, but for a thread about to end)
+            syscall(13, 2, data(act), 0, 8)
+            __bp_run(entry)
+            syscall(13, 2, data(saved), 0, 8)
+            __bp_jmp = null
+            __snap_drop(snap)
+            __os_raw_free(stack, n + 16)
+            return 0
+        why = __bp_why
+        __snap_restore(snap)
+        __snap_drop(snap)
+        mem_copy(lo as *u8, stack, n)
+        __os_raw_free(stack, n + 16)
+        __ts()[__TS_OWNERS] = owners
+        syscall(13, 2, data(saved), 0, 8)
+        why
+    else:
+        0
 
 # (the address of a live binding, in the order of the site's table)
 __bp_add = (frame: int, addr: int) -> int:
@@ -323,11 +466,12 @@ __bp_reply = (v: int):
     __repl_reply(v + (syscall(39) << 16))
 
 # at site: false if no compiler hosts this program
-__bp_hit = (site: int) -> bool:
+# (others: the threads stopped meanwhile)
+__bp_hit = (site: int, others: int) -> bool:
     when TARGET == "linux":
-        if not __bp_hosted(): return false
-        if __bp_busy: return true
         __out_flush()
+        sigint = [0, 0, 0, 0]
+        syscall(13, 2, 0, data(sigint), 8)                  # rt_sigaction(SIGINT): as it is, to put back
         hdr = [5, site, __bp_frame.len()]
         __write_fd(__REPL_OUT, data(hdr) as *u8, 24)
         if __bp_frame.len() > 0: __write_fd(__REPL_OUT, data(__bp_frame) as *u8, 8 * __bp_frame.len())
@@ -348,8 +492,12 @@ __bp_hit = (site: int) -> bool:
             else if op == 9:
                 __bp_table = fill(0, 3 * hdr[1])
                 if hdr[1] > 0 and not __repl_read_all(__REPL_IN, data(__bp_table) as *u8, 24 * hdr[1]): exit(1)
+            else if op == 2 and others > 0:
+                __bp_reply(__bp_run_here(hdr[1], hdr[2]))
             else if op == 2:
                 # run it in a copy of this process; the copy tells us (through a pipe) when it finished
+                # (ctrl-c is the copy's)
+                __repl_sigint(true)
                 __out_flush()
                 fds: i32[] = [-1, -1]
                 syscall(293, data(fds), 0x80000)                    # pipe2(O_CLOEXEC)
@@ -358,32 +506,8 @@ __bp_hit = (site: int) -> bool:
                     syscall(3, int(fds[0]))
                     __repl_sigint(false)
                     __repl_after_fork()
-                    # (what the frame held, to write back only what the input changed: a closure may
-                    # have changed the frame's own copy meanwhile)
-                    total = 0
-                    i = 0
-                    loop i < __bp_table.len():
-                        total += __bp_table[i + 2]
-                        i += 3
-                    orig = fill(u8(0), total)
-                    at = 0
-                    i = 0
-                    loop i < __bp_table.len():
-                        __mem_move(__bp_table[i + 1] as *u8, __bp_table[i] as *u8, __bp_table[i + 2])
-                        __mem_move(data(orig) + at, __bp_table[i] as *u8, __bp_table[i + 2])
-                        at += __bp_table[i + 2]
-                        i += 3
-                    entry = (hdr[1] as *u8) as cfn()
-                    __bp_busy = true
-                    entry()
-                    __bp_busy = false
-                    at = 0
-                    i = 0
-                    loop i < __bp_table.len():
-                        if not __mem_eq(data(orig) + at, __bp_table[i + 1] as *u8, __bp_table[i + 2]):
-                            __mem_move(__bp_table[i] as *u8, __bp_table[i + 1] as *u8, __bp_table[i + 2])
-                        at += __bp_table[i + 2]
-                        i += 3
+                    __bp_lock = syscall(186)
+                    __bp_run(hdr[1])
                     __repl_sigint(true)
                     __bp_reply(0)
                     one = [1]
@@ -402,7 +526,9 @@ __bp_hit = (site: int) -> bool:
                 if st & 0x7F != 0: how = 256 + (st & 0x7F)
                 __bp_reply(how)
             else if op == 7: exit(130)
-            else if op == 6: return true
+            else if op == 6:
+                syscall(13, 2, data(sigint), 0, 8)
+                return true
             else: exit(1)
         true
     else:

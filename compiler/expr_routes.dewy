@@ -3,8 +3,10 @@ from p"checker_type_entries.dewy" import (check_struct_fields)
 from p"checked_expression_nodes.dewy" import (mk_ident_local)
 
 from p"@lib/core/rt.jo" import (__str_slice)
-from p"ast.jo" import (NF_CHECKED NF_MUT add_flag clone has_flag kid mk nkids nodes set_list)
-from p"check.jo" import (LF_ADDR LF_ALIAS LF_READ bp_sites check_scopes ctxs cx locals release_build syms)
+from p"ast.jo" import (NF_CHECKED NF_MUT add_flag clone has_flag kid kid2 mk nkids nkids2 nodes set_list)
+from p"check.jo" import (LF_ADDR LF_ALIAS LF_READ bp_sites check_scopes ctxs cx fns locals release_build syms)
+from p"checker_state.dewy" import (Local)
+from p"checker_contexts.dewy" import (cur_mod)
 from p"checker_call_resolve.dewy" import (resolve_fn_call)
 from p"checker_call_values.dewy" import (value_call)
 from p"checker_expr.dewy" import (check_expr)
@@ -16,11 +18,11 @@ from p"expr.jo" import (callee_at dewy_literal_method_name last_checked)
 from p"ide.jo" import (ide_on)
 from p"ide_ops.dewy" import (ide_builtin_ref)
 from p"type_ops.dewy" import (dt)
-from p"types.jo" import (T_INT T_RANGE T_U16 T_U32 T_U64 T_U8 prune structs tkind types)
+from p"types.jo" import (T_INT T_RANGE T_U16 T_U32 T_U64 T_U8 fields prune structs tkind types)
 from p"util.jo" import (files intern name_of pos_file)
 from p"source_queries.dewy" import (line_col)
 from p"diagnostic_exit.dewy" import (fatal)
-from p"node_store.dewy" import (node_with_sval)
+from p"node_store.dewy" import (node_d node_with_sval)
 
 
 RouteWord:type=int64<overflow='wrap'>
@@ -144,47 +146,110 @@ dewy_static_call=(n:RouteWord t:RouteWord j:RouteWord args:array<int64> expected
     add_flag(placeholder NF_CHECKED)
     resolve_fn_call(n name [decl] [placeholder args...] expected)
 }
-# `$breakpoint`: the site, and each live binding of the function as `name = value`
+# Whether the tree at n names nm. O(nodes).
+bp_names=(n:RouteWord nm:RouteWord @seen:dict<int64 bool>):>bool=>$unsafe {
+    if n <=? 0 or n >=? nodes.length or seen.has(n) {return false}
+    seen[n]=true
+    let node=nodes.ptr[n]
+    if node.kind =? 'ident' {return RouteWord(node.name) =? nm}
+    if bp_names(RouteWord(node.a) nm @seen) or bp_names(RouteWord(node.b) nm @seen) or bp_names(RouteWord(node.c) nm @seen) or bp_names(RouteWord(node_d(node.op_ext)) nm @seen) {return true}
+    loop i in [0..nkids(n)) {if bp_names(kid(n i) nm @seen) {return true}}
+    loop i in [0..nkids2(n)) {if bp_names(kid2(n i) nm @seen) {return true}}
+    false
+}
+# what `$breakpoint` lists: the pieces of its text, and its frame: for each binding the prompt
+# can name, a local of its name and type (after the module it is in), and its place
+BreakpointFrame:type=[pieces:array<int64> ids:array<int64> places:array<int64>]
+# a binding named nm, of type t, read by value, its place place (0: none)
+bp_binding=(@out:BreakpointFrame nm:RouteWord t0:RouteWord local:RouteWord value:RouteWord place:RouteWord pos:RouteWord):>void=>$unsafe {
+    let t=prune(t0)
+    let k=tkind(t)
+    if t =? T_RANGE or k =? 'typeval' or k =? 'module' or k =? 'polyfn' {return}
+    # (its place in memory, for a hosting compiler's prompt: bp_sites; its local functions too,
+    # which the listing leaves out)
+    if k not=? 'var' and place not=? 0 {
+        out.ids.push(local)
+        let address=mk('addr' pos)
+        nodes.ptr[address].a=int32(place)
+        nodes.ptr[address].type=int32(T_INT)
+        add_flag(address NF_CHECKED)
+        out.places.push(address)
+    }
+    if k =? 'fn_' or k =? 'callable' or k =? 'cfn' {return}
+    let text=name_of(nm)
+    let prefix=if out.pieces.length >? 0 {"\n  "} else {"  "}
+    if k =? 'ptr' or k =? 'var' {
+        out.pieces.push(bc_str("{prefix}{text} : {dt(t)}" pos))
+        return
+    }
+    let quote=if k =? 'str_' {"\""} else {""}
+    out.pieces.push(bc_str("{prefix}{text} = {quote}" pos))
+    let part=mk('pair' pos)
+    nodes.ptr[part].a=int32(value)
+    nodes.ptr[part].op_ext=node_with_sval(nodes.ptr[part].op_ext (-1))
+    out.pieces.push(part)
+    if (quote as array<uint8>).length >? 0 {out.pieces.push(bc_str(quote pos))}
+}
+# the field name of a receiver
+bp_field=(receiver:RouteWord name:RouteWord pos:RouteWord):>int64=>$unsafe {
+    let field=mk('field' pos)
+    nodes.ptr[field].a=int32(mk_ident_local(receiver pos))
+    nodes.ptr[field].name=int32(name)
+    check_expr(field 0);
+    field
+}
+# `$breakpoint`: the site, and each live binding of the function as `name = value`: its
+# parameters and locals, what a closure captures, and in a method, its receiver's fields
 breakpoint_call=(n:RouteWord):>int64=>$unsafe {
     let pos=nodes.ptr[n].pos
     let [line _]=line_col(pos)
     let path=files[pos_file(pos)].path
     let slash=byte_rfind(path "/")
     if slash >=? 0 {path=__str_slice(path slash + 1 (path as array<uint8>).length)}
-    let pieces:array<int64>=[]
-    let frame:array<int64>=[]
+    let out=BreakpointFrame(pieces=[] ids=[cur_mod()] places=[])
     let floor=if cx >=? 0 {RouteWord(ctxs[cx].floor)} else {0}
+    let inst=if cx >=? 0 {RouteWord(ctxs[cx].inst)} else {0}
+    let body=if inst >? 0 {RouteWord(fns.ptr[inst].decl)} else {0}
     loop i in [floor..check_scopes.entries.length) {
         let nm=RouteWord(check_scopes.entries[i].name)
         let sy=RouteWord(check_scopes.entries[i].sym)
         if (RouteWord(check_scopes.top[nm]) >> 32) not=? i or syms.ptr[sy].kind not=? 'local' {continue}
         let text=name_of(nm)
-        if (text as array<uint8>).length =? 0 or (text as array<uint8>)[0] =? b'$' or (text as array<uint8>)[0] =? b'_' or byte_find(text "$") >=? 0 {continue}
+        let receiver=text.startswith("$self")
+        if (text as array<uint8>).length =? 0 or not receiver and ((text as array<uint8>)[0] =? b'$' or (text as array<uint8>)[0] =? b'_' or byte_find(text "$") >=? 0) {continue}
         let l=RouteWord(syms.ptr[sy].ref)
-        let t=prune(RouteWord(locals.ptr[l].type))
-        let k=tkind(t)
-        locals.ptr[l].flags=int32(RouteWord(locals.ptr[l].flags) | LF_READ)
-        if t =? T_RANGE or k =? 'typeval' or k =? 'module' or k =? 'polyfn' {continue}
-        # (the frame: its place in memory, for a hosting compiler's prompt: bp_sites; its local
-        # functions too, which the listing leaves out)
-        if k not=? 'var' and (RouteWord(locals.ptr[l].flags) & LF_ALIAS) =? 0 {
-            locals.ptr[l].flags=int32(RouteWord(locals.ptr[l].flags) | LF_ADDR)
-            frame.push(l)
+        let captured=inst >? 0 and RouteWord(locals.ptr[l].owner) not=? inst and ctxs[cx].parent >=? 0
+        if captured {
+            # (of a closure's surroundings, what its own code captures: the rest is not there)
+            let seen:dict<int64 bool>=[]
+            if body <=? 0 or RouteWord(locals.ptr[l].flags) & LF_ALIAS not=? 0 or not bp_names(body nm @seen) {continue}
+            let id=bc_ident(text pos)
+            check_expr(id 0);
+            if nodes.ptr[id].kind not=? 'ident' or nodes.ptr[id].aux not=? 1 {continue}
+            l=RouteWord(nodes.ptr[id].sym)
         }
-        if k =? 'fn_' or k =? 'callable' or k =? 'cfn' {continue}
-        let prefix=if pieces.length >? 0 {"\n  "} else {"  "}
-        if k =? 'ptr' or k =? 'var' {
-            pieces.push(bc_str("{prefix}{text} : {dt(t)}" pos))
+        let t=prune(RouteWord(locals.ptr[l].type))
+        locals.ptr[l].flags=int32(RouteWord(locals.ptr[l].flags) | LF_READ)
+        if receiver {
+            if tkind(t) not=? 'struct_' {continue}
+            let st=RouteWord(types.ptr[t].st)
+            loop k in [0..RouteWord(structs.ptr[st].nfields)) {
+                let f=RouteWord(structs.ptr[st].fields) + k
+                let name=RouteWord(fields.ptr[f].name)
+                let shown=name_of(name)
+                if fields.ptr[f].boxed or shown.startswith("_") or byte_find(shown "$") >=? 0 or name <? check_scopes.top.length and (RouteWord(check_scopes.top[name]) >> 32) >=? floor and check_scopes.top[name] not=? 0 {continue}
+                let ft=RouteWord(fields.ptr[f].type)
+                locals.push(Local(name=int32(name) type=int32(ft) owner=int32(inst) pos=pos))
+                bp_binding(@out name ft (RouteWord(locals.length) - 1) bp_field(l name pos) bp_field(l name pos) pos)
+            }
             continue
         }
-        let quote=if k =? 'str_' {"\""} else {""}
-        pieces.push(bc_str("{prefix}{text} = {quote}" pos))
-        let part=mk('pair' pos)
-        nodes.ptr[part].a=int32(mk_ident_local(l pos))
-        nodes.ptr[part].op_ext=node_with_sval(nodes.ptr[part].op_ext (-1))
-        pieces.push(part)
-        if (quote as array<uint8>).length >? 0 {pieces.push(bc_str(quote pos))}
+        let flags=RouteWord(locals.ptr[l].flags)
+        if flags & LF_ALIAS =? 0 and not captured {locals.ptr[l].flags=int32(flags | LF_ADDR)}
+        bp_binding(@out nm t l mk_ident_local(l pos) (if flags & LF_ALIAS =? 0 {mk_ident_local(l pos)} else {0}) pos)
     }
+    let pieces=out.pieces
+    let frame=out.ids
     let snapshot=mk('str_lit' pos)
     if pieces.length >? 0 {
         nodes.ptr[snapshot].aux=1
@@ -195,11 +260,7 @@ breakpoint_call=(n:RouteWord):>int64=>$unsafe {
     let id=bp_sites.length
     bp_sites.push(frame)
     let table=bc_call("__bp_begin" [] pos)
-    loop l in frame {
-        let place=mk('addr' pos)
-        nodes.ptr[place].a=int32(mk_ident_local(l pos))
-        nodes.ptr[place].type=int32(T_INT)
-        add_flag(place NF_CHECKED)
+    loop place in out.places {
         table=bc_call("__bp_add" [table place] pos)
     }
     let replacement=bc_call("__dewy_breakpoint" [bc_str("{path}:{line}" pos) snapshot bc_int(id pos) table] pos)

@@ -633,9 +633,22 @@ eprint = (s: str):
 # `$breakpoint`: the site and the live bindings on standard error, then a prompt
 # reading commands from standard input until one continues (or the input ends)
 __dewy_breakpoint = (site: str, snapshot: str, id: int, frame: int):
+    if __bp_nested(): return
+    hosted = __bp_hosted()
+    others = 0
+    if hosted:
+        others = __bp_stop_threads()
+        # (they could not be stopped: without them, no input can run)
+        if others < 0: hosted = false
     eprint("── breakpoint at {site} ──")
+    if others == 1: eprint("  (the program's other thread waits until this one continues)")
+    if others > 1: eprint("  (the program's {others} other threads wait until this one continues)")
     if len(snapshot) > 0: eprint(snapshot)
-    if __bp_hit(id): return
+    if hosted: __bp_hit(id, others)
+    else: __breakpoint_prompt()
+    __bp_end()
+
+__breakpoint_prompt = ():
     loop true:
         __out_flush()
         __write_fd(2, data(">>> "), 4)

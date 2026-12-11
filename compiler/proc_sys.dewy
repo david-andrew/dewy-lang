@@ -3,6 +3,7 @@ $runtime_checks
 # The raw system calls of the compiler's process code (the watch, the prompt, fused and parallel
 # builds), as small functions Dewy code calls: Linux numbering (macOS's are mapped), and the one
 # question about the host this code needs. Only the arm for the target is compiled.
+from p"@lib/core/os.jo" import (list_dir)
 from p"@lib/core/rt.jo" import (__write_fd)
 
 PsWord:type=int64<overflow='wrap'>
@@ -131,4 +132,55 @@ ps_reap_into=(@st:array<int64>):>PsWord=>$unsafe {
     } else {
         return syscall(61 -1 st.data() 1 0)
     }
+}
+
+# the threads of process pid but keep, stopped as a debugger stops them (added to held: each with
+# the signal it was about to take): how many; -1 if one cannot be
+ps_stop_threads=(pid:PsWord keep:PsWord @held:array<int64>):>PsWord=>$unsafe {
+    if $target.os =? 'linux' {
+        # (a thread may start another meanwhile: until a look finds none that runs)
+        loop true {
+            let found=0
+            loop name in list_dir("/proc/{pid}/task") {
+                let t=PsWord(int64(name) ?? 0)
+                if t <=? 0 or t =? keep or ps_held(held t) {continue}
+                let r:PsWord=PsWord(syscall(101 0x4206 t 0 0)) # PTRACE_SEIZE
+                if r =? -3 {continue} # (it ended)
+                if r <? 0 {
+                    ps_free_threads(@held)
+                    return -1
+                }
+                syscall(101 0x4207 t 0 0); # PTRACE_INTERRUPT
+                let st:array<int64>=[0]
+                loop true {
+                    r=PsWord(syscall(61 t st.data() 0x40000000 0)) # wait4(__WALL)
+                    if r not=? -4 {break}
+                }
+                if r =? t and st[0] & 0xFF =? 0x7F {
+                    held.push(int64(t))
+                    held.push(if (st[0] >> 16) & 0xFF =? 0 {(st[0] >> 8) & 0xFF} else {0})
+                    found += 1
+                }
+            }
+            if found =? 0 {break}
+        }
+        return held.length // 2
+    } else {
+        return -1
+    }
+}
+ps_held=(held:array<int64> t:PsWord):>bool=>{
+    loop i in [0..held.length // 2) {
+        if held[2 * i] =? t {return true}
+    }
+    false
+}
+# let them run again
+ps_free_threads=(@held:array<int64>):>void=>$unsafe {
+    if $target.os =? 'linux' {
+        loop i in [0..held.length // 2) {
+            syscall(101 17 held[2 * i] 0 held[2 * i + 1]); # PTRACE_DETACH
+        }
+    }
+    held.clear()
 }

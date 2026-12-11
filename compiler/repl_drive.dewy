@@ -11,10 +11,10 @@ from p"main.jo" import (bp_image bss_reserve img_data_addr img_ro_addr img_text_
 from p"driver_compile.dewy" import (compile)
 from p"driver_cli.dewy" import (declares_top)
 from p"module_paths.dewy" import (os_path path_norm)
-from p"proc_sys.dewy" import (ps_close ps_dup2 ps_exe_ext ps_exit ps_fork ps_pipe ps_reap_into ps_self_id ps_subreaper ps_wait_into)
+from p"proc_sys.dewy" import (ps_close ps_dup2 ps_free_threads ps_exe_ext ps_exit ps_fork ps_pipe ps_reap_into ps_self_id ps_stop_threads ps_subreaper ps_wait_into)
 from p"repl.jo" import (REPL_DATA_RESERVE REPL_REGION_SIZE lf_abs repl_cabi_abs repl_from repl_help repl_hist_path repl_history repl_hosted repl_hosted_pid repl_inited repl_input_name repl_inputs repl_jbuf repl_mainm repl_modules_inited repl_next repl_to repl_tty ro_segs ro_shipped)
 from p"repl_session.dewy" import (repl_end repl_out repl_raw repl_region repl_run repl_run_status repl_send repl_try repl_wait_reply repl_write rs_complete rs_console_keys rs_start_windows rs_terminal)
-from p"repl_ops.dewy" import (bp_bind repl_builtin_doc repl_read repl_save_history repl_started)
+from p"repl_ops.dewy" import (bp_bind bp_unbind repl_builtin_doc repl_read repl_save_history repl_started)
 from p"util.jo" import (error_exit files quiet_errors)
 from p"x64.jo" import (fn_addr)
 from p"x64_module.dewy" import (cabi_adapter)
@@ -287,7 +287,8 @@ bp_run_input=(text:string):>int64=>{
     let o=c.out
     repl_inputs += 1
     repl_send(1 o.addr o.code)
-    bp_send(2 o.addr + o.entry 0)
+    # (with the end of the globals: what the program copies before running it, with threads)
+    bp_send(2 o.addr + o.entry img_data_addr + data_size + 8)
     let r=repl_wait_reply()
     if r <? 0 {return 2}
     if r >=? 512 {
@@ -330,6 +331,7 @@ bp_hit=(site:DriveWord frame:array<int64>):>void=>$unsafe {
         let t1=trim(text0 ?? "")
         if (t1 as array<uint8>).length =? 0 or t1 =? "\\c" {break}
         if t1 =? "\\q" or t1 =? ":q" or t1 =? ":quit" {
+            ps_free_threads(@bp_threads)
             bp_send(7 0 0)
             bp_finish(130)
         }
@@ -341,8 +343,11 @@ bp_hit=(site:DriveWord frame:array<int64>):>void=>$unsafe {
             repl_type_command(t1)
             continue
         }
-        if bp_run_input(t1) =? 2 {bp_finish(1)}
+        # (the program is gone: its status, when it is waited for)
+        if bp_run_input(t1) =? 2 {return}
     }
+    bp_unbind()
+    ps_free_threads(@bp_threads)
     bp_send(6 0 0)
 }
 
@@ -354,6 +359,9 @@ bp_reap=():>void=>$unsafe {
         bp_statuses[p]=st[0]
     }
 }
+
+# the program's threads stopped while the prompt is open (proc_sys.dewy)
+let bp_threads:array<int64>=[]
 
 # run path as the child of this process; returns with its status
 bp_main=(path:string run_args:array<string>):>void=>$unsafe {
@@ -404,6 +412,11 @@ bp_main=(path:string run_args:array<string>):>void=>$unsafe {
                 if frame.length =? 0 {break}
             }
             bp_hit(h[1] frame)
+        }
+        else if h[0] =? 10 {bp_send(10 ps_stop_threads(h[1] h[2] @bp_threads) 0)}
+        else if h[0] =? 11 {
+            ps_free_threads(@bp_threads)
+            bp_send(11 0 0)
         }
         bp_reap()
     }
