@@ -277,6 +277,10 @@ for _module, _definitions in jo_tables(RETURN_JO, FOR_JO).items():
     for _name, _definition in _definitions.items():
         if (_name + ' = ') in JO_DOUBLES.get(_module, ''):
             continue
+        if _definition.startswith('use '):
+            if _definition not in JO_DOUBLES.get(_module, ''):
+                _missing[_name] = _definition
+            continue
         _head, _body = _definition.rsplit(': ', 1)
         _result = ''
         if ' -> bool' in _head: _result = '; false'

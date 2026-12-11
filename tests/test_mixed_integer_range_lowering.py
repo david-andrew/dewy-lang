@@ -7,9 +7,10 @@ from tests.support import compiler  # noqa: F401
 
 
 @pytest.mark.core_quick
-def test_proven_mixed_range_uses_word_counter(compiler, tmp_path):
+@pytest.mark.parametrize('policy', ['', '$runtime_checks\n'])
+def test_proven_mixed_range_uses_word_counter(compiler, tmp_path, policy):
     source = tmp_path / 'word_range.dewy'
-    source.write_text('''count = (xs:array<int64> n:int):>int64<overflow='wrap'> => {
+    source.write_text(policy + '''count = (xs:array<int64> n:int):>int64<overflow='wrap'> => {
     let result:int64<overflow='wrap'> = 0
     if 0 <=? n <=? 500000 {
         loop i in [xs.length..n) {result += 1}

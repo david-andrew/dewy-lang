@@ -4,7 +4,7 @@ from p"checker_source_positions.dewy" import (dewy_at)
 from p"expression_types.dewy" import (ntype)
 
 from p"ast.jo" import (NF_BROADCAST NF_CHECKED NF_EXPLICIT_INTEGER NF_RECORD NF_GLOBAL NF_MUT NF_MIXED_RANGE lists nodes add_flag has_flag kid kids mk nkids)
-from p"check.jo" import (LF_CONST LF_MUTPARAM fns globals locals)
+from p"check.jo" import (LF_CONST LF_MUTPARAM LF_PARAM LF_VALUEPARAM fns globals locals)
 from p"checker_compound_values.dewy" import (compound_op)
 from p"checker_exact.dewy" import (exact_math_operand)
 from p"checks_assign_hooks.dewy" import (block_value)
@@ -316,6 +316,10 @@ exact_prep_post_shl_rep=(n:PrepareWord owner:PrepareWord):>void=>$unsafe {
     exact_proof_demands[owner] = true
 }
 
+exact_prep_range_parameter=(n:PrepareWord):>bool=>$unsafe {
+    n >? 0 and nodes.ptr[n].kind =? 'ident' and nodes.ptr[n].aux =? 1 and prune(ntype(n)) =? T_MATH_INT and PrepareWord(locals.ptr[PrepareWord(nodes.ptr[n].sym)].flags) & (LF_PARAM | LF_VALUEPARAM) not=? 0
+}
+
 exact_prep_post_for=(n:PrepareWord owner:PrepareWord):>void=>$unsafe {
     if nodes[n].aux =? 0 {
         let it=PrepareWord(nodes[n].a)
@@ -325,9 +329,17 @@ exact_prep_post_for=(n:PrepareWord owner:PrepareWord):>void=>$unsafe {
         if ep0 not=? 0 and prune(ntype(ep0)) =? T_MATH_INT and exact_count_bound(ep0).wide {exact_prep_post_shl_rep(ep0 owner)}
         if ep1 not=? 0 and prune(ntype(ep1)) =? T_MATH_INT and exact_count_bound(ep1).wide {exact_prep_post_shl_rep(ep1 owner)}
         if ep2 not=? 0 and prune(ntype(ep2)) =? T_MATH_INT and exact_count_bound(ep2).wide {exact_prep_post_shl_rep(ep2 owner)}
-        # Reuse static scopes' flow proofs for representation. A runtime-check
-        # scope still uses bounds found by its normal lowering and proof passes.
-        if has_flag(it NF_MIXED_RANGE) and dir_policy(nodes.ptr[it].pos) =? DIR_STATIC {exact_mixed_range_owners[owner]=true}
+        # Reuse flow proofs for newly promoted loops. Runtime-check code only
+        # asks for additional value facts about exact parameters used as bounds.
+        if has_flag(it NF_MIXED_RANGE) {
+            let needed=dir_policy(nodes.ptr[it].pos) =? DIR_STATIC
+            if not needed {
+                if exact_prep_range_parameter(ep0) {exact_prep_post_shl_rep(ep0 owner); needed=true}
+                if exact_prep_range_parameter(ep1) {exact_prep_post_shl_rep(ep1 owner); needed=true}
+                if exact_prep_range_parameter(ep2) {exact_prep_post_shl_rep(ep2 owner); needed=true}
+            }
+            if needed {exact_mixed_range_owners[owner]=true}
+        }
     }
     if (nodes[n].aux =? 0 or nodes[n].aux =? 1) and nodes[n].sym >? 0 and not has_flag(n NF_MUT) {
         let l=PrepareWord(nodes[n].sym)

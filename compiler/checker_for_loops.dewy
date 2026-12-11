@@ -11,6 +11,7 @@ from p"checker_state.dewy" import (Local CheckerScope ValueLoop)
 from p"type_inference.dewy" import (tu_prune tu_unify)
 from p"type_constructors.dewy" import tb_mk_var
 from p"isolation_ops.dewy" import isolation_children
+from p"util.jo" import name_of
 from p"checker_loops.dewy" import (xb_enter xb_leave)
 from p"checker_loop_routes.dewy" import (value_loop_open value_loop_validate)
 from p"checker_expr.dewy" import check_expr
@@ -88,23 +89,40 @@ fl_named=(t:FWord name:string):>bool=>$unsafe {
     fl_types[0].ptr[t].kind =? 'struct_' and fl_structs[0].ptr[FWord(fl_types[0].ptr[t].st)].name =? name
 }
 fl_or_flags=(l:FWord f:FWord):>void=>$unsafe {fl_locals[0][l].flags=int32<overflow='wrap'>(FWord(fl_locals[0].ptr[l].flags) | f)}
-# A local literal made from copies of the counter can get its array element
+# A local literal built from the counter can get its array element
 # type from a later fixed-array consumer. A scalar use gets the exact integer
 # immediately. This inspects at most 96 indexed nodes of a newly mixed loop.
 fl_array_only=(body:FWord binder:FWord):>bool=>$unsafe {
     let work=[int64(body)]
     let found=false
+    let literals:array<int64>=[]
     let remaining:FWord=96
     loop remaining >? 0 {
-        if work.length =? 0 {return found}
+        if work.length =? 0 {
+            if not found {return false}
+            loop literal in literals {fl_nodes[0][literal].flags |= 8} # NF_RANGE_LITERAL
+            return true
+        }
         remaining -= 1
         let id=FWord(work.pop())
         if id =? 0 {continue}
         let node=fl_nodes[0].ptr[id]
         if node.kind =? 'ident' and FWord(node.name) =? binder {return false}
-        if node.kind =? 'vardecl' and node.a =? 0 and fl_counter_array(FWord(node.b) binder @remaining) {
-            found=true
-            continue
+        if node.kind =? 'vardecl' and node.a =? 0 {
+            let mark=literals.length
+            if fl_counter_array(FWord(node.b) binder @remaining @literals) {
+                found=true
+                continue
+            }
+            literals.truncate(mark)
+        }
+        if node.kind =? 'call' and node.nlist =? 1 {
+            let callee=fl_nodes[0].ptr[FWord(node.a)]
+            let arg=fl_nodes[0].ptr[fl_kid(id 0)]
+            if callee.kind =? 'field' and arg.kind =? 'ident' and FWord(arg.name) =? binder and name_of(FWord(callee.name)) =? "push" {
+                work.push(FWord(node.a))
+                continue
+            }
         }
         let mask=FWord(isolation_children(node.kind))
         if mask <? 0 or mask & 32 not=? 0 {return false}
@@ -119,16 +137,23 @@ fl_array_only=(body:FWord binder:FWord):>bool=>$unsafe {
     }
     false
 }
-fl_counter_array=(n:FWord binder:FWord @remaining:FWord):>bool=>$unsafe {
+fl_counter_array=(n:FWord binder:FWord @remaining:FWord @literals:array<int64>):>bool=>$unsafe {
     let node=fl_nodes[0].ptr[n]
     if node.kind not=? 'array' or node.b not=? 0 or node.nlist <=? 0 or FWord(node.nlist) >? remaining {return false}
+    let counter=false
     loop i in [FWord(0)..FWord(node.nlist)) {
         remaining -= 1
         let child=fl_kid(n i)
         let item=fl_nodes[0].ptr[child]
-        if item.kind not=? 'ident' or FWord(item.name) not=? binder or fl_flag(child 1024) {return false}
+        if fl_flag(child 1024) {return false}
+        if item.kind =? 'int_lit' and not fl_flag(child 2097152) {
+            literals.push(child)
+            continue
+        }
+        if item.kind not=? 'ident' or FWord(item.name) not=? binder {return false}
+        counter=true
     }
-    true
+    counter
 }
 # `loop i in [a..b)` (NF_LITERAL 256, NF_STEP 32768): the endpoints (and step) checked
 # and joined; literal ones take the other's type, or their default. A written
