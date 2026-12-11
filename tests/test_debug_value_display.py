@@ -33,3 +33,24 @@ main = () => show(1/3 rational(2) (19.99 * (8/100)) (0.1/3))
     assert editor.locals() == expected
     assert editor.evaluate('mixed') == '1.5992'
     gdb_values(compiler, editor, at, expected)
+
+
+def test_byte_integers_show_numbers_including_record_fields(debug, compiler):
+    program = '''Square:type = 0..63
+Move:type = [src:Square dst:Square flags:uint8 delta:int8]
+show = (src:Square byte:uint8 offset:int8 move:Move) => {
+    printl"{src} {byte} {offset} {move}"
+}
+main = () => show(1 255 -127 Move[1 18 255 -127])
+'''
+    at = line('printl', program)
+    editor = debug(program, [at])
+    editor.stop()
+    expected = {'src': '1', 'byte': '255', 'offset': '-127', 'move': '[src=1 dst=18 flags=255 delta=-127]'}
+    assert editor.locals() == expected
+    move = next(v for v in editor.list(editor.scopes()['Locals']) if v['name'] == 'move')
+    assert {v['name']: v['value'] for v in editor.list(move['variablesReference'])} == {
+        'src': '1', 'dst': '18', 'flags': '255', 'delta': '-127',
+    }
+    assert editor.evaluate('move.delta') == '-127'
+    gdb_values(compiler, editor, at, expected)

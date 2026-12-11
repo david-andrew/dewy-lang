@@ -143,7 +143,9 @@ def show(val):
         return str(val)
     if t.code == gdb.TYPE_CODE_BOOL:
         return "true" if bool(val) else "false"
-    if t.code == gdb.TYPE_CODE_INT or t.code == gdb.TYPE_CODE_FLT:
+    if t.code == gdb.TYPE_CODE_INT:
+        return str(int(val))
+    if t.code == gdb.TYPE_CODE_FLT:
         return str(val)
     if t.code == gdb.TYPE_CODE_ENUM:
         return str(val)
@@ -207,6 +209,8 @@ def lookup(val):
     t = val.type.strip_typedefs()
     name = _name(val.type)
     if _tagged_type(val.type):
+        return DewyPrinter(val)
+    if t.code == gdb.TYPE_CODE_INT and t.sizeof == 1:
         return DewyPrinter(val)
     if _word_optional(name, t):
         return DewyPrinter(val)
