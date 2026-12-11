@@ -18,6 +18,7 @@ def gdb_values(compiler, editor, at, expected):
     lines = ran.stdout.splitlines()
     for name, value in expected.items():
         assert f'{name} = {value}' in lines, ran.stdout + ran.stderr
+    assert not any(line.startswith(('$', '__')) for line in lines), ran.stdout
 
 
 def test_rational_spelling(debug, compiler):
@@ -75,4 +76,20 @@ main = () => show(' ' '-' 'int' Token['"'] '' '<anonymous enumerator>')
     assert editor.evaluate('token.kind') == r'"\""'
     assert editor.evaluate("space =? ' '") == 'true'
     assert editor.evaluate("empty =? ''") == 'true'
+    gdb_values(compiler, editor, at, expected)
+
+
+def test_clamped_slice_and_zip_loop_show_only_source_locals(debug, compiler):
+    program = '''show = (xs:array<int> start:int64) => {
+    loop i in 0.. and x in xs[$clamp start..] {
+        printl"{i} {x}"
+    }
+}
+main = () => show([10 20 30] 1)
+'''
+    at = line('printl', program)
+    editor = debug(program, [at])
+    editor.stop()
+    expected = {'xs': '[10 20 30]', 'start': '1', 'i': '0', 'x': '20'}
+    assert editor.locals() == expected
     gdb_values(compiler, editor, at, expected)
