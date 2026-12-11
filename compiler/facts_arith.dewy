@@ -12,6 +12,7 @@ from p"expr.jo" import (CV IN)
 from p"facts.jo" import (FACT_SEARCH_LIMIT fact_search_predicate FactDifference FactState fact_shared_literals fact_sum_operand fact_terms)
 from p"facts_values.dewy" import (fact_domain fact_literal fact_type fact_unmodeled fact_project)
 from p"facts_compare.dewy" import (fact_compare fact_open_endpoint fact_shortest fact_sum_rows fact_add_fits)
+from p"facts_guards.dewy" import (fact_call_facts_on)
 from p"facts_lengths.dewy" import (fact_difference)
 from p"facts_index_writes.dewy" import (fact_constant fact_new fact_set_bound)
 from p"facts_value_queries.dewy" import (fact_bound fact_bound_ref fact_slot)
@@ -339,8 +340,11 @@ fact_arith_plus_sym=(@s:FactState n:ArithWord a:ArithWord b:ArithWord x:FactBoun
         }
     }
     loop r in sums {fact_difference(@s (if r.a =? 0 {value} else {r.a}) (if r.b =? 0 {value} else {r.b}) r.limit n)}
-    if y.lo >=? 0 and y.lo not=? FACT_MAX and fact_incident(s a) >=? 0 {fact_difference(@s a value (-ArithWord(y.lo)) n)}
-    if x.lo >=? 0 and x.lo not=? FACT_MAX and fact_incident(s b) >=? 0 {fact_difference(@s b value (-ArithWord(x.lo)) n)}
+    # An exact sum is at least its operand plus the other operand's floor.
+    # On a failed proof's retry, retain the first row too: a later guard can
+    # raise the operand's floor and prove that the sum fits a slice index.
+    if y.lo >=? 0 and y.lo not=? FACT_MAX and (fact_call_facts_on or fact_incident(s a) >=? 0) {fact_difference(@s a value (-ArithWord(y.lo)) n)}
+    if x.lo >=? 0 and x.lo not=? FACT_MAX and (fact_call_facts_on or fact_incident(s b) >=? 0) {fact_difference(@s b value (-ArithWord(x.lo)) n)}
     value
 }
 

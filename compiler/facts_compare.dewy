@@ -17,12 +17,14 @@ from p"facts_row_queries.dewy" import (fact_difference_head fact_difference_next
 from p"facts_text.dewy" import (fact_affix_call fact_affix_floor fact_affix_pair_floor fact_printable_ascii_lit)
 from p"facts_value_queries.dewy" import (fact_bound fact_bound_ref fact_index_get fact_index_get_raw fact_signed_bound fact_slot_slow_raw fact_truth fact_truth_ref)
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactTerm)
-from p"types.jo" import (T_BOOL T_INT T_U64 fields structs types)
+from p"types.jo" import (T_BOOL T_INT T_MATH_INT T_U64 fields structs types)
 from p"word_overflow.dewy" import (math_word_overflow)
 from p"node_store.dewy" import (node_op)
 from p"fact_drops.dewy" import (fact_drop_limit)
 from p"facts_lengths.dewy" import (FACT_ROW_CAP)
 from p"expression_types.dewy" import (ntype)
+from p"exact_marks.dewy" import (exact_has_node)
+from p"exact_check_hooks.dewy" import (HOOK_TOK_PLUS)
 
 CompareWord:type=int64<overflow='wrap'>
 
@@ -1172,6 +1174,23 @@ fact_pair_gap=(s:FactState x:CompareWord x2:CompareWord w:CompareWord):>int64=>{
     }
     best
 }
+# Compare an exact sum with one of the immutable values it added. Read the
+# other addend's current bound, so a guard after the addition works too.
+# Ordinary signed bounds and uint64's biased bounds use different scales.
+fact_sum_above_operand=(s:FactState operand:CompareWord total:CompareWord strict:bool):>bool=>$unsafe {
+    if operand =? 0 or total =? 0 {return false}
+    let sum=fact_terms.ptr[total]
+    if sum.op not=? 'plus' or (sum.a not=? operand and sum.b not=? operand) {return false}
+    let other=if sum.a =? operand {sum.b} else {sum.a}
+    if other =? 0 or fact_type(sum.type) =? T_U64 or fact_type(fact_terms.ptr[operand].type) =? T_U64 {return false}
+    # Only an exact source addition supplies this identity. Synthetic counts
+    # and explicit overflow policies can have a different transfer.
+    let at=sum.origin
+    if at <=? 0 or nodes.ptr[at].kind not=? 'binary' or nodes.ptr[at].aux not=? 0 or node_op(nodes.ptr[at].op_ext) not=? HOOK_TOK_PLUS {return false}
+    if ntype(at) not=? T_MATH_INT and not exact_has_node(at) {return false}
+    let b=fact_signed_bound(s other)
+    not b.wide and b.lo >=? int64(strict)
+}
 # A sum p + q against b through a retained difference m = x - p: q - m <= u and
 # x - b <= t give p + q - b = (q - m) + (x - b) <= u + t, so `start+size <? len`
 # from the guard `size <? len-start`. Retained arithmetic terms are exact, so the
@@ -1354,7 +1373,7 @@ fact_compare=(s:FactState op0:Tok a0:CompareWord b0:CompareWord twins:bool=true)
         else if t.op =? 'star' and t.a not=? 0 and t.b not=? 0 and fact_compare(s 'eq' t.a b) =? 0 and fact_compare(s 'eq' t.b b) =? 0 {return int64(invert)}
     }
     if x.wide or y.wide {
-        if (op =? 'lt' or op =? 'le') and fact_guard_compare(s a b (if op =? 'lt' {-1} else {0})) {return 1}
+        if (op =? 'lt' or op =? 'le') and (fact_sum_above_operand(s a b op =? 'lt') or fact_guard_compare(s a b (if op =? 'lt' {-1} else {0}))) {return 1}
         # (a wide value marked nonzero still differs from a zero)
         if op =? 'eq' and (x.nz and not y.wide and y.lo =? 0 and y.hi =? 0 or y.nz and not x.wide and x.lo =? 0 and x.hi =? 0) {return int64(invert)}
         if twins and (CompareWord(fact_proj_neg_mask) & (CompareWord(1) << -FACT_SIGNED_TWIN)) not=? 0 {return fact_compare_twins(s op0 a0 b0)}
@@ -1505,6 +1524,7 @@ fact_compare=(s:FactState op0:Tok a0:CompareWord b0:CompareWord twins:bool=true)
     let tb_op=ft[b].op
     if op =? 'lt' or op =? 'le' {
         let lim:CompareWord=if op =? 'lt' {-1} else {0}
+        if tb_op =? 'plus' and fact_sum_above_operand(s a b op =? 'lt') {return 1}
         if ta_op =? 'plus' {
             if fact_sum_compare(s a b lim) {return 1}
             if fact_product_compare(s a b lim) {return 1}

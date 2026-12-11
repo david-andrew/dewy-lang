@@ -17,19 +17,19 @@ from p"exact_check_hooks.dewy" import (HOOK_TOK_MINUS HOOK_TOK_PLUS HOOK_TOK_SHL
 from p"exact_count_bounds.dewy" import (exact_count_bound)
 from p"expr.jo" import (IN)
 from p"integer_conversions.dewy" import (integer_constant)
-from p"facts.jo" import (FACT_MEMBER FACT_VALUE FactState fact_owner fact_speculating fact_terms)
-from p"facts_guards.dewy" import (fact_call_retry_armed fact_call_retry_exact fact_call_retry_needed fact_precond_aborted fact_precond_armed fact_precond_collecting fact_precond_needed fact_try_aborted fact_try_active fact_try_allow_rt fact_try_exr_imprecise fact_try_note_exm fact_try_note_exr fact_try_note_sh fact_try_saw_unproven)
+from p"facts.jo" import (FACT_CAP FACT_MEMBER FACT_VALUE FactProjection FactState fact_owner fact_speculating fact_terms)
+from p"facts_guards.dewy" import (fact_call_facts_on fact_call_retry_armed fact_call_retry_exact fact_call_retry_needed fact_precond_aborted fact_precond_armed fact_precond_collecting fact_precond_needed fact_try_aborted fact_try_active fact_try_allow_rt fact_try_exr_imprecise fact_try_note_exm fact_try_note_exr fact_try_note_sh fact_try_saw_unproven)
 from p"facts_arith.dewy" import (fact_relational)
 from p"facts_compare.dewy" import (fact_compare fact_open_endpoint)
 from p"facts_index_proofs.dewy" import (positive_bound)
 from p"facts_progress.dewy" import (FP_TABLE_STORE fact_progress_deferred fact_progress_table_fits)
-from p"facts_index_writes.dewy" import (fact_constant fact_new fact_set_bound)
+from p"facts_index_writes.dewy" import (fact_add_projection_new fact_constant fact_new fact_set_bound)
 from p"facts_joins.dewy" import (fact_host_finite)
 from p"facts_ranges.dewy" import (fact_floor_call)
 from p"facts_slice_prep.dewy" import (fact_slice_flags)
 from p"facts_lengths.dewy" import (fact_difference)
 from p"facts_value_queries.dewy" import (fact_bound fact_bound_ref)
-from p"facts_values.dewy" import (fact_domain fact_type fact_unmodeled)
+from p"facts_values.dewy" import (fact_domain fact_integer_twin fact_type fact_unmodeled)
 from p"proofs.jo" import (proof_active proof_decls)
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactTerm)
 from p"type_ops.dewy" import (dt)
@@ -598,6 +598,23 @@ exact_unsigned_wide=(@s:FactState n:TransferWord positive:bool):>int64=>{
     }
     v
 }
+# A checked uint64 addition can exceed a word before being widened to int.
+# Its raw result still cannot be stored in uint64. A one-way projection keeps
+# the mathematical sum of the captured operands for that widening only.
+const FACT_WIDENED_SUM = -56
+exact_wide_sum=(@s:FactState n:TransferWord a:TransferWord b:TransferWord positive:bool):>int64=>{
+    let raw=exact_unsigned_wide(@s n positive)
+    # Only a failed obligation's retry pays for the two indexed operand twins
+    # and one result projection. Wrapping and saturating sums have no such view.
+    if not fact_call_facts_on or not exact_has_node(n) or s.projections.length >? FACT_CAP - 5 {return raw}
+    if raw =? 0 or a =? 0 or b =? 0 {return raw}
+    if fact_type(fact_terms[a].type) not=? T_U64 or fact_type(fact_terms[b].type) not=? T_U64 {return raw}
+    let x=fact_integer_twin(@s a T_MATH_INT FactBound(0 FACT_MAX))
+    let y=fact_integer_twin(@s b T_MATH_INT FactBound(0 FACT_MAX))
+    let total=fact_new(@s FactBound(0 FACT_MAX positive wide=true) FactTerm('plus' x y n T_MATH_INT))
+    if total not=? 0 {fact_add_projection_new(@s FactProjection(raw FACT_WIDENED_SUM false total))}
+    raw
+}
 exact_unsigned_fact=(@s:FactState n:TransferWord op:Tok a:TransferWord b:TransferWord):>int64=>{
     let x=fact_bound(s a)
     let y=fact_bound(s b)
@@ -612,7 +629,7 @@ exact_unsigned_fact=(@s:FactState n:TransferWord op:Tok a:TransferWord b:Transfe
     if op =? 'plus' {
         if xh >? m - yh {xh=TransferUnsigned(fact_relational(s a true) xor FACT_MIN)}
         if xh >? m - yh {yh=TransferUnsigned(fact_relational(s b true) xor FACT_MIN)}
-        if xh >? m - yh {return exact_unsigned_wide(@s n xl not=? 0 or yl not=? 0)}
+        if xh >? m - yh {return exact_wide_sum(@s n a b xl not=? 0 or yl not=? 0)}
         lo=xl + yl
         hi=xh + yh
     } else if op =? 'minus' {
@@ -630,6 +647,12 @@ exact_unsigned_fact=(@s:FactState n:TransferWord op:Tok a:TransferWord b:Transfe
         let d=if op =? 'plus' {TransferWord(yl)} else {-TransferWord(yl)}
         fact_difference(@s v a d)
         fact_difference(@s a v (-d))
+    }
+    # A sum proven to fit one unsigned word is at least each addend. Both
+    # sides have the same bias, which cancels in their difference.
+    if fact_call_facts_on and op =? 'plus' {
+        if (yl not=? yh or yl >=? small) and a not=? 0 and fact_type(fact_terms[a].type) =? T_U64 {fact_difference(@s a v 0)}
+        if (xl not=? xh or xl >=? small) and b not=? 0 and fact_type(fact_terms[b].type) =? T_U64 {fact_difference(@s b v 0)}
     }
     if op =? 'plus' and xl =? xh and xl <? small {
         fact_difference(@s v b TransferWord(xl))
