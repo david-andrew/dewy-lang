@@ -7,7 +7,8 @@
 #   "a, b;c".split(regex(r"[,;]\s*"))                       # ["a", "b", "c"]
 # Patterns: . (any character but a line break) [abc] [a-z] [^0-9] \d \w \s (and \D \W \S) ^ $
 # \b \B, x* x+ x? x{2} x{2,} x{2,5} (and lazy x*? x+? x?? x{2,5}?), a|b, (group) (?:group),
-# \ before any of .[]{}()*+?^$|\ for itself, \n \t \r; (?i) at the start ignores case (in ASCII).
+# \ before any of .[]{}()*+?^$|\ for itself, \n \t \r \0; (?i) at the start ignores case (in ASCII).
+# \ before any other letter is an error (\x41 \u00e9 \p{L} \A \z: other engines' escapes).
 # \w takes letters of any script ("Zürich" is one word). regex(pattern) gives RegexError for a
 # pattern it cannot read, and regex_error(pattern) says what is wrong; a literal pattern is
 # checked while compiling, so it is simply a Regex (or a compile error). A pattern too big to
@@ -986,7 +987,7 @@ __re_atom = (p: mut __ReParser) -> int:
         if __re_class_escape(e, k):
             p.classes.push(k)
             return __re_new(p, __ReNode(2, c = p.classes.len() - 1))
-        return __re_new(p, __ReNode(0, c = __re_escape_char(e)))
+        return __re_new(p, __ReNode(0, c = __re_escape(p, e, false)))
     __re_new(p, __ReNode(0, c = c))
 
 # \d \w \s \D \W \S into k (false: e is not one of them)
@@ -1007,6 +1008,17 @@ __re_escape_char = (e: int) -> int:
     if e == 'r': return 13
     if e == '0': return 0
     e
+
+# The character a \ before e stands for, where a class escape (\d ...) is not taken. A letter
+# other than n t r is an error, never the letter itself: \x41, \u00e9, \p{L}, \A or \z mean
+# something else in other engines, and a pattern written for one would quietly match other text.
+__re_escape = (p: mut __ReParser, e: int, in_class: bool) -> int:
+    if (e >= 'a' and e <= 'z' or e >= 'A' and e <= 'Z') and e != 'n' and e != 't' and e != 'r':
+        p.i -= 1                    # (the error points at the letter)
+        if in_class and (e == 'b' or e == 'B'): __re_fail(p, "\\b and \\B (word boundaries) are not taken inside [ ]")
+        else: __re_fail(p, "\\{str_from_bytes([u8(e)])} is not an escape a pattern takes: it takes \\d \\w \\s \\D \\W \\S \\b \\B \\n \\t \\r \\0, and \\ before any of .[]{{}}()*+?^$|\\ for itself")
+        return 0
+    __re_escape_char(e)
 
 __re_class = (p: mut __ReParser) -> int:
     k = __ReClass()
@@ -1036,15 +1048,17 @@ __re_class = (p: mut __ReParser) -> int:
                 if sub.neg: __re_fail(p, "\\D, \\W and \\S are not taken inside [ ]: use [^...]")
                 loop x in sub.ranges: k.ranges.push(x)
                 continue
-            lo = __re_escape_char(e)
+            lo = __re_escape(p, e, true)
+            if len(p.err) > 0: return 0
         hi = lo
         if p.i + 1 < p.cs.len() and p.cs[p.i] == '-' and p.cs[p.i + 1] != ']':
             p.i += 1
             hi = p.cs[p.i]
             p.i += 1
             if hi == '\\' and p.i < p.cs.len():
-                hi = __re_escape_char(p.cs[p.i])
                 p.i += 1
+                hi = __re_escape(p, p.cs[p.i - 1], true)
+                if len(p.err) > 0: return 0
             if hi < lo: __re_fail(p, "a range from a higher character to a lower one")
         k.ranges.push(lo)
         k.ranges.push(hi)

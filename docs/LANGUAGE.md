@@ -6531,7 +6531,10 @@ let fields = "a, b;c".split(regex(r"[,;]\s*"))
 
 Patterns support character classes, alternatives, captured and `(?:...)`
 uncaptured groups, greedy/lazy repetitions, line anchors `^`/`$`, and word
-boundaries. `(?i)` at the start folds ASCII case. A pattern known only at run
+boundaries. The escapes are `\d \w \s` (and `\D \W \S`), `\b \B`, `\n \t \r \0`,
+and `\` before any of `.[]{}()*+?^$|\` for that character; `\` before any other
+letter (`\x41`, `\u00e9`, `\p{L}`, `\A`, `\z`, other engines' escapes) is an error,
+never the letter itself, and so is `\b` inside `[ ]`. `(?i)` at the start folds ASCII case. A pattern known only at run
 time is handled like any fallible value. `regex_error(pattern)` independently says what is
 wrong with one (or gives `none`):
 
