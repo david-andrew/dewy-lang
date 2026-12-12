@@ -13,6 +13,7 @@ from p"lsp.jo" import (Decl Diag Hint Ref Result WsSym docs in_eof inbuf inpos w
 from p"lsp_drive.dewy" import (lsp_fill)
 from p"lsp_handlers.dewy" import (esc_split line_starts_of qf_json quoted unmap_off ws_ensure_scanned ws_match ws_symbols_of)
 from p"lsp_habit_fixes.dewy" import (habit_quickfixes)
+from p"lsp_spelled_fixes.dewy" import (spelled_fix)
 from p"lsp_ops.dewy" import (ensure_checked jget jint jitems jstr lens_json lsp_reply open_doc_at remap_key text_params_doc uri_of)
 from p"lsp_text.dewy" import (ident_prefix is_word name_end off_of ref_at word_near)
 from p"module_paths.dewy" import (path_norm)
@@ -301,6 +302,14 @@ on_code_action=(id:LspFixWord params:LspFixWord):>int64=>{
         let st=jget(jget(dg "range") "start")
         let p=off_of(text ls jint(jget(st "line")) jint(jget(st "character")))
         if ends_with(docs[d].path ".dewy") and habit_quickfixes(d p dg msg @out) {continue}
+        # (a repair the message spells out in the user's names: replace, rename, write)
+        if ends_with(docs[d].path ".dewy") {
+            let spelled=spelled_fix(text p msg)
+            if spelled.length =? 4 {
+                out.push(qf_json(d spelled[0] dg word_of_text(spelled[1]) ?? 0 word_of_text(spelled[2]) ?? 0 spelled[3]))
+                continue
+            }
+        }
         let k=byte_find(msg "(did you mean '")
         if k >=? 0 {
             # a name misspelled: the one the message names first

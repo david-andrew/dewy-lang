@@ -1,0 +1,312 @@
+$runtime_checks
+
+# Quick fixes for diagnostics that spell out their own repair in the user's names, so the
+# editor applies exactly what the message says:
+#   "replace `A` with `B`" (A on the diagnostic's line; with "here and on lines 12 and 23",
+#     on those lines too),
+#   "Rename it to `B` here and where you use it" (the name at the diagnostic and its uses in
+#     the same top-level definition, outside plain string text and comments),
+#   "`+=` does not add text. Write `B`" (the statement at the diagnostic),
+#   "for literal braces write `B`" (the string literal holding the diagnostic's `{`),
+#   "for one row, end lines 3 and 4 with `\`" (a `\` at the end of each line).
+# Each gives [title, start, end, text] for one edit, or [] when the text does not fit.
+# Everything runs on a code action request only: O(definition) for a rename, O(line) else.
+from p"@lib/core/rt.jo" import (__str_slice)
+from p"checks_text.dewy" import (byte_find)
+from p"lexer_helpers.dewy" import (is_ident_char is_ident_start)
+
+SpelledWord:type=int64<overflow='wrap'>
+
+# The text between the backquotes after `marker` in msg, from offset k ("" when absent).
+sf_quoted=(msg:string marker:string k:SpelledWord=0):>string=>{
+    let a=byte_find(msg marker k)
+    if a <? 0 {return ""}
+    let s=a + (marker as array<uint8>).length
+    let e=byte_find(msg "`" s)
+    if e <? 0 {return ""}
+    __str_slice(msg s e)
+}
+
+sf_line_start=(b:array<uint8> p:SpelledWord):>int64=>{
+    let a=p
+    loop a >? 0 and b[a - 1] not=? b'\n' {a -= 1}
+    a
+}
+
+sf_line_end=(b:array<uint8> p:SpelledWord):>int64=>{
+    let e=p
+    loop e <? b.length and b[e] not=? b'\n' and b[e] not=? b'\r' {e += 1}
+    e
+}
+
+# The start of 1-based line `line`, or -1.
+sf_line_at=(b:array<uint8> line:SpelledWord):>int64=>{
+    let at:SpelledWord=0
+    let k:SpelledWord=1
+    loop k <? line {
+        loop at <? b.length and b[at] not=? b'\n' {at += 1}
+        if at >=? b.length {return -1}
+        at += 1
+        k += 1
+    }
+    at
+}
+
+# The 1-based line numbers listed in msg from k: "12", "12 and 23", "12, 23 and 30".
+sf_numbers=(msg:string k:SpelledWord):>array<int64>=>{
+    let m=msg as array<uint8>
+    let out:array<int64>=[]
+    let i=k
+    loop i <? m.length {
+        let c=m[i]
+        if c >=? b'0' and c <=? b'9' {
+            let v:SpelledWord=0
+            loop i <? m.length and m[i] >=? b'0' and m[i] <=? b'9' {
+                v=v * 10 + SpelledWord(m[i] - b'0')
+                i += 1
+            }
+            out.push(v)
+            continue
+        }
+        if c =? b' ' or c =? b',' or c =? b'a' or c =? b'n' or c =? b'd' {i += 1; continue}
+        break
+    }
+    out
+}
+
+# One edit over [a, b) of text that replaces each [start, end) in spans (sorted, inside [a, b))
+# with `with`.
+sf_edit=(text:string spans:array<int64> with:string title:string):>array<string>=>{
+    if spans.length =? 0 {return []}
+    let a=spans[0]
+    let b=spans[spans.length - 1]
+    let out=""
+    let at=a
+    let k:SpelledWord=0
+    loop k + 1 <? spans.length {
+        out="{out}{__str_slice(text at spans[k])}{with}"
+        at=spans[k + 1]
+        k += 2
+    }
+    [title "{a}" "{b}" out]
+}
+
+# Each place on line [ls, le) where `bad` is written, as [start end ...].
+sf_find_on_line=(text:string ls:SpelledWord le:SpelledWord bad:string @spans:array<int64>):>void=>{
+    let n=(bad as array<uint8>).length
+    let i=byte_find(text bad ls)
+    loop i >=? 0 and i + n <=? le {
+        spans.push(i)
+        spans.push(i + n)
+        i=byte_find(text bad i + n)
+    }
+}
+
+sf_replace=(text:string p:SpelledWord msg:string k:SpelledWord):>array<string>=>{
+    let bad=sf_quoted(msg "eplace `" k)
+    let e=byte_find(msg "` with `" k)
+    if e <? 0 {return []}
+    let want=sf_quoted(msg "` with `" k)
+    if (bad as array<uint8>).length =? 0 {return []}
+    let b=text as array<uint8>
+    if p <? 0 or p >? b.length {return []}
+    # (the place the diagnostic points into: A starting there, else A on its line nearest it)
+    let ls=sf_line_start(b p)
+    let le=sf_line_end(b p)
+    let here:array<int64>=[]
+    sf_find_on_line(text ls le bad @here)
+    if here.length =? 0 {return []}
+    let pick:SpelledWord=0
+    let best:SpelledWord=-1
+    let j:SpelledWord=0
+    loop j <? here.length {
+        let d=if here[j] >=? p {here[j] - p} else if here[j + 1] >? p {0} else {p - here[j + 1] + 1}
+        if best <? 0 or d <? best {best=d; pick=j}
+        j += 2
+    }
+    let spans:array<int64>=[here[pick] here[pick + 1]]
+    let more=byte_find(msg "here and on line" k)
+    if more >=? 0 {
+        let numbers=sf_numbers(msg more + 16 + (if byte_find(msg "here and on lines" k) =? more {1} else {0}))
+        let all:array<int64>=[here[pick] here[pick + 1]]
+        loop line in numbers {
+            let s=sf_line_at(b line)
+            if s <? 0 {continue}
+            sf_find_on_line(text s sf_line_end(b s) bad @all)
+        }
+        spans=all.copy
+        # (sorted pairs, for one edit)
+        let i:SpelledWord=2
+        loop i <? spans.length {
+            let x=spans[i]
+            let y=spans[i + 1]
+            let q=i
+            loop q >=? 2 and spans[q - 2] >? x {
+                spans[q]=spans[q - 2]
+                spans[q + 1]=spans[q - 1]
+                q -= 2
+            }
+            spans[q]=x
+            spans[q + 1]=y
+            i += 2
+        }
+    }
+    sf_edit(text spans want "Replace '{bad}' with '{want}'")
+}
+
+# The uses of `bad` as a name in the top-level definition around p: code, and the
+# interpolations of strings, not plain string text, comments or members after `.`.
+sf_rename=(text:string p:SpelledWord want:string):>array<string>=>{
+    let b=text as array<uint8>
+    if p <? 0 or p >=? b.length or not is_ident_start(b[p]) {return []}
+    let pe=p
+    loop pe <? b.length and is_ident_char(b[pe]) {pe += 1}
+    let bad=__str_slice(text p pe)
+    # (the definition: from the last line starting at column 0 to the next one)
+    let start=sf_line_start(b p)
+    loop start >? 0 and (b[start] =? b' ' or b[start] =? b'\t' or b[start] =? b'\n' or b[start] =? b'#' or b[start] =? b'}' or b[start] =? b']' or b[start] =? b')') {start=sf_line_start(b start - 1)}
+    let stop=sf_line_end(b p)
+    loop stop <? b.length {
+        let next=stop + 1
+        if next >=? b.length {stop=b.length; break}
+        let c=b[next]
+        if c not=? b' ' and c not=? b'\t' and c not=? b'\n' and c not=? b'\r' and c not=? b'#' and c not=? b'}' and c not=? b']' and c not=? b')' {stop=next; break}
+        stop=sf_line_end(b next)
+    }
+    let spans:array<int64>=[]
+    # (open strings and interpolations: a quote byte for a string, 0 for code in braces)
+    let stack:array<int64>=[]
+    let i=start
+    loop i <? stop {
+        let c=b[i]
+        let in_text=stack.length >? 0 and stack[stack.length - 1] not=? 0
+        if in_text {
+            let q=stack[stack.length - 1]
+            let raw=q >=? 256
+            if not raw and c =? b'\\' {i += 2; continue}
+            if int64(c) =? q % 256 {stack.pop; i += 1; continue}
+            if not raw and c =? b'\{' {stack.push(0)}
+            i += 1
+            continue
+        }
+        if c =? b'#' {
+            loop i <? stop and b[i] not=? b'\n' {i += 1}
+            continue
+        }
+        if c =? b'"' or c =? b'\'' {
+            let raw=i >? 0 and b[i - 1] =? b'r' and (i <? 2 or not is_ident_char(b[i - 2]))
+            stack.push(if raw {int64(c) + 256} else {int64(c)})
+            i += 1
+            continue
+        }
+        if c =? b'\{' and stack.length >? 0 {stack.push(0); i += 1; continue}
+        if c =? b'}' and stack.length >? 0 {stack.pop; i += 1; continue}
+        if is_ident_start(c) and (i =? 0 or not is_ident_char(b[i - 1])) {
+            let e=i
+            loop e <? stop and is_ident_char(b[e]) {e += 1}
+            # (`x.end` is a member; `a..end` is a range's bound, a use)
+            let member=i >? 0 and b[i - 1] =? b'.' and (i <? 2 or b[i - 2] not=? b'.')
+            if not member and __str_slice(text i e) =? bad {
+                spans.push(i)
+                spans.push(e)
+            }
+            i=e
+            continue
+        }
+        i += 1
+    }
+    sf_edit(text spans want "Rename '{bad}' to '{want}'")
+}
+
+# The statement at p, through its end on the line (a `;`, a closing brace or the line's end
+# at depth 0), replaced with `want`.
+sf_statement=(text:string p:SpelledWord want:string):>array<string>=>{
+    let b=text as array<uint8>
+    if p <? 0 or p >=? b.length {return []}
+    let depth:SpelledWord=0
+    let quote:uint8=0
+    let i=p
+    loop i <? b.length {
+        let c=b[i]
+        if quote not=? 0 {
+            if c =? b'\\' {i += 2; continue}
+            if c =? quote {quote=0}
+            i += 1
+            continue
+        }
+        if c =? b'"' or c =? b'\'' {quote=c; i += 1; continue}
+        if c =? b'(' or c =? b'[' or c =? b'\{' {depth += 1}
+        else if c =? b')' or c =? b']' or c =? b'}' {
+            if depth =? 0 {break}
+            depth -= 1
+        }
+        else if depth =? 0 and (c =? b'\n' or c =? b'\r' or c =? b';' or c =? b'#') {break}
+        i += 1
+    }
+    loop i >? p and (b[i - 1] =? b' ' or b[i - 1] =? b'\t') {i -= 1}
+    if i <=? p {return []}
+    ["Write '{want}'" "{p}" "{i}" want]
+}
+
+# The string literal around the `{` at p, on its line, replaced with `want`.
+sf_literal=(text:string p:SpelledWord want:string):>array<string>=>{
+    let b=text as array<uint8>
+    if p <? 0 or p >=? b.length {return []}
+    let a=p
+    loop a >? 0 and b[a - 1] not=? b'\n' and b[a - 1] not=? b'"' and b[a - 1] not=? b'\'' {a -= 1}
+    if a =? 0 or b[a - 1] =? b'\n' {return []}
+    let quote=b[a - 1]
+    let e=p + 1
+    loop e <? b.length and b[e] not=? b'\n' and b[e] not=? quote {e += 1}
+    if e >=? b.length or b[e] not=? quote {return []}
+    ["Write '{want}'" "{a - 1}" "{e + 1}" want]
+}
+
+# A ` \` at the end of each listed line.
+sf_continue_lines=(text:string msg:string k:SpelledWord):>array<string>=>{
+    let b=text as array<uint8>
+    let numbers=sf_numbers(msg k)
+    if numbers.length =? 0 {return []}
+    let spans:array<int64>=[]
+    loop line in numbers {
+        let s=sf_line_at(b line)
+        if s <? 0 {return []}
+        let e=sf_line_end(b s)
+        loop e >? s and (b[e - 1] =? b' ' or b[e - 1] =? b'\t') {e -= 1}
+        spans.push(e)
+        spans.push(e)
+    }
+    sf_edit(text spans " \\" "End the line with '\\'")
+}
+
+spelled_fix=(text:string p:SpelledWord msg:string):>array<string>=>{
+    let k=byte_find(msg "Rename it to `")
+    if k >=? 0 and byte_find(msg "` here and where you use it" k) >? k {
+        let want=sf_quoted(msg "Rename it to `")
+        if (want as array<uint8>).length >? 0 {return sf_rename(text p want)}
+    }
+    k=byte_find(msg "`+=` does not add text. Write `")
+    if k >=? 0 {
+        let e=byte_find(msg "`. " k + 31)
+        if e >? k {return sf_statement(text p __str_slice(msg k + 31 e))}
+    }
+    k=byte_find(msg "for literal braces write `")
+    if k >=? 0 {
+        let e=byte_find(msg "`; " k + 26)
+        if e >? k {return sf_literal(text p __str_slice(msg k + 26 e))}
+    }
+    k=byte_find(msg "for one row, end line")
+    if k >=? 0 {
+        let s=k + 21
+        if s <? (msg as array<uint8>).length and (msg as array<uint8>)[s] =? b's' {s += 1}
+        return sf_continue_lines(text msg s)
+    }
+    k=byte_find(msg "eplace `")
+    if k >? 0 and ((msg as array<uint8>)[k - 1] =? b'r' or (msg as array<uint8>)[k - 1] =? b'R') {
+        # (a repair in two steps, "replace `out +=` with `let part =`, then write …", is not one edit)
+        let w=byte_find(msg "` with `" k)
+        let close=if w >? 0 {byte_find(msg "`" w + 8)} else {-1}
+        if close >? 0 and not (byte_find(msg ", then " close) =? close + 1) {return sf_replace(text p msg k - 1)}
+    }
+    []
+}
