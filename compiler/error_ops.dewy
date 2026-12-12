@@ -4,6 +4,9 @@ from p"coercion_queries.dewy" import (can_coerce)
 from p"checker_source_positions.dewy" import (dewy_at)
 from p"checker_scope_symbols.dewy" import (new_sym)
 from p"expression_types.dewy" import (ntype)
+from p"facts_arrays.dewy" import fact_array_get_call
+from p"refine_metadata.dewy" import representation_type
+from p"witness_nodes.dewy" import wit_text
 from p"checked_expression_nodes.dewy" import (type_node_of)
 
 from p"@lib/core/str.jo" import (starts_with)
@@ -416,6 +419,26 @@ propagate_can_coerce=(n:int64 source:int64 target:int64):>bool=>$unsafe {
     }
     false
 }
+# The optional from the library's array.get is part of its declared result.
+# On this error only, show the indexed read and the producer's result contract
+# for a named position and a receiver spelled as a name or a field path.
+propagate_index_help=(call:ErrWord):>void=>$unsafe {
+    if call <=? 0 or not fact_array_get_call(call) {return}
+    let receiver=kid(call 0)
+    loop member in value_members(telem(representation_type(ntype(receiver)))) {
+        if exception_member(member) {return}
+    }
+    let root=receiver
+    loop nodes.ptr[root].kind =? 'field' {root=ErrWord(nodes.ptr[root].a)}
+    if nodes.ptr[root].kind not=? 'ident' {return}
+    let index=kid(call 1)
+    loop nodes.ptr[index].kind =? 'conv' {index=ErrWord(nodes.ptr[index].a)}
+    if nodes.ptr[index].kind not=? 'ident' {return}
+    let xs=wit_text(receiver)
+    let i=wit_text(index)
+    if xs =? "" or i =? "" {return}
+    err_notes.push([(-1) "help: if a function produces `{i}` and can name `{xs}` in its signature, give its successful result the type `addr<(<? {xs}.length)>`; with that bound, read `{xs}[{i}]` directly"])
+}
 propagate_error=(n:int64 code:int64 t:int64 at:int64):>void=>$unsafe {
     let pos=nodes.ptr[n].pos
     if code =? 1 {
@@ -442,6 +465,7 @@ propagate_error=(n:int64 code:int64 t:int64 at:int64):>void=>$unsafe {
         fatal(pos "or_throw cannot propagate none: it forwards every exception alternative, and `none` is one (`T?` is `T | none`), but the declared return type is {dt(ErrWord(ctxs[cx].ret))}; to forward only the errors and keep the optional, write `value or_throw<{errors}>`")
     }
     # (every alternative this one forwards that the result lacks: naming one at a time takes a build each)
+    if t =? T_NONE and errors =? "" and dewy_at(pos) {propagate_index_help(last_checked)}
     let lacking=dt(t)
     let result=ErrWord(ctxs[cx].ret)
     loop m in value_members(at) {
