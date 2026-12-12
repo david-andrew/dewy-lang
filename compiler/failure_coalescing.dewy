@@ -2,15 +2,16 @@ $runtime_checks
 from p"coerce_expression.dewy" import (coerce)
 from p"checker_source_positions.dewy" import (dewy_at)
 from p"checked_expression_nodes.dewy" import (type_node_of)
-from p"ast.jo" import (NF_CHECKED add_flag clone mk nodes)
+from p"ast.jo" import (NF_CHECKED add_flag clone kid mk nkids nodes)
 from p"cancel_hints.dewy" import (cancel_reject)
-from p"check.jo" import (syms universe)
+from p"check.jo" import (fns syms universe)
 from p"checker_expr.dewy" import (check_expr)
 from p"checks_builders.dewy" import (bc_block bc_ident bc_let bc_stmt)
+from p"checks_cast_hooks.dewy" import (optional_error)
 from p"checker_resolve.dewy" import ct_resolve_family
 from p"diagnostic_exit.dewy" import (fatal)
 from p"directive_ops.dewy" import (dir_explicit_cancellation)
-from p"error_ops.dewy" import (exception_member family_annotation nominal_descends value_members)
+from p"error_ops.dewy" import (exception_member failure_matches family_annotation value_members)
 from p"expr.jo" import (coerce_hint last_checked)
 from p"expr_hints.dewy" import (coalesce_names_canceled)
 from p"checker_state.dewy" import (psite_pause psite_resume)
@@ -21,14 +22,27 @@ from p"type_ops.dewy" import (dt mk_opt mk_union)
 from p"types.jo" import (T_NEVER T_NONE T_VOID is_union prune tkind)
 from p"util.jo" import (intern name_of pos_in_lib)
 from p"node_store.dewy" import (node_with_aux2)
+from p"source_warnings.dewy" import (warn)
 
 CoalesceWord:type=int64<overflow='wrap'>
 # The position of the `??` fallback being checked, 0 outside one: a failure found there is
 # told to `return` (coerce).
 let coalesce_fallback_at:int64=0
 
-# `??<A | B>` (nodes[n].c, the kinds' type) covers only those kinds (none only when listed),
-# and what it does not cover passes through as a value. Canceled is an ordinary exception.
+# Warn at a direct library receive whose cancellation goes straight back to the loop.
+coalesce_cancel_retry=(a:CoalesceWord fallback:CoalesceWord):>void=>$unsafe {
+    if nodes.ptr[fallback].kind not=? 'block' or nkids(fallback) not=? 1 {return}
+    let retry=kid(fallback 0)
+    if nodes.ptr[retry].kind not=? 'continue_' {return}
+    if nodes.ptr[a].kind not=? 'call' or nodes.ptr[a].aux not=? 0 or nodes.ptr[a].sym <=? 0 {return}
+    let decl=CoalesceWord(fns.ptr[nodes.ptr[a].sym].decl)
+    if decl >? 0 and pos_in_lib(nodes.ptr[decl].pos) and nodes.ptr[decl].name =? int32(intern("receive")) {
+        warn(nodes.ptr[retry].pos "this `?? continue` may retry a canceled receive immediately: write `??<~Canceled> continue` and apply `or_throw<Canceled>` to the result to forward cancellation")
+    }
+}
+
+# A selector partitions just the operand's failures. With M operand members
+# and E selected members, matching is O(M*E*D) via indexed parent links of depth D.
 coalesce_failures=(n:int64 at:int64 expected:int64):>int64=>{
     let pos=nodes[n].pos
     let a=last_checked
@@ -36,37 +50,55 @@ coalesce_failures=(n:int64 at:int64 expected:int64):>int64=>{
     let name="$coalesce{n}"
     let members=value_members(at)
     let canceled=CoalesceWord(syms[universe[intern("Canceled")]].ref)
+    let selector=CoalesceWord(nodes[n].c)
+    let inverted=nodes[selector].kind =? 'not_'
+    let kinds=if inverted {CoalesceWord(nodes[selector].a)} else {selector}
     let listed:array<int64>=[]
-    if nodes[n].c not=? 0 {
-        let lt=prune(ct_resolve_family(CoalesceWord(nodes[n].c)))
-        listed=if is_union(lt) or tkind(lt) =? 'opt' {value_members(lt)} else {[lt]}
+    let missing:array<int64>=[]
+    if kinds not=? 0 {
+        let lt=prune(ct_resolve_family(kinds))
+        listed=value_members(lt)
+        let family=family_annotation(lt)
+        let any_held=false
         loop l in listed {
             if not exception_member(l) {fatal(pos "`??<...>` lists the failures it covers: {dt(l)} is not an exception or none")}
             let held=false
             loop m in members {
-                if m =? l or m not=? T_NONE and l not=? T_NONE and nominal_descends(m l) {held=true}
+                if failure_matches(m l) {held=true; break}
             }
-            if not held and not family_annotation(lt) {fatal(pos "`??<...>` lists {dt(l)}, which {dt(at)} never holds")}
+            if held {any_held=true}
+            else if not family {
+                if not inverted {fatal(pos "`??<...>` lists {dt(l)}, which {dt(at)} never holds")}
+                missing.push(l)
+            }
         }
+        if inverted and family and not any_held {missing.push(lt)}
     }
     let covered:array<string>=[]
     let passed:array<string>=[]
     let covers:array<bool>=[]
     loop m in members {
         let c=false
-        if listed.length =? 0 {c=exception_member(m)}
-        else {
+        if exception_member(m) {
+            let matched=kinds =? 0
             loop l in listed {
-                if m =? l or m not=? T_NONE and l not=? T_NONE and nominal_descends(m l) {c=true}
+                if failure_matches(m l) {matched=true; break}
             }
+            c=matched not=? inverted
         }
         covers.push(c)
         if c {covered.push(if m =? T_NONE {"none"} else {dt(m)})}
         else if exception_member(m) {passed.push(if m =? T_NONE {"none"} else {dt(m)})}
     }
+    if inverted {
+        if covered.length =? 0 {
+            if passed.length =? 0 {optional_error(n at false)}
+            fatal(pos "this `??<~...>` fallback is unreachable: the selector excludes every failure in {dt(at)}")
+        }
+        loop l in missing {warn(pos "`??<~...>` excludes {dt(l)}, which {dt(at)} never holds")}
+    }
     if members.contains(canceled) and dir_explicit_cancellation(pos) {
-        let selector=CoalesceWord(nodes[n].c)
-        if selector =? 0 or not coalesce_names_canceled(selector canceled) {
+        if kinds =? 0 or not coalesce_names_canceled(kinds canceled) {
             let catches=covered.contains("Canceled")
             let named=covered.join(" | ")
             if not catches {named=if covered.length >? 0 {"{named} | Canceled"} else {"Canceled"}}
@@ -79,6 +111,7 @@ coalesce_failures=(n:int64 at:int64 expected:int64):>int64=>{
         ide_emit("I\t{ide_pos_str(pos)}\t{ide_esc(text)}")
     }
     let fallback=CoalesceWord(nodes[n].b)
+    if kinds =? 0 and covered.contains("Canceled") {coalesce_cancel_retry(a fallback)}
     let void_fallback=nodes[fallback].kind =? 'ident' and nodes[fallback].name =? int32(intern("void"))
     if void_fallback {fallback=bc_block([] nodes[fallback].pos)}
     let values:array<int64>=[]
@@ -115,7 +148,12 @@ coalesce_failures=(n:int64 at:int64 expected:int64):>int64=>{
         let member=members[j]
         let failure=covers[j]
         let value=bc_ident(name pos)
-        if failure and (void_fallback or prune(target) =? T_VOID) {
+        if inverted and not failure and member =? T_NONE {
+            # This branch already tested for absence. Reading the saved value
+            # instead can retain the original optional's entire payload type.
+            value=mk('none_lit' pos)
+        }
+        else if failure and (void_fallback or prune(target) =? T_VOID) {
             value=if used {clone(fallback)} else {fallback}
             used=true
         }

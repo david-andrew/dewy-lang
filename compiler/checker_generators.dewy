@@ -716,7 +716,9 @@ gen_propagate=(n:GenWord expected:GenWord):>GenWord=>$unsafe {
     let members=value_members(at)
     let exceptions:array<int64>=[]
     if nodes.ptr[n].b not=? 0 {
-        let selected=prune(ct_resolve_family(GenWord(nodes.ptr[n].b)))
+        let selector=GenWord(nodes.ptr[n].b)
+        let inverted=nodes.ptr[selector].kind =? 'not_'
+        let selected=prune(ct_resolve_family(if inverted {GenWord(nodes.ptr[selector].a)} else {selector}))
         let wanted=value_members(selected)
         loop t in wanted {
             if not exception_member(t) {fatal(pos "`or_throw<...>` names the failures to forward: {dt(t)} is not an exception or none")}
@@ -725,9 +727,9 @@ gen_propagate=(n:GenWord expected:GenWord):>GenWord=>$unsafe {
             if not exception_member(t) {continue}
             let matched=false
             loop e in wanted {
-                if t =? e or (t not=? T_NONE and e not=? T_NONE and can_coerce(0 t e)) {matched=true}
+                if t =? e or (t not=? T_NONE and e not=? T_NONE and can_coerce(0 t e)) {matched=true; break}
             }
-            if matched {exceptions.push(t)}
+            if matched not=? inverted {exceptions.push(t)}
         }
     } else {
         loop t in members {

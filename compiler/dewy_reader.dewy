@@ -9069,7 +9069,7 @@ rd_dc_propagate=(@reader_ctx:ParserContext @reader_nodes:array<Node> left:int64 
         reader_ctx.tokens[reader_ctx.at].symbol = 'langle'
         reader_ctx.at = int64<overflow='wrap'>(reader_ctx.at) + 1
         reader_ctx.reader.dc_type_args = int64<overflow='wrap'>(reader_ctx.reader.dc_type_args) + 1
-        let kinds:int64=rd_dc_annotation(@reader_ctx @reader_nodes)
+        let kinds:int64=rd_dc_failure_selector(@reader_ctx @reader_nodes)
         reader_ctx.reader.dc_type_args = int64<overflow='wrap'>(reader_ctx.reader.dc_type_args) - 1
         if kinds =? 0 {return 0}
         if not rd_dn_accept(@reader_ctx 'rangle') {
@@ -9496,12 +9496,24 @@ rd_dc_coalesce_right=(@reader_ctx:ParserContext @reader_nodes:array<Node> power:
     block
 }
 
+# A leading `~` in a failure selector inverts the whole annotation. Keep it
+# wrapped so an iterable's selector can travel with its type node.
+rd_dc_failure_selector=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$unsafe {
+    let pos=rd_mkpos(reader_ctx.file reader_ctx.tokens[reader_ctx.at].start)
+    let inverted=rd_dn_accept(@reader_ctx 'tilde')
+    let kinds=rd_dc_annotation(@reader_ctx @reader_nodes)
+    if not inverted or kinds =? 0 {return kinds}
+    let n=node_mk(@reader_nodes 'not_' pos)
+    reader_nodes[n].a=int32<overflow='wrap'>(kinds)
+    n
+}
+
 rd_dc_listed_coalesce=(@reader_ctx:ParserContext @reader_nodes:array<Node> left:int64 power:int64 pos:int64):>int64=>$unsafe {
     reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
     reader_ctx.tokens[reader_ctx.at].symbol = 'langle'
     reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
     reader_ctx.reader.dc_type_args = (int64<overflow='wrap'>(reader_ctx.reader.dc_type_args) + 1)
-    let kinds:int64=rd_dc_annotation(@reader_ctx @reader_nodes)
+    let kinds:int64=rd_dc_failure_selector(@reader_ctx @reader_nodes)
     reader_ctx.reader.dc_type_args = (int64<overflow='wrap'>(reader_ctx.reader.dc_type_args) - 1)
     if (kinds =? 0) {
         return 0

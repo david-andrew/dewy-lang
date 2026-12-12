@@ -5827,16 +5827,18 @@ Use `value ?? fallback` to unwrap an optional or provide a default. The left sid
 runs once; the fallback runs only when it is `none` or an exception value (an
 error such as `int(text)`'s `NotAnInteger`, or a search's `Missing`), and the editor
 shows which failures a `??` covers. `Canceled` is an exception and also takes the
-fallback. To let cancellation leave the function, write `or_throw<Canceled>`
-before `??`. This also applies to `?? void`, `?? return`, `?? break` and
-`?? continue`. In a loop whose wait can be canceled, use
-`wait() or_throw<Canceled> ?? continue` to avoid retrying the canceled wait.
-Under `$explicit_cancellation`, spell out how you handle `Canceled` (see
-"Parallel CPU work").
+fallback.
 `value ??<Missing | ParseError> fallback`
 covers only the kinds listed (and `none` only when it is listed); any other
 failure passes on as the result, for `or_throw` or a `match`. Listing a kind the
-value never holds is an error. The fallback may also be `return x`, `break` or
+value never holds is an error. A leading `~` reverses the selection.
+`value ??<~Canceled> fallback` defaults every other failure (including `none`)
+and keeps `Canceled` in the result. A redundant exclusion warns. With
+`or_throw<~Canceled>`, every other failure leaves the function and `Canceled`
+stays in the value. In a loop, `(jobs.receive ??<~Canceled> continue) or_throw<Canceled>`
+lets cancellation leave the function before the wait is retried.
+Under `$explicit_cancellation`, name or exclude `Canceled` (see "Parallel CPU work").
+The fallback may also be `return x`, `break` or
 `continue`, on `??` and `??<...>` alike: `let n = int(text) ?? return 0`,
 `let v = int(line) ?? continue`. Zero, `false` and empty
 collections are present values. Chains associate right, so
@@ -5852,7 +5854,7 @@ let address = env("JOIN") ?? "localhost"
 let port = int(env("PORT") ?? "47200") ?? 47200
 ```
 
-The left operand must be optional; use `mapping.get(key) ?? fallback` for an
+The left operand must be optional or fallible. Use `mapping.get(key) ?? fallback` for an
 optional dictionary lookup. Direct indexing returns the stored element itself.
 The present arm keeps its payload's numeric refinements: if dictionary values
 are `int<(>=? 0)>`, `mapping.get(key) ?? 0` is proven nonnegative too.

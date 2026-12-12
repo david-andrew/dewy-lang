@@ -84,6 +84,9 @@ nominal_descends=(t:ErrWord parent:ErrWord):>bool=>{
 exception_member=(t:int64):>bool=>{
     t =? T_NONE or nominal_descends(t exception_type)
 }
+failure_matches=(t:ErrWord selector:ErrWord):>bool=>{
+    t =? selector or (t not=? T_NONE and selector not=? T_NONE and nominal_descends(t selector))
+}
 # Flatten optionals as well as general unions for classification and forwarding.
 value_members=(t:int64):>array<int64>=>{
     if tkind(t) =? 'opt' {return [T_NONE value_members(telem(t))...]}
@@ -345,7 +348,9 @@ check_propagate=(n:ErrWord expected:ErrWord):>ErrWord=>$unsafe {
     let at=prune(check_expr(ErrWord(nodes.ptr[n].a) 0))
     let a=last_checked
     add_flag(a NF_CHECKED)
-    let selected=prune(ct_resolve_family(ErrWord(nodes.ptr[n].b)))
+    let selector=ErrWord(nodes.ptr[n].b)
+    let inverted=nodes.ptr[selector].kind =? 'not_'
+    let selected=prune(ct_resolve_family(if inverted {ErrWord(nodes.ptr[selector].a)} else {selector}))
     let wanted=value_members(selected)
     loop t in wanted {
         if not exception_member(t) {fatal(nodes.ptr[n].pos "`or_throw<...>` names the failures to forward: {dt(t)} is not an exception or none")}
@@ -356,9 +361,9 @@ check_propagate=(n:ErrWord expected:ErrWord):>ErrWord=>$unsafe {
         if not exception_member(t) {continue}
         let matched=false
         loop e in wanted {
-            if t =? e or (t not=? T_NONE and e not=? T_NONE and nominal_descends(t e)) {matched=true}
+            if failure_matches(t e) {matched=true; break}
         }
-        if matched {exceptions.push(t)}
+        if matched not=? inverted {exceptions.push(t)}
     }
     if exceptions.length =? 0 {
         nodes.ptr[n]=nodes.ptr[a]
