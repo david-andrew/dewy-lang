@@ -14,7 +14,7 @@ from p"exact.jo" import (exact_demands exact_marks exact_proof_demands)
 from p"exact_marks.dewy" import (exact_has_node exact_has_store)
 from p"expr.jo" import (CV IN)
 from p"checks_thin_expr.dewy" import (oversized_literal)
-from p"facts.jo" import (FACT_ACTIVE FACT_CAP FACT_ELEMENT_BELOW FACT_ELEMENT_COPY FACT_ELEMENT_LENGTH FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_VALUE FACT_MEMBER FACT_ROW_ELEMENTS FACT_ROW_SOURCE FACT_SELF_INDEX FactLoop FactProjection FactPushes FactState fact_carried_cache fact_comprehensions fact_hull_owner fact_loop_exhausted fact_owner fact_push_frames fact_pushed_rows_cache fact_slice fact_speculating fact_summary_assumed fact_summary_owner fact_terms)
+from p"facts.jo" import (FACT_ACTIVE FACT_CAP FACT_ELEMENT_BELOW FACT_ELEMENT_COPY FACT_ELEMENT_LENGTH FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_VALUE FACT_MEMBER FACT_PREP_INDEXED FACT_PREP_MAPPED FACT_ROW_ELEMENTS FACT_ROW_SOURCE FACT_SELF_INDEX FactLoop FactProjection FactPushes FactState fact_carried_cache fact_comprehensions fact_hull_owner fact_loop_exhausted fact_owner fact_push_frames fact_pushed_rows_cache fact_slice fact_speculating fact_summary_assumed fact_summary_owner fact_terms)
 from p"facts_guards.dewy" import (fact_summary_cap_assumed fact_summary_iterating)
 from p"facts_slice_prep.dewy" import (fact_slice_flags)
 from p"facts_values.dewy" import (fact_domain fact_scalar fact_type fact_place fact_project)
@@ -31,13 +31,12 @@ from p"facts_plans.dewy" import (fact_component_key fact_component_type fact_com
 from p"facts_changes.dewy" import (fact_changes fact_partial_opaque)
 from p"facts_forgets.dewy" import (fact_dewy_local)
 from p"facts_conditions.dewy" import (fact_implication)
-from p"facts_elements.dewy" import (fact_inventory fact_loop_index fact_stepped_body fact_stepped_body_in)
+from p"facts_elements.dewy" import (fact_inventory fact_stepped_body fact_stepped_body_in)
 from p"refine_metadata.dewy" import (ref_interval refine_storage)
-from p"refine_siblings.dewy" import (ref_sib_loop_elements)
 from p"facts_joins.dewy" import (fact_hull)
 from p"facts_library.dewy" import (fact_copy_length_call fact_element_hull fact_length_through fact_same_length_call fact_set_push_call)
 from p"set_type_queries.dewy" import (is_dewy_set_type)
-from p"facts_loops.dewy" import (fact_entails fact_loop_body fact_loop_header fact_loop_stable fact_may_return)
+from p"facts_loops.dewy" import (fact_entails fact_loop_body fact_loop_header fact_loop_prepare fact_loop_stable fact_may_return)
 from p"facts_progress.dewy" import (fact_progress_same fact_progress_strip)
 from p"integer_conversions.dewy" import (integer_constant)
 from p"lower_analysis.dewy" import (checked_call_mutmask)
@@ -1375,11 +1374,10 @@ fact_iteration_body=(n:PushWord header:FactState range:bool base:PushWord lo:Pus
     let body=header
     if range and has_flag(PushWord(nodes.ptr[n].a) NF_STEP) {fact_stepped_body_in(@body n lo base hi)}
     else if range {fact_range_body_in(@body n lo hi)}
-    fact_growing_lengths(@body pushes)
-    if not range {
-        fact_loop_index(n base @body)
-        ref_sib_loop_elements(n base @body)
-    }
+    # An array element or dictionary pair comes from the captured snapshot
+    # on every speculative trip, under the ordinary iterator transfer.
+    if range {fact_growing_lengths(@body pushes)}
+    else {fact_loop_prepare(n @body (if nodes.ptr[n].aux =? 3 {FACT_PREP_MAPPED} else {FACT_PREP_INDEXED}) base pushes)}
     body
 }
 # A range or array loop's header from entry by fact_while's iteration: at most
