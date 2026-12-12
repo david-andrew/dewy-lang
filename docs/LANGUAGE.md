@@ -7369,6 +7369,9 @@ bundled rendezvous server. The same invite screens exchange offers automatically
 and native/browser endpoint details. `net.listen(port largest=4096)` can bound
 incoming message size for a small signaling service; ordinary games retain the
 16 MiB default. Fragmented WebSocket messages retain their bytes across polls.
+A message event's `text` is always UTF-8: a text message that is not ends the
+connection (close code 1007, a `left` event whose `net.why(peer)` says so), and a
+binary message whose bytes are not UTF-8 has `""` for `text` (its bytes in `data`).
 
 For TCP streams of your own protocol, see [Networking](#networking).
 

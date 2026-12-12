@@ -23,9 +23,10 @@ struct NetEvent:
     kind: NetKind
     peer: int
     data: u8[]              # a message's bytes ...
-    text = ""               # ... and as text
+    text = ""               # ... and as text: always UTF-8 ("" for a binary message that is not)
 
-__net_msg = (peer: int, b: u8[]) -> NetEvent: NetEvent(.message, peer, b, str_from_bytes(b))
+# (a text message that is not UTF-8 never arrives: the connection fails, __ws_invalid_text)
+__net_msg = (peer: int, b: u8[]) -> NetEvent: NetEvent(.message, peer, b, __dewy_decode_utf8(b) ?? "")
 
 # ---------------- the peers ----------------
 struct __NetPeer:
@@ -38,6 +39,7 @@ struct __NetPeer:
     inbuf: u8[]
     outbuf: u8[]
     message: u8[]           # a fragmented message may span multiple socket polls
+    message_op = 0          # (its first frame's opcode: 1 text, 2 binary)
     since: f64              # (connecting: when it began)
     rtc = -1                # (straight to another player, WebRTC: its connection; else -1)
     answering = false       # (joined with a code: its own code is the reply)
@@ -643,14 +645,32 @@ __net_parse = (i: int):
             __net_flush(i)
             continue
         if op == 10: continue
+        if op != 0: __net_peers[i].message_op = op
         __net_peers[i].message.extend(payload)
         if __net_peers[i].message.len() > most:
             __n_close(__net_peers[i].fd)
             __net_gone(i)
             return
         if fin:
-            __net_events.push(__net_msg(__net_peers[i].id, __net_peers[i].message))
+            # (RFC 6455 8.1: a text message is UTF-8, checked whole, so a character split
+            # between frames is one character; one that is not fails the connection, 1007)
+            m = __net_peers[i].message
+            if __net_peers[i].message_op == 1 and not __utf8_valid(data(m), m.len()):
+                __ws_invalid_text(i)
+                return
+            __net_events.push(__net_msg(__net_peers[i].id, m))
             __net_peers[i].message = []
+
+# A text message that is not UTF-8: the connection fails (RFC 6455 7.1.7, 8.1), a close frame
+# with 1007 (invalid frame payload data) sent, then left as any connection that ends.
+__ws_invalid_text = (i: int):
+    reason = [u8(1007 >> 8), u8(1007 & 255)]
+    __ws_frame(__net_peers[i].outbuf, 8, reason, __net_peers[i].client)
+    __net_flush(i)
+    __net_why[__net_peers[i].id] = "it sent a text message that is not UTF-8 (WebSocket close 1007)"
+    if __net_peers[i].state == 3: return
+    __n_close(__net_peers[i].fd)
+    __net_gone(i)
 
 __find_crlf2 = (b: u8[]) -> int:
     loop k in [0..b.len() - 3):
