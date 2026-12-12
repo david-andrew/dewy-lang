@@ -1,4 +1,5 @@
 $runtime_checks
+from p"one_off_errors.dewy" import open_error_results
 from p"proof_check.dewy" import (proof_check proof_violation)
 from p"coerce_expression.dewy" import (coerce)
 from p"storage_place_checks.dewy" import (check_place place_stable_global_note place_stable_note place_stable_reset place_write_may_repeat)
@@ -667,8 +668,6 @@ ref_math_term=(value:RefineRareWord t:RefineRareWord @made:array<int64>):>int64=
     if out.owned {made.push(out.v)}
     out.v
 }
-# Does function f's own signature contain the refined type t, so that its
-# formals are f's parameters?
 # A lazy body's yield converts to the element contract on the result of the function making
 # it, which names that function's parameters: checked against the body's copies of them
 # (ref_generator_copy). The maker is the enclosing context being checked. O(depth).
@@ -685,9 +684,14 @@ ref_generator_yield=(owner:RefineRareWord t:RefineRareWord):>bool=>$unsafe {
     }
     false
 }
+# A contract found in the function's signature binds its formals to that function.
 ref_signature_has=(f:RefineRareWord t:RefineRareWord):>bool=>$unsafe {
     if f <=? 0 or f >=? fns.length {return false}
-    if ref_type_contains(RefineRareWord(fns.ptr[f].ret) t 0) {return true}
+    let result=RefineRareWord(fns.ptr[f].ret)
+    # An open error family delays publication of the result while checking its
+    # body. Its declared success members already bind these formals.
+    if result =? 0 {result=open_error_results.get(f 0)}
+    if ref_type_contains(result t 0) {return true}
     loop p in fns.ptr[f].ptypes {
         if ref_type_contains(p t 0) {return true}
     }
