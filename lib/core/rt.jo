@@ -777,7 +777,8 @@ __stdout_tty = () -> bool:
         syscall(16, 1, 0x5401, __obuf) == 0
 
 # Output collected for a pipe or file is written out when Ctrl-C (SIGINT) or SIGTERM ends the
-# program, which then still ends by that signal (its status, as a shell sees it, unchanged).
+# program (on Windows: Ctrl-C, Ctrl-Break or the console closing), which then still ends by
+# that signal (its status, as a shell sees it, unchanged).
 # Only a signal left at its default action is taken: one the program, or what started it,
 # ignores or handles stays as it was. (A handler installed later, lib/std/signal_core.jo,
 # saves this one and calls it for a signal it does not take itself.)
@@ -796,6 +797,11 @@ __out_signals = ():
             h: cfn(i32) = __out_signal
             act = (h as int, 0x14 << 32)                        # SA_RESETHAND | SA_NODEFER
             __c_sigaction(i32(sig), &act as *u8, null)
+    else when TARGET == "windows":
+        # (Ctrl-C, Ctrl-Break, the console closing: written out, then the next handler, the
+        # default one ending the process; a process told to ignore Ctrl-C is never called for it)
+        w: cfn(u32) -> i32 = __out_console_ctrl
+        __w32_console_ctrl_handler(w as *u8, 1)
 
 # (async-signal-safe: one write; then the default action, unblocked, ends the program by the
 # signal. Called from a later handler that masks it, it ends the program once that returns.)
@@ -814,6 +820,12 @@ __out_signal = (signal: i32):
         dfl = (0, 0)
         __c_sigaction(i32(sig), &dfl as *u8, null)
         syscall(62, syscall(39), sig)                           # kill
+
+when TARGET == "windows":
+    @cabi
+    __out_console_ctrl = (kind: u32) -> i32:
+        __out_flush()
+        0
 
 @noinline
 __write_err = (s: str):
