@@ -166,6 +166,17 @@ ref_check=(n:int64 self:int64 args:array<int64> @s:FactState):>void=>$unsafe {
     ref_check_held(n self args @s)
     checks_holder[0]=held
 }
+# A local declared with this very contract holds it: every value written to it was
+# checked against it, so `s:1|3` passed on as `odd(s)` or copied needs no proof of the
+# gap again. Its facts keep only the interval, `s not=? 2` among them would be lost.
+ref_declared_holds=(n:int64 t:int64):>bool=>$unsafe {
+    let a=RefineTransferWord(nodes.ptr[n].a)
+    if a <=? 0 or nodes.ptr[a].kind not=? 'ident' or nodes.ptr[a].aux not=? int32(1) {return false}
+    let sym=RefineTransferWord(nodes.ptr[a].sym)
+    if sym <=? 0 or sym >=? RefineTransferWord(locals.length) {return false}
+    let declared=RefineTransferWord(locals.ptr[sym].type)
+    declared not=? 0 and zonk(declared) =? t
+}
 ref_check_held=(n:int64 self:int64 args:array<int64> @s:FactState):>void=>$unsafe {
     if fact_speculating >? 0 {
         ref_assume(zonk(RefineTransferWord(node_aux2(nodes.ptr[n].op_ext))) self args @s)
@@ -205,7 +216,7 @@ ref_check_held=(n:int64 self:int64 args:array<int64> @s:FactState):>void=>$unsaf
     }
     # (a binding whose every written value the type holds: string_domains.jo; a record's tied
     # fields read before a run changes them: ref_pair_reads)
-    if int_domain_proven.has(n) or ref_pair_held.length >? 0 and ref_pair_held.has(n) {
+    if int_domain_proven.has(n) or ref_pair_held.length >? 0 and ref_pair_held.has(n) or ref_declared_holds(n t) {
         if fact_try_active {
             let had=fact_validated.has(n)
             let old_iv=nodes.ptr[n].ival
