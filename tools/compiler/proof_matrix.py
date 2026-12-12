@@ -281,6 +281,8 @@ SCENARIOS = (
     # an exponent and a shift count of an `int`, which the library or the shift refuses negative
     Scenario('nonnegative count', 'exponent', 'k:int', '3', 'if k >=? 0 {\n    {W}\n    {U}\n    }',
              'printl(2 ^ k)', (Subject('k', 'int', 'int', '-1'),)),
+    Scenario('nonnegative count', 'wrapping exponent', 'k:int64', '3', 'if k >=? 0 {\n    {W}\n    {U}\n    }',
+             "printl(int64<overflow='wrap'>(2) ^ k)", (Subject('k', 'int', 'int64', '-1'),)),
     Scenario('nonnegative count', 'shift count', 'x:int k:int', '5 3', 'if k >=? 0 {\n    {W}\n    {U}\n    }',
              'printl(x << k)', (Subject('k', 'int', 'int', '-1'),)),
     Scenario('removal guard', 'removal', 'xs:array<int64> k:int64', '[1 2 3] 1',
