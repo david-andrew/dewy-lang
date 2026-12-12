@@ -8338,10 +8338,13 @@ rd_dc_head_mistake=(@reader_ctx:ParserContext @reader_nodes:array<Node> head:int
     loop (node_op(reader_nodes[last].op_ext) =? 2) or (node_op(reader_nodes[last].op_ext) =? 3) {
         last = int64<overflow='wrap'>(reader_nodes[last].b)
     }
-    if ((not reader_ctx.flags.report_now) or (node_op(reader_nodes[last].op_ext) not=? 1)) {
-        return false
-    }
+    if not reader_ctx.flags.report_now {return false}
     let next:DewyLexeme=reader_ctx.tokens[reader_ctx.at]
+    let term=int64(node_op(reader_nodes[last].op_ext))
+    if term =? 4 and next.symbol =? 'kw_or_throw' {
+        reader_ctx.stores.host[0].dn_error(next.start "parenthesize a fallible loop condition: write `loop (condition or_throw) \{ ... }`");
+    }
+    if term not=? 1 {return false}
     if ((next.symbol =? 'kw_as') or (next.symbol =? 'kw_transmute')) {
         reader_ctx.stores.host[0].dn_error(next.start "`{dn_token_text(next.symbol)}` binds more loosely than `in`, so this converts the whole loop header: parenthesize the source, as in `loop c in (text {dn_token_text(next.symbol)} array<uint8>)`");
     }
