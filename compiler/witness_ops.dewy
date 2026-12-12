@@ -4,6 +4,7 @@ from p"surface_names.dewy" import (shown_fn_name)
 from p"checker_source_positions.dewy" import (dewy_at)
 from p"expr_source_hints.dewy" import (node_within row_break_note written_group written_update)
 from p"expression_types.dewy" import (ntype)
+from p"numeric_library_types.dewy" import is_nd
 from p"integer_conversions.dewy" import (integer_constant)
 from p"facts_membership.dewy" import (mem_pure)
 from p"fact_pure_memo.dewy" import (fact_pure_class fact_pure_literal fact_pure_scalar)
@@ -474,16 +475,26 @@ wit_unsupported=(w:WitWord s:FactState=FactState(live=false) value:WitWord=0):>s
                 if WitWord(locals.ptr[l].flags) & (LF_PARAM | LF_MUTPARAM | LF_VALUEPARAM) not=? 0 and is_int(pt) and types.ptr[pt].sign {
                     return "nothing bounds `{name}` here, so this has no known range: check it first, or state it where the parameter is declared, `{name}:{dt(pt)}<(>=? 0)>`"
                 }
-                if plain =? "" {plain=name}
+                # (a local the compiler made for the program's expression, an elementwise
+                # operation's element `__b1e0` or a captured index: named as written)
+                let source=if index_update_sources.length >? 0 {index_update_sources.get(WitWord(nodes.ptr[e].name)) ?? 0} else {0}
+                let written=if source >? 0 {wit_text(WitWord(source))} else {""}
+                if source >? 0 {
+                    let st=prune(ntype(WitWord(source)))
+                    let whole=tkind(st) =? 'array' or tkind(st) =? 'fixed' or is_nd(st)
+                    if written not=? "" and plain =? "" {plain=if whole {"the elements of `{written}`"} else {"`{written}`"}}
+                    continue
+                }
+                if plain =? "" {plain="`{name}`"}
             } else if nodes.ptr[e].kind =? 'field' {
                 if tkind(ntype(e)) =? 'refined' {continue}
                 let pt=prune(ntype(e))
                 if wit_operand_bounded(s ov pt) {continue}
                 let shown=wit_text(e)
-                if shown not=? "" and plain =? "" {plain=shown}
+                if shown not=? "" and plain =? "" {plain="`{shown}`"}
             }
         }
-        if plain not=? "" {return "nothing bounds `{plain}` here, so this has no known range: check it first"}
+        if plain not=? "" {return "nothing bounds {plain} here, so this has no known range: check it first"}
     }
     if nodes.ptr[w].kind =? 'binary' and (node_op(nodes.ptr[w].op_ext) =? int32(67) or node_op(nodes.ptr[w].op_ext) =? int32(79)) {
         let is_shift=node_op(nodes.ptr[w].op_ext) =? int32(67)
