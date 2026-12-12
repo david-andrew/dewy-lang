@@ -15142,6 +15142,24 @@ rd_dc_grouped_place=(@reader_ctx:ParserContext at:int64):>void=>$unsafe {
     }
 }
 
+# Whether the parameter whose type starts at tokens[k] is the list's last: its `)` comes with
+# no other `name:` at the list's depth. O(line).
+rd_dc_last_parameter=(@reader_ctx:ParserContext k:int64):>bool=>$unsafe {
+    let i:int64=k
+    let depth:int64=0
+    loop reader_ctx.tokens[i].kind not=? 'eof' and (i =? k or not reader_ctx.tokens[i].newline) {
+        let t=reader_ctx.tokens[i].symbol
+        if t =? 'lparen' or t =? 'lbrack' or t =? 'langle' {depth += 1}
+        else if t =? 'rparen' or t =? 'rbrack' or t =? 'rangle' {
+            if depth =? 0 {return t =? 'rparen'}
+            depth -= 1
+        }
+        else if depth =? 0 and reader_ctx.tokens[i].kind =? 'identifier' and reader_ctx.tokens[i + 1].symbol =? 'colon' {return false}
+        i += 1
+    }
+    false
+}
+
 # (`(g:@Graph)`: the `@` of a mutable parameter written on its type, in the line of an unread
 # statement: it goes before the name)
 rd_dc_place_type=(@reader_ctx:ParserContext at:int64):>void=>$unsafe {
@@ -15152,7 +15170,12 @@ rd_dc_place_type=(@reader_ctx:ParserContext at:int64):>void=>$unsafe {
             let name:string=rd_dn_payload(@reader_ctx reader_ctx.tokens[k])
             let marker=reader_ctx.tokens[(int64<overflow='wrap'>(k) + 2)]
             let written=reader_ctx.stores.host[0].bytes_slice(reader_ctx.source reader_ctx.tokens[k].start marker.stop)
-            reader_ctx.stores.host[0].fatal(rd_mkpos(reader_ctx.file marker.start) "a mutable parameter takes `@` before its name. Replace `{written}` with `@{name}:`, keep the type after it, and pass the argument as `@place`.");
+            # (a call of the function the line defines, `f = (…`, in the user's names)
+            let first=reader_ctx.tokens[at]
+            let alone=reader_ctx.tokens[(int64<overflow='wrap'>(k) - 1)].symbol =? 'lparen' and rd_dc_last_parameter(@reader_ctx int64<overflow='wrap'>(k) + 3)
+            let rest=if alone {""} else {" …"}
+            let call=if first.kind =? 'identifier' and reader_ctx.tokens[(int64<overflow='wrap'>(at) + 1)].symbol =? 'assign' and reader_ctx.tokens[(int64<overflow='wrap'>(at) + 2)].symbol =? 'lparen' {"{rd_dn_payload(@reader_ctx first)}(@{name}{rest})"} else {"@{name}"}
+            reader_ctx.stores.host[0].fatal(rd_mkpos(reader_ctx.file marker.start) "a mutable parameter takes `@` before its name. Replace `{written}` with `@{name}:` and keep the type after it; callers pass a place with `@`, as in `{call}`.");
         }
         k = (int64<overflow='wrap'>(k) + 1)
     }

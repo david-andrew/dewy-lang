@@ -10,7 +10,7 @@ from tests.test_core_editor_features import Client, compiler_path
         'adjust = (rows : @array<array<int64>>):>void => { rows.push([1]) }\n'
         'main = () => { let rows:array<array<int64>> = []; adjust(@rows) }\n',
         'rows : @', '@rows:',
-        'Replace `rows : @` with `@rows:`, keep the type after it',
+        'Replace `rows : @` with `@rows:` and keep the type after it',
     ),
     (
         'transfer = (from:int):>int => from\n'
