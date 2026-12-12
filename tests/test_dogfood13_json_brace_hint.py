@@ -10,7 +10,8 @@ def test_json_brace_hint_and_raw_string(compiler, tmp_path):
     checked = subprocess.run([compiler, 'check', bad], text=True, capture_output=True, timeout=60)
     assert checked.returncode != 0
     assert 'unterminated string' in checked.stderr
-    assert "r'...'" in checked.stderr
+    # (the raw literal it names is the one checked below)
+    assert "or the raw string `r'{\"version\":1}'`" in checked.stderr
 
     good = tmp_path / 'json_good.dewy'
     good.write_text('main=()=>printl(r\'{"version":1}\')\n')

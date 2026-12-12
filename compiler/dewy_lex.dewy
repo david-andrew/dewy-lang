@@ -15,6 +15,7 @@ $runtime_checks
 # The scanners read bytes through a pointer: each entry point checks its span against the
 # text once, and every read below is guarded by `stop` (or, looking back, by `start`).
 
+from p"@lib/core/rt.jo" import (__str_from_bytes)
 from p"dewy_tokens.dewy" import (DewyLexeme)
 
 DewyLexer:type=[
@@ -133,12 +134,64 @@ dx_fail=(@lx:DewyLexer at:int64 message:string):>int64=>{
     -1
 }
 
+# The hint for an interpolation that does not end at the `{` at open: the literal it sits in,
+# on its line, rewritten with its braces escaped (`"([\{"`) when that literal closes on the
+# line, else DX_BRACE_HINT. p holds the source from 0; stop bounds the forward scan. Runs only
+# when reporting the error: O(line).
+dx_brace_hint=(p:ptr<uint8> open:int64 stop:int64):>string=>$unsafe {
+    if open >=? stop {return DX_BRACE_HINT}
+    let a=open
+    # (a quote after `\` is the literal's text, not its end)
+    loop a >? 0 and p[a - 1] not=? b'\n' and p[a - 1] not=? b'\r' and (p[a - 1] not=? b'"' and p[a - 1] not=? b'\'' or a >=? 2 and p[a - 2] =? b'\\') {a -= 1}
+    if a =? 0 or p[a - 1] =? b'\n' or p[a - 1] =? b'\r' {return DX_BRACE_HINT}
+    let quote=p[a - 1]
+    let e=open + 1
+    loop e <? stop and p[e] not=? b'\n' and p[e] not=? b'\r' and p[e] not=? quote {e += if p[e] =? b'\\' and e + 1 <? stop {2} else {1}}
+    if e >=? stop or p[e] not=? quote {return DX_BRACE_HINT}
+    let out:array<uint8>=[]
+    let i=a - 1
+    loop i <=? e {
+        let c=p[i]
+        if c =? b'\\' and i + 1 <? e {
+            out.push(c)
+            out.push(p[i + 1])
+            i += 2
+            continue
+        }
+        if c =? b'\{' or c =? b'}' {out.push(b'\\')}
+        out.push(c)
+        i += 1
+    }
+    # (double quotes escaped and no other `\` or `'`: the raw string reads as the text does)
+    let raw:array<uint8>=[]
+    let fits=quote =? b'"'
+    let escaped=false
+    let j=a
+    loop fits and j <? e {
+        let c=p[j]
+        if c =? b'\'' {fits=false}
+        else if c =? b'\\' {
+            if j + 1 <? e and p[j + 1] =? b'"' {
+                escaped=true
+                raw.push(b'"')
+                j += 2
+                continue
+            }
+            fits=false
+        }
+        else {raw.push(c)}
+        j += 1
+    }
+    if fits and escaped {return "for literal braces write `{__str_from_bytes(out)}`, or the raw string `r'{__str_from_bytes(raw)}'`; `\{...}` in a string holds an expression"}
+    "for literal braces write `{__str_from_bytes(out)}`; `\{...}` in a string holds an expression"
+}
+
 # an unterminated string or interpolation inside an interpolation: the brace that began it
-dx_unterminated=(@lx:DewyLexer start:int64 message:string):>int64=>{
+dx_unterminated=(@lx:DewyLexer p:ptr<uint8> stop:int64 start:int64 message:string):>int64=>{
     let suspect=lx.suspect_brace
     let open=lx.interpolation_open
     if open >=? 0 and open <? start {
-        dx_fail(@lx open "unterminated string: this `\{` starts a string interpolation that does not end ({DX_BRACE_HINT})");
+        dx_fail(@lx open "unterminated string: this `\{` starts a string interpolation that does not end ({dx_brace_hint(p open stop)})");
     } else {dx_fail(@lx start message);}
     if suspect >=? 0 and suspect <? start and suspect not=? open {lx.note_at=suspect}
     -1
@@ -233,7 +286,7 @@ dx_interpolation_end=(@lx:DewyLexer p:ptr<uint8> start:int64 stop:int64 nesting:
         i+=1
     }
     if incomplete {return -1}
-    dx_unterminated(@lx start "unterminated string interpolation")
+    dx_unterminated(@lx p stop start "unterminated string interpolation")
 }
 
 # Skip a quoted lexeme, including nested quoted strings inside interpolation: the offset
@@ -285,7 +338,7 @@ dx_quote_end=(@lx:DewyLexer p:ptr<uint8> start:int64 stop:int64 nesting:int64 ra
                 let j:DxScanWord=bq
                 loop j <? close {
                     if p[j] =? b'\n' {
-                        return dx_fail(@lx int64(i) "unterminated string: this `\{` starts a string interpolation that does not end ({DX_BRACE_HINT})")
+                        return dx_fail(@lx int64(i) "unterminated string: this `\{` starts a string interpolation that does not end ({dx_brace_hint(p int64(i) stop)})")
                     }
                     j+=1
                 }
@@ -296,8 +349,8 @@ dx_quote_end=(@lx:DewyLexer p:ptr<uint8> start:int64 stop:int64 nesting:int64 ra
         i+=1
     }
     if incomplete {return -1}
-    if nesting =? 0 and first_brace >=? 0 {return dx_unterminated(@lx int64(first_brace + 1) "unterminated string")}
-    dx_unterminated(@lx start "unterminated string")
+    if nesting =? 0 and first_brace >=? 0 {return dx_unterminated(@lx p stop int64(first_brace + 1) "unterminated string")}
+    dx_unterminated(@lx p stop start "unterminated string")
 }
 
 # The scanners over source[start..stop): the closing brace of an interpolation and the end
@@ -311,7 +364,7 @@ dn_interpolation_end=(@lx:DewyLexer source:string start:int64 stop:int64 nesting
 dn_quote_end=(@lx:DewyLexer source:string start:int64 stop:int64 nesting:int64 raw:bool incomplete:bool):>int64=>{
     if start >=? stop {
         if incomplete {return -1}
-        return dx_unterminated(@lx start "unterminated string")
+        return dx_unterminated(@lx dx_bytes(source 0 0) 0 start "unterminated string")
     }
     dx_quote_end(@lx dx_bytes(source start stop) start stop nesting raw incomplete)
 }

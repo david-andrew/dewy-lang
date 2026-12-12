@@ -16,7 +16,6 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / 'tests/fixtures/selfhost'
 
 HINT = "`{...}` in a string holds an expression: write `\\{` and `\\}` for literal braces, or use a raw string `r'...'` when the text contains double quotes"
-OPEN = f'unterminated string: this `{{` starts a string interpolation that does not end ({HINT})'
 BLOCK = 'unterminated block comment: `#{` needs a matching `}#` (block comments nest)'
 
 # Find block delimiters in C instead of rescanning every ordinary byte in
@@ -49,10 +48,48 @@ class Scanner:
         self.problem = (at, -1, message)
         return -1
 
-    def unterminated(self, start, message):
+    def brace_hint(self, open_, stop):
+        """dx_brace_hint: the literal around the `{` at open_ with its braces escaped."""
+        s = self.s
+        if open_ >= stop:
+            return HINT
+        a = open_
+        while a > 0 and s[a - 1] not in (10, 13) and (s[a - 1] not in (34, 39) or a >= 2 and s[a - 2] == 92):
+            a -= 1
+        if a == 0 or s[a - 1] in (10, 13):
+            return HINT
+        q = s[a - 1]
+        e = open_ + 1
+        while e < stop and s[e] not in (10, 13, q):
+            e += 2 if s[e] == 92 and e + 1 < stop else 1
+        if e >= stop or s[e] != q:
+            return HINT
+        out = bytearray()
+        i = a - 1
+        while i <= e:
+            c = s[i]
+            if c == 92 and i + 1 < e:
+                out += bytes((c, s[i + 1]))
+                i += 2
+                continue
+            if c in (123, 125):
+                out.append(92)
+            out.append(c)
+            i += 1
+        written = out.decode('utf-8', 'surrogateescape')
+        body = bytes(s[a:e])
+        if q == 34 and b"'" not in body and b'\\"' in body and b'\\' not in body.replace(b'\\"', b''):
+            raw = body.replace(b'\\"', b'"').decode('utf-8', 'surrogateescape')
+            return f"for literal braces write `{written}`, or the raw string `r'{raw}'`; `{{...}}` in a string holds an expression"
+        return f"for literal braces write `{written}`; `{{...}}` in a string holds an expression"
+
+    def open_message(self, open_, stop):
+        return f'unterminated string: this `{{` starts a string interpolation that does not end ({self.brace_hint(open_, stop)})'
+
+    def unterminated(self, start, message, stop):
         suspect, open_ = self.suspect, self.open
         if 0 <= open_ < start:
-            self.fail(open_, OPEN)
+            self.fail(open_, self.open_message(open_, stop))
         else:
             self.fail(start, message)
         if 0 <= suspect < start and suspect != open_:
@@ -115,12 +152,12 @@ class Scanner:
                 if depth == 0:
                     return i
             i += 1
-        return -1 if incomplete else self.unterminated(start, 'unterminated string interpolation')
+        return -1 if incomplete else self.unterminated(start, 'unterminated string interpolation', stop)
 
     def quote_end(self, start, stop, nesting, raw, incomplete):
         s = self.s
         if start >= stop:
-            return -1 if incomplete else self.unterminated(start, 'unterminated string')
+            return -1 if incomplete else self.unterminated(start, 'unterminated string', 0)
         if nesting >= 256:
             return -1 if incomplete else self.fail(start, 'string interpolation is nested too deeply')
         q = s[start]
@@ -157,15 +194,15 @@ class Scanner:
                     return -1
                 if not incomplete and width == 1 and quote_after_brace and self.width(bq, stop) == 1:
                     if 10 in s[bq:e]:
-                        return self.fail(i, OPEN)
+                        return self.fail(i, self.open_message(i, stop))
                 i = e + 1
                 continue
             i += 1
         if incomplete:
             return -1
         if nesting == 0 and first >= 0:
-            return self.unterminated(first + 1, 'unterminated string')
-        return self.unterminated(start, 'unterminated string')
+            return self.unterminated(first + 1, 'unterminated string', stop)
+        return self.unterminated(start, 'unterminated string', stop)
 
     def lazy_end(self, i0, stop):
         """A skipped body's end: -1 where it holds what parsing must see at once."""
