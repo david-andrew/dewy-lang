@@ -197,7 +197,11 @@ outgoing[S, I] = (s: mut Session[S, I]) -> (int, u8[])[]:
 
 # bytes that arrived from another player (the packet says which)
 receive[S, I] = (s: mut Session[S, I], data: u8[]):
-    r = from_text[__NpPacket[I]](str_from_bytes(data))
+    text = __dewy_decode_utf8(data)
+    if text == none:
+        __np_problem(s, "a packet from another player is not UTF-8 text: does the other player run another build of the game?")
+        return
+    r = from_text[__NpPacket[I]](text!)
     if r is TextError:
         __np_problem(s, "a packet from another player could not be read as this game's input: does the other player run another build of the game? ({r.message})")
         return
@@ -399,7 +403,9 @@ __np_relay_receive[S, I] = (s: mut Session[S, I]):
             # (pages say they are here: the one with the lower number offers a connection)
             when TARGET == "wasm": __np_rtc_say(s, -1, "hello", "")
         else if e.kind == .message:
-            if e.data.len() > 4 and e.data[0] == 'r' and e.data[1] == 't' and e.data[2] == 'c' and e.data[3] == ' ': __np_rtc_message(s, str_from_bytes(e.data))
+            if e.data.len() > 4 and e.data[0] == 'r' and e.data[1] == 't' and e.data[2] == 'c' and e.data[3] == ' ':
+                # (a signal that is not UTF-8 is not one: dropped)
+                if let m = __dewy_decode_utf8(e.data): __np_rtc_message(s, m)
             else: s.receive(e.data)
     when TARGET == "wasm": __np_rtc_poll(s)
 
@@ -444,7 +450,7 @@ __np_rtc_poll[S, I] = (s: mut Session[S, I]):
                 if n > buf.len():
                     buf = fill(u8(0), n)
                     continue
-                __np_rtc_say(s, p, "signal", str_from_bytes(buf[..n)))
+                if let m = __dewy_decode_utf8(buf[..n)): __np_rtc_say(s, p, "signal", m)
             loop:
                 n = __wasm_rtc_poll(id, data(buf), buf.len())
                 if n == -1: break
@@ -633,9 +639,14 @@ receive[W, I] = (s: mut Server[W, I], player: int, data: u8[]):
     if not s.__clients.has(player): return
     # (what the client gave connect: its name, a token)
     if data.len() > 0 and data[0] == 1:
-        s.__clients[player].hello = str_from_bytes(data[1..])
+        s.__clients[player].hello = __dewy_decode_utf8(data[1..]) ?? ""
         return
-    r = from_text[__CsInput[I]](str_from_bytes(data))
+    text = __dewy_decode_utf8(data)
+    if text == none:
+        if not s.__clients[player].warned: eprint("netplay: an input from player {player} is not UTF-8 text: does it run another build of the game?")
+        s.__clients[player].warned = true
+        return
+    r = from_text[__CsInput[I]](text!)
     if r is TextError:
         if not s.__clients[player].warned: eprint("netplay: an input from player {player} could not be read: does it run another build of the game? ({r.message})")
         s.__clients[player].warned = true
@@ -877,13 +888,17 @@ __cs_world[W] = (data: u8[]) -> __CsWorld[W] | TextError:
     loop k < data.len() and sp < 3:
         if data[k] == ' ': sp += 1
         k += 1
-    head = split(trim(str_from_bytes(data[1..k))), " ")
+    header = __dewy_decode_utf8(data[1..k))
+    if header == none: return TextError("a world's header is not UTF-8 text", 1, 1)
+    head = split(trim(header!), " ")
     if head.len() != 3: return TextError("a world's header is not readable", 1, 1)
     you = to_int(head[0]) ?? -1
     tick = to_int(head[1]) ?? -1
     ack = to_int(head[2]) ?? -1
     if let raw = inflate(data, k):
-        w = from_text[W](str_from_bytes(raw))
+        world = __dewy_decode_utf8(raw)
+        if world == none: return TextError("a world is not UTF-8 text", 1, 1)
+        w = from_text[W](world!)
         if w is TextError: return w
         return __CsWorld[W](you, tick, ack, w)
     TextError("a world could not be inflated", 1, 1)

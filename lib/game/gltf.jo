@@ -396,10 +396,14 @@ read_gltf = (file: u8[], files: {str: u8[]} = {}) -> ModelData | ModelError:
             n = __gt_u32(file, o)
             kind = __gt_u32(file, o + 4)
             if o + 8 + n > file.len(): return ModelError("the .glb file is cut short")
-            if kind == 0x4E4F534A: json = str_from_bytes(file[o + 8..o + 8 + n))
+            if kind == 0x4E4F534A:
+                if not __utf8_valid(data(file) + o + 8, n): return ModelError("its JSON is not UTF-8 (glTF 2.0 requires UTF-8)")
+                json = str_from_bytes(file[o + 8..o + 8 + n))
             else if kind == 0x004E4942: bin = file[o + 8..o + 8 + n)
             o += 8 + ((n + 3) & ~3)
-    else: json = str_from_bytes(file)
+    else:
+        if not __utf8_valid(data(file), file.len()): return ModelError("its JSON is not UTF-8 (glTF 2.0 requires UTF-8)")
+        json = str_from_bytes(file)
     pj = parse_json(json)
     if pj is JsonError: return ModelError("not a glTF file: {pj.message} (line {pj.line})")
     doc: Json? = pj as Json
