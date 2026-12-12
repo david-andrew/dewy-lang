@@ -976,6 +976,21 @@ def clean_environment() -> dict:
     return dict(headless({key: value for key, value in os.environ.items() if not key.startswith('DEWY_')}))
 
 
+# (a container outlives a runner that is killed before its cleanup, so it stops on its own after
+# this many seconds, and the next run removes containers whose runner is gone)
+CONTAINER_LIFETIME = 6 * 3600
+
+
+def reap_containers(podman: str) -> None:
+    """Remove this host's leftover case containers whose runner process has exited."""
+    listed = subprocess.run([podman, 'ps', '-a', '--filter', 'name=^dewy-cases-', '--format', '{{.Names}}'],
+                            capture_output=True, text=True, timeout=60)
+    for name in listed.stdout.split():
+        pid = name.rsplit('-', 1)[-1]
+        if pid.isdigit() and not Path(f'/proc/{pid}').exists():
+            subprocess.run([podman, 'rm', '-f', '-t', '0', name], capture_output=True, timeout=120)
+
+
 def start_container(target: str, scratch: Path, root: Path = CASES) -> str | None:
     """The target's container for this run, mounting its scratch and program run directories, and
     the repository (and the cases' root): a relative path literal starts at its source file's
@@ -985,13 +1000,14 @@ def start_container(target: str, scratch: Path, root: Path = CASES) -> str | Non
     if podman is None or subprocess.run([podman, 'image', 'exists', image], capture_output=True,
                                         timeout=60).returncode:
         return None
+    reap_containers(podman)
     name = f'dewy-cases-{target}-{os.getpid()}'
     mounts = [scratch, ROOT] + ([scratch_space.SHM] if scratch_space.SHM.is_dir() else [])
     if not root.resolve().is_relative_to(ROOT):
         mounts.append(root.resolve())
     started = subprocess.run([podman, 'run', '-d', '--rm', '--name', name, '--security-opt', 'label=disable',
                               *[arg for path in mounts for arg in ('-v', f'{path}:{path}')],
-                              image, 'sleep', 'infinity'], capture_output=True, text=True, timeout=120)
+                              image, 'sleep', str(CONTAINER_LIFETIME)], capture_output=True, text=True, timeout=120)
     return name if started.returncode == 0 else None
 
 
