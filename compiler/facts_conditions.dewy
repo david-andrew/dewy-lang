@@ -852,6 +852,28 @@ fact_implied=(s:FactState e:ResultEvidence part:ConditionWord leaf:ConditionWord
     }
     false
 }
+# A later literal test can activate a guard on the same evaluated text. Use
+# only the captured operand's existing identity, never reread its source.
+# The ordinary leaf still carries its length facts. O(1) indexed lookups.
+fact_guard_text_leaf=(@s:FactState leaf:ConditionWord):>int64=>$unsafe {
+    if leaf <=? 0 {return 0}
+    let t=fact_terms[leaf]
+    if t.op not=? 'eof' or t.origin <=? 0 or nodes.ptr[t.origin].kind not=? 'binary' or nodes.ptr[t.origin].aux not=? 2 {return 0}
+    let pi=fact_projection_find_ref(@s leaf FACT_GUARD_TEXT false)
+    if pi <? 0 {return 0}
+    let ii=fact_projection_find_ref(@s s.projections[pi].value FACT_TEXT_ID false)
+    if ii <? 0 {return 0}
+    let bit=fact_bound(s leaf)
+    if bit.wide or bit.lo not=? bit.hi {return 0}
+    let word=fc_text_literal(ConditionWord(nodes.ptr[t.origin].b))
+    if word <? 0 {word=fc_text_literal(ConditionWord(nodes.ptr[t.origin].a))}
+    if word <? 0 {return 0}
+    let equal=(bit.lo =? 1) =? (node_op(nodes.ptr[t.origin].op_ext) =? int32(69))
+    let test=fact_new(@s fact_domain(T_BOOL) FactTerm(if equal {Tok.eq} else {Tok.ne} s.projections[ii].value fact_constant(@s word)))
+    fact_assume(@s test true)
+    test
+}
+
 # Whether leaf condition v tests a value implication e's antecedent reads.
 fact_implication_reads=(e:ResultEvidence v:ConditionWord):>bool=>$unsafe {
     let r=fact_implications.ptr[e.base - 1]
