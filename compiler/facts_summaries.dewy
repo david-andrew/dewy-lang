@@ -750,12 +750,13 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
             let f_up:SummaryWord=-1
             let f_up_d:SummaryWord=0
             let f_up_ax:SummaryWord=-1
+            let target:SummaryWord=0
             loop nd_e in fact_summary_nd_dims {
                 if fact_summary_acc.seen and (prev.upper not=? nd_e[0] or prev.upper_axis not=? nd_e[1]) {continue}
                 let lim=if not fact_summary_acc.seen or prev.upper_delta =? -1 {-1} else {0}
                 let ok=fact_entails(s fv nd_e[2] lim)
                 if not ok and lim not=? 0 {lim=0; ok=fact_entails(s fv nd_e[2] lim)}
-                if ok {f_up=nd_e[0]; f_up_ax=nd_e[1]; f_up_d=lim; break}
+                if ok {f_up=nd_e[0]; f_up_ax=nd_e[1]; f_up_d=lim; target=nd_e[2]; break}
             }
             if f_up <? 0 {
                 loop i in [0..fact_summary_entry.length) {
@@ -765,11 +766,14 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
                     let lim=if not fact_summary_acc.seen or prev.upper_delta =? -1 {-1} else {0}
                     let ok=fact_entails(s fv ev lim)
                     if not ok and lim not=? 0 {lim=0; ok=fact_entails(s fv ev lim)}
-                    if ok {f_up=i; f_up_ax=-1; f_up_d=lim; break}
+                    if ok {f_up=i; f_up_ax=-1; f_up_d=lim; target=ev; break}
                 }
             }
             let merged_v=if fact_summary_acc.seen {fact_hull(prev.value fb 0)} else {fb}
-            field_summaries.push(FactFieldSummary(fnm merged_v f_up f_up_d f_up_ax))
+            # Both directions must hold against the same entry snapshot on every
+            # return. A later write to either place gets a new value identity.
+            let equal=target >? 0 and fv >? 0 and f_up_d =? 0 and (not fact_summary_acc.seen or prev.equal) and SummaryWord(locals.ptr[fns.ptr[fact_summary_owner].params[f_up]].flags) & LF_MUTPARAM =? 0 and fact_entails(s target fv 0)
+            field_summaries.push(FactFieldSummary(fnm merged_v f_up f_up_d f_up_ax equal))
         }
     }
     # Mutable map places: key preservation (marker survives) and keys inserted on every return.
@@ -1785,7 +1789,14 @@ fact_summary_record_apply=(n:SummaryWord f:SummaryWord result:SummaryWord entry:
                 } else {
                     target=fact_summary_length(@s entry[fs.upper] 0 f fs.upper)
                 }
-                if target not=? 0 {fact_difference(@s fv target fs.upper_delta n)}
+                if target not=? 0 {
+                    fact_difference(@s fv target fs.upper_delta n)
+                    if fs.equal {
+                        let bound=fact_bound_ref(@s target)
+                        if not bound.wide {fact_set_bound(@s fv FactBound(max(bound.lo fs.value.lo) min(bound.hi fs.value.hi) bound.nz or fs.value.nz))}
+                        fact_difference(@s target fv 0 n)
+                    }
+                }
             }
         }
         return
@@ -1807,7 +1818,7 @@ fact_summary_record_apply=(n:SummaryWord f:SummaryWord result:SummaryWord entry:
             if target not=? 0 {
                 let tidx=values.length
                 values=[values... target]
-                atoms.push(RefAtom('le' fterm RefTerm(2 tidx offset=fs.upper_delta)))
+                atoms.push(RefAtom((if fs.equal {'eq'} else {'le'}) fterm RefTerm(2 tidx offset=fs.upper_delta)))
             }
         }
     }
