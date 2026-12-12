@@ -11184,13 +11184,17 @@ rd_dc_partial_at=(@reader_ctx:ParserContext at:int64):>bool=>$unsafe {
     ((reader_ctx.tokens[at].symbol =? 'lparen') and (dn_partial_operator(after) or ((after =? 'kw_not') and (dn_token_invert(reader_ctx.tokens[(int64<overflow='wrap'>(at) + 2)].symbol) not=? 'none'))))
 }
 
+rd_dc_pattern_text=(@reader_ctx:ParserContext token:DewyLexeme):>bool=>$unsafe {
+    token.kind =? 'rawquoted' or (token.kind =? 'quoted' and rd_dc_plain_quote(@reader_ctx token))
+}
+
 # A bare literal pattern at the current token: one literal, a value (`plit`), or literals
 # joined with `|`, a type of those values (`ptype`), as the same in `<>` reads; 0 when the
 # token starts no literal. O(literals).
 rd_dc_bare_literal=(@reader_ctx:ParserContext @reader_nodes:array<Node> pos:int64):>int64=>$unsafe {
     let token:DewyLexeme=reader_ctx.tokens[reader_ctx.at]
     let none_word:bool=(token.kind =? 'identifier') and (token.symbol =? 'none') and (int64<overflow='wrap'>(token.name) =? reader_ctx.reader.dn_none_id)
-    let text:bool=(token.kind =? 'quoted') and rd_dc_plain_quote(@reader_ctx token)
+    let text:bool=rd_dc_pattern_text(@reader_ctx token)
     let leaf:int64=rd_dc_int_leaf(@reader_ctx reader_ctx.at)
     if leaf =? 0 and (token.kind =? 'boolean' or none_word or text) {leaf = 1}
     if leaf =? 0 {return 0}
@@ -11250,7 +11254,7 @@ rd_dc_pattern=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$uns
             return p
         }
         # `<Busy>`, `<int64|string>`, `<'e'|'w'>`, `<(int64:>int64)>`: a type (dw_pattern's `<>`)
-        if ((((literal.kind =? 'identifier') and (literal.symbol =? 'none')) and (int64<overflow='wrap'>(literal.name) not=? reader_ctx.reader.dn_none_id)) or ((literal.kind =? 'quoted') and (reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 1)].symbol =? 'pipe')) or (literal.symbol =? 'lparen')) {
+        if ((((literal.kind =? 'identifier') and (literal.symbol =? 'none')) and (int64<overflow='wrap'>(literal.name) not=? reader_ctx.reader.dn_none_id)) or (((literal.kind =? 'quoted') or (literal.kind =? 'rawquoted')) and (reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 1)].symbol =? 'pipe')) or (literal.symbol =? 'lparen')) {
             reader_ctx.reader.dc_type_args = (int64<overflow='wrap'>(reader_ctx.reader.dc_type_args) + 1)
             let t:int64=rd_dc_type_inside(@reader_ctx @reader_nodes true)
             reader_ctx.reader.dc_type_args = (int64<overflow='wrap'>(reader_ctx.reader.dc_type_args) - 1)
@@ -11292,7 +11296,7 @@ rd_dc_pattern=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$uns
             literal = reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 1)]
         }
         let integer:bool=((literal.kind =? 'source_integer') or (literal.kind =? 'integer'))
-        if ((not integer) and (negative or (not (((literal.kind =? 'boolean') or (((literal.kind =? 'identifier') and (literal.symbol =? 'none')) and (int64<overflow='wrap'>(literal.name) =? reader_ctx.reader.dn_none_id))) or ((literal.kind =? 'quoted') and rd_dc_plain_quote(@reader_ctx literal)))))) {
+        if ((not integer) and (negative or (not (((literal.kind =? 'boolean') or (((literal.kind =? 'identifier') and (literal.symbol =? 'none')) and (int64<overflow='wrap'>(literal.name) =? reader_ctx.reader.dn_none_id))) or rd_dc_pattern_text(@reader_ctx literal))))) {
             return 0
         }
         let before:int64=reader_ctx.at
@@ -11362,7 +11366,7 @@ rd_dc_pattern=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$uns
     # `answer:42`, `s:"yes"`, `x:none`: one literal, a value (dw_pattern's literal); `n:1|2`,
     # `other:'e'|'w'`: literals joined, a type
     let leaf:int64=rd_dc_int_leaf(@reader_ctx reader_ctx.at)
-    if ((leaf =? 0) and (((written.kind =? 'boolean') or ((written.kind =? 'quoted') and rd_dc_plain_quote(@reader_ctx written))) or ((written.kind =? 'identifier') and (int64<overflow='wrap'>(written.name) =? reader_ctx.reader.dn_none_id)))) {
+    if ((leaf =? 0) and (((written.kind =? 'boolean') or rd_dc_pattern_text(@reader_ctx written)) or ((written.kind =? 'identifier') and (int64<overflow='wrap'>(written.name) =? reader_ctx.reader.dn_none_id)))) {
         leaf = 1
     }
     let after_pat_leaf:DewyToken=reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + int64<overflow='wrap'>(leaf))].symbol
