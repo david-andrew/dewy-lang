@@ -3975,6 +3975,22 @@ fc_istype=(n:CaptureWord @s:FactState):>int64=>$unsafe {
 fc_narrow_unwrap=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     if n <? -999999 {return fc_narrow_unwrap(0 @s)}
     let value=fact_capture(CaptureWord(nodes.ptr[n].a) @s)
+    # A checked single-member narrowing reads this value's original union tag.
+    # Earlier negative tests may have used the tag numbers of a smaller union.
+    # Only the evidence attached to this evaluation can describe its payload.
+    if value >? 0 and s.conditional.length >? 0 and nodes.ptr[n].kind =? 'narrow' {
+        let tag=fact_projection_find(s value (-3) false)
+        if tag >=? 0 {
+            let selector=s.projections[tag].value
+            let wanted=CaptureWord(nodes.ptr[n].aux)
+            loop evidence in s.conditional {
+                if evidence.result =? selector and evidence.tag =? wanted and wanted >=? 0 {
+                    fact_tag(@s value wanted true)
+                    break
+                }
+            }
+        }
+    }
     fact_project(@s value (-4) false ntype(n))
 }
 fc_tuple=(n:CaptureWord @s:FactState):>int64=>$unsafe {
