@@ -12456,7 +12456,11 @@ rd_dc_parameter_range_hint=(@reader_ctx:ParserContext start:int64):>void=>$unsaf
     let high=rd_dc_int_leaf(@reader_ctx high_at)
     if high =? 0 or tokens[high_at + high].symbol not=? 'rbrack' or tokens[high_at + high + 1].symbol not=? 'rangle' {return}
     let name=rd_dn_payload(@reader_ctx tokens[start])
-    rd_dc_hint(@reader_ctx rd_mkpos(reader_ctx.file tokens[at].start) "write a predicate for a half-open integer range, as in `{name}<n => 2 <? n <=? 36>` for `(2..36]`");
+    # (the user's own bounds and type, so the replacement is exact)
+    let lo=reader_ctx.stores.host[0].bytes_slice(reader_ctx.source tokens[at + 1].start tokens[at + low].stop)
+    let hi=reader_ctx.stores.host[0].bytes_slice(reader_ctx.source tokens[high_at].start tokens[high_at + high - 1].stop)
+    let written=reader_ctx.stores.host[0].bytes_slice(reader_ctx.source tokens[start].start tokens[high_at + high + 1].stop)
+    rd_dc_hint(@reader_ctx rd_mkpos(reader_ctx.file tokens[at].start) "write a predicate for a half-open integer range: replace `{written}` with `{name}<n => {lo} <? n <=? {hi}>`");
 }
 
 # The refinement of base at dc_parser.at (dw_type's condition: a `trefined` naming its value).
