@@ -1798,6 +1798,22 @@ fact_obliged_fn=(n0:LifeWord has_alias:bool has_em:bool=true):>bool=>$unsafe {
     false
 }
 
+# A library call whose own failure is an obligation the facts prove: every recogniser of one,
+# in one place. fact_obligation_node asks it of each call it scans, and the slice classifier
+# (facts_slice_prep fsp_lib_classify) of each library callee, so a call a recogniser accepts is
+# always analysed. `loose` keeps a literal divisor's call (a callee's other calls may not have
+# one). O(1) per call: each recogniser compares the callee's name first.
+fact_lib_obliged=(n:LifeWord loose:bool):>bool=>$unsafe {
+    let divisor_named=loose or nkids(n) <? 2 or not fact_literal_nonzero(kid(n 1))
+    if fact_range_call(n) or fact_rational_constructor(n) and divisor_named or fact_rational_divmod(n) {return true}
+    if fact_floor_call(n) not=? 0 and divisor_named or fact_string_call(n) >=? 2 or fact_array_call(n) not=? 0 or fact_power_call(n) {return true}
+    let map=fact_map_call(n)
+    if map >=? 2 and map <=? 4 or fact_nonempty_call(n) or fact_gpu_index_call(n) {return true}
+    let gbuf=fact_gpu_buffer_call(n)
+    if gbuf =? 1 or gbuf >=? 4 {return true}
+    let pool=fact_pool_call(n)
+    pool >=? 2 and pool <=? 4
+}
 fact_obligation_node=(n:LifeWord):>bool=>$unsafe {
     let k=nodes.ptr[n].kind
     if nd_mutable_signatures.length not=? 0 and nd_mutable_handle(n) {return true}
@@ -1821,14 +1837,7 @@ fact_obligation_node=(n:LifeWord):>bool=>$unsafe {
             if (wi_fact_calls.length >? 0 and wi_fact_calls.has(n)) or (fact_divisors.length >? 0 and fact_divisors.has(n)) or (nd_mutable_signatures.length not=? 0 and nd_mutable_call(n)) or (nd_shaped_mut_args.length not=? 0 and nd_query_shaped_mut_call(n)) {return true}
             let callee=LifeWord(nodes.ptr[n].sym)
             if callee >? 0 and fn_in_lib(callee) and fsp_is_lib_sp(n callee) {
-                if fact_range_call(n) or fact_rational_constructor(n) and not fact_literal_nonzero(kid(n 1)) or fact_rational_divmod(n) {return true}
-                if (fact_floor_call(n) not=? 0 and not fact_literal_nonzero(kid(n 1))) or fact_string_call(n) >=? 2 or fact_array_call(n) not=? 0 or fact_power_call(n) {return true}
-                let map=fact_map_call(n)
-                if map >=? 2 and map <=? 4 or fact_nonempty_call(n) or fact_gpu_index_call(n) {return true}
-                let gbuf=fact_gpu_buffer_call(n)
-                if gbuf =? 1 or gbuf >=? 4 {return true}
-                let pool=fact_pool_call(n)
-                if pool >=? 2 and pool <=? 4 {return true}
+                if fact_lib_obliged(n false) {return true}
                 # A fork closure's obligations start from its creator's facts.
                 if dir_assumed_bounds_any and fact_parallel_range_call(n) {return true}
                 if fact_library_call(n "parallel_range") or fact_library_call(n "parallel_map") or fact_parallel_array(n) {

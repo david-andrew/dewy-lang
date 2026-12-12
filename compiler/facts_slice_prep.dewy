@@ -32,7 +32,7 @@ from p"refine_rare.dewy" import (ref_named_globals ref_named_locals)
 from p"facts_forks.dewy" import (fact_arm_argument fact_union_arms_argument fact_inline_forks fact_key_callback fact_parallel_array fact_parallel_endpoint fact_parallel_range_source fact_regex_replace_callback fact_seed_lambdas)
 from p"facts_joins.dewy" import (fact_payload_node)
 from p"facts_library.dewy" import (fact_chosen_call fact_copy_length_call fact_count_call fact_empty_array_call fact_endpoint_call fact_entry_count_call fact_exact_sum_call fact_gpu_buffer_call fact_gpu_index_call fact_heap_call fact_integer_gcd_call fact_library_call fact_nonempty_call fact_same_length_call fact_set_made_call fact_set_push_call)
-from p"facts_lifecycle.dewy" import (fact_bounded_index fact_exact_demand fact_parallel_range_call fo_fn_has_alias)
+from p"facts_lifecycle.dewy" import (fact_bounded_index fact_exact_demand fact_lib_obliged fact_parallel_range_call fo_fn_has_alias)
 from p"facts_loops.dewy" import (fact_loop_contract_call fact_loop_index_local fact_loop_nd_call fact_loop_step fact_loop_unbounded_field)
 from p"checks_thin_expr.dewy" import (is_map_type)
 from p"facts_maps.dewy" import (fact_arena_mark_possible fact_arena_parts fact_map_bounded_call fact_map_builtin_key fact_map_call fact_map_clear_call fact_map_insert_call fact_map_store_call fact_map_reserve_call fact_map_snapshot_call)
@@ -782,6 +782,8 @@ fsp_reset=():>void=>{
     fsp_cur_plan=-1
 }
 
+# Library calls whose results the facts model (lengths, bounds, values). A call with an
+# obligation needs no entry: fsp_lib_classify asks the obligation recognisers too.
 fsp_is_special_name=(s:string):>bool=>$unsafe {
     let b=s as array<uint8>
     if b.length =? 0 {return false}
@@ -799,7 +801,7 @@ fsp_is_special_name=(s:string):>bool=>$unsafe {
             <16> => if s =? "__floor_div_pow2" or s =? "__floor_mod_pow2" or s =? "__dewy_put_slice" {true} else {false}
             <17> => if s =? "__dewy_set_values" or s =? "__dewy_byte_slice" or s =? "__dewy_range_tail" {true} else {false}
             <18> => if s =? "__dewy_slice_range" or s =? "__dewy_exact_range" {true} else {false}
-            <19> => if s =? "__map_entry_present" or s =? "__dewy_string_index" or s =? "__dewy_string_slice" or s =? "__dewy_policy_power" {true} else {false}
+            <19> => if s =? "__map_entry_present" or s =? "__dewy_string_index" or s =? "__dewy_string_slice" {true} else {false}
             <20> => if s =? "__dewy_parallel_each" or s =? "__dewy_grapheme_iter" or s =? "__dewy_grapheme_done" or s =? "__dewy_string_length" or s =? "__dewy_range_as_word" {true} else {false}
             <21> => if s =? "__dewy_grapheme_value" {true} else {false}
             <22> => if s =? "__dewy_open_range_iter" {true} else {false}
@@ -856,6 +858,16 @@ fsp_lib_classify=(n:SlicePrepWord callee:SlicePrepWord):>bool=>$unsafe {
         return false
     }
     if fsp_is_special_name(name_of(SlicePrepWord(nodes.ptr[d].name))) or fact_nd_call(n) not=? 0 {
+        fsp_lib_kind.ptr[callee]=int8(2)
+        return true
+    }
+    # (a call an obligation recogniser accepts is analysed whether or not the list names it: the
+    # recognisers, facts_lifecycle fact_lib_obliged, are the one list of obligation calls, and
+    # fsp_is_special_name only adds the calls whose results the facts model. The first call
+    # decides for its callee: a recogniser asks of the callee and its argument types, `loose`
+    # ignores a literal divisor, and the one that reads literal arguments (a slice assignment's
+    # flags, fact_put_slice_kind) has its callee named in the list.)
+    if fact_lib_obliged(n true) {
         fsp_lib_kind.ptr[callee]=int8(2)
         return true
     }
