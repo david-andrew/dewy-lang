@@ -13,7 +13,7 @@ from p"checker_compound_values.dewy" import (compound_op)
 from p"checks_thin.dewy" import (readonly_global)
 from p"ast.jo" import (NF_ALIASDECL NF_EXCL_FIRST NF_GENERIC NF_GLOBAL NF_INBOUNDS NF_INCLUSIVE NF_MUT NF_SPREAD NF_STEP NF_STMT NF_U64 RANGE_EXHAUSTION has_flag kid kid2 lists nkids nkids2 nodes)
 from p"type_layout.dewy" import (TF_BOXED)
-from p"types.jo" import (T_MATH_INT T_NEVER T_VOID fields is_int is_vec prune struct_targ structs telem tkind type_eq types)
+from p"types.jo" import (T_MATH_INT T_NEVER T_STR T_VOID fields is_int is_vec prune struct_targ structs telem tkind type_eq types)
 from p"type_ops.dewy" import (is_managed layout zonk)
 from p"checked_eval.dewy" import (cx_token_values)
 from p"lower.jo" import (VC_VOID)
@@ -1194,6 +1194,15 @@ es_slow_call=(f:EffectScanWord n:EffectScanWord):>int64=>$unsafe {
     0
 }
 
+# A readonly value iteration borrows only from its own array snapshot.
+es_snapshot_element=(l:EffectScanWord stamp:uint8):>bool=>$unsafe {
+    if EffectScanWord(locals.ptr[l].flags) & LF_BYREF =? 0 {return false}
+    loop q in (effect_for_marks.get(l) ?? []) {
+        if es_seen.ptr[q] =? stamp and nodes.ptr[q].kind =? 'for_' and nodes.ptr[q].sym =? int32<overflow='wrap'>(l) and not has_flag(q NF_MUT) and tkind(ntype(EffectScanWord(nodes.ptr[q].a))) =? 'array' {return true}
+    }
+    false
+}
+
 es_slow_ident=(f:EffectScanWord n:EffectScanWord stamp:uint8):>void=>$unsafe {
     if n <? -999999 {es_slow_ident(f n stamp); return}
     let aux=nodes.ptr[n].aux
@@ -1223,11 +1232,7 @@ es_slow_ident=(f:EffectScanWord n:EffectScanWord stamp:uint8):>void=>$unsafe {
                 return
             }
         }
-        if effect_share(t) and EffectScanWord(locals.ptr[l].flags) & LF_BYREF not=? 0 {
-            loop q in (effect_for_marks.get(l) ?? []) {
-                if es_seen.ptr[q] =? stamp and nodes.ptr[q].kind =? 'for_' and nodes.ptr[q].sym =? int32<overflow='wrap'>(l) and not has_flag(q NF_MUT) and tkind(ntype(EffectScanWord(nodes.ptr[q].a))) =? 'array' {return}
-            }
-        }
+        if effect_share(t) and es_snapshot_element(l stamp) {return}
         let fb:EffectScanWord=EffectScanWord(fns.ptr[f].body)
         if es_ro_owner not=? f {
             es_ro_owner=f
@@ -1250,8 +1255,8 @@ es_slow_ident=(f:EffectScanWord n:EffectScanWord stamp:uint8):>void=>$unsafe {
     effect_access(f n false);
 }
 
-es_slow_field=(f:EffectScanWord n:EffectScanWord):>void=>$unsafe {
-    if n <? -999999 {es_slow_field(f n); return}
+es_slow_field=(f:EffectScanWord n:EffectScanWord stamp:uint8):>void=>$unsafe {
+    if n <? -999999 {es_slow_field(f n stamp); return}
     effect_isolation_block(f IsolationReason.node n);
     if effect_temporary_field(n) {
         es_push(effect_field_root(n));
@@ -1263,6 +1268,15 @@ es_slow_field=(f:EffectScanWord n:EffectScanWord):>void=>$unsafe {
     if element not=? n and nodes.ptr[element].kind =? 'index' and effect_index_read(element) {
         es_push(element);
         return
+    }
+    # A value iteration reads its element from the array snapshot. Reading
+    # an inline share field of that element only reads the element itself.
+    if effect_footprints_only and nodes.ptr[n].aux >=? 0 and effect_share(ntype(n)) {
+        let root=effect_field_root(n)
+        if root >? 0 and nodes.ptr[root].kind =? 'ident' and nodes.ptr[root].aux =? 1 {
+            let l=EffectScanWord(nodes.ptr[root].sym)
+            if effect_share(ntype(root)) and es_snapshot_element(l stamp) {es_push(root); return}
+        }
     }
     effect_access(f n false);
 }
@@ -1722,6 +1736,12 @@ es_slow_other=(f:EffectScanWord n:EffectScanWord):>int64=>$unsafe {
             supported=effect_share(ntype(EffectScanWord(nodes.ptr[n].a))) or effect_tree_facts and effect_tree_value(ntype(EffectScanWord(nodes.ptr[n].a)))
         }
         <'pair'> => {
+            # A key/value pair constructs fresh dictionary storage. Each child
+            # still contributes its effects, including a call writing a global.
+            if effect_footprints_only and nodes.ptr[n].b not=? 0 and nodes.ptr[n].sym =? 0 {
+                let kt=representation_type(ntype(EffectScanWord(nodes.ptr[n].a)))
+                supported=(effect_scalar(kt) or kt =? T_MATH_INT or kt =? T_STR) and effect_value(ntype(EffectScanWord(nodes.ptr[n].b)))
+            }
             # (an interpolated part: its formatter writes the interpolation's own buffer)
             if nodes.ptr[n].sym >? 0 and nodes.ptr[n].b =? 0 {
                 effect_summaries.ptr[f].edges.push(EffectEdge[EffectScanWord(nodes.ptr[n].sym) n [PlaceIdentity['local' f n]]]);
@@ -1783,7 +1803,13 @@ es_slow_other=(f:EffectScanWord n:EffectScanWord):>int64=>$unsafe {
     # Hidden calls cannot be trusted by annotation or pathname. They remain
     # explicit dependencies for witnesses and legacy isolation even when this
     # pilot's cost inventory has already rejected their containing operation.
-    loop g in hidden {effect_summaries.ptr[f].edges.push(EffectEdge[g n []]);}
+    loop g in hidden {
+        # The literal's implicit []= receives the fresh table as its first
+        # argument. Keep every effect on other arguments or globals visible.
+        if k =? 'map_lit' and supported and effect_footprints_only {
+            effect_summaries.ptr[f].edges.push(EffectEdge[g n [PlaceIdentity['local' f n]]]);
+        } else {effect_summaries.ptr[f].edges.push(EffectEdge[g n []]);}
+    }
     0
 }
 
@@ -1792,7 +1818,7 @@ effect_scan_slow=(f:EffectScanWord n:EffectScanWord stamp:uint8):>void=>$unsafe 
     match k {
         <'call'> => {if es_slow_call(f n) not=? 0 {return}}
         <'ident'> => {es_slow_ident(f n stamp); return}
-        <'field'> => {es_slow_field(f n); return}
+        <'field'> => {es_slow_field(f n stamp); return}
         <'assign'> => {es_slow_assign(f n); return}
         <'vardecl'> => {if es_slow_vardecl(f n) not=? 0 {return}}
         <'binary'> => {if es_slow_binary(f n) not=? 0 {return}}

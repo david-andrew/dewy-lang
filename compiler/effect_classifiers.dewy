@@ -228,7 +228,10 @@ effect_library_classify=(g:ClassWord):>EffectClass=>$unsafe {
     if file =? "/core/map.jo" and fns.ptr[g].params.length =? 2 and (name =? "get" or name =? "contains" or name =? "has" or name =? "[]") {
         let m=representation_type(ClassWord(locals.ptr[fns.ptr[g].params.ptr[0]].type))
         let k=representation_type(ClassWord(locals.ptr[fns.ptr[g].params.ptr[1]].type))
-        if is_map_type(m) and (effect_scalar(k) or k =? T_STR) and effect_share(struct_targ(ClassWord(types.ptr[m].st) 1)) {
+        if is_map_type(m) and (effect_scalar(k) or k =? T_STR or k =? T_MATH_INT) and effect_share(struct_targ(ClassWord(types.ptr[m].st) 1)) {
+            # Hashing or comparing an exact integer has no user hook. Keep its
+            # runtime costs conservative while exposing the same write footprint.
+            if k =? T_MATH_INT {effect_class_text[g] = true; return EffectClass.allocates_panics}
             return if name =? "[]" {EffectClass.allocates_panics} else {EffectClass.reads}
     # (the exact numbers' Dewy library: value code over word arrays that calls
     # only arithmetic, text and math builtins and `panic`, with no global
