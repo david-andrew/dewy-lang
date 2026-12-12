@@ -6,7 +6,7 @@ from p"deadlock_channels.dewy" import (dc_chan_call dc_on)
 from p"deadlock_locations.dewy" import (dl_key dl_name dl_receiver dl_resolve)
 from p"deadlock_walk.dewy" import (dl_fn_arg dl_lock_call)
 from p"deadlock_waits.dewy" import (dl_atomic_name)
-from p"ast.jo" import (nodes kids kid nkids)
+from p"ast.jo" import (nodes kids kid kid_c nkids)
 from p"check.jo" import (fns locals LF_ALIAS LF_CAPTURE LF_MUTPARAM)
 from p"checker_state.dewy" import (local_outer)
 from p"expr.jo" import (IN)
@@ -68,7 +68,7 @@ poll_what=(n:PollWord):>string=>$unsafe {
     }
     # (a swap that claims a value the loop read is the loop's own)
     if k =? 'call' and dl_atomic_name(n ["compare_swap" "add" "set_max"]) {return ""}
-    loop c in [PollWord(nodes.ptr[n].a) PollWord(nodes.ptr[n].b) PollWord(nodes.ptr[n].c)] {
+    loop c in [PollWord(nodes.ptr[n].a) PollWord(nodes.ptr[n].b) kid_c(n)] {
         let inner=poll_what(c)
         if inner.length >? 0 {return inner}
     }
@@ -133,7 +133,7 @@ poll_reads=(n:PollWord):>string=>$unsafe {
         let what=poll_call(n)
         if what.length >? 0 {return what}
     }
-    loop c in [PollWord(nodes.ptr[n].a) PollWord(nodes.ptr[n].b) PollWord(nodes.ptr[n].c)] {
+    loop c in [PollWord(nodes.ptr[n].a) PollWord(nodes.ptr[n].b) kid_c(n)] {
         let inner=poll_reads(c)
         if inner.length >? 0 {return inner}
     }
@@ -183,7 +183,7 @@ poll_progress=(n:PollWord whole:bool):>bool=>$unsafe {
     if k =? 'intrinsic' and nkids(n) >? 0 and (nodes.ptr[n].aux =? int32(IN.pop) or nodes.ptr[n].aux =? int32(IN.remove)) {poll_own_place(kid(n 0))}
     poll_progress(PollWord(nodes.ptr[n].a) whole);
     poll_progress(PollWord(nodes.ptr[n].b) whole);
-    if k not=? 'vardecl' {poll_progress(PollWord(nodes.ptr[n].c) whole);}
+    if k not=? 'vardecl' {poll_progress(kid_c(n) whole);}
     loop c in kids(n) {poll_progress(c whole);}
     true
 }
@@ -192,7 +192,7 @@ poll_skips=(n:PollWord whole:bool):>bool=>$unsafe {
     let k=nodes.ptr[n].kind
     if k =? 'lambda' or k =? 'fnref' {return false}
     if k =? 'continue_' or whole and (k =? 'return_' or k =? 'propagate') {return true}
-    if poll_skips(PollWord(nodes.ptr[n].a) whole) or poll_skips(PollWord(nodes.ptr[n].b) whole) or poll_skips(PollWord(nodes.ptr[n].c) whole) {return true}
+    if poll_skips(PollWord(nodes.ptr[n].a) whole) or poll_skips(PollWord(nodes.ptr[n].b) whole) or poll_skips(kid_c(n) whole) {return true}
     loop c in kids(n) {if poll_skips(c whole) {return true}}
     false
 }
@@ -269,7 +269,7 @@ poll_mark=(n:PollWord by:string):>void=>$unsafe {
     }
     poll_mark(PollWord(nodes.ptr[n].a) by)
     poll_mark(PollWord(nodes.ptr[n].b) here)
-    poll_mark(PollWord(nodes.ptr[n].c) here)
+    poll_mark(kid_c(n) here)
     loop c in kids(n) {poll_mark(c here)}
 }
 poll_note=(l:PollWord what:string):>void=>{
@@ -290,7 +290,7 @@ poll_moves=(n:PollWord):>bool=>$unsafe {
     if n =? 0 or nodes.ptr[n].kind =? 'lambda' {return false}
     if nodes.ptr[n].kind =? 'call' {return true}
     if nodes.ptr[n].kind =? 'ident' and nodes.ptr[n].aux =? int32(1) and nodes.ptr[n].sym >? 0 and poll_changed.has(PollWord(nodes.ptr[n].sym)) {return true}
-    if poll_moves(PollWord(nodes.ptr[n].a)) or poll_moves(PollWord(nodes.ptr[n].b)) or poll_moves(PollWord(nodes.ptr[n].c)) {return true}
+    if poll_moves(PollWord(nodes.ptr[n].a)) or poll_moves(PollWord(nodes.ptr[n].b)) or poll_moves(kid_c(n)) {return true}
     loop c in kids(n) {if poll_moves(c) {return true}}
     false
 }
@@ -344,11 +344,11 @@ poll_exits=(n:PollWord by:string moves:bool inner:bool):>void=>$unsafe {
         let here=if what.length >? 0 {what} else {by}
         let turns=moves or poll_moves(cond)
         poll_exits(PollWord(nodes.ptr[n].b) here turns mine)
-        poll_exits(PollWord(nodes.ptr[n].c) here turns mine)
+        poll_exits(kid_c(n) here turns mine)
         loop c in kids(n) {poll_exits(c here turns mine)}
         return
     }
-    loop c in [PollWord(nodes.ptr[n].a) PollWord(nodes.ptr[n].b) PollWord(nodes.ptr[n].c)] {poll_exits(c by moves mine)}
+    loop c in [PollWord(nodes.ptr[n].a) PollWord(nodes.ptr[n].b) kid_c(n)] {poll_exits(c by moves mine)}
     loop c in kids(n) {poll_exits(c by moves mine)}
 }
 # Whether n waits on a queue for its value.
@@ -412,7 +412,7 @@ poll_condition=(n:PollWord):>string=>$unsafe {
         let what=poll_what(PollWord(nodes.ptr[n].a))
         if what.length >? 0 {return what}
     }
-    loop c in [PollWord(nodes.ptr[n].a) PollWord(nodes.ptr[n].b) PollWord(nodes.ptr[n].c)] {
+    loop c in [PollWord(nodes.ptr[n].a) PollWord(nodes.ptr[n].b) kid_c(n)] {
         let inner=poll_condition(c)
         if inner.length >? 0 {return inner}
     }
@@ -446,7 +446,7 @@ poll_in_node=(n:PollWord f:PollWord):>bool=>$unsafe {
             if tkind(ntype(a)) =? 'fn_' and poll_in(PollWord(dl_fn_arg(a))) {return true}
         }
     }
-    if poll_in_node(PollWord(nodes.ptr[n].a) f) or poll_in_node(PollWord(nodes.ptr[n].b) f) or poll_in_node(PollWord(nodes.ptr[n].c) f) {return true}
+    if poll_in_node(PollWord(nodes.ptr[n].a) f) or poll_in_node(PollWord(nodes.ptr[n].b) f) or poll_in_node(kid_c(n) f) {return true}
     loop c in kids(n) {if poll_in_node(c f) {return true}}
     false
 }
