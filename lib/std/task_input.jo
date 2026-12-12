@@ -68,8 +68,10 @@ open_file = (path: str) -> (File | Canceled)?:
         return Canceled
     result
 
-read_line = (f: mut File) -> (str | Canceled | FileError)?: __task_file_line(f)
-__task_file_line = (f: mut File) -> (str | Canceled | FileError)?:
+read_line = (f: mut File) -> (str | Canceled | FileError | InvalidUtf8)?: __task_file_line(f)
+# (a line that is not UTF-8 is InvalidUtf8, as read_text's file and standard input are; the line
+# is consumed, so reading goes on with the next)
+__task_file_line = (f: mut File) -> (str | Canceled | FileError | InvalidUtf8)?:
     if __task_canceled(): return Canceled
     result = __file_line(f, __LINE_LIMIT)
     if __task_canceled(): return Canceled
@@ -78,4 +80,6 @@ __task_file_line = (f: mut File) -> (str | Canceled | FileError)?:
         __ferr(f.err)
         f.err = 0
         return FileError()
+    if let line = result:
+        if not __utf8_valid(data(line), len(line)): return InvalidUtf8()
     result

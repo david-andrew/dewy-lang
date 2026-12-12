@@ -170,8 +170,11 @@ graphemes = (s: str) -> str[]:
 # (well-formed UTF-8 is all that decides it: ASCII a word at a time, then each scalar's bytes,
 # as __grapheme_next_unicode reads them)
 __dewy_decode_utf8 = (source: u8[]) -> str?:
-    n = source.len()
-    p = data(source)
+    if not __utf8_valid(data(source), source.len()): return none
+    str_from_bytes(source)
+
+# Whether the n bytes at p are well-formed UTF-8 (a string read as bytes: a file's line).
+__utf8_valid = (p: *u8, n: int) -> bool:
     i = 0
     loop i < n:
         if i + 8 <= n and ((p + i) as *u64)[0] & 0x8080808080808080 == 0:
@@ -198,15 +201,15 @@ __dewy_decode_utf8 = (source: u8[]) -> str?:
             scalar = first & 0x07
             count = 4
             minimum = 0x10000
-        else: return none
-        if count > n - i: return none
+        else: return false
+        if count > n - i: return false
         loop k in [1..count):
             next = int(p[i + k])
-            if next < 0x80 or next > 0xbf: return none
+            if next < 0x80 or next > 0xbf: return false
             scalar = (scalar << 6) + (next & 0x3f)
-        if scalar < minimum or scalar > 0x10ffff or scalar >= 0xd800 and scalar <= 0xdfff: return none
+        if scalar < minimum or scalar > 0x10ffff or scalar >= 0xd800 and scalar <= 0xdfff: return false
         i += count
-    str_from_bytes(source)
+    true
 
 __dewy_string_length = (s: str) -> int:
     n = len(s); p = data(s); offset = 0; count = 0; last = 0

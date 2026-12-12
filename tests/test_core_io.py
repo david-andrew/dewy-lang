@@ -41,6 +41,7 @@ if args.length>?2 {
 loop true {
     let line=f.read_line()
     if line is?none break
+    if line is?InvalidUtf8 return 7
     if line is?(Canceled|FileError) return 6
     write(line) write("\\n")
 }
