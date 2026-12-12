@@ -1,7 +1,7 @@
 $runtime_checks
 from p"expression_types.dewy" import (ntype)
 
-from p"ast.jo" import (NF_STMT has_flag kid nkids nodes)
+from p"ast.jo" import (NF_MUT NF_STMT has_flag kid nkids nodes)
 from p"check.jo" import (fns)
 from p"call_style_lookup.dewy" import (call_style_nothing fn_name_for member_call_without_arguments)
 from p"call_lookup_context.dewy" import (in_generic_instance)
@@ -116,13 +116,25 @@ call_style_droppable=(n:StyleWord packed:int64):>bool=>$unsafe {
     let bt=prune(ntype(kid(n 0)))
     not call_style_has_field(bt name) and not swizzle_name(name) and fn_name_for(bt name) and member_call_without_arguments(bt name)
 }
+# Whether the called function changes a place it is given: its receiver (a method writing
+# its record's fields) or an `@` parameter. Such a call keeps its `()`, as `xs.pop()` does.
+call_style_changes=(n:StyleWord):>bool=>$unsafe {
+    let f=StyleWord(nodes.ptr[n].sym)
+    if f <=? 0 {return false}
+    let d=StyleWord(fns.ptr[f].decl)
+    if d <=? 0 {return false}
+    loop i in [0..nkids(d)) {
+        if has_flag(kid(d i) NF_MUT) {return true}
+    }
+    false
+}
 # The hint for call n of the form call_style_form gave, once n has type t. A call used as a
 # statement keeps its `()` whatever it returns: it is there for its effect.
 call_style_check=(n:StyleWord packed:int64 t:StyleWord):>void=>$unsafe {
     if nodes.ptr[n].kind not=? 'call' or call_style_nothing(t) {return}
     let name=name_of(packed // 8)
     let shown=if (packed // 4) % 2 =? 1 and not call_style_implicit_self(n) {".{name}"} else {name}
-    if nodes.ptr[n].aux =? 0 and nodes.ptr[n].sym >? 0 and not has_flag(n NF_STMT) and call_style_value(t) and call_style_droppable(n packed) {
+    if nodes.ptr[n].aux =? 0 and nodes.ptr[n].sym >? 0 and not has_flag(n NF_STMT) and call_style_value(t) and call_style_droppable(n packed) and not call_style_changes(n) {
         warn(nodes.ptr[n].pos "drop the `()`: `{shown}` gives a value")
     }
 }
