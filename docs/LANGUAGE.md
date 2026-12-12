@@ -4410,7 +4410,9 @@ As an expression, `concurrent { ... }`
 returns `true` on success or the first exception returned by a child: its type is
 `bool | Canceled | OutOfMemory` with the exceptions its tasks can return (`none` only
 when a task can give `none`), so `group or_throw` passes on just those. A named group
-passed to a helper, which may spawn on it, gives `bool | exception`. The first
+passed to a helper, which may spawn on it, gives `bool | exception`. A function body
+`f = ():>T => concurrent { ... }` whose declared result is not void is that expression;
+with a void or undeclared result, the body is the statement. The first
 failure cancels its siblings; joining still waits for their cleanup. Returning
 early from the body cancels and joins its children. `concurrent g { ... }` names
 a `TaskGroup`; pass it explicitly to helpers that use `spawn(g) expression`.

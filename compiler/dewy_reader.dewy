@@ -7851,7 +7851,8 @@ rd_dc_function_literal=(@reader_ctx:ParserContext @reader_nodes:array<Node> name
         reader_ctx.reader.dc_fn_result = (if (reader_nodes.ptr[n].a not=? 0) int64(2) else int64(1))
         let saved_map:bool=reader_ctx.reader.dc_map_ok
         reader_ctx.reader.dc_map_ok = false
-        let body:int64=rd_dc_operand_body(@reader_ctx @reader_nodes)
+        let result:int64=int64(reader_nodes.ptr[n].a)
+        let body:int64=rd_dc_operand_body(@reader_ctx @reader_nodes (result not=? 0 and not rd_dc_result_void(@reader_ctx @reader_nodes result)))
         reader_ctx.reader.dc_map_ok = saved_map
         reader_ctx.reader.dc_fn_result = outer_result
         reader_ctx.flags.fn_body = in_body
@@ -7896,7 +7897,13 @@ rd_dc_function_literal=(@reader_ctx:ParserContext @reader_nodes:array<Node> name
         reader_ctx.flags.fn_body = true
         let outer_result:int64=reader_ctx.reader.dc_fn_result
         reader_ctx.reader.dc_fn_result = (if (reader_nodes.ptr[n].a not=? 0) int64(2) else int64(1))
-        body = rd_dc_body(@reader_ctx @reader_nodes)
+        # (`f = ():>T => concurrent { ... }`: the group's outcome is f's value, rd_dc_operand_body)
+        if reader_ctx.tokens.ptr[reader_ctx.at].symbol =? 'kw_concurrent' and reader_nodes.ptr[n].a not=? 0 and not rd_dc_result_void(@reader_ctx @reader_nodes int64(reader_nodes.ptr[n].a)) {
+            reader_ctx.reader.dc_top_level = false
+            body = rd_dc_operand_body(@reader_ctx @reader_nodes true)
+        } else {
+            body = rd_dc_body(@reader_ctx @reader_nodes)
+        }
         reader_ctx.reader.dc_fn_result = outer_result
         reader_ctx.flags.fn_body = false
         reader_ctx.flags.unread_here = false
@@ -10568,8 +10575,10 @@ rd_dc_open_paren=(@reader_ctx:ParserContext at:int64):>int64=>$unsafe {
     k
 }
 
-# The right operand of `=>` as a block (dw_block): braced, or one statement.
-rd_dc_operand_body=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$unsafe {
+# The right operand of `=>` as a block (dw_block): braced, or one statement. `concurrent { ... }`
+# is the statement form, unless value (a function's body whose declared result is not void):
+# then the expression form, the group's outcome the function's value.
+rd_dc_operand_body=(@reader_ctx:ParserContext @reader_nodes:array<Node> value:bool=false):>int64=>$unsafe {
     let first:int64=reader_ctx.at
     let toks_p=reader_ctx.tokens.ptr
     let opening:DewyLexeme=toks_p[reader_ctx.at]
@@ -10578,7 +10587,7 @@ rd_dc_operand_body=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=
         return rd_dc_body(@reader_ctx @reader_nodes)
     }
     let statement:int64=0
-    if (opening.symbol =? 'kw_concurrent') {
+    if (opening.symbol =? 'kw_concurrent') and (not value) {
         # (a statement: the group expresses nothing, dw_stmt)
         reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
         statement = rd_dc_concurrent(@reader_ctx @reader_nodes opening true)
@@ -10632,6 +10641,17 @@ rd_dc_operand_body=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=
     let body:int64=node_mk(@reader_nodes 'block' rd_mkpos(reader_ctx.file opening.start))
     node_set_list_1(@reader_nodes @reader_ctx.stores.lists[0] body statement);
     body
+}
+
+# Whether a declared result is void or lets the function give nothing (`:>void`, `:>void | E`).
+rd_dc_result_void=(@reader_ctx:ParserContext @reader_nodes:array<Node> t:int64):>bool=>$unsafe {
+    if reader_nodes.ptr[t].kind =? 'tname' {return int64(reader_nodes.ptr[t].name) =? reader_ctx.stores.host[0].intern("void")}
+    if reader_nodes.ptr[t].kind =? 'tunion' {
+        loop member in node_kids(@reader_nodes @reader_ctx.stores.lists[0] t) {
+            if rd_dc_result_void(@reader_ctx @reader_nodes member) {return true}
+        }
+    }
+    false
 }
 
 # A place's route as written (dw_operand_text): "" for anything else.

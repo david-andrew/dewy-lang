@@ -1,0 +1,22 @@
+# modes: native native-release
+# `f = ():>T => concurrent { ... }`: a body whose declared result is not void is the expression
+# form, the group's outcome the function's value; a void or undeclared result keeps the statement.
+Oops:type = type of error & [code:int64]
+work = (n:int64):>int64 => n
+fail = (n:int64):>int64 | Oops => if n >? 5 n else Oops[n]
+joined = ():>bool | Canceled | OutOfMemory => concurrent { spawn work(1) }
+failing = ():>bool | exception => concurrent {
+    spawn fail(1)
+}
+quiet = ():>void => concurrent { spawn work(2) }
+plain = () => concurrent { spawn work(3) }
+main = () => {
+    printl(joined())
+    let f = failing()
+    printl(f is? Oops)
+    let local = ():>bool | Canceled | OutOfMemory => concurrent { spawn work(4) }
+    printl(local())
+    quiet()
+    plain()
+    printl("done")
+}
