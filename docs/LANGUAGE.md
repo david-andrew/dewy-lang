@@ -5767,7 +5767,9 @@ ascending = (a:ptr<int32> b:ptr<int32>):>int32 => $unsafe {
 
 An exported function takes and returns the same kinds of values, `ptr<T>?`
 included. A string parameter is C's `char *`, its bytes up to the zero copied into
-a string as the function is called (a call from Dewy passes one the same way), and a
+a string as the function is called (a call from Dewy passes one the same way). Those
+bytes must be UTF-8: other bytes stop the program, in every build, with a message
+naming the function; a parameter that takes bytes is `ptr<uint8>`. A
 refined result crosses as its base type, which the body proves, so `@f` fits a C
 function type with the plain result. Native executables do not export symbols yet, so C reaches an
 exported function only through a pointer that Dewy gives it.
