@@ -68,8 +68,6 @@ REJECTED = {
     'closure': ('main=():>void=>{\n    let p:Pool<int64>=[]\n    let a=p.add(1)\n    let gone=($capture @p)=>{p.remove(a);}\n    gone()\n    printl(p[a])\n}\n', 6),
     # (a fact about one iteration's handle does not reach the next)
     'loop_order': ('f=(p:Pool<int64> hs:array<Handle>):>int64=>{\n    let t=0\n    loop h in hs {\n        t=p[h]\n        if not p.has(h) return 0\n    }\n    return t\n}\nmain=():>void=>printl(f([] []))\n', 4),
-    # (the slot tables are the memberships)
-    'private_write': ('main=():>void=>{\n    let p:Pool<int64>=[]\n    let a=p.add(1)\n    if p.__where.length >? 0 p.__where[0]=-1\n    printl(p[a])\n}\n', 5),
 }
 
 
@@ -127,3 +125,11 @@ main=():>void=>{
 '''
     result = run(compiler, tmp_path, source, 'run')
     assert result.returncode == 0 and result.stdout == 'true true false\ntrue false true\n', result.stdout + result.stderr
+
+
+def test_slot_tables_are_read_only(compiler, tmp_path):
+    # (the slot tables are the memberships: a program cannot write them, sealed_fields)
+    source = 'main=():>void=>{\n    let p:Pool<int64>=[]\n    let a=p.add(1)\n    if p.__where.length >? 0 p.__where[0]=-1\n    printl(p[a])\n}\n'
+    result = run(compiler, tmp_path, source, 'check')
+    assert result.returncode != 0
+    assert 'program.dewy:4:30: error: `p.__where` is read-only outside the library' in result.stderr, result.stderr

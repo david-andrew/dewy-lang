@@ -68,7 +68,8 @@ printl(rounded(-5/2))
 def test_rational_denominator_invariant(compiler, tmp_path, type_name, statement):
     result = run(compiler, tmp_path,
                  statement.replace('TYPE', type_name) + '\nprintl(r)\n', 'check')
-    assert result.returncode != 0 and 'refinement' in result.stderr, result.stderr
+    # (the parts are read-only outside the library: sealed_fields)
+    assert result.returncode != 0 and '`r.denominator` is read-only outside the library' in result.stderr, result.stderr
 
 
 @pytest.mark.parametrize('value, ok', [('3', True), ('-1', False), ('0', False), ('9223372036854775808', True)])

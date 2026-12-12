@@ -69,7 +69,7 @@ def test_every_write_after_a_rational_guard_is_caught(compiler, tmp_path):  # no
     runner = pm.Runner(compiler, tmp_path)
     seen = 0
     for index, (name, source) in enumerate(pmx.programs()):
-        if not name.startswith('rational guard/') or '/q.' in name and '/unpacking/' in name:
+        if not name.startswith('rational guard/'):
             continue
         status, detail = runner.check(pm.Program(f'r{index}', source, None, 'r.dewy'), source)
         expected = 'ok' if '/defer/' in name and name.endswith('/straight') else 'rejected'

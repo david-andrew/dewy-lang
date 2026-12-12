@@ -2374,9 +2374,12 @@ main = ():>void => {
 }
 ```
 
-A rational stores a positive denominator as a field refinement: construction
-and field writes must preserve it. `round` uses this invariant without a
-runtime assertion.
+A rational is kept in lowest terms with a positive denominator, which `=?`,
+hashing and printing rely on (`round` uses it without a runtime assertion). A
+program reads `q.numerator` and `q.denominator` but cannot write them: it builds
+a new value instead (`q = 2/2`, `q = rational(n d)`). The same holds for the
+fields of `UtcLabel`, `ZonedDateTime`, `ClockReading` and `Path`, and for any
+library type's own `_` fields.
 
 `rational` is the exact fraction type, built in like `int`. Dividing two
 integers with `/` gives a `rational`, including mixed

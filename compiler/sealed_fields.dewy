@@ -1,0 +1,53 @@
+$runtime_checks
+# Fields a program may read but not write: a bundled library record's own (`_`) fields, and every
+# field of a library type whose fields hold an invariant together (a rational in lowest terms, a
+# UTC label naming one instant, a zoned time whose instant, zone and offset agree, an absolute
+# path). A write outside the library is an error that says to build a new value; the library
+# keeps its internal access. O(1) per field write, on the place check's path.
+from p"ast.jo" import (nodes)
+from p"check.jo" import (lib_dir)
+from p"diagnostic_exit.dewy" import (fatal)
+from p"expression_types.dewy" import (ntype)
+from p"types.jo" import (prune structs types)
+from p"util.jo" import (files name_of pos_file pos_in_lib)
+from p"util_ops.dewy" import (path_eq_lib)
+
+SealedWord:type=int64<overflow='wrap'>
+
+# Why the fields of the record type t hold together, for a library type whose fields are all
+# read-only; "" for any other. O(1).
+sealed_reason=(t:SealedWord):>string=>$unsafe {
+    if types.ptr[t].kind not=? 'struct_' {return ""}
+    let si=SealedWord(types.ptr[t].st)
+    let d=SealedWord(structs.ptr[si].decl)
+    if d <=? 0 {return ""}
+    let path=files.ptr[SealedWord(pos_file(nodes.ptr[d].pos))].path
+    let name=structs.ptr[si].name
+    if (name =? "Rational" or name =? "RationalWord") and path_eq_lib(path lib_dir "/rational.dewy") {return "a rational keeps its fraction in lowest terms with a positive denominator, which `=?`, hashing and printing rely on"}
+    if name =? "UtcLabel" and path_eq_lib(path lib_dir "/time/core.dewy") {return "a UTC label's fields name the one instant it holds"}
+    if name =? "ZonedDateTime" and path_eq_lib(path lib_dir "/time/zones.dewy") {return "a zoned time's instant, zone and offset agree"}
+    if name =? "ClockReading" and path_eq_lib(path lib_dir "/time/clock.dewy") {return "a clock reading's instant and monotonic point are read together"}
+    if name =? "Path" and path_eq_lib(path lib_dir "/std/files.jo") {return "a path is absolute once made"}
+    ""
+}
+# The error for a write to field n (`q.numerator = 3`, `@q.numerator`, `q.numerator += 1`) when
+# the field is read-only there. O(1).
+sealed_field_write=(n:SealedWord):>void=>$unsafe {
+    let pos=nodes.ptr[n].pos
+    if pos_in_lib(pos) or nodes.ptr[n].aux <? 0 {return}
+    let base=SealedWord(nodes.ptr[n].a)
+    let t=prune(ntype(base))
+    if types.ptr[t].kind not=? 'struct_' {return}
+    let si=SealedWord(types.ptr[t].st)
+    let d=SealedWord(structs.ptr[si].decl)
+    if d <=? 0 or not pos_in_lib(nodes.ptr[d].pos) {return}
+    let field=name_of(SealedWord(nodes.ptr[n].name))
+    let reason=sealed_reason(t)
+    let own=(field as array<uint8>).length >? 0 and (field as array<uint8>)[0] =? b'_'
+    if reason =? "" and not own {return}
+    let held=if nodes.ptr[base].kind =? 'ident' {name_of(SealedWord(nodes.ptr[base].name))} else {""}
+    let example=if held =? "" {""} else if structs.ptr[si].name =? "Rational" or structs.ptr[si].name =? "RationalWord" {" (`{held} = 2/2`)"} else if structs.ptr[si].name =? "Path" {" (`{held} = p\"...\"`)"} else {""}
+    let why=if reason not=? "" {reason} else {"it is {structs.ptr[si].name}'s own, which the library keeps consistent"}
+    let shown=if held =? "" {field} else {"{held}.{field}"}
+    fatal(pos "`{shown}` is read-only outside the library: {why}; build a new value instead{example}")
+}
