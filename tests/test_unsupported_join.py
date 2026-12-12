@@ -2,7 +2,10 @@
 
 Covers compiler/facts_joins.dewy (fact_join_stamp), compiler/facts_loops.dewy (loop headers)
 and compiler/facts_pushes.dewy (values pushed in a loop): the bound keeps its reason, so
-proofs keep refusing it and the note names the operation, not the branch or loop.
+proofs keep refusing it and the note names the operation, not the branch or loop. Paths
+that narrow it differently make it 'join_unfollowed' (compiler/refinement_types.dewy):
+compiler/exact_fact_transfer.dewy and compiler/facts_compare.dewy (fact_unfollowed) still
+refuse it, and compiler/witness_ops.dewy names the join and offers the guard.
 """
 import subprocess
 from tests.test_core_editor_features import compiler_path
@@ -55,3 +58,17 @@ def test_pushed_unfollowed_values_stay_unproven(tmp_path):
         '}\n'
         'main = () => { printl(f(3 2 4)) }\n'))
     assert 'cannot prove refinement `xs[0] <=? 9`' in out, out
+
+
+def test_paths_that_narrow_it_name_the_join(tmp_path):
+    out = check(tmp_path, 'narrowed.dewy', (
+        'f = (a:int64 b:int64):>int64 => {\n'
+        '    let result:int = (a + b) * 2\n'
+        '    if int64.min <=? result or result <=? int64.max return result\n'
+        '    return 0\n'
+        '}\n'
+        'main = () => { printl(f(1 2)) }\n'))
+    assert 'cannot prove `result` fits in int64' in out, out
+    assert 'narrowed.dewy:3:8: note: it does not hold on a path through this branch' in out, out
+    assert 'check it first (`if int64.min <=? result and result <=? int64.max' in out, out
+    assert 'cannot follow' not in out, out

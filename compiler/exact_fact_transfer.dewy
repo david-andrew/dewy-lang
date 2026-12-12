@@ -20,7 +20,7 @@ from p"integer_conversions.dewy" import (integer_constant)
 from p"facts.jo" import (FACT_CAP FACT_MEMBER FACT_VALUE FactProjection FactState fact_owner fact_speculating fact_terms)
 from p"facts_guards.dewy" import (fact_call_facts_on fact_call_retry_armed fact_call_retry_exact fact_call_retry_needed fact_precond_aborted fact_precond_armed fact_precond_collecting fact_precond_needed fact_try_aborted fact_try_active fact_try_allow_rt fact_try_exr_imprecise fact_try_note_exm fact_try_note_exr fact_try_note_sh fact_try_saw_unproven)
 from p"facts_arith.dewy" import (fact_relational)
-from p"facts_compare.dewy" import (fact_compare fact_open_endpoint)
+from p"facts_compare.dewy" import (fact_compare fact_open_endpoint fact_unfollowed)
 from p"facts_index_proofs.dewy" import (positive_bound)
 from p"facts_progress.dewy" import (FP_TABLE_STORE fact_progress_deferred fact_progress_table_fits)
 from p"facts_index_writes.dewy" import (fact_add_projection_new fact_constant fact_new fact_set_bound)
@@ -214,7 +214,7 @@ exact_overflow_describe=(inner:TransferWord shown:string value:TransferWord s:Fa
     let lo_ok=false
     let hi_ok=false
     if t =? T_U64 {
-        if not b.wide and b.reason not=? 'unsupported' and value >? 0 and fact_terms[value].type not=? T_U64 {
+        if not b.wide and not fact_unfollowed(b) and value >? 0 and fact_terms[value].type not=? T_U64 {
             lo_ok=b.lo >=? 0
             hi_ok=b.hi not=? FACT_MAX or not fact_open_endpoint(s value true)
         }
@@ -225,7 +225,7 @@ exact_overflow_describe=(inner:TransferWord shown:string value:TransferWord s:Fa
             lo_ok=lo_ok or syntax.lo >=? 0
             hi_ok=true
         }
-    } else if not b.wide and b.reason not=? 'unsupported' {
+    } else if not b.wide and not fact_unfollowed(b) {
         lo_ok=sa_fits(b.lo t) and not (b.lo =? FACT_MIN and fact_open_endpoint(s value false))
         hi_ok=sa_fits(b.hi t) and not (b.hi =? FACT_MAX and fact_open_endpoint(s value true))
     }
@@ -274,7 +274,7 @@ exact_overflow_describe=(inner:TransferWord shown:string value:TransferWord s:Fa
         else {guard="{lo_name} <=? {operand} and {operand} <=? {width}.max"}
     }
     let witness=""
-    if shown not=? "" and t not=? T_U64 and not b.wide and b.reason not=? 'unsupported' {
+    if shown not=? "" and t not=? T_U64 and not b.wide and not fact_unfollowed(b) {
         let cap:TransferWord=TransferWord(1) << 40
         if b.lo >=? -cap and b.hi <=? cap {
             witness=if b.lo =? b.hi {"`{shown}` is {b.lo}"} else {"`{shown}` is between {b.lo} and {b.hi}"}
@@ -341,10 +341,10 @@ exact_fact_store=(n:TransferWord value:TransferWord @s:FactState):>int64=>$unsaf
     let stored=t
     if shader and types.ptr[t].kind =? 'int_' and types.ptr[t].bits >? 32 {t=if types.ptr[t].sign {T_I32} else {T_U32}}
     let b=fact_bound(s value)
-    let ok=not b.wide and b.reason not=? 'unsupported' and sa_fits(b.lo t) and sa_fits(b.hi t)
+    let ok=not b.wide and not fact_unfollowed(b) and sa_fits(b.lo t) and sa_fits(b.hi t)
     if ok and value not=? 0 and (b.hi =? FACT_MAX and fact_open_endpoint(s value true) or b.lo =? FACT_MIN and fact_open_endpoint(s value false)) {ok=false}
-    if not ok and value not=? 0 and t not=? T_U64 and not b.wide and b.reason not=? 'unsupported' {ok=exact_fits_relation(@s value t)}
-    if t =? T_U64 {ok=not b.wide and value not=? 0 and fact_terms[value].type =? T_U64 and b.reason not=? 'unsupported'}
+    if not ok and value not=? 0 and t not=? T_U64 and not b.wide and not fact_unfollowed(b) {ok=exact_fits_relation(@s value t)}
+    if t =? T_U64 {ok=not b.wide and value not=? 0 and fact_terms[value].type =? T_U64 and not fact_unfollowed(b)}
     if exact_marks[n] & 32 not=? 0 {
         if ok {return value}
         let bounded=fact_domain(t)
@@ -534,7 +534,7 @@ exact_value_fact=(n:TransferWord value:TransferWord @s:FactState):>void=>$unsafe
     if t =? T_U64 {
         if value not=? 0 {
             let ub=fact_bound_ref(@s value)
-            if not ub.wide and ub.reason not=? 'unsupported' and ub.hi <? 0 {
+            if not ub.wide and not fact_unfollowed(ub) and ub.hi <? 0 {
                 let flags:TransferWord=3
                 let old=TransferWord(prev_em)
                 if old & 4 not=? 0 {flags &= old}
@@ -570,8 +570,8 @@ exact_value_fact=(n:TransferWord value:TransferWord @s:FactState):>void=>$unsafe
     if old & 4 not=? 0 {flags &= old}
     let new_em=uint8(flags | 4)
     let vt=TransferWord(fact_terms.ptr[value].type)
-    let needs_finite=not b.wide and b.reason not=? 'unsupported' and (b.lo =? FACT_MIN or b.hi =? FACT_MAX or vt =? T_U64) and (t =? T_MATH_INT or fact_type(vt) =? T_MATH_INT)
-    if b.wide or b.reason =? 'unsupported' or (needs_finite and not fact_host_finite(s value)) {
+    let needs_finite=not b.wide and not fact_unfollowed(b) and (b.lo =? FACT_MIN or b.hi =? FACT_MAX or vt =? T_U64) and (t =? T_MATH_INT or fact_type(vt) =? T_MATH_INT)
+    if b.wide or fact_unfollowed(b) or (needs_finite and not fact_host_finite(s value)) {
         if prev_er =? int8(-1) and prev_em =? new_em {return}
         if fact_try_active {
             fact_try_note_exr(n prev_er prev_em)

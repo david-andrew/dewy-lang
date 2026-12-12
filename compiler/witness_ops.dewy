@@ -401,7 +401,7 @@ wit_reason=(b:FactBound):>string=>{
     if b.reason =? 'write' {return "an assignment changed the value"}
     if b.reason =? 'call' {return "a call may have changed the value"}
     if b.reason =? 'callee' {return "the callee's effects are not settled"}
-    if b.reason =? 'join' {return "some path here does not establish it"}
+    if b.reason =? 'join' or b.reason =? 'join_unfollowed' {return "some path here does not establish it"}
     if b.reason =? 'loop_' {return "the loop may change the value"}
     if b.reason =? 'unsupported' {return "the checker cannot follow this operation"}
     if b.reason =? 'budget' {return "this function has more facts than the checker follows, so it is not established here"}
@@ -425,7 +425,7 @@ wit_cause=(b:FactBound n:WitWord):>void=>$unsafe {
     if b.reason =? 'write' {wit_note(nodes.ptr[w].pos "the value was replaced by this {what}")}
     else if b.reason =? 'call' {wit_note(nodes.ptr[w].pos "this {what} may write a mutable or exposed root")}
     else if b.reason =? 'callee' {wit_note(nodes.ptr[w].pos "this {what} has no settled effect summary")}
-    else if b.reason =? 'join' {wit_note(nodes.ptr[w].pos "it does not hold on a path through this {what}")}
+    else if b.reason =? 'join' or b.reason =? 'join_unfollowed' {wit_note(nodes.ptr[w].pos "it does not hold on a path through this {what}")}
     else if b.reason =? 'loop_' {wit_note(nodes.ptr[w].pos "this loop may change the value")}
     else if b.reason =? 'unsupported' {wit_note(wit_product_pos(w nodes.ptr[w].pos) wit_unsupported(w))}
     else if b.reason =? 'budget' and (nodes.ptr[w].kind =? 'while_' or nodes.ptr[w].kind =? 'for_') {wit_note(nodes.ptr[w].pos "the checker stopped following this loop, so what it changes is unknown")}
@@ -1499,7 +1499,7 @@ wit_index_report=(n:WitWord @s:FactState index:WitWord length:WitWord lo:WitWord
         wit_relation(s s upper_op i size false "upper bound");
         # (a join that only carried a named change, `if c { xs.pop(); }`, is not its cause too)
         let cause=fact_bound(s length)
-        if not (wit_after >? 0 and cause.reason =? 'join') {wit_cause(cause n)}
+        if not (wit_after >? 0 and (cause.reason =? 'join' or cause.reason =? 'join_unfollowed')) {wit_cause(cause n)}
     }
     wit_context(0)
     let getter=if get and not positions and not update and not hidden and not inclusive and base not=? "" and i.text not=? "" {"{base}.get({i.text})"} else {""}
