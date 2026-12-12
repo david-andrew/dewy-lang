@@ -22,6 +22,24 @@ main = ():>void | net.NetError | Canceled => {
     }
     printl("send_wait_timeout={timed_out}")
 
+    # The first timeout does not mean the buffers have stopped growing: the kernel
+    # keeps accepting data for a while (window reopening, send-buffer autotuning),
+    # longer when the machine is loaded. Settle on observed state, not one wall-time
+    # reading: keep sending until 6 timeouts in a row show nothing more is taken.
+    let refused = 0
+    let rounds = 0
+    loop refused <? 6 and rounds <? 4096 {
+        rounds += 1
+        let r = net.tcp_send(client chunk timeout=50ms)
+        if r is? Timeout {
+            refused += 1
+        } else {
+            r or_throw
+            refused = 0
+        }
+    }
+    printl("send_settled={refused =? 6}")
+
     # Buffer is full: a 0s poll must time out immediately.
     let poll_r = net.tcp_send(client chunk timeout=0s)
     printl("send_poll_timeout={poll_r is? Timeout}")
