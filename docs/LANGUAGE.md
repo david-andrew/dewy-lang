@@ -6584,8 +6584,9 @@ depends on the pattern, input and whether preparation is included.
 Interpolation uses `{expression}` inside a string.
 Single or double quotes support escapes and interpolation.
 `+` never joins text: two strings combine by interpolation, `"{left}{right}"`,
-and many pieces collect in an `array<string>` and `join` (`pieces.join` or
-`pieces.join(", ")`). `s = "{s}more"` on a local string appends in place, so
+and many pieces collect in an array and join with `pieces.join` or
+`pieces.join(", ")`. The elements can be strings or members of a literal text
+union such as `'.' | '#'`. `s = "{s}more"` on a local string appends in place, so
 building text in a loop stays linear; `s += x` is an error. `text * n` (or
 `n * text`) repeats it: `"-" * 20` is a rule of twenty dashes, and a count of
 zero or less gives `""`. Any `int` count works, with nothing to prove (`"#" * (n * 30 // most)`). Unicode escapes use
