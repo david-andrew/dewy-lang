@@ -448,6 +448,17 @@ wit_operand_bounded=(s:FactState ov:WitWord pt:WitWord):>bool=>$unsafe {
     }
     ob.lo >? lo_lim
 }
+# Whether e is the local an elementwise operation made for an element of an array operand (`a`
+# in `a .+ b`), so messages say "an element of `a`". O(1).
+wit_element_of=(e0:WitWord):>bool=>$unsafe {
+    let e=e0
+    loop e >? 0 and nodes.ptr[e].kind =? 'conv' {e=WitWord(nodes.ptr[e].a)}
+    if e <=? 0 or nodes.ptr[e].kind not=? 'ident' or index_update_sources.length =? 0 {return false}
+    let source=index_update_sources.get(WitWord(nodes.ptr[e].name)) ?? 0
+    if source <=? 0 {return false}
+    let st=prune(ntype(WitWord(source)))
+    tkind(st) =? 'array' or tkind(st) =? 'fixed' or is_nd(st)
+}
 # Why arithmetic has no known range: a plain parameter (or else local or field)
 # among its operands has no bound here, which the program can state. O(1).
 wit_unsupported=(w:WitWord s:FactState=FactState(live=false) value:WitWord=0):>string=>$unsafe {
@@ -481,9 +492,7 @@ wit_unsupported=(w:WitWord s:FactState=FactState(live=false) value:WitWord=0):>s
                 let source=if index_update_sources.length >? 0 {index_update_sources.get(WitWord(nodes.ptr[e].name)) ?? 0} else {0}
                 let written=if source >? 0 {wit_text(WitWord(source))} else {""}
                 if source >? 0 {
-                    let st=prune(ntype(WitWord(source)))
-                    let whole=tkind(st) =? 'array' or tkind(st) =? 'fixed' or is_nd(st)
-                    if written not=? "" and plain =? "" {plain=if whole {"the elements of `{written}`"} else {"`{written}`"}}
+                    if written not=? "" and plain =? "" {plain=if wit_element_of(e) {"the elements of `{written}`"} else {"`{written}`"}}
                     continue
                 }
                 if plain =? "" {plain="`{name}`"}
