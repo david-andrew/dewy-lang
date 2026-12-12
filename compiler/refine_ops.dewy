@@ -21,6 +21,7 @@ from p"refine.jo" import (ref_arm_checks ref_union_arms ref_holder_elems ref_nar
 from p"refine_metadata.dewy" import (ref_validate_record representation_type)
 from p"refine_siblings.dewy" import (ref_sib_contract ref_sib_gen)
 from p"refine_rare.dewy" import (ref_self_array ref_ir_holder_length ref_math_term ref_self_gen)
+from p"refine_rational.dewy" import (ref_rational_atom ref_rational_relation ref_rational_text ref_rational_value)
 from p"refine_keys.dewy" import (ref_finite_keys)
 from p"refine_predicates.dewy" import (ref_atoms_have_kind)
 from p"refine_queries.dewy" import (ref_types_contain)
@@ -30,7 +31,7 @@ from p"type_ops.dewy" import (dt fixed_len zonk)
 from p"type_refinement.dewy" import (tr_deep)
 from p"type_substitute.dewy" import (ts_ref_subst)
 from p"types.jo" import (T_NEVER T_MATH_INT fields mk_type prune ptr_size struct_targ structs tkind type_args types variants T_INT is_int)
-from p"util.jo" import (files name_of pos_file)
+from p"util.jo" import (files intern name_of pos_file)
 from p"diagnostic_exit.dewy" import (fatal ice)
 from p"lower_storage.dewy" import (load_val arr_len endc field_val_addr freeze_scalar iff release)
 from p"ir.jo" import (VI)
@@ -281,6 +282,29 @@ ref_check_owner=(f:RefineOpWord):>RefineOpWord=>$unsafe {
     }
     0
 }
+# A rational against a constant c = p/r, exactly: `numerator * r op p * denominator` in Dewy
+# `int`s (the denominator is positive). O(1) IR.
+ref_rational_gen=(n:RefineOpWord atom:RefAtom self:int64 base:int64 shown:string proven:bool):>void=>$unsafe {
+    let [op ci]=ref_rational_relation(atom)
+    let c=ref_rational_value(ci)
+    let made:array<int64>=[]
+    let numerator=ref_ir_term(RefTerm(path=[intern("numerator")]) self [] base [])
+    numerator=ref_math_term(numerator ref_term_type @made)
+    let denominator=ref_ir_term(RefTerm(path=[intern("denominator")]) self [] base [])
+    denominator=ref_math_term(denominator ref_term_type @made)
+    let left=math_binary('star' numerator math_word(e_iconst(c[1])).v).v
+    made.push(left)
+    let right=math_binary('star' denominator math_word(e_iconst(c[0])).v).v
+    made.push(right)
+    let condition=math_compare(op left right)
+    iff(e_bin('eq' VI condition e_iconst(0)));
+    let what=if shown =? "the value" {shown} else {"{shown}"}
+    let message="refinement failed: `{what} {wit_op(op)} {ref_rational_text(ci)}`"
+    if proven {proof_violation(n "refinement")}
+    else {e_call_nr(rt("__requirement_fail") [e_daddr(str_data(message)) e_daddr(loc_data(nodes.ptr[n].pos)) e_daddr(str_data("")) e_iconst(0) e_daddr(str_data("")) e_iconst(0)] (-1));}
+    endc();
+    loop v in made {release(v T_MATH_INT)}
+}
 ref_gen_check=(n:int64 self:int64 args:array<int64> arg_types:array<int64>):>void=>$unsafe {
     let proven=nodes.ptr[n].ival =? 1
     if proven and not proof_check {return}
@@ -328,6 +352,10 @@ ref_gen_check=(n:int64 self:int64 args:array<int64> arg_types:array<int64>):>voi
             if proven {proof_violation(n "refinement membership")}
             else {e_call_nr(rt("__requirement_fail") [e_daddr(str_data(message)) e_daddr(loc_data(nodes.ptr[n].pos)) e_daddr(str_data("")) e_iconst(0) e_daddr(str_data("")) e_iconst(0)] (-1));}
             endc();
+            continue
+        }
+        if ref_rational_atom(atom) {
+            ref_rational_gen(n atom self RefineOpWord(types.ptr[t].elem) shown proven)
             continue
         }
         let a=ref_ir_term(atom.a self args RefineOpWord(types.ptr[t].elem) arg_types)

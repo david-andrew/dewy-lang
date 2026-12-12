@@ -1,0 +1,243 @@
+$runtime_checks
+# Refinements on the exact `rational`: `rational<(>? 0)>`, `rational<(>=? 0) & (<? 1/2)>`.
+# A rational refinement compares the value with literal constants only (integer, decimal or
+# fraction literals, compared exactly). Its atoms keep the value as term kind 0 and each
+# constant as term kind 11, whose value indexes the interned table of reduced fractions here.
+# The facts (facts_rational.dewy) and the run-time check (refine_ops ref_rational_gen) read it.
+from p"ast.jo" import (kid nkids nodes)
+from p"diagnostic_exit.dewy" import (fatal)
+from p"node_store.dewy" import (node_op node_sval)
+from p"refine_predicates.dewy" import (ref_add ref_op_rank)
+from p"refine_resolve.dewy" import (ref_resolve_inverse ref_resolve_op)
+from p"checker_tokens.dewy" import Tok
+from p"refinement_types.dewy" import (RefAtom RefTerm)
+from p"util.jo" import (name_of)
+
+RationalRefWord:type=int64<overflow='wrap'>
+
+# The term kind of a rational constant.
+const REF_RATIONAL_CONST:int64=11
+# (numerator, positive denominator) of each interned constant, reduced; index 0 is unused
+let ref_rationals:array<[int64 int64]>=[[0 1]]
+# (whether any rational refinement exists: the guards and arithmetic that feed it are demanded)
+let ref_rational_any:bool=false
+ref_rational_on=():>bool=>ref_rational_any
+# (an exact division by a rational, rational_literals rational_divisor: its divisor may be
+# known nonzero from an order guard, `if d >? 1/2`)
+ref_rational_enable=():>void=>{ref_rational_any=true}
+
+ref_rational_gcd=(a0:int64 b0:int64):>int64=>{
+    let a:RationalRefWord=if a0 <? 0 {0 - RationalRefWord(a0)} else {a0}
+    let b:RationalRefWord=if b0 <? 0 {0 - RationalRefWord(b0)} else {b0}
+    loop b not=? 0 {
+        let r=RationalRefWord(uint64<overflow='wrap'>(a) % uint64<overflow='wrap'>(b))
+        a=b
+        b=r
+    }
+    a
+}
+# The interned index of p/r, r nonzero, reduced. O(constants).
+ref_rational_intern=(p0:int64 r0:int64 pos:int64):>int64=>{
+    if r0 =? 0 {fatal(pos "a rational refinement's bound divides by zero")}
+    if p0 =? int64.min or r0 =? int64.min {fatal(pos "rational refinement bound overflows int64")}
+    let p=if r0 <? 0 {0 - p0} else {p0}
+    let r=if r0 <? 0 {0 - r0} else {r0}
+    let common=ref_rational_gcd(p r)
+    if common >? 1 {
+        p=p // common
+        r=r // common
+    }
+    if p =? 0 {r=1}
+    loop i in [1..ref_rationals.length) {
+        if ref_rationals[i][0] =? p and ref_rationals[i][1] =? r {return i}
+    }
+    ref_rationals.push([p r])
+    ref_rationals.length - 1
+}
+ref_rational_value=(i:int64):>[int64 int64]=>{
+    if i <=? 0 or i >=? ref_rationals.length {return [0 1]}
+    ref_rationals[i]
+}
+# An atom as `value op c`: [op c], seen from the value
+ref_rational_relation=(atom:RefAtom):>[Tok int64]=>{
+    if atom.b.kind =? REF_RATIONAL_CONST {return [atom.op atom.b.value]}
+    let op=atom.op
+    if op =? 'lt' {op='gt'}
+    else if op =? 'le' {op='ge'}
+    [op atom.a.value]
+}
+ref_rational_atom=(atom:RefAtom):>bool=>atom.a.kind =? REF_RATIONAL_CONST or atom.b.kind =? REF_RATIONAL_CONST
+# `3`, `-1/2`: a constant as a message shows it
+ref_rational_text=(i:int64):>string=>{
+    let v=ref_rational_value(i)
+    if v[1] =? 1 {return "{v[0]}"}
+    "{v[0]}/{v[1]}"
+}
+# The sign of a/b - c/d for b, d > 0, exactly and without overflow: the integer parts
+# decide, else the remainders' reciprocals (Euclid's steps). O(log(max(b d))).
+ref_rational_order=(a0:int64 b0:int64 c0:int64 d0:int64):>int64=>{
+    let a:RationalRefWord=a0
+    let b:RationalRefWord=b0
+    let c:RationalRefWord=c0
+    let d:RationalRefWord=d0
+    loop b >? 0 and d >? 0 {
+        let qa=a // b
+        let qc=c // d
+        if qa not=? qc {return if qa <? qc {-1} else {1}}
+        let ra=a - qa * b
+        let rc=c - qc * d
+        if ra =? 0 and rc =? 0 {return 0}
+        if ra =? 0 {return -1}
+        if rc =? 0 {return 1}
+        # ra/b - rc/d has the sign of d/rc - b/ra
+        let nb=b
+        a=d
+        b=rc
+        c=nb
+        d=ra
+    }
+    0
+}
+# The value of a constant literal tree for a rational bound: an integer, a decimal, `-x`, or
+# `x/y` of those. [found numerator denominator]. O(nodes of n).
+ref_rational_literal=(n:int64):>[bool int64 int64]=>$unsafe {
+    let k=nodes.ptr[n].kind
+    if k =? 'int_lit' {
+        if (nodes.ptr[n].flags & 2097152) not=? 0 and nodes.ptr[n].ival <? 0 {return [false 0 1]}
+        return [true nodes.ptr[n].ival 1]
+    }
+    if k =? 'float_lit' {return ref_rational_decimal(name_of(RationalRefWord(node_sval(nodes.ptr[n].op_ext))) nodes.ptr[n].pos)}
+    if k =? 'unary' and int64(node_op(nodes.ptr[n].op_ext)) =? ref_op_rank('minus') {
+        let inner=ref_rational_literal(RationalRefWord(nodes.ptr[n].a))
+        if not inner[0] or inner[1] =? int64.min {return [false 0 1]}
+        return [true 0 - inner[1] inner[2]]
+    }
+    # (`x / y`, parsed as the call `__dewy_divide(x y)`)
+    let divide=k =? 'call' and nkids(n) =? 2 and nodes.ptr[RationalRefWord(nodes.ptr[n].a)].kind =? 'ident' and name_of(RationalRefWord(nodes.ptr[RationalRefWord(nodes.ptr[n].a)].name)) =? "__dewy_divide"
+    if divide or k =? 'binary' and int64(node_op(nodes.ptr[n].op_ext)) =? ref_op_rank('slash') {
+        let x=ref_rational_literal(if divide {kid(n 0)} else {RationalRefWord(nodes.ptr[n].a)})
+        let y=ref_rational_literal(if divide {kid(n 1)} else {RationalRefWord(nodes.ptr[n].b)})
+        if not x[0] or not y[0] {return [false 0 1]}
+        # (x/y = (xn*yd)/(xd*yn), each part checked to fit)
+        let top=ref_rational_times(x[1] y[2] nodes.ptr[n].pos)
+        let bottom=ref_rational_times(x[2] y[1] nodes.ptr[n].pos)
+        return [true top bottom]
+    }
+    [false 0 1]
+}
+ref_rational_times=(a:int64 b:int64 pos:int64):>int64=>{
+    let p:RationalRefWord=RationalRefWord(a) * RationalRefWord(b)
+    if a not=? 0 and (p // a not=? b or a =? (-1) and b =? int64.min) {fatal(pos "rational refinement bound overflows int64")}
+    p
+}
+# `12.5`, `1e-3`, `2_500.25`: digits, a point, an exponent, as an exact fraction. O(text).
+ref_rational_decimal=(text:string pos:int64):>[bool int64 int64]=>{
+    let bytes=text as array<uint8>
+    let top:int64=0
+    let scale:int64=0
+    let point=false
+    let i:int64=0
+    loop i <? bytes.length {
+        let c=bytes[i]
+        if c =? b'e' or c =? b'E' {break}
+        if c =? b'.' {point=true}
+        else if c >=? b'0' and c <=? b'9' {
+            top=ref_rational_times(top 10 pos)
+            let digit=int64(c - b'0')
+            if top >? int64.max - digit {fatal(pos "rational refinement bound overflows int64")}
+            top += digit
+            if point {scale -= 1}
+        }
+        else if c not=? b'_' {return [false 0 1]}
+        i += 1
+    }
+    if i <? bytes.length {
+        i += 1
+        let negative=false
+        if i <? bytes.length and (bytes[i] =? b'-' or bytes[i] =? b'+') {
+            negative=bytes[i] =? b'-'
+            i += 1
+        }
+        let e:int64=0
+        loop i <? bytes.length {
+            let c=bytes[i]
+            if c >=? b'0' and c <=? b'9' {
+                if e >? 1000 {fatal(pos "rational refinement bound overflows int64")}
+                e=e * 10 + int64(c - b'0')
+            }
+            else if c not=? b'_' {return [false 0 1]}
+            i += 1
+        }
+        scale += if negative {0 - e} else {e}
+    }
+    let bottom:int64=1
+    loop scale >? 0 {
+        top=ref_rational_times(top 10 pos)
+        scale -= 1
+    }
+    loop scale <? 0 {
+        bottom=ref_rational_times(bottom 10 pos)
+        scale += 1
+    }
+    [true top bottom]
+}
+ref_rational_side=(n:int64 binder:int64):>RefTerm=>$unsafe {
+    if nodes.ptr[n].kind =? 'ident' and int64(nodes.ptr[n].name) =? binder and binder not=? 0 {return RefTerm[]}
+    let v=ref_rational_literal(n)
+    if not v[0] {fatal(nodes.ptr[n].pos "a refinement on rational compares the value with literals: integers, decimals or fractions, as in `rational<(>? 0)>` or `rational<0 <=? q <? 1/2>`")}
+    RefTerm(kind=REF_RATIONAL_CONST value=ref_rational_intern(v[1] v[2] nodes.ptr[n].pos))
+}
+# A rational refinement's atoms: comparisons of the value with constants, joined by `and` or
+# `&`, negated comparisons, one-direction chains (`0 <=? q <? 1`) and literal ranges
+# (`q in? [0..1)`). O(nodes of n), at most 32 atoms.
+ref_rational_atoms=(n:int64 binder:int64 @out:array<RefAtom> depth:int64):>void=>$unsafe {
+    ref_rational_any=true
+    let pos=nodes.ptr[n].pos
+    if depth >? 32 or out.length >=? 32 {fatal(pos "refinement predicate budget exhausted")}
+    let k=nodes.ptr[n].kind
+    let code=int64(node_op(nodes.ptr[n].op_ext))
+    if k =? 'and_' or k =? 'binary' and code =? ref_op_rank('amp') {
+        ref_rational_atoms(RationalRefWord(nodes.ptr[n].a) binder @out depth + 1)
+        ref_rational_atoms(RationalRefWord(nodes.ptr[n].b) binder @out depth + 1)
+        return
+    }
+    if k =? 'not_' {
+        let inner=RationalRefWord(nodes.ptr[n].a)
+        if nodes.ptr[inner].kind =? 'binary' {
+            let op=ref_resolve_op(node_op(nodes.ptr[inner].op_ext))
+            if op not=? 'eof' {
+                ref_rational_add(ref_resolve_inverse(op) ref_rational_side(RationalRefWord(nodes.ptr[inner].a) binder) ref_rational_side(RationalRefWord(nodes.ptr[inner].b) binder) pos @out)
+                return
+            }
+        }
+    }
+    if k not=? 'binary' {fatal(pos "unsupported refinement predicate; expected a comparison of the rational with a literal")}
+    let a=RationalRefWord(nodes.ptr[n].a)
+    let b=RationalRefWord(nodes.ptr[n].b)
+    if code =? ref_op_rank('kw_in') and nodes.ptr[b].kind =? 'range' {
+        let lo=ref_rational_side(RationalRefWord(nodes.ptr[b].a) binder)
+        let hi=ref_rational_side(RationalRefWord(nodes.ptr[b].b) binder)
+        let value=ref_rational_side(a binder)
+        ref_rational_add((if (nodes.ptr[b].flags & 536870912) not=? 0 {'lt'} else {'le'}) lo value pos @out)
+        ref_rational_add((if (nodes.ptr[b].flags & 2) not=? 0 {'le'} else {'lt'}) value hi pos @out)
+        return
+    }
+    let op=ref_resolve_op(node_op(nodes.ptr[n].op_ext))
+    if op =? 'eof' {fatal(pos "unsupported refinement predicate; expected a comparison of the rational with a literal")}
+    if nodes.ptr[a].kind =? 'binary' {
+        let earlier=ref_resolve_op(node_op(nodes.ptr[a].op_ext))
+        if earlier not=? 'eof' {
+            if not ((earlier =? 'lt' or earlier =? 'le') and (op =? 'lt' or op =? 'le') or (earlier =? 'gt' or earlier =? 'ge') and (op =? 'gt' or op =? 'ge')) {
+                fatal(pos "refinement comparison chain must have one direction")
+            }
+            ref_rational_atoms(a binder @out depth + 1)
+            a=RationalRefWord(nodes.ptr[a].b)
+        }
+    }
+    ref_rational_add(op ref_rational_side(a binder) ref_rational_side(b binder) pos @out)
+}
+# (one side the value, the other a constant)
+ref_rational_add=(op:Tok a:RefTerm b:RefTerm pos:int64 @out:array<RefAtom>):>void=>{
+    if a.kind =? b.kind {fatal(pos "a rational refinement compares the value with a literal, as in `rational<(>? 0)>`")}
+    ref_add(op a b @out)
+}

@@ -1438,6 +1438,16 @@ constant (`at:int64<0 <=? at and at+4 <=? b.length>`). A string is refined by it
 `loop c in line` binds one, `line[i]` is one, and `line.chars`, `line as array<char>` and
 `[loop c in line c]` are an `array<char>`.
 Predicates cannot contain calls or other arithmetic.
+An exact `rational` takes refinements that compare it with integer, decimal or fraction
+literals, exactly (`rational<(>? 0)>`, `rational<0 <=? q <? 1/2>`, `rational<(not=? 0.25)>`);
+guards, literals and other contracts prove them as they do an integer's, and a refined
+rational passes where a plain one is expected:
+
+```dewy
+per = (total:rational d:rational<(>? 0)>):>rational => total / d
+half = (q:rational<(>? 1/2)>):>rational => q
+f = (x:rational):>rational => if x >? 2/3 { half(x) + per(1 x) } else { 0 }
+```
 
 An integer literal in a type position is its singleton type, and a union of
 integer singletons is an `int64` whose value set is its invariant: `s:-1|1`,

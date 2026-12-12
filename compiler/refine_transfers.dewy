@@ -34,6 +34,8 @@ from p"witness.jo" import (wit_holder_text)
 from p"witness_nodes.dewy" import (wit_text)
 from p"witness_ops.dewy" import (wit_ref_side wit_refinement)
 from p"facts_membership.dewy" import (mem_assume mem_fail mem_truth)
+from p"facts_rational.dewy" import (fact_rational_assume fact_rational_fail fact_rational_truth)
+from p"refine_rational.dewy" import (ref_rational_atom)
 from p"node_store.dewy" import (node_aux2 node_with_aux2)
 from p"directives.jo" import (DIR_RUNTIME)
 from p"directive_queries.dewy" import (dir_policy)
@@ -145,6 +147,10 @@ ref_assume=(t0:int64 self:int64 args:array<int64> @s:FactState):>void=>$unsafe {
         }
         # (a store's element type says nothing without the array it is stored in)
         if atom.b.kind =? 6 and ref_fact_holder =? 0 {continue}
+        if ref_rational_atom(atom) {
+            fact_rational_assume(@s self atom)
+            continue
+        }
         if atom.op =? 'kw_in' {
             mem_assume(@s self ref_value(atom.b self args base @s) base)
             continue
@@ -247,6 +253,16 @@ ref_check_held=(n:int64 self:int64 args:array<int64> @s:FactState):>void=>$unsaf
             if truth <? 0 {
                 proven=false
                 if fact_policy =? 'RequireStatic' {ref_self_fail(n t self s false)}
+            }
+            continue
+        }
+        # (a rational against a constant, exactly: facts_rational; no precondition is lifted)
+        if ref_rational_atom(atom) {
+            let truth=fact_rational_truth(@s self atom)
+            if truth =? 0 {fact_rational_fail(n t atom true)}
+            if truth <? 0 {
+                proven=false
+                if fact_policy =? 'RequireStatic' or fact_query and ref_narrowing.has(n) {fact_rational_fail(n t atom false)}
             }
             continue
         }

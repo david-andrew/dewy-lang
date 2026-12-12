@@ -21,6 +21,8 @@ from p"checker_state.dewy" import (iu_maybe_array iu_maybe_source)
 from p"exact_marks.dewy" import (exact_has_node exact_has_progress_math exact_has_store)
 from p"exact_fact_transfer.dewy" import (FACT_WIDENED_SUM exact_fact_signed exact_fact_store exact_rep_value exact_shift_fact exact_value_fact)
 from p"expr.jo" import (CV IN rational_constants)
+from p"facts_rational.dewy" import (fact_rational_compare fact_rational_join)
+from p"refine_rational.dewy" import (ref_rational_on)
 from p"facts.jo" import (fact_requests fact_rest_elements FACT_PARITY FACT_ELEMENT_VALUE FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_TOTAL FACT_ACTIVE FACT_ASCII_TEXT FACT_CAP FACT_ELEMENT_AT_MOST FACT_ELEMENT_COPY FACT_ELEMENT_LENGTH FACT_ELEMENT_LENGTH_AT_MOST FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_SUPERSET FACT_KEYS_SOURCE FACT_KEY_SOURCE FACT_LENGTHS_SOURCE FACT_MAP_POSITIONS FACT_MEMBER FACT_PREP_CAPTURE FACT_PREP_INDEXED FACT_PREP_MAPPED FACT_SELF_INDEX FACT_SIB_BOUND FACT_TEXT_ID FACT_VALUE FactLoop FactLoan FactPaths FactProjection FactRoute FactState FactSummary fact_comprehension_sources fact_comprehensions fact_constructor_actuals fact_constructor_budget fact_constructor_calls fact_covered fact_divisors fact_either_wanted fact_equal_arrays fact_fork_entries fact_fork_nodes fact_hull_owner fact_loans fact_loop_exhausted fact_loop_steps fact_loops fact_member_shared fact_member_template fact_name_rational_lt fact_name_vals fact_owner fact_pending fact_pending_defers fact_policy fact_probe_on fact_push_frames fact_query fact_route_call fact_route_reuse fact_route_selectors fact_saving fact_selector_sources fact_shared_literals fact_slice fact_speculating fact_step_limit fact_sum_operand fact_summary_field fact_summary_owner fact_terms fact_validated FACT_ELEMENT_ASCII FACT_TRIMMED)
 from p"facts_slice_builder.dewy" import (fact_comparison)
 from p"facts_arith.dewy" import (fact_arithmetic fact_fresh fact_preread fact_selected fact_selected_rows fact_sum_source fact_u64_capped fact_u64_valued fact_unknown)
@@ -1480,6 +1482,7 @@ fc_if=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
     let joined_s=fact_join_ref(@s @no_s n)
     let joined=fact_new(@joined_s result FactTerm(type=hull))
     fact_join_length(@joined_s joined s y no_s z n)
+    if ref_rational_on() {fact_rational_join(@joined_s joined @s y @no_s z)}
     # (`x.f(…)` with x possibly a failure, error_ops forward_call: the failure passes on unchanged,
     # so what the call's own value has holds of the result's one value member, as for a
     # call's union result; `or_throw` and `??` then keep it)
@@ -3102,10 +3105,16 @@ fc_call_lib_pre=(n:CaptureWord @s:FactState @values:array<int64>):>int64=>$unsaf
         }
         return fact_new(@s fact_domain(T_BOOL) FactTerm('eq' numerator nothing))
     }
+    if ref_rational_on() {
+        let compared=fact_rational_compare(@s n values)
+        if compared not=? 0 {return compared}
+    }
     if values.length =? 2 and values[0] not=? 0 and values[1] not=? 0 and fact_rational_constructor(n) {return fact_rational_made(@s n values[0] values[1])}
     if values.length =? 1 and values[0] not=? 0 and fact_rational_promotion(n) {
         let result=fact_new(@s FactBound() FactTerm(type=ntype(n)))
         if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(result intern("numerator") false values[0]))}
+        # (an integer's denominator is 1: its order against a fraction, facts_rational)
+        if ref_rational_on() and s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(result intern("denominator") false fact_constant(@s 1)))}
         return result
     }
     let rarith=fact_rational_arith(n)

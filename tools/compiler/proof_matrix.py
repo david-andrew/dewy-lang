@@ -309,6 +309,18 @@ SCENARIOS = (
              own_loop=True,
              loop_body='let good:array<array<int64>> = []\n    loop _r in [0..2) {\n        {W}\n'
                        '        good = [loop p in rows if p.length =? 2 p]\n        {U}\n    }'),
+    # a guard on an exact rational against a fraction, and a contract that needs it (refine_rational)
+    Scenario('rational guard', 'rational contract', 'q:rational', '3/4',
+             'if q >? 1/2 {\n    {W}\n    {U}\n    }', 's = __pm_half(q)',
+             (Subject('q', 'int', 'rational', '1/4'), Subject('q.numerator', 'int', 'int', '1'),
+              Subject('q.denominator', 'int', 'int', '100')),
+             decls='__pm_half = (_q:rational<(>? 1/2)>):>int64 => 1\n'),
+    Scenario('rational guard', 'divisor', 'q:rational', '3/4',
+             'if q >? 0 {\n    {W}\n    {U}\n    }', 'printl(1 / q)',
+             (Subject('q', 'int', 'rational', '0'), Subject('q.numerator', 'int', 'int', '0'))),
+    Scenario('rational guard', 'divisor past a fraction', 'q:rational', '3/4',
+             'if q >? 1/2 {\n    {W}\n    {U}\n    }', 'printl(1 / q)',
+             (Subject('q', 'int', 'rational', '0'), Subject('q.numerator', 'int', 'int', '0'))),
     # a float guard and a vector-lane guard
     Scenario('float guard', 'index read', 't:float64', '2.5',
              'let xs = [5 6 7 8]\n    if 0.0 <=? t and t <? 4.0 {\n    {W}\n    {U}\n    }', 's = xs[int(t)]',

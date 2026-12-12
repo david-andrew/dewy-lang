@@ -1,0 +1,358 @@
+$runtime_checks
+# Facts for rational refinements (refine_rational.dewy): what is known of an exact rational's
+# order against constants, proved and assumed exactly.
+#
+# A rational value's facts live on its numerator term N (the "numerator" projection; the
+# denominator D is positive, a field refinement of the library's Rational):
+# - against 0, N's own interval: the value's sign is N's (facts_numeric's sign rules);
+# - against N/D's interval, `N in [lo hi]` and `D in [dlo dhi]` bound the value;
+# - against a constant c not 0, an order term O, the projection of N named for c, whose
+#   interval's sign is the sign of value - c. O carries a projection tying it to the D it
+#   was made with: a write of either field gives the value a new N or D, and an order term
+#   whose N or D is no longer the value's is ignored (assumption: equal N and D terms are
+#   equal values, so equal fractions).
+# A refined rational type on a value's term holds too: every write was checked against it.
+# Demand: only where some rational refinement exists (ref_rational_any), and only for terms
+# a check, an assumption or a guard names. A truth is O(projections of N + atoms of its type).
+from p"ast.jo" import (kid nkids nodes)
+from p"check.jo" import (fns lib_dir locals)
+from p"checker_tokens.dewy" import Tok
+from p"expr.jo" import (rational_constants)
+from p"facts.jo" import (FACT_CAP FactProjection FactState fact_terms)
+from p"facts_compare.dewy" import (fact_assume)
+from p"facts_index_writes.dewy" import (fact_add_projection fact_constant fact_new)
+from p"facts_projection_queries.dewy" import (fact_projection_after fact_projection_find fact_projection_first)
+from p"facts_value_queries.dewy" import (fact_bound)
+from p"facts_values.dewy" import (fact_domain fact_project)
+from p"rational_types.dewy" import (bundled_rational_type)
+from p"expression_types.dewy" import (ntype)
+from p"refine.jo" import (ref_predicates ref_spans)
+from p"refine_rational.dewy" import (REF_RATIONAL_CONST ref_rational_on ref_rational_atom ref_rational_intern ref_rational_order ref_rational_relation ref_rational_text ref_rational_value)
+from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactTerm RefAtom RefTerm)
+from p"types.jo" import (T_BOOL T_MATH_INT prune types)
+from p"util.jo" import (err_notes files intern name_of pos_file)
+from p"witness_nodes.dewy" import (wit_text)
+from p"witness_ops.dewy" import (wit_call_holding wit_call_text wit_contract_span wit_context wit_fail wit_op wit_unknown)
+
+FactRationalWord:type=int64<overflow='wrap'>
+
+# One end of what a value may be: known, p/r (r > 0), strict.
+RationalEnd:type=[known:bool=false p:int64=0 r:int64=1 strict:bool=false]
+RationalRange:type=[lo:RationalEnd=RationalEnd[] hi:RationalEnd=RationalEnd[] apart:array<int64>=[]]
+
+let fr_numerator:int64=0
+let fr_denominator:int64=0
+let fr_tie:int64=0
+# (the projection selector of each constant's order term, and back)
+let fr_selectors:dict<int64 int64>=dict<int64 int64>()
+let fr_constants:dict<int64 int64>=dict<int64 int64>()
+
+fr_names=():>void=>{
+    if fr_numerator =? 0 {
+        fr_numerator=intern("numerator")
+        fr_denominator=intern("denominator")
+        fr_tie=intern(" rational denominator")
+    }
+}
+fr_selector=(ci:int64):>int64=>{
+    let known=fr_selectors.get(ci)
+    if known not=? none {return known}
+    let selector=intern(" rational order {ref_rational_text(ci)}")
+    fr_selectors[ci]=selector
+    fr_constants[selector]=ci
+    selector
+}
+fr_cmp=(a:RationalEnd ci:int64):>int64=>{
+    let c=ref_rational_value(ci)
+    ref_rational_order(a.p a.r c[0] c[1])
+}
+fr_lower=(@range:RationalRange p:int64 r:int64 strict:bool):>void=>{
+    if r <=? 0 {return}
+    let lo=range.lo
+    if lo.known {
+        let o=ref_rational_order(p r lo.p lo.r)
+        if o <? 0 or o =? 0 and (lo.strict or not strict) {return}
+    }
+    range.lo=RationalEnd(true p r strict)
+}
+fr_upper=(@range:RationalRange p:int64 r:int64 strict:bool):>void=>{
+    if r <=? 0 {return}
+    let hi=range.hi
+    if hi.known {
+        let o=ref_rational_order(p r hi.p hi.r)
+        if o >? 0 or o =? 0 and (hi.strict or not strict) {return}
+    }
+    range.hi=RationalEnd(true p r strict)
+}
+# `value op c` known to hold: the range it gives
+fr_note=(@range:RationalRange op:Tok ci:int64):>void=>{
+    let c=ref_rational_value(ci)
+    if op =? 'gt' or op =? 'ge' or op =? 'eq' {fr_lower(@range c[0] c[1] op =? 'gt')}
+    if op =? 'lt' or op =? 'le' or op =? 'eq' {fr_upper(@range c[0] c[1] op =? 'lt')}
+    if op =? 'ne' {range.apart.push(ci)}
+}
+# The sign of value - c an order term's interval states
+fr_note_order=(@range:RationalRange b:FactBound ci:int64):>void=>{
+    if b.lo >=? 1 and b.lo not=? FACT_MIN {fr_note(@range 'gt' ci)}
+    else if b.lo >=? 0 and b.lo not=? FACT_MIN {fr_note(@range 'ge' ci)}
+    if b.hi <=? -1 and b.hi not=? FACT_MAX {fr_note(@range 'lt' ci)}
+    else if b.hi <=? 0 and b.hi not=? FACT_MAX {fr_note(@range 'le' ci)}
+    if b.nz {fr_note(@range 'ne' ci)}
+}
+# What is known of rational value v. O(projections of its numerator + atoms of its type).
+fr_range=(@s:FactState v:int64):>RationalRange=>$unsafe {
+    let range=RationalRange[]
+    if v <=? 0 or v >=? fact_terms.length {return range}
+    fr_names()
+    # (a refined rational type on the term: its contract held when the value was stored.
+    # Assumption: a term typed with a refinement was checked against it, as an integer
+    # term's refined domain is; a write to it is a new term, checked again)
+    let t=prune(fact_terms.ptr[v].type)
+    if types.ptr[t].kind =? 'refined' and types.ptr[t].bits >=? 0 {
+        loop atom in ref_predicates[FactRationalWord(types.ptr[t].st)] {
+            if ref_rational_atom(atom) {
+                let [op ci]=ref_rational_relation(atom)
+                fr_note(@range op ci)
+            }
+        }
+    }
+    let i=fact_projection_find(s v fr_numerator false)
+    if i <? 0 {return range}
+    let numerator=s.projections.ptr[i].value
+    let j=fact_projection_find(s v fr_denominator false)
+    let denominator=if j >=? 0 {s.projections.ptr[j].value} else {0}
+    let n=fact_bound(s numerator)
+    # (the denominator is at least 1: the field's own refinement)
+    let dlo:int64=1
+    let dhi:int64=FACT_MAX
+    if denominator not=? 0 {
+        let d=fact_bound(s denominator)
+        if d.lo >? 1 {dlo=d.lo}
+        if d.hi >=? dlo and d.hi not=? FACT_MAX {dhi=d.hi}
+    }
+    if n.lo not=? FACT_MIN {
+        if n.lo <? 0 {fr_lower(@range n.lo dlo false)}
+        else if dhi not=? FACT_MAX {fr_lower(@range n.lo dhi false)}
+        else {fr_lower(@range 0 1 n.lo >? 0)}
+    }
+    if n.hi not=? FACT_MAX {
+        if n.hi >? 0 {fr_upper(@range n.hi dlo false)}
+        else if dhi not=? FACT_MAX {fr_upper(@range n.hi dhi false)}
+        else {fr_upper(@range 0 1 n.hi <? 0)}
+    }
+    if n.nz {range.apart.push(ref_rational_intern(0 1 (-1)))}
+    # (order terms against other constants, while tied to this value's denominator.
+    # Assumption: N's and D's terms are this value's current fields; a write to either field,
+    # direct or through `@`, a closure, a callee or a copy, gives it a new N or D term)
+    if fr_constants.length =? 0 {return range}
+    let k=fact_projection_first(s numerator)
+    loop k >=? 0 {
+        let p=s.projections.ptr[k]
+        k=fact_projection_after(s k)
+        if p.element {continue}
+        let ci=fr_constants.get(p.selector)
+        if ci =? none {continue}
+        let tie=fact_projection_find(s p.value fr_tie false)
+        if tie <? 0 or denominator =? 0 or s.projections.ptr[tie].value not=? denominator {continue}
+        fr_note_order(@range fact_bound(s p.value) ci)
+    }
+    range
+}
+# Whether `v op c` holds: 1 proven, 0 refuted, -1 unknown. O(fr_range).
+fact_rational_truth=(@s:FactState v:int64 atom:RefAtom):>int64=>{
+    let [op ci]=ref_rational_relation(atom)
+    let range=fr_range(@s v)
+    let lo=range.lo
+    let hi=range.hi
+    let below=hi.known and (fr_cmp(hi ci) <? 0 or fr_cmp(hi ci) =? 0 and hi.strict)
+    let above=lo.known and (fr_cmp(lo ci) >? 0 or fr_cmp(lo ci) =? 0 and lo.strict)
+    let at_most=hi.known and fr_cmp(hi ci) <=? 0
+    let at_least=lo.known and fr_cmp(lo ci) >=? 0
+    if op =? 'gt' {return if above {1} else if at_most {0} else {-1}}
+    if op =? 'ge' {return if at_least {1} else if below {0} else {-1}}
+    if op =? 'lt' {return if below {1} else if at_least {0} else {-1}}
+    if op =? 'le' {return if at_most {1} else if above {0} else {-1}}
+    if op =? 'ne' {
+        if below or above or range.apart.contains(ci) {return 1}
+        if at_least and at_most {return 0}
+        return -1
+    }
+    -1
+}
+# The order term of v against constant ci (v's numerator for 0), made when `make`; 0 if none
+# (no room, or one made for another denominator). O(1) amortized.
+fr_order=(@s:FactState v:int64 ci:int64 make:bool):>int64=>$unsafe {
+    if v <=? 0 or s.projections.length + 3 >=? FACT_CAP {return 0}
+    fr_names()
+    let numerator=fact_project(@s v fr_numerator false T_MATH_INT)
+    if ref_rational_value(ci)[0] =? 0 {return numerator}
+    let denominator=fact_project(@s v fr_denominator false T_MATH_INT)
+    let selector=fr_selector(ci)
+    let i=fact_projection_find(s numerator selector false)
+    if i >=? 0 {
+        let o=s.projections.ptr[i].value
+        let tie=fact_projection_find(s o fr_tie false)
+        if tie >=? 0 and s.projections.ptr[tie].value =? denominator {return o}
+        return 0
+    }
+    if not make {return 0}
+    let o=fact_new(@s fact_domain(T_MATH_INT) FactTerm(type=T_MATH_INT))
+    fact_add_projection(@s FactProjection(numerator selector false o))
+    fact_add_projection(@s FactProjection(o fr_tie false denominator))
+    o
+}
+# The relation `value op c` as a boolean term over v's order term: 0 if none.
+fr_relation=(@s:FactState v:int64 op:Tok ci:int64):>int64=>{
+    let o=fr_order(@s v ci true)
+    if o =? 0 {return 0}
+    let zero=fact_constant(@s 0)
+    let term=if op =? 'gt' {FactTerm('lt' zero o)}
+        else if op =? 'ge' {FactTerm('le' zero o)}
+        else if op =? 'lt' {FactTerm('lt' o zero)}
+        else if op =? 'le' {FactTerm('le' o zero)}
+        else if op =? 'eq' {FactTerm('eq' o zero)}
+        else {FactTerm('ne' o zero)}
+    fact_new(@s fact_domain(T_BOOL) term)
+}
+# Assume v satisfies the atom (an entry's contract, an unproven check's). O(1).
+fact_rational_assume=(@s:FactState v:int64 atom:RefAtom):>void=>{
+    let [op ci]=ref_rational_relation(atom)
+    let relation=fr_relation(@s v op ci)
+    if relation not=? 0 {fact_assume(@s relation true)}
+}
+# Whether n is the library's `__lt__` or `__eq__` on a rational: a guard whose operands the
+# demanded slice keeps (facts_slice_prep), once some rational refinement exists. O(1).
+fact_rational_compare_call=(n:int64):>bool=>$unsafe {
+    if not ref_rational_on() or nodes.ptr[n].kind not=? 'call' or nodes.ptr[n].aux not=? 0 or nodes.ptr[n].sym <=? 0 or nkids(n) not=? 2 {return false}
+    let d=FactRationalWord(fns.ptr[FactRationalWord(nodes.ptr[n].sym)].decl)
+    if d =? 0 {return false}
+    let name=FactRationalWord(nodes.ptr[d].name)
+    (name =? intern("__lt__") or name =? intern("__eq__")) and files[pos_file(nodes.ptr[d].pos)].path =? "{lib_dir}/rational.dewy"
+}
+# A guard `q <? c`, `c <? q` or `q =? c` (the library's `__lt__` or `__eq__` on a rational
+# and a constant c not 0; 0 is facts_numeric's numerator test): its truth as a term over q's
+# order term against c, else 0. O(1) past the callee's identity.
+# Assumption: the library's comparison is exact (lib/rational.dewy `_lt`, `_eq` on normalized parts).
+fact_rational_compare=(@s:FactState n:int64 values:array<int64>):>int64=>$unsafe {
+    if not ref_rational_on() or values.length not=? 2 or nodes.ptr[n].kind not=? 'call' or nodes.ptr[n].aux not=? 0 or nodes.ptr[n].sym <=? 0 or nkids(n) not=? 2 {return 0}
+    let d=FactRationalWord(fns.ptr[FactRationalWord(nodes.ptr[n].sym)].decl)
+    if d =? 0 {return 0}
+    let name=FactRationalWord(nodes.ptr[d].name)
+    let lt=intern("__lt__")
+    if name not=? lt and name not=? intern("__eq__") or files[pos_file(nodes.ptr[d].pos)].path not=? "{lib_dir}/rational.dewy" {return 0}
+    loop i in [0..2) {
+        let e=kid(n i)
+        loop nodes.ptr[e].kind =? 'conv' {e=FactRationalWord(nodes.ptr[e].a)}
+        let ci:int64=0
+        if nodes.ptr[e].kind =? 'int_lit' and (nodes.ptr[e].flags & 2097152) =? 0 {ci=ref_rational_intern(nodes.ptr[e].ival 1 nodes.ptr[e].pos)}
+        else {
+            let parts=rational_constants.get(e)
+            if parts not=? none {ci=ref_rational_intern(parts[0] parts[1] nodes.ptr[e].pos)}
+        }
+        let other=1 - i
+        if ci =? 0 or values[other] =? 0 or not bundled_rational_type(ntype(kid(n other))) {continue}
+        if ref_rational_value(ci)[0] =? 0 {return 0}
+        # (`c < q` is q > c; `q < c` is q < c)
+        let op:Tok=if name =? lt {if i =? 0 {'gt'} else {'lt'}} else {'eq'}
+        return fr_relation(@s values[other] op ci)
+    }
+    0
+}
+# The error for an atom left unproven (refuted when the facts deny it).
+fact_rational_fail=(n:int64 t:int64 atom:RefAtom refuted:bool):>void=>$unsafe {
+    let shown=fr_shown(FactRationalWord(nodes.ptr[n].a))
+    let [op ci]=ref_rational_relation(atom)
+    let relation="{shown} {wit_op(op)} {ref_rational_text(ci)}"
+    let contract=ref_spans.get(FactRationalWord(types.ptr[t].st)) ?? 0
+    let own=wit_contract_span(n t)
+    if own not=? 0 {contract=own}
+    if refuted {
+        wit_context(contract)
+        let formal=fr_formal(n)
+        let want=if formal =? "" {"{wit_op(op)} {ref_rational_text(ci)}"} else {"{formal} {wit_op(op)} {ref_rational_text(ci)}"}
+        err_notes.push([(-1) "help: `{shown}` can never satisfy `{want}`: {if formal =? "" {"use"} else {"pass"}} a value that does"])
+        wit_fail(nodes.ptr[n].pos "refinement refuted: {shown} violates the declared contract")
+        return
+    }
+    # (a value with no text of its own, an `if`'s or a result's: the contract alone)
+    if shown =? "the value" {
+        wit_unknown(n FactBound() "refinement `{wit_op(op)} {ref_rational_text(ci)}`" contract "" bare=true)
+        return
+    }
+    let call=wit_call_text(wit_call_holding(n) 0)
+    let what=if call not=? "" {"refinement `{relation}` for `{call}`"} else {"refinement `{relation}`"}
+    wit_unknown(n FactBound() what contract relation bare=true)
+}
+# The value of `if c {y} else {z}` (or a join's) holds what both arms' values do: the hull
+# of their ranges, assumed on the joined value. Only rational values while rational
+# refinements exist. O(fr_range of each arm).
+# Assumption: y holds in s and z in no_s, the arms' states at the join (fc_if).
+fact_rational_join=(@joined_s:FactState joined:int64 @s:FactState y:int64 @no_s:FactState z:int64):>void=>$unsafe {
+    if joined <=? 0 or not bundled_rational_type(fact_terms.ptr[joined].type) {return}
+    let ry=if s.live {fr_range(@s y)} else {RationalRange[]}
+    let rz=if no_s.live {fr_range(@no_s z)} else {RationalRange[]}
+    if not s.live {ry=rz}
+    if not no_s.live {rz=ry}
+    let lo=fr_wider(ry.lo rz.lo true)
+    let hi=fr_wider(ry.hi rz.hi false)
+    if lo.known {
+        let relation=fr_relation(@joined_s joined (if lo.strict {'gt'} else {'ge'}) ref_rational_intern(lo.p lo.r (-1)))
+        if relation not=? 0 {fact_assume(@joined_s relation true)}
+    }
+    if hi.known {
+        let relation=fr_relation(@joined_s joined (if hi.strict {'lt'} else {'le'}) ref_rational_intern(hi.p hi.r (-1)))
+        if relation not=? 0 {fact_assume(@joined_s relation true)}
+    }
+    loop ci in ry.apart {
+        if rz.apart.contains(ci) {
+            let relation=fr_relation(@joined_s joined 'ne' ci)
+            if relation not=? 0 {fact_assume(@joined_s relation true)}
+        }
+    }
+}
+# The end of the two that admits more (the lower of two lower ends), known only when both are
+fr_wider=(a:RationalEnd b:RationalEnd lower:bool):>RationalEnd=>{
+    if not a.known or not b.known {return RationalEnd[]}
+    let o=ref_rational_order(a.p a.r b.p b.r)
+    if o =? 0 {return RationalEnd(true a.p a.r a.strict and b.strict)}
+    if (o <? 0) =? lower {a} else {b}
+}
+# The checked value as the program writes it: its text, a constant's value, else "the value"
+fr_shown=(e0:int64):>string=>$unsafe {
+    let shown=wit_text(e0)
+    if shown not=? "" {return shown}
+    let e=e0
+    loop e >? 0 and nodes.ptr[e].kind =? 'conv' {e=FactRationalWord(nodes.ptr[e].a)}
+    let parts=if e >? 0 {rational_constants.get(e)} else {none}
+    if parts not=? none {return if parts[1] =? 1 {"{parts[0]}"} else {"{parts[0]}/{parts[1]}"}}
+    # (a constant's direct construction, `Rational[numerator denominator shown]`: rational_constant)
+    if e >? 0 and nodes.ptr[e].kind =? 'call' and nkids(e) =? 3 and bundled_rational_type(ntype(e)) {
+        let top=fr_bare(kid(e 0))
+        let bottom=fr_bare(kid(e 1))
+        if nodes.ptr[top].kind =? 'int_lit' and nodes.ptr[bottom].kind =? 'int_lit' {
+            let r=nodes.ptr[bottom].ival
+            return if r =? 1 {"{nodes.ptr[top].ival}"} else {"{nodes.ptr[top].ival}/{r}"}
+        }
+    }
+    "the value"
+}
+# The parameter a checked argument is passed to, by name; "" elsewhere. (error path only)
+fr_formal=(n:int64):>string=>$unsafe {
+    let call=wit_call_holding(n)
+    if call <=? 0 or nodes.ptr[call].kind not=? 'call' or nodes.ptr[call].aux not=? 0 or nodes.ptr[call].sym <=? 0 {return ""}
+    let f=FactRationalWord(nodes.ptr[call].sym)
+    loop i in [0..nkids(call)) {
+        if kid(call i) =? n and i <? fns.ptr[f].params.length {return name_of(FactRationalWord(locals.ptr[FactRationalWord(fns.ptr[f].params[i])].name))}
+    }
+    ""
+}
+fr_bare=(e0:int64):>int64=>$unsafe {
+    let e=e0
+    loop e >? 0 and nodes.ptr[e].kind =? 'conv' {e=FactRationalWord(nodes.ptr[e].a)}
+    e
+}
+# Whether rational value v is known not to be 0 from its order facts. O(fr_range).
+fact_rational_nonzero=(@s:FactState v:int64):>bool=>{
+    let zero=ref_rational_intern(0 1 (-1))
+    fact_rational_truth(@s v RefAtom('ne' RefTerm[] RefTerm(kind=REF_RATIONAL_CONST value=zero))) =? 1
+}
