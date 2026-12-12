@@ -12944,12 +12944,31 @@ rd_dc_spawn=(@reader_ctx:ParserContext @reader_nodes:array<Node> token:DewyLexem
 # `xs...` where no spread goes (dw_expr's mistake, noted; the `...` read).
 rd_dc_spread_outside=(@reader_ctx:ParserContext pos:int64):>int64=>$unsafe {
     if reader_ctx.reader.dc_map_ok {
-        rd_dc_report(@reader_ctx pos "a comprehension collects one value per iteration. For `[loop r in xs r...]` on nested arrays, use `xs.flatten`. Otherwise, use `[loop r in xs loop x in r x]` with your spread expression as the inner iterable. See 'Flattening nested arrays' in the language guide")
+        let flat:string=rd_dc_spread_flatten(@reader_ctx)
+        if (flat as array<uint8>).length >? 0 {
+            rd_dc_report(@reader_ctx pos "a comprehension collects one value per iteration: {flat}")
+        } else {
+            rd_dc_report(@reader_ctx pos "a comprehension collects one value per iteration. For `[loop r in xs r...]` on nested arrays, use `xs.flatten`. Otherwise, use `[loop r in xs loop x in r x]` with your spread expression as the inner iterable. See 'Flattening nested arrays' in the language guide")
+        }
     } else {
         rd_dc_report(@reader_ctx pos "spread is supported inside array or record literals and call arguments: `[values... item]`, `[base... field=value]`, `add(pair...)`")
     }
     reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
     1
+}
+
+# The exact repair of `[loop row in rows row...]` with the `...` at dc_parser.at: "replace `…`
+# with `rows.flatten`", or "" for another comprehension.
+rd_dc_spread_flatten=(@reader_ctx:ParserContext):>string=>$unsafe {
+    let at:int64=reader_ctx.at
+    if at <? 6 or at + 1 >=? reader_ctx.tokens.length {return ""}
+    let tokens=reader_ctx.tokens.ptr
+    if tokens[at + 1].symbol not=? 'rbrack' or tokens[at - 3].symbol not=? 'kw_in' or tokens[at - 5].symbol not=? 'kw_loop' or tokens[at - 6].symbol not=? 'lbrack' {return ""}
+    if tokens[at - 1].kind not=? 'identifier' or tokens[at - 2].kind not=? 'identifier' or tokens[at - 4].kind not=? 'identifier' {return ""}
+    let row:string=rd_dn_payload(@reader_ctx tokens[at - 4])
+    let rows:string=rd_dn_payload(@reader_ctx tokens[at - 2])
+    if rd_dn_payload(@reader_ctx tokens[at - 1]) not=? row {return ""}
+    "replace `[loop {row} in {rows} {row}...]` with `{rows}.flatten`"
 }
 
 # `lazy expr`: a generator value whose body runs only when pulled.
