@@ -15,7 +15,7 @@ from p"exact_marks.dewy" import (exact_has_node exact_has_store)
 from p"expr.jo" import (CV IN)
 from p"checks_thin_expr.dewy" import (oversized_literal)
 from p"facts.jo" import (FACT_ACTIVE FACT_CAP FACT_CLAMPED FACT_ELEMENT_BELOW FACT_ELEMENT_COPY FACT_ELEMENT_LENGTH FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_VALUE FACT_MEMBER FACT_PREP_INDEXED FACT_PREP_MAPPED FACT_ROW_ELEMENTS FACT_ROW_SOURCE FACT_SELF_INDEX FactLoop FactProjection FactPushes FactState fact_carried_cache fact_comprehensions fact_hull_owner fact_loop_exhausted fact_owner fact_push_frames fact_pushed_rows_cache fact_slice fact_speculating fact_summary_assumed fact_summary_owner fact_terms)
-from p"facts_guards.dewy" import (fact_summary_cap_assumed fact_summary_iterating)
+from p"facts_guards.dewy" import (fact_call_facts_on fact_summary_cap_assumed fact_summary_iterating)
 from p"facts_slice_prep.dewy" import (fact_slice_flags)
 from p"facts_values.dewy" import (fact_domain fact_scalar fact_type fact_place fact_project)
 from p"facts_compare.dewy" import (fact_assume fact_compare fact_distance fact_shortest fact_add_fits)
@@ -1489,8 +1489,15 @@ fact_iterate=(n:PushWord @s:FactState range:bool base:PushWord lo:PushWord hi:Pu
     # A terminal pop needs the ordinary bounds proof on its actual path.
     # Iterate to keep entry facts that hold on every real backedge; the mark
     # only requests the existing solver and supplies no fact about a length.
-    let terminal_pop=has_flag(n NF_TERMINAL_RESIZE)
-    if fact_loop_exhausted or (not sum_balanced and not terminal_pop and not fact_iterates(n sums) and not fact_lockstep_iterates(n s)) {return false}
+    let iterate_resize=has_flag(n NF_TERMINAL_RESIZE)
+    # On a failed proof, a captured length bound can request the same solver:
+    # only entry and actual backedges constrain the header. A returning or
+    # breaking write still takes effect immediately on its own path.
+    if not iterate_resize and range and fact_call_facts_on and fact_summary_owner =? 0 and hi >? 0 {
+        let origin=fact_projection_origin(s hi)
+        iterate_resize=origin >=? 0 and not s.projections[origin].element and s.projections[origin].selector =? -1
+    }
+    if fact_loop_exhausted or (not sum_balanced and not iterate_resize and not fact_iterates(n sums) and not fact_lockstep_iterates(n s)) {return false}
     # (a summary run that skips the body has no backedge to iterate)
     if fact_summary_owner not=? 0 and not sum_balanced and not fact_may_return(PushWord(nodes.ptr[n].b)) {return false}
     let outer=fact_speculating
