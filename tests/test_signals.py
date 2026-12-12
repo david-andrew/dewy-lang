@@ -104,7 +104,9 @@ def test_unused_sources_install_nothing(compiler, tmp_path, import_signals):
         assert line(child) == 'ready\n'
         status = Path(f'/proc/{child.pid}/status').read_text()
         caught = int(next(row.split()[1] for row in status.splitlines() if row.startswith('SigCgt:')), 16)
-        public = [signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGWINCH, signal.SIGUSR1, signal.SIGUSR2]
+        # (SIGINT and SIGTERM are taken while output goes to a pipe, only to write it out before
+        # the signal ends the program by its default action: lib/core/rt.jo __out_signals)
+        public = [signal.SIGHUP, signal.SIGWINCH, signal.SIGUSR1, signal.SIGUSR2]
         assert all(not caught & (1 << (sig - 1)) for sig in public)
         os.kill(child.pid, signal.SIGINT)
         child.communicate(timeout=10)

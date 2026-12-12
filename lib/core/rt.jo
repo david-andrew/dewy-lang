@@ -723,8 +723,10 @@ __read_fd_unbudgeted = (fd: int, p: *u8, n: int) -> int:
 
 # Standard output: straight to a terminal (each print at once, one write), collected in a buffer
 # when it goes to a file or a pipe (much faster for many lines). The buffer is emptied before
-# anything goes to standard error (so the two keep their order), before reading input, once a
-# frame in a game, when a program sleeps or ends, and when it fills.
+# anything goes to standard error (so the two keep their order), before reading input, before
+# starting or waiting for a child process, before a network wait (a server's "listening" line
+# reaches the program that started it), once a frame in a game, when a program sleeps or ends
+# (a panic, or Ctrl-C or SIGTERM: __out_signals), and when it fills.
 __obuf: *u8 = null
 __olen = 0
 __omode = 0                     # 0: not known yet, 1: a terminal (or the web), 2: buffered
@@ -741,6 +743,7 @@ __out = (p: *u8, n: int, line_end: bool):
         if __omode == 0:
             __omode = 2
             if __stdout_tty(): __omode = 1
+            else: __out_signals()
         if __out_direct:
             __write_fd(1, p, n)
             return
@@ -772,6 +775,45 @@ __stdout_tty = () -> bool:
         # (TCGETS writes what it knows of the terminal: into the buffer, not wanted yet)
         if __obuf == null: __obuf = __os_raw_pages(__OCAP)
         syscall(16, 1, 0x5401, __obuf) == 0
+
+# Output collected for a pipe or file is written out when Ctrl-C (SIGINT) or SIGTERM ends the
+# program, which then still ends by that signal (its status, as a shell sees it, unchanged).
+# Only a signal left at its default action is taken: one the program, or what started it,
+# ignores or handles stays as it was. (A handler installed later, lib/std/signal_core.jo,
+# saves this one and calls it for a signal it does not take itself.)
+__out_signals = ():
+    when TARGET == "linux":
+        loop sig in [2, 15]:
+            old = (1, 0, 0, 0)
+            if syscall(13, sig, 0, &old, 8) != 0 or old.0 != 0: continue
+            h: cfn(i32) = __out_signal
+            act = (h as int, 0x04000000, h as int, 0)           # SA_RESTORER (never returned to)
+            syscall(13, sig, &act, 0, 8)                        # rt_sigaction
+    else when TARGET == "macos":
+        loop sig in [2, 15]:
+            old = (1, 0)
+            if __c_sigaction(i32(sig), null, &old as *u8) != 0 or old.0 != 0: continue
+            h: cfn(i32) = __out_signal
+            act = (h as int, 0x14 << 32)                        # SA_RESETHAND | SA_NODEFER
+            __c_sigaction(i32(sig), &act as *u8, null)
+
+# (async-signal-safe: one write; then the default action, unblocked, ends the program by the
+# signal. Called from a later handler that masks it, it ends the program once that returns.)
+@cabi
+__out_signal = (signal: i32):
+    sig = int(signal)
+    __out_flush()
+    when TARGET == "linux":
+        dfl = (0, 0, 0, 0)
+        syscall(13, sig, &dfl, 0, 8)
+        set = 1 << (sig - 1)
+        syscall(14, 1, &set, 0, 8)                              # rt_sigprocmask(SIG_UNBLOCK)
+        syscall(234, syscall(39), syscall(186), sig)            # tgkill
+        __exit_raw(128 + sig)
+    else when TARGET == "macos":
+        dfl = (0, 0)
+        __c_sigaction(i32(sig), &dfl as *u8, null)
+        syscall(62, syscall(39), sig)                           # kill
 
 @noinline
 __write_err = (s: str):

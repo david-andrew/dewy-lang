@@ -5773,6 +5773,13 @@ exception break`). `console.read_stdin` reads all of standard input and gives
 `string | FileError | Canceled | InvalidUtf8`. Standard input that is not UTF-8
 is never a `string`: every reader reports it as `InvalidUtf8`, as `read_text`
 does for a file.
+On a terminal, `print` and `printl` show at once, a `print` without a line break
+too (a prompt, a `\r` progress line). Output to a file or a pipe is collected and
+written in large pieces, and written out whenever the program waits or stops: before
+it reads standard input, starts or waits for a child process, waits on the network
+or sleeps, before anything goes to standard error or a `$breakpoint` prompt, and when
+it ends, by a panic, Ctrl-C or SIGTERM too (it still ends by that signal). A server's
+`printl("listening on {port}")` reaches a parent reading the pipe while it waits.
 A failed write to standard output does not stop `printl`, which stays `void`: the
 program ends with `error: could not write standard output` and exit 1. Output to a
 closed pipe (`| head`) ends the program quietly.
