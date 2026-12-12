@@ -1,0 +1,93 @@
+$runtime_checks
+
+E1:type = type of error & [code:int64]
+E2:type = type of error & [msg:string]
+E3:type = type of error & [a:int64 b:int64]
+E4:type = type of error & []
+E5:type = type of error & [tag:string n:int64]
+E6:type = type of error & [flag:bool]
+
+produce = (k:int64):>int64 | E1 | E2 | E3 | E4 | E5 | E6 => {
+    if k =? 1 return E1[11]
+    if k =? 2 return E2["two"]
+    if k =? 3 return E3[3 4]
+    if k =? 4 return E4[]
+    if k =? 5 return E5["five" 5]
+    if k =? 6 return E6[true]
+    k * 10
+}
+
+forward_plain = (k:int64):>string | E1 | E2 | E3 | E4 | E5 | E6 => {
+    let v = produce(k) or_throw
+    "ok:{v}"
+}
+
+produce_opt = (k:int64):>int64? | E1 | E2 | E3 | E4 | E5 | E6 => {
+    if k =? 0 return none
+    produce(k)
+}
+
+forward_keep_none = (k:int64):>string | E1 | E2 | E3 | E4 | E5 | E6 => {
+    let v = (produce_opt(k) or_throw<E1 | E2 | E3 | E4 | E5 | E6>) ?? return "empty"
+    "val:{v}"
+}
+
+forward_with_none = (k:int64):>int64? | E1 | E2 | E3 | E4 | E5 | E6 => {
+    let v = produce_opt(k) or_throw
+    v + 1
+}
+
+produce_two = (k:int64):>int64 | string | E1 | E2 | E3 | E4 | E5 | E6 => {
+    if k =? 10 return "ten"
+    produce(k)
+}
+
+forward_two = (k:int64):>string | E1 | E2 | E3 | E4 | E5 | E6 => {
+    let v = produce_two(k) or_throw
+    if v is? string return "s:{v}"
+    "n:{v}"
+}
+
+describe_any = (x:string | E1 | E2 | E3 | E4 | E5 | E6):>string => {
+    if x is? error {
+        return match x {
+            e:E1 => "E1:{e.code}"
+            e:E2 => "E2:{e.msg}"
+            e:E3 => "E3:{e.a},{e.b}"
+            _:E4 => "E4"
+            e:E5 => "E5:{e.tag}:{e.n}"
+            e:E6 => "E6:{e.flag}"
+        }
+    }
+    "STR:{x}"
+}
+
+describe_opt = (x:int64? | E1 | E2 | E3 | E4 | E5 | E6):>string => {
+    if x is? none return "NONE"
+    if x is? E1 | E2 | E3 | E4 | E5 | E6 {
+        return match x {
+            e:E1 => "E1:{e.code}"
+            e:E2 => "E2:{e.msg}"
+            e:E3 => "E3:{e.a},{e.b}"
+            _:E4 => "E4"
+            e:E5 => "E5:{e.tag}:{e.n}"
+            e:E6 => "E6:{e.flag}"
+        }
+    }
+    "INT:{x}"
+}
+
+main = ():>void => {
+    loop k in [0 1 2 3 4 5 6 7] {
+        printl"p {k}: {describe_any(forward_plain(k))}"
+    }
+    loop k in [0 1 2 4 7] {
+        printl"kn {k}: {describe_any(forward_keep_none(k))}"
+    }
+    loop k in [0 1 3 7] {
+        printl"wn {k}: {describe_opt(forward_with_none(k))}"
+    }
+    loop k in [2 5 7 10] {
+        printl"t {k}: {describe_any(forward_two(k))}"
+    }
+}

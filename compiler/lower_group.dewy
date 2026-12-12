@@ -10,7 +10,7 @@ from p"expression_types.dewy" import (ntype)
 from p"checked_expression_nodes.dewy" import (mk_ident_local)
 
 from p"refine_metadata.dewy" import (str_set_of)
-from p"lower_primitives.dewy" import (const_ro_has const_ro_off rt_const rt_global rt_global_word bounds_check call_eval_order data_writable e_call_nr e_call_nr1 e_call_nr2 e_call_nr3 e_call_nr4 e_daddr e_faddr e_gaddr fixed_index_domain fmt_field global_addr_off inst_mutmask json_field json_key lf_helper lf_of_inst lit loc_data loc_str null_check rt set_text_table set_word_moved str_data str_data_id tuple_off)
+from p"lower_primitives.dewy" import (const_ro_has const_ro_off rt_const rt_global rt_global_word bounds_check call_eval_order data_writable e_call_nr e_call_nr1 e_call_nr2 e_call_nr3 e_call_nr4 e_daddr e_faddr e_gaddr fixed_index_domain fmt_field global_addr_off inst_mutmask json_field json_key lf_helper lf_of_inst lit loc_data loc_str null_check rt set_text_table set_word_moved str_data str_data_id tuple_off union_remap_table)
 from p"lower_closures.dewy" import (closure_env_shareable closure_scalar_environment closure_size drop_stack_closure env_layout partial_layout spawn_body spawn_owned_capture stack_closure_local stack_closure_target)
 from p"lower_scalars.dewy" import (all_const byte_eq_type byte_offset_plain const_array f2i_i32 float_op gen_eq gen_match_lookup gen_value_dotname gen_value_float_lit gen_value_int_lit gen_value_none_lit int_op is_plain_ctor is_slice math_int_guard negate_cmp never_after never_value pat_int positive_modulus range_cmp range_tail same_range_read saturate_binary saturate_shift sdiv_wrap stepped_done text_source vec_comps wide_shift)
 from p"lower_views.dewy" import (bounded_open_for declared_in_scope fixed_path_of fp_end held_encode_addr held_opt_reg is_forced_fresh_array is_uniq_array plain_read reserve_comprehension simple_cond uq_end)
@@ -3897,25 +3897,119 @@ gen_conv=(e:LGWord):>Val=>$unsafe {
         let ums=union_members(source_type)
         let ump=ums.ptr
         let num:LGWord=LGWord(ums.length)
+        let tms=union_members(to)
+        let tmp=tms.ptr
+        let to_num:LGWord=LGWord(tms.length)
+        let has_ref_arm=ref_union_arms.length >? 0 and ref_union_arms.has(e)
+        let map:array<int64>=[]
+        map.reserve(int64(num))
+        let can_fast=num >=? 2
+        let armed_any=false
+        let src_pay:LGWord=-1
+        let dst_pay:LGWord=-1
+        let max_copy:LGWord=0
+        let excl_count:LGWord=0
+        let excl_idx:LGWord=-1
         loop i in [LGWord(0)..num) {
             let m:LGWord=LGWord(ump[i])
-            iff(e_bin('eq' VI tag e_iconst(i)));
             let j=union_holder(to m false)
-            # (a refined arm a checked argument reaches, refine_rare ref_union_arm_checks: the
-            # same representation)
-            let armed=j <? 0 and ref_union_arms.length >? 0 and ref_union_arms.has(e)
-            if armed {j=union_arm_holder(to m)}
-            if j <? 0 {narrowing_failed(e)}
-            else {
-                e_store(d 0 e_iconst(j) 4);
-                let fo:LGWord=LGWord(fields.ptr[LGWord(variants.ptr[LGWord(structs.ptr[fsi].variants) + i].fields)].offset)
-                let to_off:LGWord=LGWord(fields.ptr[LGWord(variants.ptr[LGWord(structs.ptr[tsi].variants) + j].fields)].offset)
-                let tm=union_members(to)[j]
-                if str_set_of(m) not=? 0 and str_set_of(tm) not=? 0 and not type_eq(tm m) {e_store(d to_off set_word_narrowed(e e_load(VI src fo tsize(m)) m tm) tsize(tm));}
-                else if tsize(m) not=? tsize(tm) {store_val(tm d to_off load_val(m src fo));}
-                else if tsize(m) >? 0 {e_copy(e_addi(d to_off) e_addi(src fo) tsize(m));}
+            if j <? 0 and has_ref_arm {
+                j=union_arm_holder(to m)
+                if j >=? 0 {armed_any=true}
             }
-            endc();
+            map.push(j)
+            if j <? 0 {
+                excl_count += 1
+                excl_idx=i
+            } else if can_fast {
+                let tm:LGWord=LGWord(tmp[j])
+                let msz=tsize(m)
+                if (str_set_of(m) not=? 0 and str_set_of(tm) not=? 0 and not type_eq(tm m)) or msz not=? tsize(tm) {
+                    can_fast=false
+                } else if msz >? 0 {
+                    let fo:LGWord=LGWord(fields.ptr[LGWord(variants.ptr[LGWord(structs.ptr[fsi].variants) + i].fields)].offset)
+                    let to_off:LGWord=LGWord(fields.ptr[LGWord(variants.ptr[LGWord(structs.ptr[tsi].variants) + j].fields)].offset)
+                    if src_pay <? 0 {src_pay=fo} else if src_pay not=? fo {can_fast=false}
+                    if dst_pay <? 0 {dst_pay=to_off} else if dst_pay not=? to_off {can_fast=false}
+                    if msz >? max_copy {max_copy=msz}
+                }
+            }
+        }
+        if can_fast and max_copy >? 0 and (src_pay <? 0 or dst_pay <? 0 or src_pay + max_copy >? tsize(source_type) or dst_pay + max_copy >? tsize(to)) {
+            can_fast=false
+        }
+        let emitted_fast=false
+        if can_fast {
+            let new_tag:LGWord=-1
+            if excl_count =? 0 {
+                let d0:LGWord=LGWord(map.ptr[0])
+                let split:LGWord=-1
+                let simple=true
+                loop i in [LGWord(1)..num) {
+                    let delta:LGWord=LGWord(map.ptr[i]) - i
+                    if split <? 0 {
+                        if delta =? d0 {continue}
+                        if delta =? d0 + 1 {split=i; continue}
+                    } else if delta =? d0 + 1 {continue}
+                    simple=false
+                    break
+                }
+                if simple {
+                    let base=if d0 =? 0 {tag} else {e_addi(tag d0)}
+                    new_tag=if split <? 0 {base} else {e_bin('add' VI base e_bin('ges' VI tag e_iconst(split)))}
+                }
+            } else if excl_count =? 1 {
+                let d0:LGWord=if excl_idx >? 0 {LGWord(map.ptr[0])} else {LGWord(map.ptr[1])}
+                let simple=true
+                loop i in [LGWord(0)..num) {
+                    if i =? excl_idx {continue}
+                    let want:LGWord=if i <? excl_idx {i + d0} else {i + d0 - 1}
+                    if LGWord(map.ptr[i]) not=? want {simple=false; break}
+                }
+                if simple {
+                    iff(e_bin('eq' VI tag e_iconst(excl_idx)));
+                    narrowing_failed(e)
+                    endc();
+                    if excl_idx =? 0 {new_tag=if d0 - 1 =? 0 {tag} else {e_addi(tag d0 - 1)}}
+                    else if excl_idx =? num - 1 {new_tag=if d0 =? 0 {tag} else {e_addi(tag d0)}}
+                    else {
+                        let base=if d0 =? 0 {tag} else {e_addi(tag d0)}
+                        new_tag=e_bin('sub' VI base e_bin('gts' VI tag e_iconst(excl_idx)))
+                    }
+                }
+            }
+            if new_tag <? 0 and num >=? 4 {
+                let tbl_off=union_remap_table(source_type to map to_num not armed_any)
+                new_tag=e_load(VI e_bin('add' VI e_daddr(tbl_off) e_bin('shl' VI tag e_iconst(2))) 0 4)
+                if excl_count >? 0 {
+                    iff(e_bin('eq' VI new_tag e_iconst(to_num)));
+                    narrowing_failed(e)
+                    endc();
+                }
+            }
+            if new_tag >=? 0 {
+                e_store(d 0 new_tag 4);
+                if max_copy >? 0 {e_copy(e_addi(d dst_pay) e_addi(src src_pay) max_copy);}
+                emitted_fast=true
+            }
+        }
+        if not emitted_fast {
+            loop i in [LGWord(0)..num) {
+                let m:LGWord=LGWord(ump[i])
+                iff(e_bin('eq' VI tag e_iconst(i)));
+                let j=map.ptr[i]
+                if j <? 0 {narrowing_failed(e)}
+                else {
+                    e_store(d 0 e_iconst(j) 4);
+                    let fo:LGWord=LGWord(fields.ptr[LGWord(variants.ptr[LGWord(structs.ptr[fsi].variants) + i].fields)].offset)
+                    let to_off:LGWord=LGWord(fields.ptr[LGWord(variants.ptr[LGWord(structs.ptr[tsi].variants) + j].fields)].offset)
+                    let tm:LGWord=LGWord(tmp[j])
+                    if str_set_of(m) not=? 0 and str_set_of(tm) not=? 0 and not type_eq(tm m) {e_store(d to_off set_word_narrowed(e e_load(VI src fo tsize(m)) m tm) tsize(tm));}
+                    else if tsize(m) not=? tsize(tm) {store_val(tm d to_off load_val(m src fo));}
+                    else if tsize(m) >? 0 {e_copy(e_addi(d to_off) e_addi(src fo) tsize(m));}
+                }
+                endc();
+            }
         }
         if ref_union_arms.length >? 0 and node_aux2(nodes.ptr[e].op_ext) not=? 0 and ref_union_arms.has(e) {
             refine_gen_union_standalone(e d)

@@ -76,6 +76,7 @@ uu_mk_union=(ms0:array<int64>):>UWord=>$unsafe {
     let has_none=false
     let flattened_none=false
     let payload_none=false
+    let has_var=false
     let mn=UWord(ms0.length)
     let mp=ms0.ptr
     let mi:UWord=0
@@ -83,23 +84,26 @@ uu_mk_union=(ms0:array<int64>):>UWord=>$unsafe {
     let wi:UWord=w0
     loop mi <? mn or wi <? UWord(uu_work.length) {
         let m:UWord=0
-        if mi <? mn {m=tu_prune(UWord(mp[mi])); mi += 1}
-        else {m=tu_prune(UWord(uu_work.ptr[wi])); wi += 1}
-        let k=uu_inputs[0].types[0].ptr[m].kind
+        if mi <? mn {m=UWord(mp[mi]); mi += 1}
+        else {m=UWord(uu_work.ptr[wi]); wi += 1}
+        let tp=uu_inputs[0].types[0].ptr
+        if tp[m].kind =? 'var' and tp[m].ref not=? 0 {m=tu_prune(m)}
+        let tm=tp + m
+        let k=tm[0].kind
         if m =? uu_inputs[0].never[0] {continue} # (a value that never exists adds nothing)
         if k =? 'none_lit' {has_none=true}
         # A nested optional is a payload with two independent presence bits.
         # Keep it as one union alternative; flattening it would erase states.
         # Defer unresolved payloads too: substitution may make them optional.
-        else if k =? 'opt' and not tu_has_var(UWord(uu_inputs[0].types[0].ptr[m].elem)) and uu_inputs[0].types[0].ptr[tu_prune(UWord(uu_inputs[0].types[0].ptr[m].elem))].kind not=? 'opt' {
+        else if k =? 'opt' and not tu_has_var(UWord(tm[0].elem)) and tp[tu_prune(UWord(tm[0].elem))].kind not=? 'opt' {
             has_none=true
             flattened_none=true
-            uu_work.push(UWord(uu_inputs[0].types[0].ptr[m].elem))
+            uu_work.push(UWord(tm[0].elem))
         }
-        else if k =? 'enum_' and uu_inputs[0].structs[0].ptr[UWord(uu_inputs[0].types[0].ptr[m].st)].union_ {
+        else if k =? 'enum_' and uu_inputs[0].structs[0].ptr[UWord(tm[0].st)].union_ {
             # m is already pruned. Growing this private work list cannot move
             # the type argument arena; borrow that fixed member run once.
-            let si=UWord(uu_inputs[0].types[0].ptr[m].st)
+            let si=UWord(tm[0].st)
             let first=UWord(uu_inputs[0].structs[0].ptr[si].targs)
             let count=UWord(uu_inputs[0].structs[0].ptr[si].ntargs)
             let members=uu_inputs[0].args[0].ptr
@@ -107,19 +111,54 @@ uu_mk_union=(ms0:array<int64>):>UWord=>$unsafe {
         }
         else {
             if k =? 'opt' {payload_none=true}
-            let dup=false
-            let msn=UWord(ms.length)
-            let msp=ms.ptr
-            loop j in [UWord(0)..msn) {
-                let x=UWord(msp[j])
-                if x =? m or tu_equal(x  m) {dup=true; break}
-            }
-            if not dup {ms.push(m)}
+            if k =? 'var' or (UWord(tm[0].flags) & 1) not=? 0 {has_var=true}
+            ms.push(m)
         }
     }
     if UWord(uu_work.length) >? w0 {__set_len(uu_work w0)}
+    # Concrete types are canonicalized (tu_equal iff id equal): sort and
+    # adjacent-dedup in O(M) on near-sorted inputs instead of O(M^2) tu_equal.
+    if not has_var {
+        let msn=UWord(ms.length)
+        if msn >? 1 {
+            let msp=ms.ptr
+            loop i in [UWord(1)..msn) {
+                let v=msp[i]
+                let j=i
+                loop j >? 0 and msp[j - 1] >? v {
+                    msp[j]=msp[j - 1]
+                    j -= 1
+                }
+                msp[j]=v
+            }
+            let w:UWord=1
+            loop i in [UWord(1)..msn) {
+                if msp[i] not=? msp[w - 1] {
+                    if w not=? i {msp[w]=msp[i]}
+                    w += 1
+                }
+            }
+            if w <? msn {__set_len(ms int64(w))}
+        }
+    } else if ms.length >? 1 {
+        let uniq:array<int64>=[]
+        uniq.reserve(ms.length)
+        loop i in [0..ms.length) {
+            let m=UWord(ms.ptr[i])
+            let dup=false
+            let un=UWord(uniq.length)
+            let up=uniq.ptr
+            loop j in [UWord(0)..un) {
+                let x=UWord(up[j])
+                if x =? m or tu_equal(x  m) {dup=true; break}
+            }
+            if not dup {uniq.push(m)}
+        }
+        ms=uniq
+    }
     # Literal string sets join into one set: `Damage | 'none'` with
     # `Damage = 'torn' | 'checksum'` is the set of all three.
+    let need_sort=has_var
     if uu_inputs[0].sets[0].length >? 2 {
         let sets:UWord=0
         let total_texts:UWord=0
@@ -164,16 +203,21 @@ uu_mk_union=(ms0:array<int64>):>UWord=>$unsafe {
             }
             rest.push(uu_inputs[0].host[0].str_set_type(texts))
             ms=rest
+            need_sort=true
         }
     }
     # sort by type id (few members: insertion sort)
-    loop i in [1..ms.length) {
-        let j=i
-        loop j >? 0 and ms[j - 1] >? ms[j] {
-            let tmp=ms[j]
-            ms[j] = ms[j - 1]
-            ms[j - 1] = tmp
-            j -= 1
+    if need_sort {
+        let msn=UWord(ms.length)
+        let msp=ms.ptr
+        loop i in [UWord(1)..msn) {
+            let v=msp[i]
+            let j=i
+            loop j >? 0 and msp[j - 1] >? v {
+                msp[j]=msp[j - 1]
+                j -= 1
+            }
+            msp[j]=v
         }
     }
     let r=uu_inputs[0].none_[0]
@@ -272,13 +316,37 @@ uu_create=(ms:array<int64> stable:bool):>UWord=>$unsafe {
 
 # Membership retains the original first structural match. No service can grow
 # arenas inside this walk; literal-set publication below reacquires after calls.
-uu_index=(u:UWord m:UWord):>UWord=>$unsafe {
-    let si=UWord(uu_inputs[0].types[0].ptr[tu_prune(u)].st)
-    let first=UWord(uu_inputs[0].structs[0].ptr[si].targs)
-    let count=UWord(uu_inputs[0].structs[0].ptr[si].ntargs)
-    let members=uu_inputs[0].args[0].ptr
+uu_index=(u0:UWord m0:UWord):>UWord=>$unsafe {
+    let tp=uu_inputs[0].types[0].ptr
+    let u=u0
+    if tp[u].kind =? 'var' and tp[u].ref not=? 0 {u=tu_prune(u)}
+    let m=m0
+    if tp[m].kind =? 'var' and tp[m].ref not=? 0 {m=tu_prune(m)}
+    let tu=tp + u
+    let si=UWord(tu[0].st)
+    let stp=uu_inputs[0].structs[0].ptr + si
+    let first=UWord(stp[0].targs)
+    let count=UWord(stp[0].ntargs)
+    let members=uu_inputs[0].args[0].ptr + first
+    if ((UWord(tu[0].flags) | UWord(tp[m].flags)) & 1) =? 0 and tp[m].kind not=? 'var' {
+        if count >? 6 and uu_candidates.length >? 0 {
+            let lo:UWord=0
+            let hi:UWord=count
+            loop lo <? hi {
+                let mid:UWord=(lo + hi) >> 1
+                let x=UWord(members[mid])
+                if x =? m {return mid}
+                if x <? m {lo=mid + 1} else {hi=mid}
+            }
+            return -1
+        }
+        loop i in [UWord(0)..count) {
+            if UWord(members[i]) =? m {return i}
+        }
+        return -1
+    }
     loop i in [UWord(0)..count) {
-        if tu_equal(UWord(members[first + i]) m) {return i}
+        if tu_equal(UWord(members[i]) m) {return i}
     }
     -1
 }

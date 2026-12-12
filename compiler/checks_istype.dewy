@@ -45,6 +45,15 @@ istype_family=(n:int64 orig:int64 at:int64 tt:int64):>int64=>$unsafe {
         condition=mk('bool_lit' pos)
         if selected.length >? 0 {nodes.ptr[condition].ival=1}
     }
+    else if is_union(at) and selected.length >? 1 and actual.length - selected.length <? selected.length {
+        let rest:array<int64>=[]
+        loop member in actual {
+            if not selected.contains(member) {rest.push(member)}
+        }
+        let neg=mk('not_' pos)
+        nodes.ptr[neg].a=int32(members_test(subj rest pos))
+        condition=neg
+    }
     else {condition=members_test(subj selected pos)}
     is_rewritten(n orig condition)
 }
@@ -55,7 +64,19 @@ istype_members=(n:int64 orig:int64 u:int64 tt:int64 optional:bool):>int64=>$unsa
     if ms.length =? 0 {return -1}
     let pos=nodes.ptr[n].pos
     let subj=is_subject(n orig)
-    if not optional {return is_rewritten(n orig members_test(subj ms pos))}
+    if not optional {
+        let actual=union_members(u)
+        if ms.length >? 1 and actual.length - ms.length >? 0 and actual.length - ms.length <? ms.length {
+            let rest:array<int64>=[]
+            loop member in actual {
+                if not ms.contains(member) {rest.push(member)}
+            }
+            let neg=mk('not_' pos)
+            nodes.ptr[neg].a=int32(members_test(subj rest pos))
+            return is_rewritten(n orig neg)
+        }
+        return is_rewritten(n orig members_test(subj ms pos))
+    }
     let c=bc_logic('and_' bc_bin('ne' copy_path(subj) mk('none_lit' pos) pos) members_test(subj ms pos) pos)
     is_rewritten(n orig c)
 }

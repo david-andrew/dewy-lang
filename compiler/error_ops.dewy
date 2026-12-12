@@ -478,24 +478,142 @@ propagate_rewrite=(n:int64 a:int64 exceptions:array<int64> count:int64 expected:
     let pos=nodes.ptr[n].pos
     let name="$propagate{n}"
     let stmts=[bc_let(name a pos)]
+    let at=prune(ntype(a))
+    let is_opt=tkind(at) =? 'opt'
+    # Handle `none` first when present among the propagated alternatives so the
+    # remaining alternatives form a plain union (no optional wrapping).
+    let has_none=false
+    let rem_exceptions:array<int64>=[]
     loop t in exceptions {
+        if t =? T_NONE {has_none=true}
+        else {rem_exceptions.push(t)}
+    }
+    if has_none {
         let ret=mk('return_' pos)
         nodes.ptr[ret].aux=1  # implicit return, also valid in the entry initializer
         or_throw_returns[pos]=true
-        if t =? T_NONE {nodes.ptr[ret].a=int32(mk('none_lit' pos))}
-        else {nodes.ptr[ret].a=int32(bc_ident(name pos))}
-        if exceptions.length =? count and t =? exceptions[exceptions.length - 1] {
+        nodes.ptr[ret].a=int32(mk('none_lit' pos))
+        if exceptions.length =? count and rem_exceptions.length =? 0 {
             stmts.push(ret)
-            break
+            let lowered=bc_block(stmts pos)
+            nodes.ptr[n]=nodes.ptr[lowered]
+            return check_expr(n expected)
         }
         let condition=mk('istype' pos)
         nodes.ptr[condition].a=int32(bc_ident(name pos))
-        nodes.ptr[condition].b=int32(type_node_of(t pos))
+        nodes.ptr[condition].b=int32(type_node_of(T_NONE pos))
         let branch=mk('if_' pos)
         nodes.ptr[branch].a=int32(condition)
         nodes.ptr[branch].b=int32(bc_block([ret] pos))
         add_flag(branch NF_STMT)
         stmts.push(branch)
+    }
+    if rem_exceptions.length >? 0 {
+        if exceptions.length =? count {
+            # Every remaining alternative is propagated: return directly without
+            # stepping through individual narrowing branches.
+            let ret=mk('return_' pos)
+            nodes.ptr[ret].aux=1
+            or_throw_returns[pos]=true
+            nodes.ptr[ret].a=int32(bc_ident(name pos))
+            stmts.push(ret)
+        } else {
+            let keep_count=count - exceptions.length
+            # When the union has more propagated exceptions than surviving value
+            # alternatives (e.g. `T | error` or `T? | error` with `or_throw<error>`),
+            # test the surviving alternatives once and return the narrowed exception
+            # union in a single branch.
+            if rem_exceptions.length >? 1 and keep_count >? 0 and keep_count <? rem_exceptions.length and (has_none or not is_opt) {
+                let members=value_members(at)
+                let keep_cond:ErrWord=0
+                loop m in members {
+                    if exceptions.contains(m) {continue}
+                    let test=mk('istype' pos)
+                    nodes.ptr[test].a=int32(bc_ident(name pos))
+                    nodes.ptr[test].b=int32(type_node_of(m pos))
+                    if keep_cond =? 0 {keep_cond=test}
+                    else {
+                        let c=mk('or_' pos)
+                        nodes.ptr[c].a=int32(keep_cond)
+                        nodes.ptr[c].b=int32(test)
+                        keep_cond=c
+                    }
+                }
+                let condition=mk('not_' pos)
+                nodes.ptr[condition].a=int32(keep_cond)
+                let ret=mk('return_' pos)
+                nodes.ptr[ret].aux=1
+                or_throw_returns[pos]=true
+                nodes.ptr[ret].a=int32(bc_ident(name pos))
+                let branch=mk('if_' pos)
+                nodes.ptr[branch].a=int32(condition)
+                nodes.ptr[branch].b=int32(bc_block([ret] pos))
+                add_flag(branch NF_STMT)
+                stmts.push(branch)
+            } else if is_opt and not has_none and rem_exceptions.length >? 1 and keep_count <? rem_exceptions.length + 1 {
+                # Selective propagation keeping `none` on `(T | E1 | ...)?`:
+                # branch on `none` once, unwrap to the inner union in `else`,
+                # then reject non-surviving exceptions in a single check.
+                let members=value_members(at)
+                let keep_cond:ErrWord=0
+                loop m in members {
+                    if m =? T_NONE or exceptions.contains(m) {continue}
+                    let test=mk('istype' pos)
+                    nodes.ptr[test].a=int32(bc_ident(name pos))
+                    nodes.ptr[test].b=int32(type_node_of(m pos))
+                    if keep_cond =? 0 {keep_cond=test}
+                    else {
+                        let c=mk('or_' pos)
+                        nodes.ptr[c].a=int32(keep_cond)
+                        nodes.ptr[c].b=int32(test)
+                        keep_cond=c
+                    }
+                }
+                let ret=mk('return_' pos)
+                nodes.ptr[ret].aux=1
+                or_throw_returns[pos]=true
+                nodes.ptr[ret].a=int32(bc_ident(name pos))
+                let else_stmts:array<int64>=[]
+                if keep_cond =? 0 {
+                    else_stmts.push(ret)
+                } else {
+                    let inner_cond=mk('not_' pos)
+                    nodes.ptr[inner_cond].a=int32(keep_cond)
+                    let inner_branch=mk('if_' pos)
+                    nodes.ptr[inner_branch].a=int32(inner_cond)
+                    nodes.ptr[inner_branch].b=int32(bc_block([ret] pos))
+                    add_flag(inner_branch NF_STMT)
+                    else_stmts.push(inner_branch)
+                    else_stmts.push(bc_stmt(bc_ident(name pos) pos))
+                }
+                let none_cond=mk('istype' pos)
+                nodes.ptr[none_cond].a=int32(bc_ident(name pos))
+                nodes.ptr[none_cond].b=int32(type_node_of(T_NONE pos))
+                let outer=mk('if_' pos)
+                nodes.ptr[outer].a=int32(none_cond)
+                nodes.ptr[outer].b=int32(bc_block([bc_stmt(mk('none_lit' pos) pos)] pos))
+                nodes.ptr[outer].c=int32(bc_block(else_stmts pos))
+                stmts.push(bc_stmt(outer pos))
+                let lowered=bc_block(stmts pos)
+                nodes.ptr[n]=nodes.ptr[lowered]
+                return check_expr(n expected)
+            } else {
+                loop t in rem_exceptions {
+                    let ret=mk('return_' pos)
+                    nodes.ptr[ret].aux=1
+                    or_throw_returns[pos]=true
+                    nodes.ptr[ret].a=int32(bc_ident(name pos))
+                    let condition=mk('istype' pos)
+                    nodes.ptr[condition].a=int32(bc_ident(name pos))
+                    nodes.ptr[condition].b=int32(type_node_of(t pos))
+                    let branch=mk('if_' pos)
+                    nodes.ptr[branch].a=int32(condition)
+                    nodes.ptr[branch].b=int32(bc_block([ret] pos))
+                    add_flag(branch NF_STMT)
+                    stmts.push(branch)
+                }
+            }
+        }
     }
     if exceptions.length not=? count {stmts.push(bc_stmt(bc_ident(name pos) pos))}
     let lowered=bc_block(stmts pos)

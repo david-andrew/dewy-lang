@@ -484,6 +484,32 @@ set_text_table=(id:LPWord):>int64=>$unsafe {
     set_text_tables[id] = o;
     return o
 }
+let union_remap_cache:dict<int64 int64>=[]
+let union_remap_epoch:LPWord=-1
+union_remap_table=(fr:LPWord to:LPWord map:array<int64> to_num:LPWord cacheable:bool):>int64=>$unsafe {
+    if union_remap_epoch not=? lower_epoch {
+        union_remap_cache.clear()
+        union_remap_epoch=lower_epoch
+    }
+    let key:LPWord=(fr << 32) | (to & 0xFFFFFFFF)
+    if cacheable and not fz_layout {
+        let hit=union_remap_cache.get(key)
+        if hit not=? none {return hit}
+    }
+    loop rodata.length % 4 not=? 0 {rodata.push(0);}
+    let o=rodata.length
+    ro_starts.push(o);
+    loop j in map {
+        let v:LPWord=if j <? 0 {to_num} else {LPWord(j)}
+        rodata.push(uint8<overflow='wrap'>(v & 255));
+        rodata.push(uint8<overflow='wrap'>((v >> 8) & 255));
+        rodata.push(uint8<overflow='wrap'>((v >> 16) & 255));
+        rodata.push(uint8<overflow='wrap'>((v >> 24) & 255));
+    }
+    if fused_on {fz_note_raw(o 4);}
+    if cacheable and not fz_layout {union_remap_cache[key]=o}
+    o
+}
 let const_ro_offs:array<int32>=[]
 let const_ro_epoch:LPWord=-1
 let const_ro_has:bool=false

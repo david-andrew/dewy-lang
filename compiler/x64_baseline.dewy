@@ -52,7 +52,7 @@ from p"lower_closures.dewy" import (closure_env_shareable env_layout spawn_owned
 from p"lower_determinism.dewy" import (det_check)
 from p"lower_functions.dewy" import (find_bytes_set)
 from p"lower_helpers.dewy" import (eq_has_secret field_list helper_callback_snapshot)
-from p"lower_primitives.dewy" import (call_eval_order const_ro_has const_ro_off data_writable fixed_index_domain global_addr_off inst_mutmask lf_helper lf_of_inst loc_data loc_str rt set_text_table str_data str_data_id tuple_off)
+from p"lower_primitives.dewy" import (call_eval_order const_ro_has const_ro_off data_writable fixed_index_domain global_addr_off inst_mutmask lf_helper lf_of_inst loc_data loc_str rt set_text_table str_data str_data_id tuple_off union_remap_table)
 from p"lower_ptr_reads.dewy" import (ptr_read_only)
 from p"lower_races.dewy" import (in_lib parallel_direct race_check)
 from p"lower_scalars.dewy" import (all_const byte_eq_type const_array is_slice match_arm_constant pat_int shift_count_bound)
@@ -11779,13 +11779,134 @@ bl_eval_union_conv=(e:BlWord):>void=>$unsafe {
     let tsi:BlWord=BlWord(types.ptr[to].st)
     let fms=union_members(fr)
     let tms=union_members(to)
+    let num:BlWord=BlWord(fms.length)
+    let to_num:BlWord=BlWord(tms.length)
+    let map:array<int64>=[]
+    map.reserve(int64(num))
+    let can_fast=num >=? 2
+    let src_pay:BlWord=-1
+    let dst_pay:BlWord=-1
+    let max_copy:BlWord=0
+    let excl_count:BlWord=0
+    let excl_idx:BlWord=-1
+    loop i in [BlWord(0)..num) {
+        let m=fms.ptr[i]
+        let j=union_holder(to  m  false)
+        map.push(j)
+        if j <? 0 {
+            excl_count += 1
+            excl_idx=i
+        } else if can_fast {
+            let tm=tms.ptr[j]
+            let msz=tsize(m)
+            if (str_set_of(m) not=? 0 and str_set_of(tm) not=? 0 and not type_eq(tm  m)) or msz not=? tsize(tm) {
+                can_fast=false
+            } else if msz >? 0 {
+                let fo=BlWord(fields.ptr[BlWord(variants.ptr[BlWord(structs.ptr[fsi].variants) + i].fields)].offset)
+                let to_off=BlWord(fields.ptr[BlWord(variants.ptr[BlWord(structs.ptr[tsi].variants) + j].fields)].offset)
+                if src_pay <? 0 {src_pay=fo} else if src_pay not=? fo {can_fast=false}
+                if dst_pay <? 0 {dst_pay=to_off} else if dst_pay not=? to_off {can_fast=false}
+                if msz >? max_copy {max_copy=msz}
+            }
+        }
+    }
+    if can_fast and max_copy >? 0 and (src_pay <? 0 or dst_pay <? 0 or src_pay + max_copy >? tsize(fr) or dst_pay + max_copy >? tsize(to)) {
+        can_fast=false
+    }
+    let emitted_fast=false
+    if can_fast {
+        if excl_count =? 0 {
+            let d0:BlWord=BlWord(map.ptr[0])
+            let split:BlWord=-1
+            let simple=true
+            loop i in [BlWord(1)..num) {
+                let delta:BlWord=BlWord(map.ptr[i]) - i
+                if split <? 0 {
+                    if delta =? d0 {continue}
+                    if delta =? d0 + 1 {split=i; continue}
+                } else if delta =? d0 + 1 {continue}
+                simple=false
+                break
+            }
+            if simple {
+                if split >=? 0 {
+                    bl_cmp_imm(RCX  XWord(split))
+                    let skip=jcc32(CC_L)
+                    bl_add_imm(RCX  1)
+                    patch_here(skip)
+                }
+                if d0 not=? 0 {bl_add_imm(RCX  XWord(d0))}
+                emitted_fast=true
+            }
+        } else if excl_count =? 1 {
+            let d0:BlWord=if excl_idx >? 0 {BlWord(map.ptr[0])} else {BlWord(map.ptr[1])}
+            let simple=true
+            loop i in [BlWord(0)..num) {
+                if i =? excl_idx {continue}
+                let want:BlWord=if i <? excl_idx {i + d0} else {i + d0 - 1}
+                if BlWord(map.ptr[i]) not=? want {simple=false; break}
+            }
+            if simple {
+                bl_cmp_imm(RCX  XWord(excl_idx))
+                let ok=jcc32(CC_NE)
+                rel_fixup_lea(RDI  0  XWord(loc_data(nodes.ptr[e].pos)))
+                bl_set_pos(nodes.ptr[e].pos)
+                bl_call_pos(rt("__panic_narrow"))
+                b16(0x0B0F)
+                patch_here(ok)
+                if excl_idx =? 0 {
+                    if d0 - 1 not=? 0 {bl_add_imm(RCX  XWord(d0 - 1))}
+                } else if excl_idx =? num - 1 {
+                    if d0 not=? 0 {bl_add_imm(RCX  XWord(d0))}
+                } else {
+                    bl_cmp_imm(RCX  XWord(excl_idx))
+                    let skip=jcc32(CC_LE)
+                    bl_add_imm(RCX  -1)
+                    patch_here(skip)
+                    if d0 not=? 0 {bl_add_imm(RCX  XWord(d0))}
+                }
+                emitted_fast=true
+            }
+        }
+        if not emitted_fast and num >=? 4 {
+            let tbl_off=union_remap_table(fr  to  map  to_num  true)
+            rel_fixup_lea(R10  0  XWord(tbl_off))
+            op_rr(0x01  true  RCX  RCX)
+            op_rr(0x01  true  RCX  RCX)
+            op_rr(0x01  true  RCX  R10)
+            load_sized(RCX  R10  0  4  false)
+            if excl_count >? 0 {
+                bl_cmp_imm(RCX  XWord(to_num))
+                let ok=jcc32(CC_NE)
+                rel_fixup_lea(RDI  0  XWord(loc_data(nodes.ptr[e].pos)))
+                bl_set_pos(nodes.ptr[e].pos)
+                bl_call_pos(rt("__panic_narrow"))
+                b16(0x0B0F)
+                patch_here(ok)
+            }
+            emitted_fast=true
+        }
+        if emitted_fast {
+            store_sized(RBP  -off  RCX  4)
+            if max_copy >? 0 {
+                mov_rm_rbp(RSI  -src_off)
+                if src_pay not=? 0 {bl_add_imm(RSI  XWord(src_pay))}
+                lea_rbp(RDI  -off + XWord(dst_pay))
+                bl_copy_mem(RDI  RSI  XWord(max_copy))
+            }
+            lea_rbp(RAX  -off)
+            bl_last_owned=true
+            bl_last_slot=off
+            return
+        }
+    }
     let dones:array<int64>=[]
     loop i in [0..fms.length) {
         let m=fms.ptr[i]
         mov_rm_rbp(RCX  -tag_off)
         bl_cmp_imm(RCX  XWord(i))
         let nxt=jcc32(CC_NE)
-        let j=union_holder(to  m  false)
+        let j=map.ptr[i]
         if j <? 0 {
             rel_fixup_lea(RDI  0  XWord(loc_data(nodes.ptr[e].pos)))
             bl_set_pos(nodes.ptr[e].pos)

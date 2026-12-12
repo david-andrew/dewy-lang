@@ -1,0 +1,58 @@
+$runtime_checks
+
+U0:type = []
+U1:type = [x:int64]
+U2:type = [s:string]
+U3:type = [a:int64 b:int64 c:int64]
+U4:type = [name:string items:array<int64>]
+U5:type = [flag:bool]
+U6:type = [k:int64 label:string]
+
+# Shape A/B: widen 4-member union into 5-member union (inserting before, middle, after)
+widen_front = (v:U2 | U3 | U4 | U5):>U0 | U2 | U3 | U4 | U5 => v
+widen_mid = (v:U0 | U1 | U4 | U5):>U0 | U1 | U2 | U4 | U5 => v
+widen_back = (v:U0 | U1 | U2 | U3):>U0 | U1 | U2 | U3 | U6 => v
+
+# Shape D: widen 4-member non-contiguous subset into 7-member union (table remap)
+widen_sparse = (v:U0 | U2 | U4 | U6):>U0 | U1 | U2 | U3 | U4 | U5 | U6 => v
+
+# Shape C & D: narrow by excluding 1 or multiple variants
+narrow_drop1 = (v:U0 | U1 | U2 | U3 | U4):>U0 | U1 | U3 | U4 => {
+    if v is? U2 return U1[99]
+    v
+}
+
+narrow_drop3 = (v:U0 | U1 | U2 | U3 | U4 | U5 | U6):>U0 | U2 | U4 | U6 => {
+    if v is? U1 or v is? U3 or v is? U5 return U0[]
+    v
+}
+
+show7 = (v:U0 | U1 | U2 | U3 | U4 | U5 | U6):>string => match v {
+    _:U0 => "U0"
+    a:U1 => "U1:{a.x}"
+    a:U2 => "U2:{a.s}"
+    a:U3 => "U3:{a.a}+{a.b}+{a.c}"
+    a:U4 => "U4:{a.name}:{a.items.length}"
+    a:U5 => "U5:{a.flag}"
+    a:U6 => "U6:{a.k}:{a.label}"
+}
+
+main = ():>void => {
+    let a:array<U2 | U3 | U4 | U5> = [U2["hi"] U3[1 2 3] U4["arr" [10 20 30]] U5[true]]
+    loop x in a { printl"wf {show7(widen_front(x))}" }
+
+    let b:array<U0 | U1 | U4 | U5> = [U0[] U1[7] U4["mid" [1 2]] U5[false]]
+    loop x in b { printl"wm {show7(widen_mid(x))}" }
+
+    let c:array<U0 | U1 | U2 | U3> = [U0[] U1[8] U2["bk"] U3[4 5 6]]
+    loop x in c { printl"wb {show7(widen_back(x))}" }
+
+    let d:array<U0 | U2 | U4 | U6> = [U0[] U2["sp"] U4["s4" [9]] U6[42 "end"]]
+    loop x in d { printl"ws {show7(widen_sparse(x))}" }
+
+    let e:array<U0 | U1 | U2 | U3 | U4> = [U0[] U1[1] U2["drop"] U3[7 8 9] U4["keep" [1 2 3 4]]]
+    loop x in e { printl"n1 {show7(narrow_drop1(x))}" }
+
+    let f:array<U0 | U1 | U2 | U3 | U4 | U5 | U6> = [U0[] U1[1] U2["k2"] U3[1 2 3] U4["k4" [5 6]] U5[true] U6[9 "k6"]]
+    loop x in f { printl"n3 {show7(narrow_drop3(x))}" }
+}
