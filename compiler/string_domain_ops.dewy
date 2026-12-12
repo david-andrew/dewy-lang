@@ -1,4 +1,5 @@
 $runtime_checks
+from p"literal_membership_matches.dewy" import (membership_candidate membership_demand)
 from p"checker_narrow_writes.dewy" import (alias_global narrowed_var)
 from p"checker_state.dewy" import (local_outer psite_note)
 from p"checker_contexts.dewy" import (cur_mod)
@@ -118,7 +119,7 @@ string_domain_write=(lhs:DomainWord value:DomainWord):>void=>$unsafe {
 }
 string_domain_match=(m:int64):>bool=>$unsafe {
     let binding=string_domain_binding(DomainWord(nodes.ptr[m].a))
-    if not string_domains.has(binding) {return false}
+    if not membership_candidate(m) and not string_domains.has(binding) {return false}
     string_domain_matches.push([m binding])
     true
 }
@@ -129,8 +130,12 @@ string_domains_finish=():>void=>$unsafe {
     loop request in string_domain_matches {
         let m=request[0]
         let binding=request[1]
+        if not string_domains.has(binding) and membership_demand(m) {continue}
         let values=string_domain_values(binding)
-        if values =? none {fatal(nodes.ptr[m].pos "match is not exhaustive (inferred string domain is open; add `else`)")}
+        if values =? none {
+            if membership_demand(m) {continue}
+            fatal(nodes.ptr[m].pos "match is not exhaustive (inferred string domain is open; add `else`)")
+        }
         let covered:array<int64>=[]
         loop arm in kids(m) {
             loop p in kids(arm) {
@@ -147,6 +152,7 @@ string_domains_finish=():>void=>$unsafe {
             }
         }
         if missing.length >? 0 {
+            if membership_demand(m) {continue}
             let names=join(missing ", ")
             fatal(nodes.ptr[m].pos "this match has no arm for {names} (add one, or `else`)")
         }

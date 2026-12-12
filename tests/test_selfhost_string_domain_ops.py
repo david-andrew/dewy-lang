@@ -30,6 +30,8 @@ fns: FnInst[] = [FnInst()]
 ctxs: FnCtx[] = [FnCtx(inst=2, loop_depth=1), FnCtx(inst=3, loop_depth=9000)]
 cx = -1
 statement_watch = Watch(0)
+membership_candidate = (m: int) -> bool: false
+membership_demand = (m: int) -> bool: false
 last_checked = 0
 fact_library_call = (node: int, name: str) -> bool: false
 scope: {int: int} = {}
@@ -353,7 +355,7 @@ def test_string_domain_twins(compiler, tmp_path, release):  # noqa: F811
                              ('checker_tokens', 'node_store', 'checker_types', 'checker_state', 'literal_domains', 'int_domains', 'intervals', 'text_domains', 'string_domain_ops'), DRIVER,
                              doubles={'services.jo': SERVICES, 'string_domains.jo': "use 'services.jo'\nuse 'node_store.dewy'\nuse 'checker_tokens.dewy'\nuse 'literal_domains.dewy'\nuse 'int_domains.dewy'\n" + state},
                              invocations=(((), 0), *(((case,), 3) for case, _ in FAILS)),
-                             services=('ast', 'check', 'checker_expr', 'comptime_ops', 'expr', 'facts', 'facts_library', 'lex', 'refine', 'types', 'util', 'witness_ops'))
+                             services=('literal_membership_matches', 'ast', 'check', 'checker_expr', 'comptime_ops', 'expr', 'facts', 'facts_library', 'lex', 'refine', 'types', 'util', 'witness_ops'))
     assert outputs[0].endswith(b'all ok\n')
     for output, (_, text) in zip(outputs[1:], FAILS):
         assert text in output, (text, output)

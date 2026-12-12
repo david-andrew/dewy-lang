@@ -1,0 +1,97 @@
+$runtime_checks
+from p"ast.jo" import (kid nkids nodes)
+from p"check.jo" import (LF_ALIAS ctxs cx fns lib_dir locals)
+from p"expression_types.dewy" import (ntype)
+from p"facts.jo" import (fact_requests)
+from p"node_store.dewy" import (node_sval)
+from p"refine_ops.dewy" import (str_set_type)
+from p"refine_metadata.dewy" import (str_set_of)
+from p"refinement_types.dewy" import (FactRequest)
+from p"string_domains.jo" import (string_set_owners string_set_tests)
+from p"types.jo" import (T_STR tkind telem)
+from p"util.jo" import (files name_of pos_file)
+from p"util_ops.dewy" import (path_eq_lib)
+
+MembershipWord:type=int64<overflow='wrap'>
+let membership_by_local:dict<int64 array<[int64 int64 int64]>>=[]
+let membership_matches:dict<int64 array<int64>>=[]
+let membership_candidates:dict<int64 [int64 array<int64>]> = []
+
+membership_reset=():>void=>{
+    membership_by_local=[]
+    membership_matches=[]
+    membership_candidates=[]
+}
+
+# Index candidate calls by their checked needle. Only the bundled array
+# search on ordinary strings has this contract. An overload may return true
+# for another word. Inspect literal contents only when a match demands them.
+membership_note=(n:MembershipWord):>void=>$unsafe {
+    if nodes.ptr[n].kind not=? 'call' or nodes.ptr[n].aux not=? 0 or nodes.ptr[n].sym <=? 0 or nkids(n) not=? 2 {return}
+    let array=kid(n 0)
+    let needle=kid(n 1)
+    if nodes.ptr[array].kind not=? 'array' or nkids(array) =? 0 or nodes.ptr[needle].kind not=? 'ident' or nodes.ptr[needle].aux not=? 1 {return}
+    if ntype(needle) not=? T_STR or tkind(ntype(array)) not=? 'array' or telem(ntype(array)) not=? T_STR {return}
+    let local=MembershipWord(nodes.ptr[needle].sym)
+    if MembershipWord(locals.ptr[local].flags) & LF_ALIAS not=? 0 {return}
+    let decl=MembershipWord(fns.ptr[MembershipWord(nodes.ptr[n].sym)].decl)
+    if decl =? 0 or name_of(MembershipWord(nodes.ptr[decl].name)) not=? "contains" or not path_eq_lib(files.ptr[pos_file(nodes.ptr[decl].pos)].path lib_dir "/core/array.jo") {return}
+    if not membership_by_local.has(local) {membership_by_local[local]=[]}
+    membership_by_local[local].push([n array needle])
+}
+
+# Collect the literal sets wholly covered by the arms. O(arms + elements of
+# candidate arrays for this binding), with indexed coverage and deduplication.
+membership_candidate=(m:MembershipWord):>bool=>$unsafe {
+    if membership_by_local.length =? 0 or cx <? 0 {return false}
+    let read=MembershipWord(nodes.ptr[m].a)
+    if nodes.ptr[read].kind not=? 'ident' or nodes.ptr[read].aux not=? 1 {return false}
+    let local=MembershipWord(nodes.ptr[read].sym)
+    if not membership_by_local.has(local) {return false}
+    let covered:dict<int64 bool>=[]
+    loop i in [0..nkids(m)) {
+        let arm=kid(m i)
+        loop j in [0..nkids(arm)) {
+            let p=kid(arm j)
+            if nodes.ptr[p].kind not=? 'plit' {continue}
+            let e=MembershipWord(nodes.ptr[p].a)
+            if nodes.ptr[e].kind =? 'str_lit' and nodes.ptr[e].aux =? 0 and nkids(e) =? 0 {covered[MembershipWord(node_sval(nodes.ptr[e].op_ext))]=true}
+        }
+    }
+    let sets:array<int64>=[]
+    loop [call array needle] in membership_by_local[local] {
+        # A contextual coercion can move the checked call into a union arm
+        # and reuse its node for the wrapper. Only the original call is a test.
+        if nodes.ptr[call].kind not=? 'call' or nodes.ptr[call].aux not=? 0 or nkids(call) not=? 2 or kid(call 0) not=? array or kid(call 1) not=? needle {continue}
+        if nodes.ptr[array].kind not=? 'array' or nkids(array) =? 0 {continue}
+        let words:array<string>=[]
+        let seen:dict<int64 bool>=[]
+        let fits=true
+        loop j in [0..nkids(array)) {
+            let e=kid(array j)
+            let id=MembershipWord(node_sval(nodes.ptr[e].op_ext))
+            if nodes.ptr[e].kind not=? 'str_lit' or nodes.ptr[e].aux not=? 0 or nkids(e) not=? 0 or not covered.has(id) {fits=false; break}
+            if not seen.has(id) {words.push(name_of(id)); seen[id]=true}
+        }
+        if fits {
+            let set_id=str_set_of(str_set_type(words))
+            string_set_tests[call]=[needle set_id]
+            sets.push(set_id)
+        }
+    }
+    if sets.length =? 0 {return false}
+    membership_candidates[m]=[MembershipWord(ctxs.ptr[cx].inst) sets]
+    true
+}
+
+# All writes are known now. A binding whose complete inferred domain already
+# fits needs no path proof. Otherwise queue the match just once.
+membership_demand=(m:MembershipWord):>bool=>{
+    if membership_matches.has(m) {return true}
+    if not membership_candidates.has(m) {return false}
+    let [owner sets]=membership_candidates[m]
+    membership_matches[m]=sets
+    string_set_owners[owner]=true
+    fact_requests.push(FactRequest(m owner))
+    true
+}

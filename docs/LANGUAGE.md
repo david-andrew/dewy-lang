@@ -403,6 +403,8 @@ A match without `else` must cover that entire domain, even when it precedes
 some writes. Shadowed bindings and private closure writes have separate domains.
 A nonliteral write or writable escape conservatively widens the domain to
 `string`. An annotation fixes the type: `let mode:string = "fast"` stays general.
+After `if op in? ["+" "-"]`, a match inside that branch can cover the
+tested string with just those two arms. Replacing `op` requires fresh evidence.
 String operations and character iteration work normally. A conversion to a
 literal union (including a dictionary key) rejects a known domain containing
 values outside that union, and needs no check for one inside it. `members(mode)`

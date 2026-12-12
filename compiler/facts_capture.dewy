@@ -1,4 +1,5 @@
 $runtime_checks
+from p"literal_membership_matches.dewy" import (membership_matches)
 from p"member_receivers.dewy" import (is_dewy_range_type)
 from p"nd_slices.dewy" import (fact_nd_remember)
 from p"map_coverage.dewy" import (coverage_active coverage_merge)
@@ -3839,6 +3840,22 @@ fc_match=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     # operands and failed tags, and a matched arm knows its tag.
     let subject=CaptureWord(nodes.ptr[n].a)
     let value=fact_capture(subject @s)
+    # Only the same evaluated string can reuse the guard. A replacement (even
+    # of equal length), or paths where membership failed, need their own proof.
+    if membership_matches.length >? 0 and membership_matches.has(n) and fact_speculating =? 0 and fact_summary_owner =? 0 and fact_summary_field =? 0 and not fact_precond_collecting and not fact_query {
+        if fact_try_active {fact_try_aborted=true; return 0}
+        let found=false
+        loop set_id in membership_matches[n] {
+            let pi=fact_projection_find(s value (-1073741824 - set_id) false)
+            if pi >=? 0 and fact_truth_ref(@s s.projections[pi].value) =? 1 {found=true; break}
+        }
+        if fact_probe_on {fact_probe_record(n found)}
+        else if not found and fact_call_retry_armed {fact_call_retry_needed=true}
+        else {
+            if not found {fatal(nodes.ptr[n].pos "match is not exhaustive (add a `_ => ...` arm or `else`)")}
+            capture_validated[0][n]=true
+        }
+    }
     let hidden=CaptureWord(nodes.ptr[n].sym)
     if hidden not=? 0 {fact_bind(@s PlaceIdentity('local' CaptureWord(locals.ptr[hidden].owner) hidden) value)}
     let exits=FactState(live=false)
