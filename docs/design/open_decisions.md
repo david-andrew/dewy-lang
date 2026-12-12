@@ -3002,7 +3002,7 @@ p"draft.txt".rename(p"final.txt" overwrite=true) or_throw     # replaces it, in 
 
 Today both silently replace the target, as Python's `os.rename` and Go's do. A batch-rename program in a sweep of 10 programs had to check for the target first, which another program can race. With this, both give the existing `FileExists` failure when the target is there. The operating system enforces it in the same step (`renameat2` with `RENAME_NOREPLACE` on Linux, the non-replacing move on Windows), so there is no gap between the check and the move. `overwrite=true` keeps today's behaviour.
 
-- **Rec:** yes. Replacing a file nobody meant to replace loses data, and your rule makes the unsafe choice the one you ask for. **Reversible:** yes. **You give up:** `p.rename(q)` onto an existing `q` needs `overwrite=true`. **Not tested cold or dogfooded**; `overwrite=` is the spelling Python's and Node's file libraries use.
+- **Rec:** yes. Replacing a file nobody meant to replace loses data, and your rule makes the unsafe choice the one you ask for. **Reversible:** yes. **You give up:** `p.rename(q)` onto an existing `q` needs `overwrite=true`. **Not tested cold or dogfooded**; .NET's `File.Move` and `File.Copy` take the same `overwrite` flag.
 
 ---
 
