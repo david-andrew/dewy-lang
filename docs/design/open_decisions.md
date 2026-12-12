@@ -32,6 +32,7 @@
   - D67 Q2: `text.find(part)` matches only at grapheme boundaries, so `line[eq + 1..]` after a find proves;
   - D68 Q2: plain `and`/`or`/`xor`/`not` on same-shape bool arrays work element by element (today only `not m` does);
 - **(b) New syntax or surface:**
+  - D79 Q1: `rename` and `copy_to` refuse to replace an existing target unless given `overwrite=true`;
   - D44 Q3: `$until_others_finish` for work that shouldn't keep its group alive;
   - D41 Q1–Q3: `check_cancel()`, `protect_from_cancel(limit @work)`, `task.tasks(@body)` as ordinary calls;
   - D42 Q1, Q2, Q6, Q7: no part lost silently (narrow or held); facets and `as`; a stack stays its own type; exit code of a combination;
@@ -2693,6 +2694,8 @@ Dogfooded: 12 programs (CSV to JSON, column sums, filters, joins, TSV export, a 
 
 **Evidence (2026-12-12):** in a sweep of 10 systems, networking and text programs, a CSV-to-JSON converter found today's `csv_rows` and `from_csv<T>` too permissive, so it wrote its own byte-level reader with line tracking for its errors (quoted fields, doubled quotes, records over several lines).
 
+A second sweep of 10 programs (2026-12-12) ran into the same strictness gap.
+
 ---
 
 ### D70. Half-closing a TCP connection
@@ -2987,6 +2990,19 @@ Your rule: a void zero-argument call keeps `()`, a value-returning one drops it,
 With this, a zero-argument call that changes its receiver (or a place passed with `@`) keeps `()`: `xs.pop()`, `s.pop()`, `it.next()`, `c.advance()`. Written bare, it warns "keep the `()`: it changes `xs`". Reading calls (`xs.length`, `now`, `m.transpose`) stay bare.
 
 - **Rec:** yes. It is your rule's own reason applied to the calls in between. **Reversible:** yes, it's a warning. **You give up:** `xs.pop` and `s.pop` without parentheses, which LANGUAGE.md shows in places. **Meanwhile:** the "drop the `()`" warning no longer fires on such calls.
+
+### D79. Renaming and copying onto an existing file
+
+```dewy
+p"draft.txt".rename(p"final.txt") or_throw                    # FileExists if final.txt is already there
+p"draft.txt".rename(p"final.txt" overwrite=true) or_throw     # replaces it, in one step
+```
+
+#### Q1 (b). Should `rename` and `copy_to` refuse to replace an existing target unless told to?
+
+Today both silently replace the target, as Python's `os.rename` and Go's do. A batch-rename program in a sweep of 10 programs had to check for the target first, which another program can race. With this, both give the existing `FileExists` failure when the target is there. The operating system enforces it in the same step (`renameat2` with `RENAME_NOREPLACE` on Linux, the non-replacing move on Windows), so there is no gap between the check and the move. `overwrite=true` keeps today's behaviour.
+
+- **Rec:** yes. Replacing a file nobody meant to replace loses data, and your rule makes the unsafe choice the one you ask for. **Reversible:** yes. **You give up:** `p.rename(q)` onto an existing `q` needs `overwrite=true`. **Not tested cold or dogfooded**; `overwrite=` is the spelling Python's and Node's file libraries use.
 
 ---
 
