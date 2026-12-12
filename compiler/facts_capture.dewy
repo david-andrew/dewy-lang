@@ -37,7 +37,7 @@ from p"facts_forks.dewy" import (fact_call_arguments fact_fork_record fact_key_c
 from p"facts_index_writes.dewy" import (FACT_VALUE_ID_LIMIT fact_add_projection fact_add_value fact_bind fact_constant fact_mark_named fact_new fact_prune_nd_temps fact_set_bound fact_value_limit ft_back_only ft_begin ft_depth ft_is_active ft_rollback ft_set_back_only)
 from p"facts_joins.dewy" import (fact_hull fact_hull_type fact_join fact_join_into fact_join_length fact_join_nd_shape fact_join_ref)
 from p"facts_lengths.dewy" import (fact_difference fact_heap_length fact_length_max fact_shrunk_elements)
-from p"facts_library.dewy" import (fact_args_call fact_array_extremum fact_chosen fact_chosen_call fact_clamped fact_copy_length_call fact_count_call fact_count_length fact_element_hull fact_empty_array_call fact_endpoint fact_endpoint_call fact_entry_count_call fact_exact_sum_bound fact_exact_sum_call fact_field_args fact_gpu_buffer_call fact_gpu_buffer_check fact_gpu_index_call fact_gpu_index_check fact_heap_call fact_heap_type fact_integer_divmod_call fact_integer_gcd_call fact_length_through fact_library_call fact_nonempty_call fact_nonempty_check fact_prelude_call fact_same_length_call fact_set_made_call fact_set_push_call fact_some_elements)
+from p"facts_library.dewy" import (fact_args_call fact_array_quantile_call fact_array_extremum fact_chosen fact_chosen_call fact_clamped fact_copy_length_call fact_count_call fact_count_length fact_element_hull fact_empty_array_call fact_endpoint fact_endpoint_call fact_entry_count_call fact_exact_sum_bound fact_exact_sum_call fact_field_args fact_gpu_buffer_call fact_gpu_buffer_check fact_gpu_index_call fact_gpu_index_check fact_heap_call fact_heap_type fact_integer_divmod_call fact_integer_gcd_call fact_length_through fact_library_call fact_nonempty_call fact_nonempty_check fact_prelude_call fact_same_length_call fact_set_made_call fact_set_push_call fact_some_elements)
 from p"integer_conversions.dewy" import (integer_constant)
 from p"fact_result_ranges.dewy" import (fact_result_range)
 from p"fact_pure_memo.dewy" import (fact_pure_call_key fact_pure_class fact_pure_scalar fact_pure_find fact_pure_join fact_pure_keep fact_pure_key fact_pure_table)
@@ -3228,7 +3228,12 @@ fc_call_lib_post=(n:CaptureWord @s:FactState result:CaptureWord @entry:array<int
     # (reviewed prelude contracts: `parallel_range(n f)` has max(0, n)
     # results, `parallel_map(xs f)` one per element)
     if nkids(n) =? 2 and tkind(fact_type(ntype(n))) =? 'array' {
-        if fact_library_call(n "parallel_range") and fact_scalar(ntype(kid(n 0))) {
+        # (`quantile(xs qs)`: one value per probability)
+        if fact_array_quantile_call(n) and tkind(fact_type(ntype(kid(n 1)))) =? 'array' and s.projections.length <? FACT_CAP {
+            fact_add_projection(@s FactProjection(result (-1) false fact_project(@s entry[1] (-1) false T_INT)))
+            contracted=true
+        }
+        else if fact_library_call(n "parallel_range") and fact_scalar(ntype(kid(n 0))) {
             fact_add_projection(@s FactProjection(result (-1) false fact_clamped(@s entry[0] n)))
             contracted=true
         }
