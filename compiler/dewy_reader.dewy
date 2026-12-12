@@ -1445,7 +1445,8 @@ rd_dc_atom_mistake=(@reader_ctx:ParserContext token:DewyLexeme):>int64=>$unsafe 
         let word:string=dn_token_text(reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) - 2)].symbol)
         let named:bool=((symbol =? 'assign') or ((reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) - 2)].stop =? token.start) and word not=? "else" and word not=? "loop" and word not=? "if" and word not=? "match"))
         if (((named and ((word as array<uint8>).length >? 0)) and ((word as array<uint8>)[0] >=? b'a')) and ((word as array<uint8>)[0] <=? b'z')) {
-            return reader_ctx.stores.host[0].dn_error(reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) - 2)].start "`{word}` is a keyword, so it cannot name a variable, parameter or field: choose another name")
+            let name_token=reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) - 2)]
+            return reader_ctx.stores.host[0].dn_error(name_token.start rd_dc_keyword_text(name_token.symbol))
         }
     }
     # (`[:]`, another language's empty dictionary; `xs[:]` stays a slice)
@@ -9150,7 +9151,10 @@ rd_dc_keyword_name=(@reader_ctx:ParserContext token:DewyLexeme):>int64=>$unsafe 
 }
 
 rd_dc_keyword_text=(word:DewyToken):>string=>$unsafe {
-    "`{dn_token_text(word)}` is a keyword, so it cannot name a variable, parameter or field: choose another name"
+    let name=dn_token_text(word)
+    let message="`{name}` is a keyword, so it cannot name a variable, parameter or field"
+    if word =? 'kw_from' {return "{message}. Rename it to `from_` here and where you use it."}
+    "{message}: choose another name"
 }
 
 rd_dc_kind_of=(@reader_ctx:ParserContext @reader_nodes:array<Node> statement:int64):>int64=>$unsafe {
@@ -15006,8 +15010,9 @@ rd_dc_place_type=(@reader_ctx:ParserContext at:int64):>void=>$unsafe {
         let after:DewyLexeme=reader_ctx.tokens[(int64<overflow='wrap'>(k) + 3)]
         if ((((reader_ctx.tokens[k].kind =? 'identifier') and (reader_ctx.tokens[(int64<overflow='wrap'>(k) + 1)].symbol =? 'colon')) and (reader_ctx.tokens[(int64<overflow='wrap'>(k) + 2)].symbol =? 'at')) and (after.kind =? 'identifier')) and (not after.newline) {
             let name:string=rd_dn_payload(@reader_ctx reader_ctx.tokens[k])
-            let type_name:string=rd_dn_payload(@reader_ctx after)
-            reader_ctx.stores.host[0].fatal(rd_mkpos(reader_ctx.file reader_ctx.tokens[(int64<overflow='wrap'>(k) + 2)].start) "a mutable parameter takes `@` before its name, not on its type: write `@{name}:{type_name}`, and pass it as `@place` at the call");
+            let marker=reader_ctx.tokens[(int64<overflow='wrap'>(k) + 2)]
+            let written=reader_ctx.stores.host[0].bytes_slice(reader_ctx.source reader_ctx.tokens[k].start marker.stop)
+            reader_ctx.stores.host[0].fatal(rd_mkpos(reader_ctx.file marker.start) "a mutable parameter takes `@` before its name. Replace `{written}` with `@{name}:`, keep the type after it, and pass the argument as `@place`.");
         }
         k = (int64<overflow='wrap'>(k) + 1)
     }
