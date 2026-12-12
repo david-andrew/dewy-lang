@@ -17,7 +17,9 @@ from p"facts_row_queries.dewy" import (fact_difference_head fact_difference_next
 from p"facts_text.dewy" import (fact_affix_call fact_affix_floor fact_affix_pair_floor fact_printable_ascii_lit)
 from p"facts_value_queries.dewy" import (fact_bound fact_bound_ref fact_index_get fact_index_get_raw fact_signed_bound fact_slot_slow_raw fact_truth fact_truth_ref)
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactTerm)
-from p"types.jo" import (T_BOOL T_INT T_MATH_INT T_U64 fields structs types)
+from p"types.jo" import (T_BOOL T_INT T_MATH_INT T_U64 fields prune structs types)
+from p"refine.jo" import (ref_predicates)
+from p"refine_intervals.dewy" import (ref_type_intervals)
 from p"word_overflow.dewy" import (math_word_overflow)
 from p"node_store.dewy" import (node_op)
 from p"fact_drops.dewy" import (fact_drop_limit)
@@ -1969,6 +1971,34 @@ fact_disj_interval=(@s:FactState v:CompareWord truth:bool target:CompareWord cur
     1
 }
 
+# Assumption: a term typed by a refined integer holds that contract (every write of it
+# was checked), gaps included. Only an endpoint a guard just moved is snapped; O(atoms)
+# per moved endpoint, nothing for unrefined terms.
+fact_snap_gaps=(term:CompareWord @x:FactBound):>void=>$unsafe {
+    let t=prune(CompareWord(fact_terms.ptr[term].type))
+    if t <=? 0 or types.ptr[t].kind not=? 'refined' {return}
+    let [known allowed]=ref_type_intervals(@types @ref_predicates t T_MATH_INT)
+    if not known or allowed.length <? 4 {return}
+    let n=CompareWord(allowed.length)
+    let k:CompareWord=0
+    loop k + 1 <? n {
+        if allowed[k + 1] >=? x.lo {
+            if allowed[k] >? x.lo {x.lo=allowed[k]}
+            break
+        }
+        k += 2
+    }
+    k=n - 2
+    loop k >=? 0 {
+        if allowed[k] <=? x.hi {
+            if allowed[k + 1] <? x.hi {x.hi=allowed[k + 1]}
+            break
+        }
+        k -= 2
+    }
+    if x.lo >? 0 or x.hi <? 0 {x.nz=true}
+}
+
 fact_assume_disj=(@s:FactState v:CompareWord):>void=>$unsafe {
     let tbudget:CompareWord=16
     let target=fact_disj_target(@s v @tbudget)
@@ -2138,6 +2168,10 @@ fact_assume=(@s:FactState v:CompareWord truth:bool known0:CompareWord=-2):>void=
             if not x_open {y.lo=if CompareWord(y.lo) >? above {y.lo} else {above}}
         }
     }
+    # (a contract's gaps: an endpoint a guard moved onto a value the term's declared
+    # type excludes, 1 of `0 | 2..5` after `promo not=? 0`, moves on to the next member)
+    if not x.wide and (x.lo not=? x0.lo or x.hi not=? x0.hi) {fact_snap_gaps(a @x)}
+    if not y.wide and (y.lo not=? y0.lo or y.hi not=? y0.hi) {fact_snap_gaps(b @y)}
     if exact or x.lo not=? x0.lo or x.hi not=? x0.hi or x.nz not=? x0.nz or x.lo >? x.hi or x.lo =? x.hi and (x.hi =? FACT_MAX or x.lo =? FACT_MIN) {
         fact_set_bound(@s a x exact)
         if not s.live {return}
