@@ -2265,7 +2265,24 @@ wit_refinement=(n:WitWord t:WitWord atom:RefAtom self:WitWord a:WitWord b:WitWor
     # (`@x` for a mutable `T<R>` parameter, x a plain `T`: x needs R at the call)
     let declare=""
     if not deferring and mut_widen_inits.length >? 0 and mut_widen_inits.has(n) {declare="declare `{shown}` as `{dt(mut_widen_inits[n])}` where it is made, so that everything written to it is checked against that"}
+    # (a plain parameter passed on into a contract, `Move[sq t]` for `src:0..63` with
+    # `sq:int`: the contract belongs on the parameter, and its callers then prove it,
+    # which settles every such use of it in the function at once)
+    if declare =? "" and not deferring {declare=wit_param_contract(n t)}
     wit_unknown(n fact_bound(s self) what contract relation bare=relation not=? "" also=declare)
+}
+wit_param_contract=(n:WitWord t:WitWord):>string=>$unsafe {
+    let a=WitWord(nodes.ptr[n].a)
+    loop a >? 0 and nodes.ptr[a].kind =? 'conv' {a=WitWord(nodes.ptr[a].a)}
+    if a <=? 0 or nodes.ptr[a].kind not=? 'ident' or nodes.ptr[a].aux not=? int32(1) {return ""}
+    let l=WitWord(nodes.ptr[a].sym)
+    if l <=? 0 or l >=? WitWord(locals.length) {return ""}
+    let flags=WitWord(locals.ptr[l].flags)
+    if flags & (LF_PARAM | LF_VALUEPARAM) =? 0 or flags & (LF_MUTPARAM | LF_ASSIGNED) not=? 0 {return ""}
+    let lt=prune(WitWord(locals.ptr[l].type))
+    if tkind(lt) =? 'refined' or not is_int(lt) and lt not=? T_MATH_INT {return ""}
+    let name=name_of(WitWord(locals.ptr[l].name))
+    "state it where the parameter is declared, `{name}:{dt(t)}`: each caller then proves it, and every use of `{name}` here holds it"
 }
 # A conversion that may overflow, said by what the value could be, not by
 # the limit's digits: "`sum` fits in int64: it could be larger than
