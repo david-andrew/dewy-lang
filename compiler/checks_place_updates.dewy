@@ -366,6 +366,18 @@ var_type_error=(lhs:PlaceUpdateWord lt:PlaceUpdateWord rt:PlaceUpdateWord at:Pla
             if time_zone_failure(member) {has_tz_failure=true}
         }
         if has_tz_failure and not has_error_root {how="the result may land in a clock change{time_policy_why}"}
+        # (`store = loaded` with loaded a `Store | Canceled`: the value holds the variable's
+        # type and something else; a new `let` would hide the variable, a parameter's write
+        # would never reach its caller. Handle the rest first.)
+        else {
+            let rest:array<string>=[]
+            let holds=false
+            loop member in union_members(prune(rt)) {
+                if type_eq(member lt) {holds=true} else {rest.push(dt(member))}
+            }
+            let v=if rhs not=? 0 and nodes.ptr[rhs].kind =? 'ident' {name_of(PlaceUpdateWord(nodes.ptr[rhs].name))} else {"x"}
+            if holds and rest.length >? 0 {how="it may still be {rest.join(" or ")}: handle that first, with `?? return …`, `or_throw`, or a test such as `if {v} is? exception return …`"}
+        }
     }
     if rhs not=? 0 {bare_call_handle_note(rhs lt)}
     fatal(at "'{nm}' has type {dt(lt)}{made} and cannot hold this {dt(rt)}: {how}")
