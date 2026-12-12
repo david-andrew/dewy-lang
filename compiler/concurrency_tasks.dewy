@@ -1,17 +1,18 @@
 $runtime_checks
 from p"checker_runtime_functions.dewy" import (runtime_fn)
 from p"expression_types.dewy" import (ntype)
-from p"checked_expression_nodes.dewy" import (type_node_of)
+from p"checked_expression_nodes.dewy" import (bc_bin type_node_of)
 
 from p"check.jo" import (LF_ADDR LF_ALIAS LF_PARTBORROW fns globals lib_dir locals modules syms target_macos target_wasm target_windows universe)
 from p"checks_thin.dewy" import (check_pending_functions)
-from p"ast.jo" import (NF_CHECKED NF_EXTERN NF_STMT add_flag has_flag kid kid2 kids mk nkids nkids2 nodes)
+from p"ast.jo" import (NF_CHECKED NF_EXTERN NF_STMT add_flag has_flag kid kid2 kids mk nkids nkids2 nodes set_list)
 from p"types.jo" import (T_BOOL T_MATH_INT T_NONE T_VOID prune struct_targ structs tkind types)
 from p"expr.jo" import (last_checked)
 from p"policy_value_queries.dewy" import (setting_value_target)
+from p"task_group_outcomes.dewy" import (GroupUses group_check_open group_open group_uses)
 from p"task_failure_values.dewy" import (task_failure_calls task_failure_types)
 from p"select_checks.dewy" import (select_call select_check queue_payload_clash)
-from p"checks_builders.dewy" import (bc_block bc_call bc_field bc_ident bc_let bc_stmt bc_str)
+from p"checks_builders.dewy" import (bc_block bc_call bc_field bc_ident bc_int bc_let bc_stmt bc_str)
 from p"checker_expr.dewy" import (check_expr)
 from p"deadlock.jo" import deadlock_atomics
 from p"lower.jo" import (race_item)
@@ -19,7 +20,9 @@ from p"concurrency_waits.dewy" import (concurrency_fn_blocks_sharing)
 from p"concurrency_parsafe.dewy" import (parsafe_demand_task_local parsafe_finalize parsafe_vouched_local)
 from p"concurrency.jo" import (concurrency_calls concurrency_ffi_start concurrency_protocol_module concurrency_runtime_needed concurrency_tasks)
 from p"concurrency_types.dewy" import (concurrency_builtin_type concurrency_transfer concurrency_why)
-from p"ownership_types.dewy" import ownership_fact_type
+from p"ownership_types.dewy" import (ownership_fact_type ownership_decl_copyable)
+from p"type_ops.dewy" import dt
+from p"one_off_errors.dewy" import error_context
 from p"error_ops.dewy" import (exception_member nominal_generic_instance value_members)
 from p"util.jo" import (files intern name_of pos_file)
 from p"diagnostic_exit.dewy" import (fatal)
@@ -94,6 +97,21 @@ concurrency_callback=(a:TaskWord waiting:bool=false):>void=>$unsafe {
         if concurrency_fn_blocks_sharing(f) {fatal(nodes.ptr[a].pos "parallel body may block; use `concurrent` for waiting work (the two-lane rule)");}
     }
 }
+# Run at the user's operation, before instantiating the scheduler's closures.
+# The task retains its result and the first-failure cell retains another copy.
+task_context_transfer=(decl:TaskWord result:TaskWord pos:TaskWord):>void=>$unsafe {
+    let name=name_of(TaskWord(nodes.ptr[decl].name))
+    let operation=if name =? "__task_spawn" {"spawn"} else if name =? "__item_spawn_failing" {"parallel item"} else if name =? "within" {"within"} else {return}
+    loop m in value_members(result) {
+        if not error_context.has(m) {continue}
+        let seen:dict<int64 bool>=[]
+        if not concurrency_transfer(m @seen) {fatal(pos "this {operation} cannot report {dt(m)} across tasks: the error payload must satisfy Send{concurrency_why()}")}
+        if ownership_fact_type(m) {
+            if not ownership_decl_copyable(m) {fatal(pos "this {operation} cannot report {dt(m)}: the task and its group would both own the move-only payload")}
+            fatal(pos "this {operation} cannot retain the owner in {dt(m)} in its failure callback: return copyable data from the owner")
+        }
+    }
+}
 # A queue's payload is a factory precondition, even without a task in this
 # program. Instances are interned: only new bundled factory specializations
 # demand the indexed structural Send walk, O(reachable payload types + fields).
@@ -142,6 +160,7 @@ concurrency_finalize=():>void=>$unsafe {
             if not select_call(n) {fatal(nodes.ptr[n].pos "tasks need a native target (the web runs one thread); parallel computation remains portable");}
         }
     }
+    group_check_open()
     loop n in concurrency_tasks {
         if in_lib(nodes.ptr[n].pos) {continue}
         # (select runs its waits here, on the caller's task)
@@ -254,29 +273,22 @@ concurrency_report=(n:TaskWord args:array<int64>):>int64=>$unsafe {
     nodes.ptr[n] = nodes.ptr[block];
     return check_expr(n T_VOID)
 }
-# `concurrent { ... }` as a value (dw_task_group's block, its join's `bool | exception` last):
-# what its group can give, as LANGUAGE.md says, `true` or the first exception a child returned.
-# The join gives true, Canceled (the group canceled), OutOfMemory (a task that could not start)
-# or the first failure a task reported: for each `__task_spawn` or `__item_spawn_failing` on the
-# group, its result's exception members as task_failure_calls reports them, so `none` only when a
-# task can give none. The value is narrowed to those with an `is?` chain. The assumption: every
-# spawn on the group is in the block. It holds for the block's own unnamed group, which nothing
-# else can name; a named group (`concurrent g`) named anywhere but a spawn's, cancel's or the
-# block's own entry, cleanup and join (passed to a helper, which may spawn on it) keeps the
-# library's wide type. O(size of the block), once per concurrent expression.
+# Decode the joined value as the union of failures its tasks can report.
 concurrency_outcome=(n:TaskWord args:array<int64> expected:TaskWord):>int64=>$unsafe {
     let pos=nodes.ptr[n].pos
     let block=args.ptr[0]
-    let group:TaskWord=0
-    if nodes.ptr[block].kind =? 'block' and nkids(block) >? 0 and nodes.ptr[kid(block 0)].kind =? 'vardecl' {group=TaskWord(nodes.ptr[kid(block 0)].name)}
-    let spawns:array<int64>=[]
-    let complete=group not=? 0 and concurrency_outcome_walk(block group @spawns)
+    let group=kid(block 0)
     check_expr(block 0);
     let value=last_checked
     add_flag(value NF_CHECKED);
+    let uses=GroupUses[]
+    group_uses(block TaskWord(nodes.ptr[group].sym) @uses)
+    let complete=uses.complete
     let members:array<int64>=[T_BOOL TaskWord(syms[universe[intern("Canceled")]].ref) TaskWord(syms[universe[intern("OutOfMemory")]].ref)]
     if complete {
-        loop s in spawns {
+        let seen:dict<int64 bool>=[]
+        loop m in members {seen[m]=true}
+        loop s in uses.spawns {
             let st=prune(TaskWord(nodes.ptr[s].type))
             if st =? 0 or tkind(st) not=? 'struct_' or TaskWord(structs.ptr[TaskWord(types.ptr[st].st)].ntargs) <? 1 {
                 complete=false
@@ -285,17 +297,18 @@ concurrency_outcome=(n:TaskWord args:array<int64> expected:TaskWord):>int64=>$un
             loop m in value_members(struct_targ(TaskWord(types.ptr[st].st) 0)) {
                 if not exception_member(m) {continue}
                 loop f in task_failure_types(m) {
-                    let seen=false
-                    loop held in members {if held =? f {seen=true}}
-                    if not seen {members.push(f)}
+                    if not seen.has(f) {seen[f]=true;members.push(f)}
                 }
             }
         }
     }
     if not complete {
-        let kept=bc_block([bc_stmt(value pos)] pos)
-        nodes.ptr[n]=nodes.ptr[kept]
-        return check_expr(n expected)
+        group_open(TaskWord(nodes.ptr[group].sym))
+        members=[]
+        loop m in value_members(ntype(value)) {
+            if m =? T_BOOL or exception_member(m) {members.push(m)}
+        }
+        loop [m _] in error_context {members.push(m)}
     }
     # (none tested first, outermost: the other branches' union, then made optional)
     let ordered:array<int64>=[]
@@ -306,13 +319,27 @@ concurrency_outcome=(n:TaskWord args:array<int64> expected:TaskWord):>int64=>$un
     let chain=bc_block([bc_stmt(bc_call("panic" [bc_str("a concurrent group's outcome outside its type" pos)] pos) pos)] pos)
     let j=members.length - 1
     loop j >=? 0 {
+        let member=members[j]
         let condition=mk('istype' pos)
         nodes.ptr[condition].a=int32(bc_ident(name pos))
-        nodes.ptr[condition].b=int32(type_node_of(members[j] pos))
+        nodes.ptr[condition].b=int32(type_node_of(member pos))
+        let picked=if member =? T_NONE {mk('none_lit' pos)} else {bc_ident(name pos)}
+        if error_context.has(member) {
+            let boxed=mk('tname' pos)
+            nodes.ptr[boxed].name=int32(intern("__TaskFailure"))
+            nodes.ptr[condition].b=int32(boxed)
+            let tagged=mk('and_' pos)
+            nodes.ptr[tagged].a=int32(condition)
+            nodes.ptr[tagged].b=int32(bc_bin('eq' bc_field(bc_ident(name pos) "tag" pos) bc_int(member pos) pos))
+            condition=tagged
+            picked=bc_call("__task_unbox_failure" [bc_ident(name pos)] pos)
+            let typed=mk('typeapply' pos)
+            nodes.ptr[typed].a=nodes.ptr[picked].a
+            set_list(typed [type_node_of(member pos)])
+            nodes.ptr[picked].a=int32(typed)
+        }
         let branch=mk('if_' pos)
         nodes.ptr[branch].a=int32(condition)
-        # (none is the value itself: `is? none` does not narrow what it tests)
-        let picked=if members[j] =? T_NONE {mk('none_lit' pos)} else {bc_ident(name pos)}
         nodes.ptr[branch].b=int32(bc_block([bc_stmt(picked pos)] pos))
         nodes.ptr[branch].c=int32(chain)
         # (each branch its own type: the value is their union)
@@ -323,35 +350,6 @@ concurrency_outcome=(n:TaskWord args:array<int64> expected:TaskWord):>int64=>$un
     let lowered=bc_block([bc_let(name value pos) bc_stmt(chain pos)] pos)
     nodes.ptr[n]=nodes.ptr[lowered]
     check_expr(n expected)
-}
-# (the spawns on group g in n's tree, before checking, into spawns; false when g is named
-# anywhere but the first argument of a spawn, `cancel` or the group's own entry, cleanup and join)
-concurrency_outcome_walk=(n:TaskWord g:TaskWord @spawns:array<int64>):>bool=>$unsafe {
-    if n <=? 0 or n >=? nodes.length {return true}
-    let k=nodes.ptr[n].kind
-    if k =? 'ident' {return TaskWord(nodes.ptr[n].name) not=? g}
-    let skip:TaskWord=0
-    if k =? 'call' and nkids(n) >? 0 {
-        let callee=TaskWord(nodes.ptr[n].a)
-        let first=kid(n 0)
-        if callee >? 0 and nodes.ptr[callee].kind =? 'ident' and nodes.ptr[first].kind =? 'ident' and TaskWord(nodes.ptr[first].name) =? g {
-            let called=name_of(TaskWord(nodes.ptr[callee].name))
-            if called =? "__task_spawn" or called =? "__item_spawn_failing" {
-                spawns.push(n)
-                skip=first
-            } else if called =? "__item_spawn" or called =? "cancel" or called =? "__task_enter" or called =? "__task_cleanup" or called =? "__task_join" {skip=first}
-        }
-    }
-    if not concurrency_outcome_walk(TaskWord(nodes.ptr[n].a) g @spawns) {return false}
-    if not concurrency_outcome_walk(TaskWord(nodes.ptr[n].b) g @spawns) {return false}
-    if not concurrency_outcome_walk(TaskWord(nodes.ptr[n].c) g @spawns) {return false}
-    loop x in kids(n) {
-        if x not=? skip and not concurrency_outcome_walk(x g @spawns) {return false}
-    }
-    loop i in [0..nkids2(n)) {
-        if not concurrency_outcome_walk(kid2(n i) g @spawns) {return false}
-    }
-    true
 }
 # A waiting parent can continue changing globals while its children run.
 # Explicit synchronized identities are shared; other data travels as captures.

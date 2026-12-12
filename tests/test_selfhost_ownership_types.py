@@ -99,7 +99,7 @@ main = ():
     contained.clear()
     loop i in [0..all.len()): print(row(all[all.len() - 1 - i]))
     print(ownership_declared(50), ownership_declared(61), ownership_declared(71))
-    print(ownership_layout(res, 33), ownership_inline(holder, 33), ownership_fact_type(child, 33))
+    print(ownership_layout(res, 33), ownership_inline(holder, 33), ownership_fact_type(child))
     print(ownership_copyable(holder, [int(holder)]), ownership_layout(holder, 0, [int(holder)]), ownership_decl_copyable(res, [int(res)]))
     print(types.len(), structs.len(), fields.len())
     print(property_events)

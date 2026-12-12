@@ -1,0 +1,204 @@
+$runtime_checks
+from p"ast.jo" import (NF_GLOBAL has_flag kid kid_c kid_d kids kids2 nkids nodes)
+from p"check.jo" import (FK_NORMAL LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_EXPOSED LF_MUTPARAM LF_SHARED fns locals)
+from p"checker_bodies.dewy" import cb_check_fn_body
+from p"concurrency.jo" import (concurrency_task_module concurrency_tasks)
+from p"checker_state.dewy" import local_outer
+from p"facts_preconds.dewy" import (fact_precond_build_graph fact_precond_escaped fact_precond_exported)
+from p"error_ops.dewy" import value_members
+from p"type_ops.dewy" import dt
+from p"types.jo" import types
+from p"diagnostic_exit.dewy" import fatal
+from p"one_off_errors.dewy" import error_context
+from p"lower_races.dewy" import local_literal_fn
+from p"util.jo" import (name_of pos_in_lib)
+
+GroupWord:type=int64<overflow='wrap'>
+GroupUses:type=[
+    spawns:array<int64>=[]
+    visited:dict<int64 bool>=[]
+    aliases:dict<int64 bool>=[]
+    complete:bool=true
+]
+
+# A result group alone needs its writers. Follow the resolved local through a
+# helper's formal or a closure's capture. Local IDs are unique across instances:
+# memoizing the formal terminates recursive helpers. O(nodes in the block and
+# each reached body per distinct group parameter), with indexed membership.
+group_body=(f:GroupWord local:GroupWord @uses:GroupUses):>void=>$unsafe {
+    if uses.visited.has(local) {return}
+    uses.visited[local]=true
+    if fns.ptr[f].state not=? 2 {uses.complete=false;return}
+    group_uses(GroupWord(fns.ptr[f].body) local @uses)
+}
+
+group_local=(n:GroupWord local:GroupWord uses:GroupUses):>bool=>$unsafe {
+    if n <=? 0 or nodes.ptr[n].kind not=? 'ident' or nodes.ptr[n].aux not=? 1 {return false}
+    let l=GroupWord(nodes.ptr[n].sym)
+    l =? local or uses.aliases.has(l)
+}
+
+group_argument=(call:GroupWord index:GroupWord @uses:GroupUses):>void=>$unsafe {
+    let f=GroupWord(nodes.ptr[call].sym)
+    if nodes.ptr[call].aux =? 1 {f=local_literal_fn(GroupWord(nodes.ptr[call].a) 0)}
+    else if nodes.ptr[call].aux not=? 0 {f=0}
+    if f <=? 0 {uses.complete=false;return}
+    if GroupWord(fns.ptr[f].mod) =? concurrency_task_module {
+        let name=name_of(GroupWord(nodes.ptr[GroupWord(fns.ptr[f].decl)].name))
+        if index =? 0 and (name =? "__task_spawn" or name =? "__item_spawn_failing") {uses.spawns.push(call);return}
+        if name =? "__item_spawn" or name =? "cancel" or name =? "__task_enter" or name =? "__task_cleanup" or name =? "__task_join" or name =? "__task_restore" {return}
+    }
+    if fns.ptr[f].state =? 0 {cb_check_fn_body(f)}
+    if index >=? fns.ptr[f].params.length {uses.complete=false;return}
+    group_body(f fns.ptr[f].params[index] @uses)
+}
+
+group_uses=(n:GroupWord local:GroupWord @uses:GroupUses):>void=>$unsafe {
+    if n <=? 0 {return}
+    let k=nodes.ptr[n].kind
+    if k =? 'ident' {
+        if group_local(n local uses) {uses.complete=false}
+        return
+    }
+    if k =? 'vardecl' and not has_flag(n NF_GLOBAL) and nkids(n) =? 0 and nodes.ptr[n].sym >? 0 and group_local(GroupWord(nodes.ptr[n].b) local uses) {
+        uses.aliases[GroupWord(nodes.ptr[n].sym)]=true
+        return
+    }
+    if k =? 'lambda' or k =? 'lazy_' or k =? 'partial' {
+        let f=GroupWord(nodes.ptr[n].sym)
+        if f >? 0 and (k not=? 'partial' or nodes.ptr[n].aux not=? 1) {
+            loop cap in fns.ptr[f].caps {
+                if GroupWord(cap.outer) =? local or uses.aliases.has(GroupWord(cap.outer)) {group_body(f GroupWord(cap.inner) @uses)}
+            }
+        }
+    }
+    if k =? 'call' {
+        loop i in [0..nkids(n)) {
+            let arg=kid(n i)
+            if group_local(arg local uses) {group_argument(n i @uses)}
+            else {group_uses(arg local @uses)}
+        }
+        if nodes.ptr[n].aux not=? 0 {group_uses(GroupWord(nodes.ptr[n].a) local @uses)}
+        return
+    }
+    if k =? 'lambda' or k =? 'lazy_' {return}
+    group_uses(GroupWord(nodes.ptr[n].a) local @uses)
+    group_uses(GroupWord(nodes.ptr[n].b) local @uses)
+    group_uses(kid_c(n) local @uses)
+    group_uses(kid_d(n) local @uses)
+    loop c in kids(n) {group_uses(c local @uses)}
+    loop c in kids2(n) {group_uses(c local @uses)}
+}
+
+# An opaque use admits all shapes known at the join. Each new contextual
+# shape gets a fresh type ID (error_shape), so a watermark describes that set.
+let group_limits:dict<int64 int64>=[]
+let first_open_limit:GroupWord=0
+let group_pending:GroupWord=1
+group_open=(local:GroupWord):>void=>$unsafe {
+    # A function passed as a value can still be queued for checking. Visit
+    # newly instantiated group consumers once before publishing an open join.
+    loop group_pending <? fns.length {
+        let f=group_pending
+        group_pending += 1
+        let d=GroupWord(fns.ptr[f].decl)
+        if fns.ptr[f].state =? 0 and d >? 0 and not pos_in_lib(nodes.ptr[d].pos) and fns.ptr[f].ptypes.contains(GroupWord(locals.ptr[local].type)) {cb_check_fn_body(f)}
+    }
+    group_limits[local]=types.length
+    if first_open_limit =? 0 {first_open_limit=types.length}
+}
+
+# A shape first built after an opaque join may still belong to another group.
+# Only that obligation needs an origins index. Each local initialization and
+# each direct actual for a group parameter costs one edge. The existing
+# caller graph identifies functions whose address escapes (an unknown caller).
+# O(checked nodes and call arguments once, then reachable origin edges per late shape).
+GroupOrigins:type=[
+    ready:bool=false
+    actuals:dict<int64 array<int64>>=[]
+    initial:dict<int64 int64>=[]
+    visited:dict<[int64 int64] bool>=[]
+]
+group_index=(t:GroupWord @origins:GroupOrigins):>void=>$unsafe {
+    fact_precond_build_graph()
+    let work:array<int64>=[]
+    loop f in [1..fns.length) {
+        if fns.ptr[f].state =? 2 {work.push(GroupWord(fns.ptr[f].body))}
+    }
+    let visited:dict<int64 bool>=[]
+    loop work.length >? 0 {
+        let n=work.pop()
+        if n <=? 0 or visited.has(n) {continue}
+        visited[n]=true
+        let k=nodes.ptr[n].kind
+        if k =? 'lambda' or k =? 'lazy_' {continue}
+        work.push(GroupWord(nodes.ptr[n].a))
+        work.push(GroupWord(nodes.ptr[n].b))
+        work.push(kid_c(n))
+        work.push(kid_d(n))
+        work.extend(kids(n))
+        work.extend(kids2(n))
+        if k =? 'vardecl' and not has_flag(n NF_GLOBAL) and nkids(n) =? 0 {
+            let l=GroupWord(nodes.ptr[n].sym)
+            if l >? 0 and l <? locals.length and GroupWord(locals.ptr[l].type) =? t {origins.initial[l]=GroupWord(nodes.ptr[n].b)}
+        } else if k =? 'call' and nodes.ptr[n].aux =? 0 and nodes.ptr[n].type >? 0 {
+            let f=GroupWord(nodes.ptr[n].sym)
+            if f <=? 0 or f >=? fns.length {continue}
+            loop i in [0..min(nkids(n) fns.ptr[f].params.length)) {
+                let l=fns.ptr[f].params[i]
+                if GroupWord(locals.ptr[l].type) not=? t {continue}
+                if origins.actuals.has(l) {origins.actuals[l].push(kid(n i))}
+                else {origins.actuals[l]=[kid(n i)]}
+            }
+        }
+    }
+    origins.ready=true
+}
+
+group_accepts=(arg:GroupWord shape:GroupWord @origins:GroupOrigins):>bool=>$unsafe {
+    if arg <=? 0 or nodes.ptr[arg].kind not=? 'ident' or nodes.ptr[arg].aux not=? 1 {return false}
+    let l=GroupWord(nodes.ptr[arg].sym)
+    loop l >? 0 {
+        let flags=GroupWord(locals.ptr[l].flags)
+        if flags & (LF_ASSIGNED | LF_ADDR | LF_EXPOSED | LF_MUTPARAM | LF_ALIAS | LF_BYREF | LF_SHARED) not=? 0 {return false}
+        if flags & LF_CAPTURE =? 0 {break}
+        l=local_outer(l)
+        if l <=? 0 {return false}
+    }
+    let key:[int64 int64]=[l shape]
+    if origins.visited.has(key) {return true}
+    origins.visited[key]=true
+    let limit=group_limits.get(l)
+    if limit not=? none {return shape <? limit}
+    if not origins.ready {group_index(GroupWord(locals.ptr[l].type) @origins)}
+    let init=origins.initial.get(l) ?? 0
+    if init >? 0 {
+        if nodes.ptr[init].kind =? 'ident' {return group_accepts(init shape @origins)}
+        if nodes.ptr[init].kind not=? 'call' or nodes.ptr[init].aux not=? 0 {return false}
+        let make=GroupWord(nodes.ptr[init].sym)
+        return make >? 0 and GroupWord(fns.ptr[make].mod) =? concurrency_task_module and name_of(GroupWord(nodes.ptr[GroupWord(fns.ptr[make].decl)].name)) =? "__task_new_group"
+    }
+    let f=GroupWord(locals.ptr[l].owner)
+    if f <=? 0 or fns.ptr[f].kind not=? FK_NORMAL or fact_precond_exported(f) or fact_precond_escaped.has(f) {return false}
+    let args=origins.actuals.get(l)
+    if args =? none {return false}
+    loop a in args {if not group_accepts(a shape @origins) {return false}}
+    true
+}
+
+group_check_open=():>void=>$unsafe {
+    if first_open_limit =? 0 or error_context.length =? 0 {return}
+    let origins=GroupOrigins[]
+    loop n in concurrency_tasks {
+        let f=GroupWord(nodes.ptr[n].sym)
+        if f <=? 0 or GroupWord(fns.ptr[f].mod) not=? concurrency_task_module {continue}
+        let d=GroupWord(fns.ptr[f].decl)
+        if d <=? 0 or name_of(GroupWord(nodes.ptr[d].name)) not=? "__task_spawn" {continue}
+        loop m in value_members(fns.ptr[f].targs[0]) {
+            if m <? first_open_limit or not error_context.has(m) {continue}
+            if not group_accepts(kid(n 0) m @origins) {
+                fatal(nodes.ptr[n].pos "this spawn can report {dt(m)} to a group with an indirect writer: include the error shape in the joining function's declared result, or pass the group directly to the spawning helper")
+            }
+        }
+    }
+}

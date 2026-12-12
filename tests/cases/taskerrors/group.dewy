@@ -1,0 +1,22 @@
+# modes: native native-release
+# Both tasks start. The sibling returns a different error only after cancellation.
+wait = (ready:Atomic<int64>) => {
+    ready.store(1)
+    let stopped = sleep(1minute)
+    return error"second" & [canceled=(stopped is? Canceled)]
+}
+work = (ready:Atomic<int64> job:string) => {
+    loop ready.load =? 0 { sleep(1ms); }
+    return error"failed {job}" & [attempts=[2 3]]
+}
+main = () => {
+    let ready = atomic(0)
+    let outcome = concurrent {
+        spawn wait(ready)
+        spawn work(ready "upload")
+    }
+    match outcome {
+        e:error & [attempts:array<int>] => printl("{e.message}: {e.attempts}")
+        _ => printl("lost the first failure")
+    }
+}

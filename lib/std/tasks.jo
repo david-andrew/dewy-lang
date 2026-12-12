@@ -75,7 +75,16 @@ cancel = (g: TaskGroup) -> void:
     __atomic_cas(&g.__p.canceled, 0, 1)
     __task_interrupt_group(g)
 
-__task_fail = (g: TaskGroup, failure: exception):
+__task_box_failure[T] = (failure: T, tag: int) -> __TaskFailure:
+    storage = [failure]
+    read = () -> *u8: __task_data(storage) as *u8
+    __TaskFailure(tag, read)
+
+# Only called after the checker-generated test for T's tag.
+__task_unbox_failure[T] = (failure: __TaskFailure) -> T:
+    (failure.data() as *T)[0]
+
+__task_fail = (g: TaskGroup, failure: exception | __TaskFailure):
     if g.__state.len() == 0: return
     p = g.__p
     __task_lock(&p.lock)
@@ -380,7 +389,7 @@ __item_take[T] = (g: TaskGroup, item: __Item[T]) -> T:
     p.value.clear()
     v
 
-__task_join = (g: TaskGroup) -> (bool | exception):
+__task_join = (g: TaskGroup) -> (bool | exception | __TaskFailure):
     if g.__state.len() == 0: return OutOfMemory
     p = g.__p
     c = __task_context()

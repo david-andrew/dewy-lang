@@ -4419,8 +4419,13 @@ declared one does, so `or_throw` in it fails the group.
 As an expression, `concurrent { ... }`
 returns `true` on success or the first exception returned by a child: its type is
 `bool | Canceled | OutOfMemory` with the exceptions its tasks can return (`none` only
-when a task can give `none`), so `group or_throw` passes on just those. A named group
-passed to a helper, which may spawn on it, gives `bool | exception`. A function body
+when a task can give `none`), so `group or_throw` passes on just those. A task can
+return `error"message"` or add fields to an error. The joined failure keeps its
+concrete kind and fields. A named group passed directly to a helper includes
+failures from the helper's spawns. If a callback takes the group and its writer
+cannot be resolved, the result includes the whole exception family and the
+contextual error shapes known at the join. A joining function can declare a
+shape in its result so later callbacks can report it too. A function body
 `f = ():>T => concurrent { ... }` whose declared result is not void is that expression;
 with a void or undeclared result, the body is the statement. The first
 failure cancels its siblings; joining still waits for their cleanup. Returning

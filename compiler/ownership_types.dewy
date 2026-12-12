@@ -253,28 +253,35 @@ ownership_scalar=(t:OWord):>bool=>{
 }
 # Fact checking can precede hook instantiation. Consult declarations rather
 # than the finalized lowering IDs, keeping ordinary COW values unchanged.
-ownership_fact_type=(t0:OWord depth:OWord=0):>bool=>$unsafe {
+ownership_fact_type=(t0:OWord):>bool=>{
+    let seen:dict<int64 bool>=[]
+    ownership_fact_visit(t0 @seen)
+}
+# Reachability in the field graph. Returning to a visited type adds no new
+# owner. In particular a recursive COW record can cross a task boundary.
+ownership_fact_visit=(t0:OWord @seen:dict<int64 bool>):>bool=>$unsafe {
     let t=ow_representation(t0)
     if ownership_callable_cap(t) not=? 0 {return true}
-    if depth >? 32 {return true}
     let k=ow_kind(t)
     if k =? 'generator' {return true}
-    if k =? 'fixed' or k =? 'array' or k =? 'opt' or k =? 'box' {return ownership_fact_type(ow_elem(t) depth + 1)}
+    if k not=? 'fixed' and k not=? 'array' and k not=? 'opt' and k not=? 'box' and k not=? 'tuple' and k not=? 'enum_' and k not=? 'struct_' {return false}
+    if seen.has(t) {return false}
+    seen[t]=true
+    if k =? 'fixed' or k =? 'array' or k =? 'opt' or k =? 'box' {return ownership_fact_visit(ow_elem(t) @seen)}
     if k =? 'tuple' or k =? 'enum_' {
         let parts=if k =? 'tuple' {ow_field_types(t)} else {ow_variant_types(t)}
         loop ft in parts {
-            if ownership_fact_type(ft depth + 1) {return true}
+            if ownership_fact_visit(ft @seen) {return true}
         }
         return false
     }
-    if k not=? 'struct_' {return false}
     let si=ow_st(t)
     if ownership_declared(OWord(ow_structs[0].ptr[si].decl)) {return true}
     let parent=ow_parents[0].get(t) ?? 0
-    if parent not=? 0 and ownership_fact_type(parent depth + 1) {return true}
+    if parent not=? 0 and ownership_fact_visit(parent @seen) {return true}
     tl_layout(t)
     loop i in [0..OWord(ow_structs[0].ptr[si].nfields)) {
-        if ownership_fact_type(OWord(ow_fields[0].ptr[OWord(ow_structs[0].ptr[si].fields) + i].type) depth + 1) {return true}
+        if ownership_fact_visit(OWord(ow_fields[0].ptr[OWord(ow_structs[0].ptr[si].fields) + i].type) @seen) {return true}
     }
     false
 }
