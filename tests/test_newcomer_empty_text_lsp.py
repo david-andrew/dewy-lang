@@ -11,7 +11,8 @@ def test_empty_text_coalesce_help_in_diagnostics_and_hover(tmp_path):
     )
     source.write_text(text)
     uri = source.as_uri()
-    help_text = "if text.is_empty fallback else text"
+    expression = 'path.join(" -> ") ?? "no path"'
+    help_text = '{ let text = path.join(" -> "); if text.is_empty "no path" else text }'
     client = Client(compiler_path(), tmp_path)
     try:
         diagnostics = client.set_text(uri, text, 1)
@@ -24,5 +25,7 @@ def test_empty_text_coalesce_help_in_diagnostics_and_hover(tmp_path):
         })
         assert hover is not None
         assert help_text in hover["contents"]["value"], hover
+        repaired = client.set_text(uri, text.replace(expression, help_text), 2)
+        assert not [diag for diag in repaired if diag["severity"] == 1], repaired
     finally:
         client.close()
