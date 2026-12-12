@@ -1,14 +1,15 @@
-"""unpack_branches reports the arm whose result cannot fill the binding."""
+"""Hover shows unpack_branches and dewy_reader diagnostics at their source."""
 from pathlib import Path
 
 import pytest
 
-from tests.test_core_editor_features import Client, compiler_path
+from tests.test_core_editor_features import Client, compiler_path, position
 
 CASES = Path(__file__).parent / 'cases' / 'matcharity'
 
 
-@pytest.mark.parametrize('case', ['wrong_if', 'wrong_match', 'typed_arity', 'sequence_arity'])
+@pytest.mark.parametrize('case', ['wrong_if', 'wrong_match', 'typed_arity', 'sequence_arity',
+                                  'keyword_loop', 'keyword_match', 'keyword_if', 'keyword_import'])
 def test_matcharity_hover(tmp_path, case):
     source = (CASES / f'{case}.dewy').read_text()
     message = (CASES / f'{case}.err').read_text().strip()
@@ -25,5 +26,10 @@ def test_matcharity_hover(tmp_path, case):
             'position': diag['range']['start'],
         })
         assert hover and message in hover['contents']['value'], hover
+        if case.startswith('keyword_'):
+            word = case.removeprefix('keyword_')
+            assert diag['range']['start'] == position(source, word + ':', 0)
+            repaired = source.replace(word, word + '_')
+            assert not [d for d in client.set_text(uri, repaired, 2) if d['severity'] == 1]
     finally:
         client.close()
