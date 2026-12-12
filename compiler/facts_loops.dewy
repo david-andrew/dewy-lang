@@ -410,13 +410,17 @@ fact_loop_header=(@entry:FactState @back:FactState @old:FactState at:LoopWord wi
                     let is_i=place.root =? 'local' and types.ptr[ft].kind =? 'int_' and ft not=? T_U64
                     let wide64=is_i and types.ptr[ft].bits >=? 64
                     let can_w64=wide64 and nodes.ptr[at].kind =? 'while_' and (fact_slice.index_demands.length >? 0 or fact_slice.exact_demands.length >? 0) and not fact_cond_var_bounded(LoopWord(nodes.ptr[at].a) place.declaration)
-                    let lo_local=if is_i and (not wide64 or can_w64 and bound.lo =? before.lo - 1) {place.declaration} else {0}
-                    let hi_local=if is_i and (not wide64 or can_w64 and bound.hi =? before.hi + 1) {place.declaration} else {0}
+                    # On a counted loop's exact-fit demand, widen a changing
+                    # signed word to the next written threshold. A threshold
+                    # only proposes a head: the fixed point checks every backedge.
+                    let counted=wide64 and nodes.ptr[at].kind =? 'for_' and fact_slice.exact_demands.length >? 0
+                    let lo_local=if is_i and (not wide64 or counted or can_w64 and bound.lo =? before.lo - 1) {place.declaration} else {0}
+                    let hi_local=if is_i and (not wide64 or counted or can_w64 and bound.hi =? before.hi + 1) {place.declaration} else {0}
                     let lo_zero=is_i and before.lo >? 0 and bound.lo >=? 0 and fact_slice.index_demands.length >? 0
-                    bound.lo=if bound.lo >=? before.lo {before.lo} else if lo_local >? 0 {max(domain.lo fact_loop_threshold(at lo_local bound.lo false wide64))} else if lo_zero {0} else {domain.lo}
+                    bound.lo=if bound.lo >=? before.lo {before.lo} else if lo_local >? 0 {max(domain.lo fact_loop_threshold(at lo_local bound.lo false (wide64 and not counted)))} else if lo_zero {0} else {domain.lo}
                     let limit=fact_length_max()
                     let offset=lh_offsets.length >? 0 and place.root =? 'local' and place.declaration in? lh_offsets
-                    let stop=if hi_local >? 0 and bound.hi >? before.hi {min(domain.hi fact_loop_threshold(at hi_local bound.hi true wide64))} else {domain.hi}
+                    let stop=if hi_local >? 0 and bound.hi >? before.hi {min(domain.hi fact_loop_threshold(at hi_local bound.hi true (wide64 and not counted)))} else {domain.hi}
                     bound.hi=if bound.hi <=? before.hi {before.hi} else if offset and before.hi <? limit and bound.hi <=? limit and domain.hi >? limit {limit} else {stop}
                     if bound.lo not=? orig_lo or bound.hi not=? orig_hi {loop_header_widened=true}
                 }
