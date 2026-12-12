@@ -881,75 +881,7 @@ An instant on a decimal tick prints exact RFC 3339 with more digits. One on a ti
 
 #### The whole design in programs
 
-```dewy
-# A kiosk: a paid session lasts 2 hours of real time (the customer paid for it), and ends
-# early after 3 minutes without input while the machine is awake.
-idle_loop = (input:Channel<Key>):>'idle' | 'closed' => {
-    $time.monotonic = 'awake'
-    loop true {
-        match input.receive(timeout=3minute) {
-            <Timeout> => return 'idle'
-            <Closed> => return 'closed'
-            k:Key => printl"typed {k.text}"
-        }
-    }
-}
-session = (input:Channel<Key>):>'idle' | 'paid_time_over' | 'closed' => {
-    let paid_until = now + 2hour                      # continuous
-    match within(paid_until @idle_loop(input)) {      # the deadline keeps its own clock
-        <Timeout> => 'paid_time_over'
-        r => r
-    }
-}
-
-$test
-idle_ends_early_but_a_closed_lid_does_not = () => {
-    $time.clock = time.test_clock()
-    let keys = channel<Key>(4)
-    parallel (
-        let ended = session(keys)
-        {
-            time.advance(2minute)
-            time.simulate_suspend(1hour)              # awake time stands still
-            keys.send(Key["a"]) or_throw              # still in session: 2 awake minutes so far
-            time.advance(3minute)                     # 3 awake minutes without input
-        }
-    )
-    $expect ended =? 'idle'
-}
-```
-
-```dewy
-# A metrics agent flushes every second and stops after 3 s. At t = 3 s the last event, the
-# flush tick and the stop are due together: try eight orders in no real time.
-agent = (events:Channel<int> out:Channel<int> run_for:Duration) => {
-    let sum = 0
-    let flush = ticker(1s)
-    let stop = now + run_for
-    loop true {
-        match select(@events.receive @flush.next timeout=stop) {
-            n:int => sum += n
-            <flush.Tick> => { out.send(sum) or_throw; sum = 0 }
-            <Timeout> => break
-            <Closed> => break
-        }
-    }
-    out.send(sum) or_throw
-    out.close()
-}
-produce = (events:Channel<int>) => loop i in [1..6] { sleep(500ms) or_throw; events.send(i) or_throw }
-
-$test(cases=(0 1 2 3 4 5 6 7))
-totals_do_not_depend_on_wake_order = (seed:int) => {
-    $time.clock = time.test_clock(wake_order='shuffled' seed=seed)
-    let events = channel<int>(8)
-    let out = channel<int>(8)
-    parallel { produce(events); agent(events out 3s) }
-    let total = 0
-    loop n in out total += n
-    $expect total =? 21, "seed {seed}"         # fails for the seeds that wake the stop first
-}
-```
+[d47-whole-design.md](proposals/time/d47-whole-design.md) (66 lines).
 
 Dogfooded (34 programs, three revisions; grades now 4.94, 4.96 and 4.97, and what is left under 5 is inherent). Names tested cold (six rounds, three readers each). Full rules, what was considered and what was found outside this design (a wall-clock wait, a per-test time limit, codec rounding): [proposals/time/clocks-round1.md](proposals/time/clocks-round1.md).
 
@@ -1056,36 +988,7 @@ Use `is_close`, `allow_nonfinite=true` and `Finite`? `abs=` defaults to the oper
 
 #### The whole design in one program
 
-```dewy
-Reset:type = [user:string token:secret<string>]
-let saves = p"saves"
-
-issue = (user:string) => Reset[user secure_token or_throw]       # secret<string> | NoEntropy
-
-save = (slot:string data:string) => {
-    let file = saves.confine("{slot}.sav") or_throw  # SafePath, or PathEscape back to the caller
-    file.write_text(data) or_throw                   # the Path written: save's result
-}
-
-main = () => {
-    saves.make_dirs or_throw;                        # gives back the path; `;` drops it
-    loop name in saves.list or_throw printl'{name}: {p"{saves}/{name}".size or_throw}'   # FileName: confined; a DataSize
-    let slot = input("save name? ") or_throw
-    let f = save(slot "level=3") ?? { printl"pick a plain name"; return }      # "../x" is a PathEscape
-    save(sanitize_file_name(slot) "level=4") or_throw;                         # any text made one safe name; `;` drops the path
-    let level = to_int(input("level? ") or_throw) ?? 1   # bad text gives 1; Ctrl-C still stops (D4)
-    let winner = secure_random([1..100]) or_throw    # unpredictable, and public: a plain int64
-    let r = issue("ann") or_throw
-    printl"{f} {level} {winner} {r} {r.token =? "guess"}"   # token=<redacted>; =? is constant-time
-    let git = start_process("git" ["status" "--short"] cwd=saves stdout='pipe') or_throw
-    loop line in git.stdout.lines printl"  {line}"
-    let status = git.wait or_throw                   # ExitStatus: .success .code .signal
-    if not status.success printl"git failed: {status.code}"
-    let m = mutex<int64>(0)
-    let v = @(m.lock)                                # the locked place, called like any zero-argument method
-    v += random([1..6])
-}
-```
+[d10-whole-design.md](proposals/bulletproof/d10-whole-design.md) (27 lines).
 
 Dogfooded; names read cold. Full rules: `proposals/bulletproof/round3.md` and `proposals/integration/amendments.md`.
 
@@ -1175,56 +1078,7 @@ Use these audio and controls names, plus the companion names below? `pressed_at`
 
 #### The whole design in programs
 
-```dewy
-sku_problem = (text:string):>string | none =>
-    if text.length =? 8 and text.startswith("SKU-") none
-    else "'{text}' is not a SKU: SKU- and four characters, like SKU-12AB"
-Sku:type = string<check=@sku_problem>
-Port:type = int64<(1 <=? x <=? 65535)>
-Roll:type = [count:int64<(1 <=? x <=? 100)> sides:int64<(2 <=? x <=? 1000)>]
-__read__ = (text:string):>Roll | ValidationError => {          # how a Roll reads from text, like "3d6"
-    let parts = text.split("d")
-    if parts.length not=? 2 return ValidationError[message="write dice like 3d6" input=text]
-    Roll(count=to_int(parts[0]) or_throw sides=to_int(parts[1]) or_throw)  # checked constructor: Roll | ValidationError
-}
-price = (item:Sku):>rational => 9.99
-Action:type = 'jump' | 'left' | 'right'
-const f2 = fmt'.2f'
-const day = fmt'weekday day month_name'
-
-main = () => {
-    printl(price("SKU-12AB"))                  # checked while compiling; nothing at run time
-    price("SKU-12")                            # compile error: 'SKU-12' is not a SKU: SKU- and four characters, like SKU-12AB
-    let typed = read_line ?? ""                # end of input gives ""; Ctrl-C still stops
-    let item = Sku(typed) ?? "SKU-0000"        # Sku | ValidationError
-    let port = Port(typed) ?? 8080             # read as an int64, then "must be 1 to 65535"
-    let dice = Roll(typed) ?? Roll[1 6]        # your own reader
-    let a:Action = typed                       # compile error: cannot prove typed is an Action
-    let b = Action(typed) ?? 'jump'            # never a panic
-    let tune = play(melody("E4/2 E4/2 G4*3"))  # a PlayingSound: tune.running, tune.stop, tune.wait
-    play(tone(440Hz 80ms));                    # `;` drops the handle; the sound still plays to the end
-    printl'{item} {port} {dice} {b} {f2(1.5)} {day(date"2026-11-07")}'
-    f2("hi")                                   # compile error: fmt'.2f' formats numbers; found string
-    tune.stop()
-}
-```
-
-```dewy
-Action:type = 'jump' | 'left' | 'right' | 'pause'
-let input = Controls<Action>[binds=[
-    'jump'  -> [Input.key(Key.space) Input.button(PadButton.a)]
-    'left'  -> [Input.key(Key.a) Input.stick(0 (-1))]
-    'right' -> [Input.key(Key.d) Input.stick(0 1)]
-    'pause' -> [Input.key(Key.escape)]
-]]
-main = () => {
-    printl(input.pressed('jump'))                        # 'jmup' is a compile error naming the actions
-    let lost = input.rebind('jump' 0 Input.key(Key.w))   # the action that had W; it takes Jump's old key
-    input.save(p"controls.txt") or_throw;                # only the player's changes; `;` drops the path
-    let unknown = input.load(p"controls.txt") or_throw   # names a stale file had; never a crash
-    printl"{lost} {unknown}"
-}
-```
+[d11-whole-design.md](proposals/ui/d11-whole-design.md) (48 lines).
 
 Dogfooded; names read cold, with the weak names flagged above. Full rules: `proposals/ui/round2-with-string-shapes.md` and `proposals/integration/amendments.md`.
 
@@ -1300,65 +1154,7 @@ Use `checkbox(title checked=expr)` for derived state? Since it was mistaken for 
 
 #### The whole design in one program
 
-```dewy
-Choice:type = 'resume' | 'quit' | 'save'
-Screen:type = 'playing' | 'paused' | 'title'
-Difficulty:type = 'easy' | 'normal' | 'hard'
-Port:type = int64<(1 <=? x <=? 65535)>
-let screen:Screen = 'paused'
-let volume = 0.8
-let fov = 90
-let difficulty:Difficulty = 'normal'
-let fullscreen = false
-let player = "ann"
-let port:Port = 7000
-let keep:Duration = 720hour                     # shown as "30 days"; a player may type "2 weeks"
-let played:Duration = 0s
-let news = ""
-let app:BackgroundTasks                         # assigned by main, as for any module binding
-let fetcher:Task? = none
-let headlines = channel<string>(16)
-
-set_fullscreen = (on:bool):>void => printl"full screen: {on}"
-fetch_news = (out:Channel<string>) => loop true {
-    out.send("patch 1.2 is out") or_throw       # stands in for a network call
-    sleep(10minute) or_throw
-}
-
-main = (group:BackgroundTasks) => {             # lives until the window closes
-    app = group
-    fetcher = app.spawn(@fetch_news(headlines))
-}
-
-update = (dt:Duration) => {
-    played += dt
-    loop line in headlines.drain news = line    # what has arrived; never waits
-    if fetcher is? Task and fetcher.error is? error news = "news unavailable: {fetcher.error}"
-}
-
-draw = () => if screen =? 'paused' pause_menu()
-
-pause_menu = ():>void => {
-    let picked = ui<Choice>(back='resume' align='center' column(gap=12 pad=24 width=420 [
-        text("Paused" size=36)
-        text(news)
-        button('resume' "Resume")
-        input_field("Name" @player error=if player.trim.is_empty "a name can't be empty" else none)
-        input_field("Port" @port)                                        # reads "7000"; shows "must be 1 to 65535"
-        input_field("Keep logs for" @keep)                               # shows "30 days"; reads "2 weeks", "36h"
-        slider("Volume" @volume [0.0..1.0] step=0.05 value_text=fmt'.0%')
-        slider("Field of view" @fov [60..120] suffix="°")
-        choice("Difficulty" @difficulty ['easy' 'normal' 'hard'])
-        checkbox("Full screen" @fullscreen)
-        button('save' "Save" enabled=all([valid("Name") valid("Port") valid("Keep logs for")]))
-        button('quit' "Quit to the title" tip="Played {label(played)}")
-    ]))
-    if changed("Full screen") set_fullscreen(fullscreen)
-    if picked =? 'save' p"settings.txt".write_text("{player} {port} {keep}") ?? { news = "not saved" };  # file I/O in draw compiles; `;` drops the path
-    else if picked =? 'resume' screen = 'playing'
-    else if picked =? 'quit' screen = 'title'
-}
-```
+[d28-whole-design.md](proposals/ui/d28-whole-design.md) (54 lines).
 
 Dogfooded; names read cold. Full rules: `proposals/ui/round2-with-string-shapes.md` and `proposals/integration/amendments.md`.
 
@@ -1518,44 +1314,7 @@ Use these names?
 
 #### The whole design in one program
 
-```dewy
-# main.dewy: a game for desktops, phones and the web
-#   dewy run main.dewy                                 # this machine
-#   dewy build main.dewy --target x86_64_v3-windows -o dist/dunes.exe
-#   dewy build main.dewy --target aarch64-ios17 -o dist/Dunes.ipa
-#   dewy build main.dewy -o dist/index.html            # .html picks wasm32
-$supported_targets = ['linux' 'windows' 'aarch64-mac13' 'aarch64-ios16' 'android' 'web']
-$build.mode = 'release'
-
-import p"@lib/game/haptics.dewy" as haptics          # haptics.pulse: Pulse | unsupported off phones
-
-if $target.os =? 'web' {
-    import p"audio/web_audio.dewy" as audio
-} else if $target.apple {
-    import p"audio/core_audio.dewy" as audio
-} else if $target.os =? 'windows' {
-    import p"audio/wasapi.dewy" as audio
-} else {
-    import p"audio/linux_or_android.dewy" as audio   # Linux libraries load at run time
-}
-
-mix = (out:array<float32> a:array<float32> b:array<float32>):>void => {
-    if 'avx2' in? $target.features { mix_avx2(out a b); return }   # x86_64_v3 builds and host_tuned
-    loop i in [0..out.length) { out[i] = a[i] + b[i] }              # vectorized everywhere else
-}
-
-main = () => {
-    let w = window('Dunes' 1280 720) or_throw
-    if $target.os =? 'web' { show_click_to_start(w) }
-    if $target.mobile { enable_touch_controls(w) }
-    if $target.simulator { load_demo_save() }
-    audio.open(48000) or_throw
-}
-
-on_crash = () => {
-    if haptics.pulse isnt? unsupported { haptics.pulse(60ms) }     # folds: phones only
-}
-```
+[d46-whole-design.md](proposals/targets/d46-whole-design.md) (33 lines).
 
 Dogfooded (13 programs; three criteria at 4, all run-time features next to naming: CPU dispatch, C loading on musl, OS availability). Names cold-read. Full rules: [proposals/targets/round1.md](proposals/targets/round1.md).
 
@@ -1646,48 +1405,7 @@ Use `T.type_text` (replacing the provisional `T.spelling`), `argparse.dispatch`,
 
 #### The whole design in programs
 
-```dewy
-# backup create docs photos -v      backup list      backup prune keep=5 -n      BACKUP_STORE=/mnt/b backup list
-import argparse
-
-Common:type = [
-    store = argparse.Named<Path>(default=p"backups" env="BACKUP_STORE" help="where the backups live")
-    verbose = argparse.Flag(help="name each file as it is copied")
-]
-CreateArgs:type = Common & [sources = argparse.Positional<array<Path>>(help="the folders to back up")]
-ListArgs:type = Common & []
-PruneArgs:type = Common & [
-    keep = argparse.Named<int64<(>=? 1)>>(default=10 help="how many recent backups to keep")
-    dry_run = argparse.Flag(short='n' help="name what would be removed, remove nothing")
-]
-
-# (copy_tree and remove_tree: the program's own helpers over walk, copy_to, unlink and rmdir)
-needs_sources = (a:argparse.Parsed<CreateArgs>):>string | none =>
-    if a.sources.is_empty "give at least one folder" else none
-create = (a:argparse.Parsed<CreateArgs>) => {
-    let target = p"{a.store}/{today}"
-    target.make_dirs or_throw;
-    loop source in a.sources {
-        if a.verbose printl"copying {source}"
-        copy_tree(source p"{target}/{source.name}");
-    }
-}
-backups = (store:Path):>array<Path> => [loop name in (store.list ?? []).sorted p"{store}/{name}"]
-list_backups = (a:argparse.Parsed<ListArgs>) => loop b in backups(a.store) printl(b.name)
-prune = (a:argparse.Parsed<PruneArgs>) => {
-    let all = backups(a.store)
-    loop old in all[$clamp ..all.length - a.keep) {
-        printl(if a.dry_run "would remove {old.name}" else "removing {old.name}")
-        if not a.dry_run remove_tree(old);
-    }
-}
-
-main = (argv:array<string>) => argparse.dispatch(argv about="keep dated copies of folders" version="1.0.0" [
-    create = argparse.Subcommand(CreateArgs @create check=@needs_sources help="copy folders into a new backup")
-    list = argparse.Subcommand(ListArgs @list_backups help="show the backups, oldest first")
-    prune = argparse.Subcommand(PruneArgs @prune help="remove all but the newest backups")
-])
-```
+[d48-whole-design.md](proposals/argparse/d48-whole-design.md) (39 lines).
 
 Dogfooded (12 programs; 4.08 as landed, 4.98 with these answers; the one 4 left is inherent: a spec holds descriptors, so its parsed record needs the second name `Parsed<…>` that clap's and Swift's derived structs don't). Names tested cold (three rounds, three readers each). Full rules, what was found by running the library, and what isn't proposed (`--name value`, `-vvv`, Dewy literals as values, completions): [proposals/argparse/round1.md](proposals/argparse/round1.md).
 
