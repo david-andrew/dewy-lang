@@ -44,7 +44,7 @@ from p"frontend.jo" import (source_force_body)
 from p"ide.jo" import (IK_TYPE ide_on)
 from p"ide_index.dewy" import (ide_ref)
 from p"checks_thin.dewy" import (resolve_type)
-from p"nd_contract_ops.dewy" import (nd_binding_shape nd_has_shape nd_signature)
+from p"nd_contract_ops.dewy" import (nd_binding_shape nd_has_shape nd_shaped_result_node nd_signature)
 from p"numeric_library_types.dewy" import (is_nd)
 from p"refine_metadata.dewy" import (representation_type)
 from p"proofs.jo" import (proof_active proof_decls proof_predicates result_active)
@@ -359,7 +359,9 @@ signature_finish=(decl:int64 @sig:FnSig shaped:bool mask:int64):>void=>$unsafe {
     if not all_prim and error_context.length >? 0 and not has_flag(decl NF_EXTERN) and dewy_at(nodes.ptr[decl].pos) {
         loop i in [0..sig.params.length) {sig.params[i]=context_parameter(sig.params[i])}
     }
-    if shaped {sig.ret=int32<overflow='wrap'>(nd_signature(decl @sig.params int64(sig.ret)))}
+    let result_node=TypeHookWord(nodes.ptr[decl].a)
+    let has_shape=shaped or refine_active and result_node not=? 0 and nodes.ptr[result_node].kind =? 'tunion' and nd_shaped_result_node(result_node) >? 0
+    if has_shape {sig.ret=int32<overflow='wrap'>(nd_signature(decl @sig.params int64(sig.ret)))}
     if result_active {result_signature(decl sig.params int64(sig.ret))}
     if proof_active and proof_decls.length >? 0 and proof_decls.has(decl) {
         if sig.ret not=? 0 and sig.ret not=? T_VOID {fatal(nodes.ptr[decl].pos "$proof cannot return a value")}
@@ -374,7 +376,7 @@ signature_finish=(decl:int64 @sig:FnSig shaped:bool mask:int64):>void=>$unsafe {
         proof_predicates[decl]=ref_intern(atoms)
     }
     if not all_prim and refine_active {
-        if any_ref_shape or shaped or error_context.length >? 0 {
+        if any_ref_shape or has_shape or error_context.length >? 0 {
             let sr=int64(sig.ret)
             let srk=types.ptr[sr].kind
             if srk =? 'generator' or srk =? 'var' {sig.ret=int32<overflow='wrap'>(ref_generator_element_nonnegative(sr))}

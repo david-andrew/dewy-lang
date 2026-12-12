@@ -242,6 +242,19 @@ nd_signature=(decl:NdWord @params:array<int64> result:NdWord=0):>int64=>$unsafe 
     }
     nd_return_shape(decl result bound)
 }
+# Find the sole explicitly shaped result arm. Walk only written union
+# alternatives, once per syntax node. -1 means two or more shaped arms.
+nd_shaped_result_node=(tn:NdWord):>int64=>$unsafe {
+    if nd_has_shape(tn) {return tn}
+    if tn =? 0 or nodes.ptr[tn].kind not=? 'tunion' or nodes.ptr[tn].aux =? 11 {return 0}
+    let found:NdWord=0
+    loop i in [0..nkids(tn)) {
+        let member=nd_shaped_result_node(kid(tn i))
+        if member <? 0 or (member >? 0 and found >? 0) {return -1}
+        if member >? 0 {found=member}
+    }
+    found
+}
 # A function's or lambda's written return shape, `:>array<T length=[...]>`.
 nd_return_shape=(decl:NdWord result:NdWord bound:dict<int64 RefTerm>):>int64=>$unsafe {
     let tn=NdWord(nodes.ptr[decl].a)
@@ -249,14 +262,8 @@ nd_return_shape=(decl:NdWord result:NdWord bound:dict<int64 RefTerm>):>int64=>$u
     # (`:>array<0|1 length=[side side]> | error`: the shaped member of a result that can fail is
     # what each successful return owes)
     if nodes.ptr[tn].kind =? 'tunion' and nodes.ptr[tn].aux not=? 11 {
-        let shaped:NdWord=0
-        loop m in kids(tn) {
-            if nd_has_shape(m) {
-                if shaped not=? 0 {return result}
-                shaped=m
-            }
-        }
-        if shaped =? 0 {return result}
+        let shaped=nd_shaped_result_node(tn)
+        if shaped <=? 0 {return result}
         let ms=union_members(prune(result))
         let mt=prune(resolve_binding_type(shaped))
         # (as resolved, the member may hold already what of its shape names no parameter)
