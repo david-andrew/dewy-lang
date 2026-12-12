@@ -1453,7 +1453,7 @@ rd_dc_atom_mistake=(@reader_ctx:ParserContext token:DewyLexeme):>int64=>$unsafe 
     if ((((symbol =? 'colon') and (reader_ctx.at >=? 2)) and (reader_ctx.at <? reader_ctx.tokens.length)) and (reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) - 2)].symbol =? 'lbrack')) and (reader_ctx.tokens[reader_ctx.at].symbol =? 'rbrack') {
         let indexed:bool=((reader_ctx.at >=? 3) and (reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) - 3)].stop =? reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) - 2)].start))
         if (not indexed) {
-            return reader_ctx.stores.host[0].dn_error(token.start "expected an expression, found ':' (an empty dictionary is `[]` with a dictionary type: `let d:dict<string int> = []`)")
+            return reader_ctx.stores.host[0].dn_error(token.start "expected an expression, found ':' ({rd_dc_empty_dict_hint(@reader_ctx int64<overflow='wrap'>(reader_ctx.at) - 2)})")
         }
     }
     if (after_colon and ((symbol =? 'colon') or (symbol =? 'rbrack'))) {
@@ -1466,6 +1466,24 @@ rd_dc_atom_mistake=(@reader_ctx:ParserContext token:DewyLexeme):>int64=>$unsafe 
     }
     let habit:string=rd_operator_habit(@reader_ctx reader_ctx.at text)
     reader_ctx.stores.host[0].dn_error(token.start "expected an expression, found '{text}'{habit}")
+}
+
+# The repair of `[:]` (its `[` at tokens[open]): replace it with `[]`, and when the line gives
+# no `dict` type, give the name one. Scans back over the statement's line: O(line).
+rd_dc_empty_dict_hint=(@reader_ctx:ParserContext open:int64):>string=>$unsafe {
+    let i:int64=open
+    let typed:bool=false
+    loop i >? 0 {
+        i -= 1
+        let t:DewyLexeme=reader_ctx.tokens[i]
+        if t.kind =? 'identifier' and rd_dn_payload(@reader_ctx t) =? "dict" {typed=true}
+        if t.newline {break}
+    }
+    if typed {return "replace `[:]` with `[]`: an empty dictionary is `[]` with a dictionary type"}
+    let name:string=""
+    if open >=? 2 and reader_ctx.tokens[open - 1].symbol =? 'assign' and reader_ctx.tokens[open - 2].kind =? 'identifier' {name=rd_dn_payload(@reader_ctx reader_ctx.tokens[open - 2])}
+    if (name as array<uint8>).length =? 0 {return "an empty dictionary is `[]` with a dictionary type: `let d:dict<string int> = []`"}
+    "replace `[:]` with `[]` and give `{name}` a dictionary type, as in `let {name}:dict<string int> = []`"
 }
 
 # dn_operator_habit's hint; for `!=?` it also names the other lines that spell it, so one
