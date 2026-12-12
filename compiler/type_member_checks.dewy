@@ -19,6 +19,11 @@ from p"util.jo" import (files intern name_of pos_file)
 from p"source_warnings.dewy" import (warn)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"node_store.dewy" import (node_mod)
+from p"@lib/core/rt.jo" import (__str_slice)
+from p"refine.jo" import (ref_predicates ref_spans)
+from p"refine_metadata.dewy" import (mk_refined ref_intern)
+from p"refinement_types.dewy" import (RefAtom)
+from p"type_format.dewy" import (tf_written_note)
 
 TypeMemberWord:type=int64<overflow='wrap'>
 type_member_type=(t0:TypeMemberWord):>int64=>{
@@ -36,6 +41,8 @@ type_meet=(ms:array<int64> pos:TypeMemberWord):>int64=>{
     let left=prune(ms[0])
     let right=prune(ms[1])
     if type_eq(left right) {return left}
+    let refined=type_meet_refined(left right pos)
+    if refined not=? 0 {return refined}
     let rights:array<int64>=[]
     if is_union(right) {rights=union_members(right)} else {rights.push(right)}
     let lefts:array<int64>=[]
@@ -52,6 +59,39 @@ type_meet=(ms:array<int64> pos:TypeMemberWord):>int64=>{
     if out.length =? 0 {fatal(pos "no type is both {dt(left)} and {dt(right)}")}
     if out.length =? 1 {return out[0]}
     mk_union(out)
+}
+# Refinements of one type meet in the refinement holding both contracts: `int<(>=? 0)> &
+# int<(<? 10)>` is the int with both, as `int<0 <=? x <? 10>` is; with the plain type, the
+# refined one. 0 when the two are not refinements of one base (or not scalar predicates:
+# a total dictionary or a safe path keeps its own). O(atoms of both).
+type_meet_refined=(left:TypeMemberWord right:TypeMemberWord pos:TypeMemberWord):>int64=>$unsafe {
+    let lr=tkind(left) =? 'refined' and types.ptr[left].bits >=? 0
+    let rr=tkind(right) =? 'refined' and types.ptr[right].bits >=? 0
+    if not lr and not rr {return 0}
+    let lb=if lr {prune(TypeMemberWord(types.ptr[left].elem))} else {left}
+    let rb=if rr {prune(TypeMemberWord(types.ptr[right].elem))} else {right}
+    if not type_eq(lb rb) {return 0}
+    if not lr {return right}
+    if not rr {return left}
+    let atoms:array<RefAtom>=[]
+    loop atom in ref_predicates[TypeMemberWord(types.ptr[left].st)] {atoms.push(atom)}
+    loop atom in ref_predicates[TypeMemberWord(types.ptr[right].st)] {atoms.push(atom)}
+    let predicate=ref_intern(atoms)
+    if not ref_spans.has(predicate) {
+        # (shown as written: `int<(>=? 0)> & int<(<? 10)>`, the base's own `<…>` around both)
+        let base=dt(lb)
+        let l=dt(left)
+        let r=dt(right)
+        let lt=l as array<uint8>
+        let rt=r as array<uint8>
+        let bt=base as array<uint8>
+        if lt.length >? bt.length + 1 and rt.length >? 1 {
+            tf_written_note(predicate "{__str_slice(l bt.length + 1 lt.length)} & {__str_slice(r 0 rt.length - 1)}")
+        }
+    }
+    # (a contract broken is shown where this intersection is written)
+    if not ref_spans.has(predicate) {ref_spans[predicate]=pos}
+    mk_refined(lb predicate)
 }
 # (does the record type t have a field `name`, of any type?)
 record_has_field=(t0:TypeMemberWord name:TypeMemberWord):>bool=>$unsafe {

@@ -8932,6 +8932,11 @@ rd_dc_int_leaf=(@reader_ctx:ParserContext at:int64):>int64=>$unsafe {
     0
 }
 
+# (a built-in scalar type, whose `<…>` is a refinement or a width: `int<(>? 0)>`, `rational<int64>`)
+rd_dc_scalar_name=(@reader_ctx:ParserContext id:int64):>bool=>$unsafe {
+    let nm=rd_name_of(@reader_ctx id)
+    nm =? "int" or nm =? "rational" or nm =? "string" or nm =? "float64" or nm =? "float32" or rd_dc_integer_name(@reader_ctx id)
+}
 rd_dc_integer_name=(@reader_ctx:ParserContext id:int64):>bool=>$unsafe {
     let nm=rd_name_of(@reader_ctx id)
     nm =? "int64" or nm =? "int32" or nm =? "int16" or nm =? "int8" or nm =? "uint8" or nm =? "uint64" or nm =? "uint32" or nm =? "uint16"
@@ -9013,6 +9018,10 @@ rd_dc_intersection_next=(@reader_ctx:ParserContext):>bool=>$unsafe {
         let symbol:DewyToken=tk[0].symbol
         # (`All & (Png | Gif)`: an intersection of unions, an alias)
         if ((depth =? 0) and ((symbol =? 'lparen') or (symbol =? 'pipe'))) {
+            return false
+        }
+        # (`int<(>=? 0)> & int<(<? 10)>`: refined types meet in a type, not a record)
+        if depth =? 0 and tk[0].kind =? 'identifier' and k + 2 <? tlen and tp[k + 1].symbol =? 'langle' and (tp[k + 2].symbol =? 'lparen' or rd_dc_scalar_name(@reader_ctx int64(tk[0].name))) {
             return false
         }
         if ((symbol =? 'lparen') or (symbol =? 'lbrack')) or (symbol =? 'lbrace') {
