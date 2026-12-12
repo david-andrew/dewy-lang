@@ -5348,8 +5348,9 @@ outcome as a value:
   permissions are kept. A symbolic link there is refused (`FileError`), not
   followed;
 - `mkdir`, `rmdir` and `unlink` give `true`;
-- `copy_to(target)` copies the file's bytes and gives the byte count,
-  `rename(target)` moves a file or directory in one step, `make_dirs` makes the
+- `copy_to(target)` copies the file's bytes and gives the byte count (a file
+  already at `target` is replaced), `rename(target)` moves a file or directory
+  in one step (a file already at `target` is replaced), `make_dirs` makes the
   directory and any missing ones above it, and `chmod(0o644)` sets permission
   bits, the last three giving `true`;
 - `size` gives the file's byte count (a named pipe gives `FileError`), `modified` the `Instant` it last changed (provisional: open decision D10),
