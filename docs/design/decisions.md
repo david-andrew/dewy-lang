@@ -511,7 +511,7 @@ section linked. ROADMAP.md lists them in one line each.
     - Considered: `or_throw_only<E>`, which cold readers read correctly, where all three read `or_throw<E>` as "throw an `E`".
     - Reason: orthogonality with `??<E>`. The docs teach the two together.
     - [proposals/concurrency/unified/](proposals/concurrency/unified/)
-  - **`Canceled` passes through `??`** (D4 Q1). `??`, `?? void`, `?? return/break/continue` and `??<E>` (unless `E` names `Canceled`) don't default it, and a collector never holds it; it leaves the function as `or_throw` would. A program that wants Ctrl-C for itself catches it explicitly (`catch_ctrl_c`, D4 Q4).
+  - *Replaced on 2026-11-13 by "`Canceled` is no longer special in `??`" below: `??` and `or_throw` treat `Canceled` like any other failure; `??<~Canceled>` keeps it.* **`Canceled` passes through `??`** (D4 Q1). `??`, `?? void`, `?? return/break/continue` and `??<E>` (unless `E` names `Canceled`) don't default it, and a collector never holds it; it leaves the function as `or_throw` would. A program that wants Ctrl-C for itself catches it explicitly (`catch_ctrl_c`, D4 Q4).
     - Considered: `??` defaulting `Canceled` like any other failure, which turns Ctrl-C into a default value and lets a receive loop spin after cancellation.
     - Reason: Ctrl-C must never become a default value or a silent exit 0.
     - **Follow-up requested by David:** a metatag in `$bulletproof` that makes this explicit. The proposal is `$explicit_cancellation` (D4 Q1, open, name not yet cold-read).
