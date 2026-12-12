@@ -20,6 +20,8 @@ from p"set_type_queries.dewy" import (is_dewy_set_type)
 from p"type_ops.dewy" import (dt get_struct_inst mk_array mk_var unify)
 from p"types.jo" import (has_var prune struct_targ tkind types)
 from p"util.jo" import (intern name_of pos_in_lib)
+from p"witness_nodes.dewy" import (wit_text)
+from p"expr_source_hints.dewy" import (written_arguments)
 
 PendingSetWord:type=int64<overflow='wrap'>
 let pending_sets:dict<int64 int64>=dict<int64 int64>()
@@ -113,7 +115,11 @@ pending_set_member=(n:int64 callee:int64 recv:int64 @rt:int64 fname:int64 args:a
     let nm=name_of(fname)
     if nm =? "add" and args.length =? 1 {
         let rname=if recv >? 0 and nodes.ptr[recv].kind =? 'ident' and nodes.ptr[recv].name not=? 0 {name_of(PendingSetWord(nodes.ptr[recv].name))} else {"s"}
-        fatal(nodes.ptr[callee].pos "sets insert with push: replace `{rname}.add(value)` with `{rname}.push(value)`")
+        # (the argument as written, so the replacement is the user's own call)
+        let arg=written_arguments(nodes.ptr[callee].pos "{rname}.add")
+        if (arg as array<uint8>).length =? 0 {arg=wit_text(args[0])}
+        if (arg as array<uint8>).length =? 0 {arg="value"}
+        fatal(nodes.ptr[callee].pos "sets insert with push: replace `{rname}.add({arg})` with `{rname}.push({arg})`")
     }
     let settles=(nm =? "push" or nm =? "has" or nm =? "contains" or nm =? "remove") and args.length =? 1
     let is_pop=nm =? "pop" and (args.length =? 1 or args.length =? 2)
