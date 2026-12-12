@@ -3813,6 +3813,9 @@ another parameter's shape or refinement, before or after it
 result type (`diag = (g:array<int length=[n n]>):>array<int length=[n]> => ...`,
 `side = (g:array<int length=[n n]>):>int64<(=? n)> => n`), and an element's shape
 inside a nested array (`rows:array<array<int length=[w]>>` beside `g:array<int length=[h w]>`).
+For a multidimensional `fill` of an integer literal, a local used only for
+cell access and then returned can take its cell type from the written result.
+The compiler checks each cell write and the shape at the return as usual.
 A nested element's shape names a dimension bound elsewhere; it does not bind one,
 since an empty outer array has no element to take it from.
 A word naming a constant (`const N = 8`), an unchanged module binding

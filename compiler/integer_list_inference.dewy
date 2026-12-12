@@ -1,10 +1,11 @@
 $runtime_checks
 from p"checker_expr.dewy" import lookup
 from p"check.jo" import (fns globals locals syms universe)
-from p"ast.jo" import (NF_RDONLY NF_U64 NF_UNSCOPED TUPLE_VALUES has_flag kid nkids nodes)
-from p"checks_thin_expr.dewy" import (is_map_type)
+from p"ast.jo" import (NF_MUT NF_RDONLY NF_U64 NF_UNSCOPED TUPLE_VALUES has_flag kid nkids nodes)
+from p"checks_thin_expr.dewy" import (is_map_type nd_elem)
 from p"diagnostic_exit.dewy" import fatal
 from p"error_ops.dewy" import (exception_member)
+from p"expr.jo" import (IN)
 from p"node_store.dewy" import node_op
 from p"numeric_library_types.dewy" import (is_nd)
 from p"integer_conversions.dewy" import int_fits
@@ -495,7 +496,7 @@ return_has_directable=(ret:ListWord empty_lit:bool):>bool=>$unsafe {
     return_directable_type(ret empty_lit)
 }
 
-return_has_ident=(root:ListWord name:ListWord):>bool=>$unsafe {
+return_has_ident=(root:ListWord name:ListWord index_rank:ListWord=0):>bool=>$unsafe {
     if root <=? 0 {return false}
     let stack:array<int64>=[root]
     loop stack.length >? 0 {
@@ -505,6 +506,18 @@ return_has_ident=(root:ListWord name:ListWord):>bool=>$unsafe {
         if k =? 'ident' {
             if ListWord(nodes.ptr[n].name) =? name {return true}
             continue
+        }
+        if k =? 'index' and index_rank >? 0 and nkids(n) =? index_rank and not has_flag(n NF_MUT) {
+            let base=ListWord(nodes.ptr[n].a)
+            if nodes.ptr[base].kind =? 'ident' and ListWord(nodes.ptr[base].name) =? name {
+                loop i in [0..index_rank) {
+                    let axis=kid(n i)
+                    let axis_kind=nodes.ptr[axis].kind
+                    if axis_kind =? 'range' or axis_kind =? 'array' or axis_kind =? 'namedarg' {return true}
+                    stack.push(axis)
+                }
+                continue
+            }
         }
         if k =? 'int_lit' or k =? 'float_lit' or k =? 'bool_lit' or k =? 'none_lit' or k =? 'null_lit' or k =? 'dotname' or k =? 'hole' or k =? 'break_' or k =? 'continue_' or k =? 'pwild' or k =? 'tname' {continue}
         if k =? 'namedarg' or k =? 'field' or k =? 'propagate' or k =? 'typeapply' or k =? 'lazy_' {
@@ -517,7 +530,12 @@ return_has_ident=(root:ListWord name:ListWord):>bool=>$unsafe {
                 let p=kid(n i)
                 if ListWord(nodes.ptr[p].name) =? name {shadowed=true; break}
             }
-            if not shadowed and nodes.ptr[n].b not=? 0 {stack.push(ListWord(nodes.ptr[n].b))}
+            if not shadowed and nodes.ptr[n].b not=? 0 {
+                let body=ListWord(nodes.ptr[n].b)
+                if index_rank >? 0 {
+                    if return_has_ident(body name) {return true}
+                } else {stack.push(body)}
+            }
             continue
         }
         let c=nkids(n) - 1
@@ -701,5 +719,48 @@ return_local_hint=(d:ListWord block:ListWord start_idx:ListWord ret0:ListWord in
     let pt=prune(target)
     let rep=representation_type(pt)
     if is_nd(rep) {return pt}
+    rep
+}
+
+# A numeric fill used only for cell accesses and then returned has one storage
+# type to build toward. The regular checker still checks every write and the
+# actual result shape. Only the binding named by the final statement asks for
+# a walk, once over the remaining statements. Other uses need an annotation.
+return_fill_hint=(d:ListWord block:ListWord start_idx:ListWord ret0:ListWord inst:ListWord):>int64=>$unsafe {
+    if block =? 0 or ListWord(fns.ptr[inst].body) not=? block or has_flag(block NF_UNSCOPED) {return 0}
+    let last=nkids(block) - 1
+    if start_idx <? 0 or start_idx >=? last or kid(block start_idx) not=? d {return 0}
+    let tail=kid(block last)
+    let k=nodes.ptr[tail].kind
+    if k not=? 'return_' and k not=? 'exprstmt' {return 0}
+    let value=ListWord(nodes.ptr[tail].a)
+    let name=ListWord(nodes.ptr[d].name)
+    # The parser wraps a shaped implicit result in its extent check.
+    if k =? 'exprstmt' and nodes.ptr[value].kind =? 'call' and nkids(value) =? 2 {
+        let check=ListWord(nodes.ptr[value].a)
+        if nodes.ptr[check].kind =? 'ident' and name_of(ListWord(nodes.ptr[check].name)) =? "__shape_value" {
+            if return_has_ident(kid(value 1) name) {return 0}
+            value=kid(value 0)
+        }
+    }
+    if value =? 0 or nodes.ptr[value].kind not=? 'ident' or ListWord(nodes.ptr[value].name) not=? name {return 0}
+    let call=ListWord(nodes.ptr[d].b)
+    let head=ListWord(nodes.ptr[call].a)
+    if nodes.ptr[head].kind not=? 'ident' or name_of(ListWord(nodes.ptr[head].name)) not=? "fill" {return 0}
+    let elem=kid(call 0)
+    if nodes.ptr[elem].kind not=? 'int_lit' {return 0}
+    let sym=lookup(ListWord(nodes.ptr[head].name))
+    if sym =? 0 or syms.ptr[sym].kind not=? 'builtin' or syms.ptr[sym].ref not=? int32(int64(IN.fill)) {return 0}
+    let target=return_success_type(ret0)
+    let rep=representation_type(target)
+    if not is_nd(rep) or not is_int(representation_type(nd_elem(rep))) {return 0}
+    let rank=nkids(call) - 1
+    loop i in [start_idx + 1..last) {
+        let st=kid(block i)
+        let kind=nodes.ptr[st].kind
+        if kind =? 'when_' or kind =? 'reflect_scope' or has_flag(st NF_UNSCOPED) {return 0}
+        if (kind =? 'vardecl' or kind =? 'const_') and ListWord(nodes.ptr[st].name) =? name {return 0}
+        if return_has_ident(st name rank) {return 0}
+    }
     rep
 }
