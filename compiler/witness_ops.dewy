@@ -49,7 +49,7 @@ from p"lower_analysis.dewy" import (checked_call_mutmask)
 from p"nd_contracts.jo" import (fact_nd_call nd_shape_predicates)
 from p"nd_contract_ops.dewy" import (nd_constant_extents)
 from p"proofs.jo" import (proof_active proof_decls)
-from p"refine.jo" import (ref_length_operands ref_narrowing ref_spans ref_union_arms)
+from p"refine.jo" import (ref_length_operands ref_narrowing ref_predicates ref_spans ref_union_arms)
 from p"refine_metadata.dewy" import (representation_type)
 from p"refine_ops.dewy" import (total_dict_keys)
 from p"refinement_types.dewy" import (FACT_MIN FactBound RefAtom RefTerm)
@@ -1048,7 +1048,7 @@ wit_relation=(s:FactState cex:FactState op:Tok a:WitSide b:WitSide refuted:bool 
 # The headline says what the operation needs (`needs`, "`xs[i]` needs
 # `xs.length >? i`"), else which relation may be false, else why the value is
 # unknown; `bare` keeps just "cannot prove {what}". `also` is a last repair.
-wit_unknown=(n:WitWord b:FactBound what:string contract:WitWord=0 relation:string="" runtime:bool=true divisor:WitWord=0 repair:string="" needs:string="" bare:bool=false also:string=""):>void=>$unsafe {
+wit_unknown=(n:WitWord b:FactBound what:string contract:WitWord=0 relation:string="" runtime:bool=true divisor:WitWord=0 repair:string="" needs:string="" bare:bool=false also:string="" guard:string=""):>void=>$unsafe {
     let deferrable=runtime and what not=? "assertion"
     if dir_defer_silent(n deferrable) {return}
     if not dir_will_defer(n deferrable) {
@@ -1057,7 +1057,9 @@ wit_unknown=(n:WitWord b:FactBound what:string contract:WitWord=0 relation:strin
         let erased=proof_active and fact_owner >? 0 and fact_owner <? fns.length and proof_decls.has(WitWord(fns.ptr[fact_owner].decl))
         let shader=fact_owner >? 0 and exact_shader_owners.has(fact_owner)
         let no_panics=wit_forbids_panics(fact_owner)
-        if b.reason =? 'unsupported' {
+        if guard not=? "" {
+            wit_help(guard runtime contract)
+        } else if b.reason =? 'unsupported' {
             let bw=b.witness
             let is_shift_pow=bw >? 0 and nodes.ptr[bw].kind =? 'binary' and (node_op(nodes.ptr[bw].op_ext) =? int32(67) or node_op(nodes.ptr[bw].op_ext) =? int32(79))
             if is_shift_pow {
@@ -2189,6 +2191,27 @@ wit_shape_mismatch=(s:FactState self:WitWord predicate:WitWord):>string=>$unsafe
     if wanted =? actual {return ""}
     ": expected shape {wanted}, found {actual}"
 }
+# A local can be checked even when its initializer has no modeled range.
+# Spell every literal bound of its contract so applying the help covers the
+# whole conversion. Only on this diagnostic, O(atoms).
+wit_local_range_guard=(expr:WitWord t:WitWord shown:string):>string=>$unsafe {
+    if nodes.ptr[expr].kind not=? 'ident' or nodes.ptr[expr].aux not=? int32(1) or nodes.ptr[expr].name <=? 0 or name_of(WitWord(nodes.ptr[expr].name)) not=? shown or not is_int(representation_type(t)) {return ""}
+    let lower:array<string>=[]
+    let upper:array<string>=[]
+    loop atom in ref_predicates[WitWord(types.ptr[t].st)] {
+        let a=atom.a
+        let b=atom.b
+        if a.path.length not=? 0 or b.path.length not=? 0 or a.offset not=? 0 or b.offset not=? 0 or a.unsigned or b.unsigned {return ""}
+        if atom.op not=? 'lt' and atom.op not=? 'le' and atom.op not=? 'ne' {return ""}
+        if a.kind =? 0 and b.kind =? 1 {upper.push("{shown} {wit_op(atom.op)} {b.value}")}
+        else if a.kind =? 1 and b.kind =? 0 {
+            let op=if atom.op =? 'le' {">=?"} else if atom.op =? 'lt' {">?"} else {"not=?"}
+            lower.push("{shown} {op} {a.value}")
+        } else {return ""}
+    }
+    lower.extend(upper)
+    lower.join(" and ")
+}
 # A refinement obligation at its use, with the contract's declaration span.
 wit_refinement=(n:WitWord t:WitWord atom:RefAtom self:WitWord a:WitWord b:WitWord s:FactState refuted:bool):>void=>$unsafe {
     if not refuted and dir_defer_silent(n true) {return}
@@ -2290,7 +2313,9 @@ wit_refinement=(n:WitWord t:WitWord atom:RefAtom self:WitWord a:WitWord b:WitWor
     # `sq:int`: the contract belongs on the parameter, and its callers then prove it,
     # which settles every such use of it in the function at once)
     if declare =? "" and not deferring {declare=wit_param_contract(n t)}
-    wit_unknown(n fact_bound(s self) what contract relation bare=relation not=? "" also=declare)
+    let bound=fact_bound(s self)
+    let guard=if not deferring and bound.reason =? 'unsupported' {wit_local_range_guard(wit_side(self expr).node t shown)} else {""}
+    wit_unknown(n bound what contract relation bare=relation not=? "" also=declare guard=guard)
 }
 wit_param_contract=(n:WitWord t:WitWord):>string=>$unsafe {
     let a=WitWord(nodes.ptr[n].a)
