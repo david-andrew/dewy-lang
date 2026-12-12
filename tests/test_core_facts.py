@@ -41,7 +41,7 @@ def test_scalar_fact_check_diagnostics(compiler, name):
 
 @pytest.mark.parametrize('command', ['check', 'build'])
 @pytest.mark.parametrize('name,expected', [('guarded_division', None),
-                                          ('policy_unknown', 'cannot prove divisor is nonzero: '),
+                                          ('policy_unknown', 'cannot prove precondition `d not=? 0` for call to `quotient`'),
                                           ('policy_refuted', 'divisor is zero'),
                                           ('policy_math_result', None),
                                           ('wrap_unknown', None)])
