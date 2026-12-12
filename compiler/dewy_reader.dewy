@@ -1464,8 +1464,45 @@ rd_dc_atom_mistake=(@reader_ctx:ParserContext token:DewyLexeme):>int64=>$unsafe 
         let bound:string=rd_dn_payload(@reader_ctx reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) - 3)])
         reader_ctx.stores.host[0].dn_error(reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) - 3)].start "a new local binding uses `let {bound} = value`; an existing binding uses `{bound} = value`");
     }
-    let habit:string=dn_operator_habit(@reader_ctx.tokens reader_ctx.at text)
+    let habit:string=rd_operator_habit(@reader_ctx reader_ctx.at text)
     reader_ctx.stores.host[0].dn_error(token.start "expected an expression, found '{text}'{habit}")
+}
+
+# dn_operator_habit's hint; for `!=?` it also names the other lines that spell it, so one
+# pass repairs them all (the scan runs only when reporting this error: O(source))
+rd_operator_habit=(@reader_ctx:ParserContext at:int64 text:string):>string=>$unsafe {
+    let habit:string=dn_operator_habit(@reader_ctx.tokens at text)
+    if text not=? "!" or at <=? 0 or at >=? reader_ctx.tokens.length or reader_ctx.tokens[at - 1].symbol not=? 'bang' or reader_ctx.tokens[at].symbol not=? 'eq' or reader_ctx.tokens[at].space {return habit}
+    let bytes=(reader_ctx.source as array<uint8>).ptr
+    let size=(reader_ctx.source as array<uint8>).length
+    let here=reader_ctx.tokens[at - 1].start
+    let lines:array<int64>=[]
+    let line:int64=1
+    let read:int64=0
+    let here_line:int64=0
+    let i:int64=1
+    loop i <? reader_ctx.tokens.length {
+        let bang=reader_ctx.tokens[i - 1]
+        if bang.symbol =? 'bang' and reader_ctx.tokens[i].symbol =? 'eq' and not reader_ctx.tokens[i].space {
+            loop read <? bang.start and read <? size {
+                if bytes[read] =? b'\n' {line += 1}
+                read += 1
+            }
+            if bang.start =? here {here_line=line}
+            else if lines.length =? 0 or lines[lines.length - 1] not=? line {lines.push(line)}
+        }
+        i += 1
+    }
+    let others:array<int64>=[]
+    loop l in lines {if l not=? here_line {others.push(l)}}
+    if others.length =? 0 {return habit}
+    let listed=""
+    loop k in [0..others.length) {
+        let sep=if k =? 0 {""} else if k =? others.length - 1 {" and "} else {", "}
+        listed="{listed}{sep}{others[k]}"
+    }
+    let word=if others.length =? 1 {"line"} else {"lines"}
+    " (replace `!=?` with `not=?` here and on {word} {listed}, as in `x not=? y`)"
 }
 
 # (`1 +` then `return 0`: a keyword statement as an operator's operand, dw_expr's mistake, should
@@ -10534,7 +10571,7 @@ rd_dc_no_operand=(@reader_ctx:ParserContext):>bool=>$unsafe {
         return false
     }
     let text:string=rd_dn_payload(@reader_ctx token)
-    rd_dc_hint(@reader_ctx rd_mkpos(reader_ctx.file token.start) "expected an expression, found '{text}'{dn_operator_habit(@reader_ctx.tokens (int64<overflow='wrap'>(reader_ctx.at) + 1) text)}");
+    rd_dc_hint(@reader_ctx rd_mkpos(reader_ctx.file token.start) "expected an expression, found '{text}'{rd_operator_habit(@reader_ctx (int64<overflow='wrap'>(reader_ctx.at) + 1) text)}");
     false
 }
 
