@@ -24,7 +24,7 @@ from p"nd_contracts.jo" import (fact_nd_call nd_mutable_signatures)
 from p"nd_contract_ops.dewy" import (fact_nd_dim)
 from p"ownership.jo" import (ownership_decls ownership_fact_cleanup)
 from p"proofs.jo" import (ResultEvidence proof_active result_active result_contracts)
-from p"refine.jo" import (ref_predicates ref_self_active refine_active)
+from p"refine.jo" import (ref_predicates ref_self_active refine_active refine_entry)
 from p"warn_if.jo" import (wi_fact_requests)
 from p"witness.jo" import (wit_collect wit_measure)
 from p"facts_slice_builder.dewy" import (fact_comparison fact_comparison_raw fact_root_key)
@@ -2156,7 +2156,7 @@ from p"facts_routes.dewy" import (fact_route fact_route_last)
 from p"facts_index_writes.dewy" import (fact_constant)
 from p"facts_compare.dewy" import (fact_compare)
 from p"refine_metadata.dewy" import (refine_storage)
-from p"refine_transfers.dewy" import (ref_assume ref_project)
+from p"refine_transfers.dewy" import (ref_assume ref_fact_current_entry ref_project)
 from p"type_ops.dewy" import (zonk)
 from p"types.jo" import (fields is_int prune structs)
 from p"node_store.dewy" import (node_aux2 node_op)
@@ -2333,11 +2333,12 @@ let fact_loop_contracts:dict<int64 int64>=dict<int64 int64>()
 fact_loop_contract_atom=(m:LoopWord):>RefAtom | none=>$unsafe {
     if not fact_loop_contracts.has(m) {return none}
     let call=fact_loop_contracts[m]
+    let arity=if call <? 0 {LoopWord(fns.ptr[-call].params.length)} else {nkids(call)}
     let t=prune(zonk(LoopWord(node_aux2(nodes.ptr[m].op_ext))))
     if types.ptr[t].kind not=? 'refined' {return none}
     loop atom in ref_predicates[LoopWord(types.ptr[t].st)] {
         let path=atom.b.path
-        if atom.op =? 'lt' and atom.a.kind =? 0 and atom.a.path.length =? 0 and atom.a.offset =? 0 and atom.b.kind =? 2 and atom.b.offset =? 0 and path.length >? 0 and path[path.length - 1] =? -1 and 0 <=? atom.b.value and atom.b.value <? nkids(call) {return atom}
+        if atom.op =? 'lt' and atom.a.kind =? 0 and atom.a.path.length =? 0 and atom.a.offset =? 0 and atom.b.kind =? 2 and atom.b.offset =? 0 and path.length >? 0 and path[path.length - 1] =? -1 and 0 <=? atom.b.value and atom.b.value <? arity {return atom}
     }
     none
 }
@@ -2364,6 +2365,21 @@ fact_loop_contract_call=(n:LoopWord @out:array<int64>):>void=>$unsafe {
         if nodes.ptr[e].kind =? 'ident' and nodes.ptr[e].aux =? 1 and fact_loop_contract_local(arg) >? 0 {out.push(arg)}
     }
 }
+# A return coercion on a carried name needs the same induction as a call
+# argument. Its predicate names this function's formals (negative owner).
+# Inspect only the direct conversion chain; nested calls have their own formals.
+fact_loop_return_contract=(n:LoopWord f:LoopWord @out:array<int64>):>void=>$unsafe {
+    let e=LoopWord(nodes.ptr[n].a)
+    if e >? 0 and nodes.ptr[e].kind =? 'call' and nodes.ptr[e].aux =? 3 and nkids(e) =? 1 {e=kid(e 0)}
+    loop e >? 0 and nodes.ptr[e].kind =? 'conv' {
+        if nodes.ptr[e].aux =? int32(int64(CV.refinement)) {
+            fact_loop_contracts[e]=-f
+            if fact_loop_contract_local(e) >? 0 {out.push(e)}
+            return
+        }
+        e=LoopWord(nodes.ptr[e].a)
+    }
+}
 # The length a registered argument's contract bounds it by, in s; else 0.
 fact_loop_contract_length=(@s:FactState m:LoopWord):>LoopWord=>$unsafe {
     if not fact_loop_contracts.has(m) {return 0}
@@ -2371,6 +2387,12 @@ fact_loop_contract_length=(@s:FactState m:LoopWord):>LoopWord=>$unsafe {
     let found=fact_loop_contract_atom(m)
     if found is? none {return 0}
     let atom:RefAtom=found
+    if call <? 0 {
+        if -call not=? fact_owner or refine_entry.length not=? fns.ptr[-call].params.length {return 0}
+        let args=ref_fact_current_entry(@s)
+        if atom.b.value >=? args.length or args[atom.b.value] =? 0 {return 0}
+        return ref_project(atom.b args[atom.b.value] @s)
+    }
     let e=kid(call atom.b.value)
     loop nodes.ptr[e].kind =? 'addr' {e=LoopWord(nodes.ptr[e].a)}
     let held=fact_route_last(@s fact_route(e @s))
