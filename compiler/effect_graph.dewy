@@ -21,7 +21,7 @@ from p"effect_values.dewy" import (effect_owner_record effect_value)
 from p"effect_contracts.dewy" import (effect_subst)
 from p"effect_control.dewy" import (effect_prepare)
 from p"facts_forgets.dewy" import (fact_text_sink)
-from p"effect_costs.dewy" import (effect_borrowed_receiver effect_caller_obligation effect_library_summary effect_map_write effect_signature_opaque)
+from p"effect_costs.dewy" import (effect_borrowed_receiver effect_caller_obligation effect_library_summary effect_map_write effect_set_op effect_set_seed_writes effect_signature_opaque)
 from p"effect_scan.dewy" import (effect_body_moves_out effect_copy_captures effect_isolation_block effect_own_callback effect_scan_begin effect_scan_node effect_seen_bump)
 from p"concurrency_waits.dewy" import (concurrency_fn_blocks)
 from p"node_store.dewy" import (node_sval)
@@ -460,7 +460,12 @@ effect_visit=(f:GraphWord):>void=>$unsafe {
     effect_summaries.ptr[f].low = effect_serial;
     effect_stack.push(f);
     effect_summaries.ptr[f].footprint_only = effect_footprints_only;
-    if effect_footprints_only and effect_signature_opaque(f) {
+    let set_op=if effect_footprints_only {effect_set_op(f)} else {'unclassified'}
+    if set_op =? 'creates' or set_op =? 'inserts' {
+        if set_op =? 'inserts' {effect_add(f EffectEvent[EffectAtom['write' PlaceIdentity['formal' f 1]] GraphWord(fns.ptr[f].decl)]);}
+        effect_set_seed_writes(f GraphWord(fns.ptr[f].decl));
+    }
+    else if effect_footprints_only and effect_signature_opaque(f) {
         # Numeric consumers already forget every exposed root for this row.
         # Its body and callee graph cannot change that answer. Full contracts
         # request a fresh full graph; isolation uses its own syntax fallback.

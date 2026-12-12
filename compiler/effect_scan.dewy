@@ -226,6 +226,13 @@ effect_fixed_index=(n:EffectScanWord):>bool=>$unsafe {
 effect_element_of=(n0:EffectScanWord):>int64=>$unsafe {
     let n=n0
     loop depth in [0..16) {
+        if effect_footprints_only and nodes.ptr[n].kind =? 'ident' and nodes.ptr[n].aux =? 1 {
+            let l=EffectScanWord(nodes.ptr[n].sym)
+            if EffectScanWord(locals.ptr[l].flags) & LF_ALIAS not=? 0 and locals.ptr[l].alias >? 0 {
+                n=EffectScanWord(locals.ptr[l].alias)
+                continue
+            }
+        }
         if nodes.ptr[n].kind not=? 'field' or nodes.ptr[n].aux <? 0 {return n}
         let t=representation_type(ntype(EffectScanWord(nodes.ptr[n].a)))
         if tkind(t) not=? 'struct_' {return n0}
@@ -408,7 +415,7 @@ effect_copy_captures=(f:EffectScanWord):>bool=>$unsafe {
     }
     true
 }
-effect_access=(f:EffectScanWord n:EffectScanWord write:bool):>void=>$unsafe {
+effect_access=(f:EffectScanWord n:EffectScanWord write:bool element:bool=false):>void=>$unsafe {
     let nd=nodes.ptr + n
     if nd[0].kind =? 'ident' and nd[0].aux =? int32(1) {
         let l:EffectScanWord=EffectScanWord(nd[0].sym)
@@ -417,7 +424,9 @@ effect_access=(f:EffectScanWord n:EffectScanWord write:bool):>void=>$unsafe {
             if effect_value(ntype(n)) {return}
         }
     }
-    let val_ok=effect_value(ntype(n))
+    # The success arm of a void | Error propagation reads a narrowed void
+    # payload. Its storage route is checked below just like any other read.
+    let val_ok=effect_value(ntype(n)) or effect_footprints_only and not write and ntype(n) =? T_VOID
     let inv_ok=if val_ok {effect_place_inventory(n)} else {false}
     if not val_ok or not inv_ok {effect_opaque(f n);}
     if write and nodes.ptr[n].kind =? 'field' {
@@ -432,6 +441,7 @@ effect_access=(f:EffectScanWord n:EffectScanWord write:bool):>void=>$unsafe {
         if (not write and effect_skip_local_reads or write and effect_skip_local_writes) and EffectScanWord(locals.ptr[rl].owner) =? f {return}
     }
     let route=effect_route(n)
+    if element {route=place_project(route 0 true)}
     let p=effect_export(f route)
     if p.declaration =? 0 {
         # (a read of f's own snapshot of a captured value: effect_copy_capture)
@@ -1165,10 +1175,24 @@ es_slow_call=(f:EffectScanWord n:EffectScanWord):>int64=>$unsafe {
             if mutable {
                 effect_isolation_block(f IsolationReason.node a);
                 let p=effect_export(f place_route(a))
+                if p.declaration =? 0 and effect_footprints_only {
+                    # A loan into a checked array element cannot replace the
+                    # array descriptor. Evaluate the selector and base before
+                    # forwarding the loan; all callee effects still propagate.
+                    let expr=if nodes.ptr[a].kind =? 'addr' {EffectScanWord(nodes.ptr[a].a)} else {a}
+                    let index=effect_element_of(expr)
+                    if effect_single_index(index) and effect_index_read(index) {
+                        let base=EffectScanWord(nodes.ptr[index].a)
+                        if tkind(representation_type(ntype(base))) =? 'array' and effect_place_inventory(base) {
+                            p=effect_export(f place_project(place_route(base) 0 true))
+                            effect_target_parts(f base);
+                            effect_scan_node(f EffectScanWord(nodes.ptr[index].b));
+                            effect_bounds(f index);
+                        }
+                    }
+                }
                 routes.push(p);
-                if p.declaration =? 0 or not effect_place_inventory(a) {effect_opaque(f a);}
-                # A supported place route has no evaluated selector or helper.
-                # Unsupported actuals must still contribute their own effects.
+                if p.declaration =? 0 or p.projection not=? 'index' and not effect_place_inventory(a) {effect_opaque(f a);}
                 if p.declaration =? 0 {effect_scan_node(f a);}
             }
             else {
@@ -1294,13 +1318,13 @@ es_slow_assign=(f:EffectScanWord n:EffectScanWord):>void=>$unsafe {
     # allocate/detach; indexing may fail. Hooks and unsupported selectors keep
     # the ordinary opaque fallback.
     # (a field of such an element, `g.slots[i].live = false`, writes the
-    # same array route: the element is inline storage of it)
+    # same array element; footprint consumers distinguish this from a resize)
     let plain_assign=node_op(nodes.ptr[n].op_ext) =? int32<overflow='wrap'>(47)
     let target:EffectScanWord=effect_element_of(EffectScanWord(nodes.ptr[n].a))
     if not plain_assign and (target =? EffectScanWord(nodes.ptr[n].a) or not effect_word_op(cx_token_values.ptr[compound_op(EffectScanWord(node_op(nodes.ptr[n].op_ext)))]) or not effect_scalar(ntype(EffectScanWord(nodes.ptr[n].a)))) {target=0}
     if target not=? 0 and nodes.ptr[target].kind =? 'index' and (nodes.ptr[EffectScanWord(nodes.ptr[target].a)].kind =? 'field' or nodes.ptr[EffectScanWord(nodes.ptr[target].a)].kind =? 'ident') and effect_index_read(target) and tkind(representation_type(ntype(EffectScanWord(nodes.ptr[target].a)))) =? 'array' {
         effect_target_parts(f EffectScanWord(nodes.ptr[target].a));
-        effect_access(f EffectScanWord(nodes.ptr[target].a) true);
+        effect_access(f EffectScanWord(nodes.ptr[target].a) true effect_footprints_only);
         if not plain_assign {effect_access(f EffectScanWord(nodes.ptr[target].a) false);}
         effect_scan_node(f EffectScanWord(nodes.ptr[target].b));
         effect_bounds(f target);
@@ -1674,6 +1698,12 @@ es_slow_for=(f:EffectScanWord n:EffectScanWord):>int64=>$unsafe {
     }
     let t=ntype(EffectScanWord(nodes.ptr[n].a))
     let supported=tkind(t) =? 'array' and not has_flag(n NF_MUT) and (effect_share(telem(t)) or effect_tree_facts and effect_tree_value(t))
+    if effect_footprints_only and has_flag(n NF_MUT) and tkind(t) =? 'array' and effect_value(t) {
+        # A place iterator may write every element. The loop itself cannot
+        # resize its source; other writes are discovered by scanning its body.
+        effect_access(f EffectScanWord(nodes.ptr[n].a) true true);
+        supported=true
+    }
     if not supported {effect_opaque(f n);}
     0
 }

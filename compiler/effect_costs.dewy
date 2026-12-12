@@ -5,7 +5,9 @@ from p"effect_types.dewy" import (EffectAtom EffectEvent PlaceIdentity)
 from p"effect_library.jo" import (EffectClass effect_class_text)
 from p"effects.jo" import (EffectEdge effect_bound_sites effect_bounds_proven effect_footprints_only effect_limit effect_policy effect_summaries effects_active)
 from p"dewy_reader_types.dewy" import (EffectKind)
-from p"check.jo" import (FK_INIT FK_PARTIAL LF_MUTPARAM fns globals lib_dir locals)
+from p"check.jo" import (FK_INIT FK_PARTIAL LF_MUTPARAM fns globals lib_dir locals syms)
+from p"util_ops.dewy" import (path_eq_lib)
+from p"checker_state.dewy" import (prelude_sym)
 from p"expr.jo" import (IN)
 from p"checks_thin_expr.dewy" import (is_fn_type is_map_type)
 from p"ast.jo" import (NF_EXTERN NF_INBOUNDS NF_U64 RANGE_EXHAUSTION has_flag nodes)
@@ -22,7 +24,7 @@ from p"effect_values.dewy" import (effect_owner_record effect_scalar effect_sign
 from p"facts_ranges.dewy" import (fact_range_assumed)
 from p"facts_changes.dewy" import (fact_pure_intrinsic)
 from p"facts_text.dewy" import (fact_string_call)
-from p"util.jo" import (files name_of pos_file)
+from p"util.jo" import (files intern name_of pos_file)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"dewy_method_ops.dewy" import (dewy_is_method)
 from p"ownership.jo" import (ownership_consumers ownership_decls)
@@ -534,13 +536,37 @@ effect_atomic_add=(f:EffectCostsWord):>int64=>$unsafe {
     if files.ptr[pos_file(nodes.ptr[d].pos)].path not=? "{lib_dir}/std/thread.jo" {return 0}
     if int_policy(EffectCostsWord(fns.ptr[f].targs.ptr[0])) not=? 0 {2} else {1}
 }
-# Bundled array readers whose bodies only read their arguments: visited like
-# the program's own functions (effect_visit's value checks still apply), so a
-# `T?` result or an array of records does not forget the caller's roots.
-effect_array_reader=(f:EffectCostsWord):>bool=>$unsafe {
+# A fresh set owns its table. Only intrinsic key types have no user hash or
+# equality calls. Footprints scan other sets normally or leave them opaque.
+SetFootprint:type='unclassified' | 'reads' | 'creates' | 'inserts'
+effect_set_op=(f:EffectCostsWord):>SetFootprint=>$unsafe {
+    let d=EffectCostsWord(fns.ptr[f].decl)
+    if d =? 0 or fns.ptr[f].targs.length not=? 1 {return 'unclassified'}
+    let name=name_of(EffectCostsWord(nodes.ptr[d].name))
+    if name not=? "__dewy_make_set" and name not=? "contains" and name not=? "has" and name not=? "push" {return 'unclassified'}
+    if not path_eq_lib(files.ptr[pos_file(nodes.ptr[d].pos)].path lib_dir "/std/dewy_sets.jo") {return 'unclassified'}
+    let key=prune(EffectCostsWord(fns.ptr[f].targs.ptr[0]))
+    if tkind(key) not=? 'int_' and tkind(key) not=? 'bool_' and key not=? T_STR and key not=? T_MATH_INT {return 'unclassified'}
+    if name =? "__dewy_make_set" {return 'creates'}
+    if name =? "push" {return 'inserts'}
+    'reads'
+}
+# Initializing the first table can write both globals; callers still evaluate
+# every element. Record the actual globals so aliases and direct reads see it.
+effect_set_seed_writes=(f:EffectCostsWord d:EffectCostsWord):>void=>$unsafe {
+    loop name in ["__hash_key" "__hash_key_lock"] {
+        let sym=prelude_sym(intern(name))
+        if sym <=? 0 or syms.ptr[sym].kind not=? 'global' {effect_opaque(f d); return}
+        effect_add(f EffectEvent[EffectAtom['write' PlaceIdentity['global' 0 EffectCostsWord(syms.ptr[sym].ref)]] d]);
+    }
+}
+# These bundled array methods are visited like program functions: get on a
+# record array and insert on its local copy still have their real footprints.
+effect_array_body=(f:EffectCostsWord):>bool=>$unsafe {
     let d:EffectCostsWord=EffectCostsWord(fns.ptr[f].decl)
     if d =? 0 {return false}
     let nm=name_of(EffectCostsWord(nodes.ptr[d].name))
+    if nm =? "__dewy_insert" {return path_eq_lib(files.ptr[pos_file(nodes.ptr[d].pos)].path lib_dir "/std/dewy.jo")}
     if nm not=? "get" and nm not=? "contains" and nm not=? "index_of" and nm not=? "is_empty" and nm not=? "first" and nm not=? "last" {return false}
     let ap=files.ptr[pos_file(nodes.ptr[d].pos)].path
     return (ap as array<uint8>).length =? (lib_dir as array<uint8>).length + 14 and ap.startswith(lib_dir) and ap.endswith("/core/array.jo")
@@ -566,7 +592,7 @@ effect_signature_opaque=(f:EffectCostsWord demand_trees:bool=false):>bool=>$unsa
     return c =? EffectClass.unclassified or c not=? EffectClass.reads and not effect_class_text.has(f)
 }
 effect_signature_opaque_by_type=(f:EffectCostsWord demand_trees:bool=false):>bool=>$unsafe {
-    if effect_map_write(f) {return false}
+    if effect_map_write(f) or effect_footprints_only and effect_set_op(f) not=? 'unclassified' {return false}
     let d:EffectCostsWord=EffectCostsWord(fns.ptr[f].decl)
     if fns.ptr[f].state not=? 2 or fns.ptr[f].body =? 0 or fns.ptr[f].kind =? FK_INIT or (d not=? 0 and has_flag(d NF_EXTERN)) {
         return not (d not=? 0 and has_flag(d NF_EXTERN) and effect_declared_row(f) not=? 0)
@@ -581,12 +607,18 @@ effect_signature_opaque_by_type=(f:EffectCostsWord demand_trees:bool=false):>boo
     # (a program with membership contracts walks a library function on values,
     # `(w:World b:Body<(in? w)>)`: a call that keeps its container's members
     # is known to by its summary, facts_membership; others pay nothing)
-    let own=not fn_in_lib(f) or effect_array_reader(f) or ref_membership_seen or effect_pool_fn(f)
+    let own=not fn_in_lib(f) or effect_array_body(f) or ref_membership_seen or effect_pool_fn(f)
     let ret:EffectCostsWord=EffectCostsWord(fns.ptr[f].ret)
     if not effect_signature_value(ret) and ret not=? T_VOID and not (own and (effect_owner_record(ret) or effect_call_value(f ret demand_trees))) {return true}
     loop i in [0..fns.ptr[f].params.length) {
         let l=fns.ptr[f].params.ptr[i]
         let t=representation_type(EffectCostsWord(locals.ptr[l].type))
+        # A borrowed aggregate can introduce the first tree-valued expression
+        # inside the callee. Classification enables inspection, never purity.
+        if demand_trees and EffectCostsWord(locals.ptr[l].flags) & LF_MUTPARAM not=? 0 {
+            let record=if tkind(t) =? 'array' {telem(t)} else {t}
+            if tkind(record) =? 'struct_' {effect_call_value(f t true);}
+        }
         if EffectCostsWord(locals.ptr[l].flags) & LF_MUTPARAM =? 0 and not effect_signature_value(t) and not is_fn_type(t) and not (own and (effect_call_value(f t demand_trees) or i =? 0 and effect_borrowed_receiver(f t))) {return true}
     }
     return false

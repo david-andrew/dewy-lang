@@ -207,7 +207,7 @@ fact_type_disjoint=(w:PlaceIdentity q:PlaceIdentity):>bool=>$unsafe {
 # A place whose address was taken as a raw pointer (a global's escape, a
 # local's `.ptr`): a view of it may have any type.
 fact_place_raw=(p:PlaceIdentity):>bool=>$unsafe {
-    if p.root =? 'global' {return globals.ptr[p.declaration].exposed}
+    if p.root =? 'global' {return globals.ptr[p.declaration].exposed and not globals.ptr[p.declaration].private_lock_addr}
     p.root not=? 'local' or ForgetWord(locals.ptr[p.declaration].flags) & LF_EXPOSED not=? 0
 }
 fact_exposed_bound=(@s:FactState):>bool=>$unsafe {
@@ -874,7 +874,7 @@ fact_call_effects=(n:ForgetWord @s:FactState):>void=>$unsafe {
         let i=p.declaration - 1
         if p.root not=? 'formal' or i <? 0 or i >=? nkids(n) or fact_routed_place(kid(n i)) =? 0 {continue}
         let paths=routed.get(i) ?? []
-        paths.push(place_path(events.ptr[e].atom.place))
+        paths.push(place_path(events.ptr[e].atom.place true))
         routed[i]=paths
     }
     if routed.length >? 0 {
@@ -889,7 +889,7 @@ fact_call_effects=(n:ForgetWord @s:FactState):>void=>$unsafe {
         if events.ptr[e].atom.kind not=? 'write' {continue}
         let route=events.ptr[e].atom.place
         let p=place_base(route)
-        let path=place_path(route)
+        let path=place_path(route true)
         if p.root =? 'formal' {
             let i=p.declaration - 1
             if i <? 0 or i >=? nkids(n) {fact_forget_call(@s n 'call'); return}
@@ -1164,11 +1164,19 @@ fact_call_field_type=(t:ForgetWord selector:ForgetWord):>ForgetWord=>{
 }
 fact_call_write=(@s:FactState old:ForgetWord t:ForgetWord paths:array<array<int64>> depth:ForgetWord at:ForgetWord):>ForgetWord=>{
     let whole=false
+    let elements=true
     loop path in paths {
         if depth >=? path.length {whole=true}
+        else if path[depth] not=? 0 {elements=false}
     }
     let fresh=fact_new(@s fact_domain(t 'call' at) FactTerm(type=t))
     let pi=fact_projection_first(s old)
+    # All writes must be below an array subscript. Keep only its length;
+    # every element and every derived aggregate fact may have changed.
+    if not whole and elements and pi >=? 0 and tkind(fact_type(t)) =? 'array' {
+        let q=fact_projection_find(s old (-1) false)
+        if q >=? 0 and s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(fresh (-1) false s.projections[q].value))}
+    }
     if whole or pi <? 0 or tkind(fact_type(t)) not=? 'struct_' or is_map_type(fact_type(t)) or fact_pool_type(t) {
         fact_holds_contract(@s t fresh)
         return fresh

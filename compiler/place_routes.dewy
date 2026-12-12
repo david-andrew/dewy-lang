@@ -56,8 +56,8 @@ place_intern=(p:PlaceIdentity):>RouteWord=>{
     place_index[p]=place_parents.length - 1
     place_parents.length - 1
 }
-place_project=(p:PlaceIdentity field:RouteWord):>PlaceIdentity=>{
-    if p.declaration =? 0 {return p}
+place_project=(p:PlaceIdentity field:RouteWord element:bool=false):>PlaceIdentity=>{
+    if p.declaration =? 0 or p.projection =? 'index' {return p}
     let depth=0
     let q=p
     loop q.parent not=? 0 {
@@ -65,7 +65,7 @@ place_project=(p:PlaceIdentity field:RouteWord):>PlaceIdentity=>{
         q=place_parents[q.parent]
     }
     if depth >=? 8 {return PlaceIdentity('local' 0 0)}
-    PlaceIdentity(p.root p.owner p.declaration place_intern(p) 'field' field)
+    PlaceIdentity(p.root p.owner p.declaration place_intern(p) (if element {'index'} else {'field'}) field)
 }
 place_route=(e:RouteWord depth:RouteWord=0):>PlaceIdentity=>$unsafe {
     if e =? 0 or depth >? 32 {return PlaceIdentity('local' 0 0)}
@@ -102,17 +102,19 @@ place_root=(e0:RouteWord):>PlaceIdentity=>$unsafe {
     }
     place_scalar_root(e)
 }
-# The selectors from a place's root down to it.
-place_path=(p0:PlaceIdentity):>array<int64>=>{
+# A footprint's index is terminal: any element and all of its fields. A
+# consumer that only understands fields sees a write to the enclosing array.
+# Fact consumers may request the terminal zero (field names are positive).
+place_path=(p0:PlaceIdentity elements:bool=false):>array<int64>=>{
     let out:array<int64>=[]
     let p=p0
     loop p.parent not=? 0 {
-        out.insert(p.selector 0)
+        if elements or p.projection not=? 'index' {out.insert(p.selector 0);}
         p=place_parents[p.parent]
     }
     out
 }
 place_append=(base:PlaceIdentity route:PlaceIdentity):>PlaceIdentity=>{
     if route.parent =? 0 {return base}
-    place_project(place_append(base place_parents[route.parent]) route.selector)
+    place_project(place_append(base place_parents[route.parent]) route.selector route.projection =? 'index')
 }

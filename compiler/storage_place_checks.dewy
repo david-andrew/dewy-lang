@@ -16,7 +16,8 @@ from p"checks_loop_copies.dewy" import (loop_copy_write)
 from p"checker_expr.dewy" import (lookup)
 from p"checks_thin_expr.dewy" import (is_map_type place_fatal)
 from p"map_entry_places.dewy" import (is_map_get map_elem_place)
-from p"util.jo" import (err_notes intern name_of)
+from p"util.jo" import (err_notes files intern name_of pos_file)
+from p"util_ops.dewy" import (path_eq_lib)
 from p"string_domain_ops.dewy" import (int_domain_write string_domain_write)
 from p"expr_error_context.dewy" import (implicit_capture_write)
 from p"expr_cold_queries.dewy" import (implicit_capture)
@@ -28,7 +29,7 @@ from p"checks_const_views.dewy" import (const_view_write)
 from p"checker_narrow_writes.dewy" import (alias_global narrowed_var)
 from p"types.jo" import (T_MATH_INT T_STR prune types)
 from p"ast.jo" import (NF_RDONLY has_flag kid nkids nodes)
-from p"check.jo" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CONST LF_EXPOSED LF_MUTPARAM LF_PARAM LF_RESIZED LF_SOAELEM LF_VALUECAP const_views fns globals locals loop_copy_writes loop_serials modules)
+from p"check.jo" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CONST LF_EXPOSED LF_MUTPARAM LF_PARAM LF_RESIZED LF_SOAELEM LF_VALUECAP const_views ctxs cx fns globals lib_dir locals loop_copy_writes loop_serials modules)
 from p"node_store.dewy" import (node_mod)
 from p"sealed_fields.dewy" import (sealed_field_write)
 
@@ -271,6 +272,27 @@ check_place_err=(n:int64 for_mut:bool):>void=>$unsafe {
     fatal(nodes.ptr[n].pos "cannot assign to this expression")
 }
 
+# The bundled hash lock is addressed only to acquire it with CAS; neither
+# runtime routine lets that pointer escape. Any address taken elsewhere
+# restores the ordinary raw-alias rule, even if the runtime is checked later.
+note_global_exposure=(g:StoragePlaceChecksWord n:StoragePlaceChecksWord):>void=>$unsafe {
+    if not globals.ptr[g].exposed or globals.ptr[g].private_lock_addr {
+        let private_addr=false
+        if name_of(StoragePlaceChecksWord(globals.ptr[g].name)) =? "__hash_key_lock" {
+            let d=StoragePlaceChecksWord(globals.ptr[g].decl)
+            let file=pos_file(nodes.ptr[n].pos)
+            if cx >=? 0 and d >? 0 and pos_file(nodes.ptr[d].pos) =? file and path_eq_lib(files.ptr[file].path lib_dir "/core/map.jo") {
+                let owner=StoragePlaceChecksWord(fns.ptr[StoragePlaceChecksWord(ctxs.ptr[cx].inst)].decl)
+                if owner >? 0 and pos_file(nodes.ptr[owner].pos) =? file {
+                    let fn_name=name_of(StoragePlaceChecksWord(nodes.ptr[owner].name))
+                    private_addr=fn_name =? "__hash_key_init" or fn_name =? "__hash_key_pin"
+                }
+            }
+        }
+        globals.ptr[g].private_lock_addr=private_addr
+    }
+    globals.ptr[g].exposed=true
+}
 check_place_global=(n:int64 for_mut:bool):>void=>$unsafe {
     if n <? -999999 {check_place_global(0 for_mut); return}
     let g=StoragePlaceChecksWord(nodes.ptr[n].sym)
@@ -278,7 +300,7 @@ check_place_global=(n:int64 for_mut:bool):>void=>$unsafe {
     if place_stable_global_deps.length >? 0 {place_stable_global_write(g nodes.ptr[n].pos)}
     if for_mut and string_domains.length >? 0 and ntype(n) =? T_STR {string_domain_write(n 0)}
     if for_mut and ntype(n) =? T_MATH_INT {int_domain_write(n 0 (-1))}
-    if for_mut and not is_map_type(ntype(n)) {globals[g].exposed = true}
+    if for_mut and not is_map_type(ntype(n)) {note_global_exposure(g n);}
     note_global_write(g)
 }
 
@@ -393,7 +415,7 @@ note_storage_access=(n:int64):>void=>$unsafe {
         note_storage_access(StoragePlaceChecksWord(nodes.ptr[n].a))
     }
     else if k =? 'ident' and nodes.ptr[n].aux =? 2 {
-        globals[StoragePlaceChecksWord(nodes[n].sym)].exposed = true
+        note_global_exposure(StoragePlaceChecksWord(nodes.ptr[n].sym) n);
         raw_globals.push(StoragePlaceChecksWord(nodes.ptr[n].sym))
     }
     else if k =? 'ident' and nodes.ptr[n].aux =? 1 {
