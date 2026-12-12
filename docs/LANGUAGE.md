@@ -4458,13 +4458,13 @@ currently diagnose waiting-lane tasks; portable `parallel` remains available.
 `Canceled` reaching `main` is an error like any other: it is reported and exits
 with its kind's code.
 
-`??`, `?? void`, `?? return/break/continue` and a collector pass `Canceled` on
-without a word in the source (see "Loops, text and optional values"). `$explicit_cancellation`,
-written like the other settings and held by `$bulletproof`, makes each such place
-an error that names the expression and shows the rewrite: write
-`outcome(k) or_throw<Canceled> ?? 0` to forward cancellation where it can arise,
-or `??<Canceled>` to default it. `$explicit_cancellation = false` opts a scope
-out. It changes no type and no behavior, only what must be written. A spread's
+`??`, `?? void` and `?? return/break/continue` handle `Canceled` like any other
+failure. `$explicit_cancellation`, included in `$bulletproof`, requires you to
+say how a coalescing expression handles cancellation. Write
+`outcome(k) or_throw<Canceled> ?? 0` to forward it, or name it with the other
+failures you want to default, as in `??<Canceled | Missing> 0`.
+`$explicit_cancellation = false` opts a scope out. A collector still forwards
+`Canceled` and the setting requires spelling that out. A spread's
 array forwards per element (`[loop v in xs v or_throw<Canceled>]...`); a
 `parallel` loop's body cannot write `or_throw` yet, so under the tag such a loop
 whose elements may be `Canceled` is an error.
@@ -5372,13 +5372,13 @@ results include `Canceled`, an `exception` but not an `error`: after
 `if text is? error continue`, `text` is still a `string | Canceled`, while
 `if text is? exception continue` leaves the `string`.
 
-Use `:>void | Canceled` to let cancellation reach the caller while handling
-file errors locally. Here a failed read returns without printing. Cancellation
-passes through `??` to the program's normal cancellation handler.
+Use `or_throw<Canceled>` and a `:>void | Canceled` result to forward
+cancellation while handling file errors locally. Here a file error returns
+without printing.
 
 ```dewy
 main = ():>void | Canceled => {
-    let text = p"data.txt".read_text ?? return
+    let text = p"data.txt".read_text or_throw<Canceled> ?? return
     printl(text.length)
 }
 ```
@@ -5823,13 +5823,13 @@ and nested `array<array<uint16>?>?`. `none` represents an absent value.
 Use `value ?? fallback` to unwrap an optional or provide a default. The left side
 runs once; the fallback runs only when it is `none` or an exception value (an
 error such as `int(text)`'s `NotAnInteger`, or a search's `Missing`), and the editor
-shows which failures a `??` covers. `Canceled` instead leaves the enclosing function,
-as `or_throw` would; it never becomes a default. This also applies to `?? void`,
-`?? return`, `?? break` and `?? continue`, and a collector forwards `Canceled`
-instead of holding it as an element. Only `??<Canceled>` (or an explicit list
-naming it) opts into handling cancellation; a broad `exception` family does not.
-Under `$explicit_cancellation` a `??` or collector that would pass `Canceled` on
-this way is an error; write `or_throw<Canceled>` before the `??` (see "Parallel CPU work").
+shows which failures a `??` covers. `Canceled` is an exception and also takes the
+fallback. To let cancellation leave the function, write `or_throw<Canceled>`
+before `??`. This also applies to `?? void`, `?? return`, `?? break` and
+`?? continue`. In a loop whose wait can be canceled, use
+`wait() or_throw<Canceled> ?? continue` to avoid retrying the canceled wait.
+Under `$explicit_cancellation`, spell out how you handle `Canceled` (see
+"Parallel CPU work").
 `value ??<Missing | ParseError> fallback`
 covers only the kinds listed (and `none` only when it is listed); any other
 failure passes on as the result, for `or_throw` or a `match`. Listing a kind the

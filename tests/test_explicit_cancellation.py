@@ -1,5 +1,5 @@
 """`$explicit_cancellation` (docs/LANGUAGE.md, "Bundles"; decisions.md batch 5): `$bulletproof`
-holds it, so a `??` that would pass `Canceled` on unwritten is an error there, and
+holds it, so a `??` must say how it handles `Canceled`, and
 `$bulletproof=false` opts a scope back out. The other cases are tests/cases/explicit_cancellation."""
 import os
 import subprocess
@@ -33,7 +33,7 @@ def check(compiler, tmp_path, body):
 def test_bulletproof_holds_it(compiler, tmp_path):
     result = check(compiler, tmp_path, 'outcome(kind) ?? 0')
     assert result.returncode != 0
-    assert ('main.dewy:8:58: error: `outcome(kind)` may be `Canceled`, which this `??` would pass on unwritten '
+    assert ('main.dewy:8:58: error: `outcome(kind)` may be `Canceled`, which this `??` must handle explicitly '
             'under `$explicit_cancellation`: write `outcome(kind) or_throw<Canceled>` to forward it') in result.stderr, result.stderr
 
 
@@ -59,6 +59,10 @@ def test_quickfix_writes_the_forwarding(tmp_path):
         diagnostics = client.set_text(source.as_uri(), text, 1)
         errors = [d for d in diagnostics if '`$explicit_cancellation`' in d['message']]
         assert len(errors) == 1, diagnostics
+        hover = client.request('textDocument/hover', {
+            'textDocument': {'uri': source.as_uri()}, 'position': errors[0]['range']['start'],
+        })
+        assert hover and '`??<Canceled | Missing>`' in hover['contents']['value'], hover
         actions = client.request('textDocument/codeAction', {
             'textDocument': {'uri': source.as_uri()}, 'range': errors[0]['range'],
             'context': {'diagnostics': errors},

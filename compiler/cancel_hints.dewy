@@ -10,7 +10,7 @@ from p"util.jo" import (files pos_file pos_off)
 
 CancelWord:type=int64<overflow='wrap'>
 # ---------------- `$explicit_cancellation` ----------------
-# Under the tag (D4 Q1) `Canceled` may not leave through a `??` or a collector unwritten.
+# Under the tag, a `??` must name `Canceled`, and a collector may not forward it unwritten.
 # The error shows the expression as written with `or_throw<Canceled>` after it. Only a
 # rejected site pays: O(the expression's nodes and characters).
 cancel_first_pos=(n:CancelWord file:CancelWord best0:CancelWord):>int64=>$unsafe {
@@ -83,7 +83,7 @@ cancel_parallel_at=(p:CancelWord):>bool=>{
     let off=pos_off(p)
     off + 9 <=? bytes.length and __str_slice(src off off + 8) =? "parallel" and not is_ident_char(bytes[off + 8])
 }
-cancel_reject=(n:CancelWord coalesce:bool what0:string):>never=>$unsafe {
+cancel_reject=(n:CancelWord coalesce:bool what0:string named:string="Canceled"):>never=>$unsafe {
     let what=what0
     let text=cancel_text(n)
     let at=nodes.ptr[n].pos
@@ -94,12 +94,11 @@ cancel_reject=(n:CancelWord coalesce:bool what0:string):>never=>$unsafe {
         shown="`{text}`"
         fix="`{text} or_throw<Canceled>`"
     }
-    let other=if coalesce {", or `??<Canceled>` to default it"} else {""}
-    # (a `??` with nothing else to default: the rewrite replaces it)
-    if what =? "this `??`" and not coalesce {
-        fix="{fix} in place of the whole `??`"
-        other=" (it has no other failure to default), or `??<Canceled>` to default it"
+    if what =? "this `??`" {
+        if not coalesce {fix="{fix} in place of the whole `??`"}
+        fatal(at "{shown} may be `Canceled`, which this `??` must handle explicitly under `$explicit_cancellation`: write {fix} to forward it, or `??<{named}>` to default it")
     }
+    let other=if coalesce {", or `??<Canceled>` to default it"} else {""}
     # (an array a collector takes whole: a spread forwards per element; a `parallel` body
     # cannot forward yet)
     # (a spread whose whole value may be Canceled: forwarded before it is spread)

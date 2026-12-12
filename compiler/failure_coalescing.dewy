@@ -4,7 +4,7 @@ from p"checker_source_positions.dewy" import (dewy_at)
 from p"checked_expression_nodes.dewy" import (type_node_of)
 from p"ast.jo" import (NF_CHECKED add_flag clone mk nodes)
 from p"cancel_hints.dewy" import (cancel_reject)
-from p"check.jo" import (or_throw_returns syms universe)
+from p"check.jo" import (syms universe)
 from p"checker_expr.dewy" import (check_expr)
 from p"checks_builders.dewy" import (bc_block bc_ident bc_let bc_stmt)
 from p"checker_resolve.dewy" import ct_resolve_family
@@ -28,7 +28,7 @@ CoalesceWord:type=int64<overflow='wrap'>
 let coalesce_fallback_at:int64=0
 
 # `??<A | B>` (nodes[n].c, the kinds' type) covers only those kinds (none only when listed),
-# and what it does not cover passes through as a value.
+# and what it does not cover passes through as a value. Canceled is an ordinary exception.
 coalesce_failures=(n:int64 at:int64 expected:int64):>int64=>{
     let pos=nodes[n].pos
     let a=last_checked
@@ -36,7 +36,6 @@ coalesce_failures=(n:int64 at:int64 expected:int64):>int64=>{
     let name="$coalesce{n}"
     let members=value_members(at)
     let canceled=CoalesceWord(syms[universe[intern("Canceled")]].ref)
-    let cancel_named=nodes[n].c not=? 0 and coalesce_names_canceled(CoalesceWord(nodes[n].c) canceled)
     let listed:array<int64>=[]
     if nodes[n].c not=? 0 {
         let lt=prune(ct_resolve_family(CoalesceWord(nodes[n].c)))
@@ -61,12 +60,19 @@ coalesce_failures=(n:int64 at:int64 expected:int64):>int64=>{
                 if m =? l or m not=? T_NONE and l not=? T_NONE and nominal_descends(m l) {c=true}
             }
         }
-        if m =? canceled and not cancel_named {c=false}
         covers.push(c)
         if c {covered.push(if m =? T_NONE {"none"} else {dt(m)})}
         else if exception_member(m) {passed.push(if m =? T_NONE {"none"} else {dt(m)})}
     }
-    if members.contains(canceled) and not cancel_named and dir_explicit_cancellation(pos) {cancel_reject(a covered.length >? 0 "this `??`")}
+    if members.contains(canceled) and dir_explicit_cancellation(pos) {
+        let selector=CoalesceWord(nodes[n].c)
+        if selector =? 0 or not coalesce_names_canceled(selector canceled) {
+            let catches=covered.contains("Canceled")
+            let named=covered.join(" | ")
+            if not catches {named=if covered.length >? 0 {"{named} | Canceled"} else {"Canceled"}}
+            cancel_reject(a covered.length >? (if catches 1 else 0) "this `??`" named)
+        }
+    }
     if ide_on and not pos_in_lib(pos) {
         let text="?? gives the fallback for {covered.join(', ')}"
         if passed.length >? 0 {text="{text}; passes on {passed.join(', ')}"}
@@ -79,7 +85,7 @@ coalesce_failures=(n:int64 at:int64 expected:int64):>int64=>{
     let has_non_none_covered=false
     loop i in 0.. and m in members {
         if covers[i] and m not=? T_NONE {has_non_none_covered=true}
-        if not covers[i] and (m not=? canceled or cancel_named) {values.push(m)}
+        if not covers[i] {values.push(m)}
     }
     if values.length =? 0 and has_non_none_covered {
         let has_none=members.contains(T_NONE)
@@ -109,13 +115,7 @@ coalesce_failures=(n:int64 at:int64 expected:int64):>int64=>{
         let member=members[j]
         let failure=covers[j]
         let value=bc_ident(name pos)
-        if member =? canceled and not cancel_named {
-            let ret=mk('return_' pos)
-            or_throw_returns[pos]=true
-            nodes[ret].a=int32(value)
-            value=bc_block([ret] pos)
-        }
-        else if failure and (void_fallback or prune(target) =? T_VOID) {
+        if failure and (void_fallback or prune(target) =? T_VOID) {
             value=if used {clone(fallback)} else {fallback}
             used=true
         }
