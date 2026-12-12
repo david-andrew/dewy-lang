@@ -5,7 +5,7 @@ import pytest
 
 from tests.test_core_editor_features import Client, compiler_path, position
 
-HELP = 'a line break in an array literal starts a new row; end the line with `\\` to continue the same row'
+HELP = 'a line break in an array literal starts a new row; for one row, end line 1 with `\\`'
 
 SOURCE = '''const TABLE:array<uint8 length=4> = [1 2
     3 4]
@@ -42,4 +42,4 @@ def test_continued_row_has_no_help(client, tmp_path):
     path.write_text(source)
     diags = client.set_text(path.as_uri(), source, 1)
     assert any('type mismatch' in d['message'] for d in diags), diags
-    assert not any(HELP in d['message'] for d in diags), diags
+    assert not any('starts a new row' in d['message'] for d in diags), diags

@@ -11615,10 +11615,42 @@ rd_dc_quoted_next=(@reader_ctx:ParserContext at:int64):>bool=>$unsafe {
     ((reader_ctx.tokens[at].kind =? 'quoted') or (reader_ctx.tokens[at].kind =? 'rawquoted'))
 }
 
-rd_dc_ragged=(@reader_ctx:ParserContext level:int64 size:int64 first:int64 pos:int64):>void=>$unsafe {
+rd_dc_ragged=(@reader_ctx:ParserContext level:int64 size:int64 first:int64 pos:int64 lines:string):>void=>$unsafe {
     let what:string=(if (level =? 1) "rows" else (if (level =? 2) "blocks" else "parts"))
     let unit:string=(if (level =? 1) "elements" else (if (level =? 2) "rows" else "parts"))
-    rd_dc_report(@reader_ctx pos "the {what} of an array literal must have the same size: this one has {size} {unit}, the first has {first}{if (level =? 1) " (a line break in an array literal starts a new row; end the line with `\\` to continue the same row)" else ""}");
+    let hint:string=if level not=? 1 {""} else if (lines as array<uint8>).length >? 0 {" (a line break in an array literal starts a new row; for one row, end {lines} with `\\`)"} else {" (a line break in an array literal starts a new row; end the line with `\\` to continue the same row)"}
+    rd_dc_report(@reader_ctx pos "the {what} of an array literal must have the same size: this one has {size} {unit}, the first has {first}{hint}");
+}
+
+# The lines whose line break splits an array literal's rows (`line 3`, `lines 3 and 4`): the
+# lines to end with `\` for one row. "" when a row break is not a plain line break (a `;`, or
+# a comment before it). Runs only when reporting ragged rows: O(source).
+rd_dc_row_break_lines=(@reader_ctx:ParserContext @reader_nodes:array<Node> elements:array<int64> breaks:array<int64> minimum:int64):>string=>$unsafe {
+    let bytes=(reader_ctx.source as array<uint8>).ptr
+    let ends:array<int64>=[]
+    loop i in [0..elements.length - 1) {
+        if breaks[i] <? 0 or breaks[i] not=? minimum + 1 {continue}
+        let at:int64=reader_nodes[elements[i + 1]].pos and 1099511627775
+        loop at >? 0 and (bytes[at - 1] =? b' ' or bytes[at - 1] =? b'\t' or bytes[at - 1] =? b'\r') {at -= 1}
+        if at =? 0 or bytes[at - 1] not=? b'\n' {return ""}
+        at -= 1
+        loop at >? 0 and (bytes[at - 1] =? b' ' or bytes[at - 1] =? b'\t' or bytes[at - 1] =? b'\r') {at -= 1}
+        if at =? 0 or bytes[at - 1] =? b';' or bytes[at - 1] =? b'\\' {return ""}
+        ends.push(at)
+    }
+    if ends.length =? 0 {return ""}
+    let listed=""
+    let line:int64=1
+    let read:int64=0
+    loop k in [0..ends.length) {
+        loop read <? ends[k] {
+            if bytes[read] =? b'\n' {line += 1}
+            read += 1
+        }
+        let sep=if k =? 0 {""} else if k =? ends.length - 1 {" and "} else {", "}
+        listed="{listed}{sep}{line}"
+    }
+    if ends.length =? 1 {"line {listed}"} else {"lines {listed}"}
 }
 
 # A loop's range from its first bound; `bracketed`, after `[` or `(`, through its closer. 0 when
@@ -12705,7 +12737,8 @@ rd_dc_rows=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int64 elements
                 if (not reader_ctx.flags.report_now) {
                     return 0
                 }
-                rd_dc_ragged(@reader_ctx level size dims[(int64<overflow='wrap'>(level) - 1)] reader_nodes[elements[i]].pos);
+                let lines:string=if level =? 1 {rd_dc_row_break_lines(@reader_ctx @reader_nodes elements breaks int64(minimum))} else {""}
+                rd_dc_ragged(@reader_ctx level size dims[(int64<overflow='wrap'>(level) - 1)] reader_nodes[elements[i]].pos lines);
             }
             counts[(int64<overflow='wrap'>(level) - 1)] = 0
             counts[level] = (counts[level] + 1)

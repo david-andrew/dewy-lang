@@ -198,19 +198,20 @@ written_delimited=(src:string start:SourceHintWord i0:SourceHintWord stop:Source
     }
     ""
 }
-# Whether the array literal written at pos, `[1 2` then `3 4]`, has a line break between
-# two rows' items that a `\` does not continue: such a break starts a new row, making the
-# literal 2-D. Scans at most 4000 bytes (error path only). O(n).
-row_break_written=(pos:SourceHintWord):>bool=>{
-    if not dewy_at(pos) {return false}
+# The line breaks (their offsets) in the array literal written at pos, `[1 2` then `3 4]`,
+# that fall between two rows' items with no `\` continuing them: each starts a new row,
+# making the literal 2-D. Scans at most 4000 bytes (error path only). O(n).
+row_break_ends=(pos:SourceHintWord):>array<int64>=>{
+    let ends:array<int64>=[]
+    if not dewy_at(pos) {return ends}
     let src=files[pos_file(pos)].src
     let bytes=src as array<uint8>
     let i=SourceHintWord(pos_off(pos))
-    if i >=? bytes.length or bytes[i] not=? b'[' {return false}
+    if i >=? bytes.length or bytes[i] not=? b'[' {return ends}
     let stop=min(bytes.length i + 4000)
     let depth:SourceHintWord=0
     let item=false     # (this row has an item so far)
-    let broken=false   # (a line break ended a row that had an item)
+    let broken:SourceHintWord=-1   # (the line break that ended a row that had an item)
     loop i <? stop {
         let c=bytes[i]
         if c =? b'\\' {
@@ -225,7 +226,7 @@ row_break_written=(pos:SourceHintWord):>bool=>{
             continue
         }
         if c =? 10 {
-            if depth =? 1 and item {broken=true}
+            if depth =? 1 and item and broken <? 0 {broken=i}
             if depth =? 1 {item=false}
             i += 1
             continue
@@ -236,43 +237,59 @@ row_break_written=(pos:SourceHintWord):>bool=>{
         }
         if c =? b';' and depth =? 1 {
             item=false
+            broken=-1
             i += 1
             continue
         }
+        if depth =? 1 and (c not=? 93 and c not=? 41 and c not=? 125) {
+            if broken >=? 0 {ends.push(broken)}
+            broken=-1
+            item=true
+        }
         if c =? 34 or c =? 39 {
-            if depth =? 1 {
-                if broken {return true}
-                item=true
-            }
             let lexer=DewyLexer[-1 -1 "" 0 -1]
             i=dn_quote_end(@lexer src i stop 0 i >? 0 and bytes[i - 1] =? b'r' true)
-            if i <? 0 {return false}
+            if i <? 0 {return []}
             continue
         }
         if c =? 91 or c =? 40 or c =? 123 {
-            if depth =? 1 {
-                if broken {return true}
-                item=true
-            }
             depth += 1
         } else if c =? 93 or c =? 41 or c =? 125 {
             depth -= 1
-            if depth =? 0 {return false}
-        } else if depth =? 1 {
-            if broken {return true}
-            item=true
+            if depth =? 0 {return ends}
         }
         i += 1
     }
-    false
+    ends
+}
+row_break_written=(pos:SourceHintWord):>bool=>row_break_ends(pos).length >? 0
+# The repair for those breaks, "end lines 3 and 4 with `\`" (1-based lines; O(file), error
+# path only), or "end the line with `\`" when there are none to name
+row_break_repair=(pos:SourceHintWord):>string=>{
+    let ends=row_break_ends(pos)
+    if ends.length =? 0 {return "end the line with `\\` to continue the same row"}
+    let bytes=files[pos_file(pos)].src as array<uint8>
+    let listed=""
+    let line:SourceHintWord=1
+    let read:SourceHintWord=0
+    loop k in [0..ends.length) {
+        loop read <? ends[k] {
+            if bytes[read] =? 10 {line += 1}
+            read += 1
+        }
+        let sep=if k =? 0 {""} else if k =? ends.length - 1 {" and "} else {", "}
+        listed="{listed}{sep}{line}"
+    }
+    let word=if ends.length =? 1 {"line"} else {"lines"}
+    "for one row, end {word} {listed} with `\\`"
 }
 # The help for a shape or type mismatch at the array literal written at pos: a line break
 # starts a new row. A note on the error that follows. O(n) in the literal.
 row_break_note=(pos:SourceHintWord):>void=>{
-    if row_break_written(pos) {err_notes.push([(-1) "help: a line break in an array literal starts a new row; end the line with `\\` to continue the same row"])}
+    if row_break_written(pos) {err_notes.push([(-1) "help: a line break in an array literal starts a new row; {row_break_repair(pos)}"])}
 }
 # The same as words after a message, for an error built as one line
 row_break_text=(pos:SourceHintWord):>string=>{
-    if row_break_written(pos) {return " (a line break in an array literal starts a new row; end the line with `\\` to continue the same row)"}
+    if row_break_written(pos) {return " (a line break in an array literal starts a new row; {row_break_repair(pos)})"}
     ""
 }
