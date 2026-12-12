@@ -846,13 +846,30 @@ variance = (xs: int[]) -> f64: variance(xs.map((x: int): f64(x)))
 # the value p percent of the way through the sorted values (0: the smallest, 50: the median,
 # 100: the largest), between two of them where it falls between (NumPy's percentile)
 percentile = (xs: f64[], p: f64) -> f64: quantile(xs, p / 100.0)
-# the same with q from 0 to 1
+# the same with q from 0 to 1 (outside it: the smallest, the largest). Given an array of qs, the
+# array of their values in the same order, sorting xs once
 quantile = (xs: f64[], q: f64) -> f64:
     n = xs.len()
     if n == 0: return 0.0
     loop x in xs:
         if x != x: return x
+    __quantile_at(sorted(xs), q)
+quantile = (xs: f64[], qs: f64[]) -> f64[]:
+    out: f64[] = []
+    n = xs.len()
+    if n == 0:
+        loop q in qs: out.push(0.0)
+        return out
+    loop x in xs:
+        if x != x:
+            loop q in qs: out.push(x)
+            return out
     s = sorted(xs)
+    loop q in qs: out.push(__quantile_at(s, q))
+    out
+# the value q of the way through the non-empty sorted s
+__quantile_at = (s: f64[], q: f64) -> f64:
+    n = s.len()
     at = clamp(q, 0.0, 1.0) * f64(n - 1)
     i = int(floor(at))
     if i >= n - 1: return s[n - 1]
