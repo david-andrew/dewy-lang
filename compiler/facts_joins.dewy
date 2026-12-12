@@ -112,7 +112,25 @@ fj_ren_lookup_raw=(v:JoinWord gen_p:ptr<int32> val_p:ptr<int32> rg:int32 cap:Joi
 fact_hull=(a:FactBound b:FactBound at:JoinWord):>FactBound=>{
     let lo:JoinWord=if a.lo <? b.lo {JoinWord(a.lo)} else {JoinWord(b.lo)}
     let hi:JoinWord=if a.hi >? b.hi {JoinWord(a.hi)} else {JoinWord(b.hi)}
-    FactBound(lo hi (a.nz or a.lo >? 0 or a.hi <? 0) and (b.nz or b.lo >? 0 or b.hi <? 0) a.wide or b.wide fact_hull_reason(at) at)
+    let r=FactBound(lo hi (a.nz or a.lo >? 0 or a.hi <? 0) and (b.nz or b.lo >? 0 or b.hi <? 0) a.wide or b.wide fact_hull_reason(at) at)
+    # (a path's 'unsupported' bound stays one: fact_join_stamp)
+    if a.reason =? 'unsupported' {r.reason=a.reason; r.witness=a.witness}
+    else if b.reason =? 'unsupported' {r.reason=b.reason; r.witness=b.witness}
+    r
+}
+# Stamp a joined slot with the join as its cause, unless either path's bound is
+# 'unsupported': proofs distrust such a bound (exact_fact_transfer, facts_compare),
+# and a join or loop header must not make it trusted. The operation the checker
+# could not follow also stays the note's cause. O(1).
+fact_join_stamp=(xp:ptr<FactBound> yp:ptr<FactBound> reason:FactReason at:JoinWord):>void=>$unsafe {
+    if xp[0].reason =? 'unsupported' {return}
+    if yp[0].reason =? 'unsupported' {
+        xp[0].reason=yp[0].reason
+        xp[0].witness=yp[0].witness
+        return
+    }
+    xp[0].reason=reason
+    xp[0].witness=at
 }
 # The hull of one value held on both paths (the same term), its cause
 # `fact_join_cause`'s. A value the join makes (`fact_hull`) is born there, so
@@ -138,14 +156,14 @@ fact_hull_reason=(at:JoinWord):>FactReason=>$unsafe {
 # - Some path lost something: the join is where its fact stops holding (that
 #   path's own earlier write or call may be before the branch, so it is not named).
 # Assumption: only 'unsupported' and 'budget' decide proofs (exact_fact_transfer,
-# facts_compare). A join has always stamped over them, so they never pass through
-# one; a shared one becomes 'missing', which proofs treat as the join's 'join'.
+# facts_compare). 'unsupported' stays through any join (fact_join_stamp). A
+# shared 'budget' becomes 'missing', which proofs treat as the join's 'join'.
 fact_join_cause=(kept_x:bool xr:FactReason xw:JoinWord kept_y:bool yr:FactReason yw:JoinWord):>JoinWord=>{
     if not kept_x or not kept_y {return 0}
     let side:JoinWord=if xr =? yr and xw =? yw or xr =? 'missing' {1} else if yr =? 'missing' {2} else {0}
     if side =? 0 {return 0}
     let r=if side =? 1 {xr} else {yr}
-    if r =? 'unsupported' or r =? 'budget' {return 3}
+    if r =? 'budget' {return 3}
     side
 }
 # Every value's interval hulled at once; each changed bound's cause is
@@ -171,8 +189,7 @@ fact_hull_all_slow=(@s:FactState bp:ptr<FactBound> start:JoinWord count:JoinWord
                 xp[0].lo=if xlo <? ylo {xlo} else {ylo}
                 xp[0].hi=if xhi >? yhi {xhi} else {yhi}
                 xp[0].nz=(xp[0].nz or xlo >? 0 or xhi <? 0) and (yp[0].nz or ylo >? 0 or yhi <? 0)
-                xp[0].reason=reason
-                xp[0].witness=at
+                fact_join_stamp(xp yp reason at)
                 xp[0].wide=xp[0].wide or yp[0].wide
             }
         }
@@ -187,8 +204,7 @@ fact_hull_slot=(xp:ptr<FactBound> yp:ptr<FactBound> reason:FactReason at:JoinWor
     xp[0].lo=if xlo <? ylo {xlo} else {ylo}
     xp[0].hi=if xhi >? yhi {xhi} else {yhi}
     xp[0].nz=(xp[0].nz or xlo >? 0 or xhi <? 0) and (yp[0].nz or ylo >? 0 or yhi <? 0)
-    xp[0].reason=reason
-    xp[0].witness=at
+    fact_join_stamp(xp yp reason at)
     xp[0].wide=xp[0].wide or yp[0].wide
 }
 # One slot whose interval both paths share: its nonzero and wide flags join,
@@ -201,10 +217,8 @@ fact_hull_same=(xp:ptr<FactBound> yp:ptr<FactBound> reason:FactReason at:JoinWor
     let side=fact_join_cause(xnz =? ynz and xp[0].wide =? yp[0].wide xp[0].reason JoinWord(xp[0].witness) true yp[0].reason JoinWord(yp[0].witness))
     xp[0].nz=xnz and ynz
     xp[0].wide=wide
-    if side =? 0 {
-        xp[0].reason=reason
-        xp[0].witness=at
-    } else if side =? 2 {
+    if side =? 0 {fact_join_stamp(xp yp reason at)}
+    else if side =? 2 {
         xp[0].reason=yp[0].reason
         xp[0].witness=yp[0].witness
     } else if side =? 3 {
