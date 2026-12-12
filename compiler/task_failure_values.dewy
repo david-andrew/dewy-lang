@@ -58,3 +58,25 @@ task_failure_calls=(gn:string vn:string member:TaskFailureWord pos:TaskFailureWo
     }
     out
 }
+
+# The values task_failure_calls reports for a task's failure member, as types: what a group's
+# first failure can hold because of it (the member; a field-less generic exception's erased
+# instance; `Unsent<T>`'s reason's exception members, each mapped the same way).
+task_failure_types=(member:TaskFailureWord):>array<int64>=>{
+    if member =? T_NONE or not nominal_generic_instance(member) {return [member]}
+    let si=TaskFailureWord(types[prune(member)].st)
+    check_struct_fields(si)
+    if structs[si].nfields =? 0 {return [nominal_erased(TaskFailureWord(structs[si].decl))]}
+    let reason:TaskFailureWord=0
+    loop i in [0..TaskFailureWord(structs[si].nfields)) {
+        let index=TaskFailureWord(structs[si].fields) + i
+        if name_of(TaskFailureWord(fields[index].name)) =? "reason" {reason=TaskFailureWord(fields[index].type)}
+    }
+    # (no reason: task_failure_calls reports that as an error)
+    if reason =? 0 {return [member]}
+    let out:array<int64>=[]
+    loop m in value_members(reason) {
+        if exception_member(m) {out.extend(task_failure_types(m))}
+    }
+    out
+}

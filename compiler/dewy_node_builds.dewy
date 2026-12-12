@@ -303,8 +303,12 @@ dw_task_group=(pos:NodeBuildWord name:string serial:NodeBuildWord body:NodeBuild
     statements.push(bc_let(outcome bc_call("__task_join" [bc_ident(name pos)] pos) pos))
     statements.push(bc_stmt(bc_call("__task_restore" [bc_ident(previous pos)] pos) pos))
     loop result in results {statements.push(result)}
-    if not transparent {statements.push(bc_stmt(bc_ident(outcome pos) pos))}
-    let block=bc_block(statements pos)
-    if transparent {nodes.ptr[block].aux=5}
-    block
+    if transparent {
+        let block=bc_block(statements pos)
+        nodes.ptr[block].aux=5
+        return block
+    }
+    # (as a value: the join's outcome, narrowed to what the group can give, concurrency_outcome)
+    statements.push(bc_stmt(bc_ident(outcome pos) pos))
+    bc_call("__task_outcome" [bc_block(statements pos)] pos)
 }
