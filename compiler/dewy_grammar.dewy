@@ -194,6 +194,9 @@ dw_designed_directive=(name:string):>bool=>{
 
 # Other languages' operators, where the expression stopped at `text`, the lexeme before
 # tokens[at] (`!x`, `a && b`, `a == b`, `x > 3`, `i++`): the hint, or ""
+dn_comparison_symbol=(symbol:DewyToken):>bool=>{
+    symbol =? 'lt' or symbol =? 'le' or symbol =? 'gt' or symbol =? 'ge' or symbol =? 'eq' or symbol =? 'not_eq' or symbol =? 'not_lt' or symbol =? 'not_gt' or symbol =? 'not_le' or symbol =? 'not_ge' or symbol =? 'kw_not' or symbol =? 'kw_in'
+}
 dn_operator_habit=(@tokens:array<DewyLexeme> at:int64 text:string):>string=>{
     let previous:DewyToken=if at >=? 2 tokens[at - 2].symbol else 'none'
     let adjacent=at >=? 2 and not tokens[at - 1].space
@@ -203,6 +206,10 @@ dn_operator_habit=(@tokens:array<DewyLexeme> at:int64 text:string):>string=>{
         return " (`not x` negates, and `x not=? y` asks whether two values differ)"
     }
     if text =? "&" and previous =? 'amp' and adjacent {return " (`and` joins conditions: `a and b`)"}
+    # (`int<(>=? 0) & (<? 1)>`: two refinement sections joined inside one type's brackets)
+    if text =? "&" and previous =? 'rparen' and at + 1 <? tokens.length and tokens[at].symbol =? 'lparen' and dn_comparison_symbol(tokens[at + 1].symbol) {
+        return " (two conditions on one type are one chained refinement, `int<0 <=? x <? 1>`, or an intersection of refined types, `int<(>=? 0)> & int<(<? 1)>`)"
+    }
     if text =? "|" and previous =? 'pipe' and adjacent {return " (`or` joins conditions: `a or b`)"}
     if text =? "=" and (previous =? 'assign' or previous =? 'eq') and adjacent {return " (`=?` compares: `x =? y`; `=` gives a value)"}
     if text =? ">" or text =? "<" or text =? ">=" or text =? "<=" {return " (comparisons end with `?`: `x >? y`, `x <=? y`)"}
