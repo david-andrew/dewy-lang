@@ -45,8 +45,16 @@ save_data = (name: str, contents: str) -> bool:
         if not write_file(path + ".new", contents): return false
         return rename_file(path + ".new", path)
 
-# what was kept under name; none if nothing was
-load_data = (name: str) -> str?:
+# what was kept under name; none if nothing was, InvalidUtf8 if it is not UTF-8 text (as
+# read_text: a file anything may have written)
+load_data = (name: str) -> (str | InvalidUtf8)?:
+    if let s = __load_raw(name):
+        if not __utf8_valid(data(s), len(s)): return InvalidUtf8()
+        return s
+    none
+
+# (what was kept under name, its bytes as they are: load_value copies them to name.bad)
+__load_raw = (name: str) -> str?:
     if not __save_name_ok(name): return none
     when TARGET == "wasm":
         key = "{PROGRAM_NAME}/{name}"
