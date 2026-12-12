@@ -1,4 +1,4 @@
-"""Hover shows unpack_branches and dewy_reader diagnostics at their source."""
+"""Hover shows unpack_branches, dewy_reader and checker_type_names diagnostics at their source."""
 from pathlib import Path
 
 import pytest
@@ -9,7 +9,8 @@ CASES = Path(__file__).parent / 'cases' / 'matcharity'
 
 
 @pytest.mark.parametrize('case', ['wrong_if', 'wrong_match', 'typed_arity', 'sequence_arity',
-                                  'keyword_loop', 'keyword_match', 'keyword_if', 'keyword_import'])
+                                  'keyword_loop', 'keyword_match', 'keyword_if', 'keyword_import',
+                                  'error_value', 'local_error_value'])
 def test_matcharity_hover(tmp_path, case):
     source = (CASES / f'{case}.dewy').read_text()
     message = (CASES / f'{case}.err').read_text().strip()

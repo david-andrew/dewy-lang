@@ -1,6 +1,6 @@
 $runtime_checks
 from p"checker_source_positions.dewy" import (dewy_at)
-from p"checker_module_lookup.dewy" import (module_member_lookup)
+from p"checker_module_lookup.dewy" import (module_lookup module_member_lookup)
 from p"type_expression_forms.dewy" import (value_type_member)
 from p"check_metadata.dewy" import (dewy_type_word)
 from p"lexer_helpers.dewy" import (is_ident_char)
@@ -13,7 +13,7 @@ from p"expr_hints.dewy" import (unit_library_names)
 from p"checks_thin.dewy" import (is_private jd rational_one_spelling resolve_type)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"error_ops.dewy" import (nominal_family)
-from p"errors.jo" import (nominal_ready)
+from p"errors.jo" import (error_type nominal_ready)
 from p"checker_types.dewy" import (tb_prim_hi)
 from p"expr.jo" import (bare_generic_ok)
 from p"ide.jo" import (IK_MODULE ide_on ide_sentinel)
@@ -136,6 +136,23 @@ rtn_missing=(tn:TypeNameWord nm:TypeNameWord):>int64=>$unsafe {
     0
 }
 
+# A checked binding already has its type. A signature can refer to a global
+# before its initializer runs, so resolve the bare RHS name in its own module.
+rtn_error_value=(s:TypeNameWord):>bool=>$unsafe {
+    let k=syms.ptr[s].kind
+    let r=TypeNameWord(syms.ptr[s].ref)
+    if error_type =? 0 {return false}
+    if k =? 'local' {return locals.ptr[r].type =? int32(error_type)}
+    if k not=? 'global' and k not=? 'const_' {return false}
+    if globals.ptr[r].type not=? 0 {return globals.ptr[r].type =? int32(error_type)}
+    let d=TypeNameWord(globals.ptr[r].decl)
+    let v=TypeNameWord(nodes.ptr[d].b)
+    if nodes.ptr[d].nlist not=? 0 or nodes.ptr[v].kind not=? 'ident' {return false}
+    let nm=TypeNameWord(nodes.ptr[v].name)
+    if name_of(nm) not=? "error" {return false}
+    module_lookup(TypeNameWord(globals.ptr[r].mod) nm) =? (universe.get(nm) ?? 0)
+}
+
 rtn_other_sym=(tn:TypeNameWord nm:TypeNameWord tsval:TypeNameWord s0:TypeNameWord):>int64=>$unsafe {
     if tn <? 0 {rtn_noinline_hook()}
     let s=s0
@@ -180,6 +197,10 @@ rtn_other_sym=(tn:TypeNameWord nm:TypeNameWord tsval:TypeNameWord s0:TypeNameWor
     if dewy_at(nodes.ptr[tn].pos) {
         let integer=named_integer_type(tn s)
         if integer not=? 0 {return integer}
+        if rtn_error_value(s) {
+            let name=name_of(nm)
+            fatal(nodes.ptr[tn].pos "'{name}' holds an error value. To declare a distinct error type, write `{name}:type = type of error` at module scope.")
+        }
     }
     let h=habit_name(name_of(nm))
     if (h as array<uint8>).length >? 0 {fatal(nodes.ptr[tn].pos "'{name_of(nm)}' is not a type (use {h})")}
