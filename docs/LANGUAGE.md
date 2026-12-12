@@ -5289,9 +5289,24 @@ also reads every byte or limb. Lengths stay public, as in Python's
 Both make a `Path`, which holds its text in `.path`. A relative path starts at
 the folder of the file it is written in, whatever folder the program runs in;
 that includes interpolated run-time text (`p"inputs/{day}.txt"`) and `p(text)`.
-`cwd` is the working directory, so `p"{cwd}/out.csv"` starts there. A path
-interpolates as its text, and `path as string` is that text too, so paths are
-joined by interpolation: `p"{root}/{name}.csv"`. There is no `join` method.
+`cwd` is the working directory, so `p"{cwd}/out.csv"` starts there. Paths are
+joined by interpolation, `p"{root}/{name}.csv"`: a path in `p"…"` joins as the
+path itself. There is no `join` method.
+
+A path holds the system's bytes for a name, UTF-8 or not, so `cwd`, `walk` and
+`glob` give paths that open, rename and delete any file, whatever its name, and
+give them in the order of those bytes, as `ls` sorts them. A byte that is not
+part of UTF-8 text is held in `.path` (and in `name`, `stem`, `suffix` and
+`parts`) as one of the characters U+10FF80–U+10FFFF, which stand for the bytes
+0x80–0xFF; a name's own character in that range is held byte by byte the same
+way. That text joins back to exactly the same name, and reaches the system as
+those bytes only where a file operation uses the path. Text from anywhere else
+(typed in, read from JSON) that holds one of those characters names the byte
+it stands for once it is in a path: `p"{typed}"` with U+10FF80 in it is the
+byte 0x80. Turning a path into text is checked: `path as string | InvalidUtf8`
+gives the name's own text, or `InvalidUtf8` when its bytes are not UTF-8.
+Shown, `"{path}"` and `path as string`, a byte that is not UTF-8 is written
+`\xFF`.
 
 ```dewy
 main = ():>void => {

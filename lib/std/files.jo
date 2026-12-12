@@ -1,7 +1,8 @@
 # Dewy's paths and file system. `p"dir/file.txt"` is a Path (`p(text)` makes one at run time);
 # a relative one starts at the folder of the file it is written in (the compiler makes each
 # call `__path_at(text folder)`), and `p"{cwd}/x"` at the working directory. A path holds its
-# text in `.path` and interpolates as that text, so `p"{root}/{name}"` joins paths. Its methods follow Python's pathlib: the lexical ones read
+# text in `.path` (bytes that are not UTF-8 as U+10FF80..U+10FFFF, __path_from_os), and
+# `p"{root}/{name}"` joins paths. Its methods follow Python's pathlib: the lexical ones read
 # only the text, and the file-system ones give every outcome as a value: the result, or one of
 # FileNotFound, FileAccessDenied, IsDirectory, FileExists, FileError (lib/std/errors.jo), with
 # InvalidUtf8 for text that is not UTF-8. The same operations exist as functions of a path's
@@ -11,6 +12,65 @@
 
 struct Path:
     path: str
+
+# A path holds the system's bytes for a name, UTF-8 or not: a byte that is not part of UTF-8
+# text is held as the character U+10FF00 + the byte (U+10FF80..U+10FFFF, private use), and so is
+# each byte of a name's own character in that range, so the text stays UTF-8, joins as any text
+# does, and __zp gives back exactly the system's bytes where a path reaches it. `path as string`
+# is checked (InvalidUtf8 when the bytes are not UTF-8), and "{path}" shows a byte as \xFF.
+__path_from_os = (raw: str) -> str:
+    if __utf8_valid(data(raw), len(raw)) and not __path_has_bytes(raw): return raw
+    out: u8[]
+    n = len(raw)
+    p = data(raw)
+    i = 0
+    loop i < n:
+        k = __utf8_scalar_len(p + i, n - i)
+        if k > 0 and not (k == 4 and __path_escape_at(p + i)):
+            loop j in [0..k): out.push(p[i + j])
+            i += k
+            continue
+        # (a byte that is not UTF-8, or one of a character U+10FF80..U+10FFFF of the name's own)
+        if k == 0: k = 1
+        loop j in [0..k):
+            b = int(p[i + j])
+            out.push(u8(0xF4))
+            out.push(u8(0x8F))
+            out.push(u8(0xBE | (b >> 6 & 1)))
+            out.push(u8(0x80 | (b & 0x3F)))
+        i += k
+    str_from_bytes(out)
+
+# (the four bytes at p are one of U+10FF80..U+10FFFF: F4 8F BE|BF 80..BF)
+__path_escape_at = (p: *u8) -> bool: p[0] == 0xF4 and p[1] == 0x8F and (p[2] == 0xBE or p[2] == 0xBF) and p[3] >= 0x80 and p[3] <= 0xBF
+
+# A path's text as the system's bytes: each of U+10FF80..U+10FFFF as the byte it holds. Used
+# where a path reaches the system (a file operation), and nowhere else: text handed to C
+# otherwise keeps its characters.
+__zp = (text: str) -> str:
+    if not __path_has_bytes(text): return text
+    n = len(text)
+    p = data(text)
+    out: u8[]
+    i = 0
+    loop i < n:
+        if i + 3 < n and __path_escape_at(p + i):
+            out.push(u8(((int(p[i + 2]) & 1) << 6) | (int(p[i + 3]) & 0x3F) | 0x80))
+            i += 4
+            continue
+        out.push(p[i])
+        i += 1
+    str_from_bytes(out)
+
+# whether the path holds a byte that is not UTF-8 (one of U+10FF80..U+10FFFF)
+__path_has_bytes = (text: str) -> bool:
+    n = len(text)
+    p = data(text)
+    i = __memchr(p, 0, n, u8(0xF4))
+    loop i >= 0:
+        if i + 3 < n and p[i + 1] == 0x8F and (p[i + 2] == 0xBE or p[i + 2] == 0xBF): return true
+        i = __memchr(p, i + 1, n, u8(0xF4))
+    false
 
 p = (path: str) -> Path: Path(path = path)
 
@@ -81,7 +141,7 @@ __fsys_from_cwd = (path: str) -> str:
                 if k + 2 < n and ((path[k] >= 'a' and path[k] <= 'z') or (path[k] >= 'A' and path[k] <= 'Z')) and path[k + 1] == ':' and __fsys_sep(path[k + 2]): break
         k += 1
     if k >= n: return path
-    c = __fsys_cwd()
+    c = __path_from_os(__fsys_cwd())          # (as `cwd` gives it: a path's text)
     m = len(c)
     if n >= m + 2 and path[..m) == c and __fsys_sep(path[m]):
         if __fsys_sep(path[m + 1]): return path[m + 1..]
@@ -91,7 +151,7 @@ __fsys_from_cwd = (path: str) -> str:
 
 # The working directory, as a path: absolute, read each time it is used ("/" on the web, "."
 # when the system cannot say).
-cwd = () -> Path: Path(path = __fsys_cwd())
+cwd = () -> Path: Path(path = __path_from_os(__fsys_cwd()))
 
 __fsys_cwd = () -> str:
     when TARGET == "wasm":
@@ -107,9 +167,42 @@ __fsys_cwd = () -> str:
         if n <= 0: return "."
         str_from_bytes(buf[..n - 1))
 
-# `path as string`, and "{path}": its text
-__as__ = (path: Path) -> str: path.path
-__fmt = (buf: mut u8[], path: Path): __buf_append_str(buf, path.path)
+# `path as string`: its text, the system's bytes as they are, or InvalidUtf8 when they are not
+# UTF-8
+__as__ = (path: Path) -> str | InvalidUtf8:
+    if not __path_has_bytes(path.path): return path.path
+    if let text = __dewy_decode_utf8(bytes(__zp(path.path))): return text
+    InvalidUtf8()
+
+# "{path}": its text, each byte that is not UTF-8 shown as \xFF (`p"{dir}/x"` joins the path
+# itself: the compiler writes that piece with __fmt_path_text)
+__fmt = (buf: mut u8[], path: Path):
+    if not __path_has_bytes(path.path):
+        __buf_append_str(buf, path.path)
+        return
+    __buf_append_str(buf, __path_display(path.path))
+
+# (a Path's piece of `p"…"`: the path itself, compiler/file_relative_paths.dewy)
+__fmt_path_text = (buf: mut u8[], path: Path): __buf_append_str(buf, path.path)
+
+__path_display = (text: str) -> str:
+    raw = __zp(text)
+    out: u8[]
+    n = len(raw)
+    p = data(raw)
+    i = 0
+    loop i < n:
+        k = __utf8_scalar_len(p + i, n - i)
+        if k > 0:
+            loop j in [0..k): out.push(p[i + j])
+            i += k
+            continue
+        out.push('\\')
+        out.push('x')
+        out.push("0123456789ABCDEF"[int(p[i]) >> 4])
+        out.push("0123456789ABCDEF"[int(p[i]) & 15])
+        i += 1
+    str_from_bytes(out)
 
 # ---------------- lexical: the text alone ----------------
 
@@ -307,7 +400,7 @@ __fsys_read = (path: str) -> u8[]?:
         buf.truncate(n)
         return buf
     else:
-        if let s = read_file(path):
+        if let s = read_file(__zp(path)):
             if __task_canceled(): return none
             return bytes(s)
         return none
@@ -363,14 +456,14 @@ __fsys_write = (path: str, contents: str, private: bool = false) -> bool:
         if not ok: __DeleteFileW(data(__wide(tmp)))
         return ok
     else:
-        if is_symlink(path): return __ferr(-40)
+        if is_symlink(__zp(path)): return __ferr(-40)
         mode = __fsys_mode(path)
         kind = mode & 0xF000
         if mode >= 0 and kind == 0x4000: return __ferr(-21)
-        if mode >= 0 and kind != 0x8000: return write_file(path, contents)
+        if mode >= 0 and kind != 0x8000: return write_file(__zp(path), contents)
         # (a file this program may not write is not replaced either, though its directory allows it)
         if mode >= 0:
-            a = syscall(21, data(__zstr(path)), 2)                          # access(W_OK)
+            a = syscall(21, data(__zstr(__zp(path))), 2)                          # access(W_OK)
             if a < 0: return __ferr(a)
         fd = -17
         tmp = ""
@@ -382,7 +475,7 @@ __fsys_write = (path: str, contents: str, private: bool = false) -> bool:
         loop attempt in [0..100):
             if fd != -17: break
             tmp = __fsys_temp_name(path, attempt)
-            fd = syscall(2, data(__zstr(tmp)), 0x800C1, perm)           # O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC
+            fd = syscall(2, data(__zstr(__zp(tmp))), 0x800C1, perm)           # O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC
         if fd < 0: return __ferr(fd)
         r = 0
         off = 0
@@ -395,12 +488,12 @@ __fsys_write = (path: str, contents: str, private: bool = false) -> bool:
                 break
             off += w
         # (the old file's permissions kept: a private file's owner's only)
-        if r == 0 and mode >= 0: r = min(syscall(90, data(__zstr(tmp)), mode & keep), 0)
+        if r == 0 and mode >= 0: r = min(syscall(90, data(__zstr(__zp(tmp))), mode & keep), 0)
         if r == 0: r = min(syscall(74, fd), 0)                            # fsync
         syscall(3, fd)
-        if r == 0: r = min(syscall(82, data(__zstr(tmp)), data(__zstr(path))), 0)   # rename
+        if r == 0: r = min(syscall(82, data(__zstr(__zp(tmp))), data(__zstr(__zp(path)))), 0)   # rename
         if r < 0:
-            syscall(87, data(__zstr(tmp)))
+            syscall(87, data(__zstr(__zp(tmp))))
             return __ferr(r)
         return true
 
@@ -417,12 +510,12 @@ __fsys_temp_name = (path: str, attempt: int) -> str:
 __fsys_mode = (path: str) -> int:
     when TARGET == "macos":
         st = fill(0, 18)                              # (struct stat: st_mode, a u16, at 4)
-        if __c_stat(data(__zstr(path)), data(st) as *u8) != 0: return -1
+        if __c_stat(data(__zstr(__zp(path))), data(st) as *u8) != 0: return -1
         return int(((data(st) as *u8 + 4) as *u16)[0])
     else:
         # (O_PATH: opened only to name it, then fstat; st_mode, a u32, is at 24 in x86-64's
         # struct stat and at 16 in arm64's)
-        fd = syscall(2, data(__zstr(path)), 0x200000, 0)
+        fd = syscall(2, data(__zstr(__zp(path))), 0x200000, 0)
         if fd < 0: return -1
         st = fill(0, 18)
         r = syscall(5, fd, data(st))
@@ -439,8 +532,8 @@ __fsys_kind = (path: str) -> int:
         if r < 0: return 0
         return r
     else when TARGET == "windows":
-        if not file_exists(path): return 0
-        if is_dir(path): return 2
+        if not file_exists(__zp(path)): return 0
+        if is_dir(__zp(path)): return 2
         return 1
     else:
         mode = __fsys_mode(path)
@@ -483,7 +576,7 @@ __fsys_append = (path: str, text: str) -> int | __FileFailure:
         if __fsys_write(path, old + text): return len(text)
         return __file_failure(path, "appending to file")
     else:
-        if append_file(path, text): return len(text)
+        if append_file(__zp(path), text): return len(text)
         return __file_failure(path, "appending to file")
 
 # A directory's entries (without . and ..), in the order the system gives them.
@@ -507,7 +600,7 @@ __fsys_list = (path: str) -> str[] | __FileFailure:
             kind = __fsys_kind(path)
             if kind == 0: return __fsys_failure(-2, path, "listing directory")
             if kind != 2: return __fsys_failure(-20, path, "listing directory")
-        names = list_dir(path)
+        names = list_dir(__zp(path))
         if names.len() == 0 and __task_file_code() != 0: return __file_failure(path, "listing directory")
         return names
 
@@ -520,11 +613,11 @@ __fsys_mkdir = (path: str) -> bool | __FileFailure:
         if r < 0: return __fsys_failure(r, path, "making directory")
         return true
     else when TARGET == "windows":
-        if file_exists(path): return __fsys_failure(-17, path, "making directory")
-        if mkdir(path): return true
+        if file_exists(__zp(path)): return __fsys_failure(-17, path, "making directory")
+        if mkdir(__zp(path)): return true
         return __file_failure(path, "making directory")
     else:
-        r = syscall(83, data(__zstr(path)), 0x1ED)
+        r = syscall(83, data(__zstr(__zp(path))), 0x1ED)
         if r < 0: return __fsys_failure(r, path, "making directory")
         return true
 
@@ -537,10 +630,10 @@ __fsys_rmdir = (path: str) -> bool | __FileFailure:
         if r < 0: return __fsys_failure(r, path, "removing directory")
         return true
     else when TARGET == "windows":
-        if delete_dir(path): return true
+        if delete_dir(__zp(path)): return true
         return __file_failure(path, "removing directory")
     else:
-        r = syscall(84, data(__zstr(path)))
+        r = syscall(84, data(__zstr(__zp(path))))
         if r < 0: return __fsys_failure(r, path, "removing directory")
         return true
 
@@ -553,11 +646,11 @@ __fsys_unlink = (path: str) -> bool | __FileFailure:
         if r < 0: return __fsys_failure(r, path, "removing file")
         return true
     else when TARGET == "windows":
-        if is_dir(path): return __fsys_failure(-21, path, "removing file")
-        if delete_file(path): return true
+        if is_dir(__zp(path)): return __fsys_failure(-21, path, "removing file")
+        if delete_file(__zp(path)): return true
         return __file_failure(path, "removing file")
     else:
-        r = syscall(87, data(__zstr(path)))
+        r = syscall(87, data(__zstr(__zp(path))))
         if r < 0: return __fsys_failure(r, path, "removing file")
         return true
 
@@ -583,7 +676,7 @@ __fsys_sync = (path: str) -> bool | __FileFailure:
         __w32_ferr()
         return __file_failure(path, "syncing file")
     else:
-        fd = syscall(2, data(__zstr(path)), 0, 0)    # (read-only opens a directory too)
+        fd = syscall(2, data(__zstr(__zp(path))), 0, 0)    # (read-only opens a directory too)
         if fd < 0: return __fsys_failure(fd, path, "syncing file")
         r = syscall(74, fd)                          # fsync
         syscall(3, fd)
@@ -604,7 +697,7 @@ __fsys_replace = (from: str, to: str) -> bool | __FileFailure:
             return true
         return __file_failure(to, "moving a file to")
     else:
-        if rename_file(from, to): return true
+        if rename_file(__zp(from), __zp(to)): return true
         return __file_failure(to, "moving a file to")
 
 __fsys_append_bytes = (path: str, b: u8[]) -> int | __FileFailure:
@@ -625,7 +718,7 @@ __fsys_read_at = (path: str, offset: int, count: int) -> u8[] | __FileFailure:
             return b[lo..hi)
         return __file_failure(path, "reading file")
     else:
-        fd = syscall(2, data(__zstr(path)), 0, 0)
+        fd = syscall(2, data(__zstr(__zp(path))), 0, 0)
         if fd < 0: return __fsys_failure(fd, path, "reading file")
         defer syscall(3, fd)
         # (a directory: a read of nothing says so; its size means nothing)
@@ -652,7 +745,7 @@ append_file = (path: str, text: str) -> int | __FileFailure: __fsys_append(path,
 # ---------------- a path's methods ----------------
 
 @warn_if(path is not SafePath, "may escape its base")
-exists = (path: Path) -> bool: file_exists(path.path)
+exists = (path: Path) -> bool: file_exists(__zp(path.path))
 @warn_if(path is not SafePath, "may escape its base")
 is_file = (path: Path) -> bool: __fsys_kind(path.path) == 1
 @warn_if(path is not SafePath, "may escape its base")
@@ -731,7 +824,7 @@ walk = (path: Path) -> Path[] | __FileFailure:
         if __fsys_kind(path.path) == 0: return __fsys_failure(-2, path.path, "listing directory")
         return __fsys_failure(-20, path.path, "listing directory")
     out: Path[]
-    loop rel in walk_dir(path.path): out.push(Path(path = join_path(path.path, rel)))
+    loop rel in walk_dir(__zp(path.path)): out.push(Path(path = join_path(path.path, __path_from_os(rel))))
     out
 
 # p.glob"*.dewy": the paths under p matching a pattern (`*` any part of a name, `?` one
@@ -739,7 +832,7 @@ walk = (path: Path) -> Path[] | __FileFailure:
 @warn_if(path is not SafePath, "may escape its base")
 glob = (path: Path, pattern: str) -> Path[]:
     out: Path[]
-    loop found in glob(join_path(path.path, pattern)): out.push(Path(path = found))
+    loop found in glob(join_path(__zp(path.path), pattern)): out.push(Path(path = __path_from_os(found)))
     out
 
 # p.size: the file's size in bytes
@@ -755,7 +848,7 @@ size = (path: Path) -> int | __FileFailure:
         return __file_failure(path.path, "reading the size of")
     else:
         # O_NONBLOCK: a FIFO has no seekable size; opening it must not wait for a writer.
-        fd = syscall(2, data(__zstr(path.path)), 0x800, 0)
+        fd = syscall(2, data(__zstr(__zp(path.path))), 0x800, 0)
         if fd < 0: return __fsys_failure(fd, path.path, "reading the size of")
         n = syscall(8, fd, 0, 2)                     # (lseek to the end: the size)
         syscall(3, fd)
@@ -767,7 +860,7 @@ size = (path: Path) -> int | __FileFailure:
 __modified_ns = (path: Path) -> int | __FileFailure:
     if __task_canceled(): return Canceled
     __fsys_begin()
-    if let t = __file_time_ns(path.path): return t
+    if let t = __file_time_ns(__zp(path.path)): return t
     if __fsys_kind(path.path) == 0: return __fsys_failure(-2, path.path, "reading the time of")
     __file_failure(path.path, "reading the time of")
 
@@ -777,7 +870,7 @@ chmod = (path: Path, mode: int) -> bool | __FileFailure:
     if __task_canceled(): return Canceled
     __fsys_begin()
     if __fsys_kind(path.path) == 0: return __fsys_failure(-2, path.path, "changing the permissions of")
-    if chmod(path.path, mode): return true
+    if chmod(__zp(path.path), mode): return true
     __file_failure(path.path, "changing the permissions of")
 
 # reading from an open file in a canceled task gives Canceled

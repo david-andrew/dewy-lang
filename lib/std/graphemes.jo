@@ -173,6 +173,35 @@ __dewy_decode_utf8 = (source: u8[]) -> str?:
     if not __utf8_valid(data(source), source.len()): return none
     str_from_bytes(source)
 
+# The length of the well-formed UTF-8 scalar at p (n bytes there), or 0 when it is not one.
+__utf8_scalar_len = (p: *u8, n: int) -> int:
+    if n <= 0: return 0
+    first = int(p[0])
+    if first < 0x80: return 1
+    scalar = 0
+    count = 0
+    minimum = 0
+    if first >= 0xc2 and first <= 0xdf:
+        scalar = first & 0x1f
+        count = 2
+        minimum = 0x80
+    else if first >= 0xe0 and first <= 0xef:
+        scalar = first & 0x0f
+        count = 3
+        minimum = 0x800
+    else if first >= 0xf0 and first <= 0xf4:
+        scalar = first & 0x07
+        count = 4
+        minimum = 0x10000
+    else: return 0
+    if count > n: return 0
+    loop k in [1..count):
+        next = int(p[k])
+        if next < 0x80 or next > 0xbf: return 0
+        scalar = (scalar << 6) + (next & 0x3f)
+    if scalar < minimum or scalar > 0x10ffff or scalar >= 0xd800 and scalar <= 0xdfff: return 0
+    count
+
 # Whether the n bytes at p are well-formed UTF-8 (a string read as bytes: a file's line).
 __utf8_valid = (p: *u8, n: int) -> bool:
     i = 0
