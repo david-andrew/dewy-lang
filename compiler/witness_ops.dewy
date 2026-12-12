@@ -52,7 +52,7 @@ from p"proofs.jo" import (proof_active proof_decls)
 from p"refine.jo" import (ref_length_operands ref_narrowing ref_predicates ref_spans ref_union_arms)
 from p"refine_metadata.dewy" import (representation_type)
 from p"refine_ops.dewy" import (total_dict_keys)
-from p"refinement_types.dewy" import (FACT_MIN FactBound RefAtom RefTerm)
+from p"refinement_types.dewy" import (FACT_JOIN_TOMB FACT_MIN FactBound RefAtom RefTerm)
 from p"types.jo" import (T_BOOL T_MATH_INT T_NEVER T_U64 fields is_int prune struct_targ structs tkind types)
 from p"type_ops.dewy" import (dt dt_named type_str zonk)
 from p"util.jo" import (err_held_on err_notes errors_only files intern name_of pos_file pos_in_lib pos_off)
@@ -586,7 +586,7 @@ wit_operand_changed=(e0:WitWord s:FactState):>void=>$unsafe {
     }
     if e <=? 0 or nodes.ptr[e].kind not=? 'ident' {return}
     let i=fact_binding(s fact_place(e))
-    if i <? 0 or s.bindings[i].event <=? 0 or nodes.ptr[s.bindings[i].event].kind =? 'vardecl' {return}
+    if i <? 0 or s.bindings[i].event <=? 0 or s.bindings[i].event & FACT_JOIN_TOMB not=? 0 or nodes.ptr[s.bindings[i].event].kind =? 'vardecl' {return}
     wit_note(nodes.ptr[s.bindings[i].event].pos "{wit_text(e)} may have changed at this {wit_event(s.bindings[i].event)}")
 }
 # The call an event is, through its statement; 0 for another event.
@@ -972,6 +972,14 @@ wit_relation=(s:FactState cex:FactState op:Tok a:WitSide b:WitSide refuted:bool 
             if bound.hi <? int64.max {bound.hi -= side.shift}
         }
         let tomb=wit_tomb(s side)
+        # (a tombstone a join carried names its event only where what is needed
+        # held for the value the event replaced: else the other path lacked it)
+        if tomb[0] & FACT_JOIN_TOMB not=? 0 {
+            tomb[0]=tomb[0] xor FACT_JOIN_TOMB
+            let x=if side.value =? a.value {tomb[1]} else {a.value}
+            let y=if side.value =? b.value {tomb[1]} else {b.value}
+            if tomb[1] =? 0 or relation =? "" or fact_compare(s op x y) not=? 1 {tomb=[0 0]}
+        }
         let shown=if bound.lo =? bound.hi and not bound.wide {wit_value(s side.value bound.lo)} else {""}
         let unsigned=side.value >? 0 and side.value <? fact_terms.length and representation_type(fact_terms[side.value].type) =? T_U64
         let known=if shown not=? "" {"is {shown}"} else if bound.lo =? bound.hi and not bound.wide {""} else {wit_known(bound unsigned)}
@@ -1485,10 +1493,13 @@ wit_index_report=(n:WitWord @s:FactState index:WitWord length:WitWord lo:WitWord
         wit_unknown(n b "{read} is in bounds" 0 relation repair=repair needs=needs)
         return
     }
+    wit_after=0
     if lo not=? 1 {wit_relation(s s 'ge' i zero false "lower bound");}
     if hi not=? 1 {
         wit_relation(s s upper_op i size false "upper bound");
-        wit_cause(fact_bound(s length) n)
+        # (a join that only carried a named change, `if c { xs.pop(); }`, is not its cause too)
+        let cause=fact_bound(s length)
+        if not (wit_after >? 0 and cause.reason =? 'join') {wit_cause(cause n)}
     }
     wit_context(0)
     let getter=if get and not positions and not update and not hidden and not inclusive and base not=? "" and i.text not=? "" {"{base}.get({i.text})"} else {""}
