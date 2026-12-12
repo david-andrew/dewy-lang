@@ -3,7 +3,7 @@ from p"facts_index_proofs.dewy" import (fact_storage_loop)
 from p"checker_state.dewy" import (local_env_off local_set_vreg local_vreg)
 from p"checks_index_hooks.dewy" import (str_slice_loop_fns)
 $runtime_checks
-from p"proof_check.dewy" import (proof_check proof_narrowed_unwrap proof_violation proof_guard proof_index proof_static proof_call_target proof_call_divisor proof_library_panic proof_record proof_record_after)
+from p"proof_check.dewy" import (proof_check proof_narrowed_unwrap proof_violation proof_guard proof_index proof_static proof_call_target proof_call_divisor proof_call_power proof_library_panic proof_record proof_record_after)
 from p"checker_runtime_functions.dewy" import (runtime_fn)
 from p"checker_source_positions.dewy" import (dewy_at)
 from p"expression_types.dewy" import (ntype)
@@ -1301,6 +1301,7 @@ gen_direct_call=(f:LGWord args:array<int64> order:array<int64>=[] call_node:LGWo
     if proof_check and call_node >? 0 {
         target_lf=proof_call_target(call_node target_lf)
         proof_call_divisor(call_node f argv if vc(ret) =? VC_AGG {1} else {0})
+        proof_call_power(call_node f argv if vc(ret) =? VC_AGG {1} else {0})
     }
     if ib_len_var.length >? 0 {ib_len_clear()}
     let rv=if nr {e_call_nr(target_lf argv -1)} else {e_call(target_lf argv ret_vt(ret))}
@@ -2245,7 +2246,7 @@ gen_binary=(e:LGWord):>Val=>$unsafe {
             if not is_cmp and math_proven_word(e) {return math_pack_word(e math_word_expr(e))}
         }
         let va=gen_left(a lt keep_left)
-        if op =? 'shl' or op =? 'shr' {return math_shift(op va math_shift_count(b) types.ptr[prune(ntype(b))].sign)}
+        if op =? 'shl' or op =? 'shr' {return math_shift(op va math_shift_count(b) types.ptr[prune(ntype(b))].sign e)}
         let vb=gen_borrowed(b).v
         if is_cmp {return V(math_compare(op va vb secret_compares.length >? 0 and secret_compares.get(e) not=? none) false)}
         return math_binary(op va vb)
@@ -6421,7 +6422,7 @@ gen_assign=(s:LGWord):>void=>$unsafe {
     let cur=read_place(pl st)
     if t =? T_MATH_INT {
         let value=V(0 false)
-        if op =? 'shl' or op =? 'shr' {value=math_shift(op cur math_shift_count(LGWord(nodes.ptr[s].b)) types.ptr[prune(ntype(LGWord(nodes.ptr[s].b)))].sign)}
+        if op =? 'shl' or op =? 'shr' {value=math_shift(op cur math_shift_count(LGWord(nodes.ptr[s].b)) types.ptr[prune(ntype(LGWord(nodes.ptr[s].b)))].sign s)}
         else {value=math_binary(op cur gen_borrowed(LGWord(nodes.ptr[s].b)).v)}
         release(cur t);
         write_place(pl t value.v);

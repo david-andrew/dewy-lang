@@ -1,5 +1,5 @@
 $runtime_checks
-from p"proof_check.dewy" import (proof_check proof_guard proof_static proof_violation)
+from p"proof_check.dewy" import (proof_check proof_guard proof_shift_count proof_static proof_violation)
 from p"integer_conversions.dewy" import (integer_constant)
 from p"checker_constant_queries.dewy" import (sa_fits)
 from p"checker_runtime_functions.dewy" import (runtime_fn)
@@ -238,8 +238,12 @@ math_binary=(op:Tok a:MathWord b:MathWord):>Val=>$unsafe {
     endc();
     return V(out true)
 }
-math_shift=(op:Tok a:MathWord count:MathWord signed_count:bool):>Val=>$unsafe {
-    if signed_count {math_int_guard(e_bin('lts' VI count e_iconst(0)));}
+# (site: the shift, whose count the checked build checks as a proof where one was demanded)
+math_shift=(op:Tok a:MathWord count:MathWord signed_count:bool site:MathWord=0):>Val=>$unsafe {
+    if signed_count {
+        let negative=e_bin('lts' VI count e_iconst(0))
+        if not proof_shift_count(site negative) {math_int_guard(negative);}
+    }
     let out=vreg(VI)
     e_mov(out e_iconst(0));
     blk();
@@ -908,17 +912,23 @@ math_word_expr=(e:MathWord):>int64=>$unsafe {
         if op =? 'shl' {
             let a=freeze_scalar(math_low_word(na) T_INT)
             let count=math_shift_count(nb)
-            if types.ptr[prune(ntype(nb))].sign {math_int_guard(e_bin('lts' VI count e_iconst(0)));}
+            if types.ptr[prune(ntype(nb))].sign {
+                let negative=e_bin('lts' VI count e_iconst(0))
+                if not proof_shift_count(e negative) {math_int_guard(negative);}
+            }
             return wide_shift(op true a count nb)
         }
         if op =? 'shr' {
             if math_proven_word(na) {
                 let a=freeze_scalar(math_word_expr(na) T_INT)
                 let count=math_shift_count(nb)
-                if types.ptr[prune(ntype(nb))].sign {math_int_guard(e_bin('lts' VI count e_iconst(0)));}
+                if types.ptr[prune(ntype(nb))].sign {
+                    let negative=e_bin('lts' VI count e_iconst(0))
+                    if not proof_shift_count(e negative) {math_int_guard(negative);}
+                }
                 return wide_shift(op true a count nb)
             }
-            let val=math_shift(op gen_borrowed(na).v math_shift_count(nb) types.ptr[prune(ntype(nb))].sign)
+            let val=math_shift(op gen_borrowed(na).v math_shift_count(nb) types.ptr[prune(ntype(nb))].sign e)
             borrow(val T_MATH_INT);
             if exact_small_math(e) >=? 0 {return math_untag(val.v)}
             return math_signed(val.v)
