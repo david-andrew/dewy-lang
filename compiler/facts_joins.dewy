@@ -114,24 +114,47 @@ fact_hull=(a:FactBound b:FactBound at:JoinWord):>FactBound=>{
     let hi:JoinWord=if a.hi >? b.hi {JoinWord(a.hi)} else {JoinWord(b.hi)}
     FactBound(lo hi (a.nz or a.lo >? 0 or a.hi <? 0) and (b.nz or b.lo >? 0 or b.hi <? 0) a.wide or b.wide fact_hull_reason(at) at)
 }
+# The hull of one value held on both paths (the same term), its cause
+# `fact_join_cause`'s. A value the join makes (`fact_hull`) is born there, so
+# the join stays its cause: its arms' relations end there too.
+fact_hull_kept=(a:FactBound b:FactBound at:JoinWord):>FactBound=>{
+    let r=fact_hull(a b at)
+    let side=fact_join_cause(a.lo =? r.lo and a.hi =? r.hi and (a.nz or a.lo >? 0 or a.hi <? 0) =? r.nz and a.wide =? r.wide a.reason a.witness b.lo =? r.lo and b.hi =? r.hi and (b.nz or b.lo >? 0 or b.hi <? 0) =? r.nz and b.wide =? r.wide b.reason b.witness)
+    if side =? 1 {r.reason=a.reason; r.witness=a.witness}
+    else if side =? 2 {r.reason=b.reason; r.witness=b.witness}
+    else if side =? 3 {r.reason='missing'; r.witness=0}
+    r
+}
 fact_hull_reason=(at:JoinWord):>FactReason=>$unsafe {
     if at not=? 0 and (nodes.ptr[at].kind =? 'while_' or nodes.ptr[at].kind =? 'for_') {FactReason.loop_} else {FactReason.join}
 }
-# Every value's interval hulled at once: the reason is the join point's.
+# Why a value held on both paths of a join is no better known after it, so a
+# failed proof's note names the line that mattered. `kept_x`: path x's bound is
+# the joined one (x lost nothing at the join). 1 keeps x's reason and witness, 2
+# y's, 3 clears them ('missing'), 0 stamps the join. O(1); asked only for bounds
+# that differ between the paths, in reason or witness included.
+# - Neither path lost anything: the join is no cause. Keep the paths' shared
+#   cause; when they differ and one path never had the fact ('missing'), keep that.
+# - Some path lost something: the join is where its fact stops holding (that
+#   path's own earlier write or call may be before the branch, so it is not named).
+# Assumption: only 'unsupported' and 'budget' decide proofs (exact_fact_transfer,
+# facts_compare). A join has always stamped over them, so they never pass through
+# one; a shared one becomes 'missing', which proofs treat as the join's 'join'.
+fact_join_cause=(kept_x:bool xr:FactReason xw:JoinWord kept_y:bool yr:FactReason yw:JoinWord):>JoinWord=>{
+    if not kept_x or not kept_y {return 0}
+    let side:JoinWord=if xr =? yr and xw =? yw or xr =? 'missing' {1} else if yr =? 'missing' {2} else {0}
+    if side =? 0 {return 0}
+    let r=if side =? 1 {xr} else {yr}
+    if r =? 'unsupported' or r =? 'budget' {return 3}
+    side
+}
+# Every value's interval hulled at once; each changed bound's cause is
+# `fact_join_cause`'s.
 fact_hull_all_slow=(@s:FactState bp:ptr<FactBound> start:JoinWord count:JoinWord at:JoinWord):>void=>$unsafe {
     if start <? -999999 {fact_hull_all_slow(@s (uint64(0) as ptr<FactBound>) 0 count at); return}
     let reason=fact_hull_reason(at)
     let sp=s.bounds.ptr
-    let xp0=sp + start
-    let yp0=bp + start
-    let xlo0=JoinWord(xp0[0].lo); let ylo0=JoinWord(yp0[0].lo)
-    let xhi0=JoinWord(xp0[0].hi); let yhi0=JoinWord(yp0[0].hi)
-    xp0[0].lo=if xlo0 <? ylo0 {xlo0} else {ylo0}
-    xp0[0].hi=if xhi0 >? yhi0 {xhi0} else {yhi0}
-    xp0[0].nz=(xp0[0].nz or xlo0 >? 0 or xhi0 <? 0) and (yp0[0].nz or ylo0 >? 0 or yhi0 <? 0)
-    xp0[0].reason=reason
-    xp0[0].witness=at
-    xp0[0].wide=xp0[0].wide or yp0[0].wide
+    fact_hull_slot(sp + start bp + start reason at)
     let qmask:JoinWord=(JoinWord(-1) << 32) | JoinWord(0xFFFF)
     let xq=(sp + (start + 1)) as ptr<JoinWord>
     let yq=(bp + (start + 1)) as ptr<JoinWord>
@@ -142,15 +165,51 @@ fact_hull_all_slow=(@s:FactState bp:ptr<FactBound> start:JoinWord count:JoinWord
             let yp=yq as ptr<FactBound>
             let xlo=xq[0]; let ylo=yq[0]
             let xhi=xq[1]; let yhi=yq[1]
-            xp[0].lo=if xlo <? ylo {xlo} else {ylo}
-            xp[0].hi=if xhi >? yhi {xhi} else {yhi}
-            xp[0].nz=(xp[0].nz or xlo >? 0 or xhi <? 0) and (yp[0].nz or ylo >? 0 or yhi <? 0)
-            xp[0].reason=reason
-            xp[0].witness=at
-            xp[0].wide=xp[0].wide or yp[0].wide
+            # (the same interval on both paths: only the cause can differ)
+            if xlo =? ylo and xhi =? yhi {fact_hull_same(xp yp reason at)}
+            else {
+                xp[0].lo=if xlo <? ylo {xlo} else {ylo}
+                xp[0].hi=if xhi >? yhi {xhi} else {yhi}
+                xp[0].nz=(xp[0].nz or xlo >? 0 or xhi <? 0) and (yp[0].nz or ylo >? 0 or yhi <? 0)
+                xp[0].reason=reason
+                xp[0].witness=at
+                xp[0].wide=xp[0].wide or yp[0].wide
+            }
         }
         xq += 4
         yq += 4
+    }
+}
+fact_hull_slot=(xp:ptr<FactBound> yp:ptr<FactBound> reason:FactReason at:JoinWord):>void=>$unsafe {
+    let xlo=JoinWord(xp[0].lo); let ylo=JoinWord(yp[0].lo)
+    let xhi=JoinWord(xp[0].hi); let yhi=JoinWord(yp[0].hi)
+    if xlo =? ylo and xhi =? yhi {fact_hull_same(xp yp reason at); return}
+    xp[0].lo=if xlo <? ylo {xlo} else {ylo}
+    xp[0].hi=if xhi >? yhi {xhi} else {yhi}
+    xp[0].nz=(xp[0].nz or xlo >? 0 or xhi <? 0) and (yp[0].nz or ylo >? 0 or yhi <? 0)
+    xp[0].reason=reason
+    xp[0].witness=at
+    xp[0].wide=xp[0].wide or yp[0].wide
+}
+# One slot whose interval both paths share: its nonzero and wide flags join,
+# and its cause is `fact_join_cause`'s.
+fact_hull_same=(xp:ptr<FactBound> yp:ptr<FactBound> reason:FactReason at:JoinWord):>void=>$unsafe {
+    let apart=xp[0].lo >? 0 or xp[0].hi <? 0
+    let xnz=xp[0].nz or apart
+    let ynz=yp[0].nz or apart
+    let wide=xp[0].wide or yp[0].wide
+    let side=fact_join_cause(xnz =? ynz and xp[0].wide =? yp[0].wide xp[0].reason JoinWord(xp[0].witness) true yp[0].reason JoinWord(yp[0].witness))
+    xp[0].nz=xnz and ynz
+    xp[0].wide=wide
+    if side =? 0 {
+        xp[0].reason=reason
+        xp[0].witness=at
+    } else if side =? 2 {
+        xp[0].reason=yp[0].reason
+        xp[0].witness=yp[0].witness
+    } else if side =? 3 {
+        xp[0].reason='missing'
+        xp[0].witness=0
     }
 }
 fact_hull_all_loop=(@s:FactState bp:ptr<FactBound> count:JoinWord at:JoinWord):>void=>$unsafe {
@@ -728,7 +787,7 @@ fj_join_non_prefix_ids=(@s:FactState @a:FactState @b:FactState at:JoinWord):>voi
     let bbp=b.bounds.ptr
     loop i in [JoinWord(0)..alen) {
         let j=fact_slot_ref(@b aids[i])
-        if j >=? 0 {fact_add_value(@s aids[i] fact_hull(abp[i] bbp[j] at))}
+        if j >=? 0 {fact_add_value(@s aids[i] fact_hull_kept(abp[i] bbp[j] at))}
     }
 }
 
