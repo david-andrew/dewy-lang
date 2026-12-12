@@ -298,6 +298,15 @@ SCENARIOS = (
     Scenario('equal rows', 'stacked rows', 'xs:array<int64> ys:array<int64>', '[1 2] [3 4]',
              'if xs.length =? ys.length {\n    {W}\n    {U}\n    }', 's = [xs ; ys].length[0]',
              (XS, Subject('ys', 'array', 'array<int64>', '')), straight_only=True),
+    # rows a filter kept, given a declared shape: written before or after the filter, and empty
+    # (no rows are zero rows of the declared width)
+    Scenario('filtered rows', 'declared shape', 'rows:array<array<int64>>', '[[1 2] [3] [4 5]]',
+             'let good = [loop p in rows if p.length =? 2 p]\n    {W}\n    {U}',
+             'let t:array<int64 length=[good.length 2]> = good\n    s = t.length[1]',
+             (Subject('rows', 'array', 'array<array<int64>>', ''), Subject('good', 'array', 'array<array<int64>>', '')),
+             own_loop=True,
+             loop_body='let good:array<array<int64>> = []\n    loop _r in [0..2) {\n        {W}\n'
+                       '        good = [loop p in rows if p.length =? 2 p]\n        {U}\n    }'),
     # a float guard and a vector-lane guard
     Scenario('float guard', 'index read', 't:float64', '2.5',
              'let xs = [5 6 7 8]\n    if 0.0 <=? t and t <? 4.0 {\n    {W}\n    {U}\n    }', 's = xs[int(t)]',
