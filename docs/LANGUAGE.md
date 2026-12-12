@@ -875,6 +875,9 @@ possible panic; replacing or resizing the array, or changing the index, does
 not transfer its bounds to the new values. A check on only one branch or in a
 possibly empty loop supplies no fact after the join.
 
+A filter that emits its iteration variable unchanged, such as
+`[loop id in ids if id not=? removed id]`, keeps the input element's refinement.
+
 Nested comprehensions that append one equal-length row per input row retain
 that positional length relationship, including through cell writes. So does a
 table of rows over one range, Python's `[[0]*(m+1) for _ in range(n+1)]`:

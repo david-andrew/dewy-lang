@@ -19,6 +19,8 @@ from p"checker_expr.dewy" import check_expr
 # The host retains coercion/effects, exactness and source diagnostic obligations;
 # repay these services with their own semantic groups, preserving callback order.
 XLWord:type=int64<overflow='wrap'>
+# The element read and iterable of the filter currently being checked.
+let xl_filter:[int64 int64]=[0 0]
 CheckerLiteralInput:type=[
     nodes:ptr<array<Node>>
     lists:ptr<array<int32>>
@@ -137,7 +139,17 @@ xl_finish_slow=(n:XLWord t0:XLWord expected:XLWord):>XLWord=>$unsafe {
     let t=t0
     if xl_refine[0] {
         let ti=xl_types[0].ptr + t
-        if ti[0].kind =? 'refined' and ti[0].bits not=? -2 {t=XLWord(ti[0].elem)}
+        if ti[0].kind =? 'refined' and ti[0].bits not=? -2 {
+            # Only keep the checked element type of the source array. Iterating
+            # text, for example, produces synthetic single-grapheme refinements.
+            let keep=false
+            if n =? xl_filter[0] {
+                let source=tu_prune(XLWord(xl_nodes[0].ptr[xl_filter[1]].type))
+                let info=xl_types[0].ptr[source]
+                keep=(info.kind =? 'array' or info.kind =? 'fixed') and tu_prune(XLWord(info.elem)) =? t
+            }
+            if not keep {t=XLWord(ti[0].elem)}
+        }
     }
     # Without an expected type the host's callable inference returns the type as published.
     if xl_effects[0] and expected not=? 0 {

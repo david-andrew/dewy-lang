@@ -1,4 +1,5 @@
 $runtime_checks
+from p"checker_literals.dewy" import xl_filter
 from p"@lib/core/math.jo" import (f64_bits)
 from p"struct_construction.dewy" import (struct_ctor)
 from p"coerce_expression.dewy" import (coerce)
@@ -197,6 +198,40 @@ call_int_literal=(n:int64 ex:int64):>int64=>$unsafe {
     }
     nodes.ptr[n].op_ext=node_with_aux2(nodes.ptr[n].op_ext 0)
     -1
+}
+# A comprehension with one output, the iteration variable itself, can infer
+# the element's storage type at that read. The guard is checked first, so
+# writing the loop copy there gives the read its ordinary widened type.
+# O(number of immediately nested filters), no body or predicate scan.
+filter_element=(block:ValueHookWord):>ValueHookWord=>$unsafe {
+    if nkids(block) not=? 3 {return 0}
+    let decl=kid(block 0)
+    let flow=kid(block 1)
+    if nodes.ptr[decl].kind not=? 'vardecl' or nodes.ptr[decl].a not=? 0 or nodes.ptr[flow].kind not=? 'for_' or nkids(flow) not=? 1 {return 0}
+    let binder=kid(flow 0)
+    if nodes.ptr[binder].kind not=? 'ident' {return 0}
+    let body=ValueHookWord(nodes.ptr[flow].b)
+    let guarded=false
+    loop nodes.ptr[body].kind =? 'block' and nkids(body) =? 1 {
+        let stmt=kid(body 0)
+        if nodes.ptr[stmt].kind =? 'if_' and nodes.ptr[stmt].c =? 0 {
+            guarded=true
+            body=ValueHookWord(nodes.ptr[stmt].b)
+            continue
+        }
+        if not guarded or nodes.ptr[stmt].kind not=? 'exprstmt' {return 0}
+        let call=ValueHookWord(nodes.ptr[stmt].a)
+        if nodes.ptr[call].kind not=? 'call' or nkids(call) not=? 1 {return 0}
+        let callee=ValueHookWord(nodes.ptr[call].a)
+        let element=kid(call 0)
+        if nodes.ptr[callee].kind not=? 'field' or nodes.ptr[element].kind not=? 'ident' or nodes.ptr[element].name not=? nodes.ptr[binder].name {return 0}
+        let acc=ValueHookWord(nodes.ptr[callee].a)
+        if nodes.ptr[acc].kind =? 'ident' and nodes.ptr[acc].name =? nodes.ptr[decl].name and name_of(ValueHookWord(nodes.ptr[callee].name)) =? "push" {
+            return element
+        }
+        return 0
+    }
+    0
 }
 # A shaped annotation supplies both extents and the type of the cells.
 # Check the comprehension as rows before dispatching to the flat constructor.
@@ -494,6 +529,16 @@ expr_other=(n:int64 expected:int64):>int64=>$unsafe {
         # (into a fixed-size array: its elements have the fixed array's element type)
         else if not snapshots and has_flag(n NF_COMPREHENSION) and ex not=? 0 and types.ptr[ex].kind =? 'fixed' and nodes.ptr[kid(n 0)].kind =? 'vardecl' and nodes.ptr[kid(n 0)].a =? 0 {
             nodes.ptr[kid(n 0)].a=int32(type_node_of(mk_array(ValueHookWord(types.ptr[representation_type(ex)].elem)) nodes.ptr[n].pos))
+        }
+        else if ex =? 0 and refine_active and has_flag(n NF_COMPREHENSION) {
+            let read=filter_element(n)
+            if read >? 0 {
+                let previous=xl_filter
+                xl_filter=[read ValueHookWord(nodes.ptr[kid(n 1)].a)]
+                t=check_block(n expected true)
+                xl_filter=previous
+                return ce_finish(n t expected)
+            }
         }
         t=check_block(n expected true)
     }
