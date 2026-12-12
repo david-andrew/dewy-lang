@@ -22,6 +22,7 @@ from p"type_ops.dewy" import (dt mk_opt mk_union)
 from p"types.jo" import (T_NEVER T_NONE T_VOID is_union prune tkind)
 from p"util.jo" import (intern name_of pos_in_lib)
 from p"node_store.dewy" import (node_with_aux2)
+from p"one_off_errors.dewy" import (open_error_fallback_probe open_error_fallback_target open_error_returns)
 from p"source_warnings.dewy" import (warn)
 
 CoalesceWord:type=int64<overflow='wrap'>
@@ -128,6 +129,10 @@ coalesce_failures=(n:int64 at:int64 expected:int64):>int64=>{
     }
     let target=if expected not=? 0 and is_union(expected) {expected} else if values.length =? 1 {values[0]} else {mk_union(values)}
     let probe=clone(fallback)
+    let result_owner:CoalesceWord=0
+    if expected not=? 0 and target =? expected and open_error_returns.length >? 0 {
+        result_owner=open_error_fallback_probe(n probe)
+    }
     let hint = @coerce_hint
     let held_hint=hint
     if values.length =? 1 and prune(values[0]) =? T_VOID and dewy_at(pos) {
@@ -140,6 +145,11 @@ coalesce_failures=(n:int64 at:int64 expected:int64):>int64=>{
     let pt=prune(check_expr(probe target))
     if prune(target) =? T_VOID and pt not=? T_VOID and pt not=? T_NEVER {coerce(probe T_VOID);}
     psite_resume(saved_pf)
+    let result_expected=expected
+    if result_owner not=? 0 {
+        result_expected=open_error_fallback_target(result_owner pt)
+        target=result_expected
+    }
     if tkind(pt) =? 'opt' or pt =? T_NONE {target=mk_opt(target)}
     let chain:CoalesceWord=0
     let j=CoalesceWord(members.length) - 1
@@ -180,7 +190,7 @@ coalesce_failures=(n:int64 at:int64 expected:int64):>int64=>{
     }
     let result_block=bc_block([bc_let(name a pos) bc_stmt(chain pos)] pos)
     nodes[n]=nodes[result_block]
-    let result=check_expr(n expected)
+    let result=check_expr(n result_expected)
     coalesce_fallback_at=outer_fallback
     hint=held_hint
     result

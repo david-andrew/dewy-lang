@@ -32,7 +32,7 @@ let error_context:dict<int64 int64>=[]
 # these instances retain return sites, which are converted to the final union.
 let open_error_results:dict<int64 int64>=[]
 let open_error_bases:dict<int64 array<int64>>=[]
-OpenErrorBody:type=[context:int64 sites:array<int64>]
+OpenErrorBody:type=[context:int64 sites:array<int64> values:dict<int64 bool>=[]]
 let open_error_returns:dict<int64 OpenErrorBody>=[]
 let open_error_replays:dict<int64 bool>=[]
 open_error_instance=(d:ShapeWord f:ShapeWord):>void=>$unsafe {
@@ -122,6 +122,25 @@ open_error_tail_join=(n:ShapeWord left:ShapeWord right:ShapeWord expected:ShapeW
     open_error_admit_type(f right)
     ShapeWord(ctxs.ptr[cx].ret)
 }
+# The same expected type can guide a return or a local initializer. Follow
+# only result expression IDs, including the right side of a returned `??`
+# chain. Probes are fresh node IDs, scoped to this function's check.
+open_error_fallback_probe=(n:ShapeWord probe:ShapeWord):>ShapeWord=>$unsafe {
+    if cx <? 0 {return 0}
+    let f=ShapeWord(ctxs.ptr[cx].inst)
+    let context=open_error_returns.get(f)
+    if context =? none {return 0}
+    if not context.values.has(n) {
+        let body=ShapeWord(fns.ptr[f].body)
+        if nkids(body) =? 0 or block_tail(body) not=? n {return 0}
+    }
+    if nodes.ptr[probe].kind =? 'coalesce' {open_error_returns[f].values[probe]=true}
+    f
+}
+open_error_fallback_target=(f:ShapeWord fallback:ShapeWord):>ShapeWord=>$unsafe {
+    open_error_admit_type(f fallback)
+    ShapeWord(ctxs.ptr[cx].ret)
+}
 # The first recursive caller exposes the result known by this point in the
 # pass. Keep its ABI fixed until the checker can replay all uses.
 open_error_expose=(f:ShapeWord):>ShapeWord=>$unsafe {
@@ -139,10 +158,11 @@ open_error_self_signature=(f:ShapeWord ft:ShapeWord):>ShapeWord=>$unsafe {
     let sig=types.ptr[ft]
     mk_fn(fns.ptr[f].ptypes result ShapeWord(sig.mutmask) ShapeWord(sig.st) ShapeWord(sig.bits) sig.sign)
 }
-open_error_return=(f:ShapeWord s:ShapeWord):>void=>{
-    let body=open_error_returns[f]
+open_error_return=(f:ShapeWord s:ShapeWord):>void=>$unsafe {
+    let body=@open_error_returns[f]
     body.sites.push(s)
-    open_error_returns[f]=body
+    let value=ShapeWord(nodes.ptr[s].a)
+    if value not=? 0 {body.values[value]=true}
 }
 open_error_finish=(f:ShapeWord):>void=>$unsafe {
     let result=ShapeWord(ctxs.ptr[cx].ret)
