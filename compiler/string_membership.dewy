@@ -14,10 +14,10 @@ from p"expr_routes.dewy" import (dewy_plain_route)
 from p"decimal_ops.dewy" import (decimal_compared decimal_const_operand)
 from p"expr.jo" import (last_checked)
 from p"checker_expr.dewy" import (check_expr)
-from p"checked_expression_nodes.dewy" import (capture_value mk_ident_local)
+from p"checked_expression_nodes.dewy" import (bc_bin capture_value mk_ident_local)
 from p"checks_read_code.dewy" import (bc_logic)
 from p"checks_builders.dewy" import (bc_bool bc_call bc_int)
-from p"types.jo" import (T_BOOL T_STR prune types)
+from p"types.jo" import (T_BOOL T_MATH_INT T_STR is_int prune types)
 from p"node_store.dewy" import (Node)
 from p"ast.jo" import (NF_CHECKED add_flag clone kid kids mk nkids nodes set_list)
 
@@ -140,10 +140,44 @@ method_str_set_key=(n:int64 recv:int64 rt:int64 fname:int64 @args:array<int64> e
 }
 
 # `needle in container`, other than a range: the container's contains function.
+# An integer literal element: `4` or `-4`.
+membership_int_literal=(e:StringMembershipWord):>bool=>$unsafe {
+    let k=nodes.ptr[e].kind
+    k =? 'int_lit' or k =? 'unary' and nodes.ptr[StringMembershipWord(nodes.ptr[e].a)].kind =? 'int_lit'
+}
+# A needle read without effects, so it may be read once per element: a local or a field of one.
+membership_plain_needle=(e:StringMembershipWord):>bool=>$unsafe {
+    let k=nodes.ptr[e].kind
+    k =? 'ident' or k =? 'field' and membership_plain_needle(StringMembershipWord(nodes.ptr[e].a))
+}
+# `d in? [1 2 4 8]` with an integer `d` and integer literals: `d =? 1 or d =? 2 or ...`, the
+# or of equalities the facts layer reads (`not in?` gives d's bounds and nonzero). Same value,
+# no array is built. At most 16 elements; O(elements).
+membership_literal_or=(n:StringMembershipWord):>bool=>$unsafe {
+    let needle=StringMembershipWord(nodes.ptr[n].a)
+    let container=StringMembershipWord(nodes.ptr[n].b)
+    if nodes.ptr[container].kind not=? 'array' or not membership_plain_needle(needle) {return false}
+    let count=StringMembershipWord(nkids(container))
+    if count <? 1 or count >? 16 {return false}
+    loop e in kids(container) {
+        if not membership_int_literal(StringMembershipWord(e)) {return false}
+    }
+    let t=prune(check_expr(needle 0))
+    if not is_int(t) and t not=? T_MATH_INT {return false}
+    let pos=nodes.ptr[n].pos
+    let chain:StringMembershipWord=0
+    loop e in kids(container) {
+        let same=bc_bin('eq' clone(needle) StringMembershipWord(e) pos)
+        chain=if chain =? 0 {same} else {bc_logic('or_' chain same pos)}
+    }
+    nodes[n] = nodes.ptr[chain]
+    true
+}
 binary_membership=(n:int64 expected:int64):>int64=>$unsafe {
     let needle=StringMembershipWord(nodes.ptr[n].a)
     let container=StringMembershipWord(nodes.ptr[n].b)
     let dewy=files.ptr[pos_file(nodes.ptr[n].pos)].is_dewy
+    if dewy and membership_literal_or(n) {return check_expr(n expected)}
     if dewy and str_sets.length >? 1 and nodes.ptr[needle].kind not=? 'str_lit' {
         let members=membership_str_set(n)
         if members not=? 0 {return members}
