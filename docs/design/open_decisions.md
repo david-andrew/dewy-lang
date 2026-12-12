@@ -2691,6 +2691,8 @@ Dogfooded: 12 programs (CSV to JSON, column sums, filters, joins, TSV export, a 
 
 **Evidence (2026-12-08):** a text sweep's program hand-rolled CSV reading in about 55 lines (quoting, escaped quotes, CRLF), and CR LF being one grapheme broke it once.
 
+**Evidence (2026-12-12):** in a sweep of 10 systems, networking and text programs, a CSV-to-JSON converter found today's `csv_rows` and `from_csv<T>` too permissive, so it wrote its own byte-level reader with line tracking for its errors (quoted fields, doubled quotes, records over several lines).
+
 ---
 
 ### D70. Half-closing a TCP connection
