@@ -1,4 +1,5 @@
-"""Buffered input preserves byte contents and cursor behavior across refills."""
+"""Buffered input preserves text contents and cursor behavior across refills; standard input
+that is not UTF-8 is InvalidUtf8."""
 import subprocess
 
 import pytest
@@ -11,6 +12,7 @@ PROGRAM = '''$runtime_checks
 main=(args:array<string>):>void=>exit(entry(args)) entry=(args:array<string>):>int64=>{
 if args[1]=?"stdin" {
     let all=console.read_stdin()
+    if all is? InvalidUtf8 return 7
     if all is? exception return 6
     write(all)
     let tail=console.read_stdin()
@@ -19,8 +21,10 @@ if args[1]=?"stdin" {
 if args[1]=?"after-line" {
     let line=console.read_line()
     if line is?none return 2
+    if line is?InvalidUtf8 return 7
     if line is?(Canceled|FileError) return 6
     let tail=console.read_stdin()
+    if tail is?InvalidUtf8 return 8
     if tail is?exception return 6
     write(line) write("|") write(tail)
     return if console.read_line() is?none 0 else 3
@@ -88,16 +92,27 @@ def test_core_file_line_refills(input_program, tmp_path):
 
 
 def test_core_stdin_buffered_tail(input_program):
-    cases = [b'', b'\x00\xff\n\r', 'café Ω尾'.encode()]
-    cases += [bytes(range(256)) * n + b'tail\x00' for n in (16, 256, 1025)]
+    text = bytes(range(128)) + 'café Ω尾🙂'.encode()
+    cases = [b'', b'\x00\x7f\n\r', 'café Ω尾'.encode()]
+    cases += [text * n + b'tail\x00' for n in (16, 256, 1025)]
     for data in cases:
         ran = subprocess.run([input_program, 'stdin'], input=data, capture_output=True, timeout=10)
         assert ran.returncode == 0, (ran.returncode, ran.stderr)
         assert ran.stdout == data
+    # Not UTF-8 anywhere in the input, including past a buffer refill: InvalidUtf8.
+    for data in [b'\x00\xff\n\r', bytes(range(256)), text * 1025 + b'\xe2\x82', b'a' * 65535 + b'\xc3']:
+        ran = subprocess.run([input_program, 'stdin'], input=data, capture_output=True, timeout=10)
+        assert (ran.returncode, ran.stdout) == (7, b''), (len(data), ran.returncode, ran.stderr)
     for n in (0, 1, 4094, 4095, 4096, 65535):
         first = b'x' * n
-        tail = bytes(range(256)) * 260 + b'last\x00'
+        tail = text * 260 + b'last\x00'
         ran = subprocess.run([input_program, 'after-line'], input=first + b'\r\n' + tail,
                              capture_output=True, timeout=10)
         assert ran.returncode == 0, (n, ran.returncode, ran.stderr)
         assert ran.stdout == first + b'|' + tail, n
+        bad = subprocess.run([input_program, 'after-line'], input=first + b'\xff\r\n' + tail,
+                             capture_output=True, timeout=10)
+        assert bad.returncode == 7, (n, bad.returncode, bad.stderr)
+        bad = subprocess.run([input_program, 'after-line'], input=first + b'\r\n' + tail + b'\x80',
+                             capture_output=True, timeout=10)
+        assert bad.returncode == 8, (n, bad.returncode, bad.stderr)

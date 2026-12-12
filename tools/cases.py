@@ -312,6 +312,15 @@ def unescape(text: str) -> str:
     return re.sub(r'\\(.)', lambda m: table.get(m[1], m[0]), text)
 
 
+def unescape_bytes(text: str) -> bytes:
+    # unescape, plus \xNN for one raw byte (so a case can feed input that is not UTF-8)
+    parts = re.split(r'\\x([0-9a-fA-F]{2})', text)
+    out = bytearray()
+    for i, part in enumerate(parts):
+        out += bytes([int(part, 16)]) if i % 2 else unescape(part).encode()
+    return bytes(out)
+
+
 def parse(path: Path, root: Path = CASES) -> Case:
     case = Case(path.relative_to(root).with_suffix('').as_posix(), path)
     for line in path.read_text().splitlines():
@@ -333,7 +342,7 @@ def parse(path: Path, root: Path = CASES) -> Case:
         elif key == 'args':
             case.args = tuple(shlex.split(value))
         elif key == 'stdin':
-            case.stdin = unescape(value).encode()
+            case.stdin = unescape_bytes(value)
         elif key == 'internals':
             case.internals = True
         else:

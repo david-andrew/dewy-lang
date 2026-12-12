@@ -5746,7 +5746,8 @@ A function prefixed with `$intrinsic` declares one the compiler provides
 `printl(x)` writes a value and a line break; `print(x)` writes it without one.
 `readl` is the input counterpart of `printl`: it reads one line of standard
 input without its line break and gives `string | InputFailure`, where
-`InputFailure` is the alias for `EndOfInput | FileError | Canceled`. It can be
+`InputFailure` is the alias for `EndOfInput | FileError | Canceled | InvalidUtf8`
+(`InvalidUtf8` for a line that is not UTF-8 text, which is consumed). It can be
 written bare (`name = readl or_throw`), with parentheses (`readl()`), or with a
 prompt printed first (`readl("name? ")`, or provisionally `readl"name? "`). When
 standard input is a terminal, `readl` provides an interactive line editor
@@ -5766,10 +5767,12 @@ InputFailure`), with `console.input_int` explaining a bad line as
 `'<text>' is not a whole number: try again`; `console.input_int("n? ") ?? 0`
 gives 0 for input failures other than `Canceled`, which leaves the enclosing
 function. `console.read_line` reads the next line of standard input without its
-line break and gives `string | Canceled | FileError | none` (`none` at the end
-of the input, so a loop stops on any non-string with `if line is? exception
-break`). `console.read_stdin` reads all of standard input and gives
-`string | FileError | Canceled`.
+line break and gives `string | Canceled | FileError | InvalidUtf8 | none` (`none`
+at the end of the input, so a loop stops on any non-string with `if line is?
+exception break`). `console.read_stdin` reads all of standard input and gives
+`string | FileError | Canceled | InvalidUtf8`. Standard input that is not UTF-8
+is never a `string`: every reader reports it as `InvalidUtf8`, as `read_text`
+does for a file.
 A failed write to standard output does not stop `printl`, which stays `void`: the
 program ends with `error: could not write standard output` and exit 1. Output to a
 closed pipe (`| head`) ends the program quietly.

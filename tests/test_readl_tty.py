@@ -28,6 +28,10 @@ TTY_PROGRAM = r'''main = () => {
                 printl("ERR" file=stderr)
                 break
             }
+            e:InvalidUtf8 => {
+                printl("NOT UTF-8" file=stderr)
+                break
+            }
         }
     }
 }

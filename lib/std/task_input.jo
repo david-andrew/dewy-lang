@@ -2,6 +2,7 @@
 # Canceled in a canceled task. Loaded only for a program that names one of them.
 # A line is at most __LINE_LIMIT bytes: a longer one is a FileError (skipped to its end, so
 # reading goes on with the next), as is input that cannot be read; none is the end alone.
+# Text that is not UTF-8 is InvalidUtf8 (the line, or the rest of the input, is consumed).
 const __LINE_LIMIT = 16 << 20
 __task_stdin_lock = 0
 __task_stdin_history: str[]
@@ -21,7 +22,7 @@ __task_stdin_release = ():
 __task_stdin_buffered = () -> bool:
     __stdin_pos < __stdin_buf.len()
 
-__task_stdin_plain_line = (prompt: str) -> (str | Canceled | FileError)?:
+__task_stdin_plain_line = (prompt: str) -> (str | Canceled | FileError | InvalidUtf8)?:
     if len(prompt) > 0: write(prompt)
     line: u8[]
     r = __stdin_line(line, __LINE_LIMIT)
@@ -31,15 +32,16 @@ __task_stdin_plain_line = (prompt: str) -> (str | Canceled | FileError)?:
         __task_file_begin()
         __ferr(r)
         return FileError()
-    str_from_bytes(line)
+    if let text = __dewy_decode_utf8(line): return text
+    InvalidUtf8()
 
-__task_input_line = () -> (str | Canceled | FileError)?:
+__task_input_line = () -> (str | Canceled | FileError | InvalidUtf8)?:
     if not __task_stdin_acquire(): return Canceled
     defer __task_stdin_release()
     if __task_canceled(): return Canceled
     __task_stdin_plain_line("")
 
-__task_read_stdin = () -> (str | Canceled | FileError):
+__task_read_stdin = () -> (str | Canceled | FileError | InvalidUtf8):
     if not __task_stdin_acquire(): return Canceled
     defer __task_stdin_release()
     if __task_canceled(): return Canceled
@@ -50,10 +52,11 @@ __task_read_stdin = () -> (str | Canceled | FileError):
         __task_file_begin()
         __ferr(r)
         return FileError()
-    str_from_bytes(out)
+    if let text = __dewy_decode_utf8(out): return text
+    InvalidUtf8()
 
-__console_read_line = () -> (str | Canceled | FileError)?: __task_input_line()
-__console_read_stdin = () -> (str | Canceled | FileError): __task_read_stdin()
+__console_read_line = () -> (str | Canceled | FileError | InvalidUtf8)?: __task_input_line()
+__console_read_stdin = () -> (str | Canceled | FileError | InvalidUtf8): __task_read_stdin()
 
 # Streaming handles retain their established close discipline. Cancellation is
 # reported separately from EOF; an open completed during cancellation is closed.
