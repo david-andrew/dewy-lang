@@ -17,6 +17,7 @@
 
 **Questions at a glance**
 - **(a) Changes something you decided:**
+  - D80 Q1–Q3: arguments, environment values and directory names that aren't valid text;
   - D78 Q1: a zero-argument call that changes what it's called on keeps `()`, as a void call does;
   - D77 Q1: adding unknown 64-bit values in a loop: assume it can't overflow (today, wraps silently), or prove it;
   - D44 Q1, Q2, Q5, Q6, Q8, Q9: `Canceled` inferred, never written; confined to its own work; loops end at cancellation; `race`/`first_ok` discard losers except a failed undo; the documented-behaviour changes (Ctrl-C keeps the OS default); a lazy body passes a cancellation on;
@@ -3003,6 +3004,37 @@ p"draft.txt".rename(p"final.txt" overwrite=true) or_throw     # replaces it, in 
 Today both silently replace the target, as Python's `os.rename` and Go's do. A batch-rename program in a sweep of 10 programs had to check for the target first, which another program can race. With this, both give the existing `FileExists` failure when the target is there. The operating system enforces it in the same step (`renameat2` with `RENAME_NOREPLACE` on Linux, the non-replacing move on Windows), so there is no gap between the check and the move. `overwrite=true` keeps today's behaviour.
 
 - **Rec:** yes. Replacing a file nobody meant to replace loses data, and your rule makes the unsafe choice the one you ask for. **Reversible:** yes. **You give up:** `p.rename(q)` onto an existing `q` needs `overwrite=true`. **Not tested cold or dogfooded**; .NET's `File.Move` and `File.Copy` take the same `overwrite` flag.
+
+### D80. Command-line arguments and names that aren't valid text
+
+```dewy
+main = (argv:array<string>) => …       # an argument that isn't valid UTF-8: stops before main, naming it
+main = (argv:array<Path>) => …         # file names arrive exactly as the OS gave them
+home = env("HOME") ?? p"/tmp"          # not valid UTF-8: InvalidUtf8, so ?? still applies
+loop name in dir.list { … }            # each name a Path
+```
+
+Linux file names, arguments and environment values are bytes, and some aren't valid UTF-8. Today they arrive in a `string`, which round-trips but stops the program at its first text operation. A `Path` now keeps the OS's bytes (so `walk` and `glob` handle any file), and `string` stays valid UTF-8 always.
+
+#### Q1 (a). `argv`
+
+Should `main = (argv:array<string>)` stop before `main` with "argument 2 is not valid UTF-8", as Rust's `args()` does, while `main = (argv:array<Path>)`, and argparse fields typed `Path`, keep the bytes?
+
+- **Rec:** yes. Text arguments stay plain strings; file arguments are the ones that can be bad, and they're declared as paths. **Reversible:** yes.
+
+#### Q2 (a). `env`
+
+Should `env("X")` give `InvalidUtf8` beside `none` when the value isn't text?
+
+- **Rec:** yes. `env("X") ?? default` works unchanged. **Reversible:** yes.
+
+#### Q3 (a). `list`
+
+Should `dir.list` give each entry as a `Path` (documented today as names), so a badly named file can still be opened, renamed or deleted?
+
+- **Rec:** yes. `"{name}"` shows it, with `\xFF` escapes for bad bytes. **Reversible:** yes.
+
+Considered: replacing bad bytes with U+FFFD (the file can't be reopened, dangerous for delete and rename), and letting `string` hold bad bytes (every text operation would have to tolerate them). Neither tested cold nor dogfooded; no new names.
 
 ---
 
