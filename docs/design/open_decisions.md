@@ -3010,7 +3010,7 @@ Today both silently replace the target, as Python's `os.rename` and Go's do. A b
 ```dewy
 main = (argv:array<string>) => …       # an argument that isn't valid UTF-8: stops before main, naming it
 main = (argv:array<Path>) => …         # file names arrive exactly as the OS gave them
-home = env("HOME") ?? p"/tmp"          # not valid UTF-8: InvalidUtf8, so ?? still applies
+home = env("HOME") ?? "/tmp"           # not valid UTF-8: InvalidUtf8, so ?? still applies
 loop name in dir.list { … }            # each name a Path
 ```
 
