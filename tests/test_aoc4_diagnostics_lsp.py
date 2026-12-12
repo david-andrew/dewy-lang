@@ -233,7 +233,8 @@ def test_f12_no_internal_names_in_obligation_corpus(client, tmp_path):
         res = subprocess.run(cmd, text=True, capture_output=True, timeout=60)
         combined = res.stdout + '\n' + res.stderr
         assert combined.strip(), f'expected diagnostic/obligation output for {name}'
-        m = INTERNAL_LEAK.search(combined)
+        # (the temporary directory's random name may itself contain `__`)
+        m = INTERNAL_LEAK.search(combined.replace(str(tmp_path), '<tmp>'))
         assert not m, f'internal leak {m.group(0)!r} in {name}:\n{combined}'
         checked_count += 1
     assert checked_count == len(corpus)
