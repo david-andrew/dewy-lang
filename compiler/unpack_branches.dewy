@@ -1,0 +1,153 @@
+$runtime_checks
+from p"ast.jo" import (NF_CHECKED NF_SPREAD TUPLE_VALUES add_flag has_flag kid kids mk nkids nodes set_list)
+from p"checker_values.dewy" import (values_init values_parts)
+from p"checker_source_positions.dewy" import (dewy_at)
+from p"checks_stmt_hooks.dewy" import (decl_binding_type)
+from p"coerce_expression.dewy" import (coerce)
+from p"coercion_queries.dewy" import (join_types)
+from p"diagnostic_exit.dewy" import (fatal)
+from p"expr.jo" import (last_checked)
+from p"expression_types.dewy" import (ntype)
+from p"type_ops.dewy" import (mk_tuple mk_values mk_var)
+from p"types.jo" import (T_NEVER T_VOID prune targ types)
+
+BranchWord:type=int64<overflow='wrap'>
+
+# Only a conditional feeding a pattern marks its immediate arm blocks. The checker
+# consumes the pattern at the block tail, after narrowing and local declarations.
+# Nested bindings and nested conditionals each carry their own pattern node.
+unpack_input=(e:BranchWord expected:BranchWord pattern:BranchWord arm_value:bool=false):>BranchWord=>$unsafe {
+    let k=nodes.ptr[e].kind
+    let conditional=(k =? 'if_' or k =? 'iflet' or k =? 'match_') and not has_flag(e NF_CHECKED) and dewy_at(nodes.ptr[e].pos)
+    if conditional {
+        if not arm_value {
+            loop b in kids(pattern) {
+                if nodes.ptr[b].kind not=? 'field' and nodes.ptr[b].a not=? 0 {nodes.ptr[b].type=int32(decl_binding_type(b))}
+            }
+        }
+        nodes.ptr[e].ival= -pattern
+        if k =? 'match_' {
+            loop i in 0.. and arm in kids(e) {
+                let body=BranchWord(nodes.ptr[arm].b)
+                nodes.ptr[body].sym=int32(-pattern)
+                # A shaped or source-qualified match can become a chain of conditionals.
+                if nodes.ptr[body].name =? 0 {nodes.ptr[body].name=int32(-i - 1)}
+            }
+        } else {
+            nodes.ptr[BranchWord(nodes.ptr[e].b)].sym=int32(-pattern)
+            if nodes.ptr[e].c not=? 0 {nodes.ptr[BranchWord(nodes.ptr[e].c)].sym=int32(-pattern)}
+        }
+    }
+    let hint=expected
+    if arm_value and k =? 'tuple' and nodes.ptr[e].aux =? int32(TUPLE_VALUES) {
+        if expected not=? 0 and types.ptr[prune(expected)].kind =? 'tuple' {
+            let parts:array<int64>=[]
+            loop i in [0..BranchWord(types.ptr[prune(expected)].nargs)) {parts.push(targ(prune(expected) i))}
+            hint=mk_values(parts)
+        } else if expected =? 0 {
+            let annotated=false
+            loop b in kids(pattern) {
+                if has_flag(b NF_SPREAD) {annotated=false; break}
+                if nodes.ptr[b].kind not=? 'field' and nodes.ptr[b].a not=? 0 {annotated=true}
+            }
+            if annotated {
+                let parts:array<int64>=[]
+                loop b in kids(pattern) {
+                    let target=BranchWord(nodes.ptr[b].type)
+                    parts.push(if target not=? 0 {target} else {mk_var()})
+                }
+                hint=mk_values(parts)
+            }
+        }
+    }
+    let t=values_init(e hint true arm_value)
+    # When every arm leaves, the outer binding can take the bottom value
+    # at any pattern shape. Keep never on the conditional itself.
+    if conditional and t =? T_NEVER and not arm_value {
+        let shape=if expected not=? 0 {expected} else {unreachable_pattern(pattern)}
+        last_checked=coerce(last_checked shape)
+        return shape
+    }
+    t
+}
+
+unreachable_pattern=(pattern:BranchWord):>BranchWord=>$unsafe {
+    let parts:array<int64>=[]
+    loop b in kids(pattern) {
+        if nodes.ptr[b].kind =? 'tuple' {parts.push(unreachable_pattern(b))}
+        else if nodes.ptr[b].kind not=? 'field' and nodes.ptr[b].a not=? 0 {parts.push(decl_binding_type(b))}
+        else {parts.push(T_NEVER)}
+    }
+    mk_tuple(parts)
+}
+
+# Project a computed tuple through one capture. An actual tuple constructor
+# already evaluates its children once, in order, and can be converted in place.
+unpack_positions=(body:BranchWord t:BranchWord):>BranchWord=>$unsafe {
+    let stmts=kids(body)
+    let last=stmts.pop()
+    let v=BranchWord(nodes.ptr[last].a)
+    if nodes.ptr[v].kind =? 'tuple' {return v}
+    let parts=values_parts(v @stmts)
+    let tuple=mk('tuple' nodes.ptr[v].pos)
+    set_list(tuple parts)
+    nodes.ptr[tuple].type=int32(t)
+    add_flag(tuple NF_CHECKED)
+    nodes.ptr[last].a=int32(tuple)
+    stmts.push(last)
+    set_list(body stmts)
+    tuple
+}
+
+# Join the positions of reachable tuple-producing arms. O(arms * arity).
+# Equal representations need no projections or new temporaries.
+unpack_join=(n:BranchWord expected:BranchWord):>BranchWord=>$unsafe {
+    let pattern= -nodes.ptr[n].ival
+    let count=nkids(pattern)
+    let rest=false
+    loop binding in kids(pattern) {if has_flag(binding NF_SPREAD) {rest=true; break}}
+    let bodies:array<int64>=[]
+    let same=true
+    let first:BranchWord=0
+    let arity:BranchWord= -1
+    let matching=nodes.ptr[n].kind =? 'match_'
+    let arms=if matching {nkids(n)} else {2}
+    loop i in [0..arms) {
+        let b=if matching {BranchWord(nodes.ptr[kid(n i)].b)} else if i =? 0 {BranchWord(nodes.ptr[n].b)} else {BranchWord(nodes.ptr[n].c)}
+        let t=prune(ntype(b))
+        if t =? T_NEVER {continue}
+        let tuple=types.ptr[t].kind =? 'tuple'
+        let got=if tuple {BranchWord(types.ptr[t].nargs)} else if t =? T_VOID {0} else {1}
+        if not tuple or (not rest and got not=? count) or (rest and got <? count - 1) or (arity >=? 0 and got not=? arity) {
+            let label=if nodes.ptr[b].name <? 0 {"match arm {-BranchWord(nodes.ptr[b].name)}"} else if matching {"match arm {i + 1}"} else if i =? 0 {"if arm"} else {"else arm"}
+            let pos=if matching {nodes.ptr[kid(n i)].pos} else {nodes.ptr[b].pos}
+            let takes=if not rest {"the binding takes {count}"} else if arity >=? 0 {"the other arm gives {arity}"} else {"the binding takes at least {count - 1}"}
+            fatal(pos "{label} gives {got} {if got =? 1 {"value"} else {"values"}}, and {takes}")
+        }
+        arity=got
+        if first =? 0 {first=t} else if first not=? t {same=false}
+        bodies.push(b)
+    }
+    if first =? 0 {return T_NEVER}
+    if same and (expected =? 0 or first =? expected) {return first}
+    let groups:array<int64>=[]
+    loop b in bodies {groups.push(unpack_positions(b prune(ntype(b))))}
+    let ts:array<int64>=[]
+    let written=expected not=? 0 and types.ptr[prune(expected)].kind =? 'tuple' and BranchWord(types.ptr[prune(expected)].nargs) =? arity
+    loop i in [0..arity) {
+        let a=kid(groups[0] i)
+        let t=ntype(a)
+        let target=if written {targ(prune(expected) i)} else if not rest {BranchWord(nodes.ptr[kid(pattern i)].type)} else {0}
+        if target not=? 0 {t=target} else {
+            loop j in [1..groups.length) {t=join_types(a kid(groups[j] i) nodes.ptr[bodies[j]].pos)}
+        }
+        loop g in groups {coerce(kid(g i) t);}
+        ts.push(t)
+    }
+    let result=if written {expected} else {mk_tuple(ts types.ptr[first].sign)}
+    loop i in [0..groups.length) {
+        nodes.ptr[groups[i]].type=int32(result)
+        nodes.ptr[bodies[i]].type=int32(result)
+    }
+    result
+}

@@ -1,5 +1,6 @@
 $runtime_checks
 
+from p"unpack_branches.dewy" import (unpack_join)
 from p"scope_joins.dewy" import (scope_join_begin scope_join_end)
 
 from p"node_store.dewy" import (Node node_mk node_set_list node_with_aux2)
@@ -451,6 +452,8 @@ xh_match_body=(m:XHWord expected:XHWord):>XHWord=>$unsafe {
     xh_nodes[0][m].sym=int32<overflow='wrap'>(hidden)
     let result:XHWord=0
     let first_val:XHWord=0
+    let unpacking=xh_nodes[0].ptr[m].ival <? 0
+    let tuple_arms=false
     let ms:MatchState=[]
     let dewy=xh_files[0][xh_nodes[0].ptr[m].pos >> 40].is_dewy
     if xh_types[0].ptr[st].kind =? 'enum_' {
@@ -528,7 +531,7 @@ xh_match_body=(m:XHWord expected:XHWord):>XHWord=>$unsafe {
         else {
             let exp=expected
             # A later arm takes the match's expected type when it has one, not the first arm's.
-            if result not=? 0 and (expected =? 0 or xh_kind(expected) =? 'var') {
+            if not tuple_arms and result not=? 0 and (expected =? 0 or xh_kind(expected) =? 'var') {
                 exp=result
                 if dewy and xh_nodes[0].ptr[body].kind =? 'block' and xh_count(body) >? 0 {
                     let pr=tu_prune(result)
@@ -546,7 +549,8 @@ xh_match_body=(m:XHWord expected:XHWord):>XHWord=>$unsafe {
             if hint {xh_host[0].void_hint(true)}
             if m =? xh_sink[0] {xh_host[0].sink(m body)}
             let t=xh_host[0].block(body exp true @jumps)
-            if t not=? xh_never_type[0] {
+            if unpacking and t not=? xh_never_type[0] and xh_kind(t) =? 'tuple' {tuple_arms=true}
+            if not tuple_arms and t not=? xh_never_type[0] {
                 if xh_nodes[0].ptr[body].aux =? 0 and xh_kind(t) =? 'void_' {
                     if result not=? 0 and xh_kind(result) not=? 'void_' and expected not=? 0 {xh_host[0].error(arm 14 0 0 "")}
                     result=xh_void_type[0]
@@ -608,6 +612,12 @@ xh_match_body=(m:XHWord expected:XHWord):>XHWord=>$unsafe {
             xh_host[0].optional_missing(m st ms.finite ms.opt_members)
         }
         xh_host[0].error(m 20 if dewy {1} else {0} 0 "")
+    }
+    if tuple_arms {
+        result=unpack_join(m expected)
+        xh_host[0].member_arms(ms.member_arms result)
+        xh_nodes[0][m].type=int32<overflow='wrap'>(result)
+        return result
     }
     if result =? 0 {result=xh_never_type[0]}
     if expected not=? 0 and result not=? xh_never_type[0] {

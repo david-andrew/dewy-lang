@@ -2,6 +2,7 @@ $runtime_checks
 from p"coerce_expression.dewy" import (coerce)
 from p"checker_scope_symbols.dewy" import (new_local)
 
+from p"unpack_branches.dewy" import (unpack_join)
 from p"scope_joins.dewy" import (scope_join_begin scope_join_end)
 
 from p"node_store.dewy" import (Node node_aux2 node_op)
@@ -152,6 +153,7 @@ xf_result=(b:XFWord c:XFWord result:XFWord):>XFWord=>$unsafe {
 # Two branch types: never, void statements, an expected type or their join.
 xf_join=(n:XFWord ex:XFWord b:XFWord c:XFWord t1:XFWord t2:XFWord):>XFWord=>$unsafe {
     let never=xf_never_type[0]
+    if xf_nodes[0].ptr[n].ival <? 0 and (xf_kind(t1) =? 'tuple' or xf_kind(t2) =? 'tuple') {return unpack_join(n ex)}
     if t1 =? never and t2 =? never {return never}
     let b_void=t1 not=? never and xf_nodes[0].ptr[b].aux =? 0 and xf_kind(t1) =? 'void_'
     let c_void=t2 not=? never and xf_nodes[0].ptr[c].aux =? 0 and xf_kind(t2) =? 'void_'
@@ -309,7 +311,7 @@ xf_iflet=(n:XFWord ex:XFWord):>XFWord=>$unsafe {
         let restored=xf_change_count() not=? changes
         if restored {cond_restore(changes)}
         let e2=ex
-        if e2 =? 0 {e2=t1}
+        if e2 =? 0 and (xf_nodes[0].ptr[n].ival >=? 0 or xf_kind(t1) not=? 'tuple') {e2=t1}
         if is_stmt {e2=0}
         t2=xf_branch(c e2 not is_stmt changes)
         if restored {cond_merge()}

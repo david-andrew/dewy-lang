@@ -81,6 +81,8 @@ def build_leaf_driver(compiler, release, driver, extra_stems=(), doubles=None, j
         expr = jo_doubles['expr.jo']
         if 'json_ordered_call = ' not in expr:
             jo_doubles['expr.jo'] = expr + '\njson_ordered_call = (n: int, called: int): return\n'
+    if 'main.jo' not in jo_doubles and 'unpack_branches' not in stems:
+        jo_doubles.setdefault('unpack_branches.dewy', 'unpack_join=(n:int64 expected:int64):>int64=>expected\n')
     # These isolated resolver drivers have no nominal error hierarchy.
     if 'main.jo' not in jo_doubles:
         jo_doubles.setdefault('one_off_errors.dewy',

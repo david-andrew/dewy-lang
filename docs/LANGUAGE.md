@@ -3281,6 +3281,10 @@ length must fit: several values, fixed arrays and `[T U]` are checked while
 compiling, and an array's length is an obligation (exactly the names, or at
 least them with a rest), proven from facts like an index's bounds (a length guard,
 `if xs.length =? 2`, or a fixed length), or checked at run time under `$runtime_checks`.
+An unpacking binding can take the result of a `match` or `if` expression.
+Each arm that produces a tuple supplies the same number of positions. Their
+types join position by position. An arm that returns, propagates an error,
+breaks or continues supplies no values on that path.
 `_` discards an element. `...rest` takes what the other names leave, anywhere in
 the pattern and once per level, `[first ...mid last]`; a bare `...` drops it,
 `[head ...] = xs`. For records, targets select fields by name, in any order;

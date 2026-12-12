@@ -33,7 +33,8 @@ values_parts=(v:int64 @pre:array<int64>):>array<int64>=>$unsafe {
     let pos=nodes.ptr[v].pos
     let out:array<int64>=[]
     let t:VAWord=prune(ntype(v))
-    if nodes.ptr[v].kind =? 'tuple' and is_values(t) {
+    let tuple=types.ptr[t].kind =? 'tuple'
+    if nodes.ptr[v].kind =? 'tuple' and tuple {
         loop c in kids(v) {out.push(c)}
         return out
     }
@@ -45,10 +46,10 @@ values_parts=(v:int64 @pre:array<int64>):>array<int64>=>$unsafe {
         let captured=capture_value(v t @pre)
         src=VAWord(nodes.ptr[captured].sym)
     }
-    let k=if is_values(t) {VAWord(types.ptr[t].nargs)} else {values_count(v)}
+    let k=if tuple {VAWord(types.ptr[t].nargs)} else {values_count(v)}
     loop i in [0..k) {
         let r:VAWord=0
-        if is_values(t) {
+        if tuple {
             r=mk('field' pos)
             let local=mk_ident_local(src pos)
             nodes.ptr[r].a = int32(local)
@@ -96,7 +97,7 @@ values_init_pack=(v:int64 expected:int64 t:int64 unpacking:bool):>int64=>$unsafe
     last_checked=b
     vt
 }
-values_init=(e:int64 expected:int64 unpacking:bool=false):>int64=>$unsafe {
+values_init=(e:int64 expected:int64 unpacking:bool=false arm_value:bool=false):>int64=>$unsafe {
     if not dewy_at(nodes.ptr[e].pos) {return check_expr(e expected)}
     let saved=sink_pack_site
     sink_pack_site=e
@@ -111,7 +112,7 @@ values_init=(e:int64 expected:int64 unpacking:bool=false):>int64=>$unsafe {
     sink_bind_next=0
     sink_bind_expect=0
     let v=last_checked
-    if exp_vals and is_values(t) and types.ptr[prune(t)].nargs not=? types.ptr[prune(expected)].nargs {values_init_error(1 v expected t)}
+    if exp_vals and not arm_value and is_values(t) and types.ptr[prune(t)].nargs not=? types.ptr[prune(expected)].nargs {values_init_error(1 v expected t)}
     sink_pack_site=saved
     let hit=sink_pack_hit not=? 0 and sink_pack_hit =? e
     sink_pack_hit=0
