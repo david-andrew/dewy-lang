@@ -241,6 +241,14 @@ ref_field_store_type=(ft:int64):>int64=>$unsafe {
     if payload not=? prune(stored) {return mk_opt(representation_type(payload))}
     stored
 }
+# A default's argument temporary and a by-value parameter's private copy both
+# hold the representation. The call checks a dependent payload against its
+# actuals once all of them have been evaluated.
+ref_argument_snapshot=(t:int64):>int64=>$unsafe {
+    let pt=prune(t)
+    if types.ptr[pt].kind =? 'opt' and ref_has_formals(RefineWord(types.ptr[pt].elem)) {return ref_field_store_type(pt)}
+    representation_type(t)
+}
 ref_dependent_record=(t:int64):>bool=>$unsafe {
     if not ref_any_field_pred and ref_predicates.length =? ref_fp_seen and (ref_predicates.ptr as uint64) =? ref_fp_addr {return false}
     if not ref_sync_field_pred() {return false}
@@ -444,6 +452,17 @@ ref_membership_elements=(t:int64):>bool=>$unsafe {
     }
     true
 }
+# A by-value optional integer is a snapshot. Its payload is checked at the call
+# with the sibling arguments and its predicate holds only on the present arm.
+# Keep nested storage and mutable parameters on the ordinary signature path.
+ref_param_contract=(t0:int64 mask:int64 i:int64):>int64=>$unsafe {
+    let t=if types.ptr[t0].kind =? 'var' {prune(t0)} else {t0}
+    if types.ptr[t].kind =? 'opt' and mask & (RefineWord(1) << i) =? 0 {
+        let e=prune(RefineWord(types.ptr[t].elem))
+        if types.ptr[e].kind =? 'refined' and is_int(representation_type(e)) {return e}
+    }
+    t
+}
 ref_validate_signature=(params:array<int64> ret:int64 mask:int64 pos:int64):>void=>$unsafe {
     if not ref_has_formal_pred() {return}
     let tp=types.ptr
@@ -451,7 +470,7 @@ ref_validate_signature=(params:array<int64> ret:int64 mask:int64 pos:int64):>voi
     let pp=params.ptr
     let any_param_refined=false
     loop i in [RefineWord(0)..np) {
-        let t=pp[i]
+        let t=ref_param_contract(pp[i] mask i)
         let tk=tp[t].kind
         if tk =? 'refined' or tk =? 'var' {
             any_param_refined=true
@@ -491,7 +510,7 @@ ref_validate_signature=(params:array<int64> ret:int64 mask:int64 pos:int64):>voi
     let refined=false
     if any_param_refined {
         loop i in [RefineWord(0)..np) {
-            let t=pp[i]
+            let t=ref_param_contract(pp[i] mask i)
             let tk=types.ptr[t].kind
             if (tk =? 'refined' or tk =? 'var') and ref_signature_type(params t i mask pos) {refined=true}
         }
@@ -507,7 +526,7 @@ ref_validate_signature=(params:array<int64> ret:int64 mask:int64 pos:int64):>voi
         loop i in 0.. and p in params {
             if done[i] {continue}
             let ready=true
-            let t=prune(p)
+            let t=ref_param_contract(p mask i)
             if types.ptr[t].kind =? 'refined' {
                 loop atom in ref_predicates[RefineWord(types.ptr[t].st)] {
                     if atom.a.kind =? 2 and not done[atom.a.value] {ready=false}

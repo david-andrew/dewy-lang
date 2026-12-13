@@ -1579,7 +1579,10 @@ A refuted obligation is a compile error. An unproven obligation is a compile
 error by default and a runtime check that panics on failure under
 `$runtime_checks` (see "Directives"); a proven obligation emits no check. Annotated local initialization and replacement, arguments, and results
 use these checks. Arguments are captured in evaluation order and checked before
-invocation. A result's references to value parameters describe their entry
+invocation. An optional integer parameter such as `x:int<(<=? n)> | none`
+accepts `none` or a payload at most as large as the argument passed for `n`.
+Inside the function, that bound applies whenever the original payload is present.
+A result's references to value parameters describe their entry
 values, even when the function changes its private parameter copies. Generic
 instances retain contracts. Callable conversion requires compatible
 preconditions and guarantees; it cannot silently strengthen a result promise.

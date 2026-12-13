@@ -80,7 +80,7 @@ from p"pcheck.jo" import (pc_missing)
 from p"pcheck_drive.dewy" import (pc_restore)
 from p"place_method_ops.dewy" import (place_let_decl)
 from p"refine.jo" import (refine_active refine_bindings)
-from p"refine_metadata.dewy" import (is_total_dict representation_type str_set_of)
+from p"refine_metadata.dewy" import (is_total_dict ref_argument_snapshot representation_type str_set_of)
 from p"refinement_types.dewy" import (FactRequest)
 from p"reflect_ops.dewy" import (reflect_bind reflect_loop)
 from p"reflection.jo" import (reflect_active)
@@ -524,7 +524,17 @@ decl_value_param=(s:int64 t:int64):>int64=>$unsafe {
         let sym=StmtHookWord(nodes.ptr[v].sym)
         if StmtHookWord(locals.ptr[sym].flags) & LF_PARAM not=? 0 {
             let pt=StmtHookWord(locals.ptr[sym].type)
-            if tkind(pt) =? 'refined' {
+            let kind=tkind(pt)
+            # The caller checked a present payload against its sibling actual.
+            # The parameter's private copy stores the representation. The relation
+            # remains attached to the entry snapshots when a binding changes.
+            if kind =? 'opt' {
+                let stored=ref_argument_snapshot(pt)
+                if stored =? pt {return t}
+                nodes.ptr[v].type=int32(stored)
+                return stored
+            }
+            if kind =? 'refined' {
                 let [known _]=int_intervals(pt)
                 if known or str_set_of(pt) not=? 0 or is_total_dict(pt) {
                     nodes.ptr[s].b=int32(coerce(v pt))

@@ -204,6 +204,7 @@ ref_dict_call = (d: int, xs: mut int[], ps: int[]):
 ref_array_call_finish = (n: int, prepared: RefArrayCall) -> int: T_BOOL
 representation_type = (t: int) -> int: t
 refine_read_type = (t: int) -> int: representation_type(t)
+ref_argument_snapshot = (t: int) -> int: representation_type(t)
 ''',
     'dewy_methods.jo': "use 'driver.jo'\ndewy_is_method = (d: int) -> bool: node_sval(nodes[d].op_ext) == 2\n",
     'ide.jo': 'ide_on = false\n',
