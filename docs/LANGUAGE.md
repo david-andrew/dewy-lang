@@ -5075,6 +5075,9 @@ Values built like types use the same `&` spelling to attach fields. The literal 
 `error"packet truncated" & [bit=r.pos]`. The field names and types determine
 the error's shape, regardless of field order or where it was constructed.
 A result can name that shape or accept the whole family with `:>int64 | error`.
+A local annotation accepts the same family. In `let r:int64 | error = value`,
+the initializer can produce a one-off error directly or through an `if` or
+`match` arm. Its fields stay available on the matching alternative.
 
 ```dewy
 take = (pos:int64 n:int64):>int64 | error & [message:string bit:int64] => {

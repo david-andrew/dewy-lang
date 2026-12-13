@@ -86,6 +86,10 @@ def build_leaf_driver(compiler, release, driver, extra_stems=(), doubles=None, j
     # These isolated resolver drivers have no nominal error hierarchy.
     if 'main.jo' not in jo_doubles:
         jo_doubles.setdefault('one_off_errors.dewy',
+            'let open_error_locals:dict<int64 array<int64>>=[]\n'
+            'open_error_local_branches=(n:int64 bases:array<int64>):>void=>{}\n'
+            'open_error_local_start=(s:int64 t:int64):>void=>{}\n'
+            'open_error_local_target=(n:int64 expected:int64 value:int64):>int64=>expected\n'
             'let open_error_returns:dict<int64 array<int64>>=[]\n'
             'open_error_return=(f:int64 s:int64):>void=>{}\n'
             'open_error_admit_type=(f:int64 t:int64):>void=>{}\n'

@@ -42,29 +42,63 @@ open_error_instance=(d:ShapeWord f:ShapeWord):>void=>$unsafe {
     }
     let t=ShapeWord(fns.ptr[f].ret)
     if t =? 0 {return}
-    # The exception family includes none, so a result containing it is an
-    # optional. Find its error bases without removing none from the result.
-    let present=if tkind(t) =? 'opt' {telem(t)} else {t}
-    if not rd_context_record {
-        if present not=? error_type and (not is_union(present) or not union_members(present).contains(error_type)) {return}
-    }
-    else if not nominal_parent.has(present) and not is_union(present) {return}
     if not dewy_at(nodes.ptr[d].pos) or has_flag(d NF_EXTERN) or nodes.ptr[d].a =? 0 {return}
-    let bases:array<int64>=[]
-    loop m in value_members(t) {
-        if m =? error_type {bases=[m]; break}
-        if nominal_descends(m error_type) and not error_context.has(m) {bases.push(m)}
-    }
+    let bases=open_error_annotation(t)
     if bases.length =? 0 {return}
     open_error_bases[f]=bases
     open_error_results[f]=t
     fns.ptr[f].ret=0
 }
-open_error_admits=(f:ShapeWord shape:ShapeWord):>bool=>{
-    loop base in open_error_bases[f] {
-        if nominal_descends(shape base) {return true}
+open_error_annotation=(t:ShapeWord):>array<int64>=>{
+    # The exception family includes none, so a result containing it is an
+    # optional. Find its error bases without removing none from the result.
+    let present=if tkind(t) =? 'opt' {telem(t)} else {t}
+    if not rd_context_record {
+        if present not=? error_type and (not is_union(present) or not union_members(present).contains(error_type)) {return []}
     }
-    false
+    else if not nominal_parent.has(present) and not is_union(present) {return []}
+    let bases:array<int64>=[]
+    loop m in value_members(t) {
+        if m =? error_type {bases=[m]; break}
+        if nominal_descends(m error_type) and not error_context.has(m) {bases.push(m)}
+    }
+    bases
+}
+# Each local and each value-producing control in its initializer shares these
+# family bases. Mark only the tail of a block and the branches whose values
+# reach the local. Conditions, statements and nested functions have their own
+# context. O(value branches) per open annotation, O(1) lookup at a join.
+let open_error_locals:dict<int64 array<int64>>=[]
+open_error_local_start=(s:ShapeWord t:ShapeWord):>void=>$unsafe {
+    let root=ShapeWord(nodes.ptr[s].b)
+    if root =? 0 {return}
+    let annotation=ShapeWord(nodes.ptr[s].a)
+    if nodes.ptr[annotation].kind =? 'tname' and nodes.ptr[annotation].aux =? -7 {return}
+    let bases=open_error_annotation(t)
+    if bases.length =? 0 {return}
+    open_error_locals[s]=bases
+    open_error_local_branches(root bases)
+}
+open_error_local_branches=(n:ShapeWord bases:array<int64>):>void=>$unsafe {
+    if n <=? 0 {return}
+    let k=nodes.ptr[n].kind
+    if k =? 'block' {
+        if nkids(n) >? 0 {open_error_local_branches(block_tail(n) bases)}
+    } else if k =? 'if_' or k =? 'iflet' {
+        open_error_locals[n]=bases
+        open_error_local_branches(ShapeWord(nodes.ptr[n].b) bases)
+        open_error_local_branches(ShapeWord(nodes.ptr[n].c) bases)
+    } else if k =? 'coalesce' {
+        open_error_locals[n]=bases
+    } else if k =? 'match_' {
+        open_error_locals[n]=bases
+        loop i in [0..nkids(n)) {open_error_local_branches(ShapeWord(nodes.ptr[kid(n i)].b) bases)}
+    }
+}
+open_error_local_target=(n:ShapeWord expected:ShapeWord value:ShapeWord):>ShapeWord=>{
+    let bases=open_error_locals.get(n)
+    if bases =? none {return expected}
+    open_error_target(expected value bases)
 }
 # A Dewy parameter admits the known contextual alternatives of each written
 # error family. The resulting union is immutable once its instance is used.
@@ -99,20 +133,28 @@ open_error_start=(f:ShapeWord):>void=>$unsafe {
 open_error_admit_type=(f:ShapeWord t:ShapeWord):>void=>$unsafe {
     if error_context.length =? 0 or not open_error_returns.has(f) {return}
     let cur=ShapeWord(ctxs.ptr[cx].ret)
+    ctxs.ptr[cx].ret=int32(open_error_target(cur t open_error_bases[f]))
+}
+open_error_target=(cur:ShapeWord t:ShapeWord bases:array<int64>):>ShapeWord=>{
+    if cur =? t or error_context.length =? 0 {return cur}
     let have=value_members(cur)
     let added=false
     loop m in value_members(t) {
-        if error_context.has(m) and open_error_admits(f m) and not have.contains(m) {
-            have.push(m)
-            added=true
+        if not error_context.has(m) or have.contains(m) {continue}
+        loop base in bases {
+            if nominal_descends(m base) {have.push(m); added=true; break}
         }
     }
-    if added {ctxs.ptr[cx].ret=int32(mk_union(have))}
+    if added {mk_union(have)} else {cur}
 }
 # A tail conditional returns whichever arm runs. Admit their contextual
 # error types before coercing either arm to the result's union. Other
 # conditionals can have the same expected type without returning from here.
 open_error_tail_join=(n:ShapeWord left:ShapeWord right:ShapeWord expected:ShapeWord):>ShapeWord=>$unsafe {
+    if open_error_locals.length >? 0 and open_error_locals.has(n) {
+        let bases=open_error_locals[n]
+        return open_error_target(open_error_target(expected left bases) right bases)
+    }
     if cx <? 0 {return expected}
     let f=ShapeWord(ctxs.ptr[cx].inst)
     if not open_error_returns.has(f) {return expected}
@@ -124,6 +166,7 @@ open_error_tail_join=(n:ShapeWord left:ShapeWord right:ShapeWord expected:ShapeW
 # So for a direct tail match: each arm's contextual error types, as the arm is checked, before
 # it is coerced to the result's union (checker_match). O(members).
 open_error_tail_arm=(n:ShapeWord arm:ShapeWord expected:ShapeWord):>ShapeWord=>$unsafe {
+    if open_error_locals.length >? 0 and open_error_locals.has(n) {return open_error_local_target(n expected arm)}
     if cx <? 0 {return expected}
     let f=ShapeWord(ctxs.ptr[cx].inst)
     if not open_error_returns.has(f) {return expected}
