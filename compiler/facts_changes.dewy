@@ -17,7 +17,7 @@ from p"facts_index_writes.dewy" import (fact_add_projection)
 from p"facts_value_queries.dewy" import (fact_binding fact_bound fact_truth)
 from p"facts_projection_queries.dewy" import (fact_projection_after fact_projection_find fact_projection_first)
 from p"facts_row_queries.dewy" import (fact_incident)
-from p"facts_forgets.dewy" import (fact_drop_forget fact_drop_region fact_call_write fact_forget fact_forget_call fact_holds_contract fact_path_call_effects fact_resolved_callee fact_exposed)
+from p"facts_forgets.dewy" import (fact_callable_write_free fact_drop_forget fact_drop_region fact_call_write fact_forget fact_forget_call fact_holds_contract fact_path_call_effects fact_resolved_callee fact_exposed)
 from p"facts_ranges.dewy" import (fact_floor_call)
 from p"facts_arrays.dewy" import (fact_array_call)
 from p"facts_library.dewy" import (fact_keeps_length_call)
@@ -255,6 +255,13 @@ fact_enum_cast=(n:ChangeWord):>bool=>$unsafe {
 # Numeric conversions between floats and integers write nothing.
 fact_pure_conversion=(n:ChangeWord):>bool=>$unsafe {
     let aux=nodes.ptr[n].aux
+    # Changing a callback's static effect row only retypes its handle. Its operand
+    # has already run, and calling the handle is a separate checked operation.
+    if aux =? int32(int64(CV.none_)) {
+        let from_kind=tkind(ntype(ChangeWord(nodes.ptr[n].a)))
+        let to_kind=tkind(ntype(n))
+        if from_kind =? 'callable' and (to_kind =? 'fn_' or to_kind =? 'callable') or from_kind =? 'fn_' and to_kind =? 'callable' {return true}
+    }
     # (a union's value re-tagged for a wider or narrower union, `or_throw`'s
     # remaining members: no copy hook runs, nothing is written)
     if aux =? int32(int64(CV.union_)) or aux =? int32(int64(CV.arr2fixed)) {return ownership_decls.length =? 0 or not ownership_fact_type(ntype(n))}
@@ -677,7 +684,11 @@ fact_changes_walk=(n:ChangeWord @s:FactState at:ChangeWord reason:FactReason='lo
     else if k =? 'call' and (nodes.ptr[n].aux =? 0 or fact_resolved_callee(n) >? 0) {fact_path_call_effects(n @s)}
     else if k =? 'call' and nodes.ptr[n].aux =? 2 {s=s}
     else if k =? 'intrinsic' and (fact_reads_only(nodes.ptr[n].aux as IN) or fact_hook_free_resize(n)) {s=s}
-    else if k =? 'call' {fact_forget_call(@s n reason at)}
+    else if k =? 'call' {
+        # Only a closed write-free callable with no place arguments preserves exposed roots.
+        # The callee expression and every operand are still visited below for their own writes.
+        if nodes.ptr[n].aux not=? 1 or not fact_callable_write_free(n) {fact_forget_call(@s n reason at)}
+    }
     else if k =? 'intrinsic' or k =? 'lambda' and ownership_decls.length not=? 0 or k =? 'partial' and fact_partial_opaque(n) or k =? 'fnref' and fact_handle_opaque(n) {fact_forget(@s at reason)}
     let mask=fact_change_children(n)
     if mask <? 0 {fact_forget(@s at reason true); return}
