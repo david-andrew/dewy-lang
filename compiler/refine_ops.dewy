@@ -1,12 +1,14 @@
 $runtime_checks
 from p"proof_check.dewy" import (proof_check proof_count proof_dict_size proof_violation)
 from p"numeric_library_types.dewy" import (is_nd)
+from p"nd_contracts.jo" import (nd_entry_arg_checks nd_mutable_signatures)
+from p"nd_contract_query.dewy" import (nd_mutable_types)
 from p"checker_state.dewy" import (cd_str_sets_any local_outer local_vreg)
 from p"checker_runtime_functions.dewy" import (runtime_fn)
 from p"expression_types.dewy" import (ntype)
 from p"checked_expression_nodes.dewy" import (mk_ident_global mk_ident_local)
 
-from p"ast.jo" import (lists nodes)
+from p"ast.jo" import (lists mk nodes)
 from p"check.jo" import (FK_GENERATOR LF_CAPTURE LF_MUTPARAM fns globals locals)
 from p"refine_transfers.dewy" import (ref_generator_copy)
 from p"checker_types.dewy" import (TypeInfo)
@@ -45,7 +47,7 @@ from p"secrets.jo" import (secret_checks)
 from p"witness.jo" import (wit_holder_text)
 from p"witness_nodes.dewy" import (wit_text)
 from p"witness_ops.dewy" import (wit_op wit_ref_text)
-from p"node_store.dewy" import (node_aux2)
+from p"node_store.dewy" import (node_aux2 node_with_aux2)
 
 RefineOpWord:type=int64<overflow='wrap'>
 ref_addr_max=():>int64=>{
@@ -454,13 +456,38 @@ ref_gen_check=(n:int64 self:int64 args:array<int64> arg_types:array<int64>):>voi
 }
 # Each refined argument of a call is checked against the arguments as passed;
 # mutable arguments are read through their places once, before the first check.
+# Whether f has a `@` record argument with an entry contract. O(params).
+ref_entry_record_fn=(f:int64):>bool=>$unsafe {
+    loop contract in nd_mutable_types(f) {
+        if contract not=? 0 and tkind(representation_type(contract)) =? 'struct_' and not is_nd(representation_type(contract)) {return true}
+    }
+    false
+}
+# A direct call of f whose `@` record arguments carry entry contracts (refine_rare
+# ref_record_entry_contracts): where the facts never looked at the call (a `$runtime_checks`
+# scope demands nothing), its checks are made here, unproven, so refine_gen_args tests
+# them as it tests any unproven argument contract. O(params).
+ref_entry_checks_ensure=(f:int64 args:array<int64>):>void=>$unsafe {
+    let contracts=nd_mutable_types(f)
+    loop i in 0.. and contract in contracts {
+        if contract =? 0 or i >=? args.length or tkind(representation_type(contract)) not=? 'struct_' or is_nd(representation_type(contract)) {continue}
+        let arg=args[i]
+        if nd_entry_arg_checks.has(arg) {continue}
+        let c=mk('conv' nodes.ptr[arg].pos)
+        nodes[c].a=int32(arg)
+        nodes[c].aux=int32(int64(CV.refinement))
+        nodes[c].op_ext=node_with_aux2(nodes[c].op_ext (int32(contract)))
+        nodes[c].type=int32(representation_type(contract))
+        nd_entry_arg_checks[arg]=c
+    }
+}
 refine_gen_args=(args:array<int64> values:array<int64> offset:int64 mutmask:int64=0):>void=>$unsafe {
     let has_ref=false
     let ap=args.ptr
     let na:RefineOpWord=RefineOpWord(args.length)
     loop k in [RefineOpWord(0)..na) {
         let index:RefineOpWord=RefineOpWord(ap[k])
-        if nodes.ptr[index].kind =? 'conv' and nodes.ptr[index].aux =? int32(int64(CV.refinement)) or ref_arm_check(index) not=? 0 or ref_union_arms.length >? 0 and node_aux2(nodes.ptr[index].op_ext) =? 0 and ref_union_arms.has(index) or ref_opt_arms.length >? 0 and ref_opt_arms.has(index) {has_ref=true; break}
+        if nodes.ptr[index].kind =? 'conv' and nodes.ptr[index].aux =? int32(int64(CV.refinement)) or ref_arm_check(index) not=? 0 or ref_union_arms.length >? 0 and node_aux2(nodes.ptr[index].op_ext) =? 0 and ref_union_arms.has(index) or ref_opt_arms.length >? 0 and ref_opt_arms.has(index) or nd_entry_arg_checks.length >? 0 and nd_entry_arg_checks.has(index) {has_ref=true; break}
     }
     if not has_ref {return}
     let captured:array<int64>=[]
@@ -476,7 +503,9 @@ refine_gen_args=(args:array<int64> values:array<int64> offset:int64 mutmask:int6
         let arm=ref_arm_check(n)
         let arms=ref_union_arms.length >? 0 and node_aux2(nodes.ptr[n].op_ext) =? 0 and ref_union_arms.has(n)
         let opt_arm:RefineOpWord=if ref_opt_arms.length >? 0 and ref_opt_arms.has(n) {RefineOpWord(ref_opt_arms[n])} else {0}
-        if arm =? 0 and not arms and opt_arm =? 0 and (nodes.ptr[n].kind not=? 'conv' or nodes.ptr[n].aux not=? int32(int64(CV.refinement))) {continue}
+        # (a `@` record argument's entry contract: refine_rare ref_record_entry_contracts)
+        let entry=if nd_entry_arg_checks.length >? 0 {nd_entry_arg_checks.get(n) ?? 0} else {RefineOpWord(0)}
+        if arm =? 0 and not arms and opt_arm =? 0 and entry =? 0 and (nodes.ptr[n].kind not=? 'conv' or nodes.ptr[n].aux not=? int32(int64(CV.refinement))) {continue}
         if not loaded {
             loaded=true
             let atp=arg_types.ptr
@@ -485,7 +514,8 @@ refine_gen_args=(args:array<int64> values:array<int64> offset:int64 mutmask:int6
                 if j <? 62 and mm & (RefineOpWord(1) << j) not=? 0 {captured[j]=load_val(representation_type(RefineOpWord(atp[j])) captured[j] 0)}
             }
         }
-        if arms {ref_gen_union_arms(n captured[i] captured arg_types)}
+        if entry not=? 0 {ref_gen_check(entry captured[i] captured arg_types)}
+        else if arms {ref_gen_union_arms(n captured[i] captured arg_types)}
         else if opt_arm not=? 0 {ref_gen_opt_arm(n opt_arm captured[i] captured arg_types)}
         else if arm not=? 0 {
             ref_gen_check(arm ref_arm_values[arm] captured arg_types)

@@ -17,7 +17,7 @@ from p"checked_expression_nodes.dewy" import (bc_assign bc_bin capture_value typ
 from p"expr.jo" import (CV)
 from p"call_argument_checks.dewy" import (unnamed)
 from p"ast.jo" import (NF_CHECKED NF_MUT NF_RDONLY add_flag clone has_flag kid kids mk nkids nodes set_list NF_RECORD)
-from p"check.jo" import (FK_GENERATOR FK_LAMBDA LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CONST LF_EXPOSED LF_MUTPARAM LF_READ LF_SHARED ctxs cx fns globals locals syms lib_dir refine_deferred)
+from p"check.jo" import (decl_infos modules FK_GENERATOR FK_LAMBDA LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CONST LF_EXPOSED LF_MUTPARAM LF_READ LF_SHARED ctxs cx fns globals locals syms lib_dir refine_deferred)
 from p"checker_store_checks.dewy" import (assign_value)
 from p"checker_compound_values.dewy" import (compound_checked)
 from p"checker_selector_capture.dewy" import (index_update_path)
@@ -45,13 +45,13 @@ from p"math_ops.dewy" import (math_call math_word)
 from p"node_store.dewy" import (Node node_aux2 node_op node_sval node_with_aux2 node_with_op)
 from p"refine_strings.dewy" import (ref_str_set_index ref_str_set_reset)
 from p"checker_state.dewy" import (cac_fast_ref_self cac_fast_total_dict cd_str_sets_any)
-from p"nd_contracts.jo" import (nd_shape_predicates)
+from p"nd_contracts.jo" import (nd_shape_predicates nd_mutable_signatures)
 from p"refine.jo" import (RefArrayCall ref_arm_checks ref_opt_arms ref_union_arms ref_addr_type ref_declaring ref_gen_site ref_holder_name ref_predicates ref_selector_message ref_self_active ref_self_elements ref_self_established ref_spans refine_bindings refine_owners refine_requests str_sets total_literals total_dict_seen ref_pair_hints ref_length_operands ref_nd_receivers ref_pair_after ref_self_direct ref_self_shrinks ref_holder_elems refine_arg_node refine_arg_target refine_active ref_narrowing ref_sib_sums str_set_types)
 from p"refine_transfers.dewy" import (ref_assume ref_value)
 from p"refine_metadata.dewy" import (is_total_dict nd_shaped_mut_args ref_dependent_ancestor ref_interval ref_place_alias refine_storage representation_type str_set_of ref_safe_path_ancestor ref_dependent_record ref_storage_contract ref_repr_match ref_field_refined ref_field_store_type ref_has_fields ref_has_formals mk_refined mk_refined_lit ref_intern)
 from p"refine_siblings.dewy" import (ref_held_element ref_sib_holder ref_pair_call_finish ref_sib_in_place ref_sib_self_grows ref_pair_record ref_pair_role ref_pair_rewrite ref_pair_hint ref_pair_op_name ref_pair_reads ref_pair_validation ref_sib_free ref_sib_permutable ref_sib_dict_field ref_sib_field ref_sib_nested ref_sib_contract ref_sib_extension ref_sib_place_field ref_sib_value ref_sib_run_value ref_sib_run_checked)
 from p"refine_ops.dewy" import (call_result_type copy_checked ref_addr_max ref_length_literal ref_own_length ref_path_length ref_self_contract ref_self_k ref_self_lower_bound ref_self_published ref_type_contains str_set_const total_dict_keys ref_self_shrink ref_self_resolve ref_without_name)
-from p"refine_predicates.dewy" import (ref_atoms_have_kind ref_op_rank)
+from p"refine_predicates.dewy" import (ref_atoms_have_kind ref_atoms_projections_only ref_op_rank)
 from p"refine_resolve.dewy" import (ref_resolve_atoms)
 from p"refine_rational.dewy" import (ref_rational_atoms)
 from p"rational_types.dewy" import (bundled_rational_type)
@@ -65,11 +65,11 @@ from p"type_refinement.dewy" import (tr_limit)
 from p"type_value_arguments.dewy" import (integer_parameter_literal integer_parameter_type)
 from p"types.jo" import (T_I16 T_I32 T_I8 T_INT T_MATH_INT T_NEVER T_STR T_U16 T_U32 T_U64 T_U8 T_VOID fields has_var is_int prune struct_targ structs tkind type_eq types union_members)
 from p"union_conversion_nodes.dewy" import (union_arm_holder union_arms_within)
-from p"util.jo" import (files name_of names pos_file pos_off pos_in_lib err_notes)
+from p"util.jo" import (intern files name_of names pos_file pos_off pos_in_lib err_notes)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"safe_paths.jo" import (ut_safe_used)
 from p"directive_rules.dewy" import (dir_defer)
-from p"witness_ops.dewy" import (wit_context wit_fail)
+from p"witness_ops.dewy" import (wit_context wit_fail wit_member_spellings wit_path_text)
 from p"witness_nodes.dewy" import (wit_text)
 from p"ir.jo" import (VI)
 from p"ir_builders.dewy" import (e_bin e_call e_iconst)
@@ -77,6 +77,8 @@ from p"lower_primitives.dewy" import (e_call_nr e_daddr loc_data rt str_data)
 from p"map_coverage.dewy" import (coverage_key coverage_total coverage_reset coverage_enable)
 from p"refine_projection.dewy" import (ref_types_projection)
 from p"checker_state.dewy" import (RefineBindings local_outer psite_pause psite_resume)
+from p"checker_method_receiver.dewy" import (module_of_type)
+from p"checker_signature.dewy" import (fn_sig_ensure)
 from p"nd_contracts.jo" import (nd_contracts_reset)
 from p"checker_captures.dewy" import (capture_local)
 from p"checker_global_initialization.dewy" import (ensure_global)
@@ -1535,6 +1537,16 @@ resolve_refinement=(n:int64):>int64=>$unsafe {
     rare_bindings[0].base_type=previous_base
     if ref_atoms_have_kind(atoms 6) {ref_self_validate(atoms base nodes.ptr[n].pos)}
     let rep=representation_type(base)
+    let record=tkind(rep) =? 'struct_'
+    if record {
+        let unfolded:array<RefAtom>=[]
+        loop atom in atoms {
+            if atom.a.kind =? 0 and atom.a.path.length >? 0 {atom.a.path=ref_unfold_term(base atom.a.path nodes.ptr[n].pos)}
+            if atom.b.kind =? 0 and atom.b.path.length >? 0 {atom.b.path=ref_unfold_term(base atom.b.path nodes.ptr[n].pos)}
+            unfolded.push(atom)
+        }
+        atoms=unfolded
+    }
     let expected=if tkind(rep) =? 'array' or tkind(rep) =? 'str_' {T_INT} else {rep}
     loop atom in atoms {
         if rational {break}
@@ -1545,6 +1557,14 @@ resolve_refinement=(n:int64):>int64=>$unsafe {
             if refine_bindings.fields.length >? 0 and atom.b.kind =? 2 {fatal(nodes.ptr[n].pos "record field refinement dependencies must name siblings or stable lexical bindings");}
             if atoms.length not=? 1 {fatal(nodes.ptr[n].pos "a membership refinement stands alone: `<(in? w)>`, with no other condition")}
             continue
+        }
+        # A record's contract compares its projections (`s:Stack<s.count >? 0>`, a field or a
+        # member unfolded to one, refine_resolve): never the record itself. Each projection
+        # takes the representation of the first projection in its comparison. O(path).
+        if record {
+            if atom.a.kind =? 0 and atom.a.path.length =? 0 or atom.b.kind =? 0 and atom.b.path.length =? 0 {fatal(nodes.ptr[n].pos "a record's refinement compares its fields or members, as `s:Stack<s.count >? 0>`");}
+            let first=if atom.a.kind =? 0 {atom.a} else {atom.b}
+            expected=if first.kind =? 0 {ref_projection_type(base first.path nodes.ptr[n].pos)} else {T_INT}
         }
         loop term in [atom.a atom.b] {
             if refine_bindings.fields.length >? 0 and term.kind =? 2 {fatal(nodes.ptr[n].pos "record field refinement dependencies must name siblings or stable lexical bindings");}
@@ -1717,8 +1737,134 @@ ref_projection_type=(root:int64 path:array<int64> pos:int64):>int64=>$unsafe {
     if result.error =? 3 {fatal(pos "unknown refinement field");}
     result.type
 }
+# A record contract's members, `s:Stack<s.length >? 0>`: a function of the record that
+# takes only it (a method, or `length = (s:Stack) => ...` in the record's module) and whose
+# body is a projection of its receiver (`items.length`, `count`, `inner.size`) is unfolded to
+# that projection, so a call's facts prove it from the caller's check (`if s.length >? 0`,
+# which facts read through the same body) and the callee assumes it at entry. Assumption:
+# a body that only reads fields and lengths has no effects and gives the same value for an
+# unchanged record, so wherever the record is unchanged the projection equals the member's
+# result; a write between check and call invalidates the projection's facts as it would the
+# field's. A body that calls, computes or branches is no projection and is rejected.
+# O(path * (overloads of the name + body path)), members nested at most 8 deep.
+ref_unfold_path=(root:int64 path:array<int64> pos:int64 depth:int64):>array<int64>=>$unsafe {
+    if depth >? 8 {fatal(pos "refinement members nest too deeply")}
+    let out:array<int64>=[]
+    loop selector in path {
+        let t=prune(if out.length =? 0 {representation_type(root)} else {ref_projection_type(root out pos)})
+        if tkind(t) not=? 'struct_' or (types.ptr[t].flags & 1) not=? 0 {
+            out.push(selector)
+            continue
+        }
+        let si=RefineRareWord(types.ptr[t].st)
+        if not structs.ptr[si].resolved {check_struct_fields(si)}
+        let name=if selector =? -1 {intern("length")} else {selector}
+        let field=false
+        loop i in [0..RefineRareWord(structs.ptr[si].nfields)) {
+            if RefineRareWord(fields.ptr[RefineRareWord(structs.ptr[si].fields) + i].name) =? name {field=true}
+        }
+        if field {
+            out.push(name)
+            continue
+        }
+        loop step in ref_member_path(t name pos depth) {out.push(step)}
+    }
+    out
+}
+# A record contract on a `@` parameter, `pop = (@s:Stack<s.length >? 0>)`, constrains the
+# entry value, as a shaped `@` parameter does: each call proves it of the place it lends,
+# the body assumes it, and the body's writes end it (pop may empty the stack). The
+# parameter keeps the plain record type, so the caller's place needs no storage contract;
+# the contract travels as the parameter's entry obligation (nd_contract_query
+# nd_mutable_types: checked at each call, assumed at entry). O(params).
+ref_record_entry_contracts=(decl:int64 @params:array<int64>):>void=>$unsafe {
+    let borrowed:array<int64>=[]
+    loop i in [0..min(params.length nkids(decl))) {
+        if not has_flag(kid(decl i) NF_MUT) {continue}
+        let t=prune(params[i])
+        if types.ptr[t].kind not=? 'refined' or tkind(representation_type(t)) not=? 'struct_' {continue}
+        if not ref_atoms_projections_only(ref_predicates[RefineRareWord(types.ptr[t].st)]) {continue}
+        if borrowed.length =? 0 {borrowed=nd_mutable_signatures.get(decl) ?? fill(int64(0) params.length)}
+        borrowed[i]=t
+        params[i]=RefineRareWord(types.ptr[t].elem)
+    }
+    if borrowed.length >? 0 {nd_mutable_signatures[decl]=borrowed}
+}
+# (and its written spelling, kept for messages: witness_ops wit_member_spellings)
+ref_unfold_term=(root:int64 path:array<int64> pos:int64):>array<int64>=>{
+    let unfolded=ref_unfold_path(root path pos 0)
+    if unfolded not=? path {
+        let key=wit_path_text(unfolded)
+        if not wit_member_spellings.has(key) {wit_member_spellings[key]=wit_path_text(path)}
+    }
+    unfolded
+}
+# The projection member `name` of record type rt gives, from its receiver.
+ref_member_path=(rt:int64 name:int64 pos:int64 depth:int64):>array<int64>=>$unsafe {
+    let m=module_of_type(rt)
+    let s=if m >=? 0 {modules.ptr[m].names.get(name) ?? 0} else {0}
+    let found:RefineRareWord=0
+    loop s not=? 0 and found =? 0 {
+        let d=RefineRareWord(syms.ptr[s].decl)
+        if syms.ptr[s].kind =? 'fns' and d not=? 0 and nkids(d) =? 1 and ref_member_of(d rt) {found=d}
+        s=RefineRareWord(syms.ptr[s].next)
+    }
+    if found =? 0 {fatal(pos "{dt(rt)} has no field or member '{name_of(name)}' for this refinement; a member it names takes only the record, as `{name_of(name)} = () => ...`")}
+    let receiver=RefineRareWord(nodes.ptr[kid(found 0)].name)
+    let body=ref_member_body(RefineRareWord(nodes.ptr[found].b) receiver)
+    let path:array<int64>=[]
+    if not ref_member_expr(body receiver rt @path) {
+        fatal(pos "refinement member '{name_of(name)}' must give a field or a length of {dt(rt)}, as `{name_of(name)} = () => items.length`; the caller's check then proves it")
+
+    }
+    ref_unfold_path(rt path pos depth + 1)
+}
+# (a checked body declares its by-value receiver first, with no value)
+# (its one parameter is exactly the record: method_decl_for admits any record)
+ref_member_of=(d:int64 rt:int64):>bool=>$unsafe {
+    let di=fn_sig_ensure(d)
+    decl_infos.ptr[di].sig.params.length =? 1 and type_eq(prune(decl_infos.ptr[di].sig.params[0]) rt)
+}
+ref_member_body=(n0:int64 receiver:int64):>int64=>$unsafe {
+    let n=n0
+    loop n not=? 0 and nodes.ptr[n].kind =? 'block' {
+        let only:RefineRareWord=0
+        loop st in kids(n) {
+            if nodes.ptr[st].kind =? 'vardecl' and nodes.ptr[st].a =? 0 and RefineRareWord(nodes.ptr[st].name) =? receiver {continue}
+            if only not=? 0 {return 0}
+            only=st
+        }
+        n=only
+        if n not=? 0 and (nodes.ptr[n].kind =? 'exprstmt' or nodes.ptr[n].kind =? 'return_') {n=RefineRareWord(nodes.ptr[n].a)}
+    }
+    n
+}
+# Whether e reads only its receiver's fields and lengths: their path, in order. O(e's path).
+ref_member_expr=(e:int64 receiver:int64 rt:int64 @path:array<int64>):>bool=>$unsafe {
+    if e =? 0 {return false}
+    let k=nodes.ptr[e].kind
+    if k =? 'ident' {
+        let name=RefineRareWord(nodes.ptr[e].name)
+        if name =? receiver {return true}
+        # (a method's body names its record's fields bare)
+        let si=RefineRareWord(types.ptr[rt].st)
+        loop i in [0..RefineRareWord(structs.ptr[si].nfields)) {
+            if RefineRareWord(fields.ptr[RefineRareWord(structs.ptr[si].fields) + i].name) =? name {
+                path.push(name)
+                return true
+            }
+        }
+        return false
+    }
+    if k not=? 'field' {return false}
+    if not ref_member_expr(RefineRareWord(nodes.ptr[e].a) receiver rt @path) {return false}
+    let name=RefineRareWord(nodes.ptr[e].name)
+    path.push(if name_of(name) =? "length" {-1} else {name})
+    true
+}
 # A fresh compilation's refinement state. Jo owns every table; each is replaced whole.
 refine_reset=():>void=>{
+    wit_member_spellings=dict<string string>()
     ref_membership_seen=false
     ref_membership_fields=false
     ref_named_locals=[]

@@ -2001,7 +2001,15 @@ wit_divisor=(n:WitWord s:FactState divisor:WitWord zero:WitWord operand:WitWord 
     }
     wit_unknown(n fact_bound(s divisor) "divisor is nonzero" 0 relation divisor=operand repair=repair needs=needs)
 }
+# A record contract's member as its author wrote it (`.length`), by the projection it
+# was unfolded to (`.items.length`, refine_rare ref_unfold_path): messages speak the
+# library's API, not its fields. O(path) per message.
+let wit_member_spellings:dict<string string>=[]
 wit_ref_text=(term:RefTerm self:string):>string=>$unsafe {
+    if term.kind =? 0 and wit_member_spellings.length >? 0 {
+        let written=wit_member_spellings.get(wit_path_text(term.path)) ?? ""
+        if written not=? "" {return "{self}{written}{wit_offset_text(term.offset)}"}
+    }
     let text=""
     if term.kind =? 0 {text=self}
     else if term.kind =? 6 {text=wit_holder_text}
@@ -2009,13 +2017,17 @@ wit_ref_text=(term:RefTerm self:string):>string=>$unsafe {
     else if term.kind =? 3 {text=name_of(WitWord(locals.ptr[term.value].name))}
     else if term.kind =? 10 {text=name_of(WitWord(globals.ptr[term.value].name))}
     if text =? "" {return ""}
-    loop selector in term.path {
+    "{text}{wit_path_text(term.path)}{wit_offset_text(term.offset)}"
+}
+wit_path_text=(path:array<int64>):>string=>$unsafe {
+    let text=""
+    loop selector in path {
         if selector =? -1 {text="{text}.length"}
         else if selector =? -2 {text="{text}.length.length"}
         else if selector <=? -3 {text="{text}.length[{-3 - selector}]"}
         else {text="{text}.{name_of(selector)}"}
     }
-    "{text}{wit_offset_text(term.offset)}"
+    text
 }
 wit_ref_side=(term:RefTerm value:WitWord n:WitWord self:string):>WitSide=>$unsafe {
     if term.kind =? 0 and term.path.length =? 0 {

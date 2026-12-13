@@ -2,7 +2,7 @@ $runtime_checks
 
 from p"checker_types.dewy" import (TypeInfo StructInfo tf_nd_seen)
 from p"refinement_types.dewy" import (RefAtom RefTerm FactBound FactReason FACT_MIN FACT_MAX)
-from p"refine_predicates.dewy" import (ref_atoms_intern ref_atoms_interval ref_atoms_length_only)
+from p"refine_predicates.dewy" import (ref_atoms_intern ref_atoms_interval ref_atoms_length_only ref_atoms_projections_only)
 from p"refine_intervals.dewy" import ref_type_intervals
 from p"type_inference.dewy" import (TypeInferenceInput tu_prune tu_has_var tu_targ)
 from p"type_constructors.dewy" import (tb_mk_array tb_mk_packed_array tb_mk_fixed tb_mk_packed_fixed tb_mk_opt tb_mk_tuple)
@@ -31,6 +31,7 @@ type_refinement_bind=(input:ptr<TypeInferenceInput> predicates:ptr<array<array<R
 }
 tr_intern=(atoms:array<RefAtom>):>RWord=>$unsafe {ref_atoms_intern(@tr_predicates[0] atoms)}
 tr_length_only=(predicate:RWord):>bool=>$unsafe {ref_atoms_length_only(tr_predicates[0][predicate])}
+tr_projections_only=(predicate:RWord):>bool=>$unsafe {ref_atoms_projections_only(tr_predicates[0][predicate])}
 tr_fixed_len=(t:RWord):>RWord=>$unsafe {RWord(tr_types[0].ptr[tu_prune(t)].bits)}
 tr_is_int=(t:RWord):>bool=>$unsafe {tr_types[0].ptr[tu_prune(t)].kind =? 'int_'}
 tr_is_nd=(t0:RWord):>bool=>$unsafe {
@@ -94,7 +95,7 @@ tr_make=(base0:RWord predicate0:RWord position:RWord=(-1) compact:bool=false):>R
     let membership=tr_predicates[0][predicate].length =? 1 and tr_predicates[0][predicate][0].op =? 'kw_in'
     # (a rational's comparisons with constants, term kind 11: refine_rational resolved them on one)
     let rational=tr_predicates[0][predicate].length >? 0 and (tr_predicates[0][predicate][0].a.kind =? 11 or tr_predicates[0][predicate][0].b.kind =? 11)
-    if not membership and not rational and not tr_is_int(base) and tr_types[0].ptr[base].kind not=? 'array' and not tu_has_var(base) and not tr_is_nd(base) and not(tr_types[0].ptr[base].kind =? 'str_' and tr_length_only(predicate)) {tr_host[0].fatal(-1  "refinement requires an integer, array or string base")}
+    if not membership and not rational and not tr_is_int(base) and tr_types[0].ptr[base].kind not=? 'array' and not tu_has_var(base) and not tr_is_nd(base) and not(tr_types[0].ptr[base].kind =? 'str_' and tr_length_only(predicate)) and not(tr_types[0].ptr[base].kind =? 'struct_' and tr_projections_only(predicate)) {tr_host[0].fatal(-1  "refinement requires an integer, array or string base")}
     if not tu_has_var(base) and tr_is_int(base) {
         loop atom in tr_predicates[0][predicate] {
             loop term in [atom.a  atom.b] {

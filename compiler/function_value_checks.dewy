@@ -10,13 +10,16 @@ from p"expression_types.dewy" import (ntype)
 from p"call_argument_checks.dewy" import (match_type)
 from p"checker_type_entries.dewy" import (get_fn_inst)
 from p"check.jo" import (fns)
+from p"nd_contracts.jo" import (nd_mutable_signatures)
+from p"numeric_library_types.dewy" import (is_nd)
+from p"refine_metadata.dewy" import (representation_type)
 from p"types.jo" import (fn_type_pack has_var prune targ tkind type_eq types)
 from p"checker_signature.dewy" import (fn_sig)
 from p"checks_call_errors.dewy" import (fn_has_defaults game_name_hint)
 from p"callable_checks.dewy" import (fn_adapts)
 from p"checker_state.dewy" import (psite_note)
 from p"callable_compatibility.dewy" import (fn_adapter)
-from p"util.jo" import (files intern name_of pos_file)
+from p"util.jo" import (err_notes files intern name_of pos_file)
 from p"float_ops.dewy" import (ff_note_ref)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"effects.jo" import (effects_active)
@@ -161,6 +164,19 @@ fn_value=(n:int64 expected:int64 explicit_types:array<int64>=[] mod:int64=-1 clo
     if dir_floats_any {ff_note_ref(d)}
     loop i in [0..fns.ptr[f].ptypes.length) {
         if has_flag(kid(d i) NF_MUT) {mm |= 1 << i}
+    }
+    # (a `@` record contract is proven at each direct call and the body assumes it, so a
+    # handle, which no call site checks, cannot carry it: refine_rare ref_record_entry_contracts)
+    if d not=? 0 and nd_mutable_signatures.length >? 0 {
+        let entry=nd_mutable_signatures.get(d) ?? []
+        loop i in 0.. and t in entry {
+            if t not=? 0 and tkind(representation_type(t)) =? 'struct_' and not is_nd(representation_type(t)) {
+                let nm=name_of(FunctionValueChecksWord(nodes.ptr[d].name))
+                let pn=name_of(FunctionValueChecksWord(nodes.ptr[kid(d i)].name))
+                err_notes.push([(-1) "help: call '{nm}' directly where `{pn}:{dt(t)}` is checked, or pass a function of your own that checks it before calling '{nm}'"])
+                fatal(nodes.ptr[n].pos "'{nm}' cannot be a function value: its callers prove the contract on `@{pn}`, and a call through a handle proves nothing")
+            }
+        }
     }
     nodes[n].kind = 'fnref'
     nodes[n].aux = 0

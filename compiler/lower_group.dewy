@@ -94,7 +94,8 @@ from p"units.jo" import (quantity_base)
 from p"refine.jo" import (ref_predicates ref_union_arms refine_active)
 from p"union_conversion_nodes.dewy" import (union_arm_holder)
 from p"refine_metadata.dewy" import (ref_pair_erased ref_storage_contract representation_type)
-from p"refine_ops.dewy" import (ref_gen_check refine_gen refine_gen_args refine_gen_ctor_arm refine_gen_union_standalone)
+from p"nd_contracts.jo" import (nd_mutable_signatures)
+from p"refine_ops.dewy" import (ref_entry_checks_ensure ref_gen_check refine_gen refine_gen_args refine_gen_ctor_arm refine_gen_union_standalone)
 from p"lower_uniqueness.dewy" import (fn_uniq_cands uq_calls uq_escaped uq_escaped_fields uq_has_defer uq_lambda uq_returned uq_scan uq_written uq_written_fields)
 from p"concurrency.jo" import (concurrency_runtime_needed)
 from p"lower_intrinsics.dewy" import (gen_intrinsic_argv gen_intrinsic_compute_spirv gen_intrinsic_compute_textures gen_intrinsic_embed gen_intrinsic_gpu_kernel gen_intrinsic_shader gen_intrinsic_unreachable gen_intrinsic_zeroed)
@@ -1276,7 +1277,10 @@ gen_direct_call=(f:LGWord args:array<int64> order:array<int64>=[] call_node:LGWo
     let mark=copy_backs.length
     let snaps=arg_snapshots.length
     call_args(args fns.ptr[f].ptypes inst_mutmask(f) @argv f order);
-    if refine_active {refine_gen_args(args argv if vc(ret) =? VC_AGG {1} else {0} inst_mutmask(f));}
+    if refine_active {
+        if nd_mutable_signatures.length >? 0 {ref_entry_checks_ensure(f args)}
+        refine_gen_args(args argv if vc(ret) =? VC_AGG {1} else {0} inst_mutmask(f));
+    }
     # (a `$export` function takes a string as C's `char *`, as C calls it: lower_functions.dewy;
     # a wasm32 `$extern` has no native thunk, so the call site passes `char *` directly too)
     if fns.ptr[f].decl not=? 0 and files.ptr[pos_file(nodes.ptr[LGWord(fns.ptr[f].decl)].pos)].is_dewy and (fns.ptr[f].cabi or target_wasm and has_flag(LGWord(fns.ptr[f].decl) NF_EXTERN)) {
