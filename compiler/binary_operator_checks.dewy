@@ -515,6 +515,27 @@ br_ordered=(t0:int64 depth:int64):>bool=>$unsafe {
     }
     false
 }
+# Values of these two types compare with `=?` element by element: integers of any widths, or
+# arrays of such. O(depth).
+br_values_comparable=(ta0:int64 tb0:int64 depth:int64):>bool=>$unsafe {
+    let ta=prune(ta0)
+    let tb=prune(tb0)
+    if depth >? 8 {return false}
+    if is_int(representation_type(ta)) and is_int(representation_type(tb)) {return true}
+    tkind(ta) =? 'array' and tkind(tb) =? 'array' and br_values_comparable(BinaryOperatorChecksWord(types.ptr[ta].elem) BinaryOperatorChecksWord(types.ptr[tb].elem) depth + 1)
+}
+# Arrays of differently typed integers compared by the prelude's element-by-element helper
+# (lib/prelude/arrays.dewy `__array_values_equal`); `not=?` is its negation.
+br_mixed_array_eq=(n:int64 b:int64 op:Tok):>int64=>$unsafe {
+    let pos=nodes.ptr[n].pos
+    let call=bc_call("__array_values_equal" [BinaryOperatorChecksWord(nodes.ptr[n].a) b] pos)
+    if op =? 'ne' {
+        nodes.ptr[n]=Node(kind='not_' pos=pos a=int32<overflow='wrap'>(call))
+    } else {
+        nodes.ptr[n]=nodes.ptr[call]
+    }
+    check_expr(n T_BOOL)
+}
 br_array_cmp=(n:int64 b:int64 ta:int64 tb:int64 op:Tok):>int64=>$unsafe {
     if n <? 0 {br_noinline_hook()}
     let tka=types.ptr[ta].kind
@@ -548,6 +569,11 @@ br_array_cmp=(n:int64 b:int64 ta:int64 tb:int64 op:Tok):>int64=>$unsafe {
         psite_note(n)
         nodes.ptr[n].type = int32<overflow='wrap'>(T_BOOL)
         return T_BOOL
+    }
+    # (`xs =? ys` with `array<int64>` and `array<int>`: equal when the lengths are and each pair
+    # of elements is, as `x =? y` compares an int64 with an int)
+    if tka =? 'array' and tkb =? 'array' and br_values_comparable(ta tb 0) and not can_coerce(b tb ta) and dewy_at(nodes.ptr[n].pos) {
+        return br_mixed_array_eq(n b op)
     }
     if not can_coerce(b tb ta) {cmp_error(n ta tb)}
     coerce(b ta);

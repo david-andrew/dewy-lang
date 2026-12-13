@@ -256,7 +256,9 @@ def read_library(root: Path, prelude: str) -> Library:
                 continue
             if folder == 'prelude':
                 dp_files.append(path.name)
-                optional['dp'][path.name] = {name for name in names if not name.startswith('_') or name == '__named'}
+                # (`_` names stay private, but for those the checker's own calls name:
+                # `__named`, and `__array_values_equal` for arrays of mixed integer types)
+                optional['dp'][path.name] = {name for name in names if not name.startswith('_') or name in ('__named', '__array_values_equal')}
                 continue
             # checker_startup implicitly loads top-level .jo files; signals.dewy is imported.
             if path.suffix != '.jo':
