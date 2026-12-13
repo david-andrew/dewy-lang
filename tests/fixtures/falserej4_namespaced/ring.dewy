@@ -1,0 +1,64 @@
+# A ring buffer holding at most N values, oldest first. `push` refuses a value
+# when the ring is full; `push_over` replaces the oldest instead. Every operation
+# takes constant time and the storage never grows past N slots.
+#
+# The N slots are made up front from a placeholder value, `ring<T N>(fill)`: a slot
+# that held no value yet could not otherwise be read without a check that panics.
+
+Ring:type = <T N>[
+    slots:array<T length=N>
+    start:int64<0 <=? start <? N> = 0
+    count:int64<0 <=? count <=? N> = 0
+]
+
+ring = <T N>(placeholder:T):>Ring<T N> => Ring<T N>[slots=fill(placeholder N)]
+
+length = <T N>(r:Ring<T N>):>int64 => r.count
+
+is_full = <T N>(r:Ring<T N>):>bool => r.count =? N
+
+is_empty = <T N>(r:Ring<T N>):>bool => r.count =? 0
+
+capacity = <T N>(r:Ring<T N>):>int64 => N
+
+# Where the value at position i (0 is the oldest) is stored.
+slot_of = <T N>(r:Ring<T N> i:int64<0 <=? i <? N>):>int64<v => 0 <=? v and v <? N> => (r.start + i) % N
+
+# Adds value as the newest, or gives Full when the ring holds N values.
+push = <T N>(@r:Ring<T N> value:T):>void | Full => {
+    if r.count >=? N return Full
+    r.slots[slot_of(r r.count)] = value
+    r.count += 1
+}
+
+# Adds value as the newest, dropping the oldest when the ring is full.
+push_over = <T N>(@r:Ring<T N> value:T):>void => {
+    if r.count <? N {
+        r.slots[slot_of(r r.count)] = value
+        r.count += 1
+        return
+    }
+    r.slots[r.start] = value
+    r.start = (r.start + 1) % N
+}
+
+# Removes and gives the oldest value: check `r.count >? 0` (or `not r.is_empty`) first.
+pop = <T N>(@r:Ring<T N r.count >? 0>):>T => {
+    let value = r.slots[r.start]
+    r.start = (r.start + 1) % N
+    r.count -= 1
+    return value
+}
+
+# The oldest value: check `r.count >? 0` first.
+peek = <T N>(r:Ring<T N r.count >? 0>):>T => r.slots[r.start]
+
+# The value at position i, the oldest at 0: `loop x in r` visits them oldest first.
+__index__ = <T N>(r:Ring<T N> i:int64<0 <=? i <? r.count>):>T => {
+    return r.slots[slot_of(r i)]
+}
+
+# Replaces the value at position i.
+__setindex__ = <T N>(@r:Ring<T N> i:int64<0 <=? i <? r.count> value:T):>void => {
+    r.slots[slot_of(r i)] = value
+}
