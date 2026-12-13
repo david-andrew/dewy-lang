@@ -29,7 +29,7 @@ changes. Wall clock only on a quiet pinned machine or a CI runner. Kernels:
    Dogfood rounds alternate discovery and fix. Coverage rounds on value layouts,
    refinements, concurrency, FFI, real arm64 (Pi 4), browsers and GPU are done (12-08);
    sweeps by domain (scripts, numeric, net, games, data structures, systems, text)
-   continue. Follow-up: real f64 in shaders where `shaderFloat64` exists.
+   continue.
 2. **Compile speed** (goal 200–250k met on every flagship: 300–457k, 11-27). Moonshot toward 1M processed lines/s under way (Neon, plan in
    [moonshot-round1](docs/design/proposals/compile-speed/moonshot-round1.md)): it owns
    compiler storage/AST/IR layout, walk structure and code generation, including
