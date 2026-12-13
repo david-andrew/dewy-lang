@@ -39,6 +39,8 @@ let generator_name:TypeNameWord=0
 let rtn_flags:array<uint8>=[]
 let rtn_flags_p:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
 let rtn_flags_n:TypeNameWord=0
+let rtn_jo_info:array<uint16>=[]
+let rtn_jo_info_p:ptr<uint16>=$unsafe (uint64(0) as ptr<uint16>)
 let rtn_prim_struct:TypeNameWord=-1
 let rtn_last_file:TypeNameWord=-1
 let rtn_last_dewy:bool=false
@@ -215,12 +217,20 @@ rtn_build_flags=():>void=>$unsafe {
     if secret_name >=? lim {lim=secret_name + 1}
     if generator_name >=? lim {lim=generator_name + 1}
     loop [k _] in universe {if k >=? lim {lim=k + 1}}
-    if lim <=? 0 {rtn_flags=[]; rtn_flags_p=uint64(0) as ptr<uint8>; rtn_flags_n=0; rtn_prim_p=rtn_flags_p; rtn_prim_n=0; rtn_prim_struct=-1; return}
+    if lim <=? 0 {rtn_flags=[]; rtn_flags_p=uint64(0) as ptr<uint8>; rtn_flags_n=0; rtn_jo_info=[]; rtn_jo_info_p=uint64(0) as ptr<uint16>; rtn_prim_p=rtn_flags_p; rtn_prim_n=0; rtn_prim_struct=-1; return}
     let tbl=fill(uint8(0) lim)
+    let jinfo=fill(uint16(0) lim)
     let jn=jo_type_names.length
     let jp=jo_type_names.ptr
     let tp=tbl.ptr
-    loop i in [0..jn) {if jp[i] {tp[i]=uint8(1)}}
+    let jip=jinfo.ptr
+    loop i in [0..jn) {
+        if jp[i] {
+            tp[i]=uint8(1)
+            let w=name_of(i) as array<uint8>
+            if w.length >=? 2 {jip[i]=uint16<overflow='wrap'>((w.length << 8) | TypeNameWord(w.ptr[1]))}
+        }
+    }
     if ut_safe_name >? 0 {tp[ut_safe_name]=uint8(2)}
     if rational_name >? 0 {tp[rational_name]=uint8(2)}
     if secret_name >? 0 {tp[secret_name]=uint8(2)}
@@ -228,6 +238,8 @@ rtn_build_flags=():>void=>$unsafe {
     rtn_flags=tbl
     rtn_flags_p=rtn_flags.ptr
     rtn_flags_n=rtn_flags.length
+    rtn_jo_info=jinfo
+    rtn_jo_info_p=rtn_jo_info.ptr
     rtn_prim_p=rtn_flags_p
     rtn_prim_n=rtn_flags_n
     rtn_prim_struct=ml_struct
@@ -402,13 +414,26 @@ resolve_type_name=(tn:TypeNameWord):>int64=>$unsafe {
                 fl_ok=true
             } else {
                 let pf=tpos >> 40
+                let is_d:bool=false
                 if pf =? rtn_last_file {
-                    fl_ok=not rtn_last_dewy
+                    is_d=rtn_last_dewy
                 } else {
-                    let is_d=pf <? files.length and files.ptr[pf].is_dewy
+                    is_d=pf <? files.length and files.ptr[pf].is_dewy
                     rtn_last_file=pf
                     rtn_last_dewy=is_d
-                    fl_ok=not is_d
+                }
+                if not is_d {
+                    fl_ok=true
+                } else {
+                    let info=TypeNameWord(rtn_jo_info_p[nm])
+                    let wlen=info >> 8
+                    let off=tpos & 0xFFFFFFFFFF
+                    let sp=files.ptr[pf].src as array<uint8>
+                    let slen=TypeNameWord(sp.length)
+                    let stop=off + wlen
+                    if stop >? slen or (stop <? slen and is_ident_char(sp.ptr[stop])) or (wlen >=? 2 and sp.ptr[off + 1] not=? uint8<overflow='wrap'>(info)) {
+                        fl_ok=true
+                    }
                 }
             }
         }

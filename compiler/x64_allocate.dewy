@@ -2388,16 +2388,59 @@ allocate_release=():>void=>$unsafe {
             }
             if reg <? 0 and e >? s {
                 let fd=fwd_coalesce_dst(v  e - 1  nc_rel  v >=? np_rel or c >? 0)
-                if fd >=? 0 and placed[fd] and xr_vtype(fd) =? xr_vtype(v) {
+                if fd >=? 0 and xr_vtype(fd) =? xr_vtype(v) {
                     let r:XWord=vloc[fd]
-                    if r >=? 0 and (free & (1 << r)) not=? 0 and ra_free(r  s  e - 1) {
+                    if placed[fd] and r >=? 0 and (free & (1 << r)) not=? 0 and ra_free(r  s  e - 1) {
                         let ok=true
                         if r <? XMM and not saved_flags[r] and not caller_ok {ok = false}
                         if r >=? XMM and not caller_ok {ok = false}
                         if ok {reg = r}
                     }
+                    else if r >=? 2 and r not=? 4 and r <? XMM and c =? 0 and v >=? np_rel and v_live[v].ndef =? 1 and v_live[v].nuse =? 1 and pos <? nc_rel and e - 1 >? pos and e - 1 <=? pos + 4 and XWord(v_live[fd].last) + 1 >=? e {
+                        let fd_owns=if placed[fd] {
+                            (free & (1 << r)) not=? 0 and live_start(fd) + 1 <=? s
+                        } else {
+                            byreg[r] >=? 0 and active[byreg[r]] =? fd and ra_free(r  s  e)
+                        }
+                        if fd_owns {
+                            let dins=xr_code + pos
+                            let dop=dins[0].op
+                            let d_ok=XWord(dins[0].dst) =? v and (
+                                dop =? 'add' or dop =? 'mul' or dop =? 'and_' or dop =? 'or_' or dop =? 'xor' or
+                                dop =? 'neg' or dop =? 'not_' or dop =? 'mov' or
+                                dop =? 'checked_add' or dop =? 'checked_mul' or
+                                dop =? 'sext8' or dop =? 'sext16' or dop =? 'sext32' or
+                                dop =? 'zext8' or dop =? 'zext16' or dop =? 'zext32' or
+                                (dop =? 'load' and (XWord(dins[0].c) & 65568) =? 0) or
+                                ((dop =? 'sub' or dop =? 'checked_sub' or dop =? 'shl' or dop =? 'shrs' or dop =? 'shru' or dop =? 'rot32') and (XWord(dins[0].b) not=? fd or XWord(dins[0].a) =? fd))
+                            )
+                            if d_ok {
+                                let lp=e - 1
+                                let lins=xr_code + lp
+                                let lop=lins[0].op
+                                let l_ok=XWord(lins[0].dst) =? fd and (
+                                    lop =? 'mov' or
+                                    (lop =? 'select' and XWord(lins[0].a) not=? fd and (if XWord(lins[0].b) =? v {XWord(lins[0].c) not=? fd} else {XWord(lins[0].b) not=? fd})) or
+                                    (lop not=? 'select' and (if XWord(lins[0].a) =? v {XWord(lins[0].b) not=? fd} else {XWord(lins[0].a) not=? fd}))
+                                )
+                                if l_ok {
+                                    let mid_ok=true
+                                    loop k in [pos + 1..lp) {
+                                        let kop=(xr_code + k)[0].op
+                                        if kop not=? 'nop' and kop not=? 'iconst' and kop not=? 'fconst' {mid_ok=false; break}
+                                    }
+                                    if mid_ok {
+                                        vloc[v] = r
+                                        vsave[v] = false
+                                        v = XWord(v_live[v].next_start)
+                                        continue
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
-                else if fd >=? 0 and not placed[fd] and v >=? np_rel and v_live[fd].ndef =? 1 and xr_vtype(fd) =? xr_vtype(v) {
+                if reg <? 0 and fd >=? 0 and not placed[fd] and v >=? np_rel and v_live[fd].ndef =? 1 and xr_vtype(fd) =? xr_vtype(v) {
                     let lp2=XWord(v_live[fd].last)
                     if lp2 >? e - 1 and lp2 <? nc_rel {
                         let fd2=fwd_coalesce_dst(fd  lp2  nc_rel  true)

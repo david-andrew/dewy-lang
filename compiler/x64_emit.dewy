@@ -7092,7 +7092,9 @@ x_emit_load=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
         }
         }
     }
-    if not addr_from_rax and xe_release and not xe_debug and not x_in_cold and nchk_open <? 0 and mode & M_FLOAT =? 0 and (size =? 1 or size =? 4 or size =? 8) and v_live[d].ndef =? 1 and v_live[d].nuse =? 1 and pos + 2 <? xe_ncode {
+    if not addr_from_rax and xe_release and not xe_debug and not x_in_cold and nchk_open <? 0 and mode & M_FLOAT =? 0 and (size =? 1 or size =? 4 or size =? 8) and v_live[d].ndef =? 1 and (v_live[d].nuse =? 1 or (not x_sw_active and vloc[d] >=? 0 and vloc[d] <? XMM and vloc[d] not=? RCX)) and pos + 2 <? xe_ncode {
+        let keep_d=v_live[d].nuse >? 1
+        let dr0=vloc[d]
         let p1=x_next_emitted(pos + 1)
         if p1 <? xe_ncode {
             let n1=xe_instructions + p1
@@ -7124,8 +7126,9 @@ x_emit_load=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
                                 let lo=vloc[other]
                                 let is_c=lo =? LOC_CONST and (size not=? 8 or fits32(vcval[other]))
                                 let is_r=not is_c and (size =? 4 or size =? 8) and lo >=? 0 and lo <? XMM
-                                if is_c or is_r {
-                                    let al0=vloc[a]
+                                let al0=vloc[a]
+                                let keep_ok=not keep_d or ((is_c or lo not=? dr0) and (al0 =? LOC_SLOT or al0 =? LOC_GLOBAL or (al0 >=? 0 and al0 <? XMM and al0 not=? dr0)) and (mode & M_INDEX =? 0 or (vloc[XWord(ins[0].b)] >=? 0 and vloc[XWord(ins[0].b)] <? XMM and vloc[XWord(ins[0].b)] not=? dr0)))
+                                if (is_c or is_r) and keep_ok {
                                     let base0:XWord=0
                                     let disp0:XWord=XWord(ins[0].imm)
                                     if al0 >=? 0 and al0 <? XMM {base0=al0}
@@ -7139,6 +7142,9 @@ x_emit_load=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
                                         disp0=xe_pr[1]
                                         ix0=reg_of(XWord(ins[0].b)  if base0 not=? RCX {RCX} else if is_c or lo not=? RAX {RAX} else {RDX})
                                         use_index(ix0  (mode >> 8) & 3)
+                                    }
+                                    if keep_d {
+                                        load_sized(dr0  base0  disp0  size  mode & M_SIGNED not=? 0)
                                     }
                                     if is_c {
                                         let ext0:XWord=if op1 =? 'add' {0} else if op1 =? 'or_' {1} else if op1 =? 'and_' {4} else if op1 =? 'sub' {5} else {6}

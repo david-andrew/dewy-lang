@@ -6155,10 +6155,68 @@ try_gen_map_insert_if_absent=(e:LGWord):>bool=>$unsafe {
     endc();
     true
 }
+lg_const_int=(n:LGWord @out:LGWord):>bool=>$unsafe {
+    let cur=n
+    if nodes.ptr[cur].kind =? 'conv' and (nodes.ptr[cur].aux =? LGI32(int64(CV.none_)) or nodes.ptr[cur].aux =? LGI32(int64(CV.int_))) {
+        cur=LGWord(nodes.ptr[cur].a)
+    }
+    if nodes.ptr[cur].kind not=? 'int_lit' or has_flag(cur NF_U64) {return false}
+    let t=prune(ntype(cur))
+    if types.ptr[t].kind not=? 'int_' {return false}
+    out=LGWord(nodes.ptr[cur].ival)
+    true
+}
+lg_const_cond=(c:LGWord):>LGWord=>$unsafe {
+    let k=nodes.ptr[c].kind
+    if k =? 'bool_lit' {return if nodes.ptr[c].ival not=? 0 {1} else {0}}
+    if k =? 'binary' and nodes.ptr[c].aux =? 0 and not exact_has_node(c) {
+        let op=cx_token_values.ptr[LGWord(node_op(nodes.ptr[c].op_ext))]
+        if op =? 'eq' or op =? 'ne' {
+            let av:LGWord=0
+            let bv:LGWord=0
+            if lg_const_int(LGWord(nodes.ptr[c].a) @av) and lg_const_int(LGWord(nodes.ptr[c].b) @bv) {
+                let eq=av =? bv
+                return if (op =? 'eq') =? eq {1} else {0}
+            }
+        }
+    }
+    -1
+}
 gen_if=(e:LGWord t:LGWord):>Val=>$unsafe {
     let val=vc(t) not=? VC_VOID and t not=? T_NEVER and not has_flag(e NF_STMT)
+    let c0=LGWord(nodes.ptr[e].a)
+    if not dbg_on {
+        let cc=lg_const_cond(c0)
+        if cc >=? 0 {
+            let taken=if cc =? 1 {LGWord(nodes.ptr[e].b)} else {LGWord(nodes.ptr[e].c)}
+            if taken =? 0 {return V(-1 false)}
+            if not val {
+                scope_push();
+                gen_block_stmts_popping(taken);
+                scope_pop();
+                return V(-1 false)
+            }
+            if nkids(taken) =? 1 and nodes.ptr[taken].aux not=? 0 and not exact_join_blocks.has(taken) and vc(t) not=? VC_AGG and not is_managed(t) {
+                let st0=kid(taken 0)
+                if nodes.ptr[st0].kind =? 'exprstmt' {
+                    return V(norm(gen_expr(LGWord(nodes.ptr[st0].a)).v t) false)
+                }
+            }
+            let crs:LGWord=-1
+            let crv:LGWord=-1
+            if vc(t) not=? VC_AGG and not is_managed(t) {
+                crv=vreg(vt_of(t))
+                if nodes.ptr[taken].aux =? 0 {e_mov(crv zero_val(t));}
+            } else {
+                crs=new_temp(t)
+                e_zero(e_slot(crs) tsize(t));
+            }
+            gen_value_block(taken crs t crv);
+            if crv >=? 0 {return V(crv false)}
+            return result_from_slot(crs t)
+        }
+    }
     if not val {
-        let c0=LGWord(nodes.ptr[e].a)
         let ck0=nodes.ptr[c0].kind
         if (ck0 =? 'call' or ((ck0 =? 'istype' or (ck0 =? 'binary' and node_aux2(nodes.ptr[c0].op_ext) not=? 0) or ck0 =? 'not_') and (nodes.ptr[LGWord(nodes.ptr[c0].a)].kind =? 'call' or nodes.ptr[LGWord(nodes.ptr[c0].a)].kind =? 'istype'))) and try_gen_map_insert_if_absent(e) {return V(-1 false)}
     }
