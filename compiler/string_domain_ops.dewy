@@ -9,12 +9,12 @@ from p"ast.jo" import (NF_CHECKED NF_U64 add_flag has_flag kid kids mk nkids nod
 from p"check.jo" import (FK_NORMAL LF_CAPTURE LF_VALUECAP ctxs cx fns globals locals statement_watch syms)
 from p"checks_thin.dewy" import (new_inst)
 from p"checker_expr.dewy" import (check_expr lookup)
-from p"expr.jo" import (last_checked)
+from p"expr.jo" import (CV last_checked)
 from p"checks_thin_expr.dewy" import (int_intervals)
 from p"checks_builders.dewy" import (bc_block)
 from p"int_domains.dewy" import (IntDomain INT_CAPTURE INT_DECL INT_DELTA INT_OPEN INT_POINT id_intervals id_record id_settle id_text)
 from p"intervals.dewy" import (interval_missing interval_text)
-from p"node_store.dewy" import (Node node_op node_sval node_with_sval)
+from p"node_store.dewy" import (Node node_aux2 node_op node_sval node_with_sval)
 from p"refine.jo" import (str_sets str_set_types)
 from p"refine_metadata.dewy" import (int_shared_bounds representation_type)
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN)
@@ -22,7 +22,7 @@ from p"refine_rare.dewy" import (str_set_text)
 from p"refine_ops.dewy" import (str_set_const)
 from p"string_domains.jo" import (domain_leaf domain_literals int_domain_conversions int_domain_matches int_domain_proven int_domain_states int_log string_domain_captures string_domain_conversion_stops string_domain_conversions string_domain_proofs string_domain_matches string_domain_sequence_fns string_domain_sequences string_domains)
 from p"text_domains.dewy" import (sd_capture sd_values sd_write)
-from p"types.jo" import (T_MATH_INT T_NEVER T_STR)
+from p"types.jo" import (T_MATH_INT T_NEVER T_STR prune types)
 from p"type_ops.dewy" import (mk_array mk_fn)
 from p"@lib/core/str.jo" import (join)
 from p"util.jo" import (intern name_of)
@@ -449,6 +449,23 @@ int_domain_conversion=(n:DomainWord target:DomainWord):>void=>$unsafe {
     let binding=string_domain_binding(e)
     if binding not=? 0 {int_domain_conversions.push([n binding target])}
 }
+# The conversion a request was made for. A request names a node, but a later wrap of
+# that node moves the conversion inward and reuses the index (refine_coerce makes an
+# `int` value `int64` and then wraps that in the refinement): the index then holds an
+# outer conversion to another type, which this set does not prove. Assumption: a request
+# for a refined target is a refinement conversion carrying that contract (aux2), any
+# other is a plain conversion to that type; anything else is no proof (0). O(chain).
+int_domain_conversion_node=(n:DomainWord target:DomainWord):>DomainWord=>$unsafe {
+    let refined=types.ptr[prune(target)].kind =? 'refined'
+    let e=n
+    loop e >? 0 and nodes.ptr[e].kind =? 'conv' {
+        let is_refinement=nodes.ptr[e].aux =? int32(int64(CV.refinement))
+        if refined and is_refinement and DomainWord(node_aux2(nodes.ptr[e].op_ext)) =? prune(target) {return e}
+        if not refined and not is_refinement and prune(DomainWord(nodes.ptr[e].type)) =? prune(target) {return e}
+        e=DomainWord(nodes.ptr[e].a)
+    }
+    0
+}
 int_domains_finish=():>void=>$unsafe {
     if int_shared_locals.length >? 0 {int_shared_settle()}
     if int_domain_matches.length =? 0 and int_domain_conversions.length =? 0 {return}
@@ -464,8 +481,10 @@ int_domains_finish=():>void=>$unsafe {
     loop request in int_domain_conversions {
         let domain=id_intervals(@int_domain_states request[1])
         if domain.length =? 0 {continue}
+        let at=int_domain_conversion_node(request[0] request[2])
+        if at =? 0 {continue}
         let [known allowed]=int_intervals(request[2])
-        if known and interval_missing(domain allowed).length =? 0 {int_domain_proven[request[0]]=true}
+        if known and interval_missing(domain allowed).length =? 0 {int_domain_proven[at]=true}
     }
     int_log=[]
     int_shared_cursor=0
