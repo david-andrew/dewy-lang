@@ -427,19 +427,23 @@ fact_path_call_effects=(n:ForgetWord @s:FactState entry:array<int64>=[]):>void=>
         }
         if shaped_idxs.length >? 0 {
             let direct=nodes.ptr[n].aux =? 0 and nodes.ptr[n].sym >? 0
-            let smask:ForgetWord=0
-            if direct {
-                let cf=ForgetWord(nodes.ptr[n].sym)
-                if cf =? fact_summary_owner {
-                    smask=0
-                } else {
-                    effects_demand(cf true);
-                    fact_summary_idx(cf true);
-                    smask=if fact_shape_summaries.length >? 0 {fact_shape_summaries.get(cf) ?? 0} else {0}
+            let cf:ForgetWord=if direct {ForgetWord(nodes.ptr[n].sym)} else {0}
+            if not (direct and cf =? fact_summary_owner) {
+                let smask:ForgetWord=0
+                let need_smask=false
+                if direct {
+                    loop i in shaped_idxs {
+                        if not (i <? fns.ptr[cf].ptypes.length and ForgetWord(fns.ptr[cf].ptypes[i]) =? nd_shaped_mut_args[kid(n i)]) {
+                            need_smask=true
+                            break
+                        }
+                    }
+                    if need_smask {
+                        effects_demand(cf true);
+                        fact_summary_idx(cf true);
+                        smask=if fact_shape_summaries.length >? 0 {fact_shape_summaries.get(cf) ?? 0} else {0}
+                    }
                 }
-            }
-            if not (direct and ForgetWord(nodes.ptr[n].sym) =? fact_summary_owner) {
-                let cf:ForgetWord=if direct {ForgetWord(nodes.ptr[n].sym)} else {0}
                 loop i in shaped_idxs {
                     let same_contract=direct and i <? fns.ptr[cf].ptypes.length and ForgetWord(fns.ptr[cf].ptypes[i]) =? nd_shaped_mut_args[kid(n i)]
                     let ok=same_contract or direct and i <? 62 and smask not=? 0 and smask & (ForgetWord(1) << (ForgetWord(i) & 63)) not=? 0

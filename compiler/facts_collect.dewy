@@ -12,70 +12,134 @@ from p"refine.jo" import (refine_entry)
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound)
 
 CollectWord:type=int64<overflow='wrap'>
+let fc_work:array<int64>=[]
 # A full state drops the values nothing current reaches: bindings and their
 # tombstones, result evidence, entry snapshots, loans and the newest values,
 # and what their projections and terms reach. A dropped value is unknown from
 # then on: it loses its facts, never gains one.
-fact_compact=(@s:FactState):>void=>{
-    let keep=dict<int64 bool>()
-    let work:array<int64>=[]
-    loop b in s.bindings {
-        work.push(b.value)
-        work.push(b.prior)
+fact_compact=(@s:FactState):>void=>$unsafe {
+    let n_terms:CollectWord=fact_terms.length
+    if fact_stamp.length <? n_terms {
+        fact_stamp.resize(n_terms + 1024)
     }
-    loop c in s.conditional {
-        work.push(c.result)
-        if c.payload not=? 0 {work.push(c.payload)}
-        loop x in c.values {work.push(x)}
+    fact_stamp_gen += 1
+    let gen=fact_stamp_gen
+    fc_work.clear()
+    let b_p=s.bindings.ptr
+    loop j in [CollectWord(0)..CollectWord(s.bindings.length)) {
+        let bv=CollectWord(b_p[j].value)
+        if bv >? 0 and bv <? n_terms {fc_work.push(bv << 2)}
+        let bp=CollectWord(b_p[j].prior)
+        if bp >? 0 and bp <? n_terms {fc_work.push(bp << 2)}
     }
-    loop x in refine_entry {work.push(x)}
-    loop loan in fact_loans {work.push(loan.capacity)}
-    loop x in fact_pending {work.push(x)}
+    if s.conditional.length >? 0 {
+        loop c in s.conditional {
+            if c.result >? 0 and c.result <? n_terms {fc_work.push(CollectWord(c.result) << 2)}
+            if c.payload >? 0 and c.payload <? n_terms {fc_work.push(CollectWord(c.payload) << 2)}
+            loop x in c.values {if x >? 0 and x <? n_terms {fc_work.push(CollectWord(x) << 2)}}
+        }
+    }
+    let re_p=refine_entry.ptr
+    loop j in [CollectWord(0)..CollectWord(refine_entry.length)) {
+        let rx=CollectWord(re_p[j])
+        if rx >? 0 and rx <? n_terms {fc_work.push(rx << 2)}
+    }
+    if fact_loans.length >? 0 {
+        loop loan in fact_loans {if loan.capacity >? 0 and loan.capacity <? n_terms {fc_work.push(CollectWord(loan.capacity) << 2)}}
+    }
+    if fact_pending.length >? 0 {
+        loop x in fact_pending {if x >? 0 and x <? n_terms {fc_work.push(CollectWord(x) << 2)}}
+    }
     # (the newest values: operands of the expression being evaluated)
-    loop j in [max(0 s.ids.length - 32)..s.ids.length) {work.push(s.ids[j])}
+    let n_ids:CollectWord=s.ids.length
+    let ids_p=s.ids.ptr
+    loop j in [max(CollectWord(0) n_ids - 32)..n_ids) {
+        let idv=CollectWord(ids_p[j])
+        if idv >? 0 and idv <? n_terms {fc_work.push(idv << 2)}
+    }
+    let stamp_p=fact_stamp.ptr
+    let terms_p=fact_terms.ptr
+    let projs_p=s.projections.ptr
+    let n_proj:CollectWord=s.projections.length
+    let pmask:CollectWord=s.proj_base_mask
+    let p_indexed=s.index.ptr[0].projection_next.length not=? 0
     # (terms are followed two levels: an accumulator's chain of sums is not
     # kept whole)
-    let depth:array<int64>=fill(0 work.length)
     let i:CollectWord=0
-    loop i <? work.length {
-        let v=work[i]
-        let d=depth[i]
+    loop i <? fc_work.length {
+        let item=CollectWord(fc_work.ptr[i])
         i += 1
-        if v <=? 0 or v >=? fact_terms.length or keep.has(v) {continue}
-        keep[v]=true
+        let v:CollectWord=item >> 2
+        if stamp_p[v] =? gen {continue}
+        stamp_p[v]=gen
+        let d:CollectWord=item & 3
         if d <? 2 {
-            work.push(fact_terms[v].a)
-            work.push(fact_terms[v].b)
-            depth.push(d + 1)
-            depth.push(d + 1)
+            let nd=d + 1
+            let ta=CollectWord(terms_p[v].a)
+            if ta >? 0 and ta <? n_terms and stamp_p[ta] not=? gen {fc_work.push((ta << 2) | nd)}
+            let tb=CollectWord(terms_p[v].b)
+            if tb >? 0 and tb <? n_terms and stamp_p[tb] not=? gen {fc_work.push((tb << 2) | nd)}
         }
-        let pi=fact_projection_first(s v)
-        loop pi >=? 0 {
-            let p=s.projections[pi]
-            pi=fact_projection_after(s pi)
-            work.push(p.value)
-            depth.push(d)
-            if p.element {
-                work.push(p.selector)
-                depth.push(d)
+        let vbit:CollectWord=CollectWord(1) << (v & 63)
+        if n_proj >? 0 and (pmask & vbit) not=? 0 {
+            if p_indexed {
+                let pi=fact_projection_first_ref(@s v)
+                loop pi >=? 0 {
+                    let pp=projs_p + pi
+                    pi=fact_projection_after_ref(@s pi)
+                    let pv=CollectWord(pp[0].value)
+                    if pv >? 0 and pv <? n_terms and stamp_p[pv] not=? gen {fc_work.push((pv << 2) | d)}
+                    if pp[0].element {
+                        let ps=CollectWord(pp[0].selector)
+                        if ps >? 0 and ps <? n_terms and stamp_p[ps] not=? gen {fc_work.push((ps << 2) | d)}
+                    }
+                }
+            } else {
+                loop pi in [CollectWord(0)..n_proj) {
+                    let pp=projs_p + pi
+                    if pp[0].base not=? v {continue}
+                    let pv=CollectWord(pp[0].value)
+                    if pv >? 0 and pv <? n_terms and stamp_p[pv] not=? gen {fc_work.push((pv << 2) | d)}
+                    if pp[0].element {
+                        let ps=CollectWord(pp[0].selector)
+                        if ps >? 0 and ps <? n_terms and stamp_p[ps] not=? gen {fc_work.push((ps << 2) | d)}
+                    }
+                }
             }
         }
     }
+    let total:CollectWord=0
+    loop j in [CollectWord(0)..n_ids) {
+        let idv=ids_p[j]
+        if idv >? 0 and idv <? n_terms and stamp_p[idv] =? gen {total += 1}
+    }
     let ids:array<int64>=[]
     let bounds:array<FactBound>=[]
-    loop j in [0..s.ids.length) {
-        if keep.has(s.ids[j]) {
-            ids.push(s.ids[j])
-            bounds.push(s.bounds[j])
+    ids.reserve(total)
+    bounds.reserve(total)
+    let bnds_p=s.bounds.ptr
+    loop j in [CollectWord(0)..n_ids) {
+        let idv=ids_p[j]
+        if idv >? 0 and idv <? n_terms and stamp_p[idv] =? gen {
+            ids.push(idv)
+            bounds.push(bnds_p[j])
         }
     }
     let projections:array<FactProjection>=[]
-    loop p in s.projections {
-        if keep.has(p.base) and keep.has(p.value) {projections.push(p)}
+    loop j in [CollectWord(0)..n_proj) {
+        let pp=projs_p + j
+        let pb=pp[0].base
+        let pv=pp[0].value
+        if pb >? 0 and pb <? n_terms and stamp_p[pb] =? gen and pv >? 0 and pv <? n_terms and stamp_p[pv] =? gen {projections.push(pp[0])}
     }
+    let diffs_p=s.differences.ptr
+    let n_diff:CollectWord=s.differences.length
     let differences:array<FactDifference>=[]
-    loop row in s.differences {
-        if keep.has(row.a) and keep.has(row.b) {differences.push(row)}
+    loop j in [CollectWord(0)..n_diff) {
+        let rp=diffs_p + j
+        let ra=rp[0].a
+        let rb=rp[0].b
+        if ra >? 0 and ra <? n_terms and stamp_p[ra] =? gen and rb >? 0 and rb <? n_terms and stamp_p[rb] =? gen {differences.push(rp[0])}
     }
     s.ids=ids
     s.bounds=bounds
@@ -85,7 +149,6 @@ fact_compact=(@s:FactState):>void=>{
     # (too little freed: stop compacting this state rather than thrash)
     s.full=ids.length >? FACT_CAP - FACT_CAP // 8
 }
-let fc_work:array<int64>=[]
 fact_collect=(@s:FactState boundary:CollectWord result:CollectWord):>void=>$unsafe {
     if ft_is_active() {return}
     let n_ids:CollectWord=s.ids.length
