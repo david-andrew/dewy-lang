@@ -33,6 +33,7 @@
   - D67 Q2: `text.find(part)` matches only at grapheme boundaries, so `line[eq + 1..]` after a find proves;
   - D68 Q2: plain `and`/`or`/`xor`/`not` on same-shape bool arrays work element by element (today only `not m` does);
 - **(b) New syntax or surface:**
+  - D82 Q1: a precondition after the parameter list (`pop = ()<length >? 0>:>T`), so a library's containers get `q.pop()` as `xs.pop()` has;
   - D81 Q2: bounds on floats and quantities (`float64<(>=? 0.0)>`), NaN failing every bound;
   - D79 Q1: `rename` and `copy_to` refuse to replace an existing target unless given `overwrite=true`;
   - D44 Q3: `$until_others_finish` for work that shouldn't keep its group alive;
@@ -2778,6 +2779,26 @@ A sweep that wrote three reusable libraries (collections, parser combinators, va
 Should `float64` and `float32`, and quantities with units, take the refinement spelling integers have, with constants as bounds and NaN failing every bound? D52 left floats out on purpose: with this, `x:float64<(>=? 0.0)>` is proved from a guard such as `if x >=? 0.0`, and a computed value from its operands only where IEEE rounding can't break the bound.
 
 - **Rec:** yes. A NaN never satisfies a bound, so a refined float is never NaN, which makes this stricter than `$no_nan` and local. **Reversible:** yes. **Not dogfooded** beyond the sweep.
+
+### D82. A condition on a member's receiver
+
+```dewy
+PQueue:type = <T>[items:array<T> = []
+    length = ():>int64 => items.length
+    pop = ()<length >? 0>:>T => items.pop()     # the caller proves q.length >? 0, as for xs.pop()
+    peek = ()<length >? 0>:>T => items[0]
+]
+loop q.length >? 0 { printl(q.pop()) }
+q.pop()      # error: `q.pop()` needs `q.length >? 0`
+```
+
+Built-in `xs.pop()` and a heap's `h.pop()` require `length >? 0` from the caller, but a library written in Dewy can't state that for a member with no parameters. So today `PQueue`'s `pop` is a free function, `pop(@q)`, against the rule that container operations are members. Members can already put a condition on a parameter that mentions the instance's fields (`at = (i:int64<0 <=? i <? items.length>)`), and a member `push` already passes `length >? 0` on to its caller without being told. The gap is a condition on the instance itself.
+
+#### Q1 (b). A condition after the parameter list
+
+Should a `<…>` directly after a function's parameter list be a precondition the caller proves, with the parameters and the instance's fields in scope? It mirrors the result condition after `:>` (`):><a <=? c>`), works the same on free functions (`skip = (n:int64)<n <=? length>:>void`), and on a mutating member is checked at entry, as a `@` record parameter's condition is. A condition on one parameter stays on that parameter; this form is for the instance and for conditions across parameters.
+
+- **Rec:** yes. **Tested cold** (three readers): all read it as a precondition the caller must establish (confidence 3–4); the leading position `pop = <length >? 0>():>T` was read the same way but with less confidence (2–3), two readers first taking it for a generic parameter list. Cold read: [proposals/library-authors/coldread-r62.md](proposals/library-authors/coldread-r62.md). **Dogfooded:** 12 programs (queues, ring buffer, deque, tokenizer cursor, `close` needing `balance =? 0`, `determinant` needing `rows =? cols`, a generic member): obvious 3.9, discoverable 3.9, concise 4.8, safe 5, complete 5. What keeps it under 5: when skimming, `()<length >? 0>:>T` resembles a function type such as `<int64>:>int64`. Alternatives scored lower: the leading bracket (3.5 obvious, 3.1 discoverable); a `$requires length >? 0` metatag (not part of the member's type, so function values and overloads need a special rule, and it reads like the soft `$warn_if`); inferring the condition from the body (can't state `balance =? 0` when the body doesn't use it, exposes private invariants, and a body edit changes every caller's obligation). Report: [proposals/library-authors/receiver-conditions-r1.md](proposals/library-authors/receiver-conditions-r1.md). **Reversible:** yes.
 
 ---
 
