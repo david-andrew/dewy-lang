@@ -646,10 +646,15 @@ facts_finalize=():>void=>$unsafe {
                 ffp[f] |= uint8(3)
             } else {bad_list.push(f)}
         }
-        loop f in [1..nf) {
-            if proof_decls.has(LifeWord(fns.ptr[f].decl)) {
-                if ffp[f] & uint8(1) =? uint8(0) {dlist.push(f)}
-                ffp[f] |= uint8(3)
+        if proof_decls.length >? 0 {
+            let pmask:uint64=uint64(0)
+            loop [pd _] in proof_decls {pmask |= uint64(1) << (uint64<overflow='wrap'>(pd) & uint64(63))}
+            loop f in [1..nf) {
+                let d=LifeWord(fns.ptr[f].decl)
+                if d not=? 0 and (pmask & (uint64(1) << (uint64<overflow='wrap'>(d) & uint64(63)))) not=? uint64(0) and proof_decls.has(d) {
+                    if ffp[f] & uint8(1) =? uint8(0) {dlist.push(f)}
+                    ffp[f] |= uint8(3)
+                }
             }
         }
     }
@@ -660,9 +665,12 @@ facts_finalize=():>void=>$unsafe {
             ffp[f] |= uint8(3)
         } else {bad_list.push(f)}
     }
-    if result_active {
+    if result_active and result_contracts.length >? 0 {
+        let rmask:uint64=uint64(0)
+        loop [rd _] in result_contracts {rmask |= uint64(1) << (uint64<overflow='wrap'>(rd) & uint64(63))}
         loop f in [1..nf) {
-            if result_contracts.has(LifeWord(fns.ptr[f].decl)) {
+            let d=LifeWord(fns.ptr[f].decl)
+            if d not=? 0 and (rmask & (uint64(1) << (uint64<overflow='wrap'>(d) & uint64(63)))) not=? uint64(0) and result_contracts.has(d) {
                 if ffp[f] & uint8(1) =? uint8(0) {dlist.push(f)}
                 ffp[f] |= uint8(3)
             }

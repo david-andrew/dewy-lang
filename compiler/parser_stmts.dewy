@@ -704,28 +704,12 @@ end_stmt=(s:StmtWord):>void=>$unsafe {
     end_stmt_slow(s t)
 }
 
-parse_stmt=():>int64=>$unsafe {
+parse_stmt_other=(t:StmtWord):>int64=>$unsafe {
+    if t <? -999999 {return parse_stmt_other(0)}
     let tp=p_toks
-    let t=StmtWord(ti)
     let tc=tp + t
     let k=tc[0].kind
-    if k =? 'newline' {
-        ti=t + 1
-        return 0
-    }
     let s:int64=0
-    if k =? 'ident' {
-        s=parse_simple_stmt()
-        let nd=nodes.ptr + s
-        let sk=nd[0].kind
-        if (sk =? 'vardecl' or sk =? 'assign') and nd[0].b not=? 0 and has_flag(StmtWord(nd[0].b) NF_TERMINATED) {nd[0].flags |= int32<overflow='wrap'>(NF_TERMINATED)}
-        let t1=StmtWord(ti)
-        let k1=tp[t1].kind
-        if k1 =? 'newline' {ti=t1 + 1; return s}
-        if k1 =? 'dedent' or k1 =? 'eof' {return s}
-        end_stmt_slow(s t1)
-        return s
-    }
     let pos=tc[0].pos
     # ([a, b] = xs, {x, y} = p: destructuring from JavaScript)
     if (k =? 'lbrack' or k =? 'lbrace') and partner(t) >? t and partner(t) + 1 <? p_ntoks and tp[StmtWord(partner(t)) + 1].kind =? 'assign' {
@@ -776,4 +760,27 @@ parse_stmt=():>int64=>$unsafe {
     }
     end_stmt(s)
     s
+}
+
+parse_stmt=():>int64=>$unsafe {
+    let tp=p_toks
+    let t=StmtWord(ti)
+    let k=tp[t].kind
+    if k =? 'newline' {
+        ti=t + 1
+        return 0
+    }
+    if k =? 'ident' {
+        let s=parse_simple_stmt()
+        let nd=nodes.ptr + s
+        let sk=nd[0].kind
+        if (sk =? 'vardecl' or sk =? 'assign') and nd[0].b not=? 0 and has_flag(StmtWord(nd[0].b) NF_TERMINATED) {nd[0].flags |= int32<overflow='wrap'>(NF_TERMINATED)}
+        let t1=StmtWord(ti)
+        let k1=p_toks[t1].kind
+        if k1 =? 'newline' {ti=t1 + 1; return s}
+        if k1 =? 'dedent' or k1 =? 'eof' {return s}
+        end_stmt_slow(s t1)
+        return s
+    }
+    parse_stmt_other(t)
 }

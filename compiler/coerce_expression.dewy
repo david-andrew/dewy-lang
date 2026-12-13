@@ -405,9 +405,15 @@ coerce_slow=(n:int64 target:int64 nt0:CoerceExpressionWord is_lit0:bool to:Coerc
         nodes[n].type = int32<overflow='wrap'>(effect_infer_callable(n target))
         src_dirty=true
     }
-    if str_sets.length >? 1 and str_set_coerced(n to) {return n}
     let nt1:CoerceExpressionWord=if src_dirty {CoerceExpressionWord(nodes.ptr[n].type)} else {nt0}
     let source_type:CoerceExpressionWord=if nt1 not=? 0 and types.ptr[nt1].kind =? 'var' and types.ptr[nt1].ref not=? 0 {prune(nt1)} else {nt1}
+    if str_sets.length >? 1 and source_type not=? 0 and source_type not=? to and (tk =? 'enum_' or types.ptr[source_type].kind =? 'enum_') {
+        if str_set_coerced(n to) {return n}
+        let nt2=CoerceExpressionWord(nodes.ptr[n].type)
+        if nt2 not=? nt1 {
+            source_type=if nt2 not=? 0 and types.ptr[nt2].kind =? 'var' and types.ptr[nt2].ref not=? 0 {prune(nt2)} else {nt2}
+        }
+    }
     if source_type =? 0 {coerce_unchecked_ice(n)}
     # An immediately consumed exact arithmetic result needs no tagged boundary.
     # The fixed-width consumer below remains the sole narrowing obligation.

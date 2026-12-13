@@ -20,13 +20,17 @@ fact_proj_neg_note=(sel:ProjectionWord):>void=>{
 # FACT_PROJECTION_SCAN records a state has no indexes and is scanned in order;
 # the indexes, once built, give the same first records.
 fact_projections_indexed=(s:FactState):>bool=>$unsafe {s.index.ptr[0].projection_next.length not=? 0}
+fact_proj_find_indexed=(@s:FactState base:ProjectionWord selector:ProjectionWord element:bool):>int64=>$unsafe {
+    if base <? -999999 {return fact_proj_find_indexed(@s 0 selector element)}
+    let idx=s.index.ptr
+    fact_index_get_raw(idx[0].projection_index.ptr idx[0].projection_index.length fact_projection_key(base selector element))
+}
 fact_projection_find_ref=(@s:FactState base:ProjectionWord selector:ProjectionWord element:bool):>int64=>$unsafe {
     if (ProjectionWord(s.proj_base_mask) & (ProjectionWord(1) << (base & 63))) =? 0 {return -1}
     if not element and selector <? -1 and selector >? -64 {
         if (fact_proj_neg_mask & (ProjectionUWord(1) << (ProjectionUWord(-selector) & ProjectionUWord(63)))) =? ProjectionUWord(0) {return -1}
     }
-    let idx=s.index.ptr
-    if idx[0].projection_next.length not=? 0 {return fact_index_get_raw(idx[0].projection_index.ptr idx[0].projection_index.length fact_projection_key(base selector element))}
+    if s.index.ptr[0].projection_next.length not=? 0 {return fact_proj_find_indexed(@s base selector element)}
     let p=s.projections.ptr
     let n:ProjectionWord=s.projections.length
     let i:ProjectionWord=0

@@ -24,21 +24,61 @@ TotalWord:type=int64<overflow='wrap'>
 # writes once per owner, O(nodes + edges), and memoize each local's answer for
 # the active address bound. Shared control nodes have ambiguous ancestry.
 let total_owners:dict<int64 bool>=[]
-let total_parents:dict<int64 int64>=[]
-let total_positions:dict<int64 int64>=[]
-let total_decls:dict<int64 int64>=[]
+let total_gen:int32=int32(1)
+let total_par_gen:array<int32>=[]
+let total_par_val:array<int32>=[]
+let total_pos_gen:array<int32>=[]
+let total_pos_val:array<int32>=[]
+let total_decl_gen:array<int32>=[]
+let total_decl_val:array<int32>=[]
+let total_lent_gen:array<int32>=[]
 let total_writes:dict<int64 array<int64>>=[]
-let total_lent:dict<int64 bool>=[]
 let total_answers:dict<int64 bool>=[]
 
-total_reset=():>void=>{
+total_ensure_nodes=():>void=>$unsafe {
+    let need=TotalWord(nodes.length) + 1
+    if total_par_gen.length <? need {
+        let cap=max(need total_par_gen.length * 2 + 256)
+        total_par_gen.resize(cap)
+        total_par_val.resize(cap)
+        total_pos_gen.resize(cap)
+        total_pos_val.resize(cap)
+    }
+}
+total_ensure_locals=():>void=>$unsafe {
+    let need=TotalWord(locals.length) + 1
+    if total_decl_gen.length <? need {
+        let cap=max(need total_decl_gen.length * 2 + 128)
+        total_decl_gen.resize(cap)
+        total_decl_val.resize(cap)
+        total_lent_gen.resize(cap)
+    }
+}
+total_par_get=(n:TotalWord dflt:TotalWord):>TotalWord=>$unsafe {
+    if n >=? 0 and n <? total_par_gen.length and total_par_gen.ptr[n] =? total_gen {return TotalWord(total_par_val.ptr[n])}
+    dflt
+}
+total_pos_get=(n:TotalWord dflt:TotalWord):>TotalWord=>$unsafe {
+    if n >=? 0 and n <? total_pos_gen.length and total_pos_gen.ptr[n] =? total_gen {return TotalWord(total_pos_val.ptr[n])}
+    dflt
+}
+total_decl_get=(l:TotalWord):>TotalWord=>$unsafe {
+    if l >=? 0 and l <? total_decl_gen.length and total_decl_gen.ptr[l] =? total_gen {return TotalWord(total_decl_val.ptr[l])}
+    0
+}
+
+total_reset=():>void=>$unsafe {
     if total_owners.length =? 0 {return}
     total_owners.clear()
-    total_parents.clear()
-    total_positions.clear()
-    total_decls.clear()
+    total_gen=int32<overflow='wrap'>(int64(total_gen) + 1)
+    if total_gen =? int32(0) {
+        if total_par_gen.length >? 0 {mem_set(total_par_gen.ptr as ptr<uint8> 0 total_par_gen.length * 4)}
+        if total_pos_gen.length >? 0 {mem_set(total_pos_gen.ptr as ptr<uint8> 0 total_pos_gen.length * 4)}
+        if total_decl_gen.length >? 0 {mem_set(total_decl_gen.ptr as ptr<uint8> 0 total_decl_gen.length * 4)}
+        if total_lent_gen.length >? 0 {mem_set(total_lent_gen.ptr as ptr<uint8> 0 total_lent_gen.length * 4)}
+        total_gen=int32(1)
+    }
     total_writes.clear()
-    total_lent.clear()
     total_answers.clear()
 }
 
@@ -52,7 +92,7 @@ total_value=(n0:TotalWord):>int64=>$unsafe {
     n
 }
 total_private=(l:TotalWord):>bool=>$unsafe {
-    l >? 0 and not total_lent.has(l) and TotalWord(locals.ptr[l].flags) & (LF_ADDR | LF_ALIAS | LF_CAPTURE | LF_CAPTURED | LF_ELEMALIAS | LF_EXPOSED | LF_MUTPARAM | LF_OWNERBORROW | LF_PARTBORROW | LF_SHARED | LF_SOAELEM) =? 0
+    l >? 0 and not (l <? total_lent_gen.length and total_lent_gen.ptr[l] =? total_gen) and TotalWord(locals.ptr[l].flags) & (LF_ADDR | LF_ALIAS | LF_CAPTURE | LF_CAPTURED | LF_ELEMALIAS | LF_EXPOSED | LF_MUTPARAM | LF_OWNERBORROW | LF_PARTBORROW | LF_SHARED | LF_SOAELEM) =? 0
 }
 
 # A write through an unpack, a projection or a loan cannot be a scalar step.
@@ -61,12 +101,12 @@ total_target=(n:TotalWord write:TotalWord depth:TotalWord):>bool=>$unsafe {
     if depth >=? 64 {return false}
     let l=total_local(n)
     if l >? 0 {
-        if write =? 0 {total_lent[l]=true}
+        if write =? 0 {total_lent_gen.ptr[l]=total_gen}
         else {
             let writes=total_writes.get(l) ?? []
             # Cap the per-local copy as well as the proof search. Every
             # consumer rejects a local with an incomplete write inventory.
-            if writes.length >=? 16 {total_lent[l]=true}
+            if writes.length >=? 16 {total_lent_gen.ptr[l]=total_gen}
             else {writes.push(write); total_writes[l]=writes}
         }
         return true
@@ -83,11 +123,17 @@ total_index=(n:TotalWord parent:TotalWord depth:TotalWord @remaining:TotalWord):
     if n <=? 0 {return true}
     remaining -= 1
     if remaining <? 0 or depth >? 96 {return false}
-    if total_parents.has(n) {total_parents[n]=-1; return true}
-    total_parents[n]=parent
+    let g=total_gen
+    if total_par_gen.ptr[n] =? g {total_par_val.ptr[n]=int32(-1); return true}
+    total_par_gen.ptr[n]=g
+    total_par_val.ptr[n]=int32<overflow='wrap'>(parent)
     let nd=nodes.ptr[n]
     let k=nd.kind
-    if k =? 'vardecl' and nd.sym >? 0 and not has_flag(n NF_GLOBAL) {total_decls[TotalWord(nd.sym)]=n}
+    if k =? 'vardecl' and nd.sym >? 0 and not has_flag(n NF_GLOBAL) {
+        let sl=TotalWord(nd.sym)
+        total_decl_gen.ptr[sl]=g
+        total_decl_val.ptr[sl]=int32<overflow='wrap'>(n)
+    }
     if k =? 'assign' and not total_target(TotalWord(nd.a) n 0) {return false}
     if (k =? 'addr' or k =? 'for_' and has_flag(n NF_MUT)) and not total_target(TotalWord(nd.a) 0 0) {return false}
     if k =? 'call' or k =? 'pair' {
@@ -111,7 +157,10 @@ total_index=(n:TotalWord parent:TotalWord depth:TotalWord @remaining:TotalWord):
     if mask & 16 not=? 0 {
         loop i in [0..nkids(n)) {
             let child=kid(n i)
-            if k =? 'block' and (nodes.ptr[child].kind =? 'assign' or nodes.ptr[child].kind =? 'if_') {total_positions[child]=i}
+            if k =? 'block' and (nodes.ptr[child].kind =? 'assign' or nodes.ptr[child].kind =? 'if_') {
+                total_pos_gen.ptr[child]=g
+                total_pos_val.ptr[child]=int32<overflow='wrap'>(i)
+            }
             if not total_index(child n depth + 1 @remaining) {return false}
         }
     }
@@ -123,7 +172,7 @@ total_index=(n:TotalWord parent:TotalWord depth:TotalWord @remaining:TotalWord):
 total_enclosing=(n:TotalWord stop:TotalWord):>int64=>$unsafe {
     let child=n
     loop child >? 0 {
-        let p=total_parents.get(child) ?? -1
+        let p=total_par_get(child -1)
         if p =? stop {return 0}
         if p <=? 0 {return -1}
         let nd=nodes.ptr[p]
@@ -136,13 +185,13 @@ total_enclosing=(n:TotalWord stop:TotalWord):>int64=>$unsafe {
 total_exclusive=(a:TotalWord b:TotalWord stop:TotalWord):>bool=>$unsafe {
     let x=a
     loop x >? 0 and x not=? stop {
-        let p=total_parents.get(x) ?? -1
+        let p=total_par_get(x -1)
         if p >? 0 and nodes.ptr[p].kind =? 'if_' {
             let other=if nodes.ptr[p].b =? x {TotalWord(nodes.ptr[p].c)} else {TotalWord(nodes.ptr[p].b)}
             let y=b
             loop y >? 0 and y not=? p and y not=? stop {
                 if y =? other {return true}
-                y=total_parents.get(y) ?? -1
+                y=total_par_get(y -1)
             }
         }
         x=p
@@ -175,7 +224,7 @@ total_visits=(loop_:TotalWord):>bool=>$unsafe {
 # at most k because the old counter is nonnegative. Both a partial run saved
 # inside the loop and its final value satisfy the bound, even on early exit.
 total_counted=(l:TotalWord decl:TotalWord writes:array<int64> cap:TotalWord):>bool=>$unsafe {
-    let scope=total_parents.get(decl) ?? -1
+    let scope=total_par_get(decl -1)
     if scope <=? 0 {return false}
     let visit:TotalWord=0
     let charges:array<int64>=[]
@@ -263,8 +312,8 @@ total_limit_test=(guard:TotalWord l:TotalWord step:TotalWord over:bool):>bool=>$
     total_guard_terms(sum l step 0) =? 3
 }
 total_stmt_pos=(block:TotalWord n:TotalWord):>int64=>$unsafe {
-    if block <=? 0 or total_parents.get(n) not=? block {return -1}
-    total_positions.get(n) ?? -1
+    if block <=? 0 or total_par_get(n -2) not=? block {return -1}
+    total_pos_get(n -1)
 }
 total_stmt_value=(n:TotalWord):>int64=>$unsafe {
     if nodes.ptr[n].kind =? 'exprstmt' {return TotalWord(nodes.ptr[n].a)}
@@ -279,25 +328,25 @@ total_empty_reset=(test:TotalWord addition:TotalWord reset:TotalWord):>bool=>$un
     if not fact_library_call(empty "is_empty") or nkids(empty) not=? 1 {return false}
     let receiver=total_local(kid(empty 0))
     if not total_private(receiver) or tkind(representation_type(ntype(kid(empty 0)))) not=? 'array' {return false}
-    let decl=total_decls.get(receiver) ?? 0
+    let decl=total_decl_get(receiver)
     if decl <=? 0 {return false}
     let initial=TotalWord(nodes.ptr[decl].b)
     if nodes.ptr[initial].kind not=? 'array' or nkids(initial) not=? 0 {return false}
-    let body=total_parents.get(addition) ?? 0
+    let body=total_par_get(addition 0)
     let before=total_stmt_pos(body addition)
     if before <=? 0 {return false}
     let push=total_stmt_value(kid(body before - 1))
     if nodes.ptr[push].kind not=? 'intrinsic' or nodes.ptr[push].aux not=? int32(int64(IN.push)) or total_local(kid(push 0)) not=? receiver {return false}
-    let branch=total_parents.get(reset) ?? 0
+    let branch=total_par_get(reset 0)
     let index=total_stmt_pos(branch reset)
     let clear=if index >? 0 {total_stmt_value(kid(branch index - 1))} else {0}
     loop w in (total_writes.get(receiver) ?? []) {
         if w =? push {continue}
         if w not=? clear or nodes.ptr[w].kind not=? 'intrinsic' or nodes.ptr[w].aux not=? int32(int64(IN.clear)) {return false}
     }
-    let total_decl=total_decls[total_local(TotalWord(nodes.ptr[addition].a))]
+    let total_decl=total_decl_get(total_local(TotalWord(nodes.ptr[addition].a)))
     # Reinitializing the array inside a loop would also empty it.
-    total_parents.get(total_decl) =? total_parents.get(decl)
+    total_par_get(total_decl -2) =? total_par_get(decl -2)
 }
 # On every completed update the new total is either a single bounded step
 # after reset, or the very sum bounded by the guard. This induction does not
@@ -314,9 +363,9 @@ total_guarded=(l:TotalWord writes:array<int64>):>bool=>$unsafe {
     if add =? 0 {return false}
     let step=total_step(add l)
     if not total_nonnegative_word(step) {return false}
-    let block=total_parents.get(add) ?? 0
+    let block=total_par_get(add 0)
     if total_stmt_pos(block add) <? 0 {return false}
-    let branch=total_parents.get(block) ?? 0
+    let branch=total_par_get(block 0)
     if branch >? 0 and nodes.ptr[branch].kind =? 'if_' and nkids(block) =? 1 {
         if reset >? 0 and not total_nonnegative_word(TotalWord(nodes.ptr[reset].b)) {return false}
         let over=nodes.ptr[branch].c =? block
@@ -325,10 +374,10 @@ total_guarded=(l:TotalWord writes:array<int64>):>bool=>$unsafe {
     if reset =? 0 {return false}
     let [known initial]=integer_constant(TotalWord(nodes.ptr[reset].b))
     if not known or initial not=? 0 {return false}
-    let arm=total_parents.get(reset) ?? 0
-    branch=total_parents.get(arm) ?? 0
+    let arm=total_par_get(reset 0)
+    branch=total_par_get(arm 0)
     if branch <=? 0 or nodes.ptr[branch].kind not=? 'if_' or nodes.ptr[branch].b not=? arm or total_stmt_pos(arm reset) <? 0 {return false}
-    if total_parents.get(branch) not=? block {return false}
+    if total_par_get(branch -2) not=? block {return false}
     let before=total_stmt_pos(block branch)
     if before <? 0 or before >=? total_stmt_pos(block add) {return false}
     let guard=TotalWord(nodes.ptr[branch].a)
@@ -357,7 +406,7 @@ total_table=(loop_:TotalWord):>int64=>$unsafe {
     let source=TotalWord(nodes.ptr[loop_].a)
     let l=total_local(source)
     if l >? 0 {
-        let decl=total_decls.get(l) ?? 0
+        let decl=total_decl_get(l)
         if not total_stable(l) or decl <=? 0 {return 0}
         source=TotalWord(nodes.ptr[decl].b)
     } else if nodes.ptr[source].kind =? 'ident' and nodes.ptr[source].aux =? 2 {
@@ -413,7 +462,7 @@ total_consumed=(l:TotalWord decl:TotalWord writes:array<int64> cap:TotalWord):>b
     let add=writes[0]
     let step=total_step(add l)
     if step <=? 0 {return false}
-    let body=total_parents.get(add) ?? 0
+    let body=total_par_get(add 0)
     let at=total_stmt_pos(body add)
     if at not=? 1 {return false}
     let consume=kid(body 0)
@@ -422,9 +471,9 @@ total_consumed=(l:TotalWord decl:TotalWord writes:array<int64> cap:TotalWord):>b
     if not total_private(text) {return false}
     let mutations=total_writes.get(text) ?? []
     if mutations.length not=? 1 or mutations[0] not=? consume {return false}
-    let td=total_decls.get(text) ?? 0
-    if td <=? 0 or total_parents.get(td) not=? total_parents.get(decl) {return false}
-    let loop_=total_parents.get(body) ?? 0
+    let td=total_decl_get(text)
+    if td <=? 0 or total_par_get(td -2) not=? total_par_get(decl -2) {return false}
+    let loop_=total_par_get(body 0)
     if loop_ <=? 0 or nodes.ptr[loop_].kind not=? 'while_' or nodes.ptr[loop_].b not=? body or nodes.ptr[loop_].aux not=? 0 {return false}
     let guard=TotalWord(nodes.ptr[loop_].a)
     let remove=TotalWord(nodes.ptr[consume].b)
@@ -444,11 +493,13 @@ total_word_read=(n:TotalWord):>bool=>$unsafe {
     if cached not=? none {return cached}
     total_answers[key]=false
     if not total_owners.has(owner) {
+        total_ensure_nodes()
+        total_ensure_locals()
         let budget:TotalWord=8192
         total_owners[owner]=total_index(TotalWord(fns.ptr[owner].body) 0 0 @budget)
     }
     if not total_owners[owner] or not total_private(l) {return false}
-    let decl=total_decls.get(l) ?? 0
+    let decl=total_decl_get(l)
     if decl <=? 0 {return false}
     let [known init]=integer_constant(TotalWord(nodes.ptr[decl].b))
     if not known or init not=? 0 {return false}

@@ -363,6 +363,32 @@ resolve_type_name_lookup=(tn:TypeNameWord nm:TypeNameWord nl:int32):>int64=>$uns
     resolve_type_name_sym(tn nm s)
 }
 
+rtn_cache_prim_slow=(nm:TypeNameWord s:TypeNameWord fl:uint8 tn:TypeNameWord nl:int32):>int64=>$unsafe {
+    if nm <? -999999 {return rtn_cache_prim_slow(0 s fl tn nl)}
+    let sp0=syms.ptr + s
+    if sp0[0].kind =? 'type_' {
+        let t0=TypeNameWord(sp0[0].ref)
+        if t0 >? 0 and t0 <=? TypeNameWord(tb_prim_hi) and t0 <? 64 {
+            if ml_struct not=? rtn_prim_struct {
+                loop ri in [0..rtn_flags_n) {rtn_flags_p[ri] &= uint8(3)}
+                rtn_prim_struct=ml_struct
+            }
+            rtn_flags_p[nm]=uint8<overflow='wrap'>((t0 << 2) | TypeNameWord(fl))
+            return t0
+        }
+        if t0 <=? TypeNameWord(tb_prim_hi) {return t0}
+        let tk=types.ptr[t0].kind
+        if tk not=? 'var' and tk not=? 'effect' and tk not=? 'struct_' {return t0}
+    } else if sp0[0].kind =? 'struct_' or sp0[0].kind =? 'enum_' {
+        let d=TypeNameWord(sp0[0].ref)
+        if (nodes.ptr[d].op_ext >> uint32(8)) =? uint32(0) {
+            if not nominal_ready {return tc_struct_inst_mono(d)}
+            return resolve_type_name_struct(d)
+        }
+    }
+    resolve_type_name_sym(tn nm s)
+}
+
 resolve_type_name=(tn:TypeNameWord):>int64=>$unsafe {
     let tnd=nodes.ptr + tn
     if tnd[0].aux =? 0 and (tnd[0].op_ext >> uint32(8)) =? uint32(0) and ide_sentinel =? 0 and not ide_on and rtn_flags_n >? 0 {
@@ -411,18 +437,7 @@ resolve_type_name=(tn:TypeNameWord):>int64=>$unsafe {
                         if em =? -3 {
                             s=TypeNameWord(e[0].sym); hit=true
                             if nl =? 0 and s not=? 0 and nm <? rtn_flags_n {
-                                let sp0=syms.ptr + s
-                                if sp0[0].kind =? 'type_' {
-                                    let t0=TypeNameWord(sp0[0].ref)
-                                    if t0 >? 0 and t0 <=? TypeNameWord(tb_prim_hi) and t0 <? 64 {
-                                        if ml_struct not=? rtn_prim_struct {
-                                            loop ri in [0..rtn_flags_n) {rtn_flags_p[ri] &= uint8(3)}
-                                            rtn_prim_struct=ml_struct
-                                        }
-                                        rtn_flags_p[nm]=uint8<overflow='wrap'>((t0 << 2) | TypeNameWord(fl))
-                                        return t0
-                                    }
-                                }
+                                return rtn_cache_prim_slow(nm s fl tn nl)
                             }
                         } else {
                             let m:TypeNameWord=if c >=? 0 {TypeNameWord(ctxs.ptr[c].mod)} else {-1}

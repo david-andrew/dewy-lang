@@ -726,29 +726,8 @@ collect_named_miss=(name:CGWord mod:CGWord cur:CGWord gen:CGWord found:CGWord @o
         sl[0].nf_decls=out
     }
 }
-collect_named=(name:CGWord mod:CGWord @out:array<int64>):>void=>$unsafe {
-    if cl_in =? (uint64(0) as ptr<CheckerCollectInput>) {return}
-    if out.length >? 0 or cl_g_ide[0] {
-        cl_named_now(name mod @out)
-        return
-    }
-    let raw_cur=cl_cur_mod()
-    let jo_pre=raw_cur >=? 0 and raw_cur <? cl_g_mod_bits[0].length and (cl_g_mod_bits[0].ptr[raw_cur] & 3) =? 1
-    let mod_key:CGWord=if mod =? -2 and jo_pre {-1} else {mod}
-    let cur:CGWord=if mod_key =? -1 and jo_pre {-2} else {raw_cur}
-    let gen:CGWord=cl_g_ml_struct[0]
-    if name >=? 0 and name <? ml_slots_n {
-        let sl=ml_slots_p + name
-        let tk=CGWord(sl[0].tick)
-        if tk >? gen {gen=tk}
-        if sl[0].nf_ok not=? uint8(0) and CGWord(sl[0].nf_mod) =? mod_key and CGWord(sl[0].nf_gen) =? gen and CGWord(sl[0].nf_cur) =? cur {
-            out=sl[0].nf_decls
-            return
-        }
-    } else {
-        let ticks=cl_g_ml_tick
-        if name <? ticks[0].length and ticks[0].ptr[name] >? gen {gen=ticks[0].ptr[name]}
-    }
+collect_named_slow=(name:CGWord mod_key:CGWord cur:CGWord gen:CGWord @out:array<int64>):>void=>$unsafe {
+    if name <? -999999 {collect_named_slow(0 mod_key cur gen @out); return}
     let fams=cl_g_named
     let found:CGWord=-1
     if name <? cl_g_named_first[0].length {
@@ -783,6 +762,31 @@ collect_named=(name:CGWord mod:CGWord @out:array<int64>):>void=>$unsafe {
         }
     }
     collect_named_miss(name mod_key cur gen found @out)
+}
+collect_named=(name:CGWord mod:CGWord @out:array<int64>):>void=>$unsafe {
+    if cl_in =? (uint64(0) as ptr<CheckerCollectInput>) {return}
+    if out.length >? 0 or cl_g_ide[0] {
+        cl_named_now(name mod @out)
+        return
+    }
+    let raw_cur=cl_cur_mod()
+    let jo_pre=raw_cur >=? 0 and raw_cur <? cl_g_mod_bits[0].length and (cl_g_mod_bits[0].ptr[raw_cur] & 3) =? 1
+    let mod_key:CGWord=if mod =? -2 and jo_pre {-1} else {mod}
+    let cur:CGWord=if mod_key =? -1 and jo_pre {-2} else {raw_cur}
+    let gen:CGWord=cl_g_ml_struct[0]
+    if name >=? 0 and name <? ml_slots_n {
+        let sl=ml_slots_p + name
+        let tk=CGWord(sl[0].tick)
+        if tk >? gen {gen=tk}
+        if sl[0].nf_ok not=? uint8(0) and CGWord(sl[0].nf_mod) =? mod_key and CGWord(sl[0].nf_gen) =? gen and CGWord(sl[0].nf_cur) =? cur {
+            out=sl[0].nf_decls
+            return
+        }
+    } else {
+        let ticks=cl_g_ml_tick
+        if name <? ticks[0].length and ticks[0].ptr[name] >? gen {gen=ticks[0].ptr[name]}
+    }
+    collect_named_slow(name mod_key cur gen @out)
 }
 collect_named_clean=(name:CGWord mod:CGWord @out:array<int64>):>bool=>$unsafe {
     let sh=cl_g_surface_hidden

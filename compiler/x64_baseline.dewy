@@ -584,6 +584,30 @@ bl_call=(target_lf:BlWord):>void=>$unsafe {
     bl_call_fix_slow(fix_pos  XWord(target_lf))
 }
 
+bl_call_pos_slow=(target_lf:BlWord):>void=>$unsafe {
+    if target_lf <? -999999 {bl_call_pos_slow(0); return}
+    bl_call(target_lf)
+    bl_call_site()
+}
+
+bl_call_pos_fix_slow=(fix_pos:XWord target_lf:BlWord next:XWord):>void=>$unsafe {
+    if target_lf <? -999999 {bl_call_pos_fix_slow(0 0 0); return}
+    bl_call_fix_slow(fix_pos  target_lf)
+    let sp=XWord(ir_pos)
+    if sp not=? 0 {
+        let ch=bl_csite_hdr
+        if ch not=? (uint64(0) as ptr<XWord>) and ch[1] + 2 <=? ch[2] {
+            let cn=ch[1]
+            ch[1]=cn + 2
+            let cp=ch + 3
+            cp[cn]=next
+            cp[cn + 1]=sp
+        } else {
+            bl_call_site_slow(sp)
+        }
+    }
+}
+
 bl_call_pos=(target_lf:BlWord):>void=>$unsafe {
     let hdr=x_hdr
     if hdr not=? (uint64(0) as ptr<XWord>) {
@@ -597,33 +621,32 @@ bl_call_pos=(target_lf:BlWord):>void=>$unsafe {
             hdr[1]=next
             let fix_pos=old + 1
             let cfh=bl_cfix_hdr
-            if cfh not=? (uint64(0) as ptr<XWord>) and cfh[1] <? cfh[2] {
-                let n=cfh[1]
-                cfh[1]=n + 1
-                let cfp=cfh + 3 + n * 2
-                cfp[0]=fix_pos
-                cfp[1]=XWord(target_lf)
-            } else {
-                bl_call_fix_slow(fix_pos  XWord(target_lf))
+            if cfh =? (uint64(0) as ptr<XWord>) or cfh[1] >=? cfh[2] {
+                bl_call_pos_fix_slow(fix_pos  XWord(target_lf)  next)
+                return
             }
+            let n=cfh[1]
+            cfh[1]=n + 1
+            let cfp=cfh + 3 + n * 2
+            cfp[0]=fix_pos
+            cfp[1]=XWord(target_lf)
             let sp=XWord(ir_pos)
             if sp not=? 0 {
                 let ch=bl_csite_hdr
-                if ch not=? (uint64(0) as ptr<XWord>) and ch[1] + 2 <=? ch[2] {
-                    let cn=ch[1]
-                    ch[1]=cn + 2
-                    let cp=ch + 3
-                    cp[cn]=next
-                    cp[cn + 1]=sp
-                } else {
+                if ch =? (uint64(0) as ptr<XWord>) or ch[1] + 2 >? ch[2] {
                     bl_call_site_slow(sp)
+                    return
                 }
+                let cn=ch[1]
+                ch[1]=cn + 2
+                let cp=ch + 3
+                cp[cn]=next
+                cp[cn + 1]=sp
             }
             return
         }
     }
-    bl_call(target_lf)
-    bl_call_site()
+    bl_call_pos_slow(target_lf)
 }
 
 bl_emit_stub_call=(sid:XWord):>void=>$unsafe {
@@ -6525,7 +6548,8 @@ bl_load_val=(t0:BlWord base:XWord disp:XWord):>void=>$unsafe {
     bl_load_val_info(info  base  disp)
 }
 
-bl_store_val=(t0:BlWord base:XWord disp:XWord val_reg:XWord):>void=>$unsafe {
+bl_store_val_slow=(t0:BlWord base:XWord disp:XWord val_reg:XWord):>void=>$unsafe {
+    if t0 <? -999999 {bl_store_val_slow(0 base disp val_reg); return}
     let info=bl_ty_info.ptr[t0]
     if info =? 0 {info=bl_tinfo_slow(t0)}
     let c=info & 12
@@ -6548,6 +6572,24 @@ bl_store_val=(t0:BlWord base:XWord disp:XWord val_reg:XWord):>void=>$unsafe {
     let sz=bl_ti_size(info)
     if sz =? 8 and base =? RBP {mov_mr_rbp(disp  val_reg); return}
     store_sized(base  disp  val_reg  sz)
+}
+
+bl_store_val=(t0:BlWord base:XWord disp:XWord val_reg:XWord):>void=>$unsafe {
+    let info=bl_ty_info.ptr[t0]
+    if info =? 0 {bl_store_val_slow(t0 base disp val_reg); return}
+    let c=info & 12
+    if c =? 4 {
+        let sz=bl_ti_size(info)
+        if sz =? 8 and base =? RBP {mov_mr_rbp(disp  val_reg); return}
+        store_sized(base  disp  val_reg  sz)
+        return
+    }
+    if c =? 0 {return}
+    if c =? 8 {
+        sse_rm(if bl_ti_size(info) =? 4 {0xF3} else {0xF2}  0x11  0  base  disp)
+        return
+    }
+    bl_store_val_slow(t0 base disp val_reg)
 }
 
 bl_borrow=(t0:BlWord):>void=>$unsafe {

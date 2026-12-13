@@ -326,39 +326,61 @@ check_place_ident_slow=(n:int64 l:StoragePlaceChecksWord f:StoragePlaceChecksWor
     if sibling_known.length >? 0 {sibling_forget(l)}
 }
 
+check_place_ident_check_dicts=(n:int64 l:StoragePlaceChecksWord f:StoragePlaceChecksWord):>void=>$unsafe {
+    if n <? -999999 {check_place_ident_check_dicts(0 l f); return}
+    if loop_copy_writes.length >? 0 {
+        check_place_ident_rare(n l f false)
+        return
+    }
+    if place_stable_deps.length >? 0 or nd_result_bindings.length >? 0 or const_views.length >? 0 or sibling_known.length >? 0 {
+        check_place_ident_slow(n l f false)
+        return
+    }
+    let nf=f | LF_ASSIGNED
+    if cp_inner =? 0 {nf |= LF_RESIZED}
+    locals.ptr[l].flags = int32<overflow='wrap'>(nf)
+    note_write(l false nodes.ptr[n].pos)
+}
+
 check_place=(n:int64 for_mut:bool):>void=>$unsafe {
     let nd=nodes.ptr + n
-    let k=nd[0].kind
-    if k =? 'ident' {
-        let aux=nd[0].aux
-        if aux =? 1 {
-            let l=StoragePlaceChecksWord(nd[0].sym)
-            let lp=locals.ptr + l
-            let f=StoragePlaceChecksWord(lp[0].flags)
-            if (f & (LF_ALIAS | LF_SOAELEM | LF_CAPTURE | LF_BYREF | LF_CONST | LF_PARAM)) not=? 0 or loop_copy_writes.length >? 0 {
-                check_place_ident_rare(n l f for_mut)
-                return
-            }
-            let lt=StoragePlaceChecksWord(lp[0].type)
-            let ltk=types.ptr[lt].kind
-            if place_stable_deps.length >? 0 or nd_result_bindings.length >? 0 or ltk =? 'struct_' or ltk =? 'var' or ltk =? 'refined' or const_views.length >? 0 or for_mut or sibling_known.length >? 0 {
-                check_place_ident_slow(n l f for_mut)
-                return
-            }
-            let nf=f | LF_ASSIGNED
-            if cp_inner =? 0 {nf |= LF_RESIZED}
-            lp[0].flags = int32<overflow='wrap'>(nf)
-            note_write(l false nd[0].pos)
-            return
-        }
-        if aux =? 2 {
+    if nd[0].kind not=? 'ident' {
+        check_place_other(n for_mut)
+        return
+    }
+    if nd[0].aux not=? 1 {
+        if nd[0].aux =? 2 {
             check_place_global(n for_mut)
             return
         }
         check_place_err(n for_mut)
         return
     }
-    check_place_other(n for_mut)
+    let l=StoragePlaceChecksWord(nd[0].sym)
+    let lp=locals.ptr + l
+    let f=StoragePlaceChecksWord(lp[0].flags)
+    if (f & (LF_ALIAS | LF_SOAELEM | LF_CAPTURE | LF_BYREF | LF_CONST | LF_PARAM)) not=? 0 {
+        check_place_ident_rare(n l f for_mut)
+        return
+    }
+    if for_mut {
+        if loop_copy_writes.length >? 0 {
+            check_place_ident_rare(n l f true)
+            return
+        }
+        check_place_ident_slow(n l f true)
+        return
+    }
+    let ltk=types.ptr[StoragePlaceChecksWord(lp[0].type)].kind
+    if ltk =? 'struct_' or ltk =? 'var' or ltk =? 'refined' {
+        if loop_copy_writes.length >? 0 {
+            check_place_ident_rare(n l f false)
+            return
+        }
+        check_place_ident_slow(n l f false)
+        return
+    }
+    check_place_ident_check_dicts(n l f)
 }
 
 check_place_other=(n:int64 for_mut:bool):>void=>$unsafe {

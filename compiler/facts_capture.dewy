@@ -282,6 +282,25 @@ fact_capture_math=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     }
     rv
 }
+fact_capture_sync=(n:CaptureWord @s:FactState):>int64=>$unsafe {
+    if n <? -999999 {return fact_capture_sync(0 @s)}
+    fsp_sync_active()
+    let mark:CaptureWord=if n <? fsp_mark_len and mark_stamp_p[n] =? mark_gen {CaptureWord(mark_flags_p[n])} else {0}
+    if fact_speculating =? 0 {
+        if mark & FACT_MEMBER not=? 0 {
+            if mark & FACT_ACTIVE =? 0 {return 0}
+        }
+        if (mark & FACT_MEMBER) =? 0 or (mark & FACT_VALUE) not=? 0 {
+            let nd=nodes.ptr + n
+            let k=nd[0].kind
+            if k =? 'ident' {return fact_read(@s n)}
+            if (k =? 'int_lit' or k =? 'bool_lit') and fact_shared_literals.length =? 0 {return fact_literal(@s n)}
+            if k =? 'exprstmt' {return fact_capture(CaptureWord(nd[0].a) @s)}
+            if k =? 'float_lit' or k =? 'null_lit' or k =? 'hole' {return 0}
+        }
+    }
+    fact_capture_value_body(n @s mark)
+}
 # Preserve source order and the shared state at each direct recursive call.
 fact_capture=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     if n <=? 0 {return 0}
@@ -289,14 +308,15 @@ fact_capture=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         let marks=CaptureWord(exact_marks.ptr[n])
         if marks & 67 not=? 0 {return fact_capture_marked(n @s marks)}
     }
-    if fact_speculating =? 0 {
+    let spec=fact_speculating
+    if spec =? 0 {
         if exact_rep_owners.length >? 0 and fact_owner <? exact_rep_owners.length and exact_rep_owners.ptr[fact_owner] {
             return fact_capture_rep(n @s)
         }
         if opt_release {return fact_capture_math(n @s)}
     }
     if not s.live {
-        if refine_owners.length >? 0 or (fact_speculating =? 0 and (exact_marks.length >? 0 or fact_requests.length >? 0)) {return fact_capture_value_body(n @s 0)}
+        if refine_owners.length >? 0 or (spec =? 0 and (exact_marks.length >? 0 or fact_requests.length >? 0)) {return fact_capture_value_body(n @s 0)}
         return 0
     }
     let mark:CaptureWord=0
@@ -304,7 +324,7 @@ fact_capture=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     if base =? -2 {
         let plan:CaptureWord=fact_slice.plan
         if plan not=? 0 {
-            if fsp_cur_plan not=? plan {fsp_sync_active()}
+            if fsp_cur_plan not=? plan {return fact_capture_sync(n @s)}
             if n <? fsp_mark_len and mark_stamp_p[n] =? mark_gen {mark=CaptureWord(mark_flags_p[n])}
         }
     } else if base >=? 0 {
@@ -313,7 +333,7 @@ fact_capture=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     } else if fact_slice.flags.length >? 0 {
         return fact_capture_value_slow(n @s)
     }
-    if fact_speculating =? 0 {
+    if spec =? 0 {
         if mark & FACT_MEMBER not=? 0 {
             if mark & FACT_ACTIVE =? 0 {return 0}
         }

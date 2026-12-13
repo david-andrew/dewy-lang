@@ -348,6 +348,21 @@ bk_finish=(b:BWord result0:BWord mode:BWord n:BWord want_value:bool):>BWord=>$un
     if mode >=? 0 {result=BWord(sink_close(b result))}
     result
 }
+bk_expand_when_slow=(b:BWord n0:BWord):>BWord=>$unsafe {
+    if b <? -999999 {return bk_expand_when_slow(0 n0)}
+    let bn=bk_nodes[0].ptr + b
+    let lbase_p=bk_lists[0].ptr + BWord(bn[0].list)
+    let np=bk_nodes[0].ptr
+    let i:BWord=0
+    loop i <? n0 {
+        if np[BWord(lbase_p[i])].kind =? 'when_' {
+            block_expand(b)
+            return BWord(bk_nodes[0].ptr[b].nlist)
+        }
+        i=i + 1
+    }
+    n0
+}
 # A block (its statements' tests are written out: a call costs more than they do;
 # NF_LOOP_SETUP 131072, NF_FLOW_RETURNS 1073741824, NF_DISCARD 8; sinks: body
 # 2, bind 6), its value's type when want_value.
@@ -391,18 +406,8 @@ bk_block=(b:BWord expected:BWord want_value:bool):>BWord=>$unsafe {
     let unscoped=(BWord(bn[0].flags) & 4) not=? 0
     let n0=BWord(bn[0].nlist)
     if ((bflags & 8192) not=? 0 or not node_when_known) and node_has_when and n0 >? 0 {
-        let lbase_p=bk_lists[0].ptr + BWord(bn[0].list)
-        let np=bk_nodes[0].ptr
-        let i:BWord=0
-        loop i <? n0 {
-            if np[BWord(lbase_p[i])].kind =? 'when_' {
-                block_expand(b)
-                bn=bk_nodes[0].ptr + b
-                n0=BWord(bn[0].nlist)
-                break
-            }
-            i=i + 1
-        }
+        n0=bk_expand_when_slow(b n0)
+        bn=bk_nodes[0].ptr + b
     }
     let mark=bk_scopes[0].entries.length
     let result=bk_void_type[0]

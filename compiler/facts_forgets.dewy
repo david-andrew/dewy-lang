@@ -31,7 +31,7 @@ from p"facts_lengths.dewy" import (fact_difference fact_length_max)
 from p"facts_index_writes.dewy" import (fact_new fact_rebind fact_set_bound ft_is_active ft_record_bind)
 from p"facts_index_writes.dewy" import (fact_add_projection fact_index_put)
 from p"facts_value_queries.dewy" import (fact_binding fact_binding_ref fact_bound fact_bound_ref fact_index_get fact_truth)
-from p"facts_projection_queries.dewy" import (fact_projection_after fact_projection_find fact_projection_first fact_projection_next_in)
+from p"facts_projection_queries.dewy" import (fact_projection_after fact_projection_find fact_projection_find_ref fact_projection_first fact_projection_next_in)
 from p"facts_maps.dewy" import (fact_map_member_key)
 from p"facts_changes.dewy" import (fact_change_route fact_changing)
 from p"facts_joins.dewy" import (fact_field_node fact_lane_node fact_payload_node)
@@ -722,31 +722,38 @@ fact_kept_field=(kept:array<int64> parameter:ForgetWord field:ForgetWord):>bool=
 # the argument, field, old length (or 0), old field and old record identities.
 # Scan up to eight fields at each of the two known field depths.
 fact_tracked_record_lengths=(n:ForgetWord i:ForgetWord pt:ForgetWord @s:FactState @out:array<[int64 int64 int64 int64 int64]> track_places:bool):>void=>$unsafe {
+    if not track_places and s.projections.length =? 0 {return}
     let v=fact_summary_actual(n i @s true)
     if v =? 0 {return}
     let si=ForgetWord(types.ptr[pt].st)
-    loop k in [0..min(ForgetWord(structs.ptr[si].nfields) 8)) {
-        let name=ForgetWord(fields.ptr[ForgetWord(structs.ptr[si].fields) + k].name)
-        let ft=fact_call_field_type(pt name)
-        let p=fact_projection_find(s v name false)
+    let fbase=ForgetWord(structs.ptr[si].fields)
+    let nf=min(ForgetWord(structs.ptr[si].nfields) 8)
+    loop k in [0..nf) {
+        let name=ForgetWord(fields.ptr[fbase + k].name)
+        let p=fact_projection_find_ref(@s v name false)
         if p <? 0 {
-            if track_places and ft not=? 0 and tkind(fact_type(ft)) =? 'array' {out.push([i name 0 0 v])}
+            if track_places {
+                let ft=fact_call_field_type(pt name)
+                if ft not=? 0 and tkind(fact_type(ft)) =? 'array' {out.push([i name 0 0 v])}
+            }
             continue
         }
-        let fv=s.projections[p].value
-        let q=fact_projection_find(s fv (-1) false)
-        if q >=? 0 {out.push([i name s.projections[q].value fv v])}
+        let fv=s.projections.ptr[p].value
+        let q=fact_projection_find_ref(@s fv (-1) false)
+        let ft=fact_call_field_type(pt name)
+        if q >=? 0 {out.push([i name s.projections.ptr[q].value fv v])}
         else if track_places and ft not=? 0 and tkind(fact_type(ft)) =? 'array' {out.push([i name 0 fv v])}
         # (a record field's own array fields, `e.graph.slots`: facts_summaries fact_nested_field)
         if ft =? 0 or not fact_record_direct_arrays(fact_type(ft)) {continue}
         let fsi=ForgetWord(types.ptr[fact_type(ft)].st)
+        let ffbase=ForgetWord(structs.ptr[fsi].fields)
         loop j in [0..min(ForgetWord(structs.ptr[fsi].nfields) 8)) {
-            let inner=ForgetWord(fields.ptr[ForgetWord(structs.ptr[fsi].fields) + j].name)
-            let r=fact_projection_find(s fv inner false)
+            let inner=ForgetWord(fields.ptr[ffbase + j].name)
+            let r=fact_projection_find_ref(@s fv inner false)
             if r <? 0 {continue}
-            let av=s.projections[r].value
-            let lq=fact_projection_find(s av (-1) false)
-            if lq >=? 0 {out.push([i fact_nested_field(name inner) s.projections[lq].value av v])}
+            let av=s.projections.ptr[r].value
+            let lq=fact_projection_find_ref(@s av (-1) false)
+            if lq >=? 0 {out.push([i fact_nested_field(name inner) s.projections.ptr[lq].value av v])}
         }
     }
 }

@@ -2167,6 +2167,7 @@ xe_numeric_head=(n:XEWord):>bool=>$unsafe {
 xe_fn_pack=(t:XEWord):>bool=>$unsafe {xe_types[0].ptr[t].kind =? 'fn_' and xe_types[0].ptr[t].sign}
 # A call may change what this function has narrowed (narrowing_lifetimes).
 check_call_narrowed=(n:XEWord expected:XEWord):>XEWord=>{
+    if n <? -999999 {return check_call_narrowed(0 expected)}
     let t=check_call_expr(n expected)
     narrow_after_call(n)
     t
@@ -2378,13 +2379,30 @@ xn_syscall_arg=(args:array<int64> i:XNWord):>void=>$unsafe {
     } else if k not=? 'ptr' and k not=? 'bool_' {xn_host[0].error(a 9 0)}
 }
 check_intrinsic=(n:XNWord id:XNWord args:array<int64> expected:XNWord):>XNWord=>$unsafe {
-    if id not=? 1 and id not=? 2 and id not=? 3 and id not=? 6 and id not=? 27 and id not=? 9 and id not=? 10 and id not=? 11 and id not=? 14 and id not=? 19 {return xn_host[0].rest(n id args expected)}
-    xn_nodes[0][n].kind='intrinsic'
-    xn_nodes[0][n].aux=int32<overflow='wrap'>(id)
-    if id =? 14 {psite_note(n)}
-    node_set_list(@xn_nodes[0] @xn_lists[0] n args)
-    xn_nodes[0][n].a=0
+    if uint64<overflow='wrap'>(id) >? uint64(27) or ((XNWord(1) << (id & 63)) & 0x08084E4E) =? 0 {return xn_host[0].rest(n id args expected)}
+    let nd0=xn_nodes[0].ptr + n
+    nd0[0].kind='intrinsic'
+    nd0[0].aux=int32<overflow='wrap'>(id)
+    nd0[0].a=0
     let nargs=XNWord(args.length)
+    let list_ok=XNWord(nd0[0].nlist) =? nargs
+    if list_ok and nargs >? 0 {
+        let lp=xn_lists[0].ptr + XNWord(nd0[0].list)
+        let ap=args.ptr
+        if nargs =? 1 {
+            list_ok=XNWord(lp[0]) =? ap[0]
+        } else if nargs =? 2 {
+            list_ok=XNWord(lp[0]) =? ap[0] and XNWord(lp[1]) =? ap[1]
+        } else {
+            let i:XNWord=0
+            loop i <? nargs {
+                if XNWord(lp[i]) not=? ap[i] {list_ok=false; break}
+                i += 1
+            }
+        }
+    }
+    if not list_ok {node_set_list(@xn_nodes[0] @xn_lists[0] n args)}
+    if id =? 14 {psite_note(n)}
     let r=xn_void_type[0]
     if id =? 1 or id =? 27 {
         if nargs not=? 1 {xn_host[0].nargs(n nargs 1 1 "len")}
@@ -2392,7 +2410,7 @@ check_intrinsic=(n:XNWord id:XNWord args:array<int64> expected:XNWord):>XNWord=>
         let k=xn_kind(t)
         if (k =? 'struct_' and xn_structs[0].ptr[XNWord(xn_types[0].ptr[t].st)].soa_) or (id =? 1 and k =? 'str_' and xn_files[0][xn_nodes[0].ptr[n].pos >> 40].is_dewy) {return xn_host[0].length(n args[0] t expected)}
         if k not=? 'array' and k not=? 'str_' and not (id =? 1 and k =? 'fixed') {xn_host[0].error(n 1 t)}
-        xn_nodes[0][n].type=int32<overflow='wrap'>(xn_int_type[0])
+        xn_nodes[0].ptr[n].type=int32<overflow='wrap'>(xn_int_type[0])
         return xn_int_type[0]
     }
     if id =? 2 {
@@ -2439,7 +2457,7 @@ check_intrinsic=(n:XNWord id:XNWord args:array<int64> expected:XNWord):>XNWord=>
         xn_arg(args 0 xn_str_type[0]);
         r=tb_mk_array(xn_u8_type[0])
     }
-    xn_nodes[0][n].type=int32<overflow='wrap'>(r)
+    xn_nodes[0].ptr[n].type=int32<overflow='wrap'>(r)
     if xn_refine[0] {return xn_host[0].length_mutation(n r)}
     r
 }

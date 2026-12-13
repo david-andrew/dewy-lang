@@ -136,7 +136,7 @@ va_store=(s:AWord lhs:AWord lt:AWord):>AWord=>$unsafe {
         if rt not=? lt and variable {assign_write(s rt lt 3);}
         if va_fills[0].length >? 0 {fill=assign_write(s rt lt 4)}
         let v=va_last[0]
-        if va_nodes[0].ptr[v].kind not=? 'intrinsic' or va_nodes[0].ptr[v].aux not=? 76 {va_nodes[0][s].b=int32<overflow='wrap'>(coerce(v lt))}
+        if va_nodes[0].ptr[v].kind not=? 'intrinsic' or va_nodes[0].ptr[v].aux not=? 76 {va_nodes[0].ptr[s].b=int32<overflow='wrap'>(coerce(v lt))}
     }
     if (lk not=? 'ident' or aux =? 2) and (va_path_narrows[0] >? 0 or va_union(lt) or va_kind(lt) =? 'opt') {assign_write(s rt lt 5);}
     else if va_path_narrows[0] >? 0 and lk =? 'ident' {assign_write(s rt lt 6);}
@@ -183,7 +183,7 @@ va_tuple=(s:AWord):>AWord=>$unsafe {
         let r=AWord(assign_tuple(s 0 t 0 7))
         if r not=? 0 {return r}
     }
-    va_nodes[0][s].aux=1
+    va_nodes[0].ptr[s].aux=1
     i=0
     loop i <? n {
         let target=AWord(va_lists[0].ptr[AWord(va_nodes[0].ptr[lhs].list) + i])
@@ -199,10 +199,10 @@ va_tuple=(s:AWord):>AWord=>$unsafe {
 va_index=(s:AWord):>AWord=>$unsafe {
     let lhs=AWord(va_nodes[0].ptr[s].a)
     let bt=tu_prune(AWord(check_expr(AWord(va_nodes[0].ptr[lhs].a) 0)))
-    va_nodes[0][lhs].a=int32<overflow='wrap'>(va_last[0])
+    va_nodes[0].ptr[lhs].a=int32<overflow='wrap'>(va_last[0])
     let bk=va_types[0].ptr[bt].kind
     let pos=AWord(va_nodes[0].ptr[lhs].pos)
-    if va_files[0][pos >> 40].is_dewy and (AWord(va_nodes[0].ptr[lhs].nlist) >=? 2 or bk =? 'typeval') {assign_index(s bt 1);}
+    if va_files[0].ptr[pos >> 40].is_dewy and (AWord(va_nodes[0].ptr[lhs].nlist) >=? 2 or bk =? 'typeval') {assign_index(s bt 1);}
     let range=AWord(va_nodes[0].ptr[lhs].b)
     if range not=? 0 and va_nodes[0].ptr[range].kind =? 'range' {
         if bk =? 'array' or bk =? 'fixed' {return assign_index(s bt 2)}
@@ -234,25 +234,29 @@ va_compound=(s:AWord lt:AWord):>AWord=>$unsafe {
     # (Dewy's integers update through their helpers)
     if l =? va_math_int_type[0] {return assign_update(s lt 0 5)}
     # (one view of the statement until a service runs)
-    let op=AWord(node_op(va_nodes[0][s].op_ext))
-    let broadcast=AWord(va_nodes[0][s].flags) & 16384 not=? 0
-    let pos=AWord(va_nodes[0][s].pos)
-    let lhs=AWord(va_nodes[0][s].a)
+    let sn=va_nodes[0].ptr + s
+    let soe=sn[0].op_ext
+    let op=AWord(node_op(soe))
+    let broadcast=AWord(sn[0].flags) & 16384 not=? 0
+    let pos=AWord(sn[0].pos)
+    let lhs=AWord(sn[0].a)
+    let rb=AWord(sn[0].b)
     if lk =? 'str_' or lk =? 'array' or lk =? 'fixed' {
         let pluseq=op =? 48 and not broadcast
         if lk =? 'str_' and pluseq {return assign_update(s l 0 7)}
         if pluseq and va_dewy_at(pos) {assign_update(s l 0 3);}
         return assign_update(s lt 0 5)
     }
-    if lk =? 'ptr' and node_sval(va_nodes[0][s].op_ext) =? 0 and not broadcast {
-        check_expr(AWord(va_nodes[0][s].b) va_int_type[0]);
-        va_nodes[0][s].b=int32<overflow='wrap'>(coerce(va_last[0] va_int_type[0]))
-        va_nodes[0][s].aux=3
+    if lk =? 'ptr' and node_sval(soe) =? 0 and not broadcast {
+        check_expr(rb va_int_type[0]);
+        let cv=coerce(va_last[0] va_int_type[0])
+        let sn2=va_nodes[0].ptr + s
+        sn2[0].b=int32<overflow='wrap'>(cv)
+        sn2[0].aux=3
         return s
     }
     let lhk=va_nodes[0].ptr[lhs].kind
-    let helper=node_sval(va_nodes[0][s].op_ext) not=? 0 or broadcast or (lk not=? 'int_' and lk not=? 'float_' and lk not=? 'bool_') or lhk =? 'index' or lhk =? 'field' or ((node_aux2(va_nodes[0][s].op_ext) =? 1 or ((op =? 53 or op =? 54) and va_dewy_at(pos))) and lk =? 'bool_')
-    let rb=AWord(va_nodes[0][s].b)
+    let helper=node_sval(soe) not=? 0 or broadcast or (lk not=? 'int_' and lk not=? 'float_' and lk not=? 'bool_') or lhk =? 'index' or lhk =? 'field' or ((node_aux2(soe) =? 1 or ((op =? 53 or op =? 54) and va_dewy_at(pos))) and lk =? 'bool_')
     if not helper and lk =? 'int_' {
         # (the common implementation words are exact in Dewy only)
         if l =? va_int_type[0] or l =? va_u64_type[0] {helper=va_dewy_at(pos)}
@@ -266,13 +270,13 @@ va_compound=(s:AWord lt:AWord):>AWord=>$unsafe {
     let rt=AWord(check_expr(rb hint))
     let rk=va_types[0].ptr[tu_prune(rt)].kind
     let v=AWord(va_last[0])
-    va_nodes[0][s].b=int32<overflow='wrap'>(v)
+    va_nodes[0].ptr[s].b=int32<overflow='wrap'>(v)
     if shift {
         if rk not=? 'int_' {assign_update(s l rt 8);}
-        if AWord(va_nodes[0].ptr[v].flags) & 256 not=? 0 {va_nodes[0][s].b=int32<overflow='wrap'>(coerce(v va_int_type[0]))}
+        if AWord(va_nodes[0].ptr[v].flags) & 256 not=? 0 {va_nodes[0].ptr[s].b=int32<overflow='wrap'>(coerce(v va_int_type[0]))}
     } else {
         if lk =? 'int_' and rk =? 'float_' {assign_update(s l rt 9);}
-        if not cq_settled(va_nodes va_types v l) {va_nodes[0][s].b=int32<overflow='wrap'>(coerce(v l))}
+        if not cq_settled(va_nodes va_types v l) {va_nodes[0].ptr[s].b=int32<overflow='wrap'>(coerce(v l))}
     }
     s
 }
@@ -296,19 +300,19 @@ va_check=(s:AWord):>AWord=>$unsafe {
         if r not=? 0 {return r}
     }
     # (assigning a narrowed field or global assigns the whole of it)
-    if op =? 47 and (va_nodes[0].ptr[lhs].kind not=? 'ident' or va_path_narrows[0] >? 0) {va_no_narrow_at[0]=lhs}
+    if op =? 47 and (k not=? 'ident' or va_path_narrows[0] >? 0) {va_no_narrow_at[0]=lhs}
     va_current[0]=s
     # (the variable at the bottom of v.f = 1 or v[i] += 1 is written, not read; the
     # state is given back before the place check, since a dictionary entry's place
     # checks the expressions it makes)
     let saved_root=va_root[0]
-    va_root[0]=if va_nodes[0].ptr[lhs].kind =? 'ident' {lhs} else {va_place_root(lhs)}
+    va_root[0]=if k =? 'ident' {lhs} else {va_place_root(lhs)}
     let lt=check_expr(lhs 0)
     va_root[0]=saved_root
     va_current[0]=0
     va_no_narrow_at[0]=0
     lhs=va_last[0]
-    va_nodes[0][s].a=int32<overflow='wrap'>(lhs)
+    va_nodes[0].ptr[s].a=int32<overflow='wrap'>(lhs)
     assign_place(lhs)
     let pos=AWord(va_nodes[0].ptr[s].pos)
     # (dictionary selectors captured before the value, in Dewy; the variable written

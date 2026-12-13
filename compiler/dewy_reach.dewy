@@ -9,36 +9,79 @@ from p"dewy_builders.dewy" import ParserBuilderHost, db_receiver_field
 const DM_MUT:int64=1
 const DM_GENERIC:int64=64
 
+let dm_mask:uint64=uint64(0)
+let dm_has_inh:bool=false
+let dm_active:bool=false
+
+dm_sync_scope=(@context:ParserContext @host:ParserBuilderHost):>void=>{
+    let m:uint64=uint64(0)
+    let inh_id=dm_inherited(@context @host)
+    let has_inh=false
+    loop [name _recv] in context.reach.scope {
+        m |= uint64(1) << (uint64<overflow='wrap'>(name) & uint64(63))
+        if name =? inh_id {has_inh=true}
+    }
+    dm_mask=m
+    dm_has_inh=has_inh
+}
+
 dm_hide=(@context:ParserContext @host:ParserBuilderHost names:array<int64>)=>{
     if context.reach.scope.length =? 0 {return}
+    if dm_active and not dm_has_inh {
+        let maybe=false
+        loop name in names {
+            if (dm_mask & (uint64(1) << (uint64<overflow='wrap'>(name) & uint64(63)))) not=? uint64(0) {maybe=true; break}
+        }
+        if not maybe {return}
+    }
     let inherited=dm_inherited(@context @host)
-    let deferred=context.reach.scope.has(inherited)
+    let deferred=if dm_active {dm_has_inh} else {context.reach.scope.has(inherited)}
     let hidden=deferred
-    loop name in names {
-        if context.reach.scope.has(name) {hidden = true}
+    if not hidden {
+        loop name in names {
+            if context.reach.scope.has(name) {hidden = true; break}
+        }
     }
     if not hidden {return}
     let visible:dict<int64 int64>=[]
+    let m:uint64=uint64(0)
     loop [name receiver] in context.reach.scope {
-        if not (name in? names) {visible[name] = receiver}
+        if not (name in? names) {
+            visible[name] = receiver
+            m |= uint64(1) << (uint64<overflow='wrap'>(name) & uint64(63))
+        }
     }
     if deferred {
-        loop name in names {visible[name] = 0}
+        loop name in names {
+            visible[name] = 0
+            m |= uint64(1) << (uint64<overflow='wrap'>(name) & uint64(63))
+        }
     }
     context.reach.scope = visible
+    if dm_active {dm_mask=m; dm_has_inh=deferred}
 }
 
 dm_hide_one=(@context:ParserContext @host:ParserBuilderHost target:int64)=>{
     if context.reach.scope.length =? 0 {return}
+    let tbit:uint64=uint64(1) << (uint64<overflow='wrap'>(target) & uint64(63))
+    if dm_active and not dm_has_inh and (dm_mask & tbit) =? uint64(0) {return}
     let inherited=dm_inherited(@context @host)
-    let deferred=context.reach.scope.has(inherited)
+    let deferred=if dm_active {dm_has_inh} else {context.reach.scope.has(inherited)}
     if not deferred and not context.reach.scope.has(target) {return}
     let visible:dict<int64 int64>=[]
+    let m:uint64=uint64(0)
     loop [name receiver] in context.reach.scope {
-        if name not=? target {visible[name] = receiver}
+        if name not=? target {
+            visible[name] = receiver
+            m |= uint64(1) << (uint64<overflow='wrap'>(name) & uint64(63))
+        }
     }
-    if deferred {visible[target] = 0}
+    if deferred {
+        visible[target] = 0
+        m |= tbit
+    }
     context.reach.scope = visible
+    if dm_active {dm_mask=m; dm_has_inh=deferred}
 }
 
 dm_reach_kids=(@context:ParserContext @store:array<Node> @lists:array<int32> @host:ParserBuilderHost @texts:array<string> n:int64):>bool=>$unsafe {
@@ -51,77 +94,108 @@ dm_reach_kids=(@context:ParserContext @store:array<Node> @lists:array<int32> @ho
     true
 }
 
-dm_reach=(@context:ParserContext @store:array<Node> @lists:array<int32> @host:ParserBuilderHost @texts:array<string> n:int64):>bool=>$unsafe {
-    if n <=? 0 {return n =? 0}
-    let k=store.ptr[n].kind
-    if k =? 'ident' {
-        if context.reach.scope.length =? 0 {return true}
-        let nm=int64(store.ptr[n].name)
-        let receiver=context.reach.scope.get(nm)
-        if receiver isnt? none {
-            if receiver not=? 0 {
-                let field=db_receiver_field(@store @context.reach.used receiver store.ptr[n].name store.ptr[n].pos)
-                store.ptr[field].flags = store.ptr[n].flags
-                store.ptr[n] = store.ptr[field]
+dm_reach=(@context:ParserContext @store:array<Node> @lists:array<int32> @host:ParserBuilderHost @texts:array<string> n0:int64):>bool=>$unsafe {
+    let n=n0
+    loop true {
+        if n <=? 0 {return n =? 0}
+        let nd=store.ptr + n
+        let k=nd[0].kind
+        match k {
+            <'ident'> => {
+                if context.reach.scope.length =? 0 {return true}
+                let nm=int64(nd[0].name)
+                if dm_active {
+                    if (dm_mask & (uint64(1) << (uint64<overflow='wrap'>(nm) & uint64(63)))) not=? uint64(0) {
+                        let receiver=context.reach.scope.get(nm)
+                        if receiver isnt? none {
+                            if receiver not=? 0 {
+                                let field=db_receiver_field(@store @context.reach.used receiver store.ptr[n].name store.ptr[n].pos)
+                                store.ptr[field].flags = store.ptr[n].flags
+                                store.ptr[n] = store.ptr[field]
+                            }
+                            return true
+                        }
+                    }
+                    if dm_has_inh {
+                        context.reach.waiting.push(n)
+                        context.reach.waiting_names.push(nm)
+                    }
+                    return true
+                }
+                let receiver=context.reach.scope.get(nm)
+                if receiver isnt? none {
+                    if receiver not=? 0 {
+                        let field=db_receiver_field(@store @context.reach.used receiver store.ptr[n].name store.ptr[n].pos)
+                        store.ptr[field].flags = store.ptr[n].flags
+                        store.ptr[n] = store.ptr[field]
+                    }
+                }
+                else {
+                    let inherited=dm_inherited(@context @host)
+                    if context.reach.scope.has(inherited) {
+                        context.reach.waiting.push(n)
+                        context.reach.waiting_names.push(nm)
+                    }
+                }
+                return true
             }
-        }
-        else {
-            let inherited=dm_inherited(@context @host)
-            if context.reach.scope.has(inherited) {
-                context.reach.waiting.push(n)
-                context.reach.waiting_names.push(nm)
+            <'int_lit'|'float_lit'|'bool_lit'|'none_lit'|'hole'> => {return true}
+            <'field'|'not_'|'unary'|'propagate'|'namedarg'> => {
+                n=int64(nd[0].a)
+                continue
             }
-        }
-        return true
-    }
-    if k =? 'int_lit' or k =? 'float_lit' or k =? 'bool_lit' or k =? 'none_lit' or k =? 'hole' {return true}
-    if k =? 'str_lit' {
-        let nk=int64(store.ptr[n].nlist)
-        if nk >? 0 {
-            let base=int64(store.ptr[n].list)
-            loop i in [0..nk) {
-                let part=int64(lists.ptr[base + i])
-                if store.ptr[part].kind =? 'pair' and not dm_reach(@context @store @lists @host @texts int64(store.ptr[part].a)) {return false}
+            <'str_lit'> => {
+                let nk=int64(nd[0].nlist)
+                if nk >? 0 {
+                    let base=int64(nd[0].list)
+                    loop i in [0..nk) {
+                        let part=int64(lists.ptr[base + i])
+                        if store.ptr[part].kind =? 'pair' and not dm_reach(@context @store @lists @host @texts int64(store.ptr[part].a)) {return false}
+                    }
+                }
+                return true
             }
-        }
-        return true
-    }
-    if k =? 'field' or k =? 'not_' or k =? 'unary' or k =? 'propagate' or k =? 'namedarg' {return dm_reach(@context @store @lists @host @texts int64(store.ptr[n].a))}
-    if k =? 'call' {
-        if not dm_reach(@context @store @lists @host @texts int64(store.ptr[n].a)) {return false}
-        let callee=int64(store.ptr[n].a)
-        if store.ptr[callee].kind =? 'field' {
-            let target=int64(store.ptr[callee].a)
-            store.ptr[target].flags = int32(int64(store.ptr[target].flags) or DM_MUT)
-        }
-        if context.reach.waiting.length >? 0 and context.reach.waiting.ptr[context.reach.waiting.length - 1] =? callee {context.reach.waiting_callees.push(callee)}
-        return dm_reach_kids(@context @store @lists @host @texts n)
-    }
-    if k =? 'index' {return dm_reach(@context @store @lists @host @texts int64(store.ptr[n].a)) and dm_reach_kids(@context @store @lists @host @texts n)}
-    if k =? 'binary' or k =? 'and_' or k =? 'or_' or k =? 'pair' {return dm_reach(@context @store @lists @host @texts int64(store.ptr[n].a)) and dm_reach(@context @store @lists @host @texts int64(store.ptr[n].b))}
-    if k =? 'coalesce' {
-        let selector=int64(store.ptr[n].c)
-        if store.ptr[selector].kind =? 'not_' {selector=int64(store.ptr[selector].a)}
-        return dm_reach(@context @store @lists @host @texts int64(store.ptr[n].a)) and dm_reach(@context @store @lists @host @texts int64(store.ptr[n].b)) and dm_reach_type(@context @store @lists @host @texts selector)
-    }
-    if k =? 'cast' or k =? 'istype' {return dm_reach(@context @store @lists @host @texts int64(store.ptr[n].a)) and dm_reach_type(@context @store @lists @host @texts int64(store.ptr[n].b))}
-    if k =? 'range' {return dm_reach(@context @store @lists @host @texts int64(store.ptr[n].a)) and dm_reach(@context @store @lists @host @texts int64(store.ptr[n].b)) and dm_reach(@context @store @lists @host @texts int64(store.ptr[n].c))}
-    if k =? 'array' or k =? 'map_lit' or k =? 'record_lit' or k =? 'tuple' {return dm_reach_kids(@context @store @lists @host @texts n)}
-    if k =? 'lambda' {return dm_reach_fn(@context @store @lists @host @texts n)}
-    if k =? 'block' {return dm_reach_block(@context @store @lists @host @texts n)}
-    if k =? 'if_' or k =? 'for_' or k =? 'while_' or k =? 'loopx' {return dm_reach_flow(@context @store @lists @host @texts n)}
-    if k =? 'match_' {return dm_reach_match(@context @store @lists @host @texts n)}
-    # (`f<T>(x)`: the callee read as a value, its types as types)
-    if k =? 'typeapply' {
-        if not dm_reach(@context @store @lists @host @texts int64(store.ptr[n].a)) or not dm_reach_type(@context @store @lists @host @texts int64(store.ptr[n].c)) {return false}
-        let nk=int64(store.ptr[n].nlist)
-        if nk >? 0 {
-            let base=int64(store.ptr[n].list)
-            loop i in [0..nk) {
-                if not dm_reach_type(@context @store @lists @host @texts int64(lists.ptr[base + i])) {return false}
+            <'call'> => {
+                if not dm_reach(@context @store @lists @host @texts int64(nd[0].a)) {return false}
+                let callee=int64(store.ptr[n].a)
+                if store.ptr[callee].kind =? 'field' {
+                    let target=int64(store.ptr[callee].a)
+                    store.ptr[target].flags = int32(int64(store.ptr[target].flags) or DM_MUT)
+                }
+                if context.reach.waiting.length >? 0 and context.reach.waiting.ptr[context.reach.waiting.length - 1] =? callee {context.reach.waiting_callees.push(callee)}
+                return dm_reach_kids(@context @store @lists @host @texts n)
             }
+            <'index'> => {return dm_reach(@context @store @lists @host @texts int64(nd[0].a)) and dm_reach_kids(@context @store @lists @host @texts n)}
+            <'binary'|'and_'|'or_'|'pair'> => {
+                if not dm_reach(@context @store @lists @host @texts int64(nd[0].a)) {return false}
+                n=int64(store.ptr[n].b)
+                continue
+            }
+            <'coalesce'> => {
+                let selector=int64(nd[0].c)
+                if store.ptr[selector].kind =? 'not_' {selector=int64(store.ptr[selector].a)}
+                return dm_reach(@context @store @lists @host @texts int64(store.ptr[n].a)) and dm_reach(@context @store @lists @host @texts int64(store.ptr[n].b)) and dm_reach_type(@context @store @lists @host @texts selector)
+            }
+            <'cast'|'istype'> => {return dm_reach(@context @store @lists @host @texts int64(nd[0].a)) and dm_reach_type(@context @store @lists @host @texts int64(store.ptr[n].b))}
+            <'range'> => {return dm_reach(@context @store @lists @host @texts int64(nd[0].a)) and dm_reach(@context @store @lists @host @texts int64(store.ptr[n].b)) and dm_reach(@context @store @lists @host @texts int64(store.ptr[n].c))}
+            <'array'|'map_lit'|'record_lit'|'tuple'> => {return dm_reach_kids(@context @store @lists @host @texts n)}
+            <'lambda'> => {return dm_reach_fn(@context @store @lists @host @texts n)}
+            <'block'> => {return dm_reach_block(@context @store @lists @host @texts n)}
+            <'if_'|'for_'|'while_'|'loopx'> => {return dm_reach_flow(@context @store @lists @host @texts n)}
+            <'match_'> => {return dm_reach_match(@context @store @lists @host @texts n)}
+            <'typeapply'> => {
+                if not dm_reach(@context @store @lists @host @texts int64(nd[0].a)) or not dm_reach_type(@context @store @lists @host @texts int64(store.ptr[n].c)) {return false}
+                let nk=int64(store.ptr[n].nlist)
+                if nk >? 0 {
+                    let base=int64(store.ptr[n].list)
+                    loop i in [0..nk) {
+                        if not dm_reach_type(@context @store @lists @host @texts int64(lists.ptr[base + i])) {return false}
+                    }
+                }
+                return true
+            }
+            _ => {return false}
         }
-        return true
     }
     false
 }
@@ -194,37 +268,56 @@ dm_bound=(@store:array<Node> @lists:array<int32> bindings:array<int64> @out:arra
 
 dm_reach_in_node=(@context:ParserContext @store:array<Node> @lists:array<int32> @host:ParserBuilderHost @texts:array<string> n:int64 source:int64):>bool=>{
     let before=context.reach.scope
+    let before_m=dm_mask
+    let before_i=dm_has_inh
     let names:array<int64>=[]
     dm_bound_node(@store @lists n @names)
     dm_hide(@context @host names)
     let inside=context.reach.scope
+    let inside_m=dm_mask
+    let inside_i=dm_has_inh
     context.reach.scope = before
+    dm_mask=before_m; dm_has_inh=before_i
     if not dm_reach(@context @store @lists @host @texts source) {return false}
     context.reach.scope = inside
+    dm_mask=inside_m; dm_has_inh=inside_i
     true
 }
 
 dm_reach_flow=(@context:ParserContext @store:array<Node> @lists:array<int32> @host:ParserBuilderHost @texts:array<string> n:int64):>bool=>$unsafe {
     let saved=context.reach.scope
+    let saved_m=dm_mask
+    let saved_i=dm_has_inh
     let k=store.ptr[n].kind
     let reached=true
     if k =? 'for_' {reached = dm_reach_in_node(@context @store @lists @host @texts n int64(store.ptr[n].a))}
     else if k =? 'loopx' {reached = dm_reach_head(@context @store @lists @host @texts int64(store.ptr[n].a))}
     else {reached = dm_reach(@context @store @lists @host @texts int64(store.ptr[n].a))}
-    if not reached or not dm_reach(@context @store @lists @host @texts int64(store.ptr[n].b)) {return false}
+    if not reached or not dm_reach(@context @store @lists @host @texts int64(store.ptr[n].b)) {
+        context.reach.scope = saved
+        dm_mask=saved_m; dm_has_inh=saved_i
+        return false
+    }
     context.reach.scope = saved
+    dm_mask=saved_m; dm_has_inh=saved_i
     dm_reach(@context @store @lists @host @texts int64(store.ptr[n].c))
 }
 
 dm_reach_in=(@context:ParserContext @store:array<Node> @lists:array<int32> @host:ParserBuilderHost @texts:array<string> binders:array<int64> source:int64):>bool=>{
     let before=context.reach.scope
+    let before_m=dm_mask
+    let before_i=dm_has_inh
     let names:array<int64>=[]
     dm_bound(@store @lists binders @names)
     dm_hide(@context @host names)
     let inside=context.reach.scope
+    let inside_m=dm_mask
+    let inside_i=dm_has_inh
     context.reach.scope = before
+    dm_mask=before_m; dm_has_inh=before_i
     if not dm_reach(@context @store @lists @host @texts source) {return false}
     context.reach.scope = inside
+    dm_mask=inside_m; dm_has_inh=inside_i
     true
 }
 
@@ -246,23 +339,44 @@ dm_reach_match=(@context:ParserContext @store:array<Node> @lists:array<int32> @h
             if store.ptr[pattern].kind =? 'pshape' or store.ptr[pattern].kind =? 'pseq' {return false}
             if store.ptr[pattern].kind =? 'plit' and not dm_reach(@context @store @lists @host @texts int64(store.ptr[pattern].a)) {return false}
             let saved=context.reach.scope
+            let saved_m=dm_mask
+            let saved_i=dm_has_inh
             if store.ptr[pattern].name not=? 0 {dm_hide_one(@context @host int64(store.ptr[pattern].name))}
-            if not dm_reach(@context @store @lists @host @texts int64(store.ptr[arm].b)) {return false}
+            if not dm_reach(@context @store @lists @host @texts int64(store.ptr[arm].b)) {
+                context.reach.scope = saved
+                dm_mask=saved_m; dm_has_inh=saved_i
+                return false
+            }
             context.reach.scope = saved
+            dm_mask=saved_m; dm_has_inh=saved_i
         }
     }
     true
 }
 
 dm_reach_fn=(@context:ParserContext @store:array<Node> @lists:array<int32> @host:ParserBuilderHost @texts:array<string> n:int64):>bool=>$unsafe {
-    if not dm_reach_type(@context @store @lists @host @texts int64(store.ptr[n].a)) {return false}
+    let prev_act=dm_active
+    let prev_m=dm_mask
+    let prev_i=dm_has_inh
+    if not prev_act {
+        if context.reach.scope.length >? 0 {dm_sync_scope(@context @host)}
+        else {dm_mask=uint64(0); dm_has_inh=false}
+        dm_active=true
+    }
+    if not dm_reach_type(@context @store @lists @host @texts int64(store.ptr[n].a)) {
+        dm_active=prev_act; dm_mask=prev_m; dm_has_inh=prev_i
+        return false
+    }
     let bound:array<int64>=[]
     let np=int64(store.ptr[n].nlist)
     if np >? 0 {
         let pbase=int64(store.ptr[n].list)
         loop i in [0..np) {
             let p=int64(lists.ptr[pbase + i])
-            if not dm_reach_type(@context @store @lists @host @texts int64(store.ptr[p].a)) or not dm_reach(@context @store @lists @host @texts int64(store.ptr[p].b)) {return false}
+            if not dm_reach_type(@context @store @lists @host @texts int64(store.ptr[p].a)) or not dm_reach(@context @store @lists @host @texts int64(store.ptr[p].b)) {
+                dm_active=prev_act; dm_mask=prev_m; dm_has_inh=prev_i
+                return false
+            }
             if int64(store.ptr[p].nlist) >? 0 {dm_bound_node(@store @lists p @bound)}
             else if dc_parser_word(@context @texts int64(store.ptr[p].name)) not=? 4 {bound.push(int64(store.ptr[p].name))}
         }
@@ -281,7 +395,10 @@ dm_reach_fn=(@context:ParserContext @store:array<Node> @lists:array<int32> @host
             let receiver=context.reach.scope.get(int64(store.ptr[capture].name))
             if receiver isnt? none {
                 if receiver not=? 0 {
-                    if not ((int64(store.ptr[capture].flags) & DM_MUT) not=? 0) or (int64(store.ptr[capture].name) in? members) {return false}
+                    if not ((int64(store.ptr[capture].flags) & DM_MUT) not=? 0) or (int64(store.ptr[capture].name) in? members) {
+                        dm_active=prev_act; dm_mask=prev_m; dm_has_inh=prev_i
+                        return false
+                    }
                     members.push(int64(store.ptr[capture].name))
                     let field=db_receiver_field(@store @context.reach.used receiver store.ptr[capture].name store.ptr[capture].pos)
                     if members.length =? 1 {
@@ -302,9 +419,13 @@ dm_reach_fn=(@context:ParserContext @store:array<Node> @lists:array<int32> @host
         }
     }
     let saved=context.reach.scope
+    let saved_m=dm_mask
+    let saved_i=dm_has_inh
     dm_hide(@context @host bound)
     let reached=dm_reach(@context @store @lists @host @texts int64(store.ptr[n].b))
     context.reach.scope = saved
+    dm_active=prev_act; dm_mask=prev_m; dm_has_inh=prev_i
+    if prev_act {dm_mask=saved_m; dm_has_inh=saved_i}
     reached
 }
 
@@ -345,8 +466,11 @@ dm_reach_type=(@context:ParserContext @store:array<Node> @lists:array<int32> @ho
 # initialize its owned dictionary temporary. Restore it on failed readings too.
 dm_reach_block=(@context:ParserContext @store:array<Node> @lists:array<int32> @host:ParserBuilderHost @texts:array<string> n:int64):>bool=>{
     let saved=context.reach.scope
+    let saved_m=dm_mask
+    let saved_i=dm_has_inh
     let reached=dm_reach_statements(@context @store @lists @host @texts n)
     context.reach.scope=saved
+    dm_mask=saved_m; dm_has_inh=saved_i
     reached
 }
 
