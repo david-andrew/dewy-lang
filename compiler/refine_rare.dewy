@@ -51,6 +51,7 @@ from p"refine_transfers.dewy" import (ref_assume ref_value)
 from p"refine_metadata.dewy" import (is_total_dict nd_shaped_mut_args ref_dependent_ancestor ref_interval ref_place_alias refine_storage representation_type str_set_of ref_safe_path_ancestor ref_dependent_record ref_storage_contract ref_repr_match ref_field_refined ref_field_store_type ref_has_fields ref_has_formals mk_refined mk_refined_lit ref_intern)
 from p"refine_siblings.dewy" import (ref_held_element ref_sib_holder ref_pair_call_finish ref_sib_in_place ref_sib_self_grows ref_pair_record ref_pair_role ref_pair_rewrite ref_pair_hint ref_pair_op_name ref_pair_reads ref_pair_validation ref_sib_free ref_sib_permutable ref_sib_dict_field ref_sib_field ref_sib_nested ref_sib_contract ref_sib_extension ref_sib_place_field ref_sib_value ref_sib_run_value ref_sib_run_checked)
 from p"refine_ops.dewy" import (call_result_type copy_checked ref_addr_max ref_length_literal ref_own_length ref_path_length ref_self_contract ref_self_k ref_self_lower_bound ref_self_published ref_type_contains str_set_const total_dict_keys ref_self_shrink ref_self_resolve ref_without_name)
+from p"call_argument_checks.dewy" import (match_type)
 from p"refine_predicates.dewy" import (ref_atoms_have_kind ref_atoms_projections_only ref_op_rank)
 from p"refine_resolve.dewy" import (ref_resolve_atoms)
 from p"refine_rational.dewy" import (ref_rational_atoms)
@@ -1750,26 +1751,42 @@ ref_projection_type=(root:int64 path:array<int64> pos:int64):>int64=>$unsafe {
 ref_unfold_path=(root:int64 path:array<int64> pos:int64 depth:int64):>array<int64>=>$unsafe {
     if depth >? 8 {fatal(pos "refinement members nest too deeply")}
     let out:array<int64>=[]
+    # (the type the path has reached, by the records' own field types: a generic record,
+    # `Box<T>` in a generic function, unfolds as its instances do, its members' bodies
+    # reading fields of any T alike; 0 past a selector of no record)
+    let cur=prune(representation_type(root))
     loop selector in path {
-        let t=prune(if out.length =? 0 {representation_type(root)} else {ref_projection_type(root out pos)})
-        if tkind(t) not=? 'struct_' or (types.ptr[t].flags & 1) not=? 0 {
+        let t=cur
+        if t =? 0 or tkind(t) not=? 'struct_' {
             out.push(selector)
+            cur=0
             continue
         }
         let si=RefineRareWord(types.ptr[t].st)
         if not structs.ptr[si].resolved {check_struct_fields(si)}
         let name=if selector =? -1 {intern("length")} else {selector}
-        let field=false
-        loop i in [0..RefineRareWord(structs.ptr[si].nfields)) {
-            if RefineRareWord(fields.ptr[RefineRareWord(structs.ptr[si].fields) + i].name) =? name {field=true}
-        }
-        if field {
+        let field=ref_field_type(t name)
+        if field not=? 0 {
             out.push(name)
+            cur=prune(field)
             continue
         }
-        loop step in ref_member_path(t name pos depth) {out.push(step)}
+        let steps=ref_member_path(t name pos depth)
+        loop step in steps {out.push(step)}
+        cur=t
+        loop step in steps {cur=if cur =? 0 or tkind(cur) not=? 'struct_' {0} else {prune(ref_field_type(cur step))}}
     }
     out
+}
+# The type of record t's field name, or 0 when t has no such field. O(fields).
+ref_field_type=(t:int64 name:int64):>int64=>$unsafe {
+    let si=RefineRareWord(types.ptr[t].st)
+    if not structs.ptr[si].resolved {check_struct_fields(si)}
+    loop i in [0..RefineRareWord(structs.ptr[si].nfields)) {
+        let f=fields.ptr[RefineRareWord(structs.ptr[si].fields) + i]
+        if RefineRareWord(f.name) =? name {return RefineRareWord(f.type)}
+    }
+    0
 }
 # A record contract on a `@` parameter, `pop = (@s:Stack<s.length >? 0>)`, constrains the
 # entry value, as a shaped `@` parameter does: each call proves it of the place it lends,
@@ -1820,10 +1837,16 @@ ref_member_path=(rt:int64 name:int64 pos:int64 depth:int64):>array<int64>=>$unsa
     ref_unfold_path(rt path pos depth + 1)
 }
 # (a checked body declares its by-value receiver first, with no value)
-# (its one parameter is exactly the record: method_decl_for admits any record)
+# (its one parameter is the record: exactly, or a generic record's member, `Box<T>`, that
+# matches `Box<int64>` binding T; method_decl_for admits any record)
 ref_member_of=(d:int64 rt:int64):>bool=>$unsafe {
     let di=fn_sig_ensure(d)
-    decl_infos.ptr[di].sig.params.length =? 1 and type_eq(prune(decl_infos.ptr[di].sig.params[0]) rt)
+    if decl_infos.ptr[di].sig.params.length not=? 1 {return false}
+    let param=prune(decl_infos.ptr[di].sig.params[0])
+    if type_eq(param rt) {return true}
+    if decl_infos.ptr[di].sig.ntp =? 0 {return false}
+    let binds:array<int64>=fill(0 decl_infos.ptr[di].sig.ntp)
+    match_type(param rt @binds 0) >=? 0
 }
 ref_member_body=(n0:int64 receiver:int64):>int64=>$unsafe {
     let n=n0

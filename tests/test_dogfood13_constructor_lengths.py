@@ -23,7 +23,7 @@ from tests.support import compiler  # noqa: F401
 def test_constructor_length_contract(compiler, tmp_path, maker, body, accepted):
     source = tmp_path / 'constructor.dewy'
     source.write_text('Pair:type=[items:array<int>]\n'
-                      'take=(xs:array<int><length =? 2>)=>printl(xs[0])\n'
+                      'take=(xs:array<int length =? 2>)=>printl(xs[0])\n'
                       + maker + '\nmain=()=>{' + body + '}\n')
     checked = subprocess.run([compiler, 'check', source], capture_output=True, text=True)
     assert (checked.returncode == 0) == accepted, checked.stdout + checked.stderr

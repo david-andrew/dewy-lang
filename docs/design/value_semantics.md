@@ -201,12 +201,12 @@ reject independent writes beneath the same owner when disjointness is unproved.
 Mark a place on both sides for ordinary values:
 
 ```dewy
-some_fn = (@a:array<int64><length >? 10> b:bool) => {
+some_fn = (@a:array<int64 length >? 10> b:bool) => {
     a[10] = 42     # writes the caller's place
     b = false      # rebinds the local copy
 }
 
-myarr:array<int64><length >? 10> = [1 2 3 4 5 6 7 8 9 10 11 12 13]
+myarr:array<int64 length >? 10> = [1 2 3 4 5 6 7 8 9 10 11 12 13]
 some_fn(@myarr true)     # ok
 some_fn(myarr true)      # error: expected a place
 

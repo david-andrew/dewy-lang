@@ -14282,6 +14282,26 @@ rd_dc_type_arguments_slow=(@reader_ctx:ParserContext @reader_nodes:array<Node> n
                 n = refined
                 continue
             }
+            # `PQueue<T q.length >? 0>`, `PQueue<T length >? 0>`: a condition after a program's own
+            # generic type's arguments, in the same brackets, as `array<T length >? 0>` takes one
+            # (it starts with a name: `a<b)` stays an expression's)
+            let cond_kind=reader_ctx.tokens[arg_start].kind
+            if word =? 0 and nargs >? 0 and reader_nodes[n].kind =? 'tname' and rd_nkids(@reader_nodes n) =? 0 and cond_kind =? 'identifier' and (child =? 0 or rd_dc_comparison_token(reader_ctx.tokens[reader_ctx.at].symbol)) {
+                reader_ctx.at = arg_start
+                node_zero_truncate(@reader_nodes arg_nodes);
+                reader_ctx.stores.lists[0].truncate(arg_lists);
+                rd_dn_edits_undo(@reader_ctx arg_edits);
+                if nargs =? 1 {node_set_list_1(@reader_nodes @reader_ctx.stores.lists[0] n arg0)}
+                else if nargs =? 2 {node_set_list_2(@reader_nodes @reader_ctx.stores.lists[0] n arg0 arg1)}
+                else {node_set_list(@reader_nodes @reader_ctx.stores.lists[0] n args)}
+                nargs = 0
+                let refined:int64=rd_dc_condition(@reader_ctx @reader_nodes n)
+                if (refined =? 0) {
+                    return 0
+                }
+                n = refined
+                continue
+            }
             if (child =? 0) {
                 return 0
             }
@@ -14774,14 +14794,11 @@ rd_dc_type_named_word=(@reader_ctx:ParserContext @reader_nodes:array<Node> at0:i
     }
     if sym1 =? 'langle' {
         n = rd_dc_type_arguments(@reader_ctx @reader_nodes n word)
-        # (`array<int64><0 <? length>`: a condition on the array type, dw_type's refined application)
+        # (a second `<` after the type arguments: a parse error at that token; an integer's
+        # policy keeps the general error)
         let tpn=reader_ctx.tokens.ptr + reader_ctx.at
-        if n not=? 0 and word =? DC_ARRAY and tpn[0].symbol =? 'langle' and not tpn[0].space {
-            n = rd_dc_type_arguments(@reader_ctx @reader_nodes n 0)
-        }
-        # (`q:Box<T><…>`: no refinement applies to a record; an integer's policy keeps the general error)
-        else if n not=? 0 and reader_ctx.reader.dc_parameter_type and tpn[0].symbol =? 'langle' and not tpn[0].space and not rd_dc_integer_name(@reader_ctx id) {
-            return rd_dc_hint(@reader_ctx rd_mkpos(reader_ctx.file tpn[0].start) "unexpected `<` after the type arguments: a record or collection type takes no refinement")
+        if n not=? 0 and reader_ctx.reader.dc_parameter_type and tpn[0].symbol =? 'langle' and not tpn[0].space and not rd_dc_integer_name(@reader_ctx id) {
+            return rd_dc_hint(@reader_ctx rd_mkpos(reader_ctx.file tpn[0].start) "unexpected `<` after the type arguments")
         }
         return n
     }

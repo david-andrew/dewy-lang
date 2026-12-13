@@ -1,0 +1,75 @@
+# A priority queue whose `pop` and `peek` take `@q:PQueue<T q.length >? 0>`: callers check
+# first, and get a T rather than `T | Empty`.
+Less:type = <T>((a:T b:T):>bool)
+
+PQueue:type = <T>[
+    less:Less<T>
+    items:array<T> = []
+
+    length = ():>int64 => items.length
+
+    is_empty = ():>bool => items.length =? 0
+
+    push = (value:T):>void => {
+        items.push(value)
+        let i = items.length - 1
+        # (i is checked again after each call of `less`: the checker forgets the bound there)
+        loop i >? 0 and i <? items.length {
+            let parent = (i - 1) // 2
+            if not less(items[i] items[parent]) break
+            if i >=? items.length break
+            items.swap(i parent)
+            i = parent
+        }
+    }
+
+    # Moves the value at i down until neither child is less than it.
+    _sift_down = (start:int64<0 <=? start <? items.length>):>void => {
+        let i = start
+        loop i <? items.length {
+            let l = 2 * i + 1
+            let r = l + 1
+            let best = i
+            if l <? items.length and less(items[l] items[best]) { best = l }
+            if r <? items.length and less(items[r] items[best]) { best = r }
+            if best =? i or i >=? items.length or best >=? items.length break
+            items.swap(i best)
+            i = best
+        }
+    }
+]
+
+pqueue = <T>(less:Less<T>):>PQueue<T> => PQueue<T>[less=less]
+
+# Removes and gives the least value: check `q.length >? 0` first.
+pop = <T>(@q:PQueue<T q.length >? 0>):>T => {
+    let last = q.items.length - 1
+    q.items.swap(0 last)
+    let least = q.items.pop()
+    if q.items.length >? 0 { q._sift_down(0) }
+    return least
+}
+
+# The least value, without removing it: check `q.length >? 0` first.
+peek = <T>(q:PQueue<T q.length >? 0>):>T => q.items[0]
+
+# The values in the order `pop` would give them; the queue is unchanged.
+drained = <T>(q:PQueue<T>):>array<T> => {
+    let copy = q
+    let out:array<T> = []
+    loop copy.length >? 0 { out.push(pop(@copy)) }
+    return out
+}
+
+Job:type = [name:string priority:int64]
+main = () => {
+    let q = pqueue<int64>((a b) => a <? b)
+    loop x in [5 3 9 1 7 3] { q.push(x) }
+    if q.length >? 0 { printl(peek(q)) }
+    printl(q.drained)
+    loop q.length >? 2 { printl(pop(@q)) }
+    let jobs = pqueue<Job>((a b) => a.priority >? b.priority)
+    jobs.push(Job["low" 1])
+    jobs.push(Job["high" 9])
+    if jobs.length >? 0 { printl(pop(@jobs).name) }
+}
