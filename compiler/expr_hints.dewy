@@ -13,7 +13,7 @@ from p"checker_tokens.dewy" import (Tok)
 from p"checks_thin.dewy" import (is_private resolve_type)
 from p"checks_thin_expr.dewy" import (int_intervals_wide ref_literal_holds)
 from p"error_ops.dewy" import (family_annotation value_members)
-from p"expr_source_hints.dewy" import (regroup_balanced regroup_op_name regroup_source regroup_type_text)
+from p"expr_source_hints.dewy" import (regroup_balanced regroup_op_name regroup_source regroup_type_text written_arguments written_named_argument)
 from p"intervals.dewy" import (interval_missing interval_text)
 from p"refine.jo" import (ref_predicates refine_active)
 from p"refine_metadata.dewy" import (representation_type)
@@ -98,6 +98,51 @@ unit_library_names=():>array<string>=>{
         if stop >? 0 {out.push(__str_slice(rest 0 stop))}
     }
     out
+}
+# A bare call of a type's member, `get(xs 0)` for `Box`'s `get`: a splat import brings the
+# type with its members but binds no bare name for them (checks_imports splat_members_only),
+# so the call is written on the value, `xs.get(0)`. "" when no imported module declares the
+# name only as members of one type. Error path only: O(modules + overloads).
+member_call_hint=(n:ExprHintWord name:ExprHintWord args:array<int64>):>string=>$unsafe {
+    let m=cur_mod()
+    if m <? 0 or args.length =? 0 or not dewy_at(nodes.ptr[n].pos) {return ""}
+    loop o in [0..modules.length) {
+        if o =? m or modules[o].is_prelude {continue}
+        let s=modules[o].names.get(name) ?? 0
+        if s =? 0 or syms.ptr[s].kind not=? 'fns' {continue}
+        let owner=""
+        let all=true
+        let f=s
+        loop f not=? 0 {
+            let d=ExprHintWord(syms.ptr[f].decl)
+            if d <=? 0 or nodes.ptr[d].kind not=? 'fn_' or nkids(d) =? 0 or not starts_with(name_of(ExprHintWord(nodes.ptr[kid(d 0)].name)) "$self") {
+                all=false
+                break
+            }
+            let t=ExprHintWord(nodes.ptr[kid(d 0)].a)
+            let tn=if t >? 0 and nodes.ptr[t].kind =? 'tname' {name_of(ExprHintWord(nodes.ptr[t].name))} else {""}
+            if tn =? "" or (owner not=? "" and owner not=? tn) {
+                all=false
+                break
+            }
+            owner=tn
+            f=ExprHintWord(syms.ptr[f].next)
+        }
+        if not all or owner =? "" {continue}
+        let nm=name_of(name)
+        let written=written_arguments(nodes.ptr[n].pos nm)
+        let first=written_named_argument(nodes.ptr[args[0]].pos if args.length >? 1 {nodes.ptr[args[1]].pos} else {0})
+        let wb=written as array<uint8>
+        let fb=first as array<uint8>
+        if first =? "" or fb.length >? wb.length or not starts_with(written first) {return " (it is a member of {owner}: call it on the value, `x.{nm}(...)`)"}
+        let rest=__str_slice(written fb.length wb.length)
+        let rb=rest as array<uint8>
+        let i:ExprHintWord=0
+        loop i <? rb.length and rb[i] =? b' ' {i += 1}
+        let receiver=if fb.length >? 0 and (fb[0] =? b'(' or (fb[0] >=? b'a' and fb[0] <=? b'z') or (fb[0] >=? b'A' and fb[0] <=? b'Z') or fb[0] =? b'_') {first} else {"({first})"}
+        return " (it is a member of {owner}: call it on the value, `{receiver}.{nm}({__str_slice(rest i rb.length)})`)"
+    }
+    ""
 }
 unused_file_hint=(name:ExprHintWord):>string=>$unsafe {
     let m=cur_mod()
