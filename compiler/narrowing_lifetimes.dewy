@@ -16,7 +16,7 @@ from p"check.jo" import (LF_ALIAS LF_CAPTURE LF_MUTPARAM LF_SHARED LF_UNNARROWED
 from p"checker_expr.dewy" import (lookup)
 from p"checker_narrow_rollback.dewy" import (narrow_restore)
 from p"checker_narrow_writes.dewy" import (narrow_store_finish)
-from p"checker_state.dewy" import (cx_fast_inst local_outer)
+from p"checker_state.dewy" import (cx_fast_inst local_outer narrow_cur_watched narrow_fns_n narrow_fns_p)
 from p"checks_stmt_hooks.dewy" import (stmt_terminates)
 from p"checks_thin.dewy" import (narrow_invalidate narrow_store_keeps)
 from p"checks_thin_expr.dewy" import (is_fn_type)
@@ -65,10 +65,16 @@ let nl_callable:dict<int64 bool>=[]
 let narrow_functions:array<uint8>=[]
 # (false while no function has: the one test nearly every call and write makes)
 let narrow_any:bool=false
-narrow_note=(inst:LifetimeWord bits:uint8):>void=>{
+narrow_note=(inst:LifetimeWord bits:uint8):>void=>$unsafe {
     if inst <? 0 {return}
-    if inst >=? narrow_functions.length {narrow_functions.resize(inst + 256)}
-    narrow_functions[inst]=narrow_functions[inst] or bits
+    if inst >=? narrow_functions.length {
+        narrow_functions.resize(inst + 256)
+        narrow_fns_p=narrow_functions.ptr
+        narrow_fns_n=narrow_functions.length
+    }
+    let v=narrow_functions.ptr[inst] or bits
+    narrow_functions.ptr[inst]=v
+    if inst =? cx_fast_inst and v >=? uint8(2) {narrow_cur_watched=true}
 }
 # Narrowing l is made.
 narrow_made=(l:int64):>void=>{
@@ -96,8 +102,7 @@ narrow_in_function=():>bool=>$unsafe {
     inst >=? 0 and inst <? narrow_functions.length and narrow_functions.ptr[inst] not=? uint8(0)
 }
 narrow_watched=():>bool=>$unsafe {
-    let inst=cx_fast_inst
-    inst >=? 0 and inst <? narrow_functions.length and narrow_functions.ptr[inst] >=? uint8(2)
+    narrow_cur_watched
 }
 
 narrow_local_alias=(l:LifetimeWord):>bool=>$unsafe {

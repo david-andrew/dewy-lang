@@ -8,8 +8,8 @@ from p"deadlock_channel_graph.dewy" import dc_analyze
 from p"deadlock_locations.dewy" import (dl_key dl_path dl_name dl_named dl_symbolic)
 from p"deadlock_walk.dewy" import (dl_fn_arg dl_param_root dl_walk_fn)
 from p"deadlock_waits.dewy" import (dl_undecided dl_polling)
-from p"ast.jo" import (nodes kids kids2 nkids has_flag NF_GLOBAL)
-from p"check.jo" import (fns locals)
+from p"ast.jo" import (nodes lists kids kids2 kid2 nkids nkids2 has_flag NF_GLOBAL)
+from p"check.jo" import (fns locals value_equal_fns value_hash_fns)
 from p"checks_thin_expr.dewy" import (is_fn_type)
 from p"util.jo" import (pos_in_lib name_of err_notes)
 from p"diagnostic_exit.dewy" import (fatal)
@@ -20,72 +20,76 @@ from p"lower_races.dewy" import (in_lib local_literal_fn)
 from p"isolation_ops.dewy" import isolation_children
 
 GraphWord:type=int64<overflow='wrap'>
+let dl_callers_v:array<array<int64>>=[]
+let dl_givens_v:array<array<int64>>=[]
+let dl_givens_keys:array<int64>=[]
+let dl_sc_dc_on:bool=false
+let dl_sc_dc_or_cert:bool=false
+let dl_sc_certify:bool=false
+let dl_sc_f_not_dc:bool=false
+let dl_sc_has_vh:bool=false
+let dl_sc_fns_n:GraphWord=0
+dl_add_caller=(g:GraphWord f:GraphWord):>void=>$unsafe {
+    dl_callers_v.ptr[g].push(f)
+}
+dl_add_given=(g:GraphWord a:GraphWord):>void=>$unsafe {
+    if dl_givens_v.ptr[g].length =? 0 {dl_givens_keys.push(g)}
+    dl_givens_v.ptr[g].push(a)
+}
 dl_scan_calls=(f:GraphWord n:GraphWord):>void=>$unsafe {
     if n =? 0 {return}
     let k=nodes.ptr[n].kind
-    if dir_deadlocks_any and nodes.ptr[n].sym >? 0 and (k =? 'lambda' or k =? 'fnref' or k =? 'partial') {nd_indirect[GraphWord(nodes.ptr[n].sym)]=true}
-    if k =? 'call' and nodes.ptr[n].aux =? 1 {
-        dl_param_calls[n]=f
-        let g=local_literal_fn(GraphWord(nodes.ptr[n].a) 0)
-        if g >? 0 and g not=? f and g <? fns.length {
-            let list=dl_callers.get(g) ?? []
-            list.push(f)
-            dl_callers[g]=list
-        }
-    }
-    if (k =? 'call' and nodes.ptr[n].aux =? 0 or k =? 'lambda' or k =? 'lazy_' or k =? 'fnref') and nodes.ptr[n].sym >? 0 {
-        let g=GraphWord(nodes.ptr[n].sym)
-        if g not=? f and g <? fns.length {
-            let list=dl_callers.get(g) ?? []
-            list.push(f)
-            dl_callers[g]=list
-        }
-        if k =? 'call' {
+    if k =? 'ident' or k =? 'int_lit' or k =? 'bool_lit' or k =? 'float_lit' or k =? 'none_lit' or k =? 'null_lit' or k =? 'dotname' or k =? 'hole' {return}
+    if k =? 'call' {
+        let aux=nodes.ptr[n].aux
+        if aux =? 1 {
+            dl_param_calls[n]=f
+            let g=local_literal_fn(GraphWord(nodes.ptr[n].a) 0)
+            if g >? 0 and g not=? f and g <? dl_sc_fns_n {dl_add_caller(g f)}
+        } else if aux =? 0 and nodes.ptr[n].sym >? 0 {
+            let g=GraphWord(nodes.ptr[n].sym)
+            if g not=? f and g <? dl_sc_fns_n {dl_add_caller(g f)}
             let skip_given=false
-            if GraphWord(fns.ptr[g].mod) =? concurrency_task_module {
+            let gmod=GraphWord(fns.ptr[g].mod)
+            if gmod =? concurrency_task_module {
                 let d=GraphWord(fns.ptr[g].decl)
                 if d not=? 0 {
                     let dnm=name_of(GraphWord(nodes.ptr[d].name))
                     if dnm =? "__task_spawn" or dnm =? "__item_spawn" or dnm =? "__item_spawn_failing" {skip_given=true}
+                    if dl_sc_dc_or_cert and not pos_in_lib(nodes.ptr[n].pos) and (dnm =? "__task_spawn" or dnm =? "cancel" or dnm =? "within") {dc_fns[f]=true}
                 }
             }
             if not skip_given {
-                loop a in kids(n) {
-                    if is_fn_type(ntype(a)) {
-                        let list=dl_givens.get(g) ?? []
-                        list.push(a)
-                        dl_givens[g]=list
-                    }
+                let l0=GraphWord(nodes.ptr[n].list)
+                let nk=GraphWord(nodes.ptr[n].nlist)
+                loop ki in [0..nk) {
+                    let a=GraphWord(lists.ptr[l0 + ki])
+                    if is_fn_type(ntype(a)) {dl_add_given(g a)}
                 }
             }
+            if dl_sc_dc_on and dl_sc_f_not_dc and dc_chan_call(n) >? 0 {dc_fns[f]=true}
         }
-    }
-    if k =? 'vardecl' and nodes.ptr[n].sym >? 0 and nkids(n) =? 0 and not has_flag(n NF_GLOBAL) {dl_inits[GraphWord(nodes.ptr[n].sym)]=n}
-    if k =? 'vardecl' and dc_split(GraphWord(nodes.ptr[n].b)) {
-        loop c in kids(n) {
-            if nodes.ptr[c].kind not=? 'hole' and nodes.ptr[c].sym >? 0 {dl_inits[GraphWord(nodes.ptr[c].sym)]=n}
+        if dl_sc_dc_or_cert and dl_sc_f_not_dc and dc_wait_set(n) >? 0 {dc_fns[f]=true}
+    } else if k =? 'lambda' or k =? 'fnref' or k =? 'partial' or k =? 'lazy_' {
+        let sym=GraphWord(nodes.ptr[n].sym)
+        if sym >? 0 {
+            if dl_sc_certify and k not=? 'lazy_' {nd_indirect[sym]=true}
+            if k not=? 'partial' and sym not=? f and sym <? dl_sc_fns_n {dl_add_caller(sym f)}
         }
-    }
-    if dc_on() and k =? 'call' and nodes.ptr[n].aux =? 0 and nodes.ptr[n].sym >? 0 and not dc_is(GraphWord(fns.ptr[f].mod)) and GraphWord(fns.ptr[f].mod) not=? dc_protocols() and dc_chan_call(n) >? 0 {dc_fns[f]=true}
-    if (dc_on() or dir_deadlocks_any) and k =? 'call' and not dc_is(GraphWord(fns.ptr[f].mod)) and GraphWord(fns.ptr[f].mod) not=? dc_protocols() and dc_wait_set(n) >? 0 {dc_fns[f]=true}
-    if (dc_on() or dir_deadlocks_any) and k =? 'call' and nodes.ptr[n].aux =? 0 and nodes.ptr[n].sym >? 0 {
-        let g=GraphWord(nodes.ptr[n].sym)
-        if GraphWord(fns.ptr[g].mod) =? concurrency_task_module and not pos_in_lib(nodes.ptr[n].pos) {
-            let d=GraphWord(fns.ptr[g].decl)
-            if d not=? 0 {
-                let dnm=name_of(GraphWord(nodes.ptr[d].name))
-                if dnm =? "__task_spawn" or dnm =? "cancel" or dnm =? "within" {dc_fns[f]=true}
+        if k =? 'lambda' {return}
+    } else if k =? 'vardecl' {
+        let nk=GraphWord(nodes.ptr[n].nlist)
+        if nodes.ptr[n].sym >? 0 and nk =? 0 and not has_flag(n NF_GLOBAL) {dl_inits[GraphWord(nodes.ptr[n].sym)]=n}
+        if dc_split(GraphWord(nodes.ptr[n].b)) {
+            let l0=GraphWord(nodes.ptr[n].list)
+            loop ki in [0..nk) {
+                let c=GraphWord(lists.ptr[l0 + ki])
+                if nodes.ptr[c].kind not=? 'hole' and nodes.ptr[c].sym >? 0 {dl_inits[GraphWord(nodes.ptr[c].sym)]=n}
             }
         }
+    } else if dl_sc_has_vh and (k =? 'binary' or k =? 'map_lit' or k =? 'intrinsic') {
+        loop g in value_helper_calls(n) {dl_add_caller(g f)}
     }
-    if k not=? 'lambda' and k not=? 'fnref' {
-        loop g in value_helper_calls(n) {
-            let list=dl_callers.get(g) ?? []
-            list.push(f)
-            dl_callers[g]=list
-        }
-    }
-    if k =? 'lambda' {return}
     if k =? 'propagate' or k =? 'parallel_region' {
         dl_scan_calls(f GraphWord(nodes.ptr[n].a))
         return
@@ -95,14 +99,23 @@ dl_scan_calls=(f:GraphWord n:GraphWord):>void=>$unsafe {
         dl_scan_calls(f GraphWord(nodes.ptr[n].a))
         dl_scan_calls(f GraphWord(nodes.ptr[n].b))
         dl_scan_calls(f GraphWord(nodes.ptr[n].c))
-        loop c in kids(n) {dl_scan_calls(f c)}
+        let l0=GraphWord(nodes.ptr[n].list)
+        let nk=GraphWord(nodes.ptr[n].nlist)
+        loop ki in [0..nk) {dl_scan_calls(f GraphWord(lists.ptr[l0 + ki]))}
         return
     }
     if mask & 1 not=? 0 {dl_scan_calls(f GraphWord(nodes.ptr[n].a))}
     if mask & 2 not=? 0 {dl_scan_calls(f GraphWord(nodes.ptr[n].b))}
     if mask & 4 not=? 0 {dl_scan_calls(f GraphWord(nodes.ptr[n].c))}
-    if mask & 16 not=? 0 {loop c in kids(n) {dl_scan_calls(f c)}}
-    if mask & 32 not=? 0 {loop c in kids2(n) {dl_scan_calls(f c)}}
+    if mask & 16 not=? 0 {
+        let l0=GraphWord(nodes.ptr[n].list)
+        let nk=GraphWord(nodes.ptr[n].nlist)
+        loop ki in [0..nk) {dl_scan_calls(f GraphWord(lists.ptr[l0 + ki]))}
+    }
+    if mask & 32 not=? 0 {
+        let nk2=nkids2(n)
+        loop ki in [0..nk2) {dl_scan_calls(f kid2(n ki))}
+    }
 }
 dl_cycles=():>void=>$unsafe {
     if dl_global_edges.length =? 0 {return}
@@ -261,12 +274,30 @@ deadlock_finalize=():>void=>$unsafe {
     let certify=dir_deadlocks_any
     pc_mod=pc_module()
     if deadlock_fns.length =? 0 and not dc_on() and not certify {return}
-    loop f in [1..fns.length) {
+    let fn_n:GraphWord=fns.length
+    let empty_i64:array<int64>=[]
+    dl_callers_v=fill(empty_i64 fn_n)
+    dl_givens_v=fill(empty_i64 fn_n)
+    dl_givens_keys=[]
+    dl_sc_dc_on=dc_on()
+    dl_sc_certify=certify
+    dl_sc_dc_or_cert=dl_sc_dc_on or certify
+    dl_sc_has_vh=value_equal_fns.length >? 0 or value_hash_fns.length >? 0
+    dl_sc_fns_n=fn_n
+    let dc_proto=dc_protocols()
+    loop f in [1..fn_n) {
         if fns.ptr[f].state not=? 2 or fns.ptr[f].body =? 0 {continue}
+        let fm=GraphWord(fns.ptr[f].mod)
+        dl_sc_f_not_dc=not dc_is(fm) and fm not=? dc_proto
         loop i in [0..fns.ptr[f].params.length) {dl_param_index[fns.ptr[f].params.ptr[i]]=i}
         dl_scan_calls(f GraphWord(fns.ptr[f].body))
     }
-    if deadlock_fns.length =? 0 and dc_fns.length =? 0 and not certify {return}
+    if deadlock_fns.length =? 0 and dc_fns.length =? 0 and not certify {
+        dl_callers_v=[]
+        dl_givens_v=[]
+        dl_givens_keys=[]
+        return
+    }
     let work:array<int64>=[]
     loop [f on] in deadlock_fns {
         if not dl_relevant.has(f) {
@@ -283,23 +314,20 @@ deadlock_finalize=():>void=>$unsafe {
     # (a call of a local that holds a function is a call of it)
     loop [call f] in dl_param_calls {
         let g=dl_fn_arg(GraphWord(nodes.ptr[call].a))
-        if g <=? 0 or g >=? fns.length {continue}
-        let list=dl_callers.get(g) ?? []
-        list.push(f)
-        dl_callers[g]=list
-        loop a in kids(call) {
-            if is_fn_type(ntype(a)) {
-                let given=dl_givens.get(g) ?? []
-                given.push(a)
-                dl_givens[g]=given
-            }
+        if g <=? 0 or g >=? fn_n {continue}
+        dl_add_caller(g f)
+        let l0=GraphWord(nodes.ptr[call].list)
+        let nk=GraphWord(nodes.ptr[call].nlist)
+        loop ki in [0..nk) {
+            let a=GraphWord(lists.ptr[l0 + ki])
+            if is_fn_type(ntype(a)) {dl_add_given(g a)}
         }
     }
     let given_to:dict<int64 array<int64>>=[]
     # (function -> the functions it hands its own function parameters to, and its closures calling them)
     let takes:dict<int64 array<int64>>=[]
-    loop [g values] in dl_givens {
-        loop a in values {
+    loop g in dl_givens_keys {
+        loop a in dl_givens_v.ptr[g] {
             let h=dl_fn_arg(a)
             if h >? 0 {
                 let list=given_to.get(h) ?? []
@@ -329,7 +357,15 @@ deadlock_finalize=():>void=>$unsafe {
     loop i <? work.length {
         let f=work.ptr[i]
         i+=1
-        loop c in [(dl_callers.get(f) ?? [])... (given_to.get(f) ?? [])...] {
+        if f >=? 0 and f <? dl_callers_v.length {
+            loop c in dl_callers_v.ptr[f] {
+                if not dl_relevant.has(c) {
+                    dl_relevant[c]=true
+                    work.push(c)
+                }
+            }
+        }
+        loop c in (given_to.get(f) ?? []) {
             if not dl_relevant.has(c) {
                 dl_relevant[c]=true
                 work.push(c)
@@ -348,6 +384,9 @@ deadlock_finalize=():>void=>$unsafe {
             hand.extend(takes.get(g) ?? [])
         }
     }
+    dl_callers_v=[]
+    dl_givens_v=[]
+    dl_givens_keys=[]
     if deadlock_fns.length >? 0 {
         let passes:GraphWord=0
         dl_changed=true

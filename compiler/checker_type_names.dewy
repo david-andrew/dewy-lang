@@ -43,7 +43,10 @@ let rtn_jo_info:array<uint16>=[]
 let rtn_jo_info_p:ptr<uint16>=$unsafe (uint64(0) as ptr<uint16>)
 let rtn_prim_struct:TypeNameWord=-1
 let rtn_last_file:TypeNameWord=-1
+let rtn_last_files_n:TypeNameWord=-1
 let rtn_last_dewy:bool=false
+let rtn_last_src_p:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+let rtn_last_src_len:TypeNameWord=0
 rtn_noinline_noop=():>void=>{}
 let rtn_noinline_hook:<():>void>=@rtn_noinline_noop
 
@@ -244,6 +247,7 @@ rtn_build_flags=():>void=>$unsafe {
     rtn_prim_n=rtn_flags_n
     rtn_prim_struct=ml_struct
     rtn_last_file=-1
+    rtn_last_files_n=-1
 }
 
 rtn_init_names=():>void=>{
@@ -401,99 +405,129 @@ rtn_cache_prim_slow=(nm:TypeNameWord s:TypeNameWord fl:uint8 tn:TypeNameWord nl:
     resolve_type_name_sym(tn nm s)
 }
 
+rtn_reload_and_resolve=(tn:TypeNameWord pf:TypeNameWord):>int64=>$unsafe {
+    if tn <? -999999 {rtn_noinline_hook()}
+    let is_d=pf <? files.length and files.ptr[pf].is_dewy
+    rtn_last_file=pf
+    rtn_last_files_n=files.length
+    rtn_last_dewy=is_d
+    if is_d {
+        let sp=files.ptr[pf].src as array<uint8>
+        rtn_last_src_p=sp.ptr
+        rtn_last_src_len=TypeNameWord(sp.length)
+    } else {
+        rtn_last_src_p=uint64(0) as ptr<uint8>
+        rtn_last_src_len=0
+    }
+    resolve_type_name(tn)
+}
+
+resolve_type_name_sym_fast=(tn:TypeNameWord nm:TypeNameWord nl:int32 s:TypeNameWord):>int64=>$unsafe {
+    if tn <? -999999 {rtn_noinline_hook()}
+    if s =? 0 {return rtn_missing(tn nm)}
+    let sp=syms.ptr + s
+    let sk=sp[0].kind
+    if sk =? 'type_' {
+        let t=TypeNameWord(sp[0].ref)
+        if nl =? 0 {
+            if t <=? TypeNameWord(tb_prim_hi) {return t}
+            let tk=types.ptr[t].kind
+            if tk not=? 'var' and tk not=? 'effect' and tk not=? 'struct_' {return t}
+        } else {
+            return (TypeNameWord(3) << 56) | t
+        }
+    } else if (sk =? 'struct_' or sk =? 'enum_') and nl =? 0 {
+        let d=TypeNameWord(sp[0].ref)
+        if (nodes.ptr[d].op_ext >> uint32(8)) =? uint32(0) {
+            if not nominal_ready {return tc_struct_inst_mono(d)}
+            return resolve_type_name_struct(d)
+        }
+    }
+    resolve_type_name_sym(tn nm s)
+}
+
+resolve_type_name_slot=(tn:TypeNameWord nm:TypeNameWord fl:uint8 nl:int32 c:TypeNameWord):>int64=>$unsafe {
+    if tn <? -999999 {rtn_noinline_hook()}
+    if nm <? ml_slots_n {
+        let e=ml_slots_p + nm
+        let stamp=int32<overflow='wrap'>(ml_struct)
+        let tk=e[0].tick
+        if tk >? stamp {stamp=tk}
+        if e[0].at =? stamp {
+            let em=TypeNameWord(e[0].mod)
+            if em =? -3 {
+                let s=TypeNameWord(e[0].sym)
+                if nl =? 0 and s not=? 0 and nm <? rtn_flags_n {
+                    return rtn_cache_prim_slow(nm s fl tn nl)
+                }
+                return resolve_type_name_sym_fast(tn nm nl s)
+            } else {
+                let m:TypeNameWord=if c >=? 0 {TypeNameWord(ctxs.ptr[c].mod)} else {-1}
+                let mk:TypeNameWord=if m >=? 0 and m <? mod_bits.length and (mod_bits.ptr[m] & 3) =? 1 {-2} else {m}
+                if em =? mk {return resolve_type_name_sym_fast(tn nm nl TypeNameWord(e[0].sym))}
+            }
+        }
+    }
+    resolve_type_name_lookup(tn nm nl)
+}
+
+resolve_type_name_fl1=(tn:TypeNameWord nm:TypeNameWord b:uint8):>int64=>$unsafe {
+    if tn <? -999999 {rtn_noinline_hook()}
+    let tnd=nodes.ptr + tn
+    let tpos=TypeNameWord(tnd[0].pos)
+    if tpos >? 0 {
+        let pf=tpos >> 40
+        if pf not=? rtn_last_file or files.length not=? rtn_last_files_n {
+            return rtn_reload_and_resolve(tn pf)
+        }
+        if rtn_last_dewy {
+            let info=TypeNameWord(rtn_jo_info_p[nm])
+            let wlen=info >> 8
+            let off=tpos & 0xFFFFFFFFFF
+            let sp=rtn_last_src_p
+            let slen=rtn_last_src_len
+            let stop=off + wlen
+            if not (stop >? slen or (stop <? slen and is_ident_char(sp[stop])) or (wlen >=? 2 and sp[off + 1] not=? uint8<overflow='wrap'>(info))) {
+                return resolve_type_name_slow(tn)
+            }
+        }
+    }
+    let nl=tnd[0].nlist
+    let c=cx
+    let floor:TypeNameWord=if c >=? 0 {TypeNameWord(ctxs.ptr[c].floor)} else {0}
+    if check_scopes.entries.length >? floor and nm <? check_scopes.top.length {
+        let entry=TypeNameWord(check_scopes.top.ptr[nm])
+        if (entry >> 32) >=? floor {return resolve_type_name_sym_fast(tn nm nl TypeNameWord(int32<overflow='wrap'>(entry)))}
+    }
+    let pt:uint8=b >> uint8(2)
+    if nl =? 0 and pt not=? uint8(0) and ml_struct =? rtn_prim_struct {
+        return TypeNameWord(pt)
+    }
+    resolve_type_name_slot(tn nm uint8(1) nl c)
+}
+
 resolve_type_name=(tn:TypeNameWord):>int64=>$unsafe {
     let tnd=nodes.ptr + tn
     if tnd[0].aux =? 0 and (tnd[0].op_ext >> uint32(8)) =? uint32(0) and ide_sentinel =? 0 and not ide_on and rtn_flags_n >? 0 {
         let nm=TypeNameWord(tnd[0].name)
         let b:uint8=if nm <? rtn_flags_n {rtn_flags_p[nm]} else {uint8(0)}
         let fl:uint8=b & uint8(3)
-        let fl_ok=fl =? uint8(0)
-        if not fl_ok and fl =? uint8(1) {
-            let tpos=TypeNameWord(tnd[0].pos)
-            if tpos <=? 0 {
-                fl_ok=true
-            } else {
-                let pf=tpos >> 40
-                let is_d:bool=false
-                if pf =? rtn_last_file {
-                    is_d=rtn_last_dewy
-                } else {
-                    is_d=pf <? files.length and files.ptr[pf].is_dewy
-                    rtn_last_file=pf
-                    rtn_last_dewy=is_d
-                }
-                if not is_d {
-                    fl_ok=true
-                } else {
-                    let info=TypeNameWord(rtn_jo_info_p[nm])
-                    let wlen=info >> 8
-                    let off=tpos & 0xFFFFFFFFFF
-                    let sp=files.ptr[pf].src as array<uint8>
-                    let slen=TypeNameWord(sp.length)
-                    let stop=off + wlen
-                    if stop >? slen or (stop <? slen and is_ident_char(sp.ptr[stop])) or (wlen >=? 2 and sp.ptr[off + 1] not=? uint8<overflow='wrap'>(info)) {
-                        fl_ok=true
-                    }
-                }
-            }
+        if fl not=? uint8(0) {
+            if fl =? uint8(1) {return resolve_type_name_fl1(tn nm b)}
+            return resolve_type_name_slow(tn)
         }
-        if fl_ok {
-            let nl=tnd[0].nlist
-            let s:TypeNameWord=0
-            let hit=false
-            let c=cx
-            let floor:TypeNameWord=if c >=? 0 {TypeNameWord(ctxs.ptr[c].floor)} else {0}
-            if check_scopes.entries.length >? floor and nm <? check_scopes.top.length {
-                let entry=TypeNameWord(check_scopes.top.ptr[nm])
-                if (entry >> 32) >=? floor {s=TypeNameWord(int32<overflow='wrap'>(entry)); hit=true}
-            }
-            if not hit {
-                let pt:uint8=b >> uint8(2)
-                if nl =? 0 and pt not=? uint8(0) and ml_struct =? rtn_prim_struct {
-                    return TypeNameWord(pt)
-                }
-                if nm <? ml_slots_n {
-                    let e=ml_slots_p + nm
-                    let stamp=int32<overflow='wrap'>(ml_struct)
-                    let tk=e[0].tick
-                    if tk >? stamp {stamp=tk}
-                    if e[0].at =? stamp {
-                        let em=TypeNameWord(e[0].mod)
-                        if em =? -3 {
-                            s=TypeNameWord(e[0].sym); hit=true
-                            if nl =? 0 and s not=? 0 and nm <? rtn_flags_n {
-                                return rtn_cache_prim_slow(nm s fl tn nl)
-                            }
-                        } else {
-                            let m:TypeNameWord=if c >=? 0 {TypeNameWord(ctxs.ptr[c].mod)} else {-1}
-                            let mk:TypeNameWord=if m >=? 0 and m <? mod_bits.length and (mod_bits.ptr[m] & 3) =? 1 {-2} else {m}
-                            if em =? mk {s=TypeNameWord(e[0].sym); hit=true}
-                        }
-                    }
-                }
-            }
-            if not hit {return resolve_type_name_lookup(tn nm nl)}
-            if s =? 0 {return rtn_missing(tn nm)}
-            let sp=syms.ptr + s
-            let sk=sp[0].kind
-            if sk =? 'type_' {
-                let t=TypeNameWord(sp[0].ref)
-                if nl =? 0 {
-                    if t <=? TypeNameWord(tb_prim_hi) {return t}
-                    let tk=types.ptr[t].kind
-                    if tk not=? 'var' and tk not=? 'effect' and tk not=? 'struct_' {return t}
-                } else {
-                    return (TypeNameWord(3) << 56) | t
-                }
-            } else if (sk =? 'struct_' or sk =? 'enum_') and nl =? 0 {
-                let d=TypeNameWord(sp[0].ref)
-                if (nodes.ptr[d].op_ext >> uint32(8)) =? uint32(0) {
-                    if not nominal_ready {return tc_struct_inst_mono(d)}
-                    return resolve_type_name_struct(d)
-                }
-            }
-            return resolve_type_name_sym(tn nm s)
+        let nl=tnd[0].nlist
+        let c=cx
+        let floor:TypeNameWord=if c >=? 0 {TypeNameWord(ctxs.ptr[c].floor)} else {0}
+        if check_scopes.entries.length >? floor and nm <? check_scopes.top.length {
+            let entry=TypeNameWord(check_scopes.top.ptr[nm])
+            if (entry >> 32) >=? floor {return resolve_type_name_sym_fast(tn nm nl TypeNameWord(int32<overflow='wrap'>(entry)))}
         }
+        let pt:uint8=b >> uint8(2)
+        if nl =? 0 and pt not=? uint8(0) and ml_struct =? rtn_prim_struct {
+            return TypeNameWord(pt)
+        }
+        return resolve_type_name_slot(tn nm uint8(0) nl c)
     }
     resolve_type_name_slow(tn)
 }

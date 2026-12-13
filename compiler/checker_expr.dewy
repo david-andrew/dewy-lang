@@ -20,7 +20,7 @@ from p"checker_types.dewy" import (TypeInfo StructInfo TK decimal_compound_const
 from p"source_types.dewy" import SrcFile
 from p"type_inference.dewy" import tu_prune
 from p"type_constructors.dewy" import tb_mk_array
-from p"checker_state.dewy" import (place_growth FnInst FnCtx CheckerScope Sym SK StatementWatch Local ValueLoop live_body_indexes pending_set_count cd_fast_console_t cd_fast_mask_p cd_fast_mask_len cd_fast_member_ok cd_str_sets_any cd_names_p fn_pack_any ml_slots_p ml_slots_n ml_mod_bits psite_note cac_fast_cx cac_fast_ctxs cx_fast_floor_hi cx_fast_inst cx_fast_mod cx_sync)
+from p"checker_state.dewy" import (place_growth FnInst FnCtx CheckerScope Sym SK StatementWatch Local ValueLoop live_body_indexes pending_set_count cd_fast_console_t cd_fast_mask_p cd_fast_mask_len cd_fast_member_ok cd_str_sets_any cd_names_p fn_pack_any ml_slots_p ml_slots_n ml_mod_bits psite_note cac_fast_cx cac_fast_ctxs cx_fast_floor_hi cx_fast_inst cx_fast_mod cx_sync narrow_cur_watched)
 from p"checker_literals.dewy" import (xl_expected xl_finish xl_finish_plain xl_check_int xl_check_str xl_check_scalar xl_exact_measure xl_effects xl_refine xl_last xl_string_type)
 from p"checker_idents.dewy" import (xj_ident xj_ident_slow xj_ide xj_tk_special_p XJ_TK_SPECIAL xj_assign_root)
 from p"checker_conditionals.dewy" import (xf_if xf_iflet)
@@ -2249,7 +2249,7 @@ check_expr_collected=(n:XEWord expected:XEWord):>int64=>$unsafe {
         <'ident'> => {return xe_ident(n expected)}
         <'int_lit'> => {return xl_check_int(n expected)}
         <'binary'> => {return if narrow_hooked {check_expr_hooked(n expected)} else {xe_binary(n expected)}}
-        <'call'> => {return if narrow_any and narrow_watched() {check_call_narrowed(n expected)} else {check_call_expr(n expected)}}
+        <'call'> => {return if narrow_cur_watched {check_call_narrowed(n expected)} else {check_call_expr(n expected)}}
         <'field'> => {return xs_field(n expected)}
         <'str_lit'> => {return xl_check_str(n expected)}
         _ => {return if narrow_hooked {check_expr_hooked(n expected)} else {xe_other(n expected)}}
@@ -2262,20 +2262,29 @@ xe_index_expr=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
     if xe_watch[0].sibling_known not=? 0 {return expr_sibling(n it)}
     it
 }
+check_expr_flagged=(n:XEWord expected:XEWord):>int64=>$unsafe {
+    if n <? -999999 {return check_expr_flagged(0 expected)}
+    let nd=xe_nodes[0].ptr + n
+    if (XEWord(nd[0].flags) & 8192) not=? 0 {return check_expr_collected(n expected)}
+    let t=XEWord(nd[0].type)
+    if t not=? 0 {return t}
+    match nd[0].kind {
+        <'ident'> => xe_ident(n expected)
+        <'int_lit'> => xl_check_int(n expected)
+        <'binary'> => if narrow_hooked {check_expr_hooked(n expected)} else {xe_binary(n expected)}
+        <'call'> => if narrow_cur_watched {check_call_narrowed(n expected)} else {check_call_expr(n expected)}
+        <'field'> => xs_field(n expected)
+        <'str_lit'> => xl_check_str(n expected)
+        _ => if narrow_hooked {check_expr_hooked(n expected)} else {xe_other(n expected)}
+    }
+}
 check_expr=(n0:int64 expected0:int64):>int64=>$unsafe {
     let n=XEWord(n0)
     let expected=XEWord(expected0)
     xe_last[0]=n
     let nhdr=(xe_nodes as ptr<ptr<int64>>)[0]
     let nd=(((nhdr as ptr<uint8>) + 24) as ptr<Node>) + n
-    if (XEWord(nd[0].flags) & 8320) not=? 0 {
-        if (XEWord(nd[0].flags) & 8192) =? 0 {
-            let t=XEWord(nd[0].type)
-            if t not=? 0 {return t}
-        } else {
-            return check_expr_collected(n expected)
-        }
-    }
+    if (XEWord(nd[0].flags) & 8320) not=? 0 {return check_expr_flagged(n expected)}
     let k=nd[0].kind
     if k =? 'ident' {return xe_ident(n expected)}
     if k =? 'binary' {
@@ -2283,7 +2292,7 @@ check_expr=(n0:int64 expected0:int64):>int64=>$unsafe {
         return xe_binary(n expected)
     }
     if k =? 'call' {
-        if narrow_any and narrow_watched() {return check_call_narrowed(n expected)}
+        if narrow_cur_watched {return check_call_narrowed(n expected)}
         return check_call_expr(n expected)
     }
     if narrow_hooked {return check_expr_hooked(n expected)}

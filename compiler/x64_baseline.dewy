@@ -2529,6 +2529,11 @@ let bl_last_owned:bool=false
 let bl_last_slot:XWord=-1
 let bl_scan_nodes:BlWord=0
 let bl_count_nodes:bool=false
+let bl_eval_flags:uint8=uint8(0)
+bl_set_count_nodes=(v:bool):>void=>$unsafe {
+    bl_count_nodes=v
+    bl_eval_flags=(if bl_fn_exact {uint8(1)} else {uint8(0)}) | (if v {uint8(2)} else {uint8(0)})
+}
 let bl_alias_depth:BlWord=0
 let bl_scan_calls:BlWord=0
 let bl_scan_fn_calls:BlWord=0
@@ -6259,6 +6264,7 @@ bl_can_emit_header=(_lf:BlWord fi:BlWord):>bool=>$unsafe {
     bl_fn_copies_maybe=copies_on and dir_index_file_has(dir_name_copies  pos_file(nodes.ptr[body].pos))
     bl_fn_copy_strict=bl_fn_copies_maybe and copy_strict(body)
     bl_fn_exact=exact_owner_has(fi)
+    bl_eval_flags=(if bl_fn_exact {uint8(1)} else {uint8(0)}) | (if bl_count_nodes {uint8(2)} else {uint8(0)})
     bl_scan_rare=ff_checks_any or float_keys_any or bl_fn_exact
     bl_scan_rare_sets=ff_checks_any or float_keys_any or (bl_fn_exact and exact_join_blocks.length >? 0)
     bl_no_call_hooks=once_slots.length =? 0 and ownership_prints.length =? 0
@@ -11572,7 +11578,7 @@ bl_emit_cond_fail=(cond:BlWord invert:bool):>void=>$unsafe {
                     if v =? 0 and op_ord <=? 70 and ak =? 'binary' and and_[0].aux =? 0 {
                         if bl_cond_fail_mask(a ainfo fail_cc ok_cc tm sm) {return}
                     }
-                    let areg=bl_plain_local_reg(a)
+                    let areg:XWord=if bl_for_reg_active {bl_plain_local_reg(a)} else {-1}
                     if areg >=? 0 {
                         if bl_sp_mode {
                             if bl_fn_exact and not bl_sp_exact_check(a) {return}
@@ -11614,10 +11620,10 @@ bl_emit_cond_fail=(cond:BlWord invert:bool):>void=>$unsafe {
                     bl_cond_fail_push(jcc32(CC_E))
                     return
                 }
-                let breg=bl_plain_local_reg(b0)
+                let breg:XWord=if bl_for_reg_active {bl_plain_local_reg(b0)} else {-1}
                 let boff=if breg <? 0 {bl_plain_local_off(b0)} else {0}
                 let b_is8=boff >? 0 and ((bl_ty_info.ptr[BlWord(nodes.ptr[b0].type)] >> 32) & 0xFFFF) =? 8
-                let areg2=if b_is8 {bl_plain_local_reg(a)} else {-1}
+                let areg2:XWord=if b_is8 and bl_for_reg_active {bl_plain_local_reg(a)} else {-1}
                 if areg2 >=? 0 {
                     if bl_sp_mode {
                         if bl_fn_exact and (not bl_sp_exact_check(a) or not bl_sp_exact_check(b0)) {return}
@@ -13263,10 +13269,10 @@ bl_eval_conv_exact=(e:BlWord cv:CV to:BlWord a:BlWord fr:BlWord):>bool=>$unsafe 
                 if bits =? 64 {-1} else {(BlWord(1) << bits) - 1}
             }
             let lo:BlWord=if to_sg {-hi - 1} else {0}
-            let ssp=bl_sp_mode; let scn=bl_count_nodes; bl_sp_mode=false; bl_count_nodes=false
+            let ssp=bl_sp_mode; let scn=bl_count_nodes; bl_sp_mode=false; bl_set_count_nodes(false)
             if bl_exact_is_1word(a) {
                 bl_eval_exact_low(a)
-                bl_sp_mode=ssp; bl_count_nodes=scn
+                bl_sp_mode=ssp; bl_set_count_nodes(scn)
                 if not to_sg and bits =? 64 {
                     bl_test_rr(RAX)
                     let ok0=jcc32(CC_GE)
@@ -13291,7 +13297,7 @@ bl_eval_conv_exact=(e:BlWord cv:CV to:BlWord a:BlWord fr:BlWord):>bool=>$unsafe 
                 return true
             }
             bl_eval_exact_i128(a)
-            bl_sp_mode=ssp; bl_count_nodes=scn
+            bl_sp_mode=ssp; bl_set_count_nodes(scn)
             let done_lo:XWord=0
             if to_sg {
                 bl_cmp_imm(RDX  -1)
@@ -13331,9 +13337,9 @@ bl_eval_conv_exact=(e:BlWord cv:CV to:BlWord a:BlWord fr:BlWord):>bool=>$unsafe 
             if bl_sp_mode {
                 if not (bl_type_ok(to) and is_int(exact_representation(to)) and (bl_exact_low_ok(a) or bl_exact_2word_ok(a))) {bl_bail=true; return true}
                 if bl_fn_has_unscoped_block and bl_in_shortcircuit >? 0 {bl_bail=true; return true}
-                bl_sp_mode=false; bl_count_nodes=false
+                bl_sp_mode=false; bl_set_count_nodes(false)
                 bl_eval_exact_low(a)
-                bl_sp_mode=true; bl_count_nodes=not bl_hdr_in_lib
+                bl_sp_mode=true; bl_set_count_nodes(not bl_hdr_in_lib)
             } else {
                 bl_eval_exact_low(a)
             }
@@ -13351,9 +13357,9 @@ bl_eval_conv_exact=(e:BlWord cv:CV to:BlWord a:BlWord fr:BlWord):>bool=>$unsafe 
                     if not ok1 or exact_small_math(a) <? 0 {bl_scan_calls += 1; bl_scan_managed=true}
                 }
                 if bl_exact_is_1word(a) {
-                    let ssp=bl_sp_mode; let scn=bl_count_nodes; bl_sp_mode=false; bl_count_nodes=false
+                    let ssp=bl_sp_mode; let scn=bl_count_nodes; bl_sp_mode=false; bl_set_count_nodes(false)
                     bl_eval_exact_low(a)
-                    bl_sp_mode=ssp; bl_count_nodes=scn
+                    bl_sp_mode=ssp; bl_set_count_nodes(scn)
                     if bl_is_small_math(a) {
                         bl_sh_imm(4  RAX  1)
                         bl_last_owned=false
@@ -13364,9 +13370,9 @@ bl_eval_conv_exact=(e:BlWord cv:CV to:BlWord a:BlWord fr:BlWord):>bool=>$unsafe 
                     }
                     return true
                 }
-                let ssp=bl_sp_mode; let scn=bl_count_nodes; bl_sp_mode=false; bl_count_nodes=false
+                let ssp=bl_sp_mode; let scn=bl_count_nodes; bl_sp_mode=false; bl_set_count_nodes(false)
                 bl_eval_exact_i128(a)
-                bl_sp_mode=ssp; bl_count_nodes=scn
+                bl_sp_mode=ssp; bl_set_count_nodes(scn)
                 mov_rr(RCX  RAX)
                 bl_sh_imm(4  RCX  1)
                 mov_rr(R8  RCX)
@@ -13396,9 +13402,9 @@ bl_eval_conv_exact=(e:BlWord cv:CV to:BlWord a:BlWord fr:BlWord):>bool=>$unsafe 
             if bl_sp_mode {
                 if (bl_tinfo(to) & 13) not=? 5 or not (bl_exact_1word_ok(a) or bl_exact_2word_ok(a)) {bl_bail=true; return true}
                 if bl_fn_has_unscoped_block and bl_in_shortcircuit >? 0 {bl_bail=true; return true}
-                bl_sp_mode=false; bl_count_nodes=false
+                bl_sp_mode=false; bl_set_count_nodes(false)
                 bl_eval_exact_low(a)
-                bl_sp_mode=true; bl_count_nodes=not bl_hdr_in_lib
+                bl_sp_mode=true; bl_set_count_nodes(not bl_hdr_in_lib)
             } else {
                 bl_eval_exact_low(a)
             }
@@ -13638,9 +13644,9 @@ bl_eval_conv_num=(e:BlWord cv:CV to:BlWord a:BlWord fr:BlWord):>void=>$unsafe {
                 bl_scan_calls += 1
                 if (bl_tinfo(to) & 13) not=? 9 or not bl_exact_float_ok(a) {bl_bail=true; return}
                 if bl_fn_has_unscoped_block and bl_in_shortcircuit >? 0 {bl_bail=true; return}
-                bl_sp_mode=false; bl_count_nodes=false
+                bl_sp_mode=false; bl_set_count_nodes(false)
                 bl_eval_exact_float(a  to  nodes.ptr[e].pos)
-                bl_sp_mode=true; bl_count_nodes=not bl_hdr_in_lib
+                bl_sp_mode=true; bl_set_count_nodes(not bl_hdr_in_lib)
                 return
             }
             bl_eval_exact_float(a  to  nodes.ptr[e].pos)
@@ -13814,12 +13820,12 @@ bl_eval_conv=(e:BlWord):>void=>$unsafe {
         if bl_sp_mode {
             if not bl_exact_store_ok(e) {bl_bail=true; return}
             if bl_fn_has_unscoped_block and bl_in_shortcircuit >? 0 {bl_bail=true; return}
-            bl_sp_mode=false; bl_count_nodes=false
+            bl_sp_mode=false; bl_set_count_nodes(false)
             let saved_sj=bl_sp_has_joins
             bl_sp_has_joins=false
             bl_eval_exact_store(e)
             bl_sp_has_joins=saved_sj
-            bl_sp_mode=true; bl_count_nodes=not bl_hdr_in_lib
+            bl_sp_mode=true; bl_set_count_nodes(not bl_hdr_in_lib)
             return
         }
         bl_eval_exact_store(e)
@@ -14108,12 +14114,12 @@ bl_eval_exact_gate=(e:BlWord):>bool=>$unsafe {
         if bl_sp_mode {
             if not bl_exact_low_ok(e) {bl_bail=true; return true}
             if bl_fn_has_unscoped_block and bl_in_shortcircuit >? 0 {bl_bail=true; return true}
-            bl_sp_mode=false; bl_count_nodes=false
+            bl_sp_mode=false; bl_set_count_nodes(false)
             let saved_sj=bl_sp_has_joins
             bl_sp_has_joins=false
             bl_eval_exact_low(e)
             bl_sp_has_joins=saved_sj
-            bl_sp_mode=true; bl_count_nodes=not bl_hdr_in_lib
+            bl_sp_mode=true; bl_set_count_nodes(not bl_hdr_in_lib)
             return true
         }
         bl_eval_exact_low(e)
@@ -14567,17 +14573,19 @@ bl_eval_exact_or_dispatch=(e:BlWord):>void=>$unsafe {
 }
 
 bl_eval_dispatch=(e:BlWord):>void=>$unsafe {
-    if bl_fn_exact {
-        if bl_skip_exact_once {
-            bl_skip_exact_once=false
-        } else if (e <? bl_em_n and (bl_em_p[e] & uint8(131)) not=? uint8(0)) or bl_sp_has_joins {
-            bl_eval_exact_or_dispatch(e)
-            return
+    if bl_eval_flags not=? uint8(0) {
+        if bl_fn_exact {
+            if bl_skip_exact_once {
+                bl_skip_exact_once=false
+            } else if (e <? bl_em_n and (bl_em_p[e] & uint8(131)) not=? uint8(0)) or bl_sp_has_joins {
+                bl_eval_exact_or_dispatch(e)
+                return
+            }
         }
+        if bl_count_nodes {bl_scan_nodes += 1}
     }
     let nd0=nodes.ptr + e
     let k=nd0[0].kind
-    if bl_count_nodes {bl_scan_nodes += 1}
     if k =? 'ident' {
         if nd0[0].aux =? 1 {
             let d=BlWord(nd0[0].sym) - bl_loc_base
@@ -16734,8 +16742,10 @@ bl_emit_stmt=(s:BlWord):>void=>$unsafe {
     let nd0=nodes.ptr + s
     let k=nd0[0].kind
     let sp=BlWord(nd0[0].pos)
-    if bl_sp_mode {
-        if bl_fn_exact and not bl_sp_exact_check(s) {return}
+    if bl_eval_flags not=? uint8(0) and bl_sp_mode {
+        if bl_fn_exact and ((s <? bl_em_n and (bl_em_p[s] & uint8(131)) not=? uint8(0)) or bl_sp_has_joins) {
+            if not bl_sp_exact_check_slow(s) {return}
+        }
         if bl_count_nodes and k not=? 'block' {bl_scan_nodes += 1}
     }
     if sp not=? 0 and uint64<overflow='wrap'>(sp - bl_line_lo) >=? bl_line_span {bl_set_pos_body(sp)}
@@ -16858,7 +16868,7 @@ bl_rollback_emit=(lf:BlWord):>void=>$unsafe {
     if x_data_fix[0].length >? bl_rb_df {x_data_fix[0].truncate(bl_rb_df)}
     if stub_fix.length >? bl_rb_sf {stub_fix.truncate(bl_rb_sf)}
     bl_sp_mode=false
-    bl_count_nodes=false
+    bl_set_count_nodes(false)
     bl_alias_depth=0
     bl_bail=false
     bl_scan_loops=0
@@ -17435,7 +17445,7 @@ bl_emit_inst=(lf:BlWord fi:BlWord):>bool=>$unsafe {
     } else {patch32(sub_rsp_pos fsize)}
     bl_fn_end(lf  fn_start)
     bl_sp_mode=false
-    bl_count_nodes=false
+    bl_set_count_nodes(false)
     bl_alias_depth=0
     bl_bail=false
     true
@@ -19014,13 +19024,13 @@ x64_baseline_try=(lf:BlWord):>bool=>$unsafe {
             } else {
                 if dir_code_any {dir_code_owner=fi}
                 bl_sp_mode=true
-                bl_count_nodes=not bl_hdr_in_lib
+                bl_set_count_nodes(not bl_hdr_in_lib)
                 bl_alias_depth=0
                 bl_bail=false
                 bl_in_shortcircuit=0
                 let ok=bl_emit_inst(lf  fi)
                 bl_sp_mode=false
-                bl_count_nodes=false
+                bl_set_count_nodes(false)
                 bl_alias_depth=0
                 bl_bail=false
                 dir_code_owner=0

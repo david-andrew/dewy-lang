@@ -946,16 +946,15 @@ lex_scan_loop=(p:ptr<uint8> i0:LexScanWord lim:LexScanWord cls:ptr<uint8> at:Lex
         let cl=lx_read_cls(cls c0)
         if cl =? 'p' {
             if cls[p[i + 1]] >=? 14 {
-                let s:LexScanWord=i
-                let ln:LexScanWord=__lx_ident_len16(p s)
-                i=s + ln
-                sl[1]=LexScanUWord(at + s)
+                let ln:LexScanWord=__lx_ident_len16(p i)
+                sl[1]=LexScanUWord(at + i)
                 let sl32=sl as ptr<int32>
-                sl32[4]=int32<overflow='wrap'>(s)
+                sl32[4]=int32<overflow='wrap'>(i)
                 sl32[5]=int32<overflow='wrap'>(ln)
                 if ln <=? 8 {
                     let icp=lx_ic_p
-                    let key:LexScanUWord=((p + s) as ptr<uint64>)[0] & icp[ln - 16]
+                    let key:LexScanUWord=((p + i) as ptr<uint64>)[0] & icp[ln - 16]
+                    i += ln
                     let slot=icp + (((key * 0x9E3779B97F4A7C15) >> 52) << 1)
                     if slot[0] =? key {
                         let slot32=slot as ptr<uint32>
@@ -966,8 +965,9 @@ lex_scan_loop=(p:ptr<uint8> i0:LexScanWord lim:LexScanWord cls:ptr<uint8> at:Lex
                     }
                 } else if ln <? 16 {
                     let icp=lx_ic_p
-                    let k1:LexScanUWord=((p + s + 8) as ptr<uint64>)[0] & icp[ln - 24]
-                    let k0:LexScanUWord=((p + s) as ptr<uint64>)[0]
+                    let k1:LexScanUWord=((p + i + 8) as ptr<uint64>)[0] & icp[ln - 24]
+                    let k0:LexScanUWord=((p + i) as ptr<uint64>)[0]
+                    i += ln
                     let slot916=icp + 8192 + ((((k0 + (k1 << 3)) * 0x9E3779B97F4A7C15) >> 54) << 2)
                     if slot916[0] =? k0 and slot916[1] =? k1 {
                         let slot32=slot916 as ptr<uint32>
@@ -976,25 +976,24 @@ lex_scan_loop=(p:ptr<uint8> i0:LexScanWord lim:LexScanWord cls:ptr<uint8> at:Lex
                         sl=sl + 4
                         continue
                     }
+                } else {
+                    i += ln
                 }
                 i=lx_intern_finish(p lx_n sl)
                 sl=sl + 4
                 continue
             }
-            let s:LexScanWord=i
-            let ch0=p[s]
-            let c1_next=p[s + 1]
-            if ch0 =? 114 and (c1_next =? 34 or c1_next =? 39) {
-                i=lx_raw_string_step(s (((sl as LexScanWord) - (lx_slots as LexScanWord)) >> 5))
+            if c0 =? 114 and (p[i + 1] =? 34 or p[i + 1] =? 39) {
+                i=lx_raw_string_step(i (((sl as LexScanWord) - (lx_slots as LexScanWord)) >> 5))
                 sl=(lx_slots + lx_count) as ptr<uint64>
                 break
             }
-            i += 1
-            sl[1]=LexScanUWord(at + s)
+            sl[1]=LexScanUWord(at + i)
             let sl32=sl as ptr<int32>
-            sl32[4]=int32<overflow='wrap'>(s)
+            sl32[4]=int32<overflow='wrap'>(i)
             sl32[5]=1
-            let id1=LexScanWord(lx_id1_p[ch0])
+            i += 1
+            let id1=LexScanWord(lx_id1_p[c0])
             if id1 >? 0 {
                 sl[0]=4
                 sl[3]=LexScanUWord(id1)

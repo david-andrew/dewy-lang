@@ -405,6 +405,9 @@ let cx_fast_enabled:bool=false
 let cx_fast_floor_hi:int64=0x7FFFFFFFFFFFFFFF
 let cx_fast_inst:int64=-1
 let cx_fast_mod:int64=-1
+let narrow_cur_watched:bool=false
+let narrow_fns_p:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+let narrow_fns_n:int64=0
 
 cx_sync=():>void=>$unsafe {
     if not cx_fast_enabled {return}
@@ -414,18 +417,22 @@ cx_sync=():>void=>$unsafe {
         cx_fast_floor_hi=0
         cx_fast_inst=-1
         cx_fast_mod=-1
+        narrow_cur_watched=false
         return
     }
     let c=cxp[0]
     if c >=? 0 and c <? ctxsp[0].length {
         let cp=ctxsp[0].ptr + c
         cx_fast_floor_hi=int64<overflow='wrap'>(cp[0].floor) << 32
-        cx_fast_inst=int64<overflow='wrap'>(cp[0].inst)
+        let inst=int64<overflow='wrap'>(cp[0].inst)
+        cx_fast_inst=inst
         cx_fast_mod=int64<overflow='wrap'>(cp[0].mod)
+        narrow_cur_watched=inst >=? 0 and inst <? narrow_fns_n and narrow_fns_p[inst] >=? uint8(2)
     } else {
         cx_fast_floor_hi=0
         cx_fast_inst=-1
         cx_fast_mod=-1
+        narrow_cur_watched=false
     }
 }
 
