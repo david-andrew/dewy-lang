@@ -55,8 +55,10 @@ let xe_nparams:XWord=0
 let xe_nargs:XWord=0
 let xe_nslots:XWord=0
 let xe_live_slots:bool=false
+let x_slots_local_cache:int8=0
 x64_emitter_ir=(input:ptr<IrFn>):>void=>$unsafe {
     xe_ir=input
+    x_slots_local_cache=int8(0)
     xe_ncode=XWord(input[0].code.length)
     xe_nparams=XWord(input[0].nparams)
     xe_nargs=XWord(input[0].args.length)
@@ -749,6 +751,69 @@ x_tc_build_map=():>void=>$unsafe {
     x_tc_map_p=mp
     x_tc_map_n=n
     x_tc_map_ir=xe_instructions
+}
+x_slots_local_ok=():>bool=>$unsafe {
+    if x_slots_local_cache not=? int8(0) {return x_slots_local_cache =? int8(1)}
+    let nc=xe_ncode
+    let nv=XWord(xe_ir[0].vtypes.length)
+    if nc =? 0 or nv =? 0 {x_slots_local_cache=int8(1); return true}
+    let ins_p=xe_instructions
+    let args_p=xe_arguments
+    let der:array<uint8>=fill(uint8(0) nv)
+    let dp=der.ptr
+    let changed=true
+    let iters:XWord=0
+    loop changed and iters <? 8 {
+        changed=false
+        iters += 1
+        loop p in [0..nc) {
+            let ins=ins_p + p
+            let op=ins[0].op
+            let d=XWord(ins[0].dst)
+            if op =? 'slot' {
+                if d >=? 0 and d <? nv and dp[d] =? uint8(0) {dp[d]=uint8(1); changed=true}
+            }
+            else if op =? 'mov' or op =? 'add' or op =? 'sub' or op =? 'select' {
+                let a=XWord(ins[0].a)
+                let b=XWord(ins[0].b)
+                let c=XWord(ins[0].c)
+                let hit=(a >=? 0 and a <? nv and dp[a] not=? uint8(0)) or
+                    (op not=? 'mov' and b >=? 0 and b <? nv and dp[b] not=? uint8(0)) or
+                    (op =? 'select' and c >=? 0 and c <? nv and dp[c] not=? uint8(0))
+                if hit and d >=? 0 and d <? nv and dp[d] =? uint8(0) {dp[d]=uint8(1); changed=true}
+            }
+            else if d >=? 0 and d <? nv and op not=? 'load' and op not=? 'store' and op not=? 'copy' and op not=? 'zero' and op not=? 'memcpy' and op not=? 'memset' and op not=? 'zeroslots' and op not=? 'vst' and op not=? 'vld' and op not=? 'br' and op not=? 'brif' and op not=? 'ret' and op not=? 'trap' and op not=? 'nop' and op not=? 'assume' and op not=? 'block' and op not=? 'loop' and op not=? 'if_' and op not=? 'else_' and op not=? 'end' and op not=? 'brtable' and op not=? 'call' and op not=? 'calli' and op not=? 'callc' and op not=? 'syscall' and op not=? 'intr' {
+                let a=XWord(ins[0].a)
+                let b=XWord(ins[0].b)
+                if (a >=? 0 and a <? nv and dp[a] not=? uint8(0)) or (b >=? 0 and b <? nv and dp[b] not=? uint8(0)) {
+                    if dp[d] =? uint8(0) {dp[d]=uint8(1); changed=true}
+                }
+            }
+        }
+    }
+    if changed {x_slots_local_cache=int8(2); return false}
+    loop p in [0..nc) {
+        let ins=ins_p + p
+        let op=ins[0].op
+        if op =? 'store' {
+            let b=XWord(ins[0].b)
+            if b >=? 0 and b <? nv and dp[b] not=? uint8(0) {x_slots_local_cache=int8(2); return false}
+        }
+        else if op =? 'call' or op =? 'calli' or op =? 'callc' or op =? 'syscall' or op =? 'intr' {
+            let a0=XWord(ins[0].a)
+            let na=XWord(ins[0].b)
+            loop k in [0..na) {
+                let v=XWord(args_p[a0 + k])
+                if v >=? 0 and v <? nv and dp[v] not=? uint8(0) {x_slots_local_cache=int8(2); return false}
+            }
+            if op =? 'calli' {
+                let fv=XWord(ins[0].c)
+                if fv >=? 0 and fv <? nv and dp[fv] not=? uint8(0) {x_slots_local_cache=int8(2); return false}
+            }
+        }
+    }
+    x_slots_local_cache=int8(1)
+    true
 }
 x_tail_args_ok=(start:XWord n:XWord):>bool=>$unsafe {
     if n <=? 6 {return true}
@@ -8312,8 +8377,13 @@ x_emit_call=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
             do_tail=x_tail_call_plan(pos  ins  false)
             if not do_tail {xe_error("planned tail call fell back"); return}
         }
-        else if xe_opt_release and not xe_no_tco and not xe_debug and not xe_windows and xe_can_rsp and (x_sw_active or not xe_live_slots) and not x_in_cold and rsp_extra =? 0 and (not x_in_call_saves or save_active.length =? 0) and nchk_open <? 0 {
-            do_tail=x_tail_call_plan(pos  ins  true)
+        else if xe_opt_release and not xe_no_tco and not xe_debug and not xe_windows and xe_can_rsp and not x_in_cold and rsp_extra =? 0 and (not x_in_call_saves or save_active.length =? 0) and nchk_open <? 0 {
+            if x_sw_active or not xe_live_slots {
+                do_tail=x_tail_call_plan(pos  ins  true)
+            }
+            else if not x_lazy_vsave_frame and x_tail_call_plan(pos  ins  true) and x_slots_local_ok() {
+                do_tail=true
+            }
         }
         if do_tail {
             emit_call_args(a  bb  -1  0)
@@ -8668,7 +8738,10 @@ x_cold_br_end=(pos:XWord depth:XWord):>XWord=>$unsafe {
         else if op =? 'br' or op =? 'brif' {
             if XWord(qins[0].imm) >=? open_blocks {return -1}
         }
-        else if op =? 'call' and (qins[0].c =? 1 or qins[0].c =? 2) {has_cold=true}
+        else if op =? 'call' {
+            if qins[0].c =? 1 or qins[0].c =? 2 {has_cold=true}
+            else {return -1}
+        }
         else if op =? 'load' and (XWord(qins[0].c) & M_NULLF) not=? 0 {return -1}
         q += 1
     }

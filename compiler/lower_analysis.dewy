@@ -1532,3 +1532,27 @@ fn_read_only=(f:LAWord):>bool=>$unsafe {
 may_write_heap=(n:LAWord):>bool=>$unsafe {
     mwh_walk(n true)
 }
+box_pin_needed=(a:LAWord args:array<int64> i:LAWord mutmask:LAWord callee:LAWord):>bool=>$unsafe {
+    if not opt_release or callee <=? 0 {return true}
+    if i >=? 64 or (mutmask & ~(LAWord(1) << (i & 63))) not=? 0 {return true}
+    let r=place_var(a)
+    if r =? 0 or nodes.ptr[r].aux not=? int32(1) {return true}
+    let rl=LAWord(nodes.ptr[r].sym)
+    let fl=LAWord(locals.ptr[rl].flags)
+    if fl & (LF_SHARED | LF_ALIAS | LF_CAPTURE | LF_CAPTURED | LF_ADDR | LF_EXPOSED) not=? 0 or is_shared(rl) {return true}
+    loop j in [i + 1..args.length) {
+        if may_write_root(args.ptr[j] r) {return true}
+    }
+    let w=fn_writes(callee)
+    if w.all {return true}
+    if fl & (LF_MUTPARAM | LF_BYREF) not=? 0 {
+        if w.globals.length >? 0 {return true}
+        loop j in [LAWord(0)..LAWord(args.length)) {
+            if j =? i {continue}
+            let pt=prune(ntype(args.ptr[j]))
+            let tk=tkind(pt)
+            if not (is_int(pt) or tk =? 'float_' or tk =? 'bool_' or tk =? 'str_' or tk =? 'enum_' or pt =? T_MATH_INT) {return true}
+        }
+    }
+    false
+}

@@ -1,17 +1,17 @@
 $runtime_checks
-from p"ast.jo" import (NF_GENERIC NF_GLOBAL NF_INCLUSIVE NF_STEP has_flag kid kids nkids nodes)
+from p"ast.jo" import (NF_ALIASDECL NF_GENERIC NF_GLOBAL NF_INCLUSIVE NF_STEP has_flag kid kid2 kids nkids nkids2 nodes)
 from p"checks_thin_expr.dewy" import (is_map_type)
 from p"checker_state.dewy" import (local_env_off local_set_env_off local_set_vreg local_vreg)
-from p"check.jo" import (FK_NORMAL LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_MUTPARAM LF_OWNERBORROW LF_PARTBORROW LF_PARAM LF_VALUECAP fns locals)
-from p"checker_generators.dewy" import (GenFusePlan GenFuseSource GenFuseWhileInfo gen_fuse_plan gen_type_contains)
+from p"check.jo" import (FK_NORMAL LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_PARTBORROW LF_PARAM LF_SHARED LF_VALUECAP fns locals)
+from p"checker_generators.dewy" import (GenFusePlan GenFuseSource GenFuseWhileInfo gen_fuse_factory_lazy gen_fuse_factory_param_idx gen_fuse_plan gen_type_contains)
 from p"copies.jo" import (copies_on)
-from p"copy_ops.dewy" import (copies_prepare copy_capture_ids own_at)
+from p"copy_ops.dewy" import (copies_prepare copy_capture_ids copy_strict own_at)
 from p"diagnostic_exit.dewy" import (fatal ice)
 from p"expression_types.dewy" import (ntype)
-from p"ir.jo" import (VI ir ir_pos)
-from p"ir_builders.dewy" import (e_addi e_bin e_brtable e_call0 e_call1 e_call2 e_calli e_copy e_iconst e_load e_mov e_ret e_slot e_store e_zero ir_set_pos new_slot vreg)
-from p"lower.jo" import (HK LoopInfo VC_AGG VC_VOID Val building ctl cur_fn env_v loops lower_entry lower_epoch lower_zeros scope_locals tl_items)
-from p"lower_analysis.dewy" import (may_write_root write_root)
+from p"ir.jo" import (VI dbg_on ir ir_pos)
+from p"ir_builders.dewy" import (e_addi e_bin e_brtable e_call e_call0 e_call1 e_call2 e_calli e_copy e_iconst e_load e_mov e_ret e_slot e_store e_zero ir_set_pos new_slot vreg)
+from p"lower.jo" import (HK LF_ELEMENTVIEW LF_HELDVIEW LoopInfo VC_AGG VC_FLT VC_VOID Val building ctl cur_fn env_v loops lower_entry lower_epoch lower_zeros opt_release scope_locals tl_items)
+from p"lower_analysis.dewy" import (may_write_root mentions_local write_root)
 from p"lower_group.dewy" import (emit_scope_exit gen_borrowed gen_block_stmts gen_expr gen_match_test gen_owned gen_place gen_stmt local_place scope_pop)
 from p"lower_helpers.dewy" import (drop_embedded field_list helper_params)
 from p"lower_primitives.dewy" import (e_call_nr1 e_daddr e_faddr lf_helper rt str_data tuple_off)
@@ -25,7 +25,7 @@ from p"type_constructors.dewy" import (tb_generators_seen)
 from p"types.jo" import (T_BOOL T_INT T_MATH_INT T_NEVER T_VOID align_up fields ptr_size prune structs talign targ telem tkind tsize types)
 from p"type_ops.dewy" import (fixed_len is_managed layout)
 from p"util.jo" import (name_of)
-from p"node_store.dewy" import (node_aux2)
+from p"node_store.dewy" import (node_aux2 node_d)
 
 LGnWord:type=int64<overflow='wrap'>
 LGnI32:type=int32<overflow='wrap'>
@@ -1621,6 +1621,7 @@ helper_gen_drop=(f:LGnWord gen_t:LGnWord):>void=>$unsafe {
 # Lower `loop x in g` and `loop i in 0.. and x in g` (`for_` with `aux == 5`).
 gen_for_generator=(s:LGnWord):>void=>$unsafe {
     if tb_generators_seen and gen_fuse_try_for(s) {return}
+    if tb_generators_seen and gen_rec_try_for(s) {return}
     let el_l=LGnWord(nodes.ptr[s].sym)
     let et=prune(LGnWord(locals.ptr[el_l].type))
     let idx_l=LGnWord(nodes.ptr[s].c)
@@ -1740,6 +1741,8 @@ gen_fuse_reset=():>void=>{
     if gen_fuse_locals.length >? 0 {gen_fuse_locals.clear()}
     if gen_fuse_stack.length >? 0 {gen_fuse_stack=[]}
     if gen_fuse_brk_scopes.length >? 0 {gen_fuse_brk_scopes.clear()}
+    if gen_rec_decls.length >? 0 {gen_rec_decls.clear()}
+    if gen_rec_fors.length >? 0 {gen_rec_fors.clear()}
 }
 
 gen_fuse_active=():>bool=>gen_fuse_brk_scopes.length >? 0
@@ -1751,16 +1754,20 @@ gen_fuse_brk_scope=(brk_lvl:LGnWord fallback:LGnWord):>int64=>{
 gen_fuse_prepare=(f:LGnWord):>void=>$unsafe {
     gen_fuse_reset()
     let plan=gen_fuse_plan(f)
-    if not plan.active {return}
-    gen_fuse_cur_plan=plan
-    let np=plan.pool.length
-    loop i in [0..np) {
-        gen_fuse_slots.push([])
-        gen_fuse_types.push([])
-        gen_fuse_prepared.push(false)
+    if plan.active {
+        gen_fuse_cur_plan=plan
+        let np=plan.pool.length
+        loop i in [0..np) {
+            gen_fuse_slots.push([])
+            gen_fuse_types.push([])
+            gen_fuse_prepared.push(false)
+        }
+        loop [l sidx] in plan.locals_map {
+            gen_fuse_locals[l]=sidx
+        }
     }
-    loop [l sidx] in plan.locals_map {
-        gen_fuse_locals[l]=sidx
+    if opt_release and not dbg_on and not (copies_on and copy_strict(LGnWord(fns.ptr[f].body))) {
+        gen_rec_prepare(f)
     }
 }
 
@@ -1801,6 +1808,7 @@ gen_fuse_eval_source=(sidx:int64):>void=>$unsafe {
 # Called from `gen_vardecl(s)`: if `s` declares a fused local generator (or a dead combined-loop `__k`
 # counter), evaluate its captures eagerly (preserving capture-by-value order) and skip frame allocation.
 gen_fuse_init_decl=(s:LGnWord):>bool=>$unsafe {
+    if gen_rec_decls.length >? 0 and gen_rec_decls.has(s) {return true}
     if not gen_fuse_cur_plan.active {return false}
     if gen_fuse_cur_plan.skip_k_decls.has(s) {return true}
     if not gen_fuse_cur_plan.decls_map.has(s) {return false}
@@ -1948,6 +1956,10 @@ gen_fuse_try_while=(wl:LGnWord):>bool=>$unsafe {
 
 # Lower a `yield_` statement inside a fused producer body by inlining the consumer body directly.
 gen_fuse_yield=(yn:LGnWord):>void=>$unsafe {
+    if gen_rec_active_spec >=? 0 {
+        gen_rec_yield(yn)
+        return
+    }
     if gen_fuse_stack.length =? 0 {
         fatal(nodes.ptr[yn].pos "unsupported yield_ outside fused generator")
     }
@@ -2049,4 +2061,562 @@ gen_fuse_yield=(yn:LGnWord):>void=>$unsafe {
         loops=p2_loops
         gen_fuse_stack.push(p2_ctx)
     }
+}
+
+# ---------------- Recursive Generator Push-Fusion (Zero-Frame Tree/Graph Walks) ----------------
+# Transforms `loop v in f(args...) { body }` (and `[f(args...)...]`) for a single-`lazy`
+# self-recursive generator factory `f` (e.g. BST inorder traversal) into a direct recursive
+# helper function `HK.gen_push` that inlines the consumer body at each value yield and calls
+# itself directly at each self-delegation `f(child_args...)...`, eliminating heap generator
+# frame allocations and O(depth) indirect step dispatch.
+GenRecSpec:type=[
+    cf:int64=0
+    fp:int64=0
+    el_l:int64=0
+    idx_l:int64=0
+    consumer_body:int64=0
+    has_break:bool=false
+    inner_locals:array<int64>=[]
+    env_locals:array<int64>=[]
+    env_types:array<int64>=[]
+    env_offs:array<int64>=[]
+    env_size:int64=0
+    env_align:int64=8
+    idx_off:int64=-1
+    self_lf:int64=0
+]
+
+let gen_rec_epoch:int64=-1
+let gen_rec_specs:array<GenRecSpec>=[]
+let gen_rec_decls:dict<int64 int64>=dict<int64 int64>()
+let gen_rec_fors:dict<int64 int64>=dict<int64 int64>()
+let gen_rec_active_spec:int64=-1
+let gen_rec_ret_scope:int64=0
+let gen_rec_out_slot:int64=-1
+
+gen_rec_walk_producer=(n:LGnWord cf:LGnWord nparams:int64 @ncount:int64 @self_dels:int64):>bool=>$unsafe {
+    if n =? 0 {return true}
+    ncount += 1
+    if ncount >? 200 {return false}
+    let k=nodes.ptr[n].kind
+    if k =? 'defer_' {return false}
+    if k =? 'lambda' or k =? 'lazy_' {
+        let inf=LGnWord(nodes.ptr[n].sym)
+        if inf >? 0 and inf <? fns.length and fns.ptr[inf].caps.length >? 0 {return false}
+        return true
+    }
+    if k =? 'yield_' {
+        let yaux=LGnWord(nodes.ptr[n].aux)
+        if yaux =? 2 {return false}
+        if yaux =? 1 {
+            if node_aux2(nodes.ptr[n].op_ext) not=? 0 {return false}
+            let ce=LGnWord(nodes.ptr[n].a)
+            if ce <=? 0 or nodes.ptr[ce].kind not=? 'call' or nodes.ptr[ce].aux not=? 0 or LGnWord(nodes.ptr[ce].sym) not=? cf or nkids(ce) not=? nparams {return false}
+            self_dels += 1
+            loop i in [0..nkids(ce)) {
+                if not gen_rec_walk_producer(kid(ce i) cf nparams @ncount @self_dels) {return false}
+            }
+            return true
+        }
+        return gen_rec_walk_producer(LGnWord(nodes.ptr[n].a) cf nparams @ncount @self_dels)
+    }
+    if nodes.ptr[n].a not=? 0 and not gen_rec_walk_producer(LGnWord(nodes.ptr[n].a) cf nparams @ncount @self_dels) {return false}
+    if nodes.ptr[n].b not=? 0 and not gen_rec_walk_producer(LGnWord(nodes.ptr[n].b) cf nparams @ncount @self_dels) {return false}
+    if k not=? 'for_' {
+        if nodes.ptr[n].c not=? 0 and not gen_rec_walk_producer(LGnWord(nodes.ptr[n].c) cf nparams @ncount @self_dels) {return false}
+        if k not=? 'partial' and node_d(nodes.ptr[n].op_ext) not=? 0 and not gen_rec_walk_producer(LGnWord(node_d(nodes.ptr[n].op_ext)) cf nparams @ncount @self_dels) {return false}
+    }
+    loop i in [0..nkids(n)) {
+        if not gen_rec_walk_producer(kid(n i) cf nparams @ncount @self_dels) {return false}
+    }
+    loop i in [0..nkids2(n)) {
+        if not gen_rec_walk_producer(kid2(n i) cf nparams @ncount @self_dels) {return false}
+    }
+    true
+}
+
+gen_rec_producer_ok=(cf:LGnWord fp:LGnWord):>bool=>$unsafe {
+    let nparams=fns.ptr[cf].params.length
+    if nparams <=? 0 or nparams >? 5 {return false}
+    loop pi in [0..nparams) {
+        let pl=LGnWord(fns.ptr[cf].params.ptr[pi])
+        if (LGnWord(locals.ptr[pl].flags) & LF_MUTPARAM) not=? 0 {return false}
+        let pt=prune(store_type(pl))
+        if vc(pt) =? VC_VOID {return false}
+    }
+    let cap_set=dict<int64 bool>()
+    loop cap in fns.ptr[fp].caps {
+        let inn_l=LGnWord(cap.inner)
+        cap_set[inn_l]=true
+        let fl=LGnWord(locals.ptr[inn_l].flags)
+        if fl & (LF_ASSIGNED | LF_CAPTURED | LF_ADDR | LF_MUTPARAM | LF_BYREF | LF_EXPOSED) not=? 0 {return false}
+    }
+    loop l in fns.ptr[fp].locals {
+        if is_shared(l) {return false}
+        let lt=prune(LGnWord(locals.ptr[l].type))
+        if ownership_type(lt) {return false}
+        if not cap_set.has(l) and gen_type_contains(lt) {return false}
+    }
+    let ncount:int64=0
+    let self_dels:int64=0
+    if not gen_rec_walk_producer(LGnWord(fns.ptr[fp].body) cf nparams @ncount @self_dels) {return false}
+    self_dels >? 0
+}
+
+gen_rec_add_inner=(l:LGnWord @inner_set:dict<int64 bool> @inner_list:array<int64>):>bool=>$unsafe {
+    if l <=? 0 {return true}
+    if is_shared(l) {return false}
+    let fl=LGnWord(locals.ptr[l].flags)
+    if fl & (LF_CAPTURED | LF_SHARED | LF_ALIAS) not=? 0 {return false}
+    let lt=prune(store_type(l))
+    if ownership_type(lt) or gen_type_contains(lt) {return false}
+    if not inner_set.has(l) {
+        inner_set[l]=true
+        inner_list.push(l)
+    }
+    true
+}
+
+gen_rec_scan_consumer=(n:LGnWord loop_depth:int64 outer_fn:LGnWord el_l:LGnWord idx_l:LGnWord @ncount:int64 @has_break:bool @inner_set:dict<int64 bool> @inner_list:array<int64> @env_set:dict<int64 bool> @env_list:array<int64>):>bool=>$unsafe {
+    if n =? 0 {return true}
+    ncount += 1
+    if ncount >? 160 {return false}
+    let k=nodes.ptr[n].kind
+    if k =? 'return_' or k =? 'defer_' or k =? 'yield_' or k =? 'lambda' or k =? 'lazy_' or k =? 'parallel_region' or k =? 'match_' {return false}
+    if k =? 'break_' {
+        let dep=LGnWord(nodes.ptr[n].ival)
+        if dep >? loop_depth {return false}
+        if dep =? loop_depth {has_break=true}
+        return true
+    }
+    if k =? 'continue_' {
+        return LGnWord(nodes.ptr[n].ival) <=? loop_depth
+    }
+    if k =? 'vardecl' {
+        if has_flag(n NF_GLOBAL | NF_ALIASDECL) {return false}
+        if nkids(n) =? 0 {
+            if not gen_rec_add_inner(LGnWord(nodes.ptr[n].sym) @inner_set @inner_list) {return false}
+        } else {
+            loop j in [0..nkids(n)) {
+                let c=kid(n j)
+                if nodes.ptr[c].kind =? 'hole' {continue}
+                if has_flag(c NF_GLOBAL) {return false}
+                if not gen_rec_add_inner(LGnWord(nodes.ptr[c].sym) @inner_set @inner_list) {return false}
+            }
+        }
+        return gen_rec_scan_consumer(LGnWord(nodes.ptr[n].b) loop_depth outer_fn el_l idx_l @ncount @has_break @inner_set @inner_list @env_set @env_list)
+    }
+    if k =? 'for_' {
+        if LGnWord(nodes.ptr[n].aux) =? 5 {return false}
+        if not gen_rec_add_inner(LGnWord(nodes.ptr[n].sym) @inner_set @inner_list) {return false}
+        if not gen_rec_add_inner(LGnWord(nodes.ptr[n].c) @inner_set @inner_list) {return false}
+        if not gen_rec_scan_consumer(LGnWord(nodes.ptr[n].a) loop_depth outer_fn el_l idx_l @ncount @has_break @inner_set @inner_list @env_set @env_list) {return false}
+        return gen_rec_scan_consumer(LGnWord(nodes.ptr[n].b) loop_depth + 1 outer_fn el_l idx_l @ncount @has_break @inner_set @inner_list @env_set @env_list)
+    }
+    if k =? 'while_' {
+        if not gen_rec_scan_consumer(LGnWord(nodes.ptr[n].a) loop_depth + 1 outer_fn el_l idx_l @ncount @has_break @inner_set @inner_list @env_set @env_list) {return false}
+        return gen_rec_scan_consumer(LGnWord(nodes.ptr[n].b) loop_depth + 1 outer_fn el_l idx_l @ncount @has_break @inner_set @inner_list @env_set @env_list)
+    }
+    if k =? 'iflet' {
+        if not gen_rec_add_inner(LGnWord(nodes.ptr[n].sym) @inner_set @inner_list) {return false}
+    }
+    if k =? 'ident' and nodes.ptr[n].aux =? int32(1) {
+        let l=LGnWord(nodes.ptr[n].sym)
+        if l >? 0 and l not=? el_l and l not=? idx_l and not inner_set.has(l) {
+            if LGnWord(locals.ptr[l].owner) not=? outer_fn {return false}
+            let fl=LGnWord(locals.ptr[l].flags)
+            if fl & (LF_SHARED | LF_CAPTURE | LF_CAPTURED | LF_ALIAS | LF_ADDR | LF_EXPOSED | LF_BYREF | LF_MUTPARAM | LF_ELEMENTVIEW | LF_HELDVIEW | LF_OWNERBORROW | LF_PARTBORROW) not=? 0 or is_shared(l) {return false}
+            let lt=prune(store_type(l))
+            if ownership_type(lt) or vc(lt) =? VC_VOID {return false}
+            if fl & LF_PARAM not=? 0 {
+                if fl & LF_ASSIGNED not=? 0 or is_managed(lt) {return false}
+            }
+            if not env_set.has(l) {
+                env_set[l]=true
+                env_list.push(l)
+            }
+        }
+        return true
+    }
+    if nodes.ptr[n].a not=? 0 and not gen_rec_scan_consumer(LGnWord(nodes.ptr[n].a) loop_depth outer_fn el_l idx_l @ncount @has_break @inner_set @inner_list @env_set @env_list) {return false}
+    if nodes.ptr[n].b not=? 0 and not gen_rec_scan_consumer(LGnWord(nodes.ptr[n].b) loop_depth outer_fn el_l idx_l @ncount @has_break @inner_set @inner_list @env_set @env_list) {return false}
+    if nodes.ptr[n].c not=? 0 and not gen_rec_scan_consumer(LGnWord(nodes.ptr[n].c) loop_depth outer_fn el_l idx_l @ncount @has_break @inner_set @inner_list @env_set @env_list) {return false}
+    if k not=? 'partial' and node_d(nodes.ptr[n].op_ext) not=? 0 and not gen_rec_scan_consumer(LGnWord(node_d(nodes.ptr[n].op_ext)) loop_depth outer_fn el_l idx_l @ncount @has_break @inner_set @inner_list @env_set @env_list) {return false}
+    loop i in [0..nkids(n)) {
+        if not gen_rec_scan_consumer(kid(n i) loop_depth outer_fn el_l idx_l @ncount @has_break @inner_set @inner_list @env_set @env_list) {return false}
+    }
+    loop i in [0..nkids2(n)) {
+        if not gen_rec_scan_consumer(kid2(n i) loop_depth outer_fn el_l idx_l @ncount @has_break @inner_set @inner_list @env_set @env_list) {return false}
+    }
+    true
+}
+
+gen_rec_scan_block=(b:LGnWord outer_fn:LGnWord):>void=>$unsafe {
+    if b <=? 0 {return}
+    let k=nodes.ptr[b].kind
+    if k =? 'lambda' or k =? 'lazy_' {return}
+    if k =? 'block' {
+        let nb=nkids(b)
+        loop i in [0..nb) {
+            let st=kid(b i)
+            if i + 1 <? nb and nodes.ptr[st].kind =? 'vardecl' and nkids(st) =? 0 and not has_flag(st NF_GLOBAL | NF_ALIASDECL) {
+                let gl=LGnWord(nodes.ptr[st].sym)
+                let rhs=LGnWord(nodes.ptr[st].b)
+                let nxt=kid(b i + 1)
+                if gl >? 0 and rhs >? 0 and not gen_fuse_locals.has(gl) and nodes.ptr[nxt].kind =? 'for_' and LGnWord(nodes.ptr[nxt].aux) =? 5 {
+                    let it=LGnWord(nodes.ptr[nxt].a)
+                    let gfl=LGnWord(locals.ptr[gl].flags)
+                    if it >? 0 and nodes.ptr[it].kind =? 'ident' and nodes.ptr[it].aux =? int32(1) and LGnWord(nodes.ptr[it].sym) =? gl and (gfl & (LF_CAPTURED | LF_ADDR | LF_ASSIGNED | LF_SHARED)) =? 0 {
+                        let used_after=false
+                        loop j in [i + 2..nb) {
+                            if mentions_local(kid(b j) gl) {used_after=true; break}
+                        }
+                        if not used_after {
+                            let lz=gen_fuse_factory_lazy(rhs)
+                            if lz >? 0 {
+                                let cf=LGnWord(nodes.ptr[rhs].sym)
+                                let fp=LGnWord(nodes.ptr[lz].sym)
+                                if cf not=? outer_fn and fp not=? outer_fn and gen_rec_producer_ok(cf fp) {
+                                    let el_l=LGnWord(nodes.ptr[nxt].sym)
+                                    let idx_l=LGnWord(nodes.ptr[nxt].c)
+                                    let body=LGnWord(nodes.ptr[nxt].b)
+                                    let ncount:int64=0
+                                    let has_break=false
+                                    let inner_set=dict<int64 bool>()
+                                    let inner_list:array<int64>=[]
+                                    let env_set=dict<int64 bool>()
+                                    let env_list:array<int64>=[]
+                                    let el_ok=el_l >? 0 and not is_shared(el_l) and (LGnWord(locals.ptr[el_l].flags) & (LF_CAPTURED | LF_SHARED | LF_ALIAS)) =? 0 and not ownership_type(prune(store_type(el_l)))
+                                    let idx_ok=idx_l <=? 0 or (not is_shared(idx_l) and (LGnWord(locals.ptr[idx_l].flags) & (LF_CAPTURED | LF_SHARED | LF_ALIAS | LF_ADDR)) =? 0)
+                                    if el_ok and idx_ok and gen_rec_scan_consumer(body 0 outer_fn el_l idx_l @ncount @has_break @inner_set @inner_list @env_set @env_list) {
+                                        let alias_bad=false
+                                        loop el in env_list {
+                                            if mentions_local(rhs el) {alias_bad=true; break}
+                                        }
+                                        if not alias_bad {
+                                            if gen_rec_epoch not=? lower_epoch {
+                                                gen_rec_epoch=lower_epoch
+                                                gen_rec_specs=[]
+                                            }
+                                            let env_types:array<int64>=[]
+                                            let env_offs:array<int64>=[]
+                                            let off:int64=0
+                                            let aln:int64=8
+                                            loop el in env_list {
+                                                let lt=prune(store_type(el))
+                                                let sz=max(tsize(lt) 1)
+                                                let al=max(talign(lt) 1)
+                                                if al >? aln {aln=al}
+                                                off=align_up(off al)
+                                                env_types.push(lt)
+                                                env_offs.push(off)
+                                                off += sz
+                                            }
+                                            let idx_off:int64=-1
+                                            if idx_l >? 0 {
+                                                off=align_up(off 8)
+                                                idx_off=off
+                                                off += 8
+                                            }
+                                            off=align_up(off aln)
+                                            let spec_id=gen_rec_specs.length
+                                            let self_lf=lf_helper(HK.gen_push T_VOID spec_id)
+                                            gen_rec_specs.push(GenRecSpec[
+                                                cf=cf
+                                                fp=fp
+                                                el_l=el_l
+                                                idx_l=idx_l
+                                                consumer_body=body
+                                                has_break=has_break
+                                                inner_locals=inner_list
+                                                env_locals=env_list
+                                                env_types=env_types
+                                                env_offs=env_offs
+                                                env_size=off
+                                                env_align=aln
+                                                idx_off=idx_off
+                                                self_lf=self_lf
+                                            ])
+                                            gen_rec_decls[st]=spec_id
+                                            gen_rec_fors[nxt]=rhs
+                                            continue
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            gen_rec_scan_block(st outer_fn)
+        }
+        return
+    }
+    if nodes.ptr[b].a not=? 0 {gen_rec_scan_block(LGnWord(nodes.ptr[b].a) outer_fn)}
+    if nodes.ptr[b].b not=? 0 {gen_rec_scan_block(LGnWord(nodes.ptr[b].b) outer_fn)}
+    if k not=? 'for_' and nodes.ptr[b].c not=? 0 {gen_rec_scan_block(LGnWord(nodes.ptr[b].c) outer_fn)}
+    loop i in [0..nkids(b)) {gen_rec_scan_block(kid(b i) outer_fn)}
+}
+
+gen_rec_prepare=(f:LGnWord):>void=>$unsafe {
+    if f <=? 0 or f >=? fns.length {return}
+    let body=LGnWord(fns.ptr[f].body)
+    if body <=? 0 {return}
+    gen_rec_scan_block(body f)
+}
+
+gen_rec_try_for=(s:LGnWord):>bool=>$unsafe {
+    if gen_rec_fors.length =? 0 or not gen_rec_fors.has(s) {return false}
+    let rhs=gen_rec_fors[s]
+    let it=LGnWord(nodes.ptr[s].a)
+    let gl=LGnWord(nodes.ptr[it].sym)
+    let spec_id:int64=-1
+    loop [dn sid] in gen_rec_decls {
+        if LGnWord(nodes.ptr[dn].sym) =? gl {spec_id=sid; break}
+    }
+    if spec_id <? 0 {return false}
+    let spec=gen_rec_specs[spec_id]
+    let env_addr:LGnWord=if spec.env_size >? 0 {e_slot(new_slot(spec.env_size spec.env_align))} else {e_iconst(0)}
+    loop ei in [0..spec.env_locals.length) {
+        let el=spec.env_locals[ei]
+        let lt=spec.env_types[ei]
+        let off=spec.env_offs[ei]
+        let pl=local_place(el false)
+        if vc(lt) =? VC_AGG {e_copy(e_addi(env_addr off) pl.v tsize(lt));}
+        else {store_val(lt env_addr off read_place(pl lt));}
+    }
+    if spec.idx_l >? 0 {
+        e_store(env_addr spec.idx_off e_iconst(-1) 8);
+    }
+    stmt_begin();
+    let cargs:array<int64>=[]
+    loop ai in [0..nkids(rhs)) {
+        let av=gen_expr(kid(rhs ai))
+        cargs.push(av.v)
+    }
+    cargs.push(env_addr)
+    e_call(spec.self_lf cargs (if spec.has_break {VI} else {-1}));
+    stmt_end();
+    loop ei in [0..spec.env_locals.length) {
+        let el=spec.env_locals[ei]
+        if (LGnWord(locals.ptr[el].flags) & LF_PARAM) not=? 0 {continue}
+        let lt=spec.env_types[ei]
+        let off=spec.env_offs[ei]
+        let pl=local_place(el true)
+        if vc(lt) =? VC_AGG {e_copy(pl.v e_addi(env_addr off) tsize(lt));}
+        else {write_place(pl lt load_val(lt env_addr off));}
+    }
+    true
+}
+
+gen_rec_unwind_ret=(ret_v:int64 has_break:bool):>void=>$unsafe {
+    let si=scope_locals.length - 1
+    loop si >=? gen_rec_ret_scope {
+        emit_scope_exit(si);
+        si -= 1
+    }
+    if has_break {e_ret(e_iconst(ret_v));}
+    else {e_ret(-1);}
+}
+
+gen_rec_yield=(yn:LGnWord):>void=>$unsafe {
+    let spec=gen_rec_specs[gen_rec_active_spec]
+    let yaux=LGnWord(nodes.ptr[yn].aux)
+    if yaux =? 3 {
+        gen_rec_unwind_ret(1 spec.has_break)
+        return
+    }
+    if yaux =? 1 {
+        let ce=LGnWord(nodes.ptr[yn].a)
+        stmt_begin();
+        let cargs:array<int64>=[]
+        loop ai in [0..nkids(ce)) {
+            let av=gen_expr(kid(ce ai))
+            cargs.push(av.v)
+        }
+        cargs.push(env_v)
+        let res=e_call(spec.self_lf cargs (if spec.has_break {VI} else {-1}))
+        stmt_end();
+        if spec.has_break {
+            iff(e_bin('eq' VI res e_iconst(0)));
+            gen_rec_unwind_ret(0 true)
+            endc();
+        }
+        return
+    }
+    let et=prune(LGnWord(locals.ptr[spec.el_l].type))
+    stmt_begin();
+    let val=gen_owned(LGnWord(nodes.ptr[yn].a))
+    let yv:LGnWord=-1
+    if vc(et) =? VC_AGG {
+        e_copy(e_slot(gen_rec_out_slot) val.v tsize(et));
+    } else if vc(et) not=? VC_VOID {
+        yv=vreg(vt_of(et))
+        e_mov(yv val.v);
+    }
+    stmt_end();
+    if spec.idx_l >? 0 {
+        let cur_i=read_place(local_place(spec.idx_l false) T_INT)
+        write_place(local_place(spec.idx_l true) T_INT e_bin('add' VI cur_i e_iconst(1)));
+    }
+    let broke_v:LGnWord=-1
+    if spec.has_break {
+        broke_v=vreg(VI)
+        e_mov(broke_v e_iconst(0));
+    }
+    blk();
+    let brk_lvl=ctl
+    blk();
+    let cont_lvl=ctl
+    scope_push();
+    let cont_scope=scope_locals.length - 1
+    zero_declare(spec.el_l);
+    if vc(et) =? VC_AGG {
+        e_copy(local_place(spec.el_l true).v e_slot(gen_rec_out_slot) tsize(et));
+    } else if vc(et) not=? VC_VOID {
+        write_place(local_place(spec.el_l true) et yv);
+    }
+    scope_add_local(spec.el_l true);
+    let prod_loops=loops
+    loops=[LoopInfo[brk_lvl cont_lvl cont_scope tl_items.length building.length]]
+    gen_block_stmts(spec.consumer_body);
+    loops=prod_loops
+    scope_pop();
+    endc();
+    if spec.has_break {e_mov(broke_v e_iconst(1));}
+    endc();
+    if spec.has_break {
+        iff(e_bin('eq' VI broke_v e_iconst(0)));
+        gen_rec_unwind_ret(0 true)
+        endc();
+    }
+}
+
+helper_gen_push=(spec_id:LGnWord):>void=>$unsafe {
+    let spec=gen_rec_specs[spec_id]
+    let cf=spec.cf
+    let fp=spec.fp
+    let nparams=fns.ptr[cf].params.length
+    let ps:array<int64>=[]
+    loop pi in [0..nparams) {
+        let pl=LGnWord(fns.ptr[cf].params.ptr[pi])
+        let pt=prune(store_type(pl))
+        let vt=if vc(pt) =? VC_FLT {vt_of(pt)} else {VI}
+        ps.push(vreg(vt))
+    }
+    let ep=vreg(VI)
+    ps.push(ep)
+    ir.nparams=nparams + 1
+    owner_begin();
+    ir.ret=if spec.has_break {VI} else {-1}
+    cur_fn=fp
+    env_v=ep
+    lower_entry=[]
+
+    let saved:array<array<int64>>=[]
+    let cap_param=dict<int64 int64>()
+    loop cap in fns.ptr[fp].caps {
+        let pi=gen_fuse_factory_param_idx(cf LGnWord(cap.outer))
+        cap_param[LGnWord(cap.inner)]=pi
+    }
+    loop l in fns.ptr[fp].locals {
+        let fl=LGnWord(locals.ptr[l].flags)
+        saved.push([l fl LGnWord(local_vreg(int64(l))) LGnWord(locals.ptr[l].offset) LGnWord(local_env_off(int64(l)))])
+        if cap_param.has(l) {
+            let pi=cap_param[l]
+            locals[l].flags=LGnI32((fl & ~(LF_CAPTURE | LF_VALUECAP | LF_SHARED)) | LF_PARAM)
+            local_set_vreg(int64(l) int64(LGnI32(ps[pi])))
+            locals[l].offset=-1
+            continue
+        }
+        if fl & LF_ALIAS not=? 0 {continue}
+        locals[l].flags=LGnI32(fl & ~(LF_CAPTURE | LF_VALUECAP))
+        if fl & LF_BYREF not=? 0 {
+            local_set_vreg(int64(l) int64(LGnI32(vreg(VI))))
+            locals[l].offset=-1
+            continue
+        }
+        let lt=store_type(l)
+        if vc(lt) =? VC_AGG or (fl & LF_ADDR not=? 0) {
+            let sl=new_slot(max(tsize(lt) 1) max(talign(lt) 1))
+            locals[l].offset=LGnI32(sl)
+            local_set_vreg(int64(l) int64(-1))
+            if is_managed(lt) {e_zero(e_slot(sl) tsize(lt));}
+        } else {
+            let vr=vreg(vt_of(lt))
+            local_set_vreg(int64(l) int64(LGnI32(vr)))
+            locals[l].offset=-1
+            if is_managed(lt) {e_mov(vr e_iconst(0));}
+        }
+    }
+
+    let cons_locals:array<int64>=[spec.el_l]
+    loop il in spec.inner_locals {cons_locals.push(il)}
+    loop l in cons_locals {
+        let fl=LGnWord(locals.ptr[l].flags)
+        saved.push([l fl LGnWord(local_vreg(int64(l))) LGnWord(locals.ptr[l].offset) LGnWord(local_env_off(int64(l)))])
+        if fl & LF_ALIAS not=? 0 {continue}
+        locals[l].flags=LGnI32(fl & ~(LF_CAPTURE | LF_VALUECAP))
+        if fl & LF_BYREF not=? 0 {
+            local_set_vreg(int64(l) int64(LGnI32(vreg(VI))))
+            locals[l].offset=-1
+            continue
+        }
+        let lt=store_type(l)
+        if vc(lt) =? VC_AGG or (fl & LF_ADDR not=? 0) {
+            let sl=new_slot(max(tsize(lt) 1) max(talign(lt) 1))
+            locals[l].offset=LGnI32(sl)
+            local_set_vreg(int64(l) int64(-1))
+            if is_managed(lt) {e_zero(e_slot(sl) tsize(lt));}
+        } else {
+            let vr=vreg(vt_of(lt))
+            local_set_vreg(int64(l) int64(LGnI32(vr)))
+            locals[l].offset=-1
+            if is_managed(lt) {e_mov(vr e_iconst(0));}
+        }
+    }
+
+    loop ei in [0..spec.env_locals.length) {
+        let l=spec.env_locals[ei]
+        let fl=LGnWord(locals.ptr[l].flags)
+        saved.push([l fl LGnWord(local_vreg(int64(l))) LGnWord(locals.ptr[l].offset) LGnWord(local_env_off(int64(l)))])
+        locals[l].flags=LGnI32((fl & ~LF_PARAM) | LF_CAPTURE | LF_VALUECAP)
+        local_set_env_off(int64(l) spec.env_offs[ei])
+        locals[l].offset=-1
+    }
+    if spec.idx_l >? 0 {
+        let l=spec.idx_l
+        let fl=LGnWord(locals.ptr[l].flags)
+        saved.push([l fl LGnWord(local_vreg(int64(l))) LGnWord(locals.ptr[l].offset) LGnWord(local_env_off(int64(l)))])
+        locals[l].flags=LGnI32((fl & ~LF_PARAM) | LF_CAPTURE | LF_VALUECAP)
+        local_set_env_off(int64(l) spec.idx_off)
+        locals[l].offset=-1
+    }
+
+    let et=prune(LGnWord(locals.ptr[spec.el_l].type))
+    let prev_spec=gen_rec_active_spec
+    let prev_ret_scope=gen_rec_ret_scope
+    let prev_out_slot=gen_rec_out_slot
+    gen_rec_active_spec=spec_id
+    gen_rec_out_slot=if vc(et) =? VC_AGG {new_slot(max(tsize(et) 8) max(talign(et) 8))} else {-1}
+    scope_push();
+    gen_rec_ret_scope=scope_locals.length - 1
+    loops=[]
+    gen_block_stmts(LGnWord(fns.ptr[fp].body));
+    scope_pop();
+    gen_rec_active_spec=prev_spec
+    gen_rec_ret_scope=prev_ret_scope
+    gen_rec_out_slot=prev_out_slot
+
+    if spec.has_break {e_ret(e_iconst(1));}
+    else {e_ret(-1);}
+
+    loop sv in saved {
+        let l=sv[0]
+        locals[l].flags=LGnI32(sv[1])
+        local_set_vreg(int64(l) int64(LGnI32(sv[2])))
+        locals[l].offset=LGnI32(sv[3])
+        local_set_env_off(int64(l) int64(LGnI32(sv[4])))
+    }
+    owner_end();
 }
