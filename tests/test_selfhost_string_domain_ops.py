@@ -19,6 +19,9 @@ const T_STR = 1
 const T_NEVER = 2
 const T_MATH_INT = 3
 const T_INT = 4
+enum CV: none_, int_, refinement
+types: TypeInfo[] = [TypeInfo(), TypeInfo(kind=.int_), TypeInfo(kind=.int_), TypeInfo(kind=.int_), TypeInfo(kind=.int_), TypeInfo(kind=.refined, elem=1)]
+prune = (t: int) -> int: t
 struct Watch:
     text_domains: int
 nodes: Node[] = [Node()]
@@ -71,6 +74,7 @@ bc_block = (items: int[], pos: int) -> int:
     n
 int_intervals = (t: int) -> (bool, int[]):
     print("int_intervals {t}")
+    if t == 5: return (allowed_known, [0, 0])
     (allowed_known, [0, 10])
 representation_type = (t: int) -> int: t
 int_shared_bounds: {int: (int, int)} = {}
@@ -283,7 +287,9 @@ everything = ():
     typed_a = (l: int) -> int:
         n = local_ident(l)
         nodes[n].type = i32(T_MATH_INT)
-        n
+        c = mk(.conv, 5)
+        nodes[c].a = i32(n); nodes[c].type = 1; nodes[c].aux = i32(int(CV.int_))
+        c
     c1 = typed_a(a1); c2 = typed_a(a2); c3 = typed_a(a3)
     int_domain_conversion(c1, 1); int_domain_conversion(c2, 1); int_domain_conversion(c3, 1)
     int_domains_finish()
@@ -295,6 +301,22 @@ everything = ():
     int_domains_finish()
     print(int_domain_proven.has(c4))
     allowed_known = true
+    # A conversion wrapped after its request (refine_coerce: `int` to int64, then the
+    # refinement around it at the same index): each request proves only its own node.
+    int_domain_declare(a1, int_lit(1)); int_domain_write(local_ident(a1), int_lit(2), 0)
+    outer = typed_a(a1)
+    int_domain_conversion(outer, 1)
+    nodes.push(nodes[outer])
+    moved = nodes.len() - 1
+    nodes[outer] = Node(kind=.conv, pos=5, a=i32(moved), type=1, aux=i32(int(CV.refinement)))
+    nodes[outer].op_ext = node_with_aux2(nodes[outer].op_ext, 5)
+    int_domain_conversion(outer, 5)
+    # (a request whose node is no longer a conversion to its type proves nothing)
+    lost = typed_a(a1)
+    int_domain_conversion(lost, 1)
+    nodes[lost].type = 2
+    int_domains_finish()
+    print("wrapped {int_domain_proven.has(moved)} {int_domain_proven.has(outer)} {int_domain_proven.has(lost)}")
 main = ():
     case = if args().len() > 1: args()[1] else: "all"
     if case == "all": everything()
