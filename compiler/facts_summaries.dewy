@@ -952,8 +952,11 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
     }
     # Each returning path must keep the same immutable entry value. A write
     # makes a fresh fact identity, even when the local name stays the same.
+    # (an optional's or union's integer payload counts too: r is then that
+    # payload, and a `none` or other-member return has left above; applied by
+    # fact_summary_payload_publish and fact_guard_result)
     let result_param:SummaryWord=-1
-    if r >? 0 and fact_summary_field =? 0 and not fact_summary_places_only and t =? fact_type(SummaryWord(fns.ptr[fact_summary_owner].ret)) and fact_scalar(t) and is_int(t) {
+    if r >? 0 and fact_summary_field =? 0 and not fact_summary_places_only and (t =? fact_type(SummaryWord(fns.ptr[fact_summary_owner].ret)) or payload not=? 0 and t =? payload or member[0] not=? 0 and t =? member[0]) and fact_scalar(t) and is_int(t) {
         loop i in [0..fact_summary_entry.length) {
             if r not=? fact_summary_entry[i] or fact_summary_acc.seen and fact_summary_acc.result_param not=? i {continue}
             let l=fns.ptr[fact_summary_owner].params[i]
@@ -1714,6 +1717,13 @@ fact_guard_result=(n:SummaryWord f:SummaryWord result:SummaryWord entry:array<in
         fact_set_bound(@s payload FactBound(max(b.lo summary.value.lo) min(b.hi summary.value.hi) b.nz or summary.value.nz))
     }
     if summary.host {fact_terms[payload].type=T_INT}
+    # Every returned payload is the by-value entry argument (result_param):
+    # relate the two both ways. The argument was captured before call effects.
+    let pi=summary.result_param
+    if pi >=? 0 and pi <? entry.length and entry[pi] >? 0 {
+        fact_difference(@s payload entry[pi] 0 n)
+        fact_difference(@s entry[pi] payload 0 n)
+    }
     if summary.upper >=? 0 and summary.upper <? entry.length {
         let other=fact_summary_length(@s entry[summary.upper] summary.upper_field f summary.upper)
         fact_difference(@s payload other summary.upper_delta n)
@@ -1748,6 +1758,12 @@ fact_summary_payload_publish=(f:SummaryWord result:SummaryWord entry:array<int64
     if summary.value.lo not=? FACT_MIN and not summary.value.wide {atoms.push(RefAtom('ge' RefTerm() RefTerm(1 summary.value.lo)))}
     if summary.value.hi not=? FACT_MAX and not summary.value.wide {atoms.push(RefAtom('le' RefTerm() RefTerm(1 summary.value.hi)))}
     let values=entry
+    # (every present payload is that by-value entry argument: result_param)
+    let pi=summary.result_param
+    if pi >=? 0 and pi <? entry.length and entry[pi] >? 0 {
+        atoms.push(RefAtom('le' RefTerm() RefTerm(2 pi)))
+        atoms.push(RefAtom('ge' RefTerm() RefTerm(2 pi)))
+    }
     if summary.upper >=? 0 and summary.upper <? entry.length {
         # (materialized now, so the argument's length stays related after the call)
         let length=fact_summary_length(@s entry[summary.upper] summary.upper_field f summary.upper)
