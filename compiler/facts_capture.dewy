@@ -3482,6 +3482,17 @@ fc_call_apply_summary=(n:CaptureWord f:CaptureWord result:CaptureWord @entry:arr
         }
     }
 }
+# The result relation uses the by-value argument as captured before any call
+# effects. Both direct calls and calls through a known local use that snapshot.
+fc_call_summary_value=(n:CaptureWord f:CaptureWord result:CaptureWord @entry:array<int64> idx:CaptureWord @s:FactState):>int64=>$unsafe {
+    let summary=fact_summary_pool.ptr[idx]
+    fc_call_apply_summary(n f result @entry summary @s)
+    let pi=summary.result_param
+    if pi >=? 0 and pi <? entry.length and entry[pi] >? 0 and fact_scalar(fact_type(CaptureWord(fns.ptr[f].ret))) {
+        return fact_pure_join(@s entry[pi] result)
+    }
+    result
+}
 # True when `e` is a side-effect-free temporary array-literal tree feeding a
 # stacked N-D literal (`__array2_rows` / `__array_stack`), so temporary
 # sub-literal projections and ids created while evaluating `e` are dead once
@@ -3695,15 +3706,8 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         let sidx=if contracted {0} else {fact_summary_idx(f)}
         if guarded {fact_guard_apply(n f entry values @s)}
         if sidx >? 0 {
-            let summary=fact_summary_pool.ptr[sidx]
-            fc_call_apply_summary(n f result @entry summary @s)
-            # The by-value argument was captured before call effects. Its fact
-            # identity denotes that snapshot even if a later argument writes.
-            # (a union result's payload relation was applied above)
-            let pi=summary.result_param
-            if pi >=? 0 and pi <? entry.length and entry[pi] >? 0 and fact_scalar(fact_type(CaptureWord(fns.ptr[f].ret))) {
-                return fact_pure_join(@s entry[pi] result)
-            }
+            let value=fc_call_summary_value(n f result @entry sidx @s)
+            if value not=? result {return value}
         }
         if not contracted and not lib_sp and fact_speculating =? 0 and result >? 0 and fact_scalar(ntype(n)) and is_int(fact_type(ntype(n))) and not fact_fn_in_lib(f) {
             let idx=fact_result_range(f entry @s)
@@ -3720,6 +3724,15 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     else if aux =? 1 {
         let ft=prune(ntype(CaptureWord(nodes.ptr[n].a)))
         if types.ptr[ft].kind =? 'fn_' {ref_assume(CaptureWord(types.ptr[ft].elem) result values @s)}
+        # The indexed binding records a single initializer and excludes written,
+        # lent and shared locals. Indirect-call effects have already run above.
+        if fact_predicate_lambdas.length >? 0 {
+            let f=fact_predicate_callee(n)
+            if f >? 0 and fns.ptr[f].caps.length =? 0 {
+                let idx=fact_summary_idx(f)
+                if idx >? 0 {return fc_call_summary_value(n f result @values idx @s)}
+            }
+        }
     }
     return result
 }

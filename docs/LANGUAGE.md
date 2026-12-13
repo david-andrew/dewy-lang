@@ -898,7 +898,9 @@ permits insertion at the resulting position; an element read still requires
 a strict upper bound. A checked helper that preserves or grows an array's length can
 preserve a caller's guarded index; an append helper's returned index can be
 proven below the array's post-call length. Every return must establish the
-relation. Replacing or shrinking the array, an unknown callback, and pending
+relation. If a local holds a single function, as in `let h=@read`, a call through
+`h` also retains the function’s proven result bounds and its relation to an
+argument it returns unchanged. Replacing or shrinking the array, an unknown callback, and pending
 return cleanup still invalidate facts they could falsify. A call that runs a
 callback written in the call or named with `@f` (`map`, `filter`, `sorted(key=...)`,
 or a program's own function taking one) changes only what the callee and that
