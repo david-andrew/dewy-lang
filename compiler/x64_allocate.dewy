@@ -11,7 +11,7 @@ let xr_types:ptr<int8>=$unsafe (uint64(0) as ptr<int8>)
 let xr_code:ptr<Ins>=$unsafe (uint64(0) as ptr<Ins>)
 let xr_kval:ptr<XWord>=$unsafe (uint64(0) as ptr<XWord>)
 from p"x64_encode.dewy" import (XWord XMM RBX RBP RDX RSI RDI R8 R9 R10 R11 frame_size is_vreg_vec)
-from p"backend_analysis.dewy" import (LOC_SPILL LOC_CONST LOC_CONST64 LOC_SLOT LOC_NONE LOC_GLOBAL LOC_FCONST vloc vcval vsave vslot vgkind dbg_keep v_live v_start v_order v_order_n v_order_ready call_pos call_w loop_s loop_e)
+from p"backend_analysis.dewy" import (LOC_SPILL LOC_CONST LOC_CONST64 LOC_SLOT LOC_NONE LOC_GLOBAL LOC_FCONST ba_has_uncond_call vloc vcval vsave vslot vgkind dbg_keep v_live v_start v_order v_order_n v_order_ready call_pos call_w loop_s loop_e)
 const INF_POS = 1 << 60
 let vspill:array<int64>=[]
 let slot_off:array<int64>=[]
@@ -45,6 +45,8 @@ let ra_sl_bsz:array<int32>=[]
 let ra_sl_bal:array<int32>=[]
 let ra_sl_bend:array<int32>=[]
 let ra_any_tail:bool=false
+let ra_use_exact_cl:bool=false
+let ra_reuse_cl:bool=false
 const ra_shell_gaps:array<int64>=[1093 364 121 40 13 4 1]
 let ra_cross_storage:array<int64>=[]
 let ra_placed_storage:array<bool>=[]
@@ -284,6 +286,8 @@ x64_allocate=(input:ptr<IrFn> priority:bool debug:bool stats:bool allow_rbp:bool
     ra_saved_mask = 0
     ra_use_spills = false
     ra_any_tail = false
+    ra_use_exact_cl = false
+    ra_reuse_cl = false
     if priority {
         if v_order_ready and not stats {ra_materialize_starts()}
         ra_allow_rdx = ra_allow_rbp and not xr_debug
@@ -306,8 +310,9 @@ x64_allocate=(input:ptr<IrFn> priority:bool debug:bool stats:bool allow_rbp:bool
             ra_any_spill = false
             ra_saved_mask = 0
             ra_use_spills = false
-            ra_any_tail = false
+            ra_reuse_cl = true
             allocate_release()
+            ra_reuse_cl = false
         }
     }
     else if ra_on and not debug and not stats and v_order_ready {
@@ -1263,6 +1268,25 @@ let ra_tci:array<int32>=[]
 let ra_has_loop:bool=false
 let ra_tc_t0:XWord=0
 let ra_tc_t1:XWord=0
+let ra_cl_words:XWord=0
+let ra_ctrl_max_sp:XWord=0
+let ra_ctrl_nloops:XWord=0
+let ra_ctrl_has_branch:bool=false
+let ra_open_pos:array<int32>=[]
+let ra_loop_id:array<int32>=[]
+let ra_stk_end:array<int32>=[]
+let ra_stk_has_else:array<int8>=[]
+let ra_call_live:array<int64>=[]
+let ra_cl_cur:array<int64>=[]
+let ra_cl_end:array<int64>=[]
+let ra_cl_else:array<int64>=[]
+let ra_cl_loop:array<int64>=[]
+let ra_cl_v2b:array<int32>=[]
+let ra_cl_a:array<int32>=[]
+let ra_cl_lo:array<int32>=[]
+let ra_cl_sum:array<int64>=[]
+let ra_cl_cnt:array<int32>=[]
+let ra_cl_last:array<int32>=[]
 
 ra_stk_grow=(scap:XWord):>XWord=>$unsafe {
     if scap <? -999999 {return ra_stk_grow(0)}
@@ -1271,6 +1295,8 @@ ra_stk_grow=(scap:XWord):>XWord=>$unsafe {
     ra_stk_pos.reserve(nsc); __set_len(ra_stk_pos nsc)
     ra_stk_else.reserve(nsc); __set_len(ra_stk_else nsc)
     ra_stk_ploop.reserve(nsc); __set_len(ra_stk_ploop nsc)
+    ra_stk_end.reserve(nsc); __set_len(ra_stk_end nsc)
+    ra_stk_has_else.reserve(nsc); __set_len(ra_stk_has_else nsc)
     nsc
 }
 
@@ -1463,10 +1489,15 @@ ra_tail_scan_call=(pos:XWord cur_sp0:XWord nc:XWord):>int8=>$unsafe {
 ra_scan_ctrl=(nc:XWord):>bool=>$unsafe {
     if nc <? -999999 {return ra_scan_ctrl(0)}
     ra_has_loop=false
+    ra_ctrl_max_sp=0
+    ra_ctrl_nloops=0
+    ra_ctrl_has_branch=false
     let arm_end=ra_arm_end_arr.ptr
     let ldepth=ra_ldepth_arr.ptr
     let iloop=ra_iloop_arr.ptr
     let bend=ra_bend_arr.ptr
+    let open_p=ra_open_pos.ptr
+    let lid_p=ra_loop_id.ptr
     let ins_a=xr_code
     let ld:XWord=0
     let cur_loop:XWord=-1
@@ -1488,6 +1519,7 @@ ra_scan_ctrl=(nc:XWord):>bool=>$unsafe {
                     let skind=XWord(sk_p[sp])
                     let epos=XWord(se_p[sp])
                     bend[spos]=int32<overflow='wrap'>(pos)
+                    open_p[pos]=int32<overflow='wrap'>(spos)
                     if epos >=? 0 {
                         bend[epos]=int32<overflow='wrap'>(pos)
                         arm_end[spos]=int32<overflow='wrap'>(epos)
@@ -1516,20 +1548,615 @@ ra_scan_ctrl=(nc:XWord):>bool=>$unsafe {
                     spl_p=ra_stk_ploop.ptr
                 }
                 let sk:int8=if tag =? 77 {int8(1)} else if tag =? 78 {int8(2)} else {int8(0)}
+                if sk =? int8(2) {ra_ctrl_has_branch=true}
                 sk_p[sp]=sk
                 sp_p[sp]=int32<overflow='wrap'>(pos)
                 se_p[sp]=int32(-1)
                 spl_p[sp]=int32<overflow='wrap'>(cur_loop)
                 sp += 1
+                if sp >? ra_ctrl_max_sp {ra_ctrl_max_sp=sp}
                 if sk =? int8(1) {
                     ra_has_loop=true
+                    lid_p[pos]=int32<overflow='wrap'>(ra_ctrl_nloops)
+                    ra_ctrl_nloops += 1
                     ld += 1
                     cur_loop=pos
                 }
             }
         }
+        else if tag =? 82 or tag =? 87 or tag =? 81 {
+            ra_ctrl_has_branch=true
+        }
     }
     has_ctrl
+}
+
+ra_cl_summarize=(ncand:XWord ncalls:XWord W:XWord):>void=>$unsafe {
+    if ncand <=? 0 {return}
+    if ra_cl_sum.length <? ncand {
+        if ra_cl_sum.cap() <? ncand {ra_cl_sum.reserve(ncand)}
+        __set_len(ra_cl_sum ncand)
+        if ra_cl_cnt.cap() <? ncand {ra_cl_cnt.reserve(ncand)}
+        __set_len(ra_cl_cnt ncand)
+        if ra_cl_last.cap() <? ncand {ra_cl_last.reserve(ncand)}
+        __set_len(ra_cl_last ncand)
+    }
+    let sum_p=ra_cl_sum.ptr
+    let cnt_p=ra_cl_cnt.ptr
+    let last_p=ra_cl_last.ptr
+    mem_set(sum_p as ptr<uint8> 0 ncand * 8)
+    mem_set(cnt_p as ptr<uint8> 0 ncand * 4)
+    let a_p=ra_cl_a.ptr
+    let lo_p=ra_cl_lo.ptr
+    let cl_p=ra_call_live.ptr as ptr<XWord>
+    let cwp=call_w.ptr
+    let ctz=ra_ctz_p
+    if W =? 1 {
+        loop ci in [XWord(0)..ncalls) {
+            let w=cl_p[ci]
+            if w =? 0 {continue}
+            let cw=cwp[ci]
+            let lo32:XWord=w & 0xFFFFFFFF
+            loop lo32 not=? 0 {
+                let bit=lo32 & -lo32
+                lo32 &= lo32 - 1
+                let b=ctz[(((bit * 0x077CB531) & 0xFFFFFFFF) >> 27)]
+                if ci >=? XWord(a_p[b]) and ci <? XWord(lo_p[b]) {
+                    sum_p[b] += cw
+                    cnt_p[b] += int32(1)
+                    last_p[b]=int32<overflow='wrap'>(ci)
+                }
+            }
+            let hi32:XWord=(w >> 32) & 0xFFFFFFFF
+            loop hi32 not=? 0 {
+                let bit=hi32 & -hi32
+                hi32 &= hi32 - 1
+                let b=32 + ctz[(((bit * 0x077CB531) & 0xFFFFFFFF) >> 27)]
+                if ci >=? XWord(a_p[b]) and ci <? XWord(lo_p[b]) {
+                    sum_p[b] += cw
+                    cnt_p[b] += int32(1)
+                    last_p[b]=int32<overflow='wrap'>(ci)
+                }
+            }
+        }
+        return
+    }
+    let base:XWord=0
+    loop ci in [XWord(0)..ncalls) {
+        let cw=cwp[ci]
+        loop wi in [XWord(0)..W) {
+            let w=cl_p[base + wi]
+            if w =? 0 {continue}
+            let b0:XWord=wi << 6
+            let lo32:XWord=w & 0xFFFFFFFF
+            loop lo32 not=? 0 {
+                let bit=lo32 & -lo32
+                lo32 &= lo32 - 1
+                let b=b0 + ctz[(((bit * 0x077CB531) & 0xFFFFFFFF) >> 27)]
+                if ci >=? XWord(a_p[b]) and ci <? XWord(lo_p[b]) {
+                    sum_p[b] += cw
+                    cnt_p[b] += int32(1)
+                    last_p[b]=int32<overflow='wrap'>(ci)
+                }
+            }
+            let hi32:XWord=(w >> 32) & 0xFFFFFFFF
+            loop hi32 not=? 0 {
+                let bit=hi32 & -hi32
+                hi32 &= hi32 - 1
+                let b=b0 + 32 + ctz[(((bit * 0x077CB531) & 0xFFFFFFFF) >> 27)]
+                if ci >=? XWord(a_p[b]) and ci <? XWord(lo_p[b]) {
+                    sum_p[b] += cw
+                    cnt_p[b] += int32(1)
+                    last_p[b]=int32<overflow='wrap'>(ci)
+                }
+            }
+        }
+        base += W
+    }
+}
+
+ra_build_exact_call_live_1=(nc:XWord _nv:XWord ncalls:XWord ncand:XWord):>bool=>$unsafe {
+    if nc <? -999999 {return ra_build_exact_call_live_1(0 0 0 0)}
+    let max_sp:XWord=ra_ctrl_max_sp
+    let nloops:XWord=ra_ctrl_nloops
+    if ra_call_live.length <? ncalls {
+        if ra_call_live.cap() <? ncalls {ra_call_live.reserve(ncalls)}
+        __set_len(ra_call_live ncalls)
+    }
+    if max_sp >? 0 {
+        if ra_cl_end.length <? max_sp {
+            if ra_cl_end.cap() <? max_sp {ra_cl_end.reserve(max_sp)}
+            __set_len(ra_cl_end max_sp)
+        }
+        if ra_cl_else.length <? max_sp {
+            if ra_cl_else.cap() <? max_sp {ra_cl_else.reserve(max_sp)}
+            __set_len(ra_cl_else max_sp)
+        }
+    }
+    if nloops >? 0 {
+        if ra_cl_loop.length <? nloops {
+            if ra_cl_loop.cap() <? nloops {ra_cl_loop.reserve(nloops)}
+            __set_len(ra_cl_loop nloops)
+        }
+        mem_set(ra_cl_loop.ptr as ptr<uint8> 0 nloops * 8)
+    }
+    let cur:XWord=0
+    let v2b=ra_cl_v2b.ptr
+    let cl_p=ra_call_live.ptr as ptr<XWord>
+    let end_bs=ra_cl_end.ptr as ptr<XWord>
+    let else_bs=ra_cl_else.ptr as ptr<XWord>
+    let lp_bs=ra_cl_loop.ptr as ptr<XWord>
+    let sk_p=ra_stk_kind.ptr
+    let sp_p=ra_stk_pos.ptr
+    let send_p=ra_stk_end.ptr
+    let she_p=ra_stk_has_else.ptr
+    let open_p=ra_open_pos.ptr
+    let arm_end=ra_arm_end_arr.ptr
+    let lid_p=ra_loop_id.ptr
+    let code=xr_code
+    let layouts=ra_op_layout.ptr
+    let args=xr_ir[0].args.ptr
+    let calls=call_pos.ptr
+    let sp:XWord=0
+    let lp_call_depth:XWord=0
+    let call_ci:XWord=ncalls - 1
+    let next_call:XWord=XWord(calls[call_ci])
+    let iters:XWord=0
+    let pos:XWord=nc - 1
+    loop pos >=? 0 {
+        let ins=code + pos
+        let tag=int64((ins as ptr<uint8>)[0])
+        if tag >=? 76 and tag <=? 84 or tag =? 87 {
+            if tag =? 80 {
+                let spos=XWord(open_p[pos])
+                let stag=int64(((code + spos) as ptr<uint8>)[0])
+                let sk:int8=if stag =? 77 {int8(1)} else if stag =? 78 {int8(2)} else {int8(0)}
+                sk_p[sp]=sk
+                sp_p[sp]=int32<overflow='wrap'>(spos)
+                send_p[sp]=int32<overflow='wrap'>(pos)
+                she_p[sp]=if sk =? int8(2) and XWord(arm_end[spos]) not=? pos {int8(1)} else {int8(0)}
+                if sk =? int8(1) and ra_call_cut[pos] >? ra_call_cut[spos] {lp_call_depth += 1}
+                end_bs[sp]=cur
+                sp += 1
+            }
+            else if tag =? 79 {
+                let top=sp - 1
+                else_bs[top]=cur
+                cur=end_bs[top]
+            }
+            else if tag =? 78 {
+                sp -= 1
+                cur |= if she_p[sp] not=? int8(0) {else_bs[sp]} else {end_bs[sp]}
+                let ca=XWord(ins[0].a)
+                if ca >=? 0 {
+                    let b=XWord(v2b[ca])
+                    if b >=? 0 {cur |= (XWord(1) << (b & 63))}
+                }
+            }
+            else if tag =? 76 {
+                sp -= 1
+            }
+            else if tag =? 77 {
+                let top=sp - 1
+                let ep=XWord(send_p[top])
+                let li=XWord(lid_p[pos])
+                let has_c=ra_call_cut[ep] >? ra_call_cut[pos]
+                let nw=lp_bs[li] | cur
+                if nw not=? lp_bs[li] {
+                    lp_bs[li]=nw
+                    if has_c {
+                        if iters >=? 12 {return false}
+                        iters += 1
+                        cur=end_bs[top]
+                        call_ci=XWord(ra_call_cut[ep]) - 1
+                        next_call=if call_ci >=? 0 {XWord(calls[call_ci])} else {-1}
+                        pos=ep - 1
+                        continue
+                    }
+                }
+                if has_c {lp_call_depth -= 1}
+                sp -= 1
+                if call_ci <? 0 and lp_call_depth =? 0 {break}
+            }
+            else if tag =? 81 {
+                let idx=sp - 1 - XWord(ins[0].imm)
+                if idx <? 0 {cur=0}
+                else {cur=if sk_p[idx] =? int8(1) {lp_bs[XWord(lid_p[XWord(sp_p[idx])])]} else {end_bs[idx]}}
+            }
+            else if tag =? 82 {
+                let idx=sp - 1 - XWord(ins[0].imm)
+                if idx >=? 0 {cur |= if sk_p[idx] =? int8(1) {lp_bs[XWord(lid_p[XWord(sp_p[idx])])]} else {end_bs[idx]}}
+                let ca=XWord(ins[0].a)
+                if ca >=? 0 {
+                    let b=XWord(v2b[ca])
+                    if b >=? 0 {cur |= (XWord(1) << (b & 63))}
+                }
+            }
+            else if tag =? 87 {
+                let idx0=sp - 1 - XWord(ins[0].imm)
+                if idx0 <? 0 {cur=0}
+                else {cur=if sk_p[idx0] =? int8(1) {lp_bs[XWord(lid_p[XWord(sp_p[idx0])])]} else {end_bs[idx0]}}
+                let t0=XWord(ins[0].c)
+                let nt=XWord(ins[0].b)
+                loop ti in [XWord(0)..nt) {
+                    let idx=sp - 1 - XWord(args[t0 + ti])
+                    if idx >=? 0 {cur |= if sk_p[idx] =? int8(1) {lp_bs[XWord(lid_p[XWord(sp_p[idx])])]} else {end_bs[idx]}}
+                }
+                let ca=XWord(ins[0].a)
+                if ca >=? 0 {
+                    let b=XWord(v2b[ca])
+                    if b >=? 0 {cur |= (XWord(1) << (b & 63))}
+                }
+            }
+            else if tag =? 83 {
+                cur=0
+                let ra=XWord(ins[0].a)
+                if ra >=? 0 {
+                    let b=XWord(v2b[ra])
+                    if b >=? 0 {cur |= (XWord(1) << (b & 63))}
+                }
+            }
+            else {
+                cur=0
+            }
+            pos -= 1
+            continue
+        }
+        let mode=layouts[tag]
+        if mode & IR_DEF not=? 0 {
+            let d=XWord(ins[0].dst)
+            if d >=? 0 {
+                let b=XWord(v2b[d])
+                if b >=? 0 {cur &= ~(XWord(1) << (b & 63))}
+            }
+        }
+        if pos =? next_call {
+            cl_p[call_ci]=cur
+            call_ci -= 1
+            if call_ci <? 0 and lp_call_depth =? 0 {break}
+            next_call=if call_ci >=? 0 {XWord(calls[call_ci])} else {-1}
+        }
+        let uses=(ins as ptr<int32>) + 3
+        let nuses=mode & 3
+        if mode & (IR_ARGS | IR_STORE | IR_INDEX | IR_RETURN) not=? 0 {
+            let extra:XWord=-1
+            if mode & IR_ARGS not=? 0 {
+                uses=args + XWord(ins[0].a)
+                nuses=XWord(ins[0].b)
+                if mode & IR_INDIRECT not=? 0 {extra=XWord(ins[0].c)}
+            }
+            else if mode & IR_STORE not=? 0 {
+                if mode & IR_INDEX =? 0 or (int64(ins[0].c) & 128) not=? 0 {extra=XWord(ins[0].dst)}
+            }
+            else if mode & IR_INDEX not=? 0 {
+                if (int64(ins[0].c) & 128) not=? 0 {nuses=2}
+            }
+            else if ins[0].a <? 0 {nuses=0}
+            if extra >=? 0 {
+                let b=XWord(v2b[extra])
+                if b >=? 0 {cur |= (XWord(1) << (b & 63))}
+            }
+        }
+        if nuses =? 1 {
+            let u0=XWord(uses[0])
+            if u0 >=? 0 {
+                let b=XWord(v2b[u0])
+                if b >=? 0 {cur |= (XWord(1) << (b & 63))}
+            }
+        }
+        else if nuses =? 2 {
+            let u0=XWord(uses[0])
+            if u0 >=? 0 {
+                let b=XWord(v2b[u0])
+                if b >=? 0 {cur |= (XWord(1) << (b & 63))}
+            }
+            let u1=XWord(uses[1])
+            if u1 >=? 0 {
+                let b=XWord(v2b[u1])
+                if b >=? 0 {cur |= (XWord(1) << (b & 63))}
+            }
+        }
+        else if nuses >? 2 {
+            loop ui in [XWord(0)..nuses) {
+                let u=XWord(uses[ui])
+                if u >=? 0 {
+                    let b=XWord(v2b[u])
+                    if b >=? 0 {cur |= (XWord(1) << (b & 63))}
+                }
+            }
+        }
+        pos -= 1
+    }
+    ra_cl_summarize(ncand ncalls 1)
+    ra_cl_words=1
+    ra_use_exact_cl=true
+    ra_any_tail=true
+    true
+}
+
+ra_build_exact_call_live=(nc:XWord nv:XWord ncalls:XWord):>bool=>$unsafe {
+    if nc <? -999999 {return ra_build_exact_call_live(0 0 0)}
+    if ncalls <? 2 {return false}
+    if ra_cl_v2b.length <? nv {
+        if ra_cl_v2b.cap() <? nv {ra_cl_v2b.reserve(nv)}
+        __set_len(ra_cl_v2b nv)
+        if ra_cl_a.cap() <? nv {ra_cl_a.reserve(nv)}
+        __set_len(ra_cl_a nv)
+        if ra_cl_lo.cap() <? nv {ra_cl_lo.reserve(nv)}
+        __set_len(ra_cl_lo nv)
+    }
+    let v2b=ra_cl_v2b.ptr
+    let a_p=ra_cl_a.ptr
+    let lo_p=ra_cl_lo.ptr
+    let vl=v_live
+    let ncand:XWord=0
+    loop v in [XWord(0)..nv) {
+        if vloc[v] =? LOC_SPILL {
+            let s:XWord=live_start(v)
+            let e:XWord=XWord(vl[v].last)
+            if e >? s {
+                let a=ra_call_cut[s + 1]
+                let lo=ra_call_cut[e]
+                if lo >? a {
+                    v2b[v]=int32<overflow='wrap'>(ncand)
+                    a_p[ncand]=a
+                    lo_p[ncand]=lo
+                    ncand += 1
+                    continue
+                }
+            }
+        }
+        v2b[v]=int32(-1)
+    }
+    if ncand =? 0 {return true}
+    if ncand <=? 64 {return ra_build_exact_call_live_1(nc nv ncalls ncand)}
+    let W:XWord=(ncand + 63) >> 6
+    let max_sp:XWord=ra_ctrl_max_sp
+    let nloops:XWord=ra_ctrl_nloops
+    if W >? 2 or ncalls * W >? 2048 or max_sp * W >? 512 or nloops * W >? 512 {return false}
+    let need_cl=ncalls * W
+    if ra_call_live.length <? need_cl {
+        if ra_call_live.cap() <? need_cl {ra_call_live.reserve(need_cl)}
+        __set_len(ra_call_live need_cl)
+    }
+    if ra_cl_cur.length <? W {
+        if ra_cl_cur.cap() <? W {ra_cl_cur.reserve(W)}
+        __set_len(ra_cl_cur W)
+    }
+    let need_stk=max_sp * W
+    if need_stk >? 0 {
+        if ra_cl_end.length <? need_stk {
+            if ra_cl_end.cap() <? need_stk {ra_cl_end.reserve(need_stk)}
+            __set_len(ra_cl_end need_stk)
+        }
+        if ra_cl_else.length <? need_stk {
+            if ra_cl_else.cap() <? need_stk {ra_cl_else.reserve(need_stk)}
+            __set_len(ra_cl_else need_stk)
+        }
+    }
+    let need_lp=nloops * W
+    if need_lp >? 0 {
+        if ra_cl_loop.length <? need_lp {
+            if ra_cl_loop.cap() <? need_lp {ra_cl_loop.reserve(need_lp)}
+            __set_len(ra_cl_loop need_lp)
+        }
+        mem_set(ra_cl_loop.ptr as ptr<uint8> 0 need_lp * 8)
+    }
+    let cur=ra_cl_cur.ptr as ptr<XWord>
+    mem_set(cur as ptr<uint8> 0 W * 8)
+    let cl_p=ra_call_live.ptr as ptr<XWord>
+    let end_bs=ra_cl_end.ptr as ptr<XWord>
+    let else_bs=ra_cl_else.ptr as ptr<XWord>
+    let lp_bs=ra_cl_loop.ptr as ptr<XWord>
+    let sk_p=ra_stk_kind.ptr
+    let sp_p=ra_stk_pos.ptr
+    let send_p=ra_stk_end.ptr
+    let she_p=ra_stk_has_else.ptr
+    let open_p=ra_open_pos.ptr
+    let arm_end=ra_arm_end_arr.ptr
+    let lid_p=ra_loop_id.ptr
+    let code=xr_code
+    let layouts=ra_op_layout.ptr
+    let args=xr_ir[0].args.ptr
+    let calls=call_pos.ptr
+    let sp:XWord=0
+    let lp_call_depth:XWord=0
+    let call_ci:XWord=ncalls - 1
+    let next_call:XWord=XWord(calls[call_ci])
+    let iters:XWord=0
+    let pos:XWord=nc - 1
+    loop pos >=? 0 {
+        let ins=code + pos
+        let tag=int64((ins as ptr<uint8>)[0])
+        if tag >=? 76 and tag <=? 84 or tag =? 87 {
+            if tag =? 80 {
+                let spos=XWord(open_p[pos])
+                let stag=int64(((code + spos) as ptr<uint8>)[0])
+                let sk:int8=if stag =? 77 {int8(1)} else if stag =? 78 {int8(2)} else {int8(0)}
+                sk_p[sp]=sk
+                sp_p[sp]=int32<overflow='wrap'>(spos)
+                send_p[sp]=int32<overflow='wrap'>(pos)
+                she_p[sp]=if sk =? int8(2) and XWord(arm_end[spos]) not=? pos {int8(1)} else {int8(0)}
+                if sk =? int8(1) and ra_call_cut[pos] >? ra_call_cut[spos] {lp_call_depth += 1}
+                let dst_bs=end_bs + sp * W
+                loop wi in [XWord(0)..W) {dst_bs[wi]=cur[wi]}
+                sp += 1
+            }
+            else if tag =? 79 {
+                let top=sp - 1
+                let els_bs=else_bs + top * W
+                let e_bs=end_bs + top * W
+                loop wi in [XWord(0)..W) {els_bs[wi]=cur[wi]; cur[wi]=e_bs[wi]}
+            }
+            else if tag =? 78 {
+                sp -= 1
+                let other_bs=if she_p[sp] not=? int8(0) {else_bs + sp * W} else {end_bs + sp * W}
+                loop wi in [XWord(0)..W) {cur[wi] |= other_bs[wi]}
+                let ca=XWord(ins[0].a)
+                if ca >=? 0 and ca <? nv {
+                    let b=XWord(v2b[ca])
+                    if b >=? 0 {cur[b >> 6] |= (XWord(1) << (b & 63))}
+                }
+            }
+            else if tag =? 76 {
+                sp -= 1
+            }
+            else if tag =? 77 {
+                let top=sp - 1
+                let ep=XWord(send_p[top])
+                let li=XWord(lid_p[pos])
+                let has_c=ra_call_cut[ep] >? ra_call_cut[pos]
+                let lh=lp_bs + li * W
+                let changed=false
+                loop wi in [XWord(0)..W) {
+                    let nw=lh[wi] | cur[wi]
+                    if nw not=? lh[wi] {lh[wi]=nw; changed=true}
+                }
+                if changed and has_c {
+                    if iters >=? 6 {return false}
+                    iters += 1
+                    let e_bs=end_bs + top * W
+                    loop wi in [XWord(0)..W) {cur[wi]=e_bs[wi]}
+                    call_ci=XWord(ra_call_cut[ep]) - 1
+                    next_call=if call_ci >=? 0 {XWord(calls[call_ci])} else {-1}
+                    pos=ep - 1
+                    continue
+                }
+                if has_c {lp_call_depth -= 1}
+                sp -= 1
+                if call_ci <? 0 and lp_call_depth =? 0 {break}
+            }
+            else if tag =? 81 {
+                let idx=sp - 1 - XWord(ins[0].imm)
+                if idx <? 0 {
+                    loop wi in [XWord(0)..W) {cur[wi]=0}
+                }
+                else {
+                    let src_bs=if sk_p[idx] =? int8(1) {lp_bs + XWord(lid_p[XWord(sp_p[idx])]) * W} else {end_bs + idx * W}
+                    loop wi in [XWord(0)..W) {cur[wi]=src_bs[wi]}
+                }
+            }
+            else if tag =? 82 {
+                let idx=sp - 1 - XWord(ins[0].imm)
+                if idx >=? 0 {
+                    let src_bs=if sk_p[idx] =? int8(1) {lp_bs + XWord(lid_p[XWord(sp_p[idx])]) * W} else {end_bs + idx * W}
+                    loop wi in [XWord(0)..W) {cur[wi] |= src_bs[wi]}
+                }
+                let ca=XWord(ins[0].a)
+                if ca >=? 0 and ca <? nv {
+                    let b=XWord(v2b[ca])
+                    if b >=? 0 {cur[b >> 6] |= (XWord(1) << (b & 63))}
+                }
+            }
+            else if tag =? 87 {
+                let idx0=sp - 1 - XWord(ins[0].imm)
+                if idx0 <? 0 {
+                    loop wi in [XWord(0)..W) {cur[wi]=0}
+                }
+                else {
+                    let src_bs=if sk_p[idx0] =? int8(1) {lp_bs + XWord(lid_p[XWord(sp_p[idx0])]) * W} else {end_bs + idx0 * W}
+                    loop wi in [XWord(0)..W) {cur[wi]=src_bs[wi]}
+                }
+                let t0=XWord(ins[0].c)
+                let nt=XWord(ins[0].b)
+                loop ti in [XWord(0)..nt) {
+                    let idx=sp - 1 - XWord(args[t0 + ti])
+                    if idx >=? 0 {
+                        let src_bs=if sk_p[idx] =? int8(1) {lp_bs + XWord(lid_p[XWord(sp_p[idx])]) * W} else {end_bs + idx * W}
+                        loop wi in [XWord(0)..W) {cur[wi] |= src_bs[wi]}
+                    }
+                }
+                let ca=XWord(ins[0].a)
+                if ca >=? 0 and ca <? nv {
+                    let b=XWord(v2b[ca])
+                    if b >=? 0 {cur[b >> 6] |= (XWord(1) << (b & 63))}
+                }
+            }
+            else if tag =? 83 {
+                loop wi in [XWord(0)..W) {cur[wi]=0}
+                let ra=XWord(ins[0].a)
+                if ra >=? 0 and ra <? nv {
+                    let b=XWord(v2b[ra])
+                    if b >=? 0 {cur[b >> 6] |= (XWord(1) << (b & 63))}
+                }
+            }
+            else {
+                loop wi in [XWord(0)..W) {cur[wi]=0}
+            }
+            pos -= 1
+            continue
+        }
+        let mode=layouts[tag]
+        if mode & IR_DEF not=? 0 {
+            let d=XWord(ins[0].dst)
+            if d >=? 0 and d <? nv {
+                let b=XWord(v2b[d])
+                if b >=? 0 {cur[b >> 6] &= ~(XWord(1) << (b & 63))}
+            }
+        }
+        if pos =? next_call {
+            let dst_cl=cl_p + call_ci * W
+            loop wi in [XWord(0)..W) {dst_cl[wi]=cur[wi]}
+            call_ci -= 1
+            if call_ci <? 0 and lp_call_depth =? 0 {break}
+            next_call=if call_ci >=? 0 {XWord(calls[call_ci])} else {-1}
+        }
+        let uses=(ins as ptr<int32>) + 3
+        let nuses=mode & 3
+        if mode & (IR_ARGS | IR_STORE | IR_INDEX | IR_RETURN) not=? 0 {
+            let extra:XWord=-1
+            if mode & IR_ARGS not=? 0 {
+                uses=args + XWord(ins[0].a)
+                nuses=XWord(ins[0].b)
+                if mode & IR_INDIRECT not=? 0 {extra=XWord(ins[0].c)}
+            }
+            else if mode & IR_STORE not=? 0 {
+                if mode & IR_INDEX =? 0 or (int64(ins[0].c) & 128) not=? 0 {extra=XWord(ins[0].dst)}
+            }
+            else if mode & IR_INDEX not=? 0 {
+                if (int64(ins[0].c) & 128) not=? 0 {nuses=2}
+            }
+            else if ins[0].a <? 0 {nuses=0}
+            if extra >=? 0 and extra <? nv {
+                let b=XWord(v2b[extra])
+                if b >=? 0 {cur[b >> 6] |= (XWord(1) << (b & 63))}
+            }
+        }
+        if nuses =? 1 {
+            let u0=XWord(uses[0])
+            if u0 >=? 0 and u0 <? nv {
+                let b=XWord(v2b[u0])
+                if b >=? 0 {cur[b >> 6] |= (XWord(1) << (b & 63))}
+            }
+        }
+        else if nuses =? 2 {
+            let u0=XWord(uses[0])
+            if u0 >=? 0 and u0 <? nv {
+                let b=XWord(v2b[u0])
+                if b >=? 0 {cur[b >> 6] |= (XWord(1) << (b & 63))}
+            }
+            let u1=XWord(uses[1])
+            if u1 >=? 0 and u1 <? nv {
+                let b=XWord(v2b[u1])
+                if b >=? 0 {cur[b >> 6] |= (XWord(1) << (b & 63))}
+            }
+        }
+        else if nuses >? 2 {
+            loop ui in [XWord(0)..nuses) {
+                let u=XWord(uses[ui])
+                if u >=? 0 and u <? nv {
+                    let b=XWord(v2b[u])
+                    if b >=? 0 {cur[b >> 6] |= (XWord(1) << (b & 63))}
+                }
+            }
+        }
+        pos -= 1
+    }
+    ra_cl_summarize(ncand ncalls W)
+    ra_cl_words=W
+    ra_use_exact_cl=true
+    ra_any_tail=true
+    true
 }
 
 ra_record_call=(ci:XWord pos:XWord sp:XWord nc:XWord):>void=>$unsafe {
@@ -1564,6 +2191,7 @@ ra_record_call=(ci:XWord pos:XWord sp:XWord nc:XWord):>void=>$unsafe {
 
 ra_build_call_tails=(nc:XWord):>void=>$unsafe {
     ra_any_tail=false
+    ra_use_exact_cl=false
     let ncalls:XWord=call_pos.length
     if ncalls =? 0 or xr_debug or nc <=? 0 {return}
     if ra_arm_end_arr.length <? nc {
@@ -1577,7 +2205,13 @@ ra_build_call_tails=(nc:XWord):>void=>$unsafe {
         __set_len(ra_iloop_arr nc)
         if ra_bend_arr.cap() <? nc {ra_bend_arr.reserve(nc)}
         __set_len(ra_bend_arr nc)
+        if ra_open_pos.cap() <? nc {ra_open_pos.reserve(nc)}
+        __set_len(ra_open_pos nc)
+        if ra_loop_id.cap() <? nc {ra_loop_id.reserve(nc)}
+        __set_len(ra_loop_id nc)
     }
+    let has_ctrl=ra_scan_ctrl(nc)
+    if has_ctrl and ra_ctrl_has_branch and ra_build_exact_call_live(nc XWord(xr_ir[0].vtypes.length) ncalls) {return}
     let nc1=ncalls + 1
     if ra_ct_kind.length <? ncalls {
         if ra_ct_kind.cap() <? ncalls {ra_ct_kind.reserve(ncalls)}
@@ -1604,7 +2238,6 @@ ra_build_call_tails=(nc:XWord):>void=>$unsafe {
         __set_len(ra_tcut nc1)
     }
     if ra_tail_uses.length >? 0 {ra_tail_uses.clear()}
-    let has_ctrl=ra_scan_ctrl(nc)
     let calls=call_pos.ptr
     ra_nt_cw.ptr[0]=0; ra_nt_cnt.ptr[0]=int32(0); ra_nt_cold.ptr[0]=int32(0); ra_tcut.ptr[0]=int32(0)
     if not has_ctrl {
@@ -1688,6 +2321,11 @@ ra_loop_top_def=(v:XWord lpos:XWord e:XWord np_rel:XWord):>bool=>$unsafe {
 }
 
 ra_live_across_call=(v:XWord ci:XWord e:XWord np_rel:XWord):>bool=>$unsafe {
+    if ra_use_exact_cl {
+        let b=XWord(ra_cl_v2b.ptr[v])
+        if b <? 0 {return false}
+        return ((ra_call_live.ptr as ptr<XWord>)[ci * ra_cl_words + (b >> 6)] & (XWord(1) << (b & 63))) not=? 0
+    }
     let k=ra_ct_kind.ptr[ci]
     if k =? int8(0) {return true}
     let u0=XWord(ra_ct_u0.ptr[ci])
@@ -1717,6 +2355,17 @@ ra_cross_w_v=(v:XWord s:XWord e:XWord np_rel:XWord):>XWord=>$unsafe {
     let a:XWord=XWord(ra_call_cut[s + 1])
     let lo:XWord=XWord(ra_call_cut[e])
     if lo <=? a {return 0}
+    if ra_use_exact_cl {
+        let b=XWord(ra_cl_v2b.ptr[v])
+        if b <? 0 {return 0}
+        let nlive=XWord(ra_cl_cnt.ptr[b])
+        if nlive =? 0 {return 0}
+        if nlive =? 1 {
+            let call=xr_code[call_pos[XWord(ra_cl_last.ptr[b])]]
+            if call.op =? 'call' and call.c =? 2 {return -1}
+        }
+        return ra_cl_sum.ptr[b]
+    }
     if not ra_any_tail {
         if lo =? a + 1 {
             let call=xr_code[call_pos[a]]
@@ -1984,7 +2633,7 @@ allocate_release=():>void=>$unsafe {
     let cross=ra_cross_storage.ptr as ptr<XWord>
     let nc_rel:XWord=XWord(xr_ir[0].code.length)
     let np_rel:XWord=xr_ir[0].nparams
-    ra_build_call_tails(nc_rel)
+    if not ra_reuse_cl {ra_build_call_tails(nc_rel)}
     loop v in [0..nv) {
         if vloc[v] not=? LOC_SPILL {
             cross[v] = 0
@@ -2259,6 +2908,8 @@ allocate_release=():>void=>$unsafe {
     # high-pressure leaf-loop VI vregs) so short temporaries in Pass 2 cannot evict
     # long-lived hot loop variables.
     let leaf_loop=call_pos.length =? 0 and not ra_no_loops
+    let cond_only=not ba_has_uncond_call and call_pos.length >? 0
+    let callee_c_thr:XWord=if cond_only {12} else {4}
     let n1:XWord=0
     if leaf_loop {
         loop pos in [0..n) {
@@ -2300,7 +2951,7 @@ allocate_release=():>void=>$unsafe {
             let v:XWord=v_start[pos]
             loop v >=? 0 {
                 let in_loop=v_live[v].weight >? 4 * (int64(v_live[v].ndef) + int64(v_live[v].nuse))
-                if (cross[v] >? 4 or (cross[v] >? 1 and in_loop) or cross[v] =? -1 and v <? np_rel and v_live[v].weight >? 32 * int64(v_live[v].nuse)) and xr_vtype(v) =? VI {
+                if (cross[v] >? callee_c_thr or (cross[v] >? 1 and in_loop) or cross[v] =? -1 and v <? np_rel and v_live[v].weight >? 32 * int64(v_live[v].nuse)) and xr_vtype(v) =? VI {
                     let w:XWord=XWord(v_live[v].weight)
                     let span:XWord=XWord(v_live[v].last) - live_start(v) + 1
                     let inv_span:XWord=if span <? 0xFFFFF {0xFFFFF - span} else {0}
@@ -2435,7 +3086,8 @@ allocate_release=():>void=>$unsafe {
             let s:XWord=live_start(v) + 1
             let e:XWord=XWord(v_live[v].last) + 1
             let c:XWord=abs(cross[v])
-            let caller_ok=c =? 0 or c <? v_live[v].weight
+            let hole_squat=c =? 0 and ra_use_exact_cl and ra_has_loop and v_live[v].ndef >? 1 and v_live[v].weight <=? 4 * (int64(v_live[v].ndef) + int64(v_live[v].nuse)) and ra_call_cut[e - 1] >? ra_call_cut[s]
+            let caller_ok=not hole_squat and (c =? 0 or c <? v_live[v].weight or (cond_only and c <=? callee_c_thr))
             let reg:XWord=-1
             let call_pref:XWord=-1
             if c =? 0 and e >? s and v >=? np_rel and xr_vtype(v) =? VI {
@@ -2604,7 +3256,7 @@ allocate_release=():>void=>$unsafe {
                     }
                 }
                 else {
-                    let want_callee=c >? 4 or (c >? 1 and v_live[v].weight >? 4 * (int64(v_live[v].ndef) + int64(v_live[v].nuse)))
+                    let want_callee=c >? callee_c_thr or (c >? 1 and v_live[v].weight >? 4 * (int64(v_live[v].ndef) + int64(v_live[v].nuse)))
                     if c >? 0 {
                         loop ri in [XWord(0)..ncallee) {
                             let r:XWord=xr_callee_pool[ri]
@@ -2647,9 +3299,18 @@ allocate_release=():>void=>$unsafe {
                         let ncallee_cold:XWord=if ra_allow_rbp and (ra_no_loops or callee_off[5] not=? 0) {6} else {5}
                         loop ri in [XWord(0)..ncallee_cold) {
                             let r:XWord=xr_callee_pool[ri]
-                            if free & (1 << r) not=? 0 and ra_free(r  s  e) {
+                            if callee_off[r] not=? 0 and free & (1 << r) not=? 0 and ra_free(r  s  e) {
                                 reg = r
                                 break
+                            }
+                        }
+                        if reg <? 0 and (v_live[v].weight >? 8 or (not cond_only and c >? 4)) {
+                            loop ri in [XWord(0)..ncallee_cold) {
+                                let r:XWord=xr_callee_pool[ri]
+                                if free & (1 << r) not=? 0 and ra_free(r  s  e) {
+                                    reg = r
+                                    break
+                                }
                             }
                         }
                     }
