@@ -1,0 +1,25 @@
+# A function type whose result is a union holding an instance of a generic record,
+# `Ok<T> | Bad`, binds T from the member of the same record, with or without
+# explicit type arguments and through an alias.
+Ok:type = <T>[value:T at:int]
+Bad:type = type of error & [at:int]
+Parser:type = <T>((at:int):>Ok<T> | Bad)
+word = (w:string):>Parser<string> => (at:int) => if at <? 0 Bad[at] else Ok<string>[w at + 1]
+number = (n:int):>((at:int):>Ok<int> | Bad) => (at:int) => Ok<int>[n at]
+either = <T>(a:Parser<T> b:Parser<T>):>Parser<T> => (at:int) => {
+    let x = a(at)
+    if x is? Ok<T> return x
+    return b(at)
+}
+run = <T>(p:((at:int):>Ok<T> | Bad) at:int):>T | Bad => {
+    let r = p(at) or_throw
+    return r.value
+}
+main = () => {
+    printl(either<string>(word("x") word("y"))(0))
+    printl(either(word("a") word("b"))(-1))
+    printl(run(number(42) 0))
+    printl(run<string>(word("z") 3))
+    let p:Parser<string> = word("w")
+    printl(p(5))
+}
