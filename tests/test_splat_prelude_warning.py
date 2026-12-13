@@ -19,7 +19,7 @@ def warnings_of(compiler, path):  # noqa: F811
     checked = subprocess.run([compiler, 'check', path], capture_output=True, text=True,
                              timeout=60, check=False)
     assert checked.returncode == 0, checked.stdout + checked.stderr
-    return [line for line in checked.stderr.splitlines() if 'shadows the prelude' in line]
+    return [line for line in checked.stderr.splitlines() if 'replaces the prelude' in line]
 
 
 def test_splat_shadowing_the_prelude_warns(compiler, tmp_path):  # noqa: F811
@@ -29,7 +29,7 @@ def test_splat_shadowing_the_prelude_warns(compiler, tmp_path):  # noqa: F811
     found = warnings_of(compiler, source)
     assert len(found) == 2, found
     mean = next(line for line in found if '`mean`' in line)
-    assert ':1:1: warning: `mean` from the splat import of helpers.dewy shadows the prelude\'s `mean` (lib/std/dewy_ranges.jo)' in mean
+    assert ':1:1: warning: `mean` from the splat import of helpers.dewy replaces the prelude\'s `mean` (lib/std/dewy_ranges.jo) for every type' in mean
     assert '`from p"helpers.dewy" import mean`' in mean and '`import p"helpers.dewy" as helpers`' in mean
     assert any("the prelude's `first` (lib/prelude/arrays.dewy)" in line for line in found)
     run = subprocess.run([compiler, 'run', source], capture_output=True, text=True, timeout=60, check=False)
@@ -57,7 +57,7 @@ def test_editor_shows_the_warning(tmp_path):
     client = Client(Path(value).resolve(strict=True), tmp_path)
     try:
         diagnostics = client.set_text(source.as_uri(), text, 1)
-        warnings = [d for d in diagnostics if d['severity'] == 2 and 'shadows the prelude' in d['message']]
+        warnings = [d for d in diagnostics if d['severity'] == 2 and 'replaces the prelude' in d['message']]
         assert len(warnings) == 2, diagnostics
         assert all(d['range']['start'] == {'line': 0, 'character': 0} for d in warnings), warnings
     finally:

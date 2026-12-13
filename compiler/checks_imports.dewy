@@ -224,19 +224,47 @@ bind_splat=(d:ImportWord m:ImportWord im:ImportWord):>void=>$unsafe {
         let s=p[1]
         if is_private(name) or name_of(name) =? "main" {continue}
         let owned=import_owned(s im)
-        if owned.length =? 0 {continue}
+        if owned.length =? 0 or splat_members_only(owned) {continue}
         if files[ImportWord(modules[im].file)].path =? "{lib_dir}/rational.dewy" and (name_of(name) =? "Rational" or name_of(name) =? "RationalWord") {continue}
         if modules[m].names.get(name) not=? none {
             if dewy_import_clash(m name s owned d nodes.ptr[d].pos) =? 1 {continue}
         }
-        else if files[ImportWord(modules[m].file)].is_dewy and not modules[m].is_prelude and not pos_in_lib(nodes.ptr[d].pos) {splat_shadow_warning(d m im name)}
+        else if files[ImportWord(modules[m].file)].is_dewy and not modules[m].is_prelude and not pos_in_lib(nodes.ptr[d].pos) {splat_shadow_warning(d m im name owned)}
         bind_imported(m name syms.ptr[s].kind owned)
     }
 }
-# A splat import that shadows a prelude name warns, naming both: selecting the name, or
-# importing the module `as` a name, says which is meant. Only the splat's names are probed
+# Whether every declaration of a name is a member of a type (`get = (k:K) => ...` inside
+# it, its receiver `$self`): imported types bring their methods (`m.get(k)` finds them in
+# the type's module), so a splat import binds no bare name for them and shadows nothing.
+# O(overloads).
+splat_members_only=(owned:array<[int64 int64]>):>bool=>$unsafe {
+    loop [_ d] in owned {
+        if d <=? 0 or nodes.ptr[d].kind not=? 'fn_' or nkids(d) =? 0 or not name_of(ImportWord(nodes.ptr[kid(d 0)].name)).startswith("$self") {return false}
+    }
+    true
+}
+# The record type of the imported module that the first parameter of every declaration
+# of a name takes (`get = (m:SortedMap<K V> key:K) => ...`), or "". O(overloads).
+splat_receiver_type=(owned:array<[int64 int64]> im:ImportWord):>string=>$unsafe {
+    let shown=""
+    loop [_ d] in owned {
+        if d <=? 0 or nodes.ptr[d].kind not=? 'fn_' or nkids(d) =? 0 {return ""}
+        let t=ImportWord(nodes.ptr[kid(d 0)].a)
+        if t =? 0 or nodes.ptr[t].kind not=? 'tname' {return ""}
+        let tn=ImportWord(nodes.ptr[t].name)
+        let ts=modules[im].names.get(tn) ?? 0
+        if ts =? 0 or syms.ptr[ts].kind not=? 'struct_' {return ""}
+        if shown not=? "" and shown not=? name_of(tn) {return ""}
+        shown=name_of(tn)
+    }
+    shown
+}
+# A splat import that shadows a prelude name warns, naming both: the import replaces the
+# prelude's whole overload family, for every type. A function of the library's own type
+# can be a member of it instead (container operations are methods); importing the name by
+# name, or the module under a name, says which is meant. Only the splat's names are probed
 # (the prelude's index, nothing parsed).
-splat_shadow_warning=(d:ImportWord m:ImportWord im:ImportWord name:ImportWord):>void=>$unsafe {
+splat_shadow_warning=(d:ImportWord m:ImportWord im:ImportWord name:ImportWord owned:array<[int64 int64]>):>void=>$unsafe {
     if lib_private(name) {return}
     let from_=prelude_source(name)
     if from_ =? "" and (universe.get(name) not=? none or intrinsic_of(name) >=? 0) {from_="built in"}
@@ -250,5 +278,13 @@ splat_shadow_warning=(d:ImportWord m:ImportWord im:ImportWord name:ImportWord):>
     let shown=name_of(ImportWord(node_sval(nodes.ptr[d].op_ext)))
     let stem=name_of(ImportWord(nodes.ptr[d].name))
     let nm=name_of(name)
-    warn(nodes.ptr[d].pos "`{nm}` from the splat import of {shown} shadows the prelude's `{nm}` ({from_}): select it, `from p\"{shown}\" import {nm}`, or import the module under a name, `import p\"{shown}\" as {stem}`")
+    let receiver=splat_receiver_type(owned im)
+    if receiver not=? "" {
+        let first=(receiver as array<uint8>)[0]
+        let lowered:array<uint8>=[if first >=? uint8(65) and first <=? uint8(90) {first + uint8(32)} else {first}]
+        let object=(lowered as string | none) ?? "x"
+        warn(nodes.ptr[d].pos "`{nm}` from the splat import of {shown} replaces the prelude's `{nm}` ({from_}) for every type, not only {receiver}: make it a member of {receiver}, declared inside the type and called `{object}.{nm}(...)` (container operations are methods), or import it by name, `from p\"{shown}\" import {nm}`")
+        return
+    }
+    warn(nodes.ptr[d].pos "`{nm}` from the splat import of {shown} replaces the prelude's `{nm}` ({from_}) for every type: import it by name, `from p\"{shown}\" import {nm}`, or import the module under a name, `import p\"{shown}\" as {stem}`")
 }
