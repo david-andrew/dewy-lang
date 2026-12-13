@@ -38,7 +38,10 @@ def test_other_module(compiler, tmp_path):
     files = {'helper.dewy': HELPER, 'main.dewy': 'from p"helper.dewy" import twice\nmain=():>void=>printl(twice([1 2 3] 1))\n'}
     result = run(compiler, tmp_path, files, 'check')
     assert result.returncode != 0, result.stderr
-    assert 'main.dewy:2:23: error: calling `twice` may panic (twice -> pick: runtime check: index is in bounds' in result.stderr, result.stderr
+    # (the message names the called function and the check's words, never the module's helpers)
+    assert ('main.dewy:2:23: error: calling `twice` may panic: a check inside `twice` in its module can fail at run time '
+            '(index is in bounds)') in result.stderr, result.stderr
+    assert 'pick' not in result.stderr and 'helper.dewy' not in result.stderr, result.stderr
 
 
 def test_other_module_opted_in(compiler, tmp_path):

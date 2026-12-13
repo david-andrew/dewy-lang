@@ -4,7 +4,7 @@ from p"expression_types.dewy" import (ntype)
 from p"@lib/core/os.jo" import (env)
 from p"@lib/core/rt.jo" import (__str_slice)
 from p"@lib/core/str.jo" import (find is_digit split starts_with)
-from p"ast.jo" import (NF_GENERIC NF_INBOUNDS add_flag has_flag nodes)
+from p"ast.jo" import (NF_GENERIC NF_INBOUNDS add_flag has_flag kid kids nkids nodes)
 from p"check.jo" import (FK_LAMBDA decl_infos fns lib_dir modules)
 from p"checker_decl_slots.dewy" import (decl_info)
 from p"decl_rows.dewy" import (decl_row)
@@ -17,13 +17,14 @@ from p"effect_contracts.dewy" import (callable_contract effect_subst)
 from p"effect_control.dewy" import (effect_name)
 from p"effect_panics.dewy" import (effect_panics panic_reaches)
 from p"effect_types.dewy" import (EffectAtom)
-from p"effects.jo" import (effect_contracts effect_obligations effect_panics_settled panic_edge_at panic_edge_end panic_edges panic_via panic_witness)
+from p"effects.jo" import (effect_panic_texts effect_contracts effect_obligations effect_panics_settled panic_edge_at panic_edge_end panic_edges panic_via panic_witness)
 from p"expr.jo" import (setting_value_targets setting_value_wrapped)
 from p"facts.jo" import (fact_owner fact_retry_owner fact_policy fact_policy_default)
 from p"ide.jo" import (ide_on)
 from p"ide_index.dewy" import (ide_esc)
 from p"ide_ops.dewy" import (ide_emit ide_pos_str)
 from p"main.jo" import (DEWY_CORE_VERSION)
+from p"witness_nodes.dewy" import (wit_text)
 from p"panic_inventory.dewy" import (effect_is_internal effect_panic_reason effect_shown_name)
 from p"settings.jo" import (settings_path)
 from p"util.jo" import (files intern mkpos name_of pos_file pos_in_lib pos_off word_of_text)
@@ -488,6 +489,10 @@ dir_panics_finalize=():>void=>$unsafe {
                 let what=if (rng as array<uint8>).length >? 0 {"the open range `{rng}` could run past int64"} else {"this open range could run past int64"}
                 fatal(p "{what} (may panic), and this scope has no runtime checks (no traps): {dir_panic_fix(p true true)}")
             }
+            # (a check inside another module's function: named by the function called, never
+            # by the library's helpers, fields or lines)
+            let library=dir_library_panic(n g p)
+            if library not=? "" {fatal(p library)}
             let reason=effect_panic_reason(g p)
             # (an atomic counter's add: a payload that wraps never fails)
             let wrap=if reason.contains("exact atomic result does not fit") {"; or keep a counter whose payload wraps, `atomic<int64<overflow='wrap'>>(0)`"} else {""}
@@ -587,6 +592,111 @@ dir_panic_call=(n:DirWord g:DirWord):>string=>$unsafe {
     if effect_is_internal(g) {return name}
     if name =? "[]" {return "indexing with `[]`"}
     "calling `{name}`"
+}
+# A client's call n of g, a function of another module of the program that may panic
+# through a check inside that module: the message names g and, when g's own check is on
+# its arguments alone (`0 <=? i <? xs.length`), that condition in the call's arguments;
+# never the library's helpers, fields or source lines, which the client cannot change.
+# "" when g is no such function. O(chain + condition text), on the error path only.
+dir_library_panic=(n:DirWord g:DirWord p:DirWord):>string=>$unsafe {
+    let d=DirWord(fns.ptr[g].decl)
+    if d <=? 0 or fn_in_lib(g) or pos_in_lib(nodes.ptr[d].pos) or pos_file(nodes.ptr[d].pos) =? pos_file(p) {return ""}
+    let k=nodes.ptr[n].kind
+    let name=name_of(DirWord(nodes.ptr[d].name))
+    # (an operation a library function implements, `r[0]` by `__index__`: as written)
+    let written=if k =? 'call' and not name.startswith("__") {""} else {wit_text(n)}
+    let action=if written not=? "" {"`{written}`"} else if name =? "__index__" or name =? "__setindex__" {"indexing with `[]`"} else if k =? 'call' {"calling `{name}`"} else {""}
+    if action =? "" {return ""}
+    let inside=if action.startswith("calling") {"`{name}`"} else {"`{name}`, which it calls,"}
+    # (the reason settles g's check and its text, effect_panic_texts, on demand)
+    effect_panic_reason(g p);
+    let condition=if k =? 'call' and panic_via.ptr[g] =? 0 {dir_argument_condition(n g d)} else {""}
+    let fix=dir_panic_fix(p false false)
+    if condition not=? "" {return "{action} may panic: it needs `{condition}`, which it checks at run time, and this scope has no runtime checks (no traps): check `{condition}` before the call, or {fix}"}
+    let reason=if k =? 'call' {dir_plain_reason(g)} else {""}
+    if reason not=? "" {return "{action} may panic: a check inside {inside} in its module can fail at run time ({reason}), and this scope has no runtime checks (no traps): {fix}"}
+    "{action} may panic: a check inside {inside} in its module can fail at run time, and this scope has no runtime checks (no traps): {fix}"
+}
+# g's check as plain words, "fixed-size array conversion needs 2 elements", when the
+# words name no code of the module (no `...`, no file:line, no chain of its functions).
+dir_plain_reason=(g0:DirWord):>string=>$unsafe {
+    # (the check at the end of the chain of calls that may panic: only its words are shown)
+    let g=g0
+    let depth=0
+    loop depth <? 8 and panic_via.ptr[g] not=? 0 and DirWord(panic_via.ptr[g]) not=? g0 {
+        g=DirWord(panic_via.ptr[g])
+        depth+=1
+    }
+    let text=effect_panic_texts.get(g) ?? ""
+    if text.startswith("cannot prove ") {text=text.byte_slice(13 (text as array<uint8>).length)}
+    if text.startswith("runtime check: ") {text=text.byte_slice(15 (text as array<uint8>).length)}
+    # ("…: `xs.length =? 2` may be false here": the words before the condition)
+    let cut=text.find(": `" 0) ?? -1
+    if cut >? 0 {text=text.byte_slice(0 cut)}
+    let bytes=text as array<uint8>
+    if bytes.length =? 0 or bytes.length >? 80 {return ""}
+    loop c in bytes {
+        if c =? uint8(96) or c =? uint8(58) or c =? uint8(62) or c =? uint8(46) {return ""}
+    }
+    text
+}
+# g's own check as a condition on the call's arguments: the text after "needs" of its
+# runtime check, when it names only g's parameters and their lengths. O(text).
+dir_argument_condition=(n:DirWord g:DirWord d:DirWord):>string=>$unsafe {
+    let text=effect_panic_texts.get(g) ?? ""
+    # ("needs `i <? xs.length`", or "…: `xs.length =? 2` may be false here")
+    let at=text.find("needs `" 0) ?? -1
+    let skip=7
+    if at <? 0 {
+        at=text.find(": `" 0) ?? -1
+        skip=3
+        if at <? 0 or (text.find("` may be false" 0) ?? -1) <? 0 {return ""}
+    }
+    let rest=text.byte_slice(at + skip (text as array<uint8>).length)
+    let close=rest.find("`" 0) ?? -1
+    if close <=? 0 {return ""}
+    let condition=rest.byte_slice(0 close)
+    let params:array<string>=[]
+    loop p in kids(d) {params.push(name_of(DirWord(nodes.ptr[p].name)))}
+    let out=""
+    let bytes=condition as array<uint8>
+    let i:DirWord=0
+    loop i <? bytes.length {
+        let c=bytes[i]
+        let word=c =? uint8(95) or (c >=? uint8(97) and c <=? uint8(122)) or (c >=? uint8(65) and c <=? uint8(90))
+        if not word {
+            out="{out}{condition.byte_slice(i i + 1)}"
+            i += 1
+            continue
+        }
+        let j=i
+        loop j <? bytes.length and (bytes[j] =? uint8(95) or (bytes[j] >=? uint8(97) and bytes[j] <=? uint8(122)) or (bytes[j] >=? uint8(65) and bytes[j] <=? uint8(90)) or (bytes[j] >=? uint8(48) and bytes[j] <=? uint8(57))) {j += 1}
+        let token=condition.byte_slice(i j)
+        let after_dot=i >? 0 and bytes[i - 1] =? uint8(46)
+        if after_dot {
+            if token not=? "length" {return ""}
+            out="{out}{token}"
+        } else if token =? "and" or token =? "or" or token =? "not" {out="{out}{token}"}
+        else {
+            let k:DirWord=-1
+            loop q in 0.. and param in params {
+                if param =? token and k <? 0 {k=q}
+            }
+            if k <? 0 or k >=? nkids(n) {return ""}
+            # (a literal argument: the condition is settled, so its words say more)
+            let ak=nodes.ptr[kid(n k)].kind
+            if ak =? 'array' or ak.endswith("_lit") {return ""}
+            let shown=wit_text(kid(n k))
+            if shown =? "" {return ""}
+            let simple=true
+            loop b in (shown as array<uint8>) {
+                if b =? uint8(32) {simple=false}
+            }
+            out=if simple {"{out}{shown}"} else {"{out}({shown})"}
+        }
+        i=j
+    }
+    out
 }
 # The repairs: prove what the callee checks (a guard, a refined parameter, or
 # a value-returning form such as `xs.get(i)`), or opt in to runtime checks.

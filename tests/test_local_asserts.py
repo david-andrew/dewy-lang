@@ -35,7 +35,9 @@ def test_other_module(compiler, tmp_path):
     # A caller in another module sees `panics`, through the helper module's own callers too.
     files = {'helper.dewy': HELPER, 'main.dewy': '$runtime_checks=false\n\nfrom p"helper.dewy" import twice\nmain=():>void=>printl(twice(3))\n'}
     result = run(compiler, tmp_path, files, 'check')
-    assert result.returncode != 0 and 'main.dewy:4:23: error: calling `twice` may panic (twice -> checked: `$runtime_assert` at' in result.stderr, result.stderr
+    # (named by the function called: never the helper module's own helpers or lines)
+    assert result.returncode != 0 and 'main.dewy:4:23: error: calling `twice` may panic: a check inside `twice` in its module can fail at run time' in result.stderr, result.stderr
+    assert 'checked' not in result.stderr and 'helper.dewy' not in result.stderr, result.stderr
 
 
 def test_other_module_opted_in(compiler, tmp_path):
