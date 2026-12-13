@@ -61,6 +61,13 @@ let fact_guard_acc:array<FactBound>=[]
 let fact_guard_seen:bool=false
 let fact_guard_last:array<FactBound>=[]
 let fact_summary_vacuous_at:int64=-1
+# This return is also at least the entry length plus delta (so equal to it), as every
+# earlier return was with the same delta: a getter `() => items.length`. Assumes the
+# length is the by-value entry snapshot the caller relates it to (fc_call_apply_summary).
+fact_summary_exact=(s:FactState r:SummaryWord length_value:SummaryWord delta:SummaryWord):>bool=>{
+    if fact_summary_acc.seen and (not fact_summary_acc.upper_exact or fact_summary_acc.upper_delta not=? delta) {return false}
+    fact_entails(s length_value r (0 - delta))
+}
 # Summarize only a demanded array field or integer tuple slot, over every
 # return. Expected O(1) lookup; at most 48 syntax nodes per callee, 128 transfer visits per field query.
 fact_constructor_field=(@s:FactState base:SummaryWord selector:SummaryWord v:SummaryWord):>void=>$unsafe {
@@ -367,6 +374,7 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
     let upper:SummaryWord=-1
     let upper_delta:SummaryWord=0
     let upper_field:SummaryWord=0
+    let upper_exact=false
     let post_field:SummaryWord=0
     if r not=? 0 and fact_scalar(t) and is_int(t) and t not=? T_U64 {
         # One source-selected array endpoint per result; at most two bounded
@@ -387,6 +395,7 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
             if holds {
                 upper=i
                 upper_delta=limit
+                upper_exact=fact_summary_exact(s r length_value limit)
                 break
             }
         }
@@ -405,6 +414,7 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
                     upper=entry[0]
                     upper_field=entry[1]
                     upper_delta=limit
+                    upper_exact=fact_summary_exact(s r entry[2] limit)
                     break
                 }
             }
@@ -965,6 +975,7 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
     }
     fact_summary_acc=FactSummary(length value true same delta upper upper_delta host post lengths upper_field post_field global_post kept_fields lower_param lower_delta lower_const upper_cond_param upper_cond_delta upper_cond_const nd_rank nd_valid map_total map_key_lo map_key_hi field_summaries kept_maps inserted_keys tuple_slots tuple_rels)
     fact_summary_acc.result_param=result_param
+    fact_summary_acc.upper_exact=upper_exact
     fact_summary_acc.nd_lo=nd_lo
     fact_summary_acc.nd_equal=nd_equal
     fact_summary_acc.nonempty_places=nonempty

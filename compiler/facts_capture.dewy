@@ -3441,6 +3441,9 @@ fc_call_apply_summary=(n:CaptureWord f:CaptureWord result:CaptureWord @entry:arr
         if summary.upper >=? 0 and summary.upper <? entry.length {
             let other=fact_summary_length(@s entry[summary.upper] summary.upper_field f summary.upper)
             fact_difference(@s result other summary.upper_delta n)
+            # (every return is that length plus the delta: `s.length - 1` after `s.length >=? 1`
+            # knows what `s.items.length - 1` would; the length is the by-value entry snapshot)
+            if summary.upper_exact and other not=? 0 {fc_call_exact_length(@s result other CaptureWord(summary.upper_delta) n)}
         }
         if summary.global_post >? 0 {
             # Effects have run. Relate to this exit snapshot only;
@@ -3464,6 +3467,17 @@ fc_call_apply_summary=(n:CaptureWord f:CaptureWord result:CaptureWord @entry:arr
             }
         }
     }
+}
+# A result that is its argument's length plus delta: the reverse row, and the length's bound
+# shifted onto the result. O(1).
+fc_call_exact_length=(@s:FactState result:CaptureWord other:CaptureWord delta:CaptureWord n:CaptureWord):>void=>$unsafe {
+    fact_difference(@s other result (CaptureWord(0) - delta) n)
+    let o=fact_bound(s other)
+    let b=fact_bound(s result)
+    if o.wide or b.wide {return}
+    let lo:CaptureWord=if o.lo not=? FACT_MIN and fact_add_fits(o.lo delta) and CaptureWord(o.lo) + delta >? CaptureWord(b.lo) {CaptureWord(o.lo) + delta} else {CaptureWord(b.lo)}
+    let hi:CaptureWord=if o.hi <=? fact_length_max() and fact_add_fits(o.hi delta) and CaptureWord(o.hi) + delta <? CaptureWord(b.hi) {CaptureWord(o.hi) + delta} else {CaptureWord(b.hi)}
+    if lo <=? hi and (lo not=? CaptureWord(b.lo) or hi not=? CaptureWord(b.hi)) {fact_set_bound(@s result FactBound(lo hi b.nz or lo >? 0 or hi <? 0))}
 }
 # The result relation uses the by-value argument as captured before any call
 # effects. Both direct calls and calls through a known local use that snapshot.

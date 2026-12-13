@@ -12,5 +12,5 @@ def test_sequence_loop_hides_internal_index_name(compiler):  # noqa: F811
     res = subprocess.run([compiler, 'check', str(src)], capture_output=True, text=True, timeout=60)
     out = res.stdout + res.stderr
     assert res.returncode != 0
-    assert 'note: the value is between 0 and 3' in out
+    assert 'note: the value is between 0 and 2' in out
     assert '__sequence' not in out
