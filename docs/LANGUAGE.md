@@ -3675,6 +3675,28 @@ the requirement or opt in with `$runtime_checks`. When the condition is about
 the calendar's internal queue, handle it in `calendar.dewy` with a guard that
 returns `none` or an error, as `next` does above.
 
+Generic code is checked where it is used: the body of `first = <T>(items:array<T>) => ...`
+is checked for each type a call gives it, so a library's generics are checked
+only when something instantiates them. Give a library file a `$test` that uses
+each generic function and each member of a generic type with a concrete type,
+so checking the library file checks them too:
+
+```dewy
+Box:type = <T>[value:T
+    get = ():>T => value
+]
+first = <T>(items:array<T>):>T|none => if items.length >? 0 items[0] else none
+
+$test
+test_box = () => {
+    $expect Box<int>[3].get =? 3
+    $expect first([4 5]) =? 4
+}
+```
+
+`dewy check box.dewy` warns once per file, naming the generic functions and
+members that nothing in the check instantiates, and suggests such a test.
+
 ## Numeric arrays and matrices
 
 Matrix slices carry their selected shape into subsequent indexing and dotted

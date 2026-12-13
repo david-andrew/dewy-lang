@@ -8,6 +8,7 @@ from p"check_cold_queries.dewy" import (word_count)
 from p"checks_thin.dewy" import (method_type_name)
 from p"checker_warning_queries.dewy" import (hidden_method_warnings)
 from p"ast.jo" import NF_EXTERN
+from p"ast.jo" import NF_GENERIC
 from p"ast.jo" import has_flag
 from p"call_argument_checks.dewy" import (fn_used_has)
 from p"expr.jo" import (back_to_screen)
@@ -18,7 +19,7 @@ from p"checks_thin.dewy" import (jd)
 from p"checks_text.dewy" import (byte_rfind)
 from p"@lib/core/str.jo" import (ends_with starts_with)
 from p"ast.jo" import (NF_VOID add_flag clone kids mk nkids nodes set_list)
-from p"check.jo" import (check_all gcopy_writes global_read globals modules program_name program_named skip_main syms test_decls test_mode)
+from p"check.jo" import (check_all decl_infos gcopy_writes global_read globals modules program_name program_named skip_main syms test_decls test_mode)
 from p"checker_tree_queries.dewy" import (has_break)
 from p"checker_startup.dewy" import (game_fn)
 from p"checks_thin.dewy" import (callback_warn warn_unused_copy)
@@ -342,6 +343,51 @@ program_game=(mainm:ProgramWord has_upd:bool has_drw:bool):>void=>$unsafe {
     nodes.ptr[st2].a=int32(gc)
     modules[mainm].inits.push(st2)
 }
+# Generic code is checked only where it is instantiated, so `dewy check lib.dewy` names
+# the generic functions and members of the file that nothing in the check instantiates
+# (no `$test` of the file, no use) and suggests the `$test` that would check them: one
+# warning for the file, at the first. One that is never called in a program that runs
+# already has its own warning. O(declarations of the file).
+uninstantiated_generic_warnings=(mainm:ProgramWord runs:bool):>void=>$unsafe {
+    let names:array<string>=[]
+    let first=0
+    let first_name=""
+    loop d in modules[mainm].decls {
+        if nodes.ptr[d].kind not=? 'fn_' or not has_flag(d NF_GENERIC) or has_flag(d NF_EXTERN) or nodes.ptr[d].c not=? 0 {continue}
+        if runs and not fn_used_has(d) {continue}
+        let slot=nodes.ptr[d].sym
+        if slot not=? 0 and decl_infos[slot].insts.length >? 0 {continue}
+        let dn=name_of(ProgramWord(nodes.ptr[d].name))
+        if starts_with(dn "(") or starts_with(dn "$") {continue}
+        if names.length =? 0 {
+            first=d
+            first_name=dn
+        }
+        names.push(if dewy_is_method(d) {"`{method_type_name(d)}.{dn}`"} else {"`{dn}`"})
+    }
+    if names.length =? 0 {return}
+    let text=names[0]
+    let i=1
+    let shown=if names.length <=? 5 {names.length} else {4}
+    loop i <? shown {
+        text=if i =? names.length - 1 {"{text} and {names[i]}"} else {"{text}, {names[i]}"}
+        i=i+1
+    }
+    if shown <? names.length {text="{text} and {names.length - shown} more"}
+    let call=if dewy_is_method(first) {"{lower_first(method_type_name(first))}.{first_name}(...)"} else {"{first_name}(...)"}
+    let what=if names.length =? 1 {"the generic function {text}, so `dewy check` did not check its body"} else {"the generic functions {text}, so `dewy check` did not check their bodies"}
+    let each=if names.length =? 1 {"it"} else {"each"}
+    warn(nodes.ptr[first].pos "nothing in this file instantiates {what} (generic code is checked where it is used): add a test to this file that uses {each} with a concrete type, as `$test` then `test_{first_name} = () => \{ {call} \}`")
+}
+
+lower_first=(name:string):>string=>$unsafe {
+    let b=name as array<uint8>
+    if b.length =? 0 or b[0] <? uint8(65) or b[0] >? uint8(90) {return name}
+    let lowered:array<uint8>=[b[0] + uint8(32)]
+    let head=(lowered as string | none) ?? "x"
+    "{head}{__str_slice(name 1 b.length)}"
+}
+
 program_unused_warnings=(mainm:ProgramWord main_path:string runs:bool):>void=>$unsafe {
     loop [ci at] in draw_to_at {
         if not back_to_screen.has(ci) {warn(at "after draw_to, drawing goes into that picture to the end of the frame, and the screen shows nothing: `draw_to_screen()` comes back to the screen (then `draw_target(rt)` shows the picture)")}
@@ -380,6 +426,7 @@ program_unused_warnings=(mainm:ProgramWord main_path:string runs:bool):>void=>$u
             warn(nodes.ptr[d].pos "'{dn}' is never called: nothing runs it (call it, as {how} where it should run)")
         }
     }
+    if check_all and not ide_on {uninstantiated_generic_warnings(mainm runs)}
     # (globals of the program whose fields or elements are changed and that are never read)
     loop [g wp] in gcopy_writes {
         if g <? global_read.length and global_read[g] {continue}
