@@ -10,8 +10,8 @@ from p"facts.jo" import (FACT_CAP FACT_ELEMENT_SAME_LENGTH FACT_GUARD_TEXT FACT_
 from p"facts_slice_builder.dewy" import (fact_comparison fact_comparison_raw)
 from p"facts_capture.dewy" import (fact_capture fc_text_literal)
 from p"facts_values.dewy" import (fact_domain fact_place fact_string_set fact_type fact_project)
-from p"facts_compare.dewy" import (fact_assume fact_compare fact_inverse)
-from p"facts_index_writes.dewy" import (fact_add_projection fact_constant fact_new)
+from p"facts_compare.dewy" import (fact_assume fact_compare fact_compare_ref fact_inverse)
+from p"facts_index_writes.dewy" import (fact_add_projection fact_constant fact_new ft_begin ft_depth ft_rollback)
 from p"facts_text.dewy" import (fact_string_call)
 from p"util.jo" import (name_of pos_in_lib)
 from p"facts_value_queries.dewy" import (fact_binding fact_binding_ref fact_bound fact_bound_ref fact_slot fact_slot_ref fact_truth fact_truth_ref)
@@ -31,6 +31,7 @@ from p"node_store.dewy" import (node_aux2 node_op)
 
 ConditionWord:type=int64<overflow='wrap'>
 FactCondMeta:type=[reason:FactBound value:int64=0 negated:bool=false always:bool=false]
+FactLeafSnap:type=[text_base:int64=0 a_pbase:int64=0 a_psel:int64=0 a_cval:int64=0 b_pbase:int64=0 b_psel:int64=0 b_cval:int64=0 a_has_c:bool=false b_has_c:bool=false]
 
 fact_cond_implications_only=(@s:FactState):>bool=>$unsafe {
     let nc:ConditionWord=s.conditional.length
@@ -357,21 +358,31 @@ fact_cond_and_or=(n:ConditionWord is_and:bool @state:FactState @other:FactState 
         let reason=if a_cont_live and a_sc_live {ma.reason} else {mb.reason}
         let either=fact_speculating =? 0 and fact_either_wanted & want_bit not=? 0 and a_sc_live and other_b.live
         if either and ma.value not=? 0 and mb.value not=? 0 {
-            let joined=fact_join_ref(@other @other_b n)
-            fact_either(@joined ma.value @other ((not sense) not=? ma.negated) mb.value @other_b ((not sense) not=? mb.negated))
-            other=joined
+            let can_e=fact_either_can_add(@other)
+            let snap_a=if can_e {fact_either_snap(ma.value @other)} else {FactLeafSnap()}
+            let snap_b=if can_e {fact_either_snap(mb.value @other_b)} else {FactLeafSnap()}
+            fact_join_into(@other @other_b n)
+            if can_e {fact_either_from_snap(@other ma.value snap_a ((not sense) not=? ma.negated) mb.value snap_b ((not sense) not=? mb.negated))}
         } else if either and (ma.value =? 0) not=? (mb.value =? 0) {
-            let joined=fact_join_ref(@other @other_b n)
             if ma.value =? 0 {
+                let can_e=fact_either_can_add(@other)
+                let snap_b=if can_e {fact_either_snap(mb.value @other_b)} else {FactLeafSnap()}
+                fact_join_into(@other @other_b n)
                 # Replaying the left group's reads after the right operand is sound
                 # only if that operand cannot have changed them.
-                let budget:ConditionWord=16
-                if fact_cond_pure_no_var(ConditionWord(nodes.ptr[n].b) 0 0 membership_owner @budget) {
-                    fact_either_grouped(@joined ConditionWord(nodes.ptr[n].a) mb.value @other_b sense ((not sense) not=? mb.negated) membership_owner)
+                if can_e {
+                    let budget:ConditionWord=16
+                    if fact_cond_pure_no_var(ConditionWord(nodes.ptr[n].b) 0 0 membership_owner @budget) {
+                        fact_either_grouped_snap(@other ConditionWord(nodes.ptr[n].a) mb.value snap_b sense ((not sense) not=? mb.negated) membership_owner)
+                    }
                 }
             }
-            else {fact_either_grouped(@joined ConditionWord(nodes.ptr[n].b) ma.value @other sense ((not sense) not=? ma.negated) membership_owner)}
-            other=joined
+            else {
+                let can_e=fact_either_can_add(@other)
+                let snap_a=if can_e {fact_either_snap(ma.value @other)} else {FactLeafSnap()}
+                fact_join_into(@other @other_b n)
+                if can_e {fact_either_grouped_snap(@other ConditionWord(nodes.ptr[n].b) ma.value snap_a sense ((not sense) not=? ma.negated) membership_owner)}
+            }
         } else {
             fact_join_into(@other @other_b n)
         }
@@ -414,10 +425,25 @@ fact_cond_and_or=(n:ConditionWord is_and:bool @state:FactState @other:FactState 
                             can_sc=fco_or_short_loop(leaves @other v0 s0 tr0 true sense)
                             cont_live=other.live
                         } else {
-                            let cont=state
-                            can_sc=fco_or_short_loop(leaves @cont v0 s0 tr0 false sense)
-                            cont_live=cont.live
-                            cont=FactState(live=false)
+                            let all_flat=state.ids.length <? FACT_CAP - 128 and ft_depth() <? 8
+                            if all_flat {
+                                loop li in [ConditionWord(1)..leaves.length) {
+                                    let lf=leaves.ptr[li]
+                                    let lfk=nodes.ptr[lf].kind
+                                    if lfk =? 'and_' or lfk =? 'or_' or fact_condition_block(lf) {all_flat=false; break}
+                                }
+                            }
+                            if all_flat {
+                                let cp=ft_begin(@state)
+                                can_sc=fco_or_short_loop(leaves @state v0 s0 tr0 false sense)
+                                cont_live=state.live
+                                ft_rollback(@state cp)
+                            } else {
+                                let cont=state
+                                can_sc=fco_or_short_loop(leaves @cont v0 s0 tr0 false sense)
+                                cont_live=cont.live
+                                cont=FactState(live=false)
+                            }
                         }
                         if not can_sc and cont_live {
                             fact_assume(@state v0 s0 tr0)
@@ -450,9 +476,12 @@ fact_cond_and_or=(n:ConditionWord is_and:bool @state:FactState @other:FactState 
     let reason=if a_sc_live and a_cont_live {ma.reason} else {mb.reason}
     if need_other {other=state}
     if fact_speculating =? 0 and fact_either_wanted & want_bit not=? 0 and a_sc_live and sc_b.live and ma.value not=? 0 and mb.value not=? 0 {
-        let joined=fact_join_ref(@sc_a @sc_b n)
-        fact_either(@joined ma.value @sc_a (sense not=? ma.negated) mb.value @sc_b (sense not=? mb.negated))
-        state=joined
+        let can_e=fact_either_can_add(@sc_a)
+        let snap_a=if can_e {fact_either_snap(ma.value @sc_a)} else {FactLeafSnap()}
+        let snap_b=if can_e {fact_either_snap(mb.value @sc_b)} else {FactLeafSnap()}
+        fact_join_into(@sc_a @sc_b n)
+        if can_e {fact_either_from_snap(@sc_a ma.value snap_a (sense not=? ma.negated) mb.value snap_b (sense not=? mb.negated))}
+        state=sc_a
     } else {
         fact_join_into(@sc_a @sc_b n)
         state=sc_a
@@ -667,6 +696,150 @@ fact_condition_block=(n:ConditionWord):>bool=>$unsafe {
 # guard, or a case split (fact_split_entails). At most two records per join,
 # only for leaf comparisons of integer values present after the join or
 # constants. O(1) each.
+fact_either_can_add=(@s:FactState):>bool=>$unsafe {
+    if not s.live or fact_speculating not=? 0 or s.conditional.length + 2 >? 32 {return false}
+    let held:ConditionWord=0
+    let cp=s.conditional.ptr
+    let nc:ConditionWord=s.conditional.length
+    loop i in [ConditionWord(0)..nc) {
+        if cp[i].tag =? -2 {held += 1}
+    }
+    held + 2 <=? 8
+}
+fact_either_snap=(v:ConditionWord @vs:FactState):>FactLeafSnap=>$unsafe {
+    let t=fact_terms[v]
+    if t.origin >? 0 and t.op =? 'eof' and t.a >? 0 and t.b >? 0 and nodes.ptr[t.origin].kind =? 'binary' and nodes.ptr[t.origin].aux =? 2 {
+        let pi=fact_projection_find_ref(@vs v FACT_GUARD_TEXT false)
+        if pi >=? 0 {return FactLeafSnap(text_base=vs.projections.ptr[pi].value)}
+    }
+    let is_cmp=fact_comparison(t.op) and t.a not=? 0 and t.b not=? 0
+    if not is_cmp and ((t.op not=? 'eof' and t.op not=? 'kw_and' and t.op not=? 'kw_or' and t.op not=? 'kw_not' and t.op not=? 'kw_in' and t.op not=? 'arrow') or (t.type not=? 0 and fact_type(t.type) not=? T_BOOL)) {
+        return FactLeafSnap()
+    }
+    let a=if is_cmp {t.a} else {v}
+    let apb:ConditionWord=0
+    let aps:ConditionWord=0
+    let api=fact_projection_origin_ref(@vs a)
+    if api >=? 0 {
+        let p=vs.projections.ptr[api]
+        if not p.element {apb=p.base; aps=p.selector}
+    }
+    let ax=fact_bound_ref(@vs a)
+    let ahc=not ax.wide and ax.lo =? ax.hi
+    let bpb:ConditionWord=0
+    let bps:ConditionWord=0
+    let bhc=false
+    let bcv:ConditionWord=0
+    if is_cmp {
+        let b=t.b
+        let bpi=fact_projection_origin_ref(@vs b)
+        if bpi >=? 0 {
+            let p=vs.projections.ptr[bpi]
+            if not p.element {bpb=p.base; bps=p.selector}
+        }
+        let bx=fact_bound_ref(@vs b)
+        if not bx.wide and bx.lo =? bx.hi {bhc=true; bcv=bx.lo}
+    }
+    FactLeafSnap(0 apb aps (if ahc {ax.lo} else {0}) bpb bps bcv ahc bhc)
+}
+fact_leaf_literal_snap=(@s:FactState v:ConditionWord snap:FactLeafSnap truth:bool):>[Tok int64 int64 int64 int64]=>$unsafe {
+    let blank:[Tok int64 int64 int64 int64]=[Tok.eof 0 0 0 0]
+    let t=fact_terms[v]
+    if snap.text_base >? 0 and t.origin >? 0 and t.op =? 'eof' and t.a >? 0 and t.b >? 0 and nodes.ptr[t.origin].kind =? 'binary' and nodes.ptr[t.origin].aux =? 2 {
+        let word=fc_text_literal(ConditionWord(nodes.ptr[t.origin].b))
+        let base=snap.text_base
+        if word <? 0 {word=fc_text_literal(ConditionWord(nodes.ptr[t.origin].a))}
+        if word >=? 0 and fact_slot_ref(@s base) >=? 0 and s.projections.length <? FACT_CAP {
+            let id=fact_project(@s base FACT_TEXT_ID false T_INT)
+            let equal=truth =? (node_op(nodes.ptr[t.origin].op_ext) =? int32(69))
+            return [(if equal {Tok.eq} else {Tok.ne}) 0 id 1 word]
+        }
+    }
+    let op=Tok.eq
+    let a=v
+    let b:ConditionWord=if truth {1} else {0}
+    let kb:ConditionWord=1
+    if fact_comparison(t.op) and t.a not=? 0 and t.b not=? 0 {
+        op=if truth {t.op} else {fact_inverse(t.op)}
+        a=t.a
+        b=t.b
+        kb=0
+    }
+    else if (t.op not=? 'eof' and t.op not=? 'kw_and' and t.op not=? 'kw_or' and t.op not=? 'kw_not' and t.op not=? 'kw_in' and t.op not=? 'arrow') or t.type not=? 0 and fact_type(t.type) not=? T_BOOL {return blank}
+    let ka:ConditionWord=0
+    let a_u64=fact_type(fact_terms[a].type) =? T_U64
+    let b_u64=kb =? 0 and fact_type(fact_terms[b].type) =? T_U64
+    if a_u64 not=? b_u64 {return blank}
+    if fact_slot_ref(@s a) <? 0 and snap.a_pbase >? 0 and fact_slot_ref(@s snap.a_pbase) >=? 0 and s.projections.length <? FACT_CAP {
+        a=fact_project(@s snap.a_pbase snap.a_psel false fact_terms[a].type)
+    }
+    if kb =? 0 and fact_slot_ref(@s b) <? 0 and snap.b_pbase >? 0 and fact_slot_ref(@s snap.b_pbase) >=? 0 and s.projections.length <? FACT_CAP {
+        b=fact_project(@s snap.b_pbase snap.b_psel false fact_terms[b].type)
+    }
+    if fact_slot_ref(@s a) <? 0 {
+        if not snap.a_has_c {return blank}
+        ka=1
+        a=snap.a_cval
+    } else {
+        let x=fact_bound_ref(@s a)
+        if not x.wide and x.lo =? x.hi {
+            ka=1
+            a=x.lo
+        }
+    }
+    if kb =? 0 {
+        if fact_slot_ref(@s b) <? 0 {
+            if not snap.b_has_c {return blank}
+            kb=1
+            b=snap.b_cval
+        } else {
+            let y=fact_bound_ref(@s b)
+            if not y.wide and y.lo =? y.hi {
+                kb=1
+                b=y.lo
+            }
+        }
+    }
+    if ka =? 1 and kb =? 1 {return blank}
+    [op ka a kb b]
+}
+fact_either_from_snap=(@s:FactState x:ConditionWord snap_x:FactLeafSnap x_truth:bool y:ConditionWord snap_y:FactLeafSnap y_truth:bool):>void=>{
+    if not fact_either_can_add(@s) {return}
+    let p=fact_leaf_literal_snap(@s x snap_x x_truth)
+    if p[0] =? 'eof' {return}
+    let q=fact_leaf_literal_snap(@s y snap_y y_truth)
+    if q[0] =? 'eof' {return}
+    fact_implication(@s [fact_inverse(p[0]) p[1] p[2] p[3] p[4]] q)
+    fact_implication(@s [fact_inverse(q[0]) q[1] q[2] q[3] q[4]] p)
+}
+fact_either_grouped_snap=(@s:FactState grouped:ConditionWord single:ConditionWord snap_single:FactLeafSnap sense:bool single_truth:bool membership_owner:bool):>void=>$unsafe {
+    let dual=if sense {'or_'} else {'and_'}
+    if nodes.ptr[grouped].kind not=? dual {return}
+    let leaves:array<int64>=[]
+    if not fact_cond_flatten(grouped (not sense) membership_owner @leaves) or leaves.length >? 4 {return}
+    loop leaf in leaves {
+        if nodes.ptr[leaf].kind not=? 'binary' or not fact_comparison_raw(node_op(nodes.ptr[leaf].op_ext)) {return}
+        let budget:ConditionWord=16
+        if nodes.ptr[leaf].aux =? 2 and (node_op(nodes.ptr[leaf].op_ext) =? int32(69) or node_op(nodes.ptr[leaf].op_ext) =? int32(70)) {
+            let a=ConditionWord(nodes.ptr[leaf].a)
+            let b=ConditionWord(nodes.ptr[leaf].b)
+            if nodes.ptr[b].kind =? 'ident' {let tmp=a; a=b; b=tmp}
+            if nodes.ptr[a].kind not=? 'ident' or nodes.ptr[b].kind not=? 'str_lit' {return}
+            if not fact_cond_pure_no_var(a 0 0 membership_owner @budget) or not fact_cond_pure_no_var(b 0 0 membership_owner @budget) {return}
+        } else if not fact_cond_pure_no_var(leaf 0 0 membership_owner @budget) {return}
+    }
+    loop leaf in leaves {
+        if not s.live or not fact_either_can_add(@s) {return}
+        let v=fact_capture(leaf @s)
+        let snap_v=fact_either_snap(v @s)
+        let p=fact_leaf_literal_snap(@s v snap_v (not sense))
+        if p[0] =? 'eof' {continue}
+        let q=fact_leaf_literal_snap(@s single snap_single single_truth)
+        if q[0] =? 'eof' {continue}
+        fact_implication(@s [fact_inverse(p[0]) p[1] p[2] p[3] p[4]] q)
+        fact_implication(@s [fact_inverse(q[0]) q[1] q[2] q[3] q[4]] p)
+    }
+}
 fact_either=(@s:FactState x:ConditionWord @xs:FactState x_truth:bool y:ConditionWord @ys:FactState y_truth:bool):>void=>{
     # (a loop's speculative rounds go without: its header keeps those of entry)
     if not s.live or fact_speculating not=? 0 or s.conditional.length + 2 >? 32 {return}
@@ -803,20 +976,21 @@ fact_implication=(@s:FactState ante:[Tok int64 int64 int64 int64] then:[Tok int6
 # in s, allocating nothing: intervals against a constant, else fact_compare,
 # or (for a disequality antecedent) the just-assumed leaf itself.
 # O(1) or one bounded relation query.
-fact_implied=(s:FactState e:ResultEvidence part:ConditionWord leaf:ConditionWord=0):>bool=>{
-    let r=fact_implications[e.base - 1]
-    let op=if part =? 0 {r.op0} else {r.op1}
-    let x=if part =? 0 {r.a0} else {r.a1}
-    let y=if part =? 0 {r.b0} else {r.b1}
-    let kx=(r.k >> (part * 2)) & 1
-    let ky=(r.k >> (part * 2 + 1)) & 1
+fact_implied=(@s:FactState base:ConditionWord part:ConditionWord leaf:ConditionWord=0):>bool=>$unsafe {
+    let r=fact_implications.ptr + (base - 1)
+    let rk=ConditionWord(r[0].k)
+    let op=if part =? 0 {r[0].op0} else {r[0].op1}
+    let x=ConditionWord(if part =? 0 {r[0].a0} else {r[0].a1})
+    let y=ConditionWord(if part =? 0 {r[0].b0} else {r[0].b1})
+    let kx=(rk >> (part * 2)) & 1
+    let ky=(rk >> (part * 2 + 1)) & 1
     if kx =? 0 and ky =? 0 {
-        if fact_compare(s op x y) =? 1 {return true}
+        if fact_compare_ref(@s op x y) =? 1 {return true}
         if op =? 'ne' and part =? 0 and leaf >? 0 {
-            let lt=fact_terms[leaf]
-            if (lt.op =? 'eq' or lt.op =? 'ne') and ((lt.a =? x and lt.b =? y) or (lt.a =? y and lt.b =? x)) {
-                let lb=fact_bound(s leaf)
-                if not lb.wide and lb.lo =? lb.hi and ((lt.op =? 'eq' and lb.lo =? 0) or (lt.op =? 'ne' and lb.lo =? 1)) {return true}
+            let lt=fact_terms.ptr + leaf
+            if (lt[0].op =? 'eq' or lt[0].op =? 'ne') and ((ConditionWord(lt[0].a) =? x and ConditionWord(lt[0].b) =? y) or (ConditionWord(lt[0].a) =? y and ConditionWord(lt[0].b) =? x)) {
+                let lb=fact_bound_ref(@s leaf)
+                if not lb.wide and lb.lo =? lb.hi and ((lt[0].op =? 'eq' and lb.lo =? 0) or (lt[0].op =? 'ne' and lb.lo =? 1)) {return true}
             }
         }
         return false
@@ -828,23 +1002,25 @@ fact_implied=(s:FactState e:ResultEvidence part:ConditionWord leaf:ConditionWord
         c=x
         op=if op =? 'lt' {Tok.gt} else if op =? 'le' {Tok.ge} else if op =? 'gt' {Tok.lt} else if op =? 'ge' {Tok.le} else {op}
     }
-    let b=fact_bound(s v)
+    let b=fact_bound_ref(@s v)
     if not b.wide {
         if op =? 'lt' {return b.hi <? c}
         if op =? 'le' {return b.hi <=? c}
         if op =? 'gt' {return b.lo >? c}
         if op =? 'ge' {return b.lo >=? c}
         if op =? 'eq' {return b.lo =? c and b.hi =? c}
-        if op =? 'ne' and (b.hi <? c or b.lo >? c or c =? 0 and b.nz and fact_type(fact_terms[v].type) not=? T_U64) {return true}
+        if op =? 'ne' and (b.hi <? c or b.lo >? c or c =? 0 and b.nz and fact_type(ConditionWord(fact_terms.ptr[v].type)) not=? T_U64) {return true}
     }
     if op =? 'ne' and part =? 0 and leaf >? 0 {
-        let lt=fact_terms[leaf]
-        if (lt.op =? 'eq' or lt.op =? 'ne') and lt.a not=? 0 and lt.b not=? 0 {
-            let lb=fact_bound(s leaf)
-            if not lb.wide and lb.lo =? lb.hi and ((lt.op =? 'eq' and lb.lo =? 0) or (lt.op =? 'ne' and lb.lo =? 1)) {
-                let other:ConditionWord=if lt.a =? v {lt.b} else if lt.b =? v {lt.a} else {0}
+        let lt=fact_terms.ptr + leaf
+        let la=ConditionWord(lt[0].a)
+        let lbv=ConditionWord(lt[0].b)
+        if (lt[0].op =? 'eq' or lt[0].op =? 'ne') and la not=? 0 and lbv not=? 0 {
+            let lb=fact_bound_ref(@s leaf)
+            if not lb.wide and lb.lo =? lb.hi and ((lt[0].op =? 'eq' and lb.lo =? 0) or (lt[0].op =? 'ne' and lb.lo =? 1)) {
+                let other:ConditionWord=if la =? v {lbv} else if lbv =? v {la} else {0}
                 if other >? 0 {
-                    let ob=fact_bound(s other)
+                    let ob=fact_bound_ref(@s other)
                     if not ob.wide and ob.lo =? c and ob.hi =? c {return true}
                 }
             }
@@ -857,42 +1033,53 @@ fact_implied=(s:FactState e:ResultEvidence part:ConditionWord leaf:ConditionWord
 # The ordinary leaf still carries its length facts. O(1) indexed lookups.
 fact_guard_text_leaf=(@s:FactState leaf:ConditionWord):>int64=>$unsafe {
     if leaf <=? 0 {return 0}
-    let t=fact_terms[leaf]
-    if t.op not=? 'eof' or t.origin <=? 0 or nodes.ptr[t.origin].kind not=? 'binary' or nodes.ptr[t.origin].aux not=? 2 {return 0}
+    let t=fact_terms.ptr + leaf
+    let orig=ConditionWord(t[0].origin)
+    if t[0].op not=? 'eof' or orig <=? 0 or nodes.ptr[orig].kind not=? 'binary' or nodes.ptr[orig].aux not=? 2 {return 0}
     let pi=fact_projection_find_ref(@s leaf FACT_GUARD_TEXT false)
     if pi <? 0 {return 0}
-    let ii=fact_projection_find_ref(@s s.projections[pi].value FACT_TEXT_ID false)
+    let ii=fact_projection_find_ref(@s ConditionWord(s.projections.ptr[pi].value) FACT_TEXT_ID false)
     if ii <? 0 {return 0}
-    let bit=fact_bound(s leaf)
+    let bit=fact_bound_ref(@s leaf)
     if bit.wide or bit.lo not=? bit.hi {return 0}
-    let word=fc_text_literal(ConditionWord(nodes.ptr[t.origin].b))
-    if word <? 0 {word=fc_text_literal(ConditionWord(nodes.ptr[t.origin].a))}
+    let word=fc_text_literal(ConditionWord(nodes.ptr[orig].b))
+    if word <? 0 {word=fc_text_literal(ConditionWord(nodes.ptr[orig].a))}
     if word <? 0 {return 0}
-    let equal=(bit.lo =? 1) =? (node_op(nodes.ptr[t.origin].op_ext) =? int32(69))
-    let test=fact_new(@s fact_domain(T_BOOL) FactTerm(if equal {Tok.eq} else {Tok.ne} s.projections[ii].value fact_constant(@s word)))
+    let equal=(bit.lo =? 1) =? (node_op(nodes.ptr[orig].op_ext) =? int32(69))
+    let tid=ConditionWord(s.projections.ptr[ii].value)
+    let test=fact_new(@s fact_domain(T_BOOL) FactTerm(if equal {Tok.eq} else {Tok.ne} tid fact_constant(@s word)))
     fact_assume(@s test true)
     test
 }
 
-# Whether leaf condition v tests a value implication e's antecedent reads.
-fact_implication_reads=(e:ResultEvidence v:ConditionWord):>bool=>$unsafe {
-    let r=fact_implications.ptr[e.base - 1]
-    let t=fact_terms.ptr[v]
-    let k0=r.k & 1 =? 0
-    let k1=r.k & 2 =? 0
-    if v not=? 0 and ((k0 and r.a0 =? v) or (k1 and r.b0 =? v)) {return true}
-    if t.a not=? 0 and ((k0 and r.a0 =? t.a) or (k1 and r.b0 =? t.a)) {return true}
-    t.b not=? 0 and ((k0 and r.a0 =? t.b) or (k1 and r.b0 =? t.b))
+# Whether leaf condition v tests a value implication's antecedent reads.
+fact_implication_reads=(base:ConditionWord v:ConditionWord):>bool=>$unsafe {
+    let r=fact_implications.ptr + (base - 1)
+    let t=fact_terms.ptr + v
+    let rk=ConditionWord(r[0].k)
+    let k0=(rk & 1) =? 0
+    let k1=(rk & 2) =? 0
+    let ra0=ConditionWord(r[0].a0)
+    let rb0=ConditionWord(r[0].b0)
+    if v not=? 0 and ((k0 and ra0 =? v) or (k1 and rb0 =? v)) {return true}
+    let ta=ConditionWord(t[0].a)
+    if ta not=? 0 and ((k0 and ra0 =? ta) or (k1 and rb0 =? ta)) {return true}
+    let tb=ConditionWord(t[0].b)
+    tb not=? 0 and ((k0 and ra0 =? tb) or (k1 and rb0 =? tb))
 }
-# Assume implication e's consequent in s.
-fact_imply=(@s:FactState e:ResultEvidence):>void=>{
-    let r=fact_implications[e.base - 1]
-    let a_const=r.k & 4 not=? 0
-    let b_const=r.k & 8 not=? 0
-    let u64=not a_const and fact_type(fact_terms[r.a1].type) =? T_U64 or not b_const and fact_type(fact_terms[r.b1].type) =? T_U64
-    let a=if not a_const {r.a1} else if u64 {fact_new(@s FactBound(r.a1 r.a1 r.a1 not=? (-9223372036854775807 - 1)) FactTerm(type=T_U64))} else {fact_constant(@s r.a1)}
-    let b=if not b_const {r.b1} else if u64 {fact_new(@s FactBound(r.b1 r.b1 r.b1 not=? (-9223372036854775807 - 1)) FactTerm(type=T_U64))} else {fact_constant(@s r.b1)}
-    fact_assume(@s fact_new(@s fact_domain(T_BOOL) FactTerm(r.op1 a b)) true)
+# Assume implication's consequent in s.
+fact_imply=(@s:FactState base:ConditionWord):>void=>$unsafe {
+    let r=fact_implications.ptr + (base - 1)
+    let rk=ConditionWord(r[0].k)
+    let op1=r[0].op1
+    let ra1=ConditionWord(r[0].a1)
+    let rb1=ConditionWord(r[0].b1)
+    let a_const=(rk & 4) not=? 0
+    let b_const=(rk & 8) not=? 0
+    let u64=(not a_const and fact_type(ConditionWord(fact_terms.ptr[ra1].type)) =? T_U64) or (not b_const and fact_type(ConditionWord(fact_terms.ptr[rb1].type)) =? T_U64)
+    let a=if not a_const {ra1} else if u64 {fact_new(@s FactBound(ra1 ra1 ra1 not=? (-9223372036854775807 - 1)) FactTerm(type=T_U64))} else {fact_constant(@s ra1)}
+    let b=if not b_const {rb1} else if u64 {fact_new(@s FactBound(rb1 rb1 rb1 not=? (-9223372036854775807 - 1)) FactTerm(type=T_U64))} else {fact_constant(@s rb1)}
+    fact_assume(@s fact_new(@s fact_domain(T_BOOL) FactTerm(op1 a b)) true)
 }
 # Assume an optional's or union's tag is (or is not) wanted.
 fact_tag=(@s:FactState value:ConditionWord wanted:ConditionWord truth:bool):>void=>{

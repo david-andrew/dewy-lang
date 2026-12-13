@@ -335,23 +335,31 @@ signature_finish=(decl:int64 @sig:FnSig shaped:bool mask:int64):>void=>$unsafe {
     let all_prim=true
     let any_ref_shape=false
     if need_prim {
+        let tp0=types.ptr
         let sr0=TypeHookWord(sig.ret)
         all_prim=sr0 <=? TypeHookWord(tb_prim_hi)
         if not all_prim {
-            let srk0=types.ptr[sr0].kind
-            if srk0 =? 'refined' or srk0 =? 'var' or srk0 =? 'array' or srk0 =? 'fixed' or srk0 =? 'opt' or srk0 =? 'generator' or srk0 =? 'tuple' {any_ref_shape=true}
+            let srk0=tp0[sr0].kind
+            if srk0 =? 'refined' or srk0 =? 'var' or srk0 =? 'generator' or srk0 =? 'tuple' {any_ref_shape=true}
+            else if srk0 =? 'array' or srk0 =? 'fixed' or srk0 =? 'opt' {
+                let ek0=tp0[TypeHookWord(tp0[sr0].elem)].kind
+                if ek0 =? 'refined' or ek0 =? 'var' or ek0 =? 'array' or ek0 =? 'fixed' or ek0 =? 'opt' or ek0 =? 'generator' or ek0 =? 'tuple' {any_ref_shape=true}
+            }
         }
         let np0=sig.params.length
         if np0 >? 0 and (all_prim or (refine_active and not any_ref_shape)) {
             let pp0=sig.params.ptr
-            let tp0=types.ptr
             loop i in [0..np0) {
                 let pi=pp0[i]
                 if pi >? TypeHookWord(tb_prim_hi) {
                     all_prim=false
                     if not refine_active {break}
                     let pk0=tp0[pi].kind
-                    if pk0 =? 'refined' or pk0 =? 'var' or pk0 =? 'array' or pk0 =? 'fixed' or pk0 =? 'opt' or pk0 =? 'generator' or pk0 =? 'tuple' {any_ref_shape=true; break}
+                    if pk0 =? 'refined' or pk0 =? 'var' or pk0 =? 'tuple' {any_ref_shape=true; break}
+                    if pk0 =? 'array' or pk0 =? 'fixed' or pk0 =? 'opt' or pk0 =? 'generator' {
+                        let ek0=tp0[TypeHookWord(tp0[pi].elem)].kind
+                        if ek0 =? 'refined' or ek0 =? 'var' or ek0 =? 'array' or ek0 =? 'fixed' or ek0 =? 'opt' or ek0 =? 'generator' or ek0 =? 'tuple' {any_ref_shape=true; break}
+                    }
                 }
             }
         }

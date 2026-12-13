@@ -3,7 +3,7 @@ from p"coerce_expression.dewy" import (coerce)
 from p"coercion_queries.dewy" import (can_coerce)
 
 from p"node_store.dewy" import (Node node_aux2)
-from p"checker_types.dewy" import (TypeInfo StructInfo TK tf_nd_seen)
+from p"checker_types.dewy" import (TypeInfo StructInfo TK enum_int_cast_flags enum_int_cast_seen tf_nd_seen)
 from p"source_types.dewy" import SrcFile
 from p"type_inference.dewy" import (tu_prune tu_equal tu_unify)
 from p"type_constructors.dewy" import tb_mk_array
@@ -236,7 +236,15 @@ xc_check=(n:XCWord expected:XCWord):>CheckerCastResult=>$unsafe {
         if fk not=? tk and not pos_in_lib(xc_nodes[0].ptr[n].pos) {cast_error(n a ft tt 5)}
     }
     if fk =? 'enum_' and not xc_union(ft) and tk =? 'int_' {ok=true}
-    if fk =? 'int_' and tk =? 'enum_' and not xc_union(tt) {ok=true}
+    if fk =? 'int_' and tk =? 'enum_' and not xc_union(tt) {
+        ok=true
+        let si=XCWord(xc_types[0].ptr[tt].st)
+        if si >? 0 {
+            enum_int_cast_seen=true
+            if si >=? enum_int_cast_flags.length {enum_int_cast_flags.resize(si + 1)}
+            enum_int_cast_flags[si]=uint8(1)
+        }
+    }
     # A string-literal union's word is its member's place in one spelling of the set.
     if ok and (fk =? 'enum_' or tk =? 'enum_') and xc_dewy(n) and not pos_in_lib(xc_nodes[0].ptr[n].pos) {
         let set=if fk =? 'enum_' {ft} else {tt}

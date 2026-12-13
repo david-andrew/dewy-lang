@@ -366,11 +366,8 @@ bk_expand_when_slow=(b:BWord n0:BWord):>BWord=>$unsafe {
 # A block (its statements' tests are written out: a call costs more than they do;
 # NF_LOOP_SETUP 131072, NF_FLOW_RETURNS 1073741824, NF_DISCARD 8; sinks: body
 # 2, bind 6), its value's type when want_value.
-bk_block=(b:BWord expected:BWord want_value:bool):>BWord=>$unsafe {
-    # (a lowered combined loop is a statement wherever it stands: its body's values go where
-    # the loop's own would, to the enclosing collector or body, as a single-header loop's do)
-    # Mark synthetic sequencing unscoped only after parsing: parser-level lifting
-    # would detach the receiving context. Ownership/lowering still see the scope.
+bk_block_full=(b:BWord expected:BWord want_value:bool):>BWord=>$unsafe {
+    if b <? -999999 {return bk_block_full(0 expected want_value)}
     let bn0=bk_nodes[0].ptr + b
     let b_oe=bn0[0].op_ext
     if (b_oe >> uint32(8)) not=? uint32(0) {
@@ -451,4 +448,37 @@ bk_block=(b:BWord expected:BWord want_value:bool):>BWord=>$unsafe {
     # (a value's `$__drop__` may run here, and write a global)
     if narrow_hooked {narrow_after_hooks(pos)}
     result
+}
+bk_block=(b:BWord expected:BWord want_value:bool):>BWord=>$unsafe {
+    if want_value or bk_body_mode[0] >=? 0 or narrow_hooked {return bk_block_full(b expected want_value)}
+    let bn=bk_nodes[0].ptr + b
+    let bflags=BWord(bn[0].flags)
+    if (bn[0].op_ext >> uint32(8)) not=? uint32(0) or (bflags & 12) not=? 0 or bn[0].aux =? 5 {
+        return bk_block_full(b expected want_value)
+    }
+    let n=BWord(bn[0].nlist)
+    if n >? 0 and node_has_when and ((bflags & 8192) not=? 0 or not node_when_known) {
+        return bk_block_full(b expected want_value)
+    }
+    if bk_arm_next[0] not=? 0 {bk_arm_next[0]=0}
+    if bk_bind_next[0] not=? 0 {bk_bind_next[0]=0}
+    bn[0].aux=0
+    if n =? 0 {
+        let res0=bk_void_type[0]
+        bn[0].type=int32<overflow='wrap'>(res0)
+        if bk_watch[0].sibling_flow >? 0 {block_sibling(b 0 4)}
+        return res0
+    }
+    let mark=bk_scopes[0].entries.length
+    let saved_block=bk_sibling_block[0]
+    let saved_index=bk_sibling_index[0]
+    bk_sibling_block[0]=b
+    bk_stmt_loop_plain(b n)
+    if bk_watch[0].sibling_flow >? 0 {block_sibling(b 0 4)}
+    bk_sibling_block[0]=saved_block
+    bk_sibling_index[0]=saved_index
+    let res=bk_void_type[0]
+    bk_nodes[0].ptr[b].type=int32<overflow='wrap'>(res)
+    if bk_scopes[0].entries.length not=? mark {scope_reset(mark)}
+    res
 }

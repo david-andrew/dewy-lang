@@ -2796,7 +2796,6 @@ can_cmp_load=(ins:ptr<Ins> nx:ptr<Ins>):>bool=>$unsafe {
     let size=XWord(ins[0].c) & 15
     if size =? 8 {return true}
     let eq_op=nop =? 'eq' or nop =? 'ne'
-    if not eq_op and na not=? d {return false}
     let other=if na =? d {nb} else {na}
     if vloc[other] not=? LOC_CONST {return false}
     let value=vcval[other]
@@ -6485,7 +6484,7 @@ x_compare_fused=(pos:XWord ins:ptr<Ins>):>bool=>$unsafe {
     let d=XWord(ins[0].dst)
     let a=XWord(ins[0].a)
     let bb=XWord(ins[0].b)
-    if is_icmp(op) and cmp_load <? 0 and vloc[a] =? LOC_CONST and vloc[bb] not=? LOC_CONST and fits32(vcval[a]) {
+    if is_icmp(op) and vloc[a] =? LOC_CONST and vloc[bb] not=? LOC_CONST and (fits32(vcval[a]) or (cmp_load >=? 0 and (XWord(xe_instructions[cmp_load].c) & 15) <? 8)) {
         let tmp=a; a=bb; bb=tmp; op=swap_icmp(op)
     }
     # fuse with a following if/brif or select that is the only user
@@ -6622,7 +6621,7 @@ x_emit_eq=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
     let d=XWord(ins[0].dst)
     let a=XWord(ins[0].a)
     let bb=XWord(ins[0].b)
-    if cmp_load <? 0 and vloc[a] =? LOC_CONST and vloc[bb] not=? LOC_CONST and fits32(vcval[a]) {
+    if vloc[a] =? LOC_CONST and vloc[bb] not=? LOC_CONST and (fits32(vcval[a]) or (cmp_load >=? 0 and (XWord(xe_instructions[cmp_load].c) & 15) <? 8)) {
         let tmp=a; a=bb; bb=tmp; op=swap_icmp(op)
     }
     let cc=icc_for(op)
@@ -8563,6 +8562,7 @@ x_emit_loop=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
 }
 let x_cold_ifs:array<int64>=[] # 6 words per deferred noreturn if: fix0, fix1, start, end, reload_pos, reload_at
 let x_cold_blks:array<int64>=[] # 7 words per deferred cold block: depth, f0, f1, f2, start, end, resume_ip
+let x_cold_arrlen:array<int64>=[] # 7 words per deferred null arrlen branch: null_fix, hot_fix, resolved_tgt, resume_ip, null_cc, op_reg, spill_disp
 let x_in_cold=false
 let xe_split_cold=false
 let x_cold_hot_end:XWord=0
@@ -8884,6 +8884,8 @@ x_try_fuse_arrlen_branch=(pos:XWord ins:ptr<Ins> r:XWord):>bool=>$unsafe {
     let is_const=false
     let kv:XWord=0
     let null_cond=false
+    let use_cold_null=false
+    let null_cond_cc:XWord=0
     if ol =? LOC_CONST {
         kv=vcval[other]
         if not fits32(kv) {return false}
@@ -8905,6 +8907,20 @@ x_try_fuse_arrlen_branch=(pos:XWord ins:ptr<Ins> r:XWord):>bool=>$unsafe {
     else if (ol >=? 0 and ol <? XMM) or ol =? LOC_SPILL {
         if op_f =? 'leu' {null_cond=true}
         else if op_f =? 'gtu' {null_cond=false}
+        else if xe_opt_release and not xe_debug and not keep_r and not x_sw_active and (ol >=? 0 or not x_lazy_vsave_frame) {
+            use_cold_null=true
+            null_cond_cc=match op_f {
+                <'eq'> => CC_E
+                <'ne'> => CC_NE
+                <'gts'> => CC_L
+                <'les'> => CC_GE
+                <'lts'> => CC_G
+                <'ges'> => CC_LE
+                <'ltu'> => CC_NE
+                <'geu'> => CC_E
+                _ => {return false}
+            }
+        }
         else {return false}
     }
     else {return false}
@@ -9064,6 +9080,87 @@ x_try_fuse_arrlen_branch=(pos:XWord ins:ptr<Ins> r:XWord):>bool=>$unsafe {
     let null_takes=if is_brif or cold_end >=? 0 {null_cond} else {not null_cond}
     let branch_cc=if is_brif or cold_end >=? 0 {icc(op_f)} else {icc(op_f) xor 1}
     if not is_brif and cold_end <? 0 and xctl_n >=? xctl_cap {xctl_grow()}
+    if use_cold_null {
+        let null_branch_cc=if is_brif or cold_end >=? 0 {null_cond_cc} else {null_cond_cc xor 1}
+        x_branch_pos=bpos
+        if x_loop_depth >? 0 {cmp_branch_pad(9)}
+        x_branch_pos=-1
+        op_rr(0x85  true  rp  rp)
+        let null_fix=jcc32(CC_E)
+        x_padding_floor=XWord(x_code[0].length)
+        let ro:XWord=0
+        let oreg:XWord=0
+        let sdisp:XWord=0
+        if ol >=? 0 and ol <? XMM {
+            ro=ol
+            oreg=ol
+        }
+        else {
+            ld(RCX  other)
+            ro=RCX
+            if rsp_frame {
+                oreg=-2
+                sdisp=xe_spill[other] + frame_size + rsp_extra
+            }
+            else {
+                oreg=-1
+                sdisp=xe_spill[other]
+            }
+        }
+        let sib:XWord=if (rp & 7) =? 4 {1} else {0}
+        let span:XWord=4 + sib
+        x_branch_pos=bpos
+        if x_loop_depth >? 0 {cmp_branch_pad(span + 6)}
+        x_branch_pos=-1
+        op_rm(0x39  true  ro  rp  8)
+        let hot_fix:XWord=-1
+        let resolved_tgt:XWord=-1
+        if is_brif {
+            let depth=XWord(ib[0].imm)
+            let tc=xctl_n - 1 - depth
+            if xctl_p[tc].kind =? 1 {
+                resolved_tgt=xctl_p[tc].start
+                branch_target_jcc(bpos  depth  branch_cc)
+            }
+            else {
+                hot_fix=if bpos >=? 0 and x_short_fwd_ex(bpos + 1  depth  false  0) {jcc8(branch_cc)} else {jcc32(branch_cc)}
+                xctl_add_fix(tc  hot_fix)
+            }
+            x_skip_end=bpos
+        }
+        else if cold_end >=? 0 {
+            hot_fix=jcc32(branch_cc)
+            x_cold_ifs.push(hot_fix)
+            x_cold_ifs.push(-1)
+            x_cold_ifs.push(bpos + 1)
+            x_cold_ifs.push(cold_end)
+            x_cold_ifs.push(-1)
+            x_cold_ifs.push(-1)
+            x_skip_end=cold_end
+        }
+        else {
+            let arr_short_if=x_short_fwd_ex(bpos + 1  0  true  0)
+            hot_fix=if arr_short_if {jcc8(branch_cc)} else {jcc32(branch_cc)}
+            let cp=xctl_p + xctl_n
+            cp[0].kind=2
+            cp[0].fix_head=-1
+            cp[0].ifx0=hot_fix
+            cp[0].nifx=1
+            cp[0].start=XWord(x_code[0].length)
+            xctl_n += 1
+            x_skip_end=bpos
+        }
+        let resume_ip=XWord(x_code[0].length)
+        x_padding_floor=resume_ip
+        x_cold_arrlen.push(null_fix)
+        x_cold_arrlen.push(hot_fix)
+        x_cold_arrlen.push(resolved_tgt)
+        x_cold_arrlen.push(resume_ip)
+        x_cold_arrlen.push(null_branch_cc)
+        x_cold_arrlen.push(oreg)
+        x_cold_arrlen.push(sdisp)
+        return true
+    }
     x_branch_pos=bpos
     if x_loop_depth >? 0 {cmp_branch_pad(9)}
     x_branch_pos=-1
@@ -10653,6 +10750,108 @@ x64_emit_prep_cold=():>void=>$unsafe {
     if XWord(save_list.length) >? 1 {save_list.sort(key=(v:int64):>int64=>live_start(v))}
 }
 
+x64_emit_cold_arrlen=():>void=>$unsafe {
+    x_in_cold=true
+    x_sav_dom_mask=0
+    x_padding_floor=XWord(x_code[0].length)
+    let ap=x_cold_arrlen.ptr
+    let na=XWord(x_cold_arrlen.length)
+    let ai:XWord=0
+    loop ai <? na {
+        let null_fix=ap[ai]
+        let hot_fix=ap[ai + 1]
+        let tgt=ap[ai + 2]
+        let resume_ip=ap[ai + 3]
+        let ncc=ap[ai + 4]
+        let oreg=ap[ai + 5]
+        let sdisp=ap[ai + 6]
+        let cur=XWord(x_code[0].length)
+        if xe_split_cold {
+            x_padding_floor=cur
+            x_fn_cold_in.push(null_fix)
+            x_fn_cold_in.push(cur - x_cold_hot_end)
+            x_fn_cold_in.push(0)
+        }
+        else {
+            patch_here(null_fix)
+        }
+        let tgt_in_cold=false
+        if tgt <? 0 {
+            let bytes=x_code[0].ptr
+            if hot_fix >=? X_FIX_REL8 {
+                let fp=hot_fix & 0x3FFFFFFF
+                let d8=XWord(((bytes + fp) as ptr<int8>)[0])
+                tgt=fp + 1 + d8
+            }
+            else {
+                let found_cold=false
+                if xe_split_cold {
+                    let inp=x_fn_cold_in.ptr
+                    let inn=XWord(x_fn_cold_in.length)
+                    let k:XWord=0
+                    loop k <? inn {
+                        if XWord(inp[k]) =? hot_fix {
+                            tgt=x_cold_hot_end + XWord(inp[k + 1]) + XWord(inp[k + 2])
+                            tgt_in_cold=true
+                            found_cold=true
+                            break
+                        }
+                        k += 3
+                    }
+                }
+                if not found_cold {
+                    let b0=bytes[hot_fix - 2]
+                    if b0 =? 0x0F {
+                        let d32=XWord(((bytes + hot_fix) as ptr<int32>)[0])
+                        tgt=hot_fix + 4 + d32
+                    }
+                    else if b0 =? 0x90 {
+                        let d8=XWord(((bytes + hot_fix) as ptr<int8>)[0])
+                        tgt=hot_fix + 1 + d8
+                    }
+                    else if b0 =? 0x66 {
+                        let d8=XWord(((bytes + hot_fix + 1) as ptr<int8>)[0])
+                        tgt=hot_fix + 2 + d8
+                    }
+                    else {
+                        let d8=XWord(((bytes + hot_fix - 1) as ptr<int8>)[0])
+                        tgt=hot_fix + d8
+                    }
+                }
+            }
+        }
+        if oreg >=? 0 {
+            op_rr(0x85  true  oreg  oreg)
+        }
+        else {
+            let base:XWord=if oreg =? -2 {RSP} else {RBP}
+            rex(true  0  0  base  false)
+            b(0x83)
+            mem(7  base  sdisp)
+            b(0)
+        }
+        if xe_split_cold {
+            if tgt_in_cold {
+                patch_branch(jcc32(ncc)  tgt)
+            }
+            else {
+                let jt=jcc32(ncc)
+                x_fn_cold_out.push(jt - x_cold_hot_end)
+                x_fn_cold_out.push(tgt)
+            }
+            let jr=jmp32()
+            x_fn_cold_out.push(jr - x_cold_hot_end)
+            x_fn_cold_out.push(resume_ip)
+        }
+        else {
+            patch_branch(jcc32(ncc)  tgt)
+            jmp_back(resume_ip)
+        }
+        ai += 7
+    }
+    x_in_cold=false
+}
+
 x64_emit_finish_cold=():>void=>$unsafe {
     if xe_ncode <? -999999 {x64_emit_finish_cold(); return}
     if XWord(x_cold_ifs.length) >? 0 {x64_emit_cold_ifs(xe_instructions  xe_fused  x_has_narrow32  x_has_overflow_pair)}
@@ -10660,6 +10859,7 @@ x64_emit_finish_cold=():>void=>$unsafe {
         let nsaves=XWord(save_list.length)
         x64_emit_cold_blks(xe_instructions  call_pos.ptr as ptr<XWord>  XWord(call_pos.length)  save_list.ptr as ptr<XWord>  nsaves  nsaves >? 0  xe_fused  x_has_narrow32  x_has_overflow_pair)
     }
+    if XWord(x_cold_arrlen.length) >? 0 {x64_emit_cold_arrlen()}
     if XWord(x_int_fail.length) >? 0 {x64_emit_int_fail()}
 }
 
@@ -10859,6 +11059,7 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
     if x_int_fail.length >? 0 {x_int_fail.clear()}
     if x_cold_ifs.length >? 0 {x_cold_ifs.clear()}
     if x_cold_blks.length >? 0 {x_cold_blks.clear()}
+    if x_cold_arrlen.length >? 0 {x_cold_arrlen.clear()}
     x_skip_end=-1
     x_in_cold=false
     x_fn_cold_off=0
@@ -11395,7 +11596,7 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
         x_sw_no_scratch=false
         x_sw_restore_params()
     }
-    if (x_cold_ifs.length | x_cold_blks.length | x_int_fail.length) not=? 0 {
+    if (x_cold_ifs.length | x_cold_blks.length | x_cold_arrlen.length | x_int_fail.length) not=? 0 {
         if xe_split_cold {x64_emit_and_extract_cold()}
         else {x64_emit_finish_cold()}
     }

@@ -37,6 +37,14 @@ from p"type_constructors.dewy" import (tb_packed_seen)
 
 CoercionQueriesWord:type=int64<overflow='wrap'>
 
+can_coerce_struct_diff=(n:int64 from0:int64 to0:int64):>bool=>$unsafe {
+    if n <? -999999 {return can_coerce_struct_diff(0 from0 to0)}
+    if not bundled_rational_type(to0) and not bundled_word_rational_type(to0) and not (tb_packed_seen and is_nd(from0) and is_nd(to0)) {
+        return n >? 0 and integer_range_conversion(from0 to0)
+    }
+    can_coerce_slow(n from0 to0)
+}
+
 can_coerce=(n:int64 from0:int64 to0:int64):>bool=>$unsafe {
     if from0 =? to0 {return true}
     let tp=types.ptr
@@ -53,8 +61,8 @@ can_coerce=(n:int64 from0:int64 to0:int64):>bool=>$unsafe {
         if fk =? 'struct_' and tk =? 'struct_' and intersection_parts.length =? 0 {
             let d1=structs.ptr[CoercionQueriesWord(tp[from0].st)].decl
             let d2=structs.ptr[CoercionQueriesWord(tp[to0].st)].decl
-            if d1 >? 0 and d2 >? 0 and d1 not=? d2 and not bundled_rational_type(to0) and not bundled_word_rational_type(to0) and not (tb_packed_seen and is_nd(from0) and is_nd(to0)) {
-                return n >? 0 and integer_range_conversion(from0 to0)
+            if d1 >? 0 and d2 >? 0 and d1 not=? d2 {
+                return can_coerce_struct_diff(n from0 to0)
             }
         }
         if fk not=? tk and str_sets.length <=? 1 {

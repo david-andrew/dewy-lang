@@ -677,24 +677,9 @@ fsp_visit_dag=(c:SlicePrepWord n:SlicePrepWord):>void=>$unsafe {
     }
 }
 
-fsp_visit_child=(c:SlicePrepWord n:SlicePrepWord skip_mode:SlicePrepWord):>void=>$unsafe {
-    let mstamp=mark_stamp_p
-    let mgen=mark_gen
-    if mstamp[c] =? mgen {
-        fsp_visit_dag(c n)
-        return
-    }
-    mstamp[c]=mgen
-    mark_head_p[c]=int32<overflow='wrap'>(n)
-    let mh=fsp_mt_h
-    let mn=mh[1]
-    if mn <? mh[2] {
-        mh[1]=mn + 1
-        let md=(mh + 3) as ptr<int32>
-        md[mn]=int32<overflow='wrap'>(c)
-    } else {
-        fsp_grow_buf(0 c 0)
-    }
+fsp_visit_child_grow=(c:SlicePrepWord n:SlicePrepWord skip_mode:SlicePrepWord):>void=>$unsafe {
+    if c <? -999999 {fsp_visit_child_grow(0 n skip_mode); return}
+    fsp_grow_buf(0 c 0)
     if skip_mode not=? 0 and FSP_L1_KTAB[((nodes.ptr + c) as ptr<uint8>)[0]] =? uint8(0) {
         if skip_mode =? 1 or c >=? exact_marks.length or ((exact_marks.ptr[c] & uint8(138)) =? uint8(0) and (skip_mode =? 2 or c >=? exact_rep_demands.length or not exact_rep_demands.ptr[c])) {
             mark_flags_p[c]=uint8(FACT_MEMBER)
@@ -708,26 +693,55 @@ fsp_visit_child=(c:SlicePrepWord n:SlicePrepWord skip_mode:SlicePrepWord):>void=
         wh[1]=wn + 1
         let wd=(wh + 3) as ptr<int64>
         wd[wn]=c
-    } else {
-        fsp_grow_buf(1 c 0)
+        return
     }
+    fsp_grow_buf(1 c 0)
+}
+fsp_visit_child=(c:SlicePrepWord n:SlicePrepWord skip_mode:SlicePrepWord):>void=>$unsafe {
+    let mstamp=mark_stamp_p
+    let mgen=mark_gen
+    if mstamp[c] =? mgen {
+        fsp_visit_dag(c n)
+        return
+    }
+    mstamp[c]=mgen
+    mark_head_p[c]=int32<overflow='wrap'>(n)
+    let mh=fsp_mt_h
+    let mn=mh[1]
+    if mn >=? mh[2] {
+        fsp_visit_child_grow(c n skip_mode)
+        return
+    }
+    mh[1]=mn + 1
+    let md=(mh + 3) as ptr<int32>
+    md[mn]=int32<overflow='wrap'>(c)
+    if skip_mode not=? 0 and FSP_L1_KTAB[((nodes.ptr + c) as ptr<uint8>)[0]] =? uint8(0) {
+        if skip_mode =? 1 or c >=? exact_marks.length or ((exact_marks.ptr[c] & uint8(138)) =? uint8(0) and (skip_mode =? 2 or c >=? exact_rep_demands.length or not exact_rep_demands.ptr[c])) {
+            mark_flags_p[c]=uint8(FACT_MEMBER)
+            return
+        }
+    }
+    mark_flags_p[c]=uint8(0)
+    let wh=fsp_wk_h
+    let wn=wh[1]
+    if wn <? wh[2] {
+        wh[1]=wn + 1
+        let wd=(wh + 3) as ptr<int64>
+        wd[wn]=c
+        return
+    }
+    fsp_grow_buf(1 c 0)
 }
 fsp_visit_list=(l0:SlicePrepWord walk:SlicePrepWord n:SlicePrepWord skip_mode:SlicePrepWord):>void=>$unsafe {
     let mstamp=mark_stamp_p
     let mgen=mark_gen
-    let mhead=mark_head_p
-    let mflags=mark_flags_p
     let mh=fsp_mt_h
     let wh=fsp_wk_h
     let np=nodes.ptr
-    let lp=lists.ptr
-    let em_p=exact_marks.ptr
-    let em_n=SlicePrepWord(exact_marks.length)
-    let erd_p=exact_rep_demands.ptr
-    let erd_n=SlicePrepWord(exact_rep_demands.length)
+    let lp=lists.ptr + l0
     let i:SlicePrepWord=0
     loop i <? walk {
-        let c=SlicePrepWord(lp[l0 + i])
+        let c=SlicePrepWord(lp[i])
         i += 1
         if c =? 0 {continue}
         if mstamp[c] =? mgen {
@@ -735,7 +749,7 @@ fsp_visit_list=(l0:SlicePrepWord walk:SlicePrepWord n:SlicePrepWord skip_mode:Sl
             continue
         }
         mstamp[c]=mgen
-        mhead[c]=int32<overflow='wrap'>(n)
+        mark_head_p[c]=int32<overflow='wrap'>(n)
         let mn=mh[1]
         if mn <? mh[2] {
             mh[1]=mn + 1
@@ -746,12 +760,12 @@ fsp_visit_list=(l0:SlicePrepWord walk:SlicePrepWord n:SlicePrepWord skip_mode:Sl
             mh=fsp_mt_h
         }
         if skip_mode not=? 0 and FSP_L1_KTAB[((np + c) as ptr<uint8>)[0]] =? uint8(0) {
-            if skip_mode =? 1 or c >=? em_n or ((em_p[c] & uint8(138)) =? uint8(0) and (skip_mode =? 2 or c >=? erd_n or not erd_p[c])) {
-                mflags[c]=uint8(FACT_MEMBER)
+            if skip_mode =? 1 or c >=? exact_marks.length or ((exact_marks.ptr[c] & uint8(138)) =? uint8(0) and (skip_mode =? 2 or c >=? exact_rep_demands.length or not exact_rep_demands.ptr[c])) {
+                mark_flags_p[c]=uint8(FACT_MEMBER)
                 continue
             }
         }
-        mflags[c]=uint8(0)
+        mark_flags_p[c]=uint8(0)
         let wn=wh[1]
         if wn <? wh[2] {
             wh[1]=wn + 1

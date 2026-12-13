@@ -1,6 +1,7 @@
 from p"@lib/core/math.jo" import (f64_bits)
 from p"facts_index_proofs.dewy" import (fact_storage_loop)
 from p"checker_state.dewy" import (local_env_off local_set_vreg local_vreg)
+from p"checker_types.dewy" import (enum_int_cast_flags enum_int_cast_seen)
 from p"checks_index_hooks.dewy" import (str_slice_loop_fns)
 $runtime_checks
 from p"proof_check.dewy" import (proof_check proof_narrowed_unwrap proof_violation proof_guard proof_index proof_static proof_call_target proof_call_divisor proof_call_power proof_library_panic proof_record proof_record_after)
@@ -1933,8 +1934,18 @@ gen_match_switch=(m:LGWord st0:LGWord rs:LGWord rtp:LGWord val:bool):>bool=>$uns
         layout(st);
         let si:LGWord=LGWord(types.ptr[st].st)
         let nv:LGWord=LGWord(structs.ptr[si].nvariants)
-        if not structs.ptr[si].simple_enum and nv >? 0 and nv <=? 256 and lo >=? 0 and hi <? nv {
-            if nv <=? span + 32 or (lo =? 0 and hi =? nv - 1) {
+        let dense_enum=nv >? 0 and nv <=? 256 and lo >=? 0 and hi <? nv
+        if dense_enum and structs.ptr[si].simple_enum {
+            if enum_int_cast_seen and si <? enum_int_cast_flags.length and enum_int_cast_flags.ptr[si] not=? uint8(0) {dense_enum=false}
+            else {
+                let v0:LGWord=LGWord(structs.ptr[si].variants)
+                loop v in [0..nv) {
+                    if variants.ptr[v0 + v].value not=? v {dense_enum=false; break}
+                }
+            }
+        }
+        if dense_enum {
+            if nv <=? span + 32 or nv <=? 128 or (lo =? 0 and hi =? nv - 1) {
                 lo=0
                 hi=nv - 1
                 span=nv

@@ -123,6 +123,351 @@ fact_struct_field_type=(st:LoopWord sel:LoopWord):>LoopWord=>$unsafe {
     0
 }
 
+fact_lh_nonscalar_counter=(@entry:FactState @back:FactState i:LoopWord original:LoopWord bv:LoopWord t:LoopWord):>void=>$unsafe {
+    if i <? -999999 {fact_lh_nonscalar_counter(@entry @back 0 original bv t); return}
+    let st=fact_type(t)
+    let k=types.ptr[st].kind
+    if k =? 'array' {
+        # (arrays the loop pushes to together: their lengths, selector LH_LENGTH)
+        let ei=fact_projection_find_ref(@entry entry.bindings.ptr[original].value (-1) false)
+        let bi=fact_projection_find_ref(@back bv (-1) false)
+        if ei >=? 0 and bi >=? 0 and entry.projections.ptr[ei].value not=? back.projections.ptr[bi].value {
+            let fb=fact_bound_ref(@entry entry.projections.ptr[ei].value)
+            if not fb.wide and fb.lo =? fb.hi {
+                if lh_field_counters.length >=? FACT_LOCKSTEP_CAP {fact_drop_limit()}
+                else {lh_field_counters.push([i LH_LENGTH entry.projections.ptr[ei].value back.projections.ptr[bi].value])}
+            }
+        }
+    }
+    else if k =? 'struct_' {
+        if lh_field_counters.length >=? FACT_LOCKSTEP_CAP {fact_drop_limit(); return}
+        let ev_base=entry.bindings.ptr[original].value
+        let pi=fact_projection_first_ref(@entry ev_base)
+        loop pi >=? 0 {
+            if lh_field_counters.length >=? FACT_LOCKSTEP_CAP {fact_drop_limit(); break}
+            let fp=entry.projections.ptr[pi]
+            pi=fact_projection_after_ref(@entry pi)
+            if fp.element or fp.selector <? 0 {continue}
+            let ft=fact_struct_field_type(st fp.selector)
+            if ft =? 0 or not fact_scalar(ft) or types.ptr[fact_type(ft)].kind not=? 'int_' {continue}
+            let fb=fact_bound_ref(@entry fp.value)
+            if fb.wide or fb.lo not=? fb.hi {continue}
+            let qi=fact_projection_find_ref(@back bv fp.selector false)
+            if qi >=? 0 and back.projections.ptr[qi].value not=? fp.value {
+                lh_field_counters.push([i fp.selector fp.value back.projections.ptr[qi].value])
+            }
+        }
+    }
+}
+
+fact_lh_lockstep=(@entry:FactState @back:FactState):>void=>$unsafe {
+    if lh_counters.length <? -999999 {fact_lh_lockstep(@entry @back); return}
+    let back_b=back.bindings.ptr
+    let entry_b=entry.bindings.ptr
+    loop i in lh_counters {
+        let x=fact_bound_ref(@entry entry_b[fact_binding_ref(@entry back_b[i].place)].value)
+        let link_n:LoopWord=0
+        let link0=FactDifference()
+        let link1=FactDifference()
+        loop j in lh_counters {
+            if j =? i {break}
+            let y=fact_bound_ref(@entry entry_b[fact_binding_ref(@entry back_b[j].place)].value)
+            if y.lo =? FACT_MIN or not fact_add_fits(x.lo (-y.lo)) or x.lo - y.lo =? FACT_MIN {continue}
+            let rn:LoopWord=0
+            let r0=FactDifference()
+            let r1=FactDifference()
+            if fact_entails(back back_b[i].value back_b[j].value x.lo - y.lo) {r0=FactDifference(i j x.lo - y.lo); rn=1}
+            if fact_entails(back back_b[j].value back_b[i].value y.lo - x.lo) {
+                if rn =? 0 {r0=FactDifference(j i y.lo - x.lo)} else {r1=FactDifference(j i y.lo - x.lo)}
+                rn += 1
+            }
+            if rn >? 0 {link_n=rn; link0=r0; link1=r1}
+        }
+        if link_n >=? 1 {lh_lockstep.push(link0)}
+        if link_n >=? 2 {lh_lockstep.push(link1)}
+    }
+}
+
+fact_lh_field_lockstep=(@entry:FactState @back:FactState):>void=>$unsafe {
+    if lh_field_counters.length <? -999999 {fact_lh_field_lockstep(@entry @back); return}
+    let back_b=back.bindings.ptr
+    let entry_b=entry.bindings.ptr
+    loop fi in [0..lh_field_counters.length) {
+        let fc=lh_field_counters[fi]
+        let x=fact_bound_ref(@entry fc[2])
+        loop j in lh_counters {
+            let y=fact_bound_ref(@entry entry_b[fact_binding_ref(@entry back_b[j].place)].value)
+            if y.lo =? FACT_MIN or not fact_add_fits(x.lo (-y.lo)) or x.lo - y.lo =? FACT_MIN {continue}
+            if fact_entails(back fc[3] back_b[j].value x.lo - y.lo) {lh_field_lockstep.push([fc[0] fc[1] j (-1) x.lo - y.lo])}
+            if fact_entails(back back_b[j].value fc[3] y.lo - x.lo) {lh_field_lockstep.push([j (-1) fc[0] fc[1] y.lo - x.lo])}
+        }
+        loop fj in [0..fi) {
+            let fc2=lh_field_counters[fj]
+            let y=fact_bound_ref(@entry fc2[2])
+            if y.lo =? FACT_MIN or not fact_add_fits(x.lo (-y.lo)) or x.lo - y.lo =? FACT_MIN {continue}
+            if fact_entails(back fc[3] fc2[3] x.lo - y.lo) {lh_field_lockstep.push([fc[0] fc[1] fc2[0] fc2[1] x.lo - y.lo])}
+            if fact_entails(back fc2[3] fc[3] y.lo - x.lo) {lh_field_lockstep.push([fc2[0] fc2[1] fc[0] fc[1] y.lo - x.lo])}
+        }
+    }
+}
+
+fact_lh_collect_carried=(@entry:FactState @back:FactState at:LoopWord):>void=>$unsafe {
+    if at <? -999999 {fact_lh_collect_carried(@entry @back 0); return}
+    loop row in back.differences {
+        let upper=fact_loop_is_ch(row.a)
+        if not upper and not fact_loop_is_ch(row.b) {continue}
+        if fact_loop_materialize(@entry back if upper {row.b} else {row.a}) {lh_carried.push(row)}
+    }
+    if lh_offsets.length >? 0 {
+        let carried=lh_carried
+        lh_carried=[]
+        loop binding in back.bindings {
+            if not fact_loop_is_ch(binding.value) or binding.place.root not=? 'local' or binding.place.declaration not in? lh_offsets {continue}
+            fact_loop_paths(@entry back binding.value true @carried)
+        }
+        lh_carried=carried
+    }
+    if nodes.ptr[at].kind =? 'while_' {
+        lh_direct.clear()
+        fact_guarded_rows(LoopWord(nodes.ptr[at].a) back @lh_direct 0)
+        # (each of a few guards: `k <? count and k <? text.length` keeps both rows a try;
+        # fact_loop_header still drops one entry does not entail)
+        if lh_direct.length <=? 4 {
+            loop row in lh_direct {
+                let other=if fact_loop_is_ch(row.a) {row.b} else {row.a}
+                if fact_loop_materialize(@entry back other) {lh_carried.push(row)}
+            }
+        }
+    }
+    loop binding in back.bindings {
+        let v=binding.value
+        if not fact_loop_is_ch(v) {continue}
+        let term=fact_terms[v]
+        let joined=term.op =? 'eof' and term.a =? 0
+        # (a quotient or shift, `r = r // 2`: at most the value the loop started with)
+        let shrunk=false
+        if not joined and term.op not=? 'plus' and term.op not=? 'minus' {
+            let o=LoopWord(term.origin)
+            if o <=? 0 or binding.place.root not=? 'local' or types.ptr[fact_type(LoopWord(locals.ptr[binding.place.declaration].type))].kind not=? 'int_' {continue}
+            let e=fact_binding(entry binding.place)
+            if e <? 0 or not fact_entails(back v entry.bindings[e].value 0) {continue}
+            shrunk=true
+        }
+        if not joined and not shrunk {
+            if term.a =? 0 or term.b =? 0 {continue}
+            # (a step of one sign, whatever its size: `k -= k and -k`, `left -= taken`)
+            let step=fact_bound(back term.b)
+            if step.wide or step.lo =? FACT_MIN or step.lo <? 0 and step.hi >? 0 or step.lo =? 0 and step.hi =? 0 {continue}
+        }
+        let falling=joined or shrunk or (fact_bound(back term.b).lo <? 0) =? (term.op =? 'plus')
+        let e=fact_binding(entry binding.place)
+        if e <? 0 {continue}
+        let start=entry.bindings[e].value
+        if joined {
+            if binding.place.root not=? 'local' or types.ptr[fact_type(LoopWord(locals.ptr[binding.place.declaration].type))].kind not=? 'int_' {continue}
+            let initial=fact_bound(entry start)
+            if not (initial.lo =? initial.hi and not initial.wide) and fact_entails(back start v 0) {lh_carried.push(FactDifference(start v 0))}
+        }
+        if not falling {
+            let initial=fact_bound(entry start)
+            if initial.lo =? initial.hi and not initial.wide {continue}
+            if fact_entails(back start v 0) {lh_carried.push(FactDifference(start v 0))}
+            let ri=fact_difference_head(entry start 0)
+            let seen:LoopWord=0
+            loop ri >=? 0 and seen <? FACT_ROW_CAP {
+                let row=entry.differences[ri]
+                ri=fact_difference_next(entry ri 0)
+                seen += 1
+                if row.b =? start and row.a not=? start and fact_entails(back row.a v row.limit) {lh_carried.push(FactDifference(row.a v row.limit))}
+            }
+            if ri >=? 0 {fact_drop_limit()}
+            continue
+        }
+        if fact_entails(back v start 0) {lh_carried.push(FactDifference(v start 0))}
+        let ri=fact_difference_head(entry start 1)
+        let seen:LoopWord=0
+        loop ri >=? 0 and seen <? FACT_ROW_CAP {
+            let row=entry.differences[ri]
+            ri=fact_difference_next(entry ri 1)
+            seen += 1
+            if row.a =? start and row.b not=? start and fact_entails(back v row.b row.limit) {lh_carried.push(FactDifference(v row.b row.limit))}
+        }
+        if ri >=? 0 {fact_drop_limit()}
+    }
+}
+
+fact_lh_widen_bound=(@old:FactState previous:LoopWord place:PlaceIdentity t:LoopWord peer:LoopWord peer_value:LoopWord at:LoopWord @bound:FactBound):>void=>$unsafe {
+    if at <? -999999 {fact_lh_widen_bound(@old previous place t peer peer_value 0 @bound); return}
+    let before=fact_bound_ref(@old old.bindings.ptr[previous].value)
+    if bound.lo <? before.lo or bound.hi >? before.hi {
+        let ft=fact_type(t)
+        let hold_join=types.ptr[ft].kind =? 'int_' and types.ptr[ft].bits >=? 64 and ft not=? T_U64 and before.lo =? before.hi and peer >=? 0 and fact_terms.ptr[peer_value].op =? 'eof' and not bound.wide and bound.lo >=? -65536 and bound.hi <=? 65536 and (bound.hi >? before.hi + 2 or bound.lo <? before.lo - 2)
+        if not hold_join {
+            let orig_lo=bound.lo
+            let orig_hi=bound.hi
+            let domain=fact_domain(t 'loop_' at)
+            let is_i=place.root =? 'local' and types.ptr[ft].kind =? 'int_' and ft not=? T_U64
+            let wide64=is_i and types.ptr[ft].bits >=? 64
+            let can_w64=wide64 and nodes.ptr[at].kind =? 'while_' and (fact_slice.index_demands.length >? 0 or fact_slice.exact_demands.length >? 0) and not fact_cond_var_bounded(LoopWord(nodes.ptr[at].a) place.declaration)
+            # On a counted loop's exact-fit demand, widen a changing
+            # signed word to the next written threshold. A threshold
+            # only proposes a head: the fixed point checks every backedge.
+            let counted=wide64 and nodes.ptr[at].kind =? 'for_' and fact_slice.exact_demands.length >? 0
+            let lo_local=if is_i and (not wide64 or counted or can_w64 and bound.lo =? before.lo - 1) {place.declaration} else {0}
+            let hi_local=if is_i and (not wide64 or counted or can_w64 and bound.hi =? before.hi + 1) {place.declaration} else {0}
+            let lo_zero=is_i and before.lo >? 0 and bound.lo >=? 0 and fact_slice.index_demands.length >? 0
+            bound.lo=if bound.lo >=? before.lo {before.lo} else if lo_local >? 0 {max(domain.lo fact_loop_threshold(at lo_local bound.lo false (wide64 and not counted)))} else if lo_zero {0} else {domain.lo}
+            let limit=fact_length_max()
+            let offset=lh_offsets.length >? 0 and place.root =? 'local' and place.declaration in? lh_offsets
+            let stop=if hi_local >? 0 and bound.hi >? before.hi {min(domain.hi fact_loop_threshold(at hi_local bound.hi true (wide64 and not counted)))} else {domain.hi}
+            bound.hi=if bound.hi <=? before.hi {before.hi} else if offset and before.hi <? limit and bound.hi <=? limit and domain.hi >? limit {limit} else {stop}
+            if bound.lo not=? orig_lo or bound.hi not=? orig_hi {loop_header_widened=true}
+        }
+    } else {
+        if bound.lo not=? before.lo or bound.hi not=? before.hi {loop_header_widened=true}
+        bound.lo=before.lo
+        bound.hi=before.hi
+    }
+}
+
+fact_lh_changed_shapes=(@s:FactState @entry:FactState @back:FactState @old:FactState entry_live:bool widen:bool):>void=>$unsafe {
+    if lh_changed_h.length <? -999999 {fact_lh_changed_shapes(@s @entry @back @old entry_live widen); return}
+    let shape_steps:LoopWord=FACT_CAP
+    loop ci in [0..lh_changed_h.length) {
+        let hv=s.bindings[lh_changed_h[ci]].value
+        let bv=lh_changed_v[ci]
+        let other=lh_changed_o[ci]
+        if entry_live {
+            fact_loop_shape(@s entry back bv other hv @shape_steps 0)
+            if fact_summary_payload(fact_type(fact_terms[hv].type)) not=? 0 {
+                if widen {loop_header_widened=true}
+                fact_loop_payload(@s entry bv back other hv old entry.bindings[lh_changed_bi[ci]].place widen)
+            }
+            if fact_grown_roots.length >? 0 {fj_join_grown_ref(@s @entry bv @back other hv)}
+            if fact_byte_view_ids.length >? 0 {fj_join_char_boundary(@s @entry bv @back other hv)}
+        } else {
+            fact_loop_shape(@s back entry bv other hv @shape_steps 0)
+            if fact_summary_payload(fact_type(fact_terms[hv].type)) not=? 0 {
+                if widen {loop_header_widened=true}
+                fact_loop_payload(@s back bv entry other hv old back.bindings[lh_changed_bi[ci]].place widen)
+            }
+            if fact_grown_roots.length >? 0 {fj_join_grown_ref(@s @back bv @entry other hv)}
+            if fact_byte_view_ids.length >? 0 {fj_join_char_boundary(@s @back bv @entry other hv)}
+        }
+    }
+}
+
+fact_lh_apply_carried=(@s:FactState @entry:FactState @back:FactState @old:FactState widen:bool):>void=>$unsafe {
+    if lh_carried.length <? -999999 {fact_lh_apply_carried(@s @entry @back @old widen); return}
+    let binding_values:array<int64>=[]
+    if back.live and entry.live {
+        let back_b=back.bindings.ptr
+        loop i in [0..back.bindings.length) {
+            let bv=back_b[i].value
+            if fact_index_get(binding_values bv) <? 0 {fact_index_put(@binding_values bv i)}
+        }
+    }
+    loop row in lh_carried {
+        let upper=fact_loop_is_ch(row.a)
+        let value=if upper {row.a} else {row.b}
+        let other=if upper {row.b} else {row.a}
+        let found=fact_index_get(binding_values value)
+        if found <? 0 {continue}
+        let e=fact_binding(entry back.bindings[found].place)
+        let h=fact_binding(s back.bindings[found].place)
+        if e <? 0 or h <? 0 or fact_slot(s other) <? 0 {continue}
+        let start=entry.bindings[e].value
+        let v=s.bindings[h].value
+        if upper and not fact_entails(entry start other row.limit) {continue}
+        if not upper and not fact_entails(entry other start row.limit) {continue}
+        if widen {
+            let p=fact_binding(old back.bindings[found].place)
+            if p >=? 0 {
+                if old.bindings[p].value not=? start {
+                    let r=if upper {fact_row_find(old old.bindings[p].value other)} else {fact_row_find(old other old.bindings[p].value)}
+                    if r <? 0 or old.differences[r].limit <? row.limit {loop_header_widened=true; continue}
+                } else if other =? start and row.limit >? 0 {
+                    loop_header_widened=true; continue
+                }
+            }
+        }
+        let o=fact_bound(s other)
+        let b=fact_bound(s v)
+        if upper {
+            fact_difference(@s v other row.limit row.at)
+            if fact_add_fits(o.hi row.limit) {b.hi=min(b.hi o.hi + row.limit)}
+        }
+        else {
+            fact_difference(@s other v row.limit row.at)
+            if o.lo not=? FACT_MIN and row.limit not=? FACT_MIN and fact_add_fits(o.lo (-row.limit)) {b.lo=max(b.lo o.lo - row.limit)}
+        }
+        fact_set_bound(@s v b)
+    }
+}
+
+fact_lh_apply_lockstep=(@s:FactState @entry:FactState @back:FactState @old:FactState widen:bool at:LoopWord):>void=>$unsafe {
+    if at <? -999999 {fact_lh_apply_lockstep(@s @entry @back @old widen 0); return}
+    loop row in lh_lockstep {
+        let p=fact_binding(s back.bindings[row.a].place)
+        let q=fact_binding(s back.bindings[row.b].place)
+        if p <? 0 or q <? 0 {continue}
+        let a=s.bindings[p].value
+        let b=s.bindings[q].value
+        fact_difference(@s a b row.limit at)
+        let x=fact_bound(s a)
+        let y=fact_bound(s b)
+        if fact_add_fits(y.hi row.limit) {x.hi=min(x.hi y.hi + row.limit)}
+        if x.lo not=? FACT_MIN and fact_add_fits(x.lo (-LoopWord(row.limit))) {y.lo=max(y.lo x.lo - row.limit)}
+        fact_set_bound(@s a x)
+        fact_set_bound(@s b y)
+    }
+    if lh_field_lockstep.length >? 0 {
+        loop row in lh_field_lockstep {
+            let a=fact_loop_lockstep_val(@s entry back old widen at row[0] row[1])
+            let b=fact_loop_lockstep_val(@s entry back old widen at row[2] row[3])
+            if a <=? 0 or b <=? 0 {continue}
+            fact_difference(@s a b row[4] at)
+            let x=fact_bound(s a)
+            let y=fact_bound(s b)
+            if fact_add_fits(y.hi row[4]) {x.hi=min(x.hi y.hi + row[4])}
+            if x.lo not=? FACT_MIN and fact_add_fits(x.lo (-LoopWord(row[4]))) {y.lo=max(y.lo x.lo - row[4])}
+            fact_set_bound(@s a x)
+            fact_set_bound(@s b y)
+        }
+    }
+}
+
+fact_lh_join_lockstep=(@s:FactState @entry:FactState @back:FactState @old:FactState widen:bool):>void=>$unsafe {
+    if lh_changed_h.length <? -999999 {fact_lh_join_lockstep(@s @entry @back @old widen); return}
+    let has_ls=(entry.conditional.length >? 0 and fj_has_lockstep(@entry)) or (back.conditional.length >? 0 and fj_has_lockstep(@back))
+    if has_ls or lh_changed_h.length >=? 2 {
+        lh_ls_a.clear(); lh_ls_b.clear(); lh_ls_m.clear(); lh_ls_old.clear()
+        let ftp=fact_terms.ptr
+        loop ci in [0..lh_changed_h.length) {
+            let hv=s.bindings[lh_changed_h[ci]].value
+            let mt=LoopWord(ftp[hv].type)
+            if mt =? 0 {continue}
+            let ft=fact_type(mt)
+            let tk=tkind(ft)
+            if tk not=? 'bool_' and not (tk =? 'int_' and ft not=? T_U64) {continue}
+            lh_ls_a.push(lh_changed_v[ci])
+            lh_ls_b.push(lh_changed_o[ci])
+            lh_ls_m.push(hv)
+            let ov:LoopWord=0
+            if widen {
+                let bi=lh_changed_bi[ci]
+                let place=entry.bindings[bi].place
+                let oi=fact_binding_ref(@old place)
+                if oi >=? 0 {ov=old.bindings.ptr[oi].value}
+            }
+            lh_ls_old.push(ov)
+        }
+        if (fact_slice.loop_indexes.length >? 0 and lh_ls_m.length >=? 2) or (has_ls and lh_ls_m.length >=? 1) {
+            fact_join_lockstep(@s @entry @back lh_ls_a lh_ls_b lh_ls_m [] [] [] widen @old lh_ls_old)
+        }
+    }
+}
+
 fact_loop_header=(@entry:FactState @back:FactState @old:FactState at:LoopWord widen:bool):>FactState=>$unsafe {
     loop_header_widened=false
     loop_mark_gen=int32<overflow='wrap'>(loop_mark_gen + 1)
@@ -158,38 +503,8 @@ fact_loop_header=(@entry:FactState @back:FactState @old:FactState at:LoopWord wi
                 st_mark[entry_b[original].value]=gen
                 let b=fact_bound_ref(@entry entry_b[original].value)
                 if types.ptr[fact_type(t)].kind =? 'int_' and b.lo =? b.hi and not b.wide {lh_counters.push(i)}
-            }
-            else if types.ptr[fact_type(t)].kind =? 'array' {
-                # (arrays the loop pushes to together: their lengths, selector LH_LENGTH)
-                let ei=fact_projection_find_ref(@entry entry_b[original].value (-1) false)
-                let bi=fact_projection_find_ref(@back binding.value (-1) false)
-                if ei >=? 0 and bi >=? 0 and entry.projections.ptr[ei].value not=? back.projections.ptr[bi].value {
-                    let fb=fact_bound_ref(@entry entry.projections.ptr[ei].value)
-                    if not fb.wide and fb.lo =? fb.hi {
-                        if lh_field_counters.length >=? FACT_LOCKSTEP_CAP {fact_drop_limit()}
-                        else {lh_field_counters.push([i LH_LENGTH entry.projections.ptr[ei].value back.projections.ptr[bi].value])}
-                    }
-                }
-            }
-            else if lh_field_counters.length >=? FACT_LOCKSTEP_CAP and types.ptr[fact_type(t)].kind =? 'struct_' {fact_drop_limit()}
-            else if types.ptr[fact_type(t)].kind =? 'struct_' {
-                let st=fact_type(t)
-                let ev_base=entry_b[original].value
-                let pi=fact_projection_first_ref(@entry ev_base)
-                loop pi >=? 0 {
-                    if lh_field_counters.length >=? FACT_LOCKSTEP_CAP {fact_drop_limit(); break}
-                    let fp=entry.projections.ptr[pi]
-                    pi=fact_projection_after_ref(@entry pi)
-                    if fp.element or fp.selector <? 0 {continue}
-                    let ft=fact_struct_field_type(st fp.selector)
-                    if ft =? 0 or not fact_scalar(ft) or types.ptr[fact_type(ft)].kind not=? 'int_' {continue}
-                    let fb=fact_bound_ref(@entry fp.value)
-                    if fb.wide or fb.lo not=? fb.hi {continue}
-                    let qi=fact_projection_find_ref(@back binding.value fp.selector false)
-                    if qi >=? 0 and back.projections.ptr[qi].value not=? fp.value {
-                        lh_field_counters.push([i fp.selector fp.value back.projections.ptr[qi].value])
-                    }
-                }
+            } else {
+                fact_lh_nonscalar_counter(@entry @back i original binding.value t)
             }
         }
     }
@@ -197,139 +512,18 @@ fact_loop_header=(@entry:FactState @back:FactState @old:FactState at:LoopWord wi
     lh_field_lockstep.clear()
     if lh_counters.length >? FACT_LOCKSTEP_CAP {fact_drop_limit()}
     if lh_counters.length <=? FACT_LOCKSTEP_CAP and lh_counters.length >? 1 {
-        let back_b=back.bindings.ptr
-        let entry_b=entry.bindings.ptr
-        loop i in lh_counters {
-            let x=fact_bound_ref(@entry entry_b[fact_binding_ref(@entry back_b[i].place)].value)
-            let link_n:LoopWord=0
-            let link0=FactDifference()
-            let link1=FactDifference()
-            loop j in lh_counters {
-                if j =? i {break}
-                let y=fact_bound_ref(@entry entry_b[fact_binding_ref(@entry back_b[j].place)].value)
-                if y.lo =? FACT_MIN or not fact_add_fits(x.lo (-y.lo)) or x.lo - y.lo =? FACT_MIN {continue}
-                let rn:LoopWord=0
-                let r0=FactDifference()
-                let r1=FactDifference()
-                if fact_entails(back back_b[i].value back_b[j].value x.lo - y.lo) {r0=FactDifference(i j x.lo - y.lo); rn=1}
-                if fact_entails(back back_b[j].value back_b[i].value y.lo - x.lo) {
-                    if rn =? 0 {r0=FactDifference(j i y.lo - x.lo)} else {r1=FactDifference(j i y.lo - x.lo)}
-                    rn += 1
-                }
-                if rn >? 0 {link_n=rn; link0=r0; link1=r1}
-            }
-            if link_n >=? 1 {lh_lockstep.push(link0)}
-            if link_n >=? 2 {lh_lockstep.push(link1)}
-        }
+        fact_lh_lockstep(@entry @back)
     }
     if lh_field_counters.length >? 0 and lh_counters.length + lh_field_counters.length >? FACT_LOCKSTEP_CAP {fact_drop_limit()}
     if lh_field_counters.length >? 0 and lh_counters.length + lh_field_counters.length <=? FACT_LOCKSTEP_CAP {
-        let back_b=back.bindings.ptr
-        let entry_b=entry.bindings.ptr
-        loop fi in [0..lh_field_counters.length) {
-            let fc=lh_field_counters[fi]
-            let x=fact_bound_ref(@entry fc[2])
-            loop j in lh_counters {
-                let y=fact_bound_ref(@entry entry_b[fact_binding_ref(@entry back_b[j].place)].value)
-                if y.lo =? FACT_MIN or not fact_add_fits(x.lo (-y.lo)) or x.lo - y.lo =? FACT_MIN {continue}
-                if fact_entails(back fc[3] back_b[j].value x.lo - y.lo) {lh_field_lockstep.push([fc[0] fc[1] j (-1) x.lo - y.lo])}
-                if fact_entails(back back_b[j].value fc[3] y.lo - x.lo) {lh_field_lockstep.push([j (-1) fc[0] fc[1] y.lo - x.lo])}
-            }
-            loop fj in [0..fi) {
-                let fc2=lh_field_counters[fj]
-                let y=fact_bound_ref(@entry fc2[2])
-                if y.lo =? FACT_MIN or not fact_add_fits(x.lo (-y.lo)) or x.lo - y.lo =? FACT_MIN {continue}
-                if fact_entails(back fc[3] fc2[3] x.lo - y.lo) {lh_field_lockstep.push([fc[0] fc[1] fc2[0] fc2[1] x.lo - y.lo])}
-                if fact_entails(back fc2[3] fc[3] y.lo - x.lo) {lh_field_lockstep.push([fc2[0] fc2[1] fc[0] fc[1] y.lo - x.lo])}
-            }
-        }
+        fact_lh_field_lockstep(@entry @back)
     }
     if changing_count >? 1 and nodes.ptr[at].kind =? 'while_' {fact_guard_pairs(LoopWord(nodes.ptr[at].a) @entry @back 0)}
     lh_carried.clear()
     lh_offsets.clear()
     if changing_count >? 0 and nodes.ptr[at].kind =? 'while_' {fact_offset_guarded(LoopWord(nodes.ptr[at].a) @lh_offsets 0)}
     if changing_count >? 0 {
-        loop row in back.differences {
-            let upper=fact_loop_is_ch(row.a)
-            if not upper and not fact_loop_is_ch(row.b) {continue}
-            if fact_loop_materialize(@entry back if upper {row.b} else {row.a}) {lh_carried.push(row)}
-        }
-        if lh_offsets.length >? 0 {
-            let carried=lh_carried
-            lh_carried=[]
-            loop binding in back.bindings {
-                if not fact_loop_is_ch(binding.value) or binding.place.root not=? 'local' or binding.place.declaration not in? lh_offsets {continue}
-                fact_loop_paths(@entry back binding.value true @carried)
-            }
-            lh_carried=carried
-        }
-        if nodes.ptr[at].kind =? 'while_' {
-            lh_direct.clear()
-            fact_guarded_rows(LoopWord(nodes.ptr[at].a) back @lh_direct 0)
-            # (each of a few guards: `k <? count and k <? text.length` keeps both rows a try;
-            # fact_loop_header still drops one entry does not entail)
-            if lh_direct.length <=? 4 {
-                loop row in lh_direct {
-                    let other=if fact_loop_is_ch(row.a) {row.b} else {row.a}
-                    if fact_loop_materialize(@entry back other) {lh_carried.push(row)}
-                }
-            }
-        }
-        loop binding in back.bindings {
-            let v=binding.value
-            if not fact_loop_is_ch(v) {continue}
-            let term=fact_terms[v]
-            let joined=term.op =? 'eof' and term.a =? 0
-            # (a quotient or shift, `r = r // 2`: at most the value the loop started with)
-            let shrunk=false
-            if not joined and term.op not=? 'plus' and term.op not=? 'minus' {
-                let o=LoopWord(term.origin)
-                if o <=? 0 or binding.place.root not=? 'local' or types.ptr[fact_type(LoopWord(locals.ptr[binding.place.declaration].type))].kind not=? 'int_' {continue}
-                let e=fact_binding(entry binding.place)
-                if e <? 0 or not fact_entails(back v entry.bindings[e].value 0) {continue}
-                shrunk=true
-            }
-            if not joined and not shrunk {
-                if term.a =? 0 or term.b =? 0 {continue}
-                # (a step of one sign, whatever its size: `k -= k and -k`, `left -= taken`)
-                let step=fact_bound(back term.b)
-                if step.wide or step.lo =? FACT_MIN or step.lo <? 0 and step.hi >? 0 or step.lo =? 0 and step.hi =? 0 {continue}
-            }
-            let falling=joined or shrunk or (fact_bound(back term.b).lo <? 0) =? (term.op =? 'plus')
-            let e=fact_binding(entry binding.place)
-            if e <? 0 {continue}
-            let start=entry.bindings[e].value
-            if joined {
-                if binding.place.root not=? 'local' or types.ptr[fact_type(LoopWord(locals.ptr[binding.place.declaration].type))].kind not=? 'int_' {continue}
-                let initial=fact_bound(entry start)
-                if not (initial.lo =? initial.hi and not initial.wide) and fact_entails(back start v 0) {lh_carried.push(FactDifference(start v 0))}
-            }
-            if not falling {
-                let initial=fact_bound(entry start)
-                if initial.lo =? initial.hi and not initial.wide {continue}
-                if fact_entails(back start v 0) {lh_carried.push(FactDifference(start v 0))}
-                let ri=fact_difference_head(entry start 0)
-                let seen:LoopWord=0
-                loop ri >=? 0 and seen <? FACT_ROW_CAP {
-                    let row=entry.differences[ri]
-                    ri=fact_difference_next(entry ri 0)
-                    seen += 1
-                    if row.b =? start and row.a not=? start and fact_entails(back row.a v row.limit) {lh_carried.push(FactDifference(row.a v row.limit))}
-                }
-                if ri >=? 0 {fact_drop_limit()}
-                continue
-            }
-            if fact_entails(back v start 0) {lh_carried.push(FactDifference(v start 0))}
-            let ri=fact_difference_head(entry start 1)
-            let seen:LoopWord=0
-            loop ri >=? 0 and seen <? FACT_ROW_CAP {
-                let row=entry.differences[ri]
-                ri=fact_difference_next(entry ri 1)
-                seen += 1
-                if row.a =? start and row.b not=? start and fact_entails(back v row.b row.limit) {lh_carried.push(FactDifference(v row.b row.limit))}
-            }
-            if ri >=? 0 {fact_drop_limit()}
-        }
+        fact_lh_collect_carried(@entry @back at)
     }
     let entry_live=entry.live
     let pred_live=entry_live and back.live
@@ -399,36 +593,7 @@ fact_loop_header=(@entry:FactState @back:FactState @old:FactState at:LoopWord wi
         } else {previous=fact_binding_ref(@old place)}
         let t=if place.root =? 'local' {LoopWord(locals.ptr[place.declaration].type)} else {LoopWord(globals.ptr[place.declaration].type)}
         if widen and previous >=? 0 {
-            let before=fact_bound_ref(@old old_b[previous].value)
-            if bound.lo <? before.lo or bound.hi >? before.hi {
-                let ft=fact_type(t)
-                let hold_join=types.ptr[ft].kind =? 'int_' and types.ptr[ft].bits >=? 64 and ft not=? T_U64 and before.lo =? before.hi and peer >=? 0 and fact_terms.ptr[peer_value].op =? 'eof' and not bound.wide and bound.lo >=? -65536 and bound.hi <=? 65536 and (bound.hi >? before.hi + 2 or bound.lo <? before.lo - 2)
-                if not hold_join {
-                    let orig_lo=bound.lo
-                    let orig_hi=bound.hi
-                    let domain=fact_domain(t 'loop_' at)
-                    let is_i=place.root =? 'local' and types.ptr[ft].kind =? 'int_' and ft not=? T_U64
-                    let wide64=is_i and types.ptr[ft].bits >=? 64
-                    let can_w64=wide64 and nodes.ptr[at].kind =? 'while_' and (fact_slice.index_demands.length >? 0 or fact_slice.exact_demands.length >? 0) and not fact_cond_var_bounded(LoopWord(nodes.ptr[at].a) place.declaration)
-                    # On a counted loop's exact-fit demand, widen a changing
-                    # signed word to the next written threshold. A threshold
-                    # only proposes a head: the fixed point checks every backedge.
-                    let counted=wide64 and nodes.ptr[at].kind =? 'for_' and fact_slice.exact_demands.length >? 0
-                    let lo_local=if is_i and (not wide64 or counted or can_w64 and bound.lo =? before.lo - 1) {place.declaration} else {0}
-                    let hi_local=if is_i and (not wide64 or counted or can_w64 and bound.hi =? before.hi + 1) {place.declaration} else {0}
-                    let lo_zero=is_i and before.lo >? 0 and bound.lo >=? 0 and fact_slice.index_demands.length >? 0
-                    bound.lo=if bound.lo >=? before.lo {before.lo} else if lo_local >? 0 {max(domain.lo fact_loop_threshold(at lo_local bound.lo false (wide64 and not counted)))} else if lo_zero {0} else {domain.lo}
-                    let limit=fact_length_max()
-                    let offset=lh_offsets.length >? 0 and place.root =? 'local' and place.declaration in? lh_offsets
-                    let stop=if hi_local >? 0 and bound.hi >? before.hi {min(domain.hi fact_loop_threshold(at hi_local bound.hi true (wide64 and not counted)))} else {domain.hi}
-                    bound.hi=if bound.hi <=? before.hi {before.hi} else if offset and before.hi <? limit and bound.hi <=? limit and domain.hi >? limit {limit} else {stop}
-                    if bound.lo not=? orig_lo or bound.hi not=? orig_hi {loop_header_widened=true}
-                }
-            } else {
-                if bound.lo not=? before.lo or bound.hi not=? before.hi {loop_header_widened=true}
-                bound.lo=before.lo
-                bound.hi=before.hi
-            }
+            fact_lh_widen_bound(@old previous place t peer peer_value at @bound)
         }
         let original=if entry_live {bi} else {fact_binding_ref(@entry place)}
         if original >=? 0 and entry_b[original].value =? v and v =? peer_value {
@@ -464,131 +629,17 @@ fact_loop_header=(@entry:FactState @back:FactState @old:FactState at:LoopWord wi
             }
         }
     }
-    let shape_steps:LoopWord=FACT_CAP
-    loop ci in [0..lh_changed_h.length) {
-        let hv=s.bindings[lh_changed_h[ci]].value
-        let bv=lh_changed_v[ci]
-        let other=lh_changed_o[ci]
-        if entry_live {
-            fact_loop_shape(@s entry back bv other hv @shape_steps 0)
-            if fact_summary_payload(fact_type(fact_terms[hv].type)) not=? 0 {
-                if widen {loop_header_widened=true}
-                fact_loop_payload(@s entry bv back other hv old entry.bindings[lh_changed_bi[ci]].place widen)
-            }
-            if fact_grown_roots.length >? 0 {fj_join_grown_ref(@s @entry bv @back other hv)}
-            if fact_byte_view_ids.length >? 0 {fj_join_char_boundary(@s @entry bv @back other hv)}
-        } else {
-            fact_loop_shape(@s back entry bv other hv @shape_steps 0)
-            if fact_summary_payload(fact_type(fact_terms[hv].type)) not=? 0 {
-                if widen {loop_header_widened=true}
-                fact_loop_payload(@s back bv entry other hv old back.bindings[lh_changed_bi[ci]].place widen)
-            }
-            if fact_grown_roots.length >? 0 {fj_join_grown_ref(@s @back bv @entry other hv)}
-            if fact_byte_view_ids.length >? 0 {fj_join_char_boundary(@s @back bv @entry other hv)}
-        }
+    if lh_changed_h.length >? 0 {
+        fact_lh_changed_shapes(@s @entry @back @old entry_live widen)
     }
     if lh_carried.length >? 0 {
-        let binding_values:array<int64>=[]
-        if back.live and entry.live {
-            let back_b=back.bindings.ptr
-            loop i in [0..back.bindings.length) {
-                let bv=back_b[i].value
-                if fact_index_get(binding_values bv) <? 0 {fact_index_put(@binding_values bv i)}
-            }
-        }
-        loop row in lh_carried {
-            let upper=fact_loop_is_ch(row.a)
-            let value=if upper {row.a} else {row.b}
-            let other=if upper {row.b} else {row.a}
-            let found=fact_index_get(binding_values value)
-            if found <? 0 {continue}
-            let e=fact_binding(entry back.bindings[found].place)
-            let h=fact_binding(s back.bindings[found].place)
-            if e <? 0 or h <? 0 or fact_slot(s other) <? 0 {continue}
-            let start=entry.bindings[e].value
-            let v=s.bindings[h].value
-            if upper and not fact_entails(entry start other row.limit) {continue}
-            if not upper and not fact_entails(entry other start row.limit) {continue}
-            if widen {
-                let p=fact_binding(old back.bindings[found].place)
-                if p >=? 0 {
-                    if old.bindings[p].value not=? start {
-                        let r=if upper {fact_row_find(old old.bindings[p].value other)} else {fact_row_find(old other old.bindings[p].value)}
-                        if r <? 0 or old.differences[r].limit <? row.limit {loop_header_widened=true; continue}
-                    } else if other =? start and row.limit >? 0 {
-                        loop_header_widened=true; continue
-                    }
-                }
-            }
-            let o=fact_bound(s other)
-            let b=fact_bound(s v)
-            if upper {
-                fact_difference(@s v other row.limit row.at)
-                if fact_add_fits(o.hi row.limit) {b.hi=min(b.hi o.hi + row.limit)}
-            }
-            else {
-                fact_difference(@s other v row.limit row.at)
-                if o.lo not=? FACT_MIN and row.limit not=? FACT_MIN and fact_add_fits(o.lo (-row.limit)) {b.lo=max(b.lo o.lo - row.limit)}
-            }
-            fact_set_bound(@s v b)
-        }
+        fact_lh_apply_carried(@s @entry @back @old widen)
     }
-    loop row in lh_lockstep {
-        let p=fact_binding(s back.bindings[row.a].place)
-        let q=fact_binding(s back.bindings[row.b].place)
-        if p <? 0 or q <? 0 {continue}
-        let a=s.bindings[p].value
-        let b=s.bindings[q].value
-        fact_difference(@s a b row.limit at)
-        let x=fact_bound(s a)
-        let y=fact_bound(s b)
-        if fact_add_fits(y.hi row.limit) {x.hi=min(x.hi y.hi + row.limit)}
-        if x.lo not=? FACT_MIN and fact_add_fits(x.lo (-LoopWord(row.limit))) {y.lo=max(y.lo x.lo - row.limit)}
-        fact_set_bound(@s a x)
-        fact_set_bound(@s b y)
-    }
-    if lh_field_lockstep.length >? 0 {
-        loop row in lh_field_lockstep {
-            let a=fact_loop_lockstep_val(@s entry back old widen at row[0] row[1])
-            let b=fact_loop_lockstep_val(@s entry back old widen at row[2] row[3])
-            if a <=? 0 or b <=? 0 {continue}
-            fact_difference(@s a b row[4] at)
-            let x=fact_bound(s a)
-            let y=fact_bound(s b)
-            if fact_add_fits(y.hi row[4]) {x.hi=min(x.hi y.hi + row[4])}
-            if x.lo not=? FACT_MIN and fact_add_fits(x.lo (-LoopWord(row[4]))) {y.lo=max(y.lo x.lo - row[4])}
-            fact_set_bound(@s a x)
-            fact_set_bound(@s b y)
-        }
+    if lh_lockstep.length >? 0 or lh_field_lockstep.length >? 0 {
+        fact_lh_apply_lockstep(@s @entry @back @old widen at)
     }
     if entry_live and back.live and fact_slice.loop_indexes.length >? 0 and lh_changed_h.length >? 0 and s.conditional.length <? 32 {
-        let has_ls=(entry.conditional.length >? 0 and fj_has_lockstep(@entry)) or (back.conditional.length >? 0 and fj_has_lockstep(@back))
-        if has_ls or lh_changed_h.length >=? 2 {
-            lh_ls_a.clear(); lh_ls_b.clear(); lh_ls_m.clear(); lh_ls_old.clear()
-            let ftp=fact_terms.ptr
-            loop ci in [0..lh_changed_h.length) {
-                let hv=s.bindings[lh_changed_h[ci]].value
-                let mt=LoopWord(ftp[hv].type)
-                if mt =? 0 {continue}
-                let ft=fact_type(mt)
-                let tk=tkind(ft)
-                if tk not=? 'bool_' and not (tk =? 'int_' and ft not=? T_U64) {continue}
-                lh_ls_a.push(lh_changed_v[ci])
-                lh_ls_b.push(lh_changed_o[ci])
-                lh_ls_m.push(hv)
-                let ov:LoopWord=0
-                if widen {
-                    let bi=lh_changed_bi[ci]
-                    let place=entry.bindings[bi].place
-                    let oi=fact_binding_ref(@old place)
-                    if oi >=? 0 {ov=old.bindings.ptr[oi].value}
-                }
-                lh_ls_old.push(ov)
-            }
-            if (fact_slice.loop_indexes.length >? 0 and lh_ls_m.length >=? 2) or (has_ls and lh_ls_m.length >=? 1) {
-                fact_join_lockstep(@s @entry @back lh_ls_a lh_ls_b lh_ls_m [] [] [] widen @old lh_ls_old)
-            }
-        }
+        fact_lh_join_lockstep(@s @entry @back @old widen)
     }
     s
 }

@@ -14,9 +14,9 @@ from p"facts_guards.dewy" import (fact_call_retry_armed fact_call_retry_needed f
 from p"facts_slice_builder.dewy" import (fact_comparison)
 from p"facts_capture.dewy" import (fact_capture)
 from p"facts_values.dewy" import (fact_domain fact_project)
-from p"facts_compare.dewy" import (fact_assume fact_compare)
+from p"facts_compare.dewy" import (fact_assume fact_compare fact_compare_ref)
 from p"facts_index_writes.dewy" import (fact_constant fact_new fact_set_bound)
-from p"facts_value_queries.dewy" import (fact_bound fact_truth)
+from p"facts_value_queries.dewy" import (fact_bound fact_bound_ref fact_truth)
 from p"facts_conditions.dewy" import (fact_guard_text_leaf fact_implication_reads fact_implied fact_imply)
 from p"facts_forgets.dewy" import (fact_forget)
 from p"isolation_ops.dewy" import (isolation_children)
@@ -351,40 +351,49 @@ ref_refined_result=(t0:ProofWord):>bool=>$unsafe {
     let t=prune(t0)
     types.ptr[t].kind =? 'refined' or ref_refined_arms(t)
 }
-result_activate=(@s:FactState leaf:ProofWord=0):>void=>{
-    let text_leaf=if leaf >? 0 and s.conditional.length >? 0 {fact_guard_text_leaf(@s leaf)} else {0}
-    loop evidence in s.conditional {
-        if evidence.tag =? -2 {
-            # (an implication, fact_either: its antecedent holds, so its
-            # consequent does; after a leaf condition, only one it tested)
-            let check=if text_leaf >? 0 and fact_implication_reads(evidence text_leaf) {text_leaf} else {leaf}
-            if (check =? 0 or fact_implication_reads(evidence check)) and fact_implied(s evidence 0 check) and not fact_implied(s evidence 1) {fact_imply(@s evidence)}
+result_activate_contract=(@s:FactState evidence:ResultEvidence):>void=>{
+    if evidence.tag >=? 0 {
+        let wanted=fact_constant(@s evidence.tag)
+        let bound=fact_bound_ref(@s evidence.result)
+        if bound.nz and bound.lo =? 0 {bound.lo=1}
+        if fact_compare_ref(@s 'eq' evidence.result wanted) not=? 1 and not (bound.lo =? evidence.tag and bound.hi =? evidence.tag) {return}
+    }
+    loop atom in ref_predicates[evidence.predicate] {
+        let base=if evidence.base not=? 0 {evidence.base} else {T_INT}
+        if evidence.base =? 0 {
+            loop term in [atom.a atom.b] {
+                if term.kind =? 2 {base=ref_projection_type(evidence.types[term.value] term.path (-1))}
+            }
+        }
+        if atom.op =? 'kw_in' {
+            # (a membership arm, `Key<(in? b)> | none`: its payload is a member)
+            mem_assume(@s evidence.payload ref_value(atom.b evidence.payload evidence.values base @s) base)
             continue
         }
-        else if evidence.tag >=? 0 {
-            let wanted=fact_constant(@s evidence.tag)
-            let bound=fact_bound(s evidence.result)
-            if bound.nz and bound.lo =? 0 {bound.lo=1}
-            if fact_compare(s 'eq' evidence.result wanted) not=? 1 and not (bound.lo =? evidence.tag and bound.hi =? evidence.tag) {continue}
+        let a=ref_value(atom.a evidence.payload evidence.values base @s)
+        let b=ref_value(atom.b evidence.payload evidence.values base @s)
+        if fact_compare_ref(@s atom.op a b) =? 1 {continue}
+        let v=fact_new(@s fact_domain(T_BOOL) FactTerm(atom.op a b))
+        fact_assume(@s v true)
+    }
+}
+result_activate=(@s:FactState leaf:ProofWord=0):>void=>$unsafe {
+    let nc:ProofWord=s.conditional.length
+    if nc =? 0 {return}
+    let text_leaf:ProofWord=if leaf >? 0 {fact_guard_text_leaf(@s leaf)} else {0}
+    let ci:ProofWord=0
+    loop ci <? nc {
+        if ci >=? ProofWord(s.conditional.length) {break}
+        let ep=s.conditional.ptr + ci
+        if ep[0].tag =? -2 {
+            let base=ProofWord(ep[0].base)
+            let check=if text_leaf >? 0 and fact_implication_reads(base text_leaf) {text_leaf} else {leaf}
+            if (check =? 0 or fact_implication_reads(base check)) and fact_implied(@s base 0 check) and not fact_implied(@s base 1) {fact_imply(@s base)}
+        } else {
+            let ev=s.conditional[ci]
+            result_activate_contract(@s ev)
         }
-        loop atom in ref_predicates[evidence.predicate] {
-            let base=if evidence.base not=? 0 {evidence.base} else {T_INT}
-            if evidence.base =? 0 {
-                loop term in [atom.a atom.b] {
-                    if term.kind =? 2 {base=ref_projection_type(evidence.types[term.value] term.path (-1))}
-                }
-            }
-            if atom.op =? 'kw_in' {
-                # (a membership arm, `Key<(in? b)> | none`: its payload is a member)
-                mem_assume(@s evidence.payload ref_value(atom.b evidence.payload evidence.values base @s) base)
-                continue
-            }
-            let a=ref_value(atom.a evidence.payload evidence.values base @s)
-            let b=ref_value(atom.b evidence.payload evidence.values base @s)
-            if fact_compare(s atom.op a b) =? 1 {continue}
-            let v=fact_new(@s fact_domain(T_BOOL) FactTerm(atom.op a b))
-            fact_assume(@s v true)
-        }
+        ci += 1
     }
 }
 proof_reset=():>void=>{

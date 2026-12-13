@@ -2,7 +2,7 @@ $runtime_checks
 from p"checker_binding_inputs.dewy" import (binding_leaves)
 
 from p"@lib/core/str.jo" import (starts_with)
-from p"ast.jo" import (NF_MUT add_flag has_flag kid kid2 kid_c kid_d kids kids2 mk nkids nkids2 nodes)
+from p"ast.jo" import (NF_MUT add_flag has_flag kid kid2 kid_c kid_d kids kids2 lists mk nkids nkids2 nodes)
 from p"check.jo" import (FK_INIT check_scopes ctxs cx modules)
 from p"checks_thin.dewy" import (new_inst resolve_type)
 from p"checker_call_queries.dewy" import (intrinsic_of)
@@ -17,7 +17,7 @@ from p"checker_module_lookup.dewy" import (demand_name)
 from p"types.jo" import (T_VOID prune structs types)
 from p"util.jo" import (intern name_of pos_file)
 from p"diagnostic_exit.dewy" import (fatal)
-from p"node_store.dewy" import (node_aux2 node_mod)
+from p"node_store.dewy" import (NK node_aux2 node_d node_list2 node_mod node_nlist2)
 
 MethodWord:type=int64<overflow='wrap'>
 dewy_inherited_key=():>MethodWord=>{
@@ -134,10 +134,20 @@ dewy_demand_receivers=(name:MethodWord):>void=>$unsafe {
         dewy_receivers[nm]=ds
     }
 }
-# A least fixed point: a method changes its object if its body does, given what the
-# methods found so far do (so mutual recursion settles).
-dewy_infer_methods=():>void=>$unsafe {
-    if dewy_methods_inferred =? dewy_methods.length {return}
+let dm_stk:array<int32>=[]
+let dm_mut_dep_m:array<int32>=[]
+let dm_mut_dep_n:array<int32>=[]
+let dm_mut_dep_mem:array<int32>=[]
+let dm_mut_dep_lam:array<int32>=[]
+let dm_read_dep:array<int32>=[]
+let dm_decl_to_idx:dict<int64 int64>=dict<int64 int64>()
+let dm_receivers_ready:bool=false
+let dm_direct_mut:bool=false
+let dm_direct_reads:bool=false
+
+dm_ensure_receivers=():>void=>$unsafe {
+    if dm_receivers_ready {return}
+    dm_receivers_ready=true
     dewy_receivers=dict<int64 array<int64>>()
     dewy_module_of_file=dict<int64 int64>()
     dewy_reachable=dict<int64 dict<int64 bool>>()
@@ -152,79 +162,425 @@ dewy_infer_methods=():>void=>$unsafe {
         }
     }
     dewy_seen_new=prelude_new_decls.length
+}
+
+dm_push_children=(n:MethodWord k:NK):>void=>$unsafe {
+    let nd=nodes.ptr + n
+    let ca=nd[0].a
+    if ca not=? int32(0) {dm_stk.push(ca)}
+    if k =? 'field' {return}
+    let cb=nd[0].b
+    if cb not=? int32(0) {dm_stk.push(cb)}
+    if k not=? 'for_' {
+        let cc=nd[0].c
+        if cc not=? int32(0) {dm_stk.push(cc)}
+    }
+    let oe=nd[0].op_ext
+    if (oe >> uint32(8)) not=? uint32(0) {
+        if k not=? 'for_' and k not=? 'partial' {
+            let cd=node_d(oe)
+            if cd not=? int32(0) {dm_stk.push(cd)}
+        }
+        if k not=? 'lambda' and k not=? 'fn_' {
+            let nk2=MethodWord(node_nlist2(oe))
+            if nk2 >? 0 {
+                let lp2=lists.ptr + MethodWord(node_list2(oe))
+                loop ci in [0..nk2) {
+                    let c2=lp2[ci]
+                    if c2 not=? int32(0) {dm_stk.push(c2)}
+                }
+            }
+        }
+    }
+    let nk=MethodWord(nd[0].nlist)
+    if nk >? 0 {
+        let lp=lists.ptr + MethodWord(nd[0].list)
+        loop ci in [0..nk) {
+            let c1=lp[ci]
+            if c1 not=? int32(0) {dm_stk.push(c1)}
+        }
+    }
+}
+
+dm_record_route_read=(base:MethodWord receiver:MethodWord i:MethodWord):>void=>$unsafe {
+    let cur=base
+    loop cur not=? 0 {
+        let ck=nodes.ptr[cur].kind
+        if ck =? 'field' {
+            let inner=MethodWord(nodes.ptr[cur].a)
+            if inner not=? 0 and nodes.ptr[inner].kind =? 'ident' and MethodWord(nodes.ptr[inner].name) =? receiver {
+                let jm=dewy_methods[i].members.get(MethodWord(nodes.ptr[cur].name))
+                if jm not=? none {
+                    let j=jm ?? -1
+                    if j >=? 0 {
+                        if dewy_methods[j].reads {dm_direct_reads=true}
+                        else {dm_read_dep.push(int32<overflow='wrap'>(j))}
+                        return
+                    }
+                }
+                dm_direct_reads=true
+                return
+            }
+            cur=inner
+            continue
+        }
+        if ck =? 'index' {
+            dm_direct_reads=true
+            return
+        }
+        break
+    }
+    dm_direct_reads=true
+}
+
+dm_check_member_mut=(site:MethodWord base:MethodWord name:MethodWord receiver:MethodWord i:MethodWord nested_lam:MethodWord):>void=>$unsafe {
+    if nodes.ptr[base].kind =? 'ident' {
+        let jm=dewy_methods[i].members.get(name)
+        if jm not=? none {
+            let j=jm ?? -1
+            if j <? 0 {return}
+            if dewy_methods[j].state =? 3 {
+                dm_direct_mut=true
+                if nested_lam not=? 0 {dewy_change_found(site true dewy_route_member(base receiver));}
+            } else {
+                dm_mut_dep_m.push(int32<overflow='wrap'>(j))
+                dm_mut_dep_n.push(int32<overflow='wrap'>(site))
+                dm_mut_dep_mem.push(int32<overflow='wrap'>(if nested_lam not=? 0 {dewy_route_member(base receiver)} else {0}))
+                dm_mut_dep_lam.push(int32<overflow='wrap'>(nested_lam))
+            }
+            return
+        }
+    }
+    let ii=intrinsic_of(name)
+    if ii >=? 0 and intrinsics[ii].arr {
+        let id=intrinsics[ii].id
+        if id not=? IN.len and id not=? IN.arrcap and id not=? IN.slice {
+            dm_direct_mut=true
+            if nested_lam not=? 0 {dewy_change_found(site true dewy_route_member(base receiver));}
+            return
+        }
+    }
+    dm_ensure_receivers()
+    let m=dewy_module_of_file.get(pos_file(nodes.ptr[dewy_methods[i].decl].pos)) ?? -1
+    dewy_demand_receivers(name)
+    let ds=dewy_receivers.get(name)
+    if ds not=? none {
+        loop d in ds {
+            if m >=? 0 {
+                let dm=dewy_module_of_file.get(pos_file(nodes.ptr[d].pos)) ?? -1
+                if dm >=? 0 and not dewy_reachable_from(m).has(dm) {continue}
+            }
+            if has_flag(kid(d 0) NF_MUT) {
+                dm_direct_mut=true
+                if nested_lam not=? 0 {dewy_change_found(site true dewy_route_member(base receiver));}
+                return
+            }
+            if dewy_is_method(d) {
+                let j=dm_decl_to_idx.get(d) ?? -1
+                if j >=? 0 {
+                    if dewy_methods[j].state =? 3 {
+                        dm_direct_mut=true
+                        if nested_lam not=? 0 {dewy_change_found(site true dewy_route_member(base receiver));}
+                        return
+                    }
+                    dm_mut_dep_m.push(int32<overflow='wrap'>(j))
+                    dm_mut_dep_n.push(int32<overflow='wrap'>(site))
+                    dm_mut_dep_mem.push(int32<overflow='wrap'>(if nested_lam not=? 0 {dewy_route_member(base receiver)} else {0}))
+                    dm_mut_dep_lam.push(int32<overflow='wrap'>(nested_lam))
+                }
+            }
+        }
+    }
+}
+
+dm_scan_reads_only=(root:MethodWord receiver:MethodWord i:MethodWord):>void=>$unsafe {
+    let base_sp=dm_stk.length
+    dm_stk.push(int32<overflow='wrap'>(root))
+    loop dm_stk.length >? base_sp {
+        let n=MethodWord(dm_stk.pop())
+        if n =? 0 {continue}
+        let nd=nodes.ptr + n
+        let k=nd[0].kind
+        if k =? 'ident' {
+            if MethodWord(nd[0].name) =? receiver {
+                dm_direct_reads=true
+                __set_len(dm_stk base_sp)
+                return
+            }
+            continue
+        }
+        if k =? 'field' {
+            let base=MethodWord(nd[0].a)
+            if base not=? 0 and nodes.ptr[base].kind =? 'ident' and MethodWord(nodes.ptr[base].name) =? receiver {
+                let jm=dewy_methods[i].members.get(MethodWord(nd[0].name))
+                if jm not=? none {
+                    let j=jm ?? -1
+                    if j >=? 0 {
+                        if dewy_methods[j].reads {
+                            dm_direct_reads=true
+                            __set_len(dm_stk base_sp)
+                            return
+                        }
+                        dm_read_dep.push(int32<overflow='wrap'>(j))
+                        continue
+                    }
+                }
+                dm_direct_reads=true
+                __set_len(dm_stk base_sp)
+                return
+            }
+            if base not=? 0 {dm_stk.push(int32<overflow='wrap'>(base))}
+            continue
+        }
+        dm_push_children(n k)
+    }
+}
+
+dm_scan_subtree=(base_sp:MethodWord i:MethodWord receiver:MethodWord nested_lam:MethodWord):>void=>$unsafe {
+    loop dm_stk.length >? base_sp {
+        let n=MethodWord(dm_stk.pop())
+        if n =? 0 {continue}
+        let nd=nodes.ptr + n
+        let k=nd[0].kind
+        if k =? 'ident' {
+            if MethodWord(nd[0].name) =? receiver {
+                dm_direct_reads=true
+                if (MethodWord(nd[0].flags) & NF_MUT) not=? 0 {
+                    dm_direct_mut=true
+                    if nested_lam not=? 0 {dewy_change_found(n true 0);}
+                }
+            }
+            continue
+        }
+        if k =? 'int_lit' or k =? 'float_lit' or k =? 'bool_lit' or k =? 'none_lit' or k =? 'null_lit' or k =? 'dotname' or k =? 'hole' or k =? 'break_' or k =? 'continue_' {
+            continue
+        }
+        if k =? 'str_lit' {
+            if not dm_direct_reads and nd[0].nlist >? int32(0) {
+                let lp=lists.ptr + MethodWord(nd[0].list)
+                loop ci in [0..MethodWord(nd[0].nlist)) {
+                    let c1=MethodWord(lp[ci])
+                    if c1 not=? 0 {
+                        dm_scan_reads_only(c1 receiver i)
+                        if dm_direct_reads {break}
+                    }
+                }
+            }
+            continue
+        }
+        if k =? 'lambda' {
+            let saved=dewy_allowed_members
+            dewy_allowed_members=dc_parser.reach.captures.get(n) ?? []
+            if dewy_allowed_members.length >? 0 {dm_direct_mut=true}
+            let lam_sp=dm_stk.length
+            dm_push_children(n k)
+            dm_scan_subtree(lam_sp i receiver n)
+            dewy_allowed_members=saved
+            continue
+        }
+        if k =? 'call' {
+            let callee=MethodWord(nd[0].a)
+            if callee not=? 0 and nodes.ptr[callee].kind =? 'field' {
+                let base=MethodWord(nodes.ptr[callee].a)
+                let fname=MethodWord(nodes.ptr[callee].name)
+                if dewy_reaches(base receiver) {
+                    if not dm_direct_reads {
+                        if nodes.ptr[base].kind =? 'ident' {
+                            let jm=dewy_methods[i].members.get(fname)
+                            if jm not=? none {
+                                let j=jm ?? -1
+                                if j >=? 0 {
+                                    if dewy_methods[j].reads {dm_direct_reads=true}
+                                    else {dm_read_dep.push(int32<overflow='wrap'>(j))}
+                                } else {dm_direct_reads=true}
+                            } else {dm_direct_reads=true}
+                        } else {
+                            dm_record_route_read(base receiver i)
+                        }
+                    }
+                    dm_check_member_mut(n base fname receiver i nested_lam)
+                    nd=nodes.ptr + n
+                }
+                if base not=? 0 {
+                    let bk=nodes.ptr[base].kind
+                    if bk not=? 'ident' {dm_push_children(base bk)}
+                }
+                let nk=MethodWord(nd[0].nlist)
+                if nk >? 0 {
+                    let lp=lists.ptr + MethodWord(nd[0].list)
+                    loop ai in [0..nk) {
+                        let arg=lp[ai]
+                        if arg not=? int32(0) {dm_stk.push(arg)}
+                    }
+                }
+                continue
+            }
+            dm_push_children(n k)
+            continue
+        }
+        if k =? 'field' {
+            let base=MethodWord(nd[0].a)
+            let fname=MethodWord(nd[0].name)
+            if base not=? 0 and nodes.ptr[base].kind =? 'ident' and MethodWord(nodes.ptr[base].name) =? receiver {
+                if not dm_direct_reads {
+                    let jm=dewy_methods[i].members.get(fname)
+                    if jm not=? none {
+                        let j=jm ?? -1
+                        if j >=? 0 {
+                            if dewy_methods[j].reads {dm_direct_reads=true}
+                            else {dm_read_dep.push(int32<overflow='wrap'>(j))}
+                        } else {dm_direct_reads=true}
+                    } else {dm_direct_reads=true}
+                }
+                if fname not=? 0 {dm_check_member_mut(n base fname receiver i nested_lam); nd=nodes.ptr + n}
+                if (MethodWord(nd[0].flags) & NF_MUT) not=? 0 {
+                    dm_direct_mut=true
+                    if nested_lam not=? 0 {dewy_change_found(n true dewy_route_member(n receiver));}
+                }
+                if (MethodWord(nodes.ptr[base].flags) & NF_MUT) not=? 0 {
+                    dm_direct_mut=true
+                    if nested_lam not=? 0 {dewy_change_found(base true 0);}
+                }
+                continue
+            }
+            if fname not=? 0 and dewy_reaches(base receiver) {
+                dm_check_member_mut(n base fname receiver i nested_lam)
+                nd=nodes.ptr + n
+            }
+            if (MethodWord(nd[0].flags) & NF_MUT) not=? 0 and dewy_reaches(n receiver) {
+                dm_direct_mut=true
+                if nested_lam not=? 0 {dewy_change_found(n true dewy_route_member(n receiver));}
+            }
+            if base not=? 0 {dm_stk.push(int32<overflow='wrap'>(base))}
+            continue
+        }
+        if k =? 'assign' {
+            let target=MethodWord(nd[0].a)
+            if nodes.ptr[target].kind not=? 'tuple' {
+                if dewy_reaches(target receiver) {
+                    dm_direct_mut=true
+                    if nested_lam not=? 0 {dewy_change_found(n true dewy_route_member(target receiver));}
+                }
+            } else {
+                let targets=binding_leaves(kids(target))
+                loop t in targets {
+                    if dewy_reaches(t receiver) {
+                        dm_direct_mut=true
+                        if nested_lam not=? 0 {dewy_change_found(n true dewy_route_member(t receiver));}
+                    }
+                }
+            }
+        } else if k =? 'for_' or k =? 'lhead' {
+            if (MethodWord(nd[0].flags) & NF_MUT) not=? 0 and dewy_reaches(MethodWord(nd[0].a) receiver) {
+                dm_direct_mut=true
+                if nested_lam not=? 0 {dewy_change_found(n true dewy_route_member(MethodWord(nd[0].a) receiver));}
+            }
+        } else if k =? 'index' {
+            if (MethodWord(nd[0].flags) & NF_MUT) not=? 0 and dewy_reaches(n receiver) {
+                dm_direct_mut=true
+                if nested_lam not=? 0 {dewy_change_found(n true dewy_route_member(n receiver));}
+            }
+        }
+        dm_push_children(n k)
+    }
+}
+
+# A least fixed point: a method changes its object if its body does, given what the
+# methods found so far do (so mutual recursion settles). Each method body is walked
+# once into a flat dependency graph, then both fixed points settle over method IDs.
+dewy_infer_methods=():>void=>$unsafe {
+    let total=MethodWord(dewy_methods.length)
+    let first=MethodWord(dewy_methods_inferred)
+    if first =? total {return}
+    dm_receivers_ready=false
+    if first =? 0 {dm_decl_to_idx=dict<int64 int64>()}
+    loop j in [first..total) {dm_decl_to_idx[dewy_methods[j].decl]=j}
+    let nm=total - first
+    let mut_lo:array<int32>=fill(int32(0) nm)
+    let mut_hi:array<int32>=fill(int32(0) nm)
+    let read_lo:array<int32>=fill(int32(0) nm)
+    let read_hi:array<int32>=fill(int32(0) nm)
+    dm_mut_dep_m.clear()
+    dm_mut_dep_n.clear()
+    dm_mut_dep_mem.clear()
+    dm_mut_dep_lam.clear()
+    dm_read_dep.clear()
+    loop off in [0..nm) {
+        let i=first + off
+        let decl=MethodWord(dewy_methods[i].decl)
+        let receiver=MethodWord(nodes.ptr[kid(decl 0)].name)
+        mut_lo[off]=int32<overflow='wrap'>(dm_mut_dep_m.length)
+        read_lo[off]=int32<overflow='wrap'>(dm_read_dep.length)
+        dm_direct_mut=dewy_methods[i].state =? 3
+        dm_direct_reads=dewy_methods[i].reads or ownership_hooks.has(decl)
+        dm_stk.clear()
+        let body=nodes.ptr[decl].b
+        if body not=? int32(0) {dm_stk.push(body)}
+        let np=MethodWord(nodes.ptr[decl].nlist)
+        if np >? 0 {
+            let lp=lists.ptr + MethodWord(nodes.ptr[decl].list)
+            loop pi in [0..np) {
+                let pb=nodes.ptr[MethodWord(lp[pi])].b
+                if pb not=? int32(0) {dm_stk.push(pb)}
+            }
+        }
+        dm_scan_subtree(0 i receiver 0)
+        mut_hi[off]=int32<overflow='wrap'>(dm_mut_dep_m.length)
+        read_hi[off]=int32<overflow='wrap'>(dm_read_dep.length)
+        if dm_direct_mut and not ownership_consumers.has(decl) {dewy_methods[i].state=3}
+        if dm_direct_reads {dewy_methods[i].reads=true}
+    }
     loop true {
         let progress=false
-        loop i in [dewy_methods_inferred..dewy_methods.length) {
+        loop off in [0..nm) {
+            let i=first + off
             if dewy_methods[i].state =? 3 {continue}
-            let decl=dewy_methods[i].decl
-            let receiver=MethodWord(nodes.ptr[kid(decl 0)].name)
-            let changes=dewy_changes(MethodWord(nodes.ptr[decl].b) receiver i false)
-            loop pi in [0..nkids(decl)) {
-                if dewy_changes(MethodWord(nodes.ptr[kid(decl pi)].b) receiver i false) {changes=true}
+            let lo=MethodWord(mut_lo.ptr[off])
+            let hi=MethodWord(mut_hi.ptr[off])
+            let changed=false
+            loop e in [lo..hi) {
+                let j=MethodWord(dm_mut_dep_m.ptr[e])
+                if dewy_methods[j].state =? 3 {
+                    let lam=MethodWord(dm_mut_dep_lam.ptr[e])
+                    if lam not=? 0 {
+                        let saved=dewy_allowed_members
+                        dewy_allowed_members=dc_parser.reach.captures.get(lam) ?? []
+                        dewy_change_found(MethodWord(dm_mut_dep_n.ptr[e]) true MethodWord(dm_mut_dep_mem.ptr[e]));
+                        dewy_allowed_members=saved
+                    }
+                    changed=true
+                }
             }
-            # (a `$__consume__` method owns its object: writing it changes no caller's place)
-            if changes and not ownership_consumers.has(decl) {
+            if changed and not ownership_consumers.has(dewy_methods[i].decl) {
                 dewy_methods[i].state=3
                 progress=true
             }
         }
         if not progress {break}
     }
-    loop i in [dewy_methods_inferred..dewy_methods.length) {
+    loop i in [first..total) {
         if dewy_methods[i].state =? 3 {add_flag(kid(dewy_methods[i].decl 0) NF_MUT)}
         else {dewy_methods[i].state=2}
         if dc_parser.reach.captures.length >? 0 {dewy_member_closures(MethodWord(nodes.ptr[dewy_methods[i].decl].b))}
     }
-    # A method is static unless it reaches a member other than a static method:
-    # a least fixed point again, so static methods may call one another.
     loop true {
         let progress=false
-        loop i in [dewy_methods_inferred..dewy_methods.length) {
+        loop off in [0..nm) {
+            let i=first + off
             if dewy_methods[i].reads {continue}
-            let decl=dewy_methods[i].decl
-            let receiver=MethodWord(nodes.ptr[kid(decl 0)].name)
-            let reads=ownership_hooks.has(decl) or dewy_reads(MethodWord(nodes.ptr[decl].b) receiver i)
-            loop pi in [0..nkids(decl)) {
-                if dewy_reads(MethodWord(nodes.ptr[kid(decl pi)].b) receiver i) {reads=true}
-            }
-            if reads {
-                dewy_methods[i].reads=true
-                progress=true
+            let lo=MethodWord(read_lo.ptr[off])
+            let hi=MethodWord(read_hi.ptr[off])
+            loop e in [lo..hi) {
+                if dewy_methods[MethodWord(dm_read_dep.ptr[e])].reads {
+                    dewy_methods[i].reads=true
+                    progress=true
+                    break
+                }
             }
         }
         if not progress {break}
     }
-    dewy_methods_inferred=dewy_methods.length
-}
-# Whether n reaches the object through `receiver` other than to call a static method.
-dewy_reads=(n:MethodWord receiver:MethodWord i:MethodWord):>bool=>$unsafe {
-    if n =? 0 {return false}
-    let k=nodes.ptr[n].kind
-    if k =? 'ident' {return MethodWord(nodes.ptr[n].name) =? receiver}
-    if k =? 'field' {
-        let base=MethodWord(nodes.ptr[n].a)
-        if nodes.ptr[base].kind =? 'ident' and MethodWord(nodes.ptr[base].name) =? receiver {
-            let j=dewy_methods[i].members.get(MethodWord(nodes.ptr[n].name))
-            if j not=? none {
-                if j >=? 0 and not dewy_methods[j].reads {return false}
-            }
-            return true
-        }
-        return dewy_reads(base receiver i)
-    }
-    if dewy_reads(MethodWord(nodes.ptr[n].a) receiver i) or dewy_reads(MethodWord(nodes.ptr[n].b) receiver i) {return true}
-    if dewy_reads(kid_c(n) receiver i) or dewy_reads(kid_d(n) receiver i) {return true}
-    let nk=nkids(n)
-    loop ci in [0..nk) {
-        if dewy_reads(kid(n ci) receiver i) {return true}
-    }
-    if k not=? 'lambda' and k not=? 'fn_' {
-        let nk2=nkids2(n)
-        loop ci in [0..nk2) {
-            if dewy_reads(kid2(n ci) receiver i) {return true}
-        }
-    }
-    false
+    dewy_methods_inferred=total
 }
 # The method `name` of the type declared by `decl` (an index of dewy_methods), or -1.
 dewy_type_method=(decl:MethodWord name:MethodWord):>MethodWord=>{
@@ -266,40 +622,6 @@ dewy_route_root=(n:MethodWord):>MethodWord=>$unsafe {
 dewy_reaches=(n:MethodWord receiver:MethodWord):>bool=>$unsafe {
     let root=dewy_route_root(n)
     root not=? 0 and nodes.ptr[root].kind =? 'ident' and MethodWord(nodes.ptr[root].name) =? receiver
-}
-# Member `name` of the route `base` (from the receiver), called or read: whether that
-# changes it. The object's own members are known; anything else is judged by name.
-dewy_member_changes=(base:MethodWord name:MethodWord receiver:MethodWord i:MethodWord):>bool=>$unsafe {
-    if nodes.ptr[base].kind =? 'ident' {
-        let j=dewy_methods[i].members.get(name)
-        if j not=? none {
-            if j <? 0 {return false}
-            return dewy_method_changes(j)
-        }
-    }
-    let ii=intrinsic_of(name)
-    if ii >=? 0 and intrinsics[ii].arr {
-        let id=intrinsics[ii].id
-        if id not=? IN.len and id not=? IN.arrcap and id not=? IN.slice {return true}
-    }
-    let m=dewy_module_of_file.get(pos_file(nodes.ptr[dewy_methods[i].decl].pos)) ?? -1
-    dewy_demand_receivers(name)
-    let ds=dewy_receivers.get(name)
-    if ds not=? none {
-        loop d in ds {
-            if m >=? 0 {
-                let dm=dewy_module_of_file.get(pos_file(nodes.ptr[d].pos)) ?? -1
-                if dm >=? 0 and not dewy_reachable_from(m).has(dm) {continue}
-            }
-            if has_flag(kid(d 0) NF_MUT) {return true}
-            if dewy_is_method(d) {
-                loop j in [0..dewy_methods.length) {
-                    if dewy_methods[j].decl =? d and dewy_method_changes(j) {return true}
-                }
-            }
-        }
-    }
-    false
 }
 dewy_change_found=(n:MethodWord nested:bool member:MethodWord=0):>bool=>$unsafe {
     if nested and (member =? 0 or not dewy_allowed_members.contains(member)) {
@@ -356,89 +678,4 @@ dewy_route_member=(n:MethodWord receiver:MethodWord):>MethodWord=>$unsafe {
         n=MethodWord(nodes.ptr[n].a)
     }
     0
-}
-# Whether n changes the object reached through `receiver`. `nested` is set inside a
-# function written in the method's body, whose captured copy of the object is its own.
-dewy_changes=(n:MethodWord receiver:MethodWord i:MethodWord nested:bool):>bool=>$unsafe {
-    if n =? 0 {return false}
-    let k=nodes.ptr[n].kind
-    match k {
-        <'int_lit'|'float_lit'|'str_lit'|'bool_lit'|'none_lit'|'null_lit'|'dotname'|'hole'|'break_'|'continue_'> => {return false}
-        <'ident'> => {
-            if has_flag(n NF_MUT) and dewy_reaches(n receiver) {
-                return dewy_change_found(n nested dewy_route_member(n receiver))
-            }
-            return false
-        }
-        _ => {}
-    }
-    let found=false
-    let inner=nested or k =? 'lambda'
-    if k =? 'lambda' {
-        let saved=dewy_allowed_members
-        dewy_allowed_members=dc_parser.reach.captures.get(n) ?? []
-        found=dewy_changes_within(n receiver i true) or dewy_allowed_members.length >? 0
-        dewy_allowed_members=saved
-        return found
-    }
-    if k =? 'assign' {
-        let target=MethodWord(nodes.ptr[n].a)
-        if nodes.ptr[target].kind not=? 'tuple' {
-            if dewy_reaches(target receiver) {found=dewy_change_found(n nested dewy_route_member(target receiver))}
-        } else {
-            let targets=binding_leaves(kids(target))
-            loop t in targets {
-                if dewy_reaches(t receiver) {found=dewy_change_found(n nested dewy_route_member(t receiver))}
-            }
-        }
-    }
-    if (k =? 'for_' or k =? 'lhead') and has_flag(n NF_MUT) and dewy_reaches(MethodWord(nodes.ptr[n].a) receiver) {
-        found=dewy_change_found(n nested dewy_route_member(MethodWord(nodes.ptr[n].a) receiver))
-    }
-    if k =? 'call' and nodes.ptr[MethodWord(nodes.ptr[n].a)].kind =? 'field' {
-        let callee=MethodWord(nodes.ptr[n].a)
-        let base=MethodWord(nodes.ptr[callee].a)
-        if dewy_reaches(base receiver) and dewy_member_changes(base MethodWord(nodes.ptr[callee].name) receiver i) {
-            found=dewy_change_found(n nested dewy_route_member(base receiver))
-        }
-        # The receiver of a member call is marked as a possible place; judged above.
-        if dewy_changes_within(base receiver i inner) {found=true}
-        let nk=nkids(n)
-        loop ai in [0..nk) {
-            if dewy_changes(kid(n ai) receiver i inner) {found=true}
-        }
-        return found
-    }
-    if k =? 'field' and nodes.ptr[n].name not=? 0 and dewy_reaches(MethodWord(nodes.ptr[n].a) receiver) {
-        if dewy_member_changes(MethodWord(nodes.ptr[n].a) MethodWord(nodes.ptr[n].name) receiver i) {found=dewy_change_found(n nested dewy_route_member(MethodWord(nodes.ptr[n].a) receiver))}
-    }
-    if has_flag(n NF_MUT) and (k =? 'field' or k =? 'index') and dewy_reaches(n receiver) {
-        found=dewy_change_found(n nested dewy_route_member(n receiver))
-    }
-    if dewy_changes_within(n receiver i inner) {found=true}
-    found
-}
-dewy_changes_within=(n:MethodWord receiver:MethodWord i:MethodWord nested:bool):>bool=>$unsafe {
-    let found=false
-    let k=nodes.ptr[n].kind
-    let ca=MethodWord(nodes.ptr[n].a)
-    if ca not=? 0 and dewy_changes(ca receiver i nested) {found=true}
-    if k =? 'field' {return found}
-    let cb=MethodWord(nodes.ptr[n].b)
-    if cb not=? 0 and dewy_changes(cb receiver i nested) {found=true}
-    let cc=kid_c(n)
-    if cc not=? 0 and dewy_changes(cc receiver i nested) {found=true}
-    let cd=kid_d(n)
-    if cd not=? 0 and dewy_changes(cd receiver i nested) {found=true}
-    let nk=nkids(n)
-    loop ci in [0..nk) {
-        if dewy_changes(kid(n ci) receiver i nested) {found=true}
-    }
-    if k not=? 'lambda' and k not=? 'fn_' {
-        let nk2=nkids2(n)
-        loop ci in [0..nk2) {
-            if dewy_changes(kid2(n ci) receiver i nested) {found=true}
-        }
-    }
-    found
 }

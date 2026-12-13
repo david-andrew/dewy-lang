@@ -1242,6 +1242,101 @@ const XE_BIN_OK:array<uint8 length=256>=[
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
 ]
+xe_binary_bool_rhs=(n:XEWord expected:XEWord op_q:XEWord ta:XEWord hint:XEWord):>XEWord=>$unsafe {
+    if n <? -999999 {return xe_binary_bool_rhs(0 expected op_q ta hint)}
+    let op=op_q & 255
+    let tb=xg_bool_rhs(n op =? 63)
+    let np=(((xe_nodes as ptr<ptr<uint8>>)[0] + 24) as ptr<Node>)
+    let a=XEWord(np[n].a)
+    let b=XEWord(np[n].b)
+    let tp=(((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>)
+    if tp[tb].kind =? 'bool_' {
+        np[n].kind=if op =? 63 {'and_'} else {'or_'}
+        return xl_finish(n xe_bool_type[0] expected)
+    }
+    xe_binary_finish_slow(n expected op a b ta tb hint false op_q >> 8)
+}
+xe_binary_mixed=(n:XEWord expected:XEWord op_q:XEWord ta:XEWord tb:XEWord hint:XEWord):>XEWord=>$unsafe {
+    if n <? -999999 {return xe_binary_mixed(0 expected op_q ta tb hint)}
+    let op=op_q & 255
+    let qflags=op_q >> 8
+    let nhdr=(xe_nodes as ptr<ptr<int64>>)[0]
+    let np=(((nhdr as ptr<uint8>) + 24) as ptr<Node>)
+    let a=XEWord(np[n].a)
+    let b=XEWord(np[n].b)
+    let it=xe_int_type[0]
+    if node_when_known and ta =? tb and ta =? it and not xl_exact_measure[0] and nhdr[0] =? 1 {
+        if XE_BIN_OK[((np + a) as ptr<uint8>)[0]] =? uint8(1) and XE_BIN_OK[((np + b) as ptr<uint8>)[0]] =? uint8(1) {
+            let fa=XEWord(np[a].flags)
+            let fb=XEWord(np[b].flags)
+            if ((fa & fb) & 256) =? 0 {
+                let la=(fa & 256) not=? 0
+                let lnd=if la {np + a} else {np + b}
+                let lfl=if la {fa} else {fb}
+                if lnd[0].kind =? 'int_lit' and (lfl & 2097152) =? 0 {
+                    let nd2=np + n
+                    if op >=? 69 {
+                        lnd[0].flags=int32<overflow='wrap'>(lfl & ~256)
+                        let bt=xe_bool_type[0]
+                        nd2[0].type=int32<overflow='wrap'>(bt)
+                        nd2[0].flags |= 128
+                        xl_last[0]=n
+                        return bt
+                    }
+                    if op <=? 65 {
+                        let p=nd2[0].pos
+                        let pf=p >> 40
+                        let in_dewy=p >? 0 and pf <? xe_files[0].length and xe_files[0].ptr[pf].is_dewy
+                        if not in_dewy {
+                            lnd[0].flags=int32<overflow='wrap'>(lfl & ~256)
+                            nd2[0].type=int32<overflow='wrap'>(ta)
+                            nd2[0].flags |= 128
+                            xl_last[0]=n
+                            return ta
+                        }
+                        if op not=? 61 {
+                            lnd[0].flags=int32<overflow='wrap'>(lfl & ~256)
+                            nd2[0].type=int32<overflow='wrap'>(ta)
+                            let er=xw_exact_int(n)
+                            let nd3=xe_nodes[0].ptr + n
+                            nd3[0].type=int32<overflow='wrap'>(er)
+                            nd3[0].flags |= 128
+                            xl_last[0]=n
+                            return er
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let tp=(((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>)
+    let fka=tp[ta].kind
+    let fkb=tp[tb].kind
+    let mi=xe_math_int[0]
+    if ta not=? mi and tb not=? mi and (fka =? 'int_' or fka =? 'float_') and (fkb =? 'int_' or fkb =? 'float_') and not (op =? 69 and fka =? 'float_') {
+        let ak=np[a].kind
+        let bk2=np[b].kind
+        if ak not=? 'float_lit' and bk2 not=? 'float_lit' and ak not=? 'str_lit' and bk2 not=? 'str_lit' {
+            let r=xw_numeric(n int32<overflow='wrap'>(op) a b ta tb op >=? 69)
+            if not xl_exact_measure[0] and r <=? XEWord(tb_prim_hi) and xe_types =? tb_prim_types {
+                let nhdr2=(xe_nodes as ptr<ptr<int64>>)[0]
+                if nhdr2[0] =? 1 {
+                    let nd2=(((nhdr2 as ptr<uint8>) + 24) as ptr<Node>) + n
+                    let p=nd2[0].pos
+                    let pf=p >> 40
+                    if op >=? 69 or op =? 62 or op =? 66 or r =? mi or (op <=? 61 and (r =? xe_int_type[0] or r =? xe_u64_type[0]) and (p <=? 0 or pf >=? xe_files[0].length or not xe_files[0].ptr[pf].is_dewy)) {
+                        nd2[0].type=int32<overflow='wrap'>(r)
+                        nd2[0].flags |= 128
+                        xl_last[0]=n
+                        return r
+                    }
+                }
+            }
+            return xl_finish(n r expected)
+        }
+    }
+    xe_binary_finish_slow(n expected op a b ta tb hint op >=? 69 qflags)
+}
 # Both operands checked here: lean fast path for plain arithmetic and comparisons
 # with simple operands; rare operators, quantities, strings and literals go to xe_binary_slow.
 xe_binary=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
@@ -1255,12 +1350,12 @@ xe_binary=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
         let bcls=XE_BIN_OK[((np + b) as ptr<uint8>)[0]]
         if (acls =? uint8(1) and bcls =? uint8(1)) or ((acls =? uint8(1) or (acls =? uint8(2) and (op >=? 60 or (np[a].op_ext & uint32(255)) not=? uint32(60))) or (acls =? uint8(3) and (op =? 58 or op =? 60 or op =? 61 or op =? 62 or op >=? 71 or np[a].nlist not=? 1))) and (bcls =? uint8(1) or (bcls =? uint8(2) and (op >=? 60 or (np[b].op_ext & uint32(255)) not=? uint32(60))) or (bcls =? uint8(3) and (op =? 58 or op =? 60 or op =? 61 or op =? 62 or op >=? 71 or np[b].nlist not=? 1)))) {
             let ak00=np[a].kind
-            let bk0=np[b].kind
-            let qflags:XEWord=0
+            let op_q:XEWord=op
             if op =? 60 {
                 if (XEWord(nd[0].flags) & 536870912) not=? 0 {return xe_binary_slow(n expected)}
-                if (XEWord(np[a].flags) & 128) =? 0 and (ak00 =? 'ident' or (ak00 =? 'field' and np[XEWord(np[a].a)].kind =? 'ident')) {qflags=1}
-                if (XEWord(np[b].flags) & 128) =? 0 and (bk0 =? 'ident' or (bk0 =? 'field' and np[XEWord(np[b].a)].kind =? 'ident')) {qflags |= 2}
+                let bk00=np[b].kind
+                if (XEWord(np[a].flags) & 128) =? 0 and (ak00 =? 'ident' or (ak00 =? 'field' and np[XEWord(np[a].a)].kind =? 'ident')) {op_q |= 256}
+                if (XEWord(np[b].flags) & 128) =? 0 and (bk00 =? 'ident' or (bk00 =? 'field' and np[XEWord(np[b].a)].kind =? 'ident')) {op_q |= 512}
             }
             let hint:XEWord=0
             if op <? 69 and expected not=? 0 {
@@ -1280,77 +1375,90 @@ xe_binary=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
             } else {
                 XEWord(check_expr(a hint))
             }
-            let it=xe_int_type[0]
-            let ut=xe_u64_type[0]
-            let tp:ptr<TypeInfo>=uint64(0) as ptr<TypeInfo>
             let ta:XEWord=ta0
             let h:XEWord=0
-            if ta0 =? it or ta0 =? ut {
+            let it0=xe_int_type[0]
+            if ta0 =? it0 or ta0 =? xe_u64_type[0] {
                 np=(((xe_nodes as ptr<ptr<uint8>>)[0] + 24) as ptr<Node>)
                 if (XEWord(np[a].flags) & 256) =? 0 {
                     h=ta
-                    if op >=? 69 and bk0 =? 'int_lit' {
-                        if XE_BIN_OK[((np + a) as ptr<uint8>)[0]] =? uint8(2) {h=xe_binary_cmp_hint(a b h)}
+                    if (op_q & 255) >=? 69 and np[b].kind =? 'int_lit' {
+                        if XE_BIN_OK[((np + a) as ptr<uint8>)[0]] =? uint8(2) {h=xe_binary_cmp_hint(a b h); np=(((xe_nodes as ptr<ptr<uint8>>)[0] + 24) as ptr<Node>)}
                     }
                 }
             } else {
-                tp=(((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>)
-                if (XEWord(tp[ta0].flags) & 1) not=? 0 {ta=tu_prune(ta0)}
+                let tp=(((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>)
+                if (XEWord(tp[ta0].flags) & 1) not=? 0 {ta=tu_prune(ta0); tp=(((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>)}
                 np=(((xe_nodes as ptr<ptr<uint8>>)[0] + 24) as ptr<Node>)
                 let tk=tp[ta].kind
                 if (XEWord(np[a].flags) & 256) =? 0 and (tk =? 'int_' or tk =? 'float_') {
                     h=ta
-                    if op >=? 69 and bk0 =? 'int_lit' {
-                        if XE_BIN_OK[((np + a) as ptr<uint8>)[0]] =? uint8(2) {h=xe_binary_cmp_hint(a b h)}
+                    if (op_q & 255) >=? 69 and np[b].kind =? 'int_lit' {
+                        if XE_BIN_OK[((np + a) as ptr<uint8>)[0]] =? uint8(2) {h=xe_binary_cmp_hint(a b h); np=(((xe_nodes as ptr<ptr<uint8>>)[0] + 24) as ptr<Node>)}
                     }
-                } else if (op =? 63 or op =? 64) and tk =? 'bool_' {
-                    let tb=xg_bool_rhs(n op =? 63)
-                    np=(((xe_nodes as ptr<ptr<uint8>>)[0] + 24) as ptr<Node>)
-                    a=XEWord(np[n].a)
-                    b=XEWord(np[n].b)
-                    tp=(((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>)
-                    if tp[tb].kind =? 'bool_' {
-                        np[n].kind=if op =? 63 {'and_'} else {'or_'}
-                        return xl_finish(n xe_bool_type[0] expected)
-                    }
-                    return xe_binary_finish_slow(n expected op a b ta tb hint false qflags)
+                } else if ((op_q & 255) =? 63 or (op_q & 255) =? 64) and tk =? 'bool_' {
+                    return xe_binary_bool_rhs(n expected op_q ta hint)
                 }
             }
             let bfl0=XEWord(np[b].flags)
-            let tb0:XEWord=0
-            let tb_fast=false
+            let tb:XEWord=0
             if (bfl0 & 8320) =? 128 and np[b].type not=? 0 {
                 xe_last[0]=b
-                tb0=XEWord(np[b].type)
+                let tb0=XEWord(np[b].type)
+                tb=if tb0 =? ta and (ta =? it0 or ta =? xe_u64_type[0]) {tb0} else {
+                    let tp=(((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>)
+                    if (XEWord(tp[tb0].flags) & 1) =? 0 {tb0} else {tu_prune(tb0)}
+                }
             } else if (bfl0 & 8320) =? 0 {
-                if bk0 =? 'ident' {xe_last[0]=b; tb0=xe_ident(b h)}
-                else if bk0 =? 'int_lit' {
+                let bk0=np[b].kind
+                if bk0 =? 'ident' {
+                    xe_last[0]=b
+                    let tb0=xe_ident(b h)
+                    tb=if tb0 =? ta and (ta =? xe_int_type[0] or ta =? xe_u64_type[0]) {tb0} else {
+                        let tp=(((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>)
+                        if (XEWord(tp[tb0].flags) & 1) =? 0 {tb0} else {tu_prune(tb0)}
+                    }
+                } else if bk0 =? 'int_lit' {
+                    let tb_done=false
                     if h not=? 0 and (bfl0 & 2097152) =? 0 and node_when_known and not xl_exact_measure[0] {
                         let nhdr0=(xe_nodes as ptr<ptr<int64>>)[0]
-                        if nhdr0[0] =? 1 and (h =? it or (h <=? XEWord(tb_prim_hi) and xe_types =? tb_prim_types and (((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>)[h].kind =? 'int_' and (((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>)[h].st =? 0 and np[b].ival >=? 0 and np[b].ival <=? 127)) {
+                        if nhdr0[0] =? 1 and (h =? it0 or (h <=? XEWord(tb_prim_hi) and xe_types =? tb_prim_types and (((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>)[h].kind =? 'int_' and (((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>)[h].st =? 0 and np[b].ival >=? 0 and np[b].ival <=? 127)) {
                             let bnd=np + b
                             bnd[0].type=int32<overflow='wrap'>(h)
                             bnd[0].flags=int32<overflow='wrap'>((bfl0 & ~256) | 128)
                             xe_last[0]=b
-                            tb0=h
-                            tb_fast=true
+                            tb=h
+                            tb_done=true
                         }
                     }
-                    if not tb_fast {xe_last[0]=b; tb0=xl_check_int(b h)}
+                    if not tb_done {
+                        xe_last[0]=b
+                        let tb0=xl_check_int(b h)
+                        tb=if tb0 =? ta and (ta =? xe_int_type[0] or ta =? xe_u64_type[0]) {tb0} else {
+                            let tp=(((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>)
+                            if (XEWord(tp[tb0].flags) & 1) =? 0 {tb0} else {tu_prune(tb0)}
+                        }
+                    }
+                } else {
+                    let tb0=XEWord(check_expr(b h))
+                    tb=if tb0 =? ta and (ta =? xe_int_type[0] or ta =? xe_u64_type[0]) {tb0} else {
+                        let tp=(((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>)
+                        if (XEWord(tp[tb0].flags) & 1) =? 0 {tb0} else {tu_prune(tb0)}
+                    }
                 }
-                else {tb0=XEWord(check_expr(b h))}
             } else {
-                tb0=XEWord(check_expr(b h))
+                let tb0=XEWord(check_expr(b h))
+                tb=if tb0 =? ta and (ta =? xe_int_type[0] or ta =? xe_u64_type[0]) {tb0} else {
+                    let tp=(((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>)
+                    if (XEWord(tp[tb0].flags) & 1) =? 0 {tb0} else {tu_prune(tb0)}
+                }
             }
-            let tb:XEWord=if tb_fast or (tb0 =? ta and (ta =? it or ta =? ut)) {
-                tb0
-            } else {
-                tp=(((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>)
-                if (XEWord(tp[tb0].flags) & 1) =? 0 {tb0} else {tu_prune(tb0)}
-            }
+            let op2=op_q & 255
             if node_when_known and ta =? tb and not xl_exact_measure[0] {
+                let it=xe_int_type[0]
+                let ut=xe_u64_type[0]
                 let is_i_or_u=ta =? it or ta =? ut
-                if is_i_or_u or (op >=? 69 and ta not=? xe_math_int[0] and (if tp not=? (uint64(0) as ptr<TypeInfo>) {tp} else {(((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>)})[ta].kind =? 'int_') {
+                if is_i_or_u or (op2 >=? 69 and ta not=? xe_math_int[0] and (((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>)[ta].kind =? 'int_') {
                     let nhdr=(xe_nodes as ptr<ptr<int64>>)[0]
                     if nhdr[0] =? 1 {
                         np=(((nhdr as ptr<uint8>) + 24) as ptr<Node>)
@@ -1359,24 +1467,24 @@ xe_binary=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
                             let fb=XEWord(np[b].flags)
                             if ((fa | fb) & 256) =? 0 {
                                 let nd2=np + n
-                                if op >=? 69 {
+                                if op2 >=? 69 {
                                     let bt=xe_bool_type[0]
                                     nd2[0].type=int32<overflow='wrap'>(bt)
                                     nd2[0].flags |= 128
                                     xl_last[0]=n
                                     return bt
                                 }
-                                if op <=? 65 {
+                                if op2 <=? 65 {
                                     let p=nd2[0].pos
                                     let pf=p >> 40
                                     let in_dewy=p >? 0 and pf <? xe_files[0].length and xe_files[0].ptr[pf].is_dewy
-                                    if not in_dewy or (ta =? ut and op >=? 63) {
+                                    if not in_dewy or (ta =? ut and op2 >=? 63) {
                                         nd2[0].type=int32<overflow='wrap'>(ta)
                                         nd2[0].flags |= 128
                                         xl_last[0]=n
                                         return ta
                                     }
-                                    if ta =? it and op not=? 61 {
+                                    if ta =? it and op2 not=? 61 {
                                         nd2[0].type=int32<overflow='wrap'>(ta)
                                         let er=xw_exact_int(n)
                                         let nd3=xe_nodes[0].ptr + n
@@ -1386,76 +1494,12 @@ xe_binary=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
                                         return er
                                     }
                                 }
-                            } else if ((fa & fb) & 256) =? 0 and ta =? it {
-                                let la=(fa & 256) not=? 0
-                                let lnd=if la {np + a} else {np + b}
-                                let lfl=if la {fa} else {fb}
-                                if lnd[0].kind =? 'int_lit' and (lfl & 2097152) =? 0 {
-                                    let nd2=np + n
-                                    if op >=? 69 {
-                                        lnd[0].flags=int32<overflow='wrap'>(lfl & ~256)
-                                        let bt=xe_bool_type[0]
-                                        nd2[0].type=int32<overflow='wrap'>(bt)
-                                        nd2[0].flags |= 128
-                                        xl_last[0]=n
-                                        return bt
-                                    }
-                                    if op <=? 65 {
-                                        let p=nd2[0].pos
-                                        let pf=p >> 40
-                                        let in_dewy=p >? 0 and pf <? xe_files[0].length and xe_files[0].ptr[pf].is_dewy
-                                        if not in_dewy {
-                                            lnd[0].flags=int32<overflow='wrap'>(lfl & ~256)
-                                            nd2[0].type=int32<overflow='wrap'>(ta)
-                                            nd2[0].flags |= 128
-                                            xl_last[0]=n
-                                            return ta
-                                        }
-                                        if op not=? 61 {
-                                            lnd[0].flags=int32<overflow='wrap'>(lfl & ~256)
-                                            nd2[0].type=int32<overflow='wrap'>(ta)
-                                            let er=xw_exact_int(n)
-                                            let nd3=xe_nodes[0].ptr + n
-                                            nd3[0].type=int32<overflow='wrap'>(er)
-                                            nd3[0].flags |= 128
-                                            xl_last[0]=n
-                                            return er
-                                        }
-                                    }
-                                }
                             }
                         }
                     }
                 }
             }
-            if tp =? (uint64(0) as ptr<TypeInfo>) {tp=(((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>)}
-            let fka=tp[ta].kind
-            let fkb=tp[tb].kind
-            let mi=xe_math_int[0]
-            if ta not=? mi and tb not=? mi and (fka =? 'int_' or fka =? 'float_') and (fkb =? 'int_' or fkb =? 'float_') and not (op =? 69 and fka =? 'float_') {
-                np=(((xe_nodes as ptr<ptr<uint8>>)[0] + 24) as ptr<Node>)
-                let ak=np[a].kind
-                let bk2=np[b].kind
-                if ak not=? 'float_lit' and bk2 not=? 'float_lit' and ak not=? 'str_lit' and bk2 not=? 'str_lit' {
-                    let r=xw_numeric(n int32<overflow='wrap'>(op) a b ta tb op >=? 69)
-                    if not xl_exact_measure[0] and r <=? XEWord(tb_prim_hi) and xe_types =? tb_prim_types {
-                        let nhdr=(xe_nodes as ptr<ptr<int64>>)[0]
-                        if nhdr[0] =? 1 {
-                            let nd2=(((nhdr as ptr<uint8>) + 24) as ptr<Node>) + n
-                            let p=nd2[0].pos
-                            let pf=p >> 40
-                            if op >=? 69 or op =? 62 or op =? 66 or r =? mi or (op <=? 61 and (r =? xe_int_type[0] or r =? xe_u64_type[0]) and (p <=? 0 or pf >=? xe_files[0].length or not xe_files[0].ptr[pf].is_dewy)) {
-                                nd2[0].type=int32<overflow='wrap'>(r)
-                                nd2[0].flags |= 128
-                                xl_last[0]=n
-                                return r
-                            }
-                        }
-                    }
-                    return xl_finish(n r expected)
-                }
-            }
-            return xe_binary_finish_slow(n expected op a b ta tb hint op >=? 69 qflags)
+            return xe_binary_mixed(n expected op_q ta tb hint)
         }
     }
     xe_binary_slow(n expected)
@@ -2217,9 +2261,8 @@ check_expr=(n0:int64 expected0:int64):>int64=>$unsafe {
     xe_last[0]=n
     let nhdr=(xe_nodes as ptr<ptr<int64>>)[0]
     let nd=(((nhdr as ptr<uint8>) + 24) as ptr<Node>) + n
-    let fl=XEWord(nd[0].flags)
-    if (fl & 8320) not=? 0 {
-        if (fl & 8192) =? 0 {
+    if (XEWord(nd[0].flags) & 8320) not=? 0 {
+        if (XEWord(nd[0].flags) & 8192) =? 0 {
             let t=XEWord(nd[0].type)
             if t not=? 0 {return t}
         } else {
