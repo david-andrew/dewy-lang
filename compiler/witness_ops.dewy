@@ -2324,6 +2324,78 @@ wit_literal_subject=(e0:WitWord):>bool=>$unsafe {
     if k =? 'array' or k =? 'str_lit' {return true}
     k =? 'call' and (nodes.ptr[e].aux =? 2 or nodes.ptr[e].aux =? 0 and nodes.ptr[e].sym >? 0) and written_literal(nodes.ptr[e].pos nodes.ptr[e].aux =? 2 true) not=? ""
 }
+# The refined integer type the value of conversion n becomes: n's own, or that of the
+# conversion holding n (`let x:int64<(<? 1)> = n`, n an `int`), else 0. Error path only:
+# O(the function's body).
+wit_refined_target=(n:WitWord):>WitWord=>$unsafe {
+    let own=prune(ntype(n))
+    if types.ptr[own].kind =? 'refined' and is_int(representation_type(own)) {return own}
+    if fact_owner <=? 0 or fact_owner >=? fns.length or fns.ptr[fact_owner].body =? 0 {return 0}
+    let stack=[WitWord(fns.ptr[fact_owner].body)]
+    let visits:WitWord=0
+    loop stack.length >? 0 and visits <? 200000 {
+        let e=stack.pop()
+        visits += 1
+        if e <=? 0 or e >=? nodes.length or nodes.ptr[e].kind =? 'lambda' {continue}
+        if nodes.ptr[e].kind =? 'conv' and WitWord(nodes.ptr[e].a) =? n {
+            # (a refinement's check keeps the refined type beside its representation)
+            let checked=if nodes.ptr[e].aux =? int32(int64(CV.refinement)) {WitWord(node_aux2(nodes.ptr[e].op_ext))} else {0}
+            let t=prune(if checked >? 0 {checked} else {ntype(e)})
+            return if types.ptr[t].kind =? 'refined' and is_int(representation_type(t)) {t} else {0}
+        }
+        stack.push(WitWord(nodes.ptr[e].a))
+        stack.push(WitWord(nodes.ptr[e].b))
+        stack.push(kid_c(e))
+        stack.push(kid_d(e))
+        loop i in [0..nkids(e)) {stack.push(kid(e i))}
+    }
+    0
+}
+# A local converted to a refined integer type t that does not fit t's width (to): the
+# refinement it cannot show, spelled on shown, and a check that covers the width as well:
+# ["n <? 1" "int64.min <=? n and n <? 1"]. ["" ""] when the value's bounds b already show
+# every bound of t, so the width is what fails, or when t's bounds are not all literal.
+# Error path only, O(atoms).
+wit_refined_fit=(expr:WitWord t:WitWord shown:string to:WitWord b:FactBound):>array<string>=>$unsafe {
+    let relation=wit_local_range_guard(expr t shown)
+    if relation =? "" {return ["" ""]}
+    let held=not b.wide
+    let has_lower=false
+    let has_upper=false
+    loop atom in ref_predicates[WitWord(types.ptr[t].st)] {
+        if atom.a.kind =? 0 {
+            let c=atom.b.value
+            if atom.op =? 'lt' {has_upper=true; held=held and b.hi <? c}
+            else if atom.op =? 'le' {has_upper=true; held=held and b.hi <=? c}
+            else {held=held and (b.hi <? c or b.lo >? c)}
+        } else {
+            let c=atom.a.value
+            if atom.op =? 'lt' {has_lower=true; held=held and b.lo >? c}
+            else if atom.op =? 'le' {has_lower=true; held=held and b.lo >=? c}
+            else {held=held and (b.hi <? c or b.lo >? c)}
+        }
+    }
+    if held {return ["" ""]}
+    let name=dt(to)
+    let guard=relation
+    if not has_lower {guard=if types.ptr[to].sign {"{name}.min <=? {shown} and {guard}"} else {"{shown} >=? 0 and {guard}"}}
+    if not has_upper {guard="{guard} and {shown} <=? {name}.max"}
+    [relation guard]
+}
+# A narrowing n of an `int` local to a refined integer type of width to, which cannot be shown
+# to fit (b, the value's bounds): when the refinement is not shown either, the error names it,
+# `cannot prove refinement \`n <? 1\``, and the check it suggests covers the width as well. Whether
+# it reported. Error path only, O(the function's body).
+wit_refined_unknown=(n:WitWord b:FactBound shown:string to:WitWord):>bool=>$unsafe {
+    let refined=wit_refined_target(n)
+    if refined =? 0 {return false}
+    let local=WitWord(nodes.ptr[n].a)
+    loop local >? 0 and (nodes.ptr[local].kind =? 'narrow' or nodes.ptr[local].kind =? 'conv') {local=WitWord(nodes.ptr[local].a)}
+    let fit=wit_refined_fit(local refined shown to b)
+    if fit[0] =? "" {return false}
+    wit_unknown(n b "refinement `{fit[0]}`: `{shown}` is an `int`, and its value must fit {dt(to)} as well" ref_spans.get(WitWord(types.ptr[refined].st)) ?? 0 fit[1] bare=true)
+    true
+}
 # A refinement obligation at its use, with the contract's declaration span.
 wit_refinement=(n:WitWord t:WitWord atom:RefAtom self:WitWord a:WitWord b:WitWord s:FactState refuted:bool):>void=>$unsafe {
     wit_flag_obligation=wit_atom_flag(t atom)
@@ -2413,6 +2485,7 @@ wit_refinement_report=(n:WitWord t:WitWord atom:RefAtom self:WitWord a:WitWord b
         let name=dt(to)
         let upper=(op =? 'lt' or op =? 'le') not=? wit_constant(s x.value)
         let b_self=fact_bound(s self)
+        if wit_refined_unknown(n b_self shown to) {return}
         let repair=""
         let target_node=if x.node >? 0 {x.node} else {WitWord(nodes.ptr[n].a)}
         if shown not=? "" and shown not=? "the value" and wit_evaluates_call(target_node) {
@@ -2611,7 +2684,7 @@ wit_proof=(n:WitWord s:FactState atom:RefAtom a:WitWord b:WitWord f:WitWord self
 }
 
 from p"facts_values.dewy" import (fact_place)
-from p"node_store.dewy" import (node_d node_op node_sval)
+from p"node_store.dewy" import (node_aux2 node_d node_op node_sval)
 from p"effects.jo" import (effect_contracts effect_summaries)
 from p"effect_sites.dewy" import effect_scalar_sites
 from p"effect_lattice.dewy" import place_base
