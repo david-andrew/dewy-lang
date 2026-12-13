@@ -6557,6 +6557,42 @@ gen_assign=(s:LGWord):>void=>$unsafe {
         # (Dewy's xs[f()] = g(): the destination's indices first, then the right side, which may
         # change them or resize the array; the destination is located again with the indices kept)
         }
+        if opt_release and st_rc_only and not dbg_on and not (copies_on and copy_strict(s)) and nodes.ptr[rhs].kind =? 'array' and nkids(rhs) =? 0 and nodes.ptr[a].kind =? 'ident' and nodes.ptr[a].aux =? LGI32(1) {
+            let pt=prune(t)
+            if types.ptr[pt].kind =? 'array' and types.ptr[pt].st =? LGI32(0) and not ownership_type(pt) and not (tb_generators_seen and gen_type_contains(pt)) and lg_move_place_ok(a pt false) {
+                let pl=local_place(LGWord(nodes.ptr[a].sym) true)
+                let cur=read_place(pl pt)
+                let et=prune(telem(pt))
+                iff(e_bin('ne' VI cur e_iconst(0)));
+                iff(e_bin('and_' VI e_bin('eq' VI e_load(VI cur 0 8) e_iconst(1)) e_bin('les' VI e_load(VI cur 16 8) e_iconst(256))));
+                if is_managed(et) {
+                    let n=e_load(VI cur 8 8)
+                    iff(e_bin('gts' VI n e_iconst(0)));
+                    let idx=vreg(VI)
+                    e_mov(idx e_iconst(0));
+                    let esz=tsize(et)
+                    let p=vreg(VI)
+                    e_mov(p e_addi(cur 24));
+                    lop();
+                    let lp=ctl
+                    if vc(et) =? VC_AGG {drop_at(p et);}
+                    else {release(load_val(et p 0) et);}
+                    e_mov(p e_addi(p esz));
+                    e_mov(idx e_bin('add' VI idx e_iconst(1)));
+                    brif_to(e_bin('lts' VI idx n) lp);
+                    endc();
+                    endc();
+                }
+                e_store(cur 8 e_iconst(0) 8);
+                els();
+                release(cur pt);
+                write_place(pl pt e_iconst(0));
+                endc();
+                endc();
+                if eg_stack.length >? 0 {eg_write(a);}
+                return
+            }
+        }
         let held:array<int64>=[]
         if (nodes.ptr[a].kind =? 'index' or nodes.ptr[a].kind =? 'field') and dewy_at(nodes.ptr[s].pos) and (assign_rhs_effects(rhs) or assign_rhs_effects(a)) {
             let x=a

@@ -74,22 +74,35 @@ __grapheme_next = (s: str, c: mut __GraphemeCursor) -> int:
 # the common ASCII case pay for the full Unicode state machine.
 __grapheme_next_unicode = (s: str, c: mut __GraphemeCursor) -> int:
     start = c.offset
-    loop c.offset < len(s):
+    n = len(s)
+    p = data(s)
+    loop c.offset < n:
         offset = c.offset
-        first = int(s[offset])
+        first = int(p[offset])
         scalar = first
         count = 1
-        minimum = 0
-        if first >= 0xc2 and first <= 0xdf: scalar = first & 0x1f; count = 2; minimum = 0x80
-        else if first >= 0xe0 and first <= 0xef: scalar = first & 0x0f; count = 3; minimum = 0x800
-        else if first >= 0xf0 and first <= 0xf4: scalar = first & 0x07; count = 4; minimum = 0x10000
-        else if first >= 0x80: return -1
-        if count > len(s) - offset: return -1
-        loop i in [1..count):
-            next = int(s[offset + i])
-            if next < 0x80 or next > 0xbf: return -1
-            scalar = (scalar << 6) + (next & 0x3f)
-        if scalar < minimum or scalar > 0x10ffff or scalar >= 0xd800 and scalar <= 0xdfff: return -1
+        if first >= 0x80:
+            if first >= 0xc2 and first <= 0xdf:
+                if offset + 2 > n: return -1
+                b1 = int(p[offset + 1])
+                if (b1 & 0xc0) != 0x80: return -1
+                scalar = ((first & 0x1f) << 6) | (b1 & 0x3f)
+                count = 2
+            else if first >= 0xe0 and first <= 0xef:
+                if offset + 3 > n: return -1
+                b1 = int(p[offset + 1]); b2 = int(p[offset + 2])
+                if ((b1 & 0xc0) != 0x80) or ((b2 & 0xc0) != 0x80): return -1
+                scalar = ((first & 0x0f) << 12) | ((b1 & 0x3f) << 6) | (b2 & 0x3f)
+                if scalar < 0x800 or (scalar >= 0xd800 and scalar <= 0xdfff): return -1
+                count = 3
+            else if first >= 0xf0 and first <= 0xf4:
+                if offset + 4 > n: return -1
+                b1 = int(p[offset + 1]); b2 = int(p[offset + 2]); b3 = int(p[offset + 3])
+                if ((b1 & 0xc0) != 0x80) or ((b2 & 0xc0) != 0x80) or ((b3 & 0xc0) != 0x80): return -1
+                scalar = ((first & 0x07) << 18) | ((b1 & 0x3f) << 12) | ((b2 & 0x3f) << 6) | (b3 & 0x3f)
+                if scalar < 0x10000 or scalar > 0x10ffff: return -1
+                count = 4
+            else: return -1
         current = 0
         indic = 0
         pictographic = false
@@ -98,8 +111,8 @@ __grapheme_next_unicode = (s: str, c: mut __GraphemeCursor) -> int:
             else if scalar == 10: current = 2
             else if scalar < 32 or scalar == 127: current = 3
         else:
-            properties = __grapheme_property_bits(scalar)
-            if offset == start and properties == 0 and (offset + count == len(s) or s[offset + count] < 128):
+            properties = __grapheme_page_lookup(embed("unicode/grapheme_pages.bin"), scalar)
+            if offset == start and properties == 0 and (offset + count == n or p[offset + count] < 128):
                 c.previous = 0; c.regional_run = 0; c.indic_context = 0
                 c.pictographic_chain = false; c.zwj_after_pictographic = false
                 c.offset = offset + count
@@ -140,12 +153,18 @@ grapheme_boundaries = (s: str) -> int[]?:
         out.push(next_byte)
     out
 
-# Fill a run of single-byte ASCII clusters directly into pre-reserved `out`.
-__graphemes_ascii_fill = (out: mut str[], s: str, start: int, table: u8[]) -> int:
+# Fill a run of single-byte ASCII (and CRLF) clusters directly into pre-reserved `out`.
+__graphemes_ascii_fill = (out: mut str[], s: str, start: int, table: u8[], crlf: str) -> int:
     n = len(s); p = data(s); tbl = data(table); dst = data(out) as **u8; k = out.len(); i = start
+    crlf_p = crlf as *u8
     loop i < n:
         b = int(p[i])
-        if b >= 128 or b == 13 or (i + 1 < n and p[i + 1] >= 128): break
+        if b >= 128: break
+        if b == 13:
+            if i + 1 < n and p[i + 1] == 10:
+                dst[k] = crlf_p; k += 1; i += 2; continue
+            dst[k] = tbl + 13 * 32; k += 1; i += 1; continue
+        if b != 10 and i + 1 < n and p[i + 1] >= 128: break
         dst[k] = tbl + b * 32; k += 1; i += 1
     ((out as *u8) as *int)[1] = k
     i
@@ -157,12 +176,15 @@ graphemes = (s: str) -> str[]:
     p = data(s); out: str[]; out.reserve(n); c = __GraphemeCursor(); dirty = false
     loop c.offset < n:
         i = c.offset; b = int(p[i])
-        if b < 128 and b != 13 and (i + 1 == n or p[i + 1] < 128):
-            c.offset = __graphemes_ascii_fill(out, s, i, embed("unicode/ascii_chars.bin")); dirty = true; continue
+        if b < 128 and (b == 13 or b == 10 or i + 1 == n or p[i + 1] < 128):
+            c.offset = __graphemes_ascii_fill(out, s, i, embed("unicode/ascii_chars.bin"), "\r\n"); dirty = true; continue
         if dirty: c = __GraphemeCursor(); c.offset = i; dirty = false
-        next_byte = __grapheme_next(s, c)
+        next_byte = __grapheme_next_unicode(s, c)
         assert(next_byte >= 0, "invalid UTF-8 in grapheme operation")
-        out.push(s[i..next_byte))
+        if next_byte == i + 1 and b < 128:
+            out.push(__ascii_char(b))
+        else:
+            out.push(s[i..next_byte))
     out
 
 # Checked decoding retains an independent byte-string value. There is no host
