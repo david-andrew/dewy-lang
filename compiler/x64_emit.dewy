@@ -2824,6 +2824,13 @@ icc_for=(op:Op):>XWord=>$unsafe {
     }
     icc(op)
 }
+xe_indexed_base=(base:XWord disp:XWord imm:XWord):>[int64 int64]=>$unsafe {
+    if base not=? RIPREL {return [base  disp]}
+    let sp_keep=xe_opt_release and not xe_debug and not x_in_cold and x_last_spill_v >=? 0 and x_last_spill_ip =? XWord(x_code[0].length) and x_last_spill_r not=? RCX
+    rel_fixup_lea(RCX  rip_kind  disp - imm)
+    if sp_keep {x_last_spill_ip=XWord(x_code[0].length)}
+    [RCX  imm]
+}
 cmp_ops=(a:XWord bb:XWord branch:bool=false):>void=>$unsafe {
     if cmp_load >=? 0 {
         let ins=xe_instructions[cmp_load]
@@ -2837,7 +2844,7 @@ cmp_ops=(a:XWord bb:XWord branch:bool=false):>void=>$unsafe {
         disp += XWord(ins.imm)
         let ix:XWord=-1
         if XWord(ins.c) & M_INDEX not=? 0 {
-            let xe_pair3=indexed_base(base  disp  XWord(ins.imm))
+            let xe_pair3=xe_indexed_base(base  disp  XWord(ins.imm))
             base=xe_pair3[0]
             disp=xe_pair3[1]
             ix=reg_of(XWord(ins.b)  if base not=? RCX {RCX} else {RDX})
@@ -3070,7 +3077,7 @@ x_unary=(prefix:XWord opc:XWord ins:ptr<Ins> src_ty:XWord dst_ty:XWord):>void=>$
 # A bounded memory comparison, using only reserved scratch registers plus its
 # destination. Keeping this operation in IR avoids lowering a runtime loop and
 # its control-flow joins at every call site. No read crosses either byte span.
-emit_memeq=(d:XWord a:XWord bb:XWord count:XWord flags:bool=false strings:bool=false):>void=>$unsafe {
+emit_memeq=(d:XWord a:XWord bb:XWord count:XWord flags:bool=false strings:bool=false pos:XWord=-1):>void=>$unsafe {
     if vloc[d] =? LOC_NONE {return}
     # This intrinsic contains its own comparison loops and short-size tree.
     # Keep their fused branches aligned even inside a surrounding source loop.
@@ -3244,7 +3251,8 @@ emit_memeq=(d:XWord a:XWord bb:XWord count:XWord flags:bool=false strings:bool=f
         b16(0x5B41) # pop r11
         rsp_adjust(-8)
     }
-    st(d  RAX)
+    if pos >=? 0 and x_ret_direct(pos  d) {ret_in_rax=pos + 1}
+    else {st(d  RAX)}
     x_mach_loop -= 1
     x_pad_track=ra_on and xe_has_loop
     x_loop_depth=enclosing_depth
@@ -5381,7 +5389,7 @@ x_test_ops=(a:XWord bb:XWord branch:bool):>void=>$unsafe {
         let disp=xe_tp[1] + XWord(ins.imm)
         let ix:XWord=-1
         if XWord(ins.c) & M_INDEX not=? 0 {
-            let xe_tp2=indexed_base(base  disp  XWord(ins.imm))
+            let xe_tp2=xe_indexed_base(base  disp  XWord(ins.imm))
             base=xe_tp2[0]
             disp=xe_tp2[1]
             ix=reg_of(XWord(ins.b)  if base not=? RCX {RCX} else {RDX})
@@ -7034,7 +7042,7 @@ x_emit_load=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
                 }
                 let ix:XWord=-1
                 if mode & M_INDEX not=? 0 {
-                    let xe_zp2=indexed_base(base  disp  XWord(ins[0].imm))
+                    let xe_zp2=xe_indexed_base(base  disp  XWord(ins[0].imm))
                     base=xe_zp2[0]
                     disp=xe_zp2[1]
                     ix=reg_of(XWord(ins[0].b)  RAX)
@@ -7229,7 +7237,7 @@ x_emit_load=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
                         else {ld(RCX  a); base0=RCX}
                         let ix0:XWord=-1
                         if is_idx {
-                            let xe_pr0=indexed_base(base0  disp0  XWord(ins[0].imm))
+                            let xe_pr0=xe_indexed_base(base0  disp0  XWord(ins[0].imm))
                             base0=xe_pr0[0]
                             disp0=xe_pr0[1]
                             ix0=reg_of(XWord(ins[0].b)  RAX)
@@ -7264,7 +7272,7 @@ x_emit_load=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
     else {ld(RCX  a); base=RCX}
     let ix:XWord=-1
     if mode & M_INDEX not=? 0 {
-        let xe_pair7=indexed_base(base  disp  XWord(ins[0].imm))
+        let xe_pair7=xe_indexed_base(base  disp  XWord(ins[0].imm))
         base=xe_pair7[0]
         disp=xe_pair7[1]
         ix=reg_of(XWord(ins[0].b)  RAX)
@@ -7371,7 +7379,7 @@ x_emit_store=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
     else {ld(RCX  a); base=RCX}
     let ix:XWord=-1
     if mode & M_INDEX not=? 0 {
-        let xe_pair9=indexed_base(base  disp  XWord(ins[0].imm))
+        let xe_pair9=xe_indexed_base(base  disp  XWord(ins[0].imm))
         base=xe_pair9[0]
         disp=xe_pair9[1]
         ix=reg_of(XWord(ins[0].dst)  if base not=? RCX {RCX} else {RDX})
@@ -7471,7 +7479,7 @@ x_emit_memeq=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
             }
         }
     }
-    emit_memeq(d  a  bb  XWord(ins[0].c)  false  op =? 'streq')
+    emit_memeq(d  a  bb  XWord(ins[0].c)  false  op =? 'streq'  pos)
 }
 x_emit_findb=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
     emit_findb(ins)

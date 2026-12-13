@@ -911,15 +911,20 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord):>DxWord=>$unsafe {
     let tbl=dx_tbl_p
     let sl=dx_g_slots as ptr<uint64>
     let flags:DxWord=0
-    loop i <? dx_g_stopw {
+    let lim:DxWord=dx_g_stopw
+    loop lim >? i {
+        let tc=bytes[lim - 1]
+        if tc <=? 32 and (tc =? 32 or tc =? 10 or (DX_CLASSES[tc] & 16) not=? 0) {lim -= 1}
+        else {break}
+    }
+    loop i <? lim {
         let avail:DxWord=((dx_g_slots_guard as DxWord) - (sl as DxWord)) >> 5
         if avail <=? 0 {
             dx_grow_guard(((sl as DxWord) - (dx_g_slots as DxWord)) >> 5)
             sl=(dx_g_slots + dx_g_count) as ptr<uint64>
             avail=((dx_g_slots_guard as DxWord) - (sl as DxWord)) >> 5
         }
-        let sw=dx_g_stopw
-        let chunk:DxWord=if i + avail <? sw {i + avail} else {sw}
+        let chunk:DxWord=if i + avail <? lim {i + avail} else {lim}
         loop true {
         if i >=? chunk {break}
         let c0=bytes[i]
@@ -942,9 +947,8 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord):>DxWord=>$unsafe {
                         }
                         c0=bytes[i]
                     }
-                    if i >=? chunk {break}
                     if c0 <? 32 and (c0 =? b'\n' or (DX_CLASSES[c0] & 16) not=? 0) {continue}
-                } else if i >=? chunk {break}
+                }
             } else if c0 =? b'\n' {
                 flags |= 257
                 i+=1
@@ -957,7 +961,6 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord):>DxWord=>$unsafe {
                         if sp2 <? 16 {break}
                     }
                 }
-                if i >=? chunk {break}
                 c0=bytes[i]
                 if c0 <=? 32 {continue}
             } else {
@@ -1113,6 +1116,12 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord):>DxWord=>$unsafe {
         flags=dx_g_flags
         break
         }
+    }
+    loop i <? dx_g_stopw {
+        let tc=bytes[i]
+        if tc =? b'\n' {flags |= 257}
+        else if tc =? b' ' or (DX_CLASSES[tc] & 16) not=? 0 {flags |= 1}
+        i += 1
     }
     dx_g_flags=flags
     ((sl as DxWord) - (dx_g_slots as DxWord)) >> 5
