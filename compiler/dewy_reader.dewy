@@ -5644,7 +5644,12 @@ rd_dc_expr_langle=(@reader_ctx:ParserContext @reader_nodes:array<Node> left:int6
     let at:int64=reader_ctx.at
     reader_ctx.at = first
     let edits:int64=reader_ctx.reader.dn_edit_at.length
+    # (the head's arguments may be a comparison, `a<b)`: rd_dc_type_arguments_slow reads no
+    # condition after them unless it starts with a name)
+    let saved_head:int64=reader_ctx.reader.dc_expr_type_head
+    reader_ctx.reader.dc_expr_type_head = rd_mkpos(reader_ctx.file toks_p[first].start)
     let whole:int64=rd_dc_type_named(@reader_ctx @reader_nodes)
+    reader_ctx.reader.dc_expr_type_head = saved_head
     if ((whole =? 0) or (reader_nodes.ptr[whole].kind =? 'trefined')) {
         return 0
     }
@@ -14284,9 +14289,10 @@ rd_dc_type_arguments_slow=(@reader_ctx:ParserContext @reader_nodes:array<Node> n
             }
             # `PQueue<T q.length >? 0>`, `PQueue<T length >? 0>`: a condition after a program's own
             # generic type's arguments, in the same brackets, as `array<T length >? 0>` takes one
-            # (it starts with a name: `a<b)` stays an expression's)
-            let cond_kind=reader_ctx.tokens[arg_start].kind
-            if word =? 0 and nargs >? 0 and reader_nodes[n].kind =? 'tname' and rd_nkids(@reader_nodes n) =? 0 and cond_kind =? 'identifier' and (child =? 0 or rd_dc_comparison_token(reader_ctx.tokens[reader_ctx.at].symbol)) {
+            # (in an expression, `a<b)` may be a comparison: there it starts with a name;
+            # an annotation's `<` opens type brackets, `Box<T 0 <? b.length>`)
+            let cond_named:bool=reader_ctx.tokens[arg_start].kind =? 'identifier' or reader_ctx.reader.dc_expr_type_head not=? reader_nodes[n].pos
+            if word =? 0 and nargs >? 0 and reader_nodes[n].kind =? 'tname' and rd_nkids(@reader_nodes n) =? 0 and cond_named and (child =? 0 or rd_dc_comparison_token(reader_ctx.tokens[reader_ctx.at].symbol)) {
                 reader_ctx.at = arg_start
                 node_zero_truncate(@reader_nodes arg_nodes);
                 reader_ctx.stores.lists[0].truncate(arg_lists);
