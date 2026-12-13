@@ -477,9 +477,13 @@ rd_dc_annotation=(@reader_ctx:ParserContext @reader_nodes:array<Node> boundary:i
 rd_dc_type_meet=(@reader_ctx:ParserContext @reader_nodes:array<Node> first:int64 boundary:int64 pos:int64):>int64=>$unsafe {
     let n:int64=first
     loop ((((rd_dn_peek(@reader_ctx) =? 'amp') and (reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 1)].symbol not=? 'tilde')) and (dn_power('amp') >? boundary)) and (not reader_ctx.reader.dc_effects_follow or (reader_ctx.tokens[reader_ctx.at + 1].symbol =? 'lbrack' and reader_nodes[n].kind =? 'tname' and rd_name_of(@reader_ctx int64(reader_nodes[n].name)) =? "error"))) {
+        let operand=reader_ctx.at + 1
         reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
         let right:int64=rd_dc_type_term(@reader_ctx @reader_nodes)
         if (right =? 0) {
+            if reader_ctx.tokens[operand].symbol =? 'langle' {
+                return rd_dc_hint(@reader_ctx rd_mkpos(reader_ctx.file reader_ctx.tokens[operand].start) "expected a type after `&`, found `<`: a refinement follows its type directly, as in `int64<(>? 0)>`, and a record type takes none")
+            }
             return 0
         }
         let meet:int64=node_mk(@reader_nodes 'tunion' pos)
@@ -14768,6 +14772,10 @@ rd_dc_type_named_word=(@reader_ctx:ParserContext @reader_nodes:array<Node> at0:i
         if n not=? 0 and word =? DC_ARRAY and tpn[0].symbol =? 'langle' and not tpn[0].space {
             n = rd_dc_type_arguments(@reader_ctx @reader_nodes n 0)
         }
+        # (`q:Box<T><…>`: no refinement applies to a record; an integer's policy keeps the general error)
+        else if n not=? 0 and reader_ctx.reader.dc_parameter_type and tpn[0].symbol =? 'langle' and not tpn[0].space and not rd_dc_integer_name(@reader_ctx id) {
+            return rd_dc_hint(@reader_ctx rd_mkpos(reader_ctx.file tpn[0].start) "unexpected `<` after the type arguments: a record or collection type takes no refinement")
+        }
         return n
     }
     if rd_dc_double_angle(@reader_ctx) {
@@ -16325,6 +16333,16 @@ rd_dn_spec_habit=(@reader_ctx:ParserContext source:string first:int64 close:int6
     }
 }
 
+# Does source[first..close) hold the quote character opening the string at quote? O(close - first).
+rd_dn_quote_inside=(source:string quote:int64 first:int64 close:int64):>bool=>$unsafe {
+    let bytes=source as array<uint8>
+    if quote <? 0 or quote >=? bytes.length {return false}
+    let q=bytes[quote]
+    loop k in [first..close) {
+        if k >=? 0 and k <? bytes.length and bytes[k] =? q {return true}
+    }
+    false
+}
 rd_dn_string=(@reader_ctx:ParserContext @reader_nodes:array<Node> token:DewyLexeme):>int64=>$unsafe {
     let source:string=reader_ctx.source
     let raw:bool=(token.kind =? 'rawquoted')
@@ -16402,6 +16420,11 @@ rd_dn_string=(@reader_ctx:ParserContext @reader_nodes:array<Node> token:DewyLexe
         reader_ctx.at = saved_at
         reader_ctx.reader.dn_angles = saved_angles
         reader_ctx.flags.comma_stop = saved_comma
+        # (`sym('{') sym('}')`: the text between the braces holds the string's own quote, so the
+        # brace was meant literally; other failures keep their own messages)
+        if (expression =? 0) and rd_dn_quote_inside(source token.start first i) {
+            return rd_dc_hint(@reader_ctx rd_mkpos(reader_ctx.file first - 1) "could not parse this string interpolation: write `\\\{` and `\\}` for literal braces")
+        }
         if (expression =? 0) {
             return 0
         }
