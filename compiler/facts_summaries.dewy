@@ -1410,8 +1410,21 @@ fact_summary_idx=(f:SummaryWord places:bool=false field:SummaryWord=0 inputs:arr
             if not has_arrays and not (scalar_ret and tkind(pt) =? 'struct_' and not is_nd(pt) and not is_map_type(pt) and not fact_pool_type(pt)) {continue}
             let si=SummaryWord(types.ptr[pt].st)
             let value:SummaryWord=0
-            loop k in [0..SummaryWord(structs.ptr[si].nfields)) {
+            # For a scalar getter on a large record, seed the field it returns before
+            # filling the eight field slots. This only selects a candidate: each return
+            # must still prove the relation to the field's entry value.
+            let first:SummaryWord=0
+            if scalar_ret and fns.ptr[f].params.length =? 1 and structs.ptr[si].nfields >? 8 {
+                let e=SummaryWord(fns.ptr[f].body)
+                if nodes.ptr[e].kind =? 'block' and nkids(e) >? 0 {e=kid(e nkids(e) - 1)}
+                if nodes.ptr[e].kind =? 'exprstmt' or nodes.ptr[e].kind =? 'return_' {e=SummaryWord(nodes.ptr[e].a)}
+                if e >? 0 and nodes.ptr[e].kind =? 'field' and fact_type(ntype(SummaryWord(nodes.ptr[e].a))) =? pt and nodes.ptr[e].aux >? 0 and nodes.ptr[e].aux <? structs.ptr[si].nfields {
+                    first=SummaryWord(nodes.ptr[e].aux)
+                }
+            }
+            loop slot in [0..SummaryWord(structs.ptr[si].nfields)) {
                 if fact_summary_fields.length >=? 8 {break}
+                let k=if slot =? 0 {first} else if slot <=? first {slot - 1} else {slot}
                 let name=SummaryWord(fields.ptr[SummaryWord(structs.ptr[si].fields) + k].name)
                 let ft=fact_call_field_type(pt name)
                 if ft =? 0 {continue}
