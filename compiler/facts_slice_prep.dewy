@@ -104,14 +104,13 @@ fact_slice_push_children=(@out:array<int64> n:SlicePrepWord):>void=>$unsafe {
 }
 
 fact_slice_flags=(n:SlicePrepWord):>int64=>$unsafe {
-    let base:SlicePrepWord=fact_slice.base
-    if base =? -2 {
-        let plan:SlicePrepWord=fact_slice.plan
-        if plan =? 0 {return 0}
+    let plan:SlicePrepWord=fact_slice.plan
+    if plan >? 0 {
         if fsp_cur_plan not=? plan {fsp_sync_active()}
         if n >=? 0 and n <? fsp_mark_len and mark_stamp_p[n] =? mark_gen {return SlicePrepWord(mark_flags_p[n])}
         return 0
     }
+    let base:SlicePrepWord=fact_slice.base
     if base <? 0 {return max(0 fact_index_get_raw(fact_slice.flags.ptr fact_slice.flags.length n))}
     let i:SlicePrepWord=n - base
     if i <? 0 or i >=? fact_slice.flags.length {return 0}
@@ -1945,32 +1944,11 @@ fsp_remainder_local=(index:SlicePrepWord):>SlicePrepWord=>$unsafe {
 fsp_finish_slice=(probe_only:bool carried:bool rows:bool share:bool members:bool key:SlicePrepWord callees:array<int64> versions:array<int64> exact_demands:array<int64> index_demands:array<int64> loop_indexes:array<int64> remainders:dict<int64 bool> text_search:bool=false byte_slice:bool=false):>void=>$unsafe {
     if key <? -999999999 {fsp_finish_slice(probe_only carried rows share members 0 callees versions exact_demands index_demands loop_indexes remainders false false); return}
     let mflags=mark_flags_p
-    let lo:SlicePrepWord=nodes.length
-    let hi:SlicePrepWord=-1
-    let count:SlicePrepWord=0
     let touched_p=(fsp_mt_h + 3) as ptr<int32>
     let touched_n=fsp_mt_h[1]
-    loop ti in [SlicePrepWord(0)..touched_n) {
-        let tn=SlicePrepWord(touched_p[ti])
-        if mflags[tn] not=? uint8(0) {
-            if tn <? lo {lo=tn}
-            if tn >? hi {hi=tn}
-            count += 1
-        }
-    }
-    if hi >=? lo and hi - lo <? 4 * count + 64 {
-        let flags=fill(int64(0) hi - lo + 1)
-        let fp=flags.ptr
-        loop ti in [SlicePrepWord(0)..touched_n) {
-            let tn=SlicePrepWord(touched_p[ti])
-            let fv=SlicePrepWord(mflags[tn])
-            if fv not=? 0 {fp[tn - lo]=fv}
-        }
-        fact_slice=FactSlice(flags probe_only lo carried rows)
-        fact_plan_serial += 1
-        fact_slice.plan=fact_plan_serial
-    } else {
-        let flags=fill(int64(0) count)
+    let flags:array<int64>=[]
+    if touched_n >? 0 {
+        flags.reserve(touched_n)
         let fp=flags.ptr
         let fi:SlicePrepWord=0
         loop ti in [SlicePrepWord(0)..touched_n) {
@@ -1981,11 +1959,12 @@ fsp_finish_slice=(probe_only:bool carried:bool rows:bool share:bool members:bool
                 fi += 1
             }
         }
-        fact_slice=FactSlice(flags probe_only (-2) carried rows)
-        fact_plan_serial += 1
-        fact_slice.plan=fact_plan_serial
-        fsp_cur_plan=fact_plan_serial
+        __set_len(flags fi)
     }
+    fact_slice=FactSlice(flags probe_only (-2) carried rows)
+    fact_plan_serial += 1
+    fact_slice.plan=fact_plan_serial
+    fsp_cur_plan=fact_plan_serial
     fact_slice.callees=callees
     fact_slice.versions=versions
     fact_slice.exact_demands=exact_demands

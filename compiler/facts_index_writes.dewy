@@ -11,7 +11,7 @@ from p"facts_collect.dewy" import (fact_compact)
 from p"facts_projection_queries.dewy" import (fact_proj_neg_note fact_projection_find fact_projection_find_ref fact_projections_indexed)
 from p"facts_row_queries.dewy" import (fact_rows_indexed)
 from p"facts_value_queries.dewy" import (fact_binding fact_binding_ref fact_index_get fact_index_get_raw fact_index_hash fact_slot fact_slot_ref fact_slot_slow_ref)
-from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactTerm)
+from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactReason FactTerm)
 
 IndexWord:type=int64<overflow='wrap'>
 
@@ -844,6 +844,26 @@ fact_rebind=(@s:FactState p:PlaceIdentity v:IndexWord at:IndexWord prior:IndexWo
         else {s.bindings.push(FactBinding(p v))}
     }
 }
+fiw_write_bool_bound=(@s:FactState i:IndexWord tv:int64 truth:bool):>void=>$unsafe {
+    if i <? -999999 {fiw_write_bool_bound(@s 0 tv truth); return}
+    let wop=s.bounds.ptr + i
+    wop[0].lo=tv
+    wop[0].hi=tv
+    wop[0].nz=truth
+    wop[0].wide=false
+    wop[0].reason='missing'
+    wop[0].witness=0
+}
+fiw_write_bound=(@s:FactState i:IndexWord lo:int64 hi:int64 nz:bool wide:bool reason:FactReason witness:int64):>void=>$unsafe {
+    if i <? -999999 {fiw_write_bound(@s 0 lo hi nz wide reason witness); return}
+    let wop=s.bounds.ptr + i
+    wop[0].lo=lo
+    wop[0].hi=hi
+    wop[0].nz=nz
+    wop[0].wide=wide
+    wop[0].reason=reason
+    wop[0].witness=witness
+}
 fact_set_bool_bound=(@s:FactState v:IndexWord truth:bool):>void=>$unsafe {
     if not s.live {return}
     let n_ids:IndexWord=s.ids.length
@@ -857,20 +877,10 @@ fact_set_bool_bound=(@s:FactState v:IndexWord truth:bool):>void=>$unsafe {
     if i <? 0 {i=fact_slot_slow_ref(@s v n_ids ids)}
     if i <? 0 {return}
     let tv:int64=if truth {1} else {0}
-    let bp=s.bounds.ptr
-    let op=bp + i
+    let op=s.bounds.ptr + i
     if op[0].lo =? tv and op[0].hi =? tv and op[0].nz =? truth and not op[0].wide and op[0].witness =? 0 and op[0].reason =? 'missing' {return}
     if ft_active >? 0 {ft_record_bound(i op[0])}
-    if ((bp as ptr<int64>) - 3)[0] =? 1 {
-        op[0].lo=tv
-        op[0].hi=tv
-        op[0].nz=truth
-        op[0].wide=false
-        op[0].reason='missing'
-        op[0].witness=0
-    } else {
-        s.bounds[i]=FactBound(tv tv truth)
-    }
+    fiw_write_bool_bound(@s i tv truth)
 }
 fact_set_bound=(@s:FactState v:IndexWord b0:FactBound exact:bool=false):>void=>$unsafe {
     if not s.live {return}
@@ -904,20 +914,10 @@ fact_set_bound=(@s:FactState v:IndexWord b0:FactBound exact:bool=false):>void=>$
         wide=true
         nz=true
     }
-    let bp=s.bounds.ptr
-    let op=bp + i
+    let op=s.bounds.ptr + i
     if op[0].lo =? lo and op[0].hi =? hi and op[0].nz =? nz and op[0].wide =? wide and op[0].witness =? witness and op[0].reason =? reason {return}
     if ft_active >? 0 {ft_record_bound(i op[0])}
-    if ((bp as ptr<int64>) - 3)[0] =? 1 {
-        op[0].lo=lo
-        op[0].hi=hi
-        op[0].nz=nz
-        op[0].wide=wide
-        op[0].reason=reason
-        op[0].witness=witness
-    } else {
-        s.bounds[i]=FactBound(lo hi nz wide reason witness)
-    }
+    fiw_write_bound(@s i lo hi nz wide reason witness)
 }
 
 from p"facts_values.dewy" import (fact_pair_key fact_projection_key)
