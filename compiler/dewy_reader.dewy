@@ -4224,9 +4224,11 @@ rd_dc_expect=(@reader_ctx:ParserContext @reader_nodes:array<Node> token:DewyLexe
     }
     let where:int64=pos
     let notes:int64=0
+    # (an operand calling code is held in a temporary declared before the check: evaluated once)
+    let held:array<int64>=[]
     if (condition not=? 0) {
         where = rd_mkpos(reader_ctx.file reader_ctx.tokens[first].start)
-        notes = rd_dc_expect_notes(@reader_ctx @reader_nodes condition first stop described pos)
+        notes = rd_dc_expect_notes(@reader_ctx @reader_nodes condition first stop described pos @held)
         if (notes =? 0) {
             return 0
         }
@@ -4238,7 +4240,12 @@ rd_dc_expect=(@reader_ctx:ParserContext @reader_nodes:array<Node> token:DewyLexe
     if (said =? 0) {
         said = rd_dw_text(@reader_ctx @reader_nodes "" pos)
     }
-    reader_ctx.stores.host[0].dw_expectation(pos where described said notes condition)
+    let check:int64=reader_ctx.stores.host[0].dw_expectation(pos where described said notes condition)
+    if (held.length =? 0) {
+        return check
+    }
+    held.push(check);
+    rd_bc_block(@reader_ctx @reader_nodes held pos)
 }
 
 # `$expect condition [, message]`, `$fail [message]` after its tag, a statement (dw_expect). A form
@@ -4260,8 +4267,10 @@ rd_dc_expect_context=(@reader_ctx:ParserContext token:DewyLexeme):>bool=>$unsafe
 
 # What a failed comparison shows of its operands (dw_expect_notes), the condition read from token
 # first up to stop: each place written as a route (`xs.length`, `grid[0 1]`), each other operand
-# but a literal as written, with its value read again. 0: an operand not read again.
-rd_dc_expect_notes=(@reader_ctx:ParserContext @reader_nodes:array<Node> condition:int64 first:int64 stop:int64 described:string pos:int64):>int64=>$unsafe {
+# but a literal as written, with its value read again. An operand that calls code (`pop(@s)`,
+# `next_id()`) is not read again, which would run it twice: it goes in a temporary declared in
+# held, and the comparison and the note read that. 0: an operand not read again.
+rd_dc_expect_notes=(@reader_ctx:ParserContext @reader_nodes:array<Node> condition:int64 first:int64 stop:int64 described:string pos:int64 @held:array<int64>):>int64=>$unsafe {
     let root:int64=condition
     # (a parenthesized condition, and a `not` before it, are no comparison)
     if ((reader_ctx.tokens[first].symbol =? 'lparen') and (rd_dc_closing(@reader_ctx first) =? (int64<overflow='wrap'>(stop) - 1))) {
@@ -4317,6 +4326,7 @@ rd_dc_expect_notes=(@reader_ctx:ParserContext @reader_nodes:array<Node> conditio
     let texts:array<string>=rd_dw_comparison_sides(@reader_ctx described dn_token_uninvert(op))
     let sides:array<int64>=[int64<overflow='wrap'>(reader_nodes[root].a) int64<overflow='wrap'>(reader_nodes[root].b)]
     let starts:array<int64>=[first right]
+    let ends:array<int64>=[at stop]
     loop i in [0..2) {
         let side:int64=sides[i]
         let shown:string=rd_dc_operand_text(@reader_ctx @reader_nodes side starts[i])
@@ -4331,6 +4341,20 @@ rd_dc_expect_notes=(@reader_ctx:ParserContext @reader_nodes:array<Node> conditio
             lead = "\nnote: "
         }
         pieces.push(rd_dw_text(@reader_ctx @reader_nodes "{lead}{shown} is " pos));
+        if rd_dc_calls_between(@reader_ctx starts[i] ends[i]) {
+            let temp:int64=reader_ctx.stores.host[0].dw_chain_temp(side @held pos)
+            if (i =? 0) {
+                reader_nodes[root].a = int32<overflow='wrap'>(temp)
+            }
+            else {
+                reader_nodes[root].b = int32<overflow='wrap'>(temp)
+            }
+            let part:int64=node_mk(@reader_nodes 'pair' pos)
+            reader_nodes[part].a = int32<overflow='wrap'>(rd_bc_ident(@reader_ctx @reader_nodes rd_name_of(@reader_ctx int64<overflow='wrap'>(reader_nodes[temp].name)) pos))
+            reader_nodes[part].op_ext=node_with_sval(reader_nodes[part].op_ext (-1))
+            pieces.push(part);
+            continue
+        }
         # (read again: the note evaluates its operand anew)
         let saved_at:int64=reader_ctx.at
         let saved_comma:bool=reader_ctx.flags.comma_stop
@@ -4352,6 +4376,25 @@ rd_dc_expect_notes=(@reader_ctx:ParserContext @reader_nodes:array<Node> conditio
     }
     node_set_list(@reader_nodes @reader_ctx.stores.lists[0] n pieces);
     n
+}
+
+# Whether tokens [start, stop) call code: a `(` right after a name or a closing bracket, or `@`.
+rd_dc_calls_between=(@reader_ctx:ParserContext start:int64 stop:int64):>bool=>$unsafe {
+    let at:int64=start
+    loop (at <? stop) {
+        let token:DewyLexeme=reader_ctx.tokens[at]
+        if (token.symbol =? 'at') {
+            return true
+        }
+        if (((token.symbol =? 'lparen') and (not token.space)) and (at >? start)) {
+            let before:DewyLexeme=reader_ctx.tokens[(int64<overflow='wrap'>(at) - 1)]
+            if ((((before.kind =? 'identifier') or (before.symbol =? 'rparen')) or (before.symbol =? 'rbrack')) or (before.symbol =? 'rangle')) {
+                return true
+            }
+        }
+        at = (int64<overflow='wrap'>(at) + 1)
+    }
+    false
 }
 
 # `$export(` then `name='c_name'` or nothing, through `)` (dw_export_begin): the name as a string.
