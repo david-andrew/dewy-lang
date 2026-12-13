@@ -58,6 +58,7 @@ CheckerMatchHost:type=[
     string_missing:<(node:int64):>void>
     optional_missing:<(node:int64 type_id:int64 finite:int64 members:array<int64>):>void>
     error:<(node:int64 code:int64 first:int64 second:int64 text:string):>void>
+    tail_arm:<(node:int64 arm:int64 expected:int64):>int64>
 ]
 CheckerMatchInput:type=[
     nodes:ptr<array<Node>>
@@ -439,7 +440,8 @@ xh_wild_members=(@arm_state:ArmState st:XHWord seen_before:array<bool> finite_be
     }
     false
 }
-xh_match_body=(m:XHWord expected:XHWord):>XHWord=>$unsafe {
+xh_match_body=(m:XHWord expected0:XHWord):>XHWord=>$unsafe {
+    let expected=expected0
     let is_stmt=XHWord(xh_nodes[0].ptr[m].flags) & 16 not=? 0
     let sc=XHWord(xh_nodes[0].ptr[m].a)
     xh_host[0].check(sc 0);
@@ -549,6 +551,9 @@ xh_match_body=(m:XHWord expected:XHWord):>XHWord=>$unsafe {
             if hint {xh_host[0].void_hint(true)}
             if m =? xh_sink[0] {xh_host[0].sink(m body)}
             let t=xh_host[0].block(body exp true @jumps)
+            # (a match ending a function whose result is open to error shapes found in its
+            # body, `error"missing"` for `:>T | error`: each arm's joins the result first)
+            if expected not=? 0 and t not=? xh_never_type[0] {expected=xh_host[0].tail_arm(m t expected)}
             if unpacking and t not=? xh_never_type[0] and xh_kind(t) =? 'tuple' {tuple_arms=true}
             if not tuple_arms and t not=? xh_never_type[0] {
                 if xh_nodes[0].ptr[body].aux =? 0 and xh_kind(t) =? 'void_' {

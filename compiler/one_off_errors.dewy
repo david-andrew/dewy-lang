@@ -1,5 +1,5 @@
 $runtime_checks
-from p"ast.jo" import (NF_CHECKED NF_EXTERN add_flag has_flag mk nkids nodes set_list)
+from p"ast.jo" import (NF_CHECKED NF_EXTERN add_flag has_flag kid mk nkids nodes set_list)
 from p"check.jo" import (ctxs cx fns)
 from p"checked_expression_nodes.dewy" import (type_node_of)
 from p"coerce_expression.dewy" import coerce
@@ -109,18 +109,48 @@ open_error_admit_type=(f:ShapeWord t:ShapeWord):>void=>$unsafe {
     }
     if added {ctxs.ptr[cx].ret=int32(mk_union(have))}
 }
-# A direct tail conditional returns whichever arm runs. Admit their contextual
+# A tail conditional returns whichever arm runs. Admit their contextual
 # error types before coercing either arm to the result's union. Other
 # conditionals can have the same expected type without returning from here.
 open_error_tail_join=(n:ShapeWord left:ShapeWord right:ShapeWord expected:ShapeWord):>ShapeWord=>$unsafe {
     if cx <? 0 {return expected}
     let f=ShapeWord(ctxs.ptr[cx].inst)
     if not open_error_returns.has(f) {return expected}
-    let body=ShapeWord(fns.ptr[f].body)
-    if nkids(body) =? 0 or block_tail(body) not=? n {return expected}
+    if not open_error_tail(f n) {return expected}
     open_error_admit_type(f left)
     open_error_admit_type(f right)
     ShapeWord(ctxs.ptr[cx].ret)
+}
+# So for a direct tail match: each arm's contextual error types, as the arm is checked, before
+# it is coerced to the result's union (checker_match). O(members).
+open_error_tail_arm=(n:ShapeWord arm:ShapeWord expected:ShapeWord):>ShapeWord=>$unsafe {
+    if cx <? 0 {return expected}
+    let f=ShapeWord(ctxs.ptr[cx].inst)
+    if not open_error_returns.has(f) {return expected}
+    if not open_error_tail(f n) {return expected}
+    open_error_admit_type(f arm)
+    ShapeWord(ctxs.ptr[cx].ret)
+}
+# Does function f give back n's value: n its body's tail, or the tail of a branch or arm of a
+# conditional or match that is (`if c {match k {<0> => error"x" ...}} else {...}`)?
+# O(tail branches), at most 16 deep.
+open_error_tail=(f:ShapeWord n:ShapeWord):>bool=>$unsafe {
+    let body=ShapeWord(fns.ptr[f].body)
+    if nkids(body) =? 0 {return false}
+    open_error_reaches(block_tail(body) n 0)
+}
+open_error_reaches=(t:ShapeWord n:ShapeWord depth:ShapeWord):>bool=>$unsafe {
+    if t =? n {return true}
+    if t <=? 0 or depth >? 16 {return false}
+    let k=nodes.ptr[t].kind
+    if k =? 'block' {return nkids(t) >? 0 and open_error_reaches(block_tail(t) n depth + 1)}
+    if k =? 'if_' or k =? 'iflet' {return open_error_reaches(ShapeWord(nodes.ptr[t].b) n depth + 1) or open_error_reaches(ShapeWord(nodes.ptr[t].c) n depth + 1)}
+    if k =? 'match_' {
+        loop i in [0..nkids(t)) {
+            if open_error_reaches(ShapeWord(nodes.ptr[kid(t i)].b) n depth + 1) {return true}
+        }
+    }
+    false
 }
 # The same expected type can guide a return or a local initializer. Follow
 # only result expression IDs, including the right side of a returned `??`
