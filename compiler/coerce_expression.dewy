@@ -15,7 +15,7 @@ from p"soa_helpers.dewy" import (soa_from_array)
 from p"sibling_ops.dewy" import (sibling_array_source sibling_to_array)
 from p"policy_value_queries.dewy" import (setting_value_target)
 from p"secret_checks.dewy" import (secret_coerce)
-from p"refine_metadata.dewy" import (representation_type)
+from p"refine_metadata.dewy" import (ref_has_fields ref_has_formals representation_type)
 from p"refine.jo" import (ref_arm_checks refine_active refine_arg_node refine_arg_target str_sets)
 from p"refine_rare.dewy" import (ref_convert_record ref_record_conversion ref_union_arm_checks refine_coerce)
 from p"record_construction.dewy" import (record_int_conversion)
@@ -369,6 +369,26 @@ coerce_union_wrap_slow=(n:int64 source_type:CoerceExpressionWord to:CoerceExpres
     wrap_union(n vi to)
     n
 }
+# n made the payload of optional to. A call's argument for an optional parameter whose payload's
+# contract names the call's other arguments, `Reading[2 1]` for `score:int<(<=? ceiling)> | none`,
+# is checked as an argument is (facts_forks fact_call_arguments), as a union's refined arm is:
+# the check, below the wrapping conversion, is marked an arm's. O(1).
+coerce_opt_payload=(n:int64 to:CoerceExpressionWord):>int64=>$unsafe {
+    let elem=CoerceExpressionWord(types.ptr[to].elem)
+    let pe=prune(elem)
+    if refine_active and n =? refine_arg_node and refine_arg_target =? prune(to) and types.ptr[pe].kind =? 'refined' and (ref_has_formals(pe) or ref_has_fields(pe)) {
+        refine_arg_target=pe
+        coerce(n elem);
+        refine_arg_target=prune(to)
+        let checked=nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV.refinement))
+        wrap_conv(n CV.opt to)
+        if checked {ref_arm_checks[CoerceExpressionWord(nodes.ptr[n].a)]=true}
+        return n
+    }
+    coerce(n elem);
+    wrap_conv(n CV.opt to)
+    n
+}
 coerce_narrow_int_err=(n:int64 source_type:CoerceExpressionWord to:CoerceExpressionWord):>int64=>$unsafe {
     if n <? -999999 {return coerce_narrow_int_err(0 source_type to)}
     fatal(nodes.ptr[n].pos "cannot implicitly convert {dt(source_type)} to {dt(to)} (use {dt(to)}(x) to convert explicitly)")
@@ -489,11 +509,7 @@ coerce_slow=(n:int64 target:int64 nt0:CoerceExpressionWord is_lit0:bool to:Coerc
             clear_flag(n NF_LITERAL)
             return n
         }
-        if tk =? 'opt' and is_numeric(CoerceExpressionWord(types.ptr[to].elem)) {
-            coerce(n CoerceExpressionWord(types.ptr[to].elem));
-            wrap_conv(n CV.opt to)
-            return n
-        }
+        if tk =? 'opt' and is_numeric(CoerceExpressionWord(types.ptr[to].elem)) {return coerce_opt_payload(n to)}
         if tk =? 'var' {
             if k =? 'int_lit' and has_flag(n NF_RANGE_LITERAL) {
                 # The enclosing range check settles this signed literal with its counter.
@@ -646,9 +662,7 @@ coerce_slow=(n:int64 target:int64 nt0:CoerceExpressionWord is_lit0:bool to:Coerc
             return n
         }
         if fk =? 'opt' {return coerce_opt_to_opt(n source_type to)}
-        coerce(n CoerceExpressionWord(types.ptr[to].elem));
-        wrap_conv(n CV.opt to)
-        return n
+        return coerce_opt_payload(n to)
     }
     if fk =? 'generator' and tk =? 'generator' and prune(CoerceExpressionWord(types.ptr[source_type].elem)) =? T_NEVER {
         nodes[n].type = int32<overflow='wrap'>(to)

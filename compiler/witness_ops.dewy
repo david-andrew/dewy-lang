@@ -49,7 +49,7 @@ from p"lower_analysis.dewy" import (checked_call_mutmask)
 from p"nd_contracts.jo" import (fact_nd_call nd_shape_predicates)
 from p"nd_contract_ops.dewy" import (nd_constant_extents)
 from p"proofs.jo" import (proof_active proof_decls)
-from p"refine.jo" import (ref_length_operands ref_narrowing ref_predicates ref_spans ref_union_arms)
+from p"refine.jo" import (ref_length_operands ref_narrowing ref_opt_arms ref_predicates ref_spans ref_union_arms)
 from p"refine_metadata.dewy" import (representation_type)
 from p"refine_ops.dewy" import (total_dict_keys)
 from p"refinement_types.dewy" import (FACT_JOIN_TOMB FACT_MIN FactBound RefAtom RefTerm)
@@ -2056,6 +2056,9 @@ wit_call_holding=(n0:WitWord):>WitWord=>$unsafe {
             if arms[2 * k + 1] =? n0 {n=conversion}
         }
     }
+    loop [argument check] in ref_opt_arms {
+        if check =? n0 {n=argument}
+    }
     let stack=[WitWord(fns.ptr[fact_owner].body)]
     let visits:WitWord=0
     loop stack.length >? 0 and visits <? 200000 {
@@ -2067,6 +2070,8 @@ wit_call_holding=(n0:WitWord):>WitWord=>$unsafe {
                 let child=kid(e i)
                 # (a union member made of a refined arm's value is the call's argument: fact_arm_argument)
                 if child =? n {return if nodes.ptr[e].aux =? 3 and nkids(e) =? 1 and e not=? n {wit_call_holding(e)} else {e}}
+                # (an optional's payload checked as an argument: coerce_opt_payload)
+                if nodes.ptr[child].kind =? 'conv' and nodes.ptr[child].aux =? int32(int64(CV.opt)) and WitWord(nodes.ptr[child].a) =? n {return e}
             }
         }
         stack.push(WitWord(nodes.ptr[e].a))
@@ -2115,6 +2120,9 @@ wit_contract_span=(n0:WitWord t:WitWord):>WitWord=>$unsafe {
         loop k in [0..arms.length >> 1) {
             if arms[2 * k + 1] =? n0 {n=conversion}
         }
+    }
+    loop [argument check] in ref_opt_arms {
+        if check =? n0 {n=argument}
     }
     let is_shape=nd_shape_predicates.has(WitWord(types.ptr[t].st))
     let owner_decl=WitWord(fns.ptr[fact_owner].decl)

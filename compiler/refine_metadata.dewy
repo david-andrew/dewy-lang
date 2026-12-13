@@ -17,7 +17,7 @@ from p"refine_queries.dewy" import (ref_types_nested_formals)
 from p"nd_contracts.jo" import (nd_shape_predicates)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"util.jo" import (err_notes name_of)
-from p"type_ops.dewy" import (dt mk_array mk_generator)
+from p"type_ops.dewy" import (dt mk_array mk_generator mk_opt)
 from p"checks_thin_expr.dewy" import (is_map_type)
 from p"refine_rare.dewy" import (ref_self_misplaced ref_sib_fields ref_projection_type)
 from p"type_refinement.dewy" import (tr_make)
@@ -223,6 +223,24 @@ ref_has_fields=(t0:int64):>bool=>$unsafe {
     if types.ptr[t].kind not=? 'refined' {return false}
     ref_atoms_have_kind(ref_predicates[RefineWord(types.ptr[t].st)] 5)
 }
+# The refined type a record field's contract is on: the field's own, or an optional field's
+# payload's (`score:int<(<=? ceiling)> | none`, checked where the payload is present); else the
+# field's type. O(1).
+ref_field_refined=(ft0:int64):>int64=>$unsafe {
+    let ft=prune(ft0)
+    if types.ptr[ft].kind not=? 'opt' {return ft}
+    let pe=prune(RefineWord(types.ptr[ft].elem))
+    if types.ptr[pe].kind =? 'refined' {pe} else {ft}
+}
+# What a value for field type ft is made before the record checks it whole: its
+# representation, and an optional of a refined payload's representation (the payload's
+# contract may name siblings, so it is checked as the constructor's argument). O(1).
+ref_field_store_type=(ft:int64):>int64=>$unsafe {
+    let stored=representation_type(ft)
+    let payload=ref_field_refined(stored)
+    if payload not=? prune(stored) {return mk_opt(representation_type(payload))}
+    stored
+}
 ref_dependent_record=(t:int64):>bool=>$unsafe {
     if not ref_any_field_pred and ref_predicates.length =? ref_fp_seen and (ref_predicates.ptr as uint64) =? ref_fp_addr {return false}
     if not ref_sync_field_pred() {return false}
@@ -252,7 +270,7 @@ ref_dependent_record=(t:int64):>bool=>$unsafe {
         let fk=tp[ft0].kind
         if fk =? 'var' {
             saw_var=true
-            let ft=prune(ft0)
+            let ft=ref_field_refined(ft0)
             if tp[ft].kind =? 'refined' and ref_atoms_have_kind(ref_predicates[RefineWord(tp[ft].st)] 5) {
                 if si >=? ref_dep_struct.length {
                     let old=ref_dep_struct.length
@@ -264,7 +282,7 @@ ref_dependent_record=(t:int64):>bool=>$unsafe {
                 if sn >? ref_dep_slen {ref_dep_slen=sn}
                 return true
             }
-        } else if fk =? 'refined' and ref_atoms_have_kind(ref_predicates[RefineWord(tp[ft0].st)] 5) {
+        } else if fk =? 'refined' and ref_atoms_have_kind(ref_predicates[RefineWord(tp[ft0].st)] 5) or fk =? 'opt' and ref_has_fields(ref_field_refined(ft0)) {
             if si >=? ref_dep_struct.length {
                 let old=ref_dep_struct.length
                 let nl=si + 1
@@ -339,7 +357,7 @@ ref_membership_record=(t0:int64):>bool=>$unsafe {
     if tkind(t) not=? 'struct_' {return false}
     let si=RefineWord(types.ptr[t].st)
     loop i in [RefineWord(0)..RefineWord(structs.ptr[si].nfields)) {
-        let ft=prune(RefineWord(fields.ptr[RefineWord(structs.ptr[si].fields) + i].type))
+        let ft=ref_field_refined(RefineWord(fields.ptr[RefineWord(structs.ptr[si].fields) + i].type))
         if types.ptr[ft].kind not=? 'refined' or not ref_has_fields(ft) {continue}
         loop atom in ref_predicates[RefineWord(types.ptr[ft].st)] {
             if atom.op not=? 'kw_in' {return false}
@@ -530,13 +548,14 @@ ref_validate_record_fields=(t:int64 pos:int64):>void=>$unsafe {
             any_ref=true
         } else if fk =? 'array' or fk =? 'fixed' or fk =? 'opt' {
             ref_self_misplaced(ft i RefineWord(fields.ptr[fbase + i].name) pos 0)
+            if fk =? 'opt' and types.ptr[ref_field_refined(ft)].kind =? 'refined' {any_ref=true}
         }
     }
     if not any_ref {return}
     let done=fill(false count)
     let rem=count
     loop i in [RefineWord(0)..count) {
-        let ft=prune(RefineWord(fields.ptr[fbase + i].type))
+        let ft=ref_field_refined(RefineWord(fields.ptr[fbase + i].type))
         if types.ptr[ft].kind not=? 'refined' {
             done.ptr[i]=true
             rem -= 1
@@ -547,7 +566,7 @@ ref_validate_record_fields=(t:int64 pos:int64):>void=>$unsafe {
         changed=false
         loop i in [RefineWord(0)..count) {
             if done.ptr[i] {continue}
-            let ft=prune(RefineWord(fields.ptr[fbase + i].type))
+            let ft=ref_field_refined(RefineWord(fields.ptr[fbase + i].type))
             let ready=true
             loop atom in ref_predicates[RefineWord(types.ptr[ft].st)] {
                 loop term in [atom.a atom.b] {

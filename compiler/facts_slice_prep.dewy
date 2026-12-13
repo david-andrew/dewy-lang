@@ -63,7 +63,7 @@ from p"predicate_facts.jo" import (fact_predicate_lambdas)
 from p"predicate_summaries.dewy" import (fact_predicate_callee fact_predicate_record_lambda fact_predicate_summary)
 from p"proof_ops.dewy" import (ref_refined_result)
 from p"proofs.jo" import (proof_active proof_decls result_active result_contracts)
-from p"refine.jo" import (ref_predicates ref_self_active ref_union_arms refine_active refine_owners)
+from p"refine.jo" import (ref_opt_arms ref_predicates ref_self_active ref_union_arms refine_active refine_owners)
 from p"checker_types.dewy" import (tf_nd_seen)
 from p"lower_analysis.dewy" import (checked_call_mutmask)
 from p"types.jo" import (T_BOOL T_MATH_INT T_NEVER T_STR T_U64 is_int prune struct_targ structs tkind types)
@@ -1123,7 +1123,14 @@ fsp_l1_call=(n:SlicePrepWord f:SlicePrepWord flags:SlicePrepWord @writers:FactSl
         let arg=SlicePrepWord(lists.ptr[l0 + j])
         if has_own and ownership_fact_type(ntype(arg)) {fsp_push_act(n)}
         let ak=nodes.ptr[arg].kind
-        if ak =? 'conv' {
+        if ref_opt_arms.length >? 0 and ref_opt_arms.has(arg) {
+            # (an optional's payload checked as an argument: refine_rare ref_opt_arm_check)
+            if direct {
+                mark_flags_p[n]=uint8<overflow='wrap'>(SlicePrepWord(mark_flags_p[n]) | FACT_CONTRACT)
+                fsp_push_val(arg)
+                fact_slice_contract_actuals(n ref_opt_arms[arg])
+            } else {fsp_push_val(n)}
+        } else if ak =? 'conv' {
             if nodes.ptr[arg].aux =? int32(int64(CV.refinement)) {
                 if direct {
                     mark_flags_p[n]=uint8<overflow='wrap'>(SlicePrepWord(mark_flags_p[n]) | FACT_CONTRACT)
@@ -1135,6 +1142,13 @@ fsp_l1_call=(n:SlicePrepWord f:SlicePrepWord flags:SlicePrepWord @writers:FactSl
                     fsp_push_val(arg)
                     let arms=ref_union_arms[arg]
                     loop k in [0..arms.length >> 1) {fact_slice_contract_actuals(n arms[2 * k + 1])}
+                } else {fsp_push_val(n)}
+            } else if nodes.ptr[arg].aux =? int32(int64(CV.opt)) and fact_arm_argument(arg) {
+                # (an optional's payload checked as an argument: facts_forks fact_arm_check)
+                if direct {
+                    mark_flags_p[n]=uint8<overflow='wrap'>(SlicePrepWord(mark_flags_p[n]) | FACT_CONTRACT)
+                    fsp_push_val(arg)
+                    fact_slice_contract_actuals(n SlicePrepWord(nodes.ptr[arg].a))
                 } else {fsp_push_val(n)}
             }
         } else if ak =? 'call' and nodes.ptr[arg].aux =? int32(3) and nodes.ptr[arg].nlist =? int32(1) {

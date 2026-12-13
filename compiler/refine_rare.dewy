@@ -46,9 +46,9 @@ from p"node_store.dewy" import (Node node_aux2 node_op node_sval node_with_aux2 
 from p"refine_strings.dewy" import (ref_str_set_index ref_str_set_reset)
 from p"checker_state.dewy" import (cac_fast_ref_self cac_fast_total_dict cd_str_sets_any)
 from p"nd_contracts.jo" import (nd_shape_predicates)
-from p"refine.jo" import (RefArrayCall ref_arm_checks ref_union_arms ref_addr_type ref_declaring ref_gen_site ref_holder_name ref_predicates ref_selector_message ref_self_active ref_self_elements ref_self_established ref_spans refine_bindings refine_owners refine_requests str_sets total_literals total_dict_seen ref_pair_hints ref_length_operands ref_nd_receivers ref_pair_after ref_self_direct ref_self_shrinks ref_holder_elems refine_arg_target refine_active ref_narrowing ref_sib_sums str_set_types)
+from p"refine.jo" import (RefArrayCall ref_arm_checks ref_opt_arms ref_union_arms ref_addr_type ref_declaring ref_gen_site ref_holder_name ref_predicates ref_selector_message ref_self_active ref_self_elements ref_self_established ref_spans refine_bindings refine_owners refine_requests str_sets total_literals total_dict_seen ref_pair_hints ref_length_operands ref_nd_receivers ref_pair_after ref_self_direct ref_self_shrinks ref_holder_elems refine_arg_node refine_arg_target refine_active ref_narrowing ref_sib_sums str_set_types)
 from p"refine_transfers.dewy" import (ref_assume ref_value)
-from p"refine_metadata.dewy" import (is_total_dict nd_shaped_mut_args ref_dependent_ancestor ref_interval ref_place_alias refine_storage representation_type str_set_of ref_safe_path_ancestor ref_dependent_record ref_storage_contract ref_repr_match ref_has_formals mk_refined mk_refined_lit ref_intern)
+from p"refine_metadata.dewy" import (is_total_dict nd_shaped_mut_args ref_dependent_ancestor ref_interval ref_place_alias refine_storage representation_type str_set_of ref_safe_path_ancestor ref_dependent_record ref_storage_contract ref_repr_match ref_field_refined ref_field_store_type ref_has_fields ref_has_formals mk_refined mk_refined_lit ref_intern)
 from p"refine_siblings.dewy" import (ref_held_element ref_sib_holder ref_pair_call_finish ref_sib_in_place ref_sib_self_grows ref_pair_record ref_pair_role ref_pair_rewrite ref_pair_hint ref_pair_op_name ref_pair_reads ref_pair_validation ref_sib_free ref_sib_permutable ref_sib_dict_field ref_sib_field ref_sib_nested ref_sib_contract ref_sib_extension ref_sib_place_field ref_sib_value ref_sib_run_value ref_sib_run_checked)
 from p"refine_ops.dewy" import (call_result_type copy_checked ref_addr_max ref_length_literal ref_own_length ref_path_length ref_self_contract ref_self_k ref_self_lower_bound ref_self_published ref_type_contains str_set_const total_dict_keys ref_self_shrink ref_self_resolve ref_without_name)
 from p"refine_predicates.dewy" import (ref_atoms_have_kind ref_op_rank)
@@ -716,7 +716,7 @@ ref_field_free=(t:RefineRareWord at:RefineRareWord):>bool=>$unsafe {
     if at <? 0 {return false}
     let si=RefineRareWord(types.ptr[t].st)
     loop i in [0..RefineRareWord(structs.ptr[si].nfields)) {
-        let ft=prune(RefineRareWord(fields.ptr[RefineRareWord(structs.ptr[si].fields) + i].type))
+        let ft=ref_field_refined(RefineRareWord(fields.ptr[RefineRareWord(structs.ptr[si].fields) + i].type))
         if types.ptr[ft].kind not=? 'refined' {continue}
         if i =? at {return false}
         loop atom in ref_predicates[RefineRareWord(types.ptr[ft].st)] {
@@ -1180,13 +1180,16 @@ ref_field_store=(statement:int64 target:int64):>int64=>$unsafe {
         }
     }
     let value=RefineRareWord(nodes.ptr[statement].b)
-    if compound {value=compound_checked(statement copy_place(lhs) value representation_type(target))}
+    # (an optional field's payload contract is checked with the rebuilt record, below: the
+    # value is the plain optional until then)
+    let stored=ref_field_store_type(target)
+    if compound {value=compound_checked(statement copy_place(lhs) value stored)}
     else {
-        check_expr(value representation_type(target));
+        check_expr(value stored);
         value=last_checked
     }
-    coerce(value representation_type(target));
-    value=capture_value(value representation_type(target) @before)
+    coerce(value stored);
+    value=capture_value(value stored @before)
     if not compound {
         let j=RefineRareWord(path.length) - 1
         loop j >=? 0 {
@@ -1211,7 +1214,7 @@ ref_field_store=(statement:int64 target:int64):>int64=>$unsafe {
         }
         # Distinct AST nodes prevent one field's wrapper modifying another use.
         field=copy_checked(field)
-        coerce(field RefineRareWord(fields.ptr[RefineRareWord(structs.ptr[si].fields) + i].type));
+        ref_field_argument(field RefineRareWord(fields.ptr[RefineRareWord(structs.ptr[si].fields) + i].type))
         args.push(field)
     }
     let ctor=mk('call' pos)
@@ -1623,6 +1626,11 @@ refine_coerce=(n:int64 target:int64):>int64=>$unsafe {
     # literal compared with a call's optional result) nothing binds them: the
     # value keeps its base type, and the type's contract is not assumed for it.
     if ref_has_formals(t) and t not=? refine_arg_target and not ref_signature_has(owner t) and not ref_generator_yield(owner t) {return n}
+    # So for a contract on sibling fields outside the construction binding them (`r.score ?? 0`
+    # for `score:int<(<=? ceiling)> | none`: the fallback is no field's value): a record's
+    # fields are checked where it is built (struct_ctor, ref_field_store), and a field read
+    # projects its record's facts instead (facts_values).
+    if t not=? refine_arg_target and ref_has_fields(t) {return n}
     wrap_conv(n CV.refinement RefineRareWord(types.ptr[t].elem))
     nodes.ptr[n].op_ext=node_with_aux2(nodes.ptr[n].op_ext (int32(t)))
     if dewy_at(nodes.ptr[n].pos) {int_domain_conversion(n t)}
@@ -1663,6 +1671,43 @@ ref_union_arm_checks=(n:int64 source:int64 to:int64 is_arg:bool=true):>bool=>$un
     ref_union_arms[n]=arms
     true
 }
+# Field value n of a record rebuilt for a check, made field type ft as a constructor's
+# argument is (checker_call_convert arg_finish_rest): a contract naming a sibling is checked
+# against the rebuilt record's fields, an optional's payload included. O(1).
+ref_field_argument=(n:int64 ft:int64):>void=>$unsafe {
+    let saved=refine_arg_target
+    let saved_node=refine_arg_node
+    refine_arg_target=prune(ft)
+    refine_arg_node=n
+    if not (tkind(ft) =? 'opt' and ref_opt_arm_check(n ft)) {coerce(n ft);}
+    refine_arg_target=saved
+    refine_arg_node=saved_node
+}
+# A call's optional argument n for optional parameter to whose payload's contract names the
+# call's arguments, `Reading[0 r.score]` for `score:int<(<=? ceiling)> | none`: the argument
+# keeps its value, retagged, and its payload, where present, is checked against the call's
+# arguments, as a union's refined arm is (a check node outside the tree: facts_forks
+# fact_call_arguments decides it, and lowering tests it where unproven, refine_ops
+# refine_gen_args). Only for an integer payload of the same representation; any other
+# optional is rebuilt by coerce (and its payload checked where it is made). O(1).
+ref_opt_arm_check=(n:int64 to0:int64):>bool=>$unsafe {
+    let to=prune(to0)
+    let source=prune(ntype(n))
+    if types.ptr[source].kind not=? 'opt' or types.ptr[to].kind not=? 'opt' or has_var(source) or has_var(to) {return false}
+    let t=prune(RefineRareWord(types.ptr[to].elem))
+    if types.ptr[t].kind not=? 'refined' or not (ref_has_formals(t) or ref_has_fields(t)) {return false}
+    let m=prune(RefineRareWord(types.ptr[source].elem))
+    let rep=representation_type(t)
+    if not is_int(rep) or not type_eq(representation_type(m) rep) {return false}
+    let owner=if cx >=? 0 {RefineRareWord(ctxs.ptr[cx].inst)} else {0}
+    let c=RefineRareWord(nodes.length)
+    nodes.push(Node(kind='conv' pos=nodes.ptr[n].pos a=int32(n) aux=int32(int64(CV.refinement)) type=int32(m) flags=int32(NF_CHECKED) op_ext=node_with_aux2(uint32(0) int32(t))))
+    nodes.ptr[n].type=int32(to)
+    refine_requests.push(FactRequest(c owner))
+    refine_owners[owner]=true
+    ref_opt_arms[n]=c
+    true
+}
 # Resolve a projection against its concrete binder before publishing a contract.
 ref_projection_type=(root:int64 path:array<int64> pos:int64):>int64=>$unsafe {
     if path.length =? 1 and path[0] <=? -2 and is_nd(representation_type(root)) {return T_INT}
@@ -1690,6 +1735,7 @@ refine_reset=():>void=>{
     coverage_reset()
     ref_arm_checks=dict<int64 bool>()
     ref_union_arms=dict<int64 array<int64>>()
+    ref_opt_arms=dict<int64 int64>()
     str_set_types=[0]
     ref_predicates=[[]]
     refine_active=false

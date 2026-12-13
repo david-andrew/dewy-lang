@@ -13,11 +13,11 @@ from p"checker_types.dewy" import (TypeInfo)
 from p"checks_thin.dewy" import (resolve_type)
 from p"expr.jo" import (CV IN)
 from p"host_binds.jo" import (ref_intern_host)
-from p"lower.jo" import (Val cur_fn)
+from p"lower.jo" import (VC_AGG Val cur_fn)
 from p"lower_group.dewy" import (gen_expr)
 from p"nd_contract_ops.dewy" import (nd_field_shape nd_ir_projection)
 from p"checker_state.dewy" import (cac_fast_total_dict)
-from p"refine.jo" import (ref_arm_checks ref_union_arms ref_holder_elems ref_narrowing ref_nd_receivers ref_predicates ref_self_active ref_self_shrinks total_dict_seen refine_active refine_ir_entry refine_owners refine_requests str_set_types str_sets)
+from p"refine.jo" import (ref_arm_checks ref_opt_arms ref_union_arms ref_holder_elems ref_narrowing ref_nd_receivers ref_predicates ref_self_active ref_self_shrinks total_dict_seen refine_active refine_ir_entry refine_owners refine_requests str_set_types str_sets)
 from p"refine_metadata.dewy" import (ref_validate_record representation_type)
 from p"refine_siblings.dewy" import (ref_sib_contract ref_sib_gen)
 from p"refine_rare.dewy" import (ref_self_array ref_ir_holder_length ref_math_term ref_self_gen)
@@ -33,7 +33,7 @@ from p"type_substitute.dewy" import (ts_ref_subst)
 from p"types.jo" import (T_NEVER T_MATH_INT fields mk_type prune ptr_size struct_targ structs tkind type_args types variants T_INT is_int)
 from p"util.jo" import (files intern name_of pos_file)
 from p"diagnostic_exit.dewy" import (fatal ice)
-from p"lower_storage.dewy" import (load_val arr_len endc field_val_addr freeze_scalar iff release)
+from p"lower_storage.dewy" import (load_val arr_len endc field_val_addr freeze_scalar iff opt_has opt_value release vc)
 from p"ir.jo" import (VI)
 from p"ir_builders.dewy" import (e_bin e_call e_iconst e_load)
 from p"union_conversion_nodes.dewy" import (union_arm_holder)
@@ -99,9 +99,13 @@ refine_gen=(n:RefineOpWord):>Val=>$unsafe {
     value
 }
 # The check of argument n when it is a refined arm's value, else 0. O(1).
+# (the member call's operand, or an optional's payload: coerce_opt_payload)
 ref_arm_check=(n:RefineOpWord):>RefineOpWord=>$unsafe {
-    if ref_arm_checks.length =? 0 or nodes.ptr[n].kind not=? 'call' or nodes.ptr[n].aux not=? 3 or nodes.ptr[n].nlist not=? 1 {return 0}
-    let c=RefineOpWord(lists[RefineOpWord(nodes.ptr[n].list)])
+    if ref_arm_checks.length =? 0 {return 0}
+    let c:RefineOpWord=0
+    if nodes.ptr[n].kind =? 'call' and nodes.ptr[n].aux =? 3 and nodes.ptr[n].nlist =? 1 {c=RefineOpWord(lists[RefineOpWord(nodes.ptr[n].list)])}
+    else if nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV.opt)) {c=RefineOpWord(nodes.ptr[n].a)}
+    else {return 0}
     if ref_arm_checks.has(c) and ref_arm_values.has(c) {c} else {0}
 }
 ref_type_contains=(t0:RefineOpWord want:RefineOpWord depth:RefineOpWord):>bool=>{
@@ -456,7 +460,7 @@ refine_gen_args=(args:array<int64> values:array<int64> offset:int64 mutmask:int6
     let na:RefineOpWord=RefineOpWord(args.length)
     loop k in [RefineOpWord(0)..na) {
         let index:RefineOpWord=RefineOpWord(ap[k])
-        if nodes.ptr[index].kind =? 'conv' and nodes.ptr[index].aux =? int32(int64(CV.refinement)) or ref_arm_check(index) not=? 0 or ref_union_arms.length >? 0 and node_aux2(nodes.ptr[index].op_ext) =? 0 and ref_union_arms.has(index) {has_ref=true; break}
+        if nodes.ptr[index].kind =? 'conv' and nodes.ptr[index].aux =? int32(int64(CV.refinement)) or ref_arm_check(index) not=? 0 or ref_union_arms.length >? 0 and node_aux2(nodes.ptr[index].op_ext) =? 0 and ref_union_arms.has(index) or ref_opt_arms.length >? 0 and ref_opt_arms.has(index) {has_ref=true; break}
     }
     if not has_ref {return}
     let captured:array<int64>=[]
@@ -471,7 +475,8 @@ refine_gen_args=(args:array<int64> values:array<int64> offset:int64 mutmask:int6
         let n:RefineOpWord=RefineOpWord(ap[i])
         let arm=ref_arm_check(n)
         let arms=ref_union_arms.length >? 0 and node_aux2(nodes.ptr[n].op_ext) =? 0 and ref_union_arms.has(n)
-        if arm =? 0 and not arms and (nodes.ptr[n].kind not=? 'conv' or nodes.ptr[n].aux not=? int32(int64(CV.refinement))) {continue}
+        let opt_arm:RefineOpWord=if ref_opt_arms.length >? 0 and ref_opt_arms.has(n) {RefineOpWord(ref_opt_arms[n])} else {0}
+        if arm =? 0 and not arms and opt_arm =? 0 and (nodes.ptr[n].kind not=? 'conv' or nodes.ptr[n].aux not=? int32(int64(CV.refinement))) {continue}
         if not loaded {
             loaded=true
             let atp=arg_types.ptr
@@ -481,6 +486,7 @@ refine_gen_args=(args:array<int64> values:array<int64> offset:int64 mutmask:int6
             }
         }
         if arms {ref_gen_union_arms(n captured[i] captured arg_types)}
+        else if opt_arm not=? 0 {ref_gen_opt_arm(n opt_arm captured[i] captured arg_types)}
         else if arm not=? 0 {
             ref_gen_check(arm ref_arm_values[arm] captured arg_types)
             ref_arm_values.remove(arm);
@@ -505,6 +511,39 @@ ref_gen_union_arms=(n:RefineOpWord value:RefineOpWord args:array<int64> arg_type
         ref_gen_check(c load_val(representation_type(m) value offset) args arg_types)
         endc();
     }
+}
+# An optional argument's payload check (refine_rare ref_opt_arm_check), left unproven by the
+# facts: tested where the optional is present. The optional is an integer's: held in memory,
+# or an `int`'s one word (0 absent, else the value xor 1, as opt_has and opt_value read it). O(1).
+ref_gen_opt_arm=(n:RefineOpWord c:RefineOpWord value:RefineOpWord args:array<int64> arg_types:array<int64>):>void=>$unsafe {
+    if nodes.ptr[c].ival =? 1 and not proof_check {return}
+    let ot=prune(ntype(n))
+    let inner=RefineOpWord(types.ptr[ot].elem)
+    if vc(ot) =? VC_AGG {
+        iff(opt_has(value inner));
+        ref_gen_check(c opt_value(value inner) args arg_types)
+    } else {
+        iff(e_bin('ne' VI value e_iconst(0)));
+        ref_gen_check(c e_bin('xor' VI value e_iconst(1)) args arg_types)
+    }
+    endc();
+}
+# A constructor's argument a for a refined arm, checked against the record's fields once all
+# are stored, as refine_gen_args checks a call's: a union member's or an optional's payload
+# (ref_arm_check), an optional argument's payload (ref_opt_arm_check), or a union reaching
+# refined arms (ref_union_arms). value is the field as stored. O(arms).
+refine_gen_ctor_arm=(a:RefineOpWord value:RefineOpWord args:array<int64> arg_types:array<int64>):>void=>$unsafe {
+    let arm=ref_arm_check(a)
+    if arm not=? 0 {
+        ref_gen_check(arm ref_arm_values[arm] args arg_types)
+        ref_arm_values.remove(arm);
+        return
+    }
+    if ref_opt_arms.length >? 0 and ref_opt_arms.has(a) {
+        ref_gen_opt_arm(a RefineOpWord(ref_opt_arms[a]) value args arg_types)
+        return
+    }
+    if ref_union_arms.length >? 0 and node_aux2(nodes.ptr[a].op_ext) =? 0 and ref_union_arms.has(a) {ref_gen_union_arms(a value args arg_types)}
 }
 refine_gen_union_standalone=(n:RefineOpWord value:RefineOpWord):>void=>$unsafe {
     ref_gen_union_arms(n value refine_ir_entry fns.ptr[cur_fn].ptypes)
