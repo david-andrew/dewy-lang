@@ -1685,6 +1685,32 @@ A by-value parameter may name what a mutable one projects:
 `set = (@xs:array<int64> i:int64<0 <=? i <? xs.length> v:int64):>void => { xs[i] = v }`.
 The caller proves it, and it holds at entry; a write that changes the length ends it.
 
+A program's own generic record takes a condition the same way, after its type arguments
+in the same brackets: `q:PQueue<T q.length >? 0>`, or `PQueue<T length >? 0>`, where a bare
+`length` is the parameter's own. A record with no type arguments takes the condition as
+its argument, `s:Stack<s.length >? 0>`. A record's condition compares its fields
+(`q.items.length`, `r.count`) or its members that give one (`length = () => items.length`;
+a member that calls, computes or prints is an error), and a caller's own check,
+`if q.length >? 0`, proves it. A contract on a `@` record parameter is checked at entry,
+as a shape is: `pop = <T>(@q:PQueue<T q.length >? 0>):>T` needs `q.length >? 0` when the
+call starts, the body assumes it, and the body's writes may end it. The caller knows the
+condition after the call only where the callee proves it at every exit (`grow` that
+pushes, not `pop`). A scalar `@p:int64<R>` is a different rule: the callee keeps `R`
+through every write, so `R` holds of the place after the call. A function with a `@`
+record contract can't be a function value: a call through a handle proves nothing.
+
+```dewy
+PQueue:type = <T>[items:array<T> = []
+    length = ():>int64 => items.length
+]
+pop = <T>(@q:PQueue<T q.length >? 0>):>T => q.items.pop()
+
+main = () => {
+    let q = PQueue<int64>[[4 5]]
+    loop q.length >? 0 { printl(pop(@q)) }
+}
+```
+
 Mutable `@` access requires an equivalent storage contract, with one exception: a plain
 number, flag or float place (a local, or a field of one) may be passed with `@` for a parameter
 `@p:T<R>`. The place must satisfy `R` when the call starts, which is an obligation like any
