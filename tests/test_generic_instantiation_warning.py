@@ -43,7 +43,7 @@ def test_a_member_alone_suggests_a_method_call(compiler, tmp_path):
     result = check(compiler, tmp_path, 'Box:type = <T>[v:T\n    get = ():>T => v\n]\n')
     assert ("nothing in this file instantiates the generic function `Box.get`, so `dewy check` did not check its body "
             "(generic code is checked where it is used): add a test to this file that uses it with a concrete type, "
-            "as `$test` then `test_get = () => { box.get(...) }`") in result.stderr, result.stderr
+            "as `$test` then `test_get = () => { b.get(...) }`") in result.stderr, result.stderr
 
 
 def test_long_lists_are_cut(compiler, tmp_path):
