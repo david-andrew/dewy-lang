@@ -33,6 +33,7 @@
   - D67 Q2: `text.find(part)` matches only at grapheme boundaries, so `line[eq + 1..]` after a find proves;
   - D68 Q2: plain `and`/`or`/`xor`/`not` on same-shape bool arrays work element by element (today only `not m` does);
 - **(b) New syntax or surface:**
+  - D81 Q2: bounds on floats and quantities (`float64<(>=? 0.0)>`), NaN failing every bound;
   - D79 Q1: `rename` and `copy_to` refuse to replace an existing target unless given `overwrite=true`;
   - D44 Q3: `$until_others_finish` for work that shouldn't keep its group alive;
   - D41 Q1–Q3: `check_cancel()`, `protect_from_cancel(limit @work)`, `task.tasks(@body)` as ordinary calls;
@@ -60,6 +61,7 @@
   - D69 Q1, Q2: a `csv` module: `csv.read<Sale>(p)`, `csv.dicts`, `csv.rows`, streaming twins, `csv.to_text`, `csv.write`.
   - D71 Q3, Q4: mixing `|` with word `xor` unparenthesized is an error (xor keeps its precedence); `\xHH` in byte literals `b"…"`.
 - **(c) Names only:**
+  - D81 Q1: `Ordered`, for `<K of Ordered>`;
   - D71 Q1: bit methods `x.popcount`, `x.leading_zeros`, `x.trailing_zeros`, `x.rotate_left(n)`, `x.rotate_right(n)`, `x.byte_swap`;
   - D69 Q3: `import csv`, `csv.CsvError`, `delimiter=` (or `separator=`, as D48), `header=`, `columns=`;
   - D70 Q1: `tcp_close_send(conn)` ends this side's sending (half-close) and keeps receiving;
@@ -2612,6 +2614,7 @@ An ordinary import binds names only in the importing file. Prefixing any import 
 A leading `_` on a top-level name or a record field becomes enforced: using it, importing it, or building such a record with literal syntax outside its file is an error (callers use the module's constructor functions). Files of one library share through a tag on the declaration, the field or the top of a file; the boundary is the library's folder (the one with `$lib.name`), the whole standard library, or for an app the declaring file's folder and below.
 
 - **Rec:** yes, spelled `$package_only`. **Tested cold:** `$package_only` 3, 5, 5 and `$library_only` 3, 5, 4 read correctly; the round's `$internal` failed (one reader took it as file-private); `$folder_only` correct but names the app case only; `$shared` failed (read as shared everywhere). **Reversible:** tightening `_` later breaks callers, so it is cheapest now; the tag's spelling is reversible. **Against:** Python's convention (cheaper, but `BigInt._limbs` invariants can be bypassed).
+- **Evidence (2026-12-13):** a sweep of three reusable libraries found that a validated type (`AirTemp`) can be built with literal syntax from outside, so a client can make a value the library never checked, and that client errors named the library's internal fields. This question covers both.
 
 #### Q3. Project flags the entry module overrides
 
@@ -2753,6 +2756,28 @@ Should `dir.list` give each entry as a `Path` (documented today as names), so a 
 - **Rec:** yes. `"{name}"` shows it, with `\xFF` escapes for bad bytes. **Reversible:** yes.
 
 Considered: replacing bad bytes with U+FFFD (the file can't be reopened, dangerous for delete and rename), and letting `string` hold bad bytes (every text operation would have to tolerate them). Neither tested cold nor dogfooded; no new names.
+
+### D81. What a library can require: ordered keys and bounded floats
+
+```dewy
+SortedMap:type = <K of Ordered V>[ … ]       # SortedMap<Point int> with no order on Point: error at that line
+celsius = (t:float64<(>=? -273.15)>) => …     # a float with a bound, as integers already take
+dose = (q:(float64 * Mass)<(>? 0kg)>) => …    # and a quantity
+```
+
+A sweep that wrote three reusable libraries (collections, parser combinators, validated measurements with units), each with two clients, found two things a library can't say today. Library code averaged 3.6 errors per 100 lines, against about 1 for applications.
+
+#### Q1 (c). `Ordered`
+
+`<T of Number>` already constrains a type parameter. Should `Ordered` name the types with an order (numbers, text, records that define `__lt__`, and arrays and groups of them), so `<K of Ordered>` reports a key type with no order where the client names it, instead of deep inside the library?
+
+- **Rec:** yes. **Tested cold** (three readers): `Ordered` read correctly by all three (confidence 3–4), `float64` included. Dropped: `TotallyOrdered` (all three expected it to exclude floats, though Dewy orders floats totally), `Comparable` (split between equality and ordering), `Sortable` and `Orderable` (vaguer). Cold read: [proposals/library-authors/coldread-r61.md](proposals/library-authors/coldread-r61.md). **Reversible:** yes.
+
+#### Q2 (a). Bounds on floats and quantities
+
+Should `float64` and `float32`, and quantities with units, take the refinement spelling integers have, with constants as bounds and NaN failing every bound? D52 left floats out on purpose: with this, `x:float64<(>=? 0.0)>` is proved from a guard such as `if x >=? 0.0`, and a computed value from its operands only where IEEE rounding can't break the bound.
+
+- **Rec:** yes. A NaN never satisfies a bound, so a refined float is never NaN, which makes this stricter than `$no_nan` and local. **Reversible:** yes. **Not dogfooded** beyond the sweep.
 
 ---
 
