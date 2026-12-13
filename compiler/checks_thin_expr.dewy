@@ -1,4 +1,5 @@
 from p"@lib/core/str.jo" import (find_byte)
+from p"@lib/core/rt.jo" import (__str_slice)
 from p"policy_value_queries.dewy" import (setting_value_needed)
 from p"callable_policies.dewy" import (setting_value_lambda)
 $runtime_checks
@@ -48,7 +49,7 @@ from p"types.jo" import (T_F32 T_I32 T_INT T_MATH_INT T_NONE T_STR T_U8 fields h
 from p"type_ops.dewy" import (dt fixed_len mk_array union_holder)
 from p"units.jo" import (quantity_base)
 from p"rational_types.dewy" import (bundled_rational_type)
-from p"util.jo" import (files intern name_of pos_file pos_in_lib)
+from p"util.jo" import (files intern name_of pos_file pos_in_lib pos_off)
 from p"source_warnings.dewy" import (warn)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"warn_if_ops.dewy" import (wi_call)
@@ -369,7 +370,57 @@ is_fn_type=(t:ThinExprWord):>bool=>{
 }
 bare_fn_error=(n:ThinExprWord text:string needs_args:bool):>void=>$unsafe {
     if needs_args {fatal(nodes.ptr[n].pos "'{text}' needs arguments: call it, `{text}(...)`, or write `@{text}` for the function itself")}
+    let call=bare_fn_call_text(nodes.ptr[n].pos text)
+    if call not=? "" {fatal(nodes.ptr[n].pos "'{text}' is a function: write `@{text}` for the function itself, as `{call}`")}
     fatal(nodes.ptr[n].pos "'{text}' is a function: write `@{text}` for the function itself")
+}
+# The call a bare function name at pos is an argument of, as the program wrote it on
+# its line, with `@` before the name (`many1(digit)` gives "many1(@digit)"), or "" when
+# it is not a short call on one line. Brackets nest; a quote gives up (message text only).
+bare_fn_call_text=(pos:ThinExprWord text:string):>string=>$unsafe {
+    let f=pos_file(pos)
+    if f <? 0 or f >=? files.length {return ""}
+    let src=files[f].src
+    let bytes=src as array<uint8>
+    let at=pos_off(pos)
+    let stop=at + (text as array<uint8>).length
+    if at <=? 0 or stop >? bytes.length or __str_slice(src at stop) not=? text {return ""}
+    # (back to the unclosed `(` of the call, then over its callee's name)
+    let i=at - 1
+    let depth=0
+    loop i >=? 0 {
+        let b=bytes[i]
+        if b =? b'\n' or b =? b'"' or b =? b'\'' {return ""}
+        if b =? b')' or b =? b']' or b =? b'\}' {depth+=1}
+        if b =? b'(' or b =? b'[' or b =? b'\{' {
+            if depth =? 0 {break}
+            depth-=1
+        }
+        i-=1
+    }
+    if i <=? 0 or bytes[i] not=? b'(' {return ""}
+    let open=i
+    let start=open
+    loop start >? 0 and (is_name_byte(bytes[start - 1]) or bytes[start - 1] =? b'.') {start-=1}
+    if start =? open {return ""}
+    # (on to the `)` that closes it)
+    let j=stop
+    depth=0
+    loop j <? bytes.length {
+        let b=bytes[j]
+        if b =? b'\n' or b =? b'"' or b =? b'\'' {return ""}
+        if b =? b'(' or b =? b'[' or b =? b'\{' {depth+=1}
+        if b =? b')' or b =? b']' or b =? b'\}' {
+            if depth =? 0 {break}
+            depth-=1
+        }
+        j+=1
+    }
+    if j >=? bytes.length or bytes[j] not=? b')' or j + 1 - start >? 80 {return ""}
+    "{__str_slice(src start at)}@{__str_slice(src at j + 1)}"
+}
+is_name_byte=(b:uint8):>bool=>{
+    (b >=? b'a' and b <=? b'z') or (b >=? b'A' and b <=? b'Z') or (b >=? b'0' and b <=? b'9') or b =? b'_'
 }
 # A default that is the same whenever it is evaluated.
 constant_default=(d:ThinExprWord):>bool=>$unsafe {
