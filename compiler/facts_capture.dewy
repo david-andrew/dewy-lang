@@ -79,7 +79,7 @@ from p"predicate_facts.jo" import (fact_predicate_lambdas)
 from p"predicate_summaries.dewy" import (fact_predicate_apply fact_predicate_callee fact_predicate_record_lambda fact_predicate_summary)
 from p"proof_ops.dewy" import (proof_call proof_exit ref_arm_publish result_activate result_exit result_publish)
 from p"proofs.jo" import (proof_active proof_decls result_active result_contracts)
-from p"refine.jo" import (fact_pair_transient ref_pair_stmts ref_self_active ref_union_arms refine_active refine_owners)
+from p"refine.jo" import (fact_pair_transient ref_pair_growing ref_pair_stmts ref_self_active ref_union_arms refine_active refine_owners)
 from p"refine_transfers.dewy" import (ref_assume ref_check ref_fact_current_entry)
 from p"refine_metadata.dewy" import (refine_storage representation_type str_set_of)
 from p"set_type_queries.dewy" import (is_dewy_set_type)
@@ -134,6 +134,7 @@ let capture_loop_steps:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
 let capture_loops:ptr<array<FactLoop>>=$unsafe (uint64(0) as ptr<array<FactLoop>>)
 let capture_name_vals:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
 let capture_pair_transient:ptr<bool>=$unsafe (uint64(0) as ptr<bool>)
+let capture_pair_growing:bool=false  # (the run statement being captured only grows: ref_sib_steady)
 let capture_pending_defers:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
 let capture_query:ptr<bool>=$unsafe (uint64(0) as ptr<bool>)
 let capture_route_call:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
@@ -780,7 +781,7 @@ fc_field=(n:CaptureWord @s:FactState):>int64=>$unsafe {
             ref_self_place_read(n held @s)
             # (a field a call or a sibling's store kept: the record holds its bound again)
             # (inside a run changing tied fields, only a bound its operations keep: ref_sib_steady)
-            if (ref_sib_contract(stored) or ref_sib_lists(stored)) and (not fact_pair_transient or ref_sib_steady(stored representation_type(ntype(CaptureWord(nodes.ptr[n].a))))) {
+            if (ref_sib_contract(stored) or ref_sib_lists(stored)) and (not fact_pair_transient or ref_sib_steady(stored representation_type(ntype(CaptureWord(nodes.ptr[n].a))) capture_pair_growing)) {
                 if fact_pair_transient {ref_sib_bounds_assume(stored held fact_field_args(@s base) @s)}
                 else {ref_assume(stored held fact_field_args(@s base) @s)}
             }
@@ -1121,9 +1122,12 @@ fc_block_contents=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         else if ref_pair_stmts.length >? 0 and ref_pair_stmts.has(c) {
             # (a statement of a run changing tied fields: the record's contract may not hold)
             let held=fact_pair_transient
+            let growing=capture_pair_growing
             capture_pair_transient[0]=true
+            capture_pair_growing=ref_pair_growing.has(c)
             r=fact_capture(c @s)
             capture_pair_transient[0]=held
+            capture_pair_growing=growing
         }
         else {
             r=fact_capture(c @s)

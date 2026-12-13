@@ -33,7 +33,7 @@ from p"lower_primitives.dewy" import (e_call_nr e_daddr loc_data rt str_data)
 from p"lower_storage.dewy" import (endc field_val_addr iff load_val)
 from p"node_store.dewy" import (Node node_op)
 from p"checker_state.dewy" import (cac_fast_ref_self)
-from p"refine.jo" import (RefArrayCall ref_fact_holder ref_pair_after ref_pair_block ref_pair_checks ref_pair_held ref_pair_hints ref_pair_index ref_pair_open ref_pair_outer ref_pair_outer_block ref_pair_outer_index ref_pair_stmts ref_predicates ref_self_active ref_self_elements ref_sib_sums ref_spans refine_requests)
+from p"refine.jo" import (RefArrayCall ref_fact_holder ref_pair_after ref_pair_block ref_pair_checks ref_pair_grows ref_pair_growing ref_pair_held ref_pair_hints ref_pair_index ref_pair_open ref_pair_outer ref_pair_outer_block ref_pair_outer_index ref_pair_stmts ref_predicates ref_self_active ref_self_elements ref_sib_sums ref_spans refine_requests)
 from p"refine_transfers.dewy" import (ref_value)
 from p"refine_metadata.dewy" import (ref_dependent_ancestor ref_dependent_record ref_interval ref_place_alias refine_storage representation_type mk_refined ref_intern)
 from p"refine_ops.dewy" import (copy_checked ref_ir_term ref_path_length ref_self_lower_bound)
@@ -194,26 +194,43 @@ ref_pair_here_index=():>int64=>{
 }
 # Does the statement after the current one change the length of another tied field of r in
 # place, with operands that cannot see r? O(statement).
-ref_pair_follows=(r:RefineSibWord):>bool=>$unsafe {
-    let b=ref_pair_here_block()
-    let i=ref_pair_here_index()
-    if b =? 0 or i <? 0 or i + 1 >=? nkids(b) {return false}
+ref_pair_follows=(r:RefineSibWord):>bool=>{
+    ref_pair_next_op(r ref_pair_here_block() ref_pair_here_index()) not=? ""
+}
+# The operation (`push`) of statement i + 1 of block b when it changes the length of a tied field
+# of r in place, with operands that cannot see r; else "". O(statement).
+ref_pair_next_op=(r:RefineSibWord b:RefineSibWord i:RefineSibWord):>string=>$unsafe {
+    if b =? 0 or i <? 0 or i + 1 >=? nkids(b) {return ""}
     let s=ref_pair_unwrap(kid(b i + 1))
     let e:RefineSibWord=0
     if nodes.ptr[s].kind =? 'exprstmt' {e=RefineSibWord(nodes.ptr[s].a)}
     # (`p.values.pop(at);` drops its value: `_ = p.values.pop(at)` until it is checked)
     if nodes.ptr[s].kind =? 'assign' and node_op(nodes.ptr[s].op_ext) =? int32(47) and nodes.ptr[RefineSibWord(nodes.ptr[s].a)].kind =? 'hole' {e=RefineSibWord(nodes.ptr[s].b)}
-    if e =? 0 {return false}
-    if nodes.ptr[e].kind not=? 'call' {return false}
+    if e =? 0 {return ""}
+    if nodes.ptr[e].kind not=? 'call' {return ""}
     let callee=RefineSibWord(nodes.ptr[e].a)
-    if nodes.ptr[callee].kind not=? 'field' or not ref_pair_op(name_of(RefineSibWord(nodes.ptr[callee].name))) {return false}
+    let op=name_of(RefineSibWord(nodes.ptr[callee].name))
+    if nodes.ptr[callee].kind not=? 'field' or not ref_pair_op(op) {return ""}
     let receiver=RefineSibWord(nodes.ptr[callee].a)
-    if nodes.ptr[receiver].kind not=? 'field' or not ref_pair_same(RefineSibWord(nodes.ptr[receiver].a) r) {return false}
+    if nodes.ptr[receiver].kind not=? 'field' or not ref_pair_same(RefineSibWord(nodes.ptr[receiver].a) r) {return ""}
     # (an untied field's change checks nothing: it cannot close the run)
-    if ref_pair_tied(representation_type(ntype(r)) ref_pair_field(representation_type(ntype(r)) RefineSibWord(nodes.ptr[receiver].name))).length =? 0 {return false}
+    if ref_pair_tied(representation_type(ntype(r)) ref_pair_field(representation_type(ntype(r)) RefineSibWord(nodes.ptr[receiver].name))).length =? 0 {return ""}
     let root=ref_pair_root(r)
     loop c in kids(e) {
-        if ref_pair_touches(c root 0) {return false}
+        if ref_pair_touches(c root 0) {return ""}
+    }
+    op
+}
+# Does the run opening at statement i of block b, with operation first, only grow its fields?
+# Then no length it changes falls, so an element below a sibling's length before an operation
+# stays below it after (ref_sib_steady). O(run statements x operand size).
+ref_pair_grow_run=(r:RefineSibWord b:RefineSibWord i:RefineSibWord first:string):>bool=>{
+    let op=first
+    let j=i
+    loop op not=? "" {
+        if op not=? "push" and op not=? "insert" and op not=? "extend" {return false}
+        op=ref_pair_next_op(r b j)
+        j += 1
     }
     true
 }
@@ -237,6 +254,11 @@ ref_pair_role=(n:RefineSibWord place:RefineSibWord):>int64=>$unsafe {
     let continuing=ref_pair_open not=? 0 and ref_pair_block =? b and ref_pair_index + 1 =? i and ref_pair_same(ref_pair_open r)
     if ref_pair_open not=? 0 and ref_pair_block =? b and ref_pair_index + 1 =? i and not continuing {fatal(nodes.ptr[place].pos "this statement was taken to continue the changes to {wit_text(ref_pair_open)}'s tied fields before it, but changes another record: name the record the same way in both")}
     let more=ref_pair_follows(r)
+    # (an opening operation: the library's insertion, or the intrinsic n)
+    if not continuing and more {
+        let id=if n =? 0 {IN.insert} else {nodes.ptr[n].aux as IN}
+        ref_pair_grows=ref_pair_grow_run(r b i ref_pair_op_name(id))
+    }
     ref_pair_open=if more {r} else {0}
     ref_pair_block=b
     ref_pair_index=i
@@ -273,6 +295,7 @@ ref_pair_validation=(r:RefineSibWord pos:RefineSibWord transient:bool=true):>int
     ref_pair_checks[s]=true
     if transient {
         ref_pair_stmts[s]=true
+        if ref_pair_grows {ref_pair_growing[s]=true}
         let hint="help: the statements ending here change {wit_text(r)}'s tied fields together: they must leave every field's contract holding, so change each tied length by the same amount"
         loop k in [held..refine_requests.length) {ref_pair_hints[refine_requests[k].node]=hint}
     }
@@ -288,6 +311,7 @@ ref_pair_rewrite=(n:RefineSibWord r:RefineSibWord role:RefineSibWord place:Refin
     let result:RefineSibWord=0
     if result_type not=? T_VOID {result=capture_value(operation result_type @before)} else {before.push(bc_stmt(operation pos))}
     ref_pair_stmts[before[before.length - 1]]=true
+    if ref_pair_grows {ref_pair_growing[before[before.length - 1]]=true}
     if role & 2 not=? 0 {before.push(ref_pair_validation(RefineSibWord(nodes.ptr[place].a) pos))}
     if result not=? 0 {before.push(bc_stmt(result pos))}
     let block=bc_block(before pos)
@@ -303,6 +327,7 @@ ref_pair_call_finish=(n:RefineSibWord prepared:RefArrayCall):>int64=>$unsafe {
     let pos=nodes.ptr[n].pos
     before.push(bc_stmt(copy_checked(n) pos))
     ref_pair_stmts[before[before.length - 1]]=true
+    if ref_pair_grows {ref_pair_growing[before[before.length - 1]]=true}
     let check=ref_pair_after.get(prepared.place)
     if check not=? none {before.push(check)}
     let block=bc_block(before pos)
@@ -370,15 +395,22 @@ ref_sib_lists=(t0:RefineSibWord):>bool=>$unsafe {
 # (fact_pair_transient)? When it only bounds the field's elements by siblings no run changes
 # (untied fields): a push, insert or extension of the field in a run checks its value as it runs
 # (ref_sib_run_value), and stores are checked anyway. A run that shrinks a tied sibling is
-# checked at its end instead, as are a field's lists bounded by a sibling. O(atoms x fields).
-ref_sib_steady=(stored0:RefineSibWord record:RefineSibWord):>bool=>$unsafe {
+# checked at its end instead, as are a field's lists bounded by a sibling.
+# Rule (growing): a bound by a tied sibling holds too when the run only grows (ref_pair_grow_run),
+# as `t.keys.push(k)` then `t.left.push(0)` does. Assumes: every length in the run only rises,
+# so an element below a sibling's length (`<?`, `<=?`) stays below it; the field's existing
+# elements are not written in the run (its operations only add); each added element is checked
+# against the sibling's length as it runs, which later growth keeps; and no operand sees the
+# record (ref_pair_touches), so nothing reads it mid-run. O(atoms x fields).
+ref_sib_steady=(stored0:RefineSibWord record:RefineSibWord growing:bool=false):>bool=>$unsafe {
     let stored=prune(stored0)
     if types.ptr[stored].kind not=? 'refined' or tkind(record) not=? 'struct_' {return false}
     let bounded=false
     loop atom in ref_predicates[RefineSibWord(types.ptr[stored].st)] {
         # (the field's own length contract is the run's to keep: ref_sib_bounds_assume)
         if ref_length_atom(atom) {continue}
-        if not ref_sib_atom(atom) or ref_pair_tied(record atom.b.value).length >? 0 {return false}
+        if not ref_sib_atom(atom) {return false}
+        if ref_pair_tied(record atom.b.value).length >? 0 and not (growing and (atom.op =? 'lt' or atom.op =? 'le')) {return false}
         bounded=true
     }
     bounded
@@ -963,7 +995,7 @@ ref_sib_in_place=(n:RefineSibWord id:IN place0:RefineSibWord t:RefineSibWord):>b
 ref_sib_run_checked=(place0:RefineSibWord t:RefineSibWord):>bool=>$unsafe {
     let place=ref_place_alias(place0)
     if nodes.ptr[place].kind not=? 'field' or nodes.ptr[place].aux <? 0 {return false}
-    ref_sib_steady(t representation_type(ntype(RefineSibWord(nodes.ptr[place].a))))
+    ref_sib_steady(t representation_type(ntype(RefineSibWord(nodes.ptr[place].a))) ref_pair_grows)
 }
 # A push, insert or extension of a field whose elements a sibling bounds, in a run changing the
 # record's tied fields (ref_pair_role): the value is checked against the sibling's length as it
@@ -971,10 +1003,14 @@ ref_sib_run_checked=(place0:RefineSibWord t:RefineSibWord):>bool=>$unsafe {
 # O(atoms x fields).
 ref_sib_run_value=(n:RefineSibWord id:IN place:RefineSibWord t:RefineSibWord):>void=>$unsafe {
     if nkids(n) <? 2 or not ref_sib_run_checked(place t) {return}
-    if id =? IN.push or id =? IN.insert {ref_self_value(kid(n 1) t 0 place)}
+    if id =? IN.push {ref_self_value(kid(n 1) t 0 place)}
+    # (the intrinsic insertion takes the position first, then the value)
+    else if id =? IN.insert {
+        if nkids(n) >=? 3 {ref_self_value(kid(n 2) t 0 place)}
+    }
     else if id =? IN.extend {
         let value=kid(n 1)
-        refine_coerce(value ref_sib_extension(t));
+        refine_coerce(value ref_sib_extension(t true));
         nodes.ptr[value].b=int32(ref_holder_place(place))
     }
 }
@@ -1062,11 +1098,13 @@ ref_sib_extend_plain=(place0:RefineSibWord value:RefineSibWord):>void=>$unsafe {
     fatal(nodes.ptr[value].pos "cannot prove every element of {shown} is a valid index of {sibling}")
 }
 # The type of an array added to a field bounded by a sibling: every element below the sibling's
-# length (term kind 6, the array the value goes into), the field's own element bounds as well.
-ref_sib_extension=(t0:RefineSibWord):>int64=>$unsafe {
+# length (term kind 6, the array the value goes into), the field's own element bounds as well;
+# without a tied field's length contract, which its run keeps (`bounds`).
+ref_sib_extension=(t0:RefineSibWord bounds:bool=false):>int64=>$unsafe {
     let t=prune(t0)
     let atoms:array<RefAtom>=[]
     loop atom in ref_predicates[RefineSibWord(types.ptr[t].st)] {
+        if bounds and ref_length_atom(atom) {continue}
         atoms.push(RefAtom(atom.op RefTerm(atom.a.kind) RefTerm(6 path=[-1] offset=atom.b.offset)))
     }
     let predicate=ref_intern(atoms)
