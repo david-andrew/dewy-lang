@@ -227,6 +227,10 @@ even_math_val=(v:LSWord):>bool=>$unsafe {
     }
     false
 }
+let lower_rc_inc_epoch:int64=-1
+let lower_rc_inc_lf:int64=-1
+let lower_math_rel_epoch:int64=-1
+let lower_math_rel_lf:int64=-1
 retain=(v:LSWord t0:LSWord):>void=>$unsafe {
     if static_datum(v) {return}
     let t=quantity_base(t0)
@@ -249,14 +253,20 @@ retain=(v:LSWord t0:LSWord):>void=>$unsafe {
         endc();
         let was=ir_cold
         ir_cold=true
-        e_call1(rt("__rc_inc") e_addi(v -1) -1);
+        let r_inc=rt("__rc_inc")
+        lower_rc_inc_epoch=lower_epoch
+        lower_rc_inc_lf=r_inc
+        e_call1(r_inc e_addi(v -1) -1);
         ir_cold=was
         endc();
         return
     }
     if not opt_release or not rc_assume_mt {
         # (one call in the IR, which the code generator does inline when it can: CALL_RC_INC)
-        e_call1(rt("__rc_inc") v -1);
+        let r_inc=rt("__rc_inc")
+        lower_rc_inc_epoch=lower_epoch
+        lower_rc_inc_lf=r_inc
+        e_call1(r_inc v -1);
         let ci=ir.code.ptr + (ir.code.length - 1)
         ci[0].c = CALL_RC_INC
         if rc_assume_st {ci[0].ty = int32(-3)}
@@ -264,7 +274,10 @@ retain=(v:LSWord t0:LSWord):>void=>$unsafe {
         return
     # during a parallel job refcounts must be updated atomically (out of line)
     }
-    e_call1(rt("__rc_inc") v -1);
+    let r_inc=rt("__rc_inc")
+    lower_rc_inc_epoch=lower_epoch
+    lower_rc_inc_lf=r_inc
+    e_call1(r_inc v -1);
 }
 # A helper's loop over owning elements: every element takes the same path, so spell
 # it out instead of the compact register-preserving call of ordinary release sites.
@@ -277,6 +290,8 @@ let lower_rc_dec_lf:int64=-1
 let lower_free_lf:int64=-1
 lower_rc_dec_target=():>int64=>if lower_rc_epoch =? lower_epoch {lower_rc_dec_lf} else {-1}
 lower_free_target=():>int64=>if lower_rc_epoch =? lower_epoch {lower_free_lf} else {-1}
+lower_rc_inc_target=():>int64=>if lower_rc_inc_epoch =? lower_epoch {lower_rc_inc_lf} else {-1}
+lower_math_rel_target=():>int64=>if lower_math_rel_epoch =? lower_epoch {lower_math_rel_lf} else {-1}
 # Last reference: the out-of-line path frees (and releases elements). Nothing else
 # can see a plain object now, so the count needs no final write.
 release_last=(v:LSWord t:LSWord):>void=>$unsafe {
@@ -335,6 +350,10 @@ release=(v:LSWord t0:LSWord):>void=>$unsafe {
         let was=ir_cold
         ir_cold=true
         release_call(e_addi(v -1) math_payload_type());
+        if ir.code.length >? 0 {
+            lower_math_rel_epoch=lower_epoch
+            lower_math_rel_lf=int64(ir.code.ptr[ir.code.length - 1].imm)
+        }
         ir_cold=was
         endc();
         return

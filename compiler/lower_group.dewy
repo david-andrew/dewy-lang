@@ -6557,7 +6557,7 @@ gen_assign=(s:LGWord):>void=>$unsafe {
         # (Dewy's xs[f()] = g(): the destination's indices first, then the right side, which may
         # change them or resize the array; the destination is located again with the indices kept)
         }
-        if opt_release and st_rc_only and not dbg_on and not (copies_on and copy_strict(s)) and nodes.ptr[rhs].kind =? 'array' and nkids(rhs) =? 0 and nodes.ptr[a].kind =? 'ident' and nodes.ptr[a].aux =? LGI32(1) {
+        if opt_release and st_rc_only and loops.length >? 0 and not dbg_on and not (copies_on and copy_strict(s)) and nodes.ptr[rhs].kind =? 'array' and nkids(rhs) =? 0 and nodes.ptr[a].kind =? 'ident' and nodes.ptr[a].aux =? LGI32(1) {
             let pt=prune(t)
             if types.ptr[pt].kind =? 'array' and types.ptr[pt].st =? LGI32(0) and not ownership_type(pt) and not (tb_generators_seen and gen_type_contains(pt)) and lg_move_place_ok(a pt false) {
                 let pl=local_place(LGWord(nodes.ptr[a].sym) true)
@@ -7993,9 +7993,13 @@ try_gen_dead_local_move=(b:LGWord i:LGWord nb:LGWord):>bool=>$unsafe {
                                                 let slow=ctl
                                                 brif_to(tag slow);
                                                 let c_fast=e_bin(cmp_ir VI mv dv)
-                                                let res=vreg(VI)
-                                                emit('select' VI res c_fast mv dv 0);
-                                                write_place(dpl T_MATH_INT res);
+                                                if not dpl.mem {
+                                                    emit('select' VI dpl.v c_fast mv dv 0);
+                                                } else {
+                                                    let res=vreg(VI)
+                                                    emit('select' VI res c_fast mv dv 0);
+                                                    write_place(dpl T_MATH_INT res);
+                                                }
                                                 br_to(done);
                                                 endc();
                                                 let old_cold=ir_cold

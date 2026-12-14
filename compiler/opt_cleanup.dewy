@@ -1,7 +1,7 @@
 $runtime_checks
 
 from p"opt_workspace.dewy" import (
-    opt_allow_cse opt_args opt_has_loops opt_vtypes opt_ir o_dead_first o_dead_limit o_fact_nbr o_fact_scope o_flow o_flow_at o_reg_count
+    opt_allow_cse opt_args opt_has_loops opt_math_rel_lf opt_rc_dec_lf opt_rc_inc_lf opt_vtypes opt_ir o_dead_first o_dead_limit o_fact_nbr o_fact_scope o_flow o_flow_at o_reg_count
     o_reg_storage o_regs opt_checked_flags opt_decode opt_operands
 )
 from p"ir_types.dewy" import (Op Ins IrFn IrUsePlan)
@@ -1537,6 +1537,7 @@ oc_retarget_block=(out:ptr<Ins> last_end_start:OptWord used:OptWord t:int64 d:in
     true
 }
 
+let oc_dropped_if:bool=false
 opt_cleanup_buf=(@storage:array<Ins> code:ptr<Ins> count:int64):>void=>$unsafe {
     let sp0=storage.ptr
     if sp0 =? (uint64(0) as ptr<Ins>) or ((sp0 as ptr<int64>) - 3)[0] not=? 1 {
@@ -1598,6 +1599,17 @@ opt_cleanup_buf=(@storage:array<Ins> code:ptr<Ins> count:int64):>void=>$unsafe {
             top=int64(o_flow_at[index])
         }
         if ((op =? 'end') and (used >? 0)) {
+            let st_end=o_flow[top].start
+            let fk_end=o_flow[top].kind
+            if cse_on and fk_end =? 'if_' and used >? st_end + 1 and out[used - 1].op =? 'else_' {
+                used -= 1
+            }
+            if cse_on and (fk_end =? 'block' or fk_end =? 'if_') and used =? st_end + 1 {
+                used=st_end
+                if fk_end =? 'if_' {oc_dropped_if=true}
+                last_end_start=(- 1)
+                continue
+            }
             if allow_select and (o_flow[top].kind =? 'block') {
                 let selected=oc_if_select(out o_flow[top].start used)
                 if (selected >=? 0) {
@@ -1828,4 +1840,556 @@ oc_negate=(op:Op):>Op=>$unsafe {
             # instructions whose result register may be renamed
         }
     }
+}
+
+# Demand-driven release-only elimination of dead balanced retain/release pairs
+# (e.g. discarded struct return values or unused RC/int fields of extracted records).
+# Soundness: restricts to unobserved registers with pure memory RC (__rc_dec / math_int)
+# and verifies exact retain/release balance on every structured control-flow path.
+let drc_def_cnt:array<int32>=[]
+let drc_k_kind:array<uint8>=[]
+let drc_obs:array<uint8>=[]
+let drc_rc_flags:array<uint8>=[]
+let drc_uf:array<int32>=[]
+let drc_grp_obs:array<uint8>=[]
+let drc_grp_flags:array<uint8>=[]
+let drc_v2c:array<int32>=[]
+let drc_ins_kind:array<uint8>=[]
+let drc_cand_grp:array<int32>=[]
+let drc_grp_ok:array<uint8>=[]
+let drc_grp_math:array<uint8>=[]
+let drc_st:array<uint8>=[]
+let drc_stk:array<uint8>=[]
+let drc_f_kind:array<uint8>=[]
+let drc_f_flags:array<uint8>=[]
+
+drc_find=(uf:ptr<int32> x0:OptWord):>OptWord=>$unsafe {
+    let x=x0
+    loop OptWord(uf[x]) not=? x {
+        let p=OptWord(uf[x])
+        uf[x]=uf[p]
+        x=p
+    }
+    x
+}
+
+drc_join_val=(a:uint8 b:uint8):>uint8=>{
+    if a =? b {return a}
+    if (a =? uint8(0) and b =? uint8(2)) or (a =? uint8(2) and b =? uint8(0)) {return uint8(2)}
+    if a =? uint8(2) or b =? uint8(2) or a =? uint8(5) or b =? uint8(5) {return uint8(5)}
+    uint8(3)
+}
+
+drc_join_into=(dst:ptr<uint8> src:ptr<uint8> nc:OptWord cgrp:ptr<int32> gok:ptr<uint8>):>void=>$unsafe {
+    loop c in [OptWord(0)..nc) {
+        let j=drc_join_val(dst[c] src[c])
+        dst[c]=j
+        if j =? uint8(5) {gok[OptWord(cgrp[c])]=uint8(0)}
+    }
+}
+
+opt_dead_rc_elide=():>bool=>$unsafe {
+    let inc_lf=opt_rc_inc_lf
+    let dec_lf=opt_rc_dec_lf
+    let mi_rel_lf=opt_math_rel_lf
+    if inc_lf <? 0 or (dec_lf <? 0 and mi_rel_lf <? 0) {return false}
+    let ir=opt_ir
+    let n=OptWord(ir[0].code.length)
+    let nv=OptWord(ir[0].vtypes.length)
+    if n <? 4 or nv <=? 0 {return false}
+    let cp=ir[0].code.ptr
+    let args=ir[0].args.ptr
+    let dec=opt_decode
+    let ops=opt_operands
+    # Quick demand check: skip unless function has both a retain and a pure release.
+    let has_ret=false
+    let has_rel=false
+    loop i in [OptWord(0)..n) {
+        let ins=cp + i
+        if ins[0].op =? 'call' and ins[0].b =? 1 and ins[0].dst <? 0 {
+            let ck=OptWord(ins[0].c)
+            let im=OptWord(ins[0].imm)
+            if (ck =? 4 or ck =? 2) and im =? inc_lf {has_ret=true}
+            else if (ck =? 5 and dec_lf >=? 0 and im =? dec_lf) or (ck =? 2 and mi_rel_lf >=? 0 and im =? mi_rel_lf) {has_rel=true}
+        }
+    }
+    if not has_ret or not has_rel {return false}
+    if OptWord(drc_def_cnt.length) <? nv {
+        let cap=nv + 64
+        drc_def_cnt.resize(cap)
+        drc_k_kind.resize(cap)
+        drc_obs.resize(cap)
+        drc_rc_flags.resize(cap)
+        drc_uf.resize(cap)
+        drc_grp_obs.resize(cap)
+        drc_grp_flags.resize(cap)
+        drc_v2c.resize(cap)
+    }
+    if OptWord(drc_ins_kind.length) <? n {drc_ins_kind.resize(n + 128)}
+    let def_cnt=drc_def_cnt.ptr
+    let k_kind=drc_k_kind.ptr
+    let obs=drc_obs.ptr
+    let rc_fl=drc_rc_flags.ptr
+    let uf=drc_uf.ptr
+    let g_obs=drc_grp_obs.ptr
+    let g_fl=drc_grp_flags.ptr
+    let v2c=drc_v2c.ptr
+    let ikind=drc_ins_kind.ptr
+    mem_set(def_cnt as ptr<uint8> 0 nv * 4)
+    mem_set(k_kind 0 nv)
+    mem_set(obs 0 nv)
+    mem_set(rc_fl 0 nv)
+    mem_set(g_obs 0 nv)
+    mem_set(g_fl 0 nv)
+    mem_set(ikind 0 n)
+    loop v in [OptWord(0)..nv) {
+        uf[v]=int32<overflow='wrap'>(v)
+        v2c[v]=int32(-1)
+    }
+    let npar=OptWord(ir[0].nparams)
+    loop v in [OptWord(0)..min(npar nv)) {obs[v]=uint8(1)}
+    let vt=ir[0].vtypes.ptr
+    let nk=OptWord(ir[0].kval.length)
+    let kv=if nk >? 0 {ir[0].kval.ptr} else {uint64(0) as ptr<int64>}
+    loop v in [OptWord(0)..min(nk nv)) {
+        if OptWord(vt[v]) =? 3 {
+            let val=kv[v]
+            def_cnt[v]=int32(1)
+            if val =? 0 {k_kind[v]=uint8(1)}
+            else if val =? 1 {k_kind[v]=uint8(2)}
+            else if val =? -1 {k_kind[v]=uint8(3)}
+            else if (val & 1) =? 0 {k_kind[v]=uint8(4)}
+        }
+    }
+    # Pass 1a: count definitions and single-def immortal/constant vregs.
+    loop i in [OptWord(0)..n) {
+        let ins=cp + i
+        if (dec[oc_tag(ins)] & 1) not=? 0 {
+            let d=OptWord(ins[0].dst)
+            if d >=? 0 and d <? nv {
+                let c=OptWord(def_cnt[d]) + 1
+                def_cnt[d]=int32<overflow='wrap'>(c)
+                if c =? 1 {
+                    let op=ins[0].op
+                    if op =? 'daddr' {k_kind[d]=uint8(1)}
+                    else if op =? 'iconst' {
+                        let val=ins[0].imm
+                        if val =? 0 {k_kind[d]=uint8(1)}
+                        else if val =? 1 {k_kind[d]=uint8(2)}
+                        else if val =? -1 {k_kind[d]=uint8(3)}
+                        else if (val & 1) =? 0 {k_kind[d]=uint8(4)}
+                    }
+                } else {
+                    k_kind[d]=uint8(0)
+                }
+            }
+        }
+    }
+    # Pass 1b: recognize RC ops, union mov-chains, and mark observed operands.
+    let i:OptWord=0
+    loop i <? n {
+        let ins=cp + i
+        let op=ins[0].op
+        if op =? 'block' and i + 8 <? n and cp[i + 1].op =? 'block' and cp[i + 2].op =? 'and_' and cp[i + 3].op =? 'brif' and cp[i + 4].op =? 'br' and cp[i + 5].op =? 'end' and cp[i + 6].op =? 'add' and cp[i + 7].op =? 'call' and cp[i + 8].op =? 'end' {
+            let v=OptWord(cp[i + 2].a)
+            let kb=OptWord(cp[i + 2].b)
+            let tand=OptWord(cp[i + 2].dst)
+            let km=OptWord(cp[i + 6].b)
+            let tadd=OptWord(cp[i + 6].dst)
+            let cim=OptWord(cp[i + 7].imm)
+            let is_mi_ret=cp[i + 7].c =? 2 and cp[i + 7].b =? 1 and cp[i + 7].dst <? 0 and cim =? inc_lf
+            let is_mi_rel=cp[i + 7].c =? 2 and cp[i + 7].b =? 1 and cp[i + 7].dst <? 0 and mi_rel_lf >=? 0 and cim =? mi_rel_lf
+            if (is_mi_ret or is_mi_rel) and v >=? 0 and v <? nv and kb >=? 0 and kb <? nv and km >=? 0 and km <? nv and k_kind[kb] =? uint8(2) and k_kind[km] =? uint8(3) and OptWord(cp[i + 3].a) =? tand and cp[i + 3].imm =? 0 and cp[i + 4].imm =? 1 and OptWord(cp[i + 6].a) =? v and OptWord(args[OptWord(cp[i + 7].a)]) =? tadd and tand >=? 0 and tand <? nv and tadd >=? 0 and tadd <? nv and def_cnt[tand] =? int32(1) and def_cnt[tadd] =? int32(1) {
+                ikind[i]=if is_mi_ret {uint8(3)} else {uint8(4)}
+                loop k in [i + 1..i + 9) {ikind[k]=uint8(5)}
+                rc_fl[v]=uint8(OptWord(rc_fl[v]) | (if is_mi_ret {9} else {10}))
+                i += 9
+                continue
+            }
+        }
+        if op =? 'call' and ins[0].b =? 1 and ins[0].dst <? 0 {
+            let ck=OptWord(ins[0].c)
+            let im=OptWord(ins[0].imm)
+            if ck =? 4 and im =? inc_lf {
+                let v=OptWord(args[OptWord(ins[0].a)])
+                if v >=? 0 and v <? nv {
+                    ikind[i]=uint8(1)
+                    rc_fl[v]=uint8(OptWord(rc_fl[v]) | 5)
+                    i += 1
+                    continue
+                }
+            } else if ck =? 5 and dec_lf >=? 0 and im =? dec_lf {
+                let v=OptWord(args[OptWord(ins[0].a)])
+                if v >=? 0 and v <? nv {
+                    ikind[i]=uint8(2)
+                    rc_fl[v]=uint8(OptWord(rc_fl[v]) | 6)
+                    i += 1
+                    continue
+                }
+            }
+        }
+        if op =? 'mov' {
+            let d=OptWord(ins[0].dst)
+            let s=OptWord(ins[0].a)
+            if d >=? 0 and d <? nv and s >=? 0 and s <? nv {
+                if k_kind[s] =? uint8(0) {
+                    let rd=drc_find(uf d)
+                    let rs=drc_find(uf s)
+                    if rd not=? rs {uf[rs]=int32<overflow='wrap'>(rd)}
+                }
+            }
+            i += 1
+            continue
+        }
+        let d_info=dec[oc_tag(ins)]
+        if (d_info & 1) not=? 0 {
+            let d=OptWord(ins[0].dst)
+            if d >=? 0 and d <? nv and op not=? 'load' and op not=? 'daddr' {
+                if op not=? 'iconst' or (ins[0].imm & 1) not=? 0 {obs[d]=uint8(1)}
+            }
+        }
+        let mode=ops[oc_tag(ins)]
+        if (mode & 16) not=? 0 {
+            let a0=OptWord(ins[0].a)
+            let b0=OptWord(ins[0].b)
+            loop k in [a0..a0 + b0) {
+                let u=OptWord(args[k])
+                if u >=? 0 and u <? nv {obs[u]=uint8(1)}
+            }
+            if (mode & 128) not=? 0 {
+                let u=OptWord(ins[0].c)
+                if u >=? 0 and u <? nv {obs[u]=uint8(1)}
+            }
+        } else {
+            let nu=mode & 7
+            if (mode & 256) not=? 0 and ins[0].a <? 0 {nu=0}
+            if (mode & 32) not=? 0 and (OptWord(ins[0].c) & 128) not=? 0 {nu += 1}
+            if (mode & 64) not=? 0 and (mode & 32) =? 0 {nu += 1}
+            if nu >? 0 {
+                let u=OptWord(ins[0].a)
+                if u >=? 0 and u <? nv {obs[u]=uint8(1)}
+            }
+            if nu >? 1 {
+                let u=OptWord(ins[0].b)
+                if u >=? 0 and u <? nv {obs[u]=uint8(1)}
+            }
+            if nu >? 2 {
+                let u=if (mode & 64) not=? 0 {OptWord(ins[0].dst)} else {OptWord(ins[0].c)}
+                if u >=? 0 and u <? nv {obs[u]=uint8(1)}
+            }
+        }
+        i += 1
+    }
+    # Ensure math_int internal temps (tand/tadd) are not used outside their RC block.
+    loop k in [OptWord(0)..n) {
+        let ik=ikind[k]
+        if ik =? uint8(3) or ik =? uint8(4) {
+            let v=OptWord(cp[k + 2].a)
+            let tand=OptWord(cp[k + 2].dst)
+            let tadd=OptWord(cp[k + 6].dst)
+            if obs[tand] not=? uint8(0) or obs[tadd] not=? uint8(0) {obs[v]=uint8(1)}
+        }
+    }
+    # Aggregate per-group observability and RC flags.
+    loop v in [OptWord(0)..nv) {
+        let r=drc_find(uf v)
+        if obs[v] not=? uint8(0) {g_obs[r]=uint8(1)}
+        let fl=OptWord(rc_fl[v])
+        if fl not=? 0 {g_fl[r]=uint8(OptWord(g_fl[r]) | fl)}
+    }
+    # Collect candidate registers (cap at 64 candidates for bounded O(1) snapshots).
+    let ncand:OptWord=0
+    let ngrp:OptWord=0
+    # Temporarily reuse def_cnt to map group root -> dense group id.
+    loop v in [OptWord(0)..nv) {def_cnt[v]=int32(-1)}
+    if OptWord(drc_cand_grp.length) <? 64 {
+        drc_cand_grp.resize(64)
+        drc_grp_ok.resize(64)
+        drc_grp_math.resize(64)
+        drc_st.resize(64)
+    }
+    let cgrp=drc_cand_grp.ptr
+    let gok=drc_grp_ok.ptr
+    let gmath=drc_grp_math.ptr
+    loop v in [OptWord(0)..nv) {
+        let r=drc_find(uf v)
+        let fl=OptWord(g_fl[r])
+        if g_obs[r] =? uint8(0) and (fl & 3) =? 3 and ((fl & 12) =? 4 or (fl & 12) =? 8) {
+            let g=OptWord(def_cnt[r])
+            if g <? 0 {
+                if ngrp >=? 64 {continue}
+                g=ngrp
+                ngrp += 1
+                def_cnt[r]=int32<overflow='wrap'>(g)
+                gok[g]=uint8(1)
+                gmath[g]=if (fl & 8) not=? 0 {uint8(1)} else {uint8(0)}
+            }
+            if ncand >=? 64 {
+                # Group exceeds candidate cap; disqualify its whole group safely.
+                gok[g]=uint8(0)
+                continue
+            }
+            v2c[v]=int32<overflow='wrap'>(ncand)
+            cgrp[ncand]=int32<overflow='wrap'>(g)
+            ncand += 1
+        }
+    }
+    if ncand =? 0 {return false}
+    # Pass 2: forward 4-state balance verification over structured IR.
+    let max_depth:OptWord=64
+    if OptWord(drc_f_kind.length) <? max_depth {
+        drc_f_kind.resize(max_depth)
+        drc_f_flags.resize(max_depth)
+    }
+    let stride=ncand * 3
+    let max_stk=max_depth * stride
+    if OptWord(drc_stk.length) <? max_stk {drc_stk.resize(max_stk)}
+    let st=drc_st.ptr
+    let stk=drc_stk.ptr
+    let fk=drc_f_kind.ptr
+    let ff=drc_f_flags.ptr
+    mem_set(st 0 ncand)
+    let depth:OptWord=0
+    let reach=true
+    i=0
+    loop i <? n {
+        let ik=ikind[i]
+        if ik =? uint8(1) or ik =? uint8(3) {
+            if reach {
+                let v=if ik =? uint8(1) {OptWord(args[OptWord(cp[i].a)])} else {OptWord(cp[i + 2].a)}
+                let c=OptWord(v2c[v])
+                if c >=? 0 {
+                    if st[c] =? uint8(1) {st[c]=uint8(2)}
+                    else {gok[OptWord(cgrp[c])]=uint8(0)}
+                }
+            }
+            i += if ik =? uint8(3) {9} else {1}
+            continue
+        }
+        if ik =? uint8(2) or ik =? uint8(4) {
+            if reach {
+                let v=if ik =? uint8(2) {OptWord(args[OptWord(cp[i].a)])} else {OptWord(cp[i + 2].a)}
+                let c=OptWord(v2c[v])
+                if c >=? 0 {
+                    if st[c] =? uint8(2) or st[c] =? uint8(0) {st[c]=uint8(0)}
+                    else {gok[OptWord(cgrp[c])]=uint8(0)}
+                }
+            }
+            i += if ik =? uint8(4) {9} else {1}
+            continue
+        }
+        let ins=cp + i
+        let op=ins[0].op
+        if op =? 'block' {
+            if depth >=? max_depth {return false}
+            fk[depth]=uint8(0)
+            ff[depth]=uint8(0)
+            depth += 1
+            i += 1
+            continue
+        }
+        if op =? 'loop' {
+            if depth >=? max_depth {return false}
+            if reach {
+                loop c in [OptWord(0)..ncand) {
+                    if st[c] =? uint8(2) {gok[OptWord(cgrp[c])]=uint8(0)}
+                    st[c]=uint8(3)
+                }
+            }
+            fk[depth]=uint8(1)
+            ff[depth]=uint8(0)
+            depth += 1
+            i += 1
+            continue
+        }
+        if op =? 'if_' {
+            if depth >=? max_depth {return false}
+            fk[depth]=uint8(2)
+            ff[depth]=if reach {uint8(1)} else {uint8(0)}
+            if reach {mem_copy(stk + depth * stride st ncand)}
+            depth += 1
+            i += 1
+            continue
+        }
+        if op =? 'else_' {
+            if depth <=? 0 {return false}
+            let d=depth - 1
+            if reach {
+                mem_copy(stk + d * stride + ncand st ncand)
+                ff[d]=uint8(OptWord(ff[d]) | 2)
+            }
+            ff[d]=uint8(OptWord(ff[d]) | 4)
+            let er=(OptWord(ff[d]) & 1) not=? 0
+            reach=er
+            if er {mem_copy(st stk + d * stride ncand)}
+            i += 1
+            continue
+        }
+        if op =? 'end' {
+            if depth <=? 0 {return false}
+            depth -= 1
+            let k=fk[depth]
+            let fl=OptWord(ff[depth])
+            let base=depth * stride
+            if k =? uint8(0) {
+                if (fl & 8) not=? 0 {
+                    let ep=stk + base + ncand * 2
+                    if reach {drc_join_into(st ep ncand cgrp gok)}
+                    else {mem_copy(st ep ncand); reach=true}
+                }
+            } else if k =? uint8(1) {
+                if reach {
+                    loop c in [OptWord(0)..ncand) {
+                        if st[c] =? uint8(2) {gok[OptWord(cgrp[c])]=uint8(0)}
+                        st[c]=uint8(3)
+                    }
+                }
+            } else {
+                let has_else=(fl & 4) not=? 0
+                if not has_else {
+                    let er=(fl & 1) not=? 0
+                    if reach and er {drc_join_into(st stk + base ncand cgrp gok)}
+                    else if er {mem_copy(st stk + base ncand); reach=true}
+                } else {
+                    let tr=(fl & 2) not=? 0
+                    if reach and tr {drc_join_into(st stk + base + ncand ncand cgrp gok)}
+                    else if tr {mem_copy(st stk + base + ncand ncand); reach=true}
+                }
+                if (fl & 8) not=? 0 {
+                    let ep=stk + base + ncand * 2
+                    if reach {drc_join_into(st ep ncand cgrp gok)}
+                    else {mem_copy(st ep ncand); reach=true}
+                }
+            }
+            i += 1
+            continue
+        }
+        if not reach {i += 1; continue}
+        if op =? 'br' or op =? 'brif' {
+            let td=depth - 1 - OptWord(ins[0].imm)
+            if td <? 0 or td >=? depth {return false}
+            if fk[td] =? uint8(1) {
+                loop c in [OptWord(0)..ncand) {
+                    if st[c] =? uint8(2) {gok[OptWord(cgrp[c])]=uint8(0)}
+                }
+            } else {
+                let ep=stk + td * stride + ncand * 2
+                if (OptWord(ff[td]) & 8) =? 0 {
+                    mem_copy(ep st ncand)
+                    ff[td]=uint8(OptWord(ff[td]) | 8)
+                } else {
+                    drc_join_into(ep st ncand cgrp gok)
+                }
+            }
+            if op =? 'br' {reach=false}
+            i += 1
+            continue
+        }
+        if op =? 'brtable' {
+            let bcnt=OptWord(ins[0].b)
+            let bstart=OptWord(ins[0].c)
+            loop ti in [OptWord(0)..bcnt + 1) {
+                let rel=if ti =? bcnt {OptWord(ins[0].imm)} else {OptWord(args[bstart + ti])}
+                let td=depth - 1 - rel
+                if td <? 0 or td >=? depth {return false}
+                if fk[td] =? uint8(1) {
+                    loop c in [OptWord(0)..ncand) {
+                        if st[c] =? uint8(2) {gok[OptWord(cgrp[c])]=uint8(0)}
+                    }
+                } else {
+                    let ep=stk + td * stride + ncand * 2
+                    if (OptWord(ff[td]) & 8) =? 0 {
+                        mem_copy(ep st ncand)
+                        ff[td]=uint8(OptWord(ff[td]) | 8)
+                    } else {
+                        drc_join_into(ep st ncand cgrp gok)
+                    }
+                }
+            }
+            reach=false
+            i += 1
+            continue
+        }
+        if op =? 'ret' {
+            loop c in [OptWord(0)..ncand) {
+                if st[c] =? uint8(2) {gok[OptWord(cgrp[c])]=uint8(0)}
+            }
+            reach=false
+            i += 1
+            continue
+        }
+        if op =? 'trap' {
+            reach=false
+            i += 1
+            continue
+        }
+        if (dec[oc_tag(ins)] & 1) not=? 0 {
+            let d=OptWord(ins[0].dst)
+            if d >=? 0 and d <? nv {
+                let cd=OptWord(v2c[d])
+                if cd >=? 0 {
+                    let g=OptWord(cgrp[cd])
+                    if st[cd] =? uint8(2) {gok[g]=uint8(0)}
+                    else if op =? 'load' {st[cd]=uint8(1)}
+                    else if op =? 'daddr' {st[cd]=uint8(0)}
+                    else if op =? 'iconst' {
+                        let val=ins[0].imm
+                        if val =? 0 or ((val & 1) =? 0 and gmath[g] not=? uint8(0)) {st[cd]=uint8(0)}
+                        else {gok[g]=uint8(0)}
+                    } else if op =? 'mov' {
+                        let s=OptWord(ins[0].a)
+                        if s >=? 0 and s <? nv and (k_kind[s] =? uint8(1) or (k_kind[s] =? uint8(4) and gmath[g] not=? uint8(0))) {
+                            st[cd]=uint8(0)
+                        } else if s >=? 0 and s <? nv and v2c[s] >=? int32(0) {
+                            let cs=OptWord(v2c[s])
+                            if cs =? cd {
+                                # self-move is a no-op
+                            } else if st[cs] =? uint8(0) or st[cs] =? uint8(1) or st[cs] =? uint8(2) {
+                                let sv=st[cs]
+                                st[cd]=sv
+                                if sv =? uint8(2) {st[cs]=uint8(4)}
+                            } else {
+                                gok[g]=uint8(0)
+                            }
+                        } else {
+                            gok[g]=uint8(0)
+                        }
+                    } else {
+                        gok[g]=uint8(0)
+                    }
+                }
+            }
+        }
+        i += 1
+    }
+    if reach {
+        loop c in [OptWord(0)..ncand) {
+            if st[c] =? uint8(2) {gok[OptWord(cgrp[c])]=uint8(0)}
+        }
+    }
+    # Pass 3: delete all verified dead RC ops.
+    let changed=false
+    i=0
+    loop i <? n {
+        let ik=ikind[i]
+        if ik =? uint8(1) or ik =? uint8(2) {
+            let v=OptWord(args[OptWord(cp[i].a)])
+            let c=OptWord(v2c[v])
+            if c >=? 0 and gok[OptWord(cgrp[c])] not=? uint8(0) {
+                cp[i]=Ins('nop' 0 -1 0 0 0 0)
+                changed=true
+            }
+        } else if ik =? uint8(3) or ik =? uint8(4) {
+            let v=OptWord(cp[i + 2].a)
+            let c=OptWord(v2c[v])
+            if c >=? 0 and gok[OptWord(cgrp[c])] not=? uint8(0) {
+                loop k in [i..i + 9) {cp[k]=Ins('nop' 0 -1 0 0 0 0)}
+                changed=true
+            }
+            i += 9
+            continue
+        }
+        i += 1
+    }
+    changed
 }

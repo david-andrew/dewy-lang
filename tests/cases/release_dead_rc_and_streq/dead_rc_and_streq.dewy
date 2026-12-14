@@ -1,0 +1,102 @@
+Item:type = [kind:string text:string num:int pos:int64]
+Cursor:type = [items:array<Item> idx:int64]
+
+peek_item = (c:Cursor):>Item => c.items.get(c.idx) ?? Item[kind="eof" text="" num=0 pos=0]
+
+bump_item = (@c:Cursor):>Item => {
+    let it = peek_item(c)
+    if c.idx <? c.items.length { c.idx += 1 }
+    it
+}
+
+make_heap_str = (n:int64):>string => {
+    let out = ""
+    loop i in [0..n) { out = "{out}a" }
+    out
+}
+
+# Self-recursive consumer: exercises inl_self_rec + opt_dead_rc_elide on unused fields
+# and discarded bump_item(@c) return values (both strings and bigints).
+sum_tokens = (@c:Cursor depth:int64):>int => {
+    if depth >=? 64 { return 0 }
+    let head = bump_item(@c)
+    let acc:int = 0
+    if head.kind =? "n" { acc = head.num }
+    else if head.kind =? "(" {
+        acc = sum_tokens(@c depth + 1)
+        let close = bump_item(@c)
+        if close.kind not=? ")" { return -1 }
+    } else {
+        return 0
+    }
+    loop true {
+        let op = peek_item(c)
+        if op.kind not=? "+" and op.kind not=? "-" { break }
+        bump_item(@c);
+        let rhs = sum_tokens(@c depth + 1)
+        if op.kind =? "+" { acc = acc + rhs }
+        else { acc = acc - rhs }
+    }
+    acc
+}
+
+# Ensure allocating/owned dead value is NOT elided (no leak under Valgrind).
+discard_owned = (k:int64):>int64 => {
+    if k >=? 1000000 { return 0 }
+    let s = make_heap_str(k)
+    let b:int = 1
+    loop _ in [0..70) { b = b * 2 }
+    if k <? 0 { return (s as array<uint8>).length + int64(b % 7) }
+    k + 1
+}
+
+main = ():>void => {
+    # 1. String equality across lengths 0, 1, 2, 3, 4, 8, 16, 32 (flags + value modes)
+    let s0a = ""; let s0b = make_heap_str(0)
+    let s1a = "a"; let s1b = make_heap_str(1); let s1c = "b"
+    let s2a = "aa"; let s2b = make_heap_str(2); let s2c = "ab"
+    let s3a = "aaa"; let s3b = make_heap_str(3)
+    let s4a = "aaaa"; let s4b = make_heap_str(4)
+    let s8a = "aaaaaaaa"; let s8b = make_heap_str(8)
+    let s16a = "aaaaaaaaaaaaaaaa"; let s16b = make_heap_str(16)
+    let s32a = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"; let s32b = make_heap_str(32)
+    let u1 = "é"; let u2 = "é"; let u3 = "ü"
+    let flags_ok = (s0a =? s0b) and (s1a =? s1b) and (s1a not=? s1c) and (s1a not=? s0a) and (s1a not=? s2a)
+        and (s2a =? s2b) and (s2a not=? s2c) and (s3a =? s3b) and (s4a =? s4b)
+        and (s8a =? s8b) and (s16a =? s16b) and (s32a =? s32b) and (u1 =? u2) and (u1 not=? u3)
+    let v_eq1 = s1a =? s1b
+    let v_ne1 = s1a =? s1c
+    let v_eq0 = s0a =? s0b
+    let v_eq2 = s2a =? s2b
+    let v_ne2 = s2a =? s2c
+    printl"streq flags={flags_ok} vals={v_eq1},{v_ne1},{v_eq0},{v_eq2},{v_ne2}"
+
+    # 2. T_MATH_INT direct select (small + bigint)
+    let big:int = 1
+    loop _ in [0..70) { big = big * 2 }
+    let best:int = 10
+    loop k in [0..4) {
+        let cand:int = if k =? 2 { big + 5 } else { int(k) }
+        if cand <? best { best = cand }
+    }
+    let hi:int = 0
+    loop k in [0..4) {
+        let cand:int = if k =? 2 { big + 5 } else { int(k) }
+        if cand >? hi { hi = cand }
+    }
+    printl"select best={best} hi_diff={hi - big}"
+
+    # 3. Dead RC elision with strings + bigints
+    let items:array<Item> = [
+        Item[kind="(" text=make_heap_str(6) num=0 pos=0]
+        Item[kind="n" text=make_heap_str(8) num=big + 10 pos=1]
+        Item[kind="+" text=make_heap_str(3) num=big + 99 pos=2]
+        Item[kind="n" text=make_heap_str(5) num=32 pos=3]
+        Item[kind=")" text=make_heap_str(4) num=0 pos=4]
+        Item[kind="-" text=make_heap_str(7) num=big + 77 pos=5]
+        Item[kind="n" text=make_heap_str(9) num=big pos=6]
+    ]
+    let cur = Cursor[items=items idx=0]
+    let res = sum_tokens(@cur 0)
+    printl"sum={res} owned={discard_owned(12)}"
+}

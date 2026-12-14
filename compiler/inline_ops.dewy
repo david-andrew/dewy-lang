@@ -515,6 +515,7 @@ let inl_addr_taken:array<uint8>=[]
 let inl_has_fail:array<uint8>=[]
 let inl_cold_growth:InlineWord=0
 let inl_cold_target:bool=false
+let inl_self_rec:bool=false
 inline_cache_clear=():>void=>{
     inline_branch_cache=[]
     inline_branch_body=[]
@@ -582,6 +583,10 @@ inline_target=(ins:Ins depth:InlineWord self_pos:InlineWord snap:array<IrFn> can
             return j
         }
         if (cj =? 2 or cj =? 6) and cs =? 1 and inl_addr_taken.ptr[j] =? uint8(0) and sz <=? 80 and ir.code.length >=? 32 and ir.code.length <=? 500 and inl_cold_growth + sz <=? 240 {
+            inl_cold_target=true
+            return j
+        }
+        if inl_self_rec and cj =? 2 and sz <=? 80 and cs * sz <=? 320 and ir.code.length <=? 900 and inl_cold_growth + sz <=? 240 {
             inl_cold_target=true
             return j
         }
@@ -936,12 +941,15 @@ inline_into=(self_pos:int64 snap:array<IrFn> can:array<int64>):>bool=>$unsafe {
     inl_const_growth=0
     inl_cold_growth=0
     inl_calls=0
+    inl_self_rec=false
     let old=ir.code
     let instructions=old.ptr
+    let self_fi=ir.fn_index
     loop pos in [0..old.length) {
         let ins=instructions+pos
         if ins[0].op =? 'calli' or ins[0].op =? 'callc' {inl_calls+=1}
         else if ins[0].op =? 'call' and ins[0].c =? 0 {
+            if ins[0].imm =? self_fi {inl_self_rec=true}
             let j=inline_callee(ins[0] self_pos snap)
             if j <? 0 or (can.ptr[j] not=? 1 and can.ptr[j] not=? 5) {inl_calls+=1}
         }
