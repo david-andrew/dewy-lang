@@ -33,6 +33,7 @@
   - D67 Q2: `text.find(part)` matches only at grapheme boundaries, so `line[eq + 1..]` after a find proves;
   - D68 Q2: plain `and`/`or`/`xor`/`not` on same-shape bool arrays work element by element (today only `not m` does);
 - **(b) New syntax or surface:**
+  - D83 Q1: a rest field in a record, `Bag:type = <T>[...items:array<T>]`, so `Bag[1 2 3]` builds it and `...xs:Bag<int>` works as a rest container;
   - D82 Q1: a member's condition on its instance, bare in its parameter list (`pop = (length >? 0):>T`), with `<…>` around a condition allowed like parentheses; `<name>` stays position-only;
   - D81 Q2: bounds on floats and quantities (`float64<(>=? 0.0)>`), NaN failing every bound;
   - D79 Q1: `rename` and `copy_to` refuse to replace an existing target unless given `overwrite=true`;
@@ -2815,6 +2816,24 @@ pop = (<length >? 0>):>T => items.pop()        # allowed, e.g. beside overloads,
 Not considered further: after the list, `()<length >? 0>:>T` (rejected); before it, `<length >? 0>()` (reads as generics); a `$requires` metatag; inferring it from the body. Trials of those: [proposals/library-authors/receiver-conditions-r1.md](proposals/library-authors/receiver-conditions-r1.md).
 
 Three reviewers compared (a) and (b): two picked (b) for approachability (a plain boolean, as preconditions are elsewhere; `<` in a list already marks position-only), one picked (a) for keeping every condition in `<…>` (as `void & <facts>` already does without a type) and because a bare expression in a parameter list can read as overload dispatch, as `0 => 0` does. Summary: [proposals/library-authors/receiver-conditions-r2.md](proposals/library-authors/receiver-conditions-r2.md).
+
+### D83. A program's own type built from rest arguments
+
+```dewy
+Bag:type = <T>[...items:array<T>]                  # a rest field, as a rest parameter
+let b = Bag[1 2 3]                                  # items = [1 2 3]
+count = (...xs:Bag<int>):>int => xs.items.length    # count(1 2 3) gets Bag[1 2 3]
+Path:type = [root:string ...parts:array<string>]    # Path["/" "usr" "lib"]
+```
+
+You decided (2026-12-14) that a rest parameter may name a program's own type that can be built from a variable number of arguments, arriving already built. Rest parameters on `array` and `set` are built; a record has no way to say it takes a variable number of values.
+
+#### Q1 (b). A rest field
+
+May a record's field list end with a rest field, `...items:array<T>`, the way a parameter list ends with a rest parameter, so `Bag[1 2 3]` fills it and `...xs:Bag<int>` works as a rest container? Fields before it are filled first, fields after it are named, as with parameters.
+
+- **Rec:** yes. **Dogfooded** (11 programs: bag, polynomial, path, vector, non-empty list, command builder, matrix row, sorted list, defaulted fields, a generic type, a rejected case): obvious 4, discoverable 4, concise 5, safe 3, complete 4. The alternative with no new form, where a record whose one required field is a container is filled from the arguments (`Bag:type = <T>[items:array<T>]`, `count(1 2 3)` but still `Bag[[1 2 3]]`), scored 2–3: which types qualify is implicit, and it can't build `Path`.
+- What keeps it under 5: a rest field is the arguments as given, so a type that must run code when built (a list that sorts itself, a polynomial that drops leading zeros) still can't. That needs a constructor of the type's own, which Dewy doesn't have; the checked constructor in D11 Q4 is the nearest. On a type with a rest field, `Bag[[1 2 3]]` is a bag of one array. Report: [proposals/library-authors/rest-built-types-r1.md](proposals/library-authors/rest-built-types-r1.md).
 
 ---
 
