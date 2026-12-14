@@ -907,10 +907,13 @@ fact_counted_sums=(n:PushWord s:FactState count:PushWord induction:PushWord=0 bo
     let out:array<[int64 FactBound]>=[]
     let exact=count >=? 0 and exact_proof_demands.has(fact_owner) and count <=? 1048576
     let work:array<[int64 int64]>=[[PushWord(nodes.ptr[n].b) 1]]
-    let stores:array<[int64 int64 int64]>=[]
+    let stores:array<[int64 int64 int64 int64]>=[]
     let shifts:array<[int64 int64 int64 int64 int64]>=[]
     let seen=dict<int64 bool>()
     let bad=dict<int64 bool>()
+    # (a local stored more than once: only the side its stores all move it to is kept)
+    let multi=dict<int64 bool>()
+    let shifted=dict<int64 bool>()
     let local_inits=dict<int64 int64>()
     loop work.length >? 0 {
         let item=work.pop()
@@ -920,16 +923,24 @@ fact_counted_sums=(n:PushWord s:FactState count:PushWord induction:PushWord=0 bo
         let k=nodes.ptr[e].kind
         # (creating a partial application, like a handle, writes nothing; its
         # calls write only places the flags below exclude)
+        # A nested loop whose passes are not counted runs its stores an unknown number of times
+        # (step_mult -1): what they leave is only which way each moved (the stores loop below).
         if k =? 'for_' {
-            if count <? 1 {return out}
-            let ic=fact_inner_for_count(n e s)
-            if ic <? 0 {return out}
+            let ic=if count >=? 1 and step_mult >? 0 {fact_inner_for_count(n e s)} else {-1}
             if ic =? 0 {continue}
-            if step_mult >? 64 // ic or count >? 64 // (step_mult * ic) {return out}
-            work.push([PushWord(nodes.ptr[e].b) step_mult * ic])
+            # (its own variable is a store this walk does not see as an assignment)
+            if nodes.ptr[e].sym >? 0 {bad[PushWord(nodes.ptr[e].sym)]=true}
+            let inner=if ic >? 0 and step_mult <=? 64 // ic and count <=? 64 // (step_mult * ic) {step_mult * ic} else {-1}
+            work.push([PushWord(nodes.ptr[e].a) step_mult])
+            work.push([PushWord(nodes.ptr[e].b) inner])
             continue
         }
-        if k =? 'while_' or k =? 'lambda' or k =? 'partial' and fact_partial_opaque(e) or k =? 'defer_' {return out}
+        if k =? 'while_' {
+            work.push([PushWord(nodes.ptr[e].a) -1])
+            work.push([PushWord(nodes.ptr[e].b) -1])
+            continue
+        }
+        if k =? 'lambda' or k =? 'partial' and fact_partial_opaque(e) or k =? 'defer_' {return out}
         if k =? 'vardecl' and nodes.ptr[e].sym >? 0 and nodes.ptr[e].b not=? 0 {
             let vl=PushWord(nodes.ptr[e].sym)
             if not local_inits.has(vl) {local_inits[vl]=PushWord(nodes.ptr[e].b)}
@@ -939,7 +950,7 @@ fact_counted_sums=(n:PushWord s:FactState count:PushWord induction:PushWord=0 bo
             if nodes.ptr[a].kind =? 'tuple' {return out}
             if nodes.ptr[a].kind =? 'ident' and nodes.ptr[a].aux =? int32(1) {
                 let l=PushWord(nodes.ptr[a].sym)
-                if seen.has(l) {bad[l]=true}
+                if seen.has(l) {multi[l]=true}
                 seen[l]=true
                 let store=PushWord(nodes.ptr[e].b)
                 loop store >? 0 and not exact_has_store(store) and nodes.ptr[store].kind =? 'conv' and (nodes.ptr[store].aux =? int32(int64(CV.refinement)) or nodes.ptr[store].aux =? int32(int64(CV.none_))) {
@@ -957,13 +968,16 @@ fact_counted_sums=(n:PushWord s:FactState count:PushWord induction:PushWord=0 bo
                     # path that completes the assignment.
                     operation=fact_progress_strip(PushWord(nodes.ptr[store].a))
                 }
-                if step_mult =? 1 and operation >? 0 and nodes.ptr[operation].kind =? 'binary' and nodes.ptr[operation].aux =? 0 and (node_op(nodes.ptr[operation].op_ext) =? int32(58) or node_op(nodes.ptr[operation].op_ext) =? int32(59)) and fact_progress_same(a PushWord(nodes.ptr[operation].a)) {
-                    stores.push([l operation e])
+                if operation >? 0 and nodes.ptr[operation].kind =? 'binary' and nodes.ptr[operation].aux =? 0 and (node_op(nodes.ptr[operation].op_ext) =? int32(58) or node_op(nodes.ptr[operation].op_ext) =? int32(59)) and fact_progress_same(a PushWord(nodes.ptr[operation].a)) {
+                    stores.push([l operation e if step_mult =? 1 {1} else {-1}])
                 }
-                else if count >=? 1 and step_mult <=? 64 and count <=? 64 // step_mult {
+                else if count >=? 1 and step_mult >? 0 and step_mult <=? 64 and count <=? 64 // step_mult {
                     let sh_op:PushWord=if operation >? 0 {operation} else {store}
                     let sm=fact_shift_match(a sh_op)
-                    if sm[0] >? 0 {shifts.push([l sm[0] sm[1] sm[2] step_mult])}
+                    if sm[0] >? 0 {
+                        shifts.push([l sm[0] sm[1] sm[2] step_mult])
+                        shifted[l]=true
+                    }
                     else {bad[l]=true}
                 }
                 else {bad[l]=true}
@@ -984,7 +998,7 @@ fact_counted_sums=(n:PushWord s:FactState count:PushWord induction:PushWord=0 bo
         let factor=sh_item[2]
         let rhs_n=sh_item[3]
         let step_mult=sh_item[4]
-        if bad.has(l) or PushWord(locals.ptr[l].flags) & (LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_ADDR | LF_BYREF | LF_ALIAS | LF_MUTPARAM | LF_EXPOSED) not=? 0 {continue}
+        if bad.has(l) or multi.has(l) or PushWord(locals.ptr[l].flags) & (LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_ADDR | LF_BYREF | LF_ALIAS | LF_MUTPARAM | LF_EXPOSED) not=? 0 {continue}
         let i=fact_binding(s PlaceIdentity('local' PushWord(locals.ptr[l].owner) l))
         if i <? 0 {continue}
         let lt=fact_type(PushWord(locals.ptr[l].type))
@@ -1066,11 +1080,19 @@ fact_counted_sums=(n:PushWord s:FactState count:PushWord induction:PushWord=0 bo
         }
     }
     let every_pass:int64=0
+    # (each uncounted local's sides: 1 its stores only raise it, 2 only lower it, 3 either)
+    let sides=dict<int64 int64>()
+    let sided:array<int64>=[]
     loop item in stores {
         let l=item[0]
         let e=item[1]
         # (a +1 counter stepped on every pass equals its entry plus the passes so far)
-        let exact:int64=if dlo_one(e item[2] induction bounds) and fact_every_pass(n item[2] @every_pass) {1} else {0}
+        let counted=item[3] =? 1 and not multi.has(l)
+        if not counted and not sides.has(l) {
+            sides[l]=0
+            sided.push(l)
+        }
+        let exact:int64=if counted and dlo_one(e item[2] induction bounds) and fact_every_pass(n item[2] @every_pass) {1} else {0}
         if bad.has(l) or PushWord(locals.ptr[l].flags) & (LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_ADDR | LF_BYREF | LF_ALIAS | LF_MUTPARAM | LF_EXPOSED) not=? 0 {continue}
         let i=fact_binding(s PlaceIdentity('local' PushWord(locals.ptr[l].owner) l))
         if i <? 0 {continue}
@@ -1088,7 +1110,10 @@ fact_counted_sums=(n:PushWord s:FactState count:PushWord induction:PushWord=0 bo
                 }
             }
         }
-        if entry.wide or delta.wide or delta.lo <? -2147483648 or delta.hi >? 2147483647 {continue}
+        if entry.wide or delta.wide or delta.lo <? -2147483648 or delta.hi >? 2147483647 {
+            if not counted {sides[l]=3}
+            continue
+        }
         let dlo:PushWord=PushWord(delta.lo)
         let dhi:PushWord=PushWord(delta.hi)
         let low:PushWord=if dlo <? 0 {dlo} else {0}
@@ -1099,6 +1124,11 @@ fact_counted_sums=(n:PushWord s:FactState count:PushWord induction:PushWord=0 bo
             let ndlo:PushWord=PushWord(0) - dlo
             low=if ndhi <? 0 {ndhi} else {0}
             high=if ndlo >? 0 {ndlo} else {0}
+        }
+        if not counted {
+            if high >? 0 {sides[l]=sides[l] | 1}
+            if low <? 0 {sides[l]=sides[l] | 2}
+            continue
         }
         if count <? 0 {
             if not is_sub and dlo >=? 0 and dhi <=? 1 and entry.lo =? entry.hi {
@@ -1112,6 +1142,21 @@ fact_counted_sums=(n:PushWord s:FactState count:PushWord induction:PushWord=0 bo
         if count >? 0 and ((PushWord(0) - low) >? FACT_MAX // count or high >? FACT_MAX // count) {continue}
         low *= count
         high *= count
+        # Every store here is checked (an exact store's fit check, or an int conversion of a
+        # mathematical sum): it completes only with a value of the local's type, so a sum
+        # past one of the type's ends stops there. (Not a wrapping or uint64 local.)
+        let ct=fact_type(PushWord(locals.ptr[l].type))
+        let cdom=fact_domain(ct)
+        if ct not=? T_MATH_INT and ct not=? T_U64 and not cdom.wide and (not fact_add_fits(entry.lo low) or not fact_add_fits(entry.hi high) or entry.hi + high >? cdom.hi or entry.lo + low <? cdom.lo) {
+            let clo:PushWord=if fact_add_fits(entry.lo low) {max(cdom.lo PushWord(entry.lo) + low)} else {cdom.lo}
+            let chi:PushWord=if fact_add_fits(entry.hi high) {min(cdom.hi PushWord(entry.hi) + high)} else {cdom.hi}
+            if clo >? chi {continue}
+            out.push([l FactBound(clo chi)])
+            if not is_sub and dlo >=? 0 and dhi <=? 1 and entry.lo =? entry.hi {
+                fact_sum_units.push([l entry.lo exact])
+            }
+            continue
+        }
         # (a mathematical int's endpoint sentinels mean unbounded: keep them)
         if low not=? 0 and entry.lo =? FACT_MIN or high not=? 0 and entry.hi =? FACT_MAX {continue}
         if not fact_add_fits(entry.lo low) or not fact_add_fits(entry.hi high) {continue}
@@ -1126,6 +1171,22 @@ fact_counted_sums=(n:PushWord s:FactState count:PushWord induction:PushWord=0 bo
         if not is_sub and dlo >=? 0 and dhi <=? 1 and entry.lo =? entry.hi {
             fact_sum_units.push([l entry.lo exact])
         }
+    }
+    # A local stored in a nested loop that is not counted, or stored more than once, may be
+    # stored any number of times. When every one of its stores moves it the same way it stays
+    # on that side of its entry value. Its other writes were refused above: an assignment of
+    # any other shape, a tuple, a capture, `@`, a defer, a lambda; its stores are checked, so
+    # none wraps past the type's other end.
+    loop l in sided {
+        let side=sides[l]
+        if side =? 0 or side =? 3 or bad.has(l) or shifted.has(l) or PushWord(locals.ptr[l].flags) & (LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_ADDR | LF_BYREF | LF_ALIAS | LF_MUTPARAM | LF_EXPOSED) not=? 0 {continue}
+        let i=fact_binding(s PlaceIdentity('local' PushWord(locals.ptr[l].owner) l))
+        if i <? 0 {continue}
+        let entry=fact_bound(s s.bindings[i].value)
+        if entry.wide {continue}
+        let dom=fact_domain(fact_type(PushWord(locals.ptr[l].type)))
+        if side =? 1 {out.push([l FactBound(entry.lo dom.hi wide=dom.wide)])}
+        else {out.push([l FactBound(dom.lo entry.hi wide=dom.wide)])}
     }
     out
 }
