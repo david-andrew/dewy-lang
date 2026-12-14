@@ -1692,22 +1692,25 @@ its argument, `s:Stack<s.length >? 0>`. A record's condition compares its fields
 (`q.items.length`, `r.count`) or its members that give one (`length = () => items.length`;
 a member that calls, computes or prints is an error), and a caller's own check,
 `if q.length >? 0`, proves it. A contract on a `@` record parameter is checked at entry,
-as a shape is: `pop = <T>(@q:PQueue<T q.length >? 0>):>T` needs `q.length >? 0` when the
+as a shape is: `take = <T>(@q:PQueue<T q.length >? 0>):>T` needs `q.length >? 0` when the
 call starts, the body assumes it, and the body's writes may end it. The caller knows the
 condition after the call only where the callee proves it at every exit (`grow` that
-pushes, not `pop`). A scalar `@p:int64<R>` is a different rule: the callee keeps `R`
+pushes, not `take`). A scalar `@p:int64<R>` is a different rule: the callee keeps `R`
 through every write, so `R` holds of the place after the call. A function with a `@`
 record contract can't be a function value: a call through a handle proves nothing.
+A type's own method states its condition on its object in its parameter list,
+`pop = (length >? 0):>T => items.pop()`, and the same rules apply to it, with the object as the
+`@` parameter (see [Records and collections](#records-and-collections)).
 
 ```dewy
 PQueue:type = <T>[items:array<T> = []
     length = ():>int64 => items.length
 ]
-pop = <T>(@q:PQueue<T q.length >? 0>):>T => q.items.pop()
+take = <T>(@q:PQueue<T q.length >? 0>):>T => q.items.pop()
 
 main = () => {
     let q = PQueue<int64>[[4 5]]
-    loop q.length >? 0 { printl(pop(@q)) }
+    loop q.length >? 0 { printl(take(@q)) }
 }
 ```
 
@@ -2934,6 +2937,33 @@ types with methods are declared at module level. Minted types such as `type of
 error & [...]` take methods too, which also reach the members the type inherits,
 from a parent in any module;
 a method of a type with minted children cannot change its object yet.
+
+A type's method may state a condition on its object, last in its parameter list:
+`pop = (length >? 0):>T => items.pop()`. The object's fields and members are in scope,
+and the caller proves the condition, as for an array's `xs.pop()`: `if q.length >? 0`
+or `loop q.length >? 0` before `q.pop()`, and a write to `q` in between ends what the
+check proved. `<…>` around a condition reads as parentheses would, `pop = (<length >? 0>):>T`.
+A condition always contains an operator: a single name is a parameter, `(open)`, or a
+position-only one, `(<open:bool>)`. A condition may relate parameters,
+`swap = (i:int64 j:int64 i not=? j)`; one about a single parameter goes on its type,
+`i:int64<0 <=? i>`. A method that changes its object needs the condition at entry; the
+caller still knows it afterwards only where the method proves it at every exit: `push`
+keeps `length >? 0`, but one check proves one `pop`. Hover and errors show the condition
+as written. Only a type's declared methods take one; a function,
+or a record literal's method, puts it on a parameter's type.
+
+```dewy
+PQueue:type = <T>[
+    items:array<T> = []
+    length = ():>int64 => items.length
+    push = (x:T):>void => items.push(x)
+    pop = (length >? 0):>T => items.pop()
+]
+main = () => {
+    let q = PQueue<int64>[[4 5]]
+    loop q.length >? 0 { printl(q.pop()) }   # 5, then 4
+}
+```
 
 Custom records can define arithmetic and indexing with ordinary functions:
 
