@@ -2976,6 +2976,41 @@ rd_dc_negative_literal_at=(@reader_ctx:ParserContext at:int64):>bool=>$unsafe {
     if grouped {(after =? 'rparen')} else {rd_dc_comparison_token(after)}
 }
 
+# A parameter list's item at `at` is a condition (D82): a name or a literal, bare or in `<…>`,
+# followed by an operator. A name alone, `(open)` or `(<open>)`, is a parameter.
+# A member's conditions (D82) read the type's fields and members, as its body does (dm_reach).
+rd_dc_reach_conditions=(@reader_ctx:ParserContext @reader_nodes:array<Node> method:int64):>bool=>$unsafe {
+    let conditions=reader_ctx.reader.dc_member_conditions.get(method)
+    if conditions is? none {return true}
+    loop c in conditions {
+        if not rd_dc_reach(@reader_ctx @reader_nodes int64<overflow='wrap'>(reader_nodes.ptr[c].b)) {return false}
+    }
+    true
+}
+
+# A member's conditions as its last parameters, `$condition`, for dw_method_finish to place.
+rd_dc_condition_params=(@reader_ctx:ParserContext @reader_nodes:array<Node> method:int64):>void=>$unsafe {
+    let conditions=reader_ctx.reader.dc_member_conditions.get(method)
+    if conditions is? none {return}
+    reader_ctx.reader.dc_member_conditions.remove(method);
+    let params:array<int64>=node_kids(@reader_nodes @reader_ctx.stores.lists[0] method)
+    node_set_list(@reader_nodes @reader_ctx.stores.lists[0] method [params... conditions...]);
+}
+
+rd_dc_param_condition_next=(@reader_ctx:ParserContext at:int64):>bool=>$unsafe {
+    let k:int64=if reader_ctx.tokens[at].symbol =? 'langle' {int64<overflow='wrap'>(at) + 1} else {at}
+    let t:DewyLexeme=reader_ctx.tokens[k]
+    if t.symbol =? 'kw_not' {return true}
+    let named:bool=(t.kind =? 'identifier') and (t.symbol =? 'none')
+    let literal:bool=(t.kind =? 'integer') or (t.kind =? 'source_integer') or (t.kind =? 'source_real') or (t.kind =? 'boolean')
+    if not (named or literal) {return false}
+    let after:DewyLexeme=reader_ctx.tokens[int64<overflow='wrap'>(k) + 1]
+    let op:DewyToken=after.symbol
+    if rd_dc_comparison_token(op) or (op =? 'kw_and') or (op =? 'kw_or') or (op =? 'kw_not') {return true}
+    if named and (op =? 'dot') and (not after.space) {return true}
+    after.space and ((op =? 'plus') or (op =? 'minus') or (op =? 'star') or (op =? 'slash'))
+}
+
 rd_dc_comparison_token=(t:DewyToken):>bool=>(t =? 'lt') or (t =? 'le') or (t =? 'gt') or (t =? 'ge') or (t =? 'eq') or (t =? 'not_eq')
 
 rd_dc_chain_push=(@reader_ctx:ParserContext op:DewyToken operand:int64 at:int64):>void=>$unsafe {
@@ -7543,6 +7578,12 @@ rd_dc_function_literal=(@reader_ctx:ParserContext @reader_nodes:array<Node> name
     if not lambda {reader_ctx.reader.dc_callable_tag=0}
     let n:int64=node_mk(@reader_nodes (if lambda {'lambda'} else {'fn_'}) rd_mkpos(reader_ctx.file opening.start))
     reader_nodes.ptr[n].name = name_id
+    # (a type member's own list, not a lambda's in its body: its conditions, D82,
+    # dc_member_conditions; a retry's node may reuse an index)
+    let member_list:bool=reader_ctx.reader.dc_method_body and (opening.start =? reader_ctx.reader.dc_method_opening)
+    reader_ctx.reader.dc_method_opening = -1
+    reader_ctx.reader.dc_member_conditions.remove(n);
+    let conditions:array<int64>=[]
     # (`<T n:int>`: the values the block declares, aux 2, are no type parameters: the
     # declaration keeps them by its identity, value_binders.dewy)
     let gen_flags:int64=if generic_block.length >? 0 {rd_dc_fn_generics_start(@reader_ctx @reader_nodes n generic_block)} else {0}
@@ -7647,6 +7688,33 @@ rd_dc_function_literal=(@reader_ctx:ParserContext @reader_nodes:array<Node> name
         }
         if ((first_kind =? 'metatag') and (not bare)) {
             if rd_dc_fn_capture(@reader_ctx @reader_nodes @bound @captures reader_ctx.tokens.ptr[first_at] opening has_type_params lambda) =? 0 {return 0}
+            continue
+        }
+        # (`pop = (length >? 0)`, `(<length >? 0>)`, `swap = (i:int64 j:int64 i not=? j)`: a
+        # condition a member's caller proves, held as a `$condition` parameter until
+        # dw_method_finish moves it to the receiver's or a parameter's type; a single name, bare or
+        # in `<…>`, stays a parameter)
+        if (not bare) and (not rest) and rd_dc_param_condition_next(@reader_ctx first_at) {
+            if not member_list {
+                return rd_dc_hint(@reader_ctx rd_mkpos(reader_ctx.file first_start) "a condition in a parameter list is a type member's, on its instance: `pop = (length >? 0):>T`; a function puts one on a parameter's type: `(i:int64 j:int64<j not=? i>)`")
+            }
+            let angled_condition:bool=(first_sym =? 'langle')
+            if angled_condition {
+                reader_ctx.at = (int64<overflow='wrap'>(first_at) + 1)
+                reader_ctx.reader.dn_angles = (int64<overflow='wrap'>(reader_ctx.reader.dn_angles) + 1)
+            }
+            let condition_pos:int64=rd_mkpos(reader_ctx.file reader_ctx.tokens[reader_ctx.at].start)
+            let predicate:int64=rd_dc_ref_predicate_read(@reader_ctx @reader_nodes 0)
+            if angled_condition {
+                reader_ctx.reader.dn_angles = (int64<overflow='wrap'>(reader_ctx.reader.dn_angles) - 1)
+            }
+            if (predicate =? 0) or (angled_condition and (not rd_dn_accept(@reader_ctx 'rangle'))) {
+                return 0
+            }
+            let condition:int64=node_mk(@reader_nodes 'param' condition_pos)
+            reader_nodes.ptr[condition].name = int32<overflow='wrap'>(reader_ctx.stores.host[0].intern("$condition"))
+            reader_nodes.ptr[condition].b = int32<overflow='wrap'>(rd_dc_ref_predicate(@reader_nodes predicate))
+            conditions.push(condition);
             continue
         }
         # (`<value:int64>`: a positional-only parameter, kind 2)
@@ -7934,6 +8002,9 @@ rd_dc_function_literal=(@reader_ctx:ParserContext @reader_nodes:array<Node> name
     }
     if reader_ctx.tokens.ptr[reader_ctx.at].kind =? 'metatag' {
         rd_dc_fn_check_metatag(@reader_ctx if name_id =? int32(0) {""} else {rd_name_of(@reader_ctx int64<overflow='wrap'>(name_id))})
+    }
+    if conditions.length >? 0 {
+        reader_ctx.reader.dc_member_conditions[n] = conditions
     }
     let concrete:bool=not has_type_params
     if concrete {
@@ -9409,7 +9480,7 @@ rd_dc_lambda_opens=(@reader_ctx:ParserContext):>bool=>$unsafe {
         return false
     }
     let next:DewyToken=reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 1)].symbol
-    if (not ((((((((next =? 'rparen') or (next =? 'at')) or (((next =? 'langle') and (reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 2)].kind =? 'identifier')) and (reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 3)].symbol =? 'colon'))) or (next =? 'lbrack')) or (next =? 'lparen')) or (next =? 'ellipsis')) or (reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 1)].kind =? 'metatag')) or ((reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 1)].kind =? 'identifier') and ((((reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 2)].symbol =? 'colon') or (reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 2)].symbol =? 'rparen')) or (reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 2)].kind =? 'identifier')) or (reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 2)].symbol =? 'assign'))))) {
+    if (not ((((((((next =? 'rparen') or (next =? 'at')) or (((next =? 'langle') and (reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 2)].kind =? 'identifier')) and (reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 3)].symbol =? 'colon'))) or (next =? 'lbrack')) or (next =? 'lparen')) or (next =? 'ellipsis')) or (reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 1)].kind =? 'metatag')) or ((reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 1)].kind =? 'identifier') and ((((reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 2)].symbol =? 'colon') or (reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 2)].symbol =? 'rparen')) or (reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 2)].kind =? 'identifier')) or (reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 2)].symbol =? 'assign')))) and (not rd_dc_param_condition_next(@reader_ctx (int64<overflow='wrap'>(reader_ctx.at) + 1)))) {
         return false
     }
     let depth:int64=0
@@ -12103,6 +12174,7 @@ rd_dc_record_fields=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int64
             reader_ctx.depth = (int64<overflow='wrap'>(reader_ctx.depth) + 3)
             let saved:bool=reader_ctx.reader.dc_method_body
             reader_ctx.reader.dc_method_body = true
+            reader_ctx.reader.dc_method_opening = opening.start
             let ret_at0:int64=rd_ret_at_seen
             let pw0:int64=rd_place_written_seen
             let method:int64=rd_dc_function_literal(@reader_ctx @reader_nodes int32<overflow='wrap'>(label) opening type_params bare=bare_method)
@@ -12258,7 +12330,7 @@ rd_dc_record_members=(@reader_ctx:ParserContext @reader_nodes:array<Node> struct
         reader_ctx.reach.waiting_callees.clear();
         loop method in methods {
             reader_ctx.reach.scope = members
-            let reached:bool=rd_dc_reach_fn(@reader_ctx @reader_nodes method)
+            let reached:bool=rd_dc_reach_fn(@reader_ctx @reader_nodes method) and rd_dc_reach_conditions(@reader_ctx @reader_nodes method)
             reader_ctx.reach.scope = []
             if (not reached) {
                 return false
@@ -12299,6 +12371,7 @@ rd_dc_record_members=(@reader_ctx:ParserContext @reader_nodes:array<Node> struct
                 }
             }
             let lent:array<int64>=if need_split {reader_ctx.stores.host[0].place_method_split(method receiver rd_name_of(@reader_ctx name))} else {[]}
+            rd_dc_condition_params(@reader_ctx @reader_nodes method);
             reader_ctx.stores.host[0].dw_method_finish(method struct_ node_kids2(@reader_nodes @reader_ctx.stores.lists[0] struct_) receiver);
             if (hooks[k] not=? 0) {
                 reader_ctx.stores.host[0].ownership_declare(struct_ method hooks[k]);

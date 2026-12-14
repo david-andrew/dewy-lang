@@ -187,7 +187,69 @@ dw_method_finish=(fn_:NodeBuildWord struct_:NodeBuildWord type_params:array<int6
         set_list2(fn_ [params... own...])
         add_flag(fn_ NF_GENERIC)
     }
-    dw_add_receiver(fn_ receiver object_type)
+    dw_add_receiver(fn_ receiver dw_member_conditions(fn_ receiver object_type))
+}
+# A member's conditions (D82), `pop = (length >? 0)`, read as `$condition` parameters: one
+# naming parameters refines the last of them (`swap = (i:int64 j:int64 i not=? j)` is
+# `j:int64<i not=? j>`), any other the instance, the receiver's type (its fields and members
+# are already the receiver's, dm_reach). The receiver's type, refined or not.
+dw_member_conditions=(fn_:NodeBuildWord receiver:NodeBuildWord object_type:NodeBuildWord):>NodeBuildWord=>$unsafe {
+    let condition_name=intern("$condition")
+    let params=kids(fn_)
+    let kept:array<int64>=[]
+    let kept_kinds:array<int64>=[]
+    let kinds=dewy_param_kinds.get(fn_)
+    let conditions:array<int64>=[]
+    loop i in 0.. and p in params {
+        if nodes.ptr[p].name =? int32(condition_name) {conditions.push(p); continue}
+        kept.push(p)
+        if kinds not=? none and i <? kinds.length {kept_kinds.push(kinds[i])}
+    }
+    if conditions.length =? 0 {return object_type}
+    set_list(fn_ kept)
+    if kinds not=? none {dewy_param_kinds[fn_]=kept_kinds}
+    let receiver_type=object_type
+    loop c in conditions {
+        let predicate=NodeBuildWord(nodes.ptr[c].b)
+        let target:NodeBuildWord=-1
+        loop i in 0.. and p in kept {
+            if dw_names_ident(predicate NodeBuildWord(nodes.ptr[p].name)) {target=i}
+        }
+        let refined=mk('trefined' nodes.ptr[c].pos)
+        nodes.ptr[refined].b=int32(predicate)
+        # (aux 2: written in the parameter list, so hover prints it there, ide_fn_sig)
+        nodes.ptr[refined].aux=int32(2)
+        if target >=? 0 {
+            let p=kept[target]
+            if nodes.ptr[p].a =? 0 {fatal(nodes.ptr[c].pos "a condition on '{name_of(NodeBuildWord(nodes.ptr[p].name))}' needs its type: `{name_of(NodeBuildWord(nodes.ptr[p].name))}:int64`")}
+            nodes.ptr[refined].a=nodes.ptr[p].a
+            nodes.ptr[refined].name=nodes.ptr[p].name
+            nodes.ptr[p].a=int32(refined)
+        } else {
+            nodes.ptr[refined].a=int32(receiver_type)
+            nodes.ptr[refined].name=int32(receiver)
+            receiver_type=refined
+        }
+    }
+    refine_active=true
+    receiver_type
+}
+# Whether n's expression reads the name `name` (an identifier, not a field's).
+dw_names_ident=(n:NodeBuildWord name:NodeBuildWord):>bool=>$unsafe {
+    if n <=? 0 {return false}
+    let k=nodes.ptr[n].kind
+    if k =? 'ident' {return NodeBuildWord(nodes.ptr[n].name) =? name}
+    if k =? 'field' {return dw_names_ident(NodeBuildWord(nodes.ptr[n].a) name)}
+    if k =? 'binary' or k =? 'and_' or k =? 'or_' or k =? 'not_' or k =? 'unary' {
+        return dw_names_ident(NodeBuildWord(nodes.ptr[n].a) name) or dw_names_ident(NodeBuildWord(nodes.ptr[n].b) name)
+    }
+    if k =? 'call' or k =? 'index' {
+        if dw_names_ident(NodeBuildWord(nodes.ptr[n].a) name) {return true}
+        loop x in kids(n) {
+            if dw_names_ident(NodeBuildWord(x) name) {return true}
+        }
+    }
+    false
 }
 # The clamped slice of index n (its receiver read) by range r (dw_clamp_slice).
 dw_clamp_block=(n:NodeBuildWord r:NodeBuildWord):>int64=>$unsafe {
@@ -312,3 +374,4 @@ dw_task_group=(pos:NodeBuildWord name:string serial:NodeBuildWord body:NodeBuild
     statements.push(bc_stmt(bc_ident(outcome pos) pos))
     bc_call("__task_outcome" [bc_block(statements pos)] pos)
 }
+
