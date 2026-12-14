@@ -2810,6 +2810,8 @@ pop = (length >? 0):>T => items.pop()       # b: a bare condition
 
 Not considered further: after the list, `()<length >? 0>:>T` (rejected); before it, `<length >? 0>()` (reads as generics); a `$requires` metatag; inferring it from the body. Trials of those: [proposals/library-authors/receiver-conditions-r1.md](proposals/library-authors/receiver-conditions-r1.md).
 
+Three reviewers compared (a) and (b): two picked (b) for approachability (a plain boolean, as preconditions are elsewhere; `<` in a list already marks position-only), one picked (a) for keeping every condition in `<…>` (as `void & <facts>` already does without a type) and because a bare expression in a parameter list can read as overload dispatch, as `0 => 0` does. Summary: [proposals/library-authors/receiver-conditions-r2.md](proposals/library-authors/receiver-conditions-r2.md).
+
 ---
 
 ## P4: open-ended
