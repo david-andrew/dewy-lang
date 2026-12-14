@@ -31,16 +31,18 @@ g = (z:int):>int => {
 }
 '''
 
-TASKS = '''work = (n:int):>int => {
+# (`wait_a_bit` ends only once a `work` is past its breakpoint, so it is still waiting while the
+# prompt is open, however long the program takes to get there)
+TASKS = '''let past = channel<int>(4)
+work = (n:int):>int => {
     let xs = [1 2 3]
     let k = n * 2
     $breakpoint
+    past.send(n);
     k + xs.length
 }
 wait_a_bit = () => {
-    loop i in 0..20 {
-        sleep(5ms) or_throw
-    }
+    past.receive or_throw;
     printl"waited"
 }
 dive = (n:int):>int => 1 + dive(n + 1)
@@ -221,7 +223,7 @@ def test_ctrl_c_stops_an_input_and_then_the_program(compiler, tmp_path):  # noqa
     import pty
     # (a task that far outlasts the test, so only ctrl-c ends the program; and a line the program
     # prints once it runs again after the prompt, when a ctrl-c is its own)
-    source = TASKS.replace('loop i in 0..20 {', 'loop i in 0..1000000 {')
+    source = TASKS.replace('    printl"waited"\n', '    loop true { sleep(5ms) or_throw }\n')
     (tmp_path / 'program.dewy').write_text(source.replace('    $breakpoint\n', '    $breakpoint\n    printl"resumed"\n'))
     pid, fd = pty.fork()
     if pid == 0:
