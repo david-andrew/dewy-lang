@@ -33,7 +33,7 @@
   - D67 Q2: `text.find(part)` matches only at grapheme boundaries, so `line[eq + 1..]` after a find proves;
   - D68 Q2: plain `and`/`or`/`xor`/`not` on same-shape bool arrays work element by element (today only `not m` does);
 - **(b) New syntax or surface:**
-  - D82 Q1: a member's precondition as a bare condition in its parameter list (`pop = (length >? 0):>T`), so a library's containers get `q.pop()` as `xs.pop()` has;
+  - D82 Q1: a member's condition on its instance, inside its parameter list: `pop = (<length >? 0>):>T` or `pop = (length >? 0):>T`;
   - D81 Q2: bounds on floats and quantities (`float64<(>=? 0.0)>`), NaN failing every bound;
   - D79 Q1: `rename` and `copy_to` refuse to replace an existing target unless given `overwrite=true`;
   - D44 Q3: `$until_others_finish` for work that shouldn't keep its group alive;
@@ -2795,13 +2795,20 @@ q.pop()      # error: `q.pop()` needs `q.length >? 0`
 
 Built-in `xs.pop()` and a heap's `h.pop()` require `length >? 0` from the caller, but a library written in Dewy can't state that for a member with no parameters. So today `PQueue`'s `pop` is a free function, `pop(@q)`, against the rule that container operations are members. Members can already put a condition on a parameter that mentions the instance's fields (`at = (i:int64<0 <=? i <? items.length>)`), and a member `push` already passes `length >? 0` on to its caller without being told. The gap is a condition on the instance itself.
 
-#### Q1 (b). The condition written inside the parameter list
+#### Q1 (b). Which form inside the parameter list
 
-You ruled the condition belongs inside the parameter list, where the other conditions on a call live (2026-12-14). Is a bare condition as an item of the list, `pop = (length >? 0):>T`, the form? Next to parameters it can relate them, `swap = (i:int64 j:int64 i not=? j):>void`, while a condition on one parameter stays on that parameter (`n:int64<n <=? length>`).
+You ruled the condition belongs inside the parameter list, where the other conditions on a call live (2026-12-14), and want both of these considered:
 
-- A condition has an operator, so it can't be mistaken for a parameter name. Wrapping it in `<…>` would collide: `(<value:int>)` already marks a position-only parameter.
-- The instance's fields and members are in scope, as in the body; on a mutating member it is checked when the call starts, as a `@` record parameter's condition is.
-- The earlier proposal put it after the list, `()<length >? 0>:>T`, and is withdrawn. Its dogfood and cold read: [proposals/library-authors/receiver-conditions-r1.md](proposals/library-authors/receiver-conditions-r1.md), [proposals/library-authors/coldread-r62.md](proposals/library-authors/coldread-r62.md).
+```dewy
+pop = (<length >? 0>):>T => items.pop()     # a: a refinement of the instance
+pop = (length >? 0):>T => items.pop()       # b: a bare condition
+```
+
+- **(a)** is a type refinement, as every other condition in Dewy is (`int64<…>`, `string<length >? 0>`): the `<…>` refines the type of the instance the member is called on. It shares `<…>` with a position-only parameter, `(<value:int>)`; the reader tells them apart by whether a parameter is declared inside.
+- **(b)** is shorter and reads as a plain requirement, but it is a condition floating free in the list, unlike any other condition in the language. Next to parameters it could also relate them, `swap = (i:int64 j:int64 i not=? j)`, which today is written on a parameter's type (`j:int64<j not=? i>`).
+- In both, the instance's fields and members are in scope, and on a mutating member the condition is checked when the call starts, as a `@` record parameter's is.
+
+Not considered further: after the list, `()<length >? 0>:>T` (rejected); before it, `<length >? 0>()` (reads as generics); a `$requires` metatag; inferring it from the body. Trials of those: [proposals/library-authors/receiver-conditions-r1.md](proposals/library-authors/receiver-conditions-r1.md).
 
 ---
 
