@@ -366,6 +366,9 @@ let bp_threads:array<int64>=[]
 # run path as the child of this process; returns with its status
 bp_main=(path:string run_args:array<string>):>void=>$unsafe {
     ide_doc="<input>.dewy"
+    # (what ctrl-c did when this process started, for the program: rs_terminal ignores it here)
+    let sigint:array<int64>=[0 0 0 0]
+    if $target.os =? 'linux' {syscall(13 2 0 sigint.data() 8);}     # rt_sigaction(SIGINT)
     repl_tty=rs_terminal()
     repl_next=repl_region()
     let cache="{os_path(temp_dir())}/dewy-repl"
@@ -393,11 +396,8 @@ bp_main=(path:string run_args:array<string>):>void=>$unsafe {
         loop f in [a[0] a[1] b[0] b[1]] {
             if f >? 4 {ps_close(f)}
         }
-        # (this process ignores ctrl-c for its prompt; the program it runs must not)
-        if $target.os =? 'linux' {
-            let dfl:array<int64>=[0 0 0 0]
-            syscall(13 2 dfl.data() 0 8);       # rt_sigaction(SIGINT, SIG_DFL)
-        }
+        # (this process ignores ctrl-c for its prompt; the program gets what it would have had)
+        if $target.os =? 'linux' {syscall(13 2 sigint.data() 0 8);}
         __exec_unslid(built run_args);
         ps_exit(127)
     }

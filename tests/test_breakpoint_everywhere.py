@@ -227,6 +227,7 @@ def test_ctrl_c_stops_an_input_and_then_the_program(compiler, tmp_path):  # noqa
     (tmp_path / 'program.dewy').write_text(source.replace('    $breakpoint\n', '    $breakpoint\n    printl"resumed"\n'))
     pid, fd = pty.fork()
     if pid == 0:
+        signal.signal(signal.SIGINT, signal.SIG_DFL)  # (as a shell starts it, whatever runs the tests)
         os.chdir(tmp_path)
         os.environ.update(TMPDIR=str(tmp_path), DEWY_REPL_HISTORY='')
         os.execv(compiler, [str(compiler), 'program.dewy'])
