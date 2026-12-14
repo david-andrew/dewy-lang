@@ -1035,3 +1035,14 @@ section linked. ROADMAP.md lists them in one line each.
   a local name. Considered: no global reader at all, everything on `console`
   (the round's recommendation); keeping `input` global as in Python.
   Proposal: [proposals/prelude-globals/round1.md](proposals/prelude-globals/round1.md).
+- **A rest parameter names its container** (David, 2026-12-14): the type after
+  `...xs:` is the container the arguments arrive in, not their element type:
+  `total = (...xs:array<int>):>int`, and in a function type
+  `apply = (g:(...xs:array<int>:>int)) => g(1 2 3)` (one parameter needs no
+  parentheses of its own). Any type that can be built from a sequence of
+  arguments may be named: `array<T>`, `set<T>`, `iterable<T>` for access with
+  no storage, or a program's own type whose constructor takes a variable
+  number of arguments, which the body then receives already constructed.
+  Written arguments still give an array its fixed length. Replaces
+  `...xs:int`, which named the element type and fixed the container to an
+  array.
