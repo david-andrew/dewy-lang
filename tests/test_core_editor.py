@@ -323,7 +323,7 @@ def test_vscode_core_debug(tmp_path):
                              root / 'editors/vscode/core-debug.js',
                              Path(compiler).resolve(), tmp_path],
                             env={**os.environ, 'TMPDIR': str(temporary)}, capture_output=True,
-                            text=True, timeout=30, check=False)
+                            text=True, timeout=patience(120), check=False)
     assert result.returncode == 0, result.stdout + result.stderr
     assert 'debug builds, arguments, failures and cleanup passed' in result.stdout
 

@@ -19,6 +19,9 @@ let setting = compilerLink;
 let save = true;
 let installed = true;
 let choice;
+// What installing CodeLLDB does, and the download its first activation starts.
+let install;
+let download;
 let factory;
 const providers = [];
 const commands = new Map();
@@ -79,12 +82,12 @@ const vscode = {
             return save;
         },
     },
-    extensions: { getExtension: () => installed ? { extensionPath: lldb, activate: async () => {} } : undefined },
+    extensions: { getExtension: () => installed ? { extensionPath: lldb, activate: async () => download?.() } : undefined },
     commands: {
         registerCommand: (name, fn) => { commands.set(name, fn); return disposable; },
         executeCommand: async (...args) => {
             executed.push(args);
-            if (args[0] === 'workbench.extensions.installExtension') installed = true;
+            if (args[0] === 'workbench.extensions.installExtension') { installed = true; install?.(); }
         },
     },
     DebugConfigurationProviderTriggerKind: { Initial: 1, Dynamic: 2 },
@@ -122,16 +125,20 @@ const directories = () => fs.readdirSync(process.env.TMPDIR).sort();
         assert.match(offers.at(-1), /CodeLLDB/);
         assert.deepEqual(directories(), []);
         choice = 'Install CodeLLDB';
-        setTimeout(() => fs.renameSync(`${lldb}.away`, lldb), 100);
+        install = () => fs.renameSync(`${lldb}.away`, lldb);
         // Its own download is still to come, and lands in a directory beside the one the window
-        // loaded it from (VSCodium): the start waits for it.
-        setTimeout(() => {
+        // loaded it from (VSCodium): the start waits for it. (Both follow from what the provider
+        // does, so they come after its first look however long its build takes.)
+        let downloaded = false;
+        download = () => setTimeout(() => {
             const copy = path.join(extensions, 'vadimcn.vscode-lldb-1.2.3');
             addAdapter(copy);
             fs.writeFileSync(path.join(copy, 'platform.ok'), '');
-        }, 400);
+            downloaded = true;
+        }, 100);
         const waited = await resolve();
         assert(waited, errors.join('\n'));
+        assert(downloaded, 'the start did not wait for the download');
         assert.deepEqual(executed.at(-1), ['workbench.extensions.installExtension', 'vadimcn.vscode-lldb']);
         assert.equal(await resolve({ ...config, args: '"unclosed' }), undefined);
         assert.match(errors.at(-1), /unbalanced/);
@@ -150,12 +157,11 @@ const directories = () => fs.readdirSync(process.env.TMPDIR).sort();
         assert.equal(resolved.cwd, directory);
         // Its adapter launches the program just built.
         const launch = async (c) => {
-            const sent = [];
             const { adapter } = await factory.createDebugAdapterDescriptor({ configuration: c });
-            adapter.onDidSendMessage((message) => sent.push(message));
+            // (the runner's time limit bounds an adapter that never answers)
+            const answer = new Promise((answered) => adapter.onDidSendMessage(answered));
             adapter.handleMessage({ seq: 1, type: 'request', command: 'launch', arguments: c });
-            for (let i = 0; i < 200 && !sent.length; i++) await new Promise((done) => setTimeout(done, 20));
-            return { adapter, launched: sent[0].body.echoed };
+            return { adapter, launched: (await answer).body.echoed };
         };
         const before = directories().length;
         const first = await launch(resolved);
