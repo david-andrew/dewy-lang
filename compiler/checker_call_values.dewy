@@ -11,7 +11,7 @@ from p"default_arguments.dewy" import (default_arg)
 from p"partial_checks.dewy" import (finish_partial)
 from p"checks_thin_expr.dewy" import (has_hole)
 from p"checks_call_errors.dewy" import (value_call_error)
-from p"ast.jo" import (dewy_param_kinds kid nkids nodes set_list)
+from p"ast.jo" import (decl_has_rest dewy_param_kinds kid nkids nodes set_list)
 from p"util.jo" import (intern)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"checker_expr.dewy" import (finish_arg)
@@ -47,13 +47,16 @@ value_call=(n:int64 callee:int64 args:array<int64> expected:int64=0):>int64=>$un
     }
     let na:HVWord=HVWord(types.ptr[ft].nargs)
     let keeps=if types.ptr[ft].kind =? 'fn_' {HVWord(types.ptr[ft].bits)} else {0}
-    if args.length not=? na and (keeps =? 0 or args.length >? na) {value_call_error(n ft args 1)}
+    # (a handle on a function with a rest parameter gathers the positional arguments left, as a
+    # direct call does)
+    let rest=keeps not=? 0 and decl_has_rest(HVWord(fns.ptr[keeps].decl))
+    if args.length not=? na and (keeps =? 0 or args.length >? na and not rest) {value_call_error(n ft args 1)}
     let named=false
     loop a in args {
         if nodes.ptr[a].kind =? 'namedarg' {named=true}
     }
     let final=args
-    if keeps not=? 0 and (named or args.length <? na) {
+    if keeps not=? 0 and (named or args.length <? na or rest) {
         return value_call_defaults(n callee ft keeps args)
     }
     if named {

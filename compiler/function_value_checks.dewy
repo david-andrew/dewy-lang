@@ -15,6 +15,7 @@ from p"numeric_library_types.dewy" import (is_nd)
 from p"refine_metadata.dewy" import (representation_type)
 from p"types.jo" import (fn_type_pack has_var prune targ tkind type_eq types)
 from p"checker_signature.dewy" import (fn_sig)
+from p"checker_type_entries.dewy" import (subst)
 from p"checks_call_errors.dewy" import (fn_has_defaults game_name_hint)
 from p"callable_checks.dewy" import (fn_adapts)
 from p"checker_state.dewy" import (psite_note)
@@ -35,7 +36,7 @@ from p"expr.jo" import (quantity_call_names)
 from p"coercion_queries.dewy" import (can_coerce)
 from p"checker_contexts.dewy" import (bound_here)
 from p"checks_compare_hints.dewy" import (bare_variant_hint)
-from p"ast.jo" import (NF_MUT has_flag kid nkids nodes)
+from p"ast.jo" import (NF_MUT NF_SPREAD add_flag decl_has_rest dewy_param_kinds has_flag kid nkids nodes)
 from p"decl_rows.dewy" import (decl_row)
 from p"effect_control.dewy" import effect_callback_error
 from p"ide.jo" import (ide_on)
@@ -110,7 +111,7 @@ fn_value=(n:int64 expected:int64 explicit_types:array<int64>=[] mod:int64=-1 clo
                 if not type_eq(binds[i] t) {ok=false}
             }
             if not ok {continue}
-            f=get_fn_inst(d binds nodes.ptr[n].pos)
+            f=get_fn_inst(d rest_value_binds(d binds) nodes.ptr[n].pos)
             break
         }
         else if explicit_types.length >? 0 {
@@ -126,9 +127,9 @@ fn_value=(n:int64 expected:int64 explicit_types:array<int64>=[] mod:int64=-1 clo
             selected=d
             selected_binds=binds
         }
-        else if not sig.generic and decls.length =? 1 {f=get_fn_inst(d [] nodes.ptr[n].pos)}
+        else if not sig.generic and decls.length =? 1 {f=get_fn_inst(d rest_value_binds(d []) nodes.ptr[n].pos)}
     }
-    if selected not=? 0 {f=get_fn_inst(selected selected_binds nodes.ptr[n].pos)}
+    if selected not=? 0 {f=get_fn_inst(selected rest_value_binds(selected selected_binds) nodes.ptr[n].pos)}
     # (a function whose parameters accept the expected ones and whose result
     # fits the expected result stands in through a wrapper: `@f` with
     # f:(x:int64|string):>uint64? where <(x:int64):>uint64?|E> is expected)
@@ -190,7 +191,11 @@ fn_value=(n:int64 expected:int64 explicit_types:array<int64>=[] mod:int64=-1 clo
     # (with no contract to fit, the handle keeps the function's defaults:
     # `g = @f` then `g(1)` fills f's later parameters as `f(1)` would)
     let keeps:FunctionValueChecksWord=0
-    if et =? 0 and closure =? 0 and fn_has_defaults(d) {keeps=f}
+    # (and a rest parameter's: `g = @total` then `g(1 2 3)` gathers them as `total(1 2 3)` would)
+    # An unbound type variable is no contract either: a callback inferred from it (`apply = (g) => g(1 2)`)
+    # keeps them too.
+    let open=et =? 0 or tkind(prune(expected)) =? 'var'
+    if open and closure =? 0 and (fn_has_defaults(d) or decl_has_rest(d)) {keeps=f}
     let labels=if et not=? 0 and types.ptr[et].kind =? 'fn_' {FunctionValueChecksWord(types.ptr[et].st)} else {decl_fn_labels(d)}
     let gives_pack=fns.ptr[f].pack not=? 0 or is_values(prune(FunctionValueChecksWord(fns.ptr[f].ret)))
     if et not=? 0 and types.ptr[et].kind =? 'fn_' and fn_type_pack(et) not=? gives_pack {
@@ -213,4 +218,21 @@ fn_value=(n:int64 expected:int64 explicit_types:array<int64>=[] mod:int64=-1 clo
     nodes[n].type = int32<overflow='wrap'>(t)
     if dir_runtime_policies.length not=? 0 and setting_value_needed(n) {return setting_value_named(n t expected)}
     t
+}
+
+# A function value of a function with a rest parameter is its instance for an array of any length
+# (the one a spread `total(ys...)` calls, argument_order's rest_inst_binds): the rest parameter's
+# array type follows the type arguments. A rest function's body is checked only in such instances.
+rest_value_binds=(d:int64 binds:array<int64>):>array<int64>=>$unsafe {
+    if not decl_has_rest(d) {return binds}
+    let kinds=dewy_param_kinds.get(d) ?? []
+    let params=fn_sig(d).params
+    loop i in 0.. and kind in kinds {
+        if kind not=? 3 or i >=? params.length {continue}
+        let t=prune(subst(params[i] binds))
+        if tkind(t) not=? 'array' {return binds}
+        add_flag(kid(d i) NF_SPREAD)
+        return [binds... t]
+    }
+    binds
 }
