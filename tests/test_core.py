@@ -2136,7 +2136,7 @@ def test_core_applications(compiler, tmp_path, name, target, release):
     if target == 'wasm':
         flags += ['--target', 'wasm32']
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=patience(30), check=False)
+                           capture_output=True, text=True, timeout=patience(120), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     command = [binary, '1000']
     if target == 'wasm':
@@ -2148,8 +2148,9 @@ def test_core_applications(compiler, tmp_path, name, target, release):
         runner = tmp_path / f'{name}.cjs'
         runner.write_text('const dewyArgs = process.argv.slice(1);\n' + '\n'.join(scripts.parts))
         command = [node, runner, '1000']
-    # The wasm broadcast workload can take nearly 10 s before shared-host contention.
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(30), check=False)
+    # (the limits only catch a hang: the wasm broadcast run takes some 5 s of processor time, and
+    # many times that in wall time on a loaded machine)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(120), check=False)
     assert ran.returncode == 0, ran.stdout + ran.stderr
     checksum, elapsed = map(int, ran.stdout.split())
     assert checksum == CHECKSUMS_1000[name]
