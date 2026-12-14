@@ -1014,6 +1014,22 @@ fact_extremum=(@s:FactState n:NumericWord a:NumericWord b:NumericWord lower:bool
     # wide intermediate has no interval on this scale.
     if fact_type(ntype(n)) =? T_U64 and (x.wide or y.wide) {return fact_unmodeled(@s n 'unsupported')}
     let r=if lower {FactBound(min(x.lo y.lo) min(x.hi y.hi))} else {FactBound(max(x.lo y.lo) max(x.hi y.hi))}
+    # Each end of the result is an end of one operand. `min`'s low end is the
+    # lower of both low ends, so it is real (finite, or a fixed-width host's)
+    # when both are; its high end is at most either high end, so one real end
+    # suffices (`max` the other way round). With both ends real the result is
+    # a finite word value, even beside a wide operand: `min(cap t + e)` with
+    # `cap:int64` and `e >? 0`. (Assumption: a wide bound's MIN/MAX ends are
+    # infinite and its other ends real; fact_host_endpoint decides the rest.)
+    let lo_real=if lower {fact_extremum_real_end(s a x false) and fact_extremum_real_end(s b y false)} else {fact_extremum_real_end(s a x false) or fact_extremum_real_end(s b y false)}
+    let hi_real=if lower {fact_extremum_real_end(s a x true) or fact_extremum_real_end(s b y true)} else {fact_extremum_real_end(s a x true) and fact_extremum_real_end(s b y true)}
+    if lo_real and hi_real and (x.wide or y.wide or fact_type(ntype(n)) =? T_MATH_INT) and fact_type(ntype(n)) not=? T_U64 {
+        r.nz=r.lo >? 0 or r.hi <? 0 or x.nz and y.nz
+        let t=if fact_type(ntype(n)) =? T_MATH_INT {T_INT} else {ntype(n)}
+        let w=fact_new(@s r FactTerm('eof' a b n t))
+        fact_extremum_rows(@s w a b n lower)
+        return w
+    }
     # A wide side uses MIN/MAX as infinity. Clamping can replace both with
     # finite endpoints, even when the clamped intermediate exceeded a word.
     r.wide=(x.wide or y.wide) and (r.lo =? FACT_MIN or r.hi =? FACT_MAX)
@@ -1032,6 +1048,20 @@ fact_extremum=(@s:FactState n:NumericWord a:NumericWord b:NumericWord lower:bool
         }
     }
     let v=fact_new(@s r FactTerm('eof' a b n fact_hull_type(ntype(n) s a s b)))
+    fact_extremum_rows(@s v a b n lower)
+    v
+}
+# One end of an extremum operand is real: finite, or a MIN/MAX end that a
+# fixed-width host value or a current guard makes real. A wide bound's MIN/MAX
+# ends are infinite. O(fact_host_endpoint).
+fact_extremum_real_end=(s:FactState v:NumericWord b:FactBound upper:bool):>bool=>{
+    let at_end=if upper {b.hi =? FACT_MAX} else {b.lo =? FACT_MIN}
+    if not at_end {return true}
+    not b.wide and fact_host_endpoint(s v upper)
+}
+# The rows of `v = min(a b)` (or max): below (above) each operand, and the
+# other side when both operands obey it.
+fact_extremum_rows=(@s:FactState v:NumericWord a:NumericWord b:NumericWord n:NumericWord lower:bool):>void=>{
     if lower {
         fact_difference(@s v a 0 n)
         fact_difference(@s v b 0 n)
@@ -1060,7 +1090,6 @@ fact_extremum=(@s:FactState n:NumericWord a:NumericWord b:NumericWord lower:bool
             else if not lower and fact_compare(s 'le' other peer) =? 1 {fact_difference(@s v peer 0 n)}
         }
     }
-    v
 }
 fact_rational_zero_test=(n:NumericWord):>NumericWord=>$unsafe {
     if nodes.ptr[n].kind not=? 'call' or nodes.ptr[n].aux not=? 0 or nodes.ptr[n].sym <=? 0 or nkids(n) not=? 2 {return -1}
