@@ -323,11 +323,12 @@ ide_fn_sig=(f:IdeDeclWord):>string=>$unsafe {
     }
     loop i in [start..fns.ptr[f].ptypes.length) {
         if i >? start {s=if dewy {"{s} "} else {"{s}, "}}
-        # (a rest parameter as written, `...dims:int64`: its element type, not the array it gathers)
+        # (a rest parameter as written, `...dims:array<int64>`: its container, not the fixed array an
+        # instance takes)
         let kinds=if dewy {dewy_param_kinds.get(d) ?? []} else {[]}
         let rest=i <? kinds.length and kinds[i] =? 3
         let pt=zonk(fns.ptr[f].ptypes[i])
-        if rest and (tkind(pt) =? 'array' or tkind(pt) =? 'fixed') {pt=telem(prune(pt))}
+        let written=if rest and tkind(pt) =? 'fixed' {"array<{ide_type_str(telem(prune(pt)))}>"} else {ide_type_str(pt)}
         if i <? nkids(d) {
             if has_flag(kid(d i) NF_MUT) {s=if dewy {"{s}@"} else {"{s}mut "}}
             if rest {s="{s}..."}
@@ -336,7 +337,7 @@ ide_fn_sig=(f:IdeDeclWord):>string=>$unsafe {
             s="{s}{pn}:"
             if not dewy {s="{s} "}
         }
-        s="{s}{ide_type_str(pt)}"
+        s="{s}{written}"
         if dewy and i <? nkids(d) and nodes.ptr[kid(d i)].b not=? 0 {s="{s}={ide_default_text(kid(d i))}"}
     }
     s="{s})"

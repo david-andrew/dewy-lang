@@ -38,7 +38,7 @@ ts_subst=(t0:SWord targs:array<int64>):>SWord=>$unsafe {
         loop i in [0..SWord(ts_inputs[0].types[0].ptr[t].nargs)) {a.push(ts_subst(tu_targ(t  i)  targs))}
         if k =? 'tuple' {return tb_mk_tuple(a  ts_inputs[0].types[0].ptr[t].sign)}
         if k =? 'cfn' {return tb_mk_cfn(a  ts_subst(SWord(ts_inputs[0].types[0].ptr[t].elem)  targs))}
-        return tb_mk_fn(a  ts_subst(SWord(ts_inputs[0].types[0].ptr[t].elem)  targs)  SWord(ts_inputs[0].types[0].ptr[t].mutmask)  SWord(ts_inputs[0].types[0].ptr[t].st)  0  ts_inputs[0].types[0].ptr[t].sign)
+        return tb_mk_fn(a  ts_subst(SWord(ts_inputs[0].types[0].ptr[t].elem)  targs)  SWord(ts_inputs[0].types[0].ptr[t].mutmask)  SWord(ts_inputs[0].types[0].ptr[t].st)  ts_rest_mark(t)  ts_inputs[0].types[0].ptr[t].sign)
     }
     if k =? 'struct_' or k =? 'enum_' {
         let si=SWord(ts_inputs[0].types[0].ptr[t].st)
@@ -71,7 +71,7 @@ ts_partial=(pat0:SWord @binds:array<int64>):>SWord=>$unsafe {
         let a:array<int64>=[]
         loop i in [0..SWord(ts_inputs[0].types[0].ptr[pat].nargs)) {a.push(ts_partial(tu_targ(pat  i) @binds))}
         if k =? 'tuple' {return tb_mk_tuple(a  ts_inputs[0].types[0].ptr[pat].sign)}
-        return tb_mk_fn(a  ts_partial(SWord(ts_inputs[0].types[0].ptr[pat].elem) @binds)  SWord(ts_inputs[0].types[0].ptr[pat].mutmask)  SWord(ts_inputs[0].types[0].ptr[pat].st)  0  ts_inputs[0].types[0].ptr[pat].sign)
+        return tb_mk_fn(a  ts_partial(SWord(ts_inputs[0].types[0].ptr[pat].elem) @binds)  SWord(ts_inputs[0].types[0].ptr[pat].mutmask)  SWord(ts_inputs[0].types[0].ptr[pat].st)  ts_rest_mark(pat)  ts_inputs[0].types[0].ptr[pat].sign)
     }
     if k =? 'struct_' or k =? 'enum_' {
         let si=SWord(ts_inputs[0].types[0].ptr[pat].st)
@@ -101,4 +101,12 @@ ts_ref_subst=(predicate:SWord args:array<int64> zonking:bool=false):>SWord=>$uns
     let result=ref_atoms_intern(@ts_refinements[0].predicates[0] atoms)
     ts_refinements[0].copy_span(predicate result)
     result
+}
+
+# (a function type's rest mark, bits below zero, is part of its shape and survives substitution;
+# a kept function, bits above zero, does not)
+ts_rest_mark=(t:SWord):>SWord=>$unsafe {
+    let b=SWord(ts_inputs[0].types[0].ptr[t].bits)
+    if ts_inputs[0].types[0].ptr[t].kind =? 'fn_' and b <? 0 {return b}
+    0
 }

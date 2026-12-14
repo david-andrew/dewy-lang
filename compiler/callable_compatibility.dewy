@@ -1,6 +1,7 @@
 $runtime_checks
 from p"checked_expression_nodes.dewy" import (type_node_of)
-from p"ast.jo" import (NF_MUT add_flag has_flag kid kids mk nkids nodes set_list)
+from p"ast.jo" import (NF_MUT add_flag decl_has_rest dewy_param_kinds has_flag kid kids mk nkids nodes set_list)
+from p"check.jo" import (fns)
 from p"checker_source_positions.dewy" import (dewy_at)
 from p"coercion_queries.dewy" import (can_coerce)
 from p"checker_expr.dewy" import (check_expr)
@@ -54,7 +55,11 @@ callable_fits=(source:CallableCompatWord target:CallableCompatWord):>bool=>{
     # One result holding an array and several returned values have different ABIs.
     if types[src].sign not=? types[dst].sign {return false}
     if types[src].mutmask not=? types[dst].mutmask or types[src].nargs not=? types[dst].nargs {return false}
-    if types[dst].bits not=? 0 and types[src].bits not=? types[dst].bits {return false}
+    # (a kept function's defaults must be the same function's; a rest type takes only a function
+    # that gathers at the same parameter, `@total` into `(...xs:int64:>int64)`)
+    let db=CallableCompatWord(types[dst].bits)
+    if db >? 0 and types[src].bits not=? types[dst].bits {return false}
+    if db <? 0 and fn_rest_index(src) not=? -db - 1 {return false}
     loop i in [0..CallableCompatWord(types[src].nargs)) {
         if types[src].mutmask & int32(CallableCompatWord(1) << (i & 63)) not=? 0 {
             if not type_eq(targ(src i) targ(dst i)) {return false}
@@ -123,4 +128,21 @@ lambda_widen_param=(lam:CallableCompatWord i:CallableCompatWord):>void=>{
         loop st in kids(body) {stmts.push(st)}
         set_list(body stmts)
     } else {nodes[lam].b=int32(bc_block([d bc_stmt(body pos)] pos))}
+}
+
+# Which parameter of function type t gathers the positional arguments left (`...xs:T`): a rest
+# type's mark (bits -(index + 1)), or the rest parameter of the function a handle keeps; -1 for
+# none. O(parameters).
+fn_rest_index=(t0:CallableCompatWord):>int64=>$unsafe {
+    let t=callable_base(prune(t0))
+    if t =? 0 or types.ptr[t].kind not=? 'fn_' {return -1}
+    let b=CallableCompatWord(types.ptr[t].bits)
+    if b <? 0 {return -b - 1}
+    if b =? 0 {return -1}
+    let d=CallableCompatWord(fns.ptr[b].decl)
+    if d =? 0 or not decl_has_rest(d) {return -1}
+    loop i in 0.. and kind in (dewy_param_kinds.get(d) ?? []) {
+        if kind =? 3 {return i}
+    }
+    -1
 }

@@ -90,6 +90,8 @@ fn_value=(n:int64 expected:int64 explicit_types:array<int64>=[] mod:int64=-1 clo
         loop i in 0.. and t in explicit_types {binds[i] = t}
         if et not=? 0 and (types.ptr[et].kind =? 'fn_' or types.ptr[et].kind =? 'cfn') {
             if FunctionValueChecksWord(types.ptr[et].nargs) not=? nkids(d) {continue}
+            # (a rest type takes a function whose rest parameter is at the same place)
+            if types.ptr[et].kind =? 'fn_' and types.ptr[et].bits <? 0 and decl_rest_index(d) not=? -FunctionValueChecksWord(types.ptr[et].bits) - 1 {continue}
             let ok=true
             loop i in [0..FunctionValueChecksWord(types.ptr[et].nargs)) {
                 let r=match_type(sig.params[i] targ(et i) @binds 0)
@@ -196,6 +198,8 @@ fn_value=(n:int64 expected:int64 explicit_types:array<int64>=[] mod:int64=-1 clo
     # keeps them too.
     let open=et =? 0 or tkind(prune(expected)) =? 'var'
     if open and closure =? 0 and (fn_has_defaults(d) or decl_has_rest(d)) {keeps=f}
+    # (into a rest type the handle has that type's mark)
+    if et not=? 0 and types.ptr[et].kind =? 'fn_' and types.ptr[et].bits <? 0 {keeps=FunctionValueChecksWord(types.ptr[et].bits)}
     let labels=if et not=? 0 and types.ptr[et].kind =? 'fn_' {FunctionValueChecksWord(types.ptr[et].st)} else {decl_fn_labels(d)}
     let gives_pack=fns.ptr[f].pack not=? 0 or is_values(prune(FunctionValueChecksWord(fns.ptr[f].ret)))
     if et not=? 0 and types.ptr[et].kind =? 'fn_' and fn_type_pack(et) not=? gives_pack {
@@ -235,4 +239,12 @@ rest_value_binds=(d:int64 binds:array<int64>):>array<int64>=>$unsafe {
         return [binds... t]
     }
     binds
+}
+
+# (the index of declaration d's rest parameter, -1 for none)
+decl_rest_index=(d:int64):>int64=>$unsafe {
+    loop i in 0.. and kind in (dewy_param_kinds.get(d) ?? []) {
+        if kind =? 3 {return i}
+    }
+    -1
 }

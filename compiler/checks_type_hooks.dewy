@@ -11,7 +11,7 @@ from p"error_ops.dewy" import (nominal_descends)
 from p"refine_rare.dewy" import (ref_record_entry_contracts ref_holder_candidate ref_atoms ref_generator_element_nonnegative ref_membership_seen ref_projection_type ref_signature_dims ref_signature_dims_enter ref_signature_dims_leave)
 from p"checks_thin.dewy" import (jd)
 from p"@lib/core/str.jo" import (starts_with)
-from p"ast.jo" import (NF_CHECKED NF_EXTERN NF_LITERAL NF_MUT add_flag clone has_flag kid kid2 kids lists mk nkids nkids2 nodes set_list)
+from p"ast.jo" import (NF_CHECKED NF_EXTERN NF_LITERAL NF_MUT add_flag clone dewy_param_kinds has_flag kid kid2 kids lists mk nkids nkids2 nodes set_list)
 from p"check.jo" import (FK_INIT FK_NORMAL check_scopes ctxs cx fns lib_dir prelude refine_deferred syms target_wasm)
 from p"checker_symbol_spelling.dewy" import (sanitize)
 from p"checker_lazy_body.dewy" import (load_body)
@@ -55,6 +55,7 @@ from p"types.jo" import (T_NEVER T_VOID mk_type fields prune soa_decl struct_tar
 from p"type_ops.dewy" import (dt is_soa mk_param plain_problem soa_inst type_str union_alias_note zonk)
 from p"util.jo" import (err_notes files intern name_of pl_inst_decls pl_on pos_file pos_in_lib)
 from p"diagnostic_exit.dewy" import (fatal)
+from p"set_type_queries.dewy" import (is_dewy_set_type)
 from p"warn_if_ops.dewy" import (wi_read_decl)
 from p"refine_metadata.dewy" import (ref_storage_contract ref_validate_signature ref_intern)
 from p"refine.jo" import (ref_predicates)
@@ -373,6 +374,8 @@ signature_finish=(decl:int64 @sig:FnSig shaped:bool mask:int64):>void=>$unsafe {
     if has_shape {sig.ret=int32<overflow='wrap'>(nd_signature(decl @sig.params int64(sig.ret)))}
     if refine_active and not all_prim {ref_record_entry_contracts(decl @sig.params)}
     if result_active {result_signature(decl sig.params int64(sig.ret))}
+    # (a rest parameter names its container, `...xs:array<int>`: rest_containers)
+    if dewy_param_kinds.length >? 0 and dewy_param_kinds.has(decl) {rest_signature_check(decl sig.params)}
     if proof_active and proof_decls.length >? 0 and proof_decls.has(decl) {
         if sig.ret not=? 0 and sig.ret not=? T_VOID {fatal(nodes.ptr[decl].pos "$proof cannot return a value")}
         sig.ret=int32<overflow='wrap'>(T_VOID)
@@ -589,5 +592,34 @@ instance_attributes=(decl:int64 f:int64 zt:array<int64> use_pos:int64):>void=>$u
         ffi_check_signature(f decl)
         loop t in fns.ptr[f].ptypes {check_c_boxes(t nodes.ptr[decl].pos)}
         if fns.ptr[f].ret not=? 0 {check_c_boxes(TypeHookWord(fns.ptr[f].ret) nodes.ptr[decl].pos)}
+    }
+}
+
+# A rest parameter's type is the container its arguments are gathered into, `...xs:array<int>`
+# or `...xs:set<int>`: built from the positional arguments left (partial_checks' rest_bundle).
+# O(1).
+rest_container_ok=(t0:TypeHookWord):>bool=>$unsafe {
+    let t=prune(t0)
+    let k=types.ptr[t].kind
+    k =? 'array' or k =? 'fixed' or is_dewy_set_type(t)
+}
+# An element type alone, `...xs:int`, is an error naming the container to write. O(1).
+rest_container_check=(t:TypeHookWord name:TypeHookWord pos:TypeHookWord):>void=>$unsafe {
+    if rest_container_ok(t) {return}
+    let written=dt(t)
+    let label=if name not=? 0 and name_of(name) not=? "_" {name_of(name)} else {""}
+    let colon=if label not=? "" {":"} else {""}
+    fatal(pos "a rest parameter's type is the container it gathers into, not its element type: write `...{label}{colon}array<{written}>` (or `set<{written}>`)")
+}
+# A declared function's rest parameter (dewy_param_kinds' 3) as written, once its signature is
+# built (an unwritten one, `...rest`, takes the array its call gathers). O(parameters) for a
+# function that has one.
+rest_signature_check=(decl:TypeHookWord params:array<int64>):>void=>$unsafe {
+    let kinds=dewy_param_kinds.get(decl) ?? []
+    loop i in 0.. and kind in kinds {
+        if kind =? 3 and i <? params.length and nodes.ptr[kid(decl i)].a not=? 0 {
+            let p=kid(decl i)
+            rest_container_check(params[i] TypeHookWord(nodes.ptr[p].name) nodes.ptr[p].pos)
+        }
     }
 }

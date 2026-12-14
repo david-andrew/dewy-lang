@@ -7550,8 +7550,8 @@ rd_dc_function_literal=(@reader_ctx:ParserContext @reader_nodes:array<Node> name
     # (`... by:int64`: a bare `...` ends the positional run; the parameters after it are named
     # only, dewy_param_kinds)
     let keyword_only:bool=false
-    # (`...rest:T`: a rest parameter, kind 3, collects the remaining positional arguments into an
-    # array<T>; the parameters after it are keyword-only)
+    # (`...rest:C`: a rest parameter, kind 3, collects the remaining positional arguments into its
+    # container type C, `array<T>` or `set<T>`; the parameters after it are keyword-only)
     let rest_seen:bool=false
     let kinds_at:int64=reader_ctx.reader.dc_kinds.length
     let any_kind:bool=false
@@ -7745,12 +7745,6 @@ rd_dc_function_literal=(@reader_ctx:ParserContext @reader_nodes:array<Node> name
             reader_ctx.reader.dc_parameter_type = false
             if (annotation =? 0) {
                 return 0
-            }
-            if rest {
-                # (`...rest:T` is an array<T>)
-                let listed:int64=node_mk(@reader_nodes 'tarray' reader_nodes.ptr[annotation].pos)
-                reader_nodes.ptr[listed].a = int32<overflow='wrap'>(annotation)
-                annotation = listed
             }
             reader_nodes.ptr[p].a = int32<overflow='wrap'>(annotation)
             # (`value:int64 ...`: the positional run ends after this parameter; `...rest` attached
@@ -7981,6 +7975,10 @@ rd_dc_function_literal=(@reader_ctx:ParserContext @reader_nodes:array<Node> name
 # A function type's parameter: `x:T`, `@y:U`, `T` or `@T`. Its result's `:>` may follow.
 rd_dc_function_param=(@reader_ctx:ParserContext @reader_nodes:array<Node> @types_:array<int64> @labels:array<int64>):>bool=>$unsafe {
     let first:DewyLexeme=reader_ctx.tokens[reader_ctx.at]
+    # (`...xs:C` attached, as in a definition: a rest parameter, its container type C marked
+    # NF_SPREAD for checker_resolve's ct_resolve_fn)
+    let rest:bool=first.symbol =? 'ellipsis' and not reader_ctx.tokens[int64<overflow='wrap'>(reader_ctx.at) + 1].space
+    if rest {reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)}
     let place:bool=rd_dn_accept(@reader_ctx 'at')
     let label:DewyLexeme=reader_ctx.tokens[reader_ctx.at]
     let labeled:bool=rd_dc_function_label_at(@reader_ctx reader_ctx.at)
@@ -7997,6 +7995,15 @@ rd_dc_function_param=(@reader_ctx:ParserContext @reader_nodes:array<Node> @types
     }
     if place {
         rd_add_flag(@reader_nodes t NF_MUT);
+    }
+    if rest {
+        loop earlier in types_ {
+            if rd_has_flag(@reader_nodes earlier NF_SPREAD) {
+                rd_dc_hint(@reader_ctx rd_mkpos(reader_ctx.file first.start) "a function type has at most one rest parameter (`...xs:array<T>`)");
+                return false
+            }
+        }
+        rd_add_flag(@reader_nodes t NF_SPREAD);
     }
     if (labeled and (rd_dc_word(@reader_ctx int64<overflow='wrap'>(label.name)) not=? DC_HOLE)) {
         loop earlier in labels {
@@ -8129,7 +8136,7 @@ rd_dc_type_inside=(@reader_ctx:ParserContext @reader_nodes:array<Node> angled:bo
     if ((token.symbol =? 'lparen') and (reader_ctx.tokens[(int64<overflow='wrap'>(rd_dc_closing(@reader_ctx reader_ctx.at)) + 1)].symbol =? 'returns')) {
         return rd_dc_function_type(@reader_ctx @reader_nodes angled)
     }
-    if ((token.symbol =? 'at') or rd_dc_function_label_at(@reader_ctx reader_ctx.at)) {
+    if ((token.symbol =? 'at') or rd_dc_function_label_at(@reader_ctx reader_ctx.at) or ((token.symbol =? 'ellipsis') and (not reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 1)].space))) {
         return rd_dc_function_lone(@reader_ctx @reader_nodes angled)
     }
     let n:int64=rd_dc_annotation(@reader_ctx @reader_nodes 40)

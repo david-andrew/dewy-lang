@@ -209,6 +209,7 @@ RESOLVE_JO = {
         'pack_result_count': 'pack_result_count = (tn: int) -> int: pack_count(tn)',
         'resolve_type_contract': 'resolve_type_contract = (tn: int, base: int, ps: int[], names: int[], mm: int) -> int: contract(tn, base, ps, names, mm)',
         'resolve_type_pack_error': 'resolve_type_pack_error = (tn: int): pack_error(tn)',
+        'rest_container_check': 'rest_container_check = (t: int, name: int, pos: int): pass',
     },
     'types.jo': {
         'policy_int': 'policy_int = (base: int, policy: int, pos: int) -> int: policy_type(base, policy, pos)',

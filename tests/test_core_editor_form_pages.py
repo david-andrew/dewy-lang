@@ -63,7 +63,7 @@ def test_arguments_typed_choose_the_form(session):
 def test_the_annotation_assigned_to_chooses_the_form(session):
     line = 'let g:array<float64 length=[size size]> = zeros('
     labels, active, _ = pages(ask(session, 'textDocument/signatureHelp', line, 'zeros('))
-    assert labels[active] == 'zeros=(...dims:int64<(>=? 0)>):>array<float64 length=[…]>', (labels, active)
+    assert labels[active] == 'zeros=(...dims:array<int64<(>=? 0)>>):>array<float64 length=[…]>', (labels, active)
     line = 'let g:array<int64 length=[size size]> = zeros()'
     labels, active, _ = pages(ask(session, 'textDocument/signatureHelp', line, 'zeros('))
     assert 'int64 length' in labels[active] and 'float64' not in labels[active], (labels, active)
@@ -74,7 +74,7 @@ def test_the_annotation_assigned_to_chooses_the_form(session):
 
 def test_hover_lists_only_the_forms_that_fit(session):
     hover = ask(session, 'textDocument/hover', 'grid = zeros<0|1>(size size)', 'zeros<', 1)['contents']['value']
-    assert hover.startswith('```dewy\nzeros=(...dims:int64<(>=? 0)>):>array<0 | 1 length=[…]>\n```'), hover
+    assert hover.startswith('```dewy\nzeros=(...dims:array<int64<(>=? 0)>>):>array<0 | 1 length=[…]>\n```'), hover
     assert 'Form 4 of 4, the only one that fits this call.' in hover, hover
     assert 'zeros=(n:int64):>array<float64>' not in hover, hover
     hover = ask(session, 'textDocument/hover', 'g = zeros(size size)', 'zeros(', 1)['contents']['value']

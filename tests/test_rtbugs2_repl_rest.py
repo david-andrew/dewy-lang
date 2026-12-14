@@ -15,13 +15,13 @@ def piped(compiler, tmp_path, source, text):
 
 
 def test_rest_function_called_at_the_prompt(compiler, tmp_path):
-    ran = piped(compiler, tmp_path, 'tot = (...xs:int):>int => xs.length + sum(xs)\n', 'tot(1 2)\ntot()\n')
+    ran = piped(compiler, tmp_path, 'tot = (...xs:array<int>):>int => xs.length + sum(xs)\n', 'tot(1 2)\ntot()\n')
     assert ran.returncode == 0 and not ran.stderr, ran.stdout + ran.stderr
     assert ran.stdout.splitlines() == ['5', '0']
 
 
 def test_rest_parameter_named_like_a_list_global(compiler, tmp_path):
-    source = 'let xs = [10 20 30]\ntot = (...xs:int):>int => xs.length\n'
+    source = 'let xs = [10 20 30]\ntot = (...xs:array<int>):>int => xs.length\n'
     ran = piped(compiler, tmp_path, source, 'tot(1 2)\nxs.length\n')
     assert ran.returncode == 0 and not ran.stderr, ran.stdout + ran.stderr
     assert ran.stdout.splitlines() == ['2', '3']

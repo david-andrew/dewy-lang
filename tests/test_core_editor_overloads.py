@@ -45,11 +45,11 @@ def test_hover_shows_the_form_used_then_the_others(session):
     text = hover(client, path, 'zeros(size)', 1)
     assert text.startswith('```dewy\nzeros=(n:int64):>array<float64>\n```'), text
     assert 'Form 1 of 4' in text, text
-    assert 'zeros=<T>(...dims:int64<(>=? 0)>):>array<T length=[…]>' in text, text
+    assert 'zeros=<T>(...dims:array<int64<(>=? 0)>>):>array<T length=[…]>' in text, text
     assert 'at any rank' in text, text
     # (a generic form after type arguments: named, its refinements as written)
     text = hover(client, path, 'zeros<int64>', 1)
-    assert text.startswith('```dewy\nzeros=(...dims:int64<(>=? 0)>):>array<int64 length=[…]>\n```'), text
+    assert text.startswith('```dewy\nzeros=(...dims:array<int64<(>=? 0)>>):>array<int64 length=[…]>\n```'), text
     # (only it takes a type argument and any number of dimensions)
     assert 'Form 4 of 4, the only one that fits this call.' in text and 'zeros=(n:int64):>array<float64>' not in text, text
     assert '<refinement>' not in text, text
@@ -72,14 +72,14 @@ def test_signature_help_offers_every_form(session):
     result = signature(client, path, SOURCE, 'zeros(size)', len('zeros('), 2)
     labels = [s['label'] for s in result['signatures']]
     assert len(labels) == 4 and result['activeSignature'] == 0, result
-    assert labels[1] == 'zeros=(...dims:int64<(>=? 0)>):>array<float64 length=[…]>', labels
+    assert labels[1] == 'zeros=(...dims:array<int64<(>=? 0)>>):>array<float64 length=[…]>', labels
     params = result['signatures'][1]['parameters']
-    assert [labels[1][a:b] for a, b in (p['label'] for p in params)] == ['...dims:int64<(>=? 0)>']
+    assert [labels[1][a:b] for a, b in (p['label'] for p in params)] == ['...dims:array<int64<(>=? 0)>>']
     # (after type arguments: the generic forms only, from the one the call resolves to, as it is used)
     result = signature(client, path, SOURCE, 'zeros<int64>(size size)', len('zeros<int64>(size '), 3)
     assert result is not None and len(result['signatures']) == 2, result
     assert result['activeSignature'] == 1, result
-    assert result['signatures'][1]['label'] == 'zeros=(...dims:int64<(>=? 0)>):>array<int64 length=[…]>', result
+    assert result['signatures'][1]['label'] == 'zeros=(...dims:array<int64<(>=? 0)>>):>array<int64 length=[…]>', result
     assert all('<refinement>' not in s['label'] for s in result['signatures']), result
     # (while typing: the first form whose parameters reach the argument being typed)
     typing = SOURCE.replace('let a = zeros(size)', 'let a = zeros(size ')

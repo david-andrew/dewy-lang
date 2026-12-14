@@ -12,11 +12,13 @@ from p"partial_checks.dewy" import (finish_partial)
 from p"checks_thin_expr.dewy" import (has_hole)
 from p"checks_call_errors.dewy" import (value_call_error)
 from p"ast.jo" import (decl_has_rest dewy_param_kinds kid nkids nodes set_list)
-from p"util.jo" import (intern)
+from p"util.jo" import (intern name_of)
 from p"diagnostic_exit.dewy" import (fatal)
+from p"set_type_queries.dewy" import (is_dewy_set_type)
+from p"checks_builders.dewy" import (bc_call)
 from p"checker_expr.dewy" import (finish_arg)
 from p"types.jo" import (prune targ types)
-from p"type_ops.dewy" import (fn_label_names)
+from p"type_ops.dewy" import (dt fn_label_names)
 from p"check.jo" import (fns)
 from p"ide_index.dewy" import (never_cascade)
 from p"poly_closure.jo" import (poly_families)
@@ -46,10 +48,12 @@ value_call=(n:int64 callee:int64 args:array<int64> expected:int64=0):>int64=>$un
         value_call_error(n ft args 0)
     }
     let na:HVWord=HVWord(types.ptr[ft].nargs)
-    let keeps=if types.ptr[ft].kind =? 'fn_' {HVWord(types.ptr[ft].bits)} else {0}
-    # (a handle on a function with a rest parameter gathers the positional arguments left, as a
-    # direct call does)
+    let keeps=if types.ptr[ft].kind =? 'fn_' and types.ptr[ft].bits >? 0 {HVWord(types.ptr[ft].bits)} else {0}
+    # (a handle on a function with a rest parameter, or a value of a rest type `(...xs:T:>R)`,
+    # gathers the positional arguments left, as a direct call does)
     let rest=keeps not=? 0 and decl_has_rest(HVWord(fns.ptr[keeps].decl))
+    let rest_at=if keeps =? 0 and types.ptr[ft].kind =? 'fn_' and types.ptr[ft].bits <? 0 {-HVWord(types.ptr[ft].bits) - 1} else {-1}
+    if rest_at >=? 0 {return value_call_rest(n callee ft rest_at args)}
     if args.length not=? na and (keeps =? 0 or args.length >? na and not rest) {value_call_error(n ft args 1)}
     let named=false
     loop a in args {
@@ -107,7 +111,7 @@ value_call_defaults=(n:int64 callee:int64 ft:int64 f:int64 args:array<int64>):>i
         hasdef.push(nodes.ptr[kid(decl i)].b not=? 0)
     }
     let mapped:array<int64>=[]
-    let message=map_args(pnames hasdef args @mapped dewy_param_kinds.get(decl) ?? [])
+    let message=map_args(pnames hasdef args @mapped (dewy_param_kinds.get(decl) ?? []) true decl)
     if message not=? "" {fatal(nodes.ptr[n].pos message)}
     let final:array<int64>=[]
     let mm=HVWord(types.ptr[ft].mutmask)
@@ -141,4 +145,44 @@ value_call_defaults=(n:int64 callee:int64 ft:int64 f:int64 args:array<int64>):>i
     let result=refine_read_type(HVWord(types.ptr[ft].elem))
     nodes.ptr[n].type = int32(result)
     refine_read_type(HVWord(types.ptr[ft].elem))
+}
+
+# A call through a value of a rest type, `g:(...xs:int64:>int64)` then `g(1 ys... 3)`: the
+# parameters before the rest one bind by position, the positional arguments left (spreads
+# included) gather into its array, as map_args gathers them for a declared function, and those
+# after it are named. O(arguments).
+value_call_rest=(n:int64 callee:int64 ft:int64 rest_at:int64 args:array<int64>):>int64=>$unsafe {
+    let na:HVWord=HVWord(types.ptr[ft].nargs)
+    let labels=if types.ptr[ft].st not=? 0 {fn_label_names(HVWord(types.ptr[ft].st) na)} else {[]}
+    let pnames:array<int64>=[]
+    let kinds:array<int64>=[]
+    let hasdef:array<bool>=[]
+    loop i in [0..na) {
+        pnames.push(if i <? labels.length {labels[i]} else {intern("_")})
+        kinds.push(if i =? rest_at {3} else if i >? rest_at {1} else {0})
+        hasdef.push(false)
+    }
+    let final:array<int64>=[]
+    let message=map_args(pnames hasdef args @final kinds)
+    if message not=? "" {fatal(nodes.ptr[n].pos message)}
+    # (`(...xs:set<T>:>R)`: the set of the arguments gathered, as partial_checks' rest_bundle)
+    if is_dewy_set_type(targ(ft rest_at)) {final[rest_at]=bc_call("__dewy_set" [final[rest_at]] nodes.ptr[n].pos)}
+    loop i in [0..na) {
+        if final.ptr[i] =? 0 {fatal(nodes.ptr[n].pos "missing argument '{name_of(pnames[i])}' in this call of {dt(ft)}")}
+    }
+    let mm=HVWord(types.ptr[ft].mutmask)
+    mut_widen_off += 1
+    loop i in [0..na) {
+        finish_arg(final.ptr[i] targ(ft i) mm not=? 0 and i <? 64 and (mm & (HVWord(1) << (i & 63))) not=? 0)
+    }
+    mut_widen_off -= 1
+    check_mutable_arguments(final mm nodes.ptr[n].pos)
+    set_list(n final)
+    save_call_order(n args final)
+    nodes.ptr[n].a = int32(callee)
+    nodes.ptr[n].sym = 0
+    nodes.ptr[n].aux = 1
+    let result=refine_read_type(HVWord(types.ptr[ft].elem))
+    nodes.ptr[n].type = int32(result)
+    result
 }

@@ -14,20 +14,22 @@ JO['tuple_reader.dewy'] = 'tuple_reader=(n:int64 callee:int64 args:array<int64> 
 def replace(module, name, definition):
     JO[module] = re.sub(r'(?m)^' + name + r' = [^\n]*(?:\n(?:    [^\n]*|[ \t]*))*', definition.rstrip() + '\n', JO[module])
 EXTRA = {
-    'types.jo': {'fn_label_names': 'fn_label_names = (id: int, count: int) -> int[]: [1, 2]'},
+    'types.jo': {'fn_label_names': 'fn_label_names = (id: int, count: int) -> int[]: [1, 2]',
+                 'dt': 'dt = (t: int) -> str: "type {t}"'},
     'poly_closure.jo': {
         'PolyFamily': 'struct PolyFamily:\n    decl: int',
         'poly_families': 'poly_families: PolyFamily[] = [PolyFamily(decl=17)]'},
     'expr.jo': {
         'value_call_error': 'value_call_error = (n: int, ft: int, xs: int[], kind: int): print("call-error:{kind}"); exit(46)',
-        'map_args': '''map_args = (names: int[], defs: bool[], xs: int[], out: mut int[], kinds: int[] = [], explain: bool = true) -> str:
+        'bc_call': 'bc_call = (name: str, args: int[], pos: int) -> int: 0',
+        'map_args': '''map_args = (names: int[], defs: bool[], xs: int[], out: mut int[], kinds: int[] = [], explain: bool = true, decl: int = 0) -> str:
     events.push("map:{names}:{defs}:{kinds}")
     if hv_map_error: return "mapping-error"
     out = hv_mapped
     ""
 '''},
     'ide.jo': {'never_cascade': 'never_cascade = (pos: int, ft: int): events.push("never")'},
-    'util.jo': {'intern': 'intern = (text: str) -> int: intern_text(text)', 'fatal': 'fatal = (pos: int, message: str): print(message); exit(46)'},
+    'util.jo': {'intern': 'intern = (text: str) -> int: intern_text(text)', 'name_of': 'name_of = (id: int) -> str: "name {id}"', 'fatal': 'fatal = (pos: int, message: str): print(message); exit(46)'},
 }
 for module, text in jo_doubles(EXTRA).items(): JO[module] = JO.get(module, '') + text
 replace('refine.jo', 'representation_type', '''representation_type = (t: int) -> int:

@@ -14,7 +14,7 @@ from p"checker_state.dewy" import (psite_note)
 
 from p"ast.jo" import (NF_CHECKED NF_GENERIC NF_MUT dewy_param_kinds NF_SPREAD add_flag decl_has_rest has_flag kid kids mk nkids nkids2 nodes rest_bundles set_list)
 from p"check.jo" import (FK_PARTIAL fns globals lib_dir locals syms)
-from p"effect_contracts.dewy" import (callable_base)
+from p"callable_compatibility.dewy" import (fn_rest_index)
 from p"checker_call_cost.dewy" import (arg_cost)
 from p"checker_call_resolve.dewy" import (resolve_fn_call)
 from p"checker_expr.dewy" import (check_args_untyped check_call check_expr lookup)
@@ -30,12 +30,15 @@ from p"type_ops.dewy" import (dt mk_fn)
 from p"types.jo" import (fields has_var prune structs targ tkind types)
 from p"util.jo" import (files name_of pos_file)
 from p"diagnostic_exit.dewy" import (fatal)
+from p"set_type_queries.dewy" import (is_dewy_set_type)
+from p"checks_builders.dewy" import (bc_call)
 from p"node_store.dewy" import (node_mod node_with_aux2 node_with_d)
 
 PartialWord:type=int64<overflow='wrap'>
 # A rest parameter's argument: the positional arguments it gathers, as the array literal
 # `[a b xs...]` (a spread stays a spread). Its length is known when none is spread, and the
-# instance takes a fixed array of that length (rest_instance_type).
+# instance takes a fixed array of that length (rest_instance_type). A set container takes the
+# set literal of them.
 rest_bundle=(gathered:array<int64> decl:PartialWord rest:PartialWord):>int64=>$unsafe {
     let at=if gathered.length >? 0 {nodes.ptr[gathered[0]].pos} else {0}
     if at =? 0 and decl not=? 0 {at=nodes.ptr[kid(decl rest)].pos}
@@ -46,6 +49,11 @@ rest_bundle=(gathered:array<int64> decl:PartialWord rest:PartialWord):>int64=>$u
         if has_flag(a NF_SPREAD) {count=-1}
     }
     rest_bundles[b]=count
+    # (`...xs:set<T>`: the set of those arguments, as the literal `set[a b xs...]` is)
+    if decl not=? 0 {
+        let params=fn_sig(decl).params
+        if rest <? params.length and is_dewy_set_type(params[rest]) {return bc_call("__dewy_set" [b] at)}
+    }
     b
 }
 # Does call c's callee, by name, take a rest parameter? (values_expand then keeps a spread of an
@@ -64,10 +72,7 @@ values_rest_call=(c:PartialWord):>bool=>$unsafe {
         let r=PartialWord(syms.ptr[s].ref)
         let vt=if syms.ptr[s].kind =? 'local' {PartialWord(locals.ptr[r].type)} else {PartialWord(globals.ptr[r].type)}
         if vt =? 0 {return false}
-        let ft=callable_base(prune(vt))
-        if types.ptr[ft].kind not=? 'fn_' {return false}
-        let keeps=PartialWord(types.ptr[ft].bits)
-        return keeps not=? 0 and decl_has_rest(PartialWord(fns.ptr[keeps].decl))
+        return fn_rest_index(vt) >=? 0
     }
     if s =? 0 or syms.ptr[s].kind not=? 'fns' {return false}
     let ds:array<int64>=[]

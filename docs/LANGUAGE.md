@@ -445,37 +445,49 @@ every parameter keyword-only. A parameter wrapped in `<>` is position-only: it k
 local name, but `increment = (<value:int>) => value+1` rejects `increment(value=41)`.
 These kinds apply to direct calls of declared functions.
 
-An attached `...rest:T` is a rest parameter: it collects the positional arguments
-the parameters before it leave into an array of `T`, and the parameters after it
-are keyword-only. A function has at most one, with no default; with no
-arguments left it is empty.
+An attached `...rest:C` is a rest parameter: it collects the positional arguments
+the parameters before it leave into its container type `C`, `array<T>` or `set<T>`,
+and the parameters after it are keyword-only. A function has at most one, with no
+default; with no arguments left it is empty. The type names the container, not the
+element: `...xs:int` is an error that asks for `...xs:array<int>`.
 
 ```dewy
-total = (...xs:int):>int => {
+total = (...xs:array<int>):>int => {
     let t:int = 0
     loop x in xs { t += x }
     t
 }
-label = (name:string ...parts:string sep:string=", ") => "{name}: {parts.join(sep)}"
-first = <T>(...xs:T):>T => xs[0]       # proven: each call writes its arguments
+label = (name:string ...parts:array<string> sep:string=", ") => "{name}: {parts.join(sep)}"
+first = <T>(...xs:array<T>):>T => xs[0]   # proven: each call writes its arguments
+distinct = (...xs:set<int>):>int => xs.length
 main = () => {
     let ys = [4 5]
     printl(total(1 2 3))                # 6
     printl(total(1 ys... 3))            # 13: a spread array joins them
     printl(label("x" "a" "b" sep="-"))  # x: a-b
     printl(first(9 8))                  # 9
+    printl(distinct(1 2 2 ys... 5))     # 4: as `set[1 2 2 ys... 5]`
 }
 ```
 
-Written arguments give the rest parameter a fixed array of that length,
+Written arguments give an array rest parameter a fixed array of that length,
 `array<T length=n>`, so indexing within it is proven, and the arguments are
 passed in place, with no allocation. A spread of an array whose length is not
 known (`total(ys...)`) gives an `array<T>`, which an index must prove as usual.
 A rest parameter is not named in a call (`total(xs=[1])` is an error; spread the
 array instead). Its arguments share one type, as an array literal's elements do: a
 generic `T` given `1` and `"a"` is an error. When an overload written for the
-count also fits, it is chosen over one with a rest parameter. Rest parameters are
-supported on declared functions for now, not on a lambda.
+count also fits, it is chosen over one with a rest parameter. A lambda takes no rest
+parameter of its own, but one given a rest function type gathers through it:
+`let count:(...xs:array<int>:>int) = (xs) => xs.length`.
+
+A rest function's handle gathers too: `let t = @total` then `t(1 2 3)` and
+`t(1 ys... 3)`, as a callback inferred from an untyped parameter does. Its function
+type writes the rest parameter as a definition does, `(...xs:array<int>:>int)` or
+unlabeled `(...array<int>:>int)`, and a call through it gathers the same way. A
+function with a rest parameter of that container fits it; a function of a fixed list of parameters,
+`(a:int b:int)`, does not. The same handle still fits the array form,
+`(xs:array<int>:>int)`, which takes the array whole.
 
 Named arguments also work through function values, returned callbacks, record
 fields and array elements. An inferred function value retains its declared
@@ -768,7 +780,9 @@ Function types are grouped with parentheses: `f:(int:>int)`,
 `report:(array<int> :>void)`. One parameter takes no parentheses of its own,
 labeled or not: `(int:>int)`, `(x:int:>int)`, `(@x:int:>void)`. No parameters or
 several do: `(():>int)`, `((int string):>int)`, `((x:int y:string):>int)`, since
-`(int string)` alone is several values. A label lets a call name the argument.
+`(int string)` alone is several values. A label lets a call name the argument. An
+attached `...xs:C` is a rest parameter, as in a definition: `(...xs:array<int>:>int)`,
+`((sep:string ...parts:array<string>):>string)`; a function type has at most one.
 
 Inside the parentheses `:>` binds loosest, then `:`, then `|` and `&`, so
 `(x:A|B:>C|D)` takes one `A|B` named `x` and gives `C|D`. Anything else takes its

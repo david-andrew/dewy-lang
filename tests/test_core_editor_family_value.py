@@ -49,7 +49,7 @@ def test_hover_on_family_used_as_value_shows_all_forms(session):
         text = hover(client, path, needle, len(needle) - 2)
         assert 'zeros=(n:int64):>array<float64>' in text, (needle, text)
         assert 'Form 1 of 4; the others:' in text, (needle, text)
-        assert 'zeros=<T>(...dims:int64<(>=? 0)>):>array<T length=[…]>' in text, (needle, text)
+        assert 'zeros=<T>(...dims:array<int64<(>=? 0)>>):>array<T length=[…]>' in text, (needle, text)
 
     text = hover(client, path, 'f5:<(int):>int> = @area2', len('f5:<(int):>int> = @ar'))
     assert 'area2=(w:int):>int' in text, text

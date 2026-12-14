@@ -36,7 +36,7 @@ def test_builtin_hover_and_signature_help(session):
     client, path = session
     # Hover on builtins shows signature + description, not bare `(builtin) name`.
     h_printl = client.request('textDocument/hover', at(path, 'printl(', 2))['contents']['value']
-    assert 'printl=(...values:any' in h_printl and 'newline' in h_printl, h_printl
+    assert 'printl=(...values:array<any>' in h_printl and 'newline' in h_printl, h_printl
 
     h_push = client.request('textDocument/hover', at(path, 'xs.push(42)', len('xs.')))['contents']['value']
     assert 'array<T>.push=(value:T):>void' in h_push and 'Append' in h_push, h_push
@@ -54,7 +54,7 @@ def test_builtin_hover_and_signature_help(session):
     assert s_ext['activeParameter'] == 0, s_ext
 
     s_printl = client.request('textDocument/signatureHelp', at(path, 'printl("len=', len('printl(')))
-    assert s_printl and s_printl['signatures'][0]['label'].startswith('printl=(...values:any'), s_printl
+    assert s_printl and s_printl['signatures'][0]['label'].startswith('printl=(...values:array<any>'), s_printl
 
     s_fill = client.request('textDocument/signatureHelp', at(path, 'fill(int64(0) 3)', len('fill(int64(0) ')))
     assert s_fill and s_fill['activeParameter'] == 1, s_fill

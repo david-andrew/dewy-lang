@@ -42,13 +42,13 @@ def test_zeros_union_type_arg_fills_every_generic_form(session):
     labels = ask_sig(session, 'grid = zeros<0|1>(', 'zeros<0|1>(')
     assert labels == [
         'zeros=(n:int64):>array<0 | 1>',
-        'zeros=(...dims:int64<(>=? 0)>):>array<0 | 1 length=[…]>',
+        'zeros=(...dims:array<int64<(>=? 0)>>):>array<0 | 1 length=[…]>',
     ], labels
 
     labels = ask_sig(session, 'grid = zeros<0|1>(size size )', 'zeros<0|1>(size size ')
     assert labels == [
         'zeros=(n:int64):>array<0 | 1>',
-        'zeros=(...dims:int64<(>=? 0)>):>array<0 | 1 length=[…]>',
+        'zeros=(...dims:array<int64<(>=? 0)>>):>array<0 | 1 length=[…]>',
     ], labels
 
 
@@ -56,7 +56,7 @@ def test_zeros_plain_type_arg_fills_every_generic_form(session):
     labels = ask_sig(session, 'grid = zeros<int64>(', 'zeros<int64>(')
     assert labels == [
         'zeros=(n:int64):>array<int64>',
-        'zeros=(...dims:int64<(>=? 0)>):>array<int64 length=[…]>',
+        'zeros=(...dims:array<int64<(>=? 0)>>):>array<int64 length=[…]>',
     ], labels
 
 

@@ -13,7 +13,7 @@ from p"checker_type_names.dewy" import (resolve_type_name)
 from p"checker_fixed_size.dewy" import (fixed_size)
 from p"check_metadata.dewy" import (fixed_size_arg)
 from p"checks_thin.dewy" import (mk_fixed_checked mk_packed_array_checked mk_packed_fixed_checked nd_of packed_nd_of pack_result_count)
-from p"checks_type_hooks.dewy" import (resolve_type_ide resolve_type_error resolve_type_soa resolve_type_map_decl resolve_type_contract resolve_type_pack_error)
+from p"checks_type_hooks.dewy" import (resolve_type_ide resolve_type_error resolve_type_soa resolve_type_map_decl resolve_type_contract resolve_type_pack_error rest_container_check)
 from p"type_ops.dewy" import (policy_int get_struct_inst)
 from p"refine_ops.dewy" import (ref_field_shape total_dict_type)
 from p"unit_ops.dewy" import (resolve_quantity_type)
@@ -219,12 +219,20 @@ ct_resolve_fn=(tn:CTWord):>CTWord=>$unsafe {
     }
     let ps:array<int64>=[]
     let mm:CTWord=0
+    # (a rest parameter, `(...xs:int64:>int64)`: kept in bits as -(its index + 1), type_ops' mk_fn)
+    let rest:CTWord=0
     let nk=ct_nkids(tn)
     loop i in [0..nk) {
         if i <? ct_input[0].binders[0].formals.length {ct_input[0].binders[0].self = ct_input[0].binders[0].formals.ptr[i]}
         let ki=ct_kid(tn   i)
         ps.push(ct_resolve_type(ki))
         if ct_has_flag(ki   1) {mm |= CTWord(1) << (i & 63)}
+        if ct_has_flag(ki   1024) and rest =? 0 {
+            rest=-(i + 1)
+            # (`(...xs:array<int64>:>int64)`: the container, as a definition's, rest_containers)
+            let label=if i <? ct_nkids2(tn) {CTWord(ct_input[0].nodes[0].ptr[ct_kid2(tn i)].name)} else {0}
+            rest_container_check(ps[i] label ct_input[0].nodes[0].ptr[ki].pos)
+        }
     }
     let ret=ct_input[0].void_type[0]
     ct_input[0].binders[0].self = 0
@@ -239,7 +247,7 @@ ct_resolve_fn=(tn:CTWord):>CTWord=>$unsafe {
         loop p in ct_kids2(tn) {labels.push(CTWord(ct_input[0].nodes[0].ptr[p].name))}
         key=tn_label_key(labels)
     }
-    let base=tb_mk_fn(ps   ret   mm   key   0   pack_result_count(CTWord(ct_input[0].nodes[0].ptr[tn].a)) >? 0)
+    let base=tb_mk_fn(ps   ret   mm   key   rest   pack_result_count(CTWord(ct_input[0].nodes[0].ptr[tn].a)) >? 0)
     if node_sval(ct_input[0].nodes[0].ptr[tn].op_ext) =? 0 {return base}
     let names:array<int64>=[]
     loop p in ct_kids2(tn) {names.push(CTWord(ct_input[0].nodes[0].ptr[p].name))}
