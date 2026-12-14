@@ -20,7 +20,7 @@ from p"ide.jo" import (IK_BUILTIN IK_CONST IK_ENUM IK_FIELD IK_FN IK_GLOBAL IK_M
 from p"ide_output.dewy" import (ide_flush)
 from p"ide_index.dewy" import (ide_decl_node ide_default_text ide_esc ide_indexed ide_internal_pnd_form ide_local_root ide_module_decls ide_name_at ide_ref_name)
 from p"ide_ops.dewy" import (ide_decl ide_emit ide_field_ref ide_local_kind ide_pos_str ide_self_ref ide_type_info ide_type_str)
-from p"ide_text.dewy" import (ide_alias_binds ide_comment_end ide_decl_of_ref ide_dewy_type_node ide_doc_of ide_find_name ide_fn_header ide_form_doc ide_param_text ide_params_end ide_skip_str ide_snippet ide_str_start ide_variant_text)
+from p"ide_text.dewy" import (ide_alias_binds ide_comment_end ide_predicate_text ide_decl_of_ref ide_dewy_type_node ide_doc_of ide_find_name ide_fn_header ide_form_doc ide_param_text ide_params_end ide_skip_str ide_snippet ide_str_start ide_variant_text)
 from p"lexer_helpers.dewy" import (is_ident_char)
 from p"module_paths.dewy" import (path_norm)
 from p"type_ops.dewy" import (type_str zonk)
@@ -310,16 +310,37 @@ ide_decl_place_ret=(d:IdeDeclWord):>string=>$unsafe {
     }
     trim(__str_slice(src start i))
 }
+# A parameter whose type holds a condition written in the list (D82, aux 2): its type without
+# it, the condition's text kept for the list's end. The condition merged into a refinement the
+# parameter's type had of its own (`j:int64<0 <=? j> i not=? j`): that one's text in `shown`.
+ide_condition_base=(p:IdeDeclWord pt:IdeDeclWord @conditions:array<string> @shown:string):>IdeDeclWord=>$unsafe {
+    let written=IdeDeclWord(nodes.ptr[p].a)
+    if written <=? 0 or nodes.ptr[written].kind not=? 'trefined' or nodes.ptr[written].aux not=? 2 {return pt}
+    let t=prune(pt)
+    if types.ptr[t].kind not=? 'refined' {return pt}
+    let text=ide_predicate_text(nodes.ptr[written].pos true)
+    if (text as array<uint8>).length >? 0 {conditions.push(text)}
+    let base=IdeDeclWord(types.ptr[t].elem)
+    let own=IdeDeclWord(nodes.ptr[written].a)
+    if own >? 0 and nodes.ptr[own].kind =? 'trefined' and nodes.ptr[own].b not=? 0 {
+        let inner=ide_predicate_text(nodes.ptr[own].pos true)
+        if (inner as array<uint8>).length >? 0 {shown="{ide_type_str(base)}<{inner}>"}
+    }
+    base
+}
 ide_fn_sig=(f:IdeDeclWord):>string=>$unsafe {
     let dewy=ends_with(ide_doc ".dewy")
     let d=IdeDeclWord(fns.ptr[f].decl)
     let method=dewy and fns.ptr[f].ptypes.length >? 0 and nkids(d) >? 0 and starts_with(name_of(IdeDeclWord(nodes.ptr[kid(d 0)].name)) "$self")
     let start:IdeDeclWord=if method {1} else {0}
     let s="("
+    # (a member's conditions as written, D82: last in the list, `(i:int64 j:int64 i not=? j)`)
+    let conditions:array<string>=[]
+    let shown=""
     if method {
-        let shown=name_of(IdeDeclWord(nodes.ptr[d].name))
-        if starts_with(shown "__") and ide_dewy_alt(IdeDeclWord(nodes.ptr[d].name)) not=? 0 {shown=name_of(ide_dewy_alt(IdeDeclWord(nodes.ptr[d].name)))}
-        s="{ide_type_str(zonk(fns.ptr[f].ptypes[0]))}.{shown}=("
+        let member=name_of(IdeDeclWord(nodes.ptr[d].name))
+        if starts_with(member "__") and ide_dewy_alt(IdeDeclWord(nodes.ptr[d].name)) not=? 0 {member=name_of(ide_dewy_alt(IdeDeclWord(nodes.ptr[d].name)))}
+        s="{ide_type_str(ide_condition_base(kid(d 0) zonk(fns.ptr[f].ptypes[0]) @conditions @shown))}.{member}=("
     }
     loop i in [start..fns.ptr[f].ptypes.length) {
         if i >? start {s=if dewy {"{s} "} else {"{s}, "}}
@@ -328,7 +349,9 @@ ide_fn_sig=(f:IdeDeclWord):>string=>$unsafe {
         let kinds=if dewy {dewy_param_kinds.get(d) ?? []} else {[]}
         let rest=i <? kinds.length and kinds[i] =? 3
         let pt=zonk(fns.ptr[f].ptypes[i])
-        let written=if rest and tkind(pt) =? 'fixed' {"array<{ide_type_str(telem(prune(pt)))}>"} else {ide_type_str(pt)}
+        shown=""
+        if dewy and i <? nkids(d) {pt=ide_condition_base(kid(d i) pt @conditions @shown)}
+        let written=if (shown as array<uint8>).length >? 0 {shown} else if rest and tkind(pt) =? 'fixed' {"array<{ide_type_str(telem(prune(pt)))}>"} else {ide_type_str(pt)}
         if i <? nkids(d) {
             if has_flag(kid(d i) NF_MUT) {s=if dewy {"{s}@"} else {"{s}mut "}}
             if rest {s="{s}..."}
@@ -340,6 +363,7 @@ ide_fn_sig=(f:IdeDeclWord):>string=>$unsafe {
         s="{s}{written}"
         if dewy and i <? nkids(d) and nodes.ptr[kid(d i)].b not=? 0 {s="{s}={ide_default_text(kid(d i))}"}
     }
+    loop c in conditions {s=if ends_with(s "(") {"{s}{c}"} else {"{s} {c}"}}
     s="{s})"
     let r=zonk(IdeDeclWord(fns.ptr[f].ret))
     let pr=if dewy {ide_decl_place_ret(d)} else {""}

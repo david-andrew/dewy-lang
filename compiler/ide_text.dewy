@@ -174,7 +174,7 @@ ide_range_predicate_text=(src:string a:IdeTextWord):>string=>{
 }
 # A refinement's predicate as written, from where it starts (pos: its `(`, or the name it binds)
 # to the `>` that closes it: `(>=? 0)`; "" when that text cannot be read back. O(its length).
-ide_predicate_text=(pos:IdeTextWord):>string=>{
+ide_predicate_text=(pos:IdeTextWord paren_ends:bool=false):>string=>{
     let f=pos_file(pos)
     if pos <=? 0 or f <? 0 or f >=? files.length or not files[f].is_dewy {return ""}
     let src=files[f].src
@@ -201,6 +201,8 @@ ide_predicate_text=(pos:IdeTextWord):>string=>{
         if operator {}
         else if c =? b'(' or c =? b'[' or c =? b'\{' {parens += 1}
         else if c =? b')' or c =? b']' or c =? b'\}' {
+            # (a member's condition, `pop = (length >? 0)`, ends with its parameter list)
+            if parens =? 0 and paren_ends and angles =? 0 and c =? b')' {break}
             if parens =? 0 {return ""}
             parens -= 1
         }
@@ -220,7 +222,7 @@ ide_predicate_text=(pos:IdeTextWord):>string=>{
 refinement_text=(predicate:int64):>string=>{
     let pos=ref_spans.get(predicate) ?? 0
     if pos <=? 0 {return ""}
-    ide_predicate_text(pos)
+    ide_predicate_text(pos true)
 }
 # Read the dimensions of the outer array annotation, where its span is known.
 # This preserves a dimension's name or expression. On shared or inferred
