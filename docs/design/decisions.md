@@ -1039,10 +1039,30 @@ section linked. ROADMAP.md lists them in one line each.
   `...xs:` is the container the arguments arrive in, not their element type:
   `total = (...xs:array<int>):>int`, and in a function type
   `apply = (g:(...xs:array<int>:>int)) => g(1 2 3)` (one parameter needs no
-  parentheses of its own). Any type that can be built from a sequence of
-  arguments may be named: `array<T>`, `set<T>`, `iterable<T>` for access with
-  no storage, or a program's own type whose constructor takes a variable
-  number of arguments, which the body then receives already constructed.
+  parentheses of its own). The container is one of the built-in ones:
+  `array<T>`, `set<T>`, and `iterable<T>` for access with no storage.
   Written arguments still give an array its fixed length. Replaces
   `...xs:int`, which named the element type and fixed the container to an
-  array.
+  array. A program's own type built from rest arguments is held (David,
+  2026-12-14; D83): rest parameters stay regular containers. The candidate,
+  if it is ever needed, is a rest field, `Bag:type = <T>[...items:array<T>]`
+  ([proposals/library-authors/rest-built-types-r1.md](proposals/library-authors/rest-built-types-r1.md));
+  a type's body is its constructor, so such a type can do work there when built.
+- **A member's condition on its instance goes in its parameter list** (David,
+  2026-12-14; D82): bare is the usual form, `pop = (length >? 0):>T => items.pop()`,
+  and `<…>` around a condition is allowed the way extra parentheses are, where it
+  clarifies: `pop = (<length >? 0>):>T`, for example beside overloads, where a bare
+  item could read as dispatch (`0 => 0` is `(_:0) => 0`). A single name in `<…>` is
+  never a condition: `(<value>)` and `(<value:int>)` stay position-only, so a
+  condition that is one name is written out, `close = (open =? true):>void`. The
+  caller proves it, as for built-in `xs.pop()`; the instance's fields and members
+  are in scope; on a mutating member it is checked when the call starts, as a `@`
+  record parameter's condition is; a condition may relate parameters
+  (`swap = (i:int64 j:int64 i not=? j)`), while a condition on one parameter stays
+  on that parameter's type. Hover and errors print the bare form. Considered: after
+  the list, `()<length >? 0>:>T`, rejected because a call's conditions live inside
+  its parameter list; before it, `<length >? 0>()`, which reads as generics; a
+  `$requires` metatag; inferring it from the body; and `<name>` as a condition,
+  which would overlap position-only parameters. Proposals:
+  [proposals/library-authors/receiver-conditions-r1.md](proposals/library-authors/receiver-conditions-r1.md),
+  [proposals/library-authors/receiver-conditions-r2.md](proposals/library-authors/receiver-conditions-r2.md).
