@@ -114,16 +114,16 @@ printl(increment(value=41))
 
 ### Rest Parameters and Spreading
 
-An attached `...rest:T` collects the positional arguments the earlier parameters leave into an `array<T>`; the parameters after it are keyword-only. A function has at most one, with no default, and it cannot be named in a call. `xs...` spreads a container into a call's positional parameters.
+An attached `...rest:array<T>` collects the positional arguments the earlier parameters leave into an `array<T>`; the parameters after it are keyword-only. A function has at most one, with no default, and it cannot be named in a call. `xs...` spreads a container into a call's positional parameters.
 
 <!-- dewy-example: {"mode":"run","stdout":"6\n13\nx: a-b\n"} -->
 ```dewy
-total = (...xs:int):>int => {
+total = (...xs:array<int>):>int => {
     let t:int = 0
     loop x in xs { t += x }
     t
 }
-label = (name:string ...parts:string sep:string=", ") => "{name}: {parts.join(sep)}"
+label = (name:string ...parts:array<string> sep:string=", ") => "{name}: {parts.join(sep)}"
 main = () => {
     let ys = [4 5]
     printl(total(1 2 3))
