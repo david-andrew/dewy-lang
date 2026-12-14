@@ -81,15 +81,28 @@ overloads_text=(decls:array<int64> err:string):>string=>$unsafe {
     if decls.length <? 2 {return ""}
     # (only when how many arguments was wrong: a wrong one's type is said already)
     if (err as array<uint8>).length >? 0 and not starts_with(err "too many") and not starts_with(err "missing") {return ""}
-    let s=""
-    let k:CodeWord=0
+    # (versions that read the same, as fmt's do, which differ only in what they give back, are
+    # said once)
+    let shown:array<string>=[]
+    let more=false
     loop d in decls {
         if starts_with(name_of(CodeWord(nodes.ptr[d].name)) "__") {continue}
-        if k =? 4 {return "{s} ..."}
-        if k =? 0 {s="; there are "} else {s="{s}, "}
-        s="{s}{call_text(d)}"
-        k += 1
+        let t=call_text(d)
+        let seen=false
+        loop u in shown {
+            if u =? t {seen=true}
+        }
+        if seen {continue}
+        if shown.length =? 4 {more=true} else {shown.push(t)}
     }
+    if shown.length =? 0 {return ""}
+    if shown.length =? 1 {return "; its only form is {shown[0]}"}
+    let s="; there are "
+    loop i in 0.. and t in shown {
+        if i >? 0 {s="{s}, "}
+        s="{s}{t}"
+    }
+    if more {s="{s} ..."}
     s
 }
 call_text=(d:CodeWord):>string=>$unsafe {
