@@ -7,8 +7,8 @@ import re
 import sys
 
 HERE = Path(__file__).parent
-PROBE_LIMIT = Fraction(1, 4)
-WAVE_LIMIT = Fraction(3)
+PROBE_LIMIT = Fraction(2)
+WAVE_LIMIT = Fraction(12)
 RETRIES = 3
 WORKERS = 2
 UNITS = {'ns': Fraction(1, 10**9), 'us': Fraction(1, 10**6), 'ms': Fraction(1, 1000), 's': Fraction(1),
