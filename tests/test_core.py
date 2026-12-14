@@ -3009,14 +3009,16 @@ def test_core_game_web_build(compiler, tmp_path, game, release):
 def test_core_game_renderer(compiler, tmp_path, game):
     source = Path(__file__).resolve().parents[1] / f'examples/{game}.dewy'
     binary = tmp_path / game
+    # (the limits only catch a hang: the frames are counted, and software drawing on a loaded
+    # machine takes many times its usual seconds)
     built = subprocess.run([compiler, 'build', source, '-o', binary], capture_output=True,
-                           text=True, timeout=30, check=False)
+                           text=True, timeout=patience(120), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     screenshot = tmp_path / 'frame.png'
     env = {k: v for k, v in os.environ.items() if not k.startswith('DEWY_')}
     env.update(DEWY_SOFTWARE='1', DEWY_SCREENSHOT=str(screenshot), DEWY_FRAMES='3',
                DEWY_WINDOW='1280x720', DEWY_INPUT='1:mouse=800x620,2:mouse_right+,3:b+')
-    ran = subprocess.run([binary], env=env, capture_output=True, text=True, timeout=15, check=False)
+    ran = subprocess.run([binary], env=env, capture_output=True, text=True, timeout=patience(120), check=False)
     assert ran.returncode == 0, ran.stdout + ran.stderr
     data = screenshot.read_bytes()
     assert data[:8] == b'\x89PNG\r\n\x1a\n'
