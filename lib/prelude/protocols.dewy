@@ -19,7 +19,8 @@ Service:type = <Q R>[
 
 # (the server: answers until the requests close or its group is canceled, then
 # closes them and closes the replies of what is left, without waiting even when
-# canceled, so no caller waits on it)
+# canceled, so no caller waits on it. A spawned task canceled before it starts never
+# runs, so `serve` closes what is left once more after the join)
 __serve_loop = <Q R>(requests:Channel<__Request<Q R>> handler:<(q:Q):>R>):>void => {
     loop true {
         let r = requests.receive
@@ -36,6 +37,11 @@ __serve_loop = <Q R>(requests:Channel<__Request<Q R>> handler:<(q:Q):>R>):>void 
         }
     }
     requests.close()
+    __serve_drain<Q R>(requests)
+}
+
+# (the replies of requests left in the closed channel, closed: their callers get Closed)
+__serve_drain = <Q R>(requests:Channel<__Request<Q R>>):>void => {
     loop true {
         let r = requests.__drain
         if r is? Closed break
@@ -50,6 +56,8 @@ serve = <Q R T>(handler:<(q:Q):>R> body:<(s:Service<Q R>):>T>):>T => {
         let result = body(Service<Q R>[requests])
         requests.close()
     }
+    # (a server canceled before it started left every request it was sent)
+    __serve_drain<Q R>(requests)
     result
 }
 

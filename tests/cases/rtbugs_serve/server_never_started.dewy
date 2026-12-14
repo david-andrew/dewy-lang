@@ -1,0 +1,31 @@
+# modes: native native-release
+# The deadline has passed before serve starts, so its server task is never run. A client
+# outside serve's scope has its request buffered before the body ends: serve itself closes
+# that request's reply, so the client gets Closed instead of waiting forever.
+$runtime_checks
+
+spin = (n:int64):>int64 => {
+    let x:int64 = 0
+    loop i in [0..n) { x += i % 7 }
+    x % 2
+}
+client = (s:Service<int64 int64> asking:Atomic<int64>):>int64 | Closed<int64> | Canceled => {
+    asking.store(1)
+    let total:int64 = 0
+    loop true { total += s.request(1) or_throw }
+    total
+}
+run = (g:TaskGroup asking:Atomic<int64>):>int64 | Closed<int64> | Canceled => serve(@spin (s:Service<int64 int64>):>int64 | Closed<int64> | Canceled => {
+    spawn(g) client(s asking)
+    # (the body is canceled, so it cannot wait: it spins until the client asks, then a little more)
+    loop asking.load =? 0 {}
+    let w = spin(2000000)
+    s.request(2) or_throw
+})
+main = () => {
+    let asking = atomic(0)
+    concurrent outer {
+        let r = within(0ms @run(outer asking))
+    }
+    printl"{r is? Timeout}"
+}
