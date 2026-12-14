@@ -1,8 +1,19 @@
-# A ring buffer whose `pop` and `peek` take `@r:Ring<T N r.count >? 0>`, a refined field.
+# A ring buffer whose `pop` and `peek` hold on the instance's refined field, `(count >? 0)`.
 Ring:type = <T N>[
     slots:array<T length=N>
     start:int64<0 <=? start <? N> = 0
     count:int64<0 <=? count <=? N> = 0
+
+    # Removes and gives the oldest value: check `r.count >? 0` (or `not r.is_empty`) first.
+    pop = (count >? 0):>T => {
+        let value = slots[start]
+        start = (start + 1) % N
+        count -= 1
+        return value
+    }
+
+    # The oldest value: check `r.count >? 0` first.
+    peek = (count >? 0):>T => slots[start]
 ]
 
 ring = <T N>(placeholder:T):>Ring<T N> => Ring<T N>[slots=fill(placeholder N)]
@@ -36,17 +47,6 @@ push_over = <T N>(@r:Ring<T N> value:T):>void => {
     r.start = (r.start + 1) % N
 }
 
-# Removes and gives the oldest value: check `r.count >? 0` (or `not r.is_empty`) first.
-pop = <T N>(@r:Ring<T N r.count >? 0>):>T => {
-    let value = r.slots[r.start]
-    r.start = (r.start + 1) % N
-    r.count -= 1
-    return value
-}
-
-# The oldest value: check `r.count >? 0` first.
-peek = <T N>(r:Ring<T N r.count >? 0>):>T => r.slots[r.start]
-
 # The value at position i, the oldest at 0: `loop x in r` visits them oldest first.
 __index__ = <T N>(r:Ring<T N> i:int64<0 <=? i <? r.count>):>T => {
     return r.slots[slot_of(r i)]
@@ -60,7 +60,7 @@ __setindex__ = <T N>(@r:Ring<T N> i:int64<0 <=? i <? r.count> value:T):>void => 
 main = () => {
     let r = ring<int64 3>(0)
     loop i in [1..5] { r.push_over(i) }
-    if r.count >? 0 { printl(peek(r)) }
-    loop r.count >? 0 { printl(pop(@r)) }
+    if r.count >? 0 { printl(r.peek()) }
+    loop r.count >? 0 { printl(r.pop()) }
     printl(r.is_empty)
 }
