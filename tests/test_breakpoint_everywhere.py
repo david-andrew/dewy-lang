@@ -11,6 +11,7 @@ import pytest
 
 from tests.support import compiler  # noqa: F401
 from tests.test_breakpoint_prompt import run
+from tests.waiting import patience
 
 pytestmark = pytest.mark.skipif(platform.system() != 'Linux', reason='the prompt hosts programs on Linux')
 
@@ -218,7 +219,10 @@ def test_a_parallel_body_stops(compiler, tmp_path):  # noqa: F811
 
 def test_ctrl_c_stops_an_input_and_then_the_program(compiler, tmp_path):  # noqa: F811
     import pty
-    (tmp_path / 'program.dewy').write_text(TASKS.replace('loop i in 0..20 {', 'loop i in 0..2000 {'))
+    # (a task that far outlasts the test, so only ctrl-c ends the program; and a line the program
+    # prints once it runs again after the prompt, when a ctrl-c is its own)
+    source = TASKS.replace('loop i in 0..20 {', 'loop i in 0..1000000 {')
+    (tmp_path / 'program.dewy').write_text(source.replace('    $breakpoint\n', '    $breakpoint\n    printl"resumed"\n'))
     pid, fd = pty.fork()
     if pid == 0:
         os.chdir(tmp_path)
@@ -228,17 +232,16 @@ def test_ctrl_c_stops_an_input_and_then_the_program(compiler, tmp_path):  # noqa
 
     def until(what):
         nonlocal seen
-        end = time.time() + 20
+        end = time.monotonic() + patience(60)
         while what not in seen:
-            assert time.time() < end, seen
+            assert time.monotonic() < end, seen
             if select.select([fd], [], [], 0.1)[0]:
                 seen += os.read(fd, 4096)
         seen = seen[seen.index(what) + len(what):]
     try:
         until(b'>>> ')
-        os.write(fd, b'loop true {}\r')
-        until(b'loop true {}')
-        time.sleep(1)
+        os.write(fd, b'printl"spin{1+1}"; loop true {}\r')
+        until(b'spin2')  # (the input is running: a ctrl-c now stops it)
         os.write(fd, b'\x03')
         until(b'interrupted; the program is as it was')
         until(b'>>> ')
@@ -246,12 +249,11 @@ def test_ctrl_c_stops_an_input_and_then_the_program(compiler, tmp_path):  # noqa
         until(b'43')
         until(b'>>> ')
         os.write(fd, b'\\c\r')
-        until(b'\\c')
-        time.sleep(0.5)
+        until(b'resumed')  # (before this the terminal may still be the prompt's, which reads ctrl-c as a key)
         os.write(fd, b'\x03')
-        end = time.time() + 20
+        end = time.monotonic() + patience(60)
         ended = 0
-        while not ended and time.time() < end:
+        while not ended and time.monotonic() < end:
             if select.select([fd], [], [], 0.1)[0]:
                 try:
                     os.read(fd, 4096)
@@ -259,9 +261,10 @@ def test_ctrl_c_stops_an_input_and_then_the_program(compiler, tmp_path):  # noqa
                     pass
             ended, status = os.waitpid(pid, os.WNOHANG)
         assert ended, 'ctrl-c did not end the program after the prompt'
+        assert os.waitstatus_to_exitcode(status) == 128 + signal.SIGINT, status
     finally:
         try:
-            os.kill(pid, signal.SIGKILL)
+            os.killpg(pid, signal.SIGKILL)  # (the compiler and the program it hosts)
         except ProcessLookupError:
             pass
         os.close(fd)
