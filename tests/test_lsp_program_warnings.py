@@ -88,3 +88,15 @@ def test_main_result_check_is_not_yet_in_the_editor(client, tmp_path):
     path, diags = publish(client, tmp_path, 'number_main.dewy', 'main = () => 42\n')
     assert any(d[0] == 'error' and 'main gives back no exit code' in d[3] for d in cli(path)), cli(path)
     assert not [d for d in diags if d['severity'] == 1], diags
+
+
+def test_completion_in_main_knows_the_globals_it_reads(client, tmp_path):
+    """compiler/lsp_drive.dewy: a completion's check is not checked from main first (it would stop
+    at the completed name before the globals main reads have their types)."""
+    text = ('Point:type=[x:float64 y:float64]\nlet world=Point[1.0 2.0]\nshow=()=>printl(world.y)\n'
+            'main=()=>{\n    printl("{world.x}")\n    show()\n}\n')
+    path, _ = publish(client, tmp_path, 'globals.dewy', text)
+    response = client.request('textDocument/completion', {
+        'textDocument': {'uri': path.as_uri()}, 'position': {'line': 4, 'character': 11}})
+    items = {item['label']: item for item in response['items']}
+    assert items['world'].get('detail') == 'Point', items.get('world')
