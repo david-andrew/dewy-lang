@@ -2772,6 +2772,20 @@ ow_transfer=(ins:ptr<Ins> simplify:bool):>void=>$unsafe {
             # store-to-load forwarding for full-width values
             let a=int64(ins[0].a)
             let v=int64(ins[0].b)
+            if opt_release_mode and ins[0].ty =? 0 {
+                let sz=mode & 15
+                if sz <=? 4 and (mode & (32 | 64 | 65536)) =? 0 {
+                    let vr=o_regs + v
+                    if vr[0].stable and vr[0].dop >=? 47 and vr[0].dop <=? 52 {
+                        let esz:OptWord=OptWord(1) << (if vr[0].dop >=? 50 {OptWord(vr[0].dop) - OptWord(50)} else {OptWord(vr[0].dop) - OptWord(47)})
+                        let src=int64(vr[0].da)
+                        if esz >=? sz and src >=? 0 and o_regs[src].ver =? vr[0].dva and ow_vtype(src) =? 0 {
+                            v=src
+                            ins[0].b=OptIndex(src)
+                        }
+                    }
+                }
+            }
             let ix:OptWord=0
             let vix:OptWord=0
             if ((mode & 128) not=? 0) {
@@ -2832,8 +2846,23 @@ ow_transfer=(ins:ptr<Ins> simplify:bool):>void=>$unsafe {
         }
         else if (op =? 'store') {
             let mode=int64(ins[0].c)
+            let v=int64(ins[0].b)
+            if opt_release_mode and ins[0].ty =? 0 {
+                let sz=mode & 15
+                if sz <=? 4 and (mode & (32 | 64 | 65536)) =? 0 {
+                    let vr=o_regs + v
+                    if vr[0].stable and vr[0].dop >=? 47 and vr[0].dop <=? 52 {
+                        let esz:OptWord=OptWord(1) << (if vr[0].dop >=? 50 {OptWord(vr[0].dop) - OptWord(50)} else {OptWord(vr[0].dop) - OptWord(47)})
+                        let src=int64(vr[0].da)
+                        if esz >=? sz and src >=? 0 and o_regs[src].ver =? vr[0].dva and ow_vtype(src) =? 0 {
+                            v=src
+                            ins[0].b=OptIndex(src)
+                        }
+                    }
+                }
+            }
             o_regs[int64(ins[0].a)].nuse=(OptIndex(o_regs[int64(ins[0].a)].nuse) + OptIndex(OptIndex(int64(1))))
-            o_regs[int64(ins[0].b)].nuse=(OptIndex(o_regs[int64(ins[0].b)].nuse) + OptIndex(OptIndex(int64(1))))
+            o_regs[v].nuse=(OptIndex(o_regs[v].nuse) + OptIndex(OptIndex(int64(1))))
             if ((mode & 128) not=? 0) {
                 o_regs[int64(ins[0].dst)].nuse=(OptIndex(o_regs[int64(ins[0].dst)].nuse) + OptIndex(OptIndex(int64(1))))
             }
@@ -5776,7 +5805,7 @@ ow_narrow_store_at=(bout:ptr<Ins> bregs:ptr<OptReg> i:int64):>void=>$unsafe {
             let esize:int64=if pop =? 'sext32' or pop =? 'zext32' {4} else if pop =? 'sext16' or pop =? 'zext16' {2} else if pop =? 'sext8' or pop =? 'zext8' {1} else {0}
             if esize <? sz {return}
             let src=int64(p[0].a)
-            if src <? 0 or (src <? opt_nparams and bregs[src].ndef not=? 0) or (src >=? opt_nparams and bregs[src].ndef not=? 1) {return}
+            if src <? 0 or bregs[src].ndef not=? 1 {return}
             loop k in [(j + 1)..i) {
                 let kp=bout + k
                 if kp[0].op not=? 'store' and int64(kp[0].dst) =? src {return}
@@ -5819,7 +5848,7 @@ ow_narrow_load_at=(bout:ptr<Ins> bregs:ptr<OptReg> i:int64):>void=>$unsafe {
                     let esize:int64=if pop =? 'sext32' or pop =? 'zext32' {4} else if pop =? 'sext16' or pop =? 'zext16' {2} else if pop =? 'sext8' or pop =? 'zext8' {1} else {0}
                     if esize <? need {return}
                     let orig=int64(p[0].a)
-                    if orig <? 0 or (orig <? opt_nparams and bregs[orig].ndef not=? 0) or (orig >=? opt_nparams and bregs[orig].ndef not=? 1) {return}
+                    if orig <? 0 or bregs[orig].ndef not=? 1 {return}
                     loop k in [(j + 1)..i) {
                         let kp=bout + k
                         if kp[0].op not=? 'store' and int64(kp[0].dst) =? orig {return}

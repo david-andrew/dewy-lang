@@ -1158,7 +1158,9 @@ x_sw_find=():>XWord=>$unsafe {
     let no_rcx=(param_int_mask & (XWord(1) << RCX)) not=? 0
     let no_rdx=(param_int_mask & (XWord(1) << RDX)) not=? 0
     let rdx_remapped=false
+    let rcx_remapped=false
     let best_rdx_remapped=false
+    let best_rcx_remapped=false
     x_sw_no_scratch=no_rcx or no_rdx
     let defs_p=x_sw_defs.ptr
     let ndefs:XWord=0
@@ -1203,7 +1205,8 @@ x_sw_find=():>XWord=>$unsafe {
             if depth =? 1 {blk_exit=false; sw_branched=false}
         }
         else if op =? 'if_' {
-            if not x_sw_use_ok(XWord(ins[0].a)  not no_rcx  not no_rcx  true) {ok=false}
+            let no_rcx_eff=no_rcx or rcx_remapped
+            if not x_sw_use_ok(XWord(ins[0].a)  not no_rcx_eff  not no_rcx_eff  true) {ok=false}
             else {
                 depth += 1
                 sw_branched=true
@@ -1245,6 +1248,7 @@ x_sw_find=():>XWord=>$unsafe {
                         best_split=p + 1
                         best_nremap=nremap
                         best_rdx_remapped=rdx_remapped
+                        best_rcx_remapped=rcx_remapped
                     }
                 }
             }
@@ -1254,7 +1258,8 @@ x_sw_find=():>XWord=>$unsafe {
             else {sw_branched=true}
         }
         else if op =? 'brif' {
-            if depth <=? 0 or XWord(ins[0].imm) >=? depth or not x_sw_use_ok(XWord(ins[0].a)  not no_rcx  not no_rcx  true) {ok=false}
+            let no_rcx_eff=no_rcx or rcx_remapped
+            if depth <=? 0 or XWord(ins[0].imm) >=? depth or not x_sw_use_ok(XWord(ins[0].a)  not no_rcx_eff  not no_rcx_eff  true) {ok=false}
             else {sw_branched=true}
         }
         else if op =? 'ret' {
@@ -1292,17 +1297,18 @@ x_sw_find=():>XWord=>$unsafe {
             if not za_reg or XWord(ins[0].imm) >? INLINE_COPY {ok=false}
         }
         else if op =? 'store' {
+            let no_rcx_eff=no_rcx or rcx_remapped
             let mode=XWord(ins[0].c)
             let sa=XWord(ins[0].a)
             let sb=XWord(ins[0].b)
-            let sb_c64=not (no_rcx and sa >=? xe_nparams and vloc[sa] =? RAX)
+            let sb_c64=not (no_rcx_eff and sa >=? xe_nparams and vloc[sa] =? RAX)
             if (mode & M_FLOAT) not=? 0 or not x_sw_use_ok(sb  sb_c64  sb_c64  false) {ok=false}
             else if (mode & M_INDEX) not=? 0 {
-                let a_ok=if no_rcx {x_sw_is_reg(sa)} else {x_sw_use_ok(sa  false  true  false)}
+                let a_ok=if no_rcx_eff {x_sw_is_reg(sa)} else {x_sw_use_ok(sa  false  true  false)}
                 let i_ok=if no_rdx or rdx_remapped {x_sw_is_reg(XWord(ins[0].dst))} else {x_sw_use_ok(XWord(ins[0].dst)  false  false  false)}
                 if not a_ok or not i_ok {ok=false}
             }
-            else if not (x_sw_is_reg(sa) or (sa >=? xe_nparams and vloc[sa] =? LOC_GLOBAL) or (not no_rcx and x_sw_use_ok(sa  false  true  false))) {ok=false}
+            else if not (x_sw_is_reg(sa) or (sa >=? xe_nparams and vloc[sa] =? LOC_GLOBAL) or (not no_rcx_eff and x_sw_use_ok(sa  false  true  false))) {ok=false}
         }
         else if op =? 'nop' or op =? 'assume' {}
         else {
@@ -1345,6 +1351,7 @@ x_sw_find=():>XWord=>$unsafe {
                             if (avoid & (XWord(1) << r)) =? 0 {tr=r; break}
                         }
                         if tr <? 0 and not no_rdx and (avoid & (XWord(1) << RDX)) =? 0 {tr=RDX}
+                        if tr <? 0 and not no_rcx and (avoid & (XWord(1) << RCX)) =? 0 {tr=RCX}
                         if tr <? 0 {
                             loop pi in [XWord(0)..XWord(6)) {
                                 let r=pool[pi]
@@ -1352,8 +1359,10 @@ x_sw_find=():>XWord=>$unsafe {
                             }
                         }
                         if tr <? 0 and not no_rdx and (busy & (XWord(1) << RDX)) =? 0 {tr=RDX}
+                        if tr <? 0 and not no_rcx and (busy & (XWord(1) << RCX)) =? 0 {tr=RCX}
                         if tr >=? 0 {
                             if tr =? RDX {rdx_remapped=true}
+                            if tr =? RCX {rcx_remapped=true}
                             remap_v[nremap]=d
                             remap_orig[nremap]=dl
                             remap_tmp[nremap]=tr
@@ -1367,6 +1376,7 @@ x_sw_find=():>XWord=>$unsafe {
                 }
             }
             if ok {
+                let no_rcx_eff=no_rcx or rcx_remapped
                 let tag=int64((ins as ptr<uint8>)[0]) & 127
                 if op =? 'iconst' or op =? 'gaddr' or op =? 'daddr' or op =? 'faddr' {}
                 else if op =? 'mov' {
@@ -1377,44 +1387,44 @@ x_sw_find=():>XWord=>$unsafe {
                     let la=XWord(ins[0].a)
                     if (mode & (M_FLOAT | M_NULLF)) not=? 0 {ok=false}
                     else if (mode & M_INDEX) not=? 0 {
-                        let a_ok=if no_rcx {x_sw_is_reg(la)} else {x_sw_use_ok(la  false  true  false)}
+                        let a_ok=if no_rcx_eff {x_sw_is_reg(la)} else {x_sw_use_ok(la  false  true  false)}
                         let b_ok=if no_rdx or rdx_remapped {x_sw_is_reg(XWord(ins[0].b))} else {x_sw_use_ok(XWord(ins[0].b)  false  false  false)}
                         if not a_ok or not b_ok {ok=false}
                     }
-                    else if not (x_sw_is_reg(la) or (la >=? xe_nparams and vloc[la] =? LOC_GLOBAL) or (not no_rcx and x_sw_use_ok(la  false  true  false))) {ok=false}
+                    else if not (x_sw_is_reg(la) or (la >=? xe_nparams and vloc[la] =? LOC_GLOBAL) or (not no_rcx_eff and x_sw_use_ok(la  false  true  false))) {ok=false}
                 }
                 else if tag >=? 19 and tag <=? 28 {
-                    if not x_sw_use_ok(XWord(ins[0].a)  not no_rcx  not no_rcx  true) or not x_sw_use_ok(XWord(ins[0].b)  not no_rcx  not no_rcx  true) {ok=false}
+                    if not x_sw_use_ok(XWord(ins[0].a)  not no_rcx_eff  not no_rcx_eff  true) or not x_sw_use_ok(XWord(ins[0].b)  not no_rcx_eff  not no_rcx_eff  true) {ok=false}
                 }
                 else if op =? 'and_' {
-                    if not x_sw_use_ok(XWord(ins[0].a)  not no_rcx  not no_rcx  true) or not x_sw_use_ok(XWord(ins[0].b)  not no_rcx  not no_rcx  true) {ok=false}
+                    if not x_sw_use_ok(XWord(ins[0].a)  not no_rcx_eff  not no_rcx_eff  true) or not x_sw_use_ok(XWord(ins[0].b)  not no_rcx_eff  not no_rcx_eff  true) {ok=false}
                 }
                 else if op =? 'add' or op =? 'sub' or op =? 'or_' or op =? 'xor' or op =? 'mul' {
-                    if not x_sw_use_ok(XWord(ins[0].a)  not no_rcx  not no_rcx  false) or not x_sw_use_ok(XWord(ins[0].b)  not no_rcx  not no_rcx  false) {ok=false}
+                    if not x_sw_use_ok(XWord(ins[0].a)  not no_rcx_eff  not no_rcx_eff  false) or not x_sw_use_ok(XWord(ins[0].b)  not no_rcx_eff  not no_rcx_eff  false) {ok=false}
                 }
                 else if op =? 'shl' or op =? 'shru' or op =? 'shrs' {
                     if op =? 'shl' and vloc[d] =? LOC_NONE {
-                        let a_ok=if no_rcx {x_sw_is_reg(XWord(ins[0].a))} else {x_sw_use_ok(XWord(ins[0].a)  false  false  false)}
+                        let a_ok=if no_rcx_eff {x_sw_is_reg(XWord(ins[0].a))} else {x_sw_use_ok(XWord(ins[0].a)  false  false  false)}
                         if not a_ok or not x_sw_use_ok(XWord(ins[0].b)  false  false  true) {ok=false}
                     }
                     else {
-                        let b_ok=if no_rcx {vloc[XWord(ins[0].b)] =? LOC_CONST} else {x_sw_use_ok(XWord(ins[0].b)  false  false  true)}
-                        if not b_ok or not x_sw_use_ok(XWord(ins[0].a)  not no_rcx  false  false) {ok=false}
+                        let b_ok=if no_rcx_eff {vloc[XWord(ins[0].b)] =? LOC_CONST} else {x_sw_use_ok(XWord(ins[0].b)  false  false  true)}
+                        if not b_ok or not x_sw_use_ok(XWord(ins[0].a)  not no_rcx_eff  false  false) {ok=false}
                     }
                 }
                 else if op =? 'select' {
                     let sa=XWord(ins[0].a)
                     let sb=XWord(ins[0].b)
                     let sc=XWord(ins[0].c)
-                    let a_ok=if no_rcx {x_sw_is_reg(sa) or (sa >=? xe_nparams and vloc[sa] =? LOC_NONE)} else {x_sw_use_ok(sa  false  false  true)}
-                    let b_ok=if no_rdx or rdx_remapped {x_sw_is_reg(sb)} else {x_sw_use_ok(sb  true  true  false)}
-                    if xe_vtype(d) not=? VI or not a_ok or not b_ok or not x_sw_use_ok(sc  true  true  false) {ok=false}
+                    let a_ok=if no_rcx_eff {x_sw_is_reg(sa) or (sa >=? xe_nparams and vloc[sa] =? LOC_NONE)} else {x_sw_use_ok(sa  false  false  true)}
+                    let b_ok=if no_rdx or rdx_remapped {x_sw_is_reg(sb)} else {x_sw_use_ok(sb  not no_rcx_eff  not no_rcx_eff  false)}
+                    if xe_vtype(d) not=? VI or not a_ok or not b_ok or not x_sw_use_ok(sc  not no_rcx_eff  not no_rcx_eff  false) {ok=false}
                 }
                 else if op =? 'neg' or op =? 'not_' or op =? 'sext8' or op =? 'sext16' or op =? 'sext32' or op =? 'zext8' or op =? 'zext16' or op =? 'zext32' {
-                    if not x_sw_use_ok(XWord(ins[0].a)  not no_rcx  not no_rcx  false) {ok=false}
+                    if not x_sw_use_ok(XWord(ins[0].a)  not no_rcx_eff  not no_rcx_eff  false) {ok=false}
                 }
                 else if op =? 'mulhu' or op =? 'mulhs' {
-                    if no_rdx or rdx_remapped or not x_sw_use_ok(XWord(ins[0].a)  not no_rcx  not no_rcx  false) or not x_sw_use_ok(XWord(ins[0].b)  not no_rcx  not no_rcx  false) {ok=false}
+                    if no_rdx or rdx_remapped or not x_sw_use_ok(XWord(ins[0].a)  not no_rcx_eff  not no_rcx_eff  false) or not x_sw_use_ok(XWord(ins[0].b)  not no_rcx_eff  not no_rcx_eff  false) {ok=false}
                     else if p + 2 <? xe_ncode and (ins + 1)[0].op =? 'mul' and (ins + 2)[0].op =? 'xor' {
                         let m1=ins + 1
                         let m2=ins + 2
@@ -1455,7 +1465,7 @@ x_sw_find=():>XWord=>$unsafe {
     }
     loop rk in [XWord(0)..nremap) {vloc[remap_v[rk]]=remap_orig[rk]}
     x_sw_nremap=if best_split >? 0 {best_nremap} else {0}
-    if best_split >? 0 and best_rdx_remapped {x_sw_no_scratch=true}
+    if best_split >? 0 and (best_rdx_remapped or best_rcx_remapped) {x_sw_no_scratch=true}
     best_split
 }
 x_sw_apply_params=():>void=>$unsafe {
