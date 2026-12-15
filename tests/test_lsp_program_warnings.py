@@ -79,3 +79,12 @@ main = () => {
 def test_no_never_called_while_an_item_is_blanked_out(client, tmp_path):
     path, diags = publish(client, tmp_path, 'blanked.dewy', BLANKED)
     assert diags and not [d for d in diags if 'never called' in d['message']], diags
+
+
+def test_main_result_check_is_not_yet_in_the_editor(client, tmp_path):
+    """compiler/checks_main.dewy dewy_main_refused: `dewy check` refuses a main that gives back a
+    number, and the editor does not yet (its own tests still write `main = () => 42`). Remove this
+    test with that gate once they are fixed."""
+    path, diags = publish(client, tmp_path, 'number_main.dewy', 'main = () => 42\n')
+    assert any(d[0] == 'error' and 'main gives back no exit code' in d[3] for d in cli(path)), cli(path)
+    assert not [d for d in diags if d['severity'] == 1], diags
