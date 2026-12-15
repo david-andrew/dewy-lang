@@ -4,7 +4,7 @@ from p"ir_types.dewy" import (IrFn)
 from p"@lib/core/os.jo" import (eprint)
 from p"arena.jo" import (arena_runtime_ready)
 from p"ast.jo" import (nodes)
-from p"backend_analysis.dewy" import (LOC_SPILL backend_analyze backend_debug_vregs loop_s ra_loop_visits v_live vloc vslot vsoff x_has_foreign_call x_has_slot)
+from p"backend_analysis.dewy" import (LOC_SPILL backend_analyze backend_debug_vregs loop_e loop_s ra_loop_visits v_live vloc vslot vsoff x_has_foreign_call x_has_slot)
 from p"check.jo" import (FK_INIT fns lib_dir locals main_entry_fn main_fn prelude syms target_wasm target_windows watch_build)
 from p"checker_state.dewy" import (SK local_vreg prelude_sym)
 from p"types.jo" import (T_INT prune types)
@@ -633,8 +633,11 @@ x64_function=():>void=>$unsafe {
     }
     backend_analyze(@ir @ir_operand_layout dbg_on target_wasm ra_stat ra_on or priority priority)
     if opt_release and not dbg_on and (ir.slot_size.length >? 0 or ir.ret <? 0) {
-        if opt_slot_copy_elide(@ir v_live vloc vslot vsoff) {
+        let sc_res=opt_slot_copy_elide(@ir v_live vloc vslot vsoff loop_s.ptr loop_e.ptr loop_s.length)
+        if sc_res =? 2 {
             backend_analyze(@ir @ir_operand_layout dbg_on target_wasm ra_stat ra_on or priority priority)
+        } else if sc_res =? 1 and ir.slot_size.length =? 0 {
+            x_has_slot=false
         }
     }
     nchk_fn=panic_bounds_lf
