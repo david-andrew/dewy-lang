@@ -903,6 +903,8 @@ wit_orient=(op:Tok a:WitSide b:WitSide):>[Tok WitSide WitSide]=>{
 }
 wit_relation_text=(op0:Tok a:WitSide b:WitSide):>string=>{
     if a.text =? "" or b.text =? "" or a.text =? "the value" or b.text =? "the value" {return ""}
+    let flag=wit_flag_relation(op0 a b)
+    if flag not=? "" {return flag}
     # (an inclusive end `hi` stands for hi + 1: `hi + 1 <=? n` is `hi <? n`)
     let op=if op0 =? 'le' and a.shift =? 1 {Tok.lt} else {op0}
     let left=if a.shift =? 1 and op0 not=? 'le' {"{a.text} + 1"} else {a.text}
@@ -910,6 +912,61 @@ wit_relation_text=(op0:Tok a:WitSide b:WitSide):>string=>{
     if wit_plain and op =? 'lt' {return "{right} >? {left}"}
     if wit_plain and op =? 'le' {return "{right} >=? {left}"}
     "{left} {wit_op(op)} {right}"
+}
+# (set while a flag's contract, `open =? true`, is reported: its constant 0 or 1 is a flag's)
+let wit_flag_obligation:bool=false
+# Whether a contract's atom compares a flag with 0 or 1: the projected field's (or the
+# value's own) type is bool, by the record's fields. O(path * fields).
+wit_atom_flag=(t:WitWord atom:RefAtom):>bool=>$unsafe {
+    let literal=if atom.a.kind =? 1 {atom.a} else {atom.b}
+    let term=if atom.a.kind =? 1 {atom.b} else {atom.a}
+    if literal.kind not=? 1 or term.kind =? 1 or term.offset not=? 0 or (literal.value not=? 0 and literal.value not=? 1) {return false}
+    let pt=prune(t)
+    let cur:WitWord=if term.kind =? 0 {if types.ptr[pt].kind =? 'refined' {WitWord(types.ptr[pt].elem)} else {pt}}
+        else if term.kind =? 3 {WitWord(locals.ptr[term.value].type)}
+        else if term.kind =? 10 {WitWord(globals.ptr[term.value].type)}
+        else {0}
+    if cur =? 0 {return false}
+    loop selector in term.path {
+        if selector <? 0 {return false}
+        let rt=prune(representation_type(cur))
+        if tkind(rt) not=? 'struct_' {return false}
+        let si=WitWord(types.ptr[rt].st)
+        let base=WitWord(structs.ptr[si].fields)
+        let found:WitWord=0
+        loop i in [0..WitWord(structs.ptr[si].nfields)) {
+            if WitWord(fields.ptr[base + i].name) =? selector {found=WitWord(fields.ptr[base + i].type)}
+        }
+        if found =? 0 {return false}
+        cur=found
+    }
+    prune(representation_type(cur)) =? T_BOOL
+}
+# A flag's comparison, stored as `1 <=? open`: shown as written, `open =? true`, or "" for
+# any other relation. O(1).
+wit_flag_relation=(op:Tok x:WitSide y:WitSide):>string=>$unsafe {
+    let x_bit=x.text =? "0" or x.text =? "1"
+    let y_bit=y.text =? "0" or y.text =? "1"
+    let left=if wit_flag_obligation {y_bit and not x_bit} else {wit_flag_side(x)}
+    if not left and not (if wit_flag_obligation {x_bit and not y_bit} else {wit_flag_side(y)}) {return ""}
+    let flag=if left {x} else {y}
+    let other=if left {y} else {x}
+    if other.shift not=? 0 or (other.text not=? "0" and other.text not=? "1") {return ""}
+    let truth=wit_flag_truth(op left other.text =? "1")
+    if truth =? "" {return ""}
+    "{flag.text} =? {truth}"
+}
+# What `flag op k` (or `k op flag`, flag_left false) needs the flag to be, k 0 or 1: "true",
+# "false", or "" where it needs nothing (`flag <=? 1`). O(1).
+wit_flag_truth=(op:Tok flag_left:bool one:bool):>string=>{
+    let o=op
+    if not flag_left {o=if op =? 'lt' {Tok.gt} else if op =? 'le' {Tok.ge} else if op =? 'gt' {Tok.lt} else if op =? 'ge' {Tok.le} else {op}}
+    if (o =? 'ge' and one) or (o =? 'gt' and not one) or (o =? 'eq' and one) or (o =? 'ne' and not one) {return "true"}
+    if (o =? 'le' and not one) or (o =? 'lt' and one) or (o =? 'eq' and not one) or (o =? 'ne' and one) {return "false"}
+    ""
+}
+wit_flag_side=(side:WitSide):>bool=>$unsafe {
+    side.text not=? "" and side.value >? 0 and side.value <? fact_terms.length and prune(fact_terms[side.value].type) =? T_BOOL
 }
 wit_constant=(s:FactState v:WitWord):>bool=>{
     let b=fact_bound(s v)
@@ -981,12 +1038,17 @@ wit_relation=(s:FactState cex:FactState op:Tok a:WitSide b:WitSide refuted:bool 
             if tomb[1] =? 0 or relation =? "" or fact_compare(s op x y) not=? 1 {tomb=[0 0]}
         }
         let shown=if bound.lo =? bound.hi and not bound.wide {wit_value(s side.value bound.lo)} else {""}
+        # (a flag's constant is interned as its 0 or 1: the side's own type says it is a flag)
+        let flag_side=wit_flag_obligation or wit_flag_side(side) or side.node >? 0 and representation_type(ntype(side.node)) =? T_BOOL
+        if (shown =? "0" or shown =? "1") and flag_side {shown=if shown =? "1" {"true"} else {"false"}}
         let unsigned=side.value >? 0 and side.value <? fact_terms.length and representation_type(fact_terms[side.value].type) =? T_U64
         let known=if shown not=? "" {"is {shown}"} else if bound.lo =? bound.hi and not bound.wide {""} else {wit_known(bound unsigned)}
         let name=if side.text =? "the value" {side.text} else {"`{side.text}`"}
         # (with a witness, a one-sided bound or an exact value only repeats it)
         if found[0] and shown not=? "" {known=""}
         else if shown =? "" and not unsigned {known=wit_plain_known(bound side.length found[0])}
+        # (a flag between 0 and 1 is any flag: nothing known)
+        if flag_side and shown =? "" {known=""}
         # (a declaration makes the binding; it does not change an earlier value)
         if tomb[0] not=? 0 and nodes.ptr[tomb[0]].kind =? 'vardecl' and tomb[1] =? 0 {tomb=[0 0]}
         # (an element's store, or a loop of them, leaves a length as it was; one known exactly
@@ -2254,15 +2316,22 @@ wit_local_range_guard=(expr:WitWord t:WitWord shown:string):>string=>$unsafe {
 }
 # A refinement obligation at its use, with the contract's declaration span.
 wit_refinement=(n:WitWord t:WitWord atom:RefAtom self:WitWord a:WitWord b:WitWord s:FactState refuted:bool):>void=>$unsafe {
+    wit_flag_obligation=wit_atom_flag(t atom)
+    wit_refinement_report(n t atom self a b s refuted)
+    wit_flag_obligation=false
+}
+wit_refinement_report=(n:WitWord t:WitWord atom:RefAtom self:WitWord a:WitWord b:WitWord s:FactState refuted:bool):>void=>$unsafe {
     if not refuted and dir_defer_silent(n true) {return}
     let deferring=not refuted and dir_will_defer(n true)
     let expr=WitWord(nodes.ptr[n].a)
     let shown=wit_text(expr)
     if shown =? "" and fact_nd_call(expr) =? 110 {shown=wit_access_source(nodes.ptr[expr].pos)}
+    # (a member's own call, `pop()` in a member: its condition names the members bare, `length >? 0`)
+    let implicit=shown =? "" and expr >? 0 and nodes.ptr[expr].kind =? 'ident' and starts_with(name_of(WitWord(nodes.ptr[expr].name)) "$self")
     # (a literal record argument, `peek(Stack[[]])`: the expression as written, so its member
     # reads `Stack[[]].length`, not `the value.length`)
     let literal=false
-    if shown =? "" and tkind(representation_type(ntype(expr))) =? 'struct_' {
+    if shown =? "" and not implicit and tkind(representation_type(ntype(expr))) =? 'struct_' {
         let written=wit_access_source(nodes.ptr[expr].pos)
         if written.length <=? 40 {
             shown=written
@@ -2270,8 +2339,12 @@ wit_refinement=(n:WitWord t:WitWord atom:RefAtom self:WitWord a:WitWord b:WitWor
         }
     }
     if shown =? "" {shown="the value"}
-    let x=wit_ref_side(atom.a a n shown)
-    let y=wit_ref_side(atom.b b n shown)
+    let x=wit_ref_side(atom.a a n (if implicit {"$self"} else {shown}))
+    let y=wit_ref_side(atom.b b n (if implicit {"$self"} else {shown}))
+    if implicit {
+        x.text=x.text.replace("$self." "")
+        y.text=y.text.replace("$self." "")
+    }
     let op=atom.op
     # Contracts are stored as `a < b`; show the constrained value first.
     if atom.b.kind =? 0 and atom.a.kind not=? 0 and (op =? 'lt' or op =? 'le') {

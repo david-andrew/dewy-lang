@@ -32,7 +32,7 @@ from p"refinement_types.dewy" import (RefAtom RefTerm FACT_MAX FACT_MIN)
 from p"type_ops.dewy" import (dt fixed_len zonk)
 from p"type_refinement.dewy" import (tr_deep)
 from p"type_substitute.dewy" import (ts_ref_subst)
-from p"types.jo" import (T_NEVER T_MATH_INT fields mk_type prune ptr_size struct_targ structs tkind type_args types variants T_INT is_int)
+from p"types.jo" import (T_BOOL T_NEVER T_MATH_INT fields mk_type prune ptr_size struct_targ structs tkind type_args types variants T_INT is_int)
 from p"util.jo" import (files intern name_of pos_file)
 from p"diagnostic_exit.dewy" import (fatal ice)
 from p"lower_storage.dewy" import (load_val arr_len endc field_val_addr freeze_scalar iff opt_has opt_value release vc)
@@ -46,7 +46,7 @@ from p"math_ops.dewy" import (math_binary math_compare math_word)
 from p"secrets.jo" import (secret_checks)
 from p"witness.jo" import (wit_holder_text)
 from p"witness_nodes.dewy" import (wit_text)
-from p"witness_ops.dewy" import (wit_op wit_ref_text)
+from p"witness_ops.dewy" import (wit_flag_truth wit_op wit_ref_text)
 from p"node_store.dewy" import (node_aux2 node_with_aux2)
 
 RefineOpWord:type=int64<overflow='wrap'>
@@ -393,6 +393,20 @@ ref_gen_check=(n:int64 self:int64 args:array<int64> arg_types:array<int64>):>voi
         if right =? "" {right="the bound"}
         let seen_left=if atom.a.kind =? 1 {""} else {left}
         let seen_right=if atom.b.kind =? 1 {""} else {right}
+        # (a flag's, `d.open =? true` as written: what it was is the other)
+        let flag=""
+        if a_type =? T_BOOL and atom.b.kind =? 1 and atom.b.offset =? 0 and (atom.b.value =? 0 or atom.b.value =? 1) {
+            let truth=wit_flag_truth(atom.op true atom.b.value =? 1)
+            if truth not=? "" {flag="{left} =? {truth}"}
+        }
+        else if b_type =? T_BOOL and atom.a.kind =? 1 and atom.b.offset =? 0 and (atom.a.value =? 0 or atom.a.value =? 1) {
+            let truth=wit_flag_truth(atom.op false atom.a.value =? 1)
+            if truth not=? "" {flag="{right} =? {truth}"}
+        }
+        if flag not=? "" {
+            seen_left=""
+            seen_right=""
+        }
         # (a value on its way into a secret is not shown: secrets.jo)
         if secret_checks.length >? 0 and secret_checks.has(n) {
             seen_left=""
@@ -425,7 +439,7 @@ ref_gen_check=(n:int64 self:int64 args:array<int64> arg_types:array<int64>):>voi
             second=a
             relation=if relation =? 'lt' {'gt'} else {'ge'}
         }
-        let message="refinement failed: `{left} {wit_op(relation)} {right}`"
+        let message=if flag not=? "" {"refinement failed: `{flag}`"} else {"refinement failed: `{left} {wit_op(relation)} {right}`"}
         if ref_narrowing.has(n) {message="integer overflow: value does not fit {dt(ref_narrowing[n])}"}
         let op:Op=if atom.op =? 'lt' {'lts'} else if atom.op =? 'le' {'les'} else if atom.op =? 'eq' {'eq'} else {'ne'}
         let condition:RefineOpWord=0
