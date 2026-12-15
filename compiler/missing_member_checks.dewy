@@ -17,7 +17,7 @@ from p"call_style_lookup.dewy" import (fn_name_for member_call_without_arguments
 from p"util.jo" import (files intern name_of pos_file pos_in_lib)
 from p"types.jo" import (fields is_union prune structs tkind types)
 from p"diagnostic_exit.dewy" import (fatal)
-from p"type_ops.dewy" import (dt)
+from p"type_ops.dewy" import (dt mk_array)
 from p"expr.jo" import (cur_assign last_checked)
 from p"checker_type_entries.dewy" import (check_struct_fields)
 from p"checker_expr.dewy" import (check_expr)
@@ -122,11 +122,14 @@ member_missing=(n:int64 bt:int64 expected:int64 @bypass:bool):>int64=>$unsafe {
                 return check_expr(n expected)
             }
         }
-        if fn_name_for(bt fname) {
+        # (a fixed array's member is its array's, as `zs.sorted()` finds it: `zs.sorted`, and a rest
+        # parameter's `xs.sorted` where the call wrote its arguments)
+        let member_t=if bk =? 'fixed' {mk_array(MissingMemberChecksWord(types.ptr[bt].elem))} else {bt}
+        if fn_name_for(member_t fname) {
             if files.ptr[pos_file(nodes.ptr[n].pos)].is_dewy {
                 # Zero-argument calls may omit their parentheses:
                 # `xs.pop` is `xs.pop()`. A field of that name wins.
-                if member_call_without_arguments(bt fname true) {
+                if member_call_without_arguments(member_t fname true) {
                     add_flag(MissingMemberChecksWord(nodes.ptr[n].a) NF_MUT)
                     let method=mk('field' nodes.ptr[n].pos)
                     nodes[method].a = nodes.ptr[n].a
