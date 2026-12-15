@@ -8,6 +8,7 @@ import subprocess
 
 from tests.support import compiler  # noqa: F401
 from tools.headless import headless
+from tests.waiting import patience
 
 FLOAT32 = ['x / 4.0', '4.0 / x', 'x ^ 2.0', '2.0 ^ x', 'x / -4.0', '-x / 4.0', '(x - 1.0) / 2.0', 'x / 4.0 - 0.1',
            'asin(x / 4.0)', 'asin(4.0 / x)', 'asin(x ^ 2.0)', 'asin((x - 1.0) / 2.0)', 'acos(x / 2.0)',
@@ -24,7 +25,7 @@ def _found(compiler, tmp_path, expr):
                    f'    let r = {expr}\n    let s:string = r\n    printl(s)\n}}\n')
     env = {k: v for k, v in os.environ.items() if not k.startswith('DEWY_')}
     checked = subprocess.run([compiler, 'check', src], env=headless(env), capture_output=True, text=True,
-                             timeout=60)
+                             timeout=patience(60))
     match = re.search(r'found (float32|float64|rational)', checked.stderr)
     assert match, f'{expr}\n{checked.stderr}'
     return match[1]

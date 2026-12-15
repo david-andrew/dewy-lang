@@ -5,6 +5,7 @@ from tests.selfhost_diagnostic_double import diagnostic_status
 from tests.selfhost_lsp_double import leaf_compilers
 from tests.support import ROOT, compiler  # noqa: F401
 import pytest
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -47,7 +48,7 @@ def test_parser_errors_match_twin(compiler, tmp_path, monkeypatch):
                          ('use', b"it brings in a file's names"),
                          ('paren', b"'(' is a keyword"),
                          ('empty', b'nothing is under this line')]:
-        outputs = [subprocess.run([b, op], capture_output=True, timeout=60) for b in binaries]
+        outputs = [subprocess.run([b, op], capture_output=True, timeout=patience(60)) for b in binaries]
         assert all(r.returncode == 41 for r in outputs), [(r.returncode, r.stderr) for r in outputs]
         assert (outputs[0].stdout, outputs[0].stderr) == (outputs[1].stdout, outputs[1].stderr)
         assert expected in outputs[0].stdout

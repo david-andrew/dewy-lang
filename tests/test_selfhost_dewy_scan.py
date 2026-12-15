@@ -13,6 +13,7 @@ from tests.support import compiler  # noqa: F401
 from tests.enumerations import dewy_enumerations
 from tests.test_selfhost_dewy_grammar import ranked
 from tests import leaf_oracle
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -148,9 +149,9 @@ def test_selfhost_dewy_scan_match_jo(compiler, tmp_path, release):
         source.write_text(driver.replace("use '../../../", f"use '{ROOT}/"))
         binary = source.with_suffix('')
         built = subprocess.run([compiler, 'build', source, '-o', binary, *(['--release'] if release else [])],
-                               capture_output=True, text=True, timeout=120)
+                               capture_output=True, text=True, timeout=patience(120))
         assert built.returncode == 0, built.stdout + built.stderr
-        run = subprocess.run([binary, data], capture_output=True, text=True, timeout=60)
+        run = subprocess.run([binary, data], capture_output=True, text=True, timeout=patience(60))
         assert run.returncode == 0 and not run.stderr, run.stdout + run.stderr
         outputs.append(run.stdout)
         assert list(map(int, run.stdout.splitlines())) == expected
@@ -170,5 +171,5 @@ if $target =? 'wasm32' missing(if yes match what {x => unknown} else y else z)
 else {let other=7}
 printl(result + other)
 ''')
-    run = subprocess.run([compiler, 'run', source], capture_output=True, text=True, timeout=60)
+    run = subprocess.run([compiler, 'run', source], capture_output=True, text=True, timeout=patience(60))
     assert run.returncode == 0 and run.stdout == '49\n', run.stdout + run.stderr

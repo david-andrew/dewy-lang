@@ -5,13 +5,14 @@ import subprocess
 
 from tests.support import compiler  # noqa: F401
 from tests.test_core_editor import Client
+from tests.waiting import patience
 
 
 def _run_dewy(compiler, tmp_path: Path, name: str, source: str, check_only: bool = False):
     src = tmp_path / f"{name}.dewy"
     src.write_text(source, encoding="utf-8")
     cmd = [compiler, "check", str(src)] if check_only else [compiler, str(src)]
-    return subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=patience(30))
 
 
 def _hover(client: Client, uri: str, text: str, needle: str) -> str:

@@ -3,6 +3,7 @@ import re
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def _build_and_run(compiler_bin, tmp_path, name, source, ext='dewy', release=False):
@@ -12,9 +13,9 @@ def _build_and_run(compiler_bin, tmp_path, name, source, ext='dewy', release=Fal
     cmd = [compiler_bin, 'build', str(src), '-o', str(exe)]
     if release:
         cmd.append('--release')
-    built = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    built = subprocess.run(cmd, capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
+    ran = subprocess.run([str(exe)], capture_output=True, text=True, timeout=patience(30))
     assert ran.returncode == 0, ran.stdout + ran.stderr
     return exe, ran.stdout
 
@@ -49,7 +50,7 @@ main=():>void=>{
     rel_exe, rel_out = _build_and_run(compiler, tmp_path, 'const_host', source, ext='dewy', release=True)
     assert rel_out == dbg_out
     assert rel_out.strip() == '4225'
-    dis = subprocess.run(['objdump', '-d', str(rel_exe)], capture_output=True, text=True, timeout=30)
+    dis = subprocess.run(['objdump', '-d', str(rel_exe)], capture_output=True, text=True, timeout=patience(30))
     if dis.returncode == 0:
         m = re.search(r'<work>:\n(.*?)(?:\n\n|\Z)', dis.stdout, re.S)
         assert m is not None, 'work symbol missing from release binary'
@@ -92,7 +93,7 @@ main = ():
     rel_exe, rel_out = _build_and_run(compiler, tmp_path, 'ptr_chain', source, ext='jo', release=True)
     assert rel_out == dbg_out
     assert rel_out.strip() == '4225'
-    dis = subprocess.run(['objdump', '-d', str(rel_exe)], capture_output=True, text=True, timeout=30)
+    dis = subprocess.run(['objdump', '-d', str(rel_exe)], capture_output=True, text=True, timeout=patience(30))
     if dis.returncode == 0:
         m = re.search(r'<work>:\n(.*?)(?:\n\n|\Z)', dis.stdout, re.S)
         assert m is not None, 'work symbol missing from release binary'

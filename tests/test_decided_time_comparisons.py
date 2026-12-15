@@ -6,6 +6,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 @pytest.mark.parametrize('release', [False, True], ids=['default', 'release'])
@@ -36,6 +37,6 @@ show=(count:int numerator:int denominator:int<(>? 0)>):>void=>{
 }
 ''' + '\n'.join(lines) + '\n')
     result = subprocess.run([compiler, source, *(['--release'] if release else [])],
-                            capture_output=True, text=True, timeout=60)
+                            capture_output=True, text=True, timeout=patience(60))
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout.splitlines() == expected

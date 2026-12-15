@@ -6,6 +6,7 @@ from tests.selfhost_build_double import compare_builds
 from tests.selfhost_lsp_double import leaf_compilers
 from tests.support import ROOT, compiler  # noqa: F401
 import pytest
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -35,7 +36,7 @@ main = ():
 '''
     monkeypatch.setenv('DEWY_CORE_LIB', str(ROOT / 'lib'))
     monkeypatch.setattr(selfhost_lsp_double, 'DRIVER', driver)
-    results = [subprocess.run([binary], capture_output=True, timeout=30)
+    results = [subprocess.run([binary], capture_output=True, timeout=patience(30))
                for binary in leaf_compilers(compiler, tmp_path, ('lower_entries',))]
     assert all(r.returncode == 0 for r in results), [r.stderr for r in results]
     assert results[0].stdout == results[1].stdout == b'reset\n'

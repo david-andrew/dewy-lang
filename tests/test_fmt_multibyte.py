@@ -5,6 +5,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 SOURCES = {
     'main.dewy': 'main=():>void=>{\n    let δ=1\n    let x=δ+δ\n    let y=δ .+= 2\n    let z=δ**δ\n'
@@ -23,7 +24,7 @@ def test_fmt_does_not_panic(compiler, tmp_path, name):
     path = tmp_path / name
     path.write_bytes(source if isinstance(source, bytes) else source.encode())
     for arguments in (['fmt', str(path)], ['fmt', '--check', str(path)]):
-        done = subprocess.run([compiler, *arguments], capture_output=True, timeout=60, cwd=tmp_path)
+        done = subprocess.run([compiler, *arguments], capture_output=True, timeout=patience(60), cwd=tmp_path)
         message = done.stderr.decode('utf-8', 'replace')
         assert done.returncode >= 0 and 'panic' not in message.replace(str(path), ''), message
 
@@ -41,6 +42,6 @@ def test_format_patterns_do_not_panic(compiler, tmp_path, name):
     source = PATTERNS[name]
     path = tmp_path / 'main.dewy'
     path.write_bytes(source if isinstance(source, bytes) else source.encode())
-    done = subprocess.run([compiler, str(path)], capture_output=True, timeout=60, cwd=tmp_path)
+    done = subprocess.run([compiler, str(path)], capture_output=True, timeout=patience(60), cwd=tmp_path)
     message = done.stderr.decode('utf-8', 'replace')
     assert done.returncode >= 0 and 'panic' not in message.replace(str(path), ''), message

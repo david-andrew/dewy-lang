@@ -7,6 +7,7 @@ import pytest
 from tests.selfhost_build_double import compare_builds
 from tests.support import ROOT, compiler  # noqa: F401
 from tests import leaf_oracle
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -47,9 +48,9 @@ def test_loops_emit_direct_twins(compiler, tmp_path, monkeypatch, release):  # n
     source.write_text(imports + DRIVER)
     built = subprocess.run([compiler, 'build', source, '-o', binary,
                             *(['--release'] if release else [])],
-                           capture_output=True, text=True, timeout=120)
+                           capture_output=True, text=True, timeout=patience(120))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=20)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(20))
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert leaf_oracle.check_value(ran.stdout).endswith('ok\n')
 

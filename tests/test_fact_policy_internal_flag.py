@@ -4,13 +4,14 @@ import os
 import subprocess
 
 from tests.support import ROOT, compiler
+from tests.waiting import patience
 
 CASE = ROOT / 'tests/cases/facts/policy_unknown.dewy'
 
 
 def check(compiler, *options, env=None):
     return subprocess.run([compiler, *options, 'check', CASE], text=True, capture_output=True,
-                          timeout=60, env={**os.environ, **(env or {})})
+                          timeout=patience(60), env={**os.environ, **(env or {})})
 
 
 def test_environment_does_not_set_the_policy(compiler):

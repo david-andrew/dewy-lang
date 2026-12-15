@@ -6,12 +6,13 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def rejects(compiler, tmp_path, source, subject='count'):
     path = tmp_path / 'total.dewy'
     path.write_text(source)
-    process = subprocess.run([compiler, 'check', path], capture_output=True, text=True, timeout=30)
+    process = subprocess.run([compiler, 'check', path], capture_output=True, text=True, timeout=patience(30))
     assert process.returncode != 0, process.stdout
     assert f'cannot prove `{subject}` fits in int64' in process.stderr, process.stderr
 
@@ -227,7 +228,7 @@ def test_oversize_allocation_exits_before_narrowing(compiler, tmp_path, flags):
     binary = tmp_path / 'exhaust'
     built = subprocess.run([compiler, 'build', path, *flags, '-o', binary], capture_output=True)
     assert built.returncode == 0, built.stderr
-    proc = subprocess.run([binary], capture_output=True, timeout=10)
+    proc = subprocess.run([binary], capture_output=True, timeout=patience(10))
     assert proc.returncode != 0 and b'out of memory' in proc.stderr, (proc.stdout, proc.stderr)
 
 

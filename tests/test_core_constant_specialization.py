@@ -5,6 +5,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler
+from tests.waiting import patience
 
 
 SOURCE = '''@noinline
@@ -28,7 +29,7 @@ def test_constant_control_and_dynamic_fallback(compiler, tmp_path, flags, noinli
     source.write_text(SOURCE.format(annotation='@noinline\n' if noinline else ''))
     binary = tmp_path / 'specialize'
     built = subprocess.run([compiler, 'build', source, '--ir', *flags, '-o', binary],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stdout + built.stderr
     work = next(body for body in re.split(r'^fn ', built.stdout, flags=re.M)
                 if body.startswith('f_work_'))
@@ -37,7 +38,7 @@ def test_constant_control_and_dynamic_fallback(compiler, tmp_path, flags, noinli
     calls = re.findall(r'\bcall a=\d+ b=2 c=0 ', work)
     expected = 1 if flags == ['--release'] and not noinline else 3
     assert len(calls) == expected, work
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert ran.stdout.splitlines() == ['-15', '17', '25', '27', '136']
 
@@ -54,11 +55,11 @@ print(loop_work())
 ''')
     binary = tmp_path / 'loop'
     built = subprocess.run([compiler, 'build', source, '--release', '--ir', '-o', binary],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stdout + built.stderr
     body = next(body for body in re.split(r'^fn ', built.stdout, flags=re.M)
                 if body.startswith('f_loop_work_'))
     assert len(re.findall(r'\bcall a=\d+ b=2 c=0 ', body)) == 1, body
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert ran.stdout.splitlines()[-1] == '34'

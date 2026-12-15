@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from tests.support import compiler
+from tests.waiting import patience
 
 FIXTURES = Path(__file__).resolve().parent / 'fixtures/core_ffi'
 
@@ -19,7 +20,7 @@ def variadic_library(tmp_path_factory):
     library = tmp_path_factory.mktemp('variadic-c') / 'probe.so'
     built = subprocess.run(['cc', '-std=c11', '-O2', '-shared', '-fPIC',
                             FIXTURES / 'variadic.c', '-o', library],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
     return library
 
@@ -37,7 +38,7 @@ def test_core_c_variadic_arguments(compiler, tmp_path, variadic_library, mode):
     binary = tmp_path / 'probe'
     flags = {'default': [], 'release': ['--release'], 'debug': ['-g']}[mode]
     built = subprocess.run([compiler, 'build', source, *flags, '-o', binary],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode == 42, (ran.returncode, ran.stdout, ran.stderr)

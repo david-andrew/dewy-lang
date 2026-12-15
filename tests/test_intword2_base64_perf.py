@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 ROOT = Path(__file__).resolve().parent.parent
 COUNTER_SRC = ROOT / 'tools' / 'compiler' / 'count_instructions.c'
@@ -119,14 +120,14 @@ def _build_release(compiler, tmp_path, name, source):
     exe = tmp_path / name
     src.write_text(source)
     r = subprocess.run([str(compiler), 'build', '--release', str(src), '-o', str(exe)],
-                       capture_output=True, text=True, timeout=60)
+                       capture_output=True, text=True, timeout=patience(60))
     assert r.returncode == 0, f'{name} build failed:\n{r.stdout}\n{r.stderr}'
     return exe
 
 
 def _count_instructions(counter, exe):
     for _ in range(3):
-        r = subprocess.run([str(counter), str(exe)], capture_output=True, text=True, timeout=30)
+        r = subprocess.run([str(counter), str(exe)], capture_output=True, text=True, timeout=patience(30))
         if r.returncode != 0:
             return None, r.stdout
         lines = [line for line in r.stderr.splitlines() if line.strip()]
@@ -145,7 +146,7 @@ def test_base64_bit_intermediates_near_uint32(compiler, tmp_path):
     u32_exe = _build_release(compiler, tmp_path, 'b64_u32', BASE64_TEMPLATE.replace('__V_TY__', ':uint32'))
     unann_exe = _build_release(compiler, tmp_path, 'b64_unann', BASE64_TEMPLATE.replace('__V_TY__', ''))
     for name, exe in (('u32', u32_exe), ('unann', unann_exe)):
-        r = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
+        r = subprocess.run([str(exe)], capture_output=True, text=True, timeout=patience(30))
         assert r.returncode == 0, f'{name} failed: {r.stderr}'
         assert r.stdout.strip() == '87384 65536'
 
@@ -156,7 +157,7 @@ def test_base64_bit_intermediates_near_uint32(compiler, tmp_path):
         return
     counter = tmp_path / 'count-instructions'
     built = subprocess.run([cc, '-O2', str(COUNTER_SRC), '-o', str(counter)],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=patience(30))
     if built.returncode != 0:
         return
     u32_inst, _ = _count_instructions(counter, u32_exe)

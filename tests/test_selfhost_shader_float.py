@@ -9,6 +9,7 @@ from tests import selfhost_lsp_double
 from tests.selfhost_build_double import build_all
 from tests.support import ROOT, compiler  # noqa: F401
 from tests.test_shader_nan import PROGRAM
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -55,7 +56,7 @@ main = ():
                         lambda compiler, path, _, modules: original(compiler, path, release, modules))
     binaries = selfhost_lsp_double.leaf_compilers(
         compiler, tmp_path, ('glsl_emit', 'msl_stmts', 'glsl_stmts'))
-    outputs = [subprocess.run([b, 'float-values'], capture_output=True, timeout=30)
+    outputs = [subprocess.run([b, 'float-values'], capture_output=True, timeout=patience(30))
                for b in binaries]
     assert all(p.returncode == 0 and not p.stderr for p in outputs)
     assert outputs[0].stdout == outputs[1].stdout
@@ -79,7 +80,7 @@ main = ():
         run_dir = tmp_path / (label + '_run')
         run_dir.mkdir()
         ran = subprocess.run([tmp_path / (label + '_native') / 'p0-0'],
-                             cwd=run_dir, capture_output=True, timeout=10)
+                             cwd=run_dir, capture_output=True, timeout=patience(10))
         assert ran.returncode == 0, (ran.stdout, ran.stderr)
         glsl.append({p.name: p.read_bytes() for p in run_dir.glob('q.*')})
         dump = tmp_path / (label + '_msl')

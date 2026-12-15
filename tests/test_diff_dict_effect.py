@@ -6,6 +6,7 @@ import subprocess
 import pytest
 
 from tests.support import Scripts, compiler, target_name  # noqa: F401
+from tests.waiting import patience
 
 
 # LANGUAGE.md: selectors, then the old value, then the RHS, then a store into
@@ -125,7 +126,7 @@ def test_differential_dict_effect(compiler, tmp_path, mode, case, spelling):
     path.write_text(source)
     binary = tmp_path / mode
     built = subprocess.run([compiler, 'build', path, '-o', binary, *MODES[mode]],
-                           capture_output=True, text=True, timeout=120)
+                           capture_output=True, text=True, timeout=patience(120))
     assert built.returncode == 0, f'{mode}: {built.stdout}{built.stderr}'
     if mode == 'wasm':
         scripts = Scripts()
@@ -137,6 +138,6 @@ def test_differential_dict_effect(compiler, tmp_path, mode, case, spelling):
         command = [shutil.which('qemu-aarch64'), binary]
     else:
         command = [binary]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=20)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(20))
     assert ran.returncode == 0, (mode, ran.stdout, ran.stderr)
     assert ran.stdout == expected, (mode, ran.stdout, expected)

@@ -5,6 +5,7 @@ import pytest
 
 from tests.support import compiler, run_value_batch, build_exit_batch
 from tests.test_core_callback_specialization import CASES
+from tests.waiting import patience
 
 
 @pytest.mark.parametrize('release', [False, True])
@@ -37,7 +38,7 @@ main=()=>{
 }'''}
     command, failure = build_exit_batch(compiler, tmp_path, cases, release, target)
     assert command is not None, failure
-    ran = subprocess.run([*command, '0'], capture_output=True, text=True, timeout=15)
+    ran = subprocess.run([*command, '0'], capture_output=True, text=True, timeout=patience(15))
     output = ran.stdout + ran.stderr
     assert ran.returncode != 0, output
     assert 'before 0\nbefore 1\n' in output, output

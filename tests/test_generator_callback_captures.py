@@ -4,6 +4,7 @@ import subprocess
 import pytest
 
 from tests.support import build_case_batch, compiler  # noqa: F401
+from tests.waiting import patience
 
 
 RUNTIME_CASES = {
@@ -110,7 +111,7 @@ def test_generator_callback_captures(compiler, tmp_path, target, release):
     body = [f'case_{i}()' for i in range(len(RUNTIME_CASES))]
     cmd, err = build_case_batch(compiler, tmp_path, RUNTIME_CASES, body, release, target)
     assert cmd is not None, err
-    run = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    run = subprocess.run(cmd, capture_output=True, text=True, timeout=patience(30))
     assert run.returncode == 0, run.stdout + run.stderr
 
 
@@ -119,7 +120,7 @@ def test_generator_callback_captures_debug_info(compiler, tmp_path):
     src = tmp_path / 'debug_case.dewy'
     out = tmp_path / 'debug_case'
     src.write_text('$runtime_checks\n' + RUNTIME_CASES['callback_captures_mutated_set'])
-    build = subprocess.run([compiler, 'build', '-g', src, '-o', out], capture_output=True, text=True, timeout=30)
+    build = subprocess.run([compiler, 'build', '-g', src, '-o', out], capture_output=True, text=True, timeout=patience(30))
     assert build.returncode == 0, build.stdout + build.stderr
-    run = subprocess.run([out], capture_output=True, text=True, timeout=30)
+    run = subprocess.run([out], capture_output=True, text=True, timeout=patience(30))
     assert run.returncode == 0, run.stdout + run.stderr

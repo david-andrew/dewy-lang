@@ -6,6 +6,7 @@ import pytest
 from tests.support import compiler  # noqa: F401
 from tests.test_selfhost_int_domains import DRIVER, ROOT, MIN, MAX
 from tests import leaf_oracle
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -34,8 +35,8 @@ def test_capture_endpoint(compiler, tmp_path, release):  # noqa: F811
         source.write_text(DRIVER.read_text().replace("use '../../../compiler/int_domains.jo'",
                           f"use '{ROOT / 'compiler' / module}'"))
         built = subprocess.run([compiler, 'build', source, '-o', binary, *(['--release'] if release else [])],
-                               capture_output=True, text=True, timeout=120)
+                               capture_output=True, text=True, timeout=patience(120))
         assert built.returncode == 0, built.stdout + built.stderr
-        ran = subprocess.run([binary, steps], capture_output=True, text=True, timeout=30)
+        ran = subprocess.run([binary, steps], capture_output=True, text=True, timeout=patience(30))
         assert ran.returncode == 0, ran.stdout + ran.stderr
         assert ran.stdout == '\n'.join(expected) + '\n'

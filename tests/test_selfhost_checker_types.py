@@ -7,6 +7,7 @@ import pytest
 from tests.support import compiler  # noqa: F401
 from tests import leaf_oracle
 from tests.enumerations import dewy_enumerations
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -71,9 +72,9 @@ def test_checker_layout_twins(compiler, tmp_path, release):  # noqa: F811
         source.write_text(''.join(f"use '{m}.{extension}'\n" for m in MODULES) + body)
         binary = tmp_path / 'driver'
         built = subprocess.run([compiler, 'build', source, '-o', binary, *(['--release'] if release else [])],
-                               capture_output=True, text=True, timeout=60)
+                               capture_output=True, text=True, timeout=patience(60))
         assert built.returncode == 0, built.stdout + built.stderr
-        ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+        ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
         assert ran.returncode == 0, ran.stdout + ran.stderr
         assert ran.stdout == expected
 

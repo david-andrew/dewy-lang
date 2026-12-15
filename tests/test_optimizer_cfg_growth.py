@@ -4,6 +4,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler
+from tests.waiting import patience
 
 
 @pytest.mark.parametrize('release', [False, True])
@@ -32,8 +33,8 @@ def test_optimizer_cfg_after_output_growth(compiler, tmp_path, release):
     binary = tmp_path / 'cfg-growth'
     result = subprocess.run([compiler, 'build', source, '-o', binary,
                              *(['--release'] if release else [])],
-                            capture_output=True, text=True, timeout=60)
+                            capture_output=True, text=True, timeout=patience(60))
     assert result.returncode == 0, result.stdout + result.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode == 0, ran.stderr
     assert ran.stdout == f'{sum(1000003 // k for k in divisors) + 1}\n-1\n-2\n'

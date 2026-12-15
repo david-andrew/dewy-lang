@@ -5,12 +5,13 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def run(compiler, tmp_path, text, name='script'):
     source = tmp_path / f'{name}.dewy'
     source.write_text(text)
-    return subprocess.run([compiler, 'run', source], capture_output=True, text=True, timeout=120)
+    return subprocess.run([compiler, 'run', source], capture_output=True, text=True, timeout=patience(120))
 
 
 @pytest.mark.core_quick

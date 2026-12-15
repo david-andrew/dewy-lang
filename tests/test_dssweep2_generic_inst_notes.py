@@ -3,6 +3,7 @@ import subprocess
 from pathlib import Path
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -15,7 +16,7 @@ def test_generic_instantiation_notes(compiler):  # noqa: F811
     ]
     for filename, err_text, line_marker, note_text in cases:
         src = ROOT / 'tests/cases/dssweep2_generic_inst_notes' / filename
-        res = subprocess.run([compiler, 'check', str(src)], capture_output=True, text=True, timeout=60)
+        res = subprocess.run([compiler, 'check', str(src)], capture_output=True, text=True, timeout=patience(60))
         out = res.stdout + res.stderr
         assert res.returncode != 0, f'{filename} unexpectedly succeeded'
         assert err_text in out, out

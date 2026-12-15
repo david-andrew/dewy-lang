@@ -7,6 +7,7 @@ import subprocess
 import pytest
 
 from tests.support import ROOT, compiler  # noqa: F401
+from tests.waiting import patience
 
 
 @pytest.mark.parametrize('release', [False, True])
@@ -42,6 +43,6 @@ def test_large_jacobi_function_vectorizes(compiler, tmp_path, release):
             if no_avx:
                 env['DEWY_NO_AVX'] = '1'
             ran = subprocess.run([binary, str(n), 'serial'], env=env,
-                                 capture_output=True, text=True, timeout=30)
+                                 capture_output=True, text=True, timeout=patience(30))
             assert ran.returncode == 0, ran.stderr
             assert int(ran.stdout.split()[0]) == expected

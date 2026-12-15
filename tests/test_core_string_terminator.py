@@ -4,6 +4,7 @@ that stops zeroing its memory must still write the 0."""
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 PROGRAM = '''
 # a block of the size class of n bytes, its bytes 255, freed: the next of that class reuses it
@@ -36,8 +37,8 @@ def test_strings_end_with_zero(compiler, tmp_path):  # noqa: F811
     source = tmp_path / 'ends.jo'
     source.write_text(PROGRAM)
     binary = tmp_path / 'ends'
-    built = subprocess.run([compiler, 'build', source, '-o', binary], capture_output=True, text=True, timeout=300)
+    built = subprocess.run([compiler, 'build', source, '-o', binary], capture_output=True, text=True, timeout=patience(300))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary, tmp_path / 'file.txt'], capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([binary, tmp_path / 'file.txt'], capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert ran.stdout == 'true\n' * 5

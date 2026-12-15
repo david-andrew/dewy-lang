@@ -2,6 +2,7 @@
 import subprocess
 import pytest
 from tests.support import compiler
+from tests.waiting import patience
 
 @pytest.mark.parametrize('flags', [[], ['--release'], ['-g']])
 def test_copy_coalescing_under_register_pressure(compiler, tmp_path, flags):
@@ -28,9 +29,9 @@ def test_copy_coalescing_under_register_pressure(compiler, tmp_path, flags):
     source = tmp_path / 'copies.jo'
     source.write_text(text)
     binary = tmp_path / 'copies'
-    built = subprocess.run([compiler, 'build', source, *flags, '-o', binary], capture_output=True, text=True, timeout=120)
+    built = subprocess.run([compiler, 'build', source, *flags, '-o', binary], capture_output=True, text=True, timeout=patience(120))
     assert built.returncode == 0, built.stdout + built.stderr
-    run = subprocess.run([binary], capture_output=True, text=True, timeout=15)
+    run = subprocess.run([binary], capture_output=True, text=True, timeout=patience(15))
     assert run.returncode == 0, run.stdout + run.stderr
     def signed(v, bits):
         v &= (1 << bits) - 1

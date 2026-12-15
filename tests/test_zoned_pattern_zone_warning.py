@@ -2,6 +2,7 @@
 import subprocess
 
 from tests.support import compiler  # noqa: F401 (fixture)
+from tests.waiting import patience
 
 SOURCE = """const P = "yyyy-MM-dd HH:mm VV"
 main = () => {
@@ -17,7 +18,7 @@ WARNING = '`zoned` has no time zone here'
 def test_pattern_reading_a_zone_does_not_warn(compiler, tmp_path):
     path = tmp_path / 'main.dewy'
     path.write_text(SOURCE)
-    ran = subprocess.run([compiler, path], capture_output=True, text=True, timeout=300, check=False, cwd=tmp_path)
+    ran = subprocess.run([compiler, path], capture_output=True, text=True, timeout=patience(300), check=False, cwd=tmp_path)
     assert ran.returncode == 0, ran.stderr
     assert ran.stderr.count(WARNING) == 1, ran.stderr
     assert 'main.dewy:6:12: warning: ' + WARNING in ran.stderr

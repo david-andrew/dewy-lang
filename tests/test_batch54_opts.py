@@ -12,6 +12,7 @@ import subprocess
 import pytest
 
 from tests.support import ROOT, compiler  # noqa: F401
+from tests.waiting import patience
 
 
 ELF_WRITE_DRIVER = r'''
@@ -75,10 +76,10 @@ def test_elf_write_linux_matches_elf_image(compiler, tmp_path):  # noqa: F811
     )
     built = subprocess.run(
         [compiler, 'build', str(src), '-o', str(exe)],
-        capture_output=True, text=True, timeout=90,
+        capture_output=True, text=True, timeout=patience(90),
     )
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([str(exe)], capture_output=True, text=True, timeout=60)
+    ran = subprocess.run([str(exe)], capture_output=True, text=True, timeout=patience(60))
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert ran.stdout.strip() == 'elf_ok:72'
     sample = out_dir / 'case_0.bin'
@@ -169,9 +170,9 @@ def test_opt_rewrite_const_memset_memcpy(compiler, tmp_path, release):  # noqa: 
     cmd = [compiler, 'build', str(src), '-o', str(exe)]
     if release:
         cmd.append('--release')
-    built = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    built = subprocess.run(cmd, capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
+    ran = subprocess.run([str(exe)], capture_output=True, text=True, timeout=patience(30))
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert ran.stdout.strip() == 'memops:0'
 
@@ -227,9 +228,9 @@ def test_ic16_strings_and_call_resolve(compiler, tmp_path, release):  # noqa: F8
     cmd = [compiler, 'build', str(src), '-o', str(exe)]
     if release:
         cmd.append('--release')
-    built = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    built = subprocess.run(cmd, capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
+    ran = subprocess.run([str(exe)], capture_output=True, text=True, timeout=patience(30))
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert ran.stdout.strip() == 'ic16:13732:13732:33:42:1042:plain:a{b}c:0:{'
 
@@ -247,10 +248,10 @@ def test_effect_seen_lazy_mmap_large_ast(compiler, tmp_path):  # noqa: F811
     src.write_text('\n'.join(lines) + '\n')
     built = subprocess.run(
         [compiler, 'build', str(src), '-o', str(exe)],
-        capture_output=True, text=True, timeout=60,
+        capture_output=True, text=True, timeout=patience(60),
     )
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
+    ran = subprocess.run([str(exe)], capture_output=True, text=True, timeout=patience(30))
     assert ran.returncode == 0, ran.stdout + ran.stderr
     expected = 60 * sum(1 + j for j in range(1, 25))
     assert ran.stdout.strip() == f'large:{expected}'

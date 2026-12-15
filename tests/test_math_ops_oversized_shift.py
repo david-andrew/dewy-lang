@@ -4,6 +4,7 @@ import pytest
 
 from tests.selfhost_facts_double import compare_facts
 from tests.support import ROOT, compiler  # noqa: F401
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -40,7 +41,7 @@ main = ():>void => {
     ) + '\n}\n')
     case = ROOT / 'tests/cases' / CASE
     (tmp_path / 'word.dewy').write_text(case.with_suffix('.dewy').read_text())
-    result = subprocess.run([compiler, 'run', source, *flags], capture_output=True, text=True, timeout=60)
+    result = subprocess.run([compiler, 'run', source, *flags], capture_output=True, text=True, timeout=patience(60))
     assert result.returncode == 0, result.stderr
     expected = case.with_suffix('.out').read_text()
     for bits in (8, 16, 32, 64):

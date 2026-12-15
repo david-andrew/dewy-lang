@@ -11,6 +11,7 @@ import pytest
 
 from tests.support import compiler  # noqa: F401
 from tools import cases
+from tests.waiting import patience
 
 
 def _run_batch_and_solo(compiler: str, names: list[str], tmp_path: Path) -> None:
@@ -55,9 +56,9 @@ def test_multiple_one_off_and_queue_cases_batch_matches_solo(compiler, tmp_path)
 
 
 def _build_and_run(compiler: str, entry: Path, out: Path) -> str:
-    built = subprocess.run([compiler, 'build', entry, '-o', out], capture_output=True, text=True, timeout=60)
+    built = subprocess.run([compiler, 'build', entry, '-o', out], capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, f'build failed for {entry}:\n{built.stdout}\n{built.stderr}'
-    run = subprocess.run([out], capture_output=True, text=True, timeout=15)
+    run = subprocess.run([out], capture_output=True, text=True, timeout=patience(15))
     assert run.returncode == 0, f'run failed for {entry}:\n{run.stdout}\n{run.stderr}'
     return run.stdout
 

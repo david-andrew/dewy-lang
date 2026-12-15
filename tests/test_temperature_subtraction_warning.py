@@ -2,6 +2,7 @@
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 SOURCE = '''from units import °C
@@ -19,7 +20,7 @@ def check(compiler, tmp_path, extra):
     path = tmp_path / 'main.dewy'
     path.write_text(SOURCE.replace('EXTRA', extra))
     result = subprocess.run([compiler, 'check', path], capture_output=True, text=True,
-                            timeout=60, check=False)
+                            timeout=patience(60), check=False)
     assert result.returncode == 0, result.stdout + result.stderr
     return result.stderr
 

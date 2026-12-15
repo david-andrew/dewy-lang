@@ -5,6 +5,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler
+from tests.waiting import patience
 
 
 FIXTURES = Path(__file__).parent / 'fixtures/isolation'
@@ -23,9 +24,9 @@ def test_isolation_pathname(compiler, tmp_path, release, name):
         built = subprocess.run(
             [compiler, 'build', source, '-o', program,
              *(['--release'] if release else [])],
-            capture_output=True, text=True, timeout=60)
+            capture_output=True, text=True, timeout=patience(60))
         assert built.returncode == 0, built.stdout + built.stderr
-        ran = subprocess.run([program], capture_output=True, text=True, timeout=10)
+        ran = subprocess.run([program], capture_output=True, text=True, timeout=patience(10))
         results.append((ran.returncode, ran.stdout))
         if name == 'pathname':
             assert ran.returncode == 101, ran.stdout + ran.stderr
@@ -43,9 +44,9 @@ def build_run(compiler, tmp_path, source, release=False, *, ir=False):
     built = subprocess.run(
         [compiler, 'build', path, '-o', program,
          *(['--release'] if release else []), *(['--ir'] if ir else [])],
-        capture_output=True, text=True, timeout=60)
+        capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([program], capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([program], capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode == 0, ran.stdout + ran.stderr
     return ran.stdout, built.stdout
 
@@ -251,9 +252,9 @@ def test_isolation_summary_graph(compiler, tmp_path):
     program = tmp_path / 'summary'
     built = subprocess.run(
         [compiler, 'build', FIXTURES / 'summary_graph.jo', '-o', program],
-        capture_output=True, text=True, timeout=60)
+        capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([program], capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([program], capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert ran.stdout == 'summary graph ok\n'
 
@@ -272,9 +273,9 @@ def test_isolation_relocated_library(compiler, tmp_path):
         built = subprocess.run(
             [compiler, 'build', source, '--ir', '-o', program],
             env={**os.environ, 'DEWY_CORE_LIB': str(lib)},
-            capture_output=True, text=True, timeout=60)
+            capture_output=True, text=True, timeout=patience(60))
         assert built.returncode == 0, built.stdout + built.stderr
-        ran = subprocess.run([program], capture_output=True, text=True, timeout=10)
+        ran = subprocess.run([program], capture_output=True, text=True, timeout=patience(10))
         assert ran.returncode == 0, ran.stderr
         decision = function_ir(built.stdout, 'sum').count(' = geu ')
         results.append((ran.stdout, decision))

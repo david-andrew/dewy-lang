@@ -11,6 +11,7 @@ from tests.corpus_cache import corpus_paths, SHARDS, built_once, cached, digest,
 from tests import layout_corpus
 from tests.layout_corpus import layout_texts
 from tests.support import compiler  # noqa: F401 (fixture)
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -526,7 +527,7 @@ def oracle(src):
 def build(compiler, source, binary, release):
     flags = ['--release'] if release else []
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=180)
+                           capture_output=True, text=True, timeout=patience(180))
     assert built.returncode == 0, built.stdout + built.stderr
     return binary
 
@@ -577,7 +578,7 @@ def test_selfhost_dewy_layout_matches_oracle(compiler, tmp_path, release, shard)
     cases = tmp_path / 'cases'
     cases.mkdir()
     listed = write_cases(cases, texts)
-    ran = subprocess.run([dewy, listed], capture_output=True, timeout=300)
+    ran = subprocess.run([dewy, listed], capture_output=True, timeout=patience(300))
     assert ran.returncode == 0, ran.stderr
     got = results(ran.stdout)
     assert len(got) == len(texts)
@@ -600,7 +601,7 @@ def test_selfhost_dewy_layout_fmt_agrees(compiler, tmp_path):
     texts = rng.sample(candidates, min(150, len(candidates)))
     for k, src in enumerate(texts):
         (tmp_path / f'{k}.dewy').write_bytes(src)
-    ran = subprocess.run([compiler, 'fmt', tmp_path], capture_output=True, timeout=300)
+    ran = subprocess.run([compiler, 'fmt', tmp_path], capture_output=True, timeout=patience(300))
     refused = set(re.findall(rb'dewy-core fmt: (\S+?\.dewy):', ran.stderr))
     checked = 0
     for k, src in enumerate(texts):
@@ -617,11 +618,11 @@ def test_selfhost_dewy_layout_ships_dewy(compiler, tmp_path):
     assert b'/compiler/dewy_layout.dewy\0' in binary
     assert b'/compiler/dewy_layout.jo\0' not in binary
     ran = subprocess.run([compiler, 'fmt', '-'], input=b'f = (x:int64):>int64 => {\nlet y=[a=1 g = () => 2]\n  y}\n',
-                         capture_output=True, timeout=60)
+                         capture_output=True, timeout=patience(60))
     assert ran.returncode == 0, ran.stderr
     assert ran.stdout == b'f = (x:int64):>int64 => {\n    let y = [a=1 g = () => 2]\n    y }\n'
     # (text that is not UTF-8, as the compiler reads it unchecked, keeps its bytes)
     text = b'x = 1\n  # \x80 c\n  abc=2\ns = "\x80\n\x80 "  \n'
-    ran = subprocess.run([compiler, 'fmt', '-'], input=text, capture_output=True, timeout=60)
+    ran = subprocess.run([compiler, 'fmt', '-'], input=text, capture_output=True, timeout=patience(60))
     assert ran.returncode == 0, ran.stderr
     assert ran.stdout == oracle(text) == b'x = 1\n# \x80 c\nabc = 2\ns = "\x80\n\x80 "  \n'

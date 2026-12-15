@@ -4,6 +4,7 @@ import subprocess
 import pytest
 
 from tests.support import build_case_batch, compiler  # noqa: F401
+from tests.waiting import patience
 
 
 RUNTIME_CASES = {
@@ -123,7 +124,7 @@ def test_int_range_storage_runtime(compiler, tmp_path, target, release):
     body = [f'case_{i}()' for i in range(len(RUNTIME_CASES))]
     cmd, err = build_case_batch(compiler, tmp_path, RUNTIME_CASES, body, release, target)
     assert cmd is not None, err
-    run = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    run = subprocess.run(cmd, capture_output=True, text=True, timeout=patience(30))
     assert run.returncode == 0, run.stdout + run.stderr
 
 
@@ -148,7 +149,7 @@ main = ():>void => {
     printl"{work(xs)}"
 }
 ''')
-    res = subprocess.run([compiler, 'build', '--release', '--ir', src], capture_output=True, text=True, timeout=30)
+    res = subprocess.run([compiler, 'build', '--release', '--ir', src], capture_output=True, text=True, timeout=patience(30))
     assert res.returncode == 0, res.stdout + res.stderr
     ir = res.stdout
     for helper in ('__mi_word', '__mi_words', '__mi_compare', '__mi_add', '__mi_sub', '__mi_signed'):

@@ -6,6 +6,7 @@ import subprocess
 import pytest
 
 from tests.support import ROOT, compiler  # noqa: F401
+from tests.waiting import patience
 
 
 @pytest.mark.parametrize('release', [False, True])
@@ -34,9 +35,9 @@ printl("{fmt'd'(a)} {fmt'd'(b)} {fmt'd'(c)} {fmt'x'(d)} {fmt'x'(e)} {fmt'x'(f)} 
     binary = tmp_path / 'program'
     env = dict(os.environ, DEWY_CORE_LIB=str(library))
     result = subprocess.run([compiler, 'build', source, '-o', binary, *(['--release'] if release else [])],
-                            env=env, capture_output=True, text=True, timeout=60)
+                            env=env, capture_output=True, text=True, timeout=patience(60))
     assert result.returncode == 0, result.stdout + result.stderr
-    result = subprocess.run([binary], capture_output=True, text=True, timeout=60)
+    result = subprocess.run([binary], capture_output=True, text=True, timeout=patience(60))
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout == ('0x002a\n1.25  ab   1,180,591,620,717,411,303,424\n'
                              '-7 -7 -7 7 7 7 ffffffffffffffff 1.25\n')
@@ -61,6 +62,6 @@ local=():>string=>{
 }
 printl(local())
 ''')
-    result = subprocess.run([compiler, 'run', source], capture_output=True, text=True, timeout=60)
+    result = subprocess.run([compiler, 'run', source], capture_output=True, text=True, timeout=patience(60))
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout == 'module\nlocal\n'

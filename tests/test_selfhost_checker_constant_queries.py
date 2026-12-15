@@ -2,6 +2,7 @@
 from tests.selfhost_build_double import compare_builds
 from tests.support import compiler  # noqa: F401
 import pytest
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -37,5 +38,5 @@ main = ():
     domains = ((), values, (), range(-128, 128), range(256), values, range(1 << 64))
     expected = [str(value in domain).lower() for domain in domains for value in values]
     for binary in selfhost_lsp_double.leaf_compilers(compiler, tmp_path, ('checker_constant_queries',)):
-        result = subprocess.run([binary], check=True, capture_output=True, text=True, timeout=60)
+        result = subprocess.run([binary], check=True, capture_output=True, text=True, timeout=patience(60))
         assert result.stdout.splitlines() == expected

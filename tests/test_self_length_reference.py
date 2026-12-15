@@ -3,6 +3,7 @@ import subprocess
 from pathlib import Path
 
 from tests.support import ROOT, compiler  # noqa: F401 (fixture)
+from tests.waiting import patience
 
 CASE = ROOT / 'tests' / 'cases' / 'self_length' / 'worked_forest_permutation'
 
@@ -87,7 +88,7 @@ def test_worked_program_matches_the_reference():
 def test_worked_program_has_no_runtime_obligation(compiler, tmp_path):
     binary = tmp_path / 'worked'
     result = subprocess.run([compiler, '--internal-fact-policy=require-static', 'build', CASE.with_suffix('.dewy'), '-o', binary],
-                            capture_output=True, text=True, timeout=120)
+                            capture_output=True, text=True, timeout=patience(120))
     assert result.returncode == 0, result.stderr
 
 
@@ -107,9 +108,9 @@ def test_growth_and_swaps_stay_linear(compiler, tmp_path):
 }
 ''')
     binary = tmp_path / 'scale'
-    result = subprocess.run([compiler, 'build', source, '-o', binary], capture_output=True, text=True, timeout=120)
+    result = subprocess.run([compiler, 'build', source, '-o', binary], capture_output=True, text=True, timeout=patience(120))
     assert result.returncode == 0, result.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=60)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(60))
     assert ran.returncode == 0, ran.stderr
     p = list(range(2000000))
     total = 0

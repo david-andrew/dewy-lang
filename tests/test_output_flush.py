@@ -15,6 +15,7 @@ import time
 import pytest
 
 from tests.support import compiler
+from tests.waiting import patience
 
 pytestmark = pytest.mark.skipif(sys.platform == 'win32', reason='POSIX pipes, signals and ptys')
 
@@ -76,7 +77,7 @@ def build(compiler_bin, tmp_path, name, source):
     path.write_text(source)
     binary = tmp_path / name
     built = subprocess.run([compiler_bin, 'build', path, '-o', binary],
-                           capture_output=True, text=True, timeout=120)
+                           capture_output=True, text=True, timeout=patience(120))
     assert built.returncode == 0, built.stdout + built.stderr
     return binary
 
@@ -118,8 +119,8 @@ def test_output_flush_server_readiness(compiler, tmp_path):
     try:
         line = read_line(proc.stdout)
         assert line.startswith(b'PORT ') and proc.poll() is None, (line, proc.poll())
-        socket.create_connection(('127.0.0.1', int(line.split()[1])), timeout=10).close()
-        out, err = proc.communicate(timeout=10)
+        socket.create_connection(('127.0.0.1', int(line.split()[1])), timeout=patience(10)).close()
+        out, err = proc.communicate(timeout=patience(10))
     finally:
         proc.kill()
     assert (proc.returncode, out) == (0, b'served\n'), err
@@ -133,7 +134,7 @@ def test_output_flush_before_child_wait_and_stdin(compiler, tmp_path):
         proc.stdin.write(b'go\n')
         proc.stdin.close()
         assert proc.stdout.read() == b'status 3\n'
-        assert proc.wait(timeout=10) == 0
+        assert proc.wait(timeout=patience(10)) == 0
     finally:
         proc.kill()
     question = build(compiler, tmp_path, 'question', QUESTION)
@@ -156,7 +157,7 @@ def test_output_flush_on_signal(compiler, tmp_path, sig):
         assert read_line(proc.stderr) == b'busy\n'
         time.sleep(0.3)
         proc.send_signal(sig)
-        out, _ = proc.communicate(timeout=10)
+        out, _ = proc.communicate(timeout=patience(10))
     finally:
         proc.kill()
     # (still ended by the signal, as a shell sees it, and nothing collected is lost)
@@ -174,7 +175,7 @@ def test_output_flush_leaves_ignored_signal(compiler, tmp_path):
         time.sleep(0.3)
         assert proc.poll() is None
         proc.terminate()
-        out, _ = proc.communicate(timeout=10)
+        out, _ = proc.communicate(timeout=patience(10))
     finally:
         proc.kill()
     assert (proc.returncode, out) == (-signal.SIGTERM, b'collected\npartial')
@@ -182,7 +183,7 @@ def test_output_flush_leaves_ignored_signal(compiler, tmp_path):
 
 def test_output_flush_at_panic(compiler, tmp_path):
     panics = build(compiler, tmp_path, 'panics', PANIC)
-    ran = subprocess.run([panics], capture_output=True, timeout=10)
+    ran = subprocess.run([panics], capture_output=True, timeout=patience(10))
     assert (ran.returncode, ran.stdout) == (101, b'before the panic\n')
 
 

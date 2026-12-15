@@ -12,6 +12,7 @@ import pytest
 
 from tests.support import ROOT, compiler  # noqa: F401
 from tests.test_core_editor import Client
+from tests.waiting import patience
 
 
 def apply_text_edits(text: str, edits: list[dict]) -> str:
@@ -47,7 +48,7 @@ def check_source(compiler_bin: str, tmp_path: Path, name: str, source: str) -> s
         capture_output=True,
         text=True,
         cwd=ROOT,
-        timeout=30,
+        timeout=patience(30),
     )
 
 
@@ -59,7 +60,7 @@ def run_source(compiler_bin: str, tmp_path: Path, name: str, source: str) -> sub
         capture_output=True,
         text=True,
         cwd=ROOT,
-        timeout=30,
+        timeout=patience(30),
     )
 
 

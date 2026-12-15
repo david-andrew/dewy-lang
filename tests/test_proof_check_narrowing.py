@@ -2,6 +2,7 @@
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 PROGRAM = '''let current:int64 | string = 4
 main = () => {
@@ -22,10 +23,10 @@ def test_union_narrowing_is_a_checked_proof(compiler, tmp_path, monkeypatch):  #
         binary = tmp_path / f'narrowed-{checked}'
         options = ['--internal-proof-check'] if checked else []
         subprocess.run([compiler, *options, 'build', program, '-o', binary], capture_output=True, check=True,
-                       timeout=90)
+                       timeout=patience(90))
         # A normal build keeps the runtime's narrowing panic; only the checked build names a proof.
         assert (marker in binary.read_bytes()) == checked
-        run = subprocess.run([binary], capture_output=True, check=True, timeout=15)
+        run = subprocess.run([binary], capture_output=True, check=True, timeout=patience(15))
         assert run.stdout == b'5\n'
     assert f'type-test narrowing\t{program}:3' in report.read_text().splitlines()
 
@@ -40,9 +41,9 @@ def test_optional_narrowing_is_a_checked_proof(compiler, tmp_path, monkeypatch):
     monkeypatch.setenv('DEWY_PROOF_REPORT', str(report))
     binary = tmp_path / 'optional'
     subprocess.run([compiler, '--internal-proof-check', 'build', program, '-o', binary], capture_output=True,
-                   check=True, timeout=90)
+                   check=True, timeout=patience(90))
     assert f'proof violated at {program}:4: type-test narrowing'.encode() in binary.read_bytes()
-    run = subprocess.run([binary], capture_output=True, check=True, timeout=15)
+    run = subprocess.run([binary], capture_output=True, check=True, timeout=patience(15))
     assert run.stdout == b'4\n4\n'
     assert f'type-test narrowing\t{program}:4' in report.read_text().splitlines()
 
@@ -58,7 +59,7 @@ def test_string_set_narrowing_is_a_checked_proof(compiler, tmp_path, monkeypatch
     monkeypatch.setenv('DEWY_PROOF_REPORT', str(report))
     binary = tmp_path / 'sets'
     subprocess.run([compiler, '--internal-proof-check', 'build', program, '-o', binary], capture_output=True,
-                   check=True, timeout=90)
-    run = subprocess.run([binary], capture_output=True, check=True, timeout=15)
+                   check=True, timeout=patience(90))
+    run = subprocess.run([binary], capture_output=True, check=True, timeout=patience(15))
     assert run.stdout == b'g\n'
     assert f'type-test narrowing\t{program}:7' in report.read_text().splitlines()

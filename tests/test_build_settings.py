@@ -5,6 +5,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401 (fixture)
+from tests.waiting import patience
 
 HOST = 'x86_64-linux'
 REPORT = "main = () => {\n    printl($build.mode)\n    printl($target)\n}\n"
@@ -19,7 +20,7 @@ def run(compiler, tmp_path, source, *options, name='main.dewy', command=()):
     path = tmp_path / name
     path.write_text(source)
     return subprocess.run([compiler, *command, *options, path], capture_output=True, text=True,
-                          timeout=120, check=False, cwd=tmp_path)
+                          timeout=patience(120), check=False, cwd=tmp_path)
 
 
 def test_file_sets_build_mode(compiler, tmp_path):
@@ -41,7 +42,7 @@ def test_file_sets_target(compiler, tmp_path):
     source = tmp_path / 'main.dewy'
     source.write_text('$target = "wasm32"\nmain = () => printl($target.arch)\n')
     built = subprocess.run([compiler, 'build', source, '-o', tmp_path / 'game'], capture_output=True, text=True,
-                           timeout=120, check=False)
+                           timeout=patience(120), check=False)
     assert built.returncode == 0, built.stderr
     assert (tmp_path / 'game.html').exists()
     assert 'warning' not in built.stderr
@@ -91,10 +92,10 @@ def test_build_command_overrides_too(compiler, tmp_path):
     source = tmp_path / 'main.dewy'
     source.write_text("$build.mode = 'debug'\n\n" + REPORT)
     built = subprocess.run([compiler, 'build', source, '--release', '-o', tmp_path / 'main'], capture_output=True,
-                           text=True, timeout=120, check=False)
+                           text=True, timeout=patience(120), check=False)
     assert built.returncode == 0, built.stderr
     assert "--release overrides `$build.mode = 'debug'`" in built.stderr
-    ran = subprocess.run([tmp_path / 'main'], capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run([tmp_path / 'main'], capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.stdout == f'release\n{HOST}\n'
 
 
@@ -103,9 +104,9 @@ def test_file_target_outranks_the_output_name(compiler, tmp_path):
     source = tmp_path / 'main.dewy'
     source.write_text(f"$target = '{HOST}'\n" + REPORT)
     built = subprocess.run([compiler, 'build', source, '-o', tmp_path / 'main.exe'], capture_output=True,
-                           text=True, timeout=120, check=False)
+                           text=True, timeout=patience(120), check=False)
     assert built.returncode == 0, built.stderr
-    ran = subprocess.run([tmp_path / 'main.exe'], capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run([tmp_path / 'main.exe'], capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.stdout == f'debug\n{HOST}\n'
 
 
@@ -116,7 +117,7 @@ def test_safety_and_semantic_settings_are_refused(compiler, tmp_path, option, co
     path = tmp_path / 'main.dewy'
     path.write_text(REPORT)
     words = [*command, path, option] if command else [option, path]
-    ran = subprocess.run([compiler, *words], capture_output=True, text=True, timeout=60, check=False)
+    ran = subprocess.run([compiler, *words], capture_output=True, text=True, timeout=patience(60), check=False)
     assert ran.returncode == 2, ran.stdout + ran.stderr
     assert 'cannot be set from the command line' in ran.stderr
     assert 'the command line sets only the build mode, --release or --debug, and the target, --target' in ran.stderr
@@ -125,7 +126,7 @@ def test_safety_and_semantic_settings_are_refused(compiler, tmp_path, option, co
 def test_unknown_option_is_not_a_path(compiler, tmp_path):
     path = tmp_path / 'main.dewy'
     path.write_text(REPORT)
-    ran = subprocess.run([compiler, 'build', path, '--fast'], capture_output=True, text=True, timeout=60, check=False)
+    ran = subprocess.run([compiler, 'build', path, '--fast'], capture_output=True, text=True, timeout=patience(60), check=False)
     assert ran.returncode == 2
     assert "unknown option '--fast'" in ran.stderr
 

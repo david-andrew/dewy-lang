@@ -9,6 +9,7 @@ import pytest
 from tests.support import compiler  # noqa: F401
 from tools.compiler import proof_matrix as pmx
 from tools.compiler import proof_mutants as pm
+from tests.waiting import patience
 
 PROVEN = '''half = (q:rational<(>? 1/2)>):>rational => q
 unit = (q:rational<0 <=? q <? 1>):>rational => q
@@ -31,8 +32,8 @@ def build(compiler, source, tmp_path, name, *, checked, monkeypatch):  # noqa: F
     report = tmp_path / f'{name}-{checked}.sites'
     monkeypatch.setenv('DEWY_PROOF_REPORT', str(report))
     subprocess.run([compiler, *(['--internal-proof-check'] if checked else []), 'build', program, '-o', binary],
-                   capture_output=True, check=True, timeout=120)
-    run = subprocess.run([binary], capture_output=True, timeout=15)
+                   capture_output=True, check=True, timeout=patience(120))
+    run = subprocess.run([binary], capture_output=True, timeout=patience(15))
     return program, binary, run, (report.read_text().splitlines() if report.exists() else [])
 
 
@@ -59,7 +60,7 @@ def test_rejected_rational_contracts(compiler, tmp_path, source, message):  # no
     program = tmp_path / 'bad.dewy'
     program.write_text(source)
     built = subprocess.run([compiler, 'build', program, '-o', tmp_path / 'bad'], capture_output=True, text=True,
-                           timeout=120)
+                           timeout=patience(120))
     assert built.returncode != 0 and message in built.stderr, built.stderr
 
 

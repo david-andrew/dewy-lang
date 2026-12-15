@@ -4,6 +4,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 # Every write changes the length from one to two. With the write omitted all
@@ -126,7 +127,7 @@ def test_snapshot_write(compiler, tmp_path, program, obligation, path):
             write_items = 'xs = items\n        change()\n        items = xs'
         program = program.replace('WRITE_ITEMS', write_items)
     source.write_text(COMMON + 'change = ():>void => {\n' + change + '\n}\n' + program)
-    result = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=30)
+    result = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=patience(30))
     if path == 'unchanged':
         assert result.returncode == 0, result.stderr
     else:
@@ -143,7 +144,7 @@ main = (argv:array<string>) => {{
     printl(result[{index} 0])
 }}
 ''')
-    run = subprocess.run([compiler, 'check', source], text=True, capture_output=True, timeout=30)
+    run = subprocess.run([compiler, 'check', source], text=True, capture_output=True, timeout=patience(30))
     assert run.returncode != 0 and 'error:' in run.stderr and 'result[' in run.stderr
     assert 'bounds' in run.stderr or 'array shape/index contract' in run.stderr
 
@@ -158,5 +159,5 @@ main = () => {{
     printl(row[{index}])
 }}
 ''')
-    run = subprocess.run([compiler, 'check', source], text=True, capture_output=True, timeout=30)
+    run = subprocess.run([compiler, 'check', source], text=True, capture_output=True, timeout=patience(30))
     assert run.returncode != 0 and 'bounds' in run.stderr and 'printl(row[' in run.stderr, run.stderr

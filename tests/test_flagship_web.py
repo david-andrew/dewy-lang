@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from tests.support import Scripts, compiler  # noqa: F401 (fixture)
+from tests.waiting import patience
 
 LADDER = Path(__file__).resolve().parent / 'ladder'
 
@@ -15,7 +16,7 @@ LADDER = Path(__file__).resolve().parent / 'ladder'
 def build_web(compiler, source, output, release):
     flags = ['--release'] if release else []
     built = subprocess.run([compiler, 'build', source, '-o', output, '--target', 'wasm32', *flags],
-                           capture_output=True, text=True, timeout=120, check=False)
+                           capture_output=True, text=True, timeout=patience(120), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     return output.with_suffix('.html')
 
@@ -31,7 +32,7 @@ def test_flagship_runs_on_wasm(compiler, tmp_path, program, release):
     scripts.feed(page.read_text())
     runner = tmp_path / 'program.cjs'
     runner.write_text('\n'.join(scripts.parts))
-    ran = subprocess.run([node, runner], capture_output=True, timeout=60, check=False)
+    ran = subprocess.run([node, runner], capture_output=True, timeout=patience(60), check=False)
     assert ran.returncode == 0, ran.stderr.decode(errors='replace')
     assert ran.stdout.decode() == (LADDER / program / 'expected.out').read_text()
 

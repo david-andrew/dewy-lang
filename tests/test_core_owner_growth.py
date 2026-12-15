@@ -6,6 +6,7 @@ import subprocess
 import pytest
 
 from tests.support import ROOT, compiler  # noqa: F401
+from tests.waiting import patience
 
 
 @pytest.mark.parametrize('release', [False, True])
@@ -54,9 +55,9 @@ main=()=>{''' + body + '}\n'))
     built = subprocess.run([compiler, 'build', source, '-o', binary,
                             *(['--release'] if release else [])],
                            env={**os.environ, 'DEWY_CORE_LIB': str(library)},
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode == 101, ran.stderr
     assert 'injected' in ran.stderr
     assert ran.stdout.splitlines() == ['drop'] * expected

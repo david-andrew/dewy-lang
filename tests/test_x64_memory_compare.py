@@ -8,6 +8,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler
+from tests.waiting import patience
 
 
 def build(compiler, tmp_path, source, flags):
@@ -15,7 +16,7 @@ def build(compiler, tmp_path, source, flags):
     path.write_text(source)
     binary = tmp_path / 'memory_compare'
     result = subprocess.run([compiler, 'build', path, '-o', binary, *flags],
-                            capture_output=True, text=True, timeout=60,
+                            capture_output=True, text=True, timeout=patience(60),
                             env={**os.environ, 'DEWY_EMIT_WORKERS': '1'})
     assert result.returncode == 0, result.stdout + result.stderr
     return binary
@@ -53,7 +54,7 @@ selected = (xs: int[], i: int, value: int) -> int:
                'assert(ordered([3], 0, 3) == 3)', 'assert(selected([3], 0, 3) == 17)',
                'assert(selected([3], 0, 2) == 29)', 'print("ok")']
     binary = build(compiler, tmp_path, '\n'.join(definitions + checks), flags)
-    result = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    result = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert result.returncode == 0 and result.stdout == 'ok\n', result.stdout + result.stderr
     if not flags or flags == ['--release']:
         if platform.machine().lower() in ('x86_64', 'amd64') and shutil.which('objdump'):
@@ -68,6 +69,6 @@ def test_memory_compare_keeps_bounds_failure(compiler, tmp_path, flags, index):
 probe = (xs: int[], i: int) -> bool: xs[i] == 3
 print(probe([3], {index}))
 ''', flags)
-    result = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    result = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert result.returncode != 0
     assert 'bounds' in result.stderr, result.stderr

@@ -4,6 +4,7 @@ import subprocess
 from tests import selfhost_lsp_double
 from tests.support import ROOT, compiler  # noqa: F401
 import pytest
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -41,5 +42,5 @@ def test_checker_contexts_twins(compiler, tmp_path, monkeypatch):
     monkeypatch.setattr(selfhost_lsp_double, 'DRIVER', DRIVER)
     monkeypatch.setenv('DEWY_CORE_LIB', str(ROOT / 'lib'))
     for binary in selfhost_lsp_double.leaf_compilers(compiler, tmp_path, ('checker_contexts',)):
-        result = subprocess.run([binary], check=True, capture_output=True, timeout=60)
+        result = subprocess.run([binary], check=True, capture_output=True, timeout=patience(60))
         assert result.stdout == b'1:0:-1\n-1\n2:2:-1:-1\n7:7:true:1\ntrue:1:true\ntrue:false:true:true:true\n'

@@ -5,6 +5,7 @@ import struct
 import subprocess
 
 from tests.support import compiler  # noqa: F401  (fixture)
+from tests.waiting import patience
 
 MASK = (1 << 64) - 1
 KEY = 0x0123456789ABCDEF
@@ -51,9 +52,9 @@ def _build_run(compiler, tmp_path, name, source):
     path.write_text(source)
     binary = tmp_path / path.stem
     built = subprocess.run([compiler, 'build', path, '-o', binary], capture_output=True, text=True,
-                           timeout=120, check=False)
+                           timeout=patience(120), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
-    return subprocess.run([binary], capture_output=True, text=True, timeout=30, check=True).stdout
+    return subprocess.run([binary], capture_output=True, text=True, timeout=patience(30), check=True).stdout
 
 
 def test_short_and_long_string_hashes_match_the_documented_hash(compiler, tmp_path):

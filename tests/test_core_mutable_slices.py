@@ -5,6 +5,7 @@ import pytest
 
 from tests.support import compiler
 from tools.cores import on_cores
+from tests.waiting import patience
 
 # (programs that keep runtime checks for their unproven obligations)
 RUNTIME_CHECKS = '$runtime_checks\n\n'
@@ -98,7 +99,7 @@ def test_mutable_slice_fork(compiler, tmp_path, release):
     assert build.returncode == 0, build.stderr
     for workers in (1, 2):
         run = subprocess.run(on_cores([output], workers),
-                             capture_output=True, text=True, timeout=30)
+                             capture_output=True, text=True, timeout=patience(30))
         assert run.returncode == 0, run.stderr
 
 
@@ -152,7 +153,7 @@ def test_readonly_input_shared_by_disjoint_fork(compiler, tmp_path, release):
     assert build.returncode == 0, build.stderr
     for workers in (1, 2):
         run = subprocess.run(on_cores([binary], workers),
-                             capture_output=True, text=True, timeout=30)
+                             capture_output=True, text=True, timeout=patience(30))
         assert run.returncode == 0, run.stderr
 
 

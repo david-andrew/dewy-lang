@@ -6,6 +6,7 @@ import pytest
 
 from tests.support import compiler
 from tools.cores import on_cores
+from tests.waiting import patience
 
 
 def build(compiler, tmp_path, source, *, release=True):
@@ -15,14 +16,14 @@ def build(compiler, tmp_path, source, *, release=True):
     output = tmp_path / 'region'
     run = subprocess.run([compiler, 'build', path, '-o', output, '--ir',
                           *(['--release'] if release else [])],
-                         capture_output=True, text=True, timeout=60)
+                         capture_output=True, text=True, timeout=patience(60))
     assert run.returncode == 0, run.stdout + run.stderr
     return output, run.stdout
 
 
 def execute(output, workers=1):
     return subprocess.run(on_cores([output], workers),
-                          capture_output=True, text=True, timeout=30)
+                          capture_output=True, text=True, timeout=patience(30))
 
 
 @pytest.mark.parametrize('surface', ['parallel_range(2 (i:int64)=>fork(n-1-i))',

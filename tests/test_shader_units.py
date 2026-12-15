@@ -9,6 +9,7 @@ import pytest
 
 from tests.core_glsl_driver import DriverUnavailable, ShaderDriver
 from tests.support import compiler
+from tests.waiting import patience
 
 PROGRAM = r'''from units import turn, rad, m
 Vertex:type=[pos:vec4 spin:float32 * Angle]
@@ -40,14 +41,14 @@ def _build(compiler, tmp_path, *flags, env=None):
     source = tmp_path / 'units_shader.dewy'
     source.write_text(PROGRAM)
     built = subprocess.run([compiler, 'build', source, '-o', tmp_path / 'units_shader', *flags],
-                           env=env, capture_output=True, text=True, timeout=60, check=False)
+                           env=env, capture_output=True, text=True, timeout=patience(60), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
 
 
 def test_shader_units_glsl(compiler, tmp_path):
     _build(compiler, tmp_path)
     ran = subprocess.run([tmp_path / 'units_shader'], cwd=tmp_path, capture_output=True, text=True,
-                         timeout=10, check=False)
+                         timeout=patience(10), check=False)
     assert ran.returncode == 0, ran.stdout + ran.stderr
     vert, frag = (tmp_path / 'q.vert').read_text(), (tmp_path / 'q.frag').read_text()
     assert 'float spin_;' in vert and 'out float v_phase;' in vert and 'flat' not in vert
@@ -73,7 +74,7 @@ def test_shader_units_spirv(compiler, tmp_path):
     if not validator:
         pytest.skip('spirv-val is needed to validate the SPIR-V')
     for module in modules:
-        checked = subprocess.run([validator, module], capture_output=True, text=True, timeout=30, check=False)
+        checked = subprocess.run([validator, module], capture_output=True, text=True, timeout=patience(30), check=False)
         assert checked.returncode == 0, checked.stdout + checked.stderr
 
 

@@ -6,6 +6,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 PROVED = {
     # Two fills of one count have one length, whatever the count's sign.
@@ -183,7 +184,7 @@ main=():>void=>exit(int64<overflow='wrap'>(load16([1 2 3] 2)) & 255)
 def check(compiler, tmp_path, name, source):
     path = tmp_path / f'{name}.dewy'
     path.write_text(source)
-    return subprocess.run([compiler, '--internal-fact-policy=require-static', 'check', path], text=True, capture_output=True, timeout=30)
+    return subprocess.run([compiler, '--internal-fact-policy=require-static', 'check', path], text=True, capture_output=True, timeout=patience(30))
 
 
 @pytest.mark.parametrize('name', PROVED)
@@ -226,7 +227,7 @@ def test_offset_contract_runtime_check(compiler, tmp_path, name):
     source, message = RUNTIME[name]
     path = tmp_path / f'{name}.dewy'
     path.write_text(('$runtime_checks\n\n') + (source))
-    result = subprocess.run([compiler, 'run', path], text=True, capture_output=True, timeout=60, cwd=tmp_path)
+    result = subprocess.run([compiler, 'run', path], text=True, capture_output=True, timeout=patience(60), cwd=tmp_path)
     assert result.returncode == 101, result.stdout + result.stderr
     assert result.stdout.splitlines() == ['2' if name == 'upper' else '1'], result.stdout
     assert message in result.stderr, result.stderr

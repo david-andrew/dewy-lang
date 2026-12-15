@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 
 import pytest
+from tests.waiting import patience
 
 # (programs that keep runtime checks for their unproven obligations)
 RUNTIME_CHECKS = '$runtime_checks\n\n'
@@ -33,7 +34,7 @@ bad=():>int64=>{
         args = [compiler, action, source]
         if action == 'build':
             args += ['-o', tmp_path / 'program']
-        result = subprocess.run(args, capture_output=True, text=True, timeout=30)
+        result = subprocess.run(args, capture_output=True, text=True, timeout=patience(30))
         assert result.returncode != 0
         assert 'strict.dewy:5:' in result.stderr
         assert 'implicit costly copy' in result.stderr
@@ -63,7 +64,7 @@ main=():>void=>exit(entry()) entry=():>int64=>{
 '''))
     program = tmp_path / 'program'
     result = subprocess.run([compiler, 'build', source, '-o', program],
-                            capture_output=True, text=True, timeout=30)
+                            capture_output=True, text=True, timeout=patience(30))
     assert result.returncode == 0, result.stdout + result.stderr
-    result = subprocess.run([program], capture_output=True, text=True, timeout=10)
+    result = subprocess.run([program], capture_output=True, text=True, timeout=patience(10))
     assert result.returncode == 0, result.stdout + result.stderr

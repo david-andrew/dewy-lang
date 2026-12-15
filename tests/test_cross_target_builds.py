@@ -8,6 +8,7 @@ import subprocess
 import pytest
 
 from tests.support import ROOT, compiler  # noqa: F401 (fixture)
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -29,7 +30,7 @@ def build(compiler, source, target, output, toolchain):
     env = {k: v for k, v in os.environ.items() if not k.startswith('DEWY_')}
     env.update(DEWY_CORE_LIB=str(toolchain / 'lib'), DEWY_EMIT_WORKERS='1')
     return subprocess.run([compiler, 'build', source, '--target', target, '-o', output],
-                          env=env, capture_output=True, text=True, timeout=180, check=False)
+                          env=env, capture_output=True, text=True, timeout=patience(180), check=False)
 
 
 @pytest.fixture

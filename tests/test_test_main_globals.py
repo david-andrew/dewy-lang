@@ -5,6 +5,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 MESSAGE = "`dewy test` does not run main, so tests see only what the top level gives it"
 
@@ -27,7 +28,7 @@ PASSING = {
 def run_test(compiler, tmp_path, name, source):  # noqa: F811
     path = tmp_path / f'{name}.dewy'
     path.write_text(source)
-    return subprocess.run([compiler, 'test', str(path)], capture_output=True, text=True, timeout=60, check=False)
+    return subprocess.run([compiler, 'test', str(path)], capture_output=True, text=True, timeout=patience(60), check=False)
 
 
 @pytest.mark.parametrize('name', sorted(FAILING))

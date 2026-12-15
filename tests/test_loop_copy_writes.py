@@ -5,6 +5,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 DEAD = 'never read afterwards'
 FORM = '`loop @{} in {}`'
@@ -13,7 +14,7 @@ FORM = '`loop @{} in {}`'
 def warnings(compiler, tmp_path, body):  # noqa: F811
     source = tmp_path / 'main.dewy'
     source.write_text('Enemy:type = [hp:int]\nsee = (x:int) => printl(x)\nshow = (r:array<int>):>void => printl(r)\nbump = (@x:int):>void => { x += 1 }\nnext = (@x:int):>int => { x += 1; x }\nmain = () => {\n    let xs = [1 2]\n    let es = [Enemy[1]]\n    let rows = [[1] [2]]\n    let total = 0\n' + body + '\n    printl(total)\n    printl(xs)\n    printl(es)\n    printl(rows)\n}\n')
-    run = subprocess.run([compiler, 'run', source], capture_output=True, text=True, timeout=60, check=False)
+    run = subprocess.run([compiler, 'run', source], capture_output=True, text=True, timeout=patience(60), check=False)
     assert run.returncode == 0, run.stdout + run.stderr
     return [line for line in run.stderr.splitlines() if 'warning:' in line and DEAD in line]
 
@@ -58,6 +59,6 @@ def test_read_writes_stay_quiet(compiler, tmp_path, body):  # noqa: F811
 def test_dictionary_write_names_the_key(compiler, tmp_path):  # noqa: F811
     source = tmp_path / 'main.dewy'
     source.write_text('main = () => {\n    let d = ["a"->1]\n    loop [k v] in d { v += 1 }\n    printl(d)\n}\n')
-    run = subprocess.run([compiler, 'run', source], capture_output=True, text=True, timeout=60, check=False)
+    run = subprocess.run([compiler, 'run', source], capture_output=True, text=True, timeout=patience(60), check=False)
     assert run.returncode == 0, run.stdout + run.stderr
     assert 'change the entry through its key' in run.stderr and 'never read afterwards' in run.stderr

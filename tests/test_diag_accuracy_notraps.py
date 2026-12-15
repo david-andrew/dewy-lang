@@ -8,6 +8,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 CASES = {
@@ -55,7 +56,7 @@ def test_diagnostic_text_target(compiler, tmp_path, name):
     path.write_text(source + '\n')
     result = subprocess.run(
         [compiler, '--internal-fact-policy=require-static', 'check', path],
-        capture_output=True, text=True, timeout=30,
+        capture_output=True, text=True, timeout=patience(30),
     )
     assert result.returncode != 0, result.stdout + result.stderr
     assert expected in result.stderr, result.stderr

@@ -6,6 +6,7 @@ a program that runs (its unused functions have their own warning) stay quiet."""
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 LIB = '''first = <T>(xs:array<T>):>T | none => if xs.length >? 0 { xs[0] } else { none }
 plain = (x:int64):>int64 => x // 2
@@ -27,7 +28,7 @@ MANY = ''.join(f'g{i} = <T>(x:T):>T => x\n' for i in range(7))
 
 def check(compiler, tmp_path, text, verb='check', name='lib.dewy'):
     (tmp_path / name).write_text(text)
-    return subprocess.run([compiler, verb, name], text=True, capture_output=True, timeout=120, cwd=tmp_path)
+    return subprocess.run([compiler, verb, name], text=True, capture_output=True, timeout=patience(120), cwd=tmp_path)
 
 
 def test_names_uninstantiated_generics(compiler, tmp_path):

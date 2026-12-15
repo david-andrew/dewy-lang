@@ -12,6 +12,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401 (fixture)
+from tests.waiting import patience
 
 pytestmark = pytest.mark.skipif(shutil.which('git') is None, reason='git is not installed')
 
@@ -41,7 +42,7 @@ class Sandbox:
 
     def git(self, repo, *args):
         done = subprocess.run(['git', '-C', repo, *args], capture_output=True, text=True, env=self.env,
-                              timeout=60, check=False)
+                              timeout=patience(60), check=False)
         assert done.returncode == 0, done.stderr
         return done.stdout.strip()
 
@@ -70,7 +71,7 @@ class Sandbox:
 
     def run(self, *args, cwd=None):
         return subprocess.run([self.compiler, *args], capture_output=True, text=True, env=self.env,
-                              timeout=120, check=False, cwd=cwd or self.prog)
+                              timeout=patience(120), check=False, cwd=cwd or self.prog)
 
     def lock(self):
         text = (self.prog / 'dewy.lock').read_text()
@@ -96,7 +97,7 @@ def test_directory_package_builds_and_runs(box):
                       'main = ():\n    print(extra.double(shapes.area(3, 4)))\n')
     built = box.run('build', source, '-o', box.prog / 'out')
     assert built.returncode == 0, built.stderr
-    ran = subprocess.run([box.prog / 'out'], capture_output=True, text=True, env=box.env, timeout=60, check=False)
+    ran = subprocess.run([box.prog / 'out'], capture_output=True, text=True, env=box.env, timeout=patience(60), check=False)
     assert ran.stdout == '24\n'
     # a directory package is used in place: no pin, nothing fetched
     assert not (box.prog / 'dewy.lock').exists()

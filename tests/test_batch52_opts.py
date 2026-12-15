@@ -9,6 +9,7 @@ import re
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def _build_and_run(compiler_bin, tmp_path, name, source, release=False, extra_env=None):
@@ -21,9 +22,9 @@ def _build_and_run(compiler_bin, tmp_path, name, source, release=False, extra_en
     env = os.environ.copy()
     if extra_env:
         env.update(extra_env)
-    built = subprocess.run(cmd, capture_output=True, text=True, timeout=60, env=env)
+    built = subprocess.run(cmd, capture_output=True, text=True, timeout=patience(60), env=env)
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30, env=env)
+    ran = subprocess.run([str(exe)], capture_output=True, text=True, timeout=patience(30), env=env)
     assert ran.returncode == 0, ran.stdout + ran.stderr
     return exe, ran.stdout
 
@@ -138,7 +139,7 @@ main=():>void=>{
     rel_exe, rel_out = _build_and_run(compiler, tmp_path, 'b52_rel', source, release=True)
     assert rel_out == dbg_out
 
-    dis = subprocess.run(['objdump', '-d', str(rel_exe)], capture_output=True, text=True, timeout=30)
+    dis = subprocess.run(['objdump', '-d', str(rel_exe)], capture_output=True, text=True, timeout=patience(30))
     if dis.returncode == 0:
         m_bm = re.search(r'<branch_mix>:\n(.*?)(?:\n\n|\Z)', dis.stdout, re.S)
         assert m_bm is not None

@@ -3,12 +3,13 @@ naming both; which one wins does not change."""
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def run(compiler, tmp_path, text):  # noqa: F811
     source = tmp_path / 'main.dewy'
     source.write_text(text)
-    result = subprocess.run([compiler, 'run', source], capture_output=True, text=True, timeout=60, check=False)
+    result = subprocess.run([compiler, 'run', source], capture_output=True, text=True, timeout=patience(60), check=False)
     assert result.returncode == 0, result.stdout + result.stderr
     return result.stdout, [line for line in result.stderr.splitlines() if 'hides the library' in line]
 

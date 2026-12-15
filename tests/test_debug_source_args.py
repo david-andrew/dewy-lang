@@ -7,6 +7,7 @@ import pytest
 
 from tests.test_debug_adapter import debug  # noqa: F401
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 PRINT_ARGS = """main = () => {
     loop arg in args() { printl(arg) }
@@ -27,8 +28,8 @@ def test_inherited_debug_environment_is_for_the_original_binary(compiler, tmp_pa
     source = tmp_path / 'child.dewy'
     source.write_text(PRINT_ARGS)
     child = tmp_path / 'child'
-    subprocess.run([compiler, 'build', source, '-g', '-o', child], check=True, capture_output=True, timeout=60)
+    subprocess.run([compiler, 'build', source, '-g', '-o', child], check=True, capture_output=True, timeout=patience(60))
     env = dict(os.environ, __DEWY_DEBUG_EXE=str(tmp_path / 'parent'),
                __DEWY_DEBUG_SOURCE=str(tmp_path / 'parent.dewy'))
-    result = subprocess.run([child, 'argument'], env=env, check=True, capture_output=True, text=True, timeout=10)
+    result = subprocess.run([child, 'argument'], env=env, check=True, capture_output=True, text=True, timeout=patience(10))
     assert result.stdout.splitlines() == [str(child), 'argument']

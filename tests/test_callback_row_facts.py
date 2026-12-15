@@ -4,6 +4,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 PROVED = {
@@ -179,13 +180,13 @@ def test_callback_row_facts_prove(compiler, tmp_path, name):
     source, expected = PROVED[name]
     path = tmp_path / 'proof.dewy'
     path.write_text(source + '\n')
-    checked = subprocess.run([compiler, 'check', '--obligations', path], text=True, capture_output=True, timeout=60)
+    checked = subprocess.run([compiler, 'check', '--obligations', path], text=True, capture_output=True, timeout=patience(60))
     assert checked.returncode == 0, checked.stdout + checked.stderr
     assert 'runtime check:' not in checked.stdout
     out = tmp_path / 'proof'
-    built = subprocess.run([compiler, 'build', path, '-o', out], text=True, capture_output=True, timeout=60)
+    built = subprocess.run([compiler, 'build', path, '-o', out], text=True, capture_output=True, timeout=patience(60))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([out], text=True, capture_output=True, timeout=10)
+    ran = subprocess.run([out], text=True, capture_output=True, timeout=patience(10))
     assert ran.returncode == 0 and ran.stdout == expected, ran.stdout + ran.stderr
 
 
@@ -193,6 +194,6 @@ def test_callback_row_facts_prove(compiler, tmp_path, name):
 def test_callback_row_facts_reject(compiler, tmp_path, name):
     path = tmp_path / 'stale.dewy'
     path.write_text(REJECTED[name] + '\n')
-    checked = subprocess.run([compiler, 'check', path], text=True, capture_output=True, timeout=60)
+    checked = subprocess.run([compiler, 'check', path], text=True, capture_output=True, timeout=patience(60))
     assert checked.returncode != 0
     assert 'index is in bounds' in checked.stdout + checked.stderr, checked.stdout + checked.stderr

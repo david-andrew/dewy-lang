@@ -4,12 +4,13 @@ import subprocess
 import pytest
 
 from tests.support import ROOT, compiler  # noqa: F401
+from tests.waiting import patience
 
 CASES = ROOT / 'tests/cases/no_deadlocks'
 
 
 def check(compiler, source, expected=()):
-    result = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=60)
+    result = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=patience(60))
     assert (result.returncode != 0) == bool(expected), result.stderr
     for text in expected:
         assert text in result.stderr, result.stderr

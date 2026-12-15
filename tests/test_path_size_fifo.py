@@ -6,6 +6,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 @pytest.mark.skipif(not hasattr(os, 'mkfifo'), reason='requires POSIX named pipes')
@@ -22,8 +23,8 @@ def test_path_size_of_fifo_without_writer(compiler, tmp_path):
 
     binary = tmp_path / 'size'
     built = subprocess.run([compiler, 'build', source, '-o', binary],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stderr
-    run = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    run = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert run.returncode == 0, run.stderr
     assert run.stdout == 'true\n3\n'

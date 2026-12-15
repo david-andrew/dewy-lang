@@ -5,6 +5,7 @@ import subprocess
 from tests.selfhost_lsp_double import leaf_compilers
 from tests.support import ROOT, compiler  # noqa: F401
 import pytest
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -30,7 +31,7 @@ def outcome(binary, tmp_path, label, paths=CASES):
     results = []
     for i, path in enumerate([*paths, tmp_path / 'mixed.dewy']):
         target = out / f'p{i}'
-        r = subprocess.run([binary, 'build', path, '-o', target], capture_output=True, text=True, timeout=120,
+        r = subprocess.run([binary, 'build', path, '-o', target], capture_output=True, text=True, timeout=patience(120),
                            check=False)
         made = target.read_bytes() if target.exists() else b''
         results.append((path.name, r.returncode, r.stdout, r.stderr.replace(str(binary), 'dewy-core'), made))

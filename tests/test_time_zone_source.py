@@ -6,6 +6,7 @@ import subprocess
 from tests.support import compiler  # noqa: F401 (fixture)
 from tests.test_time_zone_bulk import program, stored
 from tests.test_time_zones import same_rules
+from tests.waiting import patience
 
 HOST = "$time.zone_source = 'host'\n\n"
 READ = 'f=(s:string)=>printl(zoned(s zone=zone"America/New_York"))\nf("2026-07-01T12:00")\n'
@@ -17,7 +18,7 @@ def run(compiler, tmp_path, source, tzdir=None):
     env = dict(os.environ)
     if tzdir is not None:
         env['TZDIR'] = str(tzdir)
-    return subprocess.run([compiler, path], capture_output=True, text=True, timeout=600, check=False, cwd=tmp_path, env=env)
+    return subprocess.run([compiler, path], capture_output=True, text=True, timeout=patience(600), check=False, cwd=tmp_path, env=env)
 
 
 def tzif(offset, footer):

@@ -3,6 +3,7 @@ import re
 import subprocess
 
 from tests.support import ROOT, compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def frozen_tok():
@@ -79,7 +80,7 @@ def test_jo_parser_operator_ordinals(compiler, tmp_path):
     path.write_text('from p"ops.jo" import total\nfrom p"unpack.jo" import unpacked\n'
                     'main=()=>{\n    printl(total())\n    printl(unpacked())\n}\n')
     binary = tmp_path / 'user'
-    built = subprocess.run([compiler, 'build', path, '-o', binary], text=True, capture_output=True, timeout=120)
+    built = subprocess.run([compiler, 'build', path, '-o', binary], text=True, capture_output=True, timeout=patience(120))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], text=True, capture_output=True, timeout=30)
+    ran = subprocess.run([binary], text=True, capture_output=True, timeout=patience(30))
     assert ran.stdout == '22558033\n386\n', ran.stdout + ran.stderr

@@ -4,6 +4,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler
+from tests.waiting import patience
 
 
 @pytest.mark.parametrize('flags', [[], ['--release']], ids=['default', 'release'])
@@ -41,9 +42,9 @@ main = ():>void => {
 }
 ''', encoding='utf-8')
     out = tmp_path / 'free_stub'
-    built = subprocess.run([compiler, 'build', *flags, src, '-o', out], capture_output=True, text=True, timeout=120)
+    built = subprocess.run([compiler, 'build', *flags, src, '-o', out], capture_output=True, text=True, timeout=patience(120))
     assert built.returncode == 0, built.stdout + built.stderr
-    run = subprocess.run([out], capture_output=True, text=True, timeout=30)
+    run = subprocess.run([out], capture_output=True, text=True, timeout=patience(30))
     assert run.returncode == 0, run.stdout + run.stderr
     # a=5.25, b=10.0, c=3.25, d=5.0 -> 23.5 + 200*1.0 = 223.5 -> 223
     # g = 2*(0+1+2+3) = 12
@@ -107,9 +108,9 @@ main = ():>void => {
 }
 ''', encoding='utf-8')
     out = tmp_path / 'brtable_enum'
-    built = subprocess.run([compiler, 'build', *flags, src, '-o', out], capture_output=True, text=True, timeout=120)
+    built = subprocess.run([compiler, 'build', *flags, src, '-o', out], capture_output=True, text=True, timeout=patience(120))
     assert built.returncode == 0, built.stdout + built.stderr
-    run = subprocess.run([out], capture_output=True, text=True, timeout=30)
+    run = subprocess.run([out], capture_output=True, text=True, timeout=patience(30))
     assert run.returncode == 0, run.stdout + run.stderr
     # s1 = 360, s2 = 1+99+3+99+5+99+7+99 = 412, s3 = 11+4+100+7 = 122, s4 = 64*(1+2+3+4) = 640
     assert run.stdout.strip() == '360 412 122 640'
@@ -170,9 +171,9 @@ main = ():>void => {
 }
 ''', encoding='utf-8')
     out = tmp_path / 'push_batch'
-    built = subprocess.run([compiler, 'build', *flags, src, '-o', out], capture_output=True, text=True, timeout=120)
+    built = subprocess.run([compiler, 'build', *flags, src, '-o', out], capture_output=True, text=True, timeout=patience(120))
     assert built.returncode == 0, built.stdout + built.stderr
-    run = subprocess.run([out], capture_output=True, text=True, timeout=30)
+    run = subprocess.run([out], capture_output=True, text=True, timeout=patience(30))
     assert run.returncode == 0, run.stdout + run.stderr
     # bs: 50 * 4 = 200 bytes; sum = sum_{i=0..49} (4*i + 6) = 4*(49*50/2) + 300 = 4900 + 300 = 5200
     assert run.stdout.strip() == '200 5200 2 5 1,1,2,3 6 7,0,7,9,0,9'

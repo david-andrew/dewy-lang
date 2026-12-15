@@ -2,12 +2,13 @@
 import subprocess
 
 from tests.support import compiler  # noqa: F401 (fixture)
+from tests.waiting import patience
 
 
 def run(compiler, tmp_path, source):
     path = tmp_path / 'main.dewy'
     path.write_text(source)
-    return subprocess.run([compiler, path], capture_output=True, text=True, timeout=120, check=False, cwd=tmp_path)
+    return subprocess.run([compiler, path], capture_output=True, text=True, timeout=patience(120), check=False, cwd=tmp_path)
 
 
 def test_parsed_date_formats_and_errors_pass_through(compiler, tmp_path):

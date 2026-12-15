@@ -6,6 +6,7 @@ import pytest
 
 from tests.support import compiler
 from tools.cores import on_cores
+from tests.waiting import patience
 
 
 def check(compiler, tmp_path, text, mode='check'):
@@ -13,7 +14,7 @@ def check(compiler, tmp_path, text, mode='check'):
     source.write_text(text)
     return subprocess.run([compiler, mode, source, *(['-o', tmp_path / 'program'] if mode == 'build' else [])],
                           env=dict(os.environ, DEWY_STOP='check') if mode == 'check' else os.environ,
-                          capture_output=True, text=True, timeout=60)
+                          capture_output=True, text=True, timeout=patience(60))
 
 
 @pytest.mark.parametrize('body', ['sleep(1ms)', 'waiter()'])
@@ -71,7 +72,7 @@ main=()=>{
     assert result.returncode == 0, result.stderr
     for threads in (1, 2):
         ran = subprocess.run(on_cores([tmp_path / 'program'], threads),
-                             capture_output=True, text=True, timeout=20)
+                             capture_output=True, text=True, timeout=patience(20))
         assert ran.returncode == 0, ran.stderr
 
 
@@ -89,7 +90,7 @@ main=()=>{{
 }}
 ''', 'build')
     assert result.returncode == 0, result.stderr
-    ran = subprocess.run([tmp_path / 'program'], capture_output=True, text=True, timeout=20)
+    ran = subprocess.run([tmp_path / 'program'], capture_output=True, text=True, timeout=patience(20))
     assert ran.returncode == 0, ran.stderr
 
 

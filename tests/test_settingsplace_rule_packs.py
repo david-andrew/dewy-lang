@@ -3,12 +3,13 @@ from pathlib import Path
 import subprocess
 import pytest
 from tests.support import ROOT, compiler  # noqa: F401
+from tests.waiting import patience
 
 
 @pytest.mark.parametrize('flags',[(),('--release',)])
 def test_values_keep_their_creation_pack_after_return(compiler,flags):
     source=ROOT/'tests/cases/settingsplace_rules/pinned.dewy'
-    result=subprocess.run([compiler,'run',source,*flags],capture_output=True,text=True,timeout=90)
+    result=subprocess.run([compiler,'run',source,*flags],capture_output=True,text=True,timeout=patience(90))
     assert result.returncode==0,result.stderr
     assert result.stdout==source.with_suffix('.out').read_text()
 
@@ -17,7 +18,7 @@ def test_bad_embedded_pack_is_rejected_before_a_profile_runs(compiler,tmp_path):
     (tmp_path/'bad.bin').write_bytes(b'not a pack')
     source=tmp_path/'app.dewy'
     source.write_text("profile=()=>{\n$time.rules='bad.bin'\nprintl(42)\n}\nmain=(argv:array<string>)=>{if argv.length >? 1 {profile()}}\n")
-    result=subprocess.run([compiler,'check',source],capture_output=True,text=True,timeout=90)
+    result=subprocess.run([compiler,'check',source],capture_output=True,text=True,timeout=patience(90))
     assert result.returncode!=0
     assert 'not a rule pack' in result.stderr,result.stderr
 
@@ -25,7 +26,7 @@ def test_bad_embedded_pack_is_rejected_before_a_profile_runs(compiler,tmp_path):
 def test_unbounded_pack_paths_have_an_explicit_diagnostic(compiler,tmp_path):
     source=tmp_path/'app.dewy'
     source.write_text("profile=(path:string)=>{\n$time.rules=path\nprintl(42)\n}\nmain=()=>profile('x.bin')\n")
-    result=subprocess.run([compiler,'check',source],capture_output=True,text=True,timeout=90)
+    result=subprocess.run([compiler,'check',source],capture_output=True,text=True,timeout=patience(90))
     assert result.returncode!=0
     assert 'run-time rule-pack paths are not yet supported' in result.stderr,result.stderr
 
@@ -51,7 +52,7 @@ main=()=>{
  }
 }
 ''')
-    result=subprocess.run([compiler,'run',source],capture_output=True,text=True,timeout=90)
+    result=subprocess.run([compiler,'run',source],capture_output=True,text=True,timeout=patience(90))
     assert result.returncode==0,result.stderr
     assert result.stdout=='a.bin\n'
 
@@ -76,7 +77,7 @@ profile=(z:Zone)=>{
 }
 main=()=>profile(make("Test/Zone") or_throw)
 ''')
-    result=subprocess.run([compiler,'run',source],capture_output=True,text=True,timeout=90)
+    result=subprocess.run([compiler,'run',source],capture_output=True,text=True,timeout=patience(90))
     assert result.returncode==0,result.stderr
     assert result.stdout=='2026-07-01T12:00:00+03:00[Test/Zone]\n2026-07-01T12:00:00+04:00[Test/Zone]\n'
 
@@ -98,7 +99,7 @@ main=()=>{
  scoped(old)
 }
 ''')
-    result=subprocess.run([compiler,'run',source],capture_output=True,text=True,timeout=90)
+    result=subprocess.run([compiler,'run',source],capture_output=True,text=True,timeout=patience(90))
     assert result.returncode==0,result.stderr
     assert result.stdout=='true\n'
 
@@ -114,7 +115,7 @@ worker=()=>{
 }
 main=()=>{concurrent {spawn worker()}}
 ''')
-    result=subprocess.run([compiler,'check',source],capture_output=True,text=True,timeout=90)
+    result=subprocess.run([compiler,'check',source],capture_output=True,text=True,timeout=patience(90))
     assert result.returncode==0,result.stderr
 
 
@@ -124,9 +125,9 @@ def test_zone_lookups_are_safe_in_tasks(compiler,tmp_path):
 worker=(name:string)=>printl(zone(name))
 main=()=>{concurrent {spawn worker("UTC")}}
 ''')
-    result=subprocess.run([compiler,'check',source],capture_output=True,text=True,timeout=90)
+    result=subprocess.run([compiler,'check',source],capture_output=True,text=True,timeout=patience(90))
     assert result.returncode==0,result.stderr
-    result=subprocess.run([compiler,'run',source],capture_output=True,text=True,timeout=90)
+    result=subprocess.run([compiler,'run',source],capture_output=True,text=True,timeout=patience(90))
     assert result.returncode==0,result.stderr
     assert 'UTC' in result.stdout
 
@@ -156,7 +157,7 @@ main=()=>{
  }
 }
 """)
-    result=subprocess.run([compiler,'run',source,*flags],capture_output=True,text=True,timeout=90)
+    result=subprocess.run([compiler,'run',source,*flags],capture_output=True,text=True,timeout=patience(90))
     assert result.returncode==0,result.stderr
     assert result.stdout=='2026-07-01T12:00:00+03:00[Test/Zone]\n'
 
@@ -169,7 +170,7 @@ main=()=>{
 def test_memory_left_reports_missing_accounting(compiler,tmp_path,program):
     source=tmp_path/'memory.dewy'
     source.write_text(program)
-    result=subprocess.run([compiler,'check',source],capture_output=True,text=True,timeout=90)
+    result=subprocess.run([compiler,'check',source],capture_output=True,text=True,timeout=patience(90))
     assert result.returncode!=0
     assert '`$memory_left` is not yet supported' in result.stderr,result.stderr
 
@@ -206,7 +207,7 @@ main=()=>{
 }
 ''')
     env=dict(os.environ,TZDIR=str(host.parent))
-    r=subprocess.run([compiler,'run',source,*flags],capture_output=True,text=True,env=env,timeout=90)
+    r=subprocess.run([compiler,'run',source,*flags],capture_output=True,text=True,env=env,timeout=patience(90))
     assert r.returncode==0,r.stderr
     assert [line.split('T12:00:00')[1] for line in r.stdout.splitlines()]==[
         '+03:00[Test/Zone]','+05:00[Test/Zone]','+05:00[Test/Zone]','+03:00[Test/Zone]']
@@ -225,7 +226,7 @@ worker=(name:string)=>{
 main=()=>{concurrent group {loop i in [0..4) {spawn(group) worker("UTC");}}}
 """)
     r=subprocess.run([compiler,'run',source],capture_output=True,text=True,
-                     env=dict(os.environ,TZDIR=str(tmp_path/'missing')),timeout=90)
+                     env=dict(os.environ,TZDIR=str(tmp_path/'missing')),timeout=patience(90))
     assert r.returncode==0,r.stderr
     assert len(r.stdout.splitlines())==4
     assert r.stderr.count('this machine has no rules for UTC')==1,r.stderr
@@ -248,6 +249,6 @@ main=()=>{
  concurrent {spawn worker()}
 }
 ''')
-    r=subprocess.run([compiler,'run',source,*flags],capture_output=True,text=True,timeout=90)
+    r=subprocess.run([compiler,'run',source,*flags],capture_output=True,text=True,timeout=patience(90))
     assert r.returncode==0,r.stderr
     assert r.stdout=='42\n'

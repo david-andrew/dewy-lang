@@ -5,6 +5,7 @@ import os
 import subprocess
 
 from tests.support import ROOT, compiler
+from tests.waiting import patience
 
 # Keep a lazy body before the setting scope: resolving the tag loads more library source.
 EARLIER = 'identity = x => x\n'
@@ -22,10 +23,10 @@ def run(compiler, tmp_path, library):
     env = {k: v for k, v in os.environ.items() if not k.startswith('DEWY_')}
     env['DEWY_CORE_LIB'] = str(lib)
     built = subprocess.run([compiler, 'build', main, '-o', tmp_path / 'main'], env=env,
-                           capture_output=True, text=True, timeout=120)
+                           capture_output=True, text=True, timeout=patience(120))
     if built.returncode:
         return built.returncode, built.stderr
-    ran = subprocess.run([tmp_path / 'main'], capture_output=True, text=True, timeout=60)
+    ran = subprocess.run([tmp_path / 'main'], capture_output=True, text=True, timeout=patience(60))
     return ran.returncode, ran.stdout
 
 

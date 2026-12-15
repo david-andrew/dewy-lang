@@ -6,6 +6,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 SOURCE = '''Hit:type = [length:int64 name:string]
 Node:type = [value:int64 next:Node?=none]
@@ -34,7 +35,7 @@ def build(compiler, tmp_path):  # noqa: F811
     source = tmp_path / 'probe.dewy'
     source.write_text(SOURCE)
     binary = tmp_path / 'probe'
-    built = subprocess.run([compiler, 'build', source, '-g', '-o', binary], capture_output=True, text=True, timeout=60)
+    built = subprocess.run([compiler, 'build', source, '-g', '-o', binary], capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stdout + built.stderr
     return source, binary
 
@@ -46,7 +47,7 @@ def test_gdb_printers(compiler, tmp_path):  # noqa: F811
     printer = compiler.parent.parent / 'lib/debug/dewy_gdb.py'
     ran = subprocess.run(['gdb', '--batch', '-nx', '-ex', f'source {printer}', '-ex', f'break {source}:11',
                           '-ex', 'run', '-ex', 'info args', '-ex', 'info locals', str(binary)],
-                         capture_output=True, text=True, timeout=60)
+                         capture_output=True, text=True, timeout=patience(60))
     for line in EXPECTED:
         assert line in ran.stdout, ran.stdout + ran.stderr
 
@@ -58,7 +59,7 @@ def test_lldb_printers(compiler, tmp_path):  # noqa: F811
     printer = compiler.parent.parent / 'lib/debug/dewy_lldb.py'
     ran = subprocess.run(['lldb', '--batch', '-o', f'command script import {printer}', '-o', f'b {source}:11',
                           '-o', 'run', '-o', 'frame variable', str(binary)],
-                         capture_output=True, text=True, timeout=120)
+                         capture_output=True, text=True, timeout=patience(120))
     for line in EXPECTED:
         assert line in ran.stdout, ran.stdout + ran.stderr
     assert '(int) n = 42' in ran.stdout and '(array<int64>) xs = [1 2 3]' in ran.stdout, ran.stdout

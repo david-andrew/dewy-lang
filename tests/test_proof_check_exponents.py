@@ -8,6 +8,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 PROVEN = '''power = (b:int k:int):>int => if k >=? 0 { b ^ k } else { 0 }
 fraction = (b:rational k:int64):>rational => if k >=? 0 or b not=? 0 { b ^ k } else { b }
@@ -42,8 +43,8 @@ def build(compiler, source, tmp_path, name, *, checked, monkeypatch):  # noqa: F
     report = tmp_path / f'{name}-{checked}.sites'
     monkeypatch.setenv('DEWY_PROOF_REPORT', str(report))
     subprocess.run([compiler, *(['--internal-proof-check'] if checked else []), 'build', program, '-o', binary],
-                   capture_output=True, check=True, timeout=120)
-    run = subprocess.run([binary], capture_output=True, timeout=15)
+                   capture_output=True, check=True, timeout=patience(120))
+    run = subprocess.run([binary], capture_output=True, timeout=patience(15))
     return program, binary, run, (report.read_text().splitlines() if report.exists() else [])
 
 

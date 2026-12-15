@@ -4,6 +4,7 @@ import subprocess
 import pytest
 
 from tests.support import ROOT, compiler  # noqa: F401
+from tests.waiting import patience
 
 
 @pytest.mark.parametrize('eager', [False, True])
@@ -15,7 +16,7 @@ def test_decimal_restart_lazy_date(compiler, tmp_path, eager, invalid):
     path = tmp_path / 'restart.dewy'
     path.write_text(source)
     result = subprocess.run([compiler, *(['--eager-bodies'] if eager else []),
-                             'check', path], capture_output=True, text=True, timeout=30)
+                             'check', path], capture_output=True, text=True, timeout=patience(30))
     assert result.returncode == (1 if invalid else 0), result.stderr
     assert 'panic:' not in result.stderr
     if invalid:

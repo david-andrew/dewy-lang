@@ -14,6 +14,7 @@ import pytest
 
 from tests.support import compiler  # noqa: F401
 from tests.test_core_editor import Client
+from tests.waiting import patience
 
 UNTRUSTED = 'may escape its base'
 UNPROVEN = 'is not proven to stay inside its base'
@@ -109,7 +110,7 @@ main=():>void=>{
 
 def diagnostics_of(compiler, path, word):  # noqa: F811
     checked = subprocess.run([compiler, 'check', path], capture_output=True, text=True,
-                             timeout=60, check=False)
+                             timeout=patience(60), check=False)
     assert checked.returncode == 0, checked.stdout + checked.stderr
     return [line for line in checked.stderr.splitlines() if word in line]
 
@@ -130,7 +131,7 @@ def test_handler_warns_only_after_its_checks(compiler, tmp_path):  # noqa: F811
     assert '`f` may escape its base (unproven text given to `handle` on line 17)' in found[0], found
     assert 'validate it, `root.confine(f) or_throw`, or test it first, `if root.contains(f) {...}`' in found[0]
     run = subprocess.run([compiler, 'run', source], input='../../etc/passwd\n', capture_output=True,
-                         text=True, timeout=60, check=False)
+                         text=True, timeout=patience(60), check=False)
     assert run.returncode != 0 and 'PathEscape' in run.stderr, run.stdout + run.stderr
 
 
@@ -158,7 +159,7 @@ def test_confine_external_paths(compiler, tmp_path):  # noqa: F811
     source = tmp_path / 'main.dewy'
     source.write_text(STRICT)
     checked = subprocess.run([compiler, 'check', source], capture_output=True, text=True,
-                             timeout=60, check=False)
+                             timeout=patience(60), check=False)
     assert checked.returncode != 0, checked.stdout + checked.stderr
     found = [line for line in checked.stderr.splitlines() if 'confine_external_paths' in line]
     assert lines_of(found) == [7], found
@@ -166,7 +167,7 @@ def test_confine_external_paths(compiler, tmp_path):  # noqa: F811
     allowed = tmp_path / 'allowed.dewy'
     allowed.write_text(STRICT.replace('    printl(f.exists)\n', ''))
     ok = subprocess.run([compiler, 'check', allowed], capture_output=True, text=True,
-                        timeout=60, check=False)
+                        timeout=patience(60), check=False)
     assert ok.returncode == 0 and 'confine_external_paths' not in ok.stderr, ok.stdout + ok.stderr
 
 

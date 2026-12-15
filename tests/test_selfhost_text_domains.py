@@ -7,6 +7,7 @@ import pytest
 
 from tests.support import compiler  # noqa: F401
 from tests import leaf_oracle
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -80,9 +81,9 @@ def test_text_domains_twin_and_oracle(compiler, tmp_path, release):  # noqa: F81
         source, binary = tmp_path / f'{module}.jo', tmp_path / f'{module}.bin'
         source.write_text(driver.replace('../../../compiler/text_domains.jo', str(ROOT / 'compiler' / module)))
         built = subprocess.run([compiler, 'build', source, '-o', binary, *(['--release'] if release else [])],
-                               capture_output=True, text=True, timeout=120)
+                               capture_output=True, text=True, timeout=patience(120))
         assert built.returncode == 0, built.stdout + built.stderr
-        ran = subprocess.run([binary, tmp_path / 'steps'], capture_output=True, text=True, timeout=30)
+        ran = subprocess.run([binary, tmp_path / 'steps'], capture_output=True, text=True, timeout=patience(30))
         assert ran.returncode == 0, ran.stdout + ran.stderr
         assert ran.stdout == expected
 

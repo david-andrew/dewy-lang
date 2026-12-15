@@ -4,11 +4,12 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def invoke(compiler, entry, command='run', flags=()):
     return subprocess.run([compiler, command, entry, *flags], capture_output=True,
-                          text=True, timeout=90)
+                          text=True, timeout=patience(90))
 
 
 def files(tmp_path, app, library):

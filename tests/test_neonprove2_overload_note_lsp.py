@@ -4,6 +4,7 @@ import subprocess
 from tests.test_core_editor_features import Client, compiler_path
 from tests.test_core_editor_diagnostic_help import messages
 import pytest
+from tests.waiting import patience
 
 
 @pytest.fixture
@@ -26,7 +27,7 @@ def test_zeros_overload_contract_note_cli_and_lsp(client, tmp_path):
     )
     path = tmp_path / 'zeros_note.dewy'
     path.write_text(source)
-    checked = subprocess.run([compiler_path(), 'check', path], text=True, capture_output=True, timeout=60)
+    checked = subprocess.run([compiler_path(), 'check', path], text=True, capture_output=True, timeout=patience(60))
     assert checked.returncode != 0
     out = checked.stdout + checked.stderr
     assert 'cannot prove refinement `h >=? 0`' in out, out

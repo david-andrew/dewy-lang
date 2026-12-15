@@ -7,6 +7,7 @@ from tests.selfhost_expr_double import jo_doubles
 from tests.support import ROOT, compiler  # noqa: F401
 from tests.selfhost_effect_double import type_helpers_home
 from tests import leaf_oracle
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -302,9 +303,9 @@ def test_type_property_twins(compiler, tmp_path, release):  # noqa: F811
         source.write_text(''.join(f"use '{s}.{extension}'\n" for s in stems) + DRIVER)
         built = subprocess.run([compiler, 'build', source, '-o', binary,
                                 *(['--release'] if release else [])],
-                               capture_output=True, text=True, timeout=90)
+                               capture_output=True, text=True, timeout=patience(90))
         assert built.returncode == 0, built.stdout + built.stderr
-        ran = subprocess.run([binary], capture_output=True, timeout=60)
+        ran = subprocess.run([binary], capture_output=True, timeout=patience(60))
         assert ran.returncode == 0, ran.stdout[-3000:] + ran.stderr
         outputs.append(ran.stdout)
     leaf_oracle.agree(outputs)

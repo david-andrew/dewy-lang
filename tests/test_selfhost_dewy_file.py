@@ -8,6 +8,7 @@ from tests.corpus_cache import CORPUS, built_once
 from tests.support import compiler  # noqa: F401
 from tests import parser_oracle
 from tools.compiler import parser_diff
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -32,7 +33,7 @@ def test_parse_live_compiler_sources(compiler, tmp_path):
     entry = tmp_path / 'live.jo'
     entry.write_text(''.join(f'use {str(path)!r}\n' for path in sources))
     env = {**parser_diff.environment(parser_diff.ROOT / 'lib'), 'DEWY_STOP': 'parse'}
-    run = subprocess.run([compiler, 'check', entry], capture_output=True, timeout=60, env=env)
+    run = subprocess.run([compiler, 'check', entry], capture_output=True, timeout=patience(60), env=env)
     assert run.returncode == 0, run.stdout + run.stderr
 
 

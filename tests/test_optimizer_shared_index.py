@@ -8,6 +8,7 @@ import shutil
 
 from tests.support import compiler  # noqa: F401 (fixture)
 from tests import leaf_oracle
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -79,9 +80,9 @@ print("shared index ok")
 ''')
     binary = tmp_path / 'shared-index'
     built = subprocess.run([compiler, 'build', source, '-o', binary],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode == 0, ran.stderr
     assert ran.stdout == 'shared index ok\n', ran.stdout
 

@@ -4,6 +4,7 @@ unless the scope says `$assume_local_asserts=false` (assumptions.md)."""
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 HELPER = '''checked=(x:int64):>int64=>{
     $runtime_assert x >? 0
@@ -16,7 +17,7 @@ twice=(x:int64):>int64=>(checked(x)%1000000)*2
 def run(compiler, tmp_path, files, *arguments):
     for name, text in files.items():
         (tmp_path / name).write_text(text)
-    return subprocess.run([compiler, *arguments, 'main.dewy'], text=True, capture_output=True, timeout=60, cwd=tmp_path)
+    return subprocess.run([compiler, *arguments, 'main.dewy'], text=True, capture_output=True, timeout=patience(60), cwd=tmp_path)
 
 
 def test_same_module(compiler, tmp_path):

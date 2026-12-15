@@ -6,6 +6,7 @@ import pytest
 
 from tools.cases import match_patterns
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 # Lengths are never compile-time constants here. `and` stops at the shortest
 # input; every element read (hidden or written) must prove under strict.
@@ -88,14 +89,14 @@ def run(compiler, tmp_path, source, command, strict):
     arguments = [compiler, command, path]
     if command == 'build':
         arguments += ['-o', tmp_path / 'loops']
-    return subprocess.run(arguments, text=True, capture_output=True, timeout=60)
+    return subprocess.run(arguments, text=True, capture_output=True, timeout=patience(60))
 
 
 @pytest.mark.parametrize('strict', [False, True], ids=['ordinary', 'strict'])
 def test_combined_loops_prove_and_run(compiler, tmp_path, strict):
     result = run(compiler, tmp_path, PROVED, 'build', strict)
     assert result.returncode == 0, result.stdout + result.stderr
-    ran = subprocess.run([tmp_path / 'loops'], text=True, capture_output=True, timeout=30)
+    ran = subprocess.run([tmp_path / 'loops'], text=True, capture_output=True, timeout=patience(30))
     assert ran.returncode == 0 and ran.stdout == PROVED_OUTPUT, ran.stdout + ran.stderr
 
 
@@ -166,7 +167,7 @@ def test_resizing_bodies_keep_runtime_checks(compiler, tmp_path, name):
     source, _, expected = NEGATIVE[name]
     result = run(compiler, tmp_path, source, 'build', False)
     assert result.returncode == 0, result.stdout + result.stderr
-    ran = subprocess.run([tmp_path / 'loops'], text=True, capture_output=True, timeout=30)
+    ran = subprocess.run([tmp_path / 'loops'], text=True, capture_output=True, timeout=patience(30))
     if expected is None:
         assert ran.returncode != 0 and 'index' in ran.stderr, ran.stdout + ran.stderr
     else:
@@ -207,7 +208,7 @@ main=()=>{
 def test_lockstep_counters_prove_and_run(compiler, tmp_path, strict):
     result = run(compiler, tmp_path, LOCKSTEP, 'build', strict)
     assert result.returncode == 0, result.stdout + result.stderr
-    ran = subprocess.run([tmp_path / 'loops'], text=True, capture_output=True, timeout=30)
+    ran = subprocess.run([tmp_path / 'loops'], text=True, capture_output=True, timeout=patience(30))
     assert ran.returncode == 0 and ran.stdout == '17\n0\n12\n15\n', ran.stdout + ran.stderr
 
 
@@ -238,7 +239,7 @@ def test_broken_lockstep_does_not_prove(compiler, tmp_path, name):
     assert result.returncode != 0 and f'/loops.dewy:{at}: error: cannot prove index is in bounds' in output, output
     result = run(compiler, tmp_path, source, 'build', False)
     assert result.returncode == 0, result.stdout + result.stderr
-    ran = subprocess.run([tmp_path / 'loops'], text=True, capture_output=True, timeout=30)
+    ran = subprocess.run([tmp_path / 'loops'], text=True, capture_output=True, timeout=patience(30))
     assert ran.returncode != 0 and 'index' in ran.stderr, ran.stdout + ran.stderr
 
 
@@ -295,7 +296,7 @@ main=()=>{
 def test_optional_paths_keep_facts(compiler, tmp_path, strict):
     result = run(compiler, tmp_path, OPTIONAL, 'build', strict)
     assert result.returncode == 0, result.stdout + result.stderr
-    ran = subprocess.run([tmp_path / 'loops'], text=True, capture_output=True, timeout=30)
+    ran = subprocess.run([tmp_path / 'loops'], text=True, capture_output=True, timeout=patience(30))
     assert ran.returncode == 0 and ran.stdout == '17\n15\n2\n17\n0\n2\n', ran.stdout + ran.stderr
 
 
@@ -323,7 +324,7 @@ def test_optional_path_writes_kill_facts(compiler, tmp_path, name):
     assert result.returncode != 0 and '/loops.dewy:5:12: error: cannot prove index is in bounds' in output, output
     result = run(compiler, tmp_path, source, 'build', False)
     assert result.returncode == 0, result.stdout + result.stderr
-    ran = subprocess.run([tmp_path / 'loops'], text=True, capture_output=True, timeout=30)
+    ran = subprocess.run([tmp_path / 'loops'], text=True, capture_output=True, timeout=patience(30))
     assert (ran.returncode != 0 and 'index' in ran.stderr) == fails, ran.stdout + ran.stderr
 
 
@@ -359,7 +360,7 @@ def test_map_loops_stay_quiet_and_prove(compiler, tmp_path, strict):
     result = run(compiler, tmp_path, MAPS, 'build', strict)
     output = result.stdout + result.stderr
     assert result.returncode == 0 and 'warning' not in output, output
-    ran = subprocess.run([tmp_path / 'loops'], text=True, capture_output=True, timeout=30)
+    ran = subprocess.run([tmp_path / 'loops'], text=True, capture_output=True, timeout=patience(30))
     assert ran.returncode == 0 and ran.stdout == '3\n9\n1\n', ran.stdout + ran.stderr
 
 

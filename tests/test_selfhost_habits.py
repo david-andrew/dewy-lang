@@ -12,6 +12,7 @@ import pytest
 
 from tests.support import compiler  # noqa: F401 (fixture)
 from tests.test_selfhost_spelling import distance
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -95,7 +96,7 @@ def words(table):
 def build(compiler, source, binary, release):
     flags = ['--release'] if release else []
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=120)
+                           capture_output=True, text=True, timeout=patience(120))
     assert built.returncode == 0, built.stdout + built.stderr
     return binary
 
@@ -105,7 +106,7 @@ def test_selfhost_habits_match_jo(compiler, tmp_path, release):
     dewy = build(compiler, FIXTURES / 'habits_dewy.dewy', tmp_path / 'habits-dewy', release)
     table = tables()
     names = words(table)
-    ran = subprocess.run([dewy, *names], capture_output=True, timeout=60)
+    ran = subprocess.run([dewy, *names], capture_output=True, timeout=patience(60))
     assert ran.returncode == 0, ran.stdout + ran.stderr
     lines = ran.stdout.decode().split('\n')
     expected = []
@@ -127,6 +128,6 @@ def test_selfhost_habits_ship_dewy(compiler, tmp_path):
     assert b'/compiler/habits.jo\0' not in binary
     source = tmp_path / 'hint.dewy'
     source.write_text('main=():>void=>{let xs=[1 2] xs.append(3)}\n')
-    checked = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=60)
+    checked = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=patience(60))
     assert checked.returncode != 0
     assert "no field or function 'append' for type array<int> (use `push`)" in checked.stdout + checked.stderr

@@ -9,10 +9,11 @@ import pytest
 
 from tests.support import ROOT, compiler  # noqa: F401
 from tools.compiler import gen_prelude_index
+from tests.waiting import patience
 
 
 def run(command, **kwargs):
-    result = subprocess.run(command, capture_output=True, text=True, timeout=60, **kwargs)
+    result = subprocess.run(command, capture_output=True, text=True, timeout=patience(60), **kwargs)
     assert result.returncode == 0, result.stdout + result.stderr
     return result
 

@@ -9,6 +9,7 @@ import pytest
 
 from tests.support import compiler  # noqa: F401
 from tools.cores import on_cores
+from tests.waiting import patience
 
 DRAWS = '''main=()=>{ window("x" 320 200) or_throw; }
 draw=():>void=>{
@@ -35,7 +36,7 @@ draw=():>void=>{
 
 def invoke(compiler, cwd, *arguments, **extra):
     env = {**os.environ, 'DEWY_EMIT_WORKERS': '1', **extra}
-    return subprocess.run(on_cores([compiler, *arguments], 1), capture_output=True, text=True, env=env, timeout=120, cwd=cwd)
+    return subprocess.run(on_cores([compiler, *arguments], 1), capture_output=True, text=True, env=env, timeout=patience(120), cwd=cwd)
 
 
 @pytest.mark.parametrize('target', ['native', 'wasm32'])
@@ -69,7 +70,7 @@ def test_exhaustion_reports_and_exits(compiler, tmp_path):
 def test_input_end_reports_and_exits(compiler, tmp_path):
     # An end of input that a program passes on reaches `main` as a value.
     (tmp_path / 'main.dewy').write_text('main=()=>printl(console.input_int() or_throw)\n')
-    ran = subprocess.run([compiler, 'run', 'main.dewy'], capture_output=True, text=True, timeout=120, cwd=tmp_path, stdin=subprocess.DEVNULL)
+    ran = subprocess.run([compiler, 'run', 'main.dewy'], capture_output=True, text=True, timeout=patience(120), cwd=tmp_path, stdin=subprocess.DEVNULL)
     assert ran.returncode == 1, ran.stdout + ran.stderr
     assert ran.stderr == 'error: EndOfInput\n', ran.stderr
 

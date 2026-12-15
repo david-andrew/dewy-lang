@@ -4,6 +4,7 @@ import subprocess
 
 from tests.support import ROOT, compiler  # noqa: F401
 from tests.test_diag_precond_escape import assert_case_hover
+from tests.waiting import patience
 
 
 CASES = ROOT / 'tests/cases/diag_recursive_error'
@@ -11,7 +12,7 @@ CASES = ROOT / 'tests/cases/diag_recursive_error'
 
 def test_recursive_conditional_result(compiler):
     result = subprocess.run([compiler, 'run', CASES / 'tail.dewy'],
-                            text=True, capture_output=True, check=True, timeout=30)
+                            text=True, capture_output=True, check=True, timeout=patience(30))
     assert result.stdout == (CASES / 'tail.out').read_text()
 
 

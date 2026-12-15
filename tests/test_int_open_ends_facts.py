@@ -6,6 +6,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 MAX = '9223372036854775807'
 MIN = '-9223372036854775808'
@@ -98,7 +99,7 @@ main=()=>printl(f(3 5))''', '10\n'),
 def test_int_open_end_rejected(compiler, tmp_path, name):
     path = tmp_path / 'open.dewy'
     path.write_text(REJECTED[name] + '\n')
-    checked = subprocess.run([compiler, 'check', path], text=True, capture_output=True, timeout=60)
+    checked = subprocess.run([compiler, 'check', path], text=True, capture_output=True, timeout=patience(60))
     output = checked.stdout + checked.stderr
     assert checked.returncode != 0, output
     expected = 'fits in int64' if name == 'narrowed_offset' else 'index is'
@@ -110,12 +111,12 @@ def test_int_real_edge_proves(compiler, tmp_path, name):
     source, expected = PROVED[name]
     path = tmp_path / 'edge.dewy'
     path.write_text(source + '\n')
-    checked = subprocess.run([compiler, 'check', '--obligations', path], text=True, capture_output=True, timeout=60)
+    checked = subprocess.run([compiler, 'check', '--obligations', path], text=True, capture_output=True, timeout=patience(60))
     assert checked.returncode == 0, checked.stdout + checked.stderr
     assert 'runtime check:' not in checked.stdout, checked.stdout
     for flags in ([], ['--release']):
         out = tmp_path / 'edge'
-        built = subprocess.run([compiler, 'build', path, '-o', out, *flags], text=True, capture_output=True, timeout=60)
+        built = subprocess.run([compiler, 'build', path, '-o', out, *flags], text=True, capture_output=True, timeout=patience(60))
         assert built.returncode == 0, built.stdout + built.stderr
-        ran = subprocess.run([out], text=True, capture_output=True, timeout=10)
+        ran = subprocess.run([out], text=True, capture_output=True, timeout=patience(10))
         assert ran.returncode == 0 and ran.stdout == expected, ran.stdout + ran.stderr

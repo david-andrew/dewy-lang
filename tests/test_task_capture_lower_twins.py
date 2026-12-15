@@ -7,6 +7,7 @@ import pytest
 from tests.support import ROOT, compiler  # noqa: F401
 from tests.selfhost_expr_double import compare_leaf
 from tests.selfhost_lower_double import modules_for
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -22,6 +23,6 @@ def test_task_capture_cleanup_twins(compiler, tmp_path, monkeypatch, leaf):
     image = compare_leaf(compiler, tmp_path, False, driver,
                          extra_stems=(leaf,), jo_doubles=modules_for(source, output, leaf))
     assert image == output.read_bytes() + b'\n'
-    ran = subprocess.run([output], capture_output=True, timeout=10)
+    ran = subprocess.run([output], capture_output=True, timeout=patience(10))
     assert ran.returncode == 101, ran.stderr
     assert ran.stdout == case.with_suffix('.out').read_bytes()

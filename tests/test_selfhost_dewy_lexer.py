@@ -9,6 +9,7 @@ from tests.corpus_cache import corpus_paths, SHARDS, built_once, shard_of
 from tests.support import compiler  # noqa: F401
 from tests import leaf_oracle
 from tools.compiler import parser_diff
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -48,7 +49,7 @@ def build_pair(seed, work, release):
                     text.replace(entry, entry + '    a = args()\n' + PROBE))
     binary = work / 'dewy'
     run = subprocess.run([seed, 'build', main, '-o', binary, *(['--release'] if release else [])],
-                         env=parser_diff.environment(tree / 'lib'), capture_output=True, timeout=300)
+                         env=parser_diff.environment(tree / 'lib'), capture_output=True, timeout=patience(300))
     assert run.returncode == 0, (run.stdout + run.stderr).decode(errors='replace')
     return binary
 
@@ -57,7 +58,7 @@ def probe(pair, source, mode, begin=None, stop=None):
     arguments = ['--lexer-probe', str(source), mode]
     if begin is not None:
         arguments += [str(begin), str(stop)]
-    a = subprocess.run([pair, *arguments], capture_output=True, timeout=15,
+    a = subprocess.run([pair, *arguments], capture_output=True, timeout=patience(15),
                        env=parser_diff.environment(parser_diff.ROOT / 'lib'))
     assert b'panic:' not in a.stderr, (source, a.stderr)
     assert a.returncode in (0, 1), (source, arguments, a.stderr)

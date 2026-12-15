@@ -17,6 +17,7 @@
 import subprocess
 
 from tests.support import compiler  # noqa: F811 (fixture)
+from tests.waiting import patience
 
 
 def _build_and_compare(compiler, tmp_path, name, code, expected_stdout, ext='dewy', extra_files=None):
@@ -31,10 +32,10 @@ def _build_and_compare(compiler, tmp_path, name, code, expected_stdout, ext='dew
     rel_bin = tmp_path / f'{name}_rel'
     for binary, flags in [(def_bin, []), (rel_bin, ['--release'])]:
         built = subprocess.run([compiler, 'build', src, '-o', binary, *flags],
-                               capture_output=True, text=True, timeout=60)
+                               capture_output=True, text=True, timeout=patience(60))
         assert built.returncode == 0, built.stdout + built.stderr
-    r_def = subprocess.run([def_bin], capture_output=True, text=True, timeout=15)
-    r_rel = subprocess.run([rel_bin], capture_output=True, text=True, timeout=15)
+    r_def = subprocess.run([def_bin], capture_output=True, text=True, timeout=patience(15))
+    r_rel = subprocess.run([rel_bin], capture_output=True, text=True, timeout=patience(15))
     assert r_def.returncode == 0, r_def.stderr
     assert r_rel.returncode == 0, r_rel.stderr
     assert r_def.stdout == r_rel.stdout
@@ -243,7 +244,7 @@ def test_bang_warning_fast_path(compiler, tmp_path):  # noqa: F811
     plain_src.write_text('main=():>void=>{\n    let x=1\n    let y=x + 2\n    printl"{y}"\n}\n')
     plain_out = tmp_path / 'plain_decl'
     r_plain = subprocess.run([compiler, 'build', plain_src, '-o', plain_out],
-                             capture_output=True, text=True, timeout=60)
+                             capture_output=True, text=True, timeout=patience(60))
     assert r_plain.returncode == 0, r_plain.stdout + r_plain.stderr
     assert 'warning:' not in r_plain.stderr
 
@@ -251,6 +252,6 @@ def test_bang_warning_fast_path(compiler, tmp_path):  # noqa: F811
     bang_src.write_text('main=():>void=>{\n    let x=1\n    x!=2\n    printl"{x!}"\n}\n')
     bang_out = tmp_path / 'bang_decl'
     r_bang = subprocess.run([compiler, 'build', bang_src, '-o', bang_out],
-                            capture_output=True, text=True, timeout=60)
+                            capture_output=True, text=True, timeout=patience(60))
     assert r_bang.returncode == 0, r_bang.stdout + r_bang.stderr
     assert 'warning:' in r_bang.stderr and 'gives a new name' in r_bang.stderr

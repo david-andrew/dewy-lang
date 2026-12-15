@@ -3,6 +3,7 @@
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def test_reached_clock_providers(compiler, tmp_path):
@@ -28,7 +29,7 @@ def test_reached_clock_providers(compiler, tmp_path):
         binary = tmp_path / name
         path.write_text(source)
         built = subprocess.run([compiler, "build", path, "-o", binary],
-                               capture_output=True, text=True, timeout=120)
+                               capture_output=True, text=True, timeout=patience(120))
         assert built.returncode == 0, (name, built.stderr)
         linked = binary.read_bytes()
         assert (wall in linked) == wants_wall, name

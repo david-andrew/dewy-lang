@@ -3,6 +3,7 @@ import os
 import subprocess
 
 from tests.support import compiler  # noqa: F401 (fixture)
+from tests.waiting import patience
 
 
 def run(compiler, tmp_path, source, toolchain=None, name='main.dewy'):
@@ -12,7 +13,7 @@ def run(compiler, tmp_path, source, toolchain=None, name='main.dewy'):
     environment.pop('DEWY_TOOLCHAIN_VERSION', None)
     if toolchain:
         environment['DEWY_TOOLCHAIN_VERSION'] = toolchain
-    return subprocess.run([compiler, path], capture_output=True, text=True, timeout=120, check=False,
+    return subprocess.run([compiler, path], capture_output=True, text=True, timeout=patience(120), check=False,
                           cwd=tmp_path, env=environment)
 
 

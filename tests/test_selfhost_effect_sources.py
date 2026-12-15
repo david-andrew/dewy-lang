@@ -8,6 +8,7 @@ import pytest
 from tests.support import ROOT, compiler  # noqa: F401
 from tests.selfhost_expr_double import compare_leaf
 from tests.selfhost_lower_double import modules_for
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -90,6 +91,6 @@ def test_effect_sources_programs(compiler, tmp_path, monkeypatch, optimized, cas
                          jo_doubles=modules_for(source, output, 'effect_sources',
                                                 flags=('--release',) if optimized else ()))
     assert image == output.read_bytes() + b'\n'
-    ran = subprocess.run([output], capture_output=True, timeout=30)
+    ran = subprocess.run([output], capture_output=True, timeout=patience(30))
     assert ran.returncode == (2 if case == 'callable_field' else 0), ran.stderr
     assert ran.stdout == (b'42\n' if case == 'callable_return' else b'')

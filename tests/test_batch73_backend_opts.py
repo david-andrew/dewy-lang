@@ -6,6 +6,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def _build_and_run(compiler, tmp_path, name, source, *, release=True):
@@ -16,9 +17,9 @@ def _build_and_run(compiler, tmp_path, name, source, *, release=True):
     if release:
         cmd.append('--release')
     env = dict(os.environ, DEWY_NO_AUDIO='1')
-    res = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=60)
+    res = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=patience(60))
     assert res.returncode == 0, res.stdout + res.stderr
-    run_res = subprocess.run([str(out_bin)], capture_output=True, text=True, env=env, timeout=30)
+    run_res = subprocess.run([str(out_bin)], capture_output=True, text=True, env=env, timeout=patience(30))
     assert run_res.returncode == 0, run_res.stdout + run_res.stderr
     return run_res.stdout.strip()
 

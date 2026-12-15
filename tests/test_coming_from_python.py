@@ -4,6 +4,7 @@ import re
 import subprocess
 
 from tests.support import ROOT, compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def test_coming_from_python_examples(compiler, tmp_path):
@@ -20,5 +21,5 @@ def test_coming_from_python_examples(compiler, tmp_path):
         source = tmp_path / f'example{index}.dewy'
         source.write_text(bindings + '\n'.join(snippets) + '\n')
         checked = subprocess.run([compiler, 'check', source], capture_output=True,
-                                 text=True, timeout=30)
+                                 text=True, timeout=patience(30))
         assert checked.returncode == 0, f'{python.strip()}\n{checked.stderr}'

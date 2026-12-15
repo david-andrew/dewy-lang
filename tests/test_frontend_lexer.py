@@ -5,6 +5,7 @@ import pytest
 
 from tests.support import compiler  # noqa: F401
 from tests.test_core import lexer_span_helpers
+from tests.waiting import patience
 
 
 @pytest.mark.parametrize('release', [
@@ -51,7 +52,7 @@ main = () -> int:
 ''')
     binary = tmp_path / 'punctuation'
     built = subprocess.run([compiler, 'build', source, *(['--release'] if release else []), '-o', binary],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=30)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(30))
     assert ran.returncode == 42, ran.stdout + ran.stderr

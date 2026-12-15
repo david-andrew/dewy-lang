@@ -8,6 +8,7 @@ import pytest
 
 from tests.support import compiler  # noqa: F401
 from tests.test_core_editor import Client
+from tests.waiting import patience
 
 HELPERS = '''mean=(xs:array<int64>):>int64=>xs.length
 first=(xs:array<int64>):>int64=>7
@@ -17,7 +18,7 @@ own=():>int64=>1
 
 def warnings_of(compiler, path):  # noqa: F811
     checked = subprocess.run([compiler, 'check', path], capture_output=True, text=True,
-                             timeout=60, check=False)
+                             timeout=patience(60), check=False)
     assert checked.returncode == 0, checked.stdout + checked.stderr
     return [line for line in checked.stderr.splitlines() if 'replaces the prelude' in line]
 
@@ -32,7 +33,7 @@ def test_splat_shadowing_the_prelude_warns(compiler, tmp_path):  # noqa: F811
     assert ':1:1: warning: `mean` from the splat import of helpers.dewy replaces the prelude\'s `mean` (lib/std/dewy_ranges.jo) for every type' in mean
     assert '`from p"helpers.dewy" import mean`' in mean and '`import p"helpers.dewy" as helpers`' in mean
     assert any("the prelude's `first` (lib/prelude/arrays.dewy)" in line for line in found)
-    run = subprocess.run([compiler, 'run', source], capture_output=True, text=True, timeout=60, check=False)
+    run = subprocess.run([compiler, 'run', source], capture_output=True, text=True, timeout=patience(60), check=False)
     assert run.stdout.split() == ['2', '7', '1'], run.stdout + run.stderr
 
 

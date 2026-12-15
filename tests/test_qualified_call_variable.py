@@ -2,10 +2,11 @@
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def check(compiler, source):  # noqa: F811
-    return subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=60, check=False)
+    return subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=patience(60), check=False)
 
 
 def test_module_variable_called(compiler, tmp_path):  # noqa: F811
@@ -26,5 +27,5 @@ def test_module_function_beside_variable(compiler, tmp_path):  # noqa: F811
     (tmp_path / 'm.dewy').write_text(('$runtime_checks\n\n') + ('double = (x:int64):>int64 => x * 2\n'))
     source = tmp_path / 'main.dewy'
     source.write_text(('$runtime_checks\n\n') + ('import p"m.dewy" as m\nlet double:int64 = 5\nmain = () => printl(m.double(4) + double)\n'))
-    ran = subprocess.run([compiler, 'run', source], capture_output=True, text=True, timeout=60, check=False)
+    ran = subprocess.run([compiler, 'run', source], capture_output=True, text=True, timeout=patience(60), check=False)
     assert ran.returncode == 0 and ran.stdout == '13\n', ran.stderr

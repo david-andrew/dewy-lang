@@ -8,6 +8,7 @@ from tests.selfhost_diagnostic_double import diagnostic_status
 from tests.support import ROOT, compiler  # noqa: F401
 from tests.selfhost_expr_double import compare_leaf
 from tests.selfhost_lower_double import modules_for
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -28,7 +29,7 @@ def test_lower_helpers_twins(compiler, tmp_path, monkeypatch, case, status, expe
                          extra_stems=('lower_helpers',),
                          jo_doubles=modules_for(source, output, 'lower_helpers'))
     assert image == output.read_bytes() + b'\n'
-    ran = subprocess.run([output], capture_output=True, timeout=30)
+    ran = subprocess.run([output], capture_output=True, timeout=patience(30))
     assert ran.returncode == status, ran.stderr
     assert ran.stdout == expected
 

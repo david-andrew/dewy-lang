@@ -5,6 +5,7 @@ import pytest
 
 from tests.support import compiler, build_case_batch  # noqa: F401
 from pathlib import Path
+from tests.waiting import patience
 
 
 def run(compiler, tmp_path, source, command='check', release=False):
@@ -17,7 +18,7 @@ def run(compiler, tmp_path, source, command='check', release=False):
         args += [str(path)]
     if release:
         args += ['--release']
-    return subprocess.run(args, capture_output=True, text=True, timeout=30)
+    return subprocess.run(args, capture_output=True, text=True, timeout=patience(30))
 
 
 @pytest.mark.parametrize('body', [
@@ -110,7 +111,7 @@ def test_ladder_loan_backends(compiler, tmp_path, release, target):
     command, error = build_case_batch(compiler, tmp_path, {'loan': source},
                                      ['case_0()'], release, target)
     assert error is None, error
-    result = subprocess.run(command, capture_output=True, text=True, timeout=30)
+    result = subprocess.run(command, capture_output=True, text=True, timeout=patience(30))
     assert result.returncode == 0, result.stderr
     assert result.stdout == '1680 39\n'
 

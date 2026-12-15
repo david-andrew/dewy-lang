@@ -9,6 +9,7 @@ import pytest
 from tests.support import Scripts, compiler  # noqa: F401
 from tools.cores import on_cores
 from tools.headless import headless
+from tests.waiting import patience
 
 CASES = Path(__file__).parent / 'cases'
 GROUPS = ['gpu_nonempty', 'gpu_float_sum', 'gpu_upload_shape', 'gpu_integer_upload', 'gpu_ieee', 'gpu_integer_ops']
@@ -35,7 +36,7 @@ def test_gpu_correctness(compiler, tmp_path, group, target, release):
         binary = tmp_path / source.stem
         flags = (['--release'] if release else []) + (['--target', 'wasm32'] if target == 'wasm' else [])
         built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                               env=env, capture_output=True, text=True, timeout=60)
+                               env=env, capture_output=True, text=True, timeout=patience(60))
         if source.with_suffix('.err').exists():
             assert built.returncode != 0, source.name
             assert source.with_suffix('.err').read_text().strip() in built.stderr, built.stderr
@@ -50,5 +51,5 @@ def test_gpu_correctness(compiler, tmp_path, group, target, release):
             command = ['node', runner]
         expected = source.with_suffix('.out').read_text()
         for profile in profiles:
-            ran = subprocess.run(on_cores(command, 1), env=dict(env, **profile), capture_output=True, text=True, timeout=20)
+            ran = subprocess.run(on_cores(command, 1), env=dict(env, **profile), capture_output=True, text=True, timeout=patience(20))
             assert ran.returncode == 0 and ran.stdout == expected, f'{source.name} {profile}\n{ran.stdout}{ran.stderr}'

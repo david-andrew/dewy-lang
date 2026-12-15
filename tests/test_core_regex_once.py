@@ -5,6 +5,7 @@ import subprocess
 from tests.support import ROOT, compiler
 from tests.test_secrets_taken import _counter
 from tools.compiler import speed
+from tests.waiting import patience
 
 LOOP = '''$runtime_checks
 
@@ -58,7 +59,7 @@ def _build(compiler, tmp_path, name, source):
     path.write_text(source)
     binary = tmp_path / name
     built = subprocess.run([compiler, 'build', path, '-o', binary], capture_output=True, text=True,
-                           timeout=180, check=False, env={**speed.clean_env(), 'DEWY_CORE_LIB': str(ROOT / 'lib')})
+                           timeout=patience(180), check=False, env={**speed.clean_env(), 'DEWY_CORE_LIB': str(ROOT / 'lib')})
     assert built.returncode == 0, built.stdout + built.stderr
     return binary
 
@@ -76,7 +77,7 @@ def test_literal_regex_in_a_loop_costs_what_one_made_before_it_does(compiler, tm
 
 def test_threads_reaching_one_literal_regex_each_see_a_whole_value(compiler, tmp_path):
     binary = _build(compiler, tmp_path, 'parallel', PARALLEL)
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=120, check=False)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(120), check=False)
     assert ran.returncode == 0, ran.stderr
     expected = sum(len(f'key={i * 3}') for i in range(3000))
     ends = sum(len(f'{i}-{i}') for i in range(3000))

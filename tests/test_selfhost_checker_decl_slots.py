@@ -4,6 +4,7 @@ import subprocess
 from tests import selfhost_lsp_double
 from tests.support import ROOT, compiler  # noqa: F401
 import pytest
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -33,5 +34,5 @@ def test_checker_decl_slots_twins(compiler, tmp_path, monkeypatch):
     monkeypatch.setenv('DEWY_CORE_LIB', str(ROOT / 'lib'))
     monkeypatch.setattr(selfhost_lsp_double, 'DRIVER', DRIVER)
     for binary in selfhost_lsp_double.leaf_compilers(compiler, tmp_path, ('checker_decl_slots',)):
-        result = subprocess.run([binary], check=True, capture_output=True, timeout=60)
+        result = subprocess.run([binary], check=True, capture_output=True, timeout=patience(60))
         assert result.stdout == b'true:true\n1\n6\n'

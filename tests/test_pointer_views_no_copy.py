@@ -9,6 +9,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401 (fixture)
+from tests.waiting import patience
 
 SOURCE = '''
 T:type=[names:array<string> hs:array<int64>]
@@ -48,9 +49,9 @@ def test_pointer_views_copy_nothing(compiler, tmp_path, flags):
     path = tmp_path / 'views.dewy'
     path.write_text(('$runtime_checks\n\n') + (SOURCE))
     binary = tmp_path / 'views'
-    built = subprocess.run([compiler, 'build', path, '-o', binary, *flags], capture_output=True, text=True, timeout=120)
+    built = subprocess.run([compiler, 'build', path, '-o', binary, *flags], capture_output=True, text=True, timeout=patience(120))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=20)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(20))
     assert ran.returncode == 0 and ran.stdout == f'{30 * 3 * 97}\n', ran.stdout + ran.stderr
     if platform.machine().lower() not in ('x86_64', 'amd64') or not shutil.which('objdump'):
         return

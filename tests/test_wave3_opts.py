@@ -10,6 +10,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler
+from tests.waiting import patience
 
 
 def _build_and_run(compiler, tmp_path, name, source, *, release=False):
@@ -18,9 +19,9 @@ def _build_and_run(compiler, tmp_path, name, source, *, release=False):
     src.write_text(source)
     flags = ['--release'] if release else []
     built = subprocess.run([compiler, 'build', src, '-o', exe, *flags],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stdout + built.stderr
-    return subprocess.run([exe], capture_output=True, text=True, timeout=30)
+    return subprocess.run([exe], capture_output=True, text=True, timeout=patience(30))
 
 
 @pytest.mark.parametrize('release', [False, True])

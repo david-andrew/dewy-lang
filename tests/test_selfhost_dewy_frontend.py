@@ -2,6 +2,7 @@
 from tests.selfhost_build_double import compare_builds
 from tests.support import ROOT, compiler  # noqa: F401
 import pytest
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -61,7 +62,7 @@ main = ():
     outputs = []
     for binary in binaries:
         ran = subprocess.run([binary, 'build', source, '-o', tmp_path / 'empty'],
-                             capture_output=True, timeout=120)
+                             capture_output=True, timeout=patience(120))
         assert ran.returncode == 0, ran.stderr
         outputs.append((ran.stdout, ran.stderr))
     assert outputs[0] == outputs[1] and outputs[0][0] == b'lex ok\n'

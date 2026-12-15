@@ -6,11 +6,12 @@ import pytest
 
 from tests.repl_pty import run_repl
 from tests.support import compiler  # noqa: F401 (fixture)
+from tests.waiting import patience
 
 
 def run(compiler, tmp_path, source, *flags):
     return subprocess.run([compiler, *flags], input=source, cwd=tmp_path, capture_output=True,
-                          text=True, timeout=60, check=False, env={**os.environ, 'TMPDIR': str(tmp_path)})
+                          text=True, timeout=patience(60), check=False, env={**os.environ, 'TMPDIR': str(tmp_path)})
 
 
 def test_piped_stdin_runs_as_a_program(compiler, tmp_path):
@@ -22,7 +23,7 @@ def test_stdin_redirected_from_a_file(compiler, tmp_path):
     (tmp_path / 'prog.dewy').write_text('printl"from file"\nexit(3)\n')
     with (tmp_path / 'prog.dewy').open() as source:
         ran = subprocess.run([compiler], stdin=source, cwd=tmp_path, capture_output=True,
-                             text=True, timeout=60, check=False)
+                             text=True, timeout=patience(60), check=False)
     assert (ran.returncode, ran.stdout) == (3, 'from file\n')
 
 

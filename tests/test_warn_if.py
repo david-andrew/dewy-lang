@@ -10,6 +10,7 @@ import pytest
 
 from tests.support import compiler  # noqa: F401
 from tests.test_core_editor import Client
+from tests.waiting import patience
 
 SOURCE = '''Small:type=[n:int64]
 Big:type=[n:int64]
@@ -50,10 +51,10 @@ def test_unproven_calls_warn(compiler, tmp_path):  # noqa: F811
     source = tmp_path / 'main.dewy'
     source.write_text(('$runtime_checks\n\n') + (SOURCE))
     checked = subprocess.run([compiler, 'check', source], capture_output=True, text=True,
-                             timeout=60, check=False)
+                             timeout=patience(60), check=False)
     assert checked.returncode == 0, checked.stdout + checked.stderr
     assert warned(checked.stderr) == [(14, MESSAGES[0]), (18, MESSAGES[1]), (22, MESSAGES[2])], checked.stderr
-    run = subprocess.run([compiler, 'run', source], capture_output=True, text=True, timeout=60, check=False)
+    run = subprocess.run([compiler, 'run', source], capture_output=True, text=True, timeout=patience(60), check=False)
     assert run.returncode == 0 and run.stdout.split() == ['20', '2', '2', '1', '2', '1', '1'], run.stdout + run.stderr
 
 
@@ -66,7 +67,7 @@ def test_misplaced_or_unsupported(compiler, tmp_path, declaration, error):  # no
     source = tmp_path / 'main.dewy'
     source.write_text(declaration + '\nmain=():>void=>printl(1)\n')
     checked = subprocess.run([compiler, 'check', source], capture_output=True, text=True,
-                             timeout=60, check=False)
+                             timeout=patience(60), check=False)
     assert checked.returncode != 0 and error in checked.stderr, checked.stderr
 
 

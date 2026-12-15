@@ -5,6 +5,7 @@ from tests import selfhost_lsp_double
 from tests.selfhost_build_double import compare_builds
 from tests.support import ROOT, compiler  # noqa: F401
 import pytest
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -31,7 +32,7 @@ main = ():
     monkeypatch.setenv('DEWY_CORE_LIB', str(ROOT / 'lib'))
     monkeypatch.setattr(selfhost_lsp_double, 'DRIVER', driver)
     for binary in selfhost_lsp_double.leaf_compilers(compiler, tmp_path, ('checker_home_index',)):
-        result = subprocess.run([binary], check=True, capture_output=True, timeout=30)
+        result = subprocess.run([binary], check=True, capture_output=True, timeout=patience(30))
         assert result.stdout == b'true:true:false:false:false:2\n'
 
 
@@ -53,5 +54,5 @@ main = ():
     monkeypatch.setenv('DEWY_CORE_LIB', str(ROOT / 'lib'))
     monkeypatch.setattr(selfhost_lsp_double, 'DRIVER', driver)
     for binary in selfhost_lsp_double.leaf_compilers(compiler, tmp_path, ('checker_home_index',)):
-        result = subprocess.run([binary], check=True, capture_output=True, timeout=30)
+        result = subprocess.run([binary], check=True, capture_output=True, timeout=patience(30))
         assert result.stdout == b'-1:1:-1:-1\n-2\n-2\n'

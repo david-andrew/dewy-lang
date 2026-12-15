@@ -12,6 +12,7 @@ import pytest
 
 from tests.support import compiler  # noqa: F401 (fixture)
 from tests import leaf_oracle
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -148,7 +149,7 @@ def paths():
 
 def build(compiler, source, binary, release):
     built = subprocess.run([compiler, 'build', source, '-o', binary, *(['--release'] if release else [])],
-                           capture_output=True, text=True, timeout=120)
+                           capture_output=True, text=True, timeout=patience(120))
     assert built.returncode == 0, built.stdout + built.stderr
     return binary
 
@@ -165,7 +166,7 @@ def test_selfhost_module_paths_match_jo(compiler, tmp_path, release):
         binary = build(compiler, source, tmp_path / source.stem, release)
         corpus = tmp_path / 'paths'
         corpus.write_bytes(b'\n'.join(paths()))
-        ran = subprocess.run([binary, corpus], capture_output=True, timeout=60)
+        ran = subprocess.run([binary, corpus], capture_output=True, timeout=patience(60))
         assert ran.returncode == 0, ran.stdout + ran.stderr
         outputs.append(ran.stdout)
     want = b''.join(expected(p) for p in paths())
@@ -184,9 +185,9 @@ def test_selfhost_module_paths_ship_dewy(compiler, tmp_path):
     (tmp_path / 'sub/helper.dewy').write_text('f=():>int64=>42\n')
     main = tmp_path / 'main.dewy'
     main.write_text('from p"./x/../sub/helper.dewy" import f\nmain=():>void=>printl(f())\n')
-    ran = subprocess.run([compiler, 'run', main], capture_output=True, text=True, timeout=60)
+    ran = subprocess.run([compiler, 'run', main], capture_output=True, text=True, timeout=patience(60))
     assert ran.returncode == 0 and ran.stdout == '42\n', ran.stdout + ran.stderr
     main.write_text('import hashlib\nmain=():>void=>printl(1)\n')
-    checked = subprocess.run([compiler, 'check', main], capture_output=True, text=True, timeout=60)
+    checked = subprocess.run([compiler, 'check', main], capture_output=True, text=True, timeout=patience(60))
     assert checked.returncode != 0
     assert "cannot find module 'hashlib': `sha256(text_or_bytes)`" in checked.stdout + checked.stderr

@@ -12,6 +12,7 @@ from pathlib import Path
 
 from tests.support import compiler  # noqa: F811 (fixture)
 from tools.compiler import gen_prelude_index
+from tests.waiting import patience
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -24,11 +25,11 @@ def _build_and_compare(compiler, tmp_path, name, code, expected_stdout, env=None
     for binary, flags in [(def_bin, []), (rel_bin, ['--release'])]:
         built = subprocess.run(
             [compiler, 'build', src, '-o', binary, *flags],
-            capture_output=True, text=True, timeout=60, env=env,
+            capture_output=True, text=True, timeout=patience(60), env=env,
         )
         assert built.returncode == 0, built.stdout + built.stderr
-    r_def = subprocess.run([def_bin], capture_output=True, text=True, timeout=15)
-    r_rel = subprocess.run([rel_bin], capture_output=True, text=True, timeout=15)
+    r_def = subprocess.run([def_bin], capture_output=True, text=True, timeout=patience(15))
+    r_rel = subprocess.run([rel_bin], capture_output=True, text=True, timeout=patience(15))
     assert r_def.returncode == 0, r_def.stderr
     assert r_rel.returncode == 0, r_rel.stderr
     assert r_def.stdout == r_rel.stdout
@@ -219,10 +220,10 @@ main = ():>void => {
     rel_bin = tmp_path / 'b74_fail_frame_rel'
     built = subprocess.run(
         [compiler, 'build', src, '-o', rel_bin, '--release'],
-        capture_output=True, text=True, timeout=60,
+        capture_output=True, text=True, timeout=patience(60),
     )
     assert built.returncode == 0, built.stdout + built.stderr
-    run = subprocess.run([rel_bin], capture_output=True, text=True, timeout=15)
+    run = subprocess.run([rel_bin], capture_output=True, text=True, timeout=patience(15))
     assert run.returncode == 101, run.stdout + run.stderr
     assert 'in checked_put (' in run.stderr, run.stderr
     assert 'called from main (' in run.stderr, run.stderr

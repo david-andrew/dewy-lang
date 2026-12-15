@@ -4,6 +4,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 WRITES = {
@@ -84,7 +85,7 @@ main = () => printl(cell({0 if subject == "width" else 2} 2))
 def test_row_width_versions(compiler, tmp_path, subject, path):
     source = tmp_path / 'width.dewy'
     source.write_text(program(subject, path))
-    run = subprocess.run([compiler, 'check', source], text=True, capture_output=True, timeout=30)
+    run = subprocess.run([compiler, 'check', source], text=True, capture_output=True, timeout=patience(30))
     if path == 'unchanged':
         assert run.returncode == 0, run.stderr
     else:

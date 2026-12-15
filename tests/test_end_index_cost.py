@@ -5,6 +5,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 # (programs that keep runtime checks for their unproven obligations)
 RUNTIME_CHECKS = '$runtime_checks\n\n'
@@ -30,7 +31,7 @@ def test_end_matches_length_arithmetic(compiler, tmp_path, release):
         source.write_text((RUNTIME_CHECKS) + (SOURCE.format(**form)))
         built = subprocess.run([compiler, 'build', source, '-o', tmp_path / 'program', '--ir',
                                 *(['--release'] if release else [])],
-                               text=True, capture_output=True, timeout=60)
+                               text=True, capture_output=True, timeout=patience(60))
         assert built.returncode == 0, built.stdout + built.stderr
         functions = re.findall(r'^fn f_(?:last|tail|word)_\d+ .*?\n(.*?)(?=^fn |\Z)', built.stdout, re.M | re.S)
         bodies.append([re.sub(r'imm=\d+', 'imm=_', body) for body in functions])

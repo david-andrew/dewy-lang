@@ -13,6 +13,7 @@ import pytest
 
 from tests.support import compiler  # noqa: F401
 from tests import leaf_oracle
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -187,9 +188,9 @@ def test_selfhost_int_domains_matches_twin_and_oracle(compiler, tmp_path, releas
         source.write_text(driver.replace(twin, f"use '{ROOT / 'compiler' / module}'"))
         binary = tmp_path / f'{module}.bin'
         built = subprocess.run([compiler, 'build', source, '-o', binary, *(['--release'] if release else [])],
-                               capture_output=True, text=True, timeout=120)
+                               capture_output=True, text=True, timeout=patience(120))
         assert built.returncode == 0, built.stdout + built.stderr
-        ran = subprocess.run([binary, commands], capture_output=True, text=True, timeout=30)
+        ran = subprocess.run([binary, commands], capture_output=True, text=True, timeout=patience(30))
         assert ran.returncode == 0, ran.stdout + ran.stderr
         outputs.append(ran.stdout)
     for row, (got, want) in enumerate(zip(outputs[0].splitlines(), expected.splitlines())):

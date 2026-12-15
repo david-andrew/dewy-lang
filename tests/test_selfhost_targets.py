@@ -9,6 +9,7 @@ import pytest
 
 from tests.support import compiler  # noqa: F401 (fixture)
 from tests import leaf_oracle
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -62,7 +63,7 @@ def problem(name, host, names, supported):
 def build(compiler, source, binary, release):
     flags = ['--release'] if release else []
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=120)
+                           capture_output=True, text=True, timeout=patience(120))
     assert built.returncode == 0, built.stdout + built.stderr
     return binary
 
@@ -73,7 +74,7 @@ def test_selfhost_targets_matches_jo(compiler, tmp_path, release):
     words = sorted(names) + list(OLD) + ['', '-', 'a-', '-b', 'x-y-z', 'x86_64-linux-gnu', 'X86_64-LINUX',
                                          'x-é', 'é-x', 'café', 'c89-', 'wasm32-wasi']
     dewy = build(compiler, FIXTURES / 'targets_dewy.dewy', tmp_path / 'targets-dewy', release)
-    ran = subprocess.run([dewy, *words], capture_output=True, timeout=60)
+    ran = subprocess.run([dewy, *words], capture_output=True, timeout=patience(60))
     assert ran.returncode == 0, ran.stdout + ran.stderr
     leaf_oracle.check_value(ran.stdout)
     lines = ran.stdout.decode().splitlines()
@@ -94,7 +95,7 @@ def test_selfhost_targets_ships_dewy(compiler, tmp_path):
     assert b'/compiler/targets.jo\0' not in binary
     source = tmp_path / 'hello.dewy'
     source.write_text('main=():>void=>printl"hi"\n')
-    built = subprocess.run([compiler, 'build', source, '--target', 'arm64'], capture_output=True, text=True, timeout=60)
+    built = subprocess.run([compiler, 'build', source, '--target', 'arm64'], capture_output=True, text=True, timeout=patience(60))
     assert built.returncode != 0
     assert ("unknown target 'arm64' (the supported targets are x86_64-linux, aarch64-linux, aarch64-mac, "
             'x86_64-windows, wasm32); Linux on 64-bit ARM is aarch64-linux') in built.stdout + built.stderr

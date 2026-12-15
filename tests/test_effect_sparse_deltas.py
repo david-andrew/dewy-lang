@@ -3,6 +3,7 @@ import subprocess
 
 from tests.support import ROOT, compiler  # noqa: F401
 import pytest
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -61,9 +62,9 @@ print("ok")
 ''')
     binary = tmp_path / 'effect_deltas'
     built = subprocess.run([compiler, 'build', source, '-o', binary],
-                           capture_output=True, text=True, timeout=120)
+                           capture_output=True, text=True, timeout=patience(120))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode == 0 and ran.stdout == 'ok\n', ran.stdout + ran.stderr
 
 
@@ -73,7 +74,7 @@ def test_effect_unused_import_is_still_checked(compiler, tmp_path):
     source = tmp_path / 'main.dewy'
     source.write_text('from p"unasked.dewy" import bad\nmain=()=>printl"unused"\n')
     built = subprocess.run([compiler, 'build', source, '-o', tmp_path / 'unused'],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=patience(30))
     assert built.returncode != 0, built.stdout + built.stderr
     assert 'effect contract violation' in built.stderr, built.stderr
     assert 'unasked.dewy' in built.stderr, built.stderr

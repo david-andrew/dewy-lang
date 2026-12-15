@@ -13,6 +13,7 @@ import subprocess
 from pathlib import Path
 
 from tests.support import compiler  # noqa: F811 (fixture)
+from tests.waiting import patience
 
 
 def _build_and_compare(compiler, tmp_path, name, code, expected_stdout, check_determinism=False):
@@ -23,11 +24,11 @@ def _build_and_compare(compiler, tmp_path, name, code, expected_stdout, check_de
     for binary, flags in [(def_bin, []), (rel_bin, ['--release'])]:
         built = subprocess.run(
             [compiler, 'build', src, '-o', binary, *flags],
-            capture_output=True, text=True, timeout=60,
+            capture_output=True, text=True, timeout=patience(60),
         )
         assert built.returncode == 0, built.stdout + built.stderr
-    r_def = subprocess.run([def_bin], capture_output=True, text=True, timeout=15)
-    r_rel = subprocess.run([rel_bin], capture_output=True, text=True, timeout=15)
+    r_def = subprocess.run([def_bin], capture_output=True, text=True, timeout=patience(15))
+    r_rel = subprocess.run([rel_bin], capture_output=True, text=True, timeout=patience(15))
     assert r_def.returncode == 0, r_def.stderr
     assert r_rel.returncode == 0, r_rel.stderr
     assert r_def.stdout == r_rel.stdout
@@ -40,7 +41,7 @@ def _build_and_compare(compiler, tmp_path, name, code, expected_stdout, check_de
             env = {**os.environ, 'DEWY_EMIT_WORKERS': workers}
             built = subprocess.run(
                 [compiler, 'build', src, '-o', binary, '--release'],
-                capture_output=True, text=True, timeout=60, env=env,
+                capture_output=True, text=True, timeout=patience(60), env=env,
             )
             assert built.returncode == 0, built.stdout + built.stderr
         assert rel_1w.read_bytes() == rel_4w.read_bytes(), f'{name}: 1w != 4w release output'
@@ -91,7 +92,7 @@ main = ():>void => {
 ''')
     res = subprocess.run(
         [compiler, 'check', bad_src],
-        capture_output=True, text=True, timeout=30,
+        capture_output=True, text=True, timeout=patience(30),
     )
     assert res.returncode != 0, 'Expected division-by-zero proof failure when nz is not preserved'
 
@@ -249,10 +250,10 @@ main = () -> int:
         out_bin = tmp_path / ('noinline_rel' if flags else 'noinline_def')
         built = subprocess.run(
             [compiler, 'build', jo_src, '-o', out_bin, *flags],
-            capture_output=True, text=True, timeout=60,
+            capture_output=True, text=True, timeout=patience(60),
         )
         assert built.returncode == 0, built.stdout + built.stderr
-        run = subprocess.run([out_bin], capture_output=True, text=True, timeout=15)
+        run = subprocess.run([out_bin], capture_output=True, text=True, timeout=patience(15))
         assert run.returncode == 0, run.stderr
         assert run.stdout.strip() == '816'
 

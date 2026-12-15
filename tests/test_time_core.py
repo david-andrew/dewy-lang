@@ -5,6 +5,7 @@ import random
 import subprocess
 
 from tests.support import compiler  # noqa: F401 (fixture)
+from tests.waiting import patience
 
 # IERS tai-utc.dat, as (first MJD, a, b, c): TAI-UTC = a + (MJD - b) * c seconds.
 STEPS = [(37300, '1.4228180', 37300, '0.001296'), (37512, '1.3728180', 37300, '0.001296'),
@@ -51,7 +52,7 @@ def label(moment, nanos=0):
 def run(compiler, tmp_path, source):
     path = tmp_path / 'main.dewy'
     path.write_text(source)
-    return subprocess.run([compiler, path], capture_output=True, text=True, timeout=300, check=False, cwd=tmp_path)
+    return subprocess.run([compiler, path], capture_output=True, text=True, timeout=patience(300), check=False, cwd=tmp_path)
 
 
 def test_labels_match_the_reference(compiler, tmp_path):
@@ -168,7 +169,7 @@ def test_float_time_says_quantize(compiler, tmp_path):
 def test_literal_leaves_no_parser_in_the_program(compiler, tmp_path):
     source = tmp_path / 'main.dewy'
     source.write_text('let t = instant"2026-10-24T12:00:00Z"\nprintl(t =? t)\n')
-    built = subprocess.run([compiler, 'build', source, '-o', tmp_path / 'main'], capture_output=True, timeout=300,
+    built = subprocess.run([compiler, 'build', source, '-o', tmp_path / 'main'], capture_output=True, timeout=patience(300),
                            check=False, cwd=tmp_path)
     assert built.returncode == 0, built.stderr
     assert b'needs an offset' not in (tmp_path / 'main').read_bytes()
@@ -178,7 +179,7 @@ def test_literal_leaves_no_parser_in_the_program(compiler, tmp_path):
 def test_no_time_loads_nothing(compiler, tmp_path):
     source = tmp_path / 'main.dewy'
     source.write_text('printl"hi"\n')
-    built = subprocess.run([compiler, 'build', source, '-o', tmp_path / 'main'], capture_output=True, timeout=300,
+    built = subprocess.run([compiler, 'build', source, '-o', tmp_path / 'main'], capture_output=True, timeout=patience(300),
                            check=False, cwd=tmp_path)
     assert built.returncode == 0, built.stderr
     assert b'128-bit range' not in (tmp_path / 'main').read_bytes()

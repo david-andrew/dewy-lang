@@ -9,6 +9,7 @@ import subprocess
 import pytest
 
 from tests.support import ROOT, compiler  # noqa: F401
+from tests.waiting import patience
 
 if sys.platform != 'linux':
     pytest.skip('Linux task backend', allow_module_level=True)
@@ -20,7 +21,7 @@ def build(compiler, tmp_path, case=None, source=None, release=False):
         path.write_text(source)
     target = tmp_path / 'listener'
     result = subprocess.run([compiler, 'build', path, '-o', target, *(['--release'] if release else [])],
-                            capture_output=True, text=True, timeout=120, check=False)
+                            capture_output=True, text=True, timeout=patience(120), check=False)
     assert result.returncode == 0, result.stdout + result.stderr
     return target
 
@@ -31,7 +32,7 @@ def line(child):
         waiting.register(child.stdout, selectors.EVENT_READ)
         output = bytearray()
         while not output.endswith(b'\n'):
-            assert waiting.select(timeout=10), f'child {child.pid} did not publish readiness'
+            assert waiting.select(timeout=patience(10)), f'child {child.pid} did not publish readiness'
             byte = os.read(child.stdout.fileno(), 1)
             assert byte, child.stderr.read().decode()
             output += byte
@@ -46,7 +47,7 @@ def start(binary, *arguments):
 def finish(child):
     if child.poll() is None:
         child.kill()
-    child.communicate(timeout=10)
+    child.communicate(timeout=patience(10))
 
 
 @pytest.mark.parametrize('release', [False, True])
@@ -61,7 +62,7 @@ def test_delivery(compiler, tmp_path, release, case, sig, label):
     try:
         assert line(child) == 'ready\n'
         os.kill(child.pid, sig)
-        out, err = child.communicate(timeout=10)
+        out, err = child.communicate(timeout=patience(10))
         assert child.returncode == 0, err.decode()
         assert out.decode() == f'{label}\nclosed\njoined\n'
     finally:
@@ -82,7 +83,7 @@ main = () => {
     try:
         assert line(child) == 'ready\n'
         os.kill(child.pid, signal.SIGINT)
-        out, err = child.communicate(timeout=10)
+        out, err = child.communicate(timeout=patience(10))
         assert child.returncode == 130, (out, err, child.returncode)
         assert b'cleaned\n' in out  # first press requests normal cleanup
     finally:
@@ -109,7 +110,7 @@ def test_unused_sources_install_nothing(compiler, tmp_path, import_signals):
         public = [signal.SIGHUP, signal.SIGWINCH, signal.SIGUSR1, signal.SIGUSR2]
         assert all(not caught & (1 << (sig - 1)) for sig in public)
         os.kill(child.pid, signal.SIGINT)
-        child.communicate(timeout=10)
+        child.communicate(timeout=patience(10))
         assert child.returncode == -signal.SIGINT
     finally:
         finish(child)
@@ -161,7 +162,7 @@ main = () => {
         # The first handler remains ordinary activity until this independent
         # signal releases it. Its coalesced pending notification must drain.
         os.kill(child.pid, signal.SIGUSR2)
-        out, err = child.communicate(timeout=10)
+        out, err = child.communicate(timeout=patience(10))
         assert child.returncode == 0, err.decode()
         assert out == b'coalesced\ndrained\ntrue\njoined\n'
     finally:
@@ -240,7 +241,7 @@ main = () => {
     try:
         assert line(child) == 'ready\n'
         os.kill(child.pid, signal.SIGINT)
-        out, err = child.communicate(timeout=10)
+        out, err = child.communicate(timeout=patience(10))
         assert child.returncode == 0, err.decode()
         # Console fragments from independent writers may interleave.
         assert b''.join(out.split()) in (b'observeinterceptjoined', b'interceptobservejoined')
@@ -260,7 +261,7 @@ main = () => {
     try:
         assert line(child) == 'ready\n'
         os.kill(child.pid, signal.SIGTERM)
-        child.communicate(timeout=10)
+        child.communicate(timeout=patience(10))
         assert child.returncode == -signal.SIGTERM
     finally:
         finish(child)
@@ -275,7 +276,7 @@ def test_multiple_native_sources(compiler, tmp_path, release):
         os.kill(child.pid, signal.SIGTERM)
         assert line(child) == 'sigterm\n'
         os.kill(child.pid, signal.SIGUSR1)
-        out, err = child.communicate(timeout=10)
+        out, err = child.communicate(timeout=patience(10))
         assert child.returncode == 0, err.decode()
         assert out == b'sigusr1\njoined\n'
     finally:
@@ -296,7 +297,7 @@ main = () => {
     try:
         assert line(child) == 'ready\n'
         os.kill(child.pid, signal.SIGUSR1)
-        out, err = child.communicate(timeout=10)
+        out, err = child.communicate(timeout=patience(10))
         assert child.returncode == 0, err.decode()
         assert out == b'sigusr1\ntrue\n'
     finally:
@@ -322,7 +323,7 @@ main = () => {
         if time.monotonic() - began > .8:
             pytest.skip('shared host could not deliver three observed presses in one second')
         os.kill(child.pid, signal.SIGINT)
-        child.communicate(timeout=10)
+        child.communicate(timeout=patience(10))
         assert child.returncode == 130
     finally:
         finish(child)
@@ -364,7 +365,7 @@ main = () => {
         os.kill(child.pid, signal.SIGTERM)
         assert line(child) == 'term\n'
         os.kill(child.pid, signal.SIGUSR1)
-        out, err = child.communicate(timeout=10)
+        out, err = child.communicate(timeout=patience(10))
         assert child.returncode == 0, err.decode()
         assert out == b'usr\njoined\n'
     finally:
@@ -389,7 +390,7 @@ main = () => {
     try:
         assert line(child) == 'ready\n'
         os.kill(child.pid, signal.SIGTERM)
-        out, err = child.communicate(timeout=10)
+        out, err = child.communicate(timeout=patience(10))
         assert child.returncode == 0, err.decode()
         assert out == b'sigterm\n'
     finally:

@@ -10,6 +10,7 @@ import pytest
 
 from tests.support import ROOT
 from tests.test_core_editor_features import compiler_path
+from tests.waiting import patience
 
 
 CASE = ROOT / "tests/cases/cover10b_win_export_arity/export_high_arity.dewy"
@@ -21,6 +22,6 @@ def test_windows_export_high_arity_builds_pe(tmp_path, release):
     cmd = [compiler_path(), "build", "--target", "x86_64-windows", str(CASE), "-o", str(out_exe)]
     if release:
         cmd.append("--release")
-    built = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    built = subprocess.run(cmd, capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stdout + built.stderr
     assert out_exe.exists() and out_exe.read_bytes()[:2] == b"MZ"

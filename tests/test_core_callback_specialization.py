@@ -4,6 +4,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler, exit_main, run_value_batch, build_exit_batch
+from tests.waiting import patience
 
 
 CASES = {
@@ -83,7 +84,7 @@ main=()=>{
     command, failure = build_exit_batch(compiler, tmp_path, cases, release, target)
     assert command is not None, failure
     for i, first in enumerate([1, 0]):
-        ran = subprocess.run([*command, str(i)], capture_output=True, text=True, timeout=15)
+        ran = subprocess.run([*command, str(i)], capture_output=True, text=True, timeout=patience(15))
         output = ran.stdout + ran.stderr
         assert ran.returncode != 0, output
         assert f'before {first}\nbefore {first + 1}\n' in output, output
@@ -99,7 +100,7 @@ def test_callback_specialization_resolves_body(compiler, tmp_path, release):
         'loop i in [0..3) {total+=callback(i)} return total}')))
     ran = subprocess.run([compiler, 'build', source, '--ir', '-o', tmp_path / 'known',
                           *(['--release'] if release else [])],
-                         capture_output=True, text=True, timeout=30)
+                         capture_output=True, text=True, timeout=patience(30))
     assert ran.returncode == 0, ran.stderr
     versions = [f for f in ran.stdout.split('fn ') if f.startswith('f_visit_') and '_callback_' in f.splitlines()[0]]
     if not versions:

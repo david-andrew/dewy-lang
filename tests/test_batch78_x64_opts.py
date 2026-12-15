@@ -17,6 +17,7 @@ import os
 import subprocess
 
 from tests.support import compiler  # noqa: F811 (fixture)
+from tests.waiting import patience
 
 
 def _build_and_compare(compiler, tmp_path, name, code, expected_stdout):
@@ -27,11 +28,11 @@ def _build_and_compare(compiler, tmp_path, name, code, expected_stdout):
     for binary, flags in [(def_bin, []), (rel_bin, ['--release'])]:
         built = subprocess.run(
             [compiler, 'build', src, '-o', binary, *flags],
-            capture_output=True, text=True, timeout=60,
+            capture_output=True, text=True, timeout=patience(60),
         )
         assert built.returncode == 0, built.stdout + built.stderr
-    r_def = subprocess.run([def_bin], capture_output=True, text=True, timeout=15)
-    r_rel = subprocess.run([rel_bin], capture_output=True, text=True, timeout=15)
+    r_def = subprocess.run([def_bin], capture_output=True, text=True, timeout=patience(15))
+    r_rel = subprocess.run([rel_bin], capture_output=True, text=True, timeout=patience(15))
     assert r_def.returncode == 0, r_def.stderr
     assert r_rel.returncode == 0, r_rel.stderr
     assert r_def.stdout == r_rel.stdout
@@ -87,24 +88,24 @@ main = (args:array<string>):>void => {
         env['DEWY_EMIT_WORKERS'] = workers
         built = subprocess.run(
             [compiler, 'build', '--release', src, '-o', binary],
-            capture_output=True, text=True, env=env, timeout=60,
+            capture_output=True, text=True, env=env, timeout=patience(60),
         )
         assert built.returncode == 0, built.stdout + built.stderr
     assert hashlib.sha256(rel_w1.read_bytes()).digest() == hashlib.sha256(rel_w4.read_bytes()).digest()
 
-    ok = subprocess.run([rel_w1], capture_output=True, text=True, timeout=15)
+    ok = subprocess.run([rel_w1], capture_output=True, text=True, timeout=patience(15))
     assert ok.returncode == 0, ok.stderr
     assert ok.stdout.strip() == '6094'
 
     # x_cold_ifs bounds panic backtrace must resolve exact function name & line
-    b_res = subprocess.run([rel_w1, 'bounds'], capture_output=True, text=True, timeout=15)
+    b_res = subprocess.run([rel_w1, 'bounds'], capture_output=True, text=True, timeout=patience(15))
     assert b_res.returncode != 0
     b_err = b_res.stdout + b_res.stderr
     assert 'boom_bounds' in b_err, b_err
     assert ':5' in b_err, b_err
 
     # x_int_fail overflow panic backtrace must resolve exact function name & caller frame
-    o_res = subprocess.run([rel_w1, 'overflow'], capture_output=True, text=True, timeout=15)
+    o_res = subprocess.run([rel_w1, 'overflow'], capture_output=True, text=True, timeout=patience(15))
     assert o_res.returncode != 0
     o_err = o_res.stdout + o_res.stderr
     assert 'boom_overflow' in o_err, o_err

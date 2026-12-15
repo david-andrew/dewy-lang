@@ -5,6 +5,7 @@ from tests import selfhost_lsp_double
 from tests.selfhost_lsp_double import leaf_compilers
 from tests.support import ROOT, compiler  # noqa: F401
 import pytest
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -45,7 +46,7 @@ def test_fast_lex_matches_twin(compiler, tmp_path, monkeypatch):
         source = tmp_path / f'case-{i}.dewy'
         source.write_bytes(data)
         for mode in ('intern', 'nointern', 'lazy'):
-            results = [subprocess.run([binary, source, mode], capture_output=True, timeout=15)
+            results = [subprocess.run([binary, source, mode], capture_output=True, timeout=patience(15))
                        for binary in binaries]
             assert (results[0].returncode, results[0].stdout, results[0].stderr) == (
                 results[1].returncode, results[1].stdout, results[1].stderr), (source, mode, results)

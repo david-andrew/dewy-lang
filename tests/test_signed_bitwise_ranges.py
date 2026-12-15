@@ -3,6 +3,7 @@ import itertools
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def test_signed_bitwise_boundaries(compiler, tmp_path):  # noqa: F811
@@ -14,7 +15,7 @@ different=(x:int8 y:int8):>int8=>int8(int64(x) xor int64(y))
 let points:array<int8>=[""" + " ".join(map(str, points)) + """]
 loop x in points {loop y in points {printl(both(x y) either(x y) different(x y))}}
 """)
-    result = subprocess.run([compiler, "run", source], text=True, capture_output=True, timeout=60)
+    result = subprocess.run([compiler, "run", source], text=True, capture_output=True, timeout=patience(60))
     assert result.returncode == 0, result.stdout + result.stderr
     expected = [f"{x & y} {x | y} {x ^ y}" for x, y in itertools.product(points, repeat=2)]
     assert result.stdout.splitlines() == expected

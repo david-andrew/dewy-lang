@@ -7,6 +7,7 @@ import subprocess
 import pytest
 
 from tests.support import ROOT, compiler
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -54,9 +55,9 @@ loop rsp in [false, true]:
 ''')
     binary = tmp_path / 'spill_compare'
     built = subprocess.run([compiler, 'build', source, '-o', binary],
-                           capture_output=True, text=True, timeout=120)
+                           capture_output=True, text=True, timeout=patience(120))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=30)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(30))
     assert ran.returncode == 0, ran.stdout + ran.stderr
     mask = (1 << 64) - 1
     values = [-(1 << 63), -2147483649, -129, -128, -1, 0, 127, 128,

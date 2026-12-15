@@ -4,12 +4,13 @@ import random
 import subprocess
 
 from tests.support import compiler  # noqa: F401 (fixture)
+from tests.waiting import patience
 
 
 def run(compiler, tmp_path, source):
     path = tmp_path / 'main.dewy'
     path.write_text(source)
-    return subprocess.run([compiler, path], capture_output=True, text=True, timeout=300, check=False, cwd=tmp_path)
+    return subprocess.run([compiler, path], capture_output=True, text=True, timeout=patience(300), check=False, cwd=tmp_path)
 
 
 # Dewy's letters, and strftime's for the same text.

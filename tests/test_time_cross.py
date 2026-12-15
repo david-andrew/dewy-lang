@@ -5,6 +5,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401 (fixture)
+from tests.waiting import patience
 
 PROGRAM = """let t = instant"2026-10-24T12:00:00Z"
 printl"{t + 90minute} {(t + 90minute) - t}"
@@ -29,7 +30,7 @@ def build(compiler, tmp_path, target, name):
     source = tmp_path / 'main.dewy'
     source.write_text(PROGRAM)
     return subprocess.run([compiler, 'build', source, '--target', target, '-o', tmp_path / name], capture_output=True,
-                          text=True, timeout=300, check=False, cwd=tmp_path)
+                          text=True, timeout=patience(300), check=False, cwd=tmp_path)
 
 
 def test_arm64_linux_answers_the_same(compiler, tmp_path):
@@ -38,10 +39,10 @@ def test_arm64_linux_answers_the_same(compiler, tmp_path):
         pytest.skip('no qemu-aarch64')
     built = build(compiler, tmp_path, 'x86_64-linux', 'native')
     assert built.returncode == 0, built.stderr
-    native = subprocess.run([tmp_path / 'native'], capture_output=True, text=True, timeout=60, check=False)
+    native = subprocess.run([tmp_path / 'native'], capture_output=True, text=True, timeout=patience(60), check=False)
     built = build(compiler, tmp_path, 'aarch64-linux', 'arm')
     assert built.returncode == 0, built.stderr
-    arm = subprocess.run([runner, tmp_path / 'arm'], capture_output=True, text=True, timeout=120, check=False)
+    arm = subprocess.run([runner, tmp_path / 'arm'], capture_output=True, text=True, timeout=patience(120), check=False)
     assert arm.returncode == 0, arm.stderr
     assert arm.stdout == native.stdout
     assert len(native.stdout.splitlines()) == 9

@@ -3,12 +3,13 @@ parentheses, is what the error lands on; an operand the program grouped itself, 
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def check(compiler, tmp_path, body):  # noqa: F811
     source = tmp_path / 'main.dewy'
     source.write_text('main = () => {\n    let b:array<uint8> = [82 73 70 70]\n    let m:bool | none = none\n' + body + '\n}\n')
-    return subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=60, check=False)
+    return subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=patience(60), check=False)
 
 
 def test_parenthesized_operands_get_no_help(compiler, tmp_path):  # noqa: F811

@@ -5,6 +5,7 @@ import pytest
 
 from tests.support import compiler
 from tools.cores import on_cores
+from tests.waiting import patience
 
 # (programs that keep runtime checks for their unproven obligations)
 RUNTIME_CHECKS = '$runtime_checks\n\n'
@@ -16,14 +17,14 @@ def build(compiler, tmp_path, source, suffix='dewy'):
     path.write_text((RUNTIME_CHECKS) + (source) if suffix == 'dewy' and '$runtime_checks' not in source else source)
     binary = tmp_path / 'fork_join'
     result = subprocess.run([compiler, 'build', path, '--release', '-o', binary],
-                            capture_output=True, text=True, timeout=60)
+                            capture_output=True, text=True, timeout=patience(60))
     assert result.returncode == 0, result.stdout + result.stderr
     return binary
 
 
 def run(binary, workers):
     return subprocess.run(on_cores([binary], workers),
-                          capture_output=True, text=True, timeout=30)
+                          capture_output=True, text=True, timeout=patience(30))
 
 
 @pytest.mark.parametrize('scalar', ['int64', 'float32', 'float64'])

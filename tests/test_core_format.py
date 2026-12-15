@@ -8,6 +8,7 @@ import pytest
 
 from tests.support import Scripts
 from tests.test_core_editor import Client
+from tests.waiting import patience
 
 
 @pytest.fixture(scope='module')
@@ -20,7 +21,7 @@ def compiler():
 
 def command(compiler, *args, **options):
     return subprocess.run([compiler, *args], capture_output=True, text=True,
-                          timeout=30, check=False, **options)
+                          timeout=patience(30), check=False, **options)
 
 
 def test_core_format_layout(compiler, tmp_path):
@@ -190,7 +191,7 @@ def test_core_format_execution(compiler, tmp_path, name, target):
             runner = output.with_suffix('.cjs')
             runner.write_text('\n'.join(scripts.parts))
             args = [node, runner]
-        ran = subprocess.run(args, capture_output=True, timeout=10, check=False)
+        ran = subprocess.run(args, capture_output=True, timeout=patience(10), check=False)
         assert ran.returncode == 0, ran.stderr
         return ran.stdout
 

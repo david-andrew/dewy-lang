@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from tests.support import compiler  # noqa: F401 (fixture)
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -17,7 +18,7 @@ FIXTURES = Path(__file__).resolve().parent / 'fixtures/selfhost'
 def build(compiler, source, binary, release):
     flags = ['--release'] if release else []
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=120)
+                           capture_output=True, text=True, timeout=patience(120))
     assert built.returncode == 0, built.stdout + built.stderr
     return binary
 
@@ -45,7 +46,7 @@ def test_selfhost_zip_matches_jo(compiler, tmp_path, release):
     for i, names in enumerate(selections):
         archive = f'{dewy.name}-{i}.zip'
         ran = subprocess.run([dewy, archive, *names], cwd=tmp_path,
-                             capture_output=True, text=True, timeout=60)
+                             capture_output=True, text=True, timeout=patience(60))
         assert ran.returncode == 0, ran.stdout + ran.stderr
         with zipfile.ZipFile(tmp_path / f'{dewy.name}-{i}.zip') as z:
             assert z.testzip() is None
@@ -67,7 +68,7 @@ def test_selfhost_zip_ships_dewy(compiler, tmp_path):
     source = tmp_path / 'page.dewy'
     source.write_text('main=():>void=>{printl"zipped"}\n')
     built = subprocess.run([compiler, 'build', source, '--target', 'wasm32', '-o', tmp_path / 'game.zip'],
-                           capture_output=True, text=True, timeout=120)
+                           capture_output=True, text=True, timeout=patience(120))
     assert built.returncode == 0, built.stdout + built.stderr
     with zipfile.ZipFile(tmp_path / 'game.zip') as z:
         assert z.testzip() is None

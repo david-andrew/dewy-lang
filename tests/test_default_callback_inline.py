@@ -4,12 +4,13 @@ import subprocess
 
 from tests.support import compiler  # noqa: F401
 from tools.compiler import bench
+from tests.waiting import patience
 
 
 def kernel_ir(compiler, tmp_path, name):  # noqa: F811
     source = bench.prepare_source(name, tmp_path)
     built = subprocess.run([compiler, 'build', source, '--ir', '-o', tmp_path / 'program'],
-                           capture_output=True, text=True, timeout=120)
+                           capture_output=True, text=True, timeout=patience(120))
     assert built.returncode == 0, built.stderr
     return next(b for b in re.split(r'^fn ', built.stdout, flags=re.M) if b.startswith('f_kernel_'))
 

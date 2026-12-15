@@ -3,6 +3,7 @@ ambiguous; the juxtaposed literal `20°C` still does when one subtraction is all
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 SOURCE = '''from units import °C
 let start = VALUE
@@ -14,7 +15,7 @@ printl"{later - start}"
 def check(compiler, tmp_path, value):  # noqa: F811
     path = tmp_path / 'main.dewy'
     path.write_text(SOURCE.replace('VALUE', value))
-    result = subprocess.run([compiler, 'check', path], capture_output=True, text=True, timeout=60, check=False)
+    result = subprocess.run([compiler, 'check', path], capture_output=True, text=True, timeout=patience(60), check=False)
     assert result.returncode == 0, result.stdout + result.stderr
     return result.stderr
 

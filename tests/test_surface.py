@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from tests.support import target_name
+from tests.waiting import patience
 
 
 
@@ -54,7 +55,7 @@ def run(compiler, tmp_path, source, target='native', release=False):
     if target != 'native':
         flags += ['--target', target_name(target)]
     built = subprocess.run([compiler, 'build', path, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=60, check=False)
+                           capture_output=True, text=True, timeout=patience(60), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     command = [binary]
     if target == 'linux-arm64':
@@ -65,7 +66,7 @@ def run(compiler, tmp_path, source, target='native', release=False):
         script = tmp_path / 'main.cjs'
         script.write_text('\n'.join(scripts.parts))
         command = [runner, script]
-    return subprocess.run(command, capture_output=True, text=True, timeout=20, check=False)
+    return subprocess.run(command, capture_output=True, text=True, timeout=patience(20), check=False)
 
 
 def diagnose(compiler, tmp_path, source):
@@ -73,7 +74,7 @@ def diagnose(compiler, tmp_path, source):
     path = tmp_path / 'main.dewy'
     path.write_text(source)
     checked = subprocess.run([compiler, 'check', path], capture_output=True, text=True,
-                             timeout=60, check=False)
+                             timeout=patience(60), check=False)
     assert checked.returncode != 0, 'accepted:\n' + source
     errors = [line for line in checked.stderr.splitlines() if 'error:' in line]
     assert errors, checked.stderr

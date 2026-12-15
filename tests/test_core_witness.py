@@ -7,6 +7,7 @@ import pytest
 
 from tools.cases import match_patterns
 from tests.support import ROOT, compiler  # noqa: F401
+from tests.waiting import patience
 
 STALE = '''forbidden=(@xs:array<int64>):>int64=>{
     if xs.length =? 0 return 0
@@ -80,7 +81,7 @@ def strict(compiler, path, command='check'):
     if command == 'build':
         arguments += ['-o', path.with_suffix('')]
     return subprocess.run(arguments,
-                          text=True, capture_output=True, timeout=30)
+                          text=True, capture_output=True, timeout=patience(30))
 
 
 @pytest.mark.parametrize('command', ['check', 'build'])
@@ -105,7 +106,7 @@ def test_help_never_suggests_static_assert(compiler, tmp_path):
         outputs.append(strict(compiler, path).stderr)
     for path in sorted((ROOT / 'tests/cases/witness').glob('*.dewy')):
         outputs.append(subprocess.run([compiler, 'check', path], text=True, capture_output=True,
-                                      timeout=30).stderr)
+                                      timeout=patience(30)).stderr)
     helps = [line for output in outputs for line in output.splitlines() if 'help:' in line]
     assert helps
     assert not [line for line in helps if re.search(r'\$assert\b', line)], helps

@@ -29,6 +29,7 @@ import pytest
 
 from tools.compiler import channel
 from tools.compiler.package import package, release_identity
+from tests.waiting import patience
 
 ROOT = Path(__file__).resolve().parents[1]
 DATE = '20261020'
@@ -269,7 +270,7 @@ def world(tmp_path):
 def install(world, *args, env=None, check=True, script=None, stdin=None):
     command = [BASH, str(script or ROOT / 'install.sh'), *args] if stdin is None else [BASH, '-s', '--', *args]
     result = subprocess.run(command, env=env or world.env, input=stdin, capture_output=True,
-                            text=True, timeout=120, check=False)
+                            text=True, timeout=patience(120), check=False)
     if check:
         assert result.returncode == 0, result.stdout + result.stderr
     return result
@@ -277,7 +278,7 @@ def install(world, *args, env=None, check=True, script=None, stdin=None):
 
 def launch(prefix: Path, *args, env=None, name='dewy', cwd=None, check=True):
     result = subprocess.run([str(prefix / 'bin' / name), *args], env=env, capture_output=True,
-                            text=True, timeout=120, check=False, cwd=cwd)
+                            text=True, timeout=patience(120), check=False, cwd=cwd)
     if check:
         assert result.returncode == 0, result.stdout + result.stderr
     return result
@@ -748,7 +749,7 @@ def test_waits_for_a_running_installer(world):
         assert process.poll() is None and not (world.prefix / 'toolchains/current').exists()
         holder.kill()
         holder.wait()
-        out, err = process.communicate(timeout=60)
+        out, err = process.communicate(timeout=patience(60))
         assert process.returncode == 0, out + err
         assert 'Waiting for another Dewy installation' in out
         assert pointer(world.prefix) == [a, '']
@@ -820,7 +821,7 @@ def test_legacy_installation_is_preserved(world):
     shell = subprocess.run(
         [BASH, '--norc', '--noprofile', '-c',
          '. "$HOME/.bashrc"; . "$HOME/.bashrc"; command -v dewy; command -v udewy; dewy --version; udewy; echo "udewy $?"'],
-        env=dict(world.env, PATH='/usr/bin:/bin'), capture_output=True, text=True, timeout=60)
+        env=dict(world.env, PATH='/usr/bin:/bin'), capture_output=True, text=True, timeout=patience(60))
     lines = shell.stdout.splitlines()
     assert lines[:3] == [str(world.prefix / 'bin/dewy'), str(world.prefix / 'bin/udewy'), a]
     assert lines[3] == 'udewy 1'
@@ -910,7 +911,7 @@ def test_real_toolchain_over_http(world, real_toolchain):
 
 def powershell(shell: str, *args, env, check=True):
     result = subprocess.run([shell, '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(ROOT / 'install.ps1'), *args],
-                            env=env, capture_output=True, text=True, timeout=300, check=False)
+                            env=env, capture_output=True, text=True, timeout=patience(300), check=False)
     if check:
         assert result.returncode == 0, result.stdout + result.stderr
     return result
@@ -938,7 +939,7 @@ def ps_world(tmp_path):
 
 def cmd(prefix: Path, *args, env, check=True, cwd=None):
     result = subprocess.run([str(prefix / 'bin' / 'dewy.cmd'), *args], env=env, capture_output=True,
-                            text=True, timeout=300, check=False, cwd=cwd)
+                            text=True, timeout=patience(300), check=False, cwd=cwd)
     if check:
         assert result.returncode == 0, result.stdout + result.stderr
     return result
@@ -962,7 +963,7 @@ def test_powershell_install_update_and_rollback(ps_world, real_toolchain, shell,
     assert cmd(prefix, 'main.dewy', env=env, cwd=work, check=False).returncode == 42
     compiler = prefix / 'toolchains' / a / 'bin' / 'dewy-core.exe'
     direct = subprocess.run([str(compiler), 'check', 'missing file.dewy'], env=env, capture_output=True,
-                            text=True, timeout=60, cwd=work).returncode
+                            text=True, timeout=patience(60), cwd=work).returncode
     assert direct != 0
     assert cmd(prefix, 'check', 'missing file.dewy', env=env, check=False, cwd=work).returncode == direct
     rollback = cmd(prefix, 'rollback', env=env, check=False)

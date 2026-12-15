@@ -13,6 +13,7 @@ import pytest
 
 from tests.support import ROOT, compiler  # noqa: F401
 from tools.headless import headless
+from tests.waiting import patience
 
 FLOAT32 = ['sin(x * rad)', 'cos(x * turn)', 'tan(x * rad)', 'asin(x)', 'acos(x)', 'atan(x)', 'atan2(x x)',
            'hypot(x x)', 'sqrt(x)', 'exp(x)', 'log(x)', 'log2(x)', 'log10(x)', 'pow(x x)', 'x ^ x', 'floor(x)',
@@ -32,7 +33,7 @@ def _found(compiler, tmp_path, expr):
     src = tmp_path / 'width.dewy'
     src.write_text('from units import rad, turn, m\nmain=()=>{\n    let x:float32 = 0.5\n    let y:float64 = 0.5\n'
                    f'    let r = {expr}\n    let s:string = r\n    printl(s)\n}}\n')
-    checked = subprocess.run([compiler, 'check', src], env=_env(), capture_output=True, text=True, timeout=60)
+    checked = subprocess.run([compiler, 'check', src], env=_env(), capture_output=True, text=True, timeout=patience(60))
     match = re.search(r'found (float32|float64)( \* \w+)?', checked.stderr)
     assert match, f'{expr}\n{checked.stderr}'
     return match[1]
@@ -49,7 +50,7 @@ def _float64_modules(compiler, tmp_path, source):
     dump = tmp_path / source.stem
     dump.mkdir()
     built = subprocess.run([compiler, 'build', source, '-o', dump / 'bin'],
-                           env=dict(_env(), DEWY_SPIRV_DUMP=str(dump)), capture_output=True, text=True, timeout=120)
+                           env=dict(_env(), DEWY_SPIRV_DUMP=str(dump)), capture_output=True, text=True, timeout=patience(120))
     assert built.returncode == 0, built.stderr
     out = []
     for m in sorted(dump.glob('*.spv')):

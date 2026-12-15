@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from tests.support import compiler  # noqa: F401
 from tests import leaf_oracle
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -34,11 +35,11 @@ def test_constant_eval_twins(compiler, tmp_path, release):  # noqa: F811
         source, binary = tmp_path / 'driver.jo', tmp_path / 'driver'
         source.write_text(driver.replace('../../../compiler/', '').replace(".jo'", f".{extension}'"))
         built = subprocess.run([compiler, 'build', source, '-o', binary, *(['--release'] if release else [])],
-                               capture_output=True, text=True, timeout=90)
+                               capture_output=True, text=True, timeout=patience(90))
         assert built.returncode == 0, built.stdout + built.stderr
         runs = []
         for mode in [0, *ERRORS]:
-            ran = subprocess.run([binary, str(mode)], capture_output=True, text=True, timeout=10)
+            ran = subprocess.run([binary, str(mode)], capture_output=True, text=True, timeout=patience(10))
             runs.append((ran.returncode, ran.stdout, ran.stderr))
             assert ran.returncode == (7 if mode else 0), ran.stdout + ran.stderr
             assert ran.stdout == (f'E 700 {ERRORS[mode]}\n' if mode else EXPECTED)

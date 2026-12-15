@@ -5,6 +5,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from tests.waiting import patience
 
 # (programs that keep runtime checks for their unproven obligations)
 RUNTIME_CHECKS = '$runtime_checks\n\n'
@@ -20,7 +21,7 @@ def compiler():
 
 def command(compiler, *arguments):
     return subprocess.run([compiler, *arguments], capture_output=True, text=True,
-                          timeout=30, check=False)
+                          timeout=patience(30), check=False)
 
 
 def shown(path):
@@ -283,7 +284,7 @@ game_logic = () => {
 }
 ''')
     result = subprocess.run([compiler, 'test', source], capture_output=True,
-                            text=True, timeout=30, check=False)
+                            text=True, timeout=patience(30), check=False)
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout == '.\n1 passed\n'
 
@@ -306,13 +307,13 @@ def test_core_native_tests_directory(compiler, tmp_path):
     (tmp_path / 'program.dewy').write_text('main=():>void=>exit(0)\n')
     (tmp_path / '.hidden' / 'h.dewy').write_text('$test\nhidden = () => $expect false\n')
     result = subprocess.run([compiler, 'test', '.'], cwd=tmp_path, capture_output=True, text=True,
-                            timeout=60, check=False)
+                            timeout=patience(60), check=False)
     assert result.returncode == 1, result.stdout + result.stderr
     lines = result.stdout.splitlines()
     assert lines[:3] == ['./a.dewy ..F', './sub/b.dewy .', '--- FAIL ./a.dewy: c[1]']
     assert lines[-1] == '1 failed, 3 passed'
     result = subprocess.run([compiler, 'test', '--json', '.', 'b_'], cwd=tmp_path, capture_output=True,
-                            text=True, timeout=60, check=False)
+                            text=True, timeout=patience(60), check=False)
     assert result.returncode == 0, result.stdout + result.stderr
     items = [json.loads(line) for line in result.stdout.splitlines()]
     assert items[0]['test'] == 'b_ok' and items[1]['file'] == './sub/b.dewy'

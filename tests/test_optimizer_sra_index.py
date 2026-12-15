@@ -5,6 +5,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -86,9 +87,9 @@ print("chain {ir.code.len()} {ir.code[1].op == Op.slot}")
 ''')
     binary = tmp_path / 'sra-index'
     built = subprocess.run([compiler, 'build', source, '-o', binary],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode == 0, ran.stderr
     functions = ran.stdout.split('fn ')[1:]
     assert len(functions) == 7, ran.stdout
@@ -128,8 +129,8 @@ print("operands ok")
 ''')
     binary = tmp_path / 'operand-contract'
     built = subprocess.run([compiler, 'build', source, '-o', binary],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode == 0, ran.stderr
     assert ran.stdout == 'operands ok\n', ran.stdout

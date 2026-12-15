@@ -2,6 +2,7 @@
 import subprocess
 import pytest
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 PREFIX='A:type=type of error & []\nB:type=type of error & []\nsource=(x:int64):>int64|A|B=>if x =? 0 A[] else if x =? 1 B[] else x\n'
 @pytest.mark.parametrize(('body', 'message'), [
@@ -13,6 +14,6 @@ PREFIX='A:type=type of error & []\nB:type=type of error & []\nsource=(x:int64):>
 def test_batch4_throw_rejections(compiler, tmp_path, body, message):
     source=tmp_path/'rejected.dewy'
     source.write_text(PREFIX+body)
-    result=subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=60)
+    result=subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=patience(60))
     assert result.returncode != 0
     assert message in result.stderr, result.stderr

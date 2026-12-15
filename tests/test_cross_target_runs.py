@@ -7,6 +7,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401 (fixture)
+from tests.waiting import patience
 
 WINE_IMAGE = 'localhost/sloppy-wine:latest'
 TARGETS = ['x86_64-linux', 'aarch64-linux', 'x86_64-windows']
@@ -15,14 +16,14 @@ TARGETS = ['x86_64-linux', 'aarch64-linux', 'x86_64-windows']
 def wine_ready():
     podman = shutil.which('podman')
     return podman is not None and subprocess.run([podman, 'image', 'exists', WINE_IMAGE], capture_output=True,
-                                                 timeout=30).returncode == 0
+                                                 timeout=patience(30)).returncode == 0
 
 
 def build(compiler, tmp_path, source, target, *flags):
     (tmp_path / 'main.dewy').write_text(source)
     binary = tmp_path / ('main.exe' if 'windows' in target else 'main')
     built = subprocess.run([compiler, 'build', tmp_path / 'main.dewy', '--target', target, *flags, '-o', binary],
-                           capture_output=True, text=True, timeout=300, cwd=tmp_path)
+                           capture_output=True, text=True, timeout=patience(300), cwd=tmp_path)
     assert built.returncode == 0, built.stdout + built.stderr
     return binary
 
@@ -43,7 +44,7 @@ def run(target, binary, *args, setup=''):
         script = f'{setup} wine /w/{binary.name} "$@"'
         command = ['podman', 'run', '--rm', '-e', 'LANG=C.UTF-8', '-v', f'{binary.parent}:/w:z', WINE_IMAGE,
                    'sh', '-c', script, 'sh', *args]
-    ran = subprocess.run(command, capture_output=True, text=True, errors='replace', timeout=300, cwd=binary.parent)
+    ran = subprocess.run(command, capture_output=True, text=True, errors='replace', timeout=patience(300), cwd=binary.parent)
     return ran.returncode, ran.stdout.replace('\r\n', '\n'), ran.stderr.replace('\r\n', '\n')
 
 

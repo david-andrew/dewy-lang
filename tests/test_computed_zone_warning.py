@@ -2,6 +2,7 @@
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 SOURCE = '''office = (z:Zone):>void => {
     $time.zone = z
@@ -23,7 +24,7 @@ main = () => {
 def test_computed_zone_scope_names_the_zone(compiler, tmp_path):  # noqa: F811
     source = tmp_path / 'zones.dewy'
     source.write_text(SOURCE)
-    checked = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=120)
+    checked = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=patience(120))
     assert checked.returncode == 0, checked.stderr
     warnings = [line for line in checked.stderr.splitlines() if 'has no time zone here' in line]
     # (only the call outside the scope, line 9, can read no zone)

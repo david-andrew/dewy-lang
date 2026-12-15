@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 ROOT = Path(__file__).resolve().parent.parent
 COUNTER_SRC = ROOT / 'tools' / 'compiler' / 'count_instructions.c'
@@ -95,14 +96,14 @@ def _build_release(compiler, tmp_path, name, source):
     exe = tmp_path / name
     src.write_text(source)
     r = subprocess.run([str(compiler), 'build', '--release', str(src), '-o', str(exe)],
-                       capture_output=True, text=True, timeout=60)
+                       capture_output=True, text=True, timeout=patience(60))
     assert r.returncode == 0, f'{name} build failed:\n{r.stdout}\n{r.stderr}'
     return exe
 
 
 def _count_instructions(counter, exe):
     for _ in range(3):
-        r = subprocess.run([str(counter), str(exe)], capture_output=True, text=True, timeout=30)
+        r = subprocess.run([str(counter), str(exe)], capture_output=True, text=True, timeout=patience(30))
         if r.returncode != 0:
             return None, r.stdout
         lines = [line for line in r.stderr.splitlines() if line.strip()]
@@ -126,7 +127,7 @@ def test_binary_heap_unannotated_int_near_int64(compiler, tmp_path):
     bins = {name: _build_release(compiler, tmp_path, name, src) for name, src in variants.items()}
     outputs = {}
     for name, exe in bins.items():
-        r = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
+        r = subprocess.run([str(exe)], capture_output=True, text=True, timeout=patience(30))
         assert r.returncode == 0, f'{name} failed: {r.stderr}'
         outputs[name] = r.stdout.strip()
     expected = 'heap checksum=10656328280671233571 count=100000'
@@ -141,7 +142,7 @@ def test_binary_heap_unannotated_int_near_int64(compiler, tmp_path):
         return
     counter = tmp_path / 'count-instructions'
     built = subprocess.run([cc, '-O2', str(COUNTER_SRC), '-o', str(counter)],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=patience(30))
     if built.returncode != 0:
         return
     i64_inst, _ = _count_instructions(counter, bins['all_int64'])

@@ -5,6 +5,7 @@ import subprocess
 import pytest
 
 from tests.support import ROOT, compiler  # noqa: F401
+from tests.waiting import patience
 
 SOURCE = ROOT / 'tests' / 'cases' / 'argument' / 'snapshot_released_after_call.dewy'
 
@@ -21,10 +22,10 @@ def test_mutating_call_after_snapshot_does_not_copy(compiler, tmp_path, release)
     binary = tmp_path / 'program'
     built = subprocess.run([compiler, 'build', source, '-o', binary,
                             *(['--release'] if release else [])],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stderr
     ran = subprocess.run([binary], env={**os.environ, 'DEWY_COPIES': '1'},
-                         capture_output=True, text=True, timeout=30)
+                         capture_output=True, text=True, timeout=patience(30))
     assert ran.returncode == 0, ran.stderr
     assert ran.stdout == '3001\na\n'
     assert 'copied an array' not in ran.stderr

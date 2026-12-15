@@ -7,6 +7,7 @@ import subprocess
 
 from tests.selfhost_build_double import compare_builds
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 FILES = {
     # (a and b import each other; find with two and three arguments, rfind)
@@ -101,7 +102,7 @@ def test_import_wins_in_its_module(compiler, tmp_path):  # noqa: F811
     write(tmp_path)
     for entry, expected in EXPECTED.items():
         r = subprocess.run([compiler, entry], cwd=tmp_path, capture_output=True, text=True,
-                           timeout=120, check=False)
+                           timeout=patience(120), check=False)
         assert (r.returncode, r.stdout) == (0, expected), (entry, r.stderr)
 
 
@@ -112,5 +113,5 @@ def test_import_over_builtin_twins(compiler, tmp_path, monkeypatch):  # noqa: F8
     for i, (entry, result) in enumerate(zip(entries, results)):
         assert result[2] == 0, (entry, result[4])
         r = subprocess.run([tmp_path / 'dewy' / f'p{i}-0'], cwd=tmp_path, capture_output=True,
-                           text=True, timeout=60, check=False)
+                           text=True, timeout=patience(60), check=False)
         assert (r.returncode, r.stdout) == (0, EXPECTED[entry]), (entry, r.stderr)

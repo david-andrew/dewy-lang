@@ -4,6 +4,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 @pytest.mark.parametrize('wait', ['@ready', 'if active @a.receive else none',
@@ -34,7 +35,7 @@ main = () => {{
 }}
 ''')
     result = subprocess.run([compiler, 'check', source], capture_output=True,
-                            text=True, timeout=60, check=False)
+                            text=True, timeout=patience(60), check=False)
     assert result.returncode == 0, result.stderr
     warnings = [line for line in result.stderr.splitlines() if 'warning:' in line]
     assert len(warnings) == 1, result.stderr

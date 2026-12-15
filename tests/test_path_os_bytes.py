@@ -9,6 +9,7 @@ import sys
 import pytest
 
 from tests.support import compiler  # noqa: F401 (fixture)
+from tests.waiting import patience
 
 pytestmark = pytest.mark.skipif(sys.platform != 'linux', reason='byte names on a Linux file system')
 
@@ -42,7 +43,7 @@ def test_path_os_bytes_round_trip(compiler, tmp_path):
     source = tmp_path / 'paths.dewy'
     source.write_text(PROGRAM)
     binary = tmp_path / 'paths'
-    built = subprocess.run([compiler, 'build', source, '-o', binary], capture_output=True, text=True, timeout=120)
+    built = subprocess.run([compiler, 'build', source, '-o', binary], capture_output=True, text=True, timeout=patience(120))
     assert built.returncode == 0, built.stdout + built.stderr
     root = os.fsencode(tmp_path / 'files')
     os.makedirs(root)
@@ -53,7 +54,7 @@ def test_path_os_bytes_round_trip(compiler, tmp_path):
         f.write(b'abc')
     odd = root + b'/cwd\xfe'
     os.makedirs(odd)
-    ran = subprocess.run([binary, root], capture_output=True, timeout=20, cwd=odd)
+    ran = subprocess.run([binary, root], capture_output=True, timeout=patience(20), cwd=odd)
     assert ran.returncode == 0, ran.stdout + ran.stderr
     lines = ran.stdout.decode().splitlines()
     base = (tmp_path / 'files').as_posix()
@@ -73,7 +74,7 @@ def build(compiler, tmp_path, name, source):
     path = tmp_path / f'{name}.dewy'
     path.write_text(source)
     binary = tmp_path / name
-    built = subprocess.run([compiler, 'build', path, '-o', binary], capture_output=True, text=True, timeout=120)
+    built = subprocess.run([compiler, 'build', path, '-o', binary], capture_output=True, text=True, timeout=patience(120))
     assert built.returncode == 0, built.stdout + built.stderr
     return binary
 
@@ -102,7 +103,7 @@ def test_path_os_bytes_real_escape_characters(compiler, tmp_path):
     name = 'real\U0010FF80\U0010FFFF.txt'.encode()
     with open(root + b'/' + name, 'wb') as f:
         f.write(b'1234')
-    ran = subprocess.run([binary, root], capture_output=True, timeout=20)
+    ran = subprocess.run([binary, root], capture_output=True, timeout=patience(20))
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert ran.stdout.decode().splitlines() == ['text true', 'read 4', 'renamed true true']
     assert os.listdir(root) == [name + b'.moved']
@@ -123,7 +124,7 @@ def test_path_os_bytes_typed_text(compiler, tmp_path):
     binary = build(compiler, tmp_path, 'typed', TYPED)
     root = os.fsencode(tmp_path / 'files')
     os.makedirs(root)
-    ran = subprocess.run([binary, root], input='name\U0010FF80\U0010FFFF\n'.encode(), capture_output=True, timeout=20)
+    ran = subprocess.run([binary, root], input='name\U0010FF80\U0010FFFF\n'.encode(), capture_output=True, timeout=patience(20))
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert os.listdir(root) == [b'name\x80\xff']
     assert ran.stdout.decode().endswith('/name\\x80\\xFF\n'), ran.stdout
@@ -145,7 +146,7 @@ def test_path_os_bytes_order(compiler, tmp_path):
     names = [b'a\x80', 'aé'.encode(), b'a\xff', b'b', 'a\U0010FF80'.encode(), b'a\xc3']
     for name in names:
         open(root + b'/' + name, 'wb').close()
-    ran = subprocess.run([binary, root], capture_output=True, timeout=20)
+    ran = subprocess.run([binary, root], capture_output=True, timeout=patience(20))
     assert ran.returncode == 0, ran.stdout + ran.stderr
     lines = ran.stdout.decode().splitlines()
     base = (tmp_path / 'files').as_posix()

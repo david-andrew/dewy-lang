@@ -4,6 +4,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401 (fixture)
+from tests.waiting import patience
 
 ACCEPTED = {
     'literal pop': ('let p:array<int64<(<? p.length)>> = [0 0]\nprintl(p.pop())\nprintl(p)\n', '0\n[0]\n'),
@@ -29,7 +30,7 @@ REJECTED = {
 def run(compiler, tmp_path, source):
     path = tmp_path / 'main.dewy'
     path.write_text(source)
-    return subprocess.run([compiler, path], capture_output=True, text=True, timeout=120, check=False, cwd=tmp_path)
+    return subprocess.run([compiler, path], capture_output=True, text=True, timeout=patience(120), check=False, cwd=tmp_path)
 
 
 @pytest.mark.parametrize('name', ACCEPTED)

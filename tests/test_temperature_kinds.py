@@ -8,6 +8,7 @@ import pytest
 
 from tests.support import compiler  # noqa: F401
 from tests.test_core_editor import Client
+from tests.waiting import patience
 
 SOURCE = '''$runtime_checks
 
@@ -22,7 +23,7 @@ printl"{rise <? t}"
 
 def warnings_of(compiler, path):  # noqa: F811
     checked = subprocess.run([compiler, 'check', path], capture_output=True, text=True,
-                             timeout=60, check=False)
+                             timeout=patience(60), check=False)
     assert checked.returncode == 0, checked.stdout + checked.stderr
     return [line for line in checked.stderr.splitlines() if 'holds only temperature literals' in line]
 
@@ -35,7 +36,7 @@ def test_conflicting_uses_warn_naming_both(compiler, tmp_path):  # noqa: F811
     assert ':6:5: warning: `rise` holds only temperature literals' in found[0]
     assert '`t + rise` (line 7) needs a difference, `rise <? t` (line 8) a point' in found[0]
     assert 'It stays a point' in found[0]
-    run = subprocess.run([compiler, 'run', source], capture_output=True, text=True, timeout=60, check=False)
+    run = subprocess.run([compiler, 'run', source], capture_output=True, text=True, timeout=patience(60), check=False)
     assert run.stdout.split() == ['45°C', '68°F', 'true'], run.stdout + run.stderr
 
 
@@ -43,7 +44,7 @@ def test_agreeing_uses_are_quiet(compiler, tmp_path):  # noqa: F811
     source = tmp_path / 'main.dewy'
     source.write_text(SOURCE.replace('printl"{rise <? t}"', 'printl"{t - rise}"'))
     assert warnings_of(compiler, source) == []
-    run = subprocess.run([compiler, 'run', source], capture_output=True, text=True, timeout=60, check=False)
+    run = subprocess.run([compiler, 'run', source], capture_output=True, text=True, timeout=patience(60), check=False)
     assert run.stdout.split() == ['45°C', '36°F', '5°C'], run.stdout + run.stderr
 
 

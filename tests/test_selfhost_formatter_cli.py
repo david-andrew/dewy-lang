@@ -4,6 +4,7 @@ import subprocess
 from tests.selfhost_lsp_double import leaf_compilers
 from tests.support import ROOT, compiler  # noqa: F401
 import pytest
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -26,7 +27,7 @@ def test_formatter_cli_twins(compiler, tmp_path, monkeypatch):
                              # Pipe reads and resizes cross the 64 KiB input-buffer boundary.
                              (('fmt', '-'), b'# ' + b'x' * 70000 + b'\nmain=()=>{printl(1)}\n'),
                              (('fmt', '-'), b'main=()=>{(}\n'), (('fmt', 'missing.dewy'), b'')]:
-            r = subprocess.run([binary, *args], cwd=tmp_path, input=source, capture_output=True, timeout=60)
+            r = subprocess.run([binary, *args], cwd=tmp_path, input=source, capture_output=True, timeout=patience(60))
             rows.append((r.returncode, r.stdout, r.stderr))
         rows.append({name: (tmp_path / name).read_bytes() for name in originals})
         results.append(rows)

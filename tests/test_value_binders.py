@@ -3,10 +3,11 @@ function's own, so two functions declaring the same name each get theirs, a lamb
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def run(compiler, source):  # noqa: F811
-    return subprocess.run([compiler, 'run', source], capture_output=True, text=True, timeout=60, check=False)
+    return subprocess.run([compiler, 'run', source], capture_output=True, text=True, timeout=patience(60), check=False)
 
 
 def test_each_declaration_keeps_its_values(compiler, tmp_path):  # noqa: F811

@@ -6,6 +6,7 @@ from tests import selfhost_lsp_double
 from tests.selfhost_lsp_double import leaf_compilers
 from tests.support import ROOT, compiler  # noqa: F401
 import pytest
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -42,7 +43,7 @@ def test_game_call_checks_twins(compiler, tmp_path, monkeypatch):  # noqa: F811
     monkeypatch.setenv('DEWY_CORE_LIB', str(ROOT / 'lib'))
     monkeypatch.setattr(selfhost_lsp_double, 'DRIVER', DRIVER)
     binaries = leaf_compilers(compiler, tmp_path, ('game_call_checks',))
-    results = [subprocess.run([b], capture_output=True, timeout=30) for b in binaries]
+    results = [subprocess.run([b], capture_output=True, timeout=patience(30)) for b in binaries]
     left, right = results
     assert left.returncode == right.returncode == 0
     assert (left.stdout, left.stderr) == (right.stdout, right.stderr)

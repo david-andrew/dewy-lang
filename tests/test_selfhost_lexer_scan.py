@@ -11,6 +11,7 @@ from tests import selfhost_lsp_double
 from tests.selfhost_diagnostic_double import diagnostic_status
 from tests.selfhost_lsp_double import leaf_compilers
 from tests.support import ROOT, compiler  # noqa: F401
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -105,11 +106,11 @@ def test_lexer_scan_twins(compiler, tmp_path, monkeypatch, release):
     for mode, text, status, expected in cases:
         source.write_bytes(text)
         if len(text) > 4096:
-            run = subprocess.run([binaries[1], mode, source], capture_output=True, timeout=30)
+            run = subprocess.run([binaries[1], mode, source], capture_output=True, timeout=patience(30))
             assert run.returncode == 0 and expected in run.stdout, run.stderr
             assert len(run.stdout.splitlines()) > 4096
             continue
-        runs = [subprocess.run([binary, mode, source], capture_output=True, timeout=30)
+        runs = [subprocess.run([binary, mode, source], capture_output=True, timeout=patience(30))
                 for binary in binaries]
         assert [r.returncode for r in runs] == [status, status], (mode, text, [(r.stdout, r.stderr) for r in runs])
         assert (runs[0].stdout, runs[0].stderr) == (runs[1].stdout, runs[1].stderr), (mode, text)

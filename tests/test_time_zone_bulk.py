@@ -17,6 +17,7 @@ if __name__ == '__main__':
 
 from tests.support import compiler  # noqa: E402,F401 (fixture)
 from tests.test_time_zones import same_rules  # noqa: E402
+from tests.waiting import patience
 
 EXPECTED = Path(__file__).with_name('time_zone_bulk.expected')
 ZONES = ['Africa/Cairo', 'Africa/Casablanca', 'Africa/Monrovia', 'America/Havana', 'America/Los_Angeles',
@@ -218,7 +219,7 @@ def test_library_matches_the_generated_answers(compiler, tmp_path):
     cases = stored()
     path = tmp_path / 'main.dewy'
     path.write_text(program(cases))
-    ran = subprocess.run([compiler, path], capture_output=True, text=True, timeout=600, check=False, cwd=tmp_path)
+    ran = subprocess.run([compiler, path], capture_output=True, text=True, timeout=patience(600), check=False, cwd=tmp_path)
     assert ran.returncode == 0, ran.stderr[:2000]
     wrong = [f'{name}({text} {zone}): {got}, zoneinfo says {answer}'
              for (name, text, zone, answer), got in zip(cases, ran.stdout.splitlines()) if got != answer]
@@ -231,7 +232,7 @@ def test_every_printed_reading_reads_back(compiler, tmp_path):
     calls = '\n'.join(f'back("{text}")' for text in readings)
     path = tmp_path / 'main.dewy'
     path.write_text(f"back = (text:string) => printl(zoned(text))\n{calls}\n")
-    ran = subprocess.run([compiler, path], capture_output=True, text=True, timeout=600, check=False, cwd=tmp_path)
+    ran = subprocess.run([compiler, path], capture_output=True, text=True, timeout=patience(600), check=False, cwd=tmp_path)
     assert ran.returncode == 0, ran.stderr[:2000]
     wrong = [(want, got) for want, got in zip(readings, ran.stdout.splitlines()) if want != got]
     assert len(ran.stdout.splitlines()) == len(readings)
@@ -273,7 +274,7 @@ def test_total_projection_preserves_extreme_instants(compiler, tmp_path):
                     'let t=core.instant_at(count)\n'
                     'let z:ZonedDateTime=t.in_zone(zone(name) ?? zone"UTC")\n'
                     'printl(z)\nprintl(z.nominal =? t)\n}\n' + calls)
-    ran = subprocess.run([compiler, path], capture_output=True, text=True, timeout=120, check=False, cwd=tmp_path)
+    ran = subprocess.run([compiler, path], capture_output=True, text=True, timeout=patience(120), check=False, cwd=tmp_path)
     assert ran.returncode == 0, ran.stderr
     assert ran.stdout.splitlines() == [line for _, _, answer in cases for line in (answer, 'true')]
 

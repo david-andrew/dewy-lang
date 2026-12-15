@@ -7,6 +7,7 @@ import pytest
 
 from tests.support import compiler  # noqa: F401
 from tests.test_core_editor import Client
+from tests.waiting import patience
 
 SOURCE = """$no_habit_warnings
 f=()=>5
@@ -21,7 +22,7 @@ main=()=>{
 def test_attached_row_is_a_separator(compiler, tmp_path):
     source = tmp_path / 'main.dewy'
     source.write_text(SOURCE)
-    run = subprocess.run([compiler, source], capture_output=True, text=True, timeout=60)
+    run = subprocess.run([compiler, source], capture_output=True, text=True, timeout=patience(60))
     assert run.returncode == 0, run.stdout + run.stderr
     assert run.stdout == '[1  2\n 3  4]\n[5 7]\n[1  2\n 3  4]\n'
     assert 'warning:' not in run.stderr

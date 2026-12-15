@@ -4,6 +4,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 PROVED = {
@@ -158,14 +159,14 @@ def test_index_length_facts_prove(compiler, tmp_path, name):
     source, expected = PROVED[name]
     path = tmp_path / 'proof.dewy'
     path.write_text(source + '\n')
-    checked = subprocess.run([compiler, 'check', '--obligations', path], text=True, capture_output=True, timeout=60)
+    checked = subprocess.run([compiler, 'check', '--obligations', path], text=True, capture_output=True, timeout=patience(60))
     assert checked.returncode == 0, checked.stdout + checked.stderr
     assert 'runtime check:' not in checked.stdout
     for flags in ([], ['--release']):
         out = tmp_path / 'proof'
-        built = subprocess.run([compiler, 'build', path, '-o', out, *flags], text=True, capture_output=True, timeout=60)
+        built = subprocess.run([compiler, 'build', path, '-o', out, *flags], text=True, capture_output=True, timeout=patience(60))
         assert built.returncode == 0, built.stdout + built.stderr
-        ran = subprocess.run([out], text=True, capture_output=True, timeout=10)
+        ran = subprocess.run([out], text=True, capture_output=True, timeout=patience(10))
         assert ran.returncode == 0 and ran.stdout == expected, ran.stdout + ran.stderr
 
 
@@ -173,7 +174,7 @@ def test_index_length_facts_prove(compiler, tmp_path, name):
 def test_index_length_facts_reject_stale(compiler, tmp_path, name):
     path = tmp_path / 'stale.dewy'
     path.write_text(REJECTED[name] + '\n')
-    checked = subprocess.run([compiler, 'check', path], text=True, capture_output=True, timeout=60)
+    checked = subprocess.run([compiler, 'check', path], text=True, capture_output=True, timeout=patience(60))
     assert checked.returncode != 0
     expected = 'mutable arguments 1 and 2 overlap' if name == 'helper_alias' else 'index is'
     assert expected in checked.stdout + checked.stderr, checked.stdout + checked.stderr
@@ -189,6 +190,6 @@ def test_place_summary_does_not_skip_cleanup(compiler, tmp_path, early):
     source = tmp_path / 'cleanup.dewy'
     source.write_text('from p"helper.jo" import mk\n'
                       'main=()=>{let xs:array<int64>=[] let i=mk(@xs) printl(xs[i])}\n')
-    checked = subprocess.run([compiler, 'check', source], text=True, capture_output=True, timeout=60)
+    checked = subprocess.run([compiler, 'check', source], text=True, capture_output=True, timeout=patience(60))
     assert checked.returncode != 0
     assert 'index is' in checked.stdout + checked.stderr, checked.stdout + checked.stderr

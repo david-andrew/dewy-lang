@@ -17,6 +17,7 @@
 import subprocess
 
 from tests.support import compiler  # noqa: F811 (fixture)
+from tests.waiting import patience
 
 
 def _build_and_compare(compiler, tmp_path, name, code, expected_stdout, ext='dewy', extra_files=None):
@@ -31,10 +32,10 @@ def _build_and_compare(compiler, tmp_path, name, code, expected_stdout, ext='dew
     rel_bin = tmp_path / f'{name}_rel'
     for binary, flags in [(def_bin, []), (rel_bin, ['--release'])]:
         built = subprocess.run([compiler, 'build', src, '-o', binary, *flags],
-                               capture_output=True, text=True, timeout=60)
+                               capture_output=True, text=True, timeout=patience(60))
         assert built.returncode == 0, built.stdout + built.stderr
-    r_def = subprocess.run([def_bin], capture_output=True, text=True, timeout=15)
-    r_rel = subprocess.run([rel_bin], capture_output=True, text=True, timeout=15)
+    r_def = subprocess.run([def_bin], capture_output=True, text=True, timeout=patience(15))
+    r_rel = subprocess.run([rel_bin], capture_output=True, text=True, timeout=patience(15))
     assert r_def.returncode == 0, r_def.stderr
     assert r_rel.returncode == 0, r_rel.stderr
     assert r_def.stdout == r_rel.stdout
@@ -256,7 +257,7 @@ def test_dewy_len_and_jo_habit_diagnostics(compiler, tmp_path):  # noqa: F811
     bad_len = tmp_path / 'bad_len.dewy'
     bad_len.write_text('main=():>void=>{\n    $runtime_checks\n    let xs:array<int64>=[1 2 3]\n    printl"{xs.len}"\n}\n')
     r = subprocess.run([compiler, 'build', bad_len, '-o', tmp_path / 'bad_len_out'],
-                       capture_output=True, text=True, timeout=60)
+                       capture_output=True, text=True, timeout=patience(60))
     assert r.returncode != 0
     assert '.length' in (r.stdout + r.stderr)
 
@@ -265,22 +266,22 @@ def test_dewy_len_and_jo_habit_diagnostics(compiler, tmp_path):  # noqa: F811
     ok_addr = tmp_path / 'ok_addr.jo'
     ok_addr.write_text('inc = (p: *int):\n    p[0] = p[0] + 1\nmain = () -> int:\n    x = 41\n    inc(&x)\n    print("{x}\\n")\n    return 0\n')
     r_ok = subprocess.run([compiler, 'build', ok_addr, '-o', tmp_path / 'ok_addr_out'],
-                          capture_output=True, text=True, timeout=60)
+                          capture_output=True, text=True, timeout=patience(60))
     assert r_ok.returncode == 0, r_ok.stdout + r_ok.stderr
-    run_ok = subprocess.run([tmp_path / 'ok_addr_out'], capture_output=True, text=True, timeout=15)
+    run_ok = subprocess.run([tmp_path / 'ok_addr_out'], capture_output=True, text=True, timeout=patience(15))
     assert run_ok.returncode == 0 and run_ok.stdout.strip() == '42'
 
     bad_and = tmp_path / 'bad_and.jo'
     bad_and.write_text('main = () -> int:\n    if true && false:\n        return 1\n    return 0\n')
     r_and = subprocess.run([compiler, 'build', bad_and, '-o', tmp_path / 'bad_and_out'],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=patience(60))
     assert r_and.returncode != 0
     assert 'and' in (r_and.stdout + r_and.stderr).lower()
 
     bad_def = tmp_path / 'bad_def.jo'
     bad_def.write_text('def foo():\n    return 1\n')
     r_def = subprocess.run([compiler, 'build', bad_def, '-o', tmp_path / 'bad_def_out'],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=patience(60))
     assert r_def.returncode != 0
     assert 'there is no `def`' in (r_def.stdout + r_def.stderr)
 
@@ -289,7 +290,7 @@ def test_dewy_len_and_jo_habit_diagnostics(compiler, tmp_path):  # noqa: F811
     bad_shape = tmp_path / 'bad_shape.dewy'
     bad_shape.write_text('two_rows = (g:array<int length=[2 _]>) => printl(g.length)\nmain = () => two_rows([[1 2] [3 4] [5 6]])\n')
     r_shp = subprocess.run([compiler, 'build', bad_shape, '-o', tmp_path / 'bad_shape_out'],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=patience(60))
     assert r_shp.returncode != 0
     assert 'refinement refuted' in (r_shp.stdout + r_shp.stderr)
 
@@ -303,9 +304,9 @@ def test_dewy_len_and_jo_habit_diagnostics(compiler, tmp_path):  # noqa: F811
         'main = ():>void => printl"{step(5 3)}|{step(1 3)}"\n'
     )
     r_te = subprocess.run([compiler, 'build', ternary_exact, '-o', tmp_path / 'ternary_exact_out'],
-                          capture_output=True, text=True, timeout=60)
+                          capture_output=True, text=True, timeout=patience(60))
     assert r_te.returncode == 0, r_te.stdout + r_te.stderr
-    run_te = subprocess.run([tmp_path / 'ternary_exact_out'], capture_output=True, text=True, timeout=15)
+    run_te = subprocess.run([tmp_path / 'ternary_exact_out'], capture_output=True, text=True, timeout=patience(15))
     assert run_te.returncode == 0 and run_te.stdout.strip() == '2|1'
 
     # 5. Binding a 0-arg multi-value function via ident before values_any is set packs cleanly.
@@ -320,7 +321,7 @@ def test_dewy_len_and_jo_habit_diagnostics(compiler, tmp_path):  # noqa: F811
         '}\n'
     )
     r_mv = subprocess.run([compiler, 'build', mv_ident, '-o', tmp_path / 'mv_ident_out'],
-                          capture_output=True, text=True, timeout=60)
+                          capture_output=True, text=True, timeout=patience(60))
     assert r_mv.returncode == 0, r_mv.stdout + r_mv.stderr
-    run_mv = subprocess.run([tmp_path / 'mv_ident_out'], capture_output=True, text=True, timeout=15)
+    run_mv = subprocess.run([tmp_path / 'mv_ident_out'], capture_output=True, text=True, timeout=patience(15))
     assert run_mv.returncode == 0 and run_mv.stdout.strip() == '3|3'

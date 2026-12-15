@@ -5,6 +5,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler
+from tests.waiting import patience
 
 
 PROGRAM = '''$runtime_checks
@@ -60,7 +61,7 @@ def input_program(compiler, tmp_path, request):
     binary = tmp_path / 'input'
     flags = {'default': [], 'release': ['--release'], 'debug': ['-g']}[request.param]
     built = subprocess.run([compiler, 'build', source, *flags, '-o', binary],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
     return binary
 
@@ -85,7 +86,7 @@ def test_core_file_line_refills(input_program, tmp_path):
         path.write_bytes(data)
         for prefix in (False, True):
             command = [input_program, path, *(['prefix'] if prefix else [])]
-            ran = subprocess.run(command, capture_output=True, timeout=10)
+            ran = subprocess.run(command, capture_output=True, timeout=patience(10))
             expected = ((data[:3] + b'|' + normalized_lines(data[3:])) if prefix
                         else normalized_lines(data))
             assert ran.returncode == 0, (index, prefix, ran.returncode, ran.stderr)
@@ -97,23 +98,23 @@ def test_core_stdin_buffered_tail(input_program):
     cases = [b'', b'\x00\x7f\n\r', 'café Ω尾'.encode()]
     cases += [text * n + b'tail\x00' for n in (16, 256, 1025)]
     for data in cases:
-        ran = subprocess.run([input_program, 'stdin'], input=data, capture_output=True, timeout=10)
+        ran = subprocess.run([input_program, 'stdin'], input=data, capture_output=True, timeout=patience(10))
         assert ran.returncode == 0, (ran.returncode, ran.stderr)
         assert ran.stdout == data
     # Not UTF-8 anywhere in the input, including past a buffer refill: InvalidUtf8.
     for data in [b'\x00\xff\n\r', bytes(range(256)), text * 1025 + b'\xe2\x82', b'a' * 65535 + b'\xc3']:
-        ran = subprocess.run([input_program, 'stdin'], input=data, capture_output=True, timeout=10)
+        ran = subprocess.run([input_program, 'stdin'], input=data, capture_output=True, timeout=patience(10))
         assert (ran.returncode, ran.stdout) == (7, b''), (len(data), ran.returncode, ran.stderr)
     for n in (0, 1, 4094, 4095, 4096, 65535):
         first = b'x' * n
         tail = text * 260 + b'last\x00'
         ran = subprocess.run([input_program, 'after-line'], input=first + b'\r\n' + tail,
-                             capture_output=True, timeout=10)
+                             capture_output=True, timeout=patience(10))
         assert ran.returncode == 0, (n, ran.returncode, ran.stderr)
         assert ran.stdout == first + b'|' + tail, n
         bad = subprocess.run([input_program, 'after-line'], input=first + b'\xff\r\n' + tail,
-                             capture_output=True, timeout=10)
+                             capture_output=True, timeout=patience(10))
         assert bad.returncode == 7, (n, bad.returncode, bad.stderr)
         bad = subprocess.run([input_program, 'after-line'], input=first + b'\r\n' + tail + b'\x80',
-                             capture_output=True, timeout=10)
+                             capture_output=True, timeout=patience(10))
         assert bad.returncode == 8, (n, bad.returncode, bad.stderr)

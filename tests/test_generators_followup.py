@@ -13,6 +13,7 @@ import subprocess
 import pytest
 
 from tests.support import build_case_batch, compiler  # noqa: F401
+from tests.waiting import patience
 
 
 COMBINED_RUNTIME_CASES = {
@@ -338,7 +339,7 @@ def test_generators_followup_runtime(compiler, tmp_path, target, release):
     body = [f'case_{i}()' for i in range(len(COMBINED_RUNTIME_CASES))]
     cmd, err = build_case_batch(compiler, tmp_path, COMBINED_RUNTIME_CASES, body, release, target)
     assert cmd is not None, err
-    run = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    run = subprocess.run(cmd, capture_output=True, text=True, timeout=patience(30))
     assert run.returncode == 0, run.stdout + run.stderr
 
 
@@ -396,7 +397,7 @@ $runtime_assert ([g4...] =? [30 40 50])
         args.append('--release')
     if target == 'wasm':
         args += ['--target', 'wasm32']
-    res = subprocess.run(args, capture_output=True, text=True, timeout=30)
+    res = subprocess.run(args, capture_output=True, text=True, timeout=patience(30))
     assert res.returncode == 0, res.stdout + res.stderr
     if target == 'wasm':
         node = shutil.which('node')
@@ -410,7 +411,7 @@ $runtime_assert ([g4...] =? [30 40 50])
         cmd = [node, str(runner)]
     else:
         cmd = [str(out)]
-    run = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    run = subprocess.run(cmd, capture_output=True, text=True, timeout=patience(30))
     assert run.returncode == 0, run.stdout + run.stderr
 
 
@@ -459,9 +460,9 @@ main = ():>void => {
     $runtime_assert (alloc_count() =? before)
 }
 ''')
-    res = subprocess.run([compiler, 'build', src, '-o', exe], capture_output=True, text=True, timeout=30)
+    res = subprocess.run([compiler, 'build', src, '-o', exe], capture_output=True, text=True, timeout=patience(30))
     assert res.returncode == 0, res.stdout + res.stderr
-    run = subprocess.run([exe], capture_output=True, text=True, timeout=30)
+    run = subprocess.run([exe], capture_output=True, text=True, timeout=patience(30))
     assert run.returncode == 0, run.stdout + run.stderr
 
 
@@ -516,9 +517,9 @@ main = ():>void => {
         src = tmp_path / f'{name}.dewy'
         exe = tmp_path / name
         src.write_text(code)
-        res = subprocess.run([compiler, 'build', '--release', src, '-o', exe], capture_output=True, text=True, timeout=30)
+        res = subprocess.run([compiler, 'build', '--release', src, '-o', exe], capture_output=True, text=True, timeout=patience(30))
         assert res.returncode == 0, res.stdout + res.stderr
-        run = subprocess.run([exe], capture_output=True, text=True, timeout=30)
+        run = subprocess.run([exe], capture_output=True, text=True, timeout=patience(30))
         assert run.returncode == 0, run.stdout + run.stderr
         dis = subprocess.run(['objdump', '-d', exe], capture_output=True, text=True, check=True).stdout
         main_dis = dis.split('<main>:')[1].split('\n\n')[0]
@@ -619,7 +620,7 @@ def test_generators_followup_rejections(compiler, tmp_path, name, source, expect
     src = tmp_path / f'{name}.dewy'
     out = tmp_path / name
     src.write_text('$runtime_checks\n' + source)
-    res = subprocess.run([compiler, 'build', src, '-o', out], capture_output=True, text=True, timeout=30)
+    res = subprocess.run([compiler, 'build', src, '-o', out], capture_output=True, text=True, timeout=patience(30))
     assert res.returncode != 0, f'expected compile failure for {name}'
     combined = (res.stdout + res.stderr).lower()
     assert expected.lower() in combined, f'expected {expected!r} in:\n{res.stdout}{res.stderr}'

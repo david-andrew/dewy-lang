@@ -8,6 +8,7 @@ import pytest
 from tests.support import compiler  # noqa: F401
 from tests.test_selfhost_node_store import KINDS
 from tests import leaf_oracle
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -95,9 +96,9 @@ def test_selfhost_dewy_walk_match_jo(compiler, tmp_path, release):
                          f"use '{ROOT / 'compiler' / module}'").replace("use '../../../", f"use '{ROOT}/"))
         binary = source.with_suffix('')
         run = subprocess.run([compiler, 'build', source, '-o', binary, *(['--release'] if release else [])],
-                             capture_output=True, text=True, timeout=120)
+                             capture_output=True, text=True, timeout=patience(120))
         assert run.returncode == 0, run.stdout + run.stderr
-        run = subprocess.run([binary, steps], capture_output=True, text=True, timeout=60)
+        run = subprocess.run([binary, steps], capture_output=True, text=True, timeout=patience(60))
         assert run.returncode == 0, run.stdout + run.stderr
         outputs.append(run.stdout)
     lines = outputs[0].splitlines()

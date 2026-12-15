@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from tests.support import ROOT, compiler  # noqa: F401
+from tests.waiting import patience
 
 # Names removed as bare calls that are not listed in ds_word_flags.
 REMOVED_BARE_NAMES = {'bytes', 'str_from_bytes', 'list_directory'}
@@ -253,6 +254,6 @@ def test_compiler_sources_check_with_compact_core(compiler):
         [compiler, 'check', ROOT / 'compiler/main.jo'],
         capture_output=True,
         text=True,
-        timeout=120,
+        timeout=patience(120),
     )
     assert result.returncode == 0, result.stdout + result.stderr

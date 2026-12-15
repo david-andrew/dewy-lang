@@ -4,6 +4,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def test_bounds_self_check(compiler, tmp_path, monkeypatch):  # noqa: F811
@@ -21,10 +22,10 @@ def test_bounds_self_check(compiler, tmp_path, monkeypatch):  # noqa: F811
         binary = tmp_path / f'bounds-{checked}'
         options = ['--internal-fact-policy=require-static', '--internal-proof-check'] if checked else []
         subprocess.run([compiler, *options, 'build', program, '-o', binary],
-                       capture_output=True, check=True, timeout=90)
+                       capture_output=True, check=True, timeout=patience(90))
         assert (marker in binary.read_bytes()) == checked
         assert report.exists() == checked
-        run = subprocess.run([binary], capture_output=True, check=True, timeout=15)
+        run = subprocess.run([binary], capture_output=True, check=True, timeout=patience(15))
         assert (run.stdout, run.stderr) == (b'12\n', b'')
     assert f'index bounds\t{program}:2' in report.read_text().splitlines()
 
@@ -42,8 +43,8 @@ def test_external_integer_contract_reports_the_call_site(compiler, tmp_path, opt
     )
     binary = tmp_path / 'external'
     subprocess.run([compiler, '--internal-proof-check', 'build', program, *options, '-o', binary],
-                   check=True, capture_output=True, timeout=90)
-    run = subprocess.run([binary], capture_output=True, text=True, timeout=15)
+                   check=True, capture_output=True, timeout=patience(90))
+    run = subprocess.run([binary], capture_output=True, text=True, timeout=patience(15))
     assert (run.returncode, run.stdout) == (86, '')
     assert run.stderr == f'proof violated at {program}:4: refinement\n'
 
@@ -59,8 +60,8 @@ def test_generic_length_equality_and_failed_decode(compiler, tmp_path, monkeypat
                  'json_refined_elements/whole'):
         binary = tmp_path / 'program'
         subprocess.run([compiler, '--internal-proof-check', 'build', root / (name + '.dewy'),
-                        '-o', binary], capture_output=True, check=True, timeout=90)
-        run = subprocess.run([binary], capture_output=True, check=True, timeout=15)
+                        '-o', binary], capture_output=True, check=True, timeout=patience(90))
+        run = subprocess.run([binary], capture_output=True, check=True, timeout=patience(15))
         assert run.stdout == (root / (name + '.out')).read_bytes()
     assert 'refinement' in {row.split('\t')[0] for row in report.read_text().splitlines()}
 

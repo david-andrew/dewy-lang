@@ -4,6 +4,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 REJECTED = {
@@ -50,7 +51,7 @@ f=(xs:array<int>):>int=>{let n=xs.count(0); if n =? xs.length return 0; xs[n]}''
 def test_dogfood10_stale_or_unestablished(compiler, tmp_path, name):
     source = tmp_path / f'{name}.dewy'
     source.write_text(REJECTED[name] + '\n')
-    result = subprocess.run([compiler, 'check', source], text=True, capture_output=True, timeout=60)
+    result = subprocess.run([compiler, 'check', source], text=True, capture_output=True, timeout=patience(60))
     assert result.returncode != 0, result.stdout + result.stderr
     assert any(message in result.stderr for message in ('cannot prove', 'refuted', 'not in bounds')), result.stderr
 
@@ -75,9 +76,9 @@ def test_dogfood10_value_versions(compiler, tmp_path, name, release):
     source = tmp_path / f'{name}.dewy'
     source.write_text(text + '\n')
     binary = tmp_path / name
-    built = subprocess.run([compiler, 'build', source, '-o', binary, *(['--release'] if release else [])], text=True, capture_output=True, timeout=60)
+    built = subprocess.run([compiler, 'build', source, '-o', binary, *(['--release'] if release else [])], text=True, capture_output=True, timeout=patience(60))
     assert built.returncode == 0, built.stdout + built.stderr
-    run = subprocess.run([binary], text=True, capture_output=True, timeout=20)
+    run = subprocess.run([binary], text=True, capture_output=True, timeout=patience(20))
     assert run.returncode == 0 and run.stdout == expected, run.stdout + run.stderr
 
 
@@ -85,7 +86,7 @@ def test_dogfood10_imported_const_comprehension(compiler, tmp_path):
     (tmp_path / 'data.dewy').write_text('const FLAT=[loop i in [1..4] i]\n')
     source = tmp_path / 'read.dewy'
     source.write_text('from p"data.dewy" import FLAT\nf=():>int=>{let n=FLAT[3]; loop x in FLAT n+=12//x; n}\nprintl(f())\n')
-    result = subprocess.run([compiler, 'check', source], text=True, capture_output=True, timeout=60)
+    result = subprocess.run([compiler, 'check', source], text=True, capture_output=True, timeout=patience(60))
     assert result.returncode == 0, result.stdout + result.stderr
 
 

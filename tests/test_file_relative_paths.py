@@ -12,6 +12,7 @@ import pytest
 from tests.repl_pty import run_repl
 from tests.support import compiler  # noqa: F401
 from tests.test_core_editor import Client
+from tests.waiting import patience
 
 WARNING = 'this path comes from the command line'
 
@@ -29,7 +30,7 @@ def test_built_program_keeps_its_build_folder(compiler, tmp_path):
     (source.parent / 'data' / 'greeting.txt').write_text('beside the source\n')
     built = tmp_path / 'build' / 'app'
     built.parent.mkdir()
-    made = subprocess.run([compiler, 'build', source, '-o', built], capture_output=True, text=True, timeout=300)
+    made = subprocess.run([compiler, 'build', source, '-o', built], capture_output=True, text=True, timeout=patience(300))
     assert made.returncode == 0, made.stdout + made.stderr
     elsewhere = tmp_path / 'bin'
     elsewhere.mkdir()
@@ -38,7 +39,7 @@ def test_built_program_keeps_its_build_folder(compiler, tmp_path):
     work.mkdir()
     (work / 'mine.txt').write_text('in the working directory\n')
     for typed in ('mine.txt', str(work / 'mine.txt')):
-        ran = subprocess.run([elsewhere / 'app', typed], cwd=work, capture_output=True, text=True, timeout=60)
+        ran = subprocess.run([elsewhere / 'app', typed], cwd=work, capture_output=True, text=True, timeout=patience(60))
         assert ran.returncode == 0, ran.stdout + ran.stderr
         assert ran.stdout == 'beside the source\nin the working directory\n', ran.stdout
 
@@ -46,7 +47,7 @@ def test_built_program_keeps_its_build_folder(compiler, tmp_path):
 def test_stdin_program_starts_in_the_working_directory(compiler, tmp_path):
     (tmp_path / 'here.txt').write_text('found\n')
     program = 'printl(p"here.txt")\nmatch p"here.txt".read_text { text:string => print(text)  _ => printl"missing" }\n'
-    ran = subprocess.run([compiler], input=program, cwd=tmp_path, capture_output=True, text=True, timeout=300,
+    ran = subprocess.run([compiler], input=program, cwd=tmp_path, capture_output=True, text=True, timeout=patience(300),
                          env={**os.environ, 'TMPDIR': str(tmp_path)})
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert ran.stdout == 'here.txt\nfound\n', ran.stdout
@@ -64,10 +65,10 @@ def test_argv_path_warns_and_cwd_does_not(compiler, tmp_path, text):
     source = tmp_path / 'main.dewy'
     guarded = 'main=(argv:array<string>):>void=>{{\n    if argv.length <=? 1 {{return}}\n    printl({}.exists)\n}}\n'
     source.write_text(guarded.format(text))
-    ran = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=300)
+    ran = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=patience(300))
     assert WARNING in ran.stderr and 'p"{cwd}/{argv[1]}"' in ran.stderr, ran.stderr
     source.write_text(guarded.format('p"{cwd}/{argv[1]}"'))
-    ran = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=300)
+    ran = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=patience(300))
     assert ran.returncode == 0 and 'warning' not in ran.stderr, ran.stderr
 
 
@@ -75,9 +76,9 @@ def test_drive_relative_literal_is_an_error_on_windows(compiler, tmp_path):
     source = tmp_path / 'main.dewy'
     source.write_text('main=():>void=>printl(p"C:notes.txt")\n')
     ran = subprocess.run([compiler, 'build', source, '-o', tmp_path / 'app', '--target', 'x86_64-windows'],
-                         capture_output=True, text=True, timeout=300)
+                         capture_output=True, text=True, timeout=patience(300))
     assert ran.returncode != 0 and 'current folder on drive C' in ran.stderr, ran.stdout + ran.stderr
-    ran = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=300)
+    ran = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=patience(300))
     assert ran.returncode == 0, ran.stderr
 
 

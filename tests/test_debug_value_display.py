@@ -5,6 +5,7 @@ import subprocess
 
 from tests.test_debug_adapter import debug, line  # noqa: F401
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def gdb_values(compiler, editor, at, expected):
@@ -14,7 +15,7 @@ def gdb_values(compiler, editor, at, expected):
     ran = subprocess.run([
         'gdb', '--batch', '-nx', '-ex', f'source {printer}', '-ex', f'break {editor.source}:{at}',
         '-ex', 'run', '-ex', 'info args', '-ex', 'info locals', str(editor.source.with_name('program')),
-    ], capture_output=True, text=True, timeout=60, check=True)
+    ], capture_output=True, text=True, timeout=patience(60), check=True)
     lines = ran.stdout.splitlines()
     for name, value in expected.items():
         assert f'{name} = {value}' in lines, ran.stdout + ran.stderr

@@ -2,6 +2,7 @@
 import subprocess
 import pytest
 from tests.support import compiler
+from tests.waiting import patience
 
 
 @pytest.mark.parametrize('flags', [[], ['--release'], ['-g']], ids=['default', 'release', 'debug'])
@@ -31,13 +32,13 @@ main=(args:array<string>)=>{
 ''')
     binary = tmp_path / 'words'
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stdout + built.stderr
     lo, hi = -(2**63), 2**63-1
     wrap = lambda x: (x + 2**63) % 2**64 - 2**63
     sat = lambda x: min(hi, max(lo, x))
     for value in (lo, -1, 0, 1, hi-1, hi):
-        ran = subprocess.run([binary, str(value)], capture_output=True, text=True, timeout=10)
+        ran = subprocess.run([binary, str(value)], capture_output=True, text=True, timeout=patience(10))
         assert ran.returncode == 0, ran.stderr
         assert ran.stdout.splitlines() == [
             ' '.join([str(value)] * 6),
@@ -55,7 +56,7 @@ def test_compact_unsigned_remainder_still_rejects_unproved_narrowing(compiler, t
 main=():>void=>printl(over(5))
 ''')
     checked = subprocess.run([compiler, 'check', '--obligations', source],
-                             capture_output=True, text=True, timeout=30)
+                             capture_output=True, text=True, timeout=patience(30))
     assert checked.returncode != 0
     assert 'fits in int16:' in checked.stderr, checked.stderr
     # A policy literal cannot be reconstructed as an untyped guard: its

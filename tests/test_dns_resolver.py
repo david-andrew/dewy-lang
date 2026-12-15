@@ -9,6 +9,7 @@ import threading
 import pytest
 
 from tests.support import compiler  # noqa: F401 (fixture)
+from tests.waiting import patience
 
 PROGRAM = '''import net
 main = ():
@@ -95,11 +96,11 @@ def test_resolver_against_fake_server(compiler, tmp_path):
     source.write_text(PROGRAM)
     binary = tmp_path / 'dns'
     built = subprocess.run([compiler, 'build', source, '-o', binary],
-                           capture_output=True, text=True, timeout=60, check=False)
+                           capture_output=True, text=True, timeout=patience(60), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     server = FakeServer()
     try:
-        ran = subprocess.run([binary, str(server.port)], capture_output=True, text=True, timeout=60,
+        ran = subprocess.run([binary, str(server.port)], capture_output=True, text=True, timeout=patience(60),
                              check=False)
     finally:
         server.close()

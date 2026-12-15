@@ -5,6 +5,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 SEARCH = """search=(xs:array<int64> needle:int64):>int64=>{
@@ -196,7 +197,7 @@ def test_idiomatic_result_proved(compiler, tmp_path, name, release):
             body = next((f for f in functions if f.startswith('f_main_')), '')
         assert body, built.stdout
         assert '__panic_bounds' not in body, body
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode == 0, ran.stderr
     assert ran.stdout == {'split_last': '\nb\n', 'split_limited': 'b\na/b\n'}.get(name, '3\n')
 
@@ -245,7 +246,7 @@ main=()=>printl(scan([3 4 5] 0))''', '3\n'),
 def test_idiomatic_text_and_scan(compiler, tmp_path, source, expected):
     path = tmp_path / 'text.dewy'
     path.write_text(source)
-    ran = subprocess.run([compiler, '--release', path], capture_output=True, text=True, timeout=30)
+    ran = subprocess.run([compiler, '--release', path], capture_output=True, text=True, timeout=patience(30))
     assert ran.returncode == 0, ran.stderr
     assert ran.stdout == expected
 

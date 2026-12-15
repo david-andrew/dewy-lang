@@ -8,6 +8,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 PROVED = {
     # min is below each operand; its interval is theirs combined.
@@ -166,7 +167,7 @@ main=():>void=>exit(int64<overflow='wrap'>(f([1])) & 255)
 def check(compiler, tmp_path, name, source):
     path = tmp_path / f'{name}.dewy'
     path.write_text(source)
-    return subprocess.run([compiler, '--internal-fact-policy=require-static', 'check', path], text=True, capture_output=True, timeout=30)
+    return subprocess.run([compiler, '--internal-fact-policy=require-static', 'check', path], text=True, capture_output=True, timeout=patience(30))
 
 
 @pytest.mark.parametrize('name', PROVED)

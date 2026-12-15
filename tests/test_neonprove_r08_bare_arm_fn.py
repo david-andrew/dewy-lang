@@ -4,6 +4,7 @@ import subprocess
 
 from tests.support import compiler  # noqa: F401
 from tests.test_core_editor_features import Client, compiler_path, position
+from tests.waiting import patience
 
 SOURCE = '''helper = (x:int):>int => x + 1
 f = (s:string):>int => match s {
@@ -22,7 +23,7 @@ def test_bare_arm_shadowing_function_says_function(compiler, tmp_path):  # noqa:
     source = tmp_path / 'main.dewy'
     source.write_text(SOURCE)
     checked = subprocess.run([compiler, 'check', source], capture_output=True, text=True,
-                             timeout=30, check=False)
+                             timeout=patience(30), check=False)
     assert checked.returncode == 0, checked.stdout + checked.stderr
     warnings = [line for line in checked.stderr.splitlines() if 'bare name' in line]
     assert len(warnings) == 2, checked.stderr

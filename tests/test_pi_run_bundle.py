@@ -4,6 +4,7 @@ import subprocess
 import sys
 
 from tools import cases, pi_run
+from tests.waiting import patience
 
 
 def test_pi_run_bundle_is_self_contained(tmp_path):
@@ -20,7 +21,7 @@ def test_pi_run_bundle_is_self_contained(tmp_path):
         env=env,
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=patience(30),
     )
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout.strip() == 'ok'

@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from tests.support import compiler  # noqa: F401 (fixture)
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -25,9 +26,9 @@ def test_jo_orders_a_dewy_enumeration_by_position(compiler, tmp_path, release): 
     for source in (FIXTURES / 'enum_order_jo.jo', twin):
         binary = tmp_path / source.stem
         built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                               capture_output=True, text=True, timeout=120)
+                               capture_output=True, text=True, timeout=patience(120))
         assert built.returncode == 0, built.stdout + built.stderr
-        ran = subprocess.run([binary], capture_output=True, text=True, timeout=60)
+        ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(60))
         assert ran.returncode == 0, ran.stdout + ran.stderr
         outputs.append(ran.stdout)
     assert outputs == [EXPECTED, EXPECTED]

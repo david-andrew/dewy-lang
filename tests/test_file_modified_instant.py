@@ -4,6 +4,7 @@ import os
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 SOURCE = '''main = ():>void => {
     let t = p"stamped.txt".modified
@@ -19,6 +20,6 @@ def test_modified_is_an_instant_with_the_files_nanoseconds(compiler, tmp_path): 
     stamped.write_text('x')
     os.utime(stamped, ns=(1_700_000_000_000_000_000, 1_700_000_000_123_456_789))
     (tmp_path / 'main.dewy').write_text(SOURCE)
-    ran = subprocess.run([compiler, 'run', 'main.dewy'], text=True, capture_output=True, timeout=120, cwd=tmp_path)
+    ran = subprocess.run([compiler, 'run', 'main.dewy'], text=True, capture_output=True, timeout=patience(120), cwd=tmp_path)
     assert ran.returncode == 0, ran.stderr
     assert ran.stdout.splitlines() == ['true', 'true', 'true'], ran.stdout + ran.stderr

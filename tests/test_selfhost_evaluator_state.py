@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from tests.support import compiler  # noqa: F401
 from tests import leaf_oracle
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -55,8 +56,8 @@ def test_evaluator_state_twins(compiler, tmp_path, release):  # noqa: F811
         source, binary = tmp_path / 'driver.jo', tmp_path / 'driver'
         source.write_text(f"use '{module}'\n" + DRIVER)
         built = subprocess.run([compiler, 'build', source, '-o', binary, *(['--release'] if release else [])],
-                               capture_output=True, text=True, timeout=90)
+                               capture_output=True, text=True, timeout=patience(90))
         assert built.returncode == 0, built.stdout + built.stderr
-        ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+        ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
         assert ran.returncode == 0, ran.stdout + ran.stderr
         assert ran.stdout == EXPECTED

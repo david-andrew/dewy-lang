@@ -5,6 +5,7 @@ and called as a method; a member is no bare name of the importer, so it shadows 
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 FREE = '''Box:type = <T>[items:array<T>]
 get = <T>(b:Box<T> i:int64):>T | none => if 0 <=? i and i <? b.items.length { b.items[i] } else { none }
@@ -31,7 +32,7 @@ main = () => {
 def run(compiler, tmp_path, box, verb):
     (tmp_path / 'box.dewy').write_text(box)
     (tmp_path / 'main.dewy').write_text(MAIN)
-    return subprocess.run([compiler, verb, 'main.dewy'], text=True, capture_output=True, timeout=120, cwd=tmp_path)
+    return subprocess.run([compiler, verb, 'main.dewy'], text=True, capture_output=True, timeout=patience(120), cwd=tmp_path)
 
 
 def test_free_function_of_the_library_type(compiler, tmp_path):

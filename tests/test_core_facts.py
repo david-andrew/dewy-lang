@@ -7,6 +7,7 @@ import pytest
 
 from tools.cases import match_patterns
 from tests.support import ROOT, compiler  # noqa: F401
+from tests.waiting import patience
 
 CASES = ROOT / 'tests/cases/facts'
 
@@ -20,7 +21,7 @@ def test_scalar_fact_erasure(compiler, tmp_path, release):
         source.write_text(original if assertions else re.sub(r'^.*\$assert.*$', '', original, flags=re.M))
         built = subprocess.run([compiler, 'build', source, '-o', tmp_path / 'program', '--ir',
                                 *(['--release'] if release else [])],
-                               text=True, capture_output=True, timeout=30)
+                               text=True, capture_output=True, timeout=patience(30))
         assert built.returncode == 0, built.stdout + built.stderr
         body = re.search(r'^fn f_kernel_.*?\n(.*?)(?=^fn |\Z)', built.stdout, re.M | re.S)
         assert body, 'keep the kernel emitted for an instruction-for-instruction comparison'
@@ -33,7 +34,7 @@ def test_scalar_fact_erasure(compiler, tmp_path, release):
                                   'mutable_alias', 'match_arm', 'erased_message', 'budget'])
 def test_scalar_fact_check_diagnostics(compiler, name):
     result = subprocess.run([compiler, 'check', CASES / f'{name}.dewy'],
-                            text=True, capture_output=True, timeout=30)
+                            text=True, capture_output=True, timeout=patience(30))
     assert result.returncode != 0
     patterns = (CASES / f'{name}.err').read_text().splitlines()
     assert not match_patterns(patterns, result.stdout + result.stderr), result.stdout + result.stderr
@@ -53,7 +54,7 @@ def test_scalar_fact_internal_policy(compiler, tmp_path, command, name, expected
     if command == 'build':
         arguments += ['-o', tmp_path / 'program']
     result = subprocess.run(arguments,
-                            text=True, capture_output=True, timeout=30)
+                            text=True, capture_output=True, timeout=patience(30))
     if expected:
         assert result.returncode != 0
         assert expected in result.stdout + result.stderr, result.stdout + result.stderr
@@ -66,7 +67,7 @@ def test_scalar_fact_erased_capture(compiler, tmp_path, release):
     built = subprocess.run([compiler, 'build', CASES / 'erased_capture.dewy',
                             '-o', tmp_path / 'program', '--ir',
                             *(['--release'] if release else [])],
-                           text=True, capture_output=True, timeout=30)
+                           text=True, capture_output=True, timeout=patience(30))
     assert built.returncode != 0
     assert 'erased operand would introduce a runtime capture' in built.stderr
     assert not re.search(r'^fn ', built.stdout, re.M), 'failed erasure proof reached lowering'

@@ -5,6 +5,7 @@ import subprocess
 import pytest
 
 from tests.support import Scripts, compiler  # noqa: F401
+from tests.waiting import patience
 
 
 NARROW_REJECT = {
@@ -117,7 +118,7 @@ def check_program(compiler, tmp_path, source, expected, mode):
     if mode.startswith('wasm'):
         flags += ['--target', 'wasm32']
     built = subprocess.run([compiler, 'build', path, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=patience(30))
     if expected is None:
         assert built.returncode != 0, 'invalid stored refinement was accepted'
         assert 'error:' in built.stderr, built.stderr
@@ -133,7 +134,7 @@ def check_program(compiler, tmp_path, source, expected, mode):
         runner = tmp_path / 'optional.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode == 0, ran.stderr
     assert ran.stdout == expected
 

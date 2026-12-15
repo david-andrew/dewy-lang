@@ -7,6 +7,7 @@ import pytest
 
 from tests.support import compiler  # noqa: F401
 from tests import leaf_oracle
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -63,9 +64,9 @@ def test_selfhost_dewy_parser_match_jo(compiler, tmp_path, release):
         source.write_text(driver.replace("use '../../../", f"use '{ROOT}/"))
         binary = source.with_suffix('')
         run = subprocess.run([compiler, 'build', source, '-o', binary, *(['--release'] if release else [])],
-                             capture_output=True, text=True, timeout=120)
+                             capture_output=True, text=True, timeout=patience(120))
         assert run.returncode == 0, run.stdout + run.stderr
-        run = subprocess.run([binary, data, steps], capture_output=True, text=True, timeout=60)
+        run = subprocess.run([binary, data, steps], capture_output=True, text=True, timeout=patience(60))
         assert run.returncode == 0, run.stdout + run.stderr
         assert run.stdout.splitlines() == expected
         results.append(run.stdout)
@@ -79,6 +80,6 @@ def test_selfhost_dewy_parser_ships_dewy(compiler, tmp_path):
     # Enter the cold word-operator name path and flush its original diagnostic.
     source = tmp_path / 'word-name.dewy'
     source.write_text('let in=1\nprintl(in + 1)\n')
-    run = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=60)
+    run = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=patience(60))
     assert run.returncode != 0
     assert '`in` is a word operator, not a name' in run.stdout + run.stderr

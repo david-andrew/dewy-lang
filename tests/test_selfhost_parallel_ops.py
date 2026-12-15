@@ -8,6 +8,7 @@ from tests.support import ROOT, compiler  # noqa: F401
 from tests.selfhost_expr_double import compare_leaf
 from tests.selfhost_lower_double import modules_for
 from tools.cores import on_cores
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -42,6 +43,6 @@ def test_parallel_ops_twins(compiler, tmp_path, monkeypatch, optimized):
                                                 flags=('--release',) if optimized else ()))
     assert image == output.read_bytes() + b'\n'
     for workers in (1, 2):
-        ran = subprocess.run(on_cores([output], workers), capture_output=True, timeout=30)
+        ran = subprocess.run(on_cores([output], workers), capture_output=True, timeout=patience(30))
         assert ran.returncode == 0, ran.stderr
         assert ran.stdout == b'21\n6 12\n-5 2\n'

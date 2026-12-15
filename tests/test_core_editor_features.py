@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from tests.test_core_editor import Client as EditorClient
+from tests.waiting import patience
 
 
 class Client(EditorClient):
@@ -326,7 +327,7 @@ def test_vscode_compiler_discovery(tmp_path):
     root = Path(__file__).resolve().parents[1]
     result = subprocess.run([node, root / 'tests/fixtures/core_editor/discovery.cjs',
                              root / 'editors/vscode/compiler.js', tmp_path],
-                            capture_output=True, text=True, timeout=20, check=False)
+                            capture_output=True, text=True, timeout=patience(20), check=False)
     assert result.returncode == 0, result.stdout + result.stderr
     assert 'compiler discovery: setting, bundled, installed and PATH passed' in result.stdout
 

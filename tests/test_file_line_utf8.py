@@ -6,6 +6,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler
+from tests.waiting import patience
 
 PROGRAM = r'''main = () => {
     let argv = args()
@@ -33,7 +34,7 @@ def lines_program(compiler, tmp_path, request):
     binary = tmp_path / 'lines'
     flags = ['--release'] if request.param == 'release' else []
     built = subprocess.run([compiler, 'build', source, *flags, '-o', binary],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stdout + built.stderr
     return binary
 
@@ -48,6 +49,6 @@ def lines_program(compiler, tmp_path, request):
 def test_file_line_utf8(lines_program, tmp_path, data, expected):
     path = tmp_path / 'input.txt'
     path.write_bytes(data)
-    ran = subprocess.run([lines_program, path], capture_output=True, timeout=20)
+    ran = subprocess.run([lines_program, path], capture_output=True, timeout=patience(20))
     assert ran.returncode == 0, ran.stderr
     assert ran.stdout.decode() == expected

@@ -5,6 +5,7 @@ import pytest
 
 from tests.support import ROOT, compiler  # noqa: F401
 from tests import leaf_oracle
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -49,9 +50,9 @@ main = ():
 ''')
         built = subprocess.run([compiler, 'build', source, '-o', binary,
                                 *(['--release'] if release else [])],
-                               capture_output=True, text=True, timeout=90)
+                               capture_output=True, text=True, timeout=patience(90))
         assert built.returncode == 0, built.stdout + built.stderr
-        ran = subprocess.run([binary], capture_output=True, timeout=45)
+        ran = subprocess.run([binary], capture_output=True, timeout=patience(45))
         assert ran.returncode == 0, ran.stdout[-2000:] + ran.stderr
         outputs.append(ran.stdout)
     assert outputs[0].endswith(b'ok\n')

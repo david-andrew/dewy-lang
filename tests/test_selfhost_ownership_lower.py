@@ -5,6 +5,7 @@ from tests.support import ROOT, compiler  # noqa: F401
 from tests.selfhost_expr_double import compare_leaf
 from tests.selfhost_lower_double import modules_for
 import pytest
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -34,6 +35,6 @@ main = ():
             image = compare_leaf(compiler, tmp_path, False, driver,
                                  extra_stems=('ownership_lower',), jo_doubles=modules)
             assert image == output.read_bytes() + b'\n', (case, release)
-            ran = subprocess.run([output], capture_output=True, timeout=30)
+            ran = subprocess.run([output], capture_output=True, timeout=patience(30))
             assert ran.returncode == status, (case, release, ran.stderr)
             assert ran.stdout == source.with_suffix('.out').read_bytes(), (case, release)

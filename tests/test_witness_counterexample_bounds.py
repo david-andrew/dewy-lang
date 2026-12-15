@@ -8,6 +8,7 @@ import pytest
 from tests.selfhost_facts_double import compare_facts
 from tests.support import ROOT, compiler
 from tests import leaf_oracle
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -38,8 +39,8 @@ def test_witness_difference_oracle(compiler, tmp_path, extension):
     path.write_text(source)
     binary = tmp_path / 'predicate'
     built = subprocess.run([compiler, 'build', path, '-o', binary],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stderr
-    run = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    run = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert run.returncode == 0, run.stderr
     assert run.stdout.splitlines() == [str(x - y <= limit).lower() for x, y, limit in cases]

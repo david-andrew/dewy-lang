@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from tests.support import Scripts, compiler  # noqa: F401 (fixture)
+from tests.waiting import patience
 
 BROWSER_HARNESS = r"""
 const fs = require('node:fs');
@@ -133,7 +134,7 @@ def build_and_run_browser(
     flags = ['--release'] if release else []
     built = subprocess.run(
         [compiler, 'build', str(src), '-o', str(out), '--target', 'wasm32', *flags],
-        capture_output=True, text=True, timeout=120, check=False,
+        capture_output=True, text=True, timeout=patience(120), check=False,
     )
     assert built.returncode == 0, built.stdout + built.stderr
     page = out.with_suffix('.html')
@@ -145,7 +146,7 @@ def build_and_run_browser(
     harness.write_text(BROWSER_HARNESS)
     ran = subprocess.run(
         [node, str(harness), str(script_file), search, str(clock_step_ms)],
-        capture_output=True, text=True, timeout=60, check=False,
+        capture_output=True, text=True, timeout=patience(60), check=False,
     )
     assert ran.returncode == 0, ran.stderr
     return json.loads(ran.stdout)

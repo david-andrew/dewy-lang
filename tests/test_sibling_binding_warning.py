@@ -2,6 +2,7 @@
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 FAMILY = '''Shape:type=type of any & [name:string='shape']
 Circle:type=type of Shape & [r:int64]
@@ -12,7 +13,7 @@ Square:type=type of Shape & [s:int64]
 def check(compiler, tmp_path, body):  # noqa: F811
     source = tmp_path / 'main.dewy'
     source.write_text(FAMILY + 'main=()=>{\n' + body + '}\n')
-    checked = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=60, check=False)
+    checked = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=patience(60), check=False)
     assert checked.returncode == 0, checked.stdout + checked.stderr
     return [line for line in checked.stderr.splitlines() if 'warning:' in line]
 

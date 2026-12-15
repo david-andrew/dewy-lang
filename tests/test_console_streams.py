@@ -5,6 +5,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 # (programs that keep runtime checks for their unproven obligations)
 RUNTIME_CHECKS = '$runtime_checks\n\n'
@@ -23,7 +24,7 @@ count=():>int64=>{calls[0]+=1 printl("evaluated") return calls[0]}
 def run(binary, **extra):
     env = {k: v for k, v in os.environ.items() if k not in ('NO_COLOR', 'FORCE_COLOR', 'CLICOLOR_FORCE')}
     env.update(extra)
-    return subprocess.run([binary], capture_output=True, text=True, timeout=10, env=env, check=False)
+    return subprocess.run([binary], capture_output=True, text=True, timeout=patience(10), env=env, check=False)
 
 
 @pytest.mark.parametrize('release', [False, True], ids=['debug', 'release'])
@@ -33,7 +34,7 @@ def test_console_streams(compiler, tmp_path, release):  # noqa: F811
     binary = tmp_path / 'console'
     flags = ['--release'] if release else []
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags], capture_output=True,
-                           text=True, timeout=60, check=False)
+                           text=True, timeout=patience(60), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     plain = run(binary)
     if release:
@@ -52,6 +53,6 @@ def test_console_color_override(compiler, tmp_path):  # noqa: F811
     source.write_text('console.color="always"\nmain=()=>console.error("red")\n')
     binary = tmp_path / 'color'
     built = subprocess.run([compiler, 'build', source, '-o', binary], capture_output=True,
-                           text=True, timeout=60, check=False)
+                           text=True, timeout=patience(60), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     assert run(binary, NO_COLOR='1').stderr == '\x1b[31mred\x1b[0m\n'

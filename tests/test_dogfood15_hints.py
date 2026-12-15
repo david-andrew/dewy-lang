@@ -2,12 +2,13 @@
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def check(compiler, tmp_path, source):
     path = tmp_path / 'hint.dewy'
     path.write_text(source)
-    checked = subprocess.run([compiler, 'check', path], text=True, capture_output=True, timeout=60)
+    checked = subprocess.run([compiler, 'check', path], text=True, capture_output=True, timeout=patience(60))
     assert checked.returncode != 0
     return checked.stdout + checked.stderr
 

@@ -9,6 +9,7 @@ import pytest
 
 from tests.support import compiler  # noqa: F401
 from tests.test_core_editor import Client
+from tests.waiting import patience
 
 MESSAGE = 'this exact value grows each iteration'
 
@@ -90,7 +91,7 @@ main=():>void=>{
 
 def warnings_of(compiler, path):  # noqa: F811
     checked = subprocess.run([compiler, 'check', path], capture_output=True, text=True,
-                             timeout=60, check=False)
+                             timeout=patience(60), check=False)
     assert checked.returncode == 0, checked.stdout + checked.stderr
     return [line for line in checked.stderr.splitlines() if MESSAGE in line]
 
@@ -107,7 +108,7 @@ def test_growing_values_warn(compiler, tmp_path):  # noqa: F811
     assert lines == expected and len(expected) == 6, found
     assert all('annotate `float64` (or another explicit representation)' in line for line in found)
     run = subprocess.run([compiler, 'run', source], capture_output=True, text=True,
-                         timeout=60, check=False)
+                         timeout=patience(60), check=False)
     assert run.returncode == 0, run.stdout + run.stderr
     output = run.stdout.splitlines()
     # (never switched: still exact, printed as written)

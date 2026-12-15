@@ -4,6 +4,7 @@ import subprocess
 
 from tests.repl_pty import run_repl
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def prompt(compiler, tmp_path, text, name):
@@ -52,13 +53,13 @@ def test_imports_resolve_from_the_file_directory(compiler, tmp_path):
 
 def test_missing_file_is_refused(compiler, tmp_path):
     ran = subprocess.run([compiler, '-i', 'nope.dewy'], cwd=tmp_path, capture_output=True,
-                         text=True, timeout=30, check=False, stdin=subprocess.DEVNULL)
+                         text=True, timeout=patience(30), check=False, stdin=subprocess.DEVNULL)
     assert ran.returncode == 1 and "cannot read 'nope.dewy'" in ran.stderr, ran.stderr
 
 
 def test_piped_input_reaches_the_prompt(compiler, tmp_path):
     (tmp_path / 'a.dewy').write_text('base = 21\ntwice = (x:int) => 2x\n')
     ran = subprocess.run([compiler, '-i', 'a.dewy'], cwd=tmp_path, input='twice(base)\n:quit\n',
-                         capture_output=True, text=True, timeout=60, check=False,
+                         capture_output=True, text=True, timeout=patience(60), check=False,
                          env={**os.environ, 'TMPDIR': str(tmp_path), 'DEWY_REPL_HISTORY': ''})
     assert ran.returncode == 0 and ran.stdout.splitlines() == ['42'], ran.stdout + ran.stderr

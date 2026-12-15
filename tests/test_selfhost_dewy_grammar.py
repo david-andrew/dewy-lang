@@ -14,6 +14,7 @@ import pytest
 from tests.support import compiler  # noqa: F401 (fixture)
 from tests.enumerations import dewy_enumerations
 from tests import leaf_oracle
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -295,7 +296,7 @@ def corpus(seed=14):
 
 def build(compiler, source, binary, release):
     built = subprocess.run([compiler, 'build', source, '-o', binary, *(['--release'] if release else [])],
-                           capture_output=True, text=True, timeout=120)
+                           capture_output=True, text=True, timeout=patience(120))
     assert built.returncode == 0, built.stdout + built.stderr
     return binary
 
@@ -351,7 +352,7 @@ def test_selfhost_dewy_grammar_match_jo(compiler, tmp_path, release):
         source = tmp_path / f'driver-{module.replace(".", "-")}.jo'
         source.write_text(driver.replace(twin, f"use '{ROOT / 'compiler' / module}'").replace("use '../../../", f"use '{ROOT}/"))
         binary = build(compiler, source, tmp_path / source.stem, release)
-        ran = subprocess.run([binary, questions], capture_output=True, text=True, timeout=60)
+        ran = subprocess.run([binary, questions], capture_output=True, text=True, timeout=patience(60))
         assert ran.returncode == 0, ran.stdout + ran.stderr
         outputs.append(ran.stdout)
     got = outputs[0].split('\n')
@@ -374,9 +375,9 @@ def test_selfhost_dewy_grammar_ships_dewy(compiler, tmp_path):
                     "    printl('{fmt\'>4\'(x)}|{fmt\'.2f\'(s[1])}|{['a:b' 'c'][0]}')\n"
                     "    printl([1 2 3].map((* 2)))\n"
                     "}\n")
-    ran = subprocess.run([compiler, 'run', main], capture_output=True, text=True, timeout=60)
+    ran = subprocess.run([compiler, 'run', main], capture_output=True, text=True, timeout=patience(60))
     assert ran.returncode == 0 and ran.stdout == '33\ntrue\n   3|2.50|a:b\n[2 4 6]\n', ran.stdout + ran.stderr
     main.write_text("main=():>void=>{\n    let f=(x:int64):>int64=>x\n    printl(f(2)f(3))\n}\n")
-    checked = subprocess.run([compiler, 'check', main], capture_output=True, text=True, timeout=60)
+    checked = subprocess.run([compiler, 'check', main], capture_output=True, text=True, timeout=patience(60))
     assert checked.returncode != 0
     assert 'a call result is not a coefficient' in checked.stdout + checked.stderr

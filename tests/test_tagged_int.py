@@ -5,6 +5,7 @@ import pytest
 
 from tests.test_core import compiler
 from tests.test_int_semantics import int_program, run
+from tests.waiting import patience
 
 
 @pytest.mark.parametrize('op,x,y', [
@@ -45,7 +46,7 @@ main = () -> int:
     binary = tmp_path / 'layout'
     built = subprocess.run([compiler, 'build', source, '-o', binary,
                             *(['--release'] if release else [])],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stderr
-    result = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    result = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert result.returncode == 0, result.stderr

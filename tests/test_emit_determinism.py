@@ -8,6 +8,7 @@ import pytest
 from tests.support import compiler, ROOT  # noqa: F401
 from tests.selfhost_lsp_double import leaf_compilers
 from tools.compiler.speed import generate_dewy
+from tests.waiting import patience
 
 
 def outputs(binary, source, target, flags=(), extra=None, command='build'):
@@ -16,7 +17,7 @@ def outputs(binary, source, target, flags=(), extra=None, command='build'):
     args = [str(binary), command, str(source), *flags]
     if command == 'build':
         args += ['-o', str(target)]
-    run = subprocess.run(args, env=env, capture_output=True, timeout=120)
+    run = subprocess.run(args, env=env, capture_output=True, timeout=patience(120))
     assert run.returncode == 0, run.stderr
     return run.stdout, run.stderr, target.read_bytes() if command == 'build' else b''
 
@@ -81,7 +82,7 @@ def test_parallel_diagnostics_repeat(compiler, tmp_path):
     env = dict(os.environ, DEWY_CORE_LIB=str(ROOT / 'lib'), DEWY_EMIT_WORKERS='2',
                DEWY_EMIT_FORCE='1', DISPLAY='', WAYLAND_DISPLAY='', DEWY_NO_AUDIO='1')
     runs = [subprocess.run([compiler, 'build', source, '-o', tmp_path / 'bad'],
-                           capture_output=True, env=env, timeout=60) for _ in range(2)]
+                           capture_output=True, env=env, timeout=patience(60)) for _ in range(2)]
     assert runs[0].returncode != 0
     assert (runs[0].returncode, runs[0].stdout, runs[0].stderr) == (
         runs[1].returncode, runs[1].stdout, runs[1].stderr)

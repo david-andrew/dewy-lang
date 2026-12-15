@@ -2,6 +2,7 @@
 import subprocess
 
 from tests.support import ROOT, compiler  # noqa: F401
+from tests.waiting import patience
 
 DRIVER = r'''
 types: TypeInfo[] = [TypeInfo()]
@@ -39,8 +40,8 @@ def test_rehash_leaves_out_values(compiler, tmp_path):  # noqa: F811
         (tmp_path / f'{stem}.dewy').write_text((ROOT / f'compiler/{stem}.dewy').read_text())
     source, binary = tmp_path / 'driver.jo', tmp_path / 'driver'
     source.write_text("use 'checker_types.dewy'\nuse 'type_intern.dewy'\n" + DRIVER)
-    built = subprocess.run([compiler, 'build', source, '-o', binary], capture_output=True, text=True, timeout=90)
+    built = subprocess.run([compiler, 'build', source, '-o', binary], capture_output=True, text=True, timeout=patience(90))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=60)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(60))
     assert ran.returncode == 0, ran.stdout[-3000:] + ran.stderr
     assert ran.stdout == 'ok\n'

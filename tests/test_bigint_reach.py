@@ -9,6 +9,7 @@ import subprocess
 import pytest
 
 from tests.support import ROOT, compiler  # noqa: F401
+from tests.waiting import patience
 
 SOURCE_ROW = re.compile(r'^source: (?:root|library) -?\d+ (\S.*)$', re.M)
 
@@ -54,7 +55,7 @@ def build(compiler, tmp_path, source, library=None):
     path.write_text(source)
     env = dict(os.environ, **({'DEWY_CORE_LIB': str(library)} if library else {}))
     return subprocess.run([compiler, 'build', '--time', path, '-o', tmp_path / 'program'],
-                          env=env, capture_output=True, text=True, timeout=120)
+                          env=env, capture_output=True, text=True, timeout=patience(120))
 
 
 def loaded(result):
@@ -84,7 +85,7 @@ def test_unbounded_int_loads_bigint(compiler, tmp_path):
     result = build(compiler, tmp_path, ADDS)
     assert result.returncode == 0, result.stderr
     assert {'bigint.dewy', 'math_runtime.jo'} <= loaded(result)
-    run = subprocess.run([tmp_path / 'program'], capture_output=True, text=True, timeout=60)
+    run = subprocess.run([tmp_path / 'program'], capture_output=True, text=True, timeout=patience(60))
     assert run.returncode == 0, run.stderr
 
 
@@ -93,7 +94,7 @@ def test_unbounded_int_loads_bigint(compiler, tmp_path):
 def test_slow_paths_reach_only_their_code(compiler, tmp_path, source, unreached):
     result = build(compiler, tmp_path, source, poisoned(tmp_path, unreached))
     assert result.returncode == 0, result.stderr
-    run = subprocess.run([tmp_path / 'program'], capture_output=True, text=True, timeout=60)
+    run = subprocess.run([tmp_path / 'program'], capture_output=True, text=True, timeout=patience(60))
     assert run.returncode == 0, run.stderr
 
 
@@ -120,7 +121,7 @@ OPERATIONS = '''main = ():>void => {
 def test_slow_operations_match_python(compiler, tmp_path):
     result = build(compiler, tmp_path, OPERATIONS)
     assert result.returncode == 0, result.stderr
-    run = subprocess.run([tmp_path / 'program'], capture_output=True, text=True, timeout=60)
+    run = subprocess.run([tmp_path / 'program'], capture_output=True, text=True, timeout=patience(60))
     assert run.returncode == 0, run.stderr
     xs = [123456789012345678901234567890, -98765432109876543210987654321098765432109876543210, 4611686018427387903, -7]
     expected = ''.join(f'{a + b} {a - b} {a * b} {a // b} {a % b} {a & b} {a | b} {a ^ b} {str(a < b).lower()}\n'

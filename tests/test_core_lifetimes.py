@@ -5,6 +5,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler, run_value_batch, Scripts, target_name
+from tests.waiting import patience
 
 MAKE = 'from p"@lib/core/rt.jo" import alloc_count\nmake=(n:int64):>string=>"value={n}"\n'
 EXIT = '{if stop return 42; make(2)}'
@@ -159,7 +160,7 @@ def test_core_abandoned_implementation_values(compiler, tmp_path, target, flags)
     source.write_text('\n'.join(declarations) + '\n')
     binary = tmp_path / 'construction'
     built = subprocess.run([compiler, 'build', source, '-o', binary, '--target', target_name(target), *flags],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
     command = [binary]
     if target == 'wasm':
@@ -171,5 +172,5 @@ def test_core_abandoned_implementation_values(compiler, tmp_path, target, flags)
         runner = tmp_path / 'construction.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode == 42, (ran.returncode, ran.stdout, ran.stderr)

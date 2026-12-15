@@ -4,6 +4,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 PROGRAM = r'''
@@ -58,8 +59,8 @@ def test_file_durability(compiler, tmp_path, mode):
     source.write_text(PROGRAM)
     binary = tmp_path / 'durable'
     args = [compiler, 'build', source, '-o', binary] + (['--release'] if mode == 'release' else [])
-    built = subprocess.run(args, capture_output=True, text=True, timeout=120)
+    built = subprocess.run(args, capture_output=True, text=True, timeout=patience(120))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10, cwd=tmp_path)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10), cwd=tmp_path)
     assert (ran.returncode, ran.stdout) == (0, EXPECTED), ran.stderr
     assert (tmp_path / 'store/log').read_bytes() == bytes([1, 2, 3, 4, 5, 0, 255])

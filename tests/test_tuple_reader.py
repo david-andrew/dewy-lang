@@ -3,12 +3,13 @@ tuple, or a ValidationError naming the count, which `or_throw` reports."""
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def run(compiler, tmp_path, text):
     source = tmp_path / 'tuple.dewy'
     source.write_text(text)
-    return subprocess.run([compiler, 'run', source], capture_output=True, text=True, timeout=120)
+    return subprocess.run([compiler, 'run', source], capture_output=True, text=True, timeout=patience(120))
 
 
 def test_tuple_reader_parts_and_failure(compiler, tmp_path):

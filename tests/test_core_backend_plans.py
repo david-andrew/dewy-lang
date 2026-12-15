@@ -7,6 +7,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler
+from tests.waiting import patience
 
 pytestmark = pytest.mark.skipif(platform.machine().lower() not in ('x86_64', 'amd64'),
                                 reason='x64 allocation pressure')
@@ -15,9 +16,9 @@ pytestmark = pytest.mark.skipif(platform.machine().lower() not in ('x86_64', 'am
 def build_run(compiler, source, output, flags):
     env = {**os.environ, 'DEWY_EMIT_WORKERS': '1', 'DEWY_RASTAT': 'v'}
     built = subprocess.run([compiler, 'build', source, *flags, '-o', output],
-                           env=env, capture_output=True, text=True, timeout=60)
+                           env=env, capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stdout + built.stderr
-    run = subprocess.run([output], capture_output=True, text=True, timeout=10)
+    run = subprocess.run([output], capture_output=True, text=True, timeout=patience(10))
     assert run.returncode == 0, run.stdout + run.stderr
     return run.stdout, built.stderr
 

@@ -4,6 +4,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler, run_value_batch, build_exit_batch
+from tests.waiting import patience
 
 
 CASES = {
@@ -94,7 +95,7 @@ main=()=>{
 }'''}
     command, failure = build_exit_batch(compiler, tmp_path, cases, release, target)
     assert command is not None, failure
-    ran = subprocess.run([*command, '0'], capture_output=True, text=True, timeout=15)
+    ran = subprocess.run([*command, '0'], capture_output=True, text=True, timeout=patience(15))
     assert ran.returncode != 0, ran.stdout + ran.stderr
     assert 'argument' in ran.stdout
     assert 'called' not in ran.stdout and 'after' not in ran.stdout

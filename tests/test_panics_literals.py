@@ -4,12 +4,13 @@ literal nonzero denominator. Without it the call may panic."""
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def run(compiler, tmp_path, source, *arguments):
     path = tmp_path / 'program.dewy'
     path.write_text('$runtime_checks=false\n\n' + source)
-    return subprocess.run([compiler, *arguments, path.name], text=True, capture_output=True, timeout=60, cwd=tmp_path)
+    return subprocess.run([compiler, *arguments, path.name], text=True, capture_output=True, timeout=patience(60), cwd=tmp_path)
 
 
 def test_literals_rule_out_failures(compiler, tmp_path):

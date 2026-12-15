@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from tests.support import compiler  # noqa: F401 (fixture)
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -18,7 +19,7 @@ FIXTURES = Path(__file__).resolve().parent / 'fixtures/selfhost'
 def build(compiler, source, binary, release):
     flags = ['--release'] if release else []
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=120)
+                           capture_output=True, text=True, timeout=patience(120))
     assert built.returncode == 0, built.stdout + built.stderr
     return binary
 
@@ -42,7 +43,7 @@ def test_selfhost_base64_matches_jo(compiler, tmp_path, release):
         path = tmp_path / f'in{k}.bin'
         path.write_bytes(blob)
         paths.append(path)
-    ran = subprocess.run([dewy, *paths], capture_output=True, timeout=60)
+    ran = subprocess.run([dewy, *paths], capture_output=True, timeout=patience(60))
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert ran.stdout.decode().split('\n')[:-1] == [base64.b64encode(blob).decode() for blob in data]
 

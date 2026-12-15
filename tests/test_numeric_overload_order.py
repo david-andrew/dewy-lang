@@ -4,6 +4,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 @pytest.mark.parametrize('with_min', [False, True])
@@ -23,6 +24,6 @@ def test_numeric_overload_order(compiler, tmp_path, declarations, expression, wi
     source = tmp_path / 'main.dewy'
     source.write_text(imports + 'main = () => {\n' + before + 'printl(answer())\n}\n')
     ran = subprocess.run([compiler, 'run', source], cwd=tmp_path, text=True,
-                         capture_output=True, timeout=60)
+                         capture_output=True, timeout=patience(60))
     assert ran.returncode == 0, ran.stderr
     assert ran.stdout.splitlines() == ['0.5']

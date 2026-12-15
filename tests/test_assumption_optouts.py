@@ -5,12 +5,13 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def check(compiler, tmp_path, source):
     path = tmp_path / 'main.dewy'
     path.write_text(source)
-    return subprocess.run([compiler, 'check', path], capture_output=True, text=True, timeout=60)
+    return subprocess.run([compiler, 'check', path], capture_output=True, text=True, timeout=patience(60))
 
 
 @pytest.mark.parametrize('expression,setup', [

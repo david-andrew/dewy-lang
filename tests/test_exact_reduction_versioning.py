@@ -6,6 +6,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler
+from tests.waiting import patience
 
 
 PROGRAM = '''
@@ -48,7 +49,7 @@ def test_reduction_guard_and_scalar_fallback(compiler, tmp_path, release):
              (-2**63, 2**63-1, 1), (2**63-1, 2**63-1, 1),
              (-2**63, -2**63, 0), (4, 7, -1), (2**50, 0, 31)]
     for values in cases:
-        outputs = [subprocess.run([b, *map(str, values)], capture_output=True, text=True, timeout=10)
+        outputs = [subprocess.run([b, *map(str, values)], capture_output=True, text=True, timeout=patience(10))
                    for b in binaries]
         assert (outputs[0].returncode == 0) == (outputs[1].returncode == 0), values
         assert outputs[0].stdout == outputs[1].stdout, values

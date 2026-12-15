@@ -5,13 +5,14 @@ import subprocess
 from pathlib import Path
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 CASES = Path(__file__).resolve().parents[1] / 'tests/cases/pure_expression_reuse'
 
 
 def check(compiler, name: str) -> subprocess.CompletedProcess:
     return subprocess.run([compiler, 'check', str(CASES / f'{name}.dewy')],
-                          capture_output=True, text=True, timeout=120)
+                          capture_output=True, text=True, timeout=patience(120))
 
 
 def test_fact_pure_memo_reuses_pure_results(compiler):  # noqa: F811

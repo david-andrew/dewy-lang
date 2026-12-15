@@ -3,6 +3,7 @@ import os
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 PROVED = '''set_level=(l:1|2|3)=>printl(l)
 run=()=>{
@@ -26,7 +27,7 @@ main=()=>run()
 def check(compiler, tmp_path, source):
     path = tmp_path / 'domain.dewy'
     path.write_text(source)
-    return subprocess.run([compiler, '--internal-fact-policy=require-static', 'check', path], text=True, capture_output=True, timeout=30)
+    return subprocess.run([compiler, '--internal-fact-policy=require-static', 'check', path], text=True, capture_output=True, timeout=patience(30))
 
 
 def test_int_domain_proves_conversion(compiler, tmp_path):

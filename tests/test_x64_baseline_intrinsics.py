@@ -1,6 +1,7 @@
 import subprocess
 
 from tests.support import compiler  # noqa: F401 (fixture)
+from tests.waiting import patience
 
 
 def test_x64_baseline_json_fmt_matches_release(compiler, tmp_path):  # noqa: F811
@@ -32,10 +33,10 @@ main=():>void=>{
     release_bin = tmp_path / 'jf_release'
     for binary, flags in [(default_bin, []), (release_bin, ['--release'])]:
         built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                               capture_output=True, text=True, timeout=60)
+                               capture_output=True, text=True, timeout=patience(60))
         assert built.returncode == 0, built.stdout + built.stderr
-    r_def = subprocess.run([default_bin], capture_output=True, text=True, timeout=10)
-    r_rel = subprocess.run([release_bin], capture_output=True, text=True, timeout=10)
+    r_def = subprocess.run([default_bin], capture_output=True, text=True, timeout=patience(10))
+    r_rel = subprocess.run([release_bin], capture_output=True, text=True, timeout=patience(10))
     assert r_def.returncode == 0, r_def.stderr
     assert r_rel.returncode == 0, r_rel.stderr
     assert r_def.stdout == r_rel.stdout
@@ -77,10 +78,10 @@ main = ():
     release_bin = tmp_path / 'je_release'
     for binary, flags in [(default_bin, []), (release_bin, ['--release'])]:
         built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                               capture_output=True, text=True, timeout=60)
+                               capture_output=True, text=True, timeout=patience(60))
         assert built.returncode == 0, built.stdout + built.stderr
-    r_def = subprocess.run([default_bin], capture_output=True, text=True, timeout=10)
-    r_rel = subprocess.run([release_bin], capture_output=True, text=True, timeout=10)
+    r_def = subprocess.run([default_bin], capture_output=True, text=True, timeout=patience(10))
+    r_rel = subprocess.run([release_bin], capture_output=True, text=True, timeout=patience(10))
     assert r_def.returncode == 0, r_def.stderr
     assert r_rel.returncode == 0, r_rel.stderr
     assert r_def.stdout == r_rel.stdout

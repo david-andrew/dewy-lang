@@ -7,13 +7,14 @@ import subprocess
 import pytest
 
 from tests.support import ROOT, compiler  # noqa: F401
+from tests.waiting import patience
 
 CASES = sorted([*(ROOT / 'tests/cases/definite').glob('*.dewy'),
                 *(ROOT / 'tests/cases/global').glob('unset_*.dewy')])
 
 
 def check(compiler, path):  # noqa: F811
-    return subprocess.run([compiler, 'check', str(path)], capture_output=True, text=True, timeout=60, check=False)
+    return subprocess.run([compiler, 'check', str(path)], capture_output=True, text=True, timeout=patience(60), check=False)
 
 
 @pytest.mark.parametrize('case', CASES, ids=lambda p: f'{p.parent.name}/{p.stem}')

@@ -10,6 +10,7 @@ import subprocess
 import pytest
 
 from tests.support import build_case_batch, compiler  # noqa: F401
+from tests.waiting import patience
 
 
 RUNTIME_CASES = {
@@ -228,7 +229,7 @@ def test_generators_fusion_runtime(compiler, tmp_path, target, release):
     body = [f'case_{i}()' for i in range(len(RUNTIME_CASES))]
     cmd, err = build_case_batch(compiler, tmp_path, RUNTIME_CASES, body, release, target)
     assert cmd is not None, err
-    run = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    run = subprocess.run(cmd, capture_output=True, text=True, timeout=patience(30))
     assert run.returncode == 0, run.stdout + run.stderr
 
 
@@ -266,9 +267,9 @@ main = ():>void => {
         src = tmp_path / f'{name}.dewy'
         exe = tmp_path / name
         src.write_text(code)
-        res = subprocess.run([compiler, 'build', '--release', src, '-o', exe], capture_output=True, text=True, timeout=30)
+        res = subprocess.run([compiler, 'build', '--release', src, '-o', exe], capture_output=True, text=True, timeout=patience(30))
         assert res.returncode == 0, res.stdout + res.stderr
-        run = subprocess.run([exe], capture_output=True, text=True, timeout=30)
+        run = subprocess.run([exe], capture_output=True, text=True, timeout=patience(30))
         assert run.returncode == 0, run.stdout + run.stderr
         dis = subprocess.run(['objdump', '-d', exe], capture_output=True, text=True, check=True).stdout
         main_dis = dis.split('<main>:')[1].split('\n\n')[0]

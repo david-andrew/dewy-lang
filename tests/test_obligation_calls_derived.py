@@ -6,6 +6,7 @@ import re
 import subprocess
 
 from tests.support import ROOT, compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def test_the_wrapping_power_is_not_in_the_hand_list():
@@ -20,10 +21,10 @@ def test_an_unlisted_obligation_call_is_still_proved(compiler, tmp_path):  # noq
     program = tmp_path / 'power.dewy'
     program.write_text("power = (b:int64<overflow='wrap'> k:int64):>int64<overflow='wrap'> => b ^ k\n"
                        'main = () => printl(power(3 args.length - 2))\n')
-    result = subprocess.run([compiler, 'check', program], capture_output=True, text=True, timeout=60)
+    result = subprocess.run([compiler, 'check', program], capture_output=True, text=True, timeout=patience(60))
     assert result.returncode != 0
     assert 'cannot prove the exponent is >= 0' in result.stderr, result.stderr
     program.write_text("power = (b:int64<overflow='wrap'> k:int64):>int64<overflow='wrap'> => if k >=? 0 { b ^ k } else { 0 }\n"
                        'main = () => printl(power(3 args.length - 2))\n')
-    result = subprocess.run([compiler, 'check', program], capture_output=True, text=True, timeout=60)
+    result = subprocess.run([compiler, 'check', program], capture_output=True, text=True, timeout=patience(60))
     assert result.returncode == 0, result.stderr

@@ -4,6 +4,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 # (programs that keep runtime checks for their unproven obligations)
 RUNTIME_CHECKS = '$runtime_checks\n\n'
@@ -29,7 +30,7 @@ def test_difference_join(compiler, tmp_path, body, success):
     source = tmp_path / 'relations.dewy'
     source.write_text('probe=(a:int64 b:int64 c:int64 flag:bool)=>{' + body + '}\n'
                       'main=()=>probe(1 2 3 true)\n')
-    result = subprocess.run([compiler, 'check', source], text=True, capture_output=True, timeout=30)
+    result = subprocess.run([compiler, 'check', source], text=True, capture_output=True, timeout=patience(30))
     assert (result.returncode == 0) == success, result.stdout + result.stderr
     if not success:
         assert 'assertion' in result.stderr, result.stderr
@@ -47,7 +48,7 @@ def test_difference_join(compiler, tmp_path, body, success):
 def test_loop_validation(compiler, tmp_path, body, success):
     source = tmp_path / 'loops.dewy'
     source.write_text(('$runtime_checks\n\n') + ('probe=(flag:bool)=>{' + body + '}\nmain=()=>probe(false)\n'))
-    result = subprocess.run([compiler, 'check', source], text=True, capture_output=True, timeout=30)
+    result = subprocess.run([compiler, 'check', source], text=True, capture_output=True, timeout=patience(30))
     assert (result.returncode == 0) == success, result.stdout + result.stderr
     if not success:
         assert 'assertion' in result.stderr, result.stderr
@@ -60,7 +61,7 @@ def test_loop_validation(compiler, tmp_path, body, success):
 def test_loop_invalidations(compiler, tmp_path, body):
     source = tmp_path / 'invalidated.dewy'
     source.write_text('probe=(flag:bool)=>{' + body + '}\nmain=()=>probe(false)\n')
-    result = subprocess.run([compiler, 'check', source], text=True, capture_output=True, timeout=30)
+    result = subprocess.run([compiler, 'check', source], text=True, capture_output=True, timeout=patience(30))
     assert result.returncode != 0 and 'assertion' in result.stderr, result.stdout + result.stderr
 
 
@@ -82,9 +83,9 @@ main=():>void=>exit(entry()) entry=():>int64=>{
 '''))
     result = subprocess.run([compiler, 'build', source, '-o', tmp_path / 'program',
                              *(['--release'] if release else [])],
-                            text=True, capture_output=True, timeout=30)
+                            text=True, capture_output=True, timeout=patience(30))
     assert result.returncode == 0, result.stdout + result.stderr
-    ran = subprocess.run([tmp_path / 'program'], text=True, capture_output=True, timeout=10)
+    ran = subprocess.run([tmp_path / 'program'], text=True, capture_output=True, timeout=patience(10))
     assert ran.returncode == 0, ran.stderr
 
 
@@ -96,7 +97,7 @@ def test_summary_transfer(compiler, tmp_path, callee, success):
     source = tmp_path / 'effects.dewy'
     source.write_text(callee + '\nprobe=(@x:int64)=>{if x >? 0 {read(@x); $assert x >? 0}}\n'
                       'main=()=>{let x:int64=1; probe(@x)}\n')
-    result = subprocess.run([compiler, 'check', source], text=True, capture_output=True, timeout=30)
+    result = subprocess.run([compiler, 'check', source], text=True, capture_output=True, timeout=patience(30))
     assert (result.returncode == 0) == success, result.stdout + result.stderr
 
 
@@ -115,10 +116,10 @@ def test_strict_index_lane(compiler, tmp_path, stale, release):
     source = tmp_path / 'index.dewy'
     source.write_text(text)
     flags = ['-o', tmp_path / 'program', *(['--release'] if release else [])]
-    ordinary = subprocess.run([compiler, 'build', checked, *flags], text=True, capture_output=True, timeout=30)
+    ordinary = subprocess.run([compiler, 'build', checked, *flags], text=True, capture_output=True, timeout=patience(30))
     assert ordinary.returncode == 0, ordinary.stderr
     # (the default is the strict lane for indexes: no hidden trap)
-    strict = subprocess.run([compiler, 'build', source, *flags], text=True, capture_output=True, timeout=30)
+    strict = subprocess.run([compiler, 'build', source, *flags], text=True, capture_output=True, timeout=patience(30))
     assert strict.returncode != 0, strict.stdout
     assert ('index is not in bounds' if stale else 'cannot prove index is in bounds') in strict.stderr, strict.stderr
 
@@ -143,5 +144,5 @@ main=()=>{let xs:array<int64>=[1]; probe(@xs)}
 def test_loop_hidden_and_exhausted(compiler, tmp_path, source):
     path = tmp_path / 'hidden.dewy'
     path.write_text(source)
-    result = subprocess.run([compiler, 'check', path], text=True, capture_output=True, timeout=30)
+    result = subprocess.run([compiler, 'check', path], text=True, capture_output=True, timeout=patience(30))
     assert result.returncode != 0 and 'assertion' in result.stderr, result.stdout + result.stderr

@@ -8,6 +8,7 @@ import pytest
 
 from tests.support import Scripts, target_name
 from tools.cores import on_cores
+from tests.waiting import patience
 
 # (programs that keep runtime checks for their unproven obligations)
 RUNTIME_CHECKS = '$runtime_checks\n\n'
@@ -96,7 +97,7 @@ def test_core_parallel_values(compiler, tmp_path, name, release, target):
     env = {k: v for k, v in os.environ.items() if not k.startswith('DEWY_')}
     env.update(DEWY_EMIT_WORKERS='1')
     built = subprocess.run([compiler, 'build', source, '--target', target_name(target), '-o', output, *flags],
-                           env=env, capture_output=True, text=True, timeout=30, check=False)
+                           env=env, capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     args = [output]
     if target == 'wasm':
@@ -114,7 +115,7 @@ def test_core_parallel_values(compiler, tmp_path, name, release, target):
         if no_avx:
             env['DEWY_NO_AVX'] = '1'
         result = subprocess.run(on_cores(args, int(threads)), env=env, capture_output=True, text=True,
-                                timeout=15, check=False)
+                                timeout=patience(15), check=False)
         assert result.returncode == 0, result.stdout + result.stderr
 
 
@@ -128,6 +129,6 @@ def test_core_parallel_rejects_shared_writes(compiler, tmp_path, body):
     source = tmp_path / 'invalid.dewy'
     source.write_text(body)
     result = subprocess.run([compiler, 'check', source], capture_output=True,
-                            text=True, timeout=30, check=False)
+                            text=True, timeout=patience(30), check=False)
     assert result.returncode != 0
     assert 'parallel_range' in result.stderr and 'total' in result.stderr, result.stderr

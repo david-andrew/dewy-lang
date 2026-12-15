@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from tools import core
+from tests.waiting import patience
 
 
 @pytest.mark.parametrize('phase,status,code,output,expected', [
@@ -347,7 +348,7 @@ def test_core_checkout_launcher(tmp_path, arguments, linked):
         entry = launcher
     with subprocess.Popen([entry, *arguments], cwd=caller, stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:
-        output, errors = process.communicate('editor protocol bytes', timeout=10)
+        output, errors = process.communicate('editor protocol bytes', timeout=patience(10))
         assert process.returncode == 0, errors
         assert json.loads(output) == [arguments, str(caller), 'editor protocol bytes', process.pid]
         assert errors == 'building current compiler\n'
@@ -360,7 +361,7 @@ def test_core_checkout_launcher_stops_on_build_failure(tmp_path):
     shutil.copy2(Path(__file__).resolve().parents[1] / 'tools/dewy', launcher)
     (tool_dir / 'core.py').write_text('def toolchain():\n    raise RuntimeError("rebuild failed")\n')
     ran = subprocess.run([launcher, 'lsp'], cwd=tmp_path, capture_output=True,
-                         text=True, timeout=10, check=False)
+                         text=True, timeout=patience(10), check=False)
     assert ran.returncode == 1
     assert ran.stdout == ''
     assert ran.stderr == 'dewy development: rebuild failed\n'

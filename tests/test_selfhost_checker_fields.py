@@ -6,6 +6,7 @@ import pytest
 from tests.support import ROOT, compiler  # noqa: F401
 from tests.test_selfhost_type_unions import DRIVER as UNION_DRIVER
 from tests import leaf_oracle
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -130,9 +131,9 @@ def compare(compiler, tmp_path, release, driver, status=0):
         source, binary = directory / 'driver.jo', directory / 'driver'
         source.write_text(''.join(f"use '{s}.{extension}'\n" for s in stems) + driver)
         built = subprocess.run([compiler, 'build', source, '-o', binary,
-                                *(['--release'] if release else [])], capture_output=True, text=True, timeout=90)
+                                *(['--release'] if release else [])], capture_output=True, text=True, timeout=patience(90))
         assert built.returncode == 0, built.stdout + built.stderr
-        ran = subprocess.run([binary], capture_output=True, timeout=60)
+        ran = subprocess.run([binary], capture_output=True, timeout=patience(60))
         assert ran.returncode == status, ran.stdout[-3000:] + ran.stderr
         outputs.append(ran.stdout)
     leaf_oracle.agree(outputs)

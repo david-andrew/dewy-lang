@@ -9,6 +9,7 @@ import pytest
 
 from tests.support import compiler  # noqa: F401
 from tests.test_core_editor import Client
+from tests.waiting import patience
 
 SOURCE = '''$bulletproof
 
@@ -27,7 +28,7 @@ main = ():>(void | Canceled | OutOfMemory) & no panics => {
 
 def check(compiler, tmp_path, body):
     (tmp_path / 'main.dewy').write_text(SOURCE.replace('BODY', body))
-    return subprocess.run([compiler, 'run', 'main.dewy'], text=True, capture_output=True, timeout=120, cwd=tmp_path)
+    return subprocess.run([compiler, 'run', 'main.dewy'], text=True, capture_output=True, timeout=patience(120), cwd=tmp_path)
 
 
 def test_bulletproof_holds_it(compiler, tmp_path):

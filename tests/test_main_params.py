@@ -5,6 +5,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 MESSAGE = ('error: `main` takes at most one parameter: none, the command-line arguments '
            '(`main = (argv) => ...`), or the program\'s task group (`main = (app:BackgroundTasks) => ...`)')
@@ -12,7 +13,7 @@ MESSAGE = ('error: `main` takes at most one parameter: none, the command-line ar
 
 def run(compiler, tmp_path, source):
     (tmp_path / 'main.dewy').write_text(source)
-    return subprocess.run([compiler, 'run', 'main.dewy'], text=True, capture_output=True, timeout=120, cwd=tmp_path)
+    return subprocess.run([compiler, 'run', 'main.dewy'], text=True, capture_output=True, timeout=patience(120), cwd=tmp_path)
 
 
 @pytest.mark.parametrize('params', ['a b', 'argv:array<string> n:int64', 'a b c'])

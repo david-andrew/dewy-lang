@@ -8,6 +8,7 @@ import pytest
 from tests.support import ROOT, compiler  # noqa: F401
 from tests import parser_oracle
 from tools.compiler import parser_diff
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -37,7 +38,7 @@ def test_quoted_callable_twins(compiler, tmp_path, monkeypatch, release):
     sources.append(interpolation)
     accepted = subprocess.run([pair[0], 'check', interpolation],
                               env=parser_diff.environment(library), capture_output=True,
-                              text=True, timeout=30)
+                              text=True, timeout=patience(30))
     assert accepted.returncode == 0, accepted.stdout + accepted.stderr
     failures = parser_oracle.compare(pair, sources, tmp_path, release, workers=1)
     details = '\n'.join(f'{p}: {p.read_text()}'

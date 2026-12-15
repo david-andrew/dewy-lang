@@ -9,6 +9,7 @@ import textwrap
 import pytest
 
 from tests.support import ROOT, compiler
+from tests.waiting import patience
 
 
 # (the Jo cancellation code of the frozen twins compiler/pcheck_drive.jo and fused_drive.jo, as they stood
@@ -64,9 +65,9 @@ main = ():
     path = tmp_path / 'cancel.jo'
     path.write_text(source)
     built = subprocess.run([compiler, 'build', path, '-o', tmp_path / 'cancel'],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stderr
-    run = subprocess.run([tmp_path / 'cancel'], capture_output=True, text=True, timeout=10)
+    run = subprocess.run([tmp_path / 'cancel'], capture_output=True, text=True, timeout=patience(10))
     assert run.returncode == 0, (run.returncode, run.stderr)
     assert run.stdout.strip() == 'retired'
 
@@ -98,7 +99,7 @@ main = ():
     path = tmp_path / 'watch.jo'
     path.write_text(source)
     built = subprocess.run([compiler, 'build', path, '-o', tmp_path / 'watch'],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stderr
-    run = subprocess.run([tmp_path / 'watch'], capture_output=True, text=True, timeout=10)
+    run = subprocess.run([tmp_path / 'watch'], capture_output=True, text=True, timeout=patience(10))
     assert run.returncode == 0, (run.returncode, run.stderr)

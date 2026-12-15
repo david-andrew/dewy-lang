@@ -3,6 +3,7 @@ facts_pushes decline to keep: none for a table under the row cap, some past it."
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def table(columns: int) -> str:
@@ -22,7 +23,7 @@ def drops(compiler, tmp_path, columns: int) -> tuple[int, int, int]:
     out = tmp_path / f'drops{columns}'
     out.mkdir()
     res = subprocess.run([compiler, f'--internal-fact-drops={out}', 'check', str(src)],
-                         capture_output=True, text=True, timeout=120)
+                         capture_output=True, text=True, timeout=patience(120))
     value, total, _limit, program = (out / "drops.txt").read_text().split()
     assert program == str(src)
     return int(value), int(total), res.returncode
@@ -53,6 +54,6 @@ def test_fact_drops_counts_loops_past_their_limits(compiler, tmp_path):  # noqa:
         out = tmp_path / f'limit{count}'
         out.mkdir()
         subprocess.run([compiler, f'--internal-fact-drops={out}', 'check', str(src)],
-                       capture_output=True, text=True, timeout=120)
+                       capture_output=True, text=True, timeout=patience(120))
         counts[count] = int((out / 'drops.txt').read_text().split()[2])
     assert counts[10] == 0 and counts[20] > 0

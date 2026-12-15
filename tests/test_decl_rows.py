@@ -4,13 +4,14 @@ import subprocess
 from pathlib import Path
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 CASES = Path(__file__).resolve().parents[1] / 'tests/cases/generator_decl_rows'
 
 
 def check(compiler, name: str) -> subprocess.CompletedProcess:
     return subprocess.run([compiler, 'check', str(CASES / f'{name}.dewy')],
-                          capture_output=True, text=True, timeout=120)
+                          capture_output=True, text=True, timeout=patience(120))
 
 
 def test_decl_rows_labeled_generator(compiler):  # noqa: F811

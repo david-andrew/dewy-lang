@@ -10,6 +10,7 @@ import pytest
 from tests.support import compiler  # noqa: F401
 from tests.test_core_editor_diagnostic_help import messages
 from tests.test_core_editor_features import Client, at, compiler_path, hover_text
+from tests.waiting import patience
 
 STACK = '''Stack:type = [items:array<int>
   length = ():>int64 => items.length ]
@@ -63,7 +64,7 @@ def test_bare_member_call_hovers_as_a_method(client, tmp_path):
 def check(compiler, tmp_path, main):
     (tmp_path / 'box.dewy').write_text(BOX)
     (tmp_path / 'main.dewy').write_text(main)
-    return subprocess.run([compiler, 'check', 'main.dewy'], text=True, capture_output=True, timeout=120, cwd=tmp_path)
+    return subprocess.run([compiler, 'check', 'main.dewy'], text=True, capture_output=True, timeout=patience(120), cwd=tmp_path)
 
 
 def test_member_call_forms(compiler, tmp_path):
@@ -77,6 +78,6 @@ def test_free_function_keeps_the_import_hint(compiler, tmp_path):
     (tmp_path / 'other.dewy').write_text('helper = (x:int64):>int64 => x + 1\n')
     (tmp_path / 'lib.dewy').write_text('import p"other.dewy"\nuse = ():>int64 => helper(1)\n')
     (tmp_path / 'main.dewy').write_text('import p"lib.dewy"\nmain = () => printl(helper(2))\n')
-    result = subprocess.run([compiler, 'check', 'main.dewy'], text=True, capture_output=True, timeout=120, cwd=tmp_path)
+    result = subprocess.run([compiler, 'check', 'main.dewy'], text=True, capture_output=True, timeout=patience(120), cwd=tmp_path)
     assert 'which this file does not import' in result.stderr, result.stderr
     assert 'member of' not in result.stderr, result.stderr

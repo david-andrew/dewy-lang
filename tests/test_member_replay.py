@@ -6,6 +6,7 @@ import pytest
 
 from tests.support import ROOT, compiler  # noqa: F401
 from tools.compiler.member_replay_diff import MODES, compare
+from tests.waiting import patience
 
 
 SOURCES = {
@@ -266,7 +267,7 @@ def test_member_replay_is_exercised(compiler, tmp_path):
     run = subprocess.run([compiler, 'build', source, '--target', 'x86_64-linux',
                           '-o', tmp_path / 'program'],
                          env=os.environ | {'DEWY_MEMBERS': 'trace', 'DEWY_EMIT_WORKERS': '1'},
-                         capture_output=True, text=True, timeout=30)
+                         capture_output=True, text=True, timeout=patience(30))
     assert run.returncode == 0, run.stderr
     assert sum(': true,' in line for line in run.stderr.splitlines()
                if line.startswith('member template ')) == 3, run.stderr
@@ -337,9 +338,9 @@ print("ok")
 ''')
     binary = tmp_path / 'lowering'
     built = subprocess.run([compiler, 'build', source, '-o', binary],
-                           capture_output=True, text=True, timeout=120)
+                           capture_output=True, text=True, timeout=patience(120))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert ran.stdout == 'ok\n'
 
@@ -352,6 +353,6 @@ def test_member_lowering_fused_workers(compiler, tmp_path):
     from tests.test_core_fused_determinism import check
     source = ROOT / 'tests/ladder/99_dewy_frontend/design.dewy'
     check(compiler, source, tmp_path, DEWY_EMIT_FORCE='1')
-    ran = subprocess.run([tmp_path / 'w4'], capture_output=True, timeout=30)
+    ran = subprocess.run([tmp_path / 'w4'], capture_output=True, timeout=patience(30))
     assert ran.returncode == 0, ran.stderr
     assert ran.stdout == source.with_name('expected.out').read_bytes()

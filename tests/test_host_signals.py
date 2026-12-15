@@ -12,6 +12,7 @@ import threading
 import pytest
 
 from tests.support import ROOT, compiler  # noqa: F401 (fixture)
+from tests.waiting import patience
 
 WINDOWS = sys.platform == 'win32'
 LISTENER = (ROOT / 'tests/cases/signals_delivery/listener.dewy').read_text()
@@ -22,7 +23,7 @@ def build(compiler, tmp_path, source, release):
     binary = tmp_path / ('listener.exe' if WINDOWS else 'listener')
     built = subprocess.run([compiler, 'build', tmp_path / 'main.dewy', '-o', binary,
                             *(['--release'] if release else [])],
-                           capture_output=True, text=True, timeout=300, cwd=tmp_path)
+                           capture_output=True, text=True, timeout=patience(300), cwd=tmp_path)
     assert built.returncode == 0, built.stdout + built.stderr
     return binary
 
@@ -36,15 +37,15 @@ def deliver(binary, send):
     reader = threading.Thread(target=lambda: lines.put(child.stdout.readline()), daemon=True)
     reader.start()
     try:
-        ready = lines.get(timeout=20)
+        ready = lines.get(timeout=patience(20))
         assert ready.replace(b'\r\n', b'\n') == b'ready\n', (ready, child.stderr.read())
         send(child)
-        out, err = child.communicate(timeout=20)
+        out, err = child.communicate(timeout=patience(20))
         return child.returncode, (ready + out).replace(b'\r\n', b'\n').decode(), err.decode(errors='replace')
     finally:
         if child.poll() is None:
             child.kill()
-            child.communicate(timeout=10)
+            child.communicate(timeout=patience(10))
 
 
 @pytest.mark.parametrize('release', [False, True])

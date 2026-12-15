@@ -5,6 +5,7 @@ from tests import selfhost_lsp_double
 from tests.selfhost_lsp_double import leaf_compilers
 from tests.support import ROOT, compiler  # noqa: F401
 import pytest
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -38,7 +39,7 @@ main = ():
 def test_reader_connect_twins(compiler, tmp_path, monkeypatch):
     monkeypatch.setenv('DEWY_CORE_LIB', str(ROOT / 'lib'))
     monkeypatch.setattr(selfhost_lsp_double, 'DRIVER', DRIVER)
-    results = [subprocess.run([binary], capture_output=True, timeout=30)
+    results = [subprocess.run([binary], capture_output=True, timeout=patience(30))
                for binary in leaf_compilers(compiler, tmp_path, ('reader_connect',))]
     assert all(r.returncode == 0 for r in results), [r.stderr for r in results]
     assert results[0].stdout == results[1].stdout == b'connected\n'

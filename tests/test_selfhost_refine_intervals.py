@@ -8,6 +8,7 @@ import pytest
 from tests.support import compiler  # noqa: F401
 from tests.enumerations import dewy_enumerations
 from tests import leaf_oracle
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -132,9 +133,9 @@ def test_refine_intervals_twins_and_oracle(compiler, tmp_path, release):  # noqa
         source, binary = tmp_path / 'driver.jo', tmp_path / 'driver'
         source.write_text(driver.replace('../../../compiler/', '').replace(".jo'", f".{extension}'"))
         built = subprocess.run([compiler, 'build', source, '-o', binary, *(['--release'] if release else [])],
-                               capture_output=True, text=True, timeout=90)
+                               capture_output=True, text=True, timeout=patience(90))
         assert built.returncode == 0, built.stdout + built.stderr
-        ran = subprocess.run([binary, tmp_path / 'steps'], capture_output=True, text=True, timeout=30)
+        ran = subprocess.run([binary, tmp_path / 'steps'], capture_output=True, text=True, timeout=patience(30))
         assert ran.returncode == 0, ran.stdout + ran.stderr
         assert ran.stdout.splitlines() == expected.splitlines()
 

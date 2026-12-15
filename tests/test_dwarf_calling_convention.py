@@ -7,6 +7,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 SOURCE = '''$runtime_checks
 
@@ -50,10 +51,10 @@ def test_dwarf_nocall_on_non_cabi_subprograms(compiler, tmp_path, target):
     cmd = [compiler, 'build', source, '-g', '-o', binary]
     if target:
         cmd += ['--target', target]
-    built = subprocess.run(cmd, capture_output=True, text=True, timeout=60, check=False)
+    built = subprocess.run(cmd, capture_output=True, text=True, timeout=patience(60), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     dumped = subprocess.run(['readelf', '--debug-dump=info', binary],
-                            capture_output=True, text=True, timeout=60, check=False)
+                            capture_output=True, text=True, timeout=patience(60), check=False)
     assert dumped.returncode == 0, dumped.stdout + dumped.stderr
     subs = _parse_subprograms(dumped.stdout)
     assert 'dewy_add' in subs and 'c_add' in subs, sorted(subs)
@@ -68,10 +69,10 @@ def test_pdb_cabi_frame_register_clean(compiler, tmp_path):
     source.write_text(SOURCE)
     binary = tmp_path / 'cc_win.exe'
     built = subprocess.run([compiler, 'build', source, '-g', '--target', 'x86_64-windows', '-o', binary],
-                           capture_output=True, text=True, timeout=60, check=False)
+                           capture_output=True, text=True, timeout=patience(60), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     dumped = subprocess.run(['llvm-pdbutil', 'dump', '--symbols', binary.with_suffix('.pdb')],
-                            capture_output=True, text=True, timeout=60, check=False)
+                            capture_output=True, text=True, timeout=patience(60), check=False)
     assert dumped.returncode == 0, dumped.stdout + dumped.stderr
     for name in ('dewy_add', 'c_add'):
         section = dumped.stdout.split(f'`{name}`', 1)[1].split('S_GPROC32', 1)[0]
@@ -86,11 +87,11 @@ def test_gdb_rejects_calling_nocall_dewy_function(compiler, tmp_path):
     source.write_text(SOURCE)
     binary = tmp_path / 'cc_gdb'
     built = subprocess.run([compiler, 'build', source, '-g', '-o', binary],
-                           capture_output=True, text=True, timeout=60, check=False)
+                           capture_output=True, text=True, timeout=patience(60), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     ran = subprocess.run([
         'gdb', '--batch', '-nx', '-ex', 'break dewy_add', '-ex', 'run',
         '-ex', 'print dewy_add(1, 2)', str(binary),
-    ], capture_output=True, text=True, timeout=60, check=False)
+    ], capture_output=True, text=True, timeout=patience(60), check=False)
     combined = ran.stdout + ran.stderr
     assert 'does not follow the target calling convention' in combined, combined

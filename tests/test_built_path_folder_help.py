@@ -5,6 +5,7 @@ folder exists, as for `dewy file.dewy`, the error is unchanged."""
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 PROGRAM = r'''main = () => {
     let argv = args
@@ -22,7 +23,7 @@ HELP = '    help: relative paths in a built program start at the folder it was b
 
 
 def run(program, what, cwd):
-    return subprocess.run([str(program), what], cwd=cwd, capture_output=True, text=True, timeout=60)
+    return subprocess.run([str(program), what], cwd=cwd, capture_output=True, text=True, timeout=patience(60))
 
 
 def test_missing_build_folder_explains_relative_paths(compiler, tmp_path):
@@ -31,7 +32,7 @@ def test_missing_build_folder_explains_relative_paths(compiler, tmp_path):
     (src / 'prog.dewy').write_text(PROGRAM)
     program = tmp_path / 'prog'
     built = subprocess.run([compiler, 'build', src / 'prog.dewy', '-o', program],
-                           capture_output=True, text=True, timeout=120)
+                           capture_output=True, text=True, timeout=patience(120))
     assert built.returncode == 0, built.stderr
 
     # Where it was built, the folder is there: the error names the file and nothing more.

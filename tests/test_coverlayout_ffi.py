@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 FIXTURES = Path(__file__).parent / 'fixtures/coverlayout_ffi'
@@ -33,7 +34,7 @@ def library(tmp_path_factory):
         pytest.skip('C ABI coverage requires Linux and cc')
     target = tmp_path_factory.mktemp('coverlayout-ffi') / 'librecords.so'
     result = subprocess.run(['cc', '-std=c11', '-O2', '-shared', '-fPIC', FIXTURES / 'records.c', '-o', target],
-                            capture_output=True, text=True, timeout=30)
+                            capture_output=True, text=True, timeout=patience(30))
     assert result.returncode == 0, result.stderr
     return target
 
@@ -48,7 +49,7 @@ def test_c_abi_records(compiler, library, tmp_path, name, release):
     flags = ['--release'] if release else []
     env = dict(os.environ, DISPLAY='', WAYLAND_DISPLAY='', DEWY_NO_AUDIO='1')
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags], env=env,
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stderr
-    ran = subprocess.run([binary], env=env, capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([binary], env=env, capture_output=True, text=True, timeout=patience(10))
     assert (ran.returncode, ran.stdout) == (0, EXPECTED[name]), ran.stderr

@@ -2,6 +2,7 @@
 import subprocess
 import pytest
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 @pytest.mark.parametrize('flags', [(), ('--release',)])
@@ -30,6 +31,6 @@ def test_policy_text_allocation_failure_releases_the_pending_frame(compiler, tmp
 """)
     source = tmp_path / 'app.dewy'
     source.write_text("$explicit_allocation_failure\n$runtime_checks\nimport p\"probe.jo\" as probe\nmain=()=>{\n $time.zone='UTC'\n printl(probe.exhaust)\n}\n")
-    result = subprocess.run([compiler, 'run', source, *flags], capture_output=True, text=True, timeout=90)
+    result = subprocess.run([compiler, 'run', source, *flags], capture_output=True, text=True, timeout=patience(90))
     assert result.returncode == 0, result.stderr
     assert result.stdout == 'true\n'

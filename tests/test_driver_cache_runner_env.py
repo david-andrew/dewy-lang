@@ -4,6 +4,7 @@ import subprocess
 
 from tests.driver_cache import build_driver, identity
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def test_bookkeeping_paths_reuse_the_executable(compiler, tmp_path, monkeypatch):  # noqa: F811
@@ -16,7 +17,7 @@ def test_bookkeeping_paths_reuse_the_executable(compiler, tmp_path, monkeypatch)
             monkeypatch.setenv(name, str(tmp_path / name / value))
             assert build_driver(compiler, modules, cache=tmp_path / 'cache') == first
             assert first.stat().st_mtime_ns == stamp
-    assert subprocess.run([first], capture_output=True, timeout=10, check=False).stdout == b'7\n'
+    assert subprocess.run([first], capture_output=True, timeout=patience(10), check=False).stdout == b'7\n'
     base = identity(compiler, modules)
     monkeypatch.setenv('DEWY_EMIT_WORKERS', '2')
     assert identity(compiler, modules) != base

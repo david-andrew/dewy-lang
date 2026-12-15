@@ -11,6 +11,7 @@ import sys
 import pytest
 
 from tests.test_core_editor_features import Client, compiler_path
+from tests.waiting import patience
 
 
 INDEX_LOOP_SRC = '''arrangements = (n:int k:int):>array<array<int>> => {
@@ -83,7 +84,7 @@ def test_cli_and_lsp_hover_show_notes_and_help_once(tmp_path, name, src, headlin
     path = tmp_path / name
     path.write_text(src)
 
-    res = subprocess.run([str(compiler), 'check', str(path)], text=True, capture_output=True, timeout=60)
+    res = subprocess.run([str(compiler), 'check', str(path)], text=True, capture_output=True, timeout=patience(60))
     assert res.returncode != 0
     combined = res.stdout + '\n' + res.stderr
     assert headline in combined, combined
@@ -151,7 +152,7 @@ def test_partitioned_and_sequential_checks_report_the_same_errors(tmp_path):
 
     def run(**extra):
         env = {**os.environ, 'DEWY_PAR_TIME': '1', **extra}
-        res = subprocess.run([str(compiler), str(main)], text=True, capture_output=True, timeout=60, env=env)
+        res = subprocess.run([str(compiler), str(main)], text=True, capture_output=True, timeout=patience(60), env=env)
         assert res.returncode != 0
         return res.stdout + '\n' + res.stderr
 

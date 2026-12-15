@@ -7,6 +7,7 @@ from tests.corpus_cache import CORPUS, built_once
 from tests.support import compiler  # noqa: F401
 from tests import parser_oracle
 from tools.compiler import parser_diff
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -19,9 +20,9 @@ def test_recursive_reader_ships_dewy(compiler, tmp_path):
     source.write_text('$runtime_checks\n\ntake=(xs:array<array<int64>>):>int64=>xs[0][0]\nlet text="{if true {"{take([[7]])}"} else "bad"}"\nprintl(text)\nprintl(take([[9]]))\n')
     program = tmp_path / 'nested'
     run = subprocess.run([compiler, 'build', source, '-o', program],
-                         capture_output=True, timeout=120)
+                         capture_output=True, timeout=patience(120))
     assert run.returncode == 0, run.stdout + run.stderr
-    run = subprocess.run([program], capture_output=True, timeout=30)
+    run = subprocess.run([program], capture_output=True, timeout=patience(30))
     assert (run.returncode, run.stdout, run.stderr) == (0, b'7\n9\n', b'')
 
 

@@ -8,6 +8,7 @@ import os
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def _build_and_run(compiler_bin, tmp_path, name, source, release=False, extra_env=None, ext='.dewy'):
@@ -20,9 +21,9 @@ def _build_and_run(compiler_bin, tmp_path, name, source, release=False, extra_en
     env = os.environ.copy()
     if extra_env:
         env.update(extra_env)
-    built = subprocess.run(cmd, capture_output=True, text=True, timeout=60, env=env)
+    built = subprocess.run(cmd, capture_output=True, text=True, timeout=patience(60), env=env)
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30, env=env)
+    ran = subprocess.run([str(exe)], capture_output=True, text=True, timeout=patience(30), env=env)
     assert ran.returncode == 0, ran.stdout + ran.stderr
     return exe, ran.stdout
 
@@ -170,14 +171,14 @@ def test_batch53_collect_in_overload_dedup_and_read_source_errors(compiler, tmp_
     # read_source error handling: missing file and directory path (EISDIR) fail cleanly.
     missing = subprocess.run(
         [compiler, 'build', str(tmp_path / 'does_not_exist.dewy'), '-o', str(tmp_path / 'x1')],
-        capture_output=True, text=True, timeout=30,
+        capture_output=True, text=True, timeout=patience(30),
     )
     assert missing.returncode != 0
     adir = tmp_path / 'adir'
     adir.mkdir()
     isdir = subprocess.run(
         [compiler, 'build', str(adir), '-o', str(tmp_path / 'x2')],
-        capture_output=True, text=True, timeout=30,
+        capture_output=True, text=True, timeout=patience(30),
     )
     assert isdir.returncode != 0
     # Empty source file compiles cleanly or reports a clean diagnostic (never crashes).
@@ -185,7 +186,7 @@ def test_batch53_collect_in_overload_dedup_and_read_source_errors(compiler, tmp_
     empty.write_text('')
     emp = subprocess.run(
         [compiler, 'check', str(empty)],
-        capture_output=True, text=True, timeout=30,
+        capture_output=True, text=True, timeout=patience(30),
     )
     assert emp.returncode in (0, 1)
 

@@ -6,15 +6,16 @@ import subprocess
 import pytest
 
 from tests.support import ROOT, compiler  # noqa: F401
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
 
 def build_run(compiler, source, binary):
     built = subprocess.run([compiler, 'build', source, '-o', binary],
-                           capture_output=True, text=True, timeout=120)
+                           capture_output=True, text=True, timeout=patience(120))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=30)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(30))
     assert ran.returncode == 0, ran.stdout + ran.stderr
     return ran.stdout
 
@@ -56,7 +57,7 @@ def test_cycle_writes_report_chain(compiler, tmp_path, order):
             'let value:int64=1\nset=():>void=>{value=42}\n')
     main = tmp_path / 'main.dewy'
     main.write_text(''.join(f'import p"{m}.dewy" as {m}\n' for m in order))
-    built = subprocess.run([compiler, 'check', main], capture_output=True, text=True, timeout=30)
+    built = subprocess.run([compiler, 'check', main], capture_output=True, text=True, timeout=patience(30))
     assert built.returncode != 0
     for text in ['is used before it has its value', 'a.dewy:', 'b.dewy:', "needs 'value'", "calls 'set'", "accesses 'value'"]:
         assert text in built.stderr, built.stderr
@@ -65,7 +66,7 @@ def test_cycle_writes_report_chain(compiler, tmp_path, order):
 def test_single_file_write_before_init(compiler, tmp_path):
     source = tmp_path / 'single.dewy'
     source.write_text('set()\nlet value:int64=1\nset=():>void=>{value=42}\n')
-    checked = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=30)
+    checked = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=patience(30))
     assert checked.returncode != 0
     assert 'is used before it has its value' in checked.stderr
     assert "calls 'set'" in checked.stderr
@@ -99,7 +100,7 @@ def test_compiled_compiler_scrambled_imports(compiler, tmp_path, monkeypatch, re
     entry.write_text("use 'checks_type_hooks.dewy'\nuse 'main.jo'\nmain = (): init_test_cli()\n")
     binary = tmp_path / 'compiler-bin'
     built = subprocess.run([compiler, 'build', entry, '-o', binary],
-                           capture_output=True, text=True, timeout=120)
+                           capture_output=True, text=True, timeout=patience(120))
     assert built.returncode == 0, built.stdout + built.stderr
     program = tmp_path / 'hello.dewy'
     program.write_text('printl"initialized"\n')

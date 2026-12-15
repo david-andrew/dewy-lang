@@ -6,6 +6,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 SOURCES = {
     # (a stray continuation byte begins the token after an arrow)
@@ -27,7 +28,7 @@ def test_compile_errors_do_not_panic(compiler, tmp_path, name):
     source = SOURCES[name]
     path = tmp_path / 'main.dewy'
     path.write_bytes(source if isinstance(source, bytes) else source.encode())
-    done = subprocess.run([compiler, str(path)], capture_output=True, timeout=60, cwd=tmp_path)
+    done = subprocess.run([compiler, str(path)], capture_output=True, timeout=patience(60), cwd=tmp_path)
     message = done.stderr.decode('utf-8', 'replace')
     assert done.returncode >= 0, message
     assert 'panic' not in message and 'does not start and end on char boundaries' not in message, message

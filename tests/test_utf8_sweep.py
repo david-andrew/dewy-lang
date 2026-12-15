@@ -9,15 +9,16 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401 (fixture)
+from tests.waiting import patience
 
 
 def build_run(compiler, tmp_path, name, source, env=None):
     path = tmp_path / f'{name}.dewy'
     path.write_text(source)
     binary = tmp_path / name
-    built = subprocess.run([compiler, 'build', path, '-o', binary], capture_output=True, text=True, timeout=120)
+    built = subprocess.run([compiler, 'build', path, '-o', binary], capture_output=True, text=True, timeout=patience(120))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, timeout=20, env=env)
+    ran = subprocess.run([binary], capture_output=True, timeout=patience(20), env=env)
     assert ran.returncode == 0, ran.stdout + ran.stderr
     return ran.stdout.decode()
 

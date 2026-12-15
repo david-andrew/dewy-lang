@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from tests.support import compiler  # noqa: F401 (fixture)
+from tests.waiting import patience
 
 CASES = Path(__file__).resolve().parent / 'cases' / 'net'
 
@@ -16,5 +17,5 @@ CASES = Path(__file__).resolve().parent / 'cases' / 'net'
 @pytest.mark.parametrize('target', ['x86_64-windows', 'aarch64-mac', 'aarch64-linux'])
 def test_net_builds_for_target(compiler, tmp_path, program, target):
     built = subprocess.run([compiler, 'build', CASES / f'{program}.dewy', '--target', target,
-                            '-o', tmp_path / program], capture_output=True, text=True, timeout=120, check=False)
+                            '-o', tmp_path / program], capture_output=True, text=True, timeout=patience(120), check=False)
     assert built.returncode == 0, built.stdout + built.stderr

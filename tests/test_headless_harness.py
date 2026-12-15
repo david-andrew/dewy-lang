@@ -12,6 +12,7 @@ import pytest
 from tests.support import ROOT, compiler  # noqa: F401
 from tools import cases, core, headless
 from tools.compiler import bench, dewy_fuzz, dewy_fuzz_targeted, member_replay_diff, speed, truncation_fuzz
+from tests.waiting import patience
 
 GAME = ('printl"DISPLAY=[{env("DISPLAY") ?? "unset"}] WAYLAND_DISPLAY=[{env("WAYLAND_DISPLAY") ?? "unset"}]"\n'
         'draw = () => { circle(vec2(100 100) 20 RED) }\n')
@@ -27,7 +28,7 @@ def test_pytest_children_see_no_display(compiler, tmp_path):
     source.write_text(GAME)
     # Inherits the session's environment; a few frames bound it should a window open after all.
     ran = subprocess.run([compiler, 'run', source], cwd=tmp_path, env={**os.environ, 'DEWY_FRAMES': '2'},
-                         capture_output=True, text=True, timeout=120)
+                         capture_output=True, text=True, timeout=patience(120))
     assert ran.stdout.splitlines()[:1] == [SEEN], ran.stdout + ran.stderr
     if platform.system() == 'Linux':
         assert ran.returncode == 1 and 'cannot open a window' in ran.stderr, ran.stdout + ran.stderr
@@ -40,7 +41,7 @@ def test_software_game_runs_headless_with_empty_display(compiler, tmp_path):
     # draws its frames without a window (no DEWY_SCREENSHOT needed).
     source = tmp_path / 'game.dewy'
     source.write_text(GAME)
-    ran = subprocess.run([compiler, 'run', source], cwd=tmp_path, capture_output=True, text=True, timeout=120,
+    ran = subprocess.run([compiler, 'run', source], cwd=tmp_path, capture_output=True, text=True, timeout=patience(120),
                          env={**os.environ, 'DISPLAY': '', 'WAYLAND_DISPLAY': '', 'DEWY_SOFTWARE': '1',
                               'DEWY_FRAMES': '3'})
     assert ran.returncode == 0, ran.stdout + ran.stderr

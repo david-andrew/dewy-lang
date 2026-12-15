@@ -8,6 +8,7 @@ from tests.test_core_fused_determinism import build, check, pytestmark
 pytestmark = [*(pytestmark if isinstance(pytestmark, list) else [pytestmark]), pytest.mark.nightly]
 from tests.support import ROOT, compiler
 from tools.compiler.speed import generate_dewy
+from tests.waiting import patience
 
 
 def test_partitioned_roots(compiler, tmp_path):
@@ -53,7 +54,7 @@ def test_partitioned_error_order(compiler, tmp_path):
         env = {k: v for k, v in os.environ.items() if not k.startswith('DEWY_')}
         env.update(DEWY_CORE_LIB=str(ROOT / 'lib'), DEWY_EMIT_WORKERS=str(workers))
         r = subprocess.run([compiler, 'build', source, '-o', tmp_path / 'bad'], env=env,
-                           capture_output=True, timeout=120)
+                           capture_output=True, timeout=patience(120))
         assert r.returncode != 0
         results.append((r.returncode, r.stdout, r.stderr))
     assert results[0] == results[1] == results[2]

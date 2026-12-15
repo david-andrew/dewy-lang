@@ -2,6 +2,7 @@
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def test_token_bucket_warning_free(compiler):
@@ -9,7 +10,7 @@ def test_token_bucket_warning_free(compiler):
         'tests/cases/concsweep2_token_bucket/token_bucket_clean.dewy',
         'tests/cases/concsweep2_token_bucket/rate_crawler_pattern.dewy',
     ]:
-        run = subprocess.run([compiler, 'check', rel], capture_output=True, text=True, timeout=60)
+        run = subprocess.run([compiler, 'check', rel], capture_output=True, text=True, timeout=patience(60))
         assert run.returncode == 0, f'{rel}: {run.stderr}'
         assert 'warning:' not in run.stderr, f'{rel} warned:\n{run.stderr}'
 
@@ -37,6 +38,6 @@ main = () => {
     }
 }
 ''')
-    run = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=60)
+    run = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=patience(60))
     assert run.returncode == 0, run.stderr
     assert 'warning:' in run.stderr and "queue wait on 'tokens' after non-waiting attempts" in run.stderr, run.stderr

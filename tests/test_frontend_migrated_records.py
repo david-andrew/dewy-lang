@@ -4,6 +4,7 @@ parser reads: a program importing a module beside it."""
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 HELPER = '''$runtime_checks
 
@@ -77,8 +78,8 @@ def test_direct_records(compiler, tmp_path):
     source = tmp_path / 'records.dewy'
     source.write_text(PROGRAM)
     output = tmp_path / 'records'
-    result = subprocess.run([compiler, 'build', source, '-o', output], capture_output=True, text=True, timeout=60)
+    result = subprocess.run([compiler, 'build', source, '-o', output], capture_output=True, text=True, timeout=patience(60))
     assert result.returncode == 0, result.stdout + result.stderr
-    ran = subprocess.run([output], capture_output=True, timeout=10)
+    ran = subprocess.run([output], capture_output=True, timeout=patience(10))
     assert ran.returncode == 0
     assert ran.stdout.startswith(b'top 2\n')

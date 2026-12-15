@@ -7,6 +7,7 @@ import pytest
 
 from tests.selfhost_facts_double import compare_facts
 from tests.support import ROOT, compiler  # noqa: F401
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -21,7 +22,7 @@ def invoke(compiler, source, mode, *args):
     env = os.environ | {'DEWY_MEMBERS': mode, 'DEWY_CORE_LIB': str(ROOT / 'lib'),
                         'DEWY_EMIT_WORKERS': '1'}
     result = subprocess.run([compiler, *args[:1], source, *args[1:]], env=env,
-                            capture_output=True, timeout=90)
+                            capture_output=True, timeout=patience(90))
     lines = result.stderr.splitlines(keepends=True)
     trace = [line for line in lines if line.startswith(TRACE)]
     diagnostics = b''.join(line for line in lines if not line.startswith(TRACE))
@@ -63,7 +64,7 @@ def test_member_plan_comptime_materializes(compiler, tmp_path):
     candidate, trace = invoke(compiler, source, 'trace', 'build', '-o', output)
     assert candidate[0] == 0, candidate
     assert b'member lowering' in trace and b'one parameterized body' not in trace
-    assert subprocess.check_output([output], timeout=30) == source.with_suffix('.out').read_bytes()
+    assert subprocess.check_output([output], timeout=patience(30)) == source.with_suffix('.out').read_bytes()
 
 
 def test_member_plan_twins(compiler, tmp_path, monkeypatch):

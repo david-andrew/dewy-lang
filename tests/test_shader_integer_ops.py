@@ -9,6 +9,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 PROGRAM = '''$runtime_checks
 
@@ -41,7 +42,7 @@ def _build(compiler, tmp_path, *flags, **extra):
     source = tmp_path / 'ints.dewy'
     source.write_text(PROGRAM)
     built = subprocess.run([compiler, 'build', source, '-o', tmp_path / 'ints', *flags],
-                           env=env, capture_output=True, text=True, timeout=60, check=False)
+                           env=env, capture_output=True, text=True, timeout=patience(60), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
 
 
@@ -56,7 +57,7 @@ def test_integer_ops_spirv(compiler, tmp_path):
         pytest.skip('spirv-val is needed to validate the SPIR-V')
     for module in modules:
         checked = subprocess.run([validator, '--target-env', 'vulkan1.2', module], capture_output=True,
-                                 text=True, timeout=30, check=False)
+                                 text=True, timeout=patience(30), check=False)
         assert checked.returncode == 0, checked.stdout + checked.stderr
 
 

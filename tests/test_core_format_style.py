@@ -4,6 +4,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from tests.waiting import patience
 
 
 @pytest.fixture(scope='module')
@@ -35,6 +36,6 @@ CASES = [
 @pytest.mark.parametrize('text,expected', CASES)
 def test_core_format_style(compiler, text, expected):
     result = subprocess.run([compiler, 'fmt', '-'], input=text + '\n', capture_output=True,
-                            text=True, timeout=30, check=False)
+                            text=True, timeout=patience(30), check=False)
     assert result.returncode == 0, result.stderr
     assert result.stdout == expected + '\n'

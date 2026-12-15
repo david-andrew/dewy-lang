@@ -2,6 +2,7 @@
 import subprocess
 import pytest
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 LEAF = '''
 $runtime_checks
@@ -19,7 +20,7 @@ leaf=(active:Atomic<int64> peak:Atomic<int64>):>int64=>{
 def run(compiler, tmp_path, source, flags=()):
     path = tmp_path / 'permits.dewy'
     path.write_text(source)
-    result = subprocess.run([compiler, 'run', path, *flags], capture_output=True, text=True, timeout=90)
+    result = subprocess.run([compiler, 'run', path, *flags], capture_output=True, text=True, timeout=patience(90))
     assert result.returncode == 0, result.stderr
     assert result.stdout == '42\n', result.stdout
 
@@ -74,7 +75,7 @@ small=()=>{
 }
 main=()=>{lib.work();small()}
 ''')
-    result=subprocess.run([compiler,'run',source],capture_output=True,text=True,timeout=90)
+    result=subprocess.run([compiler,'run',source],capture_output=True,text=True,timeout=patience(90))
     assert result.returncode==0,result.stderr
     assert result.stdout == '1\n1\n'
 
@@ -102,7 +103,7 @@ main=()=>{
  printl(42)
 }
 """)
-    r=subprocess.run([compiler,'run',source],capture_output=True,text=True,timeout=90)
+    r=subprocess.run([compiler,'run',source],capture_output=True,text=True,timeout=patience(90))
     assert r.returncode==0,r.stderr
     assert r.stdout=='42\n'
 
@@ -133,6 +134,6 @@ server=()=>{
 }
 main=()=>{printl(available_cores);server();printl(available_cores)}
 """)
-    r=subprocess.run([compiler,'run',source],capture_output=True,text=True,timeout=90)
+    r=subprocess.run([compiler,'run',source],capture_output=True,text=True,timeout=patience(90))
     assert r.returncode==0,r.stderr
     assert r.stdout=='1\n2\n1\n'

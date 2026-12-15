@@ -6,6 +6,7 @@ import shutil
 import pytest
 
 from tests.support import compiler, run_value_batch
+from tests.waiting import patience
 
 CASES = {
     'list-copies': '''Node:type=[value:int64 next:Node?=none]
@@ -471,7 +472,7 @@ def test_core_recursive_layout_diagnostics(compiler, tmp_path, source, message):
     path = tmp_path / ('bad.jo' if source.startswith('struct') else 'bad.dewy')
     path.write_text(source)
     result = subprocess.run([compiler, 'build', path, '-o', tmp_path / 'bad'],
-                            capture_output=True, text=True, timeout=30)
+                            capture_output=True, text=True, timeout=patience(30))
     assert result.returncode != 0
     assert message in result.stdout + result.stderr
     assert 'internal compiler error' not in result.stdout + result.stderr
@@ -518,9 +519,9 @@ main = () -> int:
     binary = tmp_path / 'siblings'
     flags = ['--release'] if release else []
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode == 42, ran.stdout + ran.stderr
 
 
@@ -564,13 +565,13 @@ main=():>void=>exit(entry()) entry=()=>probe()
 ''')
     binary = tmp_path / 'debug'
     built = subprocess.run([compiler, 'build', source, '-g', '-o', binary],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
     printer = compiler.parent.parent / 'lib/debug/dewy_gdb.py'
     ran = subprocess.run(['gdb', '--batch', '-nx', '-ex', f'source {printer}',
                           '-ex', f'break {source}:4', '-ex', 'run',
                           '-ex', 'printf "child=%ld\n", node.next->value.value.value',
-                          '-ex', 'print node', str(binary)], capture_output=True, text=True, timeout=30)
+                          '-ex', 'print node', str(binary)], capture_output=True, text=True, timeout=patience(30))
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert 'child=22' in ran.stdout, ran.stdout + ran.stderr
     assert 'next=[value=22 next=none]' in ran.stdout, ran.stdout + ran.stderr
@@ -632,7 +633,7 @@ prime=(b:Box)=>{if b.child is?B return 0 return b.child.value}
         path.write_text(source)
         binary = tmp_path / f'{kind}_{order}'
         built = subprocess.run([compiler, 'build', path, '-o', binary],
-                               capture_output=True, text=True, timeout=30)
+                               capture_output=True, text=True, timeout=patience(30))
         assert built.returncode == 0, (order, built.stdout, built.stderr)
-        ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+        ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
         assert ran.returncode == 42, (order, ran.stdout, ran.stderr)

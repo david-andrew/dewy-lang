@@ -6,6 +6,7 @@ import subprocess
 import pytest
 
 from tests.support import ROOT, compiler  # noqa: F401
+from tests.waiting import patience
 
 
 @pytest.mark.core_quick
@@ -22,9 +23,9 @@ def test_prelude_scan_spec_fallback_on_modified_core_file(compiler, tmp_path):
     prog.write_text('main = ():\n    print(__b72_probe_add(1))\n', encoding='utf-8')
     out_bin = tmp_path / 'p'
     env = dict(os.environ, DEWY_CORE_LIB=str(custom_lib), DEWY_NO_AUDIO='1')
-    res = subprocess.run([compiler, 'build', str(prog), '-o', str(out_bin)], capture_output=True, text=True, env=env, timeout=60)
+    res = subprocess.run([compiler, 'build', str(prog), '-o', str(out_bin)], capture_output=True, text=True, env=env, timeout=patience(60))
     assert res.returncode == 0, res.stdout + res.stderr
-    run_res = subprocess.run([str(out_bin)], capture_output=True, text=True, env=env, timeout=30)
+    run_res = subprocess.run([str(out_bin)], capture_output=True, text=True, env=env, timeout=patience(30))
     assert run_res.returncode == 0, run_res.stdout + run_res.stderr
     assert run_res.stdout.strip() == '42'
 
@@ -39,8 +40,8 @@ def test_prelude_scan_spec_fallback_on_modified_core_file(compiler, tmp_path):
     prog2 = tmp_path / 'p2.jo'
     prog2.write_text('main = ():\n    if is_a1num(\'7\'):\n        print(99)\n', encoding='utf-8')
     out_bin2 = tmp_path / 'p2'
-    res2 = subprocess.run([compiler, 'build', str(prog2), '-o', str(out_bin2)], capture_output=True, text=True, env=env, timeout=60)
+    res2 = subprocess.run([compiler, 'build', str(prog2), '-o', str(out_bin2)], capture_output=True, text=True, env=env, timeout=patience(60))
     assert res2.returncode == 0, res2.stdout + res2.stderr
-    run_res2 = subprocess.run([str(out_bin2)], capture_output=True, text=True, env=env, timeout=30)
+    run_res2 = subprocess.run([str(out_bin2)], capture_output=True, text=True, env=env, timeout=patience(30))
     assert run_res2.returncode == 0, run_res2.stdout + run_res2.stderr
     assert run_res2.stdout.strip() == '99'

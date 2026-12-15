@@ -11,6 +11,7 @@
 import subprocess
 
 from tests.support import compiler  # noqa: F811 (fixture)
+from tests.waiting import patience
 
 
 def _build_and_compare_default_vs_release(compiler, tmp_path, name, code, expected_stdout):
@@ -20,10 +21,10 @@ def _build_and_compare_default_vs_release(compiler, tmp_path, name, code, expect
     rel_bin = tmp_path / f'{name}_rel'
     for binary, flags in [(def_bin, []), (rel_bin, ['--release'])]:
         built = subprocess.run([compiler, 'build', src, '-o', binary, *flags],
-                               capture_output=True, text=True, timeout=60)
+                               capture_output=True, text=True, timeout=patience(60))
         assert built.returncode == 0, built.stdout + built.stderr
-    r_def = subprocess.run([def_bin], capture_output=True, text=True, timeout=15)
-    r_rel = subprocess.run([rel_bin], capture_output=True, text=True, timeout=15)
+    r_def = subprocess.run([def_bin], capture_output=True, text=True, timeout=patience(15))
+    r_rel = subprocess.run([rel_bin], capture_output=True, text=True, timeout=patience(15))
     assert r_def.returncode == 0, r_def.stderr
     assert r_rel.returncode == 0, r_rel.stderr
     assert r_def.stdout == r_rel.stdout

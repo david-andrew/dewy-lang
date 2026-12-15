@@ -4,6 +4,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 ORDERED = '''$proof
 ordered=(a:int64 b:int64<v=>a <=? v> c:int64<v=>b <=? v>):><a <=? c>=>{
@@ -16,7 +17,7 @@ ordered=(a:int64 b:int64<v=>a <=? v> c:int64<v=>b <=? v>):><a <=? c>=>{
 def check(compiler, tmp_path, source):
     path = tmp_path / 'proof.dewy'
     path.write_text(source)
-    return subprocess.run([compiler, 'check', path], text=True, capture_output=True, timeout=30)
+    return subprocess.run([compiler, 'check', path], text=True, capture_output=True, timeout=patience(30))
 
 
 @pytest.mark.parametrize('source,diagnostic', [
@@ -60,10 +61,10 @@ main=():>void=>{exit(f(1 2 3)-7)}
 ''')
     output = tmp_path / 'program'
     result = subprocess.run([compiler, 'build', source, '-o', output, '--ir',
-                             *(['--release'] if release else [])], text=True, capture_output=True, timeout=30)
+                             *(['--release'] if release else [])], text=True, capture_output=True, timeout=patience(30))
     assert result.returncode == 0, result.stdout + result.stderr
     assert 'ordered' not in result.stdout and 'transitive' not in result.stdout, result.stdout
-    assert subprocess.run([output], timeout=10).returncode == 0
+    assert subprocess.run([output], timeout=patience(10)).returncode == 0
 
 
 def test_proof_fact_invalidation(compiler, tmp_path):
@@ -121,9 +122,9 @@ main=():>void=>{exit((f(2)+f(-2)-1) & 255)}
 ''')
     output = tmp_path / 'program'
     result = subprocess.run([compiler, 'build', source, '-o', output,
-                             *(['--release'] if release else [])], text=True, capture_output=True, timeout=30)
+                             *(['--release'] if release else [])], text=True, capture_output=True, timeout=patience(30))
     assert result.returncode == 0, result.stdout + result.stderr
-    assert subprocess.run([output], timeout=10).returncode == 0
+    assert subprocess.run([output], timeout=patience(10)).returncode == 0
 
 
 @pytest.mark.parametrize('source', [

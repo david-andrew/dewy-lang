@@ -5,6 +5,7 @@ import pytest
 
 from tests.support import compiler  # noqa: F401
 from tests.test_core_editor_features import Client, compiler_path
+from tests.waiting import patience
 
 
 @pytest.fixture
@@ -32,7 +33,7 @@ def test_dimension_hiding_prelude_call_emits_lsp_hint_not_warning(client, compil
     assert '`size` here is a dimension of `g`' in msg and 'hides the prelude function `size`' in msg, msg
     assert hints[0]['range']['start'] == {'line': 0, 'character': source.index('size(g)')}, hints[0]
 
-    checked = subprocess.run([compiler, 'check', path], capture_output=True, text=True, timeout=30, check=False)
+    checked = subprocess.run([compiler, 'check', path], capture_output=True, text=True, timeout=patience(30), check=False)
     assert checked.returncode == 0, checked.stdout + checked.stderr
     assert 'warning:' not in checked.stderr, checked.stderr
 

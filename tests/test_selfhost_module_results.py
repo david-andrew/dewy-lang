@@ -4,6 +4,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -17,7 +18,7 @@ pytestmark = pytest.mark.nightly
 def test_proof_requires_the_next_module_result(compiler, tmp_path, following, column):
     source = tmp_path / 'pending.dewy'
     source.write_text(f'$proof\n{following}\n')
-    run = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=60)
+    run = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=patience(60))
     assert run.returncode != 0
     diagnostic = run.stdout + run.stderr
     assert f'{source}:2:{column}: error: $proof requires a function declaration' in diagnostic
@@ -34,7 +35,7 @@ $shadowable const bump:int64=1
 printl(value + bump)
 ''')
     program = tmp_path / 'groups'
-    run = subprocess.run([compiler, 'build', source, '-o', program], capture_output=True, timeout=60)
+    run = subprocess.run([compiler, 'build', source, '-o', program], capture_output=True, timeout=patience(60))
     assert run.returncode == 0, run.stdout + run.stderr
-    run = subprocess.run([program], capture_output=True, timeout=30)
+    run = subprocess.run([program], capture_output=True, timeout=patience(30))
     assert (run.returncode, run.stdout, run.stderr) == (0, b'42\n', b'')

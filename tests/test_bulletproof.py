@@ -6,11 +6,12 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def run(compiler, tmp_path, source, command='check', name='main.dewy'):
     (tmp_path / name).write_text(source)
-    return subprocess.run([compiler, command, name], text=True, capture_output=True, timeout=60, cwd=tmp_path)
+    return subprocess.run([compiler, command, name], text=True, capture_output=True, timeout=patience(60), cwd=tmp_path)
 
 
 # Every index and narrowing proven, functions without a row of their own get

@@ -4,6 +4,7 @@ calls; `@f` is the handle), and its help shows the call as the program wrote it 
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 HEAD = '''Parser:type = <T>((src:string at:int64):>T | none)
 digit = (src:string at:int64):>int64 | none => if at <? (src as array<uint8>).length { at + 1 } else { none }
@@ -15,7 +16,7 @@ text_of = <T>(p:Parser<T>):>Parser<string> => (src at) => none
 
 def check(compiler, tmp_path, line):
     (tmp_path / 'main.dewy').write_text(HEAD + 'main = () => {\n    let q = ' + line + '\n    printl("x")\n}\n')
-    return subprocess.run([compiler, 'check', 'main.dewy'], text=True, capture_output=True, timeout=120, cwd=tmp_path)
+    return subprocess.run([compiler, 'check', 'main.dewy'], text=True, capture_output=True, timeout=patience(120), cwd=tmp_path)
 
 
 def test_shows_the_call_with_the_handle(compiler, tmp_path):

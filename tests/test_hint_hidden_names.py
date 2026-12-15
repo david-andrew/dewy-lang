@@ -3,10 +3,11 @@ does not see (the Sloppy `eprint`) is never suggested, and a visible near name s
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def check(compiler, source):  # noqa: F811
-    return subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=60, check=False)
+    return subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=patience(60), check=False)
 
 
 def test_hidden_function_is_not_suggested(compiler, tmp_path):  # noqa: F811

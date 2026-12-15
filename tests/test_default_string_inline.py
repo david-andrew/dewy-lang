@@ -6,6 +6,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler
+from tests.waiting import patience
 
 
 @pytest.mark.parametrize('debug', [False, True])
@@ -30,12 +31,12 @@ main = () -> int:
     binary = tmp_path / 'strings'
     built = subprocess.run([compiler, 'build', source, '--ir',
                             *(['-g'] if debug else []), '-o', binary],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
     probe = next(body for body in re.split(r'^fn ', built.stdout, flags=re.MULTILINE)
                  if body.startswith('f_probe_'))
     assert len(re.findall(r'\bstreq\b', probe)) == (0 if debug else 2), probe
     # The comparison following the loop stays independently callable.
     assert len(re.findall(r'\bcall .* c=0 ', probe)) == (3 if debug else 1), probe
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode == 0, ran.stdout + ran.stderr

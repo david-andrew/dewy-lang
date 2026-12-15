@@ -5,6 +5,7 @@ from tests.selfhost_diagnostic_double import diagnostic_status
 from tests.selfhost_lsp_double import leaf_compilers
 from tests.support import ROOT, compiler  # noqa: F401
 import pytest
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -68,7 +69,7 @@ def test_concat_hints_match_twin(compiler, tmp_path, monkeypatch):
                                ('text', 41, b'"{left}{right}"'),
                                ('mixed', 41, b'`+` is reserved for elementwise math'),
                                ('array', 41, b'[left... right...]')]:
-        outputs = [subprocess.run([b, op], capture_output=True, timeout=60) for b in binaries]
+        outputs = [subprocess.run([b, op], capture_output=True, timeout=patience(60)) for b in binaries]
         assert all(r.returncode == code for r in outputs), [(r.returncode, r.stderr) for r in outputs]
         assert (outputs[0].stdout, outputs[0].stderr) == (outputs[1].stdout, outputs[1].stderr)
         assert expected in outputs[0].stdout

@@ -5,6 +5,7 @@ import pytest
 
 from tests.support import compiler
 from tests.test_effect_rows import compile_source
+from tests.waiting import patience
 
 
 @pytest.mark.parametrize('mode', ['check', 'default', 'release'])
@@ -34,7 +35,7 @@ main=():>void=>{printl(cell(Point[-1 3])+inspect([1 2]))}
     result = compile_source(compiler, source, tmp_path, mode)
     assert result.returncode == 0, result.stderr
     if mode != 'check':
-        ran = subprocess.run([tmp_path / 'program'], capture_output=True, text=True, timeout=10)
+        ran = subprocess.run([tmp_path / 'program'], capture_output=True, text=True, timeout=patience(10))
         assert (ran.returncode, ran.stdout) == (0, '4\n'), ran.stderr
 
 
@@ -161,7 +162,7 @@ def test_effect_wasm_plan(compiler, tmp_path, allocate):
     source.write_text(f'helper=(x:int64):>int64 & no_effects=>{{{body}}}\n'
                       'main=():>void=>exit(entry() & 255) entry=():>int64=>helper(8)\n')
     result = subprocess.run([compiler, 'build', source, '--target', 'wasm32', '-o', tmp_path / 'web'],
-                            capture_output=True, text=True, timeout=60)
+                            capture_output=True, text=True, timeout=patience(60))
     assert (result.returncode != 0) == allocate, result.stderr
     if allocate:
         assert 'allocation exceeds' in result.stderr, result.stderr

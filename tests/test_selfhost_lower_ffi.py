@@ -7,6 +7,7 @@ import pytest
 from tests.support import ROOT, compiler  # noqa: F401
 from tests.selfhost_expr_double import compare_leaf
 from tests.selfhost_lower_double import modules_for
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -34,9 +35,9 @@ main=()=>$unsafe {printl(ticks())}
                          jo_doubles=modules_for(source, output, 'lower_ffi', flags=flags))
     assert image == output.read_bytes() + b'\n'
     if mode == 'structs':
-        ran = subprocess.run([output], capture_output=True, timeout=30)
+        ran = subprocess.run([output], capture_output=True, timeout=patience(30))
         assert (ran.returncode, ran.stdout) == (0, b'9 2\n-10000000000 -7\n'), ran.stderr
     if mode in ('native', 'release'):
-        ran = subprocess.run([output], capture_output=True, timeout=30)
+        ran = subprocess.run([output], capture_output=True, timeout=patience(30))
         assert ran.returncode == 0, ran.stderr
         assert ran.stdout == b'3\ntrue\n5 7\n1235\ntrue\n'

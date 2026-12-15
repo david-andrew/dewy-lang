@@ -10,6 +10,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 PROVED = {
     'pure_sort_key': '''# pure sort key: creating it writes nothing
@@ -89,7 +90,7 @@ main=():>void=>exit(entry()) entry=():>int64=>pick()
 def check(compiler, tmp_path, name, source):
     path = tmp_path / f'{name}.dewy'
     path.write_text(source)
-    return subprocess.run([compiler, '--internal-fact-policy=require-static', 'check', path], text=True, capture_output=True, timeout=30)
+    return subprocess.run([compiler, '--internal-fact-policy=require-static', 'check', path], text=True, capture_output=True, timeout=patience(30))
 
 
 @pytest.mark.parametrize('name', PROVED)

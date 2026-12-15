@@ -4,13 +4,14 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def run(compiler, tmp_path, source, *args):
     path = tmp_path / 'program.dewy'
     path.write_text(source)
     return subprocess.run([compiler, *args, path.name], cwd=tmp_path,
-                          capture_output=True, text=True, timeout=60)
+                          capture_output=True, text=True, timeout=patience(60))
 
 
 @pytest.mark.parametrize('release', [False, True], ids=['default', 'release'])

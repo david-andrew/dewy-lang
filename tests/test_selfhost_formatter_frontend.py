@@ -4,6 +4,7 @@ import subprocess
 from tests.selfhost_lsp_double import leaf_compilers
 from tests.support import ROOT, compiler  # noqa: F401
 import pytest
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -17,7 +18,7 @@ def test_formatter_frontend_twins(compiler, tmp_path, monkeypatch):
               b'main=()=>{printl("unterminated)\n', b'main=()=>{(}\n',
               b'# malformed byte in comment \xff\nmain=()=>{}\n']
     for source in inputs:
-        results = [subprocess.run([binary, 'fmt', '-'], input=source, capture_output=True, timeout=60)
+        results = [subprocess.run([binary, 'fmt', '-'], input=source, capture_output=True, timeout=patience(60))
                    for binary in binaries]
         assert (results[0].returncode, results[0].stdout, results[0].stderr) == (
             results[1].returncode, results[1].stdout, results[1].stderr), source

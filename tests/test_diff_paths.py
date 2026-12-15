@@ -14,6 +14,7 @@ import pytest
 
 from tests.support import Scripts, compiler, target_name  # noqa: F401
 from tools.cores import on_cores
+from tests.waiting import patience
 
 
 LENGTHS = (*range(18), 31, 32, 33)
@@ -189,7 +190,7 @@ def binaries(compiler, tmp_path_factory):
             continue
         binary = directory / name
         result = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                                capture_output=True, text=True, timeout=120)
+                                capture_output=True, text=True, timeout=patience(120))
         assert result.returncode == 0, f'{name}: {result.stdout}{result.stderr}'
         if name == 'wasm':
             scripts = Scripts()
@@ -210,7 +211,7 @@ def test_differential_paths(binaries):
         command = ([shutil.which('node'), binary] if mode == 'wasm' else
                    [shutil.which('qemu-aarch64'), binary] if mode == 'arm64' else [binary])
         result = subprocess.run(on_cores(command, 2),
-                                capture_output=True, text=True, timeout=30)
+                                capture_output=True, text=True, timeout=patience(30))
         assert result.returncode == 0, f'{mode}: {result.stdout}{result.stderr}'
         rows = dict(line.rsplit(':', 1) for line in result.stdout.splitlines())
         assert rows.keys() == want.keys(), (mode, rows.keys() ^ want.keys())
@@ -234,6 +235,6 @@ def test_differential_checked_overflow(binaries):
         command = ([shutil.which('node'), binary] if mode == 'wasm' else
                    [shutil.which('qemu-aarch64'), binary] if mode == 'arm64' else [binary])
         result = subprocess.run([*command, 'overflow', '9223372036854775807'],
-                                capture_output=True, text=True, timeout=20)
+                                capture_output=True, text=True, timeout=patience(20))
         assert result.returncode == 101, (mode, result.returncode, result.stdout, result.stderr)
         assert 'overflow' in result.stderr, (mode, result.stderr)

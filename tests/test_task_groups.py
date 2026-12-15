@@ -6,19 +6,20 @@ import pytest
 
 from tests.support import compiler
 from tools.cores import on_cores
+from tests.waiting import patience
 
 
 def run(compiler, tmp_path, source, *, expected_error=None):
     path = tmp_path / 'tasks.dewy'
     path.write_text(('$runtime_checks\n\n' if '$runtime_checks' not in source and '$prototype' not in source else '') + (source))
     binary = tmp_path / 'tasks'
-    built = subprocess.run([compiler, 'build', path, '-o', binary], capture_output=True, text=True, timeout=60)
+    built = subprocess.run([compiler, 'build', path, '-o', binary], capture_output=True, text=True, timeout=patience(60))
     if expected_error:
         assert built.returncode != 0
         assert expected_error in built.stderr, built.stderr
         return
     assert built.returncode == 0, built.stderr
-    result = subprocess.run(on_cores([binary], 2), capture_output=True, text=True, timeout=10)
+    result = subprocess.run(on_cores([binary], 2), capture_output=True, text=True, timeout=patience(10))
     assert result.returncode == 0, result.stderr
 
 
@@ -174,11 +175,11 @@ def test_deadline_interrupts_stdin(compiler, tmp_path, operation):
     path.write_text(path.read_text().replace(f'@({{ {operation} }})', f'@wait_input'))
     path.write_text(('$runtime_checks\n\n') + (f'wait_input=()=>{operation}\n' + path.read_text()))
     binary = tmp_path / 'stdin'
-    built = subprocess.run([compiler, 'build', path, '-o', binary], capture_output=True, text=True, timeout=60)
+    built = subprocess.run([compiler, 'build', path, '-o', binary], capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stderr
     with subprocess.Popen([binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
         try:
-            assert child.wait(timeout=5) == 0, child.stderr.read().decode()
+            assert child.wait(timeout=patience(5)) == 0, child.stderr.read().decode()
         finally:
             if child.poll() is None:
                 child.kill()
@@ -265,9 +266,9 @@ def test_output_is_not_a_cancellation_point(compiler, tmp_path):
 }
 ''')
     binary = tmp_path / 'output'
-    built = subprocess.run([compiler, 'build', path, '-o', binary], capture_output=True, text=True, timeout=60)
+    built = subprocess.run([compiler, 'build', path, '-o', binary], capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stderr
-    result = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    result = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert result.returncode == 0, result.stderr
     assert result.stdout == 'still printed\n' and result.stderr == 'to stderr\n'
 

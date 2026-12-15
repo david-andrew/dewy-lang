@@ -3,6 +3,7 @@ hiding a value in scope is an error (it would read as comparing with it)."""
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 SOURCE = '''g = (n:int64|string):>string => match n {
     s:string => s
@@ -22,7 +23,7 @@ def test_bare_arm_warning(compiler, tmp_path):  # noqa: F811
     source = tmp_path / 'main.dewy'
     source.write_text(SOURCE)
     checked = subprocess.run([compiler, 'check', source], capture_output=True, text=True,
-                             timeout=30, check=False)
+                             timeout=patience(30), check=False)
     assert checked.returncode == 0, checked.stdout + checked.stderr
     warnings = [line for line in checked.stderr.splitlines() if 'bare name' in line]
     assert len(warnings) == 2, checked.stderr
@@ -39,6 +40,6 @@ f = (n:int64):>string => match n {
 printl(f(3))
 ''')
     checked = subprocess.run([compiler, 'check', source], capture_output=True, text=True,
-                             timeout=30, check=False)
+                             timeout=patience(30), check=False)
     assert checked.returncode != 0, checked.stdout + checked.stderr
     assert ":3:5: error: the bare name 'limit' hides the value 'limit'" in checked.stderr, checked.stderr

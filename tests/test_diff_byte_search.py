@@ -8,6 +8,7 @@ import subprocess
 import pytest
 
 from tests.support import Scripts, compiler, target_name  # noqa: F401
+from tests.waiting import patience
 
 
 LENGTHS = (*range(18), 31, 32, 33, 4095, 4096, 4097)
@@ -66,7 +67,7 @@ def binaries(compiler, tmp_path_factory):
             continue
         binary = directory / name
         result = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                                capture_output=True, text=True, timeout=120)
+                                capture_output=True, text=True, timeout=patience(120))
         assert result.returncode == 0, f'{name}: {result.stdout}{result.stderr}'
         if name == 'wasm':
             scripts = Scripts()
@@ -85,7 +86,7 @@ def test_differential_byte_search(binaries):
     for mode, binary in binaries.items():
         command = ([shutil.which('node'), binary] if mode == 'wasm' else
                    [shutil.which('qemu-aarch64'), binary] if mode == 'arm64' else [binary])
-        result = subprocess.run(command, capture_output=True, text=True, timeout=30)
+        result = subprocess.run(command, capture_output=True, text=True, timeout=patience(30))
         assert result.returncode == 0, f'{mode}: {result.stdout}{result.stderr}'
         got = dict(line.rsplit(':', 1) for line in result.stdout.splitlines())
         assert got == want, (mode, [(key, got.get(key), value) for key, value in want.items()
@@ -102,7 +103,7 @@ def test_differential_byte_search_page_end(compiler, tmp_path):
     for mode, flags in {'native': (), 'release': ('--release',), 'debug': ('-g',)}.items():
         binary = tmp_path / mode
         built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                               capture_output=True, text=True, timeout=120)
+                               capture_output=True, text=True, timeout=patience(120))
         assert built.returncode == 0, f'{mode}: {built.stdout}{built.stderr}'
         for sse in (False, True):
             env = dict(os.environ)
@@ -110,7 +111,7 @@ def test_differential_byte_search_page_end(compiler, tmp_path):
                 env['DEWY_NO_AVX'] = '1'
             else:
                 env.pop('DEWY_NO_AVX', None)
-            ran = subprocess.run([binary], env=env, capture_output=True, text=True, timeout=20)
+            ran = subprocess.run([binary], env=env, capture_output=True, text=True, timeout=patience(20))
             assert ran.returncode == 0, (mode, sse, ran.stdout, ran.stderr)
             got = {parts[0]: tuple(parts[1:]) for line in ran.stdout.splitlines()
                    if (parts := line.split(':'))}

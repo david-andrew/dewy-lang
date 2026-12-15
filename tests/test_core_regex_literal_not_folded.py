@@ -7,6 +7,7 @@ import sys
 import pytest
 
 from tests.support import ROOT, compiler
+from tests.waiting import patience
 
 SOURCE = '''$runtime_checks
 
@@ -29,9 +30,9 @@ def test_literal_regex_is_not_built_while_compiling(compiler, tmp_path, monkeypa
     path.write_text(SOURCE)
     binary = tmp_path / 'nested_regex'
     built = subprocess.run([compiler, 'build', path, '-o', binary], capture_output=True, text=True,
-                           timeout=120, check=False, preexec_fn=_limit)
+                           timeout=patience(120), check=False, preexec_fn=_limit)
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=60, check=False)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(60), check=False)
     assert ran.returncode == 0, ran.stderr
     assert ran.stdout.splitlines() == ['[start=3 end=4 text="b" groups=[]]']
 
@@ -41,6 +42,6 @@ def test_literal_regex_error_is_still_a_compile_error(compiler, tmp_path, monkey
     path = tmp_path / 'bad_regex.dewy'
     path.write_text('$runtime_checks\n\nmain=()=>{\n    printl("a".find(regex(r"(a")))\n}\n')
     built = subprocess.run([compiler, 'build', path, '-o', tmp_path / 'bad_regex'], capture_output=True,
-                           text=True, timeout=120, check=False)
+                           text=True, timeout=patience(120), check=False)
     assert built.returncode != 0
     assert 'not a valid pattern' in built.stdout + built.stderr

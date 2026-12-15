@@ -4,6 +4,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401 (fixture)
+from tests.waiting import patience
 
 CASES = [('2000-02-29', '2027-03-01', '27 0 0'), ('2000-02-29', '2027-03-02', '27 0 1'),
          ('2000-02-29', '2027-02-28', '26 11 30'), ('2000-02-29', '2028-02-29', '28 0 0'),
@@ -16,6 +17,6 @@ CASES = [('2000-02-29', '2027-03-01', '27 0 0'), ('2000-02-29', '2027-03-02', '2
 def test_fields(compiler, tmp_path, early, late, fields):
     path = tmp_path / 'main.dewy'
     path.write_text(f'let s=date"{late}"-date"{early}"\nprintl"{{s.years}} {{s.months}} {{s.days}}"\n')
-    ran = subprocess.run([compiler, path], capture_output=True, text=True, timeout=120, check=False, cwd=tmp_path)
+    ran = subprocess.run([compiler, path], capture_output=True, text=True, timeout=patience(120), check=False, cwd=tmp_path)
     assert ran.returncode == 0, ran.stderr
     assert ran.stdout == fields + '\n'

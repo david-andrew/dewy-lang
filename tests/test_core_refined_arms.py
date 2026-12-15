@@ -4,6 +4,7 @@ caller's test establishes that arm."""
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 SOURCE = '''$runtime_checks=false
 
@@ -29,14 +30,14 @@ main=():>void=>{
 
 def test_refined_arm_facts(compiler, tmp_path):
     (tmp_path / 'arms.dewy').write_text(SOURCE)
-    result = subprocess.run([compiler, 'run', 'arms.dewy'], text=True, capture_output=True, timeout=60, cwd=tmp_path)
+    result = subprocess.run([compiler, 'run', 'arms.dewy'], text=True, capture_output=True, timeout=patience(60), cwd=tmp_path)
     assert result.returncode == 0 and result.stdout == '8 3\n', result.stdout + result.stderr
 
 
 def test_refined_arm_needs_its_test(compiler, tmp_path):
     source = SOURCE.replace('if index is? int64 return xs[index]', 'return xs[index ?? 0]')
     (tmp_path / 'arms.dewy').write_text(source)
-    result = subprocess.run([compiler, 'check', 'arms.dewy'], text=True, capture_output=True, timeout=60, cwd=tmp_path)
+    result = subprocess.run([compiler, 'check', 'arms.dewy'], text=True, capture_output=True, timeout=patience(60), cwd=tmp_path)
     assert result.returncode != 0 and 'cannot prove index is in bounds' in result.stderr, result.stderr
 
 
@@ -75,5 +76,5 @@ main=():>void=>{
 
 def test_refined_union_arms_and_offset_counters(compiler, tmp_path):
     (tmp_path / 'arms.dewy').write_text(ERRORS)
-    result = subprocess.run([compiler, 'run', 'arms.dewy'], text=True, capture_output=True, timeout=60, cwd=tmp_path)
+    result = subprocess.run([compiler, 'run', 'arms.dewy'], text=True, capture_output=True, timeout=patience(60), cwd=tmp_path)
     assert result.returncode == 0 and result.stdout == '3\n', result.stdout + result.stderr

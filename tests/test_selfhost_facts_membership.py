@@ -2,6 +2,7 @@
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 STORE = '''Store:type=[xs:array<int64> live:array<bool>]
 Slot:type=[i:int64]
@@ -13,7 +14,7 @@ get=(s:Store h:Slot<(in? s)>):>int64=>s.xs[h.i]
 def run(compiler, tmp_path, body, mode='run'):
     path = tmp_path / 'membership.dewy'
     path.write_text(STORE + body)
-    return subprocess.run([compiler, mode, path], capture_output=True, text=True, timeout=60)
+    return subprocess.run([compiler, mode, path], capture_output=True, text=True, timeout=patience(60))
 
 
 def test_facts_membership_guard_and_entry(compiler, tmp_path):  # noqa: F811

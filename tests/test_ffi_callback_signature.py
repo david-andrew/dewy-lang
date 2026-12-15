@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 DATA = Path(__file__).parent / 'fixtures/ffi_callback_signature'
 REJECT = [
@@ -28,7 +29,7 @@ REJECT = [
 def test_callback_signature_reject(compiler, tmp_path, release, name, diagnostic):
     built = subprocess.run([compiler, 'build', DATA / f'{name}.dewy', '-o', tmp_path / 'out',
                             *(['--release'] if release else [])],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=patience(60))
     assert built.returncode != 0
     assert diagnostic in built.stderr, built.stderr
 
@@ -43,9 +44,9 @@ def test_callback_fixed_width(compiler, tmp_path, release):
     binary = tmp_path / 'out'
     built = subprocess.run([compiler, 'build', DATA / 'callback_fixed_width.dewy', '-o', binary,
                             *(['--release'] if release else [])],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stderr
     ran = subprocess.run([binary], env=dict(os.environ, LD_LIBRARY_PATH=str(tmp_path)),
-                         capture_output=True, text=True, timeout=10)
+                         capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode == 0, ran.stderr
     assert ran.stdout == '42\n'

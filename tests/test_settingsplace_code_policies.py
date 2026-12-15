@@ -2,11 +2,12 @@
 import subprocess
 import pytest
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def check(compiler,tmp_path,source,command='check'):
     p=tmp_path/'policies.dewy';p.write_text(source)
-    return subprocess.run([compiler,command,p],capture_output=True,text=True,timeout=90)
+    return subprocess.run([compiler,command,p],capture_output=True,text=True,timeout=patience(90))
 
 
 @pytest.mark.parametrize('header',['','$runtime_checks=false\n'])
@@ -107,7 +108,7 @@ strict=()=>{
 }
 main=()=>{loose();strict()}
 """)
-    r=subprocess.run([compiler,'run',source,*flags],capture_output=True,text=True,timeout=90)
+    r=subprocess.run([compiler,'run',source,*flags],capture_output=True,text=True,timeout=patience(90))
     assert r.returncode==101,r.stderr+r.stdout
     assert '$no_inf' in r.stderr,r.stderr
 

@@ -7,11 +7,12 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def run(compiler, tmp_path, source, verb='run'):
     (tmp_path / 'main.dewy').write_text(source)
-    return subprocess.run([compiler, verb, 'main.dewy'], text=True, capture_output=True, timeout=120, cwd=tmp_path)
+    return subprocess.run([compiler, verb, 'main.dewy'], text=True, capture_output=True, timeout=patience(120), cwd=tmp_path)
 
 
 @pytest.mark.parametrize('code', [0, 1, 42, 255])

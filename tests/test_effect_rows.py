@@ -6,6 +6,7 @@ import shutil
 
 import pytest
 from tests.support import compiler
+from tests.waiting import patience
 
 FIXTURES = Path(__file__).parent / 'fixtures/effects'
 
@@ -16,7 +17,7 @@ def compile_source(compiler, source, work, mode, env=None):
         args += ['-o', work / 'program']
         if mode == 'release':
             args += ['--release']
-    return subprocess.run(args, capture_output=True, text=True, timeout=60, env=env)
+    return subprocess.run(args, capture_output=True, text=True, timeout=patience(60), env=env)
 
 
 @pytest.mark.parametrize('mode', ['check', 'default', 'release'])
@@ -25,7 +26,7 @@ def test_effect_rows_accept(compiler, tmp_path, mode, name, output):
     result = compile_source(compiler, FIXTURES / f'{name}.dewy', tmp_path, mode)
     assert result.returncode == 0, result.stdout + result.stderr
     if mode != 'check':
-        ran = subprocess.run([tmp_path / 'program'], capture_output=True, text=True, timeout=10)
+        ran = subprocess.run([tmp_path / 'program'], capture_output=True, text=True, timeout=patience(10))
         assert (ran.returncode, ran.stdout) == (0, output), ran.stderr
 
 
@@ -98,5 +99,5 @@ def test_contracted_indirect_calls(compiler, tmp_path, mode, name):
     result = compile_source(compiler, FIXTURES / f'{name}.dewy', tmp_path, mode)
     assert result.returncode == 0, result.stdout + result.stderr
     if mode != 'check':
-        ran = subprocess.run([tmp_path / 'program'], timeout=10)
+        ran = subprocess.run([tmp_path / 'program'], timeout=patience(10))
         assert ran.returncode == (0 if name in ('lambda', 'callable_recover') else 2)

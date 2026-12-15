@@ -6,6 +6,7 @@ silent."""
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 PROGRAM = '''Oops:type=type of error
 Late:type=type of error & [why:string]
@@ -27,7 +28,7 @@ main=()=>{
 
 
 def run(compiler, source, *mode):  # noqa: F811
-    return subprocess.run([compiler, 'run', *mode, source], capture_output=True, text=True, timeout=120, check=False)
+    return subprocess.run([compiler, 'run', *mode, source], capture_output=True, text=True, timeout=patience(120), check=False)
 
 
 def test_ignored_failure_warns(compiler, tmp_path):  # noqa: F811

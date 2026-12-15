@@ -2,6 +2,7 @@
 import subprocess
 
 from tests.support import compiler  # noqa: F401 (fixture)
+from tests.waiting import patience
 
 PROGRAM = r"""import p"@lib/time/core.dewy" as core
 const p=convert<Instant<width=64>>(instant"2026-01-01T00:00:00Z")
@@ -70,7 +71,7 @@ false
 def run(compiler, tmp_path, source):
     path = tmp_path / 'main.dewy'
     path.write_text(source)
-    return subprocess.run([compiler, path], capture_output=True, text=True, timeout=120, check=False, cwd=tmp_path)
+    return subprocess.run([compiler, path], capture_output=True, text=True, timeout=patience(120), check=False, cwd=tmp_path)
 
 
 def test_quantities_and_edges(compiler, tmp_path):

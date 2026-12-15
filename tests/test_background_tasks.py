@@ -8,6 +8,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 # Stands in for the group's task API: a task in the program's group that runs until the
 # program's end stops it, then a check after the end that it was stopped and joined.
@@ -30,7 +31,7 @@ watch_report = () -> void:
 def run(compiler, tmp_path, source, *flags):
     (tmp_path / 'main.dewy').write_text(source)
     (tmp_path / 'watcher.jo').write_text(WATCHER)
-    return subprocess.run([compiler, 'run', *flags, 'main.dewy'], text=True, capture_output=True, timeout=120, cwd=tmp_path)
+    return subprocess.run([compiler, 'run', *flags, 'main.dewy'], text=True, capture_output=True, timeout=patience(120), cwd=tmp_path)
 
 
 def test_main_takes_the_programs_group(compiler, tmp_path):

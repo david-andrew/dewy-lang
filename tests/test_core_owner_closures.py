@@ -4,6 +4,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 # (programs that keep runtime checks for their unproven obligations)
 RUNTIME_CHECKS = '$runtime_checks\n\n'
@@ -82,9 +83,9 @@ def test_owner_closure(compiler, tmp_path, release, case):
     binary = tmp_path / 'closure'
     built = subprocess.run([compiler, 'build', source, '-o', binary,
                             *(['--release'] if release else [])],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode == 0, ran.stderr
     assert ran.stdout == expected
 
@@ -109,7 +110,7 @@ def test_owner_closure_rejects(compiler, tmp_path, release, case):
                       'main=()=>{' + NEGATIVES[case] + '}\n')
     built = subprocess.run([compiler, 'build', source, '-o', tmp_path / 'closure',
                             *(['--release'] if release else [])],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=patience(60))
     assert built.returncode != 0
     assert any(message in built.stderr for message in (
         'cannot copy a move-only owner', 'callable conversion would erase capture ownership',
@@ -135,9 +136,9 @@ main=()=>{
     binary = tmp_path / 'panic'
     built = subprocess.run([compiler, 'build', source, '-o', binary,
                             *(['--release'] if release else [])],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode == 101, ran.stderr
     assert 'done' in ran.stderr
     assert ran.stdout.splitlines() == ['drop'] * 4

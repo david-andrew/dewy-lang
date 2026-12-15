@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo, available_timezones
 import pytest
 
 from tests.support import compiler  # noqa: F401 (fixture)
+from tests.waiting import patience
 
 ZONES = ['America/New_York', 'Europe/London', 'Europe/Dublin', 'Asia/Kolkata', 'Asia/Kathmandu', 'Asia/Tokyo',
          'Australia/Lord_Howe', 'Australia/Sydney', 'America/Sao_Paulo', 'Africa/Casablanca', 'Pacific/Apia',
@@ -16,7 +17,7 @@ ZONES = ['America/New_York', 'Europe/London', 'Europe/Dublin', 'Asia/Kolkata', '
 def run(compiler, tmp_path, source):
     path = tmp_path / 'main.dewy'
     path.write_text(source)
-    return subprocess.run([compiler, path], capture_output=True, text=True, timeout=300, check=False, cwd=tmp_path)
+    return subprocess.run([compiler, path], capture_output=True, text=True, timeout=patience(300), check=False, cwd=tmp_path)
 
 
 def offset_text(moment):
@@ -234,7 +235,7 @@ def test_the_same_zone_elsewhere_is_fine(compiler, tmp_path):
 def test_a_stopwatch_links_no_zone_data(compiler, tmp_path):
     source = tmp_path / 'main.dewy'
     source.write_text('let start = now\nprintl"{now - start <? 5s}"\n')
-    built = subprocess.run([compiler, 'build', source, '-o', tmp_path / 'main'], capture_output=True, timeout=300,
+    built = subprocess.run([compiler, 'build', source, '-o', tmp_path / 'main'], capture_output=True, timeout=patience(300),
                            check=False, cwd=tmp_path)
     assert built.returncode == 0, built.stderr
     assert b'America/New_York' not in (tmp_path / 'main').read_bytes()
@@ -244,7 +245,7 @@ def test_a_stopwatch_links_no_zone_data(compiler, tmp_path):
 def test_a_folded_literal_links_no_zone_data(compiler, tmp_path):
     source = tmp_path / 'main.dewy'
     source.write_text('const m = zoned"2026-10-26T09:00[America/New_York]"\nprintl"{m.nominal} {m.offset}"\n')
-    built = subprocess.run([compiler, 'build', source, '-o', tmp_path / 'main'], capture_output=True, timeout=300,
+    built = subprocess.run([compiler, 'build', source, '-o', tmp_path / 'main'], capture_output=True, timeout=patience(300),
                            check=False, cwd=tmp_path)
     assert built.returncode == 0, built.stderr
     assert b'America/New_York' not in (tmp_path / 'main').read_bytes()

@@ -11,6 +11,7 @@ import sys
 import pytest
 
 from tests.support import ROOT, compiler  # noqa: F401
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -108,9 +109,9 @@ def test_scanners_stop_at_source_end(compiler, tmp_path):  # noqa: F811
     cases = texts()
     inputs.write_bytes(b'\x01'.join(cases))
     binary = tmp_path / 'edge'
-    built = subprocess.run([compiler, 'build', source, '-o', binary], capture_output=True, text=True, timeout=300)
+    built = subprocess.run([compiler, 'build', source, '-o', binary], capture_output=True, text=True, timeout=patience(300))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary, inputs], capture_output=True, text=True, timeout=60)
+    ran = subprocess.run([binary, inputs], capture_output=True, text=True, timeout=patience(60))
     assert ran.returncode == 0 and 'panic' not in ran.stderr, ran.stdout[-2000:] + ran.stderr[-2000:]
     assert ran.stdout == f'{4 * len(cases)}\n'
 
@@ -119,6 +120,6 @@ def test_hex_escape_at_text_end(compiler, tmp_path):  # noqa: F811
     """A `\\x` escape short of its two digits at the end of a text is an error, not a read past it."""
     source = tmp_path / 'hex.jo'
     source.write_text('print("\\x")\nprint("\\x4")\n')
-    built = subprocess.run([compiler, 'build', source, '-o', tmp_path / 'hex'], capture_output=True, text=True, timeout=300)
+    built = subprocess.run([compiler, 'build', source, '-o', tmp_path / 'hex'], capture_output=True, text=True, timeout=patience(300))
     assert built.returncode != 0 and 'panic' not in built.stderr, built.stderr
     assert 'bad \\x escape' in built.stderr, built.stderr

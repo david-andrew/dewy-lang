@@ -2,11 +2,12 @@
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def build(compiler, source):  # noqa: F811
     return subprocess.run([compiler, 'build', source, '-o', source.with_suffix('')],
-                          capture_output=True, text=True, timeout=60, check=False)
+                          capture_output=True, text=True, timeout=patience(60), check=False)
 
 
 def test_void_function_handles_canceled(compiler, tmp_path):  # noqa: F811

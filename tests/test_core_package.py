@@ -11,6 +11,7 @@ import pytest
 
 from tests.support import Scripts
 from tools.compiler.package import package
+from tests.waiting import patience
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -52,7 +53,7 @@ def test_core_packaged_toolchain(toolchain, tmp_path):
 
     def run(*arguments):
         result = subprocess.run([compiler, *arguments], cwd=tmp_path, env=env,
-                                capture_output=True, text=True, timeout=30, check=False)
+                                capture_output=True, text=True, timeout=patience(30), check=False)
         assert result.returncode == 0, result.stdout + result.stderr
         return result
 
@@ -62,7 +63,7 @@ def test_core_packaged_toolchain(toolchain, tmp_path):
     binary = tmp_path / ('sample.exe' if os.name == 'nt' else 'sample')
     run('build', source, '-o', binary)
     executed = subprocess.run([binary], cwd=tmp_path, env=env, capture_output=True,
-                              text=True, timeout=10, check=False)
+                              text=True, timeout=patience(10), check=False)
     assert executed.returncode == 42, executed.stdout + executed.stderr
     run('build', source, '--target', 'wasm32', '-o', tmp_path / 'sample-web')
     node = shutil.which('node')
@@ -72,7 +73,7 @@ def test_core_packaged_toolchain(toolchain, tmp_path):
     runner = tmp_path / 'sample.cjs'
     runner.write_text('\n'.join(scripts.parts))
     executed = subprocess.run([node, runner], cwd=tmp_path, env=env, capture_output=True,
-                              text=True, timeout=10, check=False)
+                              text=True, timeout=patience(10), check=False)
     assert executed.returncode == 42, executed.stdout + executed.stderr
     # Templates, game libraries and embedded assets must ship with the compiler.
     run('new', tmp_path / 'my-game')

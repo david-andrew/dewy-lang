@@ -12,6 +12,7 @@ import pytest
 
 from tests.dap_client import Dap, DapError, codelldb, socket_adapter, stdio_adapter  # noqa: F401
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 SOURCE = '''pick = (n:int):>int => {
     let base = 100
@@ -45,7 +46,7 @@ def gdb_has_dap():
     if not shutil.which('gdb'):
         return False
     probe = subprocess.run(['gdb', '-nx', '-batch', '-ex', 'python import gdb.dap'],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     return probe.returncode == 0
 
 
@@ -57,7 +58,7 @@ def build(compiler, tmp_path, text):  # noqa: F811
     binary = tmp_path / 'program'
     # (as the editor extension builds it: variable information, a debug build)
     built = subprocess.run([compiler, 'build', str(source), '-g', '-o', str(binary)],
-                           capture_output=True, text=True, timeout=120, check=False)
+                           capture_output=True, text=True, timeout=patience(120), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     return source, binary
 

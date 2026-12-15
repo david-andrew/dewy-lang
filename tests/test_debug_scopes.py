@@ -10,6 +10,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 SOURCE = '''Counter:type = [
     count:int
@@ -78,7 +79,7 @@ def program(compiler, tmp_path_factory):  # noqa: F811
     source = directory / 'program.dewy'
     source.write_text(SOURCE)
     built = subprocess.run([compiler, 'build', source, '-g', '-o', directory / 'program'],
-                           capture_output=True, text=True, timeout=120, check=False)
+                           capture_output=True, text=True, timeout=patience(120), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     printers = compiler.parent.parent / 'lib/debug/dewy_gdb.py'
 
@@ -95,7 +96,7 @@ def program(compiler, tmp_path_factory):  # noqa: F811
                             'go()', 'end'])
         (directory / 'script').write_text(script)
         run = subprocess.run(['gdb', '-batch', '-nx', '-x', directory / 'script', directory / 'program'],
-                             capture_output=True, text=True, timeout=60, check=False)
+                             capture_output=True, text=True, timeout=patience(60), check=False)
         found = []
         for part in run.stdout.split('\n@ ')[1:]:
             head, _, rest = part.partition('\n')

@@ -8,6 +8,7 @@ import pytest
 from tests.support import ROOT, compiler  # noqa: F401
 from tests.test_core_editor_diagnostic_help import messages
 from tests.test_core_editor_features import Client, hover_text, position
+from tests.waiting import patience
 
 
 CASES = ROOT / 'tests/cases/empty_grid'
@@ -20,8 +21,8 @@ def test_empty_grid_shapes_with_proof_checks(compiler, tmp_path, source, mode, m
     report = tmp_path / 'proof-sites'
     monkeypatch.setenv('DEWY_PROOF_REPORT', str(report))
     subprocess.run([compiler, '--internal-proof-check', 'build', source, mode, '-o', executable],
-                   capture_output=True, check=True, timeout=90)
-    run = subprocess.run([executable], capture_output=True, check=True, timeout=15)
+                   capture_output=True, check=True, timeout=patience(90))
+    run = subprocess.run([executable], capture_output=True, check=True, timeout=patience(15))
     assert run.stdout == source.with_suffix('.out').read_bytes()
     assert run.stderr == b''
     if source.stem == 'stacked_shapes':
@@ -66,7 +67,7 @@ main = () => {
     printl(grid.length)
 }}
 """)
-    result = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=90)
+    result = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=patience(90))
     errors = [line for line in result.stderr.splitlines() if 'error:' in line]
     assert result.returncode == 1 and len(errors) == 1, result.stderr
     assert 'array shape/index contract' in errors[0] and 'stack' in errors[0]
@@ -83,7 +84,7 @@ main = () => {
     printl(grid.length)
 }
 """)
-    result = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=90)
+    result = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=patience(90))
     errors = [line for line in result.stderr.splitlines() if 'error:' in line]
     assert result.returncode == 1 and len(errors) == 1, result.stderr
     assert 'array shape/index contract' in errors[0] and 'stack' in errors[0]
@@ -102,7 +103,7 @@ make = (keep:bool):>void => {
 }
 main = () => { make(false) }
 """)
-    result = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=90)
+    result = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=patience(90))
     assert result.returncode == 1, result.stderr
     assert 'inferred.length[1] matches its declared extent' in result.stderr
 
@@ -135,7 +136,7 @@ main = () => {
     printl(grid.length)
 }}
 """)
-    result = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=90)
+    result = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=patience(90))
     errors = [line for line in result.stderr.splitlines() if 'error:' in line]
     assert result.returncode == 1 and len(errors) == 1, result.stderr
     assert f'it needs {height} rows' in errors[0]
@@ -152,7 +153,7 @@ main = () => {
     printl(grid.length)
 }
 """)
-    result = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=90)
+    result = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=patience(90))
     errors = [line for line in result.stderr.splitlines() if 'error:' in line]
     assert result.returncode == 1 and len(errors) == 1, result.stderr
     assert 'it needs 0 rows' in errors[0]

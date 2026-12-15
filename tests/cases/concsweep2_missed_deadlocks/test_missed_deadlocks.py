@@ -2,6 +2,7 @@
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def test_crawler_self_cycle_warned(compiler, tmp_path):
@@ -27,7 +28,7 @@ main = () => {
     }
 }
 ''')
-    run = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=60)
+    run = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=patience(60))
     assert run.returncode == 0, run.stderr
     assert 'warning:' in run.stderr and 'may wait for itself forever' in run.stderr, run.stderr
 
@@ -51,7 +52,7 @@ main = () => {
     }
 }
 ''')
-    run = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=60)
+    run = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=patience(60))
     assert run.returncode == 0, run.stderr
     assert 'warning:' in run.stderr and 'after breaking early' in run.stderr, run.stderr
 
@@ -63,6 +64,6 @@ def test_safe_patterns_warning_free(compiler):
         'tests/cases/concsweep2_missed_deadlocks/fixed_count_no_close_ok.dewy',
         'tests/cases/concsweep2_missed_deadlocks/requeue_one_for_one_ok.dewy',
     ]:
-        run = subprocess.run([compiler, 'check', rel], capture_output=True, text=True, timeout=60)
+        run = subprocess.run([compiler, 'check', rel], capture_output=True, text=True, timeout=patience(60))
         assert run.returncode == 0, f'{rel}: {run.stderr}'
         assert 'warning:' not in run.stderr, f'{rel} warned unexpectedly:\n{run.stderr}'

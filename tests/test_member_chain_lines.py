@@ -3,6 +3,7 @@ past its statement, keeps it there on a second pass, and the program means what 
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 WRITTEN = '''main = () => {
     words = "b a c"
@@ -28,8 +29,8 @@ def test_fmt_indents_member_lines(compiler, tmp_path):  # noqa: F811
     source = tmp_path / 'chain.dewy'
     source.write_text(WRITTEN)
     for _ in range(2):
-        done = subprocess.run([compiler, 'fmt', source], capture_output=True, text=True, timeout=60, check=False)
+        done = subprocess.run([compiler, 'fmt', source], capture_output=True, text=True, timeout=patience(60), check=False)
         assert done.returncode == 0, done.stdout + done.stderr
         assert source.read_text() == LAID_OUT
-    run = subprocess.run([compiler, 'run', source], capture_output=True, text=True, timeout=120, check=False)
+    run = subprocess.run([compiler, 'run', source], capture_output=True, text=True, timeout=patience(120), check=False)
     assert run.stdout == '["a" "b" "c"] 3\n', run.stdout + run.stderr

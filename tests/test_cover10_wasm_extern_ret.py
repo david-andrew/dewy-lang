@@ -12,6 +12,7 @@ import subprocess
 import pytest
 
 from tests.test_core_editor_features import compiler_path
+from tests.waiting import patience
 
 
 PROGRAM = """$runtime_checks
@@ -96,10 +97,10 @@ def test_wasm_extern_narrow_and_signed_returns(tmp_path, release):
     cmd = [compiler_path(), "build", "--target", "wasm32", str(src), "-o", str(out_html)]
     if release:
         cmd.append("--release")
-    built = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    built = subprocess.run(cmd, capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stdout + built.stderr
     assert re.search(r'DEWY_WASM\s*=\s*"', out_html.read_text())
     ran = subprocess.run([node, "-e", NODE_RUNNER, str(out_html)],
-                         capture_output=True, text=True, timeout=30)
+                         capture_output=True, text=True, timeout=patience(30))
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert ran.stdout == "-42 -5 -5 4294967295 7 9 false true\n"

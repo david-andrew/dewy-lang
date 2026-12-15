@@ -9,6 +9,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 PROVED = {
     # A nonzero length is at least one: `xs[0]` and `xs[end]` after an early return.
@@ -221,7 +222,7 @@ main=():>void=>exit(int64<overflow='wrap'>(entry()) & 255) entry=():>int64=>tick
 def check(compiler, tmp_path, name, source):
     path = tmp_path / f'{name}.dewy'
     path.write_text(source)
-    return subprocess.run([compiler, '--internal-fact-policy=require-static', 'check', path], text=True, capture_output=True, timeout=30)
+    return subprocess.run([compiler, '--internal-fact-policy=require-static', 'check', path], text=True, capture_output=True, timeout=patience(30))
 
 
 @pytest.mark.parametrize('name', PROVED)

@@ -4,6 +4,7 @@ nor for other functions of its own module."""
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 GROW = '''grow = (n:int64):>void => {
     let p:array<int64<(<? p.length)>> = []
@@ -19,7 +20,7 @@ REFUSED = 'cannot prove refinement `p.length <? p.length + 1`'
 def run(compiler, tmp_path, files, command='run'):
     for name, text in files.items():
         (tmp_path / name).write_text(text)
-    return subprocess.run([compiler, command, 'main.dewy'], text=True, capture_output=True, timeout=60, cwd=tmp_path)
+    return subprocess.run([compiler, command, 'main.dewy'], text=True, capture_output=True, timeout=patience(60), cwd=tmp_path)
 
 
 def test_alone(compiler, tmp_path):

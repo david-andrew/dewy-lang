@@ -7,6 +7,7 @@ import sys
 
 from tests.support import compiler  # noqa: F401 (fixture)
 from tests.test_cross_target_runs import TASK_OVERFLOW, WORKER_OVERFLOW
+from tests.waiting import patience
 
 EXIT_PANIC = 101
 
@@ -26,13 +27,13 @@ def build_native(compiler, tmp_path, source):
     (tmp_path / 'main.dewy').write_text(source)
     binary = tmp_path / ('main.exe' if sys.platform == 'win32' else 'main')
     built = subprocess.run([compiler, 'build', tmp_path / 'main.dewy', '-o', binary], capture_output=True,
-                           text=True, timeout=300, cwd=tmp_path)
+                           text=True, timeout=patience(300), cwd=tmp_path)
     assert built.returncode == 0, built.stdout + built.stderr
     return binary
 
 
 def run_native(binary, *args):
-    ran = subprocess.run([binary, *args], capture_output=True, text=True, errors='replace', timeout=120,
+    ran = subprocess.run([binary, *args], capture_output=True, text=True, errors='replace', timeout=patience(120),
                          cwd=binary.parent)
     return ran.returncode, ran.stdout.replace('\r\n', '\n'), ran.stderr.replace('\r\n', '\n')
 

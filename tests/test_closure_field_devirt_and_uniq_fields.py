@@ -4,6 +4,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler
+from tests.waiting import patience
 
 
 @pytest.mark.parametrize('flags', [[], ['--release']], ids=['default', 'release'])
@@ -81,9 +82,9 @@ main = ():>void => {
 }
 ''', encoding='utf-8')
     out = tmp_path / 'heap_devirt'
-    built = subprocess.run([compiler, 'build', *flags, src, '-o', out], capture_output=True, text=True, timeout=120)
+    built = subprocess.run([compiler, 'build', *flags, src, '-o', out], capture_output=True, text=True, timeout=patience(120))
     assert built.returncode == 0, built.stdout + built.stderr
-    run = subprocess.run([out], capture_output=True, text=True, timeout=30)
+    run = subprocess.run([out], capture_output=True, text=True, timeout=patience(30))
     assert run.returncode == 0, run.stdout + run.stderr
     assert run.stdout.strip() == '[1 5 10 15 20 25 30 40 50] | [5 10 15 20 25 30 40 50]'
 
@@ -111,9 +112,9 @@ main = ():>void => {
 }
 ''', encoding='utf-8')
     out = tmp_path / 'fnref_and_cap'
-    built = subprocess.run([compiler, 'build', *flags, src, '-o', out], capture_output=True, text=True, timeout=120)
+    built = subprocess.run([compiler, 'build', *flags, src, '-o', out], capture_output=True, text=True, timeout=patience(120))
     assert built.returncode == 0, built.stdout + built.stderr
-    run = subprocess.run([out], capture_output=True, text=True, timeout=30)
+    run = subprocess.run([out], capture_output=True, text=True, timeout=patience(30))
     assert run.returncode == 0, run.stdout + run.stderr
     assert run.stdout.strip() == '11 15 105'
 
@@ -147,9 +148,9 @@ main = ():>void => {
 }
 ''', encoding='utf-8')
     out = tmp_path / 'poison'
-    built = subprocess.run([compiler, 'build', *flags, src, '-o', out], capture_output=True, text=True, timeout=120)
+    built = subprocess.run([compiler, 'build', *flags, src, '-o', out], capture_output=True, text=True, timeout=patience(120))
     assert built.returncode == 0, built.stdout + built.stderr
-    run = subprocess.run([out], capture_output=True, text=True, timeout=30)
+    run = subprocess.run([out], capture_output=True, text=True, timeout=patience(30))
     assert run.returncode == 0, run.stdout + run.stderr
     assert run.stdout.strip() == '11 12 13 40 14 100'
 
@@ -180,8 +181,8 @@ main = ():>void => {
 }
 ''', encoding='utf-8')
     out = tmp_path / 'uniq_escape'
-    built = subprocess.run([compiler, 'build', *flags, src, '-o', out], capture_output=True, text=True, timeout=120)
+    built = subprocess.run([compiler, 'build', *flags, src, '-o', out], capture_output=True, text=True, timeout=patience(120))
     assert built.returncode == 0, built.stdout + built.stderr
-    run = subprocess.run([out], capture_output=True, text=True, timeout=30)
+    run = subprocess.run([out], capture_output=True, text=True, timeout=patience(30))
     assert run.returncode == 0, run.stdout + run.stderr
     assert run.stdout.strip() == '[101 102 3 4] | [101 102 103 104]'

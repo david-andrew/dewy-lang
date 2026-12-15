@@ -5,6 +5,7 @@ import pytest
 
 from tests.support import compiler  # noqa: F401
 from tests.test_core_editor import Client
+from tests.waiting import patience
 
 
 @pytest.mark.parametrize('expr', [
@@ -18,7 +19,7 @@ def test_literal_interpolation_warns_in_dewy(compiler, tmp_path, expr):  # noqa:
     source = tmp_path / 'lit_interp.dewy'
     text = f'main = () => printl({expr})\n'
     source.write_text(text)
-    checked = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=30, check=False)
+    checked = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=patience(30), check=False)
     assert checked.returncode == 0, checked.stdout + checked.stderr
     assert 'with a literal in it puts that value in the text' in checked.stderr, checked.stderr
     assert r'\{4\}' in checked.stderr, checked.stderr
@@ -48,6 +49,6 @@ def test_literal_interpolation_warning_in_lsp_and_clean_forms_silent(compiler, t
         '    printl(4)\n'
         '}\n'
     )
-    checked = subprocess.run([compiler, 'check', clean], capture_output=True, text=True, timeout=30, check=False)
+    checked = subprocess.run([compiler, 'check', clean], capture_output=True, text=True, timeout=patience(30), check=False)
     assert checked.returncode == 0, checked.stdout + checked.stderr
     assert 'with a literal in it' not in checked.stderr, checked.stderr

@@ -2,6 +2,7 @@
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 SOURCE = '''Late:type=type of error
 Early:type=type of error & [why:string]
@@ -22,7 +23,7 @@ def test_exit_code_table(compiler, tmp_path):  # noqa: F811
     source = tmp_path / 'main.dewy'
     source.write_text(SOURCE)
     built = subprocess.run([compiler, 'build', '--exit-codes', source], capture_output=True,
-                           text=True, timeout=60, check=False)
+                           text=True, timeout=patience(60), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     # (declaration order; Offline pins 1, so the others take the next free codes)
     assert built.stdout.splitlines() == ['0 success', '2 Late', '3 Early', '1 Offline (its exit_code)',

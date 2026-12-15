@@ -5,6 +5,7 @@ from tests import selfhost_lsp_double
 from tests.selfhost_lsp_double import leaf_compilers
 from tests.support import ROOT, compiler  # noqa: F401
 import pytest
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -48,5 +49,5 @@ def test_facts_plan_cache_twins(compiler, tmp_path, monkeypatch):
     monkeypatch.setenv('DEWY_CORE_LIB', str(ROOT / 'lib'))
     monkeypatch.setattr(selfhost_lsp_double, 'DRIVER', DRIVER)
     for binary in leaf_compilers(compiler, tmp_path, ('facts_plan_cache',)):
-        run = subprocess.run([binary], capture_output=True, timeout=60)
+        run = subprocess.run([binary], capture_output=True, timeout=patience(60))
         assert (run.returncode, run.stdout) == (0, b'ok\n'), run.stderr

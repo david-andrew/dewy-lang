@@ -4,6 +4,7 @@ import subprocess
 from tests.selfhost_build_double import compare_builds
 from tests.support import compiler  # noqa: F401
 import pytest
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -71,11 +72,11 @@ def test_lower_group_indexed_bases_twins(compiler, tmp_path, monkeypatch):  # no
                    (good, bad), flags=((), ('--release',)))
     for mode in range(2):
         ran = subprocess.run([tmp_path / 'dewy' / f'p0-{mode}'],
-                             capture_output=True, text=True, timeout=15)
+                             capture_output=True, text=True, timeout=patience(15))
         assert ran.returncode == 0, ran.stderr
         assert ran.stdout == '0\n140\n[2 3 4]\n[1 2 3]\n[3 4 5 9 9 9]\n[]\n'
         ran = subprocess.run([tmp_path / 'dewy' / f'p1-{mode}'],
-                             capture_output=True, text=True, timeout=15)
+                             capture_output=True, text=True, timeout=patience(15))
         assert ran.returncode != 0
         assert ran.stdout == '1\n'
         assert 'bounds' in ran.stderr.lower(), ran.stderr

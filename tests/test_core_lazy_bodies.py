@@ -7,6 +7,7 @@ import pytest
 from tests.support import ROOT, compiler
 from tests.test_core_fused_determinism import build, check, pytestmark
 from tools.compiler.speed import generate_dewy
+from tests.waiting import patience
 
 # (programs that keep runtime checks for their unproven obligations)
 RUNTIME_CHECKS = '$runtime_checks\n\n'
@@ -17,7 +18,7 @@ def compile_result(compiler, source, output, workers, *options):
     env.update(DEWY_CORE_LIB=str(ROOT / 'lib'), DEWY_EMIT_WORKERS=str(workers),
                DEWY_EMIT_FORCE='1')
     run = subprocess.run([compiler, *options, 'build', source, '-o', output],
-                         env=env, capture_output=True, timeout=120)
+                         env=env, capture_output=True, timeout=patience(120))
     return run.returncode, run.stdout, run.stderr
 
 

@@ -5,6 +5,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 PUNCTUATION = '''
 make=()=>{
@@ -77,7 +78,7 @@ printl(make())
 def run(compiler, source, members, *args):
     env = os.environ | {'DEWY_MEMBERS': members, 'DEWY_EMIT_WORKERS': '1'}
     done = subprocess.run([compiler, *args, source], cwd=source.parent, env=env,
-                          capture_output=True, text=True, timeout=60)
+                          capture_output=True, text=True, timeout=patience(60))
     return done.returncode, done.stdout, done.stderr
 
 

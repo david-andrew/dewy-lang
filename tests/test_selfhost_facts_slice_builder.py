@@ -6,6 +6,7 @@ from tests.selfhost_build_double import compare_golden_cases
 from tests.selfhost_lsp_double import leaf_compilers
 from tests.support import ROOT, compiler  # noqa: F401
 import pytest
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -48,5 +49,5 @@ main = ():
     print("ok")
 """)
     for binary in leaf_compilers(compiler, tmp_path, ("facts_slice_builder",)):
-        result = subprocess.run([binary], capture_output=True, timeout=60)
+        result = subprocess.run([binary], capture_output=True, timeout=patience(60))
         assert (result.returncode, result.stdout, result.stderr) == (0, b"ok\n", b"")

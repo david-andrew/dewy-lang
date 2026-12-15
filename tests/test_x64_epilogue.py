@@ -7,6 +7,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler
+from tests.waiting import patience
 
 
 @pytest.mark.parametrize('flags', [[], ['--release'], ['-g']])
@@ -25,9 +26,9 @@ print(caller())
 ''')
     binary = tmp_path / 'returns'
     built = subprocess.run([compiler, 'build', source, *flags, '-o', binary],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode == 0 and ran.stdout == '35\n', ran.stdout + ran.stderr
     if flags != ['-g']:
         return
@@ -46,7 +47,7 @@ print(caller())
         f'break *0x{address}\ncommands\nsilent\nbacktrace\ncontinue\nend\n'
         for address in returns + leaf_returns) + 'run\n')
     debugged = subprocess.run(['gdb', '--batch', '-nx', '-x', commands, binary],
-                              capture_output=True, text=True, timeout=30)
+                              capture_output=True, text=True, timeout=patience(30))
     assert debugged.returncode == 0, debugged.stdout + debugged.stderr
     # At ret, rbp already belongs to the caller. The epilogue CFI must still
     # recover caller's frame instead of skipping it or following a stale CFA.

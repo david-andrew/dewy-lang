@@ -8,6 +8,7 @@
 import subprocess
 
 from tests.support import compiler  # noqa: F811 (fixture)
+from tests.waiting import patience
 
 
 def _build_and_compare_default_vs_release(compiler, tmp_path, name, code, expected_stdout):
@@ -17,10 +18,10 @@ def _build_and_compare_default_vs_release(compiler, tmp_path, name, code, expect
     rel_bin = tmp_path / f'{name}_rel'
     for binary, flags in [(def_bin, []), (rel_bin, ['--release'])]:
         built = subprocess.run([compiler, 'build', src, '-o', binary, *flags],
-                               capture_output=True, text=True, timeout=60)
+                               capture_output=True, text=True, timeout=patience(60))
         assert built.returncode == 0, built.stdout + built.stderr
-    r_def = subprocess.run([def_bin], capture_output=True, text=True, timeout=10)
-    r_rel = subprocess.run([rel_bin], capture_output=True, text=True, timeout=10)
+    r_def = subprocess.run([def_bin], capture_output=True, text=True, timeout=patience(10))
+    r_rel = subprocess.run([rel_bin], capture_output=True, text=True, timeout=patience(10))
     assert r_def.returncode == 0, r_def.stderr
     assert r_rel.returncode == 0, r_rel.stderr
     assert r_def.stdout == r_rel.stdout
@@ -32,9 +33,9 @@ def _expect_trap(compiler, tmp_path, name, code, needle):
     src.write_text(code)
     def_bin = tmp_path / f'{name}_def'
     built = subprocess.run([compiler, 'build', src, '-o', def_bin],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stdout + built.stderr
-    r = subprocess.run([def_bin], capture_output=True, text=True, timeout=10)
+    r = subprocess.run([def_bin], capture_output=True, text=True, timeout=patience(10))
     assert r.returncode != 0, f'expected trap, got stdout={r.stdout!r}'
     combined = r.stdout + r.stderr
     assert needle in combined, f'expected {needle!r} in {combined!r}'
@@ -151,7 +152,7 @@ bad_loop=(xs:array<int64> n:int64):>int64=>{
 main=():>void=>{printl"{bad_loop([1 2 3] 4)}"}
 ''')
     r = subprocess.run([compiler, 'build', src, '-o', tmp_path / 'b67_while_err_bin'],
-                       capture_output=True, text=True, timeout=60)
+                       capture_output=True, text=True, timeout=patience(60))
     assert r.returncode != 0
     assert 'xs[i]' in (r.stdout + r.stderr) or 'bounds' in (r.stdout + r.stderr) or 'range' in (r.stdout + r.stderr)
 

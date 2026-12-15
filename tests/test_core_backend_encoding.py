@@ -5,6 +5,7 @@ import subprocess
 import pytest
 
 from tests.support import ROOT, compiler
+from tests.waiting import patience
 
 
 def run_source(compiler, tmp_path, text, flags=()):
@@ -13,9 +14,9 @@ def run_source(compiler, tmp_path, text, flags=()):
     binary = tmp_path / 'encoding'
     built = subprocess.run([compiler, 'build', source, *flags, '-o', binary],
                            env={**os.environ, 'DEWY_EMIT_WORKERS': '1'},
-                           capture_output=True, text=True, timeout=120)
+                           capture_output=True, text=True, timeout=patience(120))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode == 0, ran.stdout + ran.stderr
     return ran.stdout
 

@@ -4,6 +4,7 @@ import subprocess
 import pytest
 from tests.support import compiler
 from tests.test_effect_rows import compile_source
+from tests.waiting import patience
 
 
 @pytest.mark.parametrize('mode', ['check', 'default', 'release'])
@@ -12,7 +13,7 @@ def test_full_callback_rows(compiler, tmp_path, mode):
     result = compile_source(compiler, source, tmp_path, mode)
     assert result.returncode == 0, result.stdout + result.stderr
     if mode != 'check':
-        ran = subprocess.run([tmp_path / 'program'], capture_output=True, text=True, timeout=10)
+        ran = subprocess.run([tmp_path / 'program'], capture_output=True, text=True, timeout=patience(10))
         assert (ran.returncode, ran.stdout) == (0, '9920 7\n'), ran.stderr
 
 FLOWS = {
@@ -47,7 +48,7 @@ Holder:type=[f:(x:int64:>int64)]
         assert 'effect' in result.stderr, result.stderr
         assert 'does not yet support' not in result.stderr
     elif mode != 'check':
-        ran = subprocess.run([tmp_path / 'program'], capture_output=True, timeout=10)
+        ran = subprocess.run([tmp_path / 'program'], capture_output=True, timeout=patience(10))
         assert ran.returncode == 2, ran.stderr
 
 
@@ -73,7 +74,7 @@ main=():>void=>exit(entry()) entry=():>int64=>restricted(@callback)
     if forbidden:
         assert 'effect' in result.stderr
     elif mode != 'check':
-        assert subprocess.run([tmp_path / 'program'], timeout=10).returncode == 2
+        assert subprocess.run([tmp_path / 'program'], timeout=patience(10)).returncode == 2
 
 
 @pytest.mark.parametrize('declaration,message', [
@@ -127,7 +128,7 @@ main=():>void=>exit(entry()) entry=():>int64=>''' + ('with_any(@require_pure)' i
     result = compile_source(compiler, source, tmp_path, 'default')
     assert (result.returncode != 0) == forbidden, result.stdout + result.stderr
     if not forbidden:
-        assert subprocess.run([tmp_path / 'program'], timeout=10).returncode == 2
+        assert subprocess.run([tmp_path / 'program'], timeout=patience(10)).returncode == 2
 
 
 @pytest.mark.parametrize('captured', [False, True])
@@ -142,7 +143,7 @@ def test_closure_environment_inventory(compiler, tmp_path, captured):
     if captured:
         assert 'effect contract violation' in result.stderr
     else:
-        assert subprocess.run([tmp_path / 'program'], timeout=10).returncode == 2
+        assert subprocess.run([tmp_path / 'program'], timeout=patience(10)).returncode == 2
 
 
 @pytest.mark.parametrize('constrained', [False, True])
@@ -159,7 +160,7 @@ main=():>void=>exit(entry()) entry=():>int64=>{let f=@pure; f=@bad; return '''
     if constrained:
         assert 'effect' in result.stderr
     else:
-        assert subprocess.run([tmp_path / 'program'], timeout=10).returncode == 2
+        assert subprocess.run([tmp_path / 'program'], timeout=patience(10)).returncode == 2
 
 
 def test_demanded_nested_handle_summary(compiler, tmp_path):
@@ -171,7 +172,7 @@ main=():>void=>exit(entry()) entry=():>int64=>invoke(@wrapper)
 '''))
     result = compile_source(compiler, source, tmp_path, 'default')
     assert result.returncode == 0, result.stdout + result.stderr
-    assert subprocess.run([tmp_path / 'program'], timeout=10).returncode == 2
+    assert subprocess.run([tmp_path / 'program'], timeout=patience(10)).returncode == 2
 
 
 @pytest.mark.parametrize('mode', ['check', 'default', 'release'])
@@ -188,7 +189,7 @@ main=():>void=>exit(entry()) entry=():>int64=>twice(@first @second)
     result = compile_source(compiler, source, tmp_path, mode)
     assert result.returncode == 0, result.stdout + result.stderr
     if mode != 'check':
-        assert subprocess.run([tmp_path / 'program'], timeout=10).returncode == 42
+        assert subprocess.run([tmp_path / 'program'], timeout=patience(10)).returncode == 42
 
 
 @pytest.mark.parametrize('same_resource', [False, True])

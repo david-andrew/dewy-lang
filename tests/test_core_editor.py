@@ -75,7 +75,7 @@ class Client:
 
     def close(self):
         self.process.kill()
-        self.process.communicate(timeout=5)
+        self.process.communicate(timeout=patience(5))
 
 
 @pytest.mark.parametrize('extension', ['dewy', 'jo'])
@@ -305,7 +305,7 @@ def test_vscode_core_client(tmp_path):
     result = subprocess.run([node, root / 'tests/fixtures/core_editor/client.cjs',
                              root / 'editors/vscode/core-client.js',
                              Path(compiler).resolve(), tmp_path], capture_output=True,
-                            text=True, timeout=20, check=False)
+                            text=True, timeout=patience(20), check=False)
     assert result.returncode == 0, result.stdout + result.stderr
     assert 'restart and close passed' in result.stdout
 
@@ -338,7 +338,7 @@ def test_vscode_core_test_tasks(tmp_path):
     result = subprocess.run([node, root / 'tests/fixtures/core_editor/test.cjs',
                              root / 'editors/vscode/core-test.js',
                              Path(compiler).resolve(), tmp_path], capture_output=True,
-                            text=True, timeout=30, check=False)
+                            text=True, timeout=patience(30), check=False)
     assert result.returncode == 0, result.stdout + result.stderr
     assert 'test tasks: saved sources, release mode, failures and literal paths passed' in result.stdout
 

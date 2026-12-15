@@ -9,6 +9,7 @@ from tests.selfhost_build_double import compare_builds
 from tests.selfhost_lsp_double import leaf_compilers
 from tests.support import ROOT, compiler  # noqa: F401
 import pytest
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -70,7 +71,7 @@ passes = ():>void => $runtime_assert(true)
 
 def run(binary, args, cwd, env=None, stdin=None):
     r = subprocess.run([binary, *args], cwd=cwd, capture_output=True, text=True, errors='surrogateescape',
-                       timeout=120, check=False, input=stdin, env=env)
+                       timeout=patience(120), check=False, input=stdin, env=env)
     # (a test's time differs from run to run)
     return r.returncode, re.sub(r'"ms":[0-9.e-]+', '"ms":0', r.stdout), r.stderr.replace(str(binary), 'dewy-core')
 

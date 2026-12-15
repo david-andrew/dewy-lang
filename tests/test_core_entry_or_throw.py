@@ -4,6 +4,7 @@ from pathlib import Path
 
 from tests.support import compiler
 from tests.test_core_editor_diagnostic_help import client, messages
+from tests.waiting import patience
 
 
 CASES = Path(__file__).parent / 'cases' / 'entry_or_throw'
@@ -13,15 +14,15 @@ def test_check_fallible_initializer(compiler, tmp_path):
     source = tmp_path / 'script.dewy'
     source.write_text('E:type=type of error\nf=():>int64|E=>E\n'
                       'let x=f() or_throw\nmain=():>void=>{printl(x)}\n')
-    checked = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=30)
+    checked = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=patience(30))
     assert checked.returncode == 0, checked.stdout + checked.stderr
 
 
 def test_debug_error_payload_and_exit_code(compiler, tmp_path):
     binary = tmp_path / 'fields'
     subprocess.run([compiler, 'build', CASES / 'fields.dewy', '-g', '-o', binary],
-                   capture_output=True, text=True, check=True, timeout=60)
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=30)
+                   capture_output=True, text=True, check=True, timeout=patience(60))
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(30))
     assert (ran.returncode, ran.stdout, ran.stderr) == (
         42, '', 'error: BadRow[message="missing column" row=7 exit_code=42]\n')
 
@@ -49,10 +50,10 @@ main=():>void|Missing=>{
 }
 ''')
     binary = tmp_path / 'mixed'
-    subprocess.run([compiler, 'build', source, '-o', binary], check=True, timeout=60)
+    subprocess.run([compiler, 'build', source, '-o', binary], check=True, timeout=patience(60))
     for args, expected in [([], (1, '12\n', 'error: Missing\n')),
                            (['bad'], (2, '', 'error: Setup: setup failed\n'))]:
-        ran = subprocess.run([binary, *args], capture_output=True, text=True, timeout=30)
+        ran = subprocess.run([binary, *args], capture_output=True, text=True, timeout=patience(30))
         assert (ran.returncode, ran.stdout, ran.stderr) == expected
-    table = subprocess.check_output([compiler, 'build', source, '--exit-codes'], text=True, timeout=60)
+    table = subprocess.check_output([compiler, 'build', source, '--exit-codes'], text=True, timeout=patience(60))
     assert table.splitlines() == ['0 success', '1 Missing', '2 Setup', '101 a panic']

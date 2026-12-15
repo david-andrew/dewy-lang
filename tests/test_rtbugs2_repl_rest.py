@@ -5,12 +5,13 @@ import os
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def piped(compiler, tmp_path, source, text):
     (tmp_path / 'a.dewy').write_text(source)
     return subprocess.run([compiler, '-i', 'a.dewy'], cwd=tmp_path, input=text + ':quit\n',
-                          capture_output=True, text=True, timeout=60, check=False,
+                          capture_output=True, text=True, timeout=patience(60), check=False,
                           env={**os.environ, 'TMPDIR': str(tmp_path), 'DEWY_REPL_HISTORY': ''})
 
 

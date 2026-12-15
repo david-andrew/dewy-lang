@@ -10,6 +10,7 @@ import pytest
 
 from tests.support import compiler  # noqa: F401
 from tests.test_core_editor import Client
+from tests.waiting import patience
 
 UNTRUSTED = 'may escape its base'
 
@@ -134,7 +135,7 @@ LSP_SAMPLE = '''main = (argv:array<string>):>void => {
 
 def warnings_of(compiler, path):  # noqa: F811
     checked = subprocess.run([compiler, 'check', path], capture_output=True, text=True,
-                             timeout=60, check=False)
+                             timeout=patience(60), check=False)
     assert checked.returncode == 0, checked.stdout + checked.stderr
     return [line for line in checked.stderr.splitlines() if UNTRUSTED in line]
 

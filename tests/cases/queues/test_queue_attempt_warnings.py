@@ -3,6 +3,7 @@ import subprocess
 
 import pytest
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 @pytest.mark.parametrize('maker,typ', [('channel', 'Channel'), ('mpmc', 'Mpmc')])
@@ -21,7 +22,7 @@ main = () => {{
     concurrent {{ spawn ping(a b); spawn ping(b a) }}
 }}
 ''')
-    run = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=60)
+    run = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=patience(60))
     # The attempt's outcome is not proved; a warning is required, never silence.
     assert run.returncode == 0, run.stderr
     assert 'warning:' in run.stderr and 'may wait forever' in run.stderr, run.stderr
@@ -38,7 +39,7 @@ def test_attempt_is_not_a_guaranteed_filler(compiler, tmp_path):
     }
 }
 ''')
-    run = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=60)
+    run = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=patience(60))
     assert run.returncode == 0, run.stderr
     assert 'warning:' in run.stderr and 'may wait forever' in run.stderr, run.stderr
 
@@ -58,6 +59,6 @@ main = () => {{
     }}
 }}
 ''')
-    run = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=60)
+    run = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=patience(60))
     assert run.returncode == 0, run.stderr
     assert 'warning:' in run.stderr and 'may wait forever' in run.stderr, run.stderr

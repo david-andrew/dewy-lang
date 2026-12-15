@@ -6,6 +6,7 @@ import pytest
 
 from tests.support import ROOT, compiler  # noqa: F401
 from tools.compiler import speed_corpus as corpus
+from tests.waiting import patience
 
 PLAIN = 'printl"hello"\n'
 WITH_FMT = "let x:rational=3.14159\nprintl\"{fmt'.2f'(x)}\"\n"
@@ -22,7 +23,7 @@ def counted(compiler, tmp_path, name, text):
     program = tmp_path / f'{name}.dewy'
     program.write_text(text)
     run = subprocess.run([compiler, 'build', program, '--time', '-o', tmp_path / name], capture_output=True, text=True,
-                         timeout=120, env={'PATH': '/usr/bin:/bin', 'DEWY_CORE_LIB': str(ROOT / 'lib')})
+                         timeout=patience(120), env={'PATH': '/usr/bin:/bin', 'DEWY_CORE_LIB': str(ROOT / 'lib')})
     assert run.returncode == 0, run.stdout + run.stderr
     needs_counters(run.stderr)
     rows = corpus.counted_sources(run.stderr)
@@ -55,7 +56,7 @@ def test_counted_files_are_the_loaded_files(compiler, tmp_path, name, text, uses
 def test_flagship_lines_are_never_negative(compiler, tmp_path, entry):
     program = ROOT / 'tests/ladder' / entry
     run = subprocess.run([compiler, 'build', program, '--time', '-o', tmp_path / 'program'], capture_output=True, text=True,
-                         timeout=300, env={'PATH': '/usr/bin:/bin', 'DEWY_CORE_LIB': str(ROOT / 'lib')})
+                         timeout=patience(300), env={'PATH': '/usr/bin:/bin', 'DEWY_CORE_LIB': str(ROOT / 'lib')})
     assert run.returncode == 0, run.stdout + run.stderr
     needs_counters(run.stderr)
     found = corpus.processed(run.stderr)     # raises on a negative or inconsistent count

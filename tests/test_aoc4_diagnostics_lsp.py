@@ -8,6 +8,7 @@ import subprocess
 import pytest
 
 from tests.test_core_editor_features import Client, compiler_path
+from tests.waiting import patience
 
 
 def apply_edits(text: str, edits: list[dict]) -> str:
@@ -230,7 +231,7 @@ def test_f12_no_internal_names_in_obligation_corpus(client, tmp_path):
         p = tmp_path / f'case_{idx}.dewy'
         p.write_text(src)
         cmd = [compiler, 'check', '--obligations', str(p)] if 'obligations' in name else [compiler, 'check', str(p)]
-        res = subprocess.run(cmd, text=True, capture_output=True, timeout=60)
+        res = subprocess.run(cmd, text=True, capture_output=True, timeout=patience(60))
         combined = res.stdout + '\n' + res.stderr
         assert combined.strip(), f'expected diagnostic/obligation output for {name}'
         # (the temporary directory's random name may itself contain `__`)

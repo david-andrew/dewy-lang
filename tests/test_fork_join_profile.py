@@ -9,6 +9,7 @@ import pytest
 from tests.support import compiler
 from tests.test_fork_join_kernels import BENCH, ROOT
 from tools.cores import on_cores
+from tests.waiting import patience
 
 
 def profiler():
@@ -50,12 +51,12 @@ def test_debug_runtime_ablation_preserves_results(compiler, tmp_path, kernel):
         binary = directory / kernel
         env = dict(os.environ, DEWY_CORE_LIB=str(directory / 'lib'), DEWY_EMIT_WORKERS='1')
         result = subprocess.run([compiler, 'build', directory / 'bench/parallel' / f'{kernel}.dewy',
-                                 '--release', '-o', binary], env=env, capture_output=True, text=True, timeout=90)
+                                 '--release', '-o', binary], env=env, capture_output=True, text=True, timeout=patience(90))
         assert result.returncode == 0, result.stderr
         for workers in (1, 2, 4):
             result = subprocess.run(on_cores([binary, str(BENCH.SMALL[kernel])], workers),
                                     env=env,
-                                    capture_output=True, text=True, timeout=30)
+                                    capture_output=True, text=True, timeout=patience(30))
             assert result.returncode == 0, result.stderr
             checksum, _ = map(int, result.stdout.split())
             if expected is None:

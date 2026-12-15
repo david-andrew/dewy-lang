@@ -13,6 +13,7 @@ import pytest
 
 from tests.support import compiler  # noqa: F401 (fixture)
 from tests import leaf_oracle
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -191,7 +192,7 @@ def corpus(seed):
 
 def build(compiler, source, binary, release):
     built = subprocess.run([compiler, 'build', source, '-o', binary, *(['--release'] if release else [])],
-                           capture_output=True, text=True, timeout=120)
+                           capture_output=True, text=True, timeout=patience(120))
     assert built.returncode == 0, built.stdout + built.stderr
     return binary
 
@@ -210,7 +211,7 @@ def test_selfhost_intern_matches_jo(compiler, tmp_path, release):  # noqa: F811
         source.write_text(driver.replace(twin, f"use '{ROOT / 'compiler' / module}'"))
         binary = build(compiler, source, tmp_path / source.stem, release)
         ran = subprocess.run([binary, tmp_path / 'blob', tmp_path / 'steps'], capture_output=True, text=True,
-                             timeout=120)
+                             timeout=patience(120))
         assert ran.returncode == 0, ran.stdout + ran.stderr
         outputs.append(ran.stdout)
     for got, expected in zip(outputs[0].split('\n'), want.split('\n')):

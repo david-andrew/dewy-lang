@@ -10,6 +10,7 @@ import subprocess
 import pytest
 
 from tests.test_core_network import build, compiler, environment, free_port, stop  # noqa: F401
+from tests.waiting import patience
 
 SERVER = '''import net
 from p"@lib/core/os.jo" import time_ns
@@ -54,7 +55,7 @@ def session(binary, frames):
             selector.register(server.stdout, selectors.EVENT_READ)
             assert selector.select(10), 'server did not become ready'
         assert server.stdout.readline() == 'ready\n'
-        with socket.create_connection(('127.0.0.1', port), timeout=5) as peer:
+        with socket.create_connection(('127.0.0.1', port), timeout=patience(5)) as peer:
             peer.sendall(b'GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n'
                          b'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n')
             reply = b''
@@ -67,7 +68,7 @@ def session(binary, frames):
             # (every session ends with the server closing: a close frame answered, or 1007)
             while part := peer.recv(4096):
                 received += part
-        out, _ = server.communicate(timeout=10)
+        out, _ = server.communicate(timeout=patience(10))
         return received, out
     finally:
         stop(server)

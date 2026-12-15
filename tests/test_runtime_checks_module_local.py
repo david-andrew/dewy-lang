@@ -6,6 +6,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 HELPER = '''pick=(xs:array<int64> i:int64):>int64=>{
     $runtime_checks
@@ -18,7 +19,7 @@ twice=(xs:array<int64> i:int64):>int64=>(pick(xs i)%1000)*2
 def run(compiler, tmp_path, files, *arguments):
     for name, text in files.items():
         (tmp_path / name).write_text(text)
-    return subprocess.run([compiler, *arguments, 'main.dewy'], text=True, capture_output=True, timeout=60, cwd=tmp_path)
+    return subprocess.run([compiler, *arguments, 'main.dewy'], text=True, capture_output=True, timeout=patience(60), cwd=tmp_path)
 
 
 def test_same_module_needs_no_opt_in(compiler, tmp_path):

@@ -4,6 +4,7 @@ import subprocess
 import pytest
 
 from tests.test_core_editor_features import Client, compiler_path, position
+from tests.waiting import patience
 
 SOURCE = '''Grid:type = [
     rows:int64<rows >=? 0>
@@ -63,7 +64,7 @@ def test_rename_updates_interp_append_and_field_refinement(tmp_path):
         assert 'buf = "{buf}{p}"' in new_local, new_local
         check_local = tmp_path / 'renamed_local.dewy'
         check_local.write_text(new_local)
-        res = subprocess.run([str(compiler), 'check', str(check_local)], capture_output=True, text=True, timeout=30)
+        res = subprocess.run([str(compiler), 'check', str(check_local)], capture_output=True, text=True, timeout=patience(30))
         assert res.returncode == 0, res.stdout + res.stderr
 
         # 2. Rename field `rows` referenced in its own and sibling refinement predicates.
@@ -78,7 +79,7 @@ def test_rename_updates_interp_append_and_field_refinement(tmp_path):
         assert 'active_row <=? height>' in new_field, new_field
         check_field = tmp_path / 'renamed_field.dewy'
         check_field.write_text(new_field)
-        res2 = subprocess.run([str(compiler), 'check', str(check_field)], capture_output=True, text=True, timeout=30)
+        res2 = subprocess.run([str(compiler), 'check', str(check_field)], capture_output=True, text=True, timeout=patience(30))
         assert res2.returncode == 0, res2.stdout + res2.stderr
     finally:
         client.close()

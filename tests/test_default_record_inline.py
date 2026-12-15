@@ -7,6 +7,7 @@ import pytest
 
 from tests.support import Scripts, compiler, target_name
 from tools.compiler.bench import prepare_source
+from tests.waiting import patience
 
 # (programs that keep runtime checks for their unproven obligations)
 RUNTIME_CHECKS = '$runtime_checks\n\n'
@@ -23,13 +24,13 @@ def test_default_game_inline(compiler, tmp_path, debug):
     binary = tmp_path / 'game'
     built = subprocess.run([compiler, 'build', source, '--ir',
                             *(['-g'] if debug else []), '-o', binary],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
     simulate = function(built.stdout, 'simulate')
     assert bool(re.search(r'\bcall a=.*c=0 ', simulate)) == debug, simulate
     if not debug:
         assert not re.search(r'\bcopy .*imm=24\b', simulate), simulate
-    ran = subprocess.run([binary, '1000'], capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([binary, '1000'], capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert ran.stdout.split()[0] == '2096'
 
@@ -60,7 +61,7 @@ main=(args:array<string>):>void=>{exit(probe(args.length-1))}
 '''))
     binary = tmp_path / 'checked'
     built = subprocess.run([compiler, 'build', source, '--ir', '--target', target_name(target),
-                            '-o', binary], capture_output=True, text=True, timeout=30)
+                            '-o', binary], capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
     probe = function(built.stdout, 'probe')
     # Nested loops and conditional calls inline, but the call after the loop
@@ -80,7 +81,7 @@ main=(args:array<string>):>void=>{exit(probe(args.length-1))}
         runner.write_text('const dewyArgs = process.argv.slice(1);\n' + '\n'.join(scripts.parts))
         command = [node, runner]
     for arguments, expected in [([], 84), (['one'], 92), (['one', 'two'], None)]:
-        ran = subprocess.run([*command, *arguments], capture_output=True, text=True, timeout=10)
+        ran = subprocess.run([*command, *arguments], capture_output=True, text=True, timeout=patience(10))
         if expected is not None:
             assert ran.returncode == expected, ran.stdout + ran.stderr
         else:

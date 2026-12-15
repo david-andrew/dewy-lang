@@ -4,6 +4,7 @@ import os
 import subprocess
 
 from tests.support import compiler  # noqa: F401 (fixture)
+from tests.waiting import patience
 
 PROGRAM = '''Settings:type=[volume:float64=0.5 name:string="x"]
 main=()=>{
@@ -23,10 +24,10 @@ def test_load_value_reports_unreadable_data(compiler, tmp_path):
     source.write_text(PROGRAM)
     binary = tmp_path / 'settings'
     built = subprocess.run([compiler, 'build', source, '-o', binary],
-                           capture_output=True, text=True, timeout=60, check=False)
+                           capture_output=True, text=True, timeout=patience(60), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     env = dict(os.environ, DEWY_SAVE_DIR=str(tmp_path / 'saves'))
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10, env=env, check=False)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10), env=env, check=False)
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert ran.stdout.splitlines() == [
         '[volume=0.5 name="x"]',

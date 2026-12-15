@@ -103,10 +103,10 @@ def stop(process):
     if process.poll() is None:
         process.terminate()
         try:
-            process.wait(timeout=3)
+            process.wait(timeout=patience(3))
         except subprocess.TimeoutExpired:
             process.kill()
-            process.wait(timeout=3)
+            process.wait(timeout=patience(3))
     process.stdout.close()
     process.stderr.close()
 
@@ -162,9 +162,9 @@ peer.onclose = event => {assert.equal(count, 3); assert.ok(event.wasClean); asse
 '''.replace('TEXT', json.dumps(TEXT)))
             command = [node, script, str(port)]
         result = subprocess.run(command, env=environment(), capture_output=True, text=True,
-                                timeout=10, check=False)
+                                timeout=patience(10), check=False)
         assert result.returncode == 0 and result.stdout.strip() == 'complete', result.stdout + result.stderr
-        out, err = server.communicate(timeout=5)
+        out, err = server.communicate(timeout=patience(5))
         assert server.returncode == 0 and out.strip() == 'disconnected', out + err
     finally:
         stop(server)
@@ -214,7 +214,7 @@ peer.onmessage = event => {
 peer.onclose = () => {assert.ok(won, 'host closed without the winning state'); clearTimeout(timer);};
 ''')
         result = subprocess.run([node, script, str(port)], env=environment(), capture_output=True,
-                                text=True, timeout=5, check=False)
+                                text=True, timeout=patience(5), check=False)
         assert result.returncode == 0, result.stdout + result.stderr
     finally:
         stop(server)
@@ -234,7 +234,7 @@ def test_core_network_shared_read_buffer(compiler, tmp_path, release):
             writer.sendall(b'\x82\x7f' + struct.pack('>Q', len(payload)) + payload)
         fds = [first.fileno(), second.fileno()]
         ran = subprocess.run([binary, *map(str, fds)], pass_fds=fds, env=environment(),
-                             capture_output=True, text=True, timeout=10, check=False)
+                             capture_output=True, text=True, timeout=patience(10), check=False)
         assert ran.returncode == 42, (ran.returncode, ran.stdout, ran.stderr)
 
 
@@ -277,7 +277,7 @@ def test_core_room_protocol(room_binaries, tmp_path):
     with room_server(room_binaries[0], tmp_path) as port:
         result = subprocess.run([node, ROOT / 'tests/fixtures/programs/room_protocol.cjs', str(port)],
                                 env=environment(), capture_output=True, text=True,
-                                timeout=12, check=False)
+                                timeout=patience(12), check=False)
         assert result.returncode == 0 and result.stdout.strip() == 'complete', result.stdout + result.stderr
 
 
@@ -305,7 +305,7 @@ def test_core_room_native_peers(room_binaries, tmp_path):
             code = line.split()[1]
             start('alice', code.lower())
             start('bob', f'https://example.com/game/?room={code}&server=unused')
-            outputs = [p.communicate(timeout=15) for p in processes]
+            outputs = [p.communicate(timeout=patience(15)) for p in processes]
             for process, (out, err) in zip(processes, outputs, strict=True):
                 assert process.returncode == 0, out + err
             assert outputs[0][0].splitlines() == ['host got: hello from alice', 'host got: hello from bob']
@@ -317,7 +317,7 @@ def test_core_room_native_peers(room_binaries, tmp_path):
 
 
 def test_core_room_fragmented_messages(room_binaries, tmp_path):
-    with room_server(room_binaries[0], tmp_path) as port, socket.create_connection(('127.0.0.1', port), timeout=3) as peer:
+    with room_server(room_binaries[0], tmp_path) as port, socket.create_connection(('127.0.0.1', port), timeout=patience(3)) as peer:
         peer.sendall(b'GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n')
         reply = b''
         while b'\r\n\r\n' not in reply:

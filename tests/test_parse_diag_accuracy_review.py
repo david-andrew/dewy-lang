@@ -11,6 +11,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from tests.waiting import patience
 
 ROOT = Path(__file__).resolve().parents[1]
 CASES = [
@@ -188,7 +189,7 @@ def test_parse_diagnostic_accuracy(compiler, tmp_path, case):
     path = tmp_path / "input.dewy"
     path.write_text(source + ("" if source.endswith("\n") else "\n"))
     result = subprocess.run([str(compiler), "check", str(path)], capture_output=True,
-                            text=True, timeout=60, check=False)
+                            text=True, timeout=patience(60), check=False)
     assert result.returncode != 0, f"accepted malformed input: {case['name']}"
     match = re.search(r"(?m)^.*?:(\d+):(\d+): error: (.*)$", result.stderr)
     assert match, result.stderr

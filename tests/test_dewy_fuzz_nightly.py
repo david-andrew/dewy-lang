@@ -10,15 +10,16 @@ import pytest
 from tests.support import compiler  # noqa: F401  (fixture)
 from tools.compiler import dewy_fuzz
 from tools.compiler import dewy_fuzz_programs as gen
+from tests.waiting import patience
 
 
 def build_and_run(compiler, tmp_path, name, source, release=False):  # noqa: F811
     path = tmp_path / f'{name}.dewy'
     path.write_text(source)
     built = subprocess.run([compiler, 'build', path, '-o', tmp_path / name, *(['--release'] if release else [])],
-                           capture_output=True, text=True, timeout=60, check=False)
+                           capture_output=True, text=True, timeout=patience(60), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
-    return subprocess.run([tmp_path / name], capture_output=True, text=True, timeout=10, check=False)
+    return subprocess.run([tmp_path / name], capture_output=True, text=True, timeout=patience(10), check=False)
 
 
 def test_juxtaposition_never_reads_as_one_number():

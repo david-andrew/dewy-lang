@@ -10,6 +10,7 @@ import pytest
 
 from tests.repl_pty import run_repl
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 pytestmark = pytest.mark.skipif(platform.system() != 'Linux', reason='the prompt hosts programs on Linux')
 
@@ -38,7 +39,7 @@ def run(compiler, tmp_path, text, source=SOURCE, name='program.dewy', timeout=12
     (tmp_path / name).write_text(source)
     env = {**os.environ, 'TMPDIR': str(tmp_path), 'DEWY_REPL_HISTORY': ''}
     return subprocess.run([compiler, name], cwd=tmp_path, input=text, capture_output=True, text=True,
-                          timeout=timeout, check=False, env=env)
+                          timeout=patience(timeout), check=False, env=env)
 
 
 def test_names_of_the_frame_and_the_program_evaluate(compiler, tmp_path):  # noqa: F811
@@ -110,9 +111,9 @@ def test_a_pty_prompt(compiler, tmp_path):  # noqa: F811
 def test_a_built_program_keeps_its_own_prompt(compiler, tmp_path):  # noqa: F811
     (tmp_path / 'program.dewy').write_text(SOURCE)
     built = subprocess.run([compiler, 'build', 'program.dewy', '-o', 'program'], cwd=tmp_path,
-                           capture_output=True, text=True, timeout=120, check=False)
+                           capture_output=True, text=True, timeout=patience(120), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     ran = subprocess.run([str(tmp_path / 'program')], cwd=tmp_path, input='q\n\\h\n\\c\n\\c\n',
-                         capture_output=True, text=True, timeout=60, check=False)
+                         capture_output=True, text=True, timeout=patience(60), check=False)
     assert ran.returncode == 7 and 'cannot evaluate an expression' in ran.stderr, ran.stdout + ran.stderr
     assert ran.stdout.splitlines()[0] == 'scaled [x=3 y=6] ["a" "b"] 1'

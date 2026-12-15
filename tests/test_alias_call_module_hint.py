@@ -3,10 +3,11 @@ does not see is attributed to the file that declares it, not to one that imports
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def run(compiler, source, command='run'):  # noqa: F811
-    return subprocess.run([compiler, command, source], capture_output=True, text=True, timeout=60, check=False)
+    return subprocess.run([compiler, command, source], capture_output=True, text=True, timeout=patience(60), check=False)
 
 
 def test_imported_alias_call_converts(compiler, tmp_path):  # noqa: F811

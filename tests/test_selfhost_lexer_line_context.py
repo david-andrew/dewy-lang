@@ -5,6 +5,7 @@ from tests import selfhost_lsp_double
 from tests.selfhost_lsp_double import leaf_compilers
 from tests.support import ROOT, compiler  # noqa: F401
 import pytest
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -37,7 +38,7 @@ def test_lexer_line_context_matches_twin(compiler, tmp_path, monkeypatch):
     monkeypatch.setenv('DEWY_CORE_LIB', str(ROOT / 'lib'))
     monkeypatch.setattr(selfhost_lsp_double, 'DRIVER', DRIVER)
     binaries = leaf_compilers(compiler, tmp_path, ('lexer_line_context',))
-    outputs = [subprocess.run([binary], capture_output=True, timeout=60)
+    outputs = [subprocess.run([binary], capture_output=True, timeout=patience(60))
                for binary in binaries]
     assert all(result.returncode == 0 for result in outputs), [
         (result.returncode, result.stderr) for result in outputs]

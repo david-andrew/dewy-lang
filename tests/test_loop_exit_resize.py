@@ -11,6 +11,7 @@ import pytest
 
 from tests.support import ROOT, compiler  # noqa: F401
 from tests.test_diag_precond_escape import assert_case_hover
+from tests.waiting import patience
 
 CASES = ROOT / 'tests/cases/loop_exit_resize'
 
@@ -19,8 +20,8 @@ CASES = ROOT / 'tests/cases/loop_exit_resize'
 def test_loop_exit_resize_with_proof_checks(compiler, tmp_path, case):
     binary = tmp_path / case.stem
     subprocess.run([compiler, '--internal-proof-check', 'build', case.with_suffix('.dewy'), '-o', binary],
-                   check=True, capture_output=True, timeout=60)
-    run = subprocess.run([binary], check=True, capture_output=True, text=True, timeout=10)
+                   check=True, capture_output=True, timeout=patience(60))
+    run = subprocess.run([binary], check=True, capture_output=True, text=True, timeout=patience(10))
     assert run.stdout == case.read_text()
     assert run.stderr == ''
 

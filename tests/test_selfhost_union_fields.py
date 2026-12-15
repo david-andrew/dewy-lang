@@ -6,6 +6,7 @@ from tests.selfhost_build_double import compare_builds
 from tests.selfhost_lsp_double import leaf_compilers
 from tests.support import ROOT, compiler  # noqa: F401
 import pytest
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -29,7 +30,7 @@ def test_union_fields_program_matches_twin(compiler, tmp_path, monkeypatch):
     results = compare_builds(compiler, tmp_path, monkeypatch, ('union_fields',), [source])
     assert results[0][2] == 0, results[0][:5]
     for label in leaf_oracle.extensions():
-        result = subprocess.run([tmp_path / label / 'p0-0'], capture_output=True, timeout=30)
+        result = subprocess.run([tmp_path / label / 'p0-0'], capture_output=True, timeout=patience(30))
         assert result.returncode == 0 and result.stderr == b''
         assert result.stdout == b'7\n9\n'
 
@@ -84,7 +85,7 @@ def test_union_fields_direct_matches_twin(compiler, tmp_path, monkeypatch):
     monkeypatch.setenv('DEWY_CORE_LIB', str(ROOT / 'lib'))
     monkeypatch.setattr(selfhost_lsp_double, 'DRIVER', DRIVER)
     binaries = leaf_compilers(compiler, tmp_path, ('union_fields',))
-    outputs = [subprocess.run([b], capture_output=True, timeout=60) for b in binaries]
+    outputs = [subprocess.run([b], capture_output=True, timeout=patience(60)) for b in binaries]
     assert all(r.returncode == 0 for r in outputs), [(r.returncode, r.stderr) for r in outputs]
     assert (outputs[0].stdout, outputs[0].stderr) == (outputs[1].stdout, outputs[1].stderr)
     lines = outputs[0].stdout.splitlines()

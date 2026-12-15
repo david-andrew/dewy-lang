@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 FIXTURES = Path(__file__).parent / 'fixtures/coverlayout_soa'
@@ -19,8 +20,8 @@ def test_soa_layout(compiler, tmp_path, source, release):
     flags = ['--release'] if release else []
     env = dict(os.environ, DISPLAY='', WAYLAND_DISPLAY='', DEWY_NO_AUDIO='1')
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags], env=env,
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stderr
-    ran = subprocess.run([binary], env=env, capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([binary], env=env, capture_output=True, text=True, timeout=patience(10))
     expected = source.with_suffix('.out').read_text()
     assert (ran.returncode, ran.stdout) == (0, expected), ran.stderr

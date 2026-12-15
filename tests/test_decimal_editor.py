@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from tests.test_core_editor import Client
+from tests.waiting import patience
 
 PROGRAM = '''$runtime_checks
 
@@ -50,10 +51,10 @@ def test_float_writes_match_the_compiler(tmp_path):
     binary = compiler()
     source = tmp_path / 'main.dewy'
     source.write_text(PROGRAM)
-    run = subprocess.run([binary, str(source)], capture_output=True, text=True, timeout=300)
+    run = subprocess.run([binary, str(source)], capture_output=True, text=True, timeout=patience(300))
     assert run.returncode == 0, run.stderr
     assert run.stdout.split() == ['4.5', 'true']
-    check = subprocess.run([binary, 'check', str(source)], capture_output=True, text=True, timeout=300)
+    check = subprocess.run([binary, 'check', str(source)], capture_output=True, text=True, timeout=patience(300))
     assert check.returncode == 0, check.stderr
     client = Client(binary, tmp_path)
     try:
@@ -66,7 +67,7 @@ def test_float_writes_match_the_compiler(tmp_path):
         # (a float written to an exact binding the compiler rejects: the same error here)
         bad = PROGRAM.replace('let exact=0.1', 'let exact=0.1\n    let third=1/3\n    third=f')
         source.write_text(bad)
-        check = subprocess.run([binary, 'check', str(source)], capture_output=True, text=True, timeout=300)
+        check = subprocess.run([binary, 'check', str(source)], capture_output=True, text=True, timeout=patience(300))
         assert check.returncode != 0 and 'cannot hold this float64' in check.stderr, check.stderr
         message = check.stderr.split(' error: ', 1)[1].split('\n', 1)[0]
         diagnostics = client.set_text(source.as_uri(), bad, 2)

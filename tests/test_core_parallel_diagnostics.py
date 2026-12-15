@@ -7,6 +7,7 @@ import pytest
 from tests.support import ROOT, compiler
 from tests.test_core_fused_determinism import build, check, pytestmark
 from tools.compiler.speed import generate_dewy
+from tests.waiting import patience
 
 LOST = '''import netplay
 World:type=[n:int64=0]
@@ -66,7 +67,7 @@ def test_library_root_error_order(compiler, tmp_path, forced):
         if disabled:
             env['DEWY_PCHECK'] = '0'
         run = subprocess.run([compiler, 'build', source, '-o', tmp_path / 'bad'],
-                             env=env, capture_output=True, timeout=120)
+                             env=env, capture_output=True, timeout=patience(120))
         assert run.returncode == 1
         results.append((run.returncode, run.stdout, run.stderr))
     assert all(result == results[0] for result in results)

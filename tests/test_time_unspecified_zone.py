@@ -3,6 +3,7 @@ import os
 import subprocess
 
 from tests.support import compiler  # noqa: F401 (fixture)
+from tests.waiting import patience
 
 ASSUMES = 'reads in the zone of the machine it runs on'
 
@@ -10,7 +11,7 @@ ASSUMES = 'reads in the zone of the machine it runs on'
 def run(compiler, tmp_path, source):
     path = tmp_path / 'main.dewy'
     path.write_text(source)
-    return subprocess.run([compiler, path], capture_output=True, text=True, timeout=300, check=False, cwd=tmp_path,
+    return subprocess.run([compiler, path], capture_output=True, text=True, timeout=patience(300), check=False, cwd=tmp_path,
                           env={**os.environ, 'TZ': 'Asia/Tokyo'})
 
 

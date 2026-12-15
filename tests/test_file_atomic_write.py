@@ -7,6 +7,7 @@ import sys
 import pytest
 
 from tests.support import compiler  # noqa: F401 (fixture)
+from tests.waiting import patience
 
 # (programs that keep runtime checks for their unproven obligations)
 RUNTIME_CHECKS = '$runtime_checks\n\n'
@@ -32,7 +33,7 @@ def test_atomic_replace(compiler, tmp_path):
     source.write_text((RUNTIME_CHECKS) + (PROGRAM))
     binary = tmp_path / 'write'
     built = subprocess.run([compiler, 'build', source, '-o', binary],
-                           capture_output=True, text=True, timeout=60, check=False)
+                           capture_output=True, text=True, timeout=patience(60), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     work = tmp_path / 'work'
     work.mkdir()
@@ -42,7 +43,7 @@ def test_atomic_replace(compiler, tmp_path):
     os.symlink('nowhere.txt', work / 'dangling.txt')
     (work / 'tool.sh').write_text('x')
     os.chmod(work / 'tool.sh', 0o750)
-    ran = subprocess.run([binary, work], capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run([binary, work], capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert ran.stdout.splitlines() == ['3', '3', 'FileError', 'FileError', 'IsDirectory',
                                        f'FileNotFound[path="{work}/missing/x"]', '9', '3', '4']

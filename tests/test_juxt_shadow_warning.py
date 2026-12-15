@@ -3,6 +3,7 @@ then `sin(x)^2`), warns that it hides the function."""
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 SOURCE = '''$runtime_checks
 
@@ -19,7 +20,7 @@ main = () => {
 def test_shadowed_function_coefficient_warns(compiler, tmp_path):  # noqa: F811
     source = tmp_path / 'main.dewy'
     source.write_text(SOURCE)
-    checked = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=60, check=False)
+    checked = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=patience(60), check=False)
     assert checked.returncode == 0, checked.stdout + checked.stderr
     warnings = [line for line in checked.stderr.splitlines() if 'warning:' in line]
     assert len(warnings) == 1, checked.stderr

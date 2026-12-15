@@ -5,6 +5,7 @@ import subprocess
 import pytest
 
 from tests.test_core import compiler, run_value_batch
+from tests.waiting import patience
 
 FIXTURES = Path(__file__).parent / 'fixtures' / 'errors'
 
@@ -32,6 +33,6 @@ def test_error_values(compiler, tmp_path, release, target):
 def test_error_diagnostics(compiler, tmp_path, source, diagnostic):
     path = tmp_path / 'error.dewy'
     path.write_text(source)
-    result = subprocess.run([compiler, 'check', path], capture_output=True, text=True, timeout=30)
+    result = subprocess.run([compiler, 'check', path], capture_output=True, text=True, timeout=patience(30))
     assert result.returncode != 0, result.stdout + result.stderr
     assert diagnostic in result.stdout + result.stderr

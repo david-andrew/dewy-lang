@@ -5,6 +5,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 SOURCE = '''split = (a:int64):>(int64 int64) => {
     loop a >? 1000000 { a -= 7 }
@@ -36,12 +37,12 @@ def test_values_return_without_allocation(compiler, tmp_path):  # noqa: F811
     source.write_text(('$runtime_checks\n\n') + (SOURCE))
     binary = tmp_path / 'values'
     built = subprocess.run([compiler, 'build', source, '--ir', '-o', binary],
-                           capture_output=True, text=True, timeout=60, check=False)
+                           capture_output=True, text=True, timeout=patience(60), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     bodies = re.split(r'^fn ', built.stdout, flags=re.MULTILINE)
     for name in ('split', 'written'):
         body = next(b for b in bodies if b.startswith(f'f_{name}_'))
         # (no call at all: no accumulator array made, grown or pushed onto)
         assert not re.search(r'\bcall\b', body), body
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 0 and ran.stdout == '45450\n', ran.stdout + ran.stderr

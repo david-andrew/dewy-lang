@@ -11,6 +11,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 RODATA_FIXED_ARRAY_PROG = r'''
@@ -62,9 +63,9 @@ def test_const_fixed_array_rodata_promotion(compiler, tmp_path, release):  # noq
     cmd = [compiler, 'build', str(src), '-o', str(exe)]
     if release:
         cmd.append('--release')
-    built = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    built = subprocess.run(cmd, capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
+    ran = subprocess.run([str(exe)], capture_output=True, text=True, timeout=patience(30))
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert ran.stdout.strip() == 'rodata:0'
 
@@ -158,9 +159,9 @@ def test_baseline_x64_rc_and_cow_stubs(compiler, tmp_path, release):  # noqa: F8
     cmd = [compiler, 'build', str(src), '-o', str(exe)]
     if release:
         cmd.append('--release')
-    built = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    built = subprocess.run(cmd, capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
+    ran = subprocess.run([str(exe)], capture_output=True, text=True, timeout=patience(30))
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert ran.stdout.strip() == 'stubs:0'
 
@@ -303,9 +304,9 @@ def test_mutparam_global_alias_soundness(compiler, tmp_path, release):  # noqa: 
     cmd = [compiler, 'build', str(src), '-o', str(exe)]
     if release:
         cmd.append('--release')
-    built = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    built = subprocess.run(cmd, capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
+    ran = subprocess.run([str(exe)], capture_output=True, text=True, timeout=patience(30))
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert ran.stdout.strip() == 'alias:0'
 
@@ -376,9 +377,9 @@ def test_facts_relational_loop_and_tags_apart(compiler, tmp_path, release):  # n
     cmd = [compiler, 'build', str(src), '-o', str(exe)]
     if release:
         cmd.append('--release')
-    built = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    built = subprocess.run(cmd, capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
+    ran = subprocess.run([str(exe)], capture_output=True, text=True, timeout=patience(30))
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert ran.stdout.strip() == 'facts:27:56:1'
 
@@ -403,9 +404,9 @@ def test_pools_canonical_node_exts_and_effect_scan(compiler, tmp_path):  # noqa:
     src = tmp_path / 'pools_large.dewy'
     exe = tmp_path / 'pools_large'
     src.write_text('\n'.join(lines) + '\n')
-    built = subprocess.run([compiler, 'build', str(src), '-o', str(exe)], capture_output=True, text=True, timeout=60)
+    built = subprocess.run([compiler, 'build', str(src), '-o', str(exe)], capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
+    ran = subprocess.run([str(exe)], capture_output=True, text=True, timeout=patience(30))
     assert ran.returncode == 0, ran.stdout + ran.stderr
     # Verify exact expected sum: for each i, a = 2i, b = 3i, c = 3i+1 (i>0) else -1, plus (2i & 7).
     expected = sum((3 * i + (1 if 3 * i > i else -1)) + ((2 * i) & 7) for i in range(120))

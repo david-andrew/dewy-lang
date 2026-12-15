@@ -4,6 +4,7 @@ from pathlib import Path
 
 from tests.support import compiler  # noqa: F401
 from tests.test_core_editor import Client
+from tests.waiting import patience
 
 
 def test_error_union_arithmetic_has_no_timezone_hint(compiler, tmp_path):  # noqa: F811
@@ -14,7 +15,7 @@ def test_error_union_arithmetic_has_no_timezone_hint(compiler, tmp_path):  # noq
         'main = () => printl(f())\n'
     )
     source.write_text(text)
-    checked = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=30, check=False)
+    checked = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=patience(30), check=False)
     assert checked.returncode != 0
     assert 'it may hold a failure instead of the int' in checked.stderr, checked.stderr
     assert 'fold=' not in checked.stderr, checked.stderr
@@ -37,7 +38,7 @@ def test_error_union_assign_has_no_timezone_hint(compiler, tmp_path):  # noqa: F
         'parse = (s:string):>int | error => int(s)\n'
         'main = () => { let x = 0; x = parse("10"); printl(x) }\n'
     )
-    checked = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=30, check=False)
+    checked = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=patience(30), check=False)
     assert checked.returncode != 0
     assert 'fold=' not in checked.stderr, checked.stderr
     assert 'clock change' not in checked.stderr, checked.stderr

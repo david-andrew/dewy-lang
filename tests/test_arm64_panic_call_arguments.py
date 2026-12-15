@@ -7,6 +7,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401 (fixture)
+from tests.waiting import patience
 
 GUARDED = """$runtime_checks
 
@@ -32,7 +33,7 @@ def test_arm64_panic_arguments_keep_their_values(compiler, tmp_path, flags):
     (tmp_path / 'main.dewy').write_text(GUARDED)
     binary = tmp_path / 'main'
     built = subprocess.run([compiler, 'build', tmp_path / 'main.dewy', '--target', 'aarch64-linux', *flags,
-                            '-o', binary], capture_output=True, text=True, timeout=300, cwd=tmp_path)
+                            '-o', binary], capture_output=True, text=True, timeout=patience(300), cwd=tmp_path)
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([runner, binary], capture_output=True, text=True, timeout=300, cwd=tmp_path)
+    ran = subprocess.run([runner, binary], capture_output=True, text=True, timeout=patience(300), cwd=tmp_path)
     assert ran.returncode == 101 and 'index -1 out of bounds (length 3)' in ran.stderr, ran.stderr[-2000:]

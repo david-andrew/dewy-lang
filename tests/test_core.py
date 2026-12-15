@@ -92,7 +92,7 @@ return result
     command, error = build_case_batch(compiler, tmp_path, {'intervals': program},
                                       ['exit(case_0())'], release, target)
     assert error is None, error
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 42, (ran.returncode, ran.stdout, ran.stderr)
     assert [json.loads(line) for line in ran.stdout.splitlines()] == expected
 
@@ -128,7 +128,7 @@ more = (a: int, b: int) -> bool: key(b) < key(a)
     command, error = build_case_batch(compiler, tmp_path, {'order': '\n'.join(statements)},
                                       ['exit(case_0())'], release, target)
     assert error is None, error
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 42, (ran.returncode, ran.stdout, ran.stderr)
     assert [json.loads(line) for line in ran.stdout.splitlines()] == expected
 
@@ -183,7 +183,7 @@ main=()=>{
     command, error = build_case_batch(compiler, tmp_path, {'aggregates': program},
                                       ['exit(case_0())'], release, target)
     assert error is None, error
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 42, (ran.returncode, ran.stdout, ran.stderr)
     decoder = json.JSONDecoder()
     output = ran.stdout.strip()
@@ -249,7 +249,7 @@ def test_core_json_scanning(compiler, tmp_path, target, release):
     command, error = build_case_batch(compiler, tmp_path, {'scanning': '\n'.join(body)},
                                       ['exit(case_0())'], release, target)
     assert error is None, error
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 42, (ran.returncode, ran.stdout, ran.stderr)
     assert [json.loads(line) for line in ran.stdout.splitlines()] == [
         *expected, *[dict(message=message, line=line, column=column)
@@ -354,7 +354,7 @@ def test_core_exit_batch_results(compiler, tmp_path, target):
     assert failure is None, failure
     for index, message in enumerate(['first case panic', 'normal return', 'last case panic']):
         ran = subprocess.run([*command, str(index)], capture_output=True, text=True,
-                             timeout=10, check=False)
+                             timeout=patience(10), check=False)
         assert (ran.returncode == 0) == (index == 1), ran.stdout + ran.stderr
         assert message in ran.stdout + ran.stderr
 
@@ -429,7 +429,7 @@ def test_core_named_module_languages(compiler, tmp_path, extension, both):
     built = subprocess.run([compiler, 'build', source, '-o', binary],
                            capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 42, (ran.returncode, ran.stdout, ran.stderr)
 
 
@@ -446,7 +446,7 @@ def test_core_bundled_module_path(compiler, tmp_path, extension):
     built = subprocess.run([compiler, 'build', source, '-o', binary],
                            capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 42, (ran.returncode, ran.stdout, ran.stderr)
 
 
@@ -507,7 +507,7 @@ loop line in input.split("\n") {
         runner = tmp_path / 'fractions.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=20, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(20), check=False)
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert ran.stdout.splitlines() == expected
 
@@ -691,7 +691,7 @@ def test_core_exact_example(compiler, tmp_path, target, release, example):
         runner = tmp_path / 'exact.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 0, ran.stdout + ran.stderr
     if example == 'exact_rationals':
         harmonic = sum(Fraction(1, n) for n in range(1, 11))
@@ -755,7 +755,7 @@ def test_core_bigint_literal_bases(compiler, tmp_path, target, release):
         runner = tmp_path / 'literals.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert ran.stdout.splitlines() == expected
 
@@ -791,7 +791,7 @@ and fractional() =? amount 42 else 1
         runner = tmp_path / 'modules.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 42, (ran.returncode, ran.stdout, ran.stderr)
 
 
@@ -850,7 +850,7 @@ loop line in input.split("\n") {
         runner = tmp_path / 'bigint.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=20, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(20), check=False)
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert ran.stdout.splitlines() == expected
 
@@ -950,7 +950,7 @@ loop line in input.split("\\n") {
         runner = tmp_path / 'ranges.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=20, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(20), check=False)
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert ran.stdout.splitlines() == expected
 
@@ -1003,7 +1003,7 @@ loop line in input.split("\\n") {
         runner = tmp_path / 'bits.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=20, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(20), check=False)
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert ran.stdout.splitlines() == expected
 
@@ -1046,7 +1046,7 @@ loop a in unsigned {{loop n in exponents {{printl"{{a^n}}"}}}}
         runner = tmp_path / 'powers.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert ran.stdout.splitlines() == expected
 
@@ -1097,7 +1097,7 @@ printl(digest(a-b)) printl(digest(a xor b)) printl(a =? b)
         runner = tmp_path / 'sets.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert ran.stdout.splitlines() == expected
 
@@ -1238,7 +1238,7 @@ main = () -> int:
         runner = tmp_path / 'grouped.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 42, (ran.returncode, ran.stdout, ran.stderr)
 
 
@@ -1304,7 +1304,7 @@ main = () -> int:
         runner = tmp_path / 'narrow.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 42, (ran.returncode, ran.stdout, ran.stderr)
 
 
@@ -1355,7 +1355,7 @@ main=():>void=>exit(entry()) entry=()=>{
         runner = tmp_path / 'returns.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 42, (ran.returncode, ran.stdout, ran.stderr)
 
 
@@ -1404,7 +1404,7 @@ main = () -> int:
         runner = tmp_path / 'leaf.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 42, ran.stdout + ran.stderr
 
 
@@ -1426,7 +1426,7 @@ def test_core_many_record_types(compiler, tmp_path):
     source = tmp_path / 'records.jo'
     source.write_text(record_source(5000))
     checked = subprocess.run([compiler, 'check', source], capture_output=True,
-                             text=True, timeout=10, check=False)
+                             text=True, timeout=patience(10), check=False)
     assert checked.returncode == 0, checked.stdout + checked.stderr
 
 
@@ -1441,7 +1441,7 @@ def test_core_type_instance_inference(compiler, tmp_path, release):
                             *(['--release'] if release else [])],
                            capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert ran.stdout == 'ok\n'
 
@@ -1468,7 +1468,7 @@ def test_core_function_reachability(compiler, tmp_path, target):
         runner = tmp_path / 'reachable.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 42, (ran.returncode, ran.stdout, ran.stderr)
     assert not ran.stdout
 
@@ -1581,7 +1581,7 @@ loop flag in [true false] {{printl(pick(x y flag))}}
         script = tmp_path / 'select.cjs'
         script.write_text('\n'.join(scripts.parts))
         command = [runner, script]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert ran.stdout.splitlines() == expected
 
@@ -1597,7 +1597,7 @@ def test_core_compiler_hosts(compiler, tmp_path, host):
     env.update(DEWY_CORE_LIB=str(compiler.parent.parent / 'lib'), DEWY_EMIT_WORKERS='1')
     built = subprocess.run([compiler, 'build', source, '--target', target_name(host),
                             '-o', binary], env=env, capture_output=True, text=True,
-                           timeout=60, check=False)
+                           timeout=patience(60), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     header = binary.read_bytes()[:20]
     if host == 'windows':
@@ -1622,7 +1622,7 @@ return 0
                                        env=env, capture_output=True, text=True, timeout=patience(30), check=False)
                 assert built.returncode == 0, built.stdout + built.stderr
                 ran = subprocess.run([runner, program], env=env, capture_output=True, text=True,
-                                     timeout=10, check=False)
+                                     timeout=patience(10), check=False)
                 assert ran.returncode == 0, ran.stdout + ran.stderr
                 assert ran.stdout == '22 1/2 18446744073709551617\n'
 
@@ -1668,7 +1668,7 @@ loop a in values {{
         runner = tmp_path / 'unsigned.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert ran.stdout.splitlines() == expected
 
@@ -1716,7 +1716,7 @@ loop a in numerators {{
         runner = tmp_path / 'floor.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert ran.stdout.splitlines() == expected
 
@@ -1762,7 +1762,7 @@ main=():>void=>{
         runner = tmp_path / 'conditional.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert ran.stdout.split() == ['-50', '550', '9.75', '18446744073709551615', 'true', '8', '42']
 
@@ -1795,7 +1795,7 @@ def test_core_string_literals(compiler, tmp_path, name, expression, expected, ta
         runner = tmp_path / f'{name}.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, timeout=10, check=False)
+    ran = subprocess.run(command, capture_output=True, timeout=patience(10), check=False)
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert ran.stdout == (expected + '\n').encode('utf-8')
 
@@ -1850,7 +1850,7 @@ main=():>void=>exit(entry()) entry=()=>{
         runner = tmp_path / 'imports.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 42, (ran.returncode, ran.stdout, ran.stderr)
 
 
@@ -1946,7 +1946,7 @@ events=():>string=>trace
         runner = tmp_path / 'order.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 42, (ran.returncode, ran.stdout, ran.stderr)
 
 
@@ -1983,7 +1983,7 @@ def test_core_operator_imports(compiler, tmp_path, name, imports, target, releas
         runner = tmp_path / 'operators.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 42, (ran.returncode, ran.stdout, ran.stderr)
 
 
@@ -2052,7 +2052,7 @@ return if empty.length =? 1 and empty[0] =? 42 42 else 4
         runner = tmp_path / 'ring.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10), check=False)
     if case == 'history':
         assert ran.returncode == 0, ran.stdout + ran.stderr
         assert ran.stdout == ('History length: 4\nOldest position: 6, 3\n'
@@ -2102,7 +2102,7 @@ erase=():>int64=>{pool.remove(h); return 22}
         runner = tmp_path / 'invalid.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode != 0, 'invalid pool update unexpectedly succeeded'
     expected = 'out of bounds' if case == 'storage-bounds' else 'gone from the pool'
     assert expected in ran.stdout + ran.stderr
@@ -2164,7 +2164,7 @@ def test_core_numeric_example(compiler, tmp_path, target, release):
     command, error = build_case_batch(compiler, tmp_path, {'trajectory': source.read_text()},
                                       ['match case_0() { <Singular> => exit(1) _ => {} }'], release, target)
     assert error is None, error
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert ran.stdout == ('height = 1.501 + 8.008*t + -4.909*t*t\n'
                           'height at 0.6 seconds: 4.538\n')
@@ -2247,7 +2247,7 @@ $runtime_assert(flatten(cpu(saved)) =? [1.0 2.0 3.0 4.0])
     command, error = build_case_batch(compiler, tmp_path, {'gpu': program, 'terrain': example.read_text()},
                                       ['case_0()', 'case_1()'], release, target)
     assert error is None, error
-    ran = subprocess.run(on_cores(command, 2), env=env, capture_output=True, text=True, timeout=20, check=False)
+    ran = subprocess.run(on_cores(command, 2), env=env, capture_output=True, text=True, timeout=patience(20), check=False)
     assert ran.returncode == 0, ran.stdout + ran.stderr
     expected = {'fallback': 'false false\n', 'gles': 'true false\n', 'vulkan': 'true true\n'}
     available = 'false' if backend == 'fallback' else 'true'
@@ -2354,7 +2354,7 @@ return 42
         env = {k: v for k, v in os.environ.items() if not k.startswith('DEWY_')}
         if no_avx:
             env['DEWY_NO_AVX'] = '1'
-        ran = subprocess.run(command, env=env, capture_output=True, text=True, timeout=10, check=False)
+        ran = subprocess.run(command, env=env, capture_output=True, text=True, timeout=patience(10), check=False)
         assert ran.returncode == 42, ran.stdout + ran.stderr
 
 
@@ -2371,7 +2371,7 @@ def test_core_numeric_cpu_feature_initializer(compiler, tmp_path, flags):
     # Merely reserving the vectorizer's global leaves it zero: its runtime
     # initializer must stay reachable without an explicit reference in user code.
     assert 'fn f___cpu_detect_' in built.stdout
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 8, ran.stdout + ran.stderr
 
 
@@ -2434,11 +2434,11 @@ return 42
                if not key.startswith('DEWY_')}
         if sse2:
             env['DEWY_NO_AVX'] = '1'
-        ran = subprocess.run([binary], env=env, capture_output=True, text=True, timeout=10, check=False)
+        ran = subprocess.run([binary], env=env, capture_output=True, text=True, timeout=patience(10), check=False)
         assert ran.returncode == 42, ran.stdout + ran.stderr
         for form in ['short', 'values']:
             short = subprocess.run([binary, form], env=env, capture_output=True, text=True,
-                                   timeout=10, check=False)
+                                   timeout=patience(10), check=False)
             assert short.returncode != 0 and 'out of bounds' in short.stderr, short.stdout + short.stderr
 
 
@@ -2471,7 +2471,7 @@ return x.value
     command, error = build_case_batch(compiler, tmp_path, {'custom_index': program},
                                       ['exit(case_0())'], release, target)
     assert error is None, error
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 42, ran.stdout + ran.stderr
 
 
@@ -2494,7 +2494,7 @@ def test_core_imports(compiler, tmp_path, extension, style):
     built = subprocess.run([compiler, 'build', source, '-o', binary], capture_output=True,
                            text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
-    assert subprocess.run([binary], timeout=10, check=False).returncode == 42
+    assert subprocess.run([binary], timeout=patience(10), check=False).returncode == 42
 
 
 @pytest.mark.parametrize('extension', ['dewy', 'jo'])
@@ -2511,7 +2511,7 @@ main=():>void=>exit(entry()) entry=()=>{{let value:int64=20 return combine(value
     built = subprocess.run([compiler, 'build', source, '-o', binary], capture_output=True,
                            text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
-    assert subprocess.run([binary], timeout=10, check=False).returncode == 42
+    assert subprocess.run([binary], timeout=patience(10), check=False).returncode == 42
 
 
 @pytest.mark.parametrize('release', [False, True], ids=['debug', 'release'])
@@ -2531,7 +2531,7 @@ return if sum([y=22 x=20]) =? 42 point.x+point.y else 1}
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags], capture_output=True,
                            text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
-    assert subprocess.run([binary], timeout=10, check=False).returncode == 42
+    assert subprocess.run([binary], timeout=patience(10), check=False).returncode == 42
 
 
 @pytest.mark.parametrize('extension', ['dewy', 'jo'])
@@ -2547,7 +2547,7 @@ main=():>void=>exit(entry()) entry=()=>{{let p=geometry.Point[20 22] let q=Point
     built = subprocess.run([compiler, 'build', source, '-o', binary], capture_output=True,
                            text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
-    assert subprocess.run([binary], timeout=10, check=False).returncode == 42
+    assert subprocess.run([binary], timeout=patience(10), check=False).returncode == 42
 
 
 @pytest.mark.parametrize('target', ['native', 'wasm'])
@@ -2573,7 +2573,7 @@ def test_core_rollback_model(compiler, tmp_path, target, release):
         command = [node, runner]
     for scenario in ['direct', 'delayed']:
         ran = subprocess.run([*command, scenario], capture_output=True, text=True,
-                             timeout=15, check=False)
+                             timeout=patience(15), check=False)
         assert ran.returncode == 0, ran.stdout + ran.stderr
         assert not ran.stderr, ran.stderr
         lines = ran.stdout.splitlines()
@@ -2658,7 +2658,7 @@ def test_core_netplay_restart(compiler, tmp_path, target, release):
         command = [node, runner]
     for scenario in ['clean', 'late']:
         ran = subprocess.run([*command, scenario], capture_output=True, text=True,
-                             timeout=15, check=False)
+                             timeout=patience(15), check=False)
         assert ran.returncode == 0, ran.stdout + ran.stderr
         assert not ran.stderr, ran.stderr
         values = list(map(int, ran.stdout.splitlines()))
@@ -2713,7 +2713,7 @@ main=():>void=>{
         runner = tmp_path / 'runner.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 42, (ran.returncode, ran.stdout, ran.stderr)
 
 
@@ -2764,7 +2764,7 @@ def test_core_numeric_matrix_range_reference(compiler, tmp_path, target, release
     body = [f'$runtime_assert(case_{i}() =? 42)' for i in range(len(cases))] + ['exit(42)']
     command, error = build_case_batch(compiler, tmp_path, cases, body, release, target)
     assert error is None, error
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 42, ran.stdout + ran.stderr
 
 
@@ -2807,7 +2807,7 @@ return 42
         runner = tmp_path / 'runner.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 42, ran.stdout + ran.stderr
     actual = json.loads(ran.stdout)
     width, height = 8, 6
@@ -2877,7 +2877,7 @@ main=():>void=>exit(entry()) entry=()=>{
         runner = tmp_path / 'forest-model.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 42, ran.stdout + ran.stderr
 
 
@@ -2927,7 +2927,7 @@ Path("shader.vert").write_text(source.vs); Path("shader.frag").write_text(source
                            text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     ran = subprocess.run([binary], cwd=tmp_path, capture_output=True, text=True,
-                         timeout=10, check=False)
+                         timeout=patience(10), check=False)
     assert ran.returncode == 0, ran.stdout + ran.stderr
     shader_driver.validate((tmp_path / 'shader.vert').read_text(),
                            (tmp_path / 'shader.frag').read_text())
@@ -2975,7 +2975,7 @@ return 42
         runner = tmp_path / 'dunes.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 42, (ran.returncode, ran.stdout, ran.stderr)
 
 
@@ -2998,7 +2998,7 @@ def test_core_game_web_build(compiler, tmp_path, game, release):
     module.write_bytes(base64.b64decode(embedded[1], validate=True))
     validation = subprocess.run([node, '-e',
         "new WebAssembly.Module(require('fs').readFileSync(process.argv[1]));", module],
-        capture_output=True, text=True, timeout=10, check=False)
+        capture_output=True, text=True, timeout=patience(10), check=False)
     assert validation.returncode == 0, validation.stdout + validation.stderr
 
 
@@ -3045,7 +3045,7 @@ def test_core_software_raster_chunks(compiler, tmp_path, release):
         env = {k: v for k, v in os.environ.items() if not k.startswith('DEWY_')}
         env.update(DEWY_SOFT_SCALE='0.5')
         ran = subprocess.run(on_cores([binary], threads), env=env, capture_output=True, text=True,
-                             timeout=10, check=False)
+                             timeout=patience(10), check=False)
         assert ran.returncode == 42, (threads, ran.stdout, ran.stderr)
 
 
@@ -3061,7 +3061,7 @@ def test_core_chart_render(compiler, tmp_path, release):
     env = {k: v for k, v in os.environ.items() if not k.startswith('DEWY_')}
     env['DEWY_SOFTWARE'] = '1'
     ran = subprocess.run([binary], cwd=tmp_path, env=env, capture_output=True,
-                         text=True, timeout=10, check=False)
+                         text=True, timeout=patience(10), check=False)
     assert ran.returncode == 42, (ran.returncode, ran.stdout, ran.stderr)
     data = (tmp_path / 'chart.png').read_bytes()
     assert data[:8] == b'\x89PNG\r\n\x1a\n'
@@ -3092,7 +3092,7 @@ def test_core_slider_controls(compiler, tmp_path, release):
         env.update(DEWY_SOFTWARE='1', DEWY_SCREENSHOT=str(tmp_path / f'{scenario}.png'),
                    DEWY_FRAMES='10', DEWY_WINDOW='640x480', DEWY_INPUT=script)
         ran = subprocess.run([binary], env=env, capture_output=True, text=True,
-                             timeout=15, check=False)
+                             timeout=patience(15), check=False)
         assert ran.returncode == 0, (scenario, ran.stdout, ran.stderr)
         values = [list(map(float, line.split())) for line in ran.stdout.splitlines()]
         assert [row[0] for row in values] == list(range(11)), ran.stdout
@@ -3121,10 +3121,10 @@ def test_core_check_and_format_boundary(compiler, tmp_path):
     text = 'unused=()=>missing\nmain=()=>exit(42)'
     source.write_text(text)
     checked = subprocess.run([compiler, 'check', source], capture_output=True,
-                             text=True, timeout=10, check=False)
+                             text=True, timeout=patience(10), check=False)
     assert checked.returncode != 0 and 'unknown' in checked.stderr, checked.stdout + checked.stderr
     formatted = subprocess.run([compiler, 'fmt', source], capture_output=True,
-                               text=True, timeout=10, check=False)
+                               text=True, timeout=patience(10), check=False)
     assert formatted.returncode == 0, formatted.stdout + formatted.stderr
     assert source.read_text() == 'unused = () => missing\nmain = () => exit(42)\n'
 
@@ -3242,19 +3242,19 @@ def test_core_repl_terminal(compiler, tmp_path):
         expect(b'\r\n42\r\n')
         expect(b'>>> ')
         os.write(master, b'\x04')
-        assert process.wait(timeout=5) == 0, bytes(output)
+        assert process.wait(timeout=patience(5)) == 0, bytes(output)
         assert 'repl_unique+2' in (tmp_path / 'history').read_text()
     finally:
         if process.poll() is None:
             os.killpg(process.pid, signal.SIGKILL)
-            process.wait(timeout=5)
+            process.wait(timeout=patience(5))
         os.close(master)
 
 
 @pytest.mark.parametrize('command', ['update', 'upgrade', 'add'])
 def test_core_unavailable_cli(compiler, tmp_path, command):
     result = subprocess.run([compiler, command], cwd=tmp_path, capture_output=True,
-                            text=True, timeout=5, check=False)
+                            text=True, timeout=patience(5), check=False)
     assert result.returncode == 2
     assert 'dewy-core:' in result.stderr
     assert not list(tmp_path.iterdir())
@@ -3263,10 +3263,10 @@ def test_core_unavailable_cli(compiler, tmp_path, command):
 @pytest.mark.core_quick
 def test_core_cli_identity(compiler):
     result = subprocess.run([compiler, '--version'], capture_output=True, text=True,
-                            timeout=5, check=False)
+                            timeout=patience(5), check=False)
     assert result.returncode == 0 and result.stdout.startswith('dewy-core ')
     result = subprocess.run([compiler, '--help'], capture_output=True, text=True,
-                            timeout=5, check=False)
+                            timeout=patience(5), check=False)
     assert result.returncode == 0 and 'file.dewy' in result.stderr
 
 
@@ -3292,7 +3292,7 @@ def test_core_build_source_counts(compiler, tmp_path):
 def test_core_new_project(compiler, tmp_path, kind):
     project = tmp_path / 'project with spaces'
     made = subprocess.run([compiler, 'new', project, kind], capture_output=True,
-                          text=True, timeout=5, check=False)
+                          text=True, timeout=patience(5), check=False)
     assert made.returncode == 0, made.stdout + made.stderr
     source = project / ('project-with-spaces.dewy' if kind in {'online', 'arcade', 'story'} else 'main.dewy')
     assert source.is_file() and (project / 'README.md').is_file()
@@ -3304,7 +3304,7 @@ def test_core_new_project(compiler, tmp_path, kind):
     env = {k: v for k, v in os.environ.items() if not k.startswith('DEWY_')}
     env.update(DEWY_SOFTWARE='1', DEWY_FRAMES='3',
                DEWY_SCREENSHOT=str(project / 'frame.png'), DEWY_SAVE_DIR=str(project / 'saves'))
-    ran = subprocess.run(on_cores([binary], 2), env=env, capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run(on_cores([binary], 2), env=env, capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 0, ran.stdout + ran.stderr
     if kind == 'program':
         assert ran.stdout == 'Hello, Dewy!\n'
@@ -3620,7 +3620,7 @@ def test_core_named_starter_filename(compiler, tmp_path, directory, entry, kind)
         entry = f'{kind}.dewy'
     project = tmp_path / directory
     made = subprocess.run([compiler, 'new', str(project) + '/', kind],
-                          capture_output=True, text=True, timeout=5, check=False)
+                          capture_output=True, text=True, timeout=patience(5), check=False)
     assert made.returncode == 0, made.stdout + made.stderr
     assert (project / entry).is_file()
     assert f'dewy-core watch {entry}' in (project / 'README.md').read_text()
@@ -3685,7 +3685,7 @@ def test_core_new_existing_directory(compiler, tmp_path):
     marker = tmp_path / 'main.dewy'
     marker.write_text('existing work')
     made = subprocess.run([compiler, 'new', tmp_path], capture_output=True,
-                          text=True, timeout=5, check=False)
+                          text=True, timeout=patience(5), check=False)
     assert made.returncode != 0 and 'already exists' in made.stderr
     assert marker.read_text() == 'existing work'
     assert list(tmp_path.iterdir()) == [marker]
@@ -3694,14 +3694,14 @@ def test_core_new_existing_directory(compiler, tmp_path):
 def test_core_new_unknown_template(compiler, tmp_path):
     project = tmp_path / 'project'
     made = subprocess.run([compiler, 'new', project, 'unknown'], capture_output=True,
-                          text=True, timeout=5, check=False)
+                          text=True, timeout=patience(5), check=False)
     assert made.returncode != 0 and 'no template' in made.stderr
     assert not project.exists()
 
 
 def assert_x64_compare_branch_layout(objdump, binary, symbol, *, min_pairs=8, machine_loops_only=False):
     dumped = subprocess.run([objdump, '-d', f'--disassemble={symbol}', binary],
-                            capture_output=True, text=True, timeout=10, check=True)
+                            capture_output=True, text=True, timeout=patience(10), check=True)
     instructions = []
     targets = {}
     for line in dumped.stdout.splitlines():
@@ -3750,13 +3750,13 @@ def test_core_x64_compare_branch_layout(compiler, tmp_path):
     built = subprocess.run([compiler, 'build', source, '--release', '-o', binary],
                            capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 42, ran.stdout + ran.stderr
     expected = ['777', *[str(i) for i, cutoff in enumerate(cutoffs) if 100 < cutoff]]
     assert ran.stdout.splitlines() == expected * 2
     # Straight-line compare-branch pairs outside loops skip cmp_branch_pad.
     straight = subprocess.run([objdump, '-d', '--disassemble=branch_probe', binary],
-                              capture_output=True, text=True, timeout=10, check=True)
+                              capture_output=True, text=True, timeout=patience(10), check=True)
     straight_ops = []
     for line in straight.stdout.splitlines():
         match = re.match(r'^\s*([0-9a-f]+):\s+((?:[0-9a-f]{2}\s+)+)\s*(\S+)', line)
@@ -3791,7 +3791,7 @@ def test_core_existing_program(compiler, tmp_path, release, name, target):
         runner = tmp_path / 'runner.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 42, ran.stdout + ran.stderr
 
 
@@ -3872,7 +3872,7 @@ main = ():
         runner = tmp_path / 'runner.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=20, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(20), check=False)
     assert ran.returncode == 0, ran.stdout[-2000:] + ran.stderr
     assert ran.stdout.splitlines() == expected
 
@@ -3945,7 +3945,7 @@ main=():>void=>exit(entry()) entry=()=>{
         runner = tmp_path / 'stream.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 42, (ran.returncode, ran.stdout, ran.stderr)
 
 
@@ -3986,7 +3986,7 @@ return if image.width =? 1 and image.height =? 1 and image.pixels.length =? 4 im
         runner = tmp_path / 'runner.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 42, ran.stdout + ran.stderr
 
 
@@ -4037,7 +4037,7 @@ main=():>void=>exit(entry()) entry=()=>{
         runner = tmp_path / 'runner.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=15, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(15), check=False)
     assert ran.returncode == 42, (ran.returncode, ran.stdout, ran.stderr)
 
 
@@ -4051,7 +4051,7 @@ def test_core_library_import(compiler, tmp_path, style):
     built = subprocess.run([compiler, 'build', source, '-o', binary], capture_output=True,
                            text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
-    assert subprocess.run([binary], timeout=10, check=False).returncode == 42
+    assert subprocess.run([binary], timeout=patience(10), check=False).returncode == 42
 
 
 @pytest.mark.parametrize('target', ['native', 'wasm'])
@@ -4130,7 +4130,7 @@ conditional_runtime = () -> int:
         runner = tmp_path / 'conditional.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 42, ran.stdout + ran.stderr
 
 
@@ -4151,7 +4151,7 @@ def test_core_division_without_exact_libraries(compiler, tmp_path, source_text):
     built = subprocess.run([compiler, 'build', source, '-o', binary, '--release'], env=env,
                            capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 42, ran.stdout + ran.stderr
 
 
@@ -4200,7 +4200,7 @@ Rational:type=[numerator:int=0 denominator:int=1 _shown:int64=0]
         runner = tmp_path / 'modules.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 42, ran.stdout + ran.stderr
     assert ran.stdout.splitlines() == ['seed', 'rational', 'main']
 
@@ -4222,7 +4222,7 @@ def test_core_tuple_interop(compiler, tmp_path, expression, diagnostic):
         assert built.returncode != 0 and diagnostic in built.stderr, built.stdout + built.stderr
     else:
         assert built.returncode == 0, built.stdout + built.stderr
-        assert subprocess.run([binary], timeout=10, check=False).returncode == 42
+        assert subprocess.run([binary], timeout=patience(10), check=False).returncode == 42
 
 
 @pytest.mark.parametrize('target', ['native', 'wasm'])
@@ -4274,7 +4274,7 @@ return count+text.length+extra}''' if nested else
         runner = tmp_path / 'runner.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10), check=False)
     if mismatch:
         assert ran.returncode != 0 and 'unpacking requires exactly 2 elements' in ran.stderr, ran.stdout + ran.stderr
     else:
@@ -4286,7 +4286,7 @@ def test_core_web_pointer_lock_events():
     if node is None:
         pytest.skip('Node is required for the web input event check')
     script = Path(__file__).with_name('core_web_input.cjs')
-    result = subprocess.run([node, script], capture_output=True, text=True, timeout=10, check=False)
+    result = subprocess.run([node, script], capture_output=True, text=True, timeout=patience(10), check=False)
     assert result.returncode == 0, result.stdout + result.stderr
 
 
@@ -4324,7 +4324,7 @@ def test_core_memory_equality_guard_pages(compiler, tmp_path, release):
     built = subprocess.run([compiler, 'build', source, *flags, '-o', binary],
                            capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 42, ran.stdout + ran.stderr
 
 
@@ -4348,7 +4348,7 @@ def test_core_memory_equality_live_results(compiler, tmp_path, release):
     built = subprocess.run([compiler, 'build', source, *flags, '-o', binary],
                            capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 42, ran.stdout + ran.stderr
     objdump = shutil.which('objdump')
     if platform.system() == 'Linux' and platform.machine().lower() in ('x86_64', 'amd64') and objdump:
@@ -4394,7 +4394,7 @@ main = () -> int:
     built = subprocess.run([compiler, 'build', source, *flags, '-o', binary],
                            capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 42, ran.stdout + ran.stderr
     objdump = shutil.which('objdump')
     if platform.system() == 'Linux' and platform.machine().lower() in ('x86_64', 'amd64') and objdump:
@@ -4451,7 +4451,7 @@ def test_core_string_equality_guard_pages(compiler, tmp_path, release):
     built = subprocess.run([compiler, 'build', source, *flags, '-o', binary],
                            capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 42, ran.stdout + ran.stderr
 
 
@@ -4506,7 +4506,7 @@ def test_core_emission_words(compiler, tmp_path, release, target):
                            capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     command = [runner, binary] if runner else [binary]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert ran.stdout.splitlines() == [*map(str, initial), 'patched', *map(str, expected)]
 
@@ -4523,7 +4523,7 @@ def test_core_emission_fixup_bounds(compiler, tmp_path, offset):
     built = subprocess.run([compiler, 'build', source, '--release', '-o', binary],
                            capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode != 0, ran.stdout + ran.stderr
     assert 'panic:' in ran.stderr, ran.stderr
 
@@ -4564,7 +4564,7 @@ main = () -> int:
     built = subprocess.run([compiler, 'build', source, *flags, '-o', binary],
                            capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode == 0, ran.stdout + ran.stderr
     def signed_word(value):
         return (value + (1 << 63)) % (1 << 64) - (1 << 63)
@@ -4618,7 +4618,7 @@ def test_core_integer_select_flags(compiler, tmp_path, release):
     built = subprocess.run([compiler, 'build', source, *(['--release'] if release else []), '-o', binary],
                            capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert [int(line) for line in ran.stdout.splitlines()] == expected
     objdump = shutil.which('objdump')
@@ -4750,7 +4750,7 @@ main = () -> int:
     built = subprocess.run([compiler, 'build', source, *(['--release'] if release else []), '-o', binary],
                            capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=15)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(15))
     assert ran.returncode == 42, ran.stdout + ran.stderr
 
 
@@ -4827,7 +4827,7 @@ def test_core_lexer_bounded_spans(compiler, tmp_path, release):
     built = subprocess.run([compiler, 'build', source, *(['--release'] if release else []), '-o', binary],
                            capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode == 42, ran.stdout + ran.stderr
 
 
@@ -4854,7 +4854,7 @@ main=():>void=>exit(entry()) entry=()=>callback(Row[[20] 22])
         assert slots, 'debugger-visible parameter local lost its owned storage'
     else:
         assert not slots, f'read-only parameter still reserves dead frame storage:\n{probe[0]}'
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode == 42, ran.stdout + ran.stderr
 
 
@@ -4914,9 +4914,9 @@ main = () -> int:
         script = tmp_path / 'checked-leaf.cjs'
         script.write_text('const dewyArgs = process.argv.slice(1);\n' + '\n'.join(scripts.parts))
         command = [runner, script]
-    good = subprocess.run(command, capture_output=True, text=True, timeout=10)
+    good = subprocess.run(command, capture_output=True, text=True, timeout=patience(10))
     assert good.returncode == 42, good.stdout + good.stderr
-    bad = subprocess.run([*command, 'outside'], capture_output=True, text=True, timeout=10)
+    bad = subprocess.run([*command, 'outside'], capture_output=True, text=True, timeout=patience(10))
     assert bad.returncode not in (0, 42), bad.stdout + bad.stderr
     assert 'out of bounds' in bad.stdout + bad.stderr, bad.stdout + bad.stderr
 
@@ -5001,11 +5001,11 @@ main = () -> int:
         script.write_text('const dewyArgs = process.argv.slice(1);\n' + '\n'.join(scripts.parts))
         command = [runner, script]
     for case in ('negative-start', 'wrap', 'empty'):
-        ran = subprocess.run([*command, case], capture_output=True, text=True, timeout=10)
+        ran = subprocess.run([*command, case], capture_output=True, text=True, timeout=patience(10))
         assert ran.returncode == 42, (case, ran.stdout, ran.stderr)
     for case, index in [('unsigned', '1'), ('high', '3'), ('low', '9223372036854775807'), ('do-first', '1'),
                         ('order', '1')]:
-        ran = subprocess.run([*command, case], capture_output=True, text=True, timeout=10)
+        ran = subprocess.run([*command, case], capture_output=True, text=True, timeout=patience(10))
         assert ran.returncode not in (0, 42), (case, ran.stdout, ran.stderr)
         assert f'index {index} out of bounds' in ran.stdout + ran.stderr, (case, ran.stdout, ran.stderr)
         if case == 'order':
@@ -5090,11 +5090,11 @@ main = () -> int:
         script.write_text('const dewyArgs = process.argv.slice(1);\n' + '\n'.join(scripts.parts))
         command = [runner, script]
     for case in ('negative-start', 'near-max', 'sum-wrap', 'unsigned-wrap', 'row', 'invariant', 'empty'):
-        ran = subprocess.run([*command, case], capture_output=True, text=True, timeout=10)
+        ran = subprocess.run([*command, case], capture_output=True, text=True, timeout=patience(10))
         assert ran.returncode == 42, (case, ran.stdout, ran.stderr)
     for case, index in [('high', '3'), ('low', '9223372036854775807'), ('wide', '2'),
                         ('unsigned-gap', '3'), ('row-overflow', '-4'), ('invariant-bad', '1'), ('order', '1')]:
-        ran = subprocess.run([*command, case], capture_output=True, text=True, timeout=10)
+        ran = subprocess.run([*command, case], capture_output=True, text=True, timeout=patience(10))
         assert ran.returncode not in (0, 42), (case, ran.stdout, ran.stderr)
         assert f'index {index} out of bounds' in ran.stdout + ran.stderr, (case, ran.stdout, ran.stderr)
         if case == 'order':
@@ -5190,9 +5190,9 @@ main = () -> int:
         script = tmp_path / 'shifted-vectors.cjs'
         script.write_text('const dewyArgs = process.argv.slice(1);\n' + '\n'.join(scripts.parts))
         command = [runner, script]
-    good = subprocess.run(command, capture_output=True, text=True, timeout=10)
+    good = subprocess.run(command, capture_output=True, text=True, timeout=patience(10))
     assert good.returncode == 42, good.stdout + good.stderr
-    bad = subprocess.run([*command, 'outside'], capture_output=True, text=True, timeout=10)
+    bad = subprocess.run([*command, 'outside'], capture_output=True, text=True, timeout=patience(10))
     assert bad.returncode not in (0, 42), bad.stdout + bad.stderr
     assert 'index 2 out of bounds' in bad.stdout + bad.stderr, bad.stdout + bad.stderr
 
@@ -5279,10 +5279,10 @@ main = () -> int:
         script = tmp_path / 'masked-bounds.cjs'
         script.write_text('const dewyArgs = process.argv.slice(1);\n' + '\n'.join(scripts.parts))
         command = [runner, script]
-    good = subprocess.run(command, capture_output=True, text=True, timeout=10)
+    good = subprocess.run(command, capture_output=True, text=True, timeout=patience(10))
     assert good.returncode == 42, good.stdout + good.stderr
     for case in ('negative', 'conditional', 'ordered', 'shrink'):
-        bad = subprocess.run([*command, case], capture_output=True, text=True, timeout=10)
+        bad = subprocess.run([*command, case], capture_output=True, text=True, timeout=patience(10))
         assert bad.returncode not in (0, 42), (case, bad.stdout, bad.stderr)
         assert 'out of bounds' in bad.stdout + bad.stderr, (case, bad.stdout, bad.stderr)
         if case == 'ordered':
@@ -5327,7 +5327,7 @@ main = () -> int:
                             *(['--release'] if release else [])],
                            capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode == 42, ran.stdout + ran.stderr
 
 
@@ -5404,7 +5404,7 @@ main = ():
     probe = re.search(r'^fn f_dispatch_probe_.*?(?=^fn |\Z)',
                       built.stdout + built.stderr, re.M | re.S)
     assert probe and probe[0].count('brtable') >= 2, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert ran.stdout.splitlines() == expected
 
@@ -5458,7 +5458,7 @@ def test_core_integer_extension_boundaries(compiler, tmp_path, release, target):
         script = tmp_path / 'integer-extensions.cjs'
         script.write_text('const dewyArgs = process.argv.slice(1);\n' + '\n'.join(scripts.parts))
         command = [runner, script]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert ran.stdout.splitlines() == expected
 
@@ -5509,7 +5509,7 @@ main = ():
                (4294967295).to_bytes(8, 'little'))
     for at in (0, 1, 7):
         expected.extend(map(str, bytes([165])*at + payload + bytes([165])*(40-at-len(payload))))
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert ran.stdout.splitlines() == expected
 
@@ -5561,7 +5561,7 @@ def test_core_mixed_parameter_prologues(compiler, tmp_path, mode):
             total = sum(2 * (i + 1) * (seed + values[i][1]) for i in used)
             first = int(seed + values[used[0]][1]) if used else 7
             expected.append(str(int(2 * total) + 3 * first + 1))
-        ran = subprocess.run([binary, *extra], capture_output=True, text=True, timeout=10)
+        ran = subprocess.run([binary, *extra], capture_output=True, text=True, timeout=patience(10))
         assert ran.returncode == 0, ran.stdout + ran.stderr
         assert ran.stdout.splitlines() == expected
 
@@ -5622,7 +5622,7 @@ exit(42)
         runner = tmp_path / 'case-bytes.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = ['node', runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=15)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(15))
     assert ran.returncode == 42, ran.stdout + ran.stderr
 
 
@@ -5665,7 +5665,7 @@ def test_core_text_case_guard_page(compiler, tmp_path, release):
     built = subprocess.run([compiler, 'build', source, *flags, '-o', binary],
                            capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode == 42, ran.stdout + ran.stderr
 
 
@@ -5700,7 +5700,7 @@ main = () -> int:
         runner = tmp_path / 'swap-inline.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 42, (ran.returncode, ran.stdout, ran.stderr)
 
 
@@ -5755,7 +5755,7 @@ return 42
         runner = tmp_path / 'integers.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 42, (ran.returncode, ran.stdout, ran.stderr)
 
 
@@ -5805,7 +5805,7 @@ main = () -> int:
         runner = tmp_path / 'terminal.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10), check=False)
     if failure == 'none':
         assert ran.returncode == 42, (ran.returncode, ran.stdout, ran.stderr)
         assert ran.stdout == ''
@@ -5867,7 +5867,7 @@ def test_core_grapheme_length_blocks(compiler, tmp_path, release, target):
         runner = tmp_path / 'runner.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode == 42, ran.stdout + ran.stderr
 
 
@@ -5881,7 +5881,7 @@ def test_core_grapheme_length_invalid_tail(compiler, tmp_path, prefix):
     built = subprocess.run([compiler, 'build', source, '-o', binary],
                            capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode != 0 and 'invalid UTF-8 in grapheme operation' in ran.stderr, ran.stdout + ran.stderr
 
 
@@ -5944,7 +5944,7 @@ def test_core_grapheme_property_pages(compiler, tmp_path, release, target):
         runner = tmp_path / 'runner.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode == 42, ran.stdout + ran.stderr
 
 
@@ -6000,7 +6000,7 @@ main=():>void=>exit(entry()) entry=()=>{
         runner = tmp_path / 'runner.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode == 42, ran.stdout + ran.stderr
 
 
@@ -6021,7 +6021,7 @@ main=():>void=>exit(entry()) entry=()=>{{let table:array<uint8 length={size}>=[]
                             *(['--release'] if release else [])],
                            capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode != 0 and 'out of bounds' in ran.stderr, ran.stdout + ran.stderr
 
 
@@ -6084,7 +6084,7 @@ main = () -> int:
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
                            capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 42, (ran.returncode, ran.stdout, ran.stderr)
 
 
@@ -6135,7 +6135,7 @@ main = () -> int:
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
                            capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.returncode == 42, (ran.returncode, ran.stdout, ran.stderr)
 
 
@@ -6191,7 +6191,7 @@ exit(42)
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
     ran = subprocess.run(on_cores(command, threads),
-                         capture_output=True, text=True, timeout=15)
+                         capture_output=True, text=True, timeout=patience(15))
     assert ran.returncode == 42, (ran.returncode, ran.stdout, ran.stderr)
 
 
@@ -6230,7 +6230,7 @@ main = () -> int:
         runner = tmp_path / 'byte-count.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode == 42, (ran.returncode, ran.stdout, ran.stderr)
 
 
@@ -6259,7 +6259,7 @@ main = () -> int: view_probe([Row([20], 22)])
     # Keep read_row, without retain/drop calls or copying the stable element.
     assert len(re.findall(r'\bcall a=', probe[0])) == 1, probe[0]
     assert not re.search(r'\b(?:store|copy) a=', probe[0]), probe[0]
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode == 42, ran.stdout + ran.stderr
 
 
@@ -6303,9 +6303,9 @@ main = () -> int:
         runner = tmp_path / 'nonreturning.cjs'
         runner.write_text('const dewyArgs = process.argv.slice(1);\n' + '\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode == 42, ran.stdout + ran.stderr
-    failed = subprocess.run([*command, 'fail'], capture_output=True, text=True, timeout=10)
+    failed = subprocess.run([*command, 'fail'], capture_output=True, text=True, timeout=patience(10))
     assert failed.returncode != 0 and 'custom limit 42' in failed.stderr, failed.stdout + failed.stderr
 
 
@@ -6371,5 +6371,5 @@ mask_probe = (x: int) -> int:
         runner = tmp_path / 'mask-comparisons.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=10)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode == 42, ran.stdout + ran.stderr

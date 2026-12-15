@@ -2,6 +2,7 @@
 import subprocess
 import pytest
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 @pytest.mark.parametrize('flags',[(),('--release',)])
@@ -21,7 +22,7 @@ call=(f:<():>void>)=>{
 }
 main=()=>{let saved=make;call(@saved)}
 '''.replace('VALUE',value))
-    r=subprocess.run([compiler,'run',source,*flags],capture_output=True,text=True,timeout=90)
+    r=subprocess.run([compiler,'run',source,*flags],capture_output=True,text=True,timeout=patience(90))
     assert r.returncode==0,r.stderr
     assert r.stdout=='America/New_York\nUTC\n'
 
@@ -41,7 +42,7 @@ call=(f:<():>void>)=>{
 }
 main=()=>{let saved=make;call(@saved)}
 ''')
-    r=subprocess.run([compiler,'run',source],capture_output=True,text=True,timeout=90)
+    r=subprocess.run([compiler,'run',source],capture_output=True,text=True,timeout=patience(90))
     assert r.returncode==0,r.stderr
     assert r.stdout=='none\n1\n'
 
@@ -61,7 +62,7 @@ call=(f:<():>void>)=>{
 }
 main=()=>{let saved=make;call(@saved)}
 """)
-    r=subprocess.run([compiler,'run',source,*flags],capture_output=True,text=True,timeout=90)
+    r=subprocess.run([compiler,'run',source,*flags],capture_output=True,text=True,timeout=patience(90))
     assert r.returncode==0,r.stderr
     assert r.stdout=='42\nAmerica/New_York\n'
 
@@ -75,7 +76,7 @@ def test_setting_defaults_have_an_explicit_capture_diagnostic(compiler,tmp_path)
 }
 main=()=>work()
 """)
-    r=subprocess.run([compiler,'check',source],capture_output=True,text=True,timeout=90)
+    r=subprocess.run([compiler,'check',source],capture_output=True,text=True,timeout=patience(90))
     assert r.returncode!=0
     assert 'setting-dependent defaults is not yet supported' in r.stderr,r.stderr
 
@@ -91,7 +92,7 @@ work=()=>{
 main=()=>work()
 """)
     r=subprocess.run([compiler,'run',source],capture_output=True,text=True,
-                     env=dict(os.environ,TZ='UTC'),timeout=90)
+                     env=dict(os.environ,TZ='UTC'),timeout=patience(90))
     assert r.returncode==0,r.stderr
     assert r.stdout=='UTC\n'
 
@@ -108,6 +109,6 @@ work=()=>{
 main=()=>{shown();work();shown()}
 """)
     r=subprocess.run([compiler,'run',source],capture_output=True,text=True,
-                     env=dict(os.environ,TZ='UTC'),timeout=90)
+                     env=dict(os.environ,TZ='UTC'),timeout=patience(90))
     assert r.returncode==0,r.stderr
     assert r.stdout=='UTC\nAsia/Tokyo\nUTC\n'

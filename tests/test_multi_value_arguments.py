@@ -4,6 +4,7 @@ import subprocess
 
 from tests.support import compiler  # noqa: F401
 from tests.test_core_editor_features import Client, compiler_path, position
+from tests.waiting import patience
 
 SOURCE = '''add3 = (a:int64 b:int64 c:int64) => a + b + c
 pair = ():>(int64 int64) => { 1 2 }
@@ -18,7 +19,7 @@ main = () => {
 def test_values_followed_by_positional_arguments_warn(compiler, tmp_path):  # noqa: F811
     source = tmp_path / 'main.dewy'
     source.write_text(('$runtime_checks\n\n') + (SOURCE))
-    checked = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=60, check=False)
+    checked = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=patience(60), check=False)
     assert checked.returncode == 0, checked.stdout + checked.stderr
     warnings = [line for line in checked.stderr.splitlines() if 'warning:' in line]
     assert len(warnings) == 1, checked.stderr

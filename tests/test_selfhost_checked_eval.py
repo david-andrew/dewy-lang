@@ -8,6 +8,7 @@ import pytest
 from tests import whole_oracle
 from tests.support import ROOT, compiler  # noqa: F401
 from tests import leaf_oracle
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -43,7 +44,7 @@ def test_checked_eval_twins(compiler, tmp_path, release):  # noqa: F811
     for source in sources:
         output = tmp_path / 'program'
         arguments = ['build', source, '-o', output, *(['--release'] if release else [])]
-        built = subprocess.run([compiler, *arguments], env=env, capture_output=True, timeout=90)
+        built = subprocess.run([compiler, *arguments], env=env, capture_output=True, timeout=patience(90))
         leaf_oracle.check_entry(lambda: whole_oracle.build(
             arguments, built.returncode, built.stdout, built.stderr, [output] if built.returncode == 0 else [], tmp_path))
         if source.with_suffix('.err').exists():

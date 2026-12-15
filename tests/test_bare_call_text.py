@@ -4,12 +4,13 @@ as its bare name (`args`) is shown in messages as written, so a suggested repair
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def check(compiler, tmp_path, source):  # noqa: F811
     program = tmp_path / 'bare.dewy'
     program.write_text(source)
-    return subprocess.run([compiler, 'check', program], capture_output=True, text=True, timeout=60)
+    return subprocess.run([compiler, 'check', program], capture_output=True, text=True, timeout=patience(60))
 
 
 def test_a_bare_call_is_shown_bare(compiler, tmp_path):  # noqa: F811

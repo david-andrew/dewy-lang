@@ -13,6 +13,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def _build_and_run(compiler_bin, src_path, exe_path, *, release=False, no_avx=False):
@@ -22,9 +23,9 @@ def _build_and_run(compiler_bin, src_path, exe_path, *, release=False, no_avx=Fa
     env = dict(os.environ)
     if no_avx:
         env['DEWY_NO_AVX'] = '1'
-    built = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=60)
+    built = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([str(exe_path)], env=env, capture_output=True, text=True, timeout=30)
+    ran = subprocess.run([str(exe_path)], env=env, capture_output=True, text=True, timeout=patience(30))
     assert ran.returncode == 0, ran.stdout + ran.stderr
     return ran.stdout.strip()
 

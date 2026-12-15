@@ -6,6 +6,7 @@ import subprocess
 import pytest
 
 from tests.support import ROOT, compiler
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -45,8 +46,8 @@ print("{exact > 0} {short} {parsed}")
 ''')
     binary = tmp_path / 'spare'
     built = subprocess.run([compiler, 'build', source, '-o', binary],
-                           capture_output=True, text=True, timeout=300)
+                           capture_output=True, text=True, timeout=patience(300))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=60)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(60))
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert ran.stdout == 'true 0 2100\n'

@@ -5,6 +5,7 @@ import pytest
 
 from tests.support import ROOT, compiler  # noqa: F401
 from tests import leaf_oracle
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -165,9 +166,9 @@ def test_opt_cleanup_twins(compiler, tmp_path, release):  # noqa: F811
                           + decode + flow + walker + DRIVER)
         built = subprocess.run([compiler, 'build', source, '-o', binary,
                                 *(['--release'] if release else [])],
-                               capture_output=True, text=True, timeout=90)
+                               capture_output=True, text=True, timeout=patience(90))
         assert built.returncode == 0, built.stdout + built.stderr
-        ran = subprocess.run([binary], capture_output=True, text=True, timeout=15)
+        ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(15))
         assert ran.returncode == 0, ran.stdout + ran.stderr
         outputs.append(ran.stdout)
     leaf_oracle.agree(outputs)

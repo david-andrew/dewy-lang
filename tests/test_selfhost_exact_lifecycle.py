@@ -5,6 +5,7 @@ from tests import selfhost_lsp_double
 from tests.selfhost_lsp_double import leaf_compilers
 from tests.support import ROOT, compiler  # noqa: F401
 import pytest
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -58,5 +59,5 @@ def test_exact_lifecycle_twins(compiler, tmp_path, monkeypatch):
         source.write_text(f'printl({i})\n')
         sources.append(source)
     for binary in leaf_compilers(compiler, tmp_path, ('exact_lifecycle',)):
-        run = subprocess.run([binary, *sources], capture_output=True, timeout=60)
+        run = subprocess.run([binary, *sources], capture_output=True, timeout=patience(60))
         assert (run.returncode, run.stdout) == (0, b'two requests ok\n'), run.stderr

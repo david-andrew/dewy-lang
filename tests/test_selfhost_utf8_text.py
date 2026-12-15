@@ -10,6 +10,7 @@ import pytest
 
 from tests.support import compiler  # noqa: F401 (fixture)
 from tests import leaf_oracle
+from tests.waiting import patience
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / 'tests/fixtures/selfhost'
@@ -59,13 +60,13 @@ def samples():
 
 def build(compiler, source, binary, release):
     built = subprocess.run([compiler, 'build', source, '-o', binary, *(['--release'] if release else [])],
-                           capture_output=True, text=True, timeout=120)
+                           capture_output=True, text=True, timeout=patience(120))
     assert built.returncode == 0, built.stdout + built.stderr
     return binary
 
 
 def run(binary, texts):
-    ran = subprocess.run([binary, *texts], capture_output=True, timeout=60)
+    ran = subprocess.run([binary, *texts], capture_output=True, timeout=patience(60))
     assert ran.returncode == 0, ran.stdout + ran.stderr
     return ran.stdout
 

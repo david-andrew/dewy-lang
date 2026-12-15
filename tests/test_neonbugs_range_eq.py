@@ -5,6 +5,7 @@ import pytest
 
 from tests.support import compiler  # noqa: F401
 from tests.test_core_editor import Client
+from tests.waiting import patience
 
 
 @pytest.mark.parametrize('source_text', [
@@ -18,7 +19,7 @@ from tests.test_core_editor import Client
 def test_dot_dot_eq_reports_inclusive_range_error(compiler, tmp_path, source_text):  # noqa: F811
     source = tmp_path / 'range_eq.dewy'
     source.write_text(source_text)
-    checked = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=30, check=False)
+    checked = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=patience(30), check=False)
     assert checked.returncode != 0
     assert 'ranges with `..` are already inclusive' in checked.stderr, checked.stderr
     assert 'bind the iterator first' not in checked.stderr, checked.stderr
@@ -39,6 +40,6 @@ def test_dot_dot_eq_shows_in_lsp_and_iterator_binding_still_hints(compiler, tmp_
 
     it_source = tmp_path / 'iter_bind.dewy'
     it_source.write_text('loop i in w=0..5 { printl(i) }\n')
-    checked = subprocess.run([compiler, 'check', it_source], capture_output=True, text=True, timeout=30, check=False)
+    checked = subprocess.run([compiler, 'check', it_source], capture_output=True, text=True, timeout=patience(30), check=False)
     assert checked.returncode != 0
     assert 'bind the iterator first' in checked.stderr, checked.stderr

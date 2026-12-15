@@ -18,6 +18,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def _build(compiler_bin, src_path, exe_path, *, release=False, extra_env=None):
@@ -27,20 +28,20 @@ def _build(compiler_bin, src_path, exe_path, *, release=False, extra_env=None):
     env = dict(os.environ)
     if extra_env:
         env.update(extra_env)
-    return subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=60)
+    return subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=patience(60))
 
 
 def _build_and_run(compiler_bin, src_path, exe_path, *, release=False, extra_env=None):
     built = _build(compiler_bin, src_path, exe_path, release=release, extra_env=extra_env)
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([str(exe_path)], env=dict(os.environ), capture_output=True, text=True, timeout=30)
+    ran = subprocess.run([str(exe_path)], env=dict(os.environ), capture_output=True, text=True, timeout=patience(30))
     assert ran.returncode == 0, ran.stdout + ran.stderr
     return ran.stdout.strip()
 
 
 def test_wave1_rodata_empty_init_and_version(compiler, tmp_path):
     """Startup --version works; multi-module empty/const/runtime inits and pure checks stay exact."""
-    ver = subprocess.run([compiler, '--version'], capture_output=True, text=True, timeout=30)
+    ver = subprocess.run([compiler, '--version'], capture_output=True, text=True, timeout=patience(30))
     assert ver.returncode == 0, ver.stdout + ver.stderr
     assert ver.stdout.strip() != ''
 

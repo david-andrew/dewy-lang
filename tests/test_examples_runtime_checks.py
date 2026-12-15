@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 ROOT = Path(__file__).resolve().parents[1]
 TAG = re.compile(r'^\s*\$runtime_checks\b', re.M)
@@ -22,6 +23,6 @@ def test_examples_carry_no_new_opt_in(compiler, tmp_path):  # noqa: F811
         if TAG.search(source.read_text()):
             tagged.add(source.stem)
         checked = subprocess.run([compiler, 'check', source], capture_output=True, text=True, env=env,
-                                 cwd=tmp_path, timeout=60, check=False)
+                                 cwd=tmp_path, timeout=patience(60), check=False)
         assert checked.returncode == 0, source.name + '\n' + checked.stdout + checked.stderr
     assert tagged == NEEDS_THE_TAG

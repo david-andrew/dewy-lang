@@ -4,6 +4,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 @pytest.mark.parametrize('source,accepted', [
@@ -17,16 +18,16 @@ from tests.support import compiler  # noqa: F401
 def test_mapped_count(compiler, tmp_path, source, accepted):
     path = tmp_path / 'mapped.dewy'
     path.write_text(source + '\n')
-    checked = subprocess.run([compiler, 'check', path], text=True, capture_output=True, timeout=60)
+    checked = subprocess.run([compiler, 'check', path], text=True, capture_output=True, timeout=patience(60))
     assert (checked.returncode == 0) == accepted, checked.stdout + checked.stderr
     if not accepted:
         assert 'reshape' in checked.stderr
     else:
         output = tmp_path / 'mapped'
         built = subprocess.run([compiler, 'build', path, '-o', output], text=True,
-                               capture_output=True, timeout=60)
+                               capture_output=True, timeout=patience(60))
         assert built.returncode == 0, built.stdout + built.stderr
-        ran = subprocess.run([output], text=True, capture_output=True, timeout=10)
+        ran = subprocess.run([output], text=True, capture_output=True, timeout=patience(10))
         assert ran.returncode == 0, ran.stdout + ran.stderr
 
 
@@ -38,6 +39,6 @@ def test_mapped_count(compiler, tmp_path, source, accepted):
 def test_user_set_length_has_no_private_output_fact(compiler, tmp_path, body):
     path = tmp_path / 'set_length.dewy'
     path.write_text('main=()=>{' + body + '}\n')
-    checked = subprocess.run([compiler, 'check', path], text=True, capture_output=True, timeout=60)
+    checked = subprocess.run([compiler, 'check', path], text=True, capture_output=True, timeout=patience(60))
     assert checked.returncode != 0
     assert 'cannot prove assertion' in checked.stderr

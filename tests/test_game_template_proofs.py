@@ -6,6 +6,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler
+from tests.waiting import patience
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,5 +22,5 @@ def test_game_template_without_optins(compiler, tmp_path, name):
     assert checked.returncode == 0, checked.stdout + checked.stderr
     assert not checked.stdout.strip(), checked.stdout
     env = {**os.environ, 'DEWY_SOFTWARE': '1', 'DEWY_FRAMES': '2', 'DEWY_SCREENSHOT': str(tmp_path / 'frame.png')}
-    ran = subprocess.run([compiler, 'run', path], capture_output=True, text=True, env=env, timeout=90)
+    ran = subprocess.run([compiler, 'run', path], capture_output=True, text=True, env=env, timeout=patience(90))
     assert ran.returncode == 0, ran.stdout + ran.stderr

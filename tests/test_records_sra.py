@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from tests.support import compiler, exit_main, run_value_batch
+from tests.waiting import patience
 
 FIXTURES = Path(__file__).parent / 'fixtures' / 'records_sra'
 
@@ -24,7 +25,7 @@ def test_records_sra_game_codegen(compiler, tmp_path):
 
     source = prepare_source('game', tmp_path)
     built = subprocess.run([compiler, 'build', source, '--release', '--ir',
-                            '-o', tmp_path / 'game'], capture_output=True, text=True, timeout=30)
+                            '-o', tmp_path / 'game'], capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
     functions = re.split(r'^fn ', built.stdout, flags=re.MULTILINE)
     simulate = next(body for body in functions if body.startswith('f_simulate_'))
@@ -41,7 +42,7 @@ def test_records_sra_large_copy_codegen(compiler, tmp_path):
     source = tmp_path / 'large_game.dewy'
     source.write_text(exit_main((FIXTURES / 'large_game.dewy').read_text()))
     built = subprocess.run([compiler, 'build', source, '--release', '--ir',
-                            '-o', tmp_path / 'large-game'], capture_output=True, text=True, timeout=30)
+                            '-o', tmp_path / 'large-game'], capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
     main = next(body for body in re.split(r'^fn ', built.stdout, flags=re.MULTILINE)
                 if body.startswith('f_entry_'))

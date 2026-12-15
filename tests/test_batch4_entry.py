@@ -4,6 +4,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 @pytest.mark.parametrize('release', [False, True])
@@ -24,7 +25,7 @@ def test_batch4_entry(compiler, tmp_path, release, source, expected):
     flags = ['--release'] if release else []
     for entry, output in [(app, expected), (library, 'library\n')]:
         result = subprocess.run([compiler, 'run', *flags, entry], capture_output=True,
-                                text=True, timeout=60)
+                                text=True, timeout=patience(60))
         assert result.returncode == 0, result.stderr
         assert result.stdout == output
 
@@ -37,6 +38,6 @@ def test_batch4_entry_keeps_explicit_collisions(compiler, tmp_path, source, name
     (tmp_path / 'lib.dewy').write_text('helper=()=>7\nmain=()=>printl"library"\n')
     app = tmp_path / 'app.dewy'
     app.write_text(source)
-    result = subprocess.run([compiler, 'check', app], capture_output=True, text=True, timeout=60)
+    result = subprocess.run([compiler, 'check', app], capture_output=True, text=True, timeout=patience(60))
     assert result.returncode != 0
     assert f"cannot import '{name}'" in result.stderr

@@ -7,6 +7,7 @@ import sys
 import pytest
 
 from tests.support import ROOT, compiler
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -35,8 +36,8 @@ loop text in ["f(x)", "a.", "a <", "a >", "x =", "a !", "\\"{{\\""]:
 ''')
     binary = tmp_path / 'edge'
     built = subprocess.run([compiler, 'build', source, '-o', binary],
-                           capture_output=True, text=True, timeout=300)
+                           capture_output=True, text=True, timeout=patience(300))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert ran.stdout == 'true\n' * 7

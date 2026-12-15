@@ -4,6 +4,7 @@ import subprocess
 
 import pytest
 from tests.support import compiler
+from tests.waiting import patience
 
 
 def build_run(compiler, tmp_path, source, release):
@@ -13,9 +14,9 @@ def build_run(compiler, tmp_path, source, release):
     result = subprocess.run(
         [compiler, 'build', path, '-o', binary, *(['--release'] if release else [])],
         env=dict(os.environ, DEWY_EMIT_WORKERS='1'),
-        capture_output=True, text=True, timeout=60)
+        capture_output=True, text=True, timeout=patience(60))
     assert result.returncode == 0, result.stdout + result.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode == 0, ran.stdout + ran.stderr
     return ran.stdout
 
@@ -74,7 +75,7 @@ def test_effect_consumers_projected_mutations(compiler, tmp_path, release, name,
     binary = tmp_path / 'consumer'
     built = subprocess.run(
         [compiler, 'build', source, '-o', binary, *(['--release'] if release else [])],
-        capture_output=True, text=True, timeout=60)
+        capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert (ran.returncode, ran.stdout) == (0, output), ran.stderr

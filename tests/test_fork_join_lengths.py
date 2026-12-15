@@ -6,6 +6,7 @@ import pytest
 
 from tests.support import Scripts, compiler, target_name
 from tools.cores import on_cores
+from tests.waiting import patience
 
 
 @pytest.mark.parametrize('target', ['native', 'wasm'])
@@ -25,7 +26,7 @@ main=()=>{printl"{work(5)}"}
 '''.replace('END', str(3+count)).replace('COUNT', str(count)).replace('LAST', str(count-1)))
     binary = tmp_path / 'lengths'
     built = subprocess.run([compiler, 'build', source, '--release', '--target', target_name(target),
-                            '-o', binary], capture_output=True, text=True, timeout=60)
+                            '-o', binary], capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stderr
     # Each level adds (-1 + (count+2) + count), independently of scheduling.
     expected = f'{1 + 5*(2*count+1)}\n'
@@ -40,7 +41,7 @@ main=()=>{printl"{work(5)}"}
         workers = (1,)
     for n in workers:
         result = subprocess.run(on_cores(command, n),
-                                capture_output=True, text=True, timeout=20)
+                                capture_output=True, text=True, timeout=patience(20))
         assert result.returncode == 0, result.stderr
         assert result.stdout == expected
 
@@ -58,11 +59,11 @@ main=()=>{
 ''')
     binary = tmp_path / 'failure'
     built = subprocess.run([compiler, 'build', source, '--release', '-o', binary],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stderr
     for n in (1, 4):
         result = subprocess.run(on_cores([binary], n),
-                                capture_output=True, text=True, timeout=20)
+                                capture_output=True, text=True, timeout=patience(20))
         assert result.returncode != 0
         assert 'assertion failed: parts.length =? 3' in result.stderr
 
@@ -83,10 +84,10 @@ main=()=>{
 ''')
     binary = tmp_path / 'length_only'
     built = subprocess.run([compiler, 'build', source, '--release', '-o', binary],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stderr
     for n in (1, 4):
         result = subprocess.run(on_cores([binary], n),
-                                capture_output=True, text=True, timeout=20)
+                                capture_output=True, text=True, timeout=patience(20))
         assert result.returncode != 0
         assert 'length-only child ran' in result.stderr

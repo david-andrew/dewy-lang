@@ -3,6 +3,7 @@ import subprocess
 
 from tests.support import ROOT, compiler
 import pytest
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -45,7 +46,7 @@ loop length in [4, 65, 7, 129, 3]:
 print("ok")
 ''')
     binary = tmp_path / 'call_index'
-    built = subprocess.run([compiler, 'build', source, '-o', binary], capture_output=True, text=True, timeout=120)
+    built = subprocess.run([compiler, 'build', source, '-o', binary], capture_output=True, text=True, timeout=patience(120))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=30)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(30))
     assert ran.returncode == 0 and ran.stdout == 'ok\n', ran.stdout + ran.stderr

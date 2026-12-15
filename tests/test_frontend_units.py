@@ -4,6 +4,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def run_probe(compiler, tmp_path, text, release):
@@ -11,9 +12,9 @@ def run_probe(compiler, tmp_path, text, release):
     source.write_text(text)
     binary = tmp_path / 'units'
     built = subprocess.run([compiler, 'build', source, '-o', binary,
-                            *(['--release'] if release else [])], capture_output=True, timeout=90)
+                            *(['--release'] if release else [])], capture_output=True, timeout=patience(90))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, timeout=30)
+    ran = subprocess.run([binary], capture_output=True, timeout=patience(30))
     assert ran.returncode == 42, ran.stdout + ran.stderr
 
 

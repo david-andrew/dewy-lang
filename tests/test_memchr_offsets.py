@@ -6,6 +6,7 @@ import pytest
 
 from tests.support import compiler
 from tests.test_byte_find import build_run
+from tests.waiting import patience
 
 
 @pytest.mark.parametrize('flags', [(), ('--release',), ('-g',), ('--target', 'wasm32'), ('--target', 'aarch64-linux')])
@@ -45,7 +46,7 @@ def run_memchr(compiler, tmp_path, source, flags):
     path.write_text(source)
     binary = tmp_path / 'offsets'
     built = subprocess.run([compiler, 'build', path, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=120)
+                           capture_output=True, text=True, timeout=patience(120))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([qemu, binary], capture_output=True, text=True, timeout=30)
+    ran = subprocess.run([qemu, binary], capture_output=True, text=True, timeout=patience(30))
     assert ran.returncode == 42, ran.stdout + ran.stderr

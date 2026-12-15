@@ -7,6 +7,7 @@ import pytest
 
 from tests.support import compiler  # noqa: F401
 from tools.cores import on_cores
+from tests.waiting import patience
 
 
 CASES = Path(__file__).parent / 'cases/draw_context'
@@ -15,7 +16,7 @@ CASES = Path(__file__).parent / 'cases/draw_context'
 def invoke(compiler, path, *arguments, flags=(), **extra):
     env = {**os.environ, 'DEWY_EMIT_WORKERS': '1', **extra}
     return subprocess.run(on_cores([compiler, *arguments, path, *flags], 2), capture_output=True,
-                          text=True, env=env, timeout=60)
+                          text=True, env=env, timeout=patience(60))
 
 
 @pytest.mark.parametrize('name', ['direct', 'helpers', 'recursion'])

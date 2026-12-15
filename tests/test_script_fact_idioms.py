@@ -4,6 +4,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 PROVED = {
     'script_sum': ('''let xs:array<int64>=[1 2 3]
@@ -104,7 +105,7 @@ def test_script_fact_proved(compiler, tmp_path, name, release):
     binary = tmp_path / 'program'
     built = subprocess.run([compiler, 'build', source, '-o', binary, *(['--release'] if release else [])], capture_output=True, text=True)
     assert built.returncode == 0, built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode == 0, ran.stderr
     assert ran.stdout == PROVED[name][1]
 

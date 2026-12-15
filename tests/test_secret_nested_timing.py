@@ -7,6 +7,7 @@ import pytest
 from tests.support import compiler
 from tests.test_secrets_taken import _counter
 from tools.compiler import speed
+from tests.waiting import patience
 
 SOURCE = '''
 $runtime_checks
@@ -77,7 +78,7 @@ def test_secret_nested_comparison_instructions(compiler, tmp_path, release):
     source.write_text(SOURCE)
     flags = ['--release'] if release else []
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=180)
+                           capture_output=True, text=True, timeout=patience(180))
     assert built.returncode == 0, built.stdout + built.stderr
     counter = _counter()
     counts = {}
@@ -102,7 +103,7 @@ printl(keys[secret(1)])
 }
 ''')
     built = subprocess.run([compiler, 'build', source, '--ir', '-o', binary],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stdout + built.stderr
     helpers = dict(re.findall(r'fn (f___map_(?:tag|slot_equal)_\d+) ([\s\S]*?)(?=\nfn |\Z)', built.stdout))
     assert len(helpers) == 2, built.stdout
@@ -110,7 +111,7 @@ printl(keys[secret(1)])
         assert 'load ' not in body, (name, body)
         if '_tag_' in name:
             assert 'ret a=0 ' in body, body
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert (ran.returncode, ran.stdout, ran.stderr) == (0, '42\n', '')
 
 MATH_SOURCE = '''
@@ -139,7 +140,7 @@ def test_secret_integer_ordering_instructions(compiler, tmp_path, release):
     source.write_text(MATH_SOURCE)
     flags = ['--release'] if release else []
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=180)
+                           capture_output=True, text=True, timeout=patience(180))
     assert built.returncode == 0, built.stdout + built.stderr
     counter = _counter()
     counts = {}

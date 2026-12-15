@@ -7,6 +7,7 @@ import pytest
 
 from tests.support import compiler  # noqa: F401
 from tools.compiler import unicode_case
+from tests.waiting import patience
 
 PROGRAM = '''$runtime_checks
 
@@ -39,13 +40,13 @@ def test_case_mapping_matches_python(compiler, tmp_path, release):  # noqa: F811
     source.write_text(PROGRAM)
     binary = tmp_path / 'case'
     built = subprocess.run([compiler, 'build', source, '-o', binary] + (['--release'] if release else []),
-                           capture_output=True, text=True, timeout=120)
+                           capture_output=True, text=True, timeout=patience(120))
     assert built.returncode == 0, built.stdout + built.stderr
     lines = sample_text()
     text = tmp_path / 'text.txt'
     text.write_bytes('\n'.join(lines).encode())
     for mode, convert in (('up', str.upper), ('low', str.lower)):
-        ran = subprocess.run([binary, text, mode], capture_output=True, timeout=60)
+        ran = subprocess.run([binary, text, mode], capture_output=True, timeout=patience(60))
         got = ran.stdout.decode().split('\n')
         bad = [(a, convert(a), b) for a, b in zip(lines, got) if convert(a) != b]
         assert not bad and len(got) == len(lines), bad[:5]
@@ -57,7 +58,7 @@ def test_case_mapping_constants(compiler, tmp_path):  # noqa: F811
                       'main = ():>void => {\n'
                       '    printl"{DOT} {DZ} {"ΣΊΣΥΦΟΣ".lower} {"straße".upper} {"ǅ".lower} {"𐐨".upper}"\n'
                       '}\n')
-    ran = subprocess.run([compiler, 'run', source], capture_output=True, text=True, timeout=120)
+    ran = subprocess.run([compiler, 'run', source], capture_output=True, text=True, timeout=patience(120))
     assert ran.stdout.splitlines()[0] == 'i̇ Ǆ σίσυφος STRASSE ǆ 𐐀', ran.stdout + ran.stderr
 
 
@@ -66,7 +67,7 @@ def test_case_mapping_in_compile_time_evaluation(compiler, tmp_path):  # noqa: F
     source.write_text('$assert "é".upper =? "É"\n$assert "İ".lower =? "i\u0307"\n$assert "ǅ".upper =? "Ǆ"\n'
                       '$assert "straße".upper =? "STRASSE"\n$assert "ΟΔΥΣΣΕΥΣ".lower =? "οδυσσευς"\n'
                       '$assert "𐐨".upper =? "𐐀"\nmain = ():>void => {}\n')
-    ran = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=120)
+    ran = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=patience(120))
     assert ran.returncode == 0, ran.stderr
 
 

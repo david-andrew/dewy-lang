@@ -6,6 +6,7 @@ import sys
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 SOURCE = '''$runtime_checks
 import game
@@ -33,8 +34,8 @@ def test_open_menu_finished_with_debug_warning(compiler, tmp_path, flags, stderr
     path = tmp_path / 'main.dewy'
     path.write_text(SOURCE)
     binary = tmp_path / 'main'
-    built = subprocess.run([compiler, 'build', path, '-o', binary, *flags], capture_output=True, text=True, timeout=120)
+    built = subprocess.run([compiler, 'build', path, '-o', binary, *flags], capture_output=True, text=True, timeout=patience(120))
     assert built.returncode == 0, built.stderr
     environment = {**os.environ, 'DISPLAY': '', 'WAYLAND_DISPLAY': '', 'DEWY_NO_AUDIO': '1'}
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=60, env=environment)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(60), env=environment)
     assert (ran.returncode, ran.stdout, ran.stderr) == (0, 'ok\n', stderr)

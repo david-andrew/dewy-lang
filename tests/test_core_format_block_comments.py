@@ -4,6 +4,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from tests.waiting import patience
 
 
 @pytest.fixture(scope='module')
@@ -16,7 +17,7 @@ def compiler():
 
 def fmt(compiler, text):
     result = subprocess.run([compiler, 'fmt', '-'], input=text, capture_output=True, text=True,
-                            timeout=30, check=False)
+                            timeout=patience(30), check=False)
     assert result.returncode == 0, result.stderr
     return result.stdout
 

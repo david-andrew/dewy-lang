@@ -5,6 +5,7 @@ import random
 import subprocess
 
 from tests.support import compiler  # noqa: F401 (fixture)
+from tests.waiting import patience
 
 
 def run(compiler, tmp_path, source, **environment):
@@ -12,7 +13,7 @@ def run(compiler, tmp_path, source, **environment):
     path.write_text(source)
     env = dict(os.environ)
     env.update(environment)
-    return subprocess.run([compiler, path], capture_output=True, text=True, timeout=300, check=False,
+    return subprocess.run([compiler, path], capture_output=True, text=True, timeout=patience(300), check=False,
                           cwd=tmp_path, env=env)
 
 
@@ -170,7 +171,7 @@ def test_zone_chosen_at_build(compiler, tmp_path):
     source.write_text('$time.zone = \'build\'\n\nprintl"{today}"\n')
     env = dict(os.environ, TZ='Pacific/Kiritimati')
     built = subprocess.run([compiler, 'build', source, '-o', tmp_path / 'main'], capture_output=True, text=True,
-                           timeout=300, check=False, cwd=tmp_path, env=env)
+                           timeout=patience(300), check=False, cwd=tmp_path, env=env)
     assert built.returncode == 0, built.stderr
     assert 'time zone' not in built.stderr
     from zoneinfo import ZoneInfo

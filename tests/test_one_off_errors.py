@@ -6,6 +6,7 @@ import pytest
 from tests.support import ROOT, compiler
 from tests.test_core_editor_diagnostic_help import client, messages
 from tests.test_core_editor_features import at, hover_text
+from tests.waiting import patience
 
 PROGRAMS = ROOT / 'docs/design/proposals/advent-of-code/day01-round2-programs'
 CASES = ROOT / 'tests/cases/one_off_errors'
@@ -43,7 +44,7 @@ main = () => {
 }
 ''')
     result = subprocess.run([compiler, 'build', '--exit-codes', source, '-o', tmp_path / 'program'],
-                            check=True, capture_output=True, text=True, timeout=60)
+                            check=True, capture_output=True, text=True, timeout=patience(60))
     assert result.stdout.splitlines() == [
         '0 success', '1 error (one-off: error"…", error & […])', '2 Offline', '101 a panic',
     ]
@@ -89,15 +90,15 @@ def test_round_two_program(compiler, tmp_path, name, input_name, data, argv, cod
         copy.write_text(source.read_text())
         source = copy
     subprocess.run([compiler, 'build', source, '-o', binary],
-                   check=True, capture_output=True, text=True, timeout=60)
-    run = subprocess.run([binary, *argv], cwd=tmp_path, capture_output=True, text=True, timeout=15)
+                   check=True, capture_output=True, text=True, timeout=patience(60))
+    run = subprocess.run([binary, *argv], cwd=tmp_path, capture_output=True, text=True, timeout=patience(15))
     if code is None:
         # The forwarded kind must keep the code it had before adding the filename.
         bare = tmp_path / 'bare.dewy'
         bare.write_text(source.read_text().replace('return e & [file=name]', 'return e'))
         subprocess.run([compiler, 'build', bare, '-o', binary],
-                       check=True, capture_output=True, text=True, timeout=60)
-        original = subprocess.run([binary, *argv], cwd=tmp_path, capture_output=True, timeout=15)
+                       check=True, capture_output=True, text=True, timeout=patience(60))
+        original = subprocess.run([binary, *argv], cwd=tmp_path, capture_output=True, timeout=patience(15))
         code = original.returncode
         assert 1 < code < 101, original.stderr
     assert run.returncode == code, (run.stdout, run.stderr)

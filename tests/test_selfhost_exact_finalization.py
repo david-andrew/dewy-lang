@@ -3,6 +3,7 @@
 from tests.selfhost_build_double import compare_golden_cases
 from tests.support import compiler  # noqa: F401
 import pytest
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -83,7 +84,7 @@ main = ():
 """)
     binaries = selfhost_lsp_double.leaf_compilers(compiler, tmp_path, ('exact_finalization',))
     for mode in ('bound', 'shift', 'power'):
-        results = [subprocess.run([binary, mode], capture_output=True, timeout=60) for binary in binaries]
+        results = [subprocess.run([binary, mode], capture_output=True, timeout=patience(60)) for binary in binaries]
         a, b = [(r.returncode, r.stdout, r.stderr) for r in results]
         assert a == b
         if mode == 'bound':

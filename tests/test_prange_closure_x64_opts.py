@@ -3,6 +3,7 @@
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def _build_and_run(compiler, tmp_path, name, source, release=False):
@@ -13,9 +14,9 @@ def _build_and_run(compiler, tmp_path, name, source, release=False):
     if release:
         cmd.append('--release')
     cmd.extend([str(src), '-o', str(exe)])
-    b = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    b = subprocess.run(cmd, capture_output=True, text=True, timeout=patience(60))
     assert b.returncode == 0, f'{name} (release={release}) build failed:\n{b.stdout}\n{b.stderr}'
-    r = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
+    r = subprocess.run([str(exe)], capture_output=True, text=True, timeout=patience(30))
     assert r.returncode == 0, f'{name} (release={release}) run failed:\n{r.stdout}\n{r.stderr}'
     return r.stdout, exe
 
@@ -198,7 +199,7 @@ main = ():>void => {
     # write-free `less` comparator field.
     dis = subprocess.run(
         ['objdump', '-d', '--disassemble=insert', str(exe_rel)],
-        capture_output=True, text=True, timeout=30,
+        capture_output=True, text=True, timeout=patience(30),
     )
     assert dis.returncode == 0
     assert '__rc_dec_test' not in dis.stdout, f'unexpected closure release in insert:\n{dis.stdout}'

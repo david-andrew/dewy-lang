@@ -10,6 +10,7 @@ import time
 import pytest
 
 from tests.support import Scripts, compiler
+from tests.waiting import patience
 
 TTY_PROGRAM = r'''main = () => {
     loop true {
@@ -90,7 +91,7 @@ def _build(compiler_bin, tmp_path, name, source, release=False):
     binary = tmp_path / name
     flags = ['--release'] if release else []
     built = subprocess.run([compiler_bin, 'build', src, *flags, '-o', binary],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stdout + built.stderr
     return binary
 
@@ -164,7 +165,7 @@ def _run_pty_session(binary, steps, prompt_marker=b'\r> \x1b[K\r\x1b[2C'):
                     if marker is not None:
                         pty_chunks.append(_wait_for_prompt(master_fd, pending, marker=marker))
             pending[0] += _drain(master_fd, 0.02)
-        rc = proc.wait(timeout=10)
+        rc = proc.wait(timeout=patience(10))
         pending[0] += _drain(master_fd, 0.05)
         pty_chunks.append(pending[0])
         stderr_text = proc.stderr.read().decode('utf-8', errors='replace')
@@ -281,7 +282,7 @@ def test_readl_tty_console_input_int_and_read_line(compiler, tmp_path):
         # Next console.input("p? ") uses the line editor; send Ctrl+D -> EndOfInput
         _wait_for_prompt(master_fd, pending, marker=b'\rp? \x1b[K\r\x1b[3C')
         os.write(master_fd, b'\x04')
-        rc = proc.wait(timeout=10)
+        rc = proc.wait(timeout=patience(10))
         _drain(master_fd, 0.05)
         stderr_text = proc.stderr.read().decode()
         proc.stderr.close()
@@ -297,7 +298,7 @@ def test_readl_tty_console_input_int_and_read_line(compiler, tmp_path):
 
 def test_readl_piped_no_escape_codes(compiler, tmp_path):
     binary = _build(compiler, tmp_path, 'piped_plain', TTY_PROGRAM)
-    ran = subprocess.run([binary], input=b'hello world\r\nsecond\n', capture_output=True, timeout=10)
+    ran = subprocess.run([binary], input=b'hello world\r\nsecond\n', capture_output=True, timeout=patience(10))
     assert ran.returncode == 0, ran.stderr
     assert b'\x1b' not in ran.stdout, f'unexpected escape codes in piped stdout: {ran.stdout!r}'
     assert ran.stdout == b'> > > '
@@ -314,7 +315,7 @@ def test_readl_wasm_piped(compiler, tmp_path, release):
     out = tmp_path / f'wasm_readl_{int(release)}'
     flags = ['--target', 'wasm32'] + (['--release'] if release else [])
     built = subprocess.run([compiler, 'build', src, *flags, '-o', out],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stdout + built.stderr
     scripts = Scripts()
     scripts.feed(out.with_suffix('.html').read_text())
@@ -324,7 +325,7 @@ def test_readl_wasm_piped(compiler, tmp_path, release):
         [node, runner],
         input=b'one\ntwo\nthree\n42\n3.5\nline4\nrest\n',
         capture_output=True,
-        timeout=20,
+        timeout=patience(20),
     )
     assert ran.returncode == 0, ran.stderr.decode()
     assert b'\x1b' not in ran.stdout, ran.stdout

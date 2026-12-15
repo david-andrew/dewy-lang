@@ -7,6 +7,7 @@ import pytest
 
 from tests.support import compiler  # noqa: F401 (fixture)
 from tests.test_cross_target_runs import WINE_IMAGE, build, wine_ready
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -38,7 +39,7 @@ def test_output_flush_windows_ctrl_c(compiler, tmp_path):
     build(compiler, tmp_path, BUSY, 'x86_64-windows')
     (tmp_path / 'run.sh').write_text(SCRIPT)
     ran = subprocess.run(['podman', 'run', '--rm', '-e', 'LANG=C.UTF-8', '-v', f'{tmp_path}:/w:z', WINE_IMAGE,
-                          'sh', '/w/run.sh'], capture_output=True, text=True, timeout=240)
+                          'sh', '/w/run.sh'], capture_output=True, text=True, timeout=patience(240))
     status = [line for line in ran.stdout.splitlines() if line.startswith('status ')]
     assert status and status[-1] != 'status 0', (ran.stdout, ran.stderr[-2000:])
     assert (tmp_path / 'out.txt').read_bytes().replace(b'\r\n', b'\n') == b'collected\npartial'

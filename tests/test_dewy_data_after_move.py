@@ -3,6 +3,7 @@ is an error: the pointer would point into the variable's own copy, not the recor
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 HEADER = '''struct State[T]:
     word: int
@@ -35,7 +36,7 @@ main = ():
 def test_data_after_move_is_rejected(compiler, tmp_path):  # noqa: F811
     source = tmp_path / 'moved.jo'
     source.write_text(MOVED)
-    checked = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=60, check=False)
+    checked = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=patience(60), check=False)
     assert checked.returncode != 0
     assert "data(cell) reads 'cell' after it was moved into the Lock" in checked.stderr, checked.stderr
     assert ':11:23:' in checked.stderr, checked.stderr
@@ -44,6 +45,6 @@ def test_data_after_move_is_rejected(compiler, tmp_path):  # noqa: F811
 def test_data_taken_first_shares_the_array(compiler, tmp_path):  # noqa: F811
     source = tmp_path / 'first.jo'
     source.write_text(TAKEN_FIRST)
-    run = subprocess.run([compiler, 'run', source], capture_output=True, text=True, timeout=60, check=False)
+    run = subprocess.run([compiler, 'run', source], capture_output=True, text=True, timeout=patience(60), check=False)
     assert run.returncode == 0, run.stdout + run.stderr
     assert run.stdout.split() == ['5', 'true'], run.stdout

@@ -5,6 +5,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 MAIN = '''$no_deadlocks
 let flag = atomic(0)
@@ -24,7 +25,7 @@ main = () => {{
 def check(compiler, tmp_path, wait):  # noqa: F811
     source = tmp_path / 'main.dewy'
     source.write_text(MAIN.format(wait=wait))
-    return subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=60, check=False)
+    return subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=patience(60), check=False)
 
 
 @pytest.mark.parametrize('wait, texts', [

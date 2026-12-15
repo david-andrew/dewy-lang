@@ -8,6 +8,7 @@ import socket
 import subprocess
 import threading
 import time
+from tests.waiting import patience
 
 
 def codelldb():
@@ -78,7 +79,7 @@ class Dap:
         return message
 
     def response(self, seq, timeout=60):
-        deadline = time.time() + timeout
+        deadline = time.time() + patience(timeout)
         while seq not in self.responses:
             self.next_message(deadline)
         return self.responses.pop(seq)
@@ -90,7 +91,7 @@ class Dap:
         return reply.get('body') or {}
 
     def event(self, name, timeout=60):
-        deadline = time.time() + timeout
+        deadline = time.time() + patience(timeout)
         while True:
             for index, event in enumerate(self.events):
                 if event['event'] == name:
@@ -102,10 +103,10 @@ class Dap:
 def socket_adapter(command, port, timeout=30):
     """Start an adapter that listens on port; return its process and a client connected to it."""
     process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    deadline = time.time() + timeout
+    deadline = time.time() + patience(timeout)
     while True:
         try:
-            link = socket.create_connection(('127.0.0.1', port), timeout=5)
+            link = socket.create_connection(('127.0.0.1', port), timeout=patience(5))
             break
         except OSError:
             if time.time() > deadline or process.poll() is not None:

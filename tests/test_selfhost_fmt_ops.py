@@ -6,6 +6,7 @@ import pytest
 
 from tests.selfhost_lsp_double import leaf_compilers
 from tests.support import ROOT, compiler  # noqa: F401
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -41,7 +42,7 @@ def perturbed(text):
 
 def run(binary, cwd, *args, **options):
     result = subprocess.run([binary, 'fmt', *args], cwd=cwd, capture_output=True, text=True,
-                            timeout=120, check=False, **options)
+                            timeout=patience(120), check=False, **options)
     return result.returncode, result.stdout, result.stderr.replace(str(binary), 'dewy-core')
 
 

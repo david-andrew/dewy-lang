@@ -2,6 +2,7 @@
 from tests.selfhost_build_double import compare_builds
 from tests.support import compiler  # noqa: F401
 import pytest
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -31,5 +32,5 @@ main = ():
     monkeypatch.setattr(selfhost_lsp_double, 'DRIVER', driver)
     expected = [0] * 48 + list(range(58, 66)) + [67, 68] + [0] * 29
     for binary in selfhost_lsp_double.leaf_compilers(compiler, tmp_path, ('checker_compound_values',)):
-        result = subprocess.run([binary], check=True, capture_output=True, timeout=60)
+        result = subprocess.run([binary], check=True, capture_output=True, timeout=patience(60))
         assert list(map(int, result.stdout.splitlines())) == expected

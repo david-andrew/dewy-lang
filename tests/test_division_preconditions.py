@@ -8,12 +8,13 @@ import pytest
 
 from tests.support import compiler  # noqa: F401
 from tests.test_core_editor import Client
+from tests.waiting import patience
 
 
 def check(compiler, tmp_path, name, source):  # noqa: F811
     program = tmp_path / f'{name}.dewy'
     program.write_text(source)
-    return subprocess.run([compiler, 'check', program], capture_output=True, text=True, timeout=60)
+    return subprocess.run([compiler, 'check', program], capture_output=True, text=True, timeout=patience(60))
 
 
 @pytest.mark.parametrize('op', ['//', '%'])
@@ -79,8 +80,8 @@ def test_callers_that_rule_both_out_build_and_run_in_the_checked_build(compiler,
     program.write_text(source)
     binary = tmp_path / 'ok'
     subprocess.run([compiler, '--internal-proof-check', 'build', program, '-o', binary], capture_output=True,
-                   check=True, timeout=120)
-    run = subprocess.run([binary], capture_output=True, timeout=15)
+                   check=True, timeout=patience(120))
+    run = subprocess.run([binary], capture_output=True, timeout=patience(15))
     assert (run.returncode, run.stdout) == (0, b'-9223372036854775807\n-4\n'), run.stderr
 
 

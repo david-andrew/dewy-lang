@@ -2,12 +2,13 @@
 import subprocess
 import pytest
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 @pytest.mark.parametrize('expression', ["round(x ties='even')", "round(x rounding='even')", "round(x rounding='away')"])
 def test_batch4_rounding_rejects_old_forms(compiler, tmp_path, expression):
     source=tmp_path/'old.dewy'
     source.write_text('let x:float64=2.5\nprintl('+expression+')\n')
-    result=subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=60)
+    result=subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=patience(60))
     assert result.returncode != 0, result.stdout+result.stderr
 
 
@@ -25,6 +26,6 @@ def test_batch4_rounding_time_uses_all_modes(compiler, tmp_path):
             text+=f"show(({value}) '{mode}')\n"
     source=tmp_path/'time.dewy'
     source.write_text(text)
-    result=subprocess.run([compiler, 'run', source], capture_output=True, text=True, timeout=60)
+    result=subprocess.run([compiler, 'run', source], capture_output=True, text=True, timeout=patience(60))
     assert result.returncode==0, result.stderr
     assert [int(x) for x in result.stdout.splitlines()]==[x for row in rows for x in row]

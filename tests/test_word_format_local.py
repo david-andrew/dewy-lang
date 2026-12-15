@@ -4,6 +4,7 @@ import subprocess
 
 from tests.selfhost_build_double import compare_builds
 from tests.support import ROOT, compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def test_word_format_local_twins(compiler, tmp_path, monkeypatch):  # noqa: F811
@@ -23,12 +24,12 @@ def test_word_format_local_rtos_script_errors(compiler, tmp_path):  # noqa: F811
     source = ROOT / 'tests/ladder/100_rtos_kernel/design.dewy'
     executable = tmp_path / 'rtos'
     built = subprocess.run([compiler, 'build', source, '-o', executable],
-                           capture_output=True, text=True, timeout=120, check=False)
+                           capture_output=True, text=True, timeout=patience(120), check=False)
     assert built.returncode == 0, built.stderr
 
     cases = [('yield 1', 'yield', 0), ('work', 'work', 1), ('repeat 1', 'repeat', 2)]
     for operation, name, arity in cases:
         run = subprocess.run([executable], input=f'task t 1\n  {operation}\nrun 1\n',
-                             capture_output=True, text=True, timeout=30, check=False)
+                             capture_output=True, text=True, timeout=patience(30), check=False)
         assert (run.returncode, run.stdout, run.stderr) == (
             1, f"script line 2: '{name}' takes {arity} operands\n", '')

@@ -4,6 +4,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 @pytest.mark.parametrize('target', ['aarch64-linux', 'aarch64-mac'])
@@ -20,6 +21,6 @@ printl(choose(40))
 ''')
     binary = tmp_path / 'locals'
     built = subprocess.run([compiler, 'build', source, '-g', '--target', target,
-                            '-o', binary], capture_output=True, timeout=45)
+                            '-o', binary], capture_output=True, timeout=patience(45))
     assert built.returncode == 0, built.stdout + built.stderr
     assert binary.stat().st_size > 0

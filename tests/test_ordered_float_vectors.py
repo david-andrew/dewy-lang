@@ -8,6 +8,7 @@ import pytest
 
 from tests.support import compiler
 from tools.cores import on_cores
+from tests.waiting import patience
 
 
 @pytest.mark.parametrize('fields', [2, 4, 8])
@@ -48,7 +49,7 @@ main=(args:array<string>)=>{
         binary = tmp_path / ('scalar' if debug else 'vector')
         built = subprocess.run([compiler, 'build', source, '--ir', '-o', binary,
                                 *(['--release'] if release else []), *(['-g'] if debug else [])],
-                               capture_output=True, text=True, timeout=60)
+                               capture_output=True, text=True, timeout=patience(60))
         assert built.returncode == 0, built.stderr
         if not debug and platform.machine().lower() in ('x86_64', 'amd64'):
             for ty in (4, 5):
@@ -59,7 +60,7 @@ main=(args:array<string>)=>{
     for n in (0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 17, 33):
         for mode in (0, 1, 2, 3):
             expected = subprocess.run([binaries[1], str(n), str(mode)], capture_output=True,
-                                      text=True, timeout=10)
+                                      text=True, timeout=patience(10))
             assert expected.returncode == 0, expected.stderr
             for sse in (False, True):
                 env = dict(os.environ)
@@ -67,7 +68,7 @@ main=(args:array<string>)=>{
                 if sse:
                     env['DEWY_NO_AVX'] = '1'
                 ran = subprocess.run(on_cores([binaries[0], str(n), str(mode)], 1), env=env,
-                                     capture_output=True, text=True, timeout=10)
+                                     capture_output=True, text=True, timeout=patience(10))
                 assert ran.returncode == 0, ran.stderr
                 # LANGUAGE permits NaN sign/payload differences, including
                 # scalar register allocation swapping addition operands.
@@ -93,9 +94,9 @@ main=()=>{printl(f([1.0 2.0 3.0 4.0 5.0 6.0 7.0 8.0]))}
 ''')
     binary = tmp_path / 'dependent'
     built = subprocess.run([compiler, 'build', source, '--release', '--ir', '-o', binary],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode == 0, ran.stderr
     assert float(ran.stdout) == 128.0
 
@@ -117,14 +118,14 @@ def test_ordered_fold_spills(compiler, tmp_path):
     for debug in (True, False):
         binary = tmp_path / ('scalar' if debug else 'vector')
         built = subprocess.run([compiler, 'build', source, '--release', '-o', binary,
-                                *(['-g'] if debug else [])], capture_output=True, text=True, timeout=60)
+                                *(['-g'] if debug else [])], capture_output=True, text=True, timeout=patience(60))
         assert built.returncode == 0, built.stderr
         for sse in (False, True):
             env = dict(os.environ)
             env.pop('DEWY_NO_AVX', None)
             if sse:
                 env['DEWY_NO_AVX'] = '1'
-            ran = subprocess.run([binary], env=env, capture_output=True, text=True, timeout=10)
+            ran = subprocess.run([binary], env=env, capture_output=True, text=True, timeout=patience(10))
             assert ran.returncode == 0, ran.stderr
             outputs.append(ran.stdout)
     assert len(set(outputs)) == 1

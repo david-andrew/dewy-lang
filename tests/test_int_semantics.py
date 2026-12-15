@@ -5,6 +5,7 @@ import subprocess
 import pytest
 
 from tests.test_core import Scripts, compiler
+from tests.waiting import patience
 
 
 MIN = -(1 << 63)
@@ -92,7 +93,7 @@ def int_program(compiler, tmp_path_factory, request):
     if target == 'wasm':
         flags += ['--target', 'wasm32']
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stdout + built.stderr
     if target == 'native':
         return [binary]
@@ -109,7 +110,7 @@ def int_program(compiler, tmp_path_factory, request):
 
 
 def run(program, op, x, y=0):
-    return subprocess.run([*program, op, str(x), str(y)], capture_output=True, text=True, timeout=10)
+    return subprocess.run([*program, op, str(x), str(y)], capture_output=True, text=True, timeout=patience(10))
 
 
 @pytest.mark.parametrize('op,x,y,expected', [
@@ -168,7 +169,7 @@ def test_int_constant_errors(compiler, tmp_path, expression, release):
     source.write_text(f'main=()=>{{let x={expression} printl"{{x}}"}}\n')
     built = subprocess.run([compiler, 'build', source, '-o', tmp_path / 'constant',
                             *(['--release'] if release else [])],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=patience(30))
     assert built.returncode != 0, expression
     assert any(message in built.stderr for message in ('integer overflow', 'does not fit in int')), built.stderr
 
@@ -183,6 +184,6 @@ def test_int_type_boundaries(compiler, tmp_path, declaration, diagnostic):
     source = tmp_path / 'identity.dewy'
     source.write_text(f'main=()=>{{{declaration}}}\n')
     result = subprocess.run([compiler, 'build', source, '-o', tmp_path / 'identity'],
-                            capture_output=True, text=True, timeout=30)
+                            capture_output=True, text=True, timeout=patience(30))
     assert result.returncode != 0
     assert diagnostic in result.stderr, result.stderr

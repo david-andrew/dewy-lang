@@ -8,6 +8,7 @@ from tests.selfhost_diagnostic_double import diagnostic_status
 from tests.support import ROOT, compiler  # noqa: F401
 from tests.selfhost_expr_double import compare_leaf
 from tests.selfhost_lower_double import modules_for
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -60,7 +61,7 @@ def test_lower_group_twins(compiler, tmp_path):
                          extra_stems=('lower_group',),
                          jo_doubles=modules_for(source, output))
     assert image == output.read_bytes() + b'\n'
-    ran = subprocess.run([output], capture_output=True, timeout=30)
+    ran = subprocess.run([output], capture_output=True, timeout=patience(30))
     assert ran.returncode == 0, ran.stderr
     assert ran.stdout == b'16\n-7\n18446744073709551615\n9\n[8 2]\ntrue\n2\n'
 
@@ -75,7 +76,7 @@ def test_lower_group_function_text_twins(compiler, tmp_path):
                          extra_stems=('lower_group',),
                          jo_doubles=modules_for(source, output))
     assert image == output.read_bytes() + b'\n'
-    ran = subprocess.run([output], capture_output=True, timeout=30)
+    ran = subprocess.run([output], capture_output=True, timeout=patience(30))
     assert (ran.returncode, ran.stdout) == (0, b'<fn>\n')
 
 

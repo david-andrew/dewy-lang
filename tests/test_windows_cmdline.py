@@ -5,6 +5,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401 (fixture)
+from tests.waiting import patience
 
 SEPARATOR = '--next--'
 
@@ -92,12 +93,12 @@ def test_command_lines_round_trip(compiler, tmp_path):
     source.write_text(QUOTER)
     binary = tmp_path / 'quoter'
     built = subprocess.run([compiler, 'build', source, '-o', binary],
-                           capture_output=True, text=True, timeout=60, check=False)
+                           capture_output=True, text=True, timeout=patience(60), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     argv = [str(binary)]
     for vector in VECTORS:
         argv += vector + [SEPARATOR]
-    ran = subprocess.run(argv, capture_output=True, timeout=30, check=False)
+    ran = subprocess.run(argv, capture_output=True, timeout=patience(30), check=False)
     assert ran.returncode == 0, ran.stderr
     lines = ran.stdout.decode().splitlines()
     assert len(lines) == len(VECTORS)
@@ -135,13 +136,13 @@ def test_windows_run_round_trip(compiler, tmp_path):
         source.write_text(program)
         binary = tmp_path / f'{name}.exe'
         built = subprocess.run([compiler, 'build', source, '-o', binary],
-                               capture_output=True, text=True, timeout=60, check=False)
+                               capture_output=True, text=True, timeout=patience(60), check=False)
         assert built.returncode == 0, built.stdout + built.stderr
         binaries[name] = binary
     for vector in VECTORS[1:]:
         args = [a for a in vector[1:] if '\n' not in a and '\v' not in a]
         ran = subprocess.run([binaries['runner'], binaries['echo'], *args],
-                             capture_output=True, timeout=30, check=False)
+                             capture_output=True, timeout=patience(30), check=False)
         assert ran.returncode == 0, ran.stderr
         lines = ran.stdout.decode().splitlines()
         assert lines == [str(len(a)) for a in args] + args

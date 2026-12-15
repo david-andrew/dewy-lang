@@ -5,6 +5,7 @@ import resource
 import subprocess
 
 from tests.support import compiler
+from tests.waiting import patience
 
 MASK = (1 << 64) - 1
 COUNT = 100_000
@@ -94,7 +95,7 @@ def _run_cpu(binary, keys):
     """Run once; return the result and the child's CPU seconds (user+sys), which a loaded
     machine inflates far less than wall time."""
     before = resource.getrusage(resource.RUSAGE_CHILDREN)
-    ran = subprocess.run([binary, keys], capture_output=True, text=True, timeout=120, check=False)
+    ran = subprocess.run([binary, keys], capture_output=True, text=True, timeout=patience(120), check=False)
     after = resource.getrusage(resource.RUSAGE_CHILDREN)
     return ran, (after.ru_utime - before.ru_utime) + (after.ru_stime - before.ru_stime)
 
@@ -122,7 +123,7 @@ def _build(compiler, tmp_path, name, source):
     path.write_text(source)
     binary = tmp_path / name
     built = subprocess.run([compiler, 'build', path, '-o', binary], capture_output=True,
-                           text=True, timeout=120, check=False)
+                           text=True, timeout=patience(120), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     return binary
 
@@ -139,7 +140,7 @@ def test_crafted_record_keys_stay_fast(compiler, tmp_path):
 
 def test_hash_and_iteration_are_the_same_every_run(compiler, tmp_path):
     binary = _build(compiler, tmp_path, 'stable', STABLE)
-    first = subprocess.run([binary], capture_output=True, text=True, timeout=30, check=True).stdout
-    second = subprocess.run([binary], capture_output=True, text=True, timeout=30, check=True).stdout
+    first = subprocess.run([binary], capture_output=True, text=True, timeout=patience(30), check=True).stdout
+    second = subprocess.run([binary], capture_output=True, text=True, timeout=patience(30), check=True).stdout
     assert first == second
     assert first.split()[3:] == ['k0', 'k37', 'k13']

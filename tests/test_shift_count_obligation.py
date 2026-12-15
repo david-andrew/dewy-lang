@@ -7,11 +7,12 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def run(compiler, tmp_path, source, command='check'):
     (tmp_path / 'main.dewy').write_text(source)
-    return subprocess.run([compiler, command, 'main.dewy'], text=True, capture_output=True, timeout=60, cwd=tmp_path)
+    return subprocess.run([compiler, command, 'main.dewy'], text=True, capture_output=True, timeout=patience(60), cwd=tmp_path)
 
 
 MAIN = 'main = ():>(void | OutOfMemory) & no panics => {\n    let n = 3 - args().length\n    let x = 5\n'

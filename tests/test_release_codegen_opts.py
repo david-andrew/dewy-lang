@@ -3,6 +3,7 @@ import re
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def _build_and_run(compiler_bin, tmp_path, name, source, release=False):
@@ -12,9 +13,9 @@ def _build_and_run(compiler_bin, tmp_path, name, source, release=False):
     cmd = [compiler_bin, 'build', str(src), '-o', str(exe)]
     if release:
         cmd.append('--release')
-    built = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    built = subprocess.run(cmd, capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
+    ran = subprocess.run([str(exe)], capture_output=True, text=True, timeout=patience(30))
     assert ran.returncode == 0, ran.stdout + ran.stderr
     return exe, ran.stdout
 
@@ -110,7 +111,7 @@ main=():>void=>{
     assert 'big1=65,7,5,72' in rel_out
     assert 'lc=430,0' in rel_out
     assert 'rc=4,0,2' in rel_out
-    dis = subprocess.run(['objdump', '-d', str(rel_exe)], capture_output=True, text=True, timeout=30)
+    dis = subprocess.run(['objdump', '-d', str(rel_exe)], capture_output=True, text=True, timeout=patience(30))
     if dis.returncode == 0:
         m = re.search(r'<bit_check>:\n(.*?)(?:\n\n|\Z)', dis.stdout, re.S)
         assert m is not None

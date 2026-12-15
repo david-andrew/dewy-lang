@@ -11,6 +11,7 @@ import pytest
 
 from tests.dap_client import DapError, codelldb, stdio_adapter
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -75,7 +76,7 @@ class Editor:
         self.source.write_text(text)
         binary = tmp_path / 'program'
         built = subprocess.run([compiler, 'build', self.source, '-g', '-o', binary],
-                               capture_output=True, text=True, timeout=120, check=False)
+                               capture_output=True, text=True, timeout=patience(120), check=False)
         assert built.returncode == 0, built.stdout + built.stderr
         library = compiler.parent.parent / 'lib'
         self.process, self.dap = stdio_adapter(

@@ -7,6 +7,7 @@ import pytest
 
 from tests.support import Scripts, target_name
 from tools.cores import on_cores
+from tests.waiting import patience
 
 # (programs that keep runtime checks for their unproven obligations)
 RUNTIME_CHECKS = '$runtime_checks\n\n'
@@ -53,7 +54,7 @@ def test_parallel_syntax(compiler, tmp_path, target, release):
     env = dict(os.environ, DEWY_EMIT_WORKERS='1')
     built = subprocess.run([compiler, 'build', source, '-o', output, '--target', target_name(target),
                             *(['--release'] if release else [])], env=env,
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stdout + built.stderr
     command = [output]
     if target == 'wasm':
@@ -63,7 +64,7 @@ def test_parallel_syntax(compiler, tmp_path, target, release):
         runner.write_text('\n'.join(scripts.parts))
         command = ['node', runner]
     for threads in (1, 2):
-        result = subprocess.run(on_cores(command, threads), env=env, capture_output=True, text=True, timeout=60)
+        result = subprocess.run(on_cores(command, threads), env=env, capture_output=True, text=True, timeout=patience(60))
         assert result.returncode == 0, result.stdout + result.stderr
 
 
@@ -80,6 +81,6 @@ def test_parallel_obligations(compiler, tmp_path, body, diagnostic):
     source = tmp_path / 'invalid.dewy'
     source.write_text((RUNTIME_CHECKS) + ('main=():>void=>{' + body + '}'))
     result = subprocess.run([compiler, 'check', source], capture_output=True,
-                            text=True, timeout=30)
+                            text=True, timeout=patience(30))
     assert result.returncode != 0
     assert diagnostic in result.stderr, result.stderr

@@ -3,6 +3,7 @@ import random
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 MASK = (1 << 64) - 1
 
@@ -30,7 +31,7 @@ def test_unsigned_64_bit_operations(compiler, tmp_path):  # noqa: F811
         '        let n = ns[i]\n'
         '        printl"{x.popcount} {x.leading_zeros} {x.trailing_zeros} {x.rotate_left(n)} {x.rotate_right(n)} {x.byte_swap}"\n'
         '    }\n}\n')
-    ran = subprocess.run([compiler, 'run', source], capture_output=True, text=True, timeout=120)
+    ran = subprocess.run([compiler, 'run', source], capture_output=True, text=True, timeout=patience(120))
     assert ran.returncode == 0, ran.stderr
     want = ['{} {} {} {} {} {}'.format(*reference(x, n)) for x, n in zip(values, shifts)]
     assert ran.stdout.splitlines() == want
@@ -43,7 +44,7 @@ def test_signed_operations_use_the_64_bit_pattern(compiler, tmp_path):  # noqa: 
         f'main = ():>void => {{\n    let xs:array<int64> = [{" ".join("(%d)" % v if v < 0 else str(v) for v in values)}]\n'
         '    loop x in xs {\n'
         '        printl"{x.popcount} {x.leading_zeros} {x.trailing_zeros} {x.rotate_left(1)} {x.byte_swap}"\n    }\n}\n')
-    ran = subprocess.run([compiler, 'run', source], capture_output=True, text=True, timeout=120)
+    ran = subprocess.run([compiler, 'run', source], capture_output=True, text=True, timeout=patience(120))
     assert ran.returncode == 0, ran.stderr
 
     def signed(v):
@@ -59,5 +60,5 @@ def test_signed_operations_use_the_64_bit_pattern(compiler, tmp_path):  # noqa: 
 def test_unsigned_values_go_into_byte_buffers(compiler, tmp_path):  # noqa: F811
     source = tmp_path / 'put.dewy'
     source.write_text('$runtime_checks\n\nmain = ():>void => {\n    let b:array<uint8> = []\n    let w:uint64 = 0xFFFFFFFFFFFFFFF1\n    b.append_le(w 8)\n    b.append_be(w 8)\n    printl(b)\n}\n')
-    ran = subprocess.run([compiler, 'run', source], capture_output=True, text=True, timeout=120)
+    ran = subprocess.run([compiler, 'run', source], capture_output=True, text=True, timeout=patience(120))
     assert ran.returncode == 0 and ran.stdout.strip() == '[241 255 255 255 255 255 255 255 255 255 255 255 255 255 255 241]', ran.stderr

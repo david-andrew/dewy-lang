@@ -2,6 +2,7 @@
 import subprocess
 
 from tests.support import compiler  # noqa: F401 (fixture)
+from tests.waiting import patience
 
 
 PROGRAM = '''
@@ -68,9 +69,9 @@ def test_x64_baseline_default_matches_release(compiler, tmp_path):  # noqa: F811
     for tag, flags in (('default', []), ('release', ['--release'])):
         binary = tmp_path / f'probe_{tag}'
         built = subprocess.run([compiler, 'build', source, *flags, '-o', binary],
-                               capture_output=True, text=True, timeout=60)
+                               capture_output=True, text=True, timeout=patience(60))
         assert built.returncode == 0, built.stdout + built.stderr
-        ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+        ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
         assert ran.returncode == 0, ran.stdout + ran.stderr
         outputs.append(ran.stdout)
     assert outputs[0] == outputs[1]
@@ -232,9 +233,9 @@ def test_x64_baseline_control_flow_matches_release(compiler, tmp_path):  # noqa:
     for tag, flags in (('default', []), ('release', ['--release'])):
         binary = tmp_path / f'cf_{tag}'
         built = subprocess.run([compiler, 'build', source, *flags, '-o', binary],
-                               capture_output=True, text=True, timeout=60)
+                               capture_output=True, text=True, timeout=patience(60))
         assert built.returncode == 0, built.stdout + built.stderr
-        ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+        ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
         assert ran.returncode == 0, ran.stdout + ran.stderr
         outputs.append(ran.stdout)
     assert outputs[0] == outputs[1]
@@ -359,9 +360,9 @@ def test_x64_baseline_round2_matches_release(compiler, tmp_path):  # noqa: F811
     for tag, flags in (('default', []), ('release', ['--release'])):
         binary = tmp_path / f'r2_{tag}'
         built = subprocess.run([compiler, 'build', source, *flags, '-o', binary],
-                               capture_output=True, text=True, timeout=60)
+                               capture_output=True, text=True, timeout=patience(60))
         assert built.returncode == 0, built.stdout + built.stderr
-        ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+        ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
         assert ran.returncode == 0, ran.stdout + ran.stderr
         outputs.append(ran.stdout)
     assert outputs[0] == outputs[1]
@@ -387,9 +388,9 @@ main = ():>void => {
 ''')
     binary = tmp_path / 'ovf_default'
     built = subprocess.run([compiler, 'build', source, '-o', binary],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode != 0
 
 
@@ -462,9 +463,9 @@ def test_x64_baseline_round3_matches_release(compiler, tmp_path):  # noqa: F811
     for tag, flags in (('default', []), ('release', ['--release'])):
         binary = tmp_path / f'r3_{tag}'
         built = subprocess.run([compiler, 'build', source, *flags, '-o', binary],
-                               capture_output=True, text=True, timeout=60)
+                               capture_output=True, text=True, timeout=patience(60))
         assert built.returncode == 0, built.stdout + built.stderr
-        ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+        ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
         assert ran.returncode == 0, ran.stdout + ran.stderr
         outputs.append(ran.stdout)
     assert outputs[0] == outputs[1]
@@ -488,9 +489,9 @@ main = ():>void => {
 ''')
     binary = tmp_path / 'arr2fixed_trap'
     built = subprocess.run([compiler, 'build', source, '-o', binary],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode != 0
 
 
@@ -536,9 +537,9 @@ def test_x64_baseline_round4_matches_release(compiler, tmp_path):  # noqa: F811
     for tag, flags in (('default', []), ('release', ['--release'])):
         binary = tmp_path / f'r4_{tag}'
         built = subprocess.run([compiler, 'build', source, *flags, '-o', binary],
-                               capture_output=True, text=True, timeout=60)
+                               capture_output=True, text=True, timeout=patience(60))
         assert built.returncode == 0, built.stdout + built.stderr
-        ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+        ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
         assert ran.returncode == 0, ran.stdout + ran.stderr
         outputs.append(ran.stdout)
     assert outputs[0] == outputs[1]
@@ -560,9 +561,9 @@ main = ():>void => {
 ''')
     binary = tmp_path / 'step0_default'
     built = subprocess.run([compiler, 'build', source, '-o', binary],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode != 0
 
 
@@ -669,9 +670,9 @@ def test_x64_baseline_round5_matches_release(compiler, tmp_path):  # noqa: F811
     for tag, flags in (('default', []), ('release', ['--release'])):
         binary = tmp_path / f'r5_{tag}'
         built = subprocess.run([compiler, 'build', source, *flags, '-o', binary],
-                               capture_output=True, text=True, timeout=60)
+                               capture_output=True, text=True, timeout=patience(60))
         assert built.returncode == 0, built.stdout + built.stderr
-        ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+        ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
         assert ran.returncode == 0, ran.stdout + ran.stderr
         outputs.append(ran.stdout)
     assert outputs[0] == outputs[1]
@@ -727,9 +728,9 @@ def test_x64_baseline_explicit_copies_matches_release(compiler, tmp_path):  # no
     for tag, flags in (('default', []), ('release', ['--release'])):
         binary = tmp_path / f'ec_{tag}'
         built = subprocess.run([compiler, 'build', source, *flags, '-o', binary],
-                               capture_output=True, text=True, timeout=60)
+                               capture_output=True, text=True, timeout=patience(60))
         assert built.returncode == 0, built.stdout + built.stderr
-        ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+        ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
         assert ran.returncode == 0, ran.stdout + ran.stderr
         outputs.append(ran.stdout)
     assert outputs[0] == outputs[1]
@@ -752,9 +753,9 @@ main = ():>void => {
 ''')
     binary = tmp_path / 'i128_ovf_default'
     built = subprocess.run([compiler, 'build', source, '-o', binary],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode != 0
 
 
@@ -791,10 +792,10 @@ main=():>void=>{
     release_bin = tmp_path / 'nested_release'
     for binary, flags in [(default_bin, []), (release_bin, ['--release'])]:
         built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                               capture_output=True, text=True, timeout=60)
+                               capture_output=True, text=True, timeout=patience(60))
         assert built.returncode == 0, built.stdout + built.stderr
-    r_def = subprocess.run([default_bin], capture_output=True, text=True, timeout=10)
-    r_rel = subprocess.run([release_bin], capture_output=True, text=True, timeout=10)
+    r_def = subprocess.run([default_bin], capture_output=True, text=True, timeout=patience(10))
+    r_rel = subprocess.run([release_bin], capture_output=True, text=True, timeout=patience(10))
     assert r_def.returncode == 0, r_def.stderr
     assert r_rel.returncode == 0, r_rel.stderr
     assert r_def.stdout == r_rel.stdout
@@ -856,9 +857,9 @@ main=():>void=>{
     for tag, flags in (('default', []), ('release', ['--release'])):
         binary = tmp_path / f'cl_{tag}'
         built = subprocess.run([compiler, 'build', source, *flags, '-o', binary],
-                               capture_output=True, text=True, timeout=60)
+                               capture_output=True, text=True, timeout=patience(60))
         assert built.returncode == 0, built.stdout + built.stderr
-        ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+        ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
         assert ran.returncode == 0, ran.stdout + ran.stderr
         outputs.append(ran.stdout)
     assert outputs[0] == outputs[1]

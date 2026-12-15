@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def _run_dewy(compiler, tmp_path: Path, name: str, source: str, *, check_only: bool = False):
@@ -18,14 +19,14 @@ def _run_dewy(compiler, tmp_path: Path, name: str, source: str, *, check_only: b
             [compiler, "check", str(src)],
             text=True,
             capture_output=True,
-            timeout=60,
+            timeout=patience(60),
         )
     out = tmp_path / name
     built = subprocess.run(
         [compiler, "build", str(src), "-o", str(out)],
         text=True,
         capture_output=True,
-        timeout=60,
+        timeout=patience(60),
     )
     if built.returncode != 0:
         return built
@@ -33,7 +34,7 @@ def _run_dewy(compiler, tmp_path: Path, name: str, source: str, *, check_only: b
         [str(out)],
         text=True,
         capture_output=True,
-        timeout=30,
+        timeout=patience(30),
     )
 
 

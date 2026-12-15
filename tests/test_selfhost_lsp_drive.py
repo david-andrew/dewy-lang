@@ -7,6 +7,7 @@ from tests.selfhost_lsp_double import leaf_compilers, session
 from tests.support import ROOT, compiler  # noqa: F401
 from tests.test_selfhost_lsp_ops import GAME, MODEL, compare_session
 import pytest
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -61,7 +62,7 @@ def test_lsp_drive_dump_and_child_match_twin(compiler, tmp_path, monkeypatch):
 
     def run(binary, args, stdin='', env=()):
         r = subprocess.run([binary, 'lsp', *args], cwd=tmp_path, input=stdin, capture_output=True,
-                           text=True, timeout=60, check=False, env={**__import__('os').environ, **dict(env)})
+                           text=True, timeout=patience(60), check=False, env={**__import__('os').environ, **dict(env)})
         return r.returncode, r.stdout, r.stderr.replace(str(binary), 'dewy-core')
     for env in ((), (('DEWY_LOWER', '1'),), (('DEWY_WIDE', '1'), ('DEWY_SENTINEL', '1'))):
         got, expected = run(dewy, ['--dump', 'game.dewy'], env=env), run(jo, ['--dump', 'game.dewy'], env=env)

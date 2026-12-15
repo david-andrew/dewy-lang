@@ -6,6 +6,7 @@ import pytest
 from tests import leaf_oracle, selfhost_lsp_double, whole_oracle
 from tests.selfhost_lsp_double import leaf_compilers
 from tests.support import ROOT, compiler  # noqa: F401
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -113,7 +114,7 @@ def parser_probe(compiler, tmp_path_factory):
 
 
 def probe(binary, *arguments):
-    ran = subprocess.run([binary, *arguments], capture_output=True, timeout=60)
+    ran = subprocess.run([binary, *arguments], capture_output=True, timeout=patience(60))
     leaf_oracle.check_entry(lambda: whole_oracle.build(
         arguments, ran.returncode, ran.stdout, ran.stderr, [], binary.parent))
     return ran

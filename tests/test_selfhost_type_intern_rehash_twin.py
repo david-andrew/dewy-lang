@@ -6,6 +6,7 @@ from tests.support import ROOT, compiler  # noqa: F401
 from tests.test_type_intern_rehash import DRIVER
 from tests import leaf_oracle
 import pytest
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -22,9 +23,9 @@ def test_rehash_twin(compiler, tmp_path):
             (directory / f'{stem}.{extension}').write_text(text)
         source, binary = directory / 'driver.jo', directory / 'driver'
         source.write_text(f"use 'checker_types.{extension}'\nuse 'type_intern.{extension}'\n" + DRIVER)
-        built = subprocess.run([compiler, 'build', source, '-o', binary], capture_output=True, text=True, timeout=90)
+        built = subprocess.run([compiler, 'build', source, '-o', binary], capture_output=True, text=True, timeout=patience(90))
         assert built.returncode == 0, built.stdout + built.stderr
-        ran = subprocess.run([binary], capture_output=True, timeout=60)
+        ran = subprocess.run([binary], capture_output=True, timeout=patience(60))
         assert ran.returncode == 0, ran.stdout[-2000:] + ran.stderr
         outputs.append(ran.stdout)
     assert outputs == [b'ok\n'] * len(outputs)

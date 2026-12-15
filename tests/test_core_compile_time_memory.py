@@ -8,6 +8,7 @@ import sys
 import pytest
 
 from tests.support import ROOT, compiler
+from tests.waiting import patience
 
 # (a nested repeat written out to 10000 steps, and a pattern 8000 characters long)
 SOURCE = '''$runtime_checks
@@ -32,9 +33,9 @@ def test_literal_regex_compiles_under_a_gigabyte(compiler, tmp_path, monkeypatch
     path.write_text(SOURCE)
     binary = tmp_path / 'big_regex'
     built = subprocess.run([compiler, 'build', path, '-o', binary], capture_output=True, text=True,
-                           timeout=120, check=False, preexec_fn=_limit)
+                           timeout=patience(120), check=False, preexec_fn=_limit)
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=60, check=False)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(60), check=False)
     assert ran.returncode == 0, ran.stderr
     assert ran.stdout.splitlines() == ['[start=3 end=4 text="b" groups=[]]',
                                        '[start=1 end=8001 text="%s" groups=[]]' % ('a' * 8000)]

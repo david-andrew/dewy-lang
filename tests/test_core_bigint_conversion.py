@@ -11,6 +11,7 @@ import pytest
 from tests.support import compiler
 from tools.compiler import speed
 from tools.filelock import lock_exclusive
+from tests.waiting import patience
 
 PROGRAM = '''
 $runtime_checks
@@ -46,7 +47,7 @@ def _build(compiler, tmp_path):
     source.write_text(PROGRAM)
     binary = tmp_path / 'conv'
     built = subprocess.run([compiler, 'build', source, '--release', '-o', binary],
-                           capture_output=True, text=True, timeout=180, check=False)
+                           capture_output=True, text=True, timeout=patience(180), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     return binary
 
@@ -63,7 +64,7 @@ def test_products_and_text_match_python(conv_binary):
         a = rng.randrange(10 ** (da - 1), 10 ** da)
         b = -rng.randrange(10 ** (db - 1), 10 ** db)
         ran = subprocess.run([conv_binary, 'mul', str(a), str(b)], capture_output=True, text=True,
-                             timeout=60, check=False)
+                             timeout=patience(60), check=False)
         assert ran.returncode == 0, ran.stderr
         assert ran.stdout.strip() == str(a * b), (da, db)
 
@@ -88,7 +89,7 @@ def _cost(binary, *arguments):
         instructions, out = counter.run([str(binary), *arguments], speed.clean_env())
         return out, instructions, INSTRUCTION_LIMIT, 'instructions'
     before = resource.getrusage(resource.RUSAGE_CHILDREN)
-    ran = subprocess.run([binary, *arguments], capture_output=True, text=True, timeout=300, check=False)
+    ran = subprocess.run([binary, *arguments], capture_output=True, text=True, timeout=patience(300), check=False)
     assert ran.returncode == 0, ran.stderr
     after = resource.getrusage(resource.RUSAGE_CHILDREN)
     seconds = after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime
@@ -109,6 +110,6 @@ def test_long_decimal_text_converts_quickly(conv_binary, tmp_path):
 
 @pytest.mark.nightly
 def test_max_digits(conv_binary):
-    ran = subprocess.run([conv_binary, 'limit'], capture_output=True, text=True, timeout=120, check=False)
+    ran = subprocess.run([conv_binary, 'limit'], capture_output=True, text=True, timeout=patience(120), check=False)
     assert ran.returncode == 0, ran.stderr
     assert ran.stdout.split('\n')[:3] == ['true true 12345', '-12 777', '1001']

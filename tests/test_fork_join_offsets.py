@@ -5,6 +5,7 @@ import pytest
 
 from tests.support import compiler
 from tools.cores import on_cores
+from tests.waiting import patience
 
 
 @pytest.mark.parametrize('release', [False, True])
@@ -39,10 +40,10 @@ main=()=>{
 ''')
     binary = tmp_path / 'offsets'
     built = subprocess.run([compiler, 'build', source, '-o', binary] + (['--release'] if release else []),
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stderr
     ran = subprocess.run(on_cores([binary], workers),
-                         capture_output=True, text=True, timeout=30)
+                         capture_output=True, text=True, timeout=patience(30))
     assert ran.returncode == 0, ran.stderr
     assert ran.stdout == 'ok\n'
 
@@ -62,10 +63,10 @@ main=()=>{f(VALUE)}
 '''.replace('EXPR', expression).replace('VALUE', value))
     binary = tmp_path / 'overflow'
     built = subprocess.run([compiler, 'build', source, '--release', '-o', binary],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stderr
     for workers in (1, 4):
         ran = subprocess.run(on_cores([binary], workers),
-                             capture_output=True, text=True, timeout=30)
+                             capture_output=True, text=True, timeout=patience(30))
         assert ran.returncode != 0
         assert 'overflow' in ran.stderr

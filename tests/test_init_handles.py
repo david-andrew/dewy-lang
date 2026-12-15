@@ -5,6 +5,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 EARLY = 'is used before it has its value'
 
@@ -12,7 +13,7 @@ EARLY = 'is used before it has its value'
 def check(compiler, tmp_path, text):
     source = tmp_path / 'start.dewy'
     source.write_text(text)
-    return subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=60)
+    return subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=patience(60))
 
 
 # (the handle's parameters and result, the call's handle, whether the one may be the other)

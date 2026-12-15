@@ -6,6 +6,7 @@ import subprocess
 
 from tests.support import ROOT, compiler  # noqa: F401
 from tools.compiler.speed import generate_dewy
+from tests.waiting import patience
 
 # A root another root calls: proven only knowing its result length.
 CALLEE = '''make=(n:int64):>array<int64>=>fill(int64(1) n)
@@ -20,7 +21,7 @@ UNPROVEN = 'bad=(xs:array<int64> i:int64):>int64=>xs[i]\n'
 def build(compiler, source, out, workers, **extra):
     env = {k: v for k, v in os.environ.items() if not k.startswith('DEWY_')}
     env.update(DEWY_CORE_LIB=str(ROOT / 'lib'), DEWY_EMIT_WORKERS=str(workers), DEWY_PAR_TIME='1', **extra)
-    return subprocess.run([compiler, 'build', source, '-o', out], env=env, capture_output=True, text=True, timeout=120)
+    return subprocess.run([compiler, 'build', source, '-o', out], env=env, capture_output=True, text=True, timeout=patience(120))
 
 
 def program(extra):

@@ -4,6 +4,7 @@ runs a few times until one is seen; every run must deliver each value exactly on
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 PROGRAM = '''$runtime_checks
 
@@ -49,11 +50,11 @@ def test_contended_attempts_give_busy(compiler, tmp_path):  # noqa: F811
     source.write_text(PROGRAM)
     binary = tmp_path / 'busy'
     built = subprocess.run([compiler, 'build', source, '-o', binary], capture_output=True, text=True,
-                           timeout=120, check=False)
+                           timeout=patience(120), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     busy = 0
     for _ in range(5):
-        ran = subprocess.run([binary], capture_output=True, text=True, timeout=60, check=False)
+        ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(60), check=False)
         assert ran.returncode == 0, ran.stdout + ran.stderr
         got, total, busy = (int(word) for word in ran.stdout.split())
         assert (got, total) == (40000, sum(range(40000)))

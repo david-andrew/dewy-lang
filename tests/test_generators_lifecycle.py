@@ -9,6 +9,7 @@ import subprocess
 import pytest
 
 from tests.support import build_case_batch, compiler  # noqa: F401
+from tests.waiting import patience
 
 
 RUNTIME_CASES = {
@@ -371,7 +372,7 @@ def test_generators_lifecycle_runtime(compiler, tmp_path, target, release):
     body = [f'case_{i}()' for i in range(len(RUNTIME_CASES))]
     cmd, err = build_case_batch(compiler, tmp_path, RUNTIME_CASES, body, release, target)
     assert cmd is not None, err
-    run = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    run = subprocess.run(cmd, capture_output=True, text=True, timeout=patience(30))
     assert run.returncode == 0, run.stdout + run.stderr
 
 
@@ -504,7 +505,7 @@ def test_generators_lifecycle_rejections(compiler, tmp_path, name, source, expec
     src = tmp_path / f'{name}.dewy'
     out = tmp_path / name
     src.write_text('$runtime_checks\n' + source)
-    res = subprocess.run([compiler, 'build', src, '-o', out], capture_output=True, text=True, timeout=30)
+    res = subprocess.run([compiler, 'build', src, '-o', out], capture_output=True, text=True, timeout=patience(30))
     assert res.returncode != 0, f'expected compile failure for {name}'
     combined = (res.stdout + res.stderr).lower()
     assert expected.lower() in combined, f'expected {expected!r} in:\n{res.stdout}{res.stderr}'

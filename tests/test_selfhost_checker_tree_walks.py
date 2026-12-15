@@ -4,6 +4,7 @@ import subprocess
 from tests import selfhost_lsp_double
 from tests.support import ROOT, compiler  # noqa: F401
 import pytest
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -34,5 +35,5 @@ def test_checker_tree_queries_breaks_and_place_roots(compiler, tmp_path, monkeyp
     monkeypatch.setattr(selfhost_lsp_double, 'DRIVER', DRIVER)
     monkeypatch.setenv('DEWY_CORE_LIB', str(ROOT / 'lib'))
     for binary in selfhost_lsp_double.leaf_compilers(compiler, tmp_path, ('checker_tree_queries',)):
-        result = subprocess.run([binary], check=True, capture_output=True, timeout=60)
+        result = subprocess.run([binary], check=True, capture_output=True, timeout=patience(60))
         assert result.stdout == b'false:true:false\ntrue:true\nfalse\ntrue\ntrue:true:0:0\n'

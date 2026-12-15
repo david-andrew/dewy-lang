@@ -3,6 +3,7 @@ import os
 import subprocess
 
 from tests.support import ROOT, compiler  # noqa: F401
+from tests.waiting import patience
 
 # A totaldict assignment and a socket call make the facts pass analyze library
 # functions (map insertion, `int32` narrowing in net.dewy) for their own
@@ -25,6 +26,6 @@ def test_library_obligations_stay_the_librarys(compiler, tmp_path):
     source.write_text(SOURCE)
     for policy in ('require-static-all', 'require-static-measure'):
         result = subprocess.run([compiler, f'--internal-fact-policy={policy}', 'check', 'program.dewy'],
-                                text=True, capture_output=True, timeout=60, cwd=tmp_path)
+                                text=True, capture_output=True, timeout=patience(60), cwd=tmp_path)
         errors = [line for line in result.stderr.splitlines() if ': error: ' in line]
         assert errors and all(line.startswith('program.dewy:5:') for line in errors), result.stderr

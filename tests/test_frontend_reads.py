@@ -5,6 +5,7 @@ import subprocess
 import pytest
 
 from tests.support import ROOT, compiler  # noqa: F401
+from tests.waiting import patience
 
 DIRECT = [
     'tests/cases/numeric/matrix_slices.dewy',
@@ -44,5 +45,5 @@ DIRECT = [
 
 @pytest.mark.parametrize('source', DIRECT)
 def test_reads_directly(compiler, source):
-    result = subprocess.run([compiler, 'check', source], cwd=ROOT, capture_output=True, text=True, timeout=120)
+    result = subprocess.run([compiler, 'check', source], cwd=ROOT, capture_output=True, text=True, timeout=patience(120))
     assert result.returncode == 0, result.stdout + result.stderr

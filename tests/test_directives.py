@@ -5,6 +5,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 SITES = '''checked=(xs:array<int64> i:int64):>int64=>{
     $runtime_checks
@@ -32,7 +33,7 @@ LOOSE = 'loose=(xs:array<int64> i:int64):>int64=>xs[i]\nmain=()=>printl(loose([1
 def run(compiler, tmp_path, source, *arguments, env=None):
     path = tmp_path / 'sites.dewy'
     path.write_text(source)
-    return subprocess.run([compiler, *arguments, path.name], text=True, capture_output=True, timeout=60, cwd=tmp_path,
+    return subprocess.run([compiler, *arguments, path.name], text=True, capture_output=True, timeout=patience(60), cwd=tmp_path,
                           env=env)
 
 
@@ -64,7 +65,7 @@ def test_editor_hint_for_runtime_checks(compiler, tmp_path):
     path = tmp_path / 'sites.dewy'
     path.write_text(SITES)
     env = dict(os.environ, DEWY_LOWER='1')
-    result = subprocess.run([compiler, 'lsp', '--dump', path], text=True, capture_output=True, timeout=60, env=env)
+    result = subprocess.run([compiler, 'lsp', '--dump', path], text=True, capture_output=True, timeout=patience(60), env=env)
     hints = [line.split('\t')[2] for line in result.stdout.splitlines() if line.startswith('I\t')]
     # Only `$runtime_checks` sites are hinted; prototype sites are warnings already.
     assert hints == ['runtime check: index is in bounds: `xs[i]` needs `0 <=? i <? xs.length`'], result.stdout[:2000]

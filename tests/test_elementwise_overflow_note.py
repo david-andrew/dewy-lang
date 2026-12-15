@@ -6,6 +6,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 @pytest.mark.parametrize('body, named', [
@@ -17,7 +18,7 @@ def test_the_note_names_the_operand_as_written(compiler, tmp_path, body, named):
     program = tmp_path / 'note.dewy'
     program.write_text(f'f = (a:array<int64> b:array<int64> k:int64):>array<int64> => if a.length =? b.length {{ {body} }} else {{ [] }}\n'
                        'main = () => printl(f([1 2] [3 4] 5))\n')
-    result = subprocess.run([compiler, 'check', program], capture_output=True, text=True, timeout=60)
+    result = subprocess.run([compiler, 'check', program], capture_output=True, text=True, timeout=patience(60))
     assert result.returncode != 0
     assert f'note: nothing bounds {named} here' in result.stderr, result.stderr
     assert '__b' not in result.stderr

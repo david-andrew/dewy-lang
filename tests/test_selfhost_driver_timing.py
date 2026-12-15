@@ -12,6 +12,7 @@ import pytest
 from tests import selfhost_build_double, selfhost_lsp_double
 from tests import test_selfhost_driver_cli as cli_cases
 from tests.support import ROOT, compiler  # noqa: F401
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -60,7 +61,7 @@ def test_driver_options_timing_twins(compiler, tmp_path, monkeypatch, release):
     env = dict(os.environ, DEWY_CORE_LIB=str(ROOT / 'lib'), DEWY_PAR_TIME='1', DEWY_EMIT_WORKERS='1')
     for binary in binaries:
         run = subprocess.run([binary, 'build', '--release', '--time', source, '-o', tmp_path / 'timing'],
-                             capture_output=True, text=True, timeout=90, env=env)
+                             capture_output=True, text=True, timeout=patience(90), env=env)
         assert run.returncode == 0, run.stdout + run.stderr
         lines = [line for line in run.stderr.splitlines() if line.startswith(('release:', 'emit:', 'lower:'))]
         assert any(line.startswith('release:') for line in lines), lines
@@ -84,7 +85,7 @@ main = ():
         outputs = []
         for binary in probes:
             run = subprocess.run([binary], capture_output=True, text=True,
-                                 timeout=30, env=probe_env)
+                                 timeout=patience(30), env=probe_env)
             assert run.returncode == 0, run.stdout + run.stderr
             assert run.stdout == ''
             if enabled:

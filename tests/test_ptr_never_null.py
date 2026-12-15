@@ -7,6 +7,7 @@ import subprocess
 import pytest
 
 from tests.support import Scripts, compiler, target_name  # noqa: F401 (fixture)
+from tests.waiting import patience
 
 # The page's functions standing in for C: the address it was handed, and C's strlen.
 PAGE_C = '''const pageC = {imports: (mem) => ({
@@ -40,7 +41,7 @@ def build(compiler, tmp_path, source, flags):
     path.write_text(source)
     binary = tmp_path / 'probe'
     built = subprocess.run([compiler, 'build', path, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=120, check=False)
+                           capture_output=True, text=True, timeout=patience(120), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     return binary
 
@@ -58,7 +59,7 @@ def test_ptr_reaches_page_imports(compiler, tmp_path, release):
     assert 'dewy.run(bin)' in script
     runner = tmp_path / 'probe.cjs'
     runner.write_text(PAGE_C + script.replace('dewy.run(bin)', '(dewy.extra.push(pageC), dewy.run(bin))'))
-    ran = subprocess.run([node, runner], capture_output=True, text=True, timeout=30, check=False)
+    ran = subprocess.run([node, runner], capture_output=True, text=True, timeout=patience(30), check=False)
     assert (ran.returncode, ran.stdout) == (0, 'true true true\n0 2 4\n1 105\n'), ran.stderr
 
 
@@ -84,5 +85,5 @@ main=():>void=>$unsafe {
 '''
     flags = ['--target', target_name('linux-arm64'), *(['--release'] if release else [])]
     binary = build(compiler, tmp_path, source, flags)
-    ran = subprocess.run([qemu, binary], capture_output=True, text=True, timeout=30, check=False)
+    ran = subprocess.run([qemu, binary], capture_output=True, text=True, timeout=patience(30), check=False)
     assert (ran.returncode, ran.stdout) == (0, '0 100\n0 7 8 true\n'), ran.stderr

@@ -6,6 +6,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler
+from tests.waiting import patience
 
 
 RECURSION = '''@noinline
@@ -39,9 +40,9 @@ def test_rsp_panic_backtrace(compiler, tmp_path, flags, worker):
     else:
         env.pop('DEWY_EMIT_FORCE', None)
     built = subprocess.run([compiler, 'build', source, *flags, '-o', binary],
-                           env=env, capture_output=True, text=True, timeout=120)
+                           env=env, capture_output=True, text=True, timeout=patience(120))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=30)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(30))
     assert ran.returncode == 101, ran.stderr
     assert ran.stdout == ''
     # Golden output from the frame-pointer backend, including recursion folding,
@@ -60,9 +61,9 @@ def check_trace(compiler, tmp_path, name, source, flags, expected):
     binary = tmp_path / name
     built = subprocess.run([compiler, 'build', path, *flags, '-o', binary],
                            env={**os.environ, 'DEWY_EMIT_WORKERS': '1'},
-                           capture_output=True, text=True, timeout=120)
+                           capture_output=True, text=True, timeout=patience(120))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=30)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(30))
     assert (ran.returncode, ran.stdout, ran.stderr) == (101, '', expected)
 
 
@@ -95,7 +96,7 @@ def test_rsp_foreign_callback_backtrace(compiler, tmp_path, flags):
                  'void invoke(void (*f)(long), long n) { f(n); result = n; }\n')
     library = tmp_path / 'foreign.so'
     built = subprocess.run(['cc', '-shared', '-fPIC', '-O2', c, '-o', library],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stderr
     check_trace(compiler, tmp_path, 'foreign', f'@lib({json.dumps(str(library))})\n' + '''extern invoke = (f: cfn(int), n: int)
 @cabi

@@ -9,6 +9,7 @@ import pytest
 
 from tests.support import compiler  # noqa: F401
 from tests.test_core_editor import Client
+from tests.waiting import patience
 
 # One program, written with secrets (`@S<T>` and `.@R`) and without: the IR must be the same.
 # (Except `=?` with a secret string or array operand, also a dictionary's key, which is
@@ -49,7 +50,7 @@ def probe(secret):
 
 
 def run(command, **kwargs):
-    return subprocess.run([str(c) for c in command], capture_output=True, text=True, timeout=120, **kwargs)
+    return subprocess.run([str(c) for c in command], capture_output=True, text=True, timeout=patience(120), **kwargs)
 
 
 @pytest.mark.parametrize('flags', [(), ('--release',), ('--target', 'wasm32')])

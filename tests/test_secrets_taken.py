@@ -13,6 +13,7 @@ import pytest
 from tests.support import compiler
 from tools.compiler import speed
 from tools.filelock import lock_exclusive
+from tests.waiting import patience
 
 COMPARE = '''
 $runtime_checks
@@ -65,7 +66,7 @@ def test_secret_equality_runs_the_same_instructions_wherever_the_bytes_differ(co
     source.write_text(COMPARE)
     binary = tmp_path / 'compare'
     built = subprocess.run([compiler, 'build', source, '--release', '-o', binary],
-                           capture_output=True, text=True, timeout=180, check=False)
+                           capture_output=True, text=True, timeout=patience(180), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     counter = _counter()
     counts = {}
@@ -108,7 +109,7 @@ def test_writing_a_secret_makes_a_file_only_its_owner_can_read(compiler, tmp_pat
     source.write_text(WRITE)
     binary = tmp_path / 'write'
     built = subprocess.run([compiler, 'build', source, '-o', binary],
-                           capture_output=True, text=True, timeout=180, check=False)
+                           capture_output=True, text=True, timeout=patience(180), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     out = tmp_path / 'out'
     out.mkdir()
@@ -117,7 +118,7 @@ def test_writing_a_secret_makes_a_file_only_its_owner_can_read(compiler, tmp_pat
     (out / 'wide.txt').chmod(0o666)
     (out / 'owner.txt').write_text('old')
     (out / 'owner.txt').chmod(0o700)
-    ran = subprocess.run([binary, out], capture_output=True, text=True, timeout=60, check=False,
+    ran = subprocess.run([binary, out], capture_output=True, text=True, timeout=patience(60), check=False,
                          preexec_fn=lambda: os.umask(0o022))
     assert ran.returncode == 0, ran.stderr
     assert ran.stdout.split() == ['7', '7', '3', '3', '4', '7', '7', 'hunter2']

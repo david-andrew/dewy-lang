@@ -6,6 +6,7 @@ import sys
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 THREADS = '''
 $runtime_checks
@@ -26,7 +27,7 @@ def run(compiler, tmp_path, source, command='run', env=None):
     entry = tmp_path / 'app.dewy'
     entry.write_text(source)
     return subprocess.run([compiler, command, entry], capture_output=True, text=True,
-                          timeout=90, env=env)
+                          timeout=patience(90), env=env)
 
 
 def threads(result):

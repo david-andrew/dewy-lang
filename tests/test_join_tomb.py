@@ -9,6 +9,7 @@ import subprocess
 from tests.test_core_editor_features import Client, compiler_path
 from tests.test_core_editor_diagnostic_help import messages
 import pytest
+from tests.waiting import patience
 
 
 @pytest.fixture
@@ -23,7 +24,7 @@ def client(tmp_path):
 def check(tmp_path, name, source):
     path = tmp_path / name
     path.write_text(source)
-    checked = subprocess.run([compiler_path(), 'check', path], text=True, capture_output=True, timeout=60)
+    checked = subprocess.run([compiler_path(), 'check', path], text=True, capture_output=True, timeout=patience(60))
     assert checked.returncode != 0
     return checked.stdout + checked.stderr
 

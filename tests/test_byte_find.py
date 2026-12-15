@@ -7,6 +7,7 @@ import subprocess
 import pytest
 
 from tests.support import Scripts, compiler
+from tests.waiting import patience
 
 
 def build_run(compiler, tmp_path, source, flags=(), no_avx=False):
@@ -20,7 +21,7 @@ def build_run(compiler, tmp_path, source, flags=(), no_avx=False):
     if no_avx:
         env['DEWY_NO_AVX'] = '1'
     built = subprocess.run([compiler, 'build', path, '-o', binary, '--ir', *flags],
-                           env=env, capture_output=True, text=True, timeout=120)
+                           env=env, capture_output=True, text=True, timeout=patience(120))
     assert built.returncode == 0, built.stdout + built.stderr
     command = [binary]
     if 'wasm32' in flags:
@@ -29,7 +30,7 @@ def build_run(compiler, tmp_path, source, flags=(), no_avx=False):
         runner = tmp_path / 'runner.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = ['node', runner]
-    ran = subprocess.run(command, env=env, capture_output=True, text=True, timeout=30)
+    ran = subprocess.run(command, env=env, capture_output=True, text=True, timeout=patience(30))
     assert ran.returncode == 42, ran.stdout + ran.stderr
     return built.stdout
 

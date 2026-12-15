@@ -4,6 +4,7 @@ import subprocess
 import pytest
 
 from tests.support import ROOT, compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def test_numeric_example(compiler, tmp_path):
@@ -12,7 +13,7 @@ def test_numeric_example(compiler, tmp_path):
     source = guide[guide.rfind('```dewy', 0, start) + len('```dewy'):guide.index('```', start)]
     path = tmp_path / 'numeric.dewy'
     path.write_text(source)
-    ran = subprocess.run([compiler, 'run', path], capture_output=True, text=True, timeout=30)
+    ran = subprocess.run([compiler, 'run', path], capture_output=True, text=True, timeout=patience(30))
     assert ran.returncode == 0, ran.stderr
 
 
@@ -22,7 +23,7 @@ def test_numeric_example_entry_error_boundary(compiler, tmp_path, top_level):
     prefix = 'Oops:type = type of error\nfail = ():>int64|Oops => Oops\n'
     body = 'let value = fail() or_throw\nprintl(value)\n'
     path.write_text(prefix + (body if top_level else 'main = () => {\n' + body + '}\n'))
-    ran = subprocess.run([compiler, 'run', path], capture_output=True, text=True, timeout=30)
+    ran = subprocess.run([compiler, 'run', path], capture_output=True, text=True, timeout=patience(30))
     assert ran.returncode == 1, ran.stderr
     assert ran.stderr.strip() == 'error: Oops', ran.stderr
     assert ran.stdout == ''

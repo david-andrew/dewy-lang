@@ -7,6 +7,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 DEWY = '''Kind:type='first' | 'second' | 'third'
 R:type=[
@@ -68,14 +69,14 @@ def test_zero_defaults_are_the_fill(compiler, tmp_path, name, release):  # noqa:
     if not release:
         # (release inlines make: the default build keeps it to read)
         ir = subprocess.run([compiler, 'build', source, '--ir', '-o', binary],
-                            capture_output=True, text=True, timeout=60)
+                            capture_output=True, text=True, timeout=patience(60))
         assert ir.returncode == 0, ir.stdout + ir.stderr
         body = re.search(r'^fn f_make_.*?(?=^fn |\Z)', ir.stdout + ir.stderr, re.M | re.S)
         assert body, ir.stdout + ir.stderr
         assert len(re.findall(r'^\s+store ', body[0], re.M)) == stores, body[0]
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert ran.stdout.strip() == expected

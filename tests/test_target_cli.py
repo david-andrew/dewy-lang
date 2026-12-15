@@ -5,6 +5,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401 (fixture)
+from tests.waiting import patience
 
 PROGRAM = 'main=()=>printl"{$target}"\n'
 
@@ -13,7 +14,7 @@ def build(compiler, tmp_path, target):
     source = tmp_path / 'main.dewy'
     source.write_text(PROGRAM)
     return subprocess.run([compiler, 'build', source, '--target', target, '-o', tmp_path / 'main'],
-                          capture_output=True, text=True, timeout=60, check=False)
+                          capture_output=True, text=True, timeout=patience(60), check=False)
 
 
 def test_processor_alone_is_this_machine(compiler, tmp_path):
@@ -21,7 +22,7 @@ def test_processor_alone_is_this_machine(compiler, tmp_path):
         pytest.skip('the expectation is for an x86-64 Linux host')
     built = build(compiler, tmp_path, 'x86_64')
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([tmp_path / 'main'], capture_output=True, text=True, timeout=10, check=False)
+    ran = subprocess.run([tmp_path / 'main'], capture_output=True, text=True, timeout=patience(10), check=False)
     assert ran.stdout == 'x86_64-linux\n'
 
 

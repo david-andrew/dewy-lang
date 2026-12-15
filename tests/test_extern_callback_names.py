@@ -3,6 +3,7 @@ import os
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 ENV = dict(os.environ, DISPLAY='', WAYLAND_DISPLAY='', DEWY_NO_AUDIO='1')
 
@@ -18,7 +19,7 @@ main = ():>void => {
     printl("main")
 }
 ''')
-    run = subprocess.run([compiler, source], env=ENV, capture_output=True, text=True, timeout=60)
+    run = subprocess.run([compiler, source], env=ENV, capture_output=True, text=True, timeout=patience(60))
     assert run.returncode == 0, run.stdout + run.stderr
     assert run.stdout == 'main\n'
     assert 'warning:' not in run.stderr, run.stderr
@@ -29,5 +30,5 @@ def test_quit_hook_near_miss_still_warns(compiler, tmp_path):
     source.write_text('''update = (dt:float64):>void => {}
 on_exit = ():>void => printl("bye")
 ''')
-    built = subprocess.run([compiler, 'check', source], env=ENV, capture_output=True, text=True, timeout=60)
+    built = subprocess.run([compiler, 'check', source], env=ENV, capture_output=True, text=True, timeout=patience(60))
     assert 'nothing calls on_exit' in built.stdout + built.stderr

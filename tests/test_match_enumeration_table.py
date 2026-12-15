@@ -8,6 +8,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 SOURCE = '''Dir:type='n' | 'e' | 's' | 'w' | 'up' | 'down'
 name=(d:Dir):>string=>match d {
@@ -45,11 +46,11 @@ def test_enumeration_match_is_a_table(compiler, tmp_path, release):  # noqa: F81
     binary = tmp_path / 'main'
     flags = ['--release'] if release else []
     built = subprocess.run([compiler, 'build', source, '--ir', *flags, '-o', binary],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stdout + built.stderr
     ir = built.stdout + built.stderr
     probe = re.search(r'^fn f_name_.*?(?=^fn |\Z)', ir, re.M | re.S)
     assert probe and 'brtable' in probe[0], ir
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert ran.stdout.splitlines() == EXPECTED

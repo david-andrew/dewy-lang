@@ -14,6 +14,7 @@ import pytest
 from tests.support import Scripts, compiler  # noqa: F401
 from tools.cores import on_cores
 from tools.headless import headless
+from tests.waiting import patience
 
 CASES = Path(__file__).parent / 'cases' / 'gpu_float64'
 LAVAPIPE = Path('/usr/share/vulkan/icd.d/lvp_icd.x86_64.json')
@@ -48,7 +49,7 @@ def test_gpu_float64_cases(compiler, tmp_path, target):
         binary = tmp_path / source.stem
         flags = ['--target', 'wasm32'] if target == 'wasm' else []
         built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                               env=env, capture_output=True, text=True, timeout=120)
+                               env=env, capture_output=True, text=True, timeout=patience(120))
         if source.with_suffix('.err').exists():
             if target == 'wasm' and source.read_text().startswith('# modes: native'):
                 # (the web has no compute programs: there it runs on the CPU, in float64)
@@ -70,7 +71,7 @@ def test_gpu_float64_cases(compiler, tmp_path, target):
         assert 'as on the CPU: true' in expected
         for profile in profiles:
             ran = subprocess.run(on_cores(command, 1), env=dict(env, **profile), capture_output=True, text=True,
-                                 timeout=60)
+                                 timeout=patience(60))
             assert ran.returncode == 0 and ran.stdout == expected, f'{source.name} {profile}\n{ran.stdout}{ran.stderr}'
 
 
@@ -90,7 +91,7 @@ def test_float64_spirv_is_f64(compiler, tmp_path):
     dump = tmp_path / 'spv'
     dump.mkdir()
     built = subprocess.run([compiler, 'build', CASES / 'mixed_widths.dewy', '-o', tmp_path / 'bin'],
-                           env=dict(_env(), DEWY_SPIRV_DUMP=str(dump)), capture_output=True, text=True, timeout=120)
+                           env=dict(_env(), DEWY_SPIRV_DUMP=str(dump)), capture_output=True, text=True, timeout=patience(120))
     assert built.returncode == 0, built.stderr
     modules = sorted(dump.glob('*.comp.spv'))
     with_f64 = [m for m in modules if 10 in _capabilities(m.read_bytes())]
@@ -114,12 +115,12 @@ def test_float64_metal_runs_on_cpu(compiler, tmp_path):
     dump.mkdir()
     built = subprocess.run([compiler, 'build', '--target', 'aarch64-mac', CASES / 'mixed_widths.dewy',
                             '-o', tmp_path / 'bin'],
-                           env=dict(_env(), DEWY_MSL_DUMP=str(dump)), capture_output=True, text=True, timeout=120)
+                           env=dict(_env(), DEWY_MSL_DUMP=str(dump)), capture_output=True, text=True, timeout=patience(120))
     assert built.returncode == 0, built.stderr
     metal = sorted(dump.glob('*.comp.metal'))
     assert len(metal) == 1 and 'double' not in metal[0].read_text(), metal
     bad = subprocess.run([compiler, 'build', '--target', 'aarch64-mac', CASES / 'exp_bad.dewy', '-o', tmp_path / 'bad'],
-                         env=_env(), capture_output=True, text=True, timeout=120)
+                         env=_env(), capture_output=True, text=True, timeout=patience(120))
     assert bad.returncode != 0 and (CASES / 'exp_bad.err').read_text().strip() in bad.stderr, bad.stderr
 
 
@@ -132,7 +133,7 @@ def test_float64_kernel_programs(compiler, tmp_path):
         dump.mkdir()
         built = subprocess.run([compiler, 'build', CASES / f'{case}.dewy', '-o', tmp_path / f'{case}.bin'],
                                env=dict(_env(), DEWY_SPIRV_DUMP=str(dump)), capture_output=True, text=True,
-                               timeout=120)
+                               timeout=patience(120))
         assert built.returncode == 0, built.stderr
         modules = [m.read_bytes() for m in sorted(dump.glob('*.comp.spv'))]
         user = [m for m in modules if m and 10 in _capabilities(m)]

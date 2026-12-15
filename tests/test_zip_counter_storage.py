@@ -12,6 +12,7 @@ import pytest
 
 from tests.support import compiler  # noqa: F401
 from tools.compiler.speed import Counter
+from tests.waiting import patience
 
 
 def _kernel(loop: str, params: str = 'xs:array<int64>', args: str = 'xs') -> str:
@@ -54,7 +55,7 @@ def _build(compiler, tmp_path, name, source, *flags):
     src = tmp_path / f'{name}.dewy'
     src.write_text(source)
     out = tmp_path / name
-    res = subprocess.run([compiler, 'build', '--release', *flags, src, '-o', out], capture_output=True, text=True, timeout=120)
+    res = subprocess.run([compiler, 'build', '--release', *flags, src, '-o', out], capture_output=True, text=True, timeout=patience(120))
     assert res.returncode == 0, res.stdout + res.stderr
     return out, res.stdout
 
@@ -64,7 +65,7 @@ def test_zip_counters_have_no_bigint_ir(compiler, tmp_path):
     for name, source in (('zip', ZIP), ('zip_open', ZIP_OPEN), ('zip_pair', ZIP_PAIR)):
         src = tmp_path / f'{name}.dewy'
         src.write_text(source)
-        res = subprocess.run([compiler, 'build', '--release', '--ir', src], capture_output=True, text=True, timeout=120)
+        res = subprocess.run([compiler, 'build', '--release', '--ir', src], capture_output=True, text=True, timeout=patience(120))
         assert res.returncode == 0, res.stdout + res.stderr
         for helper in ('__mi_word', '__mi_words', '__mi_compare', '__mi_add', '__mi_sub', '__mi_signed'):
             assert f'fn f_{helper}_' not in res.stdout, f'{name}: unexpected bigint helper {helper} in release IR'
@@ -89,7 +90,7 @@ def test_zip_loop_instructions_match_plain_loop(compiler, tmp_path):
 def _diagnostics(compiler, tmp_path, source):
     src = tmp_path / 'costs.dewy'
     src.write_text(source)
-    res = subprocess.run([compiler, 'build', src, '-o', tmp_path / 'costs'], capture_output=True, text=True, timeout=120)
+    res = subprocess.run([compiler, 'build', src, '-o', tmp_path / 'costs'], capture_output=True, text=True, timeout=patience(120))
     assert res.returncode != 0
     return res.stdout + res.stderr
 

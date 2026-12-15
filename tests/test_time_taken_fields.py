@@ -6,6 +6,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def run(compiler, tmp_path, source, release=False, ir=False):
@@ -14,9 +15,9 @@ def run(compiler, tmp_path, source, release=False, ir=False):
     binary = tmp_path / 'main'
     built = subprocess.run([compiler, 'build', path, '-o', binary,
                             *(['--release'] if release else []), *(['--ir'] if ir else [])],
-                           capture_output=True, text=True, timeout=180, check=False)
+                           capture_output=True, text=True, timeout=patience(180), check=False)
     assert built.returncode == 0, built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=60, check=False)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(60), check=False)
     assert ran.returncode == 0, ran.stderr
     return ran.stdout.splitlines(), built.stdout
 

@@ -4,13 +4,14 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def run(compiler, tmp_path, source, *args):
     path = tmp_path / 'settings.dewy'
     path.write_text(source)
     result = subprocess.run([compiler, 'run', path, *args], capture_output=True,
-                            text=True, timeout=90)
+                            text=True, timeout=patience(90))
     assert result.returncode == 0, result.stderr
     return result.stdout
 
@@ -109,7 +110,7 @@ main=()=>{
 def test_misplaced_settings_name_their_scope(compiler, tmp_path, source):
     path = tmp_path / 'misplaced.dewy'
     path.write_text(source)
-    result = subprocess.run([compiler, 'check', path], capture_output=True, text=True, timeout=60)
+    result = subprocess.run([compiler, 'check', path], capture_output=True, text=True, timeout=patience(60))
     assert result.returncode != 0
     assert 'top of' in result.stderr and ('inside' in result.stderr or "top of that function's body" in result.stderr or 'before the first statement' in result.stderr), result.stderr
 
@@ -159,7 +160,7 @@ strict=(xs:array<int64> i:int64):>int64=>{
 }
 main=()=>{printl(checked([42] 0)); printl(strict([42] 1))}
 ''')
-    result = subprocess.run([compiler, 'check', path], capture_output=True, text=True, timeout=60)
+    result = subprocess.run([compiler, 'check', path], capture_output=True, text=True, timeout=patience(60))
     assert result.returncode != 0
     assert 'cannot prove precondition' in result.stderr, result.stderr
 
@@ -194,7 +195,7 @@ main=()=>library.invoke(@shown)
 def test_function_core_cap_keeps_integer_contract(compiler, tmp_path, value, found):
     path = tmp_path / 'bad_cap.dewy'
     path.write_text(f'main=()=>{{\n$program.max_cores={value}\nprintl(42)\n}}\n')
-    result = subprocess.run([compiler, 'check', path], capture_output=True, text=True, timeout=60)
+    result = subprocess.run([compiler, 'check', path], capture_output=True, text=True, timeout=patience(60))
     assert result.returncode != 0
     assert f"argument 'cores' expects int<(>=? 1)>, found {found}" in result.stderr, result.stderr
 

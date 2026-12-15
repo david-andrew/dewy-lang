@@ -6,6 +6,7 @@ import subprocess
 import pytest
 
 from tests.support import ROOT, compiler  # noqa: F401
+from tests.waiting import patience
 
 
 @pytest.mark.parametrize('flags', [(), ('--release',)])
@@ -13,7 +14,7 @@ def test_typed_json_record_order(compiler, tmp_path, flags):
     source = ROOT / 'tests/cases/json/source_order.dewy'
     binary = tmp_path / 'program'
     built = subprocess.run([compiler, 'build', *flags, source, '-o', binary],
-                           capture_output=True, text=True, timeout=120)
+                           capture_output=True, text=True, timeout=patience(120))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=30)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(30))
     assert (ran.returncode, ran.stdout, ran.stderr) == (0, source.with_suffix('.out').read_text(), '')

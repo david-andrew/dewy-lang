@@ -15,6 +15,7 @@ import pytest
 from tests.support import compiler  # noqa: F401 (fixture)
 from tests.test_selfhost_literals import BAD, GOOD, Problem, escape
 from tests import leaf_oracle
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -113,9 +114,9 @@ def test_selfhost_string_text_match_jo(compiler, tmp_path, release):
         source.write_text(driver.replace(TWIN, f"use '{ROOT / 'compiler' / module}'"))
         binary = tmp_path / source.stem
         built = subprocess.run([compiler, 'build', source, '-o', binary, *(['--release'] if release else [])],
-                               capture_output=True, text=True, timeout=180)
+                               capture_output=True, text=True, timeout=patience(180))
         assert built.returncode == 0, built.stdout + built.stderr
-        ran = subprocess.run([binary, data], capture_output=True, timeout=120)
+        ran = subprocess.run([binary, data], capture_output=True, timeout=patience(120))
         assert ran.returncode == 0, ran.stderr
         got = ran.stdout.splitlines(keepends=True)
         for k, (line, expected) in enumerate(zip(got, want.splitlines(keepends=True))):

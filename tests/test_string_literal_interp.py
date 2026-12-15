@@ -5,6 +5,7 @@ import pytest
 
 from tests.support import compiler  # noqa: F401
 from tests.test_core_editor import Client
+from tests.waiting import patience
 
 
 @pytest.mark.parametrize('expr', [
@@ -16,7 +17,7 @@ from tests.test_core_editor import Client
 def test_string_literal_interpolation_warns(compiler, tmp_path, expr):  # noqa: F811
     source = tmp_path / 'str_lit_interp.dewy'
     source.write_text(f'main = () => printl({expr})\n')
-    checked = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=30, check=False)
+    checked = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=patience(30), check=False)
     assert checked.returncode == 0, checked.stdout + checked.stderr
     assert 'with a literal in it puts that value in the text' in checked.stderr, checked.stderr
 
@@ -42,6 +43,6 @@ def test_string_literal_interpolation_lsp_and_clean_forms(compiler, tmp_path):  
         '    printl("nested {"{x}"}")\n'
         '}\n'
     )
-    checked = subprocess.run([compiler, 'check', clean], capture_output=True, text=True, timeout=30, check=False)
+    checked = subprocess.run([compiler, 'check', clean], capture_output=True, text=True, timeout=patience(30), check=False)
     assert checked.returncode == 0, checked.stdout + checked.stderr
     assert 'with a literal in it' not in checked.stderr, checked.stderr

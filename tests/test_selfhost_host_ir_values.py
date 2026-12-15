@@ -7,6 +7,7 @@ from tests import selfhost_lsp_double
 from tests.selfhost_build_double import build_all
 from tests.support import ROOT, compiler  # noqa: F401
 from tests.test_selfhost_driver_host_ir import PROGRAM, pytestmark
+from tests.waiting import patience
 pytestmark = [*(pytestmark if isinstance(pytestmark, list) else [pytestmark]), pytest.mark.nightly]
 
 DRIVER = '''use 'main.jo'
@@ -38,7 +39,7 @@ def test_host_ir_values_match_twin(compiler, tmp_path, monkeypatch, release):
     monkeypatch.setattr(selfhost_lsp_double, 'cached_driver',
                         lambda compiler, path, _, modules: original(compiler, path, release, modules))
     binaries = selfhost_lsp_double.leaf_compilers(compiler, tmp_path, ('host_ir_values',))
-    outputs = [subprocess.run([b, 'dump-values'], capture_output=True, timeout=30)
+    outputs = [subprocess.run([b, 'dump-values'], capture_output=True, timeout=patience(30))
                for b in binaries]
     assert all(p.returncode == 0 and not p.stderr for p in outputs)
     expected = (b'EMPTY []\nROOTS [-9223372036854775808, -1, 0, 9223372036854775807]\n'

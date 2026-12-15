@@ -9,6 +9,7 @@ import pytest
 
 from tests.corpus_cache import corpus_paths, SHARDS, built_once, cached, digest, shard_of
 from tests.support import compiler  # noqa: F401 (fixture)
+from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
@@ -335,7 +336,7 @@ def corpus(full=True):
 def build(compiler, source, binary, release):
     flags = ['--release'] if release else []
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=180)
+                           capture_output=True, text=True, timeout=patience(180))
     assert built.returncode == 0, built.stdout + built.stderr
     return binary
 
@@ -381,7 +382,7 @@ def test_selfhost_dewy_lex_matches_oracle(compiler, tmp_path, release, full, sha
         paths.append(str(path))
     listed = tmp_path / 'list'
     listed.write_text('\n'.join(paths) + '\n')
-    ran = subprocess.run([dewy, listed], capture_output=True, timeout=600)
+    ran = subprocess.run([dewy, listed], capture_output=True, timeout=patience(600))
     assert ran.returncode == 0, ran.stderr
     got = (ran.stdout.decode()).splitlines()
     want = [line for lines in expected for line in lines]

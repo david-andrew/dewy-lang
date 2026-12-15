@@ -7,6 +7,7 @@ import subprocess
 import pytest
 
 from tests.support import ROOT, compiler
+from tests.waiting import patience
 
 pytestmark = pytest.mark.skipif(
     platform.system() != 'Linux' or platform.machine() != 'x86_64',
@@ -51,9 +52,9 @@ loop rsp in [false, true]:
 ''')
     binary = tmp_path / 'mask_flags'
     built = subprocess.run([compiler, 'build', source, '-o', binary],
-                           capture_output=True, text=True, timeout=120)
+                           capture_output=True, text=True, timeout=patience(120))
     assert built.returncode == 0, built.stdout + built.stderr
-    run = subprocess.run([binary], capture_output=True, text=True, timeout=30)
+    run = subprocess.run([binary], capture_output=True, text=True, timeout=patience(30))
     assert run.returncode == 0, run.stdout + run.stderr
     values = [-(1 << 63), -2147483649, -1, 0, 1, 128, 2147483648,
               4294967295, (1 << 63) - 1]
@@ -102,9 +103,9 @@ loop a in [-9223372036854775807 - 1, -2147483649, -1, 0, 1, 128, 2147483648, 922
 ''')
     binary = tmp_path / 'mask_consumers'
     built = subprocess.run([compiler, 'build', source, *flags, '-o', binary],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stdout + built.stderr
-    run = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    run = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert run.returncode == 0, run.stdout + run.stderr
     expected = []
     for a in [-(1 << 63), -2147483649, -1, 0, 1, 128, 2147483648, (1 << 63) - 1]:

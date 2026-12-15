@@ -6,6 +6,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401 (fixture)
+from tests.waiting import patience
 
 pytestmark = pytest.mark.skipif(platform.system() != 'Linux', reason='display variables name X11 and Wayland displays')
 
@@ -23,7 +24,7 @@ def run(compiler, tmp_path, source, **extra):
     path.write_text(source)
     env = {**os.environ, 'DISPLAY': '', 'WAYLAND_DISPLAY': '', 'DEWY_NO_AUDIO': '1', **extra}
     env.pop('DEWY_SOFTWARE', None) if 'DEWY_SOFTWARE' not in extra else None
-    return subprocess.run([compiler, path], capture_output=True, text=True, timeout=300, check=False, cwd=tmp_path,
+    return subprocess.run([compiler, path], capture_output=True, text=True, timeout=patience(300), check=False, cwd=tmp_path,
                           env=env)
 
 

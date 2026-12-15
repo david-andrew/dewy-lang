@@ -10,6 +10,7 @@ import pytest
 from tests import driver_cache
 from tests.driver_cache import build_driver, evict, identity
 from tests.support import compiler  # noqa: F401 (fixture)
+from tests.waiting import patience
 
 
 def graph(value):
@@ -24,7 +25,7 @@ def entries(cache):
 
 
 def output(binary):
-    return subprocess.run([binary], capture_output=True, text=True, timeout=30).stdout.strip()
+    return subprocess.run([binary], capture_output=True, text=True, timeout=patience(30)).stdout.strip()
 
 
 def test_changed_leaf_rebuilds(compiler, tmp_path):

@@ -2,6 +2,7 @@
 import pytest
 
 from tests.support import compiler, run_value_batch
+from tests.waiting import patience
 
 
 CASES = {
@@ -149,9 +150,9 @@ dump_ir()
 ''')
     binary = tmp_path / 'devirtualize'
     built = subprocess.run([compiler, 'build', source, '-o', binary],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode == 0, ran.stderr
     known, dynamic, foreign = ran.stdout.split('fn ')[1:]
     assert 'calli' not in known and 'c=0 imm=123' in known, known

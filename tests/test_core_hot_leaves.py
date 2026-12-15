@@ -7,6 +7,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler
+from tests.waiting import patience
 
 
 def build(compiler, tmp_path, source, flags=(), name='probe'):
@@ -14,13 +15,13 @@ def build(compiler, tmp_path, source, flags=(), name='probe'):
     path.write_text(('$runtime_checks\n\n' if '$runtime_checks' not in source and '$prototype' not in source else '') + (source))
     binary = tmp_path / name
     result = subprocess.run([compiler, 'build', path, '-o', binary, *flags],
-                            capture_output=True, text=True, timeout=120)
+                            capture_output=True, text=True, timeout=patience(120))
     assert result.returncode == 0, result.stdout + result.stderr
     return binary
 
 
 def run(binary):
-    result = subprocess.run([binary], capture_output=True, text=True, timeout=20)
+    result = subprocess.run([binary], capture_output=True, text=True, timeout=patience(20))
     assert result.returncode == 0, result.stdout + result.stderr
     return result.stdout
 

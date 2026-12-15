@@ -17,19 +17,20 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def _build(compiler_bin, src_path, exe_path, *, release=False):
     cmd = [compiler_bin, 'build', str(src_path), '-o', str(exe_path)]
     if release:
         cmd.append('--release')
-    return subprocess.run(cmd, env=dict(os.environ), capture_output=True, text=True, timeout=60)
+    return subprocess.run(cmd, env=dict(os.environ), capture_output=True, text=True, timeout=patience(60))
 
 
 def _build_and_run(compiler_bin, src_path, exe_path, *, release=False):
     built = _build(compiler_bin, src_path, exe_path, release=release)
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([str(exe_path)], env=dict(os.environ), capture_output=True, text=True, timeout=30)
+    ran = subprocess.run([str(exe_path)], env=dict(os.environ), capture_output=True, text=True, timeout=patience(30))
     assert ran.returncode == 0, ran.stdout + ran.stderr
     return ran.stdout.strip()
 

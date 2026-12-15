@@ -12,6 +12,7 @@ client's own names; never the library's helpers, fields or lines.
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 STACK = '''Stack:type = [items:array<int>
   length = ():>int64 => items.length ]
@@ -33,7 +34,7 @@ __index__ = (b:Bag i:int64):>int => b.items[i]
 def run(compiler, tmp_path, files, *arguments):
     for name, text in files.items():
         (tmp_path / name).write_text(text)
-    return subprocess.run([compiler, *arguments, 'main.dewy'], text=True, capture_output=True, timeout=120, cwd=tmp_path)
+    return subprocess.run([compiler, *arguments, 'main.dewy'], text=True, capture_output=True, timeout=patience(120), cwd=tmp_path)
 
 
 def test_record_contract_across_modules(compiler, tmp_path):

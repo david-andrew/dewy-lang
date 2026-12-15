@@ -14,6 +14,7 @@ import sys
 import pytest
 
 from tests.support import ROOT, compiler
+from tests.waiting import patience
 
 pytestmark = pytest.mark.skipif(
     not sys.platform.startswith('linux') or platform.machine().lower() not in ('x86_64', 'amd64'),
@@ -29,7 +30,7 @@ def build(compiler, name, flags, output, workers):
     env = {k: v for k, v in os.environ.items() if not k.startswith('DEWY_')}
     env.update(DEWY_EMIT_WORKERS=str(workers), DEWY_PAR_TIME='1', DEWY_CORE_LIB=str(ROOT / 'lib'))
     run = subprocess.run([compiler, 'build', ROOT / 'examples' / f'{name}.dewy', *flags, '-o', output],
-                         cwd=output.parent, env=env, capture_output=True, text=True, timeout=120)
+                         cwd=output.parent, env=env, capture_output=True, text=True, timeout=patience(120))
     assert run.returncode == 0, run.stdout + run.stderr
     return output.read_bytes(), run.stderr
 

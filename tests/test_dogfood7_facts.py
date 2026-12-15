@@ -4,6 +4,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 PROVED = {
@@ -161,9 +162,9 @@ def test_dogfood7_proved(compiler, tmp_path, name, release):
     path = tmp_path / f'{name}.dewy'
     path.write_text(source)
     binary = tmp_path / name
-    built = subprocess.run([compiler, 'build', path, '-o', binary] + (['--release'] if release else []), capture_output=True, text=True, timeout=60)
+    built = subprocess.run([compiler, 'build', path, '-o', binary] + (['--release'] if release else []), capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=30)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(30))
     assert ran.returncode == 0, ran.stderr
     assert ran.stdout == expected
 
@@ -215,6 +216,6 @@ let xs=[10 20 30] count=0 let d:dict<int64 Owner>=[] d[0]=Owner[0] d[0]=Owner[1]
 def test_dogfood7_still_required(compiler, tmp_path, name):
     path = tmp_path / f'{name}.dewy'
     path.write_text(REJECTED[name] + '\n')
-    checked = subprocess.run([compiler, 'check', path], capture_output=True, text=True, timeout=60)
+    checked = subprocess.run([compiler, 'check', path], capture_output=True, text=True, timeout=patience(60))
     assert checked.returncode != 0, checked.stdout + checked.stderr
     assert 'cannot prove' in checked.stderr or 'does not fit' in checked.stderr or 'refuted' in checked.stderr or 'divisor is zero' in checked.stderr or 'out of bounds' in checked.stderr or 'not in bounds' in checked.stderr or 'pop() of an empty array' in checked.stderr, checked.stderr

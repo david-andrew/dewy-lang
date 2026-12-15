@@ -4,6 +4,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from tests.waiting import patience
 
 CASES = ('recursive_values', 'recursive_list', 'recursive_tree', 'recursive_expr', 'held_views', 'held_views_copies',
          'regex', 'arrays', 'cow', 'bounds', 'loops', 'loopdecl', 'loopopt', 'optloops',
@@ -27,8 +28,8 @@ def test_pinned_core_behavior(tmp_path, name, release):
     env = {k: v for k, v in os.environ.items() if not k.startswith('DEWY_')}
     env.update(DEWY_CORE_LIB=str(compiler.parent.parent / 'lib'), DEWY_EMIT_WORKERS='1')
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags], env=env,
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
-    result = subprocess.run([binary], env=env, capture_output=True, text=True, timeout=10, check=False)
+    result = subprocess.run([binary], env=env, capture_output=True, text=True, timeout=patience(10), check=False)
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout == expected

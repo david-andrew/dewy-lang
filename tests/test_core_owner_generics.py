@@ -4,6 +4,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 @pytest.mark.parametrize('release', [False, True])
@@ -36,9 +37,9 @@ main=()=>{
     binary = tmp_path / 'generic'
     built = subprocess.run([compiler, 'build', source, '-o', binary,
                             *(['--release'] if release else [])],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stderr
-    ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([binary], capture_output=True, text=True, timeout=patience(10))
     assert ran.returncode == 0, ran.stderr
     assert ran.stdout == ('3 1\n' if copyable else '2 0\n')
 
@@ -54,6 +55,6 @@ main=()=>{let pair=duplicate(Handle<int64>[7]) printl"{pair.first.value}"}
 ''')
     built = subprocess.run([compiler, 'build', source, '-o', tmp_path / 'copy',
                             *(['--release'] if release else [])],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=patience(60))
     assert built.returncode != 0
     assert 'cannot copy a move-only owner' in built.stderr

@@ -7,6 +7,7 @@ import subprocess
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 SOURCE = '''Holder:type = [id:int64 slot:int? at:ptr<uint8>?]
 probe = ():>void => $unsafe {
@@ -32,7 +33,7 @@ def build(compiler, tmp_path):  # noqa: F811
     source = tmp_path / 'probe.dewy'
     source.write_text(SOURCE)
     binary = tmp_path / 'probe'
-    built = subprocess.run([compiler, 'build', source, '-g', '-o', binary], capture_output=True, text=True, timeout=60)
+    built = subprocess.run([compiler, 'build', source, '-g', '-o', binary], capture_output=True, text=True, timeout=patience(60))
     assert built.returncode == 0, built.stdout + built.stderr
     return source, binary
 
@@ -48,7 +49,7 @@ def test_gdb_shows_one_word_optionals(compiler, tmp_path):  # noqa: F811
     for command in commands:
         args += ['-ex', f'echo @{command}\\n', '-ex', command]
     ran = subprocess.run(['gdb', '--batch', '-nx', '-ex', f'source {printer}', '-ex', f'break {source}:{LINE}', '-ex', 'run',
-                          *args, str(binary)], capture_output=True, text=True, timeout=60)
+                          *args, str(binary)], capture_output=True, text=True, timeout=patience(60))
     out = ran.stdout + ran.stderr
     for line in ['none_int = none', 'small = 5', 'zero = 0', 'big = -123456789012345678901234567890',
                  'none_ptr = none', 'some_ptr = 0x', 'held = [id=1 slot=none at=0x']:
@@ -70,7 +71,7 @@ def test_pdb_describes_one_word_optionals_as_their_word(compiler, tmp_path):  # 
     two_words.write_text('main = ():>void => {\n    let b:int64? = 7\n    printl(b)\n}\n')
     for path in (source, two_words):
         built = subprocess.run([compiler, 'build', path, '--target', 'x86_64-windows', '-g', '-o', tmp_path / f'{path.stem}.exe'],
-                               capture_output=True, text=True, timeout=60)
+                               capture_output=True, text=True, timeout=patience(60))
         assert built.returncode == 0, built.stdout + built.stderr
         pdb = (tmp_path / f'{path.stem}.pdb').read_bytes()
         # (an `int64?` is a struct, a value beside a `has` flag, named `optional<int>`; an `int?` is the word)

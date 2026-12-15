@@ -2,18 +2,19 @@
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
 
 
 def run(compiler, tmp_path, source):
     path = tmp_path / 'get.dewy'
     path.write_text(source)
-    checked = subprocess.run([compiler, 'check', '--obligations', path], text=True, capture_output=True, timeout=60)
+    checked = subprocess.run([compiler, 'check', '--obligations', path], text=True, capture_output=True, timeout=patience(60))
     assert checked.returncode == 0, checked.stdout + checked.stderr
     assert 'runtime check:' not in checked.stdout
     out = tmp_path / 'get'
-    built = subprocess.run([compiler, 'build', path, '-o', out], text=True, capture_output=True, timeout=60)
+    built = subprocess.run([compiler, 'build', path, '-o', out], text=True, capture_output=True, timeout=patience(60))
     assert built.returncode == 0, built.stdout + built.stderr
-    ran = subprocess.run([out], text=True, capture_output=True, timeout=10)
+    ran = subprocess.run([out], text=True, capture_output=True, timeout=patience(10))
     assert ran.returncode == 0, ran.stdout + ran.stderr
     return ran.stdout
 
@@ -45,6 +46,6 @@ main = () => printl(skip("   x" 0) skip("ab" 5) skip("a b" -3))
 def test_string_index_still_needs_bounds(compiler, tmp_path):
     path = tmp_path / 'index.dewy'
     path.write_text('f = (text:string i:int):>string => text[i]\n')
-    checked = subprocess.run([compiler, 'check', path], text=True, capture_output=True, timeout=60)
+    checked = subprocess.run([compiler, 'check', path], text=True, capture_output=True, timeout=patience(60))
     assert checked.returncode != 0
     assert 'index' in checked.stdout + checked.stderr, checked.stdout + checked.stderr
