@@ -471,10 +471,26 @@ opt_strip_dead_blocks=(@ir:IrFn):>bool=>$unsafe {
                     v_p[sp]=OptIndex(found_v)
                     bpos_p[sp]=OptIndex(found_bp)
                 }
+            } else if t =? 78 and not has_bb and n <=? 1500 and idx >=? 2 and idx + 2 <? n {
+                let bt1=OptWord(((p - 1) as ptr<uint8>)[0]) & 127
+                if bt1 >=? 19 and bt1 <=? 28 {
+                    let bp2=p - 2
+                    let bt2=OptWord((bp2 as ptr<uint8>)[0]) & 127
+                    if bt2 =? 1 and (bp2[0].imm =? 0 or bp2[0].imm =? 1) {
+                        let cv=OptWord(bp2[0].dst)
+                        if cv >=? npar and cv <? nv {
+                            fl |= uint8(20)
+                            v_p[sp]=OptIndex(cv)
+                            bpos_p[sp]=OptIndex(idx - 2)
+                        }
+                    }
+                }
             }
             pos_p[sp]=OptIndex(idx)
             flg_p[sp]=fl
             sp += 1
+        } else if t =? 79 {
+            if sp >? 0 {flg_p[sp - 1] &= uint8(3)}
         } else if t =? 80 {
             if sp >? 0 {
                 sp -= 1
@@ -491,26 +507,39 @@ opt_strip_dead_blocks=(@ir:IrFn):>bool=>$unsafe {
                         oc_bb_hint=OptWord(bpos_p[sp])
                     } else {
                         let cur_v=OptWord(v_p[sp])
-                        let r=p + 1
-                        let rlim=p + 9
-                        if rlim >? endp {rlim=endp}
-                        loop r <? rlim {
-                            let rt=OptWord((r as ptr<uint8>)[0]) & 127
-                            if rt =? 0 or rt =? 76 or (rt =? 1 and OptWord(r[0].dst) not=? cur_v) {
-                                r=r + 1; continue
+                        let ok_if=true
+                        if (fl0 & uint8(16)) not=? uint8(0) {
+                            let qp=p - 1
+                            let qlo=cp + OptWord(pos_p[sp])
+                            let ecnt:OptWord=0
+                            loop qp >? qlo and ecnt <? 4 and (OptWord((qp as ptr<uint8>)[0]) & 127) =? 80 {
+                                qp=qp - 1
+                                ecnt += 1
                             }
-                            if rt =? 80 {del_can_expose_bb=true; r=r + 1; continue}
-                            if rt =? 3 and OptWord(r[0].a) =? cur_v {
-                                cur_v=OptWord(r[0].dst)
-                                r=r + 1; continue
-                            }
-                            break
+                            if qp <=? qlo or OptWord(qp[0].dst) not=? cur_v {ok_if=false}
                         }
-                        if r <? endp {
-                            let rt=OptWord((r as ptr<uint8>)[0]) & 127
-                            if ((rt =? 82 or rt =? 78) and OptWord(r[0].a) =? cur_v) or ((rt =? 19 or rt =? 20) and (OptWord(r[0].a) =? cur_v or OptWord(r[0].b) =? cur_v) and r + 1 <? endp and ((OptWord(((r + 1) as ptr<uint8>)[0]) & 127) =? 82 or (OptWord(((r + 1) as ptr<uint8>)[0]) & 127) =? 78) and OptWord((r + 1)[0].a) =? OptWord(r[0].dst)) {
-                                has_bb=true
-                                oc_bb_hint=OptWord(bpos_p[sp])
+                        if ok_if {
+                            let r=p + 1
+                            let rlim=p + 9
+                            if rlim >? endp {rlim=endp}
+                            loop r <? rlim {
+                                let rt=OptWord((r as ptr<uint8>)[0]) & 127
+                                if rt =? 0 or rt =? 76 or (rt =? 1 and OptWord(r[0].dst) not=? cur_v) {
+                                    r=r + 1; continue
+                                }
+                                if rt =? 80 {del_can_expose_bb=true; r=r + 1; continue}
+                                if rt =? 3 and OptWord(r[0].a) =? cur_v {
+                                    cur_v=OptWord(r[0].dst)
+                                    r=r + 1; continue
+                                }
+                                break
+                            }
+                            if r <? endp {
+                                let rt=OptWord((r as ptr<uint8>)[0]) & 127
+                                if ((rt =? 82 or rt =? 78) and OptWord(r[0].a) =? cur_v) or ((rt =? 19 or rt =? 20) and (OptWord(r[0].a) =? cur_v or OptWord(r[0].b) =? cur_v) and r + 1 <? endp and ((OptWord(((r + 1) as ptr<uint8>)[0]) & 127) =? 82 or (OptWord(((r + 1) as ptr<uint8>)[0]) & 127) =? 78) and OptWord((r + 1)[0].a) =? OptWord(r[0].dst)) {
+                                    has_bb=true
+                                    oc_bb_hint=OptWord(bpos_p[sp])
+                                }
                             }
                         }
                     }
@@ -1169,6 +1198,55 @@ oc_emit_bool_br=(@ir:IrFn dec_p:ptr<int64> use_p:ptr<int32> def_p:ptr<int32> bod
     oc_bb_out.push(br_ins)
 }
 
+oc_emit_cond_br=(@ir:IrFn dec_p:ptr<int64> use_p:ptr<int32> def_p:ptr<int32> nv:OptWord seg_start:OptWord c:OptWord br_depth:OptWord br_pos:int64):>void=>$unsafe {
+    let out_len:OptWord=OptWord(oc_bb_out.length)
+    let op_p=oc_bb_out.ptr
+    if c >=? 0 and c <? nv and use_p[c] =? OptIndex(1) and def_p[c] =? OptIndex(1) and out_len >? seg_start {
+        let last=out_len - 1
+        if (dec_p[oc_tag(op_p + last)] & 1) not=? 0 and OptWord(op_p[last].dst) =? c {
+            let inv=oc_inv_int_cmp(op_p[last].op)
+            if inv not=? 'nop' {
+                op_p[last].op=inv
+                let br_ins=Ins('brif' 0 0 OptIndex(c) 0 0 br_depth)
+                br_ins.pos=br_pos
+                oc_bb_out.push(br_ins)
+                return
+            }
+        }
+    }
+    let zv=OptIndex(ir.vtypes.length)
+    ir.vtypes.push(int8(0))
+    let tv=OptIndex(ir.vtypes.length)
+    ir.vtypes.push(int8(0))
+    oc_bb_out.push(Ins('iconst' 0 zv 0 0 0 0))
+    oc_bb_out.push(Ins('eq' 0 tv OptIndex(c) zv 0 0))
+    let br_ins=Ins('brif' 0 0 tv 0 0 br_depth)
+    br_ins.pos=br_pos
+    oc_bb_out.push(br_ins)
+}
+
+oc_emit_if_chain=(@ir:IrFn cp:ptr<Ins> dec_p:ptr<int64> use_p:ptr<int32> def_p:ptr<int32> nv:OptWord i:OptWord p1:OptWord v_def_pos:OptWord v:OptWord kval:OptWord sense:OptWord target_depth:OptWord br_pos:int64):>void=>$unsafe {
+    let wrap=kval not=? sense
+    let fail_d:OptWord=if wrap {0} else {target_depth}
+    let v_d:OptWord=if wrap {target_depth + 1} else {target_depth}
+    if wrap {oc_bb_out.push(Ins('block' 0 0 0 0 0 0))}
+    let seg_start:OptWord=OptWord(oc_bb_out.length)
+    loop p in [i + 1..p1) {oc_bb_out.push(cp[p])}
+    oc_emit_cond_br(@ir dec_p use_p def_p nv seg_start OptWord(cp[p1].a) fail_d cp[p1].pos)
+    seg_start=OptWord(oc_bb_out.length)
+    loop p in [p1 + 1..v_def_pos + 1) {
+        let op=cp[p].op
+        if op =? 'if_' {
+            oc_emit_cond_br(@ir dec_p use_p def_p nv seg_start OptWord(cp[p].a) fail_d cp[p].pos)
+            seg_start=OptWord(oc_bb_out.length)
+        } else if op not=? 'nop' {
+            oc_bb_out.push(cp[p])
+        }
+    }
+    oc_emit_bool_br(@ir dec_p use_p def_p seg_start v sense v_d br_pos)
+    if wrap {oc_bb_out.push(Ins('end' 0 0 0 0 0 0))}
+}
+
 # Fold short-circuit boolean value blocks (`v = iconst K; block B { brif ... 0; v = last } end`)
 # directly into an immediately following branch on `v` (only user of `v`), eliminating
 # `mov $K`, `setcc`, `movzbl`, and `test` on both `and` and `or` chains.
@@ -1249,9 +1327,25 @@ opt_bool_branch_fold=(@ir:IrFn):>bool=>$unsafe {
                     v_p[sp]=OptIndex(found_v)
                     bpos_p[sp]=OptIndex(found_bp)
                 }
+            } else if t =? 78 and n <=? 1500 and idx >=? 2 and idx + 2 <? n {
+                let bt1=OptWord(((p - 1) as ptr<uint8>)[0]) & 127
+                if bt1 >=? 19 and bt1 <=? 28 {
+                    let bp2=p - 2
+                    let bt2=OptWord((bp2 as ptr<uint8>)[0]) & 127
+                    if bt2 =? 1 and (bp2[0].imm =? 0 or bp2[0].imm =? 1) {
+                        let cv=OptWord(bp2[0].dst)
+                        if cv >=? npar and cv <? nv {
+                            fl=uint8(5)
+                            v_p[sp]=OptIndex(cv)
+                            bpos_p[sp]=OptIndex(idx - 2)
+                        }
+                    }
+                }
             }
             flg_p[sp]=fl
             sp += 1
+        } else if t =? 79 and sp >? 0 {
+            flg_p[sp - 1]=uint8(0)
         } else if t =? 80 and sp >? 0 {
             sp -= 1
             let fl0=flg_p[sp]
@@ -1260,29 +1354,42 @@ opt_bool_branch_fold=(@ir:IrFn):>bool=>$unsafe {
                     return opt_bool_branch_fold_run(@ir n nv dec_p OptWord(bpos_p[sp]))
                 }
                 let cur_v=OptWord(v_p[sp])
-                let r=p + 1
-                let rlim=p + 9
-                if rlim >? endp {rlim=endp}
-                loop r <? rlim {
-                    let rt=OptWord((r as ptr<uint8>)[0]) & 127
-                    if rt =? 0 or rt =? 76 or (rt =? 1 and OptWord(r[0].dst) not=? cur_v) {
-                        r=r + 1; continue
+                let ok_if=true
+                if (fl0 & uint8(4)) not=? uint8(0) {
+                    let qp=p - 1
+                    let qlo=cp + OptWord(bpos_p[sp]) + 2
+                    let ecnt:OptWord=0
+                    loop qp >? qlo and ecnt <? 4 and (OptWord((qp as ptr<uint8>)[0]) & 127) =? 80 {
+                        qp=qp - 1
+                        ecnt += 1
                     }
-                    if rt =? 3 and OptWord(r[0].a) =? cur_v {
-                        cur_v=OptWord(r[0].dst)
-                        r=r + 1; continue
-                    }
-                    break
+                    if qp <=? qlo or OptWord(qp[0].dst) not=? cur_v {ok_if=false}
                 }
-                if r <? endp {
-                    let rt=OptWord((r as ptr<uint8>)[0]) & 127
-                    if (rt =? 82 or rt =? 78) and OptWord(r[0].a) =? cur_v {
-                        return opt_bool_branch_fold_run(@ir n nv dec_p OptWord(bpos_p[sp]))
+                if ok_if {
+                    let r=p + 1
+                    let rlim=p + 9
+                    if rlim >? endp {rlim=endp}
+                    loop r <? rlim {
+                        let rt=OptWord((r as ptr<uint8>)[0]) & 127
+                        if rt =? 0 or rt =? 76 or (rt =? 1 and OptWord(r[0].dst) not=? cur_v) {
+                            r=r + 1; continue
+                        }
+                        if rt =? 3 and OptWord(r[0].a) =? cur_v {
+                            cur_v=OptWord(r[0].dst)
+                            r=r + 1; continue
+                        }
+                        break
                     }
-                    if (rt =? 19 or rt =? 20) and (OptWord(r[0].a) =? cur_v or OptWord(r[0].b) =? cur_v) and r + 1 <? endp {
-                        let nt=OptWord(((r + 1) as ptr<uint8>)[0]) & 127
-                        if (nt =? 82 or nt =? 78) and OptWord((r + 1)[0].a) =? OptWord(r[0].dst) {
+                    if r <? endp {
+                        let rt=OptWord((r as ptr<uint8>)[0]) & 127
+                        if (rt =? 82 or rt =? 78) and OptWord(r[0].a) =? cur_v {
                             return opt_bool_branch_fold_run(@ir n nv dec_p OptWord(bpos_p[sp]))
+                        }
+                        if (rt =? 19 or rt =? 20) and (OptWord(r[0].a) =? cur_v or OptWord(r[0].b) =? cur_v) and r + 1 <? endp {
+                            let nt=OptWord(((r + 1) as ptr<uint8>)[0]) & 127
+                            if (nt =? 82 or nt =? 78) and OptWord((r + 1)[0].a) =? OptWord(r[0].dst) {
+                                return opt_bool_branch_fold_run(@ir n nv dec_p OptWord(bpos_p[sp]))
+                            }
                         }
                     }
                 }
@@ -1579,6 +1686,190 @@ opt_bool_branch_fold_run=(@ir:IrFn n:OptWord nv:OptWord dec_p:ptr<int64> start_i
                     }
                 }
             }
+            if not matched and v >=? npar and v <? nv and use_p[v] =? OptIndex(1) and def_p[v] =? OptIndex(2) {
+                let p1i:OptWord=i + 1
+                let pre_ok=true
+                loop p1i <? n and p1i - i <=? 6 {
+                    let p1_ins=cp + p1i
+                    let p1_op=p1_ins[0].op
+                    if p1_op =? 'if_' {break}
+                    let p1_tag=oc_tag(p1_ins)
+                    let p1_ctrl=(dec_p[p1_tag] >> 20) & 15
+                    if p1_ctrl not=? 0 and p1_ctrl not=? 1 and p1_ctrl not=? 13 {pre_ok=false; break}
+                    if (dec_p[p1_tag] & 1) not=? 0 and OptWord(p1_ins[0].dst) =? v {pre_ok=false; break}
+                    if oc_sc_has_use(p1_ins args_p ops_p v) {pre_ok=false; break}
+                    p1i += 1
+                }
+                if pre_ok and p1i + 2 <? n and cp[p1i].op =? 'if_' and OptWord(cp[p1i].a) not=? v {
+                    let j:OptWord=p1i + 1
+                    let nest:OptWord=1
+                    let closing=false
+                    let v_def_pos:OptWord=-1
+                    let ok=true
+                    let p_end:OptWord=-1
+                    loop j <? n {
+                        let j_ins=cp + j
+                        let j_op=j_ins[0].op
+                        if j_op =? 'nop' {j += 1; continue}
+                        if j_op =? 'end' {
+                            if v_def_pos <? 0 {ok=false; break}
+                            closing=true
+                            nest -= 1
+                            if nest =? 0 {p_end=j; break}
+                            j += 1
+                            continue
+                        }
+                        if closing {ok=false; break}
+                        if j_op =? 'if_' {
+                            if v_def_pos >=? 0 or nest >=? 4 or OptWord(j_ins[0].a) =? v {ok=false; break}
+                            nest += 1
+                            j += 1
+                            continue
+                        }
+                        if j_op =? 'else_' or j_op =? 'block' or j_op =? 'loop' or j_op =? 'br' or j_op =? 'brif' or j_op =? 'brtable' or j_op =? 'ret' or j_op =? 'trap' {
+                            ok=false; break
+                        }
+                        if v_def_pos >=? 0 {ok=false; break}
+                        if oc_sc_has_use(j_ins args_p ops_p v) {ok=false; break}
+                        if (dec_p[oc_tag(j_ins)] & 1) not=? 0 and OptWord(j_ins[0].dst) =? v {
+                            v_def_pos=j
+                        }
+                        j += 1
+                    }
+                    if ok and p_end >? p1i + 1 and v_def_pos >? p1i {
+                        let q0:OptWord=p_end + 1
+                        let q1:OptWord=q0
+                        let nblk:OptWord=0
+                        let cur_v:OptWord=v
+                        loop q1 <? n and q1 - q0 <? 8 {
+                            let qop0=cp[q1].op
+                            if qop0 =? 'nop' {q1 += 1; continue}
+                            if qop0 =? 'block' {nblk += 1; q1 += 1; continue}
+                            if qop0 =? 'iconst' {
+                                let kd=OptWord(cp[q1].dst)
+                                if kd >=? npar and kd <? nv and kd not=? cur_v and def_p[kd] =? OptIndex(1) {
+                                    q1 += 1; continue
+                                }
+                                break
+                            }
+                            if qop0 =? 'mov' and OptWord(cp[q1].a) =? cur_v {
+                                let md=OptWord(cp[q1].dst)
+                                if md >=? npar and md <? nv and md not=? cur_v and def_p[md] =? OptIndex(1) and use_p[md] =? OptIndex(1) {
+                                    cur_v=md
+                                    q1 += 1; continue
+                                }
+                                break
+                            }
+                            break
+                        }
+                        if q1 <? n {
+                            let sense:OptWord=-1
+                            let ntest:OptWord=0
+                            let br_imm:OptWord=0
+                            let is_if=false
+                            let if_else:OptWord=-1
+                            let if_end:OptWord=-1
+                            let qop=cp[q1].op
+                            if qop =? 'brif' and OptWord(cp[q1].a) =? cur_v {
+                                sense=1; ntest=1; br_imm=OptWord(cp[q1].imm)
+                            } else if q1 + 1 <? n and (qop =? 'eq' or qop =? 'ne') and (cp[q1 + 1].op =? 'brif' or (nblk =? 0 and cp[q1 + 1].op =? 'if_')) {
+                                let t=OptWord(cp[q1].dst)
+                                if t >=? npar and t <? nv and use_p[t] =? OptIndex(1) and def_p[t] =? OptIndex(1) and OptWord(cp[q1 + 1].a) =? t {
+                                    let qa=OptWord(cp[q1].a)
+                                    let qb=OptWord(cp[q1].b)
+                                    let qa_z=qa >=? 0 and qa <? nv and ((qa <? nkv and int64(vt_p[qa]) =? 3 and kv_p[qa] =? 0) or (def_p[qa] =? OptIndex(1) and zero_p[qa] =? uint8(1)))
+                                    let qb_z=qb >=? 0 and qb <? nv and ((qb <? nkv and int64(vt_p[qb]) =? 3 and kv_p[qb] =? 0) or (def_p[qb] =? OptIndex(1) and zero_p[qb] =? uint8(1)))
+                                    let match_z=(qa =? cur_v and qb_z) or (qb =? cur_v and qa_z)
+                                    if match_z {
+                                        if cp[q1 + 1].op =? 'brif' {
+                                            sense=if qop =? 'eq' {0} else {1}
+                                            ntest=2
+                                            br_imm=OptWord(cp[q1 + 1].imm)
+                                        } else {
+                                            let then_ok=true
+                                            let d2:OptWord=0
+                                            let k:OptWord=q1 + 2
+                                            loop k <? n {
+                                                let kop=cp[k].op
+                                                if kop =? 'block' or kop =? 'loop' or kop =? 'if_' {d2 += 1}
+                                                else if kop =? 'else_' and d2 =? 0 {if_else=k}
+                                                else if kop =? 'end' {
+                                                    if d2 =? 0 {if_end=k; break}
+                                                    d2 -= 1
+                                                } else if if_else <? 0 and kop =? 'brtable' {then_ok=false}
+                                                k += 1
+                                            }
+                                            if if_end >? q1 + 1 and (if_else <? 0 or then_ok) {
+                                                sense=if qop =? 'eq' {1} else {0}
+                                                ntest=2
+                                                is_if=true
+                                            }
+                                        }
+                                    }
+                                }
+                            } else if nblk =? 0 and qop =? 'if_' and OptWord(cp[q1].a) =? cur_v {
+                                let then_ok=true
+                                let d2:OptWord=0
+                                let k:OptWord=q1 + 1
+                                loop k <? n {
+                                    let kop=cp[k].op
+                                    if kop =? 'block' or kop =? 'loop' or kop =? 'if_' {d2 += 1}
+                                    else if kop =? 'else_' and d2 =? 0 {if_else=k}
+                                    else if kop =? 'end' {
+                                        if d2 =? 0 {if_end=k; break}
+                                        d2 -= 1
+                                    } else if if_else <? 0 and kop =? 'brtable' {then_ok=false}
+                                    k += 1
+                                }
+                                if if_end >? q1 and (if_else <? 0 or then_ok) {
+                                    sense=0
+                                    ntest=1
+                                    is_if=true
+                                }
+                            }
+                            if sense >=? 0 {
+                                if not changed {
+                                    oc_bb_out.clear()
+                                    oc_bb_out.reserve(n + 16)
+                                    loop p in [OptWord(0)..i) {oc_bb_out.push(cp[p])}
+                                    changed=true
+                                }
+                                let br_pos=cp[q1 + ntest - 1].pos
+                                if not is_if {
+                                    loop p in [q0..q1) {if cp[p].op not=? 'mov' {oc_bb_out.push(cp[p])}}
+                                    oc_emit_if_chain(@ir cp dec_p use_p def_p nv i p1i v_def_pos v kval sense br_imm br_pos)
+                                    i=q1 + ntest
+                                } else if if_else <? 0 {
+                                    loop p in [q0..q1) {if cp[p].op =? 'iconst' {oc_bb_out.push(cp[p])}}
+                                    oc_bb_out.push(Ins('block' 0 0 0 0 0 0))
+                                    oc_emit_if_chain(@ir cp dec_p use_p def_p nv i p1i v_def_pos v kval sense 0 br_pos)
+                                    i=q1 + ntest
+                                } else {
+                                    loop p in [q0..q1) {if cp[p].op =? 'iconst' {oc_bb_out.push(cp[p])}}
+                                    oc_bb_out.push(Ins('block' 0 0 0 0 0 0))
+                                    oc_bb_out.push(Ins('block' 0 0 0 0 0 0))
+                                    oc_emit_if_chain(@ir cp dec_p use_p def_p nv i p1i v_def_pos v kval sense 0 br_pos)
+                                    let d3:OptWord=0
+                                    loop p in [q1 + ntest..if_else) {
+                                        let ins3=cp[p]
+                                        let op3=ins3.op
+                                        if op3 =? 'block' or op3 =? 'loop' or op3 =? 'if_' {d3 += 1}
+                                        else if op3 =? 'end' {d3 -= 1}
+                                        else if (op3 =? 'br' or op3 =? 'brif') and OptWord(ins3.imm) >=? d3 {
+                                            ins3.imm=ins3.imm + 1
+                                        }
+                                        oc_bb_out.push(ins3)
+                                    }
+                                    oc_bb_out.push(Ins('br' 0 0 0 0 0 1))
+                                    oc_bb_out.push(Ins('end' 0 0 0 0 0 0))
+                                    i=if_else + 1
+                                }
+                                matched=true
+                            }
+                        }
+                    }
+                }
+            }
         }
         if not matched {
             if changed {oc_bb_out.push(cp[i])}
@@ -1701,6 +1992,18 @@ opt_cleanup_buf=(@storage:array<Ins> code:ptr<Ins> count:int64):>void=>$unsafe {
         }
         let op=cur[0].op
         if op not=? 'mov' {last_pure_dst=(- 1)}
+        if cse_on and op =? 'ret' {
+            let rv=int64(cur[0].a)
+            let ir_ret=int64(opt_ir[0].ret)
+            loop used >? 0 {
+                let ep=out + (used - 1)
+                let et=oc_tag(ep)
+                if et not=? 1 and et not=? 2 and et not=? 3 {break}
+                let ed=int64(ep[0].dst)
+                if ed =? rv or (ir_ret >=? 0 and ed =? ir_ret) {break}
+                used -= 1
+            }
+        }
         let top:OptWord=(- 1)
         if (op =? 'end') {
             top=int64(o_flow_at[index])
@@ -1708,8 +2011,10 @@ opt_cleanup_buf=(@storage:array<Ins> code:ptr<Ins> count:int64):>void=>$unsafe {
         if ((op =? 'end') and (used >? 0)) {
             let st_end=o_flow[top].start
             let fk_end=o_flow[top].kind
-            if cse_on and fk_end =? 'if_' and used >? st_end + 1 and out[used - 1].op =? 'else_' {
+            if cse_on and fk_end =? 'else_' and used >? st_end + 1 and out[used - 1].op =? 'else_' {
                 used -= 1
+                fk_end='if_'
+                o_flow[top].kind='if_'
             }
             if cse_on and (fk_end =? 'block' or fk_end =? 'if_') and used =? st_end + 1 {
                 used=st_end
@@ -1826,12 +2131,14 @@ opt_cleanup_buf=(@storage:array<Ins> code:ptr<Ins> count:int64):>void=>$unsafe {
                     }
                     j-=1
                 }
+                let retargeted_blk=false
                 if not done and cse_on and last_end_start >=? 0 {
                     done=oc_retarget_block(out last_end_start used t d)
+                    retargeted_blk=done
                 }
                 if done {
                     last_pure_dst=(- 1)
-                    last_end_start=(- 1)
+                    if not retargeted_blk {last_end_start=(- 1)}
                     continue
                 }
             }
@@ -1876,7 +2183,7 @@ opt_cleanup_buf=(@storage:array<Ins> code:ptr<Ins> count:int64):>void=>$unsafe {
             used+=1
             last_end_start=(- 1)
         }
-        else if op =? 'end' and (o_flow[top].kind =? 'block' or o_flow[top].kind =? 'if_') {
+        else if op =? 'end' and (o_flow[top].kind =? 'block' or o_flow[top].kind =? 'if_' or o_flow[top].kind =? 'else_') {
             last_end_start=o_flow[top].start
         }
         else {

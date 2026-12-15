@@ -561,7 +561,53 @@ sra_rewrite=(code:ptr<Ins> count:int64 nv:int64 ns:int64 pending_n:int64):>void=
             <'zero'> => {
                 let a=SraWord(ins[0].a)
                 if sra_is_p(a) {
-                    loop i in [0..(SraWord(ins[0].imm) >> (sra_shift(sra_slots[SraWord(sra_values[a].slot)].width) & 63))) {sra_zero_lane(@out sra_lane_of(a i))}
+                    let s=SraWord(sra_values[a].slot)
+                    let sh=sra_shift(sra_slots[s].width) & 63
+                    let nlanes=SraWord(ins[0].imm) >> sh
+                    let base_l=SraWord(sra_values[a].offset) >> sh
+                    let wmask:SraWord=0
+                    if opt_allow_cse and nlanes >? 0 and nlanes <=? 64 {
+                        let q=ins + 1
+                        let qlim=ins + 17
+                        if qlim >? end_ {qlim=end_}
+                        loop q <? qlim {
+                            let qop=q[0].op
+                            if qop =? 'block' or qop =? 'loop' or qop =? 'if_' or qop =? 'else_' or qop =? 'end' or qop =? 'br' or qop =? 'brif' or qop =? 'brtable' or qop =? 'ret' or qop =? 'trap' or qop =? 'zeroslots' {break}
+                            if qop =? 'store' {
+                                let qa=SraWord(q[0].a)
+                                if sra_is_p(qa) and SraWord(sra_values[qa].slot) =? s {
+                                    let li=((SraWord(sra_values[qa].offset) + SraWord(q[0].imm)) >> sh) - base_l
+                                    if li >=? 0 and li <? nlanes {wmask |= (SraWord(1) << (li & 63))}
+                                }
+                            } else if qop =? 'load' {
+                                let qa=SraWord(q[0].a)
+                                if sra_is_p(qa) and SraWord(sra_values[qa].slot) =? s {break}
+                            } else if qop =? 'copy' {
+                                let qa=SraWord(q[0].a)
+                                let qb=SraWord(q[0].b)
+                                if sra_is_p(qb) and SraWord(sra_values[qb].slot) =? s {break}
+                                if sra_is_p(qa) and SraWord(sra_values[qa].slot) =? s {
+                                    let cn=SraWord(q[0].imm) >> sh
+                                    let c0=(SraWord(sra_values[qa].offset) >> sh) - base_l
+                                    loop ci in [0..cn) {
+                                        let li=c0 + ci
+                                        if li >=? 0 and li <? nlanes {wmask |= (SraWord(1) << (li & 63))}
+                                    }
+                                }
+                            } else if qop =? 'vop' {
+                                let qa=SraWord(q[0].a)
+                                let qb=SraWord(q[0].b)
+                                let qc=SraWord(q[0].c)
+                                if (sra_is_p(qa) and SraWord(sra_values[qa].slot) =? s) or (sra_is_p(qb) and SraWord(sra_values[qb].slot) =? s) or (sra_is_p(qc) and SraWord(sra_values[qc].slot) =? s) {break}
+                            }
+                            q+=1
+                        }
+                    }
+                    loop i in [0..nlanes) {
+                        if i >=? 64 or (wmask & (SraWord(1) << (i & 63))) =? 0 {
+                            sra_zero_lane(@out sra_lane_of(a i))
+                        }
+                    }
                 } else {out.push(ins[0])}
             }
             <'zeroslots'> => {
