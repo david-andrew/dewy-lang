@@ -13,7 +13,7 @@ from p"effects.jo" import (effect_panic_nodes effect_panic_pending effect_panic_
 from p"exact.jo" import (exact_marks exact_measure_on exact_range_meta exact_ranges exact_rep_owners exact_shader_owners exact_shifts)
 from p"expr.jo" import (CV IN)
 from p"checks_thin_expr.dewy" import (is_map_type)
-from p"facts.jo" import (FACT_CAP FACT_PREP_CONDITION FACT_PROJECTION_SCAN FACT_SELF_INDEX FactBinding FactDifference FactLoop FactPaths FactProjection FactState fact_byte_view_ids fact_cursor_shapes fact_dead_refinements fact_deferred fact_either_wanted fact_grown_roots fact_hull_owner fact_loop_exhausted fact_loops fact_member_shared fact_owner fact_pending_defers fact_policy fact_probe_on fact_query fact_returns_cache fact_speculating fact_summary_field fact_summary_owner fact_terms fact_validated)
+from p"facts.jo" import (FACT_CAP FACT_PREP_CONDITION FACT_PROJECTION_SCAN FACT_SELF_INDEX FactBinding FactDifference FactLoop FactPaths FactProjection FactState fact_byte_view_ids fact_cursor_shapes fact_dead_refinements fact_deferred fact_either_wanted fact_grown_roots fact_hull_owner fact_loop_exhausted fact_loops fact_member_shared fact_owner fact_pending_defers fact_policy fact_probe_on fact_query fact_returns_cache fact_speculating fact_summary_field fact_summary_owner fact_terms fact_validated fact_push_frames)
 from p"checker_state.dewy" import (fact_is_deferred_fast)
 from p"facts_guards.dewy" import (fact_call_retry_exact fact_call_retry_unproven fact_cursor_nobare fact_precond_armed fact_precond_branch_depth fact_precond_collecting fact_precond_exited fact_summary_iterating fact_try_aborted fact_try_active fact_try_allow_rt fact_try_dead_ref fact_try_epn_clean fact_try_exm_n fact_try_exm_old fact_try_exr_imprecise fact_try_exr_meta fact_try_exr_n fact_try_exr_old fact_try_proven fact_try_proven_old fact_try_saw_rassert fact_try_saw_unproven fact_try_sh_had fact_try_sh_n fact_try_sh_old fact_try_val_had fact_try_val_n fact_try_val_old)
 from p"facts_preconds.dewy" import (fact_precond_assume_collected fact_precond_collected)
@@ -596,6 +596,8 @@ fact_loop_header=(@entry:FactState @back:FactState @old:FactState at:LoopWord wi
             else {previous=fact_binding_ref(@old place)}
         } else {previous=fact_binding_ref(@old place)}
         let t=if place.root =? 'local' {LoopWord(locals.ptr[place.declaration].type)} else {LoopWord(globals.ptr[place.declaration].type)}
+        let pre_lo=bound.lo
+        let pre_hi=bound.hi
         if widen and previous >=? 0 {
             fact_lh_widen_bound(@old previous place t peer peer_value at @bound)
         }
@@ -616,7 +618,8 @@ fact_loop_header=(@entry:FactState @back:FactState @old:FactState at:LoopWord wi
         else {
             if refine_active {bound=ref_interval(t bound)}
             let prior=if original >=? 0 {entry_b[original].value} else {v}
-            let ht=if entry_live {fact_hull_type(t entry v back peer_value)} else {fact_hull_type(t back v entry peer_value)}
+            let widened_inf=widen and ((bound.lo <? pre_lo and bound.lo =? FACT_MIN) or (bound.hi >? pre_hi and bound.hi =? FACT_MAX)) and (nodes.ptr[at].kind not=? 'while_' or place.root not=? 'local' or not fact_cond_var_bounded(LoopWord(nodes.ptr[at].a) place.declaration))
+            let ht=if widened_inf {t} else if entry_live {fact_hull_type(t entry v back peer_value)} else {fact_hull_type(t back v entry peer_value)}
             let nv=fact_new(@s bound FactTerm(type=ht))
             let h=if in_place {bi} else {s.bindings.length}
             if in_place {
@@ -1251,6 +1254,33 @@ fact_loop_kept=(@a:FactState @b:FactState x:LoopWord y:LoopWord @steps:LoopWord 
     }
     true
 }
+fact_loop_isolated=(@a:FactState @b:FactState av:LoopWord bv:LoopWord):>bool=>$unsafe {
+    if a.conditional.length >? 0 or fact_push_frames.length >? 0 {return false}
+    let t=fact_terms.ptr[av]
+    if t.op not=? 'eof' or t.a not=? 0 or t.b not=? 0 or t.origin not=? 0 {return false}
+    if not fact_top(a av) or not fact_top(b bv) {return false}
+    if fact_grown_roots.length >? 0 and av in? fact_grown_roots {return false}
+    if fact_byte_view_ids.length >? 0 and av in? fact_byte_view_ids {return false}
+    let ab=a.bindings.ptr
+    let hits:LoopWord=0
+    loop k in [0..a.bindings.length) {
+        if ab[k].value =? av {
+            hits += 1
+            if hits >? 1 {return false}
+        }
+    }
+    let ap=a.projections.ptr
+    loop k in [0..a.projections.length) {
+        if ap[k].value =? av or (ap[k].element and ap[k].selector =? av) {return false}
+    }
+    let aids=a.ids.ptr
+    let fts=fact_terms.ptr
+    loop k in [0..a.ids.length) {
+        let id=aids[k]
+        if fts[id].a =? av or fts[id].b =? av {return false}
+    }
+    true
+}
 # (a place whose value changes has, in a settled header, one the loop made, at or past floor:
 # an older one is another place's too, `let a = p`, or the base of what is known of others,
 # `let j = i * 2`, and the header would go on saying so)
@@ -1280,7 +1310,9 @@ fact_loop_stable=(@a:FactState @b:FactState floor:LoopWord):>bool=>$unsafe {
         let y=fact_bound_ref(@b bv)
         if x.lo not=? y.lo or x.hi not=? y.hi or x.nz not=? y.nz or (av not=? bv and fact_terms.ptr[av].type not=? fact_terms.ptr[bv].type) {return false}
         if av not=? bv {
-            if av <? floor and not (x.lo =? x.hi and not x.wide and fact_scalar(fact_terms.ptr[av].type)) {return false}
+            if av <? floor and not (x.lo =? x.hi and not x.wide and fact_scalar(fact_terms.ptr[av].type)) {
+                if x.wide not=? y.wide or not fact_loop_isolated(@a @b av bv) {return false}
+            }
             changed=true
         }
         # Aggregate identity carries its projections; an equal top interval
