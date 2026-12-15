@@ -1531,6 +1531,17 @@ fc_if=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
         fact_join_into(@s @no_s n)
         return 0
     }
+    # A failure coalesce lowers to a conditional on the saved union.
+    # When only one arm reaches the join, its record *is* the result.
+    # Retain that arm's post-evaluation state and projections, including
+    # the selected tag's evidence. A live fallback still needs a join.
+    if s.live not=? no_s.live and tkind(fact_type(ntype(n))) =? 'struct_' {
+        let only=if s.live {y} else {z}
+        if only >? 0 and fact_type(fact_terms[only].type) =? fact_type(ntype(n)) {
+            if not s.live {s=no_s}
+            return only
+        }
+    }
     let rt_h=if hull not=? 0 {representation_type(hull)} else {0}
     let flags=fact_call_facts_on and fact_summary_owner >? 0 and fact_summary_field =? 0 and fact_summary_record_type(fact_type(ntype(n))) >? 0
     let need_arm_states=flags or fact_guard_sized(hull) or (rt_h not=? 0 and is_nd(rt_h)) or (hull not=? 0 and tkind(fact_type(hull)) =? 'struct_') or ref_rational_on() or node_aux2(nodes.ptr[n].op_ext) =? int32(-8)
