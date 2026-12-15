@@ -9,7 +9,7 @@ from p"check.jo" import (check_all lib_dir test_mode)
 from p"checker_program.dewy" import (check_program)
 from p"checker_types.dewy" import (ident_cold_flags)
 from p"driver_cli.dewy" import (scan_build_block setup_target)
-from p"ide.jo" import (ide_doc ide_fd ide_on ide_partial ide_sentinel ide_skip ide_texts ide_wide)
+from p"ide.jo" import (ide_blanked ide_doc ide_fd ide_on ide_partial ide_sentinel ide_skip ide_texts ide_wide)
 from p"ide_decls.dewy" import (ide_finish)
 from p"json_doc.dewy" import (json_parse)
 from p"lsp.jo" import (RunOut WsSym capabilities docs empty_main in_eof inbuf inpos jdoc lsp_queue lsp_stop root_lib sem_mods sem_types ws_cache ws_roots ws_scanned)
@@ -24,7 +24,7 @@ from p"driver_compile.dewy" import (compile)
 from p"module_paths.dewy" import (is_abs_path os_path path_norm)
 from p"type_ops.dewy" import (init_types)
 from p"utf8_text.dewy" import (utf8_clean)
-from p"util.jo" import (intern mkpos word_of_text)
+from p"util.jo" import (errors_only intern mkpos word_of_text)
 
 LspWord:type=int64<overflow='wrap'>
 lsp_fill=():>bool=>$unsafe {
@@ -154,10 +154,13 @@ check_child=(main_path:string doc_path:string sentinel:bool skips:array<string> 
     ide_wide=wide
     if sentinel {ide_sentinel=intern("__dewy_complete__"); ident_cold_flags |= 1}
     # (file numbers are the same in every check of the same texts)
-    # ("partial": an item is blanked out of the text, lsp_requests.dewy check_doc)
+    # ("blanked": an item is blanked out of the text, lsp_requests.dewy check_doc)
     ide_partial=skips.length >? 0
     loop s in skips {
-        if s =? "partial" {continue}
+        if s =? "blanked" {
+            ide_blanked=true
+            continue
+        }
         let fp=split_pos(s)
         ide_skip[mkpos(fp[0] fp[1])]=true
     }
@@ -168,6 +171,9 @@ check_child=(main_path:string doc_path:string sentinel:bool skips:array<string> 
     if lower {
         # (lowering finds some errors too: in shader code, data races)
         lower_only=true
+        # (with bodies left out after errors in them, as `dewy check`'s runs for the next error:
+        # the proofs are decided without lowering, driver_compile.dewy)
+        if ide_skip.length >? 0 {errors_only=true}
         compile(main_path "");
     }
     else {

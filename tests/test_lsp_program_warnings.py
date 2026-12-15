@@ -56,7 +56,26 @@ main = () => {
 '''
 
 
-def test_nothing_decided_about_the_whole_program_while_a_body_is_left_out(client, tmp_path):
+def test_no_channel_deadlock_while_a_body_is_left_out(client, tmp_path):
     path, diags = publish(client, tmp_path, 'partial.dewy', PARTIAL)
-    assert [d['message'] for d in diags] == ['type mismatch: expected int64, found string'], diags
-    assert any(d[0] == 'error' and 'type mismatch' in d[3] for d in cli(path)), cli(path)
+    # (no channel deadlock: fill's send is only left out; helper is truly never called, and its
+    # name is written nowhere else)
+    want = sorted(d[3] for d in cli(path) if d[0] != 'note')
+    assert want == ["'helper' is never called: nothing runs it (call it, as `helper()` where it should run)",
+                    'type mismatch: expected int64, found string'], want
+    assert sorted(d['message'] for d in diags) == want, diags
+
+
+# (an error outside any function: the editor blanks that item out of the text and checks again,
+# and the text no longer shows the call in it)
+BLANKED = '''helper = () => 3
+let x:int64 = "oops" + helper()
+main = () => {
+    printl"hi"
+}
+'''
+
+
+def test_no_never_called_while_an_item_is_blanked_out(client, tmp_path):
+    path, diags = publish(client, tmp_path, 'blanked.dewy', BLANKED)
+    assert diags and not [d for d in diags if 'never called' in d['message']], diags
