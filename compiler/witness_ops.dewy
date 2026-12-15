@@ -46,7 +46,7 @@ from p"facts_conditions.dewy" import (fact_condition)
 from p"ide.jo" import (ide_skip)
 from p"isolation_ops.dewy" import (isolation_children)
 from p"lower_analysis.dewy" import (checked_call_mutmask)
-from p"nd_contracts.jo" import (fact_nd_call nd_shape_predicates)
+from p"nd_contracts.jo" import (fact_nd_call nd_entry_arg_checks nd_shape_predicates)
 from p"nd_contract_ops.dewy" import (nd_constant_extents)
 from p"proofs.jo" import (proof_active proof_decls)
 from p"refine.jo" import (ref_length_operands ref_narrowing ref_opt_arms ref_predicates ref_spans ref_union_arms)
@@ -2218,6 +2218,9 @@ wit_contract_span=(n0:WitWord t:WitWord):>WitWord=>$unsafe {
     loop [argument check] in ref_opt_arms {
         if check =? n0 {n=argument}
     }
+    # Mutable record entry checks wrap the actual place out of line. Recover
+    # that exact argument before looking up the parameter's own declaration.
+    if nodes.ptr[n].kind =? 'conv' and nd_entry_arg_checks.get(WitWord(nodes.ptr[n].a)) =? n {n=WitWord(nodes.ptr[n].a)}
     let is_shape=nd_shape_predicates.has(WitWord(types.ptr[t].st))
     let owner_decl=WitWord(fns.ptr[fact_owner].decl)
     let owner_ret=if owner_decl not=? 0 and nodes.ptr[owner_decl].kind =? 'fn_' {WitWord(nodes.ptr[owner_decl].a)} else {0}
@@ -2492,8 +2495,11 @@ wit_refinement_report=(n:WitWord t:WitWord atom:RefAtom self:WitWord a:WitWord b
             loop i in [0..nkids(call)) {
                 if kid(call i) =? n {at=i}
             }
-            let left=wit_formal_text(atom.a f at)
-            let right=wit_formal_text(atom.b f at)
+            # A member condition can project the implicit receiver. Spell it
+            # and the other operands with the actual arguments at this call.
+            let member=if fns.ptr[f].params.length >? 0 and starts_with(name_of(WitWord(locals.ptr[fns.ptr[f].params[0]].name)) "$self") {call} else {WitWord(0)}
+            let left=wit_formal_text(atom.a f at member)
+            let right=wit_formal_text(atom.b f at member)
             if left not=? "" and right not=? "" {relation="{left} {wit_op(atom.op)} {right}"}
         }
     }
@@ -2683,17 +2689,22 @@ wit_field_term=(term:RefTerm si:WitWord self:WitWord):>string=>$unsafe {
     }
     "{text}{wit_offset_text(term.offset)}"
 }
-wit_formal_text=(term:RefTerm f:WitWord self:WitWord):>string=>$unsafe {
+wit_formal_text=(term:RefTerm f:WitWord self:WitWord call:WitWord=0):>string=>$unsafe {
     let index=if term.kind =? 0 {self} else if term.kind =? 2 or term.kind =? 5 {term.value} else {-1}
     if term.kind =? 1 or term.kind =? 3 or term.kind =? 10 {return wit_ref_text(term "")}
     if f <=? 0 or index <? 0 or index >=? fns.ptr[f].params.length {return ""}
     let text=name_of(WitWord(locals.ptr[fns.ptr[f].params[index]].name))
+    if call >? 0 and index <? nkids(call) {
+        let actual=wit_subject_text(kid(call index))
+        if actual not=? "" {text=actual}
+    }
     loop selector in term.path {
         if selector =? -1 {text="{text}.length"}
         else if selector =? -2 {text="{text}.length.length"}
         else if selector <=? -3 {text="{text}.length[{-3 - selector}]"}
         else {text="{text}.{name_of(selector)}"}
     }
+    if starts_with(text "$self.") {text=text.replace("$self." "")}
     "{text}{wit_offset_text(term.offset)}"
 }
 # A `$proof` precondition or exit proposition, named by the proof's formals.

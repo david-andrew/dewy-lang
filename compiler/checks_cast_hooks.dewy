@@ -341,6 +341,16 @@ variant_error=(n:int64 et:int64 code:int64):>void=>$unsafe {
 optional_error=(n:int64 at:int64 unwrap:bool):>void=>$unsafe {
     if unwrap {fatal(nodes.ptr[n].pos "'!' needs an optional value, found {dt(at)}")}
     let lhs=CastHookWord(nodes.ptr[n].a)
+    # int64(r) checks a narrowing and produces a plain integer. The
+    # optional conversion is the one that admits a fallback.
+    if dewy_at(nodes.ptr[n].pos) and at =? T_INT and nodes.ptr[lhs].kind =? 'conv' {
+        let source=CastHookWord(nodes.ptr[lhs].a)
+        if source >? 0 and representation_type(ntype(source)) =? T_MATH_INT {
+            let value=if nodes.ptr[source].kind =? 'ident' {wit_text(source)} else {""}
+            let example=if value =? "" {"value"} else {value}
+            fatal(nodes.ptr[n].pos "'??' needs an optional on the left, found int64; use `{example}.to_int64 ?? fallback`")
+        }
+    }
     # Index operators have already become checked calls; their source position
     # need not point at '[' (Dewy's mapping[key] points at the receiver).
     if nodes.ptr[lhs].kind =? 'call' and nodes.ptr[lhs].aux =? 0 and nodes.ptr[lhs].sym >? 0 and nkids(lhs) =? 2 {
