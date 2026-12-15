@@ -479,21 +479,38 @@ narrow_survey=():>void=>$unsafe {
     if hooks.length >? 0 {nl_cleanup=narrow_globals_written(hooks)}
     narrow_hooked=nl_implicit.all or nl_implicit.names.length >? 0
 }
+narrow_field_callable_hit=(n:LifetimeWord):>void=>$unsafe {
+    if n <? -999999 {narrow_field_callable_hit(0); return}
+    if pos_in_lib(nodes.ptr[n].pos) {return}
+    let nd=nodes.ptr + n
+    if nd[0].kind =? 'namedarg' {
+        if narrow_value_callable(LifetimeWord(nd[0].a)) {nl_callable[int64(nodes.ptr[n].name)]=true}
+        return
+    }
+    loop c in kids(n) {
+        if narrow_type_callable(LifetimeWord(nodes.ptr[c].a)) or nodes.ptr[c].a =? 0 and narrow_value_callable(LifetimeWord(nodes.ptr[c].b)) {nl_callable[int64(nodes.ptr[c].name)]=true}
+    }
+}
+narrow_field_callable_scan=():>void=>$unsafe {
+    if nodes.length <? -999999 {narrow_field_callable_scan(); return}
+    let nn=LifetimeWord(nodes.length)
+    let nd=nodes.ptr + 1
+    let n:LifetimeWord=1
+    loop n <? nn {
+        let k=nd[0].kind
+        if k =? 'namedarg' or k =? 'struct_' or k =? 'trecord' {
+            narrow_field_callable_hit(n)
+            nd=nodes.ptr + n
+        }
+        nd += 1
+        n += 1
+    }
+}
 # Whether a record's field of that name may hold a function. O(nodes), the first time.
 narrow_field_callable=(name:int64):>bool=>$unsafe {
     if not nl_fields_read {
         nl_fields_read=true
-        loop n in [1..nodes.length) {
-            let k=nodes.ptr[n].kind
-            if k not=? 'namedarg' and k not=? 'struct_' and k not=? 'trecord' or pos_in_lib(nodes.ptr[n].pos) {continue}
-            if k =? 'namedarg' {
-                if narrow_value_callable(LifetimeWord(nodes.ptr[n].a)) {nl_callable[int64(nodes.ptr[n].name)]=true}
-                continue
-            }
-            loop c in kids(n) {
-                if narrow_type_callable(LifetimeWord(nodes.ptr[c].a)) or nodes.ptr[c].a =? 0 and narrow_value_callable(LifetimeWord(nodes.ptr[c].b)) {nl_callable[int64(nodes.ptr[c].name)]=true}
-            }
-        }
+        narrow_field_callable_scan()
     }
     nl_callable.has(name)
 }

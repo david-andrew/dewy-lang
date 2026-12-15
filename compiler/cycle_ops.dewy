@@ -266,17 +266,20 @@ cyc_walk=(root:CycleWord):>void=>$unsafe {
     let icp=iso_child_p
     let gl=globals.ptr
     let crm=cr_member.ptr
+    let np=nodes.ptr
+    let lp=lists.ptr
     loop sp >? base {
         sp -= 1
         let n=CycleWord(st[sp])
         if n <=? 0 {continue}
-        let k=nodes[n].kind
+        let nd=np + n
+        let k=nd[0].kind
         if k =? 'ident' {
-            if nodes[n].aux =? int32(2) {
-                let g=CycleWord(nodes[n].sym)
+            if nd[0].aux =? int32(2) {
+                let g=CycleWord(nd[0].sym)
                 if crm[CycleWord(gl[g].mod)] {
                     if cr_owner >? 0 {cr_ev.push(g)}
-                    else {cyc_take(g nodes[n].pos 0)}
+                    else {cyc_take(g nd[0].pos 0)}
                 }
             }
             continue
@@ -284,33 +287,38 @@ cyc_walk=(root:CycleWord):>void=>$unsafe {
         if k =? 'int_lit' or k =? 'float_lit' or k =? 'bool_lit' or k =? 'none_lit' or k =? 'dotname' or k =? 'null_lit' or k =? 'hole' or k =? 'break_' or k =? 'continue_' {continue}
         # (a statement's local that keeps a literal function value: the entry file's top-level
         # bindings are main's locals, script_locals.dewy)
-        if k =? 'vardecl' and cr_owner =? 0 and nodes[n].sym >? 0 and nkids(n) =? 0 and not has_flag(n NF_GLOBAL) {
-            let l=CycleWord(nodes[n].sym)
+        if k =? 'vardecl' and cr_owner =? 0 and nd[0].sym >? 0 and nd[0].nlist =? int32(0) and (CycleWord(nd[0].flags) & NF_GLOBAL) =? 0 {
+            let l=CycleWord(nd[0].sym)
             if l <? locals.length and CycleWord(locals.ptr[l].flags) & LF_ASSIGNED =? 0 {
-                let target=cyc_callable(CycleWord(nodes[n].b))
+                let target=cyc_callable(CycleWord(nd[0].b))
                 if target >? 0 {cyc_local_targets[l]=target}
             }
         }
         if k =? 'fnref' or k =? 'lambda' or k =? 'partial' {
-            if pos_in_lib(nodes[n].pos) {
+            if pos_in_lib(nd[0].pos) {
                 let made=cyc_callable(n)
                 if made >? 0 {cyc_sites.push(-made)}
             }
             else if cyc_gpu.length =? 0 or not cyc_gpu.contains(n) {cyc_handles.push(n)}
+            np=nodes.ptr; lp=lists.ptr; nd=np + n
         }
         else if k =? 'intrinsic' and handle_gpu(n) {
-            loop i in [CycleWord(0)..CycleWord(nodes[n].nlist)) {cyc_gpu.push(int64(lists[CycleWord(nodes[n].list) + i]))}
+            let l0=CycleWord(nd[0].list)
+            loop i in [CycleWord(0)..CycleWord(nd[0].nlist)) {cyc_gpu.push(int64(lp[l0 + i]))}
         }
         let h:CycleWord=0
         if k =? 'call' {
-            if nodes[n].aux =? 0 {h=CycleWord(nodes[n].sym)}
-            else if nodes[n].aux =? 1 or nodes[n].aux =? 4 {h=cyc_callable(CycleWord(nodes[n].a))}
+            if nd[0].aux =? 0 {h=CycleWord(nd[0].sym)}
+            else if nd[0].aux =? 1 or nd[0].aux =? 4 {h=cyc_callable(CycleWord(nd[0].a))}
         }
         if h >? 0 {
             cyc_wsp=sp
             cyc_call(h n)
             st=cyc_wstack.ptr
             scap=cyc_wstack.length
+            np=nodes.ptr
+            lp=lists.ptr
+            nd=np + n
         }
         else if (k =? 'call' or k =? 'intrinsic') and handle_site(n) {cyc_sites.push(n)}
         if cr_helpers and (k =? 'binary' or k =? 'intrinsic' or k =? 'map_lit') {
@@ -318,12 +326,15 @@ cyc_walk=(root:CycleWord):>void=>$unsafe {
             loop helper in value_helper_calls(n) {cyc_call(helper n)}
             st=cyc_wstack.ptr
             scap=cyc_wstack.length
+            np=nodes.ptr
+            lp=lists.ptr
+            nd=np + n
         }
-        let mask:CycleWord=int64(icp[int64(((nodes.ptr + n) as ptr<uint8>)[0])])
+        let mask:CycleWord=int64(icp[int64((nd as ptr<uint8>)[0])])
         if mask =? 0 {continue}
         if mask <? 0 {mask=1 | 2 | 16}
-        let k1:CycleWord=if mask & 16 not=? 0 {CycleWord(nodes[n].nlist)} else {0}
-        let k2:CycleWord=if mask & 32 not=? 0 {CycleWord(node_nlist2(nodes[n].op_ext))} else {0}
+        let k1:CycleWord=if mask & 16 not=? 0 {CycleWord(nd[0].nlist)} else {0}
+        let k2:CycleWord=if mask & 32 not=? 0 {CycleWord(node_nlist2(nd[0].op_ext))} else {0}
         if sp + k1 + k2 + 3 >? scap {
             scap=(sp + k1 + k2 + 3) * 2
             cyc_wstack.resize(scap)
@@ -338,17 +349,17 @@ cyc_walk=(root:CycleWord):>void=>$unsafe {
             }
         }
         if k1 >? 0 {
-            let l1=CycleWord(nodes[n].list)
+            let l1=CycleWord(nd[0].list)
             let i=k1 - 1
             loop i >=? 0 {
-                let c=CycleWord(lists[l1 + i])
+                let c=CycleWord(lp[l1 + i])
                 if c >? 0 {st[sp]=c; sp += 1}
                 i -= 1
             }
         }
-        if mask & 4 not=? 0 and nodes[n].c >? 0 {st[sp]=CycleWord(nodes[n].c); sp += 1}
-        if mask & 2 not=? 0 and nodes[n].b >? 0 {st[sp]=CycleWord(nodes[n].b); sp += 1}
-        if mask & 1 not=? 0 and nodes[n].a >? 0 {st[sp]=CycleWord(nodes[n].a); sp += 1}
+        if mask & 4 not=? 0 and nd[0].c >? 0 {st[sp]=CycleWord(nd[0].c); sp += 1}
+        if mask & 2 not=? 0 and nd[0].b >? 0 {st[sp]=CycleWord(nd[0].b); sp += 1}
+        if mask & 1 not=? 0 and nd[0].a >? 0 {st[sp]=CycleWord(nd[0].a); sp += 1}
     }
     cyc_wsp=base
 }

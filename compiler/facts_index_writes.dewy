@@ -6,7 +6,7 @@ from p"diagnostic_exit.dewy" import (fatal)
 from p"effect_types.dewy" import (PlaceIdentity)
 from p"facts.jo" import (FACT_CAP FACT_PROJECTION_SCAN FACT_RECORD FACT_ROW_SCAN FactBinding FactDifference FactProjection FactState fact_owner fact_terms)
 from p"facts_slice_builder.dewy" import (fact_comparison fact_root_key)
-from p"facts_compare.dewy" import (fact_open_endpoint)
+from p"facts_compare.dewy" import (fact_open_endpoint fd_clear_adj_cache)
 from p"facts_collect.dewy" import (fact_compact)
 from p"facts_projection_queries.dewy" import (fact_proj_neg_note fact_projection_find fact_projection_find_ref fact_projections_indexed)
 from p"facts_row_queries.dewy" import (fact_rows_indexed)
@@ -60,6 +60,7 @@ fact_cmp_invalidate=():>void=>{fact_cmp_state=-1}
 fact_bump_diff_epoch=():>void=>$unsafe {
     fact_diff_epoch += 1
     fact_last_diffs_ptr=uint64(0) as ptr<FactDifference>
+    fd_clear_adj_cache()
 }
 
 fact_cmp_record=(v:IndexWord h0:IndexWord):>void=>$unsafe {
@@ -241,6 +242,7 @@ ft_rollback=(@s:FactState cp:FactCheckpoint):>void=>$unsafe {
     if s.differences.length >? cp.diff_len {
         fact_diff_epoch += 1
         fact_last_diffs_ptr=uint64(0) as ptr<FactDifference>
+        fd_clear_adj_cache()
         s.differences.truncate(cp.diff_len)
         if s.index.ptr[0].difference_next.length not=? 0 {
             let differences=s.differences
@@ -261,6 +263,9 @@ ft_rollback=(@s:FactState cp:FactCheckpoint):>void=>$unsafe {
         di -= 1
     }
     if ft_diff_idx.length >? cp.diff_top {
+        fact_diff_epoch += 1
+        fact_last_diffs_ptr=uint64(0) as ptr<FactDifference>
+        fd_clear_adj_cache()
         ft_diff_idx.truncate(cp.diff_top)
         ft_diff_old.truncate(cp.diff_top)
     }
@@ -561,6 +566,7 @@ fact_add_difference_grow_idx=(@s:FactState row:FactDifference):>void=>$unsafe {
 }
 fact_add_difference=(@s:FactState row:FactDifference):>void=>$unsafe {
     fact_diff_epoch += 1
+    fd_clear_adj_cache()
     s.diff_a_mask=IndexWord(s.diff_a_mask) | (IndexWord(1) << (IndexWord(row.a) & 63))
     s.diff_b_mask=IndexWord(s.diff_b_mask) | (IndexWord(1) << (IndexWord(row.b) & 63))
     if s.index.ptr[0].difference_next.length =? 0 {

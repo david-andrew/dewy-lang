@@ -49,8 +49,20 @@ let fd_adj_next:array<int32>=[]
 let fd_gen:int32=0
 let fd_adj_ver:int32=0
 let fd_adj_epoch:CompareWord=-1
+let fd_adj_diffs:array<FactDifference>=[]
+let fd_adj_len:CompareWord=0
 let fd_last_miss_epoch:CompareWord=-1
+let fd_last_miss_amask:CompareWord=0
+let fd_last_miss_bmask:CompareWord=0
+let fd_last_miss_len:CompareWord=0
 let fd_last_miss_cnt:CompareWord=0
+fd_clear_adj_cache=():>void=>{
+    if fd_adj_len not=? 0 {
+        fd_adj_diffs=[]
+        fd_adj_len=0
+        fd_adj_epoch=-1
+    }
+}
 
 fd_next_gen=(need:CompareWord):>int32=>$unsafe {
     if need <? -999999 {return fd_next_gen(0)}
@@ -107,7 +119,14 @@ fd_build_adj=(s:FactState need_g:CompareWord cache_it:bool):>int32=>$unsafe {
         adj_head[rb]=int32<overflow='wrap'>(bi)
         bi -= 1
     }
-    fd_adj_epoch=if cache_it {CompareWord(fact_diff_epoch)} else {-1}
+    if cache_it {
+        fd_adj_epoch=CompareWord(fact_diff_epoch)
+        fd_adj_diffs=s.differences
+        fd_adj_len=ndiffs
+    } else {
+        fd_adj_epoch=-1
+        if fd_adj_len not=? 0 {fd_adj_diffs=[]; fd_adj_len=0}
+    }
     ver
 }
 
@@ -432,7 +451,7 @@ fd_bfs_scan=(s:FactState a:CompareWord b:CompareWord limit:CompareWord x_ok:bool
         }
     }
     if npend <=? 1 or visits >=? 256 {return false}
-    let cache_it=diffs =? fact_last_diffs_ptr and ndiffs =? CompareWord(fact_last_diffs_len)
+    let cache_it=ndiffs >=? 8
     let cursor:CompareWord=1
     if npend =? 2 and not cache_it {
         let index:CompareWord=pending[1]
@@ -623,41 +642,43 @@ fact_distance_slow=(s:FactState a:CompareWord b:CompareWord limit:CompareWord x_
         }
         return fd_bfs_indexed(s a b limit x_ok x_hi from_cmp first_ri)
     }
-    if diffs =? fact_last_diffs_ptr and ndiffs =? CompareWord(fact_last_diffs_len) {
-        let cur_ep:CompareWord=CompareWord(fact_diff_epoch)
-        let adj_ready=cur_ep =? fd_adj_epoch
-        if not adj_ready and ndiffs >=? 10 and cur_ep =? fd_last_miss_epoch {
+    let cur_ep:CompareWord=CompareWord(fact_diff_epoch)
+    let adj_ready=cur_ep =? fd_adj_epoch and ndiffs =? fd_adj_len and diffs =? fd_adj_diffs.ptr
+    if not adj_ready and ndiffs >=? 8 {
+        if cur_ep =? fd_last_miss_epoch and ndiffs =? fd_last_miss_len and amask =? fd_last_miss_amask and bmask =? fd_last_miss_bmask {
             fd_last_miss_cnt += 1
-            if fd_last_miss_cnt >=? 2 {
+            if fd_last_miss_cnt >=? 1 {
                 let _=fd_build_adj(s CompareWord(fact_terms.length) + 1 true)
                 adj_ready=true
             }
-        }
-        if adj_ready {
-            let adj_len:CompareWord=fd_adj_gen.length
-            let ver=fd_adj_ver
-            if b >=? adj_len or fd_adj_gen.ptr[b] not=? ver {return false}
-            if not x_ok and (a >=? adj_len or fd_adj_a_gen.ptr[a] not=? ver) {return false}
-            let first_ri:CompareWord=CompareWord(fd_adj_head.ptr[b])
-            let next_ri:CompareWord=CompareWord(fd_adj_next.ptr[first_ri])
-            if next_ri <? 0 {
-                let rp=diffs + first_ri
-                let ra:CompareWord=rp[0].a
-                if ra =? a and rp[0].limit <=? limit {return true}
-                if (bmask & (CompareWord(1) << (ra & 63))) =? 0 {
-                    if x_ok {
-                        if not from_cmp and fd_gap_ok(s b x_hi 0 limit) {return true}
-                        if fd_gap_ok(s ra x_hi CompareWord(rp[0].limit) limit) {return true}
-                    }
-                    return false
-                }
-            }
-            return fd_bfs_cached(s a b limit x_ok x_hi from_cmp first_ri)
-        }
-        if ndiffs >=? 10 and cur_ep not=? fd_last_miss_epoch {
+        } else {
             fd_last_miss_epoch=cur_ep
+            fd_last_miss_amask=amask
+            fd_last_miss_bmask=bmask
+            fd_last_miss_len=ndiffs
             fd_last_miss_cnt=0
         }
+    }
+    if adj_ready {
+        let adj_len:CompareWord=fd_adj_gen.length
+        let ver=fd_adj_ver
+        if b >=? adj_len or fd_adj_gen.ptr[b] not=? ver {return false}
+        if not x_ok and (a >=? adj_len or fd_adj_a_gen.ptr[a] not=? ver) {return false}
+        let first_ri:CompareWord=CompareWord(fd_adj_head.ptr[b])
+        let next_ri:CompareWord=CompareWord(fd_adj_next.ptr[first_ri])
+        if next_ri <? 0 {
+            let rp=diffs + first_ri
+            let ra:CompareWord=rp[0].a
+            if ra =? a and rp[0].limit <=? limit {return true}
+            if (bmask & (CompareWord(1) << (ra & 63))) =? 0 {
+                if x_ok {
+                    if not from_cmp and fd_gap_ok(s b x_hi 0 limit) {return true}
+                    if fd_gap_ok(s ra x_hi CompareWord(rp[0].limit) limit) {return true}
+                }
+                return false
+            }
+        }
+        return fd_bfs_cached(s a b limit x_ok x_hi from_cmp first_ri)
     }
     let first_ri:CompareWord=-1
     let last_ri:CompareWord=-1
