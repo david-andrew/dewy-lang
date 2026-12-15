@@ -110,9 +110,11 @@ main = () => {
 }
 '''
     found = messages(client, tmp_path, source, later=True)
-    assert any('cannot prove refinement `d.open =? true`' in m for m in found), found
+    reason = 'refinement refuted: d violates the declared contract'
+    flag = 'note: `d.open` is false'
+    assert any(reason in m and flag in m for m in found), found
     hovered = hover_text(client, at(tmp_path / 'main.dewy', source, 'd.close()\n    }', 0))
-    assert 'cannot prove refinement `d.open =? true`' in hovered, hovered
+    assert reason in hovered and flag in hovered, hovered
     declared = hover_text(client, at(tmp_path / 'main.dewy', source, 'close = (', 1))
     assert 'Door.close=(open =? true):>void' in declared, declared
 

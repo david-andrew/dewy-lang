@@ -5,6 +5,7 @@ from p"storage_place_checks.dewy" import (place_stable_global raw_globals)
 from p"checker_source_positions.dewy" import (dewy_at)
 from p"expression_types.dewy" import (ntype)
 
+from p"facts_pushes.dewy" import (fact_limited_step)
 from p"facts_lent_fields.dewy" import (fact_verify_lent_field)
 from p"facts_summaries.dewy" import (fact_record_arrays fact_record_direct_arrays fact_record_maps fact_nested_field fact_record_field fact_record_field_known fact_summary_has_kept_map)
 from p"effect_library.jo" import EffectClass
@@ -24,17 +25,17 @@ from p"effect_contracts.dewy" import (callable_contract)
 from p"effects.jo" import (EffectSummary effect_callbacks_full effect_contracts effect_footprints_only effect_inference_busy effect_solving effect_stack effect_summaries)
 from p"checks_thin_expr.dewy" import (is_fn_type is_map_type nd_elem)
 from p"checks_shaped.dewy" import (shape_field_type)
-from p"facts.jo" import (FACT_LENT FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_TOTAL fact_probe_disjoint FACT_CAP FactBinding FactCallWrites FactProjection FactState FactSummary fact_call_field_types fact_drop_sites fact_drop_types fact_owner fact_policy fact_probe_on fact_query fact_reach_cache fact_shape_summaries fact_summary_assumed fact_summary_owner fact_summary_used fact_terms fact_text_sinks)
+from p"facts.jo" import (FACT_LENT FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_TOTAL fact_probe_disjoint FACT_CAP FactBinding FactCallWrites FactProjection FactState FactSummary fact_summary_acc fact_pending_defers fact_call_field_types fact_drop_sites fact_drop_types fact_owner fact_policy fact_probe_on fact_query fact_reach_cache fact_shape_summaries fact_summary_assumed fact_summary_owner fact_summary_used fact_terms fact_text_sinks)
 from p"facts_values.dewy" import (fact_domain fact_scalar fact_type fact_project)
-from p"facts_compare.dewy" import (fact_add_fits fact_assume fact_compare)
+from p"facts_compare.dewy" import (fact_shortest fact_unfollowed fact_add_fits fact_assume fact_compare)
 from p"facts_lengths.dewy" import (fact_difference fact_length_max)
-from p"facts_index_writes.dewy" import (fact_new fact_rebind fact_set_bound ft_is_active ft_record_bind)
+from p"facts_index_writes.dewy" import (fact_bind fact_new fact_rebind fact_set_bound ft_is_active ft_record_bind)
 from p"facts_index_writes.dewy" import (fact_add_projection fact_index_put)
 from p"facts_value_queries.dewy" import (fact_binding fact_binding_ref fact_bound fact_bound_ref fact_index_get fact_truth)
 from p"facts_projection_queries.dewy" import (fact_projection_after fact_projection_find fact_projection_find_ref fact_projection_first fact_projection_next_in)
 from p"facts_maps.dewy" import (fact_map_member_key)
 from p"facts_changes.dewy" import (fact_change_route fact_changing)
-from p"facts_joins.dewy" import (fact_field_node fact_lane_node fact_payload_node)
+from p"facts_joins.dewy" import (fact_hull fact_field_node fact_lane_node fact_payload_node)
 from p"facts_pools.dewy" import (fact_pool_type)
 from p"facts_membership.dewy" import (mem_after_call mem_field_before mem_global_free mem_holder_type mem_wanted)
 from p"effect_values.dewy" import (effect_value)
@@ -51,7 +52,7 @@ from p"refine.jo" import (refine_active)
 from p"refine_transfers.dewy" import (ref_assume)
 from p"refine_metadata.dewy" import (int_shared_bound int_shared_bounds nd_shaped_mut_args representation_type)
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactReason FactTerm)
-from p"types.jo" import (fields structs telem types T_BOOL T_INT T_MATH_INT T_NEVER T_STR tkind)
+from p"types.jo" import (fields structs telem types T_BOOL T_INT T_MATH_INT T_NEVER T_STR T_U64 tkind)
 from p"isolation_ops.dewy" import (isolation_children)
 from p"ownership.jo" import (ownership_decls owner_map_copies ownership_copies ownership_fact_cleanup ownership_moves)
 from p"ownership_types.dewy" import (ow_field_types ow_parents ow_representation ow_variant_types ownership_callable_cap ownership_fact_type)
@@ -304,6 +305,131 @@ fact_holds_contract=(@s:FactState t:ForgetWord v:ForgetWord):>void=>{
 fact_ends_path=(n:ForgetWord):>bool=>$unsafe {
     ntype(n) =? T_NEVER or nodes.ptr[n].aux =? 0 and library_exit_call(n)
 }
+# A direct borrowed receiver's scalar fields, within the existing bounded
+# summary walk. Snapshot at most eight fields. Each return must establish the
+# same relation to that snapshot, even if a callee replaced the entire record.
+# Keep the hull of all exit ranges independently of the relation. No evidence
+# survives pending cleanup. O(8) indexed projections and bounded queries per exit.
+let fact_receiver_entry:array<[int64 int64]>=[]
+const RECEIVER_UNKNOWN = 2
+fact_receiver_begin=(f:ForgetWord @s:FactState):>array<[int64 int64]>=>$unsafe {
+    let inputs:array<[int64 int64]>=[]
+    let l=fns.ptr[f].params[0]
+    let pt=fact_type(ForgetWord(locals.ptr[l].type))
+    let si=ForgetWord(types.ptr[pt].st)
+    let root=PlaceIdentity('local' f l)
+    let b=fact_binding(s root)
+    let v=if b >=? 0 {s.bindings[b].value} else {fact_new(@s FactBound() FactTerm(type=pt))}
+    if b <? 0 {fact_bind(@s root v)}
+    loop k in [0..min(ForgetWord(structs.ptr[si].nfields) 8)) {
+        let field=fields.ptr[ForgetWord(structs.ptr[si].fields) + k]
+        let t=ForgetWord(field.type)
+        if not fact_scalar(t) or fact_type(t) =? T_MATH_INT or fact_type(t) =? T_U64 {continue}
+        let x=fact_project(@s v ForgetWord(field.name) false t)
+        if x >? 0 {inputs.push([ForgetWord(field.name) x])}
+    }
+    inputs
+}
+fact_receiver_return=(@s:FactState):>array<[int64 FactBound int64]>=>$unsafe {
+    let out:array<[int64 FactBound int64]>=[]
+    if fact_receiver_entry.length =? 0 or fact_pending_defers not=? 0 or fact_drop_pending(fact_summary_owner) {return out}
+    let l=fns.ptr[fact_summary_owner].params[0]
+    let i=fact_binding(s PlaceIdentity('local' fact_summary_owner l))
+    if i <? 0 {return out}
+    loop row in fact_receiver_entry {
+        let now=fact_record_field_known(s s.bindings[i].value row[0])
+        if now =? 0 {continue}
+        let bound=fact_bound_ref(@s now)
+        if bound.wide or fact_unfollowed(bound) {continue}
+        let d:ForgetWord=RECEIVER_UNKNOWN
+        if now =? row[1] {d=0}
+        else {
+            let hi=fact_shortest(s now row[1])
+            if hi >=? -1 and hi <=? 1 and fact_shortest(s row[1] now) =? -hi {d=hi}
+        }
+        if fact_summary_acc.seen {
+            let found=false
+            loop prev in fact_summary_acc.receiver_fields {
+                if prev[0] not=? row[0] {continue}
+                if prev[2] not=? d {d=RECEIVER_UNKNOWN}
+                bound=fact_hull(prev[1] bound 0)
+                found=true
+                break
+            }
+            if not found {continue}
+        }
+        out.push([row[0] bound d])
+    }
+    out
+}
+# Read the pre-call binding only after all arguments ran. Only a local's own
+# storage is eligible, never a shared capture, alias, subscript or global.
+fact_receiver_before=(n:ForgetWord @s:FactState):>ForgetWord=>$unsafe {
+    let a=kid(n 0)
+    if nodes.ptr[a].kind =? 'addr' {a=ForgetWord(nodes.ptr[a].a)}
+    if nodes.ptr[a].kind not=? 'ident' or nodes.ptr[a].aux not=? 1 or has_flag(a NF_GLOBAL) {return 0}
+    let l=ForgetWord(nodes.ptr[a].sym)
+    if not fact_own_storage(l) or ForgetWord(locals.ptr[l].flags) & (LF_SHARED | LF_CAPTURED) not=? 0 {return 0}
+    fact_summary_actual(n 0 @s true)
+}
+fact_receiver_apply=(n:ForgetWord before:ForgetWord idx:ForgetWord @s:FactState):>void=>$unsafe {
+    let rows=fact_summary_pool.ptr[idx].receiver_fields
+    if rows.length =? 0 {return}
+    let v=fact_summary_actual(n 0 @s)
+    if v <=? 0 or v =? before {return}
+    let pt=fact_type(fact_terms[before].type)
+    loop row in rows {
+        let ft=fact_call_field_type(pt row[0])
+        if ft =? 0 {continue}
+        let old=fact_record_field_known(s before row[0])
+        let d=row[2]
+        if d =? 0 and old >? 0 and fact_projection_find(s v row[0] false) <? 0 and s.projections.length <? FACT_CAP {
+            fact_add_projection(@s FactProjection(v row[0] false old))
+        }
+        let after=fact_project(@s v row[0] false ft)
+        if after <=? 0 {continue}
+        let now=fact_bound_ref(@s after)
+        if now.wide or fact_unfollowed(now) {continue}
+        let lo=max(now.lo row[1].lo)
+        let hi=min(now.hi row[1].hi)
+        if d not=? RECEIVER_UNKNOWN and old >? 0 and old not=? after {
+            let b=fact_bound_ref(@s old)
+            if not b.wide and not fact_unfollowed(b) {
+                if fact_add_fits(b.lo d) {lo=max(lo b.lo + d)}
+                if fact_add_fits(b.hi d) {hi=min(hi b.hi + d)}
+                fact_difference(@s after old d n)
+                fact_difference(@s old after (-d) n)
+            }
+        }
+        fact_set_bound(@s after FactBound(lo hi now.nz or row[1].nz))
+    }
+}
+# Conservative minimum after zero through limit decrements. The count
+# comes from the evaluated argument, never a later read of its source.
+fact_receiver_limited=(n:ForgetWord f:ForgetWord receiver:ForgetWord amount:ForgetWord @s:FactState):>void=>$unsafe {
+    let limit=fact_bound_ref(@s amount)
+    if limit.wide or fact_unfollowed(limit) or limit.hi >=? FACT_MAX or fact_drop_pending(f) {return}
+    let idx=fact_limited_step(f)
+    if idx <=? 0 {return}
+    let drops=max(0 limit.hi)
+    let v=fact_summary_actual(n 0 @s)
+    if v <=? 0 or v =? receiver {return}
+    let pt=fact_type(fact_terms[receiver].type)
+    loop row in fact_summary_pool.ptr[idx].receiver_fields {
+        if row[2] not=? -1 {continue}
+        let old=fact_record_field_known(s receiver row[0])
+        let ft=fact_call_field_type(pt row[0])
+        if old <=? 0 or ft <=? 0 {continue}
+        let after=fact_project(@s v row[0] false ft)
+        if after <=? 0 {continue}
+        let was=fact_bound_ref(@s old)
+        let now=fact_bound_ref(@s after)
+        if now.wide or was.wide or fact_unfollowed(now) or fact_unfollowed(was) or not fact_add_fits(was.lo (-drops)) {continue}
+        now.lo=max(now.lo was.lo - drops)
+        fact_set_bound(@s after now)
+        fact_difference(@s old after drops n)
+    }
+}
 # A call needs length transfer only when its caller tracks a mutable place's
 # value or length. Reuse the bounded return summary, cached per function; no
 # analysis for untouched/undemanded arrays. O(actual route depths + affected
@@ -314,6 +440,7 @@ fact_path_call_effects=(n:ForgetWord @s:FactState entry:array<int64>=[]):>void=>
     let lengths:array<[int64 int64 int64]>=[]
     let cap_lengths:array<[int64 int64 int64 int64]>=[]
     let shapes:array<[int64 int64 int64 int64]>=[]
+    let receiver:ForgetWord=0
     let record_lengths:array<[int64 int64 int64 int64 int64]>=[]
     let map_places:array<[int64 int64 int64]>=[]
     let map_keys:array<array<int64>>=[]
@@ -344,6 +471,11 @@ fact_path_call_effects=(n:ForgetWord @s:FactState entry:array<int64>=[]):>void=>
             let l=fns.ptr[f].params[i]
             if ForgetWord(locals.ptr[l].flags) & LF_MUTPARAM =? 0 {continue}
             let pt=fact_type(ForgetWord(locals.ptr[l].type))
+            # A loop's havoc may visit a skipped call or repeat one. It
+            # cannot use a postcondition as though the call ran exactly once.
+            if track_places and not fact_changing() and i =? 0 and tkind(pt) =? 'struct_' and effect_method_borrows(f) and not is_map_type(pt) and not is_nd(pt) and not fact_pool_type(pt) {
+                receiver=fact_receiver_before(n @s)
+            }
             if track_places and map_places.length <? 4 and tkind(pt) =? 'struct_' and (is_map_type(pt) or fact_record_maps(pt)) {
                 let rv=fact_summary_actual(n i @s true)
                 if is_map_type(pt) {
@@ -452,10 +584,10 @@ fact_path_call_effects=(n:ForgetWord @s:FactState entry:array<int64>=[]):>void=>
             }
         }
     }
-    if lengths.length =? 0 and cap_lengths.length =? 0 and shapes.length =? 0 and record_lengths.length =? 0 and map_places.length =? 0 {return}
+    if receiver =? 0 and lengths.length =? 0 and cap_lengths.length =? 0 and shapes.length =? 0 and record_lengths.length =? 0 and map_places.length =? 0 {return}
     # Only demand the callee's body summary when fact_call_effects actually
     # replaced or invalidated at least one tracked length, shape or map place.
-    let need_summary=false
+    let need_summary=receiver >? 0 and fact_summary_actual(n 0 @s true) not=? receiver
     loop entry in shapes {
         let v=fact_summary_actual(n entry[0] @s true)
         if v not=? entry[3] {need_summary=true; break}
@@ -504,6 +636,8 @@ fact_path_call_effects=(n:ForgetWord @s:FactState entry:array<int64>=[]):>void=>
         sidx=fact_summary_idx(cf_resolved true)
         if shapes.length >? 0 and fact_shape_summaries.length >? 0 {shape_mask=fact_shape_summaries.get(cf_resolved) ?? 0}
     }
+    if receiver >? 0 and sidx >? 0 {fact_receiver_apply(n receiver sidx @s)}
+    if receiver >? 0 and entry.length =? 2 and entry[1] >? 0 and cf_resolved >? 0 {fact_receiver_limited(n cf_resolved receiver entry[1] @s)}
     # Only an already demanded shape requests the bounded body summary. On
     # every returning path it must preserve both immutable identities; an
     # unknown write, replacement, callback or pending cleanup refuses reuse.

@@ -8,6 +8,7 @@ from p"isolation_ops.dewy" import (iso_child_p)
 from p"check.jo" import (FK_INIT LF_ADDR LF_ASSIGNED LF_EXPOSED LF_MUTPARAM LF_SHARED LF_VALUECAP export_fns fns globals locals)
 from p"node_store.dewy" import (node_aux2)
 from p"effect_types.dewy" import (PlaceIdentity)
+from p"effect_costs.dewy" import (effect_method_borrows)
 from p"effects.jo" import (effect_unavailable)
 from p"checks_thin_expr.dewy" import (is_map_type)
 from p"checks_shaped.dewy" import (shape_field_type)
@@ -23,7 +24,7 @@ from p"facts_index_writes.dewy" import (fact_add_projection)
 from p"facts_value_queries.dewy" import (fact_binding fact_binding_ref fact_bound fact_bound_ref fact_truth fact_truth_ref)
 from p"facts_projection_queries.dewy" import (fact_projection_find)
 from p"directives.jo" import (dir_assumed_bounds_any)
-from p"facts_forgets.dewy" import (fact_call_field_type fact_drop_pending fact_kept_field fact_field_mode)
+from p"facts_forgets.dewy" import (fact_receiver_entry fact_receiver_begin fact_receiver_return fact_call_field_type fact_drop_pending fact_kept_field fact_field_mode)
 from p"facts_routes.dewy" import (fact_read fact_route fact_route_last)
 from p"facts_conditions.dewy" import (fact_tag)
 from p"facts_joins.dewy" import (fact_host_finite fact_hull fact_hull_type fact_join fact_join_take)
@@ -977,11 +978,13 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
             if fact_type(SummaryWord(locals.ptr[l].type)) =? t and SummaryWord(locals.ptr[l].flags) & LF_MUTPARAM =? 0 {result_param=i; break}
         }
     }
+    let receiver_fields=fact_receiver_return(@s)
     fact_summary_acc=FactSummary(length value true same delta upper upper_delta host post lengths upper_field post_field global_post kept_fields lower_param lower_delta lower_const upper_cond_param upper_cond_delta upper_cond_const nd_rank nd_valid map_total map_key_lo map_key_hi field_summaries kept_maps inserted_keys tuple_slots tuple_rels)
     fact_summary_acc.result_param=result_param
     fact_summary_acc.upper_exact=upper_exact
     fact_summary_acc.nd_lo=nd_lo
     fact_summary_acc.nd_equal=nd_equal
+    fact_summary_acc.receiver_fields=receiver_fields
     fact_summary_acc.nonempty_places=nonempty
     # A hull only widens. Once it says nothing the result's own domain does
     # not, and no argument-length relation survives (once lost, it stays
@@ -1058,7 +1061,7 @@ fact_summary_payload=(t:SummaryWord):>SummaryWord=>$unsafe {
     if fact_scalar(e) and is_int(e) and e not=? T_U64 {e} else {0}
 }
 fact_summary_vacuous=(acc:FactSummary t:SummaryWord):>bool=>{
-    if acc.result_param >=? 0 or acc.lengths.length >? 0 or acc.kept_fields.length >? 0 or acc.lower_param >=? 0 or acc.upper_cond_param >=? 0 or acc.nd_rank >? 0 or acc.map_total or acc.map_key_lo <=? acc.map_key_hi or acc.field_summaries.length >? 0 or acc.kept_maps.length >? 0 or acc.inserted_keys.length >? 0 or acc.tuple_slots.length >? 0 or acc.tuple_rels.length >? 0 or acc.nonempty_places.length >? 0 {return false}
+    if acc.receiver_fields.length >? 0 or acc.result_param >=? 0 or acc.lengths.length >? 0 or acc.kept_fields.length >? 0 or acc.lower_param >=? 0 or acc.upper_cond_param >=? 0 or acc.nd_rank >? 0 or acc.map_total or acc.map_key_lo <=? acc.map_key_hi or acc.field_summaries.length >? 0 or acc.kept_maps.length >? 0 or acc.inserted_keys.length >? 0 or acc.tuple_slots.length >? 0 or acc.tuple_rels.length >? 0 or acc.nonempty_places.length >? 0 {return false}
     if (if fact_call_facts_on {fact_guard_sized(t)} else {tkind(t) =? 'array'}) {return acc.length.lo <=? 0 and acc.length.hi >=? fact_length_max()}
     let d=fact_domain(t)
     acc.value.lo <=? d.lo and acc.value.hi >=? d.hi and not acc.value.nz and not acc.host
@@ -1194,7 +1197,8 @@ fact_summary_idx=(f:SummaryWord places:bool=false field:SummaryWord=0 inputs:arr
     # Payload bounds describe only present/member returns. A caller's array facts
     # must also hold on absent/error returns; cache that demand independently.
     let has_caps=fns.ptr[f].caps.length not=? 0
-    let places_only=trial or places and field =? 0 and (has_caps or fact_summary_payload(ret_t) not=? 0 or call_facts and (tkind(ret_t) =? 'opt' and fact_summary_record_type(ret_t) not=? 0 or fact_guard_member(ret_t)[0] not=? 0 or fact_nd_member(ret_t)[0] not=? 0 or (tkind(ret_t) =? 'opt' or is_union(ret_t)) and fact_summary_tuple_type(ret_t)[1] >=? 0))
+    let receiver=not trial and places and call_facts and field =? 0 and not has_caps and fns.ptr[f].params.length >? 0 and SummaryWord(locals.ptr[fns.ptr[f].params[0]].flags) & LF_MUTPARAM not=? 0 and tkind(fact_type(SummaryWord(locals.ptr[fns.ptr[f].params[0]].type))) =? 'struct_' and effect_method_borrows(f)
+    let places_only=receiver or trial or places and field =? 0 and (has_caps or fact_summary_payload(ret_t) not=? 0 or call_facts and (tkind(ret_t) =? 'opt' and fact_summary_record_type(ret_t) not=? 0 or fact_guard_member(ret_t)[0] not=? 0 or fact_nd_member(ret_t)[0] not=? 0 or (tkind(ret_t) =? 'opt' or is_union(ret_t)) and fact_summary_tuple_type(ret_t)[1] >=? 0))
     let key0=if places_only {fact_pair_key(f 0x80000000)} else if field =? 0 {f} else {fact_pair_key(f (if field <? 0 {0x80000000 - field} else {field}))}
     # (a strict caller's summaries are cached apart: fact_length_max)
     let key=if strict {-1 - key0} else {key0}
@@ -1402,6 +1406,8 @@ fact_summary_idx=(f:SummaryWord places:bool=false field:SummaryWord=0 inputs:arr
             }
         }
     }
+    let saved_receiver=fact_receiver_entry
+    fact_receiver_entry=if receiver and not in_lib {fact_receiver_begin(f @state)} else {[]}
     fact_summary_fields=[]
     let scalar_ret=fact_scalar(t) and is_int(t) and t not=? T_U64
     if trial {
@@ -1598,6 +1604,7 @@ fact_summary_idx=(f:SummaryWord places:bool=false field:SummaryWord=0 inputs:arr
     fact_summary_acc=saved_acc
     fact_slice=saved_slice
     fact_summary_entry=saved_lengths
+    fact_receiver_entry=saved_receiver
     fact_summary_fields=saved_fields
     fact_summary_nd_dims=saved_nd_dims
     fact_summary_maps=saved_maps

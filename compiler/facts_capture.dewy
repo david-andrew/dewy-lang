@@ -53,7 +53,7 @@ from p"facts_membership.dewy" import (mem_pass_exit mem_passing mem_capture mem_
 from p"refine_rare.dewy" import (ref_membership_fields)
 from p"facts_probes.dewy" import (fact_probe_divisor fact_probe_index fact_probe_record)
 from p"facts_projection_queries.dewy" import (fact_proj_neg_mask fact_projection_after fact_projection_find fact_projection_first)
-from p"facts_pushes.dewy" import (fact_apply_unit_counters fact_text_shape fact_literal_collection_length fact_counted_lengths fact_counted_pushes fact_counted_sums fact_growing_lengths fact_growing_pushes fact_iterate fact_push_close fact_push_open fact_push_record fact_scaled_lengths fact_scaled_pushes fact_store_close fact_store_frames fact_store_open fact_store_record fact_sum_body fact_sum_units)
+from p"facts_pushes.dewy" import (fact_counted_member fact_counted_member_exit fact_apply_unit_counters fact_text_shape fact_literal_collection_length fact_counted_lengths fact_counted_pushes fact_counted_sums fact_growing_lengths fact_growing_pushes fact_iterate fact_push_close fact_push_open fact_push_record fact_scaled_lengths fact_scaled_pushes fact_store_close fact_store_frames fact_store_open fact_store_record fact_sum_body fact_sum_units)
 from p"facts_ranges.dewy" import (fact_floor_call fact_narrow_check fact_nonnegative fact_range fact_range_assumed fact_range_first fact_range_memberships fact_refinement_covers fact_step_check)
 from p"facts_routes.dewy" import (fact_after_call fact_component fact_default_value fact_read fact_receiver_route fact_replace fact_route fact_route_last fact_store_pattern fact_store_route)
 from p"facts_row_queries.dewy" import (fact_incident)
@@ -1634,6 +1634,7 @@ fc_loop=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     let shift_body:array<[int64 FactBound]>=[]
     let scaled:array<[int64 int64 int64]>=[]
     let entries:CaptureWord=0
+    let member:array<[int64 int64]>=if indexed and nodes.ptr[n].aux =? 1 {fact_counted_member(n @s)} else {[]}
     if indexed {
         pushes=fact_counted_pushes(n @s)
         growers=fact_growing_pushes(n @s pushes)
@@ -1774,9 +1775,10 @@ fc_loop=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     if map_vals {fact_map_val_close(n @edges.back has_exits @s)}
     if arenas {fact_arena_close(n @s true)}
     fact_growing_lengths(@s growers)
-    if pushes.length >? 0 or scaled.length >? 0 or units.length >? 0 {
+    if pushes.length >? 0 or scaled.length >? 0 or units.length >? 0 or member.length >? 0 {
         let t=fact_type(ntype(CaptureWord(nodes.ptr[n].a)))
         let count=if mapped {entries} else if types.ptr[t].kind =? 'fixed' {fact_constant(@s fixed_len(t))} else {fact_project(@s base (-1) false T_INT)}
+        if member.length >? 0 {fact_counted_member_exit(@s member count n)}
         if pushes.length >? 0 {fact_counted_lengths(n @s pushes count)}
         if scaled.length >? 0 {fact_scaled_lengths(n @s scaled count)}
         if units.length >? 0 {fact_apply_unit_counters(@s units count n)}
