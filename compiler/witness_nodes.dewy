@@ -1,5 +1,5 @@
 $runtime_checks
-from p"expr_source_hints.dewy" import written_group
+from p"expr_source_hints.dewy" import (written_group written_literal written_string)
 from p"expression_types.dewy" import (ntype)
 
 # Checked-node spelling and slice diagnostic entry points. Jo retains the
@@ -27,7 +27,7 @@ from p"witness.jo" import (WitSide wit_plain)
 from p"witness_ops.dewy" import (wit_bounds_help wit_refuted_help wit_call_text wit_clamp_help wit_context wit_fail wit_help wit_operand wit_quoted wit_relation wit_relation_text wit_same_value wit_side)
 from p"witness_text.dewy" import wit_hidden_name
 from p"@lib/core/str.jo" import starts_with
-from p"node_store.dewy" import (node_op)
+from p"node_store.dewy" import (node_op node_sval)
 
 WitnessNodeWord:type=int64<overflow='wrap'>
 # Frozen checked-node symbol/token tags, shared with the Jo reader and twin.
@@ -100,7 +100,12 @@ wit_text=(e0:WitnessNodeWord depth:WitnessNodeWord=0):>string=>$unsafe {
         return if wit_hidden_name(name) {""} else {name}
     }
     if k =? 'int_lit' and not has_flag(e NF_U64) and int_policy(ntype(e)) =? 0 {return "{nodes.ptr[e].ival}"}
-    if k =? 'str_lit' {return wit_quoted(e)}
+    if k =? 'str_lit' {
+        let quoted=wit_quoted(e)
+        # (text the quoted form cannot show, with a non-ASCII letter or an escape: as written)
+        if quoted =? "" and nkids(e) =? 0 and nodes.ptr[e].aux =? 0 and node_sval(nodes.ptr[e].op_ext) >=? 0 {return written_string(nodes.ptr[e].pos false)}
+        return quoted
+    }
     if k =? 'field' and nodes.ptr[e].aux >=? 0 {
         let a:WitnessNodeWord=WitnessNodeWord(nodes.ptr[e].a)
         loop nodes.ptr[a].kind =? 'addr' or nodes.ptr[a].kind =? 'conv' {a=WitnessNodeWord(nodes.ptr[a].a)}
@@ -215,11 +220,30 @@ wit_text=(e0:WitnessNodeWord depth:WitnessNodeWord=0):>string=>$unsafe {
             if base not=? "" and index not=? "" {return "{base}[{index}]"}
             return ""
         }
-        return wit_call_text(e depth)
+        let called=wit_call_text(e depth)
+        # (a literal built by a call, `[1 2 3; 4 5 6]` or `Stack[[1]]`: as written, or its items elided)
+        if called =? "" and (nodes.ptr[e].aux =? 2 or nodes.ptr[e].aux =? 0 and nodes.ptr[e].sym >? 0) {
+            return written_literal(nodes.ptr[e].pos nodes.ptr[e].aux =? 2 false)
+        }
+        return called
     }
     ""
 }
 
+# The text of a checked value for a message about the value itself (a refused contract): as
+# wit_text spells it, else a literal written in the program with its items elided, `[…]`,
+# `Stack[…]` or `"…"`, when it is too long to show. "" for a value of no spelling. O(literal length).
+wit_subject_text=(e0:WitnessNodeWord):>string=>$unsafe {
+    let shown=wit_text(e0)
+    if shown not=? "" or e0 <=? 0 {return shown}
+    let e:WitnessNodeWord=e0
+    loop nodes.ptr[e].kind =? 'narrow' or nodes.ptr[e].kind =? 'conv' {e=WitnessNodeWord(nodes.ptr[e].a)}
+    let k=nodes.ptr[e].kind
+    if k =? 'array' {return written_literal(nodes.ptr[e].pos false true)}
+    if k =? 'call' and (nodes.ptr[e].aux =? 2 or nodes.ptr[e].aux =? 0 and nodes.ptr[e].sym >? 0) {return written_literal(nodes.ptr[e].pos nodes.ptr[e].aux =? 2 true)}
+    if k =? 'str_lit' and nkids(e) =? 0 and nodes.ptr[e].aux =? 0 and node_sval(nodes.ptr[e].op_ext) >=? 0 {return written_string(nodes.ptr[e].pos true)}
+    ""
+}
 wit_slice_at=(n:WitnessNodeWord @s:FactState lo:WitnessNodeWord hi:WitnessNodeWord length:WitnessNodeWord checks:array<int64> receiver:WitnessNodeWord lo_node:WitnessNodeWord hi_node:WitnessNodeWord inclusive:bool clamp:bool=false bytes:bool=false):>void=>{
     wit_plain=true
     wit_slice_report(n @s lo hi length checks receiver lo_node hi_node inclusive clamp bytes)

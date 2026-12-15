@@ -2,7 +2,7 @@ $runtime_checks
 from p"map_coverage.dewy" import (coverage_key)
 from p"surface_names.dewy" import (shown_fn_name)
 from p"checker_source_positions.dewy" import (dewy_at)
-from p"expr_source_hints.dewy" import (node_within row_break_note written_bare written_group written_update)
+from p"expr_source_hints.dewy" import (node_within row_break_note written_bare written_group written_literal written_update)
 from p"expression_types.dewy" import (ntype)
 from p"numeric_library_types.dewy" import is_nd
 from p"integer_conversions.dewy" import (integer_constant)
@@ -60,7 +60,7 @@ from p"source_queries.dewy" import (line_col pos_str)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"error_display.dewy" import (err_binary_span err_hold)
 from p"witness.jo" import (wit_holder_text WitLeaf WitSide wit_after wit_after_guard wit_after_operand wit_after_note wit_after_relation wit_plain wit_calls wit_calls_owner wit_collect wit_collected wit_failed_owners wit_obligation wit_parents wit_skip_users wit_skipped wit_tentative wit_tentative_failed)
-from p"witness_nodes.dewy" import (wit_lookup_read wit_slice_at wit_text)
+from p"witness_nodes.dewy" import (wit_lookup_read wit_slice_at wit_subject_text wit_text)
 from p"facts_lengths.dewy" import (fact_length_max)
 from p"witness_text.dewy" import (wit_bound_candidates wit_bound_text wit_hidden_name wit_offset_text wit_quote_text)
 
@@ -2314,6 +2314,16 @@ wit_local_range_guard=(expr:WitWord t:WitWord shown:string):>string=>$unsafe {
     lower.extend(upper)
     lower.join(" and ")
 }
+# Whether e is a literal written in the program, `[1 2 3]`, `Stack[[1]]` or `"text"`: no check can
+# be written before it, so no check is suggested. Error path only. O(1).
+wit_literal_subject=(e0:WitWord):>bool=>$unsafe {
+    let e=e0
+    loop e >? 0 and (nodes.ptr[e].kind =? 'narrow' or nodes.ptr[e].kind =? 'conv') {e=WitWord(nodes.ptr[e].a)}
+    if e <=? 0 {return false}
+    let k=nodes.ptr[e].kind
+    if k =? 'array' or k =? 'str_lit' {return true}
+    k =? 'call' and (nodes.ptr[e].aux =? 2 or nodes.ptr[e].aux =? 0 and nodes.ptr[e].sym >? 0) and written_literal(nodes.ptr[e].pos nodes.ptr[e].aux =? 2 true) not=? ""
+}
 # A refinement obligation at its use, with the contract's declaration span.
 wit_refinement=(n:WitWord t:WitWord atom:RefAtom self:WitWord a:WitWord b:WitWord s:FactState refuted:bool):>void=>$unsafe {
     wit_flag_obligation=wit_atom_flag(t atom)
@@ -2324,13 +2334,13 @@ wit_refinement_report=(n:WitWord t:WitWord atom:RefAtom self:WitWord a:WitWord b
     if not refuted and dir_defer_silent(n true) {return}
     let deferring=not refuted and dir_will_defer(n true)
     let expr=WitWord(nodes.ptr[n].a)
-    let shown=wit_text(expr)
+    let shown=wit_subject_text(expr)
     if shown =? "" and fact_nd_call(expr) =? 110 {shown=wit_access_source(nodes.ptr[expr].pos)}
     # (a member's own call, `pop()` in a member: its condition names the members bare, `length >? 0`)
     let implicit=shown =? "" and expr >? 0 and nodes.ptr[expr].kind =? 'ident' and starts_with(name_of(WitWord(nodes.ptr[expr].name)) "$self")
     # (a literal record argument, `peek(Stack[[]])`: the expression as written, so its member
     # reads `Stack[[]].length`, not `the value.length`)
-    let literal=false
+    let literal=wit_literal_subject(expr)
     if shown =? "" and not implicit and tkind(representation_type(ntype(expr))) =? 'struct_' {
         let written=wit_access_source(nodes.ptr[expr].pos)
         if written.length <=? 40 {
