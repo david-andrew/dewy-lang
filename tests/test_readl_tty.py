@@ -156,11 +156,13 @@ def _run_pty_session(binary, steps, prompt_marker=b'\r> \x1b[K\r\x1b[2C'):
             if isinstance(step, bytes):
                 os.write(master_fd, step)
             else:
-                # Sequence of (bytes, delay_after) for standalone ESC timing
-                for payload, delay in step:
+                # Sequence of (bytes, marker): wait for the editor's redraw `marker` before the next
+                # payload. A standalone ESC is told apart from a sequence by a short wait for more
+                # bytes, so the next key must not be written until the editor has handled the ESC.
+                for payload, marker in step:
                     os.write(master_fd, payload)
-                    if delay > 0:
-                        pending[0] += _drain(master_fd, delay)
+                    if marker is not None:
+                        pty_chunks.append(_wait_for_prompt(master_fd, pending, marker=marker))
             pending[0] += _drain(master_fd, 0.02)
         rc = proc.wait(timeout=10)
         pending[0] += _drain(master_fd, 0.05)
@@ -204,8 +206,9 @@ def test_readl_tty_editing_and_termios_restore(compiler, tmp_path, release):
         # First cancel search with Esc: type "tmp", Ctrl+R, type "keep", Esc (restores "tmp"), Ctrl+U (clears),
         # Then Ctrl+R, type "keep", Ctrl+R again (cycles from "keep!" to older "keep"), Enter -> "keep"
         [
-            (b'tmp\x12keep\x1b', 0.08),
-            (b'\x15\x12keep\x12\r', 0.02),
+            (b'tmp\x12keep', b"`keep': keep!\x1b[K"),  # the search shows the newest match
+            (b'\x1b', b'\r> tmp\x1b[K\r\x1b[5C'),  # the search is canceled: the line is "tmp" again
+            (b'\x15\x12keep\x12\r', None),
         ],
 
         # 6. UTF-8 combining cluster (e + U+0301), CJK wide chars, and ZWJ emoji cluster:
