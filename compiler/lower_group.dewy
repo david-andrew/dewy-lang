@@ -30,7 +30,7 @@ from p"integer_conversions.dewy" import (int_widens integer_constant)
 from p"checker_constant_queries.dewy" import (sa_fits)
 from p"vector_swizzles.dewy" import (swizzle_run)
 from p"checks_thin_expr.dewy" import (fmt_field_order fmt_hidden fmt_minted is_map_type swizzle_index)
-from p"check.jo" import (FK_LAMBDA LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_CONST LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_PARAM LF_PARTBORROW LF_RESIZED LF_SHARED LF_VALUECAP LF_VALUEITER LF_VALUEPARAM fns globals lib_dir locals target_macos target_wasm target_windows)
+from p"check.jo" import (FK_LAMBDA LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_CONST LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_PARAM LF_PARTBORROW LF_RESIZED LF_SHARED LF_VALUECAP LF_VALUEITER LF_VALUEPARAM fns globals lib_dir locals target_macos target_wasm target_windows watch_build)
 from p"checker_compound_values.dewy" import (compound_op)
 from p"checks_thin.dewy" import (jd mutable_loop_syntax readonly_global)
 from p"debug_scopes.dewy" import (debug_declared debug_scope_pop)
@@ -77,7 +77,7 @@ from p"floats.jo" import (ff_checks_any float_keys_any)
 from p"float_ops.dewy" import (float_check float_int_guard float_key_check float_to_i64_checked float_to_u64)
 from p"fused.jo" import (fused_on)
 from p"fused_ops.dewy" import (fz_note)
-from p"math_lower.jo" import (math_static_regs math_word_captures math_word_regs)
+from p"math_lower.jo" import (math_static_regs math_word_arrays math_word_captures math_word_regs)
 from p"scanloops.dewy" import (gen_scan_loop)
 from p"member_lowering.jo" import (member_lower_active)
 from p"member_replay.jo" import (member_scopes)
@@ -750,6 +750,9 @@ gen_place=(e:LGWord write:bool):>Place=>$unsafe {
             return Place[true e_bin('add' VI p e_bin('mul' VI i e_iconst(sz)))]
         }
         if bk =? 'array' {
+            if math_word_arrays.length >? 0 and nodes.ptr[a].kind =? 'ident' and nodes.ptr[a].aux =? LGI32(1) and math_word_arrays.has(LGWord(nodes.ptr[a].sym)) {
+                bt=mk_array(T_INT)
+            }
             let desc=partition_descriptor(a)
             if desc >=? 0 {
                 let idx=gen_index(LGWord(nodes.ptr[e].b))
@@ -2750,7 +2753,8 @@ gen_intrinsic_push=(e:LGWord arg_start:LGWord):>Val=>$unsafe {
         e_mov(fixed_fill_count e_addi(fixed_fill_count 1));
         return V(-1 false)
     }
-    let at=prune(ntype(arg0))
+    let math_arr_push=math_word_arrays.length >? 0 and nodes.ptr[arg0].kind =? 'ident' and nodes.ptr[arg0].aux =? LGI32(1) and math_word_arrays.has(LGWord(nodes.ptr[arg0].sym))
+    let at=if math_arr_push {mk_array(T_INT)} else {prune(ntype(arg0))}
     let et:LGWord=LGWord(types.ptr[at].elem)
     let pk:LGWord=LGWord(types.ptr[at].st)
     if pk >? 0 {
@@ -2786,7 +2790,8 @@ gen_intrinsic_push=(e:LGWord arg_start:LGWord):>Val=>$unsafe {
                 }
             }
         }
-        if moved_local >=? 0 {
+        if math_arr_push {val=V(math_word_expr(arg1) false)}
+        else if moved_local >=? 0 {
             let ml=LGWord(nodes.ptr[arg1].sym)
             val=V(read_place(local_place(ml false) et) true)
         }
@@ -4626,6 +4631,12 @@ gen_value_index=(e:LGWord):>Val=>$unsafe {
     let scalar=parallel_scalar_read(e)
     if scalar >=? 0 {return V(scalar false)}
     if nodes.ptr[e].aux =? 1 {return gen_slice(e)}
+    if math_word_arrays.length >? 0 and nodes.ptr[e].aux =? LGI32(0) {
+        let ia=LGWord(nodes.ptr[e].a)
+        if ia >? 0 and nodes.ptr[ia].kind =? 'ident' and nodes.ptr[ia].aux =? LGI32(1) and math_word_arrays.has(LGWord(nodes.ptr[ia].sym)) {
+            return math_word(read_place(gen_place(e false) T_INT))
+        }
+    }
     let p=gen_place(e false)
     return V(read_place(p if tr_compact_seen and t =? T_INT {place_storage_type(e t)} else {t}) false)
 }
@@ -5237,8 +5248,220 @@ gen_value_iflet=(e:LGWord):>Val=>$unsafe {
     let t=prune(ntype(e))
     return gen_iflet(e t)
 }
+lg_node_refs_local=(n:LGWord l:LGWord depth:LGWord=0):>bool=>$unsafe {
+    if n <=? 0 {return false}
+    if depth >? 32 {return true}
+    let nd=nodes.ptr + n
+    let k=nd[0].kind
+    if k =? 'ident' and nd[0].aux =? LGI32(1) {
+        let sl=LGWord(nd[0].sym)
+        if sl =? l {return true}
+        if sl >? 0 and (LGWord(locals.ptr[sl].flags) & LF_ALIAS) not=? 0 {
+            return lg_node_refs_local(LGWord(locals.ptr[sl].alias) l depth + 1)
+        }
+        return false
+    }
+    if k =? 'lambda' or k =? 'fn_' {return true}
+    if lg_node_refs_local(LGWord(nd[0].a) l depth + 1) {return true}
+    if lg_node_refs_local(LGWord(nd[0].b) l depth + 1) {return true}
+    if k not=? 'for_' {
+        if lg_node_refs_local(LGWord(nd[0].c) l depth + 1) {return true}
+        if k not=? 'partial' and lg_node_refs_local(LGWord(node_d(nd[0].op_ext)) l depth + 1) {return true}
+    }
+    let nk=nkids(n)
+    loop i in [LGWord(0)..nk) {
+        if lg_node_refs_local(kid(n i) l depth + 1) {return true}
+    }
+    let nk2=nkids2(n)
+    loop i in [LGWord(0)..nk2) {
+        if lg_node_refs_local(kid2(n i) l depth + 1) {return true}
+    }
+    false
+}
+lg_narrow_local_vi=(x0:LGWord l:LGWord):>LGWord=>$unsafe {
+    let x=x0
+    if x >? 0 and nodes.ptr[x].kind =? 'ident' and nodes.ptr[x].aux =? LGI32(1) {
+        let sl=LGWord(nodes.ptr[x].sym)
+        if sl >? 0 and (LGWord(locals.ptr[sl].flags) & LF_ALIAS) not=? 0 {
+            x=LGWord(locals.ptr[sl].alias)
+        }
+    }
+    if x <=? 0 or nodes.ptr[x].kind not=? 'narrow' {return -1}
+    let a=LGWord(nodes.ptr[x].a)
+    if a <=? 0 or nodes.ptr[a].kind not=? 'ident' or nodes.ptr[a].aux not=? LGI32(1) or LGWord(nodes.ptr[a].sym) not=? l {return -1}
+    LGWord(nodes.ptr[x].aux)
+}
+try_gen_union_extract_block=(e:LGWord t:LGWord):>Val=>$unsafe {
+    if not opt_release or dbg_on or (exact_lower_active and exact_has_node(e)) or exact_map_active or (copies_on and copy_strict(e)) or watch_build or has_flag(e NF_UNSCOPED) or exact_join_blocks.has(e) or ff_checks_any or float_keys_any {return Val[-2 false -1]}
+    if ownership_decls.length >? 0 and ownership_functions.has(cur_fn) {return Val[-2 false -1]}
+    if nodes.ptr[e].aux =? 0 or vc(t) =? VC_VOID or t =? T_NEVER or ownership_type(t) or (tr_compact_seen and t =? T_INT) {return Val[-2 false -1]}
+    let n=nkids(e)
+    if n <? 2 {return Val[-2 false -1]}
+    let s0=kid(e 0)
+    if nodes.ptr[s0].kind not=? 'vardecl' or nodes.ptr[s0].nlist not=? 0 or has_flag(s0 NF_GLOBAL) or node_aux2(nodes.ptr[s0].op_ext) =? 1791 or nodes.ptr[s0].b =? 0 {return Val[-2 false -1]}
+    let l=LGWord(nodes.ptr[s0].sym)
+    if l <=? 0 or is_shared(l) or (held_views.length >? 0 and held_views.contains(l)) {return Val[-2 false -1]}
+    let fl=LGWord(locals.ptr[l].flags)
+    if (fl & (LF_ASSIGNED | LF_CAPTURED | LF_ADDR | LF_ALIAS | LF_BYREF | LF_MUTPARAM | LF_SHARED | LF_EXPOSED | LF_OWNERBORROW | LF_PARTBORROW)) not=? 0 {return Val[-2 false -1]}
+    let ut=prune(LGWord(locals.ptr[l].type))
+    if not is_union(ut) or vc(ut) not=? VC_AGG or ownership_type(ut) or (tb_generators_seen and gen_type_contains(ut)) {return Val[-2 false -1]}
+    layout(ut);
+    let ums=union_members(ut)
+    let n_ums=LGWord(ums.length)
+    if n_ums <? 2 or n_ums >? 60 {return Val[-2 false -1]}
+    # Sub-pattern B: union `??` single-surviving-member block `{ let tmp = init; if tmp is? T { narrow(tmp) } else { fallback } }`.
+    if n =? 2 {
+        let s1=kid(e 1)
+        if nodes.ptr[s1].kind not=? 'exprstmt' {return Val[-2 false -1]}
+        let br=LGWord(nodes.ptr[s1].a)
+        if br >? 0 and nodes.ptr[br].kind =? 'block' and nodes.ptr[br].aux not=? 0 and nkids(br) =? 1 and nodes.ptr[kid(br 0)].kind =? 'exprstmt' {
+            br=LGWord(nodes.ptr[kid(br 0)].a)
+        }
+        if br <=? 0 or nodes.ptr[br].kind not=? 'if_' or nodes.ptr[br].c =? 0 {return Val[-2 false -1]}
+        let cond=LGWord(nodes.ptr[br].a)
+        if cond <=? 0 or nodes.ptr[cond].kind not=? 'istype' or node_aux2(nodes.ptr[cond].op_ext) not=? 0 {return Val[-2 false -1]}
+        let ca=LGWord(nodes.ptr[cond].a)
+        if ca <=? 0 or nodes.ptr[ca].kind not=? 'ident' or nodes.ptr[ca].aux not=? LGI32(1) or LGWord(nodes.ptr[ca].sym) not=? l {return Val[-2 false -1]}
+        let vi_ok=LGWord(nodes.ptr[cond].aux)
+        if vi_ok <? 0 or vi_ok >=? n_ums {return Val[-2 false -1]}
+        let tb=LGWord(nodes.ptr[br].b)
+        if tb <=? 0 or nodes.ptr[tb].kind not=? 'block' or nodes.ptr[tb].aux =? 0 or nkids(tb) not=? 1 {return Val[-2 false -1]}
+        let ts0=kid(tb 0)
+        if nodes.ptr[ts0].kind not=? 'exprstmt' {return Val[-2 false -1]}
+        let te=LGWord(nodes.ptr[ts0].a)
+        if lg_narrow_local_vi(te l) not=? vi_ok or not type_eq(t prune(ntype(te))) or not type_eq(t prune(LGWord(ums.ptr[vi_ok]))) {return Val[-2 false -1]}
+        let eb=LGWord(nodes.ptr[br].c)
+        if eb <=? 0 or nodes.ptr[eb].kind not=? 'block' or (nodes.ptr[eb].aux =? 0 and prune(ntype(eb)) not=? T_NEVER) {return Val[-2 false -1]}
+        if lg_node_refs_local(eb l) {return Val[-2 false -1]}
+        stmt_begin();
+        let val=gen_owned(LGWord(nodes.ptr[s0].b))
+        stmt_end();
+        let tag=e_load(VI val.v 0 4)
+        let ok_v=LGWord(structs.ptr[LGWord(types.ptr[ut].st)].variants) + vi_ok
+        let ok_off=LGWord(fields.ptr[LGWord(variants.ptr[ok_v].fields)].offset)
+        let is_agg=vc(t) =? VC_AGG
+        let rs:LGWord=if is_agg {new_temp(t)} else {-1}
+        let rv:LGWord=if is_agg {-1} else {vreg(vt_of(t))}
+        iff(e_bin('eq' VI tag e_iconst(vi_ok)));
+        if is_agg {
+            let osz=tsize(t)
+            if osz >? 0 {e_copy(e_slot(rs) e_addi(val.v ok_off) osz);}
+        } else {
+            e_mov(rv norm(load_val(t val.v ok_off) t));
+        }
+        els();
+        drop_at(val.v ut);
+        enter_cond();
+        gen_value_block(eb rs t rv);
+        leave_cond();
+        endc();
+        if is_agg {return Val[e_slot(rs) true rs]}
+        return V(rv is_managed(t))
+    }
+    # Sub-pattern A: `or_throw` block `{ let tmp = init; if tmp is? Ei { return ... }; ...; narrow(tmp) }`.
+    if n - 1 not=? n_ums {return Val[-2 false -1]}
+    let s_last=kid(e n - 1)
+    if nodes.ptr[s_last].kind not=? 'exprstmt' {return Val[-2 false -1]}
+    let le=LGWord(nodes.ptr[s_last].a)
+    let vi_ok=lg_narrow_local_vi(le l)
+    if vi_ok <? 0 or vi_ok >=? n_ums or not type_eq(t prune(ntype(le))) or not type_eq(t prune(LGWord(ums.ptr[vi_ok]))) {return Val[-2 false -1]}
+    let rtp=prune(cur_ret)
+    if vc(rtp) not=? VC_AGG or not is_union(rtp) or ownership_type(rtp) or (tb_generators_seen and gen_type_contains(rtp)) {return Val[-2 false -1]}
+    let has_hook=ownership_decls.length not=? 0 and (ownership_hooks.get(LGWord(fns.ptr[cur_fn].decl)) ?? 0) >? 1
+    if has_hook {return Val[-2 false -1]}
+    layout(rtp);
+    let rums=union_members(rtp)
+    let err_vis:array<int64>=[]
+    let err_dsts:array<int64>=[]
+    let seen_mask:LGUWord=LGUWord(1) << LGUWord(vi_ok)
+    let same_ret=type_eq(ut rtp)
+    loop k in [LGWord(1)..n - 1) {
+        let st=kid(e k)
+        if nodes.ptr[st].kind not=? 'if_' or nodes.ptr[st].c not=? 0 {return Val[-2 false -1]}
+        let cond=LGWord(nodes.ptr[st].a)
+        if cond <=? 0 or nodes.ptr[cond].kind not=? 'istype' or node_aux2(nodes.ptr[cond].op_ext) not=? 0 {return Val[-2 false -1]}
+        let ca=LGWord(nodes.ptr[cond].a)
+        if ca <=? 0 or nodes.ptr[ca].kind not=? 'ident' or nodes.ptr[ca].aux not=? LGI32(1) or LGWord(nodes.ptr[ca].sym) not=? l {return Val[-2 false -1]}
+        let vi_err=LGWord(nodes.ptr[cond].aux)
+        if vi_err <? 0 or vi_err >=? n_ums {return Val[-2 false -1]}
+        let bit=LGUWord(1) << LGUWord(vi_err)
+        if (seen_mask & bit) not=? LGUWord(0) {return Val[-2 false -1]}
+        seen_mask |= bit
+        let body=LGWord(nodes.ptr[st].b)
+        if body <=? 0 or nodes.ptr[body].kind not=? 'block' or nkids(body) not=? 1 {return Val[-2 false -1]}
+        let ret=kid(body 0)
+        if nodes.ptr[ret].kind not=? 'return_' {return Val[-2 false -1]}
+        let ra=LGWord(nodes.ptr[ret].a)
+        if ra <=? 0 {return Val[-2 false -1]}
+        let dst_vi:LGWord=-1
+        if nodes.ptr[ra].kind =? 'ident' and nodes.ptr[ra].aux =? LGI32(1) and LGWord(nodes.ptr[ra].sym) =? l and same_ret {
+            dst_vi=-2
+        } else if nodes.ptr[ra].kind =? 'conv' and (nodes.ptr[ra].aux as CV) =? CV.union_ and lg_narrow_local_vi(LGWord(nodes.ptr[ra].a) l) =? vi_err {
+            let m_err=prune(LGWord(ums.ptr[vi_err]))
+            let dvi=union_index(rtp m_err)
+            if dvi <? 0 or not type_eq(m_err prune(LGWord(rums.ptr[dvi]))) {return Val[-2 false -1]}
+            dst_vi=dvi
+        } else if nodes.ptr[ra].kind =? 'call' and nodes.ptr[ra].aux =? LGI32(3) and nkids(ra) =? 1 and lg_narrow_local_vi(kid(ra 0) l) =? vi_err and type_eq(prune(ntype(ra)) rtp) {
+            let m_err=prune(LGWord(ums.ptr[vi_err]))
+            let dvi=union_index(rtp m_err)
+            if dvi <? 0 or not type_eq(m_err prune(LGWord(rums.ptr[dvi]))) {return Val[-2 false -1]}
+            dst_vi=dvi
+        } else {
+            return Val[-2 false -1]
+        }
+        err_vis.push(vi_err)
+        err_dsts.push(dst_vi)
+    }
+    stmt_begin();
+    let val=gen_owned(LGWord(nodes.ptr[s0].b))
+    stmt_end();
+    let tag=e_load(VI val.v 0 4)
+    loop k in [LGWord(0)..LGWord(err_vis.length)) {
+        let vi_err=LGWord(err_vis.ptr[k])
+        let dst_vi=LGWord(err_dsts.ptr[k])
+        iff(e_bin('eq' VI tag e_iconst(vi_err)));
+        let old_cold=ir_cold
+        ir_cold=true
+        if dst_vi =? -2 {
+            let sz=tsize(rtp)
+            if sz >? 0 {e_copy(sret_v val.v sz);}
+        } else {
+            e_zero(sret_v tsize(rtp));
+            e_store(sret_v 0 e_iconst(dst_vi) 4);
+            let m_err=prune(LGWord(ums.ptr[vi_err]))
+            let msz=tsize(m_err)
+            if msz >? 0 {
+                let src_v=LGWord(structs.ptr[LGWord(types.ptr[ut].st)].variants) + vi_err
+                let src_off=LGWord(fields.ptr[LGWord(variants.ptr[src_v].fields)].offset)
+                let dst_v=LGWord(structs.ptr[LGWord(types.ptr[rtp].st)].variants) + dst_vi
+                let dst_off=LGWord(fields.ptr[LGWord(variants.ptr[dst_v].fields)].offset)
+                e_copy(e_addi(sret_v dst_off) e_addi(val.v src_off) msz);
+            }
+        }
+        drop_held(0 0);
+        let si:LGWord=LGWord(scope_locals.length) - 1
+        loop si >=? 0 {
+            emit_scope_exit(si -1 -1);
+            si -= 1
+        }
+        e_ret(sret_v);
+        ir_cold=old_cold
+        endc();
+    }
+    let ok_v=LGWord(structs.ptr[LGWord(types.ptr[ut].st)].variants) + vi_ok
+    let ok_off=LGWord(fields.ptr[LGWord(variants.ptr[ok_v].fields)].offset)
+    if vc(t) not=? VC_AGG {
+        return V(load_val(t val.v ok_off) is_managed(t))
+    }
+    let rs=new_temp(t)
+    let osz=tsize(t)
+    if osz >? 0 {e_copy(e_slot(rs) e_addi(val.v ok_off) osz);}
+    Val[e_slot(rs) true rs]
+}
 gen_value_block=(e:LGWord):>Val=>$unsafe {
     let t=prune(ntype(e))
+    let fast=try_gen_union_extract_block(e t)
+    if fast.v not=? -2 {return fast}
     reserve_comprehension(e);
     let rs:LGWord=-1
     if vc(t) not=? VC_VOID {
@@ -6763,6 +6986,15 @@ gen_assign=(s:LGWord):>void=>$unsafe {
     }
     if node_op(nodes.ptr[s].op_ext) =? LGI32(47) {
         let rhs:LGWord=LGWord(nodes.ptr[s].b)
+        if math_word_arrays.length >? 0 and nodes.ptr[a].kind =? 'index' and nodes.ptr[a].aux =? LGI32(0) {
+            let ia=LGWord(nodes.ptr[a].a)
+            if ia >? 0 and nodes.ptr[ia].kind =? 'ident' and nodes.ptr[ia].aux =? LGI32(1) and math_word_arrays.has(LGWord(nodes.ptr[ia].sym)) {
+                let pl=gen_place(a true)
+                write_place(pl T_INT math_word_expr(rhs));
+                if eg_stack.length >? 0 {eg_write(a);}
+                return
+            }
+        }
         if ownership_type(t) and nodes.ptr[rhs].kind =? 'intrinsic' and nodes.ptr[rhs].aux =? LGI32(76) {
             let pl=gen_place(a true)
             owner_element_drop(pl.v t);

@@ -3156,44 +3156,55 @@ emit_memeq=(d:XWord a:XWord bb:XWord count:XWord flags:bool=false strings:bool=f
         b16(0x5341) # push r11 (spilled destination)
         rsp_adjust(8)
     }
-    ld(RAX  a)
-    ld(RCX  bb)
     let unequal:array<int64>=[]
     let results:array<int64>=[]
     let same:XWord=-1
     let nil_left:XWord=-1
     let nil_right:XWord=-1
     let empty:XWord=-1
+    let ra:XWord=RAX
+    let rb:XWord=RCX
     if strings {
+        let la=vloc[a]
+        if la >=? 0 and la <? XMM and la not=? RDX and la not=? RCX {ra=la}
+        else {ld(RAX  a)}
+        let lb=vloc[bb]
+        if lb >=? 0 and lb <? XMM and lb not=? RDX and lb not=? RAX {rb=lb}
+        else {ld(RCX  bb)}
         # Runtime strings have length at +8 and bytes at +24. Nil is empty;
         # handle it before reading either header. The input values stay live.
         cmp_branch_pad(9)
-        op_rr(0x39  true  RAX  RCX)
+        op_rr(0x39  true  ra  rb)
         same=jcc32(4)
         cmp_branch_pad(9)
-        op_rr(0x85  true  RAX  RAX)
+        op_rr(0x85  true  ra  ra)
         nil_left=jcc32(4)
         cmp_branch_pad(9)
-        op_rr(0x85  true  RCX  RCX)
+        op_rr(0x85  true  rb  rb)
         nil_right=jcc32(4)
-        mov_rm(RDX  RAX  8)
-        cmp_branch_pad(10)
-        op_rm(0x3B  true  RDX  RCX  8)
+        mov_rm(RDX  ra  8)
+        cmp_branch_pad(11)
+        op_rm(0x3B  true  RDX  rb  8)
         unequal.push(jcc32(5))
         cmp_branch_pad(10)
         b24(0xFA8348)
         b(1) # cmp rdx, 1
-        let multi=jcc8(15) # jg: len > 1
-        empty=jcc32(12) # jl: len <= 0
-        load_sized(RDX  RAX  24  1  false)
+        let not_one=jcc8(5) # jne: len != 1
+        load_sized(RDX  ra  24  1  false)
+        rex(false  0  0  rb  false)
         b(0x3A)
-        mem(RDX  RCX  24)
+        mem(RDX  rb  24)
         results.push(jmp32())
-        patch_here(multi)
-        lea(RAX  RAX  24)
-        lea(RCX  RCX  24)
+        patch_here(not_one)
+        cmp_branch_pad(9)
+        op_rr(0x85  true  RDX  RDX)
+        empty=jcc32(14) # jle: len <= 0
+        lea(RAX  ra  24)
+        lea(RCX  rb  24)
     }
     else {
+        ld(RAX  a)
+        ld(RCX  bb)
         ld(RDX  count)
         cmp_branch_pad(10)
         b24(0xFA8348)
@@ -3273,16 +3284,16 @@ emit_memeq=(d:XWord a:XWord bb:XWord count:XWord flags:bool=false strings:bool=f
     }
     if strings {
         patch_here(nil_left)
-        rex(true  0  0  RCX  false)
+        rex(true  0  0  rb  false)
         b(0x83)
-        mem(7  RCX  8)
-        b(0) # cmp qword [b+8], 0
+        mem(7  rb  8)
+        b(0) # cmp qword [rb+8], 0
         results.push(jmp8())
         patch_here(nil_right)
-        rex(true  0  0  RAX  false)
+        rex(true  0  0  ra  false)
         b(0x83)
-        mem(7  RAX  8)
-        b(0)
+        mem(7  ra  8)
+        b(0) # cmp qword [ra+8], 0
     }
     if flags {
         # All nonempty exits already have ZF = equality. Empty (including the

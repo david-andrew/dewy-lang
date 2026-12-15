@@ -18,7 +18,7 @@ from p"icount.jo" import (IC_OWNERSHIP)
 from p"icount_ops.dewy" import (ic_phase ic_restore)
 from p"ir_types.dewy" import (Ins Op)
 from p"ast.jo" import (NF_GLOBAL has_flag kid mk nkids nodes)
-from p"types.jo" import (T_MATH_INT fields prune structs talign tkind tsize types)
+from p"types.jo" import (T_MATH_INT fields prune structs talign telem tkind tsize types)
 from p"type_ops.dewy" import (is_managed)
 from p"debug_scopes.dewy" import (debug_cell debug_close_brace debug_closure debug_scopes_begin debug_scopes_finish debug_scopes_move debug_scopes_shift)
 from p"ir.jo" import (VI dbg_on ir ir_pos)
@@ -39,7 +39,8 @@ from p"lower_group.dewy" import (cur_fn_has_array_local cur_fn_has_struct_array_
 from p"lower_helpers.dewy" import (lower_helper)
 from p"lower_generators.dewy" import (gen_fuse_prepare gen_reset_lower)
 from p"type_constructors.dewy" import (tb_generators_seen)
-from p"math_lower.jo" import (math_decl_depth math_loop_parent math_loop_sites math_static_regs math_static_widths math_word_limits math_word_regs math_word_updates math_write_loop math_writes)
+from p"math_lower.jo" import (math_decl_depth math_loop_parent math_loop_sites math_static_regs math_static_widths math_word_arr_locals math_word_arrays math_word_limits math_word_regs math_word_updates math_write_loop math_writes)
+from p"math_ops.dewy" import (math_word_arrays_prepare)
 from p"ownership.jo" import (ownership_consumers ownership_decls)
 from p"ownership_lower.dewy" import (owner_begin owner_end owner_enter_captures)
 from p"ownership_types.dewy" import (ownership_type)
@@ -66,6 +67,8 @@ begin_fn=(name:string idx:LFnWord):>void=>$unsafe {
     if math_static_widths.length >? 0 {math_static_widths.clear()}
     if math_word_limits.length >? 0 {math_word_limits.clear()}
     if math_word_updates.length >? 0 {math_word_updates.clear()}
+    if math_word_arrays.length >? 0 {math_word_arrays.clear()}
+    if math_word_arr_locals.length >? 0 {math_word_arr_locals.clear()}
     math_writes_ready=false
     math_has_mutable=false
     if math_writes.length >? 0 {math_writes.clear()}
@@ -135,6 +138,7 @@ lower_inst=(lf:LFnWord f:LFnWord):>void=>$unsafe {
     cur_fn=f
     let has_arr_loc=false
     let has_sarr_loc=false
+    let has_math_arr_loc=false
     let flocs=fns.ptr[f].locals.ptr
     let nflocs=fns.ptr[f].locals.length
     loop li in [0..nflocs) {
@@ -143,7 +147,8 @@ lower_inst=(lf:LFnWord f:LFnWord):>void=>$unsafe {
         let lk=types.ptr[lt].kind
         if lk =? 'array' {
             has_arr_loc=true
-            if has_sarr_loc or not opt_release {break}
+            if opt_release and types.ptr[lt].st =? int32(0) and prune(telem(lt)) =? T_MATH_INT {has_math_arr_loc=true}
+            if (has_sarr_loc and has_math_arr_loc) or not opt_release {break}
         } else if opt_release and not has_sarr_loc and lk =? 'struct_' {
             let lfl=LFnWord(locp[0].flags)
             if (lfl & (LF_ALIAS | LF_CAPTURE | LF_BYREF | LF_ADDR)) =? 0 and ((lfl & LF_PARAM) =? 0 or (lfl & LF_MUTPARAM) not=? 0) {
@@ -373,6 +378,7 @@ lower_inst=(lf:LFnWord f:LFnWord):>void=>$unsafe {
     # locals
     }
     if tb_generators_seen {gen_fuse_prepare(f);}
+    if has_math_arr_loc and opt_release and not dbg_on and not proof_check {math_word_arrays_prepare(body);}
     loop l in fns.ptr[f].locals {
         let fl:LFnWord=LFnWord(locals.ptr[l].flags)
         let t:LFnWord=LFnWord(locals.ptr[l].type)
