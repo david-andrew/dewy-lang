@@ -1374,7 +1374,8 @@ download = (url:string args:argparse.Parsed<Args>):>Path | HttpError => …   # 
 
 Add `argparse.Parsed<Spec>`, the record type `parse` gives for a spec? Today it has no name, so a helper repeats every field's type or is generic, and `match argparse.try(…) { … args => … }` warns about the bare name.
 
-- **Rec:** yes. **Reversible:** yes.
+- **Rec:** yes. The name was tested cold with Q7.
+- **Evidence (2026-12-14):** a later sweep's todo program wrote a generic `parse_as = <S>(spec:S …)` helper and couldn't write its result type, because the parsed record isn't `S`; it dropped the annotation. It arrived at the same `argparse.Parsed<S>` independently.
 
 #### Q6 (b). A list in one word, when its author allows it
 
