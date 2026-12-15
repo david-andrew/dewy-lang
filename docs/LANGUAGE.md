@@ -5498,8 +5498,8 @@ outcome as a value:
   (`*` any part of a name, `?` one character, `**` any number of directories).
 
 A failure is `FileNotFound`, `FileAccessDenied`, `IsDirectory`, `FileExists` or
-`FileError` (any other failure); `read_text` gives no `FileExists`, since a read finds
-nothing in its way, and adds `InvalidUtf8`. A `FileNotFound`
+`FileError` (any other failure); `read_text` and `read_bytes` give no `FileExists`, since
+a read finds nothing in its way, and `read_text` adds `InvalidUtf8`. A `FileNotFound`
 holds the `path` it was about, which an error reaching `main` prints, with
 the operation and the full path it tried: `error: FileNotFound: data.txt`, then
 `reading file /home/me/data.txt`. `FileError` is
