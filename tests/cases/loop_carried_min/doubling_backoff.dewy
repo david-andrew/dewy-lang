@@ -1,0 +1,20 @@
+# A backoff doubled up to a refined field's cap in a loop keeps both ends: its first
+# value's positive low end and the cap's high end, so `backoff + 1` is a valid bound.
+Policy:type = [
+    attempts:int64<(>? 0)> = 5
+    base_ms:int64<b => 0 <? b and b <=? 60000> = 50
+    cap_ms:int64<c => 0 <? c and c <=? 600000> = 2000
+]
+waits = (p:Policy seed:int):>int => {
+    let r = rng(seed)
+    let backoff:int = p.base_ms
+    let total:int = 0
+    let tries:int64 = 0
+    loop tries <? p.attempts {
+        tries += 1
+        total += r.next_int(0 backoff + 1) - r.next_int(0 backoff + 1) + backoff
+        backoff = min(backoff * 2 p.cap_ms)
+    }
+    total
+}
+main = () => printl(waits(Policy[] 7) >? 0)
