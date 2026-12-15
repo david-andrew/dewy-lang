@@ -1,0 +1,28 @@
+# modes: native native-release
+take = <T>(ch:Channel<T>):>T | Closed<T> | Canceled => {
+    let v = ch.receive or_throw
+    v
+}
+let numbers = channel<int64>(1)
+let words = channel<string>(1)
+one = (g:TaskGroup):>void => { spawn(g) take(numbers) }
+two = (g:TaskGroup):>void => { spawn(g) take(words) }
+run = (f:<(g:TaskGroup):>void>):>bool | exception | Closed<int64> | Closed<string> => concurrent g { f(g) }
+show = (f:<(g:TaskGroup):>void>):>void => {
+    let outcome = concurrent g { f(g) }
+    match outcome {
+        n:Closed<int64> => printl("number {n}")
+        s:Closed<string> => printl("text {s}")
+        _ => printl("other")
+    }
+}
+main = () => {
+    numbers.close()
+    words.close()
+    show(@one)
+    show(@two)
+    match run(@two) {
+        <Closed<string>> => printl("returned text")
+        _ => printl("other")
+    }
+}

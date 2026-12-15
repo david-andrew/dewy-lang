@@ -6,11 +6,11 @@ from p"checked_expression_nodes.dewy" import (bc_bin type_node_of)
 from p"check.jo" import (LF_ADDR LF_ALIAS LF_PARTBORROW fns globals lib_dir locals modules syms target_macos target_wasm target_windows universe)
 from p"checks_thin.dewy" import (check_pending_functions)
 from p"ast.jo" import (NF_CHECKED NF_EXTERN NF_STMT add_flag has_flag kid kid2 kids mk nkids nkids2 nodes set_list)
-from p"types.jo" import (T_BOOL T_MATH_INT T_NONE T_VOID prune struct_targ structs tkind types)
+from p"types.jo" import (T_BOOL T_MATH_INT T_NONE T_VOID has_var prune struct_targ structs tkind types)
 from p"expr.jo" import (last_checked)
 from p"policy_value_queries.dewy" import (setting_value_target)
 from p"task_group_outcomes.dewy" import (GroupUses group_check_open group_open group_uses)
-from p"task_failure_values.dewy" import (task_boxed_instance task_erased_value task_failure_calls task_failure_types)
+from p"task_failure_values.dewy" import (nominal_erased task_boxed_instance task_erased_value task_failure_calls task_failure_types)
 from p"errors.jo" import (nominal_parent)
 from p"select_checks.dewy" import (select_call select_check queue_payload_clash)
 from p"checks_builders.dewy" import (bc_block bc_call bc_field bc_ident bc_int bc_let bc_stmt bc_str)
@@ -311,13 +311,17 @@ concurrency_outcome=(n:TaskWord args:array<int64> expected:TaskWord):>int64=>$un
             if m =? T_BOOL or exception_member(m) {members.push(m)}
         }
         loop [m _] in error_context {members.push(m)}
-        # (any field-less generic instance a task may report, boxed, gives its erased instance,
-        # a member of `exception`: group_check_open rejects a spawn reporting one made after
-        # this join to it)
+        # Open joins keep each boxed instance, just like a known spawn.
+        # Only erase to the family's representative if the caller explicitly
+        # asks for that family without making room for this instance.
+        # Skip unresolved templates (Closed<T>), which have no runtime tag.
+        # group_check_open guards against concrete instances added later.
+        let wanted=value_members(prune(expected))
         loop [m _] in nominal_parent {
-            if task_boxed_instance(m) and not members.contains(m) {
+            if not has_var(m) and task_boxed_instance(m) and not members.contains(m) {
                 members.push(m)
-                erased[m]=true
+                let decl=TaskWord(structs.ptr[TaskWord(types.ptr[m].st)].decl)
+                if not wanted.contains(m) and wanted.contains(nominal_erased(decl)) {erased[m]=true}
             }
         }
     }
