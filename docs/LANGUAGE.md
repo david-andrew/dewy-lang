@@ -5155,6 +5155,15 @@ write their JSON contents. The inherited non-finite float spellings (`NaN` and
 See [the settings example](../examples/settings.dewy) for defaults,
 record updates and an exact large-ID round trip.
 
+`csv_rows(text)` reads CSV text, as spreadsheets save it, into an
+`array<array<string>>`: the fields of each row, a header being the first row like the
+others. Fields are separated by commas, or by the byte given second
+(`csv_rows(text uint8(59))` for `;`). A field in double quotes may hold the separator,
+line breaks and `""` for a quote. A blank line gives no row, a separator ending a line
+gives an empty last field, and a byte order mark at the start is skipped. Every field
+stays a string: `csv_rows("name,qty\n\"Smith, J\",3")` is
+`[["name" "qty"] ["Smith, J" "3"]]`.
+
 ## Errors as values
 
 Dewy borrows the word *exception* for exceptional values, not for a control-flow
@@ -6641,6 +6650,9 @@ false, `text.length` is positive).
 `text.is_alpha`, `.is_digit`, `.is_space` and `.is_alnum` are true when the text is nonempty and every Unicode grapheme belongs to that class; combining marks follow their leading character.
 `text.get(i)` gives grapheme `i`, as `text[i]` counts it, or `none` past either
 end (negative included), as `xs.get(i)` does for an array.
+`chr(c)` is the character with code point `c` as text, one to four UTF-8 bytes
+(`chr(233)` is `"é"`, `chr(0x1F600)` is `"😀"`); a number that is no character (negative,
+a surrogate from `0xD800` to `0xDFFF`, or past `0x10FFFF`) gives U+FFFD, `"\u{FFFD}"`.
 `text.byte_slice(start stop)` gives the bytes `[start..stop)` as a string without
 reading graphemes (`text.byte_slice(start)` runs to the end of the byte data); the offsets are UTF-8 byte offsets, as `text as array<uint8>`
 indexes them. Both ends are an obligation: `0 <=? start <=? stop <=?` the byte
