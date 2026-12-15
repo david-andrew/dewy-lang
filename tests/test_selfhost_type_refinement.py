@@ -111,7 +111,7 @@ def test_type_refinement_twins(compiler, tmp_path, release):  # noqa: F811
 @pytest.mark.parametrize('release', [False, True], ids=['default', 'release'])
 @pytest.mark.parametrize('expression,message', [
     ('tr_limit(RefTerm(4, T_STR, true))', 'refinement type limit requires an integer type'),
-    ('tr_make(T_BOOL, 0)', 'refinement requires an integer, array or string base'),
+    ('tr_make(T_FLOAT, 0)', 'refinement requires an integer, bool, array or string base'),
     ('tr_make(T_I8, tr_intern([RefAtom(.le, RefTerm(), RefTerm(1, 128))]))',
      'refinement bound is outside its integer representation'),
     ('tr_make(T_I8, tr_intern([RefAtom(.le, RefTerm(), RefTerm(1, 1, true))]))',
