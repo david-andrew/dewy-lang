@@ -14489,7 +14489,10 @@ rd_dc_type_arguments_slow=(@reader_ctx:ParserContext @reader_nodes:array<Node> n
             let arg_lists:int64=reader_ctx.stores.lists[0].length
             let arg_edits:int64=reader_ctx.reader.dn_edit_at.length
             reader_ctx.reader.dc_type_args = (int64<overflow='wrap'>(reader_ctx.reader.dc_type_args) + 1)
-            let child:int64=rd_dc_annotation(@reader_ctx @reader_nodes)
+            # In a predicate like j not=? i the lexer leaves not and =?
+            # separate. Do not consume j as a completed type argument.
+            let unequal=(word =? 0 or word =? DC_ADDR) and reader_ctx.tokens[arg_start].kind =? 'identifier' and int64<overflow='wrap'>(arg_start) + 2 <? reader_ctx.tokens.length and reader_ctx.tokens[int64<overflow='wrap'>(arg_start) + 1].symbol =? 'kw_not' and reader_ctx.tokens[int64<overflow='wrap'>(arg_start) + 2].symbol =? 'eq'
+            let child:int64=if unequal {0} else {rd_dc_annotation(@reader_ctx @reader_nodes)}
             reader_ctx.reader.dc_type_args = (int64<overflow='wrap'>(reader_ctx.reader.dc_type_args) - 1)
             if (((child =? 0) and ((word =? 0) or (word =? DC_ADDR))) and (nargs =? 0)) {
                 # `int64<0 <=? x and x <=? 255>`: a condition on the value (its binder the field's,
