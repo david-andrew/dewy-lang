@@ -46,3 +46,4 @@ def test_hover_shows_the_refused_literal(tmp_path, statement, shown):
         assert f'refinement refuted: {shown} violates' in text and 'the value' not in text, text
     finally:
         client.close()
+

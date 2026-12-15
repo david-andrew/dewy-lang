@@ -167,8 +167,9 @@ STUB = re.compile(r'^(?P<at>(?:error|warning|warn|note|fatal):(?:-?\d+:)*)[^\d\s
 # A panic trace names library frames by line (`in pow (math_int.jo:84)`); those lines move whenever the
 # library is edited, so records keep the library file and drop its line. Program frames keep theirs.
 LIBRARY_FRAME = re.compile(r'(\(|\s)([\w.-]+\.jo):\d+\)')
-# The same holds for any library place a diagnostic, note or report names (`<root>/lib/core/rt.jo:741:12`).
-LIBRARY_PLACE = re.compile(r'(<root>/lib/[^\s:]+):\d+(?::\d+)?')
+# The same holds for any library place a diagnostic, note or report names (`<root>/lib/core/rt.jo:741:12`,
+# or `lib/prelude/text.dewy:3:13` as a note shows it): both are recorded as `<root>/lib/...`.
+LIBRARY_PLACE = re.compile(r'(?:<root>/|(?<![\w/.<>-]))(lib/[^\s:]+):\d+(?::\d+)?')
 
 
 def wordless(text):
@@ -195,7 +196,7 @@ def wordless(text):
         stub = STUB.match(body)
         kept.append(stub['at'] + end if stub and stub['at'] else stub['place'] + end if stub else line)
     result = ''.join(kept)
-    return LIBRARY_PLACE.sub(r'\1', result) if '<root>/lib/' in result else result
+    return LIBRARY_PLACE.sub(r'<root>/\1', result) if 'lib/' in result else result
 
 
 def _wordless_tree(value, key=None):

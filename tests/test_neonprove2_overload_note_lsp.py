@@ -30,8 +30,9 @@ def test_zeros_overload_contract_note_cli_and_lsp(client, tmp_path):
     assert checked.returncode != 0
     out = checked.stdout + checked.stderr
     assert 'cannot prove refinement `h >=? 0`' in out, out
-    assert '/lib/prelude/nd.dewy:12:' in out and 'note: the contract is declared here' in out, out
-    assert '/lib/prelude/nd.dewy:10:' not in out, out
+    # (the library's place as a note shows it, under lib/: not by the path of the build's copy)
+    assert 'lib/prelude/nd.dewy:12:' in out and 'note: the contract is declared here' in out, out
+    assert '__dewycache__' not in out and 'lib/prelude/nd.dewy:10:' not in out, out
 
     found = messages(client, tmp_path, source, name='zeros_note_lsp.dewy', later=True)
     text = '\n'.join(found)
