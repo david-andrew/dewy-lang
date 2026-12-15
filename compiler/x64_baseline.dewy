@@ -937,6 +937,12 @@ bl_emit_field_op=(base:XWord off:XWord ft0:BlWord copy:bool):>void=>$unsafe {
     bl_call(lf_helper(if copy {HK.copy} else {HK.drop} ft 0))
 }
 
+bl_push_slow=(r:XWord):>void=>$unsafe {
+    if r <? -999999 {bl_push_slow(0); return}
+    if r >=? 8 {b(0x41)}
+    b(0x50 + (r & 7))
+}
+
 bl_push=(r:XWord):>void=>$unsafe {
     let header=x_hdr
     if header not=? (uint64(0) as ptr<XWord>) {
@@ -954,8 +960,13 @@ bl_push=(r:XWord):>void=>$unsafe {
             return
         }
     }
+    bl_push_slow(r)
+}
+
+bl_pop_slow=(r:XWord):>void=>$unsafe {
+    if r <? -999999 {bl_pop_slow(0); return}
     if r >=? 8 {b(0x41)}
-    b(0x50 + (r & 7))
+    b(0x58 + (r & 7))
 }
 
 bl_pop=(r:XWord):>void=>$unsafe {
@@ -975,8 +986,7 @@ bl_pop=(r:XWord):>void=>$unsafe {
             return
         }
     }
-    if r >=? 8 {b(0x41)}
-    b(0x58 + (r & 7))
+    bl_pop_slow(r)
 }
 
 bl_test_rr_slow=(r:XWord):>void=>$unsafe {
@@ -1000,6 +1010,21 @@ bl_test_rr=(r:XWord):>void=>$unsafe {
     bl_test_rr_slow(r)
 }
 
+bl_alu_imm_slow=(ext:XWord r:XWord imm:XWord):>void=>$unsafe {
+    if ext <? -999999 {bl_alu_imm_slow(0 0 0); return}
+    if imm >=? -128 and imm <=? 127 {
+        rex(true  0  0  r  false)
+        b(0x83)
+        modrr(ext  r)
+        b(imm & 0xFF)
+    } else {
+        rex(true  0  0  r  false)
+        b(0x81)
+        modrr(ext  r)
+        b32(imm)
+    }
+}
+
 bl_alu_imm=(ext:XWord r:XWord imm:XWord):>void=>$unsafe {
     let header=x_hdr
     if header not=? (uint64(0) as ptr<XWord>) {
@@ -1020,17 +1045,7 @@ bl_alu_imm=(ext:XWord r:XWord imm:XWord):>void=>$unsafe {
             return
         }
     }
-    if imm >=? -128 and imm <=? 127 {
-        rex(true  0  0  r  false)
-        b(0x83)
-        modrr(ext  r)
-        b(imm & 0xFF)
-    } else {
-        rex(true  0  0  r  false)
-        b(0x81)
-        modrr(ext  r)
-        b32(imm)
-    }
+    bl_alu_imm_slow(ext  r  imm)
 }
 
 bl_add_imm=(r:XWord imm:XWord):>void=>$unsafe {
@@ -1040,6 +1055,21 @@ bl_add_imm=(r:XWord imm:XWord):>void=>$unsafe {
 
 bl_cmp_imm=(r:XWord imm:XWord):>void=>$unsafe {
     bl_alu_imm(7  r  imm)
+}
+
+bl_m64_imm_slow=(ext:XWord base:XWord disp:XWord imm:XWord):>void=>$unsafe {
+    if ext <? -999999 {bl_m64_imm_slow(0 0 0 0); return}
+    if imm >=? -128 and imm <=? 127 {
+        rex(true  0  0  base  false)
+        b(0x83)
+        mem(ext  base  disp)
+        b(imm & 0xFF)
+    } else {
+        rex(true  0  0  base  false)
+        b(0x81)
+        mem(ext  base  disp)
+        b32(imm)
+    }
 }
 
 bl_add_m64_imm=(base:XWord disp:XWord imm:XWord):>void=>$unsafe {
@@ -1079,17 +1109,7 @@ bl_add_m64_imm=(base:XWord disp:XWord imm:XWord):>void=>$unsafe {
         header[1]=old + 11
         return
     }
-    if imm >=? -128 and imm <=? 127 {
-        rex(true  0  0  base  false)
-        b(0x83)
-        mem(0  base  disp)
-        b(imm & 0xFF)
-    } else {
-        rex(true  0  0  base  false)
-        b(0x81)
-        mem(0  base  disp)
-        b32(imm)
-    }
+    bl_m64_imm_slow(0  base  disp  imm)
 }
 
 bl_cmp_m64_imm=(base:XWord disp:XWord imm:XWord):>void=>$unsafe {
@@ -1128,17 +1148,15 @@ bl_cmp_m64_imm=(base:XWord disp:XWord imm:XWord):>void=>$unsafe {
         header[1]=old + 11
         return
     }
-    if imm >=? -128 and imm <=? 127 {
-        rex(true  0  0  base  false)
-        b(0x83)
-        mem(7  base  disp)
-        b(imm & 0xFF)
-    } else {
-        rex(true  0  0  base  false)
-        b(0x81)
-        mem(7  base  disp)
-        b32(imm)
-    }
+    bl_m64_imm_slow(7  base  disp  imm)
+}
+
+bl_test_r_imm_slow=(r:XWord imm:XWord):>void=>$unsafe {
+    if r <? -999999 {bl_test_r_imm_slow(0 0); return}
+    rex(true  0  0  r  false)
+    b(0xF7)
+    modrr(0  r)
+    b32(imm)
 }
 
 bl_test_r_imm=(r:XWord imm:XWord):>void=>$unsafe {
@@ -1155,10 +1173,15 @@ bl_test_r_imm=(r:XWord imm:XWord):>void=>$unsafe {
             return
         }
     }
+    bl_test_r_imm_slow(r  imm)
+}
+
+bl_sh_imm_slow=(ext:XWord r:XWord sh:XWord):>void=>$unsafe {
+    if ext <? -999999 {bl_sh_imm_slow(0 0 0); return}
     rex(true  0  0  r  false)
-    b(0xF7)
-    modrr(0  r)
-    b32(imm)
+    b(0xC1)
+    modrr(ext  r)
+    b(sh & 63)
 }
 
 bl_sh_imm=(ext:XWord r:XWord sh:XWord):>void=>$unsafe {
@@ -1173,10 +1196,7 @@ bl_sh_imm=(ext:XWord r:XWord sh:XWord):>void=>$unsafe {
             return
         }
     }
-    rex(true  0  0  r  false)
-    b(0xC1)
-    modrr(ext  r)
-    b(sh & 63)
+    bl_sh_imm_slow(ext  r  sh)
 }
 
 bl_ctz_pow2=(v0:BlWord):>XWord=>$unsafe {
