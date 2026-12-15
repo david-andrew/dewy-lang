@@ -281,7 +281,8 @@ unfinished=()=>{
             assert row[selection['start']['character']:selection['end']['character']] == item['name']
         assert symbols[6]['range']['end'] == {'line': 9, 'character': 1}
         complete = text + 'return answer\n}\n'
-        assert client.set_text(source.as_uri(), complete, 2) == []
+        # (identity, δclair and unfinished are never called: warnings, as `dewy check` gives)
+        assert [d for d in client.set_text(source.as_uri(), complete, 2) if d['severity'] == 1] == []
         symbols = client.request('textDocument/documentSymbol', {'textDocument': {'uri': source.as_uri()}})
         assert [(item['name'], item['kind']) for item in symbols] == expected
         # The shared server still scans Sloppy compiler sources with indentation syntax.

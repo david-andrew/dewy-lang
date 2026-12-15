@@ -50,5 +50,6 @@ def test_errors_following_a_left_out_body_are_dropped(tmp_path):
 
 def test_a_real_error_mentioning_never_is_kept(tmp_path):
     found = errors(tmp_path, 'never_words.dewy', NEVER_WORDS)
+    found = sorted(found)
     assert [line for line, _ in found] == [1, 3], found
     assert 'giving `never` must not finish' in found[1][1]
