@@ -103,8 +103,9 @@ dl_report_warn = (site: int) -> bool:
 '''
 JO['deadlock_channel_walk.dewy'] = '''from p"deadlock.jo" import dc_collect_double
 dc_collect=():>void=>dc_collect_double()
+let dc_loop_cancels:dict<int64 string>=[]
 '''
-JO['deadlock_channel_walk.jo'] = "use 'deadlock.jo'\ndc_collect = (): dc_collect_double()\n"
+JO['deadlock_channel_walk.jo'] = "use 'deadlock.jo'\ndc_collect = (): dc_collect_double()\ndc_loop_cancels: {int: str}\n"
 JO['deadlock_waits.dewy'] = '''from p"deadlock.jo" import undecided_double
 dl_undecided=(site:int64 msg:string other:array<int64>=[]):>void=>undecided_double(site msg other)
 '''

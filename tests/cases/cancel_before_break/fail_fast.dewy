@@ -1,0 +1,28 @@
+# modes: native native-release
+# A fail-fast receive loop that cancels its group before breaking: the join after it waits
+# for no blocked sender, and the program ends.
+produce = (n:int64 out:Channel<int64>):>void | Unsent<int64> | Canceled => {
+    loop i in [0..n) { out.send(i) or_throw }
+}
+first_big = (n:int64):>int64 => {
+    let results = channel<int64>(2)
+    let found:int64 = -1
+    concurrent g {
+        spawn(g) {
+            concurrent {
+                loop w in [0..3) { spawn produce(n results) }
+            }
+            results.close()
+        }
+        loop r in results {
+            if r is? Canceled break
+            if r >? 5 {
+                found = r
+                cancel(g)
+                break
+            }
+        }
+    }
+    found
+}
+main = () => printl(first_big(10))

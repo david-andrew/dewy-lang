@@ -135,6 +135,28 @@ dc_tick_arm=(arm:ChannelWalkWord):>bool=>$unsafe {
 }
 # (strictly, only the end of the queue itself: an empty or late attempt is data)
 let dc_strict_exits:bool=false
+# A loop whose every data exit follows `cancel(g)` in an enclosing block of the loop's body:
+# g's key (dc_loc), by loop. The cancel ends g's tasks, a sender blocked on the loop's
+# channel among them (its send gives Canceled), so g's join after the exit waits for no
+# sender the exit left behind (deadlock_channel_graph). Assumes the cancel and the exit run
+# on the same path, in that order: only a cancel earlier in the exit's own block or an
+# enclosing one inside the loop counts. O(body) per loop, in dc_loop_scan's walk.
+let dc_loop_cancels:dict<int64 string>=[]
+let dc_scan_cancel:string=""
+let dc_scan_keys:array<string>=[]
+let dc_scan_plain:ChannelWalkWord=0
+let dc_scanned_cancel:string=""
+# The group `cancel(g)` (the library's) names, as its key; "" for any other statement.
+dc_cancel_key=(c0:ChannelWalkWord):>string=>$unsafe {
+    let c=c0
+    if c >? 0 and nodes.ptr[c].kind =? 'exprstmt' {c=ChannelWalkWord(nodes.ptr[c].a)}
+    if c <=? 0 or nodes.ptr[c].kind not=? 'call' or nodes.ptr[c].aux not=? 0 or nodes.ptr[c].sym <=? 0 or nkids(c) not=? 1 {return ""}
+    let d=ChannelWalkWord(fns.ptr[ChannelWalkWord(nodes.ptr[c].sym)].decl)
+    if d =? 0 or name_of(ChannelWalkWord(nodes.ptr[d].name)) not=? "cancel" or not pos_in_lib(nodes.ptr[d].pos) {return ""}
+    let loc=dc_loc(kid(c 0))
+    if loc.root =? 0 {return ""}
+    dl_key(loc)
+}
 dc_is_terminal_name=(nm:string):>bool=>nm =? "Closed" or nm =? "Canceled" or nm.startswith("Closed<") or nm.startswith("Closed[") or not dc_strict_exits and dc_is_late_name(nm)
 dc_is_late_name=(nm:string):>bool=>nm =? "Timeout" or nm =? "Empty" or nm =? "none" or nm.startswith("Closed<") or nm.startswith("Closed[")
 dc_is_terminal_type_id=(t0:ChannelWalkWord):>bool=>$unsafe {
@@ -213,7 +235,13 @@ dc_scan_exits=(n:ChannelWalkWord depth:ChannelWalkWord top_level:bool label:Chan
     if k =? 'lambda' or k =? 'fnref' {return}
     if k =? 'block' {
         if dc_propagate_inner(n) not=? 0 {return}
-        loop c in kids(n) {dc_scan_exits(c depth top_level label @flags)}
+        let outer=dc_scan_cancel
+        loop c in kids(n) {
+            let key=dc_cancel_key(c)
+            if key not=? "" {dc_scan_cancel=key}
+            dc_scan_exits(c depth top_level label @flags)
+        }
+        dc_scan_cancel=outer
         return
     }
     if k =? 'break_' {
@@ -221,12 +249,14 @@ dc_scan_exits=(n:ChannelWalkWord depth:ChannelWalkWord top_level:bool label:Chan
         if depth =? 0 or (label >? 0 and bl =? label) {
             flags|=2
             if top_level {flags|=4}
+            if dc_scan_cancel not=? "" {dc_scan_keys.push(dc_scan_cancel)} else {dc_scan_plain += 1}
         }
         return
     }
     if k =? 'return_' {
         flags|=2
         if top_level {flags|=4}
+        if dc_scan_cancel not=? "" {dc_scan_keys.push(dc_scan_cancel)} else {dc_scan_plain += 1}
         return
     }
     if k =? 'if_' or k =? 'iflet' {
@@ -273,7 +303,15 @@ dc_loop_scan=(lp:ChannelWalkWord):>int64=>$unsafe {
     let cond=ChannelWalkWord(nodes.ptr[lp].a)
     if k =? 'while_' and cond not=? 0 and nodes.ptr[cond].kind =? 'bool_lit' and nodes.ptr[cond].ival =? 1 {flags|=1}
     let label=ChannelWalkWord(node_sval(nodes.ptr[lp].op_ext))
+    dc_scan_cancel=""
+    dc_scan_keys.clear()
+    dc_scan_plain=0
     dc_scan_exits(ChannelWalkWord(nodes.ptr[lp].b) 0 true label @flags)
+    dc_scanned_cancel=""
+    if dc_scan_plain =? 0 and dc_scan_keys.length >? 0 {
+        dc_scanned_cancel=dc_scan_keys[0]
+        loop key in dc_scan_keys {if key not=? dc_scanned_cancel {dc_scanned_cancel=""}}
+    }
     dc_strict_exits=true
     let strict:int64=0
     dc_scan_exits(ChannelWalkWord(nodes.ptr[lp].b) 0 true label @strict)
@@ -469,6 +507,7 @@ dc_walk=(n:ChannelWalkWord):>void=>$unsafe {
         let maybe=trips =? 0 or trips <? 0 and not (k =? 'while_' and nodes.ptr[cond].kind =? 'bool_lit' and nodes.ptr[cond].ival =? 1)
         let smark=ChannelWalkWord(dc_skips.length)
         dc_loop_open(trips dc_loop_scan(n))
+        if dc_scanned_cancel not=? "" {dc_loop_cancels[ChannelWalkWord(dc_trips.length) - 1]=dc_scanned_cancel}
         if maybe {dc_branch=ChannelWalkWord(dc_branch) + 1}
         if k =? 'while_' {dc_walk(cond)}
         let mark=dc_held.length

@@ -2,7 +2,7 @@ $runtime_checks
 
 from p"deadlock.jo" import (DcEdge DcEvent dc_actors dc_exits dc_loop_left dc_loop_throws dc_cancels dc_precise dc_complete dc_exclusive dc_attempts dc_edges dc_edge_at dc_cancelable_groups dc_ends dc_unknown_attempt dc_unknown_attempt_types dc_loc_types dc_loop_flags dc_unknown_close dc_warned dc_certified dc_uncertified dc_polled dc_select_kind dc_select_ticker dc_select_bad dl_global_edges)
 from p"deadlock_channels.dewy" import (dc_capacity dc_mult dc_may_fail dc_cancelable dc_join_line dl_report_warn)
-from p"deadlock_channel_walk.dewy" import dc_collect
+from p"deadlock_channel_walk.dewy" import (dc_collect dc_loop_cancels)
 from p"deadlock_locations.dewy" import (dl_key dl_name dl_line dl_must dl_path)
 from p"deadlock_waits.dewy" import dl_undecided
 from p"util.jo" import (err_notes)
@@ -312,10 +312,13 @@ dc_edges_build=():>void=>$unsafe {
             if fl & 1 =? 0 or fl & 2 =? 0 {continue}
             let uncond=fl & 4 not=? 0
             let prod_exceeds=uncond and dc_producer_exceeds_one_drain(key)
+            let canceled=dc_loop_cancels.get(lid) ?? ""
             loop k in [ri + 1..evs.length) {
                 let ke=evs.ptr[k]
                 if lid in? ke.loops {continue}
                 if ke.kind =? 3 and dl_key(ke.loc) =? key {break}
+                # (every early exit canceled the group this joins: dc_loop_cancels)
+                if ke.kind =? 5 and canceled not=? "" and dl_key(ke.loc) =? canceled {continue}
                 let res=dc_wait_node(a k k true)
                 let w=res[0]
                 let text=res[1]
