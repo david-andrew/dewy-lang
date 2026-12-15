@@ -264,20 +264,18 @@ exact_cached_index=(n:WidthWord):>WidthWord=>$unsafe {exact_tw_get(n)}
 
 exact_type_width=(n:WidthWord constant_only:bool=false):>int64=>$unsafe {
     let k=nodes.ptr[n].kind
-    if exact_type_widths.length =? 0 {
-        if k =? 'int_lit' {return exact_lit_width(n)}
-        if k =? 'ident' and nodes.ptr[n].aux =? WIDTH_SK_LOCAL {
-            let sym=WidthWord(nodes.ptr[n].sym)
-            if WidthWord(locals.ptr[sym].flags) & (LF_CONST | LF_CAPTURE) not=? LF_CONST {
-                if constant_only {return -1}
-                let nt=WidthWord(nodes.ptr[n].type)
-                if nt >? 0 and nt <=? WidthWord(tb_prim_hi) {
-                    if is_int(nt) and nt not=? T_MATH_INT {return exact_storage_width(nt)}
-                    return -1
-                }
+    if k =? 'ident' and nodes.ptr[n].aux =? WIDTH_SK_LOCAL {
+        let sym=WidthWord(nodes.ptr[n].sym)
+        if WidthWord(locals.ptr[sym].flags) & (LF_CONST | LF_CAPTURE) not=? LF_CONST {
+            if constant_only {return -1}
+            let nt=WidthWord(nodes.ptr[n].type)
+            if nt >? 0 and nt <=? WidthWord(tb_prim_hi) {
+                if is_int(nt) and nt not=? T_MATH_INT {return exact_storage_width(nt)}
+                return -1
             }
         }
     }
+    if exact_type_widths.length =? 0 and k =? 'int_lit' {return exact_lit_width(n)}
     let cached=exact_tw_get(n)
     if cached not=? 0 {
         if cached <? -1 {return -cached}
@@ -423,29 +421,25 @@ exact_type_width_slow=(n:WidthWord constant_only:bool):>int64=>$unsafe {
     }
     # Stored remainders and masks still carry a small range into a wider
     # surrounding expression, even when the operation itself needed no widening.
-    if k =? 'binary' and nodes.ptr[n].aux =? 0 and not exact_has_node(n) and dewy_at(nodes.ptr[n].pos) and is_int(t) and t not=? T_MATH_INT {
+    if k =? 'binary' and nodes.ptr[n].aux =? 0 {
         let op=exact_width_op(n)
-        if op =? 'percent' or op =? 'amp' {
+        if (op =? 'percent' or op =? 'amp') and not exact_has_node(n) and is_int(t) and t not=? T_MATH_INT and dewy_at(nodes.ptr[n].pos) {
             let b0=WidthWord(nodes.ptr[n].b)
             let [known limit]=integer_constant(b0)
             if known and limit >? 0 {
                 let width=WidthWord(exact_type_width(b0))
                 if width >? 0 {result=width}
             }
+        } else if op =? 'shr' and is_int(t) and t not=? T_MATH_INT and int_policy(t) =? 0 and dewy_at(nodes.ptr[n].pos) {
+            let [known count]=integer_constant(WidthWord(nodes.ptr[n].b))
+            if known and count >=? 0 and count <? 64 {
+                let a=WidthWord(exact_type_width(WidthWord(nodes.ptr[n].a)))
+                if a >? 0 {result=WidthWord(max(1 (a >> 1) - WidthWord(count))) * 2 + (a & 1)}
+            }
+        } else if op =? 'plus' and (result <=? 0 or result >? 128) {
+            let [mid_lo mid_hi]=exact_midpoint(n)
+            if mid_lo not=? 0 {result=128}
         }
-    }
-    # A literal right shift consumes high signed bits even when its source
-    # is an ordinary stored word. Keep this fact at the demanded consumer.
-    if k =? 'binary' and exact_width_op(n) =? 'shr' and nodes.ptr[n].aux =? 0 and dewy_at(nodes.ptr[n].pos) and is_int(t) and t not=? T_MATH_INT and int_policy(t) =? 0 {
-        let [known count]=integer_constant(WidthWord(nodes.ptr[n].b))
-        if known and count >=? 0 and count <? 64 {
-            let a=WidthWord(exact_type_width(WidthWord(nodes.ptr[n].a)))
-            if a >? 0 {result=WidthWord(max(1 (a >> 1) - WidthWord(count))) * 2 + (a & 1)}
-        }
-    }
-    if k =? 'binary' and nodes.ptr[n].aux =? 0 {
-        let [mid_lo mid_hi]=exact_midpoint(n)
-        if mid_lo not=? 0 {result=128}
     }
     exact_tw_set(n result)
     result

@@ -3874,7 +3874,7 @@ bl_scan_node=(e0:BlWord):>bool=>$unsafe {
                 continue
             }
             <'vardecl'> => {
-                if not bl_fn_copies_maybe and nd[0].nlist =? 0 and (BlWord(nd[0].flags) & NF_GLOBAL) =? 0 {
+                if nd[0].nlist =? 0 and (BlWord(nd[0].flags) & NF_GLOBAL) =? 0 {
                     let voe=nd[0].op_ext
                     let a2:int32=if (voe >> uint32(8)) =? uint32(0) {int32(0)} else {node_aux2(voe)}
                     if uint64<overflow='wrap'>(BlWord(a2)) <=? uint64(1) {
@@ -3888,14 +3888,16 @@ bl_scan_node=(e0:BlWord):>bool=>$unsafe {
                                 if (linfo & 1) =? 0 {ok=false; break}
                             }
                             if (linfo & 12) =? 0 {ok=false; break}
-                            e=BlWord(nd[0].b)
-                            continue
+                            if not bl_fn_copies_maybe or (linfo & 32) =? 0 {
+                                e=BlWord(nd[0].b)
+                                continue
+                            }
                         }
                     }
                 }
             }
             <'assign'> => {
-                if not bl_fn_copies_maybe and nd[0].aux =? 0 and (nd[0].op_ext & uint32(255)) =? uint32(47) {
+                if nd[0].aux =? 0 and (nd[0].op_ext & uint32(255)) =? uint32(47) {
                     let a:BlWord=BlWord(nd[0].a)
                     if np[a].kind =? 'ident' and np[a].aux =? 1 {
                         if not bl_fn_has_alias or (BlWord(locals.ptr[BlWord(np[a].sym)].flags) & LF_ALIAS) =? 0 {
@@ -3907,14 +3909,16 @@ bl_scan_node=(e0:BlWord):>bool=>$unsafe {
                                 if (ainfo & 1) =? 0 {ok=false; break}
                             }
                             if (ainfo & 12) =? 0 {ok=false; break}
-                            if (ainfo & 16) not=? 0 {bl_scan_managed=true}
-                            let b0:BlWord=BlWord(nd[0].b)
-                            if b0 not=? 0 {
-                                if sp >=? cap {cap=bl_scan_stack_grow(sp + 1); st=bl_scan_stack.ptr}
-                                st[sp]=int32<overflow='wrap'>(b0); sp += 1
+                            if not bl_fn_copies_maybe or (ainfo & 32) =? 0 {
+                                if (ainfo & 16) not=? 0 {bl_scan_managed=true}
+                                let b0:BlWord=BlWord(nd[0].b)
+                                if b0 not=? 0 {
+                                    if sp >=? cap {cap=bl_scan_stack_grow(sp + 1); st=bl_scan_stack.ptr}
+                                    st[sp]=int32<overflow='wrap'>(b0); sp += 1
+                                }
+                                e=a
+                                continue
                             }
-                            e=a
-                            continue
                         }
                     }
                 }
@@ -4144,10 +4148,12 @@ bl_scan_node=(e0:BlWord):>bool=>$unsafe {
                 continue
             }
             <'conv'> => {
-                if not bl_fn_exact {
-                    let cv=nd[0].aux as CV
+                let cv=nd[0].aux as CV
+                let a_cv:BlWord=BlWord(nd[0].a)
+                let fast_cv=not bl_fn_exact or (not exact_map_active and (e >=? em_n or (BlWord(em_p[e]) & 64) =? 0) and (a_cv >=? em_n or (BlWord(em_p[a_cv]) & 1) =? 0) and not exact_has_word_read(e))
+                if fast_cv {
                     if cv =? CV.none_ or cv =? CV.quantity_const or cv =? CV.ptr or cv =? CV.int_ or cv =? CV.wrap_int or cv =? CV.bits {
-                        let a:BlWord=BlWord(nd[0].a)
+                        let a:BlWord=a_cv
                         let to0:BlWord=BlWord(nd[0].type)
                         let fr0:BlWord=BlWord(np[a].type)
                         let to_i:BlWord=tip[to0]
@@ -4168,7 +4174,8 @@ bl_scan_node=(e0:BlWord):>bool=>$unsafe {
                         e=a
                         continue
                     }
-                } else if rare and nd[0].aux =? int32(int64(CV.fixed_store)) {
+                }
+                if bl_fn_exact and rare and nd[0].aux =? int32(int64(CV.fixed_store)) {
                     bl_scan_sp=sp
                     bl_scan_nodes=ncnt - 1
                     let rr=bl_scan_rare_node(e)
