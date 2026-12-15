@@ -1,5 +1,6 @@
 from p"util.jo" import pos_in_lib
 $runtime_checks
+from p"iterable_parameters.dewy" import IT_PARAM
 from p"checker_source_positions.dewy" import (dewy_at)
 
 from p"checker_sinks.dewy" import (pack_written)
@@ -273,6 +274,7 @@ ci_create_fn_inst=(decl:CIWord di:CIWord targs:array<int64> all_concrete:bool us
             ci_fns[0].ptr[f].ret=int32<overflow='wrap'>(ret)
         }
     }
+    if rest_type not=? 0 and (CIWord(ci_nodes[0].ptr[decl].flags) & IT_PARAM) not=? 0 {ci_sources(decl f zt sig_ntp)}
     pack_written(f CIWord(ci_nodes[0].ptr[decl].a))
     if sig_ret =? 0 and ci_nodes[0].ptr[decl].b not=? 0 {
         let vt=ci_decls[0].ptr[di].sig.void_tag
@@ -423,6 +425,7 @@ ci_get_policy_inst=(decl:CIWord targs:array<int64> use_pos:CIWord):>CIWord=>$uns
         if rest_type not=? 0 and (CIWord(ci_input[0].nodes[0].ptr[param].flags) & 1024) not=? 0 {pt=rest_type}
         ci_input[0].functions[0][f].ptypes.push(pt)
     }
+    if rest_type not=? 0 and (CIWord(ci_nodes[0].ptr[decl].flags) & IT_PARAM) not=? 0 {ci_sources(decl f zt CIWord(sig.ntp))}
     instance_load(decl f sig.generic or rest_type not=? 0)
     if sig.ret not=? 0 {
         let ret=ts_subst(CIWord(sig.ret) zt)
@@ -456,4 +459,22 @@ ci_get_policy_inst=(decl:CIWord targs:array<int64> use_pos:CIWord):>CIWord=>$uns
     if zt.length >? 0 {ci_input[0].index[0][FnInstanceKey[code_decl zt]]=f}
     if ci_input[0].functions[0].ptr[f].ret =? 0 {ensure_ret(f use_pos)}
     f
+}
+
+# Source bindings follow the ordinary type arguments and any array rest binding.
+ci_sources=(decl:CIWord f:CIWord zt:array<int64> start:CIWord):>void=>$unsafe {
+    let index=start
+    let np=ci_fns[0].ptr[f].ptypes.length
+    # A handle with an array rest has only that binding. Its iterable
+    # parameters keep their declared types for the indirect calling ABI.
+    loop i in [0..np) {
+        if (CIWord(ci_nodes[0].ptr[kid(decl i)].flags) & 1024) not=? 0 {index += 1; break}
+    }
+    loop i in [0..np) {
+        if index >=? zt.length {break}
+        if (CIWord(ci_nodes[0].ptr[kid(decl i)].flags) & IT_PARAM) not=? 0 {
+            ci_fns[0].ptr[f].ptypes[i]=zt[index]
+            index += 1
+        }
+    }
 }

@@ -1,0 +1,27 @@
+# Internal representation at an indirect call. Each loop asks for a fresh
+# cursor. Capturing a generator keeps its single, shared position.
+iterable:type = <T>[open:<():>generator<T>>]
+_view = <T S>(source:S):>iterable<T> => iterable<T>[() => lazy loop item in source {item}]
+
+# Elaborated for its inferred return type only. Use the normal loop rewrites
+# for user sequences, iterators and receive handles, including their outcomes.
+_element = <S>(source:S) => {
+    loop item in source {return item}
+    unreachable()
+}
+
+# A generator is move-only. Keep it in one closure and lend each loop a
+# cursor which pulls from that closure. The wrapper keeps a yielded none
+# distinct from the end of the stream.
+_Item:type = <T>[value:T]
+_stream = <T S>(source:S):>iterable<T> => {
+    let pull = ():>_Item<T>|none => {
+        loop value in source {return _Item<T>[value]}
+        none
+    }
+    iterable<T>[() => lazy loop true {
+        let result = pull()
+        if result is? none break
+        result.value
+    }]
+}

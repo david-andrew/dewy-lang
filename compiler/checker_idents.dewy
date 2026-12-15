@@ -1,4 +1,5 @@
 $runtime_checks
+from p"iterable_parameters.dewy" import (iterable_read IT_LOCAL)
 from p"checker_narrow_writes.dewy" import (narrowed_var)
 
 from p"node_store.dewy" import Node
@@ -92,6 +93,7 @@ xj_read=(l:XJWord):>void=>$unsafe {xj_locals[0].ptr[l].flags=xj_locals[0].ptr[l]
 # enclosing function's when captured, and marked read (LF_UNNARROWED 2048, LF_ALIAS 8,
 # LF_READ 32768).
 xj_local_slow=(n:XJWord l00:XJWord views:bool):>XJWord=>$unsafe {
+    if (XJWord(xj_locals[0].ptr[l00].flags) & IT_LOCAL) not=? 0 {iterable_read(n l00)}
     let l0=l00
     loop XJWord(xj_locals[0].ptr[l0].flags) & 2048 not=? 0 {l0=narrowed_var(l0)}
     let c=xj_context[0]
@@ -120,7 +122,7 @@ xj_local_slow=(n:XJWord l00:XJWord views:bool):>XJWord=>$unsafe {
 xj_local=(n:XJWord l00:XJWord views:bool):>XJWord=>$unsafe {
     let lp=xj_locals[0].ptr + l00
     let fl=XJWord(lp[0].flags)
-    if (fl & 67110920) =? 0 and not views and ident_cold_flags >=? 0 {
+    if (fl & (67110920 | IT_LOCAL)) =? 0 and not views and ident_cold_flags >=? 0 {
         if XJWord(lp[0].owner) =? XJWord(cx_fast_inst) {
             if n not=? xj_assign_root[0] {lp[0].flags=int32<overflow='wrap'>(fl | 32768)}
             xj_nodes[0].ptr[n].sym=int32<overflow='wrap'>(l00)
@@ -216,7 +218,7 @@ xj_ident=(n:XJWord expected:XJWord kind:XJWord ref:XJWord s:XJWord flags:XJWord)
     if kind =? 1 and not xj_ide[0] and (flags & 5) =? 0 {
         let lp=xj_locals[0].ptr + ref
         let fl=XJWord(lp[0].flags)
-        if (fl & 67110920) =? 0 and XJWord(lp[0].owner) =? XJWord(xj_contexts[0].ptr[xj_context[0]].inst) {
+        if (fl & (67110920 | IT_LOCAL)) =? 0 and XJWord(lp[0].owner) =? XJWord(xj_contexts[0].ptr[xj_context[0]].inst) {
             let t=XJWord(lp[0].type)
             if xj_tk_special_p[int64(((xj_types[0].ptr + t) as ptr<uint8>)[0])] =? uint8(0) and not xl_exact_measure[0] {
                 let nhdr=(xj_nodes as ptr<ptr<int64>>)[0]

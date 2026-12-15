@@ -1,4 +1,5 @@
 $runtime_checks
+from p"iterable_parameters.dewy" import (iterable_decl iterable_elem iterable_loop)
 from p"dotted_checks.dewy" import (bc_range_sequence)
 from p"ast_access.dewy" import (ast_note_indirect_fn)
 from p"one_off_errors.dewy" import (error_context error_report)
@@ -432,6 +433,21 @@ ir_dewy_iter_set=(n:int64 id:int64 args0:array<int64> nargs:int64 expected:int64
         let t=arg_type(args 0 0)
         if pending_set_is(t) {pending_set_unsettled_node_error(nodes.ptr[n].pos args[0])}
         add_flag(args[0] NF_CHECKED)
+        if iterable_decl not=? 0 {
+            let source=iterable_loop(n args[0] t)
+            if source not=? 0 {
+                t=source
+                # The formal exposes keys, even when a loop unpacks each one.
+                if is_map_type(t) {
+                    nodes[n]=nodes.ptr[bc_call("__map_keys" args nodes.ptr[n].pos)]
+                    return check_expr(n expected)
+                }
+            }
+            if iterable_elem(t) not=? 0 {
+                nodes[n]=nodes.ptr[bc_method(args[0] "open" [] nodes.ptr[n].pos)]
+                return check_expr(n expected)
+            }
+        }
         if tkind(t) =? 'str_' {
             nodes[n] = nodes.ptr[bc_call("__dewy_grapheme_iter" args nodes.ptr[n].pos)]
         }

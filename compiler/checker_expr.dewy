@@ -1,4 +1,5 @@
 $runtime_checks
+from p"iterable_parameters.dewy" import (iterable_decl iterable_elem iterable_wrap iterable_literal IT_LOCAL)
 from p"narrowing_lifetimes.dewy" import (narrow_after_call narrow_after_expr narrow_any narrow_hooked narrow_watched)
 from p"unresolved_call_names.dewy" import (call_name_unknown)
 from p"binary_operator_checks.dewy" import (binary_rest)
@@ -227,6 +228,10 @@ finish_arg=(a:XEWord pt:XEWord is_mut:bool):>void=>$unsafe {
         xe_nodes[0][a].type=int32<overflow='wrap'>(pt)
         return
     }
+    if iterable_decl not=? 0 and iterable_elem(pt) not=? 0 {
+        iterable_wrap(a pt)
+        return
+    }
     if (XEWord(xe_nodes[0].ptr[a].flags) & 128) =? 0 or xe_nodes[0].ptr[a].type =? 0 {
         check_expr(a pt);
         xe_nodes[0][a].flags=xe_nodes[0].ptr[a].flags | 128
@@ -317,7 +322,7 @@ xe_one_value_in=(a:XEWord stamp:bool):>bool=>$unsafe {
         if is_prim {
             if stamp and hit and lhdr[0] =? 1 and nhdr[0] =? 1 {
                 let fl=XEWord(lp[0].flags)
-                if (fl & 67110920) =? 0 and XEWord(lp[0].owner) =? cinst {
+                if (fl & (67110920 | IT_LOCAL)) =? 0 and XEWord(lp[0].owner) =? cinst {
                     if (fl & 32768) =? 0 and a not=? xj_assign_root[0] {lp[0].flags=int32<overflow='wrap'>(fl | 32768)}
                     an[0].aux=int32<overflow='wrap'>(1)
                     an[0].sym=int32<overflow='wrap'>(ref)
@@ -335,7 +340,7 @@ xe_one_value_in=(a:XEWord stamp:bool):>bool=>$unsafe {
             let nhdr2=(xe_nodes as ptr<ptr<int64>>)[0]
             if nhdr2[0] =? 1 {
                 let fl=XEWord(lp[0].flags)
-                if (fl & 67110920) =? 0 and XEWord(lp[0].owner) =? cinst {
+                if (fl & (67110920 | IT_LOCAL)) =? 0 and XEWord(lp[0].owner) =? cinst {
                     if (fl & 32768) =? 0 and a not=? xj_assign_root[0] {lp[0].flags=int32<overflow='wrap'>(fl | 32768)}
                     let an2=(((nhdr2 as ptr<uint8>) + 24) as ptr<Node>) + a
                     an2[0].aux=int32<overflow='wrap'>(1)
@@ -564,7 +569,7 @@ xe_untyped_slow=(a0:XEWord):>void=>$unsafe {
                 if lhdr not=? (uint64(0) as ptr<int64>) and lhdr[0] =? 1 {
                     let lp=(((lhdr as ptr<uint8>) + 24) as ptr<Local>) + ref
                     let fl=XEWord(lp[0].flags)
-                    if (fl & 67110920) =? 0 and XEWord(lp[0].owner) =? cinst {
+                    if (fl & (67110920 | IT_LOCAL)) =? 0 and XEWord(lp[0].owner) =? cinst {
                         let t=XEWord(lp[0].type)
                         if t <=? XEWord(tb_prim_hi) or XJ_TK_SPECIAL[int64((((((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>) + t) as ptr<uint8>)[0]) & 63] =? uint8(0) {
                             let nhdr=if si >=? floor {nhdr0} else {(xe_nodes as ptr<ptr<int64>>)[0]}
@@ -653,7 +658,7 @@ xe_untyped=(a0:XEWord):>void=>$unsafe {
                     if lhdr not=? (uint64(0) as ptr<int64>) and lhdr[0] =? 1 {
                         let lp=(((lhdr as ptr<uint8>) + 24) as ptr<Local>) + ref
                         let fl=XEWord(lp[0].flags)
-                        if (fl & 67110920) =? 0 and XEWord(lp[0].owner) =? XEWord(cx_fast_inst) {
+                        if (fl & (67110920 | IT_LOCAL)) =? 0 and XEWord(lp[0].owner) =? XEWord(cx_fast_inst) {
                             if (fl & 32768) =? 0 and a0 not=? xj_assign_root[0] {lp[0].flags=int32<overflow='wrap'>(fl | 32768)}
                             let t=XEWord(lp[0].type)
                             if t <=? XEWord(tb_prim_hi) or XJ_TK_SPECIAL[int64((((((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>) + t) as ptr<uint8>)[0]) & 63] =? uint8(0) {
@@ -813,7 +818,7 @@ xe_ident_slow=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
         if lhdr not=? (uint64(0) as ptr<int64>) and lhdr[0] =? 1 {
             let lp=(((lhdr as ptr<uint8>) + 24) as ptr<Local>) + ref
             let fl=XEWord(lp[0].flags)
-            if (fl & 67110920) =? 0 and XEWord(lp[0].owner) =? cinst {
+            if (fl & (67110920 | IT_LOCAL)) =? 0 and XEWord(lp[0].owner) =? cinst {
                 let t=XEWord(lp[0].type)
                 if (t <=? XEWord(tb_prim_hi) or XJ_TK_SPECIAL[int64((((((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>) + t) as ptr<uint8>)[0]) & 63] =? uint8(0)) and not xl_exact_measure[0] {
                     let nhdr=if i >=? floor {nhdr0} else {(xe_nodes as ptr<ptr<int64>>)[0]}
@@ -851,7 +856,7 @@ xe_ident=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
                     let lp=(((lhdr as ptr<uint8>) + 24) as ptr<Local>) + ref
                     if XEWord(lp[0].owner) =? XEWord(cx_fast_inst) {
                         let fl=XEWord(lp[0].flags)
-                        if (fl & 67110920) =? 0 {
+                        if (fl & (67110920 | IT_LOCAL)) =? 0 {
                             if (fl & 32768) =? 0 and n not=? xj_assign_root[0] {
                                 if lhdr[0] not=? 1 {return xe_ident_slow(n expected)}
                                 lp[0].flags=int32<overflow='wrap'>(fl | 32768)
@@ -918,6 +923,7 @@ xe_other=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
                 if grid not=? 0 {return check_expr(grid xl_expected(expected))}
             }
             let ex=expr_literal(n expected xl_expected(expected))
+            if iterable_decl not=? 0 {iterable_literal(n ex)}
             let r=xr_check(n expected ex)
             if r.bypass {return r.type}
             t=r.type
@@ -925,6 +931,7 @@ xe_other=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
         <'record_lit'> => {
             let ex=xl_expected(expected)
             if ex not=? 0 {ex=expr_literal(n expected ex)}
+            if iterable_decl not=? 0 {iterable_literal(n ex)}
             let r=xr_check(n expected ex)
             if r.bypass {return r.type}
             t=r.type

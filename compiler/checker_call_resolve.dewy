@@ -1,4 +1,5 @@
 $runtime_checks
+from p"iterable_parameters.dewy" import (IT_PARAM iterable_decl iterable_reset iterable_elem iterable_match iterable_binds)
 from p"intrinsic_expressions.dewy" import (allocation_dimensions fill_annotated_targ fill_value_check shaped_row_arguments)
 from p"coercion_queries.dewy" import (can_coerce)
 from p"member_receivers.dewy" import (is_dewy_range_type)
@@ -112,6 +113,7 @@ rfc_init_safe_mask=():>void=>$unsafe {
     rfc_safe_mask=m
 }
 rfc_reset=():>void=>$unsafe {
+    iterable_reset()
     rfc_dim_n=0
     rfc_dim_any=false
     rfc_id_zeros=-1
@@ -978,6 +980,10 @@ rfc_resolve_binds=(n:CRWord name:CRWord @cd:Cand expected:CRWord closure:CRWord 
             let a=cd.args.ptr[i]
             if a =? 0 or not ctx_dependent(a) or nodes.ptr[a].kind =? 'hole' {continue}
             let pt:CRWord=subst_partial(decl_infos.ptr[cd.di].sig.params.ptr[i] @cd.binds)
+            if iterable_decl not=? 0 and iterable_elem(pt) not=? 0 {
+                iterable_match(a decl_infos.ptr[cd.di].sig.params.ptr[i] @cd.binds);
+                continue
+            }
             if has_var(pt) and expected not=? 0 and decl_infos.ptr[cd.di].sig.ret not=? 0 {
                 let rb=cd.binds
                 if match_type(CRWord(decl_infos.ptr[cd.di].sig.ret) expected @rb 0) >=? 0 {
@@ -1633,7 +1639,7 @@ resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> 
         if numeric_fill and not decl_infos.ptr[di].sig.generic and not can_coerce(0 decl_infos.ptr[di].sig.ret expected) {continue}
         # (one written argument is a count: the 1-D form, not the dimensions' rest form)
         if nd_count and has_kinds and decl_has_rest(d) {continue}
-        if a0t not=? 0 and not has_kinds and CRWord(decl_infos.ptr[di].sig.params.length) >? a0i {
+        if a0t not=? 0 and not has_kinds and CRWord(decl_infos.ptr[di].sig.params.length) >? a0i and not has_flag(d IT_PARAM) {
             let p0_raw=CRWord(decl_infos.ptr[di].sig.params.ptr[a0i])
             let p0:CRWord=if p0_raw >? tb_prim_hi and types.ptr[p0_raw].kind =? 'var' and types.ptr[p0_raw].ref not=? 0 {prune(p0_raw)} else {p0_raw}
             let pk0_bit=CRU32(1) << (CRU32(((types.ptr + p0) as ptr<uint8>)[0]) & CRU32(31))
@@ -1757,7 +1763,11 @@ resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> 
     let psig:CRWord=if tb_packed_seen and not partial and closure =? 0 {rfc_packed_sig(decl first.args CRWord(first.args.length))} else {0}
     if not positional {remember_sort_key(nodes.ptr[n].pos name args)}
     let has_rest=rest_bundles.length >? 0
-    let f:CRWord=if psig not=? 0 {rfc_packed_inst_slow(decl n @first has_rest psig)} else {0}
+    let f:CRWord=0
+    if iterable_decl not=? 0 and has_flag(decl IT_PARAM) {
+        let base=rest_inst_binds(decl first.args decl_infos.ptr[first.di].sig.params first.binds)
+        f=get_fn_inst(decl iterable_binds(decl first.args base) nodes.ptr[n].pos)
+    } else if psig not=? 0 {f=rfc_packed_inst_slow(decl n @first has_rest psig)}
     if f =? 0 and sntp =? 0 and first.binds.length =? 0 and not has_rest and decl_mono_enabled {
         let mf=CRWord(decl_infos.ptr[first.di].sig.mono_fn)
         if mf >? 0 and fns.ptr[mf].ret not=? 0 {f=mf}

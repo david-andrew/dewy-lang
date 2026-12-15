@@ -445,9 +445,17 @@ every parameter keyword-only. A parameter wrapped in `<>` is position-only: it k
 local name, but `increment = (<value:int>) => value+1` rejects `increment(value=41)`.
 These kinds apply to direct calls of declared functions.
 
-An attached `...rest:C` is a rest parameter: it collects the positional arguments
-the parameters before it leave into its container type `C`, `array<T>` or `set<T>`,
-and the parameters after it are keyword-only. A function has at most one, with no
+A parameter `xs:iterable<T>` borrows a source whose `loop x in xs` yields values
+of type `T`. Arrays, sets, ranges, strings (characters), dictionaries (keys),
+generators, receive handles and user-defined iterators all follow their usual
+loop rules. A generator keeps its cursor. You can loop over `xs` or forward it
+to another iterable parameter. To index, store, capture or return its values,
+collect them with `[loop x in xs x]`.
+
+An attached `...rest:C` takes the positional arguments left by the preceding
+parameters. Its type `C` can be `array<T>`, `set<T>` or `iterable<T>`.
+With `...xs:iterable<T>`, a loop visits the arguments in order, including repeats.
+Parameters after the rest are keyword-only. A function has at most one, with no
 default; with no arguments left it is empty. The type names the container, not the
 element: `...xs:int` is an error that asks for `...xs:array<int>`.
 

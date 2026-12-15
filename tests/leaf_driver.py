@@ -83,6 +83,27 @@ def build_leaf_driver(compiler, release, driver, extra_stems=(), doubles=None, j
             jo_doubles['expr.jo'] = expr + '\njson_ordered_call = (n: int, called: int): return\n'
     if 'main.jo' not in jo_doubles and 'unpack_branches' not in stems:
         jo_doubles.setdefault('unpack_branches.dewy', 'unpack_join=(n:int64 expected:int64):>int64=>expected\n')
+    # Isolated checker drivers have no bundled iteration module or borrowed parameters.
+    if 'main.jo' not in jo_doubles and 'iterable_parameters' not in stems:
+        jo_doubles.setdefault('iterable_parameters.dewy', """
+const IT_LOCAL=134217728
+const IT_PARAM=134217728
+let iterable_decl:int64=0
+iterable_reset=():>void=>{}
+iterable_elem=(t:int64):>int64=>0
+iterable_cost=(a:int64 elem:int64 @binds:array<int64>):>int64=>-1
+iterable_match=(a:int64 pat:int64 @binds:array<int64>):>int64=>-1
+iterable_binds=(d:int64 args:array<int64> base:array<int64>):>array<int64>=>base
+iterable_local=(l:int64 pos:int64 t:int64):>int64=>0
+iterable_read=(n:int64 l:int64):>void=>{}
+iterable_mark=():>int64=>0
+iterable_end=(mark:int64):>void=>{}
+iterable_wrap=(a:int64 pt:int64):>void=>{}
+iterable_loop=(call:int64 n:int64 t:int64):>int64=>0
+iterable_literal=(n:int64 ex:int64):>void=>{}
+iterable_parallel=(call:int64):>void=>{}
+iterable_signature=<T>(d:int64 @sig:T):>void=>{}
+""")
     # These isolated resolver drivers have no nominal error hierarchy.
     if 'main.jo' not in jo_doubles:
         jo_doubles.setdefault('one_off_errors.dewy',
