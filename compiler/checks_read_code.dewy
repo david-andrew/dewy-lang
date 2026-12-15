@@ -3,7 +3,7 @@ from p"checker_type_entries.dewy" import (check_struct_fields)
 from p"checked_expression_nodes.dewy" import (bc_assign bc_bin)
 
 from p"@lib/core/str.jo" import (starts_with)
-from p"@lib/core/rt.jo" import (__str_slice)
+from p"@lib/core/rt.jo" import (__str_cmp __str_slice)
 from p"ast.jo" import (NF_MUT add_flag has_flag kid kid2 mk nkids nkids2 nodes set_list)
 from p"checker_signature.dewy" import (fn_sig)
 from p"checks_builders.dewy" import (bc_block bc_bool bc_call bc_field bc_ident bc_if bc_int bc_let bc_stmt bc_str)
@@ -22,6 +22,7 @@ from p"checker_import_discovery.dewy" import (ensure_bundled_import)
 from p"util.jo" import (files intern name_of pos_file pos_off)
 from p"type_format.dewy" import (tf_refinements_shown)
 from p"diagnostic_exit.dewy" import (fatal)
+from p"checks_text.dewy" import (byte_find)
 
 CodeWord:type=int64<overflow='wrap'>
 # A Dewy parameter's type as an error says it: as written when it holds a contract
@@ -85,9 +86,18 @@ overloads_text=(decls:array<int64> err:string):>string=>$unsafe {
     # said once)
     let shown:array<string>=[]
     let more=false
+    # (in the order they are declared, file by file: the same whichever were loaded first, as in
+    # the editor, which reads the whole prelude. Not those taking the library's own types)
+    let ordered:array<int64>=[]
     loop d in decls {
+        let i=ordered.length
+        loop i >? 0 and overload_before(d ordered[i - 1]) {i -= 1}
+        ordered.insert(d i)
+    }
+    loop d in ordered {
         if starts_with(name_of(CodeWord(nodes.ptr[d].name)) "__") {continue}
         let t=call_text(d)
+        if byte_find(__str_slice(t 1 (t as array<uint8>).length) "__") >=? 0 {continue}
         let seen=false
         loop u in shown {
             if u =? t {seen=true}
@@ -104,6 +114,13 @@ overloads_text=(decls:array<int64> err:string):>string=>$unsafe {
     }
     if more {s="{s} ..."}
     s
+}
+# (a declared before b: by file path, then place in the file)
+overload_before=(a:CodeWord b:CodeWord):>bool=>$unsafe {
+    let pa=files[pos_file(nodes.ptr[a].pos)].path
+    let pb=files[pos_file(nodes.ptr[b].pos)].path
+    if pa not=? pb {return __str_cmp(pa pb) <? 0}
+    pos_off(nodes.ptr[a].pos) <? pos_off(nodes.ptr[b].pos)
 }
 call_text=(d:CodeWord):>string=>$unsafe {
     if caller_dewy() {return dewy_call_text(d)}
