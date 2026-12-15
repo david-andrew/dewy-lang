@@ -1,0 +1,25 @@
+# modes: native native-release
+# A task's `Closed<int64>` reaches its group as `Closed<int64>`, not an erased instance.
+take = (ch:Channel<int64>):>int64 | Closed<int64> | Canceled => {
+    let v = ch.receive or_throw
+    v
+}
+run = ():>int64 | Closed<int64> | OutOfMemory | Canceled => {
+    let ch = channel<int64>(1)
+    ch.close()
+    let group = concurrent {
+        spawn {
+            let v = take(ch) or_throw
+            printl(v)
+        }
+    }
+    group or_throw;
+    1
+}
+main = () => {
+    match run() {
+        <Closed<int64>> => printl("closed int64")
+        n:int64 => printl(n)
+        _ => printl("other")
+    }
+}

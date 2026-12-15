@@ -14,11 +14,33 @@ from p"util.jo" import (name_of)
 TaskFailureWord:type=int64<overflow='wrap'>
 
 # A field-less generic exception's erased instance (`Closed<void>`, errors.jo): the member of
-# `exception` every instance is reported as, since that family lists no generic instance.
+# `exception` that stands for every instance, since that family lists no generic instance.
 nominal_erased=(decl:TaskFailureWord):>TaskFailureWord=>get_struct_inst(decl fill(T_VOID nkids2(decl)))
+# A field-less generic exception's instance, `Closed<Reply>` (errors.jo): `exception`'s union,
+# closed before checking, lists no generic instance, so a task's failure with one travels to
+# its group boxed under its own type (`__task_box_failure`, as a contextual error does), and the
+# group's outcome gives back that instance: a join keeps `Closed<Reply>` as every other type
+# join keeps its payload. O(1) after the instance's fields are checked.
+task_boxed_instance=(member:TaskFailureWord):>bool=>{
+    if member =? T_NONE or not nominal_generic_instance(member) {return false}
+    let si=TaskFailureWord(types[prune(member)].st)
+    check_struct_fields(si)
+    structs[si].nfields =? 0
+}
 
+# A new value of member's erased instance, `Closed<void>` for `Closed<Reply>`: what an open
+# group, whose tasks the checker cannot list, gives for a boxed instance, so its outcome
+# stays within `exception`.
+task_erased_value=(member:TaskFailureWord pos:TaskFailureWord):>TaskFailureWord=>{
+    let si=TaskFailureWord(types[prune(member)].st)
+    let erased=nominal_erased(TaskFailureWord(structs[si].decl))
+    let value=mk('call' pos)
+    struct_ctor(value erased TaskFailureWord(structs[TaskFailureWord(types[erased].st)].decl) [] 0);
+    add_flag(value NF_CHECKED)
+    value
+}
 # The statements reporting a task's failure `vn` (a name), known to hold member, to the group
-# named gn: the value itself; a field-less generic exception's erased instance; `Unsent<T>`'s
+# named gn: the value itself; a field-less generic exception's instance, boxed; `Unsent<T>`'s
 # reason, each of its members reported the same way.
 task_failure_calls=(gn:string vn:string member:TaskFailureWord pos:TaskFailureWord):>array<int64>=>{
     if member =? T_NONE {return [bc_stmt(bc_call("__task_fail" [bc_ident(gn pos) mk('none_lit' pos)] pos) pos)]}
@@ -28,12 +50,8 @@ task_failure_calls=(gn:string vn:string member:TaskFailureWord pos:TaskFailureWo
         return [bc_stmt(bc_call("__task_fail" [bc_ident(gn pos) value] pos) pos)]
     }
     let si=TaskFailureWord(types[prune(member)].st)
-    check_struct_fields(si)
-    if structs[si].nfields =? 0 {
-        let erased=nominal_erased(TaskFailureWord(structs[si].decl))
-        let value=mk('call' pos)
-        struct_ctor(value erased TaskFailureWord(structs[TaskFailureWord(types[erased].st)].decl) [] 0);
-        add_flag(value NF_CHECKED)
+    if task_boxed_instance(member) {
+        let value=bc_call("__task_box_failure" [bc_ident(vn pos) bc_int(member pos)] pos)
         return [bc_stmt(bc_call("__task_fail" [bc_ident(gn pos) value] pos) pos)]
     }
     let reason:TaskFailureWord=0
@@ -65,13 +83,12 @@ task_failure_calls=(gn:string vn:string member:TaskFailureWord pos:TaskFailureWo
 }
 
 # The values task_failure_calls reports for a task's failure member, as types: what a group's
-# first failure can hold because of it (the member; a field-less generic exception's erased
-# instance; `Unsent<T>`'s reason's exception members, each mapped the same way).
+# first failure can hold because of it (the member, a field-less generic exception's instance
+# among them; `Unsent<T>`'s reason's exception members, each mapped the same way).
 task_failure_types=(member:TaskFailureWord):>array<int64>=>{
     if member =? T_NONE or not nominal_generic_instance(member) {return [member]}
+    if task_boxed_instance(member) {return [member]}
     let si=TaskFailureWord(types[prune(member)].st)
-    check_struct_fields(si)
-    if structs[si].nfields =? 0 {return [nominal_erased(TaskFailureWord(structs[si].decl))]}
     let reason:TaskFailureWord=0
     loop i in [0..TaskFailureWord(structs[si].nfields)) {
         let index=TaskFailureWord(structs[si].fields) + i

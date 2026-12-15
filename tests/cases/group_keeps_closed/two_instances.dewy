@@ -1,0 +1,39 @@
+# modes: native native-release
+# Two tasks closed on channels of different types: the outcome tells them apart.
+take_int = (ch:Channel<int64>):>int64 | Closed<int64> | Canceled => {
+    let v = ch.receive or_throw
+    v
+}
+take_text = (ch:Channel<string>):>string | Closed<string> | Canceled => {
+    let v = ch.receive or_throw
+    v
+}
+run = (which:int64):>void | Closed<int64> | Closed<string> | Unsent<int64> | Unsent<string> | OutOfMemory | Canceled => {
+    let a = channel<int64>(1)
+    let b = channel<string>(1)
+    if which =? 0 {a.close()} else {a.send(1) or_throw}
+    if which =? 1 {b.close()} else {b.send("x") or_throw}
+    let group = concurrent {
+        spawn {
+            let v = take_int(a) or_throw
+            printl(v)
+        }
+    }
+    group or_throw;
+    let second = concurrent {
+        spawn {
+            let s = take_text(b) or_throw
+            printl(s)
+        }
+    }
+    second or_throw;
+}
+main = () => {
+    loop which in [0..2) {
+        match run(which) {
+            <Closed<int64>> => printl("closed int64")
+            <Closed<string>> => printl("closed string")
+            _ => printl("other")
+        }
+    }
+}

@@ -10,7 +10,8 @@ from p"types.jo" import (T_BOOL T_MATH_INT T_NONE T_VOID prune struct_targ struc
 from p"expr.jo" import (last_checked)
 from p"policy_value_queries.dewy" import (setting_value_target)
 from p"task_group_outcomes.dewy" import (GroupUses group_check_open group_open group_uses)
-from p"task_failure_values.dewy" import (task_failure_calls task_failure_types)
+from p"task_failure_values.dewy" import (task_boxed_instance task_erased_value task_failure_calls task_failure_types)
+from p"errors.jo" import (nominal_parent)
 from p"select_checks.dewy" import (select_call select_check queue_payload_clash)
 from p"checks_builders.dewy" import (bc_block bc_call bc_field bc_ident bc_int bc_let bc_stmt bc_str)
 from p"checker_expr.dewy" import (check_expr)
@@ -253,7 +254,7 @@ concurrency_report=(n:TaskWord args:array<int64>):>int64=>$unsafe {
     else {statements.push(bc_let(vn value pos))}
     loop member in members {
         if not exception_member(member) {continue}
-        # (the family holds no generic instance: `Closed<T>` reports its erased instance,
+        # (the family holds no generic instance: `Closed<T>` reports its own instance boxed,
         # `Unsent<T>` its reason, errors.jo)
         let calls=task_failure_calls(gn vn member pos)
         if members.length =? 1 {loop c in calls {statements.push(c);}}
@@ -284,6 +285,7 @@ concurrency_outcome=(n:TaskWord args:array<int64> expected:TaskWord):>int64=>$un
     let uses=GroupUses[]
     group_uses(block TaskWord(nodes.ptr[group].sym) @uses)
     let complete=uses.complete
+    let erased:dict<int64 bool>=[]
     let members:array<int64>=[T_BOOL TaskWord(syms[universe[intern("Canceled")]].ref) TaskWord(syms[universe[intern("OutOfMemory")]].ref)]
     if complete {
         let seen:dict<int64 bool>=[]
@@ -309,6 +311,15 @@ concurrency_outcome=(n:TaskWord args:array<int64> expected:TaskWord):>int64=>$un
             if m =? T_BOOL or exception_member(m) {members.push(m)}
         }
         loop [m _] in error_context {members.push(m)}
+        # (any field-less generic instance a task may report, boxed, gives its erased instance,
+        # a member of `exception`: group_check_open rejects a spawn reporting one made after
+        # this join to it)
+        loop [m _] in nominal_parent {
+            if task_boxed_instance(m) and not members.contains(m) {
+                members.push(m)
+                erased[m]=true
+            }
+        }
     }
     # (none tested first, outermost: the other branches' union, then made optional)
     let ordered:array<int64>=[]
@@ -324,7 +335,7 @@ concurrency_outcome=(n:TaskWord args:array<int64> expected:TaskWord):>int64=>$un
         nodes.ptr[condition].a=int32(bc_ident(name pos))
         nodes.ptr[condition].b=int32(type_node_of(member pos))
         let picked=if member =? T_NONE {mk('none_lit' pos)} else {bc_ident(name pos)}
-        if error_context.has(member) {
+        if error_context.has(member) or task_boxed_instance(member) {
             let boxed=mk('tname' pos)
             nodes.ptr[boxed].name=int32(intern("__TaskFailure"))
             nodes.ptr[condition].b=int32(boxed)
@@ -332,11 +343,14 @@ concurrency_outcome=(n:TaskWord args:array<int64> expected:TaskWord):>int64=>$un
             nodes.ptr[tagged].a=int32(condition)
             nodes.ptr[tagged].b=int32(bc_bin('eq' bc_field(bc_ident(name pos) "tag" pos) bc_int(member pos) pos))
             condition=tagged
-            picked=bc_call("__task_unbox_failure" [bc_ident(name pos)] pos)
-            let typed=mk('typeapply' pos)
-            nodes.ptr[typed].a=nodes.ptr[picked].a
-            set_list(typed [type_node_of(member pos)])
-            nodes.ptr[picked].a=int32(typed)
+            if erased.has(member) {picked=task_erased_value(member pos)}
+            else {
+                picked=bc_call("__task_unbox_failure" [bc_ident(name pos)] pos)
+                let typed=mk('typeapply' pos)
+                nodes.ptr[typed].a=nodes.ptr[picked].a
+                set_list(typed [type_node_of(member pos)])
+                nodes.ptr[picked].a=int32(typed)
+            }
         }
         let branch=mk('if_' pos)
         nodes.ptr[branch].a=int32(condition)

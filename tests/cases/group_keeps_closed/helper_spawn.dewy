@@ -1,0 +1,16 @@
+# modes: native native-release
+# A task a helper spawns into the group reports its own `Closed<int64>` too.
+take = (ch:Channel<int64>):>int64 | Closed<int64> | Canceled => {
+    let v = ch.receive or_throw
+    v
+}
+launch = (ch:Channel<int64> g:TaskGroup):>void => { spawn(g) take(ch) }
+main = () => {
+    let ch = channel<int64>(1)
+    ch.close()
+    let outcome = concurrent jobs { launch(ch jobs) }
+    match outcome {
+        <Closed<int64>> => printl("closed int64")
+        _ => printl("other")
+    }
+}

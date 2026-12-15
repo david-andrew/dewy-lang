@@ -10,6 +10,7 @@ from p"type_ops.dewy" import dt
 from p"types.jo" import types
 from p"diagnostic_exit.dewy" import fatal
 from p"one_off_errors.dewy" import error_context
+from p"task_failure_values.dewy" import task_boxed_instance
 from p"lower_races.dewy" import local_literal_fn
 from p"util.jo" import (name_of pos_in_lib)
 
@@ -187,7 +188,7 @@ group_accepts=(arg:GroupWord shape:GroupWord @origins:GroupOrigins):>bool=>$unsa
 }
 
 group_check_open=():>void=>$unsafe {
-    if first_open_limit =? 0 or error_context.length =? 0 {return}
+    if first_open_limit =? 0 {return}
     let origins=GroupOrigins[]
     loop n in concurrency_tasks {
         let f=GroupWord(nodes.ptr[n].sym)
@@ -195,7 +196,7 @@ group_check_open=():>void=>$unsafe {
         let d=GroupWord(fns.ptr[f].decl)
         if d <=? 0 or name_of(GroupWord(nodes.ptr[d].name)) not=? "__task_spawn" {continue}
         loop m in value_members(fns.ptr[f].targs[0]) {
-            if m <? first_open_limit or not error_context.has(m) {continue}
+            if m <? first_open_limit or not (error_context.has(m) or task_boxed_instance(m)) {continue}
             if not group_accepts(kid(n 0) m @origins) {
                 fatal(nodes.ptr[n].pos "this spawn can report {dt(m)} to a group with an indirect writer: include the error shape in the joining function's declared result, or pass the group directly to the spawning helper")
             }

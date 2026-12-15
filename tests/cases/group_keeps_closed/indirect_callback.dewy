@@ -1,0 +1,18 @@
+# modes: native native-release
+# A group whose spawner is a function value lists no task: its outcome is `exception`'s
+# union, which holds the erased `Closed`, matched by the bare name.
+run = (f:<(g:TaskGroup):>void>):>bool | exception => concurrent g { f(g) }
+take = (ch:Channel<int64>):>int64 | Closed<int64> | Canceled => {
+    let v = ch.receive or_throw
+    v
+}
+let shared = channel<int64>(1)
+submit = (g:TaskGroup):>void => { spawn(g) take(shared) }
+main = () => {
+    shared.close()
+    let outcome = run(@submit)
+    match outcome {
+        <Closed> => printl("closed")
+        _ => printl("other")
+    }
+}
