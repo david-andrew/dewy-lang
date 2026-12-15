@@ -3996,10 +3996,13 @@ fc_match=(n:CaptureWord @s:FactState):>int64=>$unsafe {
 }
 fc_break_continue=(n:CaptureWord @s:FactState is_break:bool):>int64=>$unsafe {
     if n <? -999999 {return fc_break_continue(n @s is_break)}
-    if fact_pending_defers >? 0 {fact_forget(@s n 'write' true)}
+    let level=CaptureWord(fact_loops.length) - 1 - CaptureWord(nodes.ptr[n].ival)
+    # A jump runs the defers of the scopes it leaves: those inside its loop, pending past
+    # the count the loop's body began with (a group's join around the loop stays pending).
+    let crossed=if level >=? 0 {CaptureWord(fact_pending_defers) >? CaptureWord(capture_loops[0].ptr[level].defers)} else {fact_pending_defers >? 0}
+    if crossed {fact_forget(@s n 'write' true)}
     # (the jump drops the crossed scopes' owners: at most the function's)
     if ownership_fact_cleanup and s.live {fact_drop_forget(@s n fact_drop_exit(fact_owner))}
-    let level=CaptureWord(fact_loops.length) - 1 - CaptureWord(nodes.ptr[n].ival)
     if level >=? 0 {
         if is_break and ft_back_only() and nodes.ptr[n].ival =? 0 {
             s.live=false

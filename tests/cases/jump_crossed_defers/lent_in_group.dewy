@@ -1,0 +1,18 @@
+# modes: native native-release
+# The counter lent with `@` inside the group body.
+lower = (@n:int64):>void => {n = n - 5}
+drain = (xs:array<int64?> ch:Channel<int64>):>void => {
+    let next:int64 = 0
+    concurrent {
+        spawn { ch.send(1) or_throw; ch.close() }
+        loop v in ch {
+            loop next <? xs.length {
+                let ready = xs[next]
+                if ready is? none break
+                next += 1
+            }
+            lower(@next)
+        }
+    }
+}
+main = () => drain([1 2 none 4] channel<int64>(1))

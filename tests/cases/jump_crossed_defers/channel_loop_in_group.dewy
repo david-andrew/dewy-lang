@@ -1,0 +1,19 @@
+# modes: native native-release
+# A group's join is a defer around its body; a break out of a loop inside the body does not
+# run it, so the counter keeps what the loop proved.
+drain = (xs:array<int64?> ch:Channel<int64>):>int64 => {
+    let next:int64 = 0
+    concurrent {
+        spawn { ch.send(1) or_throw; ch.send(2) or_throw; ch.close() }
+        loop v in ch {
+            loop next <? xs.length {
+                let ready = xs[next]
+                if ready is? none break
+                next += 1
+            }
+            if next <? xs.length and v =? 1 {next += 1}
+        }
+    }
+    next
+}
+main = () => printl(drain([1 2 none 4] channel<int64>(1)))

@@ -1,0 +1,18 @@
+# modes: native native-release
+# An unpacking store after the inner loop.
+drain = (xs:array<int64?> ch:Channel<int64>):>void => {
+    let next:int64 = 0
+    let low:int64 = -2
+    concurrent {
+        spawn { ch.send(1) or_throw; ch.close() }
+        loop v in ch {
+            loop next <? xs.length {
+                let ready = xs[next]
+                if ready is? none break
+                next += 1
+            }
+            [next low] = [low next]
+        }
+    }
+}
+main = () => drain([1 2 none 4] channel<int64>(1))
