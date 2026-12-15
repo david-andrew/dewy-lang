@@ -2,7 +2,7 @@ from p"directives.jo" import (dir_code_any dir_code_owner)
 $runtime_checks
 from p"proof_check.dewy" import (proof_check proof_record_entry)
 
-from p"lower_primitives.dewy" import (e_daddr e_gaddr global_addr_off ident_simd_ro_off rt rt_global str_data)
+from p"lower_primitives.dewy" import (e_daddr e_gaddr global_addr_off ident_simd_ro_off ident_simd_ro_sz rt rt_global str_data)
 from p"lower_closures.dewy" import (env_layout)
 from p"node_store.dewy" import (NK node_aux2)
 from p"checker_state.dewy" import (SK local_set_vreg local_vreg prelude_sym)
@@ -279,7 +279,15 @@ lower_inst=(lf:LFnWord f:LFnWord):>void=>$unsafe {
                 let tbl=e_daddr(ident_simd_ro_off)
                 let result=vreg(VI)
                 let mode:LFnWord=if dname =? lx_ident_len16_id {5} else if dname =? dx_ident_len16_id {4} else {6}
-                emit('findbyte' VI result 0 1 tbl mode);
+                if (mode =? 4 or mode =? 5) and want_cpu_flag and ident_simd_ro_sz >=? 128 {
+                    e_if(rt_global("__cpu_avx2"));
+                    emit('findbyte' VI result 0 1 tbl mode + 4);
+                    e_else();
+                    emit('findbyte' VI result 0 1 tbl mode);
+                    e_end();
+                } else {
+                    emit('findbyte' VI result 0 1 tbl mode);
+                }
                 e_ret(result);
                 return
             }

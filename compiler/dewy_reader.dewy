@@ -220,6 +220,46 @@ const RD_EXPR_MODE:array<uint8 length=256>=[
       0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0 \
       0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0
 ]
+# Intersection-scan token class indexed by frozen DewyToken ordinal (0..125):
+# 1=lparen, 2=lbrack/lbrace, 3=rparen/rbrack/rbrace, 4=langle, 5=rangle, 6=amp, 7=pipe, 8=shr/shr_assign, 9=angle_assign.
+const RD_INTERSECT:array<uint8 length=256>=[
+      0   1   3   2   3   2   3   4   5   0   0   0   0   0   0   0 \
+      0   0   0   0   6   7   0   0   0   0   0   0   0   0   0   0 \
+      0   0   0   8   0   0   0   0   0   0   0   0   0   0   0   0 \
+      0   0   0   0   8   0   0   0   9   0   0   0   0   0   0   0 \
+      0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0 \
+      0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0 \
+      0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0 \
+      0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0 \
+      0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0 \
+      0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0 \
+      0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0 \
+      0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0 \
+      0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0 \
+      0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0 \
+      0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0 \
+      0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0
+]
+# Fact-result lookahead token class indexed by frozen DewyToken ordinal (0..125):
+# 1=none, 2=lparen/lbrack/langle, 3=rparen/rbrack/rangle, 4=function/lbrace/assign/returns/semi/kw_const/kw_let, 5=amp.
+const RD_FACT_RES:array<uint8 length=256>=[
+      1   2   3   2   3   4   0   2   3   0   0   0   4   4   0   0 \
+      0   0   0   0   5   0   0   0   0   0   0   0   0   0   0   0 \
+      0   0   0   0   0   4   4   0   0   0   0   0   0   0   0   0 \
+      0   0   0   0   0   0   0   0   0   0   0   0   0   4   4   0 \
+      0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0 \
+      0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0 \
+      0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0 \
+      0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0 \
+      0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0 \
+      0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0 \
+      0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0 \
+      0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0 \
+      0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0 \
+      0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0 \
+      0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0 \
+      0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0
+]
 const RD_HEX:array<int8 length=256>=[
     -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 \
     -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 \
@@ -6807,25 +6847,26 @@ rd_dc_fact_result_next=(@reader_ctx:ParserContext):>bool=>$unsafe {
     let depth:int64<overflow='wrap'>=0
     let p=reader_ctx.tokens.ptr + reader_ctx.at
     loop true {
-        let s=p[0].symbol
-        if s =? 'none' {
+        let ord:uint8=(p as ptr<uint8>)[26 + (size_of<DewyToken> >> 1)]
+        let cls:uint8=RD_FACT_RES[ord]
+        if cls =? uint8(1) {
             let k=p[0].kind
-            if depth =? 0 and k =? 'boolean' {return true}
-            if k =? 'eof' or (depth =? 0 and k =? 'metatag') {return false}
-        } else if s =? 'lparen' or s =? 'lbrack' or s =? 'langle' {
-            depth += 1
-        } else if s =? 'rparen' or s =? 'rbrack' or s =? 'rangle' {
-            if depth =? 0 {return false}
-            depth -= 1
-        } else if depth =? 0 {
-            if s =? 'function' or s =? 'lbrace' or s =? 'assign' or s =? 'returns' or s =? 'semi' or s =? 'kw_const' or s =? 'kw_let' {
-                return false
+            if k not=? 'identifier' {
+                if depth =? 0 and k =? 'boolean' {return true}
+                if k =? 'eof' or (depth =? 0 and k =? 'metatag') {return false}
             }
-            if s =? 'amp' and p[1].symbol =? 'langle' {
-                return true
+        } else if cls not=? uint8(0) {
+            if cls =? uint8(2) {
+                depth += 1
+            } else if cls =? uint8(3) {
+                if depth =? 0 {return false}
+                depth -= 1
+            } else if depth =? 0 {
+                if cls =? uint8(4) {return false}
+                if p[1].symbol =? 'langle' {return true}
             }
         }
-        p=p + 1
+        p = p + 1
     }
     false
 }
@@ -6929,7 +6970,7 @@ rd_dc_flow=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$unsafe
             return 0
         }
         # (`loop { ... }` then a new line: the block is the condition and the next line the body)
-        if (((((braced and (node_op(reader_nodes[head].op_ext) =? 4)) and (reader_nodes[int64<overflow='wrap'>(reader_nodes[head].a)].kind =? 'block')) and (reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) - 1)].symbol =? 'rbrace')) and reader_ctx.tokens[reader_ctx.at].newline) and dn_can_start(@reader_ctx.tokens reader_ctx.at)) {
+        if (((((braced and (node_op(reader_nodes.ptr[head].op_ext) =? 4)) and (reader_nodes.ptr[int64<overflow='wrap'>(reader_nodes.ptr[head].a)].kind =? 'block')) and (reader_ctx.tokens.ptr[(int64<overflow='wrap'>(reader_ctx.at) - 1)].symbol =? 'rbrace')) and reader_ctx.tokens.ptr[reader_ctx.at].newline) and dn_can_start(@reader_ctx.tokens reader_ctx.at)) {
             rd_dc_loop_body_warning(@reader_ctx);
         }
     }
@@ -6949,7 +6990,7 @@ rd_dc_flow=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$unsafe
         if (rd_dn_peek(@reader_ctx) =? 'colon') {
             return rd_dc_colon_body(@reader_ctx @reader_nodes token)
         }
-        reader_nodes[n].a = int32<overflow='wrap'>(condition)
+        reader_nodes.ptr[n].a = int32<overflow='wrap'>(condition)
         # (`if $target.os =? "windows" a else b`: one arm is compiled, dw_flow's dw_target_condition)
         if (reader_ctx.reader.dc_targets_made >? 0) {
             fold = rd_dc_target_fold(@reader_ctx @reader_nodes condition)
@@ -6980,7 +7021,7 @@ rd_dc_flow=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$unsafe
     if unbraced_body and body_tok.newline and (rd_dn_peek(@reader_ctx) not=? 'kw_else') {
         rd_dc_indent_habit(@reader_ctx token body_tok reader_ctx.tokens.ptr[reader_ctx.at]);
     }
-    reader_nodes[n].b = int32<overflow='wrap'>(body)
+    reader_nodes.ptr[n].b = int32<overflow='wrap'>(body)
     let alternative:int64=0
     let rest:int64=0
     let rest_live:bool=true
@@ -6994,7 +7035,8 @@ rd_dc_flow=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$unsafe
                 rd_dc_habit_warn(@reader_ctx rd_mkpos(reader_ctx.file else_tok.start) "this `else` attaches to the inner `if`, not the outer `if` it aligns with: wrap the outer `if` body in `\{ ... }` to attach `else` to the outer `if`, or indent `else` to match the inner `if` to keep this meaning");
             }
         }
-        if ((rd_dn_peek(@reader_ctx) =? 'kw_if') or (rd_dn_peek(@reader_ctx) =? 'kw_match')) {
+        let next_s=rd_dn_peek(@reader_ctx)
+        if ((next_s =? 'kw_if') or (next_s =? 'kw_match')) {
             let rest_at:int64=reader_ctx.at
             let saved_dropping:int64=reader_ctx.reader.dc_dropping
             if (fold =? 1) {
@@ -7007,13 +7049,13 @@ rd_dc_flow=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$unsafe
             }
             rest_live = (reader_ctx.reader.dc_live_at =? rest_at)
             # (a folded chain's value is its compiled arm's body, a block itself: dw_flow)
-            if (reader_nodes[rest].kind =? 'block') {
+            if (reader_nodes.ptr[rest].kind =? 'block') {
                 alternative = rest
             }
             else {
                 alternative = node_mk(@reader_nodes 'block' pos)
                 rd_add_flag(@reader_nodes alternative NF_UNSCOPED);
-                reader_nodes[alternative].op_ext=node_with_aux2(reader_nodes[alternative].op_ext 1794)
+                reader_nodes.ptr[alternative].op_ext=node_with_aux2(reader_nodes.ptr[alternative].op_ext 1794)
                 node_set_list_1(@reader_nodes @reader_ctx.stores.lists[0] alternative rd_dc_flow_stmt(@reader_nodes rest));
             }
         }
@@ -7031,14 +7073,14 @@ rd_dc_flow=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$unsafe
                 rd_dc_indent_habit(@reader_ctx reader_ctx.tokens.ptr[else_at] alt_tok reader_ctx.tokens.ptr[reader_ctx.at]);
             }
         }
-        reader_nodes[n].c = int32<overflow='wrap'>(alternative)
+        reader_nodes.ptr[n].c = int32<overflow='wrap'>(alternative)
     }
     if (fold >=? 0) {
         # (the arms left out are read, never checked: the names they use are noted)
         let value:int64=0
         # (a false test's names too: dw_target_splice notes the whole arm)
         if ((fold =? 0) or (reader_ctx.reader.dc_dropping >? 0)) {
-            rd_dc_target_dropped(@reader_ctx @reader_nodes int64<overflow='wrap'>(reader_nodes[n].a));
+            rd_dc_target_dropped(@reader_ctx @reader_nodes int64<overflow='wrap'>(reader_nodes.ptr[n].a));
         }
         if (fold =? 1) {
             if (alternative not=? 0) {
@@ -7049,7 +7091,7 @@ rd_dc_flow=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$unsafe
         else {
             rd_dc_target_dropped(@reader_ctx @reader_nodes body);
             if (rest not=? 0) {
-                if (reader_nodes[rest].kind =? 'match_') {
+                if (reader_nodes.ptr[rest].kind =? 'match_') {
                     return 0
                 }
                 value = rest
@@ -7069,29 +7111,30 @@ rd_dc_flow=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$unsafe
         reader_ctx.reader.dc_live_at = (-1)
     }
     if (head not=? 0) {
+        let np=reader_nodes.ptr
         if (alternative not=? 0) {
-            reader_nodes[n].kind = 'loopx'
-            reader_nodes[n].a = int32<overflow='wrap'>(head)
+            np[n].kind = 'loopx'
+            np[n].a = int32<overflow='wrap'>(head)
         }
-        else if (node_op(reader_nodes[head].op_ext) =? 1) {
-            reader_nodes[n].kind = 'for_'
-            reader_nodes[n].a = reader_nodes[head].a
+        else if (node_op(np[head].op_ext) =? 1) {
+            np[n].kind = 'for_'
+            np[n].a = np[head].a
             if rd_has_flag(@reader_nodes head NF_MUT) {
                 rd_add_flag(@reader_nodes n NF_MUT);
             }
-            if rd_has_flag(@reader_nodes head NF_AT) or reader_ctx.stores.host[0].g_dewy_live_sources_has(int64<overflow='wrap'>(reader_nodes[head].a)) {
+            if rd_has_flag(@reader_nodes head NF_AT) or reader_ctx.stores.host[0].g_dewy_live_sources_has(int64<overflow='wrap'>(np[head].a)) {
                 rd_add_flag(@reader_nodes n NF_AT);
             }
-            reader_nodes[n].list = reader_nodes[head].list
-            reader_nodes[n].nlist = reader_nodes[head].nlist
+            np[n].list = np[head].list
+            np[n].nlist = np[head].nlist
         }
-        else if (node_op(reader_nodes[head].op_ext) =? 4) {
-            reader_nodes[n].kind = 'while_'
-            reader_nodes[n].a = reader_nodes[head].a
+        else if (node_op(np[head].op_ext) =? 4) {
+            np[n].kind = 'while_'
+            np[n].a = np[head].a
         }
         else {
-            reader_nodes[n].kind = 'loopx'
-            reader_nodes[n].a = int32<overflow='wrap'>(head)
+            np[n].kind = 'loopx'
+            np[n].a = int32<overflow='wrap'>(head)
         }
     }
     reader_ctx.depth = (int64<overflow='wrap'>(reader_ctx.depth) - 1)
@@ -7962,7 +8005,7 @@ rd_dc_function_literal=(@reader_ctx:ParserContext @reader_nodes:array<Node> name
             reader_ctx.stores.host[0].g_proof_decls_item_set(n predicate)
             rd_add_flag(@reader_nodes n NF_VOID);
         }
-        else if not (rtok_kind =? 'identifier' and (rtok_p[1].symbol =? 'function' or rtok_p[1].symbol =? 'lbrace')) and rd_dc_fact_result_next(@reader_ctx) {
+        else if not (rtok_kind =? 'identifier' and (rtok_p[1].symbol =? 'function' or rtok_p[1].symbol =? 'lbrace' or (rtok_p[1].symbol =? 'langle' and rtok_p[2].kind =? 'identifier' and rtok_p[3].symbol =? 'rangle' and (rtok_p[4].symbol =? 'function' or rtok_p[4].symbol =? 'lbrace')) or (rtok_p[1].symbol =? 'pipe' and rtok_p[2].kind =? 'identifier' and (rtok_p[3].symbol =? 'function' or rtok_p[3].symbol =? 'lbrace')))) and rd_dc_fact_result_next(@reader_ctx) {
             let result:int64=rd_dc_fact_result(@reader_ctx @reader_nodes n)
             if (result =? 0) {
                 return 0
@@ -9196,56 +9239,93 @@ rd_dc_intersection_next=(@reader_ctx:ParserContext):>bool=>$unsafe {
     if start >=? tlen {return false}
     let s0=tp[start].symbol
     if s0 =? 'langle' or s0 =? 'lparen' or s0 =? 'pipe' {return false}
+    if s0 =? 'none' and start + 1 <? tlen and tp[start + 1].newline {return false}
     let depth:int64<overflow='wrap'>=0
     let angles:int64<overflow='wrap'>=0
     let k:int64<overflow='wrap'>=start
     let found:bool=false
     loop (k <? tlen) {
+        if depth >? 0 {
+            loop (k <? tlen and depth >? 0) {
+                let tk=tp + k
+                let ord:uint8=(tk as ptr<uint8>)[26 + (size_of<DewyToken> >> 1)]
+                let cls:uint8=RD_INTERSECT[ord]
+                if cls =? uint8(0) {
+                    if ord =? uint8(0) and tk[0].kind =? 'eof' {return found}
+                } else if cls <=? uint8(2) {
+                    depth += 1
+                } else if cls =? uint8(3) {
+                    depth -= 1
+                } else if cls =? uint8(4) {
+                    depth += 1
+                    angles += 1
+                } else if cls =? uint8(5) {
+                    if angles >? 0 {
+                        depth -= 1
+                        angles -= 1
+                    }
+                } else if cls =? uint8(8) {
+                    if not tk[0].space and angles >=? 2 {
+                        depth -= 2
+                        angles -= 2
+                    }
+                } else if cls =? uint8(9) {
+                    if not tk[0].space and angles >=? 1 {
+                        depth -= 1
+                        angles -= 1
+                    }
+                }
+                k += 1
+            }
+            if k >=? tlen {break}
+        }
         let tk=tp + k
-        if ((tk[0].kind =? 'eof') or (((k >? start) and (depth =? 0)) and tk[0].newline)) {
+        let ord:uint8=(tk as ptr<uint8>)[26 + (size_of<DewyToken> >> 1)]
+        if (ord =? uint8(0) and tk[0].kind =? 'eof') or (k >? start and depth =? 0 and tk[0].newline) {
             break
         }
-        let symbol:DewyToken=tk[0].symbol
-        # (`All & (Png | Gif)`: an intersection of unions, an alias)
-        if ((depth =? 0) and ((symbol =? 'lparen') or (symbol =? 'pipe'))) {
-            return false
-        }
-        # (`int<(>=? 0)> & int<(<? 10)>`: refined types meet in a type, not a record)
-        if depth =? 0 and tk[0].kind =? 'identifier' and k + 2 <? tlen and tp[k + 1].symbol =? 'langle' and (tp[k + 2].symbol =? 'lparen' or rd_dc_scalar_name(@reader_ctx int64(tk[0].name))) {
-            return false
-        }
-        if ((symbol =? 'lparen') or (symbol =? 'lbrack')) or (symbol =? 'lbrace') {
-            depth = depth + 1
-        }
-        else if ((symbol =? 'rparen') or (symbol =? 'rbrack')) or (symbol =? 'rbrace') {
-            depth = depth - 1
-        }
-        else if symbol =? 'langle' {
-            depth = depth + 1
-            angles = angles + 1
-        }
-        else if symbol =? 'rangle' {
-            if angles >? 0 {
-                depth = depth - 1
-                angles = angles - 1
-            }
-        }
-        else if (symbol =? 'shr' or symbol =? 'shr_assign') and not tk[0].space and angles >=? 2 {
-            depth = depth - 2
-            angles = angles - 2
-        }
-        else if symbol =? 'angle_assign' and not tk[0].space and angles >=? 1 {
-            depth = depth - 1
-            angles = angles - 1
-        }
-        else if ((depth =? 0) and (symbol =? 'amp')) {
-            if k =? start + 1 and tp[k + 1].symbol =? 'lbrack' and rd_name_of(@reader_ctx int64(tp[start].name)) =? "error" {return false}
-            if (tp[k + 1].symbol =? 'tilde') {
+        let cls:uint8=RD_INTERSECT[ord]
+        if depth =? 0 {
+            if cls =? uint8(1) or cls =? uint8(7) {
                 return false
             }
-            found = true
+            if ord =? uint8(0) and tk[0].kind =? 'identifier' and k + 2 <? tlen and tp[k + 1].symbol =? 'langle' and (tp[k + 2].symbol =? 'lparen' or rd_dc_scalar_name(@reader_ctx int64(tk[0].name))) {
+                return false
+            }
+            if cls =? uint8(6) {
+                if k =? start + 1 and tp[k + 1].symbol =? 'lbrack' and rd_name_of(@reader_ctx int64(tp[start].name)) =? "error" {return false}
+                if tp[k + 1].symbol =? 'tilde' {return false}
+                found = true
+                k += 1
+                continue
+            }
         }
-        k = k + 1
+        if cls not=? uint8(0) {
+            if cls <=? uint8(2) {
+                depth += 1
+            } else if cls =? uint8(3) {
+                depth -= 1
+            } else if cls =? uint8(4) {
+                depth += 1
+                angles += 1
+            } else if cls =? uint8(5) {
+                if angles >? 0 {
+                    depth -= 1
+                    angles -= 1
+                }
+            } else if cls =? uint8(8) {
+                if not tk[0].space and angles >=? 2 {
+                    depth -= 2
+                    angles -= 2
+                }
+            } else if cls =? uint8(9) {
+                if not tk[0].space and angles >=? 1 {
+                    depth -= 1
+                    angles -= 1
+                }
+            }
+        }
+        k += 1
     }
     found
 }
@@ -9555,60 +9635,72 @@ rd_dc_last_kind=(@reader_ctx:ParserContext @reader_nodes:array<Node> block:int64
 }
 
 rd_dc_lazy_body=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$unsafe {
-    if (reader_ctx.tokens[reader_ctx.at].kind =? 'lazy_body') {
-        let t:DewyLexeme=reader_ctx.tokens[reader_ctx.at]
-        let b:int64=node_mk(@reader_nodes 'block' rd_mkpos(reader_ctx.file t.start))
-        reader_nodes[b].op_ext=node_with_aux2(reader_nodes[b].op_ext DC_LAZY_SPAN)
-        reader_nodes[b].ival = t.start
-        reader_ctx.reader.dc_lazy_span_end[b] = t.stop
-        reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
+    let start:int64<overflow='wrap'>=reader_ctx.at
+    let tp=reader_ctx.tokens.ptr
+    let t0=tp + start
+    if (t0[0].kind =? 'lazy_body') {
+        let tstart:int64=t0[0].start
+        let tstop:int64=t0[0].stop
+        let b:int64=node_mk(@reader_nodes 'block' rd_mkpos(reader_ctx.file tstart))
+        let bn=reader_nodes.ptr + b
+        bn[0].op_ext=node_with_aux2(bn[0].op_ext DC_LAZY_SPAN)
+        bn[0].ival = tstart
+        reader_ctx.reader.dc_lazy_span_end[b] = tstop
+        reader_ctx.at = start + 1
         return b
     }
-    if ((not (reader_ctx.reader.dc_lazy_on or reader_ctx.reader.dc_lib_lazy)) or (reader_ctx.tokens[reader_ctx.at].symbol not=? 'lbrace')) {
+    if ((not (reader_ctx.reader.dc_lazy_on or reader_ctx.reader.dc_lib_lazy)) or (t0[0].symbol not=? 'lbrace')) {
         return 0
     }
-    let start:int64=reader_ctx.at
-    let at:int64=(int64<overflow='wrap'>(start) + 1)
-    let depth:int64=1
-    loop (at <? reader_ctx.tokens.length) {
-        let t:DewyLexeme=reader_ctx.tokens[at]
-        if (t.symbol =? 'lbrace') {
-            depth = (int64<overflow='wrap'>(depth) + 1)
-        }
-        if (t.symbol =? 'rbrace') {
-            depth = (int64<overflow='wrap'>(depth) - 1)
-        }
-        if (depth =? 0) {
-            let b:int64=node_mk(@reader_nodes 'block' rd_mkpos(reader_ctx.file reader_ctx.tokens[start].start))
-            reader_nodes[b].op_ext=node_with_aux2(reader_nodes[b].op_ext DC_LAZY_BODY)
-            reader_nodes[b].ival = start
-            reader_ctx.at = (int64<overflow='wrap'>(at) + 1)
-            rd_file_has_lazy_body=true
-            if reader_ctx.reader.dc_lazy_on {
-                reader_ctx.stores.host[0].g_dc_lazy_used_set(true)
+    let tlen:int64<overflow='wrap'>=reader_ctx.tokens.length
+    let at:int64<overflow='wrap'>=start + 1
+    let depth:int64<overflow='wrap'>=1
+    loop (at <? tlen) {
+        let tk=tp + at
+        let sym:DewyToken=tk[0].symbol
+        if sym not=? 'none' {
+            if sym =? 'lbrace' {
+                depth += 1
+            } else if sym =? 'rbrace' {
+                depth -= 1
+                if depth =? 0 {
+                    let b:int64=node_mk(@reader_nodes 'block' rd_mkpos(reader_ctx.file tp[start].start))
+                    let bn=reader_nodes.ptr + b
+                    bn[0].op_ext=node_with_aux2(bn[0].op_ext DC_LAZY_BODY)
+                    bn[0].ival = start
+                    reader_ctx.at = at + 1
+                    rd_file_has_lazy_body=true
+                    if reader_ctx.reader.dc_lazy_on {
+                        reader_ctx.stores.host[0].g_dc_lazy_used_set(true)
+                    }
+                    return b
+                }
+            } else if sym =? 'function' or sym =? 'kw_import' or sym =? 'kw_from' or sym =? 'coalesce' {
+                return 0
+            } else if sym =? 'amp' and at + 3 <? tlen and tp[at + 1].symbol =? 'lbrack' and tp[at + 3].symbol =? 'assign' {
+                return 0
             }
-            return b
-        }
-        # Keep error-context construction visible before nominal signatures close.
-        if t.symbol =? 'amp' and at + 3 <? reader_ctx.tokens.length and reader_ctx.tokens[at + 1].symbol =? 'lbrack' and reader_ctx.tokens[at + 3].symbol =? 'assign' {return 0}
-        # These can declare names/imports or affect whole-program analysis at
-        # parse time. Large/base literals may synthesize a bigint import.
-        if (((((((t.kind =? 'metatag') or (t.kind =? 'integer')) or (t.kind =? 'based_string')) or (t.symbol =? 'function')) or (t.symbol =? 'kw_import')) or (t.symbol =? 'kw_from')) or (t.symbol =? 'coalesce')) {
-            return 0
-        }
-        if ((t.kind =? 'source_integer') and ((int64<overflow='wrap'>(t.stop) - int64<overflow='wrap'>(t.start)) >? 18)) {
-            return 0
-        }
-        # Interpolations can hide declarations, bigint imports or parse warnings.
-        if (t.kind =? 'quoted') {
-            let source:string=reader_ctx.source
-            loop i in [t.start..t.stop) {
-                if ((source as array<uint8>)[i] =? b'\{') {
+        } else {
+            let knd:DewyKind=tk[0].kind
+            if knd not=? 'identifier' {
+                if knd =? 'source_integer' {
+                    if (int64<overflow='wrap'>(tk[0].stop) - int64<overflow='wrap'>(tk[0].start)) >? 18 {
+                        return 0
+                    }
+                } else if knd =? 'quoted' {
+                    let sp=(reader_ctx.source as array<uint8>).ptr
+                    let i:int64<overflow='wrap'>=tk[0].start
+                    let stop:int64<overflow='wrap'>=tk[0].stop
+                    loop i <? stop {
+                        if sp[i] =? b'\{' {return 0}
+                        i += 1
+                    }
+                } else if knd =? 'metatag' or knd =? 'integer' or knd =? 'based_string' {
                     return 0
                 }
             }
         }
-        at = (int64<overflow='wrap'>(at) + 1)
+        at += 1
     }
     0
 }
@@ -12044,27 +12136,26 @@ rd_dc_range_follows=(@reader_ctx:ParserContext at:int64):>bool=>$unsafe {
 
 # The brackets opening at `at` hold a range at their top: a `..` not inside other brackets.
 rd_dc_range_inside=(@reader_ctx:ParserContext at:int64):>bool=>$unsafe {
-    let depth:int64=0
-    let k:int64=at
-    loop (k <? reader_ctx.tokens.length) {
-        let t:DewyLexeme=reader_ctx.tokens[k]
-        if (t.kind =? 'eof') {
-            return false
-        }
-        let symbol:DewyToken=t.symbol
-        if (((symbol =? 'lparen') or (symbol =? 'lbrack')) or (symbol =? 'lbrace')) {
-            depth = (int64<overflow='wrap'>(depth) + 1)
-        }
-        else if (((symbol =? 'rparen') or (symbol =? 'rbrack')) or (symbol =? 'rbrace')) {
-            depth = (int64<overflow='wrap'>(depth) - 1)
-            if (depth =? 0) {
-                return false
+    let depth:int64<overflow='wrap'>=0
+    let k:int64<overflow='wrap'>=at
+    let tlen:int64<overflow='wrap'>=reader_ctx.tokens.length
+    let tp=reader_ctx.tokens.ptr
+    loop (k <? tlen) {
+        let tk=tp + k
+        let ord:uint8=(tk as ptr<uint8>)[26 + (size_of<DewyToken> >> 1)]
+        if ord =? uint8(0) {
+            if tk[0].kind =? 'eof' {return false}
+        } else if ord <=? uint8(6) {
+            if (ord & uint8(1)) not=? uint8(0) {
+                depth += 1
+            } else {
+                depth -= 1
+                if depth =? 0 {return false}
             }
-        }
-        else if ((symbol =? 'range') and (depth =? 1)) {
+        } else if tk[0].symbol =? 'range' and depth =? 1 {
             return true
         }
-        k = (int64<overflow='wrap'>(k) + 1)
+        k += 1
     }
     false
 }
@@ -12647,27 +12738,32 @@ rd_dc_refinement=(@reader_ctx:ParserContext @reader_nodes:array<Node> base:int64
 # `name = T<condition>` or `name = T & ~value` at the top of a module (`let` or `const` before it,
 # or neither): the alias of the refined type; 0 for anything else (dc_parser.at stays).
 rd_dc_refinement_alias=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$unsafe {
-    let start:int64=reader_ctx.at
-    if ((reader_ctx.tokens[reader_ctx.at].symbol =? 'kw_let') or (reader_ctx.tokens[reader_ctx.at].symbol =? 'kw_const')) {
-        reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
+    let start:int64<overflow='wrap'>=reader_ctx.at
+    let tp=reader_ctx.tokens.ptr
+    let tlen:int64<overflow='wrap'>=reader_ctx.tokens.length
+    let cur:int64<overflow='wrap'>=start
+    let s0=tp[cur].symbol
+    if s0 =? 'kw_let' or s0 =? 'kw_const' {
+        cur += 1
     }
-    if ((int64<overflow='wrap'>(reader_ctx.at) + 4) >=? reader_ctx.tokens.length) {
-        reader_ctx.at = start
+    if cur + 4 >=? tlen {
         return 0
     }
-    let token:DewyLexeme=reader_ctx.tokens[reader_ctx.at]
-    let base:DewyLexeme=reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 2)]
-    if ((((((token.kind not=? 'identifier') or (token.symbol not=? 'none')) or rd_dn_reserved(@reader_ctx int64<overflow='wrap'>(token.name))) or (reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 1)].symbol not=? 'assign')) or (base.kind not=? 'identifier')) or (base.symbol not=? 'none')) {
-        reader_ctx.at = start
+    if tp[cur + 1].symbol not=? 'assign' or tp[cur + 2].kind not=? 'identifier' or tp[cur + 2].symbol not=? 'none' {
         return 0
     }
-    # (`nonzero = int64 & ~0`: the value excluded, dw_type's `& ~`)
-    let excluded:bool=((reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 3)].symbol =? 'amp') and (reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 4)].symbol =? 'tilde'))
-    if ((not excluded) and (((reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 3)].symbol not=? 'langle') or reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 3)].space) or (not rd_dc_refinement_arguments(@reader_ctx (int64<overflow='wrap'>(reader_ctx.at) + 3))))) {
-        reader_ctx.at = start
+    let tk0=tp + cur
+    if tk0[0].kind not=? 'identifier' or tk0[0].symbol not=? 'none' or rd_dn_reserved(@reader_ctx int64<overflow='wrap'>(tk0[0].name)) {
         return 0
     }
-    reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 2)
+    let tk3=tp + (cur + 3)
+    let excluded:bool=(tk3[0].symbol =? 'amp' and tp[cur + 4].symbol =? 'tilde')
+    if not excluded and (tk3[0].symbol not=? 'langle' or tk3[0].space or not rd_dc_refinement_arguments(@reader_ctx cur + 3)) {
+        return 0
+    }
+    let token:DewyLexeme=tk0[0]
+    let base_start:int64=tp[cur + 2].start
+    reader_ctx.at = cur + 2
     let t:int64=rd_dc_type_named(@reader_ctx @reader_nodes)
     if excluded {
         if ((t =? 0) or (rd_dn_peek(@reader_ctx) not=? 'amp')) {
@@ -12678,7 +12774,7 @@ rd_dc_refinement_alias=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>in
         if (value =? 0) {
             return 0
         }
-        t = rd_dc_excluded(@reader_ctx @reader_nodes t value rd_mkpos(reader_ctx.file base.start))
+        t = rd_dc_excluded(@reader_ctx @reader_nodes t value rd_mkpos(reader_ctx.file base_start))
     }
     if (((t =? 0) or (reader_nodes[t].kind not=? 'trefined')) or (dn_power(rd_dn_peek(@reader_ctx)) >? 0)) {
         return 0
@@ -14531,24 +14627,28 @@ rd_dc_type_declaration=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>in
         return refined
     }
     # (`let Name:type = ...` declares it too, dw_declare)
-    let word:DewyToken=reader_ctx.tokens[reader_ctx.at].symbol
-    if (((word =? 'kw_let') or (word =? 'kw_const')) and (reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 2)].symbol =? 'colon')) {
-        reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
+    let tp=reader_ctx.tokens.ptr
+    let cur:int64<overflow='wrap'>=reader_ctx.at
+    let word:DewyToken=tp[cur].symbol
+    if (word =? 'kw_let' or word =? 'kw_const') and tp[cur + 2].symbol =? 'colon' {
+        cur += 1
+        reader_ctx.at = cur
     }
-    let after:DewyToken=reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 1)].symbol
-    if ((after not=? 'colon') and (after not=? 'assign')) {
+    let after:DewyToken=tp[cur + 1].symbol
+    if after not=? 'colon' and after not=? 'assign' {
         return 0
     }
-    let token:DewyLexeme=reader_ctx.tokens[reader_ctx.at]
-    if (((token.kind not=? 'identifier') or ((token.symbol not=? 'none') and (token.symbol not=? 'kw_test'))) or rd_dn_reserved(@reader_ctx int64<overflow='wrap'>(token.name))) {
+    let tk0=tp + cur
+    if tk0[0].kind not=? 'identifier' or (tk0[0].symbol not=? 'none' and tk0[0].symbol not=? 'kw_test') or rd_dn_reserved(@reader_ctx int64<overflow='wrap'>(tk0[0].name)) {
         return 0
     }
-    let annotated:bool=((((reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 1)].symbol =? 'colon') and (reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 2)].kind =? 'identifier')) and (reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 2)].name =? int32<overflow='wrap'>(reader_ctx.reader.dn_type_id))) and (reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 3)].symbol =? 'assign'))
+    let annotated:bool=(after =? 'colon' and tp[cur + 2].kind =? 'identifier' and tp[cur + 2].name =? int32<overflow='wrap'>(reader_ctx.reader.dn_type_id) and tp[cur + 3].symbol =? 'assign')
     # (`E = (type of error) & [...]`: the nominal type grouped, dw_declare's mint)
-    let minted:bool=((reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 1)].symbol =? 'assign') and (rd_dc_mint_at(@reader_ctx (int64<overflow='wrap'>(reader_ctx.at) + 2)) or ((reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 2)].symbol =? 'lparen') and rd_dc_mint_at(@reader_ctx (int64<overflow='wrap'>(reader_ctx.at) + 3)))))
-    if ((not annotated) and (not minted)) {
+    let minted:bool=(after =? 'assign' and (rd_dc_mint_at(@reader_ctx cur + 2) or (tp[cur + 2].symbol =? 'lparen' and rd_dc_mint_at(@reader_ctx cur + 3))))
+    if not annotated and not minted {
         return 0
     }
+    let token:DewyLexeme=tk0[0]
     reader_ctx.reader.dc_methods.clear();
     reader_ctx.reader.dc_method_hooks.clear();
     rd_method_split_flags.clear();
@@ -16229,72 +16329,68 @@ rd_dn_statement=(@reader_ctx:ParserContext @reader_nodes:array<Node> top:bool=fa
 }
 
 rd_dn_statement_read=(@reader_ctx:ParserContext @reader_nodes:array<Node> top:bool):>int64=>$unsafe {
-    if top and reader_ctx.tokens[reader_ctx.at].kind =? 'metatag' and reader_ctx.tokens[reader_ctx.at].stop-reader_ctx.tokens[reader_ctx.at].start =? 12 and rd_dn_payload(@reader_ctx reader_ctx.tokens[reader_ctx.at]) =? "memory_left" {
-        reader_ctx.stores.host[0].fatal(rd_mkpos(reader_ctx.file reader_ctx.tokens[reader_ctx.at].start) "`$memory_left` is not yet supported: memory caps need reserved-block accounting and budget ownership")
-    }
-    if top and reader_ctx.tokens[reader_ctx.at].kind =? 'metatag' and reader_ctx.tokens[reader_ctx.at + 1].symbol =? 'kw_lazy' {
-        let tag=reader_ctx.tokens[reader_ctx.at]
-        let name=rd_dn_payload(@reader_ctx tag)
-        if not reader_ctx.stores.host[0].dw_dir_name(name) and not dw_designed_directive(name) {
-            let lazy_pos=rd_mkpos(reader_ctx.file tag.start)
-            reader_ctx.at += 2
-            let lazy_at=reader_ctx.at - 1
-            let lz=rd_dc_lazy(@reader_ctx @reader_nodes lazy_pos reader_ctx.stores.host[0].intern(name))
-            let read=if lz =? 0 {0} else {rd_dc_expression_statement(@reader_ctx @reader_nodes lazy_pos lazy_pos lz)}
-            if read =? 0 {rd_dc_unread(@reader_ctx lazy_at);}
-            return read
+    let at0:int64<overflow='wrap'>=reader_ctx.at
+    let tp=reader_ctx.tokens.ptr
+    let tk0=tp + at0
+    if top and tk0[0].kind =? 'metatag' {
+        if tk0[0].stop - tk0[0].start =? 12 and rd_dn_payload(@reader_ctx tk0[0]) =? "memory_left" {
+            reader_ctx.stores.host[0].fatal(rd_mkpos(reader_ctx.file tk0[0].start) "`$memory_left` is not yet supported: memory caps need reserved-block accounting and budget ownership")
         }
-    }
-    if top and reader_ctx.tokens[reader_ctx.at].kind =? 'metatag' and reader_ctx.tokens[reader_ctx.at + 1].symbol =? 'kw_loop' {
-        let tag=reader_ctx.tokens[reader_ctx.at]
-        let name=rd_dn_payload(@reader_ctx tag)
-        if not reader_ctx.stores.host[0].dw_dir_name(name) and not dw_designed_directive(name) {
-            let label_at=reader_ctx.at
-            reader_ctx.at += 1
-            let statement=rd_dn_statement_read(@reader_ctx @reader_nodes true)
-            if statement <=? 0 {return statement}
-            if not rd_dc_label(@reader_ctx @reader_nodes statement name) {rd_dc_unread(@reader_ctx label_at);}
-            return statement
+        let next_sym=tp[at0 + 1].symbol
+        if next_sym =? 'kw_lazy' {
+            let tag=tk0[0]
+            let name=rd_dn_payload(@reader_ctx tag)
+            if not reader_ctx.stores.host[0].dw_dir_name(name) and not dw_designed_directive(name) {
+                let lazy_pos=rd_mkpos(reader_ctx.file tag.start)
+                reader_ctx.at = at0 + 2
+                let lazy_at=at0 + 1
+                let lz=rd_dc_lazy(@reader_ctx @reader_nodes lazy_pos reader_ctx.stores.host[0].intern(name))
+                let read=if lz =? 0 {0} else {rd_dc_expression_statement(@reader_ctx @reader_nodes lazy_pos lazy_pos lz)}
+                if read =? 0 {rd_dc_unread(@reader_ctx lazy_at);}
+                return read
+            }
         }
-    }
-    if top and reader_ctx.tokens[reader_ctx.at].kind =? 'metatag' {
-        let tag=reader_ctx.at
-        let id=reader_ctx.stores.host[0].intern(rd_dn_payload(@reader_ctx reader_ctx.tokens[tag]))
+        if next_sym =? 'kw_loop' {
+            let tag=tk0[0]
+            let name=rd_dn_payload(@reader_ctx tag)
+            if not reader_ctx.stores.host[0].dw_dir_name(name) and not dw_designed_directive(name) {
+                let label_at=at0
+                reader_ctx.at = at0 + 1
+                let statement=rd_dn_statement_read(@reader_ctx @reader_nodes true)
+                if statement <=? 0 {return statement}
+                if not rd_dc_label(@reader_ctx @reader_nodes statement name) {rd_dc_unread(@reader_ctx label_at);}
+                return statement
+            }
+        }
+        let tag=at0
+        let id=reader_ctx.stores.host[0].intern(rd_dn_payload(@reader_ctx tk0[0]))
         if id =? reader_ctx.stores.host[0].intern("audited_wait") {
-            reader_ctx.at += 1
+            reader_ctx.at = at0 + 1
             let read=rd_dn_statement_read(@reader_ctx @reader_nodes true)
-            if read <=? 0 or reader_nodes[read].kind not=? 'fn_' or reader_nodes[read].b =? 0 {reader_ctx.stores.host[0].fatal(rd_mkpos(reader_ctx.file reader_ctx.tokens[tag].start) "`$audited_wait` marks one audited adapter: put it immediately before its function declaration")}
+            if read <=? 0 or reader_nodes.ptr[read].kind not=? 'fn_' or reader_nodes.ptr[read].b =? 0 {reader_ctx.stores.host[0].fatal(rd_mkpos(reader_ctx.file reader_ctx.tokens.ptr[tag].start) "`$audited_wait` marks one audited adapter: put it immediately before its function declaration")}
             rd_dc_scope_undoable(@reader_ctx)
-            reader_ctx.stores.host[0].dw_dir_apply("audited_wait" 1 rd_mkpos(reader_ctx.file reader_ctx.tokens[tag].start) reader_nodes[read].pos rd_mkpos(reader_ctx.file reader_ctx.tokens[reader_ctx.at-1].start) false)
+            reader_ctx.stores.host[0].dw_dir_apply("audited_wait" 1 rd_mkpos(reader_ctx.file reader_ctx.tokens.ptr[tag].start) reader_nodes.ptr[read].pos rd_mkpos(reader_ctx.file reader_ctx.tokens.ptr[reader_ctx.at-1].start) false)
             return read
         }
         if id =? reader_ctx.stores.host[0].intern("extern") or id =? reader_ctx.stores.host[0].intern("intrinsic") {
-            reader_ctx.at += 1
-            if reader_ctx.tokens[reader_ctx.at].symbol =? 'lparen' {
+            reader_ctx.at = at0 + 1
+            if reader_ctx.tokens.ptr[reader_ctx.at].symbol =? 'lparen' {
                 let depth:int64=1
                 reader_ctx.at += 1
-                loop depth >? 0 and reader_ctx.tokens[reader_ctx.at].kind not=? 'eof' {
-                    if reader_ctx.tokens[reader_ctx.at].symbol =? 'lparen' {depth += 1}
-                    if reader_ctx.tokens[reader_ctx.at].symbol =? 'rparen' {depth -= 1}
+                loop depth >? 0 and reader_ctx.tokens.ptr[reader_ctx.at].kind not=? 'eof' {
+                    if reader_ctx.tokens.ptr[reader_ctx.at].symbol =? 'lparen' {depth += 1}
+                    if reader_ctx.tokens.ptr[reader_ctx.at].symbol =? 'rparen' {depth -= 1}
                     reader_ctx.at += 1
                 }
             }
-            if reader_ctx.reader.dc_callable_tag >? 0 {reader_ctx.stores.host[0].fatal(rd_mkpos(reader_ctx.file reader_ctx.tokens[tag].start) "one `$extern` or `$intrinsic` prefixes a function declaration")}
+            if reader_ctx.reader.dc_callable_tag >? 0 {reader_ctx.stores.host[0].fatal(rd_mkpos(reader_ctx.file reader_ctx.tokens.ptr[tag].start) "one `$extern` or `$intrinsic` prefixes a function declaration")}
             reader_ctx.reader.dc_callable_tag=tag + 1
             let read=rd_dn_statement_read(@reader_ctx @reader_nodes true)
-            if read >=? 0 and reader_ctx.reader.dc_callable_tag >? 0 {reader_ctx.stores.host[0].fatal(rd_mkpos(reader_ctx.file reader_ctx.tokens[tag].start) "this tag prefixes a module-level function declaration: `$extern` then `name = (...):>Result`")}
-            if read =? 0 {reader_ctx.stores.host[0].fatal(rd_mkpos(reader_ctx.file reader_ctx.tokens[tag].start) "this tag prefixes a module-level function declaration: `$extern` then `name = (...):>Result`")}
+            if read >=? 0 and reader_ctx.reader.dc_callable_tag >? 0 {reader_ctx.stores.host[0].fatal(rd_mkpos(reader_ctx.file reader_ctx.tokens.ptr[tag].start) "this tag prefixes a module-level function declaration: `$extern` then `name = (...):>Result`")}
+            if read =? 0 {reader_ctx.stores.host[0].fatal(rd_mkpos(reader_ctx.file reader_ctx.tokens.ptr[tag].start) "this tag prefixes a module-level function declaration: `$extern` then `name = (...):>Result`")}
             return read
         }
-    }
-    if top {
         reader_ctx.status.hint_pos = 0
-    }
-    # (`test "adds" { ... }`: dn_stmt's mistake, at once)
-    if ((reader_ctx.tokens[reader_ctx.at].symbol =? 'kw_test') and rd_dc_test_block(@reader_ctx reader_ctx.at)) {
-        reader_ctx.stores.host[0].dn_error(reader_ctx.tokens[reader_ctx.at].start "a test is a function marked `$test` on the line before it: `$test` then `let adds_numbers = () => $expect add(20 22) =? 42`");
-    }
-    if (top and (reader_ctx.tokens[reader_ctx.at].kind =? 'metatag')) {
         let built:int64=rd_dc_build_setting(@reader_ctx @reader_nodes)
         if (built not=? 0) {
             return built
@@ -16303,37 +16399,48 @@ rd_dn_statement_read=(@reader_ctx:ParserContext @reader_nodes:array<Node> top:bo
         if (valued not=? 0) {
             return valued
         }
-        let setting:int64=rd_dc_setting(@reader_ctx reader_ctx.tokens[reader_ctx.at])
+        let cur_tok:DewyLexeme=reader_ctx.tokens.ptr[reader_ctx.at]
+        let setting:int64=rd_dc_setting(@reader_ctx cur_tok)
         if (setting not=? 0) {
             return setting
         }
-        let marker:int64=rd_dc_marker(@reader_ctx reader_ctx.tokens[reader_ctx.at])
+        let marker:int64=rd_dc_marker(@reader_ctx cur_tok)
         if (marker not=? 0) {
             return marker
         }
-        let line:int64=rd_dc_directive_line(@reader_ctx @reader_nodes reader_ctx.tokens[reader_ctx.at])
+        let line:int64=rd_dc_directive_line(@reader_ctx @reader_nodes cur_tok)
         if (line not=? 0) {
             return line
         }
-        let bundle:int64=rd_dc_bundle(@reader_ctx reader_ctx.tokens[reader_ctx.at])
+        let bundle:int64=rd_dc_bundle(@reader_ctx cur_tok)
         if (bundle not=? 0) {
             rd_dc_flush_report(@reader_ctx);
             return bundle
         }
-        let soft:int64=rd_dc_warn_if(@reader_ctx @reader_nodes reader_ctx.tokens[reader_ctx.at])
+        let soft:int64=rd_dc_warn_if(@reader_ctx @reader_nodes cur_tok)
         if (soft not=? 0) {
             return soft
         }
         # (`$frob = 3`, `$no_prelude = true`, `$bogus` alone: dw_metatag_fail's mistake)
-        let alone:bool=((reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 1)].kind =? 'eof') or ((reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 1)].newline and (reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 1)].symbol not=? 'kw_loop')) and (dn_power(reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 1)].symbol) =? 0)))
-        if ((alone or ((reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 1)].symbol =? 'assign') and (reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 2)].symbol not=? 'lbrace'))) and rd_dc_tag_mistake(@reader_ctx rd_dn_payload(@reader_ctx reader_ctx.tokens[reader_ctx.at]))) {
-            return rd_dc_fail_now(@reader_ctx rd_mkpos(reader_ctx.file reader_ctx.tokens[reader_ctx.at].start) reader_ctx.stores.host[0].metatag_fail_text(rd_dn_payload(@reader_ctx reader_ctx.tokens[reader_ctx.at])))
+        let tp2=reader_ctx.tokens.ptr
+        let at2=int64<overflow='wrap'>(reader_ctx.at)
+        let alone:bool=((tp2[at2 + 1].kind =? 'eof') or ((tp2[at2 + 1].newline and (tp2[at2 + 1].symbol not=? 'kw_loop')) and (dn_power(tp2[at2 + 1].symbol) =? 0)))
+        if ((alone or ((tp2[at2 + 1].symbol =? 'assign') and (tp2[at2 + 2].symbol not=? 'lbrace'))) and rd_dc_tag_mistake(@reader_ctx rd_dn_payload(@reader_ctx tp2[at2]))) {
+            return rd_dc_fail_now(@reader_ctx rd_mkpos(reader_ctx.file tp2[at2].start) reader_ctx.stores.host[0].metatag_fail_text(rd_dn_payload(@reader_ctx tp2[at2])))
+        }
+    } else {
+        if top {
+            reader_ctx.status.hint_pos = 0
+        }
+        # (`test "adds" { ... }`: dn_stmt's mistake, at once)
+        if tk0[0].symbol =? 'kw_test' and rd_dc_test_block(@reader_ctx at0) {
+            reader_ctx.stores.host[0].dn_error(tk0[0].start "a test is a function marked `$test` on the line before it: `$test` then `let adds_numbers = () => $expect add(20 22) =? 42`");
         }
     }
     # (`$unsafe` then a declaration: its boundary covers the declaration, dw_top_declarations)
     let head:int64=reader_ctx.at
-    if (top and rd_dc_unsafe_at(@reader_ctx reader_ctx.at)) {
-        reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
+    if top and reader_ctx.tokens.ptr[head].kind =? 'metatag' and rd_dc_unsafe_at(@reader_ctx head) {
+        reader_ctx.at = (int64<overflow='wrap'>(head) + 1)
     }
     let start:int64=reader_ctx.at
     let node_start:int64=reader_nodes.length
@@ -16346,28 +16453,29 @@ rd_dn_statement_read=(@reader_ctx:ParserContext @reader_nodes:array<Node> top:bo
     if top {
         let module_start=reader_ctx.reader.module_nodes.length
         let module_lists=reader_ctx.reader.module_lists.length
-        reader_ctx.reader.dc_made.clear();
-        let word:DewyToken=reader_ctx.tokens[reader_ctx.at].symbol
+        if reader_ctx.reader.dc_made.length >? 0 {reader_ctx.reader.dc_made.clear();}
+        let tp_s=reader_ctx.tokens.ptr
+        let word:DewyToken=tp_s[start].symbol
         # `if $target =? "wasm32" { ... } else { ... }`: the compiled arm's declarations
-        if ((word =? 'kw_if') and (reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 1)].kind =? 'metatag')) {
+        if word =? 'kw_if' and tp_s[int64<overflow='wrap'>(start) + 1].kind =? 'metatag' {
             let chain:int64=rd_dc_target_chain(@reader_ctx @reader_nodes)
             if (chain not=? 0) {
                 if (head not=? start) {
-                    rd_dc_unsafe_scope(@reader_ctx rd_mkpos(reader_ctx.file reader_ctx.tokens[head].start));
+                    rd_dc_unsafe_scope(@reader_ctx rd_mkpos(reader_ctx.file reader_ctx.tokens.ptr[head].start));
                 }
-                rd_dn_edits_clear(@reader_ctx edits);
+                if reader_ctx.reader.dn_edit_at.length not=? edits {rd_dn_edits_clear(@reader_ctx edits);}
                 rd_dc_flush_report(@reader_ctx);
                 return chain
             }
             reader_ctx.at = start
-            reader_ctx.reader.module_nodes.truncate(module_start)
-            reader_ctx.reader.module_lists.truncate(module_lists)
+            if reader_ctx.reader.module_nodes.length not=? module_start {reader_ctx.reader.module_nodes.truncate(module_start)}
+            if reader_ctx.reader.module_lists.length not=? module_lists {reader_ctx.reader.module_lists.truncate(module_lists)}
         }
         value = (if ((word =? 'kw_import') or (word =? 'kw_from')) rd_dc_import(@reader_ctx @reader_nodes) else rd_dc_type_declaration(@reader_ctx @reader_nodes))
         if (value =? 0) {
             reader_ctx.at = start
-            node_zero_truncate(@reader_nodes node_start);
-            reader_ctx.stores.lists[0].truncate(list_start);
+            if reader_nodes.length not=? node_start {node_zero_truncate(@reader_nodes node_start);}
+            if reader_ctx.stores.lists[0].length not=? list_start {reader_ctx.stores.lists[0].truncate(list_start);}
             reader_ctx.depth = 0
             reader_ctx.reader.dc_nothing = false
             reader_ctx.status.report_pos = report_pos
@@ -16384,13 +16492,13 @@ rd_dn_statement_read=(@reader_ctx:ParserContext @reader_nodes:array<Node> top:bo
             }
         }
         if (value =? 0) {
-            rd_dn_edits_undo(@reader_ctx edits);
+            if reader_ctx.reader.dn_edit_at.length not=? edits {rd_dn_edits_undo(@reader_ctx edits);}
             reader_ctx.at = start
-            node_zero_truncate(@reader_nodes node_start);
-            reader_ctx.stores.lists[0].truncate(list_start);
-            reader_ctx.reader.module_nodes.truncate(module_start)
-            reader_ctx.reader.module_lists.truncate(module_lists)
-            reader_ctx.reader.dc_made.clear();
+            if reader_nodes.length not=? node_start {node_zero_truncate(@reader_nodes node_start);}
+            if reader_ctx.stores.lists[0].length not=? list_start {reader_ctx.stores.lists[0].truncate(list_start);}
+            if reader_ctx.reader.module_nodes.length not=? module_start {reader_ctx.reader.module_nodes.truncate(module_start)}
+            if reader_ctx.reader.module_lists.length not=? module_lists {reader_ctx.reader.module_lists.truncate(module_lists)}
+            if reader_ctx.reader.dc_made.length >? 0 {reader_ctx.reader.dc_made.clear();}
             rd_dc_forget_tables(@reader_ctx node_start);
             reader_ctx.depth = 0
             reader_ctx.status.report_pos = report_pos
@@ -16400,26 +16508,26 @@ rd_dn_statement_read=(@reader_ctx:ParserContext @reader_nodes:array<Node> top:bo
     # (in a block is left unread (dc_unread), a statement's syntax may be read as syntax: an
     # expression statement or `$unsafe` collects, dw_collect, and ends an arena's value,
     # dw_copy_result)
-    if ((value =? 0) and (top or (not rd_dc_unsafe_at(@reader_ctx start)))) {
+    if value =? 0 and (top or reader_ctx.tokens.ptr[start].kind not=? 'metatag' or not rd_dc_unsafe_at(@reader_ctx start)) {
         reader_ctx.reader.dc_top_level = top
         value = rd_dc_statement(@reader_ctx @reader_nodes)
         reader_ctx.reader.dc_top_level = false
     }
-    if ((((value =? 0) and top) and (reader_ctx.tokens[start].kind not=? 'metatag')) and (not rd_dc_test_block(@reader_ctx start))) {
+    if ((((value =? 0) and top) and (reader_ctx.tokens.ptr[start].kind not=? 'metatag')) and (not rd_dc_test_block(@reader_ctx start))) {
         let read:int64=0
         if (reader_ctx.reader.dc_value_start =? start) {
             read = reader_ctx.reader.dc_value
         }
         else {
             reader_ctx.at = start
-            node_zero_truncate(@reader_nodes node_start);
-            reader_ctx.stores.lists[0].truncate(list_start);
-            rd_dn_edits_undo(@reader_ctx edits);
+            if reader_nodes.length not=? node_start {node_zero_truncate(@reader_nodes node_start);}
+            if reader_ctx.stores.lists[0].length not=? list_start {reader_ctx.stores.lists[0].truncate(list_start);}
+            if reader_ctx.reader.dn_edit_at.length not=? edits {rd_dn_edits_undo(@reader_ctx edits);}
             reader_ctx.status.report_pos = report_pos
             reader_ctx.status.reports = reports
         }
         reader_ctx.depth = 0
-        value = rd_dc_expression_statement(@reader_ctx @reader_nodes rd_mkpos(reader_ctx.file reader_ctx.tokens[head].start) rd_mkpos(reader_ctx.file reader_ctx.tokens[start].start) read)
+        value = rd_dc_expression_statement(@reader_ctx @reader_nodes rd_mkpos(reader_ctx.file reader_ctx.tokens.ptr[head].start) rd_mkpos(reader_ctx.file reader_ctx.tokens.ptr[start].start) read)
     }
     reader_ctx.reader.dc_value = 0
     reader_ctx.reader.dc_value_start = (-1)
@@ -16427,18 +16535,18 @@ rd_dn_statement_read=(@reader_ctx:ParserContext @reader_nodes:array<Node> top:bo
         rd_dc_unread(@reader_ctx head);
     }
     if (head not=? start) {
-        rd_dc_unsafe_scope(@reader_ctx rd_mkpos(reader_ctx.file reader_ctx.tokens[head].start));
+        rd_dc_unsafe_scope(@reader_ctx rd_mkpos(reader_ctx.file reader_ctx.tokens.ptr[head].start));
     }
     if (top and (reader_ctx.status.reports not=? reports)) {
         rd_dc_flush_report(@reader_ctx);
     }
-    if top {
+    if top and reader_ctx.reader.dn_edit_at.length not=? edits {
         rd_dn_edits_clear(@reader_ctx edits);
     }
     if (top and (reader_ctx.reader.dc_made.length >? 0)) {
         let made=reader_ctx.reader.dc_made
         reader_ctx.reader.dc_made=[]
-        return rd_module_group(@reader_ctx reader_ctx.tokens[head].start made -316)
+        return rd_module_group(@reader_ctx reader_ctx.tokens.ptr[head].start made -316)
     }
     value
 }

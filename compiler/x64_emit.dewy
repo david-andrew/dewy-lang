@@ -3368,6 +3368,38 @@ emit_findbyte=(ins:ptr<Ins>):>void=>$unsafe {
     let p=XWord(ins[0].a)
     let n=XWord(ins[0].b)
     let byte=XWord(ins[0].c)
+    if ins[0].imm =? 8 or ins[0].imm =? 9 {
+        # Branchless 16-byte AVX+SSE4.2 (vpcmpistri) identifier span at p + idx
+        # (imm=8: ASCII [A-Za-z0-9_], ranges at tbl+96; imm=9: also >=0x80, ranges at tbl+112).
+        # Returns 0..16. Caller guarantees __cpu_avx2 (OSXSAVE+AVX+SSE4.2+AVX2) and 16 readable bytes.
+        if vloc[d] =? LOC_NONE {return}
+        let base_r=reg_of(p  RDX)
+        let idx_r=reg_of(n  RAX)
+        let tbl_glob=vloc[byte] =? LOC_GLOBAL
+        let tbl_r=if tbl_glob {RIPREL} else {reg_of(byte  RCX)}
+        let tbl_off=if tbl_glob {vgoff[byte]} else {XWord(0)}
+        let ro_add:XWord=if ins[0].imm =? 9 {112} else {96}
+        let saved_rk=rip_kind
+        if tbl_glob {rip_kind=vgkind[byte]}
+        let dr=dreg(d  RAX)
+        vex(0  0  tbl_r  1  2  0  0) # vmovdqu xmm0, [tbl + ro_add]
+        b(0x6F)
+        mem(0  tbl_r  tbl_off + ro_add)
+        if tbl_glob {rip_kind=saved_rk}
+        use_index(idx_r  0)
+        vex(0  0  base_r  3  1  0  0) # vpcmpistri xmm0, [base_r + idx_r], 0x14
+        b(0x63)
+        mem(0  base_r  0)
+        cur_index = -1
+        b(0x14)
+        if dr not=? RCX {
+            rex(false  RCX  0  dr  false)
+            b(0x89)
+            modrr(RCX  dr)
+        }
+        st(d  dr)
+        return
+    }
     if ins[0].imm =? 6 {
         # Branchless 16-byte SSE2 space-run counter (' ' == 0x20) at p + idx. Returns 0..16.
         # Caller guarantees 16 readable bytes at p + idx and 16x 0x20 at tbl + 32.

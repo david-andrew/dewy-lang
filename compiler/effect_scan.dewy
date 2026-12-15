@@ -21,7 +21,7 @@ from p"effect_contracts.dewy" import (callable_base callable_contract)
 from p"copies.jo" import (copies_on copy_bindings)
 from p"copy_ops.dewy" import (copy_strict)
 from p"ir.jo" import (dbg_on)
-from p"effect_graph.dewy" import (effect_add effect_mark_callback effect_opaque effect_skip_local_reads effect_skip_local_writes effect_skip_panics)
+from p"effect_graph.dewy" import (effect_add effect_declared_row effect_mark_callback effect_opaque effect_skip_local_reads effect_skip_local_writes effect_skip_panics)
 from p"effect_values.dewy" import (effect_count_literal effect_float effect_float_op effect_owner_record effect_plain effect_scalar effect_share effect_tree_value effect_simple_enum effect_value effect_word_op)
 from p"effect_lattice.dewy" import (effect_intern place_base)
 from p"effect_control.dewy" import (effect_name)
@@ -89,7 +89,7 @@ effect_place_inventory=(n:EffectScanWord depth:EffectScanWord=0):>bool=>$unsafe 
         # (a tuple's element, `a[0]`, is inline storage of the tuple)
         if nodes.ptr[n].aux =? -2 and tkind(representation_type(t)) =? 'tuple' {return effect_place_inventory(EffectScanWord(nodes.ptr[n].a) depth + 1)}
         if types.ptr[t].kind not=? 'struct_' or nodes.ptr[n].aux <? 0 {return false}
-        layout(t);
+        if types.ptr[t].size <? 0 {layout(t);}
         let fi:EffectScanWord=EffectScanWord(structs.ptr[EffectScanWord(types.ptr[t].st)].fields) + EffectScanWord(nodes.ptr[n].aux)
         if fields.ptr[fi].boxed {return false}
         es_inv_fdepth += 1
@@ -147,7 +147,7 @@ effect_temporary_field=(n0:EffectScanWord):>bool=>$unsafe {
         }
         else {
             if tkind(t) not=? 'struct_' or nodes.ptr[n].aux <? 0 {return false}
-            layout(t);
+            if types.ptr[t].size <? 0 {layout(t);}
             if fields.ptr[EffectScanWord(structs.ptr[EffectScanWord(types.ptr[t].st)].fields) + EffectScanWord(nodes.ptr[n].aux)].boxed {return false}
         }
         n=EffectScanWord(nodes.ptr[n].a)
@@ -236,7 +236,7 @@ effect_element_of=(n0:EffectScanWord):>int64=>$unsafe {
         if nodes.ptr[n].kind not=? 'field' or nodes.ptr[n].aux <? 0 {return n}
         let t=representation_type(ntype(EffectScanWord(nodes.ptr[n].a)))
         if tkind(t) not=? 'struct_' {return n0}
-        layout(t);
+        if types.ptr[t].size <? 0 {layout(t);}
         if fields.ptr[EffectScanWord(structs.ptr[EffectScanWord(types.ptr[t].st)].fields) + EffectScanWord(nodes.ptr[n].aux)].boxed {return n0}
         let a=EffectScanWord(nodes.ptr[n].a)
         if nodes.ptr[a].kind =? 'index' {return a}
@@ -431,7 +431,7 @@ effect_access=(f:EffectScanWord n:EffectScanWord write:bool element:bool=false):
     if not val_ok or not inv_ok {effect_opaque(f n);}
     if write and nodes.ptr[n].kind =? 'field' {
         let t=representation_type(ntype(EffectScanWord(nodes.ptr[n].a)))
-        layout(t);
+        if types.ptr[t].size <? 0 {layout(t);}
         if EffectScanWord(types.ptr[t].flags) & TF_BOXED not=? 0 {effect_plan_cost(f n 1 << 2);}
     }
     if inv_ok and es_inv_root >? 0 and es_inv_fdepth <? 8 {
@@ -1056,7 +1056,10 @@ effect_scan_node=(f:EffectScanWord n0:EffectScanWord):>void=>$unsafe {
                 if np[n].aux =? int32(1) {
                     let l:EffectScanWord=EffectScanWord(np[n].sym)
                     let fl:EffectScanWord=EffectScanWord(locals.ptr[l].flags)
-                    if fl & (LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_BYREF | LF_EXPOSED | LF_ALIAS | LF_MUTPARAM | LF_ADDR) =? 0 {
+                    let ok_fl=if (fl & (LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_BYREF | LF_EXPOSED | LF_ALIAS | LF_ADDR)) =? 0 {
+                        (fl & LF_MUTPARAM) =? 0 or (effect_skip_local_reads and EffectScanWord(locals.ptr[l].owner) =? f)
+                    } else {false}
+                    if ok_fl {
                         let t0:EffectScanWord=EffectScanWord(np[n].type)
                         let t:EffectScanWord=if types.ptr[t0].kind =? 'var' {prune(t0)} else {t0}
                         let tk=types.ptr[t].kind
@@ -1064,28 +1067,287 @@ effect_scan_node=(f:EffectScanWord n0:EffectScanWord):>void=>$unsafe {
                             if sp <=? sp0 {break}
                             sp -= 1; n=EffectScanWord(st[sp]); continue
                         }
+                        if effect_moved_out.length =? 0 and t not=? T_MATH_INT {
+                            let ok_pl=effect_plain(t)
+                            np=nodes.ptr
+                            if ok_pl {
+                                if sp <=? sp0 {break}
+                                sp -= 1; n=EffectScanWord(st[sp]); continue
+                            }
+                        }
+                    }
+                }
+            }
+            <'dotname'|'none_lit'> => {
+                let ok_pl=effect_plain(EffectScanWord(np[n].type))
+                np=nodes.ptr
+                if ok_pl {
+                    if sp <=? sp0 {break}
+                    sp -= 1; n=EffectScanWord(st[sp]); continue
+                }
+            }
+            <'return_'> => {
+                if ownership_decls.length =? 0 {
+                    let a=EffectScanWord(np[n].a)
+                    if a =? 0 {
+                        if sp <=? sp0 {break}
+                        sp -= 1; n=EffectScanWord(st[sp]); continue
+                    }
+                    let ak=types.ptr[EffectScanWord(np[a].type)].kind
+                    if ak =? 'int_' or ak =? 'bool_' or ak =? 'float_' or ak =? 'enum_' or ak =? 'void_' {
+                        n=a
+                        continue
+                    }
+                }
+            }
+            <'vardecl'> => {
+                if np[n].nlist =? 0 and (EffectScanWord(np[n].flags) & NF_GLOBAL) =? 0 and np[n].sym >? 0 and ownership_decls.length =? 0 {
+                    let l:EffectScanWord=EffectScanWord(np[n].sym)
+                    let lfl:EffectScanWord=EffectScanWord(locals.ptr[l].flags)
+                    if (lfl & (LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_BYREF | LF_ADDR | LF_EXPOSED | LF_ALIAS)) =? 0 {
+                        let lt:EffectScanWord=EffectScanWord(locals.ptr[l].type)
+                        let lk=types.ptr[lt].kind
+                        let ok_v:bool=((lk =? 'int_' and lt not=? T_MATH_INT) or lk =? 'bool_' or lk =? 'float_')
+                        if not ok_v and lk =? 'enum_' {
+                            ok_v=effect_plain(lt)
+                            np=nodes.ptr
+                        }
+                        if ok_v and (effect_skip_panics or effect_footprints_only or (lfl & (LF_ASSIGNED | LF_MUTPARAM)) not=? 0 or lk not=? 'int_') {
+                            let b=EffectScanWord(np[n].b)
+                            if b not=? 0 {n=b; continue}
+                            if sp <=? sp0 {break}
+                            sp -= 1; n=EffectScanWord(st[sp]); continue
+                        }
+                    }
+                }
+            }
+            <'conv'> => {
+                let aux=np[n].aux
+                if (aux =? int32(0) or aux =? int32(1) or aux =? int32(17) or ((aux =? int32(19) or aux =? int32(20) or aux =? int32(21)) and effect_summaries.ptr[f].isolation not=? IsolationReason.none_)) {
+                    let a=EffectScanWord(np[n].a)
+                    if a not=? 0 {
+                        let nt0:EffectScanWord=EffectScanWord(np[n].type)
+                        let at0:EffectScanWord=EffectScanWord(np[a].type)
+                        let ntk=types.ptr[nt0].kind
+                        let atk=types.ptr[at0].kind
+                        if ((ntk =? 'int_' and nt0 not=? T_MATH_INT) or ntk =? 'bool_') and ((atk =? 'int_' and at0 not=? T_MATH_INT) or atk =? 'bool_') {
+                            n=a
+                            continue
+                        }
+                    }
+                }
+            }
+            <'pvariant'> => {
+                if np[n].nlist =? 0 {
+                    if sp <=? sp0 {break}
+                    sp -= 1; n=EffectScanWord(st[sp]); continue
+                }
+            }
+            <'pwild'|'ptype'|'plit'|'prange'> => {
+                if sp <=? sp0 {break}
+                sp -= 1; n=EffectScanWord(st[sp]); continue
+            }
+            <'arm'> => {
+                if np[n].a =? 0 and np[n].c =? 0 {
+                    let b=EffectScanWord(np[n].b)
+                    if b not=? 0 {
+                        if sp >=? cap {cap=cap * 2 + 64; es_stack.resize(cap); st=es_stack.ptr}
+                        st[sp]=int32<overflow='wrap'>(b); sp += 1
+                    }
+                    let nk=EffectScanWord(np[n].nlist)
+                    if nk >? 0 {
+                        let l0=EffectScanWord(np[n].list)
+                        let lp=lists.ptr
+                        if sp + nk >? cap {cap=(sp + nk) * 2 + 64; es_stack.resize(cap); st=es_stack.ptr}
+                        let j:EffectScanWord=nk - 1
+                        loop j >? 0 {
+                            let ch=lp[l0 + j]
+                            if ch not=? 0 {st[sp]=ch; sp += 1}
+                            j -= 1
+                        }
+                        n=EffectScanWord(lp[l0])
+                        continue
+                    }
+                    if sp <=? sp0 {break}
+                    sp -= 1; n=EffectScanWord(st[sp]); continue
+                }
+            }
+            <'unary'> => {
+                let op=node_op(np[n].op_ext)
+                if op =? int32(58) or op =? int32(59) or op =? int32(66) {
+                    let nt0:EffectScanWord=EffectScanWord(np[n].type)
+                    let ntk=types.ptr[nt0].kind
+                    if (ntk =? 'int_' and nt0 not=? T_MATH_INT) or (ntk =? 'float_' and op not=? int32(66)) {
+                        n=EffectScanWord(np[n].a)
+                        continue
+                    }
+                }
+            }
+            <'field'> => {
+                if np[n].aux >=? 0 {
+                    let ok_ft=effect_plain(EffectScanWord(np[n].type))
+                    np=nodes.ptr
+                    if ok_ft {
+                        let sp_save=sp
+                        let cur:EffectScanWord=n
+                        let ok_f=true
+                        let depth:EffectScanWord=0
+                        loop depth <? 16 {
+                            depth += 1
+                            let ck=np[cur].kind
+                            if ck =? 'field' {
+                                if np[cur].aux <? 0 {ok_f=false; break}
+                                let ca=EffectScanWord(np[cur].a)
+                                let ct=EffectScanWord(np[ca].type)
+                                if types.ptr[ct].kind =? 'var' {ct=prune(ct)}
+                                if types.ptr[ct].kind not=? 'struct_' {ok_f=false; break}
+                                if types.ptr[ct].size <? 0 {layout(ct); np=nodes.ptr}
+                                if fields.ptr[EffectScanWord(structs.ptr[EffectScanWord(types.ptr[ct].st)].fields) + EffectScanWord(np[cur].aux)].boxed {ok_f=false; break}
+                                cur=ca
+                                continue
+                            }
+                            if ck =? 'index' and effect_skip_panics {
+                                let ok_fi=effect_fixed_index(cur)
+                                np=nodes.ptr
+                                if ok_fi {
+                                    let cb=EffectScanWord(np[cur].b)
+                                    if cb not=? 0 {
+                                        if sp >=? cap {cap=cap * 2 + 64; es_stack.resize(cap); st=es_stack.ptr}
+                                        st[sp]=int32<overflow='wrap'>(cb); sp += 1
+                                    }
+                                    cur=EffectScanWord(np[cur].a)
+                                    continue
+                                }
+                            }
+                            if ck =? 'ident' and np[cur].aux =? int32(1) {
+                                let rl:EffectScanWord=EffectScanWord(np[cur].sym)
+                                let rfl:EffectScanWord=EffectScanWord(locals.ptr[rl].flags)
+                                if (rfl & (LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_BYREF | LF_EXPOSED | LF_ALIAS)) =? 0 and ((rfl & LF_MUTPARAM) =? 0 or (effect_skip_local_reads and EffectScanWord(locals.ptr[rl].owner) =? f)) {
+                                    break
+                                }
+                            }
+                            ok_f=false
+                            break
+                        }
+                        if ok_f and depth <? 16 {
+                            if effect_summaries.ptr[f].isolation =? IsolationReason.none_ {
+                                effect_summaries.ptr[f].isolation=IsolationReason.node
+                                effect_summaries.ptr[f].isolation_witness=n
+                            }
+                            if sp <=? sp0 {break}
+                            sp -= 1; n=EffectScanWord(st[sp]); continue
+                        }
+                        sp=sp_save
+                    }
+                }
+            }
+            <'index'> => {
+                if effect_skip_panics and effect_summaries.ptr[f].isolation not=? IsolationReason.none_ {
+                    let ok_ir=effect_index_read(n)
+                    np=nodes.ptr
+                    if ok_ir {
+                        let b=EffectScanWord(np[n].b)
+                        if b not=? 0 {
+                            if sp >=? cap {cap=cap * 2 + 64; es_stack.resize(cap); st=es_stack.ptr}
+                            st[sp]=int32<overflow='wrap'>(b); sp += 1
+                        }
+                        n=EffectScanWord(np[n].a)
+                        continue
+                    }
+                }
+            }
+            <'assign'> => {
+                let aop=node_op(np[n].op_ext)
+                let plain_asg=aop =? int32(47)
+                let word_asg=not plain_asg and (aop =? int32(48) or aop =? int32(49) or aop =? int32(50) or aop =? int32(53) or aop =? int32(54) or aop =? int32(55))
+                if (plain_asg or word_asg) and ownership_decls.length =? 0 {
+                    let a=EffectScanWord(np[n].a)
+                    let at0:EffectScanWord=EffectScanWord(np[a].type)
+                    let atk=types.ptr[at0].kind
+                    let ok_at=if word_asg {atk =? 'int_' and at0 not=? T_MATH_INT} else if at0 not=? T_MATH_INT and atk not=? 'var' {let p0=effect_plain(at0); np=nodes.ptr; p0} else {false}
+                    if ok_at {
+                        let sp_save=sp
+                        let cur:EffectScanWord=a
+                        let ok_a=true
+                        let depth:EffectScanWord=0
+                        loop depth <? 16 {
+                            depth += 1
+                            let ck=np[cur].kind
+                            if ck =? 'ident' and np[cur].aux =? int32(1) {
+                                let rl:EffectScanWord=EffectScanWord(np[cur].sym)
+                                let rfl:EffectScanWord=EffectScanWord(locals.ptr[rl].flags)
+                                if (rfl & (LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_BYREF | LF_EXPOSED | LF_ALIAS)) =? 0 and ((rfl & LF_MUTPARAM) =? 0 or (effect_skip_local_writes and (plain_asg or effect_skip_local_reads) and EffectScanWord(locals.ptr[rl].owner) =? f)) {
+                                    break
+                                }
+                                ok_a=false
+                                break
+                            }
+                            if ck =? 'field' {
+                                if np[cur].aux <? 0 {ok_a=false; break}
+                                let ca=EffectScanWord(np[cur].a)
+                                let ct=EffectScanWord(np[ca].type)
+                                if types.ptr[ct].kind =? 'var' {ct=prune(ct)}
+                                if types.ptr[ct].kind not=? 'struct_' {ok_a=false; break}
+                                if types.ptr[ct].size <? 0 {layout(ct); np=nodes.ptr}
+                                if (EffectScanWord(types.ptr[ct].flags) & TF_BOXED) not=? 0 or fields.ptr[EffectScanWord(structs.ptr[EffectScanWord(types.ptr[ct].st)].fields) + EffectScanWord(np[cur].aux)].boxed {ok_a=false; break}
+                                cur=ca
+                                continue
+                            }
+                            if ck =? 'index' and effect_skip_panics {
+                                let ok_fi=effect_fixed_index(cur)
+                                np=nodes.ptr
+                                if ok_fi {
+                                    let cb=EffectScanWord(np[cur].b)
+                                    if cb not=? 0 {
+                                        if sp >=? cap {cap=cap * 2 + 64; es_stack.resize(cap); st=es_stack.ptr}
+                                        st[sp]=int32<overflow='wrap'>(cb); sp += 1
+                                    }
+                                    cur=EffectScanWord(np[cur].a)
+                                    continue
+                                }
+                            }
+                            ok_a=false
+                            break
+                        }
+                        if ok_a and depth <? 16 {
+                            if effect_summaries.ptr[f].isolation =? IsolationReason.none_ {
+                                effect_summaries.ptr[f].isolation=IsolationReason.node
+                                effect_summaries.ptr[f].isolation_witness=n
+                            }
+                            n=EffectScanWord(np[n].b)
+                            continue
+                        }
+                        sp=sp_save
                     }
                 }
             }
             <'binary'> => {
-                if not effect_exact_rep and np[n].aux =? 0 {
-                    let op=node_op(np[n].op_ext)
-                    if (op >=? int32(58) and op <=? int32(60)) or (op >=? int32(63) and op <=? int32(65)) or (op >=? int32(69) and op <=? int32(74)) or op =? int32(82) {
-                        let a=EffectScanWord(np[n].a)
-                        let b=EffectScanWord(np[n].b)
-                        let ta0:EffectScanWord=EffectScanWord(np[a].type)
-                        let tb0:EffectScanWord=EffectScanWord(np[b].type)
-                        let ta:EffectScanWord=if types.ptr[ta0].kind =? 'var' {prune(ta0)} else {ta0}
-                        let tb:EffectScanWord=if types.ptr[tb0].kind =? 'var' {prune(tb0)} else {tb0}
-                        let tka=types.ptr[ta].kind
-                        let tkb=types.ptr[tb].kind
-                        if ((tka =? 'int_' and ta not=? T_MATH_INT) or tka =? 'bool_') and ((tkb =? 'int_' and tb not=? T_MATH_INT) or tkb =? 'bool_') {
-                            if b not=? 0 {
-                                if sp >=? cap {cap=cap * 2 + 64; es_stack.resize(cap); st=es_stack.ptr}
-                                st[sp]=int32<overflow='wrap'>(b); sp += 1
+                if np[n].aux =? 0 {
+                    let nt0:EffectScanWord=EffectScanWord(np[n].type)
+                    if nt0 not=? T_MATH_INT and types.ptr[nt0].kind not=? 'var' {
+                        let op=node_op(np[n].op_ext)
+                        if (op >=? int32(58) and op <=? int32(60)) or (op >=? int32(63) and op <=? int32(65)) or (op >=? int32(67) and op <=? int32(74)) or op =? int32(82) {
+                            let a=EffectScanWord(np[n].a)
+                            let b=EffectScanWord(np[n].b)
+                            let ta0:EffectScanWord=EffectScanWord(np[a].type)
+                            let tb0:EffectScanWord=EffectScanWord(np[b].type)
+                            let ta:EffectScanWord=if types.ptr[ta0].kind =? 'var' {prune(ta0)} else {ta0}
+                            let tb:EffectScanWord=if types.ptr[tb0].kind =? 'var' {prune(tb0)} else {tb0}
+                            let tka=types.ptr[ta].kind
+                            let tkb=types.ptr[tb].kind
+                            let ok_bin=((tka =? 'int_' and ta not=? T_MATH_INT) or tka =? 'bool_') and ((tkb =? 'int_' and tb not=? T_MATH_INT) or tkb =? 'bool_')
+                            if not ok_bin and (op =? int32(69) or op =? int32(70)) and ta =? tb and tka =? 'enum_' {
+                                ok_bin=effect_simple_enum(ta)
+                                np=nodes.ptr
                             }
-                            n=a
-                            continue
+                            if ok_bin {
+                                if b not=? 0 {
+                                    if sp >=? cap {cap=cap * 2 + 64; es_stack.resize(cap); st=es_stack.ptr}
+                                    st[sp]=int32<overflow='wrap'>(b); sp += 1
+                                }
+                                n=a
+                                continue
+                            }
                         }
                     }
                 }
@@ -1107,24 +1369,32 @@ es_slow_call=(f:EffectScanWord n:EffectScanWord):>int64=>$unsafe {
     if n <? -999999 {return es_slow_call(f n)}
     let aux=nodes.ptr[n].aux
     if aux not=? 0 and aux not=? 2 and aux not=? 3 {effect_isolation_block(f IsolationReason.indirect n);}
+    let call_sym:EffectScanWord=if aux =? 0 {EffectScanWord(nodes.ptr[n].sym)} else {0}
+    let callee_in_lib:bool=call_sym >? 0 and call_sym <? fns.length and fn_in_lib(call_sym)
     # (an explicit-allocation-failure frame's bookkeeping, compiler/oom.jo: the
     # frame exists only for a function that may allocate, and its thread-state
     # words are the allocator's own; it is allocation, not an external effect)
-    if aux =? 0 and nkids(n) =? 0 and effect_oom_frame(n) {
+    if callee_in_lib and nkids(n) =? 0 and effect_oom_frame(n) {
         effect_add(f EffectEvent[EffectAtom['alloc'] n]);
         return 1
     }
     # (a call's owner record result is dropped here, as a temporary or a binding, unless it moves on)
-    if aux =? 0 and nodes.ptr[n].sym >? 0 and effect_owner_record(ntype(n)) and not effect_moved_out.has(n) {
+    if aux =? 0 and call_sym >? 0 and ownership_decls.length not=? 0 and effect_owner_record(ntype(n)) and not effect_moved_out.has(n) {
         effect_cleanup(f ntype(n) n PlaceIdentity['local' f n]);
     }
     if aux =? 2 {
-        if not effect_moved_out.has(n) {effect_cleanup(f ntype(n) n PlaceIdentity['local' f n]);}
+        if not effect_moved_out.has(n) {
+            let ct0=EffectScanWord(nodes.ptr[n].type)
+            let ctk=types.ptr[ct0].kind
+            if ctk not=? 'int_' and ctk not=? 'bool_' and ctk not=? 'float_' and ctk not=? 'enum_' and ctk not=? 'str_' {
+                effect_cleanup(f ct0 n PlaceIdentity['local' f n]);
+            }
+        }
         let t=representation_type(ntype(n))
-        layout(t);
+        if types.ptr[t].size <? 0 {layout(t);}
         if EffectScanWord(types.ptr[t].flags) & TF_BOXED not=? 0 {effect_plan_cost(f n 1 << 2);}
     }
-    if ownership_literal_print(n) {
+    if ownership_decls.length not=? 0 and ownership_literal_print(n) {
         effect_add(f EffectEvent[EffectAtom['io'] n]);
         effect_isolation_block(f IsolationReason.node n);
         return 1
@@ -1141,21 +1411,21 @@ es_slow_call=(f:EffectScanWord n:EffectScanWord):>int64=>$unsafe {
     }
     # (a builtin floor `//` or `%` on words is the inline word operation; only
     # a divisor not proven nonzero can fail)
-    if aux =? 0 and effect_scalar(ntype(n)) and fact_floor_call(n) not=? 0 {
+    if callee_in_lib and effect_scalar(ntype(n)) and fact_floor_call(n) not=? 0 {
         loop j in [0..nkids(n)) {effect_scan_node(f kid(n j));}
         if fact_floor_call(n) <=? 2 {effect_failure(f n);}
         return 1
     }
-    if effect_footprints_only and fact_nd_reads_only(n) and effect_value(ntype(kid(n 0))) {
+    if callee_in_lib and effect_footprints_only and fact_nd_reads_only(n) and effect_value(ntype(kid(n 0))) {
         loop j in [0..nkids(n)) {effect_scan_node(f kid(n j));}
         return 1
     }
-    if aux =? 0 and nodes.ptr[n].sym >? 0 and nkids(n) =? 3 and nodes.ptr[kid(n 0)].kind =? 'ident' and nodes.ptr[kid(n 0)].aux =? int32<overflow='wrap'>(2) and effect_atomic_add(EffectScanWord(nodes.ptr[n].sym)) not=? 0 {
+    if callee_in_lib and nkids(n) =? 3 and nodes.ptr[kid(n 0)].kind =? 'ident' and nodes.ptr[kid(n 0)].aux =? int32<overflow='wrap'>(2) and effect_atomic_add(call_sym) not=? 0 {
         let p=effect_export(f place_route(kid(n 0)))
         if p.root =? 'global' {
             effect_add(f EffectEvent[EffectAtom['write' p] n]);
             # (a bounded step is the counter-progress axiom's: LANGUAGE.md, `$no_assumed_bounds`)
-            if not effect_skip_panics and effect_atomic_add(EffectScanWord(nodes.ptr[n].sym)) =? 1 and not panic_atomic_progress(n) {effect_add(f EffectEvent[EffectAtom['panic'] n]);}
+            if not effect_skip_panics and effect_atomic_add(call_sym) =? 1 and not panic_atomic_progress(n) {effect_add(f EffectEvent[EffectAtom['panic'] n]);}
             effect_isolation_block(f IsolationReason.node n);
             effect_scan_node(f kid(n 1));
             effect_scan_node(f kid(n 2));
@@ -1169,34 +1439,50 @@ es_slow_call=(f:EffectScanWord n:EffectScanWord):>int64=>$unsafe {
             effect_opaque(f n);
             return 1
         }
+        let skip_routes=effect_skip_local_reads and effect_skip_local_writes and not effect_footprints_only and effect_declared_row(g) =? 0
         loop i in [0..nkids(n)) {
             let a=kid(n i)
             let mutable=i <? fns.ptr[g].params.length and EffectScanWord(locals.ptr[fns.ptr[g].params.ptr[i]].flags) & LF_MUTPARAM not=? 0
             if mutable {
                 effect_isolation_block(f IsolationReason.node a);
-                let p=effect_export(f place_route(a))
-                if p.declaration =? 0 and effect_footprints_only {
-                    # A loan into a checked array element cannot replace the
-                    # array descriptor. Evaluate the selector and base before
-                    # forwarding the loan; all callee effects still propagate.
-                    let expr=if nodes.ptr[a].kind =? 'addr' {EffectScanWord(nodes.ptr[a].a)} else {a}
-                    let index=effect_element_of(expr)
-                    if effect_single_index(index) and effect_index_read(index) {
-                        let base=EffectScanWord(nodes.ptr[index].a)
-                        if tkind(representation_type(ntype(base))) =? 'array' and effect_place_inventory(base) {
-                            p=effect_export(f place_project(place_route(base) 0 true))
-                            effect_target_parts(f base);
-                            effect_scan_node(f EffectScanWord(nodes.ptr[index].b));
-                            effect_bounds(f index);
+                if skip_routes {
+                    let ax=if nodes.ptr[a].kind =? 'addr' {EffectScanWord(nodes.ptr[a].a)} else {a}
+                    let fast_ok=false
+                    if nodes.ptr[ax].kind =? 'ident' and nodes.ptr[ax].aux =? int32(1) {
+                        let al=EffectScanWord(nodes.ptr[ax].sym)
+                        let afl=EffectScanWord(locals.ptr[al].flags)
+                        if (afl & (LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_BYREF | LF_EXPOSED | LF_ALIAS)) =? 0 and EffectScanWord(locals.ptr[al].owner) =? f {fast_ok=true}
+                    }
+                    if not fast_ok {
+                        let p=effect_export(f place_route(a))
+                        if p.declaration =? 0 or p.projection not=? 'index' and not effect_place_inventory(a) {effect_opaque(f a);}
+                        if p.declaration =? 0 {effect_scan_node(f a);}
+                    }
+                } else {
+                    let p=effect_export(f place_route(a))
+                    if p.declaration =? 0 and effect_footprints_only {
+                        # A loan into a checked array element cannot replace the
+                        # array descriptor. Evaluate the selector and base before
+                        # forwarding the loan; all callee effects still propagate.
+                        let expr=if nodes.ptr[a].kind =? 'addr' {EffectScanWord(nodes.ptr[a].a)} else {a}
+                        let index=effect_element_of(expr)
+                        if effect_single_index(index) and effect_index_read(index) {
+                            let base=EffectScanWord(nodes.ptr[index].a)
+                            if tkind(representation_type(ntype(base))) =? 'array' and effect_place_inventory(base) {
+                                p=effect_export(f place_project(place_route(base) 0 true))
+                                effect_target_parts(f base);
+                                effect_scan_node(f EffectScanWord(nodes.ptr[index].b));
+                                effect_bounds(f index);
+                            }
                         }
                     }
+                    routes.push(p);
+                    if p.declaration =? 0 or p.projection not=? 'index' and not effect_place_inventory(a) {effect_opaque(f a);}
+                    if p.declaration =? 0 {effect_scan_node(f a);}
                 }
-                routes.push(p);
-                if p.declaration =? 0 or p.projection not=? 'index' and not effect_place_inventory(a) {effect_opaque(f a);}
-                if p.declaration =? 0 {effect_scan_node(f a);}
             }
             else {
-                routes.push(PlaceIdentity['local' 0 0]);
+                if not skip_routes {routes.push(PlaceIdentity['local' 0 0]);}
                 effect_scan_node(f a);
                 if ownership_decls.length not=? 0 {effect_owner_init(f a n);}
             }
@@ -1204,9 +1490,15 @@ es_slow_call=(f:EffectScanWord n:EffectScanWord):>int64=>$unsafe {
         effect_summaries.ptr[f].edges.push(EffectEdge[g n routes]);
         # (a returned owner record is dropped where its caller's binding or temporary ends: that
         # drop's hook edge is the caller's own, and the callee's construction carries it too)
-        if not effect_value(EffectScanWord(fns.ptr[g].ret)) and EffectScanWord(fns.ptr[g].ret) not=? T_VOID and not effect_owner_record(EffectScanWord(fns.ptr[g].ret)) {effect_opaque(f n);}
+        let gret=EffectScanWord(fns.ptr[g].ret)
+        if gret not=? T_VOID {
+            let grk=types.ptr[gret].kind
+            if not ((grk =? 'int_' and gret not=? T_MATH_INT) or grk =? 'bool_' or grk =? 'float_') {
+                if not effect_value(gret) and not effect_owner_record(gret) {effect_opaque(f n);}
+            }
+        }
         # (a string index or slice: in bounds by the caller's facts, or a possible failure)
-        if fact_string_call(n) >=? 2 or ff_rational_float_call(n) {effect_failure(f n);}
+        if (callee_in_lib or self_callee >? 0) and (fact_string_call(n) >=? 2 or ff_rational_float_call(n)) {effect_failure(f n);}
         return 1
     }
     let supported=false
@@ -1352,7 +1644,11 @@ es_slow_vardecl=(f:EffectScanWord n:EffectScanWord):>int64=>$unsafe {
     }
     if not has_flag(n NF_GLOBAL) and nodes.ptr[n].sym >? 0 and not effect_moved_out.has(n) {
         let l:EffectScanWord=EffectScanWord(nodes.ptr[n].sym)
-        effect_cleanup(f EffectScanWord(locals.ptr[l].type) n effect_export(f PlaceIdentity['local' f l]));
+        let lt=EffectScanWord(locals.ptr[l].type)
+        let ltk=types.ptr[lt].kind
+        if ltk not=? 'int_' and ltk not=? 'bool_' and ltk not=? 'float_' and ltk not=? 'enum_' and ltk not=? 'str_' {
+            effect_cleanup(f lt n effect_export(f PlaceIdentity['local' f l]));
+        }
     }
     let supported=false
     if nkids(n) >? 0 {
@@ -1634,12 +1930,15 @@ es_slow_intrinsic=(f:EffectScanWord n:EffectScanWord):>int64=>$unsafe {
 
 es_slow_for=(f:EffectScanWord n:EffectScanWord):>int64=>$unsafe {
     if n <? -999999 {return es_slow_for(f n)}
-    let marks=effect_for_marks.get(EffectScanWord(nodes.ptr[n].sym)) ?? []
-    if not marks.contains(n) {
-        marks.push(n);
-        effect_for_marks[EffectScanWord(nodes.ptr[n].sym)] = marks;
-        # These shortened place walks omit evaluated-root visits. Keep the legacy
-        # adapter conservative rather than accidentally proving a global/alias pure.
+    let fsym=EffectScanWord(nodes.ptr[n].sym)
+    if fsym >? 0 and (EffectScanWord(locals.ptr[fsym].flags) & LF_BYREF) not=? 0 {
+        let marks=effect_for_marks.get(fsym) ?? []
+        if not marks.contains(n) {
+            marks.push(n);
+            effect_for_marks[fsym] = marks;
+            # These shortened place walks omit evaluated-root visits. Keep the legacy
+            # adapter conservative rather than accidentally proving a global/alias pure.
+        }
     }
     let small_range=effect_range_loop(n)
     let big_range=not small_range and effect_big_range_loop(n)
