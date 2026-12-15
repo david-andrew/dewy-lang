@@ -31,7 +31,7 @@ from p"facts_changes.dewy" import (fact_changes)
 from p"facts_elements.dewy" import (fact_found_payload fact_index_carried)
 from p"facts_joins.dewy" import (fact_join fact_join_into fact_join_ref fact_known_none)
 from p"facts_library.dewy" import (fact_clamped fact_clamped_offset)
-from p"facts_loops.dewy" import (fact_entails fact_loop_body fact_loop_bound_demands fact_loop_bound_entry fact_loop_bounds fact_loop_prepare)
+from p"facts_loops.dewy" import (fact_entails fact_loop_body fact_loop_bound_demands fact_loop_bound_entry fact_loop_bounds fact_loop_index_local fact_loop_prepare)
 from p"facts_guards.dewy" import (fact_call_facts_on fact_precond_collecting fact_try_aborted fact_try_active fact_try_note_val)
 from p"facts_preconds.dewy" import (fact_precond_lift_range)
 from p"facts_maps.dewy" import (fact_arena_assume fact_arena_close fact_arena_has_live fact_arena_open fact_arena_round_reset fact_arena_verify_round fact_key_push_assume fact_key_push_close fact_key_push_open fact_key_push_round_reset fact_key_push_verify_while fact_map_range_close fact_map_val_close fact_map_val_open fact_map_val_round_reset)
@@ -588,6 +588,54 @@ fact_length_row_holds=(@t:FactState row:[PlaceIdentity PlaceIdentity bool bool i
     if length =? 0 or other =? 0 {return false}
     if row[3] {fact_distance(t length other row[4])} else {fact_distance(t other length row[4])}
 }
+# Positions an index needs that trail the loop's value: `lo`, stepped by an inner
+# `loop lo <? hi {lo += 1}` with `hi` the loop's value, is never past it, so `xs[lo]`
+# is below the range's end. Candidates are the locals of index demands entry does not
+# hold (fact_loop_bounds keeps those it does), at most four. A candidate is kept when
+# entry holds `x <=? start` and one speculative pass that assumes `x <=? i` in the body
+# leaves `x <=? i + 1` on every backedge: then `x <=? i` holds at each iteration's start
+# (the next i is i + 1). Only an ascending range of step one with an end; any write the
+# pass does not see as bounded (through `@`, a closure, a callee) fails the backedge
+# check. Breaks leave the loop and need nothing. O(candidates) plus one body pass.
+fact_range_trailing=(n:RangeWord pre:FactState s:FactState lo:RangeWord hi:RangeWord wanted:array<int64> held:array<int64>):>array<int64>=>$unsafe {
+    let out:array<int64>=[]
+    let iterator=RangeWord(nodes.ptr[n].a)
+    let il=RangeWord(nodes.ptr[n].sym)
+    if il =? 0 or nodes.ptr[iterator].b =? 0 or has_flag(iterator NF_STEP) or fact_loop_exhausted or fact_summary_owner not=? 0 or not pre.live {return out}
+    loop m in wanted {
+        if m in? held {continue}
+        let x=fact_loop_index_local(m)
+        if x <=? 0 or x =? il or out.contains(x) or not is_int(fact_type(RangeWord(locals.ptr[x].type))) {continue}
+        let e=fact_binding(pre PlaceIdentity('local' RangeWord(locals.ptr[x].owner) x))
+        if e <? 0 or not fact_entails(pre pre.bindings[e].value lo 0) {continue}
+        out.push(x)
+    }
+    if out.length =? 0 {return out}
+    let trial=s
+    fact_range_body_in(@trial n lo hi)
+    let at=fact_binding(trial PlaceIdentity('local' RangeWord(locals.ptr[il].owner) il))
+    if at <? 0 {return []}
+    let iv=trial.bindings[at].value
+    loop x in out {
+        let b=fact_binding(trial PlaceIdentity('local' RangeWord(locals.ptr[x].owner) x))
+        if b >=? 0 {fact_difference(@trial trial.bindings[b].value iv 0 n)}
+    }
+    let outer=fact_speculating
+    let prev_bo=ft_set_back_only(true)
+    fact_speculating += 1
+    let edges=fact_loop_body(n @trial)
+    trial=FactState(live=false)
+    ft_set_back_only(prev_bo);
+    fact_speculating=outer
+    if fact_loop_exhausted {return []}
+    if not edges.back.live {return out}
+    let kept:array<int64>=[]
+    loop x in out {
+        let b=fact_binding(edges.back PlaceIdentity('local' RangeWord(locals.ptr[x].owner) x))
+        if b >=? 0 and fact_entails(edges.back edges.back.bindings[b].value iv 1) {kept.push(x)}
+    }
+    kept
+}
 fact_range=(n:RangeWord @s:FactState):>void=>$unsafe {
     let iterator=RangeWord(nodes.ptr[n].a)
     # The range evaluates its endpoints once. Keep those value IDs across
@@ -632,7 +680,8 @@ fact_range_transfer=(n:RangeWord iterator:RangeWord lo:RangeWord hi:RangeWord @s
         }
     }
     # (positions the body keeps below a length, held at entry: fact_loop_bounds)
-    let demands=fact_loop_bound_entry(fact_loop_bound_demands(n) @s)
+    let wanted=fact_loop_bound_demands(n)
+    let demands=fact_loop_bound_entry(wanted @s)
     let open_exh=fact_open_range(n) and fact_speculating =? 0 and fact_summary_owner =? 0
     let pre_start=if open_exh {fact_bound(s lo)} else {FactBound()}
     let need_pre=RangeWord(nodes.ptr[n].sym) not=? 0 or mem_wanted()
@@ -711,6 +760,7 @@ fact_range_transfer=(n:RangeWord iterator:RangeWord lo:RangeWord hi:RangeWord @s
         s=unassumed
         fact_changes(n @s n)
     }
+    let trailing=if wanted.length >? demands.length and need_pre {fact_range_trailing(n pre s lo hi wanted demands)} else {[]}
     unassumed=FactState(live=false)
     pre=FactState(live=false)
     if arenas {
@@ -752,6 +802,13 @@ fact_range_transfer=(n:RangeWord iterator:RangeWord lo:RangeWord hi:RangeWord @s
             # (and it is an earlier position, or its entry value: `i - start` is not negative)
             let at=fact_binding(body PlaceIdentity('local' RangeWord(locals.ptr[RangeWord(nodes.ptr[n].sym)].owner) RangeWord(nodes.ptr[n].sym)))
             if at >=? 0 {fact_difference(@body body.bindings[i].value body.bindings[at].value 0 n)}
+        }
+    }
+    if trailing.length >? 0 {
+        let at=fact_binding(body PlaceIdentity('local' RangeWord(locals.ptr[RangeWord(nodes.ptr[n].sym)].owner) RangeWord(nodes.ptr[n].sym)))
+        loop x in trailing {
+            let b=fact_binding(body PlaceIdentity('local' RangeWord(locals.ptr[x].owner) x))
+            if at >=? 0 and b >=? 0 {fact_difference(@body body.bindings[b].value body.bindings[at].value 0 n)}
         }
     }
     if key_pushes and not fact_loop_exhausted {
