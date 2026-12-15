@@ -1613,11 +1613,13 @@ xe_conv_prim_jo=(n:XEWord to0:XEWord a:XEWord):>XEWord=>$unsafe {
                 }
             }
             if ak not=? 'namedarg' and ak not=? 'str_lit' and ak not=? 'int_lit' and ak not=? 'float_lit' {
-                let ft0=check_expr(a 0)
+                let a_fl=XEWord(np[a].flags)
+                let a_ty=XEWord(np[a].type)
+                let ft0=if (a_fl & 128) =? 0 or a_ty =? 0 {check_expr(a 0)} else {a_ty}
                 let ft=if ft0 <=? XEWord(tb_prim_hi) {ft0} else {tu_prune(ft0)}
-                if ft >? 0 and ft <=? XEWord(tb_prim_hi) and ft not=? xe_math_int[0] {
+                let np2=xe_nodes[0].ptr
+                if ft >? 0 and ft not=? xe_math_int[0] and (XEWord(np2[a].flags) & 256) =? 0 {
                     if ft =? to0 {
-                        let np2=xe_nodes[0].ptr
                         np2[n]=np2[a]
                         psite_move(a n)
                         return to0
@@ -1625,19 +1627,19 @@ xe_conv_prim_jo=(n:XEWord to0:XEWord a:XEWord):>XEWord=>$unsafe {
                     let fk=xe_types[0].ptr[ft].kind
                     let cv:XEWord=-1
                     if tk =? 'int_' {
-                        if fk =? 'int_' or fk =? 'bool_' {cv=1}
+                        if (fk =? 'int_' or fk =? 'bool_') and ft <=? XEWord(tb_prim_hi) {cv=1}
                         else if fk =? 'float_' {cv=3}
                         else if fk =? 'ptr' {cv=6}
                     } else {
-                        if fk =? 'int_' {cv=2}
+                        if fk =? 'int_' and ft <=? XEWord(tb_prim_hi) {cv=2}
                         else if fk =? 'float_' {cv=4}
                     }
                     if cv >=? 0 {
-                        let np2=xe_nodes[0].ptr
                         np2[n]=Node[kind = 'conv' pos = np2[n].pos a = int32<overflow='wrap'>(a) aux = int32<overflow='wrap'>(cv) type = int32<overflow='wrap'>(to0) flags = int32<overflow='wrap'>(128)]
                         return to0
                     }
                 }
+                xe_add_flag(a 128)
             }
         }
     }

@@ -142,9 +142,9 @@ conversion=(n:int64 to0:int64 args:array<int64>):>int64=>$unsafe {
                 }
             }
             if ak0 not=? 'namedarg' and ak0 not=? 'str_lit' and ak0 not=? 'int_lit' and ak0 not=? 'float_lit' {
-                let ft0=check_expr(a0 0)
+                let ft0=if (ExplicitConversionsWord(nodes.ptr[a0].flags) & NF_CHECKED) =? 0 or nodes.ptr[a0].type =? 0 {check_expr(a0 0)} else {ExplicitConversionsWord(nodes.ptr[a0].type)}
                 let ft=if ft0 <=? tb_prim_hi {ft0} else {prune(ft0)}
-                if ft >? 0 and ft <=? tb_prim_hi and ft not=? T_MATH_INT {
+                if ft >? 0 and ft not=? T_MATH_INT and not is_lit(a0) {
                     if ft =? to0 {
                         nodes[n] = nodes.ptr[a0]
                         psite_move(a0 n)
@@ -153,11 +153,11 @@ conversion=(n:int64 to0:int64 args:array<int64>):>int64=>$unsafe {
                     let fk=types.ptr[ft].kind
                     let cv:ExplicitConversionsWord=-1
                     if tk0 =? 'int_' {
-                        if fk =? 'int_' or fk =? 'bool_' {cv=int64(CV.int_)}
+                        if (fk =? 'int_' or fk =? 'bool_') and ft <=? tb_prim_hi {cv=int64(CV.int_)}
                         else if fk =? 'float_' {cv=int64(CV.float2int)}
                         else if fk =? 'ptr' {cv=int64(CV.ptr)}
                     } else {
-                        if fk =? 'int_' {cv=int64(CV.int2float)}
+                        if fk =? 'int_' and ft <=? tb_prim_hi {cv=int64(CV.int2float)}
                         else if fk =? 'float_' {cv=int64(CV.float_)}
                     }
                     if cv >=? 0 {
@@ -165,6 +165,7 @@ conversion=(n:int64 to0:int64 args:array<int64>):>int64=>$unsafe {
                         return to0
                     }
                 }
+                add_flag(a0 NF_CHECKED)
             }
         }
     }
@@ -209,7 +210,9 @@ conversion=(n:int64 to0:int64 args:array<int64>):>int64=>$unsafe {
         return check_expr(n 0)
     }
     let a=args[0]
-    check_expr(a if tk =? 'float_' and nodes.ptr[a].kind =? 'float_lit' {to} else {0});
+    if (ExplicitConversionsWord(nodes.ptr[a].flags) & NF_CHECKED) =? 0 or nodes.ptr[a].type =? 0 {
+        check_expr(a if tk =? 'float_' and nodes.ptr[a].kind =? 'float_lit' {to} else {0});
+    }
     let ft=prune(ntype(a))
     if ft =? T_STR and dewy_at(nodes.ptr[n].pos) {
         let read=text_reader(n to a [])
