@@ -164,14 +164,14 @@ def decode_tokens(client, path, text):
 
 def test_dewy_semantic_tokens(tmp_path):
     source = tmp_path / 'main.dewy'
-    text = '''main=():>int64=>{
+    text = '''main=()=>{let base:int64=0
     let xs:array<int64>=[1 2]
     xs.push(3)
     let n=xs.length
     printl(n)
     let s="abc"
     if s.startswith("a") { xs.insert(5 0) }
-    return xs.pop(0)+n
+    printl(xs.pop(0)+n+base)
 }
 '''
     source.write_text(text)
