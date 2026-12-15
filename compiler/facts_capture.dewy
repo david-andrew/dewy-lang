@@ -25,7 +25,7 @@ from p"exact_fact_transfer.dewy" import (FACT_WIDENED_SUM exact_fact_signed exac
 from p"expr.jo" import (CV IN rational_constants)
 from p"facts_rational.dewy" import (fact_rational_compare fact_rational_join)
 from p"refine_rational.dewy" import (ref_rational_on)
-from p"facts.jo" import (fact_requests fact_rest_elements FACT_PARITY FACT_ELEMENT_VALUE FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_TOTAL FACT_ACTIVE FACT_ASCII_TEXT FACT_CAP FACT_ELEMENT_AT_MOST FACT_ELEMENT_COPY FACT_ELEMENT_LENGTH FACT_ELEMENT_LENGTH_AT_MOST FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_SUPERSET FACT_KEYS_SOURCE FACT_KEY_SOURCE FACT_LENGTHS_SOURCE FACT_MAP_POSITIONS FACT_MEMBER FACT_PREP_CAPTURE FACT_PREP_INDEXED FACT_PREP_MAPPED FACT_SELF_INDEX FACT_SIB_BOUND FACT_GUARD_TEXT FACT_TEXT_ID FACT_VALUE FactLoop FactLoan FactPaths FactProjection FactRoute FactState FactSummary fact_comprehension_sources fact_comprehensions fact_constructor_actuals fact_constructor_budget fact_constructor_calls fact_covered fact_divisors fact_either_wanted fact_equal_arrays fact_fork_entries fact_fork_nodes fact_hull_owner fact_loans fact_loop_exhausted fact_loop_steps fact_loops fact_member_shared fact_member_template fact_name_rational_lt fact_name_vals fact_owner fact_pending fact_pending_defers fact_policy fact_probe_on fact_push_frames fact_query fact_route_call fact_route_reuse fact_route_selectors fact_saving fact_selector_sources fact_shared_literals fact_slice fact_speculating fact_step_limit fact_sum_operand fact_summary_field fact_summary_owner fact_terms fact_validated FACT_ELEMENT_ASCII FACT_TRIMMED)
+from p"facts.jo" import (FactFieldSummary fact_requests fact_rest_elements FACT_PARITY FACT_ELEMENT_VALUE FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_TOTAL FACT_ACTIVE FACT_ASCII_TEXT FACT_CAP FACT_ELEMENT_AT_MOST FACT_ELEMENT_COPY FACT_ELEMENT_LENGTH FACT_ELEMENT_LENGTH_AT_MOST FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_SUPERSET FACT_KEYS_SOURCE FACT_KEY_SOURCE FACT_LENGTHS_SOURCE FACT_MAP_POSITIONS FACT_MEMBER FACT_PREP_CAPTURE FACT_PREP_INDEXED FACT_PREP_MAPPED FACT_SELF_INDEX FACT_SIB_BOUND FACT_GUARD_TEXT FACT_TEXT_ID FACT_VALUE FactLoop FactLoan FactPaths FactProjection FactRoute FactState FactSummary fact_comprehension_sources fact_comprehensions fact_constructor_actuals fact_constructor_budget fact_constructor_calls fact_covered fact_divisors fact_either_wanted fact_equal_arrays fact_fork_entries fact_fork_nodes fact_hull_owner fact_loans fact_loop_exhausted fact_loop_steps fact_loops fact_member_shared fact_member_template fact_name_rational_lt fact_name_vals fact_owner fact_pending fact_pending_defers fact_policy fact_probe_on fact_push_frames fact_query fact_route_call fact_route_reuse fact_route_selectors fact_saving fact_selector_sources fact_shared_literals fact_slice fact_speculating fact_step_limit fact_sum_operand fact_summary_field fact_summary_owner fact_terms fact_validated FACT_ELEMENT_ASCII FACT_TRIMMED)
 from p"facts_slice_builder.dewy" import (fact_comparison)
 from p"facts_arith.dewy" import (fact_arithmetic fact_fresh fact_preread fact_selected fact_selected_rows fact_sum_source fact_u64_capped fact_u64_valued fact_unknown)
 from p"facts_arrays.dewy" import (fact_array_call fact_array_call_check fact_array_get fact_array_get_call fact_single_bcast_call fact_slice_elements)
@@ -58,7 +58,7 @@ from p"facts_ranges.dewy" import (fact_floor_call fact_narrow_check fact_nonnega
 from p"facts_routes.dewy" import (fact_after_call fact_component fact_default_value fact_read fact_receiver_route fact_replace fact_route fact_route_last fact_store_pattern fact_store_route)
 from p"facts_row_queries.dewy" import (fact_incident)
 from p"facts_slice_prep.dewy" import (fact_slice_flags fsp_cur_plan fsp_is_lib_sp fsp_mark_len fsp_sync_active mark_flags_p mark_gen mark_stamp_p)
-from p"facts_summaries.dewy" import (fact_constructor_lengths fact_nd_member fact_summary_nd_apply fact_constructor_join fact_guard_apply fact_guard_result fact_summary_actual fact_summary_idx fact_summary_kept_upper fact_summary_length fact_summary_payload fact_summary_payload_publish fact_summary_record fact_summary_record_apply fact_summary_record_type fact_summary_tuple_apply fact_summary_tuple_type)
+from p"facts_summaries.dewy" import (fact_record_tag fact_constructor_lengths fact_nd_member fact_summary_nd_apply fact_constructor_join fact_guard_apply fact_guard_result fact_summary_actual fact_summary_idx fact_summary_kept_upper fact_summary_length fact_summary_payload fact_summary_payload_publish fact_summary_record fact_summary_record_apply fact_summary_record_type fact_summary_tuple_apply fact_summary_tuple_type)
 from p"facts_guards.dewy" import (fact_call_facts_on fact_call_retry_armed fact_call_retry_needed fact_guard_callee fact_guard_member fact_guard_sized fact_precond_branch_depth fact_precond_collecting fact_precond_exited fact_summary_pool fact_try_aborted fact_try_active fact_try_saw_rassert)
 from p"facts_preconds.dewy" import (fact_precond_callee_of fact_precond_check_call fact_precond_lift_cmp fact_precond_lift_index fact_preconds)
 from p"facts_record_invs.dewy" import (fact_rec_inv_active fact_rec_inv_apply_map_read fact_rec_inv_check_ctor fact_rec_inv_check_exit fact_rec_inv_ctor_checking fact_rec_inv_ver_owner fact_rec_inv_verifying)
@@ -1230,6 +1230,51 @@ fc_assign=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     fact_store_route(@s route r n op =? 'assign')
     return r
 }
+# During a demand for a record return, join constant boolean fields of the
+# constructor arms. A failure contributes nothing to the success arm, but
+# an unknown tag or an unknown field on any successful arm refuses the fact.
+# Publish through the same tag-conditional evidence as a call. O(8) indexed
+# projections per arm plus the union's member lookup.
+fc_record_flags=(n:CaptureWord joined:CaptureWord @dst:FactState a:FactState x:CaptureWord b:FactState y:CaptureWord):>void=>$unsafe {
+    let t=fact_type(ntype(n))
+    let rec=fact_summary_record_type(t)
+    if rec =? 0 or joined =? 0 {return}
+    let tag=fact_record_tag(t)
+    let av=x
+    let bv=y
+    if tag >=? 0 {
+        loop i in [0..2) {
+            let path=if i =? 0 {a} else {b}
+            if not path.live {continue}
+            let v=if i =? 0 {x} else {y}
+            let ti=fact_projection_find(path v (-3) false)
+            if ti <? 0 {return}
+            let tb=fact_bound(path path.projections[ti].value)
+            if tb.wide or tb.lo not=? tb.hi {return}
+            let p=fact_projection_find(path v (-4) false)
+            if tb.lo =? tag and (p <? 0 or path.projections[p].value <=? 0) {return}
+            let part=if tb.lo =? tag {path.projections[p].value} else {0}
+            if i =? 0 {av=part} else {bv=part}
+        }
+    }
+    if not a.live {av=0}
+    if not b.live {bv=0}
+    if av =? 0 and bv =? 0 or tag <? 0 and (a.live and x =? 0 or b.live and y =? 0) {return}
+    let si=CaptureWord(types.ptr[rec].st)
+    let summary=FactSummary()
+    loop k in [0..CaptureWord(structs.ptr[si].nfields)) {
+        let field=fields.ptr[CaptureWord(structs.ptr[si].fields) + k]
+        if fact_type(CaptureWord(field.type)) not=? T_BOOL {continue}
+        let name=CaptureWord(field.name)
+        let ai=fact_projection_find(a av name false)
+        let bi=fact_projection_find(b bv name false)
+        if av >? 0 and ai <? 0 or bv >? 0 and bi <? 0 {continue}
+        let value=if av >? 0 {fact_bound(a a.projections[ai].value)} else {fact_bound(b b.projections[bi].value)}
+        if av >? 0 and bv >? 0 {value=fact_hull(value fact_bound(b b.projections[bi].value) n)}
+        if not value.wide and value.lo =? value.hi {summary.field_summaries.push(FactFieldSummary(name value))}
+    }
+    fact_summary_record_apply(n fact_summary_owner joined [] t summary @dst)
+}
 fc_if=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
     # During loop speculation (outside summaries/ownership/proofs), an arm that
     # unconditionally returns (or breaks when exits are ignored) cannot reach the
@@ -1487,7 +1532,8 @@ fc_if=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
         return 0
     }
     let rt_h=if hull not=? 0 {representation_type(hull)} else {0}
-    let need_arm_states=fact_guard_sized(hull) or (rt_h not=? 0 and is_nd(rt_h)) or (hull not=? 0 and tkind(fact_type(hull)) =? 'struct_') or ref_rational_on() or node_aux2(nodes.ptr[n].op_ext) =? int32(-8)
+    let flags=fact_call_facts_on and fact_summary_owner >? 0 and fact_summary_field =? 0 and fact_summary_record_type(fact_type(ntype(n))) >? 0
+    let need_arm_states=flags or fact_guard_sized(hull) or (rt_h not=? 0 and is_nd(rt_h)) or (hull not=? 0 and tkind(fact_type(hull)) =? 'struct_') or ref_rational_on() or node_aux2(nodes.ptr[n].op_ext) =? int32(-8)
     if not need_arm_states {
         fact_join_into(@s @no_s n)
         return fact_new(@s result FactTerm(type=hull))
@@ -1495,6 +1541,7 @@ fc_if=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
     let joined_s=fact_join_ref(@s @no_s n)
     let joined=fact_new(@joined_s result FactTerm(type=hull))
     fact_join_length(@joined_s joined s y no_s z n)
+    if flags {fc_record_flags(n joined @joined_s s y no_s z)}
     if ref_rational_on() {fact_rational_join(@joined_s joined @s y @no_s z)}
     # (`x.f(…)` with x possibly a failure, error_ops forward_call: the failure passes on unchanged,
     # so what the call's own value has holds of the result's one value member, as for a
