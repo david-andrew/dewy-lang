@@ -266,7 +266,7 @@ def test_core_generated_binding_warnings(compiler, tmp_path, release, unused):
                       + binding + '\nreturn result.x+result.y}\n')
     flags = ['--release'] if release else []
     built = subprocess.run([compiler, 'build', source, '-o', tmp_path / 'program', *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     warnings = [line for line in built.stderr.splitlines() if 'warning:' in line]
     assert len(warnings) == int(unused), built.stderr
@@ -289,7 +289,7 @@ def test_core_unused_global_hint_scope(compiler, tmp_path, scope):
     source = tmp_path / 'main.dewy'
     source.write_text(programs[scope])
     checked = subprocess.run([compiler, 'check', source], capture_output=True, text=True,
-                             timeout=30, check=False)
+                             timeout=patience(30), check=False)
     assert checked.returncode == 0, checked.stdout + checked.stderr
     assert 'never used' in checked.stderr
     assert 'not seen from this file' not in checked.stderr
@@ -310,7 +310,7 @@ def test_core_copy_warning_dewy_syntax(compiler, tmp_path, scope):
                       (bindings + f'main=():>void=>exit(entry() & 255) entry=()=>{{{body}}}' if scope == 'global'
                        else f'main=():>void=>exit(entry() & 255) entry=()=>{{{bindings}{body}}}'))
     checked = subprocess.run([compiler, 'check', source], capture_output=True, text=True,
-                             timeout=30, check=False)
+                             timeout=patience(30), check=False)
     assert checked.returncode == 0, checked.stdout + checked.stderr
     assert 'holds a copy' in checked.stderr
     assert 'loop @e in xs' in checked.stderr
@@ -333,13 +333,13 @@ main=():>void=>exit(entry()) entry=()=>probe()
 ''')
     binary = tmp_path / 'program'
     built = subprocess.run([compiler, 'build', source, '-g', '-o', binary],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     debugged = subprocess.run([
         'gdb', '--batch', '-nx', '-ex', f'break {source}:6', '-ex', 'run',
         '-ex', 'printf "scalar=%ld\\n", total',
         '-ex', 'printf "field=%ld\\n", result.right', str(binary),
-    ], capture_output=True, text=True, timeout=30, check=False)
+    ], capture_output=True, text=True, timeout=patience(30), check=False)
     assert debugged.returncode == 0, debugged.stdout + debugged.stderr
     assert 'scalar=42' in debugged.stdout, debugged.stdout
     assert 'field=22' in debugged.stdout, debugged.stdout
@@ -427,7 +427,7 @@ def test_core_named_module_languages(compiler, tmp_path, extension, both):
         source.write_text(f'from helper import answer\nmain = (): if answer() == {expected}: 42 else: 1')
     binary = tmp_path / 'imports'
     built = subprocess.run([compiler, 'build', source, '-o', binary],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     ran = subprocess.run([binary], capture_output=True, text=True, timeout=10, check=False)
     assert ran.returncode == 42, (ran.returncode, ran.stdout, ran.stderr)
@@ -444,7 +444,7 @@ def test_core_bundled_module_path(compiler, tmp_path, extension):
         source.write_text('from "@lib/bigint.dewy" import _big\nmain = (): if _big(42).to_int64() == 42: 42 else: 1')
     binary = tmp_path / 'bundled'
     built = subprocess.run([compiler, 'build', source, '-o', binary],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     ran = subprocess.run([binary], capture_output=True, text=True, timeout=10, check=False)
     assert ran.returncode == 42, (ran.returncode, ran.stdout, ran.stderr)
@@ -495,7 +495,7 @@ loop line in input.split("\n") {
     if target == 'wasm':
         flags += ['--target', 'wasm32']
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     command = [binary]
     if target == 'wasm':
@@ -581,7 +581,7 @@ loop line in input.split("\n") {
     if target == 'wasm':
         flags += ['--target', 'wasm32']
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     command = [binary]
     if target == 'wasm':
@@ -593,7 +593,7 @@ loop line in input.split("\n") {
         runner = tmp_path / 'conversions.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=30, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(30), check=False)
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert ran.stdout.splitlines() == expected
 
@@ -640,7 +640,7 @@ return 0
     binary = tmp_path / 'magnitudes'
     flags = (['--release'] if release else []) + (['--target', 'wasm32'] if target == 'wasm' else [])
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     command = [binary]
     if target == 'wasm':
@@ -652,7 +652,7 @@ return 0
         runner = tmp_path / 'magnitudes.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=30, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(30), check=False)
     assert ran.returncode == 0, ran.stdout + ran.stderr
     outputs = ran.stdout.splitlines()
     assert len(outputs) == len(cases), ran.stdout
@@ -679,7 +679,7 @@ def test_core_exact_example(compiler, tmp_path, target, release, example):
     if target == 'wasm':
         flags += ['--target', 'wasm32']
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     command = [binary]
     if target == 'wasm':
@@ -743,7 +743,7 @@ def test_core_bigint_literal_bases(compiler, tmp_path, target, release):
     if target == 'wasm':
         flags += ['--target', 'wasm32']
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     command = [binary]
     if target == 'wasm':
@@ -779,7 +779,7 @@ and fractional() =? amount 42 else 1
     if target == 'wasm':
         flags += ['--target', 'wasm32']
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     command = [binary]
     if target == 'wasm':
@@ -838,7 +838,7 @@ loop line in input.split("\n") {
     if target == 'wasm':
         flags += ['--target', 'wasm32']
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     command = [binary]
     if target == 'wasm':
@@ -938,7 +938,7 @@ loop line in input.split("\\n") {
     if target == 'wasm':
         flags += ['--target', 'wasm32']
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     command = [binary]
     if target == 'wasm':
@@ -991,7 +991,7 @@ loop line in input.split("\\n") {
     if target == 'wasm':
         flags += ['--target', 'wasm32']
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     command = [binary]
     if target == 'wasm':
@@ -1034,7 +1034,7 @@ loop a in unsigned {{loop n in exponents {{printl"{{a^n}}"}}}}
     if target == 'wasm':
         flags += ['--target', 'wasm32']
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     command = [binary]
     if target == 'wasm':
@@ -1085,7 +1085,7 @@ printl(digest(a-b)) printl(digest(a xor b)) printl(a =? b)
     if target == 'wasm':
         flags += ['--target', 'wasm32']
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     command = [binary]
     if target == 'wasm':
@@ -1109,7 +1109,7 @@ def test_core_bounded_remainder_ir(compiler, tmp_path, target, release):
     source.write_text(exit_main(case_source('numeric/bounded_remainder')))
     flags = ['--ir', *(['--release'] if release else []), *(['--target', 'wasm32'] if target == 'wasm' else [])]
     built = subprocess.run([compiler, 'build', source, '-o', tmp_path / 'bounded', *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     # The recurrence may now live entirely in main after inlining.
     output = built.stdout + built.stderr
@@ -1133,7 +1133,7 @@ main=():>void=>exit(entry() & 255) entry=()=>probe(-7)
 ''')
     built = subprocess.run([compiler, 'build', source, '--ir', '--target', target_name(target),
                             '-o', tmp_path / 'constant'],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     probe = re.search(r'^fn f_probe_.*?(?=^fn |\Z)', built.stdout + built.stderr, re.M | re.S)
     assert probe, 'constant arithmetic probe was not emitted'
@@ -1158,7 +1158,7 @@ main = () -> int: lookup_probe(3)
     flags = ['--ir', '--target', target_name(target), *(['--release'] if release else [])]
     binary = tmp_path / 'lookup'
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     probe = re.search(r'^fn f_lookup_probe_.*?(?=^fn |\Z)',
                       built.stdout + built.stderr, re.M | re.S)
@@ -1223,7 +1223,7 @@ main = () -> int:
     binary = tmp_path / 'grouped'
     flags = ['--ir', '--target', target_name(target), *(['--release'] if release else [])]
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     probe = re.search(r'^fn f_lookup_probe_.*?(?=^fn |\Z)', built.stdout + built.stderr, re.M | re.S)
     assert probe and ' = daddr ' in probe[0] and ' = load ' in probe[0], built.stdout
@@ -1288,7 +1288,7 @@ main = () -> int:
     binary = tmp_path / 'narrow'
     flags = ['--ir', '--target', target_name(target), *(['--release'] if release else [])]
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     probe = re.search(r'^fn f_narrow_probe_.*?(?=^fn |\Z)',
                       built.stdout + built.stderr, re.M | re.S)
@@ -1339,7 +1339,7 @@ main=():>void=>exit(entry()) entry=()=>{
     binary = tmp_path / 'returns'
     flags = ['--ir', '--target', target_name(target), *(['--release'] if release else [])]
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     if release:
         probe = re.search(r'^fn f_fib_.*?(?=^fn |\Z)',
@@ -1389,7 +1389,7 @@ main = () -> int:
 ''')
     binary = tmp_path / 'leaf'
     built = subprocess.run([compiler, 'build', source, '--ir', '--target', target_name(target), '-o', binary],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     main = re.search(r'^fn f_main_.*?(?=^fn |\Z)', built.stdout + built.stderr, re.M | re.S)
     assert main, 'main was not emitted'
@@ -1439,7 +1439,7 @@ def test_core_type_instance_inference(compiler, tmp_path, release):
     binary = tmp_path / 'type_instances'
     built = subprocess.run([compiler, 'build', source, '-o', binary,
                             *(['--release'] if release else [])],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     ran = subprocess.run([binary], capture_output=True, text=True, timeout=10, check=False)
     assert ran.returncode == 0, ran.stdout + ran.stderr
@@ -1452,7 +1452,7 @@ def test_core_function_reachability(compiler, tmp_path, target):
     binary = tmp_path / 'reachable'
     built = subprocess.run([compiler, 'build', source, '--target', target_name(target),
                             '--release', '--ir', '-o', binary],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     functions = re.findall(r'^fn (\S+)', built.stdout + built.stderr, re.M)
     assert any(name.startswith('f_api_step_') for name in functions), functions
@@ -1481,7 +1481,7 @@ main=():>void=>exit((if probe([1->[42]] 1) 1 else 42))
 ''')
     flags = ['--ir', *(['--target', 'wasm32'] if target == 'wasm' else [])]
     built = subprocess.run([compiler, 'build', source, '-o', tmp_path / 'presence', *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     probe = re.search(r'^fn f_probe_.*?(?=^fn |\Z)',
                       built.stdout + built.stderr, re.M | re.S)
@@ -1503,7 +1503,7 @@ main = () -> int: probe(1)
 """)
     flags = ['--ir', '--target', target_name(target), *(['--release'] if release else [])]
     built = subprocess.run([compiler, 'build', source, '-o', tmp_path / 'return_facts', *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     probe = re.search(r'^fn f_probe_.*?(?=^fn |\Z)', built.stdout + built.stderr, re.M | re.S)
     assert probe, 'guarded-return function was not emitted'
@@ -1530,7 +1530,7 @@ main = () -> int: reachability_probe(true, false)
     if target == 'wasm':
         flags += ['--target', 'wasm32']
     built = subprocess.run([compiler, 'build', source, '-o', tmp_path / 'nested_exit', *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     probe = re.search(r'^fn f_reachability_probe_.*?(?=^fn |\Z)',
                       built.stdout + built.stderr, re.M | re.S)
@@ -1567,7 +1567,7 @@ loop flag in [true false] {{printl(pick(x y flag))}}
     if target != 'native':
         flags += ['--target', target_name(target)]
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     pick_ir = re.search(r'^fn f_(?:pick|main)_.*?(?=^fn |\Z)', built.stdout + built.stderr, re.M | re.S)
     if release:
@@ -1619,7 +1619,7 @@ return 0
             for flags in [[], ['--release']]:
                 program = tmp_path / 'values'
                 built = subprocess.run([runner, binary, 'build', source, '-o', program, *flags],
-                                       env=env, capture_output=True, text=True, timeout=30, check=False)
+                                       env=env, capture_output=True, text=True, timeout=patience(30), check=False)
                 assert built.returncode == 0, built.stdout + built.stderr
                 ran = subprocess.run([runner, program], env=env, capture_output=True, text=True,
                                      timeout=10, check=False)
@@ -1656,7 +1656,7 @@ loop a in values {{
     if target == 'wasm':
         flags += ['--target', 'wasm32']
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     command = [binary]
     if target == 'wasm':
@@ -1704,7 +1704,7 @@ loop a in numerators {{
     if target == 'wasm':
         flags += ['--target', 'wasm32']
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     command = [binary]
     if target == 'wasm':
@@ -1750,7 +1750,7 @@ main=():>void=>{
     if target == 'wasm':
         flags += ['--target', 'wasm32']
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     command = [binary]
     if target == 'wasm':
@@ -1781,7 +1781,7 @@ def test_core_string_literals(compiler, tmp_path, name, expression, expected, ta
     if target == 'wasm':
         flags += ['--target', 'wasm32']
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     assert 'warning:' not in built.stderr, built.stderr
 
@@ -1838,7 +1838,7 @@ main=():>void=>exit(entry()) entry=()=>{
     if target == 'wasm':
         flags += ['--target', 'wasm32']
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     command = [binary]
     if target == 'wasm':
@@ -1934,7 +1934,7 @@ events=():>string=>trace
     if target == 'wasm':
         flags += ['--target', 'wasm32']
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     command = [binary]
     if target == 'wasm':
@@ -1971,7 +1971,7 @@ def test_core_operator_imports(compiler, tmp_path, name, imports, target, releas
     if target == 'wasm':
         flags += ['--target', 'wasm32']
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     command = [binary]
     if target == 'wasm':
@@ -2036,7 +2036,7 @@ return if empty.length =? 1 and empty[0] =? 42 42 else 4
     if target == 'wasm':
         flags += ['--target', 'wasm32']
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     if case in ('capacity', 'negative-index'):
         assert built.returncode != 0
         assert ('capacity' if case == 'capacity' else 'refinement refuted') in built.stdout + built.stderr
@@ -2090,7 +2090,7 @@ erase=():>int64=>{pool.remove(h); return 22}
     if target == 'wasm':
         flags += ['--target', 'wasm32']
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     command = [binary]
     if target == 'wasm':
@@ -2120,7 +2120,7 @@ main = ():
     edit(Store(values = [[1]]))
 ''')
     built = subprocess.run([compiler, 'build', source, '-o', tmp_path / 'readonly'],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode != 0, 'a getter copy must not silently discard the update'
     expected = 'read-only' if setter else '[]='
     assert expected in built.stderr, built.stdout + built.stderr
@@ -2136,7 +2136,7 @@ def test_core_applications(compiler, tmp_path, name, target, release):
     if target == 'wasm':
         flags += ['--target', 'wasm32']
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     command = [binary, '1000']
     if target == 'wasm':
@@ -2149,7 +2149,7 @@ def test_core_applications(compiler, tmp_path, name, target, release):
         runner.write_text('const dewyArgs = process.argv.slice(1);\n' + '\n'.join(scripts.parts))
         command = [node, runner, '1000']
     # The wasm broadcast workload can take nearly 10 s before shared-host contention.
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=30, check=False)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(30), check=False)
     assert ran.returncode == 0, ran.stdout + ran.stderr
     checksum, elapsed = map(int, ran.stdout.split())
     assert checksum == CHECKSUMS_1000[name]
@@ -2267,7 +2267,7 @@ def test_core_metal_magnitude(compiler, tmp_path, release):
     env['DEWY_MSL_DUMP'] = str(shaders)
     built = subprocess.run([compiler, 'build', source, '--target', 'aarch64-mac', '-o', tmp_path / 'magnitude',
                             *(['--release'] if release else [])], env=env,
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     kernels = list(shaders.glob('*.kernel.metal'))
     assert len(kernels) == 1
@@ -2292,7 +2292,7 @@ printl(flatten(cpu(floats))) printl(flatten(cpu(ints)))
     env['DEWY_MSL_DUMP'] = str(shaders)
     built = subprocess.run([compiler, 'build', source, '--target', 'aarch64-mac', '-o', tmp_path / 'plus',
                             *(['--release'] if release else [])], env=env,
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     kernels = sorted(shaders.glob('*.kernel.metal'))
     assert len(kernels) == 2
@@ -2365,7 +2365,7 @@ def test_core_numeric_cpu_feature_initializer(compiler, tmp_path, flags):
     source.write_text((RUNTIME_CHECKS) + ('main=():>void=>{let a=ones(2 2) exit(sum(a*a) as int64)}'))
     binary = tmp_path / 'matrix'
     built = subprocess.run([compiler, 'build', source, '--ir', '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     # Merely reserving the vectorizer's global leaves it zero: its runtime
     # initializer must stay reachable without an explicit reference in user code.
@@ -2422,7 +2422,7 @@ return 42
     binary = tmp_path / 'vectors'
     flags = ['--release'] if release else []
     built = subprocess.run([compiler, 'build', source, '--ir', '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     bodies = [body for body in re.split(r'(?=^fn )', built.stdout, flags=re.M)
               if re.match(r'fn f_(?:looped|fused|valued|mapped|negated|negloop)_', body)]
@@ -2491,7 +2491,7 @@ def test_core_imports(compiler, tmp_path, extension, style):
     source.write_text(('$runtime_checks\n\n') + (f'{declaration}\nmain=():>void=>exit({expression})'))
     binary = tmp_path / 'main'
     built = subprocess.run([compiler, 'build', source, '-o', binary], capture_output=True,
-                           text=True, timeout=30, check=False)
+                           text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     assert subprocess.run([binary], timeout=10, check=False).returncode == 42
 
@@ -2508,7 +2508,7 @@ let offset:int64=99
 main=():>void=>exit(entry()) entry=()=>{{let value:int64=20 return combine(value)}}'''))
     binary = tmp_path / 'main'
     built = subprocess.run([compiler, 'build', source, '-o', binary], capture_output=True,
-                           text=True, timeout=30, check=False)
+                           text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     assert subprocess.run([binary], timeout=10, check=False).returncode == 42
 
@@ -2528,7 +2528,7 @@ return if sum([y=22 x=20]) =? 42 point.x+point.y else 1}
     binary = tmp_path / 'main'
     flags = ['--release'] if release else []
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags], capture_output=True,
-                           text=True, timeout=30, check=False)
+                           text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     assert subprocess.run([binary], timeout=10, check=False).returncode == 42
 
@@ -2544,7 +2544,7 @@ from p"helper.{extension}" import Point
 main=():>void=>exit(entry()) entry=()=>{{let p=geometry.Point[20 22] let q=Point[y=22 x=20] return p.x+q.y}}''')
     binary = tmp_path / 'main'
     built = subprocess.run([compiler, 'build', source, '-o', binary], capture_output=True,
-                           text=True, timeout=30, check=False)
+                           text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     assert subprocess.run([binary], timeout=10, check=False).returncode == 42
 
@@ -2558,7 +2558,7 @@ def test_core_rollback_model(compiler, tmp_path, target, release):
     if target == 'wasm':
         flags += ['--target', 'wasm32']
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     command = [binary]
     if target == 'wasm':
@@ -2620,12 +2620,12 @@ def test_core_netplay_tick_warnings(compiler, tmp_path, setup, callback, start, 
     source.write_text((RUNTIME_CHECKS) + (f'import game\nimport netplay\nfrom p"@lib/core/os.jo" import time\n{setup}\n{program}'))
     flags = ['--release'] if release else []
     built = subprocess.run([compiler, 'build', source, '--target', target_name(target), '-o', tmp_path / 'tick', *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     outputs = [built.stderr]
     if target == 'native' and not release:
         checked = subprocess.run([compiler, 'check', source], capture_output=True,
-                                 text=True, timeout=30, check=False)
+                                 text=True, timeout=patience(30), check=False)
         assert checked.returncode == 0, checked.stdout + checked.stderr
         outputs.append(checked.stderr)
     for output in outputs:
@@ -2643,7 +2643,7 @@ def test_core_netplay_restart(compiler, tmp_path, target, release):
     binary = tmp_path / 'restart'
     flags = ['--release'] if release else []
     built = subprocess.run([compiler, 'build', source, '--target', target_name(target), '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     command = [binary]
     if target == 'wasm':
@@ -2703,7 +2703,7 @@ main=():>void=>{
     binary = tmp_path / 'model_test'
     flags = ['--release'] if release else []
     built = subprocess.run([compiler, 'build', source, '--target', target_name(target), '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     command = [binary]
     if target == 'wasm':
@@ -2797,7 +2797,7 @@ return 42
     binary = tmp_path / 'reaction_test'
     flags = ['--release'] if release else []
     built = subprocess.run([compiler, 'build', source, '--target', target_name(target), '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     command = [binary]
     if target == 'wasm':
@@ -2864,7 +2864,7 @@ main=():>void=>exit(entry()) entry=()=>{
     if target == 'wasm':
         flags += ['--target', 'wasm32']
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     command = [binary]
     if target == 'wasm':
@@ -2923,7 +2923,7 @@ Path("shader.vert").write_text(source.vs); Path("shader.frag").write_text(source
     source.write_text(body)
     binary = tmp_path / 'shaders'
     built = subprocess.run([compiler, 'build', source, '-o', binary], capture_output=True,
-                           text=True, timeout=30, check=False)
+                           text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     ran = subprocess.run([binary], cwd=tmp_path, capture_output=True, text=True,
                          timeout=10, check=False)
@@ -2962,7 +2962,7 @@ return 42
     if target == 'wasm':
         flags += ['--target', 'wasm32']
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     command = [binary]
     if target == 'wasm':
@@ -2988,7 +2988,7 @@ def test_core_game_web_build(compiler, tmp_path, game, release):
     output = tmp_path / game
     flags = ['--release'] if release else []
     built = subprocess.run([compiler, 'build', source, '--target', 'wasm32', '-o', output, *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     html = output.with_suffix('.html').read_text()
     embedded = re.search(r'DEWY_WASM = "([A-Za-z0-9+/=]+)"', html)
@@ -3038,7 +3038,7 @@ def test_core_software_raster_chunks(compiler, tmp_path, release):
     binary = tmp_path / 'raster'
     flags = ['--release'] if release else []
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     for threads in [1, 2]:
         env = {k: v for k, v in os.environ.items() if not k.startswith('DEWY_')}
@@ -3055,7 +3055,7 @@ def test_core_chart_render(compiler, tmp_path, release):
     flags = ['--release'] if release else []
     flags += internal_flags_for(source)
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     env = {k: v for k, v in os.environ.items() if not k.startswith('DEWY_')}
     env['DEWY_SOFTWARE'] = '1'
@@ -3073,7 +3073,7 @@ def test_core_slider_controls(compiler, tmp_path, release):
     binary = tmp_path / 'sliders'
     flags = ['--release'] if release else []
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     scripts = {
         'drag': ('1:mouse=405x80,1:mouse_left+,2:mouse=600x350,3:mouse=200x210,4:mouse_left-,'
@@ -3277,7 +3277,7 @@ def test_core_build_source_counts(compiler, tmp_path):
     source.write_text(body)
     helper.write_text(imported)
     built = subprocess.run([compiler, 'build', source, '--time', '-o', tmp_path / 'program'],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     expected_bytes = len((body + imported).encode())
     assert f'5 Dewy lines ({expected_bytes} bytes)' in built.stderr, built.stderr
@@ -3298,7 +3298,7 @@ def test_core_new_project(compiler, tmp_path, kind):
     assert not list(project.glob('*.jo'))
     binary = project / 'main'
     built = subprocess.run([compiler, 'build', source, '-o', binary], capture_output=True,
-                           text=True, timeout=30, check=False)
+                           text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     env = {k: v for k, v in os.environ.items() if not k.startswith('DEWY_')}
     env.update(DEWY_SOFTWARE='1', DEWY_FRAMES='3',
@@ -3310,7 +3310,7 @@ def test_core_new_project(compiler, tmp_path, kind):
     else:
         assert (project / 'frame.png').read_bytes().startswith(b'\x89PNG\r\n\x1a\n')
         built = subprocess.run([compiler, 'build', source, '--target', 'wasm32', '-o', binary],
-                               capture_output=True, text=True, timeout=30, check=False)
+                               capture_output=True, text=True, timeout=patience(30), check=False)
         assert built.returncode == 0, built.stdout + built.stderr
         assert (project / 'main.html').is_file()
         if kind == 'online':
@@ -3573,7 +3573,7 @@ def test_core_game_starter_tests(compiler, tmp_path, flags, kind, count):
     template = Path(__file__).resolve().parents[1] / f'lib/new/dewy/{kind}.dewy'
     env = {**os.environ, 'DEWY_SAVE_DIR': str(tmp_path / 'saves')}
     result = subprocess.run(on_cores([compiler, 'test', *flags, template], 2), env=env, capture_output=True,
-                            text=True, timeout=30, check=False)
+                            text=True, timeout=patience(30), check=False)
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout.endswith(f'\n{count} passed\n'), result.stdout
 
@@ -3648,7 +3648,7 @@ load_round = () => $expect best=?7
     env = {**os.environ, 'DEWY_SAVE_DIR': str(tmp_path / 'saves')}
     for name in ['save_round', 'load_round']:
         result = subprocess.run(on_cores([compiler, 'test', *flags, source, name], 2), env=env,
-                                capture_output=True, text=True, timeout=30, check=False)
+                                capture_output=True, text=True, timeout=patience(30), check=False)
         assert result.returncode == 0, result.stdout + result.stderr
         assert '\n1 passed (' in result.stdout
 
@@ -3675,7 +3675,7 @@ load_reading = () => {
     env = {**os.environ, 'DEWY_SAVE_DIR': str(tmp_path / 'saves')}
     for name in ['save_reading', 'load_reading']:
         result = subprocess.run(on_cores([compiler, 'test', *flags, source, name], 2), env=env,
-                                capture_output=True, text=True, timeout=30, check=False)
+                                capture_output=True, text=True, timeout=patience(30), check=False)
         assert result.returncode == 0, result.stdout + result.stderr
         assert '\n1 passed (' in result.stdout
 
@@ -3747,7 +3747,7 @@ def test_core_x64_compare_branch_layout(compiler, tmp_path):
                       '\n}\n}\nmain=():>void=>{branch_probe(100 200) loop_branch_probe(100 200 1) exit(42)}\n')
     binary = tmp_path / 'branches'
     built = subprocess.run([compiler, 'build', source, '--release', '-o', binary],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     ran = subprocess.run([binary], capture_output=True, text=True, timeout=10, check=False)
     assert ran.returncode == 42, ran.stdout + ran.stderr
@@ -3781,7 +3781,7 @@ def test_core_existing_program(compiler, tmp_path, release, name, target):
         if node is None: pytest.skip('Node is needed for web execution')
         flags += ['--target', 'wasm32']
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags], capture_output=True,
-                           text=True, timeout=30, cwd=tmp_path, check=False)
+                           text=True, timeout=patience(30), cwd=tmp_path, check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     command = [binary]
     if target == 'wasm':
@@ -3862,7 +3862,7 @@ main = ():
             pytest.skip('Node is needed for web conformance')
         flags += ['--target', 'wasm32']
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags], capture_output=True,
-                           text=True, timeout=30, check=False)
+                           text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     command = [binary]
     if target == 'wasm':
@@ -3932,7 +3932,7 @@ main=():>void=>exit(entry()) entry=()=>{
     if target == 'wasm':
         flags += ['--target', 'wasm32']
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     command = [binary]
     if target == 'wasm':
@@ -3974,7 +3974,7 @@ return if image.width =? 1 and image.height =? 1 and image.pixels.length =? 4 im
             pytest.skip('Node is needed for web execution')
         flags += ['--target', 'wasm32']
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags], capture_output=True,
-                           text=True, timeout=30, check=False)
+                           text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     # The emitted program is self-contained; decoding must not read the source asset.
     asset.unlink()
@@ -4027,7 +4027,7 @@ main=():>void=>exit(entry()) entry=()=>{
     binary = tmp_path / 'physics_test'
     flags = ['--release'] if release else []
     built = subprocess.run([compiler, 'build', source, '--target', target_name(target), '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     command = [binary]
     if target == 'wasm':
@@ -4048,7 +4048,7 @@ def test_core_library_import(compiler, tmp_path, style):
     source.write_text(f'{declaration}\nmain=():>void=>exit(entry()) entry=()=>{{let world={name}[] return world.iterations+34}}')
     binary = tmp_path / 'import_test'
     built = subprocess.run([compiler, 'build', source, '-o', binary], capture_output=True,
-                           text=True, timeout=30, check=False)
+                           text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     assert subprocess.run([binary], timeout=10, check=False).returncode == 42
 
@@ -4112,7 +4112,7 @@ conditional_runtime = () -> int:
     flags = ['--release'] if release else []
     env = {**os.environ, 'DEWY_CORE_LIB': str(library)}
     built = subprocess.run([compiler, 'build', source, '--target', target_name(target), '-o', binary, *flags],
-                           env=env, capture_output=True, text=True, timeout=30, check=False)
+                           env=env, capture_output=True, text=True, timeout=patience(30), check=False)
     if use_invalid:
         line = text.splitlines().index('        return )'.replace('    ', indent), 5) + 1
         assert built.returncode != 0
@@ -4148,7 +4148,7 @@ def test_core_division_without_exact_libraries(compiler, tmp_path, source_text):
     binary = tmp_path / 'program'
     env = {**os.environ, 'DEWY_CORE_LIB': str(library)}
     built = subprocess.run([compiler, 'build', source, '-o', binary, '--release'], env=env,
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     ran = subprocess.run([binary], capture_output=True, text=True, timeout=10, check=False)
     assert ran.returncode == 42, ran.stdout + ran.stderr
@@ -4187,7 +4187,7 @@ Rational:type=[numerator:int=0 denominator:int=1 _shown:int64=0]
         flags += ['--target', 'wasm32']
     env = {**os.environ, 'DEWY_CORE_LIB': str(library)}
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags], env=env,
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     command = [binary]
     if target == 'wasm':
@@ -4216,7 +4216,7 @@ def test_core_tuple_interop(compiler, tmp_path, expression, diagnostic):
     source.write_text(('$runtime_checks\n\n') + (f'import p"helper.jo" as helper\nmain=():>void=>exit(entry()) entry=()=>{{let pair=helper.pair() let i:int64=0 return {expression}}}'))
     binary = tmp_path / 'tuple'
     built = subprocess.run([compiler, 'build', source, '-o', binary], capture_output=True,
-                           text=True, timeout=30, check=False)
+                           text=True, timeout=patience(30), check=False)
     if diagnostic:
         assert built.returncode != 0 and diagnostic in built.stderr, built.stdout + built.stderr
     else:
@@ -4260,7 +4260,7 @@ return count+text.length+extra}''' if nested else
         pytest.skip('Node is needed for web execution')
     flags = ['--release'] if release else []
     built = subprocess.run([compiler, 'build', source, '--target', target_name(target), '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     # (a length known while compiling that does not fit is a compile-time error)
     if mismatch and built.returncode != 0:
         assert 'unpacking requires exactly 2 elements, and the length here is known to differ' in built.stderr, built.stdout + built.stderr
@@ -4321,7 +4321,7 @@ def test_core_memory_equality_guard_pages(compiler, tmp_path, release):
     binary = tmp_path / 'guard'
     flags = ['--release'] if release else []
     built = subprocess.run([compiler, 'build', source, *flags, '-o', binary],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     ran = subprocess.run([binary], capture_output=True, text=True, timeout=10, check=False)
     assert ran.returncode == 42, ran.stdout + ran.stderr
@@ -4345,7 +4345,7 @@ def test_core_memory_equality_live_results(compiler, tmp_path, release):
     binary = tmp_path / 'live'
     flags = ['--release'] if release else []
     built = subprocess.run([compiler, 'build', source, *flags, '-o', binary],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     ran = subprocess.run([binary], capture_output=True, text=True, timeout=10, check=False)
     assert ran.returncode == 42, ran.stdout + ran.stderr
@@ -4391,7 +4391,7 @@ main = () -> int:
     binary = tmp_path / 'branches'
     flags = ['--release'] if release else []
     built = subprocess.run([compiler, 'build', source, *flags, '-o', binary],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     ran = subprocess.run([binary], capture_output=True, text=True, timeout=10, check=False)
     assert ran.returncode == 42, ran.stdout + ran.stderr
@@ -4448,7 +4448,7 @@ def test_core_string_equality_guard_pages(compiler, tmp_path, release):
     binary = tmp_path / 'string-guard'
     flags = ['--release'] if release else []
     built = subprocess.run([compiler, 'build', source, *flags, '-o', binary],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     ran = subprocess.run([binary], capture_output=True, text=True, timeout=10, check=False)
     assert ran.returncode == 42, ran.stdout + ran.stderr
@@ -4502,7 +4502,7 @@ def test_core_emission_words(compiler, tmp_path, release, target):
     if target != 'native':
         flags += ['--target', target_name(target)]
     built = subprocess.run([compiler, 'build', source, *flags, '-o', binary],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     command = [runner, binary] if runner else [binary]
     ran = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
@@ -4520,7 +4520,7 @@ def test_core_emission_fixup_bounds(compiler, tmp_path, offset):
 ''')
     binary = tmp_path / 'bad-fixup'
     built = subprocess.run([compiler, 'build', source, '--release', '-o', binary],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     ran = subprocess.run([binary], capture_output=True, text=True, timeout=10, check=False)
     assert ran.returncode != 0, ran.stdout + ran.stderr
@@ -4561,7 +4561,7 @@ main = () -> int:
     binary = tmp_path / 'scaled-multiply'
     flags = ['--release'] if release else []
     built = subprocess.run([compiler, 'build', source, *flags, '-o', binary],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
     ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
     assert ran.returncode == 0, ran.stdout + ran.stderr
@@ -4615,7 +4615,7 @@ def test_core_integer_select_flags(compiler, tmp_path, release):
     source.write_text('\n'.join(functions) + '\nmain = () -> int:\n' + '\n'.join(calls) + '\n    0\n')
     binary = tmp_path / 'integer-select'
     built = subprocess.run([compiler, 'build', source, *(['--release'] if release else []), '-o', binary],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
     ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
     assert ran.returncode == 0, ran.stdout + ran.stderr
@@ -4688,7 +4688,7 @@ main = () -> int:
     binary = tmp_path / 'allocator'
     built = subprocess.run([compiler, 'build', source, '--target', target_name(target),
                             *(['--release'] if release else []), '-o', binary],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
     command = [binary]
     if target == 'wasm':
@@ -4700,7 +4700,7 @@ main = () -> int:
         runner = tmp_path / 'allocator.cjs'
         runner.write_text('\n'.join(scripts.parts))
         command = [node, runner]
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=30)
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=patience(30))
     assert ran.returncode == 0, ran.stdout + ran.stderr
 
 
@@ -4747,7 +4747,7 @@ main = () -> int:
 """)
     binary = tmp_path / 'short-copy'
     built = subprocess.run([compiler, 'build', source, *(['--release'] if release else []), '-o', binary],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
     ran = subprocess.run([binary], capture_output=True, text=True, timeout=15)
     assert ran.returncode == 42, ran.stdout + ran.stderr
@@ -4824,7 +4824,7 @@ def test_core_lexer_bounded_spans(compiler, tmp_path, release):
     source.write_text(lexer_span_helpers(compiler, tmp_path) + '\n' + '\n'.join(body) + '\n', encoding='utf-8')
     binary = tmp_path / 'lexer-spans'
     built = subprocess.run([compiler, 'build', source, *(['--release'] if release else []), '-o', binary],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
     ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
     assert ran.returncode == 42, ran.stdout + ran.stderr
@@ -4843,7 +4843,7 @@ main=():>void=>exit(entry()) entry=()=>callback(Row[[20] 22])
 '''.replace('EXPRESSION', expression)))
     binary = tmp_path / 'parameter-frame'
     built = subprocess.run([compiler, 'build', source, '--ir', *(['-g'] if debug else []), '-o', binary],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
     probe = re.search(r'^fn f_parameter_frame_probe_.*?(?=^fn |\Z)',
                       built.stdout + built.stderr, re.M | re.S)
@@ -4899,7 +4899,7 @@ main = () -> int:
 ''')
     binary = tmp_path / 'checked-leaf'
     built = subprocess.run([compiler, 'build', source, '--ir', '--target', target_name(target), '-o', binary],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
     probe = re.search(r'^fn f_checked_leaf_probe_.*?(?=^fn |\Z)',
                       built.stdout + built.stderr, re.M | re.S)
@@ -4990,7 +4990,7 @@ main = () -> int:
     binary = tmp_path / 'loop-endpoints'
     built = subprocess.run([compiler, 'build', source, '--target', target_name(target), '-o', binary,
                             *(['--release'] if release else [])],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
     command = [binary]
     if target == 'wasm':
@@ -5079,7 +5079,7 @@ main = () -> int:
     binary = tmp_path / 'affine-checks'
     built = subprocess.run([compiler, 'build', source, '--target', target_name(target), '-o', binary,
                             *(['--release'] if release else [])],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
     command = [binary]
     if target == 'wasm':
@@ -5173,7 +5173,7 @@ main = () -> int:
     binary = tmp_path / 'shifted-vectors'
     built = subprocess.run([compiler, 'build', source, '--ir', '--target', target_name(target), '-o', binary,
                             *(['--release'] if release else [])],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
     if target == 'native' and platform.machine().lower() in ('x86_64', 'amd64'):
         names = ['shifted_copy']
@@ -5266,7 +5266,7 @@ main = () -> int:
     binary = tmp_path / 'masked-bounds'
     built = subprocess.run([compiler, 'build', source, '--ir', '--target', target_name(target), '-o', binary,
                             *(['--release'] if release else [])],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
     probe = re.search(r'^fn f_masked_bound_probe_.*?(?=^fn |\Z)',
                       built.stdout + built.stderr, re.M | re.S)
@@ -5324,7 +5324,7 @@ main = () -> int:
     binary = tmp_path / 'encoded-words'
     built = subprocess.run([compiler, 'build', source, '-o', binary,
                             *(['--release'] if release else [])],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
     ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
     assert ran.returncode == 42, ran.stdout + ran.stderr
@@ -5398,7 +5398,7 @@ main = ():
     binary = tmp_path / 'branch-tables'
     flags = {'default': [], 'release': ['--release'], 'debug': ['-g']}[mode]
     built = subprocess.run([compiler, 'build', source, '--ir', *flags, '-o', binary],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
     probe = re.search(r'^fn f_dispatch_probe_.*?(?=^fn |\Z)',
                       built.stdout + built.stderr, re.M | re.S)
@@ -5448,7 +5448,7 @@ def test_core_integer_extension_boundaries(compiler, tmp_path, release, target):
     binary = tmp_path / 'integer-extensions'
     built = subprocess.run([compiler, 'build', source, '--target', target_name(target), '-o', binary,
                             *(['--release'] if release else [])],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
     command = [binary]
     if target == 'wasm':
@@ -5498,7 +5498,7 @@ main = ():
     binary = tmp_path / 'immediate-stores'
     flags = {'default': [], 'release': ['--release'], 'debug': ['-g']}[mode]
     built = subprocess.run([compiler, 'build', source, *flags, '-o', binary],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
     expected = ['123456789 255 48879 305419896 -2147483648 true 987654321']
     payload = (bytes([255]) + (48879).to_bytes(2, 'little') +
@@ -5551,7 +5551,7 @@ def test_core_mixed_parameter_prologues(compiler, tmp_path, mode):
     binary = tmp_path / 'parameter-prologues'
     flags = {'default': [], 'release': ['--release'], 'debug': ['-g']}[mode]
     built = subprocess.run([compiler, 'build', source, *flags, '-o', binary],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
     for extra in ([], ['one', 'two']):
         seed = 1 + len(extra)
@@ -5612,7 +5612,7 @@ exit(42)
     if target == 'wasm':
         flags += ['--target', target_name(target)]
     built = subprocess.run([compiler, 'build', source, *flags, '-o', binary],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
     command = [binary]
     if target == 'wasm':
@@ -5662,7 +5662,7 @@ def test_core_text_case_guard_page(compiler, tmp_path, release):
     binary = tmp_path / 'case-guard'
     flags = ['--release'] if release else []
     built = subprocess.run([compiler, 'build', source, *flags, '-o', binary],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
     ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
     assert ran.returncode == 42, ran.stdout + ran.stderr
@@ -5683,7 +5683,7 @@ main = () -> int:
 ''')
     binary = tmp_path / 'swap-inline'
     built = subprocess.run([compiler, 'build', source, '--release', '--ir', '--target', target_name(target),
-                            '-o', binary], capture_output=True, text=True, timeout=30, check=False)
+                            '-o', binary], capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     probe = re.search(r'^fn f_swap_probe_.*?(?=^fn |\Z)', built.stdout + built.stderr, re.M | re.S)
     assert probe, 'swap loop was not emitted'
@@ -5742,7 +5742,7 @@ return 42
     binary = tmp_path / 'integers'
     built = subprocess.run([compiler, 'build', source, '--target', target_name(target), '-o', binary,
                             *(['--release'] if release else [])],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     command = [binary]
     if target == 'wasm':
@@ -5792,7 +5792,7 @@ main = () -> int:
 ''')
     binary = tmp_path / 'terminal'
     built = subprocess.run([compiler, 'build', source, '-o', binary, '--target', target_name(target), *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     command = [binary]
     if target == 'wasm':
@@ -5857,7 +5857,7 @@ def test_core_grapheme_length_blocks(compiler, tmp_path, release, target):
             pytest.skip('Node is needed for web conformance')
         flags += ['--target', 'wasm32']
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
     command = [binary]
     if target == 'wasm':
@@ -5878,7 +5878,7 @@ def test_core_grapheme_length_invalid_tail(compiler, tmp_path, prefix):
                       '226 130]) exit(text.length & 255)}\n')
     binary = tmp_path / 'invalid'
     built = subprocess.run([compiler, 'build', source, '-o', binary],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
     ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
     assert ran.returncode != 0 and 'invalid UTF-8 in grapheme operation' in ran.stderr, ran.stdout + ran.stderr
@@ -5934,7 +5934,7 @@ def test_core_grapheme_property_pages(compiler, tmp_path, release, target):
             pytest.skip('Node is needed for web conformance')
         flags += ['--target', 'wasm32']
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
     command = [binary]
     if target == 'wasm':
@@ -5952,7 +5952,7 @@ def test_core_grapheme_lookup_borrows_table(compiler, tmp_path):
     source.write_text('main = () -> int: __grapheme_property_bits(0x301)\n')
     binary = tmp_path / 'lookup'
     built = subprocess.run([compiler, 'build', source, '--ir', '-o', binary],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
     functions = re.findall(r'^fn f___grapheme_(?:property_bits|page_lookup)_[^\n]*\n.*?(?=^fn |\Z)',
                            built.stdout + built.stderr, re.M | re.S)
@@ -5990,7 +5990,7 @@ main=():>void=>exit(entry()) entry=()=>{
             pytest.skip('Node is needed for web fixed-index checks')
         flags += ['--target', 'wasm32']
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
     command = [binary]
     if target == 'wasm':
@@ -6018,7 +6018,7 @@ main=():>void=>exit(entry()) entry=()=>{{let table:array<uint8 length={size}>=[]
     binary = tmp_path / 'bounds'
     built = subprocess.run([compiler, 'build', source, '-o', binary,
                             *(['--release'] if release else [])],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
     ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
     assert ran.returncode != 0 and 'out of bounds' in ran.stderr, ran.stdout + ran.stderr
@@ -6033,7 +6033,7 @@ main = () -> int:
     read(table, 65535)
 ''')
     built = subprocess.run([compiler, 'build', source, '--ir', '-o', tmp_path / 'lookup'],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
     functions = re.findall(r'^fn f_read_[0-9]+[^\n]*\n.*?(?=^fn |\Z)', built.stdout + built.stderr, re.M | re.S)
     assert len(functions) == 1, built.stdout + built.stderr
@@ -6081,7 +6081,7 @@ main = () -> int:
 '''.replace('INPUTS', repr(inputs)).replace('EXPECTED', repr(expected)))
     binary = tmp_path / 'cold-values'
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     ran = subprocess.run([binary], capture_output=True, text=True, timeout=10, check=False)
     assert ran.returncode == 42, (ran.returncode, ran.stdout, ran.stderr)
@@ -6132,7 +6132,7 @@ main = () -> int:
 ''')
     binary = tmp_path / 'entry-guard'
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     assert built.returncode == 0, built.stdout + built.stderr
     ran = subprocess.run([binary], capture_output=True, text=True, timeout=10, check=False)
     assert ran.returncode == 42, (ran.returncode, ran.stdout, ran.stderr)
@@ -6177,7 +6177,7 @@ exit(42)
     binary = tmp_path / 'products'
     built = subprocess.run([compiler, 'build', source, '--target', target_name(target),
                             '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
     command = [binary]
     if target == 'wasm':
@@ -6217,7 +6217,7 @@ main = () -> int:
     binary = tmp_path / 'byte-count'
     built = subprocess.run([compiler, 'build', source, '--target', target_name(target), '-o', binary,
                             *(['--release'] if release else [])],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
     command = [binary]
     if target == 'wasm':
@@ -6251,7 +6251,7 @@ main = () -> int: view_probe([Row([20], 22)])
 ''')
     binary = tmp_path / 'element-view'
     built = subprocess.run([compiler, 'build', source, '--release', '--ir', '-o', binary],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
     probe = re.search(r'^fn f_view_probe_.*?(?=^fn |\Z)', built.stdout + built.stderr, re.M | re.S)
     assert probe, 'element-view probe was not emitted'
@@ -6286,7 +6286,7 @@ main = () -> int:
 ''')
     binary = tmp_path / 'nonreturning'
     built = subprocess.run([compiler, 'build', source, '--ir', '--target', target_name(target), *flags, '-o', binary],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
     probe = re.search(r'^fn f_checked_probe_.*?(?=^fn |\Z)', built.stdout + built.stderr, re.M | re.S)
     assert probe, 'checked helper was not emitted'
@@ -6356,7 +6356,7 @@ mask_probe = (x: int) -> int:
     binary = tmp_path / 'mask-comparisons'
     built = subprocess.run([compiler, 'build', source, '--ir', '--target', target_name(target),
                             *(['--release'] if release else []), '-o', binary],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=patience(30))
     assert built.returncode == 0, built.stdout + built.stderr
     probe = re.search(r'^fn f_mask_probe_.*?(?=^fn |\Z)', built.stdout + built.stderr, re.M | re.S)
     assert probe and 'call a=' not in probe[0], probe[0] if probe else 'missing probe'
