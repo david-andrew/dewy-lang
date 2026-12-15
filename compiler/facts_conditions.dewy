@@ -452,6 +452,10 @@ fco_or_short_loop=(leaves:array<int64> @cont:FactState v0:ConditionWord s0:bool 
     }
     can_sc
 }
+fco_leaf_is_flat=(lf:ConditionWord):>bool=>$unsafe {
+    let lfk=nodes.ptr[lf].kind
+    lfk not=? 'and_' and lfk not=? 'or_' and not fact_condition_block(lf)
+}
 fact_cond_and_or=(n:ConditionWord is_and:bool @state:FactState @other:FactState need_state:bool need_other:bool sense:bool membership_owner:bool):>FactCondMeta=>$unsafe {
     if n <? -999999 {return fact_cond_and_or(0 is_and @state @other need_state need_other sense membership_owner)}
     let same_side=is_and =? sense
@@ -459,28 +463,31 @@ fact_cond_and_or=(n:ConditionWord is_and:bool @state:FactState @other:FactState 
         let want_bit:ConditionWord=if sense {2} else {1}
         if need_other and not ownership_fact_cleanup and fact_cond_implications_only(@state) {
             let leaves=fco_leaves_pool; fco_leaves_pool=[]; if leaves.length >? 0 {__set_len(leaves 0)}
-            if fact_cond_flatten(n is_and membership_owner @leaves) and leaves.length >=? 2 and (fact_speculating >? 0 or (fact_either_wanted & want_bit) =? 0 or leaves.length >=? 3) {
-                let sv=fact_cond_single_var(leaves.ptr[0] @state membership_owner)
+            if fact_cond_flatten(n is_and membership_owner @leaves) and leaves.length >=? 2 {
+                let need_either=fact_speculating =? 0 and (fact_either_wanted & want_bit) not=? 0 and leaves.length =? 2
                 let ok=false
-                if sv[0] >? 0 {
-                    let cb:ConditionWord=96
-                    ok=true
-                    loop li in [ConditionWord(1)..leaves.length) {
-                        if not fact_cond_pure_no_var(leaves.ptr[li] sv[0] sv[1] membership_owner @cb) {ok=false; break}
-                    }
-                } else {
-                    let bg=fact_cond_bound_guard(leaves.ptr[0] @state sense membership_owner)
-                    if bg[0] >? 0 {
+                if not need_either or fco_leaf_is_flat(leaves.ptr[1]) {
+                    let sv=fact_cond_single_var(leaves.ptr[0] @state membership_owner)
+                    if sv[0] >? 0 {
                         let cb:ConditionWord=96
                         ok=true
                         loop li in [ConditionWord(1)..leaves.length) {
-                            if not fact_cond_pure_no_var2(leaves.ptr[li] bg[0] 0 bg[1] true membership_owner @cb) {ok=false; break}
+                            if not fact_cond_pure_no_var(leaves.ptr[li] sv[0] sv[1] membership_owner @cb) {ok=false; break}
                         }
-                    } else if state.conditional.length =? 0 and (fact_cond_eq_no_join(leaves.ptr[0] sense membership_owner) or fact_cond_opaque_call(leaves.ptr[0] membership_owner)) {
-                        let cb:ConditionWord=96
-                        ok=true
-                        loop li in [ConditionWord(1)..leaves.length) {
-                            if not fact_cond_pure_no_var2(leaves.ptr[li] 0 0 0 false membership_owner @cb) {ok=false; break}
+                    } else {
+                        let bg=fact_cond_bound_guard(leaves.ptr[0] @state sense membership_owner)
+                        if bg[0] >? 0 {
+                            let cb:ConditionWord=96
+                            ok=true
+                            loop li in [ConditionWord(1)..leaves.length) {
+                                if not fact_cond_pure_no_var2(leaves.ptr[li] bg[0] 0 bg[1] true membership_owner @cb) {ok=false; break}
+                            }
+                        } else if state.conditional.length =? 0 and (fact_cond_eq_no_join(leaves.ptr[0] sense membership_owner) or fact_cond_opaque_call(leaves.ptr[0] membership_owner)) {
+                            let cb:ConditionWord=96
+                            ok=true
+                            loop li in [ConditionWord(1)..leaves.length) {
+                                if not fact_cond_pure_no_var2(leaves.ptr[li] 0 0 0 false membership_owner @cb) {ok=false; break}
+                            }
                         }
                     }
                 }
@@ -508,6 +515,10 @@ fact_cond_and_or=(n:ConditionWord is_and:bool @state:FactState @other:FactState 
                             fact_assume(@state v0 s0 tr0)
                             if state.live and state.conditional.length >? 0 {result_activate(@state v0)}
                             let can_fail=false
+                            let e_v1:ConditionWord=0
+                            let e_s1=sense
+                            let e_snap1=FactLeafSnap()
+                            let e_want=need_either and fact_either_can_add(@other)
                             loop li in [ConditionWord(1)..leaves.length) {
                                 if not state.live {can_fail=true; break}
                                 let lf=leaves.ptr[li]
@@ -519,7 +530,10 @@ fact_cond_and_or=(n:ConditionWord is_and:bool @state:FactState @other:FactState 
                                     let vi=fact_capture(cni @state)
                                     if not state.live {can_fail=true; break}
                                     let tri=fact_truth_ref(@state vi)
-                                    if not ((tri =? 1 and si) or (tri =? 0 and not si)) {can_fail=true}
+                                    if not ((tri =? 1 and si) or (tri =? 0 and not si)) {
+                                        can_fail=true
+                                        if e_want {e_v1=vi; e_s1=si; e_snap1=fact_either_snap(vi @state)}
+                                    }
                                     if not need_state and fact_speculating >? 0 and can_fail {break}
                                     fact_assume(@state vi si tri)
                                     if state.live and state.conditional.length >? 0 {result_activate(@state vi)}
@@ -534,6 +548,9 @@ fact_cond_and_or=(n:ConditionWord is_and:bool @state:FactState @other:FactState 
                             if not can_fail and state.live {
                                 fact_assume(@other v0 (not s0) tr0)
                                 if other.live and other.conditional.length >? 0 {result_activate(@other v0)}
+                            } else if e_want and can_fail and e_v1 not=? 0 and v0 not=? 0 {
+                                let snap0=fact_either_snap(v0 @other)
+                                fact_either_from_snap(@other v0 snap0 (not s0) e_v1 e_snap1 (not e_s1))
                             }
                             fco_leaves_pool=leaves
                             return FactCondMeta(r0 0)
@@ -590,99 +607,102 @@ fact_cond_and_or=(n:ConditionWord is_and:bool @state:FactState @other:FactState 
     let want_bit:ConditionWord=if sense {1} else {2}
     if need_state and not ownership_fact_cleanup and fact_cond_implications_only(@state) {
         let leaves=fco_leaves_pool; fco_leaves_pool=[]; if leaves.length >? 0 {__set_len(leaves 0)}
-        if fact_cond_flatten(n is_and membership_owner @leaves) and leaves.length >=? 2 and (fact_speculating >? 0 or (fact_either_wanted & want_bit) =? 0 or leaves.length >=? 3) {
-            let sv=fact_cond_single_var(leaves.ptr[0] @state membership_owner)
+        if fact_cond_flatten(n is_and membership_owner @leaves) and leaves.length >=? 2 {
+            let need_either=fact_speculating =? 0 and (fact_either_wanted & want_bit) not=? 0 and leaves.length =? 2
             let ok=false
-            if sv[0] >? 0 {
-                let cb:ConditionWord=96
-                ok=true
-                loop li in [ConditionWord(1)..leaves.length) {
-                    if not fact_cond_pure_no_var(leaves.ptr[li] sv[0] sv[1] membership_owner @cb) {ok=false; break}
-                }
-            } else {
-                let bg=fact_cond_bound_guard(leaves.ptr[0] @state (not sense) membership_owner)
-                if bg[0] >? 0 {
+            if not need_either or fco_leaf_is_flat(leaves.ptr[1]) {
+                let sv=fact_cond_single_var(leaves.ptr[0] @state membership_owner)
+                if sv[0] >? 0 {
                     let cb:ConditionWord=96
                     ok=true
                     loop li in [ConditionWord(1)..leaves.length) {
-                        if not fact_cond_pure_no_var2(leaves.ptr[li] bg[0] 0 bg[1] true membership_owner @cb) {ok=false; break}
+                        if not fact_cond_pure_no_var(leaves.ptr[li] sv[0] sv[1] membership_owner @cb) {ok=false; break}
                     }
-                } else if state.conditional.length =? 0 and (fact_cond_eq_no_join(leaves.ptr[0] (not sense) membership_owner) or fact_cond_opaque_call(leaves.ptr[0] membership_owner)) {
-                    let cb:ConditionWord=96
-                    ok=true
-                    loop li in [ConditionWord(1)..leaves.length) {
-                        if not fact_cond_pure_no_var2(leaves.ptr[li] 0 0 0 false membership_owner @cb) {ok=false; break}
-                    }
-                } else if state.conditional.length =? 0 {
-                    let [t0 c0]=fact_cond_eq_int_leaf(leaves.ptr[0] sense membership_owner)
-                    if t0 >? 0 {
-                        let tk0=nodes.ptr[t0].kind
-                        if (tk0 =? 'ident' or tk0 =? 'index') and fact_cond_same_expr(t0 t0) {
-                            let all_same=true
-                            let cb:ConditionWord=32
-                            if not fact_cond_pure_no_var2(t0 0 0 0 false membership_owner @cb) {all_same=false}
-                            let cvals:array<int64>=[c0]
-                            if all_same {
-                                loop li in [ConditionWord(1)..leaves.length) {
-                                    let [ti ci]=fact_cond_eq_int_leaf(leaves.ptr[li] sense membership_owner)
-                                    if ti <=? 0 or not fact_cond_same_expr(t0 ti) {all_same=false; break}
-                                    cvals.push(ci)
-                                }
-                            }
-                            if all_same {
-                                let v=fact_capture(t0 @state)
-                                if not state.live {
-                                    if need_other and other.live {other=FactState(live=false)}
-                                    fco_leaves_pool=leaves
-                                    return FactCondMeta(fact_bound_ref(@state v) 0)
-                                }
-                                if fact_type(ConditionWord(fact_terms.ptr[v].type)) not=? T_U64 and fact_incident_ref(@state v) <? 0 {
-                                    let cur=fact_bound_ref(@state v)
-                                    let has_feas=false
-                                    let min_c:ConditionWord=0
-                                    let max_c:ConditionWord=0
-                                    loop ci in cvals {
-                                        let okc=if cur.wide {true} else {ci >=? cur.lo and ci <=? cur.hi and not (ci =? 0 and cur.nz)}
-                                        if okc {
-                                            if not has_feas {min_c=ci; max_c=ci; has_feas=true}
-                                            else {
-                                                if ci <? min_c {min_c=ci}
-                                                if ci >? max_c {max_c=ci}
-                                            }
-                                        }
+                } else {
+                    let bg=fact_cond_bound_guard(leaves.ptr[0] @state (not sense) membership_owner)
+                    if bg[0] >? 0 {
+                        let cb:ConditionWord=96
+                        ok=true
+                        loop li in [ConditionWord(1)..leaves.length) {
+                            if not fact_cond_pure_no_var2(leaves.ptr[li] bg[0] 0 bg[1] true membership_owner @cb) {ok=false; break}
+                        }
+                    } else if state.conditional.length =? 0 and (fact_cond_eq_no_join(leaves.ptr[0] (not sense) membership_owner) or fact_cond_opaque_call(leaves.ptr[0] membership_owner)) {
+                        let cb:ConditionWord=96
+                        ok=true
+                        loop li in [ConditionWord(1)..leaves.length) {
+                            if not fact_cond_pure_no_var2(leaves.ptr[li] 0 0 0 false membership_owner @cb) {ok=false; break}
+                        }
+                    } else if state.conditional.length =? 0 and not need_either {
+                        let [t0 c0]=fact_cond_eq_int_leaf(leaves.ptr[0] sense membership_owner)
+                        if t0 >? 0 {
+                            let tk0=nodes.ptr[t0].kind
+                            if (tk0 =? 'ident' or tk0 =? 'index') and fact_cond_same_expr(t0 t0) {
+                                let all_same=true
+                                let cb:ConditionWord=32
+                                if not fact_cond_pure_no_var2(t0 0 0 0 false membership_owner @cb) {all_same=false}
+                                let cvals:array<int64>=[c0]
+                                if all_same {
+                                    loop li in [ConditionWord(1)..leaves.length) {
+                                        let [ti ci]=fact_cond_eq_int_leaf(leaves.ptr[li] sense membership_owner)
+                                        if ti <=? 0 or not fact_cond_same_expr(t0 ti) {all_same=false; break}
+                                        cvals.push(ci)
                                     }
-                                    if need_other {
-                                        other=state
-                                        if not cur.wide {
-                                            let olo:ConditionWord=cur.lo
-                                            let ohi:ConditionWord=cur.hi
-                                            let onz=cur.nz
-                                            let changed=true
-                                            loop changed and olo <=? ohi {
-                                                changed=false
-                                                loop ci in cvals {
-                                                    if ci =? 0 and not onz {onz=true; changed=true}
-                                                    if ci =? olo {olo += 1; changed=true}
-                                                    if ci =? ohi {ohi -= 1; changed=true}
+                                }
+                                if all_same {
+                                    let v=fact_capture(t0 @state)
+                                    if not state.live {
+                                        if need_other and other.live {other=FactState(live=false)}
+                                        fco_leaves_pool=leaves
+                                        return FactCondMeta(fact_bound_ref(@state v) 0)
+                                    }
+                                    if fact_type(ConditionWord(fact_terms.ptr[v].type)) not=? T_U64 and fact_incident_ref(@state v) <? 0 {
+                                        let cur=fact_bound_ref(@state v)
+                                        let has_feas=false
+                                        let min_c:ConditionWord=0
+                                        let max_c:ConditionWord=0
+                                        loop ci in cvals {
+                                            let okc=if cur.wide {true} else {ci >=? cur.lo and ci <=? cur.hi and not (ci =? 0 and cur.nz)}
+                                            if okc {
+                                                if not has_feas {min_c=ci; max_c=ci; has_feas=true}
+                                                else {
+                                                    if ci <? min_c {min_c=ci}
+                                                    if ci >? max_c {max_c=ci}
                                                 }
                                             }
-                                            if olo >? ohi or (olo =? 0 and ohi =? 0 and onz) {other.live=false}
-                                            else if olo not=? cur.lo or ohi not=? cur.hi or onz not=? cur.nz {
-                                                fact_set_bound(@other v FactBound(olo ohi onz or olo >? 0 or ohi <? 0 false cur.reason cur.witness))
+                                        }
+                                        if need_other {
+                                            other=state
+                                            if not cur.wide {
+                                                let olo:ConditionWord=cur.lo
+                                                let ohi:ConditionWord=cur.hi
+                                                let onz=cur.nz
+                                                let changed=true
+                                                loop changed and olo <=? ohi {
+                                                    changed=false
+                                                    loop ci in cvals {
+                                                        if ci =? 0 and not onz {onz=true; changed=true}
+                                                        if ci =? olo {olo += 1; changed=true}
+                                                        if ci =? ohi {ohi -= 1; changed=true}
+                                                    }
+                                                }
+                                                if olo >? ohi or (olo =? 0 and ohi =? 0 and onz) {other.live=false}
+                                                else if olo not=? cur.lo or ohi not=? cur.hi or onz not=? cur.nz {
+                                                    fact_set_bound(@other v FactBound(olo ohi onz or olo >? 0 or ohi <? 0 false cur.reason cur.witness))
+                                                }
                                             }
                                         }
-                                    }
-                                    if not has_feas {
-                                        state=FactState(live=false)
+                                        if not has_feas {
+                                            state=FactState(live=false)
+                                            fco_leaves_pool=leaves
+                                            return FactCondMeta(cur 0)
+                                        }
+                                        let hull=FactBound(min_c max_c min_c >? 0 or max_c <? 0 false 'join' n)
+                                        if cur.wide or min_c >? cur.lo or max_c <? cur.hi or (hull.nz and not cur.nz) {
+                                            fact_set_bound(@state v hull)
+                                        }
                                         fco_leaves_pool=leaves
-                                        return FactCondMeta(cur 0)
+                                        return FactCondMeta(cur 0 false (need_other and not other.live))
                                     }
-                                    let hull=FactBound(min_c max_c min_c >? 0 or max_c <? 0 false 'join' n)
-                                    if cur.wide or min_c >? cur.lo or max_c <? cur.hi or (hull.nz and not cur.nz) {
-                                        fact_set_bound(@state v hull)
-                                    }
-                                    fco_leaves_pool=leaves
-                                    return FactCondMeta(cur 0 false (need_other and not other.live))
                                 }
                             }
                         }
@@ -710,7 +730,76 @@ fact_cond_and_or=(n:ConditionWord is_and:bool @state:FactState @other:FactState 
                     if tr0 <? 0 {
                         let can_sc=false
                         let cont_live=false
-                        if need_other {
+                        let e_want=need_either and fact_either_can_add(@state)
+                        let e_snap0=if e_want {fact_either_snap(v0 @state)} else {FactLeafSnap()}
+                        let e_v1:ConditionWord=0
+                        let e_s1=sense
+                        let e_snap1=FactLeafSnap()
+                        if e_want {
+                            let cn1=leaves.ptr[1]
+                            let s1=sense
+                            loop nodes.ptr[cn1].kind =? 'not_' {cn1=ConditionWord(nodes.ptr[cn1].a); s1=not s1}
+                            if need_other {
+                                other=state
+                                fact_assume(@other v0 (not s0) tr0)
+                                if other.live and other.conditional.length >? 0 {result_activate(@other v0)}
+                                if not other.live {can_sc=true}
+                                else {
+                                    let v1=fact_capture(cn1 @other)
+                                    if not other.live {can_sc=true}
+                                    else {
+                                        let tr1=fact_truth_ref(@other v1)
+                                        if not ((tr1 =? 0 and s1) or (tr1 =? 1 and not s1)) {
+                                            can_sc=true; e_v1=v1; e_s1=s1; e_snap1=fact_either_snap(v1 @other)
+                                        }
+                                        fact_assume(@other v1 (not s1) tr1)
+                                        if other.live and other.conditional.length >? 0 {result_activate(@other v1)}
+                                    }
+                                }
+                                cont_live=other.live
+                            } else {
+                                let all_flat=state.ids.length <? FACT_CAP - 128 and ft_depth() <? 8
+                                if all_flat {
+                                    let cp=ft_begin(@state)
+                                    fact_assume(@state v0 (not s0) tr0)
+                                    if state.live and state.conditional.length >? 0 {result_activate(@state v0)}
+                                    if not state.live {can_sc=true}
+                                    else {
+                                        let v1=fact_capture(cn1 @state)
+                                        if not state.live {can_sc=true}
+                                        else {
+                                            let tr1=fact_truth_ref(@state v1)
+                                            if not ((tr1 =? 0 and s1) or (tr1 =? 1 and not s1)) {
+                                                can_sc=true; e_v1=v1; e_s1=s1; e_snap1=fact_either_snap(v1 @state)
+                                            }
+                                            fact_assume(@state v1 (not s1) tr1)
+                                            if state.live and state.conditional.length >? 0 {result_activate(@state v1)}
+                                        }
+                                    }
+                                    cont_live=state.live
+                                    ft_rollback(@state cp)
+                                } else {
+                                    let cont=state
+                                    fact_assume(@cont v0 (not s0) tr0)
+                                    if cont.live and cont.conditional.length >? 0 {result_activate(@cont v0)}
+                                    if not cont.live {can_sc=true}
+                                    else {
+                                        let v1=fact_capture(cn1 @cont)
+                                        if not cont.live {can_sc=true}
+                                        else {
+                                            let tr1=fact_truth_ref(@cont v1)
+                                            if not ((tr1 =? 0 and s1) or (tr1 =? 1 and not s1)) {
+                                                can_sc=true; e_v1=v1; e_s1=s1; e_snap1=fact_either_snap(v1 @cont)
+                                            }
+                                            fact_assume(@cont v1 (not s1) tr1)
+                                            if cont.live and cont.conditional.length >? 0 {result_activate(@cont v1)}
+                                        }
+                                    }
+                                    cont_live=cont.live
+                                    cont=FactState(live=false)
+                                }
+                            }
+                        } else if need_other {
                             other=state
                             can_sc=fco_or_short_loop(leaves @other v0 s0 tr0 true sense)
                             cont_live=other.live
@@ -738,6 +827,8 @@ fact_cond_and_or=(n:ConditionWord is_and:bool @state:FactState @other:FactState 
                         if not can_sc and cont_live {
                             fact_assume(@state v0 s0 tr0)
                             if state.live and state.conditional.length >? 0 {result_activate(@state v0)}
+                        } else if e_want and can_sc and e_v1 not=? 0 and v0 not=? 0 {
+                            fact_either_from_snap(@state v0 e_snap0 s0 e_v1 e_snap1 e_s1)
                         }
                         fco_leaves_pool=leaves
                         return FactCondMeta(r0 0)
