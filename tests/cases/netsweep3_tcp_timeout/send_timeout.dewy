@@ -25,32 +25,45 @@ main = ():>void | net.NetError | Canceled => {
     # The first timeout does not mean the buffers have stopped growing: the kernel
     # keeps accepting data for a while (window reopening, send-buffer autotuning),
     # longer when the machine is loaded. Settle on observed state, not one wall-time
-    # reading: keep sending until 6 timeouts in a row show nothing more is taken.
+    # reading: keep sending until 6 timeouts in a row show nothing more is taken,
+    # then poll with timeout=0s. A poll that still takes data means the buffer was not
+    # settled yet, so settle again; the poll must time out before the rounds run out.
     let refused = 0
     let rounds = 0
-    loop refused <? 6 and rounds <? 4096 {
+    let poll_timed_out = false
+    loop not poll_timed_out and rounds <? 4096 {
         rounds += 1
-        let r = net.tcp_send(client chunk timeout=50ms)
-        if r is? Timeout {
-            refused += 1
+        if refused <? 6 {
+            let r = net.tcp_send(client chunk timeout=50ms)
+            if r is? Timeout {
+                refused += 1
+            } else {
+                r or_throw
+                refused = 0
+            }
         } else {
-            r or_throw
-            refused = 0
+            # Buffer is full: a 0s poll must time out immediately.
+            let poll_r = net.tcp_send(client chunk timeout=0s)
+            if poll_r is? Timeout {
+                poll_timed_out = true
+            } else {
+                poll_r or_throw
+                refused = 0
+            }
         }
     }
     printl("send_settled={refused =? 6}")
+    printl("send_poll_timeout={poll_timed_out}")
 
-    # Buffer is full: a 0s poll must time out immediately.
-    let poll_r = net.tcp_send(client chunk timeout=0s)
-    printl("send_poll_timeout={poll_r is? Timeout}")
-
-    # Drain peer and confirm sending succeeds again.
+    # Drain peer until it has been quiet for a while: window updates and the data
+    # still in flight arrive later when the machine is loaded.
     loop true {
-        let got = net.tcp_receive(peer timeout=0s)
+        let got = net.tcp_receive(peer timeout=200ms)
         if got is? Timeout { break }
         if got is? none { break }
         let _ = got or_throw
     }
-    let after = net.tcp_send(client "ok" timeout=1s)
+    # The wait ends when there is room again; the limit only catches a hang.
+    let after = net.tcp_send(client "ok" timeout=30s)
     printl("send_after_drain={not (after is? Timeout)}")
 }
