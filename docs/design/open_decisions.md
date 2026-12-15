@@ -1441,7 +1441,8 @@ visit_all(cfg (s h $capture @targets) => targets += 1)
 
 Read `p => t op= v` as `p => (t op= v)`? Assignment stays below `=>` in the table. The parser moves an assignment whose target is a function (never assignable) into that function's body. Two statements still take braces. Method rows already accept `grow = (by:int) => stop += by` today, while a match arm and a lambda don't.
 
-- **Rec:** yes. **Reversible:** yes.
+- **Rec:** yes.
+- **Evidence (2026-12-15):** a sweep of seven programs (847 lines) hit it three times (`'jmp' => pc = ins.arg`, `_ => n += 1`), its most repeated spelling error.
 
 #### Q4 (a). `from` as an ordinary name
 
