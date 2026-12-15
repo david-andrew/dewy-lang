@@ -2,11 +2,12 @@ $runtime_checks
 
 from p"@lib/core/rt.jo" import (__str_slice)
 from p"checks_text.dewy" import (byte_find byte_rfind)
-from p"@lib/core/str.jo" import (ends_with starts_with trim)
+from p"@lib/core/str.jo" import (ends_with split starts_with trim)
 from p"ide.jo" import (IK_CONST IK_ENUM IK_FIELD IK_FN IK_GLOBAL IK_LOCAL IK_MODULE IK_PARAM IK_STRUCT ide_texts)
 from p"ide_text.dewy" import (ide_params_end)
 from p"json_doc.dewy" import (json_quote)
 from p"lexer_helpers.dewy" import (is_ident_char)
+from p"util.jo" import (word_of_text)
 from p"lsp.jo" import (Diag Hit Ref Result docs empty_main sy_dewy sy_ls sy_text)
 from p"lsp_forms.dewy" import (call_says form_fit is_method_sig)
 from p"lsp_handlers.dewy" import (dewy_ends_op kind_name line_of line_starts_of map_off)
@@ -34,12 +35,31 @@ off_of=(text:string ls:array<int64> line:LspTextWord ch:LspTextWord):>int64=>{
     }
     i
 }
+# A diagnostic's notes with places (Diag.related), as its relatedInformation; "" for none.
+# O(notes' text).
+related_json=(related:string):>string=>{
+    if (related as array<uint8>).length =? 0 {return ""}
+    let items:array<string>=[]
+    loop one in split(related "\u{1e}") {
+        let f=split(one "\u{1f}")
+        if f.length <? 3 {continue}
+        let text=text_of(f[0])
+        let ls=line_starts_of(text)
+        let a:LspTextWord=word_of_text(f[1]) ?? 0
+        let b=a
+        loop b <? (text as array<uint8>).length and is_ident_char((text as array<uint8>)[b]) {b += 1}
+        if b =? a and a <? (text as array<uint8>).length and (text as array<uint8>)[a] not=? b'\n' {b=a + 1}
+        items.push("\{\"location\":\{\"uri\":{json_quote(uri_of(f[0]))},\"range\":\{\"start\":{jpos(lpos_of(text ls a))},\"end\":{jpos(lpos_of(text ls b))}\}\},\"message\":{json_quote(f[2])}\}")
+    }
+    if items.length =? 0 {return ""}
+    ",\"relatedInformation\":[{items.join(",")}]"
+}
 publish=(d:LspTextWord):>void=>{
     let r=docs[d].res
     let by_path=dict<string array<string>>()
     loop x0 in r.diags {
         let x=x0
-        if (x.path as array<uint8>).length =? 0 or x.path =? empty_main {x=Diag(docs[d].path 0 x.msg x.warning x.info)}
+        if (x.path as array<uint8>).length =? 0 or x.path =? empty_main {x=Diag(docs[d].path 0 x.msg x.warning x.info x.cascade x.related)}
         let text=text_of(x.path)
         let ls=line_starts_of(text)
         let a=x.off
@@ -49,7 +69,7 @@ publish=(d:LspTextWord):>void=>{
         let sev:LspTextWord=1
         if x.warning {sev=2}
         if x.info {sev=3}
-        let item="\{\"range\":\{\"start\":{jpos(lpos_of(text ls a))},\"end\":{jpos(lpos_of(text ls b))}\},\"severity\":{sev},\"source\":\"dewy-core\",\"message\":{json_quote(x.msg)}\}"
+        let item="\{\"range\":\{\"start\":{jpos(lpos_of(text ls a))},\"end\":{jpos(lpos_of(text ls b))}\},\"severity\":{sev},\"source\":\"dewy-core\",\"message\":{json_quote(x.msg)}{related_json(x.related)}\}"
         let lst=by_path.get(x.path) ?? []
         lst.push(item)
         by_path[x.path]=lst

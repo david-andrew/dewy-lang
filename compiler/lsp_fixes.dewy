@@ -80,6 +80,7 @@ take_lines=(@r:Result lines_:array<string>):>void=>{
             fmap[i]=j
         }
     }
+    let noted:LspFixWord=-1
     loop line in lines_ {
         if (line as array<uint8>).length <? 2 {continue}
         let f=esc_split(line)
@@ -136,6 +137,16 @@ take_lines=(@r:Result lines_:array<string>):>void=>{
             let cascade=k =? "E" and f.length >=? 5 and f[4] =? "cascade"
             r.diags.push(Diag(path off f[2] k not=? "E" k =? "I" cascade))
             if k =? "E" and f.length >=? 4 and f[3] not=? "-1" {r.skips.push(f[3])}
+            noted=r.diags.length - 1
+        }
+        # (a note of the error just before, at its own place)
+        else if k =? "N" and f.length >=? 3 and noted >=? 0 {
+            let p=remap(fmap f[1])
+            if p[0] <? 0 or p[0] >=? r.paths.length {continue}
+            let one="{r.paths[p[0]]}\u{1f}{p[1]}\u{1f}{f[2]}"
+            let x=r.diags[noted]
+            x.related=if (x.related as array<uint8>).length =? 0 {one} else {"{x.related}\u{1e}{one}"}
+            r.diags[noted]=x
         }
     }
 }

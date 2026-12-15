@@ -5,7 +5,7 @@ from p"checker_state.dewy" import (local_outer)
 from p"checker_call_queries.dewy" import (collect_named)
 
 from p"@lib/core/rt.jo" import (__str_slice)
-from p"@lib/core/str.jo" import (byte_str ends_with starts_with trim)
+from p"@lib/core/str.jo" import (byte_str ends_with join split starts_with trim)
 from p"ast.jo" import (NF_LITERAL NF_MUT NF_VOID dewy_param_kinds has_flag kid kids kids2 nkids nodes)
 from p"checker_module_names.dewy" import (prelude_ensure_dict)
 from p"check.jo" import (LF_CAPTURE demanded globals lib_dir locals modules prelude syms)
@@ -36,6 +36,38 @@ ide_esc=(s:string):>string=>{
         else if c =? b'\\' {out="{out}\\\\"} else {out="{out}{byte_str(IdeIndexWord(c))}"}
     }
     out
+}
+# A note of an error's message with its own place, as the command line shows it
+# (`file:line:col: note: ...`): marked in the message, which ide_error then splits out into its
+# own line for the editor's related information. O(text).
+ide_note_at=(p:IdeIndexWord text:string):>string=>{
+    if p <=? 0 {return text}
+    "\u{1d}{ide_pos_str(p)}\u{1d}{text}"
+}
+# An error line, then a line for each note with a place (ide_note_at):
+#   N <pos> <message>   the error just before notes this place. O(message).
+ide_error=(ps:string msg:string tail:string):>void=>{
+    if find_byte(msg 0x1d) <? 0 {
+        ide_emit("E\t{ps}\t{ide_esc(msg)}{tail}")
+        return
+    }
+    let shown:array<string>=[]
+    let notes:array<string>=[]
+    loop line in split(msg "\n") {
+        let b=line as array<uint8>
+        let mid=if b.length >? 0 and b[0] =? 0x1d {find_byte(__str_slice(line 1 b.length) 0x1d)} else {-1}
+        if mid <? 0 {
+            shown.push(line)
+            continue
+        }
+        let at=__str_slice(line 1 mid + 1)
+        let text=__str_slice(line mid + 2 b.length)
+        shown.push(text)
+        if starts_with(text "note: ") {text=__str_slice(text 6 (text as array<uint8>).length)}
+        notes.push("N\t{at}\t{ide_esc(text)}")
+    }
+    ide_emit("E\t{ps}\t{ide_esc(join(shown "\n"))}{tail}")
+    loop n in notes {ide_emit(n)}
 }
 ide_indexed=(f:IdeIndexWord):>bool=>{
     if f <? 0 or f >=? files.length {return false}
@@ -313,7 +345,7 @@ ide_fatal=(p:IdeIndexWord msg:string cascade:bool=false):>void=>{
     if skip >=? 0 {sk=ide_pos_str(skip)}
     let tag=""
     if cascade {tag="\tcascade"}
-    ide_emit("E\t{ps}\t{ide_esc(msg)}\t{sk}{tag}")
+    ide_error(ps msg "\t{sk}{tag}")
     if ide_sentinel =? 0 {ide_finish()} else {ide_flush()}
     stop(0)
 }
