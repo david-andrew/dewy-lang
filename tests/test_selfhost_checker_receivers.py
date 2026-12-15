@@ -15,7 +15,6 @@ STEMS = ('checker_exact', 'checker_literals', 'checker_members', 'checker_indexe
 BASE = RESOLVER.split('main = ():')[0]
 DRIVER = (MEMBERS + LITERALS.split('main = ():')[0][len(BASE):]
           + INDEXES.split('main = ():')[0][len(BASE):].split('DEWY = 1 << 40')[0] + r'''
-rv_ide_on = false
 rv_reflecting = false
 rv_reflect_hit = false
 rv_callee_at = 0
@@ -76,7 +75,7 @@ rv_error_host = (n: int, t: int, code: int):
     print(events)
     print("error:{n}:{t}:{code}")
     exit(19)
-rv_inputs = CheckerReceiverInput(&nodes, &types, &structs, &names, &files, &rv_ide_on, &rv_reflecting, &rv_callee_at, &rv_soa_count, &rv_last, &rv_index_base, &rv_type_receiver, &rv_empty)
+rv_inputs = CheckerReceiverInput(&nodes, &types, &structs, &names, &files, &rv_reflecting, &rv_callee_at, &rv_soa_count, &rv_last, &rv_index_base, &rv_type_receiver, &rv_empty)
 rv_binding = checker_receivers_bind(&rv_inputs)
 field_run = (n: int, expected: int = 0):
     t = xs_field(n, expected)
@@ -116,14 +115,11 @@ main = ():
     rv_reflecting = false
     rv_reflect_hit = false
     p = member(rec, 5); rv_callee_at = p; field_run(p)
-    # A library's own fields: asked for outside the editor and loop counters.
+    # A library's own fields: asked for, in the editor too, but not for loop counters.
     field_run(named(rec, "__peer"))
     rv_private_rewrite = true
     field_run(named(rec, "__peer"))
     rv_private_rewrite = false
-    rv_ide_on = true
-    field_run(named(rec, "__peer"))
-    rv_ide_on = false
     p = named(rec, "__peer"); nodes[p].flags = i32(33554432); field_run(p)
     # Soa element aliases are asked about only once one exists, and only for names.
     field_run(member(rec, 5))
