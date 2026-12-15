@@ -119,8 +119,8 @@ class Editor:
     def close(self):
         try:
             self.dap.request('disconnect', {}, timeout=5)
-        except DapError:
-            pass
+        except (DapError, OSError):
+            pass  # (the adapter leaves 0.5 s after `terminated`: a slow test finds it gone)
         self.process.kill()
         self.process.wait()
 
