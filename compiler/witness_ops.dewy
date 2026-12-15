@@ -2183,6 +2183,26 @@ wit_type_contract_pos=(tn0:WitWord depth:WitWord):>WitWord=>$unsafe {
     if tn >? 0 and nodes.ptr[tn].kind =? 'trefined' {return WitWord(nodes.ptr[tn].pos)}
     0
 }
+# The span of local l's inline annotation, `depth` element layers in, from its declaration
+# in body; 0 when it has none. O(function size), error path only.
+wit_local_contract_pos=(body:WitWord l:WitWord depth:WitWord):>WitWord=>$unsafe {
+    let stack=[body]
+    let visits:WitWord=0
+    loop stack.length >? 0 and visits <? 200000 {
+        let e=stack.pop()
+        visits += 1
+        if e <=? 0 or e >=? nodes.length or nodes.ptr[e].kind =? 'lambda' {continue}
+        if nodes.ptr[e].kind =? 'vardecl' and WitWord(nodes.ptr[e].sym) =? l {
+            return if nodes.ptr[e].a not=? 0 {wit_type_contract_pos(WitWord(nodes.ptr[e].a) depth)} else {0}
+        }
+        stack.push(WitWord(nodes.ptr[e].a))
+        stack.push(WitWord(nodes.ptr[e].b))
+        stack.push(kid_c(e))
+        stack.push(kid_d(e))
+        loop i in [0..nkids(e)) {stack.push(kid(e i))}
+    }
+    0
+}
 # The declaring contract span for obligation node `n0` when its contract is
 # written inline on a callee parameter (including variadic/array elements),
 # local binding annotation, or enclosing function return type. O(function size),
@@ -2234,6 +2254,15 @@ wit_contract_span=(n0:WitWord t:WitWord):>WitWord=>$unsafe {
             let depth=wit_array_depth(WitWord(nodes.ptr[e].b) n 4)
             if depth >=? 0 {
                 let pos=wit_type_contract_pos(WitWord(nodes.ptr[e].a) depth)
+                if pos not=? 0 {return pos}
+            }
+        }
+        # (a later store to an annotated local, `backoff = cap`: the local's own annotation,
+        # not another contract that interns to the same predicate)
+        else if k =? 'assign' and nodes.ptr[WitWord(nodes.ptr[e].a)].kind =? 'ident' and nodes.ptr[WitWord(nodes.ptr[e].a)].aux =? int32(1) {
+            let depth=wit_array_depth(WitWord(nodes.ptr[e].b) n 4)
+            if depth >=? 0 {
+                let pos=wit_local_contract_pos(body WitWord(nodes.ptr[WitWord(nodes.ptr[e].a)].sym) depth)
                 if pos not=? 0 {return pos}
             }
         }

@@ -1,0 +1,23 @@
+# A field read in a loop keeps its declared contract at the loop's head: the doubled
+# value below the cap fits the counter's own contract, in an if statement or expression.
+Policy:type = [cap_ms:int64<c => 0 <? c and c <=? 600000> = 2000]
+grow = (p:Policy rounds:int64):>int64 => {
+    let backoff:int64<b => 0 <? b and b <=? 600000> = 50
+    loop _ in [0..rounds) {
+        let doubled = backoff * 2
+        if doubled >=? p.cap_ms { backoff = p.cap_ms } else { backoff = doubled }
+    }
+    backoff
+}
+grow_expr = (p:Policy rounds:int64):>int64 => {
+    let backoff:int64<b => 0 <? b and b <=? 600000> = 50
+    loop _ in [0..rounds) {
+        backoff = if backoff * 2 >=? p.cap_ms p.cap_ms else backoff * 2
+    }
+    backoff
+}
+main = () => {
+    printl(grow(Policy[] 10))
+    printl(grow_expr(Policy[cap_ms=300] 2))
+    printl(grow(Policy[] 0))
+}
