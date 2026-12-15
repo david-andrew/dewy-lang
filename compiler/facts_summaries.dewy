@@ -399,7 +399,10 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
                 break
             }
         }
-        # (or a record parameter's array field, when no array parameter holds it)
+        # (or a record parameter's array field, when no array parameter holds it). A field
+        # the result equals wins over one that only bounds it: a getter `() => count` of
+        # `count:int64<count <=? capacity>` is `count`, not at most `capacity`. Each choice
+        # is a relation this return entails. At most eight fields, two bounded queries each.
         if upper <? 0 {
             loop entry in fact_summary_fields {
                 if fact_is_nested_field(entry[1]) {continue}
@@ -410,13 +413,14 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
                     limit=0
                     holds=fact_entails(s r entry[2] limit)
                 }
-                if holds {
-                    upper=entry[0]
-                    upper_field=entry[1]
-                    upper_delta=limit
-                    upper_exact=fact_summary_exact(s r entry[2] limit)
-                    break
-                }
+                if not holds {continue}
+                let exact=fact_summary_exact(s r entry[2] limit)
+                if upper >=? 0 and not exact {continue}
+                upper=entry[0]
+                upper_field=entry[1]
+                upper_delta=limit
+                upper_exact=exact
+                if exact {break}
             }
         }
         # (or a scalar integer parameter strict upper bound, e.g. `i % n < n` or `clamp < n`)
