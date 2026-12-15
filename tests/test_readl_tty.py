@@ -117,7 +117,7 @@ def _drain(fd, duration=0.05):
 
 
 def _wait_for_prompt(master_fd, buf, marker=b'\r> \x1b[K\r\x1b[2C', timeout=5.0):
-    deadline = time.monotonic() + timeout
+    deadline = time.monotonic() + patience(timeout)
     while marker not in buf[0]:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
