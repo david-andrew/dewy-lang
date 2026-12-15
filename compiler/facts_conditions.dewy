@@ -1,17 +1,21 @@
 $runtime_checks
 
 from p"string_domains.jo" import (string_set_owners string_set_tests)
-from p"ast.jo" import (NF_COMPREHENSION NF_GLOBAL has_flag kid lists nkids nodes)
+from p"ast.jo" import (NF_COMPREHENSION NF_GLOBAL NF_U64 has_flag kid lists nkids nodes)
 from p"check.jo" import (LF_ADDR LF_ALIAS LF_BYREF LF_CAPTURE LF_CAPTURED LF_EXPOSED LF_MUTPARAM LF_SHARED fns locals)
 from p"checker_tokens.dewy" import (Tok)
+from p"effect_control.dewy" import (effects_demand)
 from p"effects.jo" import (effect_summaries)
 from p"expr.jo" import (CV IN)
-from p"facts.jo" import (FACT_CAP FACT_ELEMENT_SAME_LENGTH FACT_GUARD_TEXT FACT_TEXT_ID FactImplication FactPaths FactProjection FactState fact_either_wanted fact_implications fact_owner fact_query fact_speculating fact_terms)
+from p"facts.jo" import (FACT_CAP FACT_ELEMENT_SAME_LENGTH FACT_GUARD_TEXT FACT_TEXT_ID FactImplication FactPaths FactProjection FactState fact_either_wanted fact_implications fact_owner fact_query fact_speculating fact_summary_owner fact_terms)
+from p"facts_guards.dewy" import (fact_guard_callee)
+from p"predicate_summaries.dewy" import (fact_predicate_callee)
+from p"proofs.jo" import (ResultEvidence result_active result_contracts)
+from p"facts_index_writes.dewy" import (fact_add_projection fact_constant fact_new fact_set_bound ft_begin ft_depth ft_rollback)
 from p"facts_slice_builder.dewy" import (fact_comparison fact_comparison_raw)
 from p"facts_capture.dewy" import (fact_capture fc_text_literal)
 from p"facts_values.dewy" import (fact_domain fact_place fact_string_set fact_type fact_project)
 from p"facts_compare.dewy" import (fact_assume fact_compare fact_compare_ref fact_inverse)
-from p"facts_index_writes.dewy" import (fact_add_projection fact_constant fact_new ft_begin ft_depth ft_rollback)
 from p"facts_text.dewy" import (fact_string_call)
 from p"util.jo" import (name_of pos_in_lib)
 from p"facts_value_queries.dewy" import (fact_binding fact_binding_ref fact_bound fact_bound_ref fact_slot fact_slot_ref fact_truth fact_truth_ref)
@@ -22,7 +26,6 @@ from p"facts_forgets.dewy" import (fact_drop_forget fact_drop_statement)
 from p"ownership.jo" import (ownership_fact_cleanup)
 from p"facts_joins.dewy" import (fact_join fact_join_into fact_join_ref fact_projection_value)
 from p"facts_summaries.dewy" import (fact_summary_payload)
-from p"proofs.jo" import (ResultEvidence)
 from p"proof_ops.dewy" import (result_activate)
 from p"refine.jo" import (refine_owners)
 from p"refinement_types.dewy" import (FactBound FactTerm)
@@ -128,27 +131,40 @@ fact_cond_pure_no_var2=(n:ConditionWord sym0:ConditionWord fld0:ConditionWord sy
         }
         <'binary'|'and_'|'or_'> => {
             if k =? 'binary' and nd[0].aux not=? 0 and nd[0].aux not=? 2 {return false}
-            return fact_cond_pure_no_var2(ConditionWord(nd[0].a) sym0 fld0 sym1 allow_idx0 membership_owner @budget) and fact_cond_pure_no_var2(ConditionWord(nd[0].b) sym0 fld0 sym1 allow_idx0 membership_owner @budget)
+            let na=ConditionWord(nd[0].a)
+            let nb=ConditionWord(nd[0].b)
+            return fact_cond_pure_no_var2(na sym0 fld0 sym1 allow_idx0 membership_owner @budget) and fact_cond_pure_no_var2(nb sym0 fld0 sym1 allow_idx0 membership_owner @budget)
         }
         <'index'> => {
             if nd[0].b =? 0 or nd[0].nlist >? 1 {return false}
-            if not fact_cond_pure_no_var2(ConditionWord(nd[0].a) sym0 fld0 sym1 allow_idx0 membership_owner @budget) {return false}
+            let na=ConditionWord(nd[0].a)
+            let nb=ConditionWord(nd[0].b)
+            if not fact_cond_pure_no_var2(na sym0 fld0 sym1 allow_idx0 membership_owner @budget) {return false}
             let b_sym0=if allow_idx0 {ConditionWord(0)} else {sym0}
-            return fact_cond_pure_no_var2(ConditionWord(nd[0].b) b_sym0 0 sym1 false membership_owner @budget)
+            return fact_cond_pure_no_var2(nb b_sym0 0 sym1 false membership_owner @budget)
+        }
+        <'intrinsic'> => {
+            if nd[0].aux =? int32(int64(IN.len)) and nd[0].nlist =? 1 {
+                return fact_cond_pure_no_var2(ConditionWord(lists.ptr[ConditionWord(nd[0].list)]) sym0 fld0 sym1 allow_idx0 membership_owner @budget)
+            }
+            return false
         }
         <'call'> => {
             if nd[0].aux =? 3 and nd[0].nlist =? 0 {return true}
             if nd[0].aux not=? 0 {return false}
             let callee=ConditionWord(nd[0].sym)
-            if callee <=? 0 or callee >=? effect_summaries.length or not effect_summaries.ptr[callee].done {return false}
+            if callee <=? 0 {return false}
+            let l0=ConditionWord(nd[0].list)
+            let nk=ConditionWord(nd[0].nlist)
+            if callee >=? effect_summaries.length or not effect_summaries.ptr[callee].done {
+                if fact_summary_owner not=? 0 or not effects_demand(callee true) {return false}
+            }
             let es=effect_summaries.ptr + callee
             if es[0].cut or es[0].callbacks not=? 0 or es[0].opaque_other {return false}
             loop event in es[0].events {
                 let ek=event.atom.kind
                 if ek not=? 'read' and ek not=? 'panic' {return false}
             }
-            let l0=ConditionWord(nd[0].list)
-            let nk=ConditionWord(nd[0].nlist)
             loop i in [ConditionWord(0)..nk) {
                 if not fact_cond_pure_no_var2(ConditionWord(lists.ptr[l0 + i]) sym0 fld0 sym1 allow_idx0 membership_owner @budget) {return false}
             }
@@ -254,6 +270,68 @@ fact_cond_eq_no_join=(n0:ConditionWord eq_sense:bool membership_owner:bool):>boo
     if target <=? 0 {return false}
     let budget:ConditionWord=32
     fact_cond_pure_no_var2(target 0 0 0 false membership_owner @budget)
+}
+
+# Match a pure non-library user bool call with no guard/predicate/result contract.
+# Assuming it true or false only sets its fresh temporary result's bool bound, so
+# the join of (S0 & v=0) and (S0 & v=1 & ...) is identically S0 for any pure tail.
+fact_cond_opaque_call=(n0:ConditionWord membership_owner:bool):>bool=>$unsafe {
+    let n=n0
+    loop nodes.ptr[n].kind =? 'not_' {
+        if membership_owner and string_set_tests.has(n) {return false}
+        n=ConditionWord(nodes.ptr[n].a)
+    }
+    if membership_owner and string_set_tests.has(n) {return false}
+    let nd=nodes.ptr + n
+    if nd[0].kind not=? 'call' or nd[0].aux not=? 0 {return false}
+    let callee=ConditionWord(nd[0].sym)
+    if callee <=? 0 or callee >=? fns.length {return false}
+    let d=ConditionWord(fns.ptr[callee].decl)
+    if d <=? 0 or pos_in_lib(nodes.ptr[d].pos) {return false}
+    if fact_guard_callee(callee) or fact_predicate_callee(n) >? 0 {return false}
+    if result_active and result_contracts.has(d) {return false}
+    let budget:ConditionWord=32
+    fact_cond_pure_no_var2(n 0 0 0 false membership_owner @budget)
+}
+
+# Structural equality for simple pure index/ident targets in `x =? c1 or x =? c2 or ...`.
+fact_cond_same_expr=(a:ConditionWord b:ConditionWord):>bool=>$unsafe {
+    if a =? b {return true}
+    if a <=? 0 or b <=? 0 {return false}
+    let na=nodes.ptr + a
+    let nb=nodes.ptr + b
+    let ka=na[0].kind
+    if ka not=? nb[0].kind {return false}
+    if ka =? 'ident' {return na[0].aux =? int32(1) and nb[0].aux =? int32(1) and na[0].sym =? nb[0].sym}
+    if ka =? 'int_lit' {return na[0].ival =? nb[0].ival and has_flag(a NF_U64) =? has_flag(b NF_U64)}
+    if ka =? 'binary' {
+        return na[0].aux =? 0 and nb[0].aux =? 0 and node_op(na[0].op_ext) =? node_op(nb[0].op_ext) and fact_cond_same_expr(ConditionWord(na[0].a) ConditionWord(nb[0].a)) and fact_cond_same_expr(ConditionWord(na[0].b) ConditionWord(nb[0].b))
+    }
+    if ka =? 'index' {
+        return na[0].b not=? 0 and nb[0].b not=? 0 and na[0].nlist <=? 1 and nb[0].nlist <=? 1 and fact_cond_same_expr(ConditionWord(na[0].a) ConditionWord(nb[0].a)) and fact_cond_same_expr(ConditionWord(na[0].b) ConditionWord(nb[0].b))
+    }
+    false
+}
+
+# Extract [target_node const_val] if leaf is `target =? int_lit` (when eq_sense) or `target not=? int_lit` (when not eq_sense).
+fact_cond_eq_int_leaf=(n0:ConditionWord eq_sense:bool membership_owner:bool):>[int64 int64]=>$unsafe {
+    let n=n0
+    let sgn=eq_sense
+    loop nodes.ptr[n].kind =? 'not_' {
+        if membership_owner and string_set_tests.has(n) {return [0 0]}
+        n=ConditionWord(nodes.ptr[n].a)
+        sgn=not sgn
+    }
+    if membership_owner and string_set_tests.has(n) {return [0 0]}
+    let nd=nodes.ptr + n
+    if nd[0].kind not=? 'binary' or nd[0].aux not=? 0 {return [0 0]}
+    let op=node_op(nd[0].op_ext)
+    if not ((op =? int32(69) and sgn) or (op =? int32(70) and not sgn)) {return [0 0]}
+    let a=ConditionWord(nd[0].a)
+    let b=ConditionWord(nd[0].b)
+    if nodes.ptr[b].kind =? 'int_lit' and not has_flag(b NF_U64) {return [a nodes.ptr[b].ival]}
+    if nodes.ptr[a].kind =? 'int_lit' and not has_flag(a NF_U64) {return [b nodes.ptr[a].ival]}
+    [0 0]
 }
 
 fact_cond_pure_no_var=(n:ConditionWord sym0:ConditionWord fld0:ConditionWord membership_owner:bool @budget:ConditionWord):>bool=>$unsafe {
@@ -398,7 +476,7 @@ fact_cond_and_or=(n:ConditionWord is_and:bool @state:FactState @other:FactState 
                         loop li in [ConditionWord(1)..leaves.length) {
                             if not fact_cond_pure_no_var2(leaves.ptr[li] bg[0] 0 bg[1] true membership_owner @cb) {ok=false; break}
                         }
-                    } else if state.conditional.length =? 0 and fact_cond_eq_no_join(leaves.ptr[0] sense membership_owner) {
+                    } else if state.conditional.length =? 0 and (fact_cond_eq_no_join(leaves.ptr[0] sense membership_owner) or fact_cond_opaque_call(leaves.ptr[0] membership_owner)) {
                         let cb:ConditionWord=96
                         ok=true
                         loop li in [ConditionWord(1)..leaves.length) {
@@ -529,11 +607,85 @@ fact_cond_and_or=(n:ConditionWord is_and:bool @state:FactState @other:FactState 
                     loop li in [ConditionWord(1)..leaves.length) {
                         if not fact_cond_pure_no_var2(leaves.ptr[li] bg[0] 0 bg[1] true membership_owner @cb) {ok=false; break}
                     }
-                } else if state.conditional.length =? 0 and fact_cond_eq_no_join(leaves.ptr[0] (not sense) membership_owner) {
+                } else if state.conditional.length =? 0 and (fact_cond_eq_no_join(leaves.ptr[0] (not sense) membership_owner) or fact_cond_opaque_call(leaves.ptr[0] membership_owner)) {
                     let cb:ConditionWord=96
                     ok=true
                     loop li in [ConditionWord(1)..leaves.length) {
                         if not fact_cond_pure_no_var2(leaves.ptr[li] 0 0 0 false membership_owner @cb) {ok=false; break}
+                    }
+                } else if state.conditional.length =? 0 {
+                    let [t0 c0]=fact_cond_eq_int_leaf(leaves.ptr[0] sense membership_owner)
+                    if t0 >? 0 {
+                        let tk0=nodes.ptr[t0].kind
+                        if (tk0 =? 'ident' or tk0 =? 'index') and fact_cond_same_expr(t0 t0) {
+                            let all_same=true
+                            let cb:ConditionWord=32
+                            if not fact_cond_pure_no_var2(t0 0 0 0 false membership_owner @cb) {all_same=false}
+                            let cvals:array<int64>=[c0]
+                            if all_same {
+                                loop li in [ConditionWord(1)..leaves.length) {
+                                    let [ti ci]=fact_cond_eq_int_leaf(leaves.ptr[li] sense membership_owner)
+                                    if ti <=? 0 or not fact_cond_same_expr(t0 ti) {all_same=false; break}
+                                    cvals.push(ci)
+                                }
+                            }
+                            if all_same {
+                                let v=fact_capture(t0 @state)
+                                if not state.live {
+                                    if need_other and other.live {other=FactState(live=false)}
+                                    fco_leaves_pool=leaves
+                                    return FactCondMeta(fact_bound_ref(@state v) 0)
+                                }
+                                if fact_type(ConditionWord(fact_terms.ptr[v].type)) not=? T_U64 and fact_incident_ref(@state v) <? 0 {
+                                    let cur=fact_bound_ref(@state v)
+                                    let has_feas=false
+                                    let min_c:ConditionWord=0
+                                    let max_c:ConditionWord=0
+                                    loop ci in cvals {
+                                        let okc=if cur.wide {true} else {ci >=? cur.lo and ci <=? cur.hi and not (ci =? 0 and cur.nz)}
+                                        if okc {
+                                            if not has_feas {min_c=ci; max_c=ci; has_feas=true}
+                                            else {
+                                                if ci <? min_c {min_c=ci}
+                                                if ci >? max_c {max_c=ci}
+                                            }
+                                        }
+                                    }
+                                    if need_other {
+                                        other=state
+                                        if not cur.wide {
+                                            let olo:ConditionWord=cur.lo
+                                            let ohi:ConditionWord=cur.hi
+                                            let onz=cur.nz
+                                            let changed=true
+                                            loop changed and olo <=? ohi {
+                                                changed=false
+                                                loop ci in cvals {
+                                                    if ci =? 0 and not onz {onz=true; changed=true}
+                                                    if ci =? olo {olo += 1; changed=true}
+                                                    if ci =? ohi {ohi -= 1; changed=true}
+                                                }
+                                            }
+                                            if olo >? ohi or (olo =? 0 and ohi =? 0 and onz) {other.live=false}
+                                            else if olo not=? cur.lo or ohi not=? cur.hi or onz not=? cur.nz {
+                                                fact_set_bound(@other v FactBound(olo ohi onz or olo >? 0 or ohi <? 0 false cur.reason cur.witness))
+                                            }
+                                        }
+                                    }
+                                    if not has_feas {
+                                        state=FactState(live=false)
+                                        fco_leaves_pool=leaves
+                                        return FactCondMeta(cur 0)
+                                    }
+                                    let hull=FactBound(min_c max_c min_c >? 0 or max_c <? 0 false 'join' n)
+                                    if cur.wide or min_c >? cur.lo or max_c <? cur.hi or (hull.nz and not cur.nz) {
+                                        fact_set_bound(@state v hull)
+                                    }
+                                    fco_leaves_pool=leaves
+                                    return FactCondMeta(cur 0 false (need_other and not other.live))
+                                }
+                            }
+                        }
                     }
                 }
             }
