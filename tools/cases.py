@@ -1014,7 +1014,9 @@ def start_container(target: str, scratch: Path, root: Path = CASES) -> str | Non
     mounts = [scratch, ROOT] + ([scratch_space.SHM] if scratch_space.SHM.is_dir() else [])
     if not root.resolve().is_relative_to(ROOT):
         mounts.append(root.resolve())
-    started = subprocess.run([podman, 'run', '-d', '--rm', '--name', name, '--security-opt', 'label=disable',
+    # (--init reaps exited processes: with `sleep` as PID 1, every Wine run left zombies holding a
+    # kernel keyring each, until the user's keyring quota ran out and podman could start nothing)
+    started = subprocess.run([podman, 'run', '-d', '--rm', '--init', '--name', name, '--security-opt', 'label=disable',
                               *[arg for path in mounts for arg in ('-v', f'{path}:{path}')],
                               image, 'sleep', str(CONTAINER_LIFETIME)], capture_output=True, text=True, timeout=120)
     return name if started.returncode == 0 else None
