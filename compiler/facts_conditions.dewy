@@ -28,7 +28,7 @@ from p"facts_joins.dewy" import (fact_join fact_join_into fact_join_ref fact_pro
 from p"facts_summaries.dewy" import (fact_summary_payload)
 from p"proof_ops.dewy" import (result_activate)
 from p"refine.jo" import (refine_owners)
-from p"refinement_types.dewy" import (FactBound FactTerm)
+from p"refinement_types.dewy" import (FactBound FactReason FactTerm)
 from p"types.jo" import (T_BOOL T_INT T_U64 is_union types)
 from p"node_store.dewy" import (node_aux2 node_op)
 
@@ -452,6 +452,26 @@ fco_or_short_loop=(leaves:array<int64> @cont:FactState v0:ConditionWord s0:bool 
     }
     can_sc
 }
+fco_local_vid=(@s:FactState loc:ConditionWord):>ConditionWord=>$unsafe {
+    let bp=s.bindings.ptr
+    loop i in [ConditionWord(0)..s.bindings.length) {
+        if bp[i].place.declaration =? loc and bp[i].place.root =? 'local' and bp[i].place.parent =? 0 and bp[i].place.projection =? 'root' {
+            return ConditionWord(bp[i].value)
+        }
+    }
+    0
+}
+fco_stamp_join_witness=(@s:FactState vid:ConditionWord at:ConditionWord):>void=>$unsafe {
+    if vid <=? 0 {return}
+    let b=fact_bound_ref(@s vid)
+    let unf=b.reason =? 'unsupported' or b.reason =? 'join_unfollowed'
+    let nr:FactReason=if unf {'join_unfollowed'} else {'join'}
+    if b.reason not=? nr or b.witness not=? at {
+        b.reason=nr
+        b.witness=at
+        fact_set_bound(@s vid b)
+    }
+}
 fco_leaf_is_flat=(lf:ConditionWord):>bool=>$unsafe {
     let lfk=nodes.ptr[lf].kind
     lfk not=? 'and_' and lfk not=? 'or_' and not fact_condition_block(lf)
@@ -466,6 +486,7 @@ fact_cond_and_or=(n:ConditionWord is_and:bool @state:FactState @other:FactState 
             if fact_cond_flatten(n is_and membership_owner @leaves) and leaves.length >=? 2 {
                 let need_either=fact_speculating =? 0 and (fact_either_wanted & want_bit) not=? 0 and leaves.length =? 2
                 let ok=false
+                let bg_xl:ConditionWord=0
                 if not need_either or fco_leaf_is_flat(leaves.ptr[1]) {
                     let sv=fact_cond_single_var(leaves.ptr[0] @state membership_owner)
                     if sv[0] >? 0 {
@@ -477,6 +498,7 @@ fact_cond_and_or=(n:ConditionWord is_and:bool @state:FactState @other:FactState 
                     } else {
                         let bg=fact_cond_bound_guard(leaves.ptr[0] @state sense membership_owner)
                         if bg[0] >? 0 {
+                            bg_xl=bg[0]
                             let cb:ConditionWord=96
                             ok=true
                             loop li in [ConditionWord(1)..leaves.length) {
@@ -514,6 +536,13 @@ fact_cond_and_or=(n:ConditionWord is_and:bool @state:FactState @other:FactState 
                             other=state
                             fact_assume(@state v0 s0 tr0)
                             if state.live and state.conditional.length >? 0 {result_activate(@state v0)}
+                            let bg_vid:ConditionWord=if fact_speculating =? 0 and bg_xl >? 0 {fco_local_vid(@other bg_xl)} else {0}
+                            let bg_narrowed=false
+                            if bg_vid >? 0 {
+                                let b0=fact_bound_ref(@other bg_vid)
+                                let b1=fact_bound_ref(@state bg_vid)
+                                bg_narrowed=b1.lo not=? b0.lo or b1.hi not=? b0.hi or b1.nz not=? b0.nz
+                            }
                             let can_fail=false
                             let e_v1:ConditionWord=0
                             let e_s1=sense
@@ -548,9 +577,12 @@ fact_cond_and_or=(n:ConditionWord is_and:bool @state:FactState @other:FactState 
                             if not can_fail and state.live {
                                 fact_assume(@other v0 (not s0) tr0)
                                 if other.live and other.conditional.length >? 0 {result_activate(@other v0)}
-                            } else if e_want and can_fail and e_v1 not=? 0 and v0 not=? 0 {
-                                let snap0=fact_either_snap(v0 @other)
-                                fact_either_from_snap(@other v0 snap0 (not s0) e_v1 e_snap1 (not e_s1))
+                            } else if can_fail {
+                                if bg_narrowed {fco_stamp_join_witness(@other bg_vid n)}
+                                if e_want and e_v1 not=? 0 and v0 not=? 0 {
+                                    let snap0=fact_either_snap(v0 @other)
+                                    fact_either_from_snap(@other v0 snap0 (not s0) e_v1 e_snap1 (not e_s1))
+                                }
                             }
                             fco_leaves_pool=leaves
                             return FactCondMeta(r0 0)
