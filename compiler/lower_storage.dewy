@@ -993,6 +993,23 @@ arr_unique_val=(slot_addr_or_place:Place at:LSWord):>int64=>$unsafe {
     emit('assume' 0 0 r 0 0 A_RC1);
     r
 }
+arr_unique_or_empty=(slot_addr_or_place:Place at:LSWord empty_off:LSWord):>int64=>$unsafe {
+    let p=read_place(slot_addr_or_place at)
+    let r=vreg(VI)
+    iff(e_bin('ne' VI p e_iconst(0)));
+    e_mov(r p);
+    iff(e_bin('ne' VI hdr_load(p 0) e_iconst(1)));
+    let np=e_call1(lf_helper(HK.arruniq at 0) p VI)
+    ir.code.ptr[ir.code.length - 1].c = CALL_STUB;
+    e_mov(r np);
+    write_place(slot_addr_or_place at np);
+    endc();
+    emit('assume' 0 0 r 0 0 A_RC1);
+    els();
+    e_mov(r e_daddr(empty_off));
+    endc();
+    r
+}
 freeze_scalar=(v:LSWord t:LSWord):>int64=>$unsafe {
     if v <? 0 or is_kv(v) {return v}
     let saved=vreg(vt_of(t))

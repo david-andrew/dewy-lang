@@ -4420,6 +4420,51 @@ emit_sc_next_line0_fast=(ins:ptr<Ins>):>void=>$unsafe {
     x_pad_track=ra_on and xe_has_loop
 }
 
+emit_sc_fast_hash_avx2=(ins:ptr<Ins>):>void=>$unsafe {
+    let d=XWord(ins[0].dst)
+    if vloc[d] =? LOC_NONE {return}
+    x_mach_loop += 1
+    x_pad_track=ra_on
+    ld(RAX XWord(ins[0].a)) # rax = p (preserved for length return)
+    ld(RDX XWord(ins[0].b)) # rdx = n
+    mov_rr(RCX RAX)          # rcx = cur = p
+    # vpxor ymm0, ymm0, ymm0; vpxor ymm1, ymm1, ymm1
+    vex(0 0 0 1 1 0 1); b(0xEF); modrr(0 0)
+    vex(1 1 1 1 1 0 1); b(0xEF); modrr(1 1)
+    # cmp rdx, 128; jl done
+    cmp_branch_pad(13)
+    b24(0xFA8148)
+    b32(128)
+    let done=jcc32(CC_L)
+    op_rr(0x01 true RAX RDX) # rdx = p + n
+    lea(RDX RDX -128)        # rdx = p + n - 128
+    nop_pad((16 - XWord(x_code[0].length) % 16) % 16)
+    let top=XWord(x_code[0].length)
+    # 128 bytes per iteration (9 instructions):
+    # a = (a + q[0..3]) ^ q[4..7]; b = (2*b + q[8..11]) ^ q[12..15]; a ^= b
+    vex(0 0 RCX 1 1 0 1); b(0xD4); mem(0 RCX 0)   # vpaddq ymm0, ymm0, [rcx]
+    vex(0 0 RCX 1 1 0 1); b(0xEF); mem(0 RCX 32)  # vpxor  ymm0, ymm0, [rcx + 32]
+    vex(1 1 1 1 1 0 1); b(0xD4); modrr(1 1)       # vpaddq ymm1, ymm1, ymm1
+    vex(1 1 RCX 1 1 0 1); b(0xD4); mem(1 RCX 64)  # vpaddq ymm1, ymm1, [rcx + 64]
+    vex(1 1 RCX 1 1 0 1); b(0xEF); mem(1 RCX 96)  # vpxor  ymm1, ymm1, [rcx + 96]
+    vex(0 0 1 1 1 0 1); b(0xEF); modrr(0 1)       # vpxor  ymm0, ymm0, ymm1
+    lea(RCX RCX 128)
+    cmp_branch_pad(9)
+    op_rr(0x39 true RDX RCX) # cmp rcx, rdx
+    let rel=top - (XWord(x_code[0].length) + 2)
+    if rel >=? -128 {b(0x70 + CC_BE); b(rel)}
+    else {b(0x0F); b(0x80 + CC_BE); b32(top - (XWord(x_code[0].length) + 4))}
+    patch_here(done)
+    ld(RDX XWord(ins[0].c))  # rdx = out
+    vex(0 0 RDX 1 2 0 1); b(0x7F); mem(0 RDX 0)   # vmovdqu [rdx], ymm0
+    vex(1 0 RDX 1 2 0 1); b(0x7F); mem(1 RDX 32)  # vmovdqu [rdx + 32], ymm1
+    b24(0x77F8C5) # vzeroupper
+    op_rr(0x29 true RAX RCX) # rcx = cur - p
+    st(d RCX)
+    x_mach_loop -= 1
+    x_pad_track=ra_on and xe_has_loop
+}
+
 emit_findb=(ins:ptr<Ins>):>void=>$unsafe {
     let d=XWord(ins[0].dst)
     let p=XWord(ins[0].a)
@@ -4436,6 +4481,10 @@ emit_findb=(ins:ptr<Ins>):>void=>$unsafe {
     }
     if set0 =? -6 {
         emit_sc_next_line0_fast(ins)
+        return
+    }
+    if set0 =? -7 {
+        emit_sc_fast_hash_avx2(ins)
         return
     }
     if vloc[d] =? LOC_NONE {return}

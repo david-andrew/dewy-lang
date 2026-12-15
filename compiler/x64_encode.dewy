@@ -38,18 +38,19 @@ x_data_fix_push_slow=(pos:XWord kind:XWord off:XWord):>void=>$unsafe {
     x_data_fix[0].push([pos kind off])
 }
 x_data_fix_push=(pos:XWord kind:XWord off:XWord):>void=>$unsafe {
-    let fp=x_data_fix[0].ptr
-    let fh=(fp as ptr<XWord>) - 3
-    let n=fh[1]
-    if fh[0] =? 1 and n <? fh[2] {
-        let q=(fp + n) as ptr<XWord>
-        q[0]=pos
-        q[1]=kind
-        q[2]=off
-        fh[1]=n + 1
-    } else {
-        x_data_fix_push_slow(pos kind off)
+    let fh=(x_data_fix as ptr<ptr<XWord>>)[0]
+    if fh not=? (uint64(0) as ptr<XWord>) and fh[0] =? 1 {
+        let n=fh[1]
+        if n <? fh[2] {
+            let q=fh + 3 + n * 3
+            q[0]=pos
+            q[1]=kind
+            q[2]=off
+            fh[1]=n + 1
+            return
+        }
     }
+    x_data_fix_push_slow(pos kind off)
 }
 x64_encoder_bind=(output:ptr<array<uint8>> fixups:ptr<array<[int64 int64 int64]>>):>XWord=>$unsafe {
     x_code = output
@@ -1340,4 +1341,283 @@ patch32=(pos:XWord v:XWord):>void=>$unsafe {
     let bytes=x_code[0].ptr
     let word=(bytes + pos) as ptr<uint32>
     word[0]=uint32<overflow='wrap'>(v)
+}
+
+# Baseline-specialized encoders: x_hdr is always non-null, x_pad_track is always
+# false, cur_index is always -1, and base registers are always 0..15.
+x_bl_bytes=(n:XWord):>ptr<uint8>=>$unsafe {
+    let h=x_hdr
+    let old=h[1]
+    if old + n <=? h[2] {
+        h[1]=old + n
+        return (h as ptr<uint8>) + 24 + old
+    }
+    x_bytes_grow(n)
+}
+x_bl_b=(x:XWord):>void=>$unsafe {
+    let h=x_hdr
+    let old=h[1]
+    if old <? h[2] {
+        h[1]=old + 1
+        let p=h as ptr<uint8>
+        p[24 + old]=uint8<overflow='wrap'>(x)
+        return
+    }
+    x_b_grow(x)
+}
+x_bl_b16=(x:XWord):>void=>$unsafe {let p=x_bl_bytes(2) as ptr<uint16>; p[0]=uint16<overflow='wrap'>(x)}
+x_bl_b24=(x:XWord):>void=>$unsafe {
+    let p=x_bl_bytes(3)
+    let w=p as ptr<uint16>
+    w[0]=uint16<overflow='wrap'>(x)
+    p[2]=uint8<overflow='wrap'>(x >> 16)
+}
+x_bl_b32=(x:XWord):>void=>$unsafe {let p=x_bl_bytes(4) as ptr<uint32>; p[0]=uint32<overflow='wrap'>(x)}
+x_bl_mov_rr=(d:XWord s:XWord):>void=>$unsafe {
+    let h=x_hdr
+    let old=h[1]
+    if old + 4 <=? h[2] {
+        let dw=((h as ptr<uint8>) + 24 + old) as ptr<uint32>
+        dw[0]=x_rr64_p[(s << 4) | d] | uint32(0x00008900)
+        h[1]=old + 3
+        return
+    }
+    mov_rr_slow(d s)
+}
+x_bl_op_rr=(opc:XWord w:bool reg:XWord rm:XWord):>void=>$unsafe {
+    if w {
+        let h=x_hdr
+        let old=h[1]
+        if old + 4 <=? h[2] {
+            let dw=((h as ptr<uint8>) + 24 + old) as ptr<uint32>
+            dw[0]=x_rr64_p[(reg << 4) | rm] | (uint32<overflow='wrap'>(opc) << uint32(8))
+            h[1]=old + 3
+            return
+        }
+    }
+    op_rr(opc w reg rm)
+}
+x_bl_mov_imm=(r:XWord v:XWord):>void=>$unsafe {
+    if uint64<overflow='wrap'>(v) <=? uint64(0xFFFFFFFF) {
+        let h=x_hdr
+        let old=h[1]
+        if old + 6 <=? h[2] {
+            let p=(h as ptr<uint8>) + 24 + old
+            if r <? 8 {
+                h[1]=old + 5
+                p[0]=uint8<overflow='wrap'>(0xB8 + r)
+                let q=(p + 1) as ptr<uint32>
+                q[0]=uint32<overflow='wrap'>(v)
+            } else {
+                h[1]=old + 6
+                p[0]=0x41
+                p[1]=uint8<overflow='wrap'>(0xB8 + (r & 7))
+                let q=(p + 2) as ptr<uint32>
+                q[0]=uint32<overflow='wrap'>(v)
+            }
+            return
+        }
+    }
+    mov_imm_slow(r v)
+}
+x_bl_mov_rm_rbp=(r:XWord disp:XWord):>void=>$unsafe {
+    let h=x_hdr
+    let old=h[1]
+    if old + 7 >? h[2] {
+        if r <? -999999 {x_bl_mov_rm_rbp(0 0); return}
+        op_rm64_slow(0x8B r RBP disp)
+        return
+    }
+    let p=(h as ptr<uint8>) + 24 + old
+    let base_w:uint32=x_rbp8_rm[r & 15]
+    let dw=p as ptr<uint32>
+    if uint64<overflow='wrap'>(disp + 128) <? uint64(256) {
+        dw[0]=base_w | (uint32<overflow='wrap'>(disp) << uint32(24))
+        h[1]=old + 4
+        return
+    }
+    dw[0]=base_w xor uint32(0x00C00000)
+    let dw2=(p + 3) as ptr<uint32>
+    dw2[0]=uint32<overflow='wrap'>(disp)
+    h[1]=old + 7
+}
+x_bl_mov_mr_rbp=(disp:XWord r:XWord):>void=>$unsafe {
+    let h=x_hdr
+    let old=h[1]
+    if old + 7 >? h[2] {
+        if r <? -999999 {x_bl_mov_mr_rbp(0 0); return}
+        op_rm64_slow(0x89 r RBP disp)
+        return
+    }
+    let p=(h as ptr<uint8>) + 24 + old
+    let base_w:uint32=x_rbp8_mr[r & 15]
+    let dw=p as ptr<uint32>
+    if uint64<overflow='wrap'>(disp + 128) <? uint64(256) {
+        dw[0]=base_w | (uint32<overflow='wrap'>(disp) << uint32(24))
+        h[1]=old + 4
+        return
+    }
+    dw[0]=base_w xor uint32(0x00C00000)
+    let dw2=(p + 3) as ptr<uint32>
+    dw2[0]=uint32<overflow='wrap'>(disp)
+    h[1]=old + 7
+}
+x_bl_lea_rbp=(r:XWord disp:XWord):>void=>$unsafe {
+    let h=x_hdr
+    let old=h[1]
+    if old + 7 >? h[2] {
+        if r <? -999999 {x_bl_lea_rbp(0 0); return}
+        op_rm64_slow(0x8D r RBP disp)
+        return
+    }
+    let p=(h as ptr<uint8>) + 24 + old
+    let base_w:uint32=x_rbp8_lea[r & 15]
+    let dw=p as ptr<uint32>
+    if uint64<overflow='wrap'>(disp + 128) <? uint64(256) {
+        dw[0]=base_w | (uint32<overflow='wrap'>(disp) << uint32(24))
+        h[1]=old + 4
+        return
+    }
+    dw[0]=base_w xor uint32(0x00C00000)
+    let dw2=(p + 3) as ptr<uint32>
+    dw2[0]=uint32<overflow='wrap'>(disp)
+    h[1]=old + 7
+}
+x_bl_op_rm64=(opc:XWord reg:XWord base0:XWord disp0:XWord):>void=>$unsafe {
+    let h=x_hdr
+    let old=h[1]
+    if old + 9 >? h[2] {
+        if opc <? -999999 {x_bl_op_rm64(0 reg base0 disp0); return}
+        op_rm(opc true reg base0 disp0)
+        return
+    }
+    let p=(h as ptr<uint8>) + 24 + old
+    let hdr:uint32=x_rm0_p[(reg << 4) | base0] | uint32<overflow='wrap'>(opc << 8)
+    let dw=p as ptr<uint32>
+    let bs=base0 & 7
+    if bs not=? 4 {
+        if disp0 =? 0 and bs not=? 5 {
+            dw[0]=hdr
+            h[1]=old + 3
+        } else if uint64<overflow='wrap'>(disp0 + 128) <? uint64(256) {
+            dw[0]=hdr | uint32(0x00400000) | (uint32<overflow='wrap'>(disp0) << uint32(24))
+            h[1]=old + 4
+        } else {
+            dw[0]=hdr | uint32(0x00800000)
+            let dw2=(p + 3) as ptr<uint32>
+            dw2[0]=uint32<overflow='wrap'>(disp0)
+            h[1]=old + 7
+        }
+    } else {
+        if disp0 =? 0 {
+            dw[0]=hdr | uint32(0x24000000)
+            h[1]=old + 4
+        } else if uint64<overflow='wrap'>(disp0 + 128) <? uint64(256) {
+            dw[0]=hdr | uint32(0x24400000)
+            p[4]=uint8<overflow='wrap'>(disp0)
+            h[1]=old + 5
+        } else {
+            dw[0]=hdr | uint32(0x24800000)
+            let dw2=(p + 4) as ptr<uint32>
+            dw2[0]=uint32<overflow='wrap'>(disp0)
+            h[1]=old + 8
+        }
+    }
+}
+x_bl_jcc32=(cc:XWord):>XWord=>$unsafe {
+    let h=x_hdr
+    let old=h[1]
+    if old + 8 <=? h[2] {
+        h[1]=old + 6
+        let q=((h as ptr<uint8>) + 24 + old) as ptr<uint64>
+        q[0]=uint64<overflow='wrap'>(0x0F | ((0x80 + cc) << 8))
+        return old + 2
+    }
+    jcc32(cc)
+}
+x_bl_jmp32=():>XWord=>$unsafe {
+    let h=x_hdr
+    let old=h[1]
+    if old + 8 <=? h[2] {
+        h[1]=old + 5
+        let q=((h as ptr<uint8>) + 24 + old) as ptr<uint64>
+        q[0]=uint64(0xE9)
+        return old + 1
+    }
+    jmp32()
+}
+x_bl_rel_fixup_lea=(r:XWord kind:XWord off:XWord):>void=>$unsafe {
+    let h=x_hdr
+    let old=h[1]
+    if old + 8 <=? h[2] {
+        h[1]=old + 7
+        let q=((h as ptr<uint8>) + 24 + old) as ptr<uint64>
+        q[0]=uint64<overflow='wrap'>(0x00058D48 | ((r >> 1) & 4) | ((r & 7) << 19))
+        x_data_fix_push(old + 3 kind off)
+        return
+    }
+    rel_fixup_lea(r kind off)
+}
+x_bl_setcc=(cc:XWord):>void=>$unsafe {
+    let h=x_hdr
+    let old=h[1]
+    if old + 8 <=? h[2] {
+        h[1]=old + 6
+        let q=((h as ptr<uint8>) + 24 + old) as ptr<uint64>
+        q[0]=uint64(0x0000C0B60FC0900F) | (uint64<overflow='wrap'>(cc) << uint64(8))
+        return
+    }
+    setcc(cc)
+}
+x_bl_sse_rr=(prefix:XWord opc:XWord x:XWord y:XWord):>void=>$unsafe {
+    let h=x_hdr
+    let old=h[1]
+    if old + 5 >? h[2] {sse_rr(prefix opc x y); return}
+    let rv:XWord=0x40 | ((x >> 1) & 4) | ((y >> 3) & 1)
+    let has_pre:XWord=if prefix not=? 0 {1} else {0}
+    let has_rex:XWord=if rv not=? 0x40 {1} else {0}
+    h[1]=old + has_pre + has_rex + 3
+    let p=(h as ptr<uint8>) + 24 + old
+    let o:XWord=0
+    if has_pre not=? 0 {p[0]=uint8<overflow='wrap'>(prefix); o=1}
+    if has_rex not=? 0 {p[o]=uint8<overflow='wrap'>(rv); o+=1}
+    let q=p + o
+    q[0]=0x0F
+    q[1]=uint8<overflow='wrap'>(opc)
+    q[2]=uint8<overflow='wrap'>(0xC0 | ((x & 7) << 3) | (y & 7))
+}
+x_bl_sse_rm=(prefix:XWord opc:XWord x:XWord base:XWord disp:XWord):>void=>$unsafe {
+    let h=x_hdr
+    let old=h[1]
+    if old + 11 >? h[2] {sse_rm_slow(prefix opc x base disp); return}
+    let q=(h as ptr<uint8>) + 24 + old
+    if prefix not=? 0 {q[0]=uint8<overflow='wrap'>(prefix); q=q + 1}
+    let rv:XWord=0x40 | ((x >> 1) & 4) | ((base >> 3) & 1)
+    if rv not=? 0x40 {q[0]=uint8<overflow='wrap'>(rv); q=q + 1}
+    q[0]=0x0F
+    q[1]=uint8<overflow='wrap'>(opc)
+    let bs=base & 7
+    let rm=((x & 7) << 3) | bs
+    if disp =? 0 and bs not=? 5 {
+        q[2]=uint8<overflow='wrap'>(rm)
+        if bs =? 4 {q[3]=0x24; q=q + 4}
+        else {q=q + 3}
+    } else if uint64<overflow='wrap'>(disp + 128) <? uint64(256) {
+        q[2]=uint8<overflow='wrap'>(0x40 | rm)
+        if bs =? 4 {q[3]=0x24; q[4]=uint8<overflow='wrap'>(disp); q=q + 5}
+        else {q[3]=uint8<overflow='wrap'>(disp); q=q + 4}
+    } else {
+        q[2]=uint8<overflow='wrap'>(0x80 | rm)
+        if bs =? 4 {
+            q[3]=0x24
+            let dw=(q + 4) as ptr<uint32>
+            dw[0]=uint32<overflow='wrap'>(disp)
+            q=q + 8
+        } else {
+            let dw=(q + 3) as ptr<uint32>
+            dw[0]=uint32<overflow='wrap'>(disp)
+            q=q + 7
+        }
+    }
+    h[1]=(q as int64) - (((h as ptr<uint8>) + 24) as int64)
 }

@@ -16,7 +16,7 @@ from p"lower_closures.dewy" import (closure_env_shareable closure_scalar_environ
 from p"lower_scalars.dewy" import (all_const byte_eq_type byte_offset_plain const_array f2i_i32 float_op gen_eq gen_match_lookup gen_value_dotname gen_value_float_lit gen_value_int_lit gen_value_none_lit int_op is_plain_ctor is_slice math_int_guard negate_cmp never_after never_value pat_int positive_modulus range_cmp range_tail same_range_local same_range_read saturate_binary saturate_shift sdiv_wrap stepped_done text_source vec_comps wide_shift)
 from p"lower_views.dewy" import (bounded_open_for declared_in_scope fixed_path_of fp_end held_encode_addr held_opt_reg is_forced_fresh_array is_uniq_array plain_read reserve_comprehension simple_cond uq_end)
 from p"type_refinement.dewy" import (tr_compact_seen)
-from p"lower_storage.dewy" import (V arr_len arr_unique arr_unique_val bit_decode_val bit_encode_val bit_read_inline bit_write_inline blk borrow box_put box_val boxed_field_of br_to brif_to build_slot cell_place copy_at drop_at drop_held els endc enter_cond field_place field_store_type field_val_addr finish_call freeze_scalar hdr_load hdr_store iff is_shared leave_cond load_val lop new_cell new_temp norm opt_has opt_value own owner_array_from_fixed place_addr place_storage_type read_place reg_temp_slot reg_temp_vreg release release_arg_snapshots result_from_slot ret_vt retain retain_elems scope_add_local scope_push st_rc_only stmt_begin stmt_end store_field store_type store_val vc vt_of write_place zero_declare zero_note zero_val)
+from p"lower_storage.dewy" import (V arr_len arr_unique arr_unique_or_empty arr_unique_val bit_decode_val bit_encode_val bit_read_inline bit_write_inline blk borrow box_put box_val boxed_field_of br_to brif_to build_slot cell_place copy_at drop_at drop_held els endc enter_cond field_place field_store_type field_val_addr finish_call freeze_scalar hdr_load hdr_store iff is_shared leave_cond load_val lop new_cell new_temp norm opt_has opt_value own owner_array_from_fixed place_addr place_storage_type read_place reg_temp_slot reg_temp_vreg release release_arg_snapshots result_from_slot ret_vt retain retain_elems scope_add_local scope_push st_rc_only stmt_begin stmt_end store_field store_type store_val vc vt_of write_place zero_declare zero_note zero_val)
 from p"packed_bits.dewy" import (pack_word_bits pack_word_bytes pack_word_shift packed_two_values)
 from p"numeric_library_types.dewy" import (is_packed_nd)
 from p"checker_generators.dewy" import (gen_type_contains)
@@ -3271,11 +3271,22 @@ gen_intrinsic_resize=(e:LGWord arg_start:LGWord):>Val=>$unsafe {
     return V(-1 false)
 }
 gen_intrinsic_arrdata=(e:LGWord arg_start:LGWord):>Val=>$unsafe {
+    let id=nodes.ptr[e].aux as IN
+    if opt_release and id =? IN.arrdata and dewy_at(nodes.ptr[e].pos) {
+        let a0:LGWord=LGWord(lists.ptr[arg_start])
+        let at=prune(ntype(a0))
+        if types.ptr[at].kind =? 'array' and data_writable(a0) and not is_uniq_array(a0) and not ptr_read_only(e) {
+            let pl=gen_place(a0 true)
+            let h=arr_unique_or_empty(pl at str_data(""))
+            note_uniq_expr(a0);
+            return V(e_addi(h 24) false)
+        }
+    }
     let p=arrdata_header(e arg_start)
     # Dewy's `xs.ptr` is a ptr<T>, never null: a nil array's is the static empty string's
     # elements (a zero byte in read-only data, like Rust's dangling pointer). Jo's data() keeps
     # null for nil, which Jo code tests.
-    if (nodes.ptr[e].aux as IN) =? IN.arrdata and dewy_at(nodes.ptr[e].pos) {
+    if id =? IN.arrdata and dewy_at(nodes.ptr[e].pos) {
         let h=vreg(VI)
         let empty=e_daddr(str_data(""))
         let at=prune(ntype(LGWord(lists.ptr[arg_start])))

@@ -19,7 +19,8 @@ from p"icount.jo" import (IC_LIB IC_LOAD)
 from p"icount_ops.dewy" import (ic_restore ic_switch)
 from p"ide.jo" import (ide_on)
 from p"ide_decls.dewy" import (read_source read_source_clear_hint read_source_hint)
-from p"intern.dewy" import (hash_bytes)
+from p"checker_module_lookup.dewy" import (ml_bump_name)
+from p"intern.dewy" import (hash_bytes name_find_raw)
 from p"main.jo" import (repl_image)
 from p"module_paths.dewy" import (module_key path_dir path_stem)
 from p"lexer_helpers.dewy" import (lx_set_unit_single_end lx_span_units_clear lx_span_units_push)
@@ -29,7 +30,7 @@ from p"refine.jo" import (refine_active)
 from p"scan.jo" import (SU_EAGER SU_EXPORT SU_NOMINAL SU_VAR SU_WHEN sc_target su_end su_flags su_name0 su_name_at su_name_len su_start)
 from p"scan_index.dewy" import (scan_source)
 from p"source_types.dewy" import (SrcFile)
-from p"util.jo" import (files intern name_hash name_of names pl_on pl_units pos_file)
+from p"util.jo" import (files intern name_hash name_of name_tab names pl_on pl_units pos_file)
 from p"checker_state.dewy" import (prelude_sym)
 from p"node_store.dewy" import (Node node_mod)
 
@@ -68,9 +69,17 @@ prelude_lazy_setup=():>void=>{
 }
 # The units declaring name, parsed and registered (with their modules' other declarations, in
 # file order)
-prelude_demand_units=(name:PreludeWord):>void=>{
-    let e=pn_find(name)
-    if e >=? 0 {prelude_demand_entry(e)}
+prelude_demand_units=(name:PreludeWord):>void=>$unsafe {
+    if spec_active_count >? 0 or pn_pending >? 0 {
+        if name <? PreludeWord(pn_seen.length) and pn_seen.ptr[name] {return}
+        if PreludeWord(pn_seen.length) <=? name {pn_seen_grow(name)}
+        pn_seen.ptr[name]=true
+        if spec_active_count >? 0 {spec_demand_name_raw(name)}
+        if pn_pending >? 0 {
+            let e=pn_find_raw(name)
+            if e >=? 0 {prelude_demand_entry(e)}
+        }
+    }
 }
 let pm_unsorted_mods:array<int64>=[]
 pm_sort_decls=(m:PreludeWord):>void=>$unsafe {
@@ -96,6 +105,7 @@ pm_sort_decls=(m:PreludeWord):>void=>$unsafe {
 prelude_demand_all=():>void=>{
     load_std_prelude()
     load_game_prelude()
+    if spec_active_count >? 0 {spec_demand_all()}
     loop e in [0..pn_entries.length) {prelude_demand_entry(e)}
     if pm_unsorted_mods.length >? 0 {
         loop m in pm_unsorted_mods {pm_sort_decls(m)}
@@ -272,18 +282,42 @@ dewy_prelude_lookup=(name:PreludeWord):>int64=>$unsafe {
     modules.ptr[m].names.get(name) ?? 0
 }
 
+let sc_hash_acc:array<uint64<overflow='wrap'>>=[0 0 0 0 0 0 0 0]
+__sc_fast_hash_avx2=(p:ptr<uint8> n:PreludeWord out:ptr<uint64<overflow='wrap'>>):>PreludeWord=>$unsafe {-1}
+
 sc_fast_hash_long=(p:ptr<uint8> n:PreludeWord):>int64=>$unsafe {
     if n <? -999999 {return sc_fast_hash_long(p 0)}
-    let h:uint64<overflow='wrap'>=uint64<overflow='wrap'>(n) * 0x9E3779B97F4A7C15
-    let i:PreludeWord=0
-    let lim=n - 63
-    loop i <? lim {
-        let q=(p + i) as ptr<uint64<overflow='wrap'>>
-        let a:uint64<overflow='wrap'>=(q[0] + q[1]) xor (q[2] + q[3])
-        let b:uint64<overflow='wrap'>=(q[4] + q[5]) xor (q[6] + q[7])
-        h=((h xor a) * 0x94D049BB133111EB) xor (b * 0xBF58476D1CE4E5B9)
-        i += 64
+    let ap=sc_hash_acc.ptr
+    let i:PreludeWord=__sc_fast_hash_avx2(p n ap)
+    if i <? 0 {
+        i=0
+        let a0:uint64<overflow='wrap'>=0
+        let a1:uint64<overflow='wrap'>=0
+        let a2:uint64<overflow='wrap'>=0
+        let a3:uint64<overflow='wrap'>=0
+        let b0:uint64<overflow='wrap'>=0
+        let b1:uint64<overflow='wrap'>=0
+        let b2:uint64<overflow='wrap'>=0
+        let b3:uint64<overflow='wrap'>=0
+        let lim=n - 127
+        loop i <? lim {
+            let q=(p + i) as ptr<uint64<overflow='wrap'>>
+            b0=((b0 + b0) + q[8]) xor q[12]
+            b1=((b1 + b1) + q[9]) xor q[13]
+            b2=((b2 + b2) + q[10]) xor q[14]
+            b3=((b3 + b3) + q[11]) xor q[15]
+            a0=((a0 + q[0]) xor q[4]) xor b0
+            a1=((a1 + q[1]) xor q[5]) xor b1
+            a2=((a2 + q[2]) xor q[6]) xor b2
+            a3=((a3 + q[3]) xor q[7]) xor b3
+            i += 128
+        }
+        ap[0]=a0; ap[1]=a1; ap[2]=a2; ap[3]=a3
+        ap[4]=b0; ap[5]=b1; ap[6]=b2; ap[7]=b3
     }
+    let h:uint64<overflow='wrap'>=uint64<overflow='wrap'>(n) * 0x9E3779B97F4A7C15
+    h=((h xor (ap[0] + ap[1])) * 0x94D049BB133111EB) xor ((ap[2] + ap[3]) * 0xBF58476D1CE4E5B9)
+    h=((h xor (ap[4] + ap[5])) * 0x94D049BB133111EB) xor ((ap[6] + ap[7]) * 0xBF58476D1CE4E5B9)
     loop i + 8 <=? n {
         h=(h xor ((p + i) as ptr<uint64<overflow='wrap'>>)[0]) * 0x94D049BB133111EB
         i += 8
@@ -296,7 +330,7 @@ sc_fast_hash_long=(p:ptr<uint8> n:PreludeWord):>int64=>$unsafe {
 }
 
 sc_fast_hash=(p:ptr<uint8> n:PreludeWord):>int64=>$unsafe {
-    if n >=? 64 {return sc_fast_hash_long(p n)}
+    if n >=? 128 {return sc_fast_hash_long(p n)}
     let h:uint64<overflow='wrap'>=uint64<overflow='wrap'>(n) * 0x9E3779B97F4A7C15
     let i:PreludeWord=0
     loop i + 8 <=? n {
@@ -310,311 +344,424 @@ sc_fast_hash=(p:ptr<uint8> n:PreludeWord):>int64=>$unsafe {
     (h xor (h >> 32)) transmute int64
 }
 
-let pn_sp_pe:PreludeWord=0
-let pn_sp_pp:PreludeWord=0
-let pn_sp_pend:PreludeWord=0
-pn_spec_probe_slow=(h:PreludeWord np:ptr<uint8> nl:PreludeWord u:PreludeWord is_var:bool):>void=>$unsafe {
-    if u <? -999999 {pn_spec_probe_slow(h np nl 0 is_var); return}
-    let slots=pn_slots.ptr
-    let entries=pn_entries.ptr
-    let posts=pn_posts.ptr
-    let mask=PreludeWord(pn_slots.length) - 1
-    let tag:PreludeWord=(h >> 16) & 0x1FFF
-    let si=h & mask
-    let pe_len=pn_sp_pe
-    let pp_len=pn_sp_pp
-    let pending=pn_sp_pend
-    loop true {
-        let s0=PreludeWord(slots[si])
-        if s0 =? 0 {
-            let pk=PreludeI32(pp_len)
-            posts[pp_len]=PnPost(PreludeI32(u) -1)
-            pp_len += 1
-            entries[pe_len]=PnEntry(h np nl pk pk false is_var)
-            if is_var {pn_var_mark(h)}
-            slots[si]=PreludeI32((tag << 18) | (pe_len + 1))
-            pe_len += 1
-            pending += 1
-            break
-        }
-        if (s0 >> 18) =? tag {
-            let e=(s0 & 0x3FFFF) - 1
-            if entries[e].hash =? h and entries[e].len =? nl and __mem_eq(entries[e].at np nl) {
-                if is_var {
-                    if not entries[e].has_var {pn_var_mark(h)}
-                    entries[e].has_var=true
-                }
-                let last=PreludeWord(entries[e].last)
-                if not (last >=? 0 and PreludeWord(posts[last].unit) =? u) {
-                    let pk=PreludeI32(pp_len)
-                    posts[pp_len]=PnPost(PreludeI32(u) -1)
-                    pp_len += 1
-                    if last <? 0 {entries[e].post=pk} else {posts[last].next=pk}
-                    entries[e].last=pk
-                    if entries[e].done {
-                        entries[e].done=false
-                        pending += 1
-                    }
-                }
-                break
-            }
-        }
-        si=(si + 1) & mask
-    }
-    pn_sp_pe=pe_len
-    pn_sp_pp=pp_len
-    pn_sp_pend=pending
-}
+let po_span_decls:array<int64>=[]
+let po_multi_us:array<int64>=[]
+let po_multi_group:array<int64>=[]
+let spec_ready:bool=false
+let spec_sp:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+let spec_nfiles:PreludeWord=0
+let spec_nunits:PreludeWord=0
+let spec_ht_mask:PreludeWord=0
+let spec_fdir:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+let spec_fmeta:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+let spec_units:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+let spec_tdep:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+let spec_entries:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+let spec_posts:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+let spec_ht:ptr<uint32>=$unsafe (uint64(0) as ptr<uint32>)
+let spec_names:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+let spec_tidx:PreludeWord=0
+let spec_tbit:PreludeWord=1
+let spec_active_count:PreludeWord=0
+let spec_file_mi:array<int32>=[]
+let spec_file_exp_done:array<uint8>=[]
+let spec_unit_done:array<uint8>=[]
+let spec_activated:array<int32>=[]
 
-defer_prelude_from_spec=(sub:string path:string slash:PreludeWord src:string mi:PreludeWord @eager:array<int64>):>bool=>$unsafe {
-    let sub_id:PreludeWord=if sub =? "core" {0} else if sub =? "std" {1} else {return false}
+spec_init=():>void=>$unsafe {
+    if spec_ready {return}
+    spec_ready=true
     let sp=(PRELUDE_SCAN_SPEC as array<uint8>).ptr
     let sn=PreludeWord((PRELUDE_SCAN_SPEC as array<uint8>).length)
-    if sn <? 2 {return false}
-    let nfiles=PreludeWord((sp as ptr<uint16>)[0])
+    if sn <? 56 {return}
+    let hp=sp as ptr<uint32>
+    if hp[13] not=? uint32(0x50533200) {return}
+    let nf=PreludeWord(hp[0])
+    let nu=PreludeWord(hp[1])
+    if nf <=? 0 or nu <=? 0 {return}
+    spec_sp=sp
+    spec_nfiles=nf
+    spec_nunits=nu
+    spec_ht_mask=PreludeWord(hp[4])
+    spec_fdir=sp + PreludeWord(hp[5])
+    spec_fmeta=sp + PreludeWord(hp[6])
+    spec_units=sp + PreludeWord(hp[7])
+    spec_tdep=sp + PreludeWord(hp[8])
+    spec_entries=sp + PreludeWord(hp[9])
+    spec_posts=sp + PreludeWord(hp[10])
+    spec_ht=(sp + PreludeWord(hp[11])) as ptr<uint32>
+    spec_names=sp + PreludeWord(hp[12])
+    let tgt=target_const()
+    spec_tidx=if tgt =? "linux" {0} else if tgt =? "windows" {1} else if tgt =? "macos" {2} else {3}
+    spec_tbit=PreludeWord(1) << spec_tidx
+    spec_file_mi=fill(int32(-1) int64(nf))
+    spec_file_exp_done=fill(uint8(0) int64(nf))
+    spec_unit_done=fill(uint8(0) int64(nu))
+}
+
+spec_unit_flags=(su_id:PreludeWord):>PreludeWord=>$unsafe {
+    let up=spec_units + su_id * 12
+    let td=PreludeWord(((up + 10) as ptr<uint16>)[0])
+    if td =? 0xFFFF {PreludeWord(up[9])} else {PreludeWord(spec_tdep[td * 4 + spec_tidx])}
+}
+
+spec_parse_units_into=(mi:PreludeWord us:array<int64> @out:array<int64>):>void=>$unsafe {
+    let n=PreludeWord(us.length)
+    if n =? 0 {return}
+    let usp=us.ptr
+    let done_p=spec_unit_done.ptr
+    let units=spec_units
+    let f=PreludeWord(modules.ptr[mi].file)
+    let i:PreludeWord=0
+    loop i <? n {
+        let u=PreludeWord(usp[i])
+        i += 1
+        if done_p[u] not=? uint8(0) {continue}
+        done_p[u]=uint8(1)
+        let up=units + u * 12
+        let s0=PreludeWord((up as ptr<uint32>)[0])
+        let e0=PreludeWord(((up + 4) as ptr<uint32>)[0])
+        if pl_on {
+            pl_units.push(f)
+            pl_units.push(s0)
+            pl_units.push(e0)
+        }
+        let single_ok=(spec_unit_flags(u) & (SU_WHEN | SU_EAGER)) =? 0
+        let multi=false
+        loop i <? n {
+            let u2=PreludeWord(usp[i])
+            if done_p[u2] not=? uint8(0) {i += 1; continue}
+            let up2=units + u2 * 12
+            let s2=PreludeWord((up2 as ptr<uint32>)[0])
+            if s2 not=? e0 {break}
+            done_p[u2]=uint8(1)
+            if not multi {
+                multi=true
+                lx_span_units_clear()
+                if single_ok {lx_span_units_push(s0 e0)}
+                single_ok=false
+            }
+            e0=PreludeWord(((up2 + 4) as ptr<uint32>)[0])
+            if (spec_unit_flags(u2) & (SU_WHEN | SU_EAGER)) =? 0 {lx_span_units_push(s2 e0)}
+            if pl_on {
+                pl_units.push(f)
+                pl_units.push(s2)
+                pl_units.push(e0)
+            }
+            i += 1
+        }
+        let saved_ue=if single_ok {lx_set_unit_single_end(e0)} else {lx_set_unit_single_end(-1)}
+        parse_span_into(f s0 e0 @out)
+        lx_set_unit_single_end(saved_ue);
+        if multi {lx_span_units_clear()}
+        usp=us.ptr
+    }
+}
+
+spec_find_entry=(name:PreludeWord):>PreludeWord=>$unsafe {
+    let h=PreludeWord(name_hash.ptr[name])
+    let mask=spec_ht_mask
+    let ht=spec_ht
+    let i=h & mask
+    let s0=PreludeWord(ht[i])
+    if s0 =? 0 {return -1}
+    let tag:PreludeWord=(h >> 16) & 0x1FFF
+    let ents=spec_entries
+    let nbase=spec_names
+    let hdr=(names.ptr as ptr<ptr<uint8>>)[name]
+    let n=if hdr =? (uint64(0) as ptr<uint8>) {PreludeWord(0)} else {PreludeWord((hdr as ptr<int64>)[1])}
+    let sp=hdr + 24
+    loop true {
+        if (s0 >> 18) =? tag {
+            let se=(s0 & 0x3FFFF) - 1
+            let ep=ents + (se << 4)
+            if PreludeWord((ep as ptr<int64>)[0]) =? h {
+                let ol=PreludeWord(((ep + 8) as ptr<uint32>)[0])
+                let nl=ol >> 24
+                if nl =? n and (n =? 0 or __mem_eq(nbase + (ol & 0xFFFFFF) sp n)) {return se}
+            }
+        }
+        i=(i + 1) & mask
+        s0=PreludeWord(ht[i])
+        if s0 =? 0 {return -1}
+    }
+    -1
+}
+
+spec_demand_multi=(post0:PreludeWord np:PreludeWord):>void=>$unsafe {
+    if post0 <? 0 {spec_demand_multi(0 np); return}
+    let posts=spec_posts
+    let fmi=spec_file_mi.ptr
+    let fexp=spec_file_exp_done.ptr
+    let done_p=spec_unit_done.ptr
+    let tbit=spec_tbit
+    let group=po_multi_group
+    po_multi_group=[]
+    let decls=po_span_decls
+    po_span_decls=[]
+    let icb=ic_switch(IC_LOAD IC_LIB)
+    let k:PreludeWord=0
+    loop k <? np {
+        let pp=posts + ((post0 + k) << 2)
+        let fi=PreludeWord(pp[2])
+        let mi=PreludeWord(fmi[fi])
+        if mi <? 0 {k += 1; continue}
+        group.clear()
+        loop k <? np {
+            let p2=posts + ((post0 + k) << 2)
+            if PreludeWord(p2[2]) not=? fi {break}
+            if (PreludeWord(p2[3]) & tbit) not=? 0 {
+                let su_id=PreludeWord((p2 as ptr<uint16>)[0])
+                if done_p[su_id] =? uint8(0) {group.push(su_id)}
+            }
+            k += 1
+        }
+        if group.length =? 0 {continue}
+        let fm=spec_fmeta + fi * 48
+        let exp_n=PreludeWord(((fm + 26) as ptr<uint16>)[0])
+        if exp_n >? 0 and fexp[fi] =? uint8(0) {
+            fexp[fi]=uint8(1)
+            let ep=spec_sp + PreludeWord(((fm + 28) as ptr<uint32>)[0])
+            loop ei in [PreludeWord(0)..exp_n) {
+                if (PreludeWord(ep[ei * 4 + 2]) & tbit) not=? 0 {
+                    let xu=PreludeWord(((ep + ei * 4) as ptr<uint16>)[0])
+                    if done_p[xu] =? uint8(0) {
+                        let dup=false
+                        let gl=PreludeWord(group.length)
+                        let gp=group.ptr
+                        loop gi in [PreludeWord(0)..gl) {if gp[gi] =? xu {dup=true; break}}
+                        if not dup {group.push(xu)}
+                    }
+                }
+            }
+            let gl=PreludeWord(group.length)
+            let gp=group.ptr
+            let a:PreludeWord=1
+            loop a <? gl {
+                let v=gp[a]
+                let b=a
+                loop b >? 0 and gp[b - 1] >? v {gp[b]=gp[b - 1]; b -= 1}
+                gp[b]=v
+                a += 1
+            }
+        }
+        decls.clear()
+        spec_parse_units_into(mi group @decls)
+        if decls.length =? 0 {continue}
+        prelude_merge_decls(mi decls)
+        ic_restore(icb)
+        if mi <? PreludeWord(registered.length) and registered.ptr[mi] {register_decls(mi decls)}
+        icb=ic_switch(IC_LOAD IC_LIB)
+    }
+    ic_restore(icb)
+    if po_span_decls.cap() <? decls.cap() {po_span_decls=decls}
+    if po_multi_group.cap() <? group.cap() {po_multi_group=group}
+}
+
+spec_demand_name_raw=(name:PreludeWord):>void=>$unsafe {
+    let se=spec_find_entry(name)
+    if se <? 0 {return}
+    let ep=spec_entries + (se << 4)
+    let post0=PreludeWord(((ep + 12) as ptr<uint16>)[0])
+    let np=PreludeWord(ep[14])
+    if np =? 1 {
+        let pp=spec_posts + (post0 << 2)
+        if (PreludeWord(pp[3]) & spec_tbit) =? 0 {return}
+        let fi=PreludeWord(pp[2])
+        let mi=PreludeWord(spec_file_mi.ptr[fi])
+        if mi <? 0 {return}
+        let su_id=PreludeWord((pp as ptr<uint16>)[0])
+        if spec_unit_done.ptr[su_id] not=? uint8(0) {return}
+        let fm=spec_fmeta + fi * 48
+        if PreludeWord(((fm + 26) as ptr<uint16>)[0]) =? 0 or spec_file_exp_done.ptr[fi] not=? uint8(0) {
+            spec_unit_done.ptr[su_id]=uint8(1)
+            let icb=ic_switch(IC_LOAD IC_LIB)
+            let f=PreludeWord(modules.ptr[mi].file)
+            let up=spec_units + su_id * 12
+            let s0=PreludeWord((up as ptr<uint32>)[0])
+            let e0=PreludeWord(((up + 4) as ptr<uint32>)[0])
+            if pl_on {
+                pl_units.push(f)
+                pl_units.push(s0)
+                pl_units.push(e0)
+            }
+            let saved_ue=if (spec_unit_flags(su_id) & (SU_WHEN | SU_EAGER)) =? 0 {lx_set_unit_single_end(e0)} else {lx_set_unit_single_end(-1)}
+            let decls=po_span_decls
+            po_span_decls=[]
+            decls.clear()
+            parse_span_into(f s0 e0 @decls)
+            lx_set_unit_single_end(saved_ue);
+            if decls.length >? 0 {
+                prelude_merge_decls(mi decls)
+                ic_restore(icb)
+                if mi <? PreludeWord(registered.length) and registered.ptr[mi] {register_decls(mi decls)}
+                if po_span_decls.cap() <? decls.cap() {po_span_decls=decls}
+                return
+            }
+            if po_span_decls.cap() <? decls.cap() {po_span_decls=decls}
+            ic_restore(icb)
+            return
+        }
+    }
+    spec_demand_multi(post0 np)
+}
+
+spec_has_var_raw=(name:PreludeWord):>bool=>$unsafe {
+    let se=spec_find_entry(name)
+    if se <? 0 {return false}
+    let ep=spec_entries + (se << 4)
+    if (PreludeWord(ep[15]) & spec_tbit) =? 0 {return false}
+    let post0=PreludeWord(((ep + 12) as ptr<uint16>)[0])
+    let np=PreludeWord(ep[14])
+    let posts=spec_posts
+    let fmi=spec_file_mi.ptr
+    let tbit=spec_tbit
+    loop k in [PreludeWord(0)..np) {
+        let pp=posts + ((post0 + k) << 2)
+        let tm=PreludeWord(pp[3])
+        if (tm & tbit) not=? 0 and (tm & 16) not=? 0 {
+            let fi=PreludeWord(pp[2])
+            if fmi[fi] >=? int32(0) {
+                let su_id=PreludeWord((pp as ptr<uint16>)[0])
+                if (spec_unit_flags(su_id) & SU_VAR) not=? 0 {return true}
+            }
+        }
+    }
+    false
+}
+
+spec_demand_all=():>void=>$unsafe {
+    let na=PreludeWord(spec_activated.length)
+    let act=spec_activated.ptr
+    let fmi=spec_file_mi.ptr
+    let done_p=spec_unit_done.ptr
+    let us:array<int64>=[]
+    let decls:array<int64>=[]
+    let icb=ic_switch(IC_LOAD IC_LIB)
+    loop ai in [PreludeWord(0)..na) {
+        let fi=PreludeWord(act[ai])
+        let mi=PreludeWord(fmi[fi])
+        if mi <? 0 {continue}
+        let fm=spec_fmeta + fi * 48
+        let u0=PreludeWord(((fm + 12) as ptr<uint32>)[0])
+        let nu=PreludeWord(((fm + 16) as ptr<uint32>)[0])
+        us.clear()
+        loop u in [u0..u0 + nu) {
+            if done_p[u] =? uint8(0) {us.push(u)}
+        }
+        if us.length =? 0 {continue}
+        decls.clear()
+        spec_parse_units_into(mi us @decls)
+        if decls.length =? 0 {continue}
+        prelude_merge_decls(mi decls)
+        ic_restore(icb)
+        if mi <? PreludeWord(registered.length) and registered.ptr[mi] {register_decls(mi decls)}
+        icb=ic_switch(IC_LOAD IC_LIB)
+    }
+    ic_restore(icb)
+}
+
+spec_activated_len=():>int64=>{spec_activated.length}
+
+spec_invalidate_from=(old_n:PreludeWord):>void=>$unsafe {
+    let na=PreludeWord(spec_activated.length)
+    if na <=? old_n {return}
+    if demanded.length =? 0 and pn_seen.length =? 0 {return}
+    let tlen=PreludeWord(name_tab.length)
+    if tlen =? 0 {return}
+    let mask=tlen - 1
+    let sp=name_tab.ptr
+    let hp=name_hash.ptr
+    let tp=names.ptr as ptr<ptr<uint8>>
+    let dem_len=PreludeWord(demanded.length)
+    let dem_p=demanded.ptr
+    let seen_len=PreludeWord(pn_seen.length)
+    let seen_p=pn_seen.ptr
+    let act=spec_activated.ptr
+    let ents=spec_entries
+    let nbase=spec_names
+    loop ai in [old_n..na) {
+        let fi=PreludeWord(act[ai])
+        let fm=spec_fmeta + fi * 48
+        let fn_n=PreludeWord(((fm + 38) as ptr<uint16>)[0])
+        let fn_p=(spec_sp + PreludeWord(((fm + 40) as ptr<uint32>)[0])) as ptr<uint16>
+        loop j in [PreludeWord(0)..fn_n) {
+            let se=PreludeWord(fn_p[j])
+            let ep=ents + (se << 4)
+            let h=(ep as ptr<int64>)[0]
+            let ol=PreludeWord(((ep + 8) as ptr<uint32>)[0])
+            let np0=nbase + (ol & 0xFFFFFF)
+            let nl0=ol >> 24
+            let id=PreludeWord(name_find_raw(sp hp tp mask np0 nl0 h))
+            if id >=? 0 {
+                if id <? dem_len {dem_p[id]=false}
+                if id <? seen_len {seen_p[id]=false}
+                ml_bump_name(id)
+            }
+        }
+    }
+}
+
+defer_prelude_from_spec=(sub:string path:string slash:PreludeWord src:string mi:PreludeWord @out_decls:array<int64>):>bool=>$unsafe {
+    let sub_id:PreludeWord=if sub =? "core" {0} else if sub =? "std" {1} else {return false}
+    if not spec_ready {spec_init()}
+    if spec_active_count =? 0 {
+        let tgt=target_const()
+        spec_tidx=if tgt =? "linux" {0} else if tgt =? "windows" {1} else if tgt =? "macos" {2} else {3}
+        spec_tbit=PreludeWord(1) << spec_tidx
+    }
+    let nf=spec_nfiles
+    if nf <=? 0 {return false}
     let fn_p=path.data() + slash + 1
     let fn_len=PreludeWord((path as array<uint8>).length) - slash - 1
     if fn_len <=? 0 {return false}
     let fn_c0=fn_p[0]
-    let pos:PreludeWord=2
-    let found_off:PreludeWord=-1
-    let found_len:PreludeWord=0
-    let found_hash:int64=0
-    loop fi in [PreludeWord(0)..nfiles) {
-        let e_sub=PreludeWord(sp[pos])
-        let e_nlen=PreludeWord(sp[pos + 1])
+    let fdir=spec_fdir
+    let pos:PreludeWord=0
+    let found_fi:PreludeWord=-1
+    loop fi in [PreludeWord(0)..nf) {
+        let e_sub=PreludeWord(fdir[pos])
+        let e_nlen=PreludeWord(fdir[pos + 1])
         let name_off=pos + 2
-        let meta_off=name_off + e_nlen
-        if e_sub =? sub_id and e_nlen =? fn_len and sp[name_off] =? fn_c0 and __mem_eq(sp + name_off fn_p fn_len) {
-            found_off=PreludeWord(((sp + meta_off) as ptr<uint32>)[0])
-            found_len=PreludeWord(((sp + meta_off + 4) as ptr<uint32>)[0])
-            found_hash=((sp + meta_off + 8) as ptr<int64>)[0]
+        if e_sub =? sub_id and e_nlen =? fn_len and fdir[name_off] =? fn_c0 and __mem_eq(fdir + name_off fn_p fn_len) {
+            found_fi=fi
             break
         }
-        pos=meta_off + 16
+        pos=name_off + e_nlen
     }
-    if found_off <? 0 {return false}
+    if found_fi <? 0 {return false}
+    let fm=spec_fmeta + found_fi * 48
+    let found_hash=(fm as ptr<int64>)[0]
+    let found_len=PreludeWord(((fm + 8) as ptr<uint32>)[0])
     let src_p=src.data()
     let src_len=PreludeWord((src as array<uint8>).length)
     if src_len not=? found_len or sc_fast_hash(src_p src_len) not=? found_hash {return false}
-    let tgt=target_const()
-    let tidx:PreludeWord=if tgt =? "linux" {0} else if tgt =? "windows" {1} else if tgt =? "macos" {2} else {3}
-    let tbit:PreludeWord=PreludeWord(1) << tidx
-    let cur=found_off
-    let n_units=PreludeWord(((sp + cur) as ptr<uint16>)[0])
-    let max_names=PreludeWord(((sp + cur + 2) as ptr<uint16>)[0])
-    cur += 4
-    let u0=PreludeWord(su_start.length)
-    let r1=u0 + n_units
-    if su_name0.length >? u0 {su_name0.truncate(u0)}
-    if PreludeWord(su_start.cap()) <? r1 or PreludeWord(su_end.cap()) <? r1 or PreludeWord(su_flags.cap()) <? r1 or PreludeWord(su_name0.cap()) <? r1 + 1 {
-        let cap_u=max(4096 (r1 + 1) * 2)
-        su_start.reserve(int64(cap_u))
-        su_end.reserve(int64(cap_u))
-        su_flags.reserve(int64(cap_u))
-        su_name0.reserve(int64(cap_u + 1))
-    }
-    let track_names=demanded.length >? 0 or pn_seen.length >? 0
-    let na=PreludeWord(su_name_at.length)
-    if track_names {
-        let na_need=na + max_names
-        if PreludeWord(su_name_at.cap()) <? na_need or PreludeWord(su_name_len.cap()) <? na_need {
-            let cap_n=max(4096 na_need * 2)
-            su_name_at.reserve(int64(cap_n))
-            su_name_len.reserve(int64(cap_n))
-        }
-    }
-    if pu_mod.length <? r1 {
-        let cap_m=if r1 >? pu_mod.length * 2 {r1} else {pu_mod.length * 2 + 256}
-        pu_mod.reserve(int64(cap_m))
-        __set_len(pu_mod int64(cap_m))
-        pu_done.resize(int64(cap_m))
-    }
-    if pn_slots.length =? 0 {pn_init()}
-    let pe_len=PreludeWord(pn_entries.length)
-    let pp_len=PreludeWord(pn_posts.length)
-    let pe_need=pe_len + max_names
-    let pp_need=pp_len + max_names
-    if PreludeWord(pn_entries.cap()) <? pe_need {pn_entries.reserve(int64(max(2048 pe_need * 2)))}
-    if PreludeWord(pn_posts.cap()) <? pp_need {pn_posts.reserve(int64(max(2048 pp_need * 2)))}
-    loop pe_need * 2 >? PreludeWord(pn_slots.length) {pn_grow()}
-    let mods=pu_mod.ptr
-    let ss_p=su_start.ptr
-    let se_p=su_end.ptr
-    let sf_p=su_flags.ptr
-    let sn0_p=su_name0.ptr
-    let sna_p=su_name_at.ptr
-    let snl_p=su_name_len.ptr
-    let slots=pn_slots.ptr
-    let entries=pn_entries.ptr
-    let posts=pn_posts.ptr
-    let mask=PreludeWord(pn_slots.length) - 1
-    let pending=PreludeWord(pn_pending)
-    let prev_start:PreludeWord=0
-    loop k in [PreludeWord(0)..n_units) {
-        let u=u0 + k
-        mods[u]=mi
-        let fbyte=PreludeWord(sp[cur]); cur += 1
-        if (fbyte & 64) not=? 0 {
-            let d_start=PreludeWord(((sp + cur) as ptr<uint16>)[0])
-            let slen=PreludeWord(((sp + cur + 2) as ptr<uint16>)[0])
-            let d_at=PreludeWord(sp[cur + 4])
-            let nl=PreludeWord(sp[cur + 5])
-            let h=PreludeWord(((sp + cur + 6) as ptr<int64>)[0])
-            cur += 14
-            let st=prev_start + d_start
-            prev_start=st
-            ss_p[u]=int64(st)
-            se_p[u]=int64(st + slen)
-            sf_p[u]=int64(fbyte & 63)
-            sn0_p[u]=int64(na)
-            let at=st + d_at
-            if track_names {
-                sna_p[na]=int64(at)
-                snl_p[na]=int64(nl)
-                na += 1
-            }
-            let np=src_p + at
-            let is_var=(fbyte & SU_VAR) not=? 0
-            let si=h & mask
-            if slots[si] =? int32(0) {
-                let tag:PreludeWord=(h >> 16) & 0x1FFF
-                let pk=PreludeI32(pp_len)
-                posts[pp_len]=PnPost(PreludeI32(u) -1)
-                pp_len += 1
-                entries[pe_len]=PnEntry(h np nl pk pk false is_var)
-                if is_var {pn_var_mark(h)}
-                slots[si]=PreludeI32((tag << 18) | (pe_len + 1))
-                pe_len += 1
-                pending += 1
-            } else {
-                pn_sp_pe=pe_len
-                pn_sp_pp=pp_len
-                pn_sp_pend=pending
-                pn_spec_probe_slow(h np nl u is_var)
-                pe_len=pn_sp_pe
-                pp_len=pn_sp_pp
-                pending=pn_sp_pend
-            }
-            continue
-        }
-        let b0=PreludeWord(sp[cur]); cur += 1
-        let d_start=b0 & 127
-        if b0 >=? 128 {
-            let sh:PreludeWord=7
-            loop true {
-                let bx=PreludeWord(sp[cur]); cur += 1
-                d_start |= (bx & 127) << sh
-                if bx <? 128 {break}
-                sh += 7
-            }
-        }
-        let st=prev_start + d_start
-        prev_start=st
-        let b1=PreludeWord(sp[cur]); cur += 1
-        let slen=b1 & 127
-        if b1 >=? 128 {
-            let sh:PreludeWord=7
-            loop true {
-                let bx=PreludeWord(sp[cur]); cur += 1
-                slen |= (bx & 127) << sh
-                if bx <? 128 {break}
-                sh += 7
-            }
-        }
-        let is_tdep=(fbyte & 128) not=? 0
-        let fl:PreludeWord=fbyte
-        if is_tdep {
-            fl=PreludeWord(sp[cur + tidx])
-            cur += 4
-        }
-        ss_p[u]=int64(st)
-        se_p[u]=int64(st + slen)
-        sf_p[u]=int64(fl)
-        sn0_p[u]=int64(na)
-        let is_eager=(fl & (SU_EAGER | SU_NOMINAL)) not=? 0
-        if is_eager {eager.push(u)}
-        else if (fl & SU_EXPORT) not=? 0 {
-            let xs=pm_exports.get(mi) ?? []
-            xs.push(u)
-            pm_exports[mi]=xs
-        }
-        let bn=PreludeWord(sp[cur]); cur += 1
-        let n_names=bn & 127
-        if bn >=? 128 {
-            let sh:PreludeWord=7
-            loop true {
-                let bx=PreludeWord(sp[cur]); cur += 1
-                n_names |= (bx & 127) << sh
-                if bx <? 128 {break}
-                sh += 7
-            }
-        }
-        loop ni in [PreludeWord(0)..n_names) {
-            let keep=true
-            if is_tdep {
-                let tm=PreludeWord(sp[cur]); cur += 1
-                keep=(tm & tbit) not=? 0
-            }
-            let ba=PreludeWord(sp[cur]); cur += 1
-            let d_at=ba & 127
-            if ba >=? 128 {
-                let sh:PreludeWord=7
-                loop true {
-                    let bx=PreludeWord(sp[cur]); cur += 1
-                    d_at |= (bx & 127) << sh
-                    if bx <? 128 {break}
-                    sh += 7
-                }
-            }
-            let nl=PreludeWord(sp[cur]); cur += 1
-            let h=PreludeWord(((sp + cur) as ptr<int64>)[0]); cur += 8
-            if keep {
-                let at=st + d_at
-                if track_names {
-                    sna_p[na]=int64(at)
-                    snl_p[na]=int64(nl)
-                    na += 1
-                }
-                if not is_eager {
-                    let is_var=(fl & SU_VAR) not=? 0
-                    let np=src_p + at
-                    let si=h & mask
-                    if slots[si] =? int32(0) {
-                        let tag:PreludeWord=(h >> 16) & 0x1FFF
-                        let pk=PreludeI32(pp_len)
-                        posts[pp_len]=PnPost(PreludeI32(u) -1)
-                        pp_len += 1
-                        entries[pe_len]=PnEntry(h np nl pk pk false is_var)
-                        if is_var {pn_var_mark(h)}
-                        slots[si]=PreludeI32((tag << 18) | (pe_len + 1))
-                        pe_len += 1
-                        pending += 1
-                    } else {
-                        pn_sp_pe=pe_len
-                        pn_sp_pp=pp_len
-                        pn_sp_pend=pending
-                        pn_spec_probe_slow(h np nl u is_var)
-                        pe_len=pn_sp_pe
-                        pp_len=pn_sp_pp
-                        pending=pn_sp_pend
-                    }
-                }
+    spec_file_mi.ptr[found_fi]=PreludeI32(mi)
+    spec_activated.push(PreludeI32(found_fi))
+    spec_active_count += 1
+    let tbit=spec_tbit
+    let var_n=PreludeWord(((fm + 36) as ptr<uint16>)[0])
+    if var_n >? 0 {
+        let vp=spec_sp + PreludeWord(((fm + 32) as ptr<uint32>)[0])
+        let ents=spec_entries
+        loop vi in [PreludeWord(0)..var_n) {
+            if (PreludeWord(vp[vi * 4 + 2]) & tbit) not=? 0 {
+                let se=PreludeWord(((vp + vi * 4) as ptr<uint16>)[0])
+                pn_var_mark(PreludeWord(((ents + (se << 4)) as ptr<int64>)[0]))
             }
         }
     }
-    sn0_p[r1]=int64(na)
-    __set_len(su_start int64(r1))
-    __set_len(su_end int64(r1))
-    __set_len(su_flags int64(r1))
-    __set_len(su_name0 int64(r1 + 1))
-    if track_names {
-        __set_len(su_name_at int64(na))
-        __set_len(su_name_len int64(na))
+    let eager_n=PreludeWord(((fm + 24) as ptr<uint16>)[0])
+    if eager_n >? 0 {
+        let ep=spec_sp + PreludeWord(((fm + 20) as ptr<uint32>)[0])
+        let eus:array<int64>=[]
+        loop ei in [PreludeWord(0)..eager_n) {
+            if (PreludeWord(ep[ei * 4 + 2]) & tbit) not=? 0 {
+                eus.push(PreludeWord(((ep + ei * 4) as ptr<uint16>)[0]))
+            }
+        }
+        if eus.length >? 0 {spec_parse_units_into(mi eus @out_decls)}
     }
-    __set_len(pn_entries int64(pe_len))
-    __set_len(pn_posts int64(pp_len))
-    pn_pending=int64(pending)
     true
 }
 
@@ -632,37 +779,41 @@ defer_prelude=(path:string sub:string):>bool=>$unsafe {
     module_added(mi)
     module_by_path[module_path_key(path)]=mi
     let icb=ic_switch(IC_LOAD IC_LIB)
+    let spec_decls:array<int64>=[]
+    if defer_prelude_from_spec(sub path slash src mi @spec_decls) {
+        modules[mi].decls=spec_decls
+        ic_restore(icb)
+        return true
+    }
     let eager:array<int64>=[]
-    if not defer_prelude_from_spec(sub path slash src mi @eager) {
-        sc_target=target_const()
-        let [r0 r1]=scan_source(src)
-        sc_target=""
-        # (a unit's module and parsed mark; then its names posted to the index)
-        if pu_mod.length <? r1 {
-            let cap=if r1 >? pu_mod.length * 2 {r1} else {pu_mod.length * 2 + 256}
-            pu_mod.reserve(cap)
-            __set_len(pu_mod cap)
-            pu_done.resize(cap)
-        }
-        let mods=pu_mod.ptr
-        loop k in [PreludeWord(r0)..PreludeWord(r1)) {mods[k]=mi}
-        let p=src.data()
-        let flags=su_flags.ptr
-        let name0=su_name0.ptr
-        let name_at=su_name_at.ptr
-        let name_len=su_name_len.ptr
-        loop u in [PreludeWord(r0)..PreludeWord(r1)) {
-            if flags[u] & (SU_EAGER | SU_NOMINAL) not=? 0 {eager.push(u)}
-            else {
-                # (exports join once their module is in use: with its first unit asked for)
-                if flags[u] & SU_EXPORT not=? 0 {
-                    let xs=pm_exports.get(mi) ?? []
-                    xs.push(u)
-                    pm_exports[mi]=xs
-                }
-                let is_var=(flags[u] & SU_VAR) not=? 0
-                loop x in [PreludeWord(name0[u])..PreludeWord(name0[u + 1])) {pn_entry_post(p + name_at[x] name_len[x] u is_var)}
+    sc_target=target_const()
+    let [r0 r1]=scan_source(src)
+    sc_target=""
+    # (a unit's module and parsed mark; then its names posted to the index)
+    if pu_mod.length <? r1 {
+        let cap=if r1 >? pu_mod.length * 2 {r1} else {pu_mod.length * 2 + 256}
+        pu_mod.reserve(cap)
+        __set_len(pu_mod cap)
+        pu_done.resize(cap)
+    }
+    let mods=pu_mod.ptr
+    loop k in [PreludeWord(r0)..PreludeWord(r1)) {mods[k]=mi}
+    let p=src.data()
+    let flags=su_flags.ptr
+    let name0=su_name0.ptr
+    let name_at=su_name_at.ptr
+    let name_len=su_name_len.ptr
+    loop u in [PreludeWord(r0)..PreludeWord(r1)) {
+        if flags[u] & (SU_EAGER | SU_NOMINAL) not=? 0 {eager.push(u)}
+        else {
+            # (exports join once their module is in use: with its first unit asked for)
+            if flags[u] & SU_EXPORT not=? 0 {
+                let xs=pm_exports.get(mi) ?? []
+                xs.push(u)
+                pm_exports[mi]=xs
             }
+            let is_var=(flags[u] & SU_VAR) not=? 0
+            loop x in [PreludeWord(name0[u])..PreludeWord(name0[u + 1])) {pn_entry_post(p + name_at[x] name_len[x] u is_var)}
         }
     }
     modules[mi].decls=prelude_parse_units(eager)
@@ -674,8 +825,6 @@ pn_init=():>void=>$unsafe {
     pn_slots=fill(int32(0) 1 << 13)
     pn_entries.reserve(2048)
     pn_posts.reserve(2048)
-    pn_var_count=0
-    loop bi in [0..32) {pn_var_bloom[bi]=PreludeU64(0)}
 }
 pn_grow=():>void=>$unsafe {
     if pn_slots.length <? 0 {pn_grow(); return}
@@ -830,10 +979,12 @@ pn_find_raw=(name:PreludeWord):>int64=>$unsafe {
     pn_find_probe(name h i1 s1 mask)
 }
 pn_has_var=(name:PreludeWord):>bool=>$unsafe {
-    if pn_pending =? 0 or pn_var_count =? 0 {return false}
+    if (pn_pending =? 0 and spec_active_count =? 0) or pn_var_count =? 0 {return false}
     let hu:PreludeU64=PreludeU64(name_hash.ptr[name])
     let bmask:PreludeU64=(PreludeU64(1) << ((hu >> PreludeU64(5)) & PreludeU64(63))) | (PreludeU64(1) << ((hu >> PreludeU64(11)) & PreludeU64(63)))
     if (pn_var_bloom[PreludeWord(hu & PreludeU64(31))] & bmask) not=? bmask {return false}
+    if spec_active_count >? 0 and spec_has_var_raw(name) {return true}
+    if pn_pending =? 0 {return false}
     let e=pn_find_raw(name)
     e >=? 0 and pn_entries.ptr[e].has_var
 }
@@ -900,9 +1051,6 @@ prelude_parse_units=(us:array<int64>):>array<int64>=>{
     prelude_parse_units_into(us @out)
     out
 }
-let po_span_decls:array<int64>=[]
-let po_multi_us:array<int64>=[]
-let po_multi_group:array<int64>=[]
 prelude_merge_decls=(m:PreludeWord decls:array<int64>):>void=>$unsafe {
     let add_n=PreludeWord(decls.length)
     if add_n =? 0 {return}
@@ -1144,6 +1292,7 @@ demand_prelude_name_once=(name:PreludeWord):>void=>$unsafe {
     if hdr not=? (uint64(0) as ptr<uint8>) and (hdr as ptr<int64>)[1] >=? 5 and ((hdr + 24) as ptr<uint16>)[0] =? uint16(0x5F5F) {
         demand_prelude_dunder_slow(name)
     }
+    if spec_active_count >? 0 {spec_demand_name_raw(name)}
     if pn_pending >? 0 {
         let e=pn_find_raw(name)
         if e >=? 0 {prelude_demand_entry(e)}
@@ -1157,9 +1306,15 @@ demand_prelude_name=(name:PreludeWord):>void=>$unsafe {
     }
     # (all overload owners before one is selected; registration and later lazy body checks can
     # demand further names, reaching a fixed point)
-    if pn_pending >? 0 {
-        let e=pn_find(name)
-        if e >=? 0 {prelude_demand_entry(e)}
+    if spec_active_count >? 0 or pn_pending >? 0 {
+        if name <? PreludeWord(pn_seen.length) and pn_seen.ptr[name] {return}
+        if PreludeWord(pn_seen.length) <=? name {pn_seen_grow(name)}
+        pn_seen.ptr[name]=true
+        if spec_active_count >? 0 {spec_demand_name_raw(name)}
+        if pn_pending >? 0 {
+            let e=pn_find_raw(name)
+            if e >=? 0 {prelude_demand_entry(e)}
+        }
     }
 }
 dp_scan=():>void=>{
@@ -1272,6 +1427,24 @@ prelude_source=(name:PreludeWord):>string=>$unsafe {
     let s=prelude_sym(name)
     if s not=? 0 {
         if syms[s].decl not=? 0 {return prelude_shown_path(files[pos_file(nodes[PreludeWord(syms[s].decl)].pos)].path)}
+    }
+    if spec_active_count >? 0 {
+        let se=spec_find_entry(name)
+        if se >=? 0 {
+            let ep=spec_entries + (se << 4)
+            let post0=PreludeWord(((ep + 12) as ptr<uint16>)[0])
+            let np=PreludeWord(ep[14])
+            let posts=spec_posts
+            let fmi=spec_file_mi.ptr
+            let tbit=spec_tbit
+            loop k in [PreludeWord(0)..np) {
+                let pp=posts + ((post0 + k) << 2)
+                if (PreludeWord(pp[3]) & tbit) not=? 0 {
+                    let mi=PreludeWord(fmi[PreludeWord(pp[2])])
+                    if mi >=? 0 {return prelude_shown_path(files[PreludeWord(modules[mi].file)].path)}
+                }
+            }
+        }
     }
     if pn_slots.length not=? 0 {
         let nm=names[name]

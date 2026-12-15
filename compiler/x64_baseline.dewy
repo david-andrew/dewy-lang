@@ -89,9 +89,31 @@ from p"witness_nodes.dewy" import (wit_text)
 from p"witness_ops.dewy" import (wit_op wit_ref_text)
 from p"x64.jo" import (code fn_addr fn_len)
 from p"x64_emit.dewy" import (call_fix call_sites int_arg_regs line_rows row_pos stub_fix x_probe_frame)
-from p"x64_encode.dewy" import (CC_A CC_AE CC_B CC_BE CC_E CC_G CC_GE CC_L CC_LE CC_NE CC_P R10 R11 R8 R9 RAX RBP RBX RCX RDI RDX RSI RSP XWord b b16 b24 b32 jcc32 jmp32 jmp_back lea lea_rbp load_sized mem modrr mov_imm mov_mr mov_mr_rbp mov_rm mov_rm_rbp mov_rr op_rm op_rm64 op_rr patch32 rel_fixup_lea rex rsp_frame setcc sse_rm sse_rr store_sized use_index x_bytes x_code x_data_fix x_encode_begin x_encode_end x_hdr x_pad_track)
+from p"x64_encode.dewy" import (CC_A CC_AE CC_B CC_BE CC_E CC_G CC_GE CC_L CC_LE CC_NE CC_P R10 R11 R8 R9 RAX RBP RBX RCX RDI RDX RSI RSP XWord jmp_back load_sized mem modrr op_rm patch32 rex rsp_frame store_sized use_index x_bl_b x_bl_b16 x_bl_b24 x_bl_b32 x_bl_bytes x_bl_jcc32 x_bl_jmp32 x_bl_lea_rbp x_bl_mov_imm x_bl_mov_mr_rbp x_bl_mov_rm_rbp x_bl_mov_rr x_bl_op_rm64 x_bl_op_rr x_bl_rel_fixup_lea x_bl_setcc x_bl_sse_rm x_bl_sse_rr x_code x_data_fix x_encode_begin x_encode_end x_hdr x_pad_track)
 from p"x64_module.dewy" import (bl_free_lf bl_rc_dec_lf bl_rc_inc_lf bl_rc_stub_epoch bl_rc_stub_mask)
 from p"node_store.dewy" import (node_aux2 node_d node_fval node_op node_sval)
+
+x_bytes=(n:XWord):>ptr<uint8>=>x_bl_bytes(n)
+b=(x:XWord):>void=>x_bl_b(x)
+b16=(x:XWord):>void=>x_bl_b16(x)
+b24=(x:XWord):>void=>x_bl_b24(x)
+b32=(x:XWord):>void=>x_bl_b32(x)
+mov_rr=(d:XWord s:XWord):>void=>x_bl_mov_rr(d s)
+op_rr=(opc:XWord w:bool reg:XWord rm:XWord):>void=>x_bl_op_rr(opc w reg rm)
+mov_imm=(r:XWord v:XWord):>void=>x_bl_mov_imm(r v)
+mov_rm_rbp=(r:XWord disp:XWord):>void=>x_bl_mov_rm_rbp(r disp)
+mov_mr_rbp=(disp:XWord r:XWord):>void=>x_bl_mov_mr_rbp(disp r)
+lea_rbp=(r:XWord disp:XWord):>void=>x_bl_lea_rbp(r disp)
+op_rm64=(opc:XWord reg:XWord base:XWord disp:XWord):>void=>x_bl_op_rm64(opc reg base disp)
+mov_rm=(r:XWord base:XWord disp:XWord):>void=>x_bl_op_rm64(0x8B r base disp)
+mov_mr=(base:XWord disp:XWord r:XWord):>void=>x_bl_op_rm64(0x89 r base disp)
+lea=(r:XWord base:XWord disp:XWord):>void=>x_bl_op_rm64(0x8D r base disp)
+jcc32=(cc:XWord):>XWord=>x_bl_jcc32(cc)
+jmp32=():>XWord=>x_bl_jmp32()
+rel_fixup_lea=(r:XWord kind:XWord off:XWord):>void=>x_bl_rel_fixup_lea(r kind off)
+setcc=(cc:XWord):>void=>x_bl_setcc(cc)
+sse_rr=(prefix:XWord opc:XWord x:XWord y:XWord):>void=>x_bl_sse_rr(prefix opc x y)
+sse_rm=(prefix:XWord opc:XWord x:XWord base:XWord disp:XWord):>void=>x_bl_sse_rm(prefix opc x base disp)
 
 BlWord:type=int64<overflow='wrap'>
 const R12:XWord=12
@@ -166,24 +188,14 @@ bl_clear_hdrs=():>void=>$unsafe {
 }
 
 patch_branch=(pos:XWord target:XWord):>void=>$unsafe {
-    let header=x_hdr
-    if header not=? (uint64(0) as ptr<XWord>) {
-        let q=((header as ptr<uint8>) + 24 + pos) as ptr<uint32>
-        q[0]=uint32<overflow='wrap'>(target - pos - 4)
-        return
-    }
-    patch32(pos  target - pos - 4)
+    let q=((x_hdr as ptr<uint8>) + 24 + pos) as ptr<uint32>
+    q[0]=uint32<overflow='wrap'>(target - pos - 4)
 }
 
 patch_here=(pos:XWord):>void=>$unsafe {
     let header=x_hdr
-    if header not=? (uint64(0) as ptr<XWord>) {
-        let cur=header[1]
-        let q=((header as ptr<uint8>) + 24 + pos) as ptr<uint32>
-        q[0]=uint32<overflow='wrap'>(cur - pos - 4)
-        return
-    }
-    patch32(pos  XWord(x_code[0].length) - pos - 4)
+    let q=((header as ptr<uint8>) + 24 + pos) as ptr<uint32>
+    q[0]=uint32<overflow='wrap'>(header[1] - pos - 4)
 }
 
 bl_fn_begin=(lf:BlWord est:BlWord):>BlWord=>$unsafe {
@@ -639,59 +651,50 @@ bl_call_pos_fix_slow=(fix_pos:XWord target_lf:BlWord next:XWord):>void=>$unsafe 
 
 bl_call_pos=(target_lf:BlWord):>void=>$unsafe {
     let hdr=x_hdr
-    if hdr not=? (uint64(0) as ptr<XWord>) {
-        let old=hdr[1]
+    let old=hdr[1]
+    if old + 8 <=? hdr[2] {
         let next=old + 5
-        if next <=? hdr[2] {
-            let p=(hdr as ptr<uint8>) + 24 + old
-            p[0]=0xE8
-            let dw=(p + 1) as ptr<uint32>
-            dw[0]=uint32(0)
-            hdr[1]=next
-            let fix_pos=old + 1
-            let cfh=bl_cfix_hdr
-            if cfh =? (uint64(0) as ptr<XWord>) or cfh[1] >=? cfh[2] {
-                bl_call_pos_fix_slow(fix_pos  XWord(target_lf)  next)
-                return
-            }
-            let n=cfh[1]
-            cfh[1]=n + 1
-            let cfp=cfh + 3 + n * 2
-            cfp[0]=fix_pos
-            cfp[1]=XWord(target_lf)
-            let sp=XWord(ir_pos)
-            if sp not=? 0 {
-                let ch=bl_csite_hdr
-                if ch =? (uint64(0) as ptr<XWord>) or ch[1] + 2 >? ch[2] {
-                    bl_call_site_slow(sp)
-                    return
-                }
-                let cn=ch[1]
-                ch[1]=cn + 2
-                let cp=ch + 3
-                cp[cn]=next
-                cp[cn + 1]=sp
-            }
+        let q=((hdr as ptr<uint8>) + 24 + old) as ptr<uint64>
+        q[0]=uint64(0xE8)
+        hdr[1]=next
+        let fix_pos=old + 1
+        let cfh=bl_cfix_hdr
+        if cfh =? (uint64(0) as ptr<XWord>) or cfh[1] >=? cfh[2] {
+            bl_call_pos_fix_slow(fix_pos  XWord(target_lf)  next)
             return
         }
+        let n=cfh[1]
+        cfh[1]=n + 1
+        let cfp=cfh + 3 + n * 2
+        cfp[0]=fix_pos
+        cfp[1]=XWord(target_lf)
+        let sp=XWord(ir_pos)
+        if sp not=? 0 {
+            let ch=bl_csite_hdr
+            if ch =? (uint64(0) as ptr<XWord>) or ch[1] + 2 >? ch[2] {
+                bl_call_site_slow(sp)
+                return
+            }
+            let cn=ch[1]
+            ch[1]=cn + 2
+            let cp=ch + 3
+            cp[cn]=next
+            cp[cn + 1]=sp
+        }
+        return
     }
     bl_call_pos_slow(target_lf)
 }
 
 bl_emit_stub_call=(sid:XWord):>void=>$unsafe {
     let hdr=x_hdr
-    if hdr not=? (uint64(0) as ptr<XWord>) {
-        let old=hdr[1]
-        let next=old + 5
-        if next <=? hdr[2] {
-            let p=(hdr as ptr<uint8>) + 24 + old
-            p[0]=0xE8
-            let dw=(p + 1) as ptr<uint32>
-            dw[0]=uint32(0)
-            hdr[1]=next
-            bl_push_stub_fix(old + 1  sid)
-            return
-        }
+    let old=hdr[1]
+    if old + 8 <=? hdr[2] {
+        let q=((hdr as ptr<uint8>) + 24 + old) as ptr<uint64>
+        q[0]=uint64(0xE8)
+        hdr[1]=old + 5
+        bl_push_stub_fix(old + 1  sid)
+        return
     }
     if sid <? -999999 {bl_emit_stub_call(0); return}
     let base=XWord(x_code[0].length)
@@ -14657,7 +14660,7 @@ bl_eval_dispatch=(e:BlWord):>void=>$unsafe {
                     if fp not=? uint8(0) {
                         let off=XWord(ls[0].off)
                         let header=x_hdr
-                        if fp =? uint8(2) and header not=? (uint64(0) as ptr<XWord>) and header[1] <? header[2] - 3 {
+                        if fp =? uint8(2) and header[1] <? header[2] - 3 {
                             let old=header[1]
                             header[1]=old + 4
                             let dw=((header as ptr<uint8>) + 24 + old) as ptr<uint32>
@@ -17618,14 +17621,14 @@ bl_emit_rt_fast_body=(lf:BlWord fi:BlWord decl:BlWord):>bool=>$unsafe {
         let jslow0=jcc32(CC_G)
         bl_emit_size_class_inline(RCX  R9)
         use_index(R9  3)
-        mov_rm(RAX  R8  24)
+        op_rm(0x8B  true  RAX  R8  24)
         use_index(-1  0)
         bl_test_rr(RAX)
         let jslow1=jcc32(CC_E)
         bl_add_m64_imm(R8  16  1)
         mov_rm(RDX  RAX  0)
         use_index(R9  3)
-        mov_mr(R8  24  RDX)
+        op_rm(0x89  true  RDX  R8  24)
         use_index(-1  0)
         mov_mr(RAX  0  R9)
         bl_add_imm(RAX  16)
@@ -18005,11 +18008,11 @@ bl_emit_rt_fast_body=(lf:BlWord fi:BlWord decl:BlWord):>bool=>$unsafe {
         bl_add_m64_imm(RAX  16  -1)
         mov_rm(RCX  RDI  0)
         use_index(RCX  3)
-        mov_rm(RDX  RAX  24)
+        op_rm(0x8B  true  RDX  RAX  24)
         use_index(-1  0)
         mov_mr(RDI  0  RDX)
         use_index(RCX  3)
-        mov_mr(RAX  24  RDI)
+        op_rm(0x89  true  RDI  RAX  24)
         use_index(-1  0)
         patch_here(jret0)
         b(0xC3)
@@ -18100,8 +18103,8 @@ bl_emit_rt_fast_body=(lf:BlWord fi:BlWord decl:BlWord):>bool=>$unsafe {
         op_rr(0x39  true  R8  RAX)
         let jend8=jcc32(CC_G)
         use_index(R9  0)
-        mov_rm(R10  RDI  0)
-        mov_rm(R11  RSI  0)
+        op_rm(0x8B  true  R10  RDI  0)
+        op_rm(0x8B  true  R11  RSI  0)
         use_index(-1  0)
         op_rr(0x39  true  R11  R10)
         let jdiff8=jcc32(CC_NE)
@@ -18418,7 +18421,7 @@ bl_emit_map_wrapper_body=(lf:BlWord fi:BlWord nm:BlWord):>bool=>$unsafe {
         bl_add_imm(RAX  -1)
         mov_rm(RCX  RSI  8)
         use_index(RAX  3)
-        mov_rm(RAX  RCX  24)
+        op_rm(0x8B  true  RAX  RCX  24)
         use_index(-1  0)
         mov_mr(RDI  0  RAX)
         mov_imm(RDX  1)
@@ -18510,7 +18513,7 @@ bl_emit_map_wrapper_body=(lf:BlWord fi:BlWord nm:BlWord):>bool=>$unsafe {
     bl_add_imm(RAX  -1)
     mov_mr(RSP  8  RAX)
     use_index(RAX  3)
-    mov_rm(RDI  RBX  0)
+    op_rm(0x8B  true  RDI  RBX  0)
     use_index(-1  0)
     op_rr(0x39  true  R12  RDI)
     let found_fast=jcc32(CC_E)
@@ -18558,7 +18561,7 @@ bl_emit_map_wrapper_body=(lf:BlWord fi:BlWord nm:BlWord):>bool=>$unsafe {
         mov_rm(RCX  RSP  16)
         mov_rm(RDI  RSP  0)
         use_index(RAX  3)
-        mov_rm(RAX  RCX  24)
+        op_rm(0x8B  true  RAX  RCX  24)
         use_index(-1  0)
         mov_mr(RDI  0  RAX)
         mov_imm(RDX  1)
@@ -18636,7 +18639,7 @@ bl_emit_map_probe_find_body=(lf:BlWord fi:BlWord decl:BlWord):>bool=>$unsafe {
         mov_rm(R10  RDI  0)
         lea(RCX  RSI  -8)
         use_index(RCX  0)
-        mov_rm(R11  RDI  0)
+        op_rm(0x8B  true  R11  RDI  0)
         use_index(-1  0)
         let jgot0=jmp32()
         patch_here(jle8)
@@ -18704,8 +18707,8 @@ bl_emit_map_probe_find_body=(lf:BlWord fi:BlWord decl:BlWord):>bool=>$unsafe {
         op_rr(0x39  true  RCX  R11)
         let jdone=jcc32(CC_GE)
         use_index(R11  0)
-        mov_rm(RAX  RDI  0)
-        mov_rm(RDX  RDI  8)
+        op_rm(0x8B  true  RAX  RDI  0)
+        op_rm(0x8B  true  RDX  RDI  8)
         use_index(-1  0)
         op_rr(0x31  true  R9  RAX)
         op_rr(0x31  true  RDX  R10)
@@ -18719,8 +18722,8 @@ bl_emit_map_probe_find_body=(lf:BlWord fi:BlWord decl:BlWord):>bool=>$unsafe {
         patch_branch(jback  ltop)
         patch_here(jdone)
         use_index(RCX  0)
-        mov_rm(RAX  RDI  0)
-        mov_rm(RDX  RDI  8)
+        op_rm(0x8B  true  RAX  RDI  0)
+        op_rm(0x8B  true  RDX  RDI  8)
         use_index(-1  0)
         op_rr(0x31  true  R9  RAX)
         op_rr(0x31  true  RDX  R10)
@@ -18960,7 +18963,7 @@ bl_emit_map_probe_find_body=(lf:BlWord fi:BlWord decl:BlWord):>bool=>$unsafe {
     let found_fast:XWord=-1
     if is_str {
         use_index(RAX  3)
-        mov_rm(RDI  RBX  0)
+        op_rm(0x8B  true  RDI  RBX  0)
         use_index(-1  0)
         op_rr(0x39  true  R12  RDI)
         found_fast=jcc32(CC_E)

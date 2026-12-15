@@ -2,7 +2,7 @@ from p"directives.jo" import (dir_code_any dir_code_owner)
 $runtime_checks
 from p"proof_check.dewy" import (proof_check proof_record_entry)
 
-from p"lower_primitives.dewy" import (e_daddr e_gaddr global_addr_off ident_simd_ro_off ident_simd_ro_sz rt rt_global str_data)
+from p"lower_primitives.dewy" import (e_daddr e_gaddr global_addr_off ident_simd_ro_off ident_simd_ro_sz lf_of_inst rt rt_global str_data)
 from p"lower_closures.dewy" import (env_layout)
 from p"node_store.dewy" import (NK node_aux2)
 from p"checker_state.dewy" import (SK local_set_vreg local_vreg prelude_sym)
@@ -21,7 +21,7 @@ from p"ast.jo" import (NF_GLOBAL has_flag kid mk nkids nodes)
 from p"types.jo" import (T_MATH_INT fields prune structs talign telem tkind tsize types)
 from p"type_ops.dewy" import (is_managed)
 from p"debug_scopes.dewy" import (debug_cell debug_close_brace debug_closure debug_scopes_begin debug_scopes_finish debug_scopes_move debug_scopes_shift)
-from p"ir.jo" import (VI dbg_on ir ir_pos)
+from p"ir.jo" import (VI dbg_on ir ir_cold ir_pos)
 from p"copies.jo" import (copies_on copy_inputs)
 from p"copy_ops.dewy" import (copies_prepare)
 from p"exact_guards.jo" import (eg_demanded)
@@ -98,10 +98,23 @@ let line_scan_id:LFnWord=-1
 let dx_lazy_scan_id:LFnWord=-1
 let sc_nl0_fast_id:LFnWord=-1
 let lx_nl0_fast_id:LFnWord=-1
+let sc_hash_avx2_id:LFnWord=-1
 let lx_ident_len16_id:LFnWord=-1
 let dx_ident_len16_id:LFnWord=-1
+let lx_ident_sse2_id:LFnWord=-1
+let dx_ident_sse2_id:LFnWord=-1
 let lx_space_len16_id:LFnWord=-1
 let dx_space_len16_id:LFnWord=-1
+lf_find_fn_by_name=(want_name:LFnWord want_file:string want_slash:string):>LFnWord=>$unsafe {
+    loop fi in [LFnWord(1)..LFnWord(fns.length)) {
+        let d=LFnWord(fns.ptr[fi].decl)
+        if d not=? 0 and LFnWord(nodes.ptr[d].name) =? want_name {
+            let sf=pos_file(nodes.ptr[d].pos)
+            if sf >=? 0 and sf <? files.length and (files.ptr[sf].path.endswith(want_slash) or files.ptr[sf].path =? want_file) {return fi}
+        }
+    }
+    -1
+}
 find_bytes_set=(name:LFnWord):>int64=>$unsafe {
     if find_ids.length =? 0 {
         loop nm in ["__find_delim" "__find_newline" "__find_line_delim" "__find_line_delim4" "__find_line_delim8" "__memchr"] {find_ids.push(intern(nm));}
@@ -264,27 +277,47 @@ lower_inst=(lf:LFnWord f:LFnWord):>void=>$unsafe {
         if lx_ident_len16_id <? 0 {
             lx_ident_len16_id=intern("__lx_ident_len16")
             dx_ident_len16_id=intern("__dx_ident_len16")
+            lx_ident_sse2_id=intern("__lx_ident_len16_sse2")
+            dx_ident_sse2_id=intern("__dx_ident_len16_sse2")
             lx_space_len16_id=intern("__lx_space_len16")
             dx_space_len16_id=intern("__dx_space_len16")
         }
         let decl=LFnWord(fns.ptr[f].decl)
         let dname=LFnWord(nodes.ptr[decl].name)
-        if dname =? lx_ident_len16_id or dname =? dx_ident_len16_id or dname =? lx_space_len16_id or dname =? dx_space_len16_id {
+        if dname =? lx_ident_len16_id or dname =? dx_ident_len16_id or dname =? lx_ident_sse2_id or dname =? dx_ident_sse2_id or dname =? lx_space_len16_id or dname =? dx_space_len16_id {
             let sf=pos_file(nodes.ptr[decl].pos)
-            let is_lx=dname =? lx_ident_len16_id or dname =? lx_space_len16_id
+            let is_lx=dname =? lx_ident_len16_id or dname =? lx_ident_sse2_id or dname =? lx_space_len16_id
             let want=if is_lx {"lexer_scan.dewy"} else {"dewy_lexer.dewy"}
             let want_slash=if is_lx {"/lexer_scan.dewy"} else {"/dewy_lexer.dewy"}
             if sf >=? 0 and sf <? files.length and (files.ptr[sf].path.endswith(want_slash) or files.ptr[sf].path =? want) {
                 ir.raw_mem = true;
                 let tbl=e_daddr(ident_simd_ro_off)
                 let result=vreg(VI)
+                if dname =? lx_ident_sse2_id or dname =? dx_ident_sse2_id {
+                    ir.noinline = true;
+                    emit('findbyte' VI result 0 1 tbl if dname =? lx_ident_sse2_id {5} else {4});
+                    e_ret(result);
+                    return
+                }
                 let mode:LFnWord=if dname =? lx_ident_len16_id {5} else if dname =? dx_ident_len16_id {4} else {6}
                 if (mode =? 4 or mode =? 5) and want_cpu_flag and ident_simd_ro_sz >=? 128 {
-                    e_if(rt_global("__cpu_avx2"));
-                    emit('findbyte' VI result 0 1 tbl mode + 4);
-                    e_else();
-                    emit('findbyte' VI result 0 1 tbl mode);
-                    e_end();
+                    let sse2_fn=lf_find_fn_by_name(if is_lx {lx_ident_sse2_id} else {dx_ident_sse2_id} want want_slash)
+                    if sse2_fn >=? 0 {
+                        let sse2_lf=lf_of_inst(sse2_fn)
+                        e_if(e_bin('eq' VI rt_global("__cpu_avx2") e_iconst(0)));
+                        let prev_cold=ir_cold
+                        ir_cold=true
+                        e_ret(e_call2(sse2_lf 0 1 VI));
+                        ir_cold=prev_cold
+                        e_end();
+                        emit('findbyte' VI result 0 1 tbl mode + 4);
+                    } else {
+                        e_if(rt_global("__cpu_avx2"));
+                        emit('findbyte' VI result 0 1 tbl mode + 4);
+                        e_else();
+                        emit('findbyte' VI result 0 1 tbl mode);
+                        e_end();
+                    }
                 } else {
                     emit('findbyte' VI result 0 1 tbl mode);
                 }
@@ -298,6 +331,7 @@ lower_inst=(lf:LFnWord f:LFnWord):>void=>$unsafe {
             dx_lazy_scan_id=intern("__dx_lazy_scan")
             sc_nl0_fast_id=intern("__sc_next_line0_fast")
             lx_nl0_fast_id=intern("__lx_next_line0_fast")
+            sc_hash_avx2_id=intern("__sc_fast_hash_avx2")
         }
         let decl=LFnWord(fns.ptr[f].decl)
         let dname=LFnWord(nodes.ptr[decl].name)
@@ -323,6 +357,19 @@ lower_inst=(lf:LFnWord f:LFnWord):>void=>$unsafe {
                 e_if(rt_global("__cpu_avx2"));
                 let r1=vreg(VI)
                 emit('findb' VI r1 0 1 2 -6);
+                e_ret(r1);
+                e_else();
+                e_ret(e_iconst(-1));
+                e_end();
+                return
+            }
+        } else if dname =? sc_hash_avx2_id {
+            let sf=pos_file(nodes.ptr[decl].pos)
+            if sf >=? 0 and sf <? files.length and (files.ptr[sf].path.endswith("/prelude_ops.dewy") or files.ptr[sf].path =? "prelude_ops.dewy") {
+                ir.raw_mem = true;
+                e_if(rt_global("__cpu_avx2"));
+                let r1=vreg(VI)
+                emit('findb' VI r1 0 1 2 -7);
                 e_ret(r1);
                 e_else();
                 e_ret(e_iconst(-1));

@@ -399,7 +399,7 @@ def _hash_bytes_64(data: bytes) -> int:
 
 
 def _sc_fast_hash_64(data: bytes) -> int:
-    # Exact match to compiler/prelude_ops.dewy:sc_fast_hash
+    # Exact match to compiler/prelude_ops.dewy:sc_fast_hash (128-byte AVX2-friendly loop)
     n = len(data)
     mask = 0xFFFFFFFFFFFFFFFF
     c1 = 0x9E3779B97F4A7C15
@@ -407,20 +407,23 @@ def _sc_fast_hash_64(data: bytes) -> int:
     c3 = 0x94D049BB133111EB
     h = (n * c1) & mask
     i = 0
-    lim = n - 63
-    while i < lim:
-        q0 = int.from_bytes(data[i:i + 8], 'little')
-        q1 = int.from_bytes(data[i + 8:i + 16], 'little')
-        q2 = int.from_bytes(data[i + 16:i + 24], 'little')
-        q3 = int.from_bytes(data[i + 24:i + 32], 'little')
-        q4 = int.from_bytes(data[i + 32:i + 40], 'little')
-        q5 = int.from_bytes(data[i + 40:i + 48], 'little')
-        q6 = int.from_bytes(data[i + 48:i + 56], 'little')
-        q7 = int.from_bytes(data[i + 56:i + 64], 'little')
-        a = ((q0 + q1) & mask) ^ ((q2 + q3) & mask)
-        b = ((q4 + q5) & mask) ^ ((q6 + q7) & mask)
-        h = (((h ^ a) * c3) & mask) ^ ((b * c2) & mask)
-        i += 64
+    if n >= 128:
+        a0 = a1 = a2 = a3 = 0
+        b0 = b1 = b2 = b3 = 0
+        lim = n - 127
+        while i < lim:
+            q = [int.from_bytes(data[i + j * 8:i + (j + 1) * 8], 'little') for j in range(16)]
+            b0 = ((b0 + b0 + q[8]) & mask) ^ q[12]
+            b1 = ((b1 + b1 + q[9]) & mask) ^ q[13]
+            b2 = ((b2 + b2 + q[10]) & mask) ^ q[14]
+            b3 = ((b3 + b3 + q[11]) & mask) ^ q[15]
+            a0 = (((a0 + q[0]) & mask) ^ q[4]) ^ b0
+            a1 = (((a1 + q[1]) & mask) ^ q[5]) ^ b1
+            a2 = (((a2 + q[2]) & mask) ^ q[6]) ^ b2
+            a3 = (((a3 + q[3]) & mask) ^ q[7]) ^ b3
+            i += 128
+        h = (((h ^ ((a0 + a1) & mask)) * c3) & mask) ^ ((((a2 + a3) & mask) * c2) & mask)
+        h = (((h ^ ((b0 + b1) & mask)) * c3) & mask) ^ ((((b2 + b3) & mask) * c2) & mask)
     while i + 8 <= n:
         q0 = int.from_bytes(data[i:i + 8], 'little')
         h = ((h ^ q0) * c3) & mask
@@ -876,94 +879,246 @@ def _scan_jo_units(src_bytes: bytes, target: str) -> tuple[list[int], list[int],
 
 def encode_scan_index(scan_files: list[tuple[int, str, bytes]]) -> bytes:
     targets = ('linux', 'windows', 'macos', 'wasm')
-    payloads: list[tuple[int, bytes, int, int, bytes]] = []
+    fdir = bytearray()
+    fmeta_rows: list[tuple[int, int, int, int, list[tuple[int, int]], list[tuple[int, int]], list[tuple[bytes, int]], list[bytes]]] = []
+    units: list[tuple[int, int, int, int, int]] = []
+    tdep_rows: list[bytes] = []
+    # name_bytes -> { (file_id, su_id): [tmask, var_tmask] }
+    name_posts: dict[bytes, dict[tuple[int, int], list[int]]] = {}
+
     for sub_id, filename, raw in sorted(scan_files):
         scans = [_scan_jo_units(raw, t) for t in targets]
         starts, ends = scans[0][0], scans[0][1]
         if any(s[0] != starts or s[1] != ends for s in scans[1:]):
             continue
-        body = bytearray()
-        max_names = max(sum(len(nl) for nl in s[3]) for s in scans)
-        body += len(starts).to_bytes(2, 'little')
-        body += max_names.to_bytes(2, 'little')
-        prev_start = 0
-        for u in range(len(starts)):
-            st = starts[u]
-            en = ends[u]
-            d_start = st - prev_start
-            slen = en - st
-            prev_start = st
-            fls = [s[2][u] for s in scans]
-            nms = [s[3][u] for s in scans]
-            same = all(f == fls[0] for f in fls[1:]) and all(nl == nms[0] for nl in nms[1:])
-            if (
-                same
-                and len(nms[0]) == 1
-                and (fls[0] & 7) == 0
-                and d_start < 0x10000
-                and slen < 0x10000
-                and (nms[0][0][0] - st) < 256
-            ):
-                at, ln = nms[0][0]
-                if ln > 255:
-                    raise ValueError(f'{filename}: scanned name longer than 255 bytes')
-                body.append(0x40 | (fls[0] & 0x3f))
-                body += d_start.to_bytes(2, 'little')
-                body += slen.to_bytes(2, 'little')
-                body.append(at - st)
-                body.append(ln)
-                body += _hash_bytes_64(raw[at:at + ln]).to_bytes(8, 'little')
-            elif same:
-                body.append(fls[0] & 0x3f)
-                _uvarint(body, d_start)
-                _uvarint(body, slen)
-                _uvarint(body, len(nms[0]))
-                for at, ln in nms[0]:
-                    _uvarint(body, at - st)
-                    if ln > 255:
-                        raise ValueError(f'{filename}: scanned name longer than 255 bytes')
-                    body.append(ln)
-                    body += _hash_bytes_64(raw[at:at + ln]).to_bytes(8, 'little')
+        file_id = len(fmeta_rows)
+        if file_id >= 255:
+            raise ValueError('too many files in PRELUDE_SCAN_SPEC')
+        fn_b = filename.encode()
+        if len(fn_b) > 255:
+            raise ValueError(f'{filename}: filename longer than 255 bytes')
+        fdir.append(sub_id)
+        fdir.append(len(fn_b))
+        fdir += fn_b
+
+        u0 = len(units)
+        nu = len(starts)
+        file_eagers: list[tuple[int, int]] = []
+        file_exports: list[tuple[int, int]] = []
+        file_vars: dict[bytes, int] = {}
+        file_names_set: set[bytes] = set()
+        for lu in range(nu):
+            su_id = len(units)
+            if su_id >= 65535:
+                raise ValueError('too many units in PRELUDE_SCAN_SPEC')
+            fls = [s[2][lu] & 0x3f for s in scans]
+            nms = [s[3][lu] for s in scans]
+            if all(f == fls[0] for f in fls[1:]):
+                fl_const = fls[0]
+                tdep_idx = 0xffff
             else:
-                body.append(0x80)
-                _uvarint(body, d_start)
-                _uvarint(body, slen)
-                for f in fls:
-                    body.append(f & 0x3f)
-                merged: list[tuple[int, int]] = []
-                masks: dict[tuple[int, int], int] = {}
-                for ti, nl in enumerate(nms):
-                    bit = 1 << ti
-                    for pair in nl:
-                        if pair not in masks:
-                            merged.append(pair)
-                            masks[pair] = bit
+                fl_const = 0
+                tdep_idx = len(tdep_rows)
+                if tdep_idx >= 0xffff:
+                    raise ValueError('too many target-dependent units in PRELUDE_SCAN_SPEC')
+                tdep_rows.append(bytes(fls))
+            units.append((starts[lu], ends[lu], file_id, fl_const, tdep_idx))
+
+            eager_tm = 0
+            export_tm = 0
+            unit_names: dict[bytes, list[int]] = {}
+            for ti in range(4):
+                bit = 1 << ti
+                fl = fls[ti]
+                if (fl & 3) != 0:
+                    eager_tm |= bit
+                else:
+                    if (fl & 4) != 0:
+                        export_tm |= bit
+                    is_var = (fl & 16) != 0
+                    for at, ln in nms[ti]:
+                        if ln > 255:
+                            raise ValueError(f'{filename}: scanned name longer than 255 bytes')
+                        nb = raw[at:at + ln]
+                        st_nv = unit_names.get(nb)
+                        if st_nv is None:
+                            unit_names[nb] = [bit, bit if is_var else 0]
                         else:
-                            masks[pair] |= bit
-                _uvarint(body, len(merged))
-                for pair in merged:
-                    at, ln = pair
-                    body.append(masks[pair])
-                    _uvarint(body, at - st)
-                    if ln > 255:
-                        raise ValueError(f'{filename}: scanned name longer than 255 bytes')
-                    body.append(ln)
-                    body += _hash_bytes_64(raw[at:at + ln]).to_bytes(8, 'little')
-        payloads.append((sub_id, filename.encode(), len(raw), _sc_fast_hash_64(raw), bytes(body)))
-    dir_size = 2 + sum(2 + len(name) + 4 + 4 + 8 for _, name, _, _, _ in payloads)
-    out = bytearray()
-    out += len(payloads).to_bytes(2, 'little')
-    off = dir_size
-    for sub_id, name, flen, fhash, body in payloads:
-        out.append(sub_id)
-        out.append(len(name))
-        out += name
-        out += off.to_bytes(4, 'little')
-        out += flen.to_bytes(4, 'little')
-        out += fhash.to_bytes(8, 'little')
-        off += len(body)
-    for _, _, _, _, body in payloads:
-        out += body
+                            st_nv[0] |= bit
+                            if is_var:
+                                st_nv[1] |= bit
+            if eager_tm:
+                file_eagers.append((su_id, eager_tm))
+            if export_tm:
+                file_exports.append((su_id, export_tm))
+            for nb, (tm, vtm) in unit_names.items():
+                file_names_set.add(nb)
+                if vtm:
+                    file_vars[nb] = file_vars.get(nb, 0) | vtm
+                mp = name_posts.get(nb)
+                if mp is None:
+                    mp = {}
+                    name_posts[nb] = mp
+                key = (file_id, su_id)
+                cur_p = mp.get(key)
+                if cur_p is None:
+                    mp[key] = [tm, vtm]
+                else:
+                    cur_p[0] |= tm
+                    cur_p[1] |= vtm
+        fmeta_rows.append((
+            _sc_fast_hash_64(raw),
+            len(raw),
+            u0,
+            nu,
+            file_eagers,
+            file_exports,
+            sorted(file_vars.items()),
+            sorted(file_names_set),
+        ))
+
+    sorted_names = sorted(name_posts.keys())
+    name_to_se = {nb: idx for idx, nb in enumerate(sorted_names)}
+    nentries = len(sorted_names)
+    if nentries >= 65535:
+        raise ValueError('too many entries in PRELUDE_SCAN_SPEC')
+
+    entries_blob = bytearray()
+    posts_blob = bytearray()
+    names_blob = bytearray()
+    entry_hashes: list[int] = []
+    nposts = 0
+    for nb in sorted_names:
+        h = _hash_bytes_64(nb)
+        entry_hashes.append(h)
+        noff = len(names_blob)
+        if noff >= 0x1000000:
+            raise ValueError('name blob overflow in PRELUDE_SCAN_SPEC')
+        names_blob += nb
+        plist = sorted(name_posts[nb].items())
+        if len(plist) > 255:
+            raise ValueError(f'too many postings for {nb!r}')
+        post0 = nposts
+        if post0 >= 65535:
+            raise ValueError('too many postings in PRELUDE_SCAN_SPEC')
+        var_tm = 0
+        for (fid, su_id), (tm, vtm) in plist:
+            var_tm |= vtm
+            posts_blob += su_id.to_bytes(2, 'little')
+            posts_blob.append(fid)
+            posts_blob.append(tm | (16 if vtm else 0))
+            nposts += 1
+        entries_blob += h.to_bytes(8, 'little')
+        entries_blob += (noff | (len(nb) << 24)).to_bytes(4, 'little')
+        entries_blob += post0.to_bytes(2, 'little')
+        entries_blob.append(len(plist))
+        entries_blob.append(var_tm)
+
+    ht_cap = 1024
+    while ht_cap < nentries * 2:
+        ht_cap *= 2
+    ht_mask = ht_cap - 1
+    ht = [0] * ht_cap
+    for se, h in enumerate(entry_hashes):
+        tag = (h >> 16) & 0x1fff
+        si = h & ht_mask
+        while ht[si] != 0:
+            si = (si + 1) & ht_mask
+        ht[si] = (tag << 18) | (se + 1)
+    ht_blob = bytearray()
+    for s in ht:
+        ht_blob += s.to_bytes(4, 'little')
+
+    units_blob = bytearray()
+    for st, en, fid, fl_const, tdep_idx in units:
+        units_blob += st.to_bytes(4, 'little')
+        units_blob += en.to_bytes(4, 'little')
+        units_blob.append(fid)
+        units_blob.append(fl_const)
+        units_blob += tdep_idx.to_bytes(2, 'little')
+    tdep_blob = b''.join(tdep_rows)
+
+    def pad8(buf: bytearray) -> None:
+        rem = len(buf) & 7
+        if rem:
+            buf += b'\x00' * (8 - rem)
+
+    # Assemble sections: header (56B), fdir, fmeta, units, tdep, entries, posts, ht, aux, names.
+    out = bytearray(56)
+    off_fdir = len(out)
+    out += fdir
+    pad8(out)
+    off_fmeta = len(out)
+    out += bytes(len(fmeta_rows) * 48)
+    pad8(out)
+    off_units = len(out)
+    out += units_blob
+    pad8(out)
+    off_tdep = len(out)
+    out += tdep_blob
+    pad8(out)
+    off_entries = len(out)
+    out += entries_blob
+    pad8(out)
+    off_posts = len(out)
+    out += posts_blob
+    pad8(out)
+    off_ht = len(out)
+    out += ht_blob
+    pad8(out)
+
+    # Write aux per-file tables and fill fmeta rows.
+    for fi, (fhash, flen, u0, nu, eagers, exports, fvars, fnames) in enumerate(fmeta_rows):
+        eager_off = len(out)
+        for su_id, tm in eagers:
+            out += su_id.to_bytes(2, 'little')
+            out.append(tm)
+            out.append(0)
+        export_off = len(out)
+        for su_id, tm in exports:
+            out += su_id.to_bytes(2, 'little')
+            out.append(tm)
+            out.append(0)
+        var_off = len(out)
+        for nb, vtm in fvars:
+            out += name_to_se[nb].to_bytes(2, 'little')
+            out.append(vtm)
+            out.append(0)
+        fnames_off = len(out)
+        for nb in fnames:
+            out += name_to_se[nb].to_bytes(2, 'little')
+        if len(out) & 3:
+            out += b'\x00' * (4 - (len(out) & 3))
+        row = bytearray()
+        row += fhash.to_bytes(8, 'little')
+        row += flen.to_bytes(4, 'little')
+        row += u0.to_bytes(4, 'little')
+        row += nu.to_bytes(4, 'little')
+        row += eager_off.to_bytes(4, 'little')
+        row += len(eagers).to_bytes(2, 'little')
+        row += len(exports).to_bytes(2, 'little')
+        row += export_off.to_bytes(4, 'little')
+        row += var_off.to_bytes(4, 'little')
+        row += len(fvars).to_bytes(2, 'little')
+        row += len(fnames).to_bytes(2, 'little')
+        row += fnames_off.to_bytes(4, 'little')
+        row += (0).to_bytes(4, 'little')
+        assert len(row) == 48
+        base = off_fmeta + fi * 48
+        out[base:base + 48] = row
+
+    off_names = len(out)
+    out += names_blob
+
+    hdr = bytearray()
+    for val in (
+        len(fmeta_rows), len(units), nentries, nposts, ht_mask,
+        off_fdir, off_fmeta, off_units, off_tdep, off_entries,
+        off_posts, off_ht, off_names, 0x50533200,
+    ):
+        hdr += val.to_bytes(4, 'little')
+    assert len(hdr) == 56
+    out[0:56] = hdr
     return bytes(out)
 
 

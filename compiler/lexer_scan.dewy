@@ -292,7 +292,8 @@ const LX_IDENT_SIMD:array<uint64 length=16>=[
 ]
 
 # Private bounded 16-byte identifier scanner ([A-Za-z0-9_] or >= 0x80); lowered on x86-64 to findbyte(5).
-__lx_ident_len16=(p:ptr<uint8> s:LexScanWord):>LexScanWord=>$unsafe {
+__lx_ident_len16_sse2=(p:ptr<uint8> s:LexScanWord):>LexScanWord=>$unsafe {
+    if s <? -999999 {return __lx_ident_len16_sse2(p 0)}
     if LX_IDENT_SIMD[0] =? 0 {return 0}
     let n:LexScanWord=0
     loop n <? 16 {
@@ -302,6 +303,8 @@ __lx_ident_len16=(p:ptr<uint8> s:LexScanWord):>LexScanWord=>$unsafe {
     }
     n
 }
+
+__lx_ident_len16=(p:ptr<uint8> s:LexScanWord):>LexScanWord=>$unsafe {__lx_ident_len16_sse2(p s)}
 
 # Private bounded 16-byte space-run counter (' '); lowered on x86-64 to findbyte(6).
 __lx_space_len16=(p:ptr<uint8> s:LexScanWord):>LexScanWord=>$unsafe {
@@ -1086,7 +1089,7 @@ lex_scan_loop=(p:ptr<uint8> i0:LexScanWord lim0:LexScanWord cls:ptr<uint8> at:Le
                     let top=cp[cn1]
                     if (top & 1) =? 0 {
                         let tk:LexScanWord=((sl as LexScanWord) - base) >> 5
-                        let off:LexScanWord=top & 0xFFFFFFFF
+                        let off:LexScanWord=LexScanWord(uint32<overflow='wrap'>(top))
                         let dst=((base as ptr<uint8>) + off) as ptr<uint64>
                         dst[3]=LexScanUWord(tk)
                         lx_ctx_n=cn1

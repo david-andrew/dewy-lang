@@ -20,7 +20,7 @@ from p"checker_module_lookup.dewy" import (ml_bump_name)
 from p"intern.dewy" import (hash_bytes name_find_raw)
 from p"main.jo" import (repl_image)
 from p"prelude.jo" import (GAME_FILE_SPEC GAME_PREFIX_SPEC STD_FILE_SPEC STD_PREFIX_SPEC pn_posts pn_seen prelude_game_allowed prelude_game_hint prelude_game_pending prelude_index_files prelude_lazy prelude_std_pending pu_mod std_file_init std_optional_file)
-from p"prelude_ops.dewy" import (defer_prelude prelude_known_names prelude_lazy_setup)
+from p"prelude_ops.dewy" import (defer_prelude prelude_known_names prelude_lazy_setup spec_activated_len spec_invalidate_from)
 from p"scan.jo" import (su_name0 su_name_at su_name_len)
 from p"util.jo" import (file_in_lib files intern name_hash name_of name_tab names)
 
@@ -222,8 +222,9 @@ target_const=():>string=>{
     if target_macos {tgt="macos"}
     tgt
 }
-cs_invalidate_deferred=(old_posts:StartupWord):>void=>$unsafe {
+cs_invalidate_deferred=(old_posts:StartupWord old_spec:StartupWord):>void=>$unsafe {
     if demanded.length =? 0 and pn_seen.length =? 0 {return}
+    spec_invalidate_from(old_spec)
     let np=StartupWord(pn_posts.length)
     if np <=? old_posts {return}
     let tlen=StartupWord(name_tab.length)
@@ -281,6 +282,7 @@ load_std_file=(n:string):>bool=>{
     if module_by_path.get(module_path_key(path)) not=? none {return false}
     let first=modules.length
     let old_posts=StartupWord(pn_posts.length)
+    let old_spec=StartupWord(spec_activated_len())
     let m:StartupWord=-1
     let deferred=defer_prelude(path "std")
     if deferred {m=StartupWord(modules.length) - 1}
@@ -296,7 +298,7 @@ load_std_file=(n:string):>bool=>{
     }
     if module_ctx.length >? 0 {setup_module_contexts(init_fns[0])}
     if deferred {
-        cs_invalidate_deferred(old_posts)
+        cs_invalidate_deferred(old_posts old_spec)
     } else {
         $unsafe {
             if demanded.length >? 0 {mem_set(demanded.ptr as ptr<uint8> 0 demanded.length)}
@@ -313,6 +315,7 @@ load_std_prelude=():>void=>{
     pending=false
     let first=modules.length
     let old_posts=StartupWord(pn_posts.length)
+    let old_spec=StartupWord(spec_activated_len())
     let any_eager=false
     let names_=list_dir("{lib_dir}/std")
     names_.sort()
@@ -335,7 +338,7 @@ load_std_prelude=():>void=>{
     }
     if module_ctx.length >? 0 {setup_module_contexts(init_fns[0])}
     if not any_eager {
-        cs_invalidate_deferred(old_posts)
+        cs_invalidate_deferred(old_posts old_spec)
     } else {
         $unsafe {
             if demanded.length >? 0 {mem_set(demanded.ptr as ptr<uint8> 0 demanded.length)}
@@ -350,6 +353,7 @@ load_game_file=(n:string):>bool=>{
     if module_by_path.get(module_path_key(path)) not=? none {return false}
     let first=modules.length
     let old_posts=StartupWord(pn_posts.length)
+    let old_spec=StartupWord(spec_activated_len())
     let deferred=defer_prelude(path "game")
     if not deferred {load_module(path true (-1));}
     if registered.length >? 0 {
@@ -357,7 +361,7 @@ load_game_file=(n:string):>bool=>{
     }
     if module_ctx.length >? 0 {setup_module_contexts(init_fns[0])}
     if deferred {
-        cs_invalidate_deferred(old_posts)
+        cs_invalidate_deferred(old_posts old_spec)
     } else {
         $unsafe {
             if demanded.length >? 0 {mem_set(demanded.ptr as ptr<uint8> 0 demanded.length)}
@@ -414,6 +418,7 @@ load_game_prelude_raw=():>void=>{
     if prelude_std_pending {load_std_prelude()}
     let first=modules.length
     let old_posts=StartupWord(pn_posts.length)
+    let old_spec=StartupWord(spec_activated_len())
     let any_eager=false
     let names_=list_dir("{lib_dir}/game")
     names_.sort()
@@ -428,7 +433,7 @@ load_game_prelude_raw=():>void=>{
     }
     if module_ctx.length >? 0 {setup_module_contexts(init_fns[0])}
     if not any_eager {
-        cs_invalidate_deferred(old_posts)
+        cs_invalidate_deferred(old_posts old_spec)
     } else {
         $unsafe {
             if demanded.length >? 0 {mem_set(demanded.ptr as ptr<uint8> 0 demanded.length)}
