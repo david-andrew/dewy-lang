@@ -4,7 +4,9 @@ The editor's checker checks what `dewy check` does (compiler/lsp_drive.dewy sets
 analyses of the whole program that start from main, as the channel graph
 (compiler/deadlock_channel_graph.dewy), run there too. Each diagnostic comes with the command
 line's text, severity and place, and an error's notes with places come as related information
-(compiler/ide_index.dewy ide_error, compiler/lsp_fixes.dewy, compiler/lsp_text.dewy)."""
+(compiler/diagnostic_exit.dewy and compiler/error_display.dewy mark them with ide_note_at,
+compiler/ide_index.dewy ide_error writes them, compiler/lsp_fixes.dewy reads them and
+compiler/lsp_text.dewy publishes them)."""
 import re
 import subprocess
 
