@@ -1,0 +1,62 @@
+"""Warnings about the whole program reach the editor as `dewy check` prints them, but not from a
+check that leaves something out after an error (compiler/checks_program.dewy,
+compiler/deadlock_graph.dewy and ide_partial, set by compiler/lsp_drive.dewy from
+compiler/lsp_requests.dewy's skips)."""
+import pytest
+
+from tests.test_core_editor_features import Client, compiler_path
+from tests.test_lsp_deadlock_channel_diagnostics import assert_same_as_cli, cli, hover_at, publish
+
+
+@pytest.fixture
+def client(tmp_path):
+    client = Client(compiler_path(), tmp_path)
+    try:
+        yield client
+    finally:
+        client.close()
+
+
+UNCALLED = '''widen = (x:int64):>int64 => x * 2
+main = () => {
+    printl"hi"
+}
+'''
+
+
+def test_never_called_warning(client, tmp_path):
+    path, diags = publish(client, tmp_path, 'uncalled.dewy', UNCALLED)
+    [warn] = assert_same_as_cli(path, diags, 'warning', 'is never called')
+    assert "'widen' is never called" in hover_at(client, path, warn)
+
+
+# (a module: nothing runs)
+UNINSTANTIATED = '''first = <T>(xs:array<T>):>T => xs[0]
+'''
+
+
+def test_uninstantiated_generic_warning(client, tmp_path):
+    path, diags = publish(client, tmp_path, 'generic.dewy', UNINSTANTIATED)
+    assert_same_as_cli(path, diags, 'warning', 'nothing in this file instantiates')
+
+
+# (after the error in fill, the editor checks again without fill's body: its send is not seen)
+PARTIAL = '''fill = (c:Channel<int64>):>void | Unsent<int64> | Canceled => {
+    let x:int64 = "oops"
+    c.send(x) or_throw
+}
+helper = () => 3
+main = () => {
+    let c = channel<int64>(1)
+    concurrent {
+        spawn fill(c)
+        printl"{c.receive}"
+    }
+}
+'''
+
+
+def test_nothing_decided_about_the_whole_program_while_a_body_is_left_out(client, tmp_path):
+    path, diags = publish(client, tmp_path, 'partial.dewy', PARTIAL)
+    assert [d['message'] for d in diags] == ['type mismatch: expected int64, found string'], diags
+    assert any(d[0] == 'error' and 'type mismatch' in d[3] for d in cli(path)), cli(path)
