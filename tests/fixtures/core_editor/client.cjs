@@ -15,7 +15,7 @@ process.env.PATH = (process.env.PATH || '').split(path.delimiter)
     .filter((d) => !['dewy-core', 'dewy-core.exe', 'dewy-core.cmd'].some((n) => fs.existsSync(path.join(d, n))))
     .join(path.delimiter);
 let setting = '';
-let body = '# 🙂\nlet answer:int64=42\nmain=()=>answer';
+let body = '# 🙂\nlet answer:int64=42\nmain=()=>exit(answer)';
 const disk = 'main=()=>missing_on_disk';
 const source = path.join(directory, 'editor.dewy');
 fs.writeFileSync(source, disk);
@@ -146,18 +146,18 @@ async function change(text, predicate) {
         fire('trust');
         await until(() => notices.length > 0);
         assert.deepEqual(notices.at(-1), [], 'did not check the unsaved snapshot');
-        const hover = await providers.hover.provideHover(document, new Position(2, 9));
+        const hover = await providers.hover.provideHover(document, new Position(2, 14));
         assert.match(hover.contents.value, /int|i64/);
-        const definitions = await providers.definition.provideDefinition(document, new Position(2, 9));
+        const definitions = await providers.definition.provideDefinition(document, new Position(2, 14));
         assert.equal((Array.isArray(definitions) ? definitions[0] : definitions).range.start.line, 1);
         const references = (includeDeclaration, token) => providers.references.provideReferences(
-            document, new Position(2, 9), { includeDeclaration }, token);
+            document, new Position(2, 14), { includeDeclaration }, token);
         const refs = await references(true);
         assert.deepEqual(refs.map((item) => item.range.start.line), [1, 2]);
         assert(refs.every((item) => item.uri.toString() === document.uri.toString()));
         assert.deepEqual((await references(false)).map((item) => item.range.start.line), [2]);
         assert.equal(await references(true, { isCancellationRequested: true }), null);
-        const highlights = () => providers.highlights.provideDocumentHighlights(document, new Position(2, 9));
+        const highlights = () => providers.highlights.provideDocumentHighlights(document, new Position(2, 14));
         const occurrences = await highlights();
         assert.deepEqual(occurrences.map((item) => item.range), refs.map((item) => item.range));
         // (VS Code Write where the name is declared, Read where it is used)
@@ -172,7 +172,7 @@ async function change(text, predicate) {
         const staleHighlights = highlights();
         document.version++;
         assert.equal(await staleHighlights, null);
-        const names = await providers.completion.provideCompletionItems(document, new Position(2, 15));
+        const names = await providers.completion.provideCompletionItems(document, new Position(2, 20));
         const answer = names.items.find((item) => item.label === 'answer');
         assert.equal(answer.detail, 'int64');
         assert.equal(answer.kind, 5); // VS Code Variable
@@ -181,8 +181,8 @@ async function change(text, predicate) {
         const format = () => providers.formatting.provideDocumentFormattingEdits(document, { tabSize: 4, insertSpaces: true });
         const edits = await format();
         assert.equal(edits.length, 1);
-        assert.equal(edits[0].newText, '# 🙂\nlet answer:int64 = 42\nmain = () => answer\n');
-        assert.equal(edits[0].range.end.character, 15);
+        assert.equal(edits[0].newText, '# 🙂\nlet answer:int64 = 42\nmain = () => exit(answer)\n');
+        assert.equal(edits[0].range.end.character, 21);
         const stale = format();
         document.version++;
         assert.equal(await stale, null, 'formatting an old document version must not replace newer edits');
@@ -197,21 +197,21 @@ async function change(text, predicate) {
         fire('open', helper);
         await until(() => values.has(helper.uri.toString()));
         assert.deepEqual(values.get(helper.uri.toString()), []);
-        await change('from p"helper.dewy" import offset\nmain=()=>offset(amount=39)', (ds) => ds.length === 0);
+        await change('from p"helper.dewy" import offset\nmain=()=>exit(offset(amount=39))', (ds) => ds.length === 0);
         const parameterRefs = await providers.references.provideReferences(
             helper, new Position(0, 9), { includeDeclaration: false });
         assert.equal(parameterRefs.length, 2);
         const namedArgument = parameterRefs.find((item) => item.uri.toString() === document.uri.toString());
-        assert.deepEqual(namedArgument.range, new Range(new Position(1, 16), new Position(1, 22)));
+        assert.deepEqual(namedArgument.range, new Range(new Position(1, 21), new Position(1, 27)));
         vscode.workspace.textDocuments = [document];
         fire('close', helper);
         assert.equal(fs.readFileSync(helperSource, 'utf8'), helperDisk);
-        await change('main=()=>{let point=[x=42 y=1] return point.x}', (ds) => ds.length === 0);
+        await change('main=()=>{let point=[x=42 y=1] exit(point.x)}', (ds) => ds.length === 0);
         const fields = await providers.completion.provideCompletionItems(document, new Position(0, body.lastIndexOf('.x') + 1));
         assert.equal(fields.items.find((item) => item.label === 'x').kind, 4); // VS Code Field
         assert.equal(fields.items.find((item) => item.label === 'y').detail, 'int');
         // Signature help, rename, semantic tokens, inlay hints, quick fixes, symbols and lenses.
-        await change('scale=(value:int64 factor:int64):>int64=>value*factor\nmain=():>int64=>{\n    let doubled=scale(21 2)\n    return doubled\n}\n$test\nscales=()=>$expect scale(1 2) =? 2', (ds) => ds.length === 0);
+        await change('scale=(value:int64 factor:int64):>int64=>value*factor\nmain=()=>{\n    let doubled=scale(21 2)\n    exit(doubled)\n}\n$test\nscales=()=>$expect scale(1 2) =? 2', (ds) => ds.length === 0);
         const help = await providers.signature.provideSignatureHelp(document, new Position(2, 25));
         assert.equal(help.signatures[0].label, 'scale=(value:int64 factor:int64):>int64');
         assert.equal(help.activeParameter, 1);
@@ -264,7 +264,7 @@ async function change(text, predicate) {
         await quick.button({ item: quick.items.find((item) => item.description === '\\pi') });
         assert.equal(clipboard, 'π');
         vscode.window.activeTextEditor = undefined;
-        await change('main=()=>42', (ds) => ds.length === 0);
+        await change('main=()=>exit(42)', (ds) => ds.length === 0);
         const seen = notices.length;
         commands.get('dewy.core.restartServer')();
         await until(() => notices.length > seen);

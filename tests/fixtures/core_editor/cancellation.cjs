@@ -12,7 +12,7 @@ const frame = message => {
     return Buffer.concat([Buffer.from(`Content-Length: ${body.length}\r\n\r\n`), body]);
 };
 const uri = pathToFileURL(path.join(directory, 'counter with spaces.dewy')).href;
-const text = 'answer=42\nmain=()=>{ return answer }\n';
+const text = 'answer=42\nmain=()=>{ printl(answer) }\n';
 const document = {textDocument: {uri}, position: {line: 1, character: 22}};
 const opened = () => ({method: 'textDocument/didOpen', params: {
     textDocument: {uri, languageId: 'dewy', version: 1, text},

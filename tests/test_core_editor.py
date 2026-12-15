@@ -95,7 +95,7 @@ def test_bundled_library_unsaved_diagnostics(tmp_path, monkeypatch, extension):
     project = tmp_path / 'project'
     project.mkdir()
     source = project / 'main.dewy'
-    main = 'from probe import good\nmain=()=>good()\n'
+    main = 'from probe import good\nmain=()=>printl(good())\n'
     source.write_text(main)
     monkeypatch.setenv('DEWY_CORE_LIB', str(library))
     client = Client(compiler, project)
@@ -125,10 +125,10 @@ def test_unsaved_diagnostics_hover_and_definition(tmp_path):
     uri = source.as_uri()
     client = Client(Path(value).resolve(strict=True), tmp_path)
     try:
-        good = 'answer=()=>42\nmain=()=>answer()'
+        good = 'answer=()=>42\nmain=()=>exit(answer())'
         diagnostics = client.set_text(uri, good, 1)
         assert not [d for d in diagnostics if d['severity'] == 1], diagnostics
-        position = {'textDocument': {'uri': uri}, 'position': {'line': 1, 'character': 9}}
+        position = {'textDocument': {'uri': uri}, 'position': {'line': 1, 'character': 14}}
         hover = client.request('textDocument/hover', position)
         assert hover and 'int' in str(hover), hover
         definition = client.request('textDocument/definition', position)
@@ -137,7 +137,7 @@ def test_unsaved_diagnostics_hover_and_definition(tmp_path):
         assert definition['uri'] == uri and definition['range']['start']['line'] == 0, definition
         edits = client.request('textDocument/formatting', {'textDocument': {'uri': uri},
                                                          'options': {'tabSize': 4, 'insertSpaces': True}})
-        assert edits and edits[0]['newText'] == 'answer = () => 42\nmain = () => answer()\n', edits
+        assert edits and edits[0]['newText'] == 'answer = () => 42\nmain = () => exit(answer())\n', edits
 
         bad = '# 🙂\nmain=()=>missing'
         diagnostics = client.set_text(uri, bad, 2)
@@ -157,24 +157,24 @@ def test_unsaved_diagnostics_hover_and_definition(tmp_path):
         assert errors[0]['range']['start'] == {'line': 0, 'character': expected_column}, errors
         diagnostics = client.set_text(uri, good, 6)
         assert not [d for d in diagnostics if d['severity'] == 1], diagnostics
-        labeled = 'main=()=>{$outer loop true {loop true {break $outer}} return 42}'
+        labeled = 'main=()=>{$outer loop true {loop true {break $outer}} exit(42)}'
         diagnostics = client.set_text(uri, labeled.replace('break $outer', 'break $missing'), 7)
         assert any('unknown loop label' in d['message'] for d in diagnostics), diagnostics
         diagnostics = client.set_text(uri, labeled, 8)
         assert not [d for d in diagnostics if d['severity'] == 1], diagnostics
-        fallback = 'main=()=>{loop x in [0..0) {return x} else {return 42}}'
-        diagnostics = client.set_text(uri, fallback.replace('return 42', 'return x'), 9)
+        fallback = 'main=()=>{loop x in [0..0) {exit(x)} else {exit(42)}}'
+        diagnostics = client.set_text(uri, fallback.replace('exit(42)', 'exit(x)'), 9)
         assert any("unknown name 'x'" in d['message'] for d in diagnostics), diagnostics
         diagnostics = client.set_text(uri, fallback, 10)
         assert not [d for d in diagnostics if d['severity'] == 1], diagnostics
         diagnostics = client.set_text(uri, 'main=()=>42??0', 11)
         assert any('needs an optional on the left' in d['message'] for d in diagnostics), diagnostics
-        diagnostics = client.set_text(uri, 'main=()=>none??42', 12)
+        diagnostics = client.set_text(uri, 'main=()=>exit(none??42)', 12)
         assert not [d for d in diagnostics if d['severity'] == 1], diagnostics
-        diagnostics = client.set_text(uri, 'main=()=>{let xs=[42] return xs[end()]}', 13)
+        diagnostics = client.set_text(uri, 'main=()=>{let xs=[42] exit(xs[end()])}', 13)
         assert any('end is the last index' in d['message'] for d in diagnostics), diagnostics
         assert '$index_end' not in str(diagnostics), diagnostics
-        diagnostics = client.set_text(uri, 'main=()=>{let xs=[42] return xs[end]}', 14)
+        diagnostics = client.set_text(uri, 'main=()=>{let xs=[42] exit(xs[end])}', 14)
         assert not [d for d in diagnostics if d['severity'] == 1], diagnostics
         assert source.read_text() == 'main=():>void=>exit(42)'
     finally:
@@ -196,7 +196,7 @@ main=()=>{
     let read=()=>value
     {let value=99 printl(value)}
     printl"🙂{read()} {value}"
-    return add(a=read() b=value)
+    printl(add(a=read() b=value))
 }
 '''
 
@@ -257,7 +257,7 @@ Box:type=<T>[value:T]
 identity=<T>(x:T)=>x
 main=()=>{
 let hidden=1
-return hidden
+exit(hidden)
 }
 const text=r"""
 fake=()=>0
@@ -397,7 +397,7 @@ def test_dewy_hover_type_spelling(tmp_path, declarations, body, name, expected):
     (tmp_path / 'support.jo').write_text('answer = (x: int, n: int = 2) -> int: x + n\n')
     source = tmp_path / 'main.dewy'
     source.write_text('main=():>void=>exit(42)')
-    text = declarations + 'main=()=>{' + body + '}\n'
+    text = declarations + 'sample=()=>{' + body + '}\nmain=()=>{sample();}\n'
     before = text[:text.rindex(name)]
     pos = {'line': before.count('\n'), 'character': len(before.rsplit('\n', 1)[-1])}
     client = Client(Path(compiler).resolve(strict=True), tmp_path)
@@ -413,17 +413,17 @@ def test_dewy_hover_type_spelling(tmp_path, declarations, body, name, expected):
 
 
 @pytest.mark.parametrize(('text', 'wanted', 'absent'), [
-    ('main=()=>{let value=uint8.§ return 42}', {'min': 'uint8', 'max': 'uint8'}, ['length']),
-    ('Byte:type=uint8\nmain=()=>{let value=Byte.§ return 42}', {'min': 'uint8', 'max': 'uint8'}, ['length']),
-    ('Number:type=<T>(T)\nmain=()=>{let value=Number<int16>.§ return 42}', {'min': 'int16', 'max': 'int16'}, []),
-    ('main=()=>{let value=float64.§ return 42}', {}, ['min', 'max']),
-    ('main=()=>{let answer:int64=42 return ans§}', {'answer': 'int64', 'printl': None}, ['struct', 'mut', 'while']),
-    ('main=()=>{let point=[x=42 y=2] return point.§}', {'x': 'int', 'y': 'int'}, ['struct']),
+    ('main=()=>{let value=uint8.§ exit(42)}', {'min': 'uint8', 'max': 'uint8'}, ['length']),
+    ('Byte:type=uint8\nmain=()=>{let value=Byte.§ exit(42)}', {'min': 'uint8', 'max': 'uint8'}, ['length']),
+    ('Number:type=<T>(T)\nmain=()=>{let value=Number<int16>.§ exit(42)}', {'min': 'int16', 'max': 'int16'}, []),
+    ('main=()=>{let value=float64.§ exit(42)}', {}, ['min', 'max']),
+    ('main=()=>{let answer:int64=42 exit(ans§)}', {'answer': 'int64', 'printl': None}, ['struct', 'mut', 'while']),
+    ('main=()=>{let point=[x=42 y=2] exit(point.§)}', {'x': 'int', 'y': 'int'}, ['struct']),
     ('main=()=>{let ratio=1/2 ratio.§}', {'numerator': 'int', 'denominator': 'int<(>? 0)>'}, []),
     ('main=()=>{let ratio=1/2 rat§}', {'ratio': 'rational'}, ['$dewy_rational']),
     ('main=()=>{let huge:bigint=18446744073709551616 hu§}', {'huge': 'int'}, ['__dewy$bigint', '$dewy_bigint']),
     ('main=()=>{let point=[x=42] point.§', {'x': 'int'}, []),
-    ('main=()=>{let value:in§=42 return value}', {'int': 'type', 'int64': 'type', 'string': 'type', 'array': 'array<Element>'}, ['i64', 'str', 'struct']),
+    ('main=()=>{let value:in§=42 exit(value)}', {'int': 'type', 'int64': 'type', 'string': 'type', 'array': 'array<Element>'}, ['i64', 'str', 'struct']),
     ('main=()=>{let values=[20 22] values.§}', {'length': 'int64', 'push': 'builtin'}, []),
     ('main=()=>{let text="hello" text.§}', {'length': 'int64'}, ['push', 'pop', 'resize']),
     ('main=()=>{let values=["a"->42] values.§}', {'length': 'int64', 'get': None}, ['slots', 'hashes', 'gone', 'ngone']),
@@ -433,18 +433,18 @@ def test_dewy_hover_type_spelling(tmp_path, declarations, body, name, expected):
      {'helper': 'helper=(@value:int64 amount:int64=2):>void'}, []),
     ('from p"support.jo" import answer\nmain=()=>{ans§}',
      {'answer': 'answer=(x:int64 n:int64=2):>int64'}, []),
-    ('main=()=>{let cafδ=[value=42] let text="🙂 {cafδ.§}" return 42}', {'value': 'int'}, []),
-    ('main=()=>42 # ans§', {}, ['printl', 'struct']),
-    ('main=()=>{let text="ans§" return 42}', {}, ['printl', 'struct']),
-    ('main=()=>{let text=r"{ans§}" return 42}', {}, ['printl']),
-    ('main=()=>{let text="""line "quoted"\nans§""" return 42}', {}, ['printl']),
-    ("main=()=>{let text='''line 'quoted'\nans§''' return 42}", {}, ['printl']),
-    ('main=()=>{let text=r"""line\n{ans§}""" return 42}', {}, ['printl']),
-    ('main=()=>{let text="\\u{12§}" return 42}', {}, ['printl']),
-    ('main=()=>{let point=[x=42] let text="""answer {point.§}""" return 42}', {'x': 'int'}, []),
-    ('main=()=>{let point=[x=42] let text="{r"{literal}"} {point.§}" return 42}', {'x': 'int'}, []),
-    ('main=()=>{let text="{ # ans§\n42}" return 42}', {}, ['printl']),
-    ('main=()=>{let point=[x=42] let text="{{point.§}}" return 42}', {'x': 'int'}, []),
+    ('main=()=>{let cafδ=[value=42] let text="🙂 {cafδ.§}" exit(42)}', {'value': 'int'}, []),
+    ('main=()=>exit(42) # ans§', {}, ['printl', 'struct']),
+    ('main=()=>{let text="ans§" exit(42)}', {}, ['printl', 'struct']),
+    ('main=()=>{let text=r"{ans§}" exit(42)}', {}, ['printl']),
+    ('main=()=>{let text="""line "quoted"\nans§""" exit(42)}', {}, ['printl']),
+    ("main=()=>{let text='''line 'quoted'\nans§''' exit(42)}", {}, ['printl']),
+    ('main=()=>{let text=r"""line\n{ans§}""" exit(42)}', {}, ['printl']),
+    ('main=()=>{let text="\\u{12§}" exit(42)}', {}, ['printl']),
+    ('main=()=>{let point=[x=42] let text="""answer {point.§}""" exit(42)}', {'x': 'int'}, []),
+    ('main=()=>{let point=[x=42] let text="{r"{literal}"} {point.§}" exit(42)}', {'x': 'int'}, []),
+    ('main=()=>{let text="{ # ans§\n42}" exit(42)}', {}, ['printl']),
+    ('main=()=>{let point=[x=42] let text="{{point.§}}" exit(42)}', {'x': 'int'}, []),
 ])
 def test_dewy_completions(tmp_path, text, wanted, absent):
     compiler = os.environ.get('DEWY_CORE_COMPILER')
@@ -471,7 +471,7 @@ def test_dewy_completions(tmp_path, text, wanted, absent):
         if not wanted:
             assert not items, items
         # Completion checks must restore the editor snapshot after inserting a sentinel.
-        diagnostics = client.set_text(source.as_uri(), 'main=()=>42', 2)
+        diagnostics = client.set_text(source.as_uri(), 'main=()=>exit(42)', 2)
         assert not [d for d in diagnostics if d['severity'] == 1], diagnostics
         assert source.read_text() == 'main=():>void=>exit(42)'
     finally:
@@ -479,12 +479,12 @@ def test_dewy_completions(tmp_path, text, wanted, absent):
 
 
 @pytest.mark.parametrize('marked', [
-    'main=()=>{let xs=[20 22] loop §x in xs {x+=1} return 42}',
-    'main=()=>{\nlet xs=[20 22]\nloop §x in xs {\nloop x in [0..2) {printl(x)}\nx+=1\n}\nreturn 42}',
-    'main=()=>{let game=[items=[[hp=20] [hp=22]]] loop §item in game.items {item.hp+=1} return 42}',
-    'main=()=>{let xs:array<int64 length=2>=[20 22] loop §x in xs {x+=1} return 42}',
-    'main=()=>{let text="🙂" let xs=[20 22] loop §cafδ in xs {cafδ+=1} return 42}',
-    'main=()=>{let xs=[20 22] loop §x in xs # stored values\n{x+=1} return 42}',
+    'main=()=>{let xs=[20 22] loop §x in xs {x+=1} exit(42)}',
+    'main=()=>{\nlet xs=[20 22]\nloop §x in xs {\nloop x in [0..2) {printl(x)}\nx+=1\n}\nexit(42)}',
+    'main=()=>{let game=[items=[[hp=20] [hp=22]]] loop §item in game.items {item.hp+=1} exit(42)}',
+    'main=()=>{let xs:array<int64 length=2>=[20 22] loop §x in xs {x+=1} exit(42)}',
+    'main=()=>{let text="🙂" let xs=[20 22] loop §cafδ in xs {cafδ+=1} exit(42)}',
+    'main=()=>{let xs=[20 22] loop §x in xs # stored values\n{x+=1} exit(42)}',
 ])
 def test_dewy_mutable_loop_quickfix(tmp_path, marked):
     compiler = os.environ.get('DEWY_CORE_COMPILER')
@@ -519,12 +519,12 @@ def test_dewy_mutable_loop_quickfix(tmp_path, marked):
 
 
 @pytest.mark.parametrize('text', [
-    'main=()=>{const xs=[20 22] loop x in xs {x+=1} return 42}',
-    'const xs=[20 22]\nmain=()=>{loop x in xs {x+=1} return 42}',
-    'main=()=>{const game=[items=[20 22]] loop x in game.items {x+=1} return 42}',
-    'items=()=>[20 22]\nmain=()=>{loop x in items() {x+=1} return 42}',
-    'main=()=>{let xs=[[20 22]] loop x in xs[0] {x+=1} return 42}',
-    'main=()=>{let xs=[20 22] loop x in xs[..] {x+=1} return 42}',
+    'main=()=>{const xs=[20 22] loop x in xs {x+=1} exit(42)}',
+    'const xs=[20 22]\nmain=()=>{loop x in xs {x+=1} exit(42)}',
+    'main=()=>{const game=[items=[20 22]] loop x in game.items {x+=1} exit(42)}',
+    'items=()=>[20 22]\nmain=()=>{loop x in items() {x+=1} exit(42)}',
+    'main=()=>{let xs=[[20 22]] loop x in xs[0] {x+=1} exit(42)}',
+    'main=()=>{let xs=[20 22] loop x in xs[..] {x+=1} exit(42)}',
 ])
 def test_dewy_mutable_loop_quickfix_unsupported(tmp_path, text):
     compiler = os.environ.get('DEWY_CORE_COMPILER')

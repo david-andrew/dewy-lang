@@ -52,9 +52,9 @@ steps=()=>{
     step(0.1)
     $expect world.score =? 1
 }
-main=():>int64=>{
+main=()=>{
     step(0.1)
-    return world.score
+    exit(world.score)
 }
 '''
 
@@ -251,18 +251,18 @@ def test_dewy_quick_fixes(tmp_path):
         return out
 
     try:
-        text = 'double=(x:int64):>int64=>x*2\nmain=():>int64=>{\n    let xs:array<int64>=[1 2]\n    let ys=xs.map(double)\n    return ys[0]\n}\n'
+        text = 'double=(x:int64):>int64=>x*2\nmain=()=>{\n    let xs:array<int64>=[1 2]\n    let ys=xs.map(double)\n    exit(ys[0])\n}\n'
         start = position(text, 'double)')
         assert fixes(text, 1) == [('Write `@double` for the function itself', start, start, '@')]
         fixed = text.replace('map(double)', 'map(@double)')
         assert not [d for d in client.set_text(source.as_uri(), fixed, 2) if d['severity'] == 1]
-        text = 'main=():>int64=>{\n    let s="hello"\n    return if s.starts_with("h") 1 else 0\n}\n'
+        text = 'main=()=>{\n    let s="hello"\n    exit(if s.starts_with("h") 1 else 0)\n}\n'
         assert fixes(text, 3) == [("Change 'starts_with' to 'startswith'", position(text, 'starts_with'),
                                    position(text, 'starts_with', len('starts_with')), 'startswith')]
-        text = 'main=():>int64=>{\n    let xs=[1 2 3]\n    xs.remove(0)\n    return xs[0]\n}\n'
+        text = 'main=()=>{\n    let xs=[1 2 3]\n    xs.remove(0)\n    exit(xs[0])\n}\n'
         assert fixes(text, 4) == [("Change 'remove' to 'pop'", position(text, 'remove'),
                                    position(text, 'remove', len('remove')), 'pop')]
-        text = 'main=():>int64=>{\n    return abss(-1)\n}\n'
+        text = 'main=()=>{\n    exit(abss(-1))\n}\n'
         assert fixes(text, 5)[0][0] == "Change 'abss' to 'abs'"
     finally:
         client.close()
@@ -310,9 +310,9 @@ def test_dewy_completion_contexts(project):
     items = complete(GAME.replace('p"model.dewy"', 'p"lib/§"'), 3, '/')
     assert set(items) == {'extra.dewy'}, items
     assert complete(GAME.replace('dt:float64):>void', 'dt:float64/§):>void'), 4, '/') == {}
-    items = complete(GAME.replace('    step(0.1)\n    return', '    $§\n    return'), 5, '$')
+    items = complete(GAME.replace('    step(0.1)\n    exit', '    $§\n    exit'), 5, '$')
     assert {'assert', 'runtime_assert'} <= set(items), items
-    items = complete(GAME.replace('    step(0.1)\n    return', '    or§\n    return'), 6)
+    items = complete(GAME.replace('    step(0.1)\n    exit', '    or§\n    exit'), 6)
     assert 'or_throw' in items and items['or_throw']['kind'] == 14
     assert 'printl' in items and items['printl']['kind'] != 14
 
@@ -334,7 +334,7 @@ def test_vscode_compiler_discovery(tmp_path):
 
 def test_dewy_block_comments_in_the_editor(tmp_path):
     source = tmp_path / 'main.dewy'
-    text = '#{ hidden=()=>1\n   #{ nested }# also=()=>2 }#\nshown=()=>3\nmain=()=>{\n    #{ ans }# return shown()\n}\n'
+    text = '#{ hidden=()=>1\n   #{ nested }# also=()=>2 }#\nshown=()=>3\nmain=()=>{\n    #{ ans }# exit(shown())\n}\n'
     source.write_text(text)
     client = Client(compiler_path(), tmp_path)
     try:
