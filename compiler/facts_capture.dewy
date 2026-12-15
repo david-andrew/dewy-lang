@@ -2081,7 +2081,15 @@ fc_conv=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
         }
         return a
     }
-    if nodes.ptr[n].aux =? int32(int64(CV.fixed2arr)) {return a}
+    # (a fixed array given as an array keeps its length, which no write changes: `xs.sorted`
+    # of a rest parameter `xs:array<T length=3>` is 3 long. O(1))
+    if nodes.ptr[n].aux =? int32(int64(CV.fixed2arr)) {
+        let ft=fact_type(ntype(CaptureWord(nodes.ptr[n].a)))
+        if a not=? 0 and tkind(ft) =? 'fixed' and fact_projection_find(s a (-1) false) <? 0 and s.projections.length <? FACT_CAP {
+            fact_add_projection(@s FactProjection(a (-1) false fact_constant(@s fixed_len(ft))))
+        }
+        return a
+    }
     if nodes.ptr[n].aux =? int32(int64(CV.arr2fixed)) {
         fact_fixed_check(n @s a)
         if not fact_pure_conversion(n) {fact_forget(@s n 'call')}
