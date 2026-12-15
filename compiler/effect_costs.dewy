@@ -167,9 +167,29 @@ let ec_lb_sym:array<int64>=[]
 let ec_lb_lo:array<int64>=[]
 let ec_lb_hi:array<int64>=[]
 let ec_lb_n:EffectCostsWord=0
-effect_loop_bound_reset=():>void=>{ec_lb_n=0}
+let ec_memo_st:array<int32>=[]
+let ec_memo_ok:array<int8>=[]
+let ec_memo_lo:array<int64>=[]
+let ec_memo_hi:array<int64>=[]
+let ec_memo_gen:int32=0
+ec_memo_bump=():>void=>$unsafe {
+    ec_memo_gen=int32<overflow='wrap'>(int64(ec_memo_gen) + 1)
+    if ec_memo_gen =? int32(0) {
+        if ec_memo_st.length >? 0 {mem_set(ec_memo_st.ptr as ptr<uint8> 0 ec_memo_st.length * 4)}
+        ec_memo_gen=int32(1)
+    }
+}
+effect_loop_bound_reset=():>void=>{
+    ec_lb_n=0
+    ec_memo_bump()
+}
 effect_loop_bound_mark=():>EffectCostsWord=>ec_lb_n
-effect_loop_bound_pop=(saved:EffectCostsWord):>void=>{ec_lb_n=saved}
+effect_loop_bound_pop=(saved:EffectCostsWord):>void=>{
+    if saved <? ec_lb_n {
+        ec_lb_n=saved
+        ec_memo_bump()
+    }
+}
 effect_loop_bound_push=(sym:EffectCostsWord lo:EffectCostsWord hi:EffectCostsWord):>void=>$unsafe {
     if ec_lb_n >=? ec_lb_sym.length {
         let nc:EffectCostsWord=if ec_lb_sym.length >? 0 {ec_lb_sym.length * 2} else {16}
@@ -271,6 +291,31 @@ ec_type_bound=(t0:EffectCostsWord):>[bool EffectCostsWord EffectCostsWord]=>$uns
 }
 ec_eval_bound=(n:EffectCostsWord depth:EffectCostsWord):>[bool EffectCostsWord EffectCostsWord]=>$unsafe {
     if n <=? 0 or depth >? 24 {return [false 0 0]}
+    let g=ec_memo_gen
+    if g not=? int32(0) and n <? ec_memo_st.length and ec_memo_st.ptr[n] =? g {
+        if ec_memo_ok.ptr[n] not=? int8(0) {return [true EffectCostsWord(ec_memo_lo.ptr[n]) EffectCostsWord(ec_memo_hi.ptr[n])]}
+        return [false 0 0]
+    }
+    let res=ec_eval_bound_uncached(n depth)
+    if g not=? int32(0) and (res[0] or depth <=? 12) {
+        if n >=? ec_memo_st.length {
+            let nl:EffectCostsWord=EffectCostsWord(nodes.length)
+            let base:EffectCostsWord=(if n + 1 >? nl {n + 1} else {nl}) + 256
+            let dbl:EffectCostsWord=EffectCostsWord(ec_memo_st.length) * 2
+            let sz:EffectCostsWord=if base >? dbl {base} else {dbl}
+            ec_memo_st.resize(sz)
+            ec_memo_ok.resize(sz)
+            ec_memo_lo.resize(sz)
+            ec_memo_hi.resize(sz)
+        }
+        ec_memo_st.ptr[n]=g
+        ec_memo_ok.ptr[n]=if res[0] {int8(1)} else {int8(0)}
+        ec_memo_lo.ptr[n]=res[1]
+        ec_memo_hi.ptr[n]=res[2]
+    }
+    res
+}
+ec_eval_bound_uncached=(n:EffectCostsWord depth:EffectCostsWord):>[bool EffectCostsWord EffectCostsWord]=>$unsafe {
     let nd=nodes.ptr + n
     let k=nd[0].kind
     if k =? 'int_lit' {

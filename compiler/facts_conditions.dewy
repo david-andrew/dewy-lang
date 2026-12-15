@@ -226,6 +226,36 @@ fact_cond_bound_guard=(n0:ConditionWord @s:FactState sense0:bool membership_owne
     [0 0]
 }
 
+# Match a pure equality predicate (`x =? const` when eq_sense, or `x not=? const` when not eq_sense)
+# where x is any pure expression (ident, field, or index). On the join arm, (x != c) U (x == c & ...)
+# always hulls back to the entry state S0 regardless of what leaves[1..] reads.
+fact_cond_eq_no_join=(n0:ConditionWord eq_sense:bool membership_owner:bool):>bool=>$unsafe {
+    let n=n0
+    let sgn=eq_sense
+    loop nodes.ptr[n].kind =? 'not_' {
+        if membership_owner and string_set_tests.has(n) {return false}
+        n=ConditionWord(nodes.ptr[n].a)
+        sgn=not sgn
+    }
+    if membership_owner and string_set_tests.has(n) {return false}
+    let nd=nodes.ptr + n
+    if nd[0].kind not=? 'binary' or (nd[0].aux not=? 0 and nd[0].aux not=? 2) {return false}
+    let op=node_op(nd[0].op_ext)
+    if not ((op =? int32(69) and sgn) or (op =? int32(70) and not sgn)) {return false}
+    let a=ConditionWord(nd[0].a)
+    let b=ConditionWord(nd[0].b)
+    loop nodes.ptr[a].kind =? 'conv' and nodes.ptr[a].aux not=? int32(int64(CV.refinement)) {a=ConditionWord(nodes.ptr[a].a)}
+    loop nodes.ptr[b].kind =? 'conv' and nodes.ptr[b].aux not=? int32(int64(CV.refinement)) {b=ConditionWord(nodes.ptr[b].a)}
+    let ak=nodes.ptr[a].kind
+    let bk=nodes.ptr[b].kind
+    let a_const=ak =? 'int_lit' or ak =? 'bool_lit' or ak =? 'dotname' or ak =? 'none_lit' or (ak =? 'str_lit' and nodes.ptr[a].aux =? 0 and nodes.ptr[a].nlist =? 0) or (ak =? 'call' and nodes.ptr[a].aux =? 3 and nkids(a) =? 0)
+    let b_const=bk =? 'int_lit' or bk =? 'bool_lit' or bk =? 'dotname' or bk =? 'none_lit' or (bk =? 'str_lit' and nodes.ptr[b].aux =? 0 and nodes.ptr[b].nlist =? 0) or (bk =? 'call' and nodes.ptr[b].aux =? 3 and nkids(b) =? 0)
+    let target:ConditionWord=if b_const and not a_const {a} else if a_const and not b_const {b} else {0}
+    if target <=? 0 {return false}
+    let budget:ConditionWord=32
+    fact_cond_pure_no_var2(target 0 0 0 false membership_owner @budget)
+}
+
 fact_cond_pure_no_var=(n:ConditionWord sym0:ConditionWord fld0:ConditionWord membership_owner:bool @budget:ConditionWord):>bool=>$unsafe {
     fact_cond_pure_no_var2(n sym0 fld0 0 false membership_owner @budget)
 }
@@ -368,6 +398,12 @@ fact_cond_and_or=(n:ConditionWord is_and:bool @state:FactState @other:FactState 
                         loop li in [ConditionWord(1)..leaves.length) {
                             if not fact_cond_pure_no_var2(leaves.ptr[li] bg[0] 0 bg[1] true membership_owner @cb) {ok=false; break}
                         }
+                    } else if state.conditional.length =? 0 and fact_cond_eq_no_join(leaves.ptr[0] sense membership_owner) {
+                        let cb:ConditionWord=96
+                        ok=true
+                        loop li in [ConditionWord(1)..leaves.length) {
+                            if not fact_cond_pure_no_var2(leaves.ptr[li] 0 0 0 false membership_owner @cb) {ok=false; break}
+                        }
                     }
                 }
                 if ok {
@@ -492,6 +528,12 @@ fact_cond_and_or=(n:ConditionWord is_and:bool @state:FactState @other:FactState 
                     ok=true
                     loop li in [ConditionWord(1)..leaves.length) {
                         if not fact_cond_pure_no_var2(leaves.ptr[li] bg[0] 0 bg[1] true membership_owner @cb) {ok=false; break}
+                    }
+                } else if state.conditional.length =? 0 and fact_cond_eq_no_join(leaves.ptr[0] (not sense) membership_owner) {
+                    let cb:ConditionWord=96
+                    ok=true
+                    loop li in [ConditionWord(1)..leaves.length) {
+                        if not fact_cond_pure_no_var2(leaves.ptr[li] 0 0 0 false membership_owner @cb) {ok=false; break}
                     }
                 }
             }

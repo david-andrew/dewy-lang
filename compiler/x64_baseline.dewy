@@ -375,94 +375,121 @@ bl_set_pos_slow=(src_pos:BlWord line_num:BlWord):>void=>$unsafe {
     }
 }
 
+bl_set_pos_file_miss=(src_pos:BlWord):>void=>$unsafe {
+    if src_pos <? -999999 {bl_set_pos_file_miss(0); return}
+    let line_num=bl_ls_file_slow(src_pos)
+    let ih=bl_irpos_hdr
+    if bl_pos_lim >? 0 {
+        let len=ih[1]
+        let lh=bl_lrow_hdr
+        let n=lh[1]
+        if len <? bl_pos_lim and n + 2 <=? lh[2] {
+            ih[1]=len + 1
+            let ip=ih + 3
+            ip[len]=src_pos
+            let ilh=bl_irline_hdr
+            ilh[1]=len + 1
+            let ilp=ilh + 3
+            ilp[len]=line_num
+            ir_pos=len
+            row_pos=len
+            lh[1]=n + 2
+            let lp=lh + 3
+            lp[n]=x_hdr[1]
+            lp[n + 1]=len
+            return
+        }
+    }
+    bl_set_pos_slow(src_pos  line_num)
+}
+
 bl_set_pos_miss=(src_pos:BlWord):>void=>$unsafe {
     if src_pos <? -999999 {bl_set_pos_miss(0); return}
     let off:BlWord=src_pos - bl_ls_base
-    let line_num:BlWord=0
-    if uint64<overflow='wrap'>(off) <? uint64<overflow='wrap'>(bl_ls_hieof) {
-        let ls_p=bl_ls_p
-        let ls_n=bl_ls_n
-        let li=bl_ls_li
-        let l_lo:BlWord=0
-        let l_hi:BlWord=0
-        let lo0=BlWord(ls_p[li])
-        if off >=? lo0 {
-            if li + 1 >=? ls_n {
+    if uint64<overflow='wrap'>(off) >=? uint64<overflow='wrap'>(bl_ls_hieof) {
+        bl_set_pos_file_miss(src_pos)
+        return
+    }
+    let ls_p=bl_ls_p
+    let ls_n=bl_ls_n
+    let li=bl_ls_li
+    let l_lo:BlWord=0
+    let l_hi:BlWord=0
+    let lo0=BlWord(ls_p[li])
+    if off >=? lo0 {
+        if li + 1 >=? ls_n {
+            l_lo=lo0
+            l_hi=bl_ls_hieof
+        } else {
+            let lo1=BlWord(ls_p[li + 1])
+            if off <? lo1 {
                 l_lo=lo0
-                l_hi=bl_ls_hieof
+                l_hi=lo1
             } else {
-                let lo1=BlWord(ls_p[li + 1])
-                if off <? lo1 {
-                    l_lo=lo0
-                    l_hi=lo1
+                let hi1:BlWord=if li + 2 <? ls_n {BlWord(ls_p[li + 2])} else {bl_ls_hieof}
+                if off <? hi1 {
+                    li=li + 1
+                    l_lo=lo1
+                    l_hi=hi1
                 } else {
-                    let hi1:BlWord=if li + 2 <? ls_n {BlWord(ls_p[li + 2])} else {bl_ls_hieof}
-                    if off <? hi1 {
-                        li=li + 1
-                        l_lo=lo1
-                        l_hi=hi1
+                    let hi2:BlWord=if li + 3 <? ls_n {BlWord(ls_p[li + 3])} else {bl_ls_hieof}
+                    if off <? hi2 {
+                        li=li + 2
+                        l_lo=hi1
+                        l_hi=hi2
                     } else {
-                        let hi2:BlWord=if li + 3 <? ls_n {BlWord(ls_p[li + 3])} else {bl_ls_hieof}
-                        if off <? hi2 {
-                            li=li + 2
-                            l_lo=hi1
-                            l_hi=hi2
-                        } else {
-                            let b_lo:BlWord=li + 3
-                            let step:BlWord=2
-                            let b_hi:BlWord=b_lo + step
-                            loop b_hi <? ls_n and BlWord(ls_p[b_hi]) <=? off {
-                                b_lo=b_hi
-                                step=step << 1
-                                b_hi=b_lo + step
-                            }
-                            if b_hi >? ls_n {b_hi=ls_n}
-                            loop b_lo + 1 <? b_hi {
-                                let mid:BlWord=(b_lo + b_hi) >> 1
-                                if BlWord(ls_p[mid]) <=? off {b_lo=mid} else {b_hi=mid}
-                            }
-                            li=b_lo
-                            l_lo=BlWord(ls_p[li])
-                            l_hi=if li + 1 <? ls_n {BlWord(ls_p[li + 1])} else {bl_ls_hieof}
+                        let b_lo:BlWord=li + 3
+                        let step:BlWord=2
+                        let b_hi:BlWord=b_lo + step
+                        loop b_hi <? ls_n and BlWord(ls_p[b_hi]) <=? off {
+                            b_lo=b_hi
+                            step=step << 1
+                            b_hi=b_lo + step
                         }
+                        if b_hi >? ls_n {b_hi=ls_n}
+                        loop b_lo + 1 <? b_hi {
+                            let mid:BlWord=(b_lo + b_hi) >> 1
+                            if BlWord(ls_p[mid]) <=? off {b_lo=mid} else {b_hi=mid}
+                        }
+                        li=b_lo
+                        l_lo=BlWord(ls_p[li])
+                        l_hi=if li + 1 <? ls_n {BlWord(ls_p[li + 1])} else {bl_ls_hieof}
                     }
                 }
             }
-        } else if li >? 0 {
-            let prev_lo=BlWord(ls_p[li - 1])
-            if off >=? prev_lo {
-                li=li - 1
-                l_lo=prev_lo
-                l_hi=lo0
-            } else {
-                let b_hi:BlWord=li - 1
-                let step:BlWord=2
-                let b_lo:BlWord=b_hi - step
-                loop b_lo >? 0 and BlWord(ls_p[b_lo]) >? off {
-                    b_hi=b_lo
-                    step=step << 1
-                    b_lo=b_hi - step
-                }
-                if b_lo <? 0 {b_lo=0}
-                loop b_lo + 1 <? b_hi {
-                    let mid:BlWord=(b_lo + b_hi) >> 1
-                    if BlWord(ls_p[mid]) <=? off {b_lo=mid} else {b_hi=mid}
-                }
-                li=b_lo
-                l_lo=BlWord(ls_p[li])
-                l_hi=BlWord(ls_p[li + 1])
-            }
-        } else {
-            l_lo=lo0
-            l_hi=if ls_n >? 1 {BlWord(ls_p[1])} else {bl_ls_hieof}
         }
-        bl_ls_li=li
-        bl_line_lo=bl_ls_base + l_lo
-        bl_line_span=uint64<overflow='wrap'>(l_hi - l_lo)
-        line_num=li + 1
+    } else if li >? 0 {
+        let prev_lo=BlWord(ls_p[li - 1])
+        if off >=? prev_lo {
+            li=li - 1
+            l_lo=prev_lo
+            l_hi=lo0
+        } else {
+            let b_hi:BlWord=li - 1
+            let step:BlWord=2
+            let b_lo:BlWord=b_hi - step
+            loop b_lo >? 0 and BlWord(ls_p[b_lo]) >? off {
+                b_hi=b_lo
+                step=step << 1
+                b_lo=b_hi - step
+            }
+            if b_lo <? 0 {b_lo=0}
+            loop b_lo + 1 <? b_hi {
+                let mid:BlWord=(b_lo + b_hi) >> 1
+                if BlWord(ls_p[mid]) <=? off {b_lo=mid} else {b_hi=mid}
+            }
+            li=b_lo
+            l_lo=BlWord(ls_p[li])
+            l_hi=BlWord(ls_p[li + 1])
+        }
     } else {
-        line_num=bl_ls_file_slow(src_pos)
+        l_lo=lo0
+        l_hi=if ls_n >? 1 {BlWord(ls_p[1])} else {bl_ls_hieof}
     }
+    bl_ls_li=li
+    bl_line_lo=bl_ls_base + l_lo
+    bl_line_span=uint64<overflow='wrap'>(l_hi - l_lo)
+    let line_num:BlWord=li + 1
     let ih=bl_irpos_hdr
     if bl_pos_lim >? 0 {
         let len=ih[1]
