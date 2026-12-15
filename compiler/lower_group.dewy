@@ -13,7 +13,7 @@ from p"checked_expression_nodes.dewy" import (mk_ident_local)
 from p"refine_metadata.dewy" import (str_set_of)
 from p"lower_primitives.dewy" import (const_ro_has const_ro_off rt_const rt_global rt_global_word bounds_check call_eval_order data_writable e_call_nr e_call_nr1 e_call_nr2 e_call_nr3 e_call_nr4 e_daddr e_faddr e_gaddr fixed_index_domain fmt_field global_addr_off inst_mutmask json_field json_key lf_helper lf_of_inst lit loc_data loc_str null_check rt set_text_table set_word_moved str_data str_data_id tuple_off union_remap_table)
 from p"lower_closures.dewy" import (closure_env_shareable closure_scalar_environment closure_size drop_stack_closure env_layout partial_layout spawn_body spawn_owned_capture stack_closure_local stack_closure_target)
-from p"lower_scalars.dewy" import (all_const byte_eq_type byte_offset_plain const_array f2i_i32 float_op gen_eq gen_match_lookup gen_value_dotname gen_value_float_lit gen_value_int_lit gen_value_none_lit int_op is_plain_ctor is_slice math_int_guard negate_cmp never_after never_value pat_int positive_modulus range_cmp range_tail same_range_read saturate_binary saturate_shift sdiv_wrap stepped_done text_source vec_comps wide_shift)
+from p"lower_scalars.dewy" import (all_const byte_eq_type byte_offset_plain const_array f2i_i32 float_op gen_eq gen_match_lookup gen_value_dotname gen_value_float_lit gen_value_int_lit gen_value_none_lit int_op is_plain_ctor is_slice math_int_guard negate_cmp never_after never_value pat_int positive_modulus range_cmp range_tail same_range_local same_range_read saturate_binary saturate_shift sdiv_wrap stepped_done text_source vec_comps wide_shift)
 from p"lower_views.dewy" import (bounded_open_for declared_in_scope fixed_path_of fp_end held_encode_addr held_opt_reg is_forced_fresh_array is_uniq_array plain_read reserve_comprehension simple_cond uq_end)
 from p"type_refinement.dewy" import (tr_compact_seen)
 from p"lower_storage.dewy" import (V arr_len arr_unique arr_unique_val bit_decode_val bit_encode_val bit_read_inline bit_write_inline blk borrow box_put box_val boxed_field_of br_to brif_to build_slot cell_place copy_at drop_at drop_held els endc enter_cond field_place field_store_type field_val_addr finish_call freeze_scalar hdr_load hdr_store iff is_shared leave_cond load_val lop new_cell new_temp norm opt_has opt_value own owner_array_from_fixed place_addr place_storage_type read_place reg_temp_slot reg_temp_vreg release release_arg_snapshots result_from_slot ret_vt retain retain_elems scope_add_local scope_push st_rc_only stmt_begin stmt_end store_field store_type store_val vc vt_of write_place zero_declare zero_note zero_val)
@@ -5567,6 +5567,125 @@ gen_not=(e:LGWord):>LGWord=>$unsafe {
     }
     return e_bin('xor' VI value e_iconst(1))
 }
+same_str_read=(a:LGWord b:LGWord):>bool=>$unsafe {
+    if same_range_read(a b) {return true}
+    if nodes.ptr[a].kind =? 'field' and nodes.ptr[b].kind =? 'field' and nodes.ptr[a].aux =? nodes.ptr[b].aux and nodes.ptr[a].sym =? nodes.ptr[b].sym and nodes.ptr[a].name =? nodes.ptr[b].name {
+        return same_range_local(LGWord(nodes.ptr[a].a) LGWord(nodes.ptr[b].a))
+    }
+    false
+}
+extract_str_byte_cmp=(e:LGWord want_eq:bool):>[int64 int64]=>$unsafe {
+    let nd=nodes.ptr + e
+    if nd[0].kind not=? 'binary' or nd[0].aux not=? 2 {return [0 -1]}
+    let op=cx_token_values.ptr[LGWord(node_op(nd[0].op_ext))]
+    if want_eq {
+        if op not=? 'eq' {return [0 -1]}
+    } else {
+        if op not=? 'ne' {return [0 -1]}
+    }
+    if (exact_lower_active and exact_has_node(e)) or secret_compares.get(e) not=? none {return [0 -1]}
+    let a=LGWord(nd[0].a)
+    let b=LGWord(nd[0].b)
+    let lit_b=nodes.ptr[b].kind =? 'str_lit' and nodes.ptr[b].aux =? 0
+    let lit_a=not lit_b and nodes.ptr[a].kind =? 'str_lit' and nodes.ptr[a].aux =? 0
+    if not lit_b and not lit_a {return [0 -1]}
+    let lnode=if lit_b {b} else {a}
+    let vnode=if lit_b {a} else {b}
+    let text=name_of(LGWord(node_sval(nodes.ptr[lnode].op_ext)))
+    let tb=text as array<uint8>
+    if tb.length not=? 1 {return [0 -1]}
+    [vnode int64(tb.ptr[0])]
+}
+collect_str_byte_chain=(e:LGWord want_eq:bool @first_v:int64 @bytes:array<int64>):>bool=>$unsafe {
+    let ek=nodes.ptr[e].kind
+    if (want_eq and ek =? 'or_') or (not want_eq and ek =? 'and_') {
+        if not collect_str_byte_chain(LGWord(nodes.ptr[e].a) want_eq @first_v @bytes) {return false}
+        return collect_str_byte_chain(LGWord(nodes.ptr[e].b) want_eq @first_v @bytes)
+    }
+    let [vn bv]=extract_str_byte_cmp(e want_eq)
+    if vn =? 0 {return false}
+    if first_v =? 0 {
+        first_v=vn
+    } else if not same_str_read(first_v vn) {
+        return false
+    }
+    bytes.push(bv)
+    true
+}
+jump_str_set_branch=(e:LGWord level:LGWord jump_on_true:bool):>bool=>$unsafe {
+    if not opt_release or dbg_on {return false}
+    let k=nodes.ptr[e].kind
+    if k not=? 'or_' and k not=? 'and_' {return false}
+    let want_eq=k =? 'or_'
+    let first_v:int64=0
+    let bytes:array<int64>=[]
+    if not collect_str_byte_chain(e want_eq @first_v @bytes) {return false}
+    let nb=bytes.length
+    if nb <? 2 or nb >? 32 {return false}
+    stmt_begin();
+    let va=gen_borrowed(first_v).v
+    if tl_values.length not=? tl_items.ptr[tl_items.length - 1] {
+        # Rare temporary base: clean up and fall back to normal lowering
+        stmt_end();
+        return false
+    }
+    stmt_end();
+    # Effective condition: `in_set` is true iff va != null && va.len == 1 && va[0] in bytes.
+    # For `or_` (`s == c1 || ...`): cond == in_set.
+    # For `and_` (`s != c1 && ...`): cond == !in_set.
+    let jump_in=want_eq =? jump_on_true
+    let min_b:int64=bytes.ptr[0]
+    let max_b:int64=min_b
+    loop i in [1..nb) {
+        let bv=bytes.ptr[i]
+        if bv <? min_b {min_b=bv}
+        if bv >? max_b {max_b=bv}
+    }
+    let span=max_b - min_b
+    let use_mask=nb >=? 3 and span <? 64
+    let mask:uint64=0
+    if use_mask {
+        loop i in [0..nb) {
+            let sh=bytes.ptr[i] - min_b
+            if sh >=? 0 and sh <? 64 {mask |= (uint64(1) << uint64(sh))}
+        }
+    }
+    if not jump_in {
+        # Jump to `level` when NOT in_set.
+        brif_to(e_bin('eq' VI va e_iconst(0)) level);
+        brif_to(e_bin('ne' VI hdr_load(va 8) e_iconst(1)) level);
+        let b=e_load(VI va 24 1)
+        if use_mask {
+            let d=if min_b not=? 0 {e_bin('sub' VI b e_iconst(min_b))} else {b}
+            brif_to(e_bin('gtu' VI d e_iconst(span)) level);
+            let bit=e_bin('and_' VI e_bin('shru' VI e_iconst(int64<overflow='wrap'>(mask)) d) e_iconst(1))
+            brif_to(e_bin('eq' VI bit e_iconst(0)) level);
+        } else {
+            blk();
+            let hit=ctl
+            loop i in [0..nb - 1) {brif_to(e_bin('eq' VI b e_iconst(bytes.ptr[i])) hit);}
+            brif_to(e_bin('ne' VI b e_iconst(bytes.ptr[nb - 1])) level);
+            endc();
+        }
+    } else {
+        # Jump to `level` when IN in_set.
+        blk();
+        let skip=ctl
+        brif_to(e_bin('eq' VI va e_iconst(0)) skip);
+        brif_to(e_bin('ne' VI hdr_load(va 8) e_iconst(1)) skip);
+        let b=e_load(VI va 24 1)
+        if use_mask {
+            let d=if min_b not=? 0 {e_bin('sub' VI b e_iconst(min_b))} else {b}
+            brif_to(e_bin('gtu' VI d e_iconst(span)) skip);
+            let bit=e_bin('and_' VI e_bin('shru' VI e_iconst(int64<overflow='wrap'>(mask)) d) e_iconst(1))
+            brif_to(e_bin('ne' VI bit e_iconst(0)) level);
+        } else {
+            loop i in [0..nb) {brif_to(e_bin('eq' VI b e_iconst(bytes.ptr[i])) level);}
+        }
+        endc();
+    }
+    true
+}
 jump_str_lit_branch=(e:LGWord level:LGWord jump_on_true:bool):>bool=>$unsafe {
     if not opt_release or (exact_lower_active and exact_has_node(e)) {return false}
     let nd=nodes.ptr + e
@@ -5724,6 +5843,7 @@ jump_if_false=(e:LGWord level:LGWord):>void=>$unsafe {
         return
     }
     if k =? 'and_' {
+        if jump_str_set_branch(e level false) {return}
         let ea=LGWord(nodes.ptr[e].a)
         jump_if_false(ea level);
         let eak=nodes.ptr[ea].kind
@@ -5741,6 +5861,7 @@ jump_if_false=(e:LGWord level:LGWord):>void=>$unsafe {
         return
     }
     if k =? 'or_' {
+        if jump_str_set_branch(e level false) {return}
         blk();
         let t=ctl
         jump_if_true(LGWord(nodes.ptr[e].a) t);
@@ -5782,11 +5903,13 @@ jump_if_true=(e:LGWord level:LGWord):>void=>$unsafe {
         return
     }
     if k =? 'or_' {
+        if jump_str_set_branch(e level true) {return}
         jump_if_true(LGWord(nodes.ptr[e].a) level);
         jump_if_true(LGWord(nodes.ptr[e].b) level);
         return
     }
     if k =? 'and_' {
+        if jump_str_set_branch(e level true) {return}
         blk();
         let f=ctl
         let ea=LGWord(nodes.ptr[e].a)
@@ -6186,6 +6309,101 @@ lg_const_cond=(c:LGWord):>LGWord=>$unsafe {
     }
     -1
 }
+extract_str_lit_eq=(e:LGWord):>[int64 string]=>$unsafe {
+    let nd=nodes.ptr + e
+    if nd[0].kind not=? 'binary' or nd[0].aux not=? 2 {return [0 ""]}
+    let op=cx_token_values.ptr[LGWord(node_op(nd[0].op_ext))]
+    if op not=? 'eq' {return [0 ""]}
+    if (exact_lower_active and exact_has_node(e)) or secret_compares.get(e) not=? none {return [0 ""]}
+    let a=LGWord(nd[0].a)
+    let b=LGWord(nd[0].b)
+    let lit_b=nodes.ptr[b].kind =? 'str_lit' and nodes.ptr[b].aux =? 0
+    let lit_a=not lit_b and nodes.ptr[a].kind =? 'str_lit' and nodes.ptr[a].aux =? 0
+    if not lit_b and not lit_a {return [0 ""]}
+    let lnode=if lit_b {b} else {a}
+    let vnode=if lit_b {a} else {b}
+    let vk=nodes.ptr[vnode].kind
+    if vk not=? 'ident' and vk not=? 'field' {return [0 ""]}
+    if not same_str_read(vnode vnode) {return [0 ""]}
+    let text=name_of(LGWord(node_sval(nodes.ptr[lnode].op_ext)))
+    let n=(text as array<uint8>).length
+    if n <? 1 or n >? 16 {return [0 ""]}
+    [vnode text]
+}
+try_gen_str_lit_if_chain=(e0:LGWord):>bool=>$unsafe {
+    if not opt_release or dbg_on or eg_active {return false}
+    let [v0 t0]=extract_str_lit_eq(LGWord(nodes.ptr[e0].a))
+    if v0 =? 0 {return false}
+    let arms_t:array<string>=[t0]
+    let arms_b:array<int64>=[LGWord(nodes.ptr[e0].b)]
+    let all1=(t0 as array<uint8>).length =? 1
+    let cur_else=LGWord(nodes.ptr[e0].c)
+    loop cur_else not=? 0 and arms_b.length <? 32 {
+        let nxt:LGWord=0
+        if nodes.ptr[cur_else].kind =? 'if_' {nxt=cur_else}
+        else if nodes.ptr[cur_else].kind =? 'block' and nkids(cur_else) =? 1 and nodes.ptr[kid(cur_else 0)].kind =? 'if_' {nxt=kid(cur_else 0)}
+        if nxt =? 0 {break}
+        let [vn tn]=extract_str_lit_eq(LGWord(nodes.ptr[nxt].a))
+        if vn =? 0 or not same_str_read(v0 vn) {break}
+        arms_t.push(tn)
+        arms_b.push(LGWord(nodes.ptr[nxt].b))
+        if (tn as array<uint8>).length not=? 1 {all1=false}
+        cur_else=LGWord(nodes.ptr[nxt].c)
+    }
+    if arms_b.length <? 3 {return false}
+    stmt_begin();
+    let va=gen_borrowed(v0).v
+    if tl_values.length not=? tl_items.ptr[tl_items.length - 1] {
+        stmt_end();
+        return false
+    }
+    stmt_end();
+    blk();
+    let end_level=ctl
+    blk();
+    let else_level=ctl
+    brif_to(e_bin('eq' VI va e_iconst(0)) else_level);
+    let slen=hdr_load(va 8)
+    enter_cond();
+    if all1 {
+        brif_to(e_bin('ne' VI slen e_iconst(1)) else_level);
+        let b=e_load(VI va 24 1)
+        loop i in [0..arms_b.length) {
+            let cb=int64((arms_t[i] as array<uint8>).ptr[0])
+            blk();
+            let skip=ctl
+            brif_to(e_bin('ne' VI b e_iconst(cb)) skip);
+            scope_push();
+            gen_block_stmts_popping(arms_b[i]);
+            scope_pop();
+            br_to(end_level);
+            endc();
+        }
+    } else {
+        loop i in [0..arms_b.length) {
+            let txt=arms_t[i]
+            let n=(txt as array<uint8>).length
+            blk();
+            let skip=ctl
+            brif_to(e_bin('ne' VI slen e_iconst(n)) skip);
+            brif_to(gen_str_bytes_cmp(va 24 txt false) skip);
+            scope_push();
+            gen_block_stmts_popping(arms_b[i]);
+            scope_pop();
+            br_to(end_level);
+            endc();
+        }
+    }
+    endc();
+    if cur_else not=? 0 {
+        scope_push();
+        gen_block_stmts_popping(cur_else);
+        scope_pop();
+    }
+    leave_cond();
+    endc();
+    true
+}
 gen_if=(e:LGWord t:LGWord):>Val=>$unsafe {
     let val=vc(t) not=? VC_VOID and t not=? T_NEVER and not has_flag(e NF_STMT)
     let c0=LGWord(nodes.ptr[e].a)
@@ -6222,6 +6440,7 @@ gen_if=(e:LGWord t:LGWord):>Val=>$unsafe {
     }
     if not val {
         let ck0=nodes.ptr[c0].kind
+        if ck0 =? 'binary' and nodes.ptr[c0].aux =? 2 and nodes.ptr[e].c not=? 0 and try_gen_str_lit_if_chain(e) {return V(-1 false)}
         if (ck0 =? 'call' or ((ck0 =? 'istype' or (ck0 =? 'binary' and node_aux2(nodes.ptr[c0].op_ext) not=? 0) or ck0 =? 'not_') and (nodes.ptr[LGWord(nodes.ptr[c0].a)].kind =? 'call' or nodes.ptr[LGWord(nodes.ptr[c0].a)].kind =? 'istype'))) and try_gen_map_insert_if_absent(e) {return V(-1 false)}
     }
     let has_else=nodes.ptr[e].c not=? 0

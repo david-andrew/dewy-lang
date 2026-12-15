@@ -380,9 +380,13 @@ __dewy_string_slice = (s: str, lo: int, hi: int, inclusive: bool, has_stop: bool
     s[start_byte..end_byte)
 
 __dewy_string_slice_at = (s: str, lo: int, hi: int, inclusive: bool, has_stop: bool, cache: *int) -> str:
-    if lo < 0 or has_stop and (hi < 0 and not (inclusive and hi == -1) or inclusive and hi == 9223372036854775807): panic("string slice out of bounds")
-    stop = if has_stop and inclusive: hi + 1 else: hi
-    if has_stop and lo > stop: panic("string slice out of bounds")
+    stop = hi
+    if has_stop:
+        if inclusive:
+            if hi == 9223372036854775807: panic("string slice out of bounds")
+            stop = hi + 1
+        if lo < 0 or lo > stop: panic("string slice out of bounds")
+    else if lo < 0: panic("string slice out of bounds")
     n = len(s); p = data(s)
     cg = cache[0]; cb = cache[1]
     if lo < cg: cg = 0; cb = 0
@@ -391,10 +395,11 @@ __dewy_string_slice_at = (s: str, lo: int, hi: int, inclusive: bool, has_stop: b
     end_try = cb + (target - cg)
     if end_try <= n and (end_try == n or p[end_try] < 128):
         i = cb
-        loop i + 8 <= end_try:
-            w = ((p + i) as *u64)[0]; cr = w xor 0x0d0d0d0d0d0d0d0d
-            if w & 0x8080808080808080 != 0 or (cr - 0x0101010101010101) & (cr xor 0xffffffffffffffff) & 0x8080808080808080 != 0: break
-            i += 8
+        if i + 8 <= end_try:
+            loop i + 8 <= end_try:
+                w = ((p + i) as *u64)[0]; cr = w xor 0x0d0d0d0d0d0d0d0d
+                if w & 0x8080808080808080 != 0 or (cr - 0x0101010101010101) & (cr xor 0xffffffffffffffff) & 0x8080808080808080 != 0: break
+                i += 8
         loop i < end_try:
             b = int(p[i])
             if b >= 128 or b == 13: break
@@ -403,8 +408,13 @@ __dewy_string_slice_at = (s: str, lo: int, hi: int, inclusive: bool, has_stop: b
             start_byte = cb + (lo - cg)
             end_byte = if has_stop: end_try else: n
             cache[0] = target; cache[1] = end_try
-            if end_byte - start_byte == 1 and p[start_byte] < 128: return __ascii_char(int(p[start_byte]))
-            return s[start_byte..end_byte)
+            m = end_byte - start_byte
+            if m == 1 and p[start_byte] < 128: return __ascii_char(int(p[start_byte]))
+            if m == 0: return ""
+            if m == n: return s
+            q = __str_new(m)
+            mem_copy(q + 24, p + start_byte, m)
+            return q as str
     start_byte = if lo == cg: cb else: __grapheme_seek(s, lo, cb, cg)
     if start_byte < 0: panic("string slice out of bounds")
     end_byte = if not has_stop: n else if stop == lo: start_byte else: __grapheme_seek(s, stop, start_byte, lo)

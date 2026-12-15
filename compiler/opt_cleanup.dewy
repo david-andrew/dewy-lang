@@ -2148,7 +2148,7 @@ opt_dead_rc_elide=():>bool=>$unsafe {
     let stk=drc_stk.ptr
     let fk=drc_f_kind.ptr
     let ff=drc_f_flags.ptr
-    mem_set(st 0 ncand)
+    mem_set(st 3 ncand)
     let depth:OptWord=0
     let reach=true
     i=0
@@ -2190,14 +2190,9 @@ opt_dead_rc_elide=():>bool=>$unsafe {
         }
         if op =? 'loop' {
             if depth >=? max_depth {return false}
-            if reach {
-                loop c in [OptWord(0)..ncand) {
-                    if st[c] =? uint8(2) {gok[OptWord(cgrp[c])]=uint8(0)}
-                    st[c]=uint8(3)
-                }
-            }
+            if reach {mem_copy(stk + depth * stride st ncand)}
             fk[depth]=uint8(1)
-            ff[depth]=uint8(0)
+            ff[depth]=if reach {uint8(1)} else {uint8(0)}
             depth += 1
             i += 1
             continue
@@ -2238,12 +2233,7 @@ opt_dead_rc_elide=():>bool=>$unsafe {
                     else {mem_copy(st ep ncand); reach=true}
                 }
             } else if k =? uint8(1) {
-                if reach {
-                    loop c in [OptWord(0)..ncand) {
-                        if st[c] =? uint8(2) {gok[OptWord(cgrp[c])]=uint8(0)}
-                        st[c]=uint8(3)
-                    }
-                }
+                # loop fallthrough exits the loop; state continues directly
             } else {
                 let has_else=(fl & 4) not=? 0
                 if not has_else {
@@ -2269,8 +2259,13 @@ opt_dead_rc_elide=():>bool=>$unsafe {
             let td=depth - 1 - OptWord(ins[0].imm)
             if td <? 0 or td >=? depth {return false}
             if fk[td] =? uint8(1) {
+                let ep=stk + td * stride
                 loop c in [OptWord(0)..ncand) {
-                    if st[c] =? uint8(2) {gok[OptWord(cgrp[c])]=uint8(0)}
+                    let sv=st[c]
+                    let ev=ep[c]
+                    if sv not=? ev and not (ev =? uint8(3) and sv not=? uint8(2) and sv not=? uint8(5)) {
+                        gok[OptWord(cgrp[c])]=uint8(0)
+                    }
                 }
             } else {
                 let ep=stk + td * stride + ncand * 2
@@ -2347,7 +2342,7 @@ opt_dead_rc_elide=():>bool=>$unsafe {
                             } else if st[cs] =? uint8(0) or st[cs] =? uint8(1) or st[cs] =? uint8(2) {
                                 let sv=st[cs]
                                 st[cd]=sv
-                                if sv =? uint8(2) {st[cs]=uint8(4)}
+                                if sv =? uint8(2) {st[cs]=uint8(3)}
                             } else {
                                 gok[g]=uint8(0)
                             }

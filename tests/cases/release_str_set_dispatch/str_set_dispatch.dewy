@@ -1,0 +1,108 @@
+Tok:type = [kind:string text:string num:int64]
+
+is_op2 = (s:string):>bool => s =? "+" or s =? "-"
+is_op_mask = (s:string):>bool => s =? "+" or s =? "-" or s =? "*" or s =? "/" or s =? "^" or s =? "(" or s =? ")"
+is_op_wide = (s:string):>bool => s =? "\t" or s =? " " or s =? "~"
+not_op2 = (s:string):>bool => s not=? "+" and s not=? "-"
+not_op_mask = (s:string):>bool => s not=? "+" and s not=? "-" and s not=? "*" and s not=? "/" and s not=? "^"
+not_op_wide = (s:string):>bool => s not=? "\t" and s not=? " " and s not=? "~"
+
+dispatch_1byte = (s:string):>int64 => {
+    let r:int64 = 0
+    if s =? "+" { r = 1 }
+    else if s =? "-" { r = 2 }
+    else if s =? "*" { r = 3 }
+    else if s =? "/" { r = 4 }
+    else if s =? "^" { r = 5 }
+    else { r = -1 }
+    r
+}
+
+dispatch_mixed = (t:Tok):>int64 => {
+    let r:int64 = 0
+    if t.kind =? "num" { r = t.num }
+    else if t.kind =? "+" { r = 100 }
+    else if t.kind =? "-" { r = 200 }
+    else if t.kind =? "eof" { r = 999 }
+    else { r = -9 }
+    r
+}
+
+dispatch_mutate = (s0:string):>string => {
+    let s = s0
+    if s =? "a" { s = "A" }
+    else if s =? "b" { s = "B" }
+    else if s =? "c" { s = "C" }
+    else { s = "X" }
+    s
+}
+
+loop_dead_rc = (toks:array<Tok>):>string => {
+    let sum:int64 = 0
+    let last_kept = "init"
+    let i:int64 = 0
+    loop i <? toks.length {
+        let t = toks[i]
+        if t.kind =? "+" or t.kind =? "-" or t.kind =? "*" {
+            sum += t.num
+        } else if t.kind =? "keep" {
+            last_kept = t.text
+            sum += t.num
+        }
+        i += 1
+    }
+    "{sum}:{last_kept}"
+}
+
+test_slice_at = (src:string):>string => {
+    $runtime_checks
+    let out = ""
+    let starts = [0 1 2 10 15 17 20 0 2]
+    let stops = [1 1 5 14 17 27 25 0 2]
+    let k:int64 = 0
+    loop k <? starts.length {
+        if k >? 0 { out = "{out}|" }
+        out = "{out}{src[starts[k]..stops[k])}"
+        k += 1
+    }
+    let inc = "{src[0..0]}|{src[0..-1]}|{src[15..16]}|{src[25..]}"
+    "{out}##{inc}"
+}
+
+main = ():>void => {
+    let samples = ["+" "-" "*" "/" "^" "(" ")" " " "\t" "~" "" "++" "é" "🎉" "num" "eof" "x"]
+    let c1:int64 = 0
+    let c2:int64 = 0
+    let c3:int64 = 0
+    let c4:int64 = 0
+    let c5:int64 = 0
+    let c6:int64 = 0
+    let dsum:int64 = 0
+    loop s in samples {
+        if is_op2(s) { c1 += 1 }
+        if is_op_mask(s) { c2 += 1 }
+        if is_op_wide(s) { c3 += 1 }
+        if not_op2(s) { c4 += 1 }
+        if not_op_mask(s) { c5 += 1 }
+        if not_op_wide(s) { c6 += 1 }
+        dsum += dispatch_1byte(s)
+    }
+    printl"{c1} {c2} {c3} {c4} {c5} {c6} {dsum}"
+
+    let toks = [
+        Tok[kind="num" text="42" num=42]
+        Tok[kind="+" text="plus" num=1]
+        Tok[kind="-" text="minus" num=2]
+        Tok[kind="eof" text="" num=0]
+        Tok[kind="" text="empty" num=7]
+        Tok[kind="é" text="utf8" num=8]
+        Tok[kind="keep" text="hello" num=10]
+        Tok[kind="*" text="unused-alloc-str" num=5]
+    ]
+    let msum:int64 = 0
+    loop t in toks { msum += dispatch_mixed(t) }
+    printl"{msum} {dispatch_mutate("a")}{dispatch_mutate("b")}{dispatch_mutate("c")}{dispatch_mutate("")}{dispatch_mutate("zz")}"
+    printl"{loop_dead_rc(toks)}"
+    let raw = test_slice_at("# header café\r\n12 + 3456789012\r\n")
+    printl"{raw.replace("\r\n" "<RN>")}"
+}
