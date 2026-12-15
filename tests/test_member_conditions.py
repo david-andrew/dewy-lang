@@ -7,6 +7,7 @@ import pytest
 from tests.support import compiler  # noqa: F401
 from tests.test_core_editor_diagnostic_help import messages
 from tests.test_core_editor_features import Client, at, compiler_path, hover_text
+from tests.waiting import patience
 
 QUEUE = '''PQueue:type = <T>[
     items:array<T> = []
@@ -20,7 +21,7 @@ QUEUE = '''PQueue:type = <T>[
 def run(compiler, tmp_path, files, verb='run', *extra):
     for name, text in files.items():
         (tmp_path / name).write_text(text)
-    return subprocess.run([compiler, verb, *extra, 'main.dewy'], text=True, capture_output=True, timeout=120, cwd=tmp_path)
+    return subprocess.run([compiler, verb, *extra, 'main.dewy'], text=True, capture_output=True, timeout=patience(120), cwd=tmp_path)
 
 
 def test_client_in_another_module(compiler, tmp_path):
