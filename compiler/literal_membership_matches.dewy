@@ -1,4 +1,5 @@
 $runtime_checks
+from p"checker_match.dewy" import (xh_enclosing_arm)
 from p"ast.jo" import (kid nkids nodes)
 from p"check.jo" import (LF_ALIAS ctxs cx fns lib_dir locals)
 from p"expression_types.dewy" import (ntype)
@@ -15,12 +16,17 @@ from p"util_ops.dewy" import (path_eq_lib)
 MembershipWord:type=int64<overflow='wrap'>
 let membership_by_local:dict<int64 array<[int64 int64 int64]>>=[]
 let membership_matches:dict<int64 array<int64>>=[]
+let membership_arms:dict<int64 int64>=[]
+let membership_tails:dict<int64 [int64 int64]>=[]
 let membership_candidates:dict<int64 [int64 array<int64>]> = []
 
 membership_reset=():>void=>{
     membership_by_local=[]
     membership_matches=[]
     membership_candidates=[]
+    membership_arms=[]
+    membership_tails=[]
+    xh_enclosing_arm=[0 0]
 }
 
 # Index candidate calls by their checked needle. Only the bundled array
@@ -40,9 +46,59 @@ membership_note=(n:MembershipWord):>void=>$unsafe {
     membership_by_local[local].push([n array needle])
 }
 
+# A nested match on the same plain string local may demand its enclosing
+# literal arm. This is only a candidate: facts must still find the marker
+# on the very same evaluated value. A writing path gets a fresh identity.
+# O(outer alternatives + inner patterns), indexed by literal and arm.
+membership_nested=(m:MembershipWord wildcard:bool):>MembershipWord=>$unsafe {
+    let [subject outer]=xh_enclosing_arm
+    if outer <=? 0 or cx <? 0 or nodes.ptr[m].kind not=? 'match_' {return 0}
+    let read=MembershipWord(nodes.ptr[m].a)
+    if nodes.ptr[read].kind not=? 'ident' or nodes.ptr[read].aux not=? 1 or ntype(read) not=? T_STR {return 0}
+    if nodes.ptr[subject].kind not=? 'ident' or nodes.ptr[subject].aux not=? 1 or nodes.ptr[subject].sym not=? nodes.ptr[read].sym or ntype(subject) not=? T_STR {return 0}
+    if MembershipWord(locals.ptr[MembershipWord(nodes.ptr[read].sym)].flags) & LF_ALIAS not=? 0 {return 0}
+    let words:array<string>=[]
+    let remaining:dict<int64 bool>=[]
+    loop i in [0..nkids(outer)) {
+        let p=kid(outer i)
+        if nodes.ptr[p].kind not=? 'plit' {return 0}
+        let e=MembershipWord(nodes.ptr[p].a)
+        if nodes.ptr[e].kind not=? 'str_lit' or nodes.ptr[e].aux not=? 0 or nkids(e) not=? 0 {return 0}
+        let id=MembershipWord(node_sval(nodes.ptr[e].op_ext))
+        if not remaining.has(id) {words.push(name_of(id)); remaining[id]=true}
+    }
+    if words.length =? 0 {return 0}
+    let tail:MembershipWord=0
+    loop i in [0..nkids(m)) {
+        let arm=kid(m i)
+        if nkids(arm) =? 1 and nodes.ptr[kid(arm 0)].kind =? 'pwild' {tail=arm; break}
+        loop j in [0..nkids(arm)) {
+            let p=kid(arm j)
+            if nodes.ptr[p].kind not=? 'plit' {continue}
+            let e=MembershipWord(nodes.ptr[p].a)
+            if nodes.ptr[e].kind =? 'str_lit' and nodes.ptr[e].aux =? 0 and nkids(e) =? 0 {remaining.remove(MembershipWord(node_sval(nodes.ptr[e].op_ext)));}
+        }
+    }
+    if wildcard {
+        if tail =? 0 or remaining.length not=? 1 {return 0}
+    } else if tail not=? 0 or remaining.length not=? 0 {return 0}
+    let id=str_set_of(str_set_type(words))
+    if id <=? 0 {return 0}
+    membership_arms[outer]=id
+    if wildcard {
+        loop word in remaining.keys {membership_tails[tail]=[id word]}
+        string_set_owners[MembershipWord(ctxs.ptr[cx].inst)]=true
+    }
+    id
+}
 # Collect the literal sets wholly covered by the arms. O(arms + elements of
 # candidate arrays for this binding), with indexed coverage and deduplication.
 membership_candidate=(m:MembershipWord):>bool=>$unsafe {
+    let arm=membership_nested(m false)
+    if arm >? 0 {
+        membership_candidates[m]=[MembershipWord(ctxs.ptr[cx].inst) [arm]]
+        return true
+    }
     if membership_by_local.length =? 0 or cx <? 0 {return false}
     let read=MembershipWord(nodes.ptr[m].a)
     if nodes.ptr[read].kind not=? 'ident' or nodes.ptr[read].aux not=? 1 {return false}

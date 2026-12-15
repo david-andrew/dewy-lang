@@ -1,5 +1,5 @@
 $runtime_checks
-from p"literal_membership_matches.dewy" import (membership_matches)
+from p"literal_membership_matches.dewy" import (membership_matches membership_arms membership_tails)
 from p"member_receivers.dewy" import (is_dewy_range_type)
 from p"nd_slices.dewy" import (fact_nd_remember)
 from p"map_coverage.dewy" import (coverage_active coverage_merge)
@@ -3915,10 +3915,22 @@ fc_coalesce_iflet=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe 
 # guard implications only when that exact value has an identity projection.
 # A write or a different match subject has its own value. One indexed lookup.
 fc_match_text=(arm:CaptureWord value:CaptureWord @path:FactState):>void=>$unsafe {
-    if path.conditional.length =? 0 or nkids(arm) not=? 1 or value <=? 0 or fact_type(fact_terms[value].type) not=? T_STR {return}
+    if value <=? 0 or fact_type(fact_terms[value].type) not=? T_STR {return}
+    if membership_arms.length >? 0 and membership_arms.has(arm) {
+        let member=fact_project(@path value (-1073741824 - membership_arms[arm]) false T_BOOL)
+        if member >? 0 {fact_assume(@path member true)}
+    }
+    if path.conditional.length =? 0 or nkids(arm) not=? 1 {return}
     let pattern=kid(arm 0)
-    if nodes.ptr[pattern].kind not=? 'plit' {return}
-    let word=fc_text_literal(CaptureWord(nodes.ptr[pattern].a))
+    let word:CaptureWord=-1
+    if nodes.ptr[pattern].kind =? 'plit' {word=fc_text_literal(CaptureWord(nodes.ptr[pattern].a))}
+    else if membership_tails.length >? 0 and membership_tails.has(arm) {
+        # The wildcard is a literal only when the outer set still holds
+        # and all other literals have already failed on this value.
+        let [id left]=membership_tails[arm]
+        let marker=fact_projection_find(path value (-1073741824 - id) false)
+        if marker >=? 0 and fact_truth_ref(@path path.projections[marker].value) =? 1 {word=left}
+    }
     if word <? 0 {return}
     let pi=fact_projection_find(path value FACT_TEXT_ID false)
     if pi <? 0 {return}
