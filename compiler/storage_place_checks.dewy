@@ -363,6 +363,16 @@ check_place=(n:int64 for_mut:bool):>void=>$unsafe {
         check_place_ident_rare(n l f for_mut)
         return
     }
+    let lt=StoragePlaceChecksWord(lp[0].type)
+    let ltk=types.ptr[lt].kind
+    if ltk not=? 'struct_' and ltk not=? 'var' and ltk not=? 'refined' and lt not=? T_MATH_INT and (not for_mut or lt not=? T_STR) and loop_copy_writes.length =? 0 and (place_stable_deps.length | nd_result_bindings.length | const_views.length | sibling_known.length) =? 0 {
+        let nf=f | LF_ASSIGNED
+        if cp_inner =? 0 {nf |= LF_RESIZED}
+        if for_mut {nf |= LF_ADDR}
+        lp[0].flags = int32<overflow='wrap'>(nf)
+        note_write(l false nd[0].pos)
+        return
+    }
     if for_mut {
         if loop_copy_writes.length >? 0 {
             check_place_ident_rare(n l f true)
@@ -371,7 +381,6 @@ check_place=(n:int64 for_mut:bool):>void=>$unsafe {
         check_place_ident_slow(n l f true)
         return
     }
-    let ltk=types.ptr[StoragePlaceChecksWord(lp[0].type)].kind
     if ltk =? 'struct_' or ltk =? 'var' or ltk =? 'refined' {
         if loop_copy_writes.length >? 0 {
             check_place_ident_rare(n l f false)

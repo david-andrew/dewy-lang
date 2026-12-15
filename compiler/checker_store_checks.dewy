@@ -4,7 +4,10 @@ from p"coerce_expression.dewy" import (coerce)
 from p"storage_place_checks.dewy" import (check_place)
 from p"coercion_queries.dewy" import (can_coerce)
 from p"ast.jo" import (nodes)
-from p"check.jo" import (check_scopes ctxs cx sink_pack_hit sink_pack_site syms)
+from p"check.jo" import (check_scopes ctxs cx modules own_consts prelude_syms sink_pack_hit sink_pack_site syms)
+from p"prelude.jo" import (prelude_game_pending prelude_std_pending)
+from p"prelude_ops.dewy" import (pn_has_var)
+from p"util.jo" import (names)
 from p"checker_assignment_decls.dewy" import (assign_annotation assign_declares assign_to_decl)
 from p"checker_assignment_entry.dewy" import (check_late_global)
 from p"checker_expr.dewy" import (check_expr)
@@ -67,9 +70,11 @@ stmt_assign=(s:StoreCheckWord):>bool=>$unsafe {
         let lhs=StoreCheckWord(sn[0].a)
         if np[lhs].kind =? 'ident' {
             let nm=StoreCheckWord(np[lhs].name)
+            let in_scope=false
             if nm >=? 0 and nm <? check_scopes.top.length {
                 let entry=StoreCheckWord(check_scopes.top.ptr[nm])
                 if (entry >> 32) >=? StoreCheckWord(ctxs.ptr[cx].floor) {
+                    in_scope=true
                     let sym=StoreCheckWord(int32<overflow='wrap'>(entry))
                     if sym not=? 0 and syms.ptr[sym].kind =? 'local' {
                         if sn[0].c not=? 0 {assign_annotation(s)}
@@ -78,6 +83,31 @@ stmt_assign=(s:StoreCheckWord):>bool=>$unsafe {
                         let roe=rn[0].op_ext
                         if rn[0].kind =? 'call' and (roe >> uint32(8)) not=? uint32(0) and node_aux2(roe) =? 17 {spawn_value_error(rn[0].pos)}
                         return false
+                    }
+                }
+            }
+            if not in_scope and nm >=? 0 {
+                let m=StoreCheckWord(ctxs.ptr[cx].mod)
+                if m >=? 0 and modules.ptr[m].is_prelude and (nm >=? prelude_syms.length or prelude_syms.ptr[nm] =? 0) and (nm >=? own_consts.length or not own_consts.ptr[nm]) and not pn_has_var(nm) {
+                    let ok_pre=true
+                    if prelude_game_pending or prelude_std_pending {
+                        let sp=((names.ptr as ptr<ptr<int64>>) + nm)[0]
+                        if sp not=? (uint64(0) as ptr<int64>) {
+                            let slen=sp[1]
+                            if (slen >=? 2 and ((sp + 3) as ptr<uint8>)[0] =? b'_' and ((sp + 3) as ptr<uint8>)[1] =? b'_') or slen =? 8 or slen =? 9 {
+                                ok_pre=false
+                            }
+                        }
+                    }
+                    if ok_pre {
+                        let np2=nodes.ptr
+                        let sn2=np2 + s
+                        sn2[0].kind='vardecl'
+                        sn2[0].a=sn2[0].c
+                        sn2[0].c=0
+                        sn2[0].name=np2[lhs].name
+                        sn2[0].pos=np2[lhs].pos
+                        return true
                     }
                 }
             }
@@ -96,30 +126,33 @@ stmt_assign=(s:StoreCheckWord):>bool=>$unsafe {
     false
 }
 
-decl_values=(e:StoreCheckWord expected:StoreCheckWord):>StoreCheckWord=>{
-    let t=decl_values_checked(e expected)
-    # (a value's `$__copy__` may run here, and write a global)
-    if narrow_hooked {narrow_after_hooks($unsafe nodes.ptr[e].pos)}
-    t
-}
-decl_values_checked=(e:StoreCheckWord expected:StoreCheckWord):>StoreCheckWord=>$unsafe {
-    if not dewy_at(nodes.ptr[e].pos) {return check_expr(e expected)}
-    let ek=nodes.ptr[e].kind
-    if expected =? 0 or not values_any or expected <=? StoreCheckWord(tb_prim_hi) {
-        if ek =? 'int_lit' or ek =? 'binary' or ek =? 'index' or ek =? 'str_lit' or ek =? 'bool_lit' or ek =? 'float_lit' or ek =? 'unary' or ek =? 'cast' or ek =? 'array' or ek =? 'record_lit' or ek =? 'map_lit' or ek =? 'none_lit' or ek =? 'null_lit' or ek =? 'and_' or ek =? 'or_' or ek =? 'not_' or ek =? 'istype' or ek =? 'coalesce' {
-            return check_expr(e expected)
-        }
-        if not values_any and (ek =? 'call' or ek =? 'field' or ek =? 'ident') {
-            let saved=sink_pack_site
-            sink_pack_site=e
-            let t=check_expr(e expected)
-            sink_pack_site=saved
-            if sink_pack_hit =? 0 {return t}
-            let hit=sink_pack_hit =? e
-            sink_pack_hit=0
-            if not hit {return t}
-            return values_init_pack(last_checked expected t false)
+decl_values=(e:StoreCheckWord expected:StoreCheckWord):>StoreCheckWord=>$unsafe {
+    let t:StoreCheckWord=0
+    if not dewy_at(nodes.ptr[e].pos) {
+        t=check_expr(e expected)
+    } else {
+        let ek=nodes.ptr[e].kind
+        if expected =? 0 or not values_any or expected <=? StoreCheckWord(tb_prim_hi) {
+            if ek =? 'int_lit' or ek =? 'binary' or ek =? 'index' or ek =? 'str_lit' or ek =? 'bool_lit' or ek =? 'float_lit' or ek =? 'unary' or ek =? 'cast' or ek =? 'array' or ek =? 'record_lit' or ek =? 'map_lit' or ek =? 'none_lit' or ek =? 'null_lit' or ek =? 'and_' or ek =? 'or_' or ek =? 'not_' or ek =? 'istype' or ek =? 'coalesce' {
+                t=check_expr(e expected)
+            } else if not values_any and (ek =? 'call' or ek =? 'field' or ek =? 'ident') {
+                let saved=sink_pack_site
+                sink_pack_site=e
+                t=check_expr(e expected)
+                sink_pack_site=saved
+                if sink_pack_hit not=? 0 {
+                    let hit=sink_pack_hit =? e
+                    sink_pack_hit=0
+                    if hit {t=values_init_pack(last_checked expected t false)}
+                }
+            } else {
+                t=values_init(e expected)
+            }
+        } else {
+            t=values_init(e expected)
         }
     }
-    values_init(e expected)
+    # (a value's `$__copy__` may run here, and write a global)
+    if narrow_hooked {narrow_after_hooks(nodes.ptr[e].pos)}
+    t
 }

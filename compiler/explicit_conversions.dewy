@@ -24,6 +24,7 @@ from p"vector_checks.dewy" import (check_vec_ctor)
 from p"integer_conversions.dewy" import (check_integer_boundary int_widens lit_fits narrow_int wrap_conv)
 from p"checker_expr.dewy" import (check_expr)
 from p"checker_state.dewy" import (psite_move)
+from p"checker_types.dewy" import (tb_prim_hi)
 from p"character_literals.dewy" import (charlike charlike_to_int)
 from p"checks_thin_expr.dewy" import (bytes_text_warning str_set_unnumbered to_int_word_limit)
 from p"rational_types.dewy" import (bundled_rational_type bundled_word_rational_type)
@@ -128,6 +129,45 @@ text_witness=(t:int64 name:string pos:int64 @statements:array<int64>):>int64=>$u
 }
 
 conversion=(n:int64 to0:int64 args:array<int64>):>int64=>$unsafe {
+    if args.length =? 1 and to0 >? 0 and to0 <=? tb_prim_hi and to0 not=? T_MATH_INT and not dewy_at(nodes.ptr[n].pos) {
+        let tk0=types.ptr[to0].kind
+        if (tk0 =? 'int_' or tk0 =? 'float_') and types.ptr[to0].st =? 0 {
+            let a0=args.ptr[0]
+            let ak0=nodes.ptr[a0].kind
+            if ak0 =? 'int_lit' and tk0 =? 'int_' and (ExplicitConversionsWord(nodes.ptr[a0].flags) & 2097152) =? 0 {
+                let iv=nodes.ptr[a0].ival
+                if (iv >=? 0 and iv <=? 127) or to0 =? T_INT {
+                    nodes[n] = Node(kind = 'int_lit' pos = nodes.ptr[a0].pos ival = iv type = int32<overflow='wrap'>(to0) flags = int32<overflow='wrap'>(NF_CHECKED))
+                    return to0
+                }
+            }
+            if ak0 not=? 'namedarg' and ak0 not=? 'str_lit' and ak0 not=? 'int_lit' and ak0 not=? 'float_lit' {
+                let ft0=check_expr(a0 0)
+                let ft=if ft0 <=? tb_prim_hi {ft0} else {prune(ft0)}
+                if ft >? 0 and ft <=? tb_prim_hi and ft not=? T_MATH_INT {
+                    if ft =? to0 {
+                        nodes[n] = nodes.ptr[a0]
+                        psite_move(a0 n)
+                        return to0
+                    }
+                    let fk=types.ptr[ft].kind
+                    let cv:ExplicitConversionsWord=-1
+                    if tk0 =? 'int_' {
+                        if fk =? 'int_' or fk =? 'bool_' {cv=int64(CV.int_)}
+                        else if fk =? 'float_' {cv=int64(CV.float2int)}
+                        else if fk =? 'ptr' {cv=int64(CV.ptr)}
+                    } else {
+                        if fk =? 'int_' {cv=int64(CV.int2float)}
+                        else if fk =? 'float_' {cv=int64(CV.float_)}
+                    }
+                    if cv >=? 0 {
+                        nodes[n] = Node(kind = 'conv' pos = nodes.ptr[n].pos a = int32<overflow='wrap'>(a0) aux = int32<overflow='wrap'>(cv) type = int32<overflow='wrap'>(to0) flags = int32<overflow='wrap'>(NF_CHECKED))
+                        return to0
+                    }
+                }
+            }
+        }
+    }
     let to=prune(to0)
     let tk=types.ptr[to].kind
     if args.length =? 1 and charlike(args[0]) and tk =? 'int_' {

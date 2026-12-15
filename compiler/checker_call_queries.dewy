@@ -718,7 +718,7 @@ collect_named_miss=(name:CGWord mod:CGWord cur:CGWord gen:CGWord found:CGWord @o
         fams[0].push(NamedFamily[cl_in[0].named_first[0].ptr[name] mod cur gen start nd hstart nh out])
         cl_in[0].named_first[0].ptr[name]=fams[0].length
     }
-    if nh =? 0 and nd >? 0 and mod >=? -32768 and mod <=? 32767 and cur >=? -2 and cur <=? 32767 and gen <=? 2147483647 and name >=? 0 and name <? ml_slots_n {
+    if nh =? 0 and nd >? 0 and mod >=? -32768 and mod <=? 32767 and cur >=? -4 and cur <=? 32767 and gen <=? 2147483647 and name >=? 0 and name <? ml_slots_n {
         let sl=ml_slots_p + name
         sl[0].nf_gen=int32<overflow='wrap'>(gen)
         sl[0].nf_cur=int16<overflow='wrap'>(cur)
@@ -741,7 +741,7 @@ collect_named_slow=(name:CGWord mod_key:CGWord cur:CGWord gen:CGWord @out:array<
                     if f[0].gen =? gen {
                         if f[0].ndecls >? 0 {
                             out=f[0].decls_arr
-                            if f[0].nhidden =? 0 and mod_key >=? -32768 and mod_key <=? 32767 and cur >=? -2 and cur <=? 32767 and gen <=? 2147483647 and name >=? 0 and name <? ml_slots_n {
+                            if f[0].nhidden =? 0 and mod_key >=? -32768 and mod_key <=? 32767 and cur >=? -4 and cur <=? 32767 and gen <=? 2147483647 and name >=? 0 and name <? ml_slots_n {
                                 let sl=ml_slots_p + name
                                 sl[0].nf_gen=int32<overflow='wrap'>(gen)
                                 sl[0].nf_cur=int16<overflow='wrap'>(cur)
@@ -771,9 +771,16 @@ collect_named=(name:CGWord mod:CGWord @out:array<int64>):>void=>$unsafe {
         return
     }
     let raw_cur=cl_cur_mod()
-    let jo_pre=raw_cur >=? 0 and raw_cur <? cl_g_mod_bits[0].length and (cl_g_mod_bits[0].ptr[raw_cur] & 3) =? 1
+    let m_bits:CGWord=if raw_cur >=? 0 and raw_cur <? cl_g_mod_bits[0].length {cl_g_mod_bits[0].ptr[raw_cur]} else {0}
+    let jo_pre=(m_bits & 3) =? 1
     let mod_key:CGWord=if mod =? -2 and jo_pre {-1} else {mod}
-    let cur:CGWord=if mod_key =? -1 and jo_pre {-2} else {raw_cur}
+    let cur:CGWord=if mod_key =? -1 and jo_pre {
+        -2
+    } else if mod_key =? -1 and (m_bits & 3) =? 2 and cl_in[0].rational_found[0] <? 0 and (raw_cur >=? cl_in[0].prelude_used[0].length or not cl_in[0].prelude_used[0].ptr[raw_cur]) and (name >=? cg_name_first[0].length or cg_name_first[0].ptr[name] =? 0) {
+        -4
+    } else {
+        raw_cur
+    }
     let gen:CGWord=cl_g_ml_struct[0]
     if name >=? 0 and name <? ml_slots_n {
         let sl=ml_slots_p + name

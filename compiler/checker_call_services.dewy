@@ -68,12 +68,13 @@ from p"refine_metadata.dewy" import (refine_storage representation_type str_set_
 from p"juxtapose.dewy" import (juxt_chain_numeric juxt_head_numeric juxt_power juxt_product juxt_text juxt_value_head)
 from p"checker_call_resolve.dewy" import (resolve_fn_call)
 from p"string_domain_ops.dewy" import (string_domain_members)
-from p"checker_state.dewy" import (cd_fast_console_t cd_fast_mask_len cd_fast_mask_p cd_fast_member_ok cd_str_sets_any cs_prelude_syms_n pending_set_count prelude_sym psite_note)
+from p"checker_state.dewy" import (cd_fast_console_t cd_fast_mask_len cd_fast_mask_p cd_fast_member_ok cd_str_sets_any cs_arr_intr_n cs_arr_intr_p cs_name_first_n cs_name_first_p cs_name_first_ready cs_prelude_syms_n cs_prelude_syms_p pending_set_count prelude_sym psite_note)
 from p"pending_sets.dewy" import (pending_set_member)
 from p"effect_contracts.dewy" import (effect_generic_argument)
 # Call dispatch uses interned names and indices; services may grow the arenas.
 CDWord:type=int64<overflow='wrap'>
 let cd_name_mask:array<uint16>=[]
+let cd_arr_intr:array<uint8>=[]
 let cd_mask_ptr:ptr<uint16>=$unsafe (uint64(0) as ptr<uint16>)
 let cd_mask_len:CDWord=0
 let cd_mask_bp:CDWord=0
@@ -208,11 +209,25 @@ cd_init_masks=():>void=>$unsafe {
     # bit 512: __shape_value / __map_of (check_call_expr expected-type hooks)
     cd_mark_name(intern("__shape_value") uint16(512))
     cd_mark_name(intern("__map_of") uint16(512))
-    # bit 256: intrinsic_names entries
+    # bit 256: intrinsic_names entries; also map direct array/str intrinsic names to id
     let in_len=CDWord(intrinsic_names.length)
     let in_p=intrinsic_names.ptr
+    if in_len >? 0 {
+        if cd_arr_intr.length <? in_len {cd_arr_intr.resize(in_len)}
+        mem_set(cd_arr_intr.ptr as ptr<uint8> 0 cd_arr_intr.length)
+    }
+    let ip=intrinsics.ptr
+    let ai_p=cd_arr_intr.ptr
     loop k in [CDWord(0)..in_len) {
-        if in_p[k] >? 0 {cd_mark_name(k uint16(256))}
+        let iv=in_p[k]
+        if iv >? 0 {
+            cd_mark_name(k uint16(256))
+            let ent=ip + (iv - 1)
+            if ent[0].arr {
+                let id=CDWord(int64(ent[0].id))
+                if id =? 1 or id =? 2 or id =? 3 or id =? 6 or id =? 19 or id =? 27 {ai_p[k]=uint8<overflow='wrap'>(id)}
+            }
+        }
     }
     # bit 2048: exact_family_name entries (abs, min, max, sign)
     cd_mark_name(ci(28 "abs") uint16(2048))
@@ -238,6 +253,8 @@ cd_init_masks=():>void=>$unsafe {
     cd_str_sets_any=str_sets.length >? 1
     cd_fast_mask_p=cd_mask_ptr
     cd_fast_mask_len=cd_mask_len
+    cs_arr_intr_p=if in_len >? 0 {cd_arr_intr.ptr} else {uint64(0) as ptr<uint8>}
+    cs_arr_intr_n=in_len
 }
 cd_name_flags=(name:CDWord):>uint16=>$unsafe {
     if id_breakpoint =? 0 or cd_mask_bp not=? id_breakpoint or cd_mask_ulen not=? universe.length or cd_fast_mask_p =? (uint64(0) as ptr<uint16>) {cd_init_masks()}
@@ -794,7 +811,7 @@ call_name_array=(n:CDWord name:CDWord mod_scope:CDWord args:array<int64> expecte
     if types.ptr[t0].kind =? 'array' or types.ptr[t0].kind =? 'str_' {
         let own:array<int64>=[]
         let cm=cur_mod()
-        if (not ufcs or mod_scope <? 0) and cm >=? 0 and not modules.ptr[cm].is_prelude {
+        if (not ufcs or mod_scope <? 0) and cm >=? 0 and not modules.ptr[cm].is_prelude and (not cs_name_first_ready or (name <? cs_name_first_n and cs_name_first_p[name] not=? 0)) {
             let all_d:array<int64>=[]
             if cd_member_ready {collect_named(name -(cm + 1000000) @all_d)} else {collect_module(cm name @all_d)}
             loop d in all_d {
@@ -891,6 +908,10 @@ call_name_sym_slow=(n:CDWord name:CDWord mod_scope:CDWord s:CDWord args:array<in
     else if sk =? 'const_' or sk =? 'module' {call_dispatch_error(9 n name 0 0 0 0 0 0)}
     else if sk =? 'builtin' and not hidden_assert {
         if dewy_at(nodes.ptr[n].pos) and (syms.ptr[s].surface =? 2 or syms.ptr[s].surface =? 3 or syms.ptr[s].surface =? 4) {return -1}
+        if cs_name_first_ready and not dewy_at(nodes.ptr[n].pos) and (name >=? cs_name_first_n or cs_name_first_p[name] =? 0) and (name >=? cs_prelude_syms_n or cs_prelude_syms_p[name] =? 0) {
+            if ide_on {ide_builtin_ref(n name)}
+            return check_intrinsic(n CDWord(syms.ptr[s].ref) args expected)
+        }
         collect_fns(name @decls false)
         if decls.length =? 0 {
             if ide_on {ide_builtin_ref(n name)}

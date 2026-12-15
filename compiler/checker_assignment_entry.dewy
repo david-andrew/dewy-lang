@@ -1,7 +1,7 @@
 $runtime_checks
-from p"checker_state.dewy" import (cx_fast_inst cx_fast_mod local_soa)
+from p"checker_state.dewy" import (cx_fast_floor_hi cx_fast_inst cx_fast_mod local_soa)
 from p"ast.jo" import (clone nodes)
-from p"check.jo" import (LF_ALIAS LF_SOAELEM LF_SOAMUT fns locals modules syms)
+from p"check.jo" import (LF_ALIAS LF_SOAELEM LF_SOAMUT check_scopes fns locals modules syms)
 from p"checker_append_assign.dewy" import (append_assign interp_append_assign)
 from p"checker_expr.dewy" import (lookup)
 from p"checker_index_writebacks.dewy" import (dewy_end_assign)
@@ -41,10 +41,28 @@ assign_prelude=(s:AssignmentEntryWord):>AssignmentEntryWord=>$unsafe {
         return 0
     }
     let op=node_op(sn[0].op_ext)
-    let sy=lookup(AssignmentEntryWord(nodes.ptr[lhs].name))
+    let nm=AssignmentEntryWord(nodes.ptr[lhs].name)
+    let sy:AssignmentEntryWord=0
+    if cx_fast_inst >=? 0 and nm >=? 0 and nm <? check_scopes.top.length {
+        let entry=AssignmentEntryWord(check_scopes.top.ptr[nm])
+        if (entry & -4294967296) >=? cx_fast_floor_hi {
+            sy=AssignmentEntryWord(int32<overflow='wrap'>(entry))
+        }
+    }
+    if sy =? 0 {sy=lookup(nm)}
     let is_loc=sy not=? 0 and syms.ptr[sy].kind =? 'local'
     let l:AssignmentEntryWord=if is_loc {AssignmentEntryWord(syms.ptr[sy].ref)} else {0}
     let lfl:AssignmentEntryWord=if is_loc {AssignmentEntryWord(locals.ptr[l].flags)} else {0}
+    if is_loc and (lfl & (LF_ALIAS | LF_SOAELEM)) =? 0 and not ns_active {
+        if op not=? 47 {return 0}
+        let rhs0=AssignmentEntryWord(nodes.ptr[s].b)
+        let rn0=nodes.ptr + rhs0
+        if not is_dewy {
+            if rn0[0].kind not=? 'binary' or node_op(rn0[0].op_ext) not=? 58 {return 0}
+        } else {
+            if rn0[0].kind not=? 'str_lit' or rn0[0].aux not=? 1 {return 0}
+        }
+    }
     if op =? 47 {
         if is_loc and (ns_active or (lfl & LF_ALIAS) not=? 0) {
             unnarrow_assign(s)
