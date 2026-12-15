@@ -22,7 +22,7 @@ from p"checker_expr.dewy" import (call_by_name check_expr lookup)
 from p"checks_builders.dewy" import (bc_block bc_bool bc_call bc_field bc_ident bc_let bc_stmt)
 from p"checker_import_discovery.dewy" import (ensure_bundled_import)
 from p"checker_state.dewy" import (psite_move)
-from p"checks_hints.dewy" import (habit_name map_habit_name)
+from p"checks_hints.dewy" import (field_receiver_text habit_name map_habit_name record_has_field)
 from p"error_ops.dewy" import (forward_call forwards_exceptions value_members exception_member)
 from p"expr.jo" import (CallFailure call_targs intrinsics last_checked)
 from p"call_argument_checks.dewy" import (unnamed)
@@ -492,7 +492,7 @@ call_no_candidate=(n:CallErrorWord name:CallErrorWord decls:array<int64> args:ar
             let rej=failure.rejected[failure.rejected.length - 1]
             if rej.d >? 0 {bare_call_handle_note(rej.a rej.ptx)}
         }
-        fatal(ep call_error_text(decls[0] failure.last_err))
+        fatal(ep "{call_error_text(decls[0] failure.last_err)}{field_call_hint(args name)}")
     }
     let ts=""
     loop i in 0.. and a0 in args {
@@ -507,7 +507,7 @@ call_no_candidate=(n:CallErrorWord name:CallErrorWord decls:array<int64> args:ar
     if (ot as array<uint8>).length >? 0 and (starts_with(failure.last_err "too many") or starts_with(failure.last_err "missing")) {
         let an="{args.length} arguments"
         if args.length =? 1 {an="1 argument"}
-        fatal(nodes.ptr[n].pos "no version of '{shown_fn_name(name_of(name))}' takes {an}{ot}")
+        fatal(nodes.ptr[n].pos "no version of '{shown_fn_name(name_of(name))}' takes {an}{field_call_hint(args name)}{ot}")
     }
     # (`xs[a..b) = value` and `m[0 [..]] = value`: the library's slice stores, told as the assignment)
     if (name_of(name) =? "__dewy_put_slice" or name_of(name) =? "__nd_slice_set") and args.length >? 1 and nodes.ptr[unnamed(args[0])].type not=? 0 and nodes.ptr[unnamed(args[args.length - 1])].type not=? 0 {
@@ -522,8 +522,16 @@ call_no_candidate=(n:CallErrorWord name:CallErrorWord decls:array<int64> args:ar
         let rej=failure.rejected[failure.rejected.length - 1]
         if rej.d >? 0 {bare_call_handle_note(rej.a rej.ptx)}
     }
-    fatal(nodes.ptr[n].pos "no version of '{shown_fn_name(name_of(name))}' takes {what}{sep}{failure.last_err}{ot}")
+    fatal(nodes.ptr[n].pos "no version of '{shown_fn_name(name_of(name))}' takes {what}{field_call_hint(args name)}{sep}{failure.last_err}{ot}")
     0
+}
+# ` (it is a field of Box, not a function: `b.size` reads it)` when the first argument is a record
+# with a field of the called name (`size(b)`: no version takes it, though the record has the field).
+field_call_hint=(args:array<int64> name:CallErrorWord):>string=>$unsafe {
+    if args.length =? 0 {return ""}
+    let a=unnamed(args[0])
+    if a <=? 0 or nodes.ptr[a].type =? 0 or not record_has_field(ntype(a) name_of(name)) {return ""}
+    " ('{name_of(name)}' is a field of {dt(ntype(a))}, not a function: `{field_receiver_text(a)}.{name_of(name)}` reads it)"
 }
 # (how an error names the call it is in: a call the compiler made for a form the program
 # wrote is named by that form)
