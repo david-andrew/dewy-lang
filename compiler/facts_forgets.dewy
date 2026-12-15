@@ -810,7 +810,9 @@ fact_call_effects=(n:ForgetWord @s:FactState):>void=>$unsafe {
             direct=true
         }
     }
-    fact_forget_mutable_maps(n @s)
+    let mutmask:ForgetWord=checked_call_mutmask(n)
+    if mutmask not=? 0 {fact_forget_mutable_maps(n @s)}
+    if direct and mutmask =? 0 and not (fact_call_facts_on and fact_summary_owner =? 0) and not fact_exposed_bound(@s) {return}
     # Formatting operands have already run. These bundled text sinks touch
     # runtime output buffers only, never a program's global or lent places.
     # Keep their full I/O/cost effects; this is solely a write-footprint rule.
@@ -821,14 +823,14 @@ fact_call_effects=(n:ForgetWord @s:FactState):>void=>$unsafe {
     if aux =? 0 and mem_wanted() and fact_reach_free(f) {fact_forget(@s n 'call' lib_only=true); return}
     # (and a program's function given only values that writes no place of the program's,
     # `nearest_rock(g.field t)`: facts_membership mem_global_free)
-    if direct and mem_wanted() and checked_call_mutmask(n) =? 0 and not fact_owner_in_lib() and not fact_fn_in_lib(f) and fact_exposed_holder(@s) and fact_opaque_callee(f) and mem_global_free(f) {fact_forget(@s n 'call' lib_only=true); return}
+    if direct and mem_wanted() and mutmask =? 0 and not fact_owner_in_lib() and not fact_fn_in_lib(f) and fact_exposed_holder(@s) and fact_opaque_callee(f) and mem_global_free(f) {fact_forget(@s n 'call' lib_only=true); return}
     # (a callee opaque by its signature forgets the same exposed roots its
     # summary would: its call tree is not visited for it)
     if direct and f >? 0 and f <? fns.length and not (fns.ptr[f].body not=? 0 and fns.ptr[f].state not=? 2) and effect_signature_opaque(f fact_call_facts_on and fact_summary_owner =? 0) {
         # A reviewed library class writes only its mutable actuals. With
         # none, allocator/bookkeeping opacity cannot change caller places.
         # Reuse the cached contract, O(1); do not walk a runtime call tree.
-        if checked_call_mutmask(n) =? 0 and effect_library_class(f) not=? EffectClass.unclassified {return}
+        if mutmask =? 0 and effect_library_class(f) not=? EffectClass.unclassified {return}
         effects_demand(0 true);
         fact_forget_call(@s n 'call')
         return
@@ -841,7 +843,7 @@ fact_call_effects=(n:ForgetWord @s:FactState):>void=>$unsafe {
     }
     # (a call can change only exposed roots and its place arguments: with
     # neither bound here, its effect row has nothing to tell this state)
-    if direct and checked_call_mutmask(n) =? 0 and not fact_exposed_bound(@s) {return}
+    if direct and mutmask =? 0 and not fact_exposed_bound(@s) {return}
     if fact_probe_on and direct {fact_probe_note(f)}
     if not direct and fact_callable_write_free(n) {return}
     if not direct or not effects_demand(f true) {

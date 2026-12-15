@@ -3,7 +3,7 @@ from p"expression_types.dewy" import (ntype)
 
 from p"effect_types.dewy" import (EffectAtom EffectEvent PlaceIdentity)
 from p"effect_library.jo" import (EffectClass effect_class_text)
-from p"effects.jo" import (EffectEdge effect_bound_sites effect_bounds_proven effect_footprints_only effect_limit effect_policy effect_summaries effects_active)
+from p"effects.jo" import (EffectEdge effect_bound_sites effect_bounds_proven effect_footprints_only effect_limit effect_policy effect_summaries effect_tree_facts effects_active)
 from p"dewy_reader_types.dewy" import (EffectKind)
 from p"check.jo" import (FK_INIT FK_PARTIAL LF_MUTPARAM fns globals lib_dir locals syms)
 from p"util_ops.dewy" import (path_eq_lib)
@@ -630,11 +630,33 @@ effect_pool_fn=(f:EffectCostsWord):>bool=>$unsafe {
 # function its signature would make opaque: a reader, or a text member a
 # program calls; the runtime's and formatting's helpers stay opaque, which
 # keeps their library callers from walking whole call trees)
+let ec_sig_op_val:array<uint8>=[]
+let ec_sig_op_key:EffectCostsWord=-1
+let ec_sig_op_fns:EffectCostsWord=0
 effect_signature_opaque=(f:EffectCostsWord demand_trees:bool=false):>bool=>$unsafe {
-    if not effect_signature_opaque_by_type(f demand_trees) {return false}
-    if not fn_in_lib(f) {return true}
-    let c=effect_library_class(f)
-    return c =? EffectClass.unclassified or c not=? EffectClass.reads and not effect_class_text.has(f)
+    let can_cache=not demand_trees and f >? 0 and f <? fns.length and fns.ptr[f].state =? 2
+    if can_cache {
+        let key:EffectCostsWord=EffectCostsWord(int64(effect_footprints_only)) | (EffectCostsWord(int64(ref_membership_seen)) << 1) | (EffectCostsWord(int64(effect_tree_facts)) << 2) | (EffectCostsWord(effect_class_text.length) << 3) | (EffectCostsWord(effect_limit) << 20)
+        if key not=? ec_sig_op_key or fns.length <? ec_sig_op_fns {
+            if ec_sig_op_val.length >? 0 {mem_set(ec_sig_op_val.ptr as ptr<uint8> 0 ec_sig_op_val.length)}
+            ec_sig_op_key=key
+            ec_sig_op_fns=EffectCostsWord(fns.length)
+        }
+        if f <? ec_sig_op_val.length {
+            let v=ec_sig_op_val.ptr[f]
+            if v not=? uint8(0) {return v =? uint8(2)}
+        }
+    }
+    let res=effect_signature_opaque_by_type(f demand_trees)
+    if res and fn_in_lib(f) {
+        let c=effect_library_class(f)
+        res=c =? EffectClass.unclassified or c not=? EffectClass.reads and not effect_class_text.has(f)
+    }
+    if can_cache {
+        if f >=? ec_sig_op_val.length {ec_sig_op_val.resize(max(max(f + 1 fns.length) ec_sig_op_val.length * 2))}
+        ec_sig_op_val.ptr[f]=if res {uint8(2)} else {uint8(1)}
+    }
+    res
 }
 effect_signature_opaque_by_type=(f:EffectCostsWord demand_trees:bool=false):>bool=>$unsafe {
     if effect_map_write(f) or effect_footprints_only and effect_set_op(f) not=? 'unclassified' {return false}
