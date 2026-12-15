@@ -3199,16 +3199,14 @@ emit_memeq=(d:XWord a:XWord bb:XWord count:XWord flags:bool=false strings:bool=f
         cmp_branch_pad(10)
         b24(0xFA8348)
         b(1) # cmp rdx, 1
-        let not_one=jcc8(5) # jne: len != 1
+        let multi=jcc8(15) # jg: len > 1
+        empty=jcc32(12) # jl: len <= 0
         load_sized(RDX  ra  24  1  false)
         rex(false  0  0  rb  false)
         b(0x3A)
         mem(RDX  rb  24)
         results.push(jmp32())
-        patch_here(not_one)
-        cmp_branch_pad(9)
-        op_rr(0x85  true  RDX  RDX)
-        empty=jcc32(14) # jle: len <= 0
+        patch_here(multi)
         lea(RAX  ra  24)
         lea(RCX  rb  24)
     }
@@ -3549,7 +3547,8 @@ emit_findbyte=(ins:ptr<Ins>):>void=>$unsafe {
     b24(0xFA8348)
     b(16)
     let word=jcc32(CC_L)
-    nop_pad((16 - XWord(x_code[0].length) % 16) % 16)
+    lea(RDX  RDX  -16)
+    nop_pad((32 - XWord(x_code[0].length) % 32) % 32)
     let top=XWord(x_code[0].length)
     sse_rm(0xF3  0x6F  0  RCX  0) # movdqu xmm0, [rcx]
     sse_rr(0x66  0x74  0  1) # pcmpeqb
@@ -3564,11 +3563,12 @@ emit_findbyte=(ins:ptr<Ins>):>void=>$unsafe {
     op_rr(0x85  false  mask  mask)
     let found=jcc32(CC_NE)
     lea(RCX  RCX  16)
-    lea(RDX  RDX  -16)
-    cmp_branch_pad(10)
-    b24(0xFA8348)
-    b(16)
-    patch_branch(jcc32(CC_GE)  top)
+    cmp_branch_pad(6)
+    b24(0xEA8348)
+    b(16) # sub rdx, 16
+    b(0x70 + CC_GE)
+    b(top - (XWord(x_code[0].length) + 1)) # jge rel8 top
+    lea(RDX  RDX  16)
     cmp_branch_pad(10)
     b24(0xFA8348)
     b(8)
