@@ -8,7 +8,7 @@ from p"ide_text.dewy" import (ide_params_end)
 from p"json_doc.dewy" import (json_quote)
 from p"lexer_helpers.dewy" import (is_ident_char)
 from p"util.jo" import (word_of_text)
-from p"lsp.jo" import (Diag Hit Ref Result docs empty_main sy_dewy sy_ls sy_text)
+from p"lsp.jo" import (Diag Hit Ref Result docs empty_main root_lib sy_dewy sy_ls sy_text)
 from p"lsp_forms.dewy" import (call_says form_fit is_method_sig)
 from p"lsp_handlers.dewy" import (dewy_ends_op kind_name line_of line_starts_of map_off)
 from p"lsp_ops.dewy" import (dewy_op_byte dewy_op_word ensure_checked file_in jget jint jitems jpath jpos jstr lpos_of lsp_notify lsp_reply req_off text_of text_params_doc uri_of users_dirty)
@@ -35,6 +35,16 @@ off_of=(text:string ls:array<int64> line:LspTextWord ch:LspTextWord):>int64=>{
     }
     i
 }
+# A development build carries a copy of lib under the checkout's
+# __dewycache__. Link to the checkout's library, leaving the checker's
+# file IDs and the paths of user files and standalone installs alone.
+related_source=(path:string):>string=>{
+    if not starts_with(path "{root_lib}/") {return path}
+    let cache=byte_rfind(root_lib "/__dewycache__/")
+    if cache <? 0 {return path}
+    let relative=__str_slice(path (root_lib as array<uint8>).length (path as array<uint8>).length)
+    "{__str_slice(root_lib 0 cache)}/lib{relative}"
+}
 # A diagnostic's notes with places (Diag.related), as its relatedInformation; "" for none.
 # O(notes' text).
 related_json=(related:string):>string=>{
@@ -43,13 +53,14 @@ related_json=(related:string):>string=>{
     loop one in split(related "\u{1e}") {
         let f=split(one "\u{1f}")
         if f.length <? 3 {continue}
-        let text=text_of(f[0])
+        let path=related_source(f[0])
+        let text=text_of(path)
         let ls=line_starts_of(text)
         let a:LspTextWord=word_of_text(f[1]) ?? 0
         let b=a
         loop b <? (text as array<uint8>).length and is_ident_char((text as array<uint8>)[b]) {b += 1}
         if b =? a and a <? (text as array<uint8>).length and (text as array<uint8>)[a] not=? b'\n' {b=a + 1}
-        items.push("\{\"location\":\{\"uri\":{json_quote(uri_of(f[0]))},\"range\":\{\"start\":{jpos(lpos_of(text ls a))},\"end\":{jpos(lpos_of(text ls b))}\}\},\"message\":{json_quote(f[2])}\}")
+        items.push("\{\"location\":\{\"uri\":{json_quote(uri_of(path))},\"range\":\{\"start\":{jpos(lpos_of(text ls a))},\"end\":{jpos(lpos_of(text ls b))}\}\},\"message\":{json_quote(f[2])}\}")
     }
     if items.length =? 0 {return ""}
     ",\"relatedInformation\":[{items.join(",")}]"
