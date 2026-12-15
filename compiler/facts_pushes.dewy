@@ -1853,13 +1853,27 @@ fact_push_invariant=(s:FactState w:PushWord entry:FactState):>[int64 int64]=>{
 }
 # A value v is below that the loop's entry evaluated (its id precedes the
 # frame's mark, so it is one value at every iteration): `i <? hi` of the
-# range `[lo..hi)`. v's rows only, O(rows of v); -1 none.
+# range `[lo..hi)`, or through one value of the loop's own, `i` at most the
+# position of `x in xs` it steps with, which is below `xs.length`. Each row
+# holds in s, so their sum does. v's rows and their ends' rows, O(rows^2); -1 none.
 fact_push_below=(s:FactState v:PushWord mark:PushWord):>PushWord=>{
     let ri=fact_difference_head(s v 1)
     loop ri >=? 0 {
         let row=s.differences[ri]
         ri=fact_difference_next(s ri 1)
         if row.b <? mark and row.limit <=? -1 and fact_slot(s row.b) >=? 0 {return row.b}
+    }
+    ri=fact_difference_head(s v 1)
+    loop ri >=? 0 {
+        let row=s.differences[ri]
+        ri=fact_difference_next(s ri 1)
+        if row.b <? mark or row.limit >? 0 {continue}
+        let rj=fact_difference_head(s row.b 1)
+        loop rj >=? 0 {
+            let hop=s.differences[rj]
+            rj=fact_difference_next(s rj 1)
+            if hop.b <? mark and fact_add_fits(row.limit hop.limit) and row.limit + hop.limit <=? -1 and fact_slot(s hop.b) >=? 0 {return hop.b}
+        }
     }
     -1
 }
