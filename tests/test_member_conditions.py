@@ -93,3 +93,39 @@ main = () => {
     assert any('refinement refuted' in m for m in found), found
     declared = hover_text(client, at(tmp_path / 'main.dewy', source, 'swap = (', 1))
     assert 'Grid.swap=(i:int64<0 <=? i <? cells.length> j:int64<0 <=? j <? cells.length> i not=? j):>void' in declared, declared
+
+
+def test_flag_condition_hovers(client, tmp_path):
+    source = '''Door:type = [
+    open:bool = true
+    close = (open =? true):>void => { open = false }
+]
+main = () => {
+    let d = Door[]
+    if d.open {
+        d.close()
+        d.close()
+    }
+}
+'''
+    found = messages(client, tmp_path, source, later=True)
+    assert any('cannot prove refinement `d.open =? true`' in m for m in found), found
+    hovered = hover_text(client, at(tmp_path / 'main.dewy', source, 'd.close()\n    }', 0))
+    assert 'cannot prove refinement `d.open =? true`' in hovered, hovered
+    declared = hover_text(client, at(tmp_path / 'main.dewy', source, 'close = (', 1))
+    assert 'Door.close=(open =? true):>void' in declared, declared
+
+
+def test_plain_record_condition_hovers(client, tmp_path):
+    source = '''Box:type = [
+    count:int64 = 1
+    take = (count >? 0):>void => { count -= 1 }
+]
+main = () => {
+    let b = Box[]
+    if b.count >? 0 { b.take() }
+}
+'''
+    messages(client, tmp_path, source)
+    declared = hover_text(client, at(tmp_path / 'main.dewy', source, 'take = (', 1))
+    assert 'Box.take=(count >? 0):>void' in declared, declared

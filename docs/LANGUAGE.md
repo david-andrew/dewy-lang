@@ -1454,6 +1454,8 @@ stable bindings: locals and value parameters the function never changes (a
 later change of one is an error), and on a signed integer each may add or subtract a
 constant (`at:int64<0 <=? at and at+4 <=? b.length>`). A string is refined by its length in graphemes
 (`nonempty = string<length >? 0>`); an ASCII literal's length is known when compiling.
+A flag is refined by what it must be, `bool<(=? true)>` or `bool<(=? false)>`: `if flag`,
+`if not flag` and comparisons with `true` or `false` prove it.
 `string<length=1>` fixes the length as `length=` fixes an array's (the same type as
 `string<length=?1>`), and the prelude names it `char`. A string's characters are `char`s:
 `loop c in line` binds one, `line[i]` is one, and `line.chars`, `line as array<char>` and
@@ -2944,7 +2946,9 @@ and the caller proves the condition, as for an array's `xs.pop()`: `if q.length 
 or `loop q.length >? 0` before `q.pop()`, and a write to `q` in between ends what the
 check proved. `<…>` around a condition reads as parentheses would, `pop = (<length >? 0>):>T`.
 A condition always contains an operator: a single name is a parameter, `(open)`, or a
-position-only one, `(<open:bool>)`. A condition may relate parameters,
+position-only one, `(<open>)`, so a flag's condition is written out,
+`close = (open =? true)`; `if d.open`, `if not d.open`, `and` and `or` of flags, and
+comparisons with `true` or `false` prove one. A condition may relate parameters,
 `swap = (i:int64 j:int64 i not=? j)`; one about a single parameter goes on its type,
 `i:int64<0 <=? i>`. A method that changes its object needs the condition at entry; the
 caller still knows it afterwards only where the method proves it at every exit: `push`
