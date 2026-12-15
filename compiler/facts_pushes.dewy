@@ -159,8 +159,8 @@ fact_push_then=(a:[int64 int64] b:[int64 int64]):>[int64 int64]=>{
     [normal continued]
 }
 # The values a `for_` loop over an array literal (`loop k in [1 2]`) or a
-# constant-bound range (`loop i in [0..2)`) walks, at most 64; -1 otherwise. O(1).
-fact_literal_trips=(n:PushWord):>PushWord=>$unsafe {
+# constant-bound range (`loop i in [0..2)`) walks, up to the caller's limit; -1 otherwise. O(1).
+fact_literal_trips=(n:PushWord limit:PushWord=64):>PushWord=>$unsafe {
     if nodes.ptr[n].kind not=? 'for_' {return -1}
     let it=PushWord(nodes.ptr[n].a)
     if nodes.ptr[n].aux =? 0 and it not=? 0 and nodes.ptr[it].kind =? 'range' and not has_flag(it NF_STEP) and nodes.ptr[it].b not=? 0 {
@@ -173,13 +173,13 @@ fact_literal_trips=(n:PushWord):>PushWord=>$unsafe {
             if fact_add_fits(hi (-lo)) and fact_add_fits(hi - lo extra) {
                 let d=hi - lo + extra
                 if d <=? 0 {return 0}
-                if d <=? 64 {return d}
+                if d <=? limit {return d}
             }
         }
         return -1
     }
     loop it not=? 0 and nodes.ptr[it].kind =? 'conv' {it=PushWord(nodes.ptr[it].a)}
-    if it =? 0 or nodes.ptr[it].kind not=? 'array' or nodes.ptr[it].aux not=? 0 or nkids(it) >? 64 {return -1}
+    if it =? 0 or nodes.ptr[it].kind not=? 'array' or nodes.ptr[it].aux not=? 0 or nkids(it) >? limit {return -1}
     loop i in [0..nkids(it)) {
         if has_flag(kid(it i) NF_SPREAD) {return -1}
     }

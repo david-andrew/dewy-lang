@@ -5,8 +5,9 @@ from p"nd_slices.dewy" import (fact_nd_remember)
 from p"map_coverage.dewy" import (coverage_active coverage_merge)
 from p"map_entry_places.dewy" import (is_map_entries_type)
 from p"expression_types.dewy" import (ntype)
-from p"ast.jo" import (NF_U64 NF_SPREAD rest_bundles NF_ZIP_GRAPHEME NF_SQUOTE NF_INDEX_CAPTURED NF_COMPREHENSION NF_GLOBAL NF_INBOUNDS NF_INCLUSIVE NF_MAP_KEY NF_PRIVATE_SETLEN NF_STEP NF_STMT NF_UNSCOPED RANGE_EXHAUSTION UNPACK_OBLIGATION has_flag kid kid2 lists nkids nodes set_list)
-from p"check.jo" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_EXPOSED LF_MUTPARAM LF_PARAM LF_SHARED fns globals index_update_arrays index_update_sources locals)
+from p"checker_generators.dewy" import (gen_fuse_factory_lazy gen_fuse_plan)
+from p"ast.jo" import (NF_EXCL_FIRST NF_U64 NF_SPREAD rest_bundles NF_ZIP_GRAPHEME NF_SQUOTE NF_INDEX_CAPTURED NF_COMPREHENSION NF_GLOBAL NF_INBOUNDS NF_INCLUSIVE NF_MAP_KEY NF_PRIVATE_SETLEN NF_STEP NF_STMT NF_UNSCOPED RANGE_EXHAUSTION UNPACK_OBLIGATION has_flag kid kid2 lists nkids nodes set_list)
+from p"check.jo" import (LF_VALUECAP LF_ELEMALIAS LF_SOAELEM LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_EXPOSED LF_MUTPARAM LF_PARAM LF_SHARED fns globals index_update_arrays index_update_sources locals)
 from p"checker_constant_queries.dewy" import (sa_fits)
 from p"checker_tokens.dewy" import (Tok)
 from p"checks_static.dewy" import (assertion_refuted)
@@ -19,7 +20,7 @@ from p"effect_owners.dewy" import (loan_error)
 from p"effect_types.dewy" import (PlaceIdentity)
 from p"exact.jo" import (exact_marks exact_progress_math exact_rep_owners)
 from p"exact_cold_walk.dewy" import (exact_marks_len exact_marks_p exact_rep_any)
-from p"checker_state.dewy" import (iu_maybe_array iu_maybe_source)
+from p"checker_state.dewy" import (iu_maybe_array iu_maybe_source local_outer)
 from p"exact_marks.dewy" import (exact_has_node exact_has_progress_math exact_has_store)
 from p"exact_fact_transfer.dewy" import (FACT_WIDENED_SUM exact_fact_signed exact_fact_store exact_rep_value exact_shift_fact exact_value_fact)
 from p"expr.jo" import (CV IN rational_constants)
@@ -53,6 +54,7 @@ from p"facts_membership.dewy" import (mem_pass_exit mem_passing mem_capture mem_
 from p"refine_rare.dewy" import (ref_membership_fields)
 from p"facts_probes.dewy" import (fact_probe_divisor fact_probe_index fact_probe_record)
 from p"facts_projection_queries.dewy" import (fact_proj_neg_mask fact_projection_after fact_projection_find fact_projection_first)
+from p"facts_pushes.dewy" import fact_literal_trips
 from p"facts_pushes.dewy" import (fact_counted_member fact_counted_member_exit fact_apply_unit_counters fact_text_shape fact_literal_collection_length fact_counted_lengths fact_counted_pushes fact_counted_sums fact_growing_lengths fact_growing_pushes fact_iterate fact_push_close fact_push_open fact_push_record fact_scaled_lengths fact_scaled_pushes fact_store_close fact_store_frames fact_store_open fact_store_record fact_sum_body fact_sum_units)
 from p"facts_ranges.dewy" import (fact_floor_call fact_narrow_check fact_nonnegative fact_range fact_range_assumed fact_range_first fact_range_memberships fact_refinement_covers fact_step_check)
 from p"facts_routes.dewy" import (fact_after_call fact_component fact_default_value fact_read fact_receiver_route fact_replace fact_route fact_route_last fact_store_pattern fact_store_route)
@@ -1645,6 +1647,57 @@ fc_logic=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
     fact_join_into(@s @rhs n)
     return fact_new(@s result FactTerm((if take {Tok.kw_and} else {Tok.kw_or}) a b))
 }
+# A generator spread lowers to a loop pushing once per yield. The fusion plan
+# identifies a fresh source with this loop as its only use at the declaration's
+# loop depth. Never attach a length to the (consumable) generator itself.
+# Only queried for a spread. O(1) lookup after the existing per-function
+# scan, plus a bounded yield check and a factory's parameters, if any.
+fc_generator_trips=(n:CaptureWord @s:FactState):>CaptureWord=>$unsafe {
+    let source=gen_fuse_plan(fact_owner).spread_sources.get(n)
+    if source =? none {return 0}
+    let direct=nodes.ptr[source].kind =? 'lazy_'
+    let lazy_node=if direct {source} else {gen_fuse_factory_lazy(source)}
+    if lazy_node <=? 0 {return 0}
+    if nodes.ptr[lazy_node].aux =? 1 {return fact_constant(@s CaptureWord(node_aux2(nodes.ptr[lazy_node].op_ext)))}
+    let body=CaptureWord(fns.ptr[CaptureWord(nodes.ptr[lazy_node].sym)].body)
+    if nkids(body) not=? 1 {return 0}
+    let lp=kid(body 0)
+    if nodes.ptr[lp].kind not=? 'for_' or nodes.ptr[lp].aux not=? 0 {return 0}
+    let r=CaptureWord(nodes.ptr[lp].a)
+    if nodes.ptr[r].kind not=? 'range' or has_flag(r NF_EXCL_FIRST) {return 0}
+    # Exactly one unconditional, ordinary yield. No filters, early exits,
+    # delegation or control flow inside the yielded expression.
+    let inner=CaptureWord(nodes.ptr[lp].b)
+    if nkids(inner) not=? 1 {return 0}
+    let st=kid(inner 0)
+    if nodes.ptr[st].kind not=? 'exprstmt' {return 0}
+    let y=CaptureWord(nodes.ptr[st].a)
+    if nodes.ptr[y].kind not=? 'yield_' or nodes.ptr[y].aux not=? 0 {return 0}
+    let budget:CaptureWord=160
+    if not fact_no_state_replace(CaptureWord(nodes.ptr[y].a) @budget true) {return 0}
+    let count=fact_literal_trips(lp fact_length_max())
+    if count >=? 0 {return fact_constant(@s count)}
+    # [0..n) captures the same n we know here only when it cannot have
+    # changed between creation and use. Never read a mutable capture back.
+    if not direct or has_flag(r NF_STEP) or has_flag(r NF_INCLUSIVE) {return 0}
+    let lo=CaptureWord(nodes.ptr[r].a)
+    let hi=CaptureWord(nodes.ptr[r].b)
+    if lo <=? 0 or hi <=? 0 or nodes.ptr[lo].kind not=? 'int_lit' or nodes.ptr[lo].ival not=? 0 {return 0}
+    if nodes.ptr[hi].kind not=? 'ident' or nodes.ptr[hi].aux not=? 1 {return 0}
+    let bound_type=fact_type(ntype(hi))
+    if bound_type not=? T_INT and bound_type not=? T_MATH_INT {return 0}
+    let inner_id=CaptureWord(nodes.ptr[hi].sym)
+    if CaptureWord(locals.ptr[inner_id].flags) & LF_VALUECAP =? 0 {return 0}
+    let outer=local_outer(inner_id)
+    if outer <=? 0 or CaptureWord(locals.ptr[outer].owner) not=? fact_owner {return 0}
+    let mutable=LF_ASSIGNED | LF_ADDR | LF_SHARED | LF_MUTPARAM | LF_BYREF | LF_ALIAS | LF_EXPOSED | LF_CAPTURE | LF_ELEMALIAS | LF_SOAELEM
+    if CaptureWord(locals.ptr[outer].flags) & mutable not=? 0 {return 0}
+    let i=fact_binding(s PlaceIdentity('local' fact_owner outer))
+    if i <? 0 {return 0}
+    let value=s.bindings[i].value
+    if value =? 0 or fact_bound(s value).wide {return 0}
+    fact_clamped(@s value n)
+}
 fc_loop=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     let k=nodes.ptr[n].kind
     let saved_back_only=ft_set_back_only(false)
@@ -1719,6 +1772,10 @@ fc_loop=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     else if mapped {
         pushes=fact_counted_pushes(n @s)
         if pushes.length >? 0 {entries=fact_snapshot_length(@s base fact_type(ntype(CaptureWord(nodes.ptr[n].a))))}
+    }
+    else if k =? 'for_' and nodes.ptr[n].aux =? 5 {
+        entries=fc_generator_trips(n @s)
+        if entries not=? 0 {pushes=fact_counted_pushes(n @s)}
     }
     # (positions the body keeps below a length: fact_loop_bounds)
     let demands=fact_loop_bound_entry(fact_loop_bound_demands(n) @s)
@@ -1835,7 +1892,7 @@ fc_loop=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     fact_growing_lengths(@s growers)
     if pushes.length >? 0 or scaled.length >? 0 or units.length >? 0 or member.length >? 0 {
         let t=fact_type(ntype(CaptureWord(nodes.ptr[n].a)))
-        let count=if mapped {entries} else if types.ptr[t].kind =? 'fixed' {fact_constant(@s fixed_len(t))} else {fact_project(@s base (-1) false T_INT)}
+        let count=if not indexed {entries} else if types.ptr[t].kind =? 'fixed' {fact_constant(@s fixed_len(t))} else {fact_project(@s base (-1) false T_INT)}
         if member.length >? 0 {fact_counted_member_exit(@s member count n)}
         if pushes.length >? 0 {fact_counted_lengths(n @s pushes count)}
         if scaled.length >? 0 {fact_scaled_lengths(n @s scaled count)}

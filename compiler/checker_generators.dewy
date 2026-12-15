@@ -1209,6 +1209,9 @@ GenFusePlan:type=[
     locals_map:dict<int64 int64>=dict<int64 int64>()
     decls_map:dict<int64 int64>=dict<int64 int64>()
     skip_k_decls:dict<int64 bool>=dict<int64 bool>()
+    # The sole use is a generator spread. A fresh source can have a known
+    # count even when its body exceeds the code generation budget for fusion.
+    spread_sources:dict<int64 int64>=[]
     for_sources:dict<int64 int64>=dict<int64 int64>()
     while_infos:dict<int64 GenFuseWhileInfo>=dict<int64 GenFuseWhileInfo>()
     while_sources:dict<int64 int64>=dict<int64 int64>()
@@ -1569,7 +1572,8 @@ gen_fuse_scan_node=(n:GenWord @sc:GenFuseScan depth:int64 blk_n:int64 st_idx:int
             loop as_ in wi.after_stmts {gen_fuse_scan_node(as_ @sc depth + 1 blk_n st_idx in_lam)}
             return
         }
-        gen_fuse_scan_node(GenWord(nodes.ptr[n].a) @sc depth blk_n st_idx in_lam)
+        # A condition can consume a generator again on every back edge.
+        gen_fuse_scan_node(GenWord(nodes.ptr[n].a) @sc depth + 1 blk_n st_idx in_lam)
         gen_fuse_scan_node(GenWord(nodes.ptr[n].b) @sc depth + 1 blk_n st_idx in_lam)
         return
     }
@@ -1756,6 +1760,11 @@ gen_fuse_plan=(f:GenWord):>GenFusePlan=>$unsafe {
         if sc.disqualified.has(l) or (sc.use_count.get(l) ?? 0) not=? 1 {continue}
         let uk=sc.use_kind.get(l) ?? 0
         if uk not=? 1 and uk not=? 4 {continue}
+        if uk =? 1 and GenWord(locals.ptr[l].flags) & LF_CAPTURED =? 0 {
+            let lp=sc.use_parent[l]
+            let item=GenWord(nodes.ptr[lp].sym)
+            if item >? 0 and name_of(GenWord(locals.ptr[item].name)).startswith("$gext") {plan.spread_sources[lp]=sc.cand_rhs[l]}
+        }
         let sidx=gen_fuse_build_source(@plan sc.cand_rhs[l] [f] 0)
         if sidx <? 0 {continue}
         if gen_fuse_has_managed_cap(plan sidx) {
