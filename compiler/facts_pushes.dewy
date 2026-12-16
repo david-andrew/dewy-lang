@@ -999,7 +999,8 @@ fact_shift_match=(target:PushWord op0:PushWord):>[int64 int64 int64]=>$unsafe {
     }
     [0 0 0]
 }
-# Constant or loop-invariant bound for a nested range endpoint. O(1).
+# Constant or loop-invariant bound for a nested range endpoint. A local
+# requires a scan of the outer loop's cached carried assignments.
 fact_inner_endpoint=(outer:PushWord e0:PushWord s:FactState want_hi:bool):>[bool int64]=>$unsafe {
     let e=fact_progress_strip(e0)
     if e <=? 0 {return [false 0]}
@@ -1015,7 +1016,10 @@ fact_inner_endpoint=(outer:PushWord e0:PushWord s:FactState want_hi:bool):>[bool
     if nodes.ptr[e].kind =? 'ident' and nodes.ptr[e].aux =? int32(1) {
         let l=PushWord(nodes.ptr[e].sym)
         if PushWord(locals.ptr[l].flags) & (LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_ADDR | LF_BYREF | LF_ALIAS | LF_MUTPARAM | LF_EXPOSED) not=? 0 {return [false 0]}
-        if fact_carried_assigns(outer).contains(l) {return [false 0]}
+        # The cache holds assignment nodes, not the local ids they write.
+        loop write in fact_carried_assigns(outer) {
+            if PushWord(nodes.ptr[PushWord(nodes.ptr[write].a)].sym) =? l {return [false 0]}
+        }
         let i=fact_binding(s PlaceIdentity('local' PushWord(locals.ptr[l].owner) l))
         if i <? 0 {return [false 0]}
         let b=fact_bound(s s.bindings[i].value)
@@ -1025,7 +1029,12 @@ fact_inner_endpoint=(outer:PushWord e0:PushWord s:FactState want_hi:bool):>[bool
     }
     [false 0]
 }
-# Max trip count of a nested range `for_` loop, or -1 if dynamic/stepped. O(1).
+fact_literal_endpoint=(e:PushWord):>bool=>$unsafe {
+    let v=e
+    if nodes.ptr[v].kind =? 'unary' and node_op(nodes.ptr[v].op_ext) =? int32(59) {v=PushWord(nodes.ptr[v].a)}
+    nodes.ptr[v].kind =? 'int_lit'
+}
+# Max trip count of a nested range, or -1 if dynamic/stepped. O(carried assignments).
 fact_inner_for_count=(outer:PushWord e:PushWord s:FactState):>PushWord=>$unsafe {
     if nodes.ptr[e].kind not=? 'for_' or nodes.ptr[e].aux not=? 0 {return -1}
     let it=PushWord(nodes.ptr[e].a)
@@ -1057,6 +1066,9 @@ fact_counted_sums=(n:PushWord s:FactState count:PushWord induction:PushWord=0 bo
     # (a local stored more than once: only the side its stores all move it to is kept)
     let multi=dict<int64 bool>()
     let shifted=dict<int64 bool>()
+    # Only literal nested ranges supply a multiplier for additive stores.
+    # A mutable endpoint could change between outer iterations.
+    let literal_nest=true
     let local_inits=dict<int64 int64>()
     loop work.length >? 0 {
         let item=work.pop()
@@ -1070,6 +1082,10 @@ fact_counted_sums=(n:PushWord s:FactState count:PushWord induction:PushWord=0 bo
         # (step_mult -1): what they leave is only which way each moved (the stores loop below).
         if k =? 'for_' {
             let ic=if count >=? 1 and step_mult >? 0 {fact_inner_for_count(n e s)} else {-1}
+            if literal_nest and ic >=? 0 {
+                let it=PushWord(nodes.ptr[e].a)
+                literal_nest=fact_literal_endpoint(PushWord(nodes.ptr[it].a)) and fact_literal_endpoint(PushWord(nodes.ptr[it].b))
+            }
             if ic =? 0 {continue}
             # (its own variable is a store this walk does not see as an assignment)
             if nodes.ptr[e].sym >? 0 {bad[PushWord(nodes.ptr[e].sym)]=true}
@@ -1112,7 +1128,7 @@ fact_counted_sums=(n:PushWord s:FactState count:PushWord induction:PushWord=0 bo
                     operation=fact_progress_strip(PushWord(nodes.ptr[store].a))
                 }
                 if operation >? 0 and nodes.ptr[operation].kind =? 'binary' and nodes.ptr[operation].aux =? 0 and (node_op(nodes.ptr[operation].op_ext) =? int32(58) or node_op(nodes.ptr[operation].op_ext) =? int32(59)) and fact_progress_same(a PushWord(nodes.ptr[operation].a)) {
-                    stores.push([l operation e if step_mult =? 1 {1} else {-1}])
+                    stores.push([l operation e step_mult])
                 }
                 else if count >=? 1 and step_mult >? 0 and step_mult <=? 64 and count <=? 64 // step_mult {
                     let sh_op:PushWord=if operation >? 0 {operation} else {store}
@@ -1230,12 +1246,13 @@ fact_counted_sums=(n:PushWord s:FactState count:PushWord induction:PushWord=0 bo
         let l=item[0]
         let e=item[1]
         # (a +1 counter stepped on every pass equals its entry plus the passes so far)
-        let counted=item[3] =? 1 and not multi.has(l)
+        let repeated=item[3] >? 1 and literal_nest
+        let counted=(item[3] =? 1 or repeated) and not multi.has(l)
         if not counted and not sides.has(l) {
             sides[l]=0
             sided.push(l)
         }
-        let exact:int64=if counted and dlo_one(e item[2] induction bounds) and fact_every_pass(n item[2] @every_pass) {1} else {0}
+        let exact:int64=if counted and not repeated and dlo_one(e item[2] induction bounds) and fact_every_pass(n item[2] @every_pass) {1} else {0}
         if bad.has(l) or PushWord(locals.ptr[l].flags) & (LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_ADDR | LF_BYREF | LF_ALIAS | LF_MUTPARAM | LF_EXPOSED) not=? 0 {continue}
         let i=fact_binding(s PlaceIdentity('local' PushWord(locals.ptr[l].owner) l))
         if i <? 0 {continue}
@@ -1273,8 +1290,15 @@ fact_counted_sums=(n:PushWord s:FactState count:PushWord induction:PushWord=0 bo
             if low <? 0 {sides[l]=sides[l] | 2}
             continue
         }
+        # step_mult is capped at 64 and each delta at a signed 32-bit
+        # magnitude. A conditional store contributes zero to either endpoint.
+        if repeated {
+            low *= item[3]
+            high *= item[3]
+        }
+        let unit=not repeated and not is_sub and dlo >=? 0 and dhi <=? 1 and entry.lo =? entry.hi
         if count <? 0 {
-            if not is_sub and dlo >=? 0 and dhi <=? 1 and entry.lo =? entry.hi {
+            if unit {
                 let lt=fact_type(PushWord(locals.ptr[l].type))
                 let dom=fact_domain(lt)
                 out.push([l FactBound(entry.lo dom.hi wide=dom.wide)])
@@ -1295,7 +1319,7 @@ fact_counted_sums=(n:PushWord s:FactState count:PushWord induction:PushWord=0 bo
             let chi:PushWord=if fact_add_fits(entry.hi high) {min(cdom.hi PushWord(entry.hi) + high)} else {cdom.hi}
             if clo >? chi {continue}
             out.push([l FactBound(clo chi)])
-            if not is_sub and dlo >=? 0 and dhi <=? 1 and entry.lo =? entry.hi {
+            if unit {
                 fact_sum_units.push([l entry.lo exact])
             }
             continue
@@ -1311,7 +1335,7 @@ fact_counted_sums=(n:PushWord s:FactState count:PushWord induction:PushWord=0 bo
             if not dom.wide and (nlo <? dom.lo or nhi >? dom.hi) {continue}
         }
         out.push([l FactBound(nlo nhi)])
-        if not is_sub and dlo >=? 0 and dhi <=? 1 and entry.lo =? entry.hi {
+        if unit {
             fact_sum_units.push([l entry.lo exact])
         }
     }
