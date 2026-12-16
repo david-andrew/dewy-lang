@@ -8,6 +8,7 @@ from p"@lib/core/rt.jo" import (__str_from_bytes __str_slice)
 from p"@lib/core/str.jo" import (ends_with is_digit replace starts_with trim)
 from p"ast.jo" import (NF_MUT dewy_param_kinds has_flag kid kid2 nkids nkids2 nodes)
 from p"node_store.dewy" import (node_sval)
+from p"isolation_ops.dewy" import (isolation_children)
 from p"check.jo" import (FK_NORMAL LF_CAPTURE ctxs cx decl_infos demanded fns from_imports globals lib_dir locals modules syms values_hint_label values_hint_pos)
 from p"checker_call_queries.dewy" import (collect_named)
 from p"checker_state.dewy" import (FnCtx cx_sync prelude_sym)
@@ -1196,8 +1197,40 @@ ide_finish=():>void=>$unsafe {
     }
     ide_flush()
 }
+# Skipping a body can remove the push that gives an empty global its
+# element type. A retry then invents errors at unrelated reads. Look at
+# declarations, since the first use may still be ahead of the error.
+# Error recovery only, O(module initializers + body) with names indexed.
+ide_may_fill_global=(inst:IdeDeclWord):>bool=>$unsafe {
+    let names:dict<int64 bool>=[]
+    loop d in modules.ptr[IdeDeclWord(fns.ptr[inst].mod)].inits {
+        if nodes.ptr[d].kind not=? 'vardecl' or nodes.ptr[d].a not=? 0 {continue}
+        let v=IdeDeclWord(nodes.ptr[d].b)
+        if v >? 0 and nodes.ptr[v].kind =? 'array' and nkids(v) =? 0 {names[int64(nodes.ptr[d].name)]=true}
+    }
+    if names.length =? 0 {return false}
+    let work=[int64(fns.ptr[inst].body)]
+    let seen:dict<int64 bool>=[]
+    loop work.length >? 0 {
+        let n=work.pop()
+        if n <=? 0 or seen.has(n) {continue}
+        seen[n]=true
+        let k=nodes.ptr[n].kind
+        if k =? 'ident' and names.has(int64(nodes.ptr[n].name)) {return true}
+        let mask=isolation_children(k)
+        if mask <? 0 {continue}
+        if mask & 1 not=? 0 {work.push(int64(nodes.ptr[n].a))}
+        if mask & 2 not=? 0 or k =? 'lambda' {work.push(int64(nodes.ptr[n].b))}
+        if mask & 4 not=? 0 {work.push(int64(nodes.ptr[n].c))}
+        if mask & 16 not=? 0 {
+            loop i in [0..nkids(n)) {work.push(kid(n i))}
+        }
+    }
+    false
+}
 # the outermost function being checked, if its body could be skipped (a function whose result
-# type is inferred then returns `never`, which fits anywhere a value is expected)
+# type is inferred then returns `never`, which fits anywhere a value is expected).
+# -1 allows the editor to omit the entire item, -2 rules out both retries.
 ide_skippable=():>int64=>$unsafe {
     let c=cx
     if c <? 0 {return -1}
@@ -1206,6 +1239,7 @@ ide_skippable=():>int64=>$unsafe {
     if inst <=? 0 or fns.ptr[inst].kind not=? FK_NORMAL {return -1}
     let d=IdeDeclWord(fns.ptr[inst].decl)
     if d =? 0 or nodes.ptr[d].kind not=? 'fn_' {return -1}
+    if ide_may_fill_global(inst) {return -2}
     nodes.ptr[d].pos
 }
 # the doc comment of a function a completion offers
