@@ -347,6 +347,23 @@ fact_literal_collection_length=(literal:PushWord count:PushWord):>PushWord=>{
     if size <? 0 or size >? fact_length_max() / count {return -1}
     size * count
 }
+# A mutable parameter may alias a global or another argument. Admit it only
+# for a single intrinsic push of its own integer element with a plain sum
+# of local reads as index. There is no intervening call, write or early exit,
+# and no user copy hook. O(1) per range candidate.
+fact_overlap_push=(n:PushWord l:PushWord):>bool=>$unsafe {
+    if nodes.ptr[n].kind not=? 'for_' or nodes.ptr[n].aux not=? 0 {return false}
+    let st=PushWord(nodes.ptr[n].b)
+    if nodes.ptr[st].kind =? 'block' and nkids(st) =? 1 {st=kid(st 0)}
+    if nodes.ptr[st].kind =? 'exprstmt' {st=PushWord(nodes.ptr[st].a)}
+    if nodes.ptr[st].kind not=? 'intrinsic' or nodes.ptr[st].aux not=? int32(int64(IN.push)) or nkids(st) not=? 2 or fact_step_local(kid(st 0)) not=? l {return false}
+    let read=kid(st 1)
+    if fact_store_target_local(read) not=? l or not is_int(ntype(read)) {return false}
+    let idx=fact_progress_strip(PushWord(nodes.ptr[read].b))
+    # Tok.plus has node ABI ordinal 58.
+    if nodes.ptr[idx].kind not=? 'binary' or nodes.ptr[idx].aux not=? 0 or node_op(nodes.ptr[idx].op_ext) not=? int32(58) {return false}
+    fact_step_local(fact_progress_strip(PushWord(nodes.ptr[idx].a))) >? 0 and fact_step_local(fact_progress_strip(PushWord(nodes.ptr[idx].b))) >? 0
+}
 # Each counted-push local of loop n with its entry length.
 fact_counted_pushes=(n:PushWord @s:FactState):>array<[int64 int64]>=>$unsafe {
     let found:array<[int64 int64]>=[]
@@ -355,7 +372,9 @@ fact_counted_pushes=(n:PushWord @s:FactState):>array<[int64 int64]>=>$unsafe {
     fact_push_candidates(body @candidates)
     fact_push_any=candidates.length >? 0
     loop l in candidates {
-        if fact_push_aliased(l LF_CAPTURED | LF_SHARED | LF_ADDR | LF_BYREF | LF_ALIAS | LF_MUTPARAM) {continue}
+        if fact_push_aliased(l LF_CAPTURED | LF_SHARED | LF_ADDR | LF_BYREF | LF_ALIAS | LF_MUTPARAM) {
+            if PushWord(locals.ptr[l].flags) & LF_MUTPARAM =? 0 or not fact_overlap_push(n l) {continue}
+        }
         if tkind(fact_type(PushWord(locals.ptr[l].type))) not=? 'array' {continue}
         if fact_mentions(PushWord(nodes.ptr[n].a) l) or fact_push_count(body l) not=? 1 {continue}
         let i=fact_binding(s PlaceIdentity('local' PushWord(locals.ptr[l].owner) l))

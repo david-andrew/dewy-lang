@@ -37,7 +37,7 @@ from p"facts_preconds.dewy" import (fact_precond_lift_range)
 from p"facts_maps.dewy" import (fact_arena_assume fact_arena_close fact_arena_has_live fact_arena_open fact_arena_round_reset fact_arena_verify_round fact_key_push_assume fact_key_push_close fact_key_push_open fact_key_push_round_reset fact_key_push_verify_while fact_map_range_close fact_map_val_close fact_map_val_open fact_map_val_round_reset)
 from p"facts_probes.dewy" import (fact_probe_record)
 from p"fact_result_elements.dewy" import (result_element_head result_element_step)
-from p"facts_pushes.dewy" import (fact_counted_member fact_counted_member_exit fact_apply_field_units fact_apply_unit_counters fact_field_units fact_carried_exit fact_counted_lengths fact_counted_pushes fact_growing_lengths fact_growing_pushes fact_iterate fact_push_any fact_push_close fact_push_open fact_range_body fact_range_body_in fact_range_invariants fact_range_sums fact_scaled_lengths fact_scaled_pushes fact_store_close fact_store_open fact_sum_body fact_sum_units)
+from p"facts_pushes.dewy" import (fact_overlap_push fact_counted_member fact_counted_member_exit fact_apply_field_units fact_apply_unit_counters fact_field_units fact_carried_exit fact_counted_lengths fact_counted_pushes fact_growing_lengths fact_growing_pushes fact_iterate fact_push_any fact_push_close fact_push_open fact_range_body fact_range_body_in fact_range_invariants fact_range_sums fact_scaled_lengths fact_scaled_pushes fact_store_close fact_store_open fact_sum_body fact_sum_units)
 from p"facts_summaries.dewy" import (fact_summary_payload)
 from p"facts_membership.dewy" import (MEM_LOOP_PASSES MemProbe mem_loop_assume mem_loop_candidates mem_loop_kept mem_loop_routes mem_probes mem_probes_assume mem_probes_held mem_routes_assume mem_routes_kept mem_wanted)
 from p"facts_loops.dewy" import (FACT_GENERATOR_ELEMENT fact_array_contracts)
@@ -398,8 +398,9 @@ fact_floor_call=(n:RangeWord):>RangeWord=>$unsafe {
 # head the array holds its entry length plus one element per value before the
 # loop's, so `let cur = [i]` then `loop j in [1..n] cur.push(cur[j - 1] + 1)` knows
 # `cur.length =? j`. The range ascends by one from its first value (fact_range
-# serves only unstepped ranges, and its body assumes `lo <=? v`). A constant entry
-# length and first value only: two rows per counted array. O(pushes).
+# serves only unstepped ranges, and its body assumes `lo <=? v`). For a zero start, retain a
+# symbolic entry length too: the same index added to a smaller source offset
+# stays below this sum. At most one term and two rows per array. O(pushes).
 fact_range_push_rows=(n:RangeWord @body:FactState lo:RangeWord pushes:array<[int64 int64]>):>void=>$unsafe {
     let l=RangeWord(nodes.ptr[n].sym)
     if l =? 0 or pushes.length =? 0 or not body.live {return}
@@ -408,11 +409,18 @@ fact_range_push_rows=(n:RangeWord @body:FactState lo:RangeWord pushes:array<[int
     if vi <? 0 or x.wide or x.lo not=? x.hi or x.lo <? -(1 << 40) or x.lo >? (1 << 40) {return}
     loop entry in pushes {
         let e=fact_bound(body entry[1])
-        if e.wide or e.lo not=? e.hi or e.lo <? 0 or e.lo >? (1 << 40) {continue}
+        if e.wide or e.lo <? 0 {continue}
+        let symbolic=e.lo not=? e.hi or e.lo >? (1 << 40)
+        if symbolic and (x.lo not=? 0 or not fact_overlap_push(n entry[0])) {continue}
         let i=fact_binding(body PlaceIdentity('local' RangeWord(locals.ptr[entry[0]].owner) entry[0]))
         if i <? 0 or body.projections.length >=? FACT_CAP {continue}
         let length=fact_project(@body body.bindings[i].value (-1) false T_INT)
         let v=body.bindings[vi].value
+        if symbolic {
+            let sum=fact_new(@body fact_bound(body length) FactTerm('plus' entry[1] v n T_INT))
+            fact_difference(@body sum length 0 n)
+            continue
+        }
         fact_difference(@body length v RangeWord(e.lo) - RangeWord(x.lo) n)
         fact_difference(@body v length RangeWord(x.lo) - RangeWord(e.lo) n)
     }
