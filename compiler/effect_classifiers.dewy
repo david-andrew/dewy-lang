@@ -131,6 +131,12 @@ effect_library_classify=(g:ClassWord):>EffectClass=>$unsafe {
         if is_gpu_array(t) {return EffectClass.reads}
     }
     if file =? "/core/fmt.jo" or file =? "/math_int.jo" {
+        # Exact floor arithmetic operates only on the two integer values. Their
+        # evaluation can write caller places, the bundled helpers cannot.
+        if file =? "/math_int.jo" and (name =? "__floor_mod_pow2" or name =? "__floor_div_pow2" or name =? "__floor_mod" or name =? "__floor_div") {
+            effect_class_text[g] = true;
+            return EffectClass.allocates_panics
+        }
         if name =? "__fmt" or name =? "__dewy_fmt" or name =? "__fmt_elem" or name =? "__dewy_fmt_elem" or name =? "__fmt_u64" or name =? "__fmt_hex" or name =? "__fmt_float" or name =? "__fmt_fixed" {
             # (an interpolation's writer, `"{name}{row}"`: it appends a leaf to
             # its own buffer, so a helper that formats keeps its caller's roots)
