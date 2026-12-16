@@ -1,0 +1,192 @@
+$runtime_checks
+from p"ast.jo" import (kid nkids nodes)
+from p"check.jo" import (LF_ALIAS LF_MUTPARAM fns lib_dir locals)
+from p"checker_tokens.dewy" import (Tok)
+from p"effect_values.dewy" import (effect_tree_value)
+from p"expr.jo" import (CV)
+from p"expression_types.dewy" import (ntype)
+from p"facts.jo" import (FACT_CAP FactProjection FactState)
+from p"facts_capture.dewy" import (capture_tokens)
+from p"facts_compare.dewy" import (fact_compare_ref)
+from p"facts_index_writes.dewy" import (fact_add_projection fact_constant fact_new fact_set_bound)
+from p"facts_lengths.dewy" import (fact_difference)
+from p"facts_projection_queries.dewy" import (fact_projection_find)
+from p"facts_routes.dewy" import (fact_read)
+from p"facts_text.dewy" import (fact_string_call)
+from p"facts_value_queries.dewy" import (fact_bound)
+from p"facts_values.dewy" import (fact_domain fact_project)
+from p"node_store.dewy" import (node_op node_sval)
+from p"refinement_types.dewy" import (FactTerm)
+from p"types.jo" import (T_BOOL T_INT T_STR tkind)
+from p"util.jo" import (files name_of pos_file)
+from p"util_ops.dewy" import (path_eq_lib)
+
+ScanWord:type=int64<overflow='wrap'>
+# A checked cursor step has one write: advance the same signed position by
+# one while it indexes a character. All other exits leave it alone. Match
+# complete checked bodies, including the optional parameter copies, never
+# user names. Only direct, closed calls on an ordinary value record qualify.
+# Constant-size trees on demand, with indexed projections at the call.
+scan_ident=(n:ScanWord l:ScanWord):>bool=>$unsafe {
+    n >? 0 and nodes.ptr[n].kind =? 'ident' and nodes.ptr[n].aux =? 1 and l >? 0 and nodes.ptr[n].sym =? l
+}
+scan_field=(n:ScanWord l:ScanWord t:ScanWord):>ScanWord=>$unsafe {
+    if n <=? 0 or nodes.ptr[n].kind not=? 'field' or ntype(n) not=? t or not scan_ident(ScanWord(nodes.ptr[n].a) l) {return 0}
+    ScanWord(nodes.ptr[n].name)
+}
+scan_binary=(n:ScanWord op:Tok text:bool=false):>bool=>$unsafe {
+    n >? 0 and nodes.ptr[n].kind =? 'binary' and nodes.ptr[n].aux =? (if text {2} else {0}) and capture_tokens[node_op(nodes.ptr[n].op_ext)] =? op
+}
+scan_literal=(n:ScanWord nonempty:bool):>bool=>$unsafe {
+    if n <=? 0 or nodes.ptr[n].kind not=? 'str_lit' or nodes.ptr[n].aux not=? 0 or nkids(n) not=? 0 or ntype(n) not=? T_STR {return false}
+    let id=ScanWord(node_sval(nodes.ptr[n].op_ext))
+    id >=? 0 and (name_of(id) not=? "") =? nonempty
+}
+scan_int=(n:ScanWord v:ScanWord):>bool=>$unsafe {
+    n >? 0 and nodes.ptr[n].kind =? 'int_lit' and ntype(n) =? T_INT and nodes.ptr[n].ival =? v
+}
+scan_expr=(n:ScanWord):>ScanWord=>$unsafe {
+    if nodes.ptr[n].kind =? 'exprstmt' or nodes.ptr[n].kind =? 'return_' {ScanWord(nodes.ptr[n].a)} else {0}
+}
+scan_copy=(n:ScanWord l:ScanWord):>ScanWord=>$unsafe {
+    if nodes.ptr[n].kind =? 'vardecl' and scan_ident(ScanWord(nodes.ptr[n].b) l) {ScanWord(nodes.ptr[n].sym)} else {0}
+}
+scan_fn=(n:ScanWord):>ScanWord=>$unsafe {
+    if n <=? 0 or nodes.ptr[n].kind not=? 'call' or nodes.ptr[n].aux not=? 0 {return 0}
+    let f=ScanWord(nodes.ptr[n].sym)
+    if f <=? 0 or fns.ptr[f].state not=? 2 or fns.ptr[f].body <=? 0 or fns.ptr[f].caps.length not=? 0 or fns.ptr[f].params.length not=? nkids(n) {return 0}
+    f
+}
+# Single-expression helper, by value, optionally with an entry copy.
+scan_reader=(call:ScanWord):>[int64 int64]=>$unsafe {
+    let f=scan_fn(call)
+    if f <=? 0 or nkids(call) not=? 1 {return [0 0]}
+    let l=fns.ptr[f].params[0]
+    if ScanWord(locals.ptr[l].flags) & LF_MUTPARAM not=? 0 {return [0 0]}
+    let b=ScanWord(fns.ptr[f].body)
+    if nodes.ptr[b].kind not=? 'block' or nkids(b) <? 1 or nkids(b) >? 2 {return [0 0]}
+    if nkids(b) =? 2 {l=scan_copy(kid(b 0) l)}
+    [l scan_expr(kid(b nkids(b) - 1))]
+}
+# A nonempty match against text.get(pos) ?? "" excludes the absent arm.
+scan_peek=(call:ScanWord l:ScanWord pos:ScanWord):>ScanWord=>$unsafe {
+    let [p body]=scan_reader(call)
+    if p <=? 0 or body <=? 0 or not scan_ident(kid(call 0) l) or nodes.ptr[body].kind not=? 'coalesce' or not scan_literal(ScanWord(nodes.ptr[body].b) false) {return 0}
+    let get=ScanWord(nodes.ptr[body].a)
+    let f=scan_fn(get)
+    if f <=? 0 or nkids(get) not=? 2 {return 0}
+    let d=ScanWord(fns.ptr[f].decl)
+    if d <=? 0 or name_of(ScanWord(nodes.ptr[d].name)) not=? "get" or not path_eq_lib(files.ptr[pos_file(nodes.ptr[d].pos)].path lib_dir "/std/graphemes.jo") {return 0}
+    if scan_field(kid(get 1) p T_INT) not=? pos {return 0}
+    scan_field(kid(get 0) p T_STR)
+}
+# A closed string interval with a nonempty lower endpoint rejects "".
+# Both halves must be plain comparisons, with no callback or other effect.
+scan_interval=(call:ScanWord):>bool=>$unsafe {
+    let [p body]=scan_reader(call)
+    if p <=? 0 or body <=? 0 or nodes.ptr[body].kind not=? 'block' or nkids(body) not=? 2 {return false}
+    let init=kid(body 0)
+    let both=scan_expr(kid(body 1))
+    if nodes.ptr[init].kind not=? 'vardecl' or not scan_literal(ScanWord(nodes.ptr[init].b) true) or both <=? 0 or nodes.ptr[both].kind not=? 'and_' {return false}
+    let a=ScanWord(nodes.ptr[both].a)
+    let b=ScanWord(nodes.ptr[both].b)
+    scan_binary(a Tok.le true) and scan_binary(b Tok.le true) and scan_ident(ScanWord(nodes.ptr[a].a) ScanWord(nodes.ptr[init].sym)) and scan_ident(ScanWord(nodes.ptr[a].b) p) and scan_ident(ScanWord(nodes.ptr[b].a) p) and scan_literal(ScanWord(nodes.ptr[b].b) true)
+}
+scan_increment=(n:ScanWord p:ScanWord):>ScanWord=>$unsafe {
+    if nodes.ptr[n].kind not=? 'assign' {return 0}
+    let pos=scan_field(ScanWord(nodes.ptr[n].a) p T_INT)
+    let r=ScanWord(nodes.ptr[n].b)
+    if nodes.ptr[r].kind =? 'conv' and nodes.ptr[r].aux =? int32(int64(CV.fixed_store)) {r=ScanWord(nodes.ptr[r].a)}
+    if pos <=? 0 or not scan_binary(r Tok.plus) or not scan_int(ScanWord(nodes.ptr[r].b) 1) or scan_field(ScanWord(nodes.ptr[r].a) p T_INT) not=? pos {return 0}
+    pos
+}
+scan_guard=(n:ScanWord p:ScanWord pos:ScanWord token:ScanWord):>ScanWord=>$unsafe {
+    if nodes.ptr[n].kind not=? 'if_' or nodes.ptr[n].c not=? 0 {return 0}
+    let arm=ScanWord(nodes.ptr[n].b)
+    if nodes.ptr[arm].kind not=? 'block' or nkids(arm) not=? 1 or nodes.ptr[kid(arm 0)].kind not=? 'return_' {return 0}
+    let no=scan_expr(kid(arm 0))
+    if no <=? 0 or nodes.ptr[no].kind not=? 'bool_lit' or nodes.ptr[no].ival not=? 0 {return 0}
+    let cond=ScanWord(nodes.ptr[n].a)
+    let a=ScanWord(nodes.ptr[cond].a)
+    let b=ScanWord(nodes.ptr[cond].b)
+    if token >? 0 {
+        if nodes.ptr[cond].kind not=? 'not_' or not scan_binary(a Tok.eq true) or not scan_ident(ScanWord(nodes.ptr[a].b) token) {return 0}
+        return scan_peek(ScanWord(nodes.ptr[a].a) p pos)
+    }
+    if nodes.ptr[cond].kind not=? 'or_' or not scan_binary(a Tok.lt) or not scan_binary(b Tok.ge) or not scan_int(ScanWord(nodes.ptr[a].b) 0) {return 0}
+    if scan_field(ScanWord(nodes.ptr[a].a) p T_INT) not=? pos or scan_field(ScanWord(nodes.ptr[b].a) p T_INT) not=? pos {return 0}
+    let len=ScanWord(nodes.ptr[b].b)
+    if fact_string_call(len) not=? 1 {return 0}
+    scan_field(kid(len 0) p T_STR)
+}
+fact_scan_before=(n:ScanWord @s:FactState):>[int64 int64 int64]=>$unsafe {
+    let f=scan_fn(n)
+    if f <=? 0 or nkids(n) <? 1 or nkids(n) >? 2 {return [0 0 0]}
+    let p=fns.ptr[f].params[0]
+    let a=kid(n 0)
+    if ScanWord(locals.ptr[p].flags) & LF_MUTPARAM =? 0 or nodes.ptr[a].kind not=? 'ident' or nodes.ptr[a].aux not=? 1 or ScanWord(locals.ptr[ScanWord(nodes.ptr[a].sym)].flags) & LF_ALIAS not=? 0 or tkind(ntype(a)) not=? 'struct_' {return [0 0 0]}
+    let body=ScanWord(fns.ptr[f].body)
+    if nodes.ptr[body].kind not=? 'block' or nkids(body) <? 3 or nkids(body) >? 4 {return [0 0 0]}
+    let token:ScanWord=0
+    if nkids(n) =? 2 {
+        token=fns.ptr[f].params[1]
+        if ScanWord(locals.ptr[token].flags) & LF_MUTPARAM not=? 0 or not scan_literal(kid(n 1) true) {return [0 0 0]}
+        if nkids(body) =? 4 {token=scan_copy(kid(body 0) token)}
+        if token <=? 0 {return [0 0 0]}
+    } else if nkids(body) not=? 3 {return [0 0 0]}
+    let first=kid(body nkids(body) - 3)
+    let step=kid(body nkids(body) - 2)
+    let ret=scan_expr(kid(body nkids(body) - 1))
+    if ret <=? 0 {return [0 0 0]}
+    let pos:ScanWord=0
+    let text:ScanWord=0
+    if nodes.ptr[step].kind =? 'while_' and nodes.ptr[step].aux =? 0 and token =? 0 {
+        let loop_body=ScanWord(nodes.ptr[step].b)
+        if nodes.ptr[loop_body].kind not=? 'block' or nkids(loop_body) not=? 1 {return [0 0 0]}
+        pos=scan_increment(kid(loop_body 0) p)
+        if pos <=? 0 or nodes.ptr[first].kind not=? 'vardecl' or scan_field(ScanWord(nodes.ptr[first].b) p T_INT) not=? pos {return [0 0 0]}
+        if not scan_binary(ret Tok.gt) or scan_field(ScanWord(nodes.ptr[ret].a) p T_INT) not=? pos or not scan_ident(ScanWord(nodes.ptr[ret].b) ScanWord(nodes.ptr[first].sym)) {return [0 0 0]}
+        let cond=ScanWord(nodes.ptr[step].a)
+        if scan_interval(cond) {text=scan_peek(kid(cond 0) p pos)}
+    } else {
+        if nodes.ptr[ret].kind not=? 'bool_lit' or nodes.ptr[ret].ival not=? 1 {return [0 0 0]}
+        pos=scan_increment(step p)
+        if pos >? 0 {text=scan_guard(first p pos token)}
+    }
+    if text <=? 0 or not effect_tree_value(ntype(a)) {return [0 0 0]}
+    [fact_read(@s a) pos text]
+}
+# A position that is nonnegative after a step was nonnegative before:
+# failure leaves it alone and success starts on a real character. Keep
+# the earliest such position across consecutive optional steps.
+const SCAN_START = -59
+fact_scan_result=(n:ScanWord scan:[int64 int64 int64] after:ScanWord result:ScanWord @s:FactState):>int64=>{
+    if after <=? 0 or after =? scan[0] or not s.live {return result}
+    let old=fact_project(@s scan[0] scan[1] false T_INT)
+    let now=fact_project(@s after scan[1] false T_INT)
+    let prev=fact_project(@s scan[0] scan[2] false T_STR)
+    let text=fact_project(@s after scan[2] false T_STR)
+    let before=fact_project(@s prev (-1) false T_INT)
+    let length=fact_project(@s text (-1) false T_INT)
+    if old <=? 0 or now <=? 0 or old =? now or before <=? 0 or length <=? 0 {return result}
+    let pi=fact_projection_find(s old SCAN_START false)
+    let start=if pi >=? 0 {s.projections[pi].value} else {old}
+    if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(now SCAN_START false start))}
+    fact_difference(@s old now 0 n)
+    if start not=? old {fact_difference(@s start now 0 n)}
+    if before not=? length {
+        fact_difference(@s before length 0 n)
+        fact_difference(@s length before 0 n)
+    }
+    if fact_compare_ref(@s 'le' old before) =? 1 {fact_difference(@s now length 0 n)}
+    let b=fact_bound(s now)
+    b.lo=max(b.lo fact_bound(s old).lo)
+    fact_set_bound(@s now b)
+    let zero=fact_constant(@s 0)
+    let lo=fact_new(@s fact_domain(T_BOOL) FactTerm('le' zero start))
+    let step=fact_new(@s fact_domain(T_BOOL) FactTerm('lt' old now))
+    let hi=fact_new(@s fact_domain(T_BOOL) FactTerm('le' now length))
+    let moved=fact_new(@s fact_domain(T_BOOL) FactTerm('kw_and' lo step))
+    let success=fact_new(@s fact_domain(T_BOOL) FactTerm('kw_and' moved hi))
+    fact_new(@s fact_domain(T_BOOL) FactTerm('arrow' 0 success))
+}

@@ -58,6 +58,7 @@ from p"facts_pushes.dewy" import fact_literal_trips
 from p"facts_pushes.dewy" import (fact_reload_body fact_reload_target fact_reload_join fact_push_receiver fact_counted_member fact_counted_member_exit fact_apply_unit_counters fact_text_shape fact_literal_collection_length fact_counted_lengths fact_counted_pushes fact_counted_sums fact_growing_lengths fact_growing_pushes fact_iterate fact_push_close fact_push_open fact_push_record fact_scaled_lengths fact_scaled_pushes fact_store_close fact_store_frames fact_store_open fact_store_record fact_sum_body fact_sum_units)
 from p"facts_ranges.dewy" import (fact_floor_call fact_narrow_check fact_nonnegative fact_range fact_range_assumed fact_range_first fact_range_memberships fact_refinement_covers fact_step_check)
 from p"facts_routes.dewy" import (fact_after_call fact_component fact_default_value fact_read fact_receiver_route fact_replace fact_route fact_route_last fact_store_pattern fact_store_route)
+from p"facts_scanners.dewy" import (fact_scan_before fact_scan_result)
 from p"facts_row_queries.dewy" import (fact_difference_head fact_difference_next fact_incident)
 from p"facts_slice_prep.dewy" import (fact_slice_flags fsp_cur_plan fsp_is_lib_sp fsp_mark_len fsp_sync_active mark_flags_p mark_gen mark_stamp_p)
 from p"facts_summaries.dewy" import (FACT_NONEMPTY_IF fact_record_tag fact_constructor_lengths fact_nd_member fact_summary_nd_apply fact_constructor_join fact_guard_apply fact_guard_result fact_summary_actual fact_summary_idx fact_summary_kept_upper fact_summary_length fact_summary_payload fact_summary_payload_publish fact_summary_record fact_summary_record_apply fact_summary_record_type fact_summary_tuple_apply fact_summary_tuple_type)
@@ -3935,6 +3936,8 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
             }
         }
     }
+    let scan:[int64 int64 int64]=[0 0 0]
+    if fact_call_facts_on and not lib_sp and aux =? 0 and ntype(n) =? T_BOOL and checked_call_mutmask(n) =? 1 {scan=fact_scan_before(n @s)}
     let gcd_nonzero=false
     let power_base=FactBound(0 0)
     if lib_sp {
@@ -3980,6 +3983,7 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         loop i in [CaptureWord(0)..nv) {
             if i <? nparams and CaptureWord(locals.ptr[pp[i]].flags) & LF_MUTPARAM not=? 0 {values[i]=fact_after_call(n kid(n i) @s)}
         }
+        if scan[0] >? 0 and values.length >? 0 {result=fact_scan_result(n scan values[0] result @s)}
         ref_assume(CaptureWord(fns.ptr[f].ret) result values @s)
         if mem_wanted() {mem_result_fresh(n @s f result)}
         if refine_active and (tkind(prune(CaptureWord(fns.ptr[f].ret))) =? 'generator' or tkind(prune(CaptureWord(fns.ptr[f].ret))) =? 'array') {fact_generator_call(@s result CaptureWord(fns.ptr[f].ret) entry)}
@@ -4509,6 +4513,8 @@ fact_capture_value_live=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$u
     let k=nodes.ptr[n].kind
     if (mark & (FACT_MEMBER | FACT_VALUE)) =? FACT_MEMBER {
         let control=match k { <'index'|'block'|'if_'|'iflet'|'match_'|'while_'|'for_'|'return_'|'break_'|'continue_'|'and_'|'or_'|'coalesce'> => true _ => false }
+        # An ignored boolean result can still advance a borrowed cursor.
+        if k =? 'call' and fact_call_facts_on and nodes.ptr[n].aux =? 0 and ntype(n) =? T_BOOL and checked_call_mutmask(n) =? 1 {return fc_call(n @s)}
         if not control {return fact_slice_capture(n @s)}
     }
     match k {
