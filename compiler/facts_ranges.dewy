@@ -50,7 +50,7 @@ from p"type_ops.dewy" import (dt zonk)
 from p"util.jo" import (err_notes intern name_of pos_in_lib)
 from p"witness.jo" import (WitSide)
 from p"witness_ops.dewy" import (wit_context wit_evaluates_call wit_fail wit_fit_claim wit_fit_repair wit_help wit_refined_unknown wit_relation wit_relation_text wit_side wit_unknown)
-from p"node_store.dewy" import (node_aux2)
+from p"node_store.dewy" import (node_aux2 node_op)
 
 RangeWord:type=int64<overflow='wrap'>
 let fact_name_exact_range:RangeWord=0
@@ -349,7 +349,24 @@ fact_narrow_check=(n:RangeWord @s:FactState value:RangeWord):>bool=>$unsafe {
     }
     if has_name and call_repair =? "" and wit_refined_unknown(n fact_bound(s value) side.text to) {return false}
     let check=if lc not=? 1 and hc not=? 1 {"{v_lo} <=? {side.text} and {side.text} <=? {name}.max"} else {relation}
-    wit_unknown(n fact_bound(s value) wit_fit_claim(side.text to hc not=? 1 lc not=? 1) 0 (if call_repair not=? "" {""} else {check}) repair=call_repair bare=true also=wit_fit_repair(n to))
+    # A left shift may have a known sign but no finite upper bound.
+    # On a failed narrowing, retain the shift-count repair on the
+    # diagnostic copy only. The proof still uses the lower bound.
+    let why=fact_bound(s value)
+    let shift=false
+    if upper and why.hi =? FACT_MAX and value >? 0 and side.node >? 0 and nodes.ptr[side.node].kind =? 'binary' and node_op(nodes.ptr[side.node].op_ext) =? int32(67) {
+        let count=fact_terms[value].b
+        if count >? 0 {
+            let amount=fact_bound(s count)
+            let high_count=if fact_type(fact_terms[count].type) =? T_U64 {amount.hi xor FACT_MIN} else {amount.hi}
+            shift=amount.lo not=? amount.hi and high_count >? 62
+        }
+        if shift {
+            why.reason='unsupported'
+            why.witness=side.node
+        }
+    }
+    wit_unknown(n why wit_fit_claim(side.text to hc not=? 1 lc not=? 1 or shift) 0 (if call_repair not=? "" {""} else {check}) repair=call_repair bare=true also=wit_fit_repair(n to))
     false
 }
 # The local array a narrowed value is pushed onto (`cur.push(x)`, `cur` made by `let cur = [i]`
