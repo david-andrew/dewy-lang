@@ -1,7 +1,7 @@
 $runtime_checks
 from p"ast.jo" import (NF_ALIASDECL NF_GENERIC NF_GLOBAL NF_INCLUSIVE NF_STEP has_flag kid kid2 kids nkids nkids2 nodes)
 from p"checks_thin_expr.dewy" import (is_map_type)
-from p"checker_state.dewy" import (local_env_off local_set_env_off local_set_vreg local_vreg)
+from p"checker_state.dewy" import (Local local_env_off local_set_env_off local_set_vreg local_vreg)
 from p"check.jo" import (FK_NORMAL LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_PARTBORROW LF_PARAM LF_SHARED LF_VALUECAP fns locals)
 from p"checker_generators.dewy" import (GenFusePlan GenFuseSource GenFuseWhileInfo gen_fuse_factory_lazy gen_fuse_factory_param_idx gen_fuse_plan gen_type_contains)
 from p"copies.jo" import (copies_on)
@@ -17,7 +17,7 @@ from p"lower_helpers.dewy" import (drop_embedded field_list helper_params)
 from p"lower_primitives.dewy" import (e_call_nr1 e_daddr e_faddr lf_helper rt str_data tuple_off)
 from p"lower_scalars.dewy" import (stepped_done)
 from p"proof_check.dewy" import (proof_check proof_static proof_violation)
-from p"lower_storage.dewy" import (V arr_len blk borrow br_to brif_to build_slot cell_place check_cell_type drop_at drop_held els endc iff is_shared load_val lop new_cell new_temp opt_has opt_value own read_place release retain scope_add_local scope_push stmt_begin stmt_end store_type store_val vc vt_of write_place zero_declare)
+from p"lower_storage.dewy" import (V arr_len blk borrow br_to brif_to cell_place check_cell_type drop_at drop_held els endc iff is_shared load_val lop new_cell new_temp opt_has opt_value own read_place release retain scope_add_local scope_push stmt_begin stmt_end store_type store_val vc vt_of write_place zero_declare)
 from p"math_ops.dewy" import (math_binary math_compare math_word)
 from p"ownership_lower.dewy" import (owner_begin owner_end owner_forget_slot owner_stride)
 from p"ownership_types.dewy" import (ownership_type)
@@ -1753,7 +1753,6 @@ GenFuseCtx:type=[
 GenFuseSlot:type=[
     slot:int64=-1
     t:int64=0
-    held:int64=-1
 ]
 
 let gen_fuse_cur_plan:GenFusePlan=GenFusePlan[]
@@ -1823,11 +1822,16 @@ gen_fuse_eval_source=(sidx:int64):>void=>$unsafe {
             let val=own_at(arg_e gen_expr(arg_e) t)
             let sl=new_slot(max(tsize(t) 8) max(talign(t) 8))
             store_val(t e_slot(sl) 0 val.v);
-            # Protect each owned value as soon as it exists. A later
-            # argument or intervening initializer can jump out before
-            # the producer scope exists. drop_held handles those exits.
-            let held=if build_slot(sl t) {building.length - 1} else {-1}
-            slots.push(GenFuseSlot[sl t held])
+            # The declaration owns each capture until an executed pull
+            # transfers it. A consumer in a sibling branch may never run.
+            # Use the same scope cleanup as a named local, including jumps
+            # from later arguments. One hidden local per managed capture.
+            if is_managed(t) {
+                let l=locals.length
+                locals.push(Local[type=LGnI32(t) owner=LGnI32(cur_fn) offset=LGnI32(sl)])
+                scope_add_local(l);
+            }
+            slots.push(GenFuseSlot[sl t])
         }
     }
     gen_fuse_slots[sidx]=slots
@@ -1875,36 +1879,16 @@ gen_fuse_alloc_locals=(fp:LGnWord @saved:array<array<int64>>):>void=>$unsafe {
     }
 }
 
-# Inputs may be consumed in a different order from their declarations.
-# Retire a slot in place so other pending values keep their stack indices.
-gen_fuse_unhold=(held:int64):>void=>$unsafe {
-    building[held].t=T_VOID
-    loop building.length >? 0 and building.ptr[building.length - 1].t =? T_VOID {
-        building.pop();
-    }
-}
-
-# A pipeline can finish without ever entering an upstream producer.
-# Its slots stay protected through the root loop. A transfer clears the
-# slot, so both the common exit and jumps out of the loop drop only what
-# is still pending. Visit each upstream capture once per fused consumer.
+# Another yield site may inline the same consumer. Reset the per-copy
+# preparation flags without changing cleanup on other control-flow paths.
 gen_fuse_finish_source=(sidx:int64):>void=>$unsafe {
-    # An enclosing producer can inline this consumer at another yield.
-    # That copy evaluates fresh captures with fresh cleanup indices.
     gen_fuse_prepared[sidx]=false
     loop child in gen_fuse_cur_plan.pool[sidx].cap_fused {
-        if child <? 0 {continue}
-        loop cap in gen_fuse_slots[child] {
-            if cap.held >=? 0 {
-                drop_at(e_slot(cap.slot) cap.t);
-                gen_fuse_unhold(cap.held)
-            }
-        }
-        gen_fuse_finish_source(child)
+        if child >=? 0 {gen_fuse_finish_source(child)}
     }
 }
 
-gen_fuse_bind_caps=(sidx:int64 @added_fused:array<int64> upstream:bool):>void=>$unsafe {
+gen_fuse_bind_caps=(sidx:int64 @added_fused:array<int64>):>void=>$unsafe {
     let src=gen_fuse_cur_plan.pool[sidx]
     let fp=src.fn_inst
     # Populate captures: bind upstream fused generators or transfer evaluated slots into `inn_l`.
@@ -1925,10 +1909,8 @@ gen_fuse_bind_caps=(sidx:int64 @added_fused:array<int64> upstream:bool):>void=>$
                 write_place(local_place(inn_l true) ct load_val(ct e_slot(sl) 0));
             }
             scope_add_local(inn_l true);
-            if cap.held >=? 0 {
-                if upstream {e_zero(e_slot(sl) tsize(ct));}
-                else {gen_fuse_unhold(cap.held)}
-            }
+            # Only the path entering this producer relinquishes the slot.
+            if is_managed(ct) {e_zero(e_slot(sl) tsize(ct));}
         }
     }
 }
@@ -1955,12 +1937,12 @@ gen_fuse_run_producer_ex=(sidx:int64 el_l:LGnWord idx_l:LGnWord consumer_body:LG
     gen_fuse_brk_scopes[brk_lvl]=brk_scope
 
     let added_fused:array<int64>=[]
-    gen_fuse_bind_caps(sidx @added_fused upstream)
+    gen_fuse_bind_caps(sidx @added_fused)
     let partner=GenFusePartner[]
     if wi.partner_l >? 0 {
         let right=gen_fuse_locals[wi.partner_l]
         gen_fuse_alloc_locals(gen_fuse_cur_plan.pool[right].fn_inst @saved)
-        gen_fuse_bind_caps(right @added_fused false)
+        gen_fuse_bind_caps(right @added_fused)
         let seq=LGnWord(nodes.ptr[wi.partner_for].a)
         partner=GenFusePartner[loop_node=wi.partner_for guard=wi.partner_guard el_l=wi.partner_el done=wi.partner_done index=vreg(VI)]
         if nodes.ptr[wi.partner_for].aux =? 1 {
