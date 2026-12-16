@@ -15392,6 +15392,20 @@ rd_dc_unread=(@reader_ctx:ParserContext at:int64):>void=>$unsafe {
     rd_dc_line_habit(@reader_ctx at);
     rd_dc_place_type(@reader_ctx at);
     rd_dc_grouped_place(@reader_ctx at);
+    # Only scan an unread assignment target. A nested pattern has
+    # whitespace before its bracket, unlike an indexed target.
+    let open=reader_ctx.tokens[at].symbol
+    if open =? 'lbrack' or open =? 'lparen' {
+        let close=rd_dc_closing(@reader_ctx at)
+        if close >? at and reader_ctx.tokens[close+1].symbol =? 'assign' {
+            loop i in [at+1..close) {
+                let next=reader_ctx.tokens[i+1]
+                if reader_ctx.tokens[i].kind =? 'identifier' and next.symbol =? 'lbrack' and not next.space {
+                    reader_ctx.stores.host[0].fatal(rd_mkpos(reader_ctx.file reader_ctx.tokens[i].start) "unpack into names such as `[a b]` and assign each element separately. To exchange two elements of one array, use `xs.swap(i j)`");
+                }
+            }
+        }
+    }
     if reader_ctx.reader.dn_in_interpolation >? 0 {
         reader_ctx.stores.host[0].fatal(rd_mkpos(reader_ctx.file reader_ctx.tokens[at].start) "could not parse this string interpolation (`\{...}` in a string holds an expression: write `\\\{` and `\\\}` for literal braces, or use a raw string `r'...'`)");
     }
