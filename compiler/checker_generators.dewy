@@ -2,7 +2,7 @@ $runtime_checks
 from p"checks_stmt_hooks.dewy" import (loop_body)
 from p"narrowing_lifetimes.dewy" import (narrow_after_generator narrow_any narrow_watched)
 from p"@lib/core/str.jo" import (starts_with)
-from p"ast.jo" import (NF_ALIASDECL NF_CHECKED NF_COMPREHENSION NF_DISCARD NF_GLOBAL NF_LITERAL NF_LOOP_SETUP NF_MUT NF_SOA NF_SPREAD NF_SQUOTE NF_STMT NF_UNSCOPED TUPLE_VALUES add_flag clear_flag has_flag kid kid2 kids mk nkids nkids2 nodes set_kid set_list)
+from p"ast.jo" import (NF_ALIASDECL NF_CHECKED NF_COMPREHENSION NF_DISCARD NF_EXCL_FIRST NF_GLOBAL NF_INCLUSIVE NF_LITERAL NF_LOOP_SETUP NF_MUT NF_SOA NF_SPREAD NF_SQUOTE NF_STEP NF_STMT NF_UNSCOPED TUPLE_VALUES add_flag clear_flag has_flag kid kid2 kids mk nkids nkids2 nodes set_kid set_list)
 from p"check.jo" import (FK_GENERATOR FK_NORMAL LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_DECL LF_MUTPARAM LF_PARAM LF_QUIET LF_SHARED LF_VALUECAP SINK_GENERATOR check_scopes ctxs cx fns globals locals loop_serial_next loop_serials sink_body_mode sink_fn sinks throwing_iters)
 from p"checker_block_entries.dewy" import (check_block)
 from p"checker_contexts.dewy" import (cur_mod)
@@ -1198,6 +1198,13 @@ GenFuseWhileInfo:type=[
     k_l:int64=0
     el_l:int64=0
     gi:int64=0
+    borrowed:bool=false
+    # A second local generator pulled at each yield of the first.
+    partner_l:int64=0
+    partner_el:int64=0
+    partner_for:int64=0
+    partner_guard:int64=0
+    partner_done:int64=0
     before_stmts:array<int64>=[]
     after_stmts:array<int64>=[]
     before_managed_locals:array<int64>=[]
@@ -1413,7 +1420,7 @@ gen_fuse_before_ok=(n:GenWord loop_depth:int64 top_level:bool @before_managed:ar
 }
 
 # Match a combined-header `while true { <before>; k += 1; if __dewy_iter_done(g, k) { break }; let v = __dewy_iter_value(g, k); <after> }`.
-gen_fuse_while_match=(wl:GenWord):>GenFuseWhileInfo=>$unsafe {
+gen_fuse_while_match=(wl:GenWord alias_at:int64=-1):>GenFuseWhileInfo=>$unsafe {
     let empty=GenFuseWhileInfo[]
     if wl <=? 0 or nodes.ptr[wl].kind not=? 'while_' or nodes.ptr[wl].aux not=? 0 {return empty}
     let cond=GenWord(nodes.ptr[wl].a)
@@ -1428,6 +1435,7 @@ gen_fuse_while_match=(wl:GenWord):>GenFuseWhileInfo=>$unsafe {
     let k_l:int64=0
     let el_l:int64=0
     loop gi in [0..nb - 2) {
+        if alias_at >=? 0 and gi not=? alias_at {continue}
         let st0=kid(wb gi)
         if nodes.ptr[st0].kind not=? 'assign' {continue}
         let ka=GenWord(nodes.ptr[st0].a)
@@ -1443,7 +1451,9 @@ gen_fuse_while_match=(wl:GenWord):>GenFuseWhileInfo=>$unsafe {
         if nodes.ptr[a0].kind not=? 'ident' or nodes.ptr[a0].aux not=? int32(1) {continue}
         if nodes.ptr[a1].kind not=? 'ident' or nodes.ptr[a1].aux not=? int32(1) or GenWord(nodes.ptr[a1].sym) not=? kl {continue}
         let gl=GenWord(nodes.ptr[a0].sym)
-        if gl <=? 0 or gl >=? locals.length or (GenWord(locals.ptr[gl].flags) & LF_ALIAS) not=? 0 {continue}
+        if gl <=? 0 or gl >=? locals.length {continue}
+        let borrowed=GenWord(locals.ptr[gl].flags) & LF_ALIAS not=? 0
+        if borrowed not=? (alias_at >=? 0) {continue}
         if tkind(prune(GenWord(locals.ptr[gl].type))) not=? 'generator' {continue}
         let th=GenWord(nodes.ptr[st1].b)
         let is_brk=false
@@ -1467,6 +1477,11 @@ gen_fuse_while_match=(wl:GenWord):>GenFuseWhileInfo=>$unsafe {
 
         found_gi=gi
         gen_l=gl
+        if alias_at >=? 0 {
+            let a=GenWord(locals.ptr[gl].alias)
+            if a <=? 0 or nodes.ptr[a].kind not=? 'ident' or nodes.ptr[a].aux not=? 1 {return empty}
+            gen_l=GenWord(nodes.ptr[a].sym)
+        }
         k_l=kl
         el_l=vl
         break
@@ -1484,10 +1499,12 @@ gen_fuse_while_match=(wl:GenWord):>GenFuseWhileInfo=>$unsafe {
 
     let before_stmts:array<int64>=[]
     let before_managed:array<int64>=[]
-    loop j in [0..found_gi) {
-        let bs=kid(wb j)
-        if not gen_fuse_before_ok(bs 0 true @before_managed) {return empty}
-        before_stmts.push(bs)
+    if alias_at <? 0 {
+        loop j in [0..found_gi) {
+            let bs=kid(wb j)
+            if not gen_fuse_before_ok(bs 0 true @before_managed) {return empty}
+            before_stmts.push(bs)
+        }
     }
     let after_stmts:array<int64>=[]
     loop j in [found_gi + 3..nb) {
@@ -1500,6 +1517,7 @@ gen_fuse_while_match=(wl:GenWord):>GenFuseWhileInfo=>$unsafe {
         k_l=k_l
         el_l=el_l
         gi=found_gi
+        borrowed=alias_at >=? 0
         before_stmts=before_stmts
         after_stmts=after_stmts
         before_managed_locals=before_managed
@@ -1520,10 +1538,140 @@ gen_fuse_note_use=(@sc:GenFuseScan l:GenWord ukind:int64 parent:GenWord depth:in
     sc.use_idx[l]=st_idx
 }
 
+# Reading a literal or immutable capture on entry is unobservable even
+# when the left side is empty. Leave effectful range bounds lazy.
+gen_fuse_zip_bound=(n:GenWord):>bool=>$unsafe {
+    if n =? 0 or prune(ntype(n)) not=? T_INT {return false}
+    if nodes.ptr[n].kind =? 'int_lit' {return true}
+    nodes.ptr[n].kind =? 'ident' and nodes.ptr[n].aux =? 1 and (GenWord(locals.ptr[GenWord(nodes.ptr[n].sym)].flags) & LF_VALUECAP) not=? 0
+}
+
+# A pull on the right may skip inputs but must leave no work suspended
+# after its one yield. Its only cursor is an array index or range counter.
+# The ordinary fusion eligibility walk bounds the body before this test.
+gen_fuse_partner_ok=(fp:GenWord @wi:GenFuseWhileInfo):>bool=>$unsafe {
+    let body=GenWord(fns.ptr[fp].body)
+    if nkids(body) not=? 1 or gen_fuse_node_has_defer(body) {return false}
+    let lp=kid(body 0)
+    if nodes.ptr[lp].kind not=? 'for_' {return false}
+    let seq=GenWord(nodes.ptr[lp].a)
+    let el=GenWord(nodes.ptr[lp].sym)
+    if nodes.ptr[lp].aux =? 1 {
+        if nodes.ptr[seq].kind not=? 'ident' or nodes.ptr[seq].aux not=? 1 {return false}
+        let sl=GenWord(nodes.ptr[seq].sym)
+        let ct=prune(ntype(seq))
+        if types.ptr[ct].kind not=? 'array' or types.ptr[ct].st not=? 0 {return false}
+        if GenWord(locals.ptr[sl].flags) & LF_VALUECAP =? 0 or GenWord(locals.ptr[el].flags) & LF_BYREF =? 0 {return false}
+    } else if nodes.ptr[lp].aux =? 0 {
+        if nodes.ptr[seq].kind not=? 'range' or has_flag(seq NF_INCLUSIVE | NF_STEP | NF_EXCL_FIRST) {return false}
+        if prune(GenWord(locals.ptr[el].type)) not=? T_INT {return false}
+        if not gen_fuse_zip_bound(GenWord(nodes.ptr[seq].a)) or not gen_fuse_zip_bound(GenWord(nodes.ptr[seq].b)) {return false}
+    } else {return false}
+
+    let managed:array<int64>=[]
+    let block=GenWord(nodes.ptr[lp].b)
+    if nkids(block) =? 1 and nodes.ptr[kid(block 0)].kind =? 'if_' {
+        let guard=kid(block 0)
+        if nodes.ptr[guard].c not=? 0 {return false}
+        wi.partner_guard=GenWord(nodes.ptr[guard].a)
+        if not gen_fuse_before_ok(wi.partner_guard 0 false @managed) {return false}
+        block=GenWord(nodes.ptr[guard].b)
+    }
+    if nodes.ptr[block].kind not=? 'block' or nkids(block) =? 0 {return false}
+    loop i in [0..nkids(block) - 1) {
+        let st=kid(block i)
+        if nodes.ptr[st].kind not=? 'vardecl' and nodes.ptr[st].kind not=? 'exprstmt' {return false}
+        if not gen_fuse_before_ok(st 0 true @managed) or managed.length >? 0 {return false}
+    }
+    let tail=kid(block nkids(block) - 1)
+    if nodes.ptr[tail].kind not=? 'exprstmt' {return false}
+    let y=GenWord(nodes.ptr[tail].a)
+    if y <=? 0 or nodes.ptr[y].kind not=? 'yield_' or nodes.ptr[y].aux not=? 0 {return false}
+    wi.partner_for=lp
+    true
+}
+
+# Captures wait in slots until the loop takes ownership. A return hidden
+# inside an intervening initializer or place could bypass that transfer.
+gen_fuse_zip_simple=(n:GenWord):>bool=>$unsafe {
+    if n <=? 0 {return false}
+    let k=nodes.ptr[n].kind
+    if k =? 'ident' {
+        return nodes.ptr[n].aux =? 1 and GenWord(locals.ptr[GenWord(nodes.ptr[n].sym)].flags) & LF_ALIAS =? 0
+    }
+    if k =? 'index' and nkids(n) =? 1 and kid(n 0) =? nodes.ptr[n].b {
+        return gen_fuse_zip_simple(GenWord(nodes.ptr[n].a)) and gen_fuse_zip_simple(GenWord(nodes.ptr[n].b))
+    }
+    k =? 'int_lit' or k =? 'bool_lit' or k =? 'lazy_'
+}
+
+gen_fuse_zip_local=(sc:GenFuseScan l:GenWord):>bool=>$unsafe {
+    let b=sc.cand_block[l]
+    if b not=? sc.use_block[l] {return false}
+    let rhs=sc.cand_rhs[l]
+    if nodes.ptr[rhs].kind not=? 'lazy_' {return false}
+    # A captured cursor may itself have suspended cleanup at owner drop.
+    let fp=GenWord(nodes.ptr[rhs].sym)
+    if fp <=? 0 or fp >=? fns.length {return false}
+    loop cap in fns.ptr[fp].caps {
+        if gen_type_contains(GenWord(locals.ptr[GenWord(cap.inner)].type)) {return false}
+    }
+    loop i in [sc.cand_idx[l] + 1..sc.use_idx[l]) {
+        let st=kid(b i)
+        let k=nodes.ptr[st].kind
+        if k not=? 'vardecl' and k not=? 'assign' {return false}
+        if k =? 'assign' and not gen_fuse_zip_simple(GenWord(nodes.ptr[st].a)) {return false}
+        if not gen_fuse_zip_simple(GenWord(nodes.ptr[st].b)) {return false}
+    }
+    true
+}
+
+# Named generator binders are aliases in the parser's setup block. Attribute
+# this use to its enclosing statement so capture lifetime checks still apply.
+# Match only the two adjacent synthetic binder triples, leaving the ordinary
+# array partner and all user statements intact. O(header + body), once per zip.
+gen_fuse_scan_zip=(setup:GenWord @sc:GenFuseScan depth:int64 blk_n:int64 st_idx:int64):>bool=>$unsafe {
+    if nkids(setup) not=? 5 or nodes.ptr[kid(setup 0)].kind not=? 'block' {return false}
+    if blk_n <=? 0 or st_idx >=? nkids(blk_n) {return false}
+    let stmt=kid(blk_n st_idx)
+    if nodes.ptr[stmt].kind not=? 'exprstmt' or nodes.ptr[stmt].a not=? setup {return false}
+    let wl=kid(setup 4)
+    if nodes.ptr[wl].kind not=? 'while_' or not has_flag(wl NF_LOOP_SETUP) {return false}
+    let wi=gen_fuse_while_match(wl 0)
+    if wi.while_node =? 0 or not sc.cand_decl.has(wi.gen_l) {return false}
+    let k0=kid(setup 1)
+    let k1=kid(setup 3)
+    if nodes.ptr[k0].kind not=? 'vardecl' or nodes.ptr[k0].sym not=? wi.k_l or nodes.ptr[k1].kind not=? 'vardecl' {return false}
+    let second=kid(setup 2)
+    if nodes.ptr[second].kind =? 'block' {
+        let right=gen_fuse_while_match(wl 3)
+        if right.while_node =? 0 or nodes.ptr[k1].sym not=? right.k_l or not sc.cand_decl.has(right.gen_l) {return false}
+        let rhs=sc.cand_rhs[right.gen_l]
+        if nodes.ptr[rhs].kind not=? 'lazy_' {return false}
+        let fp=GenWord(nodes.ptr[rhs].sym)
+        if not gen_fuse_eligible(fp 0) or not gen_fuse_partner_ok(fp @wi) {return false}
+        wi.partner_l=right.gen_l
+        wi.partner_el=right.el_l
+        wi.partner_done=GenWord(nodes.ptr[kid(GenWord(nodes.ptr[wl].b) 4)].b)
+        wi.after_stmts=right.after_stmts
+        gen_fuse_note_use(@sc right.gen_l 5 wl depth blk_n st_idx false)
+    } else {
+        if nodes.ptr[second].kind not=? 'vardecl' or nodes.ptr[second].b =? 0 {return false}
+        let arr=GenWord(nodes.ptr[second].b)
+        if tkind(prune(ntype(arr))) not=? 'array' or not gen_fuse_zip_simple(arr) {return false}
+        gen_fuse_scan_node(second @sc depth setup 2 false)
+    }
+    sc.while_infos[wl]=wi
+    gen_fuse_note_use(@sc wi.gen_l 4 wl depth blk_n st_idx false)
+    loop st in wi.after_stmts {gen_fuse_scan_node(st @sc depth + 1 setup 4 false)}
+    true
+}
+
 gen_fuse_scan_node=(n:GenWord @sc:GenFuseScan depth:int64 blk_n:int64 st_idx:int64 in_lam:bool):>void=>$unsafe {
     if n =? 0 {return}
     let k=nodes.ptr[n].kind
     if k =? 'block' {
+        if not in_lam and has_flag(n NF_LOOP_SETUP) and sc.cands.length >? 0 and gen_fuse_scan_zip(n @sc depth blk_n st_idx) {return}
         loop i in [0..nkids(n)) {
             gen_fuse_scan_node(kid(n i) @sc depth n i in_lam)
         }
@@ -1765,17 +1913,34 @@ gen_fuse_plan=(f:GenWord):>GenFusePlan=>$unsafe {
             let item=GenWord(nodes.ptr[lp].sym)
             if item >? 0 and name_of(GenWord(locals.ptr[item].name)).startswith("$gext") {plan.spread_sources[lp]=sc.cand_rhs[l]}
         }
+        # A named pair fuses together. If the partner escapes or is read
+        # again both borrows must keep their real cursor.
+        let borrowed=uk =? 4 and sc.while_infos[sc.use_parent[l]].borrowed
+        let partner=if uk =? 4 {sc.while_infos[sc.use_parent[l]].partner_l} else {0}
+        if borrowed and not gen_fuse_zip_local(sc l) {continue}
+        if partner >? 0 {
+            if sc.disqualified.has(partner) or sc.use_count[partner] not=? 1 {continue}
+            if not gen_fuse_zip_local(sc partner) {continue}
+        }
         let sidx=gen_fuse_build_source(@plan sc.cand_rhs[l] [f] 0)
         if sidx <? 0 {continue}
-        if gen_fuse_has_managed_cap(plan sidx) {
+        if not borrowed and gen_fuse_has_managed_cap(plan sidx) {
             if sc.cand_block[l] not=? sc.use_block[l] or not gen_fuse_straight_between(sc.cand_block[l] sc.cand_idx[l] sc.use_idx[l]) {
                 continue
             }
         }
         if gen_fuse_node_has_defer(GenWord(fns.ptr[plan.pool[sidx].fn_inst].body)) {
+            # After an early break a borrowed generator runs suspended
+            # defers at its owner's drop, possibly after caller defers.
+            if borrowed {plan.pool.pop(); continue}
             if sc.cand_block[l] not=? sc.use_block[l] or sc.use_idx[l] not=? nkids(sc.cand_block[l]) - 1 {
                 continue
             }
+        }
+        if partner >? 0 {
+            let right=gen_fuse_build_source(@plan sc.cand_rhs[partner] [f] 0)
+            if right <? 0 {plan.pool.pop(); continue}
+            ok_src[partner]=right
         }
         ok_src[l]=sidx
     }

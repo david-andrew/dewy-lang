@@ -1724,7 +1724,18 @@ gen_intrinsic_iter_value=(e:LGnWord arg_start:LGnWord):>Val=>$unsafe {
 # generator pipelines (`lazy ...`, single-use local chains, and direct single-`lazy` factory calls)
 # directly into their consuming `for_ (aux = 5)` or combined-header `while_` loop with zero heap
 # frame allocation and zero indirect `step_fn` dispatch.
+GenFusePartner:type=[
+    loop_node:int64=0
+    guard:int64=0
+    el_l:int64=0
+    done:int64=0
+    index:int64=0
+    base:int64=0
+    length:int64=0
+]
+
 GenFuseCtx:type=[
+    partner:GenFusePartner=GenFusePartner[]
     el_l:int64=0
     idx_l:int64=0
     consumer_body:int64=0
@@ -1832,16 +1843,8 @@ gen_fuse_init_decl=(s:LGnWord):>bool=>$unsafe {
     true
 }
 
-# Emit a fused producer inline for either a `for_ (aux = 5)` loop (`consumer_body > 0`) or a
-# combined-header `while_` loop (`before_stmts` + `after_stmts`).
-gen_fuse_run_producer_ex=(sidx:int64 el_l:LGnWord idx_l:LGnWord consumer_body:LGnWord before_stmts:array<int64> after_stmts:array<int64> before_managed:array<int64>):>void=>$unsafe {
-    let src=gen_fuse_cur_plan.pool[sidx]
-    let fp=src.fn_inst
-    let et=prune(LGnWord(locals.ptr[el_l].type))
-    let out_slot:int64=if vc(et) =? VC_AGG {new_slot(max(tsize(et) 8) max(talign(et) 8))} else {-1}
-
+gen_fuse_alloc_locals=(fp:LGnWord @saved:array<array<int64>>):>void=>$unsafe {
     # Save and allocate fresh local storage (vregs/stack slots) for all locals of `fp` in `cur_fn`.
-    let saved:array<array<int64>>=[]
     loop l in fns.ptr[fp].locals {
         saved.push([l LGnWord(locals.ptr[l].flags) LGnWord(local_vreg(int64(l))) LGnWord(locals.ptr[l].offset) LGnWord(local_env_off(int64(l)))])
         let fl=LGnWord(locals.ptr[l].flags)
@@ -1866,20 +1869,12 @@ gen_fuse_run_producer_ex=(sidx:int64 el_l:LGnWord idx_l:LGnWord consumer_body:LG
             if is_managed(lt) {e_mov(vr e_iconst(0));}
         }
     }
+}
 
-    if idx_l >? 0 {
-        zero_declare(idx_l);
-        write_place(local_place(idx_l true) T_INT e_iconst(-1));
-    }
-
-    blk();
-    let brk_lvl=ctl
-    scope_push();
-    let brk_scope=scope_locals.length - 1
-    gen_fuse_brk_scopes[brk_lvl]=brk_scope
-
+gen_fuse_bind_caps=(sidx:int64 @added_fused:array<int64>):>void=>$unsafe {
+    let src=gen_fuse_cur_plan.pool[sidx]
+    let fp=src.fn_inst
     # Populate captures: bind upstream fused generators or transfer evaluated slots into `inn_l`.
-    let added_fused:array<int64>=[]
     let slots=gen_fuse_slots[sidx]
     let types_=gen_fuse_types[sidx]
     loop ci in [0..fns.ptr[fp].caps.length) {
@@ -1899,7 +1894,55 @@ gen_fuse_run_producer_ex=(sidx:int64 el_l:LGnWord idx_l:LGnWord consumer_body:LG
             scope_add_local(inn_l true);
         }
     }
+}
 
+# Emit a fused producer inline for either a `for_ (aux = 5)` loop (`consumer_body > 0`) or a
+# combined-header `while_` loop (`before_stmts` + `after_stmts`).
+gen_fuse_run_producer_ex=(sidx:int64 el_l:LGnWord idx_l:LGnWord consumer_body:LGnWord wi:GenFuseWhileInfo):>void=>$unsafe {
+    let src=gen_fuse_cur_plan.pool[sidx]
+    let fp=src.fn_inst
+    let et=prune(LGnWord(locals.ptr[el_l].type))
+    let out_slot:int64=if vc(et) =? VC_AGG {new_slot(max(tsize(et) 8) max(talign(et) 8))} else {-1}
+
+    let saved:array<array<int64>>=[]
+    gen_fuse_alloc_locals(fp @saved)
+    if idx_l >? 0 {
+        zero_declare(idx_l);
+        write_place(local_place(idx_l true) T_INT e_iconst(-1));
+    }
+
+    blk();
+    let brk_lvl=ctl
+    scope_push();
+    let brk_scope=scope_locals.length - 1
+    gen_fuse_brk_scopes[brk_lvl]=brk_scope
+
+    let added_fused:array<int64>=[]
+    gen_fuse_bind_caps(sidx @added_fused)
+    let partner=GenFusePartner[]
+    if wi.partner_l >? 0 {
+        let right=gen_fuse_locals[wi.partner_l]
+        gen_fuse_alloc_locals(gen_fuse_cur_plan.pool[right].fn_inst @saved)
+        gen_fuse_bind_caps(right @added_fused)
+        let seq=LGnWord(nodes.ptr[wi.partner_for].a)
+        partner=GenFusePartner[loop_node=wi.partner_for guard=wi.partner_guard el_l=wi.partner_el done=wi.partner_done index=vreg(VI)]
+        if nodes.ptr[wi.partner_for].aux =? 1 {
+            let ct=prune(ntype(seq))
+            let arr=read_place(local_place(LGnWord(nodes.ptr[seq].sym) false) ct)
+            # Keep the iteration snapshot live independently of the capture.
+            let snap=LGnWord(node_d(nodes.ptr[wi.partner_for].op_ext))
+            retain(arr ct);
+            write_place(local_place(snap true) ct arr);
+            scope_add_local(snap);
+            e_mov(partner.index e_iconst(0));
+            partner.base=e_addi(arr 24)
+            partner.length=arr_len(arr)
+        } else {
+            e_mov(partner.index gen_expr(LGnWord(nodes.ptr[seq].a)).v);
+            partner.length=gen_expr(LGnWord(nodes.ptr[seq].b)).v
+        }
+    }
+    let before_stmts=wi.before_stmts
     let saved_loops=loops
     let saved_items=tl_items.length
     let saved_built=building.length
@@ -1917,8 +1960,9 @@ gen_fuse_run_producer_ex=(sidx:int64 el_l:LGnWord idx_l:LGnWord consumer_body:LG
         idx_l=idx_l
         consumer_body=consumer_body
         before_stmts=before_stmts
-        after_stmts=after_stmts
-        before_managed=before_managed
+        after_stmts=wi.after_stmts
+        before_managed=wi.before_managed_locals
+        partner=partner
         brk_lvl=brk_lvl
         brk_scope=brk_scope
         out_slot=out_slot
@@ -1954,7 +1998,7 @@ gen_fuse_try_for=(s:LGnWord):>bool=>$unsafe {
     if not gen_fuse_locals.has(l) {return false}
     let sidx=gen_fuse_locals[l]
     if not gen_fuse_prepared[sidx] {gen_fuse_eval_source(sidx)}
-    gen_fuse_run_producer_ex(sidx LGnWord(nodes.ptr[s].sym) LGnWord(nodes.ptr[s].c) LGnWord(nodes.ptr[s].b) [] [] [])
+    gen_fuse_run_producer_ex(sidx LGnWord(nodes.ptr[s].sym) LGnWord(nodes.ptr[s].c) LGnWord(nodes.ptr[s].b) GenFuseWhileInfo[])
     true
 }
 
@@ -1964,8 +2008,52 @@ gen_fuse_try_while=(wl:LGnWord):>bool=>$unsafe {
     let sidx=gen_fuse_cur_plan.while_sources[wl]
     let wi=gen_fuse_cur_plan.while_infos[wl]
     if not gen_fuse_prepared[sidx] {gen_fuse_eval_source(sidx)}
-    gen_fuse_run_producer_ex(sidx wi.el_l 0 0 wi.before_stmts wi.after_stmts wi.before_managed_locals)
+    gen_fuse_run_producer_ex(sidx wi.el_l 0 0 wi)
     true
+}
+
+# The left producer drives the loop. Pull from the right only after a
+# left yield. Its original exhaustion break unwinds the unmatched left
+# value too. Only a right filter needs a retry loop.
+gen_fuse_pull_partner=(ctx:GenFuseCtx):>void=>$unsafe {
+    let p=ctx.partner
+    let lp=p.loop_node
+    let body=LGnWord(nodes.ptr[lp].b)
+    if p.guard >? 0 {lop();}
+    iff(e_bin('ges' VI p.index p.length));
+    gen_stmt(p.done);
+    endc();
+    let el=LGnWord(nodes.ptr[lp].sym)
+    if nodes.ptr[lp].aux =? 1 {
+        let stride=owner_stride(prune(telem(prune(ntype(LGnWord(nodes.ptr[lp].a))))))
+        e_mov(LGnWord(local_vreg(el)) e_bin('add' VI p.base e_bin('mul' VI p.index e_iconst(stride))));
+        write_place(local_place(LGnWord(nodes.ptr[lp].c) true) T_INT p.index);
+    } else {
+        write_place(local_place(el true) T_INT p.index);
+    }
+    e_mov(p.index e_addi(p.index 1));
+    if p.guard >? 0 {
+        stmt_begin();
+        let ok=gen_expr(p.guard).v
+        stmt_end();
+        brif_to(e_bin('eq' VI ok e_iconst(0)) ctl);
+        endc();
+        body=LGnWord(nodes.ptr[kid(body 0)].b)
+    }
+
+    # The partner ends this iteration at its yield. Reuse ordinary yield
+    # lowering for ownership, consumer control flow and nested fusion.
+    let et=prune(LGnWord(locals.ptr[p.el_l].type))
+    let slot=if vc(et) =? VC_AGG {new_slot(max(tsize(et) 8) max(talign(et) 8))} else {-1}
+    gen_fuse_stack.push(GenFuseCtx[
+        el_l=p.el_l after_stmts=ctx.after_stmts out_slot=slot
+        brk_lvl=ctx.brk_lvl brk_scope=ctx.brk_scope
+        consumer_loops=ctx.consumer_loops consumer_items=ctx.consumer_items consumer_built=ctx.consumer_built
+    ])
+    scope_push();
+    gen_block_stmts(body);
+    scope_pop();
+    gen_fuse_stack.pop();
 }
 
 # Lower a `yield_` statement inside a fused producer body by inlining the consumer body directly.
@@ -2022,7 +2110,9 @@ gen_fuse_yield=(yn:LGnWord):>void=>$unsafe {
     let saved_ctx=gen_fuse_stack.pop()
     loops=[ctx.consumer_loops... LoopInfo[ctx.brk_lvl cont_lvl cont_scope ctx.consumer_items ctx.consumer_built]]
 
-    if ctx.consumer_body >? 0 {
+    if ctx.partner.loop_node >? 0 {
+        gen_fuse_pull_partner(ctx)
+    } else if ctx.consumer_body >? 0 {
         gen_block_stmts(ctx.consumer_body);
     } else {
         loop as_ in ctx.after_stmts {gen_stmt(as_);}
