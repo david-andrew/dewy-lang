@@ -14,7 +14,7 @@ from p"refine_metadata.dewy" import (representation_type str_set_of)
 from p"checker_call_queries.dewy" import (save_call_order)
 from p"refine.jo" import (refine_active str_sets)
 from p"refine_strings.dewy" import (ref_str_set_index)
-from p"unit_ops.dewy" import (quantity_binary)
+from p"unit_ops.dewy" import (quantity_binary quantity_int_promotes)
 from p"time_grid_types.dewy" import (duration_as_time_expr is_stored_duration)
 from p"units.jo" import (quantity_base quantity_left_literal quantity_right_literal)
 from p"check_metadata.dewy" import (dewy_op_text op_text written_op)
@@ -284,6 +284,23 @@ eq_coerce_node=(n:int64 source_type:int64 to:int64):>int64=>$unsafe {
         return n
     }
     coerce(n tt)
+}
+
+# A result such as `rational * Length | BadUnit` can be compared with
+# a length. Let ordinary equality compare the tags after selecting the
+# exact arm or its lossless integer-to-rational promotion. O(union arms).
+eq_quantity_member=(u:int64 q:int64):>int64=>{
+    let inner=if tkind(u) =? 'opt' {prune(telem(u))} else {u}
+    if not is_union(inner) {
+        if type_eq(inner q) or quantity_int_promotes(q inner) {return inner}
+        return 0
+    }
+    let target:int64=0
+    loop m in union_members(inner) {
+        if type_eq(m q) {return m}
+        if quantity_int_promotes(q m) {target=m}
+    }
+    target
 }
 
 # Whether non-union operand `v` (`vt`) can coerce directly into union/optional-union `u`
@@ -822,6 +839,18 @@ binary_rest_slow=(n:int64 expected:int64 a0:int64 b0:int64 ta0:int64 tb0:int64 h
             a=duration_as_time_expr(a ta nodes.ptr[a].pos)
             nodes.ptr[n].a=int32<overflow='wrap'>(a)
             ta=prune(ntype(a))
+        }
+    }
+    if (op =? 'eq' or op =? 'ne') and (types.ptr[ta].kind =? 'quantity' or types.ptr[tb].kind =? 'quantity') {
+        let left=types.ptr[ta].kind =? 'quantity'
+        let other=if left {tb} else {ta}
+        if is_union(other) or tkind(other) =? 'opt' {
+            let member=eq_quantity_member(other if left {ta} else {tb})
+            if member =? 0 {cmp_error(n ta tb)}
+            let operand=if left {a} else {b}
+            coerce(operand member);
+            coerce(operand other);
+            if left {ta=other} else {tb=other}
         }
     }
     if (types.ptr[ta].kind =? 'quantity' or types.ptr[tb].kind =? 'quantity') and not quantity_record_operand(ta tb) {

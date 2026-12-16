@@ -2024,6 +2024,9 @@ decimal is (`let total = 0.0kWh`, then `total += power*dt`, with a `float64` pow
 `L` and `mL` are volume units (`1L =? m^3/1000`, `1000mL =? 1L`).
 
 Addition, subtraction, and comparisons require identical dimensions.
+A quantity can compare for equality with an optional or union holding its type.
+For example, `distance =? 2m` is false on the error arm of `rational * Length | BadUnit`.
+The whole metres promote exactly to the rational length.
 Multiplication/division combine dimensions; powers require a constant integer
 exponent, and `sqrt` halves powers. Powers may be fractions: `sqrt(Hz)` has
 `Time^(1/2)`, so a noise density is `V/sqrt(Hz)`, and types can say
