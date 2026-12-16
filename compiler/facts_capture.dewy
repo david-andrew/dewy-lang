@@ -1698,6 +1698,37 @@ fc_generator_trips=(n:CaptureWord @s:FactState):>CaptureWord=>$unsafe {
     if value =? 0 or fact_bound(s value).wide {return 0}
     fact_clamped(@s value n)
 }
+# For a demanded array sum, match just one checked addition to an
+# unaliased zero accumulator. No calls, other writes or early exits. The
+# checked store can complete only with the exact result. O(1) syntax and
+# indexed lookups, with no extra loop pass.
+fc_sample_local=(e0:CaptureWord):>CaptureWord=>$unsafe {
+    let e=e0
+    loop nodes.ptr[e].kind =? 'conv' and nodes.ptr[e].aux =? int32(int64(CV.int_)) and (ntype(e) =? T_MATH_INT or ntype(e) =? T_INT) {e=CaptureWord(nodes.ptr[e].a)}
+    if nodes.ptr[e].kind =? 'ident' and nodes.ptr[e].aux =? 1 {CaptureWord(nodes.ptr[e].sym)} else {0}
+}
+fc_sample_sum=(n:CaptureWord @s:FactState):>CaptureWord=>$unsafe {
+    let arr=fact_type(ntype(CaptureWord(nodes.ptr[n].a)))
+    if tkind(arr) not=? 'array' {return 0}
+    let elem=fact_type(telem(arr))
+    if not is_int(elem) or types.ptr[elem].bits <=? 0 or types.ptr[elem].bits >? 32 {return 0}
+    let st=CaptureWord(nodes.ptr[n].b)
+    if nodes.ptr[st].kind =? 'block' and nkids(st) =? 1 {st=kid(st 0)}
+    if nodes.ptr[st].kind not=? 'assign' {return 0}
+    let l=fc_sample_local(CaptureWord(nodes.ptr[st].a))
+    if l <=? 0 or CaptureWord(locals.ptr[l].flags) & (LF_ALIAS | LF_ADDR | LF_EXPOSED | LF_SHARED | LF_BYREF | LF_MUTPARAM | LF_CAPTURE | LF_CAPTURED | LF_ELEMALIAS | LF_SOAELEM) not=? 0 {return 0}
+    let lt=CaptureWord(locals.ptr[l].type)
+    if lt not=? T_INT and lt not=? T_MATH_INT {return 0}
+    let op=CaptureWord(nodes.ptr[st].b)
+    if exact_has_store(op) or nodes.ptr[op].kind =? 'conv' and nodes.ptr[op].aux =? int32(int64(CV.int_)) and ntype(op) =? lt {op=CaptureWord(nodes.ptr[op].a)}
+    if nodes.ptr[op].kind not=? 'binary' or nodes.ptr[op].aux not=? 0 or node_op(nodes.ptr[op].op_ext) not=? int32(58) {return 0}
+    if fc_sample_local(CaptureWord(nodes.ptr[op].a)) not=? l or fc_sample_local(CaptureWord(nodes.ptr[op].b)) not=? CaptureWord(nodes.ptr[n].sym) or nodes.ptr[n].sym <=? 0 {return 0}
+    let i=fact_binding(s PlaceIdentity('local' fact_owner l))
+    if i <? 0 {return 0}
+    let b=fact_bound_ref(@s s.bindings[i].value)
+    if b.wide or b.lo not=? 0 or b.hi not=? 0 {return 0}
+    l
+}
 fc_loop=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     let k=nodes.ptr[n].kind
     let saved_back_only=ft_set_back_only(false)
@@ -1738,6 +1769,7 @@ fc_loop=(n:CaptureWord @s:FactState):>int64=>$unsafe {
             }
         }
     }
+    let sample=if indexed and nodes.ptr[n].aux =? 1 and base >? 0 and fact_slice.exact_demands.length >? 0 {fc_sample_sum(n @s)} else {0}
     let pushes:array<[int64 int64]>=[]
     let growers:array<[int64 int64]>=[]
     let sums:array<[int64 FactBound]>=[]
@@ -1881,6 +1913,17 @@ fc_loop=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     s=after
     after=FactState(live=false)
     if indexed and nodes.ptr[n].aux =? 1 and base not=? 0 and edges.back.live and not has_exits {
+        if sample >? 0 {
+            let place=PlaceIdentity('local' fact_owner sample)
+            let i=fact_binding(s place)
+            if i >=? 0 {
+                let count=fact_project(@s base (-1) false T_INT)
+                let range=fact_bound_ref(@s s.bindings[i].value)
+                # kw_loop records a completed sum and its captured count.
+                let domain=fact_new(@s fact_domain(telem(fact_type(ntype(CaptureWord(nodes.ptr[n].a))))))
+                fact_bind(@s place fact_new(@s range FactTerm('kw_loop' count domain n CaptureWord(locals.ptr[sample].type))))
+            }
+        }
         fact_ensured_close(n base @edges.back @s)
         fact_validated_close(n base @edges.back @s)
     }
