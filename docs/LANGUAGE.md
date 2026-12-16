@@ -5126,7 +5126,9 @@ reads it into a type and returns either that value or a `TextError` with a messa
 line and column. Record fields may arrive in any order; missing fields keep their
 declared defaults (`none` for an optional field) and unknown fields are skipped.
 A field named twice in one object, a missing, leading or trailing comma, and a `\u`
-escape of half a surrogate pair without its other half, are errors here and in `parse_json`. A missing field
+escape with fewer than four hex digits or an unpaired surrogate are errors here
+and in `parse_json`. Both readers decode `\b` and `\f` as backspace and form feed.
+A missing field
 without a default is a `TextError` naming it:
 
 ```dewy
