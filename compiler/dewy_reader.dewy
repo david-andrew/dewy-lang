@@ -737,6 +737,14 @@ rd_dc_arm_arrow=(@reader_ctx:ParserContext first:DewyLexeme):>int64=>$unsafe {
     if (rd_dn_peek(@reader_ctx) =? 'arrow') {
         return rd_dc_hint(@reader_ctx pos "a match arm uses `=>`: replace `->` with `=>`")
     }
+    # (`BadLine as e => ...`: Python's and Rust's name after the pattern; a typed arm names its
+    # value first)
+    if (((rd_dn_peek(@reader_ctx) =? 'kw_as') and (first.kind =? 'identifier')) and ((reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 1)].kind =? 'identifier') and (reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 2)].symbol =? 'function'))) {
+        let typed:string=reader_ctx.stores.host[0].bytes_slice(reader_ctx.source first.start reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) - 1)].stop)
+        let held:DewyLexeme=reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 1)]
+        let name:string=reader_ctx.stores.host[0].bytes_slice(reader_ctx.source held.start held.stop)
+        return rd_dc_hint(@reader_ctx pos "a typed arm names its value first: write `{name}:{typed} =>`")
+    }
     # (`[q r]:[Poly Poly] => ...`: a type after an object or sequence pattern)
     if ((rd_dn_peek(@reader_ctx) =? 'colon') and ((first.symbol =? 'lbrack') or (first.symbol =? 'lparen'))) {
         return rd_dc_hint(@reader_ctx rd_mkpos(reader_ctx.file reader_ctx.tokens[reader_ctx.at].start) rd_dc_typed_pattern(@reader_ctx first))
