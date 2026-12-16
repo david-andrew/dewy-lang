@@ -276,6 +276,10 @@ fact_summary_has_inserted_key=(ins:array<int64> p:SummaryWord f:SummaryWord kk:S
     }
     false
 }
+# On an immutable length, the captured count whose positivity guarantees
+# this length is positive too. The array result uses lower_param for the
+# lower bound min(count, 1), intersected over every return as for scalars.
+const FACT_NONEMPTY_IF = -58
 fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
     if lent_current[0] >? 0 {fact_lent_return(@s); return}
     # A negative selector asks only whether one written global keeps its length.
@@ -472,6 +476,20 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
     let lower_param:SummaryWord=-1
     let lower_delta:SummaryWord=0
     let lower_const:SummaryWord=0
+    if fact_call_facts_on and r >? 0 and tkind(t) =? 'array' and fact_summary_field =? 0 {
+        let len_id=fact_project(@s r (-1) false T_INT)
+        let source=fact_projection_find(s len_id FACT_NONEMPTY_IF false)
+        if source >=? 0 {
+            let count=s.projections[source].value
+            loop i in [0..fact_summary_entry.length) {
+                if fact_summary_entry[i] =? count and tkind(fact_type(SummaryWord(locals.ptr[fns.ptr[fact_summary_owner].params[i]].type))) =? 'array' {
+                    lower_param=i
+                    lower_const=1
+                    break
+                }
+            }
+        }
+    }
     let upper_cond_param:SummaryWord=-1
     let upper_cond_delta:SummaryWord=0
     let upper_cond_const:SummaryWord=0
