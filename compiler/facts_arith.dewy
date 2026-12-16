@@ -219,6 +219,24 @@ fact_sum_source=(n:ArithWord):>ArithWord=>$unsafe {
     loop nodes.ptr[e].kind =? 'conv' or nodes.ptr[e].kind =? 'narrow' {e=ArithWord(nodes.ptr[e].a)}
     e
 }
+# (x + i) - k can fit even when the intermediate mathematical sum
+# crosses a word endpoint. Reassociate the two endpoint calculations only
+# for exact arithmetic on finite captured operands. O(1) indexed terms.
+fact_shifted_sum=(@s:FactState n:ArithWord a:ArithWord b:ArithWord k:ArithWord):>ArithWord=>$unsafe {
+    let t=fact_terms.ptr[a]
+    if t.op not=? 'plus' or t.a <=? 0 or t.b <=? 0 or k =? FACT_MIN {return 0}
+    if not exact_has_node(n) and fact_type(ntype(n)) not=? T_MATH_INT {return 0}
+    if not fact_host_finite(s t.a) or not fact_host_finite(s t.b) {return 0}
+    let x=fact_bound_ref(@s t.a)
+    let i=fact_bound_ref(@s t.b)
+    if not fact_add_fits(i.lo (-k)) or not fact_add_fits(i.hi (-k)) {return 0}
+    let lo=ArithWord(i.lo) - k
+    let hi=ArithWord(i.hi) - k
+    if not fact_add_fits(x.lo lo) or not fact_add_fits(x.hi hi) {return 0}
+    lo+=x.lo
+    hi+=x.hi
+    fact_new(@s FactBound(lo hi lo >? 0 or hi <? 0) FactTerm('minus' a b n T_INT))
+}
 fact_arith_wide=(@s:FactState n:ArithWord op:Tok a:ArithWord b:ArithWord x:FactBound y:FactBound):>ArithWord=>$unsafe {
     if n <? -999999 {return fact_arith_wide(@s 0 op a b x y)}
     if x.wide and not y.wide and op =? 'minus' and n =? fact_sum_operand and y.lo =? 1 and y.hi =? 1 and exact_has_node(n) and fact_terms.ptr[a].op =? 'plus' {
@@ -353,6 +371,10 @@ fact_arithmetic=(@s:FactState n:ArithWord op:Tok a:ArithWord b:ArithWord):>Arith
     if op =? 'minus' and a not=? 0 and a =? b {return fact_constant(@s 0)}
     let x=fact_bound_ref(@s a)
     let y=fact_bound_ref(@s b)
+    if op =? 'minus' and (x.wide or x.hi =? FACT_MAX or x.lo =? FACT_MIN) and a >? 0 and not y.wide and y.lo =? y.hi {
+        let shifted=fact_shifted_sum(@s n a b y.lo)
+        if shifted not=? 0 {return shifted}
+    }
     if x.wide or y.wide {return fact_arith_wide(@s n op a b x y)}
     if op not=? 'star' {
         let ylo=if op =? 'minus' {(if y.hi =? FACT_MAX {FACT_MIN} else {-ArithWord(y.hi)})} else {y.lo}
