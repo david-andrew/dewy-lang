@@ -9,7 +9,7 @@ from p"checks_thin_expr.dewy" import (is_fn_type is_gpu_array is_map_type nd_ele
 from p"ast.jo" import (nodes)
 from p"ownership_types.dewy" import (ownership_type)
 from p"refine_metadata.dewy" import (representation_type)
-from p"effect_values.dewy" import (effect_scalar effect_share effect_value)
+from p"effect_values.dewy" import (effect_scalar effect_share effect_tree_value effect_value)
 # Demanded library classification; shared state has one owner in effect_library.jo.
 ClassWord:type=int64<overflow='wrap'>
 let effect_class_arr:array<uint8>=[]
@@ -213,12 +213,17 @@ effect_library_classify=(g:ClassWord):>EffectClass=>$unsafe {
     # with builtin operations and reads the table; `[]` panics on a missing
     # key. As facts' fact_map_reads_only: a const table read in a helper)
     }
+    # Reading a size or looking up a builtin key cannot run a user hook
+    # on an ordinary tree value. Keep custom keys and owners opaque. The
+    # cycle-safe type inventory is cached and demanded only at these calls.
     # (its size and fresh arrays of word, text or share entries: it writes only its result, so a
     # helper with a dictionary of its own keeps its caller's roots)
     if file =? "/core/map.jo" and fns.ptr[g].params.length =? 1 and (name =? "len" or name =? "is_empty" or name =? "keys" or name =? "__map_keys" or name =? "values" or name =? "__map_entries") {
         let m=representation_type(ClassWord(locals.ptr[fns.ptr[g].params.ptr[0]].type))
-        if is_map_type(m) and effect_share(struct_targ(ClassWord(types.ptr[m].st) 0)) and effect_share(struct_targ(ClassWord(types.ptr[m].st) 1)) {
-            if name =? "len" or name =? "is_empty" {return EffectClass.reads}
+        if is_map_type(m) and effect_share(struct_targ(ClassWord(types.ptr[m].st) 0)) {
+            let v=struct_targ(ClassWord(types.ptr[m].st) 1)
+            if (name =? "len" or name =? "is_empty") and (effect_share(v) or effect_tree_value(v)) {return EffectClass.reads}
+            if not effect_share(v) {return EffectClass.unclassified}
             effect_class_text[g] = true;
             return EffectClass.allocates
         }
@@ -233,11 +238,13 @@ effect_library_classify=(g:ClassWord):>EffectClass=>$unsafe {
     if file =? "/core/map.jo" and fns.ptr[g].params.length =? 2 and (name =? "get" or name =? "contains" or name =? "has" or name =? "[]") {
         let m=representation_type(ClassWord(locals.ptr[fns.ptr[g].params.ptr[0]].type))
         let k=representation_type(ClassWord(locals.ptr[fns.ptr[g].params.ptr[1]].type))
-        if is_map_type(m) and (effect_scalar(k) or k =? T_STR or k =? T_MATH_INT) and effect_share(struct_targ(ClassWord(types.ptr[m].st) 1)) {
+        if is_map_type(m) and (effect_scalar(k) or k =? T_STR or k =? T_MATH_INT) {
+            let v=struct_targ(ClassWord(types.ptr[m].st) 1)
+            if not effect_share(v) and not effect_tree_value(v) {return EffectClass.unclassified}
             # Hashing or comparing an exact integer has no user hook. Keep its
             # runtime costs conservative while exposing the same write footprint.
-            if k =? T_MATH_INT {effect_class_text[g] = true; return EffectClass.allocates_panics}
-            return if name =? "[]" {EffectClass.allocates_panics} else {EffectClass.reads}
+            if k =? T_MATH_INT or name =? "[]" {effect_class_text[g] = true; return EffectClass.allocates_panics}
+            return EffectClass.reads
     # (the exact numbers' Dewy library: value code over word arrays that calls
     # only arithmetic, text and math builtins and `panic`, with no global
     # state. Reviewed, it allocates, may fail and writes only its own `@`
