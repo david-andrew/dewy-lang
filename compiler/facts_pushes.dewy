@@ -14,7 +14,7 @@ from p"exact.jo" import (exact_demands exact_marks exact_proof_demands)
 from p"exact_marks.dewy" import (exact_has_node exact_has_store)
 from p"expr.jo" import (CV IN)
 from p"checks_thin_expr.dewy" import (oversized_literal)
-from p"facts.jo" import (FACT_ACTIVE FACT_CAP FACT_CLAMPED FACT_ELEMENT_BELOW FACT_ELEMENT_COPY FACT_ELEMENT_LENGTH FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_VALUE FACT_MEMBER FACT_PREP_INDEXED FACT_PREP_MAPPED FACT_ROW_ELEMENTS FACT_ROW_SOURCE FACT_SELF_INDEX FactLoop FactProjection FactPushes FactState fact_carried_cache fact_comprehensions fact_hull_owner fact_loop_exhausted fact_owner fact_push_frames fact_pushed_rows_cache fact_slice fact_speculating fact_summary_assumed fact_summary_owner fact_terms)
+from p"facts.jo" import (fact_loops FACT_ACTIVE FACT_CAP FACT_CLAMPED FACT_ELEMENT_BELOW FACT_ELEMENT_COPY FACT_ELEMENT_LENGTH FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_VALUE FACT_MEMBER FACT_PREP_INDEXED FACT_PREP_MAPPED FACT_ROW_ELEMENTS FACT_ROW_SOURCE FACT_SELF_INDEX FactLoop FactProjection FactPushes FactState fact_carried_cache fact_comprehensions fact_hull_owner fact_loop_exhausted fact_owner fact_push_frames fact_pushed_rows_cache fact_slice fact_speculating fact_summary_assumed fact_summary_owner fact_terms)
 from p"facts_guards.dewy" import (fact_summary_pool fact_call_facts_on fact_summary_cap_assumed fact_summary_iterating)
 from p"facts_slice_prep.dewy" import (fact_slice_flags)
 from p"facts_values.dewy" import (fact_domain fact_scalar fact_type fact_place fact_project)
@@ -1601,6 +1601,91 @@ fact_counted_bounds=(@s:FactState sums:array<[int64 FactBound]>):>void=>$unsafe 
         b.hi=min(b.hi sum[1].hi)
         fact_set_bound(@s s.bindings[i].value b)
     }
+}
+fact_reload_target=(n:PushWord):>[int64 int64]=>$unsafe {
+    if not fact_call_facts_on or fact_speculating not=? 0 or fact_summary_owner not=? 0 or fact_loops.length >? 0 or fact_loop_exhausted or fact_slice.index_demands.length =? 0 {return [0 0]}
+    let b=PushWord(nodes.ptr[n].b)
+    if nodes.ptr[b].kind not=? 'block' {return [0 0]}
+    # Look only for an early conditional assignment to an array. This is
+    # a demand filter, not evidence that any iteration executes the store.
+    loop i in [0..min(4 nkids(b))) {
+        let site=kid(b i)
+        if nodes.ptr[site].kind not=? 'if_' {continue}
+        let arm=PushWord(nodes.ptr[site].b)
+        if nodes.ptr[arm].kind not=? 'block' {continue}
+        loop j in [0..min(8 nkids(arm))) {
+            let store=kid(arm j)
+            if nodes.ptr[store].kind not=? 'assign' {continue}
+            let lhs=PushWord(nodes.ptr[store].a)
+            if nodes.ptr[lhs].kind =? 'ident' and tkind(fact_type(ntype(lhs))) =? 'array' and fact_place(lhs).declaration >? 0 {return [site lhs]}
+        }
+    }
+    [0 0]
+}
+fact_reload_length=(@s:FactState target:PushWord):>int64=>{
+    let i=fact_binding(s fact_place(target))
+    if i <? 0 {return 0}
+    fact_project(@s s.bindings[i].value (-1) false T_INT)
+}
+# Record the lower bound at this precise join on trial runs. The real
+# transfer can use only the minimum proved on both first and later visits.
+fact_reload_join=(n:PushWord @s:FactState):>void=>$unsafe {
+    if fact_loops.length =? 0 or not s.live or fact_summary_owner not=? 0 {return}
+    let lp=fact_loops.ptr + (fact_loops.length - 1)
+    if lp[0].checkpoint not=? n {return}
+    lp[0].checkpoint=0
+    let length=fact_reload_length(@s lp[0].subject)
+    if length <=? 0 {return}
+    let b=fact_bound(s length)
+    if b.wide {return}
+    if lp[0].minimum >? 0 {
+        b.lo=max(b.lo lp[0].minimum)
+        fact_set_bound(@s length b)
+    } else {lp[0].minimum=b.lo}
+}
+# Prove an array bound at a join, not at the loop head: the first trip
+# can initialize it. Replay the entire first iteration from entry, then
+# require every subsequent backedge (including continues and defers) to
+# preserve its lower bound. Neither trial supplies facts to the loop exit.
+# Two transfers within the ordinary step budget, only on a failed demand.
+fact_reload_body=(n:PushWord @body:FactState @pre:FactState target:[int64 int64] base:PushWord lo:PushWord hi:PushWord):>FactLoop=>$unsafe {
+    let site=target[0]
+    let lhs=target[1]
+    if site =? 0 or not pre.live or not body.live or fact_loop_exhausted {return fact_loop_body(n @body)}
+    let first=pre
+    if base >? 0 {fact_loop_prepare(n @first FACT_PREP_INDEXED base [])}
+    else {
+        let lb=fact_bound(pre lo)
+        let l=PushWord(nodes.ptr[n].sym)
+        if lo <=? 0 or l <=? 0 or lb.wide or lb.lo not=? lb.hi {return fact_loop_body(n @body)}
+        fact_range_body_in(@first n lo hi)
+        let ib=fact_binding(first PlaceIdentity('local' PushWord(locals.ptr[l].owner) l))
+        if ib <? 0 {return fact_loop_body(n @body)}
+        let domain=fact_bound(first first.bindings[ib].value)
+        if lb.lo <? domain.lo or lb.hi >? domain.hi {return fact_loop_body(n @body)}
+        fact_set_bound(@first first.bindings[ib].value lb)
+    }
+    fact_speculating += 1
+    let initial=fact_loop_body(n @first site lhs)
+    fact_speculating -= 1
+    if fact_loop_exhausted or not initial.back.live or initial.minimum <=? 0 {return fact_loop_body(n @body)}
+    let id=fact_reload_length(@initial.back lhs)
+    let step=body
+    let head=fact_reload_length(@step lhs)
+    if id <=? 0 or head <=? 0 {return fact_loop_body(n @body)}
+    let bound=fact_bound(initial.back id)
+    let b=fact_bound(step head)
+    if bound.wide or bound.lo <=? 0 or b.wide or b.hi <? bound.lo {return fact_loop_body(n @body)}
+    b.lo=max(b.lo bound.lo)
+    fact_set_bound(@step head b)
+    fact_speculating += 1
+    let later=fact_loop_body(n @step site lhs)
+    fact_speculating -= 1
+    if fact_loop_exhausted or not later.back.live or later.minimum <=? 0 {return fact_loop_body(n @body)}
+    let last=fact_reload_length(@later.back lhs)
+    let finish=fact_bound(later.back last)
+    if last <=? 0 or finish.wide or finish.lo <? bound.lo {return fact_loop_body(n @body)}
+    fact_loop_body(n @body site lhs min(initial.minimum later.minimum))
 }
 # One speculative body state of a range (range) or array (base) loop; a
 # stepped range passes its second value as base.

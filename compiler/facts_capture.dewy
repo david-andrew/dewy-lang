@@ -55,7 +55,7 @@ from p"refine_rare.dewy" import (ref_membership_fields)
 from p"facts_probes.dewy" import (fact_probe_divisor fact_probe_index fact_probe_record)
 from p"facts_projection_queries.dewy" import (fact_proj_neg_mask fact_projection_after fact_projection_find fact_projection_first)
 from p"facts_pushes.dewy" import fact_literal_trips
-from p"facts_pushes.dewy" import (fact_push_receiver fact_counted_member fact_counted_member_exit fact_apply_unit_counters fact_text_shape fact_literal_collection_length fact_counted_lengths fact_counted_pushes fact_counted_sums fact_growing_lengths fact_growing_pushes fact_iterate fact_push_close fact_push_open fact_push_record fact_scaled_lengths fact_scaled_pushes fact_store_close fact_store_frames fact_store_open fact_store_record fact_sum_body fact_sum_units)
+from p"facts_pushes.dewy" import (fact_reload_body fact_reload_target fact_reload_join fact_push_receiver fact_counted_member fact_counted_member_exit fact_apply_unit_counters fact_text_shape fact_literal_collection_length fact_counted_lengths fact_counted_pushes fact_counted_sums fact_growing_lengths fact_growing_pushes fact_iterate fact_push_close fact_push_open fact_push_record fact_scaled_lengths fact_scaled_pushes fact_store_close fact_store_frames fact_store_open fact_store_record fact_sum_body fact_sum_units)
 from p"facts_ranges.dewy" import (fact_floor_call fact_narrow_check fact_nonnegative fact_range fact_range_assumed fact_range_first fact_range_memberships fact_refinement_covers fact_step_check)
 from p"facts_routes.dewy" import (fact_after_call fact_component fact_default_value fact_read fact_receiver_route fact_replace fact_route fact_route_last fact_store_pattern fact_store_route)
 from p"facts_row_queries.dewy" import (fact_difference_head fact_difference_next fact_incident)
@@ -1816,7 +1816,8 @@ fc_loop=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     }
     # (positions the body keeps below a length: fact_loop_bounds)
     let demands=fact_loop_bound_entry(fact_loop_bound_demands(n) @s)
-    let pre=if indexed and mem_wanted() {s} else {FactState(live=false)}
+    let reload:[int64 int64]=if indexed and nodes.ptr[n].aux =? 1 and base >? 0 {fact_reload_target(n)} else {[0 0]}
+    let pre=if indexed and (mem_wanted() or reload[0] >? 0) {s} else {FactState(live=false)}
     let hulls=indexed and fact_push_open(n @s base)
     let stores=fact_store_open(n @s)
     let key_pushes=fact_key_push_open(n @s)
@@ -1887,7 +1888,7 @@ fc_loop=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         fact_changes(n @s n)
     }
     unassumed=FactState(live=false)
-    pre=FactState(live=false)
+    if reload[0] =? 0 {pre=FactState(live=false)}
     if arenas {
         fact_arena_assume(@s)
         fact_arena_round_reset()
@@ -1937,7 +1938,7 @@ fc_loop=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         loop @g in growth {g[2]=fc_local_length(g[0] @body)}
         fact_summary_iterating=true
     }
-    let edges=fact_loop_body(n @body)
+    let edges=if reload[0] >? 0 {fact_reload_body(n @body @pre reload base 0 0)} else {fact_loop_body(n @body)}
     fact_summary_iterating=prior_iterating
     if not edges.exits.live and edges.back.live and not fact_loop_exhausted {
         if stack >? 0 {
@@ -4536,7 +4537,11 @@ fact_capture_value_live=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$u
         <'break_'|'continue_'> => fc_break_continue(n @s k =? 'break_')
         <'vardecl'> => fc_vardecl(n @s)
         <'assign'> => fc_assign(n @s)
-        <'if_'> => fc_if(n @s mark)
+        <'if_'> => {
+            let value=fc_if(n @s mark)
+            if fact_call_facts_on {fact_reload_join(n @s)}
+            value
+        }
         <'and_'|'or_'> => fc_logic(n @s mark)
         <'while_'|'for_'> => fc_loop(n @s)
         <'not_'> => fc_not(n @s)

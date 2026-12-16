@@ -37,7 +37,7 @@ from p"facts_preconds.dewy" import (fact_precond_lift_range)
 from p"facts_maps.dewy" import (fact_arena_assume fact_arena_close fact_arena_has_live fact_arena_open fact_arena_round_reset fact_arena_verify_round fact_key_push_assume fact_key_push_close fact_key_push_open fact_key_push_round_reset fact_key_push_verify_while fact_map_range_close fact_map_val_close fact_map_val_open fact_map_val_round_reset)
 from p"facts_probes.dewy" import (fact_probe_record)
 from p"fact_result_elements.dewy" import (result_element_head result_element_step)
-from p"facts_pushes.dewy" import (fact_overlap_push fact_counted_member fact_counted_member_exit fact_apply_field_units fact_apply_unit_counters fact_field_units fact_carried_exit fact_counted_lengths fact_counted_pushes fact_growing_lengths fact_growing_pushes fact_iterate fact_push_any fact_push_close fact_push_open fact_range_body fact_range_body_in fact_range_invariants fact_range_sums fact_scaled_lengths fact_scaled_pushes fact_store_close fact_store_open fact_sum_body fact_sum_units)
+from p"facts_pushes.dewy" import (fact_reload_body fact_reload_target fact_overlap_push fact_counted_member fact_counted_member_exit fact_apply_field_units fact_apply_unit_counters fact_field_units fact_carried_exit fact_counted_lengths fact_counted_pushes fact_growing_lengths fact_growing_pushes fact_iterate fact_push_any fact_push_close fact_push_open fact_range_body fact_range_body_in fact_range_invariants fact_range_sums fact_scaled_lengths fact_scaled_pushes fact_store_close fact_store_open fact_sum_body fact_sum_units)
 from p"facts_summaries.dewy" import (fact_summary_payload)
 from p"facts_membership.dewy" import (MEM_LOOP_PASSES MemProbe mem_loop_assume mem_loop_candidates mem_loop_kept mem_loop_routes mem_probes mem_probes_assume mem_probes_held mem_routes_assume mem_routes_kept mem_wanted)
 from p"facts_loops.dewy" import (FACT_GENERATOR_ELEMENT fact_array_contracts)
@@ -771,7 +771,8 @@ fact_range_transfer=(n:RangeWord iterator:RangeWord lo:RangeWord hi:RangeWord @s
     }
     let trailing=if wanted.length >? demands.length and need_pre {fact_range_trailing(n pre s lo hi wanted demands)} else {[]}
     unassumed=FactState(live=false)
-    pre=FactState(live=false)
+    let reload=fact_reload_target(n)
+    if reload[0] =? 0 {pre=FactState(live=false)}
     if arenas {
         fact_arena_assume(@s)
         fact_arena_round_reset()
@@ -836,7 +837,7 @@ fact_range_transfer=(n:RangeWord iterator:RangeWord lo:RangeWord hi:RangeWord @s
         fact_key_push_round_reset()
     }
     if map_vals {fact_map_val_round_reset()}
-    let edges=fact_loop_body(n @body)
+    let edges=if reload[0] >? 0 {fact_reload_body(n @body @pre reload 0 lo hi)} else {fact_loop_body(n @body)}
     body=FactState(live=false)
     if open_exh {fact_range_exhaustion_bounds(n pre_start FactBound(1 1) edges)}
     let has_exits=edges.exits.live
