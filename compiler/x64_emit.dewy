@@ -2825,7 +2825,21 @@ cmp_branch_pad=(span:XWord):>void=>$unsafe {
     # 32-byte region, including the last byte. Some x86 CPUs are sensitive to
     # crossing or ending on this boundary; pad only an affected pair.
     let offset=XWord(x_code[0].length) % 32
-    if offset + span >=? 32 and not x_absorb_padding(32 - offset) {nop_pad(32 - offset)}
+    if offset + span >=? 32 and not x_absorb_padding(32 - offset) {
+        let before=XWord(x_code[0].length)
+        nop_pad(32 - offset)
+        # The first comparison may itself align a loop that contains calls.
+        # Fall through the padding once, then branch straight to the comparison.
+        if xe_opt_release and x_loop_depth >? 0 and xctl_n >? 0 {
+            # A byte-free block can sit above the loop on the control stack.
+            let idx=xctl_n - 1
+            if idx >? 0 and xctl_p[idx].kind =? 0 {idx -= 1}
+            if xctl_p[idx].kind =? 1 and xctl_p[idx].start =? before {
+                xctl_p[idx].start=before + 32 - offset
+                x_padding_floor=xctl_p[idx].start
+            }
+        }
+    }
     # (par.jo: were the function to start 16 bytes further, would this pad differ?)
     if offset + span >=? 32 or(offset + 16) % 32 + span >=? 32 {pad_moves=true}
 }
