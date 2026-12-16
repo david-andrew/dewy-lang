@@ -30,13 +30,11 @@ changes. Wall clock only on a quiet pinned machine or a CI runner. Kernels:
    refinements, concurrency, FFI, real arm64 (Pi 4), browsers and GPU are done (12-08);
    sweeps by domain (scripts, numeric, net, games, data structures, systems, text)
    continue.
-2. **Compile speed** (goal 200–250k met on every flagship: 300–457k, 11-27). Moonshot toward 1M processed lines/s under way (Neon, plan in
-   [moonshot-round1](docs/design/proposals/compile-speed/moonshot-round1.md)): it owns
-   compiler storage/AST/IR layout, walk structure and code generation, including
-   replacing the remaining Jo storage modules with Dewy. No other compile-speed work;
-   route compiler changes in those areas around it. Then (David, 12-02): 1M lines/s in
-   real wall time: same panel, processed lines and rules, whole-process wall on redfox
-   (220k on 12-02, ~40 ms for the panel); Neon may pursue both goals in any order.
+2. **Compile speed** (goal 200–250k met: ~907k processed lines/s on redfox, 12-16). Neon's
+   moonshot ended at b104 ([handoff](docs/design/proposals/compile-speed/moonshot-round1.md));
+   a GPT Astra stream continues (b105+, own approach). David 12-16: target real wall time on
+   redfox (1M lines/s; IPC ~0.73, I-cache stalls ~15%), instruction counts are the guardrail,
+   and measured gate-neutral cuts of any size count. Route compiler changes around it.
 3. **Self-hosting** ([readiness](docs/design/self_hosting.md)): milestones 1 and 3
    done 11-24: Dewy runs the driver and every subsystem walk; the 609 frozen twins are
    deleted and the compiler bootstraps from C through the pinned source capsule
