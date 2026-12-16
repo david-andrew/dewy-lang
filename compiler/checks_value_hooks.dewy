@@ -48,6 +48,7 @@ from p"checked_expression_nodes.dewy" import (bc_bin)
 from p"checker_signature.dewy" import (fn_sig_ensure)
 from p"call_lookup_context.dewy" import (decl_in_prelude)
 from p"checks_thin_expr.dewy" import (int_intervals)
+from p"set_type_queries.dewy" import (is_dewy_set_type)
 from p"refine_metadata.dewy" import (str_set_of)
 from p"check.jo" import (decl_infos)
 
@@ -494,6 +495,20 @@ expr_literal=(n:int64 expected:int64 ex0:int64):>int64=>$unsafe {
     if k =? 'map_lit' and refine_active and expected not=? 0 and is_total_dict(expected) {total_literal_check(n expected)}
     ex
 }
+# `let seen:set<string> = [name]`: a set's annotation builds the set from an array literal or
+# comprehension, as `set[name]` does (the annotation directs construction). -1 when the
+# expected type is no set, or the literal is empty (`[]` already makes the empty set). O(1)
+# to decline.
+expr_set_from_array=(n:int64 expected:int64):>int64=>$unsafe {
+    if nkids(n) =? 0 or not files[pos_file(nodes.ptr[n].pos)].is_dewy {return -1}
+    let ex=prune(expected)
+    if types.ptr[ex].kind =? 'opt' {ex=prune(ValueHookWord(types.ptr[ex].elem))}
+    if not is_dewy_set_type(ex) {return -1}
+    let values=nodes.length
+    nodes.push(nodes.ptr[n])
+    nodes[n]=nodes.ptr[bc_call("__dewy_set" [values] nodes.ptr[n].pos)]
+    check_expr(n expected)
+}
 expr_other=(n:int64 expected:int64):>int64=>$unsafe {
     let k=nodes.ptr[n].kind
     if k =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN.zeroed)) and expected not=? 0 {
@@ -518,6 +533,8 @@ expr_other=(n:int64 expected:int64):>int64=>$unsafe {
     let ex=ce_expected(expected)
     let t:ValueHookWord=0
     if k =? 'block' and expected not=? 0 and has_flag(n NF_COMPREHENSION) {
+        let built=expr_set_from_array(n expected)
+        if built >=? 0 {return built}
         let grid=expr_shaped_rows(n expected)
         if grid not=? 0 {return check_expr(grid representation_type(expected))}
     }

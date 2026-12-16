@@ -3631,7 +3631,9 @@ if 7 not in? visited { visited.push(7) printl"first visit" }
 ```
 
 `set<T>` supplies the element type for an empty literal or narrower numeric
-members. Function parameters provide the same context. `set[loop ...]` and
+members, and builds the set from an array literal or comprehension written for
+it: `let seen:set<string> = [name]` is `set[name]`. Function parameters,
+results and fields provide the same context. `set[loop ...]` and
 `set[values...]` also work, with arrays or sets as spread operands. For example,
 `set[existing... "new"]` preserves the first occurrence of each member,
 `set(values)` makes the set of an array's elements, `set"0123"` the set of a

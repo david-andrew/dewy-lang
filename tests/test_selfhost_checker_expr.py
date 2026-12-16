@@ -454,6 +454,7 @@ call_shaped_value = (n: int, ex: int) -> int:
     -1
 call_stack_alike = (n: int) -> bool: false
 expr_shaped_rows = (n: int, expected: int) -> int: 0
+expr_set_from_array = (n: int, expected: int) -> int: -1
 call_map_rows = (n: int, ex: int): events.push("map-rows:{n}:{ex}")
 is_nd = (t: int) -> bool: zc_nd
 is_unchecked_at = (n: int) -> bool: zc_unchecked

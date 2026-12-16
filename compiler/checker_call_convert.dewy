@@ -200,6 +200,11 @@ arg_cost_ctx=(a:CVWord pat:CVWord p0:CVWord target0:CVWord @binds:array<int64>):
             let r=arg_cost(a member @binds)
             return if r <? 0 {-1} else {r + 2}
         }
+        # (`f([a b])` for a set parameter: the set of the literal's values, as `set[a b]`)
+        if k =? 'array' and nkids(a) >? 0 and is_dewy_set_type(held) and files.ptr[pos_file(nodes.ptr[a].pos)].is_dewy {
+            let r=arg_cost(a mk_array(struct_targ(CVWord(types.ptr[held].st) 0)) @binds)
+            return if r <? 0 {-1} else {r + 2}
+        }
         # (`[]` for an optional matrix of a stated shape)
         if held not=? target and nkids(a) =? 0 and types.ptr[held].kind =? 'refined' and is_nd(representation_type(held)) {
             let r=arg_cost(a held @binds)
@@ -590,6 +595,8 @@ arg_cost_ctx=(a:CVWord pat:CVWord p0:CVWord target0:CVWord @binds:array<int64>):
     }
     if k =? 'array' or (k =? 'block' and has_flag(a NF_COMPREHENSION)) or k =? 'parallel_region' {
         if pk =? 'array' {return 0}
+        # (`f([loop ...])` for a set parameter: the set the comprehension's values make)
+        if k =? 'block' and files.ptr[pos_file(nodes.ptr[a].pos)].is_dewy and (is_dewy_set_type(p) or pk =? 'opt' and is_dewy_set_type(prune(CVWord(types.ptr[p].elem)))) {return 2}
         if nkids(a) =? 0 and not has_flag(a NF_CHECKED) and dewy_record_target(p) not=? 0 and files.ptr[pos_file(nodes.ptr[a].pos)].is_dewy {return 0}
         # (`[]` is a dictionary where one is wanted; an array, its default, wins an overload)
         if nkids(a) =? 0 and not has_flag(a NF_CHECKED) and CVWord(nodes.ptr[a].b) =? 0 and files.ptr[pos_file(nodes.ptr[a].pos)].is_dewy {
