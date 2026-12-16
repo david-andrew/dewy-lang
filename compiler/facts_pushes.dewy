@@ -1520,7 +1520,7 @@ fact_carried_assigns=(n:PushWord):>array<int64>=>$unsafe {
             # (declared before the loop, so not in its body; the loop's own
             # element and hidden position are not carried)
             let l=PushWord(nodes.ptr[a].sym)
-            if nodes.ptr[a].kind =? 'ident' and nodes.ptr[a].aux =? int32(1) and l not=? PushWord(nodes.ptr[n].sym) and l not=? PushWord(nodes.ptr[n].c) and (fact_scalar(PushWord(locals.ptr[l].type)) or is_nd(fact_type(PushWord(locals.ptr[l].type))) or tkind(fact_type(PushWord(locals.ptr[l].type))) =? 'array' and fact_literal_replaced(e)) and locals.ptr[l].pos <? nodes.ptr[n].pos {out.push(e)}
+            if nodes.ptr[a].kind =? 'ident' and nodes.ptr[a].aux =? int32(1) and l not=? PushWord(nodes.ptr[n].sym) and l not=? PushWord(nodes.ptr[n].c) and (fact_scalar(PushWord(locals.ptr[l].type)) or is_nd(fact_type(PushWord(locals.ptr[l].type))) or tkind(fact_type(PushWord(locals.ptr[l].type))) =? 'array' and fact_array_replaced(e)) and locals.ptr[l].pos <? nodes.ptr[n].pos {out.push(e)}
         }
         let mask=isolation_children(k)
         if mask <? 0 {continue}
@@ -1555,7 +1555,7 @@ fact_iterates=(n:PushWord sums:array<[int64 FactBound]>):>bool=>$unsafe {
         # every backedge, including any writes to the numerator or the array.
         if remainder_locals.length >? 0 and remainder_locals.has(l) {return true}
         # (or an array the loop sets to a literal, `start = [r c]`: its length settles at once)
-        if not fact_carried_type(PushWord(locals.ptr[l].type) fact_owner) and not fact_literal_replaced(e) {continue}
+        if not fact_carried_type(PushWord(locals.ptr[l].type) fact_owner) and not fact_array_replaced(e) {continue}
         if not fact_carried_demanded(n l) {continue}
         let counted=false
         loop sum in sums {
@@ -1565,10 +1565,16 @@ fact_iterates=(n:PushWord sums:array<[int64 FactBound]>):>bool=>$unsafe {
     }
     false
 }
-# An assignment of a whole array literal, `start = [r c]`, to an array local. O(elements).
-fact_literal_replaced=(e:PushWord):>bool=>$unsafe {
+# A literal or a whole array read requests the existing header fixed point.
+# No shape is assumed: the entry and all actual backedges must agree.
+# O(1) for reads and O(elements) for literals.
+fact_array_replaced=(e:PushWord):>bool=>$unsafe {
     let v=PushWord(nodes.ptr[e].b)
-    if v =? 0 or nodes.ptr[v].kind not=? 'array' or nodes.ptr[v].b not=? 0 or nkids(v) =? 0 {return false}
+    if v <=? 0 {return false}
+    if nodes.ptr[v].kind =? 'ident' or nodes.ptr[v].kind =? 'field' {
+        return tkind(fact_type(ntype(v))) =? 'array'
+    }
+    if nodes.ptr[v].kind not=? 'array' or nodes.ptr[v].b not=? 0 or nkids(v) =? 0 {return false}
     loop x in kids(v) {if has_flag(x NF_SPREAD) {return false}}
     true
 }
