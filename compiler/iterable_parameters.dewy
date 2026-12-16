@@ -159,6 +159,16 @@ iterable_match=(a:ItWord pat:ItWord @binds:array<int64>):>ItWord=>$unsafe {
     if actual =? 0 {return -1}
     match_type(elem actual @binds 1)
 }
+# A stored array keeps its element representation, including a refined
+# word such as 0|1. Only suggest a lossless conversion to exact int.
+iterable_int_hint=(a:ItWord pt:ItWord source:ItWord):>string=>$unsafe {
+    if iterable_decl =? 0 or iterable_elem(prune(pt)) not=? T_MATH_INT {return ""}
+    let t=representation_type(source)
+    if tkind(t) not=? 'array' and tkind(t) not=? 'fixed' {return ""}
+    if representation_type(telem(t)) not=? T_INT {return ""}
+    let xs=if nodes.ptr[a].kind =? 'ident' {name_of(ItWord(nodes.ptr[a].name))} else {"xs"}
+    " (the elements use int64. Convert them with `[loop x in {xs} int(x)]`)"
+}
 it_source=(a:ItWord pt:ItWord):>ItWord=>$unsafe {
     let elem=iterable_elem(pt)
     if not has_flag(a NF_CHECKED) or nodes.ptr[a].type =? 0 {
@@ -168,7 +178,7 @@ it_source=(a:ItWord pt:ItWord):>ItWord=>$unsafe {
     let t=zonk(ntype(a))
     let actual=it_item(t nodes.ptr[a].pos)
     if not it_fits(t elem actual) {
-        fatal(nodes.ptr[a].pos "expected {dt(pt)}, found {dt(t)}. Pass a source whose loop yields {dt(elem)}")
+        fatal(nodes.ptr[a].pos "expected {dt(pt)}, found {dt(t)}. Pass a source whose loop yields {dt(elem)}{iterable_int_hint(a pt t)}")
     }
     iterable_consumed(a)
     t
