@@ -342,6 +342,8 @@ let lx_id1_arr:array<int32>=[]
 let lx_id1_p:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
 let lx_id1_sample_id:LexScanWord=0
 let lx_id1_sample_ptr:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+# Spread packed identifier bytes across cache slots with the final SplitMix64 multiplier.
+const LX_IC_MULTIPLIER:LexScanUWord=0x94D049BB133111EB
 let lx_ic_arr:array<LexScanUWord>=[]
 let lx_ic_p:ptr<LexScanUWord>=$unsafe (uint64(0) as ptr<LexScanUWord>)
 let lx_ic_dirty:bool=false
@@ -790,7 +792,7 @@ lx_intern_finish=(p:ptr<uint8> lim:LexScanWord sl:ptr<uint64>):>LexScanWord=>$un
         let icp=lx_ic_p
         k0_916=((p + s) as ptr<uint64>)[0]
         k1_916=((p + s + 8) as ptr<uint64>)[0] & icp[ln - 24]
-        slot916=icp + 8192 + ((((k0_916 + (k1_916 << 3)) * 0x9E3779B97F4A7C15) >> 54) << 2)
+        slot916=icp + 8192 + ((((k0_916 + (k1_916 << 3)) * LX_IC_MULTIPLIER) >> 54) << 2)
         if ln =? 16 and slot916[0] =? k0_916 and slot916[1] =? k1_916 {
             let v=slot916[2]
             sl[0]=v >> 32
@@ -875,7 +877,7 @@ lx_intern_finish=(p:ptr<uint8> lim:LexScanWord sl:ptr<uint64>):>LexScanWord=>$un
         } else if ln >=? 2 {
             let icp=lx_ic_p
             let key:LexScanUWord=((p + s) as ptr<uint64>)[0] & icp[ln - 16]
-            let slot=icp + (((key * 0x9E3779B97F4A7C15) >> 52) << 1)
+            let slot=icp + (((key * LX_IC_MULTIPLIER) >> 52) << 1)
             slot[0]=key
             slot[1]=(k << 32) | LexScanUWord(uint32<overflow='wrap'>(id))
             lx_ic_dirty=true
@@ -986,7 +988,7 @@ lex_scan_loop=(p:ptr<uint8> i0:LexScanWord lim0:LexScanWord cls:ptr<uint8> at:Le
                     let icp=lx_ic_p
                     let key:LexScanUWord=((p + i) as ptr<uint64>)[0] & icp[ln - 16]
                     i += ln
-                    let slot=icp + (((key * 0x9E3779B97F4A7C15) >> 52) << 1)
+                    let slot=icp + (((key * LX_IC_MULTIPLIER) >> 52) << 1)
                     if slot[0] =? key {
                         let slot32=slot as ptr<uint32>
                         sl[0]=LexScanUWord(slot32[3])
@@ -999,7 +1001,7 @@ lex_scan_loop=(p:ptr<uint8> i0:LexScanWord lim0:LexScanWord cls:ptr<uint8> at:Le
                     let k1:LexScanUWord=((p + i + 8) as ptr<uint64>)[0] & icp[ln - 24]
                     let k0:LexScanUWord=((p + i) as ptr<uint64>)[0]
                     i += ln
-                    let slot916=icp + 8192 + ((((k0 + (k1 << 3)) * 0x9E3779B97F4A7C15) >> 54) << 2)
+                    let slot916=icp + 8192 + ((((k0 + (k1 << 3)) * LX_IC_MULTIPLIER) >> 54) << 2)
                     if slot916[0] =? k0 and slot916[1] =? k1 {
                         let slot32=slot916 as ptr<uint32>
                         sl[0]=LexScanUWord(slot32[5])

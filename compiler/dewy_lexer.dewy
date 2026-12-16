@@ -532,6 +532,8 @@ let dx_id1_texts:ptr<array<string>>=$unsafe (uint64(0) as ptr<array<string>>)
 let dx_id1_wc:DxWord=-1
 let dx_id1_sample_id:DxWord=0
 let dx_id1_sample_ptr:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+# Spread packed identifier bytes across cache slots with the final SplitMix64 multiplier.
+const DX_IC_MULTIPLIER:DxUWord=0x94D049BB133111EB
 let dx_ic_arr:array<DxUWord>=[]
 let dx_ic_p:ptr<DxUWord>=$unsafe (uint64(0) as ptr<DxUWord>)
 let dx_ic_dirty:bool=false
@@ -602,7 +604,7 @@ dx_intern_finish=(bytes:ptr<uint8> i0_in:DxWord stopw:DxWord flags:DxWord sl:ptr
         let icp=dx_ic_p
         let k0:DxUWord=((bytes + start) as ptr<uint64>)[0]
         let k1:DxUWord=((bytes + start + 8) as ptr<uint64>)[0] & icp[n - 24]
-        let slot=icp + 8192 + ((((k0 + (k1 << 3)) * 0x9E3779B97F4A7C15) >> 54) << 2)
+        let slot=icp + 8192 + ((((k0 + (k1 << 3)) * DX_IC_MULTIPLIER) >> 54) << 2)
         if slot[0] =? k0 and slot[1] =? k1 {
             let v=slot[2]
             if (v transmute int64) >=? 0 {
@@ -700,7 +702,7 @@ dx_intern_finish=(bytes:ptr<uint8> i0_in:DxWord stopw:DxWord flags:DxWord sl:ptr
             let icp=dx_ic_p
             let key:DxUWord=((bytes + start) as ptr<uint64>)[0] & icp[n - 16]
             let sfx_bit:DxUWord=(if id =? dx_g_state.is_id or id =? dx_g_state.isnt_id or id =? dx_g_state.in_id or dx_g_words[id] =? 'kw_and' or dx_g_words[id] =? 'kw_or' or dx_g_words[id] =? 'kw_xor' {DxUWord(1) << 16} else {0}) | (if is_dunder {DxUWord(0x20000)} else {0})
-            let slot=icp + (((key * 0x9E3779B97F4A7C15) >> 52) << 1)
+            let slot=icp + (((key * DX_IC_MULTIPLIER) >> 52) << 1)
             slot[0]=key
             if sym_u64 =? 0 and sfx_bit =? 0 {
                 slot[1]=kind_u64 | (DxUWord(uint32<overflow='wrap'>(id)) << 32)
@@ -713,7 +715,7 @@ dx_intern_finish=(bytes:ptr<uint8> i0_in:DxWord stopw:DxWord flags:DxWord sl:ptr
             let k0:DxUWord=((bytes + start) as ptr<uint64>)[0]
             let k1:DxUWord=((bytes + start + 8) as ptr<uint64>)[0] & icp[n - 24]
             let sfx_bit:DxUWord=(if id =? dx_g_state.is_id or id =? dx_g_state.isnt_id or id =? dx_g_state.in_id or dx_g_words[id] =? 'kw_and' or dx_g_words[id] =? 'kw_or' or dx_g_words[id] =? 'kw_xor' {DxUWord(1) << 16} else {0}) | (if is_dunder {DxUWord(0x20000)} else {0})
-            let slot=icp + 8192 + ((((k0 + (k1 << 3)) * 0x9E3779B97F4A7C15) >> 54) << 2)
+            let slot=icp + 8192 + ((((k0 + (k1 << 3)) * DX_IC_MULTIPLIER) >> 54) << 2)
             slot[0]=k0
             slot[1]=k1
             if sym_u64 =? 0 and sfx_bit =? 0 {
@@ -739,7 +741,7 @@ dx_intern_finish=(bytes:ptr<uint8> i0_in:DxWord stopw:DxWord flags:DxWord sl:ptr
     } else if n >=? 2 and n <=? 8 {
         let icp=dx_ic_p
         let key:DxUWord=((bytes + start) as ptr<uint64>)[0] & icp[n - 16]
-        let slot=icp + (((key * 0x9E3779B97F4A7C15) >> 52) << 1)
+        let slot=icp + (((key * DX_IC_MULTIPLIER) >> 52) << 1)
         slot[0]=key
         slot[1]=DxUWord(2) | (DxUWord(uint32<overflow='wrap'>(id)) << 32) | (if is_dunder {DxUWord(0x20000) | (DxUWord(1) << 63)} else {0})
         dx_ic_dirty=true
@@ -751,7 +753,7 @@ dx_intern_finish=(bytes:ptr<uint8> i0_in:DxWord stopw:DxWord flags:DxWord sl:ptr
         let icp=dx_ic_p
         let k0:DxUWord=((bytes + start) as ptr<uint64>)[0]
         let k1:DxUWord=((bytes + start + 8) as ptr<uint64>)[0] & icp[n - 24]
-        let slot=icp + 8192 + ((((k0 + (k1 << 3)) * 0x9E3779B97F4A7C15) >> 54) << 2)
+        let slot=icp + 8192 + ((((k0 + (k1 << 3)) * DX_IC_MULTIPLIER) >> 54) << 2)
         slot[0]=k0
         slot[1]=k1
         slot[2]=DxUWord(2) | (DxUWord(uint32<overflow='wrap'>(id)) << 32) | (if is_dunder {DxUWord(0x20000) | (DxUWord(1) << 63)} else {0})
@@ -995,7 +997,7 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord):>DxWord=>$unsafe {
                     let key:DxUWord=((bytes + i) as ptr<uint64>)[0] & icp[n - 16]
                     i += n
                     sl[2]=DxUWord(i)
-                    let slot=icp + (((key * 0x9E3779B97F4A7C15) >> 52) << 1)
+                    let slot=icp + (((key * DX_IC_MULTIPLIER) >> 52) << 1)
                     if slot[0] =? key {
                         let v=slot[1]
                         if (v transmute int64) >=? 0 {
@@ -1022,7 +1024,7 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord):>DxWord=>$unsafe {
                     let k1:DxUWord=((bytes + i + 8) as ptr<uint64>)[0] & icp[n - 24]
                     i += n
                     sl[2]=DxUWord(i)
-                    let slot=icp + 8192 + ((((k0 + (k1 << 3)) * 0x9E3779B97F4A7C15) >> 54) << 2)
+                    let slot=icp + 8192 + ((((k0 + (k1 << 3)) * DX_IC_MULTIPLIER) >> 54) << 2)
                     if slot[0] =? k0 and slot[1] =? k1 {
                         let v=slot[2]
                         if (v transmute int64) >=? 0 {
