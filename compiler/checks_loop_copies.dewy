@@ -1,4 +1,5 @@
 $runtime_checks
+from p"checker_local_warnings.dewy" import (param_mut_reads param_mut_root_is)
 from p"checker_scope_symbols.dewy" import (new_local)
 from p"checker_state.dewy" import (local_set_soa local_soa psite_pause psite_resume)
 from p"expression_types.dewy" import (ntype)
@@ -6,7 +7,7 @@ from p"checked_expression_nodes.dewy" import (bc_bin mk_ident_local)
 
 from p"@lib/core/str.jo" import (starts_with)
 from p"ast.jo" import (NF_CHECKED NF_INCLUSIVE NF_MUT NF_RDONLY add_flag clone has_flag kid kids mk nkids nodes set_list)
-from p"check.jo" import (LF_ADDR LF_CAPTURED LF_DECL LF_READ LF_SOAELEM LF_SOAMUT LF_VALUEITER LoopCopyWrite fns locals loop_copy_refined loop_copy_writes loop_serials map_loop_values soa_aliases)
+from p"check.jo" import (LF_ADDR LF_CAPTURED LF_DECL LF_READ LF_SOAELEM LF_SOAMUT LF_VALUEITER LoopCopyWrite copy_writes fns locals loop_copy_refined loop_copy_writes loop_serials map_loop_values soa_aliases)
 from p"checker_iterator_rewrites.dewy" import (dewy_iterator_loop)
 from p"checker_loop_routes.dewy" import (route_text)
 from p"checks_thin.dewy" import (check_stmt dewy_channel_loop_type dewy_iterator_type)
@@ -77,12 +78,15 @@ loop_copy_write=(l:LoopWord pos:LoopWord kept:bool by_place:bool):>void=>$unsafe
     }
 }
 # What a dead write's warning says to do instead.
-loop_copy_hint=(l:LoopWord s:LoopWord):>string=>$unsafe {
+loop_copy_hint=(l:LoopWord src_node:LoopWord):>string=>$unsafe {
     let nm=name_of(LoopWord(locals.ptr[l].name))
     if map_loop_values.has(l) {return "change the entry through its key, as `loop key in m.keys() \{ m[key]... }`"}
-    let src=route_text(LoopWord(nodes.ptr[s].a))
+    let src=route_text(src_node)
     if (src as array<uint8>).length =? 0 {src="items"}
     "write `loop @{nm} in {src}` to change the element itself"
+}
+warn_loop_copy=(l:LoopWord src:LoopWord pos:LoopWord):>void=>$unsafe {
+    warn(pos "'{name_of(LoopWord(locals.ptr[l].name))}' is changed here but never read afterwards: it holds a copy of the element, so what it was copied from stays as it was; {loop_copy_hint(l src)}")
 }
 # (a use of l in n other than as the object of a statement's call with no result, as
 # `xs.push(1)`, whose change to the copy nothing can see; O(n), for binders written by place)
@@ -135,7 +139,7 @@ for_copied_binder=(s:LoopWord l0:LoopWord):>int64=>$unsafe {
     let pos=locals.ptr[l0].pos
     let dead=if write.by_place {fl & (LF_CAPTURED | LF_SHARED) =? 0 and not loop_copy_use(LoopWord(nodes.ptr[s].b) l0)} else {fl & (LF_READ | LF_CAPTURED | LF_ADDR | LF_SHARED) =? 0}
     if not write.kept and dead and not pos_in_lib(pos) and not starts_with(name_of(LoopWord(locals.ptr[l0].name)) "_") {
-        warn(write.pos "'{name_of(LoopWord(locals.ptr[l0].name))}' is changed here but never read afterwards: it holds a copy of the element, so what it was copied from stays as it was; {loop_copy_hint(l0 s)}")
+        warn_loop_copy(l0 LoopWord(nodes.ptr[s].a) write.pos)
     }
     locals.ptr[l0].flags=int32(fl | LF_READ)
     let element=new_local(0 loop_copy_refined.get(l0) ?? LoopWord(locals.ptr[l0].type) pos)
@@ -196,4 +200,25 @@ check_live_loop=(s:LoopWord):>void=>$unsafe {
     nodes.ptr[lx].b=int32(lx_block([decl kids(LoopWord(nodes.ptr[s].b))...] pos))
     nodes.ptr[s]=nodes.ptr[desugar_loopx(lx)]
     check_stmt(s)
+    # A live array's binder becomes a local copy. A read before an update
+    # silences the unused-local warning, but cannot observe that update.
+    # Look for the last direct field/index assignment. A later read in any
+    # branch, or a deferred read, can see the change. O(body) only for
+    # candidates recorded by assign_capture.
+    let l=LoopWord(nodes.ptr[decl].sym)
+    if l <=? 0 or not copy_writes.has(l) {return}
+    let flags=LoopWord(locals.ptr[l].flags)
+    if flags & (LF_READ | LF_CAPTURED | LF_SHARED | LF_ADDR) not=? LF_READ {return}
+    let nm=name_of(LoopWord(locals.ptr[l].name))
+    if starts_with(nm "_") {return}
+    let mut_pos:int64=0
+    loop st in kids(LoopWord(nodes.ptr[s].b)) {
+        if nodes.ptr[st].kind =? 'assign' and param_mut_root_is(LoopWord(nodes.ptr[st].a) l) {
+            mut_pos=nodes.ptr[st].pos
+        } else if nodes.ptr[st].kind =? 'defer_' and param_mut_reads(st l) {return}
+        else if mut_pos not=? 0 and param_mut_reads(st l) {mut_pos=0}
+    }
+    if mut_pos not=? 0 {
+        warn_loop_copy(l it mut_pos)
+    }
 }
