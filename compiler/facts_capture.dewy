@@ -2099,6 +2099,27 @@ fact_present_value=(s:FactState v:CaptureWord):>bool=>{
     let tag=fact_bound(s s.projections[i].value)
     tag.lo =? 1 and tag.hi =? 1 and not tag.wide
 }
+fact_none_value=(s:FactState v:CaptureWord):>bool=>{
+    let i=fact_projection_find(s v (-3) false)
+    if i <? 0 {return false}
+    let tag=fact_bound(s s.projections[i].value)
+    tag.lo =? 0 and tag.hi =? 0 and not tag.wide
+}
+# An arm that is the literal `none`, alone or as a one-statement block. O(1).
+fc_none_arm=(c:CaptureWord):>bool=>$unsafe {
+    let e=c
+    if e not=? 0 and nodes.ptr[e].kind =? 'block' and nkids(e) =? 1 {e=kid(e 0)}
+    if e not=? 0 and nodes.ptr[e].kind =? 'exprstmt' {e=CaptureWord(nodes.ptr[e].a)}
+    e not=? 0 and nodes.ptr[e].kind =? 'none_lit'
+}
+# The presence condition of an optional whose tag is itself a condition (an
+# array `get`'s `0 <=? i <? xs.length`, facts_arrays), or 0. O(1).
+fact_iflet_source_tag=(s:FactState v:CaptureWord):>CaptureWord=>$unsafe {
+    let i=fact_projection_find(s v (-3) false)
+    if i <? 0 {return 0}
+    let tag=s.projections.ptr[i].value
+    if tag >? 0 and fact_terms.ptr[tag].op =? 'kw_and' {tag} else {0}
+}
 fc_union_member=(n:CaptureWord a:CaptureWord @s:FactState):>int64=>$unsafe {
     let to=fact_type(ntype(n))
     if not is_union(to) or CaptureWord(s.projections.length) + 2 >=? FACT_CAP {return 0}
@@ -3904,6 +3925,10 @@ fc_coalesce_iflet=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe 
         }
         return joined
     }
+    # (an iflet that maps an optional's payload, `x = opt` then present `f(x)` else
+    # none, as converting `char?` to `string?` for `xs.get(i) =? ')'` builds, is
+    # present exactly when `opt` is: it keeps the source's presence condition)
+    let source_tag:CaptureWord=if k =? 'iflet' and mark & FACT_VALUE not=? 0 and tkind(fact_type(ntype(n))) =? 'opt' and value not=? 0 {fact_iflet_source_tag(s value)} else {0}
     let yes=s
     fact_tag(@yes value 1 true)
     fact_tag(@s value 1 false)
@@ -3935,6 +3960,7 @@ fc_coalesce_iflet=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe 
         fact_precond_branch_depth -= 1
         if was_live and not s.live {fact_precond_exited=true}
     } else {z=fact_capture((if k =? 'coalesce' {CaptureWord(nodes.ptr[n].b)} else {CaptureWord(nodes.ptr[n].c)}) @s)}
+    let mapped=source_tag not=? 0 and yes.live and s.live and y not=? 0 and fact_present_value(yes y) and (z not=? 0 and fact_none_value(s z) or fc_none_arm(CaptureWord(nodes.ptr[n].c)))
     let result=fact_hull(fact_bound_ref(@yes y) fact_bound_ref(@s z) n)
     let hull=fact_hull_type(ntype(n) yes y s z)
     if not yes.live {result=fact_bound_ref(@s z); hull=fact_terms[z].type}
@@ -3954,6 +3980,7 @@ fc_coalesce_iflet=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe 
     # (an owned binding ends here; its hook may write exposed storage)
     if k =? 'iflet' and ownership_fact_cleanup and s.live and ownership_fact_type(ntype(CaptureWord(nodes.ptr[n].a))) {fact_drop_forget(@s n fact_drop_footprint(ntype(CaptureWord(nodes.ptr[n].a))))}
     let joined=if payload_only and s.live {y} else {fact_new(@s result FactTerm(type=hull))}
+    if mapped and s.live and s.projections.length <? FACT_CAP and fact_projection_find(s joined (-3) false) <? 0 {fact_add_projection(@s FactProjection(joined (-3) false source_tag))}
     if mark & FACT_VALUE not=? 0 and joined not=? y {fact_join_length(@s joined yes y no z n)}
     yes=FactState(live=false)
     no=FactState(live=false)
