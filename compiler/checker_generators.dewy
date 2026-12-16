@@ -1219,11 +1219,16 @@ GenFusePlan:type=[
     # The sole use is a generator spread. A fresh source can have a known
     # count even when its body exceeds the code generation budget for fusion.
     spread_sources:dict<int64 int64>=[]
+    fold_sources:dict<int64 int64>=dict<int64 int64>()
     for_sources:dict<int64 int64>=dict<int64 int64>()
     while_infos:dict<int64 GenFuseWhileInfo>=dict<int64 GenFuseWhileInfo>()
     while_sources:dict<int64 int64>=dict<int64 int64>()
     fused_only_captured:array<int64>=[]
 ]
+
+# A zip partner can only fuse with its left source. A fold is a root consumer.
+const GEN_USE_ZIP_PARTNER:int64=5
+const GEN_USE_FOLD:int64=6
 
 GenFuseScan:type=[
     cand_decl:dict<int64 int64>=dict<int64 int64>()
@@ -1654,7 +1659,7 @@ gen_fuse_scan_zip=(setup:GenWord @sc:GenFuseScan depth:int64 blk_n:int64 st_idx:
         wi.partner_el=right.el_l
         wi.partner_done=GenWord(nodes.ptr[kid(GenWord(nodes.ptr[wl].b) 4)].b)
         wi.after_stmts=right.after_stmts
-        gen_fuse_note_use(@sc right.gen_l 5 wl depth blk_n st_idx false)
+        gen_fuse_note_use(@sc right.gen_l GEN_USE_ZIP_PARTNER wl depth blk_n st_idx false)
     } else {
         if nodes.ptr[second].kind not=? 'vardecl' or nodes.ptr[second].b =? 0 {return false}
         let arr=GenWord(nodes.ptr[second].b)
@@ -1665,6 +1670,54 @@ gen_fuse_scan_zip=(setup:GenWord @sc:GenFuseScan depth:int64 blk_n:int64 st_idx:
     gen_fuse_note_use(@sc wi.gen_l 4 wl depth blk_n st_idx false)
     loop st in wi.after_stmts {gen_fuse_scan_node(st @sc depth + 1 setup 4 false)}
     true
+}
+
+# A scalar fold can use the same yield substitution as a local for-loop.
+# Restrict the callee to a literal seed, one update of its own accumulator
+# per item and a final read. No other calls, control flow, views or cleanup
+# may be moved across the call boundary. Bound the expression walk per use.
+gen_fold_expr=(n:GenWord acc:GenWord el:GenWord depth:GenWord):>bool=>$unsafe {
+    if n <=? 0 or depth >? 4 or prune(ntype(n)) not=? T_INT {return false}
+    let k=nodes.ptr[n].kind
+    if k =? 'ident' {return nodes.ptr[n].aux =? 1 and (nodes.ptr[n].sym =? acc or nodes.ptr[n].sym =? el)}
+    if k =? 'int_lit' {return true}
+    if k not=? 'conv' and k not=? 'binary' {return false}
+    gen_fold_expr(GenWord(nodes.ptr[n].a) acc el depth + 1) and (k =? 'conv' or gen_fold_expr(GenWord(nodes.ptr[n].b) acc el depth + 1))
+}
+
+gen_fold_call=(call:GenWord):>bool=>$unsafe {
+    let cf=GenWord(nodes.ptr[call].sym)
+    if cf <=? 0 or cf >=? fns.length or nodes.ptr[call].aux not=? 0 or nodes.ptr[call].c not=? 0 {return false}
+    let fnp=fns.ptr + cf
+    if fnp[0].kind not=? FK_NORMAL or fnp[0].state not=? 2 or fnp[0].cabi or fnp[0].has_env or fnp[0].noinline or fnp[0].params.length not=? 1 or prune(GenWord(fnp[0].ret)) not=? T_INT {return false}
+    let param=fnp[0].params.ptr[0]
+    if (GenWord(locals.ptr[param].flags) & (LF_MUTPARAM | LF_BYREF | LF_ADDR | LF_CAPTURED | LF_ASSIGNED | LF_SHARED)) not=? 0 {return false}
+    if tkind(prune(GenWord(locals.ptr[param].type))) not=? 'generator' {return false}
+    let body=GenWord(fnp[0].body)
+    if body <=? 0 or nodes.ptr[body].kind not=? 'block' or nkids(body) not=? 4 {return false}
+    # A generator value parameter has a synthetic local view.
+    let view=kid(body 0)
+    let init=kid(body 1)
+    let lp=kid(body 2)
+    let last=kid(body 3)
+    if nodes.ptr[view].kind not=? 'vardecl' or node_aux2(nodes.ptr[view].op_ext) not=? 1 {return false}
+    if nodes.ptr[init].kind not=? 'vardecl' or nkids(init) not=? 0 or nodes.ptr[GenWord(nodes.ptr[init].b)].kind not=? 'int_lit' {return false}
+    if nodes.ptr[lp].kind not=? 'for_' or nodes.ptr[lp].aux not=? 5 or nodes.ptr[lp].c not=? 0 {return false}
+    let it=GenWord(nodes.ptr[lp].a)
+    if nodes.ptr[it].kind not=? 'ident' or nodes.ptr[it].aux not=? 1 or nodes.ptr[it].sym not=? nodes.ptr[view].sym or gen_fuse_factory_param_idx(cf GenWord(nodes.ptr[it].sym)) not=? 0 {return false}
+    let acc=GenWord(nodes.ptr[init].sym)
+    let el=GenWord(nodes.ptr[lp].sym)
+    if acc <=? 0 or el <=? 0 or prune(GenWord(locals.ptr[acc].type)) not=? T_INT or prune(GenWord(locals.ptr[el].type)) not=? T_INT {return false}
+    if ((GenWord(locals.ptr[acc].flags) | GenWord(locals.ptr[el].flags)) & (LF_MUTPARAM | LF_BYREF | LF_ADDR | LF_CAPTURED | LF_ALIAS | LF_SHARED)) not=? 0 {return false}
+    if nodes.ptr[last].kind not=? 'exprstmt' and nodes.ptr[last].kind not=? 'return_' {return false}
+    let result=GenWord(nodes.ptr[last].a)
+    if nodes.ptr[result].kind not=? 'ident' or nodes.ptr[result].aux not=? 1 or nodes.ptr[result].sym not=? acc {return false}
+    let inner=GenWord(nodes.ptr[lp].b)
+    if nodes.ptr[inner].kind not=? 'block' or nkids(inner) not=? 1 {return false}
+    let update=kid(inner 0)
+    if nodes.ptr[update].kind not=? 'assign' or nodes.ptr[update].aux not=? 0 or nkids(update) not=? 0 {return false}
+    let lhs=GenWord(nodes.ptr[update].a)
+    nodes.ptr[lhs].kind =? 'ident' and nodes.ptr[lhs].aux =? 1 and nodes.ptr[lhs].sym =? acc and gen_fold_expr(GenWord(nodes.ptr[update].b) acc el 0)
 }
 
 gen_fuse_scan_node=(n:GenWord @sc:GenFuseScan depth:int64 blk_n:int64 st_idx:int64 in_lam:bool):>void=>$unsafe {
@@ -1746,6 +1799,19 @@ gen_fuse_scan_node=(n:GenWord @sc:GenFuseScan depth:int64 blk_n:int64 st_idx:int
         return
     }
     if k =? 'call' {
+        if sc.cands.length >? 0 and not in_lam and nkids(n) =? 1 and blk_n >? 0 and st_idx >? 0 {
+            let arg=kid(n 0)
+            if nodes.ptr[arg].kind =? 'ident' and nodes.ptr[arg].aux =? 1 {
+                let l=GenWord(nodes.ptr[arg].sym)
+                let use=kid(blk_n st_idx)
+                # Only an adjacent initializer always reaches the call. In
+                # particular, a short-circuit operand can skip its consumer.
+                if sc.cand_decl.has(l) and sc.cand_decl[l] =? kid(blk_n st_idx - 1) and nodes.ptr[use].kind =? 'vardecl' and nkids(use) =? 0 and nodes.ptr[use].b =? n and gen_fold_call(n) {
+                    gen_fuse_note_use(@sc l GEN_USE_FOLD n depth blk_n st_idx false)
+                    return
+                }
+            }
+        }
         let flz=gen_fuse_factory_lazy(n)
         if flz not=? 0 {
             loop i in [0..nkids(n)) {
@@ -1903,11 +1969,12 @@ gen_fuse_plan=(f:GenWord):>GenFusePlan=>$unsafe {
     }
 
     let ok_src=dict<int64 int64>()
-    # Pass 1: direct `for_ (aux = 5)` and combined-header `while_` consumers.
+    # Pass 1: direct loops, combined headers and single-use fold calls.
     loop l in sc.cands {
         if sc.disqualified.has(l) or (sc.use_count.get(l) ?? 0) not=? 1 {continue}
         let uk=sc.use_kind.get(l) ?? 0
-        if uk not=? 1 and uk not=? 4 {continue}
+        if uk not=? 1 and uk not=? 4 and uk not=? GEN_USE_FOLD {continue}
+        if uk =? GEN_USE_FOLD and (not gen_fuse_zip_local(sc l) or nodes.ptr[sc.use_parent[l]].sym =? f) {continue}
         if uk =? 1 and GenWord(locals.ptr[l].flags) & LF_CAPTURED =? 0 {
             let lp=sc.use_parent[l]
             let item=GenWord(nodes.ptr[lp].sym)
@@ -1932,7 +1999,7 @@ gen_fuse_plan=(f:GenWord):>GenFusePlan=>$unsafe {
         if gen_fuse_node_has_defer(GenWord(fns.ptr[plan.pool[sidx].fn_inst].body)) {
             # After an early break a borrowed generator runs suspended
             # defers at its owner's drop, possibly after caller defers.
-            if borrowed {plan.pool.pop(); continue}
+            if borrowed or uk =? GEN_USE_FOLD {plan.pool.pop(); continue}
             if sc.cand_block[l] not=? sc.use_block[l] or sc.use_idx[l] not=? nkids(sc.cand_block[l]) - 1 {
                 continue
             }
@@ -1983,6 +2050,8 @@ gen_fuse_plan=(f:GenWord):>GenFusePlan=>$unsafe {
             let par=sc.use_parent[l]
             if uk =? 1 {
                 plan.for_sources[par]=sidx
+            } else if uk =? GEN_USE_FOLD {
+                plan.fold_sources[par]=sidx
             } else if uk =? 4 and sc.while_infos.has(par) {
                 let wi=sc.while_infos[par]
                 plan.while_sources[par]=sidx

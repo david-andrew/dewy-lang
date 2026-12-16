@@ -2002,6 +2002,10 @@ gen_fuse_run_producer_ex=(sidx:int64 el_l:LGnWord idx_l:LGnWord consumer_body:LG
     if not upstream {gen_fuse_finish_source(sidx)}
     if wi.partner_l >? 0 {gen_fuse_finish_source(gen_fuse_locals[wi.partner_l])}
     loop fl in added_fused {gen_fuse_locals.remove(fl);}
+    gen_fuse_restore_locals(saved)
+}
+
+gen_fuse_restore_locals=(saved:array<array<int64>>):>void=>$unsafe {
     loop sv in saved {
         let l=sv[0]
         locals[l].flags=LGnI32(sv[1])
@@ -2009,6 +2013,21 @@ gen_fuse_run_producer_ex=(sidx:int64 el_l:LGnWord idx_l:LGnWord consumer_body:LG
         locals[l].offset=LGnI32(sv[3])
         local_set_env_off(int64(l) int64(LGnI32(sv[4])))
     }
+}
+
+gen_fuse_fold=(call:LGnWord):>LGnWord=>$unsafe {
+    if not gen_fuse_cur_plan.active or not gen_fuse_cur_plan.fold_sources.has(call) {return -1}
+    let cf=LGnWord(nodes.ptr[call].sym)
+    let body=LGnWord(fns.ptr[cf].body)
+    let init=kid(body 1)
+    let lp=kid(body 2)
+    let saved:array<array<int64>>=[]
+    gen_fuse_alloc_locals(cf @saved)
+    gen_stmt(init);
+    gen_fuse_run_producer_ex(gen_fuse_cur_plan.fold_sources[call] LGnWord(nodes.ptr[lp].sym) 0 LGnWord(nodes.ptr[lp].b) GenFuseWhileInfo[])
+    let result=read_place(local_place(LGnWord(nodes.ptr[init].sym) false) T_INT)
+    gen_fuse_restore_locals(saved)
+    result
 }
 
 # Attempt to fuse `for_ (aux = 5)` loop `s`; returns true if fused, false to fall back to heap frame.
