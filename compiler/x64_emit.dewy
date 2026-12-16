@@ -3768,7 +3768,6 @@ emit_line_scan_chunk=(ins:ptr<Ins> wide:bool):>void=>$unsafe {
     mov_rm(R8 RDI 24) # lp
     mov_rm(R9 RDI 32) # lcnt
     mov_rm(R11 RDI 40) # lcap
-    op_rr(0x01 true RAX RCX) # rcx = sp + i
     let step:XWord=if wide {64} else {32}
     if wide {
         x_vex_bcast(4 0x0A RSI)
@@ -3779,19 +3778,21 @@ emit_line_scan_chunk=(ins:ptr<Ins> wide:bool):>void=>$unsafe {
         b(0)
     }
     lea(RDX RDX -step)
+    op_rr(0x39 true RDX RAX) # cmp i, lim - step
+    let to_tail=jcc32(CC_G)
     nop_pad((16 - XWord(x_code[0].length) % 16) % 16)
     let top=XWord(x_code[0].length)
-    op_rr(0x39 true RDX RAX) # cmp rax, lim - step
-    let to_tail=jcc32(CC_G)
+    # Keep sp fixed and index both vector loads with the byte offset i.
+    use_index(RAX 0)
     if wide {
         vex(0 4 RCX 1 1 0 1)
-        b(0x74) # vpcmpeqb ymm0, ymm4, [rcx]
+        b(0x74) # vpcmpeqb ymm0, ymm4, [rcx + rax]
         mem(0 RCX 0)
         vex(RSI 0 0 1 1 0 1)
         b(0xD7) # vpmovmskb esi, ymm0
         modrr(RSI 0)
         vex(1 4 RCX 1 1 0 1)
-        b(0x74) # vpcmpeqb ymm1, ymm4, [rcx + 32]
+        b(0x74) # vpcmpeqb ymm1, ymm4, [rcx + rax + 32]
         mem(1 RCX 32)
         vex(RDI 0 1 1 1 0 1)
         b(0xD7) # vpmovmskb edi, ymm1
@@ -3813,15 +3814,12 @@ emit_line_scan_chunk=(ins:ptr<Ins> wide:bool):>void=>$unsafe {
         b(16) # shl edi, 16
         op_rr(0x09 false RDI RSI) # or esi, edi (zero-extends to rsi, sets ZF)
     }
-    let hit=jcc32(CC_NE)
-    let next_blk=XWord(x_code[0].length)
-    lea(RAX RAX step)
-    lea(RCX RCX step)
-    jmp_back(top)
-    patch_here(hit)
+    cur_index=-1
+    # Most blocks have a newline and enough space for every offset.
+    let empty=jcc8(CC_E)
     lea(RDI R9 step)
     op_rr(0x39 true R11 RDI) # cmp lcnt + step, lcap
-    let hit_chk=jcc32(CC_G)
+    let hit_chk=jcc8(CC_G)
     let bit_loop=XWord(x_code[0].length)
     rex(true R10 0 RSI false)
     b16(0xBC0F)
@@ -3839,8 +3837,13 @@ emit_line_scan_chunk=(ins:ptr<Ins> wide:bool):>void=>$unsafe {
     lea(R9 R9 1)
     lea(R10 RSI -1)
     op_rr(0x21 true R10 RSI) # and rsi, r10 (clear lowest bit, sets ZF)
-    patch_branch(jcc32(CC_NE) bit_loop)
-    jmp_back(next_blk)
+    patch_branch(jcc8(CC_NE) bit_loop)
+    patch_here(empty)
+    let next_blk=XWord(x_code[0].length)
+    lea(RAX RAX step)
+    op_rr(0x39 true RDX RAX)
+    patch_branch(jcc8(CC_LE) top)
+    let finished=jmp8()
     patch_here(hit_chk)
     let chk_loop=XWord(x_code[0].length)
     op_rr(0x39 true R11 R9) # cmp lcnt, lcap
@@ -3861,9 +3864,11 @@ emit_line_scan_chunk=(ins:ptr<Ins> wide:bool):>void=>$unsafe {
     lea(R9 R9 1)
     lea(R10 RSI -1)
     op_rr(0x21 true R10 RSI)
-    patch_branch(jcc32(CC_NE) chk_loop)
+    patch_branch(jcc8(CC_NE) chk_loop)
     jmp_back(next_blk)
+    patch_here(finished)
     patch_here(to_tail)
+    op_rr(0x01 true RAX RCX) # tail uses sp + i
     lea(RDX RDX step) # restore lim
     let done_tail_wide:XWord=-1
     if wide {
