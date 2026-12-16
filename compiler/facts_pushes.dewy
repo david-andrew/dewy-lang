@@ -1710,26 +1710,33 @@ fact_iterate=(n:PushWord @s:FactState range:bool base:PushWord lo:PushWord hi:Pu
     header=FactState(live=false)
     true
 }
-# Element value/length hulls of arrays comprehensions build (filtered or not):
-# the accumulator, empty or hulled at entry, that the loop's body changes only
+# Element hulls require a private accumulator of known contents changed only
 # by pushing. Every push site must record a value, in any of the loop's
 # passes, which therefore all describe its elements; then the exit value's
-# elements lie in the hull. Demand: comprehension loops only, whose pushed
-# values the slice demands; O(body) per such loop, O(frames) per push.
+# elements lie in the hull. Demand: comprehensions, rows and pushed arrays
+# read by value loops. O(body x nesting depth) per candidate (at most eight
+# extra integer arrays), indexed by loop, O(active candidates) per push.
 # Whether n changes l only by `l.push(v)`, collecting those pushes. Reads are
 # free; any other mention by a write, call or mutating intrinsic fails.
-fact_push_only=(n:PushWord l:PushWord @sites:array<int64> lengths_only:bool=false):>bool=>$unsafe {
+fact_push_only=(n:PushWord l:PushWord @sites:array<int64> lengths_only:bool=false row:bool=false):>bool=>$unsafe {
     if n =? 0 {return true}
     let k=nodes.ptr[n].kind
-    if k =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN.push)) and nkids(n) =? 2 and fact_push_receiver(kid(n 0)) =? l {
+    if k =? 'defer_' and fact_mentions(n l) {return false}
+    if row and k =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN.push)) and nkids(n) =? 2 and fact_store_target_local(kid(n 0)) =? l {
         sites.push(n)
-        return fact_push_only(kid(n 1) l @sites lengths_only)
+        let target=kid(n 0)
+        if fact_mentions(PushWord(nodes.ptr[target].b) l) or nkids(target) >? 0 and fact_mentions(kid(target 0) l) {return false}
+        return fact_push_only(kid(n 1) l @sites false true)
+    }
+    if not row and k =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN.push)) and nkids(n) =? 2 and fact_push_receiver(kid(n 0)) =? l {
+        sites.push(n)
+        return fact_push_only(kid(n 1) l @sites lengths_only row)
     }
     if k =? 'call' and fact_set_push_call(n) and fact_push_receiver(kid(n 0)) =? l {
         sites.push(n)
-        return fact_push_only(kid(n 1) l @sites lengths_only)
+        return fact_push_only(kid(n 1) l @sites lengths_only row)
     }
-    if k =? 'intrinsic' and (nodes.ptr[n].aux =? int32(int64(IN.len)) or nodes.ptr[n].aux =? int32(int64(IN.live_len))) {return fact_push_only(kid(n 0) l @sites lengths_only)}
+    if k =? 'intrinsic' and (nodes.ptr[n].aux =? int32(int64(IN.len)) or nodes.ptr[n].aux =? int32(int64(IN.live_len))) {return fact_push_only(kid(n 0) l @sites lengths_only row)}
     if k =? 'assign' {
         let target=PushWord(nodes.ptr[n].a)
         if fact_mentions(target l) and not (lengths_only and fact_push_element_store(target l)) {return false}
@@ -1739,13 +1746,13 @@ fact_push_only=(n:PushWord l:PushWord @sites:array<int64> lengths_only:bool=fals
     if k =? 'for_' and nodes.ptr[n].aux =? 2 and fact_mentions(PushWord(nodes.ptr[n].a) l) {return false}
     let mask=isolation_children(k)
     if mask <? 0 {return k =? 'lambda' or not fact_mentions(n l)}
-    if mask & 1 not=? 0 and not fact_push_only(PushWord(nodes.ptr[n].a) l @sites lengths_only) {return false}
-    if mask & 2 not=? 0 and not fact_push_only(PushWord(nodes.ptr[n].b) l @sites lengths_only) {return false}
-    if mask & 4 not=? 0 and not fact_push_only(PushWord(nodes.ptr[n].c) l @sites lengths_only) {return false}
+    if mask & 1 not=? 0 and not fact_push_only(PushWord(nodes.ptr[n].a) l @sites lengths_only row) {return false}
+    if mask & 2 not=? 0 and not fact_push_only(PushWord(nodes.ptr[n].b) l @sites lengths_only row) {return false}
+    if mask & 4 not=? 0 and not fact_push_only(PushWord(nodes.ptr[n].c) l @sites lengths_only row) {return false}
     if mask & 16 not=? 0 {
         loop i in [0..nkids(n)) {
             let c=kid(n i)
-            if not fact_push_only(c l @sites lengths_only) {return false}
+            if not fact_push_only(c l @sites lengths_only row) {return false}
         }
     }
     true
@@ -1769,6 +1776,18 @@ fact_push_open=(n:PushWord @s:FactState base:PushWord=0):>bool=>$unsafe {
         let i=fact_binding(s PlaceIdentity('local' PushWord(locals.ptr[l].owner) l))
         if i <? 0 {continue}
         let value=s.bindings[i].value
+        # A fill of empty rows starts with no integers. Only indexed pushes
+        # may change this private root, and every site must supply evidence.
+        if fact_int_rows(t) {
+            let empty=fact_projection_find(s value FACT_ELEMENT_SAME_LENGTH false)
+            if empty >=? 0 and fact_bound(s s.projections[empty].value).hi =? 0 {
+                let nested:array<int64>=[]
+                if not fact_mentions(PushWord(nodes.ptr[n].a) l) and fact_push_only(PushWord(nodes.ptr[n].b) l @nested false true) and nested.length >? 0 {
+                    fact_push_open_rows(@s @frame l value nested true)
+                    continue
+                }
+            }
+        }
         if components >? 0 {
             fact_push_open_components(n @s @frame l e value)
             continue
@@ -1783,7 +1802,17 @@ fact_push_open=(n:PushWord @s:FactState base:PushWord=0):>bool=>$unsafe {
         }
         else {
             let length=fact_project(@s value (-1) false T_INT)
-            if fact_bound(s length).hi not=? 0 {continue}
+            if fact_bound(s length).hi not=? 0 {
+                if sized {continue}
+                # The complete inventory includes pre-existing entries. An
+                # unknown or incomplete inventory cannot seed the hull.
+                let parts=fact_inventory(s value)
+                if parts.length =? 0 {continue}
+                loop v in parts {
+                    bound=if seen {fact_hull(bound fact_bound(s v) n)} else {fact_bound(s v)}
+                    seen=true
+                }
+            }
         }
         let sites:array<int64>=[]
         if fact_mentions(PushWord(nodes.ptr[n].a) l) or not fact_push_only(PushWord(nodes.ptr[n].b) l @sites) or sites.length =? 0 {continue}
@@ -1861,7 +1890,7 @@ fact_push_open_components=(n:PushWord @s:FactState @frame:FactPushes l:PushWord 
 }
 # (an array of integer rows, as `[loop i in [0..n) [i i]]`: every element of every row, a
 # candidate of its own beside the rows' lengths)
-fact_push_open_rows=(@s:FactState @frame:FactPushes l:PushWord value:PushWord sites:array<int64>):>void=>{
+fact_push_open_rows=(@s:FactState @frame:FactPushes l:PushWord value:PushWord sites:array<int64> empty_rows:bool=false):>void=>{
     let bound=FactBound()
     let seen=false
     let hull=fact_projection_find(s value fact_component_selector(FACT_ROW_ELEMENTS false) false)
@@ -1869,7 +1898,7 @@ fact_push_open_rows=(@s:FactState @frame:FactPushes l:PushWord value:PushWord si
         bound=fact_bound(s s.projections[hull].value)
         seen=true
     }
-    else {
+    else if not empty_rows {
         let length=fact_project(@s value (-1) false T_INT)
         if fact_bound(s length).hi not=? 0 {return}
     }
@@ -2061,8 +2090,10 @@ fact_pushed_rows=(n:PushWord):>array<int64>=>$unsafe {
         if k =? 'lambda' {continue}
         if (k =? 'intrinsic' and nodes.ptr[e].aux =? int32(int64(IN.push)) and nkids(e) =? 2) or (k =? 'call' and fact_set_push_call(e)) {
             let l=fact_push_receiver(kid(e 0))
+            if l =? 0 and k =? 'intrinsic' {l=fact_store_target_local(kid(e 0))}
             if l >? 0 and locals.ptr[l].pos <? nodes.ptr[n].pos and l not in? out {
-                if fact_row_array(PushWord(locals.ptr[l].type)) {out.push(l)}
+                let t=fact_type(PushWord(locals.ptr[l].type))
+                if fact_row_array(t) or out.length <? 8 and tkind(t) =? 'array' and is_int(fact_type(telem(t))) {out.push(l)}
             }
         }
         let mask=isolation_children(k)
@@ -2079,13 +2110,15 @@ fact_pushed_rows=(n:PushWord):>array<int64>=>$unsafe {
 }
 fact_push_record=(n:PushWord @s:FactState value:PushWord):>void=>$unsafe {
     let l=fact_push_receiver(kid(n 0))
+    let nested=l =? 0
+    if nested {l=fact_store_target_local(kid(n 0))}
     if l <=? 0 {return}
     loop f in [0..fact_push_frames.length) {
         loop j in [0..fact_push_frames[f].locals.length) {
             if fact_push_frames[f].locals[j] not=? l {continue}
             let v=if fact_push_frames[f].lengths[j] {fact_project(@s value (-1) false T_INT)} else {value}
             let c=fact_push_frames[f].parts[j]
-            if c =? FACT_ROW_ELEMENTS {v=fact_push_row_value(@s value fact_push_frames[f].mark)}
+            if c =? FACT_ROW_ELEMENTS {if not nested {v=fact_push_row_value(@s value fact_push_frames[f].mark)}}
             else if c >=? 0 {
                 let e=fact_type(PushWord(types.ptr[fact_type(PushWord(locals.ptr[l].type))].elem))
                 v=fact_project(@s value fact_component_key(e c) false fact_component_type(e c))

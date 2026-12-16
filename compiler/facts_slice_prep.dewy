@@ -130,6 +130,7 @@ let fsp_has_int_store:bool=false
 let fsp_has_int_read:bool=false
 let fsp_has_part_read:bool=false
 let fsp_divisor_locals:array<int64>=[]
+let fsp_iterated:array<int64>=[]
 let fsp_part_pushed:array<int64>=[]
 let fsp_dep_gen:array<uint16>=[]
 let fsp_pw_gen:array<uint16>=[]
@@ -149,6 +150,7 @@ fsp_wr_reset=():>void=>$unsafe {
     fsp_has_int_store=false
     fsp_has_int_read=false
     fsp_has_part_read=false
+    if fsp_iterated.length >? 0 {fsp_iterated.clear()}
     if fsp_part_pushed.length >? 0 {fsp_part_pushed.clear()}
     if fsp_wr_g =? uint16(0) {
         if fsp_loc_gen.length >? 0 {mem_set(fsp_loc_gen.ptr as ptr<uint8> 0 fsp_loc_gen.length * 4)}
@@ -1248,6 +1250,7 @@ fsp_l1_intrinsic=(n:SlicePrepWord flags:SlicePrepWord @writers:FactSliceEdges @e
         let is_parts=not is_i and fact_arena_parts(ft1)
         if not rows or not fsp_has_local_push or is_i or is_parts {
             let pr=fact_push_receiver(a0)
+            if pr =? 0 and is_i and id =? IN.push {pr=fact_store_target_local(a0)}
             if pr >? 0 {
                 fsp_has_local_push=true
                 if not rows and fact_row_array(ntype(a0)) {rows=true}
@@ -1514,7 +1517,7 @@ fsp_l2_intrinsic=(n:SlicePrepWord writers:FactSliceEdges):>void=>$unsafe {
             let t1=ntype(a1)
             let ft1=fact_type(t1)
             if tkind(ft1) =? 'array' or (fsp_has_map_store and tkind(ft1) =? 'struct_' and fact_record_maps(ft1)) {fsp_push_val(a1)}
-            if fsp_has_mark(@fsp_acc_gen fact_push_receiver(a0)) and (ft1 =? T_STR or fact_scalar(t1) and is_int(t1) or fact_int_components(ft1) >? 0 or fact_arena_parts(ft1)) {fsp_push_val(a1)}
+            if (fsp_has_mark(@fsp_acc_gen fact_push_receiver(a0)) or fsp_has_mark(@fsp_acc_gen fact_store_target_local(a0))) and (ft1 =? T_STR or fact_scalar(t1) and is_int(t1) or fact_int_components(ft1) >? 0 or fact_arena_parts(ft1)) {fsp_push_val(a1)}
         } else if fsp_has_int_push and aux =? int32(int64(IN.pop)) and fact_scalar(ntype(n)) and is_int(ntype(n)) {
             fsp_has_int_read=true
             fsp_mark_int_elem(fact_push_receiver(a0) writers)
@@ -1548,6 +1551,10 @@ fsp_l1_rare=(n:SlicePrepWord mask:SlicePrepWord demand_static:bool has_own:bool 
     match k {
         <'for_'> => {
             if nodes.ptr[n].aux =? int32(5) {opaque_writes.push(n)}
+            if nodes.ptr[n].aux =? int32(1) {
+                let src=fact_push_receiver(SlicePrepWord(nodes.ptr[n].a))
+                if src >? 0 {fsp_iterated.push(src)}
+            }
             let l=SlicePrepWord(nodes.ptr[n].sym)
             if l >? 0 {fact_slice_writer(@writers PlaceIdentity('local' SlicePrepWord(locals.ptr[l].owner) l) n)}
             if nodes.ptr[n].aux =? int32(3) and node_aux2(nodes.ptr[n].op_ext) >? 0 {
@@ -2225,6 +2232,16 @@ fsp_prepare_miss=(f:SlicePrepWord summary:bool key:SlicePrepWord share:bool):>vo
     }
     if collect_panic {fact_panic_set(f psites)}
     if forks.length >? 0 {fsp_l1_forks(forks writers exposed_writes opaque_writes)}
+    # A value loop reads the elements just like a subscript. Demand the
+    # pushed expressions through the local writer index, once per source.
+    if fsp_has_int_push {
+        loop src in fsp_iterated {
+            if fsp_has_mark(@fsp_push_gen src) {
+                rows=true
+                fsp_mark_int_elem(src writers)
+            }
+        }
+    }
     # (pairs or records pushed to a local whose elements are read: what each push puts there)
     if fsp_has_part_read {
         fsp_has_int_read=true
