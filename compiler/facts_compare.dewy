@@ -2026,6 +2026,25 @@ fact_snap_gaps=(term:CompareWord @x:FactBound):>void=>$unsafe {
     if x.lo >? 0 or x.hi <? 0 {x.nz=true}
 }
 
+# A saved disjunction of two literal affix tests implies the shorter
+# floor only for the very same string value. Neither a second receiver
+# nor a replacement of the local can inherit it. O(literal bytes).
+fact_disj_affix=(@s:FactState a:CompareWord b:CompareWord):>void=>$unsafe {
+    if a <=? 0 or b <=? 0 {return}
+    let left=CompareWord(fact_terms[a].origin)
+    let right=CompareWord(fact_terms[b].origin)
+    if left <=? 0 or right <=? 0 or not fact_affix_call(left) or not fact_affix_call(right) {return}
+    let base=CompareWord(fact_terms[a].a)
+    if base <=? 0 or base not=? fact_terms[b].a {return}
+    let pi=fact_projection_find(s base (-1) false)
+    if pi <? 0 {return}
+    let p=fact_printable_ascii_lit(kid(left 1))
+    let q=fact_printable_ascii_lit(kid(right 1))
+    if p <? 0 or q <? 0 {return}
+    let length=s.projections[pi].value
+    let floor=min(fact_affix_floor(kid(left 1)) fact_affix_floor(kid(right 1)))
+    fact_assume(@s fact_new(@s fact_domain(T_BOOL) FactTerm('ge' length fact_constant(@s floor))) true)
+}
 fact_assume_disj=(@s:FactState v:CompareWord):>void=>$unsafe {
     let tbudget:CompareWord=16
     let target=fact_disj_target(@s v @tbudget)
@@ -2087,6 +2106,7 @@ fact_assume=(@s:FactState v:CompareWord truth:bool known0:CompareWord=-2):>void=
         return
     }
     if t_op =? 'kw_or' and truth {
+        fact_disj_affix(@s t_a t_b)
         fact_assume_disj(@s v)
         return
     }

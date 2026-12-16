@@ -1278,6 +1278,29 @@ fc_record_flags=(n:CaptureWord joined:CaptureWord @dst:FactState a:FactState x:C
     }
     fact_summary_record_apply(n fact_summary_owner joined [] t summary @dst)
 }
+# For a scalar selected by an affix test, the length and the selected
+# value may both vary by arm. Keep only the weaker of the two proven
+# differences, against a length ID still present on both paths. O(1)
+# indexed queries per demanded affix conditional, no scan of other strings.
+fc_selected_affix=(n:CaptureWord @s:FactState yes:FactState no:FactState selected:CaptureWord):>void=>$unsafe {
+    let cond=CaptureWord(nodes.ptr[n].a)
+    if not yes.live or not no.live or not fact_affix_call(cond) or not is_int(ntype(n)) {return}
+    let base=kid(cond 0)
+    if nodes.ptr[base].kind not=? 'ident' {return}
+    let i=fact_binding(s fact_place(base))
+    if i <? 0 {return}
+    let pi=fact_projection_find(s s.bindings[i].value (-1) false)
+    if pi <? 0 {return}
+    let length=s.projections[pi].value
+    let y=fact_bound(yes selected)
+    let z=fact_bound(no selected)
+    let a=fact_bound(yes length)
+    let b=fact_bound(no length)
+    if y.wide or z.wide or a.wide or b.wide or y.hi <? 0 or z.hi <? 0 or a.lo <? 0 or b.lo <? 0 {return}
+    if y.hi <=? a.lo and z.hi <=? b.lo {
+        fact_difference(@s selected length max(CaptureWord(y.hi) - a.lo CaptureWord(z.hi) - b.lo) n)
+    }
+}
 fc_if=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
     # During loop speculation (outside summaries/ownership/proofs), an arm that
     # unconditionally returns (or breaks when exits are ignored) cannot reach the
@@ -1512,6 +1535,7 @@ fc_if=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
         fact_selected(@s selected y n)
         fact_selected(@no_s selected z n)
         let joined_s=fact_join_ref(@s @no_s n)
+        if nodes.ptr[CaptureWord(nodes.ptr[n].a)].kind =? 'call' {fc_selected_affix(n @joined_s s no_s selected)}
         fact_selected_rows(@joined_s s no_s selected)
         fact_selected_rows(@joined_s no_s s selected)
         s=joined_s
