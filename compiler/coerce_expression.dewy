@@ -36,7 +36,8 @@ from p"aggregate_sources.dewy" import (fixed_literal)
 from p"literal_context.dewy" import (finalize_literal is_lit lit_default)
 from p"diagnostic_exit.dewy" import (fatal ice)
 from p"facts.jo" import (fact_fixed_requests)
-from p"error_ops.dewy" import (exception_member)
+from p"error_ops.dewy" import (exception_member nominal_generic_instance value_members)
+from p"errors.jo" import (exception_type nominal_families)
 from p"failure_coalescing.dewy" import (coalesce_fallback_at)
 from p"exact_check_hooks.dewy" import (exact_narrow_control)
 from p"checker_exact.dewy" import (exact_math_operand)
@@ -344,13 +345,29 @@ coerce_unchecked_ice=(n:int64):>void=>$unsafe {
     if n <? -999999 {coerce_unchecked_ice(0); return}
     ice("unchecked expression at {pos_str(nodes.ptr[n].pos)}")
 }
+# A family pattern can select a generic exception without its fixed storage
+# union holding that instance. Suggest every missing instance in one edit,
+# only when they explain the entire mismatch.
+generic_exception_hint=(n:int64 source_type:int64 to:int64):>string=>$unsafe {
+    if not dewy_at(nodes.ptr[n].pos) or not is_union(to) {return ""}
+    let family=nominal_families.get(exception_type) ?? 0
+    if family =? 0 or not union_within(family to) {return ""}
+    let missing:array<string>=[]
+    loop m in value_members(source_type) {
+        if can_coerce(0 m to) {continue}
+        if not exception_member(m) or not nominal_generic_instance(m) {return ""}
+        missing.push(dt(m))
+    }
+    if missing.length =? 0 {return ""}
+    " (to keep generic exceptions, name their types explicitly alongside `exception`, adding `| {missing.join(" | ")}`, or handle them with `match`)"
+}
 coerce_union_wrap_slow=(n:int64 source_type:CoerceExpressionWord to:CoerceExpressionWord):>int64=>$unsafe {
     if n <? -999999 {return coerce_union_wrap_slow(0 source_type to)}
     let vi=union_target(n source_type to)
     if vi <? 0 {
         let [exp_s got_s]=dt_disambiguate(to source_type dt_named(to) dt_named(source_type))
         bare_call_handle_note(n to)
-        fatal(nodes.ptr[n].pos "type mismatch: expected {exp_s}, found {got_s}{duration_hint(n source_type to)}")
+        fatal(nodes.ptr[n].pos "type mismatch: expected {exp_s}, found {got_s}{duration_hint(n source_type to)}{generic_exception_hint(n source_type to)}")
     }
     let member=union_members(to)[vi]
     # (a call's argument for a refined arm of its parameter, `pin(w body at)` for
@@ -809,6 +826,7 @@ coerce_mismatch_error=(n:int64 source_type:CoerceExpressionWord to:CoerceExpress
         let wanted=if asked.length =? 1 {"`{asked[0]}`"} else {"that type"}
         fatal(err_trail[err_trail.length - 1] "`convert` has no form that makes {wanted} from this value: a time quantity makes a `Duration`, a `Duration` its `Duration<width=64>` and an `Instant` its `Instant<width=64>`. For a compact duration from a quantity, make the `Duration` first: `let d:Duration = 90s`, then `convert<Duration<width=64>>(d)`")
     }
+    if why =? "" {why=generic_exception_hint(n source_type to)}
     regroup_note(n)
     bare_call_handle_note(n to)
     if is_nd(source_type) and not is_nd(to) {row_break_note(nodes.ptr[n].pos)}
