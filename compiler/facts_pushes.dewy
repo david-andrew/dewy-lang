@@ -1606,13 +1606,21 @@ fact_reload_target=(n:PushWord):>[int64 int64]=>$unsafe {
     if not fact_call_facts_on or fact_speculating not=? 0 or fact_summary_owner not=? 0 or fact_loops.length >? 0 or fact_loop_exhausted or fact_slice.index_demands.length =? 0 {return [0 0]}
     let b=PushWord(nodes.ptr[n].b)
     if nodes.ptr[b].kind not=? 'block' {return [0 0]}
-    # Look only for an early conditional assignment to an array. This is
-    # a demand filter, not evidence that any iteration executes the store.
+    # Prefer an early conditional replacement to a conditional push.
+    # This filters demands, it does not prove a store executes.
+    let push:[int64 int64]=[0 0]
     loop i in [0..min(4 nkids(b))) {
         let site=kid(b i)
         if nodes.ptr[site].kind not=? 'if_' {continue}
         let arm=PushWord(nodes.ptr[site].b)
         if nodes.ptr[arm].kind not=? 'block' {continue}
+        # A negative target marks a push. Tok.gt and Tok.lt are 73 and 71.
+        let c=PushWord(nodes.ptr[site].a)
+        if push[0] =? 0 and nodes.ptr[site].c =? 0 and nkids(arm) =? 1 and nodes.ptr[c].kind =? 'binary' and nodes.ptr[c].aux =? 0 and (node_op(nodes.ptr[c].op_ext) =? int32(73) or node_op(nodes.ptr[c].op_ext) =? int32(71)) {
+            let e=kid(arm 0)
+            if nodes.ptr[e].kind =? 'exprstmt' {e=PushWord(nodes.ptr[e].a)}
+            if nodes.ptr[e].kind =? 'intrinsic' and nodes.ptr[e].aux =? int32(int64(IN.push)) and nkids(e) =? 2 and fact_step_local(kid(e 0)) >? 0 {push=[site (-kid(e 0))]}
+        }
         loop j in [0..min(8 nkids(arm))) {
             let store=kid(arm j)
             if nodes.ptr[store].kind not=? 'assign' {continue}
@@ -1620,7 +1628,7 @@ fact_reload_target=(n:PushWord):>[int64 int64]=>$unsafe {
             if nodes.ptr[lhs].kind =? 'ident' and tkind(fact_type(ntype(lhs))) =? 'array' and fact_place(lhs).declaration >? 0 {return [site lhs]}
         }
     }
-    [0 0]
+    push
 }
 fact_reload_length=(@s:FactState target:PushWord):>int64=>{
     let i=fact_binding(s fact_place(target))
@@ -1643,6 +1651,53 @@ fact_reload_join=(n:PushWord @s:FactState):>void=>$unsafe {
         fact_set_bound(@s length b)
     } else {lp[0].minimum=b.lo}
 }
+# Before the first visit to this guard, even a skipped iteration
+# leaves the private sentinel at its entry bound. Verify the join
+# from that bound on an arbitrary iteration (not the first index).
+# Once nonempty, the array cannot shrink anywhere in the body.
+# O(body + local declarations) and one budgeted transfer, only on demand.
+fact_first_push=(n:PushWord @body:FactState pre:FactState site:PushWord lhs:PushWord):>bool=>$unsafe {
+    let cond=PushWord(nodes.ptr[site].a)
+    let op=node_op(nodes.ptr[cond].op_ext)
+    let stop=if op =? int32(73) {PushWord(nodes.ptr[cond].b)} else {PushWord(nodes.ptr[cond].a)}
+    let d=fact_step_local(stop)
+    let l=fact_step_local(lhs)
+    if d <=? 0 or l <=? 0 or locals.ptr[d].pos >=? nodes.ptr[n].pos or locals.ptr[l].pos >=? nodes.ptr[n].pos {return false}
+    let mask=LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_ADDR | LF_BYREF | LF_ALIAS | LF_MUTPARAM | LF_EXPOSED
+    if PushWord(locals.ptr[d].flags) & mask not=? 0 or PushWord(locals.ptr[l].flags) & (mask & ~LF_ADDR) not=? 0 {return false}
+    # A row loan can resize the row, never the outer array. Exclude
+    # aliases of the array itself, including ones made before this loop.
+    if PushWord(locals.ptr[l].flags) & LF_ADDR not=? 0 {
+        loop id in fns.ptr[PushWord(locals.ptr[l].owner)].locals {
+            if PushWord(locals.ptr[id].flags) & LF_ALIAS not=? 0 and fact_push_receiver(PushWord(locals.ptr[id].alias)) =? l {return false}
+        }
+    }
+    let start=if op =? int32(73) {PushWord(nodes.ptr[cond].a)} else {PushWord(nodes.ptr[cond].b)}
+    if fact_step_local(start) <=? 0 or fact_mentions(PushWord(nodes.ptr[site].b) d) {return false}
+    let block=PushWord(nodes.ptr[n].b)
+    loop j in [0..nkids(block)) {
+        let st=kid(block j)
+        if st =? site {break}
+        if fact_mentions(st d) {return false}
+    }
+    let sites:array<int64>=[]
+    if not fact_push_only(block l @sites true) {return false}
+    let p=fact_place(stop)
+    let old=fact_binding(pre p)
+    let now=fact_binding(body p)
+    if old <? 0 or now <? 0 {return false}
+    let bound=fact_bound(pre pre.bindings[old].value)
+    let v=body.bindings[now].value
+    let b=fact_bound(body v)
+    if bound.wide or b.wide or bound.hi =? FACT_MAX or b.lo >? bound.hi {return false}
+    let trial=body
+    b.hi=min(b.hi bound.hi)
+    fact_set_bound(@trial v b)
+    fact_speculating += 1
+    let edges=fact_loop_body(n @trial site lhs)
+    fact_speculating -= 1
+    not fact_loop_exhausted and edges.minimum >? 0
+}
 # Prove an array bound at a join, not at the loop head: the first trip
 # can initialize it. Replay the entire first iteration from entry, then
 # require every subsequent backedge (including continues and defers) to
@@ -1652,6 +1707,10 @@ fact_reload_body=(n:PushWord @body:FactState @pre:FactState target:[int64 int64]
     let site=target[0]
     let lhs=target[1]
     if site =? 0 or not pre.live or not body.live or fact_loop_exhausted {return fact_loop_body(n @body)}
+    if lhs <? 0 {
+        if fact_first_push(n @body pre site (-lhs)) {return fact_loop_body(n @body site (-lhs) 1)}
+        return fact_loop_body(n @body)
+    }
     let first=pre
     if base >? 0 {fact_loop_prepare(n @first FACT_PREP_INDEXED base [])}
     else {
