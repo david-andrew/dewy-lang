@@ -1697,7 +1697,8 @@ rd_dc_based_string=(@reader_ctx:ParserContext @reader_nodes:array<Node> token:De
     }
     if not fast_ok {
         let problem:LiteralProblem=LiteralProblem[message="" at=0 unsupported=false]
-        packed = literal_packed(@problem rd_dn_payload(@reader_ctx token))
+        let payload=rd_dn_payload(@reader_ctx token)
+        packed = literal_packed(@problem payload)
         # (dw_literal_problem's mistakes, noted)
         if ((problem.message as array<uint8>).length >? 0) {
             if (not reader_ctx.flags.report_now) {
@@ -1705,6 +1706,12 @@ rd_dc_based_string=(@reader_ctx:ParserContext @reader_nodes:array<Node> token:De
             }
             if problem.unsupported {
                 rd_dc_unsupported(@reader_ctx pos problem.message);
+            }
+            # A space is often intended to separate bytes. In base 64
+            # an underscore is itself a digit, so only suggest removing it.
+            else if problem.message =? "invalid based-string digit" and problem.at >=? 3 and problem.at <? (payload as array<uint8>).length and (payload as array<uint8>)[problem.at] =? b' ' {
+                let help=if (payload as array<uint8>)[1] =? b'g' {"remove the space"} else {"use `_` to separate groups of digits"}
+                rd_dc_report(@reader_ctx rd_mkpos(reader_ctx.file int64<overflow='wrap'>(tstart) + problem.at) "invalid based-string digit (space): {help}");
             }
             else {
                 rd_dc_report(@reader_ctx pos problem.message);
