@@ -646,14 +646,32 @@ wit_callback_write=(call:WitWord side:WitSide):>void=>$unsafe {
         }
     }
 }
-# Whether call c passes `@` the place spelled `text` or one containing it
-# (`zero(@d["x"].count)`, `grow(@xs)` for `xs.length`). O(arguments)
-wit_call_writes=(c:WitWord text:string):>bool=>{
+# Does this call borrow the named place or write a containing field?
+# Error path only. O(arguments + effects per containing argument).
+wit_call_writes=(c:WitWord text:string):>bool=>$unsafe {
     let mask=checked_call_mutmask(c)
     loop i in [0..min(nkids(c) 62)) {
         if mask & (WitWord(1) << WitWord(i)) =? 0 {continue}
         let place=wit_text(wit_lent(c i))
-        if place not=? "" and (place =? text or starts_with(text "{place}.") or starts_with(text "{place}[")) {return true}
+        if place =? "" {continue}
+        if place =? text or text =? "{place}.length" or starts_with(text "{place}[") {return true}
+        if not starts_with(text "{place}.") {continue}
+        # Lending a record does not establish a write to every field.
+        # For a descendant, cite only a known overlapping write. An opaque
+        # effect explains no particular field. Error path only, O(row size).
+        let f=WitWord(nodes.ptr[c].sym)
+        if f <=? 0 or f >=? effect_summaries.length or not effect_summaries.ptr[f].done {continue}
+        loop ev in effect_summaries.ptr[f].events {
+            if ev.atom.kind not=? 'write' {continue}
+            let root=place_base(ev.atom.place)
+            if root.root not=? 'formal' or root.declaration not=? i + 1 {continue}
+            let written=place
+            loop field in place_path(ev.atom.place true) {
+                if field <=? 0 {break}
+                written="{written}.{name_of(field)}"
+            }
+            if text =? written or starts_with(text "{written}.") or starts_with(text "{written}[") {return true}
+        }
     }
     false
 }
@@ -1510,7 +1528,9 @@ wit_index_report=(n:WitWord @s:FactState index:WitWord length:WitWord lo:WitWord
     # (`xs[0] += 1` reads and writes the element: it has no `.get` form)
     if get and base not=? "" and written_update(nodes.ptr[n].pos base) {update=true}
     let needs=if relation =? "" {
-        if lo not=? 1 and hi not=? 1 {"the index may be negative or past the end"} else if lo not=? 1 {"the index may be negative"} else {"the index may be past the end"}
+        let limit=if size_text not=? "" {"`{size_text}`"} else {"the length"}
+        let comparison=if inclusive {"at most"} else {"less than"}
+        if lo not=? 1 and hi not=? 1 {"the index must be nonnegative and {comparison} {limit}"} else if lo not=? 1 {"the index may be negative"} else {"the index may be past the end (it must be {comparison} {limit})"}
     } else if access not=? "" and not hidden {"`{access}` needs `{relation}`"} else {"the index needs `{relation}`"}
     let refuted=lo =? 0 or hi =? 0
     let headline=if refuted {"{read} is not in bounds: {needs}"} else {"cannot prove {read} is in bounds: {needs}"}
@@ -1586,7 +1606,7 @@ wit_nd_bound_report=(n:WitWord @s:FactState op:Tok a:WitWord b:WitWord index_nod
     let zero=WitSide(a 0 "0" false true)
     let extent=WitSide(b 0 extent_text true false)
     let relation=if lower {wit_relation_text('ge' i zero)} else {wit_relation_text('lt' i extent)}
-    let needs=if relation =? "" {if lower {"the index may be negative"} else {"the index may be past the end"}} else {"`{access}` needs `{relation}`"}
+    let needs=if relation =? "" {if lower {"the index may be negative"} else {"the index must be less than {if extent_text not=? "" {"`{extent_text}`"} else {"the axis length"}}"} } else {"`{access}` needs `{relation}`"}
     let headline=if refuted {"index is not in bounds: {needs}"} else {"cannot prove index is in bounds: {needs}"}
     if dir_will_defer(n true) and dir_defer(n headline true) {return}
     if lower {wit_relation(s s 'ge' i zero refuted "lower bound");}
@@ -1615,6 +1635,24 @@ wit_nd_need_report=(n:WitWord @s:FactState op:Tok a:WitWord b:WitWord relation:s
     let storage=starts_with(relation "size(")
     let words=split(relation " ")
     let rank=words.length =? 3 and ends_with(words[0] ".length.length")
+    # The implicit conversion to a flat array is a rank requirement,
+    # not an access. Keep actual indexing errors on the selector path.
+    if rank and fact_nd_call(n) =? 105 {
+        let base=words[0][..words[0].length - 14)
+        let shape=fact_bound(s a)
+        let known=not shape.wide and shape.lo =? shape.hi
+        let headline=if known {"array rank mismatch: `{base}` has rank {shape.lo}, but {dt(ntype(n))} requires rank 1"} else {"cannot prove `{base}` has rank 1 as required by {dt(ntype(n))}"}
+        if dir_will_defer(n true) and dir_defer(n headline true) {return}
+        wit_context(0)
+        row_break_note(nodes.ptr[n].pos)
+        if known and shape.lo =? 2 and tkind(prune(ntype(n))) =? 'array' {
+            let elem=dt(WitWord(types.ptr[prune(ntype(n))].elem))
+            err_notes.push([(-1) "help: keep both dimensions with `array<{elem} length=[h w]>`, or use `flatten({base})` for a one-dimensional array"])
+        } else {err_notes.push([(-1) "help: use `flatten({base})` for a one-dimensional array"])}
+        if dir_defer(n headline true) {return}
+        wit_fail(nodes.ptr[n].pos headline)
+        return
+    }
     let rows=starts_with(relation "the comprehension produces ") or starts_with(relation "each comprehension row has length ")
     let headline=if storage {"cannot prove the elements match the dimensions: {who}"}
         else if rows {"cannot prove the rows fit the grid: {who}"}
@@ -2751,3 +2789,4 @@ from p"node_store.dewy" import (node_aux2 node_d node_op node_sval)
 from p"effects.jo" import (effect_contracts effect_summaries)
 from p"effect_sites.dewy" import effect_scalar_sites
 from p"effect_lattice.dewy" import place_base
+from p"place_routes.dewy" import place_path

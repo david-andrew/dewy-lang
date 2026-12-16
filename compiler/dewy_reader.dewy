@@ -15528,12 +15528,13 @@ rd_dc_arithmetic=(t:DewyToken):>bool=>(t =? 'plus') or (t =? 'minus') or (t =? '
 # statement: the value with a default, then its member)
 rd_dc_optional_chain=(@reader_ctx:ParserContext at:int64):>void=>$unsafe {
     let k:int64=at
-    loop (reader_ctx.tokens[(int64<overflow='wrap'>(k) + 1)].kind not=? 'eof') and (not reader_ctx.tokens[(int64<overflow='wrap'>(k) + 1)].newline) {
+    loop k + 1 <? reader_ctx.tokens.length and (reader_ctx.tokens[(int64<overflow='wrap'>(k) + 1)].kind not=? 'eof') and (not reader_ctx.tokens[(int64<overflow='wrap'>(k) + 1)].newline) {
         let dot:DewyLexeme=reader_ctx.tokens[(int64<overflow='wrap'>(k) + 1)]
         if ((reader_ctx.tokens[k].symbol =? 'question') and (dot.symbol =? 'dot')) and (not dot.space) {
             let member:DewyLexeme=reader_ctx.tokens[(int64<overflow='wrap'>(k) + 2)]
             let name:string=if (member.kind =? 'identifier') and (not member.newline) rd_dn_payload(@reader_ctx member) else "field"
-            reader_ctx.stores.host[0].fatal(rd_mkpos(reader_ctx.file reader_ctx.tokens[k].start) "Dewy has no optional chaining `?.`: give the optional value a default first, as `(d.get(k) ?? default).{name}`");
+            let base=if k >? 0 and reader_ctx.tokens[k - 1].kind =? 'identifier' {rd_dn_payload(@reader_ctx reader_ctx.tokens[k - 1])} else {"value"}
+            reader_ctx.stores.host[0].fatal(rd_mkpos(reader_ctx.file reader_ctx.tokens[k].start) "give the optional value a default before reading `{name}`, as `({base} ?? default).{name}`");
         }
         k = (int64<overflow='wrap'>(k) + 1)
     }
@@ -16678,7 +16679,10 @@ rd_dn_string=(@reader_ctx:ParserContext @reader_nodes:array<Node> token:DewyLexe
         reader_ctx.flags.comma_stop = false
         reader_ctx.reader.dn_in_interpolation = (int64<overflow='wrap'>(reader_ctx.reader.dn_in_interpolation) + 1)
         let expression:int64=rd_dc_expr(@reader_ctx @reader_nodes 0)
-        if expression =? 0 or reader_ctx.tokens[reader_ctx.at].kind not=? 'eof' {rd_dn_spec_habit(@reader_ctx source first i);}
+        if expression =? 0 or reader_ctx.tokens[reader_ctx.at].kind not=? 'eof' {
+            rd_dc_optional_chain(@reader_ctx 0);
+            rd_dn_spec_habit(@reader_ctx source first i);
+        }
         if ((expression not=? 0) and (reader_ctx.tokens[reader_ctx.at].kind not=? 'eof')) {
             reader_ctx.stores.host[0].dn_error(reader_ctx.tokens[reader_ctx.at].start "expected one interpolation expression");
         }

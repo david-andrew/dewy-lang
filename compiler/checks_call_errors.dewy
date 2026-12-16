@@ -45,7 +45,7 @@ from p"types.jo" import (T_NEVER T_NONE has_var is_int is_numeric is_union prune
 from p"type_ops.dewy" import (dt dt_alias_name dt_disambiguate)
 from p"util.jo" import (err_notes files intern name_of pos_file pos_in_lib)
 from p"diagnostic_exit.dewy" import (fatal)
-from p"expr_source_hints.dewy" import (row_break_text)
+from p"expr_source_hints.dewy" import (row_break_text written_arguments)
 from p"numeric_library_types.dewy" import (is_nd)
 from p"unit_rare.dewy" import (hidden_unit_in)
 from p"effect_control.dewy" import effect_callback_error
@@ -505,6 +505,17 @@ call_no_candidate=(n:CallErrorWord name:CallErrorWord decls:array<int64> args:ar
     let ot=overloads_text(decls failure.last_err)
     # (rect(0, 616, 1280, 120): none takes 4, said of them all rather than of the last one tried)
     if (ot as array<uint8>).length >? 0 and (starts_with(failure.last_err "too many") or starts_with(failure.last_err "missing")) {
+        if caller_dewy() and name_of(name) =? "fmt" and args.length =? 2 and pos_in_lib(nodes.ptr[decls[0]].pos) {
+            let pattern=args[1]
+            if nodes.ptr[pattern].kind =? 'str_lit' and nodes.ptr[pattern].aux =? 0 and nkids(pattern) =? 0 and node_sval(nodes.ptr[pattern].op_ext) >=? 0 {
+                let spec=name_of(CallErrorWord(node_sval(nodes.ptr[pattern].op_ext)))
+                let written=written_arguments(nodes.ptr[n].pos "fmt")
+                if ends_with(written " '{spec}'") or ends_with(written " \"{spec}\"") {
+                    let value=__str_slice(written 0 (written as array<uint8>).length - (spec as array<uint8>).length - 3)
+                    err_notes.push([(-1) "help: put the pattern after `fmt`, as `fmt'{spec}'({value})`"])
+                }
+            }
+        }
         let an="{args.length} arguments"
         if args.length =? 1 {an="1 argument"}
         fatal(nodes.ptr[n].pos "no version of '{shown_fn_name(name_of(name))}' takes {an}{field_call_hint(args name)}{ot}")
