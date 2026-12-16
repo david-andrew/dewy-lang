@@ -2185,7 +2185,7 @@ wit_type_contract_pos=(tn0:WitWord depth:WitWord):>WitWord=>$unsafe {
 }
 # The span of local l's inline annotation, `depth` element layers in, from its declaration
 # in body; 0 when it has none. O(function size), error path only.
-wit_local_contract_pos=(body:WitWord l:WitWord depth:WitWord):>WitWord=>$unsafe {
+wit_local_contract_pos=(body:WitWord l:WitWord depth:WitWord map_value:bool=false):>WitWord=>$unsafe {
     let stack=[body]
     let visits:WitWord=0
     loop stack.length >? 0 and visits <? 200000 {
@@ -2193,7 +2193,12 @@ wit_local_contract_pos=(body:WitWord l:WitWord depth:WitWord):>WitWord=>$unsafe 
         visits += 1
         if e <=? 0 or e >=? nodes.length or nodes.ptr[e].kind =? 'lambda' {continue}
         if nodes.ptr[e].kind =? 'vardecl' and WitWord(nodes.ptr[e].sym) =? l {
-            return if nodes.ptr[e].a not=? 0 {wit_type_contract_pos(WitWord(nodes.ptr[e].a) depth)} else {0}
+            let tn=WitWord(nodes.ptr[e].a)
+            if map_value {
+                if tn =? 0 or nodes.ptr[tn].kind not=? 'tmap' {return 0}
+                tn=WitWord(nodes.ptr[tn].b)
+            }
+            return wit_type_contract_pos(tn depth)
         }
         stack.push(WitWord(nodes.ptr[e].a))
         stack.push(WitWord(nodes.ptr[e].b))
@@ -2240,6 +2245,24 @@ wit_contract_span=(n0:WitWord t:WitWord):>WitWord=>$unsafe {
                     if arg >? 0 and nodes.ptr[arg].kind =? 'call' and nodes.ptr[arg].aux =? 3 and nkids(arg) =? 1 {arg=kid(arg 0)}
                     let depth=wit_array_depth(arg n 4)
                     if depth <? 0 {continue}
+                    # A dict store checks its receiver's value annotation.
+                    # The generic library parameter and other declarations
+                    # sharing this predicate are not its source.
+                    if i =? 2 and pos_in_lib(nodes.ptr[d].pos) and name_of(WitWord(nodes.ptr[d].name)) =? "[]=" {
+                        let base=kid(e 0)
+                        if nodes.ptr[base].kind =? 'ident' and nodes.ptr[base].aux =? int32(1) and is_map_type(prune(ntype(base))) {
+                            let l=WitWord(nodes.ptr[base].sym)
+                            let pos=wit_local_contract_pos(body l depth true)
+                            if pos not=? 0 {return pos}
+                            if owner_decl >? 0 and nodes.ptr[owner_decl].kind =? 'fn_' {
+                                loop j in [0..min(nkids(owner_decl) fns.ptr[fact_owner].params.length)) {
+                                    if fns.ptr[fact_owner].params[j] not=? l {continue}
+                                    let tn=WitWord(nodes.ptr[kid(owner_decl j)].a)
+                                    if tn >? 0 and nodes.ptr[tn].kind =? 'tmap' {return wit_type_contract_pos(WitWord(nodes.ptr[tn].b) depth)}
+                                }
+                            }
+                        }
+                    }
                     let p=kid(d i)
                     if is_shape {return WitWord(nodes.ptr[p].pos)}
                     if nodes.ptr[p].kind =? 'param' and nodes.ptr[p].a not=? 0 {

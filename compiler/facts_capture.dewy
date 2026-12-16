@@ -58,7 +58,7 @@ from p"facts_pushes.dewy" import fact_literal_trips
 from p"facts_pushes.dewy" import (fact_counted_member fact_counted_member_exit fact_apply_unit_counters fact_text_shape fact_literal_collection_length fact_counted_lengths fact_counted_pushes fact_counted_sums fact_growing_lengths fact_growing_pushes fact_iterate fact_push_close fact_push_open fact_push_record fact_scaled_lengths fact_scaled_pushes fact_store_close fact_store_frames fact_store_open fact_store_record fact_sum_body fact_sum_units)
 from p"facts_ranges.dewy" import (fact_floor_call fact_narrow_check fact_nonnegative fact_range fact_range_assumed fact_range_first fact_range_memberships fact_refinement_covers fact_step_check)
 from p"facts_routes.dewy" import (fact_after_call fact_component fact_default_value fact_read fact_receiver_route fact_replace fact_route fact_route_last fact_store_pattern fact_store_route)
-from p"facts_row_queries.dewy" import (fact_incident)
+from p"facts_row_queries.dewy" import (fact_difference_head fact_difference_next fact_incident)
 from p"facts_slice_prep.dewy" import (fact_slice_flags fsp_cur_plan fsp_is_lib_sp fsp_mark_len fsp_sync_active mark_flags_p mark_gen mark_stamp_p)
 from p"facts_summaries.dewy" import (fact_record_tag fact_constructor_lengths fact_nd_member fact_summary_nd_apply fact_constructor_join fact_guard_apply fact_guard_result fact_summary_actual fact_summary_idx fact_summary_kept_upper fact_summary_length fact_summary_payload fact_summary_payload_publish fact_summary_record fact_summary_record_apply fact_summary_record_type fact_summary_tuple_apply fact_summary_tuple_type)
 from p"facts_guards.dewy" import (fact_call_facts_on fact_call_retry_armed fact_call_retry_needed fact_guard_callee fact_guard_member fact_guard_sized fact_precond_branch_depth fact_precond_collecting fact_precond_exited fact_summary_pool fact_try_aborted fact_try_active fact_try_saw_rassert)
@@ -3927,6 +3927,33 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     }
     return result
 }
+# A widened integer coalesce still shares each payload comparison that
+# the fallback independently proves against the same captured value. The
+# referenced id must survive the join. Visit at most 16 indexed rows in
+# either direction, only for a demanded refined payload.
+fc_coalesce_rows=(n:CaptureWord @s:FactState joined:CaptureWord yes:FactState y:CaptureWord no:FactState z:CaptureWord):>void=>$unsafe {
+    if joined <=? 0 or y <=? 0 or z <=? 0 or not yes.live or not no.live or nodes.ptr[n].aux not=? 0 {return}
+    let optional=prune(ntype(CaptureWord(nodes.ptr[n].a)))
+    if tkind(optional) not=? 'opt' {return}
+    let payload=prune(telem(optional))
+    if tkind(payload) not=? 'refined' or not is_int(fact_type(payload)) or fact_type(payload) not=? fact_type(ntype(n)) {return}
+    loop dir in [0..2) {
+        let ri=fact_difference_head(yes y dir)
+        let budget:CaptureWord=16
+        loop ri >=? 0 and budget >? 0 {
+            let row=yes.differences[ri]
+            ri=fact_difference_next(yes ri dir)
+            budget -= 1
+            let other=if dir =? 1 {row.b} else {row.a}
+            if row.limit >? 0 or other <=? 0 or fact_slot(s other) <? 0 or fact_slot(no other) <? 0 {continue}
+            let limit:CaptureWord=if row.limit <? 0 {-1} else {0}
+            let op=if limit <? 0 {Tok.lt} else {Tok.le}
+            if dir =? 1 {
+                if fact_compare(no op z other) =? 1 {fact_difference(@s joined other limit n)}
+            } else if fact_compare(no op other z) =? 1 {fact_difference(@s other joined limit n)}
+        }
+    }
+}
 fc_coalesce_iflet=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
     let k=nodes.ptr[n].kind
     # The value path knows the tag and binds the payload; the other path
@@ -4024,7 +4051,10 @@ fc_coalesce_iflet=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe 
     if k =? 'iflet' and ownership_fact_cleanup and s.live and ownership_fact_type(ntype(CaptureWord(nodes.ptr[n].a))) {fact_drop_forget(@s n fact_drop_footprint(ntype(CaptureWord(nodes.ptr[n].a))))}
     let joined=if payload_only and s.live {y} else {fact_new(@s result FactTerm(type=hull))}
     if mapped and s.live and s.projections.length <? FACT_CAP and fact_projection_find(s joined (-3) false) <? 0 {fact_add_projection(@s FactProjection(joined (-3) false source_tag))}
-    if mark & FACT_VALUE not=? 0 and joined not=? y {fact_join_length(@s joined yes y no z n)}
+    if mark & FACT_VALUE not=? 0 and joined not=? y {
+        fact_join_length(@s joined yes y no z n)
+        if refine_active and k =? 'coalesce' {fc_coalesce_rows(n @s joined yes y no z)}
+    }
     yes=FactState(live=false)
     no=FactState(live=false)
     # (`d.get(k) ?? 0` of a refined payload type: the fallback was converted to that

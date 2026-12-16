@@ -118,6 +118,14 @@ xo_check=(n:XOWord expected:XOWord ex:XOWord):>CheckerOptionalResult=>$unsafe {
     if xo_types[0].ptr[at].kind not=? 'opt' {xo_host[0].error(n at unwrap)}
     let inner=XOWord(xo_types[0].ptr[at].elem)
     if unwrap {return [type=inner bypass=false]}
+    # The optional promises the refinement only on the present arm.
+    # Join integer arms at the underlying type. A refined destination
+    # still checks the whole result, with both arms' bounds available.
+    let payload=tu_prune(inner)
+    if xo_dewy(n) and xo_types[0].ptr[payload].kind =? 'refined' {
+        let base=tu_prune(XOWord(xo_types[0].ptr[payload].elem))
+        if base =? xo_math_int[0] or xo_types[0].ptr[base].kind =? 'int_' {inner=base}
+    }
     let fallback=XOWord(xo_nodes[0].ptr[n].b)
     let infer_exact=ex =? 0 and xo_dewy(n) and inner not=? xo_math_int[0] and xo_types[0].ptr[tu_prune(inner)].kind =? 'int_'
     let h2=inner
