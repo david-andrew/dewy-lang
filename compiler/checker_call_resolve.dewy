@@ -9,7 +9,7 @@ from p"expression_types.dewy" import (ntype)
 from p"checked_expression_nodes.dewy" import (capture_value)
 from p"mut_widen.dewy" import (mut_widen_wrap)
 
-from p"node_store.dewy" import (call_waits_hook node_aux2 node_mod node_with_aux2)
+from p"node_store.dewy" import (call_waits_hook node_aux2 node_mod node_op node_with_aux2)
 from p"checker_state.dewy" import (mut_widen_decls mut_widen_places live_body_indexes decl_mono_enabled cd_fast_member_ok cd_str_sets_any psite_note psite_note_slow live_psite_fn cac_fast_ready cac_fast_ref_self cac_fast_total_dict cx_fast_inst)
 from p"checker_types.dewy" import (StructInfo ident_cold_flags tb_prim_hi tb_structs tb_intersection_parts tf_nd_seen)
 from p"type_constructors.dewy" import (tb_packed_seen)
@@ -864,6 +864,34 @@ rfc_range_callback_cost=(args:array<int64> @cands:array<Cand>):>void=>$unsafe {
         }
     }
 }
+# A checked sum/difference still carries its operands' storage type. At
+# a prelude min/max boundary, comparing it in that width would require it
+# to fit *before* the clamp. Use the available int64 overload for small
+# integer operands. The normal argument conversions still prove both fits.
+# O(candidates) only for a selected narrow prelude extremum.
+rfc_wide_extremum=(n:CRWord name:CRWord cands:array<Cand> best:CRWord):>CRWord=>$unsafe {
+    let cd=cands.ptr[best]
+    let t=decl_infos.ptr[cd.di].sig.ret
+    if t <=? 0 or t >? tb_prim_hi or types.ptr[t].kind not=? 'int_' or types.ptr[t].bits >=? 64 or types.ptr[t].st not=? 0 {return best}
+    if not files.ptr[pos_file(nodes.ptr[n].pos)].is_dewy {return best}
+    let nm=name_of(name)
+    if nm not=? "min" and nm not=? "max" {return best}
+    let wide=false
+    loop a in cd.args {
+        if a <=? 0 or nodes.ptr[a].kind not=? 'binary' or nodes.ptr[a].aux not=? 0 {continue}
+        let op=node_op(nodes.ptr[a].op_ext)
+        # Frozen Tok ordinals for + and -.
+        if (op =? 58 or op =? 59) and ntype(a) =? t {wide=true}
+    }
+    if wide {
+        loop j in [0..cands.length) {
+            let alt=cands.ptr[j]
+            let ps=decl_infos.ptr[alt.di].sig.params
+            if ps.length =? 2 and ps.ptr[0] =? T_INT and ps.ptr[1] =? T_INT and decl_in_prelude(alt.decl) {return j}
+        }
+    }
+    best
+}
 rfc_pick_best=(n:CRWord name:CRWord args:array<int64> @cands:array<Cand> @first:Cand @nfit:CRWord):>CRWord=>$unsafe {
     if n <? 0 {return rfc_pick_best(0 name args @cands @first @nfit)}
     # (overloads told apart by their constant checks: the argument chooses, constant_checks.dewy)
@@ -916,6 +944,9 @@ rfc_pick_best=(n:CRWord name:CRWord args:array<int64> @cands:array<Cand> @first:
             if (not wide and cand_narrower(cd cands.ptr[best])) or (wide and cand_narrower(cands.ptr[best] cd)) {best=ci}
         }
         call_tie_error(n name args cands best)
+    }
+    else if args.length =? 2 and (nodes.ptr[args.ptr[0]].kind =? 'binary' or nodes.ptr[args.ptr[1]].kind =? 'binary') {
+        best=rfc_wide_extremum(n name cands best)
     }
     first=cands.ptr[best]
     best
