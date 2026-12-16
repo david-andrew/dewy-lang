@@ -1587,10 +1587,34 @@ wit_index_report=(n:WitWord @s:FactState index:WitWord length:WitWord lo:WitWord
     let getter=if get and not positions and not update and not hidden and not inclusive and base not=? "" and i.text not=? "" {"{base}.get({i.text})"} else {""}
     let what=if i.literal {"the length"} else {"the index"}
     if repair not=? "" {err_notes.push([(-1) "help: {repair}"])} else if relation not=? "" {wit_bounds_help(relation relation what getter wit_assertable(i.node))}
+    if lo not=? 1 and hi =? 1 and getter not=? "" {wit_step_guard(s selector i.text access)}
     if hi not=? 1 {wit_position_help(n shown_index a)}
     wit_index_parameter_help(parameter a lo not=? 1 escaped and hi not=? 1 inclusive)
     if dir_defer(n headline true) {return}
     wit_fail(nodes.ptr[n].pos headline)
+}
+# A guard after the decrement protects the read. To keep the cursor
+# from going negative in the first place, test it before the step.
+# Only suggest this for the same local's last direct unit decrement.
+wit_step_guard=(s:FactState e:WitWord name:string access:string):>void=>$unsafe {
+    if e <=? 0 or nodes.ptr[e].kind not=? 'ident' or nodes.ptr[e].aux not=? 1 or name =? "" or access =? "" {return}
+    let i=fact_binding(s fact_place(e))
+    if i <? 0 {return}
+    let step=s.bindings[i].event
+    if step <=? 0 or step & FACT_JOIN_TOMB not=? 0 or nodes.ptr[step].kind not=? 'assign' or nodes.ptr[step].aux not=? 0 {return}
+    let lhs=WitWord(nodes.ptr[step].a)
+    let rhs=WitWord(nodes.ptr[step].b)
+    # Dewy lowers x -= 1 to x = x - 1.
+    let op=node_op(nodes.ptr[step].op_ext)
+    if op =? int32(47) {
+        if nodes.ptr[rhs].kind not=? 'binary' or nodes.ptr[rhs].aux not=? 0 or node_op(nodes.ptr[rhs].op_ext) not=? int32(59) {return}
+        let old=WitWord(nodes.ptr[rhs].a)
+        if nodes.ptr[old].kind not=? 'ident' or nodes.ptr[old].sym not=? nodes.ptr[e].sym {return}
+        rhs=WitWord(nodes.ptr[rhs].b)
+    } else if op not=? int32(49) {return}
+    loop rhs >? 0 and nodes.ptr[rhs].kind =? 'conv' {rhs=WitWord(nodes.ptr[rhs].a)}
+    if nodes.ptr[lhs].kind not=? 'ident' or nodes.ptr[lhs].sym not=? nodes.ptr[e].sym or rhs <=? 0 or nodes.ptr[rhs].kind not=? 'int_lit' or nodes.ptr[rhs].ival not=? 1 {return}
+    err_notes.push([(-1) "help: to prevent a negative index, put both `{name} -= 1` and the read of `{access}` inside `if {name} >? 0`"])
 }
 # An N-D array index outside one axis: `grid[i j]` needs `i >=? 0` (`op` 'le'
 # from the constant 0 `a`) or `grid.length[0] >? i` ('lt' below the extent `b`).
