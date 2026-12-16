@@ -1415,9 +1415,15 @@ es_slow_call=(f:EffectScanWord n:EffectScanWord):>int64=>$unsafe {
     }
     # (a builtin floor `//` or `%` on words is the inline word operation; only
     # a divisor not proven nonzero can fail)
-    if callee_in_lib and effect_scalar(ntype(n)) and fact_floor_call(n) not=? 0 {
+    # A positive literal divisor and tagged dividend use word division
+    # (math_word_helper). Require a tagged result too, and still scan each
+    # operand for allocations of its own. Three cached bounds, O(1).
+    let floor_op=if callee_in_lib {fact_floor_call(n)} else {0}
+    if floor_op not=? 0 and (effect_scalar(ntype(n)) or floor_op =? 1 and prune(ntype(n)) =? T_MATH_INT and
+        nodes.ptr[kid(n 1)].kind =? 'int_lit' and nodes.ptr[kid(n 1)].ival >? 0 and
+        exact_small_math(kid(n 0)) >=? 0 and exact_small_math(kid(n 1)) >=? 0 and exact_small_math(n) >=? 0) {
         loop j in [0..nkids(n)) {effect_scan_node(f kid(n j));}
-        if fact_floor_call(n) <=? 2 {effect_failure(f n);}
+        if floor_op <=? 2 {effect_failure(f n);}
         return 1
     }
     if callee_in_lib and effect_footprints_only and fact_nd_reads_only(n) and effect_value(ntype(kid(n 0))) {
