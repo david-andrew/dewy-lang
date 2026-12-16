@@ -2,6 +2,7 @@ $runtime_checks
 
 from p"util.jo" import (files)
 from p"ast.jo" import nodes
+from p"dewy_context.jo" import dc_parser
 from p"dewy_frontend.dewy" import dewy_fast_file
 from p"parser_loops.dewy" import desugar_loopx
 from p"directive_rules.dewy" import dir_apply_rows
@@ -13,16 +14,19 @@ SourceFrontendWord:type=int64<overflow='wrap'>
 source_declarations=(file:int64):>array<int64>=>$unsafe {
     if files[file].is_dewy {
         let first:SourceFrontendWord=nodes.length
+        let loops_before=dc_parser.reader.dc_loopx_made
         let decls=dewy_fast_file(file)
-        let i:SourceFrontendWord=SourceFrontendWord(nodes.length) - 1
-        let scan=nodes.ptr
-        loop i >=? first {
-            if scan[i].kind =? 'loopx' {
-                let lowered=desugar_loopx(i)
-                nodes[i]=nodes[lowered]
-                scan=nodes.ptr # Lowering can grow the node store.
+        if dc_parser.reader.dc_loopx_made not=? loops_before {
+            let i:SourceFrontendWord=SourceFrontendWord(nodes.length) - 1
+            let scan=nodes.ptr
+            loop i >=? first {
+                if scan[i].kind =? 'loopx' {
+                    let lowered=desugar_loopx(i)
+                    nodes[i]=nodes[lowered]
+                    scan=nodes.ptr # Lowering can grow the node store.
+                }
+                i -= 1
             }
-            i -= 1
         }
         dir_apply_rows(first)
         return decls

@@ -127,6 +127,7 @@ dc_force_body=(d:int64):>void=>$unsafe {
     dc_parser.at=first
     dc_parser.depth=2
     let node_start:DirectWord=nodes.length
+    let loops_before=dc_parser.reader.dc_loopx_made
     let list_start=lists.length
     let saved_in_body=dc_parser.flags.fn_body
     dc_parser.flags.fn_body=true
@@ -144,15 +145,17 @@ dc_force_body=(d:int64):>void=>$unsafe {
     dc_parser.reader.dc_fn_result=saved_result
     dc_parser.flags.fn_body=saved_in_body
     if dc_parser.status.reports not=? reports {dc_flush_report()}
-    let i:DirectWord=nodes.length - 1
-    let scan=nodes.ptr
-    loop i >=? node_start {
-        if scan[i].kind =? 'loopx' {
-            let lowered=desugar_loopx(i)
-            nodes[i]=nodes.ptr[lowered]
-            scan=nodes.ptr # Lowering can grow the node store.
+    if dc_parser.reader.dc_loopx_made not=? loops_before {
+        let i:DirectWord=nodes.length - 1
+        let scan=nodes.ptr
+        loop i >=? node_start {
+            if scan[i].kind =? 'loopx' {
+                let lowered=desugar_loopx(i)
+                nodes[i]=nodes.ptr[lowered]
+                scan=nodes.ptr # Lowering can grow the node store.
+            }
+            i-=1
         }
-        i-=1
     }
     dir_apply_rows(node_start)
     let bnk=nkids(b)
