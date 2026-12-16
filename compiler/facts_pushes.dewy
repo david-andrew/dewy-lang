@@ -6,7 +6,7 @@ from p"ownership.jo" import ownership_decls
 from p"ownership_types.dewy" import ownership_fact_type
 from p"util.jo" import name_of
 from p"@lib/std/graphemes.jo" import grapheme_boundaries
-from p"ast.jo" import (NF_COMPREHENSION NF_FLOW_RETURNS NF_INCLUSIVE NF_SPREAD NF_STEP NF_TERMINAL_RESIZE NF_U64 has_flag kid kids nkids nodes)
+from p"ast.jo" import (NF_COMPREHENSION NF_EXCL_FIRST NF_FLOW_RETURNS NF_INCLUSIVE NF_SPREAD NF_STEP NF_TERMINAL_RESIZE NF_U64 has_flag kid kids nkids nodes)
 from p"check.jo" import (fns LF_ADDR LF_ALIAS LF_BYREF LF_CAPTURE LF_CAPTURED LF_EXPOSED LF_MUTPARAM LF_SHARED locals)
 from p"checker_tokens.dewy" import (Tok)
 from p"effect_types.dewy" import (PlaceIdentity)
@@ -307,6 +307,32 @@ let fact_grapheme_counts:dict<int64 int64>=[]
 let fact_sum_units:array<[int64 int64 int64]>=[]
 let fact_sum_body:array<[int64 FactBound]>=[]
 let fact_push_any:bool=false
+# Both text and range comprehensions must return their private, initially
+# empty accumulator. The caller checks the lowered three-statement shape.
+fact_empty_accumulator=(block:PushWord):>PushWord=>$unsafe {
+    let decl=kid(block 0)
+    let last=kid(block 2)
+    let init=PushWord(nodes.ptr[decl].b)
+    let acc=PushWord(nodes.ptr[decl].sym)
+    if nodes.ptr[decl].kind not=? 'vardecl' or acc <=? 0 or nodes.ptr[init].kind not=? 'array' or nkids(init) not=? 0 or nodes.ptr[init].b not=? 0 {return 0}
+    if nodes.ptr[last].kind not=? 'exprstmt' or fact_push_receiver(PushWord(nodes.ptr[last].a)) not=? acc {return 0}
+    if fact_push_aliased(acc LF_CAPTURED | LF_SHARED | LF_ADDR | LF_BYREF | LF_ALIAS | LF_MUTPARAM) or ownership_decls.length >? 0 and ownership_fact_type(PushWord(locals.ptr[acc].type)) {return 0}
+    acc
+}
+# For a demanded immutable global, count literal unit-range trips only if
+# every completed iteration pushes exactly once. No element is evaluated.
+# O(body x nesting depth), using the existing counted-push control flow.
+fact_range_collection_length=(block:PushWord):>PushWord=>$unsafe {
+    if nkids(block) not=? 3 {return -1}
+    let lp=kid(block 1)
+    if nodes.ptr[lp].kind not=? 'for_' or nodes.ptr[lp].aux not=? 0 {return -1}
+    let r=PushWord(nodes.ptr[lp].a)
+    if nodes.ptr[r].kind not=? 'range' or has_flag(r NF_EXCL_FIRST) or has_flag(r NF_STEP) {return -1}
+    if nodes.ptr[PushWord(nodes.ptr[r].a)].kind not=? 'int_lit' or nodes.ptr[PushWord(nodes.ptr[r].b)].kind not=? 'int_lit' {return -1}
+    let acc=fact_empty_accumulator(block)
+    if acc <=? 0 or fact_push_count(PushWord(nodes.ptr[lp].b) acc) not=? 1 {return -1}
+    fact_literal_trips(lp fact_length_max())
+}
 fact_text_shape=(block:PushWord):>[int64 int64 int64]=>$unsafe {
     let unknown:[int64 int64 int64]=[0 (-1) 0]
     if fact_text_loops.length =? 0 or not has_flag(block NF_COMPREHENSION) or nkids(block) not=? 3 {return unknown}
@@ -315,13 +341,8 @@ fact_text_shape=(block:PushWord):>[int64 int64 int64]=>$unsafe {
     let cached=fact_text_shapes.get(block)
     if cached not=? none {return cached}
     fact_text_shapes[block]=unknown
-    let decl=kid(block 0)
-    let last=kid(block 2)
-    let init=PushWord(nodes.ptr[decl].b)
-    let acc=PushWord(nodes.ptr[decl].sym)
-    if nodes.ptr[decl].kind not=? 'vardecl' or acc <=? 0 or nodes.ptr[init].kind not=? 'array' or nkids(init) not=? 0 or nodes.ptr[init].b not=? 0 {return unknown}
-    if nodes.ptr[last].kind not=? 'exprstmt' or fact_push_receiver(PushWord(nodes.ptr[last].a)) not=? acc {return unknown}
-    if fact_push_aliased(acc LF_CAPTURED | LF_SHARED | LF_ADDR | LF_BYREF | LF_ALIAS | LF_MUTPARAM) or ownership_decls.length >? 0 and ownership_fact_type(PushWord(locals.ptr[acc].type)) {return unknown}
+    let acc=fact_empty_accumulator(block)
+    if acc <=? 0 {return unknown}
     let flow:[int64 int64]=[0 (-2)]
     loop i in [cursor.first_item..nkids(cursor.body)) {
         let stmt=kid(cursor.body i)
