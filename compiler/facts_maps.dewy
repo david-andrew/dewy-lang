@@ -1,14 +1,14 @@
 $runtime_checks
 from p"expression_types.dewy" import (ntype)
 
-from p"ast.jo" import (NF_INDEX_CAPTURED NF_COMPREHENSION NF_GLOBAL NF_MAP_KEY NF_SPREAD has_flag kid nkids nodes)
-from p"check.jo" import (value_hash_fns value_equal_fns LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_PARAM LF_SHARED LF_SOAMUT fns globals lib_dir locals)
+from p"ast.jo" import (NF_EXCL_FIRST NF_SOA NF_LOOP_SETUP NF_STEP NF_U64 NF_INDEX_CAPTURED NF_COMPREHENSION NF_GLOBAL NF_MAP_KEY NF_SPREAD has_flag kid nkids nodes)
+from p"check.jo" import (value_hash_fns value_equal_fns LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_PARAM LF_SHARED LF_SOAELEM LF_PARTBORROW LF_OWNERBORROW LF_SOAMUT fns globals lib_dir locals)
 from p"checks_thin.dewy" import (readonly_global)
 from p"effect_types.dewy" import (PlaceIdentity)
 from p"expr.jo" import (IN union_field_sources)
 from p"set_type_queries.dewy" import (is_dewy_set_type)
 from p"checks_thin_expr.dewy" import (is_map_type)
-from p"facts.jo" import (fact_reflexive_keys fact_name_map_clear FACT_CAP FACT_ELEMENT_BELOW FACT_ELEMENT_COPY FACT_ELEMENT_LENGTH FACT_ELEMENT_OWNER FACT_ELEMENT_SAME_LENGTH FACT_ROW_SOURCE FACT_ELEMENT_VALUE FACT_FIELD_KEYS FACT_KEYS_POSITIONS FACT_KEYS_SOURCE FACT_KEY_SOURCE FACT_MAP_DENSE FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_KEY_SUPERSET FACT_MAP_TOTAL FACT_MAP_POSITIONS FactProjection FactState fact_comprehension_sources fact_comprehensions fact_ensured_keys_cache fact_grown_roots fact_hull_owner fact_key_paths fact_map_of_name fact_map_snapshot_name fact_name_contains fact_name_entry fact_name_get fact_name_has fact_name_insert_if_absent fact_name_pop fact_name_present fact_name_read fact_name_store fact_name_vals fact_owner fact_policy fact_probe_on fact_query fact_selector_sources fact_slice fact_speculating fact_summary_owner fact_terms)
+from p"facts.jo" import (FACT_LENT fact_reflexive_keys fact_name_map_clear FACT_CAP FACT_ELEMENT_BELOW FACT_ELEMENT_COPY FACT_ELEMENT_LENGTH FACT_ELEMENT_OWNER FACT_ELEMENT_SAME_LENGTH FACT_ROW_SOURCE FACT_ELEMENT_VALUE FACT_FIELD_KEYS FACT_KEYS_POSITIONS FACT_KEYS_SOURCE FACT_KEY_SOURCE FACT_MAP_DENSE FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_KEY_SUPERSET FACT_MAP_TOTAL FACT_MAP_POSITIONS FactProjection FactState fact_comprehension_sources fact_comprehensions fact_ensured_keys_cache fact_grown_roots fact_hull_owner fact_key_paths fact_map_of_name fact_map_snapshot_name fact_name_contains fact_name_entry fact_name_get fact_name_has fact_name_insert_if_absent fact_name_pop fact_name_present fact_name_read fact_name_store fact_name_vals fact_owner fact_policy fact_probe_on fact_query fact_selector_sources fact_slice fact_speculating fact_summary_owner fact_terms)
 from p"facts_values.dewy" import (fact_domain fact_scalar fact_type fact_place fact_project)
 from p"facts_compare.dewy" import (fact_add_fits fact_assume fact_compare fact_shortest)
 from p"facts_index_writes.dewy" import (fact_bind fact_constant fact_new fact_set_bound)
@@ -42,7 +42,8 @@ from p"refine_metadata.dewy" import (ref_interval is_total_dict refine_storage r
 from p"refine_transfers.dewy" import (ref_assume)
 from p"refinement_types.dewy" import (FACT_JOIN_TOMB FACT_MAX FACT_MIN FactBound FactReason FactTerm)
 from p"string_domains.jo" import (domain_leaf)
-from p"types.jo" import (is_int T_BOOL T_INT T_STR T_U64 fields is_union prune struct_targ structs targ telem tkind types)
+from p"types.jo" import (T_MATH_INT is_int T_BOOL T_INT T_STR T_U64 fields is_union prune struct_targ structs targ telem tkind types)
+from p"checked_eval.dewy" import cx_token
 from p"checker_tokens.dewy" import (Tok)
 from p"util.jo" import (files intern pos_file pos_in_lib)
 from p"util_ops.dewy" import (path_eq_lib)
@@ -88,6 +89,7 @@ FactArenaFrame:type=[
     dropped:array<bool>=[]
     failed:array<bool>=[]
     assumed:array<bool>=[]
+    sweeps:dict<int64 [int64 int64]>=dict<int64 [int64 int64]>()
     sign_stores:dict<int64 array<int64>>=dict<int64 array<int64>>()
     checked:dict<int64 bool>=dict<int64 bool>()
 ]
@@ -3225,6 +3227,175 @@ fact_arena_body_has_push=(n:MapWord loop_pos:MapWord):>bool=>$unsafe {
     }
     false
 }
+# A complete sweep -r, -r+2, ..., r visits one parity. For a positive
+# key k, k-1 was in the preceding sweep and so was k+1 unless k = r.
+# The opposite parity leaves both entries intact. If the right edge
+# selects the left neighbour, then either v[k-1]+1 or v[k+1] is >= k
+# by induction. For k <= 0 (including the entire first sweep), use
+# kind 9's verified nonnegative values and a nonnegative fallback.
+# Establish this only for private exact integers, one unconditional
+# store per key and no other map changes. A return can end the sweep
+# but cannot feed a subsequent one. O(body) per candidate, only for
+# indexed functions already verifying the dictionary sign invariant.
+sweep_local=(n:MapWord):>MapWord=>$unsafe {
+    if n >? 0 and nodes.ptr[n].kind =? 'ident' and nodes.ptr[n].aux =? 1 and not has_flag(n NF_GLOBAL) {return MapWord(nodes.ptr[n].sym)}
+    0
+}
+sweep_private=(l:MapWord):>bool=>$unsafe {
+    l >? 0 and MapWord(locals.ptr[l].owner) =? fact_owner and MapWord(locals.ptr[l].flags) & FACT_LENT =? 0 and prune(MapWord(locals.ptr[l].type)) =? T_MATH_INT
+}
+sweep_lit=(n:MapWord value:MapWord):>bool=>$unsafe {
+    n >? 0 and nodes.ptr[n].kind =? 'int_lit' and not has_flag(n NF_U64) and nodes.ptr[n].ival =? value and prune(ntype(n)) =? T_MATH_INT
+}
+sweep_binary=(n:MapWord op:Tok l:MapWord):>bool=>$unsafe {
+    n >? 0 and nodes.ptr[n].kind =? 'binary' and nodes.ptr[n].aux =? 0 and cx_token(node_op(nodes.ptr[n].op_ext)) =? op and sweep_local(MapWord(nodes.ptr[n].a)) =? l
+}
+sweep_negative=(n:MapWord l:MapWord):>bool=>$unsafe {
+    n >? 0 and nodes.ptr[n].kind =? 'unary' and nodes.ptr[n].aux =? 0 and cx_token(node_op(nodes.ptr[n].op_ext)) =? 'minus' and sweep_local(MapWord(nodes.ptr[n].a)) =? l
+}
+sweep_step=(n:MapWord l:MapWord step:MapWord):>bool=>$unsafe {
+    if nodes.ptr[n].kind not=? 'assign' or nodes.ptr[n].aux not=? 0 or cx_token(node_op(nodes.ptr[n].op_ext)) not=? 'assign' or sweep_local(MapWord(nodes.ptr[n].a)) not=? l {return false}
+    let rhs=MapWord(nodes.ptr[n].b)
+    sweep_binary(rhs 'plus' l) and sweep_lit(MapWord(nodes.ptr[rhs].b) step)
+}
+# At k = r > 0 a direct strict comparison is false. For an ordinary
+# by-value predicate, check its leading returns under the same premise.
+# The optional k = -r guard is unreachable there. No assumption about
+# which way the interior of the sweep branches is needed.
+sweep_edge=(n:MapWord v:MapWord k:MapWord r:MapWord):>bool=>$unsafe {
+    if nodes.ptr[n].kind =? 'not_' {
+        let cond=MapWord(nodes.ptr[n].a)
+        return sweep_binary(cond 'eq' k) and sweep_local(MapWord(nodes.ptr[cond].b)) =? r
+    }
+    if sweep_binary(n 'lt' k) or sweep_binary(n 'ne' k) {return sweep_local(MapWord(nodes.ptr[n].b)) =? r}
+    if nodes.ptr[n].kind not=? 'call' or nodes.ptr[n].aux not=? 0 or nodes.ptr[n].sym <=? 0 or nodes.ptr[n].a not=? 0 or checked_call_mutmask(n) not=? 0 {return false}
+    let f=MapWord(nodes.ptr[n].sym)
+    let body=MapWord(fns.ptr[f].body)
+    let count=nkids(n)
+    if body <=? 0 or nodes.ptr[body].kind not=? 'block' or count <? 2 or count >? 3 or fns.ptr[f].params.length not=? count {return false}
+    if count =? 3 and sweep_local(kid(n 0)) not=? v {return false}
+    if sweep_local(kid(n count-2)) not=? k or sweep_local(kid(n count-1)) not=? r {return false}
+    # Strip the checker's by-value parameter copies.
+    let i:MapWord=0
+    let key=fns.ptr[f].params[count-2]
+    let radius=fns.ptr[f].params[count-1]
+    loop i <? count and i <? nkids(body) {
+        let decl=kid(body i)
+        if nodes.ptr[decl].kind not=? 'vardecl' or sweep_local(MapWord(nodes.ptr[decl].b)) not=? fns.ptr[f].params[i] {break}
+        if i =? count-2 {key=MapWord(nodes.ptr[decl].sym)}
+        if i =? count-1 {radius=MapWord(nodes.ptr[decl].sym)}
+        i += 1
+    }
+    loop i <? nkids(body) and i <? count+2 {
+        let guard=kid(body i)
+        if nodes.ptr[guard].kind not=? 'if_' or nodes.ptr[guard].c not=? 0 {return false}
+        let cond=MapWord(nodes.ptr[guard].a)
+        let yes=MapWord(nodes.ptr[guard].b)
+        if not sweep_binary(cond 'eq' key) {return false}
+        let rhs=MapWord(nodes.ptr[cond].b)
+        if sweep_negative(rhs radius) {i += 1; continue}
+        if sweep_local(rhs) not=? radius or nodes.ptr[yes].kind not=? 'block' or nkids(yes) not=? 1 {return false}
+        let ret=kid(yes 0)
+        if nodes.ptr[ret].kind not=? 'return_' {return false}
+        let value=MapWord(nodes.ptr[ret].a)
+        return nodes.ptr[value].kind =? 'bool_lit' and nodes.ptr[value].ival =? 0
+    }
+    false
+}
+sweep_neighbour=(arm:MapWord v:MapWord k:MapWord right:bool):>bool=>$unsafe {
+    if nodes.ptr[arm].kind not=? 'block' or nkids(arm) not=? 1 or nodes.ptr[kid(arm 0)].kind not=? 'exprstmt' {return false}
+    let e=MapWord(nodes.ptr[kid(arm 0)].a)
+    if not right {
+        if nodes.ptr[e].kind not=? 'binary' or nodes.ptr[e].aux not=? 0 or cx_token(node_op(nodes.ptr[e].op_ext)) not=? 'plus' or not sweep_lit(MapWord(nodes.ptr[e].b) 1) {return false}
+        e=MapWord(nodes.ptr[e].a)
+    }
+    if nodes.ptr[e].kind not=? 'coalesce' or not sweep_lit(MapWord(nodes.ptr[e].b) 0) {return false}
+    let get=MapWord(nodes.ptr[e].a)
+    if fact_map_call(get) not=? 6 or sweep_local(kid(get 0)) not=? v {return false}
+    let offset=kid(get 1)
+    sweep_binary(offset (if right {Tok.plus} else {Tok.minus}) k) and sweep_lit(MapWord(nodes.ptr[offset].b) 1)
+}
+# Between the selection and the step, only unit increases may write x.
+# Reject skipped keys, hidden control flow and every other use of v,
+# including destructive reads that would preserve the sign invariant.
+sweep_preserves=(n:MapWord v:MapWord k:MapWord r:MapWord x:MapWord):>bool=>$unsafe {
+    if n <=? 0 {return true}
+    let kind=nodes.ptr[n].kind
+    if kind =? 'ident' {return sweep_local(n) not=? v}
+    if kind =? 'vardecl' {
+        let l=MapWord(nodes.ptr[n].sym)
+        if l =? k or l =? r or l =? x or l =? v {return false}
+    }
+    if kind =? 'assign' {
+        let l=sweep_local(MapWord(nodes.ptr[n].a))
+        if l =? x {return sweep_step(n x 1)}
+        if l <=? 0 or l =? k or l =? r or l =? v {return false}
+    }
+    if kind =? 'break_' or kind =? 'continue_' or kind =? 'lambda' or kind =? 'lazy_' or kind =? 'defer_' or kind =? 'addr' or kind =? 'partial' or kind =? 'for_' or kind =? 'yield_' {return false}
+    if kind =? 'while_' and (has_flag(n NF_LOOP_SETUP) or nodes.ptr[n].c not=? 0) {return false}
+    if kind =? 'intrinsic' and nodes.ptr[n].aux not=? int32(int64(IN.len)) and nodes.ptr[n].aux not=? int32(int64(IN.live_len)) {return false}
+    if (kind =? 'call' or kind =? 'pair') and checked_call_mutmask(n) not=? 0 {return false}
+    let mask=isolation_children(kind)
+    if mask <? 0 {return false}
+    if mask & 1 not=? 0 and not sweep_preserves(MapWord(nodes.ptr[n].a) v k r x) {return false}
+    if mask & 2 not=? 0 and not sweep_preserves(MapWord(nodes.ptr[n].b) v k r x) {return false}
+    if mask & 4 not=? 0 and not sweep_preserves(MapWord(nodes.ptr[n].c) v k r x) {return false}
+    if mask & 16 not=? 0 {
+        loop i in [0..nkids(n)) {
+            if not sweep_preserves(kid(n i) v k r x) {return false}
+        }
+    }
+    true
+}
+sweep_register=(@frame:FactArenaFrame n:MapWord v:MapWord store:MapWord):>void=>$unsafe {
+    if nodes.ptr[n].kind not=? 'for_' or nodes.ptr[n].aux not=? 0 or has_flag(n NF_LOOP_SETUP) or nodes.ptr[n].c not=? 0 or nkids(n) >? 1 or not fact_map_store_call(store) {return}
+    let st=MapWord(types.ptr[fact_type(MapWord(locals.ptr[v].type))].st)
+    if prune(struct_targ(st 0)) not=? T_MATH_INT or prune(struct_targ(st 1)) not=? T_MATH_INT {return}
+    let range=MapWord(nodes.ptr[n].a)
+    let r=MapWord(nodes.ptr[n].sym)
+    if not sweep_private(r) or nodes.ptr[range].kind not=? 'range' or has_flag(range NF_STEP) or has_flag(range NF_EXCL_FIRST) or not sweep_lit(MapWord(nodes.ptr[range].a) 0) {return}
+    let outer=MapWord(nodes.ptr[n].b)
+    let count=nkids(outer)
+    if nodes.ptr[outer].kind not=? 'block' or count <? 2 {return}
+    loop i in [0..count-2) {
+        let stmt=kid(outer i)
+        if nodes.ptr[stmt].kind not=? 'exprstmt' {return}
+        let save=MapWord(nodes.ptr[stmt].a)
+        if nodes.ptr[save].kind not=? 'intrinsic' or nodes.ptr[save].aux not=? int32(int64(IN.push)) or nkids(save) not=? 2 or sweep_local(kid(save 0)) <=? 0 or sweep_local(kid(save 1)) not=? v {return}
+    }
+    let init=kid(outer count-2)
+    let inner=kid(outer count-1)
+    let k=MapWord(nodes.ptr[init].sym)
+    if nodes.ptr[init].kind not=? 'vardecl' or not sweep_private(k) or not sweep_negative(MapWord(nodes.ptr[init].b) r) {return}
+    if nodes.ptr[inner].kind not=? 'while_' or nodes.ptr[inner].aux not=? 0 or has_flag(inner NF_LOOP_SETUP) or nodes.ptr[inner].c not=? 0 {return}
+    let test=MapWord(nodes.ptr[inner].a)
+    if not sweep_binary(test 'le' k) or sweep_local(MapWord(nodes.ptr[test].b)) not=? r {return}
+    let body=MapWord(nodes.ptr[inner].b)
+    if nodes.ptr[body].kind not=? 'block' or nkids(body) <? 3 or not sweep_step(kid(body nkids(body)-1) k 2) {return}
+    let decl=kid(body 0)
+    let x=MapWord(nodes.ptr[decl].sym)
+    let choice=MapWord(nodes.ptr[decl].b)
+    if nodes.ptr[decl].kind not=? 'vardecl' or not sweep_private(x) or nodes.ptr[choice].kind not=? 'if_' {return}
+    if not sweep_edge(MapWord(nodes.ptr[choice].a) v k r) or not sweep_neighbour(MapWord(nodes.ptr[choice].b) v k true) or not sweep_neighbour(MapWord(nodes.ptr[choice].c) v k false) {return}
+    if sweep_local(kid(store 0)) not=? v or sweep_local(kid(store 1)) not=? k or sweep_local(kid(store 2)) not=? x {return}
+    let stored=false
+    loop i in [1..nkids(body)-1) {
+        let stmt=kid(body i)
+        if nodes.ptr[stmt].kind =? 'exprstmt' and nodes.ptr[stmt].a =? store {stored=true}
+        else if not sweep_preserves(stmt v k r x) {return}
+    }
+    if stored {frame.sweeps[choice]=[frame.kinds.length k]}
+}
+fact_sweep_bound=(@s:FactState n:MapWord selected:MapWord):>void=>$unsafe {
+    if fact_summary_owner not=? 0 {return}
+    loop f in [0..fact_arena_frames.length) {
+        if fact_arena_frames[f].sweeps.length =? 0 {continue}
+        let pair=fact_arena_frames[f].sweeps.get(n)
+        if pair =? none or not fact_arena_frames[f].assumed[pair[0]] {continue}
+        let i=fact_binding(s PlaceIdentity('local' fact_owner pair[1]))
+        if i >=? 0 {fact_difference(@s s.bindings[i].value selected 0 n)}
+    }
+}
 # Kind 9 assumes nonnegative payloads only for a private dictionary
 # whose original literal proves it for every value. Demand a checked
 # value at every syntactic store in the verification round, even on
@@ -3281,6 +3452,7 @@ fact_arena_open=(n:MapWord @s:FactState):>bool=>$unsafe {
                 let stores:array<int64>=[]
                 if not fact_map_vk_stores_only(body holder @stores) or stores.length =? 0 {continue}
                 frame.sign_stores[holder]=stores
+                if stores.length =? 1 {sweep_register(@frame n holder stores[0])}
             } else {
                 limit=if kind =? 5 {0} else if kind =? 8 {fact_arena_rows(@s a)} else {fact_arena_length(@s a (field >> 40))}
                 if kind not=? 5 and limit <=? 0 {continue}
