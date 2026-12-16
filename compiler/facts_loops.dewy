@@ -1979,7 +1979,7 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
         }
         # (inside an enclosing loop's speculation nothing is published: a
         # header that narrowing left unchanged—or with no live breaks—exits directly)
-        if (same or not edges.exits.live) and outer >? 0 {
+        if (same or not edges.exits.live) and outer >? 0 and not fact_nested_slice_demand(n) {
             entry=FactState(live=false)
             if entry_true {
                 header=fact_while_back_exit(n LoopWord(nodes.ptr[n].a) @edges.back @header)
@@ -2400,11 +2400,31 @@ fact_loop_nd_call=(n:LoopWord @out:array<int64>):>void=>$unsafe {
         }
     }
 }
+# A slice may begin exactly at the length. Demand the cursor relation,
+# still checking it against the current array on entry and every backedge.
+fact_loop_slice_start=(m:LoopWord):>bool=>$unsafe {
+    nodes.ptr[m].kind =? 'index' and nodes.ptr[m].aux =? 1 and nodes.ptr[LoopWord(nodes.ptr[m].b)].kind =? 'range'
+}
+# An enclosing proof needs this loop's verified exit relation. The settled
+# interval shortcut above would forget it. Only inspect carried assignments
+# for functions with a later slice demand (same cap as ordinary indexes).
+fact_nested_slice_demand=(n:LoopWord):>bool=>$unsafe {
+    loop m in fact_slice.loop_indexes {
+        if nodes.ptr[m].pos >=? nodes.ptr[n].pos and fact_loop_slice_start(m) {
+            loop d in fact_loop_bound_demands(n) {
+                if fact_loop_slice_start(d) {return true}
+            }
+            break
+        }
+    }
+    false
+}
 # Whether demand m can benefit from a weak upper bound `x <=? hi`: an N-D index
 # or a subtracted offset `x - k` (k >= 1), where `x <=? hi` proves `x - k <? hi`.
 fact_loop_weak_demand=(m:LoopWord):>bool=>$unsafe {
     if fact_loop_nd_args.length >? 0 and fact_loop_nd_args.has(m) {return true}
     if nodes.ptr[m].kind not=? 'index' {return false}
+    if fact_loop_slice_start(m) {return true}
     let x:LoopWord=LoopWord(nodes.ptr[m].b)
     loop x >? 0 and nodes.ptr[x].kind =? 'conv' {x=LoopWord(nodes.ptr[x].a)}
     if x <=? 0 or nodes.ptr[x].kind not=? 'binary' or nodes.ptr[x].aux not=? 0 or node_op(nodes.ptr[x].op_ext) not=? 59 {return false}
@@ -2421,6 +2441,7 @@ fact_loop_index_local=(m:LoopWord):>LoopWord=>$unsafe {
     loop nodes.ptr[a].kind =? 'addr' {a=LoopWord(nodes.ptr[a].a)}
     loop fact_field_node(a) {a=LoopWord(nodes.ptr[a].a)}
     if nodes.ptr[a].kind not=? 'ident' or nodes.ptr[a].aux not=? 1 {return 0}
+    if fact_loop_slice_start(m) {return fact_loop_expr_local(LoopWord(nodes.ptr[LoopWord(nodes.ptr[m].b)].a))}
     fact_loop_expr_local(if removal {kid(m 1)} else {LoopWord(nodes.ptr[m].b)})
 }
 
