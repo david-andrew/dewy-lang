@@ -1,4 +1,5 @@
 $runtime_checks
+from p"arena_residency.dewy" import (arena_record_site arena_residency_reset)
 from p"checker_runtime_functions.dewy" import (runtime_fn)
 from p"checker_module_lookup.dewy" import (demand_name)
 from p"expression_types.dewy" import (ntype)
@@ -53,6 +54,7 @@ arena_enable=():>void=>$unsafe {
     if dbg_on {runtime_switch_on("__ARENA_POISON");}
 }
 arena_reset=():>void=>$unsafe {
+    arena_residency_reset()
     arena_fns=dict<int64 bool>()
     arena_runtime_ready=false
     runtime_switches=[]
@@ -562,6 +564,13 @@ arena_scope=(b:ArenaWord d:ArenaWord):>void=>$unsafe {
     }
     arena_stack.push(ArenaScope[ArenaWord(nodes.ptr[d].sym) lent.local 0]);
     arena_visit(kid(b 1));
+    # The projected value is evaluated after enter and before leave. Only
+    # its direct call is eligible, never a deferred or nested function body.
+    let value=kid(b 1)
+    if arena_lambda_depth =? 0 and nodes.ptr[value].kind =? 'vardecl' {
+        let context=ArenaWord(nodes.ptr[d].sym)
+        arena_record_site(ArenaWord(locals.ptr[context].owner) ArenaWord(nodes.ptr[value].b))
+    }
     arena_stack.pop();
     arena_visit(kid(b 2));
     arena_visit(kid(b 3));

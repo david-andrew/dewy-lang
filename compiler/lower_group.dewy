@@ -101,6 +101,7 @@ from p"concurrency.jo" import (concurrency_runtime_needed)
 from p"lower_intrinsics.dewy" import (gen_intrinsic_argv gen_intrinsic_compute_spirv gen_intrinsic_compute_textures gen_intrinsic_embed gen_intrinsic_gpu_kernel gen_intrinsic_shader gen_intrinsic_unreachable gen_intrinsic_zeroed)
 from p"lower_races.dewy" import (in_lib parallel_direct race_check type_as_value)
 from p"ir_builders.dewy" import (e_addi e_bin e_brtable e_call e_call0 e_call1 e_call2 e_call3 e_call4 e_calli e_copy e_fconst e_iconst e_load e_mov e_ret e_slot e_store e_un e_vop e_zero emit ir_set_pos is_kv kv_of new_slot vreg)
+from p"arena_residency.dewy" import (arena_dead_tables arena_targets)
 from p"arena_ops.dewy" import (arena_gen_promote)
 from p"arena.jo" import (arena_runtime_ready)
 from p"math_ops.dewy" import (gen_math_for math_accumulator_for math_binary math_call math_compare math_count math_default_formatter math_float_binary math_local_is math_low_word math_pack_word math_proven_word math_reset_local_decl math_shift math_shift_count math_signed math_static_bits math_static_local_decl math_static_narrow math_static_value math_sum_compare math_word math_word_expr math_word_helper math_word_local_decl math_word_range)
@@ -159,6 +160,7 @@ emit_scope_exit=(i:LGWord skip_local:LGWord=-1 skip_local2:LGWord=-1 popping:boo
                 e_mov(value e_iconst(0));
             }
         }
+        else if arena_dead_tables.length >? 0 and arena_dead_tables.has((LGWord(ir.fn_index) << 32) | LGWord(l)) {}
         else if exm_drop_local(l) {}
         else if locals.ptr[l].offset >=? 0 {
             let a=e_slot(LGWord(locals.ptr[l].offset))
@@ -1304,6 +1306,7 @@ gen_direct_call=(f:LGWord args:array<int64> order:array<int64>=[] call_node:LGWo
     }
     let nr=not opt_release and not dbg_on and prune(ret) =? T_NEVER
     let target_lf=if callback_calls.length =? 0 {-1} else {callback_calls.get(callback_key(ir.fn_index call_node)) ?? (-1)}
+    if arena_targets.length >? 0 and call_node >? 0 {target_lf=arena_targets.get((cur_fn << 32) | call_node) ?? target_lf}
     if exr_call_target =? f {target_lf=lf_helper(HK.reset_words 0 f)}
     if target_lf <? 0 {target_lf=lf_of_inst(f)}
     if proof_check and call_node >? 0 {

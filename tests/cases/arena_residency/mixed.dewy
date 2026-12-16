@@ -1,0 +1,30 @@
+# modes: native native-release
+$runtime_checks
+# The same checked body also has a heap caller. Only the direct arena call
+# can omit table cleanup, including the early exit and a zero-row round.
+total = (count:int64 stop:bool):>int64 => {
+    let table:array<array<int64>>=[]
+    loop i in [0..count) {
+        let row:array<int64>=[]
+        loop j in [int64(0)..int64(12)) {row.push(i+j)}
+        table.push(row)
+    }
+    if stop return table.length
+    let result:int64=0
+    loop row in table {
+        loop value in row {result+=value}
+    }
+    return result
+}
+main = () => {
+    let a=Arena[]
+    printl(total(3 false))
+    loop count in [0 1 3 1000] {
+        let n=$allocator(@a) total(count true)
+        a.reset()
+        let sum=$allocator(@a) total(count false)
+        a.reset()
+        printl(n sum)
+    }
+    printl(total(3 true))
+}

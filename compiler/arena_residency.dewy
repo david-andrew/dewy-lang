@@ -1,0 +1,136 @@
+$runtime_checks
+from p"ast.jo" import (NF_GLOBAL NF_LOOP_SETUP NF_SOA has_flag kid nkids nodes)
+from p"check.jo" import (FK_NORMAL LF_ADDR LF_ALIAS LF_BYREF LF_CAPTURE LF_CAPTURED LF_EXPOSED LF_MUTPARAM LF_PARAM LF_SHARED LF_VALUEITER fns locals)
+from p"expr.jo" import (IN)
+from p"expression_types.dewy" import (ntype)
+from p"lower.jo" import (HK LK_INST LFunc lfuncs)
+from p"type_ops.dewy" import (is_managed)
+from p"types.jo" import (prune telem tkind)
+from p"util.jo" import (pos_in_lib)
+
+# Escape checking establishes the lifetime of the context allocator. It does
+# not establish the origin of a table's elements: a borrowed heap row would
+# still need a decrement. Prove both properties for a direct call in the
+# checked scope, and give that call a separate lowering of the checked body.
+ArWord:type=int64<overflow='wrap'>
+let arena_sites:dict<int64 int64>=[]
+let arena_targets:dict<int64 int64>=[]
+let arena_dead_tables:dict<int64 bool>=[]
+arena_residency_reset=():>void=>{
+    arena_sites.clear()
+    arena_targets.clear()
+    arena_dead_tables.clear()
+}
+arena_record_site=(owner:ArWord n:ArWord):>void=>$unsafe {
+    if owner >? 0 and n >? 0 and nodes.ptr[n].kind =? 'call' and nodes.ptr[n].aux =? 0 and nodes.ptr[n].sym >? 0 {
+        arena_sites[(owner << 32) | n]=ArWord(nodes.ptr[n].sym)
+    }
+}
+
+# Only numeric/boolean leaves without ownership or reference counts. In
+# particular, exact integers, strings, boxes and user drop hooks stay out.
+ar_plain=(t:ArWord):>bool=>{
+    let k=tkind(t)
+    (k =? 'int_' or k =? 'float_' or k =? 'bool_') and not is_managed(t)
+}
+ArPlan:type=[
+    body:ArWord
+    # Fresh empty arrays, indexed by local. 1 = row, 2 = table.
+    fresh:dict<int64 int64>=[]
+    tables:array<int64>=[]
+]
+ar_local=(n:ArWord):>ArWord=>$unsafe {
+    if n <=? 0 or nodes.ptr[n].kind not=? 'ident' or nodes.ptr[n].aux not=? 1 {return -1}
+    ArWord(nodes.ptr[n].sym)
+}
+# Closed use set. Arrays start empty, grow by push under the same allocator
+# and may be scanned read-only. No calls, aliases, closure/task captures,
+# global stores or result paths can carry a row out or a heap row in.
+ar_body=(n:ArWord @plan:ArPlan top:bool=false):>bool=>$unsafe {
+    if n =? 0 {return true}
+    let nd=nodes.ptr + n
+    let a=ArWord(nd[0].a)
+    let b=ArWord(nd[0].b)
+    match nd[0].kind {
+        <'block'> => {
+            loop i in [0..nkids(n)) {
+                if not ar_body(kid(n i) @plan n =? plan.body) {return false}
+            }
+            return true
+        }
+        <'vardecl'> => {
+            if has_flag(n NF_GLOBAL) or nkids(n) not=? 0 {return false}
+            let l=ArWord(nd[0].sym)
+            if l <? 0 {return false}
+            let fl=ArWord(locals.ptr[l].flags)
+            if fl & (LF_ALIAS | LF_BYREF | LF_ADDR | LF_EXPOSED | LF_CAPTURED | LF_CAPTURE | LF_SHARED | LF_PARAM) not=? 0 {return false}
+            let t=prune(ArWord(locals.ptr[l].type))
+            if ar_plain(t) {return ar_body(b @plan)}
+            if tkind(t) not=? 'array' or b =? 0 or nodes.ptr[b].kind not=? 'array' or nkids(b) not=? 0 or nodes.ptr[b].b not=? 0 {return false}
+            let et=telem(t)
+            if ar_plain(et) {plan.fresh[l]=1; return true}
+            if tkind(et) not=? 'array' or not ar_plain(telem(et)) {return false}
+            # Only omit teardown at function exit. An inner block's row
+            # could still be in use after the table dies (copy on write).
+            if not top {return false}
+            plan.fresh[l]=2
+            plan.tables.push(l)
+            return true
+        }
+        <'intrinsic'> => {
+            if nkids(n) =? 0 {return false}
+            let l=ar_local(kid(n 0))
+            let rank=plan.fresh.get(l) ?? 0
+            if rank =? 0 {return false}
+            let id=nd[0].aux as IN
+            if id =? IN.len {return nkids(n) =? 1}
+            if id not=? IN.push or nkids(n) not=? 2 {return false}
+            let v=kid(n 1)
+            if rank =? 2 {return (plan.fresh.get(ar_local(v)) ?? 0) =? 1}
+            return ar_body(v @plan)
+        }
+        <'for_'> => {
+            if has_flag(n NF_LOOP_SETUP) {return false}
+            if nd[0].aux =? 1 {
+                let src=ar_local(a)
+                if src <? 0 or (not plan.fresh.has(src) and ArWord(locals.ptr[src].flags) & LF_VALUEITER =? 0) {return false}
+            } else if nd[0].aux not=? 0 or not ar_body(a @plan) {return false}
+            return ar_body(b @plan)
+        }
+        <'if_'|'range'> => {
+            if not ar_body(ArWord(nd[0].c) @plan) {return false}
+        }
+        <'binary'|'assign'|'and_'|'or_'|'while_'> => {}
+        <'exprstmt'|'return_'|'unary'|'not_'|'conv'> => {return ar_body(a @plan)}
+        <'ident'> => {return ar_local(n) >=? 0 and ar_plain(ntype(n))}
+        <'int_lit'|'float_lit'|'bool_lit'|'break_'|'continue_'> => {return true}
+        _ => {return false}
+    }
+    ar_body(a @plan) and ar_body(b @plan)
+}
+ar_version=(f:ArWord):>ArWord=>$unsafe {
+    let fp=fns.ptr + f
+    let decl=ArWord(fp[0].decl)
+    if decl =? 0 or pos_in_lib(nodes.ptr[decl].pos) or fp[0].kind not=? FK_NORMAL or fp[0].has_env or fp[0].cabi or fp[0].body =? 0 {return -1}
+    if not ar_plain(ArWord(fp[0].ret)) {return -1}
+    loop p in fp[0].params {
+        if ArWord(locals.ptr[p].flags) & LF_MUTPARAM not=? 0 or not ar_plain(ArWord(locals.ptr[p].type)) {return -1}
+    }
+    let plan=ArPlan[body=ArWord(fp[0].body)]
+    if not ar_body(plan.body @plan) or plan.tables.length =? 0 {return -1}
+    let lf=lfuncs.length
+    lfuncs.push(LFunc[LK_INST f HK.drop 0 "f_{fp[0].sym}_{f}_arena_{lf}"])
+    loop l in plan.tables {arena_dead_tables[(lf << 32) | l]=true}
+    lf
+}
+# Published before emission workers fork. One body walk per distinct
+# candidate including misses, linear in their syntax plus allocator sites.
+arena_residency_prepare=():>void=>{
+    if arena_sites.length =? 0 {return}
+    let versions=dict<int64 int64>()
+    loop [site f] in arena_sites {
+        if not versions.has(f) {versions[f]=ar_version(f)}
+        let lf=versions[f]
+        if lf >=? 0 {arena_targets[site]=lf}
+    }
+}
