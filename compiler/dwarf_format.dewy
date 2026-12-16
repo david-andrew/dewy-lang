@@ -161,7 +161,6 @@ DwLineState:type=[
     addr:DWord
     line:DWord
     file:DWord
-    last_pos_id:DWord
     last_raw_f:DWord
 ]
 dw_put_uleb_slow=(wp0:ptr<uint8> v0:DWord):>ptr<uint8>=>$unsafe {
@@ -196,7 +195,6 @@ dw_line_row_slow=(@st:DwLineState rp:ptr<int64> wp0:ptr<uint8> pos_id:DWord):>pt
         let f:DWord=if pval =? st.last_raw_f {st.file} else if DUWord(pval) <? DUWord(st.sources_count) {DWord(st.file_index[pval])} else {0}
         if f =? 0 {return wp}
         let l:DWord=if DUWord(pos_id) <? DUWord(st.ir_lines_n) {DWord(st.ir_lines_p[pos_id])} else {0}
-        st.last_pos_id=pos_id
         st.last_raw_f=pval
         if f =? st.file and l =? st.line and rp >? st.rows {return wp}
         if f not=? st.file {
@@ -222,7 +220,6 @@ dw_line_row_slow=(@st:DwLineState rp:ptr<int64> wp0:ptr<uint8> pos_id:DWord):>pt
         }
         wp[0]=1; return wp + 1
     }
-    st.last_pos_id=-1
     if 0 not=? st.line {
         wp[0]=3; wp += 1
         let d:DWord=-st.line
@@ -247,17 +244,12 @@ dw_line_chunk=(@st:DwLineState):>void=>$unsafe {
     let ir_lines_p=st.ir_lines_p
     let addr=st.addr
     let line=st.line
-    let last_pos_id=st.last_pos_id
     loop rp <? st.rend {
         let pos_id:DWord=DWord(rp[1])
-        if pos_id =? last_pos_id {
-            rp += 2
-            continue
-        }
         if DUWord(pos_id) >=? DUWord(st.ir_lines_n) or pos_id =? 0 or (DWord(st.positions[pos_id]) >> 40) not=? st.last_raw_f {break}
         let d:DWord=DWord(ir_lines_p[pos_id]) - line
+        # A repeated position also lands here: its file and line are unchanged.
         if d =? 0 {
-            last_pos_id=pos_id
             rp += 2
             continue
         }
@@ -268,7 +260,6 @@ dw_line_chunk=(@st:DwLineState):>void=>$unsafe {
                 w32[0]=uint32<overflow='wrap'>(0x20003 | ((d & 127) << 8) | DWord(DUWord(v) << 24))
                 wp[4]=1
                 wp += 5
-                last_pos_id=pos_id
                 line += d
                 addr += v
                 rp += 2
@@ -289,7 +280,6 @@ dw_line_chunk=(@st:DwLineState):>void=>$unsafe {
                     wp += 6
                     addr += v
                 }
-                last_pos_id=pos_id
                 line += d
                 rp += 2
                 if wp >? st.wlim {break}
@@ -316,7 +306,6 @@ dw_line_chunk=(@st:DwLineState):>void=>$unsafe {
                 wp += 7
                 addr += v
             }
-            last_pos_id=pos_id
             line += d
             rp += 2
             if wp >? st.wlim {break}
@@ -328,7 +317,6 @@ dw_line_chunk=(@st:DwLineState):>void=>$unsafe {
     st.wp=wp
     st.addr=addr
     st.line=line
-    st.last_pos_id=last_pos_id
 }
 dw_line_encode_fast=(rows:ptr<int64> rows_count:DWord positions:ptr<int64> sources_count:DWord file_index:ptr<int64> ir_lines_p:ptr<int64> ir_lines_n:DWord @line_sec:array<uint8> pu0:DWord pcap0:DWord @out_addr:DWord @out_pcap:DWord):>DWord=>$unsafe {
     let pp=line_sec.ptr
@@ -347,7 +335,6 @@ dw_line_encode_fast=(rows:ptr<int64> rows_count:DWord positions:ptr<int64> sourc
         addr=0
         line=1
         file=1
-        last_pos_id=-1
         last_raw_f=-1
     )
     loop st.rp <? st.rend {
