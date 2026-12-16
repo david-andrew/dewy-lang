@@ -17,7 +17,7 @@ from p"lower_helpers.dewy" import (drop_embedded field_list helper_params)
 from p"lower_primitives.dewy" import (e_call_nr1 e_daddr e_faddr lf_helper rt str_data tuple_off)
 from p"lower_scalars.dewy" import (stepped_done)
 from p"proof_check.dewy" import (proof_check proof_static proof_violation)
-from p"lower_storage.dewy" import (V arr_len blk borrow br_to brif_to cell_place check_cell_type drop_at drop_held els endc iff is_shared load_val lop new_cell new_temp opt_has opt_value own read_place release retain scope_add_local scope_push stmt_begin stmt_end store_type store_val vc vt_of write_place zero_declare)
+from p"lower_storage.dewy" import (V arr_len blk borrow br_to brif_to build_slot cell_place check_cell_type drop_at drop_held els endc iff is_shared load_val lop new_cell new_temp opt_has opt_value own read_place release retain scope_add_local scope_push stmt_begin stmt_end store_type store_val vc vt_of write_place zero_declare)
 from p"math_ops.dewy" import (math_binary math_compare math_word)
 from p"ownership_lower.dewy" import (owner_begin owner_end owner_forget_slot owner_stride)
 from p"ownership_types.dewy" import (ownership_type)
@@ -1750,9 +1750,14 @@ GenFuseCtx:type=[
     consumer_built:int64=0
 ]
 
+GenFuseSlot:type=[
+    slot:int64=-1
+    t:int64=0
+    held:int64=-1
+]
+
 let gen_fuse_cur_plan:GenFusePlan=GenFusePlan[]
-let gen_fuse_slots:array<array<int64>>=[]
-let gen_fuse_types:array<array<int64>>=[]
+let gen_fuse_slots:array<array<GenFuseSlot>>=[]
 let gen_fuse_prepared:array<bool>=[]
 let gen_fuse_locals:dict<int64 int64>=dict<int64 int64>()
 let gen_fuse_stack:array<GenFuseCtx>=[]
@@ -1761,7 +1766,6 @@ let gen_fuse_brk_scopes:dict<int64 int64>=dict<int64 int64>()
 gen_fuse_reset=():>void=>{
     gen_fuse_cur_plan=GenFusePlan[]
     if gen_fuse_slots.length >? 0 {gen_fuse_slots=[]}
-    if gen_fuse_types.length >? 0 {gen_fuse_types=[]}
     if gen_fuse_prepared.length >? 0 {gen_fuse_prepared=[]}
     if gen_fuse_locals.length >? 0 {gen_fuse_locals.clear()}
     if gen_fuse_stack.length >? 0 {gen_fuse_stack=[]}
@@ -1784,7 +1788,6 @@ gen_fuse_prepare=(f:LGnWord):>void=>$unsafe {
         let np=plan.pool.length
         loop i in [0..np) {
             gen_fuse_slots.push([])
-            gen_fuse_types.push([])
             gen_fuse_prepared.push(false)
         }
         loop [l sidx] in plan.locals_map {
@@ -1802,31 +1805,32 @@ gen_fuse_eval_source=(sidx:int64):>void=>$unsafe {
     let src=gen_fuse_cur_plan.pool[sidx]
     let fp=src.fn_inst
     let ncaps=fns.ptr[fp].caps.length
-    let slots:array<int64>=[]
-    let types_:array<int64>=[]
+    let slots:array<GenFuseSlot>=[]
     let cap_ids:array<int64>=if src.kind =? 0 {copy_capture_ids(src.lazy_node)} else {[]}
 
     loop ci in [0..ncaps) {
         let cap=fns.ptr[fp].caps.ptr[ci]
         let inn_l=LGnWord(cap.inner)
         let t=store_type(inn_l)
-        types_.push(t)
         let child_idx=src.cap_fused[ci]
         if child_idx >=? 0 {
             if not gen_fuse_prepared[child_idx] {
                 gen_fuse_eval_source(child_idx)
             }
-            slots.push(-1)
+            slots.push(GenFuseSlot[])
         } else {
             let arg_e:LGnWord=if src.kind =? 0 {cap_ids.ptr[ci]} else {src.cap_exprs[ci]}
             let val=own_at(arg_e gen_expr(arg_e) t)
             let sl=new_slot(max(tsize(t) 8) max(talign(t) 8))
             store_val(t e_slot(sl) 0 val.v);
-            slots.push(sl)
+            # Protect each owned value as soon as it exists. A later
+            # argument or intervening initializer can jump out before
+            # the producer scope exists. drop_held handles those exits.
+            let held=if build_slot(sl t) {building.length - 1} else {-1}
+            slots.push(GenFuseSlot[sl t held])
         }
     }
     gen_fuse_slots[sidx]=slots
-    gen_fuse_types[sidx]=types_
     gen_fuse_prepared[sidx]=true
 }
 
@@ -1871,12 +1875,40 @@ gen_fuse_alloc_locals=(fp:LGnWord @saved:array<array<int64>>):>void=>$unsafe {
     }
 }
 
-gen_fuse_bind_caps=(sidx:int64 @added_fused:array<int64>):>void=>$unsafe {
+# Inputs may be consumed in a different order from their declarations.
+# Retire a slot in place so other pending values keep their stack indices.
+gen_fuse_unhold=(held:int64):>void=>$unsafe {
+    building[held].t=T_VOID
+    loop building.length >? 0 and building.ptr[building.length - 1].t =? T_VOID {
+        building.pop();
+    }
+}
+
+# A pipeline can finish without ever entering an upstream producer.
+# Its slots stay protected through the root loop. A transfer clears the
+# slot, so both the common exit and jumps out of the loop drop only what
+# is still pending. Visit each upstream capture once per fused consumer.
+gen_fuse_finish_source=(sidx:int64):>void=>$unsafe {
+    # An enclosing producer can inline this consumer at another yield.
+    # That copy evaluates fresh captures with fresh cleanup indices.
+    gen_fuse_prepared[sidx]=false
+    loop child in gen_fuse_cur_plan.pool[sidx].cap_fused {
+        if child <? 0 {continue}
+        loop cap in gen_fuse_slots[child] {
+            if cap.held >=? 0 {
+                drop_at(e_slot(cap.slot) cap.t);
+                gen_fuse_unhold(cap.held)
+            }
+        }
+        gen_fuse_finish_source(child)
+    }
+}
+
+gen_fuse_bind_caps=(sidx:int64 @added_fused:array<int64> upstream:bool):>void=>$unsafe {
     let src=gen_fuse_cur_plan.pool[sidx]
     let fp=src.fn_inst
     # Populate captures: bind upstream fused generators or transfer evaluated slots into `inn_l`.
     let slots=gen_fuse_slots[sidx]
-    let types_=gen_fuse_types[sidx]
     loop ci in [0..fns.ptr[fp].caps.length) {
         let inn_l=LGnWord(fns.ptr[fp].caps.ptr[ci].inner)
         let fchild=src.cap_fused[ci]
@@ -1884,21 +1916,26 @@ gen_fuse_bind_caps=(sidx:int64 @added_fused:array<int64>):>void=>$unsafe {
             gen_fuse_locals[inn_l]=fchild
             added_fused.push(inn_l)
         } else {
-            let sl=slots[ci]
-            let ct=types_[ci]
+            let cap=slots[ci]
+            let sl=cap.slot
+            let ct=cap.t
             if vc(ct) =? VC_AGG {
                 e_copy(local_place(inn_l true).v e_slot(sl) tsize(ct));
             } else if vc(ct) not=? VC_VOID {
                 write_place(local_place(inn_l true) ct load_val(ct e_slot(sl) 0));
             }
             scope_add_local(inn_l true);
+            if cap.held >=? 0 {
+                if upstream {e_zero(e_slot(sl) tsize(ct));}
+                else {gen_fuse_unhold(cap.held)}
+            }
         }
     }
 }
 
 # Emit a fused producer inline for either a `for_ (aux = 5)` loop (`consumer_body > 0`) or a
 # combined-header `while_` loop (`before_stmts` + `after_stmts`).
-gen_fuse_run_producer_ex=(sidx:int64 el_l:LGnWord idx_l:LGnWord consumer_body:LGnWord wi:GenFuseWhileInfo):>void=>$unsafe {
+gen_fuse_run_producer_ex=(sidx:int64 el_l:LGnWord idx_l:LGnWord consumer_body:LGnWord wi:GenFuseWhileInfo upstream:bool=false):>void=>$unsafe {
     let src=gen_fuse_cur_plan.pool[sidx]
     let fp=src.fn_inst
     let et=prune(LGnWord(locals.ptr[el_l].type))
@@ -1918,12 +1955,12 @@ gen_fuse_run_producer_ex=(sidx:int64 el_l:LGnWord idx_l:LGnWord consumer_body:LG
     gen_fuse_brk_scopes[brk_lvl]=brk_scope
 
     let added_fused:array<int64>=[]
-    gen_fuse_bind_caps(sidx @added_fused)
+    gen_fuse_bind_caps(sidx @added_fused upstream)
     let partner=GenFusePartner[]
     if wi.partner_l >? 0 {
         let right=gen_fuse_locals[wi.partner_l]
         gen_fuse_alloc_locals(gen_fuse_cur_plan.pool[right].fn_inst @saved)
-        gen_fuse_bind_caps(right @added_fused)
+        gen_fuse_bind_caps(right @added_fused false)
         let seq=LGnWord(nodes.ptr[wi.partner_for].a)
         partner=GenFusePartner[loop_node=wi.partner_for guard=wi.partner_guard el_l=wi.partner_el done=wi.partner_done index=vreg(VI)]
         if nodes.ptr[wi.partner_for].aux =? 1 {
@@ -1980,6 +2017,8 @@ gen_fuse_run_producer_ex=(sidx:int64 el_l:LGnWord idx_l:LGnWord consumer_body:LG
     scope_pop();
     endc();
 
+    if not upstream {gen_fuse_finish_source(sidx)}
+    if wi.partner_l >? 0 {gen_fuse_finish_source(gen_fuse_locals[wi.partner_l])}
     loop fl in added_fused {gen_fuse_locals.remove(fl);}
     loop sv in saved {
         let l=sv[0]
@@ -1998,7 +2037,10 @@ gen_fuse_try_for=(s:LGnWord):>bool=>$unsafe {
     if not gen_fuse_locals.has(l) {return false}
     let sidx=gen_fuse_locals[l]
     if not gen_fuse_prepared[sidx] {gen_fuse_eval_source(sidx)}
-    gen_fuse_run_producer_ex(sidx LGnWord(nodes.ptr[s].sym) LGnWord(nodes.ptr[s].c) LGnWord(nodes.ptr[s].b) GenFuseWhileInfo[])
+    # Only the root consumer appears in the enclosing function's plan.
+    # Captured inputs are bound temporarily by gen_fuse_bind_caps.
+    let upstream=not gen_fuse_cur_plan.locals_map.has(l)
+    gen_fuse_run_producer_ex(sidx LGnWord(nodes.ptr[s].sym) LGnWord(nodes.ptr[s].c) LGnWord(nodes.ptr[s].b) GenFuseWhileInfo[] upstream)
     true
 }
 
