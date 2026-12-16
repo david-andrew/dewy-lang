@@ -11,7 +11,7 @@ from p"arena.jo" import (arena_runtime_ready)
 from p"checker_state.dewy" import (SK local_env_off prelude_sym)
 from p"ast.jo" import (NF_COMPREHENSION NF_GENERIC NF_GLOBAL NF_INBOUNDS NF_INCLUSIVE NF_INDEX_CAPTURED NF_MIXED_RANGE NF_MUT NF_RELOOKUP NF_STEP NF_STMT NF_U64 NF_UNSCOPED has_flag kid kid2 kids lists nkids nkids2 nodes)
 from p"callback_ops.dewy" import (callback_key)
-from p"callback_specialize.jo" import (callback_calls)
+from p"callback_specialize.jo" import (callback_calls callback_targets)
 from p"check.jo" import (FK_INIT FK_LAMBDA FK_NORMAL FK_PARTIAL LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_CONST LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_PARAM LF_PARTBORROW LF_RESIZED LF_SHARED LF_VALUECAP decl_infos fns globals lib_dir locals modules runtime_memeq runtime_streq syms value_equal_fns want_loop_watch)
 from p"checked_eval.dewy" import (cx_token_values)
 from p"checker_compound_values.dewy" import (compound_op)
@@ -2360,17 +2360,43 @@ let bl_cur_lf:BlWord=0
 let bl_cur_fi:BlWord=0
 let bl_cur_ret:BlWord=0
 let bl_cur_has_cb:bool=false
+# A caller (bit 0) can itself be a version selected for inlining (bit 1).
+# Once per epoch with known calls, index functions, call sites and bindings
+# in linear time. The existing quick loop check has a fixed statement limit.
 let bl_cb_lfuncs:array<uint8>=[]
+let bl_cb_ir:array<uint8>=[]
 let bl_cb_seen_len:BlWord=-1
 let bl_cb_epoch:BlWord=-1
 bl_sync_cb_lfuncs=():>void=>$unsafe {
     let n:BlWord=lfuncs.length
     if bl_cb_lfuncs.length <? n {bl_cb_lfuncs.resize(n + 64)}
-    mem_set(bl_cb_lfuncs.ptr  0  n)
+    # More functions can be discovered during lowering. Clear the spare
+    # entries too, so they cannot inherit a previous compilation's flags.
+    mem_set(bl_cb_lfuncs.ptr  0  bl_cb_lfuncs.length)
+    bl_cb_ir.clear()
     let cp=bl_cb_lfuncs.ptr
-    loop [k _] in callback_calls {
+    loop [k version] in callback_calls {
         let clf:BlWord=k >> 32
-        if clf >=? 0 and clf <? n {cp[clf]=uint8(1)}
+        if clf >=? 0 and clf <? n {cp[clf] |= uint8(1)}
+        # Spend the IR budget on likely array-producing loops (map/filter).
+        # Skip simple forwarding wrappers and in-place operations.
+        let fi:BlWord=BlWord(lfuncs.ptr[version].inst)
+        if types.ptr[prune(BlWord(fns.ptr[fi].ret))].kind not=? 'array' {continue}
+        if not bl_quick_has_loop(BlWord(fns.ptr[fi].body)) {continue}
+        if bl_cb_ir.length =? 0 {bl_cb_ir.resize(fns.length)}
+        cp[version] |= uint8(2)
+        # Versions share checked locals with their ordinary entry. IR
+        # rebinds parameter views for each body, so keep them together.
+        bl_cb_ir.ptr[fi]=uint8(1)
+    }
+    # The inliner needs both sides of the call. Visit published bindings
+    # once per epoch, leaving unrelated local lambdas on the fast path.
+    if bl_cb_ir.length >? 0 {
+        let ip=bl_cb_ir.ptr
+        loop [key target] in callback_targets {
+            let lf:BlWord=key >> 32
+            if lf >=? 0 and lf <? n and (cp[lf] & uint8(2)) not=? 0 {ip[target]=uint8(1)}
+        }
     }
     bl_cb_seen_len=callback_calls.length
     bl_cb_epoch=lower_epoch
@@ -6305,6 +6331,10 @@ bl_hdr_own_blocked=(decl:BlWord):>bool=>$unsafe {
 }
 
 bl_can_emit_header=(_lf:BlWord fi:BlWord):>bool=>$unsafe {
+    if callback_calls.length >? 0 {
+        if bl_cb_seen_len not=? callback_calls.length or bl_cb_epoch not=? lower_epoch {bl_sync_cb_lfuncs()}
+        if fi <? bl_cb_ir.length and bl_cb_ir.ptr[fi] not=? 0 {return false}
+    }
     if want_loop_watch or partition_active or fi =? runtime_memeq or fi =? runtime_streq {return false}
     if (member_compact_owners.length >? 0 or member_seen_owners.length >? 0) and bl_hdr_member_blocked(fi) {return false}
     let fp=fns.ptr + fi
@@ -17161,11 +17191,7 @@ bl_emit_inst=(lf:BlWord fi:BlWord):>bool=>$unsafe {
     bl_cur_lf=lf
     bl_cur_fi=fi
     bl_cur_ret=bl_hdr_rtp
-    bl_cur_has_cb=false
-    if callback_calls.length >? 0 {
-        if bl_cb_seen_len not=? callback_calls.length or bl_cb_epoch not=? lower_epoch {bl_sync_cb_lfuncs()}
-        bl_cur_has_cb=lf <? bl_cb_lfuncs.length and bl_cb_lfuncs.ptr[lf] not=? uint8(0)
-    }
+    bl_cur_has_cb=callback_calls.length >? 0 and lf <? bl_cb_lfuncs.length and (bl_cb_lfuncs.ptr[lf] & uint8(1)) not=? 0
     let sp_mode=bl_sp_mode
     bl_em_n=if bl_fn_exact {BlWord(exact_marks.length)} else {0}
     bl_em_p=if bl_em_n >? 0 {exact_marks.ptr} else {uint64(0) as ptr<uint8>}
