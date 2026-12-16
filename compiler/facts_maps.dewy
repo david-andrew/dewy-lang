@@ -88,16 +88,18 @@ FactArenaFrame:type=[
     dropped:array<bool>=[]
     failed:array<bool>=[]
     assumed:array<bool>=[]
+    sign_stores:dict<int64 array<int64>>=dict<int64 array<int64>>()
+    checked:dict<int64 bool>=dict<int64 bool>()
 ]
 let fact_arena_frames:array<FactArenaFrame>=[]
 let fact_arena_active:bool=false
 let fact_arena_cache:dict<int64 array<[int64 int64 int64 int64]>>=dict<int64 array<[int64 int64 int64 int64]>>()
 let fact_arena_possible_fns:array<uint8>=[]
 let fact_arena_flows_cache:dict<int64 array<[int64 int64 int64]>>=dict<int64 array<[int64 int64 int64]>>()
-fact_arena_mark_possible=(f:MapWord flows:bool):>void=>$unsafe {
+fact_arena_mark_possible=(f:MapWord flows:bool sign_maps:bool):>void=>$unsafe {
     if f <=? 0 {return}
     if f >=? fact_arena_possible_fns.length {fact_arena_possible_fns.resize(max(f + 64 fact_arena_possible_fns.length * 2 + 128))}
-    fact_arena_possible_fns.ptr[f]=if flows {uint8(2)} else {uint8(1)}
+    fact_arena_possible_fns.ptr[f]=(if flows {uint8(2)} else {uint8(1)}) | (if sign_maps {uint8(4)} else {uint8(0)})
 }
 fact_map_call=(n:MapWord):>MapWord=>$unsafe {
     if nodes.ptr[n].kind not=? 'call' or nodes.ptr[n].aux not=? 0 or nodes.ptr[n].sym <=? 0 or nkids(n) <? 2 {return 0}
@@ -2041,6 +2043,8 @@ fact_map_vk_stores_only=(n:MapWord d:MapWord @stores:array<int64>):>bool=>$unsaf
     if k =? 'lambda' {return true}
     if k =? 'intrinsic' {
         let aux=nodes.ptr[n].aux
+        # Saving a copy in a different collection cannot mutate the source.
+        if aux =? int32(int64(IN.push)) and nkids(n) =? 2 and fact_map_val_receiver(kid(n 1)) =? d and not fact_mentions(kid(n 0) d) {return true}
         if aux =? int32(int64(IN.len)) or aux =? int32(int64(IN.live_len)) {return fact_map_vk_stores_only(kid(n 0) d @stores)}
         if fact_mentions(n d) {return false}
     }
@@ -2794,7 +2798,7 @@ fact_arena_flows=():>array<[int64 int64 int64]>=>$unsafe {
     let known=if fact_arena_flows_cache.length >? 0 {fact_arena_flows_cache.get(fact_owner)} else {none}
     if known not=? none {return known}
     # (a function that reads no element of such a local: marked 1)
-    if fact_arena_possible_fns.ptr[fact_owner] not=? uint8(2) {return []}
+    if fact_arena_possible_fns.ptr[fact_owner] & uint8(2) =? uint8(0) {return []}
     let names=dict<int64 int64>()
     let bound:array<[int64 int64 int64]>=[]
     let pushed_from:array<[int64 int64]>=[]
@@ -3079,6 +3083,11 @@ fact_arena_candidates=(n:MapWord):>array<[int64 int64 int64 int64]>=>$unsafe {
             if not dup {out.push([f[0] (if f[2] >=? FACT_ARENA_ROW {8} else if part =? 0 {4} else {6}) h f[2] & (FACT_ARENA_ROW - 1)])}
         }
     }
+    # A sign-only dictionary needs no matching array growth. Reuse the
+    # indexed, four-dictionary read/write sets from the same body walk.
+    loop d in dict_written {
+        if dict_read.contains(d) and out.length <? 8 {out.push([0 9 d 0])}
+    }
     fact_arena_cache[n]=out
     out
 }
@@ -3107,7 +3116,7 @@ fact_arena_scalar_entry=(s:FactState hv:MapWord parts:array<int64> arena_len:Map
 # The flow list is already indexed by function and capped at sixteen. Each
 # wanted holder uses a binding lookup and a scan of the joined binding pairs.
 fact_arena_join_seeds=(@s:FactState @a:FactState @b:FactState left:array<int64> right:array<int64> merged:array<int64> binding_pairs:MapWord at:MapWord):>void=>$unsafe {
-    if fact_owner <=? 0 or fact_owner >=? fact_arena_possible_fns.length or fact_arena_possible_fns.ptr[fact_owner] not=? uint8(2) {return}
+    if fact_owner <=? 0 or fact_owner >=? fact_arena_possible_fns.length or fact_arena_possible_fns.ptr[fact_owner] & uint8(2) =? uint8(0) {return}
     if fact_speculating not=? 0 or fact_summary_owner not=? 0 or fact_slice.index_demands.length =? 0 {return}
     if nodes.ptr[at].kind not=? 'if_' and nodes.ptr[at].kind not=? 'iflet' {return}
     loop flow in fact_arena_flows() {
@@ -3216,14 +3225,33 @@ fact_arena_body_has_push=(n:MapWord loop_pos:MapWord):>bool=>$unsafe {
     }
     false
 }
+# Kind 9 assumes nonnegative payloads only for a private dictionary
+# whose original literal proves it for every value. Demand a checked
+# value at every syntactic store in the verification round, even on
+# branches speculation might skip. O(body) per capped candidate.
+fact_arena_sign_entry=(s:FactState d:MapWord):>bool=>$unsafe {
+    if MapWord(locals.ptr[d].flags) & (LF_CAPTURE | LF_ELEMALIAS | LF_SOAMUT) not=? 0 {return false}
+    let hi=fact_binding(s PlaceIdentity('local' MapWord(locals.ptr[d].owner) d))
+    if hi <? 0 {return false}
+    let map=s.bindings[hi].value
+    if map <=? 0 {return false}
+    let orig=MapWord(fact_terms[map].origin)
+    if orig <=? 0 or nodes.ptr[orig].kind not=? 'map_lit' {return false}
+    if nkids(orig) =? 0 {return true}
+    let p=fact_projection_find(s map FACT_ELEMENT_VALUE false)
+    if p <? 0 {return false}
+    let b=fact_bound(s s.projections[p].value)
+    not b.wide and b.lo >=? 0
+}
 fact_arena_open=(n:MapWord @s:FactState):>bool=>$unsafe {
     if fact_owner <=? 0 or fact_owner >=? fact_arena_possible_fns.length or fact_arena_possible_fns.ptr[fact_owner] =? uint8(0) {return false}
     if fact_speculating not=? 0 or fact_summary_owner not=? 0 or (not fact_call_facts_on and fact_slice.index_demands.length =? 0) {return false}
     let loop_pos=nodes.ptr[n].pos
+    let sign_maps=fact_arena_possible_fns.ptr[fact_owner] & uint8(4) not=? uint8(0) and fact_slice.index_demands.length >? 0
     let known=if fact_arena_cache.length >? 0 {fact_arena_cache.get(n)} else {none}
     if known not=? none {
         if known.length =? 0 {return false}
-    } else if not fact_arena_body_has_push(MapWord(nodes.ptr[n].b) loop_pos) and fact_stored_arrays(n).length =? 0 {
+    } else if not sign_maps and not fact_arena_body_has_push(MapWord(nodes.ptr[n].b) loop_pos) and fact_stored_arrays(n).length =? 0 {
         return false
     }
     let has_arena=false
@@ -3231,7 +3259,7 @@ fact_arena_open=(n:MapWord @s:FactState):>bool=>$unsafe {
         if b.place.root not=? 'local' or b.place.declaration <=? 0 {continue}
         let l=MapWord(b.place.declaration)
         if not fact_arena_private_local(l loop_pos) {continue}
-        if tkind(fact_type(MapWord(locals.ptr[l].type))) =? 'array' {has_arena=true; break}
+        if tkind(fact_type(MapWord(locals.ptr[l].type))) =? 'array' or sign_maps and fact_arena_int_dict_type(MapWord(locals.ptr[l].type)) and fact_arena_sign_entry(s l) {has_arena=true; break}
     }
     if not has_arena {return false}
     let cands=if known not=? none {known} else {fact_arena_candidates(n)}
@@ -3244,18 +3272,27 @@ fact_arena_open=(n:MapWord @s:FactState):>bool=>$unsafe {
         let field=c[3]
         if kind >=? 4 {
             if not fact_arena_private_local(holder loop_pos) {continue}
-            let limit:MapWord=if kind =? 5 {0} else if kind =? 8 {fact_arena_rows(@s a)} else {fact_arena_length(@s a (field >> 40))}
-            if kind not=? 5 and limit <=? 0 {continue}
-            let part=if kind =? 8 {field} else {field & 0xFFFFFFFF}
-            let same=false
-            loop q in [0..frame.kinds.length) {
-                if frame.kinds[q] =? kind and frame.entry_lens[q] =? limit and frame.holders[q] =? holder and frame.fields[q] =? part {same=true; break}
-            }
-            if same {continue}
-            if not fact_arena_entry_ok(@s 0 limit kind holder field) {continue}
+            let limit:MapWord=0
+            let part:MapWord=0
             let cond=MapWord(nodes.ptr[n].a)
             let body=MapWord(nodes.ptr[n].b)
-            if fact_mentions(cond holder) and not fact_arena_holder_array_ast(cond holder) or not fact_arena_holder_array_ast(body holder) {continue}
+            if kind =? 9 {
+                if not sign_maps or not fact_arena_sign_entry(s holder) or fact_mentions(cond holder) {continue}
+                let stores:array<int64>=[]
+                if not fact_map_vk_stores_only(body holder @stores) or stores.length =? 0 {continue}
+                frame.sign_stores[holder]=stores
+            } else {
+                limit=if kind =? 5 {0} else if kind =? 8 {fact_arena_rows(@s a)} else {fact_arena_length(@s a (field >> 40))}
+                if kind not=? 5 and limit <=? 0 {continue}
+                part=if kind =? 8 {field} else {field & 0xFFFFFFFF}
+                let same=false
+                loop q in [0..frame.kinds.length) {
+                    if frame.kinds[q] =? kind and frame.entry_lens[q] =? limit and frame.holders[q] =? holder and frame.fields[q] =? part {same=true; break}
+                }
+                if same {continue}
+                if not fact_arena_entry_ok(@s 0 limit kind holder field) {continue}
+                if fact_mentions(cond holder) and not fact_arena_holder_array_ast(cond holder) or not fact_arena_holder_array_ast(body holder) {continue}
+            }
             frame.arenas.push(0)
             frame.entry_lens.push(limit)
             frame.kinds.push(kind)
@@ -3307,6 +3344,7 @@ fact_arena_refresh_active=():>void=>{
 fact_arena_round_reset=():>void=>{
     if fact_arena_frames.length =? 0 {return}
     let f=fact_arena_frames.length - 1
+    if fact_arena_frames[f].checked.length >? 0 {fact_arena_frames[f].checked.clear()}
     loop j in [0..fact_arena_frames[f].failed.length) {
         fact_arena_frames[f].failed[j]=fact_arena_frames[f].dropped[j]
     }
@@ -3342,6 +3380,11 @@ fact_arena_verify_round=():>bool=>{
     let f=fact_arena_frames.length - 1
     let need_retry=false
     loop j in [0..fact_arena_frames[f].arenas.length) {
+        if fact_arena_frames[f].kinds[j] =? 9 {
+            loop store in fact_arena_frames[f].sign_stores[fact_arena_frames[f].holders[j]] {
+                if not fact_arena_frames[f].checked.has(store) {fact_arena_frames[f].failed[j]=true; break}
+            }
+        }
         if not fact_arena_frames[f].dropped[j] and fact_arena_frames[f].failed[j] {
             fact_arena_frames[f].dropped[j]=true
             fact_arena_frames[f].assumed[j]=false
@@ -3434,7 +3477,9 @@ fact_arena_apply_map_read=(@s:FactState n:MapWord recv_expr:MapWord result:MapWo
         loop j in [0..fact_arena_frames[f].arenas.length) {
             if not fact_arena_frames[f].assumed[j] {continue}
             let k=fact_arena_frames[f].kinds[j]
-            if k =? 2 and dl >? 0 and fact_arena_frames[f].holders[j] =? dl {
+            if k =? 9 and dl >? 0 and fact_arena_frames[f].holders[j] =? dl and fact_map_reads_only(n) {
+                fact_arena_apply_bound(@s n 0 target true)
+            } else if k =? 2 and dl >? 0 and fact_arena_frames[f].holders[j] =? dl {
                 fact_arena_apply_bound(@s n fact_arena_limit(@s f j) target)
             } else if k =? 3 and af[0] >? 0 and fact_arena_frames[f].arenas[j] =? af[0] and fact_arena_frames[f].fields[j] =? af[1] {
                 fact_arena_apply_bound(@s n fact_arena_limit(@s f j) target)
@@ -3494,7 +3539,11 @@ fact_arena_record_map_store=(n:MapWord @s:FactState target:MapWord val:MapWord):
         loop j in [0..fact_arena_frames[f].arenas.length) {
             if fact_arena_frames[f].failed[j] {continue}
             let k=fact_arena_frames[f].kinds[j]
-            if k =? 2 and dl >? 0 and fact_arena_frames[f].holders[j] =? dl {
+            if k =? 9 and dl >? 0 and fact_arena_frames[f].holders[j] =? dl {
+                let b=fact_bound(s val)
+                if val <=? 0 or b.wide or b.lo <? 0 {fact_arena_frames[f].failed[j]=true}
+                else {fact_arena_frames[f].checked[n]=true}
+            } else if k =? 2 and dl >? 0 and fact_arena_frames[f].holders[j] =? dl {
                 if not fact_arena_check_value(@s f j val) {fact_arena_frames[f].failed[j]=true}
             } else if k =? 3 and af[0] >? 0 and fact_arena_frames[f].arenas[j] =? af[0] and fact_arena_frames[f].fields[j] =? af[1] {
                 if not fact_arena_check_value(@s f j val) {fact_arena_frames[f].failed[j]=true}
@@ -3518,7 +3567,7 @@ fact_arena_close=(n:MapWord @s:FactState publish:bool=true):>void=>$unsafe {
             }
             continue
         }
-        if frame.kinds[j] =? 8 {continue}
+        if frame.kinds[j] =? 8 or frame.kinds[j] =? 9 {continue}
         if frame.kinds[j] =? 4 or frame.kinds[j] =? 6 {
             if fact_slot(s cur_len) <? 0 {continue}
         }

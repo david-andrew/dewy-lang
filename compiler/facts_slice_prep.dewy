@@ -126,6 +126,7 @@ let fsp_push_gen:array<uint16>=[]
 let fsp_has_local_push:bool=false
 let fsp_has_int_push:bool=false
 let fsp_has_map_store:bool=false
+let fsp_has_map_get:bool=false
 let fsp_has_int_store:bool=false
 let fsp_has_int_read:bool=false
 let fsp_has_part_read:bool=false
@@ -147,6 +148,7 @@ fsp_wr_reset=():>void=>$unsafe {
     fsp_has_int_push=false
     if fsp_divisor_locals.length >? 0 {fsp_divisor_locals=[]}
     fsp_has_map_store=false
+    fsp_has_map_get=false
     fsp_has_int_store=false
     fsp_has_int_read=false
     fsp_has_part_read=false
@@ -985,6 +987,7 @@ fsp_lib_loop1=(n:SlicePrepWord nk:SlicePrepWord l0:SlicePrepWord flags:SlicePrep
         fsp_push_children_val(n)
     }
     else if nd_shaped_mut_args.length not=? 0 and nd_query_shaped_mut_call(n) or demand_static and (has_nd_mut and nd_mutable_call(n) or fsp_nd_constructor(n) or fact_array_call(n) not=? 0 or fact_array_get_call(n) or fact_map_call(n) not=? 0 or fact_map_insert_call(n) or ref_self_active and (fact_map_clear_call(n) or fact_map_bounded_call(n) not=? 0) or fact_nonempty_call(n) or fact_heap_call(n) not=? 0 or fact_exact_sum_call(n) or fact_pool_call(n) not=? 0 or fact_gpu_index_call(n) or fact_gpu_buffer_call(n) =? 1 or fact_gpu_buffer_call(n) >=? 4 or mem_call(n) or checked_call_mutmask(n) not=? 0 and mem_holder_call(n)) {
+        if not fsp_has_map_get and nk =? 2 and fact_map_call(n) =? 6 {fsp_has_map_get=true}
         if not fsp_has_map_store and nk =? 3 and (fact_map_store_call(n) or fact_map_insert_call(n)) {fsp_has_map_store=true}
         fsp_push_act(n)
         fsp_push_val(n)
@@ -2252,7 +2255,10 @@ fsp_prepare_miss=(f:SlicePrepWord summary:bool key:SlicePrepWord share:bool):>vo
     if fsp_val_h[1] >? 0 or fsp_act_h[1] >? 0 {
         fsp_loop2(@writers @roots @exposed_writes @opaque_writes @exits)
     }
-    if fsp_has_local_push and (fsp_has_map_store or fsp_has_int_push) or fsp_has_int_store and fsp_has_int_read {fact_arena_mark_possible(f fsp_has_int_read)}
+    # Map stores take the address too. Exclude place aliases, which
+    # could otherwise hide a second writer under another local ID.
+    let sign_maps=not has_alias and fsp_has_map_get and fsp_has_map_store and index_demands.length >? 0
+    if sign_maps or fsp_has_local_push and (fsp_has_map_store or fsp_has_int_push) or fsp_has_int_store and fsp_has_int_read {fact_arena_mark_possible(f fsp_has_int_read sign_maps)}
     fsp_finish_slice(probe_only carried rows share members key callees versions exact_demands index_demands loop_indexes remainders (str_flags & 3) =? 3 (str_flags & 4) not=? 0)
     fsp_exposed=exposed_writes
     fsp_opaque=opaque_writes
