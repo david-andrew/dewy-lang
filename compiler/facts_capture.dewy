@@ -3736,6 +3736,38 @@ fc_get_index_source=(n:CaptureWord):>int64=>$unsafe {
     if fact_type(ntype(source)) =? T_MATH_INT and fact_array_get_call(n) {return source}
     0
 }
+# A direct, by-value field forwarding helper, p => p.xs.get(p.i).
+# Only its entire body can witness the tag: no writes, alternate returns
+# or user-defined get. Project the sole actual's entry value, never a
+# reread after the call. One fixed-depth syntax check and two lookups.
+fc_get_forward=(f:CaptureWord actual:CaptureWord @s:FactState):>int64=>$unsafe {
+    if actual =? 0 or fns.ptr[f].params.length not=? 1 or fns.ptr[f].caps.length not=? 0 {return 0}
+    let p=fns.ptr[f].params[0]
+    if CaptureWord(locals.ptr[p].flags) & LF_MUTPARAM not=? 0 {return 0}
+    let body=CaptureWord(fns.ptr[f].body)
+    if body <=? 0 {return 0}
+    if nodes.ptr[body].kind =? 'block' {
+        # The checker can insert a local copy of the parameter on entry.
+        if nkids(body) =? 2 {
+            let copy=kid(body 0)
+            let src=CaptureWord(nodes.ptr[copy].b)
+            if nodes.ptr[copy].kind not=? 'vardecl' or src <=? 0 or nodes.ptr[src].kind not=? 'ident' or nodes.ptr[src].aux not=? 1 or nodes.ptr[src].sym not=? p {return 0}
+            p=CaptureWord(nodes.ptr[copy].sym)
+        } else if nkids(body) not=? 1 {return 0}
+        body=kid(body nkids(body) - 1)
+    }
+    if nodes.ptr[body].kind =? 'return_' or nodes.ptr[body].kind =? 'exprstmt' {body=CaptureWord(nodes.ptr[body].a)}
+    if body <=? 0 or ntype(body) not=? CaptureWord(fns.ptr[f].ret) or not fact_array_get_call(body) {return 0}
+    let xs=kid(body 0)
+    let i=kid(body 1)
+    if nodes.ptr[xs].kind not=? 'field' or nodes.ptr[i].kind not=? 'field' {return 0}
+    let a=CaptureWord(nodes.ptr[xs].a)
+    let b=CaptureWord(nodes.ptr[i].a)
+    if nodes.ptr[a].kind not=? 'ident' or nodes.ptr[a].aux not=? 1 or nodes.ptr[a].sym not=? p or nodes.ptr[b].kind not=? 'ident' or nodes.ptr[b].aux not=? 1 or nodes.ptr[b].sym not=? p {return 0}
+    let seq=fact_project(@s actual CaptureWord(nodes.ptr[xs].name) false ntype(xs))
+    let index=fact_project(@s actual CaptureWord(nodes.ptr[i].name) false ntype(i))
+    fact_array_get(@s body seq index)
+}
 # (the call fc_call last evaluated with one or two scalar arguments, and their values)
 let fc_pure_call:array<int64>=[0 0 0]
 # A call evaluated again on the same argument values: a pure function's result is the value
@@ -3854,7 +3886,11 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         fact_path_call_effects(n @s values)
     }
     if fact_ends_path(n) {s.live=false}
-    let result=fact_new(@s fact_domain(ntype(n) 'missing' n) FactTerm(type=ntype(n)))
+    let result:CaptureWord=0
+    if not lib_sp and aux =? 0 and nodes.ptr[n].sym >? 0 and values.length =? 1 and tkind(prune(ntype(n))) =? 'opt' {
+        result=fc_get_forward(CaptureWord(nodes.ptr[n].sym) values[0] @s)
+    }
+    if result =? 0 {result=fact_new(@s fact_domain(ntype(n) 'missing' n) FactTerm(type=ntype(n)))}
     if coverage_active and values.length =? 2 and coverage_merge(n) and (fact_map_total(s values[0]) or fact_map_total(s values[1])) and s.projections.length <? FACT_CAP {
         fact_add_projection(@s FactProjection(result FACT_MAP_TOTAL false fact_constant(@s 1)))
     }
