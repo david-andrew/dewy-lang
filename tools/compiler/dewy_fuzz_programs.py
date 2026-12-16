@@ -26,11 +26,15 @@ from __future__ import annotations
 import copy
 import math
 import random
+import sys
 import zlib
 from dataclasses import dataclass, fields, is_dataclass, replace
 from decimal import Decimal
 from fractions import Fraction
 from typing import Any
+
+# Dewy's int has no size limit, so the reference evaluator prints integers of any length.
+sys.set_int_max_str_digits(0)
 
 # Types ------------------------------------------------------------------------
 
