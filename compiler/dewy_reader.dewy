@@ -1003,6 +1003,19 @@ rd_dc_array_literal=(@reader_ctx:ParserContext @reader_nodes:array<Node> pos:int
         else # (`["a" -> 1 2]`: dw_expr's mistake, should nothing else read it)
         if (reader_nodes[n].kind =? 'map_lit') {
             let extra:string=reader_ctx.stores.host[0].bytes_slice(reader_ctx.source item_start reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) - 1)].stop)
+            # Quoted opening and closing braces can swallow the arrow as
+            # one interpolation. Suggest literal strings on this error path.
+            let b=extra as array<uint8>
+            let n=b.length
+            if n >=? 8 and (b[0] =? b'"' or b[0] =? b'\'') and b[1] =? b'\{' and b[2] =? b[0] and b[n-3] =? b[0] and b[n-2] =? b'}' and b[n-1] =? b[0] {
+                let left:int64=3
+                let right=n-3
+                loop left <? right and (b[left] =? b' ' or b[left] =? b'\t') {left += 1}
+                loop right >? left and (b[right-1] =? b' ' or b[right-1] =? b'\t') {right -= 1}
+                if right-left =? 2 and b[left] =? b'-' and b[left+1] =? b'>' {
+                    return rd_dc_hint(@reader_ctx rd_mkpos(reader_ctx.file item_start) "`\{` starts an interpolation here. For a literal brace pair, use raw strings: `r'\{' -> r'}'`")
+                }
+            }
             return rd_dc_hint(@reader_ctx rd_mkpos(reader_ctx.file item_start) "each dictionary item needs one `key -> value` pair; remove the extra `{extra}` or give it a key")
         }
         if (not rd_has_flag(@reader_nodes item NF_SPREAD)) {
