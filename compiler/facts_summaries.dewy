@@ -1568,10 +1568,16 @@ fact_summary_idx=(f:SummaryWord places:bool=false field:SummaryWord=0 inputs:arr
         let any_kept=false
         let next_assumed:array<int64>=[]
         loop i in [0..fact_summary_assumed.length) {
-            let keep=fact_summary_assumed[i] not=? 0 and i <? fact_summary_acc.lengths.length and fact_summary_acc.lengths[i] =? 1
-            if fact_summary_assumed[i] not=? 0 and not keep {verified=false}
-            if keep {any_kept=true}
-            next_assumed.push(if keep {1} else {0})
+            # A self-call may preserve a lower bound without preserving
+            # equality. Retry under that weaker hypothesis (mode 2) before
+            # publishing any result. Every returning path must establish it,
+            # including the base case. No extra iterations or budget.
+            let assumed=fact_summary_assumed[i]
+            let proved=if i <? fact_summary_acc.lengths.length {fact_summary_acc.lengths[i]} else {0}
+            let keep=if assumed =? 0 or proved =? 0 {0} else if assumed =? 1 and proved =? 1 {1} else {2}
+            if keep not=? assumed {verified=false}
+            if keep not=? 0 {any_kept=true}
+            next_assumed.push(keep)
         }
         let next_cap_assumed:array<int64>=[]
         loop ci in [0..fact_summary_cap_assumed.length) {
