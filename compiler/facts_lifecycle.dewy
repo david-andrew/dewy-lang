@@ -338,7 +338,9 @@ let t1_contradiction:bool=false
 let t1_vp_dst:array<int64>=[]
 let t1_vp_src:array<int64>=[]
 let t1_vp_n:LifeWord=0
-let t1_vp_mask:uint64=uint64(0)
+# Only low six bits of a local ID are used as a filter. Bit 63 is
+# intentional, so form the bit directly in a wrapping machine word.
+let t1_vp_mask:LifeWord=0
 let t1_sl_sym:array<int64>=[]
 let t1_sl_k2:array<int64>=[]
 let t1_sl_k1:array<int64>=[]
@@ -363,7 +365,7 @@ t1_reset=():>void=>{
     t1_rel_n=0
     t1_marks_n=0
     t1_vp_n=0
-    t1_vp_mask=uint64(0)
+    t1_vp_mask=0
     t1_sl_n=0
     t1_ll_n=0
     t1_wl_ln=0
@@ -403,19 +405,23 @@ t1_vp_add=(dst:LifeWord src:LifeWord):>void=>$unsafe {
     t1_vp_dst.ptr[t1_vp_n]=dst
     t1_vp_src.ptr[t1_vp_n]=src
     t1_vp_n += 1
-    t1_vp_mask=t1_vp_mask | (uint64(1) << uint64(dst & 63))
+    t1_vp_mask=t1_vp_mask | (LifeWord(1) << (dst & 63))
 }
 
 t1_vp_resolve=(l:LifeWord):>LifeWord=>$unsafe {
     if l <=? 0 {return l}
-    let bit=uint64(1) << uint64(l & 63)
-    if (t1_vp_mask & bit) =? uint64(0) and (LifeWord(locals.ptr[l].flags) & LF_ALIAS) =? 0 {return l}
+    let bit=LifeWord(1) << (l & 63)
+    if (t1_vp_mask & bit) =? 0 and (LifeWord(locals.ptr[l].flags) & LF_ALIAS) =? 0 {return l}
+    t1_vp_resolve_chain(l)
+}
+
+t1_vp_resolve_chain=(l:LifeWord):>LifeWord=>$unsafe {
     let cur=l
     let d:LifeWord=0
     loop cur >? 0 and d <? 8 {
         d += 1
         let found=false
-        if (t1_vp_mask & (uint64(1) << uint64(cur & 63))) not=? uint64(0) {
+        if (t1_vp_mask & (LifeWord(1) << (cur & 63))) not=? 0 {
             loop i in [LifeWord(0)..t1_vp_n) {
                 if t1_vp_dst.ptr[i] =? cur {cur=t1_vp_src.ptr[i]; found=true; break}
             }
@@ -793,7 +799,12 @@ t1_warr_mutparams=():>void=>$unsafe {
     }
 }
 
-t1_strip_conv=(n0:LifeWord):>LifeWord=>$unsafe {
+t1_strip_conv=(n:LifeWord):>LifeWord=>$unsafe {
+    if n <=? 0 or nodes.ptr[n].kind not=? 'conv' {return n}
+    t1_strip_conv_chain(n)
+}
+
+t1_strip_conv_chain=(n0:LifeWord):>LifeWord=>$unsafe {
     let n=n0
     loop n >? 0 and nodes.ptr[n].kind =? 'conv' {
         let aux=nodes.ptr[n].aux
@@ -923,8 +934,16 @@ t1_unpack_proved=(cond:LifeWord):>bool=>$unsafe {
 }
 
 t1_get_len_direct=(sym0:LifeWord key:LifeWord):>[bool LifeWord]=>$unsafe {
+    t1_lookup_place_bound(sym0 key false)
+}
+
+# Positive symbols represent upper bounds from lengths. The disjoint
+# -3-sym entries represent a field lower bound. Both expire on the same
+# local, place and root kills, and only length entries can flow via copies.
+t1_lookup_place_bound=(sym0:LifeWord key:LifeWord field_bound:bool):>[bool LifeWord]=>$unsafe {
     let sym=if sym0 >? 0 {t1_vp_resolve(sym0)} else {sym0}
     if sym <=? 0 or key <=? 0 {return [false 0]}
+    let tag=if field_bound {-3 - sym} else {sym}
     let root=key >> 32
     let found=false
     let best:LifeWord=0
@@ -936,7 +955,7 @@ t1_get_len_direct=(sym0:LifeWord key:LifeWord):>[bool LifeWord]=>$unsafe {
         if ls =? sym and lk =? -1 {break}
         if ls =? -1 and lk =? key {break}
         if ls =? -2 and lk =? root {break}
-        if ls =? sym and lk =? key {
+        if ls =? tag and lk =? key {
             let off=t1_len_off.ptr[i]
             if not found or off >? best {best=off; found=true}
         }
@@ -1336,7 +1355,6 @@ t1_expr_bounds=(n0:LifeWord depth:LifeWord=0):>[LifeWord LifeWord]=>$unsafe {
         if lo >? T1_NO_LO or hi <? T1_NO_HI {return [lo hi]}
         return [T1_NO_LO T1_NO_HI]
     }
-    if k =? 'field' {return t1_type_bounds(ntype(n))}
     if k =? 'block' and nd[0].nlist >? int32(0) {
         let nl=nd[0].nlist
         let l0=LifeWord(nd[0].list)
@@ -1428,7 +1446,16 @@ t1_expr_bounds=(n0:LifeWord depth:LifeWord=0):>[LifeWord LifeWord]=>$unsafe {
         }
     }
     if k =? 'field' {
-        return t1_type_bounds(refine_storage(n ntype(n)))
+        # Reads may have lost their refinement through widening. A signed
+        # record field keeps the declared bounds across all checked stores.
+        let t=ntype(n)
+        if nodes.ptr[n].aux >=? 0 and is_int(t) and types.ptr[t].sign {
+            let storage=refine_storage(n t)
+            if storage not=? t and types.ptr[storage].kind =? 'refined' and representation_type(storage) =? t {
+                return t1_type_bounds(storage)
+            }
+        }
+        return t1_type_bounds(t)
     }
     let [eok elo ehi]=ec_eval_bound(n 0)
     if eok {return [elo ehi]}
@@ -1564,6 +1591,38 @@ t1_len_lin=(n0:LifeWord):>[LifeWord LifeWord]=>$unsafe {
     [0 0]
 }
 
+# Only compare a plain local with a signed field of an unmodified local
+# record. The field's declared type gives its minimum at every read. The
+# stronger ordering with this particular field also needs a live place key.
+t1_stable_local=(l:LifeWord):>bool=>$unsafe {
+    t1_local_plain(l) and (LifeWord(locals.ptr[l].flags) & (LF_ALIAS | LF_ASSIGNED | LF_MUTPARAM | LF_ELEMALIAS | LF_SOAELEM | LF_OWNERBORROW | LF_PARTBORROW)) =? 0
+}
+
+t1_lower_field_key=(n:LifeWord):>LifeWord=>$unsafe {
+    if n <=? 0 or nodes.ptr[n].kind not=? 'field' {return 0}
+    let base=LifeWord(nodes.ptr[n].a)
+    if base <=? 0 or nodes.ptr[base].kind not=? 'ident' or nodes.ptr[base].aux not=? 1 {return 0}
+    let key=t1_place_key(n)
+    if key <=? 0 {return 0}
+    let l=key >> 32
+    if not t1_stable_local(l) {return 0}
+    let ft=representation_type(ntype(n))
+    if not is_int(ft) or not types.ptr[ft].sign {return 0}
+    key
+}
+
+t1_assume_field_lower=(sym:LifeWord field:LifeWord):>void=>$unsafe {
+    let key=t1_lower_field_key(field)
+    if key <=? 0 or not t1_stable_local(sym) {return}
+    let st=representation_type(LifeWord(locals.ptr[sym].type))
+    if st not=? T_MATH_INT and (not is_int(st) or not types.ptr[st].sign) {return}
+    let [lo _]=t1_expr_bounds(field 0)
+    if lo >=? 0 {
+        t1_add_bounds(sym lo T1_NO_HI)
+        t1_len_push((-3 - sym) key 0)
+    }
+}
+
 t1_assume_cmp=(op0:LifeWord a:LifeWord b:LifeWord):>void=>$unsafe {
     # op0: 69 eq, 70 ne, 71 lt, 72 le, 73 gt, 74 ge
     let [la oa]=t1_decompose_lin(a)
@@ -1597,6 +1656,11 @@ t1_assume_cmp=(op0:LifeWord a:LifeWord b:LifeWord):>void=>$unsafe {
             if clo =? v {t1_add_bounds(lb v + 1 T1_NO_HI)}
             else if chi =? v {t1_add_bounds(lb T1_NO_LO v - 1)}
         }
+    }
+    if op0 =? 74 and la >? 0 and oa =? 0 and lb =? 0 and not okcb {
+        t1_assume_field_lower(la t1_strip_conv(b))
+    } else if op0 =? 72 and lb >? 0 and ob =? 0 and la =? 0 and not okca {
+        t1_assume_field_lower(lb t1_strip_conv(a))
     }
     # 2. arr.length op const (minlen)
     if ka >? 0 and koa =? 0 and okcb {
@@ -1954,6 +2018,12 @@ t1_expr_le_expr=(a0:LifeWord b0:LifeWord):>[bool LifeWord]=>$unsafe {
     if la >? 0 and lb >? 0 {
         let [ok d]=t1_get_rel_off(la lb)
         if ok {return [true d + ob - oa]}
+    } else if la =? 0 and lb >? 0 and ob =? 0 {
+        let key=t1_lower_field_key(t1_strip_conv(a0))
+        if key >? 0 {
+            let [ok _]=t1_lookup_place_bound(lb key true)
+            if ok {return [true 0]}
+        }
     }
     let [l1 h1]=t1_expr_bounds(a0 0)
     let [l2 h2]=t1_expr_bounds(b0 0)
@@ -2477,7 +2547,20 @@ t1_scan_writes=(n:LifeWord depth:LifeWord in_loop:bool=false):>void=>$unsafe {
     if n <=? 0 or t1_w_bad {return}
     if depth >? 64 {t1_w_bad=true; return}
     let k=nodes.ptr[n].kind
-    if k =? 'lambda' {return}
+    # Keep the depth check even for leaves. All other nodes still go
+    # through the write handlers and isolation_children below.
+    match k {
+        <'ident' | 'int_lit' | 'float_lit' | 'bool_lit' | 'none_lit' | 'null_lit' | 'lambda'> => {return}
+        <'field' | 'conv' | 'unary' | 'not_' | 'unwrap' | 'narrow' | 'cast' | 'exprstmt' | 'return_'> => {
+            t1_scan_writes(LifeWord(nodes.ptr[n].a) depth + 1 in_loop)
+            return
+        }
+        _ => t1_scan_writes_inner(n depth in_loop)
+    }
+}
+
+t1_scan_writes_inner=(n:LifeWord depth:LifeWord in_loop:bool):>void=>$unsafe {
+    let k=nodes.ptr[n].kind
     if k =? 'if_' {
         let cond=LifeWord(nodes.ptr[n].a)
         let tb=LifeWord(nodes.ptr[n].b)
@@ -2758,15 +2841,9 @@ fact_local_iv_fast_ok=():>bool=>$unsafe {
     false
 }
 
-fact_local_iv_walk=(n:LifeWord depth:LifeWord is_exact_owner:bool):>bool=>$unsafe {
-    if n <=? 0 {return true}
-    if depth >? 64 {return false}
+fact_local_iv_exact=(n:LifeWord):>bool=>$unsafe {
     let k=nodes.ptr[n].kind
-    if k =? 'bool_lit' or k =? 'none_lit' or k =? 'null_lit' or k =? 'dotname' or k =? 'hole' or k =? 'break_' or k =? 'continue_' or k =? 'lambda' or (k =? 'str_lit' and nodes.ptr[n].nlist =? int32(0)) {return true}
-    if fl_iv_has_em and n <? exact_marks.length and (exact_marks.ptr[n] & uint8(128)) not=? uint8(0) {return false}
-    if fl_iv_has_erd and n <? exact_rep_demands.length and exact_rep_demands.ptr[n] {return false}
-    if k =? 'float_lit' {return true}
-    if is_exact_owner and exact_has_node(n) {
+    if exact_has_node(n) {
         if exact_representation(ntype(n)) not=? T_U64 {
             let [lo hi]=t1_expr_bounds(n 0)
             if lo >=? -T1_EC_LIM and hi <=? T1_EC_LIM {
@@ -2778,7 +2855,28 @@ fact_local_iv_walk=(n:LifeWord depth:LifeWord is_exact_owner:bool):>bool=>$unsaf
             }
         }
     }
-    if is_exact_owner and k not=? 'conv' and exact_has_store(n) and not exact_decided(n) {return false}
+    if k not=? 'conv' and exact_has_store(n) and not exact_decided(n) {return false}
+    true
+}
+
+# Most visits are leaves and expression edges. Only enter the large control
+# flow and mutation handlers once the node actually needs them.
+fact_local_iv_walk=(n:LifeWord depth:LifeWord is_exact_owner:bool):>bool=>$unsafe {
+    if n <=? 0 {return true}
+    if depth >? 64 {return false}
+    let k=nodes.ptr[n].kind
+    match k {
+        <'bool_lit' | 'none_lit' | 'null_lit' | 'dotname' | 'hole' | 'break_' | 'continue_' | 'lambda'> => {return true}
+        <'str_lit'> => {if nodes.ptr[n].nlist =? int32(0) {return true}}
+        _ => {}
+    }
+    # The count, exact node and exact store tests use the same mark byte.
+    # Keep the original helpers for marked nodes (including loop policy).
+    let marks:uint8=if (is_exact_owner or fl_iv_has_em) and n <? exact_marks.length {exact_marks.ptr[n]} else {0}
+    if fl_iv_has_em and (marks & 128) not=? 0 {return false}
+    if fl_iv_has_erd and n <? exact_rep_demands.length and exact_rep_demands.ptr[n] {return false}
+    if k =? 'float_lit' {return true}
+    if (marks & 3) not=? 0 and is_exact_owner and not fact_local_iv_exact(n) {return false}
     if k =? 'int_lit' {return true}
     if k =? 'ident' {
         if nodes.ptr[n].aux =? int32(1) {
@@ -2790,7 +2888,8 @@ fact_local_iv_walk=(n:LifeWord depth:LifeWord is_exact_owner:bool):>bool=>$unsaf
     if k =? 'exprstmt' or k =? 'field' or k =? 'return_' or k =? 'unary' or k =? 'not_' or k =? 'narrow' or k =? 'unwrap' or k =? 'cast' {
         return fact_local_iv_walk(LifeWord(nodes.ptr[n].a) depth + 1 is_exact_owner)
     }
-    if k =? 'tuple' or k =? 'record_lit' {
+    if k =? 'binary' {return fact_local_iv_binary(n depth is_exact_owner)}
+    if k =? 'block' or k =? 'tuple' or k =? 'record_lit' {
         let nk=LifeWord(nodes.ptr[n].nlist)
         let l0=LifeWord(nodes.ptr[n].list)
         loop i in [LifeWord(0)..nk) {
@@ -2798,6 +2897,25 @@ fact_local_iv_walk=(n:LifeWord depth:LifeWord is_exact_owner:bool):>bool=>$unsaf
         }
         return true
     }
+    fact_local_iv_inner(n depth is_exact_owner)
+}
+
+fact_local_iv_binary=(n:LifeWord depth:LifeWord is_exact_owner:bool):>bool=>$unsafe {
+    if not fact_local_iv_walk(LifeWord(nodes.ptr[n].a) depth + 1 is_exact_owner) {return false}
+    if not fact_local_iv_walk(LifeWord(nodes.ptr[n].b) depth + 1 is_exact_owner) {return false}
+    if nodes.ptr[n].aux =? 0 {
+        let op=node_op(nodes.ptr[n].op_ext)
+        if (op =? int32(61) or op =? int32(62)) and is_int(ntype(LifeWord(nodes.ptr[n].b))) and not fact_literal_nonzero(LifeWord(nodes.ptr[n].b)) {
+            let [blo bhi]=t1_expr_bounds(LifeWord(nodes.ptr[n].b) 0)
+            if not ((blo >? T1_NO_LO and blo >=? 1) or (bhi <? T1_NO_HI and bhi <=? -2)) {return false}
+        }
+        if fact_shift_obliged(n) {return false}
+    }
+    return true
+}
+
+fact_local_iv_inner=(n:LifeWord depth:LifeWord is_exact_owner:bool):>bool=>$unsafe {
+    let k=nodes.ptr[n].kind
     if k =? 'match_' {
         if membership_matches.length >? 0 and membership_matches.has(n) {return false}
         if not fact_local_iv_walk(LifeWord(nodes.ptr[n].a) depth + 1 is_exact_owner) {return false}
@@ -2847,15 +2965,6 @@ fact_local_iv_walk=(n:LifeWord depth:LifeWord is_exact_owner:bool):>bool=>$unsaf
         return true
     }
     if k =? 'addr' {return false}
-    if k =? 'block' {
-        let nk=LifeWord(nodes.ptr[n].nlist)
-        let l0=LifeWord(nodes.ptr[n].list)
-        loop i in [LifeWord(0)..nk) {
-            let st=LifeWord(lists.ptr[l0 + i])
-            if not fact_local_iv_walk(st depth + 1 is_exact_owner) {return false}
-        }
-        return true
-    }
     if k =? 'if_' {
         let cond=LifeWord(nodes.ptr[n].a)
         let tb=LifeWord(nodes.ptr[n].b)
@@ -3344,19 +3453,6 @@ fact_local_iv_walk=(n:LifeWord depth:LifeWord is_exact_owner:bool):>bool=>$unsaf
                     if not t1_narrow_proved(n) {return false}
                 }
             }
-        }
-        return true
-    }
-    if k =? 'binary' {
-        if not fact_local_iv_walk(LifeWord(nodes.ptr[n].a) depth + 1 is_exact_owner) {return false}
-        if not fact_local_iv_walk(LifeWord(nodes.ptr[n].b) depth + 1 is_exact_owner) {return false}
-        if nodes.ptr[n].aux =? 0 {
-            let op=node_op(nodes.ptr[n].op_ext)
-            if (op =? int32(61) or op =? int32(62)) and is_int(ntype(LifeWord(nodes.ptr[n].b))) and not fact_literal_nonzero(LifeWord(nodes.ptr[n].b)) {
-                let [blo bhi]=t1_expr_bounds(LifeWord(nodes.ptr[n].b) 0)
-                if not ((blo >? T1_NO_LO and blo >=? 1) or (bhi <? T1_NO_HI and bhi <=? -2)) {return false}
-            }
-            if fact_shift_obliged(n) {return false}
         }
         return true
     }
