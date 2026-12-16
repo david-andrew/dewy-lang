@@ -338,6 +338,7 @@ let t1_vp_dst:array<int64>=[]
 let t1_vp_src:array<int64>=[]
 let t1_vp_n:LifeWord=0
 let t1_multi_byref:bool=false
+let t1_fn_has_mutparam:bool=false
 
 t1_reset=():>void=>{
     t1_bnd_n=0
@@ -347,6 +348,7 @@ t1_reset=():>void=>{
     t1_marks_n=0
     t1_vp_n=0
     t1_multi_byref=false
+    t1_fn_has_mutparam=false
     t1_contradiction=false
 }
 
@@ -546,10 +548,12 @@ t1_add_bounds=(sym0:LifeWord add_lo:LifeWord add_hi:LifeWord):>void=>$unsafe {
     }
 }
 
-t1_kill_local=(sym:LifeWord):>void=>$unsafe {
-    if sym <=? 0 {return}
+t1_kill_local=(sym0:LifeWord):>void=>$unsafe {
+    if sym0 <=? 0 {return}
+    let sym=t1_vp_resolve(sym0)
     t1_bnd_push(sym T1_NO_LO T1_NO_HI)
     effect_loop_bound_kill(sym)
+    if sym0 not=? sym {effect_loop_bound_kill(sym0)}
     t1_len_push(sym (-1) 0)
     t1_len_push((-2) sym 0)
     t1_min_push((-2) sym)
@@ -693,6 +697,24 @@ t1_get_len_direct=(sym0:LifeWord key:LifeWord):>[bool LifeWord]=>$unsafe {
         }
     }
     [found best]
+}
+
+t1_find_live_len=(sym0:LifeWord skip_warr:bool=false):>[bool LifeWord LifeWord]=>$unsafe {
+    let sym=if sym0 >? 0 {t1_vp_resolve(sym0)} else {sym0}
+    if sym <=? 0 {return [false 0 0]}
+    let li=t1_len_n
+    loop li >? 0 {
+        li -= 1
+        let ls=t1_len_sym.ptr[li]
+        let lk=t1_len_key.ptr[li]
+        if ls =? sym and lk =? -1 {break}
+        if ls =? sym and lk >? 0 {
+            if skip_warr and t1_warr_has(lk >> 32) {continue}
+            let [okd offd]=t1_get_len_direct(sym lk)
+            if okd {return [true lk offd]}
+        }
+    }
+    [false 0 0]
 }
 
 t1_get_len_off=(sym0:LifeWord key:LifeWord):>[bool LifeWord]=>$unsafe {
@@ -1231,6 +1253,66 @@ t1_assume_cmp=(op0:LifeWord a:LifeWord b:LifeWord):>void=>$unsafe {
     }
 }
 
+t1_expr_pure=(n:LifeWord depth:LifeWord=0):>bool=>$unsafe {
+    if n <=? 0 {return true}
+    if depth >? 16 {return false}
+    let nd=nodes.ptr + n
+    let k=nd[0].kind
+    if k =? 'int_lit' or k =? 'bool_lit' or k =? 'float_lit' or k =? 'none_lit' or k =? 'null_lit' or k =? 'dotname' or k =? 'ident' {return true}
+    if k =? 'str_lit' or k =? 'array' or k =? 'tuple' {
+        let nk=LifeWord(nd[0].nlist)
+        let l0=LifeWord(nd[0].list)
+        loop i in [LifeWord(0)..nk) {
+            if not t1_expr_pure(LifeWord(lists.ptr[l0 + i]) depth + 1) {return false}
+        }
+        return true
+    }
+    if k =? 'not_' or k =? 'unary' or k =? 'field' or k =? 'conv' or k =? 'narrow' or k =? 'unwrap' or k =? 'istype' or k =? 'cast' {
+        return t1_expr_pure(LifeWord(nd[0].a) depth + 1)
+    }
+    if k =? 'binary' or k =? 'and_' or k =? 'or_' or k =? 'coalesce' {
+        let a=LifeWord(nd[0].a)
+        let b=LifeWord(nd[0].b)
+        return t1_expr_pure(a depth + 1) and t1_expr_pure(b depth + 1)
+    }
+    if k =? 'range' {
+        let a=LifeWord(nd[0].a)
+        let b=LifeWord(nd[0].b)
+        let c=LifeWord(nd[0].c)
+        return t1_expr_pure(a depth + 1) and t1_expr_pure(b depth + 1) and t1_expr_pure(c depth + 1)
+    }
+    if k =? 'index' {
+        let a=LifeWord(nd[0].a)
+        let b=LifeWord(nd[0].b)
+        let nk=LifeWord(nd[0].nlist)
+        let l0=LifeWord(nd[0].list)
+        if not t1_expr_pure(a depth + 1) or not t1_expr_pure(b depth + 1) {return false}
+        loop i in [LifeWord(0)..nk) {
+            if not t1_expr_pure(LifeWord(lists.ptr[l0 + i]) depth + 1) {return false}
+        }
+        return true
+    }
+    if k =? 'intrinsic' and nd[0].aux =? int32(int64(IN.len)) and nd[0].nlist =? int32(1) {
+        return t1_expr_pure(kid(n 0) depth + 1)
+    }
+    if k =? 'call' and nd[0].aux =? int32(0) and nd[0].sym >? int32(0) {
+        let nk=LifeWord(nd[0].nlist)
+        let l0=LifeWord(nd[0].list)
+        let sc=fact_string_call(n)
+        if sc not=? 0 or (not t1_fn_has_mutparam and checked_call_mutmask(n) =? 0) {
+            if nk <=? 64 {
+                loop i in [LifeWord(0)..nk) {
+                    let arg_i=LifeWord(lists.ptr[l0 + i])
+                    if arg_i >? 0 and (nodes.ptr[arg_i].kind =? 'addr' or tkind(representation_type(ntype(arg_i))) =? 'fn_') {return false}
+                    if not t1_expr_pure(arg_i depth + 1) {return false}
+                }
+                return true
+            }
+        }
+    }
+    false
+}
+
 t1_assume=(n0:LifeWord sense:bool depth:LifeWord=0):>void=>$unsafe {
     if n0 <=? 0 or depth >? 16 {return}
     let n=n0
@@ -1246,7 +1328,7 @@ t1_assume=(n0:LifeWord sense:bool depth:LifeWord=0):>void=>$unsafe {
         if s {
             let na=LifeWord(nd[0].a)
             let nb=LifeWord(nd[0].b)
-            t1_assume(na true depth + 1)
+            if t1_expr_pure(nb) {t1_assume(na true depth + 1)}
             t1_assume(nb true depth + 1)
         }
         return
@@ -1255,7 +1337,7 @@ t1_assume=(n0:LifeWord sense:bool depth:LifeWord=0):>void=>$unsafe {
         if not s {
             let na=LifeWord(nd[0].a)
             let nb=LifeWord(nd[0].b)
-            t1_assume(na false depth + 1)
+            if t1_expr_pure(nb) {t1_assume(na false depth + 1)}
             t1_assume(nb false depth + 1)
         }
         return
@@ -1608,8 +1690,9 @@ let t1_j_lo2:array<int64>=[]
 let t1_j_rb:array<int64>=[]
 let t1_j_ro:array<int64>=[]
 
-t1_wloc_note=(l:LifeWord mono_nonneg:bool mono_dec:bool=false step_k:LifeWord=0):>void=>$unsafe {
-    if l <=? 0 {return}
+t1_wloc_note=(l0:LifeWord mono_nonneg:bool mono_dec:bool=false step_k:LifeWord=0):>void=>$unsafe {
+    if l0 <=? 0 {return}
+    let l=t1_vp_resolve(l0)
     loop i in [LifeWord(0)..t1_wloc.length) {
         if t1_wloc.ptr[i] =? l {
             if not mono_nonneg {t1_wmon.ptr[i]=int8(0)}
@@ -1664,14 +1747,16 @@ t1_root_local=(n0:LifeWord):>LifeWord=>$unsafe {
 let t1_gnn:array<int64>=[]
 let t1_gnn_n:LifeWord=0
 
-t1_gnn_has=(l:LifeWord):>bool=>$unsafe {
+t1_gnn_has=(l0:LifeWord):>bool=>$unsafe {
+    let l=t1_vp_resolve(l0)
     loop i in [LifeWord(0)..t1_gnn_n) {
         if t1_gnn.ptr[i] =? l {return true}
     }
     false
 }
 
-t1_gnn_kill=(l:LifeWord):>void=>$unsafe {
+t1_gnn_kill=(l0:LifeWord):>void=>$unsafe {
+    let l=t1_vp_resolve(l0)
     loop i in [LifeWord(0)..t1_gnn_n) {
         if t1_gnn.ptr[i] =? l {t1_gnn.ptr[i]=0}
     }
@@ -1681,8 +1766,10 @@ t1_gnn_note_cond=(c0:LifeWord):>void=>$unsafe {
     if c0 <=? 0 {return}
     let nd=nodes.ptr + c0
     if nd[0].kind =? 'or_' {
-        t1_gnn_note_cond(LifeWord(nd[0].a))
-        t1_gnn_note_cond(LifeWord(nd[0].b))
+        let ca=LifeWord(nd[0].a)
+        let cb=LifeWord(nd[0].b)
+        if t1_expr_pure(cb) {t1_gnn_note_cond(ca)}
+        t1_gnn_note_cond(cb)
         return
     }
     if nd[0].kind =? 'binary' and nd[0].aux =? int32(0) {
@@ -1699,13 +1786,14 @@ t1_gnn_note_cond=(c0:LifeWord):>void=>$unsafe {
         }
         if sym >? 0 and t1_local_plain(sym) {
             if t1_gnn_n >=? t1_gnn.length {t1_gnn.resize(if t1_gnn.length >? 0 {t1_gnn.length * 2} else {16})}
-            t1_gnn.ptr[t1_gnn_n]=sym
+            t1_gnn.ptr[t1_gnn_n]=t1_vp_resolve(sym)
             t1_gnn_n += 1
         }
     }
 }
 
-t1_rhs_inc_nonneg=(l:LifeWord rhs0:LifeWord):>bool=>$unsafe {
+t1_rhs_inc_nonneg=(l0:LifeWord rhs0:LifeWord):>bool=>$unsafe {
+    let l=if l0 >? 0 {t1_vp_resolve(l0)} else {0}
     let rhs=t1_strip_conv(rhs0)
     if rhs <=? 0 {return false}
     let nd=nodes.ptr + rhs
@@ -1718,8 +1806,8 @@ t1_rhs_inc_nonneg=(l:LifeWord rhs0:LifeWord):>bool=>$unsafe {
         let [okc vc]=effect_const_i64(LifeWord(nd[0].b) 0)
         if okc and vc >=? 0 {
             if a >? 0 and nodes.ptr[a].kind =? 'ident' and nodes.ptr[a].aux =? int32(1) {
-                let al=LifeWord(nodes.ptr[a].sym)
-                if al =? l or t1_gnn_has(al) {return true}
+                let al=t1_vp_resolve(LifeWord(nodes.ptr[a].sym))
+                if (l >? 0 and al =? l) or t1_gnn_has(al) {return true}
             }
             let [alo _]=t1_type_bounds(ntype(LifeWord(nd[0].a)))
             if alo >=? 0 {return true}
@@ -1740,13 +1828,14 @@ t1_rhs_inc_nonneg=(l:LifeWord rhs0:LifeWord):>bool=>$unsafe {
     rlo >=? 0
 }
 
-t1_rhs_step=(l:LifeWord rhs0:LifeWord):>LifeWord=>$unsafe {
+t1_rhs_step=(l0:LifeWord rhs0:LifeWord):>LifeWord=>$unsafe {
+    let l=t1_vp_resolve(l0)
     let rhs=t1_strip_conv(rhs0)
     if rhs <=? 0 {return 0}
     let nd=nodes.ptr + rhs
     if nd[0].kind =? 'binary' and nd[0].aux =? int32(0) and node_op(nd[0].op_ext) =? int32(58) {
         let a=t1_strip_conv(LifeWord(nd[0].a))
-        if a >? 0 and nodes.ptr[a].kind =? 'ident' and nodes.ptr[a].aux =? int32(1) and LifeWord(nodes.ptr[a].sym) =? l {
+        if a >? 0 and nodes.ptr[a].kind =? 'ident' and nodes.ptr[a].aux =? int32(1) and t1_vp_resolve(LifeWord(nodes.ptr[a].sym)) =? l {
             let [okc vc]=effect_const_i64(LifeWord(nd[0].b) 0)
             if okc and vc >=? 1 and vc <=? 1024 {return vc}
         }
@@ -1792,13 +1881,14 @@ t1_while_lt_bound=(cond0:LifeWord sym:LifeWord step_k:LifeWord):>[LifeWord LifeW
     [0 0]
 }
 
-t1_rhs_dec_nonpos=(l:LifeWord rhs0:LifeWord):>bool=>$unsafe {
+t1_rhs_dec_nonpos=(l0:LifeWord rhs0:LifeWord):>bool=>$unsafe {
+    let l=t1_vp_resolve(l0)
     let rhs=t1_strip_conv(rhs0)
     if rhs <=? 0 {return false}
     let nd=nodes.ptr + rhs
     if nd[0].kind =? 'binary' and nd[0].aux =? int32(0) and node_op(nd[0].op_ext) =? int32(59) {
         let a=t1_strip_conv(LifeWord(nd[0].a))
-        if a >? 0 and nodes.ptr[a].kind =? 'ident' and nodes.ptr[a].aux =? int32(1) and LifeWord(nodes.ptr[a].sym) =? l {
+        if a >? 0 and nodes.ptr[a].kind =? 'ident' and nodes.ptr[a].aux =? int32(1) and t1_vp_resolve(LifeWord(nodes.ptr[a].sym)) =? l {
             let [okc vc]=effect_const_i64(LifeWord(nd[0].b) 0)
             if okc and vc >=? 0 {return true}
         }
@@ -1834,7 +1924,7 @@ t1_scan_writes=(n:LifeWord depth:LifeWord in_loop:bool=false):>void=>$unsafe {
             let l=LifeWord(vsym)
             if t1_local_plain(l) and t1_rhs_inc_nonneg(0 init) {
                 if t1_gnn_n >=? t1_gnn.length {t1_gnn.resize(if t1_gnn.length >? 0 {t1_gnn.length * 2} else {16})}
-                t1_gnn.ptr[t1_gnn_n]=l
+                t1_gnn.ptr[t1_gnn_n]=t1_vp_resolve(l)
                 t1_gnn_n += 1
             }
         }
@@ -1868,7 +1958,7 @@ t1_scan_writes=(n:LifeWord depth:LifeWord in_loop:bool=false):>void=>$unsafe {
             }
             if not mono {t1_gnn_kill(l)}
             t1_wloc_note(l mono mdec step_k)
-            if tkind(lt) =? 'array' or tkind(lt) =? 'struct_' {t1_warr_note(t1_vp_resolve(l))}
+            if not is_int(lt) {t1_warr_note(t1_vp_resolve(l))}
         } else if nodes.ptr[target].kind =? 'tuple' or nodes.ptr[target].kind =? 'array' {
             t1_w_bad=true
             return
@@ -1896,6 +1986,7 @@ t1_scan_writes=(n:LifeWord depth:LifeWord in_loop:bool=false):>void=>$unsafe {
         if nodes.ptr[n].aux =? int32(1) {t1_w_bad=true; return}
         let mask:LifeWord=checked_call_mutmask(n)
         let nk=LifeWord(nodes.ptr[n].nlist)
+        if nk >? 64 {t1_w_bad=true; return}
         let l0=LifeWord(nodes.ptr[n].list)
         loop i in [LifeWord(0)..nk) {
             let arg_i=LifeWord(lists.ptr[l0 + i])
@@ -1908,6 +1999,10 @@ t1_scan_writes=(n:LifeWord depth:LifeWord in_loop:bool=false):>void=>$unsafe {
         if fact_string_call(n) =? 0 {t1_warr_mutparams()}
     } else if k =? 'intrinsic' {
         let id=nodes.ptr[n].aux as IN
+        if id =? IN.arrdata or id =? IN.arrdata_permute or id =? IN.loan_length or id =? IN.take_slot or id =? IN.memcpy or id =? IN.memset or id =? IN.syscall or id =? IN.callc or id =? IN.relocate or id =? IN.longjmp or id =? IN.setjmp {
+            t1_w_bad=true
+            return
+        }
         if (id =? IN.pop or id =? IN.remove or id =? IN.clear or id =? IN.truncate or id =? IN.resize or id =? IN.setlen) and nodes.ptr[n].nlist >? 0 {
             let rl=t1_root_local(LifeWord(lists.ptr[LifeWord(nodes.ptr[n].list)]))
             if rl >? 0 {t1_warr_note(t1_vp_resolve(rl))}
@@ -1944,6 +2039,7 @@ t1_kill_writes=(body:LifeWord keep_mono_nonneg:bool while_cond:LifeWord=0):>bool
     if t1_warr.length >? 0 {t1_warr.truncate(0)}
     t1_gnn_n=0
     t1_w_bad=false
+    if while_cond >? 0 and not t1_expr_pure(while_cond) {t1_scan_writes(while_cond 0)}
     t1_scan_writes(body 0)
     if t1_w_bad {return false}
     loop i in [LifeWord(0)..t1_warr.length) {
@@ -1966,14 +2062,8 @@ t1_kill_writes=(body:LifeWord keep_mono_nonneg:bool while_cond:LifeWord=0):>bool
         if keep_mono_nonneg and t1_wdec.ptr[i] not=? int8(0) {
             let [_ ehi]=t1_get_bounds(l)
             if ehi <? T1_NO_HI {keep_hi=ehi}
-            let li=t1_len_n
-            loop li >? 0 {
-                li -= 1
-                let ls=t1_len_sym.ptr[li]
-                let lk=t1_len_key.ptr[li]
-                if ls =? l and lk =? -1 {break}
-                if ls =? l and lk >? 0 {keep_lkey=lk; keep_loff=t1_len_off.ptr[li]; break}
-            }
+            let [ok_ll ll_k ll_o]=t1_find_live_len(l true)
+            if ok_ll {keep_lkey=ll_k; keep_loff=ll_o}
             let lv=t1_vp_resolve(l)
             let ri=t1_rel_n
             loop ri >? 0 {
@@ -2000,7 +2090,7 @@ t1_kill_writes=(body:LifeWord keep_mono_nonneg:bool while_cond:LifeWord=0):>bool
         }
         if keep_mono_nonneg and while_cond >? 0 and t1_wstep.ptr[i] >? 0 {
             let [bs bk]=t1_while_lt_bound(while_cond t1_vp_resolve(l) t1_wstep.ptr[i])
-            if bk >? 0 {
+            if bk >? 0 and not t1_warr_has(bk >> 32) {
                 let [okl sl]=t1_get_len_off(l bk)
                 if okl and sl >=? 0 {keep_lkey=bk; keep_loff=0}
             } else if bs >? 0 {
@@ -2022,14 +2112,8 @@ t1_kill_writes=(body:LifeWord keep_mono_nonneg:bool while_cond:LifeWord=0):>bool
             let [_ bhi]=t1_get_bounds(keep_rel_b)
             if bhi <? T1_NO_HI and bhi <=? T1_EC_LIM {t1_add_bounds(l T1_NO_LO bhi - keep_rel_off)}
             if keep_lkey <=? 0 {
-                let li=t1_len_n
-                loop li >? 0 {
-                    li -= 1
-                    let ls=t1_len_sym.ptr[li]
-                    let lk=t1_len_key.ptr[li]
-                    if ls =? keep_rel_b and lk =? -1 {break}
-                    if ls =? keep_rel_b and lk >? 0 {t1_len_push(l lk t1_len_off.ptr[li] + keep_rel_off); break}
-                }
+                let [ok_bl bl_k bl_o]=t1_find_live_len(keep_rel_b true)
+                if ok_bl {t1_len_push(l bl_k bl_o + keep_rel_off)}
             }
         }
     }
@@ -2370,17 +2454,8 @@ fact_local_iv_walk=(n:LifeWord depth:LifeWord is_exact_owner:bool):>bool=>$unsaf
                             t1_rel_push(l il (-io))
                             t1_rel_push(il l io)
                             # Propagate il's direct length bounds to l (handles LF_VALUEPARAM copies!)
-                            let li=t1_len_n
-                            loop li >? 0 {
-                                li -= 1
-                                let ls=t1_len_sym.ptr[li]
-                                let lk=t1_len_key.ptr[li]
-                                if ls =? il and lk =? -1 {break}
-                                if ls =? il and lk >? 0 {
-                                    t1_len_push(l lk t1_len_off.ptr[li] - io)
-                                    break
-                                }
-                            }
+                            let [ok_il il_k il_o]=t1_find_live_len(il false)
+                            if ok_il {t1_len_push(l il_k il_o - io)}
                             # Propagate il's 1-hop rel bounds (e.g. start < stop <= source.length)
                             let ri=t1_rel_n
                             loop ri >? 0 {
@@ -2620,16 +2695,8 @@ fact_local_iv_walk=(n:LifeWord depth:LifeWord is_exact_owner:bool):>bool=>$unsaf
                         else {
                             let [rl ro]=t1_decompose_lin(rhs)
                             if rl >? 0 and rl not=? lv {
-                                let li=t1_len_n
-                                loop li >? 0 {
-                                    li -= 1
-                                    if t1_len_sym.ptr[li] =? rl and t1_len_key.ptr[li] =? -1 {break}
-                                    if t1_len_sym.ptr[li] =? rl and t1_len_key.ptr[li] >? 0 {
-                                        new_lkey=t1_len_key.ptr[li]
-                                        new_loff=t1_len_off.ptr[li] - ro
-                                        break
-                                    }
-                                }
+                                let [ok_rl rl_k rl_o]=t1_find_live_len(rl false)
+                                if ok_rl {new_lkey=rl_k; new_loff=rl_o - ro}
                             }
                         }
                     }
@@ -2639,22 +2706,12 @@ fact_local_iv_walk=(n:LifeWord depth:LifeWord is_exact_owner:bool):>bool=>$unsaf
                     if okc and vc >=? -1073741824 and vc <=? 1073741824 {
                         delta_known=true
                         delta_v=if op =? int32(48) {vc} else {-vc}
-                        if op =? int32(48) and olo >=? 0 and vc >=? 0 {new_lo=olo + vc}
+                        if op =? int32(48) and olo >=? 0 and olo <=? T1_EC_LIM and vc >=? 0 {new_lo=olo + vc}
                     }
                 }
                 if delta_known {
-                    let li=t1_len_n
-                    loop li >? 0 {
-                        li -= 1
-                        let ls=t1_len_sym.ptr[li]
-                        let lk=t1_len_key.ptr[li]
-                        if ls =? lv and lk =? -1 {break}
-                        if ls =? lv and lk >? 0 {
-                            new_lkey=lk
-                            new_loff=t1_len_off.ptr[li] - delta_v
-                            break
-                        }
-                    }
+                    let [ok_dl dl_k dl_o]=t1_find_live_len(lv false)
+                    if ok_dl {new_lkey=dl_k; new_loff=dl_o - delta_v}
                     let ri=t1_rel_n
                     loop ri >? 0 {
                         ri -= 1
@@ -2674,18 +2731,8 @@ fact_local_iv_walk=(n:LifeWord depth:LifeWord is_exact_owner:bool):>bool=>$unsaf
                                 else if sv_rb0 not=? rb and sv_rb1 =? 0 {sv_rb1=rb; sv_ro1=noff}
                                 else if sv_rb0 not=? rb and sv_rb1 not=? rb and sv_rb2 =? 0 {sv_rb2=rb; sv_ro2=noff}
                                 if new_lkey =? 0 {
-                                    let li2=t1_len_n
-                                    loop li2 >? 0 {
-                                        li2 -= 1
-                                        let ls2=t1_len_sym.ptr[li2]
-                                        let lk2=t1_len_key.ptr[li2]
-                                        if ls2 =? rb and lk2 =? -1 {break}
-                                        if ls2 =? rb and lk2 >? 0 {
-                                            new_lkey=lk2
-                                            new_loff=t1_rel_off.ptr[ri] + t1_len_off.ptr[li2] - delta_v
-                                            break
-                                        }
-                                    }
+                                    let [ok_rb rb_k rb_o]=t1_find_live_len(rb false)
+                                    if ok_rb {new_lkey=rb_k; new_loff=t1_rel_off.ptr[ri] + rb_o - delta_v}
                                 }
                             }
                         } else if delta_v >=? 0 and rb =? lv and ra >? 0 {
@@ -2753,6 +2800,7 @@ fact_local_iv_walk=(n:LifeWord depth:LifeWord is_exact_owner:bool):>bool=>$unsaf
             if t1_contradiction {return false}
             return true
         }
+        if id =? IN.arrdata or id =? IN.arrdata_permute or id =? IN.loan_length or id =? IN.take_slot or id =? IN.memcpy or id =? IN.memset or id =? IN.syscall or id =? IN.callc or id =? IN.relocate or id =? IN.longjmp or id =? IN.setjmp {return false}
         if fact_obligation_node(n) {return false}
         let nk=LifeWord(nodes.ptr[n].nlist)
         let l0=LifeWord(nodes.ptr[n].list)
@@ -2772,6 +2820,7 @@ fact_local_iv_walk=(n:LifeWord depth:LifeWord is_exact_owner:bool):>bool=>$unsaf
         if fact_obligation_node(n) and (sc <? 2 or sc >? 3) {return false}
         if not fact_local_iv_walk(LifeWord(nodes.ptr[n].a) depth + 1 is_exact_owner) {return false}
         let nk=LifeWord(nodes.ptr[n].nlist)
+        if nk >? 64 {return false}
         let l0=LifeWord(nodes.ptr[n].list)
         let saved_call=t1_cur_call
         let saved_carg=t1_cur_call_arg
@@ -2892,6 +2941,7 @@ fact_local_interval_decide=(f:LifeWord):>bool=>$unsafe {
     t1_cur_call=0
     t1_cur_call_arg=0
     loop l in fns.ptr[f].params {
+        if (LifeWord(locals.ptr[LifeWord(l)].flags) & LF_MUTPARAM) not=? 0 {t1_fn_has_mutparam=true}
         t1_seed_ref_type(LifeWord(l) LifeWord(locals.ptr[LifeWord(l)].type) 0)
     }
     let ok=fact_local_iv_walk(body 0 is_exact_owner)
