@@ -105,6 +105,8 @@ let lx_ident_sse2_id:LFnWord=-1
 let dx_ident_sse2_id:LFnWord=-1
 let lx_space_len16_id:LFnWord=-1
 let dx_space_len16_id:LFnWord=-1
+let lx_str_span16_id:LFnWord=-1
+let dx_str_span16_id:LFnWord=-1
 lf_find_fn_by_name=(want_name:LFnWord want_file:string want_slash:string):>LFnWord=>$unsafe {
     loop fi in [LFnWord(1)..LFnWord(fns.length)) {
         let d=LFnWord(fns.ptr[fi].decl)
@@ -281,14 +283,16 @@ lower_inst=(lf:LFnWord f:LFnWord):>void=>$unsafe {
             dx_ident_sse2_id=intern("__dx_ident_len16_sse2")
             lx_space_len16_id=intern("__lx_space_len16")
             dx_space_len16_id=intern("__dx_space_len16")
+            lx_str_span16_id=intern("__lx_str_span16")
+            dx_str_span16_id=intern("__dx_str_span16")
         }
         let decl=LFnWord(fns.ptr[f].decl)
         let dname=LFnWord(nodes.ptr[decl].name)
-        if dname =? lx_ident_len16_id or dname =? dx_ident_len16_id or dname =? lx_ident_sse2_id or dname =? dx_ident_sse2_id or dname =? lx_space_len16_id or dname =? dx_space_len16_id {
+        if dname =? lx_ident_len16_id or dname =? dx_ident_len16_id or dname =? lx_ident_sse2_id or dname =? dx_ident_sse2_id or dname =? lx_space_len16_id or dname =? dx_space_len16_id or ((dname =? lx_str_span16_id or dname =? dx_str_span16_id) and ident_simd_ro_sz >=? 176) {
             let sf=pos_file(nodes.ptr[decl].pos)
-            let is_lx=dname =? lx_ident_len16_id or dname =? lx_ident_sse2_id or dname =? lx_space_len16_id
-            let want=if is_lx {"lexer_scan.dewy"} else {"dewy_lexer.dewy"}
-            let want_slash=if is_lx {"/lexer_scan.dewy"} else {"/dewy_lexer.dewy"}
+            let is_lx=dname =? lx_ident_len16_id or dname =? lx_ident_sse2_id or dname =? lx_space_len16_id or dname =? lx_str_span16_id
+            let want=if is_lx {"lexer_scan.dewy"} else if dname =? dx_str_span16_id {"dewy_lex.dewy"} else {"dewy_lexer.dewy"}
+            let want_slash=if is_lx {"/lexer_scan.dewy"} else if dname =? dx_str_span16_id {"/dewy_lex.dewy"} else {"/dewy_lexer.dewy"}
             if sf >=? 0 and sf <? files.length and (files.ptr[sf].path.endswith(want_slash) or files.ptr[sf].path =? want) {
                 ir.raw_mem = true;
                 let tbl=e_daddr(ident_simd_ro_off)
@@ -299,7 +303,7 @@ lower_inst=(lf:LFnWord f:LFnWord):>void=>$unsafe {
                     e_ret(result);
                     return
                 }
-                let mode:LFnWord=if dname =? lx_ident_len16_id {5} else if dname =? dx_ident_len16_id {4} else {6}
+                let mode:LFnWord=if dname =? lx_ident_len16_id {5} else if dname =? dx_ident_len16_id {4} else if dname =? lx_str_span16_id or dname =? dx_str_span16_id {7} else {6}
                 if (mode =? 4 or mode =? 5) and want_cpu_flag and ident_simd_ro_sz >=? 128 {
                     let sse2_fn=lf_find_fn_by_name(if is_lx {lx_ident_sse2_id} else {dx_ident_sse2_id} want want_slash)
                     if sse2_fn >=? 0 {

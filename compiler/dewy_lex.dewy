@@ -291,6 +291,18 @@ dx_interpolation_end=(@lx:DewyLexer p:ptr<uint8> start:int64 stop:int64 nesting:
 
 # Skip a quoted lexeme, including nested quoted strings inside interpolation: the offset
 # past it, or -1
+# Private bounded 16-byte double-quoted string-body scanner ('"', '\\', '{'); lowered on x86-64 to findbyte(7).
+__dx_str_span16=(p:ptr<uint8> s:int64):>int64=>$unsafe {
+    let n:DxScanWord=0
+    let b=p + DxScanWord(s)
+    loop n <? 16 {
+        let c=b[n]
+        if c =? b'"' or c =? b'\\' or c =? b'\{' {break}
+        n+=1
+    }
+    int64(n)
+}
+
 dx_quote_end=(@lx:DewyLexer p:ptr<uint8> start:int64 stop:int64 nesting:int64 raw:bool incomplete:bool):>int64=>$unsafe {
     if nesting >=? 256 {
         if incomplete {return -1}
@@ -305,6 +317,14 @@ dx_quote_end=(@lx:DewyLexer p:ptr<uint8> start:int64 stop:int64 nesting:int64 ra
     # (a byte literal, `b'..'` or `b".."`, holds bytes, not text: its `{` never interpolates)
     let bytes_literal=start >? 0 and p[start - 1] =? b'b' and (start <? 2 or not dx_ident_part(p[start - 2]))
     loop i <? st {
+        if quote =? b'"' {
+            loop i + 16 <=? st {
+                let sp=DxScanWord(__dx_str_span16(p int64(i)))
+                i+=sp
+                if sp <? 16 {break}
+            }
+            if i >=? st {break}
+        }
         let c=p[i]
         if not raw and c =? b'\\' {
             i+=2

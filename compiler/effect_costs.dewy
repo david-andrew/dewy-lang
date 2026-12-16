@@ -202,6 +202,14 @@ effect_loop_bound_push=(sym:EffectCostsWord lo:EffectCostsWord hi:EffectCostsWor
     ec_lb_hi.ptr[ec_lb_n]=hi
     ec_lb_n += 1
 }
+effect_loop_bound_push_bump=(sym:EffectCostsWord lo:EffectCostsWord hi:EffectCostsWord):>void=>$unsafe {
+    effect_loop_bound_push(sym lo hi)
+    ec_memo_bump()
+}
+effect_loop_bound_kill=(sym:EffectCostsWord):>void=>$unsafe {
+    effect_loop_bound_push(sym 1 0)
+    ec_memo_bump()
+}
 effect_const_i64=(n:EffectCostsWord depth:EffectCostsWord=0):>[bool EffectCostsWord]=>$unsafe {
     if n <=? 0 or depth >? 4 {return [false 0]}
     let nd=nodes.ptr + n
@@ -331,7 +339,10 @@ ec_eval_bound_uncached=(n:EffectCostsWord depth:EffectCostsWord):>[bool EffectCo
             let i=ec_lb_n
             loop i >? 0 {
                 i -= 1
-                if ec_lb_sym.ptr[i] =? sym {return [true ec_lb_lo.ptr[i] ec_lb_hi.ptr[i]]}
+                if ec_lb_sym.ptr[i] =? sym {
+                    if ec_lb_lo.ptr[i] >? ec_lb_hi.ptr[i] {break}
+                    return [true ec_lb_lo.ptr[i] ec_lb_hi.ptr[i]]
+                }
             }
             let [ok lt_lo lt_hi]=ec_type_bound(EffectCostsWord(locals.ptr[sym].type))
             if ok {return [true lt_lo lt_hi]}

@@ -133,6 +133,15 @@ lx_string=(raw:bool):>void=>$unsafe {
             if depth >? 0 {lx_err(s "unterminated string: a `\{` in it starts an interpolation that does not end (for a brace in the text, write \{\{ or \}\})")}
             lx_err(s "this text has no closing quote: it starts here, and a `\"` ends it")
         }
+        if depth =? 0 and q =? 34 {
+            let n:LexScanWord=lx_n
+            loop i + 16 <=? n {
+                let sp=__lx_str_span16(p i)
+                i += sp
+                if sp <? 16 {break}
+            }
+            if i >=? n {continue}
+        }
         let c=p[i]
         if depth =? 0 {
             if c =? 92 and not raw {
@@ -279,8 +288,8 @@ const LX_LEN_MASK:array<uint64 length=16>=[
     0 0xFF 0xFFFF 0xFFFFFF 0xFFFFFFFF 0xFFFFFFFFFF 0xFFFFFFFFFFFF 0xFFFFFFFFFFFFFF \
     0xFFFFFFFFFFFFFFFF 0 0 0 0 0 0 0
 ]
-# 16-byte aligned SSE2 + AVX/SSE4.2 (vpcmpistri ranges at +96/+112) constants for __lx_ident_len16.
-const LX_IDENT_SIMD:array<uint64 length=16>=[
+# 16-byte aligned SSE2 + AVX/SSE4.2 (vpcmpistri ranges at +96/+112; string stops at +128/+144/+160).
+const LX_IDENT_SIMD:array<uint64 length=22>=[
     0x5050505050505050 0x5050505050505050 \
     0x8989898989898989 0x8989898989898989 \
     0x2020202020202020 0x2020202020202020 \
@@ -288,7 +297,10 @@ const LX_IDENT_SIMD:array<uint64 length=16>=[
     0x9999999999999999 0x9999999999999999 \
     0x5F5F5F5F5F5F5F5F 0x5F5F5F5F5F5F5F5F \
     0x7A615F5F5A413930 0 \
-    0x7A615F5F5A413930 0x000000000000FF80
+    0x7A615F5F5A413930 0x000000000000FF80 \
+    0x2222222222222222 0x2222222222222222 \
+    0x5C5C5C5C5C5C5C5C 0x5C5C5C5C5C5C5C5C \
+    0x7B7B7B7B7B7B7B7B 0x7B7B7B7B7B7B7B7B
 ]
 
 # Private bounded 16-byte identifier scanner ([A-Za-z0-9_] or >= 0x80); lowered on x86-64 to findbyte(5).
@@ -311,6 +323,18 @@ __lx_space_len16=(p:ptr<uint8> s:LexScanWord):>LexScanWord=>$unsafe {
     if LX_IDENT_SIMD[0] =? 0 {return 0}
     let n:LexScanWord=0
     loop n <? 16 and p[s + n] =? 32 {n += 1}
+    n
+}
+
+# Private bounded 16-byte double-quoted string-body scanner ('"', '\\', '{'); lowered on x86-64 to findbyte(7).
+__lx_str_span16=(p:ptr<uint8> s:LexScanWord):>LexScanWord=>$unsafe {
+    if LX_IDENT_SIMD[0] =? 0 {return 0}
+    let n:LexScanWord=0
+    loop n <? 16 {
+        let c=p[s + n]
+        if c =? 34 or c =? 92 or c =? 123 {break}
+        n += 1
+    }
     n
 }
 
