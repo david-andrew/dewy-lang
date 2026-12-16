@@ -186,7 +186,16 @@ __tx_word_at = (r: mut __TextIn, number: bool):
     if r.json and a < n and s[a] == '"':
         # (a field's name, an enum's variant or a map's number key, in quotes)
         e = a + 1
-        loop e < n and s[e] != '"': e += 1
+        loop e < n and s[e] != '"':
+            if s[e] == '\\' or s[e] < u8(32):
+                # Keep the allocation-free span for plain names. Validate an
+                # escaped name like any JSON string, including escaped quotes.
+                name = ""
+                __read(r, name)
+                r.n0 = a + 1
+                r.n1 = max(r.n0, r.i - 1)
+                return
+            e += 1
         r.n0 = a + 1
         r.n1 = e
         if e < n: e += 1
@@ -456,13 +465,17 @@ __read = (r: mut __TextIn, x: mut str):
     loop r.i < len(r.s) and r.s[r.i] != '"':
         c = r.s[r.i]
         r.i += 1
+        if r.json and (c < u8(32) or c == '\\' and r.i == len(r.s)):
+            r.i -= 1
+            __tx_fail(r, __json_string_error(r.s, r.i))
+            return
         if c == '\\' and r.i < len(r.s):
             e = r.s[r.i]
             r.i += 1
             if e == 'n': c = '\n'
             else if e == 't': c = '\t'
             else if e == 'r': c = '\r'
-            else if e == '0': c = 0
+            else if not r.json and e == '0': c = 0
             else if r.json and e == 'b': c = u8(8)
             else if r.json and e == 'f': c = u8(12)
             else if e == 'u':
@@ -488,7 +501,11 @@ __read = (r: mut __TextIn, x: mut str):
                     loop b in bytes(chr(cp)): buf.push(b)
                     continue
                 c = e
-            else: c = e
+            else if not r.json or e == '"' or e == '\\' or e == '/': c = e
+            else:
+                r.i -= 2
+                __tx_fail(r, __json_string_error(r.s, r.i))
+                return
         buf.push(c)
     if not __tx_eat(r, '"'): __tx_fail(r, "this string has no closing quote")
     x = __buf_finish_val(buf)

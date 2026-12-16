@@ -5133,8 +5133,11 @@ declared defaults (`none` for an optional field) and unknown fields are skipped.
 A field named twice in one object, a missing, leading or trailing comma, and a `\u`
 escape with fewer than four hex digits or an unpaired surrogate are errors here
 and in `parse_json`. Both readers decode `\b` and `\f` as backspace and form feed.
-A missing field
-without a default is a `TextError` naming it:
+Inside a quoted string or key, both readers reject unknown escapes such as
+`\q` and `\0` and raw control characters U+0000 through U+001F. Write a tab
+as `\t` and a null character as `\u0000`. The error names the escape or control
+character and gives the line and column of the backslash or raw character.
+A missing field without a default is a `TextError` naming it:
 
 ```dewy
 Settings:type = [player:uint64 volume:float64=0.5 fullscreen:bool=false]
@@ -5165,6 +5168,7 @@ the contract is a `TextError` naming where it is, as in
 
 `parse_json(text)` and `json_value(value)` instead produce the dynamic `Json`
 tree, whose numbers are `float64`; conversion to that tree can round large integers.
+If parsing fails, `parse_json` returns a `JsonError` with a message, line and column.
 Use `from_json<T>` directly for typed settings or save data. Embedded `Json` values
 write their JSON contents. The inherited non-finite float spellings (`NaN` and
 `Infinity`) are also supported, though they are outside standard JSON.

@@ -19,7 +19,7 @@ struct __JsonReader:
 parse_json = (s: str) -> Json | JsonError:
     r = __JsonReader(s)
     v = __json_value(r, 0)
-    __json_space(r)
+    if r.err == "": __json_space(r)
     if r.err == "" and r.i < len(s): r.err = "more after the end of the value"
     if r.err != "":
         line = 1
@@ -72,6 +72,7 @@ __json_value = (r: mut __JsonReader, depth: int) -> Json:
             if r.i >= len(r.s) or r.s[r.i] != ':': return __json_fail(r, "':' was expected after a field name")
             r.i += 1
             values.push(__json_value(r, depth + 1))
+            if r.err != "": return Json.null_
             __json_space(r)
             if r.i < len(r.s) and r.s[r.i] == ',': r.i += 1
             else if r.i < len(r.s) and r.s[r.i] == '}':
@@ -88,6 +89,7 @@ __json_value = (r: mut __JsonReader, depth: int) -> Json:
             return Json.list(items)
         loop r.err == "":
             items.push(__json_value(r, depth + 1))
+            if r.err != "": return Json.null_
             __json_space(r)
             if r.i < len(r.s) and r.s[r.i] == ',': r.i += 1
             else if r.i < len(r.s) and r.s[r.i] == ']':
@@ -155,6 +157,19 @@ __utf8_push = (b: mut u8[], cp: int):
         b.push(u8(0x80 | ((cp >> 6) & 0x3F)))
         b.push(u8(0x80 | (cp & 0x3F)))
 
+# Both readers point at the raw control or the backslash starting a bad escape.
+# Show a whole UTF-8 character and never put a control byte into the diagnostic.
+__json_string_error = (s: str, at: int) -> str:
+    i = at
+    if s[i] == '\\': i += 1
+    if i == len(s): return "unfinished JSON escape '\\' at the end of the input"
+    if s[i] < u8(32):
+        hex: u8[]
+        __fmt_hex(hex, u64(s[i]), 4, true)
+        return "unescaped control character U+{str_from_bytes(hex)} in JSON string"
+    stop = i + __utf8_scalar_len(data(s) + i, len(s) - i)
+    "unknown JSON escape '{s[at..stop)}'"
+
 # (at the opening quote)
 __json_string = (r: mut __JsonReader) -> str:
     r.i += 1
@@ -166,10 +181,13 @@ __json_string = (r: mut __JsonReader) -> str:
         c = r.s[r.i]
         r.i += 1
         if c == '"': break
+        if c < u8(32) or c == '\\' and r.i == len(r.s):
+            r.i -= 1
+            __json_fail(r, __json_string_error(r.s, r.i))
+            return ""
         if c != '\\':
             b.push(c)
             continue
-        if r.i >= len(r.s): continue
         e = r.s[r.i]
         r.i += 1
         if e == 'n': b.push('\n')
@@ -194,7 +212,11 @@ __json_string = (r: mut __JsonReader) -> str:
                     return ""
                 cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00)
             __utf8_push(b, cp)
-        else: b.push(e)
+        else if e == '"' or e == '\\' or e == '/': b.push(e)
+        else:
+            r.i -= 2
+            __json_fail(r, __json_string_error(r.s, r.i))
+            return ""
     str_from_bytes(b)
 
 # ---------------- reading ----------------

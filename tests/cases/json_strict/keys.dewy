@@ -1,0 +1,23 @@
+# quick
+Settings:type = [items:array<string>=[]]
+reject = (input:string line:int64 col:int64) => {
+    let j = parse_json(input)
+    $runtime_assert(j is? JsonError)
+    $runtime_assert(j.line =? line and j.column =? col)
+    let t = from_json<Settings>(input)
+    $runtime_assert(t is? TextError)
+    $runtime_assert(t.line =? line and t.column =? col)
+    printl(j.message)
+    printl(t.message)
+}
+main = () => {
+    reject(r'{"k\q":1}' 1 4)
+    reject("\{\"k\t\":1\}" 1 4)
+    reject(r'{"extra":{"x":"\z"}}' 1 16)
+    reject("\{\"items\":[\"ok\",\n \"a\n  b\"]\}" 2 4)
+    reject(r'{"items":["ok","\v"]}' 1 17)
+    let key = from_json<dict<string int>>(r'{"k\q":1}')
+    $runtime_assert(key is? TextError and key.column =? 4)
+    let good = from_json<Settings>(r'{"a\"b":0,"items":["\t"]}')
+    $runtime_assert(good is? Settings and good.items =? ["\t"])
+}

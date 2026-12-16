@@ -220,10 +220,8 @@ def test_core_json_scanning(compiler, tmp_path, target, release):
         for ascii_only in (False, True):
             inputs.append(json.dumps(value, ensure_ascii=ascii_only))
             expected.append(value)
-    # Existing permissive unknown escapes and raw controls still use the same
-    # decoder after a plain prefix. Do not silently tighten parsing in a speedup.
-    inputs += ['"plain\\qtail"', '"raw\tcontrol"', '"prefix\\uD83D\\uDE42"']
-    expected += ['plainqtail', 'raw\tcontrol', 'prefix🙂']
+    inputs.append('"prefix\\uD83D\\uDE42"')
+    expected.append('prefix🙂')
 
     def quote(text):
         return json.dumps(text, ensure_ascii=False).replace('{', r'\{').replace('}', r'\}')
@@ -239,7 +237,9 @@ def test_core_json_scanning(compiler, tmp_path, target, release):
               ('falsex', 'more after the end of the value', 1, 6),
               ('"', 'the text has no closing \'"\'', 1, 2),
               ('"plain', 'the text has no closing \'"\'', 1, 7),
-              ('"plain\\', 'the text has no closing \'"\'', 1, 8),
+              ('"plain\\', "unfinished JSON escape '\\' at the end of the input", 1, 7),
+              ('"plain\\qtail"', "unknown JSON escape '\\q'", 1, 7),
+              ('"raw\tcontrol"', 'unescaped control character U+0009 in JSON string', 1, 5),
               ('"prefix\\u12x4"', '\\u needs four hex digits', 1, 12),
               ('\n  "abc', 'the text has no closing \'"\'', 2, 7)]
     body += ['let bad=[' + ' '.join(quote(x[0]) for x in errors) + ']',

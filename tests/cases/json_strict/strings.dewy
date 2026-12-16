@@ -1,0 +1,28 @@
+# quick
+reject = (input:string line:int64 col:int64 message:string) => {
+    let j = parse_json(input)
+    $runtime_assert(j is? JsonError)
+    $runtime_assert(j.line =? line and j.column =? col and j.message =? message)
+    let t = from_json<string>(input)
+    $runtime_assert(t is? TextError)
+    $runtime_assert(t.line =? line and t.column =? col and t.message =? message)
+}
+main = () => {
+    reject(r'"ab\q"' 1 4 r"unknown JSON escape '\q'")
+    reject(r'"\0"' 1 2 r"unknown JSON escape '\0'")
+    reject(r'"\x41"' 1 2 r"unknown JSON escape '\x'")
+    reject(r'"\🙂"' 1 2 r"unknown JSON escape '\🙂'")
+    reject("\n  \"ab\\" 2 6 r"unfinished JSON escape '\' at the end of the input")
+    reject("\"a\n  b\"" 1 3 "unescaped control character U+000A in JSON string")
+    reject("\"a\0b\"" 1 3 "unescaped control character U+0000 in JSON string")
+    reject("\"a\u{1f}b\"" 1 3 "unescaped control character U+001F in JSON string")
+    let raw = r'"\\\"\/\b\f\n\r\t\u0000\u001f"'
+    let valid = "\\\"/\b\f\n\r\t\0\u{1f}"
+    $runtime_assert(from_json<string>(raw) =? valid)
+    let j = parse_json(raw)
+    $runtime_assert(j isnt? JsonError)
+    $runtime_assert(to_json(j) =? to_json(valid))
+    $runtime_assert(from_text<string>(r'"\0\q"') =? "\0q")
+    $runtime_assert(from_text<string>("\"a\tb\"") =? "a\tb")
+    printl"ok"
+}

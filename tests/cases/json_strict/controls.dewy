@@ -1,0 +1,24 @@
+# quick
+# Every control must be escaped, including after a valid escape. The writer
+# must make each one readable again without disturbing the next character.
+main = () => {
+    loop i in [0..32) {
+        let c = chr(i)
+        let raw = "\"\\t{c}x\""
+        let j = parse_json(raw)
+        let t = from_json<string>(raw)
+        $runtime_assert(j is? JsonError and j.line =? 1 and j.column =? 4)
+        $runtime_assert(t is? TextError and t.line =? 1 and t.column =? 4)
+        $runtime_assert(j.message =? t.message)
+        let text = "\t{c}x"
+        let encoded = to_json(text)
+        $runtime_assert(from_json<string>(encoded) =? text)
+        let read = parse_json(encoded)
+        $runtime_assert(read isnt? JsonError and to_json(read) =? encoded)
+    }
+    # Space and DEL lie outside the forbidden range.
+    let allowed = "\" \u{7f}\""
+    $runtime_assert(from_json<string>(allowed) =? " \u{7f}")
+    $runtime_assert(parse_json(allowed) isnt? JsonError)
+    printl"ok"
+}
