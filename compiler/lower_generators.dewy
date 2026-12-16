@@ -519,6 +519,7 @@ GenAction:type=[
 # 10: FOR_CHECK(for_node, next_s=body_s, alt_s=after_s)
 # 11: FOR_STEP(for_node, next_s=check_s)
 GenState:type=[
+    entry:int64=-1
     actions:array<GenAction>=[]
     term:int64=0
     node:int64=0
@@ -541,14 +542,32 @@ GenSmLoop:type=[
 
 GenBuilder:type=[
     states:array<GenState>=[]
+    order:array<int64>=[]
+    entries:array<int64>=[]
     scopes:array<GenSmScope>=[]
     sm_loops:array<GenSmLoop>=[]
     lay:GenLayout=GenLayout()
 ]
 
-sm_new_state=(@b:GenBuilder):>int64=>{
+# Reserve forward labels for joins, loop exits and steps. Place them after
+# their predecessors so only loop backedges need to re-enter dispatch.
+sm_reserve=(@b:GenBuilder):>int64=>{
     b.states.push(GenState[])
     b.states.length - 1
+}
+
+sm_new_state=(@b:GenBuilder):>int64=>{
+    let i=sm_reserve(@b)
+    b.order.push(i)
+    i
+}
+
+# Only fresh entry, resumes and loop headers need a dispatch index.
+sm_entry=(@b:GenBuilder):>int64=>{
+    let i=sm_new_state(@b)
+    b.states[i].entry=b.entries.length
+    b.entries.push(i)
+    i
 }
 
 sm_push_scope=(@b:GenBuilder):>void=>{
@@ -648,14 +667,14 @@ sm_compile_stmt=(@b:GenBuilder cur_s0:int64 s:LGnWord):>int64=>$unsafe {
         if ak =? 'yield_' {
             let yaux=LGnWord(nodes.ptr[a].aux)
             if yaux =? 0 {
-                let nxt=sm_new_state(@b)
+                let nxt=sm_entry(@b)
                 b.states[cur_s].term=3
                 b.states[cur_s].node=LGnWord(nodes.ptr[a].a)
                 b.states[cur_s].next_s=nxt
                 return nxt
             }
             if yaux =? 1 {
-                let pull_s=sm_new_state(@b)
+                let pull_s=sm_entry(@b)
                 let after_s=sm_new_state(@b)
                 b.states[cur_s].term=5
                 b.states[cur_s].node=a
@@ -709,9 +728,9 @@ sm_compile_stmt=(@b:GenBuilder cur_s0:int64 s:LGnWord):>int64=>$unsafe {
             return cur_s
         }
         let then_s=sm_new_state(@b)
-        let join_s=sm_new_state(@b)
+        let join_s=sm_reserve(@b)
         let has_else=nodes.ptr[s].c not=? 0
-        let else_s=if has_else {sm_new_state(@b)} else {join_s}
+        let else_s=if has_else {sm_reserve(@b)} else {join_s}
         b.states[cur_s].term=2
         b.states[cur_s].node=LGnWord(nodes.ptr[s].a)
         b.states[cur_s].next_s=then_s
@@ -721,14 +740,17 @@ sm_compile_stmt=(@b:GenBuilder cur_s0:int64 s:LGnWord):>int64=>$unsafe {
             b.states[then_end].term=1
             b.states[then_end].next_s=join_s
         }
+        let else_end=join_s
         if has_else {
-            let else_end=sm_compile_stmt(@b else_s LGnWord(nodes.ptr[s].c))
+            b.order.push(else_s)
+            else_end=sm_compile_stmt(@b else_s LGnWord(nodes.ptr[s].c))
             if else_end >=? 0 {
                 b.states[else_end].term=1
                 b.states[else_end].next_s=join_s
             }
-            if then_end <? 0 and else_end <? 0 {return -1}
         }
+        b.order.push(join_s)
+        if then_end <? 0 and else_end <? 0 {return -1}
         return join_s
     }
 
@@ -738,9 +760,9 @@ sm_compile_stmt=(@b:GenBuilder cur_s0:int64 s:LGnWord):>int64=>$unsafe {
             return cur_s
         }
         let then_s=sm_new_state(@b)
-        let join_s=sm_new_state(@b)
+        let join_s=sm_reserve(@b)
         let has_else=nodes.ptr[s].c not=? 0
-        let else_s=if has_else {sm_new_state(@b)} else {join_s}
+        let else_s=if has_else {sm_reserve(@b)} else {join_s}
         b.states[cur_s].term=7
         b.states[cur_s].node=s
         b.states[cur_s].next_s=then_s
@@ -755,14 +777,17 @@ sm_compile_stmt=(@b:GenBuilder cur_s0:int64 s:LGnWord):>int64=>$unsafe {
             b.states[then_end].term=1
             b.states[then_end].next_s=join_s
         }
+        let else_end=join_s
         if has_else {
-            let else_end=sm_compile_stmt(@b else_s LGnWord(nodes.ptr[s].c))
+            b.order.push(else_s)
+            else_end=sm_compile_stmt(@b else_s LGnWord(nodes.ptr[s].c))
             if else_end >=? 0 {
                 b.states[else_end].term=1
                 b.states[else_end].next_s=join_s
             }
-            if then_end <? 0 and else_end <? 0 {return -1}
         }
+        b.order.push(join_s)
+        if then_end <? 0 and else_end <? 0 {return -1}
         return join_s
     }
 
@@ -771,9 +796,9 @@ sm_compile_stmt=(@b:GenBuilder cur_s0:int64 s:LGnWord):>int64=>$unsafe {
             b.states[cur_s].actions.push(GenAction[kind=0 node=s])
             return cur_s
         }
-        let cond_s=sm_new_state(@b)
+        let cond_s=sm_entry(@b)
         let body_s=sm_new_state(@b)
-        let after_s=sm_new_state(@b)
+        let after_s=sm_reserve(@b)
         b.states[cur_s].term=1
         b.states[cur_s].next_s=cond_s
         if nodes.ptr[s].aux =? 1 {
@@ -802,6 +827,7 @@ sm_compile_stmt=(@b:GenBuilder cur_s0:int64 s:LGnWord):>int64=>$unsafe {
             b.states[body_end].term=1
             b.states[body_end].next_s=cond_s
         }
+        b.order.push(after_s)
         return after_s
     }
 
@@ -810,10 +836,10 @@ sm_compile_stmt=(@b:GenBuilder cur_s0:int64 s:LGnWord):>int64=>$unsafe {
             b.states[cur_s].actions.push(GenAction[kind=0 node=s])
             return cur_s
         }
-        let check_s=sm_new_state(@b)
+        let check_s=sm_entry(@b)
         let body_s=sm_new_state(@b)
-        let step_s=sm_new_state(@b)
-        let after_s=sm_new_state(@b)
+        let step_s=sm_reserve(@b)
+        let after_s=sm_reserve(@b)
         b.states[cur_s].term=9
         b.states[cur_s].node=s
         b.states[cur_s].next_s=check_s
@@ -845,6 +871,8 @@ sm_compile_stmt=(@b:GenBuilder cur_s0:int64 s:LGnWord):>int64=>$unsafe {
             b.states[body_end].term=1
             b.states[body_end].next_s=step_s
         }
+        b.order.push(step_s)
+        b.order.push(after_s)
         # On exit of a for_ loop with a managed snapshot, drop the snapshot!
         let fs=b.lay.for_slots[s]
         if fs.snap_live_off >=? 0 {
@@ -873,9 +901,9 @@ sm_compile_stmt=(@b:GenBuilder cur_s0:int64 s:LGnWord):>int64=>$unsafe {
 
 sm_compile_match=(@b:GenBuilder cur_s:int64 m:LGnWord):>int64=>$unsafe {
     let na=nkids(m)
-    let join_s=sm_new_state(@b)
+    let join_s=sm_reserve(@b)
     let arm_states:array<int64>=[]
-    loop i in [0..na) {arm_states.push(sm_new_state(@b))}
+    loop i in [0..na) {arm_states.push(sm_reserve(@b))}
     b.states[cur_s].term=8
     b.states[cur_s].node=m
     b.states[cur_s].arm_states=arm_states
@@ -884,6 +912,7 @@ sm_compile_match=(@b:GenBuilder cur_s:int64 m:LGnWord):>int64=>$unsafe {
     let any_open=false
     loop i in [0..na) {
         let arm=kid(m i)
+        b.order.push(arm_states[i])
         sm_push_scope(@b)
         if hidden >? 0 and b.lay.live_offs.has(hidden) {b.scopes[b.scopes.length - 1].locals_.push(hidden)}
         let end_s=sm_compile_stmt(@b arm_states[i] LGnWord(nodes.ptr[arm].b))
@@ -895,6 +924,7 @@ sm_compile_match=(@b:GenBuilder cur_s:int64 m:LGnWord):>int64=>$unsafe {
             any_open=true
         }
     }
+    b.order.push(join_s)
     if not any_open {return -1}
     join_s
 }
@@ -1119,8 +1149,15 @@ gen_emit_for_init=(s:LGnWord lay:GenLayout):>void=>$unsafe {
     stmt_end();
 }
 
-# Emit FOR_CHECK: branch to body_s if more items (binding loop variables), else to after_s.
-gen_emit_for_check=(s:LGnWord lay:GenLayout body_s:int64 after_s:int64 dispatch_lvl:int64):>void=>$unsafe {
+# A backedge selects the loop header locally. The frame holds only the
+# continuation to use on the next call, written at a suspension.
+gen_restart=(entry:int64 selector:int64 dispatch_lvl:int64):>void=>{
+    e_mov(selector e_iconst(entry));
+    br_to(dispatch_lvl);
+}
+
+# Emit FOR_CHECK: branch to the body after binding loop variables, or exit.
+gen_emit_for_check=(s:LGnWord lay:GenLayout body_lvl:int64 after_lvl:int64 check_entry:int64 selector:int64 dispatch_lvl:int64):>void=>$unsafe {
     let fs=lay.for_slots[s]
     let aux=fs.aux
     if aux =? 0 or aux =? 4 {
@@ -1141,16 +1178,14 @@ gen_emit_for_check=(s:LGnWord lay:GenLayout body_s:int64 after_s:int64 dispatch_
                 e_mov(done math_compare((if inclusive {'lt'} else {'le'}) ctr endv));
                 endc();
                 iff(done);
-                e_store(env_v lay.state_off e_iconst(after_s) 8);
-                br_to(dispatch_lvl);
+                br_to(after_lvl);
                 endc();
             }
             retain(ctr T_MATH_INT);
             if is_shared(l) {new_cell(l);}
             write_place(local_place(l true) T_MATH_INT ctr);
             if lay.live_offs.has(l) {e_store(env_v lay.live_offs[l] e_iconst(1) 1);}
-            e_store(env_v lay.state_off e_iconst(body_s) 8);
-            br_to(dispatch_lvl);
+            br_to(body_lvl);
             return
         }
         let signed=types.ptr[lt].sign
@@ -1164,22 +1199,19 @@ gen_emit_for_check=(s:LGnWord lay:GenLayout body_s:int64 after_s:int64 dispatch_
             done=e_bin(cmp VI ctr endv)
         }
         iff(done);
-        e_store(env_v lay.state_off e_iconst(after_s) 8);
-        br_to(dispatch_lvl);
+        br_to(after_lvl);
         endc();
         if is_shared(l) {new_cell(l);}
         write_place(local_place(l true) lt ctr);
         if lay.live_offs.has(l) {e_store(env_v lay.live_offs[l] e_iconst(1) 1);}
-        e_store(env_v lay.state_off e_iconst(body_s) 8);
-        br_to(dispatch_lvl);
+        br_to(body_lvl);
         return
     }
     if aux =? 1 or aux =? 2 or aux =? 3 {
         let idx=e_load(VI env_v fs.idx_off 8)
         let len_v=e_load(VI env_v fs.len_off 8)
         iff(e_bin('ges' VI idx len_v));
-        e_store(env_v lay.state_off e_iconst(after_s) 8);
-        br_to(dispatch_lvl);
+        br_to(after_lvl);
         endc();
         let idx_l=LGnWord(nodes.ptr[s].c)
         if idx_l >? 0 {
@@ -1196,7 +1228,7 @@ gen_emit_for_check=(s:LGnWord lay:GenLayout body_s:int64 after_s:int64 dispatch_
                 iff(e_bin('ltu' VI idx arr_len(gone)));
                 iff(e_load(VI e_bin('add' VI e_addi(gone 24) idx) 0 1));
                 e_store(env_v fs.idx_off e_addi(idx 1) 8);
-                br_to(dispatch_lvl);
+                gen_restart(check_entry selector dispatch_lvl)
                 endc();
                 endc();
             }
@@ -1218,8 +1250,7 @@ gen_emit_for_check=(s:LGnWord lay:GenLayout body_s:int64 after_s:int64 dispatch_
                     e_store(env_v lay.live_offs[l] e_iconst(1) 1);
                 }
             }
-            e_store(env_v lay.state_off e_iconst(body_s) 8);
-            br_to(dispatch_lvl);
+            br_to(body_lvl);
             return
         }
         let el_l=LGnWord(nodes.ptr[s].sym)
@@ -1239,8 +1270,7 @@ gen_emit_for_check=(s:LGnWord lay:GenLayout body_s:int64 after_s:int64 dispatch_
         write_place(local_place(el_l true) et owned_v.v);
         gen_transfer_owner(owned_v et)
         if lay.live_offs.has(el_l) {e_store(env_v lay.live_offs[el_l] e_iconst(1) 1);}
-        e_store(env_v lay.state_off e_iconst(body_s) 8);
-        br_to(dispatch_lvl);
+        br_to(body_lvl);
         return
     }
     if aux =? 5 {
@@ -1258,8 +1288,7 @@ gen_emit_for_check=(s:LGnWord lay:GenLayout body_s:int64 after_s:int64 dispatch_
         stmt_end();
         iff(e_bin('eq' VI has e_iconst(0)));
         if el_sh {gen_emit_drop_local(el_l lay);}
-        e_store(env_v lay.state_off e_iconst(after_s) 8);
-        br_to(dispatch_lvl);
+        br_to(after_lvl);
         endc();
         if lay.live_offs.has(el_l) {e_store(env_v lay.live_offs[el_l] e_iconst(1) 1);}
         let idx_l=LGnWord(nodes.ptr[s].c)
@@ -1270,14 +1299,13 @@ gen_emit_for_check=(s:LGnWord lay:GenLayout body_s:int64 after_s:int64 dispatch_
             write_place(local_place(idx_l true) T_INT next_i);
             if lay.live_offs.has(idx_l) {e_store(env_v lay.live_offs[idx_l] e_iconst(1) 1);}
         }
-        e_store(env_v lay.state_off e_iconst(body_s) 8);
-        br_to(dispatch_lvl);
+        br_to(body_lvl);
         return
     }
     fatal(nodes.ptr[s].pos "unsupported loop kind inside lazy generator")
 }
 
-gen_emit_for_step=(s:LGnWord lay:GenLayout check_s:int64 after_s:int64 dispatch_lvl:int64):>void=>$unsafe {
+gen_emit_for_step=(s:LGnWord lay:GenLayout check_entry:int64 after_lvl:int64 selector:int64 dispatch_lvl:int64):>void=>$unsafe {
     let fs=lay.for_slots[s]
     let aux=fs.aux
     if aux =? 0 or aux =? 4 {
@@ -1308,8 +1336,7 @@ gen_emit_for_step=(s:LGnWord lay:GenLayout check_s:int64 after_s:int64 dispatch_
             if aux =? 0 and nodes.ptr[it].b =? 0 {
                 e_call_nr1(rt("__panic") e_daddr(str_data("range exhausted its integer type")) -1);
             } else {
-                e_store(env_v lay.state_off e_iconst(after_s) 8);
-                br_to(dispatch_lvl);
+                br_to(after_lvl);
             }
             endc();
             let next_c=e_bin('add' VI ctr step_v)
@@ -1319,8 +1346,7 @@ gen_emit_for_step=(s:LGnWord lay:GenLayout check_s:int64 after_s:int64 dispatch_
         let next_i=e_bin('add' VI e_load(VI env_v fs.idx_off 8) e_iconst(1))
         e_store(env_v fs.idx_off next_i 8);
     }
-    e_store(env_v lay.state_off e_iconst(check_s) 8);
-    br_to(dispatch_lvl);
+    gen_restart(check_entry selector dispatch_lvl)
 }
 
 gen_alloc_step_locals=(f:LGnWord lay:GenLayout):>void=>$unsafe {
@@ -1380,41 +1406,45 @@ helper_gen_step=(f:LGnWord gen_t:LGnWord):>void=>$unsafe {
 
     # Build the flat state graph from fns[f].body.
     let b=GenBuilder[lay=lay]
-    let start_s=sm_new_state(@b)
+    let start_s=sm_entry(@b)
     sm_push_scope(@b)
     let end_s=sm_compile_stmt(@b start_s LGnWord(fns.ptr[f].body))
     b.scopes.pop();
     if end_s >=? 0 {
         b.states[end_s].term=0
     }
-    let ns=b.states.length
-
-    # Fast exit if generator already finished (state < 0).
-    iff(e_bin('lts' VI e_load(VI frame lay.state_off 8) e_iconst(0)));
+    # One block per state, in lexical execution order. Forward edges
+    # branch out of a block directly. Layout and dispatch take O(states)
+    # time and space per demanded step helper, with O(1) target lookup.
+    let selector=e_load(VI frame lay.state_off 8)
+    iff(e_bin('lts' VI selector e_iconst(0)));
     e_ret(e_iconst(0));
     endc();
 
-    # Dispatch loop:
-    # blk (done_lvl) -> lop (dispatch_lvl) -> brtable over 0..ns-1
     blk();
     let done_lvl=ctl
     lop();
     let dispatch_lvl=ctl
-    blk();
-    let default_lvl=ctl
-    let state_lvls=fill(0 ns)
-    let si=ns - 1
+    let levels=fill(0 b.states.length)
+    let si=b.order.length - 1
     loop si >=? 0 {
         blk();
-        state_lvls[si]=ctl
+        levels[b.order[si]]=ctl
         si -= 1
     }
-    let cur_state=e_load(VI frame lay.state_off 8)
-    let depths:array<int64>=[]
-    loop i in [0..ns) {depths.push(ctl - state_lvls[i])}
-    e_brtable(cur_state depths ctl - default_lvl);
+    # A single yielding loop has just three entries. Test the loop
+    # header first, avoiding a jump table on every rejected element.
+    if b.entries.length <=? 3 {
+        loop j in [1..b.entries.length) {
+            brif_to(e_bin('eq' VI selector e_iconst(j)) levels[b.entries[j]]);
+        }
+    } else {
+        let depths:array<int64>=[]
+        loop i in b.entries {depths.push(ctl - levels[i])}
+        e_brtable(selector depths ctl - done_lvl);
+    }
 
-    loop i in [0..ns) {
+    loop i in b.order {
         endc();
         let st=b.states[i]
         loop act in st.actions {
@@ -1447,21 +1477,18 @@ helper_gen_step=(f:LGnWord gen_t:LGnWord):>void=>$unsafe {
         if term =? 0 {
             br_to(done_lvl);
         } else if term =? 1 {
-            e_store(frame lay.state_off e_iconst(st.next_s) 8);
-            br_to(dispatch_lvl);
+            let target=levels[st.next_s]
+            if target <=? ctl {br_to(target);}
+            else {gen_restart(b.states[st.next_s].entry selector dispatch_lvl)}
         } else if term =? 2 {
             stmt_begin();
             let cv=gen_expr(st.node).v
             stmt_end();
-            iff(cv);
-            e_store(frame lay.state_off e_iconst(st.next_s) 8);
-            els();
-            e_store(frame lay.state_off e_iconst(st.alt_s) 8);
-            endc();
-            br_to(dispatch_lvl);
+            brif_to(cv levels[st.next_s]);
+            br_to(levels[st.alt_s]);
         } else if term =? 3 {
             gen_emit_yield_into(st.node elem_t out_v)
-            e_store(frame lay.state_off e_iconst(st.next_s) 8);
+            e_store(frame lay.state_off e_iconst(b.states[st.next_s].entry) 8);
             e_ret(e_iconst(1));
         } else if term =? 4 {
             gen_emit_yield_into(st.node elem_t out_v)
@@ -1473,8 +1500,9 @@ helper_gen_step=(f:LGnWord gen_t:LGnWord):>void=>$unsafe {
             let cv=gen_owned(LGnWord(nodes.ptr[st.node].a))
             e_store(frame coff cv.v ptr_size);
             stmt_end();
-            e_store(frame lay.state_off e_iconst(st.next_s) 8);
-            br_to(dispatch_lvl);
+            # All yields from this child resume at the same pull.
+            e_store(frame lay.state_off e_iconst(b.states[st.next_s].entry) 8);
+            br_to(levels[st.next_s]);
         } else if term =? 6 {
             let coff=lay.child_offs[st.node]
             let ct=prune(ntype(LGnWord(nodes.ptr[st.node].a)))
@@ -1499,8 +1527,7 @@ helper_gen_step=(f:LGnWord gen_t:LGnWord):>void=>$unsafe {
             }
             e_store(frame coff e_iconst(0) ptr_size);
             release(ch ct);
-            e_store(frame lay.state_off e_iconst(st.next_s) 8);
-            br_to(dispatch_lvl);
+            br_to(levels[st.next_s]);
         } else if term =? 7 {
             let ifn=st.node
             let bl=LGnWord(nodes.ptr[ifn].sym)
@@ -1516,13 +1543,11 @@ helper_gen_step=(f:LGnWord gen_t:LGnWord):>void=>$unsafe {
             write_place(local_place(bl true) inner_t owned_v.v);
             gen_transfer_owner(owned_v inner_t)
             if lay.live_offs.has(bl) {e_store(frame lay.live_offs[bl] e_iconst(1) 1);}
-            e_store(frame lay.state_off e_iconst(st.next_s) 8);
-            els();
-            e_store(frame lay.state_off e_iconst(st.alt_s) 8);
             endc();
             borrow(ov ot);
             stmt_end();
-            br_to(dispatch_lvl);
+            brif_to(has levels[st.next_s]);
+            br_to(levels[st.alt_s]);
         } else if term =? 8 {
             let m=st.node
             let hidden=LGnWord(nodes.ptr[m].sym)
@@ -1533,34 +1558,23 @@ helper_gen_step=(f:LGnWord gen_t:LGnWord):>void=>$unsafe {
             gen_transfer_owner(sv mt)
             if lay.live_offs.has(hidden) {e_store(frame lay.live_offs[hidden] e_iconst(1) 1);}
             stmt_end();
-            e_store(frame lay.state_off e_iconst(st.alt_s) 8);
-            blk();
-            let mend=ctl
             loop ai in [0..nkids(m)) {
                 let arm=kid(m ai)
                 loop ki in [0..nkids(arm)) {
                     let ok=gen_match_test(kid(arm ki) mt local_place(hidden false).v)
-                    iff(ok);
-                    e_store(frame lay.state_off e_iconst(st.arm_states[ai]) 8);
-                    br_to(mend);
-                    endc();
+                    brif_to(ok levels[st.arm_states[ai]]);
                 }
             }
-            endc();
-            br_to(dispatch_lvl);
+            br_to(levels[st.alt_s]);
         } else if term =? 9 {
             gen_emit_for_init(st.node lay)
-            e_store(frame lay.state_off e_iconst(st.next_s) 8);
-            br_to(dispatch_lvl);
+            br_to(levels[st.next_s]);
         } else if term =? 10 {
-            gen_emit_for_check(st.node lay st.next_s st.alt_s dispatch_lvl)
+            gen_emit_for_check(st.node lay levels[st.next_s] levels[st.alt_s] st.entry selector dispatch_lvl)
         } else if term =? 11 {
-            gen_emit_for_step(st.node lay st.next_s st.alt_s dispatch_lvl)
+            gen_emit_for_step(st.node lay b.states[st.next_s].entry levels[st.alt_s] selector dispatch_lvl)
         }
     }
-    # default block:
-    endc();
-    br_to(done_lvl);
     # end lop:
     endc();
     # done_lvl:
