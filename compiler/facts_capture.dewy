@@ -1850,6 +1850,119 @@ fc_order_assume=(order:[int64 int64 int64] @body:FactState):>void=>$unsafe {
     if value <=? 0 {return}
     fact_implication(@body [Tok.ge 0 value 1 order[2]] [Tok.ge 0 value 0 prior])
 }
+# The exact sum of two array fields in a read-only getter. Reconstruct
+# the projections on the evaluated argument, not a later receiver read.
+# Two array lengths fit T_INT. O(1) for a demanded unary integer call.
+fc_pair_sum=(f:CaptureWord receiver:CaptureWord @s:FactState):>CaptureWord=>$unsafe {
+    let body=CaptureWord(fns.ptr[f].body)
+    if receiver <=? 0 or body <=? 0 or nodes.ptr[body].kind not=? 'block' or nkids(body) not=? 1 or fns.ptr[f].params.length not=? 1 or fns.ptr[f].caps.length not=? 0 {return 0}
+    let param=fns.ptr[f].params[0]
+    if param <=? 0 or CaptureWord(locals.ptr[param].flags) & LF_MUTPARAM not=? 0 {return 0}
+    let ret=kid(body 0)
+    if nodes.ptr[ret].kind not=? 'exprstmt' and nodes.ptr[ret].kind not=? 'return_' {return 0}
+    let sum=CaptureWord(nodes.ptr[ret].a)
+    if nodes.ptr[sum].kind =? 'conv' and nodes.ptr[sum].aux =? int32(int64(CV.int_)) and ntype(sum) =? T_MATH_INT {sum=CaptureWord(nodes.ptr[sum].a)}
+    if nodes.ptr[sum].kind not=? 'binary' or nodes.ptr[sum].aux not=? 0 or node_op(nodes.ptr[sum].op_ext) not=? 58 or ntype(sum) not=? T_INT {return 0}
+    let parts:array<int64>=[]
+    loop e in [CaptureWord(nodes.ptr[sum].a) CaptureWord(nodes.ptr[sum].b)] {
+        if nodes.ptr[e].kind not=? 'intrinsic' or nodes.ptr[e].aux not=? int32(int64(IN.len)) or nkids(e) not=? 1 {return 0}
+        let field=kid(e 0)
+        if nodes.ptr[field].kind not=? 'field' or nodes.ptr[field].aux <? 0 or tkind(ntype(field)) not=? 'array' or fc_order_local(CaptureWord(nodes.ptr[field].a)) not=? param {return 0}
+        let v=fact_project(@s receiver CaptureWord(nodes.ptr[field].name) false ntype(field))
+        if v <=? 0 {return 0}
+        let length=fact_project(@s v (-1) false T_INT)
+        if length <=? 0 {return 0}
+        parts.push(length)
+    }
+    fact_new(@s FactBound(0 2*fact_length_max()) FactTerm('plus' parts[0] parts[1] sum T_INT))
+}
+fc_transfer_root=(e:CaptureWord):>CaptureWord=>$unsafe {
+    let root=if nodes.ptr[e].kind =? 'field' and nodes.ptr[e].aux >=? 0 {CaptureWord(nodes.ptr[e].a)} else {e}
+    let l=fc_order_local(root)
+    if l <=? 0 or CaptureWord(locals.ptr[l].owner) not=? fact_owner or CaptureWord(locals.ptr[l].flags) & (LF_ALIAS | LF_CAPTURE | LF_SHARED | LF_CAPTURED | LF_ADDR | LF_BYREF | LF_ELEMALIAS | LF_EXPOSED | LF_SOAELEM) not=? 0 {return 0}
+    l
+}
+fc_transfer_length=(e:CaptureWord @s:FactState):>CaptureWord=>{
+    let a=fact_route_last(@s fact_route(e @s))
+    if a <=? 0 {return 0}
+    fact_project(@s a (-1) false T_INT)
+}
+# A single push of a pop on distinct local arrays or sibling fields
+# conserves their total on every backedge. The condition reads only a
+# length and a local integer. Start with ordinary loop havoc and restore
+# just this sum; while the receiver is short of the guarded position the
+# donor cannot be empty. No other writes, exits or calls are admitted.
+# O(1) shape check, then at most 16 indexed rows of the position.
+fc_transfer_loop=(n:CaptureWord @s:FactState):>bool=>$unsafe {
+    let cond=CaptureWord(nodes.ptr[n].a)
+    if nodes.ptr[cond].kind not=? 'binary' or nodes.ptr[cond].aux not=? 0 or nodes.ptr[n].c not=? 0 {return false}
+    let op=node_op(nodes.ptr[cond].op_ext)
+    if op not=? 71 and op not=? 73 {return false}
+    let body=CaptureWord(nodes.ptr[n].b)
+    if nodes.ptr[body].kind not=? 'block' or nkids(body) not=? 1 or nodes.ptr[kid(body 0)].kind not=? 'exprstmt' {return false}
+    let push=CaptureWord(nodes.ptr[kid(body 0)].a)
+    if nodes.ptr[push].kind not=? 'intrinsic' or nodes.ptr[push].aux not=? int32(int64(IN.push)) or nkids(push) not=? 2 {return false}
+    let pop=kid(push 1)
+    if nodes.ptr[pop].kind =? 'conv' and nodes.ptr[pop].aux =? int32(int64(CV.refinement)) {pop=CaptureWord(nodes.ptr[pop].a)}
+    if nodes.ptr[pop].kind not=? 'intrinsic' or nodes.ptr[pop].aux not=? int32(int64(IN.pop)) or nkids(pop) not=? 1 {return false}
+    let x=kid(push 0)
+    let y=kid(pop 0)
+    if tkind(ntype(x)) not=? 'array' or ntype(x) not=? ntype(y) or ownership_decls.length not=? 0 and ownership_fact_type(ntype(x)) {return false}
+    let u=fc_transfer_root(x)
+    let v=fc_transfer_root(y)
+    if u <=? 0 or v <=? 0 or nodes.ptr[x].kind not=? nodes.ptr[y].kind {return false}
+    if nodes.ptr[x].kind =? 'field' {
+        if u not=? v or nodes.ptr[x].aux =? nodes.ptr[y].aux {return false}
+    } else if u =? v {return false}
+    let len=CaptureWord(nodes.ptr[cond].a)
+    if nodes.ptr[len].kind =? 'conv' and nodes.ptr[len].aux =? int32(int64(CV.int_)) and ntype(len) =? T_MATH_INT {len=CaptureWord(nodes.ptr[len].a)}
+    if nodes.ptr[len].kind not=? 'intrinsic' or nodes.ptr[len].aux not=? int32(int64(IN.len)) or nkids(len) not=? 1 {return false}
+    let z=kid(len 0)
+    let target=if op =? 71 {x} else {y}
+    if nodes.ptr[z].kind not=? nodes.ptr[target].kind or fc_transfer_root(z) not=? fc_transfer_root(target) or nodes.ptr[z].aux not=? nodes.ptr[target].aux {return false}
+    let pos=CaptureWord(nodes.ptr[cond].b)
+    if fc_order_local(pos) <=? 0 or fc_transfer_root(pos) <=? 0 or ntype(pos) not=? T_MATH_INT {return false}
+    let i=fact_binding(s fact_place(pos))
+    if i <? 0 {return false}
+    let p=s.bindings[i].value
+    if p <=? 0 {return false}
+    let ri=fact_difference_head(s p 1)
+    if ri <? 0 {return false}
+    let a=fc_transfer_length(x @s)
+    let b=fc_transfer_length(y @s)
+    if a <=? 0 or b <=? 0 {return false}
+    let total:CaptureWord=0
+    let fuel:CaptureWord=16
+    loop ri >=? 0 and fuel >? 0 {
+        let row=s.differences[ri]
+        ri=fact_difference_next(s ri 1)
+        fuel -= 1
+        if row.limit >? 0 or row.b <=? 0 {continue}
+        let t=fact_terms[row.b]
+        if t.op =? 'plus' and t.type =? T_INT and (t.a =? a and t.b =? b or t.a =? b and t.b =? a) {total=row.b; break}
+    }
+    if total <=? 0 {return false}
+    let head=s
+    fact_changes(n @head n)
+    let left=fc_transfer_length(x @head)
+    let right=fc_transfer_length(y @head)
+    if left <=? 0 or right <=? 0 or left =? a or right =? b or fact_slot(head total) <? 0 {return false}
+    let sum=fact_new(@head FactBound(0 2*fact_length_max()) FactTerm('plus' left right n T_INT))
+    if sum <=? 0 {return false}
+    fact_difference(@head sum total 0 n)
+    fact_difference(@head total sum 0 n)
+    fact_difference(@head p sum 0 n)
+    let done=FactState(live=false)
+    fact_cond_out(cond @head @done true true true);
+    if op =? 71 and head.live {
+        let bound=fact_bound(head right)
+        bound.lo=max(1 bound.lo)
+        fact_set_bound(@head right bound)
+    }
+    fact_loop_body(n @head);
+    s=done
+    true
+}
 fc_loop=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     let k=nodes.ptr[n].kind
     let saved_back_only=ft_set_back_only(false)
@@ -1858,7 +1971,7 @@ fc_loop=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         capture_loop_exhausted[0]=false
     }
     if k =? 'while_' and nodes.ptr[n].aux =? 0 {
-        fact_while(n @s)
+        if not fc_transfer_loop(n @s) {fact_while(n @s)}
         ft_set_back_only(saved_back_only);
         return 0
     }
@@ -4203,6 +4316,10 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
             if value not=? result {return value}
         }
         if not contracted and not lib_sp and fact_speculating =? 0 and result >? 0 and fact_scalar(ntype(n)) and is_int(fact_type(ntype(n))) and not fact_fn_in_lib(f) {
+            if nv =? 1 and ntype(n) =? T_MATH_INT and tkind(ntype(kid(n 0))) =? 'struct_' {
+                let pair=fc_pair_sum(f entry[0] @s)
+                if pair >? 0 {return pair}
+            }
             let idx=fact_result_range(f entry @s)
             if idx >? 0 {
                 let b=fact_bound_ref(@s result)
