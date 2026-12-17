@@ -476,6 +476,29 @@ wit_element_of=(e0:WitWord):>bool=>$unsafe {
     let st=prune(ntype(WitWord(source)))
     tkind(st) =? 'array' or tkind(st) =? 'fixed' or is_nd(st)
 }
+# Whether `p >=? 0` alone makes `w`, the operation with p at operand idx, fit the
+# operands' signed type, given the other operand's bound in s: `1 - p` and `p - b`
+# with b nonnegative do, `p + b` only when b is at most 0; a product does not. (error path only)
+wit_nonnegative_fits=(s:FactState w:WitWord idx:WitWord other_value:WitWord other0:WitWord):>bool=>$unsafe {
+    let other=other0
+    loop other >? 0 and nodes.ptr[other].kind =? 'conv' {other=WitWord(nodes.ptr[other].a)}
+    let lo:int64=0
+    let hi:int64=0
+    if other_value >? 0 and other_value <? fact_terms.length {
+        let b=fact_bound(s other_value)
+        if b.wide {return false}
+        lo=b.lo
+        hi=b.hi
+    } else if other >? 0 and nodes.ptr[other].kind =? 'int_lit' {
+        lo=nodes.ptr[other].ival
+        hi=lo
+    } else {return false}
+    let op=node_op(nodes.ptr[w].op_ext)
+    if op =? int32(58) {return hi <=? 0}    # (`+`)
+    # (`p - b`: at most p, at least 0 - b.hi; `a - p`: at most a, at least a.lo - max)
+    if op =? int32(59) {return if idx =? 0 {lo >=? 0} else {lo >=? -1}}    # (`-`)
+    false
+}
 # Why arithmetic has no known range: a plain parameter (or else local or field)
 # among its operands has no bound here, which the program can state. O(1).
 wit_unsupported=(w:WitWord s:FactState=FactState(live=false) value:WitWord=0):>string=>$unsafe {
@@ -502,6 +525,10 @@ wit_unsupported=(w:WitWord s:FactState=FactState(live=false) value:WitWord=0):>s
                 if wit_operand_bounded(s ov pt) {continue}
                 let name=name_of(WitWord(nodes.ptr[e].name))
                 if WitWord(locals.ptr[l].flags) & (LF_PARAM | LF_MUTPARAM | LF_VALUEPARAM) not=? 0 and is_int(pt) and types.ptr[pt].sign {
+                    # (a result that must fit the operands' type, given s: the parameter's
+                    # type bounds it already, and saying so helps only where `>=? 0` alone
+                    # makes the result fit; any other operation keeps the plain help)
+                    if s.live and not wit_nonnegative_fits(s w idx WitWord(op_vals[1 - idx]) WitWord(operands[1 - idx])) {continue}
                     return "nothing bounds `{name}` here, so this has no known range: check it first, or state it where the parameter is declared, `{name}:{dt(pt)}<(>=? 0)>`"
                 }
                 # (a local the compiler made for the program's expression, an elementwise
