@@ -11,7 +11,8 @@ from p"effects.jo" import (effect_panics_demanded)
 from p"effect_types.dewy" import (PlaceIdentity)
 from p"expr.jo" import (CV IN)
 from p"expression_types.dewy" import (ntype)
-from p"facts.jo" import (FACT_CAP FactProjection FactState fact_owner fact_terms)
+from p"facts_projection_queries.dewy" import (fact_projection_find)
+from p"facts.jo" import (FACT_CLAMPED FACT_CAP FactProjection FactState fact_owner fact_terms)
 from p"facts_compare.dewy" import (fact_add_fits fact_assume fact_compare fact_shortest)
 from p"facts_guards.dewy" import (fact_precond_aborted fact_precond_armed fact_precond_branch_depth fact_precond_collecting fact_precond_exited fact_precond_needed)
 from p"facts_index_writes.dewy" import (fact_constant fact_new fact_set_bound)
@@ -605,6 +606,25 @@ fact_precond_lift_cmp=(n:PrecondWord @s:FactState op0:Tok a0:PrecondWord b0:Prec
     pc_apply_relation(@s op a b 0 n)
     if orig_b not=? b {pc_apply_relation(@s op a orig_b 0 n)}
     true
+}
+
+# For a store into a counted array, 0 <= i < max(0, n) is equivalent
+# to 0 <= i < n. Match the current length to the clamped entry value,
+# never to a count's spelling or to the original length after a write.
+# O(entry terms) indexed projection and bounded difference queries, only
+# while collecting caller obligations for an unproved store.
+fact_precond_lift_store=(n:PrecondWord @s:FactState index:PrecondWord length:PrecondWord lo:PrecondWord):>bool=>{
+    if length <=? 0 or fact_precond_aborted or fact_precond_branch_depth >? 0 or fact_precond_exited {return false}
+    loop e in fact_precond_entries {
+        if e.is_map or e.term.path.length >? 0 {continue}
+        let i=fact_projection_find(s e.val FACT_CLAMPED false)
+        if i <? 0 {continue}
+        let size=s.projections[i].value
+        if size >? 0 and fact_shortest(s length size) =? 0 and fact_shortest(s size length) =? 0 {
+            return fact_precond_lift_index(n @s index e.val lo -1 false)
+        }
+    }
+    false
 }
 
 fact_precond_lift_index=(n:PrecondWord @s:FactState index:PrecondWord length:PrecondWord lo:PrecondWord hi:PrecondWord inclusive:bool):>bool=>{
