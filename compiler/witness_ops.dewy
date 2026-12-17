@@ -2623,26 +2623,36 @@ wit_refinement_report=(n:WitWord t:WitWord atom:RefAtom self:WitWord a:WitWord b
         if wit_refined_unknown(n b_self shown to) {return}
         let repair=""
         let target_node=if x.node >? 0 {x.node} else {WitWord(nodes.ptr[n].a)}
-        if shown not=? "" and shown not=? "the value" and wit_evaluates_call(target_node) {
-            let lo_missing=not upper
-            let hi_missing=upper
-            let src_u64=self >? 0 and self <? fact_terms.length and representation_type(fact_terms[self].type) =? T_U64
-            if not src_u64 and is_int(to) and types.ptr[to].bits <? 64 {
-                let bits=WitWord(types.ptr[to].bits)
-                let signed=types.ptr[to].sign
-                let lo_lim:WitWord=if not signed {0} else {-(WitWord(1) << (bits - 1))}
-                let hi_lim:WitWord=if signed {(WitWord(1) << (bits - 1)) - 1} else {(WitWord(1) << bits) - 1}
-                if b_self.wide or b_self.lo <? lo_lim {lo_missing=true}
-                if b_self.wide or b_self.hi >? hi_lim {hi_missing=true}
-            }
-            let signed=is_int(to) and types.ptr[to].sign
-            let v_lo=if signed {"{name}.min"} else {"0"}
+        # (the other end can be unproven too, `int32(a)` of an int64: each end is an atom of
+        # its own, and the repair must name both or it does not prove)
+        # (a fixed-width source's ends are real values, so its interval decides; another's
+        # may stand for a proof the interval does not hold, so only a call's binding takes it)
+        let lo_missing=not upper
+        let hi_missing=upper
+        let src_t=if self >? 0 and self <? fact_terms.length {representation_type(fact_terms[self].type)} else {WitWord(0)}
+        let call=shown not=? "" and shown not=? "the value" and wit_evaluates_call(target_node)
+        let host=not b_self.wide and is_int(src_t) and src_t not=? T_MATH_INT
+        if src_t not=? T_U64 and is_int(to) and types.ptr[to].bits <? 64 and (call or host) {
+            let bits=WitWord(types.ptr[to].bits)
+            let signed=types.ptr[to].sign
+            let lo_lim:WitWord=if not signed {0} else {-(WitWord(1) << (bits - 1))}
+            let hi_lim:WitWord=if signed {(WitWord(1) << (bits - 1)) - 1} else {(WitWord(1) << bits) - 1}
+            if b_self.wide or b_self.lo <? lo_lim {lo_missing=true}
+            if b_self.wide or b_self.hi >? hi_lim {hi_missing=true}
+        }
+        let signed=is_int(to) and types.ptr[to].sign
+        let v_lo=if signed {"{name}.min"} else {"0"}
+        if call {
             let v_check=if lo_missing and hi_missing {"{v_lo} <=? v and v <=? {name}.max"}
                 else if hi_missing {"v <=? {name}.max"}
                 else {"v >=? {v_lo}"}
             repair="bind it first (`let v = {shown}`), then check `if {v_check} …` and convert `v`"
+        } else if shown not=? "" and shown not=? "the value" and is_int(to) {
+            # (a compound subject in parentheses: `240 | (cp >> 18) <=? 255` would compare first)
+            let it=if shown.contains(" ") {"({shown})"} else {shown}
+            relation=if lo_missing and hi_missing {"{v_lo} <=? {it} and {it} <=? {name}.max"} else if hi_missing {"{it} <=? {name}.max"} else {"{it} >=? {v_lo}"}
         }
-        wit_unknown(n b_self wit_fit_claim(shown ref_narrowing[n] upper not upper) contract (if repair not=? "" {""} else {relation}) repair=repair bare=true also=wit_fit_repair(n ref_narrowing[n]))
+        wit_unknown(n b_self wit_fit_claim(shown ref_narrowing[n] hi_missing lo_missing) contract (if repair not=? "" {""} else {relation}) repair=repair bare=true also=wit_fit_repair(n ref_narrowing[n]))
         return
     }
     # (an argument's contract names the call that needs it: `g(x)`)

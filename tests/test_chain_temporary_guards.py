@@ -44,7 +44,7 @@ REJECTED = {
     'negative_chain_too_wide': ('''f=(n:int64):>int32=>{
     if -1 <=? n <=? 3000000000 return n
     0
-}''', '2147483647'),
+}''', 'n <=? int32.max'),
     # outside the chain's guarded branch
     'negative_chain_other_path': ('''f=(n:int):>int64=>{
     if -1000 <=? n <=? 1000 return 0
