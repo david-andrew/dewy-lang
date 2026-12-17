@@ -669,9 +669,9 @@ fact_path_call_effects=(n:ForgetWord @s:FactState entry:array<int64>=[]):>void=>
         # avoids chains of equalities through recursive calls and joins.
         if mode_i =? 1 and s.projections.length <? FACT_CAP {
             fact_add_projection(@s FactProjection(v (-1) false pair[1]))
-            if i =? 0 and cf_resolved =? fact_owner and not fact_changing() {
-                let t=ntype(kid(n 0))
-                if tkind(t) =? 'array' and tkind(telem(t)) =? 'array' {fact_cell_lengths(n pair[2] v telem(t) @s)}
+            if i <? 63 and cf_resolved =? fact_owner and not fact_changing() {
+                let t=ntype(kid(n i))
+                if tkind(t) =? 'array' and tkind(telem(t)) =? 'array' {fact_cell_lengths(n i pair[2] v telem(t) @s)}
             }
             continue
         }
@@ -1132,7 +1132,7 @@ fact_grid_ident=(n:ForgetWord l:ForgetWord):>bool=>$unsafe {
 fact_grid_index=(n:ForgetWord):>bool=>$unsafe {
     n >? 0 and nodes.ptr[n].kind =? 'index' and nodes.ptr[n].aux =? 0 and nkids(n) =? 1 and ForgetWord(nodes.ptr[n].b) =? kid(n 0) and ntype(kid(n 0)) =? T_INT
 }
-fact_cells_only=(n:ForgetWord l:ForgetWord f:ForgetWord @fuel:ForgetWord):>bool=>$unsafe {
+fact_cells_only=(n:ForgetWord l:ForgetWord f:ForgetWord arg:ForgetWord @fuel:ForgetWord):>bool=>$unsafe {
     if n <=? 0 {return true}
     if fuel <=? 0 {return false}
     fuel -= 1
@@ -1142,20 +1142,21 @@ fact_cells_only=(n:ForgetWord l:ForgetWord f:ForgetWord @fuel:ForgetWord):>bool=
         let row=if k =? 'index' {ForgetWord(nodes.ptr[n].a)} else {kid(n 0)}
         if k =? 'intrinsic' and fact_grid_ident(row l) {return true}
         if fact_grid_index(row) and fact_grid_ident(ForgetWord(nodes.ptr[row].a) l) {
-            return fact_cells_only(kid(row 0) l f @fuel) and (k not=? 'index' or fact_cells_only(kid(n 0) l f @fuel))
+            return fact_cells_only(kid(row 0) l f arg @fuel) and (k not=? 'index' or fact_cells_only(kid(n 0) l f arg @fuel))
         }
     }
-    let start:ForgetWord=0
-    if k =? 'call' and nodes.ptr[n].aux =? 0 and ForgetWord(nodes.ptr[n].sym) =? f and nkids(n) >? 0 and fact_grid_ident(kid(n 0) l) {start=1}
-    if k =? 'call' and start =? 0 or k =? 'intrinsic' or k =? 'addr' or k =? 'ident' and has_flag(n NF_GLOBAL) {return false}
+    if k =? 'call' and (nodes.ptr[n].aux not=? 0 or ForgetWord(nodes.ptr[n].sym) not=? f or nkids(n) <=? arg or not fact_grid_ident(kid(n arg) l)) {return false}
+    if k =? 'intrinsic' and nodes.ptr[n].aux not=? int32(int64(IN.len)) and nodes.ptr[n].aux not=? int32(int64(IN.panic)) {return false}
+    if k =? 'addr' or k =? 'ident' and has_flag(n NF_GLOBAL) {return false}
     let mask=isolation_children(k)
     if mask <? 0 {return false}
-    if mask & 1 not=? 0 and not fact_cells_only(ForgetWord(nodes.ptr[n].a) l f @fuel) {return false}
-    if mask & 2 not=? 0 and not fact_cells_only(ForgetWord(nodes.ptr[n].b) l f @fuel) {return false}
-    if mask & 4 not=? 0 and not fact_cells_only(ForgetWord(nodes.ptr[n].c) l f @fuel) {return false}
+    if mask & 1 not=? 0 and not fact_cells_only(ForgetWord(nodes.ptr[n].a) l f arg @fuel) {return false}
+    if mask & 2 not=? 0 and not fact_cells_only(ForgetWord(nodes.ptr[n].b) l f arg @fuel) {return false}
+    if mask & 4 not=? 0 and not fact_cells_only(ForgetWord(nodes.ptr[n].c) l f arg @fuel) {return false}
     if mask & 16 not=? 0 {
-        loop j in [start..nkids(n)) {
-            if not fact_cells_only(kid(n j) l f @fuel) {return false}
+        loop j in [0..nkids(n)) {
+            if k =? 'call' and j =? arg {continue}
+            if not fact_cells_only(kid(n j) l f arg @fuel) {return false}
         }
     }
     true
@@ -1163,12 +1164,12 @@ fact_cells_only=(n:ForgetWord l:ForgetWord f:ForgetWord @fuel:ForgetWord):>bool=
 # O(tracked rows + at most 512 syntax nodes), only after a settled
 # length summary has preserved the outer length. A fresh value
 # for every row discards all previous facts about its cells.
-fact_cell_lengths=(n:ForgetWord old:ForgetWord fresh:ForgetWord row:ForgetWord @s:FactState):>void=>$unsafe {
-    if nodes.ptr[n].aux not=? 0 or nkids(n) =? 0 or checked_call_mutmask(n) not=? 1 {return}
+fact_cell_lengths=(n:ForgetWord arg:ForgetWord old:ForgetWord fresh:ForgetWord row:ForgetWord @s:FactState):>void=>$unsafe {
+    if nodes.ptr[n].aux not=? 0 or nkids(n) <=? arg or checked_call_mutmask(n) not=? (ForgetWord(1) << arg) {return}
     let f=ForgetWord(nodes.ptr[n].sym)
-    if f <=? 0 or fns.ptr[f].params.length =? 0 or fns.ptr[f].body <=? 0 or fns.ptr[f].caps.length >? 0 {return}
-    let l=ForgetWord(fns.ptr[f].params[0])
-    if l <=? 0 or not fact_grid_ident(kid(n 0) l) or ForgetWord(locals.ptr[l].flags) & (LF_MUTPARAM | LF_ALIAS | LF_SHARED | LF_CAPTURED | LF_EXPOSED) not=? LF_MUTPARAM {return}
+    if f <=? 0 or fns.ptr[f].params.length <=? arg or fns.ptr[f].body <=? 0 or fns.ptr[f].caps.length >? 0 {return}
+    let l=ForgetWord(fns.ptr[f].params[arg])
+    if l <=? 0 or not fact_grid_ident(kid(n arg) l) or ForgetWord(locals.ptr[l].flags) & (LF_MUTPARAM | LF_ALIAS | LF_SHARED | LF_CAPTURED | LF_EXPOSED) not=? LF_MUTPARAM {return}
     let outer=fact_projection_find(s fresh (-1) false)
     if outer <? 0 {return}
     let checked=false
@@ -1181,7 +1182,7 @@ fact_cell_lengths=(n:ForgetWord old:ForgetWord fresh:ForgetWord row:ForgetWord @
         if len <? 0 {continue}
         if not checked {
             let fuel:ForgetWord=512
-            if not fact_cells_only(ForgetWord(fns.ptr[f].body) l f @fuel) {return}
+            if not fact_cells_only(ForgetWord(fns.ptr[f].body) l f arg @fuel) {return}
             checked=true
         }
         let v=fact_new(@s fact_domain(row 'call' n) FactTerm(type=row))

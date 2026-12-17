@@ -2057,11 +2057,15 @@ fc_limit_loop=(n:CaptureWord @s:FactState):>bool=>$unsafe {
     let guard=kid(body 1)
     if nodes.ptr[guard].kind not=? 'if_' or nodes.ptr[guard].c not=? 0 or not fact_spec_dead_arm(CaptureWord(nodes.ptr[guard].b) false) {return false}
     let test=CaptureWord(nodes.ptr[guard].a)
-    if nodes.ptr[test].kind not=? 'binary' or nodes.ptr[test].aux not=? 0 or node_op(nodes.ptr[test].op_ext) not=? 69 or fc_order_local(CaptureWord(nodes.ptr[test].a)) not=? l {return false}
+    if nodes.ptr[test].kind not=? 'binary' or nodes.ptr[test].aux not=? 0 or (node_op(nodes.ptr[test].op_ext) not=? 69 and node_op(nodes.ptr[test].op_ext) not=? 74) or fc_order_local(CaptureWord(nodes.ptr[test].a)) not=? l {return false}
     let call=CaptureWord(nodes.ptr[test].b)
     if nodes.ptr[call].kind not=? 'call' or ntype(call) not=? T_MATH_INT or nkids(call) not=? 2 or not fact_prelude_call(call "min") {return false}
     let fuel:CaptureWord=24
-    if not fc_scan_read(cond @fuel) {return false}
+    # In a generic instantiation the list can hold the pre-conversion
+    # argument. The executable subscript is the typed b child.
+    let read=CaptureWord(nodes.ptr[cond].a)
+    let text=nodes.ptr[cond].aux =? 2 and ntype(read) =? T_STR and ntype(CaptureWord(nodes.ptr[cond].b)) =? T_STR
+    if not text and nodes.ptr[cond].aux not=? 0 or nodes.ptr[read].aux not=? 0 or nkids(read) not=? 1 or not fc_scan_private(fc_order_local(CaptureWord(nodes.ptr[read].a))) or tkind(ntype(CaptureWord(nodes.ptr[read].a))) not=? 'array' or fc_scan_index(CaptureWord(nodes.ptr[read].b)) not=? l or not fc_scan_read(CaptureWord(nodes.ptr[cond].b) @fuel) {return false}
     let dst=CaptureWord(nodes.ptr[step].a)
     let head=s
     let old=fact_read(@head dst)

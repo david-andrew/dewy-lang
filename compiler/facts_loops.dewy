@@ -522,7 +522,21 @@ fact_loop_header=(@entry:FactState @back:FactState @old:FactState at:LoopWord wi
     if lh_field_counters.length >? 0 and lh_counters.length + lh_field_counters.length <=? FACT_LOCKSTEP_CAP {
         fact_lh_field_lockstep(@entry @back)
     }
-    if changing_count >? 1 and nodes.ptr[at].kind =? 'while_' {fact_guard_pairs(LoopWord(nodes.ptr[at].a) @entry @back 0)}
+    if changing_count >? 1 and nodes.ptr[at].kind =? 'while_' {
+        fact_guard_pairs(LoopWord(nodes.ptr[at].a) @entry @back 0)
+        # Saving the previous position before advancing suggests a
+        # strict ordering. Require it on entry and every joined backedge
+        # exactly as for a guard. O(1) candidate per indexed loop.
+        let block=LoopWord(nodes.ptr[at].b)
+        if fact_slice.index_demands.length >? 0 and nodes.ptr[block].kind =? 'block' and nkids(block) >=? 2 {
+            let first=kid(block 0)
+            if nodes.ptr[first].kind =? 'assign' {
+                let a=LoopWord(nodes.ptr[first].a)
+                let b=LoopWord(nodes.ptr[first].b)
+                if fact_cursor_local(a) and fact_cursor_local(b) and is_int(ntype(a)) and ntype(a) =? ntype(b) and fact_type(ntype(a)) not=? T_U64 {fact_loop_pair(a b (-1) first @entry @back)}
+            }
+        }
+    }
     lh_carried.clear()
     lh_offsets.clear()
     if changing_count >? 0 and nodes.ptr[at].kind =? 'while_' {fact_offset_guarded(LoopWord(nodes.ptr[at].a) @lh_offsets 0)}
@@ -896,13 +910,16 @@ fact_guard_pairs=(e:LoopWord @entry:FactState @back:FactState depth:LoopWord):>v
     loop nodes.ptr[a].kind =? 'conv' {a=LoopWord(nodes.ptr[a].a)}
     loop nodes.ptr[b].kind =? 'conv' {b=LoopWord(nodes.ptr[b].a)}
     if nodes.ptr[a].kind not=? 'ident' or nodes.ptr[b].kind not=? 'ident' {return}
+    let limit=if op =? 'lt' or op =? 'gt' {0} else {1}
+    fact_loop_pair(a b limit e @entry @back)
+}
+fact_loop_pair=(a:LoopWord b:LoopWord limit:LoopWord e:LoopWord @entry:FactState @back:FactState):>void=>$unsafe {
     let i=fact_binding_ref(@back fact_place(a))
     let j=fact_binding_ref(@back fact_place(b))
     let x=fact_binding_ref(@entry fact_place(a))
     let y=fact_binding_ref(@entry fact_place(b))
     if i <? 0 or j <? 0 or x <? 0 or y <? 0 or i =? j {return}
     if not fact_loop_is_ch(back.bindings.ptr[i].value) or not fact_loop_is_ch(back.bindings.ptr[j].value) {return}
-    let limit=if op =? 'lt' or op =? 'gt' {0} else {1}
     if fact_entails(entry entry.bindings.ptr[x].value entry.bindings.ptr[y].value limit) and fact_entails(back back.bindings.ptr[i].value back.bindings.ptr[j].value limit) {lh_lockstep.push(FactDifference(i j limit e))}
 }
 # Common projection skeleton of changing loop aggregates. Leaves keep their
