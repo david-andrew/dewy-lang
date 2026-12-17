@@ -234,6 +234,11 @@ ref_pair_grow_run=(r:RefineSibWord b:RefineSibWord i:RefineSibWord first:string)
     }
     true
 }
+# A method's implicit receiver has no spelling at the call site.
+ref_pair_owner=(r:RefineSibWord):>string=>{
+    let shown=wit_text(r)
+    if shown =? "" {"this record"} else {shown}
+}
 # The role of the length operation n on place in a run: 0 none, else 1 when it opens the
 # run, plus 2 when it closes it. Only the whole expression of the statement being checked.
 ref_pair_role=(n:RefineSibWord place:RefineSibWord):>int64=>$unsafe {
@@ -252,7 +257,7 @@ ref_pair_role=(n:RefineSibWord place:RefineSibWord):>int64=>$unsafe {
     let r=ref_pair_record(place)
     if r =? 0 {return 0}
     let continuing=ref_pair_open not=? 0 and ref_pair_block =? b and ref_pair_index + 1 =? i and ref_pair_same(ref_pair_open r)
-    if ref_pair_open not=? 0 and ref_pair_block =? b and ref_pair_index + 1 =? i and not continuing {fatal(nodes.ptr[place].pos "this statement was taken to continue the changes to {wit_text(ref_pair_open)}'s tied fields before it, but changes another record: name the record the same way in both")}
+    if ref_pair_open not=? 0 and ref_pair_block =? b and ref_pair_index + 1 =? i and not continuing {fatal(nodes.ptr[place].pos "this statement was taken to continue the changes to {ref_pair_owner(ref_pair_open)}'s tied fields before it, but changes another record: name the record the same way in both")}
     let more=ref_pair_follows(r)
     # (an opening operation: the library's insertion, or the intrinsic n)
     if not continuing and more {
@@ -296,7 +301,7 @@ ref_pair_validation=(r:RefineSibWord pos:RefineSibWord transient:bool=true):>int
     if transient {
         ref_pair_stmts[s]=true
         if ref_pair_grows {ref_pair_growing[s]=true}
-        let hint="help: the statements ending here change {wit_text(r)}'s tied fields together: they must leave every field's contract holding, so change each tied length by the same amount"
+        let hint="help: the statements ending here change {ref_pair_owner(r)}'s tied fields together: they must leave every field's contract holding, so change each tied length by the same amount"
         loop k in [held..refine_requests.length) {ref_pair_hints[refine_requests[k].node]=hint}
     }
     s
@@ -346,17 +351,18 @@ ref_pair_hint=(place:RefineSibWord op:string):>string=>$unsafe {
     loop i in ref_pair_tied(t at) {tied.push(name_of(RefineSibWord(fields.ptr[RefineSibWord(structs.ptr[si].fields) + i].name)))}
     if tied.length =? 0 {return ""}
     let record=wit_text(RefineSibWord(nodes.ptr[place].a))
+    let prefix=if record =? "" {""} else {"{record}."}
     let field=name_of(RefineSibWord(fields.ptr[RefineSibWord(structs.ptr[si].fields) + at].name))
     let others=""
     loop j in [0..tied.length) {
         let sep=if j =? 0 {""} else if j =? tied.length - 1 {" and "} else {", "}
-        others="{others}{sep}`{record}.{tied[j]}`"
+        others="{others}{sep}`{prefix}{tied[j]}`"
     }
     let them="it"
     if tied.length >? 1 {them="them"}
     let first=tied[0]
-    let root=name_of(ref_pair_root(RefineSibWord(nodes.ptr[place].a)))
-    "help: `{op}` changes {record}.{field}.length, and the record's contract ties it to {others}: change {them} too, in the statements right after this one (`{record}.{first}.{op}(...)`), with nothing between them and with operands that neither read `{root}`, call a function nor leave early"
+    let root=if record =? "" {"this record"} else {"`{name_of(ref_pair_root(RefineSibWord(nodes.ptr[place].a)))}`"}
+    "help: `{op}` changes {prefix}{field}.length, and the record's contract ties it to {others}: change {them} too, in the statements right after this one (`{prefix}{first}.{op}(...)`), with nothing between them and with operands that neither read {root}, call a function nor leave early"
 }
 ref_pair_op_name=(id:IN):>string=>{
     if id =? IN.push {return "push"}
