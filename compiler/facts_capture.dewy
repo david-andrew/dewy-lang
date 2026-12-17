@@ -3549,6 +3549,73 @@ fc_call_struct_ctor=(n:CaptureWord @s:FactState values:array<int64>):>int64=>$un
     if fact_rec_inv_ctor_checking {fact_rec_inv_check_ctor(n @s values)}
     result
 }
+# A nonzero input pair stays nonzero when (a,b) becomes (b,a%b)
+# under b != 0. At normal exit b is zero, so a must be nonzero. Unlike
+# the prelude contract, verify the local function's entire write set.
+# O(1) for a demanded two-argument exact integer call, independent of
+# the number of Euclidean steps. No sign claim for negative divisors.
+fc_euclidean_step=(step:CaptureWord a:CaptureWord b:CaptureWord):>bool=>$unsafe {
+    if nodes.ptr[step].kind not=? 'assign' or nodes.ptr[step].aux not=? 1 or node_op(nodes.ptr[step].op_ext) not=? int32(47) {return false}
+    let lhs=CaptureWord(nodes.ptr[step].a)
+    let rhs=CaptureWord(nodes.ptr[step].b)
+    if nodes.ptr[lhs].kind not=? 'tuple' or nkids(lhs) not=? 2 or fc_order_local(kid(lhs 0)) not=? a or fc_order_local(kid(lhs 1)) not=? b {return false}
+    # Unpacking an array lowers to a temporary, a length check and two
+    # indexed reads. Verify their order as well as the original literal.
+    if nodes.ptr[rhs].kind not=? 'block' or nkids(rhs) not=? 3 {return false}
+    let decl=kid(rhs 0)
+    let guard=kid(rhs 1)
+    let last=kid(rhs 2)
+    if nodes.ptr[decl].kind not=? 'vardecl' or nodes.ptr[decl].sym <=? 0 or nodes.ptr[guard].kind not=? 'exprstmt' or nodes.ptr[last].kind not=? 'exprstmt' {return false}
+    let check=CaptureWord(nodes.ptr[guard].a)
+    # Once checked, the length obligation is an empty static assertion.
+    if nodes.ptr[check].kind not=? 'intrinsic' or node_aux2(nodes.ptr[check].op_ext) not=? int32(UNPACK_OBLIGATION) {return false}
+    if nodes.ptr[check].aux not=? int32(int64(IN.assert)) and (nodes.ptr[check].aux not=? int32(int64(IN.static_assert)) or nkids(check) not=? 0) {return false}
+    let tuple=CaptureWord(nodes.ptr[last].a)
+    if nodes.ptr[tuple].kind not=? 'tuple' or nkids(tuple) not=? 2 {return false}
+    loop i in [0..2) {
+        let read=kid(tuple i)
+        if nodes.ptr[read].kind not=? 'index' or fc_order_local(CaptureWord(nodes.ptr[read].a)) not=? nodes.ptr[decl].sym {return false}
+        let index=CaptureWord(nodes.ptr[read].b)
+        if nodes.ptr[index].kind not=? 'int_lit' or nodes.ptr[index].ival not=? i {return false}
+    }
+    let pair=CaptureWord(nodes.ptr[decl].b)
+    if nodes.ptr[pair].kind not=? 'array' or nkids(pair) not=? 2 or nodes.ptr[pair].b not=? 0 or fc_order_local(kid(pair 0)) not=? b {return false}
+    let rem=kid(pair 1)
+    nodes.ptr[rem].kind =? 'call' and fact_floor_call(rem) =? 2 and fc_order_local(kid(rem 0)) =? a and fc_order_local(kid(rem 1)) =? b
+}
+fc_euclidean=(f:CaptureWord):>bool=>$unsafe {
+    let body=CaptureWord(fns.ptr[f].body)
+    if body <=? 0 or nodes.ptr[body].kind not=? 'block' or fns.ptr[f].params.length not=? 2 or fns.ptr[f].caps.length not=? 0 {return false}
+    let count=nkids(body)
+    if count not=? 4 and count not=? 6 {return false}
+    let a=fns.ptr[f].params[0]
+    let b=fns.ptr[f].params[1]
+    if a <=? 0 or b <=? 0 or (CaptureWord(locals.ptr[a].flags) | CaptureWord(locals.ptr[b].flags)) & LF_MUTPARAM not=? 0 {return false}
+    # Follow the parameter copies and any explicit pair of local copies.
+    let i:CaptureWord=0
+    loop i <? count-2 {
+        let da=kid(body i)
+        let db=kid(body i+1)
+        if nodes.ptr[da].kind not=? 'vardecl' or nodes.ptr[db].kind not=? 'vardecl' or fc_order_local(CaptureWord(nodes.ptr[da].b)) not=? a or fc_order_local(CaptureWord(nodes.ptr[db].b)) not=? b {return false}
+        a=CaptureWord(nodes.ptr[da].sym)
+        b=CaptureWord(nodes.ptr[db].sym)
+        if a <=? 0 or b <=? 0 or a =? b or prune(CaptureWord(locals.ptr[a].type)) not=? T_MATH_INT or prune(CaptureWord(locals.ptr[b].type)) not=? T_MATH_INT {return false}
+        if (CaptureWord(locals.ptr[a].flags) | CaptureWord(locals.ptr[b].flags)) & (LF_ADDR | LF_ALIAS | LF_SHARED | LF_CAPTURED | LF_BYREF | LF_EXPOSED) not=? 0 {return false}
+        i += 2
+    }
+    let repeat=kid(body i)
+    let last=kid(body i+1)
+    if nodes.ptr[repeat].kind not=? 'while_' or nodes.ptr[repeat].aux not=? 0 or nodes.ptr[repeat].c not=? 0 {return false}
+    if (nodes.ptr[last].kind not=? 'exprstmt' and nodes.ptr[last].kind not=? 'return_') or fc_order_local(CaptureWord(nodes.ptr[last].a)) not=? a {return false}
+    let test=CaptureWord(nodes.ptr[repeat].a)
+    if nodes.ptr[test].kind not=? 'not_' {return false}
+    let eq=CaptureWord(nodes.ptr[test].a)
+    if nodes.ptr[eq].kind not=? 'binary' or nodes.ptr[eq].aux not=? 0 or node_op(nodes.ptr[eq].op_ext) not=? int32(69) or fc_order_local(CaptureWord(nodes.ptr[eq].a)) not=? b {return false}
+    let zero=CaptureWord(nodes.ptr[eq].b)
+    if nodes.ptr[zero].kind not=? 'int_lit' or nodes.ptr[zero].ival not=? 0 {return false}
+    let steps=CaptureWord(nodes.ptr[repeat].b)
+    nodes.ptr[steps].kind =? 'block' and nkids(steps) =? 1 and fc_euclidean_step(kid(steps 0) a b)
+}
 fc_call_lib_effects=(n:CaptureWord @s:FactState @values:array<int64> @gcd_nonzero:bool @power_base:FactBound):>int64=>$unsafe {
     if n <? -999999 {return fc_call_lib_effects(n @s @values @gcd_nonzero @power_base)}
     if values.length =? 2 and fact_integer_gcd_call(n) {
@@ -4119,6 +4186,14 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
                 if not v.wide {
                     fact_set_bound(@s result FactBound(max(b.lo v.lo) min(b.hi v.hi) b.nz or v.nz))
                     if fact_summary_pool.ptr[idx].host {capture_terms[0][result].type=T_INT}
+                }
+            }
+            if nv =? 2 and ntype(n) =? T_MATH_INT and fc_euclidean(f) {
+                let zero=fact_constant(@s 0)
+                if fact_compare(s 'ne' entry[0] zero) =? 1 or fact_compare(s 'ne' entry[1] zero) =? 1 {
+                    let bound=fact_bound(s result)
+                    bound.nz=true
+                    fact_set_bound(@s result bound)
                 }
             }
         }
