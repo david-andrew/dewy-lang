@@ -704,6 +704,7 @@ fact_counted_lengths=(n:PushWord @s:FactState pushes:array<[int64 int64]> count:
             fact_difference(@s count total (-e.lo) n)
         }
         let v=s.bindings[i].value
+        if e.lo =? 0 and e.hi =? 0 and c.lo >? 0 and not e.wide and not c.wide and fact_speculating =? 0 {fp_zero_head(n entry[0] v @s)}
         let known=fact_projection_find(s v (-1) false)
         if known >=? 0 {
             # (a length the loop's own head related to another's, fact_loop_header: the same one)
@@ -2405,6 +2406,9 @@ fact_push_close=(n:PushWord @s:FactState):>void=>$unsafe {
         if not all or s.projections.length >=? FACT_CAP {continue}
         let l=frame.locals[j]
         let i=fact_binding(s PlaceIdentity('local' PushWord(locals.ptr[l].owner) l))
+        if i >=? 0 and frame.lengths[j] and frame.same[j] >? 0 and frame.sites[j].length =? 1 and fact_speculating =? 0 {
+            fp_column(n l frame.sites[j][0] frame.entry s.bindings[i].value @s)
+        }
         if i >=? 0 and frame.same[j] >=? 0 and fact_projection_find(s s.bindings[i].value FACT_ELEMENT_SAME_LENGTH false) <? 0 {
             let same=fact_push_same_value(@s frame.same[j] frame.same_selector[j] frame.same_offset[j])
             if same not=? 0 and s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(s.bindings[i].value FACT_ELEMENT_SAME_LENGTH false same))}
@@ -2815,6 +2819,166 @@ fact_push_widths=(n:PushWord @s:FactState lo:PushWord hi:PushWord pushes:array<[
         let value=s.bindings[i].value
         if value >? 0 and fact_projection_find(s value FACT_ELEMENT_SAME_LENGTH false) <? 0 {
             fact_add_projection(@s FactProjection(value FACT_ELEMENT_SAME_LENGTH false frame.same[j]))
+        }
+    }
+}
+
+from p"check.jo" import (LF_ASSIGNED LF_ELEMALIAS LF_SOAELEM)
+from p"ast.jo" import NF_GLOBAL
+
+# For a table whose first column is i*d, the first cell is zero and
+# consecutive rows differ by d. Keep this certificate on the exact
+# table value, and check the originating ID as well as the stride on
+# use. A permutation or a store cannot transfer it to a new value.
+const FACT_COLUMN_STEP = -60
+fp_column_private=(l:PushWord):>bool=>$unsafe {
+    if l <=? 0 or PushWord(locals.ptr[l].owner) not=? fact_owner {return false}
+    PushWord(locals.ptr[l].flags) & (LF_ELEMALIAS | LF_SOAELEM | LF_CAPTURED | LF_CAPTURE | LF_ADDR | LF_SHARED | LF_EXPOSED | LF_BYREF | LF_ALIAS | LF_MUTPARAM) =? 0
+}
+# The item must be the current range index times an exact integer, with
+# just the compiler's widening conversion from the range word.
+fp_product=(n:PushWord item:PushWord start:PushWord):>PushWord=>$unsafe {
+    if nodes.ptr[item].kind not=? 'binary' or nodes.ptr[item].aux not=? 0 or node_op(nodes.ptr[item].op_ext) not=? 60 or ntype(item) not=? T_MATH_INT {return 0}
+    let r=PushWord(nodes.ptr[n].a)
+    if nodes.ptr[n].kind not=? 'for_' or nodes.ptr[n].aux not=? 0 or nodes.ptr[r].kind not=? 'range' or has_flag(r NF_STEP) or has_flag(r NF_EXCL_FIRST) {return 0}
+    let low=PushWord(nodes.ptr[r].a)
+    if nodes.ptr[low].kind not=? 'int_lit' or oversized_literal(low) or nodes.ptr[low].ival not=? start {return 0}
+    let k=PushWord(nodes.ptr[n].sym)
+    let x=PushWord(nodes.ptr[item].a)
+    if nodes.ptr[x].kind =? 'conv' and nodes.ptr[x].aux =? int32(int64(CV.int_)) and ntype(x) =? T_MATH_INT {x=PushWord(nodes.ptr[x].a)}
+    if not fp_column_private(k) or PushWord(locals.ptr[k].flags) & LF_ASSIGNED not=? 0 or has_flag(x NF_GLOBAL) or fact_step_local(x) not=? k or (ntype(x) not=? T_INT and ntype(x) not=? T_MATH_INT) {return 0}
+    let d=PushWord(nodes.ptr[item].b)
+    if ntype(d) not=? T_MATH_INT {return 0}
+    let root=if nodes.ptr[d].kind =? 'field' and nodes.ptr[d].aux >=? 0 {PushWord(nodes.ptr[d].a)} else {d}
+    if has_flag(root NF_GLOBAL) or not fp_column_private(fact_step_local(root)) {return 0}
+    d
+}
+# A nonempty counted sequence starting with 0*d. Only a single pure
+# product push into an initially empty private array qualifies. O(1).
+fp_zero_head=(n:PushWord l:PushWord v:PushWord @s:FactState):>void=>$unsafe {
+    let body=PushWord(nodes.ptr[n].b)
+    if nodes.ptr[body].kind not=? 'block' or nkids(body) not=? 1 or nodes.ptr[kid(body 0)].kind not=? 'exprstmt' {return}
+    let push=PushWord(nodes.ptr[kid(body 0)].a)
+    if nodes.ptr[push].kind not=? 'intrinsic' or nodes.ptr[push].aux not=? int32(int64(IN.push)) or nkids(push) not=? 2 {return}
+    if has_flag(kid(push 0) NF_GLOBAL) or fact_step_local(kid(push 0)) not=? l or not fp_column_private(l) {return}
+    if fp_product(n kid(push 1) 0) <=? 0 or s.projections.length >=? FACT_CAP {return}
+    let zero=fact_constant(@s 0)
+    if zero >? 0 {fact_add_projection(@s FactProjection(v zero true zero))}
+}
+# Demand only a seeded fixed-width row table with one recorded site.
+# Its existing row must start at zero. Each completed iteration must
+# append exactly one row seeded with i*d. The row may only grow by
+# pushes and neither i nor d may change. A constant number of push
+# flow walks (O(body nodes * nesting depth)) and 16 entry projections.
+fp_column=(n:PushWord l:PushWord site:PushWord before:FactState v:PushWord @s:FactState):>void=>$unsafe {
+    if not before.live or v <=? 0 or not fp_column_private(l) or nodes.ptr[n].kind not=? 'for_' {return}
+    let body=PushWord(nodes.ptr[n].b)
+    if nodes.ptr[body].kind not=? 'block' or nkids(body) <? 2 or nkids(body) >? 32 {return}
+    let last=kid(body nkids(body)-1)
+    if nodes.ptr[last].kind not=? 'exprstmt' or nodes.ptr[last].a not=? site {return}
+    if nodes.ptr[site].kind not=? 'intrinsic' or nodes.ptr[site].aux not=? int32(int64(IN.push)) or nkids(site) not=? 2 {return}
+    if has_flag(kid(site 0) NF_GLOBAL) or has_flag(kid(site 1) NF_GLOBAL) or fact_step_local(kid(site 0)) not=? l {return}
+    let row=fact_step_local(kid(site 1))
+    if not fp_column_private(row) or tkind(ntype(kid(site 1))) not=? 'array' or telem(ntype(kid(site 1))) not=? T_MATH_INT {return}
+    let at=fact_binding(before PlaceIdentity('local' fact_owner l))
+    if at <? 0 or before.bindings[at].value =? v {return}
+    let old=before.bindings[at].value
+    let li=fact_projection_find(before old (-1) false)
+    if li <? 0 {return}
+    let len=fact_bound(before before.projections[li].value)
+    if len.wide or len.lo not=? 1 or len.hi not=? 1 {return}
+    let rows=fact_inventory(before old)
+    if rows.length not=? 1 or rows[0] <=? 0 {return}
+    let pi=fact_projection_first(before rows[0])
+    let fuel:PushWord=16
+    let seeded=false
+    loop pi >=? 0 and fuel >? 0 {
+        let p=before.projections[pi]
+        pi=fact_projection_after(before pi)
+        fuel -= 1
+        if not p.element or p.selector <=? 0 or p.value <=? 0 {continue}
+        let col=fact_bound(before p.selector)
+        let first=fact_bound(before p.value)
+        if not col.wide and col.lo =? 0 and col.hi =? 0 and not first.wide and first.lo =? 0 and first.hi =? 0 {seeded=true; break}
+    }
+    if not seeded {return}
+    let d:PushWord=0
+    let sites:array<int64>=[]
+    loop i in [0..nkids(body)-1) {
+        let stmt=kid(body i)
+        if nodes.ptr[stmt].kind =? 'vardecl' and nodes.ptr[stmt].sym =? row {
+            let arr=PushWord(nodes.ptr[stmt].b)
+            if nodes.ptr[arr].kind not=? 'array' or nkids(arr) not=? 1 or has_flag(kid(arr 0) NF_SPREAD) {return}
+            d=fp_product(n kid(arr 0) 1)
+            if d <=? 0 {return}
+        } else if not fact_push_only(stmt row @sites) {return}
+    }
+    if d <=? 0 or fact_push_count(body l) not=? 1 {return}
+    let root=if nodes.ptr[d].kind =? 'field' {PushWord(nodes.ptr[d].a)} else {d}
+    let k=fact_step_local(root)
+    if k =? PushWord(nodes.ptr[n].sym) or PushWord(locals.ptr[k].flags) & LF_ASSIGNED not=? 0 {return}
+    sites.clear()
+    if not fact_push_only(body k @sites) or not fact_push_only(body PushWord(nodes.ptr[n].sym) @sites) or sites.length not=? 0 {return}
+    let pos=fact_binding(s PlaceIdentity('local' fact_owner k))
+    if pos <? 0 or s.projections.length + 2 >? FACT_CAP {return}
+    let step=s.bindings[pos].value
+    let prior=fact_binding(before PlaceIdentity('local' fact_owner k))
+    if prior <? 0 or step <=? 0 or before.bindings[prior].value not=? step {return}
+    if d not=? root {step=fact_project(@s step PushWord(nodes.ptr[d].name) false T_MATH_INT)}
+    if step <=? 0 {return}
+    let cert=fact_new(@s FactBound() FactTerm(a=v b=step))
+    if cert >? 0 {fact_add_projection(@s FactProjection(v FACT_COLUMN_STEP false cert))}
+}
+
+# If a[i][j] differs from a[i-1][j] + d, the shared column cannot
+# be zero. Match evaluated projections, including both row indices:
+# syntax only locates the table. The implication mentions current IDs
+# and disappears on writes. At most 32 indexed projection visits.
+fact_column_difference=(n:PushWord @s:FactState cell:PushWord sum:PushWord):>void=>$unsafe {
+    if cell <=? 0 or sum <=? 0 or s.conditional.length >=? 32 {return}
+    let add=fact_terms[sum]
+    if add.op not=? 'plus' or add.type not=? T_MATH_INT or add.a <=? 0 or add.b <=? 0 {return}
+    let expr=PushWord(nodes.ptr[n].b)
+    if nodes.ptr[expr].kind not=? 'binary' {return}
+    let x=PushWord(nodes.ptr[expr].a)
+    if nodes.ptr[x].kind not=? 'index' {return}
+    let y=PushWord(nodes.ptr[x].a)
+    if nodes.ptr[y].kind not=? 'index' {return}
+    let l=fact_step_local(PushWord(nodes.ptr[y].a))
+    if l <=? 0 {return}
+    let at=fact_binding(s PlaceIdentity('local' fact_owner l))
+    if at <? 0 {return}
+    let matrix=s.bindings[at].value
+    let pi=fact_projection_find(s matrix FACT_COLUMN_STEP false)
+    if pi <? 0 {return}
+    if s.projections[pi].value <=? 0 {return}
+    let cert=fact_terms[s.projections[pi].value]
+    if cert.a not=? matrix or cert.b not=? add.b {return}
+    let fuel:PushWord=32
+    let ri=fact_projection_first(s matrix)
+    loop ri >=? 0 and fuel >? 0 {
+        fuel -= 1
+        let row=s.projections[ri]
+        ri=fact_projection_after(s ri)
+        if not row.element or row.selector <=? 0 {continue}
+        let pred=fact_terms[row.selector]
+        if pred.op not=? 'minus' or pred.a <=? 0 or pred.b <=? 0 or (pred.type not=? T_MATH_INT and pred.type not=? T_INT) {continue}
+        let delta=fact_bound(s pred.b)
+        if delta.wide or delta.lo not=? 1 or delta.hi not=? 1 or fact_bound(s pred.a).lo <? 1 {continue}
+        let next=fact_projection_find(s matrix pred.a true)
+        if next <? 0 {continue}
+        let ci=fact_projection_first(s row.value)
+        loop ci >=? 0 and fuel >? 0 {
+            fuel -= 1
+            let c=s.projections[ci]
+            ci=fact_projection_after(s ci)
+            if not c.element or c.value not=? add.a or c.selector <=? 0 {continue}
+            let current=fact_projection_find(s s.projections[next].value c.selector true)
+            if current <? 0 or s.projections[current].value not=? cell {continue}
+            let j=fact_bound(s c.selector)
+            if j.wide or j.lo <? 0 {continue}
+            fact_implication(@s ['ne' 0 cell 0 sum] ['gt' 0 c.selector 1 0])
+            return
         }
     }
 }
