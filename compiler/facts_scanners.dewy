@@ -1,12 +1,12 @@
 $runtime_checks
-from p"ast.jo" import (kid nkids nodes)
-from p"check.jo" import (LF_ALIAS LF_MUTPARAM fns lib_dir locals)
+from p"ast.jo" import (NF_GLOBAL NF_LOOP_SETUP NF_SOA NF_U64 has_flag kid nkids nodes)
+from p"check.jo" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_SHARED LF_SOAELEM LF_VALUEITER fns lib_dir locals)
 from p"checker_tokens.dewy" import (Tok)
 from p"effect_values.dewy" import (effect_tree_value)
-from p"expr.jo" import (CV)
+from p"expr.jo" import (CV IN)
 from p"expression_types.dewy" import (ntype)
 from p"facts.jo" import (FACT_CAP FactProjection FactState)
-from p"facts_capture.dewy" import (capture_tokens)
+from p"facts_capture.dewy" import (capture_tokens fc_order_local)
 from p"facts_compare.dewy" import (fact_compare_ref)
 from p"facts_index_writes.dewy" import (fact_add_projection fact_constant fact_new fact_set_bound)
 from p"facts_lengths.dewy" import (fact_difference)
@@ -17,7 +17,7 @@ from p"facts_value_queries.dewy" import (fact_bound)
 from p"facts_values.dewy" import (fact_domain fact_project)
 from p"node_store.dewy" import (node_op node_sval)
 from p"refinement_types.dewy" import (FactTerm)
-from p"types.jo" import (T_BOOL T_INT T_STR tkind)
+from p"types.jo" import (T_BOOL T_INT T_MATH_INT T_STR tkind)
 from p"util.jo" import (files name_of pos_file)
 from p"util_ops.dewy" import (path_eq_lib)
 
@@ -189,4 +189,50 @@ fact_scan_result=(n:ScanWord scan:[int64 int64 int64] after:ScanWord result:Scan
     let moved=fact_new(@s fact_domain(T_BOOL) FactTerm('kw_and' lo step))
     let success=fact_new(@s fact_domain(T_BOOL) FactTerm('kw_and' moved hi))
     fact_new(@s fact_domain(T_BOOL) FactTerm('arrow' 0 success))
+}
+
+# Shared by the histogram and byte-fold checks. Match private ordinary
+# bindings, simple loop headers and primitive integer operations.
+# These inspect only the addressed node and its immediate operands.
+scan_private_decl=(f:ScanWord d:ScanWord):>ScanWord=>$unsafe {
+    if nodes.ptr[d].kind not=? 'vardecl' or nkids(d) not=? 0 or has_flag(d NF_GLOBAL) {return 0}
+    let l=ScanWord(nodes.ptr[d].sym)
+    if l <=? 0 or locals.ptr[l].owner not=? f or ScanWord(locals.ptr[l].flags) & (LF_ADDR | LF_CAPTURED | LF_ALIAS | LF_SHARED | LF_CAPTURE | LF_BYREF | LF_MUTPARAM | LF_EXPOSED | LF_SOAELEM | LF_ELEMALIAS) not=? 0 {return 0}
+    l
+}
+# A successful index narrowing between int and int64 is exact. Never
+# look through an explicit wrapping or saturating conversion.
+scan_int_operand=(n:ScanWord):>ScanWord=>$unsafe {
+    if nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV.int_)) {
+        let a=ScanWord(nodes.ptr[n].a)
+        if ntype(n) =? T_INT and ntype(a) =? T_MATH_INT or ntype(n) =? T_MATH_INT and ntype(a) =? T_INT {return a}
+    }
+    n
+}
+scan_small_int=(n:ScanWord v:ScanWord):>bool=>$unsafe {
+    nodes.ptr[n].kind =? 'int_lit' and (ntype(n) =? T_INT or ntype(n) =? T_MATH_INT) and not has_flag(n NF_U64) and nodes.ptr[n].ival =? v
+}
+# Compound stores capture the original selector once: b then names the
+# temporary and the argument list still points to its initializer.
+scan_int_selector=(n:ScanWord array_id:ScanWord captured:ScanWord=0):>ScanWord=>$unsafe {
+    if nodes.ptr[n].kind not=? 'index' or ntype(n) not=? T_MATH_INT or nodes.ptr[n].aux not=? 0 or nkids(n) not=? 1 or (nodes.ptr[n].b not=? kid(n 0) and captured not=? kid(n 0)) or fc_order_local(ScanWord(nodes.ptr[n].a)) not=? array_id {return 0}
+    scan_int_operand(ScanWord(nodes.ptr[n].b))
+}
+scan_direct_assignment=(n:ScanWord):>bool=>$unsafe {
+    nodes.ptr[n].kind =? 'assign' and node_op(nodes.ptr[n].op_ext) =? 47
+}
+scan_plain_loop=(lp:ScanWord):>bool=>$unsafe {
+    if nodes.ptr[lp].kind not=? 'for_' or nkids(lp) not=? 1 or has_flag(lp NF_LOOP_SETUP) or nodes.ptr[ScanWord(nodes.ptr[lp].b)].kind not=? 'block' {return false}
+    let l=ScanWord(nodes.ptr[lp].sym)
+    if l <=? 0 or ScanWord(locals.ptr[l].flags) & (LF_ASSIGNED | LF_ADDR | LF_CAPTURED | LF_ALIAS | LF_SHARED | LF_EXPOSED | LF_ELEMALIAS) not=? 0 {return false}
+    if nodes.ptr[lp].aux =? 1 {return ScanWord(locals.ptr[l].flags) & LF_VALUEITER not=? 0}
+    nodes.ptr[lp].aux =? 0 and nodes.ptr[lp].c =? 0 and nodes.ptr[ScanWord(nodes.ptr[lp].a)].kind =? 'range'
+}
+scan_size=(n:ScanWord source:ScanWord length:ScanWord):>bool=>$unsafe {
+    if length >? 0 and fc_order_local(n) =? length {return true}
+    nodes.ptr[n].kind =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN.len)) and nkids(n) =? 1 and fc_order_local(kid(n 0)) =? source
+}
+scan_before_end=(n:ScanWord source:ScanWord length:ScanWord by:ScanWord):>bool=>$unsafe {
+    let sub=scan_int_operand(n)
+    nodes.ptr[sub].kind =? 'binary' and nodes.ptr[sub].aux =? 0 and node_op(nodes.ptr[sub].op_ext) =? 59 and (ntype(sub) =? T_INT or ntype(sub) =? T_MATH_INT) and scan_size(ScanWord(nodes.ptr[sub].a) source length) and scan_small_int(ScanWord(nodes.ptr[sub].b) by)
 }

@@ -1,0 +1,220 @@
+$runtime_checks
+from p"ast.jo" import (NF_EXCL_FIRST NF_INCLUSIVE NF_STEP has_flag kid nkids nodes)
+from p"check.jo" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURED LF_EXPOSED LF_MUTPARAM LF_SHARED fns locals)
+from p"expr.jo" import IN
+from p"expression_types.dewy" import ntype
+from p"facts_capture.dewy" import (fc_order_local fc_scan_read)
+from p"facts_library.dewy" import fact_library_call
+from p"facts_scanners.dewy" import (scan_before_end scan_direct_assignment scan_int_operand scan_int_selector scan_plain_loop scan_private_decl scan_size scan_small_int)
+from p"node_store.dewy" import node_op
+from p"types.jo" import (T_MATH_INT telem tkind)
+
+HistWord:type=int64<overflow='wrap'>
+
+# A count for b starts at zero, increases once per matching input,
+# and can be augmented by the disjoint counts for smaller buckets.
+# During a second traversal without repetitions, just before consuming
+# b, its count is at least one and at most the input size. Only the
+# corresponding store can use that fact. No assertion about the next
+# read of the same count, or about all output slots being filled.
+#
+# Check the two traversals together on demand. Follow local IDs, never
+# spellings. Refuse intervening writes, escapes and unrecognized calls.
+# Bounds on the blocks and a shared expression budget keep this O(1)
+# per unproved store or requested return summary.
+hist_op=(n:HistWord op:HistWord):>bool=>$unsafe {
+    nodes.ptr[n].kind =? 'binary' and nodes.ptr[n].aux =? 0 and node_op(nodes.ptr[n].op_ext) =? op and ntype(n) =? T_MATH_INT
+}
+# The prefix scan adds adjacent buckets in increasing order, once at
+# each position. A single constant-position step works for two bins.
+hist_prefix=(st:HistWord counts:HistWord @fuel:HistWord):>bool=>$unsafe {
+    let step=st
+    let i:HistWord=0
+    if scan_plain_loop(st) and nodes.ptr[st].aux =? 0 {
+        let r=HistWord(nodes.ptr[st].a)
+        let body=HistWord(nodes.ptr[st].b)
+        if nkids(body) not=? 1 or has_flag(r NF_STEP) or has_flag(r NF_EXCL_FIRST) or not scan_small_int(HistWord(nodes.ptr[r].a) 1) or not fc_scan_read(HistWord(nodes.ptr[r].b) @fuel) {return false}
+        step=kid(body 0)
+        i=HistWord(nodes.ptr[st].sym)
+    }
+    if not scan_direct_assignment(step) {return false}
+    let sum=HistWord(nodes.ptr[step].b)
+    if not hist_op(sum 58) {return false}
+    let dst=scan_int_selector(HistWord(nodes.ptr[step].a) counts)
+    let here=scan_int_selector(HistWord(nodes.ptr[sum].a) counts)
+    let prev=scan_int_selector(HistWord(nodes.ptr[sum].b) counts)
+    if i =? 0 {return scan_small_int(dst 1) and scan_small_int(here 1) and scan_small_int(prev 0)}
+    fc_order_local(dst) =? i and fc_order_local(here) =? i and hist_op(prev 59) and fc_order_local(HistWord(nodes.ptr[prev].a)) =? i and scan_small_int(HistWord(nodes.ptr[prev].b) 1)
+}
+# A compound indexed update is lowered to a block that captures
+# the selector once. Check that both the load and store use it.
+hist_delta=(f:HistWord block:HistWord counts:HistWord op:HistWord):>HistWord=>$unsafe {
+    if nodes.ptr[block].kind not=? 'block' or nkids(block) not=? 2 {return 0}
+    let d=kid(block 0)
+    let key=scan_private_decl(f d)
+    let st=kid(block 1)
+    if key <=? 0 or not scan_direct_assignment(st) {return 0}
+    let sum=HistWord(nodes.ptr[st].b)
+    if not hist_op(sum op) or not scan_small_int(HistWord(nodes.ptr[sum].b) 1) {return 0}
+    if fc_order_local(scan_int_selector(HistWord(nodes.ptr[st].a) counts HistWord(nodes.ptr[d].b))) not=? key or fc_order_local(scan_int_selector(HistWord(nodes.ptr[sum].a) counts HistWord(nodes.ptr[d].b))) not=? key {return 0}
+    scan_int_operand(HistWord(nodes.ptr[d].b))
+}
+hist_item=(expr:HistWord source:HistWord lp:HistWord):>bool=>$unsafe {
+    let read=if nodes.ptr[lp].aux =? 1 {expr} else {scan_int_selector(expr source)}
+    fc_order_local(read) =? nodes.ptr[lp].sym
+}
+# Return the offset local, zero for no translation, -1 for an
+# expression that need not select the same bucket on both passes.
+hist_key=(expr:HistWord source:HistWord lp:HistWord):>HistWord=>$unsafe {
+    if hist_item(expr source lp) {return 0}
+    if not hist_op(expr 59) or not hist_item(HistWord(nodes.ptr[expr].a) source lp) {return -1}
+    let bias=fc_order_local(HistWord(nodes.ptr[expr].b))
+    if bias <=? 0 or HistWord(locals.ptr[bias].flags) & (LF_ASSIGNED | LF_CAPTURED | LF_ALIAS | LF_ADDR | LF_EXPOSED | LF_BYREF | LF_SHARED | LF_MUTPARAM) not=? 0 {return -1}
+    bias
+}
+hist_guard=(st:HistWord @fuel:HistWord):>bool=>$unsafe {
+    if nodes.ptr[st].kind =? 'if_' and nodes.ptr[st].c =? 0 {
+        let arm=HistWord(nodes.ptr[st].b)
+        if nodes.ptr[arm].kind not=? 'block' or nkids(arm) not=? 1 {return false}
+        let ret=kid(arm 0)
+        return nodes.ptr[ret].kind =? 'return_' and nodes.ptr[ret].a =? 0 and fc_scan_read(HistWord(nodes.ptr[st].a) @fuel)
+    }
+    if nodes.ptr[st].kind not=? 'exprstmt' {return false}
+    let call=HistWord(nodes.ptr[st].a)
+    nodes.ptr[call].kind =? 'intrinsic' and nodes.ptr[call].aux =? int32(int64(IN.runtime_assert)) and nkids(call) =? 2 and nodes.ptr[kid(call 1)].kind =? 'str_lit' and nkids(kid(call 1)) =? 0 and fc_scan_read(kid(call 0) @fuel)
+}
+# Permit local names for the bucket and the destination slot. Their
+# initializers are checked below, even if the name would be unused.
+hist_pass=(f:HistWord lp:HistWord source:HistWord counts:HistWord out:HistWord site:HistWord @fuel:HistWord):>HistWord=>$unsafe {
+    let body=HistWord(nodes.ptr[lp].b)
+    let end_at=nkids(body) - (if out =? 0 {1} else {2})
+    if end_at <? 0 or end_at >? 5 {return -1}
+    let key:HistWord=0
+    let slot:HistWord=0
+    let slot_expr:HistWord=0
+    let offset:HistWord=-1
+    loop i in [0..end_at) {
+        let d=kid(body i)
+        if hist_guard(d @fuel) {continue}
+        let l=scan_private_decl(f d)
+        if l <=? 0 or slot >? 0 {return -1}
+        let init=HistWord(nodes.ptr[d].b)
+        let bias=hist_key(init source lp)
+        if bias >=? 0 and key =? 0 {key=l; offset=bias}
+        else if out >? 0 {slot=l; slot_expr=init}
+        else {return -1}
+    }
+    let delta=hist_delta(f kid(body nkids(body)-1) counts (if out =? 0 {58} else {59}))
+    if delta <=? 0 {return -1}
+    if key >? 0 {
+        if fc_order_local(delta) not=? key {return -1}
+    } else {offset=hist_key(delta source lp)}
+    if out =? 0 or offset <? 0 {return offset}
+    let store=kid(body end_at)
+    if not scan_direct_assignment(store) or not hist_item(HistWord(nodes.ptr[store].b) source lp) {return -1}
+    let dest=HistWord(nodes.ptr[store].a)
+    if site >? 0 and dest not=? site {return -1}
+    let pos=scan_int_selector(dest out)
+    if slot >? 0 {
+        if fc_order_local(pos) not=? slot {return -1}
+        pos=slot_expr
+    }
+    if not hist_op(pos 59) or not scan_small_int(HistWord(nodes.ptr[pos].b) 1) {return -1}
+    let sub=scan_int_selector(HistWord(nodes.ptr[pos].a) counts)
+    if key >? 0 {
+        if fc_order_local(sub) not=? key {return -1}
+    } else if hist_key(sub source lp) not=? offset {return -1}
+    offset
+}
+hist_empty_exit=(n:HistWord source:HistWord):>bool=>$unsafe {
+    if nodes.ptr[n].kind not=? 'if_' or nodes.ptr[n].c not=? 0 {return false}
+    let cond=HistWord(nodes.ptr[n].a)
+    let arm=HistWord(nodes.ptr[n].b)
+    if not fact_library_call(cond "is_empty") or nkids(cond) not=? 1 or fc_order_local(kid(cond 0)) not=? source or nodes.ptr[arm].kind not=? 'block' or nkids(arm) not=? 1 {return false}
+    let ret=kid(arm 0)
+    if nodes.ptr[ret].kind not=? 'return_' {return false}
+    let val=HistWord(nodes.ptr[ret].a)
+    nodes.ptr[val].kind =? 'array' and nodes.ptr[val].b =? 0 and nkids(val) =? 0
+}
+hist_bound=(n:HistWord source:HistWord @fuel:HistWord):>bool=>$unsafe {
+    if fuel <=? 0 {return false}
+    if hist_op(n 58) or hist_op(n 59) {
+        fuel -= 1
+        return hist_bound(HistWord(nodes.ptr[n].a) source @fuel) and hist_bound(HistWord(nodes.ptr[n].b) source @fuel)
+    }
+    if (fact_library_call(n "min") or fact_library_call(n "max")) and nkids(n) =? 1 {return fc_order_local(kid(n 0)) =? source}
+    fc_scan_read(n @fuel)
+}
+hist_zeros=(seed:HistWord source:HistWord @fuel:HistWord):>bool=>$unsafe {
+    if nkids(seed) >? 16 {return false}
+    loop i in [0..nkids(seed)) {if not scan_small_int(kid(seed i) 0) {return false}}
+    let size=HistWord(nodes.ptr[seed].b)
+    if size =? 0 {return true}
+    if fact_library_call(size "__dewy_allocation_count") and nkids(size) =? 1 {size=kid(size 0)}
+    nkids(seed) =? 1 and hist_bound(size source @fuel)
+}
+# site = 0 requests a result summary. In that case also verify every
+# return, and require the output to be a copy of the sole argument's
+# elements (or zero). Otherwise only certify the exact store at site.
+fact_histogram=(f:HistWord site:HistWord):>bool=>$unsafe {
+    if f <=? 0 or f >=? fns.length or fns.ptr[f].params.length not=? 1 or fns.ptr[f].caps.length not=? 0 {return false}
+    let body=HistWord(fns.ptr[f].body)
+    if body <=? 0 or nodes.ptr[body].kind not=? 'block' or nkids(body) <? 5 or nkids(body) >? 16 {return false}
+    let input=kid(body 0)
+    let source=scan_private_decl(f input)
+    let param=HistWord(fns.ptr[f].params[0])
+    if source <=? 0 or fc_order_local(HistWord(nodes.ptr[input].b)) not=? param or HistWord(locals.ptr[param].flags) & LF_MUTPARAM not=? 0 {return false}
+    let t=HistWord(locals.ptr[source].type)
+    if tkind(t) not=? 'array' or telem(t) not=? T_MATH_INT {return false}
+    let first:HistWord=1
+    let copy=kid(body first)
+    if scan_private_decl(f copy) >? 0 and fc_order_local(HistWord(nodes.ptr[copy].b)) =? source {
+        source=scan_private_decl(f copy)
+        first += 1
+    }
+    let fuel:HistWord=96
+    let length:HistWord=0
+    let out:HistWord=0
+    let counts:HistWord=0
+    let offset:HistWord=-1
+    let prefix=false
+    loop j in [first..nkids(body)) {
+        let st=kid(body j)
+        if hist_empty_exit(st source) {continue}
+        if nodes.ptr[st].kind =? 'vardecl' {
+            let l=scan_private_decl(f st)
+            if l <=? 0 {return false}
+            let init=HistWord(nodes.ptr[st].b)
+            if nodes.ptr[init].kind =? 'array' {
+                if tkind(ntype(init)) not=? 'array' or telem(ntype(init)) not=? T_MATH_INT or not hist_zeros(init source @fuel) {return false}
+                if out =? 0 and scan_size(HistWord(nodes.ptr[init].b) source length) {out=l}
+                else if counts =? 0 {counts=l}
+                else {return false}
+            } else if scan_size(init source 0) {length=l}
+            else if ntype(init) not=? T_MATH_INT or not hist_bound(init source @fuel) {return false}
+            continue
+        }
+        if counts =? 0 {return false}
+        if offset <? 0 {
+            if not scan_plain_loop(st) or nodes.ptr[st].aux not=? 1 or fc_order_local(HistWord(nodes.ptr[st].a)) not=? source {return false}
+            offset=hist_pass(f st source counts 0 0 @fuel)
+            if offset <? 0 {return false}
+            continue
+        }
+        if not prefix and hist_prefix(st counts @fuel) {prefix=true; continue}
+        if out =? 0 or not scan_plain_loop(st) {return false}
+        let r=HistWord(nodes.ptr[st].a)
+        if nodes.ptr[st].aux =? 1 {
+            if fc_order_local(r) not=? source and not (fact_library_call(r "reversed") and nkids(r) =? 1 and fc_order_local(kid(r 0)) =? source) {return false}
+        } else {
+            if not has_flag(r NF_STEP) or not has_flag(r NF_INCLUSIVE) or has_flag(r NF_EXCL_FIRST) or not scan_small_int(HistWord(nodes.ptr[r].b) 0) {return false}
+            if not scan_before_end(HistWord(nodes.ptr[r].a) source length 1) or not scan_before_end(HistWord(nodes.ptr[r].c) source length 2) {return false}
+        }
+        if hist_pass(f st source counts out site @fuel) not=? offset {return false}
+        if site >? 0 {return true}
+        if j + 2 not=? nkids(body) or nodes.ptr[body].aux not=? 1 {return false}
+        let last=kid(body j + 1)
+        return nodes.ptr[last].kind =? 'exprstmt' and fc_order_local(HistWord(nodes.ptr[last].a)) =? out
+    }
+    false
+}

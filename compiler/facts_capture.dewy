@@ -62,6 +62,7 @@ from p"facts_scanners.dewy" import (fact_scan_before fact_scan_result)
 from p"facts_row_queries.dewy" import (fact_difference_head fact_difference_next fact_incident)
 from p"facts_slice_prep.dewy" import (fact_slice_flags fsp_cur_plan fsp_is_lib_sp fsp_mark_len fsp_sync_active mark_flags_p mark_gen mark_stamp_p)
 from p"facts_summaries.dewy" import (FACT_NONEMPTY_IF fact_record_tag fact_constructor_lengths fact_nd_member fact_summary_nd_apply fact_constructor_join fact_guard_apply fact_guard_result fact_summary_actual fact_summary_idx fact_summary_kept_upper fact_summary_length fact_summary_payload fact_summary_payload_publish fact_summary_record fact_summary_record_apply fact_summary_record_type fact_summary_tuple_apply fact_summary_tuple_type)
+from p"facts_histogram.dewy" import fact_histogram
 from p"facts_guards.dewy" import (fact_summary_iterating fact_call_facts_on fact_call_retry_armed fact_call_retry_needed fact_guard_callee fact_guard_member fact_guard_sized fact_precond_branch_depth fact_precond_collecting fact_precond_exited fact_summary_pool fact_try_aborted fact_try_active fact_try_saw_rassert)
 from p"facts_preconds.dewy" import (fact_precond_callee_of fact_precond_check_call fact_precond_lift_cmp fact_precond_lift_index fact_preconds)
 from p"facts_record_invs.dewy" import (fact_rec_inv_active fact_rec_inv_apply_map_read fact_rec_inv_check_ctor fact_rec_inv_check_exit fact_rec_inv_ctor_checking fact_rec_inv_ver_owner fact_rec_inv_verifying)
@@ -4355,42 +4356,46 @@ fc_single_push=(lp:CaptureWord out:CaptureWord):>bool=>$unsafe {
 # the input. No permutation or coverage assumption: unfilled cells
 # can still contain zero. Verify the complete helper, including the
 # source and destination selectors, in at most 48 read nodes.
-fc_copy_hull=(f:CaptureWord src:CaptureWord result:CaptureWord @s:FactState):>void=>$unsafe {
-    let hull=fact_projection_find(s src FACT_ELEMENT_VALUE false)
-    if hull <? 0 or fns.ptr[f].params.length not=? 1 or fns.ptr[f].caps.length not=? 0 {return}
-    let b=fact_bound_ref(@s s.projections[hull].value)
-    if b.wide or b.lo =? FACT_MIN and b.hi =? FACT_MAX {return}
+fc_index_copy=(f:CaptureWord):>bool=>$unsafe {
     let body=CaptureWord(fns.ptr[f].body)
-    if body <=? 0 or nodes.ptr[body].kind not=? 'block' or nkids(body) not=? 4 or nodes.ptr[body].aux not=? 1 {return}
+    if body <=? 0 or nodes.ptr[body].kind not=? 'block' or nkids(body) not=? 4 or nodes.ptr[body].aux not=? 1 {return false}
     let input=kid(body 0)
     let dest=kid(body 1)
     let lp=kid(body 2)
     let last=kid(body 3)
     loop d in [input dest] {
         let l=CaptureWord(nodes.ptr[d].sym)
-        if nodes.ptr[d].kind not=? 'vardecl' or nkids(d) not=? 0 or l <=? 0 or has_flag(d NF_GLOBAL) or locals.ptr[l].owner not=? f or CaptureWord(locals.ptr[l].flags) & (LF_CAPTURED | LF_EXPOSED | LF_ADDR | LF_ALIAS | LF_BYREF | LF_SHARED) not=? 0 {return}
+        if nodes.ptr[d].kind not=? 'vardecl' or nkids(d) not=? 0 or l <=? 0 or has_flag(d NF_GLOBAL) or locals.ptr[l].owner not=? f or CaptureWord(locals.ptr[l].flags) & (LF_CAPTURED | LF_EXPOSED | LF_ADDR | LF_ALIAS | LF_BYREF | LF_SHARED) not=? 0 {return false}
     }
     let param=CaptureWord(fns.ptr[f].params[0])
     let source=CaptureWord(nodes.ptr[input].sym)
     let out=CaptureWord(nodes.ptr[dest].sym)
-    if fc_order_local(CaptureWord(nodes.ptr[input].b)) not=? param or CaptureWord(locals.ptr[param].flags) & LF_MUTPARAM not=? 0 or nodes.ptr[last].kind not=? 'exprstmt' or fc_order_local(CaptureWord(nodes.ptr[last].a)) not=? out {return}
+    if fc_order_local(CaptureWord(nodes.ptr[input].b)) not=? param or CaptureWord(locals.ptr[param].flags) & LF_MUTPARAM not=? 0 or nodes.ptr[last].kind not=? 'exprstmt' or fc_order_local(CaptureWord(nodes.ptr[last].a)) not=? out {return false}
     let seed=CaptureWord(nodes.ptr[dest].b)
     let fuel:CaptureWord=48
-    if nodes.ptr[seed].kind not=? 'array' or nkids(seed) not=? 1 or not fc_exact_literal(kid(seed 0) 0) or not fc_scan_read(CaptureWord(nodes.ptr[seed].b) @fuel) {return}
-    if nodes.ptr[lp].kind not=? 'for_' or nodes.ptr[lp].aux not=? 0 or nodes.ptr[lp].c not=? 0 {return}
+    if nodes.ptr[seed].kind not=? 'array' or nkids(seed) not=? 1 or not fc_exact_literal(kid(seed 0) 0) or not fc_scan_read(CaptureWord(nodes.ptr[seed].b) @fuel) {return false}
+    if nodes.ptr[lp].kind not=? 'for_' or nodes.ptr[lp].aux not=? 0 or nodes.ptr[lp].c not=? 0 {return false}
     let r=CaptureWord(nodes.ptr[lp].a)
-    if nodes.ptr[r].kind not=? 'range' or has_flag(r NF_STEP) or not fc_scan_read(CaptureWord(nodes.ptr[r].a) @fuel) or not fc_scan_read(CaptureWord(nodes.ptr[r].b) @fuel) {return}
+    if nodes.ptr[r].kind not=? 'range' or has_flag(r NF_STEP) or not fc_scan_read(CaptureWord(nodes.ptr[r].a) @fuel) or not fc_scan_read(CaptureWord(nodes.ptr[r].b) @fuel) {return false}
     let block=CaptureWord(nodes.ptr[lp].b)
-    if nodes.ptr[block].kind not=? 'block' or nkids(block) not=? 1 {return}
+    if nodes.ptr[block].kind not=? 'block' or nkids(block) not=? 1 {return false}
     let st=kid(block 0)
-    if nodes.ptr[st].kind not=? 'assign' or node_op(nodes.ptr[st].op_ext) not=? 47 {return}
+    if nodes.ptr[st].kind not=? 'assign' or node_op(nodes.ptr[st].op_ext) not=? 47 {return false}
     let read=CaptureWord(nodes.ptr[st].b)
     let write=CaptureWord(nodes.ptr[st].a)
-    if nodes.ptr[read].kind not=? 'index' or ntype(read) not=? T_MATH_INT or fc_order_local(CaptureWord(nodes.ptr[read].a)) not=? source or not fc_scan_read(read @fuel) {return}
-    if nodes.ptr[write].kind not=? 'index' or nodes.ptr[write].aux not=? 0 or ntype(write) not=? T_MATH_INT or fc_order_local(CaptureWord(nodes.ptr[write].a)) not=? out or nkids(write) not=? 1 or kid(write 0) not=? nodes.ptr[write].b {return}
+    if nodes.ptr[read].kind not=? 'index' or ntype(read) not=? T_MATH_INT or fc_order_local(CaptureWord(nodes.ptr[read].a)) not=? source or not fc_scan_read(read @fuel) {return false}
+    if nodes.ptr[write].kind not=? 'index' or nodes.ptr[write].aux not=? 0 or ntype(write) not=? T_MATH_INT or fc_order_local(CaptureWord(nodes.ptr[write].a)) not=? out or nkids(write) not=? 1 or kid(write 0) not=? nodes.ptr[write].b {return false}
     let pos=kid(write 0)
     if nodes.ptr[pos].kind =? 'conv' and nodes.ptr[pos].aux =? int32(int64(CV.fixed_store)) {pos=CaptureWord(nodes.ptr[pos].a)}
-    if not fc_scan_read(pos @fuel) {return}
+    if not fc_scan_read(pos @fuel) {return false}
+    true
+}
+fc_copy_hull=(f:CaptureWord src:CaptureWord result:CaptureWord @s:FactState):>void=>$unsafe {
+    let hull=fact_projection_find(s src FACT_ELEMENT_VALUE false)
+    if hull <? 0 or fns.ptr[f].params.length not=? 1 or fns.ptr[f].caps.length not=? 0 {return}
+    let b=fact_bound_ref(@s s.projections[hull].value)
+    if b.wide or b.lo =? FACT_MIN and b.hi =? FACT_MAX {return}
+    if not fc_index_copy(f) and not fact_histogram(f 0) {return}
     let v=fact_new(@s FactBound(min(0 b.lo) max(0 b.hi)) FactTerm(type=T_MATH_INT))
     if v >? 0 {fact_add_projection(@s FactProjection(result FACT_ELEMENT_VALUE false v))}
 }
