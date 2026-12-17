@@ -33,6 +33,7 @@ is_dewy_set_type = (t: int) -> bool: false
 variant_enum = (t: int, name: int) -> int: t
 find_variant = (s: int, name: int) -> int: name - 1
 array_has_spread = (a: int) -> bool: false
+constructor_member = (decl: int, expected: int) -> int: expected
 literal_union_member = (n: int, expected: int) -> int: 0
 lambda_member = (n: int, expected: int) -> int: expected
 lambda_param_widens = (p: int, at: int, want: int, mutable: bool) -> bool: false

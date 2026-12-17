@@ -8,7 +8,7 @@ from p"coerce_expression.dewy" import (coerce)
 from p"storage_place_checks.dewy" import (check_place)
 from p"coercion_queries.dewy" import (can_coerce)
 from p"call_argument_checks.dewy" import (call_string_cost match_type)
-from p"aggregate_sources.dewy" import (literal_union_member)
+from p"aggregate_sources.dewy" import (literal_union_member constructor_member)
 from p"union_conversion_nodes.dewy" import (union_target)
 from p"checker_binding_inputs.dewy" import (binding_leaves)
 from p"checker_type_entries.dewy" import (check_struct_fields subst)
@@ -177,6 +177,51 @@ snapshot_arg_cost=(a:CVWord pat:CVWord @binds:array<int64>):>CVWord=>$unsafe {
     }
     cost + penalty
 }
+# Score a generic bracket constructor against the candidate's actual
+# fields, without consuming its arguments. Only the chosen candidate
+# gets to instantiate the constructor. O(fields + arguments), plus the
+# ordinary argument costs of the supplied expressions.
+constructor_arg_cost=(a:CVWord p:CVWord @binds:array<int64>):>CVWord=>$unsafe {
+    let trial=binds
+    let target=prune(subst_partial(p @trial))
+    let symbol=lookup(CVWord(nodes.ptr[CVWord(nodes.ptr[a].a)].name))
+    if symbol <=? 0 or syms.ptr[symbol].kind not=? 'struct_' {return -1}
+    let decl=CVWord(syms.ptr[symbol].ref)
+    let member=constructor_member(decl target)
+    let cost:CVWord=if member =? target {0} else {2}
+    target=member
+    if target =? 0 {return -1}
+    if types.ptr[target].kind =? 'var' or types.ptr[target].kind =? 'param' {return 3}
+    if is_union(target) {return 2}
+    if types.ptr[target].kind not=? 'struct_' {return -1}
+    let si=CVWord(types.ptr[target].st)
+    if decl not=? structs.ptr[si].decl {return -1}
+    if has_var(target) {return cost+1}
+    check_struct_fields(si)
+    let count=CVWord(structs.ptr[si].nfields)
+    if nkids(a) >? count {return -1}
+    let names=dict<int64 int64>()
+    loop i in [0..nkids(a)) {
+        let arg=kid(a i)
+        let j:CVWord=i
+        if nodes.ptr[arg].kind =? 'namedarg' {
+            if names.length =? 0 {
+                loop k in [0..count) {names[CVWord(fields.ptr[CVWord(structs.ptr[si].fields)+k].name)]=k}
+            }
+            j=names.get(CVWord(nodes.ptr[arg].name)) ?? -1
+            if j <? 0 {return -1}
+            arg=CVWord(nodes.ptr[arg].a)
+        }
+        let field=CVWord(fields.ptr[CVWord(structs.ptr[si].fields)+j].type)
+        # A cast can leave a float_lit node with decimal spelling.
+        # Only a still-polymorphic literal can build an exact rational.
+        if nodes.ptr[arg].kind =? 'float_lit' and not is_lit(arg) and bundled_rational_type(field) {return -1}
+        let r=arg_cost(arg field @trial)
+        if r <? 0 {return -1}
+        cost+=r
+    }
+    cost
+}
 arg_cost_ctx=(a:CVWord pat:CVWord p0:CVWord target0:CVWord @binds:array<int64>):>CVWord=>$unsafe {
     if a <? -999999 {return arg_cost_ctx(0 pat p0 target0 @binds)}
     let p=p0
@@ -189,6 +234,7 @@ arg_cost_ctx=(a:CVWord pat:CVWord p0:CVWord target0:CVWord @binds:array<int64>):
         if target =? T_MATH_INT {return 1}
         return -1
     }
+    if nodes.ptr[a].kind =? 'index' {return constructor_arg_cost(a p @binds)}
     let k=nodes.ptr[a].kind
     if k =? 'if_' or k =? 'match_' {return branch_arg_cost(a pat @binds)}
     # (a union parameter: the one member this literal builds, as an expected type chooses it)

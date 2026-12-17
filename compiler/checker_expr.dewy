@@ -502,6 +502,33 @@ xe_fn_kind=(t:XEWord):>bool=>$unsafe {
     let k=xe_kind_of(t)
     k =? 'fn_' or k =? 'cfn' or k =? 'polyfn' or k =? 'callable'
 }
+# Dewy T[...] is an index until its receiver resolves to a type. Defer
+# only a bare generic record, so the winning parameter can guide the
+# original literal. 4096 marks a deferred name in the argument pass and
+# forces its context phase even on the positional fast path.
+xe_constructor_waits=(a:XEWord):>bool=>$unsafe {
+    let n=xe_nodes[0].ptr + a
+    let head=XEWord(n[0].a)
+    if n[0].type not=? 0 or xe_nodes[0].ptr[head].kind not=? 'ident' or not xe_files[0].ptr[n[0].pos >> 40].is_dewy {return false}
+    let count=XEWord(n[0].nlist)
+    if count =? 1 and xe_nodes[0].ptr[xe_kid(a 0)].kind =? 'ident' {return false}
+    let symbol=lookup(XEWord(xe_nodes[0].ptr[head].name))
+    if symbol <=? 0 or xe_syms[0].ptr[symbol].kind not=? 'struct_' {return false}
+    let decl=XEWord(xe_syms[0].ptr[symbol].ref)
+    if decl <=? 0 or node_nlist2(xe_nodes[0].ptr[decl].op_ext) =? 0 {return false}
+    loop i in [XEWord(0)..count) {
+        if XEWord(xe_nodes[0].ptr[xe_kid(a i)].flags) & 1024 not=? 0 {return false}
+    }
+    # Settle ordinary operands just as for record literals. A typed
+    # expression must still rule out an incompatible overload.
+    loop i in [XEWord(0)..count) {
+        let arg=xe_kid(a i)
+        if xe_nodes[0].ptr[arg].kind =? 'namedarg' {arg=XEWord(xe_nodes[0].ptr[arg].a)}
+        xe_untyped(arg)
+    }
+    xe_add_flag(a 4096)
+    true
+}
 xe_untyped_slow=(a0:XEWord):>void=>$unsafe {
     if a0 <? 0 {xe_untyped_slow(0); return}
     let a=a0
@@ -524,6 +551,7 @@ xe_untyped_slow=(a0:XEWord):>void=>$unsafe {
         }
         k=xe_nodes[0].ptr[a].kind
     }
+    if k =? 'index' and xe_constructor_waits(a) {return}
     if k =? 'array' {xe_spread(a); k=xe_nodes[0].ptr[a].kind}
     if k =? 'record_lit' {
         xe_untyped_kids(a)
