@@ -58,13 +58,16 @@ re_terminal=():>bool=>$unsafe {
     tty
 }
 
-# Ask the terminal for bracketed paste and the keys that tell Ctrl+Enter from Enter while the
-# prompt reads (and give them back before an input runs: with the kitty protocol on, ctrl-c
+# What asks the terminal for bracketed paste and the keys that tell Ctrl+Enter from Enter while
+# the prompt reads, or gives them back (before an input runs: with the kitty protocol on, ctrl-c
 # would come as a key, not stop the input)
-re_modes=(on:bool):>void=>{
-    if not re_terminal() {return}
-    if on {repl_out("\u{1b}[?2004h\u{1b}[>4;1m\u{1b}[>1u")} else {repl_out("\u{1b}[<u\u{1b}[>4m\u{1b}[?2004l")}
+re_modes=(on:bool):>string=>{
+    if not re_terminal() {return ""}
+    if on {return "\u{1b}[?2004h\u{1b}[>4;1m\u{1b}[>1u"}
+    "\u{1b}[<u\u{1b}[>4m\u{1b}[?2004l"
 }
+# the end of reading: the requests given back, then what ends the input's last row
+re_leave=(tail:string):>void=>repl_out("{re_modes(false)}{tail}")
 
 # the terminal's width in columns (RE_NO_WRAP when it does not say)
 re_width=():>int64=>$unsafe {
@@ -76,21 +79,25 @@ re_width=():>int64=>$unsafe {
             let right=EditorWord(info[14]) | (EditorWord(info[15]) << 8)
             if right >? left {return right - left + 1}
         }
-        return RE_NO_WRAP
+    } else {
+        let ws:array<uint16>=fill(uint16(0) 4)
+        # TIOCGWINSZ, on the output, else the input
+        if syscall(16 1 0x5413 ws.data()) =? 0 and ws[1] >? 0 {return EditorWord(ws[1])}
+        if syscall(16 0 0x5413 ws.data()) =? 0 and ws[1] >? 0 {return EditorWord(ws[1])}
     }
-    let ws:array<uint16>=fill(uint16(0) 4)
-    # TIOCGWINSZ, on the output, else the input
-    if syscall(16 1 0x5413 ws.data()) =? 0 and ws[1] >? 0 {return EditorWord(ws[1])}
-    if syscall(16 0 0x5413 ws.data()) =? 0 and ws[1] >? 0 {return EditorWord(ws[1])}
     RE_NO_WRAP
 }
 
 # is more input already waiting (typed ahead, or pasted without bracketed paste)
 re_waiting=():>bool=>$unsafe {
-    if $target.os =? 'windows' {return repl_pending.length >? 0}
-    let n:array<int32>=[int32(0)]
-    # FIONREAD
-    syscall(16 0 0x541B n.data()) =? 0 and n[0] >? 0
+    if $target.os =? 'windows' {
+        return repl_pending.length >? 0
+    } else {
+        let n:array<int32>=[int32(0)]
+        # FIONREAD
+        return syscall(16 0 0x541B n.data()) =? 0 and n[0] >? 0
+    }
+    false
 }
 
 # ---- the text ----
@@ -334,7 +341,7 @@ re_complete_name=():>void=>{
 
 # Read an input with editing; none at the end of input, "\u{3}" when ctrl-c drops it.
 repl_edit=():>string | none=>{
-    re_terminal();
+    repl_out(re_modes(true))
     re_buf=""
     re_cur=0
     re_row=0
@@ -345,7 +352,10 @@ repl_edit=():>string | none=>{
     loop true {
         re_draw()
         let k=repl_key()
-        if k =? RK_EOF {return none}
+        if k =? RK_EOF {
+            re_leave("")
+            return none
+        }
         # (a key other than text starts on a character: bytes typed before a continuation byte can leave the cursor inside one)
         if k <? 32 or k =? 127 {re_cur=utf8_floor(re_buf re_cur)}
         let vertical=k =? RK_UP or k =? RK_DOWN or k =? 16 or k =? 14
@@ -355,7 +365,7 @@ repl_edit=():>string | none=>{
             let rest_has_line=re_line_end(re_cur) <? n
             if re_blank(0 n) or (not rest_has_line and repl_complete(re_buf)) {
                 re_below()
-                repl_out("\r\n")
+                re_leave("\r\n")
                 if re_blank(0 n) {return ""}
                 return re_buf
             }
@@ -364,7 +374,7 @@ repl_edit=():>string | none=>{
         else if k =? RK_NEWLINE {re_newline()}
         else if k =? 4 {
             if n =? 0 {
-                repl_out("\r\n")
+                re_leave("\r\n")
                 return none
             }
             if re_cur <? n {re_remove(re_cur utf8_next(re_buf re_cur))}
@@ -375,7 +385,7 @@ repl_edit=():>string | none=>{
         else if k =? 3 {
             re_cur=n
             re_draw()
-            repl_out("^C\r\n")
+            re_leave("^C\r\n")
             return "\u{3}"
         }
         else if k =? 127 or k =? 8 {
