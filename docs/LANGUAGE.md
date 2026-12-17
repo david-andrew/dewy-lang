@@ -251,7 +251,16 @@ Variables, functions, types and imports persist for the session. Braces, bracket
 and quoted text may span input lines; the final expression's value is displayed.
 `:type expression` checks its type without running it. `:help` lists commands,
 `:quit` or Ctrl-D exits, and Ctrl-C cancels an input or interrupts running code.
-Tab completes names; the arrow keys recall previous lines.
+Tab completes names (at the start of a line it indents).
+
+At a terminal the whole input is editable: the arrow keys move across all its
+lines, Enter runs it when it is complete and the cursor is on its last line, and
+otherwise starts a new line. Alt-Enter (or Esc then Enter) always starts a new
+line, as do Ctrl-Enter and Shift-Enter in terminals that tell them from Enter
+(those with the kitty keyboard protocol or xterm's modifyOtherKeys), and a line
+ending in `\`, which continues the line as it does in a file. Up on the first line
+and Down on the last recall earlier inputs whole. Pasted text goes in as it is and
+runs at Enter. The input is highlighted unless `NO_COLOR` is set.
 
 Assignment updates an existing binding. An explicit `let` redeclaration creates
 a new binding; functions already defined retain the bindings they captured.
