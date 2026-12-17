@@ -73,3 +73,31 @@ def test_open_range_help_reaches_the_editor(tmp_path):
         assert CASES['unit'][1] in lines, lines
     finally:
         client.close()
+
+
+# A function reports its first unproven obligation only, since later ones may follow
+# from it; an open range depends on its own start and step, so it is reported after
+# another error too (compiler/witness_ops.dewy wit_fail `independent`).
+EARLIER = {
+    'dictionary': 'let d:dict<string int64>=[] printl(d["x"])',
+    'index': 'let xs:array<int64>=[1 2] printl(xs[args().length])',
+}
+
+
+@pytest.mark.parametrize('earlier', EARLIER)
+@pytest.mark.parametrize('name', ['unit', 'combined'])
+def test_open_range_after_another_error_is_reported(compiler, tmp_path, earlier, name):
+    program, help_line, _, _ = CASES[name]
+    source = program.replace('{', '{' + EARLIER[earlier] + '\n', 1)
+    result = check(compiler, tmp_path, f'{name}_{earlier}', source)
+    assert result.returncode != 0, result.stderr
+    assert result.stderr.count(': error: ') == 2, result.stderr
+    assert HEADLINE in result.stderr, result.stderr
+    assert help_line in [line.strip() for line in result.stderr.splitlines()], result.stderr
+
+
+def test_error_after_an_open_range_is_still_held(compiler, tmp_path):
+    # (the function's later obligations may follow from the open range's: still one error)
+    program = CASES['combined'][0][:-1] + ' let d:dict<string int64>=[] printl(d["x"])}'
+    result = check(compiler, tmp_path, 'held', program)
+    assert result.stderr.count(': error: ') == 1 and HEADLINE in result.stderr, result.stderr

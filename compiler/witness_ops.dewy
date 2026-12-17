@@ -135,7 +135,10 @@ wit_skip_close=():>void=>$unsafe {
         }
     }
 }
-wit_fail=(p:WitWord msg:string):>void=>{
+# independent: no earlier failure in the function can imply it (an open range
+# running off its type depends on its own start and step), so it is reported
+# after the function's first unproven obligation too.
+wit_fail=(p:WitWord msg:string independent:bool=false):>void=>{
     if fact_try_active {
         fact_try_aborted=true
         err_notes=[]
@@ -164,7 +167,7 @@ wit_fail=(p:WitWord msg:string):>void=>{
     if err_held_on and not wit_collect {
         # (a function's first unproven obligation only: later ones may follow from it)
         let owner=if fact_owner >? 0 {fact_owner} else {fact_retry_owner}
-        if owner >? 0 and (wit_failed_owners.has(owner) or wit_skip_users.has(owner)) {
+        if owner >? 0 and (wit_failed_owners.has(owner) and not independent or wit_skip_users.has(owner)) {
             err_notes=[]
             return
         }
