@@ -2017,14 +2017,26 @@ fact_push_open=(n:PushWord @s:FactState base:PushWord=0):>bool=>$unsafe {
         else {
             let length=fact_project(@s value (-1) false T_INT)
             if fact_bound(s length).hi not=? 0 {
-                if sized {continue}
-                # The complete inventory includes pre-existing entries. An
-                # unknown or incomplete inventory cannot seed the hull.
-                let parts=fact_inventory(s value)
-                if parts.length =? 0 {continue}
-                loop v in parts {
-                    bound=if seen {fact_hull(bound fact_bound(s v) n)} else {fact_bound(s v)}
+                # One existing row supplies an exact width. Require a
+                # complete inventory, never just a known element.
+                if sized {
+                    if tkind(e) not=? 'array' or PushWord(locals.ptr[l].flags) & (LF_CAPTURE | LF_CAPTURED) not=? 0 or fact_bound(s length).lo not=? 1 or fact_bound(s length).hi not=? 1 or ownership_decls.length >? 0 and ownership_fact_type(t) {continue}
+                    let rows=fact_inventory(s value)
+                    if rows.length not=? 1 or rows[0] <=? 0 {continue}
+                    let width=fact_project(@s rows[0] (-1) false T_INT)
+                    if width <=? 0 or s.projections.length >=? FACT_CAP {continue}
+                    if fact_projection_find(s value FACT_ELEMENT_SAME_LENGTH false) <? 0 {fact_add_projection(@s FactProjection(value FACT_ELEMENT_SAME_LENGTH false width))}
+                    bound=fact_bound(s width)
                     seen=true
+                } else {
+                    # The complete inventory includes pre-existing entries. An
+                    # unknown or incomplete inventory cannot seed the hull.
+                    let parts=fact_inventory(s value)
+                    if parts.length =? 0 {continue}
+                    loop v in parts {
+                        bound=if seen {fact_hull(bound fact_bound(s v) n)} else {fact_bound(s v)}
+                        seen=true
+                    }
                 }
             }
         }
@@ -2758,6 +2770,51 @@ fact_store_close=(n:PushWord @s:FactState):>void=>$unsafe {
                 fact_hull_owner=fact_owner
                 fact_add_projection(@s FactProjection(v FACT_SELF_INDEX false fact_constant(@s 1)))
             }
+        }
+    }
+}
+# A row table populated only by pushes keeps its entry width if every
+# push emits that width, even on paths ending in a break or continue.
+# Check an ordinary iteration WITHOUT assuming a width. The site's
+# evaluated argument includes counted pushes by any inner range. No
+# speculative value can escape; publish only the original width ID.
+# One extra body walk shared by all demanded seed rows, within the loop
+# budget. The push frame has already excluded loans and other writes.
+fact_push_widths=(n:PushWord @s:FactState lo:PushWord hi:PushWord pushes:array<[int64 int64]>):>void=>$unsafe {
+    if fact_speculating not=? 0 or fact_summary_owner not=? 0 or fact_loop_exhausted or not s.live {return}
+    let f=fact_push_frames.length-1
+    let frame=fact_push_frames[f]
+    let wanted:array<int64>=[]
+    loop j in [0..frame.locals.length) {
+        if not frame.lengths[j] or frame.same[j] <=? 0 or frame.same_selector[j] not=? 0 or frame.same_offset[j] not=? 0 {continue}
+        let l=frame.locals[j]
+        if PushWord(locals.ptr[l].flags) & (LF_CAPTURE | LF_CAPTURED) not=? 0 or tkind(fact_type(telem(fact_type(PushWord(locals.ptr[l].type))))) not=? 'array' {continue}
+        let i=fact_binding(frame.entry PlaceIdentity('local' fact_owner l))
+        if i <? 0 {continue}
+        let pi=fact_projection_find(frame.entry frame.entry.bindings[i].value FACT_ELEMENT_SAME_LENGTH false)
+        if pi >=? 0 and frame.entry.projections[pi].value =? frame.same[j] and fact_slot(s frame.same[j]) >=? 0 {wanted.push(j)}
+    }
+    if wanted.length =? 0 {return}
+    fact_push_frames[f].recorded=dict<int64 bool>()
+    let prev=ft_set_back_only(true)
+    fact_speculating += 1
+    let trial=fact_iteration_body(n s true 0 lo hi pushes)
+    fact_loop_body(n @trial);
+    fact_speculating -= 1
+    ft_set_back_only(prev);
+    let checked=fact_push_frames[f]
+    fact_push_frames[f]=frame
+    if fact_loop_exhausted {return}
+    loop j in wanted {
+        if checked.same[j] not=? frame.same[j] {continue}
+        let all=true
+        loop site in frame.sites[j] {if not checked.recorded.has(site) {all=false}}
+        if not all {continue}
+        let i=fact_binding(s PlaceIdentity('local' fact_owner frame.locals[j]))
+        if i <? 0 or s.projections.length >=? FACT_CAP {continue}
+        let value=s.bindings[i].value
+        if value >? 0 and fact_projection_find(s value FACT_ELEMENT_SAME_LENGTH false) <? 0 {
+            fact_add_projection(@s FactProjection(value FACT_ELEMENT_SAME_LENGTH false frame.same[j]))
         }
     }
 }
