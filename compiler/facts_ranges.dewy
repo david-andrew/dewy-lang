@@ -969,6 +969,11 @@ fact_window_assume=(n:RangeWord x:RangeWord @s:FactState):>RangeWord=>$unsafe {
     fact_difference(@s v i 0 n)
     i
 }
+# An open upper endpoint on a mathematical integer is not a finite
+# bound, even for a range starting near the machine maximum.
+fact_window_le=(s:FactState a:RangeWord b:RangeWord delta:RangeWord):>bool=>{
+    fact_distance(s a b delta) or (fact_host_endpoint(s a true) and fact_entails(s a b delta))
+}
 # An ascending unit range visits i+1 next. Check one demanded start
 # independently: 0 <= start <= first initially and 0 <= start <= i+1
 # after every path that continues. O(one extra body transfer).
@@ -981,7 +986,7 @@ fact_range_window=(n:RangeWord pre:FactState s:FactState lo:RangeWord hi:RangeWo
     if e <? 0 {return false}
     let init=pre.bindings[e].value
     let b=fact_bound(pre init)
-    if b.wide or b.lo <? 0 or not fact_entails(pre init lo 0) {return false}
+    if b.wide or b.lo <? 0 or not fact_window_le(pre init lo 0) {return false}
     let trial=s
     fact_range_body_in(@trial n lo hi)
     let iv=fact_window_assume(n x @trial)
@@ -996,5 +1001,5 @@ fact_range_window=(n:RangeWord pre:FactState s:FactState lo:RangeWord hi:RangeWo
     if index <? 0 {return false}
     let v=edges.back.bindings[index].value
     let end_=fact_bound(edges.back v)
-    not end_.wide and end_.lo >=? 0 and fact_entails(edges.back v iv 1)
+    not end_.wide and end_.lo >=? 0 and fact_window_le(edges.back v iv 1)
 }
