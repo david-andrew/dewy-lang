@@ -15,52 +15,68 @@ from p"util.jo" import (pos_in_lib)
 LentWord:type=int64<overflow='wrap'>
 
 # A tracked length lost at a direct loan can demand a preservation proof.
-# Each assumed (function, parameter, field) must preserve its own entry
-# length on every return. Publish the answer only after the entire group
-# verifies. At most eight bounded body walks, independent of recursion depth.
+# Return the ordinary length mode (0 unknown, 1 equal, 2 non-shrinking).
+# Every return in the group must establish the same hypothesis we assume
+# at nested loans. If an exit grows the stack, restart the entire group
+# under the weaker hypothesis. Never reuse a proof that assumed equality.
+# At most eight bodies per pass, both passes share the same step budget.
 let lent_pending:array<[int64 int64 int64]>=[]
 let lent_current:[int64 int64 int64]=[0 0 0]
 let lent_seen=false
-let lent_exact=false
-fact_verify_lent_field=(call:LentWord f:LentWord param:LentWord field:LentWord positive:bool):>bool=>$unsafe {
-    if not fact_call_facts_on or f <=? 0 or nodes.ptr[call].aux not=? 0 or LentWord(nodes.ptr[call].sym) not=? f or fact_is_nested_field(field) {return false}
-    if fns.ptr[f].caps.length not=? 0 or fns.ptr[f].decl <=? 0 or pos_in_lib(nodes.ptr[LentWord(fns.ptr[f].decl)].pos) {return false}
+let lent_verified=false
+let lent_mode:LentWord=0
+let lent_retry=false
+fact_verify_lent_field=(call:LentWord f:LentWord param:LentWord field:LentWord positive:bool):>LentWord=>$unsafe {
+    if not fact_call_facts_on or f <=? 0 or nodes.ptr[call].aux not=? 0 or LentWord(nodes.ptr[call].sym) not=? f or fact_is_nested_field(field) {return 0}
+    if fns.ptr[f].caps.length not=? 0 or fns.ptr[f].decl <=? 0 or pos_in_lib(nodes.ptr[LentWord(fns.ptr[f].decl)].pos) {return 0}
     let arg=kid(call param)
     let root=if nodes.ptr[arg].kind =? 'addr' {LentWord(nodes.ptr[arg].a)} else {arg}
-    if nodes.ptr[root].kind not=? 'ident' or nodes.ptr[root].aux not=? 1 or has_flag(root NF_GLOBAL) {return false}
+    if nodes.ptr[root].kind not=? 'ident' or nodes.ptr[root].aux not=? 1 or has_flag(root NF_GLOBAL) {return 0}
     let l=fns.ptr[f].params[param]
-    if LentWord(locals.ptr[l].flags) & LF_MUTPARAM =? 0 {return false}
+    if LentWord(locals.ptr[l].flags) & LF_MUTPARAM =? 0 {return 0}
     let pt=fact_type(LentWord(locals.ptr[l].type))
     let ft=if field =? 0 {pt} else {fact_call_field_type(pt field)}
-    if ft <=? 0 or tkind(fact_type(ft)) not=? 'array' {return false}
+    if ft <=? 0 or tkind(fact_type(ft)) not=? 'array' {return 0}
     let key:[int64 int64 int64]=[f param field]
     if lent_current[0] >? 0 {
         # A nested membership or invariant pass owns a different entry state.
         # Its cached results must never see this group's tentative guarantee.
-        if fact_summary_owner not=? lent_current[0] or fact_owner not=? lent_current[0] or lent_current[2] not=? field {return false}
-        if lent_pending.contains(key) {return true}
-        if lent_pending.length >=? 8 {return false}
+        if fact_summary_owner not=? lent_current[0] or fact_owner not=? lent_current[0] or lent_current[2] not=? field {return 0}
+        if lent_pending.contains(key) {return lent_mode}
+        if lent_pending.length >=? 8 {return 0}
         lent_pending.push(key)
-        return true
+        return lent_mode
     }
-    if not positive or fact_summary_owner not=? 0 or fact_speculating not=? 0 or fact_constructor_budget >=? 0 {return false}
+    if not positive or fact_summary_owner not=? 0 or fact_speculating not=? 0 or fact_constructor_budget >=? 0 {return 0}
     # The result/payload pass can consume its budget before it reaches the
     # loan. The whole group shares one separate 2048-step allowance.
     let prior_budget=fact_call_budget
     fact_call_budget=2048
+    lent_mode=1
+    lent_retry=false
+    let ok=lent_check_group(key)
+    if not ok and lent_retry {
+        lent_mode=2
+        ok=lent_check_group(key)
+    }
+    fact_call_budget=prior_budget
+    let result=if ok {lent_mode} else {0}
+    lent_mode=0
+    result
+}
+lent_check_group=(key:[int64 int64 int64]):>bool=>{
     lent_pending=[key]
     let ok=true
     let i:LentWord=0
     loop i <? lent_pending.length {
         lent_current=lent_pending[i]
-        lent_exact=true
+        lent_verified=true
         lent_seen=false
         if fact_summary_idx(lent_current[0] true 0 [] true) =? 0 {ok=false; break}
         i += 1
     }
     lent_current=[0 0 0]
     lent_pending=[]
-    fact_call_budget=prior_budget
     ok
 }
 fact_lent_return=(@s:FactState):>void=>$unsafe {
@@ -77,9 +93,12 @@ fact_lent_return=(@s:FactState):>void=>$unsafe {
             let q=fact_projection_find(s v (-1) false)
             if q <? 0 {break}
             let length=s.projections[q].value
-            keep=length >? 0 and (length =? row[2] or fact_entails(s length row[2] 0) and fact_entails(s row[2] length 0))
+            if length >? 0 and (length =? row[2] or fact_entails(s row[2] length 0)) {
+                keep=lent_mode =? 2 or length =? row[2] or fact_entails(s length row[2] 0)
+                if not keep {lent_retry=true}
+            }
             break
         }
     }
-    if not keep {lent_exact=false; fact_loop_exhausted=true}
+    if not keep {lent_verified=false; fact_loop_exhausted=true}
 }
