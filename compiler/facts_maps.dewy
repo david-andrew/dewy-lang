@@ -8,7 +8,7 @@ from p"effect_types.dewy" import (PlaceIdentity)
 from p"expr.jo" import (IN union_field_sources)
 from p"set_type_queries.dewy" import (is_dewy_set_type)
 from p"checks_thin_expr.dewy" import (is_map_type)
-from p"facts.jo" import (FACT_LENT fact_reflexive_keys fact_name_map_clear FACT_CAP FACT_ELEMENT_BELOW FACT_ELEMENT_COPY FACT_ELEMENT_LENGTH FACT_ELEMENT_OWNER FACT_ELEMENT_SAME_LENGTH FACT_ROW_SOURCE FACT_ELEMENT_VALUE FACT_FIELD_KEYS FACT_KEYS_POSITIONS FACT_KEYS_SOURCE FACT_KEY_SOURCE FACT_MAP_DENSE FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_KEY_SUPERSET FACT_MAP_TOTAL FACT_MAP_POSITIONS FactProjection FactState fact_comprehension_sources fact_comprehensions fact_ensured_keys_cache fact_grown_roots fact_hull_owner fact_key_paths fact_map_of_name fact_map_snapshot_name fact_name_contains fact_name_entry fact_name_get fact_name_has fact_name_insert_if_absent fact_name_pop fact_name_present fact_name_read fact_name_store fact_name_vals fact_owner fact_policy fact_probe_on fact_query fact_selector_sources fact_slice fact_speculating fact_summary_owner fact_terms)
+from p"facts.jo" import (FACT_ROW_KEYS fact_loop_exhausted FACT_LENT fact_reflexive_keys fact_name_map_clear FACT_CAP FACT_ELEMENT_BELOW FACT_ELEMENT_COPY FACT_ELEMENT_LENGTH FACT_ELEMENT_OWNER FACT_ELEMENT_SAME_LENGTH FACT_ROW_SOURCE FACT_ELEMENT_VALUE FACT_FIELD_KEYS FACT_KEYS_POSITIONS FACT_KEYS_SOURCE FACT_KEY_SOURCE FACT_MAP_DENSE FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_KEY_SUPERSET FACT_MAP_TOTAL FACT_MAP_POSITIONS FactProjection FactState fact_comprehension_sources fact_comprehensions fact_ensured_keys_cache fact_grown_roots fact_hull_owner fact_key_paths fact_map_of_name fact_map_snapshot_name fact_name_contains fact_name_entry fact_name_get fact_name_has fact_name_insert_if_absent fact_name_pop fact_name_present fact_name_read fact_name_store fact_name_vals fact_owner fact_policy fact_probe_on fact_query fact_selector_sources fact_slice fact_speculating fact_summary_owner fact_terms)
 from p"facts_values.dewy" import (fact_domain fact_scalar fact_type fact_place fact_project)
 from p"facts_compare.dewy" import (fact_add_fits fact_assume fact_compare fact_shortest)
 from p"facts_index_writes.dewy" import (fact_bind fact_constant fact_new fact_set_bound)
@@ -276,6 +276,12 @@ fact_map_entry=(@s:FactState n:MapWord map:MapWord key:MapWord):>MapWord=>$unsaf
     let entry=fact_keys_element(@s values fact_project(@s values position true et))
     if fact_projection_find(s map FACT_KEYS_SOURCE false) >=? 0 {fact_keys_element(@s map entry);}
     let ft=fact_type(et)
+    if tkind(ft) =? 'array' and s.projections.length <? FACT_CAP {
+        let ri=fact_projection_find(s map FACT_ROW_KEYS false)
+        if ri >=? 0 and fact_projection_find(s entry FACT_KEYS_SOURCE false) <? 0 {
+            fact_add_projection(@s FactProjection(entry FACT_KEYS_SOURCE false s.projections[ri].value))
+        }
+    }
     if fact_map_val_frames.length >? 0 and ft =? T_MATH_INT {fact_prior_read(@s n entry)}
     # Only an unmodified literal's value identity certifies every possible payload.
     # A store or write effect replaces that identity. Lookup need not know the key.
@@ -727,7 +733,45 @@ fact_ensured_keys=(n:MapWord):>array<[int64 int64]>=>$unsafe {
     fact_ensured_keys_cache[n]=out
     out
 }
+# Every row of this immutable dictionary snapshot has been traversed.
+# Reuse the inner loop's postcondition on the actual, unchanged row
+# binder, only when all keys also survive the outer iteration. Store
+# the result on the map, including its live keys: replacing any
+# value or key drops the guarantee. O(1) indexed queries and one monotonicity check per target.
+fact_row_keys=(n:MapWord @back:FactState @s:FactState):>void=>$unsafe {
+    let src=MapWord(nodes.ptr[n].a)
+    if nodes.ptr[src].kind not=? 'call' or nkids(src) not=? 1 or not fact_library_call(src "values") or fact_speculating >? 0 or fact_loop_exhausted {return}
+    let obj=kid(src 0)
+    let dt=fact_type(ntype(obj))
+    if nodes.ptr[obj].kind not=? 'ident' or not is_map_type(dt) or fact_stable_key(obj) <=? 0 or ownership_decls.length >? 0 and ownership_fact_type(dt) {return}
+    let body=MapWord(nodes.ptr[n].b)
+    if nodes.ptr[body].kind not=? 'block' or nkids(body) not=? 1 {return}
+    let inner=kid(body 0)
+    if nodes.ptr[inner].kind not=? 'for_' or nodes.ptr[inner].aux not=? 1 {return}
+    if nkids(n) >? 1 or nkids(inner) >? 1 or has_flag(n NF_LOOP_SETUP) or has_flag(inner NF_LOOP_SETUP) {return}
+    let row=MapWord(nodes.ptr[inner].a)
+    if nodes.ptr[row].kind not=? 'ident' or nodes.ptr[row].sym not=? nodes.ptr[n].sym or fact_stable_key(row) <=? 0 or tkind(ntype(row)) not=? 'array' {return}
+    let graph=fact_binding(s fact_place(obj))
+    let i=fact_binding(back fact_place(row))
+    if graph <? 0 or i <? 0 {return}
+    let source=fact_projection_find(back back.bindings[i].value FACT_KEYS_SOURCE false)
+    if source <? 0 {return}
+    loop c in fact_ensured_keys(inner) {
+        let dst=PlaceIdentity('local' MapWord(locals.ptr[c[0]].owner) c[0])
+        let previous=fact_binding(back dst)
+        let after=fact_binding(s dst)
+        if previous <? 0 or after <? 0 or s.projections.length + 3 >=? FACT_CAP {continue}
+        if not fact_map_same_or_grown(back back.projections[source].value back.bindings[previous].value) or not fact_keys_monotone(n s dst) or fact_loop_exhausted {continue}
+        if fact_name_vals =? 0 {fact_name_vals=intern("vals")}
+        let map=s.bindings[graph].value
+        let held=s.bindings[after].value
+        fact_project(@s held FACT_MAP_POSITIONS false T_INT);
+        if map >? 0 and held >? 0 and fact_projection_find(s map FACT_ROW_KEYS false) <? 0 {fact_add_projection(@s FactProjection(map FACT_ROW_KEYS false held))}
+        return
+    }
+}
 fact_ensured_close=(n:MapWord base:MapWord @back:FactState @s:FactState):>void=>$unsafe {
+    if nodes.ptr[MapWord(nodes.ptr[n].a)].kind =? 'call' {fact_row_keys(n @back @s)}
     loop c in fact_ensured_keys(n) {
         let place=PlaceIdentity('local' MapWord(locals.ptr[c[0]].owner) c[0])
         let bi=fact_binding(back place)
