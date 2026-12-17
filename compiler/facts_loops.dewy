@@ -2436,6 +2436,13 @@ fact_loop_weak_demand=(m:LoopWord):>bool=>$unsafe {
 fact_loop_index_local=(m:LoopWord):>LoopWord=>$unsafe {
     if fact_loop_nd_args.length >? 0 and fact_loop_nd_args.has(m) {return fact_loop_expr_local(m)}
     if nodes.ptr[m].kind =? 'conv' {return fact_loop_contract_local(m)}
+    # A lowered text index is an ordinary position demand. Its upper
+    # bound is the captured grapheme length. As with array reads, both
+    # entry and every backedge must prove it on the current operands.
+    if nodes.ptr[m].kind =? 'call' {
+        if nkids(m) not=? 2 or ntype(kid(m 0)) not=? T_STR or not fact_cursor_local(kid(m 0)) {return 0}
+        return fact_loop_expr_local(kid(m 1))
+    }
     let removal=nodes.ptr[m].kind =? 'intrinsic'
     let a=if removal {kid(m 0)} else {LoopWord(nodes.ptr[m].a)}
     if tkind(fact_type(ntype(a))) not=? 'array' {return 0}
@@ -2594,7 +2601,7 @@ fact_loop_bound_terms=(@s:FactState m:LoopWord):>[int64 int64]=>$unsafe {
     # `pop(i)` asks for the same position as indexing. A loop may retain
     # that relation only if it holds at entry and on every backedge, using
     # the collection's current place on each edge, not its loop snapshot.
-    let base=if nodes.ptr[m].kind =? 'intrinsic' {kid(m 0)} else {LoopWord(nodes.ptr[m].a)}
+    let base=if nodes.ptr[m].kind =? 'intrinsic' or nodes.ptr[m].kind =? 'call' {kid(m 0)} else {LoopWord(nodes.ptr[m].a)}
     loop nodes.ptr[base].kind =? 'addr' {base=LoopWord(nodes.ptr[base].a)}
     let held=fact_route_last(@s fact_route(base @s))
     if held =? 0 {return [0 0]}
