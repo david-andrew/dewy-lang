@@ -91,8 +91,6 @@ name_bind=(m:ModuleNameWord name:ModuleNameWord s:ModuleNameWord):>void=>$unsafe
 scope_add_module=(m:ModuleNameWord name:ModuleNameWord kind:SK r:ModuleNameWord decl:ModuleNameWord):>ModuleNameWord=>$unsafe {
     ml_bump_name(name)
     let is_pre=modules.ptr[m].is_prelude
-    let is_dp=not is_pre and m <? mod_bits.length and (mod_bits.ptr[m] & 4) not=? 0
-    let is_game_only=is_pre and not prelude_game_allowed and m <? mod_bits.length and (mod_bits.ptr[m] & 8) not=? 0
     let ex:ModuleNameWord=0
     if is_pre {
         if name <? prelude_syms.length {ex=ModuleNameWord(prelude_syms.ptr[name])}
@@ -110,37 +108,39 @@ scope_add_module=(m:ModuleNameWord name:ModuleNameWord kind:SK r:ModuleNameWord 
             }
         }
     }
-    if ex not=? 0 {
-        if syms.ptr[ex].kind =? 'fns' and kind =? 'fns' {
-            let s=new_sym(name kind r decl)
-            if is_game_only {syms.ptr[s].surface=ModuleNameI32(2)}
-            else if decl not=? 0 and (is_pre or is_dp) {syms.ptr[s].surface=ModuleNameI32(dewy_surface(name decl))}
-            if is_pre {
-                let prev:ModuleNameWord=0
-                let e=ex
-                loop e not=? 0 and not prelude_decl_before(decl ModuleNameWord(syms.ptr[e].decl)) {
-                    prev=e
-                    e=ModuleNameWord(syms.ptr[e].next)
-                }
-                syms.ptr[s].next=ModuleNameI32(e)
-                if prev =? 0 {prelude_bind(name s); return s}
-                syms.ptr[prev].next=ModuleNameI32(s)
-                return ModuleNameWord(prelude_syms.ptr[name])
-            }
-            let e=ex
-            loop syms.ptr[e].next not=? 0 {e=ModuleNameWord(syms.ptr[e].next)}
-            syms.ptr[e].next=ModuleNameI32(s)
-            return ex
-        }
+    # Only function pairs extend an existing overload chain.
+    if ex not=? 0 and (syms.ptr[ex].kind not=? 'fns' or kind not=? 'fns') {
         if decl not=? 0 and syms.ptr[ex].decl not=? 0 {
             let where=pos_str(nodes.ptr[ModuleNameWord(syms.ptr[ex].decl)].pos)
             if syms.ptr[ex].kind =? 'const_' and kind =? 'global' {fatal(nodes.ptr[decl].pos "'{name_of(name)}' is a constant ({where}): it cannot change")}
             fatal(nodes.ptr[decl].pos "'{name_of(name)}' is already defined at {where}")
         }
+        ex=0
     }
     let s=new_sym(name kind r decl)
-    if is_game_only {syms.ptr[s].surface=ModuleNameI32(2)}
-    else if kind =? 'fns' and decl not=? 0 and (is_pre or is_dp) {syms.ptr[s].surface=ModuleNameI32(dewy_surface(name decl))}
+    if is_pre and not prelude_game_allowed and m <? mod_bits.length and (mod_bits.ptr[m] & 8) not=? 0 {
+        syms.ptr[s].surface=ModuleNameI32(2)
+    } else if kind =? 'fns' and decl not=? 0 and (is_pre or (m <? mod_bits.length and (mod_bits.ptr[m] & 4) not=? 0)) {
+        syms.ptr[s].surface=ModuleNameI32(dewy_surface(name decl))
+    }
+    if ex not=? 0 {
+        if is_pre {
+            let prev:ModuleNameWord=0
+            let e=ex
+            loop e not=? 0 and not prelude_decl_before(decl ModuleNameWord(syms.ptr[e].decl)) {
+                prev=e
+                e=ModuleNameWord(syms.ptr[e].next)
+            }
+            syms.ptr[s].next=ModuleNameI32(e)
+            if prev =? 0 {prelude_bind(name s); return s}
+            syms.ptr[prev].next=ModuleNameI32(s)
+            return ModuleNameWord(prelude_syms.ptr[name])
+        }
+        let e=ex
+        loop syms.ptr[e].next not=? 0 {e=ModuleNameWord(syms.ptr[e].next)}
+        syms.ptr[e].next=ModuleNameI32(s)
+        return ex
+    }
     if is_pre {prelude_bind(name s)}
     else {
         bind_module_name(m name s)
