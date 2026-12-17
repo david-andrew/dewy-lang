@@ -4437,12 +4437,38 @@ fc_progress_prefix=(n:CaptureWord aux:CaptureWord @fuel:CaptureWord):>bool=>$uns
     if k =? 'continue_' {return true}
     k =? 'assign' and aux >? 0 and fc_order_local(a) =? aux and node_op(nodes.ptr[n].op_ext) =? 47 and fc_scan_read(b @fuel)
 }
+# With a single zero seed and j starting at one, all links point
+# inside the current table. The auxiliary starts at 0, reloads a
+# previous link or advances by at most one before the next push.
+# Never let a retry skip that push with a pending increment. This
+# second walk visits only the already bounded, pure retry prefix.
+fc_link_step=(n:CaptureWord aux:CaptureWord table:CaptureWord @raised:bool):>bool=>$unsafe {
+    let k=nodes.ptr[n].kind
+    if k =? 'block' {
+        loop i in [0..nkids(n)) {if not fc_link_step(kid(n i) aux table @raised) {return false}}
+        return true
+    }
+    if k =? 'if_' {
+        let other=raised
+        if not fc_link_step(CaptureWord(nodes.ptr[n].b) aux table @raised) {return false}
+        if nodes.ptr[n].c >? 0 and not fc_link_step(CaptureWord(nodes.ptr[n].c) aux table @other) {return false}
+        raised=raised or other
+        return true
+    }
+    if k =? 'continue_' {return not raised}
+    if k not=? 'assign' or aux <=? 0 {return false}
+    if not raised and fc_unit_advance(n) =? aux {raised=true; return true}
+    let rhs=CaptureWord(nodes.ptr[n].b)
+    if not fc_exact_literal(rhs 0) and not (nodes.ptr[rhs].kind =? 'index' and fc_order_local(CaptureWord(nodes.ptr[rhs].a)) =? table) {return false}
+    raised=false
+    true
+}
 # A fresh table with at least j entries, one unconditional push per
 # unit advance while j < input.length, and no other return. Induction
 # gives table.length >= j at every head, including the empty-input
 # path. Inspect the complete helper only for a demanded array result.
 # O(1) statements, capped initializer and payload reads.
-fc_progress_table=(f:CaptureWord):>bool=>$unsafe {
+fc_progress_table=(f:CaptureWord @links:bool):>bool=>$unsafe {
     let body=CaptureWord(fns.ptr[f].body)
     if body <=? 0 or fns.ptr[f].params.length not=? 1 or fns.ptr[f].caps.length not=? 0 or nodes.ptr[body].kind not=? 'block' or nodes.ptr[body].aux not=? 1 or nkids(body) <? 5 or nkids(body) >? 6 {return false}
     let input=kid(body 0)
@@ -4488,7 +4514,13 @@ fc_progress_table=(f:CaptureWord):>bool=>$unsafe {
     let st=kid(block (at+1-shift))
     if nodes.ptr[st].kind not=? 'exprstmt' {return false}
     let push=CaptureWord(nodes.ptr[st].a)
-    nodes.ptr[push].kind =? 'intrinsic' and nodes.ptr[push].aux =? int32(int64(IN.push)) and nkids(push) =? 2 and fc_order_local(kid(push 0)) =? out and fc_scan_read(kid(push 1) @fuel)
+    if not (    nodes.ptr[push].kind =? 'intrinsic' and nodes.ptr[push].aux =? int32(int64(IN.push)) and nkids(push) =? 2 and fc_order_local(kid(push 0)) =? out and fc_scan_read(kid(push 1) @fuel)) {return false}
+    if nkids(seed) =? 1 and fc_exact_literal(kid(seed 0) 0) and fc_exact_literal(start 1) and (fc_exact_literal(kid(push 1) 0) or aux >? 0 and fc_order_local(kid(push 1)) =? aux) {
+        let raised=false
+        loop i in [0..at) {if not fc_link_step(kid(block i) aux out @raised) {return true}}
+        links=true
+    }
+    true
 }
 fc_call_exact_length=(@s:FactState result:CaptureWord other:CaptureWord delta:CaptureWord n:CaptureWord):>void=>$unsafe {
     fact_difference(@s other result (CaptureWord(0) - delta) n)
@@ -4766,10 +4798,17 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
             let value=fc_call_summary_value(n f result @entry sidx @s)
             if value not=? result {return value}
         }
-        if nv =? 1 and not lib_sp and result >? 0 and entry[0] >? 0 and tkind(ntype(n)) =? 'array' and s.projections.length + 2 <? FACT_CAP and fc_progress_table(f) {
+        let links=false
+        if nv =? 1 and not lib_sp and result >? 0 and entry[0] >? 0 and tkind(ntype(n)) =? 'array' and s.projections.length + 2 <? FACT_CAP and fc_progress_table(f @links) {
             let source=fact_project(@s entry[0] (-1) false T_INT)
             let length=fact_project(@s result (-1) false T_INT)
             fact_difference(@s source length 0 n)
+            if links and source >? 0 and length >? 0 and s.projections.length <? FACT_CAP {
+                fact_hull_owner=fact_owner
+                fact_add_projection(@s FactProjection(result FACT_SELF_INDEX false fact_constant(@s 1)))
+                fact_implication(@s ['gt' 0 source 1 0] ['le' 0 length 0 source])
+                if fact_bound(s source).lo >? 0 {fact_difference(@s length source 0 n)}
+            }
         }
         if not contracted and not lib_sp and fact_speculating =? 0 and result >? 0 and fact_scalar(ntype(n)) and is_int(fact_type(ntype(n))) and not fact_fn_in_lib(f) {
             if nv =? 1 and ntype(n) =? T_MATH_INT and tkind(ntype(kid(n 0))) =? 'struct_' {

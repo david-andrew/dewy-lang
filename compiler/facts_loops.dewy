@@ -2673,7 +2673,7 @@ fact_text_position=(n:LoopWord wanted:array<int64> @entry:FactState @header:Fact
     if fact_speculating >? 0 or fact_loop_exhausted or not entry.live or not header.live or header.conditional.length >? 30 {return}
     loop m in wanted {
         if nodes.ptr[m].kind not=? 'call' or nkids(m) not=? 2 or ntype(kid(m 0)) not=? T_STR or not fact_cursor_local(kid(m 0)) {continue}
-        if fact_condition_writes(n LoopWord(nodes.ptr[kid(m 0)].sym)) {continue}
+        if fact_loop_weak_demand(m) or fact_condition_writes(n LoopWord(nodes.ptr[kid(m 0)].sym)) {continue}
         let start=fact_loop_bound_terms(@entry m)
         if start[0] <=? 0 {continue}
         let first=fact_bound(entry start[0])
@@ -2688,6 +2688,7 @@ fact_text_position=(n:LoopWord wanted:array<int64> @entry:FactState @header:Fact
         let trial=header
         count.lo=max(count.lo 1)
         fact_set_bound(@trial terms[1] count)
+        result_activate(@trial)
         if fact_loop_bounds(n @trial [m] FACT_PREP_CONDITION 0 0 0 []) {
             fact_implication(@header ['gt' 0 terms[1] 1 0] ['ge' 0 terms[0] 1 0])
             fact_implication(@header ['gt' 0 terms[1] 1 0] ['lt' 0 terms[0] 0 terms[1]])
@@ -2748,6 +2749,7 @@ fact_loop_bounds=(n:LoopWord @s:FactState held_at_entry:array<int64> prep:LoopWo
 }
 
 from p"facts_conditions.dewy" import (fact_implication)
+from p"proof_ops.dewy" import result_activate
 # During header iteration the regular condition walk skips disjunction
 # evidence. For two pure tests of private signed locals against zero,
 # the true edge nevertheless entails that refuting either leaves the
