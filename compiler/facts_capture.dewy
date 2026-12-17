@@ -4348,6 +4348,49 @@ fc_single_push=(lp:CaptureWord out:CaptureWord):>bool=>$unsafe {
     }
     true
 }
+# A private, zero-filled result whose only writes copy elements of
+# the input. No permutation or coverage assumption: unfilled cells
+# can still contain zero. Verify the complete helper, including the
+# source and destination selectors, in at most 48 read nodes.
+fc_copy_hull=(f:CaptureWord src:CaptureWord result:CaptureWord @s:FactState):>void=>$unsafe {
+    let hull=fact_projection_find(s src FACT_ELEMENT_VALUE false)
+    if hull <? 0 or fns.ptr[f].params.length not=? 1 or fns.ptr[f].caps.length not=? 0 {return}
+    let b=fact_bound_ref(@s s.projections[hull].value)
+    if b.wide or b.lo =? FACT_MIN and b.hi =? FACT_MAX {return}
+    let body=CaptureWord(fns.ptr[f].body)
+    if body <=? 0 or nodes.ptr[body].kind not=? 'block' or nkids(body) not=? 4 or nodes.ptr[body].aux not=? 1 {return}
+    let input=kid(body 0)
+    let dest=kid(body 1)
+    let lp=kid(body 2)
+    let last=kid(body 3)
+    loop d in [input dest] {
+        let l=CaptureWord(nodes.ptr[d].sym)
+        if nodes.ptr[d].kind not=? 'vardecl' or nkids(d) not=? 0 or l <=? 0 or has_flag(d NF_GLOBAL) or locals.ptr[l].owner not=? f or CaptureWord(locals.ptr[l].flags) & (LF_CAPTURED | LF_EXPOSED | LF_ADDR | LF_ALIAS | LF_BYREF | LF_SHARED) not=? 0 {return}
+    }
+    let param=CaptureWord(fns.ptr[f].params[0])
+    let source=CaptureWord(nodes.ptr[input].sym)
+    let out=CaptureWord(nodes.ptr[dest].sym)
+    if fc_order_local(CaptureWord(nodes.ptr[input].b)) not=? param or CaptureWord(locals.ptr[param].flags) & LF_MUTPARAM not=? 0 or nodes.ptr[last].kind not=? 'exprstmt' or fc_order_local(CaptureWord(nodes.ptr[last].a)) not=? out {return}
+    let seed=CaptureWord(nodes.ptr[dest].b)
+    let fuel:CaptureWord=48
+    if nodes.ptr[seed].kind not=? 'array' or nkids(seed) not=? 1 or not fc_exact_literal(kid(seed 0) 0) or not fc_scan_read(CaptureWord(nodes.ptr[seed].b) @fuel) {return}
+    if nodes.ptr[lp].kind not=? 'for_' or nodes.ptr[lp].aux not=? 0 or nodes.ptr[lp].c not=? 0 {return}
+    let r=CaptureWord(nodes.ptr[lp].a)
+    if nodes.ptr[r].kind not=? 'range' or has_flag(r NF_STEP) or not fc_scan_read(CaptureWord(nodes.ptr[r].a) @fuel) or not fc_scan_read(CaptureWord(nodes.ptr[r].b) @fuel) {return}
+    let block=CaptureWord(nodes.ptr[lp].b)
+    if nodes.ptr[block].kind not=? 'block' or nkids(block) not=? 1 {return}
+    let st=kid(block 0)
+    if nodes.ptr[st].kind not=? 'assign' or node_op(nodes.ptr[st].op_ext) not=? 47 {return}
+    let read=CaptureWord(nodes.ptr[st].b)
+    let write=CaptureWord(nodes.ptr[st].a)
+    if nodes.ptr[read].kind not=? 'index' or ntype(read) not=? T_MATH_INT or fc_order_local(CaptureWord(nodes.ptr[read].a)) not=? source or not fc_scan_read(read @fuel) {return}
+    if nodes.ptr[write].kind not=? 'index' or nodes.ptr[write].aux not=? 0 or ntype(write) not=? T_MATH_INT or fc_order_local(CaptureWord(nodes.ptr[write].a)) not=? out or nkids(write) not=? 1 or kid(write 0) not=? nodes.ptr[write].b {return}
+    let pos=kid(write 0)
+    if nodes.ptr[pos].kind =? 'conv' and nodes.ptr[pos].aux =? int32(int64(CV.fixed_store)) {pos=CaptureWord(nodes.ptr[pos].a)}
+    if not fc_scan_read(pos @fuel) {return}
+    let v=fact_new(@s FactBound(min(0 b.lo) max(0 b.hi)) FactTerm(type=T_MATH_INT))
+    if v >? 0 {fact_add_projection(@s FactProjection(result FACT_ELEMENT_VALUE false v))}
+}
 # A doubling recurrence on mathematical integers. At n > 0 the
 # step pushes once per i in [0..(1 << n)//2), then doubles the
 # private array by extension or a second, reversed traversal. Hence
@@ -4799,6 +4842,9 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
             if value not=? result {return value}
         }
         let links=false
+        if nv =? 1 and fact_hull_owner =? fact_owner and not lib_sp and result >? 0 and entry[0] >? 0 and tkind(ntype(n)) =? 'array' and telem(ntype(n)) =? T_MATH_INT and s.projections.length <? FACT_CAP {
+            fc_copy_hull(f entry[0] result @s)
+        }
         if nv =? 1 and not lib_sp and result >? 0 and entry[0] >? 0 and tkind(ntype(n)) =? 'array' and s.projections.length + 2 <? FACT_CAP and fc_progress_table(f @links) {
             let source=fact_project(@s entry[0] (-1) false T_INT)
             let length=fact_project(@s result (-1) false T_INT)

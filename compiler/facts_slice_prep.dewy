@@ -1555,7 +1555,14 @@ fsp_l1_rare=(n:SlicePrepWord mask:SlicePrepWord demand_static:bool has_own:bool 
         <'for_'> => {
             if nodes.ptr[n].aux =? int32(5) {opaque_writes.push(n)}
             if nodes.ptr[n].aux =? int32(1) {
-                let src=fact_push_receiver(SlicePrepWord(nodes.ptr[n].a))
+                let seq=SlicePrepWord(nodes.ptr[n].a)
+                let src=fact_push_receiver(seq)
+                # A single-argument copy can expose the pushed values.
+                # Request their existing hull, then verify the callee at
+                # the call before transferring any evidence.
+                if src =? 0 and nodes.ptr[seq].kind =? 'call' and nodes.ptr[seq].aux =? 0 and nkids(seq) =? 1 and tkind(ntype(seq)) =? 'array' and types.ptr[ntype(seq)].elem =? T_MATH_INT {
+                    src=fact_push_receiver(kid(seq 0))
+                }
                 if src >? 0 {fsp_iterated.push(src)}
             }
             let l=SlicePrepWord(nodes.ptr[n].sym)
