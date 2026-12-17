@@ -2789,15 +2789,34 @@ fc_conv=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
     # range the float walk finds for it, as the conversion fails outside
     # the target and for NaN. O(1) after one memoized walk of the owner)
     if nodes.ptr[n].aux =? int32(int64(CV.float2int)) and fact_scalar(ntype(n)) and is_int(to) and to not=? T_U64 {
+        # A positive integer through 2^53 is exactly representable in
+        # binary64. Its square root rounds to at least one and truncation
+        # preserves that lower bound. Re-read only a direct local: these
+        # two primitive conversions and the intrinsic have no effects.
+        # O(1) on a demanded float-to-integer conversion.
+        let root=CaptureWord(nodes.ptr[n].a)
+        let positive=false
+        if to =? T_MATH_INT and nodes.ptr[root].kind =? 'intrinsic' and nodes.ptr[root].aux =? int32(int64(IN.sqrt)) and nkids(root) =? 1 and types.ptr[source_type].kind =? 'float_' and types.ptr[source_type].bits =? 64 {
+            let cast=kid(root 0)
+            if nodes.ptr[cast].kind =? 'conv' and nodes.ptr[cast].aux =? int32(int64(CV.int2float)) and ntype(cast) =? source_type {
+                let arg=CaptureWord(nodes.ptr[cast].a)
+                if fc_order_local(arg) >? 0 and (ntype(arg) =? T_INT or ntype(arg) =? T_MATH_INT) {
+                    let value=fact_read(@s arg)
+                    let input=fact_bound_ref(@s value)
+                    positive=not input.wide and input.lo >=? 1 and input.hi <=? (1 << 53)
+                }
+            }
+        }
         let r=ff_conversion_operand(fact_owner n)
         if r not=? none {
             if r.lo >? -9.0e18 and r.hi <? 9.0e18 and r.lo <=? r.hi {
                 let domain=fact_domain(to)
-                let lo=max(int64(r.lo) domain.lo)
+                let lo=max(int64(r.lo) (if positive {1} else {domain.lo}))
                 let hi=min(int64(r.hi) domain.hi)
                 if lo <=? hi {return fact_new(@s FactBound(lo hi lo >? 0 or hi <? 0) FactTerm(type=ntype(n)))}
             }
         }
+        if positive {return fact_new(@s FactBound(1 (1 << 27) true) FactTerm(type=to))}
     }
     if not fact_pure_conversion(n) {fact_forget(@s n 'call')}
     return fact_new(@s FactBound(reason='unsupported' witness=n))
