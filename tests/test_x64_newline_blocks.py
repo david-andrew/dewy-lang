@@ -13,6 +13,10 @@ def test_release_newline_blocks(compiler, tmp_path):
     for width in (32, 64):
         for length in (width - 1, width, width + 1, 2 * width, 2 * width + 15):
             texts.extend(('x' * length, '\n' * length, 'x' * (length - 1) + '\n'))
+        # Leave room for the unchecked loop, then exercise each pair count
+        # and odd tail. The following block must start at the right slot.
+        for hits in range(width + 1):
+            texts.append('x' * (width - hits) + '\n' * hits + 'x\n' + 'z' * 2048)
         # Resume with a nonzero input offset after filling the line table.
         texts.append('\n' * (5 * width + 3) + 'x' * width + '\n' + 'ab\n' * width)
         texts.append(('\n' + 'z' * (width - 2) + '\n') * 7)

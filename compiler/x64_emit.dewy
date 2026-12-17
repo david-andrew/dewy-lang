@@ -3755,6 +3755,27 @@ x_vex_bcast=(y:XWord val:XWord _scratch:XWord):>void=>$unsafe {
     rip_kind=saved
 }
 
+# Emit the lowest set bit of a nonempty newline mask and leave ZF set
+# when no hits remain. The caller has checked the destination capacity.
+emit_line_hit=(disp:XWord advance:XWord):>void=>$unsafe {
+    rex(true R10 0 RSI false)
+    b16(0xBC0F)
+    modrr(R10 RSI) # bsf r10, rsi
+    use_index(R10 0)
+    rex(true RDI 0 RAX false)
+    b(0x8D)
+    mem(RDI RAX 1) # lea rdi, [rax + r10 + 1]
+    cur_index=-1
+    use_index(R9 3)
+    rex(true RDI 0 R8 false)
+    b(0x89)
+    mem(RDI R8 disp) # mov [r8 + r9*8 + disp], rdi
+    cur_index=-1
+    if advance not=? 0 {lea(R9 R9 advance)}
+    lea(R10 RSI -1)
+    op_rr(0x21 true R10 RSI) # and rsi, r10 (clear lowest bit, sets ZF)
+}
+
 emit_line_scan_chunk=(ins:ptr<Ins> wide:bool):>void=>$unsafe {
     let d=XWord(ins[0].dst)
     if vloc[d] =? LOC_NONE {return}
@@ -3821,23 +3842,16 @@ emit_line_scan_chunk=(ins:ptr<Ins> wide:bool):>void=>$unsafe {
     op_rr(0x39 true R11 RDI) # cmp lcnt + step, lcap
     let hit_chk=jcc8(CC_G)
     let bit_loop=XWord(x_code[0].length)
-    rex(true R10 0 RSI false)
-    b16(0xBC0F)
-    modrr(R10 RSI) # bsf r10, rsi
-    use_index(R10 0)
-    rex(true RDI 0 RAX false)
-    b(0x8D)
-    mem(RDI RAX 1) # lea rdi, [rax + r10 + 1]
-    cur_index=-1
-    use_index(R9 3)
-    rex(true RDI 0 R8 false)
-    b(0x89)
-    mem(RDI R8 0) # mov [r8 + r9*8], rdi
-    cur_index=-1
-    lea(R9 R9 1)
-    lea(R10 RSI -1)
-    op_rr(0x21 true R10 RSI) # and rsi, r10 (clear lowest bit, sets ZF)
+    # Separate the first and second hit branches. Count each pair at
+    # once and account for a final unpaired hit on the way out.
+    emit_line_hit(0 0)
+    let odd=jcc8(CC_E)
+    emit_line_hit(8 2)
     patch_branch(jcc8(CC_NE) bit_loop)
+    let even=jmp8()
+    patch_here(odd)
+    lea(R9 R9 1)
+    patch_here(even)
     patch_here(empty)
     let next_blk=XWord(x_code[0].length)
     lea(RAX RAX step)
@@ -3848,22 +3862,7 @@ emit_line_scan_chunk=(ins:ptr<Ins> wide:bool):>void=>$unsafe {
     let chk_loop=XWord(x_code[0].length)
     op_rr(0x39 true R11 R9) # cmp lcnt, lcap
     let done_chk=jcc32(CC_GE)
-    rex(true R10 0 RSI false)
-    b16(0xBC0F)
-    modrr(R10 RSI)
-    use_index(R10 0)
-    rex(true RDI 0 RAX false)
-    b(0x8D)
-    mem(RDI RAX 1)
-    cur_index=-1
-    use_index(R9 3)
-    rex(true RDI 0 R8 false)
-    b(0x89)
-    mem(RDI R8 0)
-    cur_index=-1
-    lea(R9 R9 1)
-    lea(R10 RSI -1)
-    op_rr(0x21 true R10 RSI)
+    emit_line_hit(0 1)
     patch_branch(jcc8(CC_NE) chk_loop)
     jmp_back(next_blk)
     patch_here(finished)
