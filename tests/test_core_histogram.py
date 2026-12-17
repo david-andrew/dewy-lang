@@ -1,11 +1,13 @@
 """facts_histogram and facts_scanners verify the store and result for facts_routes and facts_capture."""
 from pathlib import Path
+import subprocess
 
 import pytest
 
 from tests.prover_writes import WRITES, mutation
 from tests.support import compiler  # noqa: F401
 from tests.test_core_euclid import rejected
+from tests.waiting import patience
 
 
 CASES = Path(__file__).parent / 'cases/provergaps19'
@@ -67,6 +69,21 @@ def test_clobbered_hull(compiler, tmp_path, write, name, site):
 ])
 def test_no_unjustified_range(compiler, tmp_path, old, new):
     rejected(compiler, tmp_path, ORDER.replace(old, new), 'chr(x)')
+
+
+def test_scattered_codepoints(compiler, tmp_path):
+    # Exercise the three summaries together, with inline selectors.
+    src = ORDER.split('restore =')[0].replace(
+        '        let bin = item - low\n        counts[bin]', '        counts[item - low]').replace(
+        '        let bin = items[i] - low\n        let slot = counts[bin] - 1\n        result[slot]',
+        '        result[counts[items[i] - low] - 1]').replace('counts[bin] -=', 'counts[items[i] - low] -=')
+    src += (CASES / 'byte_fold.dewy').read_text().replace(
+        'in values chr(n)', 'in order(values) chr(n)').replace('aëα★🐙', '🐙αëa★ë')
+    path = tmp_path / 'sort.dewy'
+    path.write_text(src)
+    run = subprocess.run([compiler, 'run', path], capture_output=True, text=True, timeout=patience(30))
+    assert run.returncode == 0, run.stderr
+    assert run.stdout == 'aëëα★🐙\nz\n'
 
 
 @pytest.mark.parametrize('write', WRITES)

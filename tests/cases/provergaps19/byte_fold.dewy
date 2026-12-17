@@ -1,0 +1,32 @@
+codepoints = (text:string) => {
+    let bytes = text as array<uint8>
+    let codes:array<int> = []
+    let value = 0
+    # view
+    loop octet in bytes {
+        let b = int(octet)
+        # byte
+        if b <? 128 or b >=? 192 {
+            if not codes.is_empty { codes[end] = value }
+            codes.push(0)
+            value = if b <? 128 { b } else if b <? 224 { b%32 } else if b <? 240 { b%16 } else { b%8 }
+        } else {
+            value = value * 64 + b%64
+        }
+        # step
+    }
+    if not codes.is_empty { codes[end] = value }
+    # output
+    codes
+}
+roundtrip = (text:string) => {
+    # argument
+    let values = codepoints(text)
+    # read
+    [loop n in values chr(n)].join("")
+}
+main = () => {
+    printl(roundtrip("aëα★🐙"))
+    printl(roundtrip("z"))
+    $runtime_assert(roundtrip("") =? "")
+}

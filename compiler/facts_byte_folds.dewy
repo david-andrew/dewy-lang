@@ -1,0 +1,197 @@
+$runtime_checks
+from p"ast.jo" import (kid nkids nodes)
+from p"check.jo" import (FK_LAMBDA LF_ASSIGNED LF_MUTPARAM LF_VALUEPARAM fns locals)
+from p"expr.jo" import (CV IN)
+from p"expression_types.dewy" import ntype
+from p"facts.jo" import fact_owner
+from p"facts_capture.dewy" import (fc_order_local fc_scan_read)
+from p"facts_scanners.dewy" import (scan_before_end scan_direct_assignment scan_int_operand scan_int_selector scan_plain_loop scan_private_decl scan_small_int)
+from p"facts_library.dewy" import fact_library_call
+from p"facts_preconds.dewy" import (fact_precond_callers fact_precond_mutated fact_precond_prepare_callers)
+from p"isolation_ops.dewy" import isolation_children
+from p"node_store.dewy" import (node_op node_sval)
+from p"types.jo" import (T_INT T_MATH_INT T_STR T_U8)
+from p"util.jo" import name_of
+
+FoldWord:type=int64<overflow='wrap'>
+
+# The byte view itself does not validate foreign strings. Establish
+# the maximum run of continuation bytes from actual inputs, never
+# from the string type. No scalar or grapheme count is inferred.
+fold_runs=(n:FoldWord @budget:FoldWord):>bool=>$unsafe {
+    if nodes.ptr[n].kind not=? 'str_lit' or nodes.ptr[n].aux =? 1 or nkids(n) not=? 0 or ntype(n) not=? T_STR or node_sval(nodes.ptr[n].op_ext) <? 0 {return false}
+    let bytes=name_of(FoldWord(node_sval(nodes.ptr[n].op_ext))) as array<uint8>
+    budget -= bytes.length
+    if budget <? 0 {return false}
+    let run:FoldWord=0
+    loop b in bytes {
+        if b <? 128 or b >=? 192 {run=0}
+        else {
+            run += 1
+            if run >? 3 {return false}
+        }
+    }
+    true
+}
+# A direct literal or an unmodified value parameter of a closed
+# helper. Reuse the precondition pass's escape checks and caller
+# index. Only on a demanded byte fold, O(caller nodes + literal
+# bytes), capped across all sites. A missing edge fails closed.
+fold_inputs=(arg:FoldWord):>bool=>$unsafe {
+    let bytes:FoldWord=65536
+    if fold_runs(arg @bytes) {return true}
+    let f=fact_owner
+    if f <=? 0 or f >=? fns.length or fns.ptr[f].kind =? FK_LAMBDA or fns.ptr[f].params.length not=? 1 {return false}
+    let l=fc_order_local(arg)
+    if l <=? 0 or FoldWord(locals.ptr[l].flags) & (LF_VALUEPARAM | LF_ASSIGNED) not=? LF_VALUEPARAM {return false}
+    let body=FoldWord(fns.ptr[f].body)
+    if nodes.ptr[body].kind not=? 'block' or nkids(body) =? 0 {return false}
+    let input=kid(body 0)
+    if scan_private_decl(f input) not=? l or fc_order_local(FoldWord(nodes.ptr[input].b)) not=? fns.ptr[f].params[0] {return false}
+    if not fact_precond_prepare_callers(f infer=false) or fact_precond_mutated.has(l) {return false}
+    let callers=fact_precond_callers.get(f)
+    if callers =? none or callers.length =? 0 or callers.length >? 32 {return false}
+    let fuel:FoldWord=2048
+    loop caller in callers {
+        let seen=false
+        let work=[FoldWord(fns.ptr[caller].body)]
+        loop work.length >? 0 {
+            fuel -= 1
+            if fuel <? 0 {return false}
+            let n=work.pop()
+            if n <=? 0 {continue}
+            let k=nodes.ptr[n].kind
+            if k =? 'call' and nodes.ptr[n].aux =? 0 and nodes.ptr[n].sym =? f {
+                if nkids(n) not=? 1 or not fold_runs(kid(n 0) @bytes) {return false}
+                seen=true
+            }
+            let mask=isolation_children(k)
+            if mask <? 0 {return false}
+            if mask & 1 not=? 0 {work.push(FoldWord(nodes.ptr[n].a))}
+            if mask & 2 not=? 0 {work.push(FoldWord(nodes.ptr[n].b))}
+            if mask & 4 not=? 0 {work.push(FoldWord(nodes.ptr[n].c))}
+            if mask & 16 not=? 0 {
+                if nkids(n) >? fuel - work.length {return false}
+                loop i in [0..nkids(n)) {work.push(kid(n i))}
+            }
+        }
+        if not seen {return false}
+    }
+    true
+}
+# Upper endpoint of a nonnegative expression in the current
+# byte and previous value. -1 means unknown. Limit both operands
+# before multiplication so the checker's own arithmetic fits.
+fold_limit=(n:FoldWord byte:FoldWord acc:FoldWord high:FoldWord @fuel:FoldWord):>FoldWord=>$unsafe {
+    if n <=? 0 or fuel <=? 0 {return -1}
+    fuel -= 1
+    let k=nodes.ptr[n].kind
+    let a=FoldWord(nodes.ptr[n].a)
+    let b=FoldWord(nodes.ptr[n].b)
+    if k =? 'block' and nkids(n) =? 1 and nodes.ptr[n].aux =? 1 {
+        let st=kid(n 0)
+        if nodes.ptr[st].kind not=? 'exprstmt' {return -1}
+        return fold_limit(FoldWord(nodes.ptr[st].a) byte acc high @fuel)
+    }
+    if ntype(n) not=? T_INT and ntype(n) not=? T_MATH_INT {return -1}
+    if k =? 'ident' {
+        let l=fc_order_local(n)
+        if l =? byte {return 255}
+        if l =? acc {return high}
+        return -1
+    }
+    if k =? 'int_lit' and scan_small_int(n nodes.ptr[n].ival) and nodes.ptr[n].ival >=? 0 and nodes.ptr[n].ival <=? (1 << 30) {return nodes.ptr[n].ival}
+    if scan_int_operand(n) not=? n {return fold_limit(a byte acc high @fuel)}
+    if k =? 'if_' {
+        if not fc_scan_read(a @fuel) {return -1}
+        let x=fold_limit(b byte acc high @fuel)
+        let y=fold_limit(FoldWord(nodes.ptr[n].c) byte acc high @fuel)
+        if x <? 0 or y <? 0 {return -1}
+        return max(x y)
+    }
+    if k not=? 'binary' or nodes.ptr[n].aux not=? 0 {return -1}
+    let op=node_op(nodes.ptr[n].op_ext)
+    let x=fold_limit(a byte acc high @fuel)
+    let y=fold_limit(b byte acc high @fuel)
+    if x <? 0 or y <? 0 {return -1}
+    let limit=if op =? 58 {x + y} else if op =? 60 {x * y} else if op =? 63 {min(x y)} else {-1}
+    if limit >? (1 << 30) {return -1}
+    limit
+}
+fold_test=(n:FoldWord byte:FoldWord op:FoldWord bound:FoldWord):>bool=>$unsafe {
+    nodes.ptr[n].kind =? 'binary' and nodes.ptr[n].aux =? 0 and node_op(nodes.ptr[n].op_ext) =? op and fc_order_local(FoldWord(nodes.ptr[n].a)) =? byte and scan_small_int(FoldWord(nodes.ptr[n].b) bound)
+}
+# The only publication of a completed value is a direct write
+# to the last cell, with its index captured by the checker.
+fold_emit=(f:FoldWord st:FoldWord out:FoldWord acc:FoldWord):>bool=>$unsafe {
+    if nodes.ptr[st].kind not=? 'if_' or nodes.ptr[st].c not=? 0 {return false}
+    let guard=FoldWord(nodes.ptr[st].a)
+    if nodes.ptr[guard].kind not=? 'not_' {return false}
+    let empty=FoldWord(nodes.ptr[guard].a)
+    if not fact_library_call(empty "is_empty") or nkids(empty) not=? 1 or fc_order_local(kid(empty 0)) not=? out {return false}
+    let arm=FoldWord(nodes.ptr[st].b)
+    if nodes.ptr[arm].kind not=? 'block' or nkids(arm) not=? 1 {return false}
+    let block=kid(arm 0)
+    if nodes.ptr[block].kind not=? 'block' or nkids(block) not=? 2 {return false}
+    let d=kid(block 0)
+    let index=scan_private_decl(f d)
+    if index <=? 0 or not scan_before_end(FoldWord(nodes.ptr[d].b) out 0 1) {return false}
+    let write=kid(block 1)
+    scan_direct_assignment(write) and fc_order_local(scan_int_selector(FoldWord(nodes.ptr[write].a) out)) =? index and fc_order_local(FoldWord(nodes.ptr[write].b)) =? acc
+}
+# A private array of partial or completed byte folds. Every leader
+# resets the accumulator independently, and each continuation applies
+# one monotone step to its interval. Include the initial zero and all
+# intermediate endpoints. Check the full helper in bounded work.
+fact_byte_fold=(f:FoldWord arg:FoldWord):>FoldWord=>$unsafe {
+    if fns.ptr[f].params.length not=? 1 or fns.ptr[f].caps.length not=? 0 or ntype(arg) not=? T_STR {return -1}
+    let body=FoldWord(fns.ptr[f].body)
+    if body <=? 0 or nodes.ptr[body].kind not=? 'block' or nkids(body) not=? 7 or nodes.ptr[body].aux not=? 1 {return -1}
+    let param=FoldWord(fns.ptr[f].params[0])
+    let input=scan_private_decl(f kid(body 0))
+    if input <=? 0 or FoldWord(locals.ptr[param].flags) & LF_MUTPARAM not=? 0 or fc_order_local(FoldWord(nodes.ptr[kid(body 0)].b)) not=? param {return -1}
+    let bytes=scan_private_decl(f kid(body 1))
+    let view=FoldWord(nodes.ptr[kid(body 1)].b)
+    if bytes <=? 0 or nodes.ptr[view].kind not=? 'intrinsic' or nodes.ptr[view].aux not=? int32(int64(IN.to_bytes)) or nkids(view) not=? 1 or fc_order_local(kid(view 0)) not=? input {return -1}
+    let out=scan_private_decl(f kid(body 2))
+    let seed=FoldWord(nodes.ptr[kid(body 2)].b)
+    if out <=? 0 or nodes.ptr[seed].kind not=? 'array' or nodes.ptr[seed].b not=? 0 or nkids(seed) not=? 0 {return -1}
+    let acc=scan_private_decl(f kid(body 3))
+    if acc <=? 0 or locals.ptr[acc].type not=? T_MATH_INT or not scan_small_int(FoldWord(nodes.ptr[kid(body 3)].b) 0) {return -1}
+    let lp=kid(body 4)
+    if not scan_plain_loop(lp) or nodes.ptr[lp].aux not=? 1 or fc_order_local(FoldWord(nodes.ptr[lp].a)) not=? bytes {return -1}
+    let block=FoldWord(nodes.ptr[lp].b)
+    if nkids(block) not=? 2 {return -1}
+    let byte=scan_private_decl(f kid(block 0))
+    let cast=FoldWord(nodes.ptr[kid(block 0)].b)
+    if byte <=? 0 or nodes.ptr[cast].kind not=? 'conv' or nodes.ptr[cast].aux not=? int32(int64(CV.int_)) or ntype(cast) not=? T_MATH_INT or ntype(FoldWord(nodes.ptr[cast].a)) not=? T_U8 or fc_order_local(FoldWord(nodes.ptr[cast].a)) not=? nodes.ptr[lp].sym {return -1}
+    let choose=kid(block 1)
+    if nodes.ptr[choose].kind not=? 'if_' {return -1}
+    let cond=FoldWord(nodes.ptr[choose].a)
+    if nodes.ptr[cond].kind not=? 'or_' or not fold_test(FoldWord(nodes.ptr[cond].a) byte 71 128) or not fold_test(FoldWord(nodes.ptr[cond].b) byte 74 192) {return -1}
+    let start=FoldWord(nodes.ptr[choose].b)
+    let more=FoldWord(nodes.ptr[choose].c)
+    if nodes.ptr[start].kind not=? 'block' or nkids(start) not=? 3 or nodes.ptr[more].kind not=? 'block' or nkids(more) not=? 1 {return -1}
+    if not fold_emit(f kid(start 0) out acc) or not fold_emit(f kid(body 5) out acc) {return -1}
+    let st=kid(start 1)
+    if nodes.ptr[st].kind not=? 'exprstmt' {return -1}
+    let push=FoldWord(nodes.ptr[st].a)
+    if nodes.ptr[push].kind not=? 'intrinsic' or nodes.ptr[push].aux not=? int32(int64(IN.push)) or nkids(push) not=? 2 or fc_order_local(kid(push 0)) not=? out or not scan_small_int(kid(push 1) 0) {return -1}
+    let last=kid(body 6)
+    if nodes.ptr[last].kind not=? 'exprstmt' or fc_order_local(FoldWord(nodes.ptr[last].a)) not=? out {return -1}
+    let reset=kid(start 2)
+    let step=kid(more 0)
+    loop change in [reset step] {
+        if not scan_direct_assignment(change) or fc_order_local(FoldWord(nodes.ptr[change].a)) not=? acc {return -1}
+    }
+    let fuel:FoldWord=128
+    let high=fold_limit(FoldWord(nodes.ptr[reset].b) byte acc (-1) @fuel)
+    if high <? 0 {return -1}
+    loop _ in [0..3) {
+        let next=fold_limit(FoldWord(nodes.ptr[step].b) byte acc high @fuel)
+        if next <? 0 {return -1}
+        high=max(high next)
+    }
+    if not fold_inputs(arg) {return -1}
+    high
+}
