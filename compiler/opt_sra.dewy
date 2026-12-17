@@ -109,12 +109,13 @@ sra_lane_first=(v:SraWord):>SraWord=>$unsafe {
 }
 sra_lane_count=(s:SraWord):>SraWord=>$unsafe {SraWord(ir.slot_size.ptr[s]) >> (sra_shift(sra_slots[s].width) & 63)}
 
-sra_copy_kinds=(code:ptr<Ins> pending:array<int64> ns:SraWord):>void=>$unsafe {
+sra_copy_kinds=(code:ptr<Ins> pending:array<int64> ns:SraWord):>bool=>$unsafe {
     let copies:array<int64>=[]
     loop pos in pending {
         if code[pos].op =? 'copy' {copies.push(pos)}
     }
-    if copies.length =? 0 {return}
+    if copies.length =? 0 {return false}
+    let cycle=false
     let lsh=sra_lshift & 63
     let n=ns << lsh
     let parent=fill(SraWord(0) int64(n))
@@ -135,7 +136,7 @@ sra_copy_kinds=(code:ptr<Ins> pending:array<int64> ns:SraWord):>void=>$unsafe {
                 if ra not=? rb {
                     parent[ra]=rb
                     flags[rb]=flags[rb] | flags[ra]
-                }
+                } else if a not=? b {cycle=true}
             } else {
                 let r=sra_find(@parent sra_lane_first(if pa {a} else {b}) + i)
                 flags[r]=flags[r] | 4
@@ -193,6 +194,7 @@ sra_copy_kinds=(code:ptr<Ins> pending:array<int64> ns:SraWord):>void=>$unsafe {
             if sra_lanes[lane].kind =? 0 and (f =? 1 or f =? 2) {sra_lanes[lane].kind=f}
         }
     }
+    cycle
 }
 
 sra_is_p=(v:SraWord):>bool=>$unsafe {v >=? 0 and v <? sra_nv and sra_values[v].slot >=? 0 and sra_slots[SraWord(sra_values[v].slot)].ok}
@@ -362,6 +364,82 @@ sra_push_pending=(n:int64 pos:int64):>int64=>$unsafe {
     int64(SraWord(n) + 1)
 }
 
+# An update by value can pass a record through several temporaries and back
+# to the original slot. Reuse its lanes only if ownership passes exclusively
+# at each whole-slot copy. A temporary must be untouched before receiving
+# the value and never accessed after handing it on. The original must not
+# be accessed until the final copy restores it. SRA already ruled out escapes.
+#
+# Only a cycle in the copy classes requests this O(instructions + slots) walk.
+# Keep one active chain. Commit aliases only after checking all later uses.
+sra_reuse_updates=(code:ptr<Ins> count:int64 ns:int64):>void=>$unsafe {
+    if ir.raw_mem {return}
+    let sizes=ir.slot_size.ptr
+    let owner=fill(SraWord(-2) ns) # -2 untouched, -1 live, otherwise retired into this slot
+    let root:SraWord=-1
+    let current:SraWord=-1
+    let depth:SraWord=-1
+    let skip:SraWord=0
+    let lsh=sra_lshift & 63
+    loop pos in [0..count) {
+        let p=code + pos
+        let op=p[0].op
+        # A transfer must execute unconditionally on this iteration. Only
+        # permit branches to inner block ends, and wait for the outermost
+        # outstanding target before accepting another transfer.
+        if op =? 'zeroslots' or op =? 'vop' {return}
+        if op =? 'loop' {
+            if root >=? 0 {return}
+            depth=0
+            skip=0
+        } else if depth >=? 0 {
+            if op =? 'block' {depth+=1}
+            else if op =? 'end' {
+                if depth =? skip {skip=0}
+                depth-=1
+            } else if op =? 'br' or op =? 'brif' {
+                let target=depth - SraWord(p[0].imm)
+                if target <=? 0 {depth=-1}
+                else if skip =? 0 or target <? skip {skip=target}
+            } else if op =? 'if_' or op =? 'else_' or op =? 'brtable' or op =? 'ret' or op =? 'trap' {depth=-1}
+            if depth <? 0 and root >=? 0 {return}
+        }
+        if op not=? 'load' and op not=? 'store' and op not=? 'zero' and op not=? 'copy' {continue}
+        let a=SraWord(p[0].a)
+        let b=SraWord(p[0].b)
+        let dst=if sra_is_p(a) {SraWord(sra_values[a].slot)} else {SraWord(-1)}
+        let src=if op =? 'copy' and sra_is_p(b) {SraWord(sra_values[b].slot)} else {SraWord(-1)}
+        if src >=? 0 and owner.ptr[src] >=? 0 {return}
+        if depth >=? 0 and skip =? 0 and dst >=? 0 and src >=? 0 and dst not=? src and
+            (root <? 0 or current =? src) and (owner.ptr[dst] =? -2 or dst =? root) and
+            p[0].imm =? sizes[dst] and sizes[dst] =? sizes[src] and sra_values[a].offset =? 0 and sra_values[b].offset =? 0 {
+            if sra_slots[dst].width not=? sra_slots[src].width {return}
+            loop i in [0..sra_lane_count(src)) {
+                if vtype(sra_lanes[(src << lsh) + i].reg) not=? vtype(sra_lanes[(dst << lsh) + i].reg) {return}
+            }
+            if root <? 0 {root=src}
+            owner.ptr[src]=root
+            owner.ptr[dst]=-1
+            current=dst
+            if dst =? root {root=-1}
+            continue
+        }
+        if dst >=? 0 {
+            if owner.ptr[dst] >=? 0 {return}
+            owner.ptr[dst]=-1
+        }
+        if src >=? 0 {owner.ptr[src]=-1}
+    }
+    if root >=? 0 {return}
+    loop s in [0..ns) {
+        let target=owner.ptr[s]
+        if target <? 0 {continue}
+        loop i in [0..sra_lane_count(SraWord(s))) {
+            sra_lanes[(SraWord(s) << lsh) + i].reg=sra_lanes[(target << lsh) + i].reg
+        }
+    }
+}
+
 sra_rewrite=(code:ptr<Ins> count:int64 nv:int64 ns:int64 pending_n:int64):>void=>$unsafe {
     let sizes=ir.slot_size.ptr
     let any=false
@@ -431,7 +509,7 @@ sra_rewrite=(code:ptr<Ins> count:int64 nv:int64 ns:int64 pending_n:int64):>void=
         }
     }
     __set_len(sra_pending pending_n)
-    sra_copy_kinds(code sra_pending SraWord(ns))
+    let cycle=sra_copy_kinds(code sra_pending SraWord(ns))
     __set_len(sra_pending sra_pending_cap)
     any=false
     loop s in [0..ns) {
@@ -453,6 +531,7 @@ sra_rewrite=(code:ptr<Ins> count:int64 nv:int64 ns:int64 pending_n:int64):>void=
         }
     }
     if not any {return}
+    if cycle {sra_reuse_updates(code count ns)}
     sra_index_nv=nv
     let out:array<Ins>=[]
     out.reserve(count + (count >> 2))
@@ -549,6 +628,7 @@ sra_rewrite=(code:ptr<Ins> count:int64 nv:int64 ns:int64 pending_n:int64):>void=
                     loop i in [0..n) {
                         if pa {
                             let t=sra_lane_of(a i)
+                            if t =? xs[i] {continue}
                             sra_emit(@out Ins('mov' SraI32(vtype(t)) SraI32(t) SraI32(sra_as_ty(@out xs[i] SraWord(vtype(t)))) 0 0 0))
                         } else {
                             let m=width
