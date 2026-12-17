@@ -2856,7 +2856,27 @@ fc_intrinsic=(n:CaptureWord @s:FactState):>int64=>$unsafe {
             let chi:CaptureWord=if count.hi >? 0 {CaptureWord(count.hi)} else {0}
             let tlo:CaptureWord=if CaptureWord(old.lo) <? clo {CaptureWord(old.lo)} else {clo}
             let thi:CaptureWord=if CaptureWord(old.hi) <? chi {CaptureWord(old.hi)} else {chi}
-            size=fact_new(@s FactBound(tlo thi reason='write' witness=n))
+            if fact_pair_transient and not count.wide and count.lo >=? 0 and operand >? 0 and length >? 0 {
+                # truncate makes min(old length, count). Equal captured lengths
+                # truncated to the very same count therefore stay equal, even
+                # if that count exceeds both. Inspect only this count's rows
+                # during a tied run. O(incident rows x indexed comparison).
+                size=fact_new(@s FactBound(tlo thi reason='write' witness=n) FactTerm('eof' length operand n T_INT))
+                let ri=fact_difference_head(s operand 0)
+                loop ri >=? 0 {
+                    let prior=s.differences[ri].a
+                    ri=fact_difference_next(s ri 0)
+                    if prior <=? 0 {continue}
+                    let term=fact_terms[prior]
+                    if term.op not=? 'eof' or term.b not=? operand or term.a <=? 0 or term.origin <=? 0 {continue}
+                    if nodes.ptr[term.origin].kind not=? 'intrinsic' or nodes.ptr[term.origin].aux not=? int32(int64(IN.truncate)) {continue}
+                    if fact_compare(s 'eq' term.a length) not=? 1 {continue}
+                    fact_difference(@s size prior 0 n)
+                    fact_difference(@s prior size 0 n)
+                    break
+                }
+                fact_difference(@s size operand 0 n)
+            } else {size=fact_new(@s FactBound(tlo thi reason='write' witness=n))}
             fact_difference(@s size length 0 n)
             # (a count known within the length is the new length exactly: `truncate(half)`)
             if not count.wide and count.lo >=? 0 and fact_compare(s 'le' operand length) =? 1 {
