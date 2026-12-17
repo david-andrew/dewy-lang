@@ -1,0 +1,463 @@
+$runtime_checks
+
+# The prompt's input editor at a terminal: the whole input is one text, every line of it
+# editable. Enter runs it when it is complete (brackets, quotes and block comments closed, the
+# last line not ending in `\`) and the cursor is on its last line; otherwise Enter starts a new
+# line. Ctrl+Enter, Shift+Enter and Alt+Enter always start one (repl_keys.dewy has their
+# encodings). Up and Down move between the lines and reach the history from the first and last
+# line; history keeps whole inputs. Pasted text (bracketed paste) goes in as it is and waits for
+# Enter. The input is drawn highlighted (repl_highlight.dewy) when output is a terminal and
+# NO_COLOR is not set. docs/design/proposals/repl/round1.md has the design.
+
+from p"@lib/core/os.jo" import (env)
+from p"@lib/core/rt.jo" import (__str_from_bytes __str_slice)
+from p"@lib/core/str.jo" import (byte_str is_alnum)
+from p"repl.jo" import (repl_history repl_pending)
+from p"repl_drive.dewy" import (repl_completions)
+from p"repl_highlight.dewy" import (repl_highlight)
+from p"repl_keys.dewy" import (RK_DELETE RK_DOWN RK_END RK_EOF RK_HOME RK_LEFT RK_NEWLINE RK_PASTE RK_RIGHT RK_UP RK_WORD_DELETE RK_WORD_LEFT RK_WORD_RIGHT RK_WORD_RUBOUT repl_key)
+from p"repl_ops.dewy" import (repl_code_end repl_cols repl_common repl_open)
+from p"repl_session.dewy" import (repl_getc repl_out)
+from p"utf8_text.dewy" import (utf8_floor utf8_next utf8_prev utf8_width)
+
+EditorWord:type=int64<overflow='wrap'>
+
+$unsafe
+if $target.os =? 'windows' {
+    $extern(name='GetConsoleScreenBufferInfo' lib='kernel32')
+    GetConsoleScreenBufferInfo=(h:ptr<uint8> info:ptr<uint8>):>int32
+}
+
+let re_buf:string=""
+let re_cur:int64=0
+let re_row:int64=0          # the cursor's row below the input's first row, as last drawn
+let re_end:int64=0          # the input's last row
+let re_goal:int64=-1        # the column Up and Down keep (-1: the cursor's)
+let re_term:int64=-1        # output is a terminal that takes requests (-1: not asked yet)
+let re_color=false
+
+const RE_NO_WRAP:int64=1 << 40
+
+# ---- the terminal ----
+
+# is standard output a terminal (and TERM not `dumb`); colour also needs NO_COLOR unset or empty
+re_terminal=():>bool=>$unsafe {
+    if re_term >=? 0 {return re_term =? 1}
+    let tty=false
+    if $target.os =? 'windows' {
+        let m:array<uint32>=[uint32(0)]
+        tty=__GetConsoleMode(__GetStdHandle(uint32(0xFFFFFFF5)) m.data()) not=? 0
+    } else {
+        let t:array<uint8>=fill(uint8(0) 64)
+        tty=syscall(16 1 0x5401 t.data()) =? 0
+    }
+    if (env("TERM") ?? "") =? "dumb" {tty=false}
+    re_term=if tty {1} else {0}
+    let nc=env("NO_COLOR") ?? ""
+    re_color=tty and (nc as array<uint8>).length =? 0
+    tty
+}
+
+# Ask the terminal for bracketed paste and the keys that tell Ctrl+Enter from Enter while the
+# prompt reads (and give them back before an input runs: with the kitty protocol on, ctrl-c
+# would come as a key, not stop the input)
+re_modes=(on:bool):>void=>{
+    if not re_terminal() {return}
+    if on {repl_out("\u{1b}[?2004h\u{1b}[>4;1m\u{1b}[>1u")} else {repl_out("\u{1b}[<u\u{1b}[>4m\u{1b}[?2004l")}
+}
+
+# the terminal's width in columns (RE_NO_WRAP when it does not say)
+re_width=():>int64=>$unsafe {
+    if $target.os =? 'windows' {
+        let info:array<uint8>=fill(uint8(0) 32)
+        if GetConsoleScreenBufferInfo(__GetStdHandle(uint32(0xFFFFFFF5)) info.data()) not=? 0 {
+            # (srWindow: Left at 10, Right at 14, 16-bit)
+            let left=EditorWord(info[10]) | (EditorWord(info[11]) << 8)
+            let right=EditorWord(info[14]) | (EditorWord(info[15]) << 8)
+            if right >? left {return right - left + 1}
+        }
+        return RE_NO_WRAP
+    }
+    let ws:array<uint16>=fill(uint16(0) 4)
+    # TIOCGWINSZ, on the output, else the input
+    if syscall(16 1 0x5413 ws.data()) =? 0 and ws[1] >? 0 {return EditorWord(ws[1])}
+    if syscall(16 0 0x5413 ws.data()) =? 0 and ws[1] >? 0 {return EditorWord(ws[1])}
+    RE_NO_WRAP
+}
+
+# is more input already waiting (typed ahead, or pasted without bracketed paste)
+re_waiting=():>bool=>$unsafe {
+    if $target.os =? 'windows' {return repl_pending.length >? 0}
+    let n:array<int32>=[int32(0)]
+    # FIONREAD
+    syscall(16 0 0x541B n.data()) =? 0 and n[0] >? 0
+}
+
+# ---- the text ----
+
+re_len=():>int64=>(re_buf as array<uint8>).length
+re_at=(i:int64):>uint8=>(re_buf as array<uint8>)[i]
+re_line_start=(i:int64):>int64=>{
+    let k:EditorWord=i
+    loop k >? 0 and re_at(k - 1) not=? b'\n' {k -= 1}
+    k
+}
+re_line_end=(i:int64):>int64=>{
+    let k:EditorWord=i
+    let n=re_len()
+    loop k <? n and re_at(k) not=? b'\n' {k += 1}
+    k
+}
+re_insert=(s:string):>void=>{
+    re_buf="{__str_slice(re_buf 0 re_cur)}{s}{__str_slice(re_buf re_cur re_len())}"
+    re_cur += (s as array<uint8>).length
+}
+re_remove=(a:int64 b:int64):>void=>{
+    if b <=? a {return}
+    re_buf="{__str_slice(re_buf 0 a)}{__str_slice(re_buf b re_len())}"
+    if re_cur >=? b {re_cur -= b - a} else if re_cur >? a {re_cur=a}
+}
+re_space=(c:uint8):>bool=>c =? b' ' or c =? b'\t' or c =? b'\n'
+re_word=(c:uint8):>bool=>is_alnum(c) or c =? b'_' or c >=? 0x80
+# only spaces and tabs between a and b
+re_blank=(a:int64 b:int64):>bool=>{
+    loop i in [a..b) {
+        if re_at(i) not=? b' ' and re_at(i) not=? b'\t' {return false}
+    }
+    true
+}
+
+# only spaces between a and b
+re_spaces=(a:int64 b:int64):>bool=>{
+    loop i in [a..b) {
+        if re_at(i) not=? b' ' {return false}
+    }
+    true
+}
+
+# the input as written is complete: it runs at Enter
+repl_complete=(text:string):>bool=>{
+    if repl_open("{text}\n") >? 0 {return false}
+    # (a last line ending in `\` goes on, as in a file)
+    let n=(text as array<uint8>).length
+    let s:EditorWord=n
+    loop s >? 0 and (text as array<uint8>)[s - 1] not=? b'\n' {s -= 1}
+    let line=__str_slice(text s n)
+    let e=repl_code_end(line)
+    loop e >? 0 and ((line as array<uint8>)[e - 1] =? b' ' or (line as array<uint8>)[e - 1] =? b'\t') {e -= 1}
+    not (e >? 0 and (line as array<uint8>)[e - 1] =? b'\\')
+}
+
+# a line break at the cursor; typed (not pasted) it keeps the line's indentation, four more after
+# an opening bracket
+re_newline=():>void=>{
+    let ls=re_line_start(re_cur)
+    let k:EditorWord=ls
+    loop k <? re_cur and (re_at(k) =? b' ' or re_at(k) =? b'\t') {k += 1}
+    let indent=__str_slice(re_buf ls k)
+    let b:EditorWord=re_cur
+    loop b >? ls and (re_at(b - 1) =? b' ' or re_at(b - 1) =? b'\t') {b -= 1}
+    if b >? ls and (re_at(b - 1) =? b'\{' or re_at(b - 1) =? b'(' or re_at(b - 1) =? b'[') {indent="{indent}    "}
+    if re_waiting() {indent=""}
+    re_insert("\n{indent}")
+}
+
+# the byte offset in line [s, e) nearest to display column goal (not past it)
+re_at_column=(s:int64 e:int64 goal:int64):>int64=>{
+    let line=__str_slice(re_buf s e)
+    let c:EditorWord=0
+    let i:EditorWord=0
+    let n=e - s
+    loop i <? n {
+        let w=utf8_width(line i)
+        if c + w >? goal {break}
+        c += w
+        i=utf8_next(line i)
+    }
+    s + i
+}
+re_column=():>int64=>{
+    let ls=re_line_start(re_cur)
+    repl_cols(__str_slice(re_buf ls re_len()) re_cur - ls)
+}
+
+# ---- drawing ----
+
+re_sgr=(class:int64):>string=>{
+    if class =? 1 {return "\u{1b}[35m"}
+    if class =? 2 {return "\u{1b}[34m"}
+    if class =? 3 {return "\u{1b}[33m"}
+    if class =? 4 {return "\u{1b}[32m"}
+    if class =? 5 {return "\u{1b}[90m"}
+    if class =? 6 {return "\u{1b}[31m"}
+    ""
+}
+
+# [s, e) of the input, coloured by spans
+re_paint=(spans:array<int64> s:int64 e:int64):>string=>{
+    if spans.length =? 0 {return __str_slice(re_buf s e)}
+    let out=""
+    let at:EditorWord=s
+    let k:EditorWord=0
+    loop k + 2 <? spans.length {
+        let a=max(spans[k] s)
+        let b=min(spans[k + 1] e)
+        if b >? a {
+            if a >? at {out="{out}{__str_slice(re_buf at a)}"}
+            out="{out}{re_sgr(spans[k + 2])}{__str_slice(re_buf a b)}\u{1b}[0m"
+            at=b
+        }
+        k += 3
+    }
+    if e >? at {out="{out}{__str_slice(re_buf at e)}"}
+    out
+}
+
+# Draw the input from its first row (where the cursor goes up to) and put the cursor in it. A
+# line takes one row per terminal width, and one more when it fills its last row exactly (a
+# space there takes the cursor to the next row, where it would be after the line's end).
+re_draw=():>void=>{
+    let w=re_width()
+    let n=re_len()
+    let spans:array<int64>=if re_color {repl_highlight(re_buf)} else {[]}
+    let out=""
+    if re_row >? 0 {out="\u{1b}[{re_row}A"}
+    out="{out}\r\u{1b}[J"
+    let row:EditorWord=0
+    let cur_row:EditorWord=0
+    let cur_col:EditorWord=0
+    let s:EditorWord=0
+    let first=true
+    loop true {
+        let e=re_line_end(s)
+        let line=__str_slice(re_buf s e)
+        let prompt=if first {">>> "} else {"... "}
+        if not first {out="{out}\r\n\r"}
+        out="{out}{prompt}{re_paint(spans s e)}"
+        let cols=4 + repl_cols(line e - s)
+        if re_cur >=? s and re_cur <=? e {
+            let cc=4 + repl_cols(line re_cur - s)
+            cur_row=row + cc // w
+            cur_col=cc % w
+        }
+        if cols % w =? 0 {out="{out} \r"}
+        row += cols // w + 1
+        first=false
+        if e >=? n {break}
+        s=e + 1
+    }
+    re_end=row - 1
+    if re_end >? cur_row {out="{out}\u{1b}[{re_end - cur_row}A"}
+    out="{out}\r"
+    if cur_col >? 0 {out="{out}\u{1b}[{cur_col}C"}
+    re_row=cur_row
+    repl_out(out)
+}
+
+# the cursor to the input's last row, for what is written below it
+re_below=():>void=>{
+    if re_end >? re_row {repl_out("\u{1b}[{re_end - re_row}B")}
+    re_row=re_end
+}
+
+# ---- keys ----
+
+# text pasted between ESC [ 200 ~ and ESC [ 201 ~, as it is: its line breaks (CR, LF, CRLF)
+# become line breaks, other control characters but tab are dropped, and so are line breaks at
+# its end
+re_paste=():>string=>{
+    let got:array<uint8>=[]
+    let closer:array<int64>=[27 91 50 48 49 126]
+    loop true {
+        let c=repl_getc()
+        if c <? 0 {break}
+        got.push(uint8(c))
+        let m=got.length
+        if m >=? 6 {
+            let ended=true
+            loop j in [0..6) {
+                if EditorWord(got[m - 6 + j]) not=? closer[j] {ended=false}
+            }
+            if ended {
+                got.truncate(m - 6)
+                break
+            }
+        }
+    }
+    let out:array<uint8>=[]
+    let i:EditorWord=0
+    loop i <? got.length {
+        let c=got[i]
+        if c =? b'\r' {
+            out.push(b'\n')
+            if i + 1 <? got.length and got[i + 1] =? b'\n' {i += 1}
+        }
+        else if c >=? 32 or c =? b'\n' or c =? b'\t' {out.push(c)}
+        i += 1
+    }
+    loop out.length >? 0 and out[out.length - 1] =? b'\n' {out.truncate(out.length - 1)}
+    __str_from_bytes(out)
+}
+
+# complete the name before the cursor, or list what it could be
+re_complete_name=():>void=>{
+    let cands=repl_completions(__str_slice(re_buf 0 re_cur))
+    let a:EditorWord=re_cur
+    loop a >? 0 and (is_alnum(re_at(a - 1)) or re_at(a - 1) >=? 0x80) {a -= 1}
+    let typed=__str_slice(re_buf a re_cur)
+    let common=repl_common(cands)
+    if cands.length =? 1 {common=cands[0]}
+    if (common as array<uint8>).length >? (typed as array<uint8>).length {
+        re_remove(a re_cur)
+        re_insert(common)
+    }
+    else if cands.length >? 1 {
+        # list them (in columns), below the input
+        let w:EditorWord=0
+        loop x in cands {w=max(w (x as array<uint8>).length)}
+        w += 2
+        let per=max(1 78 // w)
+        let listing="\r\n"
+        loop i in 0.. and x in cands {
+            if i >=? 200 {
+                listing="{listing}... ({cands.length} in all)"
+                break
+            }
+            listing="{listing}{x}{" ".repeat(w - (x as array<uint8>).length)}"
+            if i % per =? per - 1 {listing="{listing}\r\n"}
+        }
+        re_below()
+        repl_out("{listing}\r\n")
+        re_row=0
+    }
+}
+
+# Read an input with editing; none at the end of input, "\u{3}" when ctrl-c drops it.
+repl_edit=():>string | none=>{
+    re_terminal();
+    re_buf=""
+    re_cur=0
+    re_row=0
+    re_end=0
+    re_goal=-1
+    let hi=repl_history.length
+    let draft=""
+    loop true {
+        re_draw()
+        let k=repl_key()
+        if k =? RK_EOF {return none}
+        # (a key other than text starts on a character: bytes typed before a continuation byte can leave the cursor inside one)
+        if k <? 32 or k =? 127 {re_cur=utf8_floor(re_buf re_cur)}
+        let vertical=k =? RK_UP or k =? RK_DOWN or k =? 16 or k =? 14
+        if not vertical {re_goal=-1}
+        let n=re_len()
+        if k =? 13 or k =? 10 {
+            let rest_has_line=re_line_end(re_cur) <? n
+            if re_blank(0 n) or (not rest_has_line and repl_complete(re_buf)) {
+                re_below()
+                repl_out("\r\n")
+                if re_blank(0 n) {return ""}
+                return re_buf
+            }
+            re_newline()
+        }
+        else if k =? RK_NEWLINE {re_newline()}
+        else if k =? 4 {
+            if n =? 0 {
+                repl_out("\r\n")
+                return none
+            }
+            if re_cur <? n {re_remove(re_cur utf8_next(re_buf re_cur))}
+        }
+        else if k =? RK_DELETE {
+            if re_cur <? n {re_remove(re_cur utf8_next(re_buf re_cur))}
+        }
+        else if k =? 3 {
+            re_cur=n
+            re_draw()
+            repl_out("^C\r\n")
+            return "\u{3}"
+        }
+        else if k =? 127 or k =? 8 {
+            if re_cur >? 0 {re_remove(utf8_prev(re_buf re_cur) re_cur)}
+        }
+        else if k =? 1 or k =? RK_HOME {re_cur=re_line_start(re_cur)}
+        else if k =? 5 or k =? RK_END {re_cur=re_line_end(re_cur)}
+        else if k =? 11 {
+            let e=re_line_end(re_cur)
+            if e =? re_cur and e <? n {re_remove(re_cur re_cur + 1)} else {re_remove(re_cur e)}
+        }
+        else if k =? 21 {re_remove(re_line_start(re_cur) re_cur)}
+        else if k =? 23 or k =? RK_WORD_RUBOUT {
+            let a:EditorWord=re_cur
+            loop a >? 0 and re_space(re_at(a - 1)) {a -= 1}
+            loop a >? 0 and not re_space(re_at(a - 1)) {a -= 1}
+            re_remove(a re_cur)
+        }
+        else if k =? RK_WORD_DELETE {
+            let b:EditorWord=re_cur
+            loop b <? n and re_space(re_at(b)) {b += 1}
+            loop b <? n and not re_space(re_at(b)) {b += 1}
+            re_remove(re_cur b)
+        }
+        else if k =? RK_WORD_LEFT {
+            loop re_cur >? 0 and not re_word(re_at(re_cur - 1)) {re_cur -= 1}
+            loop re_cur >? 0 and re_word(re_at(re_cur - 1)) {re_cur -= 1}
+        }
+        else if k =? RK_WORD_RIGHT {
+            loop re_cur <? n and not re_word(re_at(re_cur)) {re_cur += 1}
+            loop re_cur <? n and re_word(re_at(re_cur)) {re_cur += 1}
+        }
+        else if k =? RK_LEFT {
+            if re_cur >? 0 {re_cur=utf8_prev(re_buf re_cur)}
+        }
+        else if k =? RK_RIGHT {
+            if re_cur <? n {re_cur=utf8_next(re_buf re_cur)}
+        }
+        else if k =? RK_UP or k =? 16 {
+            let ls=re_line_start(re_cur)
+            if ls >? 0 {
+                if re_goal <? 0 {re_goal=re_column()}
+                let ps=re_line_start(ls - 1)
+                re_cur=re_at_column(ps ls - 1 re_goal)
+            }
+            else if hi >? 0 {
+                if hi =? repl_history.length {draft=re_buf}
+                hi -= 1
+                re_buf=repl_history[hi]
+                re_cur=re_line_end(0)
+                re_goal=-1
+            }
+        }
+        else if k =? RK_DOWN or k =? 14 {
+            let le=re_line_end(re_cur)
+            if le <? n {
+                if re_goal <? 0 {re_goal=re_column()}
+                re_cur=re_at_column(le + 1 re_line_end(le + 1) re_goal)
+            }
+            else if hi <? repl_history.length {
+                hi += 1
+                re_buf=draft
+                if hi <? repl_history.length {re_buf=repl_history[hi]}
+                re_cur=re_len()
+                re_goal=-1
+            }
+        }
+        else if k =? 12 {
+            repl_out("\u{1b}[H\u{1b}[2J")
+            re_row=0
+        }
+        else if k =? 9 {
+            if re_blank(re_line_start(re_cur) re_cur) {re_insert("    ")} else {re_complete_name()}
+        }
+        else if k =? RK_PASTE {re_insert(re_paste())}
+        else if k >=? 32 and k <=? 255 and k not=? 127 {
+            # (a closing bracket typed on a line of spaces takes back one indentation step)
+            if (k =? b'}' or k =? b')' or k =? b']') and re_cur - re_line_start(re_cur) >=? 4 and re_blank(re_line_start(re_cur) re_cur) and re_spaces(re_cur - 4 re_cur) and not re_waiting() {
+                re_remove(re_cur - 4 re_cur)
+            }
+            re_insert(byte_str(k))
+        }
+    }
+    none
+}

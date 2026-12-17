@@ -149,8 +149,17 @@ repl_load_history=():>void=>{
     if (repl_hist_path as array<uint8>).length =? 0 {return}
     let h=read_file(repl_hist_path)
     if h not=? none {
-        loop l in h.lines {
-            if (l as array<uint8>).length >? 0 {repl_history.push(l)}
+        # (a line ending in CR goes on in the next: an input of several lines)
+        let entry=""
+        loop l in split(h ?? "" "\n") {
+            let b=(l as array<uint8>)
+            if b.length >? 0 and b[b.length - 1] =? b'\r' {
+                entry="{entry}{__str_slice(l 0 b.length - 1)}\n"
+                continue
+            }
+            entry="{entry}{l}"
+            if (entry as array<uint8>).length >? 0 {repl_history.push(entry)}
+            entry=""
         }
     }
 }

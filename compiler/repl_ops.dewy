@@ -9,20 +9,19 @@ from p"expression_types.dewy" import (ntype)
 
 from p"dewy_lex.dewy" import dewy_block_comment_end
 from p"source_frontend.dewy" import (source_quote_end)
-from p"repl_session.dewy" import (repl_getc repl_out repl_wait_reply)
-from p"repl_drive.dewy" import repl_completions
+from p"repl_session.dewy" import (repl_getc repl_wait_reply)
+from p"repl_editor.dewy" import (re_modes repl_edit)
 from p"@lib/core/os.jo" import (write_file)
 from p"repl.jo" import REPL_BUILTINS
 from p"repl.jo" import repl_hist_path
 from p"repl.jo" import repl_tty
-from p"repl.jo" import repl_before
 from p"repl.jo" import repl_input_name
 from p"arm64_emit.dewy" import a_data_fix
 from p"arm64_emit.dewy" import a_faddr_fix
 from p"arm64_emit.dewy" import a_stub_fix
 from p"arm64_emit.dewy" import a_call_fix
 from p"@lib/core/rt.jo" import (__str_from_bytes __str_slice)
-from p"@lib/core/str.jo" import (byte_str is_alnum)
+from p"@lib/core/str.jo" import (is_alnum)
 from p"arm64_encode.dewy" import (a_bl a_br a_patch_adrp a_ret rd32 w32 wr32)
 from p"ast.jo" import (NF_EXTERN NF_GLOBAL add_flag decl_has_rest has_flag mk nodes set_list)
 from p"check.jo" import (FK_INIT bp_sites ctxs cx dfs_state fns from_imports global_ids globals init_fns locals main_fn module_ctx module_frames modules open_globals repl_sig repl_sig_query syms target_arm64)
@@ -39,7 +38,7 @@ from p"checks_imports.dewy" import (bind_from_imports)
 from p"checks_program.dewy" import (synth_call)
 from p"checks_thin.dewy" import (check_pending_functions check_stmt leave_module_context new_inst zonk_tree)
 from p"decimal_ops.dewy" import (decimal_check_body decimal_input_globals decimal_wants)
-from p"utf8_text.dewy" import (utf8_floor utf8_next utf8_prev utf8_width)
+from p"utf8_text.dewy" import (utf8_floor utf8_next utf8_width)
 from p"driver_pipeline.dewy" import (emit_function)
 from p"source_frontend.dewy" import (source_declarations)
 from p"lower.jo" import (LK_INST global_off lfuncs rodata)
@@ -420,128 +419,6 @@ repl_cols=(s:string n:ReplWord):>int64=>{
     }
     c
 }
-# read a line with editing (arrows, home/end, history, ctrl-a/e/k/u/w/l/c/d); none at the end.
-# Characters are whole UTF-8 sequences, and each invalid byte is a character of its own.
-repl_edit=(prompt:string initial:string):>string | none=>{
-    let line=initial
-    let cur=(line as array<uint8>).length
-    let hi=repl_history.length
-    let draft=""
-    loop true {
-        repl_out("\r{prompt}{line}\u{1b}[K\r\u{1b}[{repl_cols(prompt (prompt as array<uint8>).length) + repl_cols(line cur)}C")
-        if (prompt as array<uint8>).length + cur =? 0 {repl_out("\r")}
-        let c=repl_getc()
-        if c <? 0 {return none}
-        # (a key other than text starts on a character: bytes typed before a continuation byte can leave the cursor inside one)
-        if c <? 32 or c =? 127 {cur=utf8_floor(line cur)}
-        if c =? 13 or c =? 10 {
-            repl_out("\r\n")
-            return line
-        }
-        if c =? 4 {
-            if (line as array<uint8>).length =? 0 {
-                repl_out("\r\n")
-                return none
-            }
-            if cur <? (line as array<uint8>).length {line="{__str_slice(line 0 cur)}{__str_slice(line utf8_next(line cur) (line as array<uint8>).length)}"}
-        }
-        else if c =? 3 {
-            repl_out("^C\r\n")
-            return "\u{3}"
-        }
-        else if c =? 127 or c =? 8 {
-            if cur >? 0 {
-                let k=utf8_prev(line cur)
-                line="{__str_slice(line 0 k)}{__str_slice(line cur (line as array<uint8>).length)}"
-                cur=k
-            }
-        }
-        else if c =? 1 {cur=0} else if c =? 5 {cur=(line as array<uint8>).length}
-        else if c =? 11 {line=__str_slice(line 0 cur)} else if c =? 21 {
-            line=__str_slice(line cur (line as array<uint8>).length)
-            cur=0
-        }
-        else if c =? 23 {
-            let k=cur
-            loop k >? 0 and (line as array<uint8>)[k - 1] =? b' ' {k -= 1}
-            loop k >? 0 and (line as array<uint8>)[k - 1] not=? b' ' {k -= 1}
-            line="{__str_slice(line 0 k)}{__str_slice(line cur (line as array<uint8>).length)}"
-            cur=k
-        }
-        else if c =? 12 {repl_out("\u{1b}[H\u{1b}[2J")} else if c =? 9 {
-            if (__str_slice(line 0 cur).trim as array<uint8>).length =? 0 {
-                # (at the start of a line: indent)
-                line="{__str_slice(line 0 cur)}    {__str_slice(line cur (line as array<uint8>).length)}"
-                cur += 4
-            }
-            else {
-                let cands=repl_completions("{repl_before}{__str_slice(line 0 cur)}")
-                let a=cur
-                loop a >? 0 and (is_alnum((line as array<uint8>)[a - 1]) or (line as array<uint8>)[a - 1] >=? 0x80) {a -= 1}
-                let typed=__str_slice(line a cur)
-                let common=repl_common(cands)
-                if cands.length =? 1 {common=cands[0]}
-                if (common as array<uint8>).length >? (typed as array<uint8>).length {
-                    line="{__str_slice(line 0 a)}{common}{__str_slice(line cur (line as array<uint8>).length)}"
-                    cur=a + (common as array<uint8>).length
-                }
-                else if cands.length >? 1 {
-                    # list them (in columns)
-                    let w:ReplWord=0
-                    loop x in cands {w=max(w (x as array<uint8>).length)}
-                    w += 2
-                    let per=max(1 78 // w)
-                    let listing="\r\n"
-                    loop i in 0.. and x in cands {
-                        if i >=? 200 {
-                            listing="{listing}... ({cands.length} in all)"
-                            break
-                        }
-                        listing="{listing}{x}{" ".repeat(w - (x as array<uint8>).length)}"
-                        if i % per =? per - 1 {listing="{listing}\r\n"}
-                    }
-                    repl_out("{listing}\r\n")
-                }
-            }
-        }
-        else if c =? 27 {
-            let c2=repl_getc()
-            let c3=repl_getc()
-            if c2 =? b'[' or c2 =? b'O' {
-                if c3 =? b'D' and cur >? 0 {
-                    cur=utf8_prev(line cur)
-                }
-                else if c3 =? b'C' and cur <? (line as array<uint8>).length {
-                    cur=utf8_next(line cur)
-                }
-                else if c3 =? b'H' {cur=0} else if c3 =? b'F' {cur=(line as array<uint8>).length}
-                else if c3 =? b'A' and hi >? 0 {
-                    if hi =? repl_history.length {draft=line}
-                    hi -= 1
-                    line=repl_history[hi]
-                    cur=(line as array<uint8>).length
-                }
-                else if c3 =? b'B' and hi <? repl_history.length {
-                    hi += 1
-                    line=draft
-                    if hi <? repl_history.length {line=repl_history[hi]}
-                    cur=(line as array<uint8>).length
-                }
-                else if c3 >=? b'0' and c3 <=? b'9' {
-                    let c4=repl_getc()
-                    if c4 =? b'~' {
-                        if c3 =? b'1' or c3 =? b'7' {cur=0} else if c3 =? b'4' or c3 =? b'8' {cur=(line as array<uint8>).length}
-                        else if c3 =? b'3' and cur <? (line as array<uint8>).length {line="{__str_slice(line 0 cur)}{__str_slice(line utf8_next(line cur) (line as array<uint8>).length)}"}
-                    }
-                }
-            }
-        }
-        else if c >=? 32 {
-            line="{__str_slice(line 0 cur)}{byte_str(c)}{__str_slice(line cur (line as array<uint8>).length)}"
-            cur += 1
-        }
-    }
-}
 # a line from standard input without editing (not a terminal); none at the end
 repl_plain=():>string | none=>{
     let out:array<uint8>=[]
@@ -595,36 +472,40 @@ repl_open=(text:string):>int64=>{
     }
     depth
 }
-# One Dewy input, continued while its brackets or quoted text remain open.
+# One Dewy input: at a terminal, edited whole (repl_editor.dewy); piped, line by line, continued
+# while its brackets or quoted text remain open.
 repl_read=():>string | none=>{
+    if repl_tty {
+        re_modes(true)
+        let r=repl_edit()
+        re_modes(false)
+        if r =? none {return none}
+        let text=r ?? ""
+        if text =? "\u{3}" or (text.trim as array<uint8>).length =? 0 {return ""}
+        if repl_history.length =? 0 or repl_history[repl_history.length - 1] not=? text {repl_history.push(text)}
+        return "{text}\n"
+    }
     let text=""
     loop true {
-        let prompt=if (text as array<uint8>).length =? 0 {">>> "} else {"... "}
-        let l=if repl_tty {repl_edit(prompt "")} else {repl_plain()}
+        let l=repl_plain()
         if l =? none {
             if (text as array<uint8>).length >? 0 {return text}
             return none
         }
         let line=l ?? ""
-        if line =? "\u{3}" {
-            repl_before=""
-            return ""
-        }
         if (text as array<uint8>).length =? 0 and (line.trim as array<uint8>).length =? 0 {return ""}
-        if repl_tty and (line.trim as array<uint8>).length >? 0 and (repl_history.length =? 0 or repl_history[repl_history.length - 1] not=? line) {repl_history.push(line)}
         text="{text}{line}\n"
-        repl_before=text
         if repl_open(text) >? 0 {continue}
-        repl_before=""
         return text
     }
     none
 }
+# (an input's own line breaks are kept as CR LF, its end as LF: Python's choice)
 repl_save_history=():>void=>{
     if (repl_hist_path as array<uint8>).length =? 0 {return}
     let keep:array<string>=[]
     let s=max(0 repl_history.length - 1000)
-    loop i in [s..repl_history.length) {keep.push(repl_history[i])}
+    loop i in [s..repl_history.length) {keep.push(repl_history[i].replace("\n" "\r\n"))}
     write_file(repl_hist_path "{keep.join("\n")}\n");
 }
 repl_builtin_doc=(name:string):>string=>{

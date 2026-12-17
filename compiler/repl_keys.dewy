@@ -1,0 +1,145 @@
+$runtime_checks
+
+# The prompt's keys: the bytes a terminal sends for a key, read and named. Text and control
+# characters come as their byte (Enter is 13 or 10); the keys below as negative numbers.
+# Besides the legacy sequences (ESC [ A for Up, ESC O H for Home, ESC then a key for Alt+key),
+# two encodings that tell Ctrl+Enter, Shift+Enter and Alt+Enter from Enter are read whenever
+# they come: the kitty keyboard protocol's `CSI key;mods u` (Ctrl+letters then come as
+# `CSI 99;5u`...) and xterm's modifyOtherKeys `CSI 27;mods;key ~`. Bracketed paste brackets
+# pasted text with `CSI 200~` and `CSI 201~`. docs/design/proposals/repl/round1.md
+
+from p"repl_session.dewy" import (repl_getc)
+
+KeyWord:type=int64<overflow='wrap'>
+
+const RK_EOF:int64=-1
+const RK_NONE:int64=-2           # a sequence the prompt has no use for
+const RK_UP:int64=-11
+const RK_DOWN:int64=-12
+const RK_RIGHT:int64=-13
+const RK_LEFT:int64=-14
+const RK_HOME:int64=-15
+const RK_END:int64=-16
+const RK_DELETE:int64=-17
+const RK_WORD_LEFT:int64=-18
+const RK_WORD_RIGHT:int64=-19
+const RK_WORD_RUBOUT:int64=-20   # delete the word before the cursor
+const RK_WORD_DELETE:int64=-21   # delete the word after it
+const RK_NEWLINE:int64=-22       # Ctrl+Enter, Shift+Enter, Alt+Enter: a line break, never a run
+const RK_PASTE:int64=-23         # bracketed paste begins
+const RK_PASTE_END:int64=-24
+
+# a key with modifiers (kitty's and xterm's numbering less one: 1 Shift, 2 Alt, 4 Ctrl)
+rk_modified=(key:int64 mods0:int64):>int64=>{
+    let mods=mods0 & 7
+    if key =? 13 or key =? 10 {
+        if mods =? 0 {return 13}
+        return RK_NEWLINE
+    }
+    if key =? 9 {
+        if mods =? 0 {return 9}
+        return RK_NONE
+    }
+    if key =? 127 or key =? 8 {
+        if mods & 6 not=? 0 {return RK_WORD_RUBOUT}
+        return 127
+    }
+    if key =? 27 {return RK_NONE}
+    let k=key
+    if k >=? b'A' and k <=? b'Z' {k += 32}
+    if mods & 4 not=? 0 {
+        if k >=? b'a' and k <=? b'z' {return k & 31}
+        return RK_NONE
+    }
+    if mods & 2 not=? 0 {return rk_alt(k)}
+    if key >=? 32 and key <? 127 {return key}
+    RK_NONE
+}
+
+# Alt and a key (also Esc, then the key)
+rk_alt=(c:int64):>int64=>{
+    if c =? 13 or c =? 10 {return RK_NEWLINE}
+    if c =? 127 or c =? 8 {return RK_WORD_RUBOUT}
+    if c =? b'b' or c =? b'B' {return RK_WORD_LEFT}
+    if c =? b'f' or c =? b'F' {return RK_WORD_RIGHT}
+    if c =? b'd' or c =? b'D' {return RK_WORD_DELETE}
+    RK_NONE
+}
+
+# the cursor and editing keys ESC [ and ESC O end with
+rk_final=(f:int64 mods:int64):>int64=>{
+    if f =? b'A' {return RK_UP}
+    if f =? b'B' {return RK_DOWN}
+    if f =? b'C' {
+        if mods & 6 not=? 0 {return RK_WORD_RIGHT}
+        return RK_RIGHT
+    }
+    if f =? b'D' {
+        if mods & 6 not=? 0 {return RK_WORD_LEFT}
+        return RK_LEFT
+    }
+    if f =? b'H' {return RK_HOME}
+    if f =? b'F' {return RK_END}
+    RK_NONE
+}
+
+# a control sequence's numbers (at most three; a kitty sub-field after `:` is skipped) and its
+# final byte
+rk_csi=():>int64=>{
+    let ps:array<int64>=[-1 -1 -1]
+    let slot:KeyWord=0
+    let sub=false
+    let f:KeyWord=-1
+    loop i in [0..64) {
+        let c=repl_getc()
+        if c <? 0 {return RK_EOF}
+        if c >=? 0x40 and c <=? 0x7E {
+            f=c
+            break
+        }
+        if c >=? b'0' and c <=? b'9' {
+            if not sub and slot <? 3 {ps[slot]=max(ps[slot] 0) * 10 + (c - b'0')}
+        }
+        else if c =? b';' {
+            slot += 1
+            sub=false
+        }
+        else if c =? b':' {sub=true}
+    }
+    if f <? 0 {return RK_NONE}
+    let mods=max(ps[1] 1) - 1
+    if f =? b'u' {return rk_modified(ps[0] mods)}
+    if f =? b'~' {
+        let p=ps[0]
+        if p =? 27 {return rk_modified(ps[2] mods)}
+        if p =? 13 {return rk_modified(13 mods)}
+        if p =? 200 {return RK_PASTE}
+        if p =? 201 {return RK_PASTE_END}
+        if p =? 1 or p =? 7 {return RK_HOME}
+        if p =? 4 or p =? 8 {return RK_END}
+        if p =? 3 {
+            if mods & 6 not=? 0 {return RK_WORD_DELETE}
+            return RK_DELETE
+        }
+        return RK_NONE
+    }
+    # (ESC [ 5 D: the modifier where rxvt puts it)
+    if ps[1] <? 0 and ps[0] >? 1 {return rk_final(f ps[0] - 1)}
+    rk_final(f mods)
+}
+
+# the next key
+repl_key=():>int64=>{
+    let c=repl_getc()
+    if c <? 0 {return RK_EOF}
+    if c not=? 27 {return c}
+    let c2=repl_getc()
+    if c2 <? 0 {return RK_EOF}
+    if c2 =? b'[' {return rk_csi()}
+    if c2 =? b'O' {
+        let c3=repl_getc()
+        if c3 <? 0 {return RK_EOF}
+        return rk_final(c3 0)
+    }
+    rk_alt(c2)
+}

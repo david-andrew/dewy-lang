@@ -1,0 +1,173 @@
+$runtime_checks
+
+# The prompt's syntax highlighting: what class each stretch of an input is, by the compiler's own
+# lexer (dewy_lexer.dewy dx_lex_no_intern: its token kinds and symbols, dewy_tokens.dewy), so
+# the prompt colours what the compiler reads. The lexer is not changed: its errors jump back
+# here (setjmp), and an input being typed may stop anywhere: an unfinished string or block
+# comment is coloured to the end, a byte the lexer rejects is marked, and lexing goes on after it.
+# The classes follow the VS Code grammar's scopes (editors/vscode/syntaxes/dewy.tmLanguage.json);
+# docs/design/proposals/repl/round1.md has the table.
+
+from p"@lib/core/rt.jo" import (__str_slice)
+from p"dewy_frontend.dewy" import (frontend_host)
+from p"dewy_lex.dewy" import (DewyLexer)
+from p"dewy_lexer.dewy" import (DewyLexHost DewyLexState dx_lex_no_intern)
+from p"dewy_tokens.dewy" import (DewyLexeme DewyToken)
+from p"source_frontend.dewy" import (source_quote_end)
+from p"utf8_text.dewy" import (utf8_next)
+
+HighlightWord:type=int64<overflow='wrap'>
+
+# classes
+const RH_PLAIN:int64=0
+const RH_CONTROL:int64=1        # keyword.control: if else loop match return ...
+const RH_WORD:int64=2           # keyword.declaration, word operators, constants, $metatags
+const RH_STRING:int64=3
+const RH_NUMBER:int64=4
+const RH_COMMENT:int64=5
+const RH_ERROR:int64=6          # text the lexer rejects
+
+let rh_jmp:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+let rh_hosts:array<DewyLexHost>=[]
+let rh_lexer:DewyLexer=DewyLexer[-1 -1 "" -1 -1]
+let rh_comments:array<int64>=[]
+let rh_out:array<DewyLexeme>=[]
+let rh_failed_at:int64=-1
+
+# (the lexer's report of a mistake: back to rh_lex)
+rh_error=(at:int64 _message:string):>int64=>$unsafe {
+    rh_failed_at=at
+    __longjmp(rh_jmp 1)
+}
+rh_problem=():>int64=>$unsafe {
+    rh_failed_at=rh_lexer.problem_at
+    __longjmp(rh_jmp 1)
+}
+
+# the class of a lexeme of text
+rh_class=(text:string t:DewyLexeme):>int64=>{
+    let k=t.kind
+    if k =? 'quoted' or k =? 'rawquoted' {return RH_STRING}
+    if k =? 'integer' or k =? 'source_integer' or k =? 'source_real' or k =? 'based_string' {return RH_NUMBER}
+    if k =? 'boolean' or k =? 'metatag' {return RH_WORD}
+    let s=t.symbol
+    if s =? 'kw_if' or s =? 'kw_else' or s =? 'kw_loop' or s =? 'kw_match' or s =? 'kw_return' or s =? 'kw_break' or s =? 'kw_continue' or s =? 'kw_import' or s =? 'kw_from' or s =? 'kw_test' or s =? 'kw_defer' or s =? 'kw_parallel' or s =? 'kw_concurrent' or s =? 'kw_spawn' or s =? 'kw_lazy' {return RH_CONTROL}
+    if s =? 'kw_let' or s =? 'kw_const' or s =? 'kw_not' or s =? 'kw_as' or s =? 'kw_transmute' or s =? 'kw_or' or s =? 'kw_xor' or s =? 'kw_and' or s =? 'kw_in' or s =? 'kw_of' or s =? 'kw_or_throw' or s =? 'kw_nand' or s =? 'kw_nor' or s =? 'kw_xnor' {return RH_WORD}
+    if s =? 'is_type' or s =? 'isnt_type' or s =? 'contains' or s =? 'not_contains' or s =? 'and_assign' or s =? 'or_assign' or s =? 'xor_assign' {return RH_WORD}
+    if k =? 'identifier' and t.stop - t.start =? 4 and __str_slice(text t.start t.stop) =? "none" {return RH_WORD}
+    RH_PLAIN
+}
+
+# Lex text[begin, stop) into rh_out; the number of lexemes, and rh_failed_at the mistake's
+# offset (-1: none). The lexemes before a mistake stay in rh_out, ahead of a slot of kind
+# 'unknown'.
+rh_lex=(text:string begin:int64 stop:int64):>int64=>$unsafe {
+    if rh_jmp =? (uint64(0) as ptr<uint8>) {rh_jmp=__alloc(256)}
+    if rh_hosts.length =? 0 {
+        let h=frontend_host[0]
+        rh_hosts.push(DewyLexHost[@h.canonical @h.has_newline @h.slice @h.new_name @rh_problem @rh_error])
+    }
+    let blank=DewyLexeme['unknown' 0 0 0 false false 'none']
+    # (room for every lexeme: one at least per byte; the lexer never grows it)
+    rh_out=fill(blank stop - begin + 16)
+    rh_comments=[]
+    rh_lexer=DewyLexer[-1 -1 "" -1 -1]
+    rh_failed_at=-1
+    let state=DewyLexState[false false 0 false false 0 0 0 0 0 0 uint64(0) as ptr<array<string>> uint64(0) as ptr<array<int64>> uint64(0) as ptr<array<int32>>]
+    if __setjmp(rh_jmp) =? 0 {
+        let n=dx_lex_no_intern(@state rh_hosts.ptr @rh_lexer @rh_comments text begin stop uint64(0) as ptr<uint8> uint64(0) as ptr<DewyToken> uint64(0) as ptr<DewyToken> @rh_out rh_out.length)
+        rh_failed_at=-1
+        return n
+    }
+    let n:HighlightWord=0
+    loop n <? rh_out.length and rh_out[n].kind not=? 'unknown' {n += 1}
+    # (a number's slot is written while it is read: a slot past the mistake is not a lexeme)
+    loop n >? 0 and (rh_out[n - 1].stop >? rh_failed_at or rh_out[n - 1].stop <=? rh_out[n - 1].start) {n -= 1}
+    n
+}
+
+# the end of a quoted string that starts at i (its quote, or the `r` before it), or -1 if it is
+# not closed
+rh_quote_end=(text:string i:int64):>int64=>{
+    let raw=(text as array<uint8>)[i] =? b'r'
+    let start=if raw {i + 1} else {i}
+    source_quote_end(text start raw)
+}
+
+# add [a, b) of class c to spans (classes other than plain only)
+rh_span=(@spans:array<int64> a:int64 b:int64 c:int64):>void=>{
+    if c =? RH_PLAIN or b <=? a {return}
+    spans.push(a)
+    spans.push(b)
+    spans.push(c)
+}
+
+# a gap the lexer skipped, [a, b): space, and comments from their `#`
+rh_gap=(text:string @spans:array<int64> a:int64 b:int64):>void=>{
+    let i:HighlightWord=a
+    loop i <? b {
+        if (text as array<uint8>)[i] =? b'#' {
+            rh_span(@spans i b RH_COMMENT)
+            return
+        }
+        i += 1
+    }
+}
+
+# The classes of text, as [start stop class] triples in order (plain text is left out).
+repl_highlight=(text:string):>array<int64>=>{
+    let spans:array<int64>=[]
+    let n=(text as array<uint8>).length
+    let at:HighlightWord=0
+    # (each round lexes from `at` to a mistake or the end, and moves past the mistake)
+    loop at <? n {
+        let count=rh_lex(text at n)
+        let failed=rh_failed_at
+        let gap:HighlightWord=at
+        loop k in [0..count) {
+            let t=rh_out[k]
+            rh_gap(text @spans gap t.start)
+            rh_span(@spans t.start t.stop rh_class(text t))
+            gap=t.stop
+        }
+        if failed <? 0 {
+            rh_gap(text @spans gap n)
+            return spans
+        }
+        # (where the token the lexer stopped in began: past space and finished comments)
+        let q:HighlightWord=gap
+        loop q <? n {
+            let c=(text as array<uint8>)[q]
+            if c =? b' ' or c =? b'\t' or c =? b'\n' or c =? b'\r' {q += 1}
+            else if c =? b'#' and not (q + 1 <? n and (text as array<uint8>)[q + 1] =? b'\{') {
+                loop q <? n and (text as array<uint8>)[q] not=? b'\n' {q += 1}
+            }
+            else {break}
+        }
+        rh_gap(text @spans gap q)
+        if q >=? n {return spans}
+        let c=(text as array<uint8>)[q]
+        if c =? b'#' {
+            # (a block comment that is not closed)
+            rh_span(@spans q n RH_COMMENT)
+            return spans
+        }
+        let quoted=c =? b'"' or c =? b'\'' or (c =? b'r' and q + 1 <? n and ((text as array<uint8>)[q + 1] =? b'"' or (text as array<uint8>)[q + 1] =? b'\''))
+        if quoted {
+            let e=rh_quote_end(text q)
+            if e <? 0 {
+                rh_span(@spans q n RH_STRING)
+                return spans
+            }
+            # (closed, with a mistake inside)
+            rh_span(@spans q e RH_STRING)
+            at=e
+            continue
+        }
+        # (a character, a number or a name the lexer rejects: to the mistake, and a character at least)
+        let e=max(utf8_next(text q) min(failed + 1 n))
+        rh_span(@spans q e RH_ERROR)
+        at=e
+    }
+    spans
+}
