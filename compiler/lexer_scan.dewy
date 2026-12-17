@@ -573,6 +573,20 @@ lx_newline_dispatch=(p:ptr<uint8> i:LexScanWord lim:LexScanWord cnt:LexScanWord 
                 break
             }
         }
+        # The scan already consumed the trailing blank lines and comments.
+        # Keep the newline at i + 1. A lazy colon still needs the body check.
+        if q =? lim and cnt <? lx_cap and (not lx_lazy or cnt =? 0 or slots[cnt - 1].kind not=? 'colon') {
+            # A slice can end inside horizontal whitespace, which lx_line_start
+            # would consume before checking the end.
+            if p[q] not=? 32 and p[q] not=? 9 and p[q] not=? 13 {
+                __set_len(lx_ctx ctx_n)
+                lx_count=cnt
+                if lx_lazy {lx_decl_context();}
+                lx_i=i + 1
+                lx_emit_newline()
+                return q
+            }
+        }
         if ok_nl {
             let top_indent=lx_top_indent
             let idir:LexScanWord=0
