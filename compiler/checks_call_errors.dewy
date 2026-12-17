@@ -657,7 +657,14 @@ call_argument_error=(kind:CallErrorWord a:CallErrorWord pt:CallErrorWord):>void=
         }
         fatal(nodes.ptr[a].pos "mutable refinement access requires an equivalent storage contract{hint}")
     }
-    if kind =? 2 {fatal(nodes.ptr[a].pos "a mutable argument needs `@` at the call site")}
+    if kind =? 2 {
+        # forward_call dispatches through a temporary holding the successful
+        # alternative. The user cannot lend that generated receiver with @.
+        if nodes.ptr[a].kind =? 'ident' and starts_with(name_of(CallErrorWord(nodes.ptr[a].name)) "$receiver") {
+            fatal(nodes.ptr[a].pos "this method changes its {dt(pt)} receiver: handle the error or `none` first, as in `let value = result ?? return`, then call the method on `value`")
+        }
+        fatal(nodes.ptr[a].pos "a mutable argument needs `@` at the call site")
+    }
     if kind =? 3 {fatal(nodes.ptr[a].pos "`@` passes a place, but this parameter takes a value: drop the `@`")}
     if kind =? 4 {fatal(nodes.ptr[a].pos "{jd(nodes.ptr[a].pos "`mut`" "an `@`")} argument must have type {dt(pt)} exactly, found {dt(ntype(a))}")}
     if kind =? 5 {
