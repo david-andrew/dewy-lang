@@ -2965,6 +2965,19 @@ fc_intrinsic=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         }
         else if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(fresh (-1) false size))}
         if plain and id =? IN.push {
+            # push reacquires its receiver after evaluating the argument.
+            # Only a known element of that value below its old length survives.
+            # Visit the receiver's indexed projections, never the array itself.
+            let epi=fact_projection_first(s base)
+            loop epi >=? 0 and s.projections.length <? FACT_CAP {
+                let ep=s.projections[epi]
+                epi=fact_projection_after(s epi)
+                if not ep.element or ep.selector <=? 0 or ep.value =? 0 {continue}
+                let index=fact_bound(s ep.selector)
+                if not index.wide and index.lo >=? 0 and fact_compare(s 'lt' ep.selector length) =? 1 {
+                    fact_add_projection(@s FactProjection(fresh ep.selector true ep.value))
+                }
+            }
             if fact_projection_find(s base FACT_SELF_INDEX false) >=? 0 and position not=? 0 and s.projections.length <? FACT_CAP {
                 let pb=fact_bound(s position)
                 if not pb.wide and pb.lo >=? 0 and (fact_compare(s 'le' position length) =? 1 or fact_compare(s 'lt' position size) =? 1) {
