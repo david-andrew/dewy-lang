@@ -22,7 +22,7 @@ def test_bitwise_and_fallback_narrowing_diagnostics_in_lsp(client, tmp_path):
     found = messages(client, tmp_path, bitwise_src, later=True)
     text = '\n'.join(found)
     assert 'cannot prove `240 | (cp >> 18)` fits in uint8' in text, found
-    assert 'if 240 | (cp >> 18) <=? 255' in text, found
+    assert 'if (240 | (cp >> 18)) <=? uint8.max' in text, found
 
     fallback_src = (
         'pick = (flag:bool a:int64 b:int64):>uint8 => (if flag a else b) as uint8\n'
