@@ -7651,6 +7651,43 @@ gen_for=(s:LGWord):>void=>$unsafe {
     gen_for_inner(s);
     str_slice_cache_end(sc_mark)
 }
+# Track one exact (index * constant) % m in a stable unit-stride range.
+# Reserve its initializer before the loop, filling it only on demand. Constant
+# work per range and remainder, with no extra walk over the loop body.
+ModRange:type=[
+    local:LGWord=-1
+    start:LGWord=0
+    init:LGWord=0
+    reg:LGWord=-1
+    step:LGWord=0
+    modulus:LGWord=0
+]
+let mod_range=ModRange()
+range_product_remainder=(a:LGWord b:LGWord m:LGWord):>int64=>$unsafe {
+    # With m fitting signed 32 bits, the reduced initial product fits a word.
+    if mod_range.local <? 0 or m >? 2147483647 {return -1}
+    let index=if nodes.ptr[a].kind =? 'ident' {a} else {b}
+    if nodes.ptr[index].kind not=? 'ident' or nodes.ptr[index].aux not=? 1 or LGWord(nodes.ptr[index].sym) not=? mod_range.local {return -1}
+    let factor=if index =? a {b} else {a}
+    if nodes.ptr[factor].kind not=? 'int_lit' or has_flag(factor NF_U64) {return -1}
+    let step=LGWord(nodes.ptr[factor].ival) % m
+    if step =? 0 {return e_iconst(0)}
+    if mod_range.reg >=? 0 {
+        if step =? mod_range.step and m =? mod_range.modulus {return mod_range.reg}
+        return -1
+    }
+    let initial=e_iconst(((mod_range.start % m) * step) % m)
+    mod_range.reg=vreg(VI)
+    mod_range.step=step
+    mod_range.modulus=m
+    let init=ir.code.ptr + mod_range.init
+    init[0].op='mov'
+    init[0].ty=LGI32(VI)
+    init[0].dst=LGI32(mod_range.reg)
+    init[0].a=LGI32(initial)
+    mod_range.reg
+}
+
 gen_for_inner=(s:LGWord):>void=>$unsafe {
     scope_push();
     let aux:LGWord=LGWord(nodes.ptr[s].aux)
@@ -7721,12 +7758,19 @@ gen_for_inner=(s:LGWord):>void=>$unsafe {
             remaining=vreg(VI)
             e_mov(remaining e_addi(e_bin('sub' VI endv ctr) 1));
         }
+        let saved_range=mod_range
+        mod_range=ModRange()
         let zh_mark=zip_hoisted_ifs.length
         if aux =? 0 and not open_end and stable_loop_index(l) {
             let it:LGWord=LGWord(nodes.ptr[s].a)
             let start_n:LGWord=LGWord(nodes.ptr[it].a)
             if nodes.ptr[start_n].kind =? 'int_lit' and not has_flag(start_n NF_U64) {
                 let lo_val=nodes.ptr[start_n].ival
+                if direct and sg and exact_lower_active and not dbg_on {
+                    mod_range.local=l
+                    mod_range.start=lo_val
+                    mod_range.init=emit('nop' 0 0 0 0 0 0)
+                }
                 let hoists=zip_collect_hoists(LGWord(nodes.ptr[s].b) l lo_val)
                 loop h in hoists {
                     let al=h[1]
@@ -7777,6 +7821,17 @@ gen_for_inner=(s:LGWord):>void=>$unsafe {
         loops.pop();
         range_facts_end(facts);
         endc();
+        # Continue reaches this update, break bypasses it. Both operands
+        # are in [0,m), so reducing their sum takes at most one subtraction.
+        if mod_range.reg >=? 0 {
+            let r=mod_range.reg
+            let sum=e_addi(r mod_range.step)
+            let diff=e_addi(r mod_range.step - mod_range.modulus)
+            let next=vreg(VI)
+            emit('select' VI next e_bin('lts' VI diff e_iconst(0)) sum diff 0);
+            e_mov(r next);
+        }
+        mod_range=saved_range
         e_mov(ctr e_addi(ctr 1));
         if counted {
             e_mov(remaining e_addi(remaining -1));
