@@ -1,0 +1,49 @@
+value = (s:string) => {
+    loop b in (s as array<uint8>) {
+        if b <? 32 or b >? 126 return ""
+    }
+    let i = s.find(":") ?? return ""
+    s[i+1..]
+}
+
+single = (buf:array<uint8>) => {
+    let pos = 0
+    let start = pos
+    loop pos <? buf.length {
+        let c = buf[pos]
+        if c <? 32 or c >? 126 return ""
+        pos += 1
+    }
+    let line = buf[start..pos) as string ?? return ""
+    let i = line.find(":") ?? return ""
+    line[i+1..]
+}
+
+headers = (buf:array<uint8>) => {
+    let pos = 0
+    let lines:array<string> = []
+    loop true {
+        let start = pos
+        loop pos <? buf.length and buf[pos] not=? 13 {
+            let c = buf[pos]
+            if c <? 32 or c >? 126 return
+            pos += 1
+            if pos >? 8192 return
+        }
+        if pos+1 >=? buf.length return
+        if buf[pos+1] not=? 10 return
+        let line = buf[start..pos) as string ?? return
+        pos += 2
+        if line.is_empty break
+        lines.push(line)
+    }
+    if lines.length <? 1 return
+    loop line in lines[1..] {
+        let i = line.find(":") ?? return
+        printl(line[i+1..])
+    }
+}
+printl(value("Port:42"))
+printl(value("\u{600}:"))
+printl(single(b"Key:x"))
+headers(b"GET /\r\nHost:test\r\nPort:8080\r\n\r\n")
