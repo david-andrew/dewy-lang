@@ -1515,8 +1515,10 @@ es_slow_call=(f:EffectScanWord n:EffectScanWord):>int64=>$unsafe {
         return 1
     }
     let supported=false
-    # (an owner record of values is built in place; its drop's hook edge is pushed above)
-    if aux =? 2 {supported=effect_share(ntype(n)) or effect_owner_record(ntype(n)) or effect_tree_facts and effect_tree_value(ntype(n))}
+    # An inline value record just copies its fields, including COW arrays.
+    # The normal child walk still visits every initializer. An owner built
+    # in place already has its drop edge above.
+    if aux =? 2 {supported=effect_value(ntype(n)) or effect_owner_record(ntype(n))}
     # (a member into a union of values: `return Oops` from `:>(int64|Oops)`)
     else if aux =? 3 {supported=effect_share(ntype(n)) or effect_tree_facts and effect_tree_value(ntype(n))}
     if not supported {effect_opaque(f n);}
@@ -2108,7 +2110,7 @@ es_slow_other=(f:EffectScanWord n:EffectScanWord):>int64=>$unsafe {
             # A literal allocates its own storage. Copying a tree whose fields are all
             # hook-free values shares its arrays. Element expressions still run.
             let t=representation_type(ntype(n))
-            supported=effect_fixed_literal(n) or tkind(t) =? 'array' and (effect_share(telem(t)) or effect_tree_facts and effect_tree_value(t))
+            supported=effect_fixed_literal(n) or tkind(t) =? 'array' and effect_value(t)
         }
         <'int_lit'|'bool_lit'> => {
             # (an `int` literal is a constant, whatever its sign)
