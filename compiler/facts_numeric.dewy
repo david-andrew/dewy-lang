@@ -641,8 +641,33 @@ fact_floor=(@s:FactState n:NumericWord kind:NumericWord a:NumericWord b:NumericW
         fact_difference(@s v a distance n)
     }
     if (kind =? 1 and y.lo =? 2 or kind =? 3 and y.lo =? 1) and y.lo =? y.hi and (floor or x.lo >=? 0) {fact_midpoint(@s n v a)}
-    if kind =? 1 and y.lo =? y.hi and y.lo >=? 1 and x.lo >=? 0 {fact_share(@s n v a y.lo)}
+    if y.lo =? y.hi and x.lo >=? 0 {
+        if kind =? 1 and y.lo >=? 1 {
+            fact_share(@s n v a y.lo)
+            if y.lo <? FACT_MAX {fact_packed_index(@s n v a y.lo)}
+        }
+        else if kind =? 3 {fact_packed_index(@s n v a (NumericWord(1) << NumericWord(y.lo)))}
+    }
     v
+}
+# If 0 <= a < g*c for an exact product and positive constant c, a//c
+# (or the equivalent shift) is strictly below that captured g. Inspect
+# only the dividend's indexed upper bounds on constant divisions/shifts.
+fact_packed_index=(@s:FactState n:NumericWord v:NumericWord a:NumericWord c:NumericWord):>void=>{
+    let ri=fact_difference_head(s a 1)
+    loop ri >=? 0 {
+        let row=s.differences[ri]
+        ri=fact_difference_next(s ri 1)
+        if row.a not=? a or row.limit >=? 0 or row.b <=? 0 {continue}
+        let t=fact_terms[row.b]
+        if t.op not=? 'star' or t.a <=? 0 or t.b <=? 0 or fact_slot(s t.a) <? 0 or fact_slot(s t.b) <? 0 {continue}
+        if fact_type(t.type) =? T_U64 or fact_type(fact_terms[t.a].type) =? T_U64 or fact_type(fact_terms[t.b].type) =? T_U64 {continue}
+        loop factors in [[t.a t.b] [t.b t.a]] {
+            let k=fact_bound(s factors[1])
+            if k.wide or k.lo not=? c or k.hi not=? c {continue}
+            fact_difference(@s v factors[0] (-1) n)
+        }
+    }
 }
 # `g*k // c`, a share of a nonnegative g: k within 0 to c keeps it within g, and k below c keeps it
 # below any positive g (`xs[xs.length*p // 100]`, p a percentage; g*k <= c*g - g). A fact about the
