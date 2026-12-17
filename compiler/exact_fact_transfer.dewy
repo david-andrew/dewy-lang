@@ -125,7 +125,10 @@ exact_unsigned_operand=(e:TransferWord):>bool=>$unsafe {
 
 # Headline, check condition and plain witness note for an exact store that may
 # overflow `t`: names the operation and when it overflows. Error path only; O(1).
-exact_overflow_describe=(inner:TransferWord shown:string value:TransferWord s:FactState t:TransferWord bind:bool=false):>[string string string]=>$unsafe {
+# Returns the obligation's text, a guard that proves it when checked first ("" when none
+# names it), a witness note and the end of the type's range the facts show it can
+# cross: 1 only its max, -1 only its min (0 for an unsigned type), 0 either or unknown.
+exact_overflow_describe=(inner:TransferWord shown:string value:TransferWord s:FactState t:TransferWord bind:bool=false):>[string string string int64]=>$unsafe {
     let width=dt(t)
     let signed=types.ptr[t].sign
     # (an elementwise operation's element, `a .+ b`: each of its elements must fit)
@@ -139,13 +142,17 @@ exact_overflow_describe=(inner:TransferWord shown:string value:TransferWord s:Fa
         operand=kid(inner 0)
         negate=true
     }
+    # (an exact guard on `x*3 + 1` against the type's own end is not followed yet:
+    # such a result is bound to a name first, `let v = int(x*3 + 1)`)
+    let offset_side=false
     if negate and signed {
         let side=wit_side(0 operand)
+        offset_side=side.node >? 0 and exact_has_node(side.node)
         let side_q=if has_flag(inner NF_BROADCAST) and wit_element_of(operand) {"an element of `{side.text}`"} else {"`{side.text}`"}
-        if side.node >? 0 and exact_representation(ntype(side.node)) =? t {
+        if side.node >? 0 and exact_representation(ntype(side.node)) =? t and not exact_has_node(side.node) {
             let simple=nodes.ptr[side.node].kind =? 'ident' or nodes.ptr[side.node].kind =? 'field'
             let when=if simple and side.text not=? "" {"it overflows when {side_q} is `{width}.min`"} else {"it overflows when its operand is `{width}.min`"}
-            return ["cannot prove {subject} fits in {width}: {when}" exact_operand_guard(inner t) ""]
+            return ["cannot prove {subject} fits in {width}: {when}" exact_operand_guard(inner t) "" 0]
         }
     }
     if k =? 'binary' and nodes.ptr[inner].aux =? 0 and (op =? HOOK_TOK_PLUS or op =? HOOK_TOK_MINUS) {
@@ -164,29 +171,34 @@ exact_overflow_describe=(inner:TransferWord shown:string value:TransferWord s:Fa
         }
         if known and zero_neg and signed {
             let side=wit_side(0 var_node)
+            offset_side=side.node >? 0 and exact_has_node(side.node)
             let side_q=if has_flag(inner NF_BROADCAST) and wit_element_of(var_node) {"an element of `{side.text}`"} else {"`{side.text}`"}
-            if side.node >? 0 and exact_representation(ntype(side.node)) =? t {
+            if side.node >? 0 and exact_representation(ntype(side.node)) =? t and not exact_has_node(side.node) {
                 let simple=nodes.ptr[side.node].kind =? 'ident' or nodes.ptr[side.node].kind =? 'field'
                 let when=if simple and side.text not=? "" {"it overflows when {side_q} is `{width}.min`"} else {"it overflows when its operand is `{width}.min`"}
-                return ["cannot prove {subject} fits in {width}: {when}" exact_operand_guard(inner t) ""]
+                return ["cannot prove {subject} fits in {width}: {when}" exact_operand_guard(inner t) "" 0]
             }
         } else if known and amount >? 0 and sa_fits(amount t) {
             let side=wit_side(0 var_node)
             let side_q=if has_flag(inner NF_BROADCAST) and wit_element_of(var_node) {"an element of `{side.text}`"} else {"`{side.text}`"}
-            if side.node >? 0 and not side.length and exact_representation(ntype(side.node)) =? t {
+            # (an exact intermediate side, `3*x + 1`: its value is not confined to the
+            # type, so either end can be crossed; the bounds below decide which)
+            # (an unsigned exact side keeps its single direction: its operands' sum is not negative)
+            offset_side=signed and side.node >? 0 and exact_has_node(side.node)
+            if side.node >? 0 and not offset_side and not side.length and exact_representation(ntype(side.node)) =? t {
                 let simple=nodes.ptr[side.node].kind =? 'ident' or nodes.ptr[side.node].kind =? 'field'
                 if add {
                     let when=if simple and side.text not=? "" and amount =? 1 {"it overflows when {side_q} is `{width}.max`"} else if simple and side.text not=? "" {"it overflows when {side_q} exceeds `{width}.max - {amount}`"} else {"it could be larger than `{width}.max`"}
                     let guard=if simple and side.text not=? "" {if amount =? 1 {"{side.text} <? {width}.max"} else {"{side.text} <=? {width}.max - {amount}"}} else {""}
-                    return ["cannot prove {subject} fits in {width}: {when}" guard ""]
+                    return ["cannot prove {subject} fits in {width}: {when}" guard "" 0]
                 } else if signed {
                     let when=if simple and side.text not=? "" and amount =? 1 {"it overflows when {side_q} is `{width}.min`"} else if simple and side.text not=? "" {"it overflows when {side_q} is below `{width}.min + {amount}`"} else {"it could be smaller than `{width}.min`"}
                     let guard=if simple and side.text not=? "" {if amount =? 1 {"{side.text} >? {width}.min"} else {"{side.text} >=? {width}.min + {amount}"}} else {""}
-                    return ["cannot prove {subject} fits in {width}: {when}" guard ""]
+                    return ["cannot prove {subject} fits in {width}: {when}" guard "" 0]
                 } else {
                     let when=if simple and side.text not=? "" and amount =? 1 {"it could be negative when {side_q} is `0`"} else if simple and side.text not=? "" {"it could be negative when `{side.text} <? {amount}`"} else {"it could be negative"}
                     let guard=if simple and side.text not=? "" {if amount =? 1 {"{side.text} >? 0"} else {"{side.text} >=? {amount}"}} else {""}
-                    return ["cannot prove {subject} fits in {width}: {when}" guard ""]
+                    return ["cannot prove {subject} fits in {width}: {when}" guard "" 0]
                 }
             }
         }
@@ -195,7 +207,7 @@ exact_overflow_describe=(inner:TransferWord shown:string value:TransferWord s:Fa
             let rs=wit_side(0 right)
             let when=if ls.text not=? "" and rs.text not=? "" and not ls.literal and not rs.literal {"it could be negative when `{ls.text} <? {rs.text}`"} else {"it could be negative"}
             let guard=if ls.text not=? "" and rs.text not=? "" and not wit_evaluates_call(left) and not wit_evaluates_call(right) {"{ls.text} >=? {rs.text}"} else {""}
-            return ["cannot prove {subject} fits in {width}: {when}" guard ""]
+            return ["cannot prove {subject} fits in {width}: {when}" guard "" 0]
         }
     }
     if signed and (k =? 'binary' and op =? HOOK_TOK_SLASH or k =? 'call' and fact_floor_call(inner) =? 1) {
@@ -207,7 +219,7 @@ exact_overflow_describe=(inner:TransferWord shown:string value:TransferWord s:Fa
             let l_simple=ls.node >? 0 and (nodes.ptr[ls.node].kind =? 'ident' or nodes.ptr[ls.node].kind =? 'field')
             let r_simple=rs.node >? 0 and (nodes.ptr[rs.node].kind =? 'ident' or nodes.ptr[rs.node].kind =? 'field')
             let when=if l_simple and r_simple and ls.text not=? "" and rs.text not=? "" {"it overflows when `{ls.text}` is `{width}.min` and `{rs.text}` is `-1`"} else {"it overflows when dividing `{width}.min` by `-1`"}
-            return ["cannot prove {subject} fits in {width}: {when}" "" ""]
+            return ["cannot prove {subject} fits in {width}: {when}" "" "" 0]
         }
     }
     let b=fact_bound(s value)
@@ -266,7 +278,7 @@ exact_overflow_describe=(inner:TransferWord shown:string value:TransferWord s:Fa
     let mixed_unsigned=not signed and not lo_ok and not hi_ok and k =? 'binary' and op =? HOOK_TOK_PLUS
     let when=if lo_ok and not hi_ok {"it could be larger than `{width}.max`"} else if hi_ok and not lo_ok {if signed {"it could be smaller than `{width}.min`"} else {"it could be negative"}} else if mixed_unsigned {"it could be negative or larger than `{width}.max`"} else {"it could be outside {width}'s range"}
     let guard=""
-    if shown not=? "" and wit_assertable(inner) {
+    if shown not=? "" and wit_assertable(inner) and not offset_side {
         let lo_name=if signed {"{width}.min"} else {"0"}
         let operand=if bind {"next"} else {"({shown})"}
         if lo_ok and not hi_ok {guard="{operand} <=? {width}.max"}
@@ -284,7 +296,8 @@ exact_overflow_describe=(inner:TransferWord shown:string value:TransferWord s:Fa
             witness="`{shown}` could be {b.lo} here"
         }
     }
-    ["cannot prove {subject} fits in {width}: {when}" guard witness]
+    let direction:int64=if lo_ok and not hi_ok {1} else if hi_ok and not lo_ok {-1} else {0}
+    ["cannot prove {subject} fits in {width}: {when}" guard witness direction]
 }
 
 # Name the input endpoint for an operation that can overflow in just one
@@ -405,7 +418,7 @@ exact_fact_store=(n:TransferWord value:TransferWord @s:FactState):>int64=>$unsaf
                     else {
                         let inner=n
                         loop inner not=? 0 and nodes.ptr[inner].kind =? 'conv' {inner=TransferWord(nodes.ptr[inner].a)}
-                        let [what _ _]=exact_overflow_describe(inner wit_text(n) value s t)
+                        let [what _ _ _]=exact_overflow_describe(inner wit_text(n) value s t)
                         deferred=dir_defer(n what true)
                     }
                 }
@@ -441,7 +454,7 @@ exact_fact_store=(n:TransferWord value:TransferWord @s:FactState):>int64=>$unsaf
             # The fixed-width expression and its exact spelling can have
             # different proof terms. Check and store one evaluated exact sum.
             let bind=t =? T_U64 and nodes.ptr[inner].kind =? 'binary' and nodes.ptr[inner].aux =? 0 and node_op(nodes.ptr[inner].op_ext) =? HOOK_TOK_PLUS and (exact_has_node(TransferWord(nodes.ptr[inner].a)) or exact_has_node(TransferWord(nodes.ptr[inner].b)))
-            let [what guard witness]=exact_overflow_describe(inner shown value s t bind)
+            let [what guard witness direction]=exact_overflow_describe(inner shown value s t bind)
             # (an elementwise operation's element has no name to check it by: no `if` or
             # `$runtime_assert` on it; its element type is what the program can choose)
             let elementwise=has_flag(inner NF_BROADCAST)
@@ -481,6 +494,13 @@ exact_fact_store=(n:TransferWord value:TransferWord @s:FactState):>int64=>$unsaf
                     } else if not shader {
                         if wit_evaluates_call(inner) {err_notes.push([(-1) "help: bind the call result first, then check that it fits in {width}"])}
                         else if elementwise {err_notes.push([(-1) "help: check the operands' elements before this operation"])}
+                        else if shown not=? "" {
+                            # (an operand a later guard cannot re-read, `dist[p] + 1`: the
+                            # bound exact value is what the check and the conversion share)
+                            let lo_name=if types.ptr[t].sign {"{width}.min"} else {"0"}
+                            let check=if direction >? 0 {"v <=? {width}.max"} else if direction <? 0 {"v >=? {lo_name}"} else {"{lo_name} <=? v and v <=? {width}.max"}
+                            err_notes.push([(-1) "help: bind its exact value first (`let v = int({shown})`), then check `if {check} …` and convert `{width}(v)`"])
+                        }
                         else {err_notes.push([(-1) "help: check the operands before this operation"])}
                     }
                     if elementwise and not shader {
