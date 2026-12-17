@@ -472,6 +472,160 @@ repl_open=(text:string):>int64=>{
     }
     depth
 }
+# What the scope at the end of an unfinished input is: what closes its open brackets, innermost
+# first ("" when it ends inside quoted text or a block comment), where the outermost open
+# function body's header begins (-1: none), and the names the open blocks declare (`let`,
+# `const`, `loop` binders, the parameters of an open function). The checker sees a generic
+# function's body only when it is called, so completion there takes these names and what is
+# visible where the function begins.
+ReplScope:type=[closers:string cut:int64 names:array<string>]
+
+repl_name_char=(c:uint8):>bool=>is_alnum(c) or c =? b'_' or c >=? 128
+# the name that starts at i (after spaces), or ""
+repl_name_at=(text:string i0:int64):>string=>{
+    let n=(text as array<uint8>).length
+    let i:ReplWord=i0
+    loop i <? n and ((text as array<uint8>)[i] =? b' ' or (text as array<uint8>)[i] =? b'\t') {i += 1}
+    let e:ReplWord=i
+    loop e <? n and repl_name_char((text as array<uint8>)[e]) {e += 1}
+    if e =? i or ((text as array<uint8>)[i] >=? b'0' and (text as array<uint8>)[i] <=? b'9') {return ""}
+    __str_slice(text i e)
+}
+# the parameter names of the list (a, b) that ends at close
+repl_params=(text:string open:int64 close:int64):>array<string>=>{
+    let out:array<string>=[]
+    let depth:ReplWord=0
+    let start=true
+    let after_bar=false
+    let i:ReplWord=open + 1
+    loop i <? close {
+        let c=(text as array<uint8>)[i]
+        if c =? b'(' or c =? b'[' or c =? b'<' or c =? b'\{' {depth += 1}
+        else if c =? b')' or c =? b']' or c =? b'>' or c =? b'}' {depth -= 1}
+        else if c =? b' ' or c =? b'\t' or c =? b'\n' {
+            if depth =? 0 {start=true}
+            i += 1
+            continue
+        }
+        else if start and depth =? 0 {
+            # (a parameter begins: `@` or `...` may come before its name; `a | b` is a type)
+            let k:ReplWord=i
+            loop k <? close and ((text as array<uint8>)[k] =? b'@' or (text as array<uint8>)[k] =? b'.') {k += 1}
+            let name=repl_name_at(text k)
+            if c =? b'|' {after_bar=true}
+            else {
+                if (name as array<uint8>).length >? 0 and not after_bar and name not=? "none" {out.push(name)}
+                after_bar=false
+            }
+        }
+        start=false
+        i += 1
+    }
+    out
+}
+# where the parameter list of the function whose body opens at brace begins (-1: not a function body)
+repl_function_header=(text:string brace:int64):>int64=>{
+    let j:ReplWord=brace - 1
+    loop j >? 0 and ((text as array<uint8>)[j] =? b' ' or (text as array<uint8>)[j] =? b'\t') {j -= 1}
+    if j <? 1 or (text as array<uint8>)[j] not=? b'>' or (text as array<uint8>)[j - 1] not=? b'=' {return -1}
+    # (the list ends just before `=>`, or before `:>` and the result's type)
+    let q:ReplWord=j - 2
+    loop q >? 0 and ((text as array<uint8>)[q] =? b' ' or (text as array<uint8>)[q] =? b'\t') {q -= 1}
+    if q <? 0 {return -1}
+    if (text as array<uint8>)[q] not=? b')' {
+        loop q >? 1 and not ((text as array<uint8>)[q] =? b')' and (text as array<uint8>)[q + 1] =? b':' and (text as array<uint8>)[q + 2] =? b'>') {q -= 1}
+        if q <=? 1 or (text as array<uint8>)[q] not=? b')' {return -1}
+    }
+    let depth:ReplWord=0
+    loop q >=? 0 {
+        let c=(text as array<uint8>)[q]
+        if c =? b')' {depth += 1} else if c =? b'(' {
+            depth -= 1
+            if depth =? 0 {return q}
+        }
+        q -= 1
+    }
+    -1
+}
+repl_scope=(text:string):>ReplScope=>{
+    let n=(text as array<uint8>).length
+    let open:array<uint8>=[]
+    let frames:array<array<string>>=[[]]
+    let headers:array<int64>=[]         # (by open bracket: its function header's start, or -1)
+    let i:ReplWord=0
+    loop i <? n {
+        let c=(text as array<uint8>)[i]
+        let raw=c =? b'r' and i + 1 <? n and ((text as array<uint8>)[i + 1] =? b'"' or (text as array<uint8>)[i + 1] =? b'\'') and (i =? 0 or not repl_name_char((text as array<uint8>)[i - 1]))
+        if raw or c =? b'"' or c =? b'\'' {
+            i=source_quote_end(text if raw {i + 1} else {i} raw)
+            if i <? 0 {return ReplScope["" -1 []]}
+            continue
+        }
+        if c =? b'#' and i + 1 <? n and (text as array<uint8>)[i + 1] =? b'\{' {
+            i=dewy_block_comment_end(text i n)
+            if i <? 0 {return ReplScope["" -1 []]}
+            continue
+        }
+        if c =? b'#' {
+            loop i <? n and (text as array<uint8>)[i] not=? b'\n' {i += 1}
+            continue
+        }
+        if repl_name_char(c) {
+            let e:ReplWord=i
+            loop e <? n and repl_name_char((text as array<uint8>)[e]) {e += 1}
+            let word=__str_slice(text i e)
+            if word =? "let" or word =? "const" or word =? "loop" or word =? "and" {
+                let name=repl_name_at(text e)
+                if (name as array<uint8>).length >? 0 and (word =? "let" or word =? "const" or repl_name_at(text e + (name as array<uint8>).length + 1) =? "in") {
+                    frames[frames.length - 1].push(name)
+                }
+            }
+            i=e
+            continue
+        }
+        if c =? b'(' or c =? b'[' or c =? b'\{' {
+            let header:ReplWord=-1
+            let names:array<string>=[]
+            if c =? b'\{' {
+                header=repl_function_header(text i)
+                if header >=? 0 {
+                    let close:ReplWord=header
+                    let depth:ReplWord=0
+                    loop close <? i {
+                        let d=(text as array<uint8>)[close]
+                        if d =? b'(' {depth += 1} else if d =? b')' {
+                            depth -= 1
+                            if depth =? 0 {break}
+                        }
+                        close += 1
+                    }
+                    names=repl_params(text header close)
+                }
+            }
+            open.push(if c =? b'(' {b')'} else if c =? b'[' {b']'} else {b'}'})
+            headers.push(header)
+            frames.push(names)
+        }
+        else if (c =? b')' or c =? b']' or c =? b'}') and open.length >? 0 {
+            open.truncate(open.length - 1)
+            headers.truncate(headers.length - 1)
+            frames.truncate(frames.length - 1)
+        }
+        i += 1
+    }
+    let closers:array<uint8>=[]
+    loop k in [0..open.length) {closers.push(open[open.length - 1 - k])}
+    let cut:ReplWord=-1
+    loop h in headers {
+        if h >=? 0 and cut <? 0 {cut=h}
+    }
+    # (the names of the open blocks, not of the input's top level: the checker has those)
+    let names:array<string>=[]
+    loop k in [1..frames.length) {
+        loop x in frames[k] {names.push(x)}
+    }
+    ReplScope[__str_from_bytes(closers) cut names]
+}
 # One Dewy input: at a terminal, edited whole (repl_editor.dewy); piped, line by line, continued
 # while its brackets or quoted text remain open.
 repl_read=():>string | none=>{

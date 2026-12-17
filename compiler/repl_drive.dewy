@@ -14,7 +14,7 @@ from p"module_paths.dewy" import (os_path path_norm)
 from p"proc_sys.dewy" import (ps_close ps_dup2 ps_free_threads ps_exe_ext ps_exit ps_fork ps_pipe ps_reap_into ps_self_id ps_stop_threads ps_subreaper ps_wait_into)
 from p"repl.jo" import (REPL_DATA_RESERVE REPL_REGION_SIZE lf_abs repl_cabi_abs repl_from repl_help repl_hist_path repl_history repl_hosted repl_hosted_pid repl_inited repl_input_name repl_inputs repl_jbuf repl_mainm repl_modules_inited repl_next repl_to repl_tty ro_segs ro_shipped)
 from p"repl_session.dewy" import (repl_end repl_out repl_raw repl_region repl_run repl_run_status repl_send repl_try repl_wait_reply repl_write rs_complete rs_console_keys rs_start_windows rs_terminal)
-from p"repl_ops.dewy" import (bp_bind bp_unbind repl_builtin_doc repl_read repl_save_history repl_started)
+from p"repl_ops.dewy" import (bp_bind bp_unbind repl_builtin_doc repl_read repl_scope repl_save_history repl_started)
 from p"util.jo" import (error_exit files quiet_errors)
 from p"x64.jo" import (fn_addr)
 from p"x64_module.dewy" import (cabi_adapter)
@@ -113,12 +113,21 @@ repl_run_input=(text:string):>int64=>{
 }
 # names that could go at the end of text (what is typed of the name being completed is dropped):
 # the checker, at a placeholder name (as the language server does), then the compiler's memory
-# put back as it was
+# put back as it was. The brackets still open around the cursor are closed after the placeholder,
+# so an unfinished input completes with the names visible there (repl_scope: in an open function
+# body, also its parameters and declarations, and the names visible where it begins).
 repl_completions=(text:string):>array<string>=>{
     let a=(text as array<uint8>).length
     loop a >? 0 and (is_alnum((text as array<uint8>)[a - 1]) or (text as array<uint8>)[a - 1] >=? 0x80) {a -= 1}
-    let probe="{__str_slice(text 0 a)}__dewy_complete__\n"
-    let got=rs_complete(probe)
+    let before=__str_slice(text 0 a)
+    let scope=repl_scope(before)
+    let got=rs_complete("{before}__dewy_complete__{scope.closers}\n")
+    if scope.cut >=? 0 {
+        # (inside a function's open body: also what is visible where the function begins)
+        let outer=__str_slice(before 0 scope.cut)
+        got="{got}\n{rs_complete("{outer}__dewy_complete__{repl_scope(outer).closers}\n")}"
+    }
+    loop x in scope.names {got="{got}\nC\t{x}"}
     let prefix=__str_slice(text a (text as array<uint8>).length)
     let out:array<string>=[]
     loop l in split(got "\n") {
