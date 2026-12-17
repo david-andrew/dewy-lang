@@ -62,6 +62,7 @@ from p"error_display.dewy" import (err_binary_span err_hold)
 from p"witness.jo" import (wit_holder_text WitLeaf WitSide wit_after wit_after_guard wit_after_operand wit_after_note wit_after_relation wit_plain wit_calls wit_calls_owner wit_collect wit_collected wit_failed_owners wit_obligation wit_parents wit_skip_users wit_skipped wit_tentative wit_tentative_failed)
 from p"witness_nodes.dewy" import (wit_mod_positions wit_lookup_read wit_slice_at wit_subject_text wit_text)
 from p"facts_lengths.dewy" import (fact_length_max)
+from p"facts_text.dewy" import (fact_string_call)
 from p"witness_text.dewy" import (wit_bound_candidates wit_bound_text wit_hidden_name wit_offset_text wit_quote_text)
 
 WitWord:type=int64<overflow='wrap'>
@@ -1641,7 +1642,10 @@ wit_index_report=(n:WitWord @s:FactState index:WitWord length:WitWord lo:WitWord
     if repair not=? "" {err_notes.push([(-1) "help: {repair}"])} else if relation not=? "" {wit_bounds_help(check check what getter wit_assertable(i.node))}
     if lo not=? 1 and hi =? 1 and getter not=? "" {wit_step_guard(s selector i.text access)}
     if hi not=? 1 {wit_position_help(n shown_index a)}
-    wit_index_parameter_help(parameter a lo not=? 1 escaped and hi not=? 1 inclusive)
+    if get and not update and base not=? "" and i.text not=? "" and wit_offset_guard(n parameter a) {
+        let guard="0 <=? {i.text} <? {base}.length and {base}[{i.text}] >=? 0"
+        err_notes.push([(-1) "help: callers must supply a valid index and a nonnegative offset. Check both here by starting the predicate with `{guard} and …`"])
+    } else {wit_index_parameter_help(parameter a lo not=? 1 escaped and hi not=? 1 inclusive)}
     if dir_defer(n headline true) {return}
     wit_fail(nodes.ptr[n].pos headline)
 }
@@ -1838,6 +1842,39 @@ wit_pure_operand=(n:WitWord @budget:WitWord):>bool=>$unsafe {
     let [known k]=integer_constant(n)
     if known {return fact_pure_literal(k)}
     wit_assertable_walk(n @budget)
+}
+# When a predicate checks i + offsets[i] against a length and uses
+# offsets[i] itself as a subscript, the check needs two lower bounds.
+# A single guard at entry covers both. Only inspect the failed sum
+# and the following comparison on an error, never other callers.
+wit_offset_guard=(n:WitWord index:WitWord base:WitWord):>bool=>$unsafe {
+    if fact_owner <=? 0 or index <=? 0 or ntype(n) not=? T_MATH_INT or nodes.ptr[n].kind not=? 'index' {return false}
+    let table=wit_index_parameter(base)
+    if table <=? 0 or locals.ptr[table].owner not=? fact_owner or locals.ptr[index].owner not=? fact_owner {return false}
+    let body=WitWord(fns.ptr[fact_owner].body)
+    if body <=? 0 or nodes.ptr[body].kind not=? 'block' or nodes.ptr[body].aux not=? 1 or nkids(body) not=? fns.ptr[fact_owner].params.length + 1 {return false}
+    let last=kid(body nkids(body) - 1)
+    if nodes.ptr[last].kind not=? 'exprstmt' {return false}
+    let test=WitWord(nodes.ptr[last].a)
+    if nodes.ptr[test].kind not=? 'and_' {return false}
+    let left=WitWord(nodes.ptr[test].a)
+    let right=WitWord(nodes.ptr[test].b)
+    if nodes.ptr[left].kind not=? 'binary' or node_op(nodes.ptr[left].op_ext) not=? 71 or nodes.ptr[right].kind not=? 'binary' {return false}
+    let sum=WitWord(nodes.ptr[left].a)
+    if nodes.ptr[sum].kind not=? 'binary' or node_op(nodes.ptr[sum].op_ext) not=? 58 or nodes.ptr[sum].b not=? n or wit_index_parameter(WitWord(nodes.ptr[sum].a)) not=? index {return false}
+    let limit=WitWord(nodes.ptr[left].b)
+    if nodes.ptr[limit].kind =? 'conv' and wit_same_value(limit) {limit=WitWord(nodes.ptr[limit].a)}
+    if fact_string_call(limit) not=? 1 and not (nodes.ptr[limit].kind =? 'intrinsic' and nodes.ptr[limit].aux =? int32(int64(IN.len)) and nkids(limit) =? 1) {return false}
+    let receiver=wit_index_parameter(kid(limit 0))
+    if receiver <=? 0 {return false}
+    loop read in [WitWord(nodes.ptr[right].a) WitWord(nodes.ptr[right].b)] {
+        let sub:WitWord=0
+        if nodes.ptr[read].kind =? 'index' and wit_index_parameter(WitWord(nodes.ptr[read].a)) =? receiver {sub=WitWord(nodes.ptr[read].b)}
+        else if fact_string_call(read) =? 2 and wit_index_parameter(kid(read 0)) =? receiver {sub=kid(read 1)}
+        if sub >? 0 and nodes.ptr[sub].kind =? 'conv' and wit_same_value(sub) {sub=WitWord(nodes.ptr[sub].a)}
+        if sub >? 0 and nodes.ptr[sub].kind =? 'index' and wit_index_parameter(WitWord(nodes.ptr[sub].a)) =? table and wit_index_parameter(WitWord(nodes.ptr[sub].b)) =? index {return true}
+    }
+    false
 }
 # The signature can only constrain an index that is itself a parameter.
 wit_index_parameter=(index0:WitWord):>WitWord=>$unsafe {
