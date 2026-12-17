@@ -83,6 +83,9 @@ from p"storage_place_checks.dewy" import (check_place note_storage_access)
 from p"coerce_expression.dewy" import (coerce)
 from p"integer_conversions.dewy" import (integer_constant wrap_conv)
 from p"overload_type_lookup.dewy" import (resolve_by_types)
+from p"checker_call_services.dewy" import char_type_at
+from p"facts_library.dewy" import fact_library_call
+from p"facts_text.dewy" import fact_grapheme_steps
 
 IntrinsicExpressionsWord:type=int64<overflow='wrap'>
 
@@ -509,6 +512,18 @@ ir_dewy_iter_set=(n:int64 id:int64 args0:array<int64> nargs:int64 expected:int64
                 nodes[within].a = int32<overflow='wrap'>(call)
                 nodes[within].b = int32<overflow='wrap'>(bc_bin('ge' args[1] bc_call("__dewy_grapheme_bytes" [clone(args[0])] pos) pos))
                 call=within
+            }
+            # The parser guards a combined text loop's generated step.
+            # As in a single text loop, its library cursor returns exactly
+            # one grapheme. Don't refine bare calls or user iterators.
+            if id =? int64(IN.dewy_iter_value) and nodes.ptr[n].ival =? -1 and is_dewy_grapheme_iter(t) {
+                nodes[n] = nodes.ptr[call]
+                let actual=check_expr(n expected)
+                if actual not=? T_STR or not fact_library_call(n "__dewy_grapheme_value") {return actual}
+                let ch=char_type_at(pos)
+                fact_grapheme_steps[n]=true
+                nodes.ptr[n].type=int32<overflow='wrap'>(ch)
+                return ch
             }
             nodes[n] = nodes.ptr[call]
         }
