@@ -1146,6 +1146,14 @@ wit_relation=(s:FactState cex:FactState op:Tok a:WitSide b:WitSide refuted:bool 
     }
     which
 }
+# Whether a relation's operands are names, fields, lengths and literals only: no
+# arithmetic, call or conversion a check would evaluate again. O(its length).
+wit_names_only=(relation:string):>bool=>{
+    loop part in ["(" "*" " + " " - " "/" "%" "<<" ">>" " & " " | " " ^ "] {
+        if relation.contains(part) {return false}
+    }
+    true
+}
 # Unknown obligations: a reason, the retained cause, context and a repair.
 # The headline says what the operation needs (`needs`, "`xs[i]` needs
 # `xs.length >? i`"), else which relation may be false, else why the value is
@@ -1182,6 +1190,12 @@ wit_unknown=(n:WitWord b:FactBound what:string contract:WitWord=0 relation:strin
                 if deferrable and not shader and not erased and not no_panics {
                     err_notes.push([(-1) "help: or use `$runtime_checks` in this block to check it at run time"])
                 }
+            } else if relation not=? "" and wit_names_only(relation) {
+                # (a relation of names, `0 <=? at <? xs.length` for `at` bound from a float:
+                # a check on the names holds for them though the operation that made them
+                # is not followed. An operation in it, `size*size` or a call, would be
+                # evaluated again, unfollowed again.)
+                wit_help(relation runtime contract)
             } else if deferrable and not shader and not erased and not no_panics {
                 let check=if relation =? "" {"the operation"} else {"`{relation}`"}
                 err_notes.push([(-1) "help: use `$runtime_checks` in this block to check {check} at run time"])
