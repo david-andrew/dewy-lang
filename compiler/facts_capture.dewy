@@ -746,13 +746,37 @@ fc_str_lit=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     # Interpolation evaluates each part in order, then calls its formatter,
     # which (like any opaque call) may write exposed roots; a builtin
     # number's, boolean's or string's writes nothing.
+    # The grapheme cursor decides each boundary from the prefix up
+    # to the next scalar. Appending can join the last cluster, but
+    # cannot erase a boundary inside a complete UTF-8 prefix. Never
+    # sum the two lengths. Only verbatim string formatters and literal
+    # chunks append here. A custom formatter could rewrite the buffer.
+    # O(parts) in the existing evaluation walk, on the captured IDs.
+    let first:CaptureWord=0
     loop j in [CaptureWord(0)..nkids(n)) {
         let part=kid(n j)
-        if nodes.ptr[part].kind not=? 'pair' {continue}
-        fact_capture(CaptureWord(nodes.ptr[part].a) @s);
-        if not fact_builtin_formatter(part) {fact_forget(@s part 'call')}
+        if nodes.ptr[part].kind not=? 'pair' {
+            if nodes.ptr[part].kind not=? 'str_lit' {first=0}
+            continue
+        }
+        let arg=CaptureWord(nodes.ptr[part].a)
+        let v=fact_capture(arg @s)
+        if not fact_builtin_formatter(part) {
+            first=0
+            fact_forget(@s part 'call')
+        } else if j =? 0 or first >? 0 {
+            let f=CaptureWord(nodes.ptr[part].sym)
+            if ntype(arg) not=? T_STR or node_sval(nodes.ptr[part].op_ext) >=? 0 or f <=? 0 or not fact_fn_in_lib(f) or name_of(CaptureWord(nodes.ptr[CaptureWord(fns.ptr[f].decl)].name)) not=? "__dewy_fmt" {first=0}
+            else if j =? 0 {first=v}
+        }
     }
-    return fact_new(@s FactBound(reason='unsupported' witness=n))
+    let result=fact_new(@s FactBound(reason='unsupported' witness=n))
+    if first >? 0 and result >? 0 and fact_slot(s first) >=? 0 and s.projections.length + 2 <? FACT_CAP {
+        let prefix=fact_project(@s first (-1) false T_INT)
+        let total=fact_project(@s result (-1) false T_INT)
+        fact_difference(@s prefix total 0 n)
+    }
+    result
 }
 fc_field=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     if (nodes.ptr[n].aux >=? 0 and tkind(ntype(CaptureWord(nodes.ptr[n].a))) =? 'struct_' or nodes.ptr[n].aux =? -2 and tkind(ntype(CaptureWord(nodes.ptr[n].a))) =? 'tuple') {
