@@ -2031,6 +2031,67 @@ fc_transfer_loop=(n:CaptureWord @s:FactState):>bool=>$unsafe {
     s=done
     true
 }
+# Return the cursor of an exact, unconditional unit advance. No
+# overloaded operator, unpacking, wrapping or second write.
+fc_unit_advance=(step:CaptureWord):>CaptureWord=>$unsafe {
+    if nodes.ptr[step].kind not=? 'assign' or node_op(nodes.ptr[step].op_ext) not=? 47 {return 0}
+    let dst=CaptureWord(nodes.ptr[step].a)
+    let l=fc_order_local(dst)
+    let rhs=CaptureWord(nodes.ptr[step].b)
+    if l <=? 0 or ntype(dst) not=? T_MATH_INT or nodes.ptr[rhs].kind not=? 'binary' or nodes.ptr[rhs].aux not=? 0 or node_op(nodes.ptr[rhs].op_ext) not=? 58 or ntype(rhs) not=? T_MATH_INT or fc_order_local(CaptureWord(nodes.ptr[rhs].a)) not=? l {return 0}
+    let one=CaptureWord(nodes.ptr[rhs].b)
+    if nodes.ptr[one].kind =? 'int_lit' and ntype(one) =? T_MATH_INT and nodes.ptr[one].ival =? 1 and not has_flag(one NF_U64) {l} else {0}
+}
+# i < min(a,b) on entry implies i+1 <= min(a,b). Returning at
+# equality restores both strict inequalities on every backedge. The
+# condition reads only, and the two-statement body cannot skip either
+# the advance or the comparison. O(1) nodes and two bound queries.
+fc_limit_loop=(n:CaptureWord @s:FactState):>bool=>$unsafe {
+    let cond=CaptureWord(nodes.ptr[n].a)
+    if nodes.ptr[cond].kind not=? 'binary' or nodes.ptr[n].c not=? 0 or nodes.ptr[CaptureWord(nodes.ptr[cond].a)].kind not=? 'index' {return false}
+    let body=CaptureWord(nodes.ptr[n].b)
+    if nodes.ptr[body].kind not=? 'block' or nkids(body) not=? 2 {return false}
+    let step=kid(body 0)
+    let l=fc_unit_advance(step)
+    if not fc_scan_private(l) {return false}
+    let guard=kid(body 1)
+    if nodes.ptr[guard].kind not=? 'if_' or nodes.ptr[guard].c not=? 0 or not fact_spec_dead_arm(CaptureWord(nodes.ptr[guard].b) false) {return false}
+    let test=CaptureWord(nodes.ptr[guard].a)
+    if nodes.ptr[test].kind not=? 'binary' or nodes.ptr[test].aux not=? 0 or node_op(nodes.ptr[test].op_ext) not=? 69 or fc_order_local(CaptureWord(nodes.ptr[test].a)) not=? l {return false}
+    let call=CaptureWord(nodes.ptr[test].b)
+    if nodes.ptr[call].kind not=? 'call' or ntype(call) not=? T_MATH_INT or nkids(call) not=? 2 or not fact_prelude_call(call "min") {return false}
+    let fuel:CaptureWord=24
+    if not fc_scan_read(cond @fuel) {return false}
+    let dst=CaptureWord(nodes.ptr[step].a)
+    let head=s
+    let old=fact_read(@head dst)
+    let bound=fact_bound_ref(@head old)
+    if old <=? 0 or bound.wide or bound.lo <? 0 {return false}
+    let limits:array<int64>=[]
+    loop j in [0..2) {
+        let x=kid(call j)
+        let v:CaptureWord=0
+        if nodes.ptr[x].kind =? 'conv' and nodes.ptr[x].aux =? int32(int64(CV.int_)) and ntype(x) =? T_MATH_INT and ntype(CaptureWord(nodes.ptr[x].a)) =? T_INT {x=CaptureWord(nodes.ptr[x].a)}
+        if nodes.ptr[x].kind =? 'intrinsic' and nodes.ptr[x].aux =? int32(int64(IN.len)) and nkids(x) =? 1 and tkind(ntype(kid(x 0))) =? 'array' and fc_scan_private(fc_order_local(kid(x 0))) {
+            v=fact_project(@head fact_read(@head kid(x 0)) (-1) false T_INT)
+        } else if fc_scan_private(fc_order_local(x)) and fc_order_local(x) not=? l and (ntype(x) =? T_INT or ntype(x) =? T_MATH_INT) {v=fact_read(@head x)}
+        if v <=? 0 or fact_compare(head 'lt' old v) not=? 1 {return false}
+        limits.push(v)
+    }
+    fact_changes(n @head n)
+    let current=fact_read(@head dst)
+    if current <=? 0 or current =? old {return false}
+    fact_set_bound(@head current FactBound(0 FACT_MAX))
+    loop limit in limits {
+        if fact_slot(head limit) <? 0 {return false}
+        fact_difference(@head current limit (-1) n)
+    }
+    let done=FactState(live=false)
+    fact_cond_out(cond @head @done true true true);
+    fact_loop_body(n @head);
+    s=done
+    true
+}
 fc_loop=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     let k=nodes.ptr[n].kind
     let saved_back_only=ft_set_back_only(false)
@@ -2043,7 +2104,7 @@ fc_loop=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         # Reuse the append-only hull on a demanded divisor. Only observations
         # from the final transfer count, never a speculative loop header.
         let hulls=fact_slice.divisor_locals.length >? 0 and fact_speculating =? 0 and fact_push_open(n @s)
-        if not fc_transfer_loop(n @s) {fact_while(n @s)}
+        if not fc_transfer_loop(n @s) and not fc_limit_loop(n @s) {fact_while(n @s)}
         if hulls {fact_push_close(n @s)}
         if ascii >? 0 and s.live {fc_ascii_elements(ascii @s)}
         ft_set_back_only(saved_back_only);
@@ -4216,6 +4277,49 @@ fc_call_apply_summary=(n:CaptureWord f:CaptureWord result:CaptureWord @entry:arr
 }
 # A result that is its argument's length plus delta: the reverse row, and the length's bound
 # shifted onto the result. O(1).
+# A fresh table with at least j entries, one unconditional push per
+# unit advance while j < input.length, and no other return. Induction
+# gives table.length >= j at every head, including the empty-input
+# path. Inspect the complete helper only for a demanded array result.
+# O(1) statements, capped initializer and payload reads.
+fc_progress_table=(f:CaptureWord):>bool=>$unsafe {
+    let body=CaptureWord(fns.ptr[f].body)
+    if body <=? 0 or fns.ptr[f].params.length not=? 1 or fns.ptr[f].caps.length not=? 0 or nodes.ptr[body].kind not=? 'block' or nodes.ptr[body].aux not=? 1 or nkids(body) not=? 5 {return false}
+    let input=kid(body 0)
+    let table=kid(body 1)
+    let counter=kid(body 2)
+    let lp=kid(body 3)
+    let last=kid(body 4)
+    loop x in [input table counter] {
+        if nodes.ptr[x].kind not=? 'vardecl' or nkids(x) not=? 0 or nodes.ptr[x].sym <=? 0 {return false}
+    }
+    let param=CaptureWord(fns.ptr[f].params[0])
+    if fc_order_local(CaptureWord(nodes.ptr[input].b)) not=? param or CaptureWord(locals.ptr[param].flags) & LF_MUTPARAM not=? 0 {return false}
+    let out=CaptureWord(nodes.ptr[table].sym)
+    if nodes.ptr[last].kind not=? 'exprstmt' or fc_order_local(CaptureWord(nodes.ptr[last].a)) not=? out {return false}
+    let seed=CaptureWord(nodes.ptr[table].b)
+    let j=CaptureWord(nodes.ptr[counter].sym)
+    let start=CaptureWord(nodes.ptr[counter].b)
+    if nodes.ptr[seed].kind not=? 'array' or nodes.ptr[seed].b not=? 0 or nkids(seed) >? 32 or array_has_spread(seed) {return false}
+    if nodes.ptr[start].kind not=? 'int_lit' or ntype(start) not=? T_MATH_INT or has_flag(start NF_U64) or nodes.ptr[start].ival <? 0 or nodes.ptr[start].ival >? nkids(seed) {return false}
+    let fuel:CaptureWord=64
+    loop i in [0..nkids(seed)) {if not fc_scan_read(kid(seed i) @fuel) {return false}}
+    if nodes.ptr[lp].kind not=? 'while_' or nodes.ptr[lp].aux not=? 0 or nodes.ptr[lp].c not=? 0 {return false}
+    let test=CaptureWord(nodes.ptr[lp].a)
+    if nodes.ptr[test].kind not=? 'binary' or nodes.ptr[test].aux not=? 0 or node_op(nodes.ptr[test].op_ext) not=? 71 or fc_order_local(CaptureWord(nodes.ptr[test].a)) not=? j {return false}
+    let end_=CaptureWord(nodes.ptr[test].b)
+    if nodes.ptr[end_].kind =? 'conv' and nodes.ptr[end_].aux =? int32(int64(CV.int_)) and ntype(end_) =? T_MATH_INT {end_=CaptureWord(nodes.ptr[end_].a)}
+    if nkids(end_) not=? 1 or fc_order_local(kid(end_ 0)) not=? nodes.ptr[input].sym {return false}
+    if not (nodes.ptr[end_].kind =? 'intrinsic' and nodes.ptr[end_].aux =? int32(int64(IN.len)) and tkind(ntype(kid(end_ 0))) =? 'array' or nodes.ptr[end_].kind =? 'call' and fact_library_call(end_ "__dewy_string_length") and ntype(kid(end_ 0)) =? T_STR) {return false}
+    let block=CaptureWord(nodes.ptr[lp].b)
+    if nodes.ptr[block].kind not=? 'block' or nkids(block) not=? 2 {return false}
+    let shift:CaptureWord=if nodes.ptr[kid(block 0)].kind =? 'assign' {0} else {1}
+    if fc_unit_advance(kid(block shift)) not=? j {return false}
+    let st=kid(block (1-shift))
+    if nodes.ptr[st].kind not=? 'exprstmt' {return false}
+    let push=CaptureWord(nodes.ptr[st].a)
+    nodes.ptr[push].kind =? 'intrinsic' and nodes.ptr[push].aux =? int32(int64(IN.push)) and nkids(push) =? 2 and fc_order_local(kid(push 0)) =? out and fc_scan_read(kid(push 1) @fuel)
+}
 fc_call_exact_length=(@s:FactState result:CaptureWord other:CaptureWord delta:CaptureWord n:CaptureWord):>void=>$unsafe {
     fact_difference(@s other result (CaptureWord(0) - delta) n)
     let o=fact_bound(s other)
@@ -4491,6 +4595,11 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         if sidx >? 0 {
             let value=fc_call_summary_value(n f result @entry sidx @s)
             if value not=? result {return value}
+        }
+        if nv =? 1 and not lib_sp and result >? 0 and entry[0] >? 0 and tkind(ntype(n)) =? 'array' and s.projections.length + 2 <? FACT_CAP and fc_progress_table(f) {
+            let source=fact_project(@s entry[0] (-1) false T_INT)
+            let length=fact_project(@s result (-1) false T_INT)
+            fact_difference(@s source length 0 n)
         }
         if not contracted and not lib_sp and fact_speculating =? 0 and result >? 0 and fact_scalar(ntype(n)) and is_int(fact_type(ntype(n))) and not fact_fn_in_lib(f) {
             if nv =? 1 and ntype(n) =? T_MATH_INT and tkind(ntype(kid(n 0))) =? 'struct_' {
