@@ -341,7 +341,14 @@ ir_assert_like=(n:int64 id:int64 args0:array<int64> nargs0:int64):>int64=>$unsaf
                     return T_VOID
                 }
                 let initial=integer_constant(args[2])
-                nodes[n].ival = (if is_int(t) and types.ptr[t].bits =? 64 and initial[0] and (types.ptr[t].sign or initial[1] >=? 0) and initial[1] >=? -72057594037927936 and initial[1] <=? 72057594037927936 {1} else {0})
+                let assumed=if is_int(t) and types.ptr[t].bits =? 64 and initial[0] and (types.ptr[t].sign or initial[1] >=? 0) and initial[1] >=? -72057594037927936 and initial[1] <=? 72057594037927936 {1} else {0}
+                # (bit 0: the small-start progress axiom, facts_ranges fact_range_assumed; bit 1:
+                # a stepped range, whose operand is its hidden cursor `$range…`, not the start,
+                # parser_loops; above them, the cursor's type, which names the repair,
+                # facts_capture fact_open_range_help_text)
+                let meta=(if nodes.ptr[args[2]].kind =? 'ident' {name_of(int64(nodes.ptr[args[2]].name))} else {""}) as array<uint8>
+                let stepped=if meta.length >? 0 and meta[0] =? b'$' {2} else {0}
+                nodes[n].ival = assumed | stepped | (t << 2)
                 args=[args[0] args[1]]
                 set_list(n args)
                 nargs=2
