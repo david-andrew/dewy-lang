@@ -2124,6 +2124,19 @@ byte_range=(x:LGWord t:LGWord keep:bool):>[int64 int64]=>$unsafe {
     endc();
     return [e_bin('add' VI e_addi(p 24) e_bin('mul' VI lo e_iconst(owner_stride(LGWord(types.ptr[bt].elem))))) e_bin('sub' VI hi lo)];
 }
+# For odd d > 1 the signed word multiples of d are exactly d*q for
+# -limit <= q <= limit, limit = INT64_MAX // d (d cannot divide 2^63).
+# Multiplying by the inverse modulo 2^64 permutes all words, so one biased
+# unsigned comparison tests this interval, even for a negative dividend.
+odd_divisible=(x:LGWord d:LGWord equal:bool):>Val=>$unsafe {
+    let inv:LGWord=1
+    # Each step doubles the number of correct low bits, starting at one.
+    loop _ in [0..6) {inv *= 2 - d * inv}
+    let limit:LGWord=9223372036854775807 // d
+    let q=e_bin('mul' VI x e_iconst(inv))
+    let cmp=if equal {Op.leu} else {Op.gtu}
+    V(e_bin(cmp VI e_addi(q limit) e_iconst(limit * 2)) false)
+}
 gen_binary=(e:LGWord):>Val=>$unsafe {
     let a:LGWord=LGWord(nodes.ptr[e].a)
     let b:LGWord=LGWord(nodes.ptr[e].b)
@@ -2282,13 +2295,20 @@ gen_binary=(e:LGWord):>Val=>$unsafe {
             return V(e_bin('fsub' ty va e_bin('fmul' ty q vb)) false)
         }
         return V(e_bin(float_op(op) ty va vb) false)
-    # x % 2^k == 0 (or !=): a test of the low bits, for any sign of x
     }
+    # Test divisibility without materializing a remainder.
     if (op =? 'eq' or op =? 'ne') and nodes.ptr[b].kind =? 'int_lit' and nodes.ptr[b].ival =? 0 and nodes.ptr[a].kind =? 'binary' and (cx_token_values.ptr[LGWord(node_op(nodes.ptr[a].op_ext))]) =? 'percent' and nodes.ptr[a].aux =? 0 {
         let m:LGWord=LGWord(nodes.ptr[a].b)
-        if nodes.ptr[m].kind =? 'int_lit' and nodes.ptr[m].ival >? 0 and nodes.ptr[m].ival & (nodes.ptr[m].ival - 1) =? 0 and vc(ntype(LGWord(nodes.ptr[a].a))) =? VC_INT {
-            let low=e_bin('and_' VI gen_expr(LGWord(nodes.ptr[a].a)).v e_iconst(nodes.ptr[m].ival - 1))
-            return V(e_bin(int_op(op false) VI low e_iconst(0)) false)
+        if nodes.ptr[m].kind =? 'int_lit' and nodes.ptr[m].ival >? 0 {
+            let x=LGWord(nodes.ptr[a].a)
+            let d=LGWord(nodes.ptr[m].ival)
+            if d & (d - 1) =? 0 and vc(ntype(x)) =? VC_INT {
+                let low=e_bin('and_' VI gen_expr(x).v e_iconst(d - 1))
+                return V(e_bin(int_op(op false) VI low e_iconst(0)) false)
+            }
+            if d & 1 =? 1 and lt =? T_INT and prune(ntype(x)) =? T_INT and not has_flag(m NF_U64) and not (exact_lower_active and exact_has_node(x)) {
+                return odd_divisible(gen_expr(x).v d op =? 'eq')
+            }
         }
     }
     let va=freeze_scalar(gen_expr(a).v lt)
