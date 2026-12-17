@@ -2871,12 +2871,15 @@ fc_conv=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
                     let value=fact_read(@s arg)
                     let input=fact_bound_ref(@s value)
                     positive=not input.wide and input.lo >=? 1
-                    exact=input.hi <=? (1 << 53)
+                    exact=not input.wide and input.hi <=? (1 << 53)
                 }
             }
         }
         let r=ff_conversion_operand(fact_owner n)
         if r not=? none {
+            # A successful truncation of a float >= 1 stays positive,
+            # even when the other endpoint cannot fit in a machine word.
+            if to =? T_MATH_INT and r.lo >=? 1.0 {positive=true}
             if r.lo >? -9.0e18 and r.hi <? 9.0e18 and r.lo <=? r.hi {
                 let domain=fact_domain(to)
                 let lo=max(int64(r.lo) (if positive {1} else {domain.lo}))

@@ -893,7 +893,10 @@ ff_eval_node=(n:FloatWord):>FR=>$unsafe {
         a=ff_use(kid(n 0) a)
         let m=ff_mode_at(nodes.ptr[n].pos)
         if a.lo <? 0.0 and m & FF_NAN not=? 0 {ff_obligation(n FF_NAN "the square root's operand is not negative")}
-        return FR(0.0 ff_end(sqrt(max(a.hi 0.0)) __INF) m & FF_NAN =? 0 and (a.nan or a.lo <? 0.0))
+        # sqrt is monotone and fixes one, even with an open upper
+        # endpoint. Retain this lower bound through a finite guard.
+        let lo=if a.lo >=? 1.0 {1.0} else {0.0}
+        return FR(lo ff_end(sqrt(max(a.hi 0.0)) __INF) m & FF_NAN =? 0 and (a.nan or a.lo <? 0.0))
     }
     if k =? 'intrinsic' and (nodes.ptr[n].aux =? int32(int64(IN.zeroed)) or nodes.ptr[n].aux =? int32(int64(IN.default_init))) {
         ff_children(n)
@@ -1606,7 +1609,9 @@ ff_conv=(n:FloatWord):>FR=>$unsafe {
         }
         if ntype(a) =? T_MATH_INT {
             let m=ff_mode_at(nodes.ptr[n].pos)
-            let out=FR((-__INF) __INF)
+            # An unbounded integer may overflow to infinity at one end
+            # while the other endpoint is known. Keep both independently.
+            let out=known ?? FR((-__INF) __INF)
             if m & FF_INF not=? 0 {
                 ff_obligation(n FF_INF "the `int` fits a float")
                 out=ff_finite_for(out ff_is_f32(to))
