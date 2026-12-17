@@ -9,7 +9,7 @@ from p"expression_types.dewy" import (ntype)
 from p"@lib/core/rt.jo" import (__str_slice)
 from p"checked_eval.dewy" import (cx_token_values)
 from p"ast.jo" import (NF_GLOBAL has_flag kid kids nkids nodes)
-from p"check.jo" import (FK_LAMBDA LF_ADDR LF_ALIAS LF_BYREF LF_CAPTURE LF_CAPTURED LF_ELEMALIAS LF_SOAELEM LF_VALUEITER ctxs cx float_int_demanded fns lib_dir locals target_arm64 target_wasm)
+from p"check.jo" import (FK_LAMBDA LF_ASSIGNED LF_MUTPARAM LF_SHARED LF_EXPOSED LF_ADDR LF_ALIAS LF_BYREF LF_CAPTURE LF_CAPTURED LF_ELEMALIAS LF_SOAELEM LF_VALUEITER ctxs cx float_int_demanded fns lib_dir locals target_arm64 target_wasm)
 from p"checker_value_protocols.dewy" import (record_value_member)
 from p"checker_tokens.dewy" import (Tok)
 from p"directives.jo" import (dir_floats_any dir_name_no_inf dir_name_no_nan dir_scopes dir_value)
@@ -156,8 +156,18 @@ float_key_rest=(n:int64):>void=>$unsafe {
     if what =? 0 or not key_holds_float(struct_targ(FloatWord(types.ptr[mt].st) 0)) {return}
     float_key_obligation(kid(n 1) what)
 }
+# A local record may have evidence on its fields at the use. Queue the
+# obligation until the completed owner has been walked. Unvisited keys
+# (including operands rewritten by checking) still owe the original proof.
+let ff_record_keys:dict<int64 [int64 int64]>=dict<int64 [int64 int64]>()
+let ff_record_checked:dict<int64 bool>=dict<int64 bool>()
 float_key_obligation=(key:FloatWord what:FloatWord=FK_KEY):>void=>$unsafe {
     if what & FK_EACH =? 0 and key_not_nan(key) {return}
+    if cx >=? 0 and what & FK_EACH =? 0 and not has_flag(key NF_GLOBAL) and ff_local(key) >? 0 and tkind(ntype(key)) =? 'struct_' {
+        ff_record_keys[key]=[what FloatWord(ctxs[cx].inst)]
+        ff_callers[FloatWord(ctxs[cx].inst)]=true
+        return
+    }
     if ff_mode_at(nodes.ptr[key].pos) & FF_NAN not=? 0 {
         # (under `$no_nan`: a float computed there is proven, one entering it is decided by the
         # walk; a record built in place there holds what was computed there)
@@ -272,6 +282,8 @@ floats_notes_reset=():>void=>{
     ff_direct=dict<int64 int64>()
     ff_indirect=dict<int64 bool>()
     ff_keys=dict<int64 int64>()
+    ff_record_keys=dict<int64 [int64 int64]>()
+    ff_record_checked=dict<int64 bool>()
     ff_conversions=dict<int64 bool>()
     ff_operands=dict<int64 FR>()
     ff_ranged=dict<int64 bool>()
@@ -725,10 +737,32 @@ ff_math=(n:FloatWord name:string args:array<FR>):>FR=>$unsafe {
     }
     r
 }
+# Only private, immutable records with every float field directly
+# guarded on this path. No projection survives an alias or a write.
+# O(fields) per demanded key, indexed by the same pair as ff_field_key.
+ff_record_safe=(n:FloatWord):>bool=>$unsafe {
+    let l=ff_local(n)
+    if l <=? 0 or FloatWord(locals.ptr[l].owner) not=? ff_fn or FloatWord(locals.ptr[l].flags) & (LF_ASSIGNED | LF_MUTPARAM | LF_SHARED | LF_EXPOSED) not=? 0 {return false}
+    let t=prune(ntype(n))
+    if tkind(t) not=? 'struct_' or not key_holds_float(t) {return false}
+    let st=structs.ptr[FloatWord(types.ptr[t].st)]
+    loop j in [0..FloatWord(st.nfields)) {
+        let field=fields.ptr[FloatWord(st.fields) + j]
+        let ty=FloatWord(field.type)
+        if not key_holds_float(ty) {continue}
+        if not is_float(ty) {return false}
+        let r=ff_env.get(l + ((FloatWord(field.name) + 1) << 32))
+        if r =? none or r.nan {return false}
+    }
+    true
+}
 # The bounds of n's value (when it is a float), visiting everything it evaluates.
 ff_eval=(n:FloatWord):>FR=>$unsafe {
     let r=ff_eval_node(n)
     if n >? 0 and nodes.ptr[n].kind =? 'call' {ff_forget_lent(n)}
+    if ff_record_keys.length >? 0 and not ff_probing and ff_record_keys.has(n) {
+        ff_record_checked[n]=(ff_record_checked.get(n) ?? true) and ff_record_safe(n)
+    }
     if r.nan and ff_keys.length >? 0 and ff_keys.has(n) and not ff_probing {
         # (a dictionary key or set element under `$no_nan` that may be NaN)
         float_key_unproven(n ff_keys[n])
@@ -1662,7 +1696,7 @@ ff_rational_obligation=(n:FloatWord operand:FloatWord x:FR):>void=>$unsafe {
 floats_after_facts=():>void=>$unsafe {
     floats_reset()
     let conversions=ff_conversions.length >? 0 and dir_panics_demanded()
-    if not dir_floats_any and not conversions {return}
+    if not dir_floats_any and not conversions and ff_record_keys.length =? 0 {return}
     ff_files=dict<int64 bool>()
     ff_owners=dict<int64 bool>()
     loop s in dir_scopes {
@@ -1684,6 +1718,11 @@ floats_after_facts=():>void=>$unsafe {
             if ff_assume =? 0 and not ff_owners.has(f) {continue}
         }
         ff_walk(f)
+    }
+    loop [key pending] in ff_record_keys {
+        if ff_record_checked.get(key) ?? false {continue}
+        dir_code_owner=pending[1]
+        float_key_unproven(key pending[0])
     }
     dir_code_owner=0
     ff_env=dict<int64 FR>()
