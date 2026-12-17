@@ -142,8 +142,8 @@ exact_overflow_describe=(inner:TransferWord shown:string value:TransferWord s:Fa
         operand=kid(inner 0)
         negate=true
     }
-    # (an exact guard on `x*3 + 1` against the type's own end is not followed yet:
-    # such a result is bound to a name first, `let v = int(x*3 + 1)`)
+    # (a side that is itself exact, `x*3 + 1` or `-(x*x)`, is not confined to the type:
+    # its operand guard would not cover it, so the general guard below names the whole value)
     let offset_side=false
     if negate and signed {
         let side=wit_side(0 operand)
@@ -278,7 +278,7 @@ exact_overflow_describe=(inner:TransferWord shown:string value:TransferWord s:Fa
     let mixed_unsigned=not signed and not lo_ok and not hi_ok and k =? 'binary' and op =? HOOK_TOK_PLUS
     let when=if lo_ok and not hi_ok {"it could be larger than `{width}.max`"} else if hi_ok and not lo_ok {if signed {"it could be smaller than `{width}.min`"} else {"it could be negative"}} else if mixed_unsigned {"it could be negative or larger than `{width}.max`"} else {"it could be outside {width}'s range"}
     let guard=""
-    if shown not=? "" and wit_assertable(inner) and not offset_side {
+    if shown not=? "" and wit_assertable(inner) {
         let lo_name=if signed {"{width}.min"} else {"0"}
         let operand=if bind {"next"} else {"({shown})"}
         if lo_ok and not hi_ok {guard="{operand} <=? {width}.max"}
@@ -621,9 +621,17 @@ exact_value_fact=(n:TransferWord value:TransferWord @s:FactState):>void=>$unsafe
 
 # An exact unsigned sum or product beyond a word never wraps to zero: a
 # positive addend, or two positive factors, keep it nonzero.
+# (an exact one is typed uint64 and followed: a sum or product of uint64s is at least 0,
+# so its lower end is real and a guard at `uint64.max` makes it a uint64, facts_compare
+# fact_assume_wide; only its extent above a word is unknown. Assumes both operands are
+# uint64 values, which the caller checks.)
 exact_unsigned_wide=(@s:FactState n:TransferWord positive:bool):>int64=>{
     let v=fact_unmodeled(@s n 'unsupported')
     let b=fact_bound(s v)
+    if exact_has_node(n) and b.wide {
+        b.reason='missing'
+        v=fact_new(@s b FactTerm(type=T_U64))
+    }
     if positive and b.wide {
         b.nz=true
         fact_set_bound(@s v b)

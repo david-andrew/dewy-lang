@@ -43,7 +43,7 @@ from p"facts_lengths.dewy" import (fact_difference fact_heap_length fact_length_
 from p"facts_library.dewy" import (fact_args_call fact_array_map_call fact_array_quantile_call fact_array_extremum fact_chosen fact_chosen_call fact_clamped fact_copy_length_call fact_count_call fact_count_length fact_element_hull fact_empty_array_call fact_endpoint fact_endpoint_call fact_entry_count_call fact_exact_sum_bound fact_exact_sum_call fact_field_args fact_gpu_buffer_call fact_gpu_buffer_check fact_gpu_index_call fact_gpu_index_check fact_heap_call fact_heap_type fact_integer_divmod_call fact_integer_gcd_call fact_length_through fact_library_call fact_nonempty_call fact_nonempty_check fact_prelude_call fact_same_length_call fact_set_made_call fact_set_push_call fact_some_elements)
 from p"integer_conversions.dewy" import (integer_constant)
 from p"fact_result_ranges.dewy" import (fact_result_range)
-from p"fact_pure_memo.dewy" import (fact_pure_call_key fact_pure_class fact_pure_scalar fact_pure_find fact_pure_join fact_pure_keep fact_pure_key fact_pure_table)
+from p"fact_pure_memo.dewy" import (fact_pure_call_key fact_pure_class fact_pure_constant fact_pure_exact_key fact_pure_scalar fact_pure_find fact_pure_join fact_pure_keep fact_pure_key fact_pure_table)
 from p"facts_lifecycle.dewy" import (fact_owner_value fact_parallel_count_check fact_parallel_range_call fact_refinements_unreachable fact_scope_exit)
 from p"facts_loops.dewy" import (fact_entails FACT_GENERATOR_ELEMENT fact_array_contracts fact_array_element fact_generator_call fact_loop_body fact_loop_bound_demands fact_loop_bound_entry fact_loop_bounds fact_loop_prepare fact_while)
 from p"facts_maps.dewy" import (fact_stable_key fact_stable_field fact_sweep_bound fact_arena_active fact_arena_apply_array_read fact_arena_apply_map_read fact_arena_assume fact_arena_close fact_arena_has_live fact_arena_is_arena fact_arena_open fact_arena_record_array_store fact_arena_record_push fact_arena_round_reset fact_arena_verify_round fact_key_push_assume fact_key_push_close fact_key_push_frames fact_key_push_open fact_key_push_record fact_key_push_round_reset fact_key_push_verify_while fact_map_val_close fact_map_val_open fact_map_val_round_reset fact_map_builtin_key fact_ensured_close fact_keys_copy fact_keys_element fact_map_bounded fact_map_bounded_call fact_map_call fact_map_check fact_map_clear fact_map_clear_call fact_map_entry fact_map_insert_call fact_map_reserve_call fact_map_key fact_literal_coverage fact_map_total fact_map_literal fact_parent_literal fact_map_member fact_map_of fact_map_optional fact_map_position fact_map_receiver fact_map_snapshot fact_map_snapshot_call fact_map_store fact_map_store_call fact_map_value_refined fact_reflexive_key fact_snapshot_length)
@@ -2383,7 +2383,25 @@ fc_binary=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         fact_note_handle_compare()
         return fact_new(@s fact_domain(T_BOOL) FactTerm(op a b n))
     }
-    if nodes.ptr[n].aux =? 0 and fact_scalar(ntype(n)) and (op =? 'plus' or op =? 'minus' or op =? 'star') {return fact_arithmetic(@s n op a b)}
+    if nodes.ptr[n].aux =? 0 and fact_scalar(ntype(n)) and (op =? 'plus' or op =? 'minus' or op =? 'star') {
+        let r=fact_arithmetic(@s n op a b)
+        # (an exact `a - b` or `a*b + c` past a word has no rows to its earlier evaluation:
+        # remember it as a pure result, fact_pure_memo, so a guard on it,
+        # `if (a - b) <=? int64.max`, holds for the `a - b` it guards. Assumes exact
+        # arithmetic, whose value is a function of its operand values; a written operand is a
+        # new value. Wide or open results and signed products only: other in-word results
+        # are related by rows, and a literal factor is a new value at each use, `b - a*2`. O(1).)
+        if r >? 0 and exact_has_node(n) and (op =? 'star' and fact_type(ntype(n)) not=? T_U64 or fact_bound(s r).wide or fact_terms.ptr[r].type =? T_MATH_INT) {
+            # (`1 + a*3` is `a*3 + 1`: a sum or product keys on its unknown operand)
+            let swap=op not=? 'minus' and fact_pure_constant(s a)
+            let key=if swap {fact_pure_exact_key(n CaptureWord(nodes.ptr[n].a) a)} else {fact_pure_exact_key(n CaptureWord(nodes.ptr[n].b) b)}
+            let on=if swap {b} else {a}
+            let before=fact_pure_find(s on key)
+            if before not=? 0 {return fact_pure_join(@s before r)}
+            fact_pure_keep(@s on key r)
+        }
+        return r
+    }
     if fact_speculating =? 0 and fact_policy =? 'RequireStatic' and nodes.ptr[n].aux =? 0 and (op =? 'slash' or op =? 'percent') and is_int(ntype(CaptureWord(nodes.ptr[n].b))) {
         let proven=fact_divisor(@s n a b op =? 'percent')
         if fact_probe_on {fact_probe_record(n proven)}

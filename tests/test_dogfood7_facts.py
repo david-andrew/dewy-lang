@@ -172,7 +172,8 @@ def test_dogfood7_proved(compiler, tmp_path, name, release):
 REJECTED = {
     'unbounded_dividend': 'f=(n:int):>int64=>(n-1)//7+1\nprintl(f(1))',
     'unbounded_sum': 'f=(n:int m:int):>int64=>(n+m)//7\nprintl(f(1 2))',
-    'division_by_one': 'f=(n:int64):>int64=>(n-1)//1\nprintl(f(1))',
+    # (`n - 1` is tied to `n`, so the obligation moves to the caller: `n - 1 >? int64.min`)
+    'division_by_one': 'f=(n:int64):>int64=>(n-1)//1\nprintl(f(int64.min))',
     'too_wide_difference': 'f=(n:int64 m:int64):>int64=>(n-m)//2+1\nprintl(f(1 2))',
     'zero_start': 'f=(n:int64):>bool=>{let d:int64=0 loop d*d <=? n {if n % d =? 0 return false d+=1} true}\nprintl(f(10))',
     'decreasing_divisor': 'f=(n:int64):>bool=>{let d:int64=2 loop d*d <=? n {if n % d =? 0 return false d-=1} true}\nprintl(f(10))',

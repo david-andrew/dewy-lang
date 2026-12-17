@@ -453,7 +453,27 @@ fact_arithmetic=(@s:FactState n:ArithWord op:Tok a:ArithWord b:ArithWord):>Arith
         if not high {hi=FACT_MAX; hi_open=true}
     }
     if (not low or not high) and not exact_open {
-        if exact_has_node(n) or n =? fact_sum_operand and fact_type(ntype(n)) =? T_MATH_INT and fact_host_finite(s a) and fact_host_finite(s b) or n <? exact_marks.length and exact_marks.ptr[n] & 32 not=? 0 {return fact_new(@s FactBound(lo hi lo >? 0 or hi <? 0 wide=true) FactTerm(op a b n ntype(n)))}
+        if exact_has_node(n) or n =? fact_sum_operand and fact_type(ntype(n)) =? T_MATH_INT and fact_host_finite(s a) and fact_host_finite(s b) or n <? exact_marks.length and exact_marks.ptr[n] & 32 not=? 0 {
+            # (`a + k` past a word, exact: the same value as an earlier `a + k`, and
+            # tied to `a` by rows both ways, so a guard at the type's limit,
+            # `if a + 1 <=? int64.max`, is a fact about the `a + 1` it guards.
+            # Assumes the term is the exact mathematical a + k, which an exact
+            # node (or a widened sum operand) is: rows are then true without a
+            # word. O(rows incident to a).)
+            let k_side=if y.lo =? y.hi and y.lo not=? FACT_MIN and y.lo not=? FACT_MAX and a >? 0 {1} else if op =? 'plus' and x.lo =? x.hi and x.lo not=? FACT_MIN and x.lo not=? FACT_MAX and b >? 0 {2} else {0}
+            let base=if k_side =? 1 {a} else {b}
+            let k:ArithWord=if k_side =? 1 {y.lo} else {x.lo}
+            if k_side not=? 0 {
+                let same=fact_offset_value(s base k)
+                if same not=? 0 {return same}
+            }
+            let value=fact_new(@s FactBound(lo hi lo >? 0 or hi <? 0 wide=true) FactTerm(op a b n ntype(n)))
+            if k_side not=? 0 and value not=? 0 {
+                fact_difference(@s value base k 0)
+                fact_difference(@s base value (-k) 0)
+            }
+            return value
+        }
         if fact_type(ntype(n)) not=? T_MATH_INT {return fact_unmodeled(@s n 'unsupported')}
         if not low {lo=FACT_MIN; lo_open=true}
         if not high {hi=FACT_MAX; hi_open=true}
