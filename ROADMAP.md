@@ -67,12 +67,9 @@ changes. Wall clock only on a quiet pinned machine or a CI runner. Kernels:
    (94 today), the pure-Dewy build as fast as the fastest mixed build (extends item 3).
    ARM hosts (machine rules): a Pi 4B (3.8 GB; native host for self-builds) and a Pi 3B+ (light runs).
 
-9. **REPL comfort (lowest priority; David, 12-06: not before other work is clear and quota is
-   plentiful):** (a) rich multi-line editing like recent Python REPLs: move to any earlier line of
-   an incomplete expression and edit it (research the best UX: Python 3.13, prompt_toolkit,
-   fish, Julia; don't just copy "read while incomplete"), with a way to force a new line when the
-   expression looks complete (ideally Ctrl+Enter, made to work in terminals; trailing `\` as the
-   fallback); (b) syntax highlighting of input.
+9. **REPL comfort: done 12-17** ([design](docs/design/proposals/repl/round1.md)): whole-input
+   multi-line editing and history, Ctrl/Shift+Enter (kitty, modifyOtherKeys), Alt+Enter and `\`
+   force a new line, bracketed paste, lexer-based highlighting, completion inside open blocks.
 
 ## Decided (David; full text in [docs/design/decisions.md](docs/design/decisions.md))
 
