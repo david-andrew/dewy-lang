@@ -362,22 +362,33 @@ parse_binary_cont=(minprec:ExprWord):>int64=>$unsafe {
     parse_binary_slow(minprec)
 }
 
-parse_binary_lit=(minprec:ExprWord):>int64=>$unsafe {
-    if minprec <? -999999 {return parse_binary_lit(0)}
-    let tp=p_toks + ExprWord(ti)
+parse_binary=(minprec:ExprWord):>int64=>$unsafe {
+    let t0=ExprWord(ti)
+    let tp=p_toks + t0
+    if ExprWord(PE_CONT[((tp + 1) as ptr<uint8>)[0]]) >? minprec {
+        if ExprWord(PE_CONT[((tp + 3) as ptr<uint8>)[0]]) <=? minprec {
+            return parse_binary_cont(minprec)
+        }
+        return parse_binary_slow(minprec)
+    }
     let ord0=int64((tp as ptr<uint8>)[0])
-    if ord0 not=? 5 and uint64<overflow='wrap'>(ord0 - 20) >? uint64(3) {
+    if ord0 =? 4 {
+        if ExprWord(tp[0].ival) <=? pe_special_hi {return parse_binary_slow(minprec)}
+    } else if ord0 not=? 5 and uint64<overflow='wrap'>(ord0 - 20) >? uint64(3) {
         return parse_binary_slow(minprec)
     }
     let sh=(ast_nodes_p as ptr<ptr<int64>>)[0]
     if (sh as uint64) not=? ast_zero_sh or sh[0] not=? 1 {return parse_binary_slow(minprec)}
     let idx=ExprWord(sh[1])
     if idx >=? ast_zero_hi {return parse_binary_slow(minprec)}
-    ti=ExprWord(ti) + 1
+    ti=t0 + 1
     sh[1]=int64(idx + 1)
     let dst=((sh + 3) as ptr<Node>) + idx
     dst[0].pos=tp[0].pos
-    if ord0 =? 5 {
+    if ord0 =? 4 {
+        dst[0].kind='ident'
+        dst[0].name=int32<overflow='wrap'>(tp[0].ival)
+    } else if ord0 =? 5 {
         let iv=tp[0].ival
         dst[0].kind='int_lit'
         dst[0].ival=iv
@@ -392,35 +403,6 @@ parse_binary_lit=(minprec:ExprWord):>int64=>$unsafe {
     } else {
         dst[0].kind='null_lit'
     }
-    int64(idx)
-}
-
-parse_binary=(minprec:ExprWord):>int64=>$unsafe {
-    let t0=ExprWord(ti)
-    let tp=p_toks + t0
-    if ExprWord(PE_CONT[((tp + 1) as ptr<uint8>)[0]]) >? minprec {
-        if ExprWord(PE_CONT[((tp + 3) as ptr<uint8>)[0]]) <=? minprec {
-            return parse_binary_cont(minprec)
-        }
-        return parse_binary_slow(minprec)
-    }
-    if int64((tp as ptr<uint8>)[0]) not=? 4 {
-        return parse_binary_lit(minprec)
-    }
-    let iv=ExprWord(tp[0].ival)
-    if iv <=? pe_special_hi {
-        return parse_binary_slow(minprec)
-    }
-    let sh=(ast_nodes_p as ptr<ptr<int64>>)[0]
-    if (sh as uint64) not=? ast_zero_sh or sh[0] not=? 1 {return parse_binary_slow(minprec)}
-    let idx=ExprWord(sh[1])
-    if idx >=? ast_zero_hi {return parse_binary_slow(minprec)}
-    ti=t0 + 1
-    sh[1]=int64(idx + 1)
-    let dst=((sh + 3) as ptr<Node>) + idx
-    dst[0].pos=tp[0].pos
-    dst[0].kind='ident'
-    dst[0].name=int32<overflow='wrap'>(iv)
     int64(idx)
 }
 
