@@ -144,3 +144,9 @@ def test_guard_on_another_value_does_not_prove(compiler, tmp_path, name):
     assert result.returncode != 0, body
     assert headline in result.stderr, result.stderr
 
+
+@pytest.mark.parametrize('expr', ['-(a*b)', '-(a*b) + 1', '-(xs[0]*2)'])
+def test_negated_product_reads_as_written(compiler, tmp_path, expr):
+    # (compiler/witness_nodes.dewy: `-a*b` would negate `a` alone)
+    result = check(compiler, tmp_path, 'negated', program(I64, 'int64', f'    let r:int64 = {expr}\n    r'))
+    assert f'`{expr}` fits in int64' in result.stderr, result.stderr

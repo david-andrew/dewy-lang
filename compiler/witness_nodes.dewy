@@ -126,7 +126,15 @@ wit_text=(e0:WitnessNodeWord depth:WitnessNodeWord=0):>string=>$unsafe {
         if arg not=? "" {return "abs({arg})"}
     }
     if k =? 'unary' and node_op(nodes.ptr[e].op_ext) =? int32(WN_MINUS) {
-        let operand=wit_operand(WitnessNodeWord(nodes.ptr[e].a) depth + 1)
+        # (a negated product is `-(a*b)` as written, not `-a*b`, which negates `a` alone)
+        let a=WitnessNodeWord(nodes.ptr[e].a)
+        let inner=a
+        loop inner >? 0 and (nodes.ptr[inner].kind =? 'narrow' or nodes.ptr[inner].kind =? 'conv') {inner=WitnessNodeWord(nodes.ptr[inner].a)}
+        if inner >? 0 and nodes.ptr[inner].kind =? 'binary' {
+            let text=wit_text(a depth + 1)
+            if text not=? "" {return "-({text})"}
+        }
+        let operand=wit_operand(a depth + 1)
         if operand not=? "" {return "-{operand}"}
     }
     if k =? 'index' and nodes.ptr[e].b not=? 0 {
