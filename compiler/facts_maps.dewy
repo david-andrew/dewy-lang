@@ -1062,7 +1062,12 @@ fact_map_loop=(n:MapWord base:MapWord @s:FactState):>void=>$unsafe {
         let lt=fact_type(MapWord(locals.ptr[l].type))
         if parts.length =? 0 {
             if i =? 0 and fact_projection_find(s base FACT_KEYS_SOURCE false) >=? 0 {
-                fact_bind(@s PlaceIdentity('local' MapWord(locals.ptr[l].owner) l) fact_keys_element(@s base fact_fresh(@s lt)))
+                # Bind a fresh snapshot key with the same declared
+                # contract a lazy read of the binder would apply. No
+                # assumption about an entry escapes an empty traversal.
+                let value=fact_keys_element(@s base fact_fresh(@s lt))
+                if refine_active and value >? 0 {ref_assume(MapWord(locals.ptr[l].type) value [] @s)}
+                fact_bind(@s PlaceIdentity('local' MapWord(locals.ptr[l].owner) l) value)
             }
             if i =? 1 {
                 let hull=if lt =? T_STR or tkind(lt) =? 'array' {fact_projection_find(s array FACT_ELEMENT_LENGTH false)} else {-1}
