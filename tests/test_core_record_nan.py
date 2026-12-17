@@ -43,3 +43,22 @@ def test_each_coordinate(compiler, tmp_path, old, new):
 def test_third_field(compiler, tmp_path):
     rejected(compiler, tmp_path, PAIR.replace('y:float64', 'y:float64 z:float64')
              + ADD.replace('Pair[1 2]', 'Pair[1 2 float64.nan]'), MISSING)
+
+
+ITER = ADD.replace('let point = input', 'loop point in [input] {').replace(
+    'printl(items)', 'printl(items) }').replace('return', 'panic("nan")')
+
+
+@pytest.mark.parametrize('write', [w for w in WRITES if w != 'global'])
+def test_changed_binder(compiler, tmp_path, write):
+    src = mutation(ITER, 'point', 'Pair', 'Pair[float64.nan 0]', write)
+    rejected(compiler, tmp_path, PAIR + src, MISSING)
+
+
+@pytest.mark.parametrize('old,new', [
+    (' or is_nan(point.y)', ''), ('panic("nan")', '{ printl("nan") }'),
+    ('panic("nan")', '{ if point.x >? 0 panic("nan") }'),
+    ('# write', 'point.y = float64.nan'),
+])
+def test_unguarded_binder(compiler, tmp_path, old, new):
+    rejected(compiler, tmp_path, PAIR + ITER.replace(old, new), MISSING)

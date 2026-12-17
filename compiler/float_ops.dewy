@@ -163,7 +163,7 @@ let ff_record_keys:dict<int64 [int64 int64]>=dict<int64 [int64 int64]>()
 let ff_record_checked:dict<int64 bool>=dict<int64 bool>()
 float_key_obligation=(key:FloatWord what:FloatWord=FK_KEY):>void=>$unsafe {
     if what & FK_EACH =? 0 and key_not_nan(key) {return}
-    if cx >=? 0 and what & FK_EACH =? 0 and not has_flag(key NF_GLOBAL) and ff_local(key) >? 0 and tkind(ntype(key)) =? 'struct_' {
+    if cx >=? 0 and what & FK_EACH =? 0 and not has_flag(key NF_GLOBAL) and ff_record_local(key) >? 0 and tkind(ntype(key)) =? 'struct_' {
         ff_record_keys[key]=[what FloatWord(ctxs[cx].inst)]
         ff_callers[FloatWord(ctxs[cx].inst)]=true
         return
@@ -421,13 +421,25 @@ ff_local=(n:FloatWord):>FloatWord=>$unsafe {
     if not ff_tracked(l) {return 0}
     l
 }
+# A value iteration may borrow its backing storage. It still names
+# one stable element for this iteration, unlike a place iteration.
+ff_record_local=(n:FloatWord):>FloatWord=>$unsafe {
+    if n <=? 0 or nodes.ptr[n].kind not=? 'ident' or nodes.ptr[n].aux not=? 1 or has_flag(n NF_GLOBAL) {return 0}
+    let l=FloatWord(nodes.ptr[n].sym)
+    if ff_tracked(l) {return l}
+    if l <=? 0 {return 0}
+    let flags=FloatWord(locals.ptr[l].flags)
+    if flags & (LF_VALUEITER | LF_CAPTURED | LF_ADDR | LF_ALIAS | LF_ELEMALIAS | LF_SOAELEM | LF_CAPTURE | LF_MUTPARAM | LF_SHARED | LF_EXPOSED | LF_ASSIGNED) =? LF_VALUEITER {return l}
+    0
+}
 # A float field of a tracked local, `mouse.x`, keeps the bounds its guards gave it: its key holds
 # the local in the low 32 bits and the field's name above. Writing the field or the local forgets
 # them. Field keys exist only where a guard made one, so the walk of ff_env that forgets them
 # is O(guarded fields). No key is made for a local whose address is taken: ff_tracked.
 ff_field_key=(n:FloatWord):>FloatWord=>$unsafe {
     if n <=? 0 or nodes.ptr[n].kind not=? 'field' {return 0}
-    let l=ff_local(FloatWord(nodes.ptr[n].a))
+    let base=FloatWord(nodes.ptr[n].a)
+    let l=if ff_record_keys.length >? 0 {ff_record_local(base)} else {ff_local(base)}
     if l =? 0 or not ff_float(n) {return 0}
     l + ((FloatWord(nodes.ptr[n].name) + 1) << 32)
 }
@@ -741,7 +753,7 @@ ff_math=(n:FloatWord name:string args:array<FR>):>FR=>$unsafe {
 # guarded on this path. No projection survives an alias or a write.
 # O(fields) per demanded key, indexed by the same pair as ff_field_key.
 ff_record_safe=(n:FloatWord):>bool=>$unsafe {
-    let l=ff_local(n)
+    let l=ff_record_local(n)
     if l <=? 0 or FloatWord(locals.ptr[l].owner) not=? ff_fn or FloatWord(locals.ptr[l].flags) & (LF_ASSIGNED | LF_MUTPARAM | LF_SHARED | LF_EXPOSED) not=? 0 {return false}
     let t=prune(ntype(n))
     if tkind(t) not=? 'struct_' or not key_holds_float(t) {return false}
@@ -1154,6 +1166,7 @@ ff_diverges=(n:FloatWord):>bool=>$unsafe {
     if k =? 'return_' or k =? 'break_' or k =? 'continue_' {return true}
     if k =? 'block' {return nkids(n) >? 0 and ff_diverges(kid(n nkids(n) - 1))}
     if k =? 'exprstmt' {return ff_diverges(FloatWord(nodes.ptr[n].a))}
+    if k =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN.panic)) {return true}
     k =? 'call' and ntype(n) =? T_NEVER
 }
 ff_children=(n:FloatWord):>void=>$unsafe {
