@@ -15,6 +15,7 @@ from p"facts_index_writes.dewy" import (fact_bind fact_constant fact_new fact_se
 from p"facts_index_writes.dewy" import (fact_add_projection)
 from p"facts_value_queries.dewy" import (fact_binding fact_bound fact_bound_ref fact_slot fact_truth fact_truth_ref)
 from p"facts_projection_queries.dewy" import (fact_projection_after fact_projection_find fact_projection_first)
+from p"facts_lifecycle.dewy" import fo_fn_has_alias
 from p"facts_library.dewy" import (fact_library_call)
 from p"facts_arith.dewy" import (fact_arithmetic fact_fresh)
 from p"facts_forgets.dewy" import (fact_dewy_local fact_forget fact_path_call_effects fact_exposed)
@@ -52,6 +53,7 @@ from p"witness_ops.dewy" import (wit_cause wit_key wit_key_replaced)
 MapWord:type=int64<overflow='wrap'>
 FactMapValFrame:type=[
     at:int64=0
+    prior:dict<int64 int64>=dict<int64 int64>()
     dicts:array<int64>=[]
     stores:array<array<int64>>=[]
     failed:array<bool>=[]
@@ -273,6 +275,7 @@ fact_map_entry=(@s:FactState n:MapWord map:MapWord key:MapWord):>MapWord=>$unsaf
     let entry=fact_keys_element(@s values fact_project(@s values position true et))
     if fact_projection_find(s map FACT_KEYS_SOURCE false) >=? 0 {fact_keys_element(@s map entry);}
     let ft=fact_type(et)
+    if fact_map_val_frames.length >? 0 and ft =? T_MATH_INT {fact_prior_read(@s n entry)}
     # Only an unmodified literal's value identity certifies every possible payload.
     # A store or write effect replaces that identity. Lookup need not know the key.
     let origin=MapWord(fact_terms[map].origin)
@@ -2156,6 +2159,89 @@ fact_map_vk_paired_stores=(root:MapWord src:MapWord dst:MapWord @paired:dict<int
         }
     }
 }
+# A private empty dictionary, written once per pass with the current
+# nonnegative tick, contains only earlier ticks at the next head. Check
+# the complete path to the final increment, and index only reads before
+# the store. In particular no continue can skip that increment. O(body)
+# for an exact unit-counter loop with a dictionary and a matching store.
+fact_prior_safe=(n:MapWord d:MapWord tick:MapWord @reads:dict<int64 int64>):>bool=>$unsafe {
+    if n <=? 0 {return true}
+    let k=nodes.ptr[n].kind
+    if k =? 'ident' {return sweep_local(n) not=? d}
+    if k =? 'assign' {
+        let l=sweep_local(MapWord(nodes.ptr[n].a))
+        if l <=? 0 or l =? tick or l =? d {return false}
+    }
+    if k =? 'call' and nkids(n) =? 2 and sweep_local(kid(n 0)) =? d {
+        if not fact_map_reads_only(n) or sweep_local(kid(n 1)) <=? 0 {return false}
+        if fact_map_call(n) =? 2 {reads[n]=tick}
+        return true
+    }
+    if k =? 'continue_' or k =? 'defer_' or k =? 'addr' or k =? 'partial' or k =? 'lambda' or k =? 'lazy_' or k =? 'while_' or k =? 'for_' or k =? 'yield_' {return false}
+    if k =? 'call' and checked_call_mutmask(n) not=? 0 {return false}
+    if k =? 'intrinsic' and nodes.ptr[n].aux not=? int32(int64(IN.static_assert)) and nodes.ptr[n].aux not=? int32(int64(IN.runtime_assert)) and nodes.ptr[n].aux not=? int32(int64(IN.len)) and nodes.ptr[n].aux not=? int32(int64(IN.push)) {return false}
+    let mask=isolation_children(k)
+    if mask <? 0 {return false}
+    if mask & 1 not=? 0 and not fact_prior_safe(MapWord(nodes.ptr[n].a) d tick @reads) {return false}
+    if mask & 2 not=? 0 and not fact_prior_safe(MapWord(nodes.ptr[n].b) d tick @reads) {return false}
+    if mask & 4 not=? 0 and not fact_prior_safe(MapWord(nodes.ptr[n].c) d tick @reads) {return false}
+    if mask & 16 not=? 0 {
+        loop i in [0..nkids(n)) {
+            if not fact_prior_safe(kid(n i) d tick @reads) {return false}
+        }
+    }
+    true
+}
+fact_prior_open=(n:MapWord @s:FactState @frame:FactMapValFrame):>void=>$unsafe {
+    let body=MapWord(nodes.ptr[n].b)
+    if nodes.ptr[body].kind not=? 'block' or nkids(body) <? 3 {return}
+    let last=nkids(body)-1
+    let step=kid(body last)
+    if nodes.ptr[step].kind not=? 'assign' {return}
+    let tick=sweep_local(MapWord(nodes.ptr[step].a))
+    if not sweep_private(tick) or not sweep_step(step tick 1) or fo_fn_has_alias(fact_owner) {return}
+    let ti=fact_binding(s PlaceIdentity('local' fact_owner tick))
+    if ti <? 0 {return}
+    let bound=fact_bound(s s.bindings[ti].value)
+    if bound.wide or bound.lo <? 0 {return}
+    loop i in [1..last) {
+        let stmt=kid(body i)
+        if nodes.ptr[stmt].kind not=? 'exprstmt' {continue}
+        let store=MapWord(nodes.ptr[stmt].a)
+        if not fact_map_store_call(store) or sweep_local(kid(store 2)) not=? tick or sweep_local(kid(store 1)) <=? 0 {continue}
+        let d=sweep_local(kid(store 0))
+        if not fact_arena_private_local(d nodes.ptr[n].pos) or MapWord(locals.ptr[d].flags) & (LF_CAPTURE | LF_ELEMALIAS | LF_SOAMUT) not=? 0 {return}
+        let di=fact_binding(s PlaceIdentity('local' fact_owner d))
+        if di <? 0 or s.bindings[di].value <=? 0 {return}
+        let orig=MapWord(fact_terms[s.bindings[di].value].origin)
+        if orig <=? 0 or nodes.ptr[orig].kind not=? 'map_lit' or nkids(orig) not=? 0 {return}
+        let dt=fact_type(MapWord(locals.ptr[d].type))
+        if not is_map_type(dt) or prune(struct_targ(MapWord(types.ptr[dt].st) 1)) not=? T_MATH_INT {return}
+        let reads=dict<int64 int64>()
+        let ignored=dict<int64 int64>()
+        if not fact_prior_safe(MapWord(nodes.ptr[n].a) d tick @ignored) {return}
+        loop j in [0..i) {
+            if not fact_prior_safe(kid(body j) d tick @reads) {return}
+        }
+        loop j in [i+1..last) {
+            if not fact_prior_safe(kid(body j) d tick @ignored) {return}
+        }
+        frame.prior=reads
+        return
+    }
+}
+fact_prior_read=(@s:FactState n:MapWord entry:MapWord):>void=>$unsafe {
+    if entry <=? 0 or fact_summary_owner not=? 0 {return}
+    let f=fact_map_val_frames.length-1
+    let tick=fact_map_val_frames[f].prior.get(n) ?? 0
+    if tick <=? 0 {return}
+    let i=fact_binding(s PlaceIdentity('local' fact_owner tick))
+    if i <? 0 {return}
+    let b=fact_bound(s entry)
+    b.lo=max(0 b.lo)
+    fact_set_bound(@s entry b)
+    fact_difference(@s entry s.bindings[i].value (-1) n)
+}
 fact_map_val_open=(n:MapWord @s:FactState):>bool=>$unsafe {
     if fact_summary_owner not=? 0 {return false}
     let want_len=fact_slice.index_demands.length >? 0
@@ -2174,8 +2260,9 @@ fact_map_val_open=(n:MapWord @s:FactState):>bool=>$unsafe {
             if vt =? T_STR or tkind(vt) =? 'array' {has_dict=true}
         }
     }
-    if not has_dict and dict_count <? 2 {return false}
+    if dict_count =? 0 {return false}
     let frame=FactMapValFrame(n)
+    fact_prior_open(n @s @frame)
     if has_dict {
         let targets=fact_map_val_targets(n)
         loop d in targets {
@@ -2252,7 +2339,7 @@ fact_map_val_open=(n:MapWord @s:FactState):>bool=>$unsafe {
             frame.kk_recorded.push(dict<int64 bool>())
         }
     }
-    if frame.dicts.length =? 0 and frame.vk_srcs.length =? 0 and frame.kk_srcs.length =? 0 {return false}
+    if frame.prior.length =? 0 and frame.dicts.length =? 0 and frame.vk_srcs.length =? 0 and frame.kk_srcs.length =? 0 {return false}
     fact_map_val_frames.push(frame)
     true
 }
