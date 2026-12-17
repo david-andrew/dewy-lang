@@ -1900,6 +1900,27 @@ wit_key=(n:WitWord origin:WitWord changed:bool):>void=>$unsafe {
     let base=wit_text(receiver)
     let e=kid(n 1)
     let key=wit_text(e)
+    # A lookup can fall back to `get`; an update needs the entry itself.
+    let callee=if nodes.ptr[n].kind =? 'call' and nodes.ptr[n].aux =? 0 and nodes.ptr[n].sym >? 0 {WitWord(fns.ptr[WitWord(nodes.ptr[n].sym)].decl)} else {0}
+    let name=if callee not=? 0 {name_of(WitWord(nodes.ptr[callee].name))} else {""}
+    # (a key the checked tree cannot show, `uint64.max`, `none` or a wide
+    # literal: as written between the brackets after the shown dictionary.
+    # A word-sized literal is guarded as written; the membership fact holds
+    # no other such key as a value, so a read saves it first, like a computed
+    # key, and an update keeps the bind-first help)
+    let saved=false
+    if key =? "" and base not=? "" {
+        let written=written_group(nodes.ptr[n].pos base true)
+        let size=(written as array<uint8>).length
+        let start=(base as array<uint8>).length + 1
+        let literal=e
+        loop literal >? 0 and (nodes.ptr[literal].kind =? 'narrow' or nodes.ptr[literal].kind =? 'conv') {literal=WitWord(nodes.ptr[literal].a)}
+        let direct=nodes.ptr[literal].kind =? 'int_lit' and prune(ntype(literal)) not=? T_MATH_INT
+        if size >? start + 1 and (direct or name =? "[]") {
+            key=written[start..size - 1)
+            saved=not direct
+        }
+    }
     let shown=base not=? "" and key not=? ""
     wit_context(0)
     if is_dewy_set_type(representation_type(ntype(kid(n 0)))) {
@@ -1910,11 +1931,8 @@ wit_key=(n:WitWord origin:WitWord changed:bool):>void=>$unsafe {
         wit_fail(nodes.ptr[n].pos "cannot prove the value is in the set")
         return
     }
-    # A lookup can fall back to `get`; an update needs the entry itself.
-    let callee=if nodes.ptr[n].kind =? 'call' and nodes.ptr[n].aux =? 0 and nodes.ptr[n].sym >? 0 {WitWord(fns.ptr[WitWord(nodes.ptr[n].sym)].decl)} else {0}
-    let name=if callee not=? 0 {name_of(WitWord(nodes.ptr[callee].name))} else {""}
     let can_stop=wit_can_stop(n)
-    let computed=shown and name =? "[]" and nodes.ptr[e].kind =? 'call'
+    let computed=shown and name =? "[]" and (nodes.ptr[e].kind =? 'call' or saved)
     # A repeated expression need not produce the same key. Use get once
     # or guard a saved value, never suggest re-evaluating the expression.
     let guard=if computed {"save `let key = {key}` and use `{base}[key]` inside `if key in? {base}`"} else if shown {"guard this operation with `if {key} in? {base}`"} else {"bind the dictionary and key to names and guard this operation with `if key in? items`"}

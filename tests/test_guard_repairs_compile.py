@@ -179,3 +179,44 @@ def test_every_suggested_swap_repair_compiles(compiler, tmp_path, params, statem
         fixed = check(compiler, tmp_path, f'swap{i}', swap(body))
         assert fixed.returncode == 0, f'repair does not compile:\n{body}\n{fixed.stderr}'
 
+
+# A key that may be missing (compiler/witness_ops.dewy wit_key). A key the
+# checked tree cannot show (`uint64.max`, `none`, a wide literal) is named as
+# written; one the membership fact cannot hold as a value is saved first.
+KEY_GUARD = re.compile(r'help: guard this operation with `if (.+) in\? (.+)`')
+KEY_SAVE = re.compile(r'help: save `let key = (.+)` and use `(.+)\[key\]` inside `if key in\? (.+)`')
+KEY_STOP = re.compile(r'help: or stop on a missing key with `(.+)`')
+KEY_STOP_UPDATE = re.compile(r'help: or stop before the update with `(.+)`')
+KEY_PRELUDE = 'Rec:type=[rooms:dict<string int64> here:string]\nname=()=>"c"\n'
+KEYS = [
+    # (parameters, statement)
+    ('d:dict<string int64>', 'return d["c"]'),
+    ('d:dict<int int64> k:int', 'return d[k + 1]'),
+    ('d:dict<int64 int64> k:int64', 'return d[k // 2]'),
+    ('d:dict<uint64 int64>', 'return d[uint64.max]'),
+    ('d:dict<int64 int64>', 'return d[int64.min]'),
+    ('d:dict<int? int64>', 'return d[none]'),
+    ('d:dict<int int64>', 'return d[123456789012345678901]'),
+    ('d:dict<string int64>', 'return d[name()]'),
+    ('w:Rec', 'return w.rooms[w.here]'),
+    ('@d:dict<string int64>', 'd["c"] += 1'),
+    ('@d:dict<string int64> k:string', 'd[k] += 1'),
+    ('@d:dict<string int64>', 'return d.pop("c")'),
+]
+
+
+@pytest.mark.parametrize('params,statement', KEYS, ids=[s for _, s in KEYS])
+def test_every_suggested_key_repair_compiles(compiler, tmp_path, params, statement):
+    def keyed(body):
+        return f'{KEY_PRELUDE}f=({params}):>int64=>{{\n{body}\n    0\n}}\nmain=()=>{{printl(1)}}\n'
+    unproven = check(compiler, tmp_path, 'unproven', keyed(f'    {statement}'))
+    assert unproven.returncode != 0 and 'key is in the dictionary' in unproven.stderr, unproven.stderr
+    assert 'bind the dictionary and key to names' not in unproven.stderr, unproven.stderr
+    bodies = [f'    if {k} in? {d} {{{statement}}}' for k, d in KEY_GUARD.findall(unproven.stderr)]
+    bodies += [f'    let key = {k}\n    if key in? {d} {{return {r}[key]}}' for k, r, d in KEY_SAVE.findall(unproven.stderr)]
+    bodies += [f'    return {s}' for s in KEY_STOP.findall(unproven.stderr)]
+    bodies += [f'    {s}\n    {statement}' for s in KEY_STOP_UPDATE.findall(unproven.stderr)]
+    assert bodies, unproven.stderr
+    for i, body in enumerate(bodies):
+        fixed = check(compiler, tmp_path, f'key{i}', keyed(body))
+        assert fixed.returncode == 0, f'repair does not compile:\n{body}\n{fixed.stderr}'
