@@ -218,7 +218,7 @@ wit_text=(e0:WitnessNodeWord depth:WitnessNodeWord=0):>string=>$unsafe {
             let operator=if floor =? 1 or floor =? 3 {"//"} else {"%"}
             return "{left} {operator} {right}"
         }
-        if wit_lookup_read(e) {
+        if wit_lookup_read(e) or fact_string_call(e) =? 2 {
             let base=wit_text(kid(e 0) depth + 1)
             let index=wit_text(kid(e 1) depth + 1)
             if base not=? "" and index not=? "" {return "{base}[{index}]"}
@@ -307,4 +307,24 @@ wit_slice_report=(n:WitnessNodeWord @s:FactState lo:WitnessNodeWord hi:WitnessNo
     }
     if dir_defer(n headline true) {return}
     wit_fail(nodes.ptr[n].pos headline);
+}
+
+# A length used as a modulus needs a nonempty sequence. If the sum
+# consists of two named positions, checking both also proves their
+# later index uses. Offer this stronger condition only as an option.
+wit_mod_positions=(n:WitnessNodeWord):>string=>$unsafe {
+    if nodes.ptr[n].kind not=? 'call' or fact_floor_call(n) not=? 2 {return ""}
+    let add=kid(n 0)
+    if nodes.ptr[add].kind not=? 'binary' or nodes.ptr[add].aux not=? 0 or node_op(nodes.ptr[add].op_ext) not=? int32(58) {return ""}
+    let l=WitnessNodeWord(nodes.ptr[add].a)
+    let r=WitnessNodeWord(nodes.ptr[add].b)
+    let length=kid(n 1)
+    loop nodes.ptr[length].kind =? 'conv' and wit_same_value(length) {length=WitnessNodeWord(nodes.ptr[length].a)}
+    if nodes.ptr[length].kind not=? 'intrinsic' or nodes.ptr[length].aux not=? int32(int64(IN.len)) or nkids(length) not=? 1 {return ""}
+    if nodes.ptr[l].kind not=? 'ident' or nodes.ptr[r].kind not=? 'ident' or nodes.ptr[kid(length 0)].kind not=? 'ident' {return ""}
+    let x=wit_text(l)
+    let y=wit_text(r)
+    let base=wit_text(kid(length 0))
+    if x =? "" or y =? "" or x =? y or base =? "" {return ""}
+    "if both are positions in `{base}`, check them together with `$runtime_assert 0 <=? {x} <? {base}.length and 0 <=? {y} <? {base}.length`"
 }

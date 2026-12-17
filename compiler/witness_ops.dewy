@@ -60,7 +60,7 @@ from p"source_queries.dewy" import (line_col pos_str)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"error_display.dewy" import (err_binary_span err_hold)
 from p"witness.jo" import (wit_holder_text WitLeaf WitSide wit_after wit_after_guard wit_after_operand wit_after_note wit_after_relation wit_plain wit_calls wit_calls_owner wit_collect wit_collected wit_failed_owners wit_obligation wit_parents wit_skip_users wit_skipped wit_tentative wit_tentative_failed)
-from p"witness_nodes.dewy" import (wit_lookup_read wit_slice_at wit_subject_text wit_text)
+from p"witness_nodes.dewy" import (wit_mod_positions wit_lookup_read wit_slice_at wit_subject_text wit_text)
 from p"facts_lengths.dewy" import (fact_length_max)
 from p"witness_text.dewy" import (wit_bound_candidates wit_bound_text wit_hidden_name wit_offset_text wit_quote_text)
 
@@ -222,6 +222,11 @@ wit_forbids_panics=(f:WitWord):>bool=>$unsafe {
     if row.exclusions.contains(EffectAtom('panic')) {return true}
     if not row.open and row.variables.length =? 0 and not row.atoms.contains(EffectAtom('panic')) and not row.atoms.contains(EffectAtom('opaque')) {return true}
     false
+}
+wit_can_stop=(n:WitWord):>bool=>$unsafe {
+    if not dewy_at(nodes.ptr[n].pos) or wit_forbids_panics(fact_owner) {return false}
+    if fact_owner <=? 0 or fact_owner >=? fns.length {return true}
+    not exact_shader_owners.has(fact_owner) and not (proof_active and proof_decls.has(WitWord(fns.ptr[fact_owner].decl)))
 }
 # Repairs are current evidence or an explicit runtime check, never `$assert`;
 # a relation between constants has neither, only another value: an argument's is the
@@ -1891,11 +1896,20 @@ wit_key=(n:WitWord origin:WitWord changed:bool):>void=>$unsafe {
     # A lookup can fall back to `get`; an update needs the entry itself.
     let callee=if nodes.ptr[n].kind =? 'call' and nodes.ptr[n].aux =? 0 and nodes.ptr[n].sym >? 0 {WitWord(fns.ptr[WitWord(nodes.ptr[n].sym)].decl)} else {0}
     let name=if callee not=? 0 {name_of(WitWord(nodes.ptr[callee].name))} else {""}
-    let guard=if shown {"guard this operation with `if {key} in? {base}`"} else {"bind the dictionary and key to names and guard this operation with `if key in? items`"}
+    let can_stop=wit_can_stop(n)
+    let computed=shown and name =? "[]" and nodes.ptr[e].kind =? 'call'
+    # A repeated expression need not produce the same key. Use get once
+    # or guard a saved value, never suggest re-evaluating the expression.
+    let guard=if computed {"save `let key = {key}` and use `{base}[key]` inside `if key in? {base}`"} else if shown {"guard this operation with `if {key} in? {base}`"} else {"bind the dictionary and key to names and guard this operation with `if key in? items`"}
     err_notes.push([(-1) "help: {guard}"])
     if shown and name =? "pop" {err_notes.push([(-1) "help: or use `{base}.pop({key} default=none)` to return none when the key is missing"])}
-    if shown and name =? "[]" {err_notes.push([(-1) "help: or use `{base}.get({key})` to return none when the key is missing"])}
+    if computed and can_stop {
+        err_notes.push([(-1) "help: or stop on a missing key with `{base}.get({key}) ?? panic(\"missing key\")`"])
+    } else if shown and name =? "[]" {err_notes.push([(-1) "help: or use `{base}.get({key})` to return none when the key is missing"])}
     if name =? "__map_entry_present" {
+        if shown and can_stop and nodes.ptr[e].kind =? 'ident' and nodes.ptr[receiver].kind =? 'ident' {
+            err_notes.push([(-1) "help: or stop before the update with `if {key} not in? {base} panic(\"missing key\")`"])
+        }
         err_notes.push([(-1) "help: if the right-hand side can change the dictionary or key, save its value in a variable before the guard, then update the entry using that variable"])
     }
     # (a key of a finite literal type, `p.severity` of `'a' | 'b'`, in a plain dict:
@@ -2123,7 +2137,8 @@ wit_divisor=(n:WitWord s:FactState divisor:WitWord zero:WitWord operand:WitWord 
         let numerator=if wit_evaluates_call(left) {wit_text(left)} else {""}
         repair=if numerator not=? "" {"evaluate `let numerator = {numerator}` first, then `let d = {side.text}`; use those saved operands inside `if d not=? {zero_text}`"} else {"evaluate the divisor once with `let d = {side.text}`, then use `d` as the divisor inside `if d not=? {zero_text}`"}
     }
-    wit_unknown(n fact_bound(s divisor) "divisor is nonzero" 0 relation divisor=operand repair=repair needs=needs)
+    let also=if repair =? "" and wit_can_stop(n) {wit_mod_positions(n)} else {""}
+    wit_unknown(n fact_bound(s divisor) "divisor is nonzero" 0 relation divisor=operand repair=repair needs=needs also=also)
 }
 # A record contract's member as its author wrote it (`.length`), by the projection it
 # was unfolded to (`.items.length`, refine_rare ref_unfold_path): messages speak the
