@@ -2854,13 +2854,15 @@ fc_conv=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
     # range the float walk finds for it, as the conversion fails outside
     # the target and for NaN. O(1) after one memoized walk of the owner)
     if nodes.ptr[n].aux =? int32(int64(CV.float2int)) and fact_scalar(ntype(n)) and is_int(to) and to not=? T_U64 {
-        # A positive integer through 2^53 is exactly representable in
-        # binary64. Its square root rounds to at least one and truncation
-        # preserves that lower bound. Re-read only a direct local: these
+        # Binary64 conversion is monotone and represents 1 exactly.
+        # For any integer >= 1, even beyond 2^53, sqrt rounds to at
+        # least one. Truncation keeps the bound on returning paths
+        # (converting infinity fails). Read only a direct local: these
         # two primitive conversions and the intrinsic have no effects.
         # O(1) on a demanded float-to-integer conversion.
         let root=CaptureWord(nodes.ptr[n].a)
         let positive=false
+        let exact=false
         if to =? T_MATH_INT and nodes.ptr[root].kind =? 'intrinsic' and nodes.ptr[root].aux =? int32(int64(IN.sqrt)) and nkids(root) =? 1 and types.ptr[source_type].kind =? 'float_' and types.ptr[source_type].bits =? 64 {
             let cast=kid(root 0)
             if nodes.ptr[cast].kind =? 'conv' and nodes.ptr[cast].aux =? int32(int64(CV.int2float)) and ntype(cast) =? source_type {
@@ -2868,7 +2870,8 @@ fc_conv=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
                 if fc_order_local(arg) >? 0 and (ntype(arg) =? T_INT or ntype(arg) =? T_MATH_INT) {
                     let value=fact_read(@s arg)
                     let input=fact_bound_ref(@s value)
-                    positive=not input.wide and input.lo >=? 1 and input.hi <=? (1 << 53)
+                    positive=not input.wide and input.lo >=? 1
+                    exact=input.hi <=? (1 << 53)
                 }
             }
         }
@@ -2881,7 +2884,7 @@ fc_conv=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
                 if lo <=? hi {return fact_new(@s FactBound(lo hi lo >? 0 or hi <? 0) FactTerm(type=ntype(n)))}
             }
         }
-        if positive {return fact_new(@s FactBound(1 (1 << 27) true) FactTerm(type=to))}
+        if positive {return fact_new(@s FactBound(1 (if exact {1 << 27} else {FACT_MAX}) true) FactTerm(type=to))}
     }
     if not fact_pure_conversion(n) {fact_forget(@s n 'call')}
     return fact_new(@s FactBound(reason='unsupported' witness=n))
@@ -4352,6 +4355,30 @@ fc_doubling_prior=(f:CaptureWord half:CaptureWord):>CaptureWord=>$unsafe {
     if nodes.ptr[extend].kind not=? 'intrinsic' or nodes.ptr[extend].aux not=? int32(int64(IN.extend)) or nkids(extend) not=? 2 or fc_order_local(kid(extend 0)) not=? out or fc_order_local(kid(extend 1)) not=? out {return 0}
     CaptureWord(nodes.ptr[prior].sym)
 }
+# A retry before the two advances can update a private auxiliary
+# integer or continue with both counts unchanged. No other exit,
+# assignment, alias or opaque call. Shared fuel bounds the whole prefix.
+fc_progress_prefix=(n:CaptureWord aux:CaptureWord @fuel:CaptureWord):>bool=>$unsafe {
+    if n <=? 0 or fuel <=? 0 {return false}
+    fuel -= 1
+    let k=nodes.ptr[n].kind
+    let a=CaptureWord(nodes.ptr[n].a)
+    let b=CaptureWord(nodes.ptr[n].b)
+    if k =? 'block' {
+        loop i in [0..nkids(n)) {if not fc_progress_prefix(kid(n i) aux @fuel) {return false}}
+        return true
+    }
+    if k =? 'if_' {
+        if nodes.ptr[a].kind =? 'binary' and nodes.ptr[a].aux =? 2 and ntype(a) =? T_BOOL {
+            loop x in [CaptureWord(nodes.ptr[a].a) CaptureWord(nodes.ptr[a].b)] {
+                if nodes.ptr[x].kind not=? 'call' or nkids(x) not=? 2 or not fact_library_call(x "__dewy_string_index") or not fc_scan_read(kid(x 0) @fuel) or not fc_scan_read(kid(x 1) @fuel) {return false}
+            }
+        } else if not fc_scan_read(a @fuel) {return false}
+        return fc_progress_prefix(b aux @fuel) and (nodes.ptr[n].c =? 0 or fc_progress_prefix(CaptureWord(nodes.ptr[n].c) aux @fuel))
+    }
+    if k =? 'continue_' {return true}
+    k =? 'assign' and aux >? 0 and fc_order_local(a) =? aux and node_op(nodes.ptr[n].op_ext) =? 47 and fc_scan_read(b @fuel)
+}
 # A fresh table with at least j entries, one unconditional push per
 # unit advance while j < input.length, and no other return. Induction
 # gives table.length >= j at every head, including the empty-input
@@ -4359,12 +4386,20 @@ fc_doubling_prior=(f:CaptureWord half:CaptureWord):>CaptureWord=>$unsafe {
 # O(1) statements, capped initializer and payload reads.
 fc_progress_table=(f:CaptureWord):>bool=>$unsafe {
     let body=CaptureWord(fns.ptr[f].body)
-    if body <=? 0 or fns.ptr[f].params.length not=? 1 or fns.ptr[f].caps.length not=? 0 or nodes.ptr[body].kind not=? 'block' or nodes.ptr[body].aux not=? 1 or nkids(body) not=? 5 {return false}
+    if body <=? 0 or fns.ptr[f].params.length not=? 1 or fns.ptr[f].caps.length not=? 0 or nodes.ptr[body].kind not=? 'block' or nodes.ptr[body].aux not=? 1 or nkids(body) <? 5 or nkids(body) >? 6 {return false}
     let input=kid(body 0)
     let table=kid(body 1)
-    let counter=kid(body 2)
-    let lp=kid(body 3)
-    let last=kid(body 4)
+    let count=nkids(body)
+    let counter=kid(body (count-3))
+    let lp=kid(body (count-2))
+    let last=kid(body (count-1))
+    let aux:CaptureWord=0
+    if count =? 6 {
+        let d=kid(body 2)
+        if nodes.ptr[d].kind not=? 'vardecl' or nkids(d) not=? 0 or nodes.ptr[d].sym <=? 0 or not fc_exact_literal(CaptureWord(nodes.ptr[d].b) 0) {return false}
+        aux=CaptureWord(nodes.ptr[d].sym)
+        if locals.ptr[aux].type not=? T_MATH_INT or CaptureWord(locals.ptr[aux].flags) & (LF_ALIAS | LF_BYREF | LF_CAPTURED | LF_SHARED | LF_EXPOSED | LF_ADDR) not=? 0 {return false}
+    }
     loop x in [input table counter] {
         if nodes.ptr[x].kind not=? 'vardecl' or nkids(x) not=? 0 or nodes.ptr[x].sym <=? 0 {return false}
     }
@@ -4387,10 +4422,12 @@ fc_progress_table=(f:CaptureWord):>bool=>$unsafe {
     if nkids(end_) not=? 1 or fc_order_local(kid(end_ 0)) not=? nodes.ptr[input].sym {return false}
     if not (nodes.ptr[end_].kind =? 'intrinsic' and nodes.ptr[end_].aux =? int32(int64(IN.len)) and tkind(ntype(kid(end_ 0))) =? 'array' or nodes.ptr[end_].kind =? 'call' and fact_library_call(end_ "__dewy_string_length") and ntype(kid(end_ 0)) =? T_STR) {return false}
     let block=CaptureWord(nodes.ptr[lp].b)
-    if nodes.ptr[block].kind not=? 'block' or nkids(block) not=? 2 {return false}
-    let shift:CaptureWord=if nodes.ptr[kid(block 0)].kind =? 'assign' {0} else {1}
-    if fc_unit_advance(kid(block shift)) not=? j {return false}
-    let st=kid(block (1-shift))
+    if nodes.ptr[block].kind not=? 'block' or nkids(block) <? 2 {return false}
+    let at=nkids(block)-2
+    loop i in [0..at) {if not fc_progress_prefix(kid(block i) aux @fuel) {return false}}
+    let shift:CaptureWord=if nodes.ptr[kid(block at)].kind =? 'assign' {0} else {1}
+    if fc_unit_advance(kid(block (at+shift))) not=? j {return false}
+    let st=kid(block (at+1-shift))
     if nodes.ptr[st].kind not=? 'exprstmt' {return false}
     let push=CaptureWord(nodes.ptr[st].a)
     nodes.ptr[push].kind =? 'intrinsic' and nodes.ptr[push].aux =? int32(int64(IN.push)) and nkids(push) =? 2 and fc_order_local(kid(push 0)) =? out and fc_scan_read(kid(push 1) @fuel)

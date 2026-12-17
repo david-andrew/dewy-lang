@@ -2033,7 +2033,9 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
         fact_try_saw_unproven=prev_unprov
     }
     fact_speculating=outer
-    let exit_demands=fact_loop_bound_entry(fact_loop_bound_demands(n) @entry)
+    let wanted=fact_loop_bound_demands(n)
+    let exit_demands=fact_loop_bound_entry(wanted @entry)
+    if wanted.length >? 0 and exit_demands.length =? 0 {fact_text_position(n wanted @entry @header)}
     let keep_entry=settled and not fact_loop_exhausted
     let off_cands:array<[PlaceIdentity int64 int64 int64]>=if keep_entry {fact_while_offset_lockstep_cands(n @entry @header)} else {[]}
     if not keep_entry {
@@ -2258,7 +2260,9 @@ fact_while_exit_demands=(n:LoopWord demands:array<int64> @header:FactState off_c
 }
 fact_while_exit=(n:LoopWord @entry:FactState @header:FactState):>FactState=>$unsafe {
     # (positions the body keeps below a length: fact_loop_bounds)
-    let demands=fact_loop_bound_entry(fact_loop_bound_demands(n) @entry)
+    let wanted=fact_loop_bound_demands(n)
+    let demands=fact_loop_bound_entry(wanted @entry)
+    if wanted.length >? 0 and demands.length =? 0 {fact_text_position(n wanted @entry @header)}
     entry=FactState(live=false)
     fact_while_exit_demands(n demands @header)
 }
@@ -2660,6 +2664,37 @@ fact_loop_bound_assume=(@s:FactState m0:LoopWord at:LoopWord):>void=>$unsafe {
     fact_set_bound(@s terms[0] b)
 }
 
+# A zero cursor is initially valid whenever the text is nonempty.
+# Require the text to be invariant (including on paths where it is
+# empty), verify every backedge on the nonempty subdomain, then publish
+# only implications about the current cursor. A read must still prove
+# nonemptiness. At most one extra verified transfer on a missed bound.
+fact_text_position=(n:LoopWord wanted:array<int64> @entry:FactState @header:FactState):>void=>$unsafe {
+    if fact_speculating >? 0 or fact_loop_exhausted or not entry.live or not header.live or header.conditional.length >? 30 {return}
+    loop m in wanted {
+        if nodes.ptr[m].kind not=? 'call' or nkids(m) not=? 2 or ntype(kid(m 0)) not=? T_STR or not fact_cursor_local(kid(m 0)) {continue}
+        if fact_condition_writes(n LoopWord(nodes.ptr[kid(m 0)].sym)) {continue}
+        let start=fact_loop_bound_terms(@entry m)
+        if start[0] <=? 0 {continue}
+        let first=fact_bound(entry start[0])
+        if first.wide or first.lo not=? 0 or first.hi not=? 0 {continue}
+        let terms=fact_loop_bound_terms(@header m)
+        if terms[0] <=? 0 or terms[1] <=? 0 {continue}
+        let count=fact_bound(header terms[1])
+        if count.wide or count.hi <? 1 {continue}
+        let havoc=header
+        fact_changes(n @havoc n)
+        if fact_loop_exhausted or fact_loop_bound_terms(@havoc m)[1] not=? terms[1] {continue}
+        let trial=header
+        count.lo=max(count.lo 1)
+        fact_set_bound(@trial terms[1] count)
+        if fact_loop_bounds(n @trial [m] FACT_PREP_CONDITION 0 0 0 []) {
+            fact_implication(@header ['gt' 0 terms[1] 1 0] ['ge' 0 terms[0] 1 0])
+            fact_implication(@header ['gt' 0 terms[1] 1 0] ['lt' 0 terms[0] 0 terms[1]])
+        }
+        return
+    }
+}
 # Retain initiation/preservation, candidate dropping and the five-walk cap.
 # Each attempt snapshots the current head; only verified relations publish.
 fact_loop_bounds=(n:LoopWord @s:FactState held_at_entry:array<int64> prep:LoopWord base:LoopWord lo:LoopWord hi:LoopWord pushes:array<[int64 int64]>):>bool=>$unsafe {
