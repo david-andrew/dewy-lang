@@ -3997,7 +3997,20 @@ fc_call_lib_effects=(n:CaptureWord @s:FactState @values:array<int64> @gcd_nonzer
     }
     if bit_count not=? 0 {return fact_bit_count(@s n bit_count values[0])}
     if floor not=? 0 and fact_type(ntype(n)) =? T_U64 {return fact_floor_unsigned(@s n floor values[0] values[1])}
-    if floor not=? 0 {return fact_floor(@s n floor values[0] values[1] true)}
+    if floor not=? 0 {
+        let value=fact_floor(@s n floor values[0] values[1] true)
+        if floor =? 3 and value >? 0 and fact_owner >? 0 and ntype(n) =? T_MATH_INT and s.projections.length <? FACT_CAP {
+            let prior=fc_doubling_prior(fact_owner n)
+            if prior >? 0 {
+                let p=fact_binding(s PlaceIdentity('local' fact_owner prior))
+                if p >=? 0 {
+                    let length=fact_project(@s s.bindings[p].value (-1) false T_INT)
+                    fact_difference(@s value length 0 n)
+                }
+            }
+        }
+        return value
+    }
     # (the prelude's `mod(a b)`, floored: the same remainder as `a % b`)
     if fact_mod_call(n) {return fact_floor(@s n 2 values[0] values[1] true)}
     if fact_extremum_call(n) {return fact_extremum(@s n values[0] values[1] fact_prelude_call(n "min"))}
@@ -4277,6 +4290,64 @@ fc_call_apply_summary=(n:CaptureWord f:CaptureWord result:CaptureWord @entry:arr
 }
 # A result that is its argument's length plus delta: the reverse row, and the length's bound
 # shifted onto the result. O(1).
+fc_exact_literal=(n:CaptureWord v:CaptureWord):>bool=>$unsafe {
+    n >? 0 and nodes.ptr[n].kind =? 'int_lit' and ntype(n) =? T_MATH_INT and not has_flag(n NF_U64) and nodes.ptr[n].ival =? v
+}
+# A doubling recurrence on mathematical integers. For n = 0 the
+# result has at least one element. At n > 0, every returning path
+# pushes once for each i in [0..(1 << n)//2), then doubles that
+# private array. Hence the prior result at n-1 covers this range.
+# Validate the complete function, including its return, independently
+# of any index proof or recursive summary. The payload can read but
+# cannot write or exit. O(1) statements and at most 48 payload nodes.
+fc_doubling_prior=(f:CaptureWord half:CaptureWord):>CaptureWord=>$unsafe {
+    let body=CaptureWord(fns.ptr[f].body)
+    if body <=? 0 or nodes.ptr[body].kind not=? 'block' or nkids(body) not=? 8 or nodes.ptr[body].aux not=? 1 or fns.ptr[f].params.length not=? 1 or fns.ptr[f].caps.length not=? 0 {return 0}
+    let arg=kid(body 0)
+    let guard=kid(body 1)
+    let prior=kid(body 2)
+    let size=kid(body 3)
+    let output=kid(body 4)
+    let lp=kid(body 5)
+    let twice=kid(body 6)
+    let tail=kid(body 7)
+    loop d in [arg prior size output] {
+        if nodes.ptr[d].kind not=? 'vardecl' or nkids(d) not=? 0 or not fc_scan_private(CaptureWord(nodes.ptr[d].sym)) {return 0}
+    }
+    let n=CaptureWord(nodes.ptr[arg].sym)
+    let param=CaptureWord(fns.ptr[f].params[0])
+    if fc_order_local(CaptureWord(nodes.ptr[arg].b)) not=? param or CaptureWord(locals.ptr[param].flags) & LF_MUTPARAM not=? 0 or CaptureWord(locals.ptr[n].type) not=? T_MATH_INT {return 0}
+    if nodes.ptr[guard].kind not=? 'if_' or nodes.ptr[guard].c not=? 0 {return 0}
+    let test=CaptureWord(nodes.ptr[guard].a)
+    if nodes.ptr[test].kind not=? 'binary' or nodes.ptr[test].aux not=? 0 or node_op(nodes.ptr[test].op_ext) not=? 72 or fc_order_local(CaptureWord(nodes.ptr[test].a)) not=? n or not fc_exact_literal(CaptureWord(nodes.ptr[test].b) 0) {return 0}
+    let arm=CaptureWord(nodes.ptr[guard].b)
+    if nodes.ptr[arm].kind not=? 'block' or nkids(arm) not=? 1 or nodes.ptr[kid(arm 0)].kind not=? 'return_' {return 0}
+    let base=CaptureWord(nodes.ptr[kid(arm 0)].a)
+    if nodes.ptr[base].kind not=? 'array' or nodes.ptr[base].b not=? 0 or nkids(base) not=? 1 or has_flag(kid(base 0) NF_SPREAD) or nodes.ptr[kid(base 0)].kind not=? 'int_lit' {return 0}
+    let recurse=CaptureWord(nodes.ptr[prior].b)
+    if nodes.ptr[recurse].kind not=? 'call' or nodes.ptr[recurse].aux not=? 0 or CaptureWord(nodes.ptr[recurse].sym) not=? f or nkids(recurse) not=? 1 {return 0}
+    let prev=kid(recurse 0)
+    if nodes.ptr[prev].kind not=? 'binary' or nodes.ptr[prev].aux not=? 0 or node_op(nodes.ptr[prev].op_ext) not=? 59 or fc_order_local(CaptureWord(nodes.ptr[prev].a)) not=? n or not fc_exact_literal(CaptureWord(nodes.ptr[prev].b) 1) {return 0}
+    let power=CaptureWord(nodes.ptr[size].b)
+    if nodes.ptr[power].kind not=? 'binary' or nodes.ptr[power].aux not=? 0 or node_op(nodes.ptr[power].op_ext) not=? 67 or not fc_exact_literal(CaptureWord(nodes.ptr[power].a) 1) or fc_order_local(CaptureWord(nodes.ptr[power].b)) not=? n or ntype(power) not=? T_MATH_INT {return 0}
+    let out=CaptureWord(nodes.ptr[output].sym)
+    let empty=CaptureWord(nodes.ptr[output].b)
+    if nodes.ptr[empty].kind not=? 'array' or nodes.ptr[empty].b not=? 0 or nkids(empty) not=? 0 or tkind(ntype(empty)) not=? 'array' or telem(ntype(empty)) not=? T_MATH_INT {return 0}
+    if nodes.ptr[lp].kind not=? 'for_' or nodes.ptr[lp].aux not=? 0 or nodes.ptr[lp].c not=? 0 {return 0}
+    let r=CaptureWord(nodes.ptr[lp].a)
+    if nodes.ptr[r].kind not=? 'range' or has_flag(r NF_STEP) or has_flag(r NF_INCLUSIVE) or has_flag(r NF_EXCL_FIRST) or not fc_exact_literal(CaptureWord(nodes.ptr[r].a) 0) or CaptureWord(nodes.ptr[r].b) not=? half {return 0}
+    let by=kid(half 1)
+    if fc_order_local(kid(half 0)) not=? nodes.ptr[size].sym or nodes.ptr[by].kind not=? 'int_lit' or nodes.ptr[by].ival not=? 1 {return 0}
+    let block=CaptureWord(nodes.ptr[lp].b)
+    if nodes.ptr[block].kind not=? 'block' or nkids(block) not=? 1 or nodes.ptr[kid(block 0)].kind not=? 'exprstmt' {return 0}
+    let push=CaptureWord(nodes.ptr[kid(block 0)].a)
+    let fuel:CaptureWord=48
+    if nodes.ptr[push].kind not=? 'intrinsic' or nodes.ptr[push].aux not=? int32(int64(IN.push)) or nkids(push) not=? 2 or fc_order_local(kid(push 0)) not=? out or not fc_scan_read(kid(push 1) @fuel) {return 0}
+    if nodes.ptr[twice].kind not=? 'exprstmt' or nodes.ptr[tail].kind not=? 'exprstmt' or fc_order_local(CaptureWord(nodes.ptr[tail].a)) not=? out {return 0}
+    let extend=CaptureWord(nodes.ptr[twice].a)
+    if nodes.ptr[extend].kind not=? 'intrinsic' or nodes.ptr[extend].aux not=? int32(int64(IN.extend)) or nkids(extend) not=? 2 or fc_order_local(kid(extend 0)) not=? out or fc_order_local(kid(extend 1)) not=? out {return 0}
+    CaptureWord(nodes.ptr[prior].sym)
+}
 # A fresh table with at least j entries, one unconditional push per
 # unit advance while j < input.length, and no other return. Induction
 # gives table.length >= j at every head, including the empty-input
