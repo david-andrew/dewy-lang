@@ -62,3 +62,12 @@ def test_changed_binder(compiler, tmp_path, write):
 ])
 def test_unguarded_binder(compiler, tmp_path, old, new):
     rejected(compiler, tmp_path, PAIR + ITER.replace(old, new), MISSING)
+
+
+def test_unguarded_key_reported_before_lookup(compiler, tmp_path):
+    src = PAIR + '''lookup = (items:dict<Pair int> keys:array<Pair>) => {
+    loop key in keys { printl(items[key]) }
+}
+lookup([Pair[1 2] -> 9] [Pair[1 2]])
+'''
+    rejected(compiler, tmp_path, src, 'dictionary key holds no NaN')

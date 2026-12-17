@@ -156,6 +156,28 @@ float_key_rest=(n:int64):>void=>$unsafe {
     if what =? 0 or not key_holds_float(struct_targ(FloatWord(types.ptr[mt].st) 0)) {return}
     float_key_obligation(kid(n 1) what)
 }
+# Keep the immediate key diagnostic when no field of the record
+# has even been read. With unknown syntax or a large owner, defer
+# to the full flow walk. This bounded filter never proves a key.
+ff_may_read_field=(n:FloatWord l:FloatWord @fuel:FloatWord):>bool=>$unsafe {
+    if n <=? 0 {return false}
+    if fuel <=? 0 or n >=? nodes.length {return true}
+    fuel -= 1
+    let k=nodes.ptr[n].kind
+    if k =? 'field' {
+        let base=FloatWord(nodes.ptr[n].a)
+        if base >? 0 and base <? nodes.length and nodes.ptr[base].kind =? 'ident' and nodes.ptr[base].sym =? l {return true}
+    }
+    let mask=isolation_children(k)
+    if mask <? 0 {return true}
+    if mask & 1 not=? 0 and ff_may_read_field(FloatWord(nodes.ptr[n].a) l @fuel) {return true}
+    if mask & 2 not=? 0 and ff_may_read_field(FloatWord(nodes.ptr[n].b) l @fuel) {return true}
+    if mask & 4 not=? 0 and ff_may_read_field(FloatWord(nodes.ptr[n].c) l @fuel) {return true}
+    if mask & 16 not=? 0 {
+        loop i in [0..nkids(n)) {if ff_may_read_field(kid(n i) l @fuel) {return true}}
+    }
+    false
+}
 # A local record may have evidence on its fields at the use. Queue the
 # obligation until the completed owner has been walked. Unvisited keys
 # (including operands rewritten by checking) still owe the original proof.
@@ -164,9 +186,13 @@ let ff_record_checked:dict<int64 bool>=dict<int64 bool>()
 float_key_obligation=(key:FloatWord what:FloatWord=FK_KEY):>void=>$unsafe {
     if what & FK_EACH =? 0 and key_not_nan(key) {return}
     if cx >=? 0 and what & FK_EACH =? 0 and not has_flag(key NF_GLOBAL) and ff_record_local(key) >? 0 and tkind(ntype(key)) =? 'struct_' {
-        ff_record_keys[key]=[what FloatWord(ctxs[cx].inst)]
-        ff_callers[FloatWord(ctxs[cx].inst)]=true
-        return
+        let f=FloatWord(ctxs[cx].inst)
+        let fuel:FloatWord=128
+        if f >? 0 and (fns.ptr[f].body <=? 0 or ff_may_read_field(FloatWord(fns.ptr[f].body) ff_record_local(key) @fuel)) {
+            ff_record_keys[key]=[what f]
+            ff_callers[f]=true
+            return
+        }
     }
     if ff_mode_at(nodes.ptr[key].pos) & FF_NAN not=? 0 {
         # (under `$no_nan`: a float computed there is proven, one entering it is decided by the
