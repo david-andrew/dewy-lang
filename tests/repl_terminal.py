@@ -140,7 +140,7 @@ class Terminal:
         import pty
         self.master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', rows, cols, 0, 0))
-        environment = {**os.environ, 'DEWY_REPL_HISTORY': str(cwd / 'repl-history'), 'TERM': 'xterm-256color',
+        environment = {**os.environ, 'NO_COLOR': None, 'DEWY_REPL_HISTORY': str(cwd / 'repl-history'), 'TERM': 'xterm-256color',
                        **(env or {})}
         for key in [k for k, v in environment.items() if v is None]:
             del environment[key]

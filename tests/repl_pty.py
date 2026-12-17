@@ -24,7 +24,7 @@ def run_repl(compiler, text, cwd, env=None, timeout=20, args=()):
         pytest.skip('the prompt is driven through a POSIX pseudo-terminal')
     import pty
     master, slave = pty.openpty()
-    env = {**os.environ, **(env or {}), 'DEWY_REPL_HISTORY': str(cwd / 'repl-history')}
+    env = {**{k: v for k, v in os.environ.items() if k != 'NO_COLOR'}, **(env or {}), 'DEWY_REPL_HISTORY': str(cwd / 'repl-history')}
     process = subprocess.Popen([compiler, *args], cwd=cwd, env=env, stdin=slave,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                start_new_session=True)
