@@ -2,7 +2,7 @@ $runtime_checks
 from p"expression_types.dewy" import (ntype)
 
 from p"ast.jo" import (NF_EXCL_FIRST NF_SOA NF_LOOP_SETUP NF_STEP NF_U64 NF_INDEX_CAPTURED NF_COMPREHENSION NF_GLOBAL NF_MAP_KEY NF_SPREAD has_flag kid nkids nodes)
-from p"check.jo" import (value_hash_fns value_equal_fns LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_PARAM LF_SHARED LF_SOAELEM LF_PARTBORROW LF_OWNERBORROW LF_SOAMUT fns globals lib_dir locals)
+from p"check.jo" import (LF_VALUEITER value_hash_fns value_equal_fns LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_PARAM LF_SHARED LF_SOAELEM LF_PARTBORROW LF_OWNERBORROW LF_SOAMUT fns globals lib_dir locals)
 from p"checks_thin.dewy" import (readonly_global)
 from p"effect_types.dewy" import (PlaceIdentity)
 from p"expr.jo" import (IN union_field_sources)
@@ -16,7 +16,7 @@ from p"facts_index_writes.dewy" import (fact_add_projection)
 from p"facts_value_queries.dewy" import (fact_binding fact_bound fact_bound_ref fact_slot fact_truth fact_truth_ref)
 from p"facts_projection_queries.dewy" import (fact_projection_after fact_projection_find fact_projection_first)
 from p"facts_lifecycle.dewy" import fo_fn_has_alias
-from p"facts_library.dewy" import (fact_library_call)
+from p"facts_library.dewy" import (fact_heap_call fact_heap_type fact_library_call)
 from p"facts_arith.dewy" import (fact_arithmetic fact_fresh)
 from p"facts_forgets.dewy" import (fact_dewy_local fact_forget fact_path_call_effects fact_exposed)
 from p"facts_routes.dewy" import (fact_constant_global fact_receiver_route fact_route_last fact_store_route)
@@ -76,6 +76,7 @@ FactMapValFrame:type=[
     kk_failed:array<bool>=[]
     kk_recorded:array<dict<int64 bool>>=[]
 ]
+let fact_pop_proofs:dict<int64 bool>=dict<int64 bool>()
 let fact_map_val_frames:array<FactMapValFrame>=[]
 let fact_map_val_cache:dict<int64 array<int64>>=dict<int64 array<int64>>()
 let fact_map_written_cache:dict<int64 array<int64>>=dict<int64 array<int64>>()
@@ -746,6 +747,7 @@ let fact_key_push_frames:array<FactKeyPushFrame>=[]
 let fact_key_push_cache:dict<int64 array<[int64 int64]>>=dict<int64 array<[int64 int64]>>()
 let fact_map_range_targets_cache:dict<int64 array<int64>>=dict<int64 array<int64>>()
 fact_map_range_reset=():>void=>{
+    fact_pop_proofs=dict<int64 bool>()
     fact_map_range_targets_cache=dict<int64 array<int64>>()
     fact_key_push_frames=[]
     fact_key_push_cache=dict<int64 array<[int64 int64]>>()
@@ -1021,6 +1023,148 @@ fact_map_receiver=(@s:FactState n:MapWord value:MapWord):>MapWord=>{
     let held=fact_route_last(@s route)
     if held not=? 0 {held} else {value}
 }
+# On a missing membership fact only, follow an immutable pop result
+# (or one of its fields) back to a private empty worklist. Every push
+# must carry a stable key inserted into the same dictionary. Reject
+# every other appearance of either collection, so no call, alias or
+# second write can supply an unverified key or remove one. Pops only
+# remove entries and the order of removal does not matter.
+# O(owner) once per demanded read, with a capped local initializer
+# index. The cache contains only checked syntax, never a flow fact.
+FactPopKeys:type=[
+    queue:int64
+    table:int64
+    field:int64
+    seed:int64
+]
+pop_stable=(l:MapWord):>bool=>$unsafe {
+    if l <=? 0 or MapWord(locals.ptr[l].owner) not=? fact_owner {return false}
+    let flags=MapWord(locals.ptr[l].flags)
+    if flags & (LF_ASSIGNED | LF_MUTPARAM | LF_SHARED | LF_CAPTURE | LF_CAPTURED | LF_ALIAS | LF_ADDR | LF_EXPOSED | LF_ELEMALIAS | LF_SOAMUT) not=? 0 {return false}
+    flags & LF_BYREF =? 0 or flags & LF_VALUEITER not=? 0
+}
+pop_store=(n:MapWord d:MapWord):>MapWord=>$unsafe {
+    if nodes.ptr[n].kind not=? 'exprstmt' {return 0}
+    let e=MapWord(nodes.ptr[n].a)
+    if fact_map_call(e) not=? 5 or nkids(e) not=? 3 or sweep_local(kid(e 0)) not=? d or not fact_library_call(e "[]=") {return 0}
+    sweep_local(kid(e 1))
+}
+pop_key=(e:MapWord field:MapWord):>MapWord=>$unsafe {
+    if field <? 0 {return sweep_local(e)}
+    if nodes.ptr[e].kind not=? 'call' or nodes.ptr[e].aux not=? 2 or field >=? nkids(e) {return 0}
+    sweep_local(kid(e field))
+}
+pop_preserves=(n:MapWord p:FactPopKeys prior:MapWord=0):>bool=>$unsafe {
+    if n <=? 0 {return true}
+    let k=nodes.ptr[n].kind
+    if k =? 'ident' {
+        let l=sweep_local(n)
+        return l not=? p.queue and l not=? p.table
+    }
+    if k =? 'block' {
+        let previous:MapWord=0
+        loop i in [0..nkids(n)) {
+            let stmt=kid(n i)
+            if not pop_preserves(stmt p previous) {return false}
+            previous=pop_store(stmt p.table)
+        }
+        return true
+    }
+    if k =? 'exprstmt' {return pop_preserves(MapWord(nodes.ptr[n].a) p prior)}
+    if k =? 'defer_' or k =? 'lambda' or k =? 'lazy_' or k =? 'partial' or k =? 'addr' or k =? 'for_' and nodes.ptr[n].aux =? 2 {return false}
+    let start:MapWord=0
+    if k =? 'call' and nkids(n) >? 0 {
+        let l=sweep_local(kid(n 0))
+        if l =? p.queue {
+            let op=fact_heap_call(n)
+            if op =? 1 {
+                let key=pop_key(kid(n 1) p.field)
+                if not pop_stable(key) or key not=? prior and key not=? p.seed {return false}
+            } else if op not=? 2 and not (nkids(n) =? 1 and nodes.ptr[n].aux =? 0 and checked_call_mutmask(n) =? 0) {return false}
+            start=1
+        } else if l =? p.table {
+            let op=fact_map_call(n)
+            if op not=? 1 and op not=? 2 and op not=? 6 and not (op =? 5 and fact_library_call(n "[]=")) {return false}
+            start=1
+        }
+    }
+    let mask=isolation_children(k)
+    if mask <? 0 {return false}
+    if mask & 1 not=? 0 and not pop_preserves(MapWord(nodes.ptr[n].a) p) {return false}
+    if mask & 2 not=? 0 and not pop_preserves(MapWord(nodes.ptr[n].b) p) {return false}
+    if mask & 4 not=? 0 and not pop_preserves(MapWord(nodes.ptr[n].c) p) {return false}
+    if mask & 16 not=? 0 {
+        loop i in [start..nkids(n)) {
+            if not pop_preserves(kid(n i) p) {return false}
+        }
+    }
+    true
+}
+pop_prove=(n:MapWord):>bool=>$unsafe {
+    let d=sweep_local(kid(n 0))
+    if d <=? 0 or not fact_arena_private_local(d nodes.ptr[n].pos) or MapWord(locals.ptr[d].flags) & LF_CAPTURE not=? 0 or fo_fn_has_alias(fact_owner) {return false}
+    let key=kid(n 1)
+    let root=if nodes.ptr[key].kind =? 'field' {MapWord(nodes.ptr[key].a)} else {key}
+    if not pop_stable(sweep_local(root)) or not fact_reflexive_key(ntype(key)) {return false}
+    let body=MapWord(fns.ptr[fact_owner].body)
+    if nodes.ptr[body].kind not=? 'block' {return false}
+    let init=dict<int64 int64>()
+    let work=[body]
+    let fuel:MapWord=1024
+    loop work.length >? 0 {
+        let e=work.pop()
+        if e <=? 0 {continue}
+        fuel -= 1
+        if fuel <? 0 {return false}
+        let k=nodes.ptr[e].kind
+        if k =? 'vardecl' and nodes.ptr[e].sym >? 0 and not has_flag(e NF_GLOBAL) {init[MapWord(nodes.ptr[e].sym)]=MapWord(nodes.ptr[e].b)}
+        let mask=isolation_children(k)
+        if mask <? 0 {return false}
+        if mask & 1 not=? 0 {work.push(MapWord(nodes.ptr[e].a))}
+        if mask & 2 not=? 0 {work.push(MapWord(nodes.ptr[e].b))}
+        if mask & 4 not=? 0 {work.push(MapWord(nodes.ptr[e].c))}
+        if mask & 16 not=? 0 {loop i in [0..nkids(e)) {work.push(kid(e i))}}
+    }
+    let source=key
+    if nodes.ptr[source].kind =? 'ident' {source=init.get(sweep_local(source)) ?? 0}
+    let field:MapWord=-1
+    if nodes.ptr[source].kind =? 'field' {
+        field=MapWord(nodes.ptr[source].aux)
+        let l=sweep_local(MapWord(nodes.ptr[source].a))
+        if field <? 0 or not pop_stable(l) {return false}
+        source=init.get(l) ?? 0
+    }
+    if fact_heap_call(source) not=? 2 {return false}
+    let q=sweep_local(kid(source 0))
+    if not fact_arena_private_local(q nodes.ptr[n].pos) or MapWord(locals.ptr[q].flags) & LF_CAPTURE not=? 0 {return false}
+    let empty=init.get(q) ?? 0
+    if nodes.ptr[empty].kind not=? 'call' or nodes.ptr[empty].aux not=? 2 or not fact_heap_type(ntype(empty)) or nkids(empty) not=? 2 or kid(empty 0) not=? 0 or kid(empty 1) not=? 0 {return false}
+    # Both collection declarations must dominate all uses and cannot
+    # run again in a loop. A literal can seed a stable initial key.
+    let declared=false
+    let table=false
+    let seed:MapWord=0
+    loop i in [0..nkids(body)) {
+        let stmt=kid(body i)
+        if nodes.ptr[stmt].kind not=? 'vardecl' or has_flag(stmt NF_GLOBAL) {continue}
+        if nodes.ptr[stmt].sym =? q {declared=true}
+        if nodes.ptr[stmt].sym =? d {
+            let m=MapWord(nodes.ptr[stmt].b)
+            if nodes.ptr[m].kind not=? 'map_lit' {return false}
+            table=true
+            if nkids(m) =? 1 and nodes.ptr[kid(m 0)].kind =? 'pair' {seed=sweep_local(MapWord(nodes.ptr[kid(m 0)].a))}
+        }
+    }
+    declared and table and pop_preserves(body FactPopKeys(q d field seed))
+}
+fact_pop_key=(n:MapWord):>bool=>{
+    if fact_owner <=? 0 or fact_summary_owner not=? 0 or fact_map_call(n) not=? 2 {return false}
+    let known=fact_pop_proofs.get(n)
+    if known not=? none {return known}
+    let ok=pop_prove(n)
+    fact_pop_proofs[n]=ok
+    ok
+}
 fact_map_check=(n:MapWord @s:FactState values:array<int64>):>void=>$unsafe {
     if fact_speculating not=? 0 or not (fact_policy =? 'RequireStatic' or fact_query) {return}
     # (a totaldict has every key its type admits)
@@ -1032,7 +1176,7 @@ fact_map_check=(n:MapWord @s:FactState values:array<int64>):>void=>$unsafe {
     }
     let receiver=fact_map_receiver(@s n values[0])
     let member=fact_map_member(@s n receiver values[1])
-    let proven=fact_truth(s member) =? 1 or fact_map_member_elsewhere(n @s receiver values[1])
+    let proven=fact_truth(s member) =? 1 or fact_map_member_elsewhere(n @s receiver values[1]) or fact_pop_key(n)
     if fact_probe_on {
         fact_probe_record(n proven)
         return
