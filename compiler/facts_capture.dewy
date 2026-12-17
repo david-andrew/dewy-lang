@@ -1305,6 +1305,19 @@ fc_selected_affix=(n:CaptureWord @s:FactState yes:FactState no:FactState selecte
         fact_difference(@s selected length max(CaptureWord(y.hi) - a.lo CaptureWord(z.hi) - b.lo) n)
     }
 }
+fc_optional_length=(@s:FactState joined:CaptureWord arm:FactState result:CaptureWord):>void=>{
+    if joined <=? 0 or result <=? 0 or s.projections.length + 2 >? FACT_CAP {return}
+    let p=fact_projection_find(arm result (-4) false)
+    if p <? 0 {return}
+    let i=fact_projection_find(arm arm.projections[p].value (-1) false)
+    if i <? 0 {return}
+    let b=fact_bound(arm arm.projections[i].value)
+    if b.wide {return}
+    let payload=fact_new(@s FactBound() FactTerm(type=T_STR))
+    if payload <=? 0 {return}
+    fact_add_projection(@s FactProjection(joined (-4) false payload))
+    fact_add_projection(@s FactProjection(payload (-1) false fact_new(@s b FactTerm(type=T_INT))))
+}
 fc_if=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
     # During loop speculation (outside summaries/ownership/proofs), an arm that
     # unconditionally returns (or breaks when exits are ignored) cannot reach the
@@ -1576,7 +1589,8 @@ fc_if=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
     }
     let rt_h=if hull not=? 0 {representation_type(hull)} else {0}
     let flags=fact_call_facts_on and fact_summary_owner >? 0 and fact_summary_field =? 0 and fact_summary_record_type(fact_type(ntype(n))) >? 0
-    let need_arm_states=flags or fact_guard_sized(hull) or (rt_h not=? 0 and is_nd(rt_h)) or (hull not=? 0 and tkind(fact_type(hull)) =? 'struct_') or ref_rational_on() or node_aux2(nodes.ptr[n].op_ext) =? int32(-8)
+    let optional_text=rt_h >? 0 and tkind(rt_h) =? 'opt' and fact_type(telem(rt_h)) =? T_STR
+    let need_arm_states=flags or optional_text or fact_guard_sized(hull) or (rt_h not=? 0 and is_nd(rt_h)) or (hull not=? 0 and tkind(fact_type(hull)) =? 'struct_') or ref_rational_on() or node_aux2(nodes.ptr[n].op_ext) =? int32(-8)
     if not need_arm_states {
         fact_join_into(@s @no_s n)
         return fact_new(@s result FactTerm(type=hull))
@@ -1584,6 +1598,14 @@ fc_if=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
     let joined_s=fact_join_ref(@s @no_s n)
     let joined=fact_new(@joined_s result FactTerm(type=hull))
     fact_join_length(@joined_s joined s y no_s z n)
+    # A literal none cannot supply the payload of an optional text.
+    # Keep the other arm's evaluated length on the fresh payload only.
+    # A write replaces the optional identity. Two live values still need
+    # their own join. O(1) indexed lookups per demanded conditional.
+    if optional_text {
+        if s.live and fc_none_arm(CaptureWord(nodes.ptr[n].c)) {fc_optional_length(@joined_s joined s y)}
+        else if no_s.live and fc_none_arm(CaptureWord(nodes.ptr[n].b)) {fc_optional_length(@joined_s joined no_s z)}
+    }
     if flags {fc_record_flags(n joined @joined_s s y no_s z)}
     if ref_rational_on() {fact_rational_join(@joined_s joined @s y @no_s z)}
     # (`x.f(…)` with x possibly a failure, error_ops forward_call: the failure passes on unchanged,
@@ -2517,6 +2539,11 @@ fc_conv=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
     # value and provenance; unsigned coordinates still need decoding below.
     if nodes.ptr[n].aux =? int32(int64(CV.int_)) and ntype(n) =? T_MATH_INT and ntype(CaptureWord(nodes.ptr[n].a)) =? T_INT {return a}
     if nodes.ptr[n].aux =? int32(int64(CV.opt)) {
+        # wrap_conv moves the parser-guarded grapheme read under this
+        # injection. Its identity is still on the original outer node.
+        if a >? 0 and fact_grapheme_steps.length >? 0 and fact_grapheme_steps.has(n) and fact_library_call(CaptureWord(nodes.ptr[n].a) "__dewy_grapheme_value") and s.projections.length <? FACT_CAP and fact_projection_find(s a (-1) false) <? 0 {
+            fact_add_projection(@s FactProjection(a (-1) false fact_constant(@s 1)))
+        }
         if ownership_decls.length not=? 0 {a=fact_owner_value(CaptureWord(nodes.ptr[n].a) a @s)}
         let value=fact_new(@s FactBound() FactTerm(type=ntype(n)))
         if CaptureWord(s.projections.length) + 2 <? FACT_CAP {
