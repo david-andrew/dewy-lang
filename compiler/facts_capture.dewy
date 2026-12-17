@@ -46,7 +46,7 @@ from p"fact_result_ranges.dewy" import (fact_result_range)
 from p"fact_pure_memo.dewy" import (fact_pure_call_key fact_pure_class fact_pure_scalar fact_pure_find fact_pure_join fact_pure_keep fact_pure_key fact_pure_table)
 from p"facts_lifecycle.dewy" import (fact_owner_value fact_parallel_count_check fact_parallel_range_call fact_refinements_unreachable fact_scope_exit)
 from p"facts_loops.dewy" import (fact_entails FACT_GENERATOR_ELEMENT fact_array_contracts fact_array_element fact_generator_call fact_loop_body fact_loop_bound_demands fact_loop_bound_entry fact_loop_bounds fact_loop_prepare fact_while)
-from p"facts_maps.dewy" import (fact_sweep_bound fact_arena_active fact_arena_apply_array_read fact_arena_apply_map_read fact_arena_assume fact_arena_close fact_arena_has_live fact_arena_is_arena fact_arena_open fact_arena_record_array_store fact_arena_record_push fact_arena_round_reset fact_arena_verify_round fact_key_push_assume fact_key_push_close fact_key_push_frames fact_key_push_open fact_key_push_record fact_key_push_round_reset fact_key_push_verify_while fact_map_val_close fact_map_val_open fact_map_val_round_reset fact_map_builtin_key fact_ensured_close fact_keys_copy fact_keys_element fact_map_bounded fact_map_bounded_call fact_map_call fact_map_check fact_map_clear fact_map_clear_call fact_map_entry fact_map_insert_call fact_map_reserve_call fact_map_key fact_literal_coverage fact_map_total fact_map_literal fact_parent_literal fact_map_member fact_map_of fact_map_optional fact_map_position fact_map_receiver fact_map_snapshot fact_map_snapshot_call fact_map_store fact_map_store_call fact_map_value_refined fact_reflexive_key fact_snapshot_length)
+from p"facts_maps.dewy" import (fact_stable_key fact_stable_field fact_sweep_bound fact_arena_active fact_arena_apply_array_read fact_arena_apply_map_read fact_arena_assume fact_arena_close fact_arena_has_live fact_arena_is_arena fact_arena_open fact_arena_record_array_store fact_arena_record_push fact_arena_round_reset fact_arena_verify_round fact_key_push_assume fact_key_push_close fact_key_push_frames fact_key_push_open fact_key_push_record fact_key_push_round_reset fact_key_push_verify_while fact_map_val_close fact_map_val_open fact_map_val_round_reset fact_map_builtin_key fact_ensured_close fact_keys_copy fact_keys_element fact_map_bounded fact_map_bounded_call fact_map_call fact_map_check fact_map_clear fact_map_clear_call fact_map_entry fact_map_insert_call fact_map_reserve_call fact_map_key fact_literal_coverage fact_map_total fact_map_literal fact_parent_literal fact_map_member fact_map_of fact_map_optional fact_map_position fact_map_receiver fact_map_snapshot fact_map_snapshot_call fact_map_store fact_map_store_call fact_map_value_refined fact_reflexive_key fact_snapshot_length)
 from p"facts_members.dewy" import (fact_member_block fact_member_literal)
 from p"facts_numeric.dewy" import (fact_abs fact_abs_call fact_bit_count fact_bit_count_call fact_bitwise fact_clamp fact_clamp_call fact_divisor fact_extremum fact_extremum_call fact_floor fact_floor_unsigned fact_mod_call fact_power_call fact_power_check fact_rational_arith fact_rational_arith_result fact_rational_constructor fact_rational_divmod fact_rational_made fact_rational_promotion fact_rational_zero_test fact_shift_obliged)
 from p"facts_pools.dewy" import (fact_pool_call fact_pool_capture)
@@ -4387,6 +4387,7 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         if result_active {result_publish(f result values @s)}
         let contracted=tkind(prune(CaptureWord(fns.ptr[f].ret))) =? 'refined'
         if lib_sp {contracted=fc_call_lib_post(n @s result @entry contracted)}
+        if not lib_sp and result >? 0 and nv =? 2 and ntype(n) =? T_STR and fact_speculating =? 0 and (fact_policy =? 'RequireStatic' or fact_query or fact_probe_on) {fc_reason_members(n f result @s)}
         let guarded=fact_call_facts_on and not contracted and not lib_sp and not fact_fn_in_lib(f) and fact_guard_callee(f)
         let sidx=if contracted {0} else {fact_summary_idx(f)}
         if guarded {fact_guard_apply(n f entry values @s)}
@@ -5104,5 +5105,121 @@ fc_ascii_elements=(src:CaptureWord @s:FactState):>void=>$unsafe {
     let i=fact_binding(s fact_place(src))
     if i >=? 0 and s.bindings[i].value >? 0 and s.projections.length <? FACT_CAP {
         fact_add_projection(@s FactProjection(s.bindings[i].value FACT_ELEMENT_ASCII false fact_constant(@s 1)))
+    }
+}
+
+# Summarize an empty string result only when every earlier exit is
+# nonempty. The success path may read locals and their fields, compare
+# primitive values and probe a dictionary with a built-in string key.
+# Exclude writes, loans, callbacks, cleanup and other control flow.
+# At most 128 expression nodes and 24 statements per demanded call.
+fc_reason_read=(n:CaptureWord @budget:CaptureWord terminal:bool=false):>bool=>$unsafe {
+    if n <=? 0 or budget <=? 0 {return false}
+    budget -= 1
+    let a=CaptureWord(nodes.ptr[n].a)
+    let b=CaptureWord(nodes.ptr[n].b)
+    match nodes.ptr[n].kind {
+        <'ident'> => fc_order_local(n) >? 0
+        <'none_lit'|'int_lit'|'bool_lit'> => true
+        <'str_lit'> => fc_text_literal(n) >=? 0
+        <'field'|'not_'> => fc_reason_read(a @budget terminal)
+        <'binary'> => {
+            let mode=CaptureWord(nodes.ptr[n].aux)
+            # A terminal arm cannot reach success. Its equality may also
+            # compare whole records, provided neither operand can exit.
+            (mode =? 0 or mode =? 2 or mode =? 6 or (terminal and mode =? 1)) and fc_reason_read(a @budget terminal) and fc_reason_read(b @budget terminal)
+        }
+        <'call'> => {
+            if fact_empty_array_call(n) and ntype(kid(n 0)) =? T_STR {return fc_reason_read(kid(n 0) @budget)}
+            let kind=fact_map_call(n)
+            (kind =? 1 or kind =? 6 and fact_map_optional(n)) and ntype(kid(n 1)) =? T_STR and fc_reason_read(kid(n 0) @budget) and fc_reason_read(kid(n 1) @budget)
+        }
+        _ => false
+    }
+}
+fc_reason_exit=(block:CaptureWord @budget:CaptureWord):>bool=>$unsafe {
+    if block <=? 0 or nodes.ptr[block].kind not=? 'block' or nkids(block) =? 0 or nkids(block) >? 8 {return false}
+    loop j in [0..nkids(block) - 1) {
+        let c=kid(block j)
+        if nodes.ptr[c].kind not=? 'if_' or nodes.ptr[c].c not=? 0 or not fc_reason_read(CaptureWord(nodes.ptr[c].a) @budget true) or not fc_reason_exit(CaptureWord(nodes.ptr[c].b) @budget) {return false}
+    }
+    let ret=kid(block nkids(block) - 1)
+    if nodes.ptr[ret].kind not=? 'return_' {return false}
+    let text=fc_text_literal(CaptureWord(nodes.ptr[ret].a))
+    text >=? 0 and name_of(text) not=? ""
+}
+fc_reason_probes=(f:CaptureWord @probes:array<int64>):>bool=>$unsafe {
+    let body=CaptureWord(fns.ptr[f].body)
+    if body <=? 0 or nodes.ptr[body].kind not=? 'block' or nkids(body) <? 2 or nkids(body) >? 24 {return false}
+    let last=kid(body nkids(body) - 1)
+    if nodes.ptr[last].kind not=? 'exprstmt' and nodes.ptr[last].kind not=? 'return_' {return false}
+    let text=fc_text_literal(CaptureWord(nodes.ptr[last].a))
+    if text <? 0 or name_of(text) not=? "" {return false}
+    let receiver=CaptureWord(fns.ptr[f].params[0])
+    let param=CaptureWord(fns.ptr[f].params[1])
+    if (CaptureWord(locals.ptr[receiver].flags) | CaptureWord(locals.ptr[param].flags)) & LF_MUTPARAM not=? 0 {return false}
+    let copy:CaptureWord=0
+    let budget:CaptureWord=128
+    loop j in [0..nkids(body) - 1) {
+        let st=kid(body j)
+        let probe:CaptureWord=0
+        if nodes.ptr[st].kind =? 'if_' {
+            let cond=CaptureWord(nodes.ptr[st].a)
+            if nodes.ptr[st].c not=? 0 or not fc_reason_read(cond @budget) or not fc_reason_exit(CaptureWord(nodes.ptr[st].b) @budget) {return false}
+            if nodes.ptr[cond].kind not=? 'not_' {continue}
+            probe=CaptureWord(nodes.ptr[cond].a)
+            if fact_map_call(probe) not=? 1 {continue}
+        } else if nodes.ptr[st].kind =? 'vardecl' and nkids(st) =? 0 and not has_flag(st NF_GLOBAL) {
+            let init=CaptureWord(nodes.ptr[st].b)
+            if nodes.ptr[init].kind not=? 'coalesce' {
+                if not fc_reason_read(init @budget) {return false}
+                if fc_order_local(init) =? param {copy=CaptureWord(nodes.ptr[st].sym)}
+                continue
+            }
+            let fail=CaptureWord(nodes.ptr[init].b)
+            if nodes.ptr[fail].kind =? 'conv' {fail=CaptureWord(nodes.ptr[fail].a)}
+            probe=CaptureWord(nodes.ptr[init].a)
+            if fact_map_call(probe) not=? 6 or not fc_reason_read(probe @budget) or not fc_reason_exit(fail @budget) {return false}
+        } else {return false}
+        let map=kid(probe 0)
+        let key=kid(probe 1)
+        if nodes.ptr[map].kind not=? 'field' or fc_order_local(CaptureWord(nodes.ptr[map].a)) not=? receiver or not is_map_type(ntype(map)) {continue}
+        if nodes.ptr[key].kind =? 'field' {key=CaptureWord(nodes.ptr[key].a)}
+        let k=fc_order_local(key)
+        if k >? 0 and (k =? param or k =? copy) {probes.push(probe)}
+    }
+    probes.length >? 0
+}
+# Bind each probe to the caller's immutable receiver and key IDs,
+# including the same stable field selector used by ordinary map reads.
+# A sliced-out bare local can be read at exit: the verified function
+# and all actuals are read-only. No re-evaluation of expressions.
+fc_reason_members=(n:CaptureWord f:CaptureWord result:CaptureWord @s:FactState):>void=>$unsafe {
+    if nkids(n) not=? 2 or fns.ptr[f].state not=? 2 or fns.ptr[f].params.length not=? 2 or fns.ptr[f].has_env or fact_fn_in_lib(f) {return}
+    let obj=kid(n 0)
+    let arg=kid(n 1)
+    let ol=fc_order_local(obj)
+    let al=fc_order_local(arg)
+    if ol <=? 0 or al <=? 0 or tkind(ntype(obj)) not=? 'struct_' {return}
+    if (CaptureWord(locals.ptr[ol].flags) | CaptureWord(locals.ptr[al].flags)) & (LF_ALIAS | LF_ELEMALIAS | LF_SOAELEM | LF_EXPOSED) not=? 0 {return}
+    let probes:array<int64>=[]
+    if not fc_reason_probes(f @probes) or s.conditional.length + probes.length >? 32 or s.projections.length + 3 * probes.length + 1 >=? FACT_CAP {return}
+    let owner=fact_read(@s obj)
+    let value=fact_read(@s arg)
+    let length=fact_project(@s result (-1) false T_INT)
+    if owner <=? 0 or value <=? 0 or length <=? 0 {return}
+    loop probe in probes {
+        let field=kid(probe 0)
+        let map=fact_project(@s owner CaptureWord(nodes.ptr[field].name) false ntype(field))
+        let k=kid(probe 1)
+        let key:CaptureWord=0
+        if nodes.ptr[k].kind =? 'field' {
+            let name=CaptureWord(nodes.ptr[k].name)
+            let stable=fact_stable_field(fact_stable_key(arg) name)
+            key=if stable >? 0 {fact_constant(@s stable)} else {fact_project(@s value name false T_STR)}
+        } else {key=fact_map_key(@s arg value)}
+        if map <=? 0 or key <=? 0 {continue}
+        let member=fact_project(@s map key true T_BOOL)
+        if member >? 0 {fact_implication(@s ['eq' 0 length 1 0] ['eq' 0 member 1 1])}
     }
 }

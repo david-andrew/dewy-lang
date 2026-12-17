@@ -1,0 +1,65 @@
+# Closed ledger in integer minor units. The journal is the authority.
+Transfer:type = [
+    id:string
+    debit:string
+    credit:string
+    amount:int
+]
+Entry:type = [seq:int command:Transfer]
+Book:type = [
+    balances:dict<string int>
+    seen:dict<string Transfer> = []
+    version:int = 0
+
+    total = () => {
+        let sum = 0
+        loop amount in balances.values { sum += amount }
+        sum
+    }
+
+    check = (t:Transfer) => {
+        let prior = seen.get(t.id)
+        if prior not=? none {
+            if prior =? t return "duplicate"
+            return "conflicting id"
+        }
+        if t.amount <=? 0 return "bad amount"
+        if t.id.is_empty return "missing id"
+        if t.credit =? t.debit return "same account"
+        if t.credit not in? balances return "unknown credit"
+        let have = balances.get(t.debit) ?? return "unknown debit"
+        if have <? t.amount return "insufficient"
+        ""
+    }
+
+    apply = (e:Entry) => {
+        if e.seq not=? version+1 return false
+        let t = e.command
+        if not check(t).is_empty return false
+        balances[t.debit] -= t.amount
+        balances[t.credit] += t.amount
+        seen[t.id] = t
+        version = e.seq
+        true
+    }
+    reason = (key:string) => {
+        if key not in? balances return "missing"
+        ""
+    }
+    deposit = (key:string) => {
+        let status = reason(key)
+        if not status.is_empty return
+        balances[key] += 1
+    }
+]
+let book = Book[["A" -> 100 "B" -> 0]]
+book.deposit("A")
+book.deposit("C")
+printl(book.apply(Entry[1 Transfer["t" "A" "B" 35]]))
+printl(book.apply(Entry[2 Transfer["u" "B" "C" 2]]))
+printl(book.apply(Entry[2 Transfer["v" "C" "B" 2]]))
+printl(book.apply(Entry[2 Transfer["w" "B" "A" 55]]))
+printl(book.apply(Entry[2 Transfer["t" "A" "B" 35]]))
+printl(book.balances.get("A") ?? 0)
+printl(book.balances.get("B") ?? 0)
+printl(book.total())
