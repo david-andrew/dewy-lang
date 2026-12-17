@@ -26,7 +26,7 @@ from p"exact_fact_transfer.dewy" import (FACT_WIDENED_SUM exact_fact_signed exac
 from p"expr.jo" import (CV IN rational_constants)
 from p"facts_rational.dewy" import (fact_rational_compare fact_rational_join)
 from p"refine_rational.dewy" import (ref_rational_on)
-from p"facts.jo" import (FACT_BYTE_VIEW fact_summary_assumed FactFieldSummary fact_requests fact_rest_elements FACT_PARITY FACT_ELEMENT_VALUE FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_TOTAL FACT_ACTIVE FACT_ASCII_TEXT FACT_CAP FACT_ELEMENT_AT_MOST FACT_ELEMENT_COPY FACT_ELEMENT_LENGTH FACT_ELEMENT_LENGTH_AT_MOST FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_SUPERSET FACT_KEYS_SOURCE FACT_KEY_SOURCE FACT_LENGTHS_SOURCE FACT_MAP_POSITIONS FACT_MEMBER FACT_PREP_CAPTURE FACT_PREP_INDEXED FACT_PREP_MAPPED FACT_SELF_INDEX FACT_SIB_BOUND FACT_GUARD_TEXT FACT_TEXT_ID FACT_VALUE FactLoop FactLoan FactPaths FactProjection FactRoute FactState FactSummary fact_comprehension_sources fact_comprehensions fact_constructor_actuals fact_constructor_budget fact_constructor_calls fact_covered fact_divisors fact_either_wanted fact_equal_arrays fact_fork_entries fact_fork_nodes fact_hull_owner fact_loans fact_loop_exhausted fact_loop_steps fact_loops fact_member_shared fact_member_template fact_name_rational_lt fact_name_vals fact_owner fact_pending fact_pending_defers fact_policy fact_probe_on fact_push_frames fact_query fact_route_call fact_route_reuse fact_route_selectors fact_saving fact_selector_sources fact_shared_literals fact_slice fact_speculating fact_step_limit fact_sum_operand fact_summary_field fact_summary_owner fact_terms fact_validated FACT_ELEMENT_ASCII FACT_TRIMMED)
+from p"facts.jo" import (FACT_ELEMENT_LENGTH_AT_LEAST FACT_BYTE_VIEW fact_summary_assumed FactFieldSummary fact_requests fact_rest_elements FACT_PARITY FACT_ELEMENT_VALUE FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_TOTAL FACT_ACTIVE FACT_ASCII_TEXT FACT_CAP FACT_ELEMENT_AT_MOST FACT_ELEMENT_COPY FACT_ELEMENT_LENGTH FACT_ELEMENT_LENGTH_AT_MOST FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_SUPERSET FACT_KEYS_SOURCE FACT_KEY_SOURCE FACT_LENGTHS_SOURCE FACT_MAP_POSITIONS FACT_MEMBER FACT_PREP_CAPTURE FACT_PREP_INDEXED FACT_PREP_MAPPED FACT_SELF_INDEX FACT_SIB_BOUND FACT_GUARD_TEXT FACT_TEXT_ID FACT_VALUE FactLoop FactLoan FactPaths FactProjection FactRoute FactState FactSummary fact_comprehension_sources fact_comprehensions fact_constructor_actuals fact_constructor_budget fact_constructor_calls fact_covered fact_divisors fact_either_wanted fact_equal_arrays fact_fork_entries fact_fork_nodes fact_hull_owner fact_loans fact_loop_exhausted fact_loop_steps fact_loops fact_member_shared fact_member_template fact_name_rational_lt fact_name_vals fact_owner fact_pending fact_pending_defers fact_policy fact_probe_on fact_push_frames fact_query fact_route_call fact_route_reuse fact_route_selectors fact_saving fact_selector_sources fact_shared_literals fact_slice fact_speculating fact_step_limit fact_sum_operand fact_summary_field fact_summary_owner fact_terms fact_validated FACT_ELEMENT_ASCII FACT_TRIMMED)
 from p"facts_slice_builder.dewy" import (fact_comparison)
 from p"facts_arith.dewy" import (fact_arithmetic fact_fresh fact_preread fact_selected fact_selected_rows fact_sum_source fact_u64_capped fact_u64_valued fact_unknown)
 from p"facts_arrays.dewy" import (fact_array_call fact_array_call_check fact_array_get fact_array_get_call fact_single_bcast_call fact_slice_elements)
@@ -2269,6 +2269,7 @@ fc_loop=(n:CaptureWord @s:FactState):>int64=>$unsafe {
                 fact_bind(@s place fact_new(@s range FactTerm('kw_loop' count domain n CaptureWord(locals.ptr[sample].type))))
             }
         }
+        if fact_speculating =? 0 and not fact_loop_exhausted and tkind(ntype(CaptureWord(nodes.ptr[n].a))) =? 'array' and tkind(telem(ntype(CaptureWord(nodes.ptr[n].a)))) =? 'array' {fc_min_width(n base @s)}
         fact_ensured_close(n base @edges.back @s)
         fact_validated_close(n base @edges.back @s)
         if fact_slice.text_find {fc_ascii_bytes(n base @edges.back @s)}
@@ -5290,4 +5291,39 @@ fact_open_range_help_text=(t:CaptureWord first:string second:string dir:CaptureW
     if first =? "" {return "help: end it at `{last}`, where it would run off the type: `..{last}`"}
     let head=if second not=? "" {"{first},{second}"} else {first}
     "help: end it at `{last}`, where it would run off the type: `[{head}..{last}]`"
+}
+
+# One assignment per row, with no other effect or exit. The accumulator
+# can only decrease and is at most each visited length, regardless of
+# its seed. Bind the exit value to the snapshot, including up to eight
+# earlier reads known to denote real rows (typically the seed).
+fc_min_width=(n:CaptureWord base:CaptureWord @s:FactState):>void=>$unsafe {
+    let block=CaptureWord(nodes.ptr[n].b)
+    if nodes.ptr[block].kind not=? 'block' or nkids(block) not=? 1 or s.projections.length >=? FACT_CAP {return}
+    let st=kid(block 0)
+    if nodes.ptr[st].kind not=? 'assign' or node_op(nodes.ptr[st].op_ext) not=? 47 {return}
+    let target=CaptureWord(nodes.ptr[st].a)
+    let l=fc_order_local(target)
+    let call=CaptureWord(nodes.ptr[st].b)
+    if not fc_scan_private(l) or ntype(target) not=? T_INT or nodes.ptr[call].kind not=? 'call' or nkids(call) not=? 2 or not fact_prelude_call(call "min") {return}
+    let j=if fc_order_local(kid(call 0)) =? l {1} else if fc_order_local(kid(call 1)) =? l {0} else {return}
+    let length=kid(call j)
+    if nodes.ptr[length].kind not=? 'intrinsic' or nodes.ptr[length].aux not=? int32(int64(IN.len)) or nkids(length) not=? 1 or nodes.ptr[n].sym <=? 0 or fc_order_local(kid(length 0)) not=? nodes.ptr[n].sym {return}
+    let v=fact_read(@s target)
+    if v >? 0 and fact_slot(s base) >=? 0 {
+        fact_hull_owner=fact_owner
+        fact_add_projection(@s FactProjection(base FACT_ELEMENT_LENGTH_AT_LEAST false v))
+        let count=fact_project(@s base (-1) false T_INT)
+        let pi=fact_projection_first(s base)
+        loop j in [0..8) {
+            if pi <? 0 {break}
+            let row=s.projections[pi]
+            pi=fact_projection_after(s pi)
+            if not row.element or row.selector <=? 0 {continue}
+            let b=fact_bound(s row.selector)
+            if b.wide or b.lo <? 0 or fact_compare(s 'lt' row.selector count) not=? 1 {continue}
+            let len=fact_project(@s row.value (-1) false T_INT)
+            fact_difference(@s v len 0 n)
+        }
+    }
 }

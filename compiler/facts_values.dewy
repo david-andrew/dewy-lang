@@ -4,7 +4,7 @@ from p"expression_types.dewy" import (ntype)
 from p"ast.jo" import (NF_U64 has_flag nodes)
 from p"exact_marks.dewy" import (exact_has_node)
 from p"exact_check_hooks.dewy" import (exact_representation)
-from p"facts.jo" import (FACT_CAP FactProjection FactState fact_query FACT_ASCII_TEXT FACT_ELEMENT_ASCII FACT_ELEMENT_AT_MOST FACT_ELEMENT_COPY FACT_ELEMENT_GROUPS FACT_ELEMENT_MATCH_VIEW FACT_TEXT_ID FACT_ELEMENT_VALUE FACT_ELEMENT_BELOW FACT_SELF_INDEX FACT_ROW_SOURCE FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_LENGTH FACT_ELEMENT_LENGTH_AT_MOST fact_terms fact_hull_owner fact_owner fact_constructor_actuals)
+from p"facts.jo" import (FACT_ELEMENT_AT_LEAST FACT_ELEMENT_LENGTH_AT_LEAST FACT_CAP FactProjection FactState fact_query FACT_ASCII_TEXT FACT_ELEMENT_ASCII FACT_ELEMENT_AT_MOST FACT_ELEMENT_COPY FACT_ELEMENT_GROUPS FACT_ELEMENT_MATCH_VIEW FACT_TEXT_ID FACT_ELEMENT_VALUE FACT_ELEMENT_BELOW FACT_SELF_INDEX FACT_ROW_SOURCE FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_LENGTH FACT_ELEMENT_LENGTH_AT_MOST fact_terms fact_hull_owner fact_owner fact_constructor_actuals)
 from p"facts_text.dewy" import (fact_match_bounds)
 from p"facts_capture.dewy" import (fact_capture)
 from p"facts_arith.dewy" import (fact_fresh_type fact_unknown fact_fresh)
@@ -229,6 +229,8 @@ fact_project=(@s:FactState base:ValueBuildWord selector:ValueBuildWord element:b
                     let len_v=fact_project(@s base (-1) false T_INT)
                     fact_difference(@s v len_v (-1) 0)
                 }
+                let floor=fact_projection_find_ref(@s base FACT_ELEMENT_AT_LEAST false)
+                if floor >=? 0 {fact_difference(@s s.projections.ptr[floor].value v 0 0)}
                 let at_most:ValueBuildWord=fact_projection_find_ref(@s base FACT_ELEMENT_AT_MOST false)
                 if at_most >=? 0 {
                     let pi:ValueBuildWord=fact_projection_first_ref(@s base)
@@ -292,7 +294,8 @@ fact_project=(@s:FactState base:ValueBuildWord selector:ValueBuildWord element:b
             }
             if fact_hull_owner =? fact_owner {
                 let len_max:ValueBuildWord=fact_projection_find_ref(@s base FACT_ELEMENT_LENGTH_AT_MOST false)
-                if len_max >=? 0 {
+                let width=fact_projection_find_ref(@s base FACT_ELEMENT_LENGTH_AT_LEAST false)
+                if len_max >=? 0 or width >=? 0 {
                     let li:ValueBuildWord=fact_projection_find_ref(@s v (-1) false)
                     let lv:ValueBuildWord=0
                     if li >=? 0 {lv=s.projections.ptr[li].value}
@@ -300,7 +303,8 @@ fact_project=(@s:FactState base:ValueBuildWord selector:ValueBuildWord element:b
                         lv=fact_new(@s FactBound(0 fact_length_max()) FactTerm(type=T_INT))
                         fact_add_projection_new(@s FactProjection(v (-1) false lv))
                     }
-                    if lv >? 0 {
+                    if width >=? 0 and lv >? 0 {fact_difference(@s s.projections.ptr[width].value lv 0 0)}
+                    if len_max >=? 0 and lv >? 0 {
                         let pi:ValueBuildWord=fact_projection_first_ref(@s base)
                         let applied:ValueBuildWord=0
                         loop pi >=? 0 and applied <? 4 {

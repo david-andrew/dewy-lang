@@ -1558,6 +1558,7 @@ fact_compare=(s:FactState op0:Tok a0:CompareWord b0:CompareWord twins:bool=true)
     let tb_op=ft[b].op
     if op =? 'lt' or op =? 'le' {
         let lim:CompareWord=if op =? 'lt' {-1} else {0}
+        if ta_op =? 'minus' and fact_translated_below(s a b lim) {return 1}
         if tb_op =? 'plus' and fact_sum_above_operand(s a b op =? 'lt') {return 1}
         if ta_op =? 'plus' {
             if fact_sum_compare(s a b lim) {return 1}
@@ -2467,4 +2468,24 @@ fact_add_fits=(a:CompareWord b:CompareWord):>bool=>{
     if b >? 0 {return a <=? CompareWord(FACT_MAX) - b}
     if b <? 0 {return a >=? CompareWord(FACT_MIN) - b}
     true
+}
+
+# For mathematical differences with the same captured offset, x < y
+# implies x-k < y-k. An array length can also dominate y-k (a clamped
+# count). Consult only the target and up to eight incoming rows, on a
+# comparison the ordinary interval and difference queries couldn't prove.
+fact_translated_below=(s:FactState a:CompareWord b:CompareWord limit:CompareWord):>bool=>{
+    let x=fact_terms[a]
+    if x.type not=? T_MATH_INT or x.a <=? 0 or x.b <=? 0 {return false}
+    let v=b
+    let ri=fact_difference_head(s b 0)
+    loop i in [0..9) {
+        let y=fact_terms[v]
+        if y.op =? 'minus' and y.type =? T_MATH_INT and y.b =? x.b and y.a >? 0 and fact_distance(s x.a y.a limit) {return true}
+        if ri <? 0 {break}
+        let row=s.differences[ri]
+        ri=fact_difference_next(s ri 0)
+        v=if row.limit <=? 0 and row.a >? 0 {row.a} else {b}
+    }
+    false
 }
