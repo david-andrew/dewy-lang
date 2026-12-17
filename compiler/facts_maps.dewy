@@ -19,7 +19,7 @@ from p"facts_lifecycle.dewy" import fo_fn_has_alias
 from p"facts_library.dewy" import (fact_heap_call fact_heap_type fact_library_call)
 from p"facts_arith.dewy" import (fact_arithmetic fact_fresh)
 from p"facts_forgets.dewy" import (fact_dewy_local fact_forget fact_path_call_effects fact_exposed)
-from p"facts_routes.dewy" import (fact_constant_global fact_receiver_route fact_route_last fact_store_route)
+from p"facts_routes.dewy" import (fact_settled_global fact_constant_global fact_receiver_route fact_route_last fact_store_route)
 from p"facts_changes.dewy" import (fact_change_route fact_changes)
 from p"facts_elements.dewy" import (fact_inventory fact_inventory_bound)
 from p"facts_lengths.dewy" import (fact_difference fact_length_max)
@@ -1025,7 +1025,7 @@ fact_map_receiver=(@s:FactState n:MapWord value:MapWord):>MapWord=>{
 }
 # On a missing membership fact only, follow an immutable pop result
 # (or one of its fields) back to a private empty worklist. Every push
-# must carry a stable key inserted into the same dictionary. Reject
+# must carry a stable key inserted into or tested against that dictionary. Reject
 # every other appearance of either collection, so no call, alias or
 # second write can supply an unverified key or remove one. Pops only
 # remove entries and the order of removal does not matter.
@@ -1054,15 +1054,49 @@ pop_key=(e:MapWord field:MapWord):>MapWord=>$unsafe {
     if nodes.ptr[e].kind not=? 'call' or nodes.ptr[e].aux not=? 2 or field >=? nkids(e) {return 0}
     sweep_local(kid(e field))
 }
+# Negative identities are globals that the checker has proved cannot
+# change. Only a positive membership test can guard a push into a stack.
+pop_subject=(e:MapWord):>MapWord=>$unsafe {
+    if nodes.ptr[e].kind =? 'ident' and nodes.ptr[e].aux =? 2 {return -MapWord(nodes.ptr[e].sym)}
+    sweep_local(e)
+}
+pop_matches=(value:MapWord p:FactPopKeys prior:MapWord):>bool=>{
+    let key=pop_key(value p.field)
+    pop_stable(key) and (key =? prior or key =? p.seed)
+}
+# Array records may keep mutable payloads alongside the key. A push
+# into a different field preserves the key, provided neither its index
+# nor its argument can write the stack or remove dictionary entries.
+pop_payload=(receiver:MapWord p:FactPopKeys):>bool=>$unsafe {
+    if p.field <? 0 or nodes.ptr[receiver].kind not=? 'field' or nodes.ptr[receiver].aux <? 0 or nodes.ptr[receiver].aux =? p.field {return false}
+    let item=MapWord(nodes.ptr[receiver].a)
+    if nodes.ptr[item].kind not=? 'index' or nkids(item) >? 1 or sweep_local(MapWord(nodes.ptr[item].a)) not=? p.queue {return false}
+    if nkids(item) =? 1 and not pop_preserves(kid(item 0) p) {return false}
+    pop_preserves(MapWord(nodes.ptr[item].b) p)
+}
 pop_preserves=(n:MapWord p:FactPopKeys prior:MapWord=0):>bool=>$unsafe {
     if n <=? 0 {return true}
     let k=nodes.ptr[n].kind
     if k =? 'ident' {
-        let l=sweep_local(n)
+        let l=pop_subject(n)
+        if l >? 0 and MapWord(locals.ptr[l].flags) & LF_ALIAS not=? 0 {
+            # The compiler may introduce a narrow of a private temporary
+            # for coalescing. A named place loan is not such a temporary.
+            let alias=MapWord(locals.ptr[l].alias)
+            if nodes.ptr[alias].kind not=? 'narrow' {return false}
+            let base=MapWord(nodes.ptr[alias].a)
+            if not pop_stable(sweep_local(base)) or sweep_local(base) =? p.queue or sweep_local(base) =? p.table {return false}
+        }
         return l not=? p.queue and l not=? p.table
     }
+    if k =? 'if_' {
+        let cond=MapWord(nodes.ptr[n].a)
+        let tested:MapWord=0
+        if fact_map_call(cond) =? 1 and pop_subject(kid(cond 0)) =? p.table {tested=sweep_local(kid(cond 1))}
+        return pop_preserves(cond p) and pop_preserves(MapWord(nodes.ptr[n].b) p tested) and pop_preserves(MapWord(nodes.ptr[n].c) p)
+    }
     if k =? 'block' {
-        let previous:MapWord=0
+        let previous:MapWord=prior
         loop i in [0..nkids(n)) {
             let stmt=kid(n i)
             if not pop_preserves(stmt p previous) {return false}
@@ -1073,13 +1107,22 @@ pop_preserves=(n:MapWord p:FactPopKeys prior:MapWord=0):>bool=>$unsafe {
     if k =? 'exprstmt' {return pop_preserves(MapWord(nodes.ptr[n].a) p prior)}
     if k =? 'defer_' or k =? 'lambda' or k =? 'lazy_' or k =? 'partial' or k =? 'addr' or k =? 'for_' and nodes.ptr[n].aux =? 2 {return false}
     let start:MapWord=0
+    if k =? 'intrinsic' and nkids(n) >? 0 {
+        let op=nodes.ptr[n].aux
+        let recv=kid(n 0)
+        if sweep_local(recv) =? p.queue {
+            if op =? int32(int64(IN.push)) and nkids(n) =? 2 {
+                if not pop_matches(kid(n 1) p prior) {return false}
+            } else if op not=? int32(int64(IN.len)) and op not=? int32(int64(IN.live_len)) and op not=? int32(int64(IN.pop)) {return false}
+            start=1
+        } else if op =? int32(int64(IN.push)) and pop_payload(recv p) {start=1}
+    }
     if k =? 'call' and nkids(n) >? 0 {
-        let l=sweep_local(kid(n 0))
+        let l=pop_subject(kid(n 0))
         if l =? p.queue {
             let op=fact_heap_call(n)
             if op =? 1 {
-                let key=pop_key(kid(n 1) p.field)
-                if not pop_stable(key) or key not=? prior and key not=? p.seed {return false}
+                if not pop_matches(kid(n 1) p prior) {return false}
             } else if op not=? 2 and not (nkids(n) =? 1 and nodes.ptr[n].aux =? 0 and checked_call_mutmask(n) =? 0) {return false}
             start=1
         } else if l =? p.table {
@@ -1101,8 +1144,10 @@ pop_preserves=(n:MapWord p:FactPopKeys prior:MapWord=0):>bool=>$unsafe {
     true
 }
 pop_prove=(n:MapWord):>bool=>$unsafe {
-    let d=sweep_local(kid(n 0))
-    if d <=? 0 or not fact_arena_private_local(d nodes.ptr[n].pos) or MapWord(locals.ptr[d].flags) & LF_CAPTURE not=? 0 or fo_fn_has_alias(fact_owner) {return false}
+    let d=pop_subject(kid(n 0))
+    if d <? 0 {
+        if globals.ptr[-d].exposed or not fact_settled_global(-d) {return false}
+    } else if d =? 0 or not fact_arena_private_local(d nodes.ptr[n].pos) or MapWord(locals.ptr[d].flags) & LF_CAPTURE not=? 0 {return false}
     let key=kid(n 1)
     let root=if nodes.ptr[key].kind =? 'field' {MapWord(nodes.ptr[key].a)} else {key}
     if not pop_stable(sweep_local(root)) or not fact_reflexive_key(ntype(key)) {return false}
@@ -1134,15 +1179,18 @@ pop_prove=(n:MapWord):>bool=>$unsafe {
         if field <? 0 or not pop_stable(l) {return false}
         source=init.get(l) ?? 0
     }
-    if fact_heap_call(source) not=? 2 {return false}
+    let heap=fact_heap_call(source) =? 2
+    if not heap and (nodes.ptr[source].kind not=? 'intrinsic' or nodes.ptr[source].aux not=? int32(int64(IN.pop)) or nkids(source) not=? 1) {return false}
     let q=sweep_local(kid(source 0))
     if not fact_arena_private_local(q nodes.ptr[n].pos) or MapWord(locals.ptr[q].flags) & LF_CAPTURE not=? 0 {return false}
     let empty=init.get(q) ?? 0
-    if nodes.ptr[empty].kind not=? 'call' or nodes.ptr[empty].aux not=? 2 or not fact_heap_type(ntype(empty)) or nkids(empty) not=? 2 or kid(empty 0) not=? 0 or kid(empty 1) not=? 0 {return false}
+    if heap {
+        if fo_fn_has_alias(fact_owner) or nodes.ptr[empty].kind not=? 'call' or nodes.ptr[empty].aux not=? 2 or not fact_heap_type(ntype(empty)) or nkids(empty) not=? 2 or kid(empty 0) not=? 0 or kid(empty 1) not=? 0 {return false}
+    } else if nodes.ptr[empty].kind not=? 'array' or nkids(empty) not=? 0 or nodes.ptr[empty].b not=? 0 {return false}
     # Both collection declarations must dominate all uses and cannot
     # run again in a loop. A literal can seed a stable initial key.
     let declared=false
-    let table=false
+    let table=d <? 0
     let seed:MapWord=0
     loop i in [0..nkids(body)) {
         let stmt=kid(body i)
