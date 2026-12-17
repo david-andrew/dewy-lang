@@ -3397,7 +3397,10 @@ the pattern and once per level, `[first ...mid last]`; a bare `...` drops it,
 `as` renames one, with any type on the field's name,
 `[x as px  y:int64 as py] = point`, and takes a field apart,
 `[banana as [carrot durian]] = box`. `=` in a pattern is reserved for defaults.
-`[a b] = [b a]` swaps existing variables. Nested patterns work in declarations
+`[a b] = [b a]` swaps existing variables. When all the targets are local
+`int` variables, a matching array literal gets `int` as its element type.
+For example, in `[a b] = [i total]` an `int64` index `i` leaves `total`
+free to exceed a machine word. Nested patterns work in declarations
 and assignments:
 
 ```dewy
