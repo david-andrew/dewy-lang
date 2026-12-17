@@ -1938,6 +1938,7 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
             if map_vals {fact_map_val_round_reset()}
             if arenas {fact_arena_round_reset()}
             let cm=fact_cond_out(cond @body_s @dummy_s true false true)
+            if nodes.ptr[cond].kind =? 'or_' {fact_positive_pair(cond @body_s)}
             if attempt =? 0 and iteration =? 0 and entry.live and body_s.live and cm.always and nodes.ptr[cond].kind not=? 'bool_lit' {entry_true=true}
             edges=fact_loop_body(n @body_s)
             body_s=FactState(live=false)
@@ -2685,4 +2686,29 @@ fact_loop_bounds=(n:LoopWord @s:FactState held_at_entry:array<int64> prep:LoopWo
     if not verified {return false}
     loop m in kept {fact_loop_bound_assume(@s m n)}
     true
+}
+
+from p"facts_conditions.dewy" import (fact_implication)
+# During header iteration the regular condition walk skips disjunction
+# evidence. For two pure tests of private signed locals against zero,
+# the true edge nevertheless entails that refuting either leaves the
+# other positive. Use the current value IDs: any assignment or loan
+# loses the implication, and every backedge still goes through the join.
+# O(1) per demanded disjunctive iteration.
+fact_positive_side=(e:LoopWord s:FactState):>LoopWord=>$unsafe {
+    if nodes.ptr[e].kind not=? 'binary' or nodes.ptr[e].aux not=? 0 or node_op(nodes.ptr[e].op_ext) not=? 73 {return 0}
+    let a=LoopWord(nodes.ptr[e].a)
+    let b=LoopWord(nodes.ptr[e].b)
+    if not fact_cursor_local(a) or not is_int(ntype(a)) or not types.ptr[ntype(a)].sign {return 0}
+    if nodes.ptr[b].kind not=? 'int_lit' or nodes.ptr[b].ival not=? 0 {return 0}
+    fact_guard_value(a s)
+}
+fact_positive_pair=(cond:LoopWord @s:FactState):>void=>$unsafe {
+    if not s.live or s.conditional.length >? 30 {return}
+    let x=fact_positive_side(LoopWord(nodes.ptr[cond].a) s)
+    if x <=? 0 {return}
+    let y=fact_positive_side(LoopWord(nodes.ptr[cond].b) s)
+    if y <=? 0 {return}
+    fact_implication(@s ['le' 0 x 1 0] ['gt' 0 y 1 0])
+    fact_implication(@s ['le' 0 y 1 0] ['gt' 0 x 1 0])
 }
