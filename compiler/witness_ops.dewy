@@ -1490,12 +1490,14 @@ wit_evaluates_call=(e:WitWord depth:WitWord=0):>bool=>$unsafe {
 }
 # `get`: the read has a `.get` form that gives `none` out of bounds (an
 # array's or string's element read, not a store, an update or an insertion).
-wit_index=(n:WitWord @s:FactState index:WitWord length:WitWord lo:WitWord hi:WitWord base_node:WitWord=-1 index_node:WitWord=-1 inclusive:bool=false get:bool=false):>void=>{
+# also: what another index of the same operation still needs (`xs.swap(i j)`'s `j`),
+# joined to the check the help names so that one check covers both.
+wit_index=(n:WitWord @s:FactState index:WitWord length:WitWord lo:WitWord hi:WitWord base_node:WitWord=-1 index_node:WitWord=-1 inclusive:bool=false get:bool=false also:string=""):>void=>{
     wit_plain=true
-    wit_index_report(n @s index length lo hi base_node index_node inclusive get)
+    wit_index_report(n @s index length lo hi base_node index_node inclusive get also)
     wit_plain=false
 }
-wit_index_report=(n:WitWord @s:FactState index:WitWord length:WitWord lo:WitWord hi:WitWord base_node:WitWord index_node:WitWord inclusive:bool get:bool):>void=>$unsafe {
+wit_index_report=(n:WitWord @s:FactState index:WitWord length:WitWord lo:WitWord hi:WitWord base_node:WitWord index_node:WitWord inclusive:bool get:bool also:string):>void=>$unsafe {
     if dir_defer_silent(n true) {return}
     let deferring=dir_will_defer(n true)
     # (`pool[h].hp -= 1` indexes the pool's storage `items` at `__pool_index`'s
@@ -1605,7 +1607,8 @@ wit_index_report=(n:WitWord @s:FactState index:WitWord length:WitWord lo:WitWord
     wit_context(0)
     let getter=if get and not positions and not update and not hidden and not inclusive and base not=? "" and i.text not=? "" {"{base}.get({i.text})"} else {""}
     let what=if i.literal {"the length"} else {"the index"}
-    if repair not=? "" {err_notes.push([(-1) "help: {repair}"])} else if relation not=? "" {wit_bounds_help(relation relation what getter wit_assertable(i.node))}
+    let check=if also not=? "" and relation not=? "" {"{relation} and {also}"} else {relation}
+    if repair not=? "" {err_notes.push([(-1) "help: {repair}"])} else if relation not=? "" {wit_bounds_help(check check what getter wit_assertable(i.node))}
     if lo not=? 1 and hi =? 1 and getter not=? "" {wit_step_guard(s selector i.text access)}
     if hi not=? 1 {wit_position_help(n shown_index a)}
     wit_index_parameter_help(parameter a lo not=? 1 escaped and hi not=? 1 inclusive)

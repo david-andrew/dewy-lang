@@ -150,3 +150,32 @@ def test_negated_product_reads_as_written(compiler, tmp_path, expr):
     # (compiler/witness_nodes.dewy: `-a*b` would negate `a` alone)
     result = check(compiler, tmp_path, 'negated', program(I64, 'int64', f'    let r:int64 = {expr}\n    r'))
     assert f'`{expr}` fits in int64' in result.stderr, result.stderr
+
+
+# A swap names both indices in one check (compiler/facts_arrays.dewy
+# fact_swap_other_need, joined in compiler/witness_ops.dewy wit_index_report).
+INDEX_GUARD = re.compile(r'help: check the (?:index|length) first \(`if (.*) …`\)')
+SWAPS = [
+    # (parameters, statement)
+    ('@values:array<int64> i:int64 j:int64', 'values.swap(i j)'),
+    ('@values:array<int64> i:int32 j:int32', 'values.swap(i j)'),
+    ('@values:array<int64> i:int64<(>=? 0)> j:int64', 'values.swap(i j)'),
+    ('@values:array<int64> i:int64 j:int64<(>=? 0)>', 'values.swap(i j)'),
+    ('@values:array<int64> i:int64', 'values.swap(0 i)'),
+]
+
+
+@pytest.mark.parametrize('params,statement', SWAPS, ids=[p.split(' ', 1)[1] + ':' + s for p, s in SWAPS])
+def test_every_suggested_swap_repair_compiles(compiler, tmp_path, params, statement):
+    def swap(body):
+        return f'f=({params}):>void=>{{\n{body}\n}}\nmain=()=>{{printl(1)}}\n'
+    unproven = check(compiler, tmp_path, 'unproven', swap(f'    {statement}'))
+    assert unproven.returncode != 0 and 'index is in bounds' in unproven.stderr, unproven.stderr
+    guards = INDEX_GUARD.findall(unproven.stderr)
+    asserts = ASSERT.findall(unproven.stderr)
+    assert guards and asserts, unproven.stderr
+    assert ' and ' in guards[0], f'the check names one index only: {guards[0]}'
+    for i, body in enumerate([f'    if {g} {{{statement}}}' for g in guards] + [f'    $runtime_assert {a}\n    {statement}' for a in asserts]):
+        fixed = check(compiler, tmp_path, f'swap{i}', swap(body))
+        assert fixed.returncode == 0, f'repair does not compile:\n{body}\n{fixed.stderr}'
+

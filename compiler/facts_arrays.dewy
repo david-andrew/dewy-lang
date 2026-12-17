@@ -195,10 +195,25 @@ fact_array_call_check=(n:ArrayWord @s:FactState values:array<int64> kind:ArrayWo
         }
         if lo =? 1 and hi =? 1 {continue}
         if lo not=? 0 and hi not=? 0 and fact_precond_collecting and fact_precond_lift_index(n @s index length lo hi kind =? 5) {continue}
+        # (a swap's other index, unproven too, joins the check the help names: one check
+        # that covers only the first still fails at the second)
+        let also=if kind =? 4 and i =? 1 {fact_swap_other_need(n @s values[2] length zero)} else {""}
         # (an insertion position may be the length itself: one past the last index)
-        wit_index(n @s index length lo hi kid(n 0) kid(n i) kind =? 5)
+        wit_index(n @s index length lo hi kid(n 0) kid(n i) kind =? 5 also=also)
         return
     }
+}
+# What `xs.swap(i j)`'s second index needs as a check says it, `xs.length >? j`, or "" when
+# it is proven or has no spelling. Error path only; O(two comparisons).
+fact_swap_other_need=(n:ArrayWord @s:FactState index:ArrayWord length:ArrayWord zero:ArrayWord):>string=>$unsafe {
+    let lo=fact_compare_ref(@s 'le' zero index)
+    let hi=fact_compare_ref(@s 'lt' index length)
+    let j=wit_text(kid(n 2))
+    let base=wit_text(kid(n 0))
+    if j =? "" or base =? "" or lo =? 1 and hi =? 1 {return ""}
+    if lo =? 1 {return "{base}.length >? {j}"}
+    if hi =? 1 {return "{j} >=? 0"}
+    "0 <=? {j} <? {base}.length"
 }
 # reshape's dimensions: each >= 0, their product the length (a product the
 # facts model: all but one dimension constant). O(dimensions).
