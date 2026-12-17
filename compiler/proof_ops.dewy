@@ -381,6 +381,10 @@ result_activate=(@s:FactState leaf:ProofWord=0):>void=>$unsafe {
     let nc:ProofWord=s.conditional.length
     if nc =? 0 {return}
     let text_leaf:ProofWord=if leaf >? 0 {fact_guard_text_leaf(@s leaf)} else {0}
+    # A newly established fact may select a later implication. After
+    # the first change, test subsequent antecedents against the updated
+    # state in the same bounded forward pass (at most 32 implications).
+    let changed=false
     let ci:ProofWord=0
     loop ci <? nc {
         if ci >=? ProofWord(s.conditional.length) {break}
@@ -388,7 +392,10 @@ result_activate=(@s:FactState leaf:ProofWord=0):>void=>$unsafe {
         if ep[0].tag =? -2 {
             let base=ProofWord(ep[0].base)
             let check=if text_leaf >? 0 and fact_implication_reads(base text_leaf) {text_leaf} else {leaf}
-            if (check =? 0 or fact_implication_reads(base check)) and fact_implied(@s base 0 check) and not fact_implied(@s base 1) {fact_imply(@s base)}
+            if (changed or check =? 0 or fact_implication_reads(base check)) and fact_implied(@s base 0 check) and not fact_implied(@s base 1) {
+                fact_imply(@s base)
+                changed=true
+            }
         } else {
             let ev=s.conditional[ci]
             result_activate_contract(@s ev)

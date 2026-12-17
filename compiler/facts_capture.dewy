@@ -1318,6 +1318,24 @@ fc_optional_length=(@s:FactState joined:CaptureWord arm:FactState result:Capture
     fact_add_projection(@s FactProjection(joined (-4) false payload))
     fact_add_projection(@s FactProjection(payload (-1) false fact_new(@s b FactTerm(type=T_INT))))
 }
+# On both live paths the same evaluated Boolean must still select the
+# arm. Retain only exact, representable integer results. The implication
+# uses the two immutable IDs, so replacing either local drops the link.
+# O(1) indexed queries per demanded scalar selection.
+fc_flag_choice=(n:CaptureWord @s:FactState yes:FactState no:FactState selected:CaptureWord):>void=>$unsafe {
+    let c=CaptureWord(nodes.ptr[n].a)
+    if not yes.live or not no.live or not s.live or s.conditional.length >? 30 or ntype(c) not=? T_BOOL or fc_order_local(c) <=? 0 {return}
+    if ntype(n) not=? T_MATH_INT and ntype(n) not=? T_INT {return}
+    let i=fact_binding(s fact_place(c))
+    if i <? 0 {return}
+    let flag=s.bindings[i].value
+    if flag <=? 0 or fact_slot(s selected) <? 0 or fact_slot(s flag) <? 0 {return}
+    if fact_truth(yes flag) not=? 1 or fact_truth(no flag) not=? 0 {return}
+    let y=fact_bound(yes selected)
+    let z=fact_bound(no selected)
+    if not y.wide and y.lo =? y.hi and y.lo >? FACT_MIN and y.lo <? FACT_MAX {fact_implication(@s ['eq' 0 flag 1 1] ['eq' 0 selected 1 y.lo])}
+    if not z.wide and z.lo =? z.hi and z.lo >? FACT_MIN and z.lo <? FACT_MAX {fact_implication(@s ['eq' 0 flag 1 0] ['eq' 0 selected 1 z.lo])}
+}
 fc_if=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
     # During loop speculation (outside summaries/ownership/proofs), an arm that
     # unconditionally returns (or breaks when exits are ignored) cannot reach the
@@ -1552,6 +1570,7 @@ fc_if=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
         fact_selected(@s selected y n)
         fact_selected(@no_s selected z n)
         let joined_s=fact_join_ref(@s @no_s n)
+        if nodes.ptr[CaptureWord(nodes.ptr[n].a)].kind =? 'ident' {fc_flag_choice(n @joined_s s no_s selected)}
         if nodes.ptr[CaptureWord(nodes.ptr[n].a)].kind =? 'call' {fc_selected_affix(n @joined_s s no_s selected)}
         fact_selected_rows(@joined_s s no_s selected)
         fact_selected_rows(@joined_s no_s s selected)
@@ -2414,9 +2433,9 @@ fc_binary=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         if tkind(at) =? 'array' and tkind(bt) =? 'array' and telem(at) =? T_INT and telem(bt) =? T_INT {capture_equal_arrays[0][n]=[v a b]}
         else if nodes.ptr[n].aux =? 2 and a not=? 0 and b not=? 0 {
             if fact_slice.text_search and fc_str_indexed_owner =? fact_owner and ((fact_terms[a].a >? 0 and fact_terms[a].b >? 0) or (fact_terms[b].a >? 0 and fact_terms[b].b >? 0)) {capture_equal_arrays[0][n]=[v a b]}
-            # Preserve the ordinary comparison's length evidence. Only a guard
-            # join needs the captured text as well, for its literal implication.
-            if fact_either_wanted not=? 0 and s.projections.length <? FACT_CAP {
+            # Preserve the ordinary comparison's length evidence. A guard
+            # join or a pending implication also needs the captured text.
+            if (fact_either_wanted not=? 0 or s.conditional.length >? 0) and s.projections.length <? FACT_CAP {
                 if fc_text_literal(CaptureWord(nodes.ptr[n].b)) >=? 0 {fact_add_projection(@s FactProjection(v FACT_GUARD_TEXT false a))}
                 else if fc_text_literal(CaptureWord(nodes.ptr[n].a)) >=? 0 {fact_add_projection(@s FactProjection(v FACT_GUARD_TEXT false b))}
             }
@@ -3822,9 +3841,35 @@ fc_call_lib_effects=(n:CaptureWord @s:FactState @values:array<int64> @gcd_nonzer
     if values.length =? 1 and fact_abs_call(n) {return fact_abs(@s n values[0])}
     -1
 }
+# The library's array<string>.contains on a plain list of literals.
+# Comparing the captured string equal to any item proves this particular
+# call true. No inference from a miss, user equality or computed items.
+# O(items), capped by the existing conditional evidence budget.
+fc_literal_members=(n:CaptureWord result:CaptureWord actual:CaptureWord @s:FactState):>void=>$unsafe {
+    let a=kid(n 0)
+    if nodes.ptr[a].kind not=? 'array' or ntype(kid(n 1)) not=? T_STR or tkind(ntype(a)) not=? 'array' or telem(ntype(a)) not=? T_STR or not fact_library_call(n "contains") {return}
+    let count=nkids(a)
+    if count <=? 0 or count+s.conditional.length >? 30 or s.projections.length >=? FACT_CAP {return}
+    loop i in [0..count) {
+        let e=kid(a i)
+        if fc_text_literal(e) <? 0 or has_flag(e NF_SPREAD) {return}
+    }
+    # The slice can skip operands of a read-only contains. In this
+    # all-literal case a bare local has the same value at call exit.
+    let text=actual
+    if text <=? 0 and fc_order_local(kid(n 1)) >? 0 {
+        let i=fact_binding(s fact_place(kid(n 1)))
+        if i >=? 0 {text=s.bindings[i].value}
+    }
+    if text <=? 0 or fact_slot(s text) <? 0 {return}
+    let tid=fact_project(@s text FACT_TEXT_ID false T_INT)
+    if tid <=? 0 {return}
+    loop i in [0..count) {fact_implication(@s ['eq' 0 tid 1 fc_text_literal(kid(a i))] ['eq' 0 result 1 1])}
+}
 fc_call_lib_post=(n:CaptureWord @s:FactState result:CaptureWord @entry:array<int64> contracted0:bool):>bool=>$unsafe {
     if n <? -999999 {return fc_call_lib_post(n @s result @entry contracted0)}
     let contracted=contracted0
+    if result >? 0 and entry.length =? 2 and ntype(n) =? T_BOOL {fc_literal_members(n result entry[1] @s)}
     if result not=? 0 and entry.length =? 2 and s.projections.length <? FACT_CAP and fact_integer_divmod_call(n) {
         let d=fact_bound(s entry[1])
         if not d.wide and (d.lo >? 0 or d.hi <? 0) and fact_type(fact_terms[entry[1]].type) not=? T_U64 {
