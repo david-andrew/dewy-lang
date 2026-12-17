@@ -7286,7 +7286,12 @@ rd_dc_keyword_in_statement=(@reader_ctx:ParserContext at:int64):>void=>$unsafe {
     }
     if ((token.symbol =? 'kw_let') or (token.symbol =? 'kw_const')) {
         let name:DewyLexeme=reader_ctx.tokens[(int64<overflow='wrap'>(at) + 1)]
-        if (name.symbol =? 'kw_parallel') {
+        # A keyword such as match can start its own expression. In the
+        # name slot before = or : it is an attempted binding instead.
+        let keyword=name.kind =? 'identifier' and name.symbol not=? 'none' and not name.newline
+        let binding=keyword and at + 2 <? reader_ctx.tokens.length and (
+            reader_ctx.tokens[at + 2].symbol =? 'assign' or reader_ctx.tokens[at + 2].symbol =? 'colon')
+        if name.symbol =? 'kw_parallel' or binding {
             reader_ctx.stores.host[0].fatal(rd_mkpos(reader_ctx.file name.start) rd_dc_keyword_text(name.symbol));
         }
     }
