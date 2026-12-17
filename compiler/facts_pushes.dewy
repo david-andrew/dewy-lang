@@ -1974,12 +1974,14 @@ fact_push_only=(n:PushWord l:PushWord @sites:array<int64> lengths_only:bool=fals
 }
 fact_push_open=(n:PushWord @s:FactState base:PushWord=0):>bool=>$unsafe {
     let acc=fact_comprehensions.get(n) ?? 0
-    let candidates=if fact_slice.rows {fact_pushed_rows(n)} else {[]}
+    let scanned=nodes.ptr[n].kind =? 'while_'
+    let candidates=if fact_slice.rows or scanned {fact_pushed_rows(n)} else {[]}
     if acc >? 0 and acc not in? candidates {candidates=[acc candidates...]}
     if candidates.length =? 0 {return false}
     let frame=FactPushes(n acc=acc)
     loop l in candidates {
         let t=fact_type(PushWord(locals.ptr[l].type))
+        if scanned and (tkind(t) not=? 'array' or telem(t) not=? T_MATH_INT or PushWord(locals.ptr[l].flags) & (LF_CAPTURE | LF_CAPTURED) not=? 0) {continue}
         let is_set=is_dewy_set_type(t)
         if tkind(t) not=? 'array' and not is_set {continue}
         let bad_flags=if is_set {LF_CAPTURED | LF_SHARED | LF_BYREF | LF_ALIAS | LF_MUTPARAM | LF_EXPOSED} else {LF_CAPTURED | LF_SHARED | LF_ADDR | LF_BYREF | LF_ALIAS | LF_MUTPARAM | LF_EXPOSED}
@@ -2343,6 +2345,7 @@ fact_push_record=(n:PushWord @s:FactState value:PushWord):>void=>$unsafe {
     loop f in [0..fact_push_frames.length) {
         loop j in [0..fact_push_frames[f].locals.length) {
             if fact_push_frames[f].locals[j] not=? l {continue}
+            if fact_speculating >? 0 and nodes.ptr[fact_push_frames[f].at].kind =? 'while_' {continue}
             let v=if fact_push_frames[f].lengths[j] {fact_project(@s value (-1) false T_INT)} else {value}
             let c=fact_push_frames[f].parts[j]
             if c =? FACT_ROW_ELEMENTS {if not nested {v=fact_push_row_value(@s value fact_push_frames[f].mark)}}
@@ -2397,6 +2400,7 @@ fact_push_record=(n:PushWord @s:FactState value:PushWord):>void=>$unsafe {
 # Close loop n's frame: each candidate every push site recorded gets its hull.
 fact_push_close=(n:PushWord @s:FactState):>void=>$unsafe {
     let frame=fact_push_frames.pop()
+    if fact_loop_exhausted or not s.live {return}
     loop j in [0..frame.locals.length) {
         let all=frame.seen[j]
         loop site in frame.sites[j] {

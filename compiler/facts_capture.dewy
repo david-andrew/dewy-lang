@@ -2016,7 +2016,11 @@ fc_loop=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     }
     if k =? 'while_' and nodes.ptr[n].aux =? 0 {
         let ascii=if fact_slice.text_find and fact_speculating =? 0 {fc_ascii_pushes(n @s)} else {0}
+        # Reuse the append-only hull on a demanded divisor. Only observations
+        # from the final transfer count, never a speculative loop header.
+        let hulls=fact_slice.divisor_locals.length >? 0 and fact_speculating =? 0 and fact_push_open(n @s)
         if not fc_transfer_loop(n @s) {fact_while(n @s)}
+        if hulls {fact_push_close(n @s)}
         if ascii >? 0 and s.live {fc_ascii_elements(ascii @s)}
         ft_set_back_only(saved_back_only);
         return 0
@@ -2203,13 +2207,20 @@ fc_loop=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     # A terminal push requests one normal loop transfer. Only the joined
     # backedge, including continues and cleanup, may certify nonemptiness.
     let stack:CaptureWord=0
-    if indexed and nodes.ptr[n].aux =? 1 and base >? 0 and fact_call_facts_on and fact_summary_owner >? 0 and not ft_back_only() and tkind(fact_type(CaptureWord(fns.ptr[fact_summary_owner].ret))) =? 'array' {
+    if indexed and nodes.ptr[n].aux =? 1 and base >? 0 and not ft_back_only() and (fact_summary_owner =? 0 or fact_call_facts_on and tkind(fact_type(CaptureWord(fns.ptr[fact_summary_owner].ret))) =? 'array') {
         let tail=CaptureWord(nodes.ptr[n].b)
         if nodes.ptr[tail].kind =? 'block' and nkids(tail) >? 0 {tail=kid(tail nkids(tail) - 1)}
         if nodes.ptr[tail].kind =? 'exprstmt' {tail=CaptureWord(nodes.ptr[tail].a)}
-        if nodes.ptr[tail].kind =? 'intrinsic' and nodes.ptr[tail].aux =? int32(int64(IN.push)) and nkids(tail) =? 2 {stack=fact_push_receiver(kid(tail 0))}
+        if nodes.ptr[tail].kind =? 'intrinsic' and nodes.ptr[tail].aux =? int32(int64(IN.push)) and nkids(tail) =? 2 {stack=if fact_summary_owner =? 0 {fc_order_local(kid(tail 0))} else {fact_push_receiver(kid(tail 0))}}
     }
     let prior_iterating=fact_summary_iterating
+    # A local postcondition needs a guaranteed iteration of this snapshot.
+    # The joined last edge already accounts for all removals and continues.
+    # O(1) indexed length lookups, no further transfer.
+    if stack >? 0 and fact_summary_owner =? 0 {
+        let count=fact_project(@after base (-1) false T_INT)
+        if not fc_scan_private(stack) or locals.ptr[stack].pos >=? nodes.ptr[n].pos or count <=? 0 or fact_bound(after count).wide or fact_bound(after count).lo <? 1 {stack=0}
+    }
     if stack >? 0 {fact_summary_iterating=true}
     if growth.length >? 0 {
         loop @g in growth {g[2]=fc_local_length(g[0] @body)}
@@ -2224,7 +2235,11 @@ fc_loop=(n:CaptureWord @s:FactState):>int64=>$unsafe {
             let count=fact_project(@after base (-1) false T_INT)
             let b=fact_bound_ref(@edges.back last)
             if last >? 0 and out >? 0 and count >? 0 and not b.wide and b.lo >? 0 and after.projections.length <? FACT_CAP {
-                fact_add_projection(@after FactProjection(out FACT_NONEMPTY_IF false count))
+                if fact_summary_owner =? 0 {
+                    let h=fact_bound_ref(@after out)
+                    h.lo=max(1 h.lo)
+                    fact_set_bound(@after out h)
+                } else {fact_add_projection(@after FactProjection(out FACT_NONEMPTY_IF false count))}
             }
         }
         loop g in growth {
