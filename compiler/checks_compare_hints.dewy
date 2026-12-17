@@ -167,6 +167,23 @@ cmp_error=(n:CompareWord ta:CompareWord tb:CompareWord):>void=>$unsafe {
     }
     # (n == 1 with n an enum: C's and JavaScript's numbered names)
     if (why as array<uint8>).length =? 0 and tkind(ta) =? 'enum_' and not is_union(ta) and is_int(tb) {why=if dewy_at(nodes.ptr[n].pos) {" (`x =? .name` asks which it is)"} else {" (`x == .name` asks which it is; `int(x)` is its number, counting from 0)"}}
+    # An index search returns a failure union. Test the value arm or
+    # the failure directly, including when none was written on the left.
+    let none_right=nodes.ptr[CompareWord(nodes.ptr[n].b)].kind =? 'none_lit'
+    if (why as array<uint8>).length =? 0 and dewy_at(nodes.ptr[n].pos) and (nodes.ptr[a].kind =? 'none_lit' or none_right) {
+        let u=if none_right {ta} else {tb}
+        let operand=if none_right {a} else {CompareWord(nodes.ptr[n].b)}
+        if is_union(u) {
+            let arms=union_members(u)
+            if arms.length =? 2 {
+                loop i in [0..2) {
+                    if dt(arms[i]) not=? "Missing" or not is_int(arms[1-i]) {continue}
+                    let held=if nodes.ptr[operand].kind =? 'ident' {name_of(CompareWord(nodes.ptr[operand].name))} else {"pos"}
+                    why=" (test for a match with `if {held} is? {dt(arms[1-i])}` or for a miss with `if {held} is? Missing`)"
+                }
+            }
+        }
+    }
     fatal(nodes.ptr[n].pos "cannot compare {dt(ta)} with {dt(tb)}{why}")
 }
 # the operator a library function implements, for diagnostics ("" when it is no operator)
