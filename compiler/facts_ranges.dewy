@@ -705,9 +705,10 @@ fact_range_transfer=(n:RangeWord iterator:RangeWord lo:RangeWord hi:RangeWord @s
     # entry value is at most hi (0 <= h).
     let kept:array<[int64 FactBound int64 bool]>=[]
     # (an optional set only to it, `let best:int? = none`: a present payload is some i)
+    let window:RangeWord=0
     let found:array<int64>=[]
     if nodes.ptr[iterator].b not=? 0 and not has_flag(iterator NF_INCLUSIVE) and RangeWord(nodes.ptr[n].sym) not=? 0 {
-        loop l in fact_index_carried(RangeWord(nodes.ptr[n].b) RangeWord(nodes.ptr[n].sym)) {
+        loop l in fact_index_carried(RangeWord(nodes.ptr[n].b) RangeWord(nodes.ptr[n].sym) @window) {
             let i=fact_binding(s PlaceIdentity('local' RangeWord(locals.ptr[l].owner) l))
             if i <? 0 {continue}
             let e=s.bindings[i].value
@@ -800,6 +801,7 @@ fact_range_transfer=(n:RangeWord iterator:RangeWord lo:RangeWord hi:RangeWord @s
         s=unassumed
         fact_changes(n @s n)
     }
+    if window >? 0 and not fact_range_window(n pre s lo hi window) {window=0}
     let trailing=if wanted.length >? demands.length and need_pre {fact_range_trailing(n pre s lo hi wanted demands)} else {[]}
     unassumed=FactState(live=false)
     let reload=fact_reload_target(n)
@@ -814,6 +816,7 @@ fact_range_transfer=(n:RangeWord iterator:RangeWord lo:RangeWord hi:RangeWord @s
     let body=s
     s=FactState(live=false)
     fact_range_body_in(@body n lo hi)
+    if window >? 0 {fact_window_assume(n window @body);}
     if step.read >? 0 {result_element_head(n step @body)}
     loop sb in shift_body {
         let i=fact_binding(body PlaceIdentity('local' RangeWord(locals.ptr[sb[0]].owner) sb[0]))
@@ -950,3 +953,48 @@ fact_range_transfer=(n:RangeWord iterator:RangeWord lo:RangeWord hi:RangeWord @s
 }
 
 from p"facts_pushes.dewy" import (fact_push_widths)
+
+fact_window_assume=(n:RangeWord x:RangeWord @s:FactState):>RangeWord=>$unsafe {
+    let il=RangeWord(nodes.ptr[n].sym)
+    let a=fact_binding(s PlaceIdentity('local' RangeWord(locals.ptr[il].owner) il))
+    let b=fact_binding(s PlaceIdentity('local' RangeWord(locals.ptr[x].owner) x))
+    if a <? 0 or b <? 0 {return 0}
+    let i=s.bindings[a].value
+    let v=s.bindings[b].value
+    if v <=? 0 or i <=? 0 {return 0}
+    let bound=fact_bound(s v)
+    if bound.wide {return 0}
+    bound.lo=max(0 bound.lo)
+    fact_set_bound(@s v bound)
+    fact_difference(@s v i 0 n)
+    i
+}
+# An ascending unit range visits i+1 next. Check one demanded start
+# independently: 0 <= start <= first initially and 0 <= start <= i+1
+# after every path that continues. O(one extra body transfer).
+fact_range_window=(n:RangeWord pre:FactState s:FactState lo:RangeWord hi:RangeWord x:RangeWord):>bool=>$unsafe {
+    if fact_speculating >? 0 or fact_summary_owner >? 0 or fact_loop_exhausted or not s.live or not pre.live {return false}
+    let t=RangeWord(locals.ptr[x].type)
+    if t not=? T_MATH_INT and t not=? T_INT {return false}
+    let place=PlaceIdentity('local' RangeWord(locals.ptr[x].owner) x)
+    let e=fact_binding(pre place)
+    if e <? 0 {return false}
+    let init=pre.bindings[e].value
+    let b=fact_bound(pre init)
+    if b.wide or b.lo <? 0 or not fact_entails(pre init lo 0) {return false}
+    let trial=s
+    fact_range_body_in(@trial n lo hi)
+    let iv=fact_window_assume(n x @trial)
+    if iv <=? 0 {return false}
+    let prev=ft_set_back_only(true)
+    fact_speculating += 1
+    let edges=fact_loop_body(n @trial)
+    fact_speculating -= 1
+    ft_set_back_only(prev);
+    if fact_loop_exhausted or not edges.back.live {return false}
+    let index=fact_binding(edges.back place)
+    if index <? 0 {return false}
+    let v=edges.back.bindings[index].value
+    let end_=fact_bound(edges.back v)
+    not end_.wide and end_.lo >=? 0 and fact_entails(edges.back v iv 1)
+}
