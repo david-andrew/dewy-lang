@@ -141,7 +141,7 @@ class Terminal:
         self.master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', rows, cols, 0, 0))
         environment = {**os.environ, 'DEWY_REPL_HISTORY': str(cwd / 'repl-history'), 'TERM': 'xterm-256color',
-                       'TMPDIR': str(cwd), **(env or {})}
+                       **(env or {})}
         for key in [k for k, v in environment.items() if v is None]:
             del environment[key]
         self.process = subprocess.Popen([compiler, *args], cwd=cwd, env=environment, stdin=slave, stdout=slave,
@@ -194,8 +194,9 @@ class Terminal:
         with self.lock:
             raw = self.raw
         try:
-            self.process.wait(timeout=patience(10))
-        except subprocess.TimeoutExpired:
+            self.send(b'\x04')  # (ctrl-d: a prompt still reading ends)
+            self.process.wait(timeout=2)
+        except (OSError, subprocess.TimeoutExpired):
             pass
         finally:
             try:

@@ -61,9 +61,8 @@ skipped when more input is already waiting (typed ahead, or pasted by a terminal
 bracketed paste), so pasted text keeps its own indentation. Tab at the start of a line indents.
 
 **Moving.** Left/Right cross line ends; Up/Down move between lines, keeping the column, and
-recall history only from the first line (Up) or the last (Down): a recalled entry puts the
-cursor at the end of its first line going back and of its last line going forward, so repeated
-presses keep walking history. Ctrl+P/Ctrl+N are Up/Down. Home/End, Ctrl+A/Ctrl+E go to the
+recall history only from the first line (Up) or the last (Down). A recalled entry puts the
+cursor at its end, as prompt_toolkit and Python do, so Up then Enter runs the last input again. Ctrl+P/Ctrl+N are Up/Down. Home/End, Ctrl+A/Ctrl+E go to the
 line's start and end. Ctrl+Left/Right and Alt+B/Alt+F move by words.
 
 **Editing.** Backspace at a line's start joins it to the line above; Delete and Ctrl+D at a
