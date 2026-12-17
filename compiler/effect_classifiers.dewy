@@ -115,6 +115,20 @@ effect_library_classify=(g:ClassWord):>EffectClass=>$unsafe {
     let file=path.remove_prefix(lib_root)
     if file =? "/core/str.jo" or file =? "/std/graphemes.jo" or file =? "/std/dewy.jo" {effect_class_text[g] = true;}
     let name=name_of(ClassWord(nodes.ptr[d].name))
+    # Bundled hashing of a scalar or flat scalar tuple can only inspect
+    # its argument. Exclude records and nested types with user hooks. Keep
+    # the cost conservative. O(tuple arity), cached per instantiation.
+    if name =? "hash" and (file =? "/math_int.jo" or file =? "/core/map.jo") and fns.ptr[g].params.length =? 1 {
+        let t=prune(ClassWord(locals.ptr[fns.ptr[g].params.ptr[0]].type))
+        let plain=effect_library_leaf(t)
+        if tkind(t) =? 'tuple' {
+            plain=true
+            loop i in [0..ClassWord(types.ptr[t].nargs)) {
+                if not effect_library_leaf(targ(t i)) {plain=false; break}
+            }
+        }
+        if plain {effect_class_text[g]=true; return EffectClass.allocates_panics}
+    }
     # The core reversed copy only swaps elements of a fresh array.
     if file =? "/core/array.jo" and name =? "reversed" and fns.ptr[g].params.length =? 1 {
         let t=representation_type(ClassWord(locals.ptr[fns.ptr[g].params.ptr[0]].type))
