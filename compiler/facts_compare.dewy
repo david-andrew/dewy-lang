@@ -2090,6 +2090,10 @@ fact_assume_text_eq=(@s:FactState a:CompareWord b:CompareWord):>void=>$unsafe {
     }
 }
 
+# Index one guarded exact difference per left operand. A collision loses
+# precision only: fact_arithmetic checks both immutable operands on reuse.
+const FACT_GUARDED_DIFFERENCE:int64=-61
+
 fact_assume=(@s:FactState v:CompareWord truth:bool known0:CompareWord=-2):>void=>$unsafe {
     if v =? 0 or not s.live {return}
     let known:CompareWord=if known0 >=? -1 {known0} else {fact_truth_ref(@s v)}
@@ -2134,6 +2138,14 @@ fact_assume=(@s:FactState v:CompareWord truth:bool known0:CompareWord=-2):>void=
         a=t_b
         b=t_a
         op=if op =? 'gt' {'lt'} else {'le'}
+    }
+    if (op =? 'lt' or op =? 'le') and a >? 0 and s.projections.length <? FACT_CAP {
+        let term=fact_terms.ptr[a]
+        if term.op =? 'minus' and term.a >? 0 and term.b >? 0 and term.origin >? 0 and term.origin <? nodes.length {
+            if nodes.ptr[term.origin].kind =? 'binary' and ntype(term.origin) =? T_MATH_INT and fact_projection_find_ref(@s term.a FACT_GUARDED_DIFFERENCE false) <? 0 {
+                fact_add_projection(@s FactProjection(term.a FACT_GUARDED_DIFFERENCE false a))
+            }
+        }
     }
     # (records compared, `p not=? g.ship` on handles: fact_distinct_add, from the operands' type)
     if fact_handle_compares and fact_record_value(a) and t_origin >? 0 and nodes.ptr[t_origin].kind =? 'binary' and fact_record_value(b) and types.ptr[fact_type(ntype(CompareWord(nodes.ptr[t_origin].a)))].kind =? 'struct_' {
