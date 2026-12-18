@@ -6413,7 +6413,7 @@ rd_dc_expr_slow=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int
                 reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
                 let right:int64=rd_dc_expr(@reader_ctx @reader_nodes power + 1)
                 if right =? 0 {return 0}
-                if power =? 110 {
+                if power =? 110 or power =? 85 {
                     rd_dc_shift_add_habit(@reader_ctx @reader_nodes tok_p[0].symbol left right first_at bin_op_at6 (bin_op_at6 + 1) reader_ctx.at pos);
                 }
                 left = rd_mk_bin(@reader_nodes 'binary' pos int32<overflow='wrap'>(RD_BINOP[op_ord]) left right)
@@ -6647,7 +6647,7 @@ rd_dc_expr_slow=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int
             return 0
         }
         if binop_tok not=? 0 {
-            if op =? 'shl' or op =? 'shr' {
+            if op =? 'shl' or op =? 'shr' or op =? 'amp' or op =? 'pipe' {
                 rd_dc_shift_add_habit(@reader_ctx @reader_nodes op left right first_at bin_op_at compared_at reader_ctx.at pos);
             }
             let bn:int64=rd_mk_bin(@reader_nodes (if op_ord =? uint8(78) {'and_'} else if op_ord =? uint8(76) {'or_'} else {'binary'}) pos int32<overflow='wrap'>(binop_tok) left right)
@@ -16179,9 +16179,11 @@ rd_dc_unary_mod_habit=(@reader_ctx:ParserContext @reader_nodes:array<Node> e:int
     rd_dc_habit_warn(@reader_ctx pos "unary `-` binds looser than `{sym}`, so `-{lhs_txt} {sym} {rhs_txt}` means `-({lhs_txt} {sym} {rhs_txt})`: write `(-{lhs_txt}) {sym} {rhs_txt}` to negate `{lhs_txt}` first, or `-({lhs_txt} {sym} {rhs_txt})` to keep this meaning");
 }
 
-# Habit #15: unparenthesized `+`/`-` adjacent to `<<`/`>>`.
+# Habit #15: unparenthesized `+`/`-` adjacent to `<<`/`>>`, `&` or `|` (Go binds `<<`,
+# `>>` and `&` as tightly as `*`, and `|` as `+`, so `x>>1&m + x&m` adds the two masks there).
 rd_dc_shift_add_habit=(@reader_ctx:ParserContext @reader_nodes:array<Node> op:DewyToken left:int64 right:int64 first_at:int64 op_at:int64 right_at:int64 end_at:int64 pos:int64):>void=>$unsafe {
-    let sh:string=if op =? 'shl' {"<<"} else {">>"}
+    let sh:string=if op =? 'shl' {"<<"} else if op =? 'shr' {">>"} else if op =? 'amp' {"&"} else {"|"}
+    let first:string=if op =? 'shl' or op =? 'shr' {"shift first"} else {"apply `{sh}` first"}
     let rk:NK=reader_nodes.ptr[right].kind
     if rk =? 'binary' {
         let rt:int64=int64<overflow='wrap'>(node_op(reader_nodes.ptr[right].op_ext))
@@ -16200,7 +16202,7 @@ rd_dc_shift_add_habit=(@reader_ctx:ParserContext @reader_nodes:array<Node> op:De
                 let a_txt:string=reader_ctx.stores.host[0].bytes_slice(reader_ctx.source reader_ctx.tokens.ptr[first_at].start reader_ctx.tokens.ptr[op_at - 1].stop)
                 let b_txt:string=reader_ctx.stores.host[0].bytes_slice(reader_ctx.source reader_ctx.tokens.ptr[right_at].start reader_ctx.tokens.ptr[add_i - 1].stop)
                 let c_txt:string=reader_ctx.stores.host[0].bytes_slice(reader_ctx.source reader_ctx.tokens.ptr[add_i + 1].start reader_ctx.tokens.ptr[end_at - 1].stop)
-                rd_dc_habit_warn(@reader_ctx pos "`{asym}` binds tighter than `{sh}`, so `{a_txt} {sh} {b_txt} {asym} {c_txt}` means `{a_txt} {sh} ({b_txt} {asym} {c_txt})`: write `({a_txt} {sh} {b_txt}) {asym} {c_txt}` to shift first, or `{a_txt} {sh} ({b_txt} {asym} {c_txt})` to keep this meaning");
+                rd_dc_habit_warn(@reader_ctx pos "`{asym}` binds tighter than `{sh}`, so `{a_txt} {sh} {b_txt} {asym} {c_txt}` means `{a_txt} {sh} ({b_txt} {asym} {c_txt})`: write `({a_txt} {sh} {b_txt}) {asym} {c_txt}` to {first}, or `{a_txt} {sh} ({b_txt} {asym} {c_txt})` to keep this meaning");
                 return
             }
         }
@@ -16223,7 +16225,7 @@ rd_dc_shift_add_habit=(@reader_ctx:ParserContext @reader_nodes:array<Node> op:De
                 let a_txt:string=reader_ctx.stores.host[0].bytes_slice(reader_ctx.source reader_ctx.tokens.ptr[first_at].start reader_ctx.tokens.ptr[add_i - 1].stop)
                 let b_txt:string=reader_ctx.stores.host[0].bytes_slice(reader_ctx.source reader_ctx.tokens.ptr[add_i + 1].start reader_ctx.tokens.ptr[op_at - 1].stop)
                 let c_txt:string=reader_ctx.stores.host[0].bytes_slice(reader_ctx.source reader_ctx.tokens.ptr[right_at].start reader_ctx.tokens.ptr[end_at - 1].stop)
-                rd_dc_habit_warn(@reader_ctx pos "`{asym}` binds tighter than `{sh}`, so `{a_txt} {asym} {b_txt} {sh} {c_txt}` means `({a_txt} {asym} {b_txt}) {sh} {c_txt}`: write `{a_txt} {asym} ({b_txt} {sh} {c_txt})` to shift first, or `({a_txt} {asym} {b_txt}) {sh} {c_txt}` to keep this meaning");
+                rd_dc_habit_warn(@reader_ctx pos "`{asym}` binds tighter than `{sh}`, so `{a_txt} {asym} {b_txt} {sh} {c_txt}` means `({a_txt} {asym} {b_txt}) {sh} {c_txt}`: write `{a_txt} {asym} ({b_txt} {sh} {c_txt})` to {first}, or `({a_txt} {asym} {b_txt}) {sh} {c_txt}` to keep this meaning");
             }
         }
     }
