@@ -20,6 +20,7 @@ from p"parallel_lower.dewy" import (parallel_serial)
 from p"parallel_ops.dewy" import (parallel_prelude_call)
 from p"partition.dewy" import (partition_active partition_data partition_descs partition_lengths partition_mode partition_offsets partition_proven)
 from p"types.jo" import (prune structs telem tkind tsize types)
+from p"type_ops.dewy" import (fixed_len)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"node_store.dewy" import (node_aux2 node_op)
 
@@ -35,7 +36,9 @@ partition_scalar=(t:PartWord):>bool=>$unsafe {
     false
 }
 partition_slice=(n:PartWord):>bool=>$unsafe {
-    nodes.ptr[n].kind =? 'index' and nodes.ptr[n].aux =? 1 and tkind(ntype(PartWord(nodes.ptr[n].a))) =? 'array'
+    if nodes.ptr[n].kind not=? 'index' or nodes.ptr[n].aux not=? 1 {return false}
+    let k=tkind(ntype(PartWord(nodes.ptr[n].a)))
+    k =? 'array' or k =? 'fixed'
 }
 partition_root=(n:PartWord):>PartWord=>$unsafe {
     if partition_slice(n) {return PartWord(nodes.ptr[n].a)}
@@ -196,10 +199,18 @@ partition_arg=(n:PartWord write:bool=true):>PartWord=>$unsafe {
             fatal(nodes.ptr[n].pos "a mutable slice requires a direct array binding")
         }
         let p=gen_place(root write)
-        if write {arr_unique(p ntype(root))}
-        let array=read_place(p ntype(root))
-        data=e_addi(array 24)
-        length=arr_len(array)
+        if tkind(rt_) =? 'fixed' {
+            # (a fixed-length array's elements are its storage, in place: LANGUAGE.md's
+            # exclusive-end mutable slice, as of a growable array)
+            if not p.mem or p.math_opt or p.bit_pack not=? 0 {fatal(nodes.ptr[n].pos "a mutable slice requires a direct array binding")}
+            data=p.v
+            length=e_iconst(fixed_len(rt_))
+        } else {
+            if write {arr_unique(p ntype(root))}
+            let array=read_place(p ntype(root))
+            data=e_addi(array 24)
+            length=arr_len(array)
+        }
         if pk >? 0 {bit_off=e_iconst(0)}
     }
     if partition_slice(n) {
