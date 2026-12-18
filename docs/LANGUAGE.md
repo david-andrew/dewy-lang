@@ -6343,6 +6343,8 @@ A loop has one form, `loop condition body`, wherever its line breaks fall. A
 loop that runs until `break` or `return` leaves it is `loop true { ... }`. A
 block may be the condition, evaluated before each pass:
 `loop { calls += 1; calls <? 4 } { total += 1 }`; `loop { ... }` alone has no body.
+A block condition whose body starts on the next line is an error, since it
+usually means `loop true { ... }`; start the body on the condition's line.
 
 An `else` after a loop runs only if its body never enters:
 

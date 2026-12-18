@@ -6999,7 +6999,7 @@ rd_dc_flow=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$unsafe
         }
         # (`loop { ... }` then a new line: the block is the condition and the next line the body)
         if (((((braced and (node_op(reader_nodes.ptr[head].op_ext) =? 4)) and (reader_nodes.ptr[int64<overflow='wrap'>(reader_nodes.ptr[head].a)].kind =? 'block')) and (reader_ctx.tokens.ptr[(int64<overflow='wrap'>(reader_ctx.at) - 1)].symbol =? 'rbrace')) and reader_ctx.tokens.ptr[reader_ctx.at].newline) and dn_can_start(@reader_ctx.tokens reader_ctx.at)) {
-            rd_dc_loop_body_warning(@reader_ctx);
+            rd_dc_loop_body_error(@reader_ctx pos);
         }
     }
     else {
@@ -10160,8 +10160,10 @@ rd_dc_long_real=(@reader_ctx:ParserContext @reader_nodes:array<Node> token:DewyL
     n
 }
 
-rd_dc_loop_body_warning=(@reader_ctx:ParserContext):>void=>$unsafe {
-    reader_ctx.stores.host[0].warn(rd_mkpos(reader_ctx.file reader_ctx.tokens[reader_ctx.at].start) "this line is the body of the loop above, whose block is its condition: a loop is `loop condition body`, so a loop that runs until `break` or `return` is `loop true \{ ... }`; to keep this meaning, start the body on the condition's line");
+# `loop {` then a new line: the block reads as the loop's test and the next line as
+# its body, so the program means something else. An error at the loop.
+rd_dc_loop_body_error=(@reader_ctx:ParserContext pos:int64):>void=>$unsafe {
+    reader_ctx.stores.host[0].fatal(pos "this loop's block is its condition and the next line its body (a loop is `loop condition body`): a loop that runs until `break` or `return` is `loop true \{ ... }`; for a block condition, start the body on the condition's line");
 }
 
 # A loop's header, as dw_loop_head reads it: `binder in iterable` terms and conditions, joined by
