@@ -854,9 +854,13 @@ math_word_expr=(e:MathWord):>int64=>$unsafe {
         let result=vreg(VI)
         iff(gen_expr(MathWord(nodes.ptr[e].a)).v);
         enter_cond();
-        e_mov(result math_word_expr(MathWord(nodes.ptr[e].b)));
+        # A non-returning arm still emits its control transfer, but its
+        # no-value sentinel (-1) must never become a register operand.
+        let yes=math_word_expr(MathWord(nodes.ptr[e].b))
+        if yes >=? 0 {e_mov(result yes);}
         els();
-        e_mov(result math_word_expr(MathWord(nodes.ptr[e].c)));
+        let no=math_word_expr(MathWord(nodes.ptr[e].c))
+        if no >=? 0 {e_mov(result no);}
         leave_cond();
         endc();
         return result
