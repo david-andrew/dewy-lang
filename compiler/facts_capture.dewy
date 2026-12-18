@@ -26,7 +26,7 @@ from p"exact_fact_transfer.dewy" import (FACT_WIDENED_SUM exact_fact_signed exac
 from p"expr.jo" import (CV IN rational_constants)
 from p"facts_rational.dewy" import (fact_rational_compare fact_rational_join)
 from p"refine_rational.dewy" import (ref_rational_on)
-from p"facts.jo" import (FACT_ELEMENT_LENGTH_AT_LEAST FACT_BYTE_VIEW fact_summary_assumed FactFieldSummary fact_requests fact_rest_elements FACT_PARITY FACT_ELEMENT_VALUE FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_TOTAL FACT_ACTIVE FACT_ASCII_TEXT FACT_CAP FACT_ELEMENT_AT_MOST FACT_ELEMENT_COPY FACT_ELEMENT_LENGTH FACT_ELEMENT_LENGTH_AT_MOST FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_SUPERSET FACT_KEYS_SOURCE FACT_KEY_SOURCE FACT_LENGTHS_SOURCE FACT_MAP_POSITIONS FACT_MEMBER FACT_PREP_CAPTURE FACT_PREP_INDEXED FACT_PREP_MAPPED FACT_SELF_INDEX FACT_SIB_BOUND FACT_GUARD_TEXT FACT_TEXT_ID FACT_VALUE FactLoop FactLoan FactPaths FactProjection FactRoute FactState FactSummary fact_comprehension_sources fact_comprehensions fact_constructor_actuals fact_constructor_budget fact_constructor_calls fact_covered fact_divisors fact_either_wanted fact_equal_arrays fact_fork_entries fact_fork_nodes fact_hull_owner fact_loans fact_loop_exhausted fact_loop_steps fact_loops fact_member_shared fact_member_template fact_name_rational_lt fact_name_vals fact_owner fact_pending fact_pending_defers fact_policy fact_probe_on fact_push_frames fact_query fact_route_call fact_route_reuse fact_route_selectors fact_saving fact_selector_sources fact_shared_literals fact_slice fact_speculating fact_step_limit fact_sum_operand fact_summary_field fact_summary_owner fact_terms fact_validated FACT_ELEMENT_ASCII FACT_TRIMMED)
+from p"facts.jo" import (FACT_ELEMENT_SOURCE FACT_ELEMENT_LENGTH_AT_LEAST FACT_BYTE_VIEW fact_summary_assumed FactFieldSummary fact_requests fact_rest_elements FACT_PARITY FACT_ELEMENT_VALUE FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_TOTAL FACT_ACTIVE FACT_ASCII_TEXT FACT_CAP FACT_ELEMENT_AT_MOST FACT_ELEMENT_COPY FACT_ELEMENT_LENGTH FACT_ELEMENT_LENGTH_AT_MOST FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_SUPERSET FACT_KEYS_SOURCE FACT_KEY_SOURCE FACT_LENGTHS_SOURCE FACT_MAP_POSITIONS FACT_MEMBER FACT_PREP_CAPTURE FACT_PREP_INDEXED FACT_PREP_MAPPED FACT_SELF_INDEX FACT_SIB_BOUND FACT_GUARD_TEXT FACT_TEXT_ID FACT_VALUE FactLoop FactLoan FactPaths FactProjection FactRoute FactState FactSummary fact_comprehension_sources fact_comprehensions fact_constructor_actuals fact_constructor_budget fact_constructor_calls fact_covered fact_divisors fact_either_wanted fact_equal_arrays fact_fork_entries fact_fork_nodes fact_hull_owner fact_loans fact_loop_exhausted fact_loop_steps fact_loops fact_member_shared fact_member_template fact_name_rational_lt fact_name_vals fact_owner fact_pending fact_pending_defers fact_policy fact_probe_on fact_push_frames fact_query fact_route_call fact_route_reuse fact_route_selectors fact_saving fact_selector_sources fact_shared_literals fact_slice fact_speculating fact_step_limit fact_sum_operand fact_summary_field fact_summary_owner fact_terms fact_validated FACT_ELEMENT_ASCII FACT_TRIMMED)
 from p"facts_slice_builder.dewy" import (fact_comparison)
 from p"facts_arith.dewy" import (fact_arithmetic fact_fresh fact_preread fact_selected fact_selected_rows fact_sum_source fact_u64_capped fact_u64_valued fact_unknown)
 from p"facts_arrays.dewy" import (fact_array_call fact_array_call_check fact_array_get fact_array_get_call fact_single_bcast_call fact_slice_elements)
@@ -2270,6 +2270,7 @@ fc_loop=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     s=FactState(live=false)
     fact_loop_prepare(n @body prep base [pushes... growers...])
     if order[0] >? 0 {fc_order_assume(order @body)}
+    if indexed and fact_call_facts_on and fact_summary_owner =? 0 and fact_speculating =? 0 and nodes.ptr[n].ival =? 1 {fc_prefix_index(n @body)}
     loop sb in shift_body {
         let i=fact_binding(body PlaceIdentity('local' CaptureWord(locals.ptr[sb[0]].owner) sb[0]))
         if i >=? 0 {fact_set_bound(@body body.bindings[i].value sb[1])}
@@ -4913,6 +4914,7 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         let contracted=tkind(prune(CaptureWord(fns.ptr[f].ret))) =? 'refined'
         if lib_sp {contracted=fc_call_lib_post(n @s result @entry contracted)}
         if not lib_sp and result >? 0 and nv =? 2 and ntype(n) =? T_STR and fact_speculating =? 0 and (fact_policy =? 'RequireStatic' or fact_query or fact_probe_on) {fc_reason_members(n f result @s)}
+        if fact_call_facts_on and not lib_sp and nv =? 1 and entry[0] >? 0 and result >? 0 and tkind(ntype(n)) =? 'array' and telem(ntype(n)) =? T_STR and nodes.ptr[kid(n 0)].kind =? 'array' {fc_prefix_result(f kid(n 0) entry[0] result @s)}
         let guarded=fact_call_facts_on and not contracted and not lib_sp and not fact_fn_in_lib(f) and fact_guard_callee(f)
         let sidx=if contracted {0} else {fact_summary_idx(f)}
         if guarded and sidx >? 0 {fact_guard_apply(result f entry values @s)}
@@ -5825,5 +5827,127 @@ fc_min_width=(n:CaptureWord base:CaptureWord @s:FactState):>void=>$unsafe {
             let len=fact_project(@s row.value (-1) false T_INT)
             fact_difference(@s v len 0 n)
         }
+    }
+}
+
+# The extrema of the same sequence are ordered lexicographically. As long
+# as the two prefixes agree, the larger cannot end first: that would make
+# it a proper prefix of the smaller. Check the whole induction step, including
+# the zero-based ordinal and the unconditional exit on the first difference.
+# Only built-in text comparison (also for the elements of array<string>).
+fc_prefix_end=(slice:CaptureWord left:CaptureWord ordinal:CaptureWord text:bool):>bool=>$unsafe {
+    if text {
+        if not fact_library_call(slice "__dewy_string_slice") or nkids(slice) not=? 5 or fc_order_local(kid(slice 0)) not=? left {return false}
+        let fuel:CaptureWord=8
+        loop i in [1..5) {if not fc_scan_read(kid(slice i) @fuel) {return false}}
+        return true
+    }
+    if nodes.ptr[slice].kind not=? 'index' or nodes.ptr[slice].aux not=? 1 or fc_order_local(CaptureWord(nodes.ptr[slice].a)) not=? left {return false}
+    let r=CaptureWord(nodes.ptr[slice].b)
+    nodes.ptr[r].kind =? 'range' and nodes.ptr[r].a =? 0 and nodes.ptr[r].c =? 0 and not has_flag(r NF_INCLUSIVE) and fc_scan_index(CaptureWord(nodes.ptr[r].b)) =? ordinal
+}
+# The declarations must be adjacent, with at most a plain copy of the
+# minimum before the loop. No write can intervene between the snapshots.
+fc_prefix_pair=(n:CaptureWord block:CaptureWord pos:CaptureWord source:CaptureWord=0):>CaptureWord=>$unsafe {
+    if pos <? 2 or nodes.ptr[n].ival not=? 1 or nodes.ptr[n].kind not=? 'for_' or nodes.ptr[n].aux not=? 1 or nodes.ptr[n].c <=? 0 {return 0}
+    let body=CaptureWord(nodes.ptr[n].b)
+    if nodes.ptr[body].kind not=? 'block' or nkids(body) not=? 2 {return 0}
+    let decl=kid(body 0)
+    let test=kid(body 1)
+    if nodes.ptr[decl].kind not=? 'vardecl' or nodes.ptr[test].kind not=? 'if_' or nodes.ptr[test].c not=? 0 {return 0}
+    let ordinal=CaptureWord(nodes.ptr[decl].sym)
+    let init=CaptureWord(nodes.ptr[decl].b)
+    if ordinal <=? 0 or nodes.ptr[init].kind not=? 'conv' or nodes.ptr[init].aux not=? int32(int64(CV.int_)) or ntype(init) not=? T_MATH_INT {return 0}
+    let add=CaptureWord(nodes.ptr[init].a)
+    if nodes.ptr[add].kind not=? 'binary' or nodes.ptr[add].aux not=? 0 or node_op(nodes.ptr[add].op_ext) not=? int32(58) or fc_order_local(CaptureWord(nodes.ptr[add].a)) not=? nodes.ptr[n].c {return 0}
+    let zero=CaptureWord(nodes.ptr[add].b)
+    if nodes.ptr[zero].kind not=? 'int_lit' or nodes.ptr[zero].ival not=? 0 {return 0}
+    let seq=CaptureWord(nodes.ptr[n].a)
+    let text=fact_library_call(seq "graphemes") and nkids(seq) =? 1
+    if text {seq=kid(seq 0)}
+    let left=fc_order_local(seq)
+    if left <=? 0 or (if text {ntype(seq) not=? T_STR} else {tkind(ntype(seq)) not=? 'array' or telem(ntype(seq)) not=? T_STR}) {return 0}
+    let cond=CaptureWord(nodes.ptr[test].a)
+    if nodes.ptr[cond].kind =? 'or_' {
+        let fuel:CaptureWord=8
+        if not fc_scan_read(CaptureWord(nodes.ptr[cond].a) @fuel) {return 0}
+        cond=CaptureWord(nodes.ptr[cond].b)
+    }
+    if nodes.ptr[cond].kind not=? 'not_' {return 0}
+    let eq=CaptureWord(nodes.ptr[cond].a)
+    if nodes.ptr[eq].kind not=? 'binary' or nodes.ptr[eq].aux not=? 2 or node_op(nodes.ptr[eq].op_ext) not=? int32(69) or fc_order_local(CaptureWord(nodes.ptr[eq].a)) not=? nodes.ptr[n].sym {return 0}
+    let read=CaptureWord(nodes.ptr[eq].b)
+    let rhs:CaptureWord=0
+    if text {
+        if not fact_library_call(read "__dewy_string_index") or nkids(read) not=? 2 or fc_scan_index(kid(read 1)) not=? ordinal {return 0}
+        rhs=kid(read 0)
+    } else {
+        if nodes.ptr[read].kind not=? 'index' or nodes.ptr[read].aux not=? 0 or fc_scan_index(CaptureWord(nodes.ptr[read].b)) not=? ordinal {return 0}
+        rhs=CaptureWord(nodes.ptr[read].a)
+    }
+    let right=fc_order_local(rhs)
+    if right <=? 0 or ntype(rhs) not=? ntype(seq) {return 0}
+    let stop=CaptureWord(nodes.ptr[test].b)
+    if nodes.ptr[stop].kind not=? 'block' or nkids(stop) =? 0 {return 0}
+    let action=kid(stop 0)
+    if nkids(stop) =? 1 and nodes.ptr[action].kind =? 'return_' {
+        if not fc_prefix_end(CaptureWord(nodes.ptr[action].a) left ordinal text) {return 0}
+    } else if source =? 0 and nkids(stop) =? 2 and nodes.ptr[action].kind =? 'assign' and nodes.ptr[kid(stop 1)].kind =? 'break_' {
+        if fc_order_local(CaptureWord(nodes.ptr[action].a)) <=? 0 or not fc_prefix_end(CaptureWord(nodes.ptr[action].b) left ordinal text) {return 0}
+        let copy=kid(block pos-1)
+        if pos <? 3 or nodes.ptr[copy].kind not=? 'vardecl' or fc_order_local(CaptureWord(nodes.ptr[copy].b)) not=? left {return 0}
+        pos -= 1
+    } else {return 0}
+    let lo=kid(block pos-2)
+    let hi=kid(block pos-1)
+    if nodes.ptr[lo].kind not=? 'vardecl' or nodes.ptr[lo].sym not=? left or nodes.ptr[hi].kind not=? 'vardecl' or nodes.ptr[hi].sym not=? right {return 0}
+    let a=CaptureWord(nodes.ptr[lo].b)
+    let b=CaptureWord(nodes.ptr[hi].b)
+    if not fact_library_call(a "min") or not fact_nonempty_call(a) or not fact_library_call(b "max") or not fact_nonempty_call(b) {return 0}
+    let m=fc_order_local(kid(a 0))
+    if m <=? 0 or fc_order_local(kid(b 0)) not=? m or (source >? 0 and m not=? source) {return 0}
+    right
+}
+# Demand-only on retry, bounded by 64 top-level siblings of a zipped loop.
+fc_prefix_index=(n:CaptureWord @s:FactState):>void=>$unsafe {
+    if fact_owner <=? 0 {return}
+    let block=CaptureWord(fns.ptr[fact_owner].body)
+    if nodes.ptr[block].kind not=? 'block' {return}
+    loop i in [2..min(nkids(block) 64)) {
+        if kid(block i) not=? n {continue}
+        let right=fc_prefix_pair(n block i)
+        if right <=? 0 {return}
+        let idx=fact_binding(s PlaceIdentity('local' fact_owner CaptureWord(nodes.ptr[n].c)))
+        let len=fc_local_length(right @s)
+        if idx >=? 0 and len >? 0 {fact_difference(@s s.bindings[idx].value len (-1) n)}
+        return
+    }
+}
+# Over two rows the minimum and maximum exhaust the input (ties are
+# identical). A scan returning the matching prefix on every path cannot
+# exceed either captured length. O(1) shape checks plus the bounded inventory.
+fc_prefix_result=(f:CaptureWord arg:CaptureWord base:CaptureWord result:CaptureWord @s:FactState):>void=>$unsafe {
+    let block=CaptureWord(fns.ptr[f].body)
+    if block <=? 0 or nodes.ptr[block].kind not=? 'block' or nkids(block) not=? 6 or fns.ptr[f].params.length not=? 1 or fns.ptr[f].caps.length >? 0 {return}
+    if nodes.ptr[arg].b not=? 0 or nodes.ptr[arg].aux not=? 0 or nkids(arg) not=? 2 or has_flag(kid(arg 0) NF_SPREAD) or has_flag(kid(arg 1) NF_SPREAD) {return}
+    if CaptureWord(locals.ptr[fns.ptr[f].params[0]].flags) & LF_MUTPARAM not=? 0 or fact_projection_find(s base FACT_ELEMENT_SOURCE false) >=? 0 {return}
+    let copy=kid(block 0)
+    let check=kid(block 1)
+    let last=kid(block 5)
+    if nodes.ptr[copy].kind not=? 'vardecl' or fc_order_local(CaptureWord(nodes.ptr[copy].b)) not=? fns.ptr[f].params[0] or nodes.ptr[copy].sym <=? 0 {return}
+    if nodes.ptr[check].kind not=? 'if_' or nodes.ptr[check].c not=? 0 or nodes.ptr[last].kind not=? 'return_' {return}
+    let fuel:CaptureWord=8
+    if not fc_scan_read(CaptureWord(nodes.ptr[check].a) @fuel) {return}
+    let empty=CaptureWord(nodes.ptr[check].b)
+    if nodes.ptr[empty].kind not=? 'block' or nkids(empty) not=? 1 or nodes.ptr[kid(empty 0)].kind not=? 'return_' {return}
+    let arr=CaptureWord(nodes.ptr[kid(empty 0)].a)
+    if nodes.ptr[arr].kind not=? 'array' or nodes.ptr[arr].b not=? 0 or nkids(arr) not=? 0 {return}
+    if fc_order_local(CaptureWord(nodes.ptr[last].a)) not=? nodes.ptr[kid(block 2)].sym or fc_prefix_pair(kid(block 4) block 4 CaptureWord(nodes.ptr[copy].sym)) <=? 0 {return}
+    let rows=fact_inventory(s base)
+    if rows.length not=? 2 {return}
+    let len=fact_project(@s result (-1) false T_INT)
+    loop row in rows {
+        let width=fact_project(@s row (-1) false T_INT)
+        if len >? 0 and width >? 0 {fact_difference(@s len width 0)}
     }
 }
