@@ -1,4 +1,7 @@
 $runtime_checks
+from p"facts_text.dewy" import (fact_regex_replace_call fact_global_regex_groups)
+from p"facts_forgets.dewy" import (fact_call_field_type)
+from p"checks_thin.dewy" import (readonly_global)
 from p"ast.jo" import (NF_EXTERN NF_GENERIC NF_GLOBAL has_flag kid lists nkids nodes)
 from p"check.jo" import (FK_INIT FK_LAMBDA LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_EXPOSED LF_MUTPARAM LF_SHARED decl_infos export_fns fns globals init_fns locals main_fn value_equal_fns value_hash_fns)
 from p"checker_decl_slots.dewy" import (decl_info)
@@ -37,7 +40,7 @@ from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound RefAtom RefTer
 from p"type_ops.dewy" import (fixed_len)
 from p"types.jo" import (T_BOOL T_INT T_STR T_U64 fields is_int prune structs tkind types)
 from p"source_queries.dewy" import (line_col)
-from p"util.jo" import (err_notes errors_only files name_of pos_file pos_in_lib)
+from p"util.jo" import (intern err_notes errors_only files name_of pos_file pos_in_lib)
 from p"witness.dewy" import (wit_skip_users)
 from p"witness_nodes.dewy" import (wit_text)
 from p"witness_ops.dewy" import (wit_fail)
@@ -77,6 +80,8 @@ let fact_precond_owner:int64=0
 let fact_precond_serial:int64=0
 
 let fact_precond_graph_ready:bool=false
+let pc_replace_patterns:dict<int64 int64>=[]
+let pc_multiple_uses:dict<int64 bool>=[]
 let fact_precond_callers:dict<int64 array<int64>>=dict<int64 array<int64>>()
 # An escaping use's checked node, 0 for internal uses, or -1 for library callbacks.
 let fact_precond_escaped:dict<int64 int64>=dict<int64 int64>()
@@ -98,6 +103,8 @@ fact_precond_reset=():>void=>{
     fact_precond_owner=0
     fact_precond_serial=0
     fact_precond_graph_ready=false
+    if pc_replace_patterns.length >? 0 {pc_replace_patterns=[]}
+    if pc_multiple_uses.length >? 0 {pc_multiple_uses=[]}
     fact_precond_callers=dict<int64 array<int64>>()
     fact_precond_escaped=dict<int64 int64>()
     fact_precond_lambdas=dict<int64 int64>()
@@ -260,6 +267,10 @@ fact_precond_build_graph=():>void=>$unsafe {
             if n <=? 0 {continue}
             let k=nodes.ptr[n].kind
             if k =? 'call' {
+                if not library and nkids(n) =? 3 {
+                    let cb=kid(n 2)
+                    if (nodes.ptr[cb].kind =? 'fnref' or nodes.ptr[cb].kind =? 'ident') and fact_regex_replace_call(n) {pc_replace_patterns[cb]=kid(n 1)}
+                }
                 if nodes.ptr[n].aux =? int32(0) and nodes.ptr[n].sym >? 0 {
                     if library {pc_note_escape(PrecondWord(nodes.ptr[n].sym) (-1))}
                     else {pc_note_caller(PrecondWord(nodes.ptr[n].sym) f)}
@@ -303,8 +314,9 @@ fact_precond_build_graph=():>void=>$unsafe {
 }
 
 pc_note_escape=(f:PrecondWord use_node:PrecondWord):>void=>{
-    let previous=fact_precond_escaped.get(f) ?? 0
-    if previous =? 0 or (previous <? 0 and use_node >? 0) {fact_precond_escaped[f]=use_node}
+    let previous=fact_precond_escaped.get(f)
+    if previous not=? none {pc_multiple_uses[f]=true}
+    if previous =? none or previous =? 0 or (previous <? 0 and use_node >? 0) {fact_precond_escaped[f]=use_node}
 }
 
 fact_precond_escape_note=(f:PrecondWord pos:PrecondWord subject:string):>bool=>$unsafe {
@@ -1005,4 +1017,39 @@ fact_precond_local_sig=(l:PrecondWord):>string=>{
     let f=fact_precond_lambdas.get(l)
     if f =? none {return ""}
     fact_precond_sig(f)
+}
+
+# A named callback has the same Match evidence as an inline lambda only
+# if its sole use is the library replacement. Reuse the lazy caller graph:
+# any direct call, second escape, captured alias or external entry vetoes it.
+# O(1) per retry after the graph and the existing cached regex evaluation.
+fact_precond_match_entry=(f:PrecondWord @state:FactState):>void=>$unsafe {
+    let l=PrecondWord(fns.ptr[f].params[0])
+    let mt=fact_type(PrecondWord(locals.ptr[l].type))
+    if tkind(mt) not=? 'struct_' or PrecondWord(locals.ptr[l].flags) & LF_MUTPARAM not=? 0 {return}
+    let field=intern("groups")
+    let gt=fact_call_field_type(mt field)
+    if tkind(gt) not=? 'array' or not fact_precond_can_try(f false) {return}
+    fact_precond_build_graph()
+    let cb=fact_precond_escaped.get(f) ?? 0
+    if cb <=? 0 or pc_multiple_uses.has(f) or fact_precond_callers.has(f) {return}
+    let p=pc_replace_patterns.get(cb) ?? 0
+    if p <=? 0 {return}
+    if nodes.ptr[cb].kind =? 'ident' {
+        let fn=PrecondWord(nodes.ptr[cb].sym)
+        if fn <=? 0 or PrecondWord(locals.ptr[fn].flags) & LF_CAPTURED not=? 0 or fact_precond_mutated.has(fn) {return}
+    }
+    if nodes.ptr[p].kind =? 'ident' and nodes.ptr[p].aux =? 2 {
+        let g=PrecondWord(nodes.ptr[p].sym)
+        if g <=? 0 or not readonly_global(g) or globals.ptr[g].exposed or globals.ptr[g].fn_written or globals.ptr[g].init_written {return}
+        p=PrecondWord(nodes.ptr[PrecondWord(globals.ptr[g].decl)].b)
+    }
+    let count=fact_global_regex_groups(p)
+    if count <? 0 {return}
+    let value=fact_read(@state mk_ident_local(l locals.ptr[l].pos))
+    if value <=? 0 {return}
+    let groups=fact_project(@state value field false gt)
+    if groups <=? 0 {return}
+    let len=fact_project(@state groups (-1) false T_INT)
+    if len >? 0 {fact_set_bound(@state len FactBound(count count count >? 0))}
 }
