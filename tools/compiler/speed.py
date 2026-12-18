@@ -194,6 +194,8 @@ class Counter:
             source = COUNTER_SOURCE.read_bytes()
             self.binary = CACHE / f'count-instructions-{hashlib.sha256(source).hexdigest()[:12]}'
             if not self.binary.exists():
+                # (a fresh checkout has no cache yet: tests use the counter without a speed run)
+                CACHE.mkdir(parents=True, exist_ok=True)
                 temporary = self.binary.with_suffix('.tmp')
                 subprocess.run([os.environ.get('CC', 'cc'), '-O2', '-Wall', '-Wextra', COUNTER_SOURCE,
                                 '-o', temporary], check=True, capture_output=True, text=True)
