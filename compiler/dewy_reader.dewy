@@ -8377,7 +8377,31 @@ rd_dc_generic_lambda_next_at=(@reader_ctx:ParserContext start:int64):>bool=>$uns
     loop (reader_ctx.tokens[at].kind =? 'identifier') and (reader_ctx.tokens[at].symbol =? 'none') {
         at = (int64<overflow='wrap'>(at) + 1)
     }
+    if reader_ctx.tokens[at].symbol =? 'assign' and at >? (int64<overflow='wrap'>(start) + 1) {
+        rd_dc_type_param_default(@reader_ctx at)
+        return false
+    }
     (((((at >? (int64<overflow='wrap'>(start) + 1)) and (reader_ctx.tokens[at].symbol =? 'rangle')) and (reader_ctx.tokens[(int64<overflow='wrap'>(at) + 1)].symbol =? 'lparen')) and (not reader_ctx.tokens[(int64<overflow='wrap'>(at) + 1)].space)) and rd_dc_lambda_next_at(@reader_ctx (int64<overflow='wrap'>(at) + 1)))
+}
+
+# `<T K=T>(...)`: a default for a function's type parameter, which Dewy does not take (an
+# omitted default argument infers it instead); hinted when `>(` closes the list.
+rd_dc_type_param_default=(@reader_ctx:ParserContext eq:int64):>void=>$unsafe {
+    let at:int64=eq
+    let stop:int64=int64<overflow='wrap'>(eq) + 16
+    loop at <? stop and at + 1 <? reader_ctx.tokens.length {
+        let sym=reader_ctx.tokens[at].symbol
+        if sym =? 'rangle' {
+            if reader_ctx.tokens[(int64<overflow='wrap'>(at) + 1)].symbol =? 'lparen' {
+                rd_dc_hint(@reader_ctx rd_mkpos(reader_ctx.file reader_ctx.tokens[eq].start) "a function's type parameters take no defaults: write `<T K>`, and give the argument that fixes `K` a default, which inference reads when it is left out: `key:((T):>K) = (x:T) => x` makes `K` be `T`");
+            }
+            return
+        }
+        if sym =? 'lparen' or sym =? 'lbrace' or sym =? 'semi' or reader_ctx.tokens[at].newline {
+            return
+        }
+        at = (int64<overflow='wrap'>(at) + 1)
+    }
 }
 
 rd_dc_generic_main=(@reader_ctx:ParserContext opening:DewyLexeme):>int64=>$unsafe {
