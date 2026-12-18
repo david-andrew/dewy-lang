@@ -13,7 +13,6 @@ BRIDGES = {
     "ast": ("Supply the shared AST and child-list arenas to node operations.",
             "mk set_list set_list2 set_list_span kid kid2 nkids nkids2 set_kid kid_c kid_d kids kids2 "
             "has_flag add_flag clear_flag clone dewy_note_member decl_has_rest"),
-    "dewy_fmt": ("Read or restore the parser file and source through the bootstrap adapter.", "df_file df_file"),
     "dewy_nodes": ("Pass the node arena and token ordinal to bound construction.", "dw_singleton_bound"),
     "directives": ("Pass the shared per-module directive tables to their index.",
                    "dir_module_start dir_module_end dir_find dir_value dir_code_slot"),

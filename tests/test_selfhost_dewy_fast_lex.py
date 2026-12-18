@@ -14,7 +14,7 @@ DRIVER = r'''use 'main.jo'
 use 'dewy_fast.jo'
 use 'dewy_frontend.dewy'
 use 'dewy_fast_lex.dewy'
-use 'dewy_context.jo'
+use 'dewy_context.dewy'
 use 'source_types.dewy'
 use 'util.jo'
 main = ():

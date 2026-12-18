@@ -16,6 +16,6 @@ def lexer_span_helpers(compiler, out):
     assert entry
     main.write_text(prefix.replace('build:\n    opt = release\n', ''))
     return ''.join(f"use '{(copied / name).as_posix()}'\n" for name in (
-        'main.jo', 'dewy_fast.jo', 'dewy_context.jo', 'dewy_frontend.dewy',
+        'main.jo', 'dewy_fast.jo', 'dewy_context.dewy', 'dewy_frontend.dewy',
         'dewy_fast_lex.dewy', 'dewy_lexer.dewy', 'dewy_lex.dewy', 'dewy_parser.dewy',
         'source_types.dewy', 'dewy_tokens.dewy', 'util.jo'))

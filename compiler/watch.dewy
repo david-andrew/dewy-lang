@@ -1,17 +1,3 @@
-use 'lower_closures.dewy'
-use 'lower_scalars.dewy'
-use 'lower_storage.dewy'
-use 'lower_helpers.dewy'
-use 'checker_state.dewy'
-use 'native_debug.dewy'
-use 'macho_format.dewy'
-use 'elf_format.dewy'
-use 'x64_module.dewy'
-use 'x64_emit.dewy'
-use 'driver_pipeline.dewy'
-use 'arm64_emit.dewy'
-use 'arm64_encode.dewy'
-use 'checker_tokens.dewy'
 # `dewy-core watch file.jo`: run a program and keep it up to date while its files change.
 #
 # This process (the driver) never compiles itself: each build is a fresh compile in a copy of it
@@ -30,159 +16,127 @@ use 'checker_tokens.dewy'
 # A program without update/draw is run again from the start on each change. Errors from the
 # compiler are shown in the terminal (and over the game); the game keeps running what it has.
 
-use 'util.jo'
-use 'module_paths.dewy'
-use 'lex.jo'
-use 'ast.jo'
-use 'parse.jo'
-use 'types.jo'
-use 'type_ops.dewy'
-use 'check.jo'
-use 'checks_thin.dewy'
-use 'poly_closure.dewy'
-use 'expr.jo'
-use 'ir.jo'
-use 'lower.jo'
-use 'settings.dewy'
-use 'opt.jo'
-use 'inline.dewy'
-use 'inline_ops.dewy'
-use 'x64.jo'
-use 'arm64.jo'
-use 'repl.dewy'
-use 'main.jo'
-use 'pkg.dewy'
-use 'pkg_ops.dewy'
-use 'lower_functions.dewy'
-use 'lower_primitives.dewy'
-use 'ir_builders.dewy'
-use 'watch_ops.dewy'
-use 'watch_sys.jo'
-use 'proc_sys.dewy'
-use 'watch_drive.dewy'
+from p"x64.jo" import (WATCH_CODE_AT WATCH_CODE_SIZE)
 
-const WATCH_REGION = WATCH_CODE_AT       # where new code goes in the program (x64.jo; macOS: macho.jo)
-const WATCH_REGION_SIZE = WATCH_CODE_SIZE
+const WATCH_REGION=WATCH_CODE_AT # where new code goes in the program (x64.jo; macOS: macho.jo)
+const WATCH_REGION_SIZE=WATCH_CODE_SIZE
 
-const WATCH_DATA_RESERVE = 64 << 20      # room after the globals for globals that are new
+const WATCH_DATA_RESERVE=64 << 20 # room after the globals for globals that are new
 
-watch_first = true          # (this build: an executable; else a patch for the running program)
+let watch_first:bool=true # (this build: an executable; else a patch for the running program)
 
 # ---- the link map ----
 # functions: key -> first address (the one calls use), latest address, hash of the code
-wm_fkeys: str[]
-wm_fcanon: int[]
-wm_flatest: int[]
-wm_fhash: int[]
-wm_fidx: {str: int} = {}
+let wm_fkeys:array<string>=[]
+let wm_fcanon:array<int64>=[]
+let wm_flatest:array<int64>=[]
+let wm_fhash:array<int64>=[]
+let wm_fidx:dict<string int64>=dict<string int64>()
 # globals: key -> address, size, layout of the type, hash of the declaration
-wm_gkeys: str[]
-wm_gaddr: int[]
-wm_gsize: int[]
-wm_gsig: str[]
-wm_ginit: int[]
-wm_gdesc: str[]             # (and a description of its type's layout: wd_desc)
-wm_gidx: {str: int} = {}
+let wm_gkeys:array<string>=[]
+let wm_gaddr:array<int64>=[]
+let wm_gsize:array<int64>=[]
+let wm_gsig:array<string>=[]
+let wm_ginit:array<int64>=[]
+let wm_gdesc:array<string>=[] # (and a description of its type's layout: wd_desc)
+let wm_gidx:dict<string int64>=dict<string int64>()
 # read-only data: hash of an item's bytes -> address
-wm_ro: {int: int} = {}
-wm_stubs: int[]
-wm_next = 0                 # next free address for code (and read-only data) in the program
-wm_data_next = 0            # next free address for new globals
-wm_data_end = 0
-wm_game = false             # the program has update/draw (it is patched; others run again)
-wm_loop = 0                 # (1: it has update, 2: draw)
-wm_top = 0                  # hash of its top-level statements
-wm_files: str[]             # the source files it was built from
+let wm_ro:dict<int64 int64>=dict<int64 int64>()
+let wm_stubs:array<int64>=[]
+let wm_next:int64=0 # next free address for code (and read-only data) in the program
+let wm_data_next:int64=0 # next free address for new globals
+let wm_data_end:int64=0
+let wm_game:bool=false # the program has update/draw (it is patched; others run again)
+let wm_loop:int64=0 # (1: it has update, 2: draw)
+let wm_top:int64=0 # hash of its top-level statements
+let wm_files:array<string>=[] # the source files it was built from
 
 # what a build produced (for the driver)
-w_patch: u8[]
-w_changed: str[]            # names of the functions replaced
-w_reset: str[]              # names of the globals initialized again (their declarations changed)
-w_added: str[]              # ... and of new ones
-w_kept: str[]               # ... and of those converted to a new layout
-w_init_lf = -1              # the function initializing new and changed globals
+let w_patch:array<uint8>=[]
+let w_changed:array<string>=[] # names of the functions replaced
+let w_reset:array<string>=[] # names of the globals initialized again (their declarations changed)
+let w_added:array<string>=[] # ... and of new ones
+let w_kept:array<string>=[] # ... and of those converted to a new layout
+let w_init_lf:int64=-1 # the function initializing new and changed globals
 
-WH0 = -3750763034362895579
+let WH0:int64=-3750763034362895579
 
 # lambdas: by the top-level declaration they are in, their place among its lambdas, their type
 # and what they capture (closures made by the old code keep their environment: a lambda whose
 # captures change is another one)
-wk_lam: {int: str} = {}
+let wk_lam:dict<int64 string>=dict<int64 string>()
 
 # A global's initializer also depends on the globals whose values it reads.
 # Hash their declarations, not their live contents: an asset change refreshes
 # derived images/text, while an ordinary frame's state changes do not reset it.
-w_decl_hashes: {int: int} = {}
-w_decl_stack: int[]
-w_decl_deps: {int: int[]} = {}
+let w_decl_hashes:dict<int64 int64>=dict<int64 int64>()
+let w_decl_stack:array<int64>=[]
+let w_decl_deps:dict<int64 array<int64>>=dict<int64 array<int64>>()
 
-w_assets: str[]             # files named in declarations (watched, as the sources are)
+let w_assets:array<string>=[] # files named in declarations (watched, as the sources are)
 
 # ---- the link map of a first build ----
-wd_path: str[]          # (wd_desc: the structs it is inside, for recursive types)
+let wd_path:array<string>=[] # (wd_desc: the structs it is inside, for recursive types)
 
 # ---- references in code: (position, kind, target, offset within it, form) ----
 # kinds: 0 a function (target: lfunc), 1 read-only data (target: item), 2 a global (target:
 # global, -1 for the initial stack pointer's word), 3 a stub (target: its number), 4 the word
 # keeping a C function found (target: its offset)
 # forms: 0 x86-64's 32-bit offset (4 bytes); arm64: 1 BL (4 bytes), 2 ADRP + ADD (8 bytes)
-rl_pos: int[]
-rl_kind: int[]
-rl_tgt: int[]
-rl_off: int[]
-rl_form: int[]
+let rl_pos:array<int64>=[]
+let rl_kind:array<int64>=[]
+let rl_tgt:array<int64>=[]
+let rl_off:array<int64>=[]
+let rl_form:array<int64>=[]
 
-g_offs: int[]               # globals by offset
-g_ids: int[]
+let g_offs:array<int64>=[] # globals by offset
+let g_ids:array<int64>=[]
 
 # ---- the globals a build must initialize in the running program ----
 # new ones, those whose type's layout changed and those whose declaration changed (the rest keep
 # their values)
-w_init_inst = -1
+let w_init_inst:int64=-1
 
 # arm64: code in the region that jumps to target (anywhere)
-w_veneers: {int: int} = {}
+let w_veneers:dict<int64 int64>=dict<int64 int64>()
 
 # ---- the driver ----
-w_to = -1                   # pipes to and from the running program
-w_from = -1
-w_pid = -1
-w_ready = false             # it takes patches (its game loop runs, with room for new code)
-w_stdin_done = false        # standard input has ended (not a terminal, or closed)
-w_out = ""
-w_args: str[]
+let w_to:int64=-1 # pipes to and from the running program
+let w_from:int64=-1
+let w_pid:int64=-1
+let w_ready:bool=false # it takes patches (its game loop runs, with room for new code)
+let w_stdin_done:bool=false # standard input has ended (not a terminal, or closed)
+let w_out:string=""
+let w_args:array<string>=[]
 
-w_ext = ""      # the main file's extension: other files with it are sources too
-w_cache = ""
+let w_ext:string="" # the main file's extension: other files with it are sources too
+let w_cache:string=""
 
-w_dirs: {str: bool} = {}
+let w_dirs:dict<string bool>=dict<string bool>()
 
 # the files built from, by directory/name (for file events: which matter)
-w_wds: {int: str} = {}
-w_watched: {str: bool} = {}
+let w_wds:dict<int64 string>=dict<int64 string>()
+let w_watched:dict<string bool>=dict<string bool>()
 
 # build in a copy of this process; the errors go to the terminal (and are kept for the game)
-w_errors = ""
+let w_errors:string=""
 
 # Failed builds still discover dependencies. Keep that small input list separate
 # from the successful link map so recovery never replaces a running game's state.
-w_failed_path = ""
-w_missing_inputs: str[]
+let w_failed_path:string=""
+let w_missing_inputs:array<string>=[]
 
-w_write_err = ""           # (why w_write_all failed)
+let w_write_err:string="" # (why w_write_all failed)
 
 # (what to type: on Linux a line, on Windows a key is enough)
-w_r = "r + enter"
-w_enter = " + enter"
-when TARGET == "windows":
-    w_r = "r"
-    w_enter = ""
+let w_r:string=if $target.os =? 'windows' {"r"} else {"r + enter"}
+let w_enter:string=if $target.os =? 'windows' {""} else {" + enter"}
 
 # (no inotify: files by when they were last written, and the source files in each directory)
-w32_mtimes: {str: int} = {}
-w32_dir_count: {str: int} = {}
+let w32_mtimes:dict<string int64>=dict<string int64>()
+let w32_dir_count:dict<string int64>=dict<string int64>()
 
-w32_line = ""
+let w32_line:string=""
 
 # ---- keeping the values of globals whose type's layout changed ----
 # The link map keeps a description of each global's type (wd_desc); when a later build lays the
@@ -198,15 +152,14 @@ w32_line = ""
 # B<size of value>(<value>) (a boxed field's box)
 
 # the struct descriptions inside a description, by name (for R<name>;)
-wd_structs: {str: str} = {}
+let wd_structs:dict<string string>=dict<string string>()
 
 # globals to convert (instead of setting again): the type's layout changed, the declaration did
 # not, and the old layout is known
-w_migrate: int[]
-w_mig_lfs: {int: bool} = {}
-w_mig_lf = -1
-w_mig_fns: {str: int} = {}      # (old struct description, new type) -> conversion function
-w_mig_todo: int[]               # conversion functions to make: lfunc
-w_mig_od: str[]
-w_mig_nt: int[]
-
+let w_migrate:array<int64>=[]
+let w_mig_lfs:dict<int64 bool>=dict<int64 bool>()
+let w_mig_lf:int64=-1
+let w_mig_fns:dict<string int64>=dict<string int64>() # (old struct description, new type) -> conversion function
+let w_mig_todo:array<int64>=[] # conversion functions to make: lfunc
+let w_mig_od:array<string>=[]
+let w_mig_nt:array<int64>=[]
