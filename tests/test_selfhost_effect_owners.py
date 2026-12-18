@@ -23,7 +23,7 @@ use 'types.jo'
 use 'type_ops.dewy'
 use 'check.jo'
 use 'ast.jo'
-use 'ownership.jo'
+use 'ownership.dewy'
 use 'node_store.dewy'
 use "checker_types.dewy"
 main = ():

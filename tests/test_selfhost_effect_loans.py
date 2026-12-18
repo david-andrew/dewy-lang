@@ -6,14 +6,14 @@ from tests.selfhost_expr_double import jo_doubles
 from tests.test_selfhost_type_properties import LAYOUT_JO
 
 from tests.support import ROOT, compiler  # noqa: F401
-from tests.test_selfhost_ownership_checks import STEMS as CHECK_STEMS
 from tests.selfhost_effect_double import moved_state_doubles, type_helpers_home
 from tests import leaf_oracle
 from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
-STEMS = CHECK_STEMS + ('dewy_reader_types', 'effect_types', 'effect_lattice', 'effect_loans')
+STEMS = ('node_store', 'source_types', 'checker_types', 'checker_tokens', 'checker_state', 'dewy_reader_types',
+         'effect_types', 'effect_lattice', 'effect_loans')
 
 # Intrinsic ordinals: lend 1, address 2, length 3, load 4, store 5, len 6,
 # runtime_assert 7, static_assert 8, assert 9; anything else is another one.

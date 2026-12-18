@@ -24,7 +24,7 @@ use 'facts_index_writes.dewy'
 use 'facts_value_queries.dewy'
 use 'refinement_types.dewy'
 use 'places.dewy'
-use 'ownership.jo'
+use 'ownership.dewy'
 use 'util.jo'
 main = ():
     init_types()

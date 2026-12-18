@@ -1,4 +1,5 @@
 """Ownership diagnostics (ownership_checks) match their frozen Jo twin."""
+import re
 import subprocess
 
 import pytest
@@ -6,7 +7,7 @@ from tests.selfhost_expr_double import jo_doubles
 from tests.test_selfhost_type_properties import LAYOUT_JO
 
 from tests.support import ROOT, compiler  # noqa: F401
-from tests.test_selfhost_ownership_types import DRIVER as TYPES, STEMS as TYPE_STEMS
+from tests.test_selfhost_ownership_types import DRIVER as TYPES, STEMS as TYPE_STEMS, driver_state
 from tests.selfhost_effect_double import moved_state_doubles, type_helpers_home
 from tests import leaf_oracle
 from tests.waiting import patience
@@ -15,44 +16,48 @@ pytestmark = pytest.mark.nightly
 
 STEMS = ('node_store', 'source_types') + TYPE_STEMS + ('ownership_checks',)
 
-DRIVER = TYPES.split('\nmain = ():')[0] + r'''
+# The intrinsic and conversion kinds the checks name, as the compiler declares them.
+EXPR_JO = {'expr.jo': {name: re.search(rf'(?ms)^enum {name}:.*?(?=\n\n)', (ROOT / 'compiler/expr.jo').read_text()).group(0)
+                       for name in ('IN', 'CV')}}
+
+DRIVER = "use 'expr.jo'\n" + TYPES.split('\nmain = ():')[0] + r'''
 nodes: Node[] = [Node()]
 lists: i32[]
 locals: Local[] = [Local()]
 globals: Global[] = [Global()]
 files: SrcFile[] = [SrcFile(is_dewy=true), SrcFile()]
-oc_names: str[] = ["", "x", "$guard1", "y"]
-hooks: {int: int} = {}
-functions: {int: bool} = {}
-inputs: {int: bool} = {}
-bindings: {int: bool} = {}
+# (local names, after the type names: x, a guard, y)
+NAME_X = 5
+NAME_GUARD = 6
+NAME_Y = 7
+ownership_hooks: {int: int} = {}
+ownership_functions: {int: bool} = {}
+copy_inputs: {int: bool} = {}
+copy_bindings: {int: bool} = {}
 oc_events: str[]
 no_escape: int[]
-oc_error = (pos: int, message: str):
+ownership_check_error = (pos: int, message: str):
     print(oc_events)
     print("error:{pos}:{message}")
     exit(23)
-oc_escapes = (body: int, l: int) -> bool:
+ownership_check_escapes = (body: int, l: int) -> bool:
     oc_events.push("escapes:{body}:{l}")
     if not grew:
         grow()
         loop i in [0..64): nodes.push(Node()); locals.push(Local()); fns.push(FnInst()); lists.push(0)
     not no_escape.contains(l)
-oc_contract = (t: int) -> int:
+callable_contract = (t: int) -> int:
     oc_events.push("contract:{t}")
     5
-oc_callable = (t: int, contract: int, cap: int) -> int:
+ownership_check_callable = (t: int, contract: int, cap: int) -> int:
     oc_events.push("callable:{t}:{contract}:{cap}")
     t + 1000
-oc_host = OwnershipCheckHost(oc_error, oc_escapes, oc_contract, oc_callable)
-oc_input = OwnershipCheckInput(&nodes, &lists, &types, &structs, &fields, &locals, &globals, &fns, &files, &oc_names, &decls, &hooks, &functions, &inputs, &bindings, 11, 12, 13, 14, 1, &oc_host)
-oc_binding = ownership_checks_bind(&oc_input)
 mk = (k: NK, t: int = 0, kids: int[] = []) -> int:
     start = lists.len()
     loop c in kids: lists.push(i32(c))
     nodes.push(Node(kind=k, type=i32(t), list=i32(start), nlist=i32(kids.len()), pos=nodes.len() * 10))
     nodes.len() - 1
-local = (t: int, flags: int = 0, name: int = 1) -> int:
+local = (t: int, flags: int = 0, name: int = NAME_X) -> int:
     locals.push(Local(type=i32(t), flags=i32(flags), name=i32(name), pos=locals.len() * 100))
     locals.len() - 1
 function = (body: int, ls: int[], ps: int[] = [], file: int = 0) -> int:
@@ -66,6 +71,8 @@ ident = (l: int) -> int:
     n
 prepare = () -> int:
     reset()
+    if names.len() == NAME_X:
+        loop name in ["x", "$guard1", "y"]: names.push(name)
     fields = []
     variants = []
     params = []
@@ -75,10 +82,10 @@ prepare = () -> int:
     type_format_bind(&format_input)
     type_layout_bind(&layout_input)
     type_property_bind(&property_input)
-    math_id = add(TypeInfo(kind=.int_, rep=.tagged_int, size=8, align=8, flags=2))
+    T_MATH_INT = add(TypeInfo(kind=.int_, rep=.tagged_int, size=8, align=8, flags=2))
     res = nominal("Res", 50, [1])
     structs[int(types[res].st)].drop_fn = 7
-    decls[50 * 4 + 1] = 1
+    ownership_decls[50 * 4 + 1] = 1
     res
 '''
 
@@ -88,8 +95,8 @@ main = ():
     cop = nominal("Cop", 60, [1])
     hook = fns.len()
     fns.push(FnInst(ret=i32(cop)))
-    decls[60 * 4 + 2] = hook
-    copies[cop] = hook
+    ownership_decls[60 * 4 + 2] = hook
+    ownership_copies[cop] = hook
     arr_res = kind(.array, res)
     fix_cop = kind(.fixed, cop, 2)
     holder = nominal("Holder", 0, [res, kind(.opt, res)])
@@ -105,26 +112,26 @@ main = ():
     # A body over the walked kinds: construction, growable arrays, conversions.
     ctor = mk(.call, holder, [ident(b), 0]); nodes[ctor].aux = 2
     copy = mk(.conv, cop, [])
-    nodes[copy].aux = 14; nodes[copy].a = i32(mk(.ident, cop))
+    nodes[copy].aux = i32(int(CV.explicit_copy)); nodes[copy].a = i32(mk(.ident, cop))
     rep = mk(.array, fix_cop, [mk(.ident, cop)]); nodes[rep].b = i32(mk(.int_lit, 1))
     target = mk(.index, res); nodes[target].a = i32(mk(.ident, arr_res))
     assign = mk(.assign, 0); nodes[assign].a = i32(target); nodes[assign].b = i32(ident(c))
-    grow_call = mk(.intrinsic, 0, [mk(.ident, arr_res)]); nodes[grow_call].aux = 3
+    grow_call = mk(.intrinsic, 0, [mk(.ident, arr_res)]); nodes[grow_call].aux = i32(int(IN.push))
     cond = mk(.if_, 0); nodes[cond].a = i32(mk(.bool_lit, 3)); nodes[cond].b = i32(mk(.block, 0, [mk(.exprstmt, 0)])); nodes[cond].c = i32(mk(.block, 0, [mk(.return_)]))
     lam = mk(.lambda, res, [mk(.call, res)])
     made = mk(.exprstmt, holder); nodes[made].a = i32(ctor)
     blk = mk(.block, 0, [bind_b, bind_c, first, made, copy, rep, assign, grow_call, cond, lam])
     f1 = function(blk, [p, q, b, c, plain], [p, q])
     f2 = function(mk(.block, 0, [mk(.defer_, 0)]), [plain])
-    lp = local(res, 0, 3)
+    lp = local(res, 0, NAME_Y)
     lib = function(mk(.block, 0, [mk(.return_)]), [lp], [lp], 1)
     lq = local(res)
     no_escape.push(lq)
     lib2 = function(mk(.block), [lq], [lq], 1)
     ownership_parameters()
-    print(functions)
-    print(inputs)
-    print(bindings)
+    print(ownership_functions)
+    print(copy_inputs)
+    print(copy_bindings)
     ownership_validate()
     # Closure capabilities: copyable, move-only, borrowed; none without hooks.
     cap_fn = function(0, [])
@@ -140,8 +147,8 @@ main = ():
     fns[cap_fn].caps = [Capture(inner=i32(plain))]
     print(ownership_lambda_type(80, cap_fn))
     print(oc_events)
-    print(contained)
-    decls.clear()
+    print(ownership_contained)
+    ownership_decls.clear()
     ownership_parameters()
     ownership_validate()
     print(ownership_lambda_type(81, cap_fn))
@@ -154,13 +161,14 @@ def run(compiler, tmp_path, release, driver, status=0):
     for extension in leaf_oracle.extensions():
         directory = tmp_path / extension
         directory.mkdir()
+        doubles = jo_doubles(LAYOUT_JO, EXPR_JO)
         for stem in STEMS:
             text = (ROOT / f'compiler/{stem}.{extension}').read_text()
             text = moved_state_doubles(type_helpers_home(text), LAYOUT_JO)
-            if extension == 'jo':
-                text = text.replace(".dewy'", ".jo'")
+            if stem.startswith('ownership_'):
+                text = driver_state(text, doubles)
             (directory / f'{stem}.{extension}').write_text(text)
-        for module, code in jo_doubles(LAYOUT_JO).items():
+        for module, code in doubles.items():
             (directory / module).write_text(code)
         source, binary = directory / 'driver.jo', directory / 'driver'
         source.write_text(''.join(f"use '{s}.{extension}'\n" for s in STEMS) + driver)
@@ -196,16 +204,16 @@ ERRORS = [
     function(n, [])
 ''', 'cannot repeat a move-only owner'),
     ('arrdata', '''
-    n = mk(.intrinsic, 0, [mk(.ident, kind(.array, res))]); nodes[n].aux = 11
+    n = mk(.intrinsic, 0, [mk(.ident, kind(.array, res))]); nodes[n].aux = i32(int(IN.arrdata))
     function(n, [])
 ''', 'live-slot protocol'),
     ('setlen', '''
-    n = mk(.intrinsic, 0, [mk(.ident, kind(.array, res))]); nodes[n].aux = 13
+    n = mk(.intrinsic, 0, [mk(.ident, kind(.array, res))]); nodes[n].aux = i32(int(IN.setlen))
     function(n, [])
 ''', 'use push'),
     ('hook', '''
     h = function(0, [])
-    hooks[int(fns[h].decl)] = 1
+    ownership_hooks[int(fns[h].decl)] = 1
     n = mk(.call, 0); nodes[n].sym = i32(h)
     function(n, [])
 ''', 'lifecycle hooks are compiler-only'),
@@ -233,14 +241,14 @@ ERRORS = [
     function(n, [])
 ''', 'whole local or growable array element'),
     ('defer', '''
-    g = local(res, 0, 2)
-    x = local(res, 0, 1)
+    g = local(res, 0, NAME_GUARD)
+    x = local(res, 0, NAME_X)
     f = function(mk(.defer_, 0), [g, x])
     nodes[int(fns[f].body)].a = i32(mk(.block))
     ownership_parameters()
 ''', 'unified defer unwind plan'),
     ('copy', '''
-    n = mk(.conv, res); nodes[n].aux = 14
+    n = mk(.conv, res); nodes[n].aux = i32(int(CV.explicit_copy))
     function(n, [])
 ''', 'no $__copy__ hook'),
     ('global', '''

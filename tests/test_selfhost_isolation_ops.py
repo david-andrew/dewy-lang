@@ -23,7 +23,7 @@ use 'type_ops.dewy'
 use 'check.jo'
 use 'ast.jo'
 use 'expr.jo'
-use 'ownership.jo'
+use 'ownership.dewy'
 use 'node_store.dewy'
 use "checker_types.dewy"
 use "checker_state.dewy"

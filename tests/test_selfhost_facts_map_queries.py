@@ -26,7 +26,7 @@ use 'facts_value_queries.dewy'
 use 'facts_projection_queries.dewy'
 use 'refinement_types.dewy'
 use 'refine.jo'
-use 'ownership.jo'
+use 'ownership.dewy'
 use 'util.jo'
 record_type = (ts: int[]) -> int:
     si = structs.len(); ti = types.len(); first = fields.len()
