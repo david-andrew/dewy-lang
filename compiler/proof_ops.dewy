@@ -9,7 +9,7 @@ from p"checks_thin.dewy" import (resolve_type)
 from p"dewy_reader_types.dewy" import (ResultClause)
 from p"expr.jo" import (CV IN)
 from p"integer_conversions.dewy" import (int_fits)
-from p"facts.jo" import (FactState fact_pending_defers fact_policy fact_speculating fact_terms fact_validated)
+from p"facts.jo" import (FACT_SUM_TAG FactState fact_pending_defers fact_policy fact_speculating fact_terms fact_validated)
 from p"facts_guards.dewy" import (fact_call_retry_armed fact_call_retry_needed fact_try_aborted fact_try_active)
 from p"facts_slice_builder.dewy" import (fact_comparison)
 from p"facts_capture.dewy" import (fact_capture)
@@ -396,7 +396,7 @@ result_activate=(@s:FactState leaf:ProofWord=0):>void=>$unsafe {
                 fact_imply(@s base)
                 changed=true
             }
-        } else {
+        } else if ep[0].tag not=? FACT_SUM_TAG {
             let ev=s.conditional[ci]
             result_activate_contract(@s ev)
         }
@@ -442,7 +442,7 @@ result_replaced=(value:ProofWord at:ProofWord @s:FactState):>void=>{
     let replaced=false
     loop evidence in s.conditional {
         # (an implication between immutable values outlives any store)
-        if evidence.tag =? -2 {continue}
+        if evidence.tag <=? -2 {continue}
         if evidence.result =? value {replaced=true}
         loop projection in s.projections {
             if projection.base =? value and projection.value =? evidence.result {replaced=true}
@@ -451,7 +451,7 @@ result_replaced=(value:ProofWord at:ProofWord @s:FactState):>void=>{
     if not replaced {return}
     let kept:array<ResultEvidence>=[]
     loop evidence in s.conditional {
-        if evidence.tag =? -2 {kept.push(evidence)}
+        if evidence.tag <=? -2 {kept.push(evidence)}
     }
     s.conditional=kept
     fact_forget(@s at 'write' true)

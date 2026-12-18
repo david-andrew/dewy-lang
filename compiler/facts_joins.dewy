@@ -3,8 +3,9 @@ from p"map_coverage.dewy" import (coverage_active)
 from p"expression_types.dewy" import (ntype)
 
 from p"ast.jo" import (nodes)
+from p"effect_types.dewy" import (PlaceIdentity)
 from p"checker_tokens.dewy" import (Tok)
-from p"facts.jo" import (FACT_CAP FACT_CHAR_BOUNDARY FACT_MAP_GROWN FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_TOTAL FACT_MAP_POSITIONS FactBinding FactDifference FactIndexes FactProjection FactState fact_byte_view_ids fact_empty_index fact_grown_roots fact_implications fact_slice fact_terms)
+from p"facts.jo" import (FACT_SUM_TAG fact_owner FACT_CAP FACT_CHAR_BOUNDARY FACT_MAP_GROWN FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_TOTAL FACT_MAP_POSITIONS FactBinding FactDifference FactIndexes FactProjection FactState fact_byte_view_ids fact_empty_index fact_grown_roots fact_implications fact_slice fact_terms)
 from p"facts_values.dewy" import (fact_type fact_pair_key)
 from p"fact_drops.dewy" import (fact_drop_limit)
 from p"facts_compare.dewy" import (fact_add_fits fact_apart_on fact_compare fact_distance fact_distance_ref fact_unfollowed fd_clear_adj_cache)
@@ -1347,7 +1348,8 @@ fact_join_full=(@a:FactState @b:FactState at:JoinWord flags:JoinWord take:bool):
         s.bindings=a.bindings[0..aligned)
     } else {
         s.bindings=a.bindings
-        if take and not has_opt_diff {
+        # The sum check below reads both pre-join bindings.
+        if take and not has_opt_diff and fact_slice.sum_indexes.length =? 0 {
             a.bindings=[]
             moved_a_bind=true
             abp=s.bindings.ptr
@@ -1519,6 +1521,7 @@ fact_join_full=(@a:FactState @b:FactState at:JoinWord flags:JoinWord take:bool):
     if a.differences.length >? 0 or b.differences.length >? 0 {
         fj_join_diffs_tail(@s @a @b at renamed ids_match_a ids_match_b a_sorted_hi b_sorted_hi left right merged binding_pairs)
     }
+    if renamed and s.live and fact_slice.sum_indexes.length >? 0 {fact_join_sums(@s @a @b)}
     if renamed and s.live and fact_slice.index_demands.length >? 0 {fact_arena_join_seeds(@s @a @b left right merged binding_pairs at)}
     if renamed and s.live and nodes.ptr[at].kind not=? 'while_' and nodes.ptr[at].kind not=? 'for_' {fj_join_steps(@s @a @b left right merged)}
     if renamed and s.live and fact_slice.loop_indexes.length >? 0 and s.conditional.length <? 32 {
@@ -2557,6 +2560,70 @@ fact_join_lockstep=(@s:FactState @a:FactState @b:FactState sa:array<int64> sb:ar
             fj_lockstep_sentinel(@s @b sa sb sm left right merged gi lim c g_m g_sent true widen @old old_vals @held)
         } else {
             fj_lockstep_sentinel(@s @a sa sb sm left right merged gi lim c g_m g_sent false widen @old old_vals @held)
+        }
+    }
+}
+
+# FACT_SUM_TAG relates two immutable evaluations: their mathematical sum is
+# nonnegative. Only a demanded exact addition reads it. No word wrapping.
+fact_sum_kept=(s:FactState x:JoinWord y:JoinWord):>bool=>{
+    loop ev in s.conditional {
+        if ev.tag =? FACT_SUM_TAG and ev.result =? x and ev.payload =? y {return true}
+    }
+    false
+}
+fj_exact_offset=(t:FactTerm):>bool=>$unsafe {
+    t.a >? 0 and t.b >? 0 and (t.op =? 'plus' or t.op =? 'minus') and t.origin >? 0 and t.origin <? nodes.length and nodes.ptr[t.origin].kind =? 'binary' and ntype(t.origin) =? T_MATH_INT
+}
+# (i - k) + k cancels the identical evaluation. A proven lower bound
+# survives later increments, or a decrement paired with at least its size.
+fj_sum_holds=(s:FactState x:JoinWord y:JoinWord depth:JoinWord=0):>bool=>$unsafe {
+    if x <=? 0 or y <=? 0 or depth >? 3 {return false}
+    if fact_sum_kept(s x y) {return true}
+    let bx=fact_bound(s x)
+    let by=fact_bound(s y)
+    if not bx.wide and not by.wide and bx.lo >=? 0 and by.lo >=? 0 {return true}
+    let a=fact_terms[x]
+    let b=fact_terms[y]
+    let ax=fj_exact_offset(a)
+    let by_exact=fj_exact_offset(b)
+    if ax and a.op =? 'minus' and a.b =? y {
+        let start=fact_bound(s a.a)
+        return not start.wide and start.lo >=? 0
+    }
+    if ax and a.op =? 'plus' {
+        let d=fact_bound(s a.b)
+        if not d.wide and d.lo >=? 0 and fj_sum_holds(s a.a y depth+1) {return true}
+    }
+    if by_exact and b.op =? 'plus' {
+        let d=fact_bound(s b.b)
+        if not d.wide and d.lo >=? 0 {
+            if fj_sum_holds(s x b.a depth+1) {return true}
+            if ax and a.op =? 'minus' {
+                let dec=fact_bound(s a.b)
+                if not dec.wide and dec.hi <=? d.lo {return fj_sum_holds(s a.a b.a depth+1)}
+            }
+        }
+    }
+    false
+}
+fj_sum_pair=(@s:FactState pair:[int64 int64]):>[int64 int64]=>$unsafe {
+    let i=fact_binding_ref(@s PlaceIdentity('local' fact_owner pair[0]))
+    let j=fact_binding_ref(@s PlaceIdentity('local' fact_owner pair[1]))
+    if i <? 0 or j <? 0 {return [0 0]}
+    [s.bindings[i].value s.bindings[j].value]
+}
+# Intersect on both predecessors, including entry and every backedge.
+# At most eight demanded pairs, indexed lookups and bounded term walks.
+fact_join_sums=(@s:FactState @a:FactState @b:FactState):>void=>$unsafe {
+    loop pair in fact_slice.sum_indexes {
+        if s.conditional.length >=? 32 {break}
+        let [x y]=fj_sum_pair(@s pair)
+        if x <=? 0 or y <=? 0 or fact_sum_kept(s x y) {continue}
+        let [ax ay]=fj_sum_pair(@a pair)
+        let [bx by]=fj_sum_pair(@b pair)
+        if fj_sum_holds(a ax ay) and fj_sum_holds(b bx by) {
+            s.conditional.push(ResultEvidence(x FACT_SUM_TAG payload=y))
         }
     }
 }

@@ -1959,8 +1959,8 @@ fsp_remainder_local=(index:SlicePrepWord):>SlicePrepWord=>$unsafe {
     0
 }
 
-fsp_finish_slice=(probe_only:bool carried:bool rows:bool share:bool members:bool key:SlicePrepWord callees:array<int64> versions:array<int64> exact_demands:array<int64> index_demands:array<int64> loop_indexes:array<int64> remainders:dict<int64 bool> text_search:bool=false byte_slice:bool=false text_find:bool=false):>void=>$unsafe {
-    if key <? -999999999 {fsp_finish_slice(probe_only carried rows share members 0 callees versions exact_demands index_demands loop_indexes remainders false false); return}
+fsp_finish_slice=(probe_only:bool carried:bool rows:bool share:bool members:bool key:SlicePrepWord callees:array<int64> versions:array<int64> exact_demands:array<int64> index_demands:array<int64> sum_indexes:array<[int64 int64]> loop_indexes:array<int64> remainders:dict<int64 bool> text_search:bool=false byte_slice:bool=false text_find:bool=false):>void=>$unsafe {
+    if key <? -999999999 {fsp_finish_slice(probe_only carried rows share members 0 callees versions exact_demands index_demands sum_indexes loop_indexes remainders false false); return}
     let mflags=mark_flags_p
     let touched_p=(fsp_mt_h + 3) as ptr<int32>
     let touched_n=fsp_mt_h[1]
@@ -1987,6 +1987,7 @@ fsp_finish_slice=(probe_only:bool carried:bool rows:bool share:bool members:bool
     fact_slice.versions=versions
     fact_slice.exact_demands=exact_demands
     fact_slice.index_demands=index_demands
+    fact_slice.sum_indexes=sum_indexes
     fact_slice.loop_remainder_locals=remainders
     loop m in loop_indexes {
         let x=fact_loop_index_local(m)
@@ -2006,6 +2007,20 @@ fsp_finish_slice=(probe_only:bool carried:bool rows:bool share:bool members:bool
             else {fact_slice_cache[key]=fact_slice}
         }
     }
+}
+
+# On retry, ask about local pairs used together as an exact index. The
+# syntax requests a proof only. O(index depth + 8) per index obligation.
+fsp_index_sum=(m:SlicePrepWord @pairs:array<[int64 int64]>):>void=>$unsafe {
+    let e=SlicePrepWord(nodes.ptr[m].b)
+    loop e >? 0 and nodes.ptr[e].kind =? 'conv' {e=SlicePrepWord(nodes.ptr[e].a)}
+    if e <=? 0 or nodes.ptr[e].kind not=? 'binary' or nodes.ptr[e].aux not=? 0 or node_op(nodes.ptr[e].op_ext) not=? int32(58) or ntype(e) not=? T_MATH_INT {return}
+    let x=SlicePrepWord(nodes.ptr[e].a)
+    let y=SlicePrepWord(nodes.ptr[e].b)
+    if nodes.ptr[x].kind not=? 'ident' or nodes.ptr[y].kind not=? 'ident' or nodes.ptr[x].aux not=? 1 or nodes.ptr[y].aux not=? 1 {return}
+    if ntype(x) not=? T_MATH_INT or ntype(y) not=? T_MATH_INT {return}
+    let pair:[int64 int64]=[SlicePrepWord(nodes.ptr[x].sym) SlicePrepWord(nodes.ptr[y].sym)]
+    if pair not in? pairs {pairs.push(pair)}
 }
 
 fsp_prepare_miss=(f:SlicePrepWord summary:bool key:SlicePrepWord share:bool):>void=>$unsafe {
@@ -2054,6 +2069,7 @@ fsp_prepare_miss=(f:SlicePrepWord summary:bool key:SlicePrepWord share:bool):>vo
     let versions:array<int64>=[]
     let exact_demands:array<int64>=[]
     let index_demands:array<int64>=[]
+    let sum_indexes:array<[int64 int64]>=[]
     let remainders:dict<int64 bool>=dict<int64 bool>()
     let loop_indexes:array<int64>=[]
     let carried=false
@@ -2222,6 +2238,7 @@ fsp_prepare_miss=(f:SlicePrepWord summary:bool key:SlicePrepWord share:bool):>vo
             }
             if demand_static and not has_flag(n NF_INBOUNDS) and fact_bounded_index(n) {
                 if share or index_demands.length =? 0 {index_demands.push(n)}
+                if fact_call_facts_on and sum_indexes.length <? 8 {fsp_index_sum(n @sum_indexes)}
                 if fact_loop_index_local(n) >? 0 {loop_indexes.push(n)}
                 let remainder=fsp_remainder_local(n)
                 if remainder >? 0 {remainders[remainder]=true}
@@ -2271,7 +2288,7 @@ fsp_prepare_miss=(f:SlicePrepWord summary:bool key:SlicePrepWord share:bool):>vo
     # could otherwise hide a second writer under another local ID.
     let sign_maps=not has_alias and fsp_has_map_get and fsp_has_map_store and index_demands.length >? 0
     if sign_maps or fsp_has_local_push and (fsp_has_map_store or fsp_has_int_push) or fsp_has_int_store and fsp_has_int_read {fact_arena_mark_possible(f fsp_has_int_read sign_maps)}
-    fsp_finish_slice(probe_only carried rows share members key callees versions exact_demands index_demands loop_indexes remainders (str_flags & 3) =? 3 (str_flags & 4) not=? 0 (str_flags & 2) not=? 0)
+    fsp_finish_slice(probe_only carried rows share members key callees versions exact_demands index_demands sum_indexes loop_indexes remainders (str_flags & 3) =? 3 (str_flags & 4) not=? 0 (str_flags & 2) not=? 0)
     fsp_exposed=exposed_writes
     fsp_opaque=opaque_writes
     fsp_forks=forks

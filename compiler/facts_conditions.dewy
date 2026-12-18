@@ -7,7 +7,7 @@ from p"checker_tokens.dewy" import (Tok)
 from p"effect_control.dewy" import (effects_demand)
 from p"effects.jo" import (effect_summaries)
 from p"expr.jo" import (CV IN)
-from p"facts.jo" import (FACT_CAP FACT_ELEMENT_SAME_LENGTH FACT_GUARD_TEXT FACT_TEXT_ID FactImplication FactPaths FactProjection FactState fact_either_wanted fact_implications fact_owner fact_query fact_speculating fact_summary_owner fact_terms)
+from p"facts.jo" import (FACT_SUM_TAG FACT_CAP FACT_ELEMENT_SAME_LENGTH FACT_GUARD_TEXT FACT_TEXT_ID FactImplication FactPaths FactProjection FactState fact_either_wanted fact_implications fact_owner fact_query fact_speculating fact_summary_owner fact_terms)
 from p"facts_guards.dewy" import (fact_guard_callee)
 from p"predicate_summaries.dewy" import (fact_predicate_callee)
 from p"proofs.dewy" import (ResultEvidence result_active result_contracts)
@@ -1542,10 +1542,10 @@ fact_loop_stable_implications=(@a:FactState @b:FactState):>bool=>$unsafe {
     let mine:array<ResultEvidence>=[]
     let theirs:array<ResultEvidence>=[]
     loop evidence in a.conditional {
-        if evidence.tag =? -2 and not (evidence in? b.conditional) {mine.push(evidence)}
+        if (evidence.tag =? -2 or evidence.tag =? FACT_SUM_TAG) and not (evidence in? b.conditional) {mine.push(evidence)}
     }
     loop evidence in b.conditional {
-        if evidence.tag =? -2 and not (evidence in? a.conditional) {theirs.push(evidence)}
+        if (evidence.tag =? -2 or evidence.tag =? FACT_SUM_TAG) and not (evidence in? a.conditional) {theirs.push(evidence)}
     }
     if mine.length not=? theirs.length {return false}
     if mine.length =? 0 {return true}
@@ -1563,9 +1563,16 @@ fact_loop_stable_implications=(@a:FactState @b:FactState):>bool=>$unsafe {
         }
     }
     loop evidence in mine {
+        if evidence.tag =? FACT_SUM_TAG {
+            let x=fact_stable_operand(evidence.result 0 map)
+            let y=fact_stable_operand(evidence.payload 0 map)
+            if ResultEvidence(x FACT_SUM_TAG payload=y) not in? theirs {return false}
+            continue
+        }
         let r=fact_implications[evidence.base - 1]
         let found=false
         loop other in theirs {
+            if other.tag not=? -2 {continue}
             let q=fact_implications[other.base - 1]
             if q.k not=? r.k or q.op0 not=? r.op0 or q.op1 not=? r.op1 {continue}
             if q.a0 =? fact_stable_operand(r.a0 r.k & 1 map) and q.b0 =? fact_stable_operand(r.b0 r.k & 2 map) and q.a1 =? fact_stable_operand(r.a1 r.k & 4 map) and q.b1 =? fact_stable_operand(r.b1 r.k & 8 map) {found=true; break}
