@@ -109,7 +109,7 @@ def test_mutable_slice_fork_rejects_overlap(compiler, tmp_path, replacement):
     source.write_text(FORK.replace('@a[..mid)', replacement))
     run = subprocess.run([compiler, 'check', source], capture_output=True, text=True)
     assert run.returncode != 0
-    assert 'proven-disjoint scoped fork' in run.stderr, run.stderr
+    assert "may change overlapping parts of 'a'" in run.stderr, run.stderr
 
 
 def test_mutable_slice_capture_cannot_escape(compiler, tmp_path):
@@ -120,7 +120,7 @@ main=():>void=>{let a:array<int64>=[1] let f=escape(@a) printl"{f()}"}
 ''')
     run = subprocess.run([compiler, 'check', source], capture_output=True, text=True)
     assert run.returncode != 0
-    assert 'proven-disjoint scoped fork' in run.stderr, run.stderr
+    assert "a closure cannot capture the `@` parameter 'a' to change it" in run.stderr, run.stderr
 
 READ_FORK = '''
 copy=(src:array<int64> @out:array<int64> first:int64):>void=>{

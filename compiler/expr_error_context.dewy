@@ -1,7 +1,8 @@
 $runtime_checks
 
 from p"ast.jo" import (kid nkids nodes)
-from p"check.jo" import (fns locals)
+from p"check.jo" import (LF_MUTPARAM LF_PARTBORROW fns locals)
+from p"checker_state.dewy" import (local_outer)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"refine.jo" import (str_sets)
 from p"refine_metadata.dewy" import (str_set_of)
@@ -91,7 +92,14 @@ str_set_unordered=(pos:ErrorContextWord ta:ErrorContextWord tb:ErrorContextWord)
 implicit_capture_write=(l:ErrorContextWord pos:ErrorContextWord):>never=>$unsafe {
     let nm=name_of(ErrorContextWord(locals.ptr[l].name))
     err_notes.push([ErrorContextWord(nodes.ptr[ErrorContextWord(fns.ptr[ErrorContextWord(locals.ptr[l].owner)].decl)].pos) "note: the closure is here"])
-    err_notes.push([(-1) "help: `($capture {nm}) => ...` gives the closure its own copy, kept between calls; `($capture @{nm}) => ...` changes the enclosing '{nm}'"])
+    let outer=ErrorContextWord(local_outer(l))
+    if outer >? 0 and ErrorContextWord(locals.ptr[outer].flags) & (LF_MUTPARAM | LF_PARTBORROW) not=? 0 and tkind(ErrorContextWord(locals.ptr[outer].type)) =? 'array' {
+        # (an `@` array parameter: `$capture @` of it is rejected, so offer what compiles)
+        err_notes.push([(-1) "help: take '{nm}' as the closure's own `@` parameter, `(@{nm}:{dt(ErrorContextWord(locals.ptr[outer].type))} ...) => ...`, and pass `@{nm}` at each call; or `($capture {nm}) => ...` gives the closure its own copy, kept between calls"])
+    }
+    else {
+        err_notes.push([(-1) "help: `($capture {nm}) => ...` gives the closure its own copy, kept between calls; `($capture @{nm}) => ...` changes the enclosing '{nm}'"])
+    }
     fatal(pos "this closure changes '{nm}', which it captures implicitly: capture it explicitly");
 }
 # a == b, a < b with types that do not compare
@@ -106,4 +114,11 @@ time_zone_failure=(m:ErrorContextWord):>bool=>$unsafe {
 }
 time_policy_why=():>string=>{
     " (a zoned time's date can land in a clock change's gap or repeated hour: say what that means with `z.add(1day fold='later' gap='next')`, or `$time.fold` and `$time.gap` for the scope; a `const` zoned time is checked while compiling)"
+}
+# A closure capturing an `@` array parameter to change it: only a scoped
+# `parallel_range` fork may borrow one, so name the form that compiles.
+mutable_parameter_capture=(pos:ErrorContextWord l:ErrorContextWord fork:bool):>never=>$unsafe {
+    let nm=name_of(ErrorContextWord(locals.ptr[l].name))
+    if fork {fatal(pos "these `parallel_range` branches may change overlapping parts of '{nm}': each branch must be one direct call on a slice proven disjoint from the other's, as `@{nm}[..mid)` and `@{nm}[mid..]`")}
+    fatal(pos "a closure cannot capture the `@` parameter '{nm}' to change it: take it as the closure's own `@` parameter, `(@{nm}:{dt(ErrorContextWord(locals.ptr[l].type))} ...) => ...`, and pass `@{nm}` at each call")
 }
