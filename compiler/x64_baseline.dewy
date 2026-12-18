@@ -15395,7 +15395,9 @@ bl_emit_match_test=(p:BlWord st0:BlWord subj_off:XWord disp:XWord):>void=>$unsaf
             patch_here(done_j)
             return
         }
-        if node_aux2(nodes.ptr[p].op_ext) =? 1 {
+        let present=XWord(node_aux2(nodes.ptr[p].op_ext))
+        if present =? 1 or present =? 2 {
+            # (2: an optional of the members, absent too: checker_match)
             let u=prune(telem(st))
             layout(u)
             bl_emit_opt_has(subj_off - disp  st)
@@ -15403,7 +15405,7 @@ bl_emit_match_test=(p:BlWord st0:BlWord subj_off:XWord disp:XWord):>void=>$unsaf
             let miss_j=jcc32(CC_E)
             load_sized(RCX  RBP  -subj_off + disp  4  false)
             b16(0xC031)
-            let pt=prune(ntype(p))
+            let pt=if present =? 2 {prune(telem(ntype(p)))} else {prune(ntype(p))}
             let ms:array<int64>=if is_union(pt) {union_members(pt)} else {[pt]}
             let hits:array<int64>=[]
             loop member in ms {
@@ -15413,8 +15415,9 @@ bl_emit_match_test=(p:BlWord st0:BlWord subj_off:XWord disp:XWord):>void=>$unsaf
             }
             let done_j=jmp32()
             loop h in hits {patch_here(XWord(h))}
+            if present =? 2 {patch_here(miss_j)}
             mov_imm(RAX  1)
-            patch_here(miss_j)
+            if present =? 1 {patch_here(miss_j)}
             patch_here(done_j)
             return
         }

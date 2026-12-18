@@ -1023,6 +1023,18 @@ cx_pattern=(p:CWord v:CWord):>bool=>$unsafe {
             let member=tu_union_members(x.type)[x.i]
             return tu_union_members(cx_ntype(p)).contains(member)
         }
+        # (an optional union's member: present and holding it; with 2, absent too)
+        let present=CWord(node_aux2(cx_nodes[0].ptr[p].op_ext))
+        if (present =? 1 or present =? 2) and x.items.length >? 0 {
+            if x.i =? 0 {return present =? 2}
+            let inner=cx_value(x.items[0])
+            if not tu_is_union(inner.type) {return true}
+            let want=if present =? 2 {tu_prune(CWord(cx_types[0].ptr[tu_prune(cx_ntype(p))].elem))} else {tu_prune(cx_ntype(p))}
+            let member=tu_union_members(inner.type)[inner.i]
+            if tu_is_union(want) {return tu_union_members(want).contains(member)}
+            return tu_equal(want member)
+        }
+        if present =? 2 and x.i =? 0 {return true}
         return x.i not=? 0
     }
     if k =? 'pvariant' {return x.i =? CWord(node_aux2(cx_nodes[0].ptr[p].op_ext))}

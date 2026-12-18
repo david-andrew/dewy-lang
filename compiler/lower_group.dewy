@@ -1741,14 +1741,16 @@ gen_match_test=(p:LGWord st0:LGWord hidden_addr:LGWord):>LGWord=>$unsafe {
             }
             return result
         }
-        if node_aux2(nodes.ptr[p].op_ext) =? 1 {
-            # (a member of an optional union: present, and holding it)
+        let present=node_aux2(nodes.ptr[p].op_ext)
+        if present =? 1 or present =? 2 {
+            # (a member of an optional union: present, and holding it; or, an optional
+            # of members, `v:JSONValue` for a `(JSONValue | E)`, absent too)
             let u=prune(telem(st))
-            let pt=prune(ntype(p))
+            let pt=if present =? 2 {prune(telem(ntype(p)))} else {prune(ntype(p))}
             let ms=[pt]
             if is_union(pt) {ms=union_members(pt)}
             let result=vreg(VI)
-            e_mov(result e_iconst(0));
+            e_mov(result e_iconst(if present =? 2 {1} else {0}));
             iff(opt_has(hidden_addr u));
             let tag=e_load(VI hidden_addr 0 4)
             let hits=e_iconst(0)

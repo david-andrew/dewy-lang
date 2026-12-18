@@ -61,6 +61,7 @@ CheckerMatchHost:type=[
     optional_missing:<(node:int64 type_id:int64 finite:int64 members:array<int64>):>void>
     error:<(node:int64 code:int64 first:int64 second:int64 text:string):>void>
     tail_arm:<(node:int64 arm:int64 expected:int64):>int64>
+    opt_rest:<(local:int64 keep:array<int64> pos:int64):>int64>
 ]
 CheckerMatchInput:type=[
     nodes:ptr<array<Node>>
@@ -270,6 +271,22 @@ xh_pattern=(@ms:MatchState @arm_state:ArmState arm:XHWord p:XHWord st:XHWord hid
                 if xh_union(pt) {xh_host[0].wrap_union(value pt)}
                 else {value=xh_node('narrow' e uu_index(u pt) pt pos)}
             }
+        } else if xh_types[0].ptr[st].kind =? 'opt' and xh_types[0].ptr[pt].kind =? 'opt' and xh_union(xh_elem(st)) and (uu_index(xh_elem(st) xh_elem(pt)) >=? 0 or (xh_union(xh_elem(pt)) and xh_host[0].within(xh_elem(pt) xh_elem(st)))) {
+            # x:A? where the value is an (A | B)?, an alias naming `none | A` among them:
+            # absent, or present and holding an A.
+            let u=tu_prune(xh_elem(st))
+            let pe=tu_prune(xh_elem(pt))
+            xh_nodes[0][p].type=int32<overflow='wrap'>(pt)
+            xh_nodes[0][p].op_ext=node_with_aux2(xh_nodes[0][p].op_ext 2)
+            let pms:array<int64>=[int64(pe)]
+            if xh_union(pe) {pms=xh_members(pe)}
+            loop member in pms {
+                if not ms.opt_members.contains(member) {ms.opt_members.push(member)}
+                arm_state.members.push(member)
+            }
+            ms.finite=ms.finite | 2
+            if ms.opt_members.length =? xh_members(u).length {ms.finite=ms.finite | 1}
+            if binding not=? 0 {value=xh_host[0].opt_rest(hidden pms pos)}
         } else {xh_host[0].error(p 2 pt st "")}
         pk=xh_nodes[0].ptr[p].kind
     }
