@@ -1,16 +1,18 @@
 $runtime_checks
+from p"diagnostic_exit.dewy" import (fatal)
+from p"collection_checks.dewy" import (opt_filled)
 from p"coercion_queries.dewy" import (can_coerce)
 from p"checker_narrow_writes.dewy" import (narrow_store_register)
 from p"checker_scope_symbols.dewy" import (new_local)
 from p"expression_types.dewy" import (ntype)
 from p"checked_expression_nodes.dewy" import (mk_ident_local)
-from p"ast.jo" import (NF_CHECKED add_flag mk nodes)
-from p"check.jo" import (LF_ALIAS locals)
-from p"expr.jo" import (opt_fill_watch)
+from p"ast.jo" import (NF_CHECKED add_flag mk nodes kid nkids)
+from p"check.jo" import (LF_ALIAS LF_ASSIGNED LF_ADDR LF_BYREF LF_CAPTURE LF_CAPTURED LF_SHARED LF_EXPOSED LF_MUTPARAM ctxs cx fns locals)
+from p"expr.jo" import (CV opt_fill_watch)
 from p"path_narrowing.dewy" import (path_alias path_key)
 from p"sibling_types.dewy" import (sibling_block)
-from p"types.jo" import (prune types)
-from p"util.jo" import (files pos_file)
+from p"types.jo" import (T_INT T_MATH_INT prune types)
+from p"util.jo" import (files pos_file name_of)
 from p"node_store.dewy" import (node_op)
 
 FillWord:type=int64<overflow='wrap'>
@@ -80,4 +82,112 @@ opt_unwrap_alias=(l:FillWord pos:FillWord):>FillWord=>$unsafe {
     locals.ptr[nl].alias=int32(e)
     narrow_store_register(nl)
     nl
+}
+
+# A zero-based enumeration reaches the i >= n arm only after the pass
+# i = n - 1, provided n is positive and unchanged. Require an unconditional
+# some-store on that pass, and keep the ordinary narrowing live on every
+# later backedge. Only straight-line steps: no jump can bypass either check.
+# Demand-only on the threshold comparison, with bounded sibling and RHS scans.
+of_local=(v:FillWord):>FillWord=>$unsafe {
+    if nodes.ptr[v].kind not=? 'ident' or nodes.ptr[v].aux not=? FILL_LOCAL {return 0}
+    FillWord(nodes.ptr[v].sym)
+}
+of_integer=(n:FillWord):>FillWord=>$unsafe {
+    if nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV.int_)) and ntype(n) =? T_MATH_INT and ntype(FillWord(nodes.ptr[n].a)) =? T_INT {return FillWord(nodes.ptr[n].a)}
+    n
+}
+of_op=(v:FillWord op:FillWord):>bool=>$unsafe {
+    nodes.ptr[v].kind =? 'binary' and nodes.ptr[v].aux =? 0 and node_op(nodes.ptr[v].op_ext) =? op
+}
+of_private=(v:FillWord stable:bool):>bool=>$unsafe {
+    let flags=FillWord(locals.ptr[v].flags)
+    flags & (LF_ALIAS | LF_SHARED | LF_CAPTURE | LF_CAPTURED | LF_ADDR | LF_BYREF | LF_MUTPARAM | LF_EXPOSED) =? 0 and (not stable or flags & LF_ASSIGNED =? 0)
+}
+of_step=(n:FillWord @fuel:FillWord):>bool=>$unsafe {
+    if n <=? 0 or fuel <=? 0 {return false}
+    fuel -= 1
+    let a=FillWord(nodes.ptr[n].a)
+    let b=FillWord(nodes.ptr[n].b)
+    match nodes.ptr[n].kind {
+        <'ident'|'int_lit'|'str_lit'|'float_lit'> => true
+        <'exprstmt'|'conv'|'field'|'addr'|'unary'> => of_step(a @fuel)
+        <'index'> => {
+            if not of_step(a @fuel) or not of_step(b @fuel) {return false}
+            loop i in [0..nkids(n)) {if kid(n i) not=? b and not of_step(kid(n i) @fuel) {return false}}
+            true
+        }
+        <'assign'|'binary'|'coalesce'> => of_step(a @fuel) and of_step(b @fuel)
+        <'block'|'array'|'tuple'|'intrinsic'|'call'> => {
+            if nodes.ptr[n].kind =? 'call' and nodes.ptr[n].aux not=? 0 {return false}
+            loop i in [0..nkids(n)) {if not of_step(kid(n i) @fuel) {return false}}
+            true
+        }
+        _ => false
+    }
+}
+opt_loop_fill=(cond:FillWord b:FillWord c:FillWord):>FillWord=>$unsafe {
+    if sibling_block <=? 0 or nodes.ptr[cond].aux not=? 0 or nkids(b) =? 0 or nkids(c) not=? 1 or nkids(sibling_block) not=? 2 {return 0}
+    let end_=kid(b nkids(b)-1)
+    let use_=kid(c 0)
+    if nodes.ptr[end_].kind not=? 'if_' or nodes.ptr[end_].c not=? 0 or nodes.ptr[use_].kind not=? 'if_' or nodes.ptr[use_].c not=? 0 {return 0}
+    let test=FillWord(nodes.ptr[end_].a)
+    let fill=FillWord(nodes.ptr[end_].b)
+    if not of_op(test 69) or nkids(fill) =? 0 {return 0}
+    let store=kid(fill nkids(fill)-1)
+    if nodes.ptr[store].kind not=? 'assign' or node_op(nodes.ptr[store].op_ext) not=? 47 {return 0}
+    let sub=FillWord(nodes.ptr[store].a)
+    let value=FillWord(nodes.ptr[store].b)
+    let l=of_local(sub)
+    if l <=? 0 or nodes.ptr[value].kind not=? 'conv' or nodes.ptr[value].aux not=? int32(int64(CV.opt)) or not of_private(l false) {return 0}
+    let cmp=FillWord(nodes.ptr[use_].a)
+    if nodes.ptr[cmp].kind not=? 'binary' or (node_op(nodes.ptr[cmp].op_ext) not=? 71 and node_op(nodes.ptr[cmp].op_ext) not=? 73) {return 0}
+    let x=FillWord(nodes.ptr[cmp].a)
+    let y=FillWord(nodes.ptr[cmp].b)
+    if nodes.ptr[x].kind not=? 'ident' or nodes.ptr[y].kind not=? 'ident' or (nodes.ptr[x].name not=? locals.ptr[l].name and nodes.ptr[y].name not=? locals.ptr[l].name) {return 0}
+    let i=of_local(FillWord(nodes.ptr[cond].a))
+    let bound=of_integer(FillWord(nodes.ptr[cond].b))
+    let n=of_local(bound)
+    if n <=? 0 or i <=? 0 or not of_private(n true) or not of_private(i true) or (ntype(bound) not=? T_INT and ntype(bound) not=? T_MATH_INT) or of_local(FillWord(nodes.ptr[test].a)) not=? i {return 0}
+    let minus=of_integer(FillWord(nodes.ptr[test].b))
+    let one=FillWord(nodes.ptr[minus].b)
+    if not of_op(minus 59) or of_local(FillWord(nodes.ptr[minus].a)) not=? n or nodes.ptr[one].kind not=? 'int_lit' or nodes.ptr[one].ival not=? 1 {return 0}
+    let decl=kid(sibling_block 0)
+    let stmt=kid(sibling_block 1)
+    if nodes.ptr[decl].kind not=? 'vardecl' or nodes.ptr[decl].sym not=? i or nodes.ptr[stmt].kind not=? 'if_' or nodes.ptr[stmt].a not=? cond {return 0}
+    let add=of_integer(FillWord(nodes.ptr[decl].b))
+    let start=FillWord(nodes.ptr[add].b)
+    if not of_op(add 58) or nodes.ptr[start].kind not=? 'int_lit' or nodes.ptr[start].ival not=? 0 or ntype(add) not=? T_INT {return 0}
+    if cx <? 0 or cx >=? ctxs.length or ctxs[cx].inst <=? 0 or ctxs[cx].inst >=? fns.length {return 0}
+    let root=FillWord(fns.ptr[ctxs[cx].inst].body)
+    if root <=? 0 or nodes.ptr[root].kind not=? 'block' {return 0}
+    loop j in [2..min(64 nkids(root))) {
+        let seq=kid(root j)
+        if nodes.ptr[seq].kind not=? 'for_' or nodes.ptr[seq].b not=? sibling_block {continue}
+        if nodes.ptr[seq].aux not=? 1 or nodes.ptr[seq].ival not=? 1 or nodes.ptr[seq].c <=? 0 or of_local(FillWord(nodes.ptr[add].a)) not=? nodes.ptr[seq].c {return 0}
+        let local=kid(root j-1)
+        let guard=kid(root j-2)
+        if nodes.ptr[local].kind not=? 'vardecl' or nodes.ptr[local].sym not=? l or nodes.ptr[FillWord(nodes.ptr[local].b)].kind not=? 'none_lit' {return 0}
+        if nodes.ptr[guard].kind not=? 'if_' or nodes.ptr[guard].c not=? 0 {return 0}
+        let g=FillWord(nodes.ptr[guard].a)
+        let stop=FillWord(nodes.ptr[guard].b)
+        if not of_op(g 72) or of_local(FillWord(nodes.ptr[g].a)) not=? n or nkids(stop) not=? 1 or nodes.ptr[kid(stop 0)].kind not=? 'return_' {return 0}
+        let zero=FillWord(nodes.ptr[g].b)
+        if nodes.ptr[zero].kind not=? 'int_lit' or nodes.ptr[zero].ival not=? 0 {return 0}
+        let fuel:FillWord=96
+        loop k in [0..nkids(b)-1) {if not of_step(kid(b k) @fuel) {return 0}}
+        if not of_step(fill @fuel) {return 0}
+        opt_unwrap_alias(l nodes.ptr[cond].pos);
+        return sub
+    }
+    0
+}
+opt_loop_finish=(sub:FillWord cond:FillWord c:FillWord):>void=>$unsafe {
+    let n=of_local(of_integer(FillWord(nodes.ptr[cond].b)))
+    let step=kid(c 0)
+    let fuel:FillWord=96
+    if n <=? 0 or nodes.ptr[step].kind not=? 'if_' or not of_private(n true) or not of_private(of_local(sub) false) or not opt_filled(sub) or not of_step(FillWord(nodes.ptr[step].b) @fuel) {
+        let name=name_of(FillWord(nodes.ptr[sub].name))
+        fatal(nodes.ptr[step].pos "`{name}` may be none on a later iteration. Guard the comparison with `if {name} isnt? none and ...`")
+    }
 }

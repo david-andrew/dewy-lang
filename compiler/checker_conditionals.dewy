@@ -15,6 +15,7 @@ from p"conditional_narrowing.dewy" import (cond_block cond_narrow)
 from p"literal_context.dewy" import (check_to finalize_literal)
 from p"path_narrowing.dewy" import (narrow_optional_source)
 from p"collection_checks.dewy" import (opt_filled)
+from p"optional_fill.dewy" import (opt_loop_fill opt_loop_finish)
 from p"checks_thin_expr.dewy" import (is_map_type)
 from p"checks_cond_hooks.dewy" import (cond_returned cond_reset cond_restore cond_merge cond_promote cond_fill_subject cond_fill_end cond_then_literal cond_sink cond_union cond_join cond_error cond_void_value)
 from p"checker_body_end.dewy" import (union_has_void)
@@ -186,9 +187,11 @@ xf_statement=(cond:XFWord b:XFWord c:XFWord):>XFWord=>$unsafe {
         if restored {cond_restore(changes)}
         before_c=xf_local_count()
         xf_narrow(cond false)
+        let warm=if xf_nodes[0].ptr[cond].kind =? 'binary' and node_op(xf_nodes[0].ptr[cond].op_ext) =? 71 {opt_loop_fill(cond b c)} else {0}
         after_c=xf_local_count()
         jumps=0
         cond_block(c 0 false @jumps);
+        if warm >? 0 {opt_loop_finish(warm cond c)}
         # And in the else branch, v keeps the value it was tested to hold.
         if filled and not xf_ends(c) {filled=opt_filled(fill)}
         if xf_change_count() not=? changes {cond_returned(changes jumps c)}
