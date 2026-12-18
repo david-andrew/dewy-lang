@@ -302,13 +302,12 @@ CheckerCollectHost:type=[
 ]
 # A collect_named family kept while its name's stamp stands: by name through next (an entry
 # + 1; 0 ends it), for the module asked from (-1 the current one's) and the module checked in,
-# its declarations and the spellings it hid (spans of named_decls and named_hidden).
+# its declaration array and the spellings it hid (a span of named_hidden).
 NamedFamily:type=[
     next:int64=0
     mod:int64=0
     cur:int64=0
     gen:int64=0
-    decls:int64=0
     ndecls:int64=0
     hidden:int64=0
     nhidden:int64=0
@@ -339,7 +338,6 @@ CheckerCollectInput:type=[
     ml_struct:ptr<int64>
     named_first:ptr<array<int64>>
     named:ptr<array<NamedFamily>>
-    named_decls:ptr<array<int64>>
     named_hidden:ptr<array<int64>>
 ]
 let cl_in:ptr<CheckerCollectInput>=$unsafe (uint64(0) as ptr<CheckerCollectInput>)
@@ -675,20 +673,7 @@ collect_named_miss=(name:CGWord mod:CGWord cur:CGWord gen:CGWord found:CGWord @o
     let mark=cl_in[0].surface_hidden[0].length
     cl_named_now(name mod @out)
     if cl_stamp(name) not=? gen {return}
-    let decls=cl_in[0].named_decls
-    let start=decls[0].length
     let nd=out.length
-    if nd >? 0 {
-        let tot=start + nd
-        if decls[0].cap() <? tot {
-            let nc=decls[0].cap() * 2
-            if nc <? 1024 {nc=1024}
-            if nc <? tot {nc=tot}
-            decls[0].reserve(nc)
-        }
-        __set_len(decls[0] tot)
-        mem_copy((decls[0].ptr + start) as ptr<uint8> out.ptr as ptr<uint8> nd * 8)
-    }
     let surface=cl_in[0].surface_hidden
     let slen=surface[0].length
     let nh:CGWord=slen - mark
@@ -707,7 +692,6 @@ collect_named_miss=(name:CGWord mod:CGWord cur:CGWord gen:CGWord found:CGWord @o
         let f=fams[0].ptr + found
         if f[0].decls_arr.length >? 0 {cl_retired_arrs.push(f[0].decls_arr)}
         f[0].gen=gen
-        f[0].decls=start
         f[0].ndecls=nd
         f[0].hidden=hstart
         f[0].nhidden=nh
@@ -715,7 +699,7 @@ collect_named_miss=(name:CGWord mod:CGWord cur:CGWord gen:CGWord found:CGWord @o
     } else {
         if name >=? cl_in[0].named_first[0].length {cl_in[0].host[0].named_grow(name)}
         if fams[0].length =? 0 and fams[0].cap() <? 256 {fams[0].reserve(256)}
-        fams[0].push(NamedFamily[cl_in[0].named_first[0].ptr[name] mod cur gen start nd hstart nh out])
+        fams[0].push(NamedFamily[cl_in[0].named_first[0].ptr[name] mod cur gen nd hstart nh out])
         cl_in[0].named_first[0].ptr[name]=fams[0].length
     }
     if nh =? 0 and nd >? 0 and mod >=? -32768 and mod <=? 32767 and cur >=? -4 and cur <=? 32767 and gen <=? 2147483647 and name >=? 0 and name <? ml_slots_n {
