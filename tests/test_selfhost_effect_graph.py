@@ -23,7 +23,7 @@ use 'place_routes.dewy'
 use 'types.jo'
 use 'type_ops.dewy'
 use 'check.jo'
-use 'isolation.jo'
+use 'isolation.dewy'
 main = ():
     selfhost_test_bind()
     init_types()

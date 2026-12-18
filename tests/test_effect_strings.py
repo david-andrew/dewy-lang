@@ -1,4 +1,4 @@
-"""String operations in effect rows (docs/design/effects.md, slice 4; compiler/effect_library.jo):
+"""String operations in effect rows (docs/design/effects.md, slice 4; compiler/effect_library.dewy):
 reading text costs nothing, building it allocates, and indexing, slicing, narrowing and
 format specifications may fail unless the caller's facts or a literal rule it out. Integer
 interpolation, big values included, cannot panic."""

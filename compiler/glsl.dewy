@@ -1,0 +1,46 @@
+# Shader translation: Sloppy functions -> GLSL ES 3.00 (WebGL2 / OpenGL ES 3).
+#
+#   fn vs(v: Vertex, u: Params) -> Varying     # Varying's first field is the clip position
+#   fn fs(i: Varying, u: Params) -> vec4
+#   sh := shader(vs, fs)
+#
+# Vertex fields become vertex attributes (in declaration order), Params fields become
+# uniforms, Varying fields (after the first) are interpolated between the stages. A GpuBuffer
+# among the uniforms is an integer texture (RGBA32I) holding its bytes (four words to a texel, 1024 texels to
+# a row; see lib/game/gpubuffer.jo) and its length; shaders read its elements from there.
+
+
+let gl_out:array<string>=[]
+let gl_done_fns:dict<int64 bool>=dict<int64 bool>()
+let gl_done_structs:dict<int64 bool>=dict<int64 bool>()
+let gl_done:dict<string bool>=dict<string bool>() # helper declarations already made (by name)
+let gl_decls:array<string>=[] # struct and function definitions, in dependency order
+let gl_param_copies:dict<int64 int64>=dict<int64 int64>() # read-only local copies of immutable parameters
+# the declaration (a vardecl or a counting loop) of each exact `int` local a shader has met: sl_exact_range
+let sl_exact_defs:dict<int64 int64>=dict<int64 int64>()
+# the integer words under a proven fixed-width store (sl_word_check)
+let sl_proved:dict<int64 bool>=dict<int64 bool>()
+
+let gl_stage:string="" # "vertex" or "fragment": the stage being translated
+
+# Dewy's sin, cos and tan of an angle in turns x: the GPU's, of radians. (fract first, which is
+# exact, so the radians stay small.)
+let sl_turns_fns:dict<string string>=dict<string string>()
+# float32 inverse trigonometry in turns (lib/core/math.jo): the GPU's function of the argument
+# (clamped to [-1, 1] for asin and acos, as the library does), times 1 / 2pi
+let sl_aturns_fns:dict<string string>=dict<string string>()
+
+# (GLSL has no literal for NaN or an infinity: their bits, as GLSL ES 3.00 reads them)
+let builtin_map:dict<string string>=dict<string string>()
+
+# an assignment's target as GLSL, its indexes computed once beforehand (into temporaries
+# declared at pre) when they are more than a name or a number
+let gl_temps:int64=0
+# (filled on first use: a dictionary literal at start-up would fill a dictionary before main.jo pins
+# the hash key, hash_key.dewy)
+sl_tables=():>void=>{
+    if builtin_map.length >? 0 {return}
+    builtin_map=["sin" -> "sin" "cos" -> "cos" "tan" -> "tan" "asin" -> "asin" "acos" -> "acos" "atan" -> "atan" "atan2" -> "atan" "exp" -> "exp" "log" -> "log" "pow" -> "pow" "sqrt" -> "sqrt" "abs" -> "abs" "floor" -> "floor" "ceil" -> "ceil" "fract" -> "fract" "mod" -> "mod" "min" -> "min" "max" -> "max" "clamp" -> "clamp" "mix" -> "mix" "lerp" -> "mix" "step" -> "step" "smoothstep" -> "smoothstep" "norm" -> "length" "distance" -> "distance" "dot" -> "dot" "cross" -> "cross" "normalize" -> "normalize" "reflect" -> "reflect" "transpose" -> "transpose" "inverse" -> "inverse" "sign" -> "sign" "sinf" -> "sin" "cosf" -> "cos" "sample" -> "texture" "sample_lod" -> "textureLod" "exp2" -> "exp2" "log2" -> "log2" "fwidth" -> "fwidth" "hypot" -> "sl_hypot"]
+    sl_turns_fns=["__sin_turns" -> "sin" "__cos_turns" -> "cos" "__tan_turns" -> "tan" "__sin_turns_f32" -> "sin" "__cos_turns_f32" -> "cos" "__tan_turns_f32" -> "tan"]
+    sl_aturns_fns=["__asin_turns_f32" -> "asin" "__acos_turns_f32" -> "acos" "__atan_turns_f32" -> "atan" "__atan2_turns_f32" -> "atan2"]
+}

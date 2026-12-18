@@ -55,7 +55,7 @@ def write_inputs(root):
     for name, text in SAMPLES.items():
         (root / name).write_bytes(text.encode())
     (root / 'real').mkdir()
-    for name in ('fmt.jo', 'lex.jo', 'repl.jo', 'watch.jo'):
+    for name in ('lex.jo', 'main.jo', 'util.jo', 'watch.jo'):
         (root / 'real' / name).write_text(perturbed((ROOT / 'compiler' / name).read_text()))
     (root / 'real' / 'build').mkdir()
     (root / 'real' / 'build' / 'skipped.jo').write_text('x=1\n')
@@ -88,4 +88,4 @@ def test_formatter_matches_twin(compiler, tmp_path, monkeypatch, leaf):
     assert files['layout.jo'] != SAMPLES['layout.jo'].encode() and b'\r\n' in files['crlf.jo']
     assert files['bad.jo'] == SAMPLES['bad.jo'].encode() and results[3][0] == 1
     assert files['refused.jo'] == SAMPLES['refused.jo'].encode() and 'refused.jo' in results[1][2]
-    assert files['real/fmt.jo'] != perturbed((ROOT / 'compiler' / 'fmt.jo').read_text()).encode()
+    assert files['real/main.jo'] != perturbed((ROOT / 'compiler' / 'main.jo').read_text()).encode()

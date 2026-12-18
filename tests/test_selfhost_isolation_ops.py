@@ -14,7 +14,7 @@ pytestmark = pytest.mark.nightly
 
 DRIVER = r'''
 use 'main.jo'
-use 'isolation.jo'
+use 'isolation.dewy'
 use 'effects.jo'
 use 'effect_graph.dewy'
 use 'effect_types.dewy'

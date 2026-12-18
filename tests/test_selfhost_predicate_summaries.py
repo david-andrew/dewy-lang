@@ -11,7 +11,6 @@ pytestmark = pytest.mark.nightly
 
 STEMS = ('source_types', 'node_store', 'checker_types', 'checker_state', 'checker_tokens', 'dewy_reader_types', 'effect_types', 'refinement_types', 'predicate_summaries')
 SERVICES = ('facts', 'expr', 'lex', 'util', 'ast', 'check', 'types', 'ownership', 'refine', 'checked_eval', 'facts_forgets', 'facts_conditions', 'effects', 'nd_contracts', 'nd_contract_ops', 'facts_library', 'facts_maps', 'facts_text', 'facts_value_queries')
-STATE = re.sub(r"(?m)^(use '[^']*'|#.*)\n", '', (ROOT / 'compiler/predicate_facts.jo').read_text())
 
 EXTRA = r'''use 'effect_types.dewy'
 const NF_U64 = 8
@@ -74,7 +73,7 @@ fact_domain = (t: int, reason: FactReason = .missing, at: int = 0) -> FactBound:
 '''
 
 DRIVER = r'''
-use 'predicate_facts.jo'
+use 'predicate_facts.dewy'
 s = FactState()
 n_ = (k: NK, a: int = 0, b: int = 0, t: int = T_INT) -> int:
     nodes.push(Node(kind=k, a=i32(a), b=i32(b), type=i32(t)))
@@ -235,5 +234,5 @@ main = ():
 @pytest.mark.parametrize('release', [False, True], ids=['default', 'release'])
 def test_predicate_summaries_twins(compiler, tmp_path, release):  # noqa: F811
     output = compare_narrow(compiler, tmp_path, release, STEMS, DRIVER,
-                            doubles={'services.jo': FACT_SERVICES + EXTRA, 'predicate_facts.jo': "use 'checker_tokens.dewy'\n" + STATE}, services=SERVICES, snapshot=False)
+                            doubles={'services.jo': FACT_SERVICES + EXTRA}, services=SERVICES, snapshot=False)
     assert output.endswith(b'predicates ok\n')

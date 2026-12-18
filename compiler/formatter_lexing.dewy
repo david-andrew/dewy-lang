@@ -2,10 +2,24 @@ $runtime_checks
 
 from p"@lib/core/str.jo" import ends_with
 from p"dewy_fmt.jo" import df_file
-from p"fmt.jo" import fmt_try_tokens
+from p"fmt_ops.dewy" import fmt_tokens
 from p"source_types.dewy" import SrcFile
 from p"util.jo" import files
 
+let fmt_jbuf:ptr<uint8>=uint64(0) as ptr<uint8>
+
+# The jump target must remain in the calling frame while the lexer runs.
+fmt_try_tokens=(f:int64 src:string):>array<string> | none=>$unsafe {
+    if fmt_jbuf =? (uint64(0) as ptr<uint8>) {fmt_jbuf=__alloc(192)}
+    if __setjmp(fmt_jbuf) =? 0 {
+        __repl_jmp=fmt_jbuf
+        let toks=fmt_tokens(f src)
+        __repl_jmp=uint64(0) as ptr<uint8>
+        return toks
+    }
+    __repl_jmp=uint64(0) as ptr<uint8>
+    none
+}
 fmt_lexes=(path:string src:string):>array<string> | none=>{
     let saved=df_file()
     files.push(SrcFile(path "." src ends_with(path ".dewy")))

@@ -1,4 +1,4 @@
-"""Fused partition workers (compiler/fused.jo) make the same bytes and diagnostics as one process.
+"""Fused partition workers (compiler/fused.dewy) make the same bytes and diagnostics as one process.
 
 A cross-function cache in lowering that a worker neither journals nor bypasses
 changes the order in which functions, strings or globals get their places, and

@@ -1,7 +1,7 @@
 """A float32's math is a float32, as its arithmetic is (lib/core/math.jo's float32 forms; the angle forms
 through compiler/unit_ops.dewy, their ranges through compiler/float_ops.dewy), and an integer's or a
 float64's stays a float64. Shaders compute the float32 forms with the GPU's functions
-(compiler/glsl.jo sl_turns_fns and sl_aturns_fns, in spirv_stmts.dewy, glsl_stmts.dewy and msl_stmts.dewy),
+(compiler/glsl.dewy sl_turns_fns and sl_aturns_fns, in spirv_stmts.dewy, glsl_stmts.dewy and msl_stmts.dewy),
 so trigonometry in a GPU array function or a graphics shader needs no float64 (glsl_ops.dewy, gl_f64)."""
 import os
 import re

@@ -1,0 +1,93 @@
+# Shader translation: Sloppy functions -> SPIR-V 1.5 for Vulkan. The same functions become GLSL
+# for OpenGL and WebGL (glsl.jo, which checks them first: what it accepts, this accepts).
+#
+# What a module expects (lib/game/vk.jo provides it):
+#   push constants   params, vertices, instances: buffer addresses; vertex and instance strides;
+#                    flip: 0, or the height of the window when drawing to it (y is turned over)
+#   set 0 binding 0  every texture (combined image samplers); a Texture is its index (Texture.id)
+# There is no vertex input state: the vertex function's input is read from the vertex buffer at
+# vertex_id() (and the instance's at instance_id()). The uniforms are read in place from the bytes
+# of the CPU's struct, so a value of the uniforms' type is an address, not a copy: a large array
+# (bones: vec4[192]) is read an element at a time. Clip space is OpenGL's: z goes from -1 to 1 (made
+# 0 to 1 here), and a frame drawn to a texture has row 0 at y = -1. A GpuBuffer is its address and
+# length; its elements are laid out as the CPU lays them out, read and written a word at a time.
+
+
+# where in the push constants (see the comment above)
+const SV_PC_PARAMS=0
+const SV_PC_VERTS=1
+const SV_PC_INSTS=2
+const SV_PC_VSTRIDE=3
+const SV_PC_ISTRIDE=4
+const SV_PC_FLIP=5
+const SV_PC_DEPTH=6 # (compute programs over a 3D grid: its depth, in the padding)
+
+let sv_group:array<int64>=[64 1 1] # the workgroup's size (x, y, z) of the compute program being made
+
+# storage classes
+const SC_UCONST=0
+const SC_INPUT=1
+const SC_OUTPUT=3
+const SC_FUNCTION=7
+const SC_PUSH=9
+const SC_PSB=5349
+
+# an address the uniforms (or part of them) are read from: a buffer address, plus a byte offset
+# (c: a constant, d: an id of an i32 added to it, or 0)
+SvRef:type=[
+    base:int64=0
+    c:int64=0
+    d:int64=0
+    t:int64=0
+]
+let sv_bound:int64=0
+let sv_caps:array<int64>=[]
+let sv_dec:array<int64>=[]
+let sv_glob:array<int64>=[]
+let sv_fns:array<int64>=[]
+let sv_cache:dict<string int64>=dict<string int64>()
+let sv_std:int64=0 # the GLSL.std.450 instructions
+let sv_stage:string="" # "vertex" or "fragment"
+let sv_iface:array<int64>=[] # the global variables the entry point uses
+let sv_fn_ids:dict<int64 int64>=dict<int64 int64>() # Sloppy function -> SPIR-V function
+let sv_pending:array<int64>=[] # functions called but not yet translated
+let sv_translated:dict<int64 bool>=dict<int64 bool>()
+let sv_utype:int64=0 # the uniforms' type: its values are addresses
+let sv_pc:int64=0 # global variables, made when first used
+let sv_textures:int64=0
+let sv_vid:int64=0
+let sv_iid:int64=0
+
+# the function being translated
+let sv_body:array<int64>=[]
+let sv_vars:array<int64>=[]
+let sv_label:int64=0
+let sv_dead:bool=false # the current block has ended (code that follows is unreachable)
+let sv_loops:array<[int64 int64]>=[] # (merge, continue) of the loops around
+let sv_lvar:dict<int64 int64>=dict<int64 int64>() # local -> its variable (a pointer)
+let sv_lref:dict<int64 int64>=dict<int64 int64>() # local of the uniforms' type -> its address
+
+# GLSL.std.450 instructions for the prelude's math functions: (float, int) (0: none)
+let sv_std_ops:dict<string [int64 int64]>=dict<string [int64 int64]>()
+
+# atomic operations on an element of a GpuBuffer[i32] or GpuBuffer[u32]: (signed, unsigned) opcode
+let sv_atomic_ops:dict<string [int64 int64]>=dict<string [int64 int64]>()
+
+let sv_dumped:int64=0
+
+# ---------------- GPU array kernels ----------------
+# The compute program of a dotted expression on GPU arrays (see glsl_kernel for the GLSL one, and
+# __gpu_run in lib/game/gpuarray.jo): each invocation computes one element of the result. Its
+# parameters are at the push constants' params address, as 32-bit words:
+#   0: the result's address (2 words)   2..5: its shape, padded in front to 4 dimensions
+#   6: its number of elements
+#   8 + 6k: input k's address (2 words), then its steps per dimension (4: 0 where it stretches)
+#   then the f32 numbers, then the i32 ones (desc says which operand is which: see glsl_kernel)
+const SV_KERNEL_GROUP=64
+# (filled on first use: a dictionary literal at start-up would fill a dictionary before main.jo pins
+# the hash key, hash_key.dewy)
+sv_tables=():>void=>{
+    if sv_std_ops.length >? 0 {return}
+    sv_std_ops=["sin" -> [13 0] "cos" -> [14 0] "tan" -> [15 0] "asin" -> [16 0] "acos" -> [17 0] "atan" -> [18 0] "atan2" -> [25 0] "exp" -> [27 0] "log" -> [28 0] "exp2" -> [29 0] "log2" -> [30 0] "pow" -> [26 0] "sqrt" -> [31 0] "abs" -> [4 5] "floor" -> [8 0] "ceil" -> [9 0] "fract" -> [10 0] "min" -> [37 39] "max" -> [40 42] "clamp" -> [43 45] "mix" -> [46 0] "lerp" -> [46 0] "step" -> [48 0] "smoothstep" -> [49 0] "norm" -> [66 0] "distance" -> [67 0] "cross" -> [68 0] "normalize" -> [69 0] "reflect" -> [71 0] "inverse" -> [34 0] "sign" -> [6 7] "sinf" -> [13 0] "cosf" -> [14 0]]
+    sv_atomic_ops=["atomic_add" -> [234 234] "atomic_sub" -> [235 235] "atomic_min" -> [236 237] "atomic_max" -> [238 239] "atomic_and" -> [240 240] "atomic_or" -> [241 241] "atomic_xor" -> [242 242] "atomic_exchange" -> [229 229] "atomic_compare_exchange" -> [230 230]]
+}

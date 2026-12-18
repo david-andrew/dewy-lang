@@ -1,0 +1,143 @@
+# Contained paths, scoped by construction (docs/design/contained_paths.md).
+#
+# Two facts about the program's values, both found after checking, on the checked tree of the
+# program's own functions (the library's are read only through their signatures):
+#
+# - SafePath, a brand on a Path: it does not escape its base. A SafePath is a Path (the library's
+#   `type SafePath = Path`); the brand is this file's fact. A path is one when it is hardcoded,
+#   built by interpolation from SafePaths, hardcoded text and proven-safe components (one
+#   component: no `/`, not `.` or `..`, not empty, as an integer's digits), made by a validator
+#   (a function whose result is written SafePath: `root.confine(p)`), or tested by the guard
+#   (the path library's `contains`: `if root.contains(p) {...}`, or `if not root.contains(p)
+#   return`). Passing anything else where a SafePath is declared (a parameter, a `let`, a result)
+#   is a compile error with the fixes.
+# - Traversal, a fact on a path or its text: it joins unproven text to a base (`p"{root}/{name}"`,
+#   `"{dir}/{name}"`, `base + "/" + name`), so the text can climb out of the base. It is set where
+#   such a value is built and follows what is computed from it: a record or collection holding
+#   it, a field or element of one, a function's result, a parameter given it. A path taken whole
+#   (`p(args()[1])`) has no base and never carries it. A function whose own parameter is the
+#   unproven text (`path_for = (name:string) => p"{base}/{name}"`) builds a traversal only where a
+#   call gives it unproven text. A fact is an origin and a mask of the function's parameters: bit
+#   i (i < 31) holds what parameter i holds, bit 31 + i is set when parameter i's text is joined
+#   to a base. A function's result is such a pair (its summary); a parameter keeps what callers
+#   give it separately (a traversal, or unproven text).
+#
+# A call from the program's own code of a function with the soft precondition `$warn_if p isnt?
+# SafePath "..."` (compiler/warn_if.jo: the file-system operations) warns when the path is not a
+# SafePath and carries a traversal; under `$confine_external_paths`, when it is not a SafePath.
+#
+# Demand-driven: nothing runs unless the program names SafePath in its own code, or calls such a
+# function. Cost: one walk of each of the program's own function bodies, plus one more walk of a
+# body each time a fact it reads grows. Each fact (a local, a field, a global, a function's
+# result, a parameter's incoming facts) only grows: its origin is set once and its mask gains at
+# most a bit per parameter, so the walks are bounded by the bodies' size times (1 + the facts
+# that reach them); in practice each body is walked once or twice. Indexed state throughout:
+# facts and readers are maps keyed by local, field, global and function instance.
+from p"util.jo" import (intern)
+
+let ut_safe_used:bool=false # the program's own code names SafePath (resolve_type)
+let ut_paths_used:bool=false # a call from the program's own code has a SafePath soft precondition
+let ut_safe_name:int64=intern("SafePath")
+let ut_path_name:int64=intern("Path")
+let ut_p_name:int64=intern("p")
+let ut_contains_name:int64=intern("contains")
+
+const UT_HARD=1 # text the program wrote (or computed from such text alone)
+const UT_COMP=2 # one proven-safe path component
+
+const UT_GUARD=4 # the path library's `contains`: true means its second argument is a SafePath
+const UT_MINTS=8 # its result is written SafePath: a validator (or a function whose returns are held to the brand)
+
+const UT_PARAMS=31 # parameters a mask follows
+const UT_PASS=2147483647 # bits 0..30: holds what parameter i holds
+const UT_JOIN=31 # bits 31..61: parameter i's text is joined to a base
+
+let ut_decl_kinds:dict<int64 int64>=dict<int64 int64>()
+let ut_param_safe:dict<int64 int64>=dict<int64 int64>() # decl -> bit i: parameter i is written SafePath (computed once)
+
+# facts: (origin position + 1), 0 when trusted; by local, sized at ut_run
+let ut_lo:array<int64>=[] # local -> origin
+let ut_lm:array<int64>=[] # local -> mask
+let ut_li:array<int64>=[] # parameter local -> a traversal callers give it
+let ut_lu:array<int64>=[] # parameter local -> unproven text callers give it
+let ut_lp:array<int64>=[] # parameter local -> its index + 1
+let ut_lr:array<int64>=[] # local -> the walk that last read it
+let ut_lf:array<int64>=[] # local -> 1 when it has facts by field
+let ut_serial:int64=0 # the current walk
+let ut_fu:array<int64>=[] # function instance -> 1: the program's own, 2: not, 0: not known
+let ut_fk:array<int64>=[] # function instance -> ut_decl_kind + 1, 0: not known
+let ut_global:dict<int64 int64>=dict<int64 int64>()
+let ut_ret:dict<int64 int64>=dict<int64 int64>()
+let ut_fields:dict<[int64 int64] int64>=dict<[int64 int64] int64>() # (local, field name) -> origin
+let ut_fmask:dict<[int64 int64] int64>=dict<[int64 int64] int64>()
+let ut_rmask:dict<int64 int64>=dict<int64 int64>()
+let ut_field_names:dict<int64 array<int64>>=dict<int64 array<int64>>() # local -> its fields in ut_fields
+# who reads each fact (key id * 4 + kind; kind 0 local, 1 global, 2 result, 3 a parameter's
+# incoming origin): lists threaded through ut_rfn/ut_rnext from ut_rhead[key]
+let ut_rhead:dict<int64 int64>=dict<int64 int64>()
+let ut_rfn:array<int64>=[]
+let ut_rnext:array<int64>=[]
+let ut_pairs:dict<int64 bool>=dict<int64 bool>() # key * 2^22 + function instance: listed
+# a caller's parameter passed on as a callee's: incoming origins follow these after the walks
+let ut_ehead:array<int64>=[] # parameter local -> its first edge, -1
+let ut_eto:array<int64>=[]
+let ut_enext:array<int64>=[]
+let ut_epairs:dict<int64 bool>=dict<int64 bool>()
+# a caller's parameter whose text a callee's parameter is given: unproven text follows these
+let ut_uhead:array<int64>=[] # parameter local -> its first edge, -1
+let ut_uto:array<int64>=[]
+let ut_unext:array<int64>=[]
+let ut_upairs:dict<int64 bool>=dict<int64 bool>()
+let ut_types:dict<int64 int64>=dict<int64 int64>() # pruned type -> UT_T_* bits (types made during the run)
+let ut_tb:array<int64>=[] # ... (types there when it started)
+let ut_queue:array<int64>=[]
+let ut_queued:array<int64>=[] # function instance -> 1 while queued
+let ut_walked:array<int64>=[] # function instance -> 1 once walked
+let ut_rr:array<int64>=[] # function instance -> the walk that last registered reading its result
+let ut_cur:int64=0 # the function instance being walked
+let ut_first:bool=false # its first walk: obligations and sinks are looked at then
+let ut_origin_what:dict<int64 string>=dict<int64 string>() # origin -> how it was built, for the warning
+let ut_origin_base:dict<int64 string>=dict<int64 string>() # origin -> the base its text was joined onto, for the fix
+
+# SafePath facts of the program's own locals and globals (single assignment), and text classes
+let ut_ls:array<int64>=[] # local -> UT_L_* bits
+let ut_safe_globals:dict<int64 bool>=dict<int64 bool>()
+let ut_text_globals:dict<int64 int64>=dict<int64 int64>()
+const UT_L_SAFE=1 # holds a SafePath
+const UT_L_DECLARED=2 # written `:SafePath`
+const UT_L_HARD=4 # its text: UT_HARD << 2
+const UT_L_COMP=8 # ... UT_COMP << 2
+let ut_narrowed:array<int64>=[] # locals a guard around the code being walked proved SafePath
+
+let ut_sink_calls:array<[int64 int64 int64]>=[] # (path argument, function instance it is in, the message's declaration), first walks
+let ut_linit:array<int64>=[] # single-assignment local -> its initializer (for the fixes' text)
+
+# ---------------- types ----------------
+
+const UT_T_TEXT=1 # a value of the type can hold text (only those can be joined to a base)
+const UT_T_PATH=2 # Path
+const UT_T_COMP=4 # its text is one safe component whatever the value: integers, floats, booleans, plain enums
+const UT_T_KNOWN=8
+
+# ---------------- locals ----------------
+
+# Each fact is an origin (where a traversal was built, + 1, or 0) and a mask over the parameters
+# of the function the local belongs to: bit i, it holds what parameter i holds; bit 31 + i,
+# parameter i's text is joined to a base in it. A function's result is the same pair, so a
+# call's result holds the arguments its mask names, and is a traversal where a joined argument
+# is unproven: a helper given hardcoded text at one call and unproven text at another warns only
+# at the second (a summary per function). What callers pass a parameter is its incoming facts,
+# which a file-system call or a store into a global reads through the mask.
+
+# ---------------- traversal: a base joined to unproven text ----------------
+
+let ut_o:int64=0 # the value being read: its origin ...
+let ut_m:int64=0 # ... and the current function's parameters it holds
+
+# ---------------- SafePath: proven not to escape its base ----------------
+
+# ---------------- guards ----------------
+
+# ---------------- the walk ----------------
+
+# ---------------- diagnostics ----------------

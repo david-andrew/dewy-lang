@@ -1,0 +1,51 @@
+# Shader translation: Sloppy functions -> Metal Shading Language (macOS: lib/game/metal.jo). The
+# same functions become GLSL (glsl.jo, which checks them first: what it accepts, this accepts) and
+# SPIR-V (spirv.jo); this follows the SPIR-V translation's data model, so the runtime is Vulkan's
+# in Metal's words:
+#   buffer(0)  SlPC: the parameters, vertices and instances as device addresses, the vertex and
+#              instance strides, flip (0, or the height of the window when drawing to it), depth
+#   buffer(1)  the textures: an array of (texture, sampler) entries; a Texture is its index
+# There is no vertex descriptor: the vertex function's input is read from the vertex buffer at
+# vertex_id (and the instance's at instance_id). The uniforms are read in place from the bytes of
+# the CPU's struct, so a value of the uniforms' type is an address, not a copy. A GpuBuffer is
+# its address and length; its elements are laid out as the CPU lays them out, read and written a
+# word at a time.
+#
+# Clip space is OpenGL's (z from -1 to 1, made 0 to 1 here). Images keep OpenGL's row order (row 0
+# is what y = -1 lands on): Metal puts y = 1 in row 0, so y is turned over when drawing to a
+# texture, and not when drawing to the window, whose row 0 is its top; there the fragment's y is
+# counted from the bottom, as OpenGL counts it.
+
+
+let ml_out:array<string>=[]
+let ml_decls:array<string>=[] # struct and function definitions, in dependency order
+let ml_done:dict<string bool>=dict<string bool>() # declarations already made (by name)
+let ml_done_fns:dict<int64 bool>=dict<int64 bool>()
+let ml_pending:array<int64>=[]
+let ml_stage:string="" #
+let ml_utype:int64=0 # the uniforms' type: its values are addresses
+let ml_lref:dict<int64 string>=dict<int64 string>() # locals holding the uniforms (or a part): their address
+let ml_temps:int64=0
+
+# ---------------- memory (uniforms, vertices, GPU buffers) ----------------
+# where a value is: the address of a buffer of words, plus a byte offset (c a constant, d an
+# expression added to it, or
+MlRef:type=[
+    base:string=""
+    c:int64=0
+    d:string=""
+    t:int64=0
+]
+let ml_protos:array<string>=[]
+let ml_bodies:array<string>=[]
+
+# the prelude's math functions, as Metal names them
+let ml_math_names:dict<string string>=dict<string string>()
+
+let ml_dumped:int64=0
+# (filled on first use: a dictionary literal at start-up would fill a dictionary before main.jo pins
+# the hash key, hash_key.dewy)
+ml_tables=():>void=>{
+    if ml_math_names.length >? 0 {return}
+    ml_math_names=["sin" -> "sin" "cos" -> "cos" "tan" -> "tan" "asin" -> "asin" "acos" -> "acos" "atan" -> "atan" "atan2" -> "atan2" "exp" -> "exp" "log" -> "log" "pow" -> "pow" "sqrt" -> "sqrt" "abs" -> "abs" "floor" -> "floor" "ceil" -> "ceil" "fract" -> "fract" "min" -> "min" "max" -> "max" "clamp" -> "clamp" "mix" -> "mix" "lerp" -> "mix" "step" -> "step" "smoothstep" -> "smoothstep" "norm" -> "length" "distance" -> "distance" "dot" -> "dot" "cross" -> "cross" "normalize" -> "normalize" "reflect" -> "reflect" "transpose" -> "transpose" "inverse" -> "sl_inverse" "sign" -> "sign" "sinf" -> "sin" "cosf" -> "cos" "exp2" -> "exp2" "log2" -> "log2" "fwidth" -> "fwidth" "mod" -> "sl_mod" "hypot" -> "sl_hypot"]
+}

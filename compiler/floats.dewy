@@ -1,10 +1,4 @@
-use 'lower_storage.dewy'
-use 'lower_helpers.dewy'
-use 'checker_program.dewy'
-use 'checker_state.dewy'
-use 'checker_tokens.dewy'
-use 'refinement_types.dewy'
-# IEEE 754 float policy (docs/design/decisions.md, 
+# IEEE 754 float policy (docs/design/decisions.md,
 #
 # Strict IEEE is the default and costs nothing here: NaN, infinities, signed
 # zero and subnormals are values, and nothing reassociates or contracts float
@@ -14,31 +8,12 @@ use 'refinement_types.dewy'
 #   by the interval analysis below, else a compile error or a check of the
 #   scope's policy, one that makes its function panic;
 # - `$no_nan` and `$no_inf` (and the `$finite_floats` bundle): inside their
-#   scope, an operation that could create a NaN (IEEE 
-#   infinity (IEEE 
+#   scope, an operation that could create a NaN (IEEE
+#   infinity (IEEE
 #   neither is an obligation, proven by a small interval analysis or deferred
 #   to a runtime check by the scope's policy (`dir_defer`).
 # The analysis runs only over the functions whose bodies lie in such a scope:
 # a program that writes neither setting never reaches it.
-use 'util.jo'
-use 'lex.jo'
-use 'ast.jo'
-use 'types.jo'
-use 'expr.jo'
-use 'check.jo'
-use 'ir.jo'
-use 'lower.jo'
-use 'directives.jo'
-use 'directive_rules.dewy'
-use 'isolation.jo'
-use 'units.jo'
-use 'facts.jo'
-use 'refine.jo'
-use 'effects.jo'
-use 'lower_primitives.dewy'
-use 'ir_builders.dewy'
-use 'panic_inventory.dewy'
-use 'isolation_ops.dewy'
 
 # ---------------- float-to-integer conversions ----------------
 
@@ -56,13 +31,13 @@ use 'isolation_ops.dewy'
 # Cost: O(1) per dictionary or set call while checking (O(fields) for a record
 # type, once per type).
 
-const FK_KEY = 1      # a dictionary key
-const FK_ELEMENT = 2  # a set element
-const FK_EACH = 4     # each element of an array (set(values))
+const FK_KEY=1 # a dictionary key
+const FK_ELEMENT=2 # a set element
+const FK_EACH=4 # each element of an array (set(values))
 
-float_keys: {int: int} = {}  # key node -> what lowering checks holds no NaN (FK_*)
-float_keys_any = false
-key_float_types: {int: bool} = {}
+let float_keys:dict<int64 int64>=dict<int64 int64>() # key node -> what lowering checks holds no NaN (FK_*)
+let float_keys_any:bool=false
+let key_float_types:dict<int64 bool>=dict<int64 bool>()
 
 
 
@@ -104,83 +79,34 @@ key_float_types: {int: bool} = {}
 # functions in these scopes, plus O(scopes) per operation for the policy
 # lookup; nothing at all without the settings (`dir_floats_any`).
 
-const FF_NAN = 1
-const FF_INF = 2
-const FF_ENTER = 4  # (a check that a value entering `$no_nan` is not NaN)
-const FF_ENTER_INF = 8 # (a check that a value entering `$no_inf` is finite)
-const FF_RATIONAL = 16 # (a check that a float passed to `rational(x)` is finite)
-const FF_MAX = 1.7976931348623157e308
+const FF_NAN=1
+const FF_INF=2
+const FF_ENTER=4 # (a check that a value entering `$no_nan` is not NaN)
+const FF_ENTER_INF=8 # (a check that a value entering `$no_inf` is finite)
+const FF_RATIONAL=16 # (a check that a float passed to `rational(x)` is finite)
+const FF_MAX:float64=1.7976931348623157e308
 
-struct FR:
-    lo: f64
-    hi: f64
-    nan: bool = false   # may be NaN: a value entering `$no_nan` not proven yet
-
-ff_checks: {int: int} = {}      # node -> the result checks lowering adds (FF_NAN | FF_INF)
-ff_checks_any = false
-ff_int_proven: {int: bool} = {} # float-to-integer conversion node -> its value is proven in range
-ff_integer_bounds: {int: FR} = {} # integer-conversion node -> range captured by facts
-ff_env: {int: FR} = {}          # tracked local -> its bounds here
-ff_files: {int: bool} = {}      # files holding a float scope
-ff_owners: {int: bool} = {}     # functions a float scope is written in
-ff_assume = 0                   # the settings at the function body: what entering values obey
-ff_callers: {int: bool} = {}    # functions calling a function whose body has a float policy
-ff_direct: {int: int} = {}      # declaration -> its body's float policy plus one
-ff_indirect: {int: bool} = {}   # declarations used as values: their parameters enter
-ff_keys: {int: int} = {}        # dictionary key or set element under `$no_nan` -> what (FK_*)
-ff_conversions: {int: bool} = {} # functions converting a float to an integer (expr.jo)
-ff_fn = 0                       # the function being walked
-ff_probing = false              # effects ask which conversions a body proves: nothing is reported
-ff_probe: {int: bool} = {}      # (while probing) conversion node -> proven
-ff_ranging = false              # facts ask what a float-to-integer conversion's operand holds
-ff_operands: {int: FR} = {}     # float-to-integer conversion node -> its operand's range (hulled)
-ff_ranged: {int: bool} = {}     # functions walked for ff_operands
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+FR:type=[
+    lo:float64=0.0
+    hi:float64=0.0
+    nan:bool=false # may be NaN: a value entering `$no_nan` not proven yet
+]
+let ff_checks:dict<int64 int64>=dict<int64 int64>() # node -> the result checks lowering adds (FF_NAN | FF_INF)
+let ff_checks_any:bool=false
+let ff_int_proven:dict<int64 bool>=dict<int64 bool>() # float-to-integer conversion node -> its value is proven in range
+let ff_integer_bounds:dict<int64 FR>=dict<int64 FR>() # integer-conversion node -> range captured by facts
+let ff_env:dict<int64 FR>=dict<int64 FR>() # tracked local -> its bounds here
+let ff_files:dict<int64 bool>=dict<int64 bool>() # files holding a float scope
+let ff_owners:dict<int64 bool>=dict<int64 bool>() # functions a float scope is written in
+let ff_assume:int64=0 # the settings at the function body: what entering values obey
+let ff_callers:dict<int64 bool>=dict<int64 bool>() # functions calling a function whose body has a float policy
+let ff_direct:dict<int64 int64>=dict<int64 int64>() # declaration -> its body's float policy plus one
+let ff_indirect:dict<int64 bool>=dict<int64 bool>() # declarations used as values: their parameters enter
+let ff_keys:dict<int64 int64>=dict<int64 int64>() # dictionary key or set element under `$no_nan` -> what (FK_*)
+let ff_conversions:dict<int64 bool>=dict<int64 bool>() # functions converting a float to an integer (expr.jo)
+let ff_fn:int64=0 # the function being walked
+let ff_probing:bool=false # effects ask which conversions a body proves: nothing is reported
+let ff_probe:dict<int64 bool>=dict<int64 bool>() # (while probing) conversion node -> proven
+let ff_ranging:bool=false # facts ask what a float-to-integer conversion's operand holds
+let ff_operands:dict<int64 FR>=dict<int64 FR>() # float-to-integer conversion node -> its operand's range (hulled)
+let ff_ranged:dict<int64 bool>=dict<int64 bool>() # functions walked for ff_operands

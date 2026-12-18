@@ -12,7 +12,7 @@ pytestmark = pytest.mark.nightly
 
 DRIVER = r'''
 use 'main.jo'
-use 'effect_library.jo'
+use 'effect_library.dewy'
 use "node_store.dewy"
 use "checker_state.dewy"
 use "source_types.dewy"

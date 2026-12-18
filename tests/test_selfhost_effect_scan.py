@@ -27,7 +27,7 @@ use 'ast.jo'
 use 'expr.jo'
 use 'checker_state.dewy'
 use 'node_store.dewy'
-use 'isolation.jo'
+use 'isolation.dewy'
 main = ():
     selfhost_test_bind()
     init_types()

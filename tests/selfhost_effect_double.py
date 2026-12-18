@@ -43,7 +43,7 @@ def effect_services(text, modules):
         for stem in ('concurrency_types', 'concurrency_tasks'):
             text = text.replace(stem + '.dewy', 'concurrency.jo').replace(
                 stem + '.jo', 'concurrency.jo')
-    if 'struct IsolationRow:' not in modules.get('isolation.jo', ''):
+    if 'struct IsolationRow:' not in modules.get('isolation.jo', '') and 'IsolationRow:type=' not in modules.get('isolation.dewy', ''):
         text = text.replace('isolation_ops.dewy', 'isolation.jo').replace(
             'isolation_ops.jo', 'isolation.jo')
     # Whole-compiler differentials supply the real state and switch one leaf.

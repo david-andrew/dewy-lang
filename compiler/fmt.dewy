@@ -1,0 +1,44 @@
+# dewy fmt: Sloppy code laid out one way. Only spaces change: each block indented four spaces
+# further than the one it is in (lines continued inside brackets move with their statement), one
+# space around binary operators and after commas and colons, none inside brackets or around `.`
+# and `..`, no spaces at the ends of lines, at most two blank lines in a row, one line break at
+# the end. Line breaks, strings and comments stay as they are (a comment after code keeps its
+# column where it can). The result must lex to the same tokens as the original, or the file is
+# left alone.
+
+
+# classes of the pieces of a line
+const FK_WORD=0 # a name, keyword or number
+const FK_STR=1
+const FK_OPEN=2
+const FK_CLOSE=3
+const FK_COMMA=4 # , ;
+const FK_COLON=5
+const FK_DOT=6
+const FK_DOTDOT=7 # .. ...
+const FK_OP=8
+const FK_POST=9 # ? ! after a value
+const FK_AT=10
+const FK_COMMENT=11
+const FK_NL=12 # a line break (s: where the next line's indentation starts)
+const FK_CONT=13 # \ at the end of a line
+
+FTok:type=[
+    k:int64=0
+    s:int64=0
+    e:int64=0
+    unary:bool=false # (an operator before its operand: - * & ~)
+    sep:bool=false # (a sign starting another element of an array: [a -b])
+    keep:bool=false # the space before it as it was (0 or 1): where the parser asks about it
+]
+let f_src:string=""
+let f_toks:array<FTok>=[]
+
+# operators of two or three characters, longest first
+let F_OPS:array<string>=["<<=" ">>=" "->" "==" "!=" "<=" ">=" "+=" "-=" "*=" "/=" "%=" "&=" "|=" "^=" "<<" ">>" "??" "**"]
+
+let f_depth_at:array<int64>=[] # brackets open after each token
+
+let fmt_failed:bool=false # a file did not lex, or could not be formatted
+
+# dewy fmt [--check] files or directories... | dewy fmt - (standard input to standard output)

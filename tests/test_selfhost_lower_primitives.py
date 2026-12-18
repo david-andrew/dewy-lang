@@ -22,7 +22,7 @@ use 'lower_functions.dewy'
 use 'ir.jo'
 use 'ir_types.dewy'
 use 'types.jo'
-use 'fused.jo'
+use 'fused.dewy'
 use 'source_types.dewy'
 use 'util.jo'
 main = ():

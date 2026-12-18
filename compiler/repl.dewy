@@ -1,0 +1,88 @@
+# The Dewy interactive prompt: `dewy-core repl`.
+#
+# The program lives in a session process (lib/std/repl.jo): a program compiled at the start,
+# whose main waits for code. This process keeps the compiler's state; for each input it checks
+# and compiles just what is new (declarations, statements, the library functions they need for
+# the first time) to machine code that calls the session's functions and uses its globals where
+# they already are, and sends it there to run. So variables and functions persist, and code runs
+# at full speed. Before an input is compiled, a copy of this process's memory is taken
+# (lib/std/snapshot.jo): if it has errors, the copy is put back, and the compiler is as it was.
+# The session runs it the same way (on Linux: in a copy of itself, fork): if it panics or
+# crashes, the session is as it was.
+
+
+const REPL_REGION=0x10000000 # where inputs' code goes in the session (within 2 GB of
+const REPL_REGION_SIZE=0x10000000 # its globals: code reaches them by 32-bit offsets; arm64's ADRP reaches 4 GB, and calls further than BL's 128 MB go through veneers)
+const REPL_DATA_RESERVE=64 << 20 # room for globals declared by inputs
+
+let repl_mainm:int64=-1
+let repl_inputs:int64=0
+let repl_next:int64=0 # where the next input's code goes
+let lf_abs:array<int64>=[] # function (lfunc) -> its address in the session
+let ro_segs:array<[int64 int64 int64]>=[] # read-only data: (from, to) offsets and their address
+let ro_shipped:int64=0
+let repl_inited:dict<int64 bool>=dict<int64 bool>() # library globals initialized in the session
+let repl_modules_inited:dict<int64 bool>=dict<int64 bool>() # imported module initializers already run
+let repl_cabi_abs:dict<int64 int64>=dict<int64 int64>() # (Windows) function -> its @cabi adapter's address
+let repl_to:int64=-1 # pipes to and from the session (Windows: handles)
+let repl_from:int64=-1
+let repl_pid:int64=-1 # (Windows: the session's process handle)
+let repl_exe:string="" # (Windows: the session's program, deleted at the end)
+let repl_hosted:bool=false # `$breakpoint` in a program this process runs (replies carry the process's id)
+let repl_hosted_pid:int64=-1
+let repl_jbuf:ptr<uint8>=uint64(0) as ptr<uint8> # where an error in an input goes (repl_try)
+
+# ---- compiling an input ----
+
+ReplOut:type=[
+    show:bool=false # the input ends with an expression with a value: show it
+    type:string="" # (its type)
+    code:array<uint8>=[]
+    entry:int64=0 # the offset of the input's entry point in code
+    addr:int64=0 # where the code goes in the session
+]
+ReplTry:type=[
+    ok:bool=false
+    show:bool=false
+    type:string=""
+    out:ReplOut=ReplOut()
+]
+let repl_tty:bool=false
+let repl_history:array<string>=[]
+let repl_hist_path:string=""
+let repl_termios_saved:array<uint8>=[]
+let repl_mode_saved:int64=-1 # (Windows: the console's input mode)
+
+let repl_pending:array<uint8>=[] # (Windows: the rest of a character read, in UTF-8)
+
+let repl_input_name:string="<input>" # what diagnostics call the input (dewy -i: its file)
+
+# ---- the prompt ----
+
+let repl_help:string="Type Dewy expressions, declarations and statements. Values at the end of an input
+are shown. Braces and brackets may span lines. Names persist between inputs:
+  let score=20       declare or replace a binding
+  score=40           update the existing binding
+  twice=(x)=>2x      define a function
+  twice(score)      evaluate an expression
+  :type expr        show its type without running it
+  :help             show this help
+  tab               complete a name (at the start of a line: indent)
+  enter             run the input when it is complete; else a new line
+  alt-enter         a new line (also ctrl-enter, shift-enter where the
+                    terminal tells them apart, or a line ending in \\)
+  up, down          move between lines; earlier inputs from the first/last
+  ctrl-c            drop the input, or stop what is running
+  ctrl-d, :quit     leave
+An input that fails leaves session values and declarations as they were.
+External effects, such as printed output or file writes, are not rolled back.
+"
+
+# the language's own functions, which have no declaration to show (as docs/API.md's Built-in
+# functions and Arrays tell them)
+let REPL_BUILTINS:array<string>=["print" "print(value)    writes a value without a line break" \
+    "printl" "printl(value)    writes a value and a line break" \
+    "assert" "assert(ok message=\"\")    stops this input if ok is false" \
+    "panic" "panic(message)    stops this input with a message" \
+    "fill" "fill(value count)    makes an array of count copies of value" \
+    "len" "len(values)    number of elements; for strings, bytes (text.length counts graphemes)"]

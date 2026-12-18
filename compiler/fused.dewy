@@ -1,13 +1,5 @@
-use 'lower_closures.dewy'
-use 'lower_storage.dewy'
-use 'lower_determinism.dewy'
-use 'native_debug.dewy'
-use 'elf_format.dewy'
-use 'x64_emit.dewy'
-use 'driver_pipeline.dewy'
-use 'x64_allocate.dewy'
-use 'ir_types.dewy'
-use 'pcheck.dewy'
+from p"ir_types.dewy" import (IrFn)
+from p"par.jo" import (ParIn)
 # Fused partition workers (x86-64 Linux, default builds). After whole-program finalization,
 # worker processes (fork: copies of the checked program) each lower, optimize and emit a share
 # of the checked functions, and send back each function's machine code with a journal of what
@@ -27,92 +19,74 @@ use 'pcheck.dewy'
 # places come out in another order and the binary changes with the number of workers.
 # tests/test_core_fused_determinism.py enforces this.
 
-use 'main.jo'
-use 'util.jo'
-use 'ir.jo'
-use 'x64.jo'
-use 'check.jo'
-use 'lower.jo'
-use 'types.jo'
-use 'type_ops.dewy'
-use 'ast.jo'
-use 'par.jo'
-use 'par_ops.dewy'
-use 'inline.dewy'
-use 'inline_ops.dewy'
-use 'opt.jo'
-use 'lower_functions.dewy'
-use 'lower_primitives.dewy'
-use 'fused_ops.dewy'
-use 'fused_ir.dewy'
 
-struct FzLocal:
-    lf: int
-    owned: bool
-    taint: bool
-    kind: int
-    j0: int
-    j1: int
-    ir: IrFn
+FzLocal:type=[
+    lf:int64=0
+    owned:bool=false
+    taint:bool=false
+    kind:int64=0
+    j0:int64=0
+    j1:int64=0
+    ir:IrFn=IrFn()
+]
+let fzw_f0:int64=0
+let fzw_t0:int64=0
+let fzw_g0:int64=0
+let fzw_grown:bool=false
+let fzw_recs:array<FzLocal>=[]
+let fzw_have:dict<int64 int64>=dict<int64 int64>()
 
-fzw_f0 = 0
-fzw_t0 = 0
-fzw_g0 = 0
-fzw_grown = false
-fzw_recs: FzLocal[]
-fzw_have: {int: int} = {}
-
-struct FzRec:
-    w: int
-    lf: int
-    lkind: int
-    ka: int
-    kb: int
-    kc: int
-    owned: bool
-    taint: bool
-    kind: int
-    ents: int[]
-    texts: str[]
-    raws: u8[][]
-    assumed: int[]
-    uses: int[]
-    irp: int            # (where its IR is in the worker's bytes; -1: none)
-    chunk: int          # (where its machine code is; -1: none)
-    valid: bool
-    raw_par: int[]      # (its replayed raw constants' offsets here)
-
+FzRec:type=[
+    w:int64=0
+    lf:int64=0
+    lkind:int64=0
+    ka:int64=0
+    kb:int64=0
+    kc:int64=0
+    owned:bool=false
+    taint:bool=false
+    kind:int64=0
+    ents:array<int64>=[]
+    texts:array<string>=[]
+    raws:array<array<uint8>>=[]
+    assumed:array<int64>=[]
+    uses:array<int64>=[]
+    irp:int64=0 # (where its IR is in the worker's bytes; -1: none)
+    chunk:int64=0 # (where its machine code is; -1: none)
+    valid:bool=false
+    raw_par:array<int64>=[] # (its replayed raw constants' offsets here)
+]
 # by worker: its bytes, and where its functions, constants and data are here
-fz_rd: ParIn[]                 # (a reader of its bytes, kept: a reader made anew copies them)
-fz_mlf: {int: int}[]
-fz_mro: {int: int}[]
-fz_mdt: {int: int}[]
-fz_mrc: {int: int}[]           # (emission constants: always found exactly)
-fz_kro: int[][]
-fz_kdt: int[][]
+let fz_rd:array<ParIn>=[] # (a reader of its bytes, kept: a reader made anew copies them)
+let fz_mlf:array<dict<int64 int64>>=[]
+let fz_mro:array<dict<int64 int64>>=[]
+let fz_mdt:array<dict<int64 int64>>=[]
+let fz_mrc:array<dict<int64 int64>>=[] # (emission constants: always found exactly)
+let fz_kro:array<array<int64>>=[]
+let fz_kdt:array<array<int64>>=[]
 
-fz_recs: FzRec[]
-fz_by_inst: {int: int} = {}
-fz_by_helper: {str: int} = {}
-fz_qrec: {int: int} = {}        # lf here -> the record that made it
+let fz_recs:array<FzRec>=[]
+let fz_by_inst:dict<int64 int64>=dict<int64 int64>()
+let fz_by_helper:dict<string int64>=dict<string int64>()
+let fz_qrec:dict<int64 int64>=dict<int64 int64>() # lf here -> the record that made it
 
 # ---- in a worker: what lowering and emission refer to ----
-fused_on = false
-fz_lf0 = 0                  # (lowered functions, rodata and data the fork had)
-fz_r0 = 0
-fz_d0 = 0
-fz_j: int[]                 # journal: kind, local, a, b, c per entry (fz_note)
-fz_texts: str[]
-fz_raws: u8[]
-fz_ro: int[]                # emission constants: bits, local offset
+let fused_on:bool=false
+let fz_lf0:int64=0 # (lowered functions, rodata and data the fork had)
+let fz_r0:int64=0
+let fz_d0:int64=0
+let fz_j:array<int64>=[] # journal: kind, local, a, b, c per entry (fz_note)
+let fz_texts:array<string>=[]
+let fz_raws:array<uint8>=[]
+let fz_ro:array<int64>=[] # emission constants: bits, local offset
 
-fz_pinit = 0
-fz_ready = false            # (worker results to replay and join)
+let fz_pinit:int64=0
+let fz_ready:bool=false # (worker results to replay and join)
 # The layout that makes a function's code the same wherever it is made (functions at multiples
 # of 64 bytes, line rows by source position, extern thunks without an inherited position): for
 # the programs workers may make, whatever the number of workers, so that one process makes the
 # same bytes. Other programs keep the ordinary layout.
-fz_layout = false
+let fz_layout:bool=false
 
 
 
@@ -121,4 +95,4 @@ fz_layout = false
 
 
 # Worker trace stream, replayed in worker order by the parent.
-fz_trace_fd = -1
+let fz_trace_fd:int64=-1

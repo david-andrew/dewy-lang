@@ -1,4 +1,4 @@
-"""secret<T> (compiler/secrets.jo): zero-cost but for constant-time equality, and redacted where
+"""secret<T> (compiler/secrets.dewy): zero-cost but for constant-time equality, and redacted where
 cases cannot look: the code is the plain program's, `main`'s error report (also with -g),
 runtime-check reports, editor hovers and the debugger. (The language rules: tests/cases/secret.)"""
 import re

@@ -20,7 +20,7 @@ use 'check.jo'
 use 'ast.jo'
 use 'node_store.dewy'
 use 'expr.jo'
-use 'safe_paths.jo'
+use 'safe_paths.dewy'
 new_type = (info: TypeInfo) -> int:
     id = types.len(); types.push(info); id
 plain_ids = (ids: int[]) -> int: ids[0]
