@@ -22,6 +22,7 @@ from p"checker_signature.dewy" import (fn_sig)
 from p"checks_thin.dewy" import (new_inst)
 from p"checks_thin_expr.dewy" import (constant_default)
 from p"dewy_method_ops.dewy" import (dewy_type_method dewy_is_method)
+from p"dewy_methods.jo" import (dewy_methods)
 from p"expr.jo" import (AUX2_PARTIAL callee_at intrinsics last_checked)
 from p"refine.jo" import (refine_active)
 from p"refine_metadata.dewy" import (ref_has_formals)
@@ -62,6 +63,26 @@ values_rest_call=(c:PartialWord):>bool=>$unsafe {
     if c =? 0 {return false}
     let callee=PartialWord(nodes.ptr[c].a)
     if nodes.ptr[callee].kind =? 'typeapply' {callee=PartialWord(nodes.ptr[callee].a)}
+    # (a type's method with a rest parameter gathers as a function does: `ts.done(group...)`)
+    if nodes.ptr[callee].kind =? 'field' and nodes.ptr[callee].b =? 0 {
+        let recv=PartialWord(nodes.ptr[callee].a)
+        if recv <=? 0 {return false}
+        # (a named receiver, `ts`, is checked here as the call checks it first)
+        if nodes.ptr[recv].type =? 0 and nodes.ptr[recv].kind =? 'ident' and not has_flag(recv NF_CHECKED) {
+            check_expr(recv 0);
+            recv=last_checked
+            nodes.ptr[callee].a=int32(recv)
+            add_flag(recv NF_CHECKED)
+        }
+        if nodes.ptr[recv].type =? 0 {return false}
+        let rt=prune(PartialWord(nodes.ptr[recv].type))
+        if tkind(rt) =? 'ptr' {rt=prune(PartialWord(types.ptr[rt].elem))}
+        if tkind(rt) not=? 'struct_' {return false}
+        let si=PartialWord(types.ptr[rt].st)
+        if si <=? 0 or si >=? structs.length {return false}
+        let j=dewy_type_method(PartialWord(structs.ptr[si].decl) PartialWord(nodes.ptr[callee].name))
+        return j >=? 0 and decl_has_rest(dewy_methods.ptr[j].decl)
+    }
     if nodes.ptr[callee].kind not=? 'ident' {return false}
     let s=lookup(PartialWord(nodes.ptr[callee].name))
     # (the `fill` intrinsic takes a shape spread whole: `fill(v m.length...)`)
