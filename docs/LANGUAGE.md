@@ -52,6 +52,8 @@ runs it as `<stdin>.dewy` in the current directory: `echo 'printl"hi"' | dewy`,
 | Wrap a list across lines inside brackets | A line break starts a row. For one flat array, write `let xs = [1 2 \` and continue with `3 4]` on the next line. |
 | `sys.argv[1]` | `main = (argv:array<string>) => printl(argv.get(1) ?? "")` reads the first user argument if present. |
 
+`capitalize` upper-cases the first character and keeps the rest of the word: `"hELLO".capitalize` gives `"HELLO"`, where Python gives `"Hello"`.
+
 ## Test a project
 
 A test is an ordinary function marked `$test` on the line before it. `$expect
