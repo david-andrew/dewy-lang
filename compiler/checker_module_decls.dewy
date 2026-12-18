@@ -1,7 +1,7 @@
 $runtime_checks
 from p"checked_expression_nodes.dewy" import (bc_assign)
 from p"@lib/core/str.jo" import (starts_with)
-from p"ast.jo" import (NF_EXTERN NF_GLOBAL add_flag has_flag kid kids mk nkids nodes)
+from p"ast.jo" import (NF_AT NF_EXTERN NF_GLOBAL add_flag has_flag kid kids mk nkids nodes)
 from p"check.jo" import (build_node export_decls from_imports globals lib_dir modules name_first name_mod name_next name_sym syms test_decls test_mode)
 from p"checker_module_names.dewy" import (scope_add_module)
 from p"checker_assignment_decls.dewy" import (assign_declares assign_to_decl)
@@ -26,7 +26,7 @@ from p"prelude.jo" import (prelude_game_allowed)
 from p"source_warnings.dewy" import (warn)
 from p"util.jo" import (files name_of pos_in_lib)
 from p"watch_ops.dewy" import (watch_missing_input)
-from p"node_store.dewy" import (node_aux2 node_sval node_with_mod)
+from p"node_store.dewy" import (node_aux2 node_nlist2 node_sval node_with_mod)
 
 ModuleDeclWord:type=int64<overflow='wrap'>
 ModuleDeclI32:type=int32<overflow='wrap'>
@@ -80,6 +80,8 @@ registration_import_path=(m:ModuleDeclWord d:ModuleDeclWord rel:string):>string=
 
 register_decls=(m:ModuleDeclWord decls:array<int64>):>void=>$unsafe {
     let is_pre=modules.ptr[m].is_prelude
+    # (`bisect = @bisect_right`, each with the place its value would run among the inits)
+    let handles:array<[int64 int64]>=[]
     loop d in decls {
         nodes.ptr[d].op_ext=node_with_mod(nodes.ptr[d].op_ext (ModuleDeclI32(m)))
         if nodes.ptr[d].kind =? 'assign' and assign_declares(d m) and not script_local_assign(m d) {assign_to_decl(d)}
@@ -181,6 +183,10 @@ register_decls=(m:ModuleDeclWord decls:array<int64>):>void=>$unsafe {
                 modules[m].inits.push(d)
                 continue
             }
+            if not is_pre and nodes[d].nlist =? 0 and nodes[d].a =? 0 and nodes[d].b not=? 0 and nodes[ModuleDeclWord(nodes[d].b)].kind =? 'ident' and has_flag(ModuleDeclWord(nodes[d].b) NF_AT) {
+                handles.push([d modules[m].inits.length])
+                continue
+            }
             if nodes[d].nlist >? 0 {
                 loop id in flatten_binding_leaves(kids(d)) {
                     if nodes[id].kind =? 'hole' {continue}
@@ -201,4 +207,29 @@ register_decls=(m:ModuleDeclWord decls:array<int64>):>void=>$unsafe {
             modules[m].inits.push(d)
         }
     }
+    let inserted:ModuleDeclWord=0
+    loop [d at] in handles {
+        if register_generic_handle(m decls d) {continue}
+        let g=new_global(ModuleDeclWord(nodes[d].name) d m)
+        nodes[d].sym=ModuleDeclI32(g)
+        scope_add_module(m ModuleDeclWord(nodes[d].name) 'global' g d);
+        add_flag(d NF_GLOBAL)
+        modules[m].inits.insert(d at + inserted)
+        inserted += 1
+    }
+}
+# A module's `bisect = @bisect_right`, bisect_right a generic function of the module: the
+# handle stays generic, as a generic closure's does (`let other = @next`), so `bisect` names
+# the same functions. O(declarations).
+register_generic_handle=(m:ModuleDeclWord decls:array<int64> d:ModuleDeclWord):>bool=>$unsafe {
+    let target=ModuleDeclWord(nodes[ModuleDeclWord(nodes[d].b)].name)
+    let generic=false
+    loop x in decls {
+        if nodes[x].kind =? 'fn_' and ModuleDeclWord(nodes[x].name) =? target and node_nlist2(nodes[x].op_ext) >? 0 {generic=true}
+    }
+    if not generic {return false}
+    loop x in decls {
+        if nodes[x].kind =? 'fn_' and ModuleDeclWord(nodes[x].name) =? target {scope_add_module(m ModuleDeclWord(nodes[d].name) 'fns' 0 x);}
+    }
+    true
 }

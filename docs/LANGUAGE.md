@@ -2911,6 +2911,10 @@ value follows the same independent-copy rules as other closures. An expected
 callable type can select the specialization too. Defaults run against the
 closure's captured state after explicitly supplied arguments, in parameter order.
 
+A module's handle to its own generic function stays generic the same way:
+`bisect = @bisect_right` makes `bisect` another name for `bisect_right`, so
+`bisect([1 2 4] 3)` and `bisect(["a" "c"] "b")` both call it.
+
 `<T of Number>` takes only subtypes of `Number` for `T` (a literal argument takes the
 first member it fits). The generic block also declares values: `<n:int>`,
 `<side:PositiveInt>` or `<side:int<(>=? 1)>>` names an integer that a shape or the call gives.
