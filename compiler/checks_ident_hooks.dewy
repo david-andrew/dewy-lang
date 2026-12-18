@@ -385,10 +385,24 @@ ident_type_use=(n:int64 t:int64 is_callee:bool expected:int64):>int64=>$unsafe {
     }
     -1
 }
+# A library print read as a value: Dewy's `print` and `printl` are read as the library's
+# `__dewy_print` and `print`, so a local of that name (Go's fmtFrac has `print := false`) is
+# declared but each read names the function. Say so in the words written. O(1).
+builtin_value_error=(n:int64 nm:int64):>void=>$unsafe {
+    let inner=name_of(nm)
+    let shown=if not dewy_at(nodes.ptr[n].pos) {inner} else if inner =? "__dewy_print" {"print"} else if inner =? "print" {"printl"} else {inner}
+    if shown not=? inner {
+        let own=lookup(intern(shown))
+        if own not=? 0 and syms.ptr[own].kind =? 'local' {
+            fatal(nodes.ptr[n].pos "'{shown}' here is the library's {shown} function, so the local '{shown}' cannot be read: rename it, as `{shown}_`, where it is declared and used")
+        }
+    }
+    fatal(nodes.ptr[n].pos "'{shown}' must be called")
+}
 ident_error=(n:int64 kind:int64):>void=>$unsafe {
     let nm=IdentHookWord(nodes.ptr[n].name)
     let sk=sym_kind_of(IdentHookWord(kind))
-    if sk =? 'builtin' {fatal(nodes.ptr[n].pos "'{name_of(nm)}' must be called")}
+    if sk =? 'builtin' {builtin_value_error(n nm)}
     if sk =? 'reflected' {fatal(nodes.ptr[n].pos "field descriptors cannot escape into runtime storage; use .name or .type")}
     fatal(nodes.ptr[n].pos "invalid use of '{name_of(nm)}'")
 }
