@@ -1,5 +1,5 @@
 """A raw string ending at an escaped quote, `r"a\\"b"`, is reported where it opened
-(compiler/dewy_lex.dewy), not at the string that is unterminated lines below; the
+(compiler/dewy_fast_lex.dewy), not at the string that is unterminated lines below; the
 named repair, the other quote, compiles and runs."""
 import subprocess
 
