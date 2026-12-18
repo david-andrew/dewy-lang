@@ -691,7 +691,13 @@ call_type_member_error=(callee:CallErrorWord tt:CallErrorWord fname:CallErrorWor
             if nkids(d) =? 0 {why=" (functions are not kept in types: call it by itself, `{name_of(fname)}()`)"}
         }
     }
-    fatal(nodes.ptr[callee].pos "type {dt(tt)} has no member '{name_of(fname)}'{why}")
+    # (`array<uint8>.filled(n 0)`, `make([]byte, n)`: an array of n copies as other languages make one)
+    let mn=name_of(fname)
+    if fd.length =? 0 and tkind(prune(tt)) =? 'array' and (mn =? "filled" or mn =? "fill" or mn =? "full" or mn =? "new" or mn =? "make" or mn =? "repeat" or mn =? "repeated" or mn =? "zeros" or mn =? "with_capacity" or mn =? "of_length") {
+        let et=dt(telem(prune(tt)))
+        why=" (an array of `n` zeros is `zeros<{et}>(n)`, and of `n` copies of a value, `fill(value n)`)"
+    }
+    fatal(nodes.ptr[callee].pos "type {dt(tt)} has no member '{mn}'{why}")
     0
 }
 call_fixed_array_error=(n:CallErrorWord name:CallErrorWord t0:CallErrorWord ii:CallErrorWord):>void=>$unsafe {
