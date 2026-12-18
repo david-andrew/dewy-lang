@@ -1,0 +1,27 @@
+doc"""Go's strconv.FormatInt for a signed value in any base 2..36: digits come
+from the truncated remainder, so a negative value needs no special start."""
+
+const DIGITS = "0123456789abcdefghijklmnopqrstuvwxyz"
+
+format_int = (value:int64 base:int64<2 <=? base <=? 36>):>string => {
+    if value =? 0 { return "0" }
+    let out:array<string> = []
+    let n:int = value
+    loop n not=? 0 {
+        let d = mod(n base kind='trunc')                # in (-base, base): C's %
+        $runtime_assert -base <? d and d <? base       # prover gap: mod(kind='trunc') gets no bound today
+        out.push(DIGITS[d.abs()])
+        n = div(n base kind='trunc')                                     #P
+        #T n = (n - d) // base
+    }
+    if value <? 0 { out.push("-") }
+    out.reversed.join
+}
+
+main = ():>void => {
+    let cases:array<[int64 int64]> = [[255 16] [-255 16] [-7 2] [int64.min 10] [int64.max 36] [0 8]]
+    loop [v b] in cases {
+        if b <? 2 or b >? 36 { continue }
+        printl"{v} base {b}: {format_int(v b)}"
+    }
+}

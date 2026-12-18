@@ -62,6 +62,7 @@
   - D69 Q1, Q2: a `csv` module: `csv.read<Sale>(p)`, `csv.dicts`, `csv.rows`, streaming twins, `csv.to_text`, `csv.write`.
   - D71 Q3, Q4: mixing `|` with word `xor` unparenthesized is an error (xor keeps its precedence); `\xHH` in byte literals `b"…"`.
 - **(c) Names only:**
+  - D86 Q1: `div(a b kind='trunc')`, the quotient beside `mod(a b kind='trunc')`, and the same `kind=` on `a.divmod(b)`;
   - D84 Q1–Q3: `text.is_ascii`, `x.bit_length`, `x.quoted`;
   - D85 Q1, Q2: `m.group("name")` for a named group; `s.match_at(re pos)` for a match that starts at `pos`;
   - D81 Q1: `Ordered`, for `<K of Ordered>`;
@@ -2593,6 +2594,8 @@ Taken without asking: regex matches prove their offsets in bounds (both units, b
 
 Dogfooded: 12 programs (a log parser, a CJK and emoji table, a tokenizer, a CRLF CSV reader, an editor buffer, a word counter, LSP column math, diacritic stripping, a diff viewer, caret diagnostics, …), 60 of 60 marks at 5 after one iteration (proving `char(cp)` on code points, one-argument `byte_slice`, trailing CRLF in caret lines). Design, cold read and programs: [proposals/text-units/round1.md](proposals/text-units/round1.md).
 
+**Evidence (2026-12-18):** a sweep porting Go and Rust packages wanted a character's code point for character classes and digit parsing (Rust `char::to_digit`, Go `unicode`) and proposed `ord(c)`; Q2's `code_points`, which applies to a char too, with D72 Q6's `char(cp)` as its inverse, covers it without a new name.
+
 
 ### D74. Module boundaries: re-exports, `_` privacy, project flags
 
@@ -2852,6 +2855,28 @@ For a literal pattern, `m.groups` is a tuple typed by the pattern: a group insid
 - **Taken without asking:** the compiler narrows by participation: groups that always take part together narrow together (after `key isnt? none`, `value` is `string`), and when every branch of a non-optional alternation has a group, exactly one branch's groups take part. The typed tuple also carries the group count, which cost the sweep 8 errors when a `Match` passed through a helper or callback.
 
 Dogfooded: 14 programs (a JSON number scanner, string.Template, a log scanner, urlsplit, semver, PNG chunks, a DNS query, quoted-printable, CIDR parsing, an INI reader, a tokenizer, a run-time grep, MessagePack, durations), 70 of 70 marks at 5 after one iteration that added the two narrowing facts (an INI value and a tokenizer's last branch needed `?? ""` before it). Every program's today form compiles and runs. Design, cold read and programs: [proposals/library-surface/domainsweep11-r1.md](proposals/library-surface/domainsweep11-r1.md).
+
+### D86. A truncating integer quotient: `div(a b kind='trunc')`
+
+```dewy
+let tax  = div(cents * bps 10000 kind='trunc')        # C's `/`: a refund's tax cancels its sale's
+let h    = div(minutes 60 kind='trunc')               # -330 minutes: -5 h …
+let m    = mod(minutes 60 kind='trunc')               # … and -30 min (floored: -6 h and +30)
+let q    = div(a b)                                    # kind='floor', the same as a // b
+let both = a.divmod(b kind='euclid')                   # Rust's div_euclid and rem_euclid
+```
+
+A sweep porting Go and Rust programs needed C's, Go's and Rust's integer `/`, which rounds toward zero. Dewy has that remainder (`mod(a b kind='trunc')`) but no quotient; today it is `(a - mod(a b kind='trunc')) // b`, since `trunc(a / b)` goes through a float.
+
+#### Q1 (c). `div` with `mod`'s kinds
+
+`div(a b kind='floor'|'trunc'|'euclid')` gives the quotient that goes with `mod`'s remainder of the same kind, so `a =? b * div(a b kind=k) + mod(a b kind=k)`. `kind='floor'` is the default and equals `a // b`. It takes the same operands as `mod`, with a divisor proven nonzero, and stays a global beside `mod` under D72. `a.divmod(b)` takes the same `kind=` (floored by default, as today).
+
+- **Rec:** yes. **Tested cold** (three readers, the value of `f(-7 2)`): `div(-7 2 kind='trunc')` read as -3 by all three (5, 4, 5), `(-7).divmod(2 kind='trunc')` as (-3, -1) (5, 3, 4), and the floor and euclid kinds correctly (2–5). `div_trunc` read as well (5, 3, 5) but would split the family between a keyword and a suffix; `trunc_div` was flagged as easy to confuse with `div_trunc`; `quot` was correct but weak (3, 3, 3; "doesn't state the rounding"). A bare `div(-7 2)` was read as -4, the proposed default, by all three, though without confidence.
+- **Taken without asking:** `div` gets `//`'s bounds (`n // 100` of a value up to 999 indexes a 10-element array; every kind equals `//` for non-negative operands), and `mod`'s `trunc` and `euclid` remainders get theirs, which they lack today. Integer `/` stored in an integer gets a message naming `div(a b kind='trunc')` beside `//`.
+- **Unblocks:** C, Go and Rust integer `/` in ports, exactly and with bounds the prover keeps.
+
+Dogfooded: 5 programs (Go's `FormatInt`, a C fixed-point tax, Rust's division table, Go's `±HH:MM` offsets, C text centring), 24 of 25 marks at 5; the 4 is `divmod`'s existing record result (`[quotient as h remainder as m]`), outside this question. Cold read and programs: [proposals/library-surface/domainsweep12-r1.md](proposals/library-surface/domainsweep12-r1.md).
 
 ---
 
