@@ -6686,7 +6686,8 @@ Success with a known nonempty pattern proves the text is nonempty, so
 that end when it has it (once), and the text unchanged otherwise.
 `text.trim_start` and `text.trim_end` drop whitespace from one end (`trim` both;
 `text.trim(chars)` drops any of the graphemes in `chars` from both ends instead,
-whole graphemes as indexing counts them, so `"x\u0301".trim("x")` keeps its accented `x`),
+whole graphemes as indexing counts them, so `"x\u0301".trim("x")` keeps its accented `x`,
+and `text.trim_start(chars)` and `text.trim_end(chars)` from one end),
 `text.split(sep)` gives the pieces between separators (`"a,,b".split(",")` is
 `["a" "" "b"]`, and `""` splits into extended grapheme clusters) and `text.split` the words between runs of whitespace (none for
 blank text). Whitespace for `trim`, `trim_start`, `trim_end` and `split` is what
