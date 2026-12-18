@@ -24,6 +24,7 @@ from p"rational_lookup.dewy" import (exact_members_for)
 from p"overload_diagnostics.dewy" import (cand_narrower generic_specificity written_int_param written_param_incompat call_tie_error)
 from p"checks_value_hooks.dewy" import (call_value_dispatch value_dispatched)
 from p"default_arguments.dewy" import (default_arg default_uses_params)
+from p"type_ops.dewy" import (mk_var)
 from p"call_wait_inference.dewy" import (expected_binds)
 from p"partial_checks.dewy" import (finish_partial)
 from p"checks_thin_expr.dewy" import (call_warn_unsettled has_hole is_gpu_array nd_elem subst_partial param_in_union)
@@ -1087,6 +1088,27 @@ rfc_resolve_binds=(n:CRWord name:CRWord @cd:Cand expected:CRWord closure:CRWord 
                 if ready {
                     let inferred=if closure not=? 0 {poly_default_type(decl i cd.binds)} else {default_arg(decl i 0 targs = cd.binds)}
                     cd.binds.ptr[CRWord(types.ptr[p].id)] = ntype(inferred)
+                }
+            }
+        }
+        # (a missing parameter of a type that names a type parameter no argument gave, `key:((T):>K)
+        # = (x:T) => x`: its default's type gives it, K = T; the unknown ones stand open meanwhile)
+        if closure =? 0 and files.ptr[pos_file(nodes.ptr[n].pos)].is_dewy and cd.binds.contains(0) {
+            loop i in [0..np) {
+                if cd.args.ptr[i] not=? 0 or not cd.binds.contains(0) {continue}
+                let sp:CRWord=decl_infos.ptr[cd.di].sig.params.ptr[i]
+                if types.ptr[prune(sp)].kind =? 'param' {continue}
+                let dv:CRWord=CRWord(nodes.ptr[kid(decl i)].b)
+                if dv =? 0 or default_uses_params(dv decl i) {continue}
+                let open=cd.binds
+                loop j in [0..open.length) {
+                    if open.ptr[j] =? 0 {open[j]=mk_var()}
+                }
+                let rb=cd.binds
+                if match_type(sp ntype(default_arg(decl i 0 targs = open)) @rb 0) >=? 0 {
+                    loop j in [0..rb.length) {
+                        if cd.binds.ptr[j] =? 0 and rb.ptr[j] not=? 0 and not has_var(prune(rb.ptr[j])) {cd.binds[j]=rb.ptr[j]}
+                    }
                 }
             }
         }

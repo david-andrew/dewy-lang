@@ -355,6 +355,7 @@ JO_RESOLVE = dict(JO)
 JO_RESOLVE['check.jo'] += 'lib_dir = "/lib"\n'
 JO_RESOLVE['check.jo'] += 'resolve_type = (t: int) -> int: t\n'
 JO_RESOLVE['types.jo'] += 'is_int = (t: int) -> bool: tkind(t) == .int_\n'
+JO_RESOLVE['types.jo'] += 'mk_var = () -> int: 0\n'
 JO_RESOLVE['expr.jo'] += 'nd_elem = (t: int) -> int: 0\nis_gpu_array = (t: int) -> bool: false\n'
 JO_RESOLVE['util.jo'] += 'name_of = (n: int) -> str: ""\nnames: str[] = [""]\nintern = (s: str) -> int: 0\nutil_name_find = (s: str) -> int: -1\npath_eq_lib = (p: str, d: str, s: str) -> bool: p == d + s\n'
 JO_RESOLVE['numeric_library_types.dewy'] = 'is_nd=(t:int64):>bool=>false\nis_packed_nd=(t:int64):>bool=>false\npacked_nd_pack=(t:int64):>int64=>0\n'

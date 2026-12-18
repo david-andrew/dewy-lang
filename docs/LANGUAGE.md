@@ -2882,6 +2882,10 @@ A type parameter can name a default for a use that leaves it out: with
 name: `Instant<width=64>` is the type its module declares as `Instant_width_64`, so
 `Name<option=N>` always names `Name_option_N`.
 
+A function's omitted default argument takes part in inference: with
+`smallest = <T K>(a:array<T> key:((T):>K) = (x:T) => x):>T?`, the call `smallest([3 1 2])`
+infers `K = T` from the default `key`.
+
 Generic functions can also be specialized as values: `let convert = @identity<int64>`
 stores a callable, including functions imported from Dewy or core modules.
 Passing `@identity<int64>` directly as a callback works too. If several overloads
