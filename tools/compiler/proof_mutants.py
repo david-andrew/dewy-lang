@@ -787,8 +787,10 @@ def run(compiler: Path, *, seed: int = 1, minutes: float = 15, workers: int = 2,
                         stats['known'] += 1
                         if program.label not in known:
                             known.add(program.label)
+                            # keep one mutant per program, so a master bug can be reproduced after the run
+                            target = save(failures / 'known', seed, program, mutant, detail, mutant.source, compiler)
                             print(f'proof mutants: {program.label}, {style}: proof violated: {detail}, as with '
-                                  f'the reference compiler ({mutant.note})', file=sys.stderr, flush=True)
+                                  f'the reference compiler ({mutant.note}); see {target}', file=sys.stderr, flush=True)
                     return
             if status == 'violated':
                 kind = detail.split(' at line')[0]
