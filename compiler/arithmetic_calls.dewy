@@ -29,6 +29,7 @@ from p"checker_expr.dewy" import (call_by_name check_expr lookup)
 from p"expr.jo" import (CV last_checked rational_constants rational_shown)
 from p"coerce_expression.dewy" import (coerce)
 from p"integer_conversions.dewy" import (integer_constant wrap_conv)
+from p"witness_nodes.dewy" import (wit_text)
 from p"checker_constant_queries.dewy" import (ceval constant_binding)
 from p"check.jo" import (syms)
 from p"checks_thin.dewy" import (readonly_global)
@@ -308,8 +309,15 @@ dewy_arithmetic_call=(n:int64 name:int64 args:array<int64> expected:int64):>int6
     if not power and (is_float(ntype(a)) or is_float(ntype(b))) {
         let ft=if is_float(ntype(a)) {ntype(a)} else {ntype(b)}
         let label=if written >? 0 {name_of(written)} else if modulo {"%"} else {"//"}
-        if modulo {fatal(nodes.ptr[n].pos "`{label}` is not defined for {dt(ft)}: the remainder is an integer and exact-number operation")}
-        fatal(nodes.ptr[n].pos "`{label}` is not defined for {dt(ft)}: floor division is an integer and exact-number operation; `(a / b).floor()` rounds a float quotient down")
+        let ta=wit_text(a)
+        let tb=wit_text(b)
+        let named=(ta as array<uint8>).length >? 0 and (tb as array<uint8>).length >? 0
+        if modulo {
+            let call=if named {"mod({ta} {tb})"} else {"mod(a b)"}
+            fatal(nodes.ptr[n].pos "`{label}` is not defined for {dt(ft)}: the remainder is an integer and exact-number operation; `{call}` gives a float's remainder, floored as `%` is")
+        }
+        let floored=if named {"({ta} / {tb}).floor"} else {"(a / b).floor"}
+        fatal(nodes.ptr[n].pos "`{label}` is not defined for {dt(ft)}: floor division is an integer and exact-number operation; `{floored}` rounds a float quotient down")
     }
     # Only built-in arithmetic may replace a literal divisor with a shift or
     # mask. Custom protocols receive the original operand, including 1 or 2^k.
