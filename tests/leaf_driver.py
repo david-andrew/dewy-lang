@@ -47,6 +47,16 @@ class LeafDriver:
                                   run_outputs=self.run_outputs)
 
 
+def redirected(stem, *modules, to='driver.jo'):
+    """A leaf whose imports from `modules` name the driver instead: the driver defines their
+    doubles under the real names (shared state and host functions alike)."""
+    text = module_text(ROOT / f'compiler/{stem}.dewy')
+    for module in modules:
+        assert f'p"{module}"' in text, (stem, module)
+        text = text.replace(f'p"{module}"', f'p"{to}"')
+    return {stem: {'dewy': text}}
+
+
 def build_leaf_driver(compiler, release, driver, extra_stems=(), doubles=None, jo_doubles=None, *, services):
     # doubles: {stem: {extension: text}}, modules standing in for compiler ones; jo_doubles:
     # {file: text}, Jo modules a Dewy module imports by file name, in both builds.

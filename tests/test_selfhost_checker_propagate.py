@@ -2,6 +2,7 @@
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.leaf_driver import redirected
 from tests.test_selfhost_checker_resolve import DRIVER as RESOLVER, compare
 
 pytestmark = pytest.mark.nightly
@@ -10,39 +11,36 @@ DRIVER = RESOLVER.split('main = ():')[0] + r'''
 fns: FnInst[] = [FnInst()]
 ctxs: FnCtx[]
 cx = 0
-xq_seen = 0
+last_checked = 0
 xq_inferring = false
 xq_fits = true
 xq_members: int[]
 xq_exceptions: int[]
 xq_grow = false
-xq_check_host = (n: int, expected: int) -> int:
+check_expr = (n: int, expected: int) -> int:
     events.push("check:{n}:{expected}")
     if xq_grow:
         xq_grow = false
         loop i in [0..256): nodes.push(Node()); fns.push(FnInst()); ctxs.push(FnCtx())
-    xq_seen = n
+    last_checked = n
     int(nodes[n].type)
-xq_inferring_host = (inst: int) -> bool:
+propagate_inferring = (inst: int) -> bool:
     events.push("inferring:{inst}")
     xq_inferring
-xq_members_host = (t: int) -> int[]:
+value_members = (t: int) -> int[]:
     events.push("members:{t}")
     xq_members
-xq_exception_host = (t: int) -> bool: xq_exceptions.contains(t)
-xq_coerce_host = (n: int, from: int, to: int) -> bool:
+exception_member = (t: int) -> bool: xq_exceptions.contains(t)
+propagate_can_coerce = (n: int, from: int, to: int) -> bool:
     events.push("can:{n}:{from}:{to}")
     xq_fits
-xq_rewrite_host = (n: int, a: int, exceptions: int[], count: int, expected: int) -> int:
+propagate_rewrite = (n: int, a: int, exceptions: int[], count: int, expected: int) -> int:
     events.push("rewrite:{n}:{a}:{exceptions}:{count}:{expected}:{nodes[a].flags}")
     T_FLOAT
-xq_error_host = (n: int, code: int, t: int, at: int):
+propagate_error = (n: int, code: int, t: int, at: int):
     print(events)
     print("error:{n}:{t}:{at}:{code}")
     exit(19)
-xq_services = CheckerPropagateHost(xq_check_host, xq_inferring_host, xq_members_host, xq_exception_host, xq_coerce_host, xq_rewrite_host, xq_error_host)
-xq_inputs = CheckerPropagateInput(&nodes, &fns, &ctxs, &cx, &xq_seen, &T_NONE, &xq_services)
-xq_binding = checker_propagate_bind(&xq_inputs)
 propagate = (t: int) -> int:
     v = node(.ident); nodes[v].type = i32(t)
     node(.propagate, v)
@@ -57,6 +55,9 @@ prepare_propagate = (kind: int, infer: bool) -> int:
     xq_exceptions = [T_NONE, T_FLOAT]
     0
 '''
+
+# (the leaf reads the shared state and calls its host services through the driver)
+LEAF = redirected('checker_propagate', 'ast.jo', 'check.jo', 'checker_expr.dewy', 'error_ops.dewy', 'expr.jo', 'types.jo')
 
 MAIN = r'''
 main = ():
@@ -81,7 +82,7 @@ main = ():
 @pytest.mark.parametrize('release', [False, True], ids=['default', 'release'])
 def test_checker_propagate_twins(compiler, tmp_path, release):  # noqa: F811
     assert compare(compiler, tmp_path, release, DRIVER + MAIN,
-                   extra_stems=('checker_propagate',)).endswith(b'ok\n')
+                   doubles=LEAF).endswith(b'ok\n')
 
 
 @pytest.mark.parametrize('setup,code', [
@@ -98,5 +99,5 @@ main = ():
     print("unreachable")
 '''
     output = compare(compiler, tmp_path, False, DRIVER + main, status=19,
-                     extra_stems=('checker_propagate',))
+                     doubles=LEAF)
     assert output.rstrip().endswith(f':{code}'.encode())
