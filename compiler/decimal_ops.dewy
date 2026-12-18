@@ -1402,9 +1402,10 @@ decimal_const_global_field_expr=(g:DecimalWord fname:DecimalWord):>DecimalWord=>
     if decimal_const_global_fields.length =? 0 {return 0}
     decimal_const_global_fields.get("{g}:{fname}") ?? 0
 }
-decimal_collect_const_globals=(rec_struct_exists:bool @names:dict<int64 bool>):>void=>$unsafe {
+# Names written anywhere in the program's own code (not the prelude's): O(its bodies), so it
+# runs only when a writable global would otherwise become a constant.
+decimal_collect_program_writes=(@written:dict<int64 bool>):>void=>$unsafe {
     dc_force_all()
-    let written=dict<int64 bool>()
     loop m in modules {
         if m.is_prelude {continue}
         loop d in m.decls {
@@ -1417,6 +1418,12 @@ decimal_collect_const_globals=(rec_struct_exists:bool @names:dict<int64 bool>):>
             decimal_collect_writes(DecimalWord(fns.ptr[init_f].body) @written)
         }
     }
+}
+# Read-only globals never need the program's writes: a program whose decimal constants are all
+# `const` (or typed) never walks it.
+decimal_collect_const_globals=(rec_struct_exists:bool @names:dict<int64 bool>):>void=>$unsafe {
+    let written=dict<int64 bool>()
+    let walked=false
     let pass:DecimalWord=0
     loop pass <? 4 {
         let changed=false
@@ -1430,12 +1437,15 @@ decimal_collect_const_globals=(rec_struct_exists:bool @names:dict<int64 bool>):>
                 if g <=? 0 or DecimalWord(globals.ptr[g].decl) not=? d {continue}
                 let name=DecimalWord(nodes.ptr[d].name)
                 let ro=dk =? 'const_' or has_flag(d NF_RDONLY) or globals.ptr[g].is_const
-                if not ro and written.has(name) {continue}
                 let db=DecimalWord(nodes.ptr[d].b)
                 if dk =? 'vardecl' and nodes.ptr[d].a =? 0 and not decimal_const_globals.has(g) {
                     let budget:DecimalWord=32
                     let [ok has_dec tree]=decimal_const_expand(db 0 @budget mi)
                     if ok and has_dec {
+                        if not ro {
+                            if not walked {decimal_collect_program_writes(@written); walked=true}
+                            if written.has(name) {continue}
+                        }
                         decimal_const_globals[g]=tree
                         statement_watch.decimal_consts += 1
                         if nodes.ptr[tree].kind not=? 'float_lit' {decimal_compound_consts_flag=true}
@@ -1447,8 +1457,12 @@ decimal_collect_const_globals=(rec_struct_exists:bool @names:dict<int64 bool>):>
                         continue
                     }
                 }
-                if not decimal_const_globals.has(g) and not decimal_const_record_globals.has(g) {
-                    if nodes.ptr[db].kind =? 'record_lit' or (rec_struct_exists and decimal_is_type_ctor(db mi)) {
+                if not decimal_const_globals.has(g) and not decimal_const_record_globals.has(g) and (rec_struct_exists or nodes.ptr[db].kind =? 'record_lit') {
+                    if not ro {
+                        if not walked {decimal_collect_program_writes(@written); walked=true}
+                        if written.has(name) {continue}
+                    }
+                    if nodes.ptr[db].kind =? 'record_lit' or decimal_is_type_ctor(db mi) {
                         decimal_const_record_globals[g]=clone(db)
                         decimal_const_fields_flag=true
                         statement_watch.decimal_consts += 1
