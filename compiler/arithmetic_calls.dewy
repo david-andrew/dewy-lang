@@ -25,10 +25,13 @@ from p"type_ops.dewy" import (dt int_policy)
 from p"directive_rules.dewy" import (dir_panics_demanded)
 from p"integer_call_folds.dewy" import (dewy_math_fold)
 from p"checker_source_positions.dewy" import (dewy_at)
-from p"checker_expr.dewy" import (call_by_name check_expr)
+from p"checker_expr.dewy" import (call_by_name check_expr lookup)
 from p"expr.jo" import (CV last_checked rational_constants rational_shown)
 from p"coerce_expression.dewy" import (coerce)
 from p"integer_conversions.dewy" import (integer_constant wrap_conv)
+from p"checker_constant_queries.dewy" import (ceval constant_binding)
+from p"check.jo" import (syms)
+from p"checks_thin.dewy" import (readonly_global)
 from p"coercion_queries.dewy" import (join_types num_join)
 from p"unit_rare.dewy" import (calendar_period_why)
 from p"rational_types.dewy" import (bundled_rational_type)
@@ -37,7 +40,7 @@ from p"checks_builders.dewy" import (bc_call bc_field bc_ident)
 from p"checker_tokens.dewy" import (Tok)
 from p"types.jo" import (T_I8 T_I16 T_I32 T_INT T_MATH_INT T_U8 T_U16 T_U32 T_U64 is_float is_int is_numeric prune types)
 from p"node_store.dewy" import (Node node_sval node_with_aux2 node_with_op)
-from p"ast.jo" import (NF_CHECKED NF_U64 add_flag has_flag mk nodes set_list)
+from p"ast.jo" import (NF_CHECKED NF_U64 add_flag has_flag kid mk nkids nodes set_list)
 
 ArithmeticCallsWord:type=int64<overflow='wrap'>
 
@@ -262,7 +265,9 @@ dewy_arithmetic_call=(n:int64 name:int64 args:array<int64> expected:int64):>int6
             let a_il=nodes.ptr[a].kind =? 'int_lit'
             let b_il=nodes.ptr[b].kind =? 'int_lit'
             let both_u=(not a_il) and (not b_il) and types.ptr[ta_p].kind =? 'int_' and (not types.ptr[ta_p].sign) and types.ptr[tb_p].kind =? 'int_' and (not types.ptr[tb_p].sign)
-            hw_check_power_xor(nodes.ptr[n].pos nodes.ptr[a].pos nodes.ptr[b].pos a_il nodes.ptr[a].ival b_il nodes.ptr[b].ival both_u)
+            let [b_known b_const]=power_exponent_constant(b)
+            let a_fixed=not a_il and types.ptr[ta_p].kind =? 'int_' and ta_p not=? T_MATH_INT
+            hw_check_power_xor(nodes.ptr[n].pos nodes.ptr[a].pos nodes.ptr[b].pos a_il nodes.ptr[a].ival b_il nodes.ptr[b].ival both_u b_known b_const a_fixed)
         }
     }
     # (an integer base with a negative constant exponent is a rational: 2^(-2) is 1/(2^2))
@@ -366,4 +371,37 @@ dewy_arithmetic_call=(n:int64 name:int64 args:array<int64> expected:int64):>int6
         fact_divisors[n] = if modulo {2} else {1}
     }
     result
+}
+
+# An exponent's value when it is a literal or names a module constant of integer
+# arithmetic (`x ^ MASK`, MASK = 2^32 - 1). O(the constant's expression), and only
+# for a `^` whose exponent is a name.
+power_exponent_constant=(b:int64):>[bool int64]=>$unsafe {
+    let [known k]=integer_constant(b)
+    if known or nodes.ptr[b].kind not=? 'ident' or not dewy_at(nodes.ptr[b].pos) {return [known k]}
+    if not exponent_arithmetic(b 0) {return [false 0]}
+    let init=constant_binding(b)
+    if init =? 0 or nodes.ptr[init].type =? 0 or not is_int(ntype(init)) {return [false 0]}
+    [true ceval(init).i]
+}
+# Whether n is integer arithmetic over literals and read-only module bindings of the
+# same, so evaluating it runs nothing else. O(nodes reached), depth 16 at most.
+exponent_arithmetic=(n:int64 depth:int64):>bool=>$unsafe {
+    if depth >? 16 or n <=? 0 {return false}
+    let k=nodes.ptr[n].kind
+    if k =? 'int_lit' {return true}
+    if k =? 'conv' or k =? 'unary' {return exponent_arithmetic(nodes.ptr[n].a depth + 1)}
+    if k =? 'binary' {return exponent_arithmetic(nodes.ptr[n].a depth + 1) and exponent_arithmetic(nodes.ptr[n].b depth + 1)}
+    if k =? 'call' {
+        let callee=nodes.ptr[n].a
+        if nkids(n) not=? 2 or nodes.ptr[callee].kind not=? 'ident' or name_of(nodes.ptr[callee].name) not=? "__dewy_power" {return false}
+        return exponent_arithmetic(kid(n 0) depth + 1) and exponent_arithmetic(kid(n 1) depth + 1)
+    }
+    if k not=? 'ident' {return false}
+    let s=lookup(nodes.ptr[n].name)
+    if s =? 0 {return false}
+    let readonly=syms.ptr[s].kind =? 'const_' or syms.ptr[s].kind =? 'global' and readonly_global(syms.ptr[s].ref)
+    if not readonly {return false}
+    let init=constant_binding(n)
+    init not=? 0 and exponent_arithmetic(init depth + 1)
 }

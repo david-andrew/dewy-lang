@@ -229,7 +229,9 @@ hw_is_based_lit=(src:string off:int64):>bool=>$unsafe {
 }
 
 # Habit #5: `0xFF ^ 0x0F`, `0b1010 ^ 0b1100`, `u1 ^ u2` (both uint*), or integer `a ^= b`.
-hw_check_power_xor=(pos:int64 a_pos:int64 b_pos:int64 a_is_intlit:bool a_val:int64 b_is_intlit:bool b_val:int64 both_uint:bool):>void=>$unsafe {
+# An exponent far too large to be meant reads as a mask: above 64 on a fixed-width base
+# (which overflows from 2 on), or all ones of 16 bits or more (`x ^ 0xFFFF`, `x ^ MASK`).
+hw_check_power_xor=(pos:int64 a_pos:int64 b_pos:int64 a_is_intlit:bool a_val:int64 b_is_intlit:bool b_val:int64 both_uint:bool b_known:bool b_const:int64 a_fixed:bool):>void=>$unsafe {
     if pos_in_lib(pos) {return}
     let f=pos_file(pos)
     if f <? 0 or f >=? files.length or not files[f].is_dewy {return}
@@ -262,7 +264,8 @@ hw_check_power_xor=(pos:int64 a_pos:int64 b_pos:int64 a_is_intlit:bool a_val:int
     if before_caret >? a0 and bytes[before_caret - 1] =? b'.' {return}
     let a_based=a_is_intlit and hw_is_based_lit(src a0)
     let b_based=b_is_intlit and hw_is_based_lit(src b0)
-    if not is_assign and not a_based and not b_based and not both_uint {return}
+    let mask=b_known and ((a_fixed and b_const >? 64) or (b_const >=? 65535 and (b_const & (b_const + 1)) =? 0))
+    if not is_assign and not a_based and not b_based and not both_uint and not mask {return}
     let a_txt=trim(__str_slice(src a0 caret))
     let b_end=hw_expr_end(src b0)
     if b_end <=? b0 {return}
@@ -277,6 +280,11 @@ hw_check_power_xor=(pos:int64 a_pos:int64 b_pos:int64 a_is_intlit:bool a_val:int
         let dec_a=if a_based {"{a_val}"} else {a_txt}
         let dec_b=if b_based {"{b_val}"} else {b_txt}
         habit_warn(pos "`{a_txt} ^ {b_txt}` is exponentiation, not bitwise XOR: write `{a_txt} xor {b_txt}` for bitwise XOR, or `{dec_a} ^ {dec_b}` for exponentiation")
+        return
+    }
+    if mask {
+        let shown=if b_is_intlit {""} else {" (`{b_txt}` is {b_const})"}
+        habit_warn(pos "`{a_txt} ^ {b_txt}` is exponentiation, not bitwise XOR, and an exponent this large{shown} is rarely meant: did you mean `{a_txt} xor {b_txt}`?")
         return
     }
     habit_warn(pos "`{a_txt} ^ {b_txt}` is exponentiation, not bitwise XOR: write `{a_txt} xor {b_txt}` for bitwise XOR, or `int({a_txt}) ^ {b_txt}` for exponentiation")
