@@ -2237,6 +2237,19 @@ fsp_prepare_miss=(f:SlicePrepWord summary:bool key:SlicePrepWord share:bool):>vo
                 if types.ptr[et].kind =? 'int_' and types.ptr[et].sign and (types.ptr[et].bits <? 0 or types.ptr[et].bits >=? 32) {fsp_has_int_read=true}
                 else if fact_arena_parts(et) {fsp_has_part_read=true}
             }
+            # A returned count can be bounded by a mutable output's
+            # length even when the store itself was checked already.
+            # This only proposes an invariant. The loop verifies it.
+            if summary and fact_call_facts_on and nodes.ptr[n].aux =? 0 and loop_indexes.length <? 4 {
+                let base=SlicePrepWord(nodes.ptr[n].a)
+                if nodes.ptr[base].kind =? 'ident' and nodes.ptr[base].aux =? 1 and SlicePrepWord(locals.ptr[SlicePrepWord(nodes.ptr[base].sym)].flags) & LF_MUTPARAM not=? 0 {
+                    let index=fact_loop_index_local(n)
+                    if index >? 0 {
+                        let t=fact_type(SlicePrepWord(locals.ptr[index].type))
+                        if is_int(t) and t not=? T_U64 {loop_indexes.push(n)}
+                    }
+                }
+            }
             if demand_static and not has_flag(n NF_INBOUNDS) and fact_bounded_index(n) {
                 if share or index_demands.length =? 0 {index_demands.push(n)}
                 if fact_call_facts_on and sum_indexes.length <? 8 {fsp_index_sum(n @sum_indexes)}
