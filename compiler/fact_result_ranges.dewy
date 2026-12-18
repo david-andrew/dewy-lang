@@ -41,7 +41,8 @@ result_element_range=(@s:FactState arg:ResultWord et:ResultWord):>FactBound=>{
 fact_result_range=(f:ResultWord args:array<int64> @s:FactState):>int64=>$unsafe {
     if args.length =? 0 or args.length >? 4 or fns.ptr[f].params.length not=? args.length or fns.ptr[f].caps.length >? 0 or fns.ptr[f].kind =? FK_GENERATOR {return 0}
     let rt=fact_type(ResultWord(fns.ptr[f].ret))
-    if not fact_scalar(rt) or not is_int(rt) or rt =? T_U64 {return 0}
+    let tuple_result=tkind(rt) =? 'tuple'
+    if not tuple_result and (not fact_scalar(rt) or not is_int(rt) or rt =? T_U64) {return 0}
     let inputs:array<FactBound>=[]
     let useful=false
     loop i in [0..args.length) {
@@ -57,7 +58,12 @@ fact_result_range=(f:ResultWord args:array<int64> @s:FactState):>int64=>$unsafe 
             if not fact_scalar(t) or not is_int(t) or t =? T_U64 {return 0}
             b=fact_bound_ref(@s args[i])
             # A mathematical endpoint sentinel can denote an unbounded integer.
-            if t =? T_MATH_INT and (b.wide or b.lo =? int64.min or b.hi =? int64.max) {return 0}
+            if t =? T_MATH_INT and (b.wide or b.lo =? int64.min or b.hi =? int64.max) {
+                # One unbounded input (e.g. the year) need not obscure
+                # another tuple slot's bounded input (the month).
+                if not tuple_result {return 0}
+                b=fact_domain(t)
+            }
         }
         let domain=fact_domain(t)
         if b.wide {b=domain}

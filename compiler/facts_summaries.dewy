@@ -26,7 +26,7 @@ from p"facts_projection_queries.dewy" import (fact_projection_find)
 from p"directives.jo" import (dir_assumed_bounds_any)
 from p"facts_forgets.dewy" import (fact_receiver_entry fact_receiver_begin fact_receiver_return fact_call_field_type fact_drop_pending fact_kept_field fact_field_mode)
 from p"facts_routes.dewy" import (fact_read fact_route fact_route_last)
-from p"facts_conditions.dewy" import (fact_tag)
+from p"facts_conditions.dewy" import (fact_implication fact_tag)
 from p"facts_joins.dewy" import (fact_host_finite fact_hull fact_hull_type fact_join fact_join_take)
 from p"facts_library.dewy" import (fact_clamped fact_prelude_call)
 from p"facts_lent_fields.dewy" import (fact_lent_return lent_current lent_seen lent_verified)
@@ -43,11 +43,11 @@ from p"proofs.dewy" import (ResultEvidence proof_active result_active)
 from p"refine.jo" import (refine_active refine_entry refine_owners)
 from p"refine_transfers.dewy" import (refine_fact_entry)
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactTerm RefAtom RefTerm)
-from p"types.jo" import (T_BOOL T_INT T_MATH_INT T_U64 T_VOID fields is_int is_union structs tkind type_args types union_members)
+from p"types.jo" import (T_STR telem T_BOOL T_INT T_MATH_INT T_U64 T_VOID fields is_int is_union structs tkind type_args types union_members)
 from p"error_ops.dewy" import (exception_member)
 from p"refine_metadata.dewy" import (ref_intern representation_type)
 from p"facts_membership.dewy" import (mem_last_restore mem_last_save)
-from p"facts_guards.dewy" import (fact_call_budget fact_call_facts_on fact_call_summaries fact_call_summary_idx_map fact_guard_cached fact_guard_callee fact_guard_drop fact_guard_member fact_guard_sized fact_guard_store fact_guard_type fact_summary_cap_acc fact_summary_cap_assumed fact_summary_cap_entry fact_summary_cap_lengths fact_summary_cap_seen fact_summary_guarding fact_summary_idx_map fact_summary_pool fact_result_variants fact_guard_results)
+from p"facts_guards.dewy" import (fact_validator_tag fact_call_budget fact_call_facts_on fact_call_summaries fact_call_summary_idx_map fact_guard_cached fact_guard_callee fact_guard_drop fact_guard_member fact_guard_sized fact_guard_store fact_guard_type fact_summary_cap_acc fact_summary_cap_assumed fact_summary_cap_entry fact_summary_cap_lengths fact_summary_cap_seen fact_summary_guarding fact_summary_idx_map fact_summary_pool fact_result_variants fact_guard_results)
 from p"facts_preconds.dewy" import (fact_precond_assume_entry fact_preconds)
 from p"facts_record_invs.dewy" import (fact_rec_inv_active fact_rec_inv_assume_entry)
 from p"type_ops.dewy" import (fixed_len)
@@ -300,7 +300,7 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
         if mode =? 0 {fact_loop_exhausted=true}
         return
     }
-    if fact_guard_entry.length >? 0 {fact_guard_record(@s)}
+    if fact_guard_entry.length >? 0 {fact_guard_record(@s r0)}
     let t=fact_type(SummaryWord(fns.ptr[fact_summary_owner].ret))
     let r=r0
     if fact_summary_places_only {t=T_VOID; r=0}
@@ -393,6 +393,12 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
     if r not=? 0 and (if fact_call_facts_on {fact_guard_sized(t)} else {tkind(t) =? 'array'}) {
         let lv=fact_project(@s r (-1) false T_INT)
         length=fact_bound_ref(@s lv)
+        # For integer arrays the value interval describes every element.
+        # No known hull on one return widens the summary to the full domain.
+        if fact_call_facts_on and tkind(t) =? 'array' and telem(t) =? T_MATH_INT {
+            let hull=fact_projection_find(s r FACT_ELEMENT_VALUE false)
+            if hull >=? 0 {value=fact_bound_ref(@s s.projections[hull].value)}
+        }
         if fact_summary_entry.length >? 0 {
             let relation=fact_summary_relation(s lv)
             same=relation[0]
@@ -403,6 +409,27 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
     # (a mathematical int result of fixed-width or singleton returns is a
     # finite int64 value; O(incident rows) per return)
     let host=r not=? 0 and fact_type(t) =? T_MATH_INT and (not fact_summary_acc.seen or fact_summary_acc.host) and fact_host_finite(s r)
+    # Search helpers may return a negative sentinel. Across the other
+    # exits intersect one lower and one upper parameter, O(params) bounded
+    # relation queries per return. A missing result drops both candidates.
+    let found_start=fact_summary_acc.found_start
+    let found_stop=fact_summary_acc.found_stop
+    if fact_call_facts_on and t =? T_INT and fact_type(SummaryWord(fns.ptr[fact_summary_owner].ret)) =? T_INT and fact_summary_field =? 0 and (value.wide or value.hi >=? 0 or r <=? 0) {
+        let start=found_start
+        let stop=found_stop
+        found_start=-1
+        found_stop=-1
+        if r >? 0 and (start not=? -1 or stop not=? -1) {
+            loop i in [0..fact_summary_entry.length) {
+                let v=fact_summary_entry[i]
+                if v <=? 0 or i >=? fns.ptr[fact_summary_owner].params.length {continue}
+                let l=fns.ptr[fact_summary_owner].params[i]
+                if fact_type(SummaryWord(locals.ptr[l].type)) not=? T_INT or SummaryWord(locals.ptr[l].flags) & LF_MUTPARAM not=? 0 {continue}
+                if found_start <? 0 and (start =? -2 or start =? i) and fact_entails(s v r 0) {found_start=i}
+                if found_stop <? 0 and (stop =? -2 or stop =? i) and fact_entails(s r v (-1)) {found_stop=i}
+            }
+        }
+    }
     let upper:SummaryWord=-1
     let upper_delta:SummaryWord=0
     let upper_field:SummaryWord=0
@@ -464,10 +491,16 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
                 if not (fact_scalar(pt) and is_int(pt) and pt not=? T_U64) {continue}
                 if fact_summary_acc.seen and (fact_summary_acc.upper not=? i or fact_summary_acc.upper_field not=? 0) {continue}
                 let limit=if not fact_summary_acc.seen or fact_summary_acc.upper_delta =? -1 {-1} else {0}
-                if limit not=? -1 {continue}
-                if fact_entails(s r length_value (-1)) {
+                if limit =? -1 and fact_entails(s r length_value (-1)) {
                     upper=i
                     upper_delta=-1
+                    break
+                }
+                # A by-value cap denotes the very same argument at the caller.
+                # A mutable place may already hold another value on return.
+                if SummaryWord(locals.ptr[fns.ptr[fact_summary_owner].params[i]].flags) & LF_MUTPARAM =? 0 and fact_type(SummaryWord(fns.ptr[fact_summary_owner].ret)) =? t and fact_entails(s r length_value 0) {
+                    upper=i
+                    upper_delta=0
                     break
                 }
             }
@@ -476,13 +509,13 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
     let lower_param:SummaryWord=-1
     let lower_delta:SummaryWord=0
     let lower_const:SummaryWord=0
-    if fact_call_facts_on and r >? 0 and tkind(t) =? 'array' and fact_summary_field =? 0 {
+    if fact_call_facts_on and r >? 0 and (tkind(t) =? 'array' or t =? T_STR) and fact_summary_field =? 0 {
         let len_id=fact_project(@s r (-1) false T_INT)
         let source=fact_projection_find(s len_id FACT_NONEMPTY_IF false)
         if source >=? 0 {
             let count=s.projections[source].value
             loop i in [0..fact_summary_entry.length) {
-                if fact_summary_entry[i] =? count and tkind(fact_type(SummaryWord(locals.ptr[fns.ptr[fact_summary_owner].params[i]].type))) =? 'array' {
+                if fact_summary_entry[i] =? count and fact_guard_sized(fact_type(SummaryWord(locals.ptr[fns.ptr[fact_summary_owner].params[i]].type))) {
                     lower_param=i
                     lower_const=1
                     break
@@ -494,6 +527,12 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
     let upper_cond_delta:SummaryWord=0
     let upper_cond_const:SummaryWord=0
     if fact_call_facts_on and r not=? 0 and fact_scalar(t) and is_int(t) and t not=? T_U64 {
+        # Returning a cap itself satisfies the same lower envelope as
+        # min(cap, value), for every possible lower bound on value.
+        if upper >=? 0 and upper_field =? 0 and fact_summary_entry[upper] =? r {
+            lower_param=upper
+            lower_const=FACT_MAX
+        }
         let rt_term=fact_terms[r]
         if rt_term.a >? 0 and rt_term.b >? 0 and rt_term.origin >? 0 and fact_extremum_call(rt_term.origin) {
             if fact_prelude_call(rt_term.origin "min") {
@@ -796,6 +835,23 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
         loop k in [0..nf) {
             let fnm=SummaryWord(fields.ptr[SummaryWord(structs.ptr[si].fields) + k].name)
             let ft=fact_type(SummaryWord(fields.ptr[SummaryWord(structs.ptr[si].fields) + k].type))
+            if tkind(ft) =? 'array' and tkind(fact_type(SummaryWord(fns.ptr[fact_summary_owner].ret))) =? 'opt' {
+                loop source in fact_summary_fields {
+                    if source[1] not=? fnm {continue}
+                    let same=not fact_summary_acc.seen
+                    loop prev in fact_summary_acc.field_summaries {
+                        if prev.name =? fnm and prev.upper =? source[0] {same=true; break}
+                    }
+                    if not same {continue}
+                    let array_v=fact_project(@s r fnm false ft)
+                    let length=fact_project(@s array_v (-1) false T_INT)
+                    if length >? 0 and fact_entails(s source[2] length 0) {
+                        field_summaries.push(FactFieldSummary(fnm FactBound() source[0]))
+                        break
+                    }
+                }
+                continue
+            }
             if not fact_scalar(ft) or ft =? T_U64 {continue}
             let fv=fact_project(@s r fnm false ft)
             let fb=fact_bound_ref(@s fv)
@@ -1031,6 +1087,8 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
     let receiver_fields=fact_receiver_return(@s)
     fact_summary_acc=FactSummary(length value true same delta upper upper_delta host post lengths upper_field post_field global_post kept_fields lower_param lower_delta lower_const upper_cond_param upper_cond_delta upper_cond_const nd_rank nd_valid map_total map_key_lo map_key_hi field_summaries kept_maps inserted_keys tuple_slots tuple_rels)
     fact_summary_acc.result_param=result_param
+    fact_summary_acc.found_start=found_start
+    fact_summary_acc.found_stop=found_stop
     fact_summary_acc.upper_exact=upper_exact
     fact_summary_acc.nd_lo=nd_lo
     fact_summary_acc.nd_equal=nd_equal
@@ -1041,7 +1099,9 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
     # lost), the rest of the run cannot bound anything a caller asks: stop it
     # (an unbounded summary counts the same as none).
     if same <? 0 and upper <? 0 and post <? 0 and global_post =? 0 and lower_param <? 0 and upper_cond_param <? 0 and nd_rank =? 0 and not map_total and map_key_lo >? map_key_hi and field_summaries.length =? 0 and kept_maps.length =? 0 and inserted_keys.length =? 0 and tuple_slots.length =? 0 and tuple_rels.length =? 0 and fact_summary_shape_mask =? 0 and fact_summary_cap_acc.length =? 0 and fact_summary_vacuous(fact_summary_acc t) and not fact_guard_useful() {
-        fact_summary_vacuous_at=fact_loop_steps
+        # A later exit can be visited while unwinding the same branch.
+        # Charge through the first stop, never the cancellation sentinel.
+        if fact_summary_vacuous_at <? 0 {fact_summary_vacuous_at=fact_loop_steps}
         fact_loop_steps=FACT_STEPS + 1
         fact_loop_exhausted=true
     }
@@ -1111,7 +1171,9 @@ fact_summary_payload=(t:SummaryWord):>SummaryWord=>$unsafe {
     if fact_scalar(e) and is_int(e) and e not=? T_U64 {e} else {0}
 }
 fact_summary_vacuous=(acc:FactSummary t:SummaryWord):>bool=>{
+    if acc.found_start >=? 0 or acc.found_stop >=? 0 {return false}
     if acc.receiver_fields.length >? 0 or acc.result_param >=? 0 or acc.lengths.length >? 0 or acc.kept_fields.length >? 0 or acc.lower_param >=? 0 or acc.upper_cond_param >=? 0 or acc.nd_rank >? 0 or acc.map_total or acc.map_key_lo <=? acc.map_key_hi or acc.field_summaries.length >? 0 or acc.kept_maps.length >? 0 or acc.inserted_keys.length >? 0 or acc.tuple_slots.length >? 0 or acc.tuple_rels.length >? 0 or acc.nonempty_places.length >? 0 {return false}
+    if fact_call_facts_on and tkind(t) =? 'array' and telem(t) =? T_MATH_INT and not acc.value.wide and (acc.value.lo >? FACT_MIN or acc.value.hi <? FACT_MAX) {return false}
     if (if fact_call_facts_on {fact_guard_sized(t)} else {tkind(t) =? 'array'}) {return acc.length.lo <=? 0 and acc.length.hi >=? fact_length_max()}
     let d=fact_domain(t)
     acc.value.lo <=? d.lo and acc.value.hi >=? d.hi and not acc.value.nz and not acc.host
@@ -1473,6 +1535,26 @@ fact_summary_idx=(f:SummaryWord places:bool=false field:SummaryWord=0 inputs:arr
         let length=fact_project(@state array_value (-1) false T_INT)
         if length >? 0 {fact_summary_fields.push([i name length])}
     }
+    else if rec_t >? 0 and tkind(ret_t) =? 'opt' and not places and field =? 0 {
+        # A returned array field can be counted by the same-named field
+        # of a record argument (Regex.groups -> Match.groups.length).
+        # Save entry snapshots, capped at eight, only for optional records.
+        let si=SummaryWord(types.ptr[rec_t].st)
+        loop k in [0..SummaryWord(structs.ptr[si].nfields)) {
+            let fld=fields.ptr[SummaryWord(structs.ptr[si].fields) + k]
+            if tkind(fact_type(SummaryWord(fld.type))) not=? 'array' {continue}
+            let name=SummaryWord(fld.name)
+            loop i in [0..fns.ptr[f].params.length) {
+                if fact_summary_fields.length >=? 8 {break}
+                let l=fns.ptr[f].params[i]
+                let pt=fact_type(SummaryWord(locals.ptr[l].type))
+                if tkind(pt) not=? 'struct_' or SummaryWord(locals.ptr[l].flags) & LF_MUTPARAM not=? 0 or fact_call_field_type(pt name) not=? T_INT {continue}
+                let value=fact_read(@state mk_ident_local(l locals.ptr[l].pos))
+                let count=fact_project(@state value name false T_INT)
+                if count >? 0 {fact_summary_fields.push([i name count])}
+            }
+        }
+    }
     else if (places or scalar_ret) and field =? 0 {
         loop i in [0..fns.ptr[f].params.length) {
             let l=fns.ptr[f].params[i]
@@ -1723,8 +1805,13 @@ fact_guard_begin=(f:SummaryWord @state:FactState):>void=>$unsafe {
 # At a return: hull what this exit knows of each tracked parameter. A by-value
 # parameter's facts are its entry value's, whatever the body later binds to it;
 # an `@` parameter's are its exit value's, unless cleanup still runs. O(parameters).
-fact_guard_record=(@s:FactState):>void=>$unsafe {
+fact_guard_record=(@s:FactState result:SummaryWord):>void=>$unsafe {
     let f=fact_summary_owner
+    let wanted=fact_validator_tag(f)
+    if wanted >=? 0 and result >? 0 {
+        let tag=fact_bound_ref(@s fact_project(@s result (-3) false T_INT))
+        if not tag.wide and (tag.hi <? wanted or tag.lo >? wanted) {return}
+    }
     let pending=fact_pending_defers not=? 0 or fact_drop_pending(f)
     loop i in [0..fact_guard_entry.length) {
         let e=fact_guard_entry[i]
@@ -1746,7 +1833,8 @@ fact_guard_record=(@s:FactState):>void=>$unsafe {
     fact_guard_seen=true
 }
 fact_guard_useful=():>bool=>$unsafe {
-    if not fact_guard_seen {return false}
+    # A failure may precede the first successful exit of a validator.
+    if not fact_guard_seen {return fact_guard_entry.length >? 0 and fact_validator_tag(fact_summary_owner) >=? 0}
     loop i in [0..fact_guard_entry.length) {
         if fact_guard_entry[i] not=? 0 and not fact_guard_vacuous(fact_guard_acc[i] SummaryWord(locals.ptr[fns.ptr[fact_summary_owner].params[i]].type)) {return true}
     }
@@ -1759,8 +1847,9 @@ fact_guard_vacuous=(b:FactBound t:SummaryWord):>bool=>{
 }
 # A guard callee's facts at its call: by-value arguments as evaluated, `@`
 # arguments as the call left them. Every bound narrows, never widens. O(arguments).
-fact_guard_apply=(_n:SummaryWord f:SummaryWord entry:array<int64> after:array<int64> @s:FactState):>void=>$unsafe {
+fact_guard_apply=(result:SummaryWord f:SummaryWord entry:array<int64> after:array<int64> @s:FactState):>void=>$unsafe {
     let bounds=fact_guard_last
+    let wanted=fact_validator_tag(f)
     let count=min(min(bounds.length entry.length) fns.ptr[f].params.length)
     loop i in [0..count) {
         let l=fns.ptr[f].params[i]
@@ -1771,6 +1860,16 @@ fact_guard_apply=(_n:SummaryWord f:SummaryWord entry:array<int64> after:array<in
         if v =? 0 or not s.live {continue}
         let target=if fact_guard_sized(pt) {fact_project(@s v (-1) false T_INT)} else {v}
         if target =? 0 {continue}
+        if wanted >=? 0 {
+            # The selector and the argument are evaluated snapshots. A
+            # failure or an ignored result cannot validate the argument.
+            if result =? 0 or s.conditional.length >? 30 {continue}
+            let selector=fact_project(@s result (-3) false T_INT)
+            if selector =? 0 {continue}
+            if b.lo >? FACT_MIN {fact_implication(@s ['ne' 0 selector 1 (1 - wanted)] ['ge' 0 target 1 b.lo])}
+            if b.hi <? FACT_MAX {fact_implication(@s ['ne' 0 selector 1 (1 - wanted)] ['le' 0 target 1 b.hi])}
+            continue
+        }
         let old=fact_bound_ref(@s target)
         if old.wide {continue}
         fact_set_bound(@s target FactBound(max(old.lo b.lo) min(old.hi b.hi) old.nz or b.nz))
@@ -1914,6 +2013,16 @@ fact_summary_record_apply=(n:SummaryWord f:SummaryWord result:SummaryWord entry:
     let values=entry
     loop fs in summary.field_summaries {
         let fterm=RefTerm(path=[fs.name])
+        if tkind(fact_type(fact_call_field_type(rec_t fs.name))) =? 'array' {
+            if fs.upper >=? 0 and fs.upper <? entry.length and entry[fs.upper] >? 0 {
+                let count=fact_project(@s entry[fs.upper] fs.name false T_INT)
+                if count >? 0 {
+                    atoms.push(RefAtom('ge' RefTerm(path=[fs.name (-1)]) RefTerm(2 values.length)))
+                    values=[values... count]
+                }
+            }
+            continue
+        }
         if fact_type(fact_call_field_type(rec_t fs.name)) =? T_BOOL {
             atoms.push(RefAtom('eq' fterm RefTerm(1 fs.value.lo)))
             continue

@@ -40,7 +40,7 @@ from p"facts_forks.dewy" import (fact_call_arguments fact_fork_record fact_key_c
 from p"facts_index_writes.dewy" import (FACT_VALUE_ID_LIMIT fact_add_projection fact_add_value fact_bind fact_constant fact_mark_named fact_new fact_prune_nd_temps fact_set_bound fact_value_limit ft_back_only ft_begin ft_depth ft_is_active ft_rollback ft_set_back_only)
 from p"facts_joins.dewy" import (fact_hull fact_hull_type fact_join fact_join_into fact_join_length fact_join_nd_shape fact_join_ref)
 from p"facts_lengths.dewy" import (fact_difference fact_heap_length fact_length_max fact_shrunk_elements)
-from p"facts_library.dewy" import (fact_args_call fact_array_map_call fact_array_quantile_call fact_array_extremum fact_chosen fact_chosen_call fact_clamped fact_copy_length_call fact_count_call fact_count_length fact_element_hull fact_empty_array_call fact_endpoint fact_endpoint_call fact_entry_count_call fact_exact_sum_bound fact_exact_sum_call fact_field_args fact_gpu_buffer_call fact_gpu_buffer_check fact_gpu_index_call fact_gpu_index_check fact_heap_call fact_heap_type fact_integer_divmod_call fact_integer_gcd_call fact_length_through fact_library_call fact_nonempty_call fact_nonempty_check fact_prelude_call fact_same_length_call fact_set_made_call fact_set_push_call fact_some_elements)
+from p"facts_library.dewy" import (fact_args_call fact_string_join_call fact_byte_read_call fact_array_map_call fact_array_quantile_call fact_array_extremum fact_chosen fact_chosen_call fact_clamped fact_copy_length_call fact_count_call fact_count_length fact_element_hull fact_empty_array_call fact_endpoint fact_endpoint_call fact_entry_count_call fact_exact_sum_bound fact_exact_sum_call fact_field_args fact_gpu_buffer_call fact_gpu_buffer_check fact_gpu_index_call fact_gpu_index_check fact_heap_call fact_heap_type fact_integer_divmod_call fact_integer_gcd_call fact_length_through fact_library_call fact_nonempty_call fact_nonempty_check fact_prelude_call fact_same_length_call fact_set_made_call fact_set_push_call fact_some_elements)
 from p"integer_conversions.dewy" import (integer_constant)
 from p"fact_result_ranges.dewy" import (fact_result_range)
 from p"fact_pure_memo.dewy" import (fact_pure_call_key fact_pure_class fact_pure_constant fact_pure_exact_key fact_pure_scalar fact_pure_find fact_pure_join fact_pure_keep fact_pure_key fact_pure_table)
@@ -55,7 +55,7 @@ from p"refine_rare.dewy" import (ref_membership_fields)
 from p"facts_probes.dewy" import (fact_probe_divisor fact_probe_index fact_probe_record)
 from p"facts_projection_queries.dewy" import (fact_proj_neg_mask fact_projection_after fact_projection_find fact_projection_first)
 from p"facts_pushes.dewy" import fact_literal_trips
-from p"facts_pushes.dewy" import (fact_push_only fact_reload_body fact_reload_target fact_reload_join fact_push_receiver fact_counted_member fact_counted_member_exit fact_apply_unit_counters fact_text_shape fact_literal_collection_length fact_counted_lengths fact_counted_pushes fact_counted_sums fact_growing_lengths fact_growing_pushes fact_iterate fact_push_close fact_push_open fact_push_record fact_scaled_lengths fact_scaled_pushes fact_store_close fact_store_frames fact_store_open fact_store_record fact_sum_body fact_sum_units)
+from p"facts_pushes.dewy" import (fact_text_loops fact_push_only fact_reload_body fact_reload_target fact_reload_join fact_push_receiver fact_counted_member fact_counted_member_exit fact_apply_unit_counters fact_text_shape fact_literal_collection_length fact_counted_lengths fact_counted_pushes fact_counted_sums fact_growing_lengths fact_growing_pushes fact_iterate fact_push_close fact_push_open fact_push_record fact_scaled_lengths fact_scaled_pushes fact_store_close fact_store_frames fact_store_open fact_store_record fact_sum_body fact_sum_units)
 from p"facts_ranges.dewy" import (fact_floor_call fact_narrow_check fact_nonnegative fact_range fact_range_assumed fact_range_first fact_range_memberships fact_refinement_covers fact_step_check)
 from p"facts_routes.dewy" import (fact_after_call fact_component fact_default_value fact_read fact_receiver_route fact_replace fact_route fact_route_last fact_store_pattern fact_store_route)
 from p"facts_scanners.dewy" import (fact_scan_before fact_scan_result)
@@ -3919,17 +3919,12 @@ fc_euclidean_step=(step:CaptureWord a:CaptureWord b:CaptureWord):>bool=>$unsafe 
     let lhs=CaptureWord(nodes.ptr[step].a)
     let rhs=CaptureWord(nodes.ptr[step].b)
     if nodes.ptr[lhs].kind not=? 'tuple' or nkids(lhs) not=? 2 or fc_order_local(kid(lhs 0)) not=? a or fc_order_local(kid(lhs 1)) not=? b {return false}
-    # Unpacking an array lowers to a temporary, a length check and two
-    # indexed reads. Verify their order as well as the original literal.
-    if nodes.ptr[rhs].kind not=? 'block' or nkids(rhs) not=? 3 {return false}
+    # Exact literal unpacking needs no separate length check. Require
+    # precisely the temporary and the ordered pair of indexed reads.
+    if nodes.ptr[rhs].kind not=? 'block' or nkids(rhs) not=? 2 {return false}
     let decl=kid(rhs 0)
-    let guard=kid(rhs 1)
-    let last=kid(rhs 2)
-    if nodes.ptr[decl].kind not=? 'vardecl' or nodes.ptr[decl].sym <=? 0 or nodes.ptr[guard].kind not=? 'exprstmt' or nodes.ptr[last].kind not=? 'exprstmt' {return false}
-    let check=CaptureWord(nodes.ptr[guard].a)
-    # Once checked, the length obligation is an empty static assertion.
-    if nodes.ptr[check].kind not=? 'intrinsic' or node_aux2(nodes.ptr[check].op_ext) not=? int32(UNPACK_OBLIGATION) {return false}
-    if nodes.ptr[check].aux not=? int32(int64(IN.assert)) and (nodes.ptr[check].aux not=? int32(int64(IN.static_assert)) or nkids(check) not=? 0) {return false}
+    let last=kid(rhs 1)
+    if nodes.ptr[decl].kind not=? 'vardecl' or nodes.ptr[decl].sym <=? 0 or nodes.ptr[last].kind not=? 'exprstmt' {return false}
     let tuple=CaptureWord(nodes.ptr[last].a)
     if nodes.ptr[tuple].kind not=? 'tuple' or nkids(tuple) not=? 2 {return false}
     loop i in [0..2) {
@@ -3939,7 +3934,7 @@ fc_euclidean_step=(step:CaptureWord a:CaptureWord b:CaptureWord):>bool=>$unsafe 
         if nodes.ptr[index].kind not=? 'int_lit' or nodes.ptr[index].ival not=? i {return false}
     }
     let pair=CaptureWord(nodes.ptr[decl].b)
-    if nodes.ptr[pair].kind not=? 'array' or nkids(pair) not=? 2 or nodes.ptr[pair].b not=? 0 or fc_order_local(kid(pair 0)) not=? b {return false}
+    if nodes.ptr[pair].kind not=? 'array' or nodes.ptr[pair].aux not=? 0 or nkids(pair) not=? 2 or nodes.ptr[pair].b not=? 0 or fc_order_local(kid(pair 0)) not=? b {return false}
     let rem=kid(pair 1)
     nodes.ptr[rem].kind =? 'call' and fact_floor_call(rem) =? 2 and fc_order_local(kid(rem 0)) =? a and fc_order_local(kid(rem 1)) =? b
 }
@@ -4055,9 +4050,58 @@ fc_literal_members=(n:CaptureWord result:CaptureWord actual:CaptureWord @s:FactS
     if tid <=? 0 {return}
     loop i in [0..count) {fact_implication(@s ['eq' 0 tid 1 fc_text_literal(kid(a i))] ['eq' 0 result 1 1])}
 }
+# A text comprehension with a positive push count preserves nonemptiness
+# through join if each emission is the unchanged grapheme or contains
+# literal text with only builtin formatters. No addition of grapheme
+# lengths: adjacent outputs may merge. O(body) for this demanded shape.
+fc_text_emissions=(block:CaptureWord):>bool=>$unsafe {
+    if nodes.ptr[block].kind not=? 'block' or fact_text_shape(block)[2] <=? 0 {return false}
+    let cursor=fact_text_loops.get(kid(block 1))
+    if cursor =? none or cursor.first_item <=? 0 {return false}
+    let decl=kid(cursor.body cursor.first_item - 1)
+    if nodes.ptr[decl].kind not=? 'vardecl' {return false}
+    let step=CaptureWord(nodes.ptr[decl].b)
+    if step >? 0 and nodes.ptr[step].kind =? 'conv' {step=CaptureWord(nodes.ptr[step].a)}
+    if not fact_grapheme_steps.has(step) {return false}
+    let item=CaptureWord(nodes.ptr[decl].sym)
+    if item <=? 0 or CaptureWord(locals.ptr[item].flags) & (LF_CAPTURED | LF_ASSIGNED | LF_ADDR | LF_EXPOSED | LF_SHARED | LF_ALIAS | LF_BYREF) not=? 0 {return false}
+    let sites:array<int64>=[]
+    if not fact_push_only(cursor.body CaptureWord(nodes.ptr[kid(block 0)].sym) @sites) or sites.length =? 0 {return false}
+    loop site in sites {
+        let e=kid(site 1)
+        if nodes.ptr[e].kind =? 'ident' and nodes.ptr[e].aux =? 1 and nodes.ptr[e].sym =? item {continue}
+        if nodes.ptr[e].kind not=? 'str_lit' or nodes.ptr[e].aux not=? 1 {return false}
+        let nonempty=false
+        loop j in [0..nkids(e)) {
+            let part=kid(e j)
+            if nodes.ptr[part].kind =? 'str_lit' {
+                let id=node_sval(nodes.ptr[part].op_ext)
+                if id >=? 0 and name_of(CaptureWord(id)) not=? "" {nonempty=true}
+            } else if nodes.ptr[part].kind not=? 'pair' or not fact_builtin_formatter(part) {return false}
+        }
+        if not nonempty {return false}
+    }
+    true
+}
 fc_call_lib_post=(n:CaptureWord @s:FactState result:CaptureWord @entry:array<int64> contracted0:bool):>bool=>$unsafe {
     if n <? -999999 {return fc_call_lib_post(n @s result @entry contracted0)}
     let contracted=contracted0
+    if fact_summary_owner >? 0 and fact_call_facts_on and result >? 0 and entry.length =? 2 and entry[0] >? 0 and ntype(n) =? T_STR and fact_string_join_call(n) and fc_text_emissions(kid(n 0)) {
+        let count=fact_project(@s entry[0] (-1) false T_INT)
+        let length=fact_project(@s result (-1) false T_INT)
+        if count >? 0 and length >? 0 and s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(length FACT_NONEMPTY_IF false count))}
+        contracted=true
+    }
+    if result >? 0 and entry.length =? 3 and ntype(n) =? T_U64 and fact_byte_read_call(n) {
+        let size=fact_bound_ref(@s entry[2])
+        # uint64 intervals are biased by int64.min. Eight bytes need the
+        # full domain. Use the width as evaluated, never the current lvalue.
+        if not size.wide and size.lo =? size.hi and (size.lo =? 1 or size.lo =? 2 or size.lo =? 4) {
+            let mask:CaptureWord=if size.lo =? 1 {255} else if size.lo =? 2 {65535} else {4294967295}
+            fact_set_bound(@s result FactBound(FACT_MIN FACT_MIN + mask))
+            contracted=true
+        }
+    }
     if result >? 0 and entry.length =? 2 and ntype(n) =? T_BOOL {fc_literal_members(n result entry[1] @s)}
     if result not=? 0 and entry.length =? 2 and s.projections.length <? FACT_CAP and fact_integer_divmod_call(n) {
         let d=fact_bound(s entry[1])
@@ -4226,6 +4270,13 @@ fc_call_apply_summary=(n:CaptureWord f:CaptureWord result:CaptureWord @entry:arr
             if count >? 0 and not source.wide and source.lo >? 0 {slo0=max(slo0 1)}
         }
         fact_set_bound(@s length FactBound(slo0 shi0))
+        if fact_call_facts_on and tkind(rt) =? 'array' and telem(rt) =? T_MATH_INT and not summary.value.wide and (summary.value.lo >? FACT_MIN or summary.value.hi <? FACT_MAX) and s.projections.length <? FACT_CAP {
+            let element=fact_new(@s summary.value FactTerm(type=T_MATH_INT))
+            if element >? 0 {
+                fact_hull_owner=fact_owner
+                fact_add_projection(@s FactProjection(result FACT_ELEMENT_VALUE false element))
+            }
+        }
         if summary.same >=? 0 and summary.same <? entry.length {
             let at=fact_type(ntype(kid(n summary.same)))
             let other=if tkind(at) =? 'fixed' {fact_constant(@s fixed_len(at))} else if fact_scalar(at) {fact_clamped(@s entry[summary.same] n)} else {fact_project(@s entry[summary.same] (-1) false T_INT)}
@@ -4268,10 +4319,25 @@ fc_call_apply_summary=(n:CaptureWord f:CaptureWord result:CaptureWord @entry:arr
                 fact_difference(@s result hi_other summary.upper_cond_delta n)
             }
         }
-        fact_set_bound(@s result FactBound(rlo rhi b.nz or summary.value.nz or rlo >? 0 or rhi <? 0))
-        if summary.host and result not=? 0 {capture_terms[0][result].type=T_INT}
+        let other:CaptureWord=0
         if summary.upper >=? 0 and summary.upper <? entry.length {
-            let other=fact_summary_length(@s entry[summary.upper] summary.upper_field f summary.upper)
+            other=fact_summary_length(@s entry[summary.upper] summary.upper_field f summary.upper)
+            # A difference row alone cannot bound a later subtraction from
+            # a separately evaluated constant. Intersect the interval too.
+            let cap=fact_bound_ref(@s other)
+            if not cap.wide and cap.hi <? FACT_MAX and fact_add_fits(cap.hi summary.upper_delta) {
+                rhi=min(rhi CaptureWord(cap.hi) + CaptureWord(summary.upper_delta))
+            }
+        }
+        fact_set_bound(@s result FactBound(rlo rhi b.nz or summary.value.nz or rlo >? 0 or rhi <? 0))
+        if result >? 0 and rlo <? 0 and rhi >=? 0 and s.conditional.length <=? 30 {
+            let start=summary.found_start
+            let stop=summary.found_stop
+            if start >=? 0 and start <? entry.length and entry[start] >? 0 {fact_implication(@s ['ge' 0 result 1 0] ['le' 0 entry[start] 0 result])}
+            if stop >=? 0 and stop <? entry.length and entry[stop] >? 0 {fact_implication(@s ['ge' 0 result 1 0] ['lt' 0 result 0 entry[stop]])}
+        }
+        if summary.host and result not=? 0 {capture_terms[0][result].type=T_INT}
+        if other >? 0 {
             fact_difference(@s result other summary.upper_delta n)
             # (every return is that length plus the delta: `s.length - 1` after `s.length >=? 1`
             # knows what `s.items.length - 1` would; the length is the by-value entry snapshot)
@@ -4845,7 +4911,7 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         if not lib_sp and result >? 0 and nv =? 2 and ntype(n) =? T_STR and fact_speculating =? 0 and (fact_policy =? 'RequireStatic' or fact_query or fact_probe_on) {fc_reason_members(n f result @s)}
         let guarded=fact_call_facts_on and not contracted and not lib_sp and not fact_fn_in_lib(f) and fact_guard_callee(f)
         let sidx=if contracted {0} else {fact_summary_idx(f)}
-        if guarded {fact_guard_apply(n f entry values @s)}
+        if guarded and sidx >? 0 {fact_guard_apply(result f entry values @s)}
         if sidx >? 0 {
             let value=fc_call_summary_value(n f result @entry sidx @s)
             if value not=? result {return value}
@@ -4874,6 +4940,10 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
                 fact_implication(@s ['gt' 0 source 1 0] ['le' 0 length 0 source])
                 if fact_bound(s source).lo >? 0 {fact_difference(@s length source 0 n)}
             }
+        }
+        if fact_call_facts_on and not contracted and not lib_sp and fact_speculating =? 0 and result >? 0 and tkind(ntype(n)) =? 'tuple' and not fact_fn_in_lib(f) {
+            let idx=fact_result_range(f entry @s)
+            if idx >? 0 {fact_summary_tuple_apply(n f result ntype(n) fact_summary_pool[idx] @s)}
         }
         if not contracted and not lib_sp and fact_speculating =? 0 and result >? 0 and fact_scalar(ntype(n)) and is_int(fact_type(ntype(n))) and not fact_fn_in_lib(f) {
             if nv =? 1 and ntype(n) =? T_MATH_INT and tkind(ntype(kid(n 0))) =? 'struct_' {

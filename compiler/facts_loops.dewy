@@ -15,7 +15,7 @@ from p"expr.jo" import (CV IN)
 from p"checks_thin_expr.dewy" import (is_map_type)
 from p"facts.jo" import (FACT_CAP FACT_PREP_CONDITION FACT_PROJECTION_SCAN FACT_SELF_INDEX FactBinding FactDifference FactLoop FactPaths FactProjection FactState fact_byte_view_ids fact_cursor_shapes fact_dead_refinements fact_deferred fact_either_wanted fact_grown_roots fact_hull_owner fact_loop_exhausted fact_loops fact_member_shared fact_owner fact_pending_defers fact_policy fact_probe_on fact_query fact_returns_cache fact_speculating fact_summary_field fact_summary_owner fact_terms fact_validated fact_push_frames)
 from p"checker_state.dewy" import (fact_is_deferred_fast)
-from p"facts_guards.dewy" import (fact_call_retry_exact fact_call_retry_unproven fact_cursor_nobare fact_precond_armed fact_precond_branch_depth fact_precond_collecting fact_precond_exited fact_summary_iterating fact_try_aborted fact_try_active fact_try_allow_rt fact_try_dead_ref fact_try_epn_clean fact_try_exm_n fact_try_exm_old fact_try_exr_imprecise fact_try_exr_meta fact_try_exr_n fact_try_exr_old fact_try_proven fact_try_proven_old fact_try_saw_rassert fact_try_saw_unproven fact_try_sh_had fact_try_sh_n fact_try_sh_old fact_try_val_had fact_try_val_n fact_try_val_old)
+from p"facts_guards.dewy" import (fact_call_facts_on fact_call_retry_exact fact_call_retry_unproven fact_cursor_nobare fact_precond_armed fact_precond_branch_depth fact_precond_collecting fact_precond_exited fact_summary_iterating fact_try_aborted fact_try_active fact_try_allow_rt fact_try_dead_ref fact_try_epn_clean fact_try_exm_n fact_try_exm_old fact_try_exr_imprecise fact_try_exr_meta fact_try_exr_n fact_try_exr_old fact_try_proven fact_try_proven_old fact_try_saw_rassert fact_try_saw_unproven fact_try_sh_had fact_try_sh_n fact_try_sh_old fact_try_val_had fact_try_val_n fact_try_val_old)
 from p"facts_preconds.dewy" import (fact_precond_assume_collected fact_precond_collected)
 from p"facts_membership.dewy" import (mem_passing)
 from p"floats.jo" import (ff_conversions)
@@ -48,7 +48,7 @@ from p"facts_summaries.dewy" import (fact_summary_payload)
 from p"facts_text.dewy" import (fact_string_call)
 from p"refine_metadata.dewy" import (ref_interval ref_nested_formals representation_type)
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactTerm RefAtom)
-from p"types.jo" import (T_BOOL T_INT T_STR T_U8 T_U64 telem tkind types)
+from p"types.jo" import (T_BOOL T_INT T_MATH_INT T_STR T_U8 T_U64 telem tkind types)
 
 LoopWord:type=int64<overflow='wrap'>
 # a - b <= limit, from rows or from the two intervals.
@@ -522,6 +522,9 @@ fact_loop_header=(@entry:FactState @back:FactState @old:FactState at:LoopWord wi
     if lh_field_counters.length >? 0 and lh_counters.length + lh_field_counters.length <=? FACT_LOCKSTEP_CAP {
         fact_lh_field_lockstep(@entry @back)
     }
+    if changing_count >? 0 and fact_call_facts_on and fact_slice.loop_indexes.length >? 0 and nodes.ptr[at].kind =? 'while_' {
+        fact_slice_pairs(at @entry @back)
+    }
     if changing_count >? 1 and nodes.ptr[at].kind =? 'while_' {
         fact_guard_pairs(LoopWord(nodes.ptr[at].a) @entry @back 0)
         # Saving the previous position before advancing suggests a
@@ -913,13 +916,32 @@ fact_guard_pairs=(e:LoopWord @entry:FactState @back:FactState depth:LoopWord):>v
     let limit=if op =? 'lt' or op =? 'gt' {0} else {1}
     fact_loop_pair(a b limit e @entry @back)
 }
-fact_loop_pair=(a:LoopWord b:LoopWord limit:LoopWord e:LoopWord @entry:FactState @back:FactState):>void=>$unsafe {
+# A slice proposes start <= stop. Neither the read nor a later guard
+# proves it: require both entry and every backedge. At most 8 demands.
+fact_slice_pairs=(at:LoopWord @entry:FactState @back:FactState):>void=>$unsafe {
+    loop pos in [0..min(8 fact_slice.loop_indexes.length)) {
+        let m=fact_slice.loop_indexes[pos]
+        if nodes.ptr[m].pos <? nodes.ptr[at].pos or not fact_loop_slice_start(m) {continue}
+        let range=LoopWord(nodes.ptr[m].b)
+        let a=LoopWord(nodes.ptr[range].a)
+        let b=LoopWord(nodes.ptr[range].b)
+        loop a >? 0 and nodes.ptr[a].kind =? 'conv' {a=LoopWord(nodes.ptr[a].a)}
+        loop b >? 0 and nodes.ptr[b].kind =? 'conv' {b=LoopWord(nodes.ptr[b].a)}
+        if a <=? 0 or b <=? 0 or not fact_cursor_local(a) or not fact_cursor_local(b) {continue}
+        let ta=fact_type(ntype(a))
+        let tb=fact_type(ntype(b))
+        if is_int(ta) and is_int(tb) and ta not=? T_U64 and tb not=? T_U64 {fact_loop_pair(a b 0 m @entry @back true)}
+    }
+}
+fact_loop_pair=(a:LoopWord b:LoopWord limit:LoopWord e:LoopWord @entry:FactState @back:FactState slice:bool=false):>void=>$unsafe {
     let i=fact_binding_ref(@back fact_place(a))
     let j=fact_binding_ref(@back fact_place(b))
     let x=fact_binding_ref(@entry fact_place(a))
     let y=fact_binding_ref(@entry fact_place(b))
     if i <? 0 or j <? 0 or x <? 0 or y <? 0 or i =? j {return}
-    if not fact_loop_is_ch(back.bindings.ptr[i].value) or not fact_loop_is_ch(back.bindings.ptr[j].value) {return}
+    let left=fact_loop_is_ch(back.bindings.ptr[i].value)
+    let right=fact_loop_is_ch(back.bindings.ptr[j].value)
+    if not (if slice {left or right} else {left and right}) {return}
     if fact_entails(entry entry.bindings.ptr[x].value entry.bindings.ptr[y].value limit) and fact_entails(back back.bindings.ptr[i].value back.bindings.ptr[j].value limit) {lh_lockstep.push(FactDifference(i j limit e))}
 }
 # Common projection skeleton of changing loop aggregates. Leaves keep their
@@ -1412,8 +1434,15 @@ fact_may_return=(n:LoopWord):>bool=>$unsafe {
     fact_returns_cache[n]=yes
     yes
 }
+# An integer comprehension contributes its element interval even if no
+# return occurs inside the loop. Only visit a demanded accumulator's body.
+fact_summary_needs_elements=(n:LoopWord):>bool=>$unsafe {
+    if not fact_call_facts_on or fact_push_frames.length =? 0 or fact_push_frames[end].at not=? n or fact_push_frames[end].acc <=? 0 {return false}
+    let rt=fact_type(LoopWord(fns.ptr[fact_summary_owner].ret))
+    tkind(rt) =? 'array' and telem(rt) =? T_MATH_INT
+}
 fact_loop_body=(n:LoopWord @body:FactState checkpoint:LoopWord=0 subject:LoopWord=0 minimum:LoopWord=0):>FactLoop=>$unsafe {
-    if nodes.ptr[n].kind =? 'for_' and fact_summary_owner not=? 0 and not fact_summary_iterating and not fact_may_return(LoopWord(nodes.ptr[n].b)) and not (nodes.ptr[n].aux =? 0 and is_map_type(fact_type(LoopWord(fns.ptr[fact_summary_owner].ret)))) {return FactLoop()}
+    if nodes.ptr[n].kind =? 'for_' and fact_summary_owner not=? 0 and not fact_summary_iterating and not fact_summary_needs_elements(n) and not fact_may_return(LoopWord(nodes.ptr[n].b)) and not (nodes.ptr[n].aux =? 0 and is_map_type(fact_type(LoopWord(fns.ptr[fact_summary_owner].ret)))) {return FactLoop()}
     fact_loops.push(FactLoop(defers=fact_pending_defers checkpoint=checkpoint subject=subject minimum=minimum))
     fact_capture(LoopWord(nodes.ptr[n].b) @body);
     let edges=fact_loops.pop()

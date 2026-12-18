@@ -31,7 +31,7 @@ from p"facts_changes.dewy" import (fact_changes)
 from p"facts_elements.dewy" import (fact_found_payload fact_index_carried)
 from p"facts_joins.dewy" import (fact_join fact_join_into fact_join_ref fact_known_none)
 from p"facts_library.dewy" import (fact_clamped fact_clamped_offset)
-from p"facts_loops.dewy" import (fact_entails fact_loop_body fact_loop_bound_demands fact_loop_bound_entry fact_loop_bounds fact_loop_index_local fact_loop_prepare)
+from p"facts_loops.dewy" import (fact_entails fact_loop_body fact_loop_bound_demands fact_loop_bound_entry fact_loop_bounds fact_loop_index_local fact_loop_slice_start fact_loop_expr_local fact_loop_prepare)
 from p"facts_guards.dewy" import (fact_call_facts_on fact_precond_collecting fact_try_aborted fact_try_active fact_try_note_val)
 from p"facts_preconds.dewy" import (fact_precond_lift_range)
 from p"facts_maps.dewy" import (fact_arena_assume fact_arena_close fact_arena_has_live fact_arena_open fact_arena_round_reset fact_arena_verify_round fact_key_push_assume fact_key_push_close fact_key_push_open fact_key_push_round_reset fact_key_push_verify_while fact_map_range_close fact_map_val_close fact_map_val_open fact_map_val_round_reset)
@@ -642,7 +642,11 @@ fact_range_trailing=(n:RangeWord pre:FactState s:FactState lo:RangeWord hi:Range
     let il=RangeWord(nodes.ptr[n].sym)
     if il =? 0 or nodes.ptr[iterator].b =? 0 or has_flag(iterator NF_STEP) or fact_loop_exhausted or fact_summary_owner not=? 0 or not pre.live {return out}
     loop m in wanted {
-        if m in? held {continue}
+        # A slice also needs its start before its stop. The ordinary
+        # index demand can already hold against the array's length.
+        if m in? held or -m in? held {
+            if not fact_loop_slice_start(m) or fact_loop_expr_local(RangeWord(nodes.ptr[RangeWord(nodes.ptr[m].b)].b)) not=? il {continue}
+        }
         let x=fact_loop_index_local(m)
         if x <=? 0 or x =? il or out.contains(x) or not is_int(fact_type(RangeWord(locals.ptr[x].type))) {continue}
         let e=fact_binding(pre PlaceIdentity('local' RangeWord(locals.ptr[x].owner) x))
@@ -673,7 +677,9 @@ fact_range_trailing=(n:RangeWord pre:FactState s:FactState lo:RangeWord hi:Range
         let b=fact_binding(edges.back PlaceIdentity('local' RangeWord(locals.ptr[x].owner) x))
         if b >=? 0 and fact_entails(edges.back edges.back.bindings[b].value iv 1) {kept.push(x)}
     }
-    kept
+    # Every candidate was assumed together. A survivor may have used
+    # one that failed, so publish the set only when it is inductive.
+    if kept.length =? out.length {kept} else {[]}
 }
 fact_range=(n:RangeWord @s:FactState):>void=>$unsafe {
     let iterator=RangeWord(nodes.ptr[n].a)
@@ -802,7 +808,7 @@ fact_range_transfer=(n:RangeWord iterator:RangeWord lo:RangeWord hi:RangeWord @s
         fact_changes(n @s n)
     }
     if window >? 0 and not fact_range_window(n pre s lo hi window) {window=0}
-    let trailing=if wanted.length >? demands.length and need_pre {fact_range_trailing(n pre s lo hi wanted demands)} else {[]}
+    let trailing=if wanted.length >? 0 and need_pre {fact_range_trailing(n pre s lo hi wanted demands)} else {[]}
     unassumed=FactState(live=false)
     let reload=fact_reload_target(n)
     if reload[0] =? 0 {pre=FactState(live=false)}

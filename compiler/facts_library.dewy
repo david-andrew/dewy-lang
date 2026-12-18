@@ -125,6 +125,21 @@ fact_integer_divmod_call=(n:LibraryWord):>bool=>$unsafe {
     let d=LibraryWord(fns.ptr[LibraryWord(nodes.ptr[n].sym)].decl)
     path_eq_lib(files.ptr[pos_file(nodes.ptr[d].pos)].path lib_dir "/prelude/integers.dewy")
 }
+# Only the resolved unsigned readers in byte_order assemble exactly the
+# requested number of bytes. A same-named user method has no such contract.
+fact_byte_read_call=(n:LibraryWord):>bool=>$unsafe {
+    if not fact_library_call(n "get_be") and not fact_library_call(n "get_le") {return false}
+    let d=LibraryWord(fns.ptr[LibraryWord(nodes.ptr[n].sym)].decl)
+    path_eq_lib(files.ptr[pos_file(nodes.ptr[d].pos)].path lib_dir "/prelude/byte_order.dewy")
+}
+# Only the bundled array-first join copies every part unconditionally.
+fact_string_join_call=(n:LibraryWord):>bool=>$unsafe {
+    if not fact_library_call(n "join") or nkids(n) not=? 2 {return false}
+    let t=fact_type(ntype(kid(n 0)))
+    if tkind(t) not=? 'array' or telem(t) not=? T_STR {return false}
+    let d=LibraryWord(fns.ptr[LibraryWord(nodes.ptr[n].sym)].decl)
+    path_eq_lib(files.ptr[pos_file(nodes.ptr[d].pos)].path lib_dir "/core/str.jo")
+}
 fact_endpoint_call=(n:LibraryWord):>LibraryWord=>$unsafe {
     if nodes.ptr[n].kind not=? 'call' or nodes.ptr[n].aux not=? 0 or nodes.ptr[n].sym <=? 0 or nkids(n) not=? 1 {return 0}
     let d=LibraryWord(fns.ptr[LibraryWord(nodes.ptr[n].sym)].decl)

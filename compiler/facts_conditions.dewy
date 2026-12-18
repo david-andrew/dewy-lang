@@ -136,6 +136,9 @@ fact_cond_pure_no_var2=(n:ConditionWord sym0:ConditionWord fld0:ConditionWord sy
             return fact_cond_pure_no_var2(na sym0 fld0 sym1 allow_idx0 membership_owner @budget) and fact_cond_pure_no_var2(nb sym0 fld0 sym1 allow_idx0 membership_owner @budget)
         }
         <'index'> => {
+            # A grouped implication is replayed on the join, where the
+            # guard that made an index legal need no longer hold.
+            if sym1 =? -1 {return false}
             if nd[0].b =? 0 or nd[0].nlist >? 1 {return false}
             let na=ConditionWord(nd[0].a)
             let nb=ConditionWord(nd[0].b)
@@ -345,6 +348,13 @@ fact_cond_flatten=(n:ConditionWord op_is_and:bool membership_owner:bool @out:arr
         return true
     }
     let k=nodes.ptr[n].kind
+    # The flat fast path strips negations and captures one leaf. A
+    # negated group (including literal membership) needs its own split.
+    if k =? 'not_' {
+        let child=ConditionWord(nodes.ptr[n].a)
+        loop nodes.ptr[child].kind =? 'not_' {child=ConditionWord(nodes.ptr[child].a)}
+        if not fco_leaf_is_flat(child) {return false}
+    }
     if (op_is_and and k =? 'and_') or (not op_is_and and k =? 'or_') {
         return fact_cond_flatten(ConditionWord(nodes.ptr[n].a) op_is_and membership_owner @out) and fact_cond_flatten(ConditionWord(nodes.ptr[n].b) op_is_and membership_owner @out)
     }
@@ -1238,7 +1248,7 @@ fact_either_grouped_snap=(@s:FactState grouped:ConditionWord single:ConditionWor
             if nodes.ptr[b].kind =? 'ident' {let tmp=a; a=b; b=tmp}
             if nodes.ptr[a].kind not=? 'ident' or nodes.ptr[b].kind not=? 'str_lit' {return}
             if not fact_cond_pure_no_var(a 0 0 membership_owner @budget) or not fact_cond_pure_no_var(b 0 0 membership_owner @budget) {return}
-        } else if not fact_cond_pure_no_var(leaf 0 0 membership_owner @budget) {return}
+        } else if not fact_cond_pure_no_var2(leaf 0 0 -1 false membership_owner @budget) {return}
     }
     loop leaf in leaves {
         if not s.live or not fact_either_can_add(@s) {return}
@@ -1290,7 +1300,7 @@ fact_either_grouped=(@s:FactState grouped:ConditionWord single:ConditionWord @si
             if nodes.ptr[b].kind =? 'ident' {let tmp=a; a=b; b=tmp}
             if nodes.ptr[a].kind not=? 'ident' or nodes.ptr[b].kind not=? 'str_lit' {return}
             if not fact_cond_pure_no_var(a 0 0 membership_owner @budget) or not fact_cond_pure_no_var(b 0 0 membership_owner @budget) {return}
-        } else if not fact_cond_pure_no_var(leaf 0 0 membership_owner @budget) {return}
+        } else if not fact_cond_pure_no_var2(leaf 0 0 -1 false membership_owner @budget) {return}
     }
     loop leaf in leaves {
         if not s.live {return}

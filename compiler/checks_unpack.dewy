@@ -13,7 +13,7 @@ from p"checker_tokens.dewy" import (Tok)
 from p"expr.jo" import (IN last_checked)
 from p"set_type_queries.dewy" import (is_dewy_set_type)
 from p"call_style_lookup.dewy" import (fn_name_for)
-from p"checks_thin_expr.dewy" import (is_map_type)
+from p"checks_thin_expr.dewy" import (array_has_spread is_map_type)
 from p"checks_builders.dewy" import (bc_call bc_map_keys)
 from p"facts.jo" import (fact_requests)
 from p"refinement_types.dewy" import (FactRequest)
@@ -173,7 +173,11 @@ unpack_values=(e:UnpackWord t:UnpackWord bindings:array<int64> pos:UnpackWord @s
         input=last_checked
     }
     let source=capture_value(input input_type @statements)
-    if is_array and not is_fixed {
+    # A captured plain array literal has exactly one element per child.
+    # Decide only matching arities here, before a long body's projection
+    # budget can hide the length. Spreads and fills still need the check.
+    let known=is_array and not is_fixed and nodes.ptr[e].kind =? 'array' and nodes.ptr[e].aux =? 0 and nodes.ptr[e].b =? 0 and not array_has_spread(e) and (nodes.ptr[e].nlist =? count or r >=? 0 and nodes.ptr[e].nlist >=? count)
+    if is_array and not is_fixed and not known {
         # (an obligation: proven from what is known of the array, or checked where allowed)
         statements.push(unpack_length_check(mk_ident_local(UnpackWord(nodes.ptr[source].sym) pos) count r <? 0 pos "unpacking requires {exactly} {count} {elements}"))
     }

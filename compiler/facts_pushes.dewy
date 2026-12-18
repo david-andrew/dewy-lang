@@ -1518,6 +1518,20 @@ fact_carried_assigns=(n:PushWord):>array<int64>=>$unsafe {
         let k=nodes.ptr[e].kind
         if k =? 'assign' {
             let a=PushWord(nodes.ptr[e].a)
+            # A tuple store does not have a single assigned local. Index
+            # it separately under -n for the header solver, keeping the
+            # scalar-assignment list usable by the counted-step analyses.
+            if nodes.ptr[a].kind =? 'tuple' {
+                loop j in [0..nkids(a)) {
+                    let dst=kid(a j)
+                    if nodes.ptr[dst].kind not=? 'ident' or nodes.ptr[dst].aux not=? 1 {continue}
+                    let target=PushWord(nodes.ptr[dst].sym)
+                    if target >? 0 and locals.ptr[target].pos <? nodes.ptr[n].pos and is_int(fact_type(PushWord(locals.ptr[target].type))) {
+                        fact_carried_cache[-n]=[e]
+                        break
+                    }
+                }
+            }
             # (declared before the loop, so not in its body; the loop's own
             # element and hidden position are not carried)
             let l=PushWord(nodes.ptr[a].sym)
@@ -1547,8 +1561,12 @@ fact_carried_type=(t0:PushWord f:PushWord):>bool=>$unsafe {
 # assignment that no counted sum already bounds.
 fact_iterates=(n:PushWord sums:array<[int64 FactBound]>):>bool=>$unsafe {
     let remainder_locals=fact_slice.loop_remainder_locals
+    let indexed=fact_call_facts_on and fact_slice.index_demands.length >? 0
+    if not indexed and not fact_slice.carried and remainder_locals.length =? 0 {return false}
+    let assigns=fact_carried_assigns(n)
+    if indexed and fact_carried_cache.has(-n) {return true}
     if not fact_slice.carried and remainder_locals.length =? 0 {return false}
-    loop e in fact_carried_assigns(n) {
+    loop e in assigns {
         if fact_slice_flags(e) & (FACT_MEMBER | FACT_ACTIVE) =? FACT_MEMBER {continue}
         let l=PushWord(nodes.ptr[PushWord(nodes.ptr[e].a)].sym)
         # A remainder of this local is used as an index. This only requests the

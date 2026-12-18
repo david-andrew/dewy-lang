@@ -3,7 +3,7 @@ from p"expression_types.dewy" import (ntype)
 
 from p"effect_types.dewy" import (EffectAtom EffectEvent PlaceIdentity)
 from p"effects.jo" import (EffectEdge effect_callback_add effect_contracts effect_counters effect_exact_rep effect_footprints_only effect_for_marks effect_limit effect_moved_out effect_policy effect_tree_facts effect_seen effect_summaries effects_active)
-from p"effect_costs.dewy" import (effect_atomic_add effect_bounds effect_cleanup effect_const_i64 effect_failure effect_intrinsic_cost effect_loop_bound_mark effect_loop_bound_pop effect_loop_bound_push effect_loop_bound_reset effect_narrow_discharged effect_note_let_bound effect_plan_cost effect_refine_discharged)
+from p"effect_costs.dewy" import (effect_array_body effect_atomic_add effect_bounds effect_cleanup effect_const_i64 effect_failure effect_intrinsic_cost effect_loop_bound_mark effect_loop_bound_pop effect_loop_bound_push effect_loop_bound_reset effect_narrow_discharged effect_note_let_bound effect_plan_cost effect_refine_discharged)
 from p"dewy_reader_types.dewy" import (EffectKind)
 from p"expr.jo" import (IN)
 from p"checks_thin_expr.dewy" import (is_fn_type is_map_type)
@@ -13,7 +13,7 @@ from p"checker_compound_values.dewy" import (compound_op)
 from p"checks_thin.dewy" import (readonly_global)
 from p"ast.jo" import (NF_ALIASDECL NF_EXCL_FIRST NF_GENERIC NF_GLOBAL NF_INBOUNDS NF_INCLUSIVE NF_MUT NF_SPREAD NF_STEP NF_STMT NF_U64 RANGE_EXHAUSTION has_flag kid kid2 lists nkids nkids2 nodes)
 from p"type_layout.dewy" import (TF_BOXED)
-from p"types.jo" import (T_MATH_INT T_NEVER T_STR T_VOID fields is_int is_vec prune struct_targ structs telem tkind type_eq types)
+from p"types.jo" import (T_BOOL T_MATH_INT T_NEVER T_STR T_VOID fields is_int is_vec prune struct_targ structs telem tkind type_eq types)
 from p"type_ops.dewy" import (is_managed layout zonk)
 from p"checked_eval.dewy" import (cx_token_values)
 from p"lower.jo" import (VC_VOID)
@@ -49,7 +49,7 @@ from p"effect_owners.dewy" import (effect_owner_init)
 from p"isolation_ops.dewy" import (iso_child_p isolation_children isolation_effect isolation_intrinsic)
 from p"type_constructors.dewy" import (tb_generators_seen)
 from p"checker_generators.dewy" import (GenFusePlan gen_fuse_plan)
-from p"util.jo" import (files intern pos_file)
+from p"util.jo" import (files intern name_of pos_file)
 from p"facts_membership.dewy" import (mem_contains_candidates)
 # Demanded body and place scanning; shared state has one owner in effects.jo.
 EffectScanWord:type=int64<overflow='wrap'>
@@ -1429,6 +1429,24 @@ es_slow_call=(f:EffectScanWord n:EffectScanWord):>int64=>$unsafe {
         if floor_op <=? 2 {effect_failure(f n);}
         return 1
     }
+    # array.any/all over scalar values only read the array and invoke the
+    # predicate. Preserve the edge to a concrete, capture-free predicate
+    # even inside a helper: its writes must reach the helper's callers.
+    if callee_in_lib and effect_footprints_only and nkids(n) =? 2 and ntype(n) =? T_BOOL and effect_array_body(call_sym) {
+        let name=name_of(EffectScanWord(nodes.ptr[fns.ptr[call_sym].decl].name))
+        let t=prune(ntype(kid(n 0)))
+        let e=kid(n 1)
+        loop nodes.ptr[e].kind =? 'conv' {e=EffectScanWord(nodes.ptr[e].a)}
+        if (name =? "any" or name =? "all") and tkind(t) =? 'array' and effect_scalar(telem(t)) and nodes.ptr[e].kind =? 'lambda' and not has_flag(e NF_GENERIC) {
+            let cb=EffectScanWord(nodes.ptr[e].sym)
+            if cb >? 0 and cb <? effect_limit and fns.ptr[cb].caps.length =? 0 and fns.ptr[cb].params.length =? 1 {
+                effect_scan_node(f kid(n 0));
+                effect_scan_node(f kid(n 1));
+                effect_summaries.ptr[f].edges.push(EffectEdge[cb e [PlaceIdentity['local' 0 0]]]);
+                return 1
+            }
+        }
+    }
     if callee_in_lib and effect_footprints_only and fact_nd_reads_only(n) and effect_value(ntype(kid(n 0))) {
         loop j in [0..nkids(n)) {effect_scan_node(f kid(n j));}
         return 1
@@ -1927,6 +1945,12 @@ es_slow_intrinsic=(f:EffectScanWord n:EffectScanWord):>int64=>$unsafe {
     if effect_footprints_only and (aux as IN) =? IN.take_slot and nkids(n) =? 2 {
         effect_access(f kid(n 0) true);
         effect_scan_node(f kid(n 1));
+        return 1
+    }
+    # The UTF-8 byte view shares the string by value. It writes nothing,
+    # but its operand still runs and contributes its entire footprint.
+    if effect_footprints_only and (aux as IN) =? IN.to_bytes and nkids(n) =? 1 and prune(ntype(kid(n 0))) =? T_STR {
+        effect_scan_node(f kid(n 0));
         return 1
     }
     let cost=effect_intrinsic_cost(aux as IN)
