@@ -43,7 +43,7 @@ from p"source_queries.dewy" import (line_col)
 from p"util.jo" import (intern err_notes errors_only files name_of pos_file pos_in_lib)
 from p"witness.dewy" import (wit_skip_users)
 from p"witness_nodes.dewy" import (wit_text)
-from p"witness_ops.dewy" import (wit_fail)
+from p"witness_ops.dewy" import (wit_evaluates_call wit_fail)
 
 PrecondWord:type=int64<overflow='wrap'>
 const PC_IMMUT_MASK=LF_ASSIGNED | LF_ADDR | LF_EXPOSED | LF_SHARED | LF_MUTPARAM | LF_ALIAS | LF_BYREF
@@ -942,6 +942,36 @@ pc_callee_name=(callee:PrecondWord):>string=>$unsafe {
     "helper"
 }
 
+# A lifted atom as this call's caller would check it: the callee's parameters
+# become the arguments written at n (`0 <? values.length` is `xs.length >? 0`).
+# Only arguments that read without a call; "" otherwise. O(atom), on an error only.
+pc_call_term_text=(n:PrecondWord t:RefTerm):>string=>$unsafe {
+    let base=if t.kind =? 1 {"{t.value}"} else if t.kind =? 2 and t.value >=? 0 and t.value <? nkids(n) {
+        let arg=kid(n t.value)
+        if wit_evaluates_call(arg) {""} else {wit_text(arg)}
+    } else {""}
+    if base =? "" {return ""}
+    let text=base
+    loop step in t.path {
+        if step =? -1 {text="{text}.length"}
+        else if step >? 0 {text="{text}.{name_of(step)}"}
+        else {return ""}
+    }
+    pc_offset_label(text t.offset)
+}
+pc_call_atom_text=(n:PrecondWord atom:RefAtom):>string=>{
+    if atom.op =? 'kw_in' {return ""}
+    let a=pc_call_term_text(n atom.a)
+    let b=pc_call_term_text(n atom.b)
+    if a =? "" or b =? "" {return ""}
+    # (a literal reads last, as a guard is written: `xs.length >? 0`)
+    if atom.a.kind =? 1 and atom.b.kind not=? 1 {
+        if atom.op =? 'lt' {return "{b} >? {a}"}
+        if atom.op =? 'le' {return "{b} >=? {a}"}
+    }
+    "{a} {pc_op_text(atom.op)} {b}"
+}
+
 fact_precond_check_call=(n:PrecondWord callee:PrecondWord @s:FactState values:array<int64>):>void=>$unsafe {
     let pc=fact_preconds.get(callee)
     if pc =? none {return}
@@ -990,7 +1020,12 @@ fact_precond_check_call=(n:PrecondWord callee:PrecondWord @s:FactState values:ar
             let spos=if pa.site >? 0 {nodes.ptr[pa.site].pos} else {nodes.ptr[PrecondWord(fns.ptr[callee].decl)].pos}
             let line=line_col(spos)[0]
             err_notes.push([spos "note: `{cname}` requires `{pa.text}` on line {line}"])
-            err_notes.push([(-1) "help: establish `{pa.text}` before calling `{cname}`, or add a checked contract on `{cname}`"])
+            let here=pc_call_atom_text(n pa.atom)
+            if here not=? "" {
+                err_notes.push([(-1) "help: check `{here}` before calling `{cname}` (`if {here} …`), or add a checked contract on `{cname}`"])
+            } else {
+                err_notes.push([(-1) "help: establish `{pa.text}` before calling `{cname}`, or add a checked contract on `{cname}`"])
+            }
             wit_fail(nodes.ptr[n].pos "cannot prove precondition `{pa.text}` for call to `{cname}`")
             return
         }
