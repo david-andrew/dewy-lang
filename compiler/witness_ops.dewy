@@ -237,7 +237,7 @@ wit_can_stop=(n:WitWord):>bool=>$unsafe {
 # parameter's contract (`formal`, `n >? 0`).
 # Inside an erased proof, evidence comes only from its preconditions, guards
 # and other proofs.
-wit_help=(relation:string runtime:bool=true contract:WitWord=0 before:string="" formal:string=""):>void=>$unsafe {
+wit_help=(relation:string runtime:bool=true contract:WitWord=0 before:string="" formal:string="" at_node:WitWord=0):>void=>$unsafe {
     let decided=wit_decided(relation)
     if decided =? 1 {return}
     if decided =? 2 {
@@ -268,6 +268,12 @@ wit_help=(relation:string runtime:bool=true contract:WitWord=0 before:string="" 
         return
     }
     let call=if noted {wit_call_text(after 0)} else {""}
+    # (a declared contract on the `@` argument of this very call: checked as the call returns,
+    # so a check written after the call comes too late)
+    if call not=? "" and contract >? 0 and at_node >? 0 and wit_written_within(nodes.ptr[after].pos call nodes.ptr[at_node].pos) {
+        wit_recheck_help(after at_node contract relation call)
+        return
+    }
     # (plainly: the check to write, where it goes, then a check at run time)
     let it=if relation =? "" and contract >? 0 {"the declared contract"} else {"it"}
     let at=if before not=? "" {" before `{before}`"} else if call not=? "" {" again after `{call}`"} else {" first"}
@@ -284,6 +290,52 @@ wit_help=(relation:string runtime:bool=true contract:WitWord=0 before:string="" 
         else {err_notes.push([(-1) "help: or stop the program when it fails, with `$runtime_assert`"])}
     }
     else {err_notes.push([(-1) "help: check {it}{at}{check}: it cannot be checked at run time here"])}
+}
+# Whether pos lies in the call written at call_pos as text. O(1).
+wit_written_within=(call_pos:WitWord text:string pos:WitWord):>bool=>{
+    pos_file(pos) =? pos_file(call_pos) and pos_off(pos) >=? pos_off(call_pos) and pos_off(pos) <? pos_off(call_pos) + (text as array<uint8>).length
+}
+# The repairs for a declared contract on call's `@` argument (at), checked as the call returns:
+# the callee's parameter keeps the contract, a named callee ends with a check of it, or the
+# caller declares the array without it and checks where it is used. Error path only; O(the
+# declaration's text).
+wit_recheck_help=(call:WitWord at:WitWord contract:WitWord relation:string text:string):>void=>$unsafe {
+    let named=nodes.ptr[call].aux =? 0 and nodes.ptr[call].sym >? 0
+    let callee=if nodes.ptr[call].aux =? 1 {wit_text(WitWord(nodes.ptr[call].a))} else if named and fns.ptr[WitWord(nodes.ptr[call].sym)].decl not=? 0 {shown_fn_name(name_of(WitWord(nodes.ptr[WitWord(fns.ptr[WitWord(nodes.ptr[call].sym)].decl)].name)))} else {""}
+    let who=if callee =? "" {"the callee"} else {"`{callee}`"}
+    let declared=wit_declared_type_text(contract)
+    let same=if declared =? "" {"the same contract"} else {"the same contract, `{declared}`"}
+    let arg0=wit_text(at)
+    let arg=if starts_with(arg0 "@") {__str_slice(arg0 1 (arg0 as array<uint8>).length)} else {arg0}
+    let shown=if arg =? "" {"the array"} else {"`{arg}`"}
+    let check=if relation not=? "" {"`if {relation}`"} else {"a check"}
+    err_notes.push([(-1) "help: the declared contract is checked as `{text}` returns, so a check after the call comes too late"])
+    err_notes.push([(-1) "help: give {who}'s parameter {same}, so the call must keep it"])
+    if named {err_notes.push([(-1) "help: or end {who} with a `$runtime_assert` of it on its parameter, which the call then keeps"])}
+    err_notes.push([(-1) "help: or declare {shown} without the contract and check {check} where it is read"])
+}
+# The text of the declared type written at pos, `array<int64 length >? 0>`, or "" (unbalanced,
+# or past 200 bytes). O(its length).
+wit_declared_type_text=(pos:WitWord):>string=>$unsafe {
+    let f=pos_file(pos)
+    if f <? 0 or f >=? files.length {return ""}
+    let src=files[f].src
+    let bytes=src as array<uint8>
+    let start=pos_off(pos)
+    let i=start
+    let stop=min(bytes.length start + 200)
+    let depth=0
+    loop i <? stop {
+        let c=bytes[i]
+        if c =? b'<' {depth += 1}
+        else if c =? b'>' and i >? 0 and bytes[i - 1] not=? b'=' and not (i + 1 <? stop and (bytes[i + 1] =? b'?' or bytes[i + 1] =? b'=')) {
+            depth -= 1
+            if depth =? 0 {return __str_slice(src start i + 1)}
+        }
+        else if depth =? 0 and not (c >=? b'a' and c <=? b'z' or c >=? b'A' and c <=? b'Z' or c >=? b'0' and c <=? b'9' or c =? b'_') {return ""}
+        i += 1
+    }
+    ""
 }
 wit_op=(op:Tok):>string=>{
     if op =? 'lt' {return "<?"}
@@ -1199,7 +1251,7 @@ wit_unknown=(n:WitWord b:FactBound what:string contract:WitWord=0 relation:strin
         let shader=fact_owner >? 0 and exact_shader_owners.has(fact_owner)
         let no_panics=wit_forbids_panics(fact_owner)
         if guard not=? "" {
-            wit_help(guard runtime contract)
+            wit_help(guard runtime contract at_node=n)
         } else if b.reason =? 'unsupported' {
             let bw=b.witness
             let is_shift_pow=bw >? 0 and nodes.ptr[bw].kind =? 'binary' and (node_op(nodes.ptr[bw].op_ext) =? int32(67) or node_op(nodes.ptr[bw].op_ext) =? int32(79))
@@ -1243,12 +1295,12 @@ wit_unknown=(n:WitWord b:FactBound what:string contract:WitWord=0 relation:strin
                     else {err_notes.push([(-1) "help: or use `$runtime_checks` in this block to check it at run time"])}
                 }
             } else {
-                wit_help(relation runtime contract)
+                wit_help(relation runtime contract at_node=n)
                 let at=err_notes.length
                 if at >? 0 and starts_with(err_notes[at - 1][1] "help: or stop the program") {at -= 1}
                 err_notes.insert([(-1) "help: or move part of this function into a helper so the checker can follow it"] at)
             }
-        } else if repair =? "" {wit_help(relation runtime contract)} else {err_notes.push([(-1) "help: {repair}"])}
+        } else if repair =? "" {wit_help(relation runtime contract at_node=n)} else {err_notes.push([(-1) "help: {repair}"])}
         # (another ordinary repair goes before stopping the program or runtime checks)
         if also not=? "" {
             let at=err_notes.length
