@@ -37,8 +37,8 @@ def compiler_modules(directory=ROOT / 'compiler'):
 @lru_cache(maxsize=4)
 def _template(sources):
     modules = dict(sources)
-    # The generic leaf driver imports type modules before main, changing the
-    # cycle's initializer order. Bind existing host records after all module
+    # The generic leaf driver imports type modules before main's other imports,
+    # changing the cycle's initializer order. Bind existing host records after all module
     # initializers have run, just before entering the compiler pipeline.
     rebind = []
     for name, text in list(modules.items()):
@@ -50,8 +50,13 @@ def _template(sources):
             modules[name] += '\n' + function + ' = ():\n' + ''.join(
                 '    ' + call + '\n' for call in bindings)
             rebind.append((name, function))
-    modules['main.jo'] = ''.join(f'use "{name}"\n' for name, _ in rebind
-                                 if name != 'main.jo') + modules['main.jo']
+    # (after main.jo's hash_key.dewy import, its first: the dictionary key is pinned before any
+    # other file's start-up fills a dictionary)
+    pin, _, rest = modules['main.jo'].partition('\n')
+    if 'hash_key.dewy' not in pin:
+        pin, rest = '', modules['main.jo']
+    modules['main.jo'] = pin + '\n' * bool(pin) + ''.join(f'use "{name}"\n' for name, _ in rebind
+                                             if name != 'main.jo') + rest
     modules['main.jo'] = modules['main.jo'].replace('main = ():',
         'lower_test_cli = ():\n' + ''.join('    ' + function + '()\n'
                                            for _, function in rebind), 1)
