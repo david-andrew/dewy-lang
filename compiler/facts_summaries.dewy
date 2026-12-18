@@ -233,6 +233,13 @@ fact_tuple_slot_term=(@s:FactState r:SummaryWord tup_t:SummaryWord kind:SummaryW
     if kind =? 2 {return fact_nd_dim(@s sv et fact_constant(@s axis))}
     0
 }
+# A relation's term: a result slot's, or (kind 3, only inside the callee's own
+# summary walk) parameter `slot`'s entry length or value. O(1).
+fact_tuple_rel_term=(@s:FactState r:SummaryWord tup_t:SummaryWord kind:SummaryWord slot:SummaryWord axis:SummaryWord):>SummaryWord=>{
+    if kind not=? 3 {return fact_tuple_slot_term(@s r tup_t kind slot axis)}
+    if slot <? 0 or slot >=? fact_summary_entry.length {return 0}
+    fact_summary_entry[slot]
+}
 fact_summary_is_int_entry=(f:SummaryWord i:SummaryWord):>bool=>$unsafe {
     if i <? 0 or i >=? fns.ptr[f].params.length {return false}
     let pt=fact_type(SummaryWord(locals.ptr[fns.ptr[f].params[i]].type))
@@ -1059,6 +1066,23 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
                     }
                 }
             }
+            # A slot below a parameter's entry length or value (`(r size) = decode(b)`
+            # then `b[size..]`): kind 3 names the parameter. The entries exist only
+            # for a demanded tuple summary; O(slots x parameters) queries here, and
+            # later returns recheck only the relations kept.
+            loop i in [SummaryWord(0)..nt) {
+                if terms_k[i] =? 2 {continue}
+                loop pi in [SummaryWord(0)..SummaryWord(fact_summary_entry.length)) {
+                    if tuple_rels.length >=? 256 {break}
+                    let ev=fact_summary_entry[pi]
+                    if ev =? 0 or not fact_summary_is_int_entry(fact_summary_owner pi) {continue}
+                    let d:SummaryWord=if fact_entails(s terms_v[i] ev (-1)) {-1} else if fact_entails(s terms_v[i] ev 0) {0} else {1}
+                    if d >? 0 {continue}
+                    tuple_rels.push(terms_k[i]); tuple_rels.push(terms_s[i]); tuple_rels.push(terms_ax[i])
+                    tuple_rels.push(3); tuple_rels.push(pi); tuple_rels.push(0)
+                    tuple_rels.push(1); tuple_rels.push(d)
+                }
+            }
         } else {
             let ri:SummaryWord=0
             loop ri + 7 <? fact_summary_acc.tuple_rels.length {
@@ -1071,8 +1095,8 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
                 let rel=fact_summary_acc.tuple_rels[ri + 6]
                 let d=fact_summary_acc.tuple_rels[ri + 7]
                 ri += 8
-                let va=fact_tuple_slot_term(@s r tup_t ka sa axa)
-                let vb=fact_tuple_slot_term(@s r tup_t kb sb axb)
+                let va=fact_tuple_rel_term(@s r tup_t ka sa axa)
+                let vb=fact_tuple_rel_term(@s r tup_t kb sb axb)
                 if va =? 0 or vb =? 0 {continue}
                 let keep=if rel =? 0 {fact_entails(s va vb d) and fact_entails(s vb va (-d))} else {fact_entails(s va vb d)}
                 if keep {
@@ -1504,7 +1528,7 @@ fact_summary_idx=(f:SummaryWord places:bool=false field:SummaryWord=0 inputs:arr
         fact_bind(@state PlaceIdentity('global' 0 g) v)
         fact_summary_entry.push(fact_project(@state v (-1) false T_INT))
     }
-    else if places or sized or fact_scalar(t) and is_int(t) or rec_t not=? 0 {
+    else if places or sized or fact_scalar(t) and is_int(t) or rec_t not=? 0 or tup_ret {
         let marker:SummaryWord=0
         loop i in [0..fns.ptr[f].params.length) {
             let l=fns.ptr[f].params[i]
@@ -1524,7 +1548,7 @@ fact_summary_idx=(f:SummaryWord places:bool=false field:SummaryWord=0 inputs:arr
             else if sized and fact_scalar(pt) and is_int(pt) and pt not=? T_U64 {
                 v=fact_clamped(@state fact_read(@state mk_ident_local(l locals.ptr[l].pos)))
             }
-            else if (fact_scalar(t) and is_int(t) or call_facts and rec_t not=? 0) and fact_scalar(pt) and is_int(pt) and (pt not=? T_U64 or t =? T_U64) {
+            else if (fact_scalar(t) and is_int(t) or call_facts and (rec_t not=? 0 or tup_ret)) and fact_scalar(pt) and is_int(pt) and (pt not=? T_U64 or t =? T_U64) {
                 v=fact_read(@state mk_ident_local(l locals.ptr[l].pos))
             }
             else if call_facts and places and SummaryWord(locals.ptr[l].flags) & LF_MUTPARAM =? 0 and fact_map_builtin_key(representation_type(SummaryWord(locals.ptr[l].type))) {
@@ -2111,7 +2135,7 @@ fact_summary_record_apply=(n:SummaryWord f:SummaryWord result:SummaryWord entry:
 }
 # Apply returned positional tuple slot facts and cross-element relations.
 # For optional/union-wrapped tuples, applies directly to the (-4) payload value.
-fact_summary_tuple_apply=(n:SummaryWord f:SummaryWord result:SummaryWord ret_t:SummaryWord summary:FactSummary @s:FactState):>void=>$unsafe {
+fact_summary_tuple_apply=(n:SummaryWord f:SummaryWord result:SummaryWord ret_t:SummaryWord @entry:array<int64> summary:FactSummary @s:FactState):>void=>$unsafe {
     let tup_info=fact_summary_tuple_type(ret_t)
     let tup_t=tup_info[0]
     if tup_t =? 0 or result =? 0 or not s.live {return}
@@ -2160,7 +2184,8 @@ fact_summary_tuple_apply=(n:SummaryWord f:SummaryWord result:SummaryWord ret_t:S
         let d=summary.tuple_rels[ri + 7]
         ri += 8
         let va=fact_tuple_slot_term(@s base tup_t ka sa axa)
-        let vb=fact_tuple_slot_term(@s base tup_t kb sb axb)
+        # (kind 3: this call's argument for that parameter, its entry snapshot)
+        let vb=if kb =? 3 {if sb <? entry.length and sb <? fns.ptr[f].params.length {fact_summary_length(@s entry[sb] 0 f sb)} else {0}} else {fact_tuple_slot_term(@s base tup_t kb sb axb)}
         if va =? 0 or vb =? 0 {continue}
         if rel =? 0 {
             fact_difference(@s va vb d n)
