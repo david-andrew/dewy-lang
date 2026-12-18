@@ -2014,7 +2014,7 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
     }
     ft_set_back_only(prev_back_only);
     if settled and not fact_loop_exhausted {
-        let off_ls:array<[PlaceIdentity PlaceIdentity int64]>=if outer >? 0 {fact_while_offset_lockstep_find(n @entry @header @edges)} else {[]}
+        let off_ls:array<FactLoopExit>=if outer >? 0 {fact_while_offset_lockstep_find(n @entry @header @edges)} else {[]}
         # A settled round's header equals the one it ran with, so its
         # backedge is what a run with the settled header gives: narrow from
         # it rather than walking the body again. When widening changed nothing,
@@ -2101,12 +2101,59 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
     if arenas {fact_arena_close(n @s true)}
 }
 
+FactLoopExit:type=[
+    first:PlaceIdentity
+    second:PlaceIdentity
+    offset:int64=0
+    odd:bool=false
+    max_count:int64=0
+]
+
+# A positive mathematical integer loses at least one bit per right
+# shift. Propose a driver only on the proof retry of a simple guard.
+# Its actual update and any zero-based counters are checked together
+# by the capped lockstep walk, with no additional body traversal.
+fact_shift_driver=(n:LoopWord):>LoopWord=>$unsafe {
+    if not fact_call_facts_on {return 0}
+    let c=LoopWord(nodes.ptr[n].a)
+    if nodes.ptr[c].kind not=? 'binary' or nodes.ptr[c].aux not=? 0 or node_op(nodes.ptr[c].op_ext) not=? 73 {return 0}
+    let left=LoopWord(nodes.ptr[c].a)
+    let right=LoopWord(nodes.ptr[c].b)
+    if nodes.ptr[right].kind not=? 'int_lit' or nodes.ptr[right].ival not=? 0 or not fact_cursor_local(left) or ntype(left) not=? T_MATH_INT and ntype(left) not=? T_INT {return 0}
+    LoopWord(nodes.ptr[left].sym)
+}
+
+# For an index demand after a two-at-a-time scan, remember that
+# j starts at one and is tested against a local array's length. The
+# normal loop walk still has to prove the step on every back edge.
+# O(1) indexed lookups at an already demanded loop exit.
+const FACT_ODD_CEIL:int64=-88
+fact_odd_cursor=(n:LoopWord @entry:FactState @header:FactState @out:array<[PlaceIdentity int64 int64 int64]>):>void=>$unsafe {
+    let cond=LoopWord(nodes.ptr[n].a)
+    if nodes.ptr[cond].kind not=? 'binary' or nodes.ptr[cond].aux not=? 0 or node_op(nodes.ptr[cond].op_ext) not=? 71 {return}
+    let left=LoopWord(nodes.ptr[cond].a)
+    let right=LoopWord(nodes.ptr[cond].b)
+    if not fact_cursor_local(left) or ntype(left) not=? T_MATH_INT and ntype(left) not=? T_INT {return}
+    if nodes.ptr[right].kind =? 'conv' and nodes.ptr[right].aux =? int32(int64(CV.int_)) {right=LoopWord(nodes.ptr[right].a)}
+    if nodes.ptr[right].kind not=? 'intrinsic' or nodes.ptr[right].aux not=? int32(int64(IN.len)) or nkids(right) not=? 1 {return}
+    let src=kid(right 0)
+    if not fact_cursor_local(src) or tkind(fact_type(ntype(src))) not=? 'array' {return}
+    let j=LoopWord(nodes.ptr[left].sym)
+    let place=PlaceIdentity('local' LoopWord(locals.ptr[j].owner) j)
+    let ei=fact_binding_ref(@entry place)
+    let hi=fact_binding_ref(@header place)
+    if ei <? 0 or hi <? 0 {return}
+    let b=fact_bound_ref(@entry entry.bindings[ei].value)
+    if not b.wide and b.lo =? 1 and b.hi =? 1 {out.push([place LoopWord(nodes.ptr[src].sym) header.bindings[hi].value 3])}
+}
+
 # Pre-collect changing signed integer locals with either a constant-0 start
 # (kind=1) or a non-constant non-wide start (kind=2). Returns empty unless both
 # kinds exist, avoiding any FactState copy or work on ordinary loops.
 fact_while_offset_lockstep_cands=(n:LoopWord @entry:FactState @header:FactState):>array<[PlaceIdentity int64 int64 int64]>=>$unsafe {
     let out:array<[PlaceIdentity int64 int64 int64]>=[]
-    if fact_slice.index_demands.length =? 0 or not entry.live or not header.live {return out}
+    let driver=fact_shift_driver(n)
+    if fact_slice.index_demands.length =? 0 and driver =? 0 or not entry.live or not header.live {return out}
     let hlen:LoopWord=header.bindings.length
     if hlen <? 2 {return out}
     let elen:LoopWord=entry.bindings.length
@@ -2143,12 +2190,25 @@ fact_while_offset_lockstep_cands=(n:LoopWord @entry:FactState @header:FactState)
             break
         }
     }
+    if driver >? 0 and has_zero {
+        let p=PlaceIdentity('local' LoopWord(locals.ptr[driver].owner) driver)
+        let ei=fact_binding_ref(@entry p)
+        let hi=fact_binding_ref(@header p)
+        if ei >=? 0 and hi >=? 0 {
+            let b=fact_bound_ref(@entry entry.bindings[ei].value)
+            if not b.wide and b.hi >? 0 and b.hi <? FACT_MAX {
+                out.push([p b.hi header.bindings[hi].value 4])
+                has_sym=true
+            }
+        }
+    }
     if not has_zero or not has_sym {out.clear()}
     # (what the condition writes is not what the head held as the loop ends)
     loop c in out {
         let l=LoopWord(c[0].declaration)
         if LoopWord(locals.ptr[l].flags) & (LF_CAPTURED | LF_SHARED) not=? 0 or fact_condition_writes(LoopWord(nodes.ptr[n].a) l) {return []}
     }
+    fact_odd_cursor(n @entry @header @out)
     out
 }
 # Whether evaluating condition e may write local l: `i += 1` in a block of it, or `f(@i)`. O(e).
@@ -2175,14 +2235,15 @@ let ols_evals:array<int64>=[]
 let ols_steps:array<int64>=[]
 let ols_ex_steps:array<int64>=[]
 
-fact_while_offset_lockstep_check=(cands:array<[PlaceIdentity int64 int64 int64]> @edges:FactLoop):>array<[PlaceIdentity PlaceIdentity int64]>=>$unsafe {
-    let out:array<[PlaceIdentity PlaceIdentity int64]>=[]
-    if cands.length <? 2 or not edges.back.live {return out}
+fact_while_offset_lockstep_check=(cands:array<[PlaceIdentity int64 int64 int64]> @edges:FactLoop):>array<FactLoopExit>=>$unsafe {
+    let out:array<FactLoopExit>=[]
+    if cands.length =? 0 or not edges.back.live {return out}
     ols_places.clear()
     ols_evals.clear()
     ols_steps.clear()
     ols_ex_steps.clear()
     let kinds:array<int64>=[]
+    let shifts:LoopWord=0
     let ftp=fact_terms.ptr
     loop c in cands {
         let place=c[0]
@@ -2192,6 +2253,16 @@ fact_while_offset_lockstep_check=(cands:array<[PlaceIdentity int64 int64 int64]>
         if bi <? 0 {continue}
         let bv=edges.back.bindings.ptr[bi].value
         let tm=ftp[bv]
+        if c[3] =? 4 {
+            if edges.exits.live or hv <=? 0 or tm.a not=? hv or tm.b <=? 0 or tm.origin <=? 0 {continue}
+            let op=nodes.ptr[tm.origin]
+            if op.kind not=? 'binary' or op.aux not=? 0 or node_op(op.op_ext) not=? 68 {continue}
+            let count=fact_bound_ref(@edges.back tm.b)
+            if count.wide or count.lo not=? 1 or count.hi not=? 1 {continue}
+            # At most 63 iterations for a finite signed upper endpoint.
+            loop ev >? 0 {ev=ev >> 1; shifts += 1}
+            continue
+        }
         if tm.op not=? 'plus' and tm.op not=? 'minus' or tm.a =? 0 or tm.b =? 0 {continue}
         let step_v:LoopWord=0
         if tm.a =? hv {step_v=tm.b}
@@ -2200,6 +2271,17 @@ fact_while_offset_lockstep_check=(cands:array<[PlaceIdentity int64 int64 int64]>
         let sb=fact_bound_ref(@edges.back step_v)
         if sb.wide or sb.lo not=? sb.hi or sb.lo =? 0 or sb.lo =? FACT_MIN {continue}
         let step:LoopWord=if tm.op =? 'plus' {sb.lo} else {-LoopWord(sb.lo)}
+        if c[3] =? 3 {
+            # An odd j remains odd. Its new value is at most one past
+            # the *current* length only if the old j is still below it.
+            if step not=? 2 or edges.exits.live or hv <=? 0 or fact_slot_ref(@edges.back hv) <? 0 {continue}
+            let src=PlaceIdentity('local' LoopWord(locals.ptr[ev].owner) ev)
+            let si=fact_binding_ref(@edges.back src)
+            if si <? 0 {continue}
+            let li=fact_projection_find_ref(@edges.back edges.back.bindings[si].value (-1) false)
+            if li >=? 0 and fact_entails(edges.back hv edges.back.projections[li].value (-1)) {out.push(FactLoopExit(place src odd=true))}
+            continue
+        }
         let ex_step:LoopWord=0
         if edges.exits.live {
             let xi=fact_binding_ref(@edges.exits place)
@@ -2215,31 +2297,59 @@ fact_while_offset_lockstep_check=(cands:array<[PlaceIdentity int64 int64 int64]>
         ols_ex_steps.push(ex_step)
         kinds.push(c[3])
     }
+    if shifts >? 0 {
+        loop i in [0..ols_places.length) {
+            if kinds[i] not=? 1 or ols_steps[i] not=? 1 {continue}
+            let p=ols_places[i]
+            let t=LoopWord(locals.ptr[p.declaration].type)
+            if t =? T_MATH_INT or t =? T_INT {out.push(FactLoopExit(p p max_count=shifts))}
+        }
+    }
     if ols_places.length <? 2 {return out}
     loop i in [0..ols_places.length) {
         if kinds[i] not=? 2 {continue}
         loop j in [0..ols_places.length) {
             if kinds[j] not=? 1 or out.length >=? 4 {continue}
             if ols_steps[i] not=? ols_steps[j] or ols_ex_steps[i] not=? ols_ex_steps[j] {continue}
-            out.push([ols_places[i] ols_places[j] ols_evals[i]])
+            out.push(FactLoopExit(ols_places[i] ols_places[j] ols_evals[i]))
         }
     }
     out
 }
 
-fact_while_offset_lockstep_find=(n:LoopWord @entry:FactState @header:FactState @edges:FactLoop):>array<[PlaceIdentity PlaceIdentity int64]>=>$unsafe {
+fact_while_offset_lockstep_find=(n:LoopWord @entry:FactState @header:FactState @edges:FactLoop):>array<FactLoopExit>=>$unsafe {
     let cands=fact_while_offset_lockstep_cands(n @entry @header)
     if cands.length =? 0 {return []}
     fact_while_offset_lockstep_check(cands @edges)
 }
 
-fact_while_offset_lockstep_apply=(n:LoopWord @s:FactState pairs:array<[PlaceIdentity PlaceIdentity int64]>):>void=>$unsafe {
+fact_while_offset_lockstep_apply=(n:LoopWord @s:FactState pairs:array<FactLoopExit>):>void=>$unsafe {
     if not s.live {return}
     loop pair in pairs {
-        let ev=pair[2]
+        let ev=pair.offset
+        if pair.max_count >? 0 {
+            let ci=fact_binding_ref(@s pair.first)
+            if ci >=? 0 {
+                let counter=s.bindings[ci].value
+                if counter >? 0 {fact_set_bound(@s counter FactBound(0 pair.max_count))}
+            }
+            continue
+        }
+        if pair.odd {
+            let ci=fact_binding_ref(@s pair.first)
+            let ai=fact_binding_ref(@s pair.second)
+            if ci >=? 0 and ai >=? 0 and s.projections.length <? FACT_CAP {
+                let cursor=s.bindings[ci].value
+                let len=fact_project(@s s.bindings[ai].value (-1) false T_INT)
+                if cursor >? 0 and len >? 0 and s.projections.length <? FACT_CAP and fact_projection_find(s len FACT_ODD_CEIL false) <? 0 {
+                    fact_add_projection(@s FactProjection(len FACT_ODD_CEIL false cursor))
+                }
+            }
+            continue
+        }
         if fact_slot_ref(@s ev) <? 0 {continue}
-        let ii=fact_binding_ref(@s pair[0])
-        let ji=fact_binding_ref(@s pair[1])
+        let ii=fact_binding_ref(@s pair.first)
+        let ji=fact_binding_ref(@s pair.second)
         if ii <? 0 or ji <? 0 {continue}
         let si=s.bindings.ptr[ii].value
         let sj=s.bindings.ptr[ji].value
