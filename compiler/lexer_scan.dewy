@@ -954,6 +954,12 @@ lx_number_step=(i:LexScanWord cnt:LexScanWord):>LexScanWord=>$unsafe {
     lx_i
 }
 
+# After punctuation, consume one common separator before returning to the
+# shared token loop. More spaces and line breaks still go through that loop.
+lx_after_punct=(p:ptr<uint8> i:LexScanWord lim:LexScanWord):>LexScanWord=>$unsafe {
+    if i <? lim and p[i] =? 32 {i + 1} else {i}
+}
+
 # Tight register-resident scan loop: 6 live locals (p, i, chunk, sl, cls, at)
 # fit in the 6 callee-saved registers; outer loop bounds each chunk by
 # remaining token slots so the inner loop skips lx_slots_guard checks;
@@ -1071,7 +1077,7 @@ lex_scan_loop=(p:ptr<uint8> i0:LexScanWord lim0:LexScanWord cls:ptr<uint8> at:Le
                 sl32[5]=int32<overflow='wrap'>(n)
                 sl[3]=0
                 sl=sl + 4
-                i += n
+                i=lx_after_punct(p (i + n) lim)
                 continue
             }
             <'b'> => {
@@ -1165,7 +1171,7 @@ lex_scan_loop=(p:ptr<uint8> i0:LexScanWord lim0:LexScanWord cls:ptr<uint8> at:Le
                 sl32[5]=1
                 sl[3]=0
                 sl=sl + 4
-                i += 1
+                i=lx_after_punct(p (i + 1) lim)
                 continue
             }
             <'f'> => {
@@ -1363,7 +1369,7 @@ lex_scan_loop=(p:ptr<uint8> i0:LexScanWord lim0:LexScanWord cls:ptr<uint8> at:Le
                     sl32[5]=1
                     sl[3]=0
                     sl=sl + 4
-                    i += 1
+                    i=lx_after_punct(p (i + 1) lim)
                     continue
                 }
                 if c2 =? 61 and c0 not=? 63 {
@@ -1374,7 +1380,7 @@ lex_scan_loop=(p:ptr<uint8> i0:LexScanWord lim0:LexScanWord cls:ptr<uint8> at:Le
                     sl32[5]=2
                     sl[3]=0
                     sl=sl + 4
-                    i += 2
+                    i=lx_after_punct(p (i + 2) lim)
                     continue
                 }
                 if c0 =? 45 and c2 =? 62 {
@@ -1385,7 +1391,7 @@ lex_scan_loop=(p:ptr<uint8> i0:LexScanWord lim0:LexScanWord cls:ptr<uint8> at:Le
                     sl32[5]=2
                     sl[3]=0
                     sl=sl + 4
-                    i += 2
+                    i=lx_after_punct(p (i + 2) lim)
                     continue
                 }
                 lx_count=((sl as LexScanWord) - (lx_slots as LexScanWord)) >> 5
