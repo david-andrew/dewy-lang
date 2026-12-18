@@ -1,0 +1,61 @@
+doc"""An ordered map as a binary search tree (Go's container ports, Rust's
+BTreeMap shape): insert updates an equal key, lookup finds it, and an in-order
+walk lists the keys sorted. Written with `<?` on an Ordered key; the three-way
+form is in the `#3` comments."""
+
+Node:type = <K V>[key:K value:V left:int64 right:int64]
+
+TreeMap:type = <K V>[            # `<K of Ordered V>` under D81
+    nodes:array<Node<K V>> = []
+    root:int64 = -1
+
+    put = (k:K v:V):>void => {
+        $runtime_checks     # node links index nodes (a cross-structure invariant, not this design)
+        if root <? 0 { root = nodes.length; nodes.push(Node[key=k value=v left=-1 right=-1]); return }
+        let at = root
+        loop true {
+            let n = nodes[at]
+            if k <? n.key {                       #3 match compare(k n.key) { -1 => …  1 => …  0 => … }
+                if n.left <? 0 { nodes[at].left = nodes.length; nodes.push(Node[key=k value=v left=-1 right=-1]); return }
+                at = n.left
+            } else if n.key <? k {
+                if n.right <? 0 { nodes[at].right = nodes.length; nodes.push(Node[key=k value=v left=-1 right=-1]); return }
+                at = n.right
+            } else {
+                nodes[at].value = v
+                return
+            }
+        }
+    }
+
+    get = (k:K):>V? => {
+        $runtime_checks
+        let at = root
+        loop at >=? 0 {
+            let n = nodes[at]
+            if k <? n.key { at = n.left } else if n.key <? k { at = n.right } else { return n.value }
+        }
+        none
+    }
+
+    keys = ():>array<K> => {
+        $runtime_checks
+        let out:array<K> = []
+        let stack:array<int64> = []
+        let at = root
+        loop at >=? 0 or stack.length >? 0 {
+            loop at >=? 0 { stack.push(at); at = nodes[at].left }
+            let i = stack.pop()
+            out.push(nodes[i].key)
+            at = nodes[i].right
+        }
+        out
+    }
+]
+
+main = ():>void => {
+    let m:TreeMap<string int> = []
+    loop w in "the quick brown fox jumps over the lazy dog the end".split { m.put(w (m.get(w) ?? 0) + 1) }
+    printl(m.keys)
+    printl"the: {m.get("the") ?? 0}, cat: {m.get("cat") ?? 0}"
+}

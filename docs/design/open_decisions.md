@@ -62,6 +62,7 @@
   - D69 Q1, Q2: a `csv` module: `csv.read<Sale>(p)`, `csv.dicts`, `csv.rows`, streaming twins, `csv.to_text`, `csv.write`.
   - D71 Q3, Q4: mixing `|` with word `xor` unparenthesized is an error (xor keeps its precedence); `\xHH` in byte literals `b"…"`.
 - **(c) Names only:**
+  - D87 Q1: `xs.last_index_of(x)`, the last position of a value, beside `index_of`;
   - D86 Q1: `div(a b kind='trunc')`, the quotient beside `mod(a b kind='trunc')`, and the same `kind=` on `a.divmod(b)`;
   - D84 Q1–Q3: `text.is_ascii`, `x.bit_length`, `x.quoted`;
   - D85 Q1, Q2: `m.group("name")` for a named group; `s.match_at(re pos)` for a match that starts at `pos`;
@@ -2877,6 +2878,26 @@ A sweep porting Go and Rust programs needed C's, Go's and Rust's integer `/`, wh
 - **Unblocks:** C, Go and Rust integer `/` in ports, exactly and with bounds the prover keeps.
 
 Dogfooded: 5 programs (Go's `FormatInt`, a C fixed-point tax, Rust's division table, Go's `±HH:MM` offsets, C text centring), 24 of 25 marks at 5; the 4 is `divmod`'s existing record result (`[quotient as h remainder as m]`), outside this question. Cold read and programs: [proposals/library-surface/domainsweep12-r1.md](proposals/library-surface/domainsweep12-r1.md).
+
+### D87. The last position of a value: `xs.last_index_of(x)`
+
+```dewy
+let slash = path.last_index_of(b'/') ?? -1          # Go's path.Split: everything turns on the last '/'
+let nl = buffer.last_index_of(b'\n') ?? continue    # complete lines up to the last newline
+let kept = [loop i in 0.. and s in xs if xs.last_index_of(s) =? i s]   # keep each value's last occurrence
+```
+
+A sweep porting Go and Rust programs needed the last position of a value in an array (Go's `LastIndexByte`, Rust's `rposition`) and wrote the same 8-line search from the end five times. `xs.index_of(x)` gives the first position.
+
+#### Q1 (c). `last_index_of`
+
+`xs.last_index_of(x)` gives the last position of `x`, or `Missing`, as `index_of` does. It follows D38: snake_case under Q1, and under Q2 the partner `index_of` has in JavaScript, Java, Kotlin, C# and Swift, whichever name D10 Q7 gives text's `rfind`.
+
+- **Rec:** yes. **Tested cold** (three readers, `[5 3 5 9]` and 5): `last_index_of` read as 2 by all three (5, 4, 5); `index_of(x from_end=true)` (4, 4, 3) and `rindex_of` (4, 3, 3) also read correctly, though one reader wondered whether either counts from the end. Dropped: `find_last` (all three unsure between the index and the element; `find` on arrays already gives an element, so arrays shouldn't copy text's name), and `last_index` and `index_of_last` (read as the final index, 3).
+- **Taken without asking:** the result is below `xs.length`, as `index_of`'s is, and when both searches of one array for one value succeed, `index_of <=? last_index_of`.
+- **Unblocks:** path splitting, suffix scans and buffered line reading without a helper.
+
+Dogfooded: 5 programs (Go's `path.Split`/`Base`/`Ext`, an undo log, keep-last deduplication, a sensor log, buffered lines), 25 of 25 marks at 5. Cold read and programs: [proposals/library-surface/domainsweep13-r1.md](proposals/library-surface/domainsweep13-r1.md).
 
 ---
 

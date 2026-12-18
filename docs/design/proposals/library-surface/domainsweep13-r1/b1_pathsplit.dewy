@@ -1,0 +1,45 @@
+doc"""Go's path.Split, Base and Ext on a path's bytes: everything turns on the
+last `/` or the last `.`."""
+
+# today: a hand-written search from the end   #P
+#T last_index_of = (xs:array<uint8> x:uint8):>int64 | Missing => {
+#T     let i = xs.length
+#T     loop i >? 0 {
+#T         i -= 1
+#T         if xs[i] =? x { return i }
+#T     }
+#T     Missing
+#T }
+
+split = (path:array<uint8>):>[array<uint8> array<uint8>] => {
+    let slash = path.last_index_of(b'/') ?? -1                                  #P
+    #T let slash = last_index_of(path b'/') ?? -1
+    [path[..slash + 1) path[slash + 1..]]
+}
+
+base = (path:array<uint8>):>array<uint8> => {
+    if path.length =? 0 { return b"." }
+    let p = path
+    loop p.length >? 1 and p[p.length - 1] =? b'/' { p = p[..p.length - 1) }
+    let slash = p.last_index_of(b'/')                                           #P
+    #T let slash = last_index_of(p b'/')
+    if slash isnt? Missing and slash + 1 <? p.length { p[slash + 1..] } else { p }
+}
+
+ext = (path:array<uint8>):>array<uint8> => {
+    let dot = path.last_index_of(b'.') ?? return []                             #P
+    #T let dot = last_index_of(path b'.') ?? return []
+    let slash = path.last_index_of(b'/') ?? -1                                  #P
+    #T let slash = last_index_of(path b'/') ?? -1
+    if dot >? slash { path[dot..] } else { [] }
+}
+
+show = (b:array<uint8>):>string => "'{b as string ?? "?"}'"
+
+main = ():>void => {
+    loop p in ["static/myfile.css" "myfile.css" "/a/b/" "" "a/b.c/d" "x.tar.gz"] {
+        let b = p as array<uint8>
+        let [dir file] = split(b)
+        printl"'{p}': split {show(dir)} {show(file)}, base {show(base(b))}, ext {show(ext(b))}"
+    }
+}
