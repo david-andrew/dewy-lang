@@ -1,0 +1,160 @@
+$runtime_checks
+# Values of a constant table. An element read from a module array that nothing writes after
+# its declaration, whose literal holds only integer constants, is one of the table's distinct
+# values: `x = first[p[0]]` is one of first's nine sizes. A bitwise operation with a constant,
+# `x and 7` or `x >> 4`, then ranges over those values that lie in x's interval as this path
+# narrowed it (`if x >=? 0xF0 return` leaves the values below 0xF0), not over the whole
+# interval. Only an obligation's slice reads such a table, so only demanded reads pay:
+# O(elements) once per table, then O(distinct values <= 16) per tagged operation.
+from p"ast.jo" import (NF_SPREAD has_flag kid nkids nodes)
+from p"checker_tokens.dewy" import (Tok)
+from p"check.jo" import (globals)
+from p"checks_thin.dewy" import (readonly_global)
+from p"checks_thin_expr.dewy" import (oversized_literal)
+from p"expr.jo" import (CV)
+from p"expression_types.dewy" import (ntype)
+from p"facts.jo" import (FACT_CAP FactProjection FactState)
+from p"facts_guards.dewy" import (fact_init_available fact_init_precedes fact_init_ready)
+from p"facts_index_writes.dewy" import (fact_add_projection fact_constant fact_set_bound)
+from p"facts_projection_queries.dewy" import (fact_projection_find)
+from p"facts_value_queries.dewy" import (fact_bound)
+from p"facts_values.dewy" import (fact_domain fact_place fact_type)
+from p"refinement_types.dewy" import (FactBound)
+from p"string_domains.dewy" import (domain_leaf)
+from p"types.jo" import (T_U64 is_int telem tkind)
+
+TableWord:type=int64<overflow='wrap'>
+const FACT_TABLE_VALUES:int64=-90
+const FACT_TABLE_DISTINCT:int64=16
+const FACT_TABLE_ELEMENTS:int64=4096
+
+# Each global's distinct values, ascending; empty when it is no such table.
+let fact_table_cache:dict<int64 array<int64>>=dict<int64 array<int64>>()
+
+fact_tables_reset=():>void=>{
+    if fact_table_cache.length >? 0 {fact_table_cache=dict<int64 array<int64>>()}
+}
+
+# (a literal element's integer value: a literal, or a constant naming one that nothing writes
+# and that holds its literal when the table's declaration runs; [found value])
+fact_table_element=(e0:TableWord table:TableWord):>[bool int64]=>$unsafe {
+    let e=e0
+    # (an in-range literal converted to the element type keeps its value: checked below)
+    loop e not=? 0 and nodes.ptr[e].kind =? 'conv' and nodes.ptr[e].aux not=? int32(int64(CV.refinement)) {e=TableWord(nodes.ptr[e].a)}
+    if e =? 0 {return [false 0]}
+    if nodes.ptr[e].kind =? 'ident' and nodes.ptr[e].aux not=? int32(1) {
+        let p=fact_place(e)
+        if p.root not=? 'global' or p.declaration <=? 0 {return [false 0]}
+        let g=p.declaration
+        if globals.ptr[g].fn_written or globals.ptr[g].init_written or globals.ptr[g].exposed {return [false 0]}
+        let d=TableWord(globals.ptr[g].decl)
+        if d =? 0 or nodes.ptr[d].kind not=? 'vardecl' {return [false 0]}
+        if not readonly_global(g) and not fact_init_precedes(d TableWord(globals.ptr[table].decl)) {return [false 0]}
+        e=domain_leaf(TableWord(nodes.ptr[d].b))
+    }
+    if e =? 0 or nodes.ptr[e].kind not=? 'int_lit' or oversized_literal(e) {return [false 0]}
+    [true nodes.ptr[e].ival]
+}
+
+# The distinct values of global g's literal, or []: a module array nothing writes after its
+# declaration, of a word-sized integer element, every element a nonnegative constant within
+# the element type. O(elements) once.
+fact_table_values=(g:TableWord):>array<int64>=>$unsafe {
+    let known=fact_table_cache.get(g)
+    if known not=? none {return known ?? []}
+    # (a constant element's initialization order is known only once the facts pass has it)
+    if not fact_init_ready {return []}
+    fact_table_cache[g]=[]
+    if g <=? 0 or g >=? globals.length or globals.ptr[g].fn_written or globals.ptr[g].init_written or globals.ptr[g].exposed {return []}
+    let t=fact_type(TableWord(globals.ptr[g].type))
+    if tkind(t) not=? 'array' and tkind(t) not=? 'fixed' {return []}
+    let et=fact_type(telem(t))
+    if not is_int(et) or et =? T_U64 {return []}
+    let domain=fact_domain(et)
+    if domain.wide {return []}
+    let d=TableWord(globals.ptr[g].decl)
+    if d =? 0 or nodes.ptr[d].kind not=? 'vardecl' {return []}
+    let init=TableWord(nodes.ptr[d].b)
+    loop init not=? 0 and nodes.ptr[init].kind =? 'conv' and (nodes.ptr[init].aux =? int32(int64(CV.fixed2arr)) or nodes.ptr[init].aux =? int32(int64(CV.refinement))) {init=TableWord(nodes.ptr[init].a)}
+    if init =? 0 or nodes.ptr[init].kind not=? 'array' or nodes.ptr[init].b not=? 0 or nodes.ptr[init].aux not=? 0 {return []}
+    let count=nkids(init)
+    if count =? 0 or count >? FACT_TABLE_ELEMENTS {return []}
+    let values:array<int64>=[]
+    loop i in [TableWord(0)..count) {
+        let e=kid(init i)
+        if has_flag(e NF_SPREAD) {return []}
+        let [found v]=fact_table_element(e g)
+        if not found or v <? 0 or v <? domain.lo or v >? domain.hi {return []}
+        # (insertion into the short sorted list)
+        let at:TableWord=0
+        loop at <? values.length and values[at] <? v {at += 1}
+        if at <? values.length and values[at] =? v {continue}
+        if values.length >=? FACT_TABLE_DISTINCT {return []}
+        values.insert(v at)
+    }
+    fact_table_cache[g]=values
+    values
+}
+
+# Tag the element value read from table `base` (an index's base expression). The table's
+# storage holds its literal only once its declaration has run. O(1) after the first read.
+fact_table_read=(@s:FactState base:TableWord element:TableWord):>void=>$unsafe {
+    if element <=? 0 or base =? 0 or nodes.ptr[base].kind not=? 'ident' or nodes.ptr[base].aux =? int32(1) or s.projections.length >=? FACT_CAP {return}
+    let p=fact_place(base)
+    if p.root not=? 'global' or p.declaration <=? 0 {return}
+    let g=p.declaration
+    if not readonly_global(g) and not fact_init_available(g) {return}
+    let values=fact_table_values(g)
+    if values.length =? 0 or fact_projection_find(s element FACT_TABLE_VALUES false) >=? 0 {return}
+    let b=fact_bound(s element)
+    let lo=values[0]
+    let hi=values[values.length - 1]
+    if not b.wide {
+        lo=max(lo b.lo)
+        hi=min(hi b.hi)
+    }
+    if lo >? hi {return}
+    fact_set_bound(@s element FactBound(lo hi lo >? 0))
+    fact_add_projection(@s FactProjection(element FACT_TABLE_VALUES false fact_constant(@s g)))
+}
+
+# (op applied to a table value v and the constant c, or [false 0] outside the modeled ops)
+fact_table_apply=(op:Tok v:int64 c:int64):>[bool int64]=>{
+    if op =? 'amp' {return [true v and c]}
+    if op =? 'pipe' {return [true v or c]}
+    if op =? 'caret' {return [true v xor c]}
+    if op =? 'shr' and c >=? 0 and c <=? 62 {return [true v >> c]}
+    [false 0]
+}
+
+# Narrow `r = a op b` for a tagged table value a and a constant b: the hull of op over the
+# table's values within a's interval here. O(distinct values).
+fact_table_bitwise=(@s:FactState op:Tok a:TableWord b:TableWord r:TableWord):>void=>$unsafe {
+    if a <=? 0 or b <=? 0 or r <=? 0 {return}
+    let tag=fact_projection_find(s a FACT_TABLE_VALUES false)
+    if tag <? 0 {return}
+    let gb=fact_bound(s s.projections[tag].value)
+    if gb.wide or gb.lo not=? gb.hi {return}
+    let values=fact_table_values(gb.lo)
+    if values.length =? 0 {return}
+    let x=fact_bound(s a)
+    let y=fact_bound(s b)
+    if y.wide or y.lo not=? y.hi {return}
+    let lo=int64.max
+    let hi=int64.min
+    loop v in values {
+        if not x.wide and (v <? x.lo or v >? x.hi) {continue}
+        let [ok w]=fact_table_apply(op v y.lo)
+        if not ok {return}
+        lo=min(lo w)
+        hi=max(hi w)
+    }
+    if lo >? hi {return}
+    let old=fact_bound(s r)
+    if not old.wide {
+        lo=max(lo old.lo)
+        hi=min(hi old.hi)
+        if lo >? hi {return}
+    }
+    fact_set_bound(@s r FactBound(lo hi lo >? 0 or hi <? 0 or (not old.wide and old.nz)))
+}
