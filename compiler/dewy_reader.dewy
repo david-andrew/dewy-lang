@@ -11587,6 +11587,35 @@ rd_dc_bare_literal=(@reader_ctx:ParserContext @reader_nodes:array<Node> pos:int6
     p
 }
 
+# Whether the cursor is at `b` with a quoted token right after it, as `b'x'` starts. O(1).
+rd_dc_byte_start=(@reader_ctx:ParserContext):>bool=>$unsafe {
+    let literal:DewyLexeme=reader_ctx.tokens[reader_ctx.at]
+    let quote:DewyLexeme=reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 1)]
+    ((((literal.kind =? 'identifier') and (literal.symbol =? 'none')) and (rd_dc_word(@reader_ctx int64<overflow='wrap'>(literal.name)) =? DC_B)) and (quote.kind =? 'quoted')) and (not quote.space)
+}
+
+# The byte pattern `b'x'` at the cursor (rd_dc_byte_start holds): its `plit`, the cursor past it;
+# 0 when the quote holds no single byte. O(1).
+rd_dc_byte_pattern=(@reader_ctx:ParserContext @reader_nodes:array<Node> pos:int64):>int64=>$unsafe {
+    let quote:DewyLexeme=reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 1)]
+    if ((reader_ctx.source as array<uint8>)[quote.start] not=? b'\'') {
+        return 0
+    }
+    let problem:LiteralProblem=LiteralProblem[message="" at=0 unsupported=false]
+    let text:array<uint8>=[]
+    rd_dc_byte_text(@problem @text reader_ctx.source (int64<overflow='wrap'>(quote.start) + 1) (int64<overflow='wrap'>(quote.stop) - 1))
+    if ((problem.message as array<uint8>).length >? 0) {
+        return rd_dc_hint(@reader_ctx rd_mkpos(reader_ctx.file problem.at) problem.message)
+    }
+    if (text.length not=? 1) {
+        return rd_dc_hint(@reader_ctx rd_mkpos(reader_ctx.file quote.start) "`b'...'` is one byte, and this holds {text.length} (`b\"...\"` is an array of bytes)")
+    }
+    reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 2)
+    let p:int64=node_mk(@reader_nodes 'plit' pos)
+    reader_nodes[p].a = int32<overflow='wrap'>(rd_bc_int(@reader_nodes int64<overflow='wrap'>(text[0]) pos))
+    p
+}
+
 # A name binds (`_` nothing), `name:T` tests a type, `<literal>` a value (dw_pattern).
 rd_dc_pattern=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$unsafe {
     let token:DewyLexeme=reader_ctx.tokens[reader_ctx.at]
@@ -11601,26 +11630,11 @@ rd_dc_pattern=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$uns
         reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
         let literal:DewyLexeme=reader_ctx.tokens[reader_ctx.at]
         # `<b'x'>`: a byte (dw_byte_char)
-        let quote:DewyLexeme=reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 1)]
-        if (((((literal.kind =? 'identifier') and (literal.symbol =? 'none')) and (rd_dc_word(@reader_ctx int64<overflow='wrap'>(literal.name)) =? DC_B)) and (quote.kind =? 'quoted')) and (not quote.space)) {
-            if ((reader_ctx.source as array<uint8>)[quote.start] not=? b'\'') {
+        if rd_dc_byte_start(@reader_ctx) {
+            let p:int64=rd_dc_byte_pattern(@reader_ctx @reader_nodes pos)
+            if ((p =? 0) or (not rd_dn_accept(@reader_ctx 'rangle'))) {
                 return 0
             }
-            let problem:LiteralProblem=LiteralProblem[message="" at=0 unsupported=false]
-            let text:array<uint8>=[]
-            rd_dc_byte_text(@problem @text reader_ctx.source (int64<overflow='wrap'>(quote.start) + 1) (int64<overflow='wrap'>(quote.stop) - 1))
-            if ((problem.message as array<uint8>).length >? 0) {
-                return rd_dc_hint(@reader_ctx rd_mkpos(reader_ctx.file problem.at) problem.message)
-            }
-            if (text.length not=? 1) {
-                return 0
-            }
-            reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 2)
-            if (not rd_dn_accept(@reader_ctx 'rangle')) {
-                return 0
-            }
-            let p:int64=node_mk(@reader_nodes 'plit' pos)
-            reader_nodes[p].a = int32<overflow='wrap'>(rd_bc_int(@reader_nodes int64<overflow='wrap'>(text[0]) pos))
             return p
         }
         # `<Busy>`, `<int64|string>`, `<'e'|'w'>`, `<(int64:>int64)>`: a type (dw_pattern's `<>`)
@@ -11710,7 +11724,11 @@ rd_dc_pattern=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$uns
         return p
     }
     # `"look" => ...`, `0 => ...`, `-1 | 1 => ...`, `"+" | "-" => ...`, `none => ...`: a bare literal,
-    # or literals joined with `|`, is the value pattern `<...>` (decided 2026-12-05, D49 Q3)
+    # or literals joined with `|`, is the value pattern `<...>` (decided 2026-12-05, D49 Q3); `b'x' => ...`
+    # is `<b'x'>`
+    if (rd_dc_byte_start(@reader_ctx) and (reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 2)].symbol =? 'function')) {
+        return rd_dc_byte_pattern(@reader_ctx @reader_nodes pos)
+    }
     let bare:int64=rd_dc_bare_literal(@reader_ctx @reader_nodes pos)
     if bare not=? 0 {return bare}
     if ((token.kind not=? 'identifier') or ((token.symbol not=? 'none') and (token.symbol not=? 'kw_test'))) {
