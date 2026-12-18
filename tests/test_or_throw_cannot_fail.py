@@ -70,3 +70,13 @@ def test_help_reaches_the_editor(tmp_path):
         assert res is not None and 'write `(f(3) or_throw)`' in res['contents']['value'], res
     finally:
         client.close()
+
+
+def test_recursive_inferred_call_is_not_called_unfailing(compiler, tmp_path):
+    # (while a recursive function's result is still inferred, its call is `never`: that is no
+    # evidence the call cannot fail)
+    path = tmp_path / 'rec.dewy'
+    path.write_text('E:type = type of error & [message:string]\ndown = (n:int) => {\n    if n <? 0 {return E["neg"]}\n'
+                    '    if n =? 0 {return 0}\n    down(n - 1) or_throw\n}\nmain = () => printl(down(3) ?? -1)\n')
+    result = subprocess.run([compiler, 'check', path], capture_output=True, text=True)
+    assert 'cannot fail' not in result.stderr, result.stderr

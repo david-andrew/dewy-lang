@@ -436,8 +436,14 @@ propagate_cannot_fail=(n:ErrWord operand:ErrWord was_call:bool inst:ErrWord):>vo
     if operand <=? 0 or not dewy_at(pos) or inst <=? 0 or fns.ptr[inst].targs.length >? 0 {return}
     if oom_files.length >? 0 and oom_files.has(pos_file(pos)) {return}
     let t=prune(ntype(operand))
+    # (`never`: a call whose inferred result is still being found, as a recursive one's, or
+    # an operand an earlier error left without a type; neither shows it cannot fail)
+    if t =? 0 or t =? T_NEVER {return}
     if was_call {
         if nodes.ptr[operand].kind not=? 'call' or nodes.ptr[operand].aux not=? 0 or nodes.ptr[operand].sym <=? 0 {return}
+        # (a callee whose body is still being checked, as a recursive call's: its result so far
+        # is partial, so it may yet fail)
+        if infer_throws.length >? 0 and infer_throws.has(ErrWord(nodes.ptr[operand].sym)) {return}
         let declared=prune(ErrWord(fns.ptr[ErrWord(nodes.ptr[operand].sym)].ret))
         loop m in value_members(declared) {
             if exception_member(m) {return}
