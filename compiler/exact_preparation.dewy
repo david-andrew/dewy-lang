@@ -1,5 +1,5 @@
 $runtime_checks
-from p"integer_conversions.dewy" import (integer_constant wrap_conv)
+from p"integer_conversions.dewy" import (int_widens integer_constant wrap_conv)
 from p"checker_source_positions.dewy" import (dewy_at)
 from p"expression_types.dewy" import (ntype)
 
@@ -305,8 +305,17 @@ exact_prep_post_conv=(n:PrepareWord owner:PrepareWord):>void=>$unsafe {
         }
     }
     if nodes[n].a =? int32(source) {
-        if nodes.ptr[source].kind =? 'conv' and nodes.ptr[source].aux =? int32(int64(CV.int_)) and exact_type(ntype(PrepareWord(nodes.ptr[source].a)) nodes[n].pos) {nodes[n].a = nodes.ptr[source].a}
-        else if not has_wr {exact_demands[owner] = true}
+        # Stripping int(x) also strips the narrowing obligation unless
+        # x is expanded (checked by the exact store) or its entire type
+        # fits. In particular int64(int(u)) must still check a uint64.
+        if nodes.ptr[source].kind =? 'conv' and nodes.ptr[source].aux =? int32(int64(CV.int_)) {
+            let x=PrepareWord(nodes.ptr[source].a)
+            if exact_type(ntype(x) nodes[n].pos) and (exact_has_node(x) or int_widens(exact_representation(ntype(x)) exact_representation(ntype(n)))) {
+                nodes[n].a = int32(x)
+                return
+            }
+        }
+        if not has_wr {exact_demands[owner] = true}
     }
 }
 

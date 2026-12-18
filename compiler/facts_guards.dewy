@@ -4,6 +4,7 @@ from p"check.jo" import (FK_INIT FK_LAMBDA decl_infos export_fns fns globals ini
 from p"checks_thin_expr.dewy" import (is_map_type)
 from p"error_ops.dewy" import (exception_member)
 from p"expr.jo" import (CV IN)
+from p"exact.jo" import exact_shifts
 from p"expression_types.dewy" import (ntype)
 from p"facts.jo" import (FactSlice FactState FactSummary fact_owner fact_speculating fact_summary_owner)
 from p"facts_values.dewy" import (fact_scalar fact_type)
@@ -315,6 +316,21 @@ let fact_guard_results:dict<int64 array<FactBound>>=dict<int64 array<FactBound>>
 let fact_guard_kinds:array<int8>=[]
 let fact_guard_work:array<int64>=[]
 
+# A first pass can see an open shift count until a callee's bounds
+# arrive. Undo its writes before retrying the whole body. Restore any
+# limit from earlier evaluations, including an already unbounded -1.
+# O(exact shifts visited), with -2 denoting a previously absent key.
+let fact_retry_shifts:array<[int64 int64]>=[]
+fact_call_retry_end=():>void=>{
+    fact_call_retry_armed=false
+    if fact_call_retry_needed {
+        loop fact_retry_shifts.length >? 0 {
+            let [n prior]=fact_retry_shifts.pop()
+            if prior =? -2 {exact_shifts.remove(n);}
+            else {exact_shifts[n]=prior}
+        }
+    } else if fact_retry_shifts.length >? 0 {fact_retry_shifts.clear()}
+}
 fact_call_retry_begin=():>void=>{
     fact_call_retry_armed=true
     fact_call_retry_needed=false
@@ -407,7 +423,10 @@ fact_guard_callee_depth=(f:GuardWord depth:GuardWord):>bool=>$unsafe {
             let members=union_members(t)
             if members.length =? 2 {
                 loop i in [0..2) {
-                    if members[i] =? T_VOID or tkind(members[i]) =? 'tuple' and exception_member(members[1 - i]) {
+                    # Returning a parsed integer also selects success.
+                    # Only that tag can import the intersection of argument
+                    # bounds from all of its possible returns.
+                    if members[i] =? T_VOID or (tkind(members[i]) =? 'tuple' or is_int(members[i])) and exception_member(members[1 - i]) {
                         fact_guard_kinds.ptr[f]=if i =? 0 {4} else {5}
                         return depth =? 0
                     }
@@ -471,6 +490,7 @@ fact_init_reset=():>void=>{
     fact_init_pending=dict<int64 bool>()
 }
 fact_guard_reset=():>void=>{
+    if fact_retry_shifts.length >? 0 {fact_retry_shifts.clear()}
     fact_call_facts_on=false
     fact_call_retry_armed=false
     fact_call_retry_needed=false
