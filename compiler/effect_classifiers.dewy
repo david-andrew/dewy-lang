@@ -129,6 +129,23 @@ effect_library_classify=(g:ClassWord):>EffectClass=>$unsafe {
         }
         if plain {effect_class_text[g]=true; return EffectClass.allocates_panics}
     }
+    # Tuples and arrays of text, numbers and flags compare element by element with
+    # the builtin `<` of their leaves: no hook runs, and nothing but the result is
+    # written, so `heap[i] <? heap[j]` on `[int64 string]` keeps the caller's roots.
+    # O(tuple arity), cached per instantiation.
+    if file =? "/core/array.jo" and name =? "<" and fns.ptr[g].params.length =? 2 {
+        let t=representation_type(ClassWord(locals.ptr[fns.ptr[g].params.ptr[0]].type))
+        let plain=false
+        if tkind(t) =? 'tuple' {
+            plain=true
+            loop i in [0..ClassWord(types.ptr[t].nargs)) {
+                if not effect_library_leaf(representation_type(targ(t i))) {plain=false; break}
+            }
+        } else if tkind(t) =? 'array' {
+            plain=effect_library_leaf(representation_type(ClassWord(types.ptr[t].elem)))
+        }
+        if plain {effect_class_text[g]=true; return EffectClass.allocates_panics}
+    }
     # The core reversed copy only swaps elements of a fresh array.
     if file =? "/core/array.jo" and name =? "reversed" and fns.ptr[g].params.length =? 1 {
         let t=representation_type(ClassWord(locals.ptr[fns.ptr[g].params.ptr[0]].type))
