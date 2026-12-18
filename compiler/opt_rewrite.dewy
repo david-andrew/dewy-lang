@@ -710,10 +710,14 @@ ow_ht_setup=(n:int64):>void=>$unsafe {
     loop (size <? (OptWord(n) * OptWord(int64(4)))) {
         size=(OptWord(size) * OptWord(int64(2)))
     }
-    if (ht_storage.length <? size) {
-        ht_storage.resize(size)
+    if ht_storage.length <=? size {
+        # Keep each 64-byte entry on one cache line. A fresh allocation can
+        # change the padding, so discard old epochs instead of copying them.
+        ht_storage=[]
+        ht_storage.resize(size + 1)
+        let pad=(64 - ((ht_storage.ptr as uint64) & 63)) & 63
+        ht_entries=((ht_storage.ptr as ptr<uint8>) + int64(pad)) as ptr<AvailableValue>
     }
-    ht_entries=ht_storage.ptr
     ht_mask=(OptWord(size) - OptWord(int64(1)))
     o_epoch=(OptWord(o_epoch) + OptWord(int64(1)))
     o_gen=0
