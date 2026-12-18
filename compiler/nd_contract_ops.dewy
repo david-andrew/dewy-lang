@@ -604,8 +604,14 @@ nd_stack_repair=(n:NdWord):>string=>$unsafe {
 # lengths are known equal (`[xs ; ys]` after `if xs.length =? ys.length`). O(rows).
 fact_nd_rows_width=(n:NdWord @s:FactState rows:NdWord):>int64=>$unsafe {
     let i=fact_projection_find(s rows FACT_ELEMENT_SAME_LENGTH false)
-    if i <? 0 {i=fact_projection_find(s rows FACT_ELEMENT_LENGTH false)}
     if i >=? 0 {return s.projections[i].value}
+    # (the rows' length hull is one length only where it is a single value: a hull of
+    # differing lengths is no common width)
+    let hull=fact_projection_find(s rows FACT_ELEMENT_LENGTH false)
+    if hull >=? 0 {
+        let b=fact_bound(s s.projections[hull].value)
+        if not b.wide and b.lo =? b.hi {return fact_constant(@s b.lo)}
+    }
     # (or a few rows the state counts exactly, a literal's or a binding of one: each row's
     # length, by position; at most 64 positions)
     let rlen=fact_project(@s rows (-1) false T_INT)
