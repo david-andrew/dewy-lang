@@ -136,6 +136,5 @@ LEAF_HOMES = {
     'formatter_lexing': 'fmt.jo',
     'opt_licm': 'opt.jo',
     'optimizer_queries': 'opt.jo',
-    'arm64_ops': 'arm64.jo',
     'x64_ops': 'x64.jo',
 }

@@ -3,6 +3,7 @@ import subprocess
 
 import pytest
 
+from tests.leaf_driver import to_driver
 from tests.support import ROOT, compiler  # noqa: F401
 from tests import leaf_oracle
 from tests.waiting import patience
@@ -17,11 +18,10 @@ def test_arm64_word_views(compiler, tmp_path, release):  # noqa: F811
         directory = tmp_path / extension
         directory.mkdir()
         leaf = f'arm64_encode.{extension}'
-        (directory / leaf).write_text((ROOT / 'compiler' / leaf).read_text())
+        (directory / leaf).write_text(to_driver((ROOT / 'compiler' / leaf).read_text(), ('x64.jo',)))
         source = directory / 'driver.jo'
         source.write_text(f"use '{leaf}'\n" + r'''
 code: u8[]
-binding = arm64_encoder_bind(&code)
 main = ():
     loop offset in [0..13):
         code = fill(u8(165), 16)

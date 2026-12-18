@@ -3,6 +3,7 @@ import subprocess
 
 import pytest
 
+from tests.leaf_driver import to_driver
 from tests.support import ROOT, compiler  # noqa: F401
 from tests import leaf_oracle
 from tests.waiting import patience
@@ -12,7 +13,6 @@ pytestmark = pytest.mark.nightly
 
 DRIVER = r'''
 code: u8[]
-binding = arm64_encoder_bind(&code)
 flush = ():
     print(code)
     code = []
@@ -93,15 +93,6 @@ main = ():
                 loop base in [AF_SQRT, AF_NEG, AF_ABS, AF_MOV, AF_FLOOR, AF_CEIL, AF_TRUNC]: a_fun(base, ty, rd, rn)
                 loop cc in [0..16): a_fcsel(ty, rd, rn, 0, cc)
             flush()
-    # Rebinding writes only the new header, then the original can be rebound.
-    second: u8[]
-    arm64_encoder_bind(&second)
-    a_ret()
-    assert(code.len() == 0 and second.len() == 4, "rebinding")
-    arm64_encoder_bind(&code)
-    a_svc()
-    assert(second == [u8(192), u8(3), u8(95), u8(214)], "other buffer preserved")
-    flush()
     print("ok")
 '''
 
@@ -113,7 +104,7 @@ def test_arm64_encoding_twins(compiler, tmp_path, release):  # noqa: F811
         directory = tmp_path / extension
         directory.mkdir()
         leaf = f'arm64_encode.{extension}'
-        (directory / leaf).write_text((ROOT / 'compiler' / leaf).read_text())
+        (directory / leaf).write_text(to_driver((ROOT / 'compiler' / leaf).read_text(), ('x64.jo',)))
         source, binary = directory / 'driver.jo', directory / 'driver'
         source.write_text(f"use '{leaf}'\n" + DRIVER)
         built = subprocess.run([compiler, 'build', source, '-o', binary,

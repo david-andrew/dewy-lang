@@ -7,19 +7,20 @@ MachWord:type=int64<overflow='wrap'>
 from p"elf_format.dewy" import (elf_append_bytes elf_syms)
 from p"leb128.dewy" import (uleb)
 from p"sha.dewy" import (sha256)
-from p"arm64_encode.dewy" import (AC_NE A_SP a_blr a_cmp a_code a_ldr a_movk a_movn a_movz a_ret a_str rd32 w32 wr32)
+from p"arm64_encode.dewy" import (AC_NE A_SP a_blr a_cmp a_ldr a_movk a_movn a_movz a_ret a_str rd32 w32 wr32)
+from p"x64.jo" import (code)
 let macho_error=""
 const MACHO_BASE:int64=0x100000000
 const MACHO_PAGE:int64=0x4000
 const MACHO_TEXT_OFF:int64=0x4000
-const MACHO_WATCH_AT:int64=MACHO_BASE + 0x20000000 # dewy watch: all the game's a_code[0] (see below;
+const MACHO_WATCH_AT:int64=MACHO_BASE + 0x20000000 # dewy watch: all the game's code (see below;
 const MACHO_WATCH_SIZE:int64=0x10000000 # below where libSystem's malloc puts its regions)
 const MACHO_WATCH_CODE:int64=MACHO_WATCH_AT + 0x4000 # (after the page with the region's mark)
 macho_page_up=(x:MachWord):>MachWord=>$unsafe {
     (x + MACHO_PAGE - 1) & ((MACHO_PAGE - 1) xor -1)
 }
 
-# (rodata's offset in the file: after the a_code[0], 16-aligned; then the functions and lines for
+# (rodata's offset in the file: after the code, 16-aligned; then the functions and lines for
 # backtraces, __dewy: x64.jo's pe_backtrace_info)
 macho_layout=(text_len:MachWord ro_len:MachWord info_len:MachWord):>[int64 int64 int64 int64]=>$unsafe {
     let ro_off=(MACHO_TEXT_OFF + text_len + 15) & (15 xor -1)
@@ -106,7 +107,7 @@ macho_image=(text:array<uint8> entry_off:MachWord ro:array<uint8> info:array<uin
     loop x in macho_dwarf {dw_size=mx_align(dw_size  8) + x[1].length}
     let dw_file=macho_page_up(dw_size)
     link_addr += dw_file
-    # (dewy watch: the region for the game's a_code[0] kept free by a segment of nothing, which the
+    # (dewy watch: the region for the game's code kept free by a segment of nothing, which the
     # loader replaces; __LINKEDIT, which dyld wants last, after it)
     if watch {
         if link_addr >? MACHO_WATCH_AT {
@@ -158,7 +159,7 @@ macho_image=(text:array<uint8> entry_off:MachWord ro:array<uint8> info:array<uin
     let sym_off=bind_off + MachWord(binds.length)
     let strs_off=sym_off + MachWord(symtab.length)
     let sig_off=(strs_off + MachWord(strtab.length) + 15) & (15 xor -1)
-    # the a_code[0] signature's size: a SuperBlob holding one CodeDirectory with a hash per 4 KB page
+    # the code signature's size: a SuperBlob holding one CodeDirectory with a hash per 4 KB page
     let nslots=(sig_off + 4095) // 4096
     let id_len=MachWord((ident as array<uint8>).length) + 1
     # (in an app bundle: also the hashes of Info.plist, of the requirements (an empty set) and of
@@ -203,7 +204,7 @@ macho_image=(text:array<uint8> entry_off:MachWord ro:array<uint8> info:array<uin
     mp32(@cmds  0x80000022) # LC_DYLD_INFO_ONLY
     mp32(@cmds  48)
     mp32(@cmds  0)
-    mp32(@cmds  0) # rebase: none (the a_code[0] is position independent)
+    mp32(@cmds  0) # rebase: none (the code is position independent)
     mp32(@cmds  bind_off)
     mp32(@cmds  MachWord(binds.length))
     loop k in [0..6) {mp32(@cmds  0)} # weak bind, lazy bind, export
@@ -223,7 +224,7 @@ macho_image=(text:array<uint8> entry_off:MachWord ro:array<uint8> info:array<uin
     ncmds += 1
     mstrcmd(@cmds  0xE  12  "/usr/lib/dyld"  []) # LC_LOAD_DYLINKER
     ncmds += 1
-    # LC_UUID: from a hash of the a_code[0]
+    # LC_UUID: from a hash of the code
     let h=sha256(text  0  MachWord(text.length))
     mp32(@cmds  0x1B)
     mp32(@cmds  24)
@@ -283,7 +284,7 @@ macho_image=(text:array<uint8> entry_off:MachWord ro:array<uint8> info:array<uin
     elf_append_bytes(@out  symtab)
     elf_append_bytes(@out  strtab)
     out.resize(sig_off)
-    # ---- the a_code[0] signature (big-endian) ----
+    # ---- the code signature (big-endian) ----
     let sig:array<uint8>=[]
     let req:array<uint8>=[] # an empty requirement set
     mpbe32(@req  0xFADE0C01)
@@ -345,13 +346,13 @@ macho_image=(text:array<uint8> entry_off:MachWord ro:array<uint8> info:array<uin
 }
 
 # ---- dewy watch ----
-# Apple silicon runs a_code[0] from a signed page only as signed, so the game's functions cannot be
-# patched where the executable has them. A game built by dewy watch keeps its a_code[0] (and
-# read-only data, which the a_code[0] reaches relative to itself) in __TEXT as data instead, linked to
+# Apple silicon runs code from a signed page only as signed, so the game's functions cannot be
+# patched where the executable has them. A game built by dewy watch keeps its code (and
+# read-only data, which the code reaches relative to itself) in __TEXT as data instead, linked to
 # run at MACHO_WATCH_CODE, and starts with this loader: it takes the region (MAP_JIT memory, which
-# each thread sees either writable or runnable), copies the a_code[0] there, marks the region's first
+# each thread sees either writable or runnable), copies the code there, marks the region's first
 # word as x64.jo's entry does on Linux (and the next with where its copier for patches is), and
-# calls the a_code[0]'s entry. Later builds' a_code[0] goes into
+# calls the code's entry. Later builds' code goes into
 # the region after it (lib/std/watch.jo). The executable keeps the region free with a segment of
 # nothing there (write_macho), and is started where it was linked, without address space
 # randomization (lib/core/os.jo, __exec_unslid).
@@ -377,8 +378,8 @@ macho_emit_watch_loader=(data_addr:MachWord blob_addr:MachWord blob_len:MachWord
     let map=data_addr + mw_slot("mmap"  data_addr  imports)
     let jit=data_addr + mw_slot("pthread_jit_write_protect_np"  data_addr  imports)
     if macho_error not=? "" {return []}
-    let saved=a_code[0]
-    a_code[0] = []
+    let saved=code
+    code = []
     w32(0xA9BE7BFD) # stp x29, x30, [sp, #-32]!
     w32(0x910003FD) # mov x29, sp
     w32(0xA90107E0) # stp x0, x1, [sp, #16]
@@ -400,9 +401,9 @@ macho_emit_watch_loader=(data_addr:MachWord blob_addr:MachWord blob_len:MachWord
     a_blr(16)
     mw_mov64(9  MACHO_WATCH_AT)
     a_cmp(0  9)
-    let fail=MachWord(a_code[0].length)
+    let fail=MachWord(code.length)
     w32(0x54000000 | AC_NE) # b.ne fail
-    # writable: the a_code[0] copied in, 8 bytes at a time; the mark
+    # writable: the code copied in, 8 bytes at a time; the mark
     a_movz(0  0  0)
     mw_mov64(16  jit)
     a_ldr(16  16  0)
@@ -418,7 +419,7 @@ macho_emit_watch_loader=(data_addr:MachWord blob_addr:MachWord blob_len:MachWord
     mw_mov64(10  0x6A6F74776174636B)
     a_str(10  9  0)
     # (and after it, where the copier below is)
-    let copier_at=MachWord(a_code[0].length)
+    let copier_at=MachWord(code.length)
     mw_mov64(10  0)
     a_str(10  9  8)
     # runnable, through the caches
@@ -436,15 +437,15 @@ macho_emit_watch_loader=(data_addr:MachWord blob_addr:MachWord blob_len:MachWord
     a_blr(16)
     w32(0xA8C27BFD) # ldp x29, x30, [sp], #32
     a_ret()
-    # (no region: the a_code[0] cannot run)
-    wr32(fail  rd32(fail) | ((((MachWord(a_code[0].length) - fail) // 4) & 0x7FFFF) << 5))
+    # (no region: the code cannot run)
+    wr32(fail  rd32(fail) | ((((MachWord(code.length) - fail) // 4) & 0x7FFFF) << 5))
     a_movz(0  70  0)
     w32(0xA8C27BFD) # ldp x29, x30, [sp], #32
     a_ret()
     # the copier, copy(x0 = to, x1 = from, x2 = bytes): writes into the region for the game's
-    # patches (lib/std/watch.jo). While the region is writable for a thread it cannot run a_code[0]
-    # from it, and all the game's a_code[0] is there: this runs from __TEXT.
-    let copier=MachWord(a_code[0].length)
+    # patches (lib/std/watch.jo). While the region is writable for a thread it cannot run code
+    # from it, and all the game's code is there: this runs from __TEXT.
+    let copier=MachWord(code.length)
     w32(0xA9BD7BFD) # stp x29, x30, [sp, #-48]!
     w32(0x910003FD) # mov x29, sp
     w32(0xA90107E0) # stp x0, x1, [sp, #16]
@@ -469,8 +470,8 @@ macho_emit_watch_loader=(data_addr:MachWord blob_addr:MachWord blob_len:MachWord
     # (its address, in the instructions storing it after the mark)
     let ca=MACHO_BASE + MACHO_TEXT_OFF + copier
     loop k in [0..4) {wr32(copier_at + 4 * k  (rd32(copier_at + 4 * k) & ((0xFFFF << 5) xor -1)) | (((ca >> (16 * k)) & 0xFFFF) << 5))}
-    let out=a_code[0]
-    a_code[0] = saved
+    let out=code
+    code = saved
     out
 }
 let macho_plist:array<uint8>=[] # (an app bundle's Info.plist and CodeResources, which its program's signature hashes)

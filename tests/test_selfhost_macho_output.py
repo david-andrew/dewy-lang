@@ -20,7 +20,6 @@ DOUBLES = {
 DRIVER = r'''
 use 'lower.jo'
 code: u8[]
-binding = arm64_encoder_bind(&code)
 main = ():
     mac_imports = [(0, "/usr/lib/libSystem.B.dylib", "munmap"), (8, "/usr/lib/libSystem.B.dylib", "mmap")]
     text = fill(u8(0xAA), 32)
@@ -60,7 +59,8 @@ def test_macho_output_twins(compiler, tmp_path, release):  # noqa: F811
 
     output = compare_narrow(compiler, tmp_path, release,
                             ('elf_format', 'leb128', 'sha', 'arm64_encode', 'macho_format', 'module_paths', 'json_doc',
-                             'base64', 'icns', 'macho_output'), DRIVER, doubles=DOUBLES, run_in=fresh, snapshot=False)
+                             'base64', 'icns', 'macho_output'), DRIVER, doubles=DOUBLES, run_in=fresh, snapshot=False,
+                            driver_doubles=('x64.jo',))
     assert output.split()[:4] == [b'true', b'true', b'true', b'false']
     assert b'[Game.app/Contents/MacOS/Game]' in output and b'[]' in output
     for name in ('plain', 'read_only', 'linked', 'Game.app/Contents/MacOS/Game'):

@@ -1,14 +1,9 @@
 $runtime_checks
+from p"x64.jo" import (code)
 
 # Mechanical arm64 instruction encodings; arm64_encode.jo is the frozen twin.
-# The host lends the stable address of its code-array variable for its lifetime.
-# Each operation rereads it: growth, reset and COW snapshots are safe.
+# Each operation rereads the code array's header: growth, reset and COW snapshots are safe.
 ArmWord:type=int64<overflow='wrap'>
-let a_code:ptr<array<uint8>>=$unsafe (uint64(0) as ptr<array<uint8>>)
-arm64_encoder_bind=(output:ptr<array<uint8>>):>int64=>$unsafe {
-    a_code=output
-    0
-}
 const A_SINGLE = 2
 
 const A_SP = 31 # as a base register (loads, stores, add/sub immediate)
@@ -27,18 +22,18 @@ const AC_GE = 10
 const AC_LT = 11
 const AC_GT = 12
 const AC_LE = 13
-# Runtime array ABI: [references, length, capacity] followed by bytes.
+# Runtime array ABI: [references, length, capacity] followed by bytes, which `ptr`
+# points at (an empty array's shared header has references -1, so it takes the cold path).
 # The common unique/capacious path only extends the initialized length. The
 # language reserve operation handles COW and growth on the cold path; refresh
 # the header afterwards. No data pointer survives this word write.
+a_header=():>ptr<ArmWord>=>$unsafe {(code.ptr as ptr<ArmWord>) - 3}
 w32=(x:ArmWord):>void=>$unsafe {
-    let slot=a_code as ptr<ptr<ArmWord>>
-    let header=slot[0]
-    let n:ArmWord=0
-    if header not=? (uint64(0) as ptr<ArmWord>) {n=header[1]}
-    if header =? (uint64(0) as ptr<ArmWord>) or header[0] not=? 1 or header[2] <? n + 4 {
-        a_code[0].reserve(n + 4)
-        header=slot[0]
+    let header=a_header()
+    let n=header[1]
+    if header[0] not=? 1 or header[2] <? n + 4 {
+        code.reserve(n + 4)
+        header=a_header()
     }
     header[1] = n + 4
     let bytes=(header as ptr<uint8>) + 24 + n
@@ -50,16 +45,15 @@ w32=(x:ArmWord):>void=>$unsafe {
 # Internal callers supply an existing four-byte word. Borrow only for this
 # operation; byte loads/stores also support unaligned offsets on every host.
 rd32=(p:ArmWord):>int64=>$unsafe {
-    let header=(a_code as ptr<ptr<ArmWord>>)[0]
+    let header=a_header()
     let bytes=(header as ptr<uint8>) + 24 + p
     ArmWord(bytes[0]) | (ArmWord(bytes[1]) << 8) | (ArmWord(bytes[2]) << 16) | (ArmWord(bytes[3]) << 24)
 }
 wr32=(p:ArmWord x:ArmWord):>void=>$unsafe {
-    let slot=a_code as ptr<ptr<ArmWord>>
-    let header=slot[0]
+    let header=a_header()
     if header[0] not=? 1 {
-        a_code[0].reserve(header[1])
-        header=slot[0]
+        code.reserve(header[1])
+        header=a_header()
     }
     let bytes=(header as ptr<uint8>) + 24 + p
     bytes[0] = uint8(x & 255)
@@ -332,12 +326,12 @@ a_patch_adrp=(p:ArmWord text_addr:ArmWord target:ArmWord):>void=>$unsafe {
 let a_lits:array<[int64 int64]>=[]
 a_put_lits=():>void=>$unsafe {
     if a_lits.length =? 0 {return}
-    if a_code[0].length % 8 not=? 0 {w32(0xD503201F)}
+    if code.length % 8 not=? 0 {w32(0xD503201F)}
     let at:dict<int64 int64>=[]
     loop l in a_lits {
         let p:ArmWord=at.get(l[1]) ?? -1
         if p <? 0 {
-            p=ArmWord(a_code[0].length)
+            p=ArmWord(code.length)
             at[l[1]]=p
             w32(ArmWord(l[1]) & 0xFFFFFFFF)
             w32((ArmWord(l[1]) >> 32) & 0xFFFFFFFF)
@@ -389,7 +383,7 @@ a_far_on=():>bool=>a_far
 # which builds each such constant in an integer register instead.
 a_lits_far=():>bool=>$unsafe {
     if a_lits.length =? 0 {return false}
-    (ArmWord(a_code[0].length) + 8 * ArmWord(a_lits.length) + 8 - ArmWord(a_lits[0][0])) // 4 >=? 0x40000
+    (ArmWord(code.length) + 8 * ArmWord(a_lits.length) + 8 - ArmWord(a_lits[0][0])) // 4 >=? 0x40000
 }
 
 # the opposite of a conditional branch: B.cond's condition, or CBZ for CBNZ and back
@@ -402,18 +396,18 @@ a_cond_invert=(w:ArmWord):>ArmWord=>{
 a_cond_branch=(w:ArmWord):>[int64 int64]=>$unsafe {
     if a_far {
         w32(a_cond_invert(w) | (2 << 5))
-        let at=a_code[0].length
+        let at=code.length
         w32(0x14000000)
         return [at 0]
     }
-    let at=a_code[0].length
+    let at=code.length
     w32(w)
     [at 1]
 }
 
 # a conditional branch (its offset 0) back to an earlier position
 a_cond_back=(w:ArmWord target:ArmWord):>void=>$unsafe {
-    let d:ArmWord=(target - ArmWord(a_code[0].length)) // 4
+    let d:ArmWord=(target - ArmWord(code.length)) // 4
     if a_far {
         w32(a_cond_invert(w) | (2 << 5))
         w32(0x14000000 | ((d - 1) & 0x3FFFFFF))
@@ -426,9 +420,9 @@ a_cond_back=(w:ArmWord target:ArmWord):>void=>$unsafe {
 a_branch=(depth:ArmWord):>void=>$unsafe {
     let c:ArmWord=ArmWord(actl.length) - 1 - depth
     if actl[c].kind =? 1 {
-        w32(0x14000000 | (((ArmWord(actl[c].start) - ArmWord(a_code[0].length)) // 4) & 0x3FFFFFF))
+        w32(0x14000000 | (((ArmWord(actl[c].start) - ArmWord(code.length)) // 4) & 0x3FFFFFF))
     } else {
-        actl[c].fixups.push([a_code[0].length 0])
+        actl[c].fixups.push([code.length 0])
         w32(0x14000000)
     }
 }

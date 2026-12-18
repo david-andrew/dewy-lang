@@ -3,6 +3,7 @@ import subprocess
 
 import pytest
 
+from tests.leaf_driver import to_driver
 from tests.support import ROOT, compiler  # noqa: F401
 from tests import leaf_oracle
 from tests.waiting import patience
@@ -11,8 +12,8 @@ pytestmark = pytest.mark.nightly
 
 DRIVER = r'''
 code: u8[]
-binding = arm64_encoder_bind(&code)
-layouts = ir_operand_layouts()
+ir: IrFn
+ir_operand_layout = ir_operand_layouts()
 positions = [0, 71, 71, 93]
 
 render = (f: IrFn) -> str:
@@ -30,7 +31,7 @@ run = (input: IrFn, debug: bool = false, mac: bool = false, fused: bool = false)
     a_faddr_fix = []
     a_data_fix = []
     backend_debug_vregs = [0, 1]
-    body = arm64_emit(&ir, layouts, positions, fused, debug, mac, false, 33, "unit")
+    body = arm64_emit(positions, fused, debug, mac, false, 33, "unit")
     assert(render(input) == before and render(ir) == before, "read-only IR")
     assert(saved == [u8(1), u8(2), u8(3), u8(4), u8(5), u8(6), u8(7), u8(8)], "code COW")
     print("body {body}; error {a_emit_error}; lines {a_emit_lines}; sites {a_emit_sites}; row {a_row_pos}")
@@ -52,7 +53,7 @@ main = ():
     types[12] = i8(3)
     f = IrFn(nparams=6, ret=0, vtypes=types, args=[i32(0), i32(1), i32(2), i32(3), i32(4), i32(5)], kval=fill(0, 13), slot_size=[i32(8), i32(16), i32(32), i32(4096)], slot_align=[i32(8), i32(16), i32(32), i32(64)], decl_pos=1)
     # Every opcode, supported or diagnosed, with scalar types and control shapes.
-    loop tag in [0..layouts.len()):
+    loop tag in [0..ir_operand_layout.len()):
         loop ty in [0, 1, 2]:
             ins = Ins(Op(tag), ty=i32(ty), dst=6, a=0, b=2, c=1, imm=1, pos=2)
             if ins.op == .vop: ins.imm = 32 | VOP_SPLAT_B | VOP_SPLAT_C
@@ -116,7 +117,7 @@ def test_arm64_emitter_twins(compiler, tmp_path, release):  # noqa: F811
             text = (ROOT / f'compiler/{stem}.{extension}').read_text()
             if extension == 'jo':
                 text = text.replace(".dewy'", ".jo'")
-            (directory / f'{stem}.{extension}').write_text(text)
+            (directory / f'{stem}.{extension}').write_text(to_driver(text, ('x64.jo', 'ir.jo')))
         source, binary = directory / 'driver.jo', directory / 'driver'
         source.write_text(''.join(f"use '{s}.{extension}'\n" for s in stems) + DRIVER)
         built = subprocess.run([compiler, 'build', source, '-o', binary,

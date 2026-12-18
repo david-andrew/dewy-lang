@@ -1,14 +1,30 @@
 $runtime_checks
+# arm64 (AArch64) code generator: Linux on 64-bit ARM (`--target aarch64-linux`).
+#
+# The same IR as x64.jo and the same analysis (backend_analyze: lifetimes, loops, calls); registers are
+# given by linear scan (a_allocate), a value without one lives in the frame and is loaded into a
+# scratch register where used. Calls follow AAPCS64 (x0-x7 and v0-v7, the rest on the stack), for
+# Sloppy functions and C functions alike.
+#
+# The frame, addressed from sp (which does not move inside a function):
+#   [sp, sp + out)        arguments of calls that do not fit in registers
+#   [sp + out, + 16)      scratch (ppoll's timespec)
+#   then spilled values (8 bytes each), the slots, and the callee-saved registers this function
+#   uses; x29/x30 are saved above, x29 points at them.
+# Scratch registers: x9-x12 and x16/x17 (addresses, large offsets, indirect calls), d16-d18.
+# Float constants are read from after the function's code (ldr literal), or are fmov immediates.
 
 # Own whole-function instruction selection, calls, fixups and source rows.
 # Borrow immutable IR and fixed frame views for one sequential function.
 # Work follows emitted instructions/bytes plus the existing allocation scans;
 # no per-instruction host requests or additional whole-IR pass.
 from p"arm64_encode.dewy" import (ArmWord)
-from p"ir_types.dewy" import (Op Ins IrFn)
+from p"x64.jo" import (code)
+from p"ir.jo" import (ir ir_operand_layout)
+from p"ir_types.dewy" import (Op Ins)
 from p"backend_analysis.dewy" import (LOC_SPILL LOC_CONST LOC_SLOT LOC_NONE LOC_GLOBAL LOC_FCONST vgkind vgoff vloc vcval vslot vsoff backend_debug_vregs v_live backend_analyze)
 from p"arm64_allocate.dewy" import (a_scratch A_V a_saved a_save_off a_allocate a_layout)
-from p"arm64_encode.dewy" import (a_code A_SP A_ZR A_FP AC_EQ AC_NE AC_HS AC_LO AC_MI AC_HI AC_LS AC_GE AC_LT AC_GT AC_LE w32 rd32 wr32 a_movz a_mov_imm a_mov a_add_imm a_sub_imm a_rrr A_ADD A_SUB A_AND A_ORR A_EOR A_SDIV A_UDIV A_LSLV A_LSRV A_ASRV a_mul a_msub a_cmp a_cmp_imm a_cset a_add_lsl a_ubfm a_sbfm a_bl a_blr a_br a_ret a_svc a_mem a_ldr a_str fty a_fop a_fun AF_ADD AF_SUB AF_MUL AF_DIV AF_SQRT AF_NEG AF_ABS AF_MOV AF_FLOOR AF_CEIL AF_TRUNC a_fcmp a_fcsel a_fmov_from a_fmov_to a_mem_idx a_logimm a_fimm8 a_lits ACtl actl a_try_patch a_branch a_branch_nz a_branch_cc a_far_note a_far_on a_cond_back a_cond_branch)
+from p"arm64_encode.dewy" import (A_SP A_ZR A_FP AC_EQ AC_NE AC_HS AC_LO AC_MI AC_HI AC_LS AC_GE AC_LT AC_GT AC_LE w32 rd32 wr32 a_movz a_mov_imm a_mov a_add_imm a_sub_imm a_rrr A_ADD A_SUB A_AND A_ORR A_EOR A_SDIV A_UDIV A_LSLV A_LSRV A_ASRV a_mul a_msub a_cmp a_cmp_imm a_cset a_add_lsl a_ubfm a_sbfm a_bl a_blr a_br a_ret a_svc a_mem a_ldr a_str fty a_fop a_fun AF_ADD AF_SUB AF_MUL AF_DIV AF_SQRT AF_NEG AF_ABS AF_MOV AF_FLOOR AF_CEIL AF_TRUNC a_fcmp a_fcsel a_fmov_from a_fmov_to a_mem_idx a_logimm a_fimm8 a_lits ACtl actl a_try_patch a_branch a_branch_nz a_branch_cc a_far_note a_far_on a_cond_back a_cond_branch)
 const VI = 0
 const VF = 1
 const VS = 2
@@ -28,7 +44,6 @@ let a_instructions:ptr<Ins>=$unsafe (uint64(0) as ptr<Ins>)
 let a_slot_sizes:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
 let a_spill_view:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
 let a_slot_view:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let a_ir:ptr<IrFn>=$unsafe (uint64(0) as ptr<IrFn>)
 let a_spill:array<int64>=[]
 let a_slots:array<int64>=[]
 let a_frame_size:int64=0
@@ -64,7 +79,7 @@ a_call_site=(ins:Ins):>void=>$unsafe {
     if ins.pos =? 0 {
         return
     }
-    a_emit_sites.push(ArmWord(a_code[0].length))
+    a_emit_sites.push(ArmWord(code.length))
     a_emit_sites.push(ArmWord(ins.pos))
 }
 a_line_row=(pos:ArmWord @positions:array<int64> fused:bool):>void=>$unsafe {
@@ -79,7 +94,7 @@ a_line_row=(pos:ArmWord @positions:array<int64> fused:bool):>void=>$unsafe {
         return
     }
     a_row_pos = at
-    a_emit_lines.push(ArmWord(a_code[0].length))
+    a_emit_lines.push(ArmWord(code.length))
     a_emit_lines.push(pos)
 }
 a_ld=(r:ArmWord v:ArmWord):>void=>$unsafe {
@@ -154,7 +169,7 @@ a_lds=(f:ArmWord v:ArmWord ty:ArmWord):>void=>$unsafe {
         w32(0x1E201000 | (fty(ty) << 22) | (a_fimm8(vcval[v]  ty) << 13) | f)
     }
     else if l =? LOC_FCONST and not a_far_on() {
-        a_lits.push([ArmWord(a_code[0].length)  vcval[v]])
+        a_lits.push([ArmWord(code.length)  vcval[v]])
         if ty =? VS {
             w32(0x1C000000 | f)
         }
@@ -201,7 +216,7 @@ a_fdst=(v:ArmWord f:ArmWord):>ArmWord=>$unsafe {
     f
 }
 a_adr_data=(r:ArmWord kind:ArmWord off:ArmWord):>void=>$unsafe {
-    a_data_fix.push([ArmWord(a_code[0].length)  kind  off])
+    a_data_fix.push([ArmWord(code.length)  kind  off])
     w32(0x90000000 | r)
     w32(0x91000000 | (r << 5) | r)
 }
@@ -230,7 +245,7 @@ a_prologue=():>void=>$unsafe {
     if tail >=? 4096 {
         a_mov_imm(9 tail >> 12)
         # Keep SP at the page being probed. X29 already anchors the frame.
-        let top=ArmWord(a_code[0].length)
+        let top=ArmWord(code.length)
         w32(0xD14007FF) # sub sp, sp, #1, lsl #12
         a_ldr(A_ZR A_SP 0)
         a_sub_imm(9 9 1)
@@ -245,7 +260,7 @@ a_prologue=():>void=>$unsafe {
     let ni:ArmWord=0
     let nf:ArmWord=0
     let stack_k:ArmWord=0
-    loop p in [0..a_ir[0].nparams) {
+    loop p in [0..ir.nparams) {
         let ty=a_vtype(p)
         if ty =? VI {
             if ni <? 8 {
@@ -283,7 +298,7 @@ a_epilogue=():>void=>$unsafe {
     w32(0x910003BF)
     w32(0xA8C17BFD)
     if a_debug {
-        a_epis.push(ArmWord(a_code[0].length))
+        a_epis.push(ArmWord(code.length))
     }
     a_ret()
 }
@@ -446,12 +461,12 @@ a_call_args=(ins:Ins):>void=>$unsafe {
     }
 }
 # A C struct result in x0/x1 or v0-v3, stored in order into its slot.
-a_store_c_result=(code:ArmWord):>void=>$unsafe {
-    let off=a_slot_view[code >> 16]
+a_store_c_result=(shape:ArmWord):>void=>$unsafe {
+    let off=a_slot_view[shape >> 16]
     let ni:ArmWord=0
     let nf:ArmWord=0
-    loop i in [0..(code & 7)) {
-        let e=(code >> (3 + 2 * i)) & 3
+    loop i in [0..(shape & 7)) {
+        let e=(shape >> (3 + 2 * i)) & 3
         if e =? 0 {
             a_mem(false  ni  A_SP  off  8  false  false)
             ni += 1
@@ -492,7 +507,7 @@ a_fix_rollback=(marks:array<int64>):>void=>$unsafe {
     a_data_fix.truncate(marks[3]);
 }
 a_patch_here=(f:[int64 int64]):>void=>$unsafe {
-    a_patch(f  ArmWord(a_code[0].length))
+    a_patch(f  ArmWord(code.length))
 }
 a_icc=(op:Op):>ArmWord=>$unsafe {
     match op {
@@ -584,7 +599,7 @@ a_syscall=(ins:Ins):>void=>$unsafe {
     let [sn how]=a_sys(vcval[nv])
     if sn <? 0 {
         a_emit_failed=true
-        a_emit_error = "arm64: system call {vcval[nv]} is not translated (see a_sys in compiler/arm64.jo)"
+        a_emit_error = "arm64: system call {vcval[nv]} is not translated (see a_sys in compiler/arm64_emit.dewy)"
         return
     }
     let regs:array<int64>=[]
@@ -609,7 +624,7 @@ a_syscall=(ins:Ins):>void=>$unsafe {
         a_ld(1  ArmWord(a_arguments[a + 2]))
         a_ld(9  ArmWord(a_arguments[a + 3]))
         a_movz(2  0  0)
-        let t=ArmWord(a_code[0].length)
+        let t=ArmWord(code.length)
         w32(0xB7000000 | (31 << 19) | 9)
         a_mov_imm(10  1000)
         w32(A_UDIV | (10 << 16) | (9 << 5) | 11)
@@ -618,7 +633,7 @@ a_syscall=(ins:Ins):>void=>$unsafe {
         a_mul(12  12  10)
         a_add_imm(2  A_SP  a_scratch)
         w32(0xA9000000 | (12 << 10) | (2 << 5) | 11)
-        wr32(t  rd32(t) | ((((ArmWord(a_code[0].length) - t) // 4) & 0x3FFF) << 5))
+        wr32(t  rd32(t) | ((((ArmWord(code.length) - t) // 4) & 0x3FFF) << 5))
         a_movz(3  0  0)
         a_movz(4  0  0)
     }
@@ -746,7 +761,7 @@ a_mem_op=(load:bool rt:ArmWord ins:Ins idx_v:ArmWord size:ArmWord signed:bool fp
 let a_pend:ArmWord=-1
 let a_pend_cc:ArmWord=0
 a_fuses=(v:ArmWord pos:ArmWord):>bool=>$unsafe {
-    if v_live[v].nuse not=? 1 or pos + 1 >=? a_ir[0].code.length {
+    if v_live[v].nuse not=? 1 or pos + 1 >=? ir.code.length {
         return false
     }
     let n=a_instructions[pos + 1]
@@ -1181,7 +1196,7 @@ arm64_ins=(pos:ArmWord ins:Ins):>void=>$unsafe {
         }
         <'faddr'> => {
             let rd=a_dst(d  9)
-            a_faddr_fix.push([ArmWord(a_code[0].length)  ArmWord(ArmWord(ins.imm))])
+            a_faddr_fix.push([ArmWord(code.length)  ArmWord(ArmWord(ins.imm))])
             w32(0x90000000 | rd)
             w32(0x91000000 | (rd << 5) | rd)
             a_st(d  rd)
@@ -1264,7 +1279,7 @@ arm64_ins=(pos:ArmWord ins:Ins):>void=>$unsafe {
             }
             else {
                 a_call_args(ins)
-                a_call_fix.push([ArmWord(a_code[0].length)  ArmWord(ArmWord(ins.imm))])
+                a_call_fix.push([ArmWord(code.length)  ArmWord(ArmWord(ins.imm))])
                 a_bl()
                 a_call_site(ins)
                 a_result(ins)
@@ -1298,7 +1313,7 @@ arm64_ins=(pos:ArmWord ins:Ins):>void=>$unsafe {
             }
             else if ArmWord(ins.imm) >=? 2 and ArmWord(ins.imm) <=? 9 or ArmWord(ins.imm) =? 11 {
                 a_call_args(ins)
-                a_stub_fix.push([ArmWord(a_code[0].length)  ArmWord(ArmWord(ins.imm))])
+                a_stub_fix.push([ArmWord(code.length)  ArmWord(ArmWord(ins.imm))])
                 a_bl()
                 if d >=? 0 and vloc[d] not=? LOC_NONE {
                     a_st(d  0)
@@ -1310,10 +1325,10 @@ arm64_ins=(pos:ArmWord ins:Ins):>void=>$unsafe {
             }
         }
         <'block'> => {
-            actl.push(ACtl(0  ArmWord(a_code[0].length)  []  []))
+            actl.push(ACtl(0  ArmWord(code.length)  []  []))
         }
         <'loop'> => {
-            actl.push(ACtl(1  ArmWord(a_code[0].length)  []  []))
+            actl.push(ACtl(1  ArmWord(code.length)  []  []))
         }
         <'if_'> => {
             let fx:array<[int64 int64]>=[]
@@ -1325,11 +1340,11 @@ arm64_ins=(pos:ArmWord ins:Ins):>void=>$unsafe {
                 let r=a_src(a  9)
                 fx.push(a_cond_branch(0xB4000000 | r))
             }
-            actl.push(ACtl(2  ArmWord(a_code[0].length)  []  fx))
+            actl.push(ACtl(2  ArmWord(code.length)  []  fx))
         }
         <'else_'> => {
             let c=actl.length - 1
-            actl[c].fixups.push([ArmWord(a_code[0].length)  0])
+            actl[c].fixups.push([ArmWord(code.length)  0])
             w32(0x14000000)
             loop f in actl[c].ifx {
                 a_patch_here(f)
@@ -1399,18 +1414,18 @@ arm64_ins=(pos:ArmWord ins:Ins):>void=>$unsafe {
     }
 }
 a_fix19=(p:ArmWord):>void=>$unsafe {
-    wr32(p  rd32(p) | ((((ArmWord(a_code[0].length) - p) // 4) & 0x7FFFF) << 5))
+    wr32(p  rd32(p) | ((((ArmWord(code.length) - p) // 4) & 0x7FFFF) << 5))
 }
 a_fix26=(p:ArmWord):>void=>$unsafe {
-    wr32(p  rd32(p) | (((ArmWord(a_code[0].length) - p) // 4) & 0x3FFFFFF))
+    wr32(p  rd32(p) | (((ArmWord(code.length) - p) // 4) & 0x3FFFFFF))
 }
 a_guarded_call=(ins:Ins):>void=>$unsafe {
     a_ld(9  ArmWord(a_arguments[ArmWord(ins.a)]))
     if ins.c =? CALL_STUB {
-        a_faddr_fix.push([ArmWord(a_code[0].length)  ArmWord(ArmWord(ins.imm))])
+        a_faddr_fix.push([ArmWord(code.length)  ArmWord(ArmWord(ins.imm))])
         w32(0x90000000 | 17)
         w32(0x91000000 | (17 << 5) | 17)
-        a_stub_fix.push([ArmWord(a_code[0].length)  12])
+        a_stub_fix.push([ArmWord(code.length)  12])
         a_bl()
         a_call_site(ins)
         let d=ArmWord(ins.dst)
@@ -1420,7 +1435,7 @@ a_guarded_call=(ins:Ins):>void=>$unsafe {
         return
     }
     let done:array<int64>=[]
-    done.push(ArmWord(a_code[0].length))
+    done.push(ArmWord(code.length))
     w32(0xB4000000 | 9)
     if ins.c =? CALL_IF_SHARED and ArmWord(ins.ty) >? -3 {
         w32(0xC8DFFC00 | (9 << 5) | 10)
@@ -1431,26 +1446,26 @@ a_guarded_call=(ins:Ins):>void=>$unsafe {
     let slow:array<int64>=[]
     if ins.c =? CALL_IF_SHARED {
         a_cmp_imm(10  1)
-        done.push(ArmWord(a_code[0].length))
+        done.push(ArmWord(code.length))
         w32(0x54000000 | AC_EQ)
     }
     else {
         if ins.c =? CALL_RC_INC {
             a_cmp_imm(10  0)
-            done.push(ArmWord(a_code[0].length))
+            done.push(ArmWord(code.length))
             w32(0x54000000 | AC_LE)
         }
         else {
             a_cmp_imm(10  1)
-            done.push(ArmWord(a_code[0].length))
+            done.push(ArmWord(code.length))
             w32(0x54000000 | AC_LT)
-            slow.push(ArmWord(a_code[0].length))
+            slow.push(ArmWord(code.length))
             w32(0x54000000 | AC_EQ)
         }
         if ArmWord(ins.ty) >? -3 {
             a_adr_data(11  1  a_mt_active)
             w32(0x39400000 | (11 << 5) | 11)
-            slow.push(ArmWord(a_code[0].length))
+            slow.push(ArmWord(code.length))
             w32(0x35000000 | 11)
         }
         if ins.c =? CALL_RC_INC {
@@ -1460,16 +1475,16 @@ a_guarded_call=(ins:Ins):>void=>$unsafe {
             a_sub_imm(10  10  1)
         }
         a_str(10  9  0)
-        done.push(ArmWord(a_code[0].length))
+        done.push(ArmWord(code.length))
         w32(0x14000000)
     }
     loop p in slow {
         a_fix19(p)
     }
-    a_faddr_fix.push([ArmWord(a_code[0].length)  ArmWord(ArmWord(ins.imm))])
+    a_faddr_fix.push([ArmWord(code.length)  ArmWord(ArmWord(ins.imm))])
     w32(0x90000000 | 17)
     w32(0x91000000 | (17 << 5) | 17)
-    a_stub_fix.push([ArmWord(a_code[0].length)  12])
+    a_stub_fix.push([ArmWord(code.length)  12])
     a_bl()
     a_call_site(ins)
     loop p in done {
@@ -1485,12 +1500,11 @@ a_guarded_call=(ins:Ins):>void=>$unsafe {
         a_st(d  9)
     }
 }
-arm64_emit=(input:ptr<IrFn> @layouts:array<int64> @positions:array<int64> fused:bool debug:bool macos:bool stats:bool mt_active:ArmWord function_name:string):>ArmWord=>$unsafe {
-    a_ir = input
-    a_types=input[0].vtypes.ptr
-    a_arguments=input[0].args.ptr
-    a_instructions=input[0].code.ptr
-    a_slot_sizes=input[0].slot_size.ptr
+arm64_emit=(@positions:array<int64> fused:bool debug:bool macos:bool stats:bool mt_active:ArmWord function_name:string):>ArmWord=>$unsafe {
+    a_types=ir.vtypes.ptr
+    a_arguments=ir.args.ptr
+    a_instructions=ir.code.ptr
+    a_slot_sizes=ir.slot_size.ptr
     a_debug = debug
     a_macos = macos
     a_mt_active = mt_active
@@ -1500,29 +1514,29 @@ arm64_emit=(input:ptr<IrFn> @layouts:array<int64> @positions:array<int64> fused:
     a_emit_lines.clear()
     a_emit_sites.clear()
     a_int_fail.clear()
-    backend_analyze(@input[0] @layouts  debug  false  stats)
-    a_allocate(@input[0])
-    a_frame_size = a_layout(@input[0] macos @a_spill @a_slots)
+    backend_analyze(@ir @ir_operand_layout  debug  false  stats)
+    a_allocate(@ir)
+    a_frame_size = a_layout(@ir macos @a_spill @a_slots)
     a_spill_view=a_spill.ptr
     a_slot_view=a_slots.ptr
     actl = []
     a_row_pos = -1
-    if input[0].decl_pos not=? 0 {
-        a_line_row(input[0].decl_pos @positions fused)
+    if ir.decl_pos not=? 0 {
+        a_line_row(ir.decl_pos @positions fused)
     }
     a_prologue()
-    let body_start=ArmWord(a_code[0].length)
+    let body_start=ArmWord(code.length)
     if debug {
-        if a_positions.length <? input[0].code.length + 1 {
-            a_positions = fill(0  input[0].code.length + 64)
+        if a_positions.length <? ir.code.length + 1 {
+            a_positions = fill(0  ir.code.length + 64)
         }
         a_epis.clear()
     }
-    loop pos in [int64(0)..input[0].code.length) {
+    loop pos in [int64(0)..ir.code.length) {
         let ins=a_instructions[pos]
         if ins.pos not=? 0 {a_line_row(ArmWord(ins.pos) @positions fused)}
         if debug {
-            a_positions[pos] = ArmWord(a_code[0].length)
+            a_positions[pos] = ArmWord(code.length)
         }
         arm64_ins(pos  ins)
         if a_emit_failed {
@@ -1531,17 +1545,17 @@ arm64_emit=(input:ptr<IrFn> @layouts:array<int64> @positions:array<int64> fused:
     }
     if a_int_fail.length >? 0 {
         loop fix in a_int_fail {
-            let d:ArmWord=(ArmWord(a_code[0].length) - fix) // 4
+            let d:ArmWord=(ArmWord(code.length) - fix) // 4
             if (rd32(fix) & 0xFC000000) =? 0x14000000 {wr32(fix  rd32(fix) | (d & 0x3FFFFFF))}
             else if d >=? 0x40000 {a_far_note()}
             else {wr32(fix  rd32(fix) | (d << 5))}
         }
-        a_call_fix.push([ArmWord(a_code[0].length)  a_int_fail_fn])
+        a_call_fix.push([ArmWord(code.length)  a_int_fail_fn])
         a_bl()
         w32(0xD4200000)
     }
     if debug {
-        a_positions[input[0].code.length] = ArmWord(a_code[0].length)
+        a_positions[ir.code.length] = ArmWord(code.length)
     }
     body_start
 }
