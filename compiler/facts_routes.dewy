@@ -7,6 +7,7 @@ from p"@lib/core/str.jo" import (starts_with)
 from p"ast.jo" import (NF_GLOBAL NF_COMPREHENSION NF_INBOUNDS NF_RELOOKUP NF_SPREAD has_flag kid nkids nodes)
 from p"check.jo" import (LF_ALIAS globals locals)
 from p"checks_thin.dewy" import (readonly_global)
+from p"storage_place_checks.dewy" import (raw_globals)
 from p"directive_queries.dewy" import (dir_index)
 from p"expr.jo" import (CV IN rational_constants)
 from p"checks_thin_expr.dewy" import (is_map_type oversized_literal swizzle_index)
@@ -424,10 +425,12 @@ fact_global_integer=(g:RouteWord):>FactBound=>$unsafe {
     if not pos_in_lib(nodes.ptr[d].pos) and fact_init_available(g) {return FactBound(x x x not=? 0)}
     FactBound(min(0 x) max(0 x))
 }
-# The length of an immutable global literal: O(elements) for arrays,
-# O(bytes) for ASCII strings (CR and non-ASCII graphemes stay unknown).
+# The length of a global literal that nothing resizes: no write replaces it whole
+# (an element or field store, or a lend of one, keeps it; a method that changes it
+# or an `@` lend of the whole does not) and no raw address reaches it.
+# O(elements) for arrays, O(bytes) for ASCII strings (CR and non-ASCII graphemes stay unknown).
 fact_global_length=(g:RouteWord initializer:bool=false):>RouteWord=>$unsafe {
-    if g <=? 0 or g >=? globals.length or globals.ptr[g].fn_written or globals.ptr[g].init_written or globals.ptr[g].exposed {return -1}
+    if g <=? 0 or g >=? globals.length or globals.ptr[g].resized or raw_globals.contains(g) {return -1}
     let kind=tkind(fact_type(RouteWord(globals.ptr[g].type)))
     if kind not=? 'array' and kind not=? 'str_' {return -1}
     let d=RouteWord(globals.ptr[g].decl)

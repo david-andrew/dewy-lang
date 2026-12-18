@@ -26,7 +26,7 @@ from p"checker_source_positions.dewy" import (dewy_at)
 from p"expr.jo" import (cp_inner place_method place_write_pos)
 from p"select_checks.dewy" import (consumed_receiver)
 from p"checks_const_views.dewy" import (const_view_write)
-from p"checker_narrow_writes.dewy" import (alias_global narrowed_var)
+from p"checker_narrow_writes.dewy" import (alias_global alias_global_whole narrowed_var)
 from p"types.jo" import (T_MATH_INT T_STR prune types)
 from p"ast.jo" import (NF_RDONLY has_flag kid nkids nodes)
 from p"check.jo" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CONST LF_EXPOSED LF_MUTPARAM LF_PARAM LF_RESIZED LF_SOAELEM LF_VALUECAP const_views ctxs cx fns globals lib_dir locals loop_copy_writes loop_serials modules)
@@ -195,7 +195,10 @@ check_place_ident_rare=(n:int64 l:StoragePlaceChecksWord f0:StoragePlaceChecksWo
     if for_mut and ntype(n) =? T_MATH_INT {int_domain_write(n 0 (-1))}
     note_write(r via_closure nodes.ptr[n].pos)
     if sibling_known.length >? 0 {sibling_forget(r)}
-    if ag >=? 0 {note_global_write(ag)}
+    if ag >=? 0 {
+        if cp_inner_slot =? 0 and alias_global_whole(r) {globals.ptr[ag].resized=true}
+        note_global_write(ag)
+    }
 }
 
 check_place_swizzle=(n:int64 for_mut:bool):>void=>$unsafe {
@@ -301,6 +304,7 @@ check_place_global=(n:int64 for_mut:bool):>void=>$unsafe {
     if for_mut and string_domains.length >? 0 and ntype(n) =? T_STR {string_domain_write(n 0)}
     if for_mut and ntype(n) =? T_MATH_INT {int_domain_write(n 0 (-1))}
     if for_mut and not is_map_type(ntype(n)) {note_global_exposure(g n);}
+    if cp_inner =? 0 {globals.ptr[g].resized=true}
     note_global_write(g)
 }
 
