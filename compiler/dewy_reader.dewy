@@ -15394,6 +15394,7 @@ rd_dc_unpacking_assignment=(@reader_ctx:ParserContext @reader_nodes:array<Node> 
 # The direct parser reads no form that starts at token `at`: the mistake its readings gave up
 # on (dc_hint), else the first noted, else that the form is not read.
 rd_dc_unread=(@reader_ctx:ParserContext at:int64):>void=>$unsafe {
+    rd_dc_half_open_range(@reader_ctx at);
     let cut:int64=dc_scan_cut(@reader_ctx.tokens at)
     if (cut >=? 0) {
         rd_dc_cut_off(@reader_ctx cut);
@@ -15430,6 +15431,28 @@ rd_dc_unread=(@reader_ctx:ParserContext at:int64):>void=>$unsafe {
         reader_ctx.stores.host[0].fatal(rd_mkpos(reader_ctx.file reader_ctx.tokens[at].start) "could not parse this string interpolation (`\{...}` in a string holds an expression: write `\\\{` and `\\\}` for literal braces, or use a raw string `r'...'`)");
     }
     reader_ctx.stores.host[0].fatal(rd_mkpos(reader_ctx.file reader_ctx.tokens[at].start) "could not parse the statement starting here; check the syntax near the underlined token");
+}
+
+# (`start..<stop`, Swift's and Kotlin's half-open range, on the unread statement's first line:
+# Dewy writes it `[start..stop)`, so name that before anything the `<` misled.) O(tokens of the line)
+rd_dc_half_open_range=(@reader_ctx:ParserContext at:int64):>void=>$unsafe {
+    let src=reader_ctx.source as array<uint8>
+    let i=at
+    loop reader_ctx.tokens[i].kind not=? 'eof' and (i =? at or not reader_ctx.tokens[i].newline) {
+        let t=reader_ctx.tokens[i]
+        if t.stop - t.start =? 2 and t.stop <? src.length and src[t.start] =? b'.' and src[t.start + 1] =? b'.' and src[t.stop] =? b'<' {
+            let lo=""
+            if i >? at and reader_ctx.tokens[i - 1].stop =? t.start {lo=reader_ctx.stores.host[0].bytes_slice(reader_ctx.source reader_ctx.tokens[i - 1].start reader_ctx.tokens[i - 1].stop)}
+            let lt=reader_ctx.tokens[i + 1]
+            let hi=""
+            if lt.start =? t.stop and lt.stop =? lt.start + 1 and not reader_ctx.tokens[i + 2].newline and reader_ctx.tokens[i + 2].start =? lt.stop {
+                hi=reader_ctx.stores.host[0].bytes_slice(reader_ctx.source reader_ctx.tokens[i + 2].start reader_ctx.tokens[i + 2].stop)
+            }
+            let shown=if (lo as array<uint8>).length >? 0 and (hi as array<uint8>).length >? 0 {"`[{lo}..{hi})`"} else {"`[start..stop)`"}
+            reader_ctx.stores.host[0].fatal(rd_mkpos(reader_ctx.file t.start) "`..<` is not a range here: a range that stops before its end is {shown} (`[` and `]` include an end, `(` and `)` leave it out)");
+        }
+        i += 1
+    }
 }
 
 # (`(p + 1)[0] = v`: an assignment into a parenthesized expression's element or field, in an
