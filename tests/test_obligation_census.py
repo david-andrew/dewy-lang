@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from tools.compiler.census import counts, sites
+from tools.compiler.census import counts, ordinary, sites
 
 
 def test_census_counts_imported_sites_once_and_separates_test_exit(tmp_path):
@@ -28,3 +28,20 @@ def test_census_counts_imported_sites_once_and_separates_test_exit(tmp_path):
         'integer fit conversion': 1,
         'array shape/index contract': 1,
     }
+
+
+def test_census_separates_intended_panic_tests(tmp_path):
+    cases = tmp_path / 'tests/cases/demo'
+    cases.mkdir(parents=True)
+    (cases / 'panics.dewy').write_text('# exit: 101\n$runtime_checks\nmain=()=>printl([1][2])\n')
+    (cases / 'plain.dewy').write_text('# exit: 0\n$runtime_checks\nmain=()=>printl([1][0])\n')
+    shared = '../shared.dewy:3:5: runtime check: index is in bounds: `xs[i]` needs `xs.length >? i` ($runtime_checks)'
+    own = 'panics.dewy:3:17: runtime check: index is not in bounds: `[1][2]` needs `1 >? 2` ($runtime_checks)'
+    records = [
+        dict(path='tests/cases/demo/panics.dewy', rc=0, stdout='\n'.join([own, shared])),
+        dict(path='tests/cases/demo/plain.dewy', rc=0, stdout=shared),
+    ]
+    found = sites(records, tmp_path)
+    assert len(found) == 2
+    kept = ordinary(found, tmp_path)
+    assert [path.name for path, _, _, _ in kept] == ['shared.dewy']

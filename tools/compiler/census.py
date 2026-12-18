@@ -24,6 +24,8 @@ OBLIGATION = re.compile(
     r'(.+?):(\d+):(\d+): (.*?) \((?:\$runtime_checks|\$prototype|library|Sloppy source)\)'
 )
 EXIT_CALL = re.compile(r'\bexit\s*\(')
+# (a test that expects its program to panic: its sites are what it tests)
+PANIC_TEST = re.compile(r'^#\s*exit:\s*101\s*$', re.M)
 # (an integer conversion or operation that may not fit: "`x` fits in uint8: it could be ...")
 INTEGER_FIT = re.compile(r' fits in \w+: it (?:could be |overflows )')
 
@@ -107,6 +109,16 @@ def sites(records, root: Path = ROOT):
     return found
 
 
+def ordinary(found, root: Path = ROOT) -> dict:
+    """The sites some program reaches other than a test that expects the panic (`# exit: 101`)."""
+    @lru_cache(maxsize=None)
+    def panic_test(program: Path) -> bool:
+        source = root / program
+        return source.is_file() and PANIC_TEST.search(source.read_text(errors='replace')[:4096]) is not None
+
+    return {site: programs for site, programs in found.items() if not all(panic_test(program) for program in programs)}
+
+
 def counts(found, root: Path = ROOT) -> Counter:
     @lru_cache(maxsize=None)
     def source_lines(path: Path) -> list[str]:
@@ -157,6 +169,8 @@ def main() -> None:
     affected = set().union(*found.values())
     rejected = sum(record['rc'] != 0 for record in records)
     print(f'{len(found)} sites in {len(affected)} of {len(records)} programs, {rejected} checks failed')
+    common = ordinary(found)
+    print(f'{len(common)} outside intended-panic tests ({len(found) - len(common)} only in `# exit: 101` tests)')
     for label, count in counts(found).most_common():
         print(f'{count:5} {label}')
 
