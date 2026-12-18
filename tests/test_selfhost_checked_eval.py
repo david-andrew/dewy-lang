@@ -55,5 +55,5 @@ def test_checked_eval_twins(compiler, tmp_path, release):  # noqa: F811
 
 def test_checked_evaluator_owns_execution(compiler):  # noqa: F811
     assert b'/compiler/checked_eval.dewy\0' in compiler.read_bytes()
-    source = (ROOT / 'compiler/comptime.jo').read_text()
+    source = (ROOT / 'compiler/comptime.dewy').read_text()
     assert not re.search(r'^    (?:if |loop |return )', source, re.M)

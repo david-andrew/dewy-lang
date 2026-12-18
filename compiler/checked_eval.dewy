@@ -15,6 +15,25 @@ from p"type_inference.dewy" import (tu_prune tu_equal tu_is_union tu_union_membe
 from p"type_layout.dewy" import (tl_layout)
 from p"type_format.dewy" import (tf_string)
 from p"type_unions.dewy" import (uu_index uu_holder)
+from p"ast.jo" import (lists nodes)
+from p"check.jo" import (fns globals lib_dir locals)
+from p"checker_compound_values.dewy" import (compound_op)
+from p"checker_runtime_functions.dewy" import (runtime_fn)
+from p"checker_source_positions.dewy" import (dewy_at)
+from p"checker_type_entries.dewy" import (check_struct_fields)
+from p"comptime.dewy" import (ct_values)
+from p"comptime_ops.dewy" import (checked_byte_cut checked_bytes checked_const_init checked_wrap)
+from p"diagnostic_exit.dewy" import (fatal)
+from p"exact_check_hooks.dewy" import (exact_type)
+from p"integer_conversions.dewy" import (int_fits int_widens)
+from p"lower_primitives.dewy" import (call_eval_order)
+from p"member_checked.dewy" import (checked_member_body)
+from p"numeric_library_types.dewy" import (math_rep_type)
+from p"refine.jo" import (ref_narrowing ref_predicates str_sets)
+from p"refine_metadata.dewy" import (representation_type str_set_of)
+from p"source_queries.dewy" import (pos_str)
+from p"types.jo" import (T_BOOL T_INT T_MATH_INT T_STR T_U64 T_U8 fields structs ts_dewy type_args types variants)
+from p"util.jo" import (files intern names)
 const NF_INCLUSIVE = 2
 const NF_EXTERN = 4
 const NF_CHECKED = 128
@@ -24,171 +43,70 @@ const LF_MUTPARAM = 2
 const LF_ALIAS = 8
 CXIN:type='none_' | 'len' | 'push' | 'pop' | 'insert' | 'remove' | 'clear' | 'reserve' | 'slice' | 'syscall' | 'memcpy' | 'memset' | 'sizeof' | 'arrdata' | 'panic' | 'assert' | 'print' | 'embed' | 'from_bytes' | 'to_bytes' | 'argv' | 'setlen' | 'truncate' | 'resize' | 'hash' | 'alignof' | 'unreachable' | 'arrcap' | 'fmt_struct' | 'sqrt' | 'vec_ctor' | 'cfn_cast' | 'wasm_call' | 'callc' | 'floor_' | 'ceil_' | 'fabs' | 'fmin' | 'fmax' | 'setjmp' | 'longjmp' | 'jump' | 'shader' | 'extend' | 'clone_thread' | 'atomic_add' | 'atomic_cas' | 'stack_ptr' | 'fill' | 'fmt_elem' | 'gpu_kernel' | 'cpu_features' | 'code_sync' | 'compute' | 'compute_spirv' | 'compute_textures' | 'read_fields' | 'default_init' | 'offset_unit' | 'embed_dir' | 'dewy_iter' | 'dewy_iter_done' | 'dewy_iter_value' | 'json_fields' | 'dewy_iter_pair' | 'dewy_set' | 'static_assert' | 'runtime_assert' | 'dewy_print' | 'dewy_fmt' | 'dewy_fmt_elem' | 'lend' | 'loan_address' | 'loan_load' | 'loan_store' | 'loan_length' | 'zeroed' | 'relocate' | 'take_slot' | 'live_len' | 'task_report' | 'task_data' | 'task_duration' | 'arena_result' | 'arrdata_permute' | 'mul_hi' | 'secret_wrap' | 'secret_value' | 'range_max' | 'fixed_abs' | 'integer_mode' | 'setting_read' | 'task_outcome'
 CXCV:type='none_' | 'int_' | 'int2float' | 'float2int' | 'float_' | 'opt' | 'ptr' | 'bits' | 'fn2clos' | 'union_' | 'fixed2arr' | 'arr2fixed' | 'quantity_const' | 'explicit_copy' | 'refinement' | 'big2math' | 'math2big' | 'set_text' | 'promote' | 'wrap_int' | 'saturate_int' | 'fixed_store'
-CheckedEvalHost:type=[
-    binding_const_init:<(p0:int64 p1:int64 p2:int64):>int64>
-    call_eval_order:<(p0:int64):>array<int64>>
-    check_fn_body:<(p0:int64):>void>
-    check_struct_fields:<(p0:int64):>void>
-    compound_op:<(p0:int64):>int64>
-    dewy_at:<(p0:int64):>bool>
-    exact_type:<(p0:int64 p1:int64):>bool>
-    fatal:<(p0:int64 p1:string):>void>
-    int_fits:<(p0:int64 p1:int64):>bool>
-    int_widens:<(p0:int64 p1:int64):>bool>
-    intern:<(p0:string):>int64>
-    math_rep_type:<(p0:int64):>bool>
-    pos_str:<(p0:int64):>string>
-    representation_type:<(p0:int64):>int64>
-    runtime_fn:<(p0:string):>int64>
-    str_set_of:<(p0:int64):>int64>
-    wrap_conv:<(p0:int64 p1:int64 p2:int64):>void>
-    byte_cut:<(text:string start:int64 end_:int64):>string>
-    str_from_bytes:<(p0:array<uint8>):>string>
-]
-CheckedEvalInput:type=[
-    ct_values:ptr<array<CTValue>>
-    nodes:ptr<array<Node>>
-    lists:ptr<array<int32>>
-    names:ptr<array<string>>
-    types:ptr<array<TypeInfo>>
-    type_args:ptr<array<int32>>
-    structs:ptr<array<StructInfo>>
-    fields:ptr<array<Field>>
-    variants:ptr<array<Variant>>
-    fns:ptr<array<FnInst>>
-    globals:ptr<array<Global>>
-    locals:ptr<array<Local>>
-    files:ptr<array<SrcFile>>
-    ref_predicates:ptr<array<array<RefAtom>>>
-    ref_narrowing:ptr<dict<int64 int64>>
-    str_sets:ptr<array<array<string>>>
-    T_BOOL:ptr<int64>
-    T_INT:ptr<int64>
-    T_MATH_INT:ptr<int64>
-    T_STR:ptr<int64>
-    T_U64:ptr<int64>
-    T_U8:ptr<int64>
-    ts_dewy:ptr<bool>
-    lib_dir:ptr<string>
-    host:ptr<CheckedEvalHost>
-]
-let cx_ct_values:ptr<array<CTValue>>=$unsafe (uint64<overflow='wrap'>(0) as ptr<array<CTValue>>)
-let cx_nodes:ptr<array<Node>>=$unsafe (uint64<overflow='wrap'>(0) as ptr<array<Node>>)
-let cx_lists:ptr<array<int32>>=$unsafe (uint64<overflow='wrap'>(0) as ptr<array<int32>>)
-let cx_names:ptr<array<string>>=$unsafe (uint64<overflow='wrap'>(0) as ptr<array<string>>)
-let cx_types:ptr<array<TypeInfo>>=$unsafe (uint64<overflow='wrap'>(0) as ptr<array<TypeInfo>>)
-let cx_type_args:ptr<array<int32>>=$unsafe (uint64<overflow='wrap'>(0) as ptr<array<int32>>)
-let cx_structs:ptr<array<StructInfo>>=$unsafe (uint64<overflow='wrap'>(0) as ptr<array<StructInfo>>)
-let cx_fields:ptr<array<Field>>=$unsafe (uint64<overflow='wrap'>(0) as ptr<array<Field>>)
-let cx_variants:ptr<array<Variant>>=$unsafe (uint64<overflow='wrap'>(0) as ptr<array<Variant>>)
-let cx_fns:ptr<array<FnInst>>=$unsafe (uint64<overflow='wrap'>(0) as ptr<array<FnInst>>)
-let cx_globals:ptr<array<Global>>=$unsafe (uint64<overflow='wrap'>(0) as ptr<array<Global>>)
-let cx_locals:ptr<array<Local>>=$unsafe (uint64<overflow='wrap'>(0) as ptr<array<Local>>)
-let cx_files:ptr<array<SrcFile>>=$unsafe (uint64<overflow='wrap'>(0) as ptr<array<SrcFile>>)
-let cx_ref_predicates:ptr<array<array<RefAtom>>>=$unsafe (uint64<overflow='wrap'>(0) as ptr<array<array<RefAtom>>>)
-let cx_ref_narrowing:ptr<dict<int64 int64>>=$unsafe (uint64<overflow='wrap'>(0) as ptr<dict<int64 int64>>)
-let cx_str_sets:ptr<array<array<string>>>=$unsafe (uint64<overflow='wrap'>(0) as ptr<array<array<string>>>)
-let cx_T_BOOL:ptr<int64>=$unsafe (uint64<overflow='wrap'>(0) as ptr<int64>)
-let cx_T_INT:ptr<int64>=$unsafe (uint64<overflow='wrap'>(0) as ptr<int64>)
-let cx_T_MATH_INT:ptr<int64>=$unsafe (uint64<overflow='wrap'>(0) as ptr<int64>)
-let cx_T_STR:ptr<int64>=$unsafe (uint64<overflow='wrap'>(0) as ptr<int64>)
-let cx_T_U64:ptr<int64>=$unsafe (uint64<overflow='wrap'>(0) as ptr<int64>)
-let cx_T_U8:ptr<int64>=$unsafe (uint64<overflow='wrap'>(0) as ptr<int64>)
-let cx_ts_dewy:ptr<bool>=$unsafe (uint64<overflow='wrap'>(0) as ptr<bool>)
 let cx_raw_steps:dict<int64 int64>=[]
 let cx_raw_skip:CWord=0
-let cx_lib_dir:ptr<string>=$unsafe (uint64(0) as ptr<string>)
-let cx_host:ptr<CheckedEvalHost>=$unsafe (uint64<overflow='wrap'>(0) as ptr<CheckedEvalHost>)
-checked_eval_bind=(input:ptr<CheckedEvalInput>):>CWord=>$unsafe {
-    cx_ct_values=input[0].ct_values
-    cx_nodes=input[0].nodes
-    cx_lists=input[0].lists
-    cx_names=input[0].names
-    cx_types=input[0].types
-    cx_type_args=input[0].type_args
-    cx_structs=input[0].structs
-    cx_fields=input[0].fields
-    cx_variants=input[0].variants
-    cx_fns=input[0].fns
-    cx_globals=input[0].globals
-    cx_locals=input[0].locals
-    cx_files=input[0].files
-    cx_ref_predicates=input[0].ref_predicates
-    cx_ref_narrowing=input[0].ref_narrowing
-    cx_str_sets=input[0].str_sets
-    cx_T_BOOL=input[0].T_BOOL
-    cx_T_INT=input[0].T_INT
-    cx_T_MATH_INT=input[0].T_MATH_INT
-    cx_T_STR=input[0].T_STR
-    cx_T_U64=input[0].T_U64
-    cx_T_U8=input[0].T_U8
-    cx_ts_dewy=input[0].ts_dewy
-    cx_lib_dir=input[0].lib_dir
-    cx_host=input[0].host
-    0
-}
 cx_prune=(t:CWord):>CWord=>$unsafe {
     tu_prune(t)
 }
 cx_tkind=(t:CWord):>TK=>$unsafe {
-    cx_types[0].ptr[tu_prune(t)].kind
+    types.ptr[tu_prune(t)].kind
 }
 cx_telem=(t:CWord):>CWord=>$unsafe {
-    CWord(cx_types[0].ptr[tu_prune(t)].elem)
+    CWord(types.ptr[tu_prune(t)].elem)
 }
 cx_fixed_len=(t:CWord):>CWord=>$unsafe {
-    CWord(cx_types[0].ptr[tu_prune(t)].bits)
+    CWord(types.ptr[tu_prune(t)].bits)
 }
 cx_targ=(t:CWord i:CWord):>CWord=>$unsafe {
-    CWord(cx_type_args[0].ptr[CWord(cx_types[0].ptr[t].args) + i])
+    CWord(type_args.ptr[CWord(types.ptr[t].args) + i])
 }
 cx_is_int=(t:CWord):>bool=>$unsafe {
-    cx_types[0].ptr[tu_prune(t)].kind =? 'int_'
+    types.ptr[tu_prune(t)].kind =? 'int_'
 }
 cx_is_float=(t:CWord):>bool=>$unsafe {
-    cx_types[0].ptr[tu_prune(t)].kind =? 'float_'
+    types.ptr[tu_prune(t)].kind =? 'float_'
 }
 cx_int_policy=(t:CWord):>CWord=>$unsafe {
     let t = tu_prune(t)
-    if cx_types[0].ptr[t].kind not=? 'int_' or t =? cx_T_MATH_INT[0] {return 0}
-    CWord(cx_types[0].ptr[t].st)
+    if types.ptr[t].kind not=? 'int_' or t =? T_MATH_INT {return 0}
+    CWord(types.ptr[t].st)
 }
 cx_has_flag=(n:CWord f:CWord):>bool=>$unsafe {
-    CWord(cx_nodes[0].ptr[n].flags) & f not=? 0
+    CWord(nodes.ptr[n].flags) & f not=? 0
 }
 cx_add_flag=(n:CWord f:CWord):>void=>$unsafe {
-    cx_nodes[0].ptr[n].flags = int32<overflow='wrap'>(CWord(cx_nodes[0].ptr[n].flags) | f)
+    nodes.ptr[n].flags = int32<overflow='wrap'>(CWord(nodes.ptr[n].flags) | f)
 }
 cx_ntype=(n:CWord):>CWord=>$unsafe {
-    CWord(cx_nodes[0].ptr[n].type)
+    CWord(nodes.ptr[n].type)
 }
 cx_nkids=(n:CWord):>CWord=>$unsafe {
-    CWord(cx_nodes[0].ptr[n].nlist)
+    CWord(nodes.ptr[n].nlist)
 }
 cx_kid=(n:CWord i:CWord):>CWord=>$unsafe {
-    CWord(cx_lists[0].ptr[CWord(cx_nodes[0].ptr[n].list) + i])
+    CWord(lists.ptr[CWord(nodes.ptr[n].list) + i])
 }
 cx_kids=(n:CWord):>array<int64>=>$unsafe {
-    node_kids(@cx_nodes[0]  @cx_lists[0]  n)
+    node_kids(@nodes  @lists  n)
 }
 cx_name_of=(id:CWord):>string=>$unsafe {
-    cx_names[0][id]
+    names[id]
 }
 cx_pos_file=(p:CWord):>CWord=>$unsafe {
     p >> 40
 }
 cx_dt=(t:CWord):>string=>$unsafe {
-    tf_string(t  cx_ts_dewy[0])
+    tf_string(t  ts_dewy)
 }
 cx_tsize=(t:CWord):>CWord=>$unsafe {
     tl_layout(t)
-    CWord(cx_types[0].ptr[tu_prune(t)].size)
+    CWord(types.ptr[tu_prune(t)].size)
 }
 cx_mk=(kind:NK pos:CWord):>CWord=>$unsafe {
-    node_mk(@cx_nodes[0]  kind  pos)
+    node_mk(@nodes  kind  pos)
 }
 cx_set_list=(n:CWord xs:array<int64>):>void=>$unsafe {
-    node_set_list(@cx_nodes[0]  @cx_lists[0]  n  xs)
+    node_set_list(@nodes  @lists  n  xs)
 }
 # Ordinary checked Dewy bodies, interpreted on demand. Values are immutable, but for what one
 # place alone holds (cx_own); frames and places belong to the evaluator, never to the checker
@@ -204,46 +122,46 @@ let cx_frame:CWord=-1
 cx_fail=(e:CWord why:string):>void=>$unsafe {
     let trail=""
     loop call in cx_stack {
-        let f=CWord(cx_nodes[0].ptr[call].sym)
-        let name=if f >? 0 and cx_fns[0][f].decl not=? 0 {cx_name_of(CWord(cx_nodes[0].ptr[CWord(cx_fns[0][f].decl)].name))} else {"<expression>"}
-        trail = "{trail}\n  compile-time call to {name} at {cx_host[0].pos_str(cx_nodes[0].ptr[call].pos)}"
+        let f=CWord(nodes.ptr[call].sym)
+        let name=if f >? 0 and fns[f].decl not=? 0 {cx_name_of(CWord(nodes.ptr[CWord(fns[f].decl)].name))} else {"<expression>"}
+        trail = "{trail}\n  compile-time call to {name} at {pos_str(nodes.ptr[call].pos)}"
     }
-    cx_host[0].fatal(cx_nodes[0].ptr[e].pos  "compile-time evaluation: {why}{trail}")
+    fatal(nodes.ptr[e].pos  "compile-time evaluation: {why}{trail}")
 }
 cx_add=(v:CTValue):>CWord=>$unsafe {
-    cx_ct_values[0].push(v)
-    cx_ct_values[0].length - 1
+    ct_values.push(v)
+    ct_values.length - 1
 }
 cx_int=(t:CWord i:CWord):>CWord=>$unsafe {
     let i = i
     let t = cx_prune(t)
-    if cx_is_int(t) and CWord(cx_types[0].ptr[t].bits) <? 64 {
-        let bits=CWord(cx_types[0].ptr[t].bits)
-        if cx_types[0].ptr[t].sign {i=(i << (64 - bits)) >> (64 - bits)}
+    if cx_is_int(t) and CWord(types.ptr[t].bits) <? 64 {
+        let bits=CWord(types.ptr[t].bits)
+        if types.ptr[t].sign {i=(i << (64 - bits)) >> (64 - bits)}
         else {i &= (CWord(1) << bits) - 1}
     }
     cx_add(CTValue[type = t  i = i])
 }
 cx_float=(t:CWord f:float64):>CWord=>$unsafe {
-    cx_add(CTValue[type = t  f = if CWord(cx_types[0].ptr[t].bits) =? 32 {float64(float32(f))} else {f}])
+    cx_add(CTValue[type = t  f = if CWord(types.ptr[t].bits) =? 32 {float64(float32(f))} else {f}])
 }
 cx_zero=(t0:CWord):>CWord=>$unsafe {
     let t=cx_prune(t0)
     let v=CTValue[type = t]
     let k=cx_tkind(t)
     if k =? 'struct_' {
-        let si=CWord(cx_types[0].ptr[t].st)
-        cx_host[0].check_struct_fields(si)
-        loop i in [0..CWord(cx_structs[0].ptr[si].nfields)) {v.items.push(cx_zero(CWord(cx_fields[0].ptr[CWord(cx_structs[0].ptr[si].fields) + i].type)))}
+        let si=CWord(types.ptr[t].st)
+        check_struct_fields(si)
+        loop i in [0..CWord(structs.ptr[si].nfields)) {v.items.push(cx_zero(CWord(fields.ptr[CWord(structs.ptr[si].fields) + i].type)))}
     }
     else if k =? 'enum_' {
-        let si=CWord(cx_types[0].ptr[t].st)
-        cx_host[0].check_struct_fields(si)
-        let vi=CWord(cx_structs[0].ptr[si].variants)
-        loop i in [0..CWord(cx_variants[0].ptr[vi].nfields)) {v.items.push(cx_zero(CWord(cx_fields[0].ptr[CWord(cx_variants[0].ptr[vi].fields) + i].type)))}
+        let si=CWord(types.ptr[t].st)
+        check_struct_fields(si)
+        let vi=CWord(structs.ptr[si].variants)
+        loop i in [0..CWord(variants.ptr[vi].nfields)) {v.items.push(cx_zero(CWord(fields.ptr[CWord(variants.ptr[vi].fields) + i].type)))}
     }
     else if k =? 'tuple' {
-        loop i in [0..CWord(cx_types[0].ptr[t].nargs)) {v.items.push(cx_zero(cx_targ(t  i)))}
+        loop i in [0..CWord(types.ptr[t].nargs)) {v.items.push(cx_zero(cx_targ(t  i)))}
     }
     else if k =? 'fixed' {
         loop i in [0..cx_fixed_len(t)) {v.items.push(cx_zero(cx_telem(t)))}
@@ -253,7 +171,7 @@ cx_zero=(t0:CWord):>CWord=>$unsafe {
 cx_equal=(a:CWord b:CWord e:CWord=0):>bool=>$unsafe {
     let x=cx_value(a)
     let y=cx_value(b)
-    if cx_is_int(x.type) and cx_is_int(y.type) and(x.type =? cx_T_MATH_INT[0] or y.type =? cx_T_MATH_INT[0]) and(x.items.length >? 0 or y.items.length >? 0) {
+    if cx_is_int(x.type) and cx_is_int(y.type) and(x.type =? T_MATH_INT or y.type =? T_MATH_INT) and(x.items.length >? 0 or y.items.length >? 0) {
         return cx_value(cx_math_binary(e  'eq'  cx_exact_operand(a  e)  cx_exact_operand(b  e))).i not=? 0
     }
     if x.i not=? y.i or x.s not=? y.s or x.items.length not=? y.items.length {return false}
@@ -268,37 +186,37 @@ cx_equal=(a:CWord b:CWord e:CWord=0):>bool=>$unsafe {
 let cx_fixed_internal:CWord=0
 cx_exact_operand=(v:CWord e:CWord):>CWord=>$unsafe {
     let x=cx_value(v)
-    if x.type =? cx_T_MATH_INT[0] {return v}
-    if not cx_types[0].ptr[x.type].sign and x.i <? 0 {return cx_math_unpack(cx_math_runtime("__mi_unsigned"  [v]  e))}
-    cx_int(cx_T_MATH_INT[0]  x.i)
+    if x.type =? T_MATH_INT {return v}
+    if not types.ptr[x.type].sign and x.i <? 0 {return cx_math_unpack(cx_math_runtime("__mi_unsigned"  [v]  e))}
+    cx_int(T_MATH_INT  x.i)
 }
 cx_remap_str_set=(v:CWord xt:CWord tt:CWord e:CWord):>CWord=>$unsafe {
     let x=cx_value(v)
-    let ss=cx_host[0].str_set_of(xt)
-    let ts=cx_host[0].str_set_of(tt)
+    let ss=str_set_of(xt)
+    let ts=str_set_of(tt)
     if ss not=? 0 and ts not=? 0 and ss not=? ts {
-        let word=cx_str_sets[0][ss][x.i]
-        let k=cx_str_sets[0][ts].index_of(word) ?? -1
+        let word=str_sets[ss][x.i]
+        let k=str_sets[ts].index_of(word) ?? -1
         if k <? 0 {cx_fail(e  "the value is not a member of {cx_dt(tt)}")}
         return cx_add(CTValue[type = tt  i = k])
     }
     if cx_tkind(tt) =? 'opt' {
         let et=cx_telem(tt)
-        let ets=cx_host[0].str_set_of(et)
+        let ets=str_set_of(et)
         if ets not=? 0 {
             if cx_tkind(xt) =? 'opt' {
-                let es=cx_host[0].str_set_of(cx_telem(xt))
+                let es=str_set_of(cx_telem(xt))
                 if es not=? 0 and es not=? ets {
                     if x.i =? 0 or x.items.length =? 0 {return cx_add(CTValue[type = tt  i = 0])}
-                    let word=cx_str_sets[0][es][cx_value(x.items[0]).i]
-                    let k=cx_str_sets[0][ets].index_of(word) ?? -1
+                    let word=str_sets[es][cx_value(x.items[0]).i]
+                    let k=str_sets[ets].index_of(word) ?? -1
                     if k <? 0 {cx_fail(e  "the value is not a member of {cx_dt(tt)}")}
                     return cx_add(CTValue[type = tt  i = 1  items = [cx_add(CTValue[type = et  i = k])]])
                 }
             }
             else if ss not=? 0 {
-                let word=cx_str_sets[0][ss][x.i]
-                let k=cx_str_sets[0][ets].index_of(word) ?? -1
+                let word=str_sets[ss][x.i]
+                let k=str_sets[ets].index_of(word) ?? -1
                 if k <? 0 {cx_fail(e  "the value is not a member of {cx_dt(tt)}")}
                 return cx_add(CTValue[type = tt  i = 1  items = [cx_add(CTValue[type = et  i = k])]])
             }
@@ -307,7 +225,7 @@ cx_remap_str_set=(v:CWord xt:CWord tt:CWord e:CWord):>CWord=>$unsafe {
     0
 }
 cx_store=(v:CWord t0:CWord e:CWord):>CWord=>$unsafe {
-    let t=cx_host[0].representation_type(t0)
+    let t=representation_type(t0)
     if v not=? 0 {
         let xt=cx_prune(cx_value(v).type)
         let tt=cx_prune(t)
@@ -316,26 +234,26 @@ cx_store=(v:CWord t0:CWord e:CWord):>CWord=>$unsafe {
             if remapped not=? 0 {return remapped}
         }
     }
-    if cx_fixed_internal >? 0 or v =? 0 or not cx_host[0].exact_type(t  cx_nodes[0].ptr[e].pos) {return v}
+    if cx_fixed_internal >? 0 or v =? 0 or not exact_type(t  nodes.ptr[e].pos) {return v}
     let x=cx_value(v)
-    if x.type not=? cx_T_MATH_INT[0] {return v}
+    if x.type not=? T_MATH_INT {return v}
     let word=x.i
     if x.items.length >? 0 {
-        let checked=cx_math_runtime((if cx_types[0].ptr[t].sign {"__mi_signed"} else {"__mi_to_unsigned"})  [cx_math_rep(v)]  e)
+        let checked=cx_math_runtime((if types.ptr[t].sign {"__mi_signed"} else {"__mi_to_unsigned"})  [cx_math_rep(v)]  e)
         word=cx_value(checked).i
     }
-    else if not cx_types[0].ptr[t].sign and word <? 0 {cx_fail(e  "exact integer result does not fit {cx_dt(t)}")}
-    if CWord(cx_types[0].ptr[t].bits) <? 64 and not cx_host[0].int_fits(word  t) {cx_fail(e  "exact integer result does not fit {cx_dt(t)}")}
+    else if not types.ptr[t].sign and word <? 0 {cx_fail(e  "exact integer result does not fit {cx_dt(t)}")}
+    if CWord(types.ptr[t].bits) <? 64 and not int_fits(word  t) {cx_fail(e  "exact integer result does not fit {cx_dt(t)}")}
     cx_int(t  word)
 }
 cx_binary=(e:CWord op:Tok a:CWord b:CWord t:CWord):>CWord=>$unsafe {
     let x=cx_value(a)
     let y=cx_value(b)
     if(op =? 'slash' or op =? 'percent') and cx_is_int(y.type) and y.i =? 0 and y.items.length =? 0 {cx_fail(e  "division by zero")}
-    if cx_fixed_internal =? 0 and cx_is_int(x.type) and cx_is_int(y.type) and(cx_host[0].exact_type(t  cx_nodes[0].ptr[e].pos) or x.type =? cx_T_MATH_INT[0] or y.type =? cx_T_MATH_INT[0]) and cx_int_policy(t) =? 0 {
+    if cx_fixed_internal =? 0 and cx_is_int(x.type) and cx_is_int(y.type) and(exact_type(t  nodes.ptr[e].pos) or x.type =? T_MATH_INT or y.type =? T_MATH_INT) and cx_int_policy(t) =? 0 {
         return cx_math_binary(e  op  cx_exact_operand(a  e)  cx_exact_operand(b  e))
     }
-    if x.type =? cx_T_MATH_INT[0] and(x.items.length >? 0 or y.items.length >? 0) {return cx_math_binary(e  op  a  b)}
+    if x.type =? T_MATH_INT and(x.items.length >? 0 or y.items.length >? 0) {return cx_math_binary(e  op  a  b)}
     if cx_tkind(x.type) =? 'ptr' {
         if cx_tkind(t) not=? 'ptr' or(op not=? 'plus' and op not=? 'minus') {cx_fail(e  "pointer comparisons and host addresses are not allowed")}
         x.i = CWord(x.i) + (if op =? 'plus' {CWord(y.i)} else {-CWord(y.i)}) * cx_tsize(cx_telem(x.type))
@@ -343,21 +261,21 @@ cx_binary=(e:CWord op:Tok a:CWord b:CWord t:CWord):>CWord=>$unsafe {
     }
     if op =? 'eq' or op =? 'ne' {
         let eq=cx_equal(a  b  e)
-        return cx_int(cx_T_BOOL[0]  int64(if op =? 'eq' {eq} else {not eq}))
+        return cx_int(T_BOOL  int64(if op =? 'eq' {eq} else {not eq}))
     }
     if cx_tkind(x.type) =? 'str_' {
-        if op =? 'plus' {return cx_add(CTValue[type = cx_T_STR[0]  s = "{x.s}{y.s}"])}
-        if op =? 'lt' {return cx_int(cx_T_BOOL[0]  int64(x.s <? y.s))}
-        if op =? 'le' {return cx_int(cx_T_BOOL[0]  int64(x.s <=? y.s))}
-        if op =? 'gt' {return cx_int(cx_T_BOOL[0]  int64(x.s >? y.s))}
-        if op =? 'ge' {return cx_int(cx_T_BOOL[0]  int64(x.s >=? y.s))}
+        if op =? 'plus' {return cx_add(CTValue[type = T_STR  s = "{x.s}{y.s}"])}
+        if op =? 'lt' {return cx_int(T_BOOL  int64(x.s <? y.s))}
+        if op =? 'le' {return cx_int(T_BOOL  int64(x.s <=? y.s))}
+        if op =? 'gt' {return cx_int(T_BOOL  int64(x.s >? y.s))}
+        if op =? 'ge' {return cx_int(T_BOOL  int64(x.s >=? y.s))}
     }
     if cx_tkind(x.type) =? 'array' and op =? 'plus' {return cx_add(CTValue[type = t  items = [x.items... y.items...]])}
     if cx_is_float(x.type) {
-        if op =? 'lt' {return cx_int(cx_T_BOOL[0]  int64(x.f <? y.f))}
-        if op =? 'le' {return cx_int(cx_T_BOOL[0]  int64(x.f <=? y.f))}
-        if op =? 'gt' {return cx_int(cx_T_BOOL[0]  int64(x.f >? y.f))}
-        if op =? 'ge' {return cx_int(cx_T_BOOL[0]  int64(x.f >=? y.f))}
+        if op =? 'lt' {return cx_int(T_BOOL  int64(x.f <? y.f))}
+        if op =? 'le' {return cx_int(T_BOOL  int64(x.f <=? y.f))}
+        if op =? 'gt' {return cx_int(T_BOOL  int64(x.f >? y.f))}
+        if op =? 'ge' {return cx_int(T_BOOL  int64(x.f >=? y.f))}
         if op =? 'plus' {return cx_float(t  x.f + y.f)}
         if op =? 'minus' {return cx_float(t  x.f - y.f)}
         if op =? 'star' {return cx_float(t  x.f * y.f)}
@@ -365,39 +283,39 @@ cx_binary=(e:CWord op:Tok a:CWord b:CWord t:CWord):>CWord=>$unsafe {
         cx_fail(e  "this floating operation is not supported")
     }
     if not cx_is_int(x.type) and cx_tkind(x.type) not=? 'bool_' {cx_fail(e  "this operation on {cx_dt(x.type)} is not supported")}
-    let sg=cx_types[0].ptr[x.type].sign
+    let sg=types.ptr[x.type].sign
     let p=CWord(x.i)
     let q=CWord(y.i)
     if not sg {
         p=p xor(-9223372036854775807 - 1)
         q=q xor(-9223372036854775807 - 1)
     }
-    if op =? 'lt' {return cx_int(cx_T_BOOL[0]  int64(p <? q))}
-    if op =? 'le' {return cx_int(cx_T_BOOL[0]  int64(p <=? q))}
-    if op =? 'gt' {return cx_int(cx_T_BOOL[0]  int64(p >? q))}
-    if op =? 'ge' {return cx_int(cx_T_BOOL[0]  int64(p >=? q))}
+    if op =? 'lt' {return cx_int(T_BOOL  int64(p <? q))}
+    if op =? 'le' {return cx_int(T_BOOL  int64(p <=? q))}
+    if op =? 'gt' {return cx_int(T_BOOL  int64(p >? q))}
+    if op =? 'ge' {return cx_int(T_BOOL  int64(p >=? q))}
     if cx_int_policy(t) =? 2 and(op =? 'plus' or op =? 'minus' or op =? 'star' or op =? 'shl') {
-        let left=cx_int(cx_T_MATH_INT[0]  x.i)
-        let right=cx_int(cx_T_MATH_INT[0]  y.i)
-        if not cx_types[0].ptr[x.type].sign and x.i <? 0 {left=cx_math_unpack(cx_math_runtime("__mi_unsigned"  [a]  e))}
-        if not cx_types[0].ptr[y.type].sign and y.i <? 0 {right=cx_math_unpack(cx_math_runtime("__mi_unsigned"  [b]  e))}
+        let left=cx_int(T_MATH_INT  x.i)
+        let right=cx_int(T_MATH_INT  y.i)
+        if not types.ptr[x.type].sign and x.i <? 0 {left=cx_math_unpack(cx_math_runtime("__mi_unsigned"  [a]  e))}
+        if not types.ptr[y.type].sign and y.i <? 0 {right=cx_math_unpack(cx_math_runtime("__mi_unsigned"  [b]  e))}
         if op =? 'shl' and(y.i <? 0 or y.i >=? 64) {
             if x.i =? 0 {return cx_int(t  0)}
-            let bits=CWord(cx_types[0].ptr[t].bits)
-            if cx_types[0].ptr[t].sign {
+            let bits=CWord(types.ptr[t].bits)
+            if types.ptr[t].sign {
                 return cx_int(t  if x.i <? 0 {-(CWord(1) << (bits - 1))} else {(CWord(1) << (bits - 1)) - 1})
             }
             return cx_int(t  if bits =? 64 {-1} else {(CWord(1) << bits) - 1})
         }
         let value=cx_math_binary(e  op  left  right)
-        let bits=CWord(cx_types[0].ptr[t].bits)
+        let bits=CWord(types.ptr[t].bits)
         let hi=if bits =? 64 {-1} else {(CWord(1) << bits) - 1}
         let lo:CWord=0
-        if cx_types[0].ptr[t].sign {
+        if types.ptr[t].sign {
             hi=CWord(uint64<overflow='wrap'>(hi) >> 1)
             lo=-hi - 1
         }
-        let clamped=cx_math_runtime("__mi_clamp_word"  [cx_math_rep(value)  cx_int(cx_T_INT[0]  lo)  cx_int(cx_T_INT[0]  hi)  cx_int(cx_T_INT[0]  int64(not cx_types[0].ptr[t].sign))]  e)
+        let clamped=cx_math_runtime("__mi_clamp_word"  [cx_math_rep(value)  cx_int(T_INT  lo)  cx_int(T_INT  hi)  cx_int(T_INT  int64(not types.ptr[t].sign))]  e)
         return cx_int(t  cx_value(clamped).i)
     }
     p=x.i
@@ -418,7 +336,7 @@ cx_binary=(e:CWord op:Tok a:CWord b:CWord t:CWord):>CWord=>$unsafe {
     else if op =? 'pipe' {r=p | q}
     else if op =? 'caret' {r=p xor q}
     else if op =? 'shl' or op =? 'shr' {
-        if cx_host[0].dewy_at(cx_nodes[0].ptr[e].pos) and(q <? 0 or q >=? 64) {
+        if dewy_at(nodes.ptr[e].pos) and(q <? 0 or q >=? 64) {
             r=if op =? 'shr' and sg {p >> 63} else {0}
         }
         else if op =? 'shl' {r=p << (q & 63)}
@@ -426,9 +344,9 @@ cx_binary=(e:CWord op:Tok a:CWord b:CWord t:CWord):>CWord=>$unsafe {
         else {r=CWord(uint64<overflow='wrap'>(p) >> (q & 63))}
     }
     else {cx_fail(e  "unsupported arithmetic operator")}
-    if cx_nodes[0].ptr[e].kind =? 'binary' and node_aux2(cx_nodes[0].ptr[e].op_ext) =? - 1 and sg and(op =? 'slash' or op =? 'percent') {
+    if nodes.ptr[e].kind =? 'binary' and node_aux2(nodes.ptr[e].op_ext) =? - 1 and sg and(op =? 'slash' or op =? 'percent') {
         if op =? 'slash' and q =? - 1 {
-            if cx_int_policy(t) =? 2 and p =? - (CWord(1) << (CWord(cx_types[0].ptr[t].bits) - 1)) {r=(CWord(1) << (CWord(cx_types[0].ptr[t].bits) - 1)) - 1}
+            if cx_int_policy(t) =? 2 and p =? - (CWord(1) << (CWord(types.ptr[t].bits) - 1)) {r=(CWord(1) << (CWord(types.ptr[t].bits) - 1)) - 1}
         }
         else if q not=? - 1 {
             let remainder=mod(p q kind='trunc')
@@ -441,9 +359,9 @@ cx_binary=(e:CWord op:Tok a:CWord b:CWord t:CWord):>CWord=>$unsafe {
     cx_int(t  r)
 }
 cx_member=(e:CWord):>CWord=>$unsafe {
-    if cx_nodes[0].ptr[e].aux =? - 3 {return CWord(cx_nodes[0].ptr[e].ival)}
-    if cx_tkind(cx_ntype(CWord(cx_nodes[0].ptr[e].a))) =? 'tuple' {return CWord(cx_nodes[0].ptr[e].ival)}
-    CWord(cx_nodes[0].ptr[e].aux)
+    if nodes.ptr[e].aux =? - 3 {return CWord(nodes.ptr[e].ival)}
+    if cx_tkind(cx_ntype(CWord(nodes.ptr[e].a))) =? 'tuple' {return CWord(nodes.ptr[e].ival)}
+    CWord(nodes.ptr[e].aux)
 }
 cx_read_place=(p:CTPlace):>CWord=>$unsafe {
     let v=cx_frames[p.frame].values[p.local]
@@ -477,10 +395,10 @@ cx_own=(p:CTPlace depth:CWord):>CWord=>$unsafe {
     }
     loop at in [0..depth) {
         let index=p.path[at]
-        let child=cx_ct_values[0][v].items[index]
+        let child=ct_values[v].items[index]
         if child <=? 0 or child >=? cx_owner.length or cx_owner[child] not=? v {
             child=cx_own_copy(child  v)
-            cx_ct_values[0][v].items[index] = child
+            ct_values[v].items[index] = child
         }
         v=child
     }
@@ -493,24 +411,24 @@ cx_write_place=(p:CTPlace value:CWord):>void=>$unsafe {
         return
     }
     let at=cx_own(p  p.path.length - 1)
-    cx_ct_values[0][at].items[p.path[p.path.length - 1]] = value
+    ct_values[at].items[p.path[p.path.length - 1]] = value
 }
 cx_place=(e:CWord):>CTPlace=>$unsafe {
-    let k=cx_nodes[0].ptr[e].kind
-    if k =? 'ident' and cx_nodes[0].ptr[e].aux =? int32<overflow='wrap'>(CWord(1)) {
-        let l=CWord(cx_nodes[0].ptr[e].sym)
+    let k=nodes.ptr[e].kind
+    if k =? 'ident' and nodes.ptr[e].aux =? int32<overflow='wrap'>(CWord(1)) {
+        let l=CWord(nodes.ptr[e].sym)
         let reference=cx_frames[cx_frame].refs.get(l)
         if reference isnt? none {return cx_places[reference as int64]}
-        if CWord(cx_locals[0].ptr[l].flags) & LF_ALIAS not=? 0 {return cx_place(CWord(cx_locals[0].ptr[l].alias))}
+        if CWord(locals.ptr[l].flags) & LF_ALIAS not=? 0 {return cx_place(CWord(locals.ptr[l].alias))}
         if not (l in? cx_frames[cx_frame].values) {cx_fail(e  "a runtime local has no compile-time value")}
         return CTPlace[frame = cx_frame  local = l]
     }
     if k =? 'field' or k =? 'index' or k =? 'narrow' or k =? 'unwrap' {
-        let p=cx_place(CWord(cx_nodes[0].ptr[e].a))
+        let p=cx_place(CWord(nodes.ptr[e].a))
         let v=cx_read_place(p)
         let index:CWord=0
         if k =? 'field' {index=cx_member(e)}
-        else if k =? 'index' {index=cx_value(cx_expr(CWord(cx_nodes[0].ptr[e].b))).i}
+        else if k =? 'index' {index=cx_value(cx_expr(CWord(nodes.ptr[e].b))).i}
         if cx_frames[cx_frame].signal not=? 0 {return p}
         if index <? 0 or index >=? cx_value(v).items.length {cx_fail(e  "index out of bounds or absent value")}
         p.path.push(index)
@@ -523,8 +441,8 @@ cx_global=(e:CWord g:CWord):>CWord=>$unsafe {
     let cached=cx_global_cache.get(g)
     if cached isnt? none {return cached as int64}
     if cx_pending.contains(g) {cx_fail(e  "cyclic constant initialization")}
-    let initial=cx_host[0].binding_const_init(2  g  cx_nodes[0].ptr[e].pos)
-    if initial =? 0 {cx_fail(e  "mutable global '{cx_name_of(CWord(cx_globals[0].ptr[g].name))}' is not a compile-time constant; host effects are not allowed")}
+    let initial=checked_const_init(2  g  nodes.ptr[e].pos)
+    if initial =? 0 {cx_fail(e  "mutable global '{cx_name_of(CWord(globals.ptr[g].name))}' is not a compile-time constant; host effects are not allowed")}
     cx_pending.push(g)
 # A global initializer cannot see its caller's locals.
     let saved=cx_frame
@@ -536,13 +454,13 @@ cx_global=(e:CWord g:CWord):>CWord=>$unsafe {
     cx_pending.pop();
     cx_global_cache[g] = v
 # Materialize demanded constant tables: no evaluator call runs at startup.
-    let produced2=int32<overflow='wrap'>(cx_literal(v  cx_nodes[0].ptr[initial].pos))
-    cx_nodes[0].ptr[CWord(cx_globals[0].ptr[g].decl)].b = produced2
+    let produced2=int32<overflow='wrap'>(cx_literal(v  nodes.ptr[initial].pos))
+    nodes.ptr[CWord(globals.ptr[g].decl)].b = produced2
     v
 }
 cx_is_text_of_bytes=(f:CWord):>bool=>$unsafe {
-    let d=CWord(cx_fns[0].ptr[f].decl)
-    d not=? 0 and cx_name_of(CWord(cx_nodes[0].ptr[d].name)) =? "__str_from_bytes"
+    let d=CWord(fns.ptr[f].decl)
+    d not=? 0 and cx_name_of(CWord(nodes.ptr[d].name)) =? "__str_from_bytes"
 }
 # The bundled text library's few raw-memory steps, done on evaluator storage: 0 for any other
 # function, 1 `__str_from`, 2 `__buf_append_raw`, 3 `__buf_byte`, 4 `__case_text`, 5-7 Dewy's
@@ -551,10 +469,10 @@ cx_is_text_of_bytes=(f:CWord):>bool=>$unsafe {
 cx_raw_step=(f:CWord):>CWord=>$unsafe {
     let known=cx_raw_steps.get(f)
     if known not=? none {return known}
-    let d=CWord(cx_fns[0][f].decl)
+    let d=CWord(fns[f].decl)
     let step:CWord=0
-    if d not=? 0 and cx_files[0][cx_pos_file(cx_nodes[0].ptr[d].pos)].path.startswith("{cx_lib_dir[0]}/") {
-        let name=cx_name_of(CWord(cx_nodes[0].ptr[d].name))
+    if d not=? 0 and files[cx_pos_file(nodes.ptr[d].pos)].path.startswith("{lib_dir}/") {
+        let name=cx_name_of(CWord(nodes.ptr[d].name))
         if name =? "__str_from" {step=1}
         else if name =? "__buf_append_raw" {step=2}
         else if name =? "__buf_byte" {step=3}
@@ -563,7 +481,7 @@ cx_raw_step=(f:CWord):>CWord=>$unsafe {
         else if name =? "__dewy_string_slice" {step=6}
         else if name =? "__dewy_string_length" {step=7}
         else if name =? "__ascii_char" {step=8}
-        else if name =? "join" and cx_files[0][cx_pos_file(cx_nodes[0].ptr[d].pos)].path.endswith("/core/str.jo") {step=9}
+        else if name =? "join" and files[cx_pos_file(nodes.ptr[d].pos)].path.endswith("/core/str.jo") {step=9}
         else if name =? "__graphemes_ascii_fill" {step=10}
     }
     cx_raw_steps[f] = step
@@ -596,15 +514,15 @@ cx_string_step=(e:CWord f:CWord step:CWord):>CWord=>$unsafe {
             stop=if cx_value(values[4]).i not=? 0 {cx_value(values[2]).i + cx_value(values[3]).i} else {bytes.length}
         }
         if 0 <=? lo <=? stop and stop <=? bytes.length and cx_plain_text(bytes stop + 1) {
-            return cx_add(CTValue[type = cx_ntype(e)  s = cx_host[0].byte_cut(s lo stop)])
+            return cx_add(CTValue[type = cx_ntype(e)  s = checked_byte_cut(s lo stop)])
         }
     }
     # (anything else, a bad index included, is the library's)
-    let call=cx_mk('call'  cx_nodes[0].ptr[e].pos)
-    cx_nodes[0].ptr[call].sym = int32<overflow='wrap'>(f)
-    cx_nodes[0].ptr[call].type = cx_nodes[0].ptr[e].type
+    let call=cx_mk('call'  nodes.ptr[e].pos)
+    nodes.ptr[call].sym = int32<overflow='wrap'>(f)
+    nodes.ptr[call].type = nodes.ptr[e].type
     let actual:array<int64>=[]
-    loop value in values {actual.push(cx_literal(value  cx_nodes[0].ptr[e].pos))}
+    loop value in values {actual.push(cx_literal(value  nodes.ptr[e].pos))}
     cx_set_list(call  actual)
     cx_raw_skip=call
     cx_call(call)
@@ -613,11 +531,11 @@ cx_raw_call=(e:CWord step:CWord):>CWord=>$unsafe {
     if step =? 8 {
         let b=cx_value(cx_expr(cx_kid(e  0))).i
         let bytes:array<uint8>=[uint8(b & 0x7f)]
-        return cx_add(CTValue[type = cx_ntype(e)  s = cx_host[0].str_from_bytes(bytes)])
+        return cx_add(CTValue[type = cx_ntype(e)  s = checked_bytes(bytes)])
     }
     if step =? 9 {
         let a0=cx_value(cx_expr(cx_kid(e  0)))
-        let parts_first=cx_types[0][cx_prune(a0.type)].kind =? 'array'
+        let parts_first=types[cx_prune(a0.type)].kind =? 'array'
         let parts=if parts_first {a0} else {cx_value(cx_expr(cx_kid(e  1)))}
         let sep:array<uint8>=if parts_first {if cx_nkids(e) >? 1 {cx_bytes(cx_value(cx_expr(cx_kid(e  1))).s)} else {[]}} else {cx_bytes(a0.s)}
         let out:array<uint8>=[]
@@ -625,7 +543,7 @@ cx_raw_call=(e:CWord step:CWord):>CWord=>$unsafe {
             if i >? 0 {loop c in sep {out.push(c)}}
             loop c in cx_bytes(cx_value(parts.items[i]).s) {out.push(c)}
         }
-        return cx_add(CTValue[type = cx_ntype(e)  s = cx_host[0].str_from_bytes(out)])
+        return cx_add(CTValue[type = cx_ntype(e)  s = checked_bytes(out)])
     }
     if step =? 10 {
         let p=cx_place(cx_kid(e  0))
@@ -639,18 +557,18 @@ cx_raw_call=(e:CWord step:CWord):>CWord=>$unsafe {
             if b =? 13 {
                 if i + 1 <? n and CWord(s[i + 1]) =? 10 {
                     let bytes:array<uint8>=[uint8(13) uint8(10)]
-                    cx_ct_values[0][at].items.push(cx_add(CTValue[type = cx_T_STR[0]  s = cx_host[0].str_from_bytes(bytes)]))
+                    ct_values[at].items.push(cx_add(CTValue[type = T_STR  s = checked_bytes(bytes)]))
                     i += 2
                     continue
                 }
                 let bytes:array<uint8>=[uint8(13)]
-                cx_ct_values[0][at].items.push(cx_add(CTValue[type = cx_T_STR[0]  s = cx_host[0].str_from_bytes(bytes)]))
+                ct_values[at].items.push(cx_add(CTValue[type = T_STR  s = checked_bytes(bytes)]))
                 i += 1
                 continue
             }
             if b not=? 10 and i + 1 <? n and CWord(s[i + 1]) >=? 128 {break}
             let bytes:array<uint8>=[uint8(b)]
-            cx_ct_values[0][at].items.push(cx_add(CTValue[type = cx_T_STR[0]  s = cx_host[0].str_from_bytes(bytes)]))
+            ct_values[at].items.push(cx_add(CTValue[type = T_STR  s = checked_bytes(bytes)]))
             i += 1
         }
         return cx_int(cx_ntype(e)  i)
@@ -659,52 +577,52 @@ cx_raw_call=(e:CWord step:CWord):>CWord=>$unsafe {
         let source=cx_value(cx_expr(cx_kid(e  0)))
         let n=cx_value(cx_expr(cx_kid(e  1))).i
         let bytes:array<uint8>=[]
-        loop i in [0..n) {bytes.push(uint8(cx_value(cx_load(e  source  i  cx_T_U8[0])).i & 0xff))}
-        return cx_add(CTValue[type = cx_ntype(e)  s = cx_host[0].str_from_bytes(bytes)])
+        loop i in [0..n) {bytes.push(uint8(cx_value(cx_load(e  source  i  T_U8)).i & 0xff))}
+        return cx_add(CTValue[type = cx_ntype(e)  s = checked_bytes(bytes)])
     }
     let p=cx_place(cx_kid(e  0))
     if step =? 2 {
         let source=cx_value(cx_expr(cx_kid(e  1)))
         let n=cx_value(cx_expr(cx_kid(e  2))).i
         let bytes:array<int64>=[]
-        loop i in [0..n) {bytes.push(cx_load(e  source  i  cx_T_U8[0]))}
+        loop i in [0..n) {bytes.push(cx_load(e  source  i  T_U8))}
         let at=cx_own(p  p.path.length)
-        loop b in bytes {cx_ct_values[0][at].items.push(b)}
+        loop b in bytes {ct_values[at].items.push(b)}
     }
     else {
-        let b=cx_int(cx_T_U8[0]  cx_value(cx_expr(cx_kid(e  1))).i & 0xff)
+        let b=cx_int(T_U8  cx_value(cx_expr(cx_kid(e  1))).i & 0xff)
         let at=cx_own(p  p.path.length)
-        cx_ct_values[0][at].items.push(b)
+        ct_values[at].items.push(b)
     }
     0
 }
 cx_call=(e:CWord):>CWord=>$unsafe {
-    let f=CWord(cx_nodes[0].ptr[e].sym)
-    if cx_nodes[0].ptr[e].aux not=? 0 or f <=? 0 {cx_fail(e  "indirect calls are not supported")}
+    let f=CWord(nodes.ptr[e].sym)
+    if nodes.ptr[e].aux not=? 0 or f <=? 0 {cx_fail(e  "indirect calls are not supported")}
     let raw_step=if cx_raw_skip =? e {0} else {cx_raw_step(f)}
-    if raw_step =? 4 {f=cx_host[0].runtime_fn("__case_text_plain")}
+    if raw_step =? 4 {f=runtime_fn("__case_text_plain")}
     else if raw_step >=? 5 and raw_step <=? 7 {return cx_string_step(e  f  raw_step)}
     else if raw_step not=? 0 {return cx_raw_call(e  raw_step)}
     cx_stack.push(e)
-    if cx_fns[0][f].decl not=? 0 and cx_has_flag(CWord(cx_fns[0][f].decl)  NF_EXTERN) {cx_fail(e  "external calls and host effects are not allowed")}
-    cx_host[0].check_fn_body(f)
-    if cx_fns[0][f].state not=? 2 {cx_fail(e  "the function body is still being checked")}
-    if cx_fns[0][f].has_env {cx_fail(e  "capturing closures are not supported")}
+    if fns[f].decl not=? 0 and cx_has_flag(CWord(fns[f].decl)  NF_EXTERN) {cx_fail(e  "external calls and host effects are not allowed")}
+    checked_member_body(f)
+    if fns[f].state not=? 2 {cx_fail(e  "the function body is still being checked")}
+    if fns[f].has_env {cx_fail(e  "capturing closures are not supported")}
     let frame=CTFrame[]
 # The checker records source argument order separately from parameter order.
     let order:array<int64>=[]
-    if cx_nodes[0].ptr[e].c not=? 0 {order=cx_host[0].call_eval_order(e)}
+    if nodes.ptr[e].c not=? 0 {order=call_eval_order(e)}
     else {
         loop i in [0..cx_nkids(e)) {order.push(i)}
     }
     loop i in order {
-        let l=cx_fns[0][f].params[i]
-        if CWord(cx_locals[0].ptr[l].flags) & LF_MUTPARAM not=? 0 {
+        let l=fns[f].params[i]
+        if CWord(locals.ptr[l].flags) & LF_MUTPARAM not=? 0 {
             let p=cx_place(cx_kid(e  i))
             frame.refs[l] = cx_places.length
             cx_places.push(p)
         }
-        else {frame.values[l] = cx_store(cx_expr(cx_kid(e  i))  CWord(cx_locals[0].ptr[l].type)  e)}
+        else {frame.values[l] = cx_store(cx_expr(cx_kid(e  i))  CWord(locals.ptr[l].type)  e)}
         if cx_frames[cx_frame].signal not=? 0 {
             cx_stack.pop();
             return cx_frames[cx_frame].result
@@ -713,9 +631,9 @@ cx_call=(e:CWord):>CWord=>$unsafe {
     let saved=cx_frame
     cx_frames.push(frame)
     cx_frame=cx_frames.length - 1
-    let v=cx_block(CWord(cx_fns[0][f].body))
+    let v=cx_block(CWord(fns[f].body))
     if cx_frames[cx_frame].signal =? 1 {v=cx_frames[cx_frame].result}
-    v=cx_store(v  CWord(cx_fns[0][f].ret)  e)
+    v=cx_store(v  CWord(fns[f].ret)  e)
     cx_frames.pop();
     cx_frame=saved
     cx_stack.pop();
@@ -726,29 +644,29 @@ cx_call=(e:CWord):>CWord=>$unsafe {
 }
 cx_ref_term=(e:CWord term:RefTerm self:CWord):>CWord=>$unsafe {
     let value=self
-    if term.kind =? 1 {value=cx_int((if term.unsigned {cx_T_U64[0]} else {cx_T_INT[0]})  term.value)}
+    if term.kind =? 1 {value=cx_int((if term.unsigned {T_U64} else {T_INT})  term.value)}
     else if term.kind not=? 0 {cx_fail(e  "dependent refinement is not supported in compile-time execution")}
     loop selector in term.path {
         let x=cx_value(value)
         if selector =? - 1 {
             if cx_tkind(x.type) =? 'str_' {
-                let call=cx_mk('call'  cx_nodes[0].ptr[e].pos)
-                cx_nodes[0].ptr[call].sym = int32<overflow='wrap'>(cx_host[0].runtime_fn("__dewy_string_length"))
-                cx_nodes[0].ptr[call].type = int32<overflow='wrap'>(cx_T_INT[0])
-                cx_set_list(call  [cx_literal(value  cx_nodes[0].ptr[e].pos)])
+                let call=cx_mk('call'  nodes.ptr[e].pos)
+                nodes.ptr[call].sym = int32<overflow='wrap'>(runtime_fn("__dewy_string_length"))
+                nodes.ptr[call].type = int32<overflow='wrap'>(T_INT)
+                cx_set_list(call  [cx_literal(value  nodes.ptr[e].pos)])
                 value=cx_call(call)
             }
-            else if cx_tkind(x.type) =? 'array' or cx_tkind(x.type) =? 'fixed' {value=cx_int(cx_T_INT[0]  x.items.length)}
+            else if cx_tkind(x.type) =? 'array' or cx_tkind(x.type) =? 'fixed' {value=cx_int(T_INT  x.items.length)}
             else {cx_fail(e  "refinement length needs a collection")}
         }
         else {
-            let base=cx_host[0].representation_type(x.type)
+            let base=representation_type(x.type)
             if cx_tkind(base) not=? 'struct_' {cx_fail(e  "refinement projection needs a record")}
-            let si=CWord(cx_types[0].ptr[base].st)
-            cx_host[0].check_struct_fields(si)
+            let si=CWord(types.ptr[base].st)
+            check_struct_fields(si)
             let index:CWord=-1
-            loop i in [0..CWord(cx_structs[0].ptr[si].nfields)) {
-                if CWord(cx_fields[0].ptr[CWord(cx_structs[0].ptr[si].fields) + i].name) =? selector {index=i}
+            loop i in [0..CWord(structs.ptr[si].nfields)) {
+                if CWord(fields.ptr[CWord(structs.ptr[si].fields) + i].name) =? selector {index=i}
             }
             if index <? 0 or index >=? x.items.length {cx_fail(e  "refinement projection is not available")}
             value=x.items[index]
@@ -756,13 +674,13 @@ cx_ref_term=(e:CWord term:RefTerm self:CWord):>CWord=>$unsafe {
     }
     if not cx_is_int(cx_value(value).type) {cx_fail(e  "refinement needs an integer value")}
     value=cx_exact_operand(value  e)
-    if term.offset not=? 0 {value=cx_math_binary(e  'plus'  value  cx_int(cx_T_MATH_INT[0]  term.offset))}
+    if term.offset not=? 0 {value=cx_math_binary(e  'plus'  value  cx_int(T_MATH_INT  term.offset))}
     value
 }
 cx_refinement=(e:CWord value:CWord):>void=>$unsafe {
-    let t=cx_prune(CWord(node_aux2(cx_nodes[0].ptr[e].op_ext)))
-    if t <=? 0 or cx_types[0].ptr[t].kind not=? 'refined' {cx_fail(e  "refinement contract is not available")}
-    loop atom in cx_ref_predicates[0][CWord(cx_types[0].ptr[t].st)] {
+    let t=cx_prune(CWord(node_aux2(nodes.ptr[e].op_ext)))
+    if t <=? 0 or types.ptr[t].kind not=? 'refined' {cx_fail(e  "refinement contract is not available")}
+    loop atom in ref_predicates[CWord(types.ptr[t].st)] {
         let a=cx_ref_term(e  atom.a  value)
         let b=cx_ref_term(e  atom.b  value)
         if cx_value(cx_math_binary(e  atom.op  a  b)).i =? 0 {cx_fail(e  "refinement failed for {cx_dt(t)}")}
@@ -771,70 +689,70 @@ cx_refinement=(e:CWord value:CWord):>void=>$unsafe {
 cx_convert=(e:CWord v:CWord):>CWord=>$unsafe {
     let t=cx_prune(cx_ntype(e))
     let x=cx_value(v)
-    let cv=cx_conversion(CWord(cx_nodes[0].ptr[e].aux))
+    let cv=cx_conversion(CWord(nodes.ptr[e].aux))
     if cv =? 'fixed_store' {return cx_store(v  t  e)}
     if cv =? 'math2big' {return cx_math_runtime("__mi_big"  [cx_math_rep(v)]  e)}
     if cv =? 'big2math' {return cx_math_unpack(cx_math_runtime("__mi_pack"  [v]  e))}
-    if cv =? 'none_' and x.type =? cx_T_MATH_INT[0] and cx_host[0].math_rep_type(t) {return cx_math_rep(v)}
-    if cv =? 'none_' and t =? cx_T_MATH_INT[0] and cx_host[0].math_rep_type(x.type) {return cx_math_unpack(v)}
+    if cv =? 'none_' and x.type =? T_MATH_INT and math_rep_type(t) {return cx_math_rep(v)}
+    if cv =? 'none_' and t =? T_MATH_INT and math_rep_type(x.type) {return cx_math_unpack(v)}
     if cv =? 'wrap_int' or cv =? 'saturate_int' {
-        let bits=CWord(cx_types[0].ptr[t].bits)
+        let bits=CWord(types.ptr[t].bits)
         let hi=if bits =? 64 {-1} else {(CWord(1) << bits) - 1}
         let lo:CWord=0
-        if cx_types[0].ptr[t].sign {
+        if types.ptr[t].sign {
             hi=CWord(uint64<overflow='wrap'>(hi) >> 1)
             lo=-hi - 1
         }
-        if x.type =? cx_T_MATH_INT[0] {
-            let value=if cv =? 'wrap_int' {cx_math_runtime("__mi_low_word"  [cx_math_rep(v)]  e)} else {cx_math_runtime("__mi_clamp_word"  [cx_math_rep(v)  cx_int(cx_T_INT[0]  lo)  cx_int(cx_T_INT[0]  hi)  cx_int(cx_T_INT[0]  int64(not cx_types[0].ptr[t].sign))]  e)}
+        if x.type =? T_MATH_INT {
+            let value=if cv =? 'wrap_int' {cx_math_runtime("__mi_low_word"  [cx_math_rep(v)]  e)} else {cx_math_runtime("__mi_clamp_word"  [cx_math_rep(v)  cx_int(T_INT  lo)  cx_int(T_INT  hi)  cx_int(T_INT  int64(not types.ptr[t].sign))]  e)}
             return cx_int(t  cx_value(value).i)
         }
         let word=x.i
         if cv =? 'saturate_int' {
-            if cx_types[0].ptr[x.type].sign and word <? lo {word=lo}
-            else if(cx_types[0].ptr[t].sign and cx_types[0].ptr[x.type].sign and word >? hi) or((not cx_types[0].ptr[t].sign or not cx_types[0].ptr[x.type].sign) and uint64<overflow='wrap'>(word) >? uint64<overflow='wrap'>(hi)) {word=hi}
+            if types.ptr[x.type].sign and word <? lo {word=lo}
+            else if(types.ptr[t].sign and types.ptr[x.type].sign and word >? hi) or((not types.ptr[t].sign or not types.ptr[x.type].sign) and uint64<overflow='wrap'>(word) >? uint64<overflow='wrap'>(hi)) {word=hi}
         }
         return cx_int(t  word)
     }
     if cv =? 'int_' {
         # Exact intermediates already use this representation. A promotion
         # back to mathematical int must retain its BigInt payload.
-        if t =? cx_T_MATH_INT[0] and x.type =? cx_T_MATH_INT[0] {return v}
-        if t =? cx_T_MATH_INT[0] and cx_is_int(x.type) and not cx_types[0].ptr[x.type].sign and x.i <? 0 {return cx_math_unpack(cx_math_runtime("__mi_unsigned"  [v]  e))}
-        if x.type =? cx_T_MATH_INT[0] and x.items.length >? 0 {
-            let checked=cx_math_runtime((if cx_types[0].ptr[t].sign {"__mi_signed"} else {"__mi_to_unsigned"})  [cx_math_rep(v)]  e)
+        if t =? T_MATH_INT and x.type =? T_MATH_INT {return v}
+        if t =? T_MATH_INT and cx_is_int(x.type) and not types.ptr[x.type].sign and x.i <? 0 {return cx_math_unpack(cx_math_runtime("__mi_unsigned"  [v]  e))}
+        if x.type =? T_MATH_INT and x.items.length >? 0 {
+            let checked=cx_math_runtime((if types.ptr[t].sign {"__mi_signed"} else {"__mi_to_unsigned"})  [cx_math_rep(v)]  e)
             x=cx_value(checked)
         }
-        if(x.type =? cx_T_MATH_INT[0] or t =? cx_T_MATH_INT[0]) and not cx_host[0].int_widens(x.type  t) {
-            let fits=cx_host[0].int_fits(x.i  t)
-            if not cx_types[0].ptr[x.type].sign and x.i <? 0 and cx_types[0].ptr[t].sign {fits=false}
+        if(x.type =? T_MATH_INT or t =? T_MATH_INT) and not int_widens(x.type  t) {
+            let fits=int_fits(x.i  t)
+            if not types.ptr[x.type].sign and x.i <? 0 and types.ptr[t].sign {fits=false}
             if not fits {cx_fail(e  "integer overflow in conversion to {cx_dt(t)}")}
         }
         return cx_int(t  x.i)
     }
     if cv =? 'int2float' {
-        if x.type =? cx_T_MATH_INT[0] and x.items.length >? 0 {
+        if x.type =? T_MATH_INT and x.items.length >? 0 {
             let value=cx_math_runtime("__mi_float"  [cx_math_rep(v)]  e)
             return cx_float(t  cx_value(value).f)
         }
-        let f=if cx_types[0].ptr[x.type].sign {float64(x.i)} else {float64(uint64<overflow='wrap'>(x.i))}
+        let f=if types.ptr[x.type].sign {float64(x.i)} else {float64(uint64<overflow='wrap'>(x.i))}
         return cx_float(t  f)
     }
     if cv =? 'float_' {return cx_float(t  x.f)}
     if cv =? 'float2int' {
-        if t =? cx_T_MATH_INT[0] and not(x.f >=? - 9223372036854775808.0 and x.f <? 9223372036854775808.0) {
+        if t =? T_MATH_INT and not(x.f >=? - 9223372036854775808.0 and x.f <? 9223372036854775808.0) {
             return cx_math_unpack(cx_math_runtime("__mi_from_float"  [v]  e))
         }
-        let bits=CWord(cx_types[0].ptr[t].bits)
-        if t not=? cx_T_MATH_INT[0] and cx_host[0].dewy_at(cx_nodes[0].ptr[e].pos) {
-            let sg=cx_types[0].ptr[t].sign
+        let bits=CWord(types.ptr[t].bits)
+        if t not=? T_MATH_INT and dewy_at(nodes.ptr[e].pos) {
+            let sg=types.ptr[t].sign
             let lo=if sg and bits =? 64 {-9223372036854775809.0} else {if sg {-float64(CWord(1) << (bits - 1)) - 1.0} else {-1.0}}
             let hi=if bits =? 64 and not sg {18446744073709551616.0} else {if bits =? 64 {9223372036854775808.0} else {if sg {float64(CWord(1) << (bits - 1))} else {float64(CWord(1) << bits)}}}
 # (-2^63 - 1 rounds to -2^63, which fits: the lower test is inclusive there)
             let fits=x.f <? hi and(if sg and bits =? 64 {x.f >=? lo} else {x.f >? lo})
             if not fits {cx_fail(e  "{x.f} does not fit {cx_dt(t)}")}
         }
-        if bits =? 64 and not cx_types[0].ptr[t].sign {
+        if bits =? 64 and not types.ptr[t].sign {
             let r:CWord=0
             if x.f >=? 9223372036854775808.0 {r=CWord(int64(x.f - 9223372036854775808.0)) xor(-9223372036854775807 - 1)}
             else {r=max(0  CWord(int64(x.f)))}
@@ -842,17 +760,17 @@ cx_convert=(e:CWord v:CWord):>CWord=>$unsafe {
         }
         let r=CWord(int64(x.f))
         if bits <? 64 {
-            let lo=if cx_types[0].ptr[t].sign {-(CWord(1) << (bits - 1))} else {0}
-            let hi=if cx_types[0].ptr[t].sign {(CWord(1) << (bits - 1)) - 1} else {(CWord(1) << bits) - 1}
+            let lo=if types.ptr[t].sign {-(CWord(1) << (bits - 1))} else {0}
+            let hi=if types.ptr[t].sign {(CWord(1) << (bits - 1)) - 1} else {(CWord(1) << bits) - 1}
             r=min(hi  max(lo  r))
         }
         return cx_int(t  r)
     }
-    if cv =? 'refinement' and e in? cx_ref_narrowing[0] {
+    if cv =? 'refinement' and e in? ref_narrowing {
 # (a proven integer conversion, uint8(n): the value must fit)
-        let to=cx_ref_narrowing[0][e]
-        let fits=cx_host[0].int_fits(x.i  to)
-        if not cx_types[0].ptr[x.type].sign and x.i <? 0 {fits=false}
+        let to=ref_narrowing[e]
+        let fits=int_fits(x.i  to)
+        if not types.ptr[x.type].sign and x.i <? 0 {fits=false}
         if not fits {cx_fail(e  "integer overflow: value does not fit {cx_dt(to)}")}
         x.type = t
         return cx_add(x)
@@ -873,11 +791,11 @@ cx_convert=(e:CWord v:CWord):>CWord=>$unsafe {
         return cx_add(x)
     }
     if cv =? 'union_' {
-        let source_set=cx_host[0].str_set_of(x.type)
-        let target_set=cx_host[0].str_set_of(t)
+        let source_set=str_set_of(x.type)
+        let target_set=str_set_of(t)
         if source_set not=? 0 and target_set not=? 0 {
-            let word=cx_str_sets[0][source_set][x.i]
-            let index=cx_str_sets[0][target_set].index_of(word) ?? -1
+            let word=str_sets[source_set][x.i]
+            let index=str_sets[target_set].index_of(word) ?? -1
             if index <? 0 {cx_fail(e "the value is not a member of {cx_dt(t)}")}
             return cx_add(CTValue[type=t i=index])
         }
@@ -888,7 +806,7 @@ cx_convert=(e:CWord v:CWord):>CWord=>$unsafe {
         if not tu_equal(held  member) {
 # (a string set's word in the wider set: the same member's)
             let word=cx_value(x.items[0])
-            let k=cx_str_sets[0][cx_host[0].str_set_of(held)].index_of(cx_str_sets[0][cx_host[0].str_set_of(member)][word.i]) ?? -1
+            let k=str_sets[str_set_of(held)].index_of(str_sets[str_set_of(member)][word.i]) ?? -1
             if k <? 0 {cx_fail(e  "the value is not a member of {cx_dt(t)}")}
             x.items = [cx_add(CTValue[type = held  i = k])]
         }
@@ -903,12 +821,12 @@ cx_convert=(e:CWord v:CWord):>CWord=>$unsafe {
     cx_add(x)
 }
 cx_intrinsic=(e:CWord):>CWord=>$unsafe {
-    if cx_nodes[0].ptr[e].aux =? int32<overflow='wrap'>(89) {
+    if nodes.ptr[e].aux =? int32<overflow='wrap'>(89) {
         let a=cx_exact_operand(cx_expr(cx_kid(e  0))  e)
-        if cx_value(cx_math_binary(e  'lt'  a  cx_int(cx_T_MATH_INT[0]  0))).i not=? 0 {return cx_math_binary(e  'minus'  cx_int(cx_T_MATH_INT[0]  0)  a)}
+        if cx_value(cx_math_binary(e  'lt'  a  cx_int(T_MATH_INT  0))).i not=? 0 {return cx_math_binary(e  'minus'  cx_int(T_MATH_INT  0)  a)}
         return a
     }
-    let id=cx_intrinsic_kind(CWord(cx_nodes[0].ptr[e].aux))
+    let id=cx_intrinsic_kind(CWord(nodes.ptr[e].aux))
     let t=cx_prune(cx_ntype(e))
     if id =? 'static_assert' {return 0}
     if id =? 'panic' or id =? 'unreachable' {
@@ -933,17 +851,17 @@ cx_intrinsic=(e:CWord):>CWord=>$unsafe {
     if id =? 'to_bytes' {
         let x=cx_value(cx_expr(cx_kid(e  0)))
         let items:array<int64>=[]
-        loop byte in cx_bytes(x.s) {items.push(cx_int(cx_T_U8[0]  CWord(byte)))}
+        loop byte in cx_bytes(x.s) {items.push(cx_int(T_U8  CWord(byte)))}
         return cx_add(CTValue[type = t  items = items])
     }
     if id =? 'embed' {
         # (a file's bytes, read as often as a library reads its table: made once)
-        let at=CWord(node_sval(cx_nodes[0].ptr[e].op_ext))
+        let at=CWord(node_sval(nodes.ptr[e].op_ext))
         let known=cx_embed_cache.get(at)
         if known isnt? none {return known as int64}
         # (each of the 256 byte values once, so a big file costs one word a byte)
         let values:array<int64>=[]
-        loop v in [0..256) {values.push(cx_int(cx_T_U8[0]  CWord(v)))}
+        loop v in [0..256) {values.push(cx_int(T_U8  CWord(v)))}
         let bytes=cx_bytes(cx_name_of(at))
         let items:array<int64>=[]
         items.reserve(bytes.length)
@@ -960,7 +878,7 @@ cx_intrinsic=(e:CWord):>CWord=>$unsafe {
         let x=cx_value(cx_expr(cx_kid(e  0)))
         let data:array<uint8>=[]
         loop item in x.items {data.push(uint8((cx_value(item).i) & 0xff))}
-        return cx_add(CTValue[type = t  s = cx_host[0].str_from_bytes(data)])
+        return cx_add(CTValue[type = t  s = checked_bytes(data)])
     }
     if id =? 'push' or id =? 'pop' or id =? 'clear' or id =? 'extend' or id =? 'reserve' or id =? 'resize' or id =? 'truncate' or id =? 'insert' or id =? 'remove' {
         let p=cx_place(cx_kid(e  0))
@@ -972,7 +890,7 @@ cx_intrinsic=(e:CWord):>CWord=>$unsafe {
         }
         let at=cx_own(p  p.path.length)
         if id =? 'push' {
-            cx_ct_values[0][at].items.push(args[0])
+            ct_values[at].items.push(args[0])
             return 0
         }
         let x=cx_value(at)
@@ -1005,7 +923,7 @@ cx_intrinsic=(e:CWord):>CWord=>$unsafe {
                 }
             }
         }
-        cx_ct_values[0][at].items = x.items
+        ct_values[at].items = x.items
         cx_disown(result)
         return result
     }
@@ -1016,7 +934,7 @@ cx_intrinsic=(e:CWord):>CWord=>$unsafe {
 }
 cx_pattern=(p:CWord v:CWord):>bool=>$unsafe {
     let x=cx_value(v)
-    let k=cx_nodes[0].ptr[p].kind
+    let k=nodes.ptr[p].kind
     if k =? 'pwild' {return true}
     if k =? 'ptype' {
         if tu_is_union(x.type) {
@@ -1024,12 +942,12 @@ cx_pattern=(p:CWord v:CWord):>bool=>$unsafe {
             return tu_union_members(cx_ntype(p)).contains(member)
         }
         # (an optional union's member: present and holding it; with 2, absent too)
-        let present=CWord(node_aux2(cx_nodes[0].ptr[p].op_ext))
+        let present=CWord(node_aux2(nodes.ptr[p].op_ext))
         if (present =? 1 or present =? 2) and x.items.length >? 0 {
             if x.i =? 0 {return present =? 2}
             let inner=cx_value(x.items[0])
             if not tu_is_union(inner.type) {return true}
-            let want=if present =? 2 {tu_prune(CWord(cx_types[0].ptr[tu_prune(cx_ntype(p))].elem))} else {tu_prune(cx_ntype(p))}
+            let want=if present =? 2 {tu_prune(CWord(types.ptr[tu_prune(cx_ntype(p))].elem))} else {tu_prune(cx_ntype(p))}
             let member=tu_union_members(inner.type)[inner.i]
             if tu_is_union(want) {return tu_union_members(want).contains(member)}
             return tu_equal(want member)
@@ -1037,23 +955,23 @@ cx_pattern=(p:CWord v:CWord):>bool=>$unsafe {
         if present =? 2 and x.i =? 0 {return true}
         return x.i not=? 0
     }
-    if k =? 'pvariant' {return x.i =? CWord(node_aux2(cx_nodes[0].ptr[p].op_ext))}
+    if k =? 'pvariant' {return x.i =? CWord(node_aux2(nodes.ptr[p].op_ext))}
     if k =? 'plit' {
         if tu_is_union(x.type) {
-            if x.i not=? CWord(node_aux2(cx_nodes[0].ptr[p].op_ext)) {return false}
+            if x.i not=? CWord(node_aux2(nodes.ptr[p].op_ext)) {return false}
             return cx_pattern(p  x.items[0])
         }
         if cx_tkind(x.type) =? 'opt' {
-            if cx_nodes[0].ptr[CWord(cx_nodes[0].ptr[p].a)].kind =? 'none_lit' {return x.i =? 0}
+            if nodes.ptr[CWord(nodes.ptr[p].a)].kind =? 'none_lit' {return x.i =? 0}
             return x.i not=? 0 and cx_pattern(p  x.items[0])
         }
-        return cx_equal(v  cx_expr(CWord(cx_nodes[0].ptr[p].a))  p)
+        return cx_equal(v  cx_expr(CWord(nodes.ptr[p].a))  p)
     }
     if k =? 'prange' {
-        let lo=cx_expr(CWord(cx_nodes[0].ptr[p].a))
-        let hi=cx_expr(CWord(cx_nodes[0].ptr[p].b))
+        let lo=cx_expr(CWord(nodes.ptr[p].a))
+        let hi=cx_expr(CWord(nodes.ptr[p].b))
         let upper=if cx_has_flag(p  NF_INCLUSIVE) {Tok.le} else {Tok.lt}
-        return cx_value(cx_binary(p  'ge'  v  lo  cx_T_BOOL[0])).i not=? 0 and cx_value(cx_binary(p  upper  v  hi  cx_T_BOOL[0])).i not=? 0
+        return cx_value(cx_binary(p  'ge'  v  lo  T_BOOL)).i not=? 0 and cx_value(cx_binary(p  upper  v  hi  T_BOOL)).i not=? 0
     }
     cx_fail(p  "unsupported match pattern")
     false
@@ -1073,52 +991,52 @@ cx_peek=(e:CWord):>CWord=>$unsafe {
 }
 cx_expr_impl=(e:CWord):>CWord=>$unsafe {
     if e =? 0 {return 0}
-    let k=cx_nodes[0].ptr[e].kind
+    let k=nodes.ptr[e].kind
     let t=cx_prune(cx_ntype(e))
     if k =? 'int_lit' or k =? 'bool_lit' {
-        if t =? cx_T_MATH_INT[0] and cx_has_flag(e  NF_U64) and cx_nodes[0].ptr[e].ival <? 0 {
-            return cx_math_unpack(cx_math_runtime("__mi_unsigned"  [cx_int(cx_T_U64[0]  cx_nodes[0].ptr[e].ival)]  e))
+        if t =? T_MATH_INT and cx_has_flag(e  NF_U64) and nodes.ptr[e].ival <? 0 {
+            return cx_math_unpack(cx_math_runtime("__mi_unsigned"  [cx_int(T_U64  nodes.ptr[e].ival)]  e))
         }
-        return cx_int(t  cx_nodes[0].ptr[e].ival)
+        return cx_int(t  nodes.ptr[e].ival)
     }
-    if k =? 'float_lit' {return cx_float(t  node_fval(cx_nodes[0].ptr[e].op_ext))}
+    if k =? 'float_lit' {return cx_float(t  node_fval(nodes.ptr[e].op_ext))}
     if k =? 'none_lit' {return cx_zero(t)}
     if k =? 'str_lit' {
-        if cx_nodes[0].ptr[e].aux not=? 0 {
+        if nodes.ptr[e].aux not=? 0 {
 # (Dewy joins text by interpolation: strings, machine integers and booleans here)
             let text=""
             loop part in cx_kids(e) {
-                if cx_nodes[0].ptr[part].kind =? 'str_lit' and cx_nodes[0].ptr[part].aux =? 0 {
-                    text = "{text}{cx_name_of(CWord(node_sval(cx_nodes[0].ptr[part].op_ext)))}"
+                if nodes.ptr[part].kind =? 'str_lit' and nodes.ptr[part].aux =? 0 {
+                    text = "{text}{cx_name_of(CWord(node_sval(nodes.ptr[part].op_ext)))}"
                     continue
                 }
-                if cx_nodes[0].ptr[part].kind not=? 'pair' or node_sval(cx_nodes[0].ptr[part].op_ext) not=? - 1 {cx_fail(e  "this string interpolation is not supported at compile time (text, machine integers and booleans are)")}
-                let pv=cx_value(cx_expr(CWord(cx_nodes[0].ptr[part].a)))
+                if nodes.ptr[part].kind not=? 'pair' or node_sval(nodes.ptr[part].op_ext) not=? - 1 {cx_fail(e  "this string interpolation is not supported at compile time (text, machine integers and booleans are)")}
+                let pv=cx_value(cx_expr(CWord(nodes.ptr[part].a)))
                 if cx_frames[cx_frame].signal not=? 0 {return cx_frames[cx_frame].result}
                 let pt=cx_prune(pv.type)
                 if cx_tkind(pt) =? 'str_' {text = "{text}{pv.s}"}
-                else if pt =? cx_T_BOOL[0] {text = "{text}{if pv.i not=? 0 {"true"} else {"false"}}"}
-                else if cx_is_int(pt) and pt not=? cx_T_MATH_INT[0] and(cx_types[0].ptr[pt].sign or pv.i >=? 0) {text = "{text}{pv.i}"}
-                else if pt =? cx_T_MATH_INT[0] and pv.items.length =? 0 {text = "{text}{pv.i}"}
+                else if pt =? T_BOOL {text = "{text}{if pv.i not=? 0 {"true"} else {"false"}}"}
+                else if cx_is_int(pt) and pt not=? T_MATH_INT and(types.ptr[pt].sign or pv.i >=? 0) {text = "{text}{pv.i}"}
+                else if pt =? T_MATH_INT and pv.items.length =? 0 {text = "{text}{pv.i}"}
                 else {cx_fail(e  "this string interpolation is not supported at compile time (text, machine integers and booleans are)")}
             }
             return cx_add(CTValue[type = t  s = text])
         }
-        return cx_add(CTValue[type = t  s = cx_name_of(CWord(node_sval(cx_nodes[0].ptr[e].op_ext)))])
+        return cx_add(CTValue[type = t  s = cx_name_of(CWord(node_sval(nodes.ptr[e].op_ext)))])
     }
     if k =? 'ident' {
-        if cx_nodes[0].ptr[e].aux =? int32<overflow='wrap'>(CWord(2)) {return cx_global(e  CWord(cx_nodes[0].ptr[e].sym))}
-        if cx_nodes[0].ptr[e].aux =? int32<overflow='wrap'>(CWord(1)) {
-            let l=CWord(cx_nodes[0].ptr[e].sym)
+        if nodes.ptr[e].aux =? int32<overflow='wrap'>(CWord(2)) {return cx_global(e  CWord(nodes.ptr[e].sym))}
+        if nodes.ptr[e].aux =? int32<overflow='wrap'>(CWord(1)) {
+            let l=CWord(nodes.ptr[e].sym)
             # (a union-to-union view of a local is a value, not a place: `f(x) or_throw` with several errors)
-            if CWord(cx_locals[0].ptr[l].flags) & LF_ALIAS not=? 0 and not (l in? cx_frames[cx_frame].refs) and cx_nodes[0].ptr[CWord(cx_locals[0].ptr[l].alias)].kind =? 'conv' {return cx_expr(CWord(cx_locals[0].ptr[l].alias))}
-            if l in? cx_frames[cx_frame].refs or CWord(cx_locals[0].ptr[l].flags) & LF_ALIAS not=? 0 {return cx_read_place(cx_place(e))}
+            if CWord(locals.ptr[l].flags) & LF_ALIAS not=? 0 and not (l in? cx_frames[cx_frame].refs) and nodes.ptr[CWord(locals.ptr[l].alias)].kind =? 'conv' {return cx_expr(CWord(locals.ptr[l].alias))}
+            if l in? cx_frames[cx_frame].refs or CWord(locals.ptr[l].flags) & LF_ALIAS not=? 0 {return cx_read_place(cx_place(e))}
             let cached=cx_frames[cx_frame].values.get(l)
             if cached isnt? none {return cached as int64}
-            let initial=cx_host[0].binding_const_init(1  l  cx_nodes[0].ptr[e].pos)
+            let initial=checked_const_init(1  l  nodes.ptr[e].pos)
             if initial not=? 0 {return cx_expr(initial)}
         }
-        cx_fail(e  "'{cx_name_of(CWord(cx_nodes[0].ptr[e].name))}' is not a compile-time constant")
+        cx_fail(e  "'{cx_name_of(CWord(nodes.ptr[e].name))}' is not a compile-time constant")
     }
     if k =? 'array' or k =? 'tuple' {
         let v=CTValue[type = t]
@@ -1126,8 +1044,8 @@ cx_expr_impl=(e:CWord):>CWord=>$unsafe {
             v.items.push(cx_store(cx_expr(child)  cx_ntype(child)  e))
             if cx_frames[cx_frame].signal not=? 0 {return cx_frames[cx_frame].result}
         }
-        if cx_nodes[0].ptr[e].b not=? 0 {
-            let count=cx_value(cx_expr(CWord(cx_nodes[0].ptr[e].b))).i
+        if nodes.ptr[e].b not=? 0 {
+            let count=cx_value(cx_expr(CWord(nodes.ptr[e].b))).i
             if cx_frames[cx_frame].signal not=? 0 {return cx_frames[cx_frame].result}
             if count <? 0 {cx_fail(e  "negative array length")}
             let item=v.items[0]
@@ -1138,27 +1056,27 @@ cx_expr_impl=(e:CWord):>CWord=>$unsafe {
         return cx_add(v)
     }
     if k =? 'field' {
-        let v=cx_value(cx_peek(CWord(cx_nodes[0].ptr[e].a)))
+        let v=cx_value(cx_peek(CWord(nodes.ptr[e].a)))
         if cx_frames[cx_frame].signal not=? 0 {return cx_frames[cx_frame].result}
         let index=cx_member(e)
         if index <? 0 or index >=? v.items.length {cx_fail(e  "unsupported field access")}
         return v.items[index]
     }
     if k =? 'index' {
-        let v=cx_value(cx_peek(CWord(cx_nodes[0].ptr[e].a)))
+        let v=cx_value(cx_peek(CWord(nodes.ptr[e].a)))
         if cx_frames[cx_frame].signal not=? 0 {return cx_frames[cx_frame].result}
-        if cx_nodes[0].ptr[e].aux =? 1 {
-            let range=CWord(cx_nodes[0].ptr[e].b)
+        if nodes.ptr[e].aux =? 1 {
+            let range=CWord(nodes.ptr[e].b)
             let size=if cx_tkind(v.type) =? 'str_' {cx_bytes(v.s).length} else {v.items.length}
-            let lo=if cx_nodes[0].ptr[range].a not=? 0 {cx_value(cx_expr(CWord(cx_nodes[0].ptr[range].a))).i} else {0}
-            let hi=if cx_nodes[0].ptr[range].b not=? 0 {cx_value(cx_expr(CWord(cx_nodes[0].ptr[range].b))).i} else {size}
+            let lo=if nodes.ptr[range].a not=? 0 {cx_value(cx_expr(CWord(nodes.ptr[range].a))).i} else {0}
+            let hi=if nodes.ptr[range].b not=? 0 {cx_value(cx_expr(CWord(nodes.ptr[range].b))).i} else {size}
             if cx_frames[cx_frame].signal not=? 0 {return cx_frames[cx_frame].result}
-            if cx_nodes[0].ptr[range].b not=? 0 and cx_has_flag(range  NF_INCLUSIVE) {hi += 1}
+            if nodes.ptr[range].b not=? 0 and cx_has_flag(range  NF_INCLUSIVE) {hi += 1}
             if lo <? 0 or hi >? size or lo >? hi {cx_fail(e  "slice out of bounds")}
-            if cx_tkind(v.type) =? 'str_' {return cx_add(CTValue[type = t  s = cx_host[0].byte_cut(v.s lo hi)])}
+            if cx_tkind(v.type) =? 'str_' {return cx_add(CTValue[type = t  s = checked_byte_cut(v.s lo hi)])}
             return cx_add(CTValue[type = t  items = v.items[lo..hi)])
         }
-        let index=cx_value(cx_expr(CWord(cx_nodes[0].ptr[e].b))).i
+        let index=cx_value(cx_expr(CWord(nodes.ptr[e].b))).i
         if cx_frames[cx_frame].signal not=? 0 {return cx_frames[cx_frame].result}
         if cx_tkind(v.type) =? 'ptr' {return cx_load(e  v  index  t)}
         if cx_tkind(v.type) =? 'str_' {
@@ -1169,63 +1087,63 @@ cx_expr_impl=(e:CWord):>CWord=>$unsafe {
         return v.items[index]
     }
     if k =? 'narrow' or k =? 'unwrap' {
-        let v=cx_value(cx_expr(CWord(cx_nodes[0].ptr[e].a)))
+        let v=cx_value(cx_expr(CWord(nodes.ptr[e].a)))
         if cx_frames[cx_frame].signal not=? 0 {return cx_frames[cx_frame].result}
         if v.items.length =? 0 {cx_fail(e  "unwrapping an absent value")}
         return v.items[0]
     }
     if k =? 'istype' {
-        if cx_nodes[0].ptr[e].aux =? - 3 {return cx_int(cx_T_BOOL[0]  1)}
-        let v=cx_value(cx_expr(CWord(cx_nodes[0].ptr[e].a)))
+        if nodes.ptr[e].aux =? - 3 {return cx_int(T_BOOL  1)}
+        let v=cx_value(cx_expr(CWord(nodes.ptr[e].a)))
         if cx_frames[cx_frame].signal not=? 0 {return cx_frames[cx_frame].result}
-        let tag=CWord(cx_nodes[0].ptr[e].aux)
-        return cx_int(cx_T_BOOL[0]  int64(if tag =? - 1 {v.i =? 0} else {if tag =? - 2 {v.i not=? 0} else {v.i =? tag}}))
+        let tag=CWord(nodes.ptr[e].aux)
+        return cx_int(T_BOOL  int64(if tag =? - 1 {v.i =? 0} else {if tag =? - 2 {v.i not=? 0} else {v.i =? tag}}))
     }
-    if k =? 'dotname' {return cx_add(CTValue[type = t  i = CWord(cx_nodes[0].ptr[e].aux)])}
+    if k =? 'dotname' {return cx_add(CTValue[type = t  i = CWord(nodes.ptr[e].aux)])}
     if k =? 'call' {
-        if cx_nodes[0].ptr[e].aux =? 2 or cx_nodes[0].ptr[e].aux =? 3 {
+        if nodes.ptr[e].aux =? 2 or nodes.ptr[e].aux =? 3 {
             let v=CTValue[type = t]
-            if cx_nodes[0].ptr[e].aux =? 3 {
-                v.i = CWord(node_aux2(cx_nodes[0].ptr[e].op_ext))
+            if nodes.ptr[e].aux =? 3 {
+                v.i = CWord(node_aux2(nodes.ptr[e].op_ext))
                 if tu_is_union(t) and cx_nkids(e) =? 1 {v.i = uu_index(t  cx_ntype(cx_kid(e  0)))}
             }
             loop _ in cx_kids(e) {v.items.push(0)}
             let order:array<int64>=[]
-            if cx_nodes[0].ptr[e].c not=? 0 {order=cx_host[0].call_eval_order(e)}
+            if nodes.ptr[e].c not=? 0 {order=call_eval_order(e)}
             else {
                 loop i in [0..cx_nkids(e)) {order.push(i)}
             }
             loop i in order {
                 let child=cx_kid(e  i)
                 if child not=? 0 {v.items[i] = cx_store(cx_expr(child)  cx_ntype(child)  e)}
-                else if cx_nodes[0].ptr[e].aux =? 2 {
-                    let fi=CWord(cx_structs[0].ptr[CWord(cx_types[0].ptr[t].st)].fields) + i
-                    v.items[i] = cx_zero(CWord(cx_fields[0].ptr[fi].type))
+                else if nodes.ptr[e].aux =? 2 {
+                    let fi=CWord(structs.ptr[CWord(types.ptr[t].st)].fields) + i
+                    v.items[i] = cx_zero(CWord(fields.ptr[fi].type))
                 }
                 if cx_frames[cx_frame].signal not=? 0 {return cx_frames[cx_frame].result}
             }
             return cx_add(v)
         }
         # (the library's text from bytes is raw memory: the evaluator's bytes make the text themselves)
-        if cx_nkids(e) =? 1 and cx_nodes[0].ptr[e].sym >? 0 and cx_is_text_of_bytes(CWord(cx_nodes[0].ptr[e].sym)) {
+        if cx_nkids(e) =? 1 and nodes.ptr[e].sym >? 0 and cx_is_text_of_bytes(CWord(nodes.ptr[e].sym)) {
             let bytes=cx_value(cx_expr(cx_kid(e  0)))
             let out:array<uint8>=[]
             loop item in bytes.items {out.push(uint8((cx_value(item).i) & 0xff))}
-            return cx_add(CTValue[type = t  s = cx_host[0].str_from_bytes(out)])
+            return cx_add(CTValue[type = t  s = checked_bytes(out)])
         }
         return cx_call(e)
     }
     if k =? 'intrinsic' {return cx_intrinsic(e)}
     if k =? 'conv' {
-        let value=cx_expr(CWord(cx_nodes[0].ptr[e].a))
+        let value=cx_expr(CWord(nodes.ptr[e].a))
         if cx_frames[cx_frame].signal not=? 0 {return cx_frames[cx_frame].result}
         return cx_convert(e  value)
     }
     if k =? 'cast' {
-        let v=cx_value(cx_expr(CWord(cx_nodes[0].ptr[e].a)))
+        let v=cx_value(cx_expr(CWord(nodes.ptr[e].a)))
         if cx_frames[cx_frame].signal not=? 0 {return cx_frames[cx_frame].result}
 # The bundled IEEE helpers are pure and needed by exact conversions.
-        if cx_files[0][cx_pos_file(cx_nodes[0].ptr[e].pos)].path =? "{cx_lib_dir[0]}/core/math.jo" {
+        if files[cx_pos_file(nodes.ptr[e].pos)].path =? "{lib_dir}/core/math.jo" {
             if cx_is_float(v.type) and cx_is_int(t) {
                 return cx_int(t  if cx_tsize(v.type) =? 4 {CWord((float32(v.f) transmute uint32))} else {CWord((v.f transmute uint64))})
             }
@@ -1234,66 +1152,66 @@ cx_expr_impl=(e:CWord):>CWord=>$unsafe {
             }
         }
 # (the bundled string search aligns its word loop: a pointer's place in its storage serves)
-        if cx_tkind(v.type) =? 'ptr' and cx_is_int(t) and cx_files[0][cx_pos_file(cx_nodes[0].ptr[e].pos)].path =? "{cx_lib_dir[0]}/core/str.jo" {return cx_int(t  v.i)}
+        if cx_tkind(v.type) =? 'ptr' and cx_is_int(t) and files[cx_pos_file(nodes.ptr[e].pos)].path =? "{lib_dir}/core/str.jo" {return cx_int(t  v.i)}
 # (the parser's immediate form of a small number: the evaluator keeps the number itself)
-        if t =? cx_T_MATH_INT[0] and cx_is_int(v.type) and cx_files[0][cx_pos_file(cx_nodes[0].ptr[e].pos)].path =? "{cx_lib_dir[0]}/math_runtime.jo" {return cx_int(t  v.i >> 1)}
+        if t =? T_MATH_INT and cx_is_int(v.type) and files[cx_pos_file(nodes.ptr[e].pos)].path =? "{lib_dir}/math_runtime.jo" {return cx_int(t  v.i >> 1)}
         if cx_tkind(v.type) not=? 'ptr' or cx_tkind(t) not=? 'ptr' {cx_fail(e  "raw representation casts are not supported")}
         v.type = t
         return cx_add(v)
     }
-    if k =? 'not_' {return cx_int(cx_T_BOOL[0]  int64(cx_value(cx_expr(CWord(cx_nodes[0].ptr[e].a))).i =? 0))}
+    if k =? 'not_' {return cx_int(T_BOOL  int64(cx_value(cx_expr(CWord(nodes.ptr[e].a))).i =? 0))}
     if k =? 'unary' {
-        let a=cx_expr(CWord(cx_nodes[0].ptr[e].a))
+        let a=cx_expr(CWord(nodes.ptr[e].a))
         if cx_frames[cx_frame].signal not=? 0 {return cx_frames[cx_frame].result}
-        let op=cx_token(CWord(node_op(cx_nodes[0].ptr[e].op_ext)))
+        let op=cx_token(CWord(node_op(nodes.ptr[e].op_ext)))
         if op =? 'plus' {return a}
         if op =? 'minus' {
             if cx_is_float(t) {return cx_float(t  -cx_value(a).f)}
             return cx_binary(e  'minus'  cx_int(t  0)  a  t)
         }
-        if t =? cx_T_MATH_INT[0] {return cx_binary(e  'minus'  cx_int(t  -1)  a  t)}
+        if t =? T_MATH_INT {return cx_binary(e  'minus'  cx_int(t  -1)  a  t)}
         return cx_int(t  (CWord(cx_value(a).i) xor -1))
     }
     if k =? 'and_' or k =? 'or_' {
-        let a=cx_expr(CWord(cx_nodes[0].ptr[e].a))
+        let a=cx_expr(CWord(nodes.ptr[e].a))
         if cx_frames[cx_frame].signal not=? 0 {return cx_frames[cx_frame].result}
         if(cx_value(a).i =? 0) =? (k =? 'and_') {return a}
-        return cx_expr(CWord(cx_nodes[0].ptr[e].b))
+        return cx_expr(CWord(nodes.ptr[e].b))
     }
     if k =? 'binary' {
-        let a=cx_expr(CWord(cx_nodes[0].ptr[e].a))
+        let a=cx_expr(CWord(nodes.ptr[e].a))
         if cx_frames[cx_frame].signal not=? 0 {return cx_frames[cx_frame].result}
-        let b=cx_expr(CWord(cx_nodes[0].ptr[e].b))
+        let b=cx_expr(CWord(nodes.ptr[e].b))
         if cx_frames[cx_frame].signal not=? 0 {return cx_frames[cx_frame].result}
-        if cx_nodes[0].ptr[e].aux =? 6 {
-            return cx_int(cx_T_BOOL[0]  int64(if node_op(cx_nodes[0].ptr[e].op_ext) =? int32<overflow='wrap'>(69) {cx_value(a).i =? 0} else {cx_value(a).i not=? 0}))
+        if nodes.ptr[e].aux =? 6 {
+            return cx_int(T_BOOL  int64(if node_op(nodes.ptr[e].op_ext) =? int32<overflow='wrap'>(69) {cx_value(a).i =? 0} else {cx_value(a).i not=? 0}))
         }
-        return cx_binary(e  cx_token(CWord(node_op(cx_nodes[0].ptr[e].op_ext)))  a  b  t)
+        return cx_binary(e  cx_token(CWord(node_op(nodes.ptr[e].op_ext)))  a  b  t)
     }
     if k =? 'if_' {
-        let yes=cx_value(cx_expr(CWord(cx_nodes[0].ptr[e].a))).i not=? 0
-        return cx_block(if yes {CWord(cx_nodes[0].ptr[e].b)} else {CWord(cx_nodes[0].ptr[e].c)})
+        let yes=cx_value(cx_expr(CWord(nodes.ptr[e].a))).i not=? 0
+        return cx_block(if yes {CWord(nodes.ptr[e].b)} else {CWord(nodes.ptr[e].c)})
     }
     if k =? 'iflet' {
-        let v=cx_value(cx_expr(CWord(cx_nodes[0].ptr[e].a)))
+        let v=cx_value(cx_expr(CWord(nodes.ptr[e].a)))
         if cx_frames[cx_frame].signal not=? 0 {return cx_frames[cx_frame].result}
-        if v.i =? 0 {return cx_block(CWord(cx_nodes[0].ptr[e].c))}
-        cx_frames[cx_frame].values[CWord(cx_nodes[0].ptr[e].sym)] = v.items[0]
-        return cx_block(CWord(cx_nodes[0].ptr[e].b))
+        if v.i =? 0 {return cx_block(CWord(nodes.ptr[e].c))}
+        cx_frames[cx_frame].values[CWord(nodes.ptr[e].sym)] = v.items[0]
+        return cx_block(CWord(nodes.ptr[e].b))
     }
     if k =? 'coalesce' {
-        let v=cx_value(cx_expr(CWord(cx_nodes[0].ptr[e].a)))
+        let v=cx_value(cx_expr(CWord(nodes.ptr[e].a)))
         if cx_frames[cx_frame].signal not=? 0 {return cx_frames[cx_frame].result}
         if v.i not=? 0 {return v.items[0]}
-        return cx_expr(CWord(cx_nodes[0].ptr[e].b))
+        return cx_expr(CWord(nodes.ptr[e].b))
     }
     if k =? 'match_' {
-        let v=cx_expr(CWord(cx_nodes[0].ptr[e].a))
+        let v=cx_expr(CWord(nodes.ptr[e].a))
         if cx_frames[cx_frame].signal not=? 0 {return cx_frames[cx_frame].result}
-        cx_frames[cx_frame].values[CWord(cx_nodes[0].ptr[e].sym)] = v
+        cx_frames[cx_frame].values[CWord(nodes.ptr[e].sym)] = v
         loop arm in cx_kids(e) {
             loop p in cx_kids(arm) {
-                if cx_pattern(p  v) {return cx_block(CWord(cx_nodes[0].ptr[arm].b))}
+                if cx_pattern(p  v) {return cx_block(CWord(nodes.ptr[arm].b))}
             }
         }
         cx_fail(e  "no match arm matched")
@@ -1339,73 +1257,73 @@ cx_loop_exit=():>bool=>$unsafe {
     signal =? 2
 }
 cx_stmt=(s:CWord):>CWord=>$unsafe {
-    let k=cx_nodes[0].ptr[s].kind
+    let k=nodes.ptr[s].kind
     if k =? 'vardecl' {
-        let v=if cx_nodes[0].ptr[s].b not=? 0 {cx_expr(CWord(cx_nodes[0].ptr[s].b))} else {cx_zero(CWord(cx_locals[0].ptr[CWord(cx_nodes[0].ptr[s].sym)].type))}
+        let v=if nodes.ptr[s].b not=? 0 {cx_expr(CWord(nodes.ptr[s].b))} else {cx_zero(CWord(locals.ptr[CWord(nodes.ptr[s].sym)].type))}
         if cx_nkids(s) =? 0 {
-            let value=cx_store(v  CWord(cx_locals[0].ptr[CWord(cx_nodes[0].ptr[s].sym)].type)  s)
-            cx_frames[cx_frame].values[CWord(cx_nodes[0].ptr[s].sym)] = value
+            let value=cx_store(v  CWord(locals.ptr[CWord(nodes.ptr[s].sym)].type)  s)
+            cx_frames[cx_frame].values[CWord(nodes.ptr[s].sym)] = value
         }
         else {
             loop i in [0..cx_nkids(s)) {
-                if cx_nodes[0].ptr[cx_kid(s  i)].kind not=? 'hole' {cx_frames[cx_frame].values[CWord(cx_nodes[0].ptr[cx_kid(s  i)].sym)] = cx_value(v).items[i]}
+                if nodes.ptr[cx_kid(s  i)].kind not=? 'hole' {cx_frames[cx_frame].values[CWord(nodes.ptr[cx_kid(s  i)].sym)] = cx_value(v).items[i]}
             }
         }
     }
     else if k =? 'assign' {
-        let p=cx_place(CWord(cx_nodes[0].ptr[s].a))
+        let p=cx_place(CWord(nodes.ptr[s].a))
         if cx_frames[cx_frame].signal not=? 0 {return cx_frames[cx_frame].result}
         let old=cx_read_place(p)
         # (what `x op= v` reads stays as it was while v is worked out)
-        if node_op(cx_nodes[0].ptr[s].op_ext) not=? int32<overflow='wrap'>(47) {cx_disown(old)}
-        let v=cx_expr(CWord(cx_nodes[0].ptr[s].b))
+        if node_op(nodes.ptr[s].op_ext) not=? int32<overflow='wrap'>(47) {cx_disown(old)}
+        let v=cx_expr(CWord(nodes.ptr[s].b))
         if cx_frames[cx_frame].signal not=? 0 {return v}
-        if node_op(cx_nodes[0].ptr[s].op_ext) not=? int32<overflow='wrap'>(47) {
-            let op=cx_token(cx_host[0].compound_op(CWord(node_op(cx_nodes[0].ptr[s].op_ext))))
-            v=cx_binary(s  op  old  v  cx_ntype(CWord(cx_nodes[0].ptr[s].a)))
+        if node_op(nodes.ptr[s].op_ext) not=? int32<overflow='wrap'>(47) {
+            let op=cx_token(compound_op(CWord(node_op(nodes.ptr[s].op_ext))))
+            v=cx_binary(s  op  old  v  cx_ntype(CWord(nodes.ptr[s].a)))
         }
-        cx_write_place(p  cx_store(v  cx_ntype(CWord(cx_nodes[0].ptr[s].a))  s))
+        cx_write_place(p  cx_store(v  cx_ntype(CWord(nodes.ptr[s].a))  s))
     }
-    else if k =? 'exprstmt' {return cx_expr(CWord(cx_nodes[0].ptr[s].a))}
+    else if k =? 'exprstmt' {return cx_expr(CWord(nodes.ptr[s].a))}
     else if k =? 'block' {return cx_block(s)}
     else if k =? 'if_' or k =? 'iflet' {return cx_expr(s)}
     else if k =? 'return_' {
-        let produced3=cx_expr(CWord(cx_nodes[0].ptr[s].a))
+        let produced3=cx_expr(CWord(nodes.ptr[s].a))
         cx_frames[cx_frame].result = produced3
         cx_frames[cx_frame].signal = 1
     }
     else if k =? 'break_' or k =? 'continue_' {
         cx_frames[cx_frame].signal = if k =? 'break_' {2} else {3}
-        cx_frames[cx_frame].depth = CWord(cx_nodes[0].ptr[s].ival)
+        cx_frames[cx_frame].depth = CWord(nodes.ptr[s].ival)
     }
     else if k =? 'while_' {
         loop true {
-            let v=cx_value(cx_expr(CWord(cx_nodes[0].ptr[s].a)))
+            let v=cx_value(cx_expr(CWord(nodes.ptr[s].a)))
             if cx_frames[cx_frame].signal not=? 0 {break}
             if v.i =? 0 {break}
-            if cx_nodes[0].ptr[s].aux =? 1 {cx_frames[cx_frame].values[CWord(cx_nodes[0].ptr[s].sym)] = v.items[0]}
-            cx_block(CWord(cx_nodes[0].ptr[s].b));
+            if nodes.ptr[s].aux =? 1 {cx_frames[cx_frame].values[CWord(nodes.ptr[s].sym)] = v.items[0]}
+            cx_block(CWord(nodes.ptr[s].b));
             if cx_loop_exit() {break}
         }
     }
     else if k =? 'for_' {
-        let it=CWord(cx_nodes[0].ptr[s].a)
-        if cx_nodes[0].ptr[it].kind =? 'range' and cx_prune(CWord(cx_locals[0].ptr[CWord(cx_nodes[0].ptr[s].sym)].type)) =? cx_T_MATH_INT[0] {
+        let it=CWord(nodes.ptr[s].a)
+        if nodes.ptr[it].kind =? 'range' and cx_prune(CWord(locals.ptr[CWord(nodes.ptr[s].sym)].type)) =? T_MATH_INT {
             cx_math_for(s)
         }
-        else if cx_nodes[0].ptr[it].kind =? 'range' {
-            let i=cx_value(cx_expr(CWord(cx_nodes[0].ptr[it].a))).i
-            let end_=if cx_nodes[0].ptr[it].b not=? 0 {cx_value(cx_expr(CWord(cx_nodes[0].ptr[it].b))).i} else {9223372036854775807}
-            let step=if cx_has_flag(it  NF_STEP) {cx_value(cx_expr(CWord(cx_nodes[0].ptr[it].c))).i - i} else {1}
+        else if nodes.ptr[it].kind =? 'range' {
+            let i=cx_value(cx_expr(CWord(nodes.ptr[it].a))).i
+            let end_=if nodes.ptr[it].b not=? 0 {cx_value(cx_expr(CWord(nodes.ptr[it].b))).i} else {9223372036854775807}
+            let step=if cx_has_flag(it  NF_STEP) {cx_value(cx_expr(CWord(nodes.ptr[it].c))).i - i} else {1}
             if cx_frames[cx_frame].signal not=? 0 {return cx_frames[cx_frame].result}
             if step =? 0 {cx_fail(s  "zero range step")}
             loop true {
                 let inside=if step >? 0 {i <? end_} else {i >? end_}
                 if cx_has_flag(it  NF_INCLUSIVE) and i =? end_ {inside=true}
                 if not inside {break}
-                let produced4=cx_int(CWord(cx_locals[0].ptr[CWord(cx_nodes[0].ptr[s].sym)].type)  i)
-                cx_frames[cx_frame].values[CWord(cx_nodes[0].ptr[s].sym)] = produced4
-                cx_block(CWord(cx_nodes[0].ptr[s].b));
+                let produced4=cx_int(CWord(locals.ptr[CWord(nodes.ptr[s].sym)].type)  i)
+                cx_frames[cx_frame].values[CWord(nodes.ptr[s].sym)] = produced4
+                cx_block(CWord(nodes.ptr[s].b));
                 if cx_loop_exit() or i =? end_ {break}
                 let next=i + step
                 if(step >? 0 and next <? i) or(step <? 0 and next >? i) {break}
@@ -1415,14 +1333,14 @@ cx_stmt=(s:CWord):>CWord=>$unsafe {
         else {
             let v=cx_value(cx_expr(it))
             if cx_frames[cx_frame].signal not=? 0 {return cx_frames[cx_frame].result}
-            if cx_nodes[0].ptr[s].aux not=? 1 and cx_nodes[0].ptr[s].aux not=? 2 {cx_fail(s  "this iterator is not supported")}
+            if nodes.ptr[s].aux not=? 1 and nodes.ptr[s].aux not=? 2 {cx_fail(s  "this iterator is not supported")}
             loop i in [0..v.items.length) {
-                let produced5=cx_int(cx_T_INT[0]  i)
-                cx_frames[cx_frame].values[CWord(cx_nodes[0].ptr[s].c)] = produced5
+                let produced5=cx_int(T_INT  i)
+                cx_frames[cx_frame].values[CWord(nodes.ptr[s].c)] = produced5
                 let produced6=cx_add(v)
-                cx_frames[cx_frame].values[CWord(node_d(cx_nodes[0].ptr[s].op_ext))] = produced6
-                if cx_nodes[0].ptr[s].aux =? 1 {cx_frames[cx_frame].values[CWord(cx_nodes[0].ptr[s].sym)] = v.items[i]}
-                cx_block(CWord(cx_nodes[0].ptr[s].b));
+                cx_frames[cx_frame].values[CWord(node_d(nodes.ptr[s].op_ext))] = produced6
+                if nodes.ptr[s].aux =? 1 {cx_frames[cx_frame].values[CWord(nodes.ptr[s].sym)] = v.items[i]}
+                cx_block(CWord(nodes.ptr[s].b));
                 if cx_loop_exit() {break}
             }
         }
@@ -1436,7 +1354,7 @@ cx_block=(b:CWord):>CWord=>$unsafe {
     let result:CWord=0
     let deferred:array<int64>=[]
     loop s in cx_kids(b) {
-        if cx_nodes[0].ptr[s].kind =? 'defer_' {deferred.push(CWord(cx_nodes[0].ptr[s].a))}
+        if nodes.ptr[s].kind =? 'defer_' {deferred.push(CWord(nodes.ptr[s].a))}
         else {result=cx_stmt(s)}
         if cx_frames[cx_frame].signal not=? 0 {break}
     }
@@ -1456,43 +1374,43 @@ cx_block=(b:CWord):>CWord=>$unsafe {
 cx_literal=(v:CWord pos:CWord):>CWord=>$unsafe {
     let x=cx_value(v)
     let k=cx_tkind(x.type)
-    if x.type =? cx_T_MATH_INT[0] and x.items.length >? 0 {
+    if x.type =? T_MATH_INT and x.items.length >? 0 {
         let n=cx_literal(x.items[0]  pos)
-        cx_host[0].wrap_conv(n  15  cx_T_MATH_INT[0])
+        checked_wrap(n  15  T_MATH_INT)
         return n
     }
     let n=cx_mk('int_lit'  pos)
-    cx_nodes[0].ptr[n].type = int32<overflow='wrap'>(x.type)
-    cx_nodes[0].ptr[n].ival = x.i
+    nodes.ptr[n].type = int32<overflow='wrap'>(x.type)
+    nodes.ptr[n].ival = x.i
     cx_add_flag(n  NF_CHECKED)
     if k =? 'str_' {
-        cx_nodes[0].ptr[n].kind ='str_lit'
-        cx_nodes[0].ptr[n].op_ext=node_with_sval(cx_nodes[0].ptr[n].op_ext (int32<overflow='wrap'>(cx_host[0].intern(x.s))))
+        nodes.ptr[n].kind ='str_lit'
+        nodes.ptr[n].op_ext=node_with_sval(nodes.ptr[n].op_ext (int32<overflow='wrap'>(intern(x.s))))
     }
     else if k =? 'float_' {
-        cx_nodes[0].ptr[n].kind ='float_lit'
-        cx_nodes[0].ptr[n].op_ext=node_with_fval(cx_nodes[0].ptr[n].op_ext x.f)
+        nodes.ptr[n].kind ='float_lit'
+        nodes.ptr[n].op_ext=node_with_fval(nodes.ptr[n].op_ext x.f)
     }
-    else if k =? 'bool_' {cx_nodes[0].ptr[n].kind ='bool_lit'}
+    else if k =? 'bool_' {nodes.ptr[n].kind ='bool_lit'}
     else if k =? 'array' or k =? 'fixed' or k =? 'tuple' or k =? 'struct_' or k =? 'enum_' or k =? 'opt' {
         let items:array<int64>=[]
         loop item in x.items {items.push(cx_literal(item  pos))}
         cx_set_list(n  items)
-        if k =? 'array' or k =? 'fixed' {cx_nodes[0].ptr[n].kind ='array'}
-        else if k =? 'tuple' {cx_nodes[0].ptr[n].kind ='tuple'}
+        if k =? 'array' or k =? 'fixed' {nodes.ptr[n].kind ='array'}
+        else if k =? 'tuple' {nodes.ptr[n].kind ='tuple'}
         else if k =? 'opt' {
-            if x.i =? 0 {cx_nodes[0].ptr[n].kind ='none_lit'}
+            if x.i =? 0 {nodes.ptr[n].kind ='none_lit'}
             else {
-                cx_nodes[0].ptr[n].kind ='conv'
-                cx_nodes[0].ptr[n].aux = int32<overflow='wrap'>(5)
-                cx_nodes[0].ptr[n].a = int32<overflow='wrap'>(items[0])
+                nodes.ptr[n].kind ='conv'
+                nodes.ptr[n].aux = int32<overflow='wrap'>(5)
+                nodes.ptr[n].a = int32<overflow='wrap'>(items[0])
                 cx_set_list(n  [])
             }
         }
         else {
-            cx_nodes[0].ptr[n].kind ='call'
-            cx_nodes[0].ptr[n].aux = if k =? 'struct_' {2} else {3}
-            cx_nodes[0].ptr[n].op_ext=node_with_aux2(cx_nodes[0].ptr[n].op_ext (int32<overflow='wrap'>(x.i)))
+            nodes.ptr[n].kind ='call'
+            nodes.ptr[n].aux = if k =? 'struct_' {2} else {3}
+            nodes.ptr[n].op_ext=node_with_aux2(nodes.ptr[n].op_ext (int32<overflow='wrap'>(x.i)))
         }
     }
     else if not cx_is_int(x.type) {cx_fail(n  "this value cannot be materialized")}
@@ -1510,12 +1428,12 @@ cx_run=(e:CWord):>CWord=>$unsafe {
 # have a word or one immutable BigInt value, independent of the tagged runtime boundary.
 }
 cx_math_runtime=(name:string args:array<int64> e:CWord):>CWord=>$unsafe {
-    let f=cx_host[0].runtime_fn("__mc_{name.byte_slice(5 int64(cx_bytes(name).length))}")
-    let call=cx_mk('call'  cx_nodes[0].ptr[e].pos)
-    cx_nodes[0].ptr[call].sym = int32<overflow='wrap'>(f)
-    cx_nodes[0].ptr[call].type = cx_fns[0][f].ret
+    let f=runtime_fn("__mc_{name.byte_slice(5 int64(cx_bytes(name).length))}")
+    let call=cx_mk('call'  nodes.ptr[e].pos)
+    nodes.ptr[call].sym = int32<overflow='wrap'>(f)
+    nodes.ptr[call].type = fns[f].ret
     let actual:array<int64>=[]
-    loop value in args {actual.push(cx_literal(value  cx_nodes[0].ptr[e].pos))}
+    loop value in args {actual.push(cx_literal(value  nodes.ptr[e].pos))}
     cx_set_list(call  actual)
     cx_fixed_internal += 1
     let result=cx_call(call)
@@ -1524,47 +1442,47 @@ cx_math_runtime=(name:string args:array<int64> e:CWord):>CWord=>$unsafe {
 }
 cx_math_rep=(value:CWord):>CWord=>$unsafe {
     let x=cx_value(value)
-    let f=cx_host[0].runtime_fn("__mc_compare")
-    let rep=cx_prune(cx_fns[0][f].ptypes[0])
+    let f=runtime_fn("__mc_compare")
+    let rep=cx_prune(fns[f].ptypes[0])
     tl_layout(rep)
-    let handle=CWord(cx_fields[0].ptr[CWord(cx_structs[0].ptr[CWord(cx_types[0].ptr[rep].st)].fields) + 1].type)
-    let word=cx_int(cx_T_INT[0]  x.i)
+    let handle=CWord(fields.ptr[CWord(structs.ptr[CWord(types.ptr[rep].st)].fields) + 1].type)
+    let word=cx_int(T_INT  x.i)
     let big=cx_add(CTValue[type = handle  items = x.items])
     cx_add(CTValue[type = rep  items = [word  big]])
 }
 cx_math_unpack=(value:CWord):>CWord=>$unsafe {
     let x=cx_value(value)
-    cx_add(CTValue[type = cx_T_MATH_INT[0]  i = cx_value(x.items[0]).i  items = cx_value(x.items[1]).items])
+    cx_add(CTValue[type = T_MATH_INT  i = cx_value(x.items[0]).i  items = cx_value(x.items[1]).items])
 }
 # An operation on two exact integers that are words, and whose answer is one: done here. The library
 # form (__mc_slow) is interpreted big-integer code, hundreds of thousands of instructions for an
 # add, and gives the same value. -1 when the answer may not be a word, or the op is not one of these.
 cx_word_binary=(e:CWord op:Tok p:CWord q:CWord):>CWord=>$unsafe {
-    if op =? 'eq' {return cx_int(cx_T_BOOL[0]  int64(p =? q))}
-    if op =? 'ne' {return cx_int(cx_T_BOOL[0]  int64(p not=? q))}
-    if op =? 'lt' {return cx_int(cx_T_BOOL[0]  int64(p <? q))}
-    if op =? 'le' {return cx_int(cx_T_BOOL[0]  int64(p <=? q))}
-    if op =? 'gt' {return cx_int(cx_T_BOOL[0]  int64(p >? q))}
-    if op =? 'ge' {return cx_int(cx_T_BOOL[0]  int64(p >=? q))}
+    if op =? 'eq' {return cx_int(T_BOOL  int64(p =? q))}
+    if op =? 'ne' {return cx_int(T_BOOL  int64(p not=? q))}
+    if op =? 'lt' {return cx_int(T_BOOL  int64(p <? q))}
+    if op =? 'le' {return cx_int(T_BOOL  int64(p <=? q))}
+    if op =? 'gt' {return cx_int(T_BOOL  int64(p >? q))}
+    if op =? 'ge' {return cx_int(T_BOOL  int64(p >=? q))}
     let min_word:CWord=-9223372036854775807 - 1
     if op =? 'plus' {
         let r:CWord=p+q
         if ((p xor r) & (q xor r)) <? 0 {return -1}
-        return cx_int(cx_T_MATH_INT[0]  r)
+        return cx_int(T_MATH_INT  r)
     }
     if op =? 'minus' {
         let r:CWord=p-q
         if ((p xor q) & (p xor r)) <? 0 {return -1}
-        return cx_int(cx_T_MATH_INT[0]  r)
+        return cx_int(T_MATH_INT  r)
     }
     if op =? 'star' {
         # (both under 2^31 in size cannot overflow; anything larger takes the library)
         if p >? 2147483647 or p <? -2147483647 or q >? 2147483647 or q <? -2147483647 {return -1}
-        return cx_int(cx_T_MATH_INT[0]  p*q)
+        return cx_int(T_MATH_INT  p*q)
     }
-    if op =? 'amp' {return cx_int(cx_T_MATH_INT[0]  p & q)}
-    if op =? 'pipe' {return cx_int(cx_T_MATH_INT[0]  p | q)}
-    if op =? 'caret' {return cx_int(cx_T_MATH_INT[0]  p xor q)}
+    if op =? 'amp' {return cx_int(T_MATH_INT  p & q)}
+    if op =? 'pipe' {return cx_int(T_MATH_INT  p | q)}
+    if op =? 'caret' {return cx_int(T_MATH_INT  p xor q)}
     if op =? 'slash' or op =? 'percent' {
         # (a division here truncates unless aux2 -1 asks for the floor, as __mc_slow's operations do)
         if q =? 0 or (p =? min_word and q =? -1) {return -1}
@@ -1575,12 +1493,12 @@ cx_word_binary=(e:CWord op:Tok p:CWord q:CWord):>CWord=>$unsafe {
             quotient=quotient-1
             remainder=remainder+q
         }
-        let floored=cx_nodes[0].ptr[e].kind =? 'binary' and node_aux2(cx_nodes[0].ptr[e].op_ext) =? -1
+        let floored=nodes.ptr[e].kind =? 'binary' and node_aux2(nodes.ptr[e].op_ext) =? -1
         if not floored and remainder not=? 0 and (p <? 0) not=? (q <? 0) {
             quotient=quotient+1
             remainder=remainder-q
         }
-        return cx_int(cx_T_MATH_INT[0]  if op =? 'slash' {quotient} else {remainder})
+        return cx_int(T_MATH_INT  if op =? 'slash' {quotient} else {remainder})
     }
     -1
 }
@@ -1592,7 +1510,7 @@ cx_math_binary=(e:CWord op:Tok a:CWord b:CWord):>CWord=>$unsafe {
     if op =? 'starstar' {
         let exponent=cx_value(b).i
         if exponent <? 0 or cx_value(b).items.length >? 0 {cx_fail(e  "power exponent must be a nonnegative bounded integer")}
-        let result=cx_int(cx_T_MATH_INT[0]  1)
+        let result=cx_int(T_MATH_INT  1)
         let base=a
         loop exponent >? 0 {
             if exponent & 1 not=? 0 {result=cx_math_binary(e  'star'  result  base)}
@@ -1608,42 +1526,42 @@ cx_math_binary=(e:CWord op:Tok a:CWord b:CWord):>CWord=>$unsafe {
             count=cx_value(cx_math_runtime("__mi_count"  [cx_math_rep(b)]  e)).i
         }
         if count <? 0 {cx_fail(e  "shift count must be nonnegative")}
-        let value=cx_math_runtime("__mi_shift"  [x  cx_int(cx_T_INT[0]  count)  cx_int(cx_T_BOOL[0]  int64(op =? 'shr'))]  e)
+        let value=cx_math_runtime("__mi_shift"  [x  cx_int(T_INT  count)  cx_int(T_BOOL  int64(op =? 'shr'))]  e)
         return cx_math_unpack(value)
     }
     let y=cx_math_rep(b)
     if op =? 'eq' or op =? 'ne' or op =? 'lt' or op =? 'le' or op =? 'gt' or op =? 'ge' {
         let result=cx_math_runtime("__mi_compare"  [x  y]  e)
-        return cx_binary(e  op  result  cx_int(cx_T_INT[0]  0)  cx_T_BOOL[0])
+        return cx_binary(e  op  result  cx_int(T_INT  0)  T_BOOL)
     }
     let operation=if op =? 'plus' {0} else {if op =? 'minus' {1} else {if op =? 'star' {2} else {if op =? 'slash' {3} else {if op =? 'percent' {4} else {if op =? 'amp' {5} else {if op =? 'pipe' {6} else {7}}}}}}}
-    if cx_nodes[0].ptr[e].kind =? 'binary' and node_aux2(cx_nodes[0].ptr[e].op_ext) =? - 1 and(op =? 'slash' or op =? 'percent') {operation += 5}
-    cx_math_unpack(cx_math_runtime("__mi_slow"  [x  y  cx_int(cx_T_INT[0]  operation)]  e))
+    if nodes.ptr[e].kind =? 'binary' and node_aux2(nodes.ptr[e].op_ext) =? - 1 and(op =? 'slash' or op =? 'percent') {operation += 5}
+    cx_math_unpack(cx_math_runtime("__mi_slow"  [x  y  cx_int(T_INT  operation)]  e))
 }
 cx_math_for=(s:CWord):>void=>$unsafe {
-    let it=CWord(cx_nodes[0].ptr[s].a)
-    let counter=cx_expr(CWord(cx_nodes[0].ptr[it].a))
-    let open_end=cx_nodes[0].ptr[it].b =? 0
-    let bound=if open_end {cx_int(cx_T_MATH_INT[0]  0)} else {cx_expr(CWord(cx_nodes[0].ptr[it].b))}
-    let step=cx_int(cx_T_MATH_INT[0]  1)
-    if cx_has_flag(it  NF_STEP) {step=cx_binary(s  'minus'  cx_expr(CWord(cx_nodes[0].ptr[it].c))  counter  cx_T_MATH_INT[0])}
+    let it=CWord(nodes.ptr[s].a)
+    let counter=cx_expr(CWord(nodes.ptr[it].a))
+    let open_end=nodes.ptr[it].b =? 0
+    let bound=if open_end {cx_int(T_MATH_INT  0)} else {cx_expr(CWord(nodes.ptr[it].b))}
+    let step=cx_int(T_MATH_INT  1)
+    if cx_has_flag(it  NF_STEP) {step=cx_binary(s  'minus'  cx_expr(CWord(nodes.ptr[it].c))  counter  T_MATH_INT)}
     if cx_frames[cx_frame].signal not=? 0 {return}
-    let zero=cx_int(cx_T_MATH_INT[0]  0)
-    if cx_value(cx_binary(s  'eq'  step  zero  cx_T_BOOL[0])).i not=? 0 {cx_fail(s  "zero range step")}
-    let up=cx_value(cx_binary(s  'gt'  step  zero  cx_T_BOOL[0])).i not=? 0
+    let zero=cx_int(T_MATH_INT  0)
+    if cx_value(cx_binary(s  'eq'  step  zero  T_BOOL)).i not=? 0 {cx_fail(s  "zero range step")}
+    let up=cx_value(cx_binary(s  'gt'  step  zero  T_BOOL)).i not=? 0
     let inclusive=cx_has_flag(it  NF_INCLUSIVE)
     let op=if up {(if inclusive {Tok.le} else {Tok.lt})} else {(if inclusive {Tok.ge} else {Tok.gt})}
     loop true {
-        if not open_end and cx_value(cx_binary(s  op  counter  bound  cx_T_BOOL[0])).i =? 0 {break}
-        cx_frames[cx_frame].values[CWord(cx_nodes[0].ptr[s].sym)] = counter
-        cx_block(CWord(cx_nodes[0].ptr[s].b));
+        if not open_end and cx_value(cx_binary(s  op  counter  bound  T_BOOL)).i =? 0 {break}
+        cx_frames[cx_frame].values[CWord(nodes.ptr[s].sym)] = counter
+        cx_block(CWord(nodes.ptr[s].b));
         if cx_loop_exit() {break}
-        counter=cx_binary(s  'plus'  counter  step  cx_T_MATH_INT[0])
+        counter=cx_binary(s  'plus'  counter  step  T_MATH_INT)
     }
 }
 
 # Arguments finish before this immutable-value snapshot borrows the live header.
-cx_value=(id:CWord):>CTValue=>$unsafe {cx_ct_values[0][id]}
+cx_value=(id:CWord):>CTValue=>$unsafe {ct_values[id]}
 cx_divide=(a:CWord b:CWord):>CWord=>{
     let q=a // b
     if (a <? 0) not=? (b <? 0) and mod(a b kind='trunc') not=? 0 {return q + 1}
