@@ -3,13 +3,12 @@ import re
 
 import pytest
 
-from tests.support import ROOT, compiler  # noqa: F401
+from tests.support import compiler  # noqa: F401
 from tests.selfhost_expr_double import compare_leaf, jo_doubles
 from tests.test_selfhost_checker_resolve import DRIVER as RESOLVER
 
 pytestmark = pytest.mark.nightly
 
-STATE = re.sub(r"(?m)^(use '[^']*'|#.*)\n", '', (ROOT / 'compiler/definite.jo').read_text())
 
 JO = jo_doubles({
     'ast.jo': {
@@ -37,7 +36,6 @@ JO = jo_doubles({
     },
     'types.jo': {'dt': 'dt = (t: int) -> str: "type{t}"'},
 })
-JO['definite.jo'] = "use 'checker_state.dewy'\n" + STATE
 JO['isolation.jo'] = r'''use 'node_store.dewy'
 isolation_children = (k: NK) -> int:
     if k == .tuple: return 16
@@ -313,7 +311,7 @@ main = ():
 @pytest.mark.parametrize('release', [False, True], ids=['default', 'release'])
 def test_definite_walk_twins(compiler, tmp_path, release):
     output = compare_leaf(compiler, tmp_path, release, DRIVER,
-                          extra_stems=('definite_walk',), jo_doubles=JO)
+                          extra_stems=('definite', 'definite_walk'), jo_doubles=JO)
     assert output.endswith(b'definite ok\n')
     for expected in (b'never given', b'unnamed global', b'is read before it is given a value on every path',
                      b'calls a function that reads', b'takes a function that reads',

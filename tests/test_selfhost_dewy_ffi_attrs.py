@@ -1,10 +1,9 @@
 """Foreign-function attributes and `$export` checks match frozen Jo."""
-import re
 
 import pytest
 
 from tests.selfhost_narrow import compare_narrow
-from tests.support import ROOT, compiler  # noqa: F401
+from tests.support import compiler  # noqa: F401
 
 pytestmark = pytest.mark.nightly
 
@@ -103,14 +102,13 @@ main = ():
     print("ffi ok")
 '''
 
-STATE = re.sub(r"(?m)^(use '[^']*'|#.*)\n", '', (ROOT / 'compiler/dewy_ffi.jo').read_text())
 FATAL = ('twice', 'none', 'two', 'not a function', 'extern', 'generic', 'main', 'mut', 'untyped', 'no result')
 
 
 @pytest.mark.parametrize('release', [False, True], ids=['default', 'release'])
 def test_dewy_ffi_attrs_twins(compiler, tmp_path, release):  # noqa: F811
     outputs = compare_narrow(compiler, tmp_path, release, ('source_types', 'node_store', 'dewy_ffi_attrs'), DRIVER,
-                             doubles={'services.jo': SERVICES, 'dewy_ffi.jo': STATE},
+                             doubles={'services.jo': SERVICES},
                              services=('util', 'ast', 'check', 'expr', 'dewy_nodes', 'dewy_tokens'),
                              invocations=[((), 0)] + [((case,), 41) for case in FATAL])
     assert outputs[0].endswith(b'ffi ok\n') and b'msvcrt.dll' in outputs[0] and b'libSDL2.dylib' in outputs[0] and b'c_name' in outputs[0]

@@ -23,7 +23,7 @@ warn = (pos: int, msg: str): print("warn {pos} {msg}")
 '''
 
 DRIVER = r'''
-use 'lazy_bodies.jo'
+use 'lazy_bodies.dewy'
 main = ():
     a = args()
     print(a[1..])
@@ -56,7 +56,7 @@ main = ():
 @pytest.mark.parametrize('release', [False, True], ids=['default', 'release'])
 def test_lazy_force_twins(compiler, tmp_path, release):  # noqa: F811
     outputs = compare_narrow(compiler, tmp_path, release, ('source_types', 'node_store', 'lazy_force'), DRIVER,
-                             doubles={'services.jo': SERVICES, 'lazy_bodies.jo': (ROOT / 'compiler/lazy_bodies.jo').read_text()},
+                             doubles={'services.jo': SERVICES},
                              services=('frontend', 'check', 'pcheck', 'util', 'ast'),
                              invocations=[((), 0), (('child',), 1), (('replay', 'x'), 0)])
     assert b'force 3' in outputs[0] and b'warn 6 six' in outputs[0] and outputs[0].endswith(b'end\n')

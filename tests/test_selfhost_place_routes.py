@@ -8,7 +8,6 @@ from tests.support import ROOT, compiler  # noqa: F401
 
 pytestmark = pytest.mark.nightly
 
-STATE = re.sub(r"(?m)^(use '[^']*'|#.*)\n", '', (ROOT / 'compiler/places.jo').read_text())
 SERVICES = r'''use 'source_types.dewy'
 use 'node_store.dewy'
 use 'checker_types.dewy'
@@ -22,7 +21,7 @@ tkind = (t: int) -> TK: if t == T_RECORD: .struct_ else: .int_
 '''
 
 DRIVER = r'''
-use 'places.jo'
+use 'places.dewy'
 n_ = (k: NK, a: int = 0, sym: int = 0, aux: int = 0, name: int = 0, t: int = T_RECORD) -> int:
     nodes.push(Node(kind=k, a=i32(a), sym=i32(sym), aux=i32(aux), name=i32(name), type=i32(t)))
     nodes.len() - 1
@@ -93,5 +92,5 @@ main = ():
 @pytest.mark.parametrize('release', [False, True], ids=['default', 'release'])
 def test_place_routes_twins(compiler, tmp_path, release):  # noqa: F811
     output = compare_narrow(compiler, tmp_path, release, ('source_types', 'node_store', 'checker_types', 'checker_state', 'dewy_reader_types', 'effect_types', 'place_routes'), DRIVER,
-                            doubles={'services.jo': SERVICES, 'places.jo': "use 'effect_types.dewy'\n" + STATE}, services=('ast', 'check', 'expr', 'types'))
+                            doubles={'services.jo': SERVICES}, services=('ast', 'check', 'expr', 'types'))
     assert output.endswith(b'routes ok\n')

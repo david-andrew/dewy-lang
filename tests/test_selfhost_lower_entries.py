@@ -23,7 +23,7 @@ def test_lower_entries_reset(compiler, tmp_path, monkeypatch):
     driver = r'''use 'main.jo'
 use 'lower.jo'
 use 'lower_entries.dewy'
-use 'check_constant.jo'
+use 'check_constant.dewy'
 main = ():
     once_slots[42] = 7
     once_prepare(false)

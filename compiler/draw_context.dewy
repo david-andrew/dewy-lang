@@ -1,0 +1,45 @@
+# The bundled draw precondition is a caller obligation, like an index bound.
+# No syntax or inferred public effect is added. Demand comes from a checked
+# instance of draw2d's existing __outside_draw guard. Other programs allocate
+# no graph and visit no bodies here.
+
+DrawEdge:type=[
+    caller:int64=0
+    callee:int64=0
+    node:int64=0
+    value:bool=false
+    next_in:int64=0
+    next_out:int64=0
+]
+let draw_context_guard:int64=0
+let draw_edges:array<DrawEdge>=[]
+let draw_in:array<int64>=[]
+let draw_out:array<int64>=[]
+let draw_required:array<bool>=[]
+let draw_library:array<bool>=[]
+let draw_root:array<int64>=[] # 1 outside, 2 function value, 3 user-called draw
+let draw_index:array<int64>=[]
+let draw_low:array<int64>=[]
+let draw_answer:array<int64>=[] # 0 open, 1 draw-only, 2 unproven
+let draw_stack:array<int64>=[]
+let draw_serial:int64=0
+let draw_built:bool=false
+let draw_seen:array<int64>=[]
+let draw_path:array<int64>=[] # predecessor edge for an outside-draw witness
+let draw_origin:array<int64>=[]
+
+# Inventory user runtime children once. Hidden value helpers are unknown
+# roots below; asking for their layouts here would instantiate unused bodies.
+# The synthesized __game_run argument is the sole trusted draw entry: a user
+# call of __game_run or a user-written @draw does not get that certificate.
+# Tarjan on incoming calls in the demanded user slice. A component is proved
+# only if it has a draw entry and every incoming component is proved. A cycle
+# without an entry, an unknown caller, or a path through update stays unproven.
+# Inventory O(user body nodes + edges), plus the shared call-site index when
+# it has not already been demanded; each reverse SCC query is
+# O(V + E), with indexed O(V + E) storage. V and E for the proof include only
+# functions reaching a requested draw precondition. The library precondition
+# travels with the existing panic SCC walk; no second library walk is made.
+# Built only when a caller asks for the precondition, after checking is final.
+# Reuse the panic graph's completed SCC, including its independent failures.
+# Required callers are recorded even when another panic would mask the guard.

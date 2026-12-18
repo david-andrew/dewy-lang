@@ -1,0 +1,52 @@
+from p"ir_types.dewy" import (Ins IrFn)
+# Inlining for release builds. All functions are lowered and optimized first; then calls to
+# small non-recursive functions are replaced by a copy of the callee's body (with renamed
+# vregs and frame slots, and `ret` turned into a branch out of a wrapping block), and the
+# caller is optimized again.
+
+
+const FAST_CALLBACK_MAX=256
+const INLINE_MAX=40 # callee size limit, in IR instructions
+const INLINE_LOOP_MAX=96 # ... for a call in a loop to a leaf (a function that calls nothing)
+const INLINE_WRAPPER_MAX=64 # ... for a leaf called once by a function at most this size
+const INLINE_LOOPY_CALLER_MAX=400 # (a leaf with a loop: only into callers this small)
+# Extra expansion only when a constant formal controls an entry-region branch.
+const INLINE_SPECIALIZE_MAX=128
+const INLINE_SPECIALIZE_GROWTH=256
+const INLINE_SPECIALIZE_CALLER_MAX=4000
+let inl_const_growth:int64=0
+let inl_const_target:bool=false
+let inl_calls:int64=0 # calls (that return, not on rare paths) in the function being inlined into
+
+let rel_fns:array<IrFn>=[] # lowered functions, in lowering order
+let rel_by_index:array<int64>=[] # lfunc index -> position in rel_fns (-1: not collected)
+
+# Default builds expand tiny leaves and one layer of small wrappers before
+# their one local pass. Wrapper expansion is bounded and uses only original
+# leaves, so declaration order cannot grow an arbitrary call chain.
+# No callee optimization, call-graph ordering or repeated caller optimization.
+let fast_fns:array<IrFn>=[]
+let fast_by_index:array<int64>=[]
+let fast_loop_only:array<bool>=[]
+let fast_moves:array<bool>=[]
+let fast_inline_loop_only:bool=false # (a wrapper being made that itself goes only into loops)
+
+# Sites calling each known-callback version: a version with one site moves there.
+let fast_callback_sites:dict<int64 int64>=dict<int64 int64>()
+let fast_callback_depth:int64=0
+
+# Summaries are built only on demand. Holding the immutable body keeps its
+# address a valid cache key (a rewritten body gets a fresh COW allocation).
+# Branch analysis is O(body + vregs) once per demanded body, with indexed state.
+# Stop before effects/loops: a constant tested only on a slow path does not pay
+# for duplicating the hot path. This is a profitability hint, not a proof used
+# to remove code; the ordinary optimizer performs all actual constant folding.
+let inline_branch_cache:array<int64>=[]
+let inline_branch_body:array<array<Ins>>=[]
+
+# The same body identity guards the final-IR register summary. O(body + vregs
+# + call operands) once per demanded body. Each copy still initializes a dense
+# O(vregs) map, but adds only live vregs to the caller's later analyses.
+let inline_live_cache:array<array<int64>>=[]
+let inline_body_cache:array<array<Ins>>=[]
+let inline_nv_cache:array<int64>=[]

@@ -1,0 +1,42 @@
+from p"ir_types.dewy" import (Op)
+# Loop versioning layouts and the vectorizer's shared state. The pass itself
+# (counting loops, check discovery, versioning and vector planning entry) is
+# loops_version.dewy; its emitters are loops_emit.dewy and loops_vector_emit.dewy.
+
+CLoop:type=[
+    pl:int64=0 # the loop instruction
+    pe:int64=0 # its end
+    ctr:int64=0 # counter vreg
+    endv:int64=0 # the bound it stays below
+    inc:int64=0 # position of `ctr = ctr + 1`
+    signed:bool=false # (counter and bound compare signed)
+]
+# a check in loop L: `if c { (arguments) noreturn call }` where c fails for an index or a null
+LCheck:type=[
+    pi:int64=0 # the if
+    pend:int64=0 # its end
+    pc:int64=0 # the comparison it tests (gone with it in the copy, when used only there)
+    kind:int64=0 # 0: index x + k against len (x the counter), 1: invariant index x, 2: null arr
+    x:int64=0 # kind 3 records the original shifted-index vreg
+    k:int64=0
+    len:int64=0
+    terms:array<int64>=[] # kind 3: counter + terms + k; kind 4: invariant terms + k
+]
+# ---------------- vectorization ----------------
+# A counting loop whose body is straight-line code performing the same
+# operation on each element can run multiple elements per iteration.
+let lx_vec_on:bool=true # (off for wasm)
+let lx_reds:array<int64>=[] # (the plan's integer sums: their scalar vregs ...)
+let lx_red_ops:array<Op>=[] # (... and operations)
+
+VPlan:type=[
+    ok:bool=false
+    es:int64=0 # element size: 4 or 8
+    avx_only:bool=false # a 32-bit integer multiply: SSE2 has none
+    bases:array<int64>=[] # memory accesses: base vreg, offset, 1 if a store
+    offs:array<int64>=[]
+    stores:array<bool>=[]
+    indexes:array<int64>=[] # counter, or a checked counter + invariant offset
+    index_defs:array<int64>=[] # intermediate affine calculations omitted from vector bodies
+    strides:array<int64>=[] # 0 contiguous; otherwise read-only f64 record stride
+]

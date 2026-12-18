@@ -1,0 +1,59 @@
+from p"refinement_types.dewy" import (FactRequest RefAtom)
+# Soft preconditions (docs/design/decisions.md, "Soft preconditions"): `$warn_if condition
+# "message"` on the line before a function declaration (`@warn_if(condition, "message")` in a
+# Sloppy library source). A call from the program's own code warns, with the message, where the
+# compiler cannot prove the condition false. It never stops a build and adds no code.
+#
+# The condition is read once per declaration (fn_sig, in its own scope), as one of:
+# - a type test of a parameter, `x is? T` or `x isnt? T`: the argument's checked (narrowed) type
+#   at the call decides, while checking;
+# - `x isnt? SafePath` (or `p(x) isnt? SafePath`, for text a path is made of): the path brand,
+#   decided by the walk in compiler/safe_paths.jo;
+# - integer comparisons of parameters (and their `.length`) and constants, joined by `and`, `or`
+#   and `not` where the negation stays a conjunction: the facts at the call
+#   (compiler/facts.jo) must prove the negation, as they prove a refined parameter.
+# Any of these may be joined by `and` to guards: calls of a library predicate on parameters,
+# `f(x)` or `not f(x)`, run while compiling (as a constant check's validator) where every
+# argument is a constant. A guard proven false proves the condition false: `zoned` with a
+# pattern warns of no zone unless the constant pattern reads one.
+# Demand-driven: nothing is read unless a declaration has one, and the facts pass visits only
+# the functions that call such a declaration. Cost: O(condition) per declaration, O(1) per
+# call while checking, and one comparison per atom where the facts pass meets the call.
+
+const WI_TYPE=1
+const WI_FACTS=2
+const WI_PATH=3
+
+WarnGuard:type=[
+    params:array<int64>=[] # the parameters the predicate takes, in order
+    validator:int64=0 # the predicate's declaration: (values) -> bool
+    negated:bool=false # `not f(x)`
+]
+WarnIf:type=[
+    kind:int64=0
+    param:int64=-1 # WI_TYPE, WI_PATH: the parameter tested
+    wrapped:bool=false # WI_PATH: `p(x) isnt? SafePath`, x the text of a path
+    negated:bool=false # WI_TYPE: `isnt?`
+    type:int64=0 # WI_TYPE: the type tested
+    atoms:array<RefAtom>=[] # WI_FACTS: a conjunction proving the condition false
+    message:string=""
+    guards:array<WarnGuard>=[] # conjuncts run while compiling: one proven false proves this false
+]
+let wi_decls:dict<int64 array<WarnIf>>=dict<int64 array<WarnIf>>()
+let wi_any:bool=false
+let wi_fact_calls:dict<int64 int64>=dict<int64 int64>() # call node -> 1 while unproven at some visit, 2 proven
+let wi_fact_requests:array<FactRequest>=[]
+let wi_fact_targs:dict<int64 int64>=dict<int64 int64>() # call node -> the callee instance (its parameter types)
+
+
+
+
+
+
+
+
+
+
+
+
+# facts.jo: the call n, its arguments' values in s

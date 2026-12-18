@@ -2,7 +2,7 @@
 import pytest
 
 from tests.selfhost_narrow import compare_narrow
-from tests.support import ROOT, compiler  # noqa: F401
+from tests.support import compiler  # noqa: F401
 
 pytestmark = pytest.mark.nightly
 
@@ -486,11 +486,9 @@ main = ():
 
 @pytest.mark.parametrize('release', [False, True], ids=['default', 'release'])
 def test_sibling_twins(compiler, tmp_path, release):  # noqa: F811
-    state = (ROOT / 'compiler/sibling_types.jo').read_text()
-    state = state[state.index('SIBLING_CAP = 8'):]
     output = compare_narrow(compiler, tmp_path, release,
                             ('checker_tokens', 'node_store', 'checker_types', 'checker_state', 'sibling_ops'), DRIVER,
-                            doubles={'services.jo': SERVICES, 'sibling_types.jo': "use 'checker_state.dewy'\n" + state},
+                            doubles={'services.jo': SERVICES},
                             services=('ast', 'check', 'checker_call_queries', 'checker_expr', 'errors', 'expr', 'lex', 'types', 'util'))
     assert output.endswith(b'sibling ok\n')
     for text in (b'and later a T3', b'narrow 2 true', b'narrow_invalidate', b'mk_union'):

@@ -44,7 +44,7 @@ def test_loops_emit_direct_twins(compiler, tmp_path, monkeypatch, release):  # n
     source = tmp_path / 'driver.jo'
     binary = tmp_path / 'driver'
     imports = ''.join(f"use '{source_dir / name}'\n" for name in
-                      ('ir_types.dewy', 'ir.jo', 'loops.jo', 'loops_emit.dewy'))
+                      ('ir_types.dewy', 'ir.jo', 'loops.dewy', 'loops_emit.dewy'))
     source.write_text(imports + DRIVER)
     built = subprocess.run([compiler, 'build', source, '-o', binary,
                             *(['--release'] if release else [])],

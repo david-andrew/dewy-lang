@@ -138,6 +138,14 @@ new name. A proven ten-byte
 A manual manifest scan cost 9.2 instructions/byte versus library `find`'s 2.4.
 Do not replace a cheap library scan or host cut merely to move a line of code.
 
+Cold module state moves whole. A Jo module holding only globals, record layouts
+and constants becomes a Dewy module of `let`, `type` and `const` declarations
+with the same names, field order and widths; Jo readers and writers keep their
+direct access (`use 'x.dewy'`), and the flagship panel did not move (+0.00%).
+Give every record field a default so Jo's `T()` still works, and rename fields
+Dewy reserves (`end` becomes `end_`). An isolated test's Jo double of a moved
+module stands in for its Dewy file (`tests/selfhost_effect_double.py`).
+
 Rejected cutovers are closed pilot families, not a backlog of tiny optimizations:
 
 | Rejected boundary | Measured cost |

@@ -1,14 +1,12 @@
 """`--time`'s buckets, sides and reports match frozen Jo; a failing counter reads as no work."""
-import re
 
 import pytest
 
 from tests.selfhost_narrow import compare_narrow
-from tests.support import ROOT, compiler  # noqa: F401
+from tests.support import compiler  # noqa: F401
 
 pytestmark = pytest.mark.nightly
 
-STATE = re.sub(r"(?m)^(use '[^']*'|#.*)\n", '', (ROOT / 'compiler/icount.jo').read_text())
 SERVICES = r'''use 'source_types.dewy'
 use 'node_store.dewy'
 use 'checker_state.dewy'
@@ -53,7 +51,7 @@ code_lines = (src: str, a: int, b: int) -> int:
 '''
 
 DRIVER = r'''
-use 'icount.jo'
+use 'icount.dewy'
 at = (f: int, off: int) -> int: (f << 20) | off
 n_ = (k: NK, pos: int, a: int = 0, b: int = 0, c: int = 0, d: int = 0) -> int:
     nodes.push(Node(kind=k, pos=pos, a=i32(a), b=i32(b), c=i32(c), op_ext=node_with_d(u32(0), i32(i32(d)))))
@@ -135,6 +133,6 @@ main = ():
 
 @pytest.mark.parametrize('release', [False, True], ids=['default', 'release'])
 def test_icount_ops_twins(compiler, tmp_path, release):  # noqa: F811
-    output = compare_narrow(compiler, tmp_path, release, ('source_types', 'node_store', 'checker_types', 'checker_state', 'icount_ops'), DRIVER,
-                            doubles={'services.jo': SERVICES, 'icount.jo': STATE}, services=('check', 'lower', 'util', 'ast', 'dewy_context', 'lazy_bodies'))
+    output = compare_narrow(compiler, tmp_path, release, ('source_types', 'node_store', 'checker_types', 'checker_state', 'icount', 'icount_ops'), DRIVER,
+                            doubles={'services.jo': SERVICES}, services=('check', 'lower', 'util', 'ast', 'dewy_context', 'lazy_bodies'))
     assert output.endswith(b'counts ok\n')

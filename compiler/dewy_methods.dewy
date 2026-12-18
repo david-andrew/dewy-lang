@@ -1,0 +1,38 @@
+# Dewy methods: which ones change their object.
+# A method reaches its object only through bare member names, which the frontend
+# reads through a hidden receiver parameter (`$self...`). A method that assigns or
+# grows a member, places one with `@`, or calls a method that does, takes its
+# receiver as a place: it must be called on a variable or field. This is decided
+# from the bodies before checking, so every call sees the final signature.
+
+DewyMethod:type=[
+    decl:int64=0
+    members:dict<int64 int64>=dict<int64 int64>() # the object's members: a method's index, -1 for any other row
+    state:int64=0 # 0 not inferred, 1 inferring, 2 reads its object, 3 changes it
+    reads:bool=false # reaches a member, or calls a method that does; otherwise static
+]
+let dewy_methods:array<DewyMethod>=[]
+let dewy_type_members:dict<int64 dict<int64 int64>>=dict<int64 dict<int64 int64>>() # a type's declaration -> its members
+let dewy_methods_inferred:int64=0
+let dewy_receivers:dict<int64 array<int64>>=dict<int64 array<int64>>() # function name -> declarations taking an argument first
+let dewy_module_of_file:dict<int64 int64>=dict<int64 int64>()
+let dewy_reachable:dict<int64 dict<int64 bool>>=dict<int64 dict<int64 bool>>() # module -> the modules it can name types from
+
+# A minted type whose parent is in another module (or declared later) learns what it
+# inherits only once every module is read. Bare names its methods leave unresolved
+# are kept; those naming an inherited member then become that member of the object.
+let dewy_decl_members:dict<int64 dict<int64 int64>>=dict<int64 dict<int64 int64>>() # a type's declaration -> its members
+let dewy_decl_methods:dict<int64 array<int64>>=dict<int64 array<int64>>() # a type's declaration -> its own methods' [first, end)
+let dewy_deferred:dict<int64 array<int64>>=dict<int64 array<int64>>() # such a type's declaration -> the names left
+let dewy_deferred_order:array<int64>=[]
+let dewy_deferred_names:dict<int64 int64>=dict<int64 int64>() # a name's node -> the name written
+let dewy_deferred_callees:dict<int64 bool>=dict<int64 bool>() # names called, whose object may be a place
+let dewy_deferred_files:dict<int64 dict<int64 bool>>=dict<int64 dict<int64 bool>>() # file -> names of its types read so
+
+# (the prelude's declarations of name, parsed now if they were not, are candidates too: with
+# every declaration the prelude has parsed since the candidates were listed)
+let dewy_seen_new:int64=0
+
+# Members a closure captured by place (`$capture @count`), by lambda node, and
+# those of the closure being walked.
+let dewy_allowed_members:array<int64>=[]

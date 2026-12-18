@@ -6,7 +6,7 @@ import subprocess
 import pytest
 
 from tests.selfhost_narrow import compare_narrow
-from tests.support import ROOT, compiler  # noqa: F401
+from tests.support import compiler  # noqa: F401
 
 pytestmark = pytest.mark.skipif(shutil.which('git') is None, reason='git is not installed')
 pytestmark = [*(pytestmark if isinstance(pytestmark, list) else [pytestmark]), pytest.mark.nightly]
@@ -126,7 +126,7 @@ def test_pkg_ops_twins(compiler, tmp_path, release, monkeypatch):  # noqa: F811
 
     add = [(('add',), 2), (('add', 'inner'), 0), (('add', 'inner', 'my_name', 'game.jo'), 0), (('add', 'no_dir', 'x'), 1), (('add', 'inner', 'value', 'missing.jo'), 0)]
     outputs = compare_narrow(compiler, tmp_path, release, ('source_types', 'manifest', 'module_paths', 'json_doc', 'pkg_ops'), DRIVER,
-                             doubles={'pkg.jo': (ROOT / 'compiler/pkg.jo').read_text().replace("use 'util.jo'\n", '').replace("use 'lex.jo'\n", '')},
+                             doubles={},
                              run_in=fresh, observe=files,
                              invocations=[(('all', str(repository), commit, str(run / 'inner')), 0)] + add)
     assert outputs[0].endswith(b'pkg ok\n')

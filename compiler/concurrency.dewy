@@ -1,0 +1,59 @@
+# Transfer facts and the waiting effect are independent of the scheduler and
+# placement. Demand walks use a query-local visited set: a recursive backedge
+# must never publish an optimistic nonblocking summary for another query.
+# Each query visits its reachable types/functions and AST edges once, with
+# indexed membership: expected O(V + E) time and O(V) auxiliary storage.
+
+let concurrency_calls:array<int64>=[]
+# A type's transfer rows (`$send=false`, `$sync=false`, claims `$send`/`$sync`,
+# `$unsafe`), by its declaration; written by the Dewy parser, usually empty.
+let TRANSFER_SEND_OFF:int64=1
+let TRANSFER_SYNC_OFF:int64=2
+let TRANSFER_SEND_CLAIM:int64=4
+let TRANSFER_SYNC_CLAIM:int64=8
+let TRANSFER_UNSAFE:int64=16
+let transfer_tags:dict<int64 int64>=dict<int64 int64>()
+let transfer_claim_pos:dict<int64 int64>=dict<int64 int64>()
+let transfer_claims_checked:dict<int64 bool>=dict<int64 bool>()
+let concurrency_reason:string=""
+let concurrency_tasks:array<int64>=[]
+let concurrency_runtime_needed:bool=false
+let concurrency_thread_module:int64=-1
+let concurrency_task_module:int64=-1
+let concurrency_task_core_module:int64=-1
+let concurrency_protocol_module:int64=-1 # lib/prelude/protocols.dewy, once a program names it
+let concurrency_first_ok_module:int64=-1 # lib/prelude/first_ok.dewy, once a program names it
+let concurrency_ffi_start:int64=0
+
+# Settled waiting answers, by function. A query that finds no wait settles every
+# function it visited (all their callees were visited too); one that finds a wait
+# settles only its root. Effects asks once per function, so the whole program
+# costs O(V + E) for nonblocking code instead of a walk per function.
+let concurrency_block_memo:dict<int64 bool>=dict<int64 bool>()
+
+# ---------------- callbacks passed into parallel code ----------------
+# docs/design/safety_and_concurrency.md, "Callbacks passed into parallel code". A function
+# instance that passes a callback parameter into parallel code (a `parallel` call's function,
+# or a call through the parameter inside it) records "argument i must be parallel-safe"
+# (parsafe_req, by instance and parameter, with the site that made it). Each call of it then
+# checks its argument i as that parallel call would (concurrency_callback, race_arg), or, when
+# the argument is its own caller's parameter, passes the requirement up to that caller.
+# A task's call through a callback parameter (race_scan) makes the same demand in the waiting
+# lane: no shared writes, task Send/Sync and globals, but the callback may wait. A parallel
+# demand on the same parameter replaces it, once.
+# Demand-driven: nothing runs unless a program's parallel call is given a callback parameter;
+# then one walk indexes the program's direct calls and function values (O(nodes)), and a
+# worklist visits each (instance, parameter) once.
+ParSafeVia:type=[
+    site:int64=0 # the parallel call, or the call passing the parameter on
+    callee:int64=0 # the function it is passed on to (0: site is the parallel call)
+    param:int64=0 # that function's parameter
+    waiting:bool=false # the demand is a task's, not a parallel body's: the callback may wait
+]
+let parsafe_req:dict<int64 ParSafeVia>=dict<int64 ParSafeVia>()
+let parsafe_fns:dict<int64 bool>=dict<int64 bool>() # instances with some parallel-safe parameter
+let parsafe_work:array<int64>=[]
+
+# Zero-fill must not fabricate an identity whose private storage needs a factory.
+# Only complete root queries are memoized; recursive backedges stay query-local.
+let concurrency_zero_types:dict<int64 bool>=dict<int64 bool>()

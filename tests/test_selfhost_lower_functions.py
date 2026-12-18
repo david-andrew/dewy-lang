@@ -40,8 +40,8 @@ use 'ir_types.dewy'
 use 'util.jo'
 use 'facts.jo'
 use 'exact.jo'
-use 'exact_guards.jo'
-use 'math_lower.jo'
+use 'exact_guards.dewy'
+use 'math_lower.dewy'
 main = ():
     lower_test_cli()
     begin_fn("finish_test", 0)

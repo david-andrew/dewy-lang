@@ -23,7 +23,7 @@ use 'facts.jo'
 use 'facts_index_writes.dewy'
 use 'facts_value_queries.dewy'
 use 'refinement_types.dewy'
-use 'places.jo'
+use 'places.dewy'
 use 'ownership.jo'
 use 'util.jo'
 main = ():

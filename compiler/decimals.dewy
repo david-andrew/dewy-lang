@@ -1,0 +1,94 @@
+from p"checker_state.dewy" import (FnInst Global)
+from p"node_store.dewy" import (Node)
+# Decimal literals adapt to their context: exact unless next to a float operand, in a float
+# parameter or field (both decided where the literal is checked), or the unannotated binding
+# it initializes is written a float anywhere in its scope. That last context is known only
+# once the binding's writes are checked, so a body (a function's, or top-level code) that
+# declares such a binding keeps a copy of its unchecked nodes, as do the functions checked
+# while it is: a float write to the binding marks the declaration float64, and they are all
+# checked again from their copies, in the same compilation (build, check, editor, prompt and
+# watch alike). Functions and top-level code that write a decimal global are checked first,
+# and again when a later one finds it float. When code that saw the binding exact cannot be
+# checked again, the float write is the usual type error. Programs whose parsers saw no
+# decimal binding pay a counter test per checked function.
+
+DecimalFieldSite:type=[
+    path:string=""
+    pos:int64=0
+]
+let decimal_floats:dict<int64 bool>=dict<int64 bool>() # declarations (positions) written a float: float64
+let decimal_durations:dict<int64 int64>=dict<int64 int64>() # declarations/field sites (positions) adapted to a Duration type
+let decimal_rec_nodes:dict<int64 array<DecimalFieldSite>>=dict<int64 array<DecimalFieldSite>>() # anonymous record literal node -> adaptable field sites
+let decimal_local_fields:dict<string int64>=dict<string int64>() # "{local}:{field_path}" -> anonymous record field literal position
+let decimal_global_fields:dict<string int64>=dict<string int64>() # "{global}:{field_path}" -> anonymous record field literal position
+let decimal_struct_fields:dict<string int64>=dict<string int64>() # "{si}:{field_name}" -> named struct field declaration position
+let decimal_field_names:dict<int64 bool>=dict<int64 bool>() # interned field names with adaptable quantity defaults/literals
+let decimal_locals:dict<int64 int64>=dict<int64 int64>() # local -> its declaration's position
+let decimal_local_fns:dict<int64 int64>=dict<int64 int64>() # local -> the function whose body declares it
+let decimal_globals:dict<int64 int64>=dict<int64 int64>() # global -> its declaration's position
+let decimal_global_inits:dict<int64 int64>=dict<int64 int64>() # global -> its literal initializer, unchecked
+let decimal_users:dict<int64 array<int64>>=dict<int64 array<int64>>() # global -> bodies (function, or top-level code) that used it exact
+let decimal_target:int64=0 # the declaration position of the binding being assigned
+let decimal_target_at:int64=0 # ... the position of its name in the assignment
+let decimal_adapted:dict<int64 int64>=dict<int64 int64>() # declarations (positions) made float64 -> the write's position
+let decimal_adapted_locals:dict<int64 int64>=dict<int64 int64>() # locals of such declarations, checked again -> the position
+let decimal_target_ref:int64=0 # ... its local, or -1 - its global
+let decimal_frame:int64=0 # the function whose body check can start over (0: none)
+let decimal_again:bool=false # ... and must
+let decimal_frame_mark:int64=0 # ... its first nested copy in decimal_nested
+let decimal_nested:array<int64>=[] # copies of functions checked inside such a check
+let decimal_modules:dict<int64 bool>=dict<int64 bool>() # modules declaring a decimal global
+let decimal_writers:dict<int64 bool>=dict<int64 bool>() # function declarations that write a decimal global
+let decimal_phase:bool=false # checking them first: their copies are kept
+let decimal_kept:dict<int64 int64>=dict<int64 int64>() # (phase) function -> its copy
+let decimal_stale:array<int64>=[] # (phase) checked functions that used a global now float
+let decimal_const_locals:dict<int64 int64>=dict<int64 int64>() # read-only local -> expanded pure unchecked decimal AST
+let decimal_const_globals:dict<int64 int64>=dict<int64 int64>() # read-only global -> expanded pure unchecked decimal AST
+let decimal_const_local_fields:dict<string int64>=dict<string int64>() # "{local}:{field}" -> expanded pure unchecked decimal AST
+let decimal_const_global_fields:dict<string int64>=dict<string int64>() # "{global}:{field}" -> expanded pure unchecked decimal AST
+let decimal_const_record_globals:dict<int64 int64>=dict<int64 int64>() # read-only record global -> raw unchecked init AST
+
+# Copies of unchecked bodies: node records and list slots, restored in place (node ids, and
+# what the parsers keyed by them, stay valid).
+DecimalCopy:type=[
+    owner:int64=0
+    ids:int64=0
+    ids_end:int64=0
+    slots:int64=0
+    slots_end:int64=0
+    lo:int64=0
+    hi:int64=0
+    globals:int64=0
+    globals_end:int64=0
+]
+let decimal_copies:array<DecimalCopy>=[]
+let decimal_copy_marks:array<DecimalMarks>=[]
+let decimal_saved_fns:array<FnInst>=[]
+let dsn_ids:array<int64>=[]
+let dsn_nodes:array<Node>=[]
+let dsn_slots:array<int64>=[]
+let dsn_vals:array<int32>=[]
+let dsn_globals:array<int64>=[]
+let dsn_global_recs:array<Global>=[]
+let dsn_lo:int64=0
+let dsn_hi:int64=0
+
+# The parsers, for each declaration: one that a decimal literal initializes, unannotated, is
+# counted (none in the program: no body is looked at).
+let decimal_lets:int64=0
+
+DecimalMarks:type=[
+    fns:int64=0
+    locals:int64=0
+    facts:int64=0
+    refines:int64=0
+    proofs:int64=0
+    refs:int64=0
+    hint_fns:int64=0
+]
+# A later write that changes a decimal binding's inferred type to float64 warns where it
+# shows: at each exact comparison (`=?`, `not=?`) reading the binding, whose result the
+# change can flip (0.1+0.2 =? 0.3 is true exactly, false in float64). Idiomatic code states
+# the representation, so the fix-it annotates it. Only comparisons are looked at, and only
+# once a binding was made float64 (the restarted check of its body finds them).
+const DECIMAL_ADAPTED_FIX="annotate `float64` (or another explicit representation) to state it"

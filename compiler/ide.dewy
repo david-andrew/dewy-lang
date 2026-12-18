@@ -1,0 +1,76 @@
+# Editor support (see lsp.jo): while a program is checked, what each name in the edited files
+# refers to (its declaration) and its type; the completions possible at a placeholder name; and
+# errors, all written as lines for the language server:
+#   F <file> <path>                         a source file (positions below are <file>:<offset>)
+#   R <pos> <len> <decl> <info> <alias> <kind>   a name at pos refers to decl (info: its type;
+#                                           alias: where a name imported as another is bound)
+#   D <pos> <len> <kind> <name> <snippet> <doc>   a declaration
+#   H <pos> <label>                         an inlay hint (an inferred type) at pos
+#   C <label> <kind> <detail>               a completion
+#   E <pos> <message> <skip>                an error; skip: a function whose body may be left
+#                                           unchecked to find further errors (or -1)
+#   W <pos> <message>                       a warning
+# Fields are separated by tabs; tabs, newlines and backslashes in them are escaped (\t \n \\).
+
+
+const IK_LOCAL=1
+const IK_PARAM=2
+const IK_GLOBAL=3
+const IK_CONST=4
+const IK_FN=5
+const IK_STRUCT=6
+const IK_ENUM=7
+const IK_FIELD=8
+const IK_VARIANT=9
+const IK_MODULE=10
+const IK_TYPE=11
+const IK_BUILTIN=12
+
+let ide_on:bool=false
+let ide_fd:int64=1
+let ide_doc:string="" # the edited file: indexed even when it is part of the library
+let ide_wide:bool=false # index all the program's files (not just ide_doc)
+let ide_sentinel:int64=0 # the name standing for the one being completed (0: none)
+let ide_skip:dict<int64 bool>=dict<int64 bool>() # functions (declaration positions) whose bodies are not checked
+let ide_skipped_never:bool=false # a body left out gave its inferred result `never` (ide_skip)
+let ide_partial:bool=false # something is left out (a body, or an item blanked): what holds only
+                                # of the whole program (nothing sends, never called) is not decided
+let ide_blanked:bool=false # an item is blanked out of the text (the text no longer shows its uses)
+let ide_force:int64=-1 # a library file whose functions are all checked (being edited)
+let ide_files:array<int64>=[] # per file: 0 unknown, 1 indexed, 2 not
+let ide_texts:dict<string string>=dict<string string>() # the editor's text of files (by path), newer than the files'
+
+IdeRef:type=[
+    pos:int64=0
+    decl:int64=0
+    kind:int32=0
+    type:int32=0
+    inst:int32=0
+]
+let ide_refs:array<IdeRef>=[]
+let ide_hint_locals:array<int64>=[] # variables declared without a type
+let ide_hint_fns:array<int64>=[] # functions whose return type is inferred
+let ide_lines:array<string>=[]
+
+let ide_out:string="" # (ide_fd < 0: what is flushed goes here)
+
+# from m import x as y: y -> x
+let ide_alias_of:dict<int64 int64>=dict<int64 int64>()
+# A shaped parameter's dimension name, `(g:array<T length=[n n]>)`: by the position of the name
+# that binds it, "<parameter> <axis>" lines, the binding one first, then each name checked
+# against it (shape_dim_note)
+let ide_dim_axes:dict<int64 string>=dict<int64 string>()
+
+# ---- descriptions ----
+
+let decl_done:dict<int64 bool>=dict<int64 bool>()
+
+# from m import x as y: where each y is bound ("file:y": position); the binding refers to what x does
+let ide_alias_at:dict<string int64>=dict<string int64>()
+
+# ---- errors ----
+
+# (dewy build/run/check/test, after an error in a function's body: the same command again, as
+# a check without that body, which reports the next error; at most 5 in all. The errors found
+# so far go along (p, block: this one's, if any) and the last run shows them all in source order)
+# ---- completion ----

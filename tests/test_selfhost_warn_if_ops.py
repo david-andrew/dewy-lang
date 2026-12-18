@@ -2,7 +2,7 @@
 import pytest
 
 from tests.selfhost_narrow import compare_narrow
-from tests.support import ROOT, compiler  # noqa: F401
+from tests.support import compiler  # noqa: F401
 
 pytestmark = pytest.mark.nightly
 
@@ -290,11 +290,9 @@ main = ():
 
 @pytest.mark.parametrize('release', [False, True], ids=['default', 'release'])
 def test_warn_if_twins(compiler, tmp_path, release):  # noqa: F811
-    state = (ROOT / 'compiler/warn_if.jo').read_text()
-    state = state[state.index('const WI_TYPE'):state.index('# facts.jo: the call n')]
     output = compare_narrow(compiler, tmp_path, release,
                             ('checker_tokens', 'node_store', 'checker_types', 'checker_state', 'refinement_types', 'refine_predicates', 'warn_if_ops'), DRIVER,
-                            doubles={'services.jo': SERVICES, 'warn_if.jo': "use 'services.jo'\nuse 'refinement_types.dewy'\n" + state},
+                            doubles={'services.jo': SERVICES},
                             services=('ast', 'check', 'checked_eval', 'checker_expr', 'constant_checks', 'directives', 'expr', 'facts', 'safe_paths', 'types', 'util'))
     assert output.endswith(b'warn_if ok\n')
     for text in (b'unsupported `$warn_if` condition', b'a soft precondition takes', b'warn 900: t is', b"'name62'", b'name65'):

@@ -1,0 +1,25 @@
+# Scoped parallel regions survive checking. A small fixed collector whose only
+# uses are constant element reads needs neither a collection ABI nor a job on
+# the sequential path. Other regions retain the ordinary library lowering.
+
+ParallelRegion:type=[
+    call:int64=0
+    callback:int64=0
+    first:int64=0
+    count:int64=0
+]
+# Function-local lowering state, reset by begin_fn (including fused workers).
+# Values are the joined scalar results, in source order.
+let parallel_serial:bool=false
+let parallel_scalars:dict<int64 array<int64>>=dict<int64 array<int64>>()
+let parallel_owned:dict<int64 int64>=dict<int64 int64>()
+
+# Register compiler-only runtime ABIs while checking the region, before the
+# checked program is frozen for emission. Ordinary bulk loops do not need them.
+# The legacy scheduler gives random() a separate stream. Keep that boundary
+# unless the transitive body is known not to observe it. Unknown callback calls
+# and large graphs conservatively retain the library path. This visited set is
+# private to one query: optimistic cycle edges cannot publish a false summary.
+# A promoted job's native ABI is (ignored closure environment, job-address).
+# Its adapter owns the result representation, including narrow integers and
+# floats. Scheduling itself never needs to inspect the result type.

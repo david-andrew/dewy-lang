@@ -1,6 +1,6 @@
 """Unsupported literal leaves reach type validation once in either compiler."""
 from tests.selfhost_narrow import compare_narrow
-from tests.support import ROOT, compiler
+from tests.support import compiler
 from tests.test_selfhost_reflect_ops import SERVICES
 import pytest
 
@@ -21,13 +21,11 @@ main = ():
 
 
 def test_members_nonliteral_twins(compiler, tmp_path):
-    state = (ROOT / 'compiler/reflection.jo').read_text()
-    state = state[state.index('reflect_active = false'):]
     output = compare_narrow(
         compiler, tmp_path, False,
         ('checker_tokens', 'node_store', 'checker_types', 'checker_state',
          'evaluator_state', 'refinement_types', 'reflect_ops'), DRIVER,
-        doubles={'services.jo': SERVICES, 'reflection.jo': state},
+        doubles={'services.jo': SERVICES},
         services=('ast', 'check', 'checker_expr', 'comptime', 'expr', 'lex',
                   'member_admit', 'member_replay', 'refine', 'string_domains',
                   'string_domain_ops', 'types', 'util'))

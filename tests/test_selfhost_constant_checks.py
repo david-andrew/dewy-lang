@@ -2,7 +2,7 @@
 import pytest
 
 from tests.selfhost_narrow import compare_narrow
-from tests.support import ROOT, compiler  # noqa: F401
+from tests.support import compiler  # noqa: F401
 
 pytestmark = pytest.mark.nightly
 
@@ -182,7 +182,7 @@ main = ():
 def test_constant_checks_twins(compiler, tmp_path, release):  # noqa: F811
     output = compare_narrow(compiler, tmp_path, release,
                             ('source_types', 'node_store', 'checker_types', 'checker_state', 'checker_tokens', 'evaluator_state', 'constant_checks'), DRIVER,
-                            doubles={'services.jo': SERVICES, 'check_constant.jo': (ROOT / 'compiler/check_constant.jo').read_text()},
+                            doubles={'services.jo': SERVICES},
                             services=('directives', 'checker_expr', 'ast', 'check', 'expr', 'types', 'util', 'errors', 'error_ops', 'comptime', 'warn_if_ops', 'constant_folds', 'unit_rare', 'time_grid_types'))
     assert output.endswith(b'constant ok\n')
     for text in (b'the validator of a constant check', b'bad pattern: inner', b'bad pattern: text fails', b'union [50, 51]', b'names a validator'):

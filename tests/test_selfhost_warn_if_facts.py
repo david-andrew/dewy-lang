@@ -92,12 +92,10 @@ main = ():
 
 @pytest.mark.parametrize('release', [False, True], ids=['default', 'release'])
 def test_warn_if_facts_state_matches_twin(compiler, tmp_path, release):
-    state = (ROOT / 'compiler/warn_if.jo').read_text()
-    state = state[state.index('const WI_TYPE'):state.index('# facts.jo: the call n')]
     output = compare_narrow(
         compiler, tmp_path, release, ('checker_tokens', 'refinement_types', 'warn_if_facts'), DRIVER,
         doubles={'services.jo': SERVICES,
-                 'warn_if.jo': "use 'services.jo'\nuse 'refinement_types.dewy'\n" + state},
+},
         services=('ast', 'check', 'facts', 'facts_compare', 'refine', 'types', 'source_warnings'))
     text = output.decode()
     for label in ('speculating', 'dead', 'no callee', 'no declaration'):

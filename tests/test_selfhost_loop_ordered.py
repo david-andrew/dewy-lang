@@ -61,7 +61,7 @@ ir_has_use = (v: int) -> bool: use_of[current].contains(v)
 
 DRIVER = r'''
 use 'ir.jo'
-use 'loops.jo'
+use 'loops.dewy'
 use 'ir_types.dewy'
 use 'ir_builders.dewy'
 ins = (op: Op, ty: int = 0, dst: int = 0, a: int = 0, b: int = 0, c: int = 0, uses: int[] = []) -> Ins:

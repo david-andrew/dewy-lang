@@ -2,7 +2,7 @@
 import pytest
 
 from tests.selfhost_narrow import compare_narrow
-from tests.support import ROOT, compiler  # noqa: F401
+from tests.support import compiler  # noqa: F401
 
 pytestmark = pytest.mark.nightly
 
@@ -394,11 +394,9 @@ CASES = (((), 0), (('single',), 3), (('pair',), 3), (('wait',), 3), (('route',),
 
 @pytest.mark.parametrize('release', [False, True], ids=['default', 'release'])
 def test_cycle_ops_twins(compiler, tmp_path, release):  # noqa: F811
-    state = (ROOT / 'compiler/import_cycles.jo').read_text()
-    state = state[state.index('cycle_groups: int[][]'):]
     outputs = compare_narrow(compiler, tmp_path, release,
                              ('checker_tokens', 'source_types', 'node_store', 'checker_types', 'checker_state', 'cycle_ops'), DRIVER,
-                             doubles={'services.jo': SERVICES, 'import_cycles.jo': state},
+                             doubles={'services.jo': SERVICES},
                              invocations=CASES,
                              services=('ast', 'check', 'init_handles', 'isolation', 'isolation_ops', 'lower', 'lower_helpers', 'prelude', 'util'))
     assert outputs[0].endswith(b'all ok\n')

@@ -2,7 +2,7 @@
 import pytest
 
 from tests.selfhost_narrow import compare_narrow
-from tests.support import ROOT, compiler  # noqa: F401
+from tests.support import compiler  # noqa: F401
 
 pytestmark = pytest.mark.nightly
 
@@ -294,11 +294,9 @@ main = ():
 
 @pytest.mark.parametrize('release', [False, True], ids=['default', 'release'])
 def test_callback_twins(compiler, tmp_path, release):  # noqa: F811
-    state = (ROOT / 'compiler/callback_specialize.jo').read_text()
-    state = state[state.index('callback_calls: {'):]
     output = compare_narrow(compiler, tmp_path, release,
                             ('node_store', 'checker_types', 'checker_state', 'ir_types', 'callback_ops'), DRIVER,
-                            doubles={'services.jo': SERVICES, 'callback_specialize.jo': state},
+                            doubles={'services.jo': SERVICES},
                             services=('ast', 'check', 'expr', 'expression_types', 'ir', 'lower', 'lower_closure_borrow', 'lower_closures', 'lower_primitives', 'lower_views', 'types', 'util'))
     assert output.endswith(b'callback ok\n')
     for text in (b'f12_callback', b'count ', b'calls 5'):

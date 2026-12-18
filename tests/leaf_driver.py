@@ -10,7 +10,7 @@ from tests import leaf_oracle, whole_oracle
 from tests.compiler_modules import module_text
 from tests.driver_cache import build_driver
 from tests.module_redirects import module_rewriter
-from tests.selfhost_effect_double import effect_services
+from tests.selfhost_effect_double import effect_services, moved_state_doubles, moved_state_reals
 from tests.support import ROOT
 from tests.waiting import patience
 
@@ -202,5 +202,5 @@ def _graph(stems, sources, jo_doubles, driver):
                                      'scope_call_alias = (n: int, name: int, symbol: int, local: int) -> int: name\n'
                                      'scope_call_owns = (t: int) -> bool: false\n'
                                      'scope_call_prepare = (n: int) -> int: n\n')
-    modules['driver.jo'] = ''.join(f"use '{s}.dewy'\n" for s in stems) + driver
+    modules['driver.jo'] = moved_state_reals(moved_state_doubles(''.join(f"use '{s}.dewy'\n" for s in stems) + driver, jo_doubles), modules)
     return modules

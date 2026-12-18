@@ -1,0 +1,70 @@
+from p"refinement_types.dewy" import (FactBound)
+# Explanations of unproven obligations. Nothing here runs until a diagnostic
+# is about to be reported: dormant compilation builds no witness data. Notes
+# report retained evidence only (bounds, one tombstone per replaced route,
+# guard origins); a counterexample is always labeled a POSSIBLE witness.
+
+WitSide:type=[
+    value:int64=0
+    node:int64=0 # an ident place, for its tombstone
+    text:string=""
+    length:bool=false # the length of the array named by node
+    literal:bool=false
+    shift:int64=0 # what the text is below the value (an inclusive end, `hi` for hi + 1)
+]
+# Harness-only (--internal-fact-policy=require-static-all): report each
+# failed obligation and continue, so a measurement sees all of them.
+let wit_collect:bool=false
+let wit_measure:bool=false
+let wit_collected:int64=0
+# A partitioned check's process decides its obligations with the other
+# processes' bodies opaque: a failure there is tentative, and the whole
+# program is decided again serially (pcheck.jo pc_after_facts).
+let wit_tentative:bool=false
+let wit_tentative_failed:bool=false
+let wit_failed_owners:dict<int64 bool>=dict<int64 bool>()
+
+# (a run after checker errors, whose bodies are left out, before ownership and facts are
+# decided: the functions that use one, directly or through others, or that a closure shares
+# facts with. Their facts may be missing only because of the earlier error, so their
+# unproven obligations are not shown. One walk over the checked bodies, O(their nodes),
+# then O(edges) to close the set.)
+let wit_skip_users:dict<int64 bool>=dict<int64 bool>()
+let wit_skipped:dict<int64 bool>=dict<int64 bool>() # (the functions whose bodies are left out)
+
+# (the call that last replaced the shown relation's operand, and that relation:
+# its repair is evidence after the call. Set by wit_relation, taken by wit_help)
+let wit_after:int64=0
+let wit_after_relation:string=""
+let wit_after_guard:int64=0 # the proven guard behind this invalidation, if known
+let wit_after_operand:int64=0 # the original argument containing the write, if any
+let wit_after_note:int64=0 # (the span of its note: a later diagnostic's notes start over)
+# (an index or slice bounds report: relations name the larger side first,
+# `xs.length >? i`, and notes speak of values, not of the analysis)
+let wit_plain:bool=false
+
+# The spelling of a simple place or literal; "" for anything else.
+# The analyzed function's direct calls with an `@` argument and a shown name,
+# collected once per function when a projection's explanation first needs
+# them, with each node's parent for wit_reaches. O(function size) once, then
+# O(calls) per explanation.
+let wit_calls_owner:int64=0
+let wit_calls:array<int64>=[]
+let wit_parents:dict<int64 int64>=dict<int64 int64>()
+
+WitLeaf:type=[
+    relation:string=""
+    missing:string=""
+    reason:FactBound=FactBound()
+    count:int64=0 # operands explained
+    unknown:bool=false # the one described is unknown, not refuted
+]
+# `$assert` and the condition it tests, evaluated from `entry`.
+let wit_obligation:int64=0 # (the `$assert`-like obligation an unpacking or spread made: deferrable)
+
+# (the slice's receiver and bound expressions, 0 for an omitted bound; a read
+# may also be truncated to its receiver: `clamp` offers `xs[$clamp a..b)`)
+# (the array a store's element goes into: refine.jo sets it for the check at hand)
+let wit_holder_text:string=""
+
+# Checked-node spelling and slice diagnostic entry points.

@@ -24,7 +24,7 @@ use 'check.jo'
 use 'ast.jo'
 use 'node_store.dewy'
 use 'string_domains.jo'
-use 'witness.jo'
+use 'witness.dewy'
 use 'util.jo'
 use 'expr.jo'
 new_type = (info: TypeInfo) -> int:

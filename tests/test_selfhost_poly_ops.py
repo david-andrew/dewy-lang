@@ -175,7 +175,7 @@ intern = (s: str) -> int:
 '''
 
 DRIVER = r'''
-use 'poly_closure.jo'
+use 'poly_closure.dewy'
 frame_text = (c: FnCtx) -> str: "<{c.inst} {c.parent} {c.ret} {c.infer_ret} {c.loop_depth} {c.mod} {c.floor}>"
 family_text = (i: int) -> str:
     s = "family {i}: {poly_families[i].decl} {poly_families[i].envfn}"
@@ -425,11 +425,9 @@ main = ():
 
 @pytest.mark.parametrize('release', [False, True], ids=['default', 'release'])
 def test_poly_ops_twins(compiler, tmp_path, release):  # noqa: F811
-    state = (ROOT / 'compiler/poly_closure.jo').read_text()
-    state = state[state.index('struct PolyScope'):]
     output = compare_narrow(compiler, tmp_path, release,
                             ('node_store', 'checker_types', 'checker_state', 'poly_ops'), DRIVER,
-                            doubles={'services.jo': SERVICES, 'poly_closure.jo': "use 'checker_state.dewy'\n" + state,
+                            doubles={'services.jo': SERVICES, 
                                      'one_off_errors.dewy': 'open_error_expose=(f:int64):>int64=>0\n'},
                             services=('ast', 'check', 'checker_expr', 'checker_signature', 'dewy_methods', 'dewy_method_ops', 'effect_contracts', 'directives', 'expr', 'lower_storage', 'types', 'util'))
     assert output.endswith(b'poly ok\n')

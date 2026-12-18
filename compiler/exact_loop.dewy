@@ -1,0 +1,51 @@
+# Guarded nonnegative reductions. Only exact functions with a small straight-line
+# nest of counted loops and read-only word arrays are candidates. One O(N+E)
+# syntax walk builds the plan; indexed local/array bounds generate one entry
+# guard. Each array is scanned once per invocation, outside every counted loop.
+# The guard proves all scalar intermediates and every reduction prefix fit a
+# signed word. Otherwise the original function runs, with its failures in order.
+
+let exact_loop_fast:bool=false
+let exl_arrays:dict<int64 int64>=dict<int64 int64>()
+let exl_aliases:dict<int64 int64>=dict<int64 int64>()
+let exl_locals:dict<int64 bool>=dict<int64 bool>()
+let exl_upper:dict<int64 int64>=dict<int64 int64>()
+let exl_array_upper:dict<int64 int64>=dict<int64 int64>()
+let exl_bad:int64=0
+let exl_reductions:int64=0
+let exl_target:int64=0
+
+# A generated broadcast's fresh output cannot alias its input arrays. For a
+# straight-line map, one vectorizable range census per input selects an unchecked
+# loop or the original exact loop. Plans cost O(body nodes/edges), at most eight
+# inputs; the census costs O(input elements) and uses constant indexed state.
+let exm_emitting:bool=false
+let exm_arrays:array<int64>=[]
+let exm_elements:array<int64>=[]
+let exm_indices:array<int64>=[]
+let exm_steps:array<int64>=[]
+let exact_map_active:bool=false
+let exact_map_functions:array<bool>=[]
+let exact_map_stores:dict<int64 bool>=dict<int64 bool>()
+let exm_scalars:array<int64>=[]
+let exm_broadcast:bool=false
+let exm_obligation:bool=false
+let exm_math_output:bool=false
+let exm_assignment:int64=0
+
+# Private generated arrays may carry their producer's bound into a later map.
+# The flag starts true at each allocation and every scalar fallback clears it.
+# Alias traversal accepts only unchanged, unexposed value bindings; the terminal
+# array itself is private generated storage. No property is cached by address.
+let exm_produced_flags:dict<int64 int64>=dict<int64 int64>()
+let exm_produced_widths:dict<int64 int64>=dict<int64 int64>()
+
+# Demand-created per-function censuses of immutable word-array parameters.
+# One scan on the first reached map, then one register read per map use.
+# Each requested signed width has its own vectorizable biased-bit census.
+let exm_censuses:dict<int64 [int64 int64]>=dict<int64 [int64 int64]>()
+
+# Carry the immediate's factor of two through linear arithmetic. The map's
+# census proves every intermediate fits the signed payload; multiplication
+# needs that factor on only one operand. No tagged value crosses the guard.
+let exm_tagged_sources:dict<int64 bool>=dict<int64 bool>()

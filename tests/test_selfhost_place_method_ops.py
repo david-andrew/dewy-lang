@@ -2,7 +2,7 @@
 import pytest
 
 from tests.selfhost_narrow import compare_narrow
-from tests.support import ROOT, compiler  # noqa: F401
+from tests.support import compiler  # noqa: F401
 
 pytestmark = pytest.mark.nightly
 
@@ -489,11 +489,9 @@ FAILS = (('seen place', b'takes the place a method returns as'), ('seen value', 
 
 @pytest.mark.parametrize('release', [False, True], ids=['default', 'release'])
 def test_place_method_twins(compiler, tmp_path, release):  # noqa: F811
-    state = (ROOT / 'compiler/place_methods.jo').read_text()
-    state = state[state.index('struct PlaceMethod'):]
     outputs = compare_narrow(compiler, tmp_path, release,
                              ('source_types', 'checker_tokens', 'node_store', 'checker_types', 'checker_state', 'place_method_ops'), DRIVER,
-                             doubles={'services.jo': SERVICES, 'place_methods.jo': state},
+                             doubles={'services.jo': SERVICES},
                              invocations=(((), 0), *(((case,), 3) for case, _ in FAILS)),
                              services=('ast', 'check', 'checker_expr', 'deadlock', 'expr', 'lex', 'places', 'refine', 'sibling_types', 'types', 'util'))
     assert outputs[0].endswith(b'all ok\n')

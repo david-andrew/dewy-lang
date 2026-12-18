@@ -15,7 +15,7 @@ pytestmark = pytest.mark.nightly
 
 DRIVER = r'''
 use 'main.jo'
-use 'concurrency.jo'
+use 'concurrency.dewy'
 use 'types.jo'
 use 'type_ops.dewy'
 use 'check.jo'

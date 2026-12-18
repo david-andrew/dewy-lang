@@ -22,7 +22,7 @@ use 'types.jo'
 use 'type_ops.dewy'
 use 'exact.jo'
 use 'lower.jo'
-use 'math_lower.jo'
+use 'math_lower.dewy'
 use 'directives.jo'
 main = ():
     init_types()

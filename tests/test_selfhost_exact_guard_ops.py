@@ -2,7 +2,7 @@
 import pytest
 
 from tests.selfhost_narrow import compare_narrow
-from tests.support import ROOT, compiler  # noqa: F401
+from tests.support import compiler  # noqa: F401
 
 pytestmark = pytest.mark.nightly
 
@@ -208,11 +208,9 @@ main = ():
 
 @pytest.mark.parametrize('release', [False, True], ids=['default', 'release'])
 def test_exact_guard_twins(compiler, tmp_path, release):  # noqa: F811
-    state = (ROOT / 'compiler/exact_guards.jo').read_text()
-    state = state[state.index('struct ExactGuard'):]
     output = compare_narrow(compiler, tmp_path, release,
                             ('checker_tokens', 'node_store', 'checker_types', 'checker_state', 'refinement_types', 'exact_guard_ops'), DRIVER,
-                            doubles={'services.jo': SERVICES, 'exact_guards.jo': state},
+                            doubles={'services.jo': SERVICES},
                             services=('ast', 'check', 'checked_eval', 'exact', 'expr', 'lower', 'types'))
     assert output.endswith(b'guards ok\n')
     for text in (b'deep 32', b'bound', b'stack [', b'cond '):

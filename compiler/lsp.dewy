@@ -1,0 +1,176 @@
+from p"json_doc.dewy" import (JsonDoc)
+# A language server (`dewy lsp`): the Language Server Protocol over standard input and output,
+# for editors. Each question about a program is answered by checking it in a child process
+# (fork; on Windows, this program again: run_child_w32): the checker then always starts afresh, sees the editor's unsaved text (ide_texts), and
+# writes what it learned as lines (see ide.jo). Checks take tens of milliseconds, so there is no
+# incremental state to keep right; results of the last check are kept for hover, go to
+# definition, references, rename, signature help and inlay hints.
+
+
+# ---------------- JSON ----------------
+# the message being answered (json_doc.dewy), and its values
+let jdoc:JsonDoc=[nodes=[]]
+
+# ---------------- messages ----------------
+let inbuf:array<uint8>=[]
+let inpos:int64=0
+let in_eof:bool=false
+
+
+
+# the next message to act on. What has arrived already is read first: a request the editor has
+# cancelled since is answered "cancelled", and one about a document changed since "content
+# modified" (its answer would be about old text), so a backlog of checks is not worked through
+let lsp_queue:array<string>=[]
+
+let lsp_watching:bool=false
+let lsp_req:string=""
+let lsp_req_uri:string=""
+let lsp_stop:int64=0
+let lsp_seen:int64=0
+
+
+# ---------------- positions ----------------
+# LSP positions are lines and UTF-16 code units
+
+LPos:type=[
+    line:int64=0
+    ch:int64=0
+]
+# ---------------- documents and check results ----------------
+
+Ref:type=[
+    file:int64=0
+    off:int64=0
+    len:int64=0
+    decl:string="" # "file:offset" of the declaration ("" if none)
+    info:string=""
+    alias:string="" # a name imported as another (from m import x as y): "file:offset" of y there
+    kind:int64=0 # what it names (IK_*; 0: see its declaration)
+    form:int64=-1 # a function in a family: which of its forms (Result.forms; -1: none)
+]
+Decl:type=[
+    file:int64=0
+    off:int64=0
+    len:int64=0
+    kind:int64=0
+    name:string=""
+    snippet:string=""
+    doc:string=""
+]
+Diag:type=[
+    path:string=""
+    off:int64=0
+    msg:string=""
+    warning:bool=false
+    info:bool=false # (a hint: a `$runtime_checks` obligation that is checked at run time)
+    cascade:bool=false # (an error that only follows from a body left out: never shown)
+    related:string="" # its notes with places: "<path>\x1f<offset>\x1f<message>", separated by \x1e
+]
+Hint:type=[
+    file:int64=0
+    off:int64=0
+    label:string=""
+]
+# what a check found
+Result:type=[
+    paths:array<string>=[] # by file number
+    refs:array<Ref>=[]
+    decls:dict<string Decl>=dict<string Decl>()
+    forms:dict<string array<string>>=dict<string array<string>>() # a family's forms, by its declaration: label, doc, label, doc, …
+    hints:array<Hint>=[]
+    diags:array<Diag>=[]
+    comps:array<array<string>>=[] # completions: label, kind, detail
+    texts:dict<string string>=dict<string string>() # the text of the edited files when checked
+    skips:array<string>=[] # functions with errors (child positions), skipped in later rounds
+    seen:dict<string bool>=dict<string bool>() # refs and hints already taken (later rounds find them again)
+]
+Doc:type=[
+    uri:string=""
+    path:string=""
+    text:string=""
+    version:int64=0
+    open:bool=false
+    dirty:bool=false
+    lowered:bool=false # checked with lowering (which finds a few more errors)
+    res:Result=Result()
+    good:Result=Result() # the last result with the most references (for broken code)
+    has_good:bool=false
+    wide:Result=Result() # the latest result indexing all of the program's files
+    has_wide:bool=false
+    diag_uris:array<string>=[] # files this document's errors were published to
+]
+let docs:array<Doc>=[]
+let doc_by_uri:dict<string int64>=dict<string int64>()
+let root_lib:string=""
+# (a program for checking library files alone: it uses nothing, and is not on disk)
+let empty_main:string="/.dewy-lsp-empty-main.jo"
+
+RunOut:type=[
+    lines:array<string>=[]
+    ok:bool=false
+]
+Item:type=[
+    a:int64=0
+    b:int64=0
+    name:string=""
+]
+# ---------------- requests ----------------
+
+Hit:type=[
+    found:bool=false
+    ref:Ref=Ref()
+    res:Result=Result()
+]
+Use:type=[
+    res:Result=Result()
+    decl:string="" # the declaration's key in res
+]
+let no_items:string="\{\"isIncomplete\":false,\"items\":[]\}"
+
+# ---------------- semantic tokens (what each name is: the references a check found) ----------------
+
+# token types and modifiers, by index (the legend in the capabilities)
+let sem_types:array<string>=[]
+let sem_mods:array<string>=[]
+
+SemTok:type=[
+    len:int64=0
+    type:int64=0
+    mods:int64=0
+]
+# ---------------- document symbols (from the text: they work while it does not parse) ----------------
+
+let sy_text:string=""
+let sy_lines:array<string>=[]
+let sy_ls:array<int64>=[]
+let sy_ok:array<bool>=[] # by line: it starts a statement (is not inside brackets or a string)
+let sy_dewy:bool=false
+
+# (workspace symbols: the same scan, flat)
+WsSym:type=[
+    name:string=""
+    kind:int64=0
+    line:int64=0
+    c0:int64=0 # (UTF-16 columns of the name)
+    c1:int64=0
+    container:string=""
+]
+let sy_flat:bool=false # sym_json records into ws_found instead
+let sy_container:string=""
+let ws_found:array<WsSym>=[]
+
+# ---------------- workspace symbols: the same, in every .jo file under the workspace's folders ----------------
+
+let ws_roots:array<string>=[] # the workspace's folders (from initialize)
+let ws_files:array<string>=[]
+let ws_scanned:bool=false
+let ws_cache:dict<string array<WsSym>>=dict<string array<WsSym>>() # by path: a file's symbols, until files change
+
+# ---------------- code lenses: run a Dewy program or one of its tests ----------------
+
+# ---------------- quick fixes: edits that errors suggest ----------------
+
+# ---------------- the main loop ----------------
+
+let capabilities:string=""

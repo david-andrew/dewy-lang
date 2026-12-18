@@ -3,7 +3,7 @@ import re
 import subprocess
 
 from tests import leaf_oracle
-from tests.selfhost_effect_double import CHECKS_HOMES, LEAF_HOMES
+from tests.selfhost_effect_double import CHECKS_HOMES, LEAF_HOMES, moved_state_doubles, moved_state_reals
 from tests.support import ROOT, patience
 
 
@@ -19,6 +19,7 @@ def compare_narrow(compiler, tmp_path, release, stems, driver, doubles=None, run
     doubled = {stem: home for stem, home in homes.items() if home in (doubles or {})}
 
     def redirect(text):
+        text = moved_state_doubles(text, doubles or {})
         for stem, home in doubled.items():
             for extension in ('dewy', 'jo'):
                 text = text.replace(f'{stem}.{extension}', home)
@@ -29,21 +30,29 @@ def compare_narrow(compiler, tmp_path, release, stems, driver, doubles=None, run
         return text
 
     stems = list(stems)
+    # (a moved state module the driver or a double names, with no double of its own, is built from its Dewy file)
+    named = moved_state_reals(driver + ''.join((doubles or {}).values()), doubles or {})
+    for name in re.findall(r"""(?m)^(?:use '|from p")(\w+)\.dewy['"]""", named):
+        if name not in stems and name not in services and (ROOT / f'compiler/{name}.dewy').exists() \
+                and not (ROOT / f'compiler/{name}.jo').exists() \
+                and f'{name}.jo' not in (doubles or {}) and f'{name}.dewy' not in (doubles or {}):
+            stems.append(name)
     for stem in stems:
         source = (ROOT / f'compiler/{stem}.dewy').read_text()
         for name in re.findall(r'(?m)^\s*from p"(\w+)\.dewy"', source):
-            if name not in stems and name not in services and name not in doubled and f'{name}.dewy' not in (doubles or {}):
+            if (name not in stems and name not in services and name not in doubled
+                    and f'{name}.dewy' not in (doubles or {}) and f'{name}.jo' not in (doubles or {})):
                 stems.append(name)
     directory = tmp_path / 'dewy'
     directory.mkdir()
     for name, text in (doubles or {}).items():
-        (directory / name).write_text(text)
+        (directory / name).write_text(moved_state_reals(text, doubles or {}))
     for stem in stems:
         text = (ROOT / f'compiler/{stem}.dewy').read_text()
         text = redirect(text)
         (directory / f'{stem}.dewy').write_text(text)
     source, binary = directory / 'driver.jo', directory / 'driver'
-    body = redirect(driver)
+    body = moved_state_reals(redirect(driver), doubles or {})
     uses = ("use 'services.jo'\n" if services else '') + ''.join(f"use '{stem}.dewy'\n" for stem in stems)
     source.write_text(uses + body)
     built = subprocess.run([compiler, 'build', source, '-o', binary, *(['--release'] if release else [])],

@@ -1,0 +1,64 @@
+# Import cycles (docs/design/modules.md): a program runs as if its modules were
+# one file. Modules outside a cycle initialize in import order (order_modules);
+# a cycle containing a Dewy module merges its members' top-level statements into
+# one init function, each statement after the other members' values it reads or writes.
+# The same access summaries check single files, without moving their statements.
+
+let cycle_groups:array<array<int64>>=[] # cyclic Dewy components, members in import order
+let cycle_merged:dict<int64 int64>=dict<int64 int64>() # a member's former init function -> the merged one
+let ensuring_globals:array<int64>=[] # the globals whose first values are being checked, outermost first
+
+# ---------------- components ----------------
+let tj_index:array<int64>=[]
+let tj_low:array<int64>=[]
+let tj_on:array<bool>=[]
+let tj_stack:array<int64>=[]
+let tj_next:int64=0
+let tj_comps:array<array<int64>>=[]
+
+
+
+
+# ---------------- merging a cycle's top-level code ----------------
+# What a statement accesses: (global, first use, called function) triples, directly
+# or through known calls. Making a function value does not call it. Branches
+# count even if not taken. Each function's transitive accesses are found once per
+# program, on demand from initialization, and shared
+# by its call graph component (Tarjan, as for modules), so the cost is one walk
+# of the reachable code plus a union per call, not a walk per statement. An access
+# through a call is placed at the statement's call, so the sets need no positions.
+let cr_member:array<bool>=[] # per module: user initialization to check
+let cr_index:array<int64>=[] # per function: its visit number, -1 when not yet visited
+let cr_low:array<int64>=[]
+let cr_on:array<bool>=[]
+let cr_stack:array<int64>=[]
+let cr_next:int64=0
+let cr_comp:array<int64>=[] # per function: its component, an index into cr_sets
+let cr_events:array<array<int64>>=[] # per visit, retained for error-only witness search: the body's accesses (g) and calls (-f), in order
+let cr_sets:array<array<int64>>=[] # per component: the members' globals its functions access, transitively, first use first
+let cr_mark:array<int64>=[] # per global: the last cr_stamp that added it to a set
+let cr_stamp:int64=0
+let cr_taken:array<int64>=[] # per global: the last statement (cr_stmt) that took it
+let cr_stmt:int64=0
+let cr_decls:dict<int64 bool>=dict<int64 bool>() # runtime global declarations
+let cr_targets:array<int64>=[] # global callable targets: -1 unknown, 0 opaque
+let cr_helpers:bool=false # user equality/hash calls exist
+let cr_owner:int64=0 # function being scanned, or 0 for a statement
+let cr_ev:array<int64>=[] # its events; nested visits save/restore this context
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+# ---------------- values that need each other's first values ----------------

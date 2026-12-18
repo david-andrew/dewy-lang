@@ -2,7 +2,7 @@
 import pytest
 
 from tests.selfhost_narrow import compare_narrow
-from tests.support import ROOT, compiler  # noqa: F401
+from tests.support import compiler  # noqa: F401
 
 pytestmark = pytest.mark.nightly
 
@@ -307,11 +307,9 @@ main = ():
 
 @pytest.mark.parametrize('release', [False, True], ids=['default', 'release'])
 def test_growth_twins(compiler, tmp_path, release):  # noqa: F811
-    state = (ROOT / 'compiler/growth.jo').read_text()
-    state = state[state.index('const GROWTH_INT'):]
     output = compare_narrow(compiler, tmp_path, release,
                             ('checker_tokens', 'node_store', 'checker_types', 'checker_state', 'growth_ops'), DRIVER,
-                            doubles={'services.jo': SERVICES, 'growth.jo': state},
+                            doubles={'services.jo': SERVICES},
                             services=('ast', 'check', 'checker_expr', 'decimals', 'decimal_ops', 'expr', 'ide', 'lex', 'types', 'units', 'util'))
     assert output.endswith(b'growth ok\n')
     assert output.count(b'this exact value grows') >= 8

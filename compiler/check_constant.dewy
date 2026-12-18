@@ -1,0 +1,24 @@
+# Constant arguments checked while compiling (docs/design/decisions.md: `regex(p)` returns
+# `Regex | RegexError`, and a literal pattern is checked at compile time). A library function
+# says `@check_constant(validator(param), "message")`: where a call gives `param` a compile-time
+# constant string, `validator(argument)` runs at compile time (comptime.jo), the library's own
+# code, not a copy of it. Text back is a compile error at the argument ("message: text"); none
+# means the call cannot fail, so its result drops its exception members (a `Regex | RegexError`
+# is a `Regex`). Any other argument leaves the call as it is.
+
+CheckConstant:type=[
+    params:array<int64>=[] # the parameters checked, as the validator takes them
+    validator:int64=0 # the validator's declaration: (values) -> text?, none when they are fine
+    message:string=""
+]
+let cc_decls:dict<int64 array<CheckConstant>>=dict<int64 array<CheckConstant>>()
+let cc_errors:dict<int64 string>=dict<int64 string>() # declaration -> what `$error_if true` says at a call
+let cc_any:bool=false
+# (calls whose every checked constant passed: they cannot fail, so they do not panic)
+let cc_passed:dict<int64 bool>=dict<int64 bool>()
+# declaration -> [target's name, then the parameters it passes in order]: a constant-checked
+# function whose body only partially applies another (constant_checks.dewy cc_forward_read)
+let cc_forwards:dict<int64 array<int64>>=dict<int64 array<int64>>()
+# "validator:text" -> what the validator said of that one constant ("\x01": none, it passed),
+# so each distinct literal runs once per compile
+let cc_verdicts:dict<string string>=dict<string string>()

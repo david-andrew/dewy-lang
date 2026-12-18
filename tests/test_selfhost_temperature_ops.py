@@ -2,7 +2,7 @@
 import pytest
 
 from tests.selfhost_narrow import compare_narrow
-from tests.support import ROOT, compiler  # noqa: F401
+from tests.support import compiler  # noqa: F401
 
 pytestmark = pytest.mark.nightly
 
@@ -449,11 +449,9 @@ main = ():
 
 @pytest.mark.parametrize('release', [False, True], ids=['default', 'release'])
 def test_temperature_twins(compiler, tmp_path, release):  # noqa: F811
-    state = (ROOT / 'compiler/temperature_kinds.jo').read_text()
-    state = state[state.index('const TKC_OTHER'):]
     output = compare_narrow(compiler, tmp_path, release,
                             ('checker_tokens', 'node_store', 'checker_types', 'checker_state', 'temperature_ops'), DRIVER,
-                            doubles={'services.jo': SERVICES, 'temperature_kinds.jo': state},
+                            doubles={'services.jo': SERVICES},
                             services=('ast', 'check', 'checker_expr', 'checked_eval', 'expr', 'frontend', 'lex', 'sibling_types', 'types', 'units', 'unit_ops', 'util'))
     assert output.endswith(b'temperature ok\n')
     for text in (b'leaves `n50` ambiguous', b'they disagree', b'force ', b'retag ', b'intern_tag 71'):
