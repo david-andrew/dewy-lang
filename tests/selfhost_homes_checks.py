@@ -59,14 +59,10 @@ LEAF_HOMES = {
     'refine_ops': 'refine.jo',
     'safe_path_ops': 'safe_paths.jo',
     'prelude_ops': 'prelude.jo',
-    'exact_loop_ops': 'exact_loop.jo',
-    'exact_loop_rare': 'exact_loop.jo',
-    'exact_loop_walks': 'exact_loop.jo',
     'exact_chain_walks': 'exact.jo',
     'exact_words': 'exact.jo',
     'exact_raw_plans': 'exact.jo',
     'exact_count_bounds': 'exact.jo',
-    'exact_reset_walks': 'exact_reset_loop.jo',
     'error_display': 'util.jo',
     'refine_rare': 'refine.jo',
     'refine_siblings': 'refine.jo',
@@ -186,8 +182,6 @@ def checker_homes(text, modules):
         text = text.replace('copy_ops.dewy', 'copies.jo').replace('copy_ops.jo', 'copies.jo')
     if _doubled(modules.get('partition.jo', ''), ('partition_scalar', 'partition_slice', 'partition_root', 'partition_bound', 'partition_disjoint', 'partition_parameter', 'partition_formal', 'partition_body', 'partition_function', 'partition_descriptor', 'partition_arg', 'partition_call_needed', 'partition_call', 'partition_arm', 'partition_shared_root', 'partition_fork', 'partition_fork_calls', 'partition_fork_safe', 'partition_local_arg', 'partition_finalize', 'partition_begin', 'partition_inline_body')):
         text = text.replace('partition_ops.dewy', 'partition.jo').replace('partition_ops.jo', 'partition.jo')
-    if _doubled(modules.get('inline.jo', ''), ('fast_callback_movable', 'fast_moves_alone', 'fast_inline_kind', 'fast_plain_kind', 'fast_inline_prepare', 'rel_collect', 'inlinable', 'inline_branch_mask', 'inline_cache_clear', 'inline_target', 'inline_callee')):
-        text = text.replace('inline_ops.dewy', 'inline.jo').replace('inline_ops.jo', 'inline.jo')
     if _doubled(modules.get('proofs.jo', ''), ('proof_term', 'proof_walk', 'proof_visit', 'proof_prepare', 'proof_predicate', 'proof_require', 'proof_exit', 'proof_call', 'proof_erase', 'result_signature', 'result_tag', 'result_selector', 'result_exit', 'result_publish', 'ref_arm_publish', 'ref_refined_arms', 'ref_refined_result', 'result_activate', 'proof_reset', 'proof_atom_type', 'result_replaced')):
         text = text.replace('proof_ops.dewy', 'proofs.jo').replace('proof_ops.jo', 'proofs.jo')
     if _doubled(modules.get('witness.jo', ''), ('wit_skip_uses', 'wit_skip_close', 'wit_fail', 'wit_note', 'wit_help', 'wit_op', 'wit_hidden_read', 'wit_same_value', 'wit_operand', 'wit_lent', 'wit_quoted', 'wit_call_text', 'wit_event', 'wit_reason', 'wit_cause', 'wit_context', 'wit_projection', 'wit_tomb', 'wit_operand_changed', 'wit_call_node', 'wit_call_writes', 'wit_owner_calls', 'wit_leaves', 'wit_reaches', 'wit_projection_call', 'wit_value', 'wit_known', 'wit_holds', 'wit_candidates', 'wit_counterexample', 'wit_same', 'wit_guard', 'wit_orient', 'wit_relation_text', 'wit_constant', 'wit_relation', 'wit_unknown', 'wit_field_divisor_help', 'wit_counter_help', 'wit_int_parameter_help', 'wit_side', 'wit_comparison', 'wit_status', 'wit_connective', 'wit_assertion', 'wit_index', 'wit_parameter_lower_help', 'wit_position_help', 'wit_key', 'wit_constant_keys', 'wit_operation', 'wit_held_name', 'wit_slice', 'wit_clamp_help', 'wit_divisor', 'wit_ref_text', 'wit_ref_side', 'wit_call_holding', 'wit_refinement', 'wit_formal_text', 'wit_proof')):
