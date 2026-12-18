@@ -603,7 +603,7 @@ fact_find_start=(n:TextWord @s:FactState start:TextWord length:TextWord):>void=>
     }
     wit_unknown(n fact_bound(s start) "find's start `{i}` is within the text" 0 relation)
 }
-fact_byte_view=(@s:FactState text:TextWord track:bool=false):>TextWord=>$unsafe {
+fact_byte_view=(@s:FactState text:TextWord track:bool=false converting:bool=false):>TextWord=>$unsafe {
     let view=fact_project(@s text FACT_BYTE_VIEW false mk_array(T_U8))
     if track and view not=? 0 and fact_byte_view_ids.length <? 8 {
         let seen=false
@@ -620,7 +620,7 @@ fact_byte_view=(@s:FactState text:TextWord track:bool=false):>TextWord=>$unsafe 
     }
     # Every grapheme occupies at least one byte. Use only an existing
     # lower bound on this immutable text, never the converse.
-    else if view not=? 0 and text >? 0 {
+    else if converting and view not=? 0 and text >? 0 {
         let li=fact_projection_find(s text (-1) false)
         if li >=? 0 {
             let chars=fact_bound(s s.projections[li].value)
@@ -641,7 +641,7 @@ fact_byte_view=(@s:FactState text:TextWord track:bool=false):>TextWord=>$unsafe 
 # facts hold below 0x80 or at least 0xC0 (a guard `bytes[a] <? 0x80` on the text's byte view).
 # The result's byte length is b - a. O(1) queries.
 fact_byte_slice=(n:TextWord @s:FactState values:array<int64>):>TextWord=>{
-    let view=fact_byte_view(@s values[0])
+    let view=fact_byte_view(@s values[0] converting=true)
     let length=fact_project(@s view (-1) false T_INT)
     let lo=values[1]
     let has_stop=values.length >=? 3
@@ -678,7 +678,18 @@ fact_char_boundary=(@s:FactState view:TextWord length:TextWord at:TextWord):>boo
     let pi=fact_projection_origin(s view)
     if pi >=? 0 {
         let p=s.projections[pi]
-        if p.selector =? FACT_BYTE_VIEW and fact_projection_find(s p.base FACT_ASCII_TEXT false) >=? 0 {return true}
+        if p.selector =? FACT_BYTE_VIEW {
+            if fact_projection_find(s p.base FACT_ASCII_TEXT false) >=? 0 {return true}
+            # starts_with compares the literal bytes. Every position
+            # through the end of a printable ASCII prefix is a UTF-8
+            # boundary, even when a combining mark follows the prefix.
+            let prefix=fact_projection_find(s p.base FACT_STARTS_LIT false)
+            if prefix >=? 0 {
+                let lit=fact_bound(s s.projections[prefix].value)
+                let index=fact_bound(s at)
+                if not lit.wide and lit.lo =? lit.hi and lit.lo >=? 0 and not index.wide and index.hi <=? (name_of(lit.lo) as array<uint8>).length {return true}
+            }
+        }
     }
     let cb=fact_projection_find(s at FACT_CHAR_BOUNDARY false)
     if cb >=? 0 and s.projections[cb].value =? view {return true}

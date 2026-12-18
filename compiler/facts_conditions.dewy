@@ -1126,7 +1126,18 @@ fact_either_can_add=(@s:FactState):>bool=>$unsafe {
     loop i in [ConditionWord(0)..nc) {
         if cp[i].tag =? -2 {held += 1}
     }
-    held + 2 <=? 8
+    if held + 2 <=? 8 {return true}
+    # A selected success arm can already have established several
+    # argument bounds. Retain the records for future joins but charge
+    # only unresolved consequences against this path's eight slots.
+    # Slow path only, bounded by the 32-record state limit above.
+    loop i in [ConditionWord(0)..nc) {
+        if cp[i].tag =? -2 and fact_implied(@s cp[i].base 1) {
+            held -= 1
+            if held + 2 <=? 8 {return true}
+        }
+    }
+    false
 }
 fact_either_snap=(v:ConditionWord @vs:FactState):>FactLeafSnap=>$unsafe {
     let t=fact_terms[v]
@@ -1264,12 +1275,7 @@ fact_either_grouped_snap=(@s:FactState grouped:ConditionWord single:ConditionWor
 }
 fact_either=(@s:FactState x:ConditionWord @xs:FactState x_truth:bool y:ConditionWord @ys:FactState y_truth:bool):>void=>{
     # (a loop's speculative rounds go without: its header keeps those of entry)
-    if not s.live or fact_speculating not=? 0 or s.conditional.length + 2 >? 32 {return}
-    let held:ConditionWord=0
-    loop evidence in s.conditional {
-            if evidence.tag =? -2 {held += 1}
-        }
-    if held + 2 >? 8 {return}
+    if not fact_either_can_add(@s) {return}
     let p=fact_leaf_literal(@s x @xs x_truth)
     if p[0] =? 'eof' {return}
     let q=fact_leaf_literal(@s y @ys y_truth)
