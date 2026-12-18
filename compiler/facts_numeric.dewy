@@ -1174,6 +1174,27 @@ fact_rational_zero_test=(n:NumericWord):>NumericWord=>$unsafe {
     }
     -1
 }
+# Truncating an integer fraction toward zero. A difference of two
+# signed words has magnitude at most 2^64-1 even if it needed an extra
+# bit. A positive divisor of at least two brings it back into int64.
+# Read the operands already evaluated by _fraction, never the syntax
+# of a possibly changed binding. O(1) indexed endpoint queries.
+fact_fraction_quotient=(@s:FactState n:NumericWord a:NumericWord b:NumericWord):>NumericWord=>{
+    if a <=? 0 or b <=? 0 or not fact_host_finite(s b) {return 0}
+    let d=fact_bound(s b).lo
+    if d <? 2 {return 0}
+    let r=FactBound()
+    if fact_host_finite(s a) {
+        let x=fact_bound(s a)
+        r.lo=fact_trunc_div(min(x.lo 0) d)
+        r.hi=fact_trunc_div(max(x.hi 0) d)
+    } else {
+        let t=fact_terms[a]
+        if t.op not=? 'minus' or not fact_host_finite(s t.a) or not fact_host_finite(s t.b) {return 0}
+        r.lo=0 - FACT_MAX
+    }
+    fact_new(@s r FactTerm(origin=n type=T_INT))
+}
 fact_rational_constructor=(n:NumericWord count:NumericWord=2):>bool=>$unsafe {
     if nodes.ptr[n].kind not=? 'call' or nodes.ptr[n].aux not=? 0 or nodes.ptr[n].sym <=? 0 or nkids(n) not=? count {return false}
     let d=NumericWord(fns.ptr[NumericWord(nodes.ptr[n].sym)].decl)

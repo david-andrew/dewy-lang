@@ -618,6 +618,22 @@ fact_byte_view=(@s:FactState text:TextWord track:bool=false):>TextWord=>$unsafe 
         let known=fact_projection_find(s view (-1) false)
         if known <? 0 {fact_add_projection(@s FactProjection(view (-1) false fact_constant(@s (name_of(TextWord(node_sval(nodes.ptr[n].op_ext))) as array<uint8>).length)))}
     }
+    # Every grapheme occupies at least one byte. Use only an existing
+    # lower bound on this immutable text, never the converse.
+    else if view not=? 0 and text >? 0 {
+        let li=fact_projection_find(s text (-1) false)
+        if li >=? 0 {
+            let chars=fact_bound(s s.projections[li].value)
+            if not chars.wide and chars.lo >? 0 {
+                let size=fact_project(@s view (-1) false T_INT)
+                let bound=fact_bound(s size)
+                if size >? 0 and chars.lo >? bound.lo {
+                    bound.lo=chars.lo
+                    fact_set_bound(@s size bound)
+                }
+            }
+        }
+    }
     view
 }
 # `text.byte_slice(a b)` (or `text.byte_slice(a)` to the end): 0 <=? a <=? b <=? the text's

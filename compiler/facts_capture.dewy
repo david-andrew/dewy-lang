@@ -48,7 +48,7 @@ from p"facts_lifecycle.dewy" import (fact_owner_value fact_parallel_count_check 
 from p"facts_loops.dewy" import (fact_entails FACT_GENERATOR_ELEMENT fact_array_contracts fact_array_element fact_generator_call fact_loop_body fact_loop_bound_demands fact_loop_bound_entry fact_loop_bounds fact_loop_prepare fact_while)
 from p"facts_maps.dewy" import (fact_stable_key fact_stable_field fact_sweep_bound fact_arena_active fact_arena_apply_array_read fact_arena_apply_map_read fact_arena_assume fact_arena_close fact_arena_has_live fact_arena_is_arena fact_arena_open fact_arena_record_array_store fact_arena_record_push fact_arena_round_reset fact_arena_verify_round fact_key_push_assume fact_key_push_close fact_key_push_frames fact_key_push_open fact_key_push_record fact_key_push_round_reset fact_key_push_verify_while fact_map_val_close fact_map_val_open fact_map_val_round_reset fact_map_builtin_key fact_ensured_close fact_keys_copy fact_keys_element fact_map_bounded fact_map_bounded_call fact_map_call fact_map_check fact_map_clear fact_map_clear_call fact_map_entry fact_map_insert_call fact_map_reserve_call fact_map_key fact_literal_coverage fact_map_total fact_map_literal fact_parent_literal fact_map_member fact_map_of fact_map_optional fact_map_position fact_map_receiver fact_map_snapshot fact_map_snapshot_call fact_map_store fact_map_store_call fact_map_value_refined fact_reflexive_key fact_snapshot_length)
 from p"facts_members.dewy" import (fact_member_block fact_member_literal)
-from p"facts_numeric.dewy" import (fact_abs fact_abs_call fact_bit_count fact_bit_count_call fact_bitwise fact_clamp fact_clamp_call fact_divisor fact_extremum fact_extremum_call fact_floor fact_floor_unsigned fact_mod_call fact_power_call fact_power_check fact_rational_arith fact_rational_arith_result fact_rational_constructor fact_rational_divmod fact_rational_made fact_rational_promotion fact_rational_zero_test fact_shift_obliged)
+from p"facts_numeric.dewy" import (fact_fraction_quotient fact_abs fact_abs_call fact_bit_count fact_bit_count_call fact_bitwise fact_clamp fact_clamp_call fact_divisor fact_extremum fact_extremum_call fact_floor fact_floor_unsigned fact_mod_call fact_power_call fact_power_check fact_rational_arith fact_rational_arith_result fact_rational_constructor fact_rational_divmod fact_rational_made fact_rational_promotion fact_rational_zero_test fact_shift_obliged)
 from p"facts_pools.dewy" import (fact_pool_call fact_pool_capture)
 from p"facts_membership.dewy" import (mem_pass_exit mem_passing mem_capture mem_contains_fn mem_field_read mem_handle_type mem_note mem_pure mem_result_fresh mem_wanted)
 from p"refine_rare.dewy" import (ref_membership_fields)
@@ -1250,6 +1250,11 @@ fc_assign=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     if nodes.ptr[n].aux =? 0 and (op =? 'pluseq' or op =? 'minuseq') {
         let arithmetic_op=if op =? 'pluseq' {Tok.plus} else {Tok.minus}
         r=fact_arithmetic(@s a arithmetic_op old r)
+    }
+    # Compound unsigned shifts use the pre-RHS value and an ordinary
+    # signed count. Update only the actual destination through its route.
+    else if op =? 'shreq' and nodes.ptr[n].aux =? 0 and old >? 0 and r >? 0 and fact_type(ntype(a)) =? T_U64 and fact_type(ntype(rhs)) not=? T_U64 {
+        r=fact_floor_unsigned(@s n 3 old r)
     }
     else if op not=? 'assign' or nodes.ptr[n].aux not=? 0 {r=fact_new(@s fact_domain(ntype(a) 'write' n))}
     # (a compound one's target was read above, with its obligations)
@@ -3453,6 +3458,7 @@ fc_exact_range_fields=(@s:FactState result:CaptureWord values:array<int64> tail:
         if value not=? 0 {fact_add_projection(@s FactProjection(result name false value))}
     }
 }
+const FACT_TRUNCATED:int64=-85
 fc_call_lib_pre=(n:CaptureWord @s:FactState @values:array<int64>):>int64=>$unsafe {
     if n <? -999999 {return fc_call_lib_pre(n @s @values)}
     if n =? fc_text_constructor and values.length =? 1 and values[0] not=? 0 {
@@ -3842,6 +3848,18 @@ fc_call_lib_pre=(n:CaptureWord @s:FactState @values:array<int64>):>int64=>$unsaf
         if fact_arena_active and (map =? 4 or map =? 6) {fact_arena_apply_map_read(@s n kid(n 0) other (map =? 6))}
         if fact_rec_inv_active and (map =? 4 or map =? 6) {fact_rec_inv_apply_map_read(@s n kid(n 0) other (map =? 6))}
         return other
+    }
+    if values.length =? 2 and ntype(kid(n 0)) =? T_MATH_INT and ntype(kid(n 1)) =? T_MATH_INT and fact_library_call(n "_fraction") and s.projections.length <? FACT_CAP {
+        let q=fact_fraction_quotient(@s n values[0] values[1])
+        if q >? 0 {
+            let v=fact_new(@s FactBound() FactTerm(origin=n type=ntype(n)))
+            if v >? 0 {fact_add_projection(@s FactProjection(v FACT_TRUNCATED false q))}
+            return v
+        }
+    }
+    if values.length =? 1 and ntype(n) =? T_MATH_INT and values[0] >? 0 and fact_library_call(n "_truncate") {
+        let pi=fact_projection_find(s values[0] FACT_TRUNCATED false)
+        if pi >=? 0 {return s.projections[pi].value}
     }
     let zero_test=fact_rational_zero_test(n)
     if zero_test >=? 0 and values[zero_test] not=? 0 {
