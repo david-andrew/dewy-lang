@@ -72,6 +72,7 @@ from p"partition.dewy" import (partition_active)
 from p"pcheck_drive.dewy" import (pc_restore)
 from p"nd_contracts.jo" import (nd_mutable_signatures)
 from p"refine_ops.dewy" import (ref_entry_record_fn)
+from p"nd_contract_query.dewy" import (nd_call_callee)
 from p"refine.jo" import (ref_arm_checks ref_narrowing ref_opt_arms ref_predicates ref_self_active ref_union_arms refine_active refine_owners str_sets)
 from p"refine_strings.dewy" import (ref_str_set_index)
 from p"refine_metadata.dewy" import (ref_pair_erased representation_type str_set_of)
@@ -4651,6 +4652,8 @@ bl_scan_call=(e:BlWord):>bool=>$unsafe {
     }
     if aux =? 1 {
         if bl_call_has_ref_arg(e) or bl_fn_copies_maybe or nodes.ptr[e].c not=? 0 {return false}
+        # (a lambda called through its local, with `@` entry contracts: as a direct call's, above)
+        if nd_mutable_signatures.length >? 0 and ref_entry_record_fn(nd_call_callee(e)) {return false}
         let callee:BlWord=BlWord(nodes.ptr[e].a)
         let ft0=prune(ntype(callee))
         let ft=if types.ptr[ft0].kind =? 'callable' {prune(BlWord(types.ptr[ft0].elem))} else {ft0}
@@ -9312,7 +9315,11 @@ bl_eval_call=(e:BlWord):>void=>$unsafe {
     let nd0=nodes.ptr + e
     let aux=nd0[0].aux
     if aux not=? 0 {
-        if aux =? 1 {bl_eval_call_fn(e); return}
+        if aux =? 1 {
+            if bl_sp_mode and nd_mutable_signatures.length >? 0 and ref_entry_record_fn(nd_call_callee(e)) {bl_bail=true; return}
+            bl_eval_call_fn(e)
+            return
+        }
         if aux =? 2 {bl_eval_call_struct(e  prune(ntype(e))); return}
         if aux =? 3 {bl_eval_call_enum(e  prune(ntype(e))); return}
         if aux =? 4 {bl_eval_call_cfn(e); return}

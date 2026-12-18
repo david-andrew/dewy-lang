@@ -3,7 +3,8 @@ from p"directive_code.dewy" import (dir_code_parameter)
 $runtime_checks
 from p"argument_order.dewy" import (map_args)
 from p"expression_types.dewy" import (ntype)
-from p"checker_state.dewy" import (mut_widen_off)
+from p"checker_state.dewy" import (mut_widen_decls mut_widen_off mut_widen_places)
+from p"mut_widen.dewy" import (mut_lend_value_calls mut_widen_wrap)
 
 from p"checker_call_queries.dewy" import (check_mutable_arguments save_call_order)
 from p"expr.jo" import (AUX2_PARTIAL)
@@ -30,6 +31,14 @@ from p"tuple_reader.dewy" import (tuple_reader)
 # O(arguments), preserving call order and retaining indices across arena growth.
 HVWord:type=int64<overflow='wrap'>
 value_call=(n:int64 callee:int64 args:array<int64> expected:int64=0):>int64=>$unsafe {
+    # (a lent `@` array argument checked again after the call: mut_widen.dewy mut_lend_apply)
+    let decls_mark=mut_widen_decls.length
+    let places_mark=mut_widen_places.length
+    let r=value_call_inner(n callee args expected)
+    if mut_widen_places.length >? places_mark {return mut_widen_wrap(n decls_mark places_mark r)}
+    r
+}
+value_call_inner=(n:int64 callee:int64 args:array<int64> expected:int64=0):>int64=>$unsafe {
     if dir_code_any {dir_code_parameter(n callee)}
     let ft:HVWord=prune(ntype(callee))
     if types.ptr[ft].kind =? 'polyfn' {
@@ -73,9 +82,11 @@ value_call=(n:int64 callee:int64 args:array<int64> expected:int64=0):>int64=>$un
     }
     let mm=HVWord(types.ptr[ft].mutmask)
     mut_widen_off += 1
+    mut_lend_value_calls += 1
     loop i in [0..final.length) and a in final {
         finish_arg(a targ(ft i) mm not=? 0 and i <? 64 and (mm & (HVWord(1) << (i & 63))) not=? 0)
     }
+    mut_lend_value_calls -= 1
     mut_widen_off -= 1
     check_mutable_arguments(final HVWord(types.ptr[ft].mutmask) nodes.ptr[n].pos)
     set_list(n final)

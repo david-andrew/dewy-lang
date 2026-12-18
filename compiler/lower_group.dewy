@@ -96,6 +96,7 @@ from p"refine.jo" import (ref_predicates ref_union_arms refine_active)
 from p"union_conversion_nodes.dewy" import (union_arm_holder)
 from p"refine_metadata.dewy" import (ref_pair_erased ref_storage_contract representation_type)
 from p"nd_contracts.jo" import (nd_mutable_signatures)
+from p"nd_contract_query.dewy" import (nd_call_callee)
 from p"refine_ops.dewy" import (ref_entry_checks_ensure ref_gen_check refine_gen refine_gen_args refine_gen_ctor_arm refine_gen_union_standalone)
 from p"lower_uniqueness.dewy" import (fn_uniq_cands uq_calls uq_escaped uq_escaped_fields uq_has_defer uq_lambda uq_returned uq_scan uq_written uq_written_fields)
 from p"concurrency.dewy" import (concurrency_runtime_needed)
@@ -1381,7 +1382,7 @@ closure_write_free=(callee:LGWord ft:LGWord):>bool=>$unsafe {
     }
     true
 }
-gen_closure_call=(callee:LGWord args:array<int64> order:array<int64>=[]):>Val=>$unsafe {
+gen_closure_call=(callee:LGWord args:array<int64> order:array<int64>=[] call:LGWord=0):>Val=>$unsafe {
     if nodes.ptr[callee].kind =? 'fnref' and nodes.ptr[callee].aux =? 16 {return gen_self_call(callee args order)}
     let ft=callable_base(ntype(callee))
     let ret:LGWord=LGWord(types.ptr[ft].elem)
@@ -1462,7 +1463,15 @@ gen_closure_call=(callee:LGWord args:array<int64> order:array<int64>=[]):>Val=>$
     let mark=copy_backs.length
     let snaps=arg_snapshots.length
     call_args(args pts LGWord(types.ptr[ft].mutmask) @argv callee = wf_callee order = order);
-    if refine_active {refine_gen_args(args argv (if vc(ret) =? VC_AGG {1} else {0}) + (if pass_env {1} else {0}) LGWord(types.ptr[ft].mutmask));}
+    if refine_active {
+        # (a lambda called through the local bound to it: its `@` entry contracts, as a direct
+        # call's, where the facts never looked at the call: nd_contract_query nd_call_callee)
+        if call >? 0 and nd_mutable_signatures.length >? 0 {
+            let g=nd_call_callee(call)
+            if g >? 0 {ref_entry_checks_ensure(g args)}
+        }
+        refine_gen_args(args argv (if vc(ret) =? VC_AGG {1} else {0}) + (if pass_env {1} else {0}) LGWord(types.ptr[ft].mutmask))
+    }
     if ib_len_var.length >? 0 {ib_len_clear()}
     let rv=if known >=? 0 {e_call(lf_of_inst(known) argv ret_vt(ret))} else {e_calli(fp argv ret_vt(ret) false)}
     copy_back(mark);
@@ -4822,7 +4831,7 @@ gen_value_call=(e:LGWord):>Val=>$unsafe {
     if aux =? 1 {
         let order:array<int64>=[]
         if nodes.ptr[e].c not=? 0 {order=call_eval_order(e)}
-        let r=gen_closure_call(LGWord(nodes.ptr[e].a) kids(e) order)
+        let r=gen_closure_call(LGWord(nodes.ptr[e].a) kids(e) order e)
         if vc(t) =? VC_VOID {return V(-1 false)}
         return r
     }

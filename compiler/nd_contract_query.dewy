@@ -4,15 +4,17 @@ from p"rational_types.dewy" import (bundled_rational_type)
 from p"checker_type_entries.dewy" import (subst)
 from p"expression_types.dewy" import (ntype)
 
-from p"ast.jo" import (kid mk nkids nodes)
-from p"check.jo" import (FK_INIT FK_NORMAL LF_ALIAS LF_BYREF LF_CAPTURE LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_PARTBORROW LF_VALUECAP fns lib_dir locals modules)
+from p"ast.jo" import (kid kid2 mk nkids nkids2 nodes)
+from p"check.jo" import (FK_INIT FK_NORMAL LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_EXPOSED LF_SHARED LF_MUTPARAM LF_OWNERBORROW LF_PARTBORROW LF_VALUECAP fns lib_dir locals modules)
 from p"checker_state.dewy" import (local_outer)
 from p"checks_thin_expr.dewy" import (is_gpu_array nd_elem)
 from p"effect_values.dewy" import effect_share
 from p"expr.jo" import (CV)
-from p"facts.jo" import (FactState fact_probe_on)
+from p"facts.jo" import (FactState fact_owner fact_probe_on)
+from p"isolation_ops.dewy" import (isolation_node_children)
 from p"facts_probes.dewy" import fact_probe_record
 from p"facts_routes.dewy" import fact_after_call
+from p"facts_forgets.dewy" import (fact_resolved_callee)
 from p"nd_contracts.jo" import (fact_nd_functions fact_nd_names nd_entry_arg_checks nd_mutable_checks nd_mutable_instances nd_mutable_signatures nd_result_bindings nd_return_shape_checks nd_shape_predicates nd_span_shared)
 from p"ownership.jo" import ownership_decls
 from p"ownership_types.dewy" import (ownership_fact_type ownership_type)
@@ -441,7 +443,17 @@ nd_mutable_types=(f:NdQueryWord):>array<int64>=>$unsafe {
 }
 
 nd_query_mutable_call=(n:NdQueryWord):>bool=>$unsafe {
-    nd_mutable_signatures.length not=? 0 and nodes.ptr[n].kind =? 'call' and nodes.ptr[n].aux =? 0 and nd_mutable_types(NdQueryWord(nodes.ptr[n].sym)).length not=? 0
+    nd_mutable_signatures.length not=? 0 and nodes.ptr[n].kind =? 'call' and nd_mutable_types(nd_call_callee(n)).length not=? 0
+}
+# The function call n runs where it is known: a direct call's, or a lambda's called through the
+# local it was bound to once (facts_forgets fact_resolved_callee); else 0. O(1).
+nd_call_callee=(n:NdQueryWord):>NdQueryWord=>$unsafe {
+    let aux=nodes.ptr[n].aux
+    if aux =? 0 {return NdQueryWord(nodes.ptr[n].sym)}
+    if aux not=? 1 {return 0}
+    let f=fact_resolved_callee(n)
+    if f <=? 0 or fns.ptr[f].decl =? 0 or nodes.ptr[NdQueryWord(fns.ptr[f].decl)].kind not=? 'lambda' {return 0}
+    f
 }
 
 nd_query_mutable_entry=(f:NdQueryWord @s:FactState):>void=>$unsafe {
@@ -455,7 +467,7 @@ nd_query_mutable_check=(n:NdQueryWord @s:FactState values:array<int64>):>void=>$
     if not nd_query_mutable_call(n) {return}
     let checks=nd_mutable_checks.get(n) ?? []
     if checks.length =? 0 {
-        let contracts=nd_mutable_types(NdQueryWord(nodes.ptr[n].sym))
+        let contracts=nd_mutable_types(nd_call_callee(n))
         loop i in 0.. and contract in contracts {
             if contract =? 0 {checks.push(0); continue}
             let arg=kid(n i)
@@ -494,7 +506,71 @@ nd_query_reads_only=(n:NdQueryWord):>bool=>{
 # Handles retain the original entry obligation, enforced by the generated prologue.
 nd_query_mutable_handle=(n:NdQueryWord):>bool=>$unsafe {
     let k=nodes.ptr[n].kind
-    (k =? 'fnref' or k =? 'lambda' or k =? 'partial') and nd_mutable_types(NdQueryWord(nodes.ptr[n].sym)).length not=? 0
+    if not ((k =? 'fnref' or k =? 'lambda' or k =? 'partial') and nd_mutable_types(NdQueryWord(nodes.ptr[n].sym)).length not=? 0) {return false}
+    # (a lambda bound to a local only ever called, `take = (@h:...) => ...` then `take(@xs)`, is
+    # no handle: each of those calls checks the contract, as a named function's)
+    not (k =? 'lambda' and nd_lambda_direct_only(n))
+}
+# Lambda lam is the value of one local of the function the facts are in, bound once, and every
+# mention of that local is the callee of a call that resolves to lam (nd_call_callee): no use
+# as a value, no capture by another closure. Demanded only for a lambda with `@` entry
+# contracts. O(the function's nodes).
+nd_lambda_direct_only=(lam:NdQueryWord):>bool=>$unsafe {
+    let f=NdQueryWord(nodes.ptr[lam].sym)
+    if fact_owner <=? 0 or f <=? 0 {return false}
+    let body=NdQueryWord(fns.ptr[fact_owner].body)
+    if body <=? 0 {return false}
+    let l:NdQueryWord=0
+    let stack:array<int64>=[body]
+    loop stack.length >? 0 {
+        let x=stack.pop()
+        if x <=? 0 or x =? lam {continue}
+        let k=nodes.ptr[x].kind
+        if k =? 'vardecl' and l =? 0 {
+            let init=NdQueryWord(nodes.ptr[x].b)
+            loop init >? 0 and (nodes.ptr[init].kind =? 'conv' or nodes.ptr[init].kind =? 'fnref' and nodes.ptr[init].aux =? int32(2)) {init=NdQueryWord(nodes.ptr[init].a)}
+            if init =? lam {
+                l=NdQueryWord(nodes.ptr[x].sym)
+                if l <=? 0 or NdQueryWord(locals.ptr[l].flags) & (LF_ASSIGNED | LF_MUTPARAM | LF_ADDR | LF_EXPOSED | LF_SHARED) not=? 0 {return false}
+                # (the uses come after the binding: start again from the body with the local known)
+                stack=[body]
+                continue
+            }
+        }
+        if l >? 0 {
+            if k =? 'ident' and nodes.ptr[x].aux =? int32(1) and NdQueryWord(nodes.ptr[x].sym) =? l {return false}
+            if k =? 'call' and nodes.ptr[x].aux =? int32(1) {
+                let ca=NdQueryWord(nodes.ptr[x].a)
+                loop ca >? 0 and nodes.ptr[ca].kind =? 'conv' {ca=NdQueryWord(nodes.ptr[ca].a)}
+                if ca >? 0 and nodes.ptr[ca].kind =? 'ident' and nodes.ptr[ca].aux =? int32(1) and NdQueryWord(nodes.ptr[ca].sym) =? l {
+                    if nd_call_callee(x) not=? f {return false}
+                    loop i in [0..nkids(x)) {stack.push(kid(x i))}
+                    continue
+                }
+            }
+            if k =? 'lambda' or k =? 'lazy_' {
+                let g=NdQueryWord(nodes.ptr[x].sym)
+                if g >? 0 {
+                    loop c in fns.ptr[g].caps {
+                        if NdQueryWord(c.outer) =? l {return false}
+                    }
+                }
+                continue
+            }
+        }
+        let mask=isolation_node_children(x)
+        if mask <? 0 {return false}
+        if mask & 1 not=? 0 {stack.push(int64(nodes.ptr[x].a))}
+        if mask & 2 not=? 0 {stack.push(int64(nodes.ptr[x].b))}
+        if mask & 4 not=? 0 {stack.push(int64(nodes.ptr[x].c))}
+        if mask & 16 not=? 0 {
+            loop i in [0..nkids(x)) {stack.push(kid(x i))}
+        }
+        if mask & 32 not=? 0 {
+            loop i in [0..nkids2(x)) {stack.push(kid2(x i))}
+        }
+    }
+    l >? 0
 }
 
 # A call passing a shape-refined N-D local as `@`: facts must prove the callee keeps its shape.
@@ -533,7 +609,7 @@ nd_shape_stable_local=(l:NdQueryWord):>bool=>$unsafe {
 nd_query_call_entry=(n:NdQueryWord @s:FactState @values:array<int64>):>void=>$unsafe {
     if nd_query_plain_store(n) {values[0]=fact_after_call(n kid(n 0) @s)}
     if not nd_query_mutable_call(n) {return}
-    let contracts=nd_mutable_types(NdQueryWord(nodes.ptr[n].sym))
+    let contracts=nd_mutable_types(nd_call_callee(n))
     loop i in 0.. and contract in contracts {
         if contract not=? 0 {values[i]=fact_after_call(n kid(n i) @s)}
     }

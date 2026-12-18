@@ -1723,6 +1723,9 @@ and the body may pop the heap to empty. An element contract, `@xs:array<addr<(<?
 a storage contract. A scalar `@p:int64<R>` is a different rule: the callee keeps `R`
 through every write, so `R` holds of the place after the call. A function with a `@`
 record or array contract can't be a function value: a call through a handle proves nothing.
+A lambda with one follows the same rules when it is only ever called through the local
+bound to it (`let take = (@heap:array<int64 length >? 0>):>int64 => heap.pop()`, then
+`take(@xs)`); passing it on, copying it or capturing it in another lambda is an error.
 A type's own method states its condition on its object in its parameter list,
 `pop = (length >? 0):>T => items.pop()`, and the same rules apply to it, with the object as the
 `@` parameter (see [Records and collections](#records-and-collections)).

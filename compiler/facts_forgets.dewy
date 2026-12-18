@@ -468,8 +468,10 @@ fact_path_call_effects=(n:ForgetWord @s:FactState entry:array<int64>=[]):>void=>
             }
         }
     }
-    if nodes.ptr[n].aux =? 0 and nodes.ptr[n].sym >? 0 and checked_call_mutmask(n) not=? 0 {
-        let f=ForgetWord(nodes.ptr[n].sym)
+    # (a direct call's callee, or a lambda's called through the local bound to it)
+    let lent_callee:ForgetWord=if nodes.ptr[n].aux =? 0 {ForgetWord(nodes.ptr[n].sym)} else if cf_resolved >? 0 and fns.ptr[cf_resolved].decl not=? 0 and nodes.ptr[ForgetWord(fns.ptr[cf_resolved].decl)].kind =? 'lambda' {cf_resolved} else {0}
+    if lent_callee >? 0 and checked_call_mutmask(n) not=? 0 {
+        let f=lent_callee
         let track_places=fact_call_facts_on and not fact_fn_in_lib(f) and (fact_policy =? 'RequireStatic' or fact_query or fact_probe_on)
         loop i in [0..min(nkids(n) fns.ptr[f].params.length)) {
             let l=fns.ptr[f].params[i]
