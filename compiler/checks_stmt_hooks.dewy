@@ -85,11 +85,11 @@ from p"refinement_types.dewy" import (FactRequest)
 from p"reflect_ops.dewy" import (reflect_bind reflect_loop)
 from p"reflection.dewy" import (reflect_active)
 from p"temperature_ops.dewy" import (temperature_binding)
-from p"types.jo" import (T_INT T_MATH_INT T_NONE structs fields T_FLOAT T_NEVER is_int is_union prune telem tkind types union_members)
+from p"types.jo" import (T_INT T_MATH_INT T_NONE structs fields T_FLOAT T_NEVER is_int is_union prune telem tkind type_eq types union_members)
 from p"checker_types.dewy" import (tb_prim_hi)
 from p"type_properties.dewy" import (tp_type_has_fn)
 from p"type_ops.dewy" import (dt is_soa is_values)
-from p"type_inference.dewy" import (tu_unify)
+from p"type_inference.dewy" import (tu_unify tu_zonk)
 from p"checker_values.dewy" import (values_init)
 from p"rational_types.dewy" import (bundled_rational_type)
 from p"util.jo" import (files intern mkpos name_of names pos_file pos_in_lib pos_off)
@@ -855,7 +855,26 @@ body_result_throws=(f:int64 body:int64):>void=>{
         infer_returns.remove(f);
     }
 }
+# A recursive call checked while its function's result is still inferred reads the result
+# the base cases give (cb_ensure_ret). When the finished body settles another, wider result,
+# as failures a later `or_throw` adds (`Net` becoming `Net | Bad`), that call was compiled
+# for the narrower one: ask for the result to be written. The first such call per function.
+let recursive_reads=dict<int64 [int64 int64]>()
+body_recursive_read=(f:int64 given:int64 use_pos:int64):>void=>{
+    if not recursive_reads.has(f) {recursive_reads[f]=[given use_pos]}
+}
+body_recursive_settled=(f:int64 decl:int64):>void=>$unsafe {
+    if recursive_reads.length =? 0 or not recursive_reads.has(f) {return}
+    let [given at]=recursive_reads[f]
+    recursive_reads.remove(f);
+    let read=prune(tu_zonk(given))
+    let settled=prune(StmtHookWord(fns.ptr[f].ret))
+    if type_eq(read settled) {return}
+    let name=name_of(StmtHookWord(nodes.ptr[decl].name))
+    fatal(at "recursive function '{name}' needs its result type written: this call was read as {dt(read)} before the rest of its body made the result {dt(settled)}; write it, `{name} = (...):>{dt(settled)} => ...`")
+}
 body_result_hint=(f:int64 decl:int64):>void=>$unsafe {
+    body_recursive_settled(f decl)
     if ide_on and decl not=? 0 and nodes.ptr[decl].kind =? 'fn_' and ide_indexed(pos_file(nodes.ptr[decl].pos)) {ide_hint_fns.push(f)}
 }
 body_result_entry=(decl:int64 body:int64):>void=>{

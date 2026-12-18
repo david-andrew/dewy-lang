@@ -129,6 +129,7 @@ BODY_JO = {
         'dewy_at': 'dewy_at = (pos: int) -> bool: instance_dewy(pos)',
         'body_context': 'body_context = (f: int) -> int: body_lookup(f)',
         'body_recursive_error': 'body_recursive_error = (f: int, use_pos: int): body_error(f, use_pos)',
+        'body_recursive_read': 'body_recursive_read = (f: int, given: int, use_pos: int): return',
         'body_restore': 'body_restore = (f: int): bt_restore(f)',
         'body_force': 'body_force = (decl: int, f: int): bt_force(decl, f)',
         'push_type_params': 'push_type_params = (decl: int, targs: int[]): body_type_params(decl, targs)',
