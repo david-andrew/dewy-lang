@@ -304,6 +304,17 @@ effect_library_classify=(g:ClassWord):>EffectClass=>$unsafe {
     # (`set"..."`: a fresh set of the text's graphemes, as a character class
     # collects them; it writes only its own result)
     }
+    # (the regex library: matching builds a fresh VM from the Regex's arrays for each call and
+    # writes only it and its result; the module has no state of its own. A replace with a
+    # function stays opaque)
+    if file =? "/std/regex.jo" {
+        let n=fns.ptr[g].params.length
+        if ((name =? "find" or name =? "__dewy_find") and (n =? 2 or n =? 3) or (name =? "find_all" or name =? "matches" or name =? "contains" or name =? "split") and n =? 2 or name =? "replace" and n =? 3 and prune(ClassWord(locals.ptr[fns.ptr[g].params.ptr[2]].type)) =? T_STR or (name =? "regex" or name =? "regex_error") and n =? 1) {
+            effect_class_text[g] = true;
+            return EffectClass.allocates_panics
+        }
+        return EffectClass.unclassified
+    }
     if file =? "/std/text.jo" {
         if name =? "from_json" and fns.ptr[g].params.length =? 1 and prune(ClassWord(locals.ptr[fns.ptr[g].params.ptr[0]].type)) =? T_STR and fns.ptr[g].targs.length =? 1 {
             if effect_json_no_defaults(ClassWord(fns.ptr[g].targs.ptr[0])) {
