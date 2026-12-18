@@ -1,12 +1,13 @@
 $runtime_checks
 from p"expression_types.dewy" import (ntype)
 
-from p"lower_primitives.dewy" import (e_faddr e_gaddr global_addr_off inst_mutmask lf_helper lf_of_inst rt rt_global tuple_off)
+from p"lower_primitives.dewy" import (e_call_nr1 e_daddr str_data e_faddr e_gaddr global_addr_off inst_mutmask lf_helper lf_of_inst rt rt_global tuple_off)
 from p"lower_functions.dewy" import (begin_fn)
 from p"lower_closures.dewy" import (env_layout partial_layout spawn_body spawn_owned_capture)
 from p"lower_scalars.dewy" import (vec_comps)
 from p"lower_storage.dewy" import (V rc_assume_mt rc_assume_st release_expanded st_rc_only arr_len blk box_val br_to brif_to copy_at drop_at els endc env_guard env_guarded field_store_type hdr_load hdr_store iff is_shared load_val lop new_temp opt_has opt_value own release ret_vt retain retain_elems store_type store_val vc vt_of)
 from p"lower_analysis.dewy" import (fn_writes)
+from p"checks_thin_expr.dewy" import (copy_has_generator)
 from p"lower.jo" import (BOX_HDR VC_AGG VC_FLT VC_INT Val ctl hk_key lfuncs opt_release value_member_cache)
 from p"check.jo" import (FK_PARTIAL LF_ASSIGNED LF_EXPOSED LF_VALUECAP fns locals prelude syms target_wasm value_equal_fns value_hash_fns)
 from p"ir.jo" import (M_FLOAT VI VS ir ir_cold mulh_ok)
@@ -348,8 +349,14 @@ helper_arruniq=(t:LHWord):>void=>$unsafe {
     let pk:LHWord=LHWord(types.ptr[t].st)
     iff(e_bin('ne' VI p e_iconst(0)));
     iff(e_bin('ne' VI hdr_load(p 0) e_iconst(1)));
+    let seen=dict<int64 bool>()
     if pk >? 0 {
         e_mov(r e_call2(rt("__bit_clone") p e_iconst(pk) VI));
+    }
+    # (elements holding a generator are move-only, so the checker never lets such an
+    # array be copied: its count stays 1 and a shared one cannot occur to be cloned)
+    else if is_managed(et) and copy_has_generator(et @seen) {
+        e_call_nr1(rt("__panic") e_daddr(str_data("an array of generators was shared")) -1);
     } else if is_managed(et) and ownership_copyable(et) {
         e_mov(r e_call2(rt("__arr_clone") p e_iconst(-owner_stride(et)) VI));
         retain_elems(r et);
