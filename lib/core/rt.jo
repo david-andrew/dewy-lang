@@ -161,11 +161,10 @@ __ts_by_stack = () -> *int:
         sp = __stack_ptr()
         if __tstack_base != null and sp >= __tstack_base and sp < __tstack_base + (__MAX_THREADS << __TSTACK_SHIFT):
             return __tstate + (((sp - __tstack_base) >> __TSTACK_SHIFT) + 1) * __TS_WORDS
-        when not BOOTSTRAP:
-            # (a task's stack: its slot's state)
-            if __task_stacks != null:
-                i = (sp - __task_stacks) >> __TASK_SHIFT
-                if i >= 0 and i < __TASK_SLOTS: return __task_states + i * __TS_WORDS
+        # (a task's stack: its slot's state)
+        if __task_stacks != null:
+            i = (sp - __task_stacks) >> __TASK_SHIFT
+            if i >= 0 and i < __TASK_SLOTS: return __task_states + i * __TS_WORDS
         a = sp as int
         # (the main thread's stack: from where it was when the program began, down by up to 120 MB)
         if a <= __main_sp + 65536 and a > __main_sp - (120 << 20): return __tstate
@@ -554,9 +553,8 @@ __rc_dec = (p: *u8):
 # Acquire-ordered uniqueness check when threads are active (LDAR on arm64).
 __rc_is_unique = (h: *int) -> bool:
     if h[0] != 1: return false
-    when not BOOTSTRAP:
-        when ARCH == "arm64":
-            if __mt_active: return __atomic_add(h, 0) == 1
+    when ARCH == "arm64":
+        if __mt_active: return __atomic_add(h, 0) == 1
     true
 
 __mem_move = (dst: *u8, src: *u8, n: int):
@@ -736,7 +734,7 @@ const __OCAP = 65536
 @noinline
 __out = (p: *u8, n: int, line_end: bool):
     # (the web's console takes lines itself; the C bootstrap's programs end without a flush)
-    when TARGET == "wasm" or BOOTSTRAP:
+    when TARGET == "wasm":
         __write_fd(1, p, n)
         return
     else:
@@ -855,13 +853,12 @@ __panic = (msg: str):
     if len(msg) >= 2 and msg[0] == ':' and msg[1] == ' ': __write_err(msg[2..])
     else: __write_err(msg)
     __write_err("\n")
-    when not BOOTSTRAP:
-        # (Windows: a debugger attached stops here: gdb and lldb have `break __panic`)
-        when TARGET == "windows":
-            __w32_debug_break()
-        __backtrace()
-        # (the interactive prompt: back to it, lib/std/repl.jo)
-        __repl_unwind()
+    # (Windows: a debugger attached stops here: gdb and lldb have `break __panic`)
+    when TARGET == "windows":
+        __w32_debug_break()
+    __backtrace()
+    # (the interactive prompt: back to it, lib/std/repl.jo)
+    __repl_unwind()
     # (under dewy watch, a game pauses instead: lib/std/watch.jo)
     when WATCH:
         __watch_panic(msg)
@@ -1005,8 +1002,7 @@ __arr_clone = (p: *u8, es: int) -> *u8:
     h = p as *int
     n = h[1]
     if n * sz >= 65536 and __copies_min != 0:
-        when not BOOTSTRAP:
-            __copy_report(n, sz)
+        __copy_report(n, sz)
     cap = if n < 16: n + 4 else if n < 1073741824: n + (n >> 2) else: n
     q = __arr_new_raw(cap, sz)
     (q as *int)[1] = n
@@ -1015,17 +1011,16 @@ __arr_clone = (p: *u8, es: int) -> *u8:
     q
 
 __copy_report = (n: int, es: int):
-    when not BOOTSTRAP:
-        if __copies_min < 0:
-            __copies_min = 0
-            if let v = env("DEWY_COPIES"):
-                __copies_min = 65536
-                if let b = to_int(v):
-                    if b > 1: __copies_min = b
-        if __copies_min == 0 or n * es < __copies_min or __copies_told >= 50: return
-        __copies_told += 1
-        __write_err("copied an array of {n} elements ({n * es / 1024} KB): it was shared (assigned or passed on) and then changed\n")
-        __backtrace()
+    if __copies_min < 0:
+        __copies_min = 0
+        if let v = env("DEWY_COPIES"):
+            __copies_min = 65536
+            if let b = to_int(v):
+                if b > 1: __copies_min = b
+    if __copies_min == 0 or n * es < __copies_min or __copies_told >= 50: return
+    __copies_told += 1
+    __write_err("copied an array of {n} elements ({n * es / 1024} KB): it was shared (assigned or passed on) and then changed\n")
+    __backtrace()
 
 __arr_make_unique = (slot: **u8, es: int):
     p = slot[0]
@@ -1411,8 +1406,7 @@ __owner_drop = (r: *int):
     __owner_unlink(r)
     t = __ts()
     t[__TS_DROPPING] = 1
-    when not BOOTSTRAP:
-        __call_raw(r[3] as *u8, r[2] as *u8)
+    __call_raw(r[3] as *u8, r[2] as *u8)
     t[__TS_DROPPING] = 0
 
 @noinline
@@ -1540,8 +1534,7 @@ __bit_clone = (p: *u8, pk: int) -> *u8:
     wbytes = 1 << ((pk & 7) - 1)
     nw = if n <= 0: 0 else: ((n - 1) >> wshift) + 1
     if nw * wbytes >= 65536 and __copies_min != 0:
-        when not BOOTSTRAP:
-            __copy_report(nw, wbytes)
+        __copy_report(nw, wbytes)
     cap = if nw < 8: nw + 4 else if nw < 1073741824: nw + (nw >> 2) else: nw
     q = __arr_new_raw(cap, wbytes)
     avail = __alloc_size(q) - 24

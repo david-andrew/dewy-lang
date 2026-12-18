@@ -26,11 +26,10 @@ const __KEY_HOOKS = false
 
 # Secret keys have their value's representation. Full-word tags still identify
 # integer keys completely, so equality needs no dense-array read.
-when not BOOTSTRAP:
-    __map_tag = (k: secret[int], h: u64) -> u64: u64(k.reveal)
-    __map_tag = (k: secret[u64], h: u64) -> u64: k.reveal
-    __map_slot_equal = (keys: secret[int][], e: int, k: secret[int]) -> bool: true
-    __map_slot_equal = (keys: secret[u64][], e: int, k: secret[u64]) -> bool: true
+__map_tag = (k: secret[int], h: u64) -> u64: u64(k.reveal)
+__map_tag = (k: secret[u64], h: u64) -> u64: k.reveal
+__map_slot_equal = (keys: secret[int][], e: int, k: secret[int]) -> bool: true
+__map_slot_equal = (keys: secret[u64][], e: int, k: secret[u64]) -> bool: true
 
 struct Map[K, V]:
     __keys: K[]
@@ -81,8 +80,7 @@ hash = (x: bool) -> u64:
 
 hash = (x): __hash_value(x)
 # (a secret's hash is a secret: compiler/secrets.jo; sloppy0 has no secrets)
-when not BOOTSTRAP:
-    hash[T] = (x: secret[T]) -> secret[u64]: hash(x.reveal)
+hash[T] = (x: secret[T]) -> secret[u64]: hash(x.reveal)
 
 # ---------------- dictionaries' keyed hash ----------------
 # `hash` gives the same value in every run (a game's peers compare them). A dictionary's slots
@@ -538,28 +536,27 @@ __map_compact[K, V] = (m: mut Map[K, V]):
 
 # the same keys with equal values (in any order)
 # (not for sloppy0: it would take the generic (==) for all structs)
-when not BOOTSTRAP:
-    # Hash each key/value association, then combine entries without depending
-    # on insertion order, capacity or removed slots. Keys and values use their
-    # own hash methods, matching the equality operations below.
-    hash[K, V] = (m: Map[K, V]) -> u64:
-        total: __wrap64 = 0
-        ng = m.gone.len()
-        loop i in 0.. and k in m.__keys:
-            if i < ng and __at(m.gone, i): continue
-            kh = k.hash()
-            vh = __at(m.vals, i).hash()
-            total += __wrap64(hash(kh xor ((vh << 1) | (vh >> 63))))
-        hash(total xor u64(m.len()))
+# Hash each key/value association, then combine entries without depending
+# on insertion order, capacity or removed slots. Keys and values use their
+# own hash methods, matching the equality operations below.
+hash[K, V] = (m: Map[K, V]) -> u64:
+    total: __wrap64 = 0
+    ng = m.gone.len()
+    loop i in 0.. and k in m.__keys:
+        if i < ng and __at(m.gone, i): continue
+        kh = k.hash()
+        vh = __at(m.vals, i).hash()
+        total += __wrap64(hash(kh xor ((vh << 1) | (vh >> 63))))
+    hash(total xor u64(m.len()))
 
-    (==)[K, V] = (a: Map[K, V], b: Map[K, V]) -> bool:
-        if a.len() != b.len(): return false
-        ng = a.gone.len()
-        loop i in 0.. and k in a.__keys:
-            if i < ng and a.gone[i]: continue
-            e = __map_find(b, k, __at(a.hashes, i))
-            if e < 0 or not (__at(b.vals, e) == __at(a.vals, i)): return false
-        true
+(==)[K, V] = (a: Map[K, V], b: Map[K, V]) -> bool:
+    if a.len() != b.len(): return false
+    ng = a.gone.len()
+    loop i in 0.. and k in a.__keys:
+        if i < ng and a.gone[i]: continue
+        e = __map_find(b, k, __at(a.hashes, i))
+        if e < 0 or not (__at(b.vals, e) == __at(a.vals, i)): return false
+    true
 
 # Older development compilers call this while building the next compiler from
 # its new library snapshot. Current checking uses __map_entries instead.

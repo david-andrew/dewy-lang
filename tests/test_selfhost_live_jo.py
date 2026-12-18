@@ -26,7 +26,7 @@ BRIDGES = {
                      "nd_mutable_check nd_mutable_handle nd_call_entry nd_contracts_reset"),
     "opt": ("Bind stable workspace addresses and expose value-only opcode table lookups.",
             "opt_bind_addresses o_pure o_defines kills_memory cse_arity o_operand_mask o_resize_fast o_resize_one"),
-    "par": ("Read an unaligned native word or use the C seed's bytewise fallback.", "pr"),
+    "par": ("Read an unaligned native word.", "pr"),
     "prelude": ("Map standard and game library symbols to their lazy prelude files.",
                 "std_optional_file std_file_init std_file_for game_file_for"),
     "repl": ("Store the active REPL longjmp target in the shared bootstrap slot.", "repl_set_jmp"),
