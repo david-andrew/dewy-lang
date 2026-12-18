@@ -989,9 +989,10 @@ fact_loop_shape=(@s:FactState a:FactState b:FactState x:LoopWord y:LoopWord into
                 else if not p.element and p.selector =? -1 and not x0.wide and not y0.wide and (x0.lo not=? x0.hi or y0.lo not=? x0.lo or y0.hi not=? x0.hi) {
                     # (a resized length keeps each entry bound the backedge
                     # respects, `xs.push` a lower and `xs.pop` an upper one, and
-                    # widens the other to the length domain, so this settles in
-                    # a round; stability re-validates the interval)
-                    let lo=if y0.lo >=? x0.lo {x0.lo} else {0}
+                    # widens the other to the length domain. Nonempty is a
+                    # single intermediate threshold for a shorter replacement.
+                    # Every backedge must still meet it on the next round.)
+                    let lo=if y0.lo >=? x0.lo {x0.lo} else if y0.lo >? 0 {1} else {0}
                     let hi=if y0.hi <=? x0.hi {x0.hi} else {fact_length_max()}
                     # (a length the backedge holds at least at entry's keeps that row, so a position below
                     # the entry length stays below: one entailment per changed length, as stability rechecks)
@@ -1442,7 +1443,9 @@ fact_summary_needs_elements=(n:LoopWord):>bool=>$unsafe {
     tkind(rt) =? 'array' and telem(rt) =? T_MATH_INT
 }
 fact_loop_body=(n:LoopWord @body:FactState checkpoint:LoopWord=0 subject:LoopWord=0 minimum:LoopWord=0):>FactLoop=>$unsafe {
-    if nodes.ptr[n].kind =? 'for_' and fact_summary_owner not=? 0 and not fact_summary_iterating and not fact_summary_needs_elements(n) and not fact_may_return(LoopWord(nodes.ptr[n].b)) and not (nodes.ptr[n].aux =? 0 and is_map_type(fact_type(LoopWord(fns.ptr[fact_summary_owner].ret)))) {return FactLoop()}
+    # A settled resize header describes entry and backedges only. The
+    # real body must still contribute each break to the summary's exit.
+    if nodes.ptr[n].kind =? 'for_' and fact_summary_owner not=? 0 and not fact_summary_iterating and not fact_summary_needs_elements(n) and not fact_summary_resize_loop(n) and not fact_may_return(LoopWord(nodes.ptr[n].b)) and not (nodes.ptr[n].aux =? 0 and is_map_type(fact_type(LoopWord(fns.ptr[fact_summary_owner].ret)))) {return FactLoop()}
     fact_loops.push(FactLoop(defers=fact_pending_defers checkpoint=checkpoint subject=subject minimum=minimum))
     fact_capture(LoopWord(nodes.ptr[n].b) @body);
     let edges=fact_loops.pop()
@@ -2297,7 +2300,7 @@ fact_while_exit=(n:LoopWord @entry:FactState @header:FactState):>FactState=>$uns
 }
 
 from p"facts.jo" import (FACT_ACTIVE FACT_MEMBER FACT_PREP_INDEXED FACT_PREP_MAPPED FACT_PREP_RANGE fact_loop_steps fact_slice)
-from p"facts_pushes.dewy" import (fact_carried_assigns fact_counted_bounds fact_counted_sums fact_growing_lengths fact_iteration_body fact_literal_collection_length fact_mentions fact_text_whiles)
+from p"facts_pushes.dewy" import (fact_summary_resize_loop fact_carried_assigns fact_counted_bounds fact_counted_sums fact_growing_lengths fact_iteration_body fact_literal_collection_length fact_mentions fact_text_whiles)
 from p"facts_elements.dewy" import (fact_loop_index)
 from p"facts_maps.dewy" import (fact_arena_assume fact_arena_close fact_arena_open fact_arena_round_reset fact_arena_verify_round fact_key_push_assume fact_key_push_close fact_key_push_open fact_key_push_round_reset fact_key_push_verify_while fact_map_loop fact_map_val_close fact_map_val_open fact_map_val_round_reset)
 from p"refine_siblings.dewy" import (ref_sib_loop_elements)
