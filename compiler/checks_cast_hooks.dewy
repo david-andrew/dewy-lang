@@ -360,6 +360,16 @@ optional_error=(n:int64 at:int64 unwrap:bool):>void=>$unsafe {
             fatal(nodes.ptr[n].pos "'??' needs an optional on the left, found {dt(at)}; dictionary indexing gives the value itself; use `mapping.get(key) ?? fallback`")
         }
     }
+    # (`min(xs) ?? fallback`: Python's `min(xs, default=...)`; the array is what may be empty)
+    if dewy_at(nodes.ptr[n].pos) and nodes.ptr[lhs].kind =? 'call' and nodes.ptr[lhs].sym >? 0 and nkids(lhs) =? 1 {
+        let d=CastHookWord(fns.ptr[CastHookWord(nodes.ptr[lhs].sym)].decl)
+        let fname=if d >? 0 {name_of(CastHookWord(nodes.ptr[d].name))} else {""}
+        let xs=wit_text(kid(lhs 0))
+        let fallback=wit_text(CastHookWord(nodes.ptr[n].b))
+        if (fname =? "min" or fname =? "max") and xs not=? "" and fallback not=? "" {
+            fatal(nodes.ptr[n].pos "'??' needs an optional on the left, found {dt(at)}: `{fname}` of an array gives an element, and the array is what may be empty, so test it: `if {xs}.length >? 0 \{{fname}({xs})} else \{{fallback}}`")
+        }
+    }
     let lp=CastHookWord(nodes.ptr[lhs].pos)
     let lf=pos_file(lp)
     if lf >=? 0 and lf <? files.length and pos_off(lp) <? (files[lf].src as array<uint8>).length and (files[lf].src as array<uint8>)[pos_off(lp)] =? b'[' {
