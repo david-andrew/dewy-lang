@@ -16,7 +16,7 @@ use 'node_store.dewy'
 use 'checker_state.dewy'
 use 'facts.jo'
 use 'directives.jo'
-use 'exact.jo'
+use 'exact.dewy'
 use 'expr.jo'
 use 'nd_contracts.jo'
 main = ():

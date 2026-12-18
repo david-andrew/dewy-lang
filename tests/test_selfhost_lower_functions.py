@@ -39,7 +39,7 @@ use 'ir.jo'
 use 'ir_types.dewy'
 use 'util.jo'
 use 'facts.jo'
-use 'exact.jo'
+use 'exact.dewy'
 use 'exact_guards.dewy'
 use 'math_lower.dewy'
 main = ():

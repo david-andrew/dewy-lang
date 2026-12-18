@@ -10,7 +10,7 @@ pytestmark = pytest.mark.nightly
 
 DRIVER = r'''use 'main.jo'
 use 'exact_cold_walk.dewy'
-use 'exact.jo'
+use 'exact.dewy'
 use 'ast.jo'
 use 'node_store.dewy'
 main = ():

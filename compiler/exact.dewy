@@ -1,0 +1,108 @@
+from p"refinement_types.dewy" import (FactBound)
+# Exact fixed-width values keep their source storage type in the checked tree.
+# Only a storage boundary narrows. Owner and node indexes make preparation
+# O(F log F + N + E) for F demanded owners and their N nodes/E edges.
+# Fact transfer uses the existing indexed, bounded-budget engine. Unrelated
+# bodies need no new walk. Multiword division states its separate width cost below.
+
+# exact_potential and exact_math_operand run in checker_exact.dewy.
+
+ExactMeasure:type=[
+    owner:int64=0
+    type:int64=0
+    category:string=""
+    lo:int64=0
+    hi:int64=0
+]
+let exact_measure_on:bool=false
+let exact_measure_sites:dict<int64 ExactMeasure>=dict<int64 ExactMeasure>()
+
+let exact_lower_active:bool=false
+let exact_owners:dict<int64 bool>=dict<int64 bool>()
+let exact_full_owners:dict<int64 bool>=dict<int64 bool>()
+let exact_candidate_heads:array<int64>=[]
+let exact_candidate_nodes:array<int64>=[]
+let exact_candidate_next:array<int64>=[]
+let exact_demands:dict<int64 bool>=dict<int64 bool>()
+let exact_proof_demands:dict<int64 bool>=dict<int64 bool>()
+# The functions GPU programs run, as the checker meets them: compute(f) and a fused GPU array
+# expression's function literal. A shader cannot check a fixed-width store, so their stores
+# and their callees' are proved even where runtime checks are on (exact_shader_demand).
+let exact_shader_roots:array<int64>=[]
+let exact_shader_owners:dict<int64 bool>=dict<int64 bool>()
+let exact_rep_demands:array<bool>=[]
+let exact_rep_owners:array<bool>=[]
+let exact_mixed_range_owners:dict<int64 bool>=dict<int64 bool>()
+let exact_effect_owners:array<bool>=[]
+let exact_local_widths:array<int64>=[]
+let exact_raw_values:array<uint8>=[]
+let exact_progress_math:dict<int64 bool>=dict<int64 bool>()
+let exact_word_reads:dict<int64 bool>=dict<int64 bool>()
+let exact_initializers:array<int64>=[]
+let exact_iteration_sources:array<int64>=[]
+let exact_progress_assignments:array<int64>=[]
+let exact_write_heads:array<int64>=[]
+let exact_write_values:array<int64>=[]
+let exact_write_plain:array<bool>=[]
+let exact_write_targets:array<int64>=[]
+let exact_write_seen:array<int64>=[]
+let exact_write_controls:array<int64>=[]
+let exact_control_values:array<int64>=[]
+let exact_control_parents:array<int64>=[]
+let exact_control_head:int64=0
+let exact_lower_sites:array<int64>=[]
+let exact_collect_writes:bool=false
+let exact_progress_opaque:array<bool>=[]
+let exact_write_next:array<int64>=[]
+let exact_dependency_seen:array<int64>=[]
+let exact_dependency_epoch:int64=0
+let exact_dependency_budget:int64=0
+let exact_nodes:array<int64>=[]
+let exact_stores:dict<int64 int64>=dict<int64 int64>()
+let exact_widths:array<int64>=[]
+let exact_shifts:dict<int64 int64>=dict<int64 int64>()
+# Dense membership for the fact-transfer hot path; maps retain sparse iteration.
+# Preparation allocates O(N) bits once and writes each demanded node once.
+let exact_marks:array<uint8>=[]
+
+# Context-free width facts are demanded only by a storage boundary. Cache one
+# signed width and a nonnegative bit per expression; 0 means not computed and
+# -1 means unknown. Other negative entries are negated constant widths, with
+# their magnitudes in the parallel node index.
+# Each demanded edge is visited once: O(N+E) time/O(N) space, no separate walk.
+# Constants use a signed magnitude with one unsigned word. Overflow of that
+# bounded representation falls back to width bounds, never host-word wrapping.
+let exact_type_widths:array<int64>=[]
+let exact_type_values:array<uint64>=[]
+
+# Pure conversions have no stores, control dependencies or write inventory.
+# The checker records each exact operation once per visit in an owner-indexed
+# chain. Prepare conversion roots, then require every recorded operation to be
+# covered; any other use falls back to the ordinary body walk. O(candidates +
+# demanded expression nodes/edges), with no new walk of unrelated statements.
+# Overlapping conversion roots share this node index. Preparation only
+# wraps/removes representation conversions, preserving this purity property.
+# The lazy node index uses O(all checked nodes) zeroed bytes.
+let exact_float_purity:array<uint8>=[]
+# Shift extents first ask immutable definitions and declared scalar contracts.
+# This sparse, demand-only interval cache visits each expression/dependency
+# once. Cycles and unsafe aliases stay unknown and request the ordinary facts
+# pass. No function body is walked just to bound a masked shift count.
+let exact_count_nodes:array<[int64 int64]>=[]
+let exact_count_index:array<int32>=[]
+let exact_count_bounds:array<FactBound>=[]
+
+
+
+let exact_join_blocks:dict<int64 array<int64>>=dict<int64 array<int64>>()
+
+# Small pure arithmetic trees use native flags and share one cold exact path.
+# Leaves are evaluated once before either path. The bounded plan visits at most
+# 16 nodes; the saved leaf index exists only while emitting its exact fallback.
+let exact_chain_active:bool=false
+let exact_chain_saved:dict<int64 int64>=dict<int64 int64>()
+
+# Indexed facts: width, plus nonnegative/no-MIN/seen bits. One allocation per
+# demanded graph and O(1) joins/lookups; no hash work per expression visit.
+let exact_ranges:array<int8>=[]
+let exact_range_meta:array<uint8>=[]

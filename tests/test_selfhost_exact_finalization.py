@@ -34,7 +34,7 @@ use 'source_types.dewy'
 use 'util.jo'
 use 'types.jo'
 use 'type_ops.dewy'
-use 'exact.jo'
+use 'exact.dewy'
 use 'exact_finalization.dewy'
 main = ():
     init_types()

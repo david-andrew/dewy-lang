@@ -7,8 +7,6 @@ from tests.test_selfhost_checker_resolve import DRIVER as RESOLVER, compare
 pytestmark = pytest.mark.nightly
 
 DRIVER = RESOLVER.split('main = ():')[0] + r'''
-ex_input = CheckerExactInput(&nodes, &lists, &types, &files, &T_INT, &T_U64, &T_MATH_INT)
-ex_binding = checker_exact_bind(&ex_input)
 DEWY = 1 << 40
 # A node of kind k typed t (op and aux as given), in a Dewy file or not.
 mk = (k: NK, t: int, op: int = 0, aux: int = 0, dewy: bool = true, kids: int[] = []) -> int:

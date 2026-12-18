@@ -53,8 +53,6 @@ literal_warning = (n: int): events.push("warning:{n}")
 literal_float_host = (n: int): print("float-error"); exit(22)
 literal_input = CheckerLiteralInput(&nodes, &lists, &types, &files, &refine, &literal_effects, &literal_exact, &literal_last, &T_STR, &T_FLOAT, &T_BOOL, &T_NULL, &T_INT, &T_MATH_INT)
 literal_binding = checker_literals_bind(&literal_input)
-literal_exact_input = CheckerExactInput(&nodes, &lists, &types, &files, &T_INT, &T_U64, &T_MATH_INT)
-literal_exact_binding = checker_exact_bind(&literal_exact_input)
 main = ():
     prepare()
     assert(xl_expected(0) == 0)

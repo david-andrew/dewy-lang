@@ -18,7 +18,7 @@ use 'check.jo'
 use 'checker_state.dewy'
 use 'util.jo'
 use 'source_types.dewy'
-use 'exact.jo'
+use 'exact.dewy'
 use 'directives.jo'
 main = ():
     files = [SrcFile(path="/lib/prelude.jo", is_dewy=false), SrcFile(path="/app/main.dewy", is_dewy=true), SrcFile(path="/lib/math.dewy", is_dewy=true)]
@@ -95,7 +95,7 @@ use 'ast.jo'
 use 'node_store.dewy'
 use 'types.jo'
 use 'type_ops.dewy'
-use 'exact.jo'
+use 'exact.dewy'
 plain_ids = (values: int[]) -> int: values[0]
 check_broadcast = (values: int[], want: int, captured: int):
     nodes = fill(Node(), 16)

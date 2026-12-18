@@ -198,6 +198,15 @@ iterable_signature=<T>(d:int64 @sig:T):>void=>{}
     return LeafDriver(build_driver(compiler, modules, release), 'main.jo' not in jo_doubles, run_outputs)
 
 
+def _from_driver(module, names, modules):
+    """Import lines for `names` from `module`: the ones its double does not define come from the driver."""
+    double = modules.get(module, '')
+    own = [n for n in names if re.search(r'(?m)^(?:const |struct |enum )?' + re.escape(n) + r'\b\s*[=:(]', double)]
+    rest = [n for n in names if n not in own]
+    lines = [f'from p"{module}" import ({" ".join(own)})'] if own else []
+    return '\n'.join(lines + ([f'from p"driver.jo" import ({" ".join(rest)})'] if rest else []))
+
+
 @lru_cache(maxsize=64)
 def _graph(stems, sources, jo_doubles, driver):
     jo_doubles = dict(jo_doubles)
@@ -221,5 +230,9 @@ def _graph(stems, sources, jo_doubles, driver):
                                      'scope_call_alias = (n: int, name: int, symbol: int, local: int) -> int: name\n'
                                      'scope_call_owns = (t: int) -> bool: false\n'
                                      'scope_call_prepare = (n: int) -> int: n\n')
+    # (a leaf's import of compiler Jo state that no double defines names the driver, which does)
+    for name, _ in sources:
+        modules[name] = re.sub(r'(?m)^from p"(\w+\.jo)" import \(([^)\n]*)\)$',
+                               lambda m: _from_driver(m.group(1), m.group(2).split(), modules), modules[name])
     modules['driver.jo'] = moved_state_reals(moved_state_doubles(''.join(f"use '{s}.dewy'\n" for s in stems) + driver, jo_doubles), modules)
     return modules

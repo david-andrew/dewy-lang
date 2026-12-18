@@ -14,7 +14,7 @@ from p"directives.jo" import (DIR_STATIC)
 from p"lower.jo" import (opt_release)
 from p"effect_scan.dewy" import (effect_seen_grow_if_active)
 from p"effects.jo" import (effect_ix_locals effect_ix_nodes effect_seen effect_unavailable)
-from p"exact.jo" import (ExactMeasure exact_candidate_heads exact_candidate_next exact_candidate_nodes exact_collect_writes exact_control_head exact_control_parents exact_control_values exact_count_nodes exact_demands exact_effect_owners exact_float_purity exact_full_owners exact_initializers exact_iteration_sources exact_local_widths exact_lower_sites exact_marks exact_measure_on exact_measure_sites exact_progress_assignments exact_progress_opaque exact_proof_demands exact_raw_values exact_rep_demands exact_rep_owners exact_mixed_range_owners exact_shader_owners exact_shader_roots exact_shifts exact_stores exact_type_values exact_type_widths exact_word_reads exact_write_controls exact_write_heads exact_write_next exact_write_plain exact_write_seen exact_write_targets exact_write_values)
+from p"exact.dewy" import (ExactMeasure exact_candidate_heads exact_candidate_next exact_candidate_nodes exact_collect_writes exact_control_head exact_control_parents exact_control_values exact_count_nodes exact_demands exact_effect_owners exact_float_purity exact_full_owners exact_initializers exact_iteration_sources exact_local_widths exact_lower_sites exact_marks exact_measure_on exact_measure_sites exact_progress_assignments exact_progress_opaque exact_proof_demands exact_raw_values exact_rep_demands exact_rep_owners exact_mixed_range_owners exact_shader_owners exact_shader_roots exact_shifts exact_stores exact_type_values exact_type_widths exact_word_reads exact_write_controls exact_write_heads exact_write_next exact_write_plain exact_write_seen exact_write_targets exact_write_values)
 from p"exact_marks.dewy" import (exact_decided exact_has_node exact_has_store exact_has_word_read exact_mark exact_match_literals exact_owner_ids exact_unmark exact_word_read_mark)
 from p"exact_check_hooks.dewy" import (exact_operation exact_representation exact_type)
 from p"exact_cold_walk.dewy" import (exact_marks_len exact_marks_p exact_rep_any exact_reserve exact_shader_calls exact_sync_marks)
@@ -513,14 +513,14 @@ exact_prep_push_control=(cond:PrepareWord):>PrepareWord=>$unsafe {
     let prev=exact_control_head
     exact_control_values.push(cond)
     exact_control_parents.push(prev)
-    prepare_control_head[0]=exact_control_values.length
+    exact_control_head=exact_control_values.length
     prev
 }
 
 exact_prep_pop_control=(prev:PrepareWord):>void=>$unsafe {
     if prev <? -999999 {exact_prep_pop_control(0); return}
     if exact_collect_writes {exact_lower_sites.push(-1)}
-    prepare_control_head[0]=prev
+    exact_control_head=prev
 }
 
 exact_prep_pre=(n:PrepareWord owner:PrepareWord k:NK):>PrepareWord=>$unsafe {
@@ -1447,7 +1447,7 @@ exact_prepare=():>void=>$unsafe {
     if exact_idxset_id =? 0 {exact_idxset_id=intern("[]=")}
     if exact_owner_ids.length >? 0 {
         let nl:PrepareWord=PrepareWord(nodes.length)
-        prepare_marks[0]=fill(uint8(0) nl + (nl >> 2) + 256)
+        exact_marks=fill(uint8(0) nl + (nl >> 2) + 256)
         exact_sync_marks()
         if exact_initializers.length <? locals.length {exact_initializers.resize(locals.length)}
         if fns.length <? exact_fn_mutparam_fns {
@@ -1471,7 +1471,7 @@ exact_prepare=():>void=>$unsafe {
         # Reuse this demanded traversal for lowering's write inventory.
         # Each write/control boundary is recorded once, O(N+E); lowering
         # replays O(writes + controls) instead of walking the body again.
-        prepare_collect_writes[0]=not fns.ptr[f].writes_ready
+        exact_collect_writes=not fns.ptr[f].writes_ready
         if exact_lower_sites.length >? 0 {exact_lower_sites.clear()}
         exact_prepare_node(body f false)
         if exact_collect_writes {
@@ -1483,7 +1483,7 @@ exact_prepare=():>void=>$unsafe {
             }
             fns.ptr[f].writes_ready = true
         }
-        prepare_collect_writes[0]=false
+        exact_collect_writes=false
         if exact_lower_sites.length >? 0 {exact_lower_sites.clear()}
         if nodes.ptr[body].kind =? 'block' and nodes.ptr[body].aux not=? 0 {
             if exact_measure_on {exact_measure_boundary(block_value(body) f)}
@@ -1508,23 +1508,10 @@ exact_prepare=():>void=>$unsafe {
         }
     }
     # Exact stores rewrite existing checked nodes as well as appending them.
-    prepare_ix_nodes[0]=0
-    prepare_ix_locals[0]=0
+    effect_ix_nodes=0
+    effect_ix_locals=0
     effect_seen_grow_if_active(nodes.length)
     exact_local_widths.clear()
     exact_raw_values.clear()
 }
 
-let prepare_control_head:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let prepare_collect_writes:ptr<bool>=$unsafe (uint64(0) as ptr<bool>)
-let prepare_ix_nodes:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let prepare_ix_locals:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let prepare_marks:ptr<array<uint8>>=$unsafe (uint64(0) as ptr<array<uint8>>)
-exact_preparation_bind=(exact_control_head:ptr<int64> exact_collect_writes:ptr<bool> effect_ix_nodes:ptr<int64> effect_ix_locals:ptr<int64> exact_marks:ptr<array<uint8>>):>int64=>{
-    prepare_control_head=exact_control_head
-    prepare_collect_writes=exact_collect_writes
-    prepare_ix_nodes=effect_ix_nodes
-    prepare_ix_locals=effect_ix_locals
-    prepare_marks=exact_marks
-    0
-}
