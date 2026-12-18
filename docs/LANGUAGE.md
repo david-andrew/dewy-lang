@@ -6754,12 +6754,16 @@ let rewritten = "due 2026-10-19!".replace(date "$3/$2/$1")
 let fields = "a, b;c".split(regex(r"[,;]\s*"))
 ```
 
-Patterns support character classes, alternatives, captured and `(?:...)`
-uncaptured groups, greedy/lazy repetitions, line anchors `^`/`$`, and word
-boundaries. The escapes are `\d \w \s` (and `\D \W \S`), `\b \B`, `\n \t \r \0`,
-and `\` before any of `.[]{}()*+?^$|\` for that character; `\` before any other
-letter (`\x41`, `\u00e9`, `\p{L}`, `\A`, `\z`, other engines' escapes) is an error,
-never the letter itself, and so is `\b` inside `[ ]`. `(?i)` at the start folds ASCII case. A pattern known only at run
+Patterns support character classes, alternatives, captured, named `(?<name>...)`
+and `(?:...)` uncaptured groups, greedy/lazy repetitions, line anchors `^`/`$`,
+text anchors `\A`/`\z`, and word boundaries. A named group is captured and numbered
+like any other; its name only labels it. The escapes are `\d \w \s` (and `\D \W \S`),
+`\b \B \A \z`, `\n \t \r \0`, `\xNN` (two hexadecimal digits), and `\` before any
+of `.[]{}()*+?^$|\` for that character; `\` before any other letter (`\u00e9`,
+`\p{L}`, `\Z`, other engines' escapes) is an error, never the letter itself, and so
+are `\b` and `\A` inside `[ ]`, lookahead, lookbehind and atomic groups. `(?i)` at
+the start folds ASCII case, and `(?s)` lets `.` match a line break (`(?is)` gives
+both). A pattern known only at run
 time is handled like any fallible value. `regex_error(pattern)` independently says what is
 wrong with one (or gives `none`):
 

@@ -6,9 +6,11 @@
 #   "x = 1, y = 2".replace(regex(r"(\w) = (\d)"), "$2=$1")  # "1=x, 2=y"
 #   "a, b;c".split(regex(r"[,;]\s*"))                       # ["a", "b", "c"]
 # Patterns: . (any character but a line break) [abc] [a-z] [^0-9] \d \w \s (and \D \W \S) ^ $
-# \b \B, x* x+ x? x{2} x{2,} x{2,5} (and lazy x*? x+? x?? x{2,5}?), a|b, (group) (?:group),
-# \ before any of .[]{}()*+?^$|\ for itself, \n \t \r \0; (?i) at the start ignores case (in ASCII).
-# \ before any other letter is an error (\x41 \u00e9 \p{L} \A \z: other engines' escapes).
+# \A \z (the start and end of the text) \b \B, x* x+ x? x{2} x{2,} x{2,5} (and lazy x*? x+? x??
+# x{2,5}?), a|b, (group) (?<name>group) (?:group), \ before any of .[]{}()*+?^$|\ for itself,
+# \n \t \r \0 \xNN; (?i) at the start ignores case (in ASCII), (?s) lets . take a line break.
+# \ before any other letter is an error (\u00e9 \p{L} \Z: other engines' escapes), and so are
+# lookaround (?= (?! (?<= (?<! and atomic groups (?>.
 # \w takes letters of any script ("Zürich" is one word). regex(pattern) gives RegexError for a
 # pattern it cannot read, and regex_error(pattern) says what is wrong; a literal pattern is
 # checked while compiling, so it is simply a Regex (or a compile error). A pattern too big to
@@ -73,6 +75,9 @@ const __RE_BOL = 7
 const __RE_EOL = 8
 const __RE_WORDB = 9
 const __RE_NWORDB = 10
+const __RE_ANYNL = 11       # (any character, a line break too: under (?s))
+const __RE_BOT = 12         # (\A: the start of the text)
+const __RE_EOT = 13         # (\z: the end of the text)
 
 # ---------------- using one ----------------
 
@@ -93,9 +98,15 @@ __re_parse = (pattern: str) -> (__ReParser, int):
 # (the pattern read into p's nodes: its root, or p.err says what is wrong)
 __re_read = (p: mut __ReParser) -> int:
     p.nodes.push(__ReNode(0))         # (a node for what a failure gives back to point at)
-    if p.cs.len() >= 4 and p.cs[0] == '(' and p.cs[1] == '?' and p.cs[2] == 'i' and p.cs[3] == ')':
-        p.icase = true
-        p.i = 4
+    # ((?i) (?s) (?is) ... at the start: flags for the whole pattern)
+    loop p.i + 2 < p.cs.len() and p.cs[p.i] == '(' and p.cs[p.i + 1] == '?' and (p.cs[p.i + 2] == 'i' or p.cs[p.i + 2] == 's'):
+        j = p.i + 2
+        loop j < p.cs.len() and (p.cs[j] == 'i' or p.cs[j] == 's'): j += 1
+        if j >= p.cs.len() or p.cs[j] != ')': break
+        loop k in [p.i + 2..j):
+            if p.cs[k] == 'i': p.icase = true
+            else: p.dotall = true
+        p.i = j + 1
     ast = __re_alt(p)
     if len(p.err) == 0 and p.i < p.cs.len(): __re_fail(p, "unexpected ')'")
     if len(p.err) == 0: __re_check_size(p, ast)
@@ -237,7 +248,7 @@ __re_compile = (r: mut Regex):
     r.code = code
     r.dfa = true
     loop ins in r.prog:
-        if ins.op == __RE_BOL or ins.op == __RE_EOL or ins.op == __RE_WORDB or ins.op == __RE_NWORDB: r.dfa = false
+        if ins.op == __RE_BOL or ins.op == __RE_EOL or ins.op == __RE_WORDB or ins.op == __RE_NWORDB or ins.op == __RE_BOT or ins.op == __RE_EOT: r.dfa = false
     amap = fill(0, 2 * r.classes.len())
     crange: int[]
     cstart: int[]
@@ -300,6 +311,10 @@ __re_compile = (r: mut Regex):
             wide = true
             smap[0] = smap[0] | (-1 xor (1 << 10))
             smap[1] = -1
+        else if op == __RE_ANYNL:
+            wide = true
+            smap[0] = -1
+            smap[1] = -1
         else if op == __RE_CLASS:
             smap[0] = smap[0] | amap[ins.x * 2]
             smap[1] = smap[1] | amap[ins.x * 2 + 1]
@@ -319,7 +334,7 @@ __re_compile = (r: mut Regex):
         op = ins.op
         if op == __RE_SAVE: pc += 1
         else if op == __RE_JMP: pc = ins.x
-        else if (op == __RE_BOL or op == __RE_EOL or op == __RE_WORDB or op == __RE_NWORDB) and pre.len() == 0: pc += 1
+        else if (op == __RE_BOL or op == __RE_EOL or op == __RE_WORDB or op == __RE_NWORDB or op == __RE_BOT or op == __RE_EOT) and pre.len() == 0: pc += 1
         else if op == __RE_CHAR and code[pc * 3 + 2] == ins.x:
             __utf8_push(pre, ins.x)
             pc += 1
@@ -495,6 +510,7 @@ __re_test = (code: *int, o: int, c: int, amap: *int, crange: *int, cstart: *int,
     op = code[o]
     if op == __RE_CHAR: return c == code[o + 1] or c == code[o + 2]
     if op == __RE_ANY: return c != 10
+    if op == __RE_ANYNL: return true
     x = code[o + 1]
     if c < 64: return (amap[x * 2] >> c) & 1 != 0
     if c < 128: return (amap[x * 2 + 1] >> (c - 64)) & 1 != 0
@@ -541,6 +557,12 @@ __re_close = (code: *int, on: *int, gen: int, st: *int, sc: *int, nc: int, tpc: 
                 pc += 1
             else if op == __RE_EOL:
                 if pos < n and sp[pos] != '\n': break
+                pc += 1
+            else if op == __RE_BOT:
+                if pos > 0: break
+                pc += 1
+            else if op == __RE_EOT:
+                if pos < n: break
                 pc += 1
             else if op == __RE_WORDB or op == __RE_NWORDB:
                 wa = pos > 0 and __re_word(int(sp[pos - 1]))
@@ -835,6 +857,7 @@ struct __ReParser:
     cs: int[]
     i = 0
     icase = false       # ((?i) at the start)
+    dotall = false      # ((?s) at the start: . takes a line break too)
     err = ""            # (the first failure: what is wrong, and where)
     groups = 0
     depth = 0           # (groups inside groups: reading, writing out and sizing go that deep)
@@ -913,6 +936,13 @@ __re_repeat = (p: mut __ReParser) -> int:
     a
 
 __re_digit = (c: int) -> bool: c >= '0' and c <= '9'
+__re_name_start = (c: int) -> bool: (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or c == '_'
+__re_name_char = (c: int) -> bool: __re_name_start(c) or __re_digit(c)
+__re_hex = (c: int) -> int:
+    if c >= '0' and c <= '9': return c - 48
+    if c >= 'a' and c <= 'f': return c - 87
+    if c >= 'A' and c <= 'F': return c - 55
+    -1
 
 # The most instructions a pattern's program may have once its repeats are written out: matching
 # takes time in proportion to it (times the text's length), so (a{1000}){1000} is refused
@@ -955,13 +985,31 @@ __re_atom = (p: mut __ReParser) -> int:
         __re_fail(p, "nothing to repeat")
         return 0
     p.i += 1
-    if c == '.': return __re_new(p, __ReNode(1))
+    if c == '.':
+        if p.dotall: return __re_new(p, __ReNode(1, c = 1))
+        return __re_new(p, __ReNode(1))
     if c == '^': return __re_new(p, __ReNode(7, c = __RE_BOL))
     if c == '$': return __re_new(p, __ReNode(7, c = __RE_EOL))
     if c == '(':
         num = 0
         if p.i + 1 < p.cs.len() and p.cs[p.i] == '?' and p.cs[p.i + 1] == ':': p.i += 2
-        else if p.i < p.cs.len() and p.cs[p.i] == '?': __re_fail(p, "(? is only (?: (a group not kept) or (?i) at the start")
+        else if p.i + 2 < p.cs.len() and p.cs[p.i] == '?' and p.cs[p.i + 1] == '<' and __re_name_start(p.cs[p.i + 2]):
+            # ((?<name>...): a group kept, as ( ) is; the name only labels it)
+            p.i += 3
+            loop p.i < p.cs.len() and __re_name_char(p.cs[p.i]): p.i += 1
+            if p.i >= p.cs.len() or p.cs[p.i] != '>':
+                __re_fail(p, "a group's name is letters, digits and _, then >")
+                return 0
+            p.i += 1
+            p.groups += 1
+            num = p.groups
+        else if p.i < p.cs.len() and p.cs[p.i] == '?':
+            if p.i + 2 < p.cs.len() and p.cs[p.i + 1] == '<' and p.cs[p.i + 2] != '=' and p.cs[p.i + 2] != '!':
+                p.i += 2
+                __re_fail(p, "a group's name starts with a letter or _")
+            else if p.i + 1 < p.cs.len() and (p.cs[p.i + 1] == '=' or p.cs[p.i + 1] == '!' or p.cs[p.i + 1] == '>' or p.cs[p.i + 1] == '<'):
+                __re_fail(p, "lookahead (?= (?!, lookbehind (?<= (?<! and atomic groups (?> are not taken")
+            else: __re_fail(p, "(? is only (?: (a group not kept), (?<name> (a named group), or (?i) (?s) at the start")
         else:
             p.groups += 1
             num = p.groups
@@ -983,6 +1031,8 @@ __re_atom = (p: mut __ReParser) -> int:
         p.i += 1
         if e == 'b': return __re_new(p, __ReNode(7, c = __RE_WORDB))
         if e == 'B': return __re_new(p, __ReNode(7, c = __RE_NWORDB))
+        if e == 'A': return __re_new(p, __ReNode(7, c = __RE_BOT))
+        if e == 'z': return __re_new(p, __ReNode(7, c = __RE_EOT))
         k = __ReClass()
         if __re_class_escape(e, k):
             p.classes.push(k)
@@ -1010,13 +1060,23 @@ __re_escape_char = (e: int) -> int:
     e
 
 # The character a \ before e stands for, where a class escape (\d ...) is not taken. A letter
-# other than n t r is an error, never the letter itself: \x41, \u00e9, \p{L}, \A or \z mean
-# something else in other engines, and a pattern written for one would quietly match other text.
+# other than n t r (or x with two hexadecimal digits) is an error, never the letter itself:
+# \u00e9, \p{L} or \Z mean something else in other engines, and a pattern written for one would
+# quietly match other text.
 __re_escape = (p: mut __ReParser, e: int, in_class: bool) -> int:
+    # (\xNN: the character with that code, two hexadecimal digits)
+    if e == 'x':
+        if p.i + 1 < p.cs.len() and __re_hex(p.cs[p.i]) >= 0 and __re_hex(p.cs[p.i + 1]) >= 0:
+            p.i += 2
+            return __re_hex(p.cs[p.i - 2]) * 16 + __re_hex(p.cs[p.i - 1])
+        p.i -= 1
+        __re_fail(p, "\\x takes two hexadecimal digits, as \\x41")
+        return 0
     if (e >= 'a' and e <= 'z' or e >= 'A' and e <= 'Z') and e != 'n' and e != 't' and e != 'r':
         p.i -= 1                    # (the error points at the letter)
         if in_class and (e == 'b' or e == 'B'): __re_fail(p, "\\b and \\B (word boundaries) are not taken inside [ ]")
-        else: __re_fail(p, "\\{str_from_bytes([u8(e)])} is not an escape a pattern takes: it takes \\d \\w \\s \\D \\W \\S \\b \\B \\n \\t \\r \\0, and \\ before any of .[]{{}}()*+?^$|\\ for itself")
+        else if in_class and (e == 'A' or e == 'z'): __re_fail(p, "\\A and \\z (the start and end of the text) are not taken inside [ ]")
+        else: __re_fail(p, "\\{str_from_bytes([u8(e)])} is not an escape a pattern takes: it takes \\d \\w \\s \\D \\W \\S \\b \\B \\A \\z \\n \\t \\r \\0 \\xNN, and \\ before any of .[]{{}}()*+?^$|\\ for itself")
         return 0
     __re_escape_char(e)
 
@@ -1070,7 +1130,9 @@ __re_emit = (p: mut __ReParser, n: int, prog: mut __ReIns[], rev: bool = false):
     nd = p.nodes[n]
     k = nd.kind
     if k == 0: prog.push(__ReIns(__RE_CHAR, nd.c))
-    else if k == 1: prog.push(__ReIns(__RE_ANY))
+    else if k == 1:
+        if nd.c == 1: prog.push(__ReIns(__RE_ANYNL))
+        else: prog.push(__ReIns(__RE_ANY))
     else if k == 2: prog.push(__ReIns(__RE_CLASS, nd.c))
     else if k == 7: prog.push(__ReIns(nd.c))
     else if k == 3:
