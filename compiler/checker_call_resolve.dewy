@@ -893,8 +893,25 @@ rfc_wide_extremum=(n:CRWord name:CRWord cands:array<Cand> best:CRWord):>CRWord=>
     }
     best
 }
-rfc_pick_best=(n:CRWord name:CRWord args:array<int64> @cands:array<Cand> @first:Cand @nfit:CRWord):>CRWord=>$unsafe {
-    if n <? 0 {return rfc_pick_best(0 name args @cands @first @nfit)}
+rfc_pick_best=(n:CRWord name:CRWord args:array<int64> @cands:array<Cand> @first:Cand @nfit:CRWord ufcs:bool=false):>CRWord=>$unsafe {
+    if n <? 0 {return rfc_pick_best(0 name args @cands @first @nfit ufcs)}
+    # (`x.f()` finds f through the value first: a method of x's type that fits wins over a
+    # function in scope; `f(x)` calls the f in scope, a method only where none fits; an
+    # operator's protocol, with no callee written, keeps the ranking below)
+    let callee=CRWord(nodes.ptr[n].a)
+    let bare=not ufcs and callee >? 0 and nodes.ptr[callee].kind =? 'ident'
+    let methods:CRWord=0
+    if ufcs or bare {
+        loop cd in cands {if dewy_is_method(cd.decl) {methods += 1}}
+    }
+    if methods >? 0 and methods <? cands.length {
+        let kept:array<Cand>=[]
+        loop cd in cands {if dewy_is_method(cd.decl) =? ufcs {kept.push(cd)}}
+        cands=kept
+        nfit=kept.length
+        first=kept[0]
+        if nfit =? 1 {return 0}
+    }
     # (overloads told apart by their constant checks: the argument chooses, constant_checks.dewy)
     if cc_any {
         let ds:array<int64>=[]
@@ -1768,7 +1785,7 @@ resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> 
         return rfc_collect_no_cand(n name decls args expected ufcs targs_here positional)
     }
     if nfit >? 1 {
-        rfc_pick_best(n name args @cands @first @nfit);
+        rfc_pick_best(n name args @cands @first @nfit ufcs);
         cands.clear()
         if rfc_cands_pool.cap() <? cands.cap() {rfc_cands_pool = cands}
     }
