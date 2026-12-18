@@ -13,12 +13,10 @@ BRIDGES = {
     "ast": ("Supply the shared AST and child-list arenas to node operations.",
             "mk set_list set_list2 set_list_span kid kid2 nkids nkids2 set_kid kid_c kid_d kids kids2 "
             "has_flag add_flag clear_flag clone dewy_note_member decl_has_rest"),
-    "dewy_nodes": ("Pass the node arena and token ordinal to bound construction.", "dw_singleton_bound"),
     "directives": ("Pass the shared per-module directive tables to their index.",
                    "dir_module_start dir_module_end dir_find dir_value dir_code_slot"),
     "frontend": ("Bind the source reader to the available bootstrap frontend.", "source_force_body"),
     "main": ("Adapt the no-argument versioning callback and enter the Dewy CLI.", "driver_version main"),
-    "member_replay": ("Expose a node kind's ABI ordinal without copying the node.", "member_kind_ordinal"),
     "nd_contracts": ("Forward calls with the shared contract tables and checker state.",
                      "fact_nd_call fact_nd_plain_store fact_nd_reads_only nd_mutable_call nd_mutable_entry "
                      "nd_mutable_check nd_mutable_handle nd_call_entry nd_contracts_reset"),
@@ -27,8 +25,6 @@ BRIDGES = {
     "par": ("Read an unaligned native word.", "pr"),
     "prelude": ("Map standard and game library symbols to their lazy prelude files.",
                 "std_optional_file std_file_init std_file_for game_file_for"),
-    "string_domains": ("Pass shared arenas, a token ordinal and the mutable output to domain queries.",
-                       "domain_leaf domain_literals"),
     "types": ("Provide shared type, substitution and type-argument tables to their operations.",
               "targ tkind telem has_var mk_type fn_type_pack prune_var prune is_int is_float is_numeric is_vec "
               "struct_targ type_eq align_up tsize talign is_union union_members"),

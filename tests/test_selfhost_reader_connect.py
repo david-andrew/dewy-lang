@@ -14,7 +14,7 @@ use 'reader_connect.dewy'
 use 'dewy_reader_host.dewy'
 use 'dewy_context.dewy'
 use 'dewy_reader_services.jo'
-use 'dewy_nodes.jo'
+use 'dewy_nodes.dewy'
 use 'ast.jo'
 use 'util.jo'
 main = ():

@@ -103,7 +103,7 @@ fatal = (pos: int, msg: str):
 '''
 
 DRIVER = r'''
-use 'string_domains.jo'
+use 'string_domains.dewy'
 text_lit = (s: str) -> int:
     n = mk(.str_lit, 5)
     nodes[n].op_ext = node_with_sval(nodes[n].op_ext, i32(i32(intern(s))))
@@ -371,11 +371,9 @@ FAILS = (('open match', b'domain is open'), ('missing arm', b"no arm for 'n2', '
 
 @pytest.mark.parametrize('release', [False, True], ids=['default', 'release'])
 def test_string_domain_twins(compiler, tmp_path, release):  # noqa: F811
-    state = (ROOT / 'compiler/string_domains.jo').read_text()
-    state = state[state.index('string_set_obligations: {int'):]
     outputs = compare_narrow(compiler, tmp_path, release,
                              ('checker_tokens', 'node_store', 'checker_types', 'checker_state', 'literal_domains', 'int_domains', 'intervals', 'text_domains', 'string_domain_ops'), DRIVER,
-                             doubles={'services.jo': SERVICES, 'string_domains.jo': "use 'services.jo'\nuse 'node_store.dewy'\nuse 'checker_tokens.dewy'\nuse 'literal_domains.dewy'\nuse 'int_domains.dewy'\n" + state},
+                             doubles={'services.jo': SERVICES},
                              invocations=(((), 0), *(((case,), 3) for case, _ in FAILS)),
                              services=('literal_membership_matches', 'ast', 'check', 'checker_expr', 'comptime_ops', 'expr', 'facts', 'facts_library', 'lex', 'refine', 'types', 'util', 'witness_ops'))
     assert outputs[0].endswith(b'all ok\n')

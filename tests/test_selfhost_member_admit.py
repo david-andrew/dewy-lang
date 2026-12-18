@@ -123,7 +123,7 @@ iso_child_p = (():
 '''
 
 DRIVER = r'''
-use 'member_replay.jo'
+use 'member_replay.dewy'
 fresh = (k: NK, pos: int) -> int:
     nodes.push(Node(kind=k, pos=pos))
     nodes.len() - 1
@@ -444,7 +444,7 @@ main = ():
 '''
 
 SCOPE_DRIVER = r'''
-use 'member_replay.jo'
+use 'member_replay.dewy'
 loc = (t: int, flags: int, name: int) -> int:
     locals.push(Local(type=i32(t), flags=i32(flags), name=i32(name)))
     locals.len() - 1
@@ -548,10 +548,8 @@ main = ():
                          ids=['default', 'trace', 'reference', 'release', 'scope-trace', 'scope-release'])
 def test_member_admit_twins(compiler, tmp_path, monkeypatch, driver, mode, release):  # noqa: F811
     monkeypatch.setenv('DEWY_MEMBERS', mode)
-    state = (ROOT / 'compiler/member_replay.jo').read_text()
-    state = state[state.index('struct MemberTemplate'):]
     output = compare_narrow(compiler, tmp_path, release,
                             ('checker_tokens', 'node_store', 'checker_types', 'checker_state', 'refinement_types', 'member_admit'), driver,
-                            doubles={'services.jo': SERVICES, 'member_replay.jo': "use 'services.jo'\n" + state},
+                            doubles={'services.jo': SERVICES},
                             services=('ast', 'check', 'exact', 'expr', 'facts', 'ide', 'isolation', 'isolation_ops', 'main', 'lex', 'refine', 'reflection', 'sibling_types', 'types', 'util', 'warn_if'))
     assert output.endswith(b'scopes ok\n') or b'true 2 b true' in output and output.endswith(b'replay ok\n')

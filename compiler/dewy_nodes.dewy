@@ -1,80 +1,46 @@
-use 'setting_scopes.dewy'
-use 'checker_tokens.dewy'
+$runtime_checks
+
+from p"ast.jo" import (nodes)
+from p"checker_tokens.dewy" import (Tok)
+from p"dewy_builders.dewy" import (ParserBuilderHost db_singleton_bound)
+from p"dewy_node_ops.dewy" import (dw_fail_pos)
+from p"parser_ops.dewy" import (tok_ordinal)
+from p"util.jo" import (intern)
 # The compact nodes the direct parser (dewy_direct.jo) builds beyond single nodes (functions,
 # ranges, singletons, task groups, ...), and the declarations its module statements make
 # (dw_top_declarations).
-use 'util.jo'
-use 'diagnostic_exit.dewy'
-use 'dewy_context.dewy'
-use 'module_paths.dewy'
-use 'ast.jo'
-use 'lex.jo'
-use 'parse.jo'
-use 'expr.jo'
-use 'checks_builders.dewy'
-use 'arena.jo'
-use 'oom.dewy'
-use 'check.jo'
-use 'decimals.dewy'
-use 'dewy_tokens.dewy'
-use 'dewy_syntax.dewy'
-use 'dewy_grammar.dewy'
-use 'refine.jo'
-use 'proofs.dewy'
-use 'dewy_methods.dewy'
-use 'dewy_method_ops.dewy'
-use 'effects.jo'
-use 'ownership.jo'
-use 'dewy_directives.dewy'
-use 'dewy_directive_ops.dewy'
-use 'dewy_ffi.dewy'
-use 'dewy_ffi_attrs.dewy'
-use 'directives.jo'
-use 'settings.dewy'
-use 'host_target.dewy'
-use 'targets.dewy'
-use 'literals.dewy'
-use 'concurrency.dewy'
-use 'place_methods.dewy'
-use 'place_split.dewy'
-use 'node_store.dewy'
-use 'dewy_builders.dewy'
-use 'oom_ops.dewy'
-use 'dewy_node_ops.dewy'
-use 'dewy_node_builds.dewy'
-use 'dewy_node_rare.dewy'
 
-dw_builder_host = ParserBuilderHost(intern, dw_fail_pos)
 
-dw_pending_decls: int[]               # methods of the type just declared, as module functions
+let dw_builder_host:ParserBuilderHost=ParserBuilderHost(@intern @dw_fail_pos)
+let dw_pending_decls:array<int64>=[] # methods of the type just declared, as module functions
 
 # `$supported_targets = ["x86_64-linux" ...]`: the targets a module accepts, by full name.
-dw_targets_listed: {int: bool} = {}   # files that set it
+let dw_targets_listed:dict<int64 bool>=dict<int64 bool>() # files that set it
 
 # `$allocator(@arena) expression` (docs/LANGUAGE.md, "Scoped allocators"): the
 # expression allocates from the arena, the context allocator until it ends, and its
 # value leaves with storage of the enclosing allocator's:
 #     { let c=__arena_enter(@arena)  let v=expression  __arena_leave(c)  $allocator_result(v) }
 # compiler/arena.jo checks that nothing else the expression makes outlives it.
-dw_allocators = 0
+let dw_allocators:int64=0
 
 # ---- tests: `$test`, `$expect`, `$fail` ----
 
 # Only modules that use a large literal import the exact-integer library. The
 # alias contains a character that cannot occur in a user identifier.
 # (the first such literal's position + 1, 0 none: the import is made once the module is read)
-dw_bigint_import = 0
-const DW_BIGINT_ALIAS = "$dewy_bigint"
+let dw_bigint_import:int64=0
+const DW_BIGINT_ALIAS="$dewy_bigint"
 
 # `[1 2; 3 4]` written for a matrix: the attached `;` discards the 2, which does nothing,
 # so `[1 3 4]` is meant only rarely (the editor's fix-it puts a space before the `;`).
-DW_ROW_HINT = "a row break is a standalone `;`, with a space before it, as in `[1 2 ; 3 4]`"
+let DW_ROW_HINT:string="a row break is a standalone `;`, with a space before it, as in `[1 2 ; 3 4]`"
 
 # Comparison chains (`0 <? x <? 10`): consecutive comparisons joined by `and`,
 # each operand evaluated once and in order, later ones only while the chain
 # holds (which way one runs: dewy_grammar.dewy dw_chain_way).
 
-dw_chain_count = 0
+let dw_chain_count:int64=0
 
 # A type's methods become module functions of the same name taking the instance first
 # (`s.width` is `width(s)` by the uniform call syntax); no function is stored in the
@@ -82,15 +48,13 @@ dw_chain_count = 0
 # A minted type's methods also reach the members it inherits: from a parent declared
 # earlier in this module as they are read, from any other once every module is
 # (dewy_resolve_inherited).
-dw_type_members: {int: {int: {int: int}}} = {}   # file -> type name -> its members (dewy_method_group)
+let dw_type_members:dict<int64 dict<int64 dict<int64 int64>>>=dict<int64 dict<int64 dict<int64 int64>>>() # file -> type name -> its members (dewy_method_group)
 
 # `$warn_if condition "message"` before a function declaration: a soft precondition
 # (compiler/warn_if.jo), kept as the declaration's `warn_if` attribute (condition, message).
-dw_warn_if_pending: int[]
+let dw_warn_if_pending:array<int64>=[]
 
 # Spawned bindings are resolved at the joining brace. Their task storage stays
 # hidden, and ordinary bindings become visible in the enclosing statement scope.
-dw_task_groups: str[]
-
-dw_singleton_bound = (op: Tok, a: int, b: int, pos: int) -> int:
-    db_singleton_bound(nodes, int(op), a, b, pos)
+let dw_task_groups:array<string>=[]
+dw_singleton_bound=(op:Tok a:int64 b:int64 pos:int64):>int64=>db_singleton_bound(@nodes tok_ordinal(op) a b pos)
