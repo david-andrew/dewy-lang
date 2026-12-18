@@ -1,0 +1,37 @@
+doc"""Quoted-printable encoding (RFC 2045) of raw bytes, with soft line breaks
+at 76 columns, checked against known encodings."""
+
+const HEX = b"0123456789ABCDEF"
+
+encode = (data:array<uint8>):>string => {
+    let out:array<uint8> = []
+    let col:int = 0
+    loop i in 0.. and b in data {
+        let last_on_line = i + 1 =? data.length or data[i + 1] =? b'\n'
+        let plain = (b'!' <=? b and b <=? b'~' and b not=? b'=') or ((b =? b' ' or b =? b'\t') and not last_on_line)
+        let piece:array<uint8> = if b =? b'\n' { [b] } else if plain { [b] } else { [b'=' HEX[b >> 4] HEX[b & 15]] }
+        if b not=? b'\n' and col + piece.length >? 75 { out = [out... b'=' b'\n']; col = 0 }
+        out = [out... piece...]
+        col = if b =? b'\n' { 0 } else { col + piece.length }
+    }
+    out as string ?? panic("the output is ASCII")
+}
+
+main = ():>void => {
+    let cases:array<[array<uint8> string]> = [
+        [b"caf\xc3\xa9 costs \xa35\x00=end" "caf=C3=A9 costs =A35=00=3Dend"]        #P6
+        #T [[b"caf"... 0xc3 0xa9 b" costs "... 0xa3 b"5"... 0x00 b"=end"...] "caf=C3=A9 costs =A35=00=3Dend"]
+        [b"tab at end\t\nnext" "tab at end=09\nnext"]
+        [b"\xff\xfe\x00\x01" "=FF=FE=00=01"]                                           #P6
+        #T [0x"fffe0001" "=FF=FE=00=01"]
+    ]
+    loop [data want] in cases {
+        let got = encode(data)
+        printl(if got =? want "ok {want}" else "FAIL {got.quoted} != {want.quoted}")    #P6
+        #T printl(if got =? want "ok {want}" else "FAIL '{got}' != '{want}'")
+    }
+    let euros:array<uint8> = []
+    loop _ in [0..30) { euros = [euros... b"\xe2\x82\xac"...] }                   #P6
+    #T loop _ in [0..30) { euros = [euros... 0x"e282ac"...] }
+    printl(encode(euros).lines.length)
+}

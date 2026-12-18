@@ -1,0 +1,56 @@
+doc"""An INI reader: section headers, `key = value` pairs and comments, one
+alternation; reports the first line it can't read."""
+
+const LINE = regex(r"^\s*(?:\[(?<section>[^\]]+)\]|(?<key>[^=;#]+?)\s*=\s*(?<value>.*?)|[;#].*)?\s*$")    #P4
+#T const LINE = regex(r"^\s*(?:\[([^\]]+)\]|([^=;#]+?)\s*=\s*(.*?)|[;#].*)?\s*$")
+
+BadLine:type = type of error & [message:string]
+
+read_ini = (text:string):>dict<string dict<string string>> | BadLine => {
+    let out:dict<string dict<string string>> = []
+    let section = ""
+    loop n in 1.. and line in text.lines {
+        let m = line.find(LINE) ?? return BadLine["line {n}: can't read {line.quoted}"]       #P6
+        #T let m = line.find(LINE) ?? return BadLine["line {n}: can't read '{line}'"]
+        let header = m.group("section")                                         #P4
+        #T let header = m.groups[0]
+        let key = m.group("key")                                                #P4
+        #T let key = m.groups[1]
+        if header isnt? none {                                                  #P8
+        #T if header not=? "" {
+            section = header.trim
+            out[section] = out.get(section) ?? []
+        } else if key isnt? none {                                              #P8
+        #T } else if key not=? "" {
+            let value = m.group("value")                # string: it takes part whenever key does    #P4 #P8
+            #T let value = m.groups[2]
+            #A string?: `m.group("value") ?? ""` (also this program before the narrowing iteration)
+            let entries = out.get(section) ?? []
+            entries[key.trim] = value
+            out[section] = entries
+        }
+    }
+    out
+}
+
+main = ():>void => {
+    let text = """; settings
+name = demo
+[server]
+host = example.org
+port=8080
+empty =
+# done
+[client]
+  retries = 3   """
+    match read_ini(text) {
+        d:dict<string dict<string string>> => {
+            loop s in [loop k in d.keys k].sorted {
+                loop k in [loop k in d[s].keys k].sorted { printl"{s}.{k} = {d[s][k].quoted}" }     #P6
+                #T loop k in [loop k in d[s].keys k].sorted { printl"{s}.{k} = '{d[s][k]}'" }
+            }
+        }
+        e:BadLine => printl(e.message)
+    }
+    match read_ini("[a]\nnot a pair") { e:BadLine => printl(e.message)  _ => printl"read" }
+}

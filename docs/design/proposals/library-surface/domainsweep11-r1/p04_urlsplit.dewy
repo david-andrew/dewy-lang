@@ -1,0 +1,40 @@
+doc"""urlsplit by RFC 3986's appendix B pattern. The path always takes part;
+scheme, authority, query and fragment are optional, and `http://h/?` (an
+empty query) must stay different from `http://h/` (no query) to round-trip."""
+
+const URI = regex(r"^(?:([^:/?#]+):)?(?://([^/?#]*))?([^?#]*)(?:\?([^#]*))?(?:#(.*))?$")
+
+Split:type = [scheme:string? netloc:string? path:string query:string? fragment:string?]
+
+urlsplit = (url:string) => {
+    if not url.is_ascii { return ValueError["non-ASCII URL {url.quoted}; quote it first"] }     #P1 #P6
+    #T if (url as array<uint8>).any((b) => b >=? 0x80) { return ValueError["non-ASCII URL '{url}'; quote it first"] }
+    let m = url.find(URI) ?? panic("the pattern matches any text")
+    let [scheme netloc path query fragment] = m.groups                                    #P8
+    #T let [scheme0 netloc0 path query0 fragment0] = m.groups
+    #T let scheme:string? = if scheme0 =? "" { none } else { scheme0 }
+    #T let netloc:string? = if url.startswith("//") or "://" in? url { netloc0 } else { none }
+    #T let query:string? = if "?" in? url { query0 } else { none }
+    #T let fragment:string? = if "#" in? url { fragment0 } else { none }
+    #A path is string? too: `path ?? ""`
+    Split[scheme=scheme netloc=netloc path=path query=query fragment=fragment]
+}
+
+urlunsplit = (s:Split):>string => [
+    if s.scheme isnt? none "{s.scheme}:"
+    if s.netloc isnt? none "//{s.netloc}"
+    s.path
+    if s.query isnt? none "?{s.query}"
+    if s.fragment isnt? none "#{s.fragment}"
+].join
+
+ValueError:type = type of error & [message:string]
+
+main = ():>void => {
+    loop url in ["http://h/p?q=1#top" "http://h/?" "http://h/" "//h" "mailto:a@b" "rel/path#" "http://bü.de/"] {
+        match urlsplit(url) {
+            s:Split => printl"{s} -> {urlunsplit(s)}"
+            e:ValueError => printl(e.message)
+        }
+    }
+}

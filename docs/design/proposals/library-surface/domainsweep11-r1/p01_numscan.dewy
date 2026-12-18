@@ -1,0 +1,40 @@
+doc"""JSON number scanner (json.scanner's match_number): an anchored match at
+the current position, with the fraction and exponent groups optional."""
+
+const NUMBER = regex(r"(-?(?:0|[1-9]\d*))(\.\d+)?([eE][-+]?\d+)?")
+
+Num:type = int | float64
+Scanned:type = [value:Num stop:int64]
+
+# One number starting exactly at `idx`, and where scanning resumes.
+scan_number = (s:string idx:int64) => {
+    let m = s.match_at(NUMBER idx) or_throw                 #P5
+    #T let m = s.find(NUMBER idx) or_throw
+    #T if m.start not=? idx { return Missing }
+    let [integer frac exp] = m.groups                         # integer:string, frac:string?, exp:string?
+    if frac is? none and exp is? none {                       #P8
+    #T if frac =? "" and exp =? "" {
+    #A integer is string? too: `let integer = m.groups[0] ?? panic"group 1 always takes part"`
+        return Scanned[value=int(integer) or_throw stop=m.end]
+    }
+    let text = "{integer}{frac ?? ""}{exp ?? ""}"             #P8
+    #T let text = "{integer}{frac}{exp}"
+    return Scanned[value=float64(text) or_throw stop=m.end]
+}
+
+main = ():>void => {
+    let s = "[12, -3.5e2, 0, 7e-1, 1.0, 10.]"
+    let b = s as array<uint8>
+    let idx:int64 = 0
+    loop idx <? b.length {
+        let c = b[idx]
+        if c =? b'-' or (b'0' <=? c and c <=? b'9') {
+            match scan_number(s idx) {
+                r:Scanned => { printl(r.value); idx = r.stop }
+                _ => { printl"bad number at {idx}"; idx += 1 }
+            }
+        } else {
+            idx += 1
+        }
+    }
+}

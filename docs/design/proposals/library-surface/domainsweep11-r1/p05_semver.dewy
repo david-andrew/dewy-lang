@@ -1,0 +1,42 @@
+doc"""Semantic versions: parse, compare and bump. The core numbers always take
+part; the pre-release and build parts are optional."""
+
+const SEMVER = regex(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?$")
+
+Version:type = [major:int minor:int patch:int pre:string? build:string?]
+BadVersion:type = type of error & [message:string]
+
+parse = (text:string) => {
+    let m = text.find(SEMVER) ?? return BadVersion["not a version: {text.quoted}"]      #P6
+    #T let m = text.find(SEMVER) ?? return BadVersion["not a version: '{text}'"]
+    let [major minor patch pre build] = m.groups          # pre, build:string?
+    #A major, minor, patch:string? too: `int(major ?? "0")`, or a test before each
+    Version[major=int(major) or_throw minor=int(minor) or_throw patch=int(patch) or_throw
+            pre=pre build=build]                                                     #P8
+    #T         pre=if pre =? "" { none } else { pre } build=if build =? "" { none } else { build }]
+}
+
+# A version with a pre-release sorts before the same version without one.
+before = (a:Version b:Version):>bool => {
+    if [a.major a.minor a.patch] not=? [b.major b.minor b.patch] {
+        return [a.major a.minor a.patch] <? [b.major b.minor b.patch]
+    }
+    if a.pre is? none { return false }
+    if b.pre is? none { return true }
+    a.pre <? b.pre
+}
+
+main = ():>void => {
+    let texts = ["1.2.3" "1.2.3-rc.1" "1.10.0+build.7" "2.0.0-alpha" "1.2" "01.2.3"]
+    let vs:array<Version> = []
+    loop t in texts {
+        match parse(t) {
+            v:Version => vs.push(v)
+            e:BadVersion => printl(e.message)
+            _ => printl"unreadable"
+        }
+    }
+    loop i in 0.. and v in vs {
+        loop w in vs[i + 1..] { if before(w v) { printl"{w.major}.{w.minor}.{w.patch}{if w.pre isnt? none "-{w.pre}" else ""} < {v.major}.{v.minor}.{v.patch}{if v.pre isnt? none "-{v.pre}" else ""}" } }
+    }
+}

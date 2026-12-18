@@ -1,0 +1,48 @@
+doc"""A calculator tokenizer: one alternation tried at each position, with the
+branch that matched telling the token's kind."""
+
+const TOKEN = regex(r"\s*(?:(?<num>\d+(?:\.\d*)?)|(?<name>[A-Za-z_]\w*)|(?<op>\*\*|[-+*/()=]))")   #P4
+#T const TOKEN = regex(r"\s*(?:(\d+(?:\.\d*)?)|([A-Za-z_]\w*)|(\*\*|[-+*/()=]))")
+
+Token:type = [kind:'num'|'name'|'op' text:string at:int64]
+LexError:type = type of error & [message:string]
+
+tokens = (src:string):>array<Token> | LexError => {
+    let out:array<Token> = []
+    let at:int64 = 0
+    let n = (src as array<uint8>).length
+    loop at <? n {
+        let m = src.match_at(TOKEN at) ?? {                                                  #P5
+        #T let m = src.find(TOKEN at) ?? {
+            if src.byte_slice(at).trim.is_empty { break }
+            return LexError["unexpected {src.byte_slice(at).quoted} at {at}"]                  #P6
+            #T return LexError["unexpected '{src.byte_slice(at)}' at {at}"]
+        }
+        # (today: the anchored test by hand)                                                 #P5
+        #T if m.start not=? at { return LexError["unexpected '{src.byte_slice(at)}' at {at}"] }
+        let num = m.group("num")                                                             #P4
+        #T let num = m.groups[0]
+        let name = m.group("name")                                                           #P4
+        #T let name = m.groups[1]
+        let op = m.group("op")                          # string once num and name are none  #P4 #P8
+        #T let op = m.groups[2]
+        #A string? in the last branch: `m.group("op") ?? ""` (also this program before the narrowing iteration)
+        let tok = if num isnt? none { Token[kind='num' text=num at=at] }                    #P8
+            #T let tok = if num not=? "" { Token[kind='num' text=num at=at] }
+            else if name isnt? none { Token[kind='name' text=name at=at] }                   #P8
+            #T else if name not=? "" { Token[kind='name' text=name at=at] }
+            else { Token[kind='op' text=op at=at] }
+        out.push(tok)
+        at = m.end
+    }
+    out
+}
+
+main = ():>void => {
+    loop src in ["x = 2 ** 10 / (y - 3.5)" "rate*12 " "a $ b"] {
+        match tokens(src) {
+            ts:array<Token> => printl([loop t in ts "{t.kind}:{t.text}"].join(" "))
+            e:LexError => printl(e.message)
+        }
+    }
+}

@@ -1,0 +1,37 @@
+doc"""DNS query encoder and a test against a known packet: a header, then the
+name as length-prefixed labels, then type A and class IN."""
+
+BadName:type = type of error & [message:string]
+
+encode_query = (id:uint16 name:string):>array<uint8> | BadName => {
+    let out:array<uint8> = []
+    out.append_be(id 2)
+    out = [out... b"\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00"...]       #P6
+    #T out = [out... 0x"01000001000000000000"...]
+    loop label in name.split(".") {
+        let bytes = label as array<uint8>
+        if bytes.length =? 0 or bytes.length >? 63 {
+            return BadName["bad label {label.quoted} in {name.quoted}"]   #P6
+            #T return BadName["bad label '{label}' in '{name}'"]
+        }
+        out.push(uint8(bytes.length))
+        out = [out... bytes...]
+    }
+    [out... b"\x00\x00\x01\x00\x01"...]                                  #P6
+    #T [out... 0x"0000010001"...]
+}
+
+hex = (bs:array<uint8>):>string => [loop b in bs fmt'02x'(b)].join(" ")
+
+main = ():>void => {
+    let want = b"\x12\x34\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x07example\x03com\x00\x00\x01\x00\x01"   #P6
+    #T let want:array<uint8> = [0x"123401000001000000000000"... 7 b"example"... 3 b"com"... 0x"0000010001"...]
+    match encode_query(0x1234 "example.com") {
+        got:array<uint8> => printl(if got =? want "ok" else "got  {hex(got)}\nwant {hex(want)}")
+        e:BadName => printl(e.message)
+    }
+    match encode_query(1 "bad..name") {
+        e:BadName => printl(e.message)
+        _ => printl"accepted"
+    }
+}

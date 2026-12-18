@@ -1,0 +1,24 @@
+doc"""A grep with a pattern given at run time: prints each matching line's
+groups. A run-time pattern's groups are all `string?`."""
+
+grep = (pattern:string lines:array<string>):>void => {
+    let re = match regex(pattern) {
+        r:Regex => r
+        e:RegexError => { printl"bad pattern {pattern.quoted}: {e.message}"; return }      #P6
+        #T e:RegexError => { printl"bad pattern '{pattern}': {e.message}"; return }
+    }
+    loop n in 1.. and line in lines {
+        let m = line.find(re) ?? continue
+        let shown = [loop g in m.groups if g is? none "-" else g.quoted].join(" ")                      #P6 #P8
+        #T let shown = [loop g in m.groups if g =? "" { "-" } else { "'{g}'" }].join(" ")
+        #A the same: every group of a run-time pattern is string? under both forms
+        printl"{n}: {m.text.quoted} groups {shown}"                                       #P6
+        #T printl"{n}: '{m.text}' groups {shown}"
+    }
+}
+
+main = ():>void => {
+    let lines = ["GET /index.html 200" "POST /login 302" "GET /missing 404" "HEAD / 200"]
+    grep(r"^(GET|POST) (\S+)(?: (4\d\d))?" lines)
+    grep(r"(unclosed" lines)
+}

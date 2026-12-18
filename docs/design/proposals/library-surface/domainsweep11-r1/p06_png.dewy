@@ -1,0 +1,41 @@
+doc"""PNG chunk writer and reader: the 8-byte signature, then length, type,
+data and CRC-32 for each chunk."""
+
+const SIGNATURE = b"\x89PNG\r\n\x1a\n"                                     #P6
+#T const SIGNATURE:array<uint8> = [0x89 b"PNG\r\n"... 0x1a 0x0a]
+
+crc32 = (data:array<uint8>):>uint32 => {
+    let c:uint32 = 0xffffffff
+    loop b in data {
+        c = c xor uint32(b)
+        loop _ in [0..8) { c = if (c & 1) =? 1 { (c >> 1) xor 0xedb88320 } else { c >> 1 } }
+    }
+    c xor 0xffffffff
+}
+
+chunk = (kind:array<uint8> data:array<uint8>):>array<uint8> => {
+    let body = [kind... data...]
+    let out:array<uint8> = []
+    out.append_be(data.length 4)
+    out = [out... body...]
+    out.append_be(crc32(body) 4)
+    out
+}
+
+main = ():>void => {
+    let ihdr = b"\x00\x00\x00\x10\x00\x00\x00\x08\x08\x02\x00\x00\x00"        #P6
+    #T let ihdr:array<uint8> = 0x"00000010000000080802000000"
+    let file = [SIGNATURE... chunk(b"IHDR" ihdr)... chunk(b"tEXt" b"Comment\x00made by hand")... chunk(b"IEND" [])...]   #P6
+    #T let file = [SIGNATURE... chunk(b"IHDR" ihdr)... chunk(b"tEXt" [b"Comment"... 0x00 b"made by hand"...])... chunk(b"IEND" [])...]
+    if file.length <? 8 or file[..8) not=? SIGNATURE { printl"not a PNG"; return }
+    let at:int64 = 8
+    loop at + 12 <=? file.length {
+        let n = int64(file.get_be(at 4) & 0xffffffff)      # a 4-byte read is below 2^32 (prover gap, not this design)
+        if at + 12 + n >? file.length { printl"truncated"; break }
+        let kind = file[at + 4..at + 8) as string ?? "?"
+        let body = file[at + 4..at + 8 + n)
+        let ok = crc32(body) =? uint32(file.get_be(at + 8 + n 4) & 0xffffffff)
+        printl"{kind} {n} bytes crc {if ok "ok" else "BAD"}"
+        at += 12 + n
+    }
+}

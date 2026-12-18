@@ -1,0 +1,47 @@
+doc"""A MessagePack encoder for a few types, checked against the byte strings
+the specification's examples give."""
+
+Value:type = int | string | bool | array<int>
+
+encode = (v:Value):>array<uint8> => match v {
+    b:bool => if b { b"\xc3" } else { b"\xc2" }                                        #P6
+    #T b:bool => if b { [0xc3] } else { [0xc2] }
+    n:int => {
+        if 0 <=? n and n <? 128 { return [uint8(n)] }
+        if -32 <=? n and n <? 0 { return [uint8(256 + n)] }
+        let out:array<uint8> = b"\xd2"                                                  #P6
+        #T let out:array<uint8> = [0xd2]
+        out.append_be(int64(n & 0xffffffff) 4)
+        out
+    }
+    s:string => {
+        let bytes = s as array<uint8>
+        if bytes.length >=? 32 { return [] }             # longer strings: not covered here
+        [uint8(0xa0 + bytes.length) bytes...]
+    }
+    xs:array<int> => {
+        if xs.length >=? 16 { return [] }
+        let out:array<uint8> = [uint8(0x90 + xs.length)]
+        loop x in xs { out = [out... encode(x)...] }
+        out
+    }
+}
+
+main = ():>void => {
+    let cases:array<[Value array<uint8>]> = [
+        [true b"\xc3"]                                                               #P6
+        #T [true [0xc3]]
+        [-1 b"\xff"]                                                                 #P6
+        #T [-1 [0xff]]
+        ["hi" b"\xa2hi"]                                                             #P6
+        #T ["hi" [0xa2 b"hi"...]]
+        [[1 2 300] b"\x93\x01\x02\xd2\x00\x00\x01\x2c"]                              #P6
+        #T [[1 2 300] 0x"930102d20000012c"]
+        [100000 b"\xd2\x00\x01\x86\xa0"]                                             #P6
+        #T [100000 0x"d2000186a0"]
+    ]
+    loop [v want] in cases {
+        let got = encode(v)
+        printl"{v}: {if got =? want "ok" else "got {got} want {want}"}"
+    }
+}

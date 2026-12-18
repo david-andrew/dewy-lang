@@ -1,0 +1,30 @@
+doc"""A log scanner: counts levels per host and reports lines it can't read.
+Four groups always take part; the module in parentheses is optional."""
+
+const LINE = regex(r"^(\S+) (\S+) \[(\w+)\](?: \((\w+)\))? (.*)$")
+
+main = ():>void => {
+    let log = """2026-12-18T10:00:01 web1 [INFO] started
+2026-12-18T10:00:02 web1 [WARN] (auth) login failed for "bob"
+2026-12-18T10:00:03 db [ERROR] (pool) no connections
+garbage	line
+2026-12-18T10:00:04 web2 [INFO] (auth) ok"""
+    let counts:dict<string int> = []
+    let modules:dict<string int> = []
+    loop line in log.lines {
+        let m = line.find(LINE) ?? {
+            printl"skipped {line.quoted}"                      #P6
+            #T printl"skipped '{line}'"
+            continue
+        }
+        let [time host level module message] = m.groups         # module:string?, the rest string
+        #A every group string?: `let host = m.groups[1] ?? ""`, and the same for time, level and message
+        counts["{host} {level}"] = (counts.get("{host} {level}") ?? 0) + 1
+        let mod = module ?? "-"                                 #P8
+        #T let mod = if module =? "" { "-" } else { module }
+        modules[mod] = (modules.get(mod) ?? 0) + 1
+        if level =? "ERROR" { printl"{time} {host}: {message}" }
+    }
+    loop k in [loop c in counts.keys c].sorted { printl"{k}: {counts[k]}" }
+    loop k in [loop c in modules.keys c].sorted { printl"module {k}: {modules[k]}" }
+}

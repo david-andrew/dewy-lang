@@ -1,0 +1,28 @@
+doc"""Durations like `1h30m`, `45s` or `2h5s`: every part is optional, and an
+absent part counts as zero, so here none and "" would mean the same."""
+
+const DURATION = regex(r"^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$")
+
+BadDuration:type = type of error & [message:string]
+
+seconds = (text:string):>int | BadDuration | ValidationError => {
+    let m = text.find(DURATION) ?? return BadDuration["not a duration: {text.quoted}"]          #P6
+    #T let m = text.find(DURATION) ?? return BadDuration["not a duration: '{text}'"]
+    if text.is_empty { return BadDuration["empty duration"] }
+    let total = 0
+    loop [g unit] in [[m.groups[0] 3600] [m.groups[1] 60] [m.groups[2] 1]] {
+        total += (int(g ?? "0") or_throw) * unit                                                         #P8
+        #T total += (if g =? "" { 0 } else { int(g) or_throw }) * unit
+    }
+    total
+}
+
+main = ():>void => {
+    loop t in ["1h30m" "45s" "2h5s" "90m" "" "1d"] {
+        match seconds(t) {
+            n:int => printl"{t} = {n}s"
+            e:BadDuration => printl(e.message)
+            _ => printl"unreadable"
+        }
+    }
+}

@@ -1,0 +1,39 @@
+doc"""string.Template.substitute: `$$`, `$name`, `$\{name\}`, and a lone `$`
+reported as invalid. Every branch of the alternation is optional, and the
+`invalid` group matches the empty text, so none and "" must differ."""
+
+KeyError:type = type of error & [message:string]
+ValueError:type = type of error & [message:string]
+
+const PATTERN = regex(r"\$(?:(?<escaped>\$)|(?<named>[_a-z][_a-z0-9]*)|\{(?<braced>[_a-z][_a-z0-9]*)\}|(?<invalid>))")  #P4
+#T const PATTERN = regex(r"\$(?:(\$)|([_a-z][_a-z0-9]*)|\{([_a-z][_a-z0-9]*)\}|())")
+
+substitute = (template:string values:dict<string string>) => {
+    loop m in template.find_all(PATTERN) {
+        let name = m.group("named") ?? m.group("braced")       #P4 #P8
+        #T let name = if m.groups[1] not=? "" { m.groups[1] } else { m.groups[2] }
+        if name isnt? none {                                    #P8
+        #T if name not=? "" {
+        #A same as the line above: under either optional form the alternation's groups are string?
+            if name not in? values { return KeyError[name.quoted] }    #P6
+            #T if name not in? values { return KeyError["'{name}'"] }
+        } else if m.group("escaped") is? none {                 #P4 #P8
+        #T } else if m.groups[0] =? "" {
+            # today `invalid` (empty when it takes part) and an unmatched group look alike
+            return ValueError["Invalid placeholder in string at offset {m.start}"]
+        }
+    }
+    template.replace(PATTERN (m) => {
+        let name = m.group("named") ?? m.group("braced")       #P4 #P8
+        #T let name = if m.groups[1] not=? "" { m.groups[1] } else { m.groups[2] }
+        if name is? none { "$" } else { values.get(name) ?? "" }       #P8
+        #T if name =? "" { "$" } else { values.get(name) ?? "" }
+    })
+}
+
+main = ():>void => {
+    let v = ["who"->"tim" "what"->"kung pao"]
+    printl(substitute(r"$who likes ${what}; costs $$5" v))
+    printl(substitute("$who owes $amount" v))
+    printl(substitute("total: $ 5" v))
+}

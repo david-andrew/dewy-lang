@@ -17,6 +17,7 @@
 
 **Questions at a glance**
 - **(a) Changes something you decided:**
+  - D85 Q3: a regex group that took no part is `none`, and only groups that can miss are `string?` (today every group is `string`, `""` when unmatched);
   - D80 Q1–Q3: arguments, environment values and directory names that aren't valid text;
   - D78 Q1: a zero-argument call that changes what it's called on keeps `()`, as a void call does;
   - D77 Q1: adding unknown 64-bit values in a loop: assume it can't overflow (today, wraps silently), or prove it;
@@ -61,6 +62,8 @@
   - D69 Q1, Q2: a `csv` module: `csv.read<Sale>(p)`, `csv.dicts`, `csv.rows`, streaming twins, `csv.to_text`, `csv.write`.
   - D71 Q3, Q4: mixing `|` with word `xor` unparenthesized is an error (xor keeps its precedence); `\xHH` in byte literals `b"…"`.
 - **(c) Names only:**
+  - D84 Q1–Q3: `text.is_ascii`, `x.bit_length`, `x.quoted`;
+  - D85 Q1, Q2: `m.group("name")` for a named group; `s.match_at(re pos)` for a match that starts at `pos`;
   - D81 Q1: `Ordered`, for `<K of Ordered>`;
   - D71 Q1: bit methods `x.popcount`, `x.leading_zeros`, `x.trailing_zeros`, `x.rotate_left(n)`, `x.rotate_right(n)`, `x.byte_swap`;
   - D69 Q3: `import csv`, `csv.CsvError`, `delimiter=` (or `separator=`, as D48), `header=`, `columns=`;
@@ -1965,6 +1968,8 @@ Give `min(xs)`, `max(xs)`, `xs.min_by(key)` and `xs.max_by(key)` a `default=` ar
 
 Dogfooded (10 programs, 49 of 50 marks at 5; the 4 is a key lambda and `default=` sharing one call). Programs and grades: [proposals/reductions/round1.md](proposals/reductions/round1.md).
 
+**Evidence (2026-12-18):** a sweep porting 18 Python stdlib modules met `min(xs default='')` in textwrap and wrote a length test first; Q1 is the same spelling.
+
 ---
 
 ### D51. Variadic C functions
@@ -2483,6 +2488,8 @@ Dogfooded: 10 programs (base64, CRC32, a bytecode VM, a binary header parser, a 
 
 **Evidence (2026-12-09):** a binary-formats sweep (CRC-32, base64, varint and header parsers) found that the library's only big-endian reads and byte-order writes panic, while `read<T>(i)` is little-endian only, so big-endian formats had to be decoded byte by byte. Q2 unblocks them.
 
+**Evidence (2026-12-18):** a Python stdlib sweep's quopri port wrote its test data as `[b"café "... 0xff 0x00]` for want of Q4. Four more programs in [proposals/library-surface/domainsweep11-r1.md](proposals/library-surface/domainsweep11-r1.md) (PNG chunks, a DNS query, quoted-printable, MessagePack) found `0x"…"` enough for all-hex constants, and Q4 needed wherever text and bytes mix.
+
 
 ### D72. Few global functions: what leaves the prelude
 
@@ -2780,6 +2787,71 @@ A sweep that wrote three reusable libraries (collections, parser combinators, va
 Should `float64` and `float32`, and quantities with units, take the refinement spelling integers have, with constants as bounds and NaN failing every bound? D52 left floats out on purpose: with this, `x:float64<(>=? 0.0)>` is proved from a guard such as `if x >=? 0.0`, and a computed value from its operands only where IEEE rounding can't break the bound.
 
 - **Rec:** yes. A NaN never satisfies a bound, so a refined float is never NaN, which makes this stricter than `$no_nan` and local. **Reversible:** yes. **Not dogfooded** beyond the sweep.
+
+### D84. `is_ascii`, `bit_length` and `quoted`
+
+```dewy
+if not url.is_ascii { return ValueError["non-ASCII URL {url.quoted}"] }   # non-ASCII URL "bü.de"
+let width = (mask xor 0xffffffff).bit_length        # 37.bit_length is 6
+printl"skipped {line.quoted}"                        # skipped "garbage\tline": the tab shows
+```
+
+A sweep that ported 18 pure-Python stdlib modules (urllib.parse, ipaddress, graphlib, json and others) wrote each of these by hand: a byte loop for `isascii`, a shift loop for `bit_length`, and quotes typed around `{name}` that hide tabs, quotes and trailing spaces in messages.
+
+#### Q1 (c). `text.is_ascii`
+
+True when every character is ASCII, and true for `""` (Python and Rust agree). Unlike `is_alpha` and its family, which are false for empty text; the guide notes the difference beside them.
+
+- **Rec:** yes. **Tested cold** (three readers): `"naïve".is_ascii` false (5, 4, 5); all three expected `"".is_ascii` to be true (4, 4, 5).
+
+#### Q2 (c). `x.bit_length`
+
+The number of bits needed for the value without leading zeros: `37.bit_length` is 6, `0.bit_length` is 0, a negative counts its magnitude (Python's rule). On `int` and every fixed-width integer; on a fixed width it is proven in `0..width`, and for `x >=? 0` equals `width - x.leading_zeros` (D71 Q1).
+
+- **Rec:** yes. **Tested cold** on an `int64` holding 37: `bit_length` read as 6 by all three (4, 3, 4); `bits_needed` (4, 2, 3) and `significant_bits` (2, 2, 3) also read correctly but less surely. Dropped: `bit_width`, which two readers took as the type's width, 64 (C++ uses it for the value's bit length).
+
+#### Q3 (c). `x.quoted`
+
+The text as Dewy writes it inside a structure: double quotes, with escapes (`"a\"b\tc"`). Every type has it, giving the form the value prints with inside an array, so generic code quotes text and prints a number as a number: graphlib's `f"node {node!r} was not added"` becomes `"node {node.quoted} was not added"` for any node type.
+
+- **Rec:** `quoted`. **Tested cold:** `quoted` read as quoted with escapes by all three (3, 3, 3; one unsure whether it escapes, which is the documented behaviour); `repr` also correct (4, 2, 4; one reader expected Python's single quotes), kept as the alternative; `debug` correct (3, 3, 3). Dropped: `fmt'q'` (Go's `%q`; correct but at 2, 1, 2), `literal` (one reader took it as regex escaping) and `escaped` (all read it without the quotes).
+
+Dogfooded with D85 (14 programs); design, cold read and programs: [proposals/library-surface/domainsweep11-r1.md](proposals/library-surface/domainsweep11-r1.md).
+
+### D85. Regex: named groups, a match at a position, and groups that took no part
+
+```dewy
+const NUMBER = regex(r"(-?\d+)(\.\d+)?([eE][-+]?\d+)?")
+let m = s.match_at(NUMBER idx) or_throw          # starts exactly at idx, or Missing
+let [integer frac exp] = m.groups                 # integer:string; frac, exp:string?
+if frac is? none and exp is? none { return int(integer) or_throw }
+
+const LINE = regex(r"\[(?<section>[^\]]+)\]|(?<key>[^=]+)=(?<value>.*)")
+let key = m.group("key")                          # string?: one branch of the alternation
+```
+
+The same sweep ported json's scanner, string.Template, urllib.parse and an INI-style reader. Today a group that takes no part reads as `""`, so string.Template can't tell its empty `invalid` group from no match, and urlsplit can't tell `http://h/?` (an empty query) from `http://h/` (none). An anchored scan had to `find` from the position and test `m.start =? idx`, which is quadratic, and a first draft of a tokenizer that left the test out silently skipped a bad character.
+
+#### Q1 (c). `m.group("name")`
+
+Reads a named group (`(?<name>…)`), typed as in Q3; named groups also count in `m.groups` by position. A literal pattern without that name is a compile error; a run-time pattern gives `Missing`.
+
+- **Rec:** `m.group("name")`. **Tested cold:** `m.group("year")` read correctly by all three (4, 3, 5), `m.named["year"]` (3, 3, 5) and `m["year"]` (3, 3, 5) too. Against `m["year"]`: it invites `m[0]`, the whole match in Python but the first group in Dewy's `groups`. Dropped: `m.year` (clashes with `start`, `end`, `text`) and `m.groups["year"]` (two readers took `groups` as positional only).
+
+#### Q2 (c). `s.match_at(re pos)`
+
+A match that starts exactly at `pos` (default 0, so `s.match_at(re)` is Python's `re.match`), or `Missing`. `pos` counts as `find`'s start does (characters under D73 Q1).
+
+- **Rec:** `match_at`. **Tested cold:** read as anchored by all three (3, 2, 4); `s.find(re pos anchored=true)` equally (3, 2, 4), the alternative. Dropped: `find_at` (all three read it as a search from `pos`) and `match(re pos)` (`match` is a keyword). Considered: `\G` in the pattern (PCRE, Java, .NET), which RE2-family engines lack and which stops a pattern being reused for search.
+
+#### Q3 (a). A group that took no part is `none`, only where it can miss
+
+For a literal pattern, `m.groups` is a tuple typed by the pattern: a group inside `?`, `*`, `{0,…}`, an optional group or one branch of an alternation is `string?`, none when it took no part; every other group is `string`, so the common path needs no handling. A run-time `Regex` gives `array<string?>`. Replaces today's `""` (documented in LANGUAGE.md); `replace(re "$2")` still substitutes `""`.
+
+- **Rec:** yes. This is Swift's typed regex captures. The sweep proposed `string?` for every group, as Python, Rust and TypeScript type them; on the 14 programs that adds 12 `?? ""` lines for groups that can't miss.
+- **Taken without asking:** the compiler narrows by participation: groups that always take part together narrow together (after `key isnt? none`, `value` is `string`), and when every branch of a non-optional alternation has a group, exactly one branch's groups take part. The typed tuple also carries the group count, which cost the sweep 8 errors when a `Match` passed through a helper or callback.
+
+Dogfooded: 14 programs (a JSON number scanner, string.Template, a log scanner, urlsplit, semver, PNG chunks, a DNS query, quoted-printable, CIDR parsing, an INI reader, a tokenizer, a run-time grep, MessagePack, durations), 70 of 70 marks at 5 after one iteration that added the two narrowing facts (an INI value and a tokenizer's last branch needed `?? ""` before it). Every program's today form compiles and runs. Design, cold read and programs: [proposals/library-surface/domainsweep11-r1.md](proposals/library-surface/domainsweep11-r1.md).
 
 ---
 

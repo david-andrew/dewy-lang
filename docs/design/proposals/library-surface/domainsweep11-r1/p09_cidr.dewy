@@ -1,0 +1,53 @@
+doc"""IPv4 networks: `a.b.c.d` with an optional `/prefix` or `/netmask`.
+A netmask's prefix length comes from the bit length of its host part."""
+
+const CIDR = regex(r"^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?:/(\S+))?$")
+
+Net:type = [address:int prefix:int]
+BadNet:type = type of error & [message:string]
+
+prefix_of_mask = (mask:int):>int | BadNet => {
+    let host = mask xor 0xffffffff                     # the host bits, ones at the bottom
+    let width = host.bit_length                                         #P2
+    #T let width = _bit_length(host)
+    if host not=? (1 << width) - 1 { return BadNet["{mask} is not a contiguous netmask"] }
+    32 - width
+}
+
+# today: a hand-written bit length   #P2
+#T _bit_length = (n:int):>int => {
+#T     let w = 0
+#T     let v = n
+#T     loop v >? 0 { v = v >> 1; w += 1 }
+#T     w
+#T }
+
+parse = (text:string):>Net | BadNet | ValidationError => {
+    let m = text.find(CIDR) ?? return BadNet["Expected 4 octets in {text.quoted}"]            #P6
+    #T let m = text.find(CIDR) ?? return BadNet["Expected 4 octets in '{text}'"]
+    let address = 0
+    loop octet in m.groups[0..4) {                     # the four octets always take part
+    #A each octet is string?: `loop o in m.groups[0..4) { let octet = o ?? "" ...`
+        let v = int(octet) or_throw
+        if v >? 255 { return BadNet["Octet {v} (> 255) not permitted in {text.quoted}"] }       #P6
+        #T if v >? 255 { return BadNet["Octet {v} (> 255) not permitted in '{text}'"] }
+        address = (address << 8) | v
+    }
+    let suffix = m.groups[4]                           # string?: the part after `/`
+    if suffix is? none { return Net[address=address prefix=32] }                               #P8
+    #T if suffix =? "" { return Net[address=address prefix=32] }
+    let prefix = if "." in? suffix { prefix_of_mask((parse(suffix) or_throw).address) or_throw } else { int(suffix) or_throw }
+    if prefix >? 32 { return BadNet["{suffix.quoted} is not a valid netmask"] }               #P6
+    #T if prefix >? 32 { return BadNet["'{suffix}' is not a valid netmask"] }
+    Net[address=address prefix=prefix]
+}
+
+main = ():>void => {
+    loop t in ["10.1.2.3" "10.1.2.0/24" "192.168.0.0/255.255.240.0" "1.2.3.4/255.0.255.0" "300.1.1.1" "1.2.3/8" "1.2.3.4/"] {
+        match parse(t) {
+            n:Net => printl"{t}: {n.address >> 24}.{(n.address >> 16) & 255}.{(n.address >> 8) & 255}.{n.address & 255}/{n.prefix}"
+            e:BadNet => printl"{t}: {e.message}"
+            _ => printl"{t}: unreadable"
+        }
+    }
+}
