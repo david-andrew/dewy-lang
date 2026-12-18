@@ -23,6 +23,7 @@ let cyc_sites:array<int64>=[]
 let cyc_own_handles:array<array<int64>>=[]
 let cyc_own_sites:array<array<int64>>=[]
 let cyc_handle_sets:array<array<int64>>=[]
+let cyc_site_reach:array<bool>=[] # per component: whether it may call through a value
 let cyc_called:array<int64>=[]    # the functions a statement calls directly
 let cyc_held:array<int64>=[]      # the values made so far by a module's start
 let cyc_held_seen:dict<int64 bool>=dict<int64 bool>()
@@ -151,10 +152,10 @@ cyc_reads_start=(group:array<int64>):>void=>{
     cr_taken=fill(0 globals.length)
     cr_stmt=0
     cyc_handle_sets=[]
+    cyc_site_reach=[]
     cyc_own_handles=[]
     cyc_own_sites=[]
-    cyc_held=[]
-    cyc_held_seen=dict<int64 bool>()
+    cyc_held_reset()
     cr_decls=dict<int64 bool>()
     loop g in globals {
         if g.decl >? 0 and cr_member[int64(g.mod)] and (g.fn_accessed or g.exposed) {cr_decls[int64(g.decl)]=true}
@@ -177,21 +178,15 @@ cyc_reads=(s:CycleWord @out:array<int64>):>void=>{
 # What statement s runs through function values made by it or before it (`apply(@f)`, a
 # callback record's `r.cb()`): where it calls through a value, every such value that fits
 # the call, with what that calls in turn. One only stored (`button.on_click = @draw`) fits
-# no call until something calls. Asked only where a value's function accesses something not
-# declared yet; then O(reachable functions + values x calls through values).
+# no call until something calls. Asked only where the statement may call through a value
+# (cyc_may_call_value) and a value's function accesses something not declared yet
+# (cyc_held_early); then O(reachable functions + values x calls through values).
 cyc_held_calls=(s:CycleWord):>void=>$unsafe {
     loop h in cyc_handles {cyc_hold(h)}
     loop f in cyc_called {
         loop h in cyc_handle_sets[cr_comp[f]] {cyc_hold(h)}
     }
-    let early=false
-    loop h in cyc_held {
-        loop g in cr_sets[cyc_component(cyc_callable(h))] {
-            if not cyc_done.has(CycleWord(globals.ptr[g].decl)) {early=true; break}
-        }
-        if early {break}
-    }
-    if not early {return}
+    if not cyc_may_call_value() or not cyc_held_early() {return}
     let sites:array<int64>=[]
     let reached=dict<int64 bool>()
     loop e in cyc_sites {
@@ -220,6 +215,15 @@ cyc_held_calls=(s:CycleWord):>void=>$unsafe {
         loop ran.length <? cyc_held.length {ran.push(false)}
     }
 }
+# Whether statement s may reach a call through a value: O(its direct calls and sites),
+# from the per-component flags set when each component closes.
+cyc_may_call_value=():>bool=>{
+    if cyc_sites.length >? 0 {return true}
+    loop f in cyc_called {
+        if cyc_site_reach[cr_comp[f]] {return true}
+    }
+    false
+}
 # The calls through values in function f0 and all it calls.
 cyc_reach_sites=(f0:CycleWord @reached:dict<int64 bool> @sites:array<int64>):>void=>$unsafe {
     let work=[f0]
@@ -236,6 +240,45 @@ cyc_reach_sites=(f0:CycleWord @reached:dict<int64 bool> @sites:array<int64>):>vo
             if e <? 0 {work.push(-e)}
         }
     }
+}
+# Whether a held value's function accesses a global whose declaration has not run. Within
+# a group the held values and the declarations run only grow, so each value keeps a cursor
+# into its access set, past the globals already declared, and leaves the pending list once
+# all are: O(values + the sizes of their access sets) per group, not per statement. Values
+# are walked in order, only up to the first that still accesses an undeclared global.
+let cyc_held_comp:array<int64>=[]   # per held value: its function's component
+let cyc_held_cursor:array<int64>=[] # per held value: the first access not known declared
+let cyc_pending:array<int64>=[]     # the held values that may still access an undeclared global
+cyc_held_reset=():>void=>{
+    cyc_held=[]
+    cyc_held_seen=dict<int64 bool>()
+    cyc_held_comp=[]
+    cyc_held_cursor=[]
+    cyc_pending=[]
+}
+cyc_held_early=():>bool=>{
+    loop cyc_pending.length >? 0 {
+        if cyc_held_undeclared(cyc_pending[cyc_pending.length - 1]) {return true}
+        cyc_pending.pop();
+    }
+    loop cyc_held_comp.length <? cyc_held.length {
+        let i=cyc_held_comp.length
+        cyc_held_comp.push(cyc_component(cyc_callable(cyc_held[i])))
+        cyc_held_cursor.push(0)
+        if cyc_held_undeclared(i) {
+            cyc_pending.push(i)
+            return true
+        }
+    }
+    false
+}
+cyc_held_undeclared=(i:CycleWord):>bool=>$unsafe {
+    let gs=cr_sets.ptr[cyc_held_comp[i]].ptr
+    let n:CycleWord=cr_sets.ptr[cyc_held_comp[i]].length
+    let at=cyc_held_cursor[i]
+    loop at <? n and cyc_done.has(CycleWord(globals.ptr[gs[at]].decl)) {at += 1}
+    cyc_held_cursor[i]=at
+    at <? n
 }
 cyc_hold=(h:CycleWord):>void=>{
     if cyc_held_seen.has(h) or cyc_callable(h) <=? 0 {return}
@@ -458,10 +501,12 @@ cyc_visit=(f:CycleWord):>void=>$unsafe {
     cr_stamp += 1
     let acc:array<int64>=[]
     let handles:array<int64>=[]
+    let reach=false
     let i=comp.length
     loop i >? 0 {
         i -= 1
         let x=cr_index[comp[i]]
+        if cyc_own_sites[x].length >? 0 {reach=true}
         loop n in cyc_own_handles[x] {if not handles.contains(n) {handles.push(n)}}
         loop e in cr_events[x] {
             if e >=? 0 {
@@ -470,11 +515,13 @@ cyc_visit=(f:CycleWord):>void=>$unsafe {
             else if cr_comp[-e] not=? c {
                 loop g in cr_sets[cr_comp[-e]] {cyc_add(g @acc)}
                 loop n in cyc_handle_sets[cr_comp[-e]] {if not handles.contains(n) {handles.push(n)}}
+                if cyc_site_reach[cr_comp[-e]] {reach=true}
             }
         }
     }
     cr_sets.push(acc)
     cyc_handle_sets.push(handles)
+    cyc_site_reach.push(reach)
 }
 cyc_add=(g:CycleWord @acc:array<int64>):>void=>{
     if cr_mark[g] =? cr_stamp {return}
@@ -534,8 +581,7 @@ merge_cycle_group=(group:array<int64>):>void=>$unsafe {
     }
     # (per statement: waited-for statement code, global, use, called function)
     let needs:array<array<int64>>=[]
-    cyc_held=[]
-    cyc_held_seen=dict<int64 bool>()
+    cyc_held_reset()
     cyc_done=dict<int64 bool>()
     loop mi in [0..n) {
         loop si in [0..start[mi + 1] - start[mi]) {
