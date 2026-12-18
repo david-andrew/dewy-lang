@@ -1560,6 +1560,13 @@ wit_index_report=(n:WitWord @s:FactState index:WitWord length:WitWord lo:WitWord
     let selector=WitWord(nodes.ptr[n].b)
     loop selector >? 0 and (nodes.ptr[selector].kind =? 'narrow' or nodes.ptr[selector].kind =? 'conv') {selector=WitWord(nodes.ptr[selector].a)}
     if selector >? 0 and nodes.ptr[selector].kind =? 'ident' and iu_maybe_source(WitWord(nodes.ptr[selector].name) index_update_sources.length) and index_update_sources.has(WitWord(nodes.ptr[selector].name)) {update=true}
+    # (`xs[end]` reads through a held `$index_end`: said as written, and it needs `xs` nonempty)
+    let end_index=selector >? 0 and nodes.ptr[selector].kind =? 'ident' and starts_with(name_of(WitWord(nodes.ptr[selector].name)) "$index_end") and base not=? ""
+    if end_index {
+        hidden=false
+        update=true
+        read="`{base}[end]`"
+    }
     if hidden {read=if base not=? "" {"the loop's read of `{base}`"} else {"the loop's element read"}}
     let shown_index=if index_node >=? 0 {index_node} else {WitWord(nodes.ptr[n].b)}
     let i=wit_side(index shown_index)
@@ -1575,7 +1582,9 @@ wit_index_report=(n:WitWord @s:FactState index:WitWord length:WitWord lo:WitWord
     else if hi =? 0 {relation=upper}
     else if lo not=? 1 and hi not=? 1 {relation=if i.text not=? "" and size_text not=? "" {"0 <=? {i.text} {wit_op(upper_op)} {size_text}"} else {""}}
     else if lo not=? 1 {relation=lower}
+    if end_index {relation="{base}.length >? 0"}
     let access=wit_text(n)
+    if end_index {access="{base}[end]"}
     if access =? "" and base not=? "" and i.text not=? "" {access="{base}[{i.text}]"}
     # (`xs[0] += 1` reads and writes the element: it has no `.get` form)
     if get and base not=? "" and written_update(nodes.ptr[n].pos base) {update=true}
