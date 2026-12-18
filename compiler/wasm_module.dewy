@@ -6,19 +6,15 @@ from p"wasm_emit.dewy" import (RO_BASE WT_I32 data_base max_frame sig_index tabl
 from p"leb128.dewy" import (sleb uleb)
 from p"base64.dewy" import (base64)
 from p"source_types.dewy" import (SrcFile)
+from p"ir.jo" import (ir_positions)
+from p"util.jo" import (files)
+from p"native_debug.dewy" import (sym_name)
+from p"ir_builders.dewy" import (ir_line)
+from p"wasm_output.dewy" import (wm_read_js)
 
 # Complete wasm module, export adapters, source map and HTML assembly.
 WWord:type=int64<overflow='wrap'>
 WasmABI:type=[imported:bool=false name:string="" params:array<int64>=[] ret:int64=-1 signed:array<bool>=[] ret_norm:int64=0]
-WasmModuleHost:type=[
-    files:ptr<array<SrcFile>>
-    positions:ptr<array<int64>>
-    ir_line:<(id:int64):>int64>
-    sym_name:<(name:string):>string>
-    read_js:<(part:string):>string>
-]
-let wm_host:ptr<WasmModuleHost>=$unsafe (uint64(0) as ptr<WasmModuleHost>)
-wm_bind=(host:ptr<WasmModuleHost>):>WWord=>{wm_host=host;0}
 let wm_abi:array<WasmABI>=[]
 let wm_error:WWord=0
 let wm_error_lf:WWord=-1
@@ -116,7 +112,7 @@ wasm_image=(inits:array<int64> main_lf:WWord main_code:bool main_exit_lf:WWord r
             return []
         }
         body_sites.push(w_sites)
-        body_names.push(wm_host[0].sym_name(wfuncs[lf].name))
+        body_names.push(sym_name(wfuncs[lf].name))
     }
     # Reserve the largest frame plus the ordinary nesting budget. The frame
     # maximum is collected during emission, without another IR traversal.
@@ -281,9 +277,9 @@ wasm_image=(inits:array<int64> main_lf:WWord main_code:bool main_exit_lf:WWord r
     out
 }
 w_line_section=(@out:array<uint8> code_at:WWord body_at:array<int64> body_sites:array<array<int64>> body_names:array<string>):>void=>$unsafe {
-    let nf=WWord(wm_host[0].files[0].length)
-    let files=wm_host[0].files[0].ptr
-    let positions=wm_host[0].positions[0].ptr
+    let nf=WWord(files.length)
+    let files=files.ptr
+    let positions=ir_positions.ptr
     let starts=body_at.ptr
     let labels=body_names.ptr
     let body_sites=body_sites
@@ -314,7 +310,7 @@ w_line_section=(@out:array<uint8> code_at:WWord body_at:array<int64> body_sites:
                 }
                 ents.push(code_at + starts[k] + sites[j])
                 ents.push(fidx[f])
-                ents.push(wm_host[0].ir_line(sites[j + 1]))
+                ents.push(ir_line(sites[j + 1]))
                 ents.push(ni)
             }
             j += 2
@@ -357,7 +353,7 @@ html_image=(wasm:array<uint8> title:string icon:array<uint8> program_js:string):
     loop part in ["runtime.js"  "gfx.js"  "audio.js"  "boot.js"] {
         # (the program's own JavaScript, from the build block's js: before it starts)
         if part =? "boot.js" and WWord((program_js as array<uint8>).length) >? 0 {js="{js}{program_js}\n"}
-        let src=wm_host[0].read_js(part)
+        let src=wm_read_js(part)
         if WWord((src as array<uint8>).length) =? 0 and part not=? "audio.js" {
             html_missing=part
             return ""

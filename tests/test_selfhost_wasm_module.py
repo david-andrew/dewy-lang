@@ -3,6 +3,7 @@ import subprocess
 
 import pytest
 
+from tests.leaf_driver import redirected
 from tests.support import ROOT, compiler  # noqa: F401
 from tests import leaf_oracle
 from tests.waiting import patience
@@ -11,17 +12,15 @@ pytestmark = pytest.mark.nightly
 
 DRIVER = r'''
 files: SrcFile[] = [SrcFile(path="/root/é/main.dewy"), SrcFile(path="lib/other.dewy")]
-positions: int[] = [0, 1, (1 << 40) | 8, (9 << 40) | 1]
+ir_positions: int[] = [0, 1, (1 << 40) | 8, (9 << 40) | 1]
 reads: str[]
 missing = ""
-line = (id: int) -> int: id * 3
-name = (s: str) -> str: s
-read_js = (part: str) -> str:
+ir_line = (id: int) -> int: id * 3
+sym_name = (s: str) -> str: s
+wm_read_js = (part: str) -> str:
     reads.push(part)
     if part == missing or part == "audio.js": return ""
     "// {part} é"
-host = WasmModuleHost(&files, &positions, line, name, read_js)
-binding = wm_bind(&host)
 
 reset = (main_code: bool, signed: bool):
     type_sigs = []
@@ -89,13 +88,13 @@ main = ():
 def test_wasm_module_twins(compiler, tmp_path, release):  # noqa: F811
     outputs = []
     stems = ('ir_types', 'ir_operands', 'wasm_emit', 'leb128', 'base64', 'source_types', 'wasm_module')
+    # (the module's shared state and services are the driver's doubles)
+    leaf = redirected('wasm_module', 'ir.jo', 'util.jo', 'native_debug.dewy', 'ir_builders.dewy', 'wasm_output.dewy')
     for extension in leaf_oracle.extensions():
         directory = tmp_path / extension
         directory.mkdir()
         for stem in stems:
-            text = (ROOT / f'compiler/{stem}.{extension}').read_text()
-            if extension == 'jo':
-                text = text.replace(".dewy'", ".jo'")
+            text = leaf[stem]['dewy'] if stem in leaf else (ROOT / f'compiler/{stem}.{extension}').read_text()
             (directory / f'{stem}.{extension}').write_text(text)
         source, binary = directory / 'driver.jo', directory / 'driver'
         source.write_text(''.join(f"use '{s}.{extension}'\n" for s in stems) + DRIVER)

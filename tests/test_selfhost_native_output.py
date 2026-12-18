@@ -6,7 +6,7 @@ import pytest
 
 from tests.selfhost_narrow import compare_narrow
 from tests.support import compiler  # noqa: F401
-from tests.test_selfhost_dwarf_format import SETUP
+from tests.test_selfhost_dwarf_format import DOUBLED, SETUP
 
 pytestmark = pytest.mark.nightly
 
@@ -54,7 +54,7 @@ def test_native_output_twins(compiler, tmp_path, release):  # noqa: F811
         (run / 'through.pdb').symlink_to('target.pdb')
         return run
 
-    output = compare_narrow(compiler, tmp_path, release, STEMS, DRIVER, run_in=fresh)
+    output = compare_narrow(compiler, tmp_path, release, STEMS, DRIVER, run_in=fresh, driver_doubles=DOUBLED)
     assert output.split() == [b'true', b'true', b'true', b'false', b'false',
                               b'true', b'true', b'true', b'false',
                               b'true', b'true', b'false', b'false']

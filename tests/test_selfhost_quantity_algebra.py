@@ -1,7 +1,8 @@
 """Dimension algebra, offset-unit identity, display ladders and reentrant diagnostics."""
 import subprocess
 import pytest
-from tests.support import ROOT, compiler  # noqa: F401
+from tests.leaf_driver import redirected
+from tests.support import compiler  # noqa: F401
 from tests import leaf_oracle
 from tests.waiting import patience
 
@@ -21,7 +22,7 @@ quantity_named_powers: int[][] = [[-1, 0, 0, 0], [-2, 1, 1, 0], [-2, -1, 1, 0], 
 
 events: str[]
 grew = false
-report = (pos: int, text: str):
+fatal = (pos: int, text: str):
     events.push("{pos}:{text}")
     if grew: return
     grew = true
@@ -32,8 +33,6 @@ report = (pos: int, text: str):
         quantity_tags.push(QuantityTag(i, 0, false))
     qa_quantity_scale(12, -18, 2)
     qa_quantity_si_ladder("reentrant")
-input = QuantityAlgebraInput(&quantity_dimensions, &quantity_dimension_names, &quantity_scales, &quantity_units, &quantity_tags, &quantity_si_prefixes, &quantity_base_order, &quantity_base_symbols, &quantity_named_symbols, &quantity_named_powers, report)
-binding = quantity_algebra_bind(&input)
 
 show_ladder = (dim: int):
     ladder = qa_quantity_ladder(dim)
@@ -100,7 +99,6 @@ main = ():
     assert(old_dims.len() == 1 and old_units.len() == 1 and old_tags.len() == 1 and old_scales.len() == 0)
     assert(old_dims[0] == [0, 0, 0, 0, 0, 0, 0, 0])
     print(events)
-    quantity_algebra_bind(&input)
     assert(qa_base_dimension(0) == bases[0])
     print("ok")
 
@@ -109,17 +107,15 @@ main = ():
 @pytest.mark.parametrize('release', [False, True], ids=['default', 'release'])
 def test_quantity_algebra_twins(compiler, tmp_path, release):  # noqa: F811
     outputs = []
-    stems = ('quantity_algebra',)
+    # (the leaf's state and diagnostic service are the driver's doubles)
+    leaf = redirected('quantity_algebra', 'units.dewy', 'diagnostic_exit.dewy')
     for extension in leaf_oracle.extensions():
         directory = tmp_path / extension
         directory.mkdir()
-        for stem in stems:
-            text = (ROOT / f'compiler/{stem}.{extension}').read_text()
-            if extension == 'jo':
-                text = text.replace(".dewy'", ".jo'")
-            (directory / f'{stem}.{extension}').write_text(text)
+        for stem, text in leaf.items():
+            (directory / f'{stem}.dewy').write_text(text['dewy'])
         source, binary = directory / 'driver.jo', directory / 'driver'
-        source.write_text(''.join(f"use '{s}.{extension}'\n" for s in stems) + DRIVER)
+        source.write_text(''.join(f"use '{stem}.dewy'\n" for stem in leaf) + DRIVER)
         built = subprocess.run([compiler, 'build', source, '-o', binary,
                                 *(['--release'] if release else [])],
                                capture_output=True, text=True, timeout=patience(90))

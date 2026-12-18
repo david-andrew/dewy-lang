@@ -3,15 +3,17 @@ import re
 import subprocess
 
 from tests import leaf_oracle
+from tests.leaf_driver import to_driver
 from tests.selfhost_effect_double import CHECKS_HOMES, LEAF_HOMES, moved_state_doubles, moved_state_reals
 from tests.support import ROOT, patience
 
 
 def compare_narrow(compiler, tmp_path, release, stems, driver, doubles=None, run_in=None, observe=None,
-                   invocations=(((), 0),), services=(), *, snapshot=True):
+                   invocations=(((), 0),), services=(), driver_doubles=(), *, snapshot=True):
     """Run each (arguments, status) invocation in run_in()'s working directory.
     Doubles replace named modules. Imports of services are redirected to
-    services.jo. The record includes stdout, stderr and observe(directory).
+    services.jo, and imports of driver_doubles (module files outside stems) to the
+    driver, which defines their doubles. The record includes stdout, stderr and observe(directory).
     Return one invocation's stdout or the list of outputs for multiple runs."""
     # (a moved checking leaf stands with the module it left, when that module is a service or a double)
     homes = {**CHECKS_HOMES, **LEAF_HOMES}
@@ -19,6 +21,7 @@ def compare_narrow(compiler, tmp_path, release, stems, driver, doubles=None, run
     doubled = {stem: home for stem, home in homes.items() if home in (doubles or {})}
 
     def redirect(text):
+        text = to_driver(text, [m for m in driver_doubles if m.rsplit('.', 1)[0] not in stems])
         text = moved_state_doubles(text, doubles or {})
         for stem, home in doubled.items():
             for extension in ('dewy', 'jo'):
@@ -41,6 +44,7 @@ def compare_narrow(compiler, tmp_path, release, stems, driver, doubles=None, run
         source = (ROOT / f'compiler/{stem}.dewy').read_text()
         for name in re.findall(r'(?m)^\s*from p"(\w+)\.dewy"', source):
             if (name not in stems and name not in services and name not in doubled
+                    and f'{name}.dewy' not in driver_doubles
                     and f'{name}.dewy' not in (doubles or {}) and f'{name}.jo' not in (doubles or {})):
                 stems.append(name)
     directory = tmp_path / 'dewy'

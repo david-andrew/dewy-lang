@@ -3,20 +3,20 @@ import subprocess
 
 import pytest
 
-from tests.support import ROOT, compiler  # noqa: F401
-from tests.test_selfhost_dwarf_format import SETUP
+from tests.support import compiler  # noqa: F401
+from tests.test_selfhost_dwarf_format import SETUP, leaves
 from tests import leaf_oracle
 from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
-DRIVER = SETUP.replace('dbg_raw: int[]\n', '').replace('dbg_cfi: int[]\n', '') + r"""
+DRIVER = SETUP.replace('dbg_raw: int[]\n', '').replace('dbg_cfi: int[]\n', '').replace('line_rows: int[]\n', '') + r"""
 aggregate = (t: int) -> bool: t == 12
 main = ():
     reset()
     f = IrFn(nparams=1, vtypes=fill(i8(0), 4), kval=fill(0, 4), code=fill(Ins(.nop), 4), dbg_locals=[1, 2, 3])
-    layout = ir_operand_layouts()
-    backend_analyze(f, layout, false, false, false)
+    operand_layout = ir_operand_layouts()
+    backend_analyze(f, operand_layout, false, false, false)
     slot_off = [-64, -48]
     vspill = [-32, -24, -16, -8]
     dbg_pos = [4, 8, 12, 16, 20]
@@ -66,13 +66,12 @@ main = ():
 def test_native_debug_twins(compiler, tmp_path, release):  # noqa: F811
     outputs = []
     stems = ('checker_types', 'checker_state', 'source_types', 'elf_format', 'leb128', 'module_paths', 'json_doc', 'dwarf_format', 'ir_types', 'ir_operands', 'backend_analysis', 'x64_allocate', 'x64_encode', 'x64_emit', 'debug_scopes', 'native_debug')
+    sources = leaves(stems)
     for extension in leaf_oracle.extensions():
         directory = tmp_path / extension
         directory.mkdir()
         for stem in stems:
-            text = (ROOT / f'compiler/{stem}.{extension}').read_text()
-            if extension == 'jo':
-                text = text.replace(".dewy'", ".jo'")
+            text = sources[stem]
             (directory / f'{stem}.{extension}').write_text(text)
         source, binary = directory / 'driver.jo', directory / 'driver'
         source.write_text(''.join(f"use '{s}.{extension}'\n" for s in stems) + DRIVER)

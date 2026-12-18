@@ -53,8 +53,14 @@ def redirected(stem, *modules, to='driver.jo'):
     text = module_text(ROOT / f'compiler/{stem}.dewy')
     for module in modules:
         assert f'p"{module}"' in text, (stem, module)
+    return {stem: {'dewy': to_driver(text, modules, to)}}
+
+
+def to_driver(text, modules, to='driver.jo'):
+    """The text with its imports from `modules` naming `to` instead."""
+    for module in modules:
         text = text.replace(f'p"{module}"', f'p"{to}"')
-    return {stem: {'dewy': text}}
+    return text
 
 
 def build_leaf_driver(compiler, release, driver, extra_stems=(), doubles=None, jo_doubles=None, *, services):

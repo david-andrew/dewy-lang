@@ -6,49 +6,23 @@ from p"source_types.dewy" import (SrcFile)
 from p"elf_format.dewy" import (elf_append_bytes elf_syms put16 put32 put64)
 from p"leb128.dewy" import (sleb uleb)
 from p"module_paths.dewy" import (is_abs_path)
+from p"check.jo" import (global_ids globals locals target_arm64)
+from p"dwarf_output.dewy" import (dw_user_module)
+from p"ir.jo" import (ir_lines ir_positions)
+from p"ir_builders.dewy" import (ir_line)
+from p"lower.jo" import (global_off)
+from p"lower_storage.dewy" import (field_store_type store_type)
+from p"native_debug.dewy" import (dbg_cfi dbg_raw)
+from p"type_ops.dewy" import (layout type_str)
+from p"types.jo" import (T_BOOL T_F32 T_I32 T_INT T_MATH_INT T_U8 T_VOID fields structs type_args types variants)
+from p"util.jo" import (files names)
+from p"x64_emit.dewy" import (line_rows)
 
 # Complete DWARF construction. Checker/source arena headers are borrowed;
 # layout and storage services may grow them, so no element view crosses a call.
 # Output follows existing demanded type/line walks, with indexed memo state.
 DWord:type=int64<overflow='wrap'>
 DUWord:type=uint64<overflow='wrap'>
-DwarfHost:type=[
-    type_str:<(t:int64 dewy:bool):>string>
-    layout:<(t:int64):>void>
-    store_type:<(l:int64):>int64>
-    field_store_type:<(f:int64):>int64>
-    ir_line:<(id:int64):>int64>
-    user_module:<(m:int64):>bool>
-]
-DwarfInput:type=[
-    types:ptr<array<TypeInfo>>
-    type_args:ptr<array<int32>>
-    structs:ptr<array<StructInfo>>
-    fields:ptr<array<Field>>
-    variants:ptr<array<Variant>>
-    locals:ptr<array<Local>>
-    globals:ptr<array<Global>>
-    names:ptr<array<string>>
-    files:ptr<array<SrcFile>>
-    global_ids:ptr<array<int64>>
-    ir_positions:ptr<array<int64>>
-    ir_lines:ptr<array<int64>>=$unsafe (uint64(0) as ptr<array<int64>>)
-    dbg_raw:ptr<array<int64>>
-    dbg_cfi:ptr<array<int64>>
-    line_rows:ptr<array<int64>>
-    T_VOID:ptr<int64>
-    T_BOOL:ptr<int64>
-    T_INT:ptr<int64>
-    T_MATH_INT:ptr<int64>
-    T_U8:ptr<int64>
-    T_F32:ptr<int64>
-    T_I32:ptr<int64>
-    global_off:ptr<dict<int64 int64>>
-    arm:ptr<bool>
-    host:ptr<DwarfHost>
-]
-let dw_inputs:ptr<DwarfInput>=$unsafe (uint64(0) as ptr<DwarfInput>)
-dwarf_bind=(input:ptr<DwarfInput>):>DWord=>{dw_inputs=input; 0}
 const LF_PARAM=1
 const LF_MUTPARAM=2
 const LF_ASSIGNED=16
@@ -113,7 +87,7 @@ let dw_data_addr:DWord=0 # where the globals' data starts (set before dwarf_sect
 # integer, `int64` the word): lib/debug's printers read them.
 let dw_dewy=false
 dw_name=(t:DWord):>string=>$unsafe {
-    dw_inputs[0].host[0].type_str(t  dw_dewy)
+    type_str(t  dw_dewy)
 }
 dw_abs=(dir:string p:string):>string=>{
     if is_abs_path(p) {return p.replace("/./" "/")}
@@ -383,7 +357,7 @@ dw_line_encode_slow=(rows:ptr<int64> rows_count:DWord positions:ptr<int64> sourc
                 k += 2
                 continue
             }
-            l=dw_inputs[0].host[0].ir_line(pos_id)
+            l=ir_line(pos_id)
             last_pos_id=pos_id
             if f =? file and l =? line and k >? 0 and not body {
                 k += 2
@@ -455,17 +429,17 @@ dw_line_encode_slow=(rows:ptr<int64> rows_count:DWord positions:ptr<int64> sourc
 const DW_BODY_ROW=1 << 48
 const DBG_CLOSURE=1 << 48 # (debug_scopes.dewy: a closure, in dbg_cfi)
 dw_body_rows=():>array<int64>=>$unsafe {
-    let cfi=dw_inputs[0].dbg_cfi[0].ptr
+    let cfi=dbg_cfi.ptr
     let functions:array<[int64 int64 int64 bool]>=[] # start, end, where the body starts, a closure
     let k:DWord=0
-    loop k <? DWord(dw_inputs[0].dbg_cfi[0].length) {
+    loop k <? DWord(dbg_cfi.length) {
         functions.push([cfi[k] (cfi[k] + cfi[k + 1]) (cfi[k] + (cfi[k + 2] & ~DBG_CLOSURE)) (cfi[k + 2] & DBG_CLOSURE not=? 0)])
         k += 4 + 2 * cfi[k + 3]
         k += 1 + cfi[k]
     }
     functions.sort()
-    let rows=dw_inputs[0].line_rows[0].ptr
-    let n=DWord(dw_inputs[0].line_rows[0].length)
+    let rows=line_rows.ptr
+    let n=DWord(line_rows.length)
     let out:array<int64>=[]
     out.reserve(n + 2 * functions.length)
     let at:DWord=0
@@ -479,7 +453,7 @@ dw_body_rows=():>array<int64>=>$unsafe {
         let line:DWord=-1
         let second:DWord=-1
         loop last <? n and rows[last] <? f[1] {
-            let l=dw_inputs[0].host[0].ir_line(rows[last + 1])
+            let l=ir_line(rows[last + 1])
             if line >=? 0 and l not=? line and l not=? 0 and second <? 0 {second=last}
             if line <? 0 {line=l}
             last += 2
@@ -518,11 +492,11 @@ dw_body_rows=():>array<int64>=>$unsafe {
     out
 }
 dw_line_section=(text_addr:DWord text_len:DWord dir:string):>array<uint8>=>$unsafe {
-    let rows_count=DWord(dw_inputs[0].line_rows[0].length)
-    let rows=dw_inputs[0].line_rows[0].ptr
-    let positions=dw_inputs[0].ir_positions[0].ptr
-    let sources_count=DWord(dw_inputs[0].files[0].length)
-    let sources=dw_inputs[0].files[0].ptr
+    let rows_count=DWord(line_rows.length)
+    let rows=line_rows.ptr
+    let positions=ir_positions.ptr
+    let sources_count=DWord(files.length)
+    let sources=files.ptr
     # Files are numbered from one, preserving their first-use order.
     let fidx:array<int64>=fill(DWord(0)  sources_count)
     # This private index has its final size before either line-table walk.
@@ -563,18 +537,14 @@ dw_line_section=(text_addr:DWord text_len:DWord dir:string):>array<uint8>=>$unsa
     let tp=(pp + pu) as ptr<int64>
     tp[0]=text_addr; pu += 8
     let addr:DWord=0
-    let has_ir_lines=dw_inputs[0].ir_lines not=? (uint64(0) as ptr<array<int64>>)
-    if DWord(dw_inputs[0].dbg_cfi[0].length) >? 0 {
+    if DWord(dbg_cfi.length) >? 0 {
         let body_rows=dw_body_rows()
         pu=dw_line_encode_slow(body_rows.ptr DWord(body_rows.length) positions sources_count file_index @line_sec pu pcap @addr @pcap)
-    }
-    else if has_ir_lines {
-        dw_inputs[0].host[0].ir_line(0);
-        let ir_lines_p=dw_inputs[0].ir_lines[0].ptr
-        let ir_lines_n:DWord=DWord(dw_inputs[0].ir_lines[0].length)
-        pu=dw_line_encode_fast(rows rows_count positions sources_count file_index ir_lines_p ir_lines_n @line_sec pu pcap @addr @pcap)
     } else {
-        pu=dw_line_encode_slow(rows rows_count positions sources_count file_index @line_sec pu pcap @addr @pcap)
+        ir_line(0);
+        let ir_lines_p=ir_lines.ptr
+        let ir_lines_n:DWord=DWord(ir_lines.length)
+        pu=dw_line_encode_fast(rows rows_count positions sources_count file_index ir_lines_p ir_lines_n @line_sec pu pcap @addr @pcap)
     }
     pp=line_sec.ptr
     if pu + 20 >? pcap {
@@ -602,13 +572,13 @@ dw_line_section=(text_addr:DWord text_len:DWord dir:string):>array<uint8>=>$unsa
 }
 # the type of the variable of dbg_raw's entry e, as a debugger reads it where the entry says
 dw_var_type=(e:DWord):>DWord=>$unsafe {
-    let l=dw_inputs[0].dbg_raw[0].ptr[e]
-    if dw_inputs[0].dbg_raw[0].ptr[e + 1] & (DL_CELL | DL_DEREF) not=? 0 {return dw_inputs[0].locals[0].ptr[l].type}
-    dw_inputs[0].host[0].store_type(l)
+    let l=dbg_raw.ptr[e]
+    if dbg_raw.ptr[e + 1] & (DL_CELL | DL_DEREF) not=? 0 {return locals.ptr[l].type}
+    store_type(l)
 }
 # in the location list: from lo to hi, where entry e says and at bytes past it
 dw_loc_entry=(@loc:array<uint8> lo:DWord hi:DWord e:DWord at:DWord):>void=>$unsafe {
-    let raw=dw_inputs[0].dbg_raw[0].ptr
+    let raw=dbg_raw.ptr
     dw_w64(@loc  lo)
     dw_w64(@loc  hi)
     let start=DWord(loc.length)
@@ -625,7 +595,7 @@ dw_loc_entry=(@loc:array<uint8> lo:DWord hi:DWord e:DWord at:DWord):>void=>$unsa
 # a variable's DIE: named name, of type t, where entry e says (at bytes past it), and before that
 # where entry before says (-1: nowhere)
 dw_var_die=(@loc:array<uint8> name:string t:DWord e:DWord param:bool at:DWord before:DWord=-1):>void=>$unsafe {
-    let raw=dw_inputs[0].dbg_raw[0].ptr
+    let raw=dbg_raw.ptr
     let lo=raw[e + 4]
     let hi=raw[e + 5]
     let c:DWord=16
@@ -647,32 +617,32 @@ dw_var_die=(@loc:array<uint8> name:string t:DWord e:DWord param:bool at:DWord be
 # a variable only where it is in scope. A method's receiver shows as its fields, by the names
 # the method's code has for them. O(v log v).
 dw_function_vars=(text_addr:DWord k0:DWord @loc:array<uint8>):>void=>$unsafe {
-    let raw=dw_inputs[0].dbg_raw[0].ptr
+    let raw=dbg_raw.ptr
     let blocks:array<[int64 int64 int64]>=[] # from, -to, entry
-    let names:dict<string bool>=[]
+    let seen:dict<string bool>=[]
     let vars=dbg_vars(k0)
     # (a value parameter's own binding is made by the function's first code: until then, the
     # parameter is where the caller left it)
     let passed:dict<int64 int64>=[]
     loop i in [0..DWord(raw[k0 + 4])) {
         let e=k0 + 5 + 6 * i
-        let local=dw_inputs[0].locals[0].ptr[raw[e]]
+        let local=locals.ptr[raw[e]]
         if DWord(local.flags) & (LF_PARAM | LF_MUTPARAM) =? LF_PARAM {passed[local.name]=e}
     }
     loop v in vars {
-        let name=dw_inputs[0].names[0].ptr[DWord(dw_inputs[0].locals[0].ptr[raw[v[0]]].name)]
-        if not name.startswith("$") {names[name]=true}
+        let name=names.ptr[DWord(locals.ptr[raw[v[0]]].name)]
+        if not name.startswith("$") {seen[name]=true}
     }
     loop v in vars {
         let e=v[0]
-        let name=dw_inputs[0].names[0].ptr[DWord(dw_inputs[0].locals[0].ptr[raw[e]].name)]
+        let name=names.ptr[DWord(locals.ptr[raw[e]].name)]
         if name.startswith("$self") {
-            dw_receiver_fields(@loc e names)
+            dw_receiver_fields(@loc e seen)
             continue
         }
         if name.startswith("$") or name.startswith("__") {continue}
         if v[1] {
-            let first=passed.get(dw_inputs[0].locals[0].ptr[raw[e]].name) ?? e
+            let first=passed.get(locals.ptr[raw[e]].name) ?? e
             dw_var_die(@loc name dw_var_type(e) e true 0 (if first =? e {-1} else {first}))
             continue
         }
@@ -699,26 +669,26 @@ dw_function_vars=(text_addr:DWord k0:DWord @loc:array<uint8>):>void=>$unsafe {
             first=lo
         }
         let e=b[2]
-        dw_var_die(@loc dw_inputs[0].names[0].ptr[DWord(dw_inputs[0].locals[0].ptr[raw[e]].name)] dw_var_type(e) e false 0)
+        dw_var_die(@loc names.ptr[DWord(locals.ptr[raw[e]].name)] dw_var_type(e) e false 0)
     }
     loop _ in ends {dw_sb.push(0)}
 }
-dw_receiver_fields=(@loc:array<uint8> e:DWord names:dict<string bool>):>void=>$unsafe {
-    let kind=dw_inputs[0].dbg_raw[0].ptr[e + 1] & 31
+dw_receiver_fields=(@loc:array<uint8> e:DWord seen:dict<string bool>):>void=>$unsafe {
+    let kind=dbg_raw.ptr[e + 1] & 31
     if kind not=? DL_MEM and kind not=? DL_MEMAT and kind not=? DL_ENV {return}
-    let t=dw_prune(dw_inputs[0].locals[0].ptr[dw_inputs[0].dbg_raw[0].ptr[e]].type)
-    if dw_inputs[0].types[0].ptr[t].kind not=? 'struct_' {return}
+    let t=dw_prune(locals.ptr[dbg_raw.ptr[e]].type)
+    if types.ptr[t].kind not=? 'struct_' {return}
     dw_tsize(t);
-    let s=dw_inputs[0].structs[0].ptr[DWord(dw_inputs[0].types[0].ptr[t].st)]
+    let s=structs.ptr[DWord(types.ptr[t].st)]
     loop i in [0..DWord(s.nfields)) {
         let f=DWord(s.fields) + i
-        let name=dw_inputs[0].names[0].ptr[DWord(dw_inputs[0].fields[0].ptr[f].name)]
-        if name in? names or name.startswith("$") or name.startswith("__") {continue}
-        dw_var_die(@loc name dw_inputs[0].host[0].field_store_type(f) e false DWord(dw_inputs[0].fields[0].ptr[f].offset))
+        let name=names.ptr[DWord(fields.ptr[f].name)]
+        if name in? seen or name.startswith("$") or name.startswith("__") {continue}
+        dw_var_die(@loc name field_store_type(f) e false DWord(fields.ptr[f].offset))
     }
 }
 dwarf_image=(text_addr:DWord text_len:DWord main_path:string version:string dir:string):>array<[string array<uint8>]>=>$unsafe {
-    if DWord(dw_inputs[0].line_rows[0].length) =? 0 {return []}
+    if DWord(line_rows.length) =? 0 {return []}
     dw_dewy=main_path.endswith(".dewy")
     let line_sec=dw_line_section(text_addr  text_len  dir)
     let ab=dw_abbrevs()
@@ -738,12 +708,12 @@ dwarf_image=(text_addr:DWord text_len:DWord main_path:string version:string dir:
     dw_fix=[]
     dw_memo=[]
     dw_todo=[]
-    dw_off=fill(-1  DWord(dw_inputs[0].types[0].length))
+    dw_off=fill(-1  DWord(types.length))
     dw_base=11 + DWord(cu.length)
     # the variables' types first (and the types they are made of), then the functions
     let k:DWord=0
-    loop k <? DWord(dw_inputs[0].dbg_raw[0].length) {
-        let nv=dw_inputs[0].dbg_raw[0].ptr[k + 4]
+    loop k <? DWord(dbg_raw.length) {
+        let nv=dbg_raw.ptr[k + 4]
         k += 5
         loop _ in [0..nv) {
             dw_type_die(dw_var_type(k))
@@ -752,39 +722,39 @@ dwarf_image=(text_addr:DWord text_len:DWord main_path:string version:string dir:
     }
     # (the program's own globals, top-level variables included: their types too)
     let gl:array<int64>=[]
-    loop g in dw_inputs[0].global_ids[0] {
-        if dw_inputs[0].global_off[0].get(g) is? none or dw_inputs[0].globals[0].ptr[g].is_const {continue}
-        let m=DWord(dw_inputs[0].globals[0].ptr[g].mod)
-        if not dw_inputs[0].host[0].user_module(m) {continue}
+    loop g in global_ids {
+        if global_off.get(g) is? none or globals.ptr[g].is_const {continue}
+        let m=DWord(globals.ptr[g].mod)
+        if not dw_user_module(m) {continue}
         gl.push(g)
-        dw_type_die(dw_prune(DWord(dw_inputs[0].globals[0].ptr[g].type)))
+        dw_type_die(dw_prune(DWord(globals.ptr[g].type)))
     }
     loop DWord(dw_todo.length) >? 0 {dw_type_die(dw_todo.pop())}
     loop fx in dw_fix {dw_put32_at(@dw_tb  fx[1]  dw_offset(fx[2]))}
     let loc:array<uint8>=[]
     k=0
-    loop k <? DWord(dw_inputs[0].dbg_raw[0].length) {
-        let frame_word=dw_inputs[0].dbg_raw[0].ptr[k + 3]
+    loop k <? DWord(dbg_raw.length) {
+        let frame_word=dbg_raw.ptr[k + 3]
         let cabi=(frame_word & 256) not=? 0
         dw_sb.push(if cabi {12} else {20})
-        cstr(@dw_sb  elf_syms[dw_inputs[0].dbg_raw[0].ptr[k]][0])
-        dw_w64(@dw_sb  text_addr + dw_inputs[0].dbg_raw[0].ptr[k + 1])
-        dw_w64(@dw_sb  dw_inputs[0].dbg_raw[0].ptr[k + 2])
+        cstr(@dw_sb  elf_syms[dbg_raw.ptr[k]][0])
+        dw_w64(@dw_sb  text_addr + dbg_raw.ptr[k + 1])
+        dw_w64(@dw_sb  dbg_raw.ptr[k + 2])
         dw_sb.push(1) # DW_AT_frame_base: exprloc of one byte
         dw_sb.push(uint8((0x50 + (frame_word & 255)) & 0xff)) # DW_OP_reg
         if not cabi {dw_sb.push(3)} # DW_AT_calling_convention: DW_CC_nocall
         let k0=k
-        k += 5 + 6 * dw_inputs[0].dbg_raw[0].ptr[k + 4]
+        k += 5 + 6 * dbg_raw.ptr[k + 4]
         dw_function_vars(text_addr k0 @loc)
         dw_sb.push(0)
     }
     loop g in gl {
         dw_sb.push(19)
-        cstr(@dw_sb  dw_inputs[0].names[0].ptr[DWord(dw_inputs[0].globals[0].ptr[g].name)])
-        dw_w32(@dw_sb  dw_off[dw_prune(DWord(dw_inputs[0].globals[0].ptr[g].type))])
+        cstr(@dw_sb  names.ptr[DWord(globals.ptr[g].name)])
+        dw_w32(@dw_sb  dw_off[dw_prune(DWord(globals.ptr[g].type))])
         dw_sb.push(9) # exprloc: DW_OP_addr and the address
         dw_sb.push(0x03)
-        dw_w64(@dw_sb  dw_data_addr + (dw_inputs[0].global_off[0].get(g) ?? 0))
+        dw_w64(@dw_sb  dw_data_addr + (global_off.get(g) ?? 0))
     }
     let info:array<uint8>=[]
     put32(@info  2 + 4 + 1 + DWord(cu.length) + DWord(dw_tb.length) + DWord(dw_sb.length) + 1)
@@ -797,7 +767,7 @@ dwarf_image=(text_addr:DWord text_len:DWord main_path:string version:string dir:
     info.push(0) # (the unit's children end)
     let out:array<[string array<uint8>]>=[[".debug_abbrev"  ab]  [".debug_info"  info]  [".debug_line"  line_sec]]
     if DWord(loc.length) >? 0 {out.push([".debug_loc"  loc])}
-    if DWord(dw_inputs[0].dbg_cfi[0].length) >? 0 {out.push([".debug_frame"  dw_frames(text_addr)])}
+    if DWord(dbg_cfi.length) >? 0 {out.push([".debug_frame"  dw_frames(text_addr)])}
     out
 }
 
@@ -808,9 +778,9 @@ dwarf_image=(text_addr:DWord text_len:DWord main_path:string version:string dir:
 # [sp, -16]! it is sp + 16 with x29 and x30 below it; after mov x29, sp, x29 + 16 until the
 # epilogue's ldp (then sp, for the ret). The callee-saved registers are at fixed offsets from it.
 dw_frames=(text_addr:DWord):>array<uint8>=>$unsafe {
-    let cfi_count=DWord(dw_inputs[0].dbg_cfi[0].length)
-    let cfi=dw_inputs[0].dbg_cfi[0].ptr
-    let arm=dw_inputs[0].arm[0]
+    let cfi_count=DWord(dbg_cfi.length)
+    let cfi=dbg_cfi.ptr
+    let arm=target_arm64
     let f:array<uint8>=[]
     let cie:array<uint8>=[]
     put32(@cie  -1) # CIE id
@@ -1058,15 +1028,15 @@ dw_type_die=(t0:DWord):>void=>$unsafe {
     if t0 <? 0 {
         if t0 <=? DW_VARIANT {
             let t=(DW_VARIANT - t0) >> 8
-            let si=DWord(dw_inputs[0].types[0].ptr[t].st)
-            let vi=DWord(dw_inputs[0].structs[0].ptr[si].variants) + ((DW_VARIANT - t0) & 255)
-            let poff=DWord(dw_inputs[0].structs[0].ptr[si].payload_off)
+            let si=DWord(types.ptr[t].st)
+            let vi=DWord(structs.ptr[si].variants) + ((DW_VARIANT - t0) & 255)
+            let poff=DWord(structs.ptr[si].payload_off)
             dw_tb.push(5)
-            cstr(@dw_tb  "{dw_name(t)}.{dw_inputs[0].names[0].ptr[DWord(dw_inputs[0].variants[0].ptr[vi].name)]}")
+            cstr(@dw_tb  "{dw_name(t)}.{names.ptr[DWord(variants.ptr[vi].name)]}")
             put32(@dw_tb  dw_tsize(t) - poff)
-            loop i in [0..DWord(dw_inputs[0].variants[0].ptr[vi].nfields)) {
-                let fi=DWord(dw_inputs[0].variants[0].ptr[vi].fields) + i
-                dw_member(dw_inputs[0].names[0].ptr[DWord(dw_inputs[0].fields[0].ptr[fi].name)]  dw_inputs[0].host[0].field_store_type(fi)  DWord(dw_inputs[0].fields[0].ptr[fi].offset) - poff)
+            loop i in [0..DWord(variants.ptr[vi].nfields)) {
+                let fi=DWord(variants.ptr[vi].fields) + i
+                dw_member(names.ptr[DWord(fields.ptr[fi].name)]  field_store_type(fi)  DWord(fields.ptr[fi].offset) - poff)
             }
             dw_tb.push(0)
             return
@@ -1077,7 +1047,7 @@ dw_type_die=(t0:DWord):>void=>$unsafe {
             dw_tb.push(18)
             dw_tb.push(8)
         }
-        else if t0 =? DW_STRHDR {dw_header("str header"  DW_FLEX - dw_inputs[0].T_U8[0])}
+        else if t0 =? DW_STRHDR {dw_header("str header"  DW_FLEX - T_U8)}
         else if t0 =? DW_STRPTR {
             dw_tb.push(3)
             dw_tb.push(8)
@@ -1085,16 +1055,16 @@ dw_type_die=(t0:DWord):>void=>$unsafe {
         }
         else if t0 <=? DW_TAGS {
             let t=DW_TAGS - t0
-            let si=DWord(dw_inputs[0].types[0].ptr[t].st)
+            let si=DWord(types.ptr[t].st)
             dw_tb.push(10)
-            cstr(@dw_tb  "{dw_inputs[0].structs[0].ptr[si].name} tag")
+            cstr(@dw_tb  "{structs.ptr[si].name} tag")
             dw_tb.push(4)
-            loop v in [0..DWord(dw_inputs[0].structs[0].ptr[si].nvariants)) {
-                let vi=DWord(dw_inputs[0].structs[0].ptr[si].variants) + v
+            loop v in [0..DWord(structs.ptr[si].nvariants)) {
+                let vi=DWord(structs.ptr[si].variants) + v
                 dw_tb.push(11)
-                cstr(@dw_tb  dw_inputs[0].names[0].ptr[DWord(dw_inputs[0].variants[0].ptr[vi].name)])
-                if dw_inputs[0].structs[0].ptr[si].simple_enum {sleb(@dw_tb  dw_inputs[0].variants[0].ptr[vi].value)}
-                else {sleb(@dw_tb  DWord(dw_inputs[0].variants[0].ptr[vi].tag))}
+                cstr(@dw_tb  names.ptr[DWord(variants.ptr[vi].name)])
+                if structs.ptr[si].simple_enum {sleb(@dw_tb  variants.ptr[vi].value)}
+                else {sleb(@dw_tb  DWord(variants.ptr[vi].tag))}
             }
             dw_tb.push(0)
         }
@@ -1106,7 +1076,7 @@ dw_type_die=(t0:DWord):>void=>$unsafe {
         else if t0 <=? DW_FLEX {
             dw_tb.push(7)
             let e=DW_FLEX - t0
-            if e =? dw_inputs[0].T_U8[0] {dw_ref(0  DW_BYTE)}
+            if e =? T_U8 {dw_ref(0  DW_BYTE)}
             else {dw_ref(0  e)}
             dw_tb.push(8)
             dw_tb.push(0)
@@ -1130,29 +1100,29 @@ dw_type_die=(t0:DWord):>void=>$unsafe {
         return
     }
     let t=dw_prune(t0)
-    let k=dw_inputs[0].types[0].ptr[t].kind
+    let k=types.ptr[t].kind
     let size=dw_tsize(t)
-    if k =? 'int_' and dw_dewy and t =? dw_inputs[0].T_MATH_INT[0] {
+    if k =? 'int_' and dw_dewy and t =? T_MATH_INT {
         # (the tagged `int`: a name over its word, which debuggers keep)
         dw_tb.push(4)
         cstr(@dw_tb  "int")
-        dw_ref(0  dw_inputs[0].T_INT[0])
+        dw_ref(0  T_INT)
     }
     else if k =? 'int_' {
         let enc:DWord=0x07
-        if dw_inputs[0].types[0].ptr[t].sign {enc=0x05}
+        if types.ptr[t].sign {enc=0x05}
         dw_base_type(dw_name(t)  enc  size)
     }
-    else if k =? 'refined' and dw_inputs[0].types[0].ptr[t].bits >? 0 {
+    else if k =? 'refined' and types.ptr[t].bits >? 0 {
         let enc:DWord=0x07
-        if dw_inputs[0].types[0].ptr[t].sign {enc=0x05}
+        if types.ptr[t].sign {enc=0x05}
         dw_base_type(dw_name(t)  enc  size)
     }
-    else if (k =? 'refined' or k =? 'quantity') and dw_inputs[0].types[0].ptr[t].elem >? 0 and dw_tsize(dw_inputs[0].types[0].ptr[t].elem) =? size {
+    else if (k =? 'refined' or k =? 'quantity') and types.ptr[t].elem >? 0 and dw_tsize(types.ptr[t].elem) =? size {
         # (a name over what it refines: `int<(>? 0)>` shows as an int does)
         dw_tb.push(4)
         cstr(@dw_tb  dw_name(t))
-        dw_ref(0  DWord(dw_inputs[0].types[0].ptr[t].elem))
+        dw_ref(0  DWord(types.ptr[t].elem))
     }
     else if k =? 'bool_' {dw_base_type("bool"  0x02  1)}
     else if k =? 'float_' {dw_base_type(dw_name(t)  0x04  size)}
@@ -1164,17 +1134,17 @@ dw_type_die=(t0:DWord):>void=>$unsafe {
     else if k =? 'array' {
         dw_tb.push(4)
         cstr(@dw_tb  dw_name(t))
-        dw_ref(0  DW_PTR - DWord(dw_inputs[0].types[0].ptr[t].elem))
+        dw_ref(0  DW_PTR - DWord(types.ptr[t].elem))
     }
     else if k =? 'box' {
         # (a boxed field: named as its type is, a pointer to the box)
         dw_tb.push(4)
         cstr(@dw_tb  dw_name(t))
-        dw_ref(0  DW_BOXP - DWord(dw_inputs[0].types[0].ptr[t].elem))
+        dw_ref(0  DW_BOXP - DWord(types.ptr[t].elem))
     }
     else if k =? 'ptr' {
-        let e=DWord(dw_inputs[0].types[0].ptr[t].elem)
-        if e =? dw_inputs[0].T_VOID[0] or dw_tkind(e) =? 'void_' {
+        let e=DWord(types.ptr[t].elem)
+        if e =? T_VOID or dw_tkind(e) =? 'void_' {
             dw_tb.push(18)
             dw_tb.push(8)
         }
@@ -1189,27 +1159,27 @@ dw_type_die=(t0:DWord):>void=>$unsafe {
         dw_tb.push(8)
     }
     else if k =? 'struct_' {
-        let si=DWord(dw_inputs[0].types[0].ptr[t].st)
+        let si=DWord(types.ptr[t].st)
         dw_tb.push(5)
         cstr(@dw_tb  dw_name(t))
         put32(@dw_tb  size)
-        loop i in [0..DWord(dw_inputs[0].structs[0].ptr[si].nfields)) {
-            let fi=DWord(dw_inputs[0].structs[0].ptr[si].fields) + i
-            dw_member(dw_inputs[0].names[0].ptr[DWord(dw_inputs[0].fields[0].ptr[fi].name)]  dw_inputs[0].host[0].field_store_type(fi)  DWord(dw_inputs[0].fields[0].ptr[fi].offset))
+        loop i in [0..DWord(structs.ptr[si].nfields)) {
+            let fi=DWord(structs.ptr[si].fields) + i
+            dw_member(names.ptr[DWord(fields.ptr[fi].name)]  field_store_type(fi)  DWord(fields.ptr[fi].offset))
         }
         dw_tb.push(0)
     }
     else if k =? 'enum_' {
-        let si=DWord(dw_inputs[0].types[0].ptr[t].st)
-        if dw_inputs[0].structs[0].ptr[si].simple_enum {
+        let si=DWord(types.ptr[t].st)
+        if structs.ptr[si].simple_enum {
             dw_tb.push(10)
             cstr(@dw_tb  dw_name(t))
             dw_tb.push(uint8((size) & 0xff))
-            loop v in [0..DWord(dw_inputs[0].structs[0].ptr[si].nvariants)) {
-                let vi=DWord(dw_inputs[0].structs[0].ptr[si].variants) + v
+            loop v in [0..DWord(structs.ptr[si].nvariants)) {
+                let vi=DWord(structs.ptr[si].variants) + v
                 dw_tb.push(11)
-                cstr(@dw_tb  dw_inputs[0].names[0].ptr[DWord(dw_inputs[0].variants[0].ptr[vi].name)])
-                sleb(@dw_tb  dw_inputs[0].variants[0].ptr[vi].value)
+                cstr(@dw_tb  names.ptr[DWord(variants.ptr[vi].name)])
+                sleb(@dw_tb  variants.ptr[vi].value)
             }
             dw_tb.push(0)
         }
@@ -1219,9 +1189,9 @@ dw_type_die=(t0:DWord):>void=>$unsafe {
             put32(@dw_tb  size)
             dw_member("tag"  DW_TAGS - t  0)
             # (each variant's fields, where they are: lib/debug's printers show the tag's)
-            loop v in [0..min(DWord(dw_inputs[0].structs[0].ptr[si].nvariants)  256)) {
-                let vi=DWord(dw_inputs[0].structs[0].ptr[si].variants) + v
-                if DWord(dw_inputs[0].variants[0].ptr[vi].nfields) >? 0 {dw_member(dw_inputs[0].names[0].ptr[DWord(dw_inputs[0].variants[0].ptr[vi].name)]  DW_VARIANT - (256 * t + v)  DWord(dw_inputs[0].structs[0].ptr[si].payload_off))}
+            loop v in [0..min(DWord(structs.ptr[si].nvariants)  256)) {
+                let vi=DWord(structs.ptr[si].variants) + v
+                if DWord(variants.ptr[vi].nfields) >? 0 {dw_member(names.ptr[DWord(variants.ptr[vi].name)]  DW_VARIANT - (256 * t + v)  DWord(structs.ptr[si].payload_off))}
             }
             dw_tb.push(0)
         }
@@ -1231,7 +1201,7 @@ dw_type_die=(t0:DWord):>void=>$unsafe {
         cstr(@dw_tb  dw_name(t))
         put32(@dw_tb  size)
         let off:DWord=0
-        loop i in [0..DWord(dw_inputs[0].types[0].ptr[t].nargs)) {
+        loop i in [0..DWord(types.ptr[t].nargs)) {
             let e=dw_targ(t  i)
             off=dw_align_up(off  dw_talign(e))
             dw_member("{i}"  e  off)
@@ -1240,9 +1210,9 @@ dw_type_die=(t0:DWord):>void=>$unsafe {
         dw_tb.push(0)
     }
     else if k =? 'vec' {
-        let n=DWord(dw_inputs[0].types[0].ptr[t].bits)
-        let e=dw_inputs[0].T_F32[0]
-        if dw_inputs[0].types[0].ptr[t].sign {e=dw_inputs[0].T_I32[0]}
+        let n=DWord(types.ptr[t].bits)
+        let e=T_F32
+        if types.ptr[t].sign {e=T_I32}
         dw_tb.push(5)
         cstr(@dw_tb  dw_name(t))
         put32(@dw_tb  size)
@@ -1257,19 +1227,19 @@ dw_type_die=(t0:DWord):>void=>$unsafe {
     else if k =? 'opt' and dw_word_optional(t) {
         # (a name over the word: lib/debug's printers read zero as none, and an `int?` word with its
         # low bit flipped back as the int)
-        let e=DWord(dw_inputs[0].types[0].ptr[t].elem)
-        if dw_prune(e) =? dw_inputs[0].T_MATH_INT[0] {e=dw_inputs[0].T_INT[0]}
+        let e=DWord(types.ptr[t].elem)
+        if dw_prune(e) =? T_MATH_INT {e=T_INT}
         dw_tb.push(4)
         cstr(@dw_tb  dw_name(t))
         dw_ref(0  e)
     }
     else if k =? 'opt' {
-        let e=DWord(dw_inputs[0].types[0].ptr[t].elem)
+        let e=DWord(types.ptr[t].elem)
         dw_tb.push(5)
         cstr(@dw_tb  dw_name(t))
         put32(@dw_tb  size)
         dw_member("value"  e  0)
-        dw_member("has"  dw_inputs[0].T_BOOL[0]  dw_tsize(e))
+        dw_member("has"  T_BOOL  dw_tsize(e))
         dw_tb.push(0)
     }
     else if k =? 'fn_' {
@@ -1289,9 +1259,9 @@ dw_type_die=(t0:DWord):>void=>$unsafe {
     }
     else if k =? 'fixed' {
         dw_tb.push(7)
-        dw_ref(0  DWord(dw_inputs[0].types[0].ptr[t].elem))
+        dw_ref(0  DWord(types.ptr[t].elem))
         dw_tb.push(9)
-        put32(@dw_tb  DWord(dw_inputs[0].types[0].ptr[t].bits))
+        put32(@dw_tb  DWord(types.ptr[t].bits))
         dw_tb.push(0)
     }
     else {
@@ -1315,8 +1285,8 @@ dw_breg=(@e:array<uint8> r:DWord off:DWord):>void=>$unsafe {
 # (LF_VALUEPARAM) is the parameter in the source: it takes its hidden parameter's place, which
 # stays only for an unchanged binding that has no location.
 dbg_vars=(k0:DWord):>array<[int64 bool]>=>$unsafe {
-    let raw=dw_inputs[0].dbg_raw[0].ptr
-    let bindings=dw_inputs[0].locals[0].ptr
+    let raw=dbg_raw.ptr
+    let bindings=locals.ptr
     let nv=raw[k0 + 4]
     let own:dict<int64 int64>=[] # name -> entry of the value parameter's own binding
     loop i in [0..nv) {
@@ -1394,30 +1364,30 @@ dw_loc_expr=(@e:array<uint8> kind:DWord r:DWord off:DWord):>void=>$unsafe {
 }
 dw_prune=(t0:DWord):>DWord=>$unsafe {
     let t=t0
-    loop t not=? 0 and dw_inputs[0].types[0][t].kind =? 'var' and dw_inputs[0].types[0][t].ref not=? 0 {t=DWord(dw_inputs[0].types[0][t].ref)}
+    loop t not=? 0 and types[t].kind =? 'var' and types[t].ref not=? 0 {t=DWord(types[t].ref)}
     t
 }
 dw_tkind=(t:DWord):>TK=>$unsafe {
-    dw_inputs[0].types[0].ptr[dw_prune(t)].kind
+    types.ptr[dw_prune(t)].kind
 }
 # An optional kept in one word: `int?` (the int word with its low bit inverted) and `ptr<T>?` (the
 # pointer itself), where zero is none. Debuggers see the word, not a value beside a flag.
 dw_word_optional=(t:DWord):>bool=>$unsafe {
-    if dw_inputs[0].types[0].ptr[t].kind not=? 'opt' {return false}
-    let e=dw_prune(DWord(dw_inputs[0].types[0].ptr[t].elem))
-    if e not=? dw_inputs[0].T_MATH_INT[0] and dw_inputs[0].types[0].ptr[e].kind not=? 'ptr' {return false}
+    if types.ptr[t].kind not=? 'opt' {return false}
+    let e=dw_prune(DWord(types.ptr[t].elem))
+    if e not=? T_MATH_INT and types.ptr[e].kind not=? 'ptr' {return false}
     dw_tsize(t) =? dw_tsize(e)
 }
 dw_targ=(t:DWord i:DWord):>DWord=>$unsafe {
-    DWord(dw_inputs[0].type_args[0].ptr[DWord(dw_inputs[0].types[0].ptr[t].args) + i])
+    DWord(type_args.ptr[DWord(types.ptr[t].args) + i])
 }
 dw_tsize=(t:DWord):>DWord=>$unsafe {
-    dw_inputs[0].host[0].layout(t)
-    DWord(dw_inputs[0].types[0].ptr[dw_prune(t)].size)
+    layout(t)
+    DWord(types.ptr[dw_prune(t)].size)
 }
 dw_talign=(t:DWord):>DWord=>$unsafe {
-    dw_inputs[0].host[0].layout(t)
-    let a=DWord(dw_inputs[0].types[0].ptr[dw_prune(t)].align)
+    layout(t)
+    let a=DWord(types.ptr[dw_prune(t)].align)
     if a =? 0 {return 1}
     a
 }

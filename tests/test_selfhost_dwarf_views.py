@@ -3,8 +3,8 @@ import subprocess
 
 import pytest
 
-from tests.support import ROOT, compiler  # noqa: F401
-from tests.test_selfhost_dwarf_format import SETUP
+from tests.support import compiler  # noqa: F401
+from tests.test_selfhost_dwarf_format import SETUP, leaves
 from tests import leaf_oracle
 from tests.waiting import patience
 
@@ -28,7 +28,7 @@ main = ():
         if i % 13 == 0: line_rows.push(i * 8 + 4); line_rows.push(0)
     saved_files = files; saved_rows = line_rows; saved_positions = ir_positions
     loop arm0 in [false, true]:
-        arm = arm0
+        target_arm64 = arm0
         print(dwarf_image(0x400000, 3200, "main.dewy", "test", "/build"))
         assert(files == saved_files and line_rows == saved_rows and ir_positions == saved_positions)
     print("ok")
@@ -40,13 +40,12 @@ def test_dwarf_borrowed_file_index(compiler, tmp_path, release):  # noqa: F811
     outputs = []
     stems = ('checker_types', 'checker_state', 'source_types', 'elf_format',
              'leb128', 'module_paths', 'json_doc', 'dwarf_format')
+    sources = leaves(stems)
     for extension in leaf_oracle.extensions():
         directory = tmp_path / extension
         directory.mkdir()
         for stem in stems:
-            text = (ROOT / f'compiler/{stem}.{extension}').read_text()
-            if extension == 'jo':
-                text = text.replace(".dewy'", ".jo'")
+            text = sources[stem]
             (directory / f'{stem}.{extension}').write_text(text)
         source, binary = directory / 'driver.jo', directory / 'driver'
         source.write_text(''.join(f"use '{s}.{extension}'\n" for s in stems) + DRIVER)

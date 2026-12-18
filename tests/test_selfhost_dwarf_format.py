@@ -3,6 +3,8 @@ import subprocess
 
 import pytest
 
+from tests.compiler_modules import module_text
+from tests.leaf_driver import to_driver
 from tests.support import ROOT, compiler  # noqa: F401
 from tests import leaf_oracle
 from tests.waiting import patience
@@ -21,6 +23,7 @@ names: str[]
 files: SrcFile[]
 global_ids: int[]
 ir_positions: int[]
+ir_lines: int[]
 dbg_raw: int[]
 dbg_cfi: int[]
 line_rows: int[]
@@ -32,11 +35,11 @@ T_U8 = 4
 T_F32 = 5
 T_I32 = 6
 global_off: {int: int}
-arm = false
+target_arm64 = false
 grew = false
 box_type = -1
-host_name = (t: int, dewy: bool) -> str: "type{t}:{dewy}"
-host_layout = (t: int):
+type_str = (t: int, dewy: bool) -> str: "type{t}:{dewy}"
+layout = (t: int):
     if not grew:
         # A layout service may grow every checker arena. The port must refresh
         # element addresses after returning instead of retaining a pointer.
@@ -47,18 +50,19 @@ host_layout = (t: int):
             variants.push(Variant())
             structs.push(StructInfo())
             names.push("unused")
-host_store = (l: int) -> int: int(locals[l].type)
-host_field = (f: int) -> int:
+store_type = (l: int) -> int: int(locals[l].type)
+field_store_type = (f: int) -> int:
     if not fields[f].boxed: return int(fields[f].type)
     if box_type < 0:
         box_type = types.len()
         types.push(TypeInfo(kind=.box, elem=fields[f].type, size=8, align=8))
     box_type
-host_line = (id: int) -> int: id * 2
-host_module = (m: int) -> bool: m == 0
-host = DwarfHost(host_name, host_layout, host_store, host_field, host_line, host_module)
-input = DwarfInput(types=&types, type_args=&type_args, structs=&structs, fields=&fields, variants=&variants, locals=&locals, globals=&globals, names=&names, files=&files, global_ids=&global_ids, ir_positions=&ir_positions, dbg_raw=&dbg_raw, dbg_cfi=&dbg_cfi, line_rows=&line_rows, T_VOID=&T_VOID, T_BOOL=&T_BOOL, T_INT=&T_INT, T_MATH_INT=&T_MATH_INT, T_U8=&T_U8, T_F32=&T_F32, T_I32=&T_I32, global_off=&global_off, arm=&arm, host=&host)
-binding = dwarf_bind(&input)
+ir_line = (id: int) -> int:
+    if ir_lines.len() != ir_positions.len():
+        ir_lines = []
+        loop i in [0..ir_positions.len()): ir_lines.push(i * 2)
+    id * 2
+dw_user_module = (m: int) -> bool: m == 0
 
 reset = ():
     grew = false
@@ -78,16 +82,27 @@ reset = ():
     ir_positions = [0, 1, 8, (1 << 40) | 2, (5 << 40) | 1]
     line_rows = [0, 1, 4, 1, 8, 2, 20, 0, 40, 3, 64, 4]
     dbg_raw = [0, 0, 64, 6, 4, 1, DL_MEM, 6, -24, 4, 20, 2, DL_MEM, 6, -40, 10, 60, 3, DL_CONST, 0, 42, 0, 64, 4, DL_REG, 3, 0, 8, 50]
-    dbg_cfi = [0, 64, (if arm: 16 else: 11), 2, 3, -24, 12, -32, 2, 40, 60]
+    dbg_cfi = [0, 64, (if target_arm64: 16 else: 11), 2, 3, -24, 12, -32, 2, 40, 60]
     elf_syms = [("main", 0, 64)]
     dw_data_addr = 0x800000
 
 '''
 
+# (the modules whose state and services SETUP doubles under their real names)
+DOUBLED = ('check.jo', 'dwarf_output.dewy', 'ir.jo', 'ir_builders.dewy', 'lower.jo', 'lower_storage.dewy',
+           'native_debug.dewy', 'type_ops.dewy', 'types.jo', 'util.jo', 'x64_emit.dewy')
+
+
+def leaves(stems):
+    """The stems' sources, importing what SETUP doubles from the driver."""
+    doubled = [m for m in DOUBLED if m.rsplit('.', 1)[0] not in stems]
+    return {stem: to_driver(module_text(ROOT / f'compiler/{stem}.dewy'), doubled) for stem in stems}
+
+
 DRIVER = SETUP + r'''
 main = ():
     loop arm0 in [false, true]:
-        arm = arm0
+        target_arm64 = arm0
         loop dewy in [false, true]:
             reset()
             rows_before = line_rows
@@ -122,13 +137,12 @@ main = ():
 def test_dwarf_format_twins(compiler, tmp_path, release):  # noqa: F811
     outputs = []
     stems = ('checker_types', 'checker_state', 'source_types', 'elf_format', 'leb128', 'module_paths', 'json_doc', 'dwarf_format')
+    sources = leaves(stems)
     for extension in leaf_oracle.extensions():
         directory = tmp_path / extension
         directory.mkdir()
         for stem in stems:
-            text = (ROOT / f'compiler/{stem}.{extension}').read_text()
-            if extension == 'jo':
-                text = text.replace(".dewy'", ".jo'")
+            text = sources[stem]
             (directory / f'{stem}.{extension}').write_text(text)
         source, binary = directory / 'driver.jo', directory / 'driver'
         source.write_text(''.join(f"use '{s}.{extension}'\n" for s in stems) + DRIVER)

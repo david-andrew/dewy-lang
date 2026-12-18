@@ -6,7 +6,16 @@ $runtime_checks
 from p"@lib/core/rt.jo" import (__str_slice)
 from p"elf_format.dewy" import (elf_append_bytes elf_syms put16 put32 put64)
 from p"module_paths.dewy" import (is_abs_path)
-from p"dwarf_format.dewy" import (DL_CELL DL_CONST DL_MEM DL_MEMAT DL_REG DW_BOX DW_BOXP DW_BYTE DW_FLEX DW_HDR DW_LONG DW_PTR DW_STRHDR DW_STRPTR DW_TAGS DW_VARIANT DW_VOIDP dbg_vars dw_align_up dw_inputs dw_pos_file dw_prune dw_talign dw_targ dw_tkind dw_tsize dw_var_type dw_word_optional)
+from p"dwarf_format.dewy" import (DL_CELL DL_CONST DL_MEM DL_MEMAT DL_REG DW_BOX DW_BOXP DW_BYTE DW_FLEX DW_HDR DW_LONG DW_PTR DW_STRHDR DW_STRPTR DW_TAGS DW_VARIANT DW_VOIDP dbg_vars dw_align_up dw_pos_file dw_prune dw_talign dw_targ dw_tkind dw_tsize dw_var_type dw_word_optional)
+from p"check.jo" import (locals)
+from p"ir.jo" import (ir_positions)
+from p"ir_builders.dewy" import (ir_line)
+from p"lower_storage.dewy" import (field_store_type)
+from p"native_debug.dewy" import (dbg_raw)
+from p"type_ops.dewy" import (type_str)
+from p"types.jo" import (T_BOOL T_F32 T_I32 T_U8 T_VOID fields structs type_args types variants)
+from p"util.jo" import (files names)
+from p"x64_emit.dewy" import (line_rows)
 PWord:type=int64<overflow='wrap'>
 const PDB_BLOCK=4096
 
@@ -186,16 +195,16 @@ pdb_image=(guid:array<uint8> text_len:PWord sections:array<uint8> main_path:stri
     }
     let strtab=pdb_strings()
     # the source files: their strtab in /strtab, a checksum entry each (no checksum)
-    let fidx=fill(-1  PWord(dw_inputs[0].files[0].length))
+    let fidx=fill(-1  PWord(files.length))
     let file_names:array<string>=[]
     let chk:array<uint8>=[]
     let k:PWord=0
-    loop k <? PWord(dw_inputs[0].line_rows[0].length) {
-        if dw_inputs[0].line_rows[0].ptr[k + 1] not=? 0 {
-            let f=dw_pos_file(dw_inputs[0].ir_positions[0].ptr[dw_inputs[0].line_rows[0].ptr[k + 1]])
-            if f >=? 0 and f <? PWord(dw_inputs[0].files[0].length) and fidx[f] <? 0 {
+    loop k <? PWord(line_rows.length) {
+        if line_rows.ptr[k + 1] not=? 0 {
+            let f=dw_pos_file(ir_positions.ptr[line_rows.ptr[k + 1]])
+            if f >=? 0 and f <? PWord(files.length) and fidx[f] <? 0 {
                 fidx[f] = PWord(chk.length)
-                let nm=abs(dw_inputs[0].files[0].ptr[f].path)
+                let nm=abs(files.ptr[f].path)
                 file_names.push(nm)
                 put32(@chk  pdb_string(@strtab  nm))
                 put32(@chk  0) # checksum size and kind: none
@@ -229,13 +238,13 @@ pdb_image=(guid:array<uint8> text_len:PWord sections:array<uint8> main_path:stri
     cv_busy=[]
     let dbg_at=fill(-1  PWord(elf_syms.length))
     k=0
-    loop k <? PWord(dw_inputs[0].dbg_raw[0].length) {
-        dbg_at[dw_inputs[0].dbg_raw[0].ptr[k]] = k
-        k += 5 + 6 * dw_inputs[0].dbg_raw[0].ptr[k + 4]
+    loop k <? PWord(dbg_raw.length) {
+        dbg_at[dbg_raw.ptr[k]] = k
+        k += 5 + 6 * dbg_raw.ptr[k + 4]
     }
     # (a function's type, for debuggers that want one: void (), its parameters are its S_LOCALs)
     let proc_type:PWord=0
-    if PWord(dw_inputs[0].dbg_raw[0].length) >? 0 {
+    if PWord(dbg_raw.length) >? 0 {
         let al:array<uint8>=[]
         put32(@al  0)
         let pt:array<uint8>=[]
@@ -278,19 +287,19 @@ pdb_image=(guid:array<uint8> text_len:PWord sections:array<uint8> main_path:stri
     loop s in pfns {
         let lo=s[1]
         let hi=s[1] + s[2]
-        loop rows <? PWord(dw_inputs[0].line_rows[0].length) and dw_inputs[0].line_rows[0].ptr[rows] <? lo {rows += 2}
+        loop rows <? PWord(line_rows.length) and line_rows.ptr[rows] <? lo {rows += 2}
         let blocks:array<uint8>=[]
         let cur:PWord=-1
         let ents:array<uint8>=[]
         let n:PWord=0
         let last_line:PWord=-1
         let r=rows
-        loop r <? PWord(dw_inputs[0].line_rows[0].length) and dw_inputs[0].line_rows[0].ptr[r] <? hi {
-            if dw_inputs[0].line_rows[0].ptr[r + 1] not=? 0 {
-                let p=dw_inputs[0].ir_positions[0].ptr[dw_inputs[0].line_rows[0].ptr[r + 1]]
+        loop r <? PWord(line_rows.length) and line_rows.ptr[r] <? hi {
+            if line_rows.ptr[r + 1] not=? 0 {
+                let p=ir_positions.ptr[line_rows.ptr[r + 1]]
                 let f=dw_pos_file(p)
-                if f >=? 0 and f <? PWord(dw_inputs[0].files[0].length) and fidx[f] >=? 0 {
-                    let l=dw_inputs[0].host[0].ir_line(dw_inputs[0].line_rows[0].ptr[r + 1])
+                if f >=? 0 and f <? PWord(files.length) and fidx[f] >=? 0 {
+                    let l=ir_line(line_rows.ptr[r + 1])
                     if fidx[f] not=? cur {
                         pdb_line_block(@blocks  cur  n  ents)
                         cur=fidx[f]
@@ -299,7 +308,7 @@ pdb_image=(guid:array<uint8> text_len:PWord sections:array<uint8> main_path:stri
                         last_line=-1
                     }
                     if l not=? last_line {
-                        put32(@ents  dw_inputs[0].line_rows[0].ptr[r] - lo)
+                        put32(@ents  line_rows.ptr[r] - lo)
                         put32(@ents  0x80000000 | (l & 0xFFFFFF))
                         n += 1
                         last_line=l
@@ -592,7 +601,7 @@ put32_at(@out  map_block * PDB_BLOCK + 4 * j  x)}
 # The TPI stream's records, as CodeView has them: a type refers to types written before it; a
 # struct that holds itself (through an array) refers to a forward reference, which debuggers
 # match to the struct by its unique name, through the hash of each record (the TPI hash stream).
-# Types are keyed as in dwarf.jo (made-up ones: DW_* below 0). Names are C++-like, for natvis
+# Types are keyed as in dwarf_format.dewy (made-up ones: DW_* below 0). Names are C++-like, for natvis
 # (lib/debug/dewy.natvis): a string points to `str`, an array to `array<int>`, an optional is
 # `optional<int>`, a tuple `tuple<int, str>`, a variant of an enum `Shape::rect`.
 const CV_BUCKETS=0x3FFFF
@@ -735,33 +744,33 @@ cv_enum=(key:PWord name:string under:PWord vnames:array<string> values:array<int
 # a type's name as a C++ debugger (and natvis) can read it
 cv_name=(t0:PWord):>string=>$unsafe {
     let t=dw_prune(t0)
-    let k=dw_inputs[0].types[0].ptr[t].kind
-    if k =? 'array' {return "array<{cv_name(PWord(dw_inputs[0].types[0].ptr[t].elem))}>"}
-    if k =? 'opt' {return "optional<{cv_name(PWord(dw_inputs[0].types[0].ptr[t].elem))}>"}
-    if k =? 'secret' {return "secret<{cv_name(PWord(dw_inputs[0].types[0].ptr[t].elem))}>"}
-    if k =? 'generator' {return "generator<{cv_name(PWord(dw_inputs[0].types[0].ptr[t].elem))}>"}
-    if k =? 'ptr' {return "{cv_name(PWord(dw_inputs[0].types[0].ptr[t].elem))}*"}
+    let k=types.ptr[t].kind
+    if k =? 'array' {return "array<{cv_name(PWord(types.ptr[t].elem))}>"}
+    if k =? 'opt' {return "optional<{cv_name(PWord(types.ptr[t].elem))}>"}
+    if k =? 'secret' {return "secret<{cv_name(PWord(types.ptr[t].elem))}>"}
+    if k =? 'generator' {return "generator<{cv_name(PWord(types.ptr[t].elem))}>"}
+    if k =? 'ptr' {return "{cv_name(PWord(types.ptr[t].elem))}*"}
     if k =? 'fn_' or k =? 'cfn' {return "fn"}
     if k =? 'tuple' {
         let s="tuple<"
-        loop i in [0..PWord(dw_inputs[0].types[0].ptr[t].nargs)) {
+        loop i in [0..PWord(types.ptr[t].nargs)) {
             if i >? 0 {s="{s}, "}
             s="{s}{cv_name(dw_targ(t i))}"
         }
         return "{s}>"
     }
     if k =? 'struct_' or k =? 'enum_' {
-        let si=PWord(dw_inputs[0].types[0].ptr[t].st)
-        let s=dw_inputs[0].structs[0].ptr[si].name
-        if PWord(dw_inputs[0].structs[0].ptr[si].ntargs) =? 0 {return s}
+        let si=PWord(types.ptr[t].st)
+        let s=structs.ptr[si].name
+        if PWord(structs.ptr[si].ntargs) =? 0 {return s}
         s="{s}<"
-        loop i in [0..PWord(dw_inputs[0].structs[0].ptr[si].ntargs)) {
+        loop i in [0..PWord(structs.ptr[si].ntargs)) {
             if i >? 0 {s="{s}, "}
             s="{s}{cv_name(cv_struct_targ(si i))}"
         }
         return "{s}>"
     }
-    dw_inputs[0].host[0].type_str(t  false)
+    type_str(t  false)
 }
 
 # the name of a struct-like key (for its forward reference)
@@ -769,8 +778,8 @@ cv_struct_name=(key:PWord):>string=>$unsafe {
     if key =? DW_STRHDR {return "str"}
     if key <=? DW_VARIANT {
         let t=(DW_VARIANT - key) >> 8
-        let vi=PWord(dw_inputs[0].structs[0].ptr[PWord(dw_inputs[0].types[0].ptr[t].st)].variants) + ((DW_VARIANT - key) & 255)
-        return "{cv_name(t)}::{dw_inputs[0].names[0].ptr[PWord(dw_inputs[0].variants[0].ptr[vi].name)]}"
+        let vi=PWord(structs.ptr[PWord(types.ptr[t].st)].variants) + ((DW_VARIANT - key) & 255)
+        return "{cv_name(t)}::{names.ptr[PWord(variants.ptr[vi].name)]}"
     }
     if key <=? DW_TAGS {return "{cv_name(DW_TAGS - key)}::tag"}
     if key <=? DW_PTR {return ""}
@@ -781,7 +790,7 @@ cv_struct_name=(key:PWord):>string=>$unsafe {
     cv_name(key)
 }
 
-# the index of type t (a key: dwarf.jo's)
+# the index of type t (a key: dwarf_format.dewy's)
 cv_type=(t:PWord):>PWord=>$unsafe {
     let found=cv_memo.get(t)
     if found isnt? none {return found}
@@ -807,42 +816,42 @@ cv_type_new=(t0:PWord):>PWord=>$unsafe {
         if t0 =? DW_LONG {return CV_LONG}
         if t0 =? DW_BYTE {return 0x69}
         if t0 =? DW_VOIDP {return CV_VOIDP}
-        if t0 =? DW_STRHDR {return cv_header(t0  DW_FLEX - dw_inputs[0].T_VOID[0])}
+        if t0 =? DW_STRHDR {return cv_header(t0  DW_FLEX - T_VOID)}
         if t0 =? DW_STRPTR {return cv_pointer(cv_type(DW_STRHDR)  false)}
         if t0 <=? DW_VARIANT {
             let t=(DW_VARIANT - t0) >> 8
-            let si=PWord(dw_inputs[0].types[0].ptr[t].st)
-            let vi=PWord(dw_inputs[0].structs[0].ptr[si].variants) + ((DW_VARIANT - t0) & 255)
-            let poff=PWord(dw_inputs[0].structs[0].ptr[si].payload_off)
+            let si=PWord(types.ptr[t].st)
+            let vi=PWord(structs.ptr[si].variants) + ((DW_VARIANT - t0) & 255)
+            let poff=PWord(structs.ptr[si].payload_off)
             let fnm:array<string>=[]
             let ft:array<int64>=[]
             let fo:array<int64>=[]
-            loop i in [0..PWord(dw_inputs[0].variants[0].ptr[vi].nfields)) {
-                let fi=PWord(dw_inputs[0].variants[0].ptr[vi].fields) + i
-                fnm.push(dw_inputs[0].names[0].ptr[PWord(dw_inputs[0].fields[0].ptr[fi].name)])
-                ft.push(dw_inputs[0].host[0].field_store_type(fi))
-                fo.push(PWord(dw_inputs[0].fields[0].ptr[fi].offset) - poff)
+            loop i in [0..PWord(variants.ptr[vi].nfields)) {
+                let fi=PWord(variants.ptr[vi].fields) + i
+                fnm.push(names.ptr[PWord(fields.ptr[fi].name)])
+                ft.push(field_store_type(fi))
+                fo.push(PWord(fields.ptr[fi].offset) - poff)
             }
             return cv_struct(t0  cv_struct_name(t0)  dw_tsize(t) - poff  fnm  ft  fo)
         }
         if t0 <=? DW_TAGS {
             let t=DW_TAGS - t0
-            let si=PWord(dw_inputs[0].types[0].ptr[t].st)
+            let si=PWord(types.ptr[t].st)
             let vn:array<string>=[]
             let vv:array<int64>=[]
-            loop v in [0..PWord(dw_inputs[0].structs[0].ptr[si].nvariants)) {
-                let vi=PWord(dw_inputs[0].structs[0].ptr[si].variants) + v
-                vn.push(dw_inputs[0].names[0].ptr[PWord(dw_inputs[0].variants[0].ptr[vi].name)])
-                if dw_inputs[0].structs[0].ptr[si].simple_enum {vv.push(dw_inputs[0].variants[0].ptr[vi].value)}
-                else {vv.push(PWord(dw_inputs[0].variants[0].ptr[vi].tag))}
+            loop v in [0..PWord(structs.ptr[si].nvariants)) {
+                let vi=PWord(structs.ptr[si].variants) + v
+                vn.push(names.ptr[PWord(variants.ptr[vi].name)])
+                if structs.ptr[si].simple_enum {vv.push(variants.ptr[vi].value)}
+                else {vv.push(PWord(variants.ptr[vi].tag))}
             }
             return cv_enum(t0  cv_struct_name(t0)  0x74  vn  vv)
         }
         if t0 <=? DW_PTR {return cv_pointer(cv_type(DW_HDR - (DW_PTR - t0))  false)}
         if t0 <=? DW_FLEX {
             let e=DW_FLEX - t0
-            if e =? dw_inputs[0].T_VOID[0] {return cv_array(CV_CHAR  0)} # (a string's bytes)
-            if e =? dw_inputs[0].T_U8[0] {return cv_array(0x69  0)}
+            if e =? T_VOID {return cv_array(CV_CHAR  0)} # (a string's bytes)
+            if e =? T_U8 {return cv_array(0x69  0)}
             return cv_array(cv_type(e)  0)
         }
         if t0 <=? DW_HDR {return cv_header(t0  DW_FLEX - (DW_HDR - t0))}
@@ -851,25 +860,25 @@ cv_type_new=(t0:PWord):>PWord=>$unsafe {
         return cv_struct(t0  cv_struct_name(t0)  8 + dw_tsize(e)  ["rc"  "value"]  [DW_LONG  e]  [0  8])
     }
     let t=dw_prune(t0)
-    let k=dw_inputs[0].types[0].ptr[t].kind
+    let k=types.ptr[t].kind
     let size=dw_tsize(t)
     # (an optional kept in one word is that word's own type: zero is none)
-    if k =? 'opt' and dw_word_optional(t) {return cv_type(PWord(dw_inputs[0].types[0].ptr[t].elem))}
-    if k =? 'int_' or (k =? 'refined' and dw_inputs[0].types[0].ptr[t].bits >? 0) {
-        let b=PWord(dw_inputs[0].types[0].ptr[t].bits)
+    if k =? 'opt' and dw_word_optional(t) {return cv_type(PWord(types.ptr[t].elem))}
+    if k =? 'int_' or (k =? 'refined' and types.ptr[t].bits >? 0) {
+        let b=PWord(types.ptr[t].bits)
         if b =? 8 {
-            if dw_inputs[0].types[0].ptr[t].sign {return 0x68}
+            if types.ptr[t].sign {return 0x68}
             return 0x69
         }
         if b =? 16 {
-            if dw_inputs[0].types[0].ptr[t].sign {return 0x72}
+            if types.ptr[t].sign {return 0x72}
             return 0x73
         }
         if b =? 32 {
-            if dw_inputs[0].types[0].ptr[t].sign {return 0x74}
+            if types.ptr[t].sign {return 0x74}
             return 0x75
         }
-        if dw_inputs[0].types[0].ptr[t].sign {return 0x76}
+        if types.ptr[t].sign {return 0x76}
         return 0x77
     }
     if k =? 'bool_' {return 0x30}
@@ -878,38 +887,38 @@ cv_type_new=(t0:PWord):>PWord=>$unsafe {
         return 0x41
     }
     if k =? 'str_' {return cv_type(DW_STRPTR)}
-    if k =? 'array' {return cv_type(DW_PTR - PWord(dw_inputs[0].types[0].ptr[t].elem))}
-    if k =? 'box' {return cv_type(DW_BOXP - PWord(dw_inputs[0].types[0].ptr[t].elem))}
+    if k =? 'array' {return cv_type(DW_PTR - PWord(types.ptr[t].elem))}
+    if k =? 'box' {return cv_type(DW_BOXP - PWord(types.ptr[t].elem))}
     if k =? 'ptr' {
-        let e=PWord(dw_inputs[0].types[0].ptr[t].elem)
-        if e =? dw_inputs[0].T_VOID[0] or dw_tkind(e) =? 'void_' {return CV_VOIDP}
+        let e=PWord(types.ptr[t].elem)
+        if e =? T_VOID or dw_tkind(e) =? 'void_' {return CV_VOIDP}
         return cv_pointer(cv_type(e)  false)
     }
     if k =? 'cfn' or k =? 'null_' {return CV_VOIDP}
     if k =? 'fixed' {
-        return cv_array(cv_type(PWord(dw_inputs[0].types[0].ptr[t].elem))  size)
+        return cv_array(cv_type(PWord(types.ptr[t].elem))  size)
     }
     let fnm:array<string>=[]
     let ft:array<int64>=[]
     let fo:array<int64>=[]
     if k =? 'struct_' {
-        let si=PWord(dw_inputs[0].types[0].ptr[t].st)
-        loop i in [0..PWord(dw_inputs[0].structs[0].ptr[si].nfields)) {
-            let fi=PWord(dw_inputs[0].structs[0].ptr[si].fields) + i
-            fnm.push(dw_inputs[0].names[0].ptr[PWord(dw_inputs[0].fields[0].ptr[fi].name)])
-            ft.push(dw_inputs[0].host[0].field_store_type(fi))
-            fo.push(PWord(dw_inputs[0].fields[0].ptr[fi].offset))
+        let si=PWord(types.ptr[t].st)
+        loop i in [0..PWord(structs.ptr[si].nfields)) {
+            let fi=PWord(structs.ptr[si].fields) + i
+            fnm.push(names.ptr[PWord(fields.ptr[fi].name)])
+            ft.push(field_store_type(fi))
+            fo.push(PWord(fields.ptr[fi].offset))
         }
     }
     else if k =? 'enum_' {
-        let si=PWord(dw_inputs[0].types[0].ptr[t].st)
-        if dw_inputs[0].structs[0].ptr[si].simple_enum {
+        let si=PWord(types.ptr[t].st)
+        if structs.ptr[si].simple_enum {
             let vn:array<string>=[]
             let vv:array<int64>=[]
-            loop v in [0..PWord(dw_inputs[0].structs[0].ptr[si].nvariants)) {
-                let vi=PWord(dw_inputs[0].structs[0].ptr[si].variants) + v
-                vn.push(dw_inputs[0].names[0].ptr[PWord(dw_inputs[0].variants[0].ptr[vi].name)])
-                vv.push(dw_inputs[0].variants[0].ptr[vi].value)
+            loop v in [0..PWord(structs.ptr[si].nvariants)) {
+                let vi=PWord(structs.ptr[si].variants) + v
+                vn.push(names.ptr[PWord(variants.ptr[vi].name)])
+                vv.push(variants.ptr[vi].value)
             }
             let under:PWord=0x74
             if size =? 1 {under=0x68}
@@ -920,18 +929,18 @@ cv_type_new=(t0:PWord):>PWord=>$unsafe {
         fnm.push("tag")
         ft.push(DW_TAGS - t)
         fo.push(0)
-        loop v in [0..min(PWord(dw_inputs[0].structs[0].ptr[si].nvariants)  256)) {
-            let vi=PWord(dw_inputs[0].structs[0].ptr[si].variants) + v
-            if PWord(dw_inputs[0].variants[0].ptr[vi].nfields) >? 0 {
-                fnm.push(dw_inputs[0].names[0].ptr[PWord(dw_inputs[0].variants[0].ptr[vi].name)])
+        loop v in [0..min(PWord(structs.ptr[si].nvariants)  256)) {
+            let vi=PWord(structs.ptr[si].variants) + v
+            if PWord(variants.ptr[vi].nfields) >? 0 {
+                fnm.push(names.ptr[PWord(variants.ptr[vi].name)])
                 ft.push(DW_VARIANT - (256 * t + v))
-                fo.push(PWord(dw_inputs[0].structs[0].ptr[si].payload_off))
+                fo.push(PWord(structs.ptr[si].payload_off))
             }
         }
     }
     else if k =? 'tuple' {
         let off:PWord=0
-        loop i in [0..PWord(dw_inputs[0].types[0].ptr[t].nargs)) {
+        loop i in [0..PWord(types.ptr[t].nargs)) {
             let e=dw_targ(t  i)
             off=dw_align_up(off  dw_talign(e))
             fnm.push("{i}")
@@ -941,9 +950,9 @@ cv_type_new=(t0:PWord):>PWord=>$unsafe {
         }
     }
     else if k =? 'vec' {
-        let n=PWord(dw_inputs[0].types[0].ptr[t].bits)
-        let e=dw_inputs[0].T_F32[0]
-        if dw_inputs[0].types[0].ptr[t].sign {e=dw_inputs[0].T_I32[0]}
+        let n=PWord(types.ptr[t].bits)
+        let e=T_F32
+        if types.ptr[t].sign {e=T_I32}
         loop i in [0..n) {
             if n <=? 4 {fnm.push(["x"  "y"  "z"  "w"][i])}
             else {fnm.push("m{i}")}
@@ -952,9 +961,9 @@ cv_type_new=(t0:PWord):>PWord=>$unsafe {
         }
     }
     else if k =? 'opt' {
-        let e=PWord(dw_inputs[0].types[0].ptr[t].elem)
+        let e=PWord(types.ptr[t].elem)
         fnm=["value"  "has"]
-        ft=[e  dw_inputs[0].T_BOOL[0]]
+        ft=[e  T_BOOL]
         fo=[0  dw_tsize(e)]
     }
     else if k =? 'fn_' {
@@ -1052,19 +1061,19 @@ cv_locals=(@out:array<uint8> k0:PWord):>void=>$unsafe {
     put16(@fr  0)
     put32(@fr  (2 << 14) | (2 << 16)) # locals and parameters from rbp
     pdb_record(@out  0x1012  fr) # S_FRAMEPROC
-    let raw_frame=dw_inputs[0].dbg_raw[0].ptr[k0 + 3] & 255
+    let raw_frame=dbg_raw.ptr[k0 + 3] & 255
     let frame=cv_reg(raw_frame)
     loop v in dbg_vars(k0) {
         let k=v[0]
-        let l=dw_inputs[0].dbg_raw[0].ptr[k]
-        let raw_kind=dw_inputs[0].dbg_raw[0].ptr[k + 1]
+        let l=dbg_raw.ptr[k]
+        let raw_kind=dbg_raw.ptr[k + 1]
         let kind=if raw_kind & DL_CELL not=? 0 and raw_kind & 31 =? DL_MEMAT {0} else {raw_kind & 31}
-        let r=dw_inputs[0].dbg_raw[0].ptr[k + 2]
-        let off=dw_inputs[0].dbg_raw[0].ptr[k + 3]
-        let lo=dw_inputs[0].dbg_raw[0].ptr[k + 4]
-        let hi=dw_inputs[0].dbg_raw[0].ptr[k + 5]
+        let r=dbg_raw.ptr[k + 2]
+        let off=dbg_raw.ptr[k + 3]
+        let lo=dbg_raw.ptr[k + 4]
+        let hi=dbg_raw.ptr[k + 5]
         let ti=cv_type(dw_var_type(k))
-        let nm=dw_inputs[0].names[0].ptr[PWord(dw_inputs[0].locals[0].ptr[l].name)]
+        let nm=names.ptr[PWord(locals.ptr[l].name)]
         if kind =? DL_CONST and lo <? hi {
             let b:array<uint8>=[]
             put32(@b  ti)
@@ -1090,5 +1099,5 @@ cv_locals=(@out:array<uint8> k0:PWord):>void=>$unsafe {
     }
 }
 cv_struct_targ=(si:PWord i:PWord):>PWord=>$unsafe {
-    PWord(dw_inputs[0].type_args[0].ptr[PWord(dw_inputs[0].structs[0].ptr[si].targs) + i])
+    PWord(type_args.ptr[PWord(structs.ptr[si].targs) + i])
 }

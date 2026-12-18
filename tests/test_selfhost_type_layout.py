@@ -5,7 +5,7 @@ import pytest
 from tests.selfhost_expr_double import jo_doubles
 
 from tests.support import ROOT, compiler  # noqa: F401
-from tests.selfhost_effect_double import type_helpers_home
+from tests.selfhost_effect_double import moved_state_doubles, type_helpers_home
 from tests import leaf_oracle
 from tests.waiting import patience
 
@@ -120,7 +120,7 @@ def test_type_layout_twins(compiler, tmp_path, release):  # noqa: F811
         directory.mkdir()
         for stem in ('checker_types', 'type_layout'):
             text = (ROOT / f'compiler/{stem}.{extension}').read_text()
-            text = type_helpers_home(text)
+            text = moved_state_doubles(type_helpers_home(text), LAYOUT_JO)
             if extension == 'jo':
                 text = text.replace(".dewy'", ".jo'")
             (directory / f'{stem}.{extension}').write_text(text)

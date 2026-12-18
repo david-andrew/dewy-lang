@@ -3,8 +3,8 @@ import subprocess
 
 import pytest
 
-from tests.support import ROOT, compiler  # noqa: F401
-from tests.test_selfhost_dwarf_format import SETUP
+from tests.support import compiler  # noqa: F401
+from tests.test_selfhost_dwarf_format import SETUP, leaves
 from tests import leaf_oracle
 from tests.waiting import patience
 
@@ -57,13 +57,12 @@ main = ():
 def test_pdb_format_twins(compiler, tmp_path, release):  # noqa: F811
     outputs = []
     stems = ('checker_types', 'checker_state', 'source_types', 'elf_format', 'leb128', 'module_paths', 'json_doc', 'dwarf_format', 'pdb_format')
+    sources = leaves(stems)
     for extension in leaf_oracle.extensions():
         directory = tmp_path / extension
         directory.mkdir()
         for stem in stems:
-            text = (ROOT / f'compiler/{stem}.{extension}').read_text()
-            if extension == 'jo':
-                text = text.replace(".dewy'", ".jo'")
+            text = sources[stem]
             (directory / f'{stem}.{extension}').write_text(text)
         source, binary = directory / 'driver.jo', directory / 'driver'
         source.write_text(''.join(f"use '{s}.{extension}'\n" for s in stems) + DRIVER)
