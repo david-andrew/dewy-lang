@@ -384,6 +384,11 @@ ref_constant_value=(n:int64):>int64=>$unsafe {
         if RefineRareWord(nodes.ptr[n].flags) & 2097152 not=? 0 and nodes.ptr[n].ival <? 0 {fatal(at "refinement bound overflows int64")}
         return nodes.ptr[n].ival
     }
+    if k =? 'field' {
+        let limit=ref_resolve_limit(n).term
+        if limit.unsigned and limit.value <? 0 {fatal(at "refinement bound overflows int64")}
+        return limit.value
+    }
     if k =? 'ident' {
         let value=clone(n)
         let saved_pf=psite_pause()
@@ -463,6 +468,16 @@ ref_constant_names=(n:int64 depth:int64):>bool=>$unsafe {
         let op=name_of(RefineRareWord(nodes.ptr[callee].name))
         if op not=? "__dewy_power" and op not=? "__floor_div" and op not=? "__floor_mod" {return false}
         return ref_constant_names(kid(n 0) depth + 1) and ref_constant_names(kid(n 1) depth + 1)
+    }
+    # Admit only resolved integer type limits. A generic limit may
+    # depend on instantiation and a field of a value can change.
+    if k =? 'field' {
+        let base=RefineRareWord(nodes.ptr[n].a)
+        if nodes.ptr[base].kind not=? 'ident' {return false}
+        let name=RefineRareWord(nodes.ptr[base].name)
+        if name =? ref_holder_name or name =? ref_declaring or name =? refine_bindings.self or name in? refine_bindings.fields or name in? refine_bindings.formals {return false}
+        let limit=ref_resolve_limit(n)
+        return limit.found and limit.term.kind =? 1
     }
     if k =? 'ident' {
         let name=RefineRareWord(nodes.ptr[n].name)

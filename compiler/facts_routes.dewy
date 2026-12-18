@@ -338,6 +338,18 @@ fact_constant_tree=(n:RouteWord @budget:RouteWord @needs_init:bool scope:dict<in
         }
         return true
     }
+    # Replay a checked store only after the initializer succeeded. In
+    # particular a helper called earlier could still see the zero value.
+    if k =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV.fixed_store)) {
+        needs_init=true
+        return fact_constant_tree(RouteWord(nodes.ptr[n].a) @budget @needs_init scope)
+    }
+    # A plain literal has an exact UTF-8 byte count, independent of its
+    # grapheme count. Let the normal byte-view capture supply that count.
+    if k =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN.to_bytes)) and nkids(n) =? 1 and nodes.ptr[kid(n 0)].kind =? 'str_lit' {
+        needs_init=true
+        return fact_constant_tree(kid(n 0) @budget @needs_init scope)
+    }
     if k =? 'intrinsic' {
         if nodes.ptr[n].aux =? int32(int64(IN.push)) and nkids(n) =? 2 {
             let receiver=kid(n 0)
