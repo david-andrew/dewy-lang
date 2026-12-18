@@ -319,7 +319,10 @@ dx_lex_no_intern=(@state:DewyLexState host:ptr<DewyLexHost> @lx:DewyLexer @comme
         } else if c =? b'\\' {
             let e:DxWord=i + 1
             loop e <? stopw and (bytes[e] =? b' ' or bytes[e] =? b'\t' or bytes[e] =? b'\r') {e+=1}
-            if e <? stopw and bytes[e] =? b'\n' {spaced=true; i=e + 1; continue}
+            if e <? stopw and bytes[e] =? b'\n' {
+                spaced=true; i=dx_after_continued_comments(bytes e + 1 stopw)
+                continue
+            }
             symbol=dx_symbol(bytes start stopw)
             if symbol =? 'none' {host[0].error(start dx_unexpected_char_msg(bytes (source as array<uint8>).length DxWord(begin) stopw));}
             i+=dx_token_width(symbol)
@@ -837,6 +840,22 @@ dx_handle_num_slow=(bytes:ptr<uint8> start:DxWord stopw:DxWord sl:ptr<DewyLexeme
     dx_lex_number(@dx_g_lx dx_g_host bytes start stopw dx_cur_cls sl)
 }
 
+# After a `\` and its line break at i: past the lines that hold only a line comment, which
+# keep the line going as if they were not there (`[a b \`, `# note`, `c]` is one row).
+# O(the skipped lines); a `\` continuation is rare, so a plain scan.
+dx_after_continued_comments=(bytes:ptr<uint8> i0:DxWord stopw:DxWord):>DxWord=>$unsafe {
+    let i:DxWord=i0
+    loop true {
+        let k:DxWord=i
+        loop k <? stopw and (bytes[k] =? b' ' or bytes[k] =? b'\t' or bytes[k] =? b'\r') {k+=1}
+        if k + 1 >=? stopw or bytes[k] not=? b'#' or bytes[k + 1] =? b'\{' {return i}
+        let nl:DxWord=__find_newline(bytes k stopw)
+        if nl >=? stopw {return i}
+        i=nl + 1
+    }
+    i
+}
+
 dx_handle_other=(bytes:ptr<uint8> i:DxWord stopw:DxWord dk:uint8 count:DxWord flags:DxWord):>DxWord=>$unsafe {
     if i <? 0 {return dx_handle_other(bytes 0 stopw dk count flags)}
     if dk =? 51 {
@@ -903,7 +922,7 @@ dx_handle_other=(bytes:ptr<uint8> i:DxWord stopw:DxWord dk:uint8 count:DxWord fl
         if e <? stopw and bytes[e] =? b'\n' {
             dx_g_count=count
             dx_g_flags=flags | 1
-            return e + 1
+            return dx_after_continued_comments(bytes e + 1 stopw)
         }
     }
     dx_g_host[0].error(i dx_unexpected_char_msg(bytes (dx_g_source as array<uint8>).length dx_g_begin stopw));

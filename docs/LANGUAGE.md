@@ -299,6 +299,8 @@ let primes = [2 3 5 \
               7 11]
 ```
 
+A line holding only a comment between continued lines keeps the row going.
+
 A function declared `:>never` never returns: every path ends in `exit(...)`, a
 panic or an endless loop, and a call to it ends its branch like `exit` does.
 How deep calls can nest depends on the target. On native targets the main thread and each task have

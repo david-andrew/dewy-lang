@@ -278,10 +278,19 @@ row_break_ends=(pos:SourceHintWord):>array<int64>=>{
     loop i <? stop {
         let c=bytes[i]
         if c =? b'\\' {
-            # (a `\` continues the line: the break after it is not a row's)
+            # (a `\` continues the line: the break after it is not a row's, nor those of the
+            # comment-only lines that follow, as the lexer reads them)
             i += 1
             if i <? stop and bytes[i] =? 13 {i += 1}
             if i <? stop {i += 1}
+            loop true {
+                let k=i
+                loop k <? stop and (bytes[k] =? 32 or bytes[k] =? 9 or bytes[k] =? 13) {k += 1}
+                if k + 1 >=? stop or bytes[k] not=? b'#' or bytes[k + 1] =? b'\{' {break}
+                loop k <? stop and bytes[k] not=? 10 {k += 1}
+                if k >=? stop {break}
+                i = k + 1
+            }
             continue
         }
         if c =? b'#' {
