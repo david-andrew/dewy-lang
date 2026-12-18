@@ -1027,16 +1027,53 @@ fact_mask_end=(b:FactBound t:NumericWord):>NumericWord=>{
     if b.lo >=? 0 {return b.hi xor FACT_MIN}
     FACT_MAX
 }
-# The prelude's integer `mod(a b kind)` with the floor kind (the default, or
-# written `'floor'`), `a % b` by another spelling (the function is `let r=a % b`
-# and nothing else for this kind), so it gets the operator's remainder facts.
-# Only calls of the library's own `mod` get here. O(1).
-fact_mod_call=(n:NumericWord):>bool=>$unsafe {
-    if nkids(n) not=? 3 or not fact_scalar(ntype(n)) or not is_int(ntype(n)) or fact_type(ntype(n)) =? T_U64 or not fact_library_call(n "mod") {return false}
-    if files[pos_file(nodes.ptr[NumericWord(fns.ptr[NumericWord(nodes.ptr[n].sym)].decl)].pos)].path not=? "{lib_dir}/prelude/numbers.dewy" {return false}
+# Only literal modes on the integer prelude overloads. Neither a dynamic
+# mode nor a user-defined mod promises any particular sign. O(1).
+fact_mod_call=(n:NumericWord):>NumericWord=>$unsafe {
+    if nkids(n) not=? 3 or not fact_scalar(ntype(n)) or not is_int(ntype(n)) or fact_type(ntype(n)) =? T_U64 or not fact_library_call(n "mod") {return 0}
+    if files[pos_file(nodes.ptr[NumericWord(fns.ptr[NumericWord(nodes.ptr[n].sym)].decl)].pos)].path not=? "{lib_dir}/prelude/numbers.dewy" {return 0}
     let k=kid(n 2)
-    if nodes.ptr[k].kind =? 'dotname' {return name_of(NumericWord(nodes.ptr[k].name)) =? "floor"}
-    nodes.ptr[k].kind =? 'str_lit' and nodes.ptr[k].aux =? 0 and node_sval(nodes.ptr[k].op_ext) >=? 0 and name_of(NumericWord(node_sval(nodes.ptr[k].op_ext))) =? "floor"
+    let name:NumericWord=0
+    if nodes.ptr[k].kind =? 'dotname' {name=NumericWord(nodes.ptr[k].name)}
+    else if nodes.ptr[k].kind =? 'str_lit' and nodes.ptr[k].aux =? 0 and node_sval(nodes.ptr[k].op_ext) >=? 0 {name=NumericWord(node_sval(nodes.ptr[k].op_ext))}
+    else {return 0}
+    let mode=name_of(name)
+    if mode =? "floor" {return 1}
+    if mode =? "trunc" {return 2}
+    if mode =? "euclid" {return 3}
+    0
+}
+# Truncation follows the dividend, Euclidean remainder is nonnegative.
+# Both have magnitude strictly below the *evaluated* divisor's magnitude.
+# Keep the open ends of mathematical integers open. Subtract one before
+# negating so the finite int64.min divisor needs no wider intermediate.
+# O(1) indexed projections plus the incident rows of the two operands.
+fact_mod=(@s:FactState n:NumericWord kind:NumericWord a:NumericWord b:NumericWord):>NumericWord=>{
+    if kind =? 1 {return fact_floor(@s n 2 a b true)}
+    let x=fact_bound(s a)
+    let y=fact_bound(s b)
+    if not x.wide and x.lo <? 0 {x.lo=max(x.lo fact_relational(s a false))}
+    if not y.wide and y.lo <? 1 and y.hi >=? 1 {y.lo=max(y.lo fact_relational(s b false))}
+    let nonnegative=kind =? 3 or not x.wide and x.lo >=? 0
+    if nonnegative and not y.wide and y.lo >? 0 {return fact_floor(@s n 2 a b true)}
+    let r=FactBound()
+    if not y.wide and fact_host_finite(s b) {
+        let top=max(max(1 y.hi) - 1 (-(min(-1 y.lo) + 1)))
+        r.lo=-top
+        r.hi=top
+    }
+    if nonnegative {r.lo=0}
+    if kind =? 2 and not x.wide {
+        r.lo=max(r.lo min(0 x.lo))
+        r.hi=min(r.hi max(0 x.hi))
+    }
+    let v=fact_new(@s r FactTerm(origin=n type=ntype(n)))
+    if v <=? 0 or b <=? 0 or y.wide {return v}
+    if y.hi <? 0 {fact_difference(@s b v (-1) n)}
+    let limit=if y.lo >? 0 {b} else {fact_magnitude(@s b T_MATH_INT)}
+    fact_difference(@s v limit (-1) n)
+    if r.lo <? 0 {fact_difference(@s fact_magnitude(@s v T_MATH_INT) limit (-1) n)}
+    v
 }
 # The prelude's integer `abs(x)`: x or -x, whichever is not negative. O(1).
 fact_abs_call=(n:NumericWord):>bool=>{
@@ -1090,15 +1127,38 @@ fact_bit_count=(@s:FactState n:NumericWord kind:NumericWord a:NumericWord):>Nume
     }
     fact_new(@s b FactTerm(type=ntype(n)))
 }
-fact_abs=(@s:FactState n:NumericWord a:NumericWord):>NumericWord=>{
+# A mathematical magnitude belongs to its immutable operand value, so
+# abs(b) before or after a mod call sees the same limit. Keep fixed-width
+# overloads separate (in particular, the magnitude of int64.min).
+const FACT_MAGNITUDE:int64=-89
+fact_magnitude=(@s:FactState a:NumericWord t:NumericWord):>NumericWord=>{
     let x=fact_bound(s a)
     let nz=x.nz or not x.wide and (x.lo >? 0 or x.hi <? 0)
-    if x.wide {return fact_new(@s FactBound(0 FACT_MAX nz wide=true) FactTerm(type=ntype(n)))}
+    if x.wide {return fact_new(@s FactBound(0 FACT_MAX nz wide=true) FactTerm(type=t))}
     # (the most negative end has no negation in the word: unbounded above)
-    let lo:NumericWord=if x.lo >=? 0 {x.lo} else if x.hi =? FACT_MIN {FACT_MAX} else if x.hi <=? 0 {-x.hi} else {0}
+    # Do not encode 2^63 as the singleton FACT_MAX (a finite word).
+    let lo:NumericWord=if x.lo >=? 0 {x.lo} else if x.hi =? FACT_MIN {0} else if x.hi <=? 0 {-x.hi} else {0}
     let hi:NumericWord=if x.lo =? FACT_MIN {FACT_MAX} else {max(x.hi (-x.lo))}
-    fact_new(@s FactBound(lo hi nz or lo >? 0) FactTerm(type=ntype(n)))
+    if a >? 0 and t =? T_MATH_INT {
+        let i=fact_projection_find(s a FACT_MAGNITUDE false)
+        if i >=? 0 {
+            let prior=s.projections[i].value
+            let p=fact_bound(s prior)
+            if lo >? p.lo or hi <? p.hi {fact_set_bound(@s prior FactBound(max(lo p.lo) min(hi p.hi) p.nz or nz))}
+            return prior
+        }
+    }
+    let v=fact_new(@s FactBound(lo hi nz or lo >? 0) FactTerm(type=t))
+    if a >? 0 and t =? T_MATH_INT and v >? 0 and s.projections.length <? FACT_CAP {
+        fact_add_projection(@s FactProjection(a FACT_MAGNITUDE false v))
+        if x.lo >=? 0 {
+            fact_difference(@s a v 0)
+            fact_difference(@s v a 0)
+        }
+    }
+    v
 }
+fact_abs=(@s:FactState n:NumericWord a:NumericWord):>NumericWord=>fact_magnitude(@s a ntype(n))
 fact_extremum_call=(n:NumericWord):>bool=>{
     nkids(n) =? 2 and fact_scalar(ntype(n)) and is_int(ntype(n)) and (fact_prelude_call(n "min") or fact_prelude_call(n "max"))
 }
