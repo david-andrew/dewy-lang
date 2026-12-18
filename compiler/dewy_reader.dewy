@@ -6014,6 +6014,10 @@ rd_dc_expr_end_spread=(@reader_ctx:ParserContext @reader_nodes:array<Node> left:
             reader_ctx.depth = (int64<overflow='wrap'>(reader_ctx.depth) - 1)
             return left
         }
+        if reader_ctx.flags.param_default and rd_dc_marker_after_default(@reader_ctx false) {
+            reader_ctx.depth = (int64<overflow='wrap'>(reader_ctx.depth) - 1)
+            return left
+        }
         if ((not reader_ctx.flags.report_now) or (rd_dc_spread_outside(@reader_ctx pos) =? 0)) {
             return 0
         }
@@ -7967,7 +7971,10 @@ rd_dc_function_literal=(@reader_ctx:ParserContext @reader_nodes:array<Node> name
             }
         }
         if rd_dn_accept(@reader_ctx 'assign') {
+            let saved_default:bool=reader_ctx.flags.param_default
+            reader_ctx.flags.param_default = not bare
             let initial:int64=rd_dc_expr(@reader_ctx @reader_nodes 11)
+            reader_ctx.flags.param_default = saved_default
             if (initial =? 0) {
                 return 0
             }
@@ -7975,6 +7982,15 @@ rd_dc_function_literal=(@reader_ctx:ParserContext @reader_nodes:array<Node> name
                 rd_dc_report(@reader_ctx reader_nodes.ptr[initial].pos "a rest parameter takes no default: with no arguments left for it, it is empty");
             }
             reader_nodes.ptr[p].b = int32<overflow='wrap'>(initial)
+            # (`b:int64=2 ... c:int64`: the `...` after a default ends the positional run too, left
+            # unread by rd_dc_expr_end_spread, as `...rest:C` after one is, the next parameter)
+            if (not bare) and (not rest) and rd_dc_marker_after_default(@reader_ctx true) {
+                if keyword_only {
+                    return 0
+                }
+                reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
+                keyword_only = true
+            }
         }
         if rest {
             keyword_only = true
@@ -13264,6 +13280,17 @@ rd_dc_spawn=(@reader_ctx:ParserContext @reader_nodes:array<Node> token:DewyLexem
         return 0
     }
     reader_ctx.stores.host[0].dw_task_spawn(g value pos)
+}
+
+# `... name:T` at the reader's position, after a parameter's default: the keyword-only marker
+# (spaced) or a rest parameter (`...rest:C`, attached, read as the next parameter); only the
+# marker when spaced_only.
+rd_dc_marker_after_default=(@reader_ctx:ParserContext spaced_only:bool):>bool=>$unsafe {
+    let p=reader_ctx.tokens.ptr + reader_ctx.at
+    if p[0].symbol not=? 'ellipsis' {
+        return false
+    }
+    (p[1].space or not spaced_only) and p[1].kind =? 'identifier' and p[1].symbol =? 'none' and p[2].symbol =? 'colon'
 }
 
 # `xs...` where no spread goes (dw_expr's mistake, noted; the `...` read).
