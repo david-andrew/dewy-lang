@@ -190,11 +190,40 @@ dx_brace_hint=(p:ptr<uint8> open:int64 stop:int64):>string=>$unsafe {
 dx_unterminated=(@lx:DewyLexer p:ptr<uint8> stop:int64 start:int64 message:string):>int64=>{
     let suspect=lx.suspect_brace
     let open=lx.interpolation_open
+    let raw=dx_raw_escaped_quote(p start)
+    if raw >=? 0 and (open <? 0 or open <? raw) {
+        dx_fail(@lx raw "this raw string ends at its `\\\"`: a raw string keeps `\\` as written, so that quote closes it and the rest reads as code; for a quote inside, use the other quote, `r'a\\\"b'`, or a plain string with `\\\"`");
+        return -1
+    }
     if open >=? 0 and open <? start {
         dx_fail(@lx open "unterminated string: this `\{` starts a string interpolation that does not end ({dx_brace_hint(p open stop)})");
     } else {dx_fail(@lx start message);}
     if suspect >=? 0 and suspect <? start and suspect not=? open {lx.note_at=suspect}
     -1
+}
+
+# (`r"a\"b"`: a raw string keeps `\`, so it ended at `\"`, and the text after that quote
+# began strings that pair up wrongly until one is unterminated far below). The last raw
+# string before start whose closing quote follows a `\` and runs straight into more text,
+# or -1. O(start), on the error path only.
+dx_raw_escaped_quote=(p:ptr<uint8> start:int64):>int64=>$unsafe {
+    let found:int64=-1
+    let i:int64=0
+    loop i + 1 <? start {
+        let q=p[i + 1]
+        if p[i] =? b'r' and (q =? b'"' or q =? b'\'') and (i =? 0 or not dx_ident_part(p[i - 1])) {
+            let j:int64=i + 2
+            loop j <? start and p[j] not=? q and p[j] not=? b'\n' {j+=1}
+            if j + 1 <? start and p[j] =? q and p[j - 1] =? b'\\' {
+                let next=p[j + 1]
+                if next not=? b' ' and next not=? b'\t' and next not=? b'\n' and next not=? b'\r' and next not=? b')' and next not=? b']' and next not=? b'}' and next not=? b',' and next not=? b';' {found=i}
+            }
+            i=j
+            continue
+        }
+        i+=1
+    }
+    found
 }
 
 dx_block_comment_error=(@lx:DewyLexer start:int64):>int64=>{
