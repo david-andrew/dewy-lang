@@ -91,6 +91,7 @@ str_set_unordered=(pos:ErrorContextWord ta:ErrorContextWord tb:ErrorContextWord)
 }
 implicit_capture_write=(l:ErrorContextWord pos:ErrorContextWord):>never=>$unsafe {
     let nm=name_of(ErrorContextWord(locals.ptr[l].name))
+    lazy_capture_write(l pos nm)
     err_notes.push([ErrorContextWord(nodes.ptr[ErrorContextWord(fns.ptr[ErrorContextWord(locals.ptr[l].owner)].decl)].pos) "note: the closure is here"])
     let outer=ErrorContextWord(local_outer(l))
     if outer >? 0 and ErrorContextWord(locals.ptr[outer].flags) & (LF_MUTPARAM | LF_PARTBORROW) not=? 0 and tkind(ErrorContextWord(locals.ptr[outer].type)) =? 'array' {
@@ -101,6 +102,16 @@ implicit_capture_write=(l:ErrorContextWord pos:ErrorContextWord):>never=>$unsafe
         err_notes.push([(-1) "help: `($capture {nm}) => ...` gives the closure its own copy, kept between calls; `($capture @{nm}) => ...` changes the enclosing '{nm}'"])
     }
     fatal(pos "this closure changes '{nm}', which it captures implicitly: capture it explicitly");
+}
+# A `lazy` body changing what it captured (`pull(@a)` of a generator parameter): it takes its
+# captures as they are when it is made and has no capture list, so its changing state is a
+# binding it makes, `let a2 = a`, which takes (or, for a generator, moves) the value.
+lazy_capture_write=(l:ErrorContextWord pos:ErrorContextWord nm:string):>void=>$unsafe {
+    let decl=ErrorContextWord(fns.ptr[ErrorContextWord(locals.ptr[l].owner)].decl)
+    if decl <=? 0 or nodes.ptr[decl].kind not=? 'lazy_' {return}
+    err_notes.push([ErrorContextWord(nodes.ptr[decl].pos) "note: the `lazy` body is here"])
+    err_notes.push([(-1) "help: bind it inside the `lazy` body first, `let {nm}2 = {nm}`, and use `{nm}2` there: the body's own bindings are the state it changes"])
+    fatal(pos "this `lazy` body changes '{nm}', which it takes as it is when the generator is made");
 }
 # a == b, a < b with types that do not compare
 # An arithmetic or comparison operand that is a union: the member to narrow to, as it
