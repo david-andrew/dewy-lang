@@ -200,20 +200,14 @@ def run_prompt(binary, text, directory, timeout, paced=False, raw=False):
     """Feed text (or bytes) to the prompt through a pseudo-terminal (as tests/repl_pty.py does); its whole
     process group ends with it."""
     import pty
-    from tests.repl_pty import ANSI, BANNER, REDRAW
+    from tests.repl_pty import ANSI, BANNER, REDRAW, close_master, start_drain
     master, slave = pty.openpty()
     env = _env({'DEWY_EMIT_WORKERS': '1', 'DEWY_REPL_HISTORY': str(directory / 'repl-history'),
                 'TMPDIR': str(directory)})
     process = subprocess.Popen([binary], cwd=directory, env=env, stdin=slave, stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE, start_new_session=True)
     os.close(slave)
-
-    def drain():  # (the terminal's echo of what is typed ahead must not fill its buffer)
-        with contextlib.suppress(OSError):
-            while os.read(master, 4096):
-                pass
-
-    threading.Thread(target=drain, daemon=True).start()
+    drain = start_drain(master)
     ahead = b''
     try:
         data = text if isinstance(text, bytes) else text.encode()
@@ -227,7 +221,7 @@ def run_prompt(binary, text, directory, timeout, paced=False, raw=False):
         with contextlib.suppress(ProcessLookupError, PermissionError):
             os.killpg(process.pid, signal.SIGKILL)
         process.wait(timeout=patience(10))
-        os.close(master)
+        close_master(master, drain)
     if not raw:  # (raw keeps the prompt's drawing: where it puts the cursor)
         out = REDRAW.sub(b'', ANSI.sub(b'', out)).replace(BANNER, b'', 1).replace(b'\r', b'')
     return process.returncode, out.decode(errors='replace'), err.decode(errors='replace')

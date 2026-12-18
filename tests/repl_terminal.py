@@ -15,6 +15,7 @@ import time
 
 import pytest
 
+from tests.repl_pty import close_master
 from tests.waiting import patience
 
 # keys, as terminals send them
@@ -204,5 +205,5 @@ class Terminal:
             except (ProcessLookupError, PermissionError):
                 pass
             self.process.wait(timeout=patience(10))
-            os.close(self.master)
+            close_master(self.master, self.reader)
         return raw
