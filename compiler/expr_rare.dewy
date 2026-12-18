@@ -36,6 +36,7 @@ from p"util.jo" import (files intern name_of pos_file)
 from p"habit_warnings.dewy" import (hw_check_repeat_array)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"witness_nodes.dewy" import (wit_text)
+from p"expr_source_hints.dewy" import (row_break_note row_break_written)
 from p"node_store.dewy" import (node_d node_with_aux2)
 
 RareExprWord:type=int64<overflow='wrap'>
@@ -380,6 +381,12 @@ check_matrix=(n:RareExprWord expected:RareExprWord):>int64=>$unsafe {
         if member not=? 0 {ex0=member}
     }
     let ex=if ex0 not=? 0 {representation_type(ex0)} else {0}
+    # (`let xs:array<uint64> = [`, then several values a line: rows, so 2-D, for a 1-D array; said
+    # before the values are checked as its elements, whose errors would hide it)
+    if ncols >? 1 and nodes.ptr[n].aux =? 0 and ex not=? 0 and types.ptr[ex].kind =? 'array' and not is_nd(ex) and tkind(telem(ex)) not=? 'array' and dewy_at(pos) and row_break_written(pos) {
+        row_break_note(pos)
+        fatal(pos "type mismatch: expected {dt(ex0)}, but this literal has rows, so it is 2-D: for one row, leave out the row breaks, and end a line with `\\` to continue the row on the next line")
+    }
     let arr=mk('array' pos)
     let args:array<int64>=[]
     let fname="__array2"
