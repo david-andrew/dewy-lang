@@ -11,10 +11,14 @@ from p"parser_ops.dewy" import (lx_assign)
 from p"util.jo" import (intern)
 from p"checker_state.dewy" import (mut_widen_off mut_widen_serial mut_widen_decls mut_widen_inits mut_widen_places psite_move)
 from p"check.jo" import (LF_ALIAS locals)
-from p"ast.jo" import (NF_AT NF_CHECKED NF_MUT add_flag mk nodes)
+from p"ast.jo" import (NF_AT NF_CHECKED NF_MUT add_flag kids mk nodes)
 from p"types.jo" import (T_VOID prune tkind type_eq types)
 from p"refine.jo" import (refine_active)
-from p"refine_metadata.dewy" import (representation_type)
+from p"refine_metadata.dewy" import (mut_lend_calls mut_lend_checks representation_type)
+from p"refine_predicates.dewy" import (ref_atoms_length_only)
+from p"refine.jo" import (ref_predicates)
+from p"nd_contracts.jo" import (nd_shape_predicates)
+from p"coerce_expression.dewy" import (coerce)
 
 MutWidenWord:type=int64<overflow='wrap'>
 
@@ -31,6 +35,33 @@ mut_widen_eligible=(a:MutWidenWord pt:MutWidenWord storage:MutWidenWord):>bool=>
     if nodes.ptr[e].kind not=? 'ident' or nodes.ptr[e].aux not=? int32(1) {return false}
     MutWidenWord(locals.ptr[MutWidenWord(nodes.ptr[e].sym)].flags) & LF_ALIAS =? 0
 }
+# Passing `@xs` for a plain `@p:array<T>` where `xs` stores `array<T C>`, C a length
+# contract: the borrow is exclusive, so the call may leave xs outside C (a `@` array
+# parameter's own length condition is checked at entry only), and the call is followed by a
+# check of C on xs, proven where the callee keeps C at every exit. Only for a variable named
+# directly or through fields. O(path length).
+mut_lend_eligible=(a:MutWidenWord pt:MutWidenWord storage:MutWidenWord):>bool=>$unsafe {
+    if not refine_active or mut_widen_off >? 0 {return false}
+    let p=prune(pt)
+    let st=prune(storage)
+    if types.ptr[p].kind not=? 'array' or types.ptr[st].kind not=? 'refined' {return false}
+    if not type_eq(prune(representation_type(st)) p) {return false}
+    let pred=MutWidenWord(types.ptr[st].st)
+    if nd_shape_predicates.has(pred) or not ref_atoms_length_only(ref_predicates[pred]) {return false}
+    let e=a
+    loop nodes.ptr[e].kind =? 'field' and nodes.ptr[e].b =? 0 {e=MutWidenWord(nodes.ptr[e].a)}
+    if nodes.ptr[e].kind not=? 'ident' or nodes.ptr[e].aux not=? int32(1) {return false}
+    MutWidenWord(locals.ptr[MutWidenWord(nodes.ptr[e].sym)].flags) & LF_ALIAS =? 0
+}
+# Lend a as it is, and check its storage contract again after the call (mut_widen_wrap).
+mut_lend_apply=(a:MutWidenWord storage:MutWidenWord):>void=>$unsafe {
+    let place=mut_widen_copy(a)
+    mut_lend_args[place]=a
+    mut_widen_places.push(place)
+    mut_widen_places.push(-prune(storage))
+}
+# (the lent argument of each place copy: its index in the call)
+let mut_lend_args:dict<int64 int64>=[]
 # The copy of the place a, as a value and not a borrow.
 mut_widen_copy=(a:MutWidenWord):>MutWidenWord=>$unsafe {
     let c=copy_place(a)
@@ -79,6 +110,18 @@ mut_widen_wrap=(n:MutWidenWord decls_mark:MutWidenWord places_mark:MutWidenWord 
     else {before.push(bc_stmt(operation pos))}
     let i=places_mark
     loop i <? MutWidenWord(mut_widen_places.length) {
+        if mut_widen_places[i + 1] <? 0 {
+            # (a lent array of a length contract: mut_lend_apply)
+            let storage=-mut_widen_places[i + 1]
+            let read=mut_widen_places[i]
+            nodes.ptr[read].type=int32(representation_type(storage))
+            let check=coerce(read storage)
+            mut_lend_checks[check]=[operation (kids(operation).index_of(mut_lend_args.get(read) ?? 0) ?? (-1))]
+            mut_lend_calls[operation]=(mut_lend_calls.get(operation) ?? 0) + 1
+            before.push(bc_stmt(check pos))
+            i += 2
+            continue
+        }
         let held=mk_ident_local(mut_widen_places[i + 1] pos)
         # (read as the plain value it holds, as `x = tmp` is: the contract is the storage's)
         nodes.ptr[held].type=int32(representation_type(MutWidenWord(locals.ptr[mut_widen_places[i + 1]].type)))

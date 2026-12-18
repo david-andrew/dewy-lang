@@ -52,7 +52,7 @@ from p"refine_metadata.dewy" import (is_total_dict nd_shaped_mut_args ref_depend
 from p"refine_siblings.dewy" import (ref_held_element ref_sib_holder ref_pair_call_finish ref_sib_in_place ref_sib_self_grows ref_pair_record ref_pair_role ref_pair_rewrite ref_pair_hint ref_pair_op_name ref_pair_reads ref_pair_validation ref_sib_free ref_sib_permutable ref_sib_dict_field ref_sib_field ref_sib_nested ref_sib_contract ref_sib_extension ref_sib_place_field ref_sib_value ref_sib_run_value ref_sib_run_checked)
 from p"refine_ops.dewy" import (call_result_type copy_checked ref_addr_max ref_length_literal ref_own_length ref_path_length ref_self_contract ref_self_k ref_self_lower_bound ref_self_published ref_type_contains str_set_const total_dict_keys ref_self_shrink ref_self_resolve ref_without_name)
 from p"call_argument_checks.dewy" import (match_type)
-from p"refine_predicates.dewy" import (ref_atoms_have_kind ref_atoms_projections_only ref_op_rank)
+from p"refine_predicates.dewy" import (ref_atoms_have_kind ref_atoms_length_only ref_atoms_projections_only ref_op_rank)
 from p"refine_resolve.dewy" import (ref_resolve_atoms)
 from p"refine_rational.dewy" import (ref_rational_atoms)
 from p"rational_types.dewy" import (bundled_rational_type)
@@ -1806,8 +1806,14 @@ ref_record_entry_contracts=(decl:int64 @params:array<int64>):>void=>$unsafe {
     loop i in [0..min(params.length nkids(decl))) {
         if not has_flag(kid(decl i) NF_MUT) {continue}
         let t=prune(params[i])
-        if types.ptr[t].kind not=? 'refined' or tkind(representation_type(t)) not=? 'struct_' {continue}
-        if not ref_atoms_projections_only(ref_predicates[RefineRareWord(types.ptr[t].st)]) {continue}
+        if types.ptr[t].kind not=? 'refined' {continue}
+        let rk=tkind(representation_type(t))
+        if rk =? 'struct_' {
+            if not ref_atoms_projections_only(ref_predicates[RefineRareWord(types.ptr[t].st)]) {continue}
+        }
+        # (an array's length, `@heap:array<T length >? 0>`; its elements' own contract,
+        # `array<addr<(<? n)>>`, stays a storage contract, on the element type)
+        else if rk not=? 'array' or nd_shape_predicates.has(RefineRareWord(types.ptr[t].st)) or not ref_atoms_length_only(ref_predicates[RefineRareWord(types.ptr[t].st)]) {continue}
         if borrowed.length =? 0 {borrowed=nd_mutable_signatures.get(decl) ?? fill(int64(0) params.length)}
         borrowed[i]=t
         params[i]=RefineRareWord(types.ptr[t].elem)

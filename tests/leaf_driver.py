@@ -123,6 +123,8 @@ iterable_signature=<T>(d:int64 @sig:T):>void=>{}
         jo_doubles.setdefault('mut_widen.dewy',
             'mut_widen_eligible=(a:int64 pt:int64 storage:int64):>bool=>false\n'
             'mut_widen_apply=(a:int64 pt:int64):>void=>{}\n'
+            'mut_lend_eligible=(a:int64 pt:int64 storage:int64):>bool=>false\n'
+            'mut_lend_apply=(a:int64 storage:int64):>void=>{}\n'
             'mut_widen_wrap=(n:int64 decls_mark:int64 places_mark:int64 r:int64):>int64=>r\n')
     # These isolated leaves have no inferred list declarations. The complete
     # compiler exercises local and global rechecking in the inference tests.

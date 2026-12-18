@@ -1714,9 +1714,12 @@ a member that calls, computes or prints is an error), and a caller's own check,
 as a shape is: `take = <T>(@q:PQueue<T q.length >? 0>):>T` needs `q.length >? 0` when the
 call starts, the body assumes it, and the body's writes may end it. The caller knows the
 condition after the call only where the callee proves it at every exit (`grow` that
-pushes, not `take`). A scalar `@p:int64<R>` is a different rule: the callee keeps `R`
+pushes, not `take`). A length condition on a `@` array parameter is checked the same way:
+`heappop = <T>(@heap:array<T length >? 0>):>T` needs `heap.length >? 0` when the call starts,
+and the body may pop the heap to empty. An element contract, `@xs:array<addr<(<? n)>>`, stays
+a storage contract. A scalar `@p:int64<R>` is a different rule: the callee keeps `R`
 through every write, so `R` holds of the place after the call. A function with a `@`
-record contract can't be a function value: a call through a handle proves nothing.
+record or array contract can't be a function value: a call through a handle proves nothing.
 A type's own method states its condition on its object in its parameter list,
 `pop = (length >? 0):>T => items.pop()`, and the same rules apply to it, with the object as the
 `@` parameter (see [Records and collections](#records-and-collections)).
@@ -1733,7 +1736,12 @@ main = () => {
 }
 ```
 
-Mutable `@` access requires an equivalent storage contract, with one exception: a plain
+Mutable `@` access requires an equivalent storage contract, with two exceptions. An array
+declared with a length contract, `let xs:array<int64 length <? 4> = []`, may be passed with `@`
+for a plain `@p:array<int64>` or one with a length condition; the call may leave `xs` outside
+its contract, and the caller proves it again after the call, from what the call left (a callee
+that only writes elements keeps the length) or where the callee keeps that same condition on
+every return. And a plain
 number, flag or float place (a local, or a field of one) may be passed with `@` for a parameter
 `@p:T<R>`. The place must satisfy `R` when the call starts, which is an obligation like any
 refinement's (`pos >=? 0` for `@pos:int64<(>=? 0)>`; the help names the check, or the

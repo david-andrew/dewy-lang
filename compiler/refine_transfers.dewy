@@ -20,7 +20,8 @@ from p"facts_values.dewy" import (fact_domain fact_project)
 from p"nd_contract_ops.dewy" import (fact_nd_projection)
 from p"nd_contracts.jo" import (nd_mutable_entry)
 from p"refine.jo" import (refine_active ref_fact_holder ref_narrowing ref_pair_held ref_pair_hints ref_predicates ref_self_active ref_self_established ref_self_shrinks refine_entry)
-from p"refine_metadata.dewy" import (ref_encoded representation_type)
+from p"facts_summaries.dewy" import (fact_lend_kept)
+from p"refine_metadata.dewy" import (mut_lend_checks mut_lend_open mut_lend_seen ref_encoded representation_type)
 from p"refine_ops.dewy" import (ref_self_k)
 from p"refine_rare.dewy" import (total_dict_unproven ref_named_locals ref_self_assume ref_self_truth ref_self_written_truth ref_self_fail)
 from p"refine_siblings.dewy" import (ref_sib_assume ref_sib_fail ref_sib_literal_truth ref_sib_lists_truth ref_sib_truth)
@@ -176,6 +177,8 @@ ref_check=(n:int64 self:int64 args:array<int64> @s:FactState):>void=>$unsafe {
 # checked against it, so `s:1|3` passed on as `odd(s)` or copied needs no proof of the
 # gap again. Its facts keep only the interval, `s not=? 2` among them would be lost.
 ref_declared_holds=(n:int64 t:int64):>bool=>$unsafe {
+    # (a check after a call that lent the local, which the call may have left outside it)
+    if mut_lend_checks.length >? 0 and mut_lend_checks.has(n) {return false}
     let a=RefineTransferWord(nodes.ptr[n].a)
     if a <=? 0 or nodes.ptr[a].kind not=? 'ident' or nodes.ptr[a].aux not=? int32(1) {return false}
     let sym=RefineTransferWord(nodes.ptr[a].sym)
@@ -183,7 +186,38 @@ ref_declared_holds=(n:int64 t:int64):>bool=>$unsafe {
     let declared=RefineTransferWord(locals.ptr[sym].type)
     declared not=? 0 and zonk(declared) =? t
 }
+# Whether the facts prove contract t (of lengths and constants only) of value self now,
+# reporting nothing. O(atoms).
+ref_holds_now=(t:int64 self:int64 @s:FactState):>bool=>$unsafe {
+    let base=RefineTransferWord(types.ptr[t].elem)
+    loop atom in ref_predicates[RefineTransferWord(types.ptr[t].st)] {
+        if atom.op =? 'kw_in' or atom.a.kind >? 1 or atom.b.kind >? 1 {return false}
+        let a=ref_value(atom.a self [] base @s)
+        let b=ref_value(atom.b self [] base @s)
+        if a =? 0 or b =? 0 or fact_compare(s atom.op a b) <=? 0 {return false}
+    }
+    true
+}
 ref_check_held=(n:int64 self:int64 args:array<int64> @s:FactState):>void=>$unsafe {
+    # (the check closing a lending call's open contract, mut_lend_apply: proven where the callee
+    # keeps it on every return, else from what the facts know the call left)
+    let lend_unseen=false
+    if mut_lend_checks.length >? 0 and mut_lend_checks.has(n) {
+        mut_lend_open=false
+        let lent=zonk(RefineTransferWord(node_aux2(nodes.ptr[n].op_ext)))
+        if fact_speculating =? 0 and s.live and fact_lend_kept(n lent) {
+            nodes.ptr[n].ival=1
+            fact_validated[n]=true
+            ref_assume(lent self args @s)
+            return
+        }
+        # (the facts skipped the call, proving a deferred obligation from a slice: what they know
+        # of the place is from before it)
+        let call=mut_lend_checks[n][0]
+        let left=mut_lend_seen.get(call) ?? 0
+        lend_unseen=left <=? 0
+        if left <=? 1 {mut_lend_seen.remove(call);} else {mut_lend_seen[call]=left - 1}
+    }
     if fact_speculating >? 0 {
         ref_assume(zonk(RefineTransferWord(node_aux2(nodes.ptr[n].op_ext))) self args @s)
         return
@@ -292,6 +326,7 @@ ref_check_held=(n:int64 self:int64 args:array<int64> @s:FactState):>void=>$unsaf
             if fact_policy =? 'RequireStatic' or fact_query and ref_narrowing.has(n) {wit_refinement(n t atom self a b s false)}
         }
     }
+    if lend_unseen {proven=false}
     if fact_try_active {
         if not proven {
             if fact_try_allow_rt and dir_policy(nodes.ptr[n].pos) =? DIR_RUNTIME {

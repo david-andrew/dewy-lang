@@ -17,7 +17,7 @@ from p"nd_contracts.jo" import (fact_nd_functions fact_nd_names nd_entry_arg_che
 from p"ownership.jo" import ownership_decls
 from p"ownership_types.dewy" import (ownership_fact_type ownership_type)
 from p"refine.jo" import refine_entry
-from p"refine_metadata.dewy" import (mk_refined nd_replaced_locals nd_shaped_mut_args representation_type)
+from p"refine_metadata.dewy" import (mk_refined mut_lend_calls mut_lend_checks mut_lend_open mut_lend_seen nd_replaced_locals nd_shaped_mut_args representation_type)
 from p"refine_transfers.dewy" import (ref_assume ref_check)
 from p"sequence_selectors.dewy" import fact_sequence_classify
 from p"types.jo" import (T_BOOL T_F32 T_FLOAT T_INT T_MATH_INT is_int prune structs telem tkind type_eq types)
@@ -402,6 +402,19 @@ nd_query_plain_store=(n:NdQueryWord):>bool=>{
     effect_share(nd_elem(representation_type(ntype(kid(n 0)))))
 }
 
+# A `@` contract checked at each call and assumed at entry, not kept by storage: a record's
+# (`@s:Stack<s.length >? 0>`) or a plain array's length (`@heap:array<T length >? 0>`), both
+# by refine_rare ref_record_entry_contracts; N-D shapes take their own route. O(1).
+nd_query_entry_contract=(t:NdQueryWord):>bool=>$unsafe {
+    if t =? 0 {return false}
+    let rt=representation_type(t)
+    let k=tkind(rt)
+    if k =? 'struct_' {return not is_nd(rt)}
+    if k not=? 'array' {return false}
+    let pt=prune(t)
+    not (types.ptr[pt].kind =? 'refined' and nd_shape_predicates.has(NdQueryWord(types.ptr[pt].st)))
+}
+
 # A shaped place parameter constrains the entry value, independent of storage authority.
 nd_mutable_types=(f:NdQueryWord):>array<int64>=>$unsafe {
     if nd_mutable_signatures.length =? 0 or f <=? 0 {return []}
@@ -451,7 +464,7 @@ nd_query_mutable_check=(n:NdQueryWord @s:FactState values:array<int64>):>void=>$
             nodes[c].aux=int32(int64(CV.refinement))
             nodes[c].op_ext=node_with_aux2(nodes[c].op_ext (int32<overflow='wrap'>(contract)))
             nodes[c].type=int32<overflow='wrap'>(representation_type(contract))
-            if tkind(representation_type(contract)) =? 'struct_' and not is_nd(representation_type(contract)) {nd_entry_arg_checks[arg]=c}
+            if nd_query_entry_contract(contract) {nd_entry_arg_checks[arg]=c}
             checks.push(c)
         }
         nd_mutable_checks[n]=checks
@@ -536,6 +549,10 @@ nd_query_reset=():>void=>{
     nd_entry_arg_checks=dict<int64 int64>()
     nd_return_shape_checks=dict<int64 bool>()
     nd_shaped_mut_args=dict<int64 int64>()
+    mut_lend_checks=dict<int64 [int64 int64]>()
+    mut_lend_calls=dict<int64 int64>()
+    mut_lend_seen=dict<int64 int64>()
+    mut_lend_open=false
     nd_replaced_locals=dict<int64 bool>()
     fact_nd_names=dict<int64 int64>()
     fact_nd_functions=[]
