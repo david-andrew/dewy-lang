@@ -6,6 +6,7 @@ from p"ast.jo" import (nodes)
 from p"check.jo" import (LF_ALIAS LF_CAPTURE LF_MUTPARAM LF_VALUECAP locals)
 from p"checks_thin_expr.dewy" import (mutable_index)
 from p"diagnostic_exit.dewy" import (fatal)
+from p"lower_analysis.dewy" import (la_type_may_contain la_unwrap_type)
 from p"partition_ops.dewy" import (partition_disjoint)
 
 MutableRouteWord:type=int64<overflow='wrap'>
@@ -37,7 +38,15 @@ mutable_borrowed_overlap=(a:MutableRouteWord b:MutableRouteWord):>bool=>$unsafe 
     let bx=x not=? 0 and MutableRouteWord(locals.ptr[x].flags) & LF_MUTPARAM not=? 0
     let by=y not=? 0 and MutableRouteWord(locals.ptr[y].flags) & LF_MUTPARAM not=? 0
     if not bx and not by {return false}
-    x =? 0 or y =? 0 or locals.ptr[x].owner not=? locals.ptr[y].owner
+    if x not=? 0 and y not=? 0 and locals.ptr[x].owner =? locals.ptr[y].owner {return false}
+    # Compare owning places, after following aliases and shared captures.
+    # Different array element types rule out identical storage, but either
+    # root may be a subplace of the other (a row, or an array in a field).
+    # Reuse the depth-limited containment query only for ambiguous borrows.
+    let ta=la_unwrap_type(MutableRouteWord(nodes.ptr[a].type))
+    let tb=la_unwrap_type(MutableRouteWord(nodes.ptr[b].type))
+    if ta <=? 0 or tb <=? 0 or ta =? tb {return true}
+    la_type_may_contain(ta tb 0) or la_type_may_contain(tb ta 0)
 }
 
 mutable_overlap=(a:MutableRouteWord b:MutableRouteWord):>bool=>$unsafe {

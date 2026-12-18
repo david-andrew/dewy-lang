@@ -1296,10 +1296,11 @@ operand's width, the right operand taking the same proven conversion. Mutable ar
 containers require matching element types: an `int` local is not an `@int64` place. Two mutable arguments in one call
 must be disjoint: the same binding, a parent and its field/element, or possibly
 equal indices of one array are rejected. Distinct fields and distinct constant
-indices are accepted. An `@` parameter may be its caller's global or captured
-variable, so passing it together with one is rejected too; distinct `@`
-parameters of one function are disjoint, and writing one keeps what is known
-of the others.
+indices are accepted. An `@` parameter may borrow a global or a captured
+variable. Passing both is allowed when their storage types prove they are
+disjoint. For example, `array<int32>` and `array<int64>` are disjoint, but an
+`array<int64>` may be a row of an `array<array<int64>>`. Distinct `@` parameters
+of one function are disjoint, and writing one keeps what is known of the others.
 
 Floats are strict IEEE 754 binary32 and binary64. NaN, the infinities, signed
 zero and subnormals are ordinary values, not traps: `1.0/0.0` is `inf`, `0.0/0.0`
