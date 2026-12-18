@@ -53,7 +53,7 @@ from p"refine.jo" import (ref_length_operands ref_narrowing ref_opt_arms ref_pre
 from p"refine_metadata.dewy" import (representation_type)
 from p"refine_ops.dewy" import (total_dict_keys)
 from p"refinement_types.dewy" import (FACT_JOIN_TOMB FACT_MIN FactBound RefAtom RefTerm)
-from p"types.jo" import (T_BOOL T_MATH_INT T_NEVER T_U64 fields is_int prune struct_targ structs tkind types)
+from p"types.jo" import (T_BOOL T_MATH_INT T_NEVER T_U64 fields is_int prune struct_targ structs telem tkind types)
 from p"type_ops.dewy" import (dt dt_named type_str zonk)
 from p"util.jo" import (err_held_on err_notes errors_only files intern name_of pos_file pos_in_lib pos_off)
 from p"source_queries.dewy" import (line_col pos_str)
@@ -1707,6 +1707,7 @@ wit_index_report=(n:WitWord @s:FactState index:WitWord length:WitWord lo:WitWord
         let guard="0 <=? {i.text} <? {base}.length and {base}[{i.text}] >=? 0"
         err_notes.push([(-1) "help: callers must supply a valid index and a nonnegative offset. Check both here by starting the predicate with `{guard} and …`"])
     } else {wit_index_parameter_help(parameter a lo not=? 1 escaped and hi not=? 1 inclusive)}
+    if i.literal and lo =? 1 and hi not=? 1 and not inclusive and not hidden and not positions {wit_length_parameter_help(a i.text)}
     if dir_defer(n headline true) {return}
     wit_fail(nodes.ptr[n].pos headline)
 }
@@ -1987,6 +1988,32 @@ wit_index_parameter_help=(l:WitWord base:WitWord lower:bool upper:bool inclusive
     } else {
         err_notes.push([(-1) "help: or state it where the parameter is declared, `{mark}{name}:{dt(prune(lt))}<{bounds}>`: each caller then proves it"])
     }
+}
+# (`values[0]` of a parameter the body cannot resize: its length can be
+# stated where it is declared, `values:array<int64 length >? 0>`. O(1))
+wit_length_parameter_help=(a0:WitWord k:string):>void=>$unsafe {
+    let a=a0
+    loop a >? 0 and nodes.ptr[a].kind =? 'addr' {a=WitWord(nodes.ptr[a].a)}
+    let l=wit_index_parameter(a)
+    if l <=? 0 or fact_owner <=? 0 or WitWord(locals.ptr[l].owner) not=? fact_owner or k =? "" {return}
+    if WitWord(locals.ptr[l].flags) & (LF_ADDR | LF_EXPOSED | LF_MUTPARAM | LF_RESIZED | LF_SHARED) not=? 0 {return}
+    loop c in (k as array<uint8>) {if c <? 48 or c >? 57 {return}}
+    # (Dewy reads its value parameters through private locals with the same
+    # names: the signature's own parameter carries any refinement)
+    let declared=l
+    loop p in fns.ptr[fact_owner].params {
+        if locals.ptr[p].name =? locals.ptr[l].name {declared=WitWord(p); break}
+    }
+    let lt=prune(WitWord(locals.ptr[declared].type))
+    let name=name_of(WitWord(locals.ptr[l].name))
+    let kind=tkind(lt)
+    if kind =? 'refined' {
+        err_notes.push([(-1) "help: or add `and length >? {k}` to the refinement on parameter `{name}`: each caller then proves it"])
+        return
+    }
+    let stated=if kind =? 'array' {"array<{dt(prune(telem(lt)))} length >? {k}>"} else if kind =? 'str_' {"string<length >? {k}>"} else {""}
+    if stated =? "" {return}
+    err_notes.push([(-1) "help: or state it where the parameter is declared, `{name}:{stated}`: each caller then proves it"])
 }
 # (`xs[argmax(xs)]`, argmax returning a plain `int`: what its body proves
 # holds for every input, an empty xs among them, where no index is below the
