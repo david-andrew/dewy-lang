@@ -7,6 +7,7 @@ from p"expression_types.dewy" import (ntype)
 from p"facts_arrays.dewy" import fact_array_get_call
 from p"refine_metadata.dewy" import representation_type
 from p"witness_nodes.dewy" import wit_text
+from p"witness_ops.dewy" import wit_call_text
 from p"checked_expression_nodes.dewy" import (type_node_of)
 
 from p"@lib/core/str.jo" import (starts_with)
@@ -36,7 +37,7 @@ from p"source_queries.dewy" import (pos_str)
 from p"util.jo" import (err_notes files intern name_of pos_file)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"checker_types.dewy" import (tb_nominal_has_parent tb_nominal_parent_len)
-from p"node_store.dewy" import (node_mod node_with_aux2)
+from p"node_store.dewy" import (node_mod node_op node_with_aux2)
 
 ErrWord:type=int64<overflow='wrap'>
 let nominal_has_parent:array<bool>=[]
@@ -345,7 +346,14 @@ check_propagate=(n:ErrWord expected:ErrWord):>ErrWord=>$unsafe {
     if gen_in_lazy() {return gen_propagate(n expected)}
     let inst=ErrWord(ctxs[cx].inst)
     if fns.ptr[inst].kind =? FK_INIT {entry_propagation(n inst)}
-    if nodes.ptr[n].b =? 0 {return xq_check(n expected)}
+    if nodes.ptr[n].b =? 0 {
+        let operand=ErrWord(nodes.ptr[n].a)
+        let was_call=operand >? 0 and nodes.ptr[operand].kind =? 'call'
+        let t=xq_check(n expected)
+        propagate_compared_failure(n)
+        propagate_cannot_fail(n operand was_call inst)
+        return t
+    }
     let inferring=ctxs[cx].infer_ret and propagate_inferring(inst)
     if ctxs[cx].infer_ret and not inferring {propagate_error(n 1 0 0)}
     let at=prune(check_expr(ErrWord(nodes.ptr[n].a) 0))
@@ -384,6 +392,65 @@ check_propagate=(n:ErrWord expected:ErrWord):>ErrWord=>$unsafe {
         fatal(nodes.ptr[n].pos "or_throw cannot propagate {missing}: the declared return type is {result}; add them, `:>{result} | {missing}`, or handle them here with `match`")
     }
     propagate_rewrite(n a exceptions members.length expected)
+}
+# `a =? f(x) or_throw` is `(a =? f(x)) or_throw` (LANGUAGE.md's precedence table): the
+# comparison cannot fail, so `or_throw` would pass nothing on while `a` is compared with
+# `f(x)`'s failure. An error naming the grouping that forwards it. (error path only; O(1))
+propagate_compared_failure=(n0:ErrWord):>void=>$unsafe {
+    # (`a not=? b` may be `not (a =? b)`)
+    let n=n0
+    loop n >? 0 and (nodes.ptr[n].kind =? 'not_' or nodes.ptr[n].kind =? 'unary' and nodes.ptr[n].a >? 0 and nodes.ptr[ErrWord(nodes.ptr[n].a)].kind =? 'binary') {n=ErrWord(nodes.ptr[n].a)}
+    if n <=? 0 or nodes.ptr[n].kind not=? 'binary' {return}
+    let op=node_op(nodes.ptr[n].op_ext)
+    # (frozen Tok.eq 69, ne 70, lt 71, le 72, gt 73, ge 74)
+    if op <? int32(69) or op >? int32(74) {return}
+    loop side0 in [ErrWord(nodes.ptr[n].a) ErrWord(nodes.ptr[n].b)] {
+        let side=side0
+        # (and the wrapper a union operand gets, a one-argument call of aux 3)
+        loop side >? 0 {
+            if nodes.ptr[side].kind =? 'conv' or nodes.ptr[side].kind =? 'narrow' {side=ErrWord(nodes.ptr[side].a)}
+            else if nodes.ptr[side].kind =? 'call' and nodes.ptr[side].aux =? int32(3) and nkids(side) =? 1 {side=kid(side 0)}
+            else {break}
+        }
+        if side <=? 0 {continue}
+        let fails=false
+        loop t in value_members(prune(ntype(side))) {
+            if exception_member(t) {fails=true; break}
+        }
+        if not fails {continue}
+        let text=wit_text(side)
+        let shown=if text not=? "" {text} else {wit_call_text(side 0)}
+        let operand=if shown not=? "" {"`{shown}`"} else {"the failing operand"}
+        let fix=if shown not=? "" {": write `({shown} or_throw)` inside the comparison"} else {": put `or_throw` on the failing operand, inside the comparison"}
+        err_notes.push([(-1) "help: `or_throw` binds looser than a comparison, so it applies to the comparison's bool, which cannot fail{fix}"])
+        fatal(nodes.ptr[n0].pos "this compares with {operand}'s failure: `or_throw` here passes nothing on")
+    }
+}
+# `x or_throw` where x cannot fail passes nothing on: an error in the program's own code.
+# (a generic instance's operand may fail for another type argument: not there; O(members))
+# A call is judged by its callee's declared result: checked constant arguments can
+# drop the failure from this call's type (`date("14/3/2027" "d/M/y")`), and a file
+# under `$explicit_allocation_failure` may pass on OutOfMemory its types do not show.
+propagate_cannot_fail=(n:ErrWord operand:ErrWord was_call:bool inst:ErrWord):>void=>$unsafe {
+    let pos=nodes.ptr[n].pos
+    if operand <=? 0 or not dewy_at(pos) or inst <=? 0 or fns.ptr[inst].targs.length >? 0 {return}
+    if oom_files.length >? 0 and oom_files.has(pos_file(pos)) {return}
+    let t=prune(ntype(operand))
+    if was_call {
+        if nodes.ptr[operand].kind not=? 'call' or nodes.ptr[operand].aux not=? 0 or nodes.ptr[operand].sym <=? 0 {return}
+        let declared=prune(ErrWord(fns.ptr[ErrWord(nodes.ptr[operand].sym)].ret))
+        loop m in value_members(declared) {
+            if exception_member(m) {return}
+        }
+    }
+    loop m in value_members(t) {
+        if exception_member(m) {return}
+    }
+    let text=wit_text(operand)
+    let shown=if text not=? "" {text} else {wit_call_text(operand 0)}
+    let what=if shown not=? "" {"`{shown}`"} else {"this value"}
+    err_notes.push([(-1) "help: remove `or_throw`, or put it on the operand that can fail"])
+    fatal(pos "{what} cannot fail (it is {dt(t)}): `or_throw` here passes nothing on")
 }
 # Use the ordinary inferred-return log, created only when a module initializer
 # contains propagation. A back edge importing the entry file is an import too.
