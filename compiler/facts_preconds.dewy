@@ -446,7 +446,10 @@ pc_extract_term=(s:FactState val:PrecondWord):>[RefTerm string bool]=> {
         if not e.is_map and e.val =? val {return [e.term e.label true]}
     }
     let b=fact_bound(s val)
-    if not b.wide and b.lo =? b.hi {return [RefTerm(1 b.lo) "{b.lo}" true]}
+    # (a uint64 value past int64.max, `uint64.max`, is held at the bound FACT_MAX,
+    # not as itself: no constant term, as no uint64 parameter is one either)
+    let held=b.lo =? FACT_MAX and val <? fact_terms.length and fact_terms[val].type =? T_U64
+    if not b.wide and b.lo =? b.hi and not held {return [RefTerm(1 b.lo) "{b.lo}" true]}
     loop e in fact_precond_entries {
         if e.is_map or (e.term.path.length >? 0 and e.term.path[0] =? ND_STORAGE_VALID) {continue}
         let d=fact_shortest(s val e.val)
