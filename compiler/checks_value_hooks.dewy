@@ -540,6 +540,15 @@ expr_other=(n:int64 expected:int64):>int64=>$unsafe {
     }
     if k =? 'lambda' {t=check_lambda(n lambda_member(n expected))} else if k =? 'match_' {t=check_match(n expected)} else if k =? 'block' {
         let snapshots=node_aux2(nodes.ptr[n].op_ext) =? -17 or node_aux2(nodes.ptr[n].op_ext) =? -20 or node_aux2(nodes.ptr[n].op_ext) =? -21
+        # (into `array<[int int]> | E` or `array<[int int]>?`: the elements take the array's element type)
+        if ex not=? 0 and has_flag(n NF_COMPREHENSION) and files[pos_file(nodes.ptr[n].pos)].is_dewy {
+            let member=literal_union_member(n ex)
+            if member not=? 0 {ex=member}
+            else if types.ptr[ex].kind =? 'opt' {
+                let inner=prune(ValueHookWord(types.ptr[ex].elem))
+                if types.ptr[inner].kind =? 'array' or types.ptr[inner].kind =? 'fixed' {ex=inner}
+            }
+        }
         if not snapshots and has_flag(n NF_COMPREHENSION) and ex not=? 0 and types.ptr[ex].kind =? 'array' {
             nodes.ptr[kid(n 0)].a=int32(type_node_of(ex nodes.ptr[n].pos))
         }
