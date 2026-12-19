@@ -47,8 +47,8 @@ def test_conversion_report_reaches_the_editor(client, tmp_path):
     text = '\n'.join(lines)
     assert "cannot prove `sum` fits in int64: it could be outside int64's range" in text, found
     assert 'help: check it first (`if int64.min <=? sum and sum <=? int64.max …`)' in lines, lines
-    assert "help: or use `int` for the destination (and the result of `total` too), or convert to `int64<overflow='wrap'>` or " \
-        "`int64<overflow='saturate'>` to wrap or saturate it" in lines, lines
+    assert "help: or use `int` for the destination (and the result of `total` too), or convert with `int64<overflow='wrap'>(sum)` " \
+        "or `int64<overflow='saturate'>(sum)` to wrap or saturate it" in lines, lines
     assert not any('9223372036854775807' in line for line in lines), lines
 
 

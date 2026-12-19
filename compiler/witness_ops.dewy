@@ -2765,6 +2765,7 @@ wit_refinement_report=(n:WitWord t:WitWord atom:RefAtom self:WitWord a:WitWord b
     let relation=wit_relation_text(op x y)
     if refuted and ref_narrowing.has(n) {
         wit_help(relation)
+        if is_int(ref_narrowing[n]) {err_notes.push([(-1) "help: or {wit_fit_repair(n ref_narrowing[n] shown)}"])}
         wit_fail(nodes.ptr[n].pos "{shown} does not fit {dt(ref_narrowing[n])}")
         return
     }
@@ -2847,7 +2848,7 @@ wit_refinement_report=(n:WitWord t:WitWord atom:RefAtom self:WitWord a:WitWord b
             let it=if shown.contains(" ") {"({shown})"} else {shown}
             relation=if lo_missing and hi_missing {"{v_lo} <=? {it} and {it} <=? {name}.max"} else if hi_missing {"{it} <=? {name}.max"} else {"{it} >=? {v_lo}"}
         }
-        wit_unknown(n b_self wit_fit_claim(shown ref_narrowing[n] hi_missing lo_missing) contract (if repair not=? "" {""} else {relation}) repair=repair bare=true also=wit_fit_repair(n ref_narrowing[n]))
+        wit_unknown(n b_self wit_fit_claim(shown ref_narrowing[n] hi_missing lo_missing) contract (if repair not=? "" {""} else {relation}) repair=repair bare=true also=wit_fit_repair(n ref_narrowing[n] shown))
         return
     }
     # (an argument's contract names the call that needs it: `g(x)`)
@@ -2945,10 +2946,13 @@ wit_int_result=(n:WitWord):>string=>$unsafe {
     }
     ""
 }
-# The other repairs at the fixed-width destination.
-wit_fit_repair=(n:WitWord to0:WitWord):>string=>{
+# The other repairs at the fixed-width destination, with the conversion written out for
+# `shown` (the value as the source spells it, or "").
+wit_fit_repair=(n:WitWord to0:WitWord shown:string):>string=>{
     let name=dt(representation_type(to0))
-    "use `int` for the destination{wit_int_result(n)}, or convert to `{name}<overflow='wrap'>` or `{name}<overflow='saturate'>` to wrap or saturate it"
+    let convert=if shown =? "" or shown =? "the value" {"convert to `{name}<overflow='wrap'>` or `{name}<overflow='saturate'>`"}
+        else {"convert with `{name}<overflow='wrap'>({shown})` or `{name}<overflow='saturate'>({shown})`"}
+    "use `int` for the destination{wit_int_result(n)}, or {convert} to wrap or saturate it"
 }
 # An argument's contract said by the callee's names, `n >? 0`, or "" (and for the library's
 # functions, which may stand for an operator such as an indexed store). (error path only)
