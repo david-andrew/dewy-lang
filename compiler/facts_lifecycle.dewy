@@ -7,7 +7,7 @@ from p"directives.dewy" import (DIR_IMPLICIT)
 from p"directive_queries.dewy" import (dir_policy)
 from p"util.jo" import (file_in_lib pos_in_lib)
 from p"fact_tables.dewy" import (fact_tables_reset)
-from p"facts.jo" import (FactSummary)
+from p"facts.jo" import (FactSummary fact_panic_collect fact_has_deferred fact_panic_pending)
 from p"facts_capture.dewy" import (fact_capture)
 from p"facts_index_writes.dewy" import (fact_cmp_invalidate fact_new ft_is_active ft_record_bind)
 from p"facts_index_writes.dewy" import (fact_index_put)
@@ -4638,17 +4638,6 @@ fact_complete_deferred=(f:LifeWord):>void=>$unsafe {
     ic_restore(icb)
 }
 
-# Discovery writes Jo-owned collection state through places bound once.
-let discovery_collect:ptr<bool>=$unsafe (uint64(0) as ptr<bool>)
-let discovery_deferred:ptr<bool>=$unsafe (uint64(0) as ptr<bool>)
-let discovery_pending:ptr<array<int64>>=$unsafe (uint64(0) as ptr<array<int64>>)
-facts_discovery_bind=(collect:ptr<bool> deferred:ptr<bool> pending:ptr<array<int64>>):>int64=>{
-    discovery_collect=collect
-    discovery_deferred=deferred
-    discovery_pending=pending
-    0
-}
-
 # Bit flags per NodeKind ordinal: 1=panic_site, 2=obligation_cand, 4=special(ident/lambda/parallel_region/binary),
 # 8=non_ident_need, 16=child_interesting(iso_child or bit 8), 32=binary, 64=assign
 let fo_kind_ready:bool=false
@@ -4706,7 +4695,7 @@ fo_stk_grow=(need:LifeWord):>ptr<int32>=>$unsafe {
     fo_stk_p
 }
 fo_push_panic=(n:LifeWord):>void=>$unsafe {
-    discovery_pending[0].push(n)
+    fact_panic_pending.push(n)
     if n <? 0 {fo_noinline_hook()}
 }
 
@@ -4791,7 +4780,7 @@ fact_obliged_plain=(n0:LifeWord nn0:LifeWord):>bool=>$unsafe {
                         fo_push_panic(n)
                         np=nodes.ptr; lp=lists.ptr; nd=np + n
                     }
-                } else if k0 =? 'parallel_region' {discovery_collect[0]=false; pcollect=false}
+                } else if k0 =? 'parallel_region' {fact_panic_collect=false; pcollect=false}
             }
         }
         let mask:LifeWord=meta >> 8
@@ -4817,7 +4806,7 @@ fact_obliged_plain=(n0:LifeWord nn0:LifeWord):>bool=>$unsafe {
                 let policy=dir_policy(nd[0].pos)
                 if policy =? DIR_STATIC or policy =? DIR_PROTOTYPE or dir_obligations or ide_on or dir_forced or effect_panics_demanded {fo_first_ob=n; fo_stk_top=base; return true}
                 np=nodes.ptr; lp=lists.ptr; nd=np + n
-                discovery_deferred[0]=true
+                fact_has_deferred=true
             }
         }
         let nk:LifeWord=if (mask & 16) not=? 0 {LifeWord(nd[0].nlist)} else {0}
@@ -4937,7 +4926,7 @@ fact_obliged_fn=(n0:LifeWord has_alias:bool has_em:bool=true):>bool=>$unsafe {
                             fo_push_panic(n)
                             np=nodes.ptr; lp=lists.ptr; locp=locals.ptr; nd=np + n
                         }
-                    } else if k0 =? 'parallel_region' {discovery_collect[0]=false; pcollect=false}
+                    } else if k0 =? 'parallel_region' {fact_panic_collect=false; pcollect=false}
                 }
             }
             if fb & 4 not=? 0 {
@@ -4946,7 +4935,7 @@ fact_obliged_fn=(n0:LifeWord has_alias:bool has_em:bool=true):>bool=>$unsafe {
                     if nd[0].aux =? int32(1) {
                         let l=LifeWord(nd[0].sym)
                         if l >? 0 and LifeWord(locp[l].flags) & LF_ALIAS not=? 0 and locp[l].alias not=? 0 {
-                            discovery_collect[0]=false
+                            fact_panic_collect=false
                             pcollect=false
                             let al=LifeWord(locp[l].alias)
                             if uint64<overflow='wrap'>(al - 1) <? nn_lim {
@@ -5000,7 +4989,7 @@ fact_obliged_fn=(n0:LifeWord has_alias:bool has_em:bool=true):>bool=>$unsafe {
                 let policy=dir_policy(nd[0].pos)
                 if policy =? DIR_STATIC or policy =? DIR_PROTOTYPE or dir_obligations or ide_on or dir_forced or effect_panics_demanded {fo_first_ob=n; fo_stk_top=base; return true}
                 np=nodes.ptr; lp=lists.ptr; locp=locals.ptr; nd=np + n
-                discovery_deferred[0]=true
+                fact_has_deferred=true
             }
         }
         let nk:LifeWord=if mask & 16 not=? 0 {LifeWord(nd[0].nlist)} else {0}
@@ -5147,7 +5136,7 @@ fact_obligation_node=(n:LifeWord):>bool=>$unsafe {
                     loop i in [0..nkids(n)) {
                         let arg=kid(n i)
                         if nodes.ptr[arg].kind =? 'lambda' {
-                            discovery_collect[0]=false
+                            fact_panic_collect=false
                             if fact_obliged(LifeWord(nodes.ptr[arg].b)) {return true}
                         }
                     }
@@ -5155,12 +5144,12 @@ fact_obligation_node=(n:LifeWord):>bool=>$unsafe {
                 # (and so do a key callback's and regex replace callback's)
                 let key=fact_key_callback(n)
                 if key >? 0 {
-                    discovery_collect[0]=false
+                    fact_panic_collect=false
                     if fact_obliged(LifeWord(nodes.ptr[key].b)) {return true}
                 }
                 let rcb=fact_regex_replace_callback(n)
                 if rcb >? 0 {
-                    discovery_collect[0]=false
+                    fact_panic_collect=false
                     if fact_obliged(LifeWord(nodes.ptr[rcb].b)) {return true}
                 }
             }

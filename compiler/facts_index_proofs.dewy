@@ -5,9 +5,9 @@ from p"ast.jo" import (NF_INCLUSIVE NF_STEP NF_U64 has_flag kid kid2 kid_c kid_d
 from p"check.jo" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_MUTPARAM LF_RESIZED LF_SHARED locals)
 from p"checked_eval.dewy" import (cx_token)
 from p"expr.jo" import (CV IN)
-from p"facts.jo" import (array_len_expr len_of_local lower_length_guards nonneg_limits nonneg_locals positive_epoch safe_index)
+from p"facts.jo" import (array_len_expr len_of_local lower_length_guards nonneg_limits nonneg_locals positive_epoch safe_index positive_cache positive_stamp positive_bounds_fn positive_bounds fact_storage_cache)
 from p"isolation_ops.dewy" import (ambient_length_stable)
-from p"lower.jo" import (cur_fn)
+from p"lower.jo" import (cur_fn fp_bases fp_kill fp_escape fp_written fp_calls fp_lambda)
 from p"lower_group.dewy" import (fp_begin)
 from p"lower_storage.dewy" import (is_shared)
 from p"lower_views.dewy" import (fp_end)
@@ -287,7 +287,7 @@ lower_length_guard=(n0:IndexWord):>void=>$unsafe {
     let flags=IndexWord(locals.ptr[array].flags)
     if flags & (LF_ASSIGNED | LF_MUTPARAM | LF_CAPTURE | LF_CAPTURED | LF_ADDR | LF_ALIAS | LF_BYREF | LF_SHARED) not=? 0 {return}
     let [known length]=integer_constant(IndexWord(nodes.ptr[condition].b))
-    if known and length >? 0 {index_lower_length_guards[0].push([array length])}
+    if known and length >? 0 {lower_length_guards.push([array length])}
 }
 let array_len_const_fn:IndexWord=-1
 let array_len_const_arr:array<int64>=[]
@@ -476,7 +476,7 @@ other_index_of_gen=(n:IndexWord a:IndexWord ok:array<int64> gen:int32):>bool=>$u
 # Share range facts between unit and stepped loops. Array paths can still be
 # hoisted when the counter is mutable, but only stable indices prove bounds.
 range_facts_begin=(s:IndexWord l:IndexWord):>[int64 int64 bool]=>$unsafe {
-    index_positive_epoch[0]=IndexWord(positive_epoch) + 1
+    positive_epoch=IndexWord(positive_epoch) + 1
     let safe_arrs:array<int64>=[]
     let nonneg=false
     let bound:IndexWord=0
@@ -492,7 +492,7 @@ range_facts_begin=(s:IndexWord l:IndexWord):>[int64 int64 bool]=>$unsafe {
         }
     }
     if nonneg {
-        index_nonneg_locals[0].push(l)
+        nonneg_locals.push(l)
         let hi=IndexWord(nodes.ptr[IndexWord(nodes.ptr[s].a)].b)
         let limit:IndexWord=-1
         if nodes.ptr[hi].kind =? 'int_lit' and not has_flag(hi NF_U64) and nodes.ptr[hi].ival >? 0 {
@@ -502,7 +502,7 @@ range_facts_begin=(s:IndexWord l:IndexWord):>[int64 int64 bool]=>$unsafe {
         if limit <? 0 and bound not=? 0 and tkind(ntype(bound)) =? 'array' {
             limit=IndexWord(9223372036854775807) // max(IndexWord(1) IndexWord(tsize(telem(ntype(bound))))) - 1
         }
-        index_nonneg_limits[0].push(limit)
+        nonneg_limits.push(limit)
     }
     let nfp=fp_begin(s l bound 0)
     loop sa in safe_arrs {
@@ -511,49 +511,20 @@ range_facts_begin=(s:IndexWord l:IndexWord):>[int64 int64 bool]=>$unsafe {
         loop p in safe_index {
             if p[0] =? sa {ok.push(p[1])}
         }
-        index_safe_index[0].push([sa l other_index_of_gen(IndexWord(nodes.ptr[s].b) sa ok gen)])
+        safe_index.push([sa l other_index_of_gen(IndexWord(nodes.ptr[s].b) sa ok gen)])
     }
     [nfp safe_arrs.length nonneg]
 }
 range_facts_end=(facts:[int64 int64 bool]):>void=>$unsafe {
-    index_positive_epoch[0]=IndexWord(positive_epoch) + 1
-    loop _ in [0..facts[1]) {index_safe_index[0].pop();}
+    positive_epoch=IndexWord(positive_epoch) + 1
+    loop _ in [0..facts[1]) {safe_index.pop();}
     fp_end(facts[0])
     if facts[2] {
-        index_nonneg_locals[0].pop();
-        index_nonneg_limits[0].pop();
+        nonneg_locals.pop();
+        nonneg_limits.pop();
     }
 }
 
-
-# Bind Jo-owned scope stacks and generation once; reads stay direct.
-let index_positive_epoch:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let index_safe_index:ptr<array<[int64 int64 bool]>>=$unsafe (uint64(0) as ptr<array<[int64 int64 bool]>>)
-let index_nonneg_locals:ptr<array<int64>>=$unsafe (uint64(0) as ptr<array<int64>>)
-let index_nonneg_limits:ptr<array<int64>>=$unsafe (uint64(0) as ptr<array<int64>>)
-let index_lower_length_guards:ptr<array<[int64 int64]>>=$unsafe (uint64(0) as ptr<array<[int64 int64]>>)
-facts_index_proofs_bind=(positive_epoch:ptr<int64> safe_index:ptr<array<[int64 int64 bool]>> nonneg_locals:ptr<array<int64>> nonneg_limits:ptr<array<int64>> lower_length_guards:ptr<array<[int64 int64]>>):>int64=>{
-    index_positive_epoch=positive_epoch
-    index_safe_index=safe_index
-    index_nonneg_locals=nonneg_locals
-    index_nonneg_limits=nonneg_limits
-    index_lower_length_guards=lower_length_guards
-    0
-}
-
-
-# Jo owns memo headers and function identity; bind their write places once.
-let positive_place_cache:ptr<array<int64>>=$unsafe (uint64(0) as ptr<array<int64>>)
-let positive_place_stamp:ptr<array<int64>>=$unsafe (uint64(0) as ptr<array<int64>>)
-let positive_place_bounds_fn:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let positive_place_bounds:ptr<dict<int64 int64>>=$unsafe (uint64(0) as ptr<dict<int64 int64>>)
-facts_positive_bind=(positive_cache:ptr<array<int64>> positive_stamp:ptr<array<int64>> positive_bounds_fn:ptr<int64> positive_bounds:ptr<dict<int64 int64>>):>int64=>{
-    positive_place_cache=positive_cache
-    positive_place_stamp=positive_stamp
-    positive_place_bounds_fn=positive_bounds_fn
-    positive_place_bounds=positive_bounds
-    0
-}
 
 # Upper bound of a nonnegative integer expression, or -1 when unknown.
 # The bound itself must fit the analysis host word; wider results are unknown.
@@ -639,8 +610,8 @@ positive_bound_value=(n:IndexWord use_locals:bool):>IndexWord=>$unsafe {
         let fl=IndexWord(locals.ptr[l].flags)
         if fl & LF_DECL =? 0 or fl & (LF_PARAM | LF_MUTPARAM | LF_CAPTURE | LF_CAPTURED | LF_ALIAS | LF_BYREF | LF_ADDR | LF_SHARED | LF_SOAELEM | LF_ELEMALIAS | LF_QUIET) not=? 0 {return -1}
         if positive_bounds_fn not=? cur_fn {
-            positive_place_bounds_fn[0]=cur_fn
-            positive_place_bounds[0].clear()
+            positive_bounds_fn=cur_fn
+            positive_bounds.clear()
             math_prepare_writes()
         }
         return positive_bounds.get(l) ?? -1
@@ -696,8 +667,8 @@ positive_local_write=(l:IndexWord bound:IndexWord):>void=>$unsafe {
     let skip=LF_PARAM | LF_MUTPARAM | LF_CAPTURE | LF_CAPTURED | LF_ALIAS | LF_BYREF | LF_ADDR | LF_SHARED | LF_SOAELEM | LF_ELEMALIAS | LF_QUIET
     if fl & LF_DECL =? 0 or fl & skip not=? 0 or (prune(IndexWord(locals.ptr[l].type)) not=? T_INT and prune(IndexWord(locals.ptr[l].type)) not=? T_MATH_INT) {return}
     let old=positive_bounds.get(l) ?? bound
-    if old <? 0 or bound <? 0 {positive_place_bounds[0][l]=-1}
-    else {positive_place_bounds[0][l]=max(old bound)}
+    if old <? 0 or bound <? 0 {positive_bounds[l]=-1}
+    else {positive_bounds[l]=max(old bound)}
 }
 positive_target_write=(n:IndexWord bound:IndexWord):>void=>$unsafe {
     if nodes.ptr[n].kind =? 'ident' and nodes.ptr[n].aux =? int32(1) {
@@ -727,17 +698,17 @@ positive_deps_finish=():>void=>$unsafe {
             if db <? 0 {continue}
             let sb=positive_bounds.get(src) ?? (-1)
             if sb <? 0 {
-                positive_place_bounds[0][dst]=-1
+                positive_bounds[dst]=-1
                 changed=true
             }
             else if is_add {
                 if db <? 9223372036854775807 {
-                    positive_place_bounds[0][dst]=9223372036854775807
+                    positive_bounds[dst]=9223372036854775807
                     changed=true
                 }
             }
             else if sb >? db {
-                positive_place_bounds[0][dst]=sb
+                positive_bounds[dst]=sb
                 changed=true
             }
         }
@@ -790,8 +761,8 @@ positive_local_ok=(l:IndexWord):>IndexWord=>$unsafe {
 }
 positive_local_write_ok=(l:IndexWord bound:IndexWord):>void=>$unsafe {
     let old=positive_bounds.get(l) ?? bound
-    if old <? 0 or bound <? 0 {positive_place_bounds[0][l]=-1}
-    else {positive_place_bounds[0][l]=max(old bound)}
+    if old <? 0 or bound <? 0 {positive_bounds[l]=-1}
+    else {positive_bounds[l]=max(old bound)}
 }
 positive_write=(n:IndexWord):>void=>$unsafe {
     let k=nodes.ptr[n].kind
@@ -900,26 +871,6 @@ positive_write=(n:IndexWord):>void=>$unsafe {
 
 StorageWord:type=int64<overflow='wrap'>
 
-# Jo owns the per-function cache and lowering scratch headers. Bind their
-# places once; recursive loops save only these six fields, retaining snapshots.
-let storage_cache:ptr<dict<int64 FactStorage>>=$unsafe (uint64(0) as ptr<dict<int64 FactStorage>>)
-let storage_bases:ptr<array<int64>>=$unsafe (uint64(0) as ptr<array<int64>>)
-let storage_kill:ptr<array<int64>>=$unsafe (uint64(0) as ptr<array<int64>>)
-let storage_escape:ptr<array<int64>>=$unsafe (uint64(0) as ptr<array<int64>>)
-let storage_written:ptr<array<int64>>=$unsafe (uint64(0) as ptr<array<int64>>)
-let storage_calls:ptr<bool>=$unsafe (uint64(0) as ptr<bool>)
-let storage_opaque:ptr<bool>=$unsafe (uint64(0) as ptr<bool>)
-facts_storage_bind=(cache:ptr<dict<int64 FactStorage>> bases:ptr<array<int64>> kill:ptr<array<int64>> escape:ptr<array<int64>> written:ptr<array<int64>> calls:ptr<bool> opaque:ptr<bool>):>int64=>{
-    storage_cache=cache
-    storage_bases=bases
-    storage_kill=kill
-    storage_escape=escape
-    storage_written=written
-    storage_calls=calls
-    storage_opaque=opaque
-    0
-}
-
 # Checked node/local IDs; raw arena reads are reacquired after every call.
 # Cache hits are O(1); misses visit the loop's syntax and append nested summaries
 # in their original order. No arena view survives a call or scratch growth.
@@ -927,15 +878,15 @@ fact_storage_loop=(n:StorageWord):>FactStorage=>$unsafe {
     let cached=fact_storage_cache.get(n)
     if cached not=? none {return cached}
     let saved=FactStorage(fp_bases fp_kill fp_escape fp_written fp_calls fp_lambda)
-    storage_bases[0]=[]; storage_kill[0]=[]; storage_escape[0]=[]; storage_written[0]=[]
-    storage_calls[0]=false; storage_opaque[0]=false
+    fp_bases=[]; fp_kill=[]; fp_escape=[]; fp_written=[]
+    fp_calls=false; fp_lambda=false
     fact_storage_scan(StorageWord(nodes.ptr[n].b) 0)
     if nodes.ptr[n].kind =? 'while_' {fact_storage_scan(StorageWord(nodes.ptr[n].a) 0)}
     let result=FactStorage(fp_bases fp_kill fp_escape fp_written fp_calls fp_lambda)
-    storage_cache[0][n]=result
-    storage_bases[0]=saved.bases; storage_kill[0]=saved.kill
-    storage_escape[0]=saved.escape; storage_written[0]=saved.written
-    storage_calls[0]=saved.calls; storage_opaque[0]=saved.opaque
+    fact_storage_cache[n]=result
+    fp_bases=saved.bases; fp_kill=saved.kill
+    fp_escape=saved.escape; fp_written=saved.written
+    fp_calls=saved.calls; fp_lambda=saved.opaque
     result
 }
 
@@ -963,19 +914,19 @@ fact_storage_scan=(n:StorageWord ctx:StorageWord):>void=>$unsafe {
         <'ident'> => {
             if nodes.ptr[n].aux =? int32(1) and StorageWord(locals.ptr[StorageWord(nodes.ptr[n].sym)].flags) & LF_ELEMALIAS not=? 0 {
                 let key=lpath_key(StorageWord(nodes.ptr[StorageWord(locals.ptr[StorageWord(nodes.ptr[n].sym)].alias)].a))
-                if key not=? 0 {storage_kill[0].push(key)}
+                if key not=? 0 {fp_kill.push(key)}
                 return
             }
             let key=lpath_key(n)
-            if key not=? 0 and ctx =? 0 {storage_escape[0].push(key)}
+            if key not=? 0 and ctx =? 0 {fp_escape.push(key)}
             return
         }
         <'field'> => {
-            if not storage_calls[0] and not ambient_storage_stable(n) {storage_calls[0]=true}
+            if not fp_calls and not ambient_storage_stable(n) {fp_calls=true}
             let key=lpath_key(n)
             let ca=StorageWord(nodes.ptr[n].a)
             if key not=? 0 {
-                if ctx =? 0 {storage_escape[0].push(key)}
+                if ctx =? 0 {fp_escape.push(key)}
                 fact_storage_scan(ca 1)
                 return
             }
@@ -983,9 +934,9 @@ fact_storage_scan=(n:StorageWord ctx:StorageWord):>void=>$unsafe {
             return
         }
         <'index'> => {
-            if not storage_calls[0] and not ambient_storage_stable(n) {storage_calls[0]=true}
+            if not fp_calls and not ambient_storage_stable(n) {fp_calls=true}
             let base:StorageWord=StorageWord(nodes.ptr[n].a)
-            if lpath_key(base) not=? 0 and tkind(ntype(base)) =? 'array' {storage_bases[0].push(base)}
+            if lpath_key(base) not=? 0 and tkind(ntype(base)) =? 'array' {fp_bases.push(base)}
             fact_storage_scan(base if nodes.ptr[n].aux =? 1 {0} else {1})
             fact_storage_scan(StorageWord(nodes.ptr[n].b) 0)
             let nk=StorageWord(nodes.ptr[n].nlist)
@@ -1002,41 +953,41 @@ fact_storage_scan=(n:StorageWord ctx:StorageWord):>void=>$unsafe {
         }
         <'for_'|'while_'> => {
             let summary=fact_storage_loop(n)
-            loop v in summary.bases {storage_bases[0].push(v)}
-            loop v in summary.kill {storage_kill[0].push(v)}
-            loop v in summary.escape {storage_escape[0].push(v)}
-            loop v in summary.written {storage_written[0].push(v)}
-            storage_calls[0]=fp_calls or summary.calls or not ambient_storage_stable(n)
-            storage_opaque[0]=fp_lambda or summary.opaque
+            loop v in summary.bases {fp_bases.push(v)}
+            loop v in summary.kill {fp_kill.push(v)}
+            loop v in summary.escape {fp_escape.push(v)}
+            loop v in summary.written {fp_written.push(v)}
+            fp_calls=fp_calls or summary.calls or not ambient_storage_stable(n)
+            fp_lambda=fp_lambda or summary.opaque
             if k =? 'for_' {
                 let ca=StorageWord(nodes.ptr[n].a)
                 if has_flag(n NF_MUT) {
                     let key=lpath_key(ca)
-                    if key not=? 0 {storage_kill[0].push(key)}
+                    if key not=? 0 {fp_kill.push(key)}
                 }
                 fact_storage_scan(ca 0)
             }
             return
         }
         <'lambda'> => {
-            if not storage_calls[0] and not ambient_storage_stable(n) {storage_calls[0]=true}
-            storage_opaque[0]=true
+            if not fp_calls and not ambient_storage_stable(n) {fp_calls=true}
+            fp_lambda=true
             return
         }
         <'addr'> => {
-            if not storage_calls[0] and not ambient_storage_stable(n) {storage_calls[0]=true}
+            if not fp_calls and not ambient_storage_stable(n) {fp_calls=true}
             let ca=StorageWord(nodes.ptr[n].a)
             let key=lpath_key(ca)
-            if key not=? 0 {storage_kill[0].push(key)}
+            if key not=? 0 {fp_kill.push(key)}
             fact_storage_scan(ca 1)
             return
         }
         <'cast'|'conv'> => {
-            if not storage_calls[0] and not ambient_storage_stable(n) {storage_calls[0]=true}
+            if not fp_calls and not ambient_storage_stable(n) {fp_calls=true}
             let ca=StorageWord(nodes.ptr[n].a)
             if raw_view(n) {
                 let key=lpath_key(ca)
-                if key not=? 0 {storage_kill[0].push(key)}
+                if key not=? 0 {fp_kill.push(key)}
                 fact_storage_scan(ca 1)
                 return
             }
@@ -1046,17 +997,17 @@ fact_storage_scan=(n:StorageWord ctx:StorageWord):>void=>$unsafe {
         <'intrinsic'> => {
             let id=nodes.ptr[n].aux as IN
             if not isolation_intrinsic(id) {
-                storage_opaque[0]=true
+                fp_lambda=true
                 return
             }
-            if not storage_calls[0] and not ambient_storage_stable(n) {storage_calls[0]=true}
+            if not fp_calls and not ambient_storage_stable(n) {fp_calls=true}
             let nk=StorageWord(nodes.ptr[n].nlist)
             if nk >? 0 {
                 let l0=StorageWord(nodes.ptr[n].list)
                 if id =? IN.push or id =? IN.pop or id =? IN.insert or id =? IN.remove or id =? IN.clear or id =? IN.reserve or id =? IN.resize or id =? IN.truncate or id =? IN.extend or id =? IN.arrdata {
                     let a0=StorageWord(lists.ptr[l0])
                     let key=lpath_key(a0)
-                    if key not=? 0 {storage_kill[0].push(key)}
+                    if key not=? 0 {fp_kill.push(key)}
                     fact_storage_scan(a0 1)
                     loop i in [1..nk) {fact_storage_scan(StorageWord(lists.ptr[l0 + i]) 0)}
                     return
@@ -1080,15 +1031,15 @@ fact_storage_scan=(n:StorageWord ctx:StorageWord):>void=>$unsafe {
                 let base=StorageWord(lists.ptr[l0])
                 let key=lpath_key(base)
                 if key not=? 0 and tkind(ntype(base)) =? 'array' {
-                    storage_bases[0].push(base)
-                    storage_written[0].push(key)
+                    fp_bases.push(base)
+                    fp_written.push(key)
                     fact_storage_scan(base 1)
                     fact_storage_scan(StorageWord(lists.ptr[l0 + 1]) 0)
                     fact_storage_scan(StorageWord(lists.ptr[l0 + 2]) 0)
                     return
                 }
             }
-            if not storage_calls[0] and not ambient_storage_stable(n) {storage_calls[0]=true}
+            if not fp_calls and not ambient_storage_stable(n) {fp_calls=true}
             let mm:StorageWord=checked_call_mutmask(n)
             let nk=StorageWord(nodes.ptr[n].nlist)
             if mm not=? 0 {
@@ -1096,7 +1047,7 @@ fact_storage_scan=(n:StorageWord ctx:StorageWord):>void=>$unsafe {
                     if mm & (StorageWord(1) << StorageWord(i)) not=? 0 {
                         let ai=StorageWord(lists.ptr[l0 + i])
                         let key=lpath_key(ai)
-                        if key not=? 0 {storage_kill[0].push(key)}
+                        if key not=? 0 {fp_kill.push(key)}
                         else {fact_storage_target(ai)}
                     }
                 }
@@ -1107,7 +1058,7 @@ fact_storage_scan=(n:StorageWord ctx:StorageWord):>void=>$unsafe {
             return
         }
         <'binary'|'and_'|'or_'|'coalesce'|'prange'> => {
-            if k =? 'binary' and not storage_calls[0] and not ambient_storage_stable(n) {storage_calls[0]=true}
+            if k =? 'binary' and not fp_calls and not ambient_storage_stable(n) {fp_calls=true}
             let ca=StorageWord(nodes.ptr[n].a)
             let cb=StorageWord(nodes.ptr[n].b)
             if ca not=? 0 {fact_storage_scan(ca 0)}
@@ -1142,10 +1093,10 @@ fact_storage_scan=(n:StorageWord ctx:StorageWord):>void=>$unsafe {
         _ => {
             let mask:StorageWord=isolation_node_children(n)
             if mask <? 0 {
-                storage_opaque[0]=true
+                fp_lambda=true
                 return
             }
-            if not storage_calls[0] and (k =? 'partial' or k =? 'fnref' or k =? 'pair' or k =? 'map_lit' or k =? 'istype') and not ambient_storage_stable(n) {storage_calls[0]=true}
+            if not fp_calls and (k =? 'partial' or k =? 'fnref' or k =? 'pair' or k =? 'map_lit' or k =? 'istype') and not ambient_storage_stable(n) {fp_calls=true}
             if mask & 1 not=? 0 {
                 let a:StorageWord=StorageWord(nodes.ptr[n].a)
                 if a not=? 0 {fact_storage_scan(a 0)}
@@ -1174,7 +1125,7 @@ fact_storage_scan=(n:StorageWord ctx:StorageWord):>void=>$unsafe {
 
 # Target arrays have elements written; replacing a path kills that whole path.
 fact_storage_target=(t:StorageWord):>void=>$unsafe {
-    if not ambient_storage_stable(t) {storage_calls[0]=true}
+    if not ambient_storage_stable(t) {fp_calls=true}
     let k=nodes.ptr[t].kind
     let r:StorageWord=t
     loop nodes.ptr[r].kind =? 'field' {r=StorageWord(nodes.ptr[r].a)}
@@ -1194,8 +1145,8 @@ fact_storage_target=(t:StorageWord):>void=>$unsafe {
         let base:StorageWord=StorageWord(nodes.ptr[t].a)
         let key=lpath_key(base)
         if key not=? 0 {
-            storage_written[0].push(key)
-            if tkind(ntype(base)) =? 'array' {storage_bases[0].push(base)}
+            fp_written.push(key)
+            if tkind(ntype(base)) =? 'array' {fp_bases.push(base)}
             fact_storage_scan(base 1)
         }
         else {fact_storage_target(base)}
@@ -1205,7 +1156,7 @@ fact_storage_target=(t:StorageWord):>void=>$unsafe {
     }
     let key=lpath_key(t)
     if key not=? 0 {
-        storage_kill[0].push(key)
+        fp_kill.push(key)
         if k =? 'field' {fact_storage_scan(StorageWord(nodes.ptr[t].a) 1)}
         return
     }
