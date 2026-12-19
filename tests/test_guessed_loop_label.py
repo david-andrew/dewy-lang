@@ -31,3 +31,11 @@ def test_hint_reaches_the_editor(tmp_path):
         assert any('not a label' in m for m in found), found
     finally:
         client.close()
+
+
+def test_guessed_label_before_the_body(compiler, tmp_path):
+    path = tmp_path / 'p.dewy'
+    path.write_text('main = () => {\n    let i = 0\n    loop @outer {\n        i += 1\n        break\n    }\n    printl(i)\n}\n')
+    result = subprocess.run([compiler, path], capture_output=True, text=True)
+    assert f'p.dewy:3:10: error: {HINT}' in result.stderr, result.stderr
+    assert 'type mismatch' not in result.stderr, result.stderr
