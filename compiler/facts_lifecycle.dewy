@@ -4011,13 +4011,16 @@ facts_finalize=():>void=>$unsafe {
     fact_seed_reset()
     let seed_creators:array<int64>=[]
     let any_seeded=false
-    if fact_policy =? 'RequireStatic' or refine_active {
+    # (a body under `$runtime_checks` is decided only when its checks are listed or asked
+    # about, and its closures seeded then too: a check the seed proves is not kept)
+    let runtime_decided=dir_obligations or ide_on or effect_panics_demanded
+    if fact_policy =? 'RequireStatic' or refine_active or runtime_decided {
         let collect=fact_panic_collect
         fact_panic_collect=false
         let seeds:array<[int64 int64 int64]>=[]
         loop f in dlist {
             if f <=? 0 or f >=? nf or fns.ptr[f].kind not=? FK_LAMBDA and fns.ptr[f].kind not=? FK_GENERATOR or fns.ptr[f].caps.length =? 0 or fns.ptr[f].body =? 0 or fn_in_lib(f) {continue}
-            if dir_uniform_runtime(nodes.ptr[LifeWord(fns.ptr[f].body)].pos) or not fact_obliged_fn(LifeWord(fns.ptr[f].body) fo_fn_has_alias(f) fo_fn_has_em(f)) {continue}
+            if not runtime_decided and dir_uniform_runtime(nodes.ptr[LifeWord(fns.ptr[f].body)].pos) or not fact_obliged_fn(LifeWord(fns.ptr[f].body) fo_fn_has_alias(f) fo_fn_has_em(f)) {continue}
             let creator=fact_seed_creator(f)
             if creator >? 0 and creator <? nf and fns.ptr[creator].state =? 2 and not fn_in_lib(creator) {seeds.push([creator LifeWord(fns.ptr[f].decl) f])}
         }
