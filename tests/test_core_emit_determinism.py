@@ -1,4 +1,4 @@
-"""Emission workers (compiler/par.jo) make the same bytes as one process.
+"""Emission workers (compiler/par_drive.dewy) make the same bytes as one process.
 
 Programs below the fused gate keep 16-byte function alignment, so a worker's run
 can land 16 bytes off a 32-byte boundary from where the worker made it, and its

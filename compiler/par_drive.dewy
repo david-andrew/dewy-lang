@@ -1,4 +1,13 @@
 $runtime_checks
+# Machine code made on several processors (x86-64): after every function is lowered, worker
+# processes (fork: each starts as a copy of the compiler, the checked program and its IR
+# included) each emit the code of a run of consecutive functions, and send back the code and
+# what the tables need of it (calls and data to fix up, symbols, line rows, unwind and debugger
+# information, new constants). The compiler joins them in order, moving each run's offsets to
+# where its code lands: the same bytes as emitting the functions one after another here (each
+# function starts at a multiple of 16, as it would anyway; constants get their places in the
+# order they are first used, as they would anyway; a function whose branch pads would fall
+# elsewhere where it lands is made again here). A worker that fails has its run emitted here.
 
 from p"@lib/core/rt.jo" import (__olen __str_from_bytes)
 from p"@lib/core/os.jo" import (eprint exit time)
@@ -10,7 +19,7 @@ from p"ir.jo" import (ir)
 from p"ir_types.dewy" import (IrFn)
 from p"lower.jo" import (rodata)
 from p"main.jo" import (dump repl_image)
-from p"par.jo" import (ParIn par_here pr)
+from p"par_ops.dewy" import (ParIn par_here pr)
 from p"dewy_env.dewy" import (dewy_env)
 from p"worker_entries.dewy" import (emit_workers par_read)
 from p"par_ops.dewy" import (pr_ints pr_n pw pw_ints)

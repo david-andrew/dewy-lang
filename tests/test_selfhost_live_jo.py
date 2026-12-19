@@ -17,7 +17,6 @@ BRIDGES = {
     "main": ("Adapt the no-argument versioning callback and enter the Dewy CLI.", "driver_version main"),
     "opt": ("Bind stable workspace addresses and expose value-only opcode table lookups.",
             "opt_bind_addresses o_pure o_defines kills_memory cse_arity o_operand_mask o_resize_fast o_resize_one"),
-    "par": ("Read an unaligned native word.", "pr"),
     "prelude": ("Map standard and game library symbols to their lazy prelude files.",
                 "std_optional_file std_file_init std_file_for game_file_for"),
     "types": ("Provide shared type, substitution and type-argument tables to their operations.",
