@@ -484,6 +484,21 @@ pc_extract_term=(s:FactState val:PrecondWord):>[RefTerm string bool]=> {
     [RefTerm() "" false]
 }
 
+# An atom's text as a guard reads (`p.length >? 1`, not `0 <? p.length - 1`): a constant
+# below an offset term reads last, the offset moved into it; with no offset the order stays
+# (`0 <? xs.length`, `0 <=? i`, as an index's range reads). O(entry terms), once per lifted atom.
+pc_bound_text=(op:Tok ta:RefTerm la:string tb:RefTerm lb:string):>string=>{
+    let plain="{la} {pc_op_text(op)} {lb}"
+    if ta.kind not=? 1 or tb.kind =? 1 or tb.offset =? 0 or not (op =? 'lt' or op =? 'le') {return plain}
+    if ta.value <=? -(1 << 40) or ta.value >=? (1 << 40) or tb.offset <? -64 or tb.offset >? 64 {return plain}
+    let base=""
+    loop e in fact_precond_entries {
+        if not e.is_map and e.term.offset =? 0 and e.term.kind =? tb.kind and e.term.value =? tb.value and e.term.path =? tb.path {base=e.label; break}
+    }
+    if base =? "" {return plain}
+    "{base} {if op =? 'lt' {">?"} else {">=?"}} {ta.value - tb.offset}"
+}
+
 pc_extract_map=(val:PrecondWord):>[RefTerm string bool]=>{
     if val <=? 0 {return [RefTerm() "" false]}
     loop e in fact_precond_entries {
@@ -627,7 +642,7 @@ fact_precond_lift_cmp=(n:PrecondWord @s:FactState op0:Tok a0:PrecondWord b0:Prec
     } else if low not=? "" and op =? 'lt' and ta.kind =? 1 {
         "{lb} >? {low}"
     } else {
-        "{la} {pc_op_text(op)} {lb}"
+        pc_bound_text(op ta la tb lb)
     }
     if not pc_push_atom(op ta tb n txt) {return false}
     pc_apply_relation(@s op a b 0 n)
@@ -672,7 +687,7 @@ fact_precond_lift_index=(n:PrecondWord @s:FactState index:PrecondWord length:Pre
         # Never lift an impossible bound against a cleared/empty length (`i <? 0`).
         if tl.kind =? 1 and (not inclusive and tl.value <=? 0 or inclusive and tl.value <? 0) {fact_precond_aborted=true; return false}
         let op:Tok=if inclusive {'le'} else {'lt'}
-        if not pc_push_atom(op ti tl n "{li} {pc_op_text(op)} {ll}") {return false}
+        if not pc_push_atom(op ti tl n pc_bound_text(op ti li tl ll)) {return false}
         pc_apply_relation(@s op index length 0 n)
     }
     true

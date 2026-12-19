@@ -2,8 +2,9 @@
 to its parameters, these lift as an index's does (compiler/facts_text.dewy fact_removal,
 compiler/facts_preconds.dewy fact_precond_lift_index): a precondition each caller proves, or,
 for a caller in another module, a check the caller's facts give. A pop shortens the array by
-one, so an index after it needs one more element, and the message says so as a guard reads
-(pc_call_atom_text: `b.length >? 1`, not `b.length - 1 >? 0`).
+one, so an index after it needs one more element, and the message says so as a guard reads,
+at the call (pc_call_atom_text) and in the callee's own module (pc_bound_text): `p.length >? 1`,
+not `0 <? p.length - 1`.
 """
 import subprocess
 
@@ -46,7 +47,7 @@ def test_pop_then_index_lifts_to_the_caller(compiler, tmp_path):
 
 def test_pop_then_index_needs_two_elements(compiler, tmp_path):
     rejected(compiler, tmp_path, POPPER + 'main = () => {\n    let b:array<int64> = [1]\n    printl(popper(@b))\n}\n',
-             'main.dewy:7:12: error: cannot prove precondition `0 <? p.length - 1` for call to `popper`')
+             'main.dewy:7:12: error: cannot prove precondition `p.length >? 1` for call to `popper`')
 
 
 def test_pop_lifts_its_element(compiler, tmp_path):
