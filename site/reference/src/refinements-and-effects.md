@@ -315,8 +315,8 @@ A function may panic when it keeps a runtime check, calls `panic` or `$runtime_a
 <!-- dewy-example: {"mode":"reject","diagnostic":"calling `at` may panic","fixtures":{"lib.dewy":"at = (xs:array<int64> i:int64):>int64 => {\n    $runtime_checks\n    xs[i]\n}\n"}} -->
 ```dewy
 from lib import at
-let values:array<int64> = [1 2 3]
-printl(at(values 1))
+pick = (values:array<int64> i:int64):>int64 => at(values i)
+printl(pick([1 2 3] 1))
 ```
 
 <!-- dewy-example: {"mode":"reject","diagnostic":"its row excludes panics"} -->

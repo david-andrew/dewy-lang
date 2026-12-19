@@ -89,6 +89,16 @@ let fact_precond_lambdas:dict<int64 int64>=dict<int64 int64>()
 let fact_precond_lambda_names:dict<int64 int64>=dict<int64 int64>()
 let fact_precond_mutated:dict<int64 bool>=dict<int64 bool>()
 let fact_precond_recheck:array<int64>=[]
+# A call asked about (facts_panic_discharge.dewy): its callee's lifted atoms, and whether every
+# visit of it that decides gave them all. 0: none asked.
+let fact_panic_probe:int64=0
+# (a discharge question's collect: a store's index lifts as a load's does)
+let fact_panic_lifting:bool=false
+let fact_panic_probe_atoms:array<FactPrecondAtom>=[]
+let fact_panic_probe_seen:bool=false
+let fact_panic_probe_failed:bool=false
+# (the first atom a visit did not give, as the caller would check it: "" when none or unspelled)
+let fact_panic_probe_missing:string=""
 
 fact_precond_reset=():>void=>{
     fact_preconds=dict<int64 FactPrecond>()
@@ -645,7 +655,10 @@ fact_precond_lift_store=(n:PrecondWord @s:FactState index:PrecondWord length:Pre
 }
 
 fact_precond_lift_index=(n:PrecondWord @s:FactState index:PrecondWord length:PrecondWord lo:PrecondWord hi:PrecondWord inclusive:bool):>bool=>{
-    if not fact_precond_collecting or fact_precond_aborted or fact_precond_branch_depth >? 0 or fact_precond_exited {return false}
+    if not fact_precond_collecting or fact_precond_aborted {return false}
+    # (a discharge question takes a check under a branch or past an exit as unconditional: a
+    # stronger need, which only a caller giving more meets)
+    if not fact_panic_lifting and (fact_precond_branch_depth >? 0 or fact_precond_exited) {return false}
     let [ti li oki]=pc_extract_term(s index)
     if not oki {fact_precond_aborted=true; return false}
     if lo not=? 1 {
@@ -1030,6 +1043,41 @@ fact_precond_check_call=(n:PrecondWord callee:PrecondWord @s:FactState values:ar
             return
         }
     }
+}
+
+# The call asked about, at a visit that decides: whether the caller's facts here give each of
+# the callee's lifted atoms with the call's arguments for its parameters. Never lifts, never
+# reports; a membership or captured term is not given. O(atoms).
+fact_panic_probe_call=(n:PrecondWord @s:FactState values:array<int64>):>void=>$unsafe {
+    fact_panic_probe_seen=true
+    let missing=""
+    let given_any=false
+    let spelled=true
+    loop pa in fact_panic_probe_atoms {
+        let a=pa.atom.a
+        let b=pa.atom.b
+        let given=false
+        if pa.atom.op not=? 'kw_in' and a.kind not=? 3 and b.kind not=? 3 {
+            let va=pc_eval_call_term(n @s values a)
+            let vb=pc_eval_call_term(n @s values b)
+            if va not=? 0 and vb not=? 0 {
+                let va_eff=if a.offset not=? 0 {fact_map_shift(@s n va fact_constant(@s a.offset) false)} else {va}
+                let vb_eff=if b.offset not=? 0 {fact_map_shift(@s n vb fact_constant(@s b.offset) false)} else {vb}
+                given=fact_compare(s pa.atom.op va_eff vb_eff) =? 1
+            }
+        }
+        if given {
+            given_any=true
+            continue
+        }
+        let text=pc_call_atom_text(n pa.atom)
+        if text =? "" {spelled=false}
+        missing=if missing =? "" {text} else {"{missing} and {text}"}
+    }
+    if missing =? "" and spelled {return}
+    # (when the call gives none of them, the callee's own condition says it; else the ones it lacks)
+    if not fact_panic_probe_failed and given_any and spelled {fact_panic_probe_missing=missing}
+    fact_panic_probe_failed=true
 }
 
 fact_precond_enqueue_callers=(f:PrecondWord):>void=>{

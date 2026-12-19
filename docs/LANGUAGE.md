@@ -1029,7 +1029,12 @@ function (and the module's functions that call it) panic only for callers in
 other modules. The module's own callers need no additional opt-in; the check
 still runs. This includes calls to panicking dependencies inside the opted-in
 scope: the dependency itself keeps its effect, a direct call without opt-in
-still fails, and callers from other modules still see `panics`.
+still fails, and callers from other modules still see `panics`. A caller in another
+module needs no opt-in when its facts at the call give every check the function
+makes on its arguments: with `head = (p:array<int64>):>int64 => p[0]` under
+`$runtime_checks`, `if xs.length >? 0 {head(xs)}` cannot panic. A check under a
+branch counts as needed on every call, and a function that may also panic another
+way (an explicit `panic`, or a call that may) still needs the opt-in.
 `$assume_local_asserts=false` in a module, function or block
 makes its checks and explicit panics panic for every caller.
 `& no panics` forbids it outright, whatever the scope, local asserts included. A library function's

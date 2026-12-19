@@ -122,9 +122,10 @@ def test_accepted_dependency_still_panics_outside_module(compiler, tmp_path):
 
 
 def test_direct_dependency_call_still_needs_opt_in(compiler, tmp_path):
-    # Accepting it in pick does not authorize another function's direct call.
+    # Accepting it in pick does not authorize another function's direct call (one whose facts
+    # do not give the dependency's check: test_cross_module_panic_discharge.py).
     files = {'dependency.dewy': DEPENDENCY,
-             'main.dewy': ACCEPTED + 'main=()=>{printl(relay([4 7] 1)); printl(dependency([4 7] 1))}\n'}
+             'main.dewy': ACCEPTED + 'main=()=>{let i=relay([4 7] 1); printl(dependency([4 7] i))}\n'}
     result = run(compiler, tmp_path, files, 'check')
     assert result.returncode == 1 and 'calling `dependency` may panic' in result.stderr, result.stdout + result.stderr
 

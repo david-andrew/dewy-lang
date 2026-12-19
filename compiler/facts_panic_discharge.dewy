@@ -1,0 +1,150 @@
+$runtime_checks
+# A call whose callee keeps run-time checks, met by what its caller knows: the callee's own
+# analysis lifts each check to an atom on its parameters' entry values (facts_preconds.dewy, the
+# lifting a same-module helper's preconditions use), and the caller's facts at the call give
+# every atom with the call's arguments. Asked only for a call a no-traps scope would otherwise
+# report (dir_call_discharged); each run below is undone after it, so the program's own proofs
+# and checks are as before. O(callee body) once per callee, O(caller body) per call asked.
+from p"check.jo" import (fns)
+from p"directives.dewy" import (dir_sites)
+from p"facts.jo" import (fact_constructor_actuals fact_owner fact_policy fact_retry_owner)
+from p"facts_guards.dewy" import (fact_call_budget fact_call_facts_on fact_call_retry_exact fact_call_retry_unproven fact_precond_aborted fact_precond_collecting fact_try_aborted fact_try_active fact_try_allow_rt fact_try_dead_ref fact_try_epn_clean fact_try_exm_n fact_try_exr_imprecise fact_try_exr_n fact_try_proven fact_try_saw_rassert fact_try_saw_unproven fact_try_sh_n fact_try_val_n)
+from p"facts_lifecycle.dewy" import (fact_decide_body fact_terms_reset)
+from p"facts_loops.dewy" import (fact_try_rollback_to)
+from p"facts_preconds.dewy" import (FactPrecondAtom fact_panic_lifting fact_panic_probe fact_panic_probe_atoms fact_panic_probe_failed fact_panic_probe_missing fact_panic_probe_seen fact_precond_finish_collect fact_preconds pc_term_eq)
+from p"icount.dewy" import (IC_FACTS)
+from p"icount_ops.dewy" import (ic_fn ic_restore)
+from p"refine.dewy" import (refine_entry)
+
+DischargeWord:type=int64<overflow='wrap'>
+
+# A callee's lifted atoms; a callee whose checks do not all lift has none (and is not asked again).
+let fact_discharge_atoms:dict<int64 array<FactPrecondAtom>>=dict<int64 array<FactPrecondAtom>>()
+let fact_discharge_none:dict<int64 bool>=dict<int64 bool>()
+
+# One run of f's body as a trial: a check it cannot prove aborts it instead of being kept or
+# reported, and every mark the run writes is restored after. True when nothing aborted.
+fact_discharge_trial=(f:DischargeWord):>bool=>$unsafe {
+    let m_prov=fact_try_proven.length
+    let m_val=fact_try_val_n.length
+    let m_dead=fact_try_dead_ref.length
+    let m_exm=fact_try_exm_n.length
+    let m_exr=fact_try_exr_n.length
+    let m_sh=fact_try_sh_n.length
+    let m_sites=dir_sites.length
+    let m_rtu=fact_call_retry_unproven.length
+    let m_rte=fact_call_retry_exact.length
+    let saved_owner=fact_owner
+    let saved_retry=fact_retry_owner
+    let icb=ic_fn(IC_FACTS f)
+    fact_try_active=true
+    fact_try_aborted=false
+    fact_try_allow_rt=false
+    fact_try_epn_clean=false
+    fact_try_saw_rassert=false
+    fact_try_exr_imprecise=false
+    fact_try_saw_unproven=false
+    fact_owner=f
+    fact_retry_owner=0
+    refine_entry=[]
+    fact_terms_reset()
+    if fact_constructor_actuals.length >? 0 {fact_constructor_actuals=dict<int64 array<int64>>()}
+    fact_call_facts_on=true
+    fact_call_budget=8192
+    fact_decide_body(f)
+    fact_call_budget=-1
+    fact_call_facts_on=false
+    let ok=not fact_try_aborted
+    fact_try_rollback_to(m_prov m_val m_dead m_exm m_exr m_sh m_sites m_rtu m_rte false)
+    fact_try_active=false
+    fact_try_aborted=false
+    fact_try_saw_rassert=false
+    fact_try_exr_imprecise=false
+    fact_try_saw_unproven=false
+    refine_entry=[]
+    fact_terms_reset()
+    if fact_constructor_actuals.length >? 0 {fact_constructor_actuals=dict<int64 array<int64>>()}
+    fact_owner=saved_owner
+    fact_retry_owner=saved_retry
+    ic_restore(icb)
+    ok
+}
+
+# g's checks as atoms on its parameters' entry values, when its own analysis lifts every one
+# (none under a branch, after an exit or on a value that is not an entry value); [] otherwise.
+fact_discharge_atoms_of=(g:DischargeWord):>array<FactPrecondAtom>=>$unsafe {
+    if fact_discharge_none.has(g) {return []}
+    let known=fact_discharge_atoms.get(g)
+    if known not=? none {return known}
+    let atoms:array<FactPrecondAtom>=[]
+    # (a same-module precondition already lifted is the callee's own contract: not touched)
+    if not fact_preconds.has(g) {
+        fact_precond_collecting=true
+        fact_panic_lifting=true
+        let ran=fact_discharge_trial(g)
+        fact_panic_lifting=false
+        let aborted=fact_precond_aborted
+        let lifted=fact_precond_finish_collect(g)
+        if lifted {
+            let pc=fact_preconds.get(g)
+            fact_preconds.remove(g);
+            if ran and not aborted and pc not=? none {atoms=pc.atoms}
+        }
+    }
+    if atoms.length =? 0 {
+        fact_discharge_none[g]=true
+        return atoms
+    }
+    atoms=fact_discharge_strongest(atoms)
+    fact_discharge_atoms[g]=atoms
+    atoms
+}
+
+# The atoms without a constant lower bound another atom on the same term exceeds (`1 <? p.length`
+# beside `3 <? p.length`): what each check needs, once. O(atoms²), atoms of one callee.
+fact_discharge_strongest=(atoms:array<FactPrecondAtom>):>array<FactPrecondAtom>=>{
+    let kept:array<FactPrecondAtom>=[]
+    loop i in [DischargeWord(0)..DischargeWord(atoms.length)) {
+        let x=atoms[i].atom
+        let weaker=false
+        if x.a.kind =? 1 and (x.op =? 'lt' or x.op =? 'le') {
+            let low=x.a.value + (if x.op =? 'lt' {DischargeWord(1)} else {DischargeWord(0)})
+            loop j in [DischargeWord(0)..DischargeWord(atoms.length)) {
+                let y=atoms[j].atom
+                if j =? i or y.a.kind not=? 1 or (y.op not=? 'lt' and y.op not=? 'le') or not pc_term_eq(x.b y.b) {continue}
+                let other=y.a.value + (if y.op =? 'lt' {DischargeWord(1)} else {DischargeWord(0)})
+                if other >? low or other =? low and j <? i {
+                    weaker=true
+                    break
+                }
+            }
+        }
+        if not weaker {kept.push(atoms[i])}
+    }
+    kept
+}
+
+# The atom the last call asked about lacks, as its caller would check it (`b.length >? 0`); "" when
+# the callee's checks do not all lift, or the call's facts gave every atom.
+let fact_discharge_missing:string=""
+
+# Whether f's facts at its call n of g give each of g's lifted atoms at every visit that decides.
+fact_discharge_call=(f:DischargeWord n:DischargeWord g:DischargeWord):>bool=>$unsafe {
+    fact_discharge_missing=""
+    # (only where every obligation is demanded, fact_slice_prepare: the lifting sees each check)
+    if fact_policy not=? 'RequireStatic' {return false}
+    let atoms=fact_discharge_atoms_of(g)
+    if atoms.length =? 0 {return false}
+    fact_panic_probe=n
+    fact_panic_probe_atoms=atoms
+    fact_panic_probe_seen=false
+    fact_panic_probe_failed=false
+    fact_panic_probe_missing=""
+    let ran=fact_discharge_trial(f)
+    let given=ran and fact_panic_probe_seen and not fact_panic_probe_failed
+    if not given {fact_discharge_missing=fact_panic_probe_missing}
+    fact_panic_probe=0
+    fact_panic_probe_atoms=[]
+    fact_panic_probe_missing=""
+    given
+}

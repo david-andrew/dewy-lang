@@ -60,6 +60,8 @@ let panic_ex_any:bool=false
 let panic_ex_div_len:PanicWord=-1
 let panic_ex_cc_len:PanicWord=-1
 let panic_fn_flags:array<uint8>=[]
+# Calls whose callee's run-time checks the caller proves will pass (dir_call_discharged): no edge.
+let panic_cleared:dict<int64 bool>=dict<int64 bool>()
 let panic_epn_seen:PanicWord=-1
 let panic_epn_epoch:PanicWord=0
 let panic_epn_epoch_seen:PanicWord=-1
@@ -208,11 +210,28 @@ effect_panics_reset=():>void=>$unsafe {
     panic_fps_seen=-1
     panic_rt_file_flags.clear()
     panic_calls_only=false
+    if panic_cleared.length >? 0 {panic_cleared=dict<int64 bool>()}
     effect_panics_demanded=false
     effect_panics_settled=false
     effect_panic_nodes=dict<int64 int64>()
     effect_panic_pending=dict<int64 bool>()
     effect_panic_texts=dict<int64 string>()
+    panic_index=[]
+    panic_low=[]
+    panic_answer=[]
+    panic_witness=[]
+    panic_via=[]
+    panic_local=[]
+    panic_local_via=[]
+    panic_edge_at=[]
+    panic_edge_end=[]
+    panic_edges=[]
+    panic_stack=[]
+    panic_serial=0
+}
+# The panic answers solved again from the bodies' sites (panic_cleared grew): the notes,
+# texts and site caches stay. O(1) here; the next questions walk again.
+effect_panics_resolve=():>void=>$unsafe {
     panic_index=[]
     panic_low=[]
     panic_answer=[]
@@ -504,6 +523,7 @@ panic_site=(f:PanicWord n:PanicWord):>void=>$unsafe {
                 }
             }
             if not exempt {
+                if panic_cleared.length >? 0 and panic_cleared.has(n) {return}
                 if panic_lib and panic_stop and callee <? panic_answer.length and panic_answer.ptr[callee] =? 2 {
                     if panic_witness.ptr[f] =? 0 {
                         panic_witness.ptr[f] = n;
