@@ -11,7 +11,7 @@ pytestmark = pytest.mark.nightly
 
 DRIVER = r'''use 'main.jo'
 use 'lexer_units.dewy'
-use 'lex.jo'
+use 'lex.dewy'
 use 'lexer_scan.dewy'
 use 'source_types.dewy'
 use 'checker_tokens.dewy'

@@ -12,7 +12,7 @@ pytestmark = pytest.mark.nightly
 DRIVER = r'''use 'main.jo'
 use 'parser_errors.dewy'
 use 'parse.dewy'
-use 'lex.jo'
+use 'lex.dewy'
 use 'checker_tokens.dewy'
 main = ():
     tokens = [Token(kind=.dot, pos=7), Token(kind=.kw_build, pos=9), Token(kind=.ident, pos=11)]

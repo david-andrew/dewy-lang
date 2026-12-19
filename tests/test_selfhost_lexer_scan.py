@@ -16,7 +16,7 @@ from tests.waiting import patience
 pytestmark = pytest.mark.nightly
 
 DRIVER = r'''use 'main.jo'
-use 'lex.jo'
+use 'lex.dewy'
 use 'lexer_scan.dewy'
 use 'checker_tokens.dewy'
 use 'source_types.dewy'

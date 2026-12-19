@@ -11,7 +11,7 @@ pytestmark = pytest.mark.nightly
 
 DRIVER = r'''use 'main.jo'
 use 'lexer_errors.dewy'
-use 'lex.jo'
+use 'lex.dewy'
 use 'checker_tokens.dewy'
 main = ():
     loop i in [0..int(Tok.lazy)):

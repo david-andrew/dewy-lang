@@ -1,0 +1,70 @@
+# Lexer state: source text -> tokens, with INDENT/DEDENT for indentation-based blocks.
+from p"checker_tokens.dewy" import (Tok)
+
+const STRF_RAW:int64=1
+const STRF_TRIPLE:int64=2
+const STRF_SINGLE:int64=4      # in single quotes: 'a'
+const INTF_CHAR:int64=4
+const TF_SPACE:int64=8          # whitespace right before the token
+const TF_NL:int64=16            # a line break before the token (also inside brackets)
+const INTF_UNIT:int64=32        # a number with a unit suffix (already converted to the base unit)
+
+Token:type=[
+    kind:Tok='eof'
+    flags:int32=0
+    pos:int64=0     # encoded position (file + offset)
+    start:int32=0   # byte offset of token text
+    len:int32=0
+    ival:int64=0    # int value, interned name id, partner index, or f64_bits for float_lit
+]
+
+let keywords:dict<string Tok>=[ \
+    "struct" -> 'kw_struct' "enum" -> 'kw_enum' "if" -> 'kw_if' "else" -> 'kw_else' "in" -> 'kw_in' \
+    "break" -> 'kw_break' "continue" -> 'kw_continue' "return" -> 'kw_return' "match" -> 'kw_match' \
+    "import" -> 'kw_import' "as" -> 'kw_as' "const" -> 'kw_const' "true" -> 'kw_true' "false" -> 'kw_false' \
+    "none" -> 'kw_none' "null" -> 'kw_null' "and" -> 'kw_and' "or" -> 'kw_or' "not" -> 'kw_not' \
+    "mut" -> 'kw_mut' "when" -> 'kw_when' "defer" -> 'kw_defer' "extern" -> 'kw_extern' "test" -> 'kw_test' \
+    "build" -> 'kw_build' "use" -> 'kw_use' "pass" -> 'kw_pass' "loop" -> 'kw_loop' "let" -> 'kw_let' \
+    "xor" -> 'kw_xor' "is" -> 'kw_is'
+]
+
+# lexer state
+let lx_file:int64=0
+let lx_src:string=""
+let lx_p:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+let lx_n:int64=0
+let lx_i:int64=0
+let lx_toks:array<Token>=[]
+let lx_tok_pool:array<Token>=[]
+let lx_indents:array<int64>=[]
+let lx_tab_indent:bool=false        # (some line is indented with a tab, and some with spaces: said in errors)
+let lx_space_indent:bool=false
+# contexts: one entry per open bracket or indented block inside brackets, packed as
+# (source position << 24) | (payload << 1) | (1 if it is a block)
+# payload: indent stack base for blocks, opening token index + 1 for brackets
+# (0 for an index too large to pack; partner() retains its bounded fallback).
+let lx_ctx:array<int64>=[]
+let lx_line_indent:int64=0
+let lx_lazy:bool=false              # (a library file: top-level function bodies become one .lazy token each)
+let lx_line_tok0:int64=0            # the first token of the current logical line
+let lx_decl_lines:array<Tok>=[]     # last header at each indentation level (library declarations)
+
+# source offset of the text being lexed (non-zero for expressions inside string literals)
+let lx_base:int64=0
+
+# Tokens go straight into lx_toks's zeroed slots (lx_cap of them, lx_count used): only the fields
+# that are not zero are written, and the array is cut to lx_count at the end.
+let lx_slots:ptr<Token>=$unsafe (uint64(0) as ptr<Token>)
+const LX_SPARE:int64=8
+let lx_count:int64=0
+let lx_cap:int64=0
+
+let lx_open_tok:array<int64>=[]     # token indexes of open brackets (each gets its partner's index)
+
+# keyword kinds by interned name id ('ident' for other names)
+let kw_tok:array<Tok>=[]
+
+# token kinds that are keywords (by Tok number)
+let kw_kinds:array<bool>=[]
+
+let lx_cls:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)

@@ -14,7 +14,7 @@ DRIVER = r'''use 'main.jo'
 use 'parser_cursor.dewy'
 use 'parse.dewy'
 use 'parser_ops.dewy'
-use 'lex.jo'
+use 'lex.dewy'
 use 'lexer_helpers.dewy'
 use 'checker_tokens.dewy'
 main = ():

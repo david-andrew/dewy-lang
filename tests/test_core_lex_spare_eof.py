@@ -13,9 +13,9 @@ pytestmark = pytest.mark.nightly
 
 def test_token_array_spare_eofs(compiler, tmp_path):
     source = tmp_path / 'spare.jo'
-    uses = ''.join(f"use '{ROOT / 'compiler' / name}'\n" for name in ('source_types.dewy', 'util.jo', 'lex.jo', 'lexer_scan.dewy', 'parse.dewy', 'parser_text.dewy', 'check.jo', 'checker_tokens.dewy'))
+    uses = ''.join(f"use '{ROOT / 'compiler' / name}'\n" for name in ('source_types.dewy', 'util.jo', 'lex.dewy', 'lexer_scan.dewy', 'parse.dewy', 'parser_text.dewy', 'check.jo', 'checker_tokens.dewy'))
     source.write_text(uses + '''
-# the capacities the lexer's token array takes for text of n bytes (lex in compiler/lex.jo)
+# the capacities the lexer's token array takes for text of n bytes (lex in compiler/lex.dewy)
 capacities = (n: int) -> int[]:
     out: int[]
     c = n / 5 + 16

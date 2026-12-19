@@ -10,7 +10,7 @@ pytestmark = pytest.mark.nightly
 
 DRIVER = r'''use 'main.jo'
 use 'lexer_line_closes.dewy'
-use 'lex.jo'
+use 'lex.dewy'
 lx_line_case = (input: int[], start: int, expected: bool):
     bytes: u8[] = []
     loop value in input: bytes.push(u8(value))
