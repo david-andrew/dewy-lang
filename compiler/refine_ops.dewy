@@ -19,7 +19,7 @@ from p"lower.jo" import (VC_AGG Val cur_fn)
 from p"lower_group.dewy" import (gen_expr)
 from p"nd_contract_ops.dewy" import (nd_field_shape nd_ir_projection)
 from p"checker_state.dewy" import (cac_fast_total_dict)
-from p"refine.dewy" import (ref_arm_checks ref_opt_arms ref_union_arms ref_holder_elems ref_narrowing ref_nd_receivers ref_predicates ref_self_active ref_self_shrinks total_dict_seen refine_active refine_ir_entry refine_owners refine_requests str_set_types str_sets)
+from p"refine.dewy" import (ref_arm_checks ref_gen_site ref_opt_arms ref_union_arms ref_holder_elems ref_narrowing ref_nd_receivers ref_predicates ref_self_active ref_self_shrinks total_dict_seen refine_active refine_ir_entry refine_owners refine_requests str_set_types str_sets)
 from p"refine_metadata.dewy" import (ref_validate_record representation_type)
 from p"refine_siblings.dewy" import (ref_sib_contract ref_sib_gen)
 from p"refine_rare.dewy" import (ref_self_array ref_ir_holder_length ref_math_term ref_self_gen)
@@ -179,16 +179,6 @@ ref_self_shrink=(statement:RefineOpWord place:RefineOpWord id:IN):>void=>{
     let value=ref_self_published(statement)
     if value not=? 0 {ref_self_shrinks[value]=[place id]}
 }
-# The IR checks write Jo's check site, holder text and entry snapshot through places bound once.
-let ops_gen_site:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let ops_holder_text:ptr<string>=$unsafe (uint64(0) as ptr<string>)
-let ops_ir_entry:ptr<array<int64>>=$unsafe (uint64(0) as ptr<array<int64>>)
-refine_ops_bind=(gen_site:ptr<int64> holder_text:ptr<string> ir_entry:ptr<array<int64>>):>int64=>{
-    ops_gen_site=gen_site
-    ops_holder_text=holder_text
-    ops_ir_entry=ir_entry
-    0
-}
 # (the type of the value ref_ir_term last gave: 0 for a constant)
 let ref_term_type:int64=0
 ref_captured_local=(f:RefineOpWord outer:RefineOpWord):>RefineOpWord=>$unsafe {
@@ -215,7 +205,7 @@ ref_ir_term=(term:RefTerm self:int64 args:array<int64> self_type:int64 arg_types
         # (a lazy body's copy of its creator's parameter: ref_generator_copy; the body may be
         # lowered where it is consumed, as a spread inlines it)
         let copy=ref_generator_copy(lazy_owner term.value)
-        if copy <=? 0 {fatal(if ops_gen_site[0] >? 0 {nodes.ptr[ops_gen_site[0]].pos} else {-1} "cannot check this yield: its element contract names a parameter this generator does not capture, or one its function assigns")}
+        if copy <=? 0 {fatal(if ref_gen_site >? 0 {nodes.ptr[ref_gen_site].pos} else {-1} "cannot check this yield: its element contract names a parameter this generator does not capture, or one its function assigns")}
         t=RefineOpWord(locals.ptr[copy].type)
         value=gen_expr(mk_ident_local(copy locals.ptr[copy].pos)).v
     }
@@ -231,7 +221,7 @@ ref_ir_term=(term:RefTerm self:int64 args:array<int64> self_type:int64 arg_types
         # (a constant of another function, as a generic instance's store of the caller's type
         # meets it: not in this frame or its captures, so its checks are proved, never run)
         if local <=? 0 {
-            let site=ops_gen_site[0]
+            let site=ref_gen_site
             let shown=if site >? 0 {wit_text(RefineOpWord(nodes.ptr[site].a))} else {""}
             let what=if shown =? "" {"a value"} else {"`{shown}`"}
             fatal(if site >? 0 {nodes.ptr[site].pos} else {-1} "cannot prove {what} keeps its contract on '{name_of(RefineOpWord(locals.ptr[term.value].name))}' here, and it cannot be checked at run time outside the function that declares '{name_of(RefineOpWord(locals.ptr[term.value].name))}'")
@@ -281,7 +271,7 @@ ref_ir_term=(term:RefTerm self:int64 args:array<int64> self_type:int64 arg_types
 # body whose yield this is (inlined where it is consumed). O(requests) on this rare path only.
 ref_check_owner=(f:RefineOpWord):>RefineOpWord=>$unsafe {
     if fns.ptr[f].kind =? FK_GENERATOR {return f}
-    let site=ops_gen_site[0]
+    let site=ref_gen_site
     if site <=? 0 {return 0}
     loop request in refine_requests {
         if request.node =? site and request.owner >? 0 and request.owner <? fns.length and fns.ptr[request.owner].kind =? FK_GENERATOR {return request.owner}
@@ -363,8 +353,8 @@ ref_gen_check=(n:int64 self:int64 args:array<int64> arg_types:array<int64>):>voi
     let biased=is_int(representation_type(t)) and not types.ptr[representation_type(t)].sign
     let shown=wit_text(RefineOpWord(nodes.ptr[n].a))
     if shown =? "" {shown="the value"}
-    ops_gen_site[0]=n
-    if ref_self_active and nodes.ptr[n].b not=? 0 {ops_holder_text[0]=wit_text(RefineOpWord(nodes.ptr[n].b))}
+    ref_gen_site=n
+    if ref_self_active and nodes.ptr[n].b not=? 0 {wit_holder_text=wit_text(RefineOpWord(nodes.ptr[n].b))}
     loop atom in ref_predicates[RefineOpWord(types.ptr[t].st)] {
         if proven {
             # A caller's lexical constant may have been erased from this
@@ -635,10 +625,10 @@ refine_gen_union_standalone=(n:RefineOpWord value:RefineOpWord):>void=>$unsafe {
     ref_gen_union_arms(n value refine_ir_entry fns.ptr[cur_fn].ptypes)
 }
 refine_gen_entry=(f:int64):>void=>$unsafe {
-    ops_ir_entry[0]=[]
+    refine_ir_entry=[]
     if not refine_owners.has(f) {return}
     loop l in fns.ptr[f].params {
-        if RefineOpWord(locals.ptr[l].flags) & LF_MUTPARAM not=? 0 {ops_ir_entry[0].push(-1)}
-        else {ops_ir_entry[0].push(freeze_scalar(RefineOpWord(local_vreg(int64(l))) representation_type(RefineOpWord(locals.ptr[l].type))))}
+        if RefineOpWord(locals.ptr[l].flags) & LF_MUTPARAM not=? 0 {refine_ir_entry.push(-1)}
+        else {refine_ir_entry.push(freeze_scalar(RefineOpWord(local_vreg(int64(l))) representation_type(RefineOpWord(locals.ptr[l].type))))}
     }
 }

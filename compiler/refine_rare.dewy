@@ -77,7 +77,7 @@ from p"ir_builders.dewy" import (e_bin e_call e_iconst)
 from p"lower_primitives.dewy" import (e_call_nr e_daddr loc_data rt str_data)
 from p"map_coverage.dewy" import (coverage_key coverage_total coverage_reset coverage_enable)
 from p"refine_projection.dewy" import (ref_types_projection)
-from p"checker_state.dewy" import (RefineBindings local_outer psite_pause psite_resume)
+from p"checker_state.dewy" import (local_outer psite_pause psite_resume)
 from p"checker_method_receiver.dewy" import (module_of_type)
 from p"checker_signature.dewy" import (fn_sig_ensure)
 from p"nd_contracts.dewy" import (nd_contracts_reset)
@@ -285,15 +285,15 @@ ref_resolve_value=(n:int64):>RefTerm=>$unsafe {
             let saved_pf=psite_pause()
             ensure_global(g nodes.ptr[n].pos)
             psite_resume(saved_pf)
-            rare_bindings[0].formals=saved_formals
-            rare_bindings[0].fields=saved_fields
-            rare_bindings[0].self=saved_self
-            rare_bindings[0].base_type=saved_base
+            refine_bindings.formals=saved_formals
+            refine_bindings.fields=saved_fields
+            refine_bindings.self=saved_self
+            refine_bindings.base_type=saved_base
             ref_signature_dims=saved_dims
             ref_dimension_word=saved_word
             ref_shape_expr=saved_shape
-            rare_holder_name[0]=saved_holder
-            rare_declaring[0]=saved_decl
+            ref_holder_name=saved_holder
+            ref_declaring=saved_decl
         }
         let gt=prune(RefineRareWord(globals.ptr[g].type))
         let int_global=is_int(representation_type(gt))
@@ -1277,26 +1277,13 @@ ref_record_conversion=(source:int64 target:int64):>bool=>$unsafe {
     }
     true
 }
-# The declared binding's name, the holder name, the resolution binders and the SafePath
-# flag are Jo's, written through places bound once.
-let rare_declaring:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let rare_holder_name:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let rare_bindings:ptr<RefineBindings>=$unsafe (uint64(0) as ptr<RefineBindings>)
-let rare_safe_used:ptr<bool>=$unsafe (uint64(0) as ptr<bool>)
-refine_rare_bind=(declaring:ptr<int64> holder_name:ptr<int64> bindings:ptr<RefineBindings> safe_used:ptr<bool>):>int64=>{
-    rare_declaring=declaring
-    rare_holder_name=holder_name
-    rare_bindings=bindings
-    rare_safe_used=safe_used
-    0
-}
 # A parameter or field: most have no array type, so O(1) without a call deeper.
 ref_holder_candidate=(binding:int64):>void=>$unsafe {
     let tn=RefineRareWord(nodes.ptr[binding].a)
     if tn not=? 0 and (nodes.ptr[tn].kind =? 'tarray' or nodes.ptr[tn].kind =? 'trefined') {ref_holder_mark(tn RefineRareWord(nodes.ptr[binding].name))}
 }
 ref_holder_arm=(tn:int64 name:int64):>void=>$unsafe {
-    rare_declaring[0]=name
+    ref_declaring=name
     ref_holder_mark(tn name)
 }
 ref_holder_mark=(tn:int64 name:int64):>void=>$unsafe {
@@ -1539,24 +1526,24 @@ resolve_refinement=(n:int64):>int64=>$unsafe {
     if ref_self_active and ref_self_contract(base) {fatal(nodes.ptr[n].pos "a self-length array cannot have a length contract as well");}
     let atoms:array<RefAtom>=[]
     let previous_base=refine_bindings.base_type
-    rare_bindings[0].base_type=base
+    refine_bindings.base_type=base
     # (the direct element of an array that names its own binding: that name is the array)
     let previous_holder=ref_holder_name
-    rare_holder_name[0]=if ref_holder_elems.length >? 0 {ref_holder_elems.get(n) ?? 0} else {0}
+    ref_holder_name=if ref_holder_elems.length >? 0 {ref_holder_elems.get(n) ?? 0} else {0}
     let fields_before=refine_bindings.fields
     let formals_before=refine_bindings.formals
     if ref_holder_name not=? 0 {
-        rare_bindings[0].fields=ref_without_name(refine_bindings.fields ref_holder_name)
-        rare_bindings[0].formals=ref_without_name(refine_bindings.formals ref_holder_name)
+        refine_bindings.fields=ref_without_name(refine_bindings.fields ref_holder_name)
+        refine_bindings.formals=ref_without_name(refine_bindings.formals ref_holder_name)
     }
     # (a rational's refinement compares it with literals, exactly: refine_rational)
     let rational=bundled_rational_type(base)
     if rational {ref_rational_atoms(RefineRareWord(nodes.ptr[n].b) binder @atoms 0)}
     else {ref_resolve_atoms(@nodes @types @names @refine_bindings @ref_resolve_host RefineRareWord(nodes.ptr[n].b) binder @atoms 0)}
-    rare_holder_name[0]=previous_holder
-    rare_bindings[0].fields=fields_before
-    rare_bindings[0].formals=formals_before
-    rare_bindings[0].base_type=previous_base
+    ref_holder_name=previous_holder
+    refine_bindings.fields=fields_before
+    refine_bindings.formals=formals_before
+    refine_bindings.base_type=previous_base
     if ref_atoms_have_kind(atoms 6) {ref_self_validate(atoms base nodes.ptr[n].pos)}
     let rep=representation_type(base)
     let record=tkind(rep) =? 'struct_'
@@ -1650,7 +1637,7 @@ refine_coerce=(n:int64 target:int64):>int64=>$unsafe {
     # Path containment is proved by the demanded SafePath pass. Keep the
     # obligation node through checking; it has no numeric predicate or runtime test.
     if types.ptr[t].bits =? -2 {
-        rare_safe_used[0]=true
+        ut_safe_used=true
         if prune(ntype(n)) =? t {return n}
         coerce(n RefineRareWord(types.ptr[t].elem));
         wrap_conv(n CV.refinement RefineRareWord(types.ptr[t].elem))
