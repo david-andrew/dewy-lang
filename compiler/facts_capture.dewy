@@ -27,13 +27,13 @@ from p"expr.jo" import (CV IN rational_constants)
 from p"facts_rational.dewy" import (fact_rational_compare fact_rational_join)
 from p"refine_rational.dewy" import (ref_rational_on)
 from p"facts.jo" import (FACT_ELEMENT_SOURCE FACT_ELEMENT_LENGTH_AT_LEAST FACT_BYTE_VIEW fact_summary_assumed FactFieldSummary fact_requests fact_rest_elements FACT_PARITY FACT_ELEMENT_VALUE FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_TOTAL FACT_ACTIVE FACT_ASCII_TEXT FACT_CAP FACT_ELEMENT_AT_MOST FACT_ELEMENT_COPY FACT_ELEMENT_LENGTH FACT_ELEMENT_LENGTH_AT_MOST FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_SUPERSET FACT_KEYS_SOURCE FACT_KEY_SOURCE FACT_LENGTHS_SOURCE FACT_MAP_POSITIONS FACT_MEMBER FACT_PREP_CAPTURE FACT_PREP_INDEXED FACT_PREP_MAPPED FACT_SELF_INDEX FACT_SIB_BOUND FACT_GUARD_TEXT FACT_TEXT_ID FACT_VALUE FactLoop FactLoan FactPaths FactProjection FactRoute FactState FactSummary fact_comprehension_sources fact_comprehensions fact_constructor_actuals fact_constructor_budget fact_constructor_calls fact_covered fact_divisors fact_either_wanted fact_equal_arrays fact_fork_entries fact_fork_nodes fact_hull_owner fact_loans fact_loop_exhausted fact_loop_steps fact_loops fact_member_shared fact_member_template fact_name_rational_lt fact_name_vals fact_owner fact_pending fact_pending_defers fact_policy fact_probe_on fact_push_frames fact_query fact_route_call fact_route_reuse fact_route_selectors fact_saving fact_selector_sources fact_shared_literals fact_slice fact_speculating fact_step_limit fact_sum_operand fact_summary_field fact_summary_owner fact_terms fact_validated FACT_ELEMENT_ASCII FACT_TRIMMED)
-from p"facts_slice_builder.dewy" import (fact_comparison)
+from p"facts_slice_builder.dewy" import (fact_comparison fact_comparison_raw)
 from p"facts_arith.dewy" import (fact_arithmetic fact_fresh fact_preread fact_selected fact_selected_rows fact_sum_source fact_u64_capped fact_u64_valued fact_unknown)
 from p"facts_arrays.dewy" import (fact_array_call fact_array_call_check fact_array_get fact_array_get_call fact_single_bcast_call fact_slice_elements)
 from p"facts_changes.dewy" import (fact_changes fact_enum_cast fact_handle_opaque fact_length_comparison fact_partial_opaque fact_partial_place fact_pure_binary fact_pure_conversion fact_pure_intrinsic fact_unit_erased)
 from p"facts_collect.dewy" import (fact_collect)
 from p"facts_compare.dewy" import (fact_apart_on fact_add_fits fact_assume fact_compare fact_compare_ref fact_distance fact_note_handle_compare fact_open_endpoint fact_saved_boolean)
-from p"facts_conditions.dewy" import (fact_implication fact_cond_out fact_condition fact_condition_in fact_element_length_of fact_pattern_tag fact_present_test fact_tag)
+from p"facts_conditions.dewy" import (fact_cond_pure_no_var2 fact_either_can_add fact_leaf_literal fact_implication fact_cond_out fact_condition fact_condition_in fact_element_length_of fact_pattern_tag fact_present_test fact_tag)
 from p"facts_elements.dewy" import (fact_fixed_check fact_inventory fact_permuted_elements fact_stepped fact_validated_close)
 from p"facts_forgets.dewy" import (fact_builtin_formatter fact_call_effects fact_callback_writes_nothing fact_drop_block fact_drop_exit fact_drop_footprint fact_drop_forget fact_drop_statement fact_ends_path fact_exposed fact_fn_in_lib fact_forget fact_path_call_effects fact_pointer_cast)
 from p"facts_forks.dewy" import (fact_call_arguments fact_fork_record fact_key_callback fact_key_record fact_parallel_array fact_parallel_record fact_regex_replace_callback fact_regex_replace_record fact_slice_capture fact_union_arms_check)
@@ -822,6 +822,43 @@ fc_field=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     }
     fc_opaque_fallback(n @s)
 }
+# A branch that only sets bool locals to literals (`if not failed and s.length =? 0 { failed = true }`):
+# its refuted condition is kept past the join, where the flag tells the paths apart
+# (fact_join_flag). O(statements), at most 4.
+fc_flag_branch=(b:CaptureWord):>bool=>$unsafe {
+    if b =? 0 or nodes.ptr[b].kind not=? 'block' or nkids(b) =? 0 or nkids(b) >? 4 {return false}
+    loop i in [CaptureWord(0)..nkids(b)) {
+        let st=kid(b i)
+        if nodes.ptr[st].kind not=? 'assign' or nodes.ptr[st].aux not=? 0 {return false}
+        let target=CaptureWord(nodes.ptr[st].a)
+        let value=CaptureWord(nodes.ptr[st].b)
+        if nodes.ptr[target].kind not=? 'ident' or nodes.ptr[target].aux not=? int32(1) or ntype(target) not=? T_BOOL or nodes.ptr[value].kind not=? 'bool_lit' {return false}
+    }
+    true
+}
+# The path past such a branch whose condition, one pure comparison, was false: each flag
+# not at its branch value implies that comparison's refutation, which the join keeps through
+# the flag (`if s.length =? 0 { failed = true }`, then `if not failed { s[0] }`). The
+# comparison is captured again here, on unchanged operands. O(flags), at most 4.
+fc_flag_refuted=(n:CaptureWord @no_s:FactState):>void=>$unsafe {
+    let cond=CaptureWord(nodes.ptr[n].a)
+    if nodes.ptr[cond].kind not=? 'binary' or not fact_comparison_raw(node_op(nodes.ptr[cond].op_ext)) or not fact_either_can_add(@no_s) {return}
+    let budget:CaptureWord=16
+    if not fact_cond_pure_no_var2(cond 0 0 -1 false false @budget) {return}
+    let v=fact_capture(cond @no_s)
+    if v =? 0 or not no_s.live {return}
+    let view=no_s
+    let literal=fact_leaf_literal(@no_s v @view false)
+    if literal[0] =? 'eof' {return}
+    let b=CaptureWord(nodes.ptr[n].b)
+    loop i in [CaptureWord(0)..nkids(b)) {
+        if not fact_either_can_add(@no_s) {return}
+        let st=kid(b i)
+        let flag=fact_read(@no_s CaptureWord(nodes.ptr[st].a))
+        if flag =? 0 {continue}
+        fact_implication(@no_s [Tok.ne 0 flag 1 (if nodes.ptr[CaptureWord(nodes.ptr[st].b)].ival not=? 0 {1} else {0})] literal)
+    }
+}
 fc_index=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     if nodes.ptr[n].aux =? 1 and nodes.ptr[nodes.ptr[n].b].kind =? 'range' and not has_flag(CaptureWord(nodes.ptr[n].b) NF_STEP) {
         let r=CaptureWord(nodes.ptr[n].b)
@@ -1577,7 +1614,7 @@ fc_if=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
     # (a refuted conjunction continues only past a branch that leaves, or
     # into an else: fact_either)
     let outer_either=fact_either_wanted
-    capture_either_wanted[0]=1 | (if nodes.ptr[n].c not=? 0 or ff_diverges(CaptureWord(nodes.ptr[n].b)) {2} else {0})
+    capture_either_wanted[0]=1 | (if nodes.ptr[n].c not=? 0 or ff_diverges(CaptureWord(nodes.ptr[n].b)) or fc_flag_branch(CaptureWord(nodes.ptr[n].b)) {2} else {0})
     let no_s=FactState(live=false)
     fact_cond_out(CaptureWord(nodes.ptr[n].a) @s @no_s true true true);
     capture_either_wanted[0]=outer_either
@@ -1625,6 +1662,7 @@ fc_if=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
         s=joined_s
         return selected
     }
+    if nodes.ptr[n].c =? 0 and s.live and no_s.live and fc_flag_branch(CaptureWord(nodes.ptr[n].b)) {fc_flag_refuted(n @no_s)}
     if (mark & FACT_VALUE) =? 0 and fact_summary_field =? 0 {
         fact_join_into(@s @no_s n)
         return 0

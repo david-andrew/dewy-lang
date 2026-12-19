@@ -27,7 +27,7 @@ from p"numeric_library_types.dewy" import (is_nd)
 from p"refine_metadata.dewy" import (representation_type)
 from p"refinement_types.dewy" import (FACT_JOIN_TOMB FACT_MAX FACT_MIN FactBound FactReason FactTerm)
 from p"type_ops.dewy" import (mk_array)
-from p"types.jo" import (T_INT T_MATH_INT T_U64 tkind is_vec)
+from p"types.jo" import (T_BOOL T_INT T_MATH_INT T_U64 tkind is_vec)
 from p"util.jo" import (intern)
 from p"checks_thin_expr.dewy" import (is_gpu_array nd_elem)
 
@@ -1513,6 +1513,10 @@ fact_join_full=(@a:FactState @b:FactState at:JoinWord flags:JoinWord take:bool):
                         fact_join_payload(@s a left.ptr[i] b right.ptr[i] mv left right merged FactBound() false)
                         ftp=fact_terms.ptr
                     }
+                    if s.conditional.length + 4 <=? 32 and fj_flag_pair(@a left.ptr[i] @b right.ptr[i]) {
+                        fact_join_flag(@s @a left.ptr[i] @b right.ptr[i] mv left right merged)
+                        ftp=fact_terms.ptr
+                    }
                 }
             }
         }
@@ -2220,6 +2224,70 @@ fact_join_payload=(@s:FactState a:FactState x:JoinWord b:FactState y:JoinWord m:
         done_ops.push(ops[i])
         done.push(target)
     }
+}
+# A bool flag one path sets to a constant k (`if not failed and s.length =? 0 { failed = true }`)
+# while the other path holds implications from its own flag value (the refuted `and`: failed
+# false gives s.length not 0): an implication whose antecedent excludes k holds of the merged
+# flag, vacuously where it is k. Its consequent's operands are renamed into the merged state.
+# Demand: bool bindings that differ at a join where a path holds implications. O(implications
+# of that path), at most 4 added.
+fact_join_flag=(@s:FactState @a:FactState x:JoinWord @b:FactState y:JoinWord m:JoinWord left:array<int64> right:array<int64> merged:array<int64>):>void=>{
+    if not s.live or not a.live or not b.live {return}
+    let added:JoinWord=0
+    loop side in [JoinWord(0)..2) {
+        let other=if side =? 0 {b} else {a}
+        let ob=fact_bound(other (if side =? 0 {y} else {x}))
+        if ob.wide or ob.lo not=? ob.hi {continue}
+        let k=ob.lo
+        let mine=if side =? 0 {x} else {y}
+        let count=if side =? 0 {a.conditional.length} else {b.conditional.length}
+        loop ci in [JoinWord(0)..count) {
+            if added >=? 4 or s.conditional.length + 1 >? 32 {return}
+            let evidence=if side =? 0 {a.conditional[ci]} else {b.conditional[ci]}
+            if evidence.tag not=? -2 {continue}
+            let r=fact_implications[evidence.base - 1]
+            # (antecedent false where the flag is k, or consequent true there: either way the
+            # implication holds on the other path)
+            let ante=fact_flag_atom(r.op0 r.a0 r.b0 r.k mine k)
+            let then=fact_flag_atom(r.op1 r.a1 r.b1 r.k >> 2 mine k)
+            if not (ante =? 0 or then =? 1) {continue}
+            let a0=fact_flag_operand(r.a0 r.k & 1 mine m side left right merged s)
+            let b0=fact_flag_operand(r.b0 (r.k >> 1) & 1 mine m side left right merged s)
+            let a1=fact_flag_operand(r.a1 (r.k >> 2) & 1 mine m side left right merged s)
+            let b1=fact_flag_operand(r.b1 (r.k >> 3) & 1 mine m side left right merged s)
+            if r.k & 1 =? 0 and a0 =? 0 or r.k & 2 =? 0 and b0 =? 0 or r.k & 4 =? 0 and a1 =? 0 or r.k & 8 =? 0 and b1 =? 0 {continue}
+            fact_implication(@s [r.op0 (r.k & 1) a0 ((r.k >> 1) & 1) b0] [r.op1 ((r.k >> 2) & 1) a1 ((r.k >> 3) & 1) b1])
+            added += 1
+        }
+    }
+}
+# (a flag's two values: a bool, or a 0/1 constant on one path within 0..1 on the other. O(1))
+fj_flag_pair=(@a:FactState x:JoinWord @b:FactState y:JoinWord):>bool=>$unsafe {
+    let xa=fact_bound_ref(@a x)
+    let yb=fact_bound_ref(@b y)
+    if xa.wide or yb.wide or xa.lo <? 0 or yb.lo <? 0 or xa.hi >? 1 or yb.hi >? 1 or xa.lo not=? xa.hi and yb.lo not=? yb.hi {return false}
+    let ftp=fact_terms.ptr
+    let tx=JoinWord(ftp[x].type)
+    let ty=JoinWord(ftp[y].type)
+    (tx =? T_BOOL or tx =? 0) and (ty =? T_BOOL or ty =? 0)
+}
+# (atom `x op y` (kind bits: x, y constant) with the flag term as one operand and a constant as
+# the other: 1 when the flag's value k satisfies it, 0 when not, -1 otherwise)
+fact_flag_atom=(op:Tok x:JoinWord y:JoinWord kinds:JoinWord flag:JoinWord k:JoinWord):>JoinWord=>{
+    let l:JoinWord=0
+    let rr:JoinWord=0
+    if kinds & 1 =? 0 and x =? flag and kinds & 2 not=? 0 {l=k; rr=y}
+    else if kinds & 2 =? 0 and y =? flag and kinds & 1 not=? 0 {l=x; rr=k}
+    else {return -1}
+    let holds=if op =? 'eq' {l =? rr} else if op =? 'ne' {l not=? rr} else if op =? 'lt' {l <? rr} else if op =? 'le' {l <=? rr} else if op =? 'gt' {l >? rr} else if op =? 'ge' {l >=? rr} else {return -1}
+    if holds {1} else {0}
+}
+# (an implication operand in the merged state: a constant as is, the flag as the merged flag,
+# another value renamed from its path, or 0 when the merged state has no such value)
+fact_flag_operand=(v:JoinWord constant:JoinWord flag:JoinWord m:JoinWord side:JoinWord left:array<int64> right:array<int64> merged:array<int64> s:FactState):>JoinWord=>{
+    if constant not=? 0 {return v}
+    if v =? flag {return m}
+    if side =? 0 {fact_rename(v left merged [] s)} else {fact_rename(v right merged [] s)}
 }
 # The non-element projection value of base at selector in s, or 0. O(1).
 fact_projection_value=(s:FactState base:JoinWord selector:JoinWord):>JoinWord=>{
