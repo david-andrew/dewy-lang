@@ -141,7 +141,11 @@ def toolchain(*, bootstrap: bool = False, seed_cache: Path | None = None,
             publish_state(cache, state)
             return seed
         output = cache / f'build-{time.time_ns()}'
-        from_c = bootstrap or seed is None
+        # A new pin may accept sources that the previous core rejects (a rule the
+        # sources now rely on): the first build after a re-pin starts from it.
+        pin = root / 'bootstrap-seed' / 'pin.json'
+        pinned = digest(pin) if pin.is_file() else ''
+        from_c = bootstrap or seed is None or state.get('pin_sha256') != pinned
         print('Building the compact core' + (' from the pinned source bootstrap…' if from_c else ' from the previous core…'),
               file=sys.stderr, flush=True)
         binary = build(output, bootstrap=from_c, seed=None if from_c else seed, seed_cache=seed_cache)
@@ -151,7 +155,7 @@ def toolchain(*, bootstrap: bool = False, seed_cache: Path | None = None,
             raise RuntimeError('Compiler sources changed during the build; run the command again.')
         state = {'source_identity': identity, 'binary': str(binary.relative_to(cache)),
                  'binary_stamp': file_stamp(binary), 'binary_sha256': digest(binary),
-                 'source_stamp': stamp}
+                 'source_stamp': stamp, 'pin_sha256': pinned}
         publish_state(cache, state)
         print(f'Compiler ready: {binary}', file=sys.stderr, flush=True)
         return binary
