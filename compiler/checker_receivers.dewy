@@ -15,6 +15,12 @@ from p"set_type_queries.dewy" import (is_dewy_set_type)
 from p"checks_member_hooks.dewy" import (field_decimal_const field_juxt field_reflect_name field_private field_soa_alias field_soa_index)
 from p"checks_index_hooks.dewy" import (index_end index_ranges index_stepped index_text receiver_error)
 from p"reflect_ops.dewy" import (reflect_member)
+from p"ast.jo" import (nodes)
+from p"types.jo" import (types structs)
+from p"util.jo" import (names files)
+from p"reflection.dewy" import (reflect_active)
+from p"expr.jo" import (callee_at last_checked type_receiver_at empty_index_receiver)
+from p"check.jo" import (soa_aliases values_index_base)
 # `x.f` before member selection: juxtaposed products, computed names, reflected
 # members, a library's own `__` fields, soa element aliases and `ps[i].x` over a soa
 # array, then the member's spelling; selection runs in checker_members. `x[i]`
@@ -24,60 +30,17 @@ from p"reflect_ops.dewy" import (reflect_member)
 # receiver's checking. O(1) plus demanded semantic work; host calls may grow every
 # arena, so records are reread by ID.
 XSWord:type=int64<overflow='wrap'>
-CheckerReceiverInput:type=[
-    nodes:ptr<array<Node>>
-    types:ptr<array<TypeInfo>>
-    structs:ptr<array<StructInfo>>
-    names:ptr<array<string>>
-    files:ptr<array<SrcFile>>
-    reflecting:ptr<bool>
-    callee:ptr<int64>
-    soa_aliases:ptr<int64>
-    last:ptr<int64>
-    index_base:ptr<int64>
-    type_receiver:ptr<int64>
-    empty_receiver:ptr<int64>
-]
-let xs_nodes:ptr<array<Node>>=$unsafe (uint64(0) as ptr<array<Node>>)
-let xs_types:ptr<array<TypeInfo>>=$unsafe (uint64(0) as ptr<array<TypeInfo>>)
-let xs_structs:ptr<array<StructInfo>>=$unsafe (uint64(0) as ptr<array<StructInfo>>)
-let xs_names:ptr<array<string>>=$unsafe (uint64(0) as ptr<array<string>>)
-let xs_files:ptr<array<SrcFile>>=$unsafe (uint64(0) as ptr<array<SrcFile>>)
-let xs_reflecting:ptr<bool>=$unsafe (uint64(0) as ptr<bool>)
-let xs_callee:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let xs_soa_aliases:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let xs_last:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let xs_index_base:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let xs_type_receiver:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let xs_empty_receiver:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
 let xs_field_mask:array<uint8>=[]
 let xs_field_hi:XSWord=0
-checker_receivers_bind=(input:ptr<CheckerReceiverInput>):>XSWord=>$unsafe {
-    xs_nodes=input[0].nodes
-    xs_types=input[0].types
-    xs_structs=input[0].structs
-    xs_names=input[0].names
-    xs_files=input[0].files
-    xs_reflecting=input[0].reflecting
-    xs_callee=input[0].callee
-    xs_soa_aliases=input[0].soa_aliases
-    xs_last=input[0].last
-    xs_index_base=input[0].index_base
-    xs_type_receiver=input[0].type_receiver
-    xs_empty_receiver=input[0].empty_receiver
-    xs_field_mask.clear()
-    xs_field_hi=0
-    0
-}
-xs_flag=(n:XSWord f:XSWord):>bool=>$unsafe {XSWord(xs_nodes[0].ptr[n].flags) & f not=? 0}
+xs_flag=(n:XSWord f:XSWord):>bool=>$unsafe {XSWord(nodes.ptr[n].flags) & f not=? 0}
 # A soa array type: a record with an array for each field of its element.
 xs_soa=(t0:XSWord):>bool=>$unsafe {
     let t=tu_prune(t0)
-    xs_types[0].ptr[t].kind =? 'struct_' and xs_structs[0].ptr[XSWord(xs_types[0].ptr[t].st)].soa_
+    types.ptr[t].kind =? 'struct_' and structs.ptr[XSWord(types.ptr[t].st)].soa_
 }
 xs_field_mask_slow=(nm:XSWord):>uint8=>$unsafe {
     if nm <? 0 {return uint8(128)}
-    let n=XSWord(xs_names[0].length)
+    let n=XSWord(names.length)
     if n <? xs_field_hi {
         xs_field_mask.clear()
         xs_field_hi=0
@@ -88,7 +51,7 @@ xs_field_mask_slow=(nm:XSWord):>uint8=>$unsafe {
         xs_field_mask.resize(want)
     }
     let mut_bits:uint8=uint8(128)
-    let hdr=(xs_names[0].ptr as ptr<ptr<uint8>>)[nm]
+    let hdr=(names.ptr as ptr<ptr<uint8>>)[nm]
     if hdr not=? (uint64(0) as ptr<uint8>) {
         let slen=(hdr as ptr<int64>)[1]
         if slen >=? 2 {
@@ -96,16 +59,16 @@ xs_field_mask_slow=(nm:XSWord):>uint8=>$unsafe {
             let c1=hdr[25]
             if c0 =? uint8(95) and c1 =? uint8(95) {
                 mut_bits=uint8(144)
-                if slen =? 10 and xs_names[0].ptr[nm] =? "__has_name" {mut_bits=uint8(152)}
-                else if slen =? 13 and xs_names[0].ptr[nm] =? "__range_words" {mut_bits=uint8(152)}
+                if slen =? 10 and names.ptr[nm] =? "__has_name" {mut_bits=uint8(152)}
+                else if slen =? 13 and names.ptr[nm] =? "__range_words" {mut_bits=uint8(152)}
             } else if slen =? 3 and c0 =? uint8(97) and c1 =? uint8(100) and hdr[26] =? uint8(100) {
                 mut_bits=uint8(129)
             } else if slen =? 4 {
-                if c0 =? uint8(99) and xs_names[0].ptr[nm] =? "copy" {mut_bits=uint8(132)}
-                else if c0 =? uint8(110) and xs_names[0].ptr[nm] =? "name" {mut_bits=uint8(136)}
-            } else if slen =? 6 and c0 =? uint8(108) and xs_names[0].ptr[nm] =? "length" {
+                if c0 =? uint8(99) and names.ptr[nm] =? "copy" {mut_bits=uint8(132)}
+                else if c0 =? uint8(110) and names.ptr[nm] =? "name" {mut_bits=uint8(136)}
+            } else if slen =? 6 and c0 =? uint8(108) and names.ptr[nm] =? "length" {
                 mut_bits=uint8(130)
-            } else if slen =? 8 and c0 =? uint8(115) and xs_names[0].ptr[nm] =? "spelling" {
+            } else if slen =? 8 and c0 =? uint8(115) and names.ptr[nm] =? "spelling" {
                 mut_bits=uint8(136)
             }
         }
@@ -116,42 +79,42 @@ xs_field_mask_slow=(nm:XSWord):>uint8=>$unsafe {
 }
 # Flags: NF_JUXT 536870912, NF_LOOPCOUNT 33554432.
 xs_field=(n:XSWord expected:XSWord):>XSWord=>$unsafe {
-    if node_aux2(xs_nodes[0].ptr[n].op_ext) =? (-11) and grouped_place_call(n) {return check_expr(n expected)}
+    if node_aux2(nodes.ptr[n].op_ext) =? (-11) and grouped_place_call(n) {return check_expr(n expected)}
     # (NF_AT: `@x.method` is the method's handle)
-    if XSWord(xs_nodes[0].ptr[n].flags) & 2147483648 not=? 0 {
+    if XSWord(nodes.ptr[n].flags) & 2147483648 not=? 0 {
         let handle=dewy_method_handle(n expected)
         if handle >=? 0 {return handle}
     }
     if xs_flag(n 536870912) {field_juxt(n)}
-    if xs_nodes[0].ptr[n].b not=? 0 {field_reflect_name(n)}
-    if xs_reflecting[0] and reflect_member(n) {return XSWord(xs_nodes[0].ptr[n].type)}
-    if xs_names[0].length <? xs_field_hi {xs_field_mask.clear(); xs_field_hi=0}
-    let nm=XSWord(xs_nodes[0].ptr[n].name)
+    if nodes.ptr[n].b not=? 0 {field_reflect_name(n)}
+    if reflect_active and reflect_member(n) {return XSWord(nodes.ptr[n].type)}
+    if names.length <? xs_field_hi {xs_field_mask.clear(); xs_field_hi=0}
+    let nm=XSWord(nodes.ptr[n].name)
     let fmask:uint8=if nm >=? 0 and nm <? xs_field_mask.length {xs_field_mask.ptr[nm]} else {uint8(0)}
     if fmask =? uint8(0) {fmask=xs_field_mask_slow(nm)}
     # (`T.name`: a type's short name)
-    if (fmask & uint8(8)) not=? uint8(0) and type_name_member(n) {return XSWord(xs_nodes[0].ptr[n].type)}
-    let a0=XSWord(xs_nodes[0].ptr[n].a)
-    let is_callee=n =? xs_callee[0]
+    if (fmask & uint8(8)) not=? uint8(0) and type_name_member(n) {return XSWord(nodes.ptr[n].type)}
+    let a0=XSWord(nodes.ptr[n].a)
+    let is_callee=n =? callee_at
     # `c.__peer` in a program: a library's own field, which may change in any version.
     if (fmask & uint8(16)) not=? uint8(0) and not xs_flag(n 33554432) {a0=field_private(n)}
     # A soa element alias `p` (loop p in ps): `p.x` is `ps.x[i]`.
-    if xs_soa_aliases[0] >? 0 and xs_nodes[0].ptr[a0].kind =? 'ident' {
+    if soa_aliases >? 0 and nodes.ptr[a0].kind =? 'ident' {
         let t=field_soa_alias(n a0 expected)
         if t >=? 0 {return t}
     }
-    if decimal_const_fields_flag and not is_callee and xs_nodes[0].ptr[a0].kind =? 'ident' {
+    if decimal_const_fields_flag and not is_callee and nodes.ptr[a0].kind =? 'ident' {
         let t=field_decimal_const(n a0 expected)
         if t >=? 0 {return t}
     }
     # `ps[i].x` on a soa array is `ps.x[i]`.
-    if xs_nodes[0].ptr[a0].kind =? 'index' and xs_nodes[0].ptr[a0].b not=? 0 {
-        let abt=tu_prune(check_expr(XSWord(xs_nodes[0].ptr[a0].a) 0))
-        xs_nodes[0][a0].a=int32<overflow='wrap'>(xs_last[0])
+    if nodes.ptr[a0].kind =? 'index' and nodes.ptr[a0].b not=? 0 {
+        let abt=tu_prune(check_expr(XSWord(nodes.ptr[a0].a) 0))
+        nodes[a0].a=int32<overflow='wrap'>(last_checked)
         if xs_soa(abt) {return field_soa_index(n a0 expected)}
     }
-    if xs_names[0].length <? xs_field_hi {xs_field_mask.clear(); xs_field_hi=0}
-    let nm2=XSWord(xs_nodes[0].ptr[n].name)
+    if names.length <? xs_field_hi {xs_field_mask.clear(); xs_field_hi=0}
+    let nm2=XSWord(nodes.ptr[n].name)
     let fmask2:uint8=if nm2 =? nm {fmask} else {
         let m=if nm2 >=? 0 and nm2 <? xs_field_mask.length {xs_field_mask.ptr[nm2]} else {uint8(0)}
         if m =? uint8(0) {xs_field_mask_slow(nm2)} else {m}
@@ -161,41 +124,41 @@ xs_field=(n:XSWord expected:XSWord):>XSWord=>$unsafe {
     if result.bypass {return result.type}
     xl_finish(n result.type expected)
 }
-xs_count=(n:XSWord):>XSWord=>$unsafe {XSWord(xs_nodes[0].ptr[n].nlist)}
-xs_dewy=(n:XSWord):>bool=>$unsafe {xs_files[0].ptr[xs_nodes[0].ptr[n].pos >> 40].is_dewy}
+xs_count=(n:XSWord):>XSWord=>$unsafe {XSWord(nodes.ptr[n].nlist)}
+xs_dewy=(n:XSWord):>bool=>$unsafe {files.ptr[nodes.ptr[n].pos >> 40].is_dewy}
 xs_dewy_at=(n:XSWord):>bool=>$unsafe {
-    let pos=xs_nodes[0].ptr[n].pos
+    let pos=nodes.ptr[n].pos
     let f=pos >> 40
-    pos >? 0 and f <? xs_files[0].length and xs_files[0].ptr[f].is_dewy
+    pos >? 0 and f <? files.length and files.ptr[f].is_dewy
 }
 # A record type by its declared name (Set, NDArray; the host confirms the library's).
 xs_named_slow=(t:XSWord name:string):>bool=>$unsafe {
     if t <? -999999 {return xs_named_slow(0 name)}
-    xs_structs[0].ptr[XSWord(xs_types[0].ptr[t].st)].name =? name
+    structs.ptr[XSWord(types.ptr[t].st)].name =? name
 }
 xs_named=(t:XSWord name:string):>bool=>$unsafe {
-    if xs_types[0].ptr[t].kind not=? 'struct_' {return false}
+    if types.ptr[t].kind not=? 'struct_' {return false}
     xs_named_slow(t name)
 }
 # Flags: NF_JUXT 536870912, NF_STEP 32768.
 xs_index=(n:XSWord expected:XSWord):>XSWord=>$unsafe {
     if xs_flag(n 536870912) {field_juxt(n)}
-    xs_index_base[0]=XSWord(xs_nodes[0].ptr[n].a)
+    values_index_base=XSWord(nodes.ptr[n].a)
     # `mean[xs]` in Dewy: a function called with brackets.
-    if xs_nodes[0].ptr[XSWord(xs_nodes[0].ptr[n].a)].kind =? 'ident' and node_sval(xs_nodes[0].ptr[n].op_ext) =? 0 and xs_count(n) >? 0 and xs_dewy_at(n) and dewy_bracket_call(n) {return check_expr(n expected)}
-    if node_sval(xs_nodes[0].ptr[n].op_ext) not=? 0 {return index_end(n expected)}
-    let saved=xs_type_receiver[0]
-    xs_type_receiver[0]=XSWord(xs_nodes[0].ptr[n].a)
-    if xs_nodes[0].ptr[n].b =? 0 and xs_count(n) =? 0 {xs_empty_receiver[0]=XSWord(xs_nodes[0].ptr[n].a)}
-    let bt=tu_prune(check_expr(XSWord(xs_nodes[0].ptr[n].a) 0))
-    xs_type_receiver[0]=saved
-    let bk=xs_types[0].ptr[bt].kind
-    if bk =? 'struct_' and xs_structs[0].ptr[XSWord(xs_types[0].ptr[bt].st)].name =? "Set" and is_dewy_set_type(bt) and xs_dewy_at(n) {receiver_error(n bt 1)}
-    xs_nodes[0][n].a=int32<overflow='wrap'>(xs_last[0])
-    let nd=bk =? 'struct_' and (xs_structs[0].ptr[XSWord(xs_types[0].ptr[bt].st)].name =? "NDArray" or xs_structs[0].ptr[XSWord(xs_types[0].ptr[bt].st)].name =? "__PackedNDArray")
+    if nodes.ptr[XSWord(nodes.ptr[n].a)].kind =? 'ident' and node_sval(nodes.ptr[n].op_ext) =? 0 and xs_count(n) >? 0 and xs_dewy_at(n) and dewy_bracket_call(n) {return check_expr(n expected)}
+    if node_sval(nodes.ptr[n].op_ext) not=? 0 {return index_end(n expected)}
+    let saved=type_receiver_at
+    type_receiver_at=XSWord(nodes.ptr[n].a)
+    if nodes.ptr[n].b =? 0 and xs_count(n) =? 0 {empty_index_receiver=XSWord(nodes.ptr[n].a)}
+    let bt=tu_prune(check_expr(XSWord(nodes.ptr[n].a) 0))
+    type_receiver_at=saved
+    let bk=types.ptr[bt].kind
+    if bk =? 'struct_' and structs.ptr[XSWord(types.ptr[bt].st)].name =? "Set" and is_dewy_set_type(bt) and xs_dewy_at(n) {receiver_error(n bt 1)}
+    nodes[n].a=int32<overflow='wrap'>(last_checked)
+    let nd=bk =? 'struct_' and (structs.ptr[XSWord(types.ptr[bt].st)].name =? "NDArray" or structs.ptr[XSWord(types.ptr[bt].st)].name =? "__PackedNDArray")
     if xs_dewy(n) and not nd and (xs_count(n) >=? 2 or bk =? 'typeval') {index_ranges(n bt)}
-    let b=XSWord(xs_nodes[0].ptr[n].b)
-    if b not=? 0 and xs_nodes[0].ptr[b].kind =? 'range' and xs_flag(b 32768) and not nd {return index_stepped(n bt expected)}
+    let b=XSWord(nodes.ptr[n].b)
+    if b not=? 0 and nodes.ptr[b].kind =? 'range' and xs_flag(b 32768) and not nd {return index_stepped(n bt expected)}
     if bk =? 'str_' and xs_dewy(n) {return index_text(n expected)}
     let result=xx_index(n expected bt)
     if result.bypass {return result.type}

@@ -1,4 +1,6 @@
 """Body lifetime, return exposure and diagnostic ancestry under nested growth."""
+import re
+
 import pytest
 
 from tests.support import compiler  # noqa: F401
@@ -9,15 +11,16 @@ from tests.test_selfhost_checker_resolve import compare
 
 pytestmark = pytest.mark.nightly
 
-DRIVER = INSTANCES.split('main = ():')[0] + r'''
-body_locals: Local[] = [Local()]
-trail: int[] = [99]
-trail_names: str[] = ["outside"]
-trail_fns: int[] = [99]
-scopes = CheckerScope(entries = [ScopeEntry(name = 7, sym = 7, prev = 0)], top = [0])
-definite_decls: int[]
-exposures = 0
-skipped_never = false
+# (the inherited inference driver's binding counter is the compiler's type_binds)
+DRIVER = re.sub(r'\bbinds\b', 'type_binds', INSTANCES.split('main = ():')[0]) + r'''
+locals: Local[] = [Local()]
+err_trail: int[] = [99]
+err_trail_names: str[] = ["outside"]
+err_trail_fns: int[] = [99]
+check_scopes = CheckerScope(entries = [ScopeEntry(name = 7, sym = 7, prev = 0)], top = [0])
+da_decls: int[]
+type_exposures = 0
+ide_skipped_never = false
 nested_body = 0
 outer_body = 0
 body_grow = false
@@ -42,36 +45,36 @@ bt_force = (d: int, f: int):
     assert(fns[f].state == 1)
     events.push("force:{f}:{cx}")
 body_type_params = (d: int, ts: int[]):
-    assert(ctxs[cx].floor == scopes.entries.len())
-    scopes.entries.push(ScopeEntry(name = i32(d)))
+    assert(ctxs[cx].floor == check_scopes.entries.len())
+    check_scopes.entries.push(ScopeEntry(name = i32(d)))
 body_local = (nm: int, t: int, pos: int) -> int:
-    body_locals.push(Local(name = i32(nm), type = i32(t), owner = ctxs[cx].inst))
-    scopes.entries.push(ScopeEntry(name = i32(nm)))
-    body_locals.len() - 1
+    locals.push(Local(name = i32(nm), type = i32(t), owner = ctxs[cx].inst))
+    check_scopes.entries.push(ScopeEntry(name = i32(nm)))
+    locals.len() - 1
 bt_skip = (d: int) -> bool: nodes[d].aux == 99
-body_reset = (mark: int): scopes.entries.resize(mark)
+body_reset = (mark: int): check_scopes.entries.resize(mark)
 bt_infer = (f: int, d: int):
     assert(ctxs[cx].infer_ret and types[int(ctxs[cx].ret)].kind == .var)
     events.push("infer:{f}")
 bt_expression = (f: int, d: int):
     assert(fns[f].state == 1 and ctxs[cx].inst == f)
-    if fns[f].targs.len() == 0: assert(trail.len() == 0)
-    else: assert(trail_fns[trail_fns.len() - 1] == f)
-    assert(body_locals[fns[f].params[0]].flags == 3)
-    events.push("expression:{f}:{cx}:{trail}:{trail_names}")
+    if fns[f].targs.len() == 0: assert(err_trail.len() == 0)
+    else: assert(err_trail_fns[err_trail_fns.len() - 1] == f)
+    assert(locals[fns[f].params[0]].flags == 3)
+    events.push("expression:{f}:{cx}:{err_trail}:{err_trail_names}")
     if body_grow:
         body_grow = false
         body_snapshot = fns; context_snapshot = ctxs
         saved = cx
-        saved_scopes = scopes.entries.len()
-        saved_trail = trail
-        loop i in [0..128): fns.push(FnInst()); nodes.push(Node()); body_locals.push(Local())
+        saved_scopes = check_scopes.entries.len()
+        saved_trail = err_trail
+        loop i in [0..128): fns.push(FnInst()); nodes.push(Node()); locals.push(Local())
         # Force context capacity growth without retaining extra active contexts.
         loop i in [0..128): ctxs.push(FnCtx())
         ctxs.resize(saved + 1)
         cb_check_fn_body(nested_body)
         assert(cx == saved and ctxs[cx].inst == f)
-        assert(scopes.entries.len() == saved_scopes and scopes.entries[0].name == 7 and trail == saved_trail)
+        assert(check_scopes.entries.len() == saved_scopes and check_scopes.entries[0].name == 7 and err_trail == saved_trail)
     if ctxs[cx].infer_ret:
         tu_unify(int(ctxs[cx].ret), T_INT)
         cb_ensure_ret(f, 70)
@@ -79,10 +82,8 @@ bt_expression = (f: int, d: int):
     else: fns[f].ret = ctxs[cx].ret
 bt_finalize = (f: int, vars0: int, binds0: int, exposed0: int, da_mark: int):
     assert(fns[f].state == 1 and ctxs[cx].inst == f)
-    assert(vars0 <= var_counter and binds0 <= binds and exposed0 <= exposures and da_mark == 0)
+    assert(vars0 <= var_counter and binds0 <= type_binds and exposed0 <= type_exposures and da_mark == 0)
     events.push("finalize:{f}")
-body_input = CheckerBodyInput(&nodes, &lists, &types, &fns, &ctxs, &body_locals, &names, &trail, &trail_names, &trail_fns, &scopes, &definite_decls, &cx, &var_counter, &binds, &exposures, &T_VOID, &T_NEVER, &skipped_never)
-body_binding = checker_bodies_bind(&body_input)
 body_fn = (generic: bool, ret: int) -> int:
     d = instance_decl(false, ret)
     nodes[cs_kid(d, 0)].flags = 1
@@ -97,8 +98,8 @@ main = ():
     outer_body = body_fn(true, 0)
     body_grow = true
     cb_check_fn_body(outer_body)
-    assert(cx == 0 and ctxs.len() == 1 and scopes.entries.len() == 1 and scopes.entries[0].name == 7)
-    assert(trail == [99] and trail_names == ["outside"] and trail_fns == [99])
+    assert(cx == 0 and ctxs.len() == 1 and check_scopes.entries.len() == 1 and check_scopes.entries[0].name == 7)
+    assert(err_trail == [99] and err_trail_names == ["outside"] and err_trail_fns == [99])
     assert(fns[outer_body].state == 2 and fns[nested_body].state == 2)
     assert(body_snapshot[outer_body].state == 1 and body_snapshot[outer_body].ret == 0)
     assert(context_snapshot.len() == 2 and fns[outer_body].ret == i32(T_INT))
@@ -108,13 +109,13 @@ main = ():
     count = events.len(); cb_ensure_ret(outer_body, 71); assert(events.len() == count)
     ext = body_fn(false, 0); nodes[int(fns[ext].decl)].flags = 4
     cb_check_fn_body(ext)
-    assert(fns[ext].state == 2 and fns[ext].ret == i32(T_NEVER) and not skipped_never)
+    assert(fns[ext].state == 2 and fns[ext].ret == i32(T_NEVER) and not ide_skipped_never)
     skipped = body_fn(false, 0); nodes[int(fns[skipped].decl)].aux = 99
     cb_check_fn_body(skipped)
-    assert(skipped_never and fns[skipped].state == 2)
+    assert(ide_skipped_never and fns[skipped].state == 2)
     decimal = body_fn(false, T_INT); fns[decimal].kind = 77
     cb_check_fn_body(decimal)
-    assert(fns[decimal].state == 2 and cx == 0 and scopes.entries.len() == 1 and scopes.entries[0].name == 7)
+    assert(fns[decimal].state == 2 and cx == 0 and check_scopes.entries.len() == 1 and check_scopes.entries[0].name == 7)
     recursive = body_fn(false, 0); fns[recursive].state = 1
     cb_ensure_ret(recursive, 72)
     assert(fns[recursive].ret == i32(T_VOID) and fns[recursive].aux_void)

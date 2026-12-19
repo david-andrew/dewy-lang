@@ -13,120 +13,103 @@ from p"checks_thin.dewy" import (push_type_params body_expression body_finalize)
 from p"checks_stmt_hooks.dewy" import (body_context body_recursive_error body_recursive_read body_restore body_force body_skip body_infer)
 from p"icount_ops.dewy" import (ic_fn ic_restore)
 from p"decimal_ops.dewy" import (decimal_wants decimal_check_body)
+from p"ast.jo" import (nodes lists)
+from p"types.jo" import (types var_counter type_binds T_VOID T_NEVER)
+from p"check.jo" import (fns ctxs locals check_scopes cx type_exposures)
+from p"util.jo" import (names err_trail err_trail_names err_trail_fns)
+from p"definite.dewy" import (da_decls)
+from p"ide.dewy" import (ide_skipped_never)
 # Demand-only body lifetime and recursive return resolution. Parameter setup is
 # O(parameters); error ancestry is capped at 32. Persistent arenas survive nested
 # checking. Only active contexts, scope bindings and diagnostic trails roll back.
 # Debt: expression/result obligations move with expression checking; finalization
 # moves with zonking and lowering proofs. Neither service owns body state/context.
 CBWord:type=int64<overflow='wrap'>
-CheckerBodyInput:type=[
-    nodes:ptr<array<Node>>
-    lists:ptr<array<int32>>
-    types:ptr<array<TypeInfo>>
-    functions:ptr<array<FnInst>>
-    contexts:ptr<array<FnCtx>>
-    locals:ptr<array<Local>>
-    names:ptr<array<string>>
-    trail:ptr<array<int64>>
-    trail_names:ptr<array<string>>
-    trail_fns:ptr<array<int64>>
-    scopes:ptr<CheckerScope>
-    definite_decls:ptr<array<int64>>
-    context:ptr<int64>
-    vars:ptr<int64>
-    binds:ptr<int64>
-    exposures:ptr<int64>
-    void_type:ptr<int64>
-    never_type:ptr<int64>
-    skipped_never:ptr<bool>
-]
-let cb_input:ptr<CheckerBodyInput>=$unsafe (uint64(0) as ptr<CheckerBodyInput>)
-checker_bodies_bind=(input:ptr<CheckerBodyInput>):>CBWord=>{cb_input=input;0}
 cb_ensure_ret=(f:CBWord use_pos:CBWord):>void=>$unsafe {
-    if cb_input[0].functions[0].ptr[f].ret not=? 0 {return}
-    if cb_input[0].functions[0].ptr[f].decl not=? 0 {load_body(CBWord(cb_input[0].functions[0].ptr[f].decl) f)}
-    if cb_input[0].functions[0].ptr[f].state =? 1 and cb_input[0].functions[0].ptr[f].decl not=? 0 and dewy_at(cb_input[0].nodes[0].ptr[CBWord(cb_input[0].functions[0].ptr[f].decl)].pos) {
+    if fns.ptr[f].ret not=? 0 {return}
+    if fns.ptr[f].decl not=? 0 {load_body(CBWord(fns.ptr[f].decl) f)}
+    if fns.ptr[f].state =? 1 and fns.ptr[f].decl not=? 0 and dewy_at(nodes.ptr[CBWord(fns.ptr[f].decl)].pos) {
         let c=body_context(f)
-        if c >=? 0 and not cb_input[0].contexts[0].ptr[c].infer_ret and cb_input[0].contexts[0].ptr[c].ret not=? 0 {
-            cb_input[0].functions[0].ptr[f].ret=cb_input[0].contexts[0].ptr[c].ret
+        if c >=? 0 and not ctxs.ptr[c].infer_ret and ctxs.ptr[c].ret not=? 0 {
+            fns.ptr[f].ret=ctxs.ptr[c].ret
             return
         }
-        if c >=? 0 and cb_input[0].contexts[0].ptr[c].infer_ret {
-            let g=tu_prune(CBWord(cb_input[0].contexts[0].ptr[c].ret))
-            if cb_input[0].types[0].ptr[tu_prune(g)].kind =? 'var' {
-                g=cr_recursive_base_type(CBWord(cb_input[0].functions[0].ptr[f].body) CBWord(cb_input[0].nodes[0].ptr[CBWord(cb_input[0].functions[0].ptr[f].decl)].name))
-                if g not=? 0 {tu_unify(CBWord(cb_input[0].contexts[0].ptr[c].ret) g);}
+        if c >=? 0 and ctxs.ptr[c].infer_ret {
+            let g=tu_prune(CBWord(ctxs.ptr[c].ret))
+            if types.ptr[tu_prune(g)].kind =? 'var' {
+                g=cr_recursive_base_type(CBWord(fns.ptr[f].body) CBWord(nodes.ptr[CBWord(fns.ptr[f].decl)].name))
+                if g not=? 0 {tu_unify(CBWord(ctxs.ptr[c].ret) g);}
             }
             if g not=? 0 {
-                if tu_has_var(g) {cb_input[0].exposures[0] += 1}
-                cb_input[0].functions[0][f].ret=int32<overflow='wrap'>(g)
+                if tu_has_var(g) {type_exposures += 1}
+                fns[f].ret=int32<overflow='wrap'>(g)
                 body_recursive_read(f g use_pos)
                 return
             }
         }
     }
-    if cb_input[0].functions[0].ptr[f].state =? 1 and cb_input[0].functions[0].ptr[f].decl not=? 0 and not cr_has_value_return(CBWord(cb_input[0].nodes[0].ptr[CBWord(cb_input[0].functions[0].ptr[f].decl)].b)) {
-        cb_input[0].functions[0][f].ret=int32<overflow='wrap'>(cb_input[0].void_type[0])
-        cb_input[0].functions[0][f].aux_void=true
+    if fns.ptr[f].state =? 1 and fns.ptr[f].decl not=? 0 and not cr_has_value_return(CBWord(nodes.ptr[CBWord(fns.ptr[f].decl)].b)) {
+        fns[f].ret=int32<overflow='wrap'>(T_VOID)
+        fns[f].aux_void=true
         return
     }
-    if cb_input[0].functions[0].ptr[f].state =? 1 {body_recursive_error(f use_pos)}
+    if fns.ptr[f].state =? 1 {body_recursive_error(f use_pos)}
     cb_check_fn_body(f)
 }
 cb_check_fn_body=(f:CBWord):>void=>$unsafe {
     body_restore(f)
-    if cb_input[0].functions[0].ptr[f].state not=? 0 {return}
-    if cb_input[0].functions[0].ptr[f].targs.length =? 0 or cb_input[0].functions[0].ptr[f].decl =? 0 {
-        if cb_input[0].trail[0].length =? 0 {cb_check_measured(f)} else {
-            let trail=cb_input[0].trail[0]
-            let tnames=cb_input[0].trail_names[0]
-            let fs=cb_input[0].trail_fns[0]
-            cb_input[0].trail[0]=[]
-            cb_input[0].trail_names[0]=[]
-            cb_input[0].trail_fns[0]=[]
+    if fns.ptr[f].state not=? 0 {return}
+    if fns.ptr[f].targs.length =? 0 or fns.ptr[f].decl =? 0 {
+        if err_trail.length =? 0 {cb_check_measured(f)} else {
+            let trail=err_trail
+            let tnames=err_trail_names
+            let fs=err_trail_fns
+            err_trail=[]
+            err_trail_names=[]
+            err_trail_fns=[]
             cb_check_measured(f)
-            cb_input[0].trail[0]=trail
-            cb_input[0].trail_names[0]=tnames
-            cb_input[0].trail_fns[0]=fs
+            err_trail=trail
+            err_trail_names=tnames
+            err_trail_fns=fs
         }
         return
     }
-    let fns_p=cb_input[0].functions[0].ptr
+    let fns_p=fns.ptr
     let g1=CBWord(fns_p[f].made_in)
     if g1 <=? 0 or fns_p[g1].targs.length =? 0 or fns_p[g1].decl =? 0 {
-        cb_input[0].trail[0].push(fns_p[f].use_pos)
-        cb_input[0].trail_names[0].push(cb_input[0].names[0][CBWord(cb_input[0].nodes[0].ptr[CBWord(fns_p[f].decl)].name)])
-        cb_input[0].trail_fns[0].push(f)
+        err_trail.push(fns_p[f].use_pos)
+        err_trail_names.push(names[CBWord(nodes.ptr[CBWord(fns_p[f].decl)].name)])
+        err_trail_fns.push(f)
         cb_check_measured(f)
-        cb_input[0].trail[0].pop();
-        cb_input[0].trail_names[0].pop();
-        cb_input[0].trail_fns[0].pop();
+        err_trail.pop();
+        err_trail_names.pop();
+        err_trail_fns.pop();
         return
     }
     let chain:array<int64>=[]
     chain.reserve(8)
     let g=f
-    loop g >? 0 and chain.length <? 32 and cb_input[0].functions[0].ptr[g].targs.length >? 0 and cb_input[0].functions[0].ptr[g].decl not=? 0 {
+    loop g >? 0 and chain.length <? 32 and fns.ptr[g].targs.length >? 0 and fns.ptr[g].decl not=? 0 {
         chain.push(g)
-        g=CBWord(cb_input[0].functions[0].ptr[g].made_in)
+        g=CBWord(fns.ptr[g].made_in)
     }
     let ci:CBWord=CBWord(chain.length) - 1
     loop ci >=? 0 {
         let g2=CBWord(chain.ptr[ci])
-        cb_input[0].trail[0].push(cb_input[0].functions[0].ptr[g2].use_pos)
-        cb_input[0].trail_names[0].push(cb_input[0].names[0][CBWord(cb_input[0].nodes[0].ptr[CBWord(cb_input[0].functions[0].ptr[g2].decl)].name)])
-        cb_input[0].trail_fns[0].push(g2)
+        err_trail.push(fns.ptr[g2].use_pos)
+        err_trail_names.push(names[CBWord(nodes.ptr[CBWord(fns.ptr[g2].decl)].name)])
+        err_trail_fns.push(g2)
         ci -= 1
     }
     cb_check_measured(f)
     loop _ in [0..chain.length) {
-        cb_input[0].trail[0].pop();
-        cb_input[0].trail_names[0].pop();
-        cb_input[0].trail_fns[0].pop();
+        err_trail.pop();
+        err_trail_names.pop();
+        err_trail_fns.pop();
     }
 }
 cb_check_measured=(f:CBWord):>void=>$unsafe {
-    if cb_input[0].functions[0].ptr[f].state not=? 0 {return}
+    if fns.ptr[f].state not=? 0 {return}
     let icb=ic_fn(1 f)
     if decimal_wants(f) {decimal_check_body(f)} else {cb_check_body_now(f)}
     ic_restore(icb)
@@ -135,58 +118,57 @@ let cb_nested_vars:CBWord=0
 let cb_nested_binds:CBWord=0
 let cb_nested_exposed:CBWord=0
 cb_check_body_now=(f:CBWord):>void=>$unsafe {
-    let inp=cb_input
-    let fp0=inp[0].functions[0].ptr + f
+    let fp0=fns.ptr + f
     fp0[0].state=1
-    let vars0=inp[0].vars[0]
-    let binds0=inp[0].binds[0]
-    let exposed0=inp[0].exposures[0]
+    let vars0=var_counter
+    let binds0=type_binds
+    let exposed0=type_exposures
     let nv0=cb_nested_vars
     let nb0=cb_nested_binds
     let ne0=cb_nested_exposed
     let decl=CBWord(fp0[0].decl)
     if decl not=? 0 {
-        let db0=CBWord(inp[0].nodes[0].ptr[decl].b)
-        if db0 not=? 0 and (inp[0].nodes[0].ptr[db0].op_ext >> uint32(8)) not=? uint32(0) {body_force(decl f)}
+        let db0=CBWord(nodes.ptr[decl].b)
+        if db0 not=? 0 and (nodes.ptr[db0].op_ext >> uint32(8)) not=? uint32(0) {body_force(decl f)}
     }
-    let saved=inp[0].context[0]
+    let saved=cx
     let prev_fhi=cx_fast_floor_hi
     let prev_inst=cx_fast_inst
     let prev_mod=cx_fast_mod
-    let cur_floor=inp[0].scopes[0].entries.length
-    let cur_mod=CBWord(inp[0].functions[0].ptr[f].mod)
-    inp[0].contexts[0].push(FnCtx[int32<overflow='wrap'>(f) -1 0 false 0 int32<overflow='wrap'>(cur_mod) int32<overflow='wrap'>(cur_floor)])
-    let cur_ctx=inp[0].contexts[0].length - 1
-    inp[0].context[0]=cur_ctx
+    let cur_floor=check_scopes.entries.length
+    let cur_mod=CBWord(fns.ptr[f].mod)
+    ctxs.push(FnCtx[int32<overflow='wrap'>(f) -1 0 false 0 int32<overflow='wrap'>(cur_mod) int32<overflow='wrap'>(cur_floor)])
+    let cur_ctx=ctxs.length - 1
+    cx=cur_ctx
     cx_fast_floor_hi=CBWord(cur_floor) << 32
     cx_fast_inst=f
     cx_fast_mod=cur_mod
     narrow_cur_watched=f >=? 0 and f <? narrow_fns_n and narrow_fns_p[f] >=? uint8(2)
     let mark=cur_floor
     let sym_mark=sym_mark_now()
-    let da_mark=inp[0].definite_decls[0].length
-    if decl not=? 0 and inp[0].nodes[0].ptr[decl].kind =? 'fn_' {
-        if inp[0].functions[0].ptr[f].targs.length >? 0 or (inp[0].nodes[0].ptr[decl].op_ext >> uint32(8)) not=? uint32(0) {
-            push_type_params(decl inp[0].functions[0].ptr[f].targs)
+    let da_mark=da_decls.length
+    if decl not=? 0 and nodes.ptr[decl].kind =? 'fn_' {
+        if fns.ptr[f].targs.length >? 0 or (nodes.ptr[decl].op_ext >> uint32(8)) not=? uint32(0) {
+            push_type_params(decl fns.ptr[f].targs)
             sym_mark=sym_mark_now()
         }
-        let fp1=inp[0].functions[0].ptr + f
+        let fp1=fns.ptr + f
         let npt=fp1[0].ptypes.length
         if npt >? 0 {
             fp1[0].params.reserve(npt)
             if fp1[0].locals.length =? 0 {fp1[0].locals.reserve(npt + 8)}
-            let dl=CBWord(inp[0].nodes[0].ptr[decl].list)
+            let dl=CBWord(nodes.ptr[decl].list)
             let p_fast=fp1[0].params.length =? 0 and ((fp1[0].params.ptr as ptr<int64>) - 3)[0] =? 1
             let p_dst=fp1[0].params.ptr
             let ptp=fp1[0].ptypes.ptr
             loop i in [0..npt) {
-                let p=CBWord(inp[0].lists[0].ptr[dl + i])
-                let np_p=inp[0].nodes[0].ptr + p
+                let p=CBWord(lists.ptr[dl + i])
+                let np_p=nodes.ptr + p
                 let pfl=CBWord(np_p[0].flags)
                 let l=new_local(CBWord(np_p[0].name) ptp[i] np_p[0].pos)
                 let fl:CBWord=if (pfl & 1) not=? 0 {3} else {1}
-                inp[0].locals[0].ptr[l].flags=int32<overflow='wrap'>(fl)
-                if p_fast {p_dst[i]=l} else {inp[0].functions[0].ptr[f].params.push(l)}
+                locals.ptr[l].flags=int32<overflow='wrap'>(fl)
+                if p_fast {p_dst[i]=l} else {fns.ptr[f].params.push(l)}
             }
             if p_fast {
                 let ph=(p_dst as ptr<int64>) - 3
@@ -195,18 +177,18 @@ cb_check_body_now=(f:CBWord):>void=>$unsafe {
         }
     }
     if decl not=? 0 {
-        let dfl=CBWord(inp[0].nodes[0].ptr[decl].flags)
+        let dfl=CBWord(nodes.ptr[decl].flags)
         if (dfl & 4) not=? 0 or body_skip(decl) {
-            let fp2=inp[0].functions[0].ptr + f
+            let fp2=fns.ptr + f
             if fp2[0].ret =? 0 {
-                fp2[0].ret=int32<overflow='wrap'>(inp[0].never_type[0])
-                if (dfl & 4) =? 0 {inp[0].skipped_never[0]=true}
+                fp2[0].ret=int32<overflow='wrap'>(T_NEVER)
+                if (dfl & 4) =? 0 {ide_skipped_never=true}
             }
             fp2[0].state=2
             scope_reset(mark)
             sym_reclaim(sym_mark)
-            inp[0].contexts[0].pop();
-            inp[0].context[0]=saved
+            ctxs.pop();
+            cx=saved
             cx_fast_floor_hi=prev_fhi
             cx_fast_inst=prev_inst
             cx_fast_mod=prev_mod
@@ -214,14 +196,14 @@ cb_check_body_now=(f:CBWord):>void=>$unsafe {
             return
         }
     }
-    let f_ret=inp[0].functions[0].ptr[f].ret
+    let f_ret=fns.ptr[f].ret
     let infer_var:CBWord=0
-    if f_ret not=? 0 {inp[0].contexts[0].ptr[cur_ctx].ret=f_ret}
+    if f_ret not=? 0 {ctxs.ptr[cur_ctx].ret=f_ret}
     else {
         let ret=tb_mk_var()
         infer_var=ret
-        inp[0].contexts[0].ptr[cur_ctx].ret=int32<overflow='wrap'>(ret)
-        inp[0].contexts[0].ptr[cur_ctx].infer_ret=true
+        ctxs.ptr[cur_ctx].ret=int32<overflow='wrap'>(ret)
+        ctxs.ptr[cur_ctx].infer_ret=true
         body_infer(f decl)
     }
     let saved_lbi=live_body_indexes
@@ -242,12 +224,12 @@ cb_check_body_now=(f:CBWord):>void=>$unsafe {
     let de_nest=cb_nested_exposed - ne0
     let iv_adj:CBWord=0
     let ib_adj:CBWord=0
-    if infer_var not=? 0 and (inp[0].exposures[0] - exposed0) - de_nest =? 0 {
-        let ir=CBWord(inp[0].types[0].ptr[infer_var].ref)
+    if infer_var not=? 0 and (type_exposures - exposed0) - de_nest =? 0 {
+        let ir=CBWord(types.ptr[infer_var].ref)
         if ir =? 0 {
-            if vars0 + dv_nest + 1 <=? inp[0].vars[0] {iv_adj=1}
-        } else if (CBWord(inp[0].types[0].ptr[ir].flags) & 1) =? 0 {
-            if vars0 + dv_nest + 1 <=? inp[0].vars[0] and binds0 + db_nest + 1 <=? inp[0].binds[0] {
+            if vars0 + dv_nest + 1 <=? var_counter {iv_adj=1}
+        } else if (CBWord(types.ptr[ir].flags) & 1) =? 0 {
+            if vars0 + dv_nest + 1 <=? var_counter and binds0 + db_nest + 1 <=? type_binds {
                 iv_adj=1
                 ib_adj=1
             }
@@ -258,22 +240,22 @@ cb_check_body_now=(f:CBWord):>void=>$unsafe {
     live_body_indexes=saved_lbi
     live_body_user_globals=saved_lbg
     live_body_global_mod=saved_lbm
-    let fp3=inp[0].functions[0].ptr + f
+    let fp3=fns.ptr + f
     fp3[0].state=2
     if saved >=? 0 and fp3[0].kind =? 0 {
         let fr=CBWord(fp3[0].ret)
-        let own_e=(inp[0].exposures[0] - exposed0) - de_nest
-        if own_e =? 0 and fr >? 0 and (CBWord(inp[0].types[0].ptr[fr].flags) & 1) =? 0 {
-            let own_v=(inp[0].vars[0] - vars0) - dv_nest
-            let own_b=(inp[0].binds[0] - binds0) - db_nest
+        let own_e=(type_exposures - exposed0) - de_nest
+        if own_e =? 0 and fr >? 0 and (CBWord(types.ptr[fr].flags) & 1) =? 0 {
+            let own_v=(var_counter - vars0) - dv_nest
+            let own_b=(type_binds - binds0) - db_nest
             cb_nested_vars += own_v
             cb_nested_binds += own_b
         }
     }
     scope_reset(mark)
     sym_reclaim(sym_mark)
-    inp[0].contexts[0].pop();
-    inp[0].context[0]=saved
+    ctxs.pop();
+    cx=saved
     cx_fast_floor_hi=prev_fhi
     cx_fast_inst=prev_inst
     cx_fast_mod=prev_mod
