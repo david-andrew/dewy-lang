@@ -1,4 +1,6 @@
 """Blocks and the statement dispatcher: sinks, value statements, `when`, sibling hooks, scopes and statement kinds match frozen Jo."""
+import re
+
 import pytest
 
 from tests.support import compiler  # noqa: F401
@@ -27,23 +29,25 @@ def leaf_hosts(driver, end):
     return driver[len(prefix):driver.index(end)].replace('locals: Local[] = [Local()]\n', '')
 
 
-LEAVES = LOOPS + hosts(DECLS) + hosts(ASSIGNS) + leaf_hosts(CONDITIONALS, 'DEWY = 1 << 40').replace('check_scopes = CheckerScope()\n', '') + leaf_hosts(LITERALS, 'main = ():')
+# (the declarations' sibling state is the compiler's, which blocks read directly)
+SIBLING_STATE = {'dv_block': 'sibling_block', 'dv_index': 'sibling_index', 'dv_flow_local': 'sibling_flow_l'}
+LEAVES = LOOPS + re.sub(r'\b(' + '|'.join(SIBLING_STATE) + r')\b', lambda m: SIBLING_STATE[m.group(1)], hosts(DECLS)) + hosts(ASSIGNS) + leaf_hosts(CONDITIONALS, 'DEWY = 1 << 40').replace('check_scopes = CheckerScope()\n', '') + leaf_hosts(LITERALS, 'main = ():')
 DRIVER = LEAVES + r'''
-db_body_mode = -1
-db_arm = 0
-db_bind = 0
-db_discarding = true
-db_exact = false
+sink_body_mode = -1
+sink_arm_next = 0
+sink_bind_next = 0
+discarding = true
+exact_measure_on = false
 db_mode = -1
 db_final = -1
 db_declares = false
 # (mode >= 0: a sink opened; -1, -2 (wanting a value): a discarding block's mode, db_mode)
 db_open = (b: int, mode: int) -> int:
-    events.push("open:{b}:{mode}:{db_body_mode}:{db_arm}:{db_bind}")
+    events.push("open:{b}:{mode}:{sink_body_mode}:{sink_arm_next}:{sink_bind_next}")
     if mode >= 0: return mode
-    db_body_mode = -1
-    if db_mode >= 0: db_discarding = false
-    db_arm = 0; db_bind = 0
+    sink_body_mode = -1
+    if db_mode >= 0: discarding = false
+    sink_arm_next = 0; sink_bind_next = 0
     db_mode
 db_expand = (b: int):
     events.push("expand:{b}")
@@ -84,8 +88,6 @@ db_error = (s: int, code: int):
     print(events)
     print("error:{s}:{code}")
     exit(19)
-db_inputs = CheckerBlockInput(&nodes, &lists, &files, &types, &last_checked, &check_scopes, &cx, &statement_watch, &dv_block, &dv_index, &dv_flow_local, &db_body_mode, &db_arm, &db_bind, &db_discarding, &db_exact, &T_VOID, &T_NEVER)
-db_bound = checker_blocks_bind(&db_inputs)
 DEWY = 1 << 40
 dewy_node = (k: NK, a: int = 0) -> int:
     n = node(k, a); nodes[n].pos = DEWY + n; n
@@ -114,7 +116,7 @@ if_of = (other: bool = false, flags: int = 0) -> int:
     n
 run = (b: int, expected: int = 0, want: bool = false):
     r = bk_block(b, expected, want)
-    print("{b}:{r}:{nodes[b].type}:{nodes[b].aux}:{nodes[b].nlist}:{dv_block}:{dv_index}:{dv_flow_local}:{db_discarding}:{db_arm}:{check_scopes.entries.len()}:{literal_last}:{check_scopes.entries.len()}")
+    print("{b}:{r}:{nodes[b].type}:{nodes[b].aux}:{nodes[b].nlist}:{sibling_block}:{sibling_index}:{sibling_flow_l}:{discarding}:{sink_arm_next}:{check_scopes.entries.len()}:{literal_last}:{check_scopes.entries.len()}")
     print("  {events}")
     events = []
 prepare_blocks = ():
@@ -126,7 +128,7 @@ MAIN = r'''
 main = ():
     prepare_blocks()
     # Statements: declarations, assignments (declaring ones too), nested blocks, `if`, tests.
-    db_arm = 5
+    sink_arm_next = 5
     run(block_of([let_of(11, T_INT), assign_of(T_INT), block_of([assign_of(T_I32)]), dewy_node(.if_), dewy_node(.test_), dewy_node(.build_)]))
     db_declares = true
     run(block_of([assign_of(T_INT)]))
@@ -137,9 +139,9 @@ main = ():
     checked = let_of(12, T_INT); nodes[checked].flags = i32(128)
     shaped = let_of(12, T_INT); nodes[shaped].op_ext = node_with_aux2(nodes[shaped].op_ext, i32(1789))
     run(block_of([checked, shaped, dewy_node(.reflect_scope)]))
-    db_exact = true
+    exact_measure_on = true
     run(block_of([assign_of(T_INT, 48), assign_of(T_INT)]))
-    db_exact = false
+    exact_measure_on = false
     # Value blocks: sinks opened and closed, the final value, loop setups, transparency.
     db_mode = 1
     db_final = T_INT
@@ -154,7 +156,7 @@ main = ():
     run(t)
     t = block_of([dewy_node(.if_)]); nodes[t].aux = 5
     run(t, 0, true)
-    db_body_mode = 2; db_mode = 2; db_final = T_I32
+    sink_body_mode = 2; db_mode = 2; db_final = T_I32
     run(block_of([let_of(14, T_INT), dewy_node(.exprstmt)]), 0, true)
     db_mode = -1; db_final = -1
     run(block_of([dewy_node(.if_)], 8))
@@ -195,17 +197,17 @@ main = ():
     run(block_of([dewy_node(.exprstmt, typed(.call, T_INT))], 1073741824), 0, true)
     db_final = T_I32
     loop b in [block_of([dewy_node(.exprstmt, typed(.call, T_INT))]), block_of([dewy_node(.exprstmt, typed(.call, T_INT))])]:
-        db_arm = b
+        sink_arm_next = b
         run(b, 0, true)
-        db_bind = b
+        sink_bind_next = b
         run(b, 0, true)
-    db_arm = 0; db_bind = 0
+    sink_arm_next = 0; sink_bind_next = 0
     jo = block_of([node(.exprstmt, typed(.call, T_INT))]); nodes[jo].pos = 0
     run(jo, 0, true)
     loop mode in [2, 3, 6]:
-        db_body_mode = mode
+        sink_body_mode = mode
         run(block_of([dewy_node(.exprstmt, typed(.call, T_INT))]), 0, true)
-    db_body_mode = -1
+    sink_body_mode = -1
     db_final = -1
     db_mode = 0
     run(block_of([dewy_node(.exprstmt, typed(.call, T_INT))], 8), 0, true)
