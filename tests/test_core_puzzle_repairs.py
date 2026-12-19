@@ -13,7 +13,7 @@ from tests.test_core_cursor_repair import check_repair
      '$runtime_assert 0 <=? i <? xs.length and 0 <=? j <? xs.length'),
     ('b:Bell', '', 'printl(17 // b.period)', 'Bell[3]', '$runtime_assert b.period not=? 0'),
     ('ys:array<int>', '', 'printl(max(ys))', '[1]', '$runtime_assert ys.length >? 0'),
-    ('stack:array<int>', '', 'printl(stack.pop())', '[2]', '$runtime_assert stack.length >? 0'),
+    ('s:string', 'let stack = [loop c in s c]', 'printl(stack.pop())', '""', '$runtime_assert stack.length >? 0'),
 ])
 def test_insert_before_use(tmp_path, args, setup, body, call, advice):
     source = f'Bell:type = [period:int]\nf = ({args}) => {{\n    {setup}\n    {body}\n}}\nf({call})\n'

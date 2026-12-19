@@ -3,10 +3,13 @@ from tests.test_core_editor_features import Client, compiler_path
 from tests.test_core_editor_diagnostic_help import messages
 import pytest
 
-TAKE = '''take = (@xs:array<int64>):>int64 => xs.pop()
+TAKE = '''take = (@xs:array<int64> empty:bool):>int64 => {
+    if empty xs.truncate(0)
+    xs.pop()
+}
 main = () => {
     let xs:array<int64> = [1]
-    printl(take(@xs))
+    printl(take(@xs false))
 }
 '''
 

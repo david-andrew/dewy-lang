@@ -974,6 +974,11 @@ pc_call_term_text=(n:PrecondWord t:RefTerm):>string=>$unsafe {
 }
 pc_call_atom_text=(n:PrecondWord atom:RefAtom):>string=>{
     if atom.op =? 'kw_in' {return ""}
+    # (`0 <? xs.length - 1` reads as the guard is written, `xs.length >? 1`)
+    if atom.a.kind =? 1 and atom.b.kind not=? 1 and atom.b.offset not=? 0 and (atom.op =? 'lt' or atom.op =? 'le') and atom.a.value >? -(1 << 40) and atom.a.value <? (1 << 40) and atom.b.offset >=? -64 and atom.b.offset <=? 64 {
+        let t=RefTerm(atom.b.kind atom.b.value atom.b.unsigned atom.b.path 0)
+        return pc_call_atom_text(n RefAtom(atom.op RefTerm(1 atom.a.value - atom.b.offset) t))
+    }
     let a=pc_call_term_text(n atom.a)
     let b=pc_call_term_text(n atom.b)
     if a =? "" or b =? "" {return ""}

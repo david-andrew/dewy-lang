@@ -26,6 +26,8 @@ from p"facts_arith.dewy" import (fact_arithmetic)
 from p"facts_forgets.dewy" import (fact_call_field_type)
 from p"facts_library.dewy" import (fact_clamped fact_library_call)
 from p"facts_probes.dewy" import (fact_probe_record)
+from p"facts_guards.dewy" import (fact_precond_collecting)
+from p"facts_preconds.dewy" import (fact_precond_lift_index)
 from p"ownership.dewy" import (ownership_decls)
 from p"ownership_types.dewy" import (ownership_fact_type)
 from p"proofs.dewy" import (ResultEvidence)
@@ -700,15 +702,19 @@ fact_char_boundary=(@s:FactState view:TextWord length:TextWord at:TextWord):>boo
 }
 # `xs.pop()` needs an element (`xs.length >? 0`); `xs.pop(i)` an index in
 # bounds, as `xs[i]` does. Both are checked at run time where deferred.
+# A check the facts leave open, in a body whose checks are lifted to its parameters (a
+# precondition, or a caller's facts asked to give them): lifted as `xs[i]`'s is.
 fact_removal=(n:TextWord @s:FactState index:TextWord length:TextWord):>void=>$unsafe {
     let zero=fact_constant(@s 0)
     if nodes.ptr[n].aux =? int32(int64(IN.pop)) {
         let c=fact_compare(s 'gt' length zero)
+        if c not=? 1 and c not=? 0 and fact_precond_collecting and fact_precond_lift_index(n @s zero length 1 c false) {return}
         if c not=? 1 {wit_operation(n @s 'gt' WitSide(length kid(n 0) (if wit_text(kid(n 0)) not=? "" {"{wit_text(kid(n 0))}.length"} else {""}) true) WitSide(zero 0 "0" false true) c "pop() of an empty array" "pop() has an element to remove")}
         return
     }
     let lo=fact_compare(s 'le' zero index)
     let hi=fact_compare(s 'lt' index length)
+    if (lo not=? 1 or hi not=? 1) and lo not=? 0 and hi not=? 0 and fact_precond_collecting and fact_precond_lift_index(n @s index length lo hi false) {return}
     if lo not=? 1 or hi not=? 1 {wit_index(n @s index length lo hi kid(n 0) kid(n 1))}
 }
 fact_string_index=(n:TextWord @s:FactState index:TextWord length:TextWord):>void=>{

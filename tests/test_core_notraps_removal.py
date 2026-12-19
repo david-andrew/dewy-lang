@@ -27,10 +27,10 @@ main=():>void=>{
 
 REJECTED = {
     'pop_empty': ('let xs:array<int64>=[]\nprintl(xs.pop())\n', '4:8: error: pop() of an empty array'),
-    'pop_unguarded': ('last=(@xs:array<int64>):>int64=>xs.pop()\nlet a:array<int64>=[1]\nprintl(last(@a))\n',
-                      'cannot prove pop() has an element to remove: `xs.pop()` needs `xs.length >? 0`'),
-    'pop_index': ('take=(@xs:array<int64> i:int64):>int64=>xs.pop(i)\nlet a:array<int64>=[1]\nprintl(take(@a 0))\n',
-                  'cannot prove index is in bounds: `xs[i]` needs `0 <=? i <? xs.length`'),
+    'pop_unguarded': ('last=(@xs:array<int64>):>int64=>xs.pop()\nlet a:array<int64>=[]\nprintl(last(@a))\n',
+                      'cannot prove precondition `0 <? xs.length` for call to `last`'),
+    'pop_index': ('take=(@xs:array<int64> i:int64):>int64=>xs.pop(i)\nlet a:array<int64>=[1]\nprintl(take(@a 1))\n',
+                  'cannot prove precondition `i <? xs.length` for call to `take`'),
     'truncate_negative': ('cut=(@xs:array<int64> k:int64)=>xs.truncate(k)\nlet a:array<int64>=[1]\ncut(@a 0)\n',
                           "cannot prove truncate's count is nonnegative: `xs.truncate(k)` needs `k >=? 0`"),
 }
