@@ -7007,7 +7007,7 @@ an integer, a byte `b'x'`, `true`, `false` or `none`), or literals joined with `
 (`b' ' | b'\t' => ...` matches either byte), may stand bare on the
 left of an arm, inside sequence patterns too: `"quit" => ...`, `0 => ...`,
 `"+" | "-" => ...` and `("users" id) => ...` are `<"quit">`, `<0>`, `<'+'|'-'>` and
-`(<"users"> id)`. Any other bare name arm matches every value and binds it, with a
+`(<"users"> id)`. Bracketed patterns join the same way: `<1> | <2>` is `<1|2>`. Any other bare name arm matches every value and binds it, with a
 warning; one that hides a value in scope is an error, since beside literal arms
 `limit => ...` reads as comparing with `limit`, which it does not. An optional
 payload arm such as `n:int64` also narrows the original variable or field to
