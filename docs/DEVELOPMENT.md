@@ -211,7 +211,10 @@ the first differing byte. The seed digest, cache hit or miss, live generation
 hashes and build steps are recorded in `build.json`.
 
 `bootstrap-seed/pin.json` identifies the historical commit, build recipe, host
-toolchain, flags and reference digests. From a clone containing that commit,
+toolchain, flags and reference digests. The pinned commit is a patched historical
+one, 93c44671 with later checker rules backported into its frozen Jo twins, held by
+the tag `bootstrap-seed-b70d2307`: the C seed reads only Jo, and newer commits have
+no Jo twins to archive. From a clone containing that commit,
 `python3 tools/compiler/seed_archive.py generate REV DEST` recreates the archive
 and member inventory. The cold-clone test builds offline with an empty cache, then reproduces the
 executable at the same path using the verified cached G2.
