@@ -1706,7 +1706,7 @@ wit_index_report=(n:WitWord @s:FactState index:WitWord length:WitWord lo:WitWord
     if get and not update and base not=? "" and i.text not=? "" and wit_offset_guard(n parameter a) {
         let guard="0 <=? {i.text} <? {base}.length and {base}[{i.text}] >=? 0"
         err_notes.push([(-1) "help: callers must supply a valid index and a nonnegative offset. Check both here by starting the predicate with `{guard} and …`"])
-    } else {wit_index_parameter_help(parameter a lo not=? 1 escaped and hi not=? 1 inclusive)}
+    } else {wit_index_parameter_help(parameter a lo not=? 1 escaped and hi not=? 1 inclusive true)}
     if i.literal and lo =? 1 and hi not=? 1 and not inclusive and not hidden and not positions {wit_length_parameter_help(a i.text)}
     if dir_defer(n headline true) {return}
     wit_fail(nodes.ptr[n].pos headline)
@@ -1949,11 +1949,11 @@ wit_index_parameter=(index0:WitWord):>WitWord=>$unsafe {
     l
 }
 wit_parameter_lower_help=(index0:WitWord):>void=>{
-    wit_index_parameter_help(wit_index_parameter(index0) 0 true false false)
+    wit_index_parameter_help(wit_index_parameter(index0) 0 true false false false)
 }
 # Show a length predicate only when the receiver is an earlier parameter in
 # the same signature. The scan is O(parameters) and runs only on an error.
-wit_index_parameter_help=(l:WitWord base:WitWord lower:bool upper:bool inclusive:bool):>void=>$unsafe {
+wit_index_parameter_help=(l:WitWord base:WitWord lower:bool upper:bool inclusive:bool index:bool):>void=>$unsafe {
     if l <=? 0 {return}
     let lt=WitWord(locals.ptr[l].type)
     let lower_bound=if lower {"(>=? 0)"} else {""}
@@ -1985,6 +1985,11 @@ wit_index_parameter_help=(l:WitWord base:WitWord lower:bool upper:bool inclusive
     let name=name_of(WitWord(locals.ptr[l].name))
     if tkind(prune(lt)) =? 'refined' {
         err_notes.push([(-1) "help: add `{bounds}` to the refinement on parameter `{name}`: each caller then proves it"])
+    } else if index and mark =? "" and lower_bound not=? "" and (dt(prune(lt)) =? "int64" or dt(prune(lt)) =? "int") {
+        # (an index: `addr`, the nonnegative index type, carries the lower bound; an `@`
+        # parameter keeps its type, which the caller's place must match)
+        let declared=if upper_bound =? "" {"addr"} else {"addr<{upper_bound}>"}
+        err_notes.push([(-1) "help: or declare it an index, `{name}:{declared}`: each caller then proves it"])
     } else {
         err_notes.push([(-1) "help: or state it where the parameter is declared, `{mark}{name}:{dt(prune(lt))}<{bounds}>`: each caller then proves it"])
     }
