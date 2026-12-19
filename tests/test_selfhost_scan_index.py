@@ -8,7 +8,7 @@ from tests.support import ROOT, compiler  # noqa: F401
 
 pytestmark = pytest.mark.nightly
 
-STATE = re.sub(r"(?m)^(use '[^']*'|#.*)\n", '', (ROOT / 'compiler/scan.jo').read_text())
+STATE = re.sub(r"(?m)^(use '[^']*'|#.*)\n", '', (ROOT / 'compiler/scan.dewy').read_text())
 
 EDGES = r'''# a comment first
     indented first
@@ -94,7 +94,7 @@ open_string = "never ends
 '''
 
 DRIVER = r'''
-use 'scan.jo'
+use 'scan.dewy'
 show = (src: str):
     r = scan_source(src)
     print("{r.0} {r.1}")
@@ -126,7 +126,7 @@ def test_scan_index_twins(compiler, tmp_path, release):  # noqa: F811
     edges.write_text(EDGES)
     # (the largest library files, and every odd shape in one more)
     library = sorted((ROOT / 'lib').rglob('*.jo'), key=lambda p: -p.stat().st_size)[:8]
-    output = compare_narrow(compiler, tmp_path, release, ('scan_index',), DRIVER, doubles={'scan.jo': STATE, 'services.jo': ''}, services=('util',),
+    output = compare_narrow(compiler, tmp_path, release, ('scan_index',), DRIVER, doubles={'scan.dewy': STATE, 'services.jo': ''}, services=('util',),
                             invocations=[((str(edges), *map(str, library)), 0)], snapshot=False)
     assert output.endswith(b'scan ok\n')
     for name in (b'"shallow2"', b'"Nominal"', b'"inside_c"', b'"nested_else"', b'"InWhen"', b'"Generic"', b'"[]="', b'"exported"'):

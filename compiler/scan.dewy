@@ -1,0 +1,37 @@
+# Fresh declaration index of a library source: its top-level units (a declaration with its
+# attributes, or a `when` block with its branches), their spans and the names they declare.
+# No tokens: a sixteen-bytes-at-a-time search (lib/core/str.jo's __find_line_delim, Op.findb)
+# goes from one line that is not indented to the next, stopping only at quotes and comments, and
+# only the first words of such a line (or of a declaration line in a `when` branch) are read.
+# Strings may span lines (lx_skip_str's rules), so every quote outside a comment is followed to its
+# end. Cost: the scanned bytes, the quotes and comments, the units and their names.
+
+const SU_EAGER:int64=1          # not a plain declaration (a statement, an import): parsed with its module
+const SU_NOMINAL:int64=2        # @nominal: declared before any function is checked
+const SU_EXPORT:int64=4         # @export: kept once its module is in use
+const SU_WHEN:int64=8           # a `when` block: its branches' declarations are its names
+const SU_VAR:int64=16           # may declare a mutable global variable (not a function/type/const)
+
+let su_start:array<int64>=[]
+let su_end:array<int64>=[]
+let su_flags:array<int64>=[]
+let su_name0:array<int64>=[]    # (the unit's names: [su_name0[u]..su_name0[u + 1]) of the two below)
+let su_name_at:array<int64>=[]  # (where a name is in the source, and its length: not interned until asked for)
+let su_name_len:array<int64>=[]
+
+let sc_p:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+let sc_n:int64=0
+
+# byte classes: SC_NAME, a name's (letters, digits, '_'); SC_STR, one a string reads specially
+# (quotes, '\\', braces)
+const SC_NAME:int64=1
+const SC_STR:int64=2
+let sc_cls:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+
+let sc_unit:int64=-1
+let sc_attr_open:bool=false
+let sc_src:string=""
+# TARGET's value while the prelude is indexed ("": none): a top-level `when` branch that compares
+# only TARGET with strings and is false for it declares nothing, and is skipped in bulk
+let sc_target:string=""
+let sc_when_taken:bool=false    # an earlier branch of the current top-level `when` holds for sc_target
