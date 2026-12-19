@@ -1,7 +1,7 @@
 $runtime_checks
 from p"map_coverage.dewy" import (coverage_enable)
 from p"checked_expression_nodes.dewy" import (mk_ident_global mk_ident_local)
-from p"ast.jo" import (nodes)
+from p"ast.jo" import (NF_EXTERN has_flag nodes)
 from p"check.jo" import (FK_GENERATOR LF_ASSIGNED LF_CAPTURE LF_CONST LF_MUTPARAM LF_PARAM LF_VALUEPARAM fns globals locals)
 from p"checks_thin_expr.dewy" import (is_map_type)
 from p"diagnostic_exit.dewy" import (fatal)
@@ -173,13 +173,22 @@ ref_check=(n:int64 self:int64 args:array<int64> @s:FactState):>void=>$unsafe {
     ref_check_held(n self args @s)
     checks_holder[0]=held
 }
-# A local declared with this very contract holds it: every value written to it was
+# A local declared with this very contract, or a direct call's result declared so, holds it: every value written to it was
 # checked against it, so `s:1|3` passed on as `odd(s)` or copied needs no proof of the
 # gap again. Its facts keep only the interval, `s not=? 2` among them would be lost.
 ref_declared_holds=(n:int64 t:int64):>bool=>$unsafe {
     # (a check after a call that lent the local, which the call may have left outside it)
     if mut_lend_checks.length >? 0 and mut_lend_checks.has(n) {return false}
     let a=RefineTransferWord(nodes.ptr[n].a)
+    # (a direct call of a Dewy function declared to return this very contract: its every
+    # return was checked against it; an extern's result was not)
+    if a >? 0 and nodes.ptr[a].kind =? 'call' and nodes.ptr[a].aux =? 0 and nodes.ptr[a].sym >? 0 {
+        let f=RefineTransferWord(nodes.ptr[a].sym)
+        if f >=? RefineTransferWord(fns.length) {return false}
+        let d=RefineTransferWord(fns.ptr[f].decl)
+        let ret=RefineTransferWord(fns.ptr[f].ret)
+        return d >? 0 and not has_flag(d NF_EXTERN) and ret >? 0 and zonk(ret) =? t
+    }
     if a <=? 0 or nodes.ptr[a].kind not=? 'ident' or nodes.ptr[a].aux not=? int32(1) {return false}
     let sym=RefineTransferWord(nodes.ptr[a].sym)
     if sym <=? 0 or sym >=? RefineTransferWord(locals.length) {return false}
