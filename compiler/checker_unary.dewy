@@ -4,64 +4,37 @@ from p"node_store.dewy" import (Node node_fval node_op node_sval node_with_fval 
 from p"checker_types.dewy" import TypeInfo
 from p"source_types.dewy" import SrcFile
 from p"type_inference.dewy" import tu_prune
+from p"types.jo" import (T_INT T_MATH_INT types)
+from p"numeric_library_types.dewy" import (bundled_bigint_type)
+from p"dotted_checks.dewy" import (check_dotted)
+from p"checker_expr.dewy" import (check_expr)
+from p"coerce_expression.dewy" import (coerce)
+from p"util.jo" import (files)
+from p"expr.jo" import (last_checked)
+from p"ast.jo" import (nodes)
+from p"secret_checks.dewy" import (secret_unary)
+from p"type_ops.dewy" import (simple_enum)
+from p"checks_value_hooks.dewy" import (unary_error unary_exact unary_overload unary_quantity)
 # Unary expressions own operand hints, literal folding and operator validation.
 # Work is O(operand quantity syntax + inference links + demanded semantic work).
 # Host calls may reenter and grow every arena: retain IDs, never element views.
 XUWord:type=int64<overflow='wrap'>
-CheckerUnaryHost:type=[
-    check:<(node:int64 expected:int64):>int64>
-    dotted:<(node:int64 expected:int64):>int64>
-    bigint:<(type_id:int64):>bool>
-    simple_enum:<(type_id:int64):>bool>
-    secret:<(node:int64):>int64>
-    quantity:<(node:int64 expected:int64 literal:bool):>int64>
-    overload:<(node:int64):>int64>
-    coerce:<(node:int64 type_id:int64):>int64>
-    exact:<(node:int64):>int64>
-    error:<(node:int64 type_id:int64 code:int64):>void>
-]
-CheckerUnaryInput:type=[
-    nodes:ptr<array<Node>>
-    types:ptr<array<TypeInfo>>
-    files:ptr<array<SrcFile>>
-    last:ptr<int64>
-    int_type:ptr<int64>
-    math_int:ptr<int64>
-    host:ptr<CheckerUnaryHost>
-]
-let xu_nodes:ptr<array<Node>>=$unsafe (uint64(0) as ptr<array<Node>>)
-let xu_types:ptr<array<TypeInfo>>=$unsafe (uint64(0) as ptr<array<TypeInfo>>)
-let xu_files:ptr<array<SrcFile>>=$unsafe (uint64(0) as ptr<array<SrcFile>>)
-let xu_last:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let xu_int_type:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let xu_math_int:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let xu_host:ptr<CheckerUnaryHost>=$unsafe (uint64(0) as ptr<CheckerUnaryHost>)
-checker_unary_bind=(input:ptr<CheckerUnaryInput>):>XUWord=>$unsafe {
-    xu_nodes=input[0].nodes
-    xu_types=input[0].types
-    xu_files=input[0].files
-    xu_last=input[0].last
-    xu_int_type=input[0].int_type
-    xu_math_int=input[0].math_int
-    xu_host=input[0].host
-    0
-}
 xu_dewy=(n:XUWord):>bool=>$unsafe {
-    let pos=xu_nodes[0].ptr[n].pos
+    let pos=nodes.ptr[n].pos
     let f=pos >> 40
-    pos >? 0 and f <? xu_files[0].length and xu_files[0].ptr[f].is_dewy
+    pos >? 0 and f <? files.length and files.ptr[f].is_dewy
 }
 # A quantity literal as written: `-3 * km`, under any unary prefixes, unchecked.
 xu_quantity_literal=(e0:XUWord):>bool=>$unsafe {
     let e=e0
-    loop e not=? 0 and XUWord(xu_nodes[0].ptr[e].flags) & 128 =? 0 {
-        let k=xu_nodes[0].ptr[e].kind
-        if k =? 'unary' {e=XUWord(xu_nodes[0].ptr[e].a)}
+    loop e not=? 0 and XUWord(nodes.ptr[e].flags) & 128 =? 0 {
+        let k=nodes.ptr[e].kind
+        if k =? 'unary' {e=XUWord(nodes.ptr[e].a)}
         else {
             # Frozen Tok.star ordinal; the differential checks against checker_tokens.
-            if k not=? 'binary' or node_op(xu_nodes[0].ptr[e].op_ext) not=? 60 {return false}
-            let x=xu_nodes[0].ptr[XUWord(xu_nodes[0].ptr[e].a)].kind
-            return (x =? 'int_lit' or x =? 'float_lit') and xu_nodes[0].ptr[XUWord(xu_nodes[0].ptr[e].b)].kind =? 'ident'
+            if k not=? 'binary' or node_op(nodes.ptr[e].op_ext) not=? 60 {return false}
+            let x=nodes.ptr[XUWord(nodes.ptr[e].a)].kind
+            return (x =? 'int_lit' or x =? 'float_lit') and nodes.ptr[XUWord(nodes.ptr[e].b)].kind =? 'ident'
         }
     }
     false
@@ -69,85 +42,85 @@ xu_quantity_literal=(e0:XUWord):>bool=>$unsafe {
 # A bypass returns directly: rewriting or a semantic owner already published it.
 CheckerUnaryResult:type=[type:int64 bypass:bool]
 xu_check=(n:XUWord expected:XUWord ex:XUWord):>CheckerUnaryResult=>$unsafe {
-    if XUWord(xu_nodes[0].ptr[n].flags) & 16384 not=? 0 {return [type=xu_host[0].dotted(n expected) bypass=true]}
+    if XUWord(nodes.ptr[n].flags) & 16384 not=? 0 {return [type=check_dotted(n expected) bypass=true]}
     let hint:XUWord=0
     if ex not=? 0 {
         let pex=tu_prune(ex)
-        let ek=xu_types[0].ptr[pex].kind
-        if ek =? 'int_' or ek =? 'float_' or ek =? 'vec' or (ek =? 'struct_' and xu_host[0].bigint(ex)) {hint=ex}
-        if hint not=? 0 and ek =? 'int_' and pex not=? xu_math_int[0] and xu_types[0].ptr[pex].st =? 0 and xu_dewy(n) {
-            let ak=xu_nodes[0].ptr[XUWord(xu_nodes[0].ptr[n].a)].kind
+        let ek=types.ptr[pex].kind
+        if ek =? 'int_' or ek =? 'float_' or ek =? 'vec' or (ek =? 'struct_' and bundled_bigint_type(ex)) {hint=ex}
+        if hint not=? 0 and ek =? 'int_' and pex not=? T_MATH_INT and types.ptr[pex].st =? 0 and xu_dewy(n) {
+            let ak=nodes.ptr[XUWord(nodes.ptr[n].a)].kind
             if ak =? 'if_' or ak =? 'iflet' or ak =? 'match_' or ak =? 'coalesce' or ak =? 'block' {hint=0}
         }
     }
-    let q_lit=xu_quantity_literal(XUWord(xu_nodes[0].ptr[n].a))
-    let at=tu_prune(xu_host[0].check(XUWord(xu_nodes[0].ptr[n].a) hint))
-    let ak=xu_types[0].ptr[at].kind
-    if ak =? 'secret' {return [type=xu_host[0].secret(n) bypass=true]}
-    if ak =? 'quantity' {return [type=xu_host[0].quantity(n expected q_lit) bypass=true]}
+    let q_lit=xu_quantity_literal(XUWord(nodes.ptr[n].a))
+    let at=tu_prune(check_expr(XUWord(nodes.ptr[n].a) hint))
+    let ak=types.ptr[at].kind
+    if ak =? 'secret' {return [type=secret_unary(n) bypass=true]}
+    if ak =? 'quantity' {return [type=unary_quantity(n expected q_lit) bypass=true]}
     # Frozen Tok ordinals (plus 58, minus 59, tilde 66); the differential checks them.
-    let op=node_op(xu_nodes[0].ptr[n].op_ext)
+    let op=node_op(nodes.ptr[n].op_ext)
     let numeric=ak =? 'int_' or ak =? 'float_' or ak =? 'vec'
     if op =? 59 {
-        if ak =? 'struct_' or ak =? 'tuple' or (ak =? 'enum_' and not xu_host[0].simple_enum(at)) {
-            let r=xu_host[0].overload(n)
+        if ak =? 'struct_' or ak =? 'tuple' or (ak =? 'enum_' and not simple_enum(at)) {
+            let r=unary_overload(n)
             if r not=? 0 {
-                xu_last[0]=n
+                last_checked=n
                 return [type=r bypass=true]
             }
         }
-        if not numeric {xu_host[0].error(n at 0)}
-        let a=XUWord(xu_nodes[0].ptr[n].a)
-        let flags=XUWord(xu_nodes[0].ptr[a].flags)
+        if not numeric {unary_error(n at 0)}
+        let a=XUWord(nodes.ptr[n].a)
+        let flags=XUWord(nodes.ptr[a].flags)
         if flags & 256 not=? 0 {
-            let lk=xu_nodes[0].ptr[a].kind
+            let lk=nodes.ptr[a].kind
             if lk =? 'int_lit' {
                 # The literal's default: the semantic integer in Dewy source.
-                let fi=xu_nodes[0].ptr[a].pos >> 40
-                if xu_files[0][fi].is_dewy and flags & 2097152 =? 0 and xu_nodes[0].ptr[a].ival =? -9223372036854775807 - 1 {
-                    let c=xu_host[0].coerce(a xu_math_int[0])
-                    xu_nodes[0][n].a=int32<overflow='wrap'>(c)
-                    xu_nodes[0][n].type=int32<overflow='wrap'>(xu_math_int[0])
-                    xu_last[0]=n
-                    return [type=xu_math_int[0] bypass=true]
+                let fi=nodes.ptr[a].pos >> 40
+                if files[fi].is_dewy and flags & 2097152 =? 0 and nodes.ptr[a].ival =? -9223372036854775807 - 1 {
+                    let c=coerce(a T_MATH_INT)
+                    nodes[n].a=int32<overflow='wrap'>(c)
+                    nodes[n].type=int32<overflow='wrap'>(T_MATH_INT)
+                    last_checked=n
+                    return [type=T_MATH_INT bypass=true]
                 }
-                let value:XUWord=0 - XUWord(xu_nodes[0].ptr[a].ival)
-                xu_nodes[0][n]=Node[kind='int_lit' pos=xu_nodes[0].ptr[n].pos ival=int64(value) flags=384 type=xu_nodes[0].ptr[a].type]
-                xu_last[0]=n
-                return [type=XUWord(xu_nodes[0].ptr[n].type) bypass=true]
+                let value:XUWord=0 - XUWord(nodes.ptr[a].ival)
+                nodes[n]=Node[kind='int_lit' pos=nodes.ptr[n].pos ival=int64(value) flags=384 type=nodes.ptr[a].type]
+                last_checked=n
+                return [type=XUWord(nodes.ptr[n].type) bypass=true]
             }
             if lk =? 'float_lit' {
-                let sv=node_sval(xu_nodes[0].ptr[a].op_ext)
-                let oe=node_with_fval(uint32(0) (-node_fval(xu_nodes[0].ptr[a].op_ext)))
+                let sv=node_sval(nodes.ptr[a].op_ext)
+                let oe=node_with_fval(uint32(0) (-node_fval(nodes.ptr[a].op_ext)))
                 if sv not=? 0 {
-                    xu_nodes[0][n]=Node[kind='float_lit' pos=xu_nodes[0].ptr[n].pos op_ext=node_with_sval(oe sv) flags=384 type=xu_nodes[0].ptr[a].type]
-                    let t0=xu_host[0].exact(n)
-                    xu_last[0]=n
+                    nodes[n]=Node[kind='float_lit' pos=nodes.ptr[n].pos op_ext=node_with_sval(oe sv) flags=384 type=nodes.ptr[a].type]
+                    let t0=unary_exact(n)
+                    last_checked=n
                     return [type=t0 bypass=true]
                 }
-                xu_nodes[0][n]=Node[kind='float_lit' pos=xu_nodes[0].ptr[n].pos op_ext=oe flags=384 type=xu_nodes[0].ptr[a].type]
-                xu_last[0]=n
-                return [type=XUWord(xu_nodes[0].ptr[n].type) bypass=true]
+                nodes[n]=Node[kind='float_lit' pos=nodes.ptr[n].pos op_ext=oe flags=384 type=nodes.ptr[a].type]
+                last_checked=n
+                return [type=XUWord(nodes.ptr[n].type) bypass=true]
             }
-            xu_nodes[0][n].flags=xu_nodes[0].ptr[n].flags | 256
+            nodes[n].flags=nodes.ptr[n].flags | 256
         }
     } else if op =? 66 {
-        if ak not=? 'int_' {xu_host[0].error(n at 1)}
+        if ak not=? 'int_' {unary_error(n at 1)}
     } else if op =? 58 {
-        if not numeric {xu_host[0].error(n at 2)}
-        let a=XUWord(xu_nodes[0].ptr[n].a)
-        if xu_nodes[0].ptr[a].kind =? 'float_lit' and (XUWord(xu_nodes[0].ptr[a].flags) & 256) not=? 0 {
-            let p=xu_nodes[0].ptr[n].pos
-            xu_nodes[0][n]=xu_nodes[0].ptr[a]
-            xu_nodes[0][n].pos=p
-            xu_last[0]=n
+        if not numeric {unary_error(n at 2)}
+        let a=XUWord(nodes.ptr[n].a)
+        if nodes.ptr[a].kind =? 'float_lit' and (XUWord(nodes.ptr[a].flags) & 256) not=? 0 {
+            let p=nodes.ptr[n].pos
+            nodes[n]=nodes.ptr[a]
+            nodes[n].pos=p
+            last_checked=n
             return [type=at bypass=true]
         }
     }
     let t=at
-    if op =? 59 and at =? xu_int_type[0] and xu_dewy(n) {
-        xu_nodes[0][n].type=int32<overflow='wrap'>(t)
-        t=xu_host[0].exact(n)
+    if op =? 59 and at =? T_INT and xu_dewy(n) {
+        nodes[n].type=int32<overflow='wrap'>(t)
+        t=unary_exact(n)
     }
     [type=t bypass=false]
 }

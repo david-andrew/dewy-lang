@@ -7,13 +7,13 @@ from tests.test_selfhost_checker_resolve import DRIVER as RESOLVER, compare
 pytestmark = pytest.mark.nightly
 
 DRIVER = RESOLVER.split('main = ():')[0] + r'''
-xu_seen = 0
+last_checked = 0
 xu_bigint = false
 xu_simple = false
 xu_overload = 0
 xu_nested = 0
 xu_snapshot: Node[]
-xu_check_host = (n: int, expected: int) -> int:
+check_expr = (n: int, expected: int) -> int:
     events.push("check:{n}:{expected}")
     if xu_nested != 0:
         inner = xu_nested; xu_nested = 0
@@ -21,41 +21,38 @@ xu_check_host = (n: int, expected: int) -> int:
         loop i in [0..256): nodes.push(Node()); types.push(TypeInfo()); files.push(SrcFile())
         r = xu_check(inner, 0, 0)
         events.push("nested:{r.type}:{r.bypass}")
-    xu_seen = n
+    last_checked = n
     int(nodes[n].type)
-xu_dotted_host = (n: int, expected: int) -> int:
+check_dotted = (n: int, expected: int) -> int:
     events.push("dotted:{n}:{expected}")
     T_STR
-xu_bigint_host = (t: int) -> bool:
+bundled_bigint_type = (t: int) -> bool:
     events.push("bigint:{t}")
     xu_bigint
-xu_simple_host = (t: int) -> bool:
+simple_enum = (t: int) -> bool:
     events.push("simple:{t}")
     xu_simple
-xu_secret_host = (n: int) -> int:
+secret_unary = (n: int) -> int:
     events.push("secret:{n}")
     T_BOOL
-xu_quantity_host = (n: int, expected: int, literal: bool) -> int:
+unary_quantity = (n: int, expected: int, literal: bool) -> int:
     events.push("quantity:{n}:{expected}:{literal}")
     T_FLOAT
-xu_overload_host = (n: int) -> int:
+unary_overload = (n: int) -> int:
     events.push("overload:{n}")
-    xu_seen = -1
+    last_checked = -1
     xu_overload
-xu_coerce_host = (n: int, t: int) -> int:
+coerce = (n: int, t: int) -> int:
     events.push("coerce:{n}:{t}")
     nodes[n].type = i32(t)
     n
-xu_exact_host = (n: int) -> int:
+unary_exact = (n: int) -> int:
     events.push("exact:{n}:{nodes[n].type}")
     T_MATH_INT
-xu_error_host = (n: int, t: int, code: int):
+unary_error = (n: int, t: int, code: int):
     print(events)
     print("error:{n}:{t}:{code}")
     exit(19)
-xu_services = CheckerUnaryHost(xu_check_host, xu_dotted_host, xu_bigint_host, xu_simple_host, xu_secret_host, xu_quantity_host, xu_overload_host, xu_coerce_host, xu_exact_host, xu_error_host)
-xu_inputs = CheckerUnaryInput(&nodes, &types, &files, &xu_seen, &T_INT, &T_MATH_INT, &xu_services)
-xu_binding = checker_unary_bind(&xu_inputs)
 DEWY = 1 << 40
 operand = (t: int, dewy: bool = false) -> int:
     n = node(.ident); nodes[n].type = i32(t)
@@ -70,7 +67,7 @@ unary = (op: Tok, a: int, dewy: bool = false) -> int:
     if dewy: nodes[n].pos = DEWY + n
     n
 show = (n: int, r: CheckerUnaryResult):
-    print("{n}:{r.type}:{r.bypass}:{int(nodes[n].kind)}:{nodes[n].flags}:{nodes[n].type}:{nodes[n].a}:{nodes[n].ival}:{node_fval(nodes[n].op_ext)}:{xu_seen}")
+    print("{n}:{r.type}:{r.bypass}:{int(nodes[n].kind)}:{nodes[n].flags}:{nodes[n].type}:{nodes[n].a}:{nodes[n].ival}:{node_fval(nodes[n].op_ext)}:{last_checked}")
 run = (n: int, expected: int = 0, ex: int = 0):
     show(n, xu_check(n, expected, ex))
 prepare_unary = () -> int:

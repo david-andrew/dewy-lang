@@ -5,6 +5,7 @@ import pytest
 
 from tests.support import ROOT, compiler  # noqa: F401
 from tests import leaf_oracle
+from tests.leaf_driver import isolated_source
 from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
@@ -17,24 +18,24 @@ depth = 0
 nested = 0
 grow = true
 snapshot: Node[]
-resume = (d: int): events.push("resume:{d}")
-error = (kind: int, n: int, pos: int, count: int):
+alias_resume = (d: int): events.push("resume:{d}")
+alias_error = (kind: int, n: int, pos: int, count: int):
     print("error:{kind}:{n}:{pos}:{count}:{depth}")
     exit(17)
-atomic = () -> int:
+alias_atomic_order = () -> int:
     events.push("atomic")
     42
-enter = (d: int, args: int[]) -> CheckerAliasScope:
+alias_enter = (d: int, args: int[]) -> CheckerAliasScope:
     assert(nodes[d].aux == 1)
     events.push("enter:{d}:{args}:{depth}")
     saved = depth
     depth += 1
     CheckerAliasScope(saved, d)
-leave = (scope: CheckerAliasScope):
+alias_leave = (scope: CheckerAliasScope):
     assert(depth == scope.context + 1)
     depth = scope.context
     events.push("leave:{scope.mark}:{depth}")
-resolve = (n: int) -> int:
+alias_body_type = (n: int) -> int:
     events.push("resolve:{n}:{depth}")
     if grow:
         grow = false
@@ -43,23 +44,21 @@ resolve = (n: int) -> int:
         assert(ca_resolve_alias(nested, [], 50) == 7)
     if nodes[n].kind == .typealias: return ca_resolve_alias(n, [], 60)
     int(nodes[n].ival)
-name = (n: int) -> str:
+name_of = (n: int) -> str:
     if n == 1: return "overflow"
     if n == 2: return "wrap"
     if n == 3: return "saturate"
     "other"
-policy = (t: int, p: int, pos: int) -> int:
+policy_int = (t: int, p: int, pos: int) -> int:
     events.push("policy:{t}:{p}:{pos}")
     t + p
-note = (d: int, t: int):
+alias_note = (d: int, t: int):
     assert(nodes[d].aux == 0 and int(nodes[d].type) == t)
     events.push("note:{d}:{t}:{depth}")
-knot = (d: int, t: int) -> int: t
-host = CheckerAliasHost(resume, error, atomic, enter, leave, resolve, name, policy, note, knot)
-binding = checker_alias_bind(&nodes, &lists, &host)
-node = (kind: NK, a: int = 0, name: int = 0, value: int = 0) -> int:
+alias_knot = (d: int, t: int) -> int: t
+node = (kind: NK, a: int = 0, name_of: int = 0, value: int = 0) -> int:
     n = nodes.len()
-    nodes.push(Node(kind=kind, a=i32(a), name=i32(name), ival=value, pos=n))
+    nodes.push(Node(kind=kind, a=i32(a), name=i32(name_of), ival=value, pos=n))
     n
 prepare = ():
     nested = node(.typealias, node(.tname, 0, 0, 7))
@@ -100,7 +99,8 @@ def compare(compiler, tmp_path, release, driver, status=0):
         directory = tmp_path / extension
         directory.mkdir()
         for stem in ('node_store', 'checker_alias'):
-            text = (ROOT / f'compiler/{stem}.{extension}').read_text()
+            text = isolated_source((ROOT / f'compiler/{stem}.{extension}').read_text(),
+                                   present={'node_store.dewy', 'checker_alias.dewy'})
             if extension == 'jo':
                 text = text.replace(".dewy'", ".jo'")
             (directory / f'{stem}.{extension}').write_text(text)

@@ -5,53 +5,50 @@ from tests.support import compiler  # noqa: F401
 from tests.test_selfhost_checker_resolve import DRIVER as RESOLVER, compare
 
 DRIVER = RESOLVER.split('main = ():')[0] + r'''
-xa_callee_at = 0
-xa_ide_on = false
+callee_at = 0
+ide_on = false
 xa_symbol = 0
 xa_kind = 0
 xa_bare = false
 xa_calls = 1
 xa_grow = false
-xa_check_host = (n: int, expected: int) -> int:
-    events.push("check:{n}:{expected}:{xa_callee_at}")
+check_expr = (n: int, expected: int) -> int:
+    events.push("check:{n}:{expected}:{callee_at}")
     int(nodes[n].type)
-xa_lookup_host = (name: int, mod: int, kind: mut int) -> int:
+apply_lookup = (name: int, mod: int, kind: mut int) -> int:
     events.push("lookup:{name}:{mod}")
     kind = xa_kind
     xa_symbol
-xa_bare_host = (n: int, callee: bool) -> bool:
+dewy_bare_fn = (n: int, callee: bool) -> bool:
     events.push("bare:{n}:{callee}")
     xa_bare
-xa_bare_calls_host = (name: int, mod: int) -> int:
+bare_fns_call = (name: int, mod: int) -> int:
     events.push("bare-calls:{name}:{mod}")
     xa_calls
-xa_bare_call_host = (n: int, expected: int) -> int:
+bare_call = (n: int, expected: int) -> int:
     events.push("bare-call:{n}:{expected}")
     T_STR
-xa_generic_host = (n: int) -> int:
+effect_generic_argument = (n: int) -> int:
     events.push("generic:{n}")
     if xa_grow:
         xa_grow = false
         loop i in [0..256): nodes.push(Node()); lists.push(0); types.push(TypeInfo())
     int(nodes[n].type)
-xa_fn_value_host = (n: int, expected: int, targs: int[], mod: int, closure: int) -> int:
+apply_fn_value = (n: int, expected: int, targs: int[], mod: int, closure: int) -> int:
     events.push("fn-value:{n}:{expected}:{targs}:{mod}:{closure}:{nodes[n].name}")
     nodes[n].sym = 55
     T_FLOAT
-xa_reference_host = (pos: int, name: int, sym: int): events.push("reference:{pos}:{name}:{sym}")
-xa_error_host = (n: int, name: int, code: int):
+apply_reference = (pos: int, name: int, sym: int): events.push("reference:{pos}:{name}:{sym}")
+apply_error = (n: int, name: int, code: int):
     print(events)
     print("error:{n}:{name}:{code}")
     exit(19)
 xa_layout_name = 8
-xa_layout_host = (n: int, name: int) -> bool:
+apply_layout = (n: int, name: int) -> bool:
     events.push("layout:{n}:{name}")
     if name != xa_layout_name: return false
     nodes[n] = Node(kind = .int_lit, ival = 16, type = i32(T_INT))
     true
-xa_services = CheckerTypeApplyHost(xa_check_host, xa_lookup_host, xa_bare_host, xa_bare_calls_host, xa_bare_call_host, xa_generic_host, xa_fn_value_host, xa_reference_host, xa_error_host, xa_layout_host)
-xa_inputs = CheckerTypeApplyInput(&nodes, &lists, &types, &xa_callee_at, &xa_ide_on, &xa_services)
-xa_binding = checker_type_apply_bind(&xa_inputs)
 targ = (t: int) -> int:
     n = node(.tname, 0, t, 3); nodes[n].type = i32(t); n
 apply = (base: int, args: int[]) -> int:
@@ -60,7 +57,7 @@ named = (k: NK, name: int, a: int = 0) -> int:
     n = node(k, a); nodes[n].name = i32(name); n
 run = (n: int, expected: int = 0):
     r = xa_check(n, expected, expected)
-    print("{n}:{r.type}:{r.bypass}:{nodes[n].name}:{xa_callee_at}")
+    print("{n}:{r.type}:{r.bypass}:{nodes[n].name}:{callee_at}")
 '''
 
 MAIN = r'''
@@ -73,10 +70,10 @@ main = ():
     xa_symbol = 9; xa_kind = 3
     xa_grow = true
     run(apply(named(.ident, 1), [targ(T_INT), targ(T_STR)]))
-    xa_ide_on = true
+    ide_on = true
     m = named(.ident, 7); nodes[m].type = i32(module)
     run(apply(named(.field, 3, m), [targ(T_INT)]))
-    xa_ide_on = false
+    ide_on = false
     xa_bare = true
     xa_calls = 2
     run(apply(named(.ident, 1), [targ(T_INT)]), fn_t)

@@ -12,14 +12,14 @@ DRIVER = EXPRSTMTS + r'''
 globals: Global[] = [Global()]
 ctxs: FnCtx[]
 cx = -1
-st_refine_on = false
+refine_active = false
 st_truth_value = false
 st_mutable = false
 st_grow = false
-st_resolve_host = (n: int) -> int:
+resolve_type = (n: int) -> int:
     events.push("resolve:{n}")
     T_I32
-st_clone_host = (n: int) -> int:
+clone = (n: int) -> int:
     events.push("clone:{n}")
     if st_grow:
         st_grow = false
@@ -29,32 +29,29 @@ st_clone_host = (n: int) -> int:
 st_check_host = (n: int, expected: int) -> int:
     events.push("check:{n}:{expected}")
     nodes.push(nodes[n])
-    es_last_at = nodes.len() - 1
+    last_checked = nodes.len() - 1
     int(nodes[n].type)
-st_coerce_host = (n: int, t: int) -> int:
+coerce = (n: int, t: int) -> int:
     events.push("coerce:{n}:{t}")
     n
-st_literal_host = (n: int) -> int:
+lit_default = (n: int) -> int:
     events.push("literal:{n}")
     T_INT
-st_bind_host = (name: int, g: int): events.push("bind:{name}:{g}")
-st_truth_host = (n: int) -> bool:
+statement_bind = (name: int, g: int): events.push("bind:{name}:{g}")
+const_eval_bool = (n: int) -> bool:
     events.push("truth:{n}")
     st_truth_value
-st_statement_host = (n: int): events.push("statement:{n}:{int(nodes[n].kind)}")
-st_block_host = (n: int): events.push("block:{n}")
-st_mutable_host = (inst: int) -> bool:
+statement_check = (n: int): events.push("statement:{n}:{int(nodes[n].kind)}")
+statement_block = (n: int): events.push("block:{n}")
+ref_mutable_result = (inst: int) -> bool:
     events.push("mutable:{inst}")
     st_mutable
-st_error_host = (n: int):
+statement_error = (n: int):
     print(events)
     print("error:{n}:1")
     exit(19)
-st_services = CheckerStatementHost(st_coerce_host, st_literal_host, st_resolve_host, st_clone_host, st_bind_host, st_truth_host, st_statement_host, st_block_host, st_mutable_host, st_error_host)
-st_inputs = CheckerStatementInput(&nodes, &lists, &globals, &ctxs, &cx, &es_dropping, &st_refine_on, &es_last_at, &st_services)
-st_bound = checker_statements_bind(&st_inputs)
 show = (s: int):
-    print("{s}:{int(nodes[s].kind)}:{nodes[s].list}:{nodes[s].nlist}:{nodes[s].aux}:{nodes[s].a}:{es_dropping}")
+    print("{s}:{int(nodes[s].kind)}:{nodes[s].list}:{nodes[s].nlist}:{nodes[s].aux}:{nodes[s].a}:{discarding}")
 show_global = ():
     g = globals[globals.len() - 1]
     print("{g.name}:{g.type}:{g.decl}:{g.mod}:{g.is_const}:{g.state}:{g.init}")
@@ -88,7 +85,7 @@ main = ():
     # `defer`: a block or a statement; refinement asks about mutable results.
     st_defer(node(.defer_, node(.block)))
     st_defer(node(.defer_, stmt(typed(.ident, T_INT))))
-    st_refine_on = true
+    refine_active = true
     st_defer(node(.defer_, node(.block)))
     print(events)
     print("ok")
@@ -105,7 +102,7 @@ def test_checker_statements_errors(compiler, tmp_path):  # noqa: F811
 main = ():
     prepare()
     ctxs.push(FnCtx(inst = 1)); cx = 0
-    st_refine_on = true; st_mutable = true
+    refine_active = true; st_mutable = true
     st_defer(node(.defer_, node(.block)))
     print("unreachable")
 '''

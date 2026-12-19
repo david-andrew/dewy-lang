@@ -50,7 +50,7 @@ lookup_type = (n: int) -> int:
         ct_resolve_type(nested_type)
         assert(binders.formals == saved_formals and binders.self == saved_self)
     (int(nodes[n].aux) << 56) | int(nodes[n].ival)
-policy_type = (t: int, p: int, pos: int) -> int:
+policy_int = (t: int, p: int, pos: int) -> int:
     events.push("policy:{t}:{p}:{pos}")
     t
 refinement = (n: int) -> int:
@@ -100,17 +100,15 @@ resolve_input = CheckerResolveInput(&nodes, &lists, &types, &names, &binders, &r
 resolve_binding = checker_resolve_bind(&resolve_input)
 alias_resume = (d: int): events.push("resume:{d}")
 alias_error = (k: int, n: int, p: int, c: int): error(k, n, c)
-alias_atomic = () -> int: T_INT
+alias_atomic_order = () -> int: T_INT
 alias_enter = (d: int, ts: int[]) -> CheckerAliasScope:
     events.push("alias:{d}:{ts}")
     CheckerAliasScope()
 alias_leave = (scope: CheckerAliasScope): pass
-alias_resolve = (n: int) -> int: int(ct_resolve_type(n))
-alias_name = (n: int) -> str: names[n]
+alias_body_type = (n: int) -> int: int(ct_resolve_type(n))
+name_of = (n: int) -> str: names[n]
 alias_note = (d: int, t: int): events.push("noted:{d}:{t}")
 alias_knot = (d: int, t: int) -> int: t
-alias_host = CheckerAliasHost(alias_resume, alias_error, alias_atomic, alias_enter, alias_leave, alias_resolve, alias_name, policy_type, alias_note, alias_knot)
-alias_binding = checker_alias_bind(&nodes, &lists, &alias_host)
 node = (kind: NK, a: int = 0, value: int = 0, aux: int = 0, children: int[] = [], formals: int[] = []) -> int:
     n = nodes.len()
     nodes.push(Node(kind=kind, a=i32(a), ival=value, aux=i32(aux), pos=n))
@@ -212,7 +210,7 @@ RESOLVE_JO = {
         'rest_container_check': 'rest_container_check = (t: int, name: int, pos: int): pass',
     },
     'types.jo': {
-        'policy_int': 'policy_int = (base: int, policy: int, pos: int) -> int: policy_type(base, policy, pos)',
+        'policy_int': 'policy_int = (base: int, policy: int, pos: int) -> int: policy_int(base, policy, pos)',
         'get_struct_inst': 'get_struct_inst = (decl: int, args: int[]) -> int: instance(decl, args)',
     },
     'refine.jo': {

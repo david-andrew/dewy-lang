@@ -1,13 +1,21 @@
 $runtime_checks
 
 from p"node_store.dewy" import (Node node_sval)
-from p"util.jo" import (name_of)
+from p"util.jo" import (name_of files)
 from p"checker_state.dewy" import (text_char_type_id)
 from p"checker_types.dewy" import TypeInfo
 from p"source_types.dewy" import SrcFile
 from p"type_inference.dewy" import tu_prune
 from p"type_constructors.dewy" import tb_mk_opt
 from p"checker_coerce.dewy" import cq_can_coerce
+from p"types.jo" import (T_MATH_INT is_union types)
+from p"checker_expr.dewy" import (check_expr)
+from p"checks_thin_expr.dewy" import (coalesce_exceptions)
+from p"failure_coalescing.dewy" import (coalesce_failures)
+from p"coerce_expression.dewy" import (coerce)
+from p"path_narrowing.dewy" import (narrow_optional_source)
+from p"ast.jo" import (nodes)
+from p"checks_cast_hooks.dewy" import (optional_error)
 # Optional expressions own recursive operand checking and result selection.
 # Work is O(inference links + demanded semantic work); no additional traversal.
 # Host calls may reenter and grow every arena: retain IDs, never element views.
@@ -22,30 +30,10 @@ CheckerOptionalHost:type=[
     union:<(type_id:int64):>bool>
     error:<(node:int64 type_id:int64 unwrap:bool):>void>
 ]
-CheckerOptionalInput:type=[
-    nodes:ptr<array<Node>>
-    types:ptr<array<TypeInfo>>
-    files:ptr<array<SrcFile>>
-    math_int:ptr<int64>
-    host:ptr<CheckerOptionalHost>
-]
-let xo_nodes:ptr<array<Node>>=$unsafe (uint64(0) as ptr<array<Node>>)
-let xo_types:ptr<array<TypeInfo>>=$unsafe (uint64(0) as ptr<array<TypeInfo>>)
-let xo_files:ptr<array<SrcFile>>=$unsafe (uint64(0) as ptr<array<SrcFile>>)
-let xo_math_int:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let xo_host:ptr<CheckerOptionalHost>=$unsafe (uint64(0) as ptr<CheckerOptionalHost>)
-checker_optional_bind=(input:ptr<CheckerOptionalInput>):>XOWord=>$unsafe {
-    xo_nodes=input[0].nodes
-    xo_types=input[0].types
-    xo_files=input[0].files
-    xo_math_int=input[0].math_int
-    xo_host=input[0].host
-    0
-}
 xo_dewy=(n:XOWord):>bool=>$unsafe {
-    let pos=xo_nodes[0].ptr[n].pos
+    let pos=nodes.ptr[n].pos
     let f=pos >> 40
-    pos >? 0 and f <? xo_files[0].length and xo_files[0].ptr[f].is_dewy
+    pos >? 0 and f <? files.length and files.ptr[f].is_dewy
 }
 # A bypass returns directly: exception rewriting already published its result.
 CheckerOptionalResult:type=[type:int64 bypass:bool]
@@ -86,10 +74,10 @@ xo_utf8_valid=(s:string):>bool=>$unsafe {
 # not one grapheme long (another refined string keeps its contract: `v ?? ""` must fit it). O(1) for ASCII.
 xo_text_widens=(inner:XOWord btt:XOWord fallback:XOWord):>bool=>$unsafe {
     let i=tu_prune(inner)
-    if xo_types[0].ptr[i].kind not=? 'refined' or xo_types[0].ptr[tu_prune(XOWord(xo_types[0].ptr[i].elem))].kind not=? 'str_' {return false}
+    if types.ptr[i].kind not=? 'refined' or types.ptr[tu_prune(XOWord(types.ptr[i].elem))].kind not=? 'str_' {return false}
     if text_char_type_id =? 0 or i not=? tu_prune(text_char_type_id) {return false}
-    if xo_types[0].ptr[btt].kind not=? 'str_' {return false}
-    let fb=xo_nodes[0].ptr + fallback
+    if types.ptr[btt].kind not=? 'str_' {return false}
+    let fb=nodes.ptr + fallback
     if fb[0].kind =? 'str_lit' and fb[0].aux =? 0 and fb[0].nlist =? 0 {
         let sv=node_sval(fb[0].op_ext)
         if sv >=? 0 {
@@ -100,60 +88,60 @@ xo_text_widens=(inner:XOWord btt:XOWord fallback:XOWord):>bool=>$unsafe {
     true
 }
 xo_check=(n:XOWord expected:XOWord ex:XOWord):>CheckerOptionalResult=>$unsafe {
-    let unwrap=xo_nodes[0].ptr[n].kind =? 'unwrap'
+    let unwrap=nodes.ptr[n].kind =? 'unwrap'
     let h:XOWord=0
     if ex not=? 0 {
-        if not unwrap and xo_types[0].ptr[ex].kind =? 'opt' {h=ex}
+        if not unwrap and types.ptr[ex].kind =? 'opt' {h=ex}
         else {h=tb_mk_opt(ex)}
     }
-    let at=tu_prune(xo_host[0].check(XOWord(xo_nodes[0].ptr[n].a) h))
-    if not unwrap and xo_dewy(n) and (xo_nodes[0].ptr[n].c not=? 0 or xo_host[0].exceptions(at) or ex not=? 0 and xo_host[0].union(ex)) {
-        return [type=xo_host[0].failures(n at expected) bypass=true]
+    let at=tu_prune(check_expr(XOWord(nodes.ptr[n].a) h))
+    if not unwrap and xo_dewy(n) and (nodes.ptr[n].c not=? 0 or coalesce_exceptions(at) or ex not=? 0 and is_union(ex)) {
+        return [type=coalesce_failures(n at expected) bypass=true]
     }
-    if xo_types[0].ptr[at].kind not=? 'opt' {
-        let narrowed=xo_host[0].narrow(XOWord(xo_nodes[0].ptr[n].a))
-        xo_nodes[0][n].a=int32<overflow='wrap'>(narrowed)
-        at=tu_prune(XOWord(xo_nodes[0].ptr[XOWord(xo_nodes[0].ptr[n].a)].type))
+    if types.ptr[at].kind not=? 'opt' {
+        let narrowed=narrow_optional_source(XOWord(nodes.ptr[n].a))
+        nodes[n].a=int32<overflow='wrap'>(narrowed)
+        at=tu_prune(XOWord(nodes.ptr[XOWord(nodes.ptr[n].a)].type))
     }
-    if xo_types[0].ptr[at].kind not=? 'opt' {xo_host[0].error(n at unwrap)}
-    let inner=XOWord(xo_types[0].ptr[at].elem)
+    if types.ptr[at].kind not=? 'opt' {optional_error(n at unwrap)}
+    let inner=XOWord(types.ptr[at].elem)
     if unwrap {return [type=inner bypass=false]}
     # The optional promises the refinement only on the present arm.
     # Join integer arms at the underlying type. A refined destination
     # still checks the whole result, with both arms' bounds available.
     let payload=tu_prune(inner)
-    if xo_dewy(n) and xo_types[0].ptr[payload].kind =? 'refined' {
-        let base=tu_prune(XOWord(xo_types[0].ptr[payload].elem))
-        if base =? xo_math_int[0] or xo_types[0].ptr[base].kind =? 'int_' {inner=base}
+    if xo_dewy(n) and types.ptr[payload].kind =? 'refined' {
+        let base=tu_prune(XOWord(types.ptr[payload].elem))
+        if base =? T_MATH_INT or types.ptr[base].kind =? 'int_' {inner=base}
     }
-    let fallback=XOWord(xo_nodes[0].ptr[n].b)
-    let infer_exact=ex =? 0 and xo_dewy(n) and inner not=? xo_math_int[0] and xo_types[0].ptr[tu_prune(inner)].kind =? 'int_'
+    let fallback=XOWord(nodes.ptr[n].b)
+    let infer_exact=ex =? 0 and xo_dewy(n) and inner not=? T_MATH_INT and types.ptr[tu_prune(inner)].kind =? 'int_'
     let h2=inner
     if ex not=? 0 {h2=ex}
     if infer_exact {
         # A hard fixed-width hint on a value control or arithmetic narrows its
         # arms or operands before the coalesce can see and preserve `int`.
-        let k=xo_nodes[0].ptr[fallback].kind
+        let k=nodes.ptr[fallback].kind
         if k =? 'if_' or k =? 'iflet' or k =? 'match_' or k =? 'coalesce' or k =? 'block' or k =? 'binary' or k =? 'unary' {h2=0}
     }
-    let btt=tu_prune(xo_host[0].check(fallback h2))
+    let btt=tu_prune(check_expr(fallback h2))
     let t=inner
     # Prefer the payload when the fallback fits it, including an inner none.
     # A fallback needing the outer optional keeps that result's extra layer.
-    if xo_types[0].ptr[btt].kind =? 'opt' and (xo_types[0].ptr[tu_prune(inner)].kind not=? 'opt' or not cq_can_coerce(XOWord(xo_nodes[0].ptr[n].b) btt inner)) {
-        xo_host[0].coerce(XOWord(xo_nodes[0].ptr[n].b) at);
+    if types.ptr[btt].kind =? 'opt' and (types.ptr[tu_prune(inner)].kind not=? 'opt' or not cq_can_coerce(XOWord(nodes.ptr[n].b) btt inner)) {
+        coerce(XOWord(nodes.ptr[n].b) at);
         t=at
-        xo_nodes[0][n].aux=1
-    } else if infer_exact and btt =? xo_math_int[0] and (XOWord(xo_nodes[0].ptr[fallback].flags) & 256) =? 0 {
-        t=xo_math_int[0]
-    } else if ex not=? 0 and xo_host[0].union(ex) {
-        xo_host[0].coerce(XOWord(xo_nodes[0].ptr[n].b) ex);
+        nodes[n].aux=1
+    } else if infer_exact and btt =? T_MATH_INT and (XOWord(nodes.ptr[fallback].flags) & 256) =? 0 {
+        t=T_MATH_INT
+    } else if ex not=? 0 and is_union(ex) {
+        coerce(XOWord(nodes.ptr[n].b) ex);
         t=ex
     } else if xo_text_widens(inner btt fallback) {
         # (`cs.get(i) ?? ""`: a `char` or any string, so a string)
-        let base=tu_prune(XOWord(xo_types[0].ptr[tu_prune(inner)].elem))
-        xo_host[0].coerce(XOWord(xo_nodes[0].ptr[n].b) base);
+        let base=tu_prune(XOWord(types.ptr[tu_prune(inner)].elem))
+        coerce(XOWord(nodes.ptr[n].b) base);
         t=base
-    } else {xo_host[0].coerce(XOWord(xo_nodes[0].ptr[n].b) inner);}
+    } else {coerce(XOWord(nodes.ptr[n].b) inner);}
     [type=t bypass=false]
 }

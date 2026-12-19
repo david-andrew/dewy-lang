@@ -5,6 +5,14 @@ from p"checker_types.dewy" import (TypeInfo TK)
 from p"checker_state.dewy" import FnInst
 from p"type_inference.dewy" import tu_prune
 from p"checker_expr.dewy" import check_expr
+from p"types.jo" import (T_NEVER types)
+from p"check.jo" import (discarding fns repl_sig_query sink_pack_hit sink_pack_site sinks)
+from p"checks_stmt_hooks.dewy" import (exprstmt_error exprstmt_express exprstmt_unused_value)
+from p"repl_signature.dewy" import (exprstmt_repl)
+from p"expr.jo" import (last_checked)
+from p"ast.jo" import (nodes)
+from p"checks_thin_expr.dewy" import (spawn_value_error)
+from p"checker_warning_queries.dewy" import (unused_result)
 # A statement that is an expression: the value made and checked, a function named
 # and not called, a value expressed into the enclosing block's sink (a Dewy block's
 # value, a collection's element) or dropped, and the warnings for one dropped that
@@ -47,65 +55,27 @@ CheckerExprStmtHost:type=[
     spawned:<(pos:int64):>void>
     error:<(node:int64):>void>
 ]
-CheckerExprStmtInput:type=[
-    nodes:ptr<array<Node>>
-    types:ptr<array<TypeInfo>>
-    fns:ptr<array<FnInst>>
-    sinks:ptr<array<Sink>>
-    repl:ptr<bool>
-    discarding:ptr<bool>
-    pack_site:ptr<int64>
-    pack_hit:ptr<int64>
-    last:ptr<int64>
-    never_type:ptr<int64>
-    host:ptr<CheckerExprStmtHost>
-]
-let es_nodes:ptr<array<Node>>=$unsafe (uint64(0) as ptr<array<Node>>)
-let es_types:ptr<array<TypeInfo>>=$unsafe (uint64(0) as ptr<array<TypeInfo>>)
-let es_fns:ptr<array<FnInst>>=$unsafe (uint64(0) as ptr<array<FnInst>>)
-let es_sinks:ptr<array<Sink>>=$unsafe (uint64(0) as ptr<array<Sink>>)
-let es_repl:ptr<bool>=$unsafe (uint64(0) as ptr<bool>)
-let es_discarding:ptr<bool>=$unsafe (uint64(0) as ptr<bool>)
-let es_pack_site:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let es_pack_hit:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let es_last:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let es_never_type:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let es_host:ptr<CheckerExprStmtHost>=$unsafe (uint64(0) as ptr<CheckerExprStmtHost>)
-checker_exprstmts_bind=(input:ptr<CheckerExprStmtInput>):>ESWord=>$unsafe {
-    es_nodes=input[0].nodes
-    es_types=input[0].types
-    es_fns=input[0].fns
-    es_sinks=input[0].sinks
-    es_repl=input[0].repl
-    es_discarding=input[0].discarding
-    es_pack_site=input[0].pack_site
-    es_pack_hit=input[0].pack_hit
-    es_last=input[0].last
-    es_never_type=input[0].never_type
-    es_host=input[0].host
-    0
-}
-es_kind=(t:ESWord):>TK=>$unsafe {es_types[0].ptr[tu_prune(t)].kind}
-es_flag=(n:ESWord f:ESWord):>bool=>$unsafe {ESWord(es_nodes[0].ptr[n].flags) & f not=? 0}
+es_kind=(t:ESWord):>TK=>$unsafe {types.ptr[tu_prune(t)].kind}
+es_flag=(n:ESWord f:ESWord):>bool=>$unsafe {ESWord(nodes.ptr[n].flags) & f not=? 0}
 # A library function giving back a new value of its first argument's type, called
 # as a statement, does nothing (NF_EXTERN 4). The host decides what is the library's.
 es_unused_result=(x:ESWord pos:ESWord):>void=>$unsafe {
-    if es_discarding[0] {return}
-    if es_nodes[0].ptr[x].kind not=? 'call' or es_nodes[0].ptr[x].a not=? 0 or es_nodes[0].ptr[x].sym <=? 0 or es_nodes[0].ptr[x].nlist =? 0 {return}
-    let f=ESWord(es_nodes[0].ptr[x].sym)
-    let d=ESWord(es_fns[0].ptr[f].decl)
+    if discarding {return}
+    if nodes.ptr[x].kind not=? 'call' or nodes.ptr[x].a not=? 0 or nodes.ptr[x].sym <=? 0 or nodes.ptr[x].nlist =? 0 {return}
+    let f=ESWord(nodes.ptr[x].sym)
+    let d=ESWord(fns.ptr[f].decl)
     if d =? 0 {return}
-    let count=es_fns[0].ptr[f].ptypes.length
-    if count =? 0 or ESWord(es_nodes[0].ptr[d].nlist) not=? count or es_flag(d 4) {return}
-    let r=tu_prune(ESWord(es_fns[0].ptr[f].ret))
-    let rk=es_types[0].ptr[r].kind
-    if rk =? 'void_' or r =? es_never_type[0] {return}
-    if rk =? 'str_' or rk =? 'array' or rk =? 'vec' or rk =? 'struct_' or rk =? 'fixed' {es_host[0].unused_result(x pos)}
+    let count=fns.ptr[f].ptypes.length
+    if count =? 0 or ESWord(nodes.ptr[d].nlist) not=? count or es_flag(d 4) {return}
+    let r=tu_prune(ESWord(fns.ptr[f].ret))
+    let rk=types.ptr[r].kind
+    if rk =? 'void_' or r =? T_NEVER {return}
+    if rk =? 'str_' or rk =? 'array' or rk =? 'vec' or rk =? 'struct_' or rk =? 'fixed' {unused_result(x pos)}
 }
 # A dropped value that changes nothing, by its kind as written: 1 binary, 2 and,
 # 3 or, 4 not, 5 bool, 6 int, 7 float, 8 name, 9 none.
 es_unused_value=(k:NK op:ESWord a:ESWord pos:ESWord t:ESWord):>void=>$unsafe {
-    if es_discarding[0] {return}
+    if discarding {return}
     let code:ESWord=match k {
         <'binary'> => 1
         <'and_'> => 2
@@ -120,20 +90,20 @@ es_unused_value=(k:NK op:ESWord a:ESWord pos:ESWord t:ESWord):>void=>$unsafe {
         _ => 0
     }
     if code =? 0 {return}
-    if es_kind(t) =? 'void_' or t =? es_never_type[0] {return}
-    es_host[0].unused_value(code op a pos t)
+    if es_kind(t) =? 'void_' or t =? T_NEVER {return}
+    exprstmt_unused_value(code op a pos t)
 }
 # (NF_CHECKED 128, NF_STMT 16; a spawn call has aux2 17.)
 es_statement=(s:ESWord):>void=>$unsafe {
-    let sn=es_nodes[0].ptr + s
+    let sn=nodes.ptr + s
     if (ESWord(sn[0].flags) & 128) not=? 0 {return}
     let e=ESWord(sn[0].a)
-    let en=es_nodes[0].ptr + e
+    let en=nodes.ptr + e
     let k=en[0].kind
     # `:type name` at the REPL, for a function: its versions as written.
-    if es_repl[0] and k =? 'ident' {
-        es_host[0].repl(e)
-        en=es_nodes[0].ptr + e
+    if repl_sig_query and k =? 'ident' {
+        exprstmt_repl(e)
+        en=nodes.ptr + e
         k=en[0].kind
     }
     if k =? 'match_' {en[0].flags=en[0].flags | 16}
@@ -145,33 +115,33 @@ es_statement=(s:ESWord):>void=>$unsafe {
     let pos=en[0].pos
     # A `spawn` statement hands its task to the group and expresses nothing.
     let spawned=k =? 'call' and (eoe >> uint32(8)) not=? uint32(0) and node_aux2(eoe) =? 17
-    let saved_site=es_pack_site[0]
-    es_pack_site[0]=e
-    let dropped=es_discarding[0]
-    let top=es_sinks[0].length - 1
-    let hint=if not dropped and (k =? 'call' or at_handle) and top >=? 0 and es_sinks[0].ptr[top].mode =? 4 {es_sinks[0].ptr[top].elem} else {0}
+    let saved_site=sink_pack_site
+    sink_pack_site=e
+    let dropped=discarding
+    let top=sinks.length - 1
+    let hint=if not dropped and (k =? 'call' or at_handle) and top >=? 0 and sinks.ptr[top].mode =? 4 {sinks.ptr[top].elem} else {0}
     let t=check_expr(e hint)
-    es_pack_site[0]=saved_site
-    let pack=es_pack_hit[0] not=? 0 and es_pack_hit[0] =? e
-    es_pack_hit[0]=0
-    es_nodes[0].ptr[s].a=int32<overflow='wrap'>(es_last[0])
+    sink_pack_site=saved_site
+    let pack=sink_pack_hit not=? 0 and sink_pack_hit =? e
+    sink_pack_hit=0
+    nodes.ptr[s].a=int32<overflow='wrap'>(last_checked)
     if not spawned {
-        let ti=es_types[0].ptr + t
+        let ti=types.ptr + t
         if (ESWord(ti[0].flags) & 1) =? 0 and ti[0].kind =? 'void_' {return}
     }
-    let count=es_sinks[0].length
-    let expresses=not dropped and not spawned and count >? 0 and es_sinks[0].ptr[count - 1].mode not=? 0
+    let count=sinks.length
+    let expresses=not dropped and not spawned and count >? 0 and sinks.ptr[count - 1].mode not=? 0
     if named and not (at_handle and expresses) {
         let tk=es_kind(t)
-        if tk =? 'fn_' or tk =? 'cfn' {es_host[0].error(e)}
+        if tk =? 'fn_' or tk =? 'cfn' {exprstmt_error(e)}
     }
     # A Dewy block expresses the value (multi_expressions.md); `[loop x in xs spawn
     # work(x)]`: a spawn gives the collection nothing.
-    if spawned and not dropped and count >? 0 and es_sinks[0].ptr[count - 1].mode =? 4 {es_host[0].spawned(pos)}
-    if expresses and t not=? es_never_type[0] and es_kind(t) not=? 'void_' {
-        es_host[0].express(s t pack)
+    if spawned and not dropped and count >? 0 and sinks.ptr[count - 1].mode =? 4 {spawn_value_error(pos)}
+    if expresses and t not=? T_NEVER and es_kind(t) not=? 'void_' {
+        exprstmt_express(s t pack)
         return
     }
-    es_unused_result(es_last[0] es_nodes[0].ptr[e].pos)
+    es_unused_result(last_checked nodes.ptr[e].pos)
     es_unused_value(k op (if k =? 'lambda' {e} else {a}) pos t)
 }

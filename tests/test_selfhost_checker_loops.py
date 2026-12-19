@@ -1,4 +1,4 @@
-"""Loop statements, labels and jumps match frozen Jo."""
+"""Loop statements, loop_labels and narrow_jumps match frozen Jo."""
 import pytest
 
 from tests.support import compiler  # noqa: F401
@@ -13,8 +13,8 @@ cx = 0
 check_scopes = CheckerScope()
 loop_serials: int[]
 loop_serial_next = 0
-labels: LoopLabel[]
-jumps: NarrowJump[]
+loop_labels: LoopLabel[]
+narrow_jumps: NarrowJump[]
 last_checked = 0
 xb_grow = false
 xb_rewrite = false
@@ -30,28 +30,28 @@ xb_check = (n: int, expected: int) -> int:
         nodes.push(nodes[n])
         last_checked = nodes.len() - 1
     int(nodes[n].type)
-xb_coerce = (n: int, t: int) -> int:
+coerce = (n: int, t: int) -> int:
     events.push("coerce:{n}:{t}")
     n
-xb_narrow = (n: int, holds: bool): events.push("narrow:{n}:{holds}")
-xb_source = (n: int) -> int:
+narrow_by = (n: int, holds: bool): events.push("narrow:{n}:{holds}")
+narrow_optional_source = (n: int) -> int:
     events.push("source:{n}")
     int(nodes[n].a)
-xb_binding = (name: int, t: int, pos: int) -> int:
+new_local = (name: int, t: int, pos: int) -> int:
     events.push("binding:{name}:{t}:{pos}")
     check_scopes.entries.push(ScopeEntry(name = i32(name)))
     77
-xb_body = (b: int):
-    events.push("body:{b}:{ctxs[cx].loop_depth}:{labels.len()}")
+loop_body = (b: int):
+    events.push("body:{b}:{ctxs[cx].loop_depth}:{loop_labels.len()}")
     loop i in [0..xb_names): check_scopes.entries.push(ScopeEntry(name = i32(i)))
     xb_names = 0
     loop k in kids(b):
         if nodes[k].kind == .while_: xb_while(k)
         else: xb_jump(k)
-xb_reset = (mark: int):
+scope_reset = (mark: int):
     events.push("reset:{mark}")
     check_scopes.entries.truncate(mark)
-xb_error = (n: int, t: int, code: int):
+loop_error = (n: int, t: int, code: int):
     print(events)
     print("error:{n}:{t}:{code}")
     exit(19)
@@ -59,9 +59,6 @@ kids = (n: int) -> int[]:
     out: int[]
     loop i in [0..int(nodes[n].nlist)): out.push(int(lists[int(nodes[n].list) + i]))
     out
-xb_services = CheckerLoopHost(xb_coerce, xb_narrow, xb_source, xb_binding, xb_body, xb_reset, xb_error)
-xb_inputs = CheckerLoopInput(&nodes, &types, &ctxs, &cx, &check_scopes, &loop_serials, &loop_serial_next, &labels, &jumps, &last_checked, &T_BOOL, &xb_services)
-xb_binding_done = checker_loops_bind(&xb_inputs)
 typed = (k: NK, t: int, a: int = 0) -> int:
     n = node(k, a); nodes[n].type = i32(t); n
 loop_of = (cond: int, body: int[], label: int = 0, let_name: int = 0) -> int:
@@ -75,7 +72,7 @@ loop_of = (cond: int, body: int[], label: int = 0, let_name: int = 0) -> int:
 jump = (k: NK, label: int = 0) -> int:
     s = node(k); nodes[s].name = i32(label); s
 show = (s: int):
-    print("{s}:{nodes[s].a}:{nodes[s].sym}:{nodes[s].ival}:{ctxs[cx].loop_depth}:{loop_serials}:{loop_serial_next}:{labels.len()}:{check_scopes.entries.len()}")
+    print("{s}:{nodes[s].a}:{nodes[s].sym}:{nodes[s].ival}:{ctxs[cx].loop_depth}:{loop_serials}:{loop_serial_next}:{loop_labels.len()}:{check_scopes.entries.len()}")
 prepare_loops = ():
     prepare()
     ctxs.push(FnCtx(inst = 1, parent = -1)); ctxs.push(FnCtx(inst = 2, parent = 0))
@@ -105,7 +102,7 @@ main = ():
     xb_while(outer); show(outer); show(inner)
     loop k in kids(int(nodes[inner].b)): show(k)
     # The same label in another context is another loop.
-    labels.push(LoopLabel(context = 0, name = 9, depth = 4))
+    loop_labels.push(LoopLabel(context = 0, name = 9, depth = 4))
     xb_while(loop_of(typed(.ident, T_BOOL), [jump(.break_, 9)], 9))
     # `loop let`: an optional value, or one whose optional view is its source.
     s = loop_of(typed(.ident, opt), [], 0, 11)
@@ -113,9 +110,9 @@ main = ():
     src = typed(.ident, opt)
     s = loop_of(typed(.unwrap, T_INT, src), [], 0, 12)
     xb_while(s); show(s)
-    loop j in jumps: print("{j.context}:{j.depth}")
+    loop j in narrow_jumps: print("{j.context}:{j.depth}")
     xb_enter(loop_of(0, [], 3)); xb_leave(node(.while_))
-    print(labels.len())
+    print(loop_labels.len())
     print(events)
     print("ok")
 '''

@@ -13,7 +13,7 @@ xo_narrowed = 0
 xo_exception = false
 xo_exact = false
 xo_snapshot: Node[]
-xo_check_host = (n: int, expected: int) -> int:
+check_expr = (n: int, expected: int) -> int:
     events.push("check:{n}:{expected}")
     if xo_grow:
         xo_grow = false
@@ -21,31 +21,28 @@ xo_check_host = (n: int, expected: int) -> int:
         loop i in [0..256): nodes.push(Node()); types.push(TypeInfo()); files.push(SrcFile())
         if xo_nested != 0: assert(xo_check(xo_nested, 0, 0).type == T_BOOL)
     int(nodes[n].type)
-xo_coerce_host = (n: int, t: int) -> int:
+coerce = (n: int, t: int) -> int:
     events.push("coerce:{n}:{t}")
     nodes[n].type = i32(t)
     n
-xo_narrow_host = (n: int) -> int:
+narrow_optional_source = (n: int) -> int:
     events.push("narrow:{n}")
     loop i in [0..256): nodes.push(Node()); types.push(TypeInfo())
     xo_narrowed
-xo_exception_host = (t: int) -> bool:
+coalesce_exceptions = (t: int) -> bool:
     events.push("exceptions:{t}")
     xo_exception
-xo_failure_host = (n: int, t: int, expected: int) -> int:
+coalesce_failures = (n: int, t: int, expected: int) -> int:
     events.push("failures:{n}:{t}:{expected}")
     nodes[n].kind = .block
     T_STR
-xo_exact_host = (n: int) -> bool:
+exact_potential = (n: int) -> bool:
     events.push("exact:{n}")
     xo_exact
-xo_union_host = (t: int) -> bool: false
-xo_error_host = (n: int, t: int, unwrap: bool):
+is_union = (t: int) -> bool: false
+optional_error = (n: int, t: int, unwrap: bool):
     print("error:{t}:{unwrap}")
     exit(19)
-xo_services = CheckerOptionalHost(xo_check_host, xo_coerce_host, xo_narrow_host, xo_exception_host, xo_failure_host, xo_exact_host, xo_union_host, xo_error_host)
-xo_input = CheckerOptionalInput(&nodes, &types, &files, &T_MATH_INT, &xo_services)
-xo_binding = checker_optional_bind(&xo_input)
 operand = (t: int) -> int:
     n = node(.ident)
     nodes[n].type = i32(t)

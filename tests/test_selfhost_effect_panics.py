@@ -5,6 +5,7 @@ import pytest
 
 from tests.support import ROOT, compiler  # noqa: F401
 from tests import leaf_oracle
+from tests.leaf_driver import isolated_source
 from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
@@ -25,14 +26,14 @@ panic_edge_end: int[]
 panic_edges: int[]
 panic_stack: int[]
 panic_serial = 0
-draw_guard = 0
+draw_context_guard = 0
 draw_required: bool[]
 graph: {int: int[]} = {}
 sources: {int: int} = {}
 local_sources: {int: int} = {}
 library: {int: bool} = {}
 events: str[]
-scan = (f: int) -> bool:
+panic_host_scan = (f: int) -> bool:
     events.push("scan:{f}")
     panic_edge_at[f] = panic_edges.len()
     panic_edge_end[f] = panic_edges.len()
@@ -41,16 +42,13 @@ scan = (f: int) -> bool:
     loop x in graph.get(f) ?? []: panic_edges.push(x)
     panic_edge_end[f] = panic_edges.len()
     library.has(f)
-component = (start: int):
+draw_context_component = (start: int):
     members: int[]
     loop i in [start..panic_stack.len()): members.push(panic_stack[i])
     events.push("component:{start}:{members}")
-opted = (n: int) -> bool:
+panic_host_opted = (n: int) -> bool:
     events.push("opted:{n}")
     n % 10 == 7
-host = EffectPanicHost(scan, component, opted)
-input = EffectPanicInput(&fns, &panic_index, &panic_low, &panic_answer, &panic_witness, &panic_via, &panic_local, &panic_local_via, &panic_edge_at, &panic_edge_end, &panic_edges, &panic_stack, &panic_serial, &draw_guard, &draw_required, &host)
-binding = effect_panics_bind(&input)
 reset = ():
     panic_index = []; panic_low = []; panic_answer = []; panic_witness = []; panic_via = []
     panic_local = []; panic_local_via = []; panic_edge_at = []; panic_edge_end = []; panic_edges = []
@@ -82,7 +80,7 @@ main = ():
     print(panic_reaches(4, 5), panic_reaches(5, 4), panic_reaches(1, 3), panic_edge_answer(6, 3, 107), panic_edge_answer(1, 2, 101))
     # The draw-context check sees each component; library walks then continue.
     reset()
-    draw_guard = 1
+    draw_context_guard = 1
     loop f in [11, 9, 4, 12, 7, 2, 1, 3, 5, 6, 8, 10]: print("{f}:{effect_panics(f)}")
     show()
     print("ok")
@@ -96,7 +94,8 @@ def test_effect_panics_twins(compiler, tmp_path, release):  # noqa: F811
         directory = tmp_path / extension
         directory.mkdir()
         for stem in STEMS:
-            text = (ROOT / f'compiler/{stem}.{extension}').read_text()
+            text = isolated_source((ROOT / f'compiler/{stem}.{extension}').read_text(),
+                                   present={f'{s}.dewy' for s in STEMS})
             if extension == 'jo':
                 text = text.replace(".dewy'", ".jo'")
             (directory / f'{stem}.{extension}').write_text(text)

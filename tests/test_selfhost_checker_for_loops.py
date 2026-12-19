@@ -60,7 +60,7 @@ fl_map_value_host = (s: int, name: int, t: int, idx: int) -> int:
     locals.push(Local(name = i32(name), flags = 8))
     locals.len() - 1
 fl_map_ref_host = (l: int): events.push("map-ref:{l}")
-fl_body_host = (b: int): events.push("body:{b}:{ctxs[cx].loop_depth}:{labels.len()}:{loop_serials}:{value_loops.len()}")
+fl_body_host = (b: int): events.push("body:{b}:{ctxs[cx].loop_depth}:{loop_labels.len()}:{loop_serials}:{value_loops.len()}")
 fl_reset_host = (mark: int):
     events.push("reset:{mark}")
     check_scopes.entries.truncate(mark)
@@ -142,7 +142,7 @@ main = ():
     run(for_of(typed(.ident, map), [12], true, 0, 1))
     fl_view_type = 0
     run(for_of(typed(.ident, arr), [12], true, 0, 0, 9))
-    loop l in labels: print("{l.context}:{l.name}:{l.depth}")
+    loop l in loop_labels: print("{l.context}:{l.name}:{l.depth}")
     print(events)
     print("ok")
 '''

@@ -7,75 +7,72 @@ from tests.test_selfhost_checker_resolve import DRIVER as RESOLVER, compare
 pytestmark = pytest.mark.nightly
 
 DRIVER = RESOLVER.split('main = ():')[0] + r'''
-xr_seen = 0
-xr_site = 0
-xr_hit = 0
+last_checked = 0
+sink_pack_site = 0
+sink_pack_hit = 0
 xr_map = false
 xr_positional = 0
 xr_record_made = 0
 xr_parent = 0
 xr_grow = false
 # An element's ival: 7 makes it a pack function's call (sets the hit).
-xr_check_host = (n: int, expected: int) -> int:
-    events.push("check:{n}:{expected}:{xr_site}")
+check_expr = (n: int, expected: int) -> int:
+    events.push("check:{n}:{expected}:{sink_pack_site}")
     if xr_grow:
         xr_grow = false
         loop i in [0..256): nodes.push(Node()); lists.push(0); types.push(TypeInfo()); files.push(SrcFile())
-    if nodes[n].ival == 7: xr_hit = 1
-    xr_seen = n
+    if nodes[n].ival == 7: sink_pack_hit = 1
+    last_checked = n
     int(nodes[n].type)
-xr_check_to_host = (n: int, t: int) -> int:
+check_to = (n: int, t: int) -> int:
     events.push("check-to:{n}:{t}")
     t
-xr_coerce_host = (n: int, t: int) -> int:
+coerce = (n: int, t: int) -> int:
     events.push("coerce:{n}:{t}")
     nodes[n].type = i32(t)
     n
-xr_finalize_host = (n: int) -> int:
+finalize_literal = (n: int) -> int:
     events.push("finalize:{n}")
     int(nodes[n].type)
-xr_decimal_host = (pos: int) -> int:
+decimal_type = (pos: int) -> int:
     events.push("decimal:{pos}")
     T_F32
-xr_spread_host = (n: int, ex: int, expected: int) -> int:
+aggregate_spread = (n: int, ex: int, expected: int) -> int:
     events.push("spread:{n}:{ex}:{expected}")
     T_STR
-xr_record_spread_host = (n: int, expected: int) -> int:
+aggregate_record_spread = (n: int, expected: int) -> int:
     events.push("record-spread:{n}:{expected}")
     T_STR
-xr_reflect_host = (n: int): events.push("reflect:{n}")
-xr_record_type_host = (n: int) -> int:
+aggregate_reflect = (n: int): events.push("reflect:{n}")
+dewy_record_type = (n: int) -> int:
     events.push("record-type:{n}")
     xr_record_made
-xr_map_host = (t: int) -> bool:
+is_map_type = (t: int) -> bool:
     events.push("map:{t}")
     xr_map
-xr_positional_host = (n: int, ex: int) -> int:
+dewy_positional_record = (n: int, ex: int) -> int:
     events.push("positional:{n}:{ex}")
     xr_positional
-xr_construct_host = (n: int, t: int, entries: bool, expected: int) -> int:
+aggregate_construct = (n: int, t: int, entries: bool, expected: int) -> int:
     events.push("construct:{n}:{t}:{entries}:{expected}")
     t
-xr_fixed_host = (n: int, t: int): events.push("fixed:{n}:{t}:{nodes[n].type}")
-xr_values_host = (n: int, i: int, v: int, expected: int) -> int:
+aggregate_fixed = (n: int, t: int): events.push("fixed:{n}:{t}:{nodes[n].type}")
+values_elements = (n: int, i: int, v: int, expected: int) -> int:
     events.push("values:{n}:{i}:{v}:{expected}")
     T_BOOL
-xr_parent_host = (n: int) -> int:
+sibling_parent = (n: int) -> int:
     events.push("parent:{n}")
     xr_parent
-xr_sibling_host = (n: int) -> int:
+sibling_literal = (n: int) -> int:
     events.push("sibling:{n}")
     T_U8
-xr_coerce_all_host = (n: int, elt: int, spread: bool):
+aggregate_coerce = (n: int, elt: int, spread: bool):
     events.push("coerce-all:{n}:{elt}:{spread}")
-xr_mixed_host = (n: int, elt: int) -> int: 0
-xr_error_host = (n: int, code: int, t: int):
+mixed_literal = (n: int, elt: int) -> int: 0
+aggregate_error = (n: int, code: int, t: int):
     print(events)
     print("error:{n}:{t}:{code}")
     exit(19)
-xr_services = CheckerAggregateHost(xr_check_host, xr_check_to_host, xr_coerce_host, xr_finalize_host, xr_decimal_host, xr_spread_host, xr_record_spread_host, xr_reflect_host, xr_record_type_host, xr_map_host, xr_positional_host, xr_construct_host, xr_fixed_host, xr_values_host, xr_parent_host, xr_sibling_host, xr_mixed_host, xr_coerce_all_host, xr_error_host)
-xr_inputs = CheckerAggregateInput(&nodes, &lists, &types, &files, &xr_seen, &xr_site, &xr_hit, &T_INT, &T_MATH_INT, &T_FLOAT, &T_STR, &T_U64, &xr_services)
-xr_binding = checker_aggregates_bind(&xr_inputs)
 DEWY = 1 << 40
 item = (t: int, k: NK = .ident, flags: int = 0) -> int:
     n = node(k); nodes[n].type = i32(t); nodes[n].flags = i32(flags); n

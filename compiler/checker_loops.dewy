@@ -9,6 +9,14 @@ from p"type_inference.dewy" import tu_prune
 from p"checker_coerce.dewy" import cq_settled
 from p"checker_expr.dewy" import check_expr
 from p"checker_loop_routes.dewy" import (value_loop_open value_loop_validate value_loop_close)
+from p"types.jo" import (T_BOOL types)
+from p"check.jo" import (check_scopes ctxs cx loop_labels loop_serial_next loop_serials narrow_jumps)
+from p"coerce_expression.dewy" import (coerce)
+from p"expr.jo" import (last_checked)
+from p"checks_stmt_hooks.dewy" import (loop_body loop_error)
+from p"path_narrowing.dewy" import (narrow_by narrow_optional_source)
+from p"checker_scope_symbols.dewy" import (new_local scope_reset)
+from p"ast.jo" import (nodes)
 # Loop statements: `loop cond` and `loop let x = v` (scope, loop serial, guard
 # narrowing, label and body), `break` and `continue` (label resolution and the
 # narrowing log of the jump), and the active-label stack every loop checker enters
@@ -30,130 +38,89 @@ CheckerLoopHost:type=[
     reset:<(mark:int64):>void>
     error:<(node:int64 type_id:int64 code:int64):>void>
 ]
-CheckerLoopInput:type=[
-    nodes:ptr<array<Node>>
-    types:ptr<array<TypeInfo>>
-    contexts:ptr<array<FnCtx>>
-    context:ptr<int64>
-    scopes:ptr<CheckerScope>
-    serials:ptr<array<int64>>
-    serial_next:ptr<int64>
-    labels:ptr<array<LoopLabel>>
-    jumps:ptr<array<NarrowJump>>
-    last:ptr<int64>
-    bool_type:ptr<int64>
-    host:ptr<CheckerLoopHost>
-]
-let xb_nodes:ptr<array<Node>>=$unsafe (uint64(0) as ptr<array<Node>>)
-let xb_types:ptr<array<TypeInfo>>=$unsafe (uint64(0) as ptr<array<TypeInfo>>)
-let xb_contexts:ptr<array<FnCtx>>=$unsafe (uint64(0) as ptr<array<FnCtx>>)
-let xb_context:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let xb_scopes:ptr<CheckerScope>=$unsafe (uint64(0) as ptr<CheckerScope>)
-let xb_serials:ptr<array<int64>>=$unsafe (uint64(0) as ptr<array<int64>>)
-let xb_serial_next:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let xb_labels:ptr<array<LoopLabel>>=$unsafe (uint64(0) as ptr<array<LoopLabel>>)
-let xb_jumps:ptr<array<NarrowJump>>=$unsafe (uint64(0) as ptr<array<NarrowJump>>)
-let xb_last:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let xb_bool_type:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let xb_host:ptr<CheckerLoopHost>=$unsafe (uint64(0) as ptr<CheckerLoopHost>)
-checker_loops_bind=(input:ptr<CheckerLoopInput>):>XBWord=>$unsafe {
-    xb_nodes=input[0].nodes
-    xb_types=input[0].types
-    xb_contexts=input[0].contexts
-    xb_context=input[0].context
-    xb_scopes=input[0].scopes
-    xb_serials=input[0].serials
-    xb_serial_next=input[0].serial_next
-    xb_labels=input[0].labels
-    xb_jumps=input[0].jumps
-    xb_last=input[0].last
-    xb_bool_type=input[0].bool_type
-    xb_host=input[0].host
-    0
-}
-xb_kind=(t:XBWord):>TK=>$unsafe {xb_types[0].ptr[tu_prune(t)].kind}
-xb_depth=():>XBWord=>$unsafe {XBWord(xb_contexts[0].ptr[xb_context[0]].loop_depth)}
+xb_kind=(t:XBWord):>TK=>$unsafe {types.ptr[tu_prune(t)].kind}
+xb_depth=():>XBWord=>$unsafe {XBWord(ctxs.ptr[cx].loop_depth)}
 # Entering a loop body: one deeper, its label (if any) active and unique.
 xb_enter=(s:XBWord):>void=>$unsafe {
-    let c=xb_context[0]
-    xb_contexts[0][c].loop_depth=int32<overflow='wrap'>(xb_depth() + 1)
-    let label=XBWord(node_sval(xb_nodes[0].ptr[s].op_ext))
+    let c=cx
+    ctxs[c].loop_depth=int32<overflow='wrap'>(xb_depth() + 1)
+    let label=XBWord(node_sval(nodes.ptr[s].op_ext))
     if label =? 0 {return}
-    loop i in [0..xb_labels[0].length) {
-        if xb_labels[0].ptr[i].context =? c and xb_labels[0].ptr[i].name =? label {xb_host[0].error(s 0 5)}
+    loop i in [0..loop_labels.length) {
+        if loop_labels.ptr[i].context =? c and loop_labels.ptr[i].name =? label {loop_error(s 0 5)}
     }
-    xb_labels[0].push(LoopLabel[context=c name=label depth=xb_depth()])
+    loop_labels.push(LoopLabel[context=c name=label depth=xb_depth()])
 }
 xb_leave=(s:XBWord):>void=>$unsafe {
-    if node_sval(xb_nodes[0].ptr[s].op_ext) not=? 0 {xb_labels[0].pop();}
-    let c=xb_context[0]
-    xb_contexts[0][c].loop_depth=int32<overflow='wrap'>(xb_depth() - 1)
+    if node_sval(nodes.ptr[s].op_ext) not=? 0 {loop_labels.pop();}
+    let c=cx
+    ctxs[c].loop_depth=int32<overflow='wrap'>(xb_depth() - 1)
 }
 # A test compared with none (frozen Tok.eq 69, Tok.ne 70; the differential checks them).
 xb_none_test=(c:XBWord):>bool=>$unsafe {
-    let op=node_op(xb_nodes[0].ptr[c].op_ext)
-    xb_nodes[0].ptr[c].kind =? 'binary' and (op =? 69 or op =? 70) and xb_nodes[0].ptr[XBWord(xb_nodes[0].ptr[c].b)].kind =? 'none_lit'
+    let op=node_op(nodes.ptr[c].op_ext)
+    nodes.ptr[c].kind =? 'binary' and (op =? 69 or op =? 70) and nodes.ptr[XBWord(nodes.ptr[c].b)].kind =? 'none_lit'
 }
 # `loop cond` and `loop let x = v` (aux 1).
 xb_while_body=(s:XBWord):>void=>$unsafe {
-    let mark=xb_scopes[0].entries.length
-    xb_serial_next[0]=xb_serial_next[0] + 1
-    xb_serials[0].push(xb_serial_next[0])
-    narrow_loop_start((if xb_nodes[0].ptr[s].aux =? 1 {0} else {XBWord(xb_nodes[0].ptr[s].a)}) XBWord(xb_nodes[0].ptr[s].b))
-    if xb_nodes[0].ptr[s].aux =? 1 {
-        let t=tu_prune(check_expr(XBWord(xb_nodes[0].ptr[s].a) 0))
-        xb_nodes[0][s].a=int32<overflow='wrap'>(xb_last[0])
-        if xb_types[0].ptr[t].kind not=? 'opt' {
-            let source=xb_host[0].optional_source(XBWord(xb_nodes[0].ptr[s].a))
-            xb_nodes[0][s].a=int32<overflow='wrap'>(source)
-            t=tu_prune(XBWord(xb_nodes[0].ptr[source].type))
+    let mark=check_scopes.entries.length
+    loop_serial_next=loop_serial_next + 1
+    loop_serials.push(loop_serial_next)
+    narrow_loop_start((if nodes.ptr[s].aux =? 1 {0} else {XBWord(nodes.ptr[s].a)}) XBWord(nodes.ptr[s].b))
+    if nodes.ptr[s].aux =? 1 {
+        let t=tu_prune(check_expr(XBWord(nodes.ptr[s].a) 0))
+        nodes[s].a=int32<overflow='wrap'>(last_checked)
+        if types.ptr[t].kind not=? 'opt' {
+            let source=narrow_optional_source(XBWord(nodes.ptr[s].a))
+            nodes[s].a=int32<overflow='wrap'>(source)
+            t=tu_prune(XBWord(nodes.ptr[source].type))
         }
-        if xb_types[0].ptr[t].kind not=? 'opt' {xb_host[0].error(XBWord(xb_nodes[0].ptr[s].a) t 1)}
-        let l=xb_host[0].binding(XBWord(xb_nodes[0].ptr[s].name) XBWord(xb_types[0].ptr[t].elem) xb_nodes[0].ptr[s].pos)
-        xb_nodes[0][s].sym=int32<overflow='wrap'>(l)
+        if types.ptr[t].kind not=? 'opt' {loop_error(XBWord(nodes.ptr[s].a) t 1)}
+        let l=new_local(XBWord(nodes.ptr[s].name) XBWord(types.ptr[t].elem) nodes.ptr[s].pos)
+        nodes[s].sym=int32<overflow='wrap'>(l)
     } else {
-        let ct=check_expr(XBWord(xb_nodes[0].ptr[s].a) xb_bool_type[0])
-        if xb_kind(ct) =? 'array' or xb_nodes[0].ptr[XBWord(xb_nodes[0].ptr[s].a)].kind =? 'range' {xb_host[0].error(s ct 2)}
-        let cond=xb_last[0]
-        if not cq_settled(cond xb_bool_type[0]) {cond=xb_host[0].coerce(cond xb_bool_type[0])}
-        xb_nodes[0][s].a=int32<overflow='wrap'>(cond)
+        let ct=check_expr(XBWord(nodes.ptr[s].a) T_BOOL)
+        if xb_kind(ct) =? 'array' or nodes.ptr[XBWord(nodes.ptr[s].a)].kind =? 'range' {loop_error(s ct 2)}
+        let cond=last_checked
+        if not cq_settled(cond T_BOOL) {cond=coerce(cond T_BOOL)}
+        nodes[s].a=int32<overflow='wrap'>(cond)
         # The body runs only after its guard succeeds. Assignment still
         # invalidates these aliases, just as it does inside an if arm.
-        let k=xb_nodes[0].ptr[cond].kind
-        if k =? 'istype' or k =? 'not_' or k =? 'and_' or k =? 'or_' or xb_none_test(cond) {xb_host[0].narrow(cond true)}
+        let k=nodes.ptr[cond].kind
+        if k =? 'istype' or k =? 'not_' or k =? 'and_' or k =? 'or_' or xb_none_test(cond) {narrow_by(cond true)}
     }
-    let value_mark=if (XBWord(xb_nodes[0].ptr[s].flags) & 131072) not=? 0 {value_loop_open(s)} else {-1}
+    let value_mark=if (XBWord(nodes.ptr[s].flags) & 131072) not=? 0 {value_loop_open(s)} else {-1}
     xb_enter(s)
-    xb_host[0].body(XBWord(xb_nodes[0].ptr[s].b))
+    loop_body(XBWord(nodes.ptr[s].b))
     if value_mark >=? 0 {
         value_loop_validate(value_mark s)
         value_loop_close(value_mark)
     }
     xb_leave(s)
-    xb_serials[0].pop();
-    if xb_scopes[0].entries.length not=? mark {xb_host[0].reset(mark)}
+    loop_serials.pop();
+    if check_scopes.entries.length not=? mark {scope_reset(mark)}
 }
 # `break` and `continue`, optionally to a labeled enclosing loop (ival: loops out).
 xb_jump=(s:XBWord):>void=>$unsafe {
-    let c=xb_context[0]
-    if xb_depth() =? 0 {xb_host[0].error(s 0 3)}
-    let label=XBWord(xb_nodes[0].ptr[s].name)
+    let c=cx
+    if xb_depth() =? 0 {loop_error(s 0 3)}
+    let label=XBWord(nodes.ptr[s].name)
     if label not=? 0 {
         let target:XBWord=0 - 1
-        loop i in [0..xb_labels[0].length) {
-            if xb_labels[0].ptr[i].context =? c and xb_labels[0].ptr[i].name =? label {target=xb_labels[0].ptr[i].depth}
+        loop i in [0..loop_labels.length) {
+            if loop_labels.ptr[i].context =? c and loop_labels.ptr[i].name =? label {target=loop_labels.ptr[i].depth}
         }
-        if target <? 0 {xb_host[0].error(s 0 4)}
-        xb_nodes[0][s].ival=xb_depth() - target
+        if target <? 0 {loop_error(s 0 4)}
+        nodes[s].ival=xb_depth() - target
     }
-    if narrow_loop_jump(xb_nodes[0].ptr[s].kind =? 'break_' xb_depth() - xb_nodes[0].ptr[s].ival) {return}
-    xb_jumps[0].push(NarrowJump[context=int32<overflow='wrap'>(c) depth=int32<overflow='wrap'>(xb_depth() - xb_nodes[0].ptr[s].ival)])
+    if narrow_loop_jump(nodes.ptr[s].kind =? 'break_' xb_depth() - nodes.ptr[s].ival) {return}
+    narrow_jumps.push(NarrowJump[context=int32<overflow='wrap'>(c) depth=int32<overflow='wrap'>(xb_depth() - nodes.ptr[s].ival)])
 }
 
 # Only the existing DA walk decides which breaks initialize the exported names.
 xb_while=(s:XBWord):>void=>$unsafe {
     if s <? -999999 {xb_while(0); return}
-    let np=xb_nodes[0].ptr
+    let np=nodes.ptr
     let sn=np + s
     let condition=XBWord(sn[0].a)
     let nb=XBWord(sn[0].b)

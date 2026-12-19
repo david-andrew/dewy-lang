@@ -78,7 +78,8 @@ def build_leaf_driver(compiler, release, driver, extra_stems=(), doubles=None, j
         if module == 'effects.jo' and 'struct EffectSummary:' in text:
             continue
         for name, definition in functions.items():
-            if not re.search(r'(?m)^' + re.escape(name) + r'\s*=', text):
+            # (a driver that defines the service itself is its home)
+            if not re.search(r'(?m)^' + re.escape(name) + r'\s*=', text + '\n' + driver):
                 text += definition + '\n'
         if "use 'checker_resolve.dewy'" not in text:
             text = "use 'checker_resolve.dewy'\n" + text
@@ -237,27 +238,79 @@ def _state_defaults(sources, modules, driver):
                     defaults[name] = declaration
     if not defaults:
         return driver
-    head, sep, tail = driver.partition('\nmain = ():')
-    return head + '\n' + '\n'.join(defaults.values()) + sep + tail
+    # (first, so that the driver's functions may assign them)
+    return '\n'.join(defaults.values()) + '\n' + driver
 
 
 def _declaration(module, name):
     """The compiler's Jo declaration of a piece of state, from its Jo or Dewy home (simple types only)."""
+    found = _declaration_in(module, name)
+    if found is None and _function_homes().get(name, module) != module:
+        # (a service an isolated harness redirected to a double's home)
+        found = _declaration_in(_function_homes()[name], name)
+    return found
+
+
+@lru_cache(maxsize=None)
+def _function_homes():
+    """Each compiler function's home file, by name."""
+    homes = {}
+    for path in sorted((ROOT / 'compiler').glob('*.dewy')):
+        for name in re.findall(r'(?m)^(\w+)=\(', _module_source(path)):
+            homes.setdefault(name, path.name)
+    return homes
+
+
+def _declaration_in(module, name):
     stem = module.rsplit('.', 1)[0]
     jo, dewy = ROOT / 'compiler' / f'{stem}.jo', ROOT / 'compiler' / f'{stem}.dewy'
     if jo.exists():
         found = re.search(r'(?m)^' + re.escape(name) + r'(?:\s*:[^=\n]+)?(?:\s*=\s*([^\n]*))?$', _module_source(jo))
         if found and not (found.group(1) or '').startswith('('):
             return re.sub(r'\s+#.*$', '', found.group(0))
+        function = re.search(r'(?m)^' + re.escape(name) + r' = (\([^)\n]*\))(?:\s*->\s*(\w+))?:', _module_source(jo))
+        if function:
+            defaults = {None: 'pass', 'int': '0', 'bool': 'false', 'str': '""'}
+            if function.group(2) in defaults:
+                ret = f' -> {function.group(2)}' if function.group(2) else ''
+                return f'{name} = {function.group(1)}{ret}: {defaults[function.group(2)]}'
     if dewy.exists():
         found = re.search(r'(?m)^let ' + re.escape(name) + r':([^=\n]+)=(.*?)(?:\s+#.*)?$', _module_source(dewy))
         if found:
             kind, value = _jo_type(found.group(1).strip()), found.group(2).strip()
             if kind and re.fullmatch(r'-?\d+|true|false|""', value):
                 return f'{name}: {kind} = {value}'
-            if kind and re.fullmatch(r'\[\]|(?:array|dict)<.*>\(\)', value):
+            if kind and re.fullmatch(r'\[\[?\]\]?|(?:array|dict)<.*>\(\)', value):
+                if value == '[[]]':
+                    return f'{name}: {kind} = [[]]'
                 return f'{name}: {kind}'
+        return _function_stub(name, _module_source(dewy))
     return None
+
+
+def _function_stub(name, source):
+    """A do-nothing Jo stand-in for a Dewy function no double or driver defines: an isolated
+    probe that never reaches the service still links (scalar signatures only)."""
+    found = re.search(r'(?m)^' + re.escape(name) + r'=\(([^)]*)\):>([\w<> ]+?)=>', source)
+    if not found:
+        return None
+    params = []
+    for part in re.findall(r'(@?\w+):((?:\w+<[^>]*>)|\w+)(?:=\S+)?', found.group(1)):
+        kind = 'int' if re.fullmatch(r'\w*Word', part[1]) else _jo_type(part[1]) or (
+            part[1] if re.fullmatch(r'[A-Z]\w*', part[1]) else None)
+        if not kind:
+            return None
+        params.append(f'{part[0][1:]}: mut {kind}' if part[0].startswith('@') else f'{part[0]}: {kind}')
+    ret = found.group(2).strip()
+    signature = f'{name} = ({", ".join(params)})'
+    if ret == 'void':
+        return signature + ': pass'
+    kind = 'int' if re.fullmatch(r'\w*Word', ret) else _jo_type(ret)
+    defaults = {'int': '0', 'i32': 'i32(0)', 'bool': 'false', 'str': '""'}
+    if kind in defaults:
+        return f'{signature} -> {kind}: {defaults[kind]}'
+    # (a record of the probe's own leaves: its zero value)
+    return f'{signature} -> {ret}: {ret}()' if re.fullmatch(r'[A-Z]\w*', ret) else None
 
 
 def _jo_type(kind):
@@ -265,9 +318,10 @@ def _jo_type(kind):
     scalars = {'int64': 'int', 'bool': 'bool', 'string': 'str', 'int32': 'i32'}
     if kind in scalars:
         return scalars[kind]
-    inner = re.fullmatch(r'array<(\w+)>', kind)
+    inner = re.fullmatch(r'array<(.+)>', kind)
     if inner:
-        return f'{scalars.get(inner[1], inner[1])}[]'
+        element = scalars.get(inner[1]) or (inner[1] if re.fullmatch(r'\w+', inner[1]) else _jo_type(inner[1]))
+        return f'{element}[]' if element else None
     pair = re.fullmatch(r'dict<(\w+) (\w+)>', kind)
     if pair and pair[1] in scalars and pair[2] in scalars:
         return f'{{{scalars[pair[1]]}: {scalars[pair[2]]}}}'
