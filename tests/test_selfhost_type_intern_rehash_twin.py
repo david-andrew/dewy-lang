@@ -3,6 +3,7 @@
 import subprocess
 
 from tests.support import ROOT, compiler  # noqa: F401
+from tests.leaf_driver import isolated_source
 from tests.test_type_intern_rehash import DRIVER
 from tests import leaf_oracle
 import pytest
@@ -17,7 +18,7 @@ def test_rehash_twin(compiler, tmp_path):
         directory = tmp_path / extension
         directory.mkdir()
         for stem in ('checker_types', 'type_intern'):
-            text = (ROOT / f'compiler/{stem}.{extension}').read_text()
+            text = isolated_source((ROOT / f'compiler/{stem}.{extension}').read_text(), present={'checker_types.dewy', 'type_intern.dewy'})
             if extension == 'jo':
                 text = text.replace(".dewy'", ".jo'")
             (directory / f'{stem}.{extension}').write_text(text)

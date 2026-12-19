@@ -54,7 +54,7 @@ make_instance = (decl: int, values: int[]) -> int:
 main = ():
     inference_host = TypeInferenceHost(make_callable, sub_effect, make_effect, make_refined, sub_ref, make_quantity, make_instance, unused_make, unused_union)
     loop word in [8, 4]:
-        types = [TypeInfo()]; type_args = []; table = []; structs = []
+        types = [TypeInfo()]; type_args = []; type_ht = []; structs = []
         binds = 0; var_counter = 0; secrets_seen = false; values_any = false
         events = []; ptr_size = word
         tb_init_types()

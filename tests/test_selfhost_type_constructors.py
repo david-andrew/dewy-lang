@@ -13,7 +13,7 @@ pytestmark = pytest.mark.nightly
 DRIVER = r'''
 types: TypeInfo[] = [TypeInfo()]
 type_args: i32[]
-table: i32[]
+type_ht: i32[]
 structs: StructInfo[]
 binds = 0
 unused_one = (a: int) -> int: 0
@@ -27,7 +27,6 @@ unused_union = (values: int[]) -> int: 0
 inference_host = TypeInferenceHost(unused_three, unused_subst, unused_one, unused_two, unused_subst, unused_four, unused_inst, unused_make, unused_union)
 inference_input = TypeInferenceInput(&types, &structs, &type_args, &binds, &inference_host)
 inference_binding = type_inference_bind(&inference_input)
-intern_binding = type_intern_bind(&types, &type_args, &table)
 events: str[]
 reenter = false
 ptr_size = 8
@@ -73,7 +72,7 @@ binding = type_constructor_bind(&input)
 main = ():
     loop word in [8, 4]:
         types = [TypeInfo()]
-        type_args = []; table = []; structs = []
+        type_args = []; type_ht = []; structs = []
         binds = 0; var_counter = 0; secrets_seen = false; values_any = false
         events = []
         ptr_size = word
@@ -84,7 +83,7 @@ main = ():
         assert(types[T_VEC3].size == 12 and types[T_VEC3].align == 4 and types[T_IVEC4].sign)
         saved_types = types
         saved_args = type_args
-        saved_table = table
+        saved_table = type_ht
         nt = types.len(); na = type_args.len()
         array: int = int(tb_mk_array(T_INT))
         assert(tb_mk_array(T_INT) == array)
@@ -130,10 +129,10 @@ main = ():
         assert(a != b and (types[a].flags & 2) == 2 and types[a].kind == .typeval)
         a = int(tb_mk_modval(123)); b = int(tb_mk_modval(123))
         assert(a != b and types[a].mod == 123 and types[a].kind == .module)
-        assert(saved_types.len() == nt and saved_args.len() == na and saved_table != table, "constructor arena snapshots")
+        assert(saved_types.len() == nt and saved_args.len() == na and saved_table != type_ht, "constructor arena snapshots")
         loop t in types: print("{int(t.kind)}:{t.elem}:{t.bits}:{t.flags}:{t.id}:{t.size}:{t.align}:{t.args}:{t.nargs}:{t.st}:{t.mod}:{int(t.rep)}:{t.sign}:{t.mutmask}")
         print(type_args)
-        print(table)
+        print(type_ht)
         print(events)
     print("ok")
 

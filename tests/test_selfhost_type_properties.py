@@ -19,11 +19,10 @@ types: TypeInfo[]
 T_NONE = 0  # (no none type: optionals stay closed to union unification)
 structs: StructInfo[]
 type_args: i32[]
-table: i32[]
+type_ht: i32[]
 binds = 0
 events: str[]
 grew = false
-ib = type_intern_bind(&types, &type_args, &table)
 
 grow = ():
     if grew: return
@@ -107,7 +106,7 @@ reset = ():
     types = [TypeInfo(), TypeInfo(kind=.int_, bits=64, sign=true), TypeInfo(kind=.str_), TypeInfo(kind=.bool_), TypeInfo(kind=.var, flags=1, id=1), TypeInfo(kind=.var, flags=1, id=2), TypeInfo(kind=.array, elem=4, flags=1), TypeInfo(kind=.array, elem=1), TypeInfo(kind=.tuple, args=0, nargs=2, flags=1), TypeInfo(kind=.tuple, args=2, nargs=2), TypeInfo(kind=.fn_, args=4, nargs=2, elem=4, flags=1, mutmask=1), TypeInfo(kind=.fn_, args=6, nargs=2, elem=1, mutmask=1), TypeInfo(kind=.struct_, st=1, flags=1), TypeInfo(kind=.struct_, st=2), TypeInfo(kind=.enum_, st=3, flags=1), TypeInfo(kind=.enum_, st=4), TypeInfo(kind=.callable, elem=4, st=5, bits=2, flags=1), TypeInfo(kind=.effect, st=7, flags=1), TypeInfo(kind=.refined, elem=4, st=9, flags=1), TypeInfo(kind=.quantity, elem=4, st=42, bits=6, flags=1), TypeInfo(kind=.secret, elem=4, flags=1), TypeInfo(kind=.typeval, elem=4, flags=1), TypeInfo(kind=.module, flags=1), TypeInfo(kind=.param, flags=1), TypeInfo(kind=.var, ref=4, flags=1)]
     type_args = [i32(4), i32(2), i32(1), i32(2), i32(4), i32(2), i32(1), i32(2), i32(4), i32(1), i32(4), i32(2), i32(1), i32(2), i32(3)]
     structs = [StructInfo(), StructInfo(decl=123, targs=8, ntargs=1, type=12), StructInfo(decl=123, targs=9, ntargs=1, type=13), StructInfo(decl=-3, targs=10, ntargs=2, type=14, union_=true), StructInfo(decl=-3, targs=12, ntargs=3, type=15, union_=true)]
-    table = []
+    type_ht = []
     binds = 0
     events = []
     grew = false
@@ -189,7 +188,6 @@ property_ptr_optional = (t: int) -> bool: tp_ptr_optional(t)
 endless = (si: int, f: int, vi: int): property_events.push("endless:{si}:{f}:{vi}")
 cycle = (si: int): property_events.push("cycle:{si}")
 padded = (t: int) -> bool: false
-layout_input = TypeLayoutInput(&types, &structs, &type_args, &fields, &variants, &ptr_size)
 property_host = TypePropertyHost(texture, property_resolve)
 property_input = TypePropertyInput(&types, &structs, &type_args, &fields, &variants, &refine_active, &T_MATH_INT, &property_host)
 main = ():
@@ -201,7 +199,7 @@ main = ():
     types[2].size = 8; types[2].align = 8; types[2].flags = 6
     types[3].size = 1; types[3].align = 1; types[3].flags = 2
     type_format_bind(&format_input)
-    type_layout_bind(&layout_input)
+    type_layout_reset()
     type_property_bind(&property_input)
     # A -> B -> A is a back edge, while another edge from A reaches a closure.
     # B must not inherit a provisional negative answer from that first search.

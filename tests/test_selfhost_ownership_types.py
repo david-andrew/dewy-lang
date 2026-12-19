@@ -57,7 +57,7 @@ main = ():
     types[2].size = 8; types[2].align = 8; types[2].flags = 6
     types[3].size = 1; types[3].align = 1; types[3].flags = 2
     type_format_bind(&format_input)
-    type_layout_bind(&layout_input)
+    type_layout_reset()
     type_property_bind(&property_input)
     T_MATH_INT = add(TypeInfo(kind=.int_, rep=.tagged_int, size=8, align=8, flags=2))
     flt = add(TypeInfo(kind=.float_, bits=64, size=8, align=8, flags=2))

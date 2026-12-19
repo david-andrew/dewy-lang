@@ -53,7 +53,7 @@ record = (kind: TK, decl: int, values: int[]) -> int:
 main = ():
     inference_host.mk_union = union_of
     loop word in [8, 4]:
-        types = [TypeInfo()]; type_args = []; table = []; structs = []
+        types = [TypeInfo()]; type_args = []; type_ht = []; structs = []
         binds = 0; var_counter = 0; secrets_seen = false; values_any = false
         events = []; ptr_size = word; active = false; dewy = false
         allow_source = 0; allow_dest = 0

@@ -38,7 +38,7 @@ refine_binding = type_refinement_bind(&inference_input, &predicates, &active, &T
 main = ():
     inference_host.mk_type = make
     loop word in [8, 4]:
-        types = [TypeInfo()]; type_args = []; table = []; structs = []
+        types = [TypeInfo()]; type_args = []; type_ht = []; structs = []
         binds = 0; var_counter = 0; secrets_seen = false; values_any = false
         events = []; ptr_size = word; active = false; predicates = [[]]; spans = []
         tb_init_types()

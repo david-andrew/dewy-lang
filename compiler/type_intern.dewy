@@ -1,14 +1,12 @@
 $runtime_checks
 
 from p"checker_types.dewy" import (TK TypeInfo tb_prim_hi)
+from p"types.jo" import (type_args type_ht types)
 
 # Complete type interning over the existing stable arena headers. No callback
 # enters checking; arena element views end before append or table replacement.
 # Expected O(arguments + probes), with amortized table growth and linear rehash.
 IWord:type=int64<overflow='wrap'>
-let ti_types:ptr<array<TypeInfo>>=$unsafe (uint64(0) as ptr<array<TypeInfo>>)
-let ti_args:ptr<array<int32>>=$unsafe (uint64(0) as ptr<array<int32>>)
-let ti_table:ptr<array<int32>>=$unsafe (uint64(0) as ptr<array<int32>>)
 # Canonical scalar constructors reuse two private request records. Interning is
 # synchronous, does not call the checker, and never retains either pointer.
 # The owner array and its cached element pointer are never replaced or exposed.
@@ -22,9 +20,6 @@ type_intern_reset=():>void=>{
     if ti_arr_of.length >? 0 {ti_arr_of.clear()}
     if ti_ptr_of.length >? 0 {ti_ptr_of.clear()}
     if ti_opt_of.length >? 0 {ti_opt_of.clear()}
-}
-type_intern_bind=(types:ptr<array<TypeInfo>> args:ptr<array<int32>> table:ptr<array<int32>>):>IWord=>{
-    ti_types=types; ti_args=args; ti_table=table; type_intern_reset(); 0
 }
 const TI_HAS_VAR:int32=1
 const TI_MANAGED:int32=4
@@ -72,25 +67,25 @@ type_intern_hash=(input:ptr<TypeInfo> args:array<int64>):>uint64=>$unsafe {
 }
 type_intern_same=(id:IWord input:ptr<TypeInfo> args:array<int64>):>bool=>$unsafe {
     let n=IWord(args.length)
-    let e=ti_types[0].ptr + id
+    let e=types.ptr + id
     if e[0].rep not=? input[0].rep or e[0].kind not=? input[0].kind or e[0].elem not=? input[0].elem or e[0].st not=? input[0].st or IWord(e[0].nargs) not=? n or e[0].bits not=? input[0].bits or e[0].mutmask not=? input[0].mutmask or e[0].sign not=? input[0].sign {return false}
-    let stored=ti_args[0].ptr
+    let stored=type_args.ptr
     let values=args.ptr
     let first=IWord(e[0].args)
     loop i in [IWord(0)..n) {if IWord(stored[first + i]) not=? values[i] {return false}}
     true
 }
 type_intern_rehash=():>void=>$unsafe {
-    let n=IWord(ti_table[0].length) * 2
+    let n=IWord(type_ht.length) * 2
     if n <? 4096 {n=4096}
-    let count=IWord(ti_types[0].length)
+    let count=IWord(types.length)
     loop n <? count * 2 {n *= 2}
-    ti_table[0]=fill(int32(0) n)
-    let table=ti_table[0].ptr
-    let args=ti_args[0].ptr
+    type_ht=fill(int32(0) n)
+    let table=type_ht.ptr
+    let args=type_args.ptr
     let mask=n - 1
     loop id in [IWord(1)..count) {
-        let e=ti_types[0].ptr + id
+        let e=types.ptr + id
         if (e[0].flags & TI_HAS_VAR) not=? 0 {continue}
         let ek=e[0].kind
         if ek =? 'var' or ek =? 'param' {continue}
@@ -115,24 +110,24 @@ ti_append=(input:ptr<TypeInfo> args:array<int64> hv:bool):>IWord=>$unsafe {
     if hv {t.flags=t.flags | TI_HAS_VAR}
     let count=IWord(args.length)
     let values=args.ptr
-    t.args=int32(ti_args[0].length)
+    t.args=int32(type_args.length)
     t.nargs=int32(count)
-    loop i in [IWord(0)..count) {ti_args[0].push(int32(values[i]))}
-    ti_types[0].push(t)
-    IWord(ti_types[0].length) - 1
+    loop i in [IWord(0)..count) {type_args.push(int32(values[i]))}
+    types.push(t)
+    IWord(types.length) - 1
 }
 type_intern=(input:ptr<TypeInfo> args:array<int64>):>IWord=>$unsafe {
     let values=args.ptr
     let count=IWord(args.length)
-    let tp=ti_types[0].ptr
+    let tp=types.ptr
     let hv=false
     if input[0].elem not=? 0 and (tp[IWord(input[0].elem)].flags & TI_HAS_VAR) not=? 0 {hv=true}
     loop i in [IWord(0)..count) {if (tp[values[i]].flags & TI_HAS_VAR) not=? 0 {hv=true}}
     if input[0].kind =? 'var' or input[0].kind =? 'param' {hv=true}
     if not hv or input[0].kind =? 'param' {
-        if ti_table[0].length =? 0 or IWord(ti_types[0].length) * 2 >=? IWord(ti_table[0].length) {type_intern_rehash()}
-        let mask=IWord(ti_table[0].length) - 1
-        let table=ti_table[0].ptr
+        if type_ht.length =? 0 or IWord(types.length) * 2 >=? IWord(type_ht.length) {type_intern_rehash()}
+        let mask=IWord(type_ht.length) - 1
+        let table=type_ht.ptr
         # Reuse this call's argument view instead of opening another hash frame.
         let hash=ti_hash_seed(input)
         loop i in [IWord(0)..count) {hash=hash * 131 + values[i]}
@@ -149,14 +144,14 @@ type_intern=(input:ptr<TypeInfo> args:array<int64>):>IWord=>$unsafe {
     ti_append(input args hv)
 }
 
-ti_has_var=(t:IWord):>bool=>$unsafe {(ti_types[0].ptr[t].flags & TI_HAS_VAR) not=? 0}
-ti_targ=(t:IWord i:IWord):>IWord=>$unsafe {IWord(ti_args[0].ptr[IWord(ti_types[0].ptr[t].args) + i])}
+ti_has_var=(t:IWord):>bool=>$unsafe {(types.ptr[t].flags & TI_HAS_VAR) not=? 0}
+ti_targ=(t:IWord i:IWord):>IWord=>$unsafe {IWord(type_args.ptr[IWord(types.ptr[t].args) + i])}
 
 # Inference variables are always fresh and have no type arguments or hash entry.
 # This is the interner's existing fresh-entry case, without a host record copy.
 type_intern_var=(id:IWord):>IWord=>$unsafe {
-    ti_types[0].push(TypeInfo[kind='var' id=int32<overflow='wrap'>(id) flags=TI_HAS_VAR | TI_WRAPPER args=int32<overflow='wrap'>(ti_args[0].length)])
-    IWord(ti_types[0].length) - 1
+    types.push(TypeInfo[kind='var' id=int32<overflow='wrap'>(id) flags=TI_HAS_VAR | TI_WRAPPER args=int32<overflow='wrap'>(type_args.length)])
+    IWord(types.length) - 1
 }
 
 ti_cache_put=(@tab:array<int32> elem:IWord id:IWord):>void=>$unsafe {
@@ -165,7 +160,7 @@ ti_cache_put=(@tab:array<int32> elem:IWord id:IWord):>void=>$unsafe {
 }
 
 type_intern_element=(kind:TK elem:IWord):>IWord=>$unsafe {
-    if elem >? 0 and (ti_types[0].ptr[elem].flags & TI_HAS_VAR) =? 0 {
+    if elem >? 0 and (types.ptr[elem].flags & TI_HAS_VAR) =? 0 {
         if kind =? 'array' {
             if elem <? ti_arr_of.length {
                 let hit=IWord(ti_arr_of.ptr[elem])

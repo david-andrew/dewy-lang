@@ -3,6 +3,7 @@ import subprocess
 
 import pytest
 from tests.selfhost_expr_double import jo_doubles
+from tests.leaf_driver import isolated_source
 
 from tests.support import ROOT, compiler  # noqa: F401
 from tests.selfhost_effect_double import moved_state_doubles, type_helpers_home
@@ -17,7 +18,7 @@ structs: StructInfo[]
 type_args: i32[]
 fields: Field[]
 variants: Variant[]
-pointer_size = 8
+ptr_size = 8
 events: str[]
 grew = false
 resolve = (si: int):
@@ -49,19 +50,18 @@ ptr_opt = (t: int) -> bool: types[t].kind == .opt and types[base(int(types[t].el
 endless = (si: int, f: int, vi: int): events.push("endless:{si}:{f}:{vi}")
 cycle = (si: int): events.push("cycle:{si}")
 padded = (t: int) -> bool: structs[int(types[t].st)].decl == 77
-input = TypeLayoutInput(&types, &structs, &type_args, &fields, &variants, &pointer_size)
 reset = ():
-    types = [TypeInfo(), TypeInfo(kind=.int_, bits=64, sign=true, size=8, align=8, flags=2), TypeInfo(kind=.bool_, size=1, align=1, flags=2), TypeInfo(kind=.str_, size=i32(pointer_size), align=i32(pointer_size), flags=6), TypeInfo(kind=.array, elem=1), TypeInfo(kind=.ptr, elem=1), TypeInfo(kind=.fn_, elem=1), TypeInfo(kind=.opt, elem=1), TypeInfo(kind=.fixed, elem=1, bits=3), TypeInfo(kind=.tuple, args=0, nargs=3), TypeInfo(kind=.struct_, st=1), TypeInfo(kind=.opt, elem=10), TypeInfo(kind=.struct_, st=2), TypeInfo(kind=.enum_, st=3), TypeInfo(kind=.enum_, st=4), TypeInfo(kind=.enum_, st=5), TypeInfo(kind=.struct_, st=6), TypeInfo(kind=.quantity, elem=1), TypeInfo(kind=.refined, elem=1), TypeInfo(kind=.callable, elem=6), TypeInfo(kind=.secret, elem=3), TypeInfo(kind=.box, elem=1), TypeInfo(kind=.opt, elem=23), TypeInfo(kind=.int_, size=8, align=8, flags=2, rep=.tagged_int), TypeInfo(kind=.fixed, elem=12, bits=0), TypeInfo(kind=.struct_, st=7), TypeInfo(kind=.opt, elem=5)]
+    types = [TypeInfo(), TypeInfo(kind=.int_, bits=64, sign=true, size=8, align=8, flags=2), TypeInfo(kind=.bool_, size=1, align=1, flags=2), TypeInfo(kind=.str_, size=i32(ptr_size), align=i32(ptr_size), flags=6), TypeInfo(kind=.array, elem=1), TypeInfo(kind=.ptr, elem=1), TypeInfo(kind=.fn_, elem=1), TypeInfo(kind=.opt, elem=1), TypeInfo(kind=.fixed, elem=1, bits=3), TypeInfo(kind=.tuple, args=0, nargs=3), TypeInfo(kind=.struct_, st=1), TypeInfo(kind=.opt, elem=10), TypeInfo(kind=.struct_, st=2), TypeInfo(kind=.enum_, st=3), TypeInfo(kind=.enum_, st=4), TypeInfo(kind=.enum_, st=5), TypeInfo(kind=.struct_, st=6), TypeInfo(kind=.quantity, elem=1), TypeInfo(kind=.refined, elem=1), TypeInfo(kind=.callable, elem=6), TypeInfo(kind=.secret, elem=3), TypeInfo(kind=.box, elem=1), TypeInfo(kind=.opt, elem=23), TypeInfo(kind=.int_, size=8, align=8, flags=2, rep=.tagged_int), TypeInfo(kind=.fixed, elem=12, bits=0), TypeInfo(kind=.struct_, st=7), TypeInfo(kind=.opt, elem=5)]
     structs = [StructInfo(), StructInfo(type=10, fields=0, nfields=1, name="Good"), StructInfo(type=12, fields=1, nfields=1, name="Bad"), StructInfo(type=13, variants=0, nvariants=2, name="Enum"), StructInfo(type=14, variants=2, nvariants=2), StructInfo(type=15, variants=4, nvariants=2, union_=true), StructInfo(type=16, fields=3, nfields=1, decl=77), StructInfo(type=25, fields=4, nfields=1, soa_=true)]
     type_args = [i32(2), i32(1), i32(3)]
     fields = [Field(type=11), Field(type=12), Field(type=13), Field(type=2), Field(type=4)]
     variants = [Variant(fields=2, nfields=1), Variant(), Variant(), Variant(), Variant(), Variant()]
     events = []
     grew = false
-    type_layout_bind(&input)
+    type_layout_reset()
 main = ():
     loop word in [8, 4]:
-        pointer_size = word
+        ptr_size = word
         reset()
         old_types = types
         old_structs = structs
@@ -121,6 +121,7 @@ def test_type_layout_twins(compiler, tmp_path, release):  # noqa: F811
         for stem in ('checker_types', 'type_layout'):
             text = (ROOT / f'compiler/{stem}.{extension}').read_text()
             text = moved_state_doubles(type_helpers_home(text), LAYOUT_JO)
+            text = isolated_source(text, jo_doubles(LAYOUT_JO), {'checker_types.dewy', 'type_layout.dewy'})
             if extension == 'jo':
                 text = text.replace(".dewy'", ".jo'")
             (directory / f'{stem}.{extension}').write_text(text)

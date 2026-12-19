@@ -24,7 +24,7 @@ refinement_binding = type_substitute_refinements(&refinement_input)
 substitution_binding = type_substitute_bind(&inference_input)
 main = ():
     loop word in [8, 4]:
-        types = [TypeInfo()]; type_args = []; table = []; structs = []
+        types = [TypeInfo()]; type_args = []; type_ht = []; structs = []
         binds = 0; var_counter = 0; secrets_seen = false; values_any = false
         events = []; ptr_size = word; predicates = [[]]; spans = []
         tb_init_types()

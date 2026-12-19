@@ -10,7 +10,7 @@ from tests.leaf_driver import isolated_source
 pytestmark = pytest.mark.nightly
 
 DRIVER = CONSTRUCTION_DRIVER[:CONSTRUCTION_DRIVER.index('main = ():')]
-DRIVER = DRIVER.replace('literal_of = (t0: int) -> int:\n', 'lookup_grow = false\nlookup_union = 0\nliteral_of = (t0: int) -> int:\n    if lookup_grow:\n        lookup_grow = false\n        loop i in [0..128):\n            types.push(TypeInfo())\n            structs.push(StructInfo())\n            args.push(0)\n            sets.push([])\n        assert(uu_index(lookup_union, 1) == 0, "reentrant member lookup")\n')
+DRIVER = DRIVER.replace('literal_of = (t0: int) -> int:\n', 'lookup_grow = false\nlookup_union = 0\nliteral_of = (t0: int) -> int:\n    if lookup_grow:\n        lookup_grow = false\n        loop i in [0..128):\n            types.push(TypeInfo())\n            structs.push(StructInfo())\n            type_args.push(0)\n            sets.push([])\n        assert(uu_index(lookup_union, 1) == 0, "reentrant member lookup")\n')
 DRIVER += r'''
 main = ():
     loop round in [0..2):
@@ -40,11 +40,11 @@ main = ():
         assert(uu_holder(mixed, both, true) == 1)
         old_types = types
         old_sets = sets
-        old_args = args
+        old_args = type_args
         lookup_grow = true
         assert(uu_holder(mixed, one, true) == 1 and not lookup_grow)
         assert(types.len() == old_types.len() + 128 and sets.len() == old_sets.len() + 128)
-        assert(args.len() == old_args.len() + 128)
+        assert(type_args.len() == old_args.len() + 128)
         assert(uu_alias_name(u) == 0)
         uu_alias_note(linked, 17)
         assert(uu_alias_name(u) == 17 and uu_alias_name(linked) == 17)

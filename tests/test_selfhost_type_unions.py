@@ -15,12 +15,11 @@ DRIVER = r'''
 types: TypeInfo[]
 T_NONE = 0  # (no none type: optionals stay closed to union unification)
 structs: StructInfo[]
-args: i32[]
-table: i32[]
+type_args: i32[]
+type_ht: i32[]
 binds = 0
 events: str[]
 grew = false
-ib = type_intern_bind(&types, &args, &table)
 
 grow = ():
     if grew: return
@@ -28,7 +27,7 @@ grow = ():
     loop i in [0..128):
         types.push(TypeInfo())
         structs.push(StructInfo())
-        args.push(0)
+        type_args.push(0)
     assert(tu_zonk(1) == 1, "reentrant concrete zonk")
 make = (t: TypeInfo, values: int[]) -> int:
     events.push("make:{int(t.kind)}:{t.elem}:{t.st}:{t.bits}:{values}")
@@ -67,10 +66,10 @@ make_union = (input: int[]) -> int:
         loop j in [0..members.len()):
             if tu_struct_targ(si, j) != members[j]: same = false
         if same: return int(structs[si].type)
-    start = args.len()
+    start = type_args.len()
     flags = 0
     loop t in members:
-        args.push(i32(t))
+        type_args.push(i32(t))
         if tu_has_var(t): flags = 1
     si = structs.len()
     id = types.len()
@@ -87,10 +86,10 @@ make_struct = (decl: int, values: int[]) -> int:
         loop j in [0..values.len()):
             if tu_struct_targ(si, j) != values[j]: same = false
         if same: return int(structs[si].type)
-    start = args.len()
+    start = type_args.len()
     flags = 0
     loop t in values:
-        args.push(i32(t))
+        type_args.push(i32(t))
         if tu_has_var(t): flags = 1
     si = structs.len()
     id = types.len()
@@ -98,20 +97,20 @@ make_struct = (decl: int, values: int[]) -> int:
     types.push(TypeInfo(kind=.struct_, st=i32(si), flags=i32(flags)))
     id
 host = TypeInferenceHost(callable, effect_subst, effect, refined, ref_subst, quantity, make_struct, make, make_union)
-input = TypeInferenceInput(&types, &structs, &args, &binds, &host)
+input = TypeInferenceInput(&types, &structs, &type_args, &binds, &host)
 binding = type_inference_bind(&input)
 reset = ():
     types = [TypeInfo(), TypeInfo(kind=.int_, bits=64, sign=true), TypeInfo(kind=.str_), TypeInfo(kind=.bool_), TypeInfo(kind=.var, flags=1, id=1), TypeInfo(kind=.var, flags=1, id=2), TypeInfo(kind=.array, elem=4, flags=1), TypeInfo(kind=.array, elem=1), TypeInfo(kind=.tuple, args=0, nargs=2, flags=1), TypeInfo(kind=.tuple, args=2, nargs=2), TypeInfo(kind=.fn_, args=4, nargs=2, elem=4, flags=1, mutmask=1), TypeInfo(kind=.fn_, args=6, nargs=2, elem=1, mutmask=1), TypeInfo(kind=.struct_, st=1, flags=1), TypeInfo(kind=.struct_, st=2), TypeInfo(kind=.enum_, st=3, flags=1), TypeInfo(kind=.enum_, st=4), TypeInfo(kind=.callable, elem=4, st=5, bits=2, flags=1), TypeInfo(kind=.effect, st=7, flags=1), TypeInfo(kind=.refined, elem=4, st=9, flags=1), TypeInfo(kind=.quantity, elem=4, st=42, bits=6, flags=1), TypeInfo(kind=.secret, elem=4, flags=1), TypeInfo(kind=.typeval, elem=4, flags=1), TypeInfo(kind=.module, flags=1), TypeInfo(kind=.param, flags=1), TypeInfo(kind=.var, ref=4, flags=1)]
-    args = [i32(4), i32(2), i32(1), i32(2), i32(4), i32(2), i32(1), i32(2), i32(4), i32(1), i32(4), i32(2), i32(1), i32(2), i32(3)]
+    type_args = [i32(4), i32(2), i32(1), i32(2), i32(4), i32(2), i32(1), i32(2), i32(4), i32(1), i32(4), i32(2), i32(1), i32(2), i32(3)]
     structs = [StructInfo(), StructInfo(decl=123, targs=8, ntargs=1, type=12), StructInfo(decl=123, targs=9, ntargs=1, type=13), StructInfo(decl=-3, targs=10, ntargs=2, type=14, union_=true), StructInfo(decl=-3, targs=12, ntargs=3, type=15, union_=true)]
-    table = []
+    type_ht = []
     binds = 0
     events = []
     grew = false
 render = ():
     print("binds:{binds}")
     loop t in types: print("{int(t.kind)}:{t.elem}:{t.args}:{t.nargs}:{t.st}:{t.flags}:{t.ref}:{t.bits}:{t.mutmask}")
-    print(args)
+    print(type_args)
     print(events)
 
 fields: Field[]
@@ -155,7 +154,7 @@ name_id = (s: str) -> int:
     strings[s] = id
     id
 union_host = TypeUnionHost(optional, literal_of, literal, text, text, name_id)
-union_input = TypeUnionInput(&types, &structs, &args, &fields, &variants, &sets, &never, &none_type, &union_host)
+union_input = TypeUnionInput(&types, &structs, &type_args, &fields, &variants, &sets, &never, &none_type, &union_host)
 union_reset = ():
     reset()
     fields = []
@@ -175,7 +174,7 @@ main = ():
         assert(uu_mk_union([1, 1, never]) == 1)
         old_types = types
         old_structs = structs
-        old_args = args
+        old_args = type_args
         xs = [2, 1, 2, never]
         saved = xs
         u: int = int(uu_mk_union(xs))

@@ -4,6 +4,7 @@ import subprocess
 import pytest
 
 from tests.support import ROOT, compiler  # noqa: F401
+from tests.leaf_driver import isolated_source
 from tests import leaf_oracle
 from tests.waiting import patience
 
@@ -11,9 +12,8 @@ pytestmark = pytest.mark.nightly
 
 DRIVER = r'''
 types: TypeInfo[] = [TypeInfo()]
-args: i32[]
-table: i32[]
-binding = type_intern_bind(&types, &args, &table)
+type_args: i32[]
+type_ht: i32[]
 main = ():
     # Every kind/representation discriminant and signed hash field. These also
     # guard the 60-byte TypeInfo ABI's kind and representation word offsets.
@@ -39,19 +39,19 @@ main = ():
         print(type_intern(&t, [elem, 1]))
         print(type_intern(&t, [elem, 1]))
     saved_types = types
-    saved_args = args
-    saved_table = table
+    saved_args = type_args
+    saved_table = type_ht
     nt = types.len()
-    na = args.len()
+    na = type_args.len()
     t = TypeInfo(kind=.fn_, elem=1, mutmask=5, bits=2, sign=true)
     first = type_intern(&t, [1, 1, 1])
     assert(type_intern(&t, [1, 1, 1]) == first)
-    assert(saved_types.len() == nt and saved_args.len() == na and saved_table != table, "arena/table snapshots preserved")
+    assert(saved_types.len() == nt and saved_args.len() == na and saved_table != type_ht, "arena/table snapshots preserved")
     # Record/union producers can append types without touching the hash table.
     loop k in [0..10000): types.push(TypeInfo(kind=.struct_, st=i32(k + 1)))
     t = TypeInfo(kind=.int_, bits=32)
     print(type_intern(&t, []))
-    assert(table.len() >= types.len() * 2, "one rehash accommodates externally appended types")
+    assert(type_ht.len() >= types.len() * 2, "one rehash accommodates externally appended types")
     loop k in [1, 2, 99, 9999]:
         t = TypeInfo(kind=.struct_, st=i32(k))
         id = type_intern(&t, [])
@@ -60,12 +60,12 @@ main = ():
     print(type_intern(&param, []))
     print(type_intern(&param, []))
     loop t in types: print("{int(t.kind)}:{t.elem}:{t.args}:{t.nargs}:{t.st}:{t.flags}:{t.bits}:{t.id}:{t.mutmask}:{t.sign}:{int(t.rep)}")
-    print(args)
-    print(table)
+    print(type_args)
+    print(type_ht)
     # Rebinding a second arena never keeps a stale element/table view.
     types = [TypeInfo()]
-    args = []
-    table = []
+    type_args = []
+    type_ht = []
     t = TypeInfo(kind=.bool_, size=1, align=1)
     print(type_intern(&t, []))
     print(type_intern(&t, []))
@@ -80,7 +80,7 @@ def test_type_intern_twins(compiler, tmp_path, release):  # noqa: F811
         directory = tmp_path / extension
         directory.mkdir()
         for stem in ('checker_types', 'type_intern'):
-            text = (ROOT / f'compiler/{stem}.{extension}').read_text()
+            text = isolated_source((ROOT / f'compiler/{stem}.{extension}').read_text(), present={'checker_types.dewy', 'type_intern.dewy'})
             if extension == 'jo':
                 text = text.replace(".dewy'", ".jo'")
             (directory / f'{stem}.{extension}').write_text(text)
