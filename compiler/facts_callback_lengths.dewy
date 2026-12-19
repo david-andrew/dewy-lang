@@ -1,0 +1,185 @@
+$runtime_checks
+from p"ast.jo" import (kid lists nkids nodes)
+from p"check.jo" import (FK_LAMBDA LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_PARAM LF_SHARED LF_VALUEPARAM fns locals)
+from p"checks_thin_expr.dewy" import (is_fn_type)
+from p"expression_types.dewy" import (ntype)
+from p"facts.jo" import (fact_owner)
+from p"facts_preconds.dewy" import (fact_precond_build_graph fact_precond_callers fact_precond_escaped)
+from p"facts_values.dewy" import (fact_type)
+from p"isolation_ops.dewy" import (iso_child_p)
+from p"lower_analysis.dewy" import (checked_call_mutmask)
+from p"types.jo" import (tkind)
+from p"util.jo" import (pos_in_lib)
+
+# A call through a function's own function parameter, `cmp(x[0] x[1])` in
+# `sort_func(@x cmp)`, keeps the lengths of its `@` array parameters when no
+# argument bound to that parameter can reach them: at every call site each `@`
+# array argument is the caller's own variable that no closure captures and no
+# address reaches (so neither a closure nor a global write can resize it), or the
+# caller's own `@` parameter beside function arguments passed straight through
+# from the caller's own parameters, which holds when the caller's sites hold
+# (a recursive sort). Anything else, a global, a field, a captured variable, a
+# function used as a value or called by the library, keeps today's forgetting.
+# Demand-driven: asked only at such a call in an analyzed function; answers are
+# cached for the whole pass-through group. O(bodies of the callers reached).
+
+CbWord:type=int64<overflow='wrap'>
+
+# (not LF_ADDR: lending `@xs` sets it; a raw address is LF_EXPOSED)
+const CB_SHARED:int64=LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_EXPOSED | LF_ALIAS | LF_BYREF | LF_ELEMALIAS
+
+let fact_cb_memo:dict<int64 bool>=dict<int64 bool>()
+
+# n is a call of the analyzed function's own unassigned function parameter,
+# lending it nothing. O(1).
+fact_cb_param_call=(n:CbWord):>bool=>$unsafe {
+    if nodes.ptr[n].kind not=? 'call' or nodes.ptr[n].aux not=? int32(1) or checked_call_mutmask(n) not=? 0 {return false}
+    let e=CbWord(nodes.ptr[n].a)
+    loop e >? 0 and nodes.ptr[e].kind =? 'conv' {e=CbWord(nodes.ptr[e].a)}
+    e >? 0 and fact_cb_own_fn_param(e fact_owner)
+}
+
+# e names function c's own function parameter, never assigned, lent or captured. O(1).
+fact_cb_own_fn_param=(e:CbWord c:CbWord):>bool=>$unsafe {
+    if nodes.ptr[e].kind not=? 'ident' or nodes.ptr[e].aux not=? int32(1) {return false}
+    let l=CbWord(nodes.ptr[e].sym)
+    if l <=? 0 or l >=? CbWord(locals.length) or CbWord(locals.ptr[l].owner) not=? c {return false}
+    let flags=CbWord(locals.ptr[l].flags)
+    flags & (LF_PARAM | LF_VALUEPARAM) not=? 0 and flags & (LF_ASSIGNED | LF_MUTPARAM | CB_SHARED) =? 0 and is_fn_type(fact_type(CbWord(locals.ptr[l].type)))
+}
+
+# Local l is the analyzed function's `@` array parameter that nothing inside it
+# captures or aliases: the length a callback call keeps. O(1).
+fact_cb_kept_param=(l:CbWord):>bool=>$unsafe {
+    if l <=? 0 or l >=? CbWord(locals.length) or CbWord(locals.ptr[l].owner) not=? fact_owner {return false}
+    let flags=CbWord(locals.ptr[l].flags)
+    flags & LF_MUTPARAM not=? 0 and flags & CB_SHARED =? 0 and tkind(fact_type(CbWord(locals.ptr[l].type))) =? 'array'
+}
+
+# Whether every call site of f lets its callback calls keep f's `@` array
+# lengths. A group of functions passing their callbacks to each other is decided
+# together: a function fails when one of its own sites fails or a caller it
+# passes through fails. O(callers' bodies).
+fact_cb_keeps=(f:CbWord):>bool=>$unsafe {
+    let known=fact_cb_memo.get(f)
+    if known not=? none {return known ?? false}
+    fact_precond_build_graph()
+    let group:array<int64>=[f]
+    let ok:array<bool>=[]
+    let deps:array<array<int64>>=[]
+    let seen=dict<int64 int64>()
+    seen[f]=0
+    let i:CbWord=0
+    loop i <? group.length {
+        let g=group[i]
+        let through:array<int64>=[]
+        let fine=fact_cb_sites(g @through)
+        ok.push(fine)
+        let mine:array<int64>=[]
+        if fine {
+            loop c in through {
+                let decided=fact_cb_memo.get(c)
+                if decided not=? none {
+                    if not (decided ?? false) {ok[i]=false}
+                    continue
+                }
+                if not seen.has(c) {
+                    seen[c]=group.length
+                    group.push(c)
+                }
+                mine.push(c)
+            }
+        }
+        deps.push(mine)
+        i += 1
+    }
+    let changed=true
+    loop changed {
+        changed=false
+        loop j in [CbWord(0)..group.length) {
+            if not ok[j] {continue}
+            loop c in deps[j] {
+                if not ok[seen.get(c) ?? 0] {
+                    ok[j]=false
+                    changed=true
+                    break
+                }
+            }
+        }
+    }
+    loop j in [CbWord(0)..group.length) {fact_cb_memo[group[j]]=ok[j]}
+    ok[0]
+}
+
+# f's own sites: false when one fails, else true with the callers whose `@`
+# parameters and callbacks pass straight through in @through. O(callers' bodies).
+fact_cb_sites=(f:CbWord @through:array<int64>):>bool=>$unsafe {
+    if f <=? 0 or f >=? CbWord(fns.length) or fns.ptr[f].body =? 0 or fns.ptr[f].kind =? FK_LAMBDA {return false}
+    let d=CbWord(fns.ptr[f].decl)
+    if d =? 0 or pos_in_lib(nodes.ptr[d].pos) or fact_precond_escaped.has(f) {return false}
+    let callers=fact_precond_callers.get(f) ?? []
+    let done=dict<int64 bool>()
+    let work:array<int64>=[]
+    loop c in callers {
+        if done.has(c) {continue}
+        done[c]=true
+        if c <=? 0 or c >=? CbWord(fns.length) or fns.ptr[c].body =? 0 {return false}
+        work.clear()
+        work.push(CbWord(fns.ptr[c].body))
+        loop work.length >? 0 {
+            let n=work.pop()
+            if n <=? 0 {continue}
+            let k=nodes.ptr[n].kind
+            if k =? 'call' and nodes.ptr[n].aux =? int32(0) and CbWord(nodes.ptr[n].sym) =? f {
+                if not fact_cb_site(c n @through) {return false}
+            }
+            if k =? 'lambda' {continue}
+            let mask:CbWord=int64(iso_child_p[int64(((nodes.ptr + n) as ptr<uint8>)[0])])
+            if mask <=? 0 {continue}
+            if mask & 1 not=? 0 {let x=CbWord(nodes.ptr[n].a); if x not=? 0 {work.push(x)}}
+            if mask & 2 not=? 0 {let x=CbWord(nodes.ptr[n].b); if x not=? 0 {work.push(x)}}
+            if mask & 4 not=? 0 {let x=CbWord(nodes.ptr[n].c); if x not=? 0 {work.push(x)}}
+            if mask & 16 not=? 0 {
+                let l0=CbWord(nodes.ptr[n].list)
+                let nk=CbWord(nodes.ptr[n].nlist)
+                loop j in [CbWord(0)..nk) {let x=CbWord(lists.ptr[l0 + j]); if x not=? 0 {work.push(x)}}
+            }
+        }
+    }
+    true
+}
+
+# One call n of f in c. O(arguments^2).
+fact_cb_site=(c:CbWord n:CbWord @through:array<int64>):>bool=>$unsafe {
+    let mm=CbWord(checked_call_mutmask(n))
+    let callbacks:array<int64>=[]
+    loop i in [CbWord(0)..nkids(n)) {
+        let a=kid(n i)
+        if not is_fn_type(fact_type(ntype(a))) {continue}
+        if mm & (CbWord(1) << (i & 63)) not=? 0 {return false}
+        let e=a
+        loop e >? 0 and nodes.ptr[e].kind =? 'conv' {e=CbWord(nodes.ptr[e].a)}
+        callbacks.push(e)
+    }
+    if callbacks.length =? 0 {return true}
+    let pass=false
+    loop i in [CbWord(0)..nkids(n)) {
+        if mm & (CbWord(1) << (i & 63)) =? 0 {continue}
+        let a=kid(n i)
+        loop a >? 0 and (nodes.ptr[a].kind =? 'addr' or nodes.ptr[a].kind =? 'conv') {a=CbWord(nodes.ptr[a].a)}
+        if a <=? 0 {return false}
+        if tkind(fact_type(ntype(a))) not=? 'array' {continue}
+        if nodes.ptr[a].kind not=? 'ident' or nodes.ptr[a].aux not=? int32(1) {return false}
+        let l=CbWord(nodes.ptr[a].sym)
+        if l <=? 0 or l >=? CbWord(locals.length) or CbWord(locals.ptr[l].owner) not=? c {return false}
+        let flags=CbWord(locals.ptr[l].flags)
+        if flags & CB_SHARED not=? 0 {return false}
+        if flags & LF_MUTPARAM =? 0 {continue}
+        loop e in callbacks {
+            if not fact_cb_own_fn_param(e c) {return false}
+        }
+        pass=true
+    }
+    if pass {through.push(c)}
+    true
+}
