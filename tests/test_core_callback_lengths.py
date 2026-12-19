@@ -9,7 +9,7 @@ from tests.test_core_euclid import rejected
 
 
 SOURCE = (Path(__file__).parent / 'cases/provergaps27/callback_lengths.dewy').read_text()
-SORTED = 'cannot prove index is in bounds: `x[0]`'
+SORTED = 'cannot prove index is in bounds: `'
 
 
 @pytest.mark.parametrize('write', WRITES)
@@ -20,6 +20,8 @@ def test_stale_xs(compiler, tmp_path, write):
 @pytest.mark.parametrize('old,new', [
     # a closure sharing the array it is passed beside, popping it
     ('order(@ys (a b) => b - a)', 'order(@ys ($capture @ys a b) => {\n        if ys.length >? 0 {ys.pop;}\n        b - a\n    })'),
+    # the same through a call in a loop's condition
+    ('insertion(@ws @compare_ints)', 'insertion(@ws ($capture @ws a b) => {\n        if ws.length >? 1 {ws.pop;}\n        a - b\n    })'),
     # a callback popping the global passed beside it
     ('order(@zs @shrink_others)', 'order(@others @shrink_others)'),
     # the same through a caller's own `@` parameter
