@@ -200,12 +200,20 @@ waiting = () => {
     watcher = Watch(compiler, source, options=['test', '--watch'])
     child = None
     try:
-        # (what a test prints is shown only when it fails: its pid file says it is waiting)
+        # (what a test prints is shown only when it fails: its pid file says it is waiting.
+        # Windows refuses a read while the child still holds the file open for its write, and
+        # a read may see the write half done: both are "not yet")
+        def written_pid():
+            try:
+                text = (tmp_path / 'child.pid').read_text()
+            except (FileNotFoundError, PermissionError):
+                return None
+            return int(text) if text.strip().isdigit() else None
+
         deadline = time.monotonic() + patience(20)
-        while not (tmp_path / 'child.pid').exists() or not (tmp_path / 'child.pid').read_text():
+        while (child := written_pid()) is None:
             assert time.monotonic() < deadline, 'the test did not start'
             time.sleep(0.05)
-        child = int((tmp_path / 'child.pid').read_text())
         assert running(child)
         if stop == 'quit':
             watcher.process.stdin.write(b'q\n')
