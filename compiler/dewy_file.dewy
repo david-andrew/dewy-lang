@@ -1,3 +1,4 @@
+from p"reader_service_ops.dewy" import (rs_bytes_slice rs_dn_error rs_fatal)
 # The file driver receives a lexed file and owns its statement loop, markers and
 # reader lifetime. Jo supplies file/lexer setup and effectful module services.
 # Services never enter a reader; recursive bundle loading finishes in the adapter
@@ -36,35 +37,35 @@ df_file=(@p:ParserContext @nodes:array<Node> host:ParserFileHost saved_edits:boo
     loop p.tokens[p.at].kind not=? 'eof' {
         let before=p.at
         let statement=rd_dn_statement(@p @nodes true)
-        if statement >=? 0 and p.reader.dc_callable_tag >? 0 {p.stores.host[0].fatal(rd_mkpos(file p.tokens[p.reader.dc_callable_tag - 1].start) "this tag prefixes a function declaration: put it directly before `name = (...):>Result`")}
+        if statement >=? 0 and p.reader.dc_callable_tag >? 0 {rs_fatal(rd_mkpos(file p.tokens[p.reader.dc_callable_tag - 1].start) "this tag prefixes a function declaration: put it directly before `name = (...):>Result`")}
         if statement <? 0 {
             let id=-1 - statement
             if p.reader.module_nodes[id].kind =? 'build_' {
                 let form=p.reader.module_nodes[id].aux
                 if (form =? 0 or form =? 6) and not header_open {
-                    p.stores.host[0].fatal(p.reader.module_nodes[id].pos "a file setting belongs at the top of the file; for one function, put it at the top of that function's body")
+                    rs_fatal(p.reader.module_nodes[id].pos "a file setting belongs at the top of the file; for one function, put it at the top of that function's body")
                 }
                 let tag:int64=if form =? 5 1 else 0
                 let pos=p.reader.module_nodes[id].pos
                 if form =? 1 {
-                    let text=p.stores.host[0].bytes_slice(p.source rd_pos_off(pos) + 1 p.reader.module_nodes[id].ival)
+                    let text=rs_bytes_slice(p.source rd_pos_off(pos) + 1 p.reader.module_nodes[id].ival)
                     if text =? "test" {tag=1}
                     if text =? "shadowable" {tag=2}
                 }
                 if tag =? 1 {
-                    if marked not=? 0 {p.stores.host[0].fatal(pos "a second `$test` line: one marks the function just after it")}
+                    if marked not=? 0 {rs_fatal(pos "a second `$test` line: one marks the function just after it")}
                     if form =? 5 {marked=int64(p.reader.module_nodes[id].a)} else {
                         marked=node_mk(@nodes 'test_' pos)
                         nodes[marked].aux=1
                     }
                     p.reader.module_nodes.clear()
                     p.reader.module_lists.clear()
-                    if p.at =? before {p.stores.host[0].dn_error(p.tokens[p.at].start "expected a declaration");}
+                    if p.at =? before {rs_dn_error(p.tokens[p.at].start "expected a declaration");}
                     continue
                 }
                 if tag =? 2 {
-                    if shadowable_pos not=? 0 {p.stores.host[0].fatal(pos "a second `$shadowable`: one marks the const just after it")}
-                    if p.tokens[p.at].symbol not=? 'kw_const' {p.stores.host[0].fatal(pos "`$shadowable` marks a module-level const: `$shadowable const name = ...`")}
+                    if shadowable_pos not=? 0 {rs_fatal(pos "a second `$shadowable`: one marks the const just after it")}
+                    if p.tokens[p.at].symbol not=? 'kw_const' {rs_fatal(pos "`$shadowable` marks a module-level const: `$shadowable const name = ...`")}
                     shadowable_pos=pos
                     p.reader.module_nodes.clear()
                     p.reader.module_lists.clear()
@@ -84,12 +85,12 @@ df_file=(@p:ParserContext @nodes:array<Node> host:ParserFileHost saved_edits:boo
         }
         p.reader.module_nodes.clear()
         p.reader.module_lists.clear()
-        if p.at =? before {p.stores.host[0].dn_error(p.tokens[p.at].start "expected a declaration");}
+        if p.at =? before {rs_dn_error(p.tokens[p.at].start "expected a declaration");}
     }
-    if p.reader.dc_callable_tag >? 0 {p.stores.host[0].fatal(rd_mkpos(file p.tokens[p.reader.dc_callable_tag - 1].start) "this tag needs a following function declaration: `$extern` then `name = (...):>Result`")}
+    if p.reader.dc_callable_tag >? 0 {rs_fatal(rd_mkpos(file p.tokens[p.reader.dc_callable_tag - 1].start) "this tag needs a following function declaration: `$extern` then `name = (...):>Result`")}
     host.finish_checks(p.tokens[p.at].start)
-    if marked not=? 0 {p.stores.host[0].fatal(nodes[marked].pos "`$test` marks a module-level function: put it on the line just before one")}
-    if shadowable_pos not=? 0 {p.stores.host[0].fatal(shadowable_pos "`$shadowable` marks a module-level const: put it just before one")}
+    if marked not=? 0 {rs_fatal(nodes[marked].pos "`$test` marks a module-level function: put it on the line just before one")}
+    if shadowable_pos not=? 0 {rs_fatal(shadowable_pos "`$shadowable` marks a module-level const: put it just before one")}
     let keep_tokens=rd_file_has_lazy_body
     rd_file_has_lazy_body=saved_has_lazy_body
     if keep_tokens {

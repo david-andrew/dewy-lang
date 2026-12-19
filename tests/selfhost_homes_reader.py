@@ -6,7 +6,6 @@ LEAF_HOMES = {
     'lexer_scan': 'lex.jo',
     'frontend_symbols': 'dewy_fast.jo',
     'source_frontend': 'frontend.jo',
-    'reader_connect': 'dewy_reader_services.jo',
     'reader_initialize': 'dewy_context.jo',
 
     'parser_lifetime': 'parse.jo',
@@ -32,7 +31,6 @@ LEAF_HOMES = {
     'parser_units': 'parse.jo',
     'lexer_units': 'lex.jo',
     'lexer_errors': 'lex.jo',
-    'reader_service_ops': 'dewy_reader_services.jo',
     'dewy_node_ops': 'dewy_nodes.jo',
     'dewy_node_builds': 'dewy_nodes.jo',
     'dewy_node_rare': 'dewy_nodes.jo',
