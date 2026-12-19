@@ -19,7 +19,6 @@ toks: Token[]
 lx_tok_pool: Token[]
 p_toks: *Token
 p_ntoks = 0
-lifetime_bound = parser_lifetime_bind(&toks as *int)
 lex = (file: int, src: str, from: int = 0, to: int = -1) -> Token[]:
     stop = if to < 0: len(src) else: to
     out: Token[]

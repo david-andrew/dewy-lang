@@ -54,7 +54,7 @@ MISTAKES = [
 ]
 
 DRIVER = r'''use 'main.jo'
-use 'parse.jo'
+use 'parse.dewy'
 use 'parser_text.dewy'
 use 'parser_shared.dewy'
 use 'lex.jo'

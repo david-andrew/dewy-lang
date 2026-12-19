@@ -11,7 +11,7 @@ pytestmark = pytest.mark.nightly
 DRIVER = r'''use 'main.jo'
 use 'checker_tokens.dewy'
 use 'parser_positions.dewy'
-use 'parse.jo'
+use 'parse.dewy'
 use 'lex.jo'
 use 'ast.jo'
 use 'node_store.dewy'

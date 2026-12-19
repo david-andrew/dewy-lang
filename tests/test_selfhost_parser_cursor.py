@@ -12,7 +12,7 @@ pytestmark = pytest.mark.nightly
 
 DRIVER = r'''use 'main.jo'
 use 'parser_cursor.dewy'
-use 'parse.jo'
+use 'parse.dewy'
 use 'parser_ops.dewy'
 use 'lex.jo'
 use 'lexer_helpers.dewy'
