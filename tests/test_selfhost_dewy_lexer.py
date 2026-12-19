@@ -29,7 +29,7 @@ PROBE = '''    if a.len() > 3 and a[1] == "--lexer-probe":
             assert(begin <= t.start and t.start <= t.stop and t.stop <= stop)
             assert((t.kind == .eof) == (i >= tokens.len() - DN_EOF_SPARE - 1))
             if t.kind == .eof: assert(t.start == stop and t.stop == stop)
-            if a[3] == "snapshot": print("{int(t.kind)} {t.name} {t.start} {t.stop} {t.space} {t.newline} {int(t.symbol)}")
+            if a[3] == "snapshot": print("{int(t.kind)} {names[t.name]} {t.start} {t.stop} {t.space} {t.newline} {int(t.symbol)}")
         print("meta {dn_metatags} lazy {dc_parser.reader.dn_lazy_left}")
         if a[3] == "snapshot":
             loop c in dn_block_comments: print("comment {c}")

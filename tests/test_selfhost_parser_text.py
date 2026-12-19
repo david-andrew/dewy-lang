@@ -30,7 +30,7 @@ dump = (label: str, decls: int[]):
         text = ""
         if n.kind == .str_lit or n.kind == .pair:
             if node_sval(n.op_ext) > 0: text = show(name_of(int(node_sval(n.op_ext))))
-        print("node:{i}:{int(n.kind)}:{node_op(n.op_ext)}:{n.a}:{n.b}:{n.c}:{n.name}:{node_sval(n.op_ext)}:{n.ival}:{n.flags}:{n.aux}:{node_aux2(n.op_ext)}:{n.list}:{n.nlist}:{text}")
+        print("node:{i}:{int(n.kind)}:{node_op(n.op_ext)}:{n.a}:{n.b}:{n.c}:{names[n.name]}:{node_sval(n.op_ext)}:{n.ival}:{n.flags}:{n.aux}:{node_aux2(n.op_ext)}:{n.list}:{n.nlist}:{text}")
 main = ():
     init_keywords()
     loop text in [
