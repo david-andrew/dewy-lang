@@ -15,6 +15,9 @@ from tests.test_core_editor_features import Client, compiler_path
     ('const LIMIT = 10\nas = 3\nmain = () => printl(as)\n', '2:1', 'as'),
     ('const LIMIT = 10\nin = 3\nmain = () => printl(in)\n', '2:1', 'in'),
     ('main = () => {\n    let x = 1\n    as = 3\n    printl(as)\n}\n', '3:5', 'as'),
+    ('main = () => {\n    as:int = 3\n    printl(as)\n}\n', '2:5', 'as'),
+    ('const LIMIT = 10\nas:int = 3\nmain = () => printl(LIMIT)\n', '2:1', 'as'),
+    ('main = () => {\n    in:int = 3\n}\n', '2:5', 'in'),
 ])
 def test_word_operator_declaration_is_named_on_its_line(compiler, tmp_path, source, where, word):
     path = tmp_path / 'p.dewy'
