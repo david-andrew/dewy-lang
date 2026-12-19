@@ -15,6 +15,9 @@ from p"dewy_tokens.dewy" import DewyKind, DewyLexeme, DewyToken, dn_token_assign
 from p"dewy_walk.dewy" import dr_arms_kind, dr_block_tail_kind, dr_collect, dr_collect_block, dr_copy_last, dr_copy_value, dr_flow_arms, dr_kind_of, dr_last_kind, dr_push, dr_tail_kind
 from p"literals.dewy" import LiteralProblem, literal_limbs, literal_packed, literal_string_text, literal_unsigned
 from p"module_paths.dewy" import strip_ext
+from p"ast.jo" import (lists)
+from p"util.jo" import (names)
+from p"dewy_nodes.dewy" import (dw_builder_host)
 from p"node_store.dewy" import NK, Node, ast_zero_hi, ast_zero_sh, node_aux2, node_zero_truncate, node_d, node_fval, node_kids, node_kids2, node_mk, node_mk_slow, node_op, node_set_list, node_set_list_slow, node_set_list2, node_set_list2_slow, node_set_list_1, node_set_list_2, node_sval, node_with_aux2, node_with_d, node_with_fval, node_with_op, node_with_sval, ns_packed_parsed
 from p"targets.dewy" import target_arches, target_names, target_os_of, target_oses
 # A value combined with a record can extend a nominal error result.
@@ -292,7 +295,7 @@ rd_add_flag=(@reader_nodes:array<Node> n:int64 f:int64):>void=>$unsafe {
 
 rd_bc_block=(@reader_ctx:ParserContext @reader_nodes:array<Node> stmts:array<int64> pos:int64):>int64=>$unsafe {
     let b:int64=node_mk(@reader_nodes 'block' pos)
-    node_set_list(@reader_nodes @reader_ctx.stores.lists[0] b stmts);
+    node_set_list(@reader_nodes @lists b stmts);
     b
 }
 
@@ -300,7 +303,7 @@ rd_bc_call=(@reader_ctx:ParserContext @reader_nodes:array<Node> name:string args
     let c:int64=node_mk(@reader_nodes 'call' pos)
     let id:int64=rd_bc_ident(@reader_ctx @reader_nodes name pos)
     reader_nodes.ptr[c].a = int32<overflow='wrap'>(id)
-    node_set_list(@reader_nodes @reader_ctx.stores.lists[0] c args);
+    node_set_list(@reader_nodes @lists c args);
     c
 }
 
@@ -480,7 +483,7 @@ rd_dc_annotation=(@reader_ctx:ParserContext @reader_nodes:array<Node> boundary:i
                 }
             }
             let union:int64=node_mk(@reader_nodes 'tunion' pos)
-            node_set_list_2(@reader_nodes @reader_ctx.stores.lists[0] union n right);
+            node_set_list_2(@reader_nodes @lists union n right);
             n = union
             next = toks_p[reader_ctx.at].symbol
         }
@@ -527,7 +530,7 @@ rd_dc_type_meet=(@reader_ctx:ParserContext @reader_nodes:array<Node> first:int64
             return 0
         }
         let meet:int64=node_mk(@reader_nodes 'tunion' pos)
-        node_set_list_2(@reader_nodes @reader_ctx.stores.lists[0] meet n right);
+        node_set_list_2(@reader_nodes @lists meet n right);
         reader_nodes[meet].aux = 11
         n = meet
     }
@@ -557,7 +560,7 @@ rd_dc_arguments_err=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int64
     if (not rd_dc_comma_arguments(@reader_ctx @reader_nodes start close @args)) {
         return false
     }
-    node_set_list(@reader_nodes @reader_ctx.stores.lists[0] n args);
+    node_set_list(@reader_nodes @lists n args);
     true
 }
 rd_dc_arguments=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int64 close:DewyToken first:int64=0):>bool=>$unsafe {
@@ -656,14 +659,13 @@ rd_dc_arguments=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int64 clo
     reader_ctx.reader.dc_spread_depth = saved_spread
     if has_decls {rd_arg_buf.push(rd_dc_arg_flush_decls(@reader_ctx @reader_nodes dbase 0));}
     let count:int64=int64<overflow='wrap'>(rd_arg_buf.length) - base
-    let lp_arr=reader_ctx.stores.lists
-    let lstart:int64=lp_arr[0].length
+    let lstart:int64=lists.length
     if count >? 0 {
         let need:int64=int64<overflow='wrap'>(lstart) + count
-        if lp_arr[0].cap() <? need {lp_arr[0].reserve(need)}
-        __set_len(lp_arr[0] need)
+        if lists.cap() <? need {lists.reserve(need)}
+        __set_len(lists need)
         let src=rd_arg_buf.ptr + base
-        let dst=lp_arr[0].ptr + lstart
+        let dst=lists.ptr + lstart
         let i:int64<overflow='wrap'>=0
         loop i <? count {dst[i]=int32<overflow='wrap'>(src[i]); i += 1}
         __set_len(rd_arg_buf base)
@@ -677,7 +679,7 @@ rd_dc_arguments=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int64 clo
         let statement=node_mk(@reader_nodes 'exprstmt' reader_nodes.ptr[n].pos)
         reader_nodes.ptr[statement].a=int32<overflow='wrap'>(call)
         reader_nodes.ptr[n]=Node[kind='block' pos=reader_nodes.ptr[n].pos]
-        node_set_list_1(@reader_nodes @reader_ctx.stores.lists[0] n statement);
+        node_set_list_1(@reader_nodes @lists n statement);
     }
     true
 }
@@ -695,7 +697,7 @@ rd_dc_argument_body=(@reader_ctx:ParserContext @reader_nodes:array<Node> declara
     reader_nodes[body].aux=5
     reader_nodes[body].op_ext=node_with_aux2(reader_nodes[body].op_ext (if value =? 0 {1796} else {1795})) # zero or one argument
     rd_add_flag(@reader_nodes body NF_UNSCOPED);
-    node_set_list(@reader_nodes @reader_ctx.stores.lists[0] body statements);
+    node_set_list(@reader_nodes @lists body statements);
     body
 }
 
@@ -710,7 +712,7 @@ rd_dc_arm=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$unsafe 
         return rd_dc_arm_arrow(@reader_ctx first)
     }
     let arm:int64=node_mk(@reader_nodes 'arm' rd_mkpos(reader_ctx.file first.start))
-    node_set_list_1(@reader_nodes @reader_ctx.stores.lists[0] arm pattern);
+    node_set_list_1(@reader_nodes @lists arm pattern);
     let body:int64=rd_dc_operand_body(@reader_ctx @reader_nodes)
     if (body =? 0) {
         return 0
@@ -828,7 +830,7 @@ rd_dc_arm_end=(@reader_ctx:ParserContext at:int64):>int64=>$unsafe {
 }
 
 rd_dc_arms_kind=(@reader_ctx:ParserContext @reader_nodes:array<Node> arms:array<int64>):>int64=>$unsafe {
-    dr_arms_kind(@reader_ctx.collection @reader_nodes @reader_ctx.stores.lists[0] arms)
+    dr_arms_kind(@reader_ctx.collection @reader_nodes @lists arms)
 }
 
 rd_dc_array_constraint=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$unsafe {
@@ -919,7 +921,7 @@ rd_dc_array_literal=(@reader_ctx:ParserContext @reader_nodes:array<Node> pos:int
         if (typed_tok.kind =? 'identifier' and (typed_tok.symbol =? 'none' or typed_tok.symbol =? 'kw_test') and reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 1)].symbol =? 'colon' and not rd_dn_reserved(@reader_ctx int64<overflow='wrap'>(typed_tok.name)) and reader_nodes[n].kind not=? 'map_lit' and not rd_dc_bare_typed_opens(@reader_ctx reader_ctx.at)) {
             let save_at:int64=reader_ctx.at
             let save_nodes:int64=reader_nodes.length
-            let save_lists:int64=reader_ctx.stores.lists[0].length
+            let save_lists:int64=lists.length
             let save_edits:int64=reader_ctx.reader.dn_edit_at.length
             reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 2)
             let outer_binder:int64=reader_ctx.reader.dc_pattern_binder
@@ -942,7 +944,7 @@ rd_dc_array_literal=(@reader_ctx:ParserContext @reader_nodes:array<Node> pos:int
             }
             reader_ctx.at = save_at
             node_zero_truncate(@reader_nodes save_nodes);
-            reader_ctx.stores.lists[0].truncate(save_lists);
+            lists.truncate(save_lists);
             rd_dn_edits_undo(@reader_ctx save_edits);
         }
         # (`[$field("answer")=42]`: a field named by a compile-time string, dw_field_name)
@@ -1073,7 +1075,7 @@ rd_dc_array_literal=(@reader_ctx:ParserContext @reader_nodes:array<Node> pos:int
     if rows {
         return rd_dc_rows(@reader_ctx @reader_nodes n items breaks pos)
     }
-    node_set_list(@reader_nodes @reader_ctx.stores.lists[0] n items);
+    node_set_list(@reader_nodes @lists n items);
     return n
 }
 
@@ -1160,7 +1162,7 @@ rd_dc_assertion=(@reader_ctx:ParserContext @reader_nodes:array<Node> token:DewyL
     reader_nodes[callee].name = int32<overflow='wrap'>(rs_intern((if runtime "$runtime_assert" else "$assert")))
     let call:int64=node_mk(@reader_nodes 'call' pos)
     reader_nodes[call].a = int32<overflow='wrap'>(callee)
-    node_set_list(@reader_nodes @reader_ctx.stores.lists[0] call args);
+    node_set_list(@reader_nodes @lists call args);
     rd_dc_directive_statement(@reader_nodes call pos ended)
 }
 
@@ -1665,7 +1667,7 @@ rd_dc_axes=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int64 first:in
             }
         }
     }
-    node_set_list(@reader_nodes @reader_ctx.stores.lists[0] n args);
+    node_set_list(@reader_nodes @lists n args);
     rd_dc_axes_end(@reader_ctx mark true)
 }
 
@@ -1744,8 +1746,8 @@ rd_dc_based_string=(@reader_ctx:ParserContext @reader_nodes:array<Node> token:De
     reader_nodes.ptr[callee].name = int32<overflow='wrap'>(rs_intern("__dewy_bytes"))
     let call:int64=node_mk(@reader_nodes 'call' pos)
     reader_nodes.ptr[call].a = int32<overflow='wrap'>(callee)
-    let list_start:int64=reader_ctx.stores.lists[0].length
-    reader_ctx.stores.lists[0].push(int32<overflow='wrap'>(text))
+    let list_start:int64=lists.length
+    lists.push(int32<overflow='wrap'>(text))
     reader_nodes.ptr[call].list = int32<overflow='wrap'>(list_start)
     reader_nodes.ptr[call].nlist = int32(1)
     call
@@ -1778,9 +1780,9 @@ rd_dc_binary=(@reader_ctx:ParserContext @reader_nodes:array<Node> op:DewyToken l
         reader_nodes.ptr[callee].name = int32<overflow='wrap'>(rd_dc_builtin(@reader_ctx k))
         let n:int64=node_mk(@reader_nodes 'call' pos)
         reader_nodes.ptr[n].a = int32<overflow='wrap'>(callee)
-        let list_start:int64=reader_ctx.stores.lists[0].length
-        reader_ctx.stores.lists[0].push(int32<overflow='wrap'>(left))
-        reader_ctx.stores.lists[0].push(int32<overflow='wrap'>(right))
+        let list_start:int64=lists.length
+        lists.push(int32<overflow='wrap'>(left))
+        lists.push(int32<overflow='wrap'>(right))
         reader_nodes.ptr[n].list = int32<overflow='wrap'>(list_start)
         reader_nodes.ptr[n].nlist = int32(2)
         return n
@@ -1965,7 +1967,7 @@ rd_dc_binding_items=(@reader_ctx:ParserContext @reader_nodes:array<Node> @seen:a
             if (inner.length =? 0) {
                 return []
             }
-            node_set_list(@reader_nodes @reader_ctx.stores.lists[0] pattern inner);
+            node_set_list(@reader_nodes @lists pattern inner);
             out.push(pattern);
             plain = true
             last_pos = pos
@@ -2098,7 +2100,7 @@ rd_dc_block_setting=(@reader_ctx:ParserContext):>int64=>$unsafe {
 }
 
 rd_dc_block_tail_kind=(@reader_ctx:ParserContext @reader_nodes:array<Node> block:int64):>int64=>$unsafe {
-    dr_block_tail_kind(@reader_nodes @reader_ctx.stores.lists[0] block)
+    dr_block_tail_kind(@reader_nodes @lists block)
 }
 
 # A flow body is a statement block even when its braces are omitted. These
@@ -2141,7 +2143,7 @@ rd_dc_body=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$unsafe
 rd_dc_label=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int64 name:string):>bool=>$unsafe {
     let named=n
     if reader_nodes[n].kind =? 'block' and rd_has_flag(@reader_nodes n NF_DISCARD) and int64(reader_nodes[n].nlist) >? 0 {
-        named=int64(reader_ctx.stores.lists[0][int64(reader_nodes[n].list)])
+        named=int64(lists[int64(reader_nodes[n].list)])
     }
     let k:NK=reader_nodes[named].kind
     if k not=? 'loopx' and k not=? 'for_' and k not=? 'while_' {return false}
@@ -2309,7 +2311,7 @@ rd_dc_body_within=(@reader_ctx:ParserContext @reader_nodes:array<Node> open:Dewy
             reader_ctx.status.hint_pos = 0
         }
         let node_start:int64=reader_nodes.length
-        let list_start:int64=reader_ctx.stores.lists[0].length
+        let list_start:int64=lists.length
         let depth:int64=reader_ctx.depth
         let edits:int64=reader_ctx.reader.dn_edit_at.length
         # Settings prefix the following construct; `$outer loop ...`: a loop's label (dw_block)
@@ -2344,7 +2346,7 @@ rd_dc_body_within=(@reader_ctx:ParserContext @reader_nodes:array<Node> open:Dewy
         # `if $target.os =? "windows" { ... } else { ... }`: the compiled arm's statements, here
         # (dw_target_splice)
         if (((statement not=? 0) and (reader_ctx.reader.dc_live_at =? start)) and (start_sym =? 'kw_if')) {
-            loop spliced in node_kids(@reader_nodes @reader_ctx.stores.lists[0] statement) {
+            loop spliced in node_kids(@reader_nodes @lists statement) {
                 rd_stmt_buf.push(spliced);
             }
             if (not braced) {
@@ -2361,7 +2363,7 @@ rd_dc_body_within=(@reader_ctx:ParserContext @reader_nodes:array<Node> open:Dewy
             else {
                 reader_ctx.at = start
                 if reader_nodes.length not=? node_start {node_zero_truncate(@reader_nodes node_start);}
-                if reader_ctx.stores.lists[0].length not=? list_start {reader_ctx.stores.lists[0].truncate(list_start);}
+                if lists.length not=? list_start {lists.truncate(list_start);}
                 if reader_ctx.reader.dn_edit_at.length not=? edits {rd_dn_edits_undo(@reader_ctx edits);}
                 # A failed expression may leave the recursion counter elevated.
                 reader_ctx.depth = depth
@@ -2425,13 +2427,13 @@ rd_dc_body_within=(@reader_ctx:ParserContext @reader_nodes:array<Node> open:Dewy
         }
     }
     let scount=int64<overflow='wrap'>(rd_stmt_buf.length) - int64<overflow='wrap'>(base)
-    let slstart=int64<overflow='wrap'>(reader_ctx.stores.lists[0].length)
+    let slstart=int64<overflow='wrap'>(lists.length)
     if scount >? 0 {
         let sneed=slstart + scount
-        if reader_ctx.stores.lists[0].cap() <? sneed {reader_ctx.stores.lists[0].reserve(sneed)}
-        __set_len(reader_ctx.stores.lists[0] sneed)
+        if lists.cap() <? sneed {lists.reserve(sneed)}
+        __set_len(lists sneed)
         let ssrc=rd_stmt_buf.ptr + base
-        let sdst=reader_ctx.stores.lists[0].ptr + slstart
+        let sdst=lists.ptr + slstart
         loop i in [int64<overflow='wrap'>(0)..scount) {sdst[i]=int32<overflow='wrap'>(ssrc[i])}
         __set_len(rd_stmt_buf base)
     }
@@ -2511,7 +2513,7 @@ rd_dc_body_tag=(@reader_ctx:ParserContext name:string tag:DewyLexeme):>int64=>$u
 
 # The names a pattern binds (dw_bound_names).
 rd_dc_bound=(@reader_ctx:ParserContext @reader_nodes:array<Node> bindings:array<int64> @out:array<int64>):>void=>$unsafe {
-    dm_bound(@reader_nodes @reader_ctx.stores.lists[0] bindings @out);
+    dm_bound(@reader_nodes @lists bindings @out);
 }
 
 # `$breakpoint` alone (dn_directive's form 3, dw_directive): the call showing the live bindings.
@@ -2533,7 +2535,7 @@ rd_dc_broadcast=(@reader_ctx:ParserContext @reader_nodes:array<Node> op:DewyToke
         reader_nodes[callee].name = int32<overflow='wrap'>(rd_dc_builtin(@reader_ctx k))
         let n:int64=node_mk(@reader_nodes 'call' pos)
         reader_nodes[n].a = int32<overflow='wrap'>(callee)
-        node_set_list_2(@reader_nodes @reader_ctx.stores.lists[0] n a b);
+        node_set_list_2(@reader_nodes @lists n a b);
         rd_add_flag(@reader_nodes n NF_BROADCAST);
         return n
     }
@@ -2846,7 +2848,7 @@ rd_dc_byte_literal=(@reader_ctx:ParserContext @reader_nodes:array<Node> token:De
         elements.push(rd_bc_int(@reader_nodes int64<overflow='wrap'>(c) pos));
     }
     let values:int64=node_mk(@reader_nodes 'array' pos)
-    node_set_list(@reader_nodes @reader_ctx.stores.lists[0] values elements);
+    node_set_list(@reader_nodes @lists values elements);
     let t:int64=node_mk(@reader_nodes 'tarray' pos)
     reader_nodes[t].a = int32<overflow='wrap'>(u8)
     reader_nodes[n].a = int32<overflow='wrap'>(values)
@@ -2917,7 +2919,7 @@ rd_dc_cast_type=(@reader_ctx:ParserContext @reader_nodes:array<Node> cast:bool p
     let missing:int64=node_mk(@reader_nodes 'tname' type_pos)
     reader_nodes[missing].name = int32<overflow='wrap'>(rd_dc_none_type(@reader_ctx))
     let optional:int64=node_mk(@reader_nodes 'tunion' type_pos)
-    node_set_list_2(@reader_nodes @reader_ctx.stores.lists[0] optional t missing);
+    node_set_list_2(@reader_nodes @lists optional t missing);
     optional
 }
 
@@ -3068,8 +3070,8 @@ rd_dc_condition_params=(@reader_ctx:ParserContext @reader_nodes:array<Node> meth
     let conditions=reader_ctx.reader.dc_member_conditions.get(method)
     if conditions is? none {return}
     reader_ctx.reader.dc_member_conditions.remove(method);
-    let params:array<int64>=node_kids(@reader_nodes @reader_ctx.stores.lists[0] method)
-    node_set_list(@reader_nodes @reader_ctx.stores.lists[0] method [params... conditions...]);
+    let params:array<int64>=node_kids(@reader_nodes @lists method)
+    node_set_list(@reader_nodes @lists method [params... conditions...]);
 }
 
 rd_dc_param_condition_next=(@reader_ctx:ParserContext at:int64):>bool=>$unsafe {
@@ -3211,8 +3213,8 @@ rd_dc_coalesce_arithmetic=(@reader_ctx:ParserContext @reader_nodes:array<Node> l
             }
             if (o not=? "") {
                 sym = o
-                rest = node_kids(@reader_nodes @reader_ctx.stores.lists[0] first)[1]
-                first = node_kids(@reader_nodes @reader_ctx.stores.lists[0] first)[0]
+                rest = node_kids(@reader_nodes @lists first)[1]
+                first = node_kids(@reader_nodes @lists first)[0]
                 continue
             }
         }
@@ -3248,11 +3250,11 @@ rd_dc_coalesce_arithmetic=(@reader_ctx:ParserContext @reader_nodes:array<Node> l
 # flow collects in each body, a `{ ... }` value in its last statement; other statements collect
 # nothing. 0: a form collected another way.
 rd_dc_collect=(@reader_ctx:ParserContext @reader_nodes:array<Node> statement:int64 accumulator:int64 map:bool=false):>int64=>$unsafe {
-    dr_collect(@reader_ctx.collection @reader_nodes @reader_ctx.stores.lists[0] @reader_ctx.stores.builder[0] statement accumulator map)
+    dr_collect(@reader_ctx.collection @reader_nodes @lists @dw_builder_host statement accumulator map)
 }
 
 rd_dc_collect_block=(@reader_ctx:ParserContext @reader_nodes:array<Node> block:int64 accumulator:int64 map:bool):>bool=>$unsafe {
-    dr_collect_block(@reader_ctx.collection @reader_nodes @reader_ctx.stores.lists[0] @reader_ctx.stores.builder[0] block accumulator map)
+    dr_collect_block(@reader_ctx.collection @reader_nodes @lists @dw_builder_host block accumulator map)
 }
 
 # `[0 {1 2} if c 3]`: a literal collecting every value its elements express, in order
@@ -3283,7 +3285,7 @@ rd_dc_collector=(@reader_ctx:ParserContext @reader_nodes:array<Node> items:array
             reader_nodes[callee].name = int32<overflow='wrap'>(rs_intern("extend"))
             let call:int64=node_mk(@reader_nodes 'call' at)
             reader_nodes[call].a = int32<overflow='wrap'>(callee)
-            node_set_list_1(@reader_nodes @reader_ctx.stores.lists[0] call item);
+            node_set_list_1(@reader_nodes @lists call item);
             let statement:int64=node_mk(@reader_nodes 'exprstmt' at)
             reader_nodes[statement].a = int32<overflow='wrap'>(call)
             statements.push(statement);
@@ -3324,13 +3326,13 @@ rd_dc_collector=(@reader_ctx:ParserContext @reader_nodes:array<Node> items:array
         statements.push(statement);
     }
     let body:int64=node_mk(@reader_nodes 'block' pos)
-    node_set_list(@reader_nodes @reader_ctx.stores.lists[0] body statements);
+    node_set_list(@reader_nodes @lists body statements);
     let result:int64=node_mk(@reader_nodes 'exprstmt' pos)
     let value:int64=node_mk(@reader_nodes 'ident' pos)
     reader_nodes[value].name = int32<overflow='wrap'>(accumulator)
     reader_nodes[result].a = int32<overflow='wrap'>(value)
     let block:int64=node_mk(@reader_nodes 'block' pos)
-    node_set_list(@reader_nodes @reader_ctx.stores.lists[0] block [decl body result]);
+    node_set_list(@reader_nodes @lists block [decl body result]);
     rd_add_flag(@reader_nodes block NF_COMPREHENSION);
     block
 }
@@ -3581,7 +3583,7 @@ rd_dc_comprehension=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64
     reader_nodes[value].name = int32<overflow='wrap'>(accumulator)
     reader_nodes[result].a = int32<overflow='wrap'>(value)
     let block:int64=node_mk(@reader_nodes 'block' pos)
-    node_set_list(@reader_nodes @reader_ctx.stores.lists[0] block [decl flow result]);
+    node_set_list(@reader_nodes @lists block [decl flow result]);
     rd_add_flag(@reader_nodes block NF_COMPREHENSION);
     if (not map) {
         return block
@@ -3590,7 +3592,7 @@ rd_dc_comprehension=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64
     reader_nodes[callee].name = int32<overflow='wrap'>(rs_intern("__map_of"))
     let call:int64=node_mk(@reader_nodes 'call' pos)
     reader_nodes[call].a = int32<overflow='wrap'>(callee)
-    node_set_list_1(@reader_nodes @reader_ctx.stores.lists[0] call block);
+    node_set_list_1(@reader_nodes @lists call block);
     call
 }
 
@@ -3691,12 +3693,12 @@ rd_dc_const_missing=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int64
 }
 
 rd_dc_copy_last=(@reader_ctx:ParserContext @reader_nodes:array<Node> block:int64):>bool=>$unsafe {
-    dr_copy_last(@reader_nodes @reader_ctx.stores.lists[0] @reader_ctx.stores.texts[0] block)
+    dr_copy_last(@reader_nodes @lists @names block)
 }
 
 # The value is written `....copy()` (dw_copy_result).
 rd_dc_copy_value=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int64):>bool=>$unsafe {
-    dr_copy_value(@reader_nodes @reader_ctx.stores.lists[0] @reader_ctx.stores.texts[0] n)
+    dr_copy_value(@reader_nodes @lists @names n)
 }
 
 rd_dc_declaration=(@reader_ctx:ParserContext @reader_nodes:array<Node> constant:bool bare:bool=false):>int64=>$unsafe {
@@ -3719,7 +3721,7 @@ rd_dc_declaration=(@reader_ctx:ParserContext @reader_nodes:array<Node> constant:
         if ((close =? 'rparen') and (binders.length <? 2)) {
             return rd_dc_grouped_binder(@reader_ctx (int64<overflow='wrap'>(reader_ctx.at) - 1))
         }
-        node_set_list(@reader_nodes @reader_ctx.stores.lists[0] n binders);
+        node_set_list(@reader_nodes @lists n binders);
         if reader_ctx.tokens.ptr[reader_ctx.at].symbol =? 'colon' {
             reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
             let annotation:int64=rd_dc_annotation(@reader_ctx @reader_nodes)
@@ -3875,7 +3877,7 @@ rd_dc_declares_nothing=(@reader_ctx:ParserContext @reader_nodes:array<Node> head
     let stop:int64=reader_ctx.at
     rd_dn_edits_undo(@reader_ctx edits);
     node_zero_truncate(@reader_nodes node_start);
-    reader_ctx.stores.lists[0].truncate(list_start);
+    lists.truncate(list_start);
     reader_ctx.at = stop
     rd_module_empty(@reader_ctx reader_ctx.tokens[head].start)
 }
@@ -3915,7 +3917,7 @@ rd_dc_directive_line=(@reader_ctx:ParserContext @reader_nodes:array<Node> token:
     }
     let start:int64=reader_ctx.at
     let node_start:int64=reader_nodes.length
-    let list_start:int64=reader_ctx.stores.lists[0].length
+    let list_start:int64=lists.length
     let pos:int64=rd_mkpos(reader_ctx.file token.start)
     let after:DewyLexeme=reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 1)]
     let n:int64=0
@@ -3934,7 +3936,7 @@ rd_dc_directive_line=(@reader_ctx:ParserContext @reader_nodes:array<Node> token:
     if ((n =? 0) or ((next.kind not=? 'eof') and (not ((next.newline and (dn_power(next.symbol) =? 0)) and (next.symbol not=? 'kw_not'))))) {
         reader_ctx.at = start
         node_zero_truncate(@reader_nodes node_start);
-        reader_ctx.stores.lists[0].truncate(list_start);
+        lists.truncate(list_start);
         return 0
     }
     rd_module_tag(@reader_ctx token (if name =? "test" 5 else if name =? "export" 2 else 3) n 0)
@@ -4449,7 +4451,7 @@ rd_dc_expect_notes=(@reader_ctx:ParserContext @reader_nodes:array<Node> conditio
     if (pieces.length =? 0) {
         return rd_dw_text(@reader_ctx @reader_nodes "" pos)
     }
-    node_set_list(@reader_nodes @reader_ctx.stores.lists[0] n pieces);
+    node_set_list(@reader_nodes @lists n pieces);
     n
 }
 
@@ -5000,7 +5002,7 @@ rd_dc_expr_field=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:in
                                 dst[2].pos=pos0
                                 dst[2].flags=int32<overflow='wrap'>(NF_JUXT)
                                 dst[2].a=int32<overflow='wrap'>(idx + 1)
-                                dst[2].list=int32<overflow='wrap'>(reader_ctx.stores.lists[0].length)
+                                dst[2].list=int32<overflow='wrap'>(lists.length)
                                 let joined:bool=(after_p[0].symbol =? 'lbrack') or (after_p[0].symbol =? 'lparen') or (after_p[0].kind =? 'quoted') or (after_p[0].kind =? 'rawquoted') or ((after_p[0].symbol =? 'lbrace') and (not after_p[0].space))
                                 if not joined {rd_set_aux2(@reader_nodes idx + 2 int32<overflow='wrap'>(AUX2_EMPTY_PARENS))}
                                 return idx + 2
@@ -5021,7 +5023,7 @@ rd_dc_expr_field=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:in
                             }
                             if ok4 {
                                 let sp=reader_nodes.ptr
-                                let lh=(reader_ctx.stores.lists as ptr<ptr<int64>>)[0]
+                                let lh=(lists.ptr as ptr<int64>) - 3
                                 if lh not=? (uint64(0) as ptr<int64>) {
                                     let sh=(sp as ptr<int64>) - 3
                                     let idx=int64<overflow='wrap'>(sh[1])
@@ -5354,7 +5356,7 @@ rd_dc_expr_call=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int
                         dst[1].pos=pos0
                         dst[1].flags=int32<overflow='wrap'>(NF_JUXT)
                         dst[1].a=int32<overflow='wrap'>(idx)
-                        dst[1].list=int32<overflow='wrap'>(reader_ctx.stores.lists[0].length)
+                        dst[1].list=int32<overflow='wrap'>(lists.length)
                         let after_p=p + 3
                         let joined:bool=(after_p[0].symbol =? 'lbrack') or (after_p[0].symbol =? 'lparen') or (after_p[0].kind =? 'quoted') or (after_p[0].kind =? 'rawquoted') or ((after_p[0].symbol =? 'lbrace') and (not after_p[0].space))
                         if not joined {rd_set_aux2(@reader_nodes idx + 1 int32<overflow='wrap'>(AUX2_EMPTY_PARENS))}
@@ -5376,7 +5378,7 @@ rd_dc_expr_call=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int
                         if s3 =? 'rparen' {
                             let ord4:uint8=((p + 4) as ptr<uint8>)[26 + (size_of<DewyToken> >> 1)]
                             if RD_EXPR_MODE[ord4] =? uint8(1) or (p[4].space and int64(RD_CONT[ord4]) <=? minimum) or p[4].kind =? 'eof' {
-                                let lh=(reader_ctx.stores.lists as ptr<ptr<int64>>)[0]
+                                let lh=(lists.ptr as ptr<int64>) - 3
                                 if lh not=? (uint64(0) as ptr<int64>) {
                                     let idx=int64<overflow='wrap'>(sh[1])
                                     let lidx=int64<overflow='wrap'>(lh[1])
@@ -5425,7 +5427,7 @@ rd_dc_expr_call=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int
                             if ok3 and p[4].symbol =? 'rparen' {
                                 let ord5:uint8=((p + 5) as ptr<uint8>)[26 + (size_of<DewyToken> >> 1)]
                                 if RD_EXPR_MODE[ord5] =? uint8(1) or (p[5].space and int64(RD_CONT[ord5]) <=? minimum) or p[5].kind =? 'eof' {
-                                    let lh=(reader_ctx.stores.lists as ptr<ptr<int64>>)[0]
+                                    let lh=(lists.ptr as ptr<int64>) - 3
                                     if lh not=? (uint64(0) as ptr<int64>) {
                                         let idx=int64<overflow='wrap'>(sh[1])
                                         let lidx=int64<overflow='wrap'>(lh[1])
@@ -5505,7 +5507,7 @@ rd_dc_expr_index=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:in
                     }
                     if ok2 {
                         let sp=reader_nodes.ptr
-                        let lh=(reader_ctx.stores.lists as ptr<ptr<int64>>)[0]
+                        let lh=(lists.ptr as ptr<int64>) - 3
                         if lh not=? (uint64(0) as ptr<int64>) {
                             let sh=(sp as ptr<int64>) - 3
                             let idx=int64<overflow='wrap'>(sh[1])
@@ -5618,7 +5620,7 @@ rd_dc_expr_juxt_slow=(@reader_ctx:ParserContext @reader_nodes:array<Node> left0:
             if arg =? 0 {return 0}
             let n=node_mk(@reader_nodes 'call' pos)
             reader_nodes.ptr[n].a=int32(left0)
-            node_set_list_1(@reader_nodes @reader_ctx.stores.lists[0] n arg);
+            node_set_list_1(@reader_nodes @lists n arg);
             last_call=n
             return n
         }
@@ -5688,9 +5690,8 @@ rd_dc_expr_lbrack=(@reader_ctx:ParserContext @reader_nodes:array<Node> left:int6
                 nd[0].a = int32<overflow='wrap'>(left)
                 nd[0].b = int32<overflow='wrap'>(idx_n)
                 if left =? last_call {nd[0].flags |= int32<overflow='wrap'>(NF_JUXT)}
-                let lp_arr=reader_ctx.stores.lists
-                let lstart:int64=lp_arr[0].length
-                lp_arr[0].push(int32<overflow='wrap'>(idx_n))
+                let lstart:int64=lists.length
+                lists.push(int32<overflow='wrap'>(idx_n))
                 nd[0].list = int32<overflow='wrap'>(lstart)
                 nd[0].nlist = int32(1)
                 reader_ctx.at = at + 3
@@ -5749,9 +5750,8 @@ rd_dc_expr_lbrack=(@reader_ctx:ParserContext @reader_nodes:array<Node> left:int6
                 nd[0].a = int32<overflow='wrap'>(left)
                 nd[0].b = int32<overflow='wrap'>(idx_n)
                 if left =? last_call {nd[0].flags |= int32<overflow='wrap'>(NF_JUXT)}
-                let lp_arr=reader_ctx.stores.lists
-                let lstart:int64=lp_arr[0].length
-                lp_arr[0].push(int32<overflow='wrap'>(idx_n))
+                let lstart:int64=lists.length
+                lists.push(int32<overflow='wrap'>(idx_n))
                 nd[0].list = int32<overflow='wrap'>(lstart)
                 nd[0].nlist = int32(1)
                 reader_ctx.at = at + 3
@@ -5825,7 +5825,7 @@ rd_dc_expr_langle=(@reader_ctx:ParserContext @reader_nodes:array<Node> left:int6
             return 0
         }
     }
-    node_set_list(@reader_nodes @reader_ctx.stores.lists[0] n args);
+    node_set_list(@reader_nodes @lists n args);
     n
 }
 
@@ -5854,8 +5854,8 @@ rd_dc_expr_quoted=(@reader_ctx:ParserContext @reader_nodes:array<Node> left:int6
     if (reader_nodes.ptr[left].kind =? 'field') {
         rd_add_flag(@reader_nodes int64<overflow='wrap'>(reader_nodes.ptr[left].a) NF_MUT);
     }
-    let lstart:int64=reader_ctx.stores.lists[0].length
-    reader_ctx.stores.lists[0].push(int32<overflow='wrap'>(arg))
+    let lstart:int64=lists.length
+    lists.push(int32<overflow='wrap'>(arg))
     reader_nodes.ptr[n].list = int32<overflow='wrap'>(lstart)
     reader_nodes.ptr[n].nlist = int32(1)
     n
@@ -6258,7 +6258,7 @@ rd_dc_expr_slow=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int
                 }
                 if (ap[0].symbol =? 'rparen') {
                     reader_ctx.at = at_a + 1
-                    reader_nodes.ptr[n].list = int32<overflow='wrap'>(reader_ctx.stores.lists[0].length)
+                    reader_nodes.ptr[n].list = int32<overflow='wrap'>(lists.length)
                     let after_p=ap + 1
                     let joined:bool=(after_p[0].symbol =? 'lbrack') or (after_p[0].symbol =? 'lparen') or (after_p[0].kind =? 'quoted') or (after_p[0].kind =? 'rawquoted') or ((after_p[0].symbol =? 'lbrace') and (not after_p[0].space))
                     if not joined {rd_set_aux2(@reader_nodes n int32<overflow='wrap'>(AUX2_EMPTY_PARENS))}
@@ -6286,7 +6286,7 @@ rd_dc_expr_slow=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int
                     if ok0 {
                         if ap[1].symbol =? 'rparen' {
                             let sp=reader_nodes.ptr
-                            let lh=(reader_ctx.stores.lists as ptr<ptr<int64>>)[0]
+                            let lh=(lists.ptr as ptr<int64>) - 3
                             if lh not=? (uint64(0) as ptr<int64>) {
                                 let sh=(sp as ptr<int64>) - 3
                                 let idx=int64<overflow='wrap'>(sh[1])
@@ -6334,7 +6334,7 @@ rd_dc_expr_slow=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int
                             }
                             if ok1 and ap[2].symbol =? 'rparen' {
                                 let sp=reader_nodes.ptr
-                                let lh=(reader_ctx.stores.lists as ptr<ptr<int64>>)[0]
+                                let lh=(lists.ptr as ptr<int64>) - 3
                                 if lh not=? (uint64(0) as ptr<int64>) {
                                     let sh=(sp as ptr<int64>) - 3
                                     let idx=int64<overflow='wrap'>(sh[1])
@@ -6804,7 +6804,7 @@ rd_dc_extern=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int64 ps:arr
     }
     rs_dw_ffi_c_types(int64<overflow='wrap'>(reader_nodes[n].a));
     rd_add_flag(@reader_nodes n NF_EXTERN);
-    node_set_list(@reader_nodes @reader_ctx.stores.lists[0] n ps);
+    node_set_list(@reader_nodes @lists n ps);
     let attrs:array<int64>=[]
     if ((not rs_g_target_wasm()) or listed_lib) {
         attrs.push(rs_dw_ffi_attr("lib" rd_bc_str(@reader_ctx @reader_nodes rs_dw_ffi_library(library) pos) pos));
@@ -6876,7 +6876,7 @@ rd_dc_fact_result=(@reader_ctx:ParserContext @reader_nodes:array<Node> owner:int
             return 0
         }
         let union:int64=node_mk(@reader_nodes 'tunion' pos)
-        node_set_list_2(@reader_nodes @reader_ctx.stores.lists[0] union n right);
+        node_set_list_2(@reader_nodes @lists union n right);
         n = union
     }
     n
@@ -7097,7 +7097,7 @@ rd_dc_flow=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$unsafe
                 alternative = node_mk(@reader_nodes 'block' pos)
                 rd_add_flag(@reader_nodes alternative NF_UNSCOPED);
                 reader_nodes.ptr[alternative].op_ext=node_with_aux2(reader_nodes.ptr[alternative].op_ext 1794)
-                node_set_list_1(@reader_nodes @reader_ctx.stores.lists[0] alternative rd_dc_flow_stmt(@reader_nodes rest));
+                node_set_list_1(@reader_nodes @lists alternative rd_dc_flow_stmt(@reader_nodes rest));
             }
         }
         else {
@@ -7187,7 +7187,7 @@ rd_dc_flow=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$unsafe
 # A flow's arm bodies: an `else if` or `else match` goes on the same flow (dc_flow's block at the
 # chain's own position).
 rd_dc_flow_arms=(@reader_ctx:ParserContext @reader_nodes:array<Node> flow:int64 @arms:array<int64>):>void=>$unsafe {
-    dr_flow_arms(@reader_nodes @reader_ctx.stores.lists[0] flow @arms);
+    dr_flow_arms(@reader_nodes @lists flow @arms);
 }
 
 # Nothing continues the expression a braced body or an arm ends (it would apply to that body or
@@ -7601,13 +7601,13 @@ rd_dc_fn_pattern_param=(@reader_ctx:ParserContext @reader_nodes:array<Node> p:in
         return false
     }
     reader_nodes.ptr[p].name = int32<overflow='wrap'>(rs_intern("$parameter{p}"))
-    node_set_list(@reader_nodes @reader_ctx.stores.lists[0] p binders);
+    node_set_list(@reader_nodes @lists p binders);
     true
 }
 
 rd_dc_fn_pattern_bind=(@reader_ctx:ParserContext @reader_nodes:array<Node> @bound:DcBoundBuf p:int64 lambda:bool):>int64=>$unsafe {
     if p <? -999999 {return rd_dc_fn_pattern_bind(@reader_ctx @reader_nodes @bound 0 lambda)}
-    loop leaf in rs_binding_leaves(node_kids(@reader_nodes @reader_ctx.stores.lists[0] p)) {
+    loop leaf in rs_binding_leaves(node_kids(@reader_nodes @lists p)) {
         if (not rd_dc_bind_once(@reader_ctx @bound int64<overflow='wrap'>(reader_nodes.ptr[leaf].name))) {
             return rd_dc_duplicate_parameter(@reader_ctx @reader_nodes leaf lambda)
         }
@@ -7632,13 +7632,13 @@ rd_dc_fn_check_metatag=(@reader_ctx:ParserContext name:string):>void=>$unsafe {
 rd_dc_shape_names=(@reader_ctx:ParserContext @reader_nodes:array<Node> tn:int64 name:int32):>bool=>$unsafe {
     if tn =? 0 {return false}
     if reader_nodes.ptr[tn].kind =? 'tunion' {
-        loop m in node_kids(@reader_nodes @reader_ctx.stores.lists[0] tn) {
+        loop m in node_kids(@reader_nodes @lists tn) {
             if rd_dc_shape_names(@reader_ctx @reader_nodes m name) {return true}
         }
         return false
     }
     if reader_nodes.ptr[tn].kind not=? 'tarray' or reader_nodes.ptr[tn].ival not=? 1 {return false}
-    loop dim in node_kids(@reader_nodes @reader_ctx.stores.lists[0] tn) {
+    loop dim in node_kids(@reader_nodes @lists tn) {
         if reader_nodes.ptr[dim].kind =? 'ident' and reader_nodes.ptr[dim].name =? name {return true}
     }
     false
@@ -7672,7 +7672,7 @@ rd_dc_fn_generics_start=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:i
         flags |= 2
     }
     if (type_params.length >? 0) {
-        node_set_list2(@reader_nodes @reader_ctx.stores.lists[0] n type_params);
+        node_set_list2(@reader_nodes @lists n type_params);
         rd_add_flag(@reader_nodes n NF_GENERIC);
         flags |= 1
     }
@@ -7687,7 +7687,7 @@ rd_dc_fn_generics_standalone=(@reader_ctx:ParserContext @reader_nodes:array<Node
     if standalone.length =? 0 {return has_tp}
     if captures.length >? 0 and not has_tp {
         let listed:int64=node_mk(@reader_nodes 'block' reader_nodes.ptr[n].pos)
-        node_set_list(@reader_nodes @reader_ctx.stores.lists[0] listed captures);
+        node_set_list(@reader_nodes @lists listed captures);
         reader_nodes.ptr[n].op_ext=node_with_d(reader_nodes.ptr[n].op_ext (int32<overflow='wrap'>(listed)))
     }
     let kept:array<int64>=[]
@@ -7699,7 +7699,7 @@ rd_dc_fn_generics_standalone=(@reader_ctx:ParserContext @reader_nodes:array<Node
     loop b in generic_block {
         if reader_nodes[b].aux not=? 2 or standalone.contains(b) {merged.push(b)}
     }
-    node_set_list2(@reader_nodes @reader_ctx.stores.lists[0] n merged);
+    node_set_list2(@reader_nodes @lists n merged);
     rd_add_flag(@reader_nodes n NF_GENERIC);
     true
 }
@@ -8036,11 +8036,11 @@ rd_dc_function_literal=(@reader_ctx:ParserContext @reader_nodes:array<Node> name
         # (a generic function's second list holds its type parameters: its captures are a block)
         if has_type_params {
             let listed:int64=node_mk(@reader_nodes 'block' reader_nodes.ptr[n].pos)
-            node_set_list(@reader_nodes @reader_ctx.stores.lists[0] listed captures);
+            node_set_list(@reader_nodes @lists listed captures);
             reader_nodes.ptr[n].op_ext=node_with_d(reader_nodes.ptr[n].op_ext (int32<overflow='wrap'>(listed)))
         }
         else {
-            node_set_list2(@reader_nodes @reader_ctx.stores.lists[0] n captures);
+            node_set_list2(@reader_nodes @lists n captures);
         }
     }
     if rd_dn_accept(@reader_ctx 'returns') {
@@ -8333,8 +8333,8 @@ rd_dc_function_result=(@reader_ctx:ParserContext @reader_nodes:array<Node> pos:i
     if ((rd_dn_peek(@reader_ctx) =? 'amp') and (not rd_dc_effect_row(@reader_ctx @reader_nodes n))) {
         return 0
     }
-    node_set_list(@reader_nodes @reader_ctx.stores.lists[0] n types_);
-    node_set_list2(@reader_nodes @reader_ctx.stores.lists[0] n labels);
+    node_set_list(@reader_nodes @lists n types_);
+    node_set_list2(@reader_nodes @lists n labels);
     n
 }
 
@@ -8469,7 +8469,7 @@ rd_dc_group=(@reader_ctx:ParserContext @reader_nodes:array<Node> pos:int64):>int
     }
     let values:int64=node_mk(@reader_nodes 'tuple' pos)
     reader_nodes[values].aux = int32<overflow='wrap'>(TUPLE_VALUES)
-    node_set_list(@reader_nodes @reader_ctx.stores.lists[0] values items);
+    node_set_list(@reader_nodes @lists values items);
     loop item in items {
         if reader_nodes[item].kind =? 'namedarg' {
             rd_dc_group_names(@reader_ctx opening values)
@@ -8556,13 +8556,13 @@ rd_dc_unscoped_binding=(@reader_ctx:ParserContext @reader_nodes:array<Node> stat
     if statement =? 0 or reader_nodes[statement].kind not=? 'vardecl' {return statement}
     let block:int64=int64(reader_nodes[statement].b)
     if block =? 0 or reader_nodes[block].kind not=? 'block' or not rd_has_flag(@reader_nodes block NF_UNSCOPED) {return statement}
-    let statements:array<int64>=node_kids(@reader_nodes @reader_ctx.stores.lists[0] block)
+    let statements:array<int64>=node_kids(@reader_nodes @lists block)
     if statements.length =? 0 {return statement}
     let last:int64=statements[statements.length - 1]
     if reader_nodes[last].kind not=? 'exprstmt' {return statement}
     reader_nodes[statement].b = reader_nodes[last].a
     statements[statements.length - 1] = statement
-    node_set_list(@reader_nodes @reader_ctx.stores.lists[0] block statements);
+    node_set_list(@reader_nodes @lists block statements);
     block
 }
 
@@ -8745,7 +8745,7 @@ rd_dc_head_term=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$u
         let value:int64=node_mk(@reader_nodes 'ident' binder_pos)
         reader_nodes[value].name = rd_dw_value_name(@reader_ctx reader_ctx.tokens[reader_ctx.at].name binder_pos)
         reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 2)
-        node_set_list_1(@reader_nodes @reader_ctx.stores.lists[0] head value);
+        node_set_list_1(@reader_nodes @lists head value);
     }
     else {
         let close_tok:DewyToken=if first =? 'lbrace' {'rbrace'} else if first =? 'lparen' {'rparen'} else {'rbrack'}
@@ -8758,10 +8758,10 @@ rd_dc_head_term=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$u
         # (one element still unpacks the iteration value)
         if (binders.length =? 1) {
             let pattern:int64=node_mk(@reader_nodes 'tuple' binder_pos)
-            node_set_list(@reader_nodes @reader_ctx.stores.lists[0] pattern binders);
+            node_set_list(@reader_nodes @lists pattern binders);
             binders = [pattern]
         }
-        node_set_list(@reader_nodes @reader_ctx.stores.lists[0] head binders);
+        node_set_list(@reader_nodes @lists head binders);
     }
     let it:int64=0
     if place {
@@ -8829,9 +8829,8 @@ rd_dc_head_term=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$u
     head
 }
 
-rd_dc_hide=(@reader_ctx:ParserContext names:array<int64>):>void=>$unsafe {
-    let reader_builder=reader_ctx.stores.builder
-    dm_hide(@reader_ctx @reader_builder[0] names);
+rd_dc_hide=(@reader_ctx:ParserContext hidden:array<int64>):>void=>$unsafe {
+    dm_hide(@reader_ctx @dw_builder_host hidden);
 }
 
 # First hint since the statement began, retained only if no reading succeeds.
@@ -8888,7 +8887,7 @@ rd_dc_import=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$unsa
             return 0
         }
         reader_nodes[n].aux = 2
-        node_set_list(@reader_nodes @reader_ctx.stores.lists[0] n imported);
+        node_set_list(@reader_nodes @lists n imported);
     }
     else if ((alias =? "") and (node_aux2(reader_nodes[n].op_ext) =? 1)) {
         reader_nodes[n].aux = 3
@@ -9037,7 +9036,7 @@ rd_dc_include_bytes=(@reader_ctx:ParserContext @reader_nodes:array<Node> pos:int
     reader_nodes[callee].name = int32<overflow='wrap'>(rs_intern("__embed"))
     let call:int64=node_mk(@reader_nodes 'call' pos)
     reader_nodes[call].a = int32<overflow='wrap'>(callee)
-    node_set_list_1(@reader_nodes @reader_ctx.stores.lists[0] call text);
+    node_set_list_1(@reader_nodes @lists call text);
     call
 }
 
@@ -9065,7 +9064,7 @@ rd_dc_index=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int64):>bool=
         if (made =? 0) {
             return false
         }
-        node_set_list_1(@reader_nodes @reader_ctx.stores.lists[0] n made);
+        node_set_list_1(@reader_nodes @lists n made);
         reader_nodes[n].b = int32<overflow='wrap'>(made)
         return true
     }
@@ -9075,7 +9074,7 @@ rd_dc_index=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int64):>bool=
         if ((region =? 0) or (not rd_dn_accept(@reader_ctx 'rbrack'))) {
             return false
         }
-        node_set_list_1(@reader_nodes @reader_ctx.stores.lists[0] n region);
+        node_set_list_1(@reader_nodes @lists n region);
         reader_nodes[n].b = int32<overflow='wrap'>(region)
         return true
     }
@@ -9139,7 +9138,7 @@ rd_dc_index=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int64):>bool=
         if ((first =? 0) and (rd_dn_peek(@reader_ctx) =? 'rbrack')) {
             let range:int64=node_mk(@reader_nodes 'range' rd_mkpos(reader_ctx.file reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) - 1)].start))
             reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
-            node_set_list_1(@reader_nodes @reader_ctx.stores.lists[0] n range);
+            node_set_list_1(@reader_nodes @lists n range);
             reader_nodes[n].b = int32<overflow='wrap'>(range)
             return true
         }
@@ -9168,7 +9167,7 @@ rd_dc_index=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int64):>bool=
         if inclusive {
             rd_add_flag(@reader_nodes range NF_INCLUSIVE);
         }
-        node_set_list_1(@reader_nodes @reader_ctx.stores.lists[0] n range);
+        node_set_list_1(@reader_nodes @lists n range);
         reader_nodes[n].b = int32<overflow='wrap'>(range)
         return true
     }
@@ -9459,7 +9458,7 @@ rd_dc_iterable=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$un
     if ((((reader_ctx.tokens[reader_ctx.at].symbol =? 'lbrack') or (reader_ctx.tokens[reader_ctx.at].symbol =? 'lparen')) and (after not=? 'kw_loop')) and (after not=? 'kw_parallel')) {
         let start:int64=reader_ctx.at
         let node_start:int64=reader_nodes.length
-        let list_start:int64=reader_ctx.stores.lists[0].length
+        let list_start:int64=lists.length
         let edits:int64=reader_ctx.reader.dn_edit_at.length
         reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
         let range:int64=rd_dc_range(@reader_ctx @reader_nodes true)
@@ -9470,7 +9469,7 @@ rd_dc_iterable=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$un
         # (not a range: the brackets hold a value, `[1 2 3]`, `(xs)`)
         reader_ctx.at = start
         node_zero_truncate(@reader_nodes node_start);
-        reader_ctx.stores.lists[0].truncate(list_start);
+        lists.truncate(list_start);
         rd_dn_edits_undo(@reader_ctx edits);
     }
     let range:int64=rd_dc_range(@reader_ctx @reader_nodes false)
@@ -9496,7 +9495,7 @@ rd_dc_iterable=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$un
     reader_nodes[callee].name = int32<overflow='wrap'>(rd_dc_builtin(@reader_ctx 4))
     let n:int64=node_mk(@reader_nodes 'call' rd_mkpos(reader_ctx.file reader_ctx.tokens[opening].start))
     reader_nodes[n].a = int32<overflow='wrap'>(callee)
-    node_set_list_1(@reader_nodes @reader_ctx.stores.lists[0] n first);
+    node_set_list_1(@reader_nodes @lists n first);
     n
 }
 
@@ -9520,7 +9519,7 @@ rd_dc_keyword_text=(word:DewyToken):>string=>$unsafe {
 }
 
 rd_dc_kind_of=(@reader_ctx:ParserContext @reader_nodes:array<Node> statement:int64):>int64=>$unsafe {
-    dr_kind_of(@reader_ctx.collection @reader_nodes @reader_ctx.stores.lists[0] statement)
+    dr_kind_of(@reader_ctx.collection @reader_nodes @lists statement)
 }
 
 rd_dc_lambda_extern=(@reader_ctx:ParserContext):>bool=>$unsafe {
@@ -9715,7 +9714,7 @@ rd_dc_lambda_opens=(@reader_ctx:ParserContext):>bool=>$unsafe {
 }
 
 rd_dc_last_kind=(@reader_ctx:ParserContext @reader_nodes:array<Node> block:int64):>int64=>$unsafe {
-    dr_last_kind(@reader_ctx.collection @reader_nodes @reader_ctx.stores.lists[0] block)
+    dr_last_kind(@reader_ctx.collection @reader_nodes @lists block)
 }
 
 rd_dc_lazy_body=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$unsafe {
@@ -9871,7 +9870,7 @@ rd_dc_coalesce_right=(@reader_ctx:ParserContext @reader_nodes:array<Node> power:
         reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) - 1)
     }
     let block:int64=node_mk(@reader_nodes 'block' pos)
-    node_set_list_1(@reader_nodes @reader_ctx.stores.lists[0] block jump);
+    node_set_list_1(@reader_nodes @lists block jump);
     block
 }
 
@@ -9963,16 +9962,16 @@ rd_dc_literal_methods=(@reader_ctx:ParserContext @reader_nodes:array<Node> entri
         let object_type:int64=node_mk(@reader_nodes 'ident' pos)
         reader_nodes[object_type].name = int32<overflow='wrap'>(rs_intern("$Object{receiver}"))
         if rd_has_flag(@reader_nodes fn_ NF_GENERIC) {
-            node_set_list2(@reader_nodes @reader_ctx.stores.lists[0] fn_ [([object_type])... (node_kids2(@reader_nodes @reader_ctx.stores.lists[0] fn_))...]);
+            node_set_list2(@reader_nodes @lists fn_ [([object_type])... (node_kids2(@reader_nodes @lists fn_))...]);
         }
         else {
-            let captures:array<int64>=node_kids2(@reader_nodes @reader_ctx.stores.lists[0] fn_)
+            let captures:array<int64>=node_kids2(@reader_nodes @lists fn_)
             if (captures.length >? 0) {
                 let listed:int64=node_mk(@reader_nodes 'block' pos)
-                node_set_list(@reader_nodes @reader_ctx.stores.lists[0] listed captures);
+                node_set_list(@reader_nodes @lists listed captures);
                 reader_nodes[fn_].op_ext=node_with_d(reader_nodes[fn_].op_ext (int32<overflow='wrap'>(listed)))
             }
-            node_set_list2(@reader_nodes @reader_ctx.stores.lists[0] fn_ [object_type]);
+            node_set_list2(@reader_nodes @lists fn_ [object_type]);
             rd_add_flag(@reader_nodes fn_ NF_GENERIC);
         }
         let receiver_type:int64=node_mk(@reader_nodes 'tname' pos)
@@ -9999,7 +9998,7 @@ rd_dc_literal_node=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int64)
     if (k not=? 'array') {
         return false
     }
-    loop item in node_kids(@reader_nodes @reader_ctx.stores.lists[0] n) {
+    loop item in node_kids(@reader_nodes @lists n) {
         if (rd_has_flag(@reader_nodes item NF_SPREAD) or (not rd_dc_literal_node(@reader_ctx @reader_nodes item))) {
             return false
         }
@@ -10128,7 +10127,7 @@ rd_dc_literal_union=(@reader_ctx:ParserContext @reader_nodes:array<Node> union:i
     let n:int64=parts[0]
     loop k in [1..parts.length) {
         let joined:int64=node_mk(@reader_nodes 'tunion' pos)
-        node_set_list_2(@reader_nodes @reader_ctx.stores.lists[0] joined n parts[k]);
+        node_set_list_2(@reader_nodes @lists joined n parts[k]);
         n = joined
     }
     reader_ctx.reader.dc_literal_seen = true
@@ -10322,7 +10321,7 @@ rd_dc_match=(@reader_ctx:ParserContext @reader_nodes:array<Node> token:DewyLexem
     }
     # (`match (x y)`: a sequence of values, each read once, dw_match)
     if ((((reader_nodes[scrutinee].kind =? 'tuple') and (reader_nodes[scrutinee].aux =? int32<overflow='wrap'>(TUPLE_VALUES))) and (reader_ctx.tokens[first].symbol =? 'lparen')) and (rd_dc_closing(@reader_ctx first) =? (int64<overflow='wrap'>(reader_ctx.at) - 1))) {
-        loop item in node_kids(@reader_nodes @reader_ctx.stores.lists[0] scrutinee) {
+        loop item in node_kids(@reader_nodes @lists scrutinee) {
             if rd_has_flag(@reader_nodes item NF_SPREAD) {
                 return 0
             }
@@ -10371,7 +10370,7 @@ rd_dc_match=(@reader_ctx:ParserContext @reader_nodes:array<Node> token:DewyLexem
                 return 0
             }
             let block:int64=node_mk(@reader_nodes 'block' reader_nodes[rest].pos)
-            node_set_list_1(@reader_nodes @reader_ctx.stores.lists[0] block rd_dc_flow_stmt(@reader_nodes rest));
+            node_set_list_1(@reader_nodes @lists block rd_dc_flow_stmt(@reader_nodes rest));
             rest = block
         }
         else {
@@ -10381,11 +10380,11 @@ rd_dc_match=(@reader_ctx:ParserContext @reader_nodes:array<Node> token:DewyLexem
             }
         }
         let fallback:int64=node_mk(@reader_nodes 'arm' reader_nodes[rest].pos)
-        node_set_list_1(@reader_nodes @reader_ctx.stores.lists[0] fallback node_mk(@reader_nodes 'pwild' reader_nodes[rest].pos));
+        node_set_list_1(@reader_nodes @lists fallback node_mk(@reader_nodes 'pwild' reader_nodes[rest].pos));
         reader_nodes[fallback].b = int32<overflow='wrap'>(rest)
         arms.push(fallback)
     }
-    node_set_list(@reader_nodes @reader_ctx.stores.lists[0] n arms);
+    node_set_list(@reader_nodes @lists n arms);
     n
 }
 
@@ -10431,7 +10430,7 @@ rd_dc_members_type=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int64)
     if ((t =? 0) or (not rd_dn_accept(@reader_ctx 'rparen'))) {
         return false
     }
-    node_set_list_1(@reader_nodes @reader_ctx.stores.lists[0] n t);
+    node_set_list_1(@reader_nodes @lists n t);
     true
 }
 
@@ -10490,7 +10489,7 @@ rd_dc_metatag_atom=(@reader_ctx:ParserContext @reader_nodes:array<Node> token:De
             reader_nodes[callee].name = int32<overflow='wrap'>(rs_intern("__setting_read"))
             let call:int64=node_mk(@reader_nodes 'call' pos)
             reader_nodes[call].a = int32<overflow='wrap'>(callee)
-            node_set_list_1(@reader_nodes @reader_ctx.stores.lists[0] call literal);
+            node_set_list_1(@reader_nodes @lists call literal);
             return call
         }
     }
@@ -10515,11 +10514,11 @@ rd_dc_metatag_atom=(@reader_ctx:ParserContext @reader_nodes:array<Node> token:De
                 items.push(arg);
             }
         }
-        node_set_list(@reader_nodes @reader_ctx.stores.lists[0] listed items);
+        node_set_list(@reader_nodes @lists listed items);
         let callee:int64=node_mk(@reader_nodes 'ident' pos)
         reader_nodes[callee].name = int32<overflow='wrap'>(rs_intern("__named"))
         reader_nodes[call].a = int32<overflow='wrap'>(callee)
-        node_set_list(@reader_nodes @reader_ctx.stores.lists[0] call args);
+        node_set_list(@reader_nodes @lists call args);
         return call
     }
     if ((width =? 5) and (rd_dn_payload(@reader_ctx token) =? "lend")) {
@@ -10700,7 +10699,7 @@ rd_dc_multi=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int64):>bool=
         return ((rd_dc_multi(@reader_ctx @reader_nodes int64<overflow='wrap'>(reader_nodes[n].b)) or (reader_nodes[n].c =? 0)) or rd_dc_multi(@reader_ctx @reader_nodes int64<overflow='wrap'>(reader_nodes[n].c)))
     }
     if (k =? 'match_') {
-        loop arm in node_kids(@reader_nodes @reader_ctx.stores.lists[0] n) {
+        loop arm in node_kids(@reader_nodes @lists n) {
             if rd_dc_multi(@reader_ctx @reader_nodes int64<overflow='wrap'>(reader_nodes[arm].b)) {
                 return true
             }
@@ -10857,7 +10856,7 @@ rd_dc_new_axes=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int64):>bo
         }
     }
     reader_nodes[n].kind = 'new_axis'
-    node_set_list(@reader_nodes @reader_ctx.stores.lists[0] n args);
+    node_set_list(@reader_nodes @lists n args);
     if (args.length =? 1) {
         reader_nodes[n].b = int32<overflow='wrap'>(args[0])
     }
@@ -11025,7 +11024,7 @@ rd_dc_operand_body=(@reader_ctx:ParserContext @reader_nodes:array<Node> value:bo
                 return 0
             }
             let spliced:int64=node_mk(@reader_nodes 'block' rd_mkpos(reader_ctx.file opening.start))
-            node_set_list(@reader_nodes @reader_ctx.stores.lists[0] spliced node_kids(@reader_nodes @reader_ctx.stores.lists[0] statement));
+            node_set_list(@reader_nodes @lists spliced node_kids(@reader_nodes @lists statement));
             return spliced
         }
         rd_add_flag(@reader_nodes statement NF_STMT);
@@ -11058,7 +11057,7 @@ rd_dc_operand_body=(@reader_ctx:ParserContext @reader_nodes:array<Node> value:bo
         reader_nodes[statement].a = int32<overflow='wrap'>(value)
     }
     let body:int64=node_mk(@reader_nodes 'block' rd_mkpos(reader_ctx.file opening.start))
-    node_set_list_1(@reader_nodes @reader_ctx.stores.lists[0] body statement);
+    node_set_list_1(@reader_nodes @lists body statement);
     body
 }
 
@@ -11066,7 +11065,7 @@ rd_dc_operand_body=(@reader_ctx:ParserContext @reader_nodes:array<Node> value:bo
 rd_dc_result_void=(@reader_ctx:ParserContext @reader_nodes:array<Node> t:int64):>bool=>$unsafe {
     if reader_nodes.ptr[t].kind =? 'tname' {return int64(reader_nodes.ptr[t].name) =? rs_intern("void")}
     if reader_nodes.ptr[t].kind =? 'tunion' {
-        loop member in node_kids(@reader_nodes @reader_ctx.stores.lists[0] t) {
+        loop member in node_kids(@reader_nodes @lists t) {
             if rd_dc_result_void(@reader_ctx @reader_nodes member) {return true}
         }
     }
@@ -11137,7 +11136,7 @@ rd_dc_pack=(@reader_ctx:ParserContext @reader_nodes:array<Node> result:int64):>i
     if (((result not=? reader_ctx.reader.dc_grouped) or (reader_nodes[result].kind not=? 'ttuple')) or (reader_nodes[result].aux not=? int32<overflow='wrap'>(TUPLE_VALUES))) {
         return result
     }
-    let members:array<int64>=node_kids(@reader_nodes @reader_ctx.stores.lists[0] result)
+    let members:array<int64>=node_kids(@reader_nodes @lists result)
     reader_nodes[result].kind = 'tarray'
     reader_nodes[result].aux = 0
     reader_nodes[result].a = int32<overflow='wrap'>(members[0])
@@ -11215,14 +11214,14 @@ rd_dc_parallel=(@reader_ctx:ParserContext @reader_nodes:array<Node> token:DewyLe
     if mutable {
         let ret:int64=node_mk(@reader_nodes 'return_' pos)
         reader_nodes[ret].a = int32<overflow='wrap'>(rd_bc_ident(@reader_ctx @reader_nodes rd_name_of(@reader_ctx int64<overflow='wrap'>(binder.name)) pos))
-        let statements:array<int64>=node_kids(@reader_nodes @reader_ctx.stores.lists[0] body)
+        let statements:array<int64>=node_kids(@reader_nodes @lists body)
         statements.push(ret);
-        node_set_list(@reader_nodes @reader_ctx.stores.lists[0] body statements);
+        node_set_list(@reader_nodes @lists body statements);
         rd_add_flag(@reader_nodes source NF_MUT);
         rs_dw_finish_function(fn_ [param] body "");
     }
     else {
-        node_set_list_1(@reader_nodes @reader_ctx.stores.lists[0] fn_ param);
+        node_set_list_1(@reader_nodes @lists fn_ param);
         reader_nodes[fn_].b = int32<overflow='wrap'>(body)
     }
     let call:int64=rd_bc_call(@reader_ctx @reader_nodes (if mutable "parallel_update" else (if collect "__dewy_parallel_collect" else "__dewy_parallel_each")) [source fn_] pos)
@@ -11254,7 +11253,7 @@ rd_dc_parallel_block=(@reader_ctx:ParserContext @reader_nodes:array<Node> token:
     let body:int64=if paren {rd_dc_body_within(@reader_ctx @reader_nodes 'lparen' 'rparen')} else {rd_dc_body_within(@reader_ctx @reader_nodes 'lbrace' 'rbrace')}
     reader_ctx.flags.unread_here = saved_unread
     if body =? 0 or not rd_dc_flow_ends(@reader_ctx) {return 0}
-    let items:array<int64>=node_kids(@reader_nodes @reader_ctx.stores.lists[0] body)
+    let items:array<int64>=node_kids(@reader_nodes @lists body)
     if not paren {
         loop item in items {
             if reader_nodes[item].kind =? 'vardecl' {rd_add_flag(@reader_nodes item 8192);}
@@ -11296,7 +11295,7 @@ rd_dc_parallel_block=(@reader_ctx:ParserContext @reader_nodes:array<Node> token:
             let failing:bool=reader_nodes[init].kind =? 'propagate'
             let value:int64=if failing {int64(reader_nodes[init].a)} else {init}
             let spawned:int64=rs_dw_task_spawn(rd_bc_ident(@reader_ctx @reader_nodes name ipos) value ipos)
-            let body_fn:int64=node_kids(@reader_nodes @reader_ctx.stores.lists[0] spawned)[1]
+            let body_fn:int64=node_kids(@reader_nodes @lists spawned)[1]
             let handle:string="$item{item}"
             let start:int64=rd_bc_call(@reader_ctx @reader_nodes if failing {"__item_spawn_failing"} else {"__item_spawn"} [rd_bc_ident(@reader_ctx @reader_nodes name ipos) body_fn] ipos)
             let decl:int64=node_mk(@reader_nodes 'vardecl' ipos)
@@ -11320,7 +11319,7 @@ rd_dc_parallel_block=(@reader_ctx:ParserContext @reader_nodes:array<Node> token:
             let value:int64=int64(reader_nodes[item].a)
             if reader_nodes[item].kind not=? 'exprstmt' {
                 value = node_mk(@reader_nodes 'block' reader_nodes[item].pos)
-                node_set_list_1(@reader_nodes @reader_ctx.stores.lists[0] value item);
+                node_set_list_1(@reader_nodes @lists value item);
             }
             let ipos:int64=reader_nodes[item].pos
             let spawned:int64=rs_dw_task_spawn(rd_bc_ident(@reader_ctx @reader_nodes name ipos) value ipos)
@@ -11330,19 +11329,19 @@ rd_dc_parallel_block=(@reader_ctx:ParserContext @reader_nodes:array<Node> token:
         }
         else {statements.push(item);}
     }
-    node_set_list(@reader_nodes @reader_ctx.stores.lists[0] body statements);
+    node_set_list(@reader_nodes @lists body statements);
     let group:int64=rs_dw_task_group(pos name serial body true)
     # (after the join, the rest of the values: an item forwarding a failure first, so a failure
     # leaves before a canceled sibling would run on the taker)
     if pending.length >? 0 {
-        let joined:array<int64>=node_kids(@reader_nodes @reader_ctx.stores.lists[0] group)
+        let joined:array<int64>=node_kids(@reader_nodes @lists group)
         loop round in [0..2) {
             loop i in [0..pending.length) {
                 let failing:bool=reader_nodes[int64(reader_nodes[pending_decls[i]].b)].kind =? 'propagate'
                 if failing =? (round =? 0) {joined.push(rd_dc_parallel_take(@reader_ctx @reader_nodes name pending_decls[i] pending_handles[i]));}
             }
         }
-        node_set_list(@reader_nodes @reader_ctx.stores.lists[0] group joined);
+        node_set_list(@reader_nodes @lists group joined);
     }
     # (the group's block takes the body's node, which its settings' scopes name)
     let at:int64=reader_nodes[body].pos
@@ -11379,7 +11378,7 @@ rd_dc_parallel_calls=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int6
     if k =? 'lambda' or k =? 'fn_' {return false}
     if k =? 'call' {return true}
     if rd_dc_parallel_calls(@reader_ctx @reader_nodes int64(reader_nodes[n].a)) or rd_dc_parallel_calls(@reader_ctx @reader_nodes int64(reader_nodes[n].b)) or rd_dc_parallel_calls(@reader_ctx @reader_nodes int64(reader_nodes[n].c)) {return true}
-    loop child in node_kids(@reader_nodes @reader_ctx.stores.lists[0] n) {
+    loop child in node_kids(@reader_nodes @lists n) {
         if rd_dc_parallel_calls(@reader_ctx @reader_nodes child) {return true}
     }
     false
@@ -11393,8 +11392,8 @@ rd_dc_parallel_names=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int6
     rd_dc_parallel_names(@reader_ctx @reader_nodes int64(reader_nodes[n].b) @names);
     rd_dc_parallel_names(@reader_ctx @reader_nodes int64(reader_nodes[n].c) @names);
     rd_dc_parallel_names(@reader_ctx @reader_nodes int64(node_d(reader_nodes[n].op_ext)) @names);
-    loop child in node_kids(@reader_nodes @reader_ctx.stores.lists[0] n) {rd_dc_parallel_names(@reader_ctx @reader_nodes child @names);}
-    loop child in node_kids2(@reader_nodes @reader_ctx.stores.lists[0] n) {rd_dc_parallel_names(@reader_ctx @reader_nodes child @names);}
+    loop child in node_kids(@reader_nodes @lists n) {rd_dc_parallel_names(@reader_ctx @reader_nodes child @names);}
+    loop child in node_kids2(@reader_nodes @lists n) {rd_dc_parallel_names(@reader_ctx @reader_nodes child @names);}
 }
 
 # A task item's declaration, now taking its value from the handle (forwarding the failure it
@@ -11441,8 +11440,8 @@ rd_dc_parallel_declared=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:i
     rd_dc_parallel_declared(@reader_ctx @reader_nodes int64(reader_nodes[n].a) @declared);
     rd_dc_parallel_declared(@reader_ctx @reader_nodes int64(reader_nodes[n].b) @declared);
     rd_dc_parallel_declared(@reader_ctx @reader_nodes int64(reader_nodes[n].c) @declared);
-    loop child in node_kids(@reader_nodes @reader_ctx.stores.lists[0] n) {rd_dc_parallel_declared(@reader_ctx @reader_nodes child @declared);}
-    loop child in node_kids2(@reader_nodes @reader_ctx.stores.lists[0] n) {rd_dc_parallel_declared(@reader_ctx @reader_nodes child @declared);}
+    loop child in node_kids(@reader_nodes @lists n) {rd_dc_parallel_declared(@reader_ctx @reader_nodes child @declared);}
+    loop child in node_kids2(@reader_nodes @lists n) {rd_dc_parallel_declared(@reader_ctx @reader_nodes child @declared);}
 }
 
 # Whether n writes only names it declared (a parallel item's own): no `or_throw`, and every
@@ -11464,10 +11463,10 @@ rd_dc_parallel_writes_own=(@reader_ctx:ParserContext @reader_nodes:array<Node> n
     if not rd_dc_parallel_writes_own(@reader_ctx @reader_nodes int64(reader_nodes[n].a) @declared) {return false}
     if not rd_dc_parallel_writes_own(@reader_ctx @reader_nodes int64(reader_nodes[n].b) @declared) {return false}
     if not rd_dc_parallel_writes_own(@reader_ctx @reader_nodes int64(reader_nodes[n].c) @declared) {return false}
-    loop child in node_kids(@reader_nodes @reader_ctx.stores.lists[0] n) {
+    loop child in node_kids(@reader_nodes @lists n) {
         if not rd_dc_parallel_writes_own(@reader_ctx @reader_nodes child @declared) {return false}
     }
-    loop child in node_kids2(@reader_nodes @reader_ctx.stores.lists[0] n) {
+    loop child in node_kids2(@reader_nodes @lists n) {
         if not rd_dc_parallel_writes_own(@reader_ctx @reader_nodes child @declared) {return false}
     }
     true
@@ -11490,7 +11489,7 @@ rd_dc_parallel_exits=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int6
     if (((not rd_dc_parallel_exits(@reader_ctx @reader_nodes int64<overflow='wrap'>(reader_nodes[n].a) depth)) or (not rd_dc_parallel_exits(@reader_ctx @reader_nodes int64<overflow='wrap'>(reader_nodes[n].b) inner))) or (not rd_dc_parallel_exits(@reader_ctx @reader_nodes int64<overflow='wrap'>(reader_nodes[n].c) depth))) {
         return false
     }
-    loop child in node_kids(@reader_nodes @reader_ctx.stores.lists[0] n) {
+    loop child in node_kids(@reader_nodes @lists n) {
         if (not rd_dc_parallel_exits(@reader_ctx @reader_nodes child depth)) {
             return false
         }
@@ -11584,7 +11583,7 @@ rd_dc_partial=(@reader_ctx:ParserContext @reader_nodes:array<Node> opening:DewyL
     let statement:int64=node_mk(@reader_nodes 'exprstmt' pos)
     reader_nodes[statement].a = int32<overflow='wrap'>(value)
     let body:int64=node_mk(@reader_nodes 'block' pos)
-    node_set_list_1(@reader_nodes @reader_ctx.stores.lists[0] body statement);
+    node_set_list_1(@reader_nodes @lists body statement);
     rs_dw_finish_function(n [p] body (if (name_id not=? 0) rd_name_of(@reader_ctx int64<overflow='wrap'>(name_id)) else ""))
 }
 
@@ -11775,7 +11774,7 @@ rd_dc_pattern=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$uns
             return 0
         }
         let p:int64=node_mk(@reader_nodes (if shape 'pshape' else 'pseq') pos)
-        node_set_list(@reader_nodes @reader_ctx.stores.lists[0] p parts);
+        node_set_list(@reader_nodes @lists p parts);
         return p
     }
     # `"look" => ...`, `0 => ...`, `-1 | 1 => ...`, `"+" | "-" => ...`, `none => ...`: a bare literal,
@@ -11869,14 +11868,14 @@ rd_dc_pipe=(@reader_ctx:ParserContext @reader_nodes:array<Node> op:DewyToken lef
     # call's arguments, `f(a b)`; `(x)` is `x`, and a list or array is one argument)
     let sk:NK=reader_nodes[supplied].kind
     if sk =? 'namedarg' {
-        node_set_list_1(@reader_nodes @reader_ctx.stores.lists[0] n supplied);
+        node_set_list_1(@reader_nodes @lists n supplied);
         return n
     }
     if sk =? 'tuple' and reader_nodes[supplied].aux =? int32<overflow='wrap'>(TUPLE_VALUES) {
-        node_set_list(@reader_nodes @reader_ctx.stores.lists[0] n node_kids(@reader_nodes @reader_ctx.stores.lists[0] supplied));
+        node_set_list(@reader_nodes @lists n node_kids(@reader_nodes @lists supplied));
         return n
     }
-    node_set_list_1(@reader_nodes @reader_ctx.stores.lists[0] n supplied);
+    node_set_list_1(@reader_nodes @lists n supplied);
     n
 }
 
@@ -12010,7 +12009,7 @@ rd_dc_policy_only=(@reader_ctx:ParserContext):>bool=>$unsafe {
 
 # `accumulator.push(value)`
 rd_dc_push=(@reader_ctx:ParserContext @reader_nodes:array<Node> accumulator:int64 value:int64 pos:int64):>int64=>$unsafe {
-    dr_push(@reader_nodes @reader_ctx.stores.lists[0] @reader_ctx.stores.builder[0] accumulator value pos)
+    dr_push(@reader_nodes @lists @dw_builder_host accumulator value pos)
 }
 
 rd_dc_quoted_next=(@reader_ctx:ParserContext at:int64):>bool=>$unsafe {
@@ -12188,7 +12187,7 @@ rd_dc_range=(@reader_ctx:ParserContext @reader_nodes:array<Node> bracketed:bool 
 rd_dc_range_atom=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$unsafe {
     let start:int64=reader_ctx.at
     let node_start:int64=reader_nodes.length
-    let list_start:int64=reader_ctx.stores.lists[0].length
+    let list_start:int64=lists.length
     let edits:int64=reader_ctx.reader.dn_edit_at.length
     let member:bool=(reader_ctx.reader.dc_member_depth =? reader_ctx.depth)
     let axis:bool=(reader_ctx.reader.dc_axis_depth =? reader_ctx.depth)
@@ -12218,7 +12217,7 @@ rd_dc_range_atom=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$
     }
     reader_ctx.at = start
     node_zero_truncate(@reader_nodes node_start);
-    reader_ctx.stores.lists[0].truncate(list_start);
+    lists.truncate(list_start);
     rd_dn_edits_undo(@reader_ctx edits);
     (-1)
 }
@@ -12320,76 +12319,46 @@ rd_dc_range_inside=(@reader_ctx:ParserContext at:int64):>bool=>$unsafe {
 # Resolve member names in n, as a body's names meet them. False: a
 # form this does not follow.
 rd_dc_reach=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int64):>bool=>$unsafe {
-    let reader_builder=reader_ctx.stores.builder
-    let reader_texts=reader_ctx.stores.texts
-    let reader_lists=reader_ctx.stores.lists
-    dm_reach(@reader_ctx @reader_nodes @reader_lists[0] @reader_builder[0] @reader_texts[0] n)
+    dm_reach(@reader_ctx @reader_nodes @lists @dw_builder_host @names n)
 }
 
 rd_dc_reach_all=(@reader_ctx:ParserContext @reader_nodes:array<Node> xs:array<int64>):>bool=>$unsafe {
-    let reader_builder=reader_ctx.stores.builder
-    let reader_texts=reader_ctx.stores.texts
-    let reader_lists=reader_ctx.stores.lists
-    dm_reach_all(@reader_ctx @reader_nodes @reader_lists[0] @reader_builder[0] @reader_texts[0] xs)
+    dm_reach_all(@reader_ctx @reader_nodes @lists @dw_builder_host @names xs)
 }
 
 rd_dc_reach_flow=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int64):>bool=>$unsafe {
-    let reader_builder=reader_ctx.stores.builder
-    let reader_texts=reader_ctx.stores.texts
-    let reader_lists=reader_ctx.stores.lists
-    dm_reach_flow(@reader_ctx @reader_nodes @reader_lists[0] @reader_builder[0] @reader_texts[0] n)
+    dm_reach_flow(@reader_ctx @reader_nodes @lists @dw_builder_host @names n)
 }
 
 # A function: its result and parameters' types and defaults, its captures, then its body with
 # its parameters and captures hiding members (dw_function).
 rd_dc_reach_fn=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int64):>bool=>$unsafe {
-    let reader_builder=reader_ctx.stores.builder
-    let reader_texts=reader_ctx.stores.texts
-    let reader_lists=reader_ctx.stores.lists
-    dm_reach_fn(@reader_ctx @reader_nodes @reader_lists[0] @reader_builder[0] @reader_texts[0] n)
+    dm_reach_fn(@reader_ctx @reader_nodes @lists @dw_builder_host @names n)
 }
 
 rd_dc_reach_head=(@reader_ctx:ParserContext @reader_nodes:array<Node> h:int64):>bool=>$unsafe {
-    let reader_builder=reader_ctx.stores.builder
-    let reader_texts=reader_ctx.stores.texts
-    let reader_lists=reader_ctx.stores.lists
-    dm_reach_head(@reader_ctx @reader_nodes @reader_lists[0] @reader_builder[0] @reader_texts[0] h)
+    dm_reach_head(@reader_ctx @reader_nodes @lists @dw_builder_host @names h)
 }
 
 # `binders in source`: the binders hide members in the body, not in the source (dw_loop_head).
 rd_dc_reach_in=(@reader_ctx:ParserContext @reader_nodes:array<Node> binders:array<int64> source:int64):>bool=>$unsafe {
-    let reader_builder=reader_ctx.stores.builder
-    let reader_texts=reader_ctx.stores.texts
-    let reader_lists=reader_ctx.stores.lists
-    dm_reach_in(@reader_ctx @reader_nodes @reader_lists[0] @reader_builder[0] @reader_texts[0] binders source)
+    dm_reach_in(@reader_ctx @reader_nodes @lists @dw_builder_host @names binders source)
 }
 
 rd_dc_reach_match=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int64):>bool=>$unsafe {
-    let reader_builder=reader_ctx.stores.builder
-    let reader_texts=reader_ctx.stores.texts
-    let reader_lists=reader_ctx.stores.lists
-    dm_reach_match(@reader_ctx @reader_nodes @reader_lists[0] @reader_builder[0] @reader_texts[0] n)
+    dm_reach_match(@reader_ctx @reader_nodes @lists @dw_builder_host @names n)
 }
 
 rd_dc_reach_statement=(@reader_ctx:ParserContext @reader_nodes:array<Node> s:int64):>bool=>$unsafe {
-    let reader_builder=reader_ctx.stores.builder
-    let reader_texts=reader_ctx.stores.texts
-    let reader_lists=reader_ctx.stores.lists
-    dm_reach_statement(@reader_ctx @reader_nodes @reader_lists[0] @reader_builder[0] @reader_texts[0] s)
+    dm_reach_statement(@reader_ctx @reader_nodes @lists @dw_builder_host @names s)
 }
 
 rd_dc_reach_statements=(@reader_ctx:ParserContext @reader_nodes:array<Node> block:int64):>bool=>$unsafe {
-    let reader_builder=reader_ctx.stores.builder
-    let reader_texts=reader_ctx.stores.texts
-    let reader_lists=reader_ctx.stores.lists
-    dm_reach_statements(@reader_ctx @reader_nodes @reader_lists[0] @reader_builder[0] @reader_texts[0] block)
+    dm_reach_statements(@reader_ctx @reader_nodes @lists @dw_builder_host @names block)
 }
 
 rd_dc_reach_type=(@reader_ctx:ParserContext @reader_nodes:array<Node> t:int64):>bool=>$unsafe {
-    let reader_builder=reader_ctx.stores.builder
-    let reader_texts=reader_ctx.stores.texts
-    let reader_lists=reader_ctx.stores.lists
-    dm_reach_type(@reader_ctx @reader_nodes @reader_lists[0] @reader_builder[0] @reader_texts[0] t)
+    dm_reach_type(@reader_ctx @reader_nodes @lists @dw_builder_host @names t)
 }
 
 rd_dc_record_fields=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int64 @names:array<int64>):>bool=>$unsafe {
@@ -12523,7 +12492,7 @@ rd_dc_record_fields=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int64
     if (hook not=? 0) {
         return false
     }
-    node_set_list(@reader_nodes @reader_ctx.stores.lists[0] n fields);
+    node_set_list(@reader_nodes @lists n fields);
     true
 }
 
@@ -12611,7 +12580,7 @@ rd_dc_record_members=(@reader_ctx:ParserContext @reader_nodes:array<Node> struct
         }
         let slist=int64<overflow='wrap'>(reader_nodes.ptr[struct_].list)
         let snlist=int64<overflow='wrap'>(reader_nodes.ptr[struct_].nlist)
-        let slp=reader_ctx.stores.lists[0].ptr
+        let slp=lists.ptr
         loop method in methods {
             let mname=reader_nodes.ptr[method].name
             loop ki in [0..snlist) {
@@ -12660,7 +12629,7 @@ rd_dc_record_members=(@reader_ctx:ParserContext @reader_nodes:array<Node> struct
                 if mbody not=? 0 and reader_nodes.ptr[mbody].kind =? 'block' {
                     let bn:int64=int64<overflow='wrap'>(reader_nodes.ptr[mbody].nlist)
                     if bn >? 0 {
-                        let last_st:int64=int64<overflow='wrap'>(reader_ctx.stores.lists[0].ptr[int64<overflow='wrap'>(reader_nodes.ptr[mbody].list) + bn - 1])
+                        let last_st:int64=int64<overflow='wrap'>(lists.ptr[int64<overflow='wrap'>(reader_nodes.ptr[mbody].list) + bn - 1])
                         if reader_nodes.ptr[last_st].kind =? 'exprstmt' and rd_has_flag(@reader_nodes int64<overflow='wrap'>(reader_nodes.ptr[last_st].a) NF_AT) {
                             need_split = true
                         }
@@ -12669,14 +12638,14 @@ rd_dc_record_members=(@reader_ctx:ParserContext @reader_nodes:array<Node> struct
             }
             let lent:array<int64>=if need_split {rs_place_method_split(method receiver rd_name_of(@reader_ctx name))} else {[]}
             rd_dc_condition_params(@reader_ctx @reader_nodes method);
-            rs_dw_method_finish(method struct_ node_kids2(@reader_nodes @reader_ctx.stores.lists[0] struct_) receiver);
+            rs_dw_method_finish(method struct_ node_kids2(@reader_nodes @lists struct_) receiver);
             if (hooks[k] not=? 0) {
                 rs_ownership_declare(struct_ method hooks[k]);
             }
             made.push(method);
             decls.push(method);
             loop extra in lent {
-                rs_dw_method_finish(extra struct_ node_kids2(@reader_nodes @reader_ctx.stores.lists[0] struct_) receiver);
+                rs_dw_method_finish(extra struct_ node_kids2(@reader_nodes @lists struct_) receiver);
                 made.push(extra);
                 extra_names.push(int64<overflow='wrap'>(reader_nodes[extra].name));
                 extra_decls.push(extra);
@@ -12771,7 +12740,7 @@ rd_dc_record_type=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>
         }
         items.push(t);
     }
-    node_set_list(@reader_nodes @reader_ctx.stores.lists[0] n items);
+    node_set_list(@reader_nodes @lists n items);
     n
 }
 
@@ -13063,7 +13032,7 @@ rd_dc_route_text=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int64):>
     }
     let base:string=rd_dc_route_text(@reader_ctx @reader_nodes int64<overflow='wrap'>(reader_nodes[n].a))
     let indices:array<string>=[]
-    loop entry in node_kids(@reader_nodes @reader_ctx.stores.lists[0] n) {
+    loop entry in node_kids(@reader_nodes @lists n) {
         let written:int64=rd_pos_off(reader_nodes[entry].pos)
         let before:int64=(int64<overflow='wrap'>(written) - 1)
         loop (before >? 0) and (((source as array<uint8>)[before] =? b' ') or ((source as array<uint8>)[before] =? b'\t')) {
@@ -13159,11 +13128,11 @@ rd_dc_rows=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int64 elements
     dims[(int64<overflow='wrap'>(rank) - 1)] = counts[(int64<overflow='wrap'>(rank) - 1)]
     if (rank =? 2) {
         reader_nodes[n].kind = 'matrix'
-        node_set_list(@reader_nodes @reader_ctx.stores.lists[0] n elements);
+        node_set_list(@reader_nodes @lists n elements);
         reader_nodes[n].ival = dims[0]
         return n
     }
-    node_set_list(@reader_nodes @reader_ctx.stores.lists[0] n elements);
+    node_set_list(@reader_nodes @lists n elements);
     let shape:array<int64>=[]
     let k:int64=(int64<overflow='wrap'>(rank) - 1)
     loop (k >=? 0) {
@@ -13346,7 +13315,7 @@ rd_dc_spawn=(@reader_ctx:ParserContext @reader_nodes:array<Node> token:DewyLexem
         if (not call) {
             let group_at:int64=reader_ctx.at
             let node_start:int64=reader_nodes.length
-            let list_start:int64=reader_ctx.stores.lists[0].length
+            let list_start:int64=lists.length
             let edits:int64=reader_ctx.reader.dn_edit_at.length
             reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
             g = rd_dc_expr(@reader_ctx @reader_nodes 0)
@@ -13357,7 +13326,7 @@ rd_dc_spawn=(@reader_ctx:ParserContext @reader_nodes:array<Node> token:DewyLexem
                 call = true
                 reader_ctx.at = group_at
                 node_zero_truncate(@reader_nodes node_start);
-                reader_ctx.stores.lists[0].truncate(list_start);
+                lists.truncate(list_start);
                 rd_dn_edits_undo(@reader_ctx edits);
             }
         }
@@ -13456,7 +13425,7 @@ rd_dc_lazy=(@reader_ctx:ParserContext @reader_nodes:array<Node> pos:int64 label:
                     let st:int64=node_mk(@reader_nodes 'exprstmt' group_pos)
                     reader_nodes[st].a = int32<overflow='wrap'>(expr)
                     body = node_mk(@reader_nodes 'block' group_pos)
-                    node_set_list_1(@reader_nodes @reader_ctx.stores.lists[0] body st);
+                    node_set_list_1(@reader_nodes @lists body st);
                 }
             }
         }
@@ -13465,7 +13434,7 @@ rd_dc_lazy=(@reader_ctx:ParserContext @reader_nodes:array<Node> pos:int64 label:
         let flow:int64=rd_dc_flow(@reader_ctx @reader_nodes)
         if (flow not=? 0) {
             body = node_mk(@reader_nodes 'block' reader_nodes[flow].pos)
-            node_set_list_1(@reader_nodes @reader_ctx.stores.lists[0] body rd_dc_flow_stmt(@reader_nodes flow));
+            node_set_list_1(@reader_nodes @lists body rd_dc_flow_stmt(@reader_nodes flow));
         }
     }
     else if ((reader_ctx.tokens[reader_ctx.at].kind =? 'metatag') and (reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 1)].symbol =? 'kw_loop')) {
@@ -13476,7 +13445,7 @@ rd_dc_lazy=(@reader_ctx:ParserContext @reader_nodes:array<Node> pos:int64 label:
         if (flow not=? 0) {
             reader_nodes[flow].op_ext=node_with_sval(reader_nodes[flow].op_ext (int32<overflow='wrap'>(rs_intern(tag_name))))
             body = node_mk(@reader_nodes 'block' reader_nodes[flow].pos)
-            node_set_list_1(@reader_nodes @reader_ctx.stores.lists[0] body rd_dc_flow_stmt(@reader_nodes flow));
+            node_set_list_1(@reader_nodes @lists body rd_dc_flow_stmt(@reader_nodes flow));
         }
     }
     else {
@@ -13486,7 +13455,7 @@ rd_dc_lazy=(@reader_ctx:ParserContext @reader_nodes:array<Node> pos:int64 label:
             let st:int64=node_mk(@reader_nodes 'exprstmt' reader_nodes[expr].pos)
             reader_nodes[st].a = int32<overflow='wrap'>(expr)
             body = node_mk(@reader_nodes 'block' reader_nodes[expr].pos)
-            node_set_list_1(@reader_nodes @reader_ctx.stores.lists[0] body st);
+            node_set_list_1(@reader_nodes @lists body st);
         }
     }
     reader_ctx.reader.dc_in_lazy = saved_lazy
@@ -13513,7 +13482,7 @@ rd_dc_return_tuple=(@reader_ctx:ParserContext @reader_nodes:array<Node> first:in
     if value =? 0 {return 0}
     let tup:int64=node_mk(@reader_nodes 'tuple' pos)
     reader_nodes.ptr[tup].aux = int32(7)
-    node_set_list(@reader_nodes @reader_ctx.stores.lists[0] tup values);
+    node_set_list(@reader_nodes @lists tup values);
     tup
 }
 rd_dc_statement=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$unsafe {
@@ -13569,8 +13538,8 @@ rd_dc_statement=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$u
             # (`loop c xs.pop();`: what the statement expresses is discarded)
             if reader_ctx.tokens.ptr[reader_ctx.at].symbol =? 'semi' and rd_dc_accept_semi(@reader_ctx (not reader_ctx.reader.dc_unbraced)) {
                 let discard:int64=node_mk(@reader_nodes 'block' pos)
-                let lstart:int64=reader_ctx.stores.lists[0].length
-                reader_ctx.stores.lists[0].push(int32<overflow='wrap'>(n))
+                let lstart:int64=lists.length
+                lists.push(int32<overflow='wrap'>(n))
                 reader_nodes.ptr[discard].list = int32<overflow='wrap'>(lstart)
                 reader_nodes.ptr[discard].nlist = int32(1)
                 rd_add_flag(@reader_nodes discard NF_DISCARD);
@@ -13834,7 +13803,7 @@ rd_dc_tag_unread=(@reader_ctx:ParserContext token:DewyLexeme pos:int64):>int64=>
 # What a comprehension's first collected value is (dw_collection_kind): 1 a value, 2 a dictionary
 # entry, 0 none.
 rd_dc_tail_kind=(@reader_ctx:ParserContext @reader_nodes:array<Node> statement:int64):>int64=>$unsafe {
-    dr_tail_kind(@reader_nodes @reader_ctx.stores.lists[0] statement)
+    dr_tail_kind(@reader_nodes @lists statement)
 }
 
 # (the value of a flow's last statement, through its loops and blocks; 0 for none)
@@ -13951,7 +13920,7 @@ rd_dc_target_compare=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int6
         return (-1)
     }
     let found:int64=0
-    loop entry in node_kids(@reader_nodes @reader_ctx.stores.lists[0] list) {
+    loop entry in node_kids(@reader_nodes @lists list) {
         let name:string=rd_dc_target_literal(@reader_ctx @reader_nodes entry field)
         if (name =? "") {
             return reader_ctx.reader.dc_target_problem
@@ -13990,7 +13959,7 @@ rd_dc_target_dropped_walk=(@reader_ctx:ParserContext @reader_nodes:array<Node> n
     let mask:int64=rs_isolation_children(reader_nodes[n].kind)
     if (reader_nodes[n].kind =? 'lambda') {
         mask = (((1 or 2) or 4) or 16)
-        loop c in node_kids2(@reader_nodes @reader_ctx.stores.lists[0] n) {
+        loop c in node_kids2(@reader_nodes @lists n) {
             rd_dc_target_dropped_walk(@reader_ctx @reader_nodes c);
         }
     }
@@ -14007,7 +13976,7 @@ rd_dc_target_dropped_walk=(@reader_ctx:ParserContext @reader_nodes:array<Node> n
         rd_dc_target_dropped_walk(@reader_ctx @reader_nodes int64<overflow='wrap'>(reader_nodes[n].c));
     }
     if ((mask and 16) not=? 0) {
-        loop c in node_kids(@reader_nodes @reader_ctx.stores.lists[0] n) {
+        loop c in node_kids(@reader_nodes @lists n) {
             rd_dc_target_dropped_walk(@reader_ctx @reader_nodes c);
         }
     }
@@ -14083,7 +14052,7 @@ rd_dc_target_list=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>
         }
         names.push(literal);
     }
-    node_set_list(@reader_nodes @reader_ctx.stores.lists[0] list names);
+    node_set_list(@reader_nodes @lists list names);
     list
 }
 
@@ -14222,7 +14191,7 @@ rd_dc_test_cases=(@reader_ctx:ParserContext @reader_nodes:array<Node> pos:int64)
             # (`[a=1 b=2]`: the case's arguments by name)
             let args:array<int64>=[value]
             if ((reader_nodes[value].kind =? 'record_lit') and (element.symbol =? 'lbrack')) {
-                args = node_kids(@reader_nodes @reader_ctx.stores.lists[0] value)
+                args = node_kids(@reader_nodes @lists value)
                 loop arg in args {
                     if ((reader_nodes[arg].kind not=? 'namedarg') or (reader_nodes[int64<overflow='wrap'>(reader_nodes[arg].a)].kind =? 'lambda')) {
                         return 0
@@ -14230,13 +14199,13 @@ rd_dc_test_cases=(@reader_ctx:ParserContext @reader_nodes:array<Node> pos:int64)
                 }
             }
             let case:int64=node_mk(@reader_nodes 'block' rd_mkpos(reader_ctx.file element.start))
-            node_set_list(@reader_nodes @reader_ctx.stores.lists[0] case args);
+            node_set_list(@reader_nodes @lists case args);
             cases.push(case);
         }
         if (cases.length =? 0) {
             rs_fatal(rd_mkpos(reader_ctx.file opening.start) "`$test(cases=…)` needs at least one case");
         }
-        node_set_list(@reader_nodes @reader_ctx.stores.lists[0] n cases);
+        node_set_list(@reader_nodes @lists n cases);
     }
     else {
         let value:int64=rd_dc_expr(@reader_ctx @reader_nodes 0)
@@ -14352,7 +14321,7 @@ rd_dc_type_applied=(@reader_ctx:ParserContext @reader_nodes:array<Node> left:int
     reader_ctx.reader.dc_type_args = (int64<overflow='wrap'>(reader_ctx.reader.dc_type_args) - 1)
     let n:int64=node_mk(@reader_nodes 'typeapply' pos)
     reader_nodes[n].a = int32<overflow='wrap'>(left)
-    node_set_list(@reader_nodes @reader_ctx.stores.lists[0] n args);
+    node_set_list(@reader_nodes @lists n args);
     n
 }
 
@@ -14385,7 +14354,7 @@ rd_dc_type_arguments=(@reader_ctx:ParserContext @reader_nodes:array<Node> n0:int
                             nd[0].a=int32<overflow='wrap'>(arg0)
                             return n0
                         }
-                        node_set_list_1(@reader_nodes @reader_ctx.stores.lists[0] n0 arg0)
+                        node_set_list_1(@reader_nodes @lists n0 arg0)
                         return n0
                     }
                     if (word =? DC_DICT or word =? 0) and tp[2].kind =? 'identifier' and s2 =? 'none' and tp[3].symbol =? 'rangle' {
@@ -14405,7 +14374,7 @@ rd_dc_type_arguments=(@reader_ctx:ParserContext @reader_nodes:array<Node> n0:int
                                     nd[0].b=int32<overflow='wrap'>(arg1)
                                     return n0
                                 }
-                                node_set_list_2(@reader_nodes @reader_ctx.stores.lists[0] n0 arg0 arg1)
+                                node_set_list_2(@reader_nodes @lists n0 arg0 arg1)
                                 return n0
                             }
                         }
@@ -14659,7 +14628,7 @@ rd_dc_type_arguments_slow=(@reader_ctx:ParserContext @reader_nodes:array<Node> n
             }
             let arg_start:int64=reader_ctx.at
             let arg_nodes:int64=reader_nodes.length
-            let arg_lists:int64=reader_ctx.stores.lists[0].length
+            let arg_lists:int64=lists.length
             let arg_edits:int64=reader_ctx.reader.dn_edit_at.length
             reader_ctx.reader.dc_type_args = (int64<overflow='wrap'>(reader_ctx.reader.dc_type_args) + 1)
             # In a predicate like j not=? i the lexer leaves not and =?
@@ -14672,7 +14641,7 @@ rd_dc_type_arguments_slow=(@reader_ctx:ParserContext @reader_nodes:array<Node> n
                 # the declaration's or the arm's, dw_pattern_binder)
                 reader_ctx.at = arg_start
                 node_zero_truncate(@reader_nodes arg_nodes);
-                reader_ctx.stores.lists[0].truncate(arg_lists);
+                lists.truncate(arg_lists);
                 rd_dn_edits_undo(@reader_ctx arg_edits);
                 let refined:int64=rd_dc_condition(@reader_ctx @reader_nodes n)
                 if (refined =? 0) {
@@ -14689,11 +14658,11 @@ rd_dc_type_arguments_slow=(@reader_ctx:ParserContext @reader_nodes:array<Node> n
             if word =? 0 and nargs >? 0 and reader_nodes[n].kind =? 'tname' and rd_nkids(@reader_nodes n) =? 0 and cond_named and (child =? 0 or rd_dc_comparison_token(reader_ctx.tokens[reader_ctx.at].symbol)) {
                 reader_ctx.at = arg_start
                 node_zero_truncate(@reader_nodes arg_nodes);
-                reader_ctx.stores.lists[0].truncate(arg_lists);
+                lists.truncate(arg_lists);
                 rd_dn_edits_undo(@reader_ctx arg_edits);
-                if nargs =? 1 {node_set_list_1(@reader_nodes @reader_ctx.stores.lists[0] n arg0)}
-                else if nargs =? 2 {node_set_list_2(@reader_nodes @reader_ctx.stores.lists[0] n arg0 arg1)}
-                else {node_set_list(@reader_nodes @reader_ctx.stores.lists[0] n args)}
+                if nargs =? 1 {node_set_list_1(@reader_nodes @lists n arg0)}
+                else if nargs =? 2 {node_set_list_2(@reader_nodes @lists n arg0 arg1)}
+                else {node_set_list(@reader_nodes @lists n args)}
                 nargs = 0
                 let refined:int64=rd_dc_condition(@reader_ctx @reader_nodes n)
                 if (refined =? 0) {
@@ -14727,7 +14696,7 @@ rd_dc_type_arguments_slow=(@reader_ctx:ParserContext @reader_nodes:array<Node> n
             reader_nodes[n].aux = int32<overflow='wrap'>(dims.length)
             reader_nodes[n].ival = 1
             if pack_aux2 not=? 0 {reader_nodes[n].op_ext = node_with_aux2(reader_nodes[n].op_ext int32<overflow='wrap'>(pack_aux2))}
-            node_set_list(@reader_nodes @reader_ctx.stores.lists[0] n dims);
+            node_set_list(@reader_nodes @lists n dims);
         }
         else if (length not=? 0) {
             reader_nodes[n].kind = 'tarray'
@@ -14778,9 +14747,9 @@ rd_dc_type_arguments_slow=(@reader_ctx:ParserContext @reader_nodes:array<Node> n
             if ((reader_nodes[n].kind not=? 'tname') or (rd_nkids(@reader_nodes n) not=? 0)) {
                 return 0
             }
-            if nargs =? 1 {node_set_list_1(@reader_nodes @reader_ctx.stores.lists[0] n arg0)}
-            else if nargs =? 2 {node_set_list_2(@reader_nodes @reader_ctx.stores.lists[0] n arg0 arg1)}
-            else {node_set_list(@reader_nodes @reader_ctx.stores.lists[0] n args)}
+            if nargs =? 1 {node_set_list_1(@reader_nodes @lists n arg0)}
+            else if nargs =? 2 {node_set_list_2(@reader_nodes @lists n arg0 arg1)}
+            else {node_set_list(@reader_nodes @lists n args)}
         }
         if text_length not=? 0 {
             rs_g_refine_active_set(true)
@@ -14920,7 +14889,7 @@ rd_dc_type_declaration=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>in
             let n:int64=node_mk(@reader_nodes 'typealias' pos)
             reader_nodes[n].name = token.name
             reader_nodes[n].a = int32<overflow='wrap'>(alias)
-            node_set_list2(@reader_nodes @reader_ctx.stores.lists[0] n type_params);
+            node_set_list2(@reader_nodes @lists n type_params);
             rd_add_flag(@reader_nodes n NF_GENERIC);
             rd_dn_accept_semi(@reader_ctx);
             return n
@@ -14958,7 +14927,7 @@ rd_dc_type_declaration=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>in
     let n:int64=node_mk(@reader_nodes 'struct_' pos)
     reader_nodes[n].name = token.name
     if (type_params.length >? 0) {
-        node_set_list2(@reader_nodes @reader_ctx.stores.lists[0] n type_params);
+        node_set_list2(@reader_nodes @lists n type_params);
         rd_add_flag(@reader_nodes n NF_GENERIC);
     }
     let names:array<int64>=[]
@@ -15007,7 +14976,7 @@ rd_dc_type_group=(@reader_ctx:ParserContext @reader_nodes:array<Node> first:int6
     }
     let n:int64=node_mk(@reader_nodes 'ttuple' pos)
     reader_nodes[n].aux = int32<overflow='wrap'>(TUPLE_VALUES)
-    node_set_list(@reader_nodes @reader_ctx.stores.lists[0] n members);
+    node_set_list(@reader_nodes @lists n members);
     n
 }
 
@@ -15425,8 +15394,8 @@ rd_dc_type_spelled=(@reader_ctx:ParserContext id:int64):>int64=>$unsafe {
 }
 
 rd_dc_type_spelling_of=(@reader_ctx:ParserContext id:int64):>int64=>$unsafe {
-    if (reader_ctx.reader.dc_type_spelling.length <? reader_ctx.stores.texts[0].length) {
-        reader_ctx.reader.dc_type_spelling.resize((int64<overflow='wrap'>(reader_ctx.stores.texts[0].length) + 64));
+    if (reader_ctx.reader.dc_type_spelling.length <? names.length) {
+        reader_ctx.reader.dc_type_spelling.resize((int64<overflow='wrap'>(names.length) + 64));
     }
     let name:string=rd_name_of(@reader_ctx id)
     let spelled:int64=(-1)
@@ -15533,7 +15502,7 @@ rd_dc_unpacking_assignment=(@reader_ctx:ParserContext @reader_nodes:array<Node> 
         return 0
     }
     let pattern:int64=node_mk(@reader_nodes 'tuple' pos)
-    node_set_list(@reader_nodes @reader_ctx.stores.lists[0] pattern binders);
+    node_set_list(@reader_nodes @lists pattern binders);
     let n:int64=node_mk(@reader_nodes 'assign' pos)
     reader_nodes[n].op_ext=node_with_op(reader_nodes[n].op_ext (int32<overflow='wrap'>(int64<overflow='wrap'>(int64(47)))))
     reader_nodes[n].a = int32<overflow='wrap'>(pattern)
@@ -16038,8 +16007,7 @@ rd_dc_wide_integer=(@reader_ctx:ParserContext @reader_nodes:array<Node> token:De
 }
 
 rd_dc_word=(@reader_ctx:ParserContext id:int64):>int64=>$unsafe {
-    let reader_texts=reader_ctx.stores.texts
-    dc_parser_word(@reader_ctx @reader_texts[0] id)
+    dc_parser_word(@reader_ctx @names id)
 }
 
 # The name or number written at offset at.
@@ -16683,7 +16651,7 @@ rd_dn_statement_read=(@reader_ctx:ParserContext @reader_nodes:array<Node> top:bo
     }
     let start:int64=reader_ctx.at
     let node_start:int64=reader_nodes.length
-    let list_start:int64=reader_ctx.stores.lists[0].length
+    let list_start:int64=lists.length
     let edits:int64=reader_ctx.reader.dn_edit_at.length
     reader_ctx.depth = 0
     let value:int64=0
@@ -16714,7 +16682,7 @@ rd_dn_statement_read=(@reader_ctx:ParserContext @reader_nodes:array<Node> top:bo
         if (value =? 0) {
             reader_ctx.at = start
             if reader_nodes.length not=? node_start {node_zero_truncate(@reader_nodes node_start);}
-            if reader_ctx.stores.lists[0].length not=? list_start {reader_ctx.stores.lists[0].truncate(list_start);}
+            if lists.length not=? list_start {lists.truncate(list_start);}
             reader_ctx.depth = 0
             reader_ctx.reader.dc_nothing = false
             reader_ctx.status.report_pos = report_pos
@@ -16734,7 +16702,7 @@ rd_dn_statement_read=(@reader_ctx:ParserContext @reader_nodes:array<Node> top:bo
             if reader_ctx.reader.dn_edit_at.length not=? edits {rd_dn_edits_undo(@reader_ctx edits);}
             reader_ctx.at = start
             if reader_nodes.length not=? node_start {node_zero_truncate(@reader_nodes node_start);}
-            if reader_ctx.stores.lists[0].length not=? list_start {reader_ctx.stores.lists[0].truncate(list_start);}
+            if lists.length not=? list_start {lists.truncate(list_start);}
             if reader_ctx.reader.module_nodes.length not=? module_start {reader_ctx.reader.module_nodes.truncate(module_start)}
             if reader_ctx.reader.module_lists.length not=? module_lists {reader_ctx.reader.module_lists.truncate(module_lists)}
             if reader_ctx.reader.dc_made.length >? 0 {reader_ctx.reader.dc_made.clear();}
@@ -16760,7 +16728,7 @@ rd_dn_statement_read=(@reader_ctx:ParserContext @reader_nodes:array<Node> top:bo
         else {
             reader_ctx.at = start
             if reader_nodes.length not=? node_start {node_zero_truncate(@reader_nodes node_start);}
-            if reader_ctx.stores.lists[0].length not=? list_start {reader_ctx.stores.lists[0].truncate(list_start);}
+            if lists.length not=? list_start {lists.truncate(list_start);}
             if reader_ctx.reader.dn_edit_at.length not=? edits {rd_dn_edits_undo(@reader_ctx edits);}
             reader_ctx.status.report_pos = report_pos
             reader_ctx.status.reports = reports
@@ -16945,7 +16913,7 @@ rd_dn_string=(@reader_ctx:ParserContext @reader_nodes:array<Node> token:DewyLexe
     }
     let n:int64=node_mk(@reader_nodes 'str_lit' rd_mkpos(reader_ctx.file token.start))
     reader_nodes[n].aux = 1
-    node_set_list(@reader_nodes @reader_ctx.stores.lists[0] n chunks);
+    node_set_list(@reader_nodes @lists n chunks);
     n
 }
 
@@ -17074,15 +17042,15 @@ rd_is_digit=(c:uint8):>bool=>$unsafe {
 }
 
 rd_kid=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int64 i:int64):>int64=>$unsafe {
-    int64<overflow='wrap'>(reader_ctx.stores.lists[0].ptr[(int64<overflow='wrap'>(int64<overflow='wrap'>(reader_nodes.ptr[n].list)) + int64<overflow='wrap'>(i))])
+    int64<overflow='wrap'>(lists.ptr[(int64<overflow='wrap'>(int64<overflow='wrap'>(reader_nodes.ptr[n].list)) + int64<overflow='wrap'>(i))])
 }
 
 rd_kids=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int64):>array<int64>=>$unsafe {
-    node_kids(@reader_nodes @reader_ctx.stores.lists[0] n)
+    node_kids(@reader_nodes @lists n)
 }
 
 rd_kids2=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int64):>array<int64>=>$unsafe {
-    node_kids2(@reader_nodes @reader_ctx.stores.lists[0] n)
+    node_kids2(@reader_nodes @lists n)
 }
 
 # (the one-line field reads and flag tests stay here, where they inline into their callers)
@@ -17096,7 +17064,7 @@ rd_mkpos=(file:int64 off:int64):>int64=>$unsafe {
 }
 
 rd_name_of=(@reader_ctx:ParserContext id:int64):>string=>$unsafe {
-    reader_ctx.stores.texts[0].ptr[id]
+    names.ptr[id]
 }
 
 rd_nkids=(@reader_nodes:array<Node> n:int64):>int64=>$unsafe {
@@ -17117,17 +17085,17 @@ rd_reader_initialize_names=(@reader_ctx:ParserContext):>void=>$unsafe {
 }
 
 rd_set_list=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int64 xs:array<int64>):>void=>$unsafe {
-    node_set_list(@reader_nodes @reader_ctx.stores.lists[0] n xs);
+    node_set_list(@reader_nodes @lists n xs);
 }
 
 rd_set_list2=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int64 xs:array<int64>):>void=>$unsafe {
-    node_set_list2(@reader_nodes @reader_ctx.stores.lists[0] n xs);
+    node_set_list2(@reader_nodes @lists n xs);
 }
 
 # Only syntactically empty contributions: no guessed result type and no skipped effects.
 rd_dc_empty_block=(@reader_ctx:ParserContext @reader_nodes:array<Node> item:int64):>bool=>$unsafe {
     if reader_nodes[item].kind not=? 'block' or rd_has_flag(@reader_nodes item NF_COMPREHENSION) {return false}
-    loop statement in node_kids(@reader_nodes @reader_ctx.stores.lists[0] item) {
+    loop statement in node_kids(@reader_nodes @lists item) {
         let kind=reader_nodes[statement].kind
         if kind =? 'assign' or kind =? 'vardecl' {continue}
         if kind =? 'exprstmt' and rd_dc_empty_block(@reader_ctx @reader_nodes int64(reader_nodes[statement].a)) {continue}
@@ -17186,7 +17154,7 @@ rd_dc_array_without_empty=(@reader_ctx:ParserContext @reader_nodes:array<Node> n
     let maximum:int64=-1
     loop gap in gaps {if gap >=? 0 {minimum=min(minimum gap); maximum=max(maximum gap)}}
     if maximum >? minimum {result=rd_dc_rows(@reader_ctx @reader_nodes n cells gaps pos)}
-    else {node_set_list(@reader_nodes @reader_ctx.stores.lists[0] n cells);}
+    else {node_set_list(@reader_nodes @lists n cells);}
     if result =? 0 or effects.length =? 0 {return result}
     # All contributions were empty: run their effects, then the receiving empty literal.
     let last=node_mk(@reader_nodes 'exprstmt' pos)
@@ -17253,7 +17221,7 @@ rd_dc_discarded_entries=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:i
             }
         }
     }
-    node_set_list(@reader_nodes @reader_ctx.stores.lists[0] n entries);
+    node_set_list(@reader_nodes @lists n entries);
     let last=node_mk(@reader_nodes 'exprstmt' pos)
     reader_nodes[last].a=int32(n)
     statements.push(last)

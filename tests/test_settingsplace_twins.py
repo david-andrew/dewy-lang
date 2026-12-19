@@ -36,7 +36,7 @@ invoke=(f:<():>void>)=>{
 main=()=>{let f=make;invoke(@f)}
 """)
     compare_builds(compiler, tmp_path, monkeypatch,
-                   ('dewy_reader_host', 'dewy_reader_state',
+                   ('dewy_reader_state',
                     'reader_service_ops', 'setting_scopes', 'program_settings',
                     'directive_ops', 'directive_queries', 'checker_instances',
                     'checker_program', 'parallel_ops', 'checks_thin_expr', 'poly_ops', 'float_ops', 'copy_ops', 'lower_functions', 'deadlock_walk', 'deadlock_certificates', 'checker_call_values', 'concurrency_tasks', 'concurrency_waits', 'constant_checks', 'lower_races', 'partial_checks'), [path, floats, header, values], flags=((), ('--release',)))
