@@ -7014,7 +7014,7 @@ an integer, a byte `b'x'`, `true`, `false` or `none`), or literals joined with `
 (`b' ' | b'\t' => ...` matches either byte), may stand bare on the
 left of an arm, inside sequence patterns too: `"quit" => ...`, `0 => ...`,
 `"+" | "-" => ...` and `("users" id) => ...` are `<"quit">`, `<0>`, `<'+'|'-'>` and
-`(<"users"> id)`. Bracketed patterns join the same way, with each other or with bare literals: `<1> | <2>` and `<1> | 2` are `<1|2>`. Literals of different kinds may join too: `true | false`, `<true|false>` and `"a" | 7` (on a `string|int`) match any of their values. Any other bare name arm matches every value and binds it, with a
+`(<"users"> id)`. Bracketed patterns join the same way, with each other or with bare literals: `<1> | <2>` and `<1> | 2` are `<1|2>`. Literals of different kinds may join too: `true | false`, `<true|false>` and `"a" | 7` (on a `string|int`) match any of their values. A type in brackets joins literals as well: `<string> | <7>` and `<string | 7>` match any string and the int 7, and an arm for the other ints may follow; bare, `string | 7` is an error, since `string` there would be a name. Any other bare name arm matches every value and binds it, with a
 warning; one that hides a value in scope is an error, since beside literal arms
 `limit => ...` reads as comparing with `limit`, which it does not. An optional
 payload arm such as `n:int64` also narrows the original variable or field to

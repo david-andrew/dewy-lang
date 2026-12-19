@@ -706,7 +706,27 @@ rd_dc_arm=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$unsafe 
     let first:DewyLexeme=reader_ctx.tokens[reader_ctx.at]
     # (`true | false`, `"a" | 7`: literals no one type holds, each its own pattern)
     let alternatives:array<int64>=[]
-    if rd_dc_or_literals_at(@reader_ctx) {
+    let joined:int64=rd_dc_or_literals_at(@reader_ctx)
+    if joined =? 3 {
+        # (`string | 7`: a name joined to a literal, which no pattern reads)
+        let name:DewyLexeme=reader_ctx.tokens[reader_ctx.reader.dc_or_name_at]
+        let spelled:string=rd_dn_payload(@reader_ctx name)
+        let last:int64=reader_ctx.at
+        loop reader_ctx.tokens[last + 1].symbol not=? 'function' {last += 1}
+        let bytes=reader_ctx.source as array<uint8>
+        let typed:array<uint8>=[]
+        let flat:array<uint8>=[b'<']
+        loop k in [int64<overflow='wrap'>(first.start)..int64<overflow='wrap'>(reader_ctx.tokens[last].stop)) {
+            if k =? int64<overflow='wrap'>(name.start) {typed.push(b'<')}
+            if k =? int64<overflow='wrap'>(name.stop) {typed.push(b'>')}
+            typed.push(bytes[k])
+            if bytes[k] not=? b'<' and bytes[k] not=? b'>' {flat.push(bytes[k])}
+        }
+        if int64<overflow='wrap'>(name.stop) =? int64<overflow='wrap'>(reader_ctx.tokens[last].stop) {typed.push(b'>')}
+        flat.push(b'>')
+        return rd_dc_hint(@reader_ctx rd_mkpos(reader_ctx.file name.start) "`{spelled}` here would be a name, not the type: write `{typed as string ?? spelled}` (or `{flat as string ?? spelled}`)")
+    }
+    if joined >? 0 {
         alternatives=rd_dc_or_literals(@reader_ctx @reader_nodes)
         if alternatives.length =? 0 {return 0}
     } else {
@@ -11684,16 +11704,20 @@ rd_dc_byte_pattern=(@reader_ctx:ParserContext @reader_nodes:array<Node> pos:int6
 }
 
 # Whether the arm's pattern at the cursor is literals joined with `|` that no one literal type
-# holds: a boolean among them (`true | false`, `<true|false>`), or text and integers (`"a" | 7`,
-# `<"a"> | <7>`), each alone or in brackets, up to the arm's `=>`. O(tokens to `=>`).
-rd_dc_or_literals_at=(@reader_ctx:ParserContext):>bool=>$unsafe {
+# holds: 1 for a boolean among them (`true | false`, `<true|false>`), or text and integers
+# (`"a" | 7`, `<"a"> | <7>`); 2 for types in brackets joined to literals (`<string> | <7>`,
+# `<string | 7>`, the type `string | 7` a pattern reads as its members, docs/design/match.md);
+# 3 for a bare name joined to a literal (`string | 7`, dc_or_name_at its token); else 0. Each
+# alone or in brackets, up to the arm's `=>`. O(tokens to `=>`).
+rd_dc_or_literals_at=(@reader_ctx:ParserContext):>int64=>$unsafe {
     let j:int64=reader_ctx.at
     let open=false
     let kinds:int64=0
     let count:int64=0
+    let bare_name:int64=-1
     loop true {
         if reader_ctx.tokens[j].symbol =? 'langle' {
-            if open {return false}
+            if open {return 0}
             open=true
             j += 1
         }
@@ -11702,30 +11726,67 @@ rd_dc_or_literals_at=(@reader_ctx:ParserContext):>bool=>$unsafe {
         if leaf >? 0 {kinds |= 2; j += leaf}
         else if t.kind =? 'boolean' {kinds |= 1; j += 1}
         else if rd_dc_pattern_text(@reader_ctx t) {kinds |= 4; j += 1}
-        else {return false}
+        else if rd_dc_or_name_at(@reader_ctx j) {
+            kinds |= 8
+            if not open and bare_name <? 0 {bare_name=j}
+            j += 1
+        }
+        else {return 0}
         count += 1
         if open and reader_ctx.tokens[j].symbol =? 'rangle' {open=false; j += 1}
         if reader_ctx.tokens[j].symbol not=? 'pipe' {break}
         j += 1
     }
-    not open and count >? 1 and reader_ctx.tokens[j].symbol =? 'function' and ((kinds & 1) not=? 0 or kinds =? 6)
+    if open or count <=? 1 or reader_ctx.tokens[j].symbol not=? 'function' {return 0}
+    if kinds & 8 not=? 0 {
+        if kinds =? 8 {return 0}
+        if bare_name >=? 0 {
+            reader_ctx.reader.dc_or_name_at = bare_name
+            return 3
+        }
+        return 2
+    }
+    if (kinds & 1) not=? 0 or kinds =? 6 {1} else {0}
 }
 
-# The literals rd_dc_or_literals_at found, one `plit` each, the cursor at the arm's `=>`; empty
-# when one does not read. O(literals).
+# Whether the token at `at` is a plain name a type pattern reads (`string`, `Busy`), followed by
+# `|`, `>` or the arm's `=>`: not a reserved word, `none`, or a name with arguments. O(1).
+rd_dc_or_name_at=(@reader_ctx:ParserContext at:int64):>bool=>$unsafe {
+    let t:DewyLexeme=reader_ctx.tokens[at]
+    if t.kind not=? 'identifier' or t.symbol not=? 'none' {return false}
+    let id:int64=int64<overflow='wrap'>(t.name)
+    if id =? reader_ctx.reader.dn_none_id or rd_dn_reserved(@reader_ctx id) {return false}
+    let after:DewyToken=reader_ctx.tokens[at + 1].symbol
+    after =? 'pipe' or after =? 'rangle' or after =? 'function'
+}
+
+# The members rd_dc_or_literals_at found, one `plit` per literal and one `ptype` per type, the
+# cursor at the arm's `=>`; empty when one does not read. O(members).
 rd_dc_or_literals=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>array<int64>=>$unsafe {
     let parts:array<int64>=[]
     loop true {
         rd_dn_accept(@reader_ctx 'langle');
         let token:DewyLexeme=reader_ctx.tokens[reader_ctx.at]
-        let leaf:int64=rd_dc_int_leaf(@reader_ctx reader_ctx.at)
-        if leaf =? 0 {leaf = 1}
-        let before:int64=reader_ctx.at
-        let value:int64=rd_dc_atom(@reader_ctx @reader_nodes)
-        if value =? 0 or reader_ctx.at not=? before + leaf {return []}
-        let p:int64=node_mk(@reader_nodes 'plit' rd_mkpos(reader_ctx.file token.start))
-        reader_nodes[p].a = int32<overflow='wrap'>(value)
-        parts.push(p)
+        let pos:int64=rd_mkpos(reader_ctx.file token.start)
+        if rd_dc_or_name_at(@reader_ctx reader_ctx.at) {
+            reader_ctx.reader.dc_type_args = (int64<overflow='wrap'>(reader_ctx.reader.dc_type_args) + 1)
+            let t:int64=rd_dc_annotation(@reader_ctx @reader_nodes dn_power('pipe'))
+            reader_ctx.reader.dc_type_args = (int64<overflow='wrap'>(reader_ctx.reader.dc_type_args) - 1)
+            let next:DewyToken=rd_dn_peek(@reader_ctx)
+            if t =? 0 or (next not=? 'pipe' and next not=? 'rangle') {return []}
+            let p:int64=node_mk(@reader_nodes 'ptype' pos)
+            reader_nodes[p].a = int32<overflow='wrap'>(t)
+            parts.push(p)
+        } else {
+            let leaf:int64=rd_dc_int_leaf(@reader_ctx reader_ctx.at)
+            if leaf =? 0 {leaf = 1}
+            let before:int64=reader_ctx.at
+            let value:int64=rd_dc_atom(@reader_ctx @reader_nodes)
+            if value =? 0 or reader_ctx.at not=? before + leaf {return []}
+            let p:int64=node_mk(@reader_nodes 'plit' pos)
+            reader_nodes[p].a = int32<overflow='wrap'>(value)
+            parts.push(p)
+        }
         rd_dn_accept(@reader_ctx 'rangle');
         if not rd_dn_accept(@reader_ctx 'pipe') {break}
     }
