@@ -1245,24 +1245,32 @@ fact_either_from_snap=(@s:FactState x:ConditionWord snap_x:FactLeafSnap x_truth:
     fact_implication(@s [fact_inverse(p[0]) p[1] p[2] p[3] p[4]] q)
     fact_implication(@s [fact_inverse(q[0]) q[1] q[2] q[3] q[4]] p)
 }
+# A grouped leaf captured again in the joined state: a pure comparison, which reads no index
+# (its bound would be a new obligation there) and calls nothing. Each leaf's implication holds
+# by itself (a refuted `y and (x1 or x2)` refutes `y and x1`), so an impure one is only
+# skipped. O(leaf syntax), at most 16 nodes.
+fact_either_leaf_pure=(leaf:ConditionWord membership_owner:bool):>bool=>$unsafe {
+    if nodes.ptr[leaf].kind not=? 'binary' or not fact_comparison_raw(node_op(nodes.ptr[leaf].op_ext)) {return false}
+    let budget:ConditionWord=16
+    # A built-in comparison of a name with a string literal has no user
+    # hook. Recapturing it reads only that name from the joined state.
+    if nodes.ptr[leaf].aux =? 2 and (node_op(nodes.ptr[leaf].op_ext) =? int32(69) or node_op(nodes.ptr[leaf].op_ext) =? int32(70)) {
+        let a=ConditionWord(nodes.ptr[leaf].a)
+        let b=ConditionWord(nodes.ptr[leaf].b)
+        if nodes.ptr[b].kind =? 'ident' {let tmp=a; a=b; b=tmp}
+        if nodes.ptr[a].kind not=? 'ident' or nodes.ptr[b].kind not=? 'str_lit' {return false}
+        return fact_cond_pure_no_var(a 0 0 membership_owner @budget) and fact_cond_pure_no_var(b 0 0 membership_owner @budget)
+    }
+    fact_cond_pure_no_var2(leaf 0 0 -1 false membership_owner @budget)
+}
 fact_either_grouped_snap=(@s:FactState grouped:ConditionWord single:ConditionWord snap_single:FactLeafSnap sense:bool single_truth:bool membership_owner:bool):>void=>$unsafe {
     let dual=if sense {'or_'} else {'and_'}
     if nodes.ptr[grouped].kind not=? dual {return}
     let leaves:array<int64>=[]
     if not fact_cond_flatten(grouped (not sense) membership_owner @leaves) or leaves.length >? 4 {return}
     loop leaf in leaves {
-        if nodes.ptr[leaf].kind not=? 'binary' or not fact_comparison_raw(node_op(nodes.ptr[leaf].op_ext)) {return}
-        let budget:ConditionWord=16
-        if nodes.ptr[leaf].aux =? 2 and (node_op(nodes.ptr[leaf].op_ext) =? int32(69) or node_op(nodes.ptr[leaf].op_ext) =? int32(70)) {
-            let a=ConditionWord(nodes.ptr[leaf].a)
-            let b=ConditionWord(nodes.ptr[leaf].b)
-            if nodes.ptr[b].kind =? 'ident' {let tmp=a; a=b; b=tmp}
-            if nodes.ptr[a].kind not=? 'ident' or nodes.ptr[b].kind not=? 'str_lit' {return}
-            if not fact_cond_pure_no_var(a 0 0 membership_owner @budget) or not fact_cond_pure_no_var(b 0 0 membership_owner @budget) {return}
-        } else if not fact_cond_pure_no_var2(leaf 0 0 -1 false membership_owner @budget) {return}
-    }
-    loop leaf in leaves {
         if not s.live or not fact_either_can_add(@s) {return}
+        if not fact_either_leaf_pure(leaf membership_owner) {continue}
         let v=fact_capture(leaf @s)
         let snap_v=fact_either_snap(v @s)
         let p=fact_leaf_literal_snap(@s v snap_v (not sense))
@@ -1296,20 +1304,8 @@ fact_either_grouped=(@s:FactState grouped:ConditionWord single:ConditionWord @si
     let leaves:array<int64>=[]
     if not fact_cond_flatten(grouped (not sense) membership_owner @leaves) or leaves.length >? 4 {return}
     loop leaf in leaves {
-        if nodes.ptr[leaf].kind not=? 'binary' or not fact_comparison_raw(node_op(nodes.ptr[leaf].op_ext)) {return}
-        let budget:ConditionWord=16
-        # A built-in comparison of a name with a string literal has no user
-        # hook. Recapturing it reads only that name from the joined state.
-        if nodes.ptr[leaf].aux =? 2 and (node_op(nodes.ptr[leaf].op_ext) =? int32(69) or node_op(nodes.ptr[leaf].op_ext) =? int32(70)) {
-            let a=ConditionWord(nodes.ptr[leaf].a)
-            let b=ConditionWord(nodes.ptr[leaf].b)
-            if nodes.ptr[b].kind =? 'ident' {let tmp=a; a=b; b=tmp}
-            if nodes.ptr[a].kind not=? 'ident' or nodes.ptr[b].kind not=? 'str_lit' {return}
-            if not fact_cond_pure_no_var(a 0 0 membership_owner @budget) or not fact_cond_pure_no_var(b 0 0 membership_owner @budget) {return}
-        } else if not fact_cond_pure_no_var2(leaf 0 0 -1 false membership_owner @budget) {return}
-    }
-    loop leaf in leaves {
         if not s.live {return}
+        if not fact_either_leaf_pure(leaf membership_owner) {continue}
         let v=fact_capture(leaf @s)
         let leaf_state=s
         fact_either(@s v @leaf_state (not sense) single @single_state single_truth)
