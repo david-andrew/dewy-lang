@@ -1,0 +1,38 @@
+# N-D contracts use the existing refinement engine and immutable projections.
+# Internal paths: -2 is rank, -3-axis is an extent; ordinary array length is -1.
+# Signature work is O(parameters + dimensions), only for written shapes. Call
+# transfer is O(rank), capped at four for scalar indexing, with indexed facts.
+# Floating matrix algorithms use at most two axes and immutable successful
+# result projections; classification is cached, and only demanded calls run it.
+from p"facts.jo" import (FactState)
+from p"nd_contract_query.dewy" import (NdQueryWord nd_query_call nd_query_plain_store nd_query_reads_only nd_query_mutable_call nd_query_mutable_entry nd_query_mutable_check nd_query_mutable_handle nd_query_call_entry nd_query_reset)
+
+const ND_STORAGE_VALID:int64=(-2147483647)
+
+let nd_shape_predicates:dict<int64 bool>=[]
+let nd_result_bindings:dict<int64 [int64 bool]>=[] # local -> candidate result type, explicitly shaped storage
+let nd_mutable_signatures:dict<int64 array<int64>>=[]
+let nd_mutable_instances:dict<int64 array<int64>>=[]
+let nd_mutable_checks:dict<int64 array<int64>>=[]
+# A record contract's entry check on a `@` argument (refine_rare ref_record_entry_contracts),
+# by the argument: lowering tests it where the facts left it unproven (refine_gen_args).
+let nd_entry_arg_checks:dict<int64 int64>=[]
+let nd_return_shape_checks:dict<int64 bool>=[]
+
+# A shape written in two places interns to one predicate: a diagnostic then
+# names neither declaration rather than whichever was read last. O(1).
+let nd_span_shared:dict<int64 bool>=[]
+
+let fact_nd_names:dict<int64 int64>=[]
+let fact_nd_functions:array<int64>=[]
+
+# Shared entry points for classification and contract transfer.
+fact_nd_call=(n:int64):>int64=>{$runtime_checks nd_query_call(NdQueryWord(n))}
+fact_nd_plain_store=(n:int64):>bool=>{$runtime_checks nd_query_plain_store(NdQueryWord(n))}
+fact_nd_reads_only=(n:int64):>bool=>{$runtime_checks nd_query_reads_only(NdQueryWord(n))}
+nd_mutable_call=(n:int64):>bool=>{$runtime_checks nd_query_mutable_call(NdQueryWord(n))}
+nd_mutable_entry=(f:int64 @s:FactState):>void=>{$runtime_checks nd_query_mutable_entry(NdQueryWord(f) @s)}
+nd_mutable_check=(n:int64 @s:FactState values:array<int64>):>void=>{$runtime_checks nd_query_mutable_check(NdQueryWord(n) @s values)}
+nd_mutable_handle=(n:int64):>bool=>{$runtime_checks nd_query_mutable_handle(NdQueryWord(n))}
+nd_call_entry=(n:int64 @s:FactState @values:array<int64>):>void=>{$runtime_checks nd_query_call_entry(NdQueryWord(n) @s @values)}
+nd_contracts_reset=():>void=>{$runtime_checks nd_query_reset()}

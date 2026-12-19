@@ -18,7 +18,7 @@ use 'facts.jo'
 use 'directives.jo'
 use 'exact.dewy'
 use 'expr.jo'
-use 'nd_contracts.jo'
+use 'nd_contracts.dewy'
 main = ():
     nodes = fill(Node(), 64)
     exact_marks = fill(u8(0), 64)

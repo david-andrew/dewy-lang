@@ -17,9 +17,6 @@ BRIDGES = {
                    "dir_module_start dir_module_end dir_find dir_value dir_code_slot"),
     "frontend": ("Bind the source reader to the available bootstrap frontend.", "source_force_body"),
     "main": ("Adapt the no-argument versioning callback and enter the Dewy CLI.", "driver_version main"),
-    "nd_contracts": ("Forward calls with the shared contract tables and checker state.",
-                     "fact_nd_call fact_nd_plain_store fact_nd_reads_only nd_mutable_call nd_mutable_entry "
-                     "nd_mutable_check nd_mutable_handle nd_call_entry nd_contracts_reset"),
     "opt": ("Bind stable workspace addresses and expose value-only opcode table lookups.",
             "opt_bind_addresses o_pure o_defines kills_memory cse_arity o_operand_mask o_resize_fast o_resize_one"),
     "par": ("Read an unaligned native word.", "pr"),
