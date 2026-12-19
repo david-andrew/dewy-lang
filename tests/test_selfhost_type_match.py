@@ -21,7 +21,7 @@ coercible = (n: int, source: int, dest: int) -> bool:
     assert(n == 0)
     if grow_match:
         grow_match = false
-        loop i in [0..160]: types.push(TypeInfo()); args.push(0); structs.push(StructInfo())
+        loop i in [0..160]: types.push(TypeInfo()); type_args.push(0); structs.push(StructInfo())
         empty: int[]
         assert(tm_match(T_INT, T_INT, empty, 0) == 0)
     source == allow_source and dest == allow_dest
@@ -30,14 +30,14 @@ match_effect = (source: int, dest: int, values: mut int[]) -> bool:
     events.push("effects:{source}:{dest}")
     if source != 5 or dest != 9: return false
     values[1] = T_STR
-    loop i in [0..160]: types.push(TypeInfo()); args.push(0)
+    loop i in [0..160]: types.push(TypeInfo()); type_args.push(0)
     true
 match_binding = type_match_bind(&inference_input, &active, &T_NEVER, &T_MATH_INT, &T_NONE)
 union_of = (values: int[]) -> int:
     if values.len() == 0: return T_NEVER
     if values.len() == 1: return values[0]
-    first = args.len()
-    loop value in values: args.push(i32(value))
+    first = type_args.len()
+    loop value in values: type_args.push(i32(value))
     si = structs.len(); structs.push(StructInfo(union_=true, targs=i32(first), ntargs=i32(values.len())))
     hv = 0
     loop value in values:
@@ -45,15 +45,15 @@ union_of = (values: int[]) -> int:
     types.push(TypeInfo(kind=.enum_, st=i32(si), flags=i32(hv)))
     types.len() - 1
 record = (kind: TK, decl: int, values: int[]) -> int:
-    first = args.len()
-    loop value in values: args.push(i32(value))
+    first = type_args.len()
+    loop value in values: type_args.push(i32(value))
     si = structs.len(); structs.push(StructInfo(decl=i32(decl), targs=i32(first), ntargs=i32(values.len())))
     types.push(TypeInfo(kind=kind, st=i32(si), flags=1))
     types.len() - 1
 main = ():
     inference_host.mk_union = union_of
     loop word in [8, 4]:
-        types = [TypeInfo()]; args = []; table = []; structs = []
+        types = [TypeInfo()]; type_args = []; table = []; structs = []
         binds = 0; var_counter = 0; secrets_seen = false; values_any = false
         events = []; ptr_size = word; active = false; dewy = false
         allow_source = 0; allow_dest = 0

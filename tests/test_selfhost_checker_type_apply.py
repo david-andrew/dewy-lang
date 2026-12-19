@@ -51,8 +51,8 @@ apply_layout = (n: int, name: int) -> bool:
     true
 targ = (t: int) -> int:
     n = node(.tname, 0, t, 3); nodes[n].type = i32(t); n
-apply = (base: int, args: int[]) -> int:
-    n = node(.typeapply, base, 0, 0, args); nodes[n].c = i32(node(.tname, 0, T_BOOL, 3)); n
+apply = (base: int, type_args: int[]) -> int:
+    n = node(.typeapply, base, 0, 0, type_args); nodes[n].c = i32(node(.tname, 0, T_BOOL, 3)); n
 named = (k: NK, name: int, a: int = 0) -> int:
     n = node(k, a); nodes[n].name = i32(name); n
 run = (n: int, expected: int = 0):

@@ -79,7 +79,7 @@ run = (kind: int, ref: int, flags: int = 0, expected: int = 0):
     print("{n}:{r.type}:{r.bypass}:{nodes[n].aux}:{nodes[n].sym}:{nodes[n].type}:{int(nodes[n].flags)}")
 prepare_idents = ():
     prepare()
-    refine = false
+    refine_active = false
     fns.push(FnInst(kind = 0))
     fns.push(FnInst(kind = 4))
     ctxs.push(FnCtx(inst = 1, parent = -1, mod = 0))

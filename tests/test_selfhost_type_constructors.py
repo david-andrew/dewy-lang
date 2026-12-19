@@ -12,7 +12,7 @@ pytestmark = pytest.mark.nightly
 
 DRIVER = r'''
 types: TypeInfo[] = [TypeInfo()]
-args: i32[]
+type_args: i32[]
 table: i32[]
 structs: StructInfo[]
 binds = 0
@@ -25,9 +25,9 @@ unused_inst = (a: int, values: int[]) -> int: 0
 unused_make = (t: TypeInfo, values: int[]) -> int: 0
 unused_union = (values: int[]) -> int: 0
 inference_host = TypeInferenceHost(unused_three, unused_subst, unused_one, unused_two, unused_subst, unused_four, unused_inst, unused_make, unused_union)
-inference_input = TypeInferenceInput(&types, &structs, &args, &binds, &inference_host)
+inference_input = TypeInferenceInput(&types, &structs, &type_args, &binds, &inference_host)
 inference_binding = type_inference_bind(&inference_input)
-intern_binding = type_intern_bind(&types, &args, &table)
+intern_binding = type_intern_bind(&types, &type_args, &table)
 events: str[]
 reenter = false
 ptr_size = 8
@@ -73,7 +73,7 @@ binding = type_constructor_bind(&input)
 main = ():
     loop word in [8, 4]:
         types = [TypeInfo()]
-        args = []; table = []; structs = []
+        type_args = []; table = []; structs = []
         binds = 0; var_counter = 0; secrets_seen = false; values_any = false
         events = []
         ptr_size = word
@@ -83,9 +83,9 @@ main = ():
         assert(types[T_MATH_INT].rep == .tagged_int and (types[T_NEVER].flags & 10) == 10)
         assert(types[T_VEC3].size == 12 and types[T_VEC3].align == 4 and types[T_IVEC4].sign)
         saved_types = types
-        saved_args = args
+        saved_args = type_args
         saved_table = table
-        nt = types.len(); na = args.len()
+        nt = types.len(); na = type_args.len()
         array: int = int(tb_mk_array(T_INT))
         assert(tb_mk_array(T_INT) == array)
         secret: int = int(tb_mk_secret(T_INT))
@@ -122,7 +122,7 @@ main = ():
         low = int(tb_mk_fixed(T_INT, -9223372036854775807 - 1))
         assert(types[low].bits == 0)
         fresh = int(tb_mk_var())
-        assert(types[fresh].args == i32(args.len()) and types[fresh].nargs == 0 and (types[fresh].flags & 1) == 1)
+        assert(types[fresh].args == i32(type_args.len()) and types[fresh].nargs == 0 and (types[fresh].flags & 1) == 1)
         tuple: int = int(tb_mk_tuple([T_INT, T_STR], false))
         values: int = int(tb_mk_values([T_INT, T_STR]))
         assert(tuple != values and values_any and types[values].sign)
@@ -132,7 +132,7 @@ main = ():
         assert(a != b and types[a].mod == 123 and types[a].kind == .module)
         assert(saved_types.len() == nt and saved_args.len() == na and saved_table != table, "constructor arena snapshots")
         loop t in types: print("{int(t.kind)}:{t.elem}:{t.bits}:{t.flags}:{t.id}:{t.size}:{t.align}:{t.args}:{t.nargs}:{t.st}:{t.mod}:{int(t.rep)}:{t.sign}:{t.mutmask}")
-        print(args)
+        print(type_args)
         print(table)
         print(events)
     print("ok")

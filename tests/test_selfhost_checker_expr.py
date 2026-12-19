@@ -148,10 +148,10 @@ zc_binding = checker_call_bind(&zc_input)
 cq_names: int[] = [0]
 cq_set = 9
 cq_order_host = (n: int, given: int[], final: int[]): events.push("order:{n}")
-cq_overlap_host = (args: int[], mask: int, pos: int): events.push("overlap:{mask}")
+cq_overlap_host = (type_args: int[], mask: int, pos: int): events.push("overlap:{mask}")
 cq_float_host = (n: int): events.push("float:{n}")
 cq_float_names: int[] = [0, 0, 0, 0]
-cq_habit_host = (n: int, name: int, args: int[]): events.push("habit:{n}")
+cq_habit_host = (n: int, name: int, type_args: int[]): events.push("habit:{n}")
 cq_host = CheckerCallQueryHost(cq_order_host, cq_overlap_host, cq_float_host, cq_habit_host)
 cq_family: int[]
 cq_input = CheckerCallQueryInput(&nodes, &lists, &files, &cq_names, &cq_set, &fns, &cq_float_names, &cq_host, &syms, &names, &cq_family, &cq_family, &cq_family, &cq_family, &cq_family, &cq_family)
@@ -391,51 +391,51 @@ zm_error = false
 receiver_literal_hint = (recv: int, name: int, count: int, expected: int, pos: int) -> int:
     events.push("receiver:{recv}:{name}:{count}:{expected}:{type_receiver_at}")
     zm_hint
-call_member_prepare = (n: int, callee: int, recv: int, rt: mut int, args: int[], expected: int) -> int:
+call_member_prepare = (n: int, callee: int, recv: int, rt: mut int, type_args: int[], expected: int) -> int:
     events.push("member-prepare:{recv}:{rt}:{type_receiver_at}")
     if zm_receiver_type != 0: rt = zm_receiver_type
     if zm_grow:
         zm_grow = false
         loop i in [0..256): nodes.push(Node()); types.push(TypeInfo())
     zm_prepared
-call_member_type = (n: int, callee: int, rt: int, fname: int, args: int[], expected: int) -> int:
-    events.push("member-type:{rt}:{fname}:{args}:{expected}")
+call_member_type = (n: int, callee: int, rt: int, fname: int, type_args: int[], expected: int) -> int:
+    events.push("member-type:{rt}:{fname}:{type_args}:{expected}")
     if zm_error: print(events); exit(19)
     T_BOOL
-call_member_callable = (n: int, callee: int, recv: int, rt: int, fname: int, args: int[], expected: int) -> int:
+call_member_callable = (n: int, callee: int, recv: int, rt: int, fname: int, type_args: int[], expected: int) -> int:
     events.push("member-field:{recv}:{rt}:{fname}")
     zm_field
-call_member_tail = (n: int, callee: int, recv: int, rt: int, fname: mut int, args: mut int[], expected: int) -> int:
-    events.push("member-tail:{recv}:{rt}:{fname}:{args}")
+call_member_tail = (n: int, callee: int, recv: int, rt: int, fname: mut int, type_args: mut int[], expected: int) -> int:
+    events.push("member-tail:{recv}:{rt}:{fname}:{type_args}")
     if zm_error: print(events); exit(19)
     if zm_name != 0: fname = zm_name
-    if zm_extra != 0: args.push(zm_extra)
+    if zm_extra != 0: type_args.push(zm_extra)
     zm_tail
-check_soa_method = (n: int, recv: int, fname: int, args: int[], expected: int) -> int:
-    events.push("member-soa:{recv}:{fname}:{args}")
+check_soa_method = (n: int, recv: int, fname: int, type_args: int[], expected: int) -> int:
+    events.push("member-soa:{recv}:{fname}:{type_args}")
     T_FLOAT
 dewy_len_check = (callee: int, member: bool, rt: int, recv: int): events.push("member-len:{rt}:{recv}")
-path_literal_module = (n: int, callee: int, args: int[]) -> int: zc_module
-path_args = (n: int, callee: int, args: int[], pm: int) -> int[]: args
+path_literal_module = (n: int, callee: int, type_args: int[]) -> int: zc_module
+path_args = (n: int, callee: int, type_args: int[], pm: int) -> int[]: type_args
 path_finish = (n: int, callee: int): int(n)
-call_name_early = (n: int, name: int, mod_scope: int, args: int[], expected: int, ufcs: bool) -> int:
-    if mod_scope >= 0 or args.len() != 1: events.push("by-name:{name}:{mod_scope}:{args}:{ufcs}")
+call_name_early = (n: int, name: int, mod_scope: int, type_args: int[], expected: int, ufcs: bool) -> int:
+    if mod_scope >= 0 or type_args.len() != 1: events.push("by-name:{name}:{mod_scope}:{type_args}:{ufcs}")
     zn_early
 call_name_intrinsic = (n: int, ii: int) -> int: if zn_hidden: -2 else: ii
 take_name = 21
 relocate_name = 22
 release_name = 21
-call_name_array = (n: int, name: int, mod_scope: int, args: int[], expected: int, ufcs: bool, ii: int) -> int:
+call_name_array = (n: int, name: int, mod_scope: int, type_args: int[], expected: int, ufcs: bool, ii: int) -> int:
     events.push("array:{name}:{ii}")
     zn_array
-call_name_sym = (n: int, name: int, mod_scope: int, s: int, args: int[], expected: int, hidden_assert: bool, decls: mut int[]) -> int:
+call_name_sym = (n: int, name: int, mod_scope: int, s: int, type_args: int[], expected: int, hidden_assert: bool, decls: mut int[]) -> int:
     events.push("sym:{name}:{s}:{hidden_assert}")
     if zn_builtin: decls.push(name)
     zn_sym
-call_name_collect = (n: int, name: int, mod_scope: int, args: int[], expected: int, ufcs: bool, decls: mut int[]) -> int:
+call_name_collect = (n: int, name: int, mod_scope: int, type_args: int[], expected: int, ufcs: bool, decls: mut int[]) -> int:
     if zn_decls: decls.push(name)
     zn_collect
-call_name_unknown = (n: int, name: int, mod_scope: int, args: int[], expected: int, ufcs: bool, ii: int, hidden_assert: bool) -> int:
+call_name_unknown = (n: int, name: int, mod_scope: int, type_args: int[], expected: int, ufcs: bool, ii: int, hidden_assert: bool) -> int:
     events.push("unknown-call:{name}:{ii}:{hidden_assert}")
     if zn_fatal: print("unknown-call:{name}"); exit(19)
     xe_call_host(n, expected)
@@ -558,12 +558,12 @@ for _table in (IDENT_JO, LITERAL_JO, CONDITIONAL_JO, LOGIC_JO, MEMBER_JO, INDEX_
 # (the zero-argument call style check has its own differential: here it asks nothing)
 JO_DOUBLES['call_style.dewy'] = 'call_style_form=(n:int64):>int64=>0\ncall_style_check=(n:int64 packed:int64 t:int64):>void=>{}\n'
 JO_DOUBLES['call_style.jo'] = "call_style_form = (n: int) -> int: 0\ncall_style_check = (n: int, packed: int, t: int): return\n"
-JO_DOUBLES['checker_call_resolve.jo'] = "use 'driver.jo'\n" + 'resolve_fn_call = (n: int, name: int, decls: int[], args: int[], expected: int, closure: int = 0, ufcs: bool = false) -> int:\n    if decls.len() != 1: events.push("pick:{name}:{decls}:{closure}:{ufcs}")\n    xe_call_host(n, expected)\nrfc_direct_fast = (n: int, name: int, decl: int, n_args: int, expected: int) -> int: -1\n'
+JO_DOUBLES['checker_call_resolve.jo'] = "use 'driver.jo'\n" + 'resolve_fn_call = (n: int, name: int, decls: int[], type_args: int[], expected: int, closure: int = 0, ufcs: bool = false) -> int:\n    if decls.len() != 1: events.push("pick:{name}:{decls}:{closure}:{ufcs}")\n    xe_call_host(n, expected)\nrfc_direct_fast = (n: int, name: int, decl: int, n_args: int, expected: int) -> int: -1\n'
 JO_DOUBLES['checker_call_resolve.dewy'] = r'''from p"expr.jo" import call_resolver_double
-resolve_fn_call=(n:int64 name:int64 decls:array<int64> args:array<int64> expected:int64 closure:int64=0 ufcs:bool=false):>int64=>call_resolver_double(n name decls args expected closure ufcs)
+resolve_fn_call=(n:int64 name:int64 decls:array<int64> type_args:array<int64> expected:int64 closure:int64=0 ufcs:bool=false):>int64=>call_resolver_double(n name decls type_args expected closure ufcs)
 rfc_direct_fast=(n:int64 name:int64 decl:int64 n_args:int64 expected:int64):>int64=>-1
 '''
-JO_DOUBLES['expr.jo'] += 'call_resolver_double = (n: int, name: int, decls: int[], args: int[], expected: int, closure: int = 0, ufcs: bool = false) -> int:\n    if decls.len() != 1: events.push("pick:{name}:{decls}:{closure}:{ufcs}")\n    xe_call_host(n, expected)\n'
+JO_DOUBLES['expr.jo'] += 'call_resolver_double = (n: int, name: int, decls: int[], type_args: int[], expected: int, closure: int = 0, ufcs: bool = false) -> int:\n    if decls.len() != 1: events.push("pick:{name}:{decls}:{closure}:{ufcs}")\n    xe_call_host(n, expected)\n'
 
 JO_DOUBLES['checker_call_convert.dewy'] = r'''from p"expr.jo" import call_finish_double
 arg_finish_rest=(a:int64 pt:int64 mutable:bool):>void=>call_finish_double(a pt mutable)

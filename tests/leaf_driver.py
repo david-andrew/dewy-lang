@@ -215,22 +215,23 @@ def isolated_source(text, doubles=None, present=None):
 def _from_driver(module, names, modules):
     """Import lines for `names` from `module`: the ones its double does not define come from the driver."""
     double = modules.get(module, '')
-    own = [n for n in names if re.search(r'(?m)^(?:const |struct |enum )?' + re.escape(n) + r'\b\s*[=:(]', double)]
+    own = [n for n in names if re.search(r'(?m)^(?:const |struct |enum |let )?' + re.escape(n) + r'\b\s*[=:(]', double)]
     rest = [n for n in names if n not in own]
     lines = [f'from p"{module}" import ({" ".join(own)})'] if own else []
     return '\n'.join(lines + ([f'from p"driver.jo" import ({" ".join(rest)})'] if rest else []))
 
 
-def _state_defaults(sources, modules, driver):
+def _state_defaults(sources, modules, driver, doubles=()):
     """The driver, given the compiler's own declaration of each piece of state a leaf imports from
     Jo, or from a Dewy module the build lacks, that neither a double nor the driver defines."""
     defaults = {}
     for text in sources:
         for module, names in re.findall(r'(?m)^from p"(\w+\.(?:jo|dewy))" import \(([^)\n]*)\)$', text):
-            if module.endswith('.dewy') and module in modules:
+            # (a Dewy double gives the driver only what it lacks)
+            if module.endswith('.dewy') and module in modules and module not in doubles:
                 continue
             for name in names.split():
-                defined = r'(?m)^(?:const |struct |enum )?' + re.escape(name) + r'\b\s*[=:(]'
+                defined = r'(?m)^(?:const |struct |enum |let )?' + re.escape(name) + r'\b\s*[=:(]'
                 if name in defaults or any(re.search(defined, t) for t in (modules.get(module, ''), driver)):
                     continue
                 declaration = _declaration(module, name)
@@ -357,12 +358,13 @@ def _graph(stems, sources, jo_doubles, driver):
                                      'scope_call_owns = (t: int) -> bool: false\n'
                                      'scope_call_prepare = (n: int) -> int: n\n')
     if 'main.jo' not in jo_doubles:
-        driver = _state_defaults([modules[name] for name, _ in sources], modules, driver)
+        driver = _state_defaults([modules[name] for name, _ in sources], modules, driver, jo_doubles)
     # (a leaf's import of compiler Jo state, or of a Dewy module the build lacks, that no double
     # defines names the driver, which does)
     for name, _ in sources:
         modules[name] = re.sub(r'(?m)^from p"(\w+\.(?:jo|dewy))" import \(([^)\n]*)\)$',
                                lambda m: m.group(0) if m.group(1).endswith('.dewy') and m.group(1) in modules
+                               and m.group(1) not in jo_doubles
                                else _from_driver(m.group(1), m.group(2).split(), modules), modules[name])
     modules['driver.jo'] = moved_state_reals(moved_state_doubles(''.join(f"use '{s}.dewy'\n" for s in stems) + driver, jo_doubles), modules)
     return modules

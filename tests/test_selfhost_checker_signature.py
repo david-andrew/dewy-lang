@@ -1,4 +1,4 @@
-"""Signature publication retains scope, binders and stable IDs under reentry."""
+"""Signature publication retains scope, refine_bindings and stable IDs under reentry."""
 import pytest
 
 from tests.support import compiler  # noqa: F401
@@ -19,31 +19,31 @@ sig_resume = (d: int): events.push("sig-resume:{d}")
 sig_enter = (d: int) -> int:
     saved = sig_depth
     sig_depth += 1
-    events.push("sig-enter:{d}:{binders.formals}:{binders.self}")
+    events.push("sig-enter:{d}:{refine_bindings.formals}:{refine_bindings.self}")
     (saved << 32) | d
 sig_leave = (scope: int):
     saved = scope >> 32
     mark = int(i32(scope))
     assert(sig_depth == saved + 1)
     sig_depth = saved
-    events.push("sig-leave:{mark}:{binders.formals}:{binders.self}")
+    events.push("sig-leave:{mark}:{refine_bindings.formals}:{refine_bindings.self}")
 sig_finish = (d: int, sig: mut FnSig, shaped: bool, mask: int):
-    assert(sig.done and binders.self == 0)
+    assert(sig.done and refine_bindings.self == 0)
     if sig.params.len() == 40: assert(mask == (1 << 40) - 1 and sig.mutmask == -1, "validation keeps the full word mask")
-    events.push("sig-finish:{d}:{sig.params}:{sig.ret}:{sig.ntp}:{sig.nexplicit}:{sig.mutmask}:{shaped}:{binders.formals}")
+    events.push("sig-finish:{d}:{sig.params}:{sig.ret}:{sig.ntp}:{sig.nexplicit}:{sig.mutmask}:{shaped}:{refine_bindings.formals}")
     if sig_grow:
         sig_grow = false
         sig_snapshot = sig
         sig_nodes = nodes
         sig_declarations = decl_infos
         loop i in [0..128): nodes.push(Node()); decl_infos.push(DeclInfo())
-        saved = binders.formals
+        saved = refine_bindings.formals
         nested = fn_sig(nested_decl)
-        assert(binders.formals == saved and binders.self == 0 and nested.ret == i32(T_VOID))
+        assert(refine_bindings.formals == saved and refine_bindings.self == 0 and nested.ret == i32(T_VOID))
         sig.contract = 456
         sig.params.push(T_BOOL)
     if shaped: sig.ret = i32(T_STR)
-sig_input = CheckerSignatureInput(&nodes, &lists, &decl_infos, &binders, &refine, &T_VOID)
+sig_input = CheckerSignatureInput(&nodes, &lists, &decl_infos, &refine_bindings, &refine_active, &T_VOID)
 sig_binding = checker_signature_bind(&sig_input)
 main = ():
     prepare()
@@ -63,16 +63,16 @@ main = ():
     assert(saved_nodes[decl].sym == 0 and saved_declarations.len() == 1)
     di = int(nodes[decl].sym)
     assert(not sig_declarations[di].sig.done and decl_infos[di].sig.done)
-    assert(binders.formals == [88] and binders.self == 77 and sig_depth == 0)
+    assert(refine_bindings.formals == [88] and refine_bindings.self == 77 and sig_depth == 0)
     count = events.len()
     assert(fn_sig(decl) == result and events.len() == count)
     result.params.push(T_FLOAT)
     assert(fn_sig(decl).params.len() == 3, "returned signatures preserve cache snapshots")
-    refine = false
+    refine_active = false
     plain = node(.fn_, 0, 0, 0, [node(.param, it)])
     result = fn_sig(plain)
     assert(not result.generic and result.ntp == 0 and result.ret == 0 and result.params == [T_INT])
-    assert(binders.formals == [88] and binders.self == 77)
+    assert(refine_bindings.formals == [88] and refine_bindings.self == 77)
     widep = node(.param, it); nodes[widep].flags = 1
     wideps: int[]
     loop i in [0..40): wideps.push(widep)

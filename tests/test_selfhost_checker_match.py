@@ -8,10 +8,10 @@ pytestmark = pytest.mark.nightly
 
 DRIVER = RESOLVER.split('main = ():')[0] + r'''
 locals: Local[] = [Local()]
-xh_scope = CheckerScope()
-xh_log: int[]
-xh_path_count = 0
-xh_sink_at = 0
+check_scopes = CheckerScope()
+narrow_changes: int[]
+path_narrows = 0
+sink_final = 0
 xh_domain: int[]
 xh_high: int[]
 xh_known = false
@@ -22,7 +22,7 @@ xh_string_domain = false
 xh_int_domain = false
 xh_none_id = 61
 xh_grow = false
-xh_check_host = (n: int, expected: int) -> int:
+check_expr = (n: int, expected: int) -> int:
     events.push("check:{n}:{expected}")
     if xh_grow:
         xh_grow = false
@@ -33,112 +33,109 @@ xh_check_host = (n: int, expected: int) -> int:
         loop v in [0..int(structs[si].nvariants)):
             if variants[int(structs[si].variants) + v].name == nodes[n].name: nodes[n].aux = i32(v)
     int(nodes[n].type)
-xh_finalize_host = (n: int) -> int:
+finalize_literal = (n: int) -> int:
     events.push("finalize:{n}")
     int(nodes[n].type)
-xh_coerce_host = (n: int, t: int) -> int:
+coerce = (n: int, t: int) -> int:
     events.push("coerce:{n}:{t}")
     nodes[n].type = i32(t)
     n
-xh_check_to_host = (n: int, t: int) -> int:
+check_to = (n: int, t: int) -> int:
     events.push("check-to:{n}:{t}")
     t
-xh_binding_host = (name: int, t: int, pos: int) -> int:
+new_local = (name: int, t: int, pos: int) -> int:
     locals.push(Local(name = i32(name), type = i32(t)))
     events.push("local:{locals.len() - 1}:{name}:{t}")
     locals.len() - 1
-xh_fields_host = (si: int):
+check_struct_fields = (si: int):
     events.push("fields:{si}")
     structs[si].resolved = true
-xh_intervals_host = (t: int, domain: mut int[], high: mut int[]) -> bool:
+match_intervals = (t: int, domain: mut int[], high: mut int[]) -> bool:
     events.push("intervals:{t}")
     domain = xh_domain
     high = xh_high
     xh_known
-xh_path_key_host = (n: int) -> str:
+path_key = (n: int) -> str:
     events.push("path-key:{n}")
     xh_key
-xh_refined_host = (arm: int, domain: int[], st: int, high: int[]): events.push("refined:{arm}:{domain}:{st}:{high}")
-xh_string_patterns_host = (arm: int, st: int, covered: str[], lits: str[]): events.push("string-patterns:{arm}:{st}:{covered}:{lits}")
-xh_ident_host = (l: int, pos: int) -> int:
+match_refined = (arm: int, domain: int[], st: int, high: int[]): events.push("refined:{arm}:{domain}:{st}:{high}")
+match_string_patterns = (arm: int, st: int, covered: str[], lits: str[]): events.push("string-patterns:{arm}:{st}:{covered}:{lits}")
+mk_ident_local = (l: int, pos: int) -> int:
     n = node(.ident); nodes[n].sym = i32(l); nodes[n].type = locals[l].type
     events.push("ident:{l}:{n}")
     n
-xh_bare_host = (pos: int, name: int): events.push("bare:{pos}:{name}")
-xh_catch_all_host = (l: int, st: int, seen: bool[], finite: int, ms: int[], pos: int) -> int:
+bare_arm_warning = (pos: int, name: int): events.push("bare:{pos}:{name}")
+catch_all_value = (l: int, st: int, seen: bool[], finite: int, ms: int[], pos: int) -> int:
     events.push("catch-all:{l}:{st}:{seen}:{finite}:{ms}")
     node(.ident)
-xh_family_host = (t: int, u: int) -> int:
+match_family_part = (t: int, u: int) -> int:
     events.push("family:{t}:{u}")
     0
-xh_within_host = (a: int, b: int) -> bool:
+union_within = (a: int, b: int) -> bool:
     events.push("within:{a}:{b}")
     xh_within
-xh_target_host = (n: int, t: int, u: int) -> int:
+union_target = (n: int, t: int, u: int) -> int:
     events.push("target:{n}:{t}:{u}")
     xh_target
-xh_literal_seen_host = (p: int, e: int, vi: int, pt: int, lits: mut str[], seen: mut bool[]):
+union_literal_seen = (p: int, e: int, vi: int, pt: int, lits: mut str[], seen: mut bool[]):
     events.push("literal-seen:{p}:{vi}:{pt}")
     lits.push("{vi}")
     seen[vi] = true
-xh_wrap_host = (n: int, t: int): events.push("wrap:{n}:{t}")
-xh_union_part_host = (e: int, u: int, keep: int[], pos: int) -> int:
+match_wrap_union = (n: int, t: int): events.push("wrap:{n}:{t}")
+union_part = (e: int, u: int, keep: int[], pos: int) -> int:
     events.push("union-part:{e}:{u}:{keep}")
     e
-xh_none_name_host = () -> int:
+match_none_name = () -> int:
     events.push("none-name")
     xh_none_id
-xh_narrow_local_host = (l: int, ms: int[], pos: int):
+match_narrow_local = (l: int, ms: int[], pos: int):
     events.push("narrow-local:{l}:{ms}")
-    xh_scope.entries.push(ScopeEntry(name = i32(l)))
-xh_opt_wild_host = (l: int, st: int, ms: int[], none_seen: bool, pos: int): events.push("opt-wild:{l}:{st}:{ms}:{none_seen}")
-xh_opt_wild_path_host = (sc: int, key: str, st: int, ms: int[], none_seen: bool, pos: int): events.push("opt-wild-path:{sc}:{key}:{ms}:{none_seen}")
-xh_narrow_path_host = (sc: int, ms: int[], pos: int, key: str): events.push("narrow-path:{sc}:{ms}:{key}")
+    check_scopes.entries.push(ScopeEntry(name = i32(l)))
+match_opt_wild = (l: int, st: int, ms: int[], none_seen: bool, pos: int): events.push("opt-wild:{l}:{st}:{ms}:{none_seen}")
+match_opt_wild_path = (sc: int, key: str, st: int, ms: int[], none_seen: bool, pos: int): events.push("opt-wild-path:{sc}:{key}:{ms}:{none_seen}")
+match_narrow_path = (sc: int, ms: int[], pos: int, key: str): events.push("narrow-path:{sc}:{ms}:{key}")
 # A body's ival: 1 logs a narrowing write.
-xh_block_host = (b: int, expected: int, value: bool, jumps: mut int) -> int:
+match_block = (b: int, expected: int, value: bool, jumps: mut int) -> int:
     jumps = 3
-    events.push("block:{b}:{expected}:{value}:{xh_scope.entries.len()}")
-    if nodes[b].ival & 1 != 0: xh_log.push(5)
+    events.push("block:{b}:{expected}:{value}:{check_scopes.entries.len()}")
+    if nodes[b].ival & 1 != 0: narrow_changes.push(5)
     int(nodes[b].type)
-xh_returned_host = (changes: int, jumps: int, body: int): events.push("returned:{changes}:{jumps}:{body}")
-xh_reset_host = (mark: int):
+match_returned = (changes: int, jumps: int, body: int): events.push("returned:{changes}:{jumps}:{body}")
+match_reset = (mark: int):
     events.push("reset:{mark}")
-    xh_scope.entries.truncate(mark)
-xh_restore_host = (changes: int) -> int[]:
+    check_scopes.entries.truncate(mark)
+narrow_restore = (changes: int) -> int[]:
     events.push("restore:{changes}")
     out: int[]
-    loop i in [changes..xh_log.len()): out.push(xh_log[i])
-    xh_log.truncate(changes)
+    loop i in [changes..narrow_changes.len()): out.push(narrow_changes[i])
+    narrow_changes.truncate(changes)
     out
-xh_merge_host = (changed: int[]): events.push("merge:{changed}")
-xh_sink_host = (m: int, b: int): events.push("sink:{m}:{b}")
-xh_hint_host = (on: bool): events.push("hint:{on}")
-xh_join_host = (a: int, b: int, pos: int) -> int:
+match_merge = (changed: int[]): events.push("merge:{changed}")
+match_sink = (m: int, b: int): events.push("sink:{m}:{b}")
+match_void_hint = (on: bool): events.push("hint:{on}")
+join_types = (a: int, b: int, pos: int) -> int:
     events.push("join:{a}:{b}")
     T_FLOAT
-xh_string_domain_host = (m: int) -> bool: xh_string_domain
-xh_int_domain_host = (m: int, covered: int[]) -> bool:
+string_domain_match = (m: int) -> bool: xh_string_domain
+int_domain_match = (m: int, covered: int[]) -> bool:
     events.push("int-domain:{covered}")
     xh_int_domain
-xh_member_arms_host = (arms: int[], t: int): events.push("member-arms:{arms}:{t}")
-xh_enum_missing_host = (m: int, st: int, seen: bool[], lits: str[]):
+match_member_arms = (arms: int[], t: int): events.push("member-arms:{arms}:{t}")
+match_enum_missing = (m: int, st: int, seen: bool[], lits: str[]):
     print(events)
     print("missing:{seen}:{lits}:21")
     exit(19)
-xh_string_missing_host = (m: int): events.push("string-missing:{m}")
-xh_optional_missing_host = (m: int, st: int, finite: int, ms: int[]):
+match_string_missing = (m: int): events.push("string-missing:{m}")
+match_optional_missing = (m: int, st: int, finite: int, ms: int[]):
     print(events)
     print("optional:{finite}:{ms}:22")
     exit(19)
-xh_error_host = (n: int, code: int, a: int, b: int, text: str):
+match_error = (n: int, code: int, a: int, b: int, text: str):
     print(events)
     print("error:{n}:{a}:{b}:{text}:{code}")
     exit(19)
-xh_tail_arm_host = (m: int, t: int, expected: int) -> int: expected
-xh_opt_rest_host = (l: int, keep: int[], pos: int) -> int: 0
-xh_services = CheckerMatchHost(xh_check_host, xh_finalize_host, xh_coerce_host, xh_check_to_host, xh_binding_host, xh_fields_host, xh_intervals_host, xh_path_key_host, xh_refined_host, xh_string_patterns_host, xh_ident_host, xh_bare_host, xh_catch_all_host, xh_family_host, xh_within_host, xh_target_host, xh_literal_seen_host, xh_wrap_host, xh_union_part_host, xh_none_name_host, xh_narrow_local_host, xh_opt_wild_host, xh_opt_wild_path_host, xh_narrow_path_host, xh_block_host, xh_returned_host, xh_reset_host, xh_restore_host, xh_merge_host, xh_sink_host, xh_hint_host, xh_join_host, xh_string_domain_host, xh_int_domain_host, xh_member_arms_host, xh_enum_missing_host, xh_string_missing_host, xh_optional_missing_host, xh_error_host, xh_tail_arm_host, xh_opt_rest_host)
-xh_inputs = CheckerMatchInput(&nodes, &lists, &types, &structs, &fields, &variants, &args, &files, &locals, &names, &sets, &xh_scope, &xh_log, &xh_path_count, &xh_sink_at, &T_VOID, &T_BOOL, &T_STR, &T_MATH_INT, &T_NONE, &T_NEVER, &xh_services)
-xh_binding = checker_match_bind(&xh_inputs)
+match_tail_arm = (m: int, t: int, expected: int) -> int: expected
+match_opt_rest = (l: int, keep: int[], pos: int) -> int: 0
 DEWY = 1 << 40
 value = (t: int, k: NK = .ident) -> int:
     n = node(k); nodes[n].type = i32(t); n
@@ -178,18 +175,18 @@ enum_type = (vnames: int[], union_types: int[] = []) -> int:
         if union_types.len() > 0:
             fields.push(Field(type = i32(union_types[i]))); nf = 1
         variants.push(Variant(name = i32(vnames[i]), fields = i32(fs), nfields = i32(nf)))
-    ta = args.len()
-    loop t in union_types: args.push(i32(t))
+    ta = type_args.len()
+    loop t in union_types: type_args.push(i32(t))
     structs.push(StructInfo(variants = i32(first), nvariants = i32(vnames.len()), union_ = union_types.len() > 0, targs = i32(ta), ntargs = i32(union_types.len()), resolved = union_types.len() > 0))
     types.push(TypeInfo(kind = .enum_, st = i32(structs.len() - 1)))
     types.len() - 1
 xh_scope_names = () -> int[]:
     out: int[]
-    loop e in xh_scope.entries: out.push(int(e.name))
+    loop e in check_scopes.entries: out.push(int(e.name))
     out
 run = (m: int, expected: int = 0):
     t = xh_match(m, expected)
-    print("{m}:{t}:{node_aux2(nodes[m].op_ext)}:{nodes[m].sym}:{xh_scope_names()}:{xh_path_count}")
+    print("{m}:{t}:{node_aux2(nodes[m].op_ext)}:{nodes[m].sym}:{xh_scope_names()}:{path_narrows}")
 prepare_match = ():
     prepare()
     files.push(SrcFile(is_dewy = true))
@@ -208,7 +205,7 @@ main = ():
     u = enum_type([21, 22, 23], [T_INT, T_STR, T_BOOL])
     s = local_subject(u)
     run(match_of(s, [arm([ptype(T_INT, 2)], body(T_INT)), arm([ptype(T_STR, 3)], body(T_FLOAT, 1)), arm([wild(4)], body(T_INT))]))
-    sub = enum_type([31, 32], [T_STR, T_BOOL]); args.push(0)
+    sub = enum_type([31, 32], [T_STR, T_BOOL]); type_args.push(0)
     xh_within = true
     run(match_of(local_subject(u), [arm([ptype(T_INT)], body(T_INT)), arm([ptype(sub, 5)], body(T_INT))]), T_INT)
     xh_within = false
@@ -241,7 +238,7 @@ main = ():
     run(match_of(value(T_MATH_INT), [arm([plit(lit(.int_lit, T_MATH_INT, 3))], body(T_INT))]))
     xh_int_domain = false
     # String sets: dotname literals cover members.
-    sets = [[], ["go", "stop"]]
+    str_sets = [[], ["go", "stop"]]
     structs.push(StructInfo(lit_set = 1, resolved = true, nvariants = 2, variants = i32(variants.len())))
     variants.push(Variant(name = 41)); variants.push(Variant(name = 42))
     types.push(TypeInfo(kind = .enum_, st = i32(structs.len() - 1)))
@@ -254,7 +251,7 @@ main = ():
     run(match_of(value(T_STR), [arm([plit(lit(.str_lit, T_STR))], body(T_INT))]))
     xh_string_domain = false
     m = match_of(value(T_BOOL), [arm([plit(lit(.bool_lit, T_BOOL, 1))], body(T_VOID, 0, false)), arm([wild()], body(T_INT))])
-    xh_sink_at = m
+    sink_final = m
     run(m)
     run(match_of(value(T_BOOL), [arm([plit(lit(.bool_lit, T_BOOL, 1))], body(T_NEVER)), arm([wild()], body(T_NEVER))]))
     # Variants with field bindings; `_` skips one.

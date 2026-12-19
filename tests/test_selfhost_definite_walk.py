@@ -106,8 +106,8 @@ fn = (body: int) -> int:
     f = fns.len()
     fns.push(FnInst(body=i32(body)))
     f
-call = (f: int, args: int[] = []) -> int:
-    n = list(.call, args)
+call = (f: int, type_args: int[] = []) -> int:
+    n = list(.call, type_args)
     nodes[n].sym = i32(f)
     n
 reset = ():

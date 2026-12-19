@@ -7,16 +7,15 @@ from tests.test_selfhost_checker_resolve import DRIVER as RESOLVER, compare
 pytestmark = pytest.mark.nightly
 
 DRIVER = RESOLVER.split('main = ():')[0] + r'''
-xn_count = 4
-xn_check_host = (n: int, expected: int) -> int:
+# (the compiler's intern: the resolver's names)
+intern = (s: str) -> int: intern_text(s)
+bc_count = 4
+check_expr = (n: int, expected: int) -> int:
     events.push("check:{n}:{expected}:{nodes.len()}")
     T_STR
-xn_error_host = (n: int):
+range_value_error = (n: int):
     print("error:{n}:1")
     exit(19)
-xn_services = CheckerRangeValueHost(intern_text, xn_check_host, xn_error_host)
-xn_inputs = CheckerRangeValueInput(&nodes, &lists, &xn_count, &T_INT, &xn_services)
-xn_binding = checker_range_values_bind(&xn_inputs)
 dump = (from: int):
     loop i in [from..nodes.len()):
         x = nodes[i]
@@ -31,7 +30,7 @@ main = ():
     start = nodes.len()
     print(xn_check(r, T_INT))
     dump(start)
-    print("{int(nodes[r].kind)}:{nodes[r].list}:{nodes[r].nlist}:{xn_count}")
+    print("{int(nodes[r].kind)}:{nodes[r].list}:{nodes[r].nlist}:{bc_count}")
     print(lists)
     print(names)
     print(events)

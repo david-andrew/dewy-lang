@@ -1,5 +1,5 @@
 """Field and index receiver preludes: products, reflection, private fields, soa aliases, spellings,
-bracket calls, `end`, sets, stored ranges, stepped slices and text match frozen Jo."""
+bracket calls, `end`, str_sets, stored ranges, stepped slices and text match frozen Jo."""
 import pytest
 
 from tests.support import compiler  # noqa: F401

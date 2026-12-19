@@ -11,9 +11,9 @@ DRIVER = RESOLVER.split('main = ():')[0] + r'''
 intrinsic_names: int[] = [0, 3, 0, 1]
 set_name = 2
 order_host = (n: int, given: int[], final: int[]): print("order:{n}:{given}:{final}")
-overlap_host = (args: int[], mask: int, pos: int): print("overlap:{args}:{mask}:{pos}")
+overlap_host = (type_args: int[], mask: int, pos: int): print("overlap:{type_args}:{mask}:{pos}")
 float_host = (n: int): print("float_key")
-habit_host = (n: int, name: int, args: int[]): print("habit:{name}:{args.len()}")
+habit_host = (n: int, name: int, type_args: int[]): print("habit:{name}:{type_args.len()}")
 habit_names: int[] = [30, 31, 32, 33, 34, 35, 36, 37, 38]
 query_fns: FnInst[] = [FnInst()]
 float_names: int[] = [20, 21, 22, 23]
@@ -119,9 +119,9 @@ main = ():
         decl = if shape[2] == 0 and shape[0] == 0: 0 else: mk(.fn_, 0, 0, params)
         if decl != 0: nodes[decl].name = i32(shape[0])
         query_fns.push(FnInst(decl = i32(decl)))
-        args: int[]
-        loop i in [0..shape[1]): args.push(small)
-        site = mk(.call, 0, 0, args); nodes[site].sym = i32(query_fns.len() - 1)
+        type_args: int[]
+        loop i in [0..shape[1]): type_args.push(small)
+        site = mk(.call, 0, 0, type_args); nodes[site].sym = i32(query_fns.len() - 1)
         map_float_key(site)
     pn = intern_text("_p")
     qn = intern_text("__q")
@@ -137,9 +137,9 @@ main = ():
     # (habits: by name, only the argument counts that may be one reach the host)
     loop name in [29, 30, 31, 32, 33, 34, 35, 36, 37, 38]:
         loop na in [0, 1, 2, 3, 4, 5]:
-            args: int[]
-            loop i in [0..na): args.push(i)
-            habit_call_check(7, name, args)
+            type_args: int[]
+            loop i in [0..na): type_args.push(i)
+            habit_call_check(7, name, type_args)
     print("ok")
 '''
 

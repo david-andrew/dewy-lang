@@ -7,24 +7,23 @@ from tests.test_selfhost_checker_resolve import DRIVER as RESOLVER, compare
 pytestmark = pytest.mark.nightly
 
 DRIVER = RESOLVER.split('main = ():')[0] + r'''
-xy_count = 2
-xy_check_host = (n: int, expected: int) -> int:
+# (the compiler's intern: the resolver's names)
+intern = (s: str) -> int: intern_text(s)
+bc_count = 2
+check_expr = (n: int, expected: int) -> int:
     events.push("check:{n}:{expected}:{nodes.len()}")
     T_BOOL
-xy_check_to_host = (n: int, t: int) -> int:
+range_membership_check_to = (n: int, t: int) -> int:
     events.push("check-to:{n}:{t}")
     t
-xy_capture_host = (n: int, t: int, statements: mut int[]) -> int:
+capture_value = (n: int, t: int, statements: mut int[]) -> int:
     d = node(.vardecl, n); statements.push(d)
     v = node(.ident); nodes[v].sym = i32(d)
     events.push("capture:{n}:{t}:{d}:{v}")
     v
-xy_error_host = (n: int):
+in_range_error = (n: int):
     print("error:{n}:1")
     exit(19)
-xy_services = CheckerInRangeHost(intern_text, xy_check_host, xy_check_to_host, xy_capture_host, xy_error_host)
-xy_inputs = CheckerInRangeInput(&nodes, &lists, &files, &xy_count, &T_INT, &T_BOOL, &xy_services)
-xy_binding = checker_in_range_bind(&xy_inputs)
 DEWY = 1 << 40
 dump = (from: int):
     loop i in [from..nodes.len()):
@@ -40,7 +39,7 @@ run = (n: int):
     start = nodes.len()
     print(xy_check(n, 0))
     dump(start)
-    print("{int(nodes[n].kind)}:{nodes[n].list}:{nodes[n].nlist}:{nodes[n].type}:{xy_count}")
+    print("{int(nodes[n].kind)}:{nodes[n].list}:{nodes[n].nlist}:{nodes[n].type}:{bc_count}")
 prepare_in_range = ():
     prepare()
     files.push(SrcFile(is_dewy = true))

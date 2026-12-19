@@ -18,7 +18,7 @@ maybe_grow = ():
     loop i in [0..160]:
         types.push(TypeInfo(kind=.bool_))
         structs.push(StructInfo())
-        args.push(0)
+        type_args.push(0)
     assert(ts_subst(T_INT, []) == T_INT, "reentrant concrete substitution")
 sub_effect = (id: int, values: int[], zonking: bool) -> int:
     assert(not zonking)
@@ -54,7 +54,7 @@ make_instance = (decl: int, values: int[]) -> int:
 main = ():
     inference_host = TypeInferenceHost(make_callable, sub_effect, make_effect, make_refined, sub_ref, make_quantity, make_instance, unused_make, unused_union)
     loop word in [8, 4]:
-        types = [TypeInfo()]; args = []; table = []; structs = []
+        types = [TypeInfo()]; type_args = []; table = []; structs = []
         binds = 0; var_counter = 0; secrets_seen = false; values_any = false
         events = []; ptr_size = word
         tb_init_types()
@@ -72,7 +72,7 @@ main = ():
         fn = int(tb_mk_fn([pair, p], q, 3, 41, 29, true))
         cf = int(tb_mk_cfn([p, q], a))
         bound = [T_INT, T_STR]
-        saved_types = types; saved_args = args
+        saved_types = types; saved_args = type_args
         reenter = true
         result = int(ts_subst(fn, bound))
         assert(not reenter and types[result].kind == .fn_)
@@ -92,7 +92,7 @@ main = ():
         empty: int[]
         assert(ts_partial(0, empty) == 0 and ts_partial(T_INT, empty) == T_INT)
         assert(ts_partial(cf, partial) == cf, "partial C functions retain the existing policy")
-        assert(saved_types.len() < types.len() and saved_args.len() < args.len())
+        assert(saved_types.len() < types.len() and saved_args.len() < type_args.len())
         ef = TypeInfo(kind=.effect, st=5, flags=1)
         types.push(ef); effect = types.len() - 1
         assert(ts_partial(effect, partial) == effect)
@@ -112,7 +112,7 @@ main = ():
             out = int(ts_partial(t, partial))
             assert(not grow and types[out].elem == i32(partial[0]))
         loop kind in [TK.struct_, TK.enum_]:
-            first = args.len(); args.push(i32(p)); args.push(i32(q))
+            first = type_args.len(); type_args.push(i32(p)); type_args.push(i32(q))
             si = structs.len(); structs.push(StructInfo(decl=91, targs=i32(first), ntargs=2))
             types.push(TypeInfo(kind=kind, st=i32(si), flags=1)); nominal = types.len() - 1
             grow = true
@@ -123,7 +123,7 @@ main = ():
             assert(not grow and tu_targ(out, 0) == partial[0])
         print("{result}:{cp}:{pr}:{partial}")
         print(events)
-        print(args)
+        print(type_args)
     print("ok")
 '''
 @pytest.mark.parametrize('release', [False, True], ids=['default', 'release'])

@@ -7,34 +7,31 @@ from tests.test_selfhost_checker_resolve import DRIVER as RESOLVER, compare
 pytestmark = pytest.mark.nightly
 
 DRIVER = RESOLVER.split('main = ():')[0] + r'''
-xp_seen = 0
+last_checked = 0
 xp_contract = false
 xp_replacement = 0
 xp_nested = 0
 xp_snapshot: Node[]
 locals: Local[] = [Local()]
-xp_check_host = (n: int, expected: int) -> int:
+check_expr = (n: int, expected: int) -> int:
     events.push("check:{n}:{expected}")
     if xp_nested != 0:
         inner = xp_nested; xp_nested = 0
         xp_snapshot = nodes
         loop i in [0..256): nodes.push(Node()); locals.push(Local())
         events.push("nested:{xp_check(inner, 0)}")
-    xp_seen = n
+    last_checked = n
     if xp_replacement != 0:
-        xp_seen = xp_replacement; xp_replacement = 0
+        last_checked = xp_replacement; xp_replacement = 0
     int(nodes[n].type)
-xp_contract_host = (n: int, t: int) -> bool:
+place_contract = (n: int, t: int) -> bool:
     events.push("contract:{n}:{t}")
     xp_contract
-xp_storage_host = (n: int): events.push("storage:{n}")
-xp_error_host = (n: int, code: int):
+place_storage = (n: int): events.push("storage:{n}")
+place_error = (n: int, code: int):
     print(events)
     print("error:{n}:{code}")
     exit(19)
-xp_services = CheckerPlaceHost(xp_check_host, xp_contract_host, xp_storage_host, xp_error_host)
-xp_inputs = CheckerPlaceInput(&nodes, &locals, &refine, &xp_seen, &xp_services)
-xp_binding = checker_places_bind(&xp_inputs)
 operand = (t: int, k: NK = .ident) -> int:
     n = node(k); nodes[n].type = i32(t); n
 local = (t: int, flags: int) -> int:
@@ -42,13 +39,13 @@ local = (t: int, flags: int) -> int:
     n = operand(t); nodes[n].aux = 1; nodes[n].sym = i32(locals.len() - 1); n
 run = (n: int, expected: int = 0):
     t = xp_check(n, expected)
-    print("{n}:{t}:{nodes[n].a}:{nodes[n].type}:{xp_seen}:{types[t].kind == .ptr}")
+    print("{n}:{t}:{nodes[n].a}:{nodes[n].type}:{last_checked}:{types[t].kind == .ptr}")
 '''
 
 MAIN = r'''
 main = ():
     prepare()
-    refine = false
+    refine_active = false
     # Parallel regions publish the checked call they wrap.
     replacement = operand(T_FLOAT); xp_replacement = replacement
     region = node(.parallel_region, operand(T_INT))
@@ -62,7 +59,7 @@ main = ():
     run(node(.addr, operand(T_BOOL, .index)))
     g = operand(T_INT); nodes[g].aux = 2; nodes[g].sym = 999
     run(node(.addr, g))
-    refine = true
+    refine_active = true
     run(node(.addr, local(T_INT, 0)))
     # Conversions check an unchecked operand again, with a fixed-width hint when marked.
     c = node(.conv, operand(T_INT)); nodes[c].type = i32(T_I32)
@@ -95,7 +92,7 @@ def test_checker_places_twins(compiler, tmp_path, release):  # noqa: F811
 
 
 @pytest.mark.parametrize('case,code', [
-    ('xp_contract = true; refine = true; xp_check(node(.addr, local(T_INT, 0)), 0)', 1),
+    ('xp_contract = true; refine_active = true; xp_check(node(.addr, local(T_INT, 0)), 0)', 1),
     ('xp_check(node(.addr, operand(T_INT, .call)), 0)', 2),
     ('xp_check(node(.addr, local(T_INT, 4)), 0)', 3),
     ('xp_check(node(.hole), 0)', 4),

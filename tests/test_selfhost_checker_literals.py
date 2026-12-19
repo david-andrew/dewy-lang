@@ -51,7 +51,7 @@ literal_format = (n: int, pos: int):
     loop i in [0..128): nodes.push(Node()); lists.push(0)
 literal_warning = (n: int): events.push("warning:{n}")
 literal_float_host = (n: int): print("float-error"); exit(22)
-literal_input = CheckerLiteralInput(&nodes, &lists, &types, &files, &refine, &literal_effects, &literal_exact, &literal_last, &T_STR, &T_FLOAT, &T_BOOL, &T_NULL, &T_INT, &T_MATH_INT)
+literal_input = CheckerLiteralInput(&nodes, &lists, &types, &files, &refine_active, &literal_effects, &literal_exact, &literal_last, &T_STR, &T_FLOAT, &T_BOOL, &T_NULL, &T_INT, &T_MATH_INT)
 literal_binding = checker_literals_bind(&literal_input)
 main = ():
     prepare()
@@ -59,7 +59,7 @@ main = ():
     types.push(TypeInfo(kind = .refined, elem = i32(T_INT)))
     refined = types.len() - 1
     assert(xl_expected(refined) == T_INT)
-    refine = false; assert(xl_expected(refined) == refined); refine = true
+    refine_active = false; assert(xl_expected(refined) == refined); refine_active = true
     n = node(.int_lit)
     literal_grow = true
     assert(xl_check_int(n, T_FLOAT) == T_FLOAT and nodes[n].type == i32(T_FLOAT))

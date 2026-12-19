@@ -76,7 +76,7 @@ EXTRA = {'ir.jo': {'dbg_on': 'dbg_on = false'},
               'setup_module_contexts': 'setup_module_contexts = (prelude_init: int): '
                                        'events.push("setup_module_contexts"); return',
               'skip_main': 'skip_main = false',
-              'synth_call': 'synth_call = (name: str, args: int[], pos: int) -> int: '
+              'synth_call': 'synth_call = (name: str, type_args: int[], pos: int) -> int: '
                             'events.push("synth_call"); 0',
               'target_macos': 'target_macos = false',
               'nchk_wanted': 'nchk_wanted = false',
@@ -218,7 +218,7 @@ EXTRA['import_cycles.jo']['merge_cycle_inits'] = 'merge_cycle_inits = (order: in
 EXTRA['prelude.jo']['order_prelude_globals'] = 'order_prelude_globals = (decls: mut int[]): events.push("order-globals"); decls.reverse()'
 EXTRA['util.jo']['intern'] = 'intern = (s: str) -> int: if s == "main": 1 else: 2'
 EXTRA['icount.jo']['ic_switch'] = 'ic_switch = (phase: int, side: int) -> int: events.push("phase:{phase}:{side}"); phase'
-EXTRA['check.jo']['synth_call'] = 'synth_call = (name: str, args: int[], pos: int) -> int: events.push("synth:" + name); mk(.call, pos)'
+EXTRA['check.jo']['synth_call'] = 'synth_call = (name: str, type_args: int[], pos: int) -> int: events.push("synth:" + name); mk(.call, pos)'
 for module, text in jo_doubles(EXTRA).items():
     JO[module] = JO.get(module, '') + text
 # Every mock service accesses the same arenas; explicit imports do not re-export them.

@@ -15,11 +15,11 @@ names = ["", "z", "a", "overflow", "wrap"]
 files: SrcFile[] = [SrcFile()]
 fields: Field[]
 variants: Variant[]
-sets: str[][]
-binders = RefineBindings()
-refine = true
-values_ok = false
-pack_ok = false
+str_sets: str[][] = [[]]
+refine_bindings = RefineBindings()
+refine_active = true
+values_type_ok = false
+pack_result_ok = false
 grow = false
 nested_type = 0
 node_snapshot: Node[]
@@ -37,24 +37,24 @@ set_of = (t: int) -> int: 0
 set_type = (texts: str[]) -> int: T_STR
 render_type = (t: int) -> str: "t{t}"
 union_host = TypeUnionHost(optional, set_of, set_type, render_type, render_type, intern_text)
-union_input = TypeUnionInput(&types, &structs, &args, &fields, &variants, &sets, &T_NEVER, &T_NONE, &union_host)
+union_input = TypeUnionInput(&types, &structs, &type_args, &fields, &variants, &str_sets, &T_NEVER, &T_NONE, &union_host)
 union_binding = type_union_bind(&union_input)
 lookup_type = (n: int) -> int:
-    events.push("name:{n}:{binders.fields}:{binders.formals}:{binders.self}:{values_ok}:{pack_ok}")
+    events.push("name:{n}:{refine_bindings.fields}:{refine_bindings.formals}:{refine_bindings.self}:{values_type_ok}:{pack_result_ok}")
     if grow:
         grow = false
         node_snapshot = nodes; list_snapshot = lists; name_snapshot = names
         loop i in [0..128): nodes.push(Node()); lists.push(0); names.push("padding")
-        saved_formals = binders.formals
-        saved_self = binders.self
+        saved_formals = refine_bindings.formals
+        saved_self = refine_bindings.self
         ct_resolve_type(nested_type)
-        assert(binders.formals == saved_formals and binders.self == saved_self)
+        assert(refine_bindings.formals == saved_formals and refine_bindings.self == saved_self)
     (int(nodes[n].aux) << 56) | int(nodes[n].ival)
 policy_int = (t: int, p: int, pos: int) -> int:
     events.push("policy:{t}:{p}:{pos}")
     t
 refinement = (n: int) -> int:
-    events.push("refine:{n}:{binders.fields}:{binders.formals}:{binders.self}")
+    events.push("refine:{n}:{refine_bindings.fields}:{refine_bindings.formals}:{refine_bindings.self}")
     T_INT
 quantity = (n: int) -> int: T_FLOAT
 ide = (n: int): events.push("ide:{n}")
@@ -76,9 +76,9 @@ error = (kind: int, n: int, count: int):
 record = (n: int, fs: int[]) -> int:
     ts: int[]
     loop f in fs: ts.push(int(nodes[f].type))
-    events.push("record:{n}:{binders.fields}")
+    events.push("record:{n}:{refine_bindings.fields}")
     int(tb_mk_tuple(ts))
-validate_record = (t: int, pos: int): events.push("record-valid:{t}:{pos}:{binders.fields}")
+validate_record = (t: int, pos: int): events.push("record-valid:{t}:{pos}:{refine_bindings.fields}")
 nd = (t: int, pos: int) -> int: int(tb_mk_array(t))
 soa = (t: int, pos: int) -> int: int(tb_mk_array(t))
 map_decl = (n: int) -> int: 123
@@ -86,18 +86,16 @@ total_dict = (t: int, pos: int) -> int:
     events.push("total:{t}:{pos}")
     t
 signature = (ps: int[], ret: int, mask: int, pos: int):
-    events.push("signature:{ps}:{ret}:{mask}:{pos}:{binders.formals}:{binders.self}")
+    events.push("signature:{ps}:{ret}:{mask}:{pos}:{refine_bindings.formals}:{refine_bindings.self}")
 pack_count = (n: int) -> int:
     if n != 0 and nodes[n].ival < 0: return int(nodes[n].nlist)
     0
 contract = (n: int, base: int, ps: int[], labels: int[], mask: int) -> int:
-    events.push("contract:{n}:{base}:{ps}:{labels}:{mask}:{binders.formals}:{binders.self}")
+    events.push("contract:{n}:{base}:{ps}:{labels}:{mask}:{refine_bindings.formals}:{refine_bindings.self}")
     base
 pack_error = (n: int):
     print("pack:{n}")
     exit(17)
-resolve_input = CheckerResolveInput(&nodes, &lists, &types, &names, &binders, &refine, &values_ok, &pack_ok, &T_VOID, &T_INT)
-resolve_binding = checker_resolve_bind(&resolve_input)
 alias_resume = (d: int): events.push("resume:{d}")
 alias_error = (k: int, n: int, p: int, c: int): error(k, n, c)
 alias_atomic_order = () -> int: T_INT
@@ -117,7 +115,7 @@ node = (kind: NK, a: int = 0, value: int = 0, aux: int = 0, children: int[] = []
     n
 prepare = ():
     tb_init_types()
-    binders.fields = [99]; binders.formals = [88]; binders.self = 77
+    refine_bindings.fields = [99]; refine_bindings.formals = [88]; refine_bindings.self = 77
     nested_type = node(.tfn)
 main = ():
     prepare()
@@ -131,7 +129,7 @@ main = ():
     rt = int(ct_resolve_type(rec))
     assert(not grow and node_snapshot[z].type == 0 and nodes[z].type == i32(T_INT))
     assert(nodes[a].type == i32(T_INT) and types[rt].kind == .tuple)
-    assert(binders.fields == [99] and binders.formals == [88] and binders.self == 77)
+    assert(refine_bindings.fields == [99] and refine_bindings.formals == [88] and refine_bindings.self == 77)
     assert(ct_resolve_type(node(.tname, 0, T_BOOL, -7)) == T_BOOL)
     assert(ct_resolve_type(node(.tname, it, 1, -9)) == T_INT)
     assert(ct_resolve_type(node(.tquantity)) == T_FLOAT)
@@ -160,22 +158,22 @@ main = ():
     assert(types[int(ct_resolve_binding(node(.ttuple, 0, 0, 7, [it, st])))].sign)
     print(ct_resolve_type(node(.tunion, 0, 0, 0, [it, st, bt])))
     pack = node(.tarray, 0, -1, 0, [it, it])
-    pack_ok = true
+    pack_result_ok = true
     result = int(ct_resolve_result(pack))
-    assert(pack_ok and types[result].sign)
-    pack_ok = false
+    assert(pack_result_ok and types[result].sign)
+    pack_result_ok = false
     nodes[it].flags = 1
     fn = node(.tfn, pack, 0, 0, [it, st], [z, a]); nodes[fn].op_ext = node_with_sval(nodes[fn].op_ext, i32(1))
     grow = true
     ft = int(ct_resolve_type(fn))
     assert(types[ft].kind == .fn_ and types[ft].mutmask == 1 and types[ft].sign)
-    assert(not grow and not pack_ok and not values_ok)
-    assert(binders.fields == [99] and binders.formals == [88] and binders.self == 77)
+    assert(not grow and not pack_result_ok and not values_type_ok)
+    assert(refine_bindings.fields == [99] and refine_bindings.formals == [88] and refine_bindings.self == 77)
     nodes[fn].flags = 8192
     assert(types[int(ct_resolve_type(fn))].kind == .cfn)
     print(events)
     loop t in types: print("{int(t.kind)}:{t.elem}:{t.args}:{t.nargs}:{t.mutmask}:{t.st}:{t.sign}")
-    print(args)
+    print(type_args)
     print("ok")
 '''
 
@@ -211,7 +209,7 @@ RESOLVE_JO = {
     },
     'types.jo': {
         'policy_int': 'policy_int = (base: int, policy: int, pos: int) -> int: policy_int(base, policy, pos)',
-        'get_struct_inst': 'get_struct_inst = (decl: int, args: int[]) -> int: instance(decl, args)',
+        'get_struct_inst': 'get_struct_inst = (decl: int, type_args: int[]) -> int: instance(decl, type_args)',
     },
     'refine.jo': {
         'resolve_refinement': 'resolve_refinement = (n: int) -> int: refinement(n)',
@@ -243,7 +241,7 @@ RESOLVE_JO = {
         'collection_value': 'collection_value = (n: int, t: int) -> int: t',
         'decimal_type': 'decimal_type = (pos: int) -> int: decimal(pos)',
         'word_rational_type': 'word_rational_type = (pos: int) -> int: word_rational(pos)',
-        'dewy_record_schema': 'dewy_record_schema = (n: int, args: int[]) -> int: record(n, args)',
+        'dewy_record_schema': 'dewy_record_schema = (n: int, type_args: int[]) -> int: record(n, type_args)',
         'type_meet': 'type_meet = (ms: int[], pos: int) -> int: ms[0]',
         'bare_generic_set': 'bare_generic_set = (on: bool) -> bool: false',
     },

@@ -10,7 +10,7 @@ pytestmark = pytest.mark.nightly
 
 JO = dict(BASE_JO)
 JO["directives.jo"] = "dir_code_any = false\ndir_code_parameter = (n: int, callee: int): pass\n"
-JO['tuple_reader.dewy'] = 'tuple_reader=(n:int64 callee:int64 args:array<int64> expected:int64):>int64=>-1\n'
+JO['tuple_reader.dewy'] = 'tuple_reader=(n:int64 callee:int64 type_args:array<int64> expected:int64):>int64=>-1\n'
 def replace(module, name, definition):
     JO[module] = re.sub(r'(?m)^' + name + r' = [^\n]*(?:\n(?:    [^\n]*|[ \t]*))*', definition.rstrip() + '\n', JO[module])
 EXTRA = {
@@ -21,7 +21,7 @@ EXTRA = {
         'poly_families': 'poly_families: PolyFamily[] = [PolyFamily(decl=17)]'},
     'expr.jo': {
         'value_call_error': 'value_call_error = (n: int, ft: int, xs: int[], kind: int): print("call-error:{kind}"); exit(46)',
-        'bc_call': 'bc_call = (name: str, args: int[], pos: int) -> int: 0',
+        'bc_call': 'bc_call = (name: str, type_args: int[], pos: int) -> int: 0',
         'map_args': '''map_args = (names: int[], defs: bool[], xs: int[], out: mut int[], kinds: int[] = [], explain: bool = true, decl: int = 0) -> str:
     events.push("map:{names}:{defs}:{kinds}")
     if hv_map_error: return "mapping-error"

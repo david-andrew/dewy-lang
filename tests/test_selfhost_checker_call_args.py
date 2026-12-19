@@ -101,7 +101,7 @@ main = ():
     values_tuple = raw(.tuple); nodes[values_tuple].aux = 7
     fn_arg = raw(.namedarg, [], named(4))
     settled_args = [[checked], [named(2)], [named(4)], [named(3)], [named(20)], [spread_arg], [values_tuple], [hit], [raw(.lambda)], [fn_arg], [raw(.call, [], named(g))], [raw(.call, [], named(5))], [checked, named(2), raw(.hole)], []]
-    loop args in settled_args: print("settled:{args.len()}:{values_settled(raw(.call, args, named(g)))}")
+    loop type_args in settled_args: print("settled:{type_args.len()}:{values_settled(raw(.call, type_args, named(g)))}")
     loop text in ["__op", "$", "$f", "_f"]: print("settled:{text}:{values_settled(raw(.call, [named(4)], named(intern_text(text))))}")
     print(events)
     print("ok")

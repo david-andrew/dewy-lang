@@ -115,7 +115,7 @@ call_rejection_text = (failure: mut CallFailure): events.push("rejections:{failu
 call_tie_error = (n: int, name: int, xs: int[], cands: Cand[], best: int): events.push("ties:{best}")
 generic_specificity = (cd: Cand) -> int: 0
 cand_narrower = (a: Cand, b: Cand) -> bool: false
-call_value_dispatch = (n: int, name: int, decls: int[], args: int[], expected: int) -> int: -1
+call_value_dispatch = (n: int, name: int, decls: int[], type_args: int[], expected: int) -> int: -1
 value_dispatched: {int: bool} = {}
 call_no_candidate = (n: int, name: int, ds: int[], xs: int[], expected: int, ufcs: bool, recv: bool, failure: mut CallFailure) -> int:
     print(events); print("no-candidate:{failure.last_err_arg}:{recv}"); exit(31)
@@ -143,8 +143,8 @@ default_arg = (d: int, i: int, pt: int, given: int[] = [], captured: bool = fals
 capture_value = (a: int, pt: int, ss: mut int[]) -> int: ss.push(a); events.push("capture:{a}"); a
 finish_partial = (n: int, ps: int[], mask: int, ret: int) -> int: events.push("partial:{ps}:{mask}"); ret
 call_resolve_error = (kind: int, n: int, name: int, d: int, i: int, partial: bool, expected: int = 0): print(events); print("error:{kind}:{i}:{partial}"); exit(32)
-call_explicit_row_error = (n: int, args: int[], params: int[], supplied: int[]): print(events); print("error:2:0:false"); exit(32)
-remember_sort_key = (pos: int, name: int, args: int[]): pass
+call_explicit_row_error = (n: int, type_args: int[], params: int[], supplied: int[]): print(events); print("error:2:0:false"); exit(32)
+remember_sort_key = (pos: int, name: int, type_args: int[]): pass
 call_ide_ref = (n: int, name: int, xs: int[], d: int, f: int): events.push("ide")
 call_note_contracts = (n: int, f: int, d: int, partial: bool, closure: int): events.push("contracts:{partial}:{closure}")
 call_warn_unsettled = (n: int, f: int, d: int): events.push("warn:{d}")
@@ -336,7 +336,7 @@ MAIN = r'''main = ():
 
 # A module boundary double isolates the scoring/resolver leaf from conversion.
 JO['time_grid_types.dewy'] = 'grid_convert_call=(n:int64 name:int64 decl:int64 arg:int64 target:int64):>int64=>-1\n'
-JO['value_binder_calls.dewy'] = ('call_value_args=(n:int64 d:int64 targs:array<int64> args:array<int64>):>array<int64>=>targs\n'
+JO['value_binder_calls.dewy'] = ('call_value_args=(n:int64 d:int64 targs:array<int64> type_args:array<int64>):>array<int64>=>targs\n'
                                   'bound_literal=(decl:int64 id:int64 a:int64 dflt:int64):>int64=>dflt\n'
                                   'bound_array_literal=(decl:int64 p:int64 a:int64 @binds:array<int64>):>bool=>false\n'
                                   'bound_refined_binds=(decl:int64 @binds:array<int64>):>void=>{}\n')

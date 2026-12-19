@@ -11,49 +11,46 @@ xk_floaty = false
 xk_coercible = true
 xk_nested = 0
 xk_snapshot: Node[]
-xk_check_host = (n: int, expected: int) -> int:
+check_expr = (n: int, expected: int) -> int:
     events.push("check:{n}:{expected}")
     if xk_nested != 0:
         inner = xk_nested; xk_nested = 0
         xk_snapshot = nodes
-        loop i in [0..256): nodes.push(Node()); lists.push(0); types.push(TypeInfo()); structs.push(StructInfo()); args.push(0); files.push(SrcFile())
+        loop i in [0..256): nodes.push(Node()); lists.push(0); types.push(TypeInfo()); structs.push(StructInfo()); type_args.push(0); files.push(SrcFile())
         r = xk_check(inner, 0, 0)
         events.push("nested:{r.type}:{r.bypass}")
     int(nodes[n].type)
-xk_coerce_host = (n: int, t: int) -> int:
+coerce = (n: int, t: int) -> int:
     events.push("coerce:{n}:{t}")
     nodes[n].type = i32(t)
     n
-xk_finalize_host = (n: int) -> int:
+finalize_literal = (n: int) -> int:
     events.push("finalize:{n}")
     int(nodes[n].type)
-xk_values_host = (n: int, ex: int) -> int:
+values_group = (n: int, ex: int) -> int:
     events.push("values:{n}:{ex}")
     T_STR
-xk_float_key_host = (t: int) -> bool:
+collection_float_key = (t: int) -> bool:
     events.push("float-key:{t}")
     xk_floaty
-xk_obligation_host = (n: int): events.push("obligation:{n}")
-xk_key_name_host = (n: int): events.push("key-name:{n}")
-xk_map_decl_host = (n: int) -> int:
+collection_float_obligation = (n: int): events.push("obligation:{n}")
+collection_key_name = (n: int): events.push("key-name:{n}")
+collection_map_decl = (n: int) -> int:
     events.push("map:{n}")
     500
-xk_instance_host = (d: int, kt: int, vt: int) -> int:
+collection_instance = (d: int, kt: int, vt: int) -> int:
     events.push("instance:{d}:{kt}:{vt}")
     int(tb_mk_tuple([kt, vt]))
-xk_setter_host = (n: int, t: int, kt: int, vt: int) -> int:
+collection_setter = (n: int, t: int, kt: int, vt: int) -> int:
     events.push("setter:{n}:{t}:{kt}:{vt}")
     77
-xk_can_coerce_host = (n: int, from: int, to: int) -> bool:
+can_coerce = (n: int, from: int, to: int) -> bool:
     events.push("can:{n}:{from}:{to}")
     xk_coercible
-xk_error_host = (n: int, code: int, first: int, second: int):
+collection_error = (n: int, code: int, first: int, second: int):
     print(events)
     print("error:{n}:{code}:{first}:{second}")
     exit(19)
-xk_services = CheckerCollectionHost(xk_check_host, xk_coerce_host, xk_finalize_host, xk_values_host, xk_float_key_host, xk_obligation_host, xk_key_name_host, xk_map_decl_host, xk_instance_host, xk_setter_host, xk_can_coerce_host, xk_error_host)
-xk_inputs = CheckerCollectionInput(&nodes, &lists, &types, &structs, &args, &files, &T_VOID, &xk_services)
-xk_binding = checker_collections_bind(&xk_inputs)
 DEWY = 1 << 40
 operand = (t: int, k: NK = .int_lit) -> int:
     n = node(k); nodes[n].type = i32(t); n
@@ -64,7 +61,7 @@ show = (n: int, r: CheckerCollectionResult):
 run = (n: int, ex: int = 0):
     show(n, xk_check(n, ex, ex))
 map_type = (decl: int, kt: int, vt: int) -> int:
-    at = args.len(); args.push(i32(kt)); args.push(i32(vt))
+    at = type_args.len(); type_args.push(i32(kt)); type_args.push(i32(vt))
     structs.push(StructInfo(decl = i32(decl), targs = i32(at), ntargs = 2))
     types.push(TypeInfo(kind = .struct_, st = i32(structs.len() - 1)))
     types.len() - 1

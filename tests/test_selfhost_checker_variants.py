@@ -7,24 +7,21 @@ from tests.test_selfhost_checker_resolve import DRIVER as RESOLVER, compare
 pytestmark = pytest.mark.nightly
 
 DRIVER = RESOLVER.split('main = ():')[0] + r'''
-xv_sentinel_name = 0
-xv_ide_on = false
+ide_sentinel = 0
+ide_on = false
 xv_grow = false
-xv_fields_host = (si: int):
+variant_fields = (si: int):
     events.push("fields:{si}")
     structs[si].resolved = true
     if xv_grow:
         xv_grow = false
-        loop i in [0..256): nodes.push(Node()); types.push(TypeInfo()); structs.push(StructInfo()); args.push(0); variants.push(Variant())
-xv_complete_host = (t: int): events.push("complete:{t}")
-xv_reference_host = (n: int, t: int, vi: int): events.push("reference:{n}:{t}:{vi}")
-xv_error_host = (n: int, t: int, code: int):
+        loop i in [0..256): nodes.push(Node()); types.push(TypeInfo()); structs.push(StructInfo()); type_args.push(0); variants.push(Variant())
+variant_complete = (t: int): events.push("complete:{t}")
+variant_reference = (n: int, t: int, vi: int): events.push("reference:{n}:{t}:{vi}")
+variant_error = (n: int, t: int, code: int):
     print(events)
     print("error:{n}:{t}:{code}")
     exit(19)
-xv_services = CheckerVariantHost(xv_fields_host, xv_complete_host, xv_reference_host, xv_error_host)
-xv_inputs = CheckerVariantInput(&nodes, &types, &structs, &args, &variants, &xv_sentinel_name, &xv_ide_on, &xv_services)
-xv_binding = checker_variants_bind(&xv_inputs)
 enum_type = (names: int[], fielded: int, resolved: bool) -> int:
     first = variants.len()
     loop name in names: variants.push(Variant(name = i32(name), nfields = i32(if name == fielded: 1 else: 0)))
@@ -32,8 +29,8 @@ enum_type = (names: int[], fielded: int, resolved: bool) -> int:
     types.push(TypeInfo(kind = .enum_, st = i32(structs.len() - 1)))
     types.len() - 1
 union_type = (members: int[]) -> int:
-    first = args.len()
-    loop m in members: args.push(i32(m))
+    first = type_args.len()
+    loop m in members: type_args.push(i32(m))
     structs.push(StructInfo(targs = i32(first), ntargs = i32(members.len()), union_ = true, resolved = true))
     types.push(TypeInfo(kind = .enum_, st = i32(structs.len() - 1)))
     types.len() - 1
@@ -60,9 +57,9 @@ main = ():
     run(2, a)
     run(2, opt)
     run(4, b)
-    xv_sentinel_name = 2
+    ide_sentinel = 2
     run(2, b)
-    xv_ide_on = true
+    ide_on = true
     run(1, a)
     run(4, u)
     alias = enum_type([7], 0, true)

@@ -14,8 +14,8 @@ drv_loops: ValueLoop[]
 drv_refine = false
 drv_grow = false
 drv_site = 0
-xn_rest = (n: int, id: int, args: int[], expected: int) -> int:
-    events.push("rest:{n}:{id}:{args}:{expected}")
+xn_rest = (n: int, id: int, type_args: int[], expected: int) -> int:
+    events.push("rest:{n}:{id}:{type_args}:{expected}")
     T_STR
 xn_nargs = (n: int, count: int, lo: int, hi: int, name: str):
     print("{events}")
@@ -63,12 +63,12 @@ typed = (k: NK, t: int, flags: int = 0) -> int:
     n = node(k)
     nodes[n].type = i32(t); nodes[n].flags = i32(flags)
     n
-run = (id: int, args: int[], expected: int = 0):
+run = (id: int, type_args: int[], expected: int = 0):
     c = node(.call)
     drv_site = c
     nodes[c].a = 7
     count = events.len()
-    r = check_intrinsic(c, id, args, expected)
+    r = check_intrinsic(c, id, type_args, expected)
     print("{id}:{r}:{int(nodes[c].kind)}:{nodes[c].aux}:{nodes[c].type}:{nodes[c].a}:{nodes[c].nlist}:{events.len() - count}")
 '''
 

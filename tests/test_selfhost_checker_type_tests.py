@@ -7,67 +7,64 @@ from tests.test_selfhost_checker_resolve import DRIVER as RESOLVER, compare
 pytestmark = pytest.mark.nightly
 
 DRIVER = RESOLVER.split('main = ():')[0] + r'''
-xi_seen = 0
+last_checked = 0
 xi_family = false
 xi_members = -1
 xi_value = -1
 xi_implies = false
 xi_replacement = 0
 xi_grow = false
-xi_check_host = (n: int, expected: int) -> int:
+check_expr = (n: int, expected: int) -> int:
     events.push("check:{n}:{expected}")
     if xi_grow:
         xi_grow = false
         loop i in [0..256): nodes.push(Node()); types.push(TypeInfo()); structs.push(StructInfo())
-    xi_seen = n
+    last_checked = n
     if xi_replacement != 0:
-        xi_seen = xi_replacement; xi_replacement = 0
-    int(nodes[xi_seen].type)
-xi_finalize_host = (n: int) -> int:
+        last_checked = xi_replacement; xi_replacement = 0
+    int(nodes[last_checked].type)
+finalize_literal = (n: int) -> int:
     events.push("finalize:{n}")
     int(nodes[n].type)
-xi_original_host = (n: int) -> int:
+istype_original = (n: int) -> int:
     events.push("original:{n}")
     if nodes[n].kind == .ident: return 900 + n
     0
-xi_family_host = (t: int) -> bool:
+family_annotation = (t: int) -> bool:
     events.push("family:{t}")
     xi_family
-xi_family_test_host = (n: int, orig: int, at: int, tt: int) -> int:
+istype_family = (n: int, orig: int, at: int, tt: int) -> int:
     events.push("family-test:{n}:{orig}:{at}:{tt}")
     T_FLOAT
-xi_members_host = (n: int, orig: int, u: int, tt: int, optional: bool) -> int:
+istype_members = (n: int, orig: int, u: int, tt: int, optional: bool) -> int:
     events.push("members:{n}:{orig}:{u}:{tt}:{optional}")
     xi_members
-xi_set_host = (n: int, orig: int, at: int, set: int) -> int:
+istype_set = (n: int, orig: int, at: int, set: int) -> int:
     events.push("set:{n}:{orig}:{at}:{set}")
     T_STR
-xi_value_host = (n: int, orig: int, at: int, tt: int, set: int) -> int:
+istype_member_value = (n: int, orig: int, at: int, tt: int, set: int) -> int:
     events.push("value:{n}:{orig}:{at}:{tt}:{set}")
     xi_value
-xi_refined_host = (n: int, orig: int, tt: int) -> int:
+istype_refined = (n: int, orig: int, tt: int) -> int:
     events.push("refined:{n}:{orig}:{tt}")
     T_INT
-xi_implies_host = (a: int, b: int) -> bool:
+refine_implies = (a: int, b: int) -> bool:
     events.push("implies:{a}:{b}")
     xi_implies
-xi_presence_host = (n: int) -> int:
+map_presence_fn = (n: int) -> int:
     events.push("presence:{n}")
     44
-xi_error_host = (n: int, at: int, tt: int, code: int):
+istype_error = (n: int, at: int, tt: int, code: int):
     print(events)
     print("error:{n}:{at}:{tt}:{code}")
     exit(19)
-xi_services = CheckerTypeTestHost(xi_check_host, xi_finalize_host, xi_original_host, xi_family_host, xi_family_test_host, xi_members_host, xi_set_host, xi_value_host, xi_refined_host, xi_implies_host, xi_presence_host, xi_error_host)
-xi_inputs = CheckerTypeTestInput(&nodes, &types, &structs, &refine, &xi_seen, &T_STR, &T_BOOL, &xi_services)
-xi_binding = checker_type_tests_bind(&xi_inputs)
 record_type = () -> int:
     structs.push(StructInfo(resolved = true))
     types.push(TypeInfo(kind = .struct_, st = i32(structs.len() - 1)))
     types.len() - 1
 union_type = (members: int[]) -> int:
-    first = args.len()
-    loop m in members: args.push(i32(m))
+    first = type_args.len()
+    loop m in members: type_args.push(i32(m))
     structs.push(StructInfo(targs = i32(first), ntargs = i32(members.len()), union_ = true, resolved = true))
     types.push(TypeInfo(kind = .enum_, st = i32(structs.len() - 1)))
     types.len() - 1
@@ -81,10 +78,10 @@ is_test = (at: int, tt: int, k: NK = .ident) -> int:
     n = node(.istype, operand(at, k)); nodes[n].b = i32(node(.tname, 0, tt, 3)); n
 run = (n: int):
     t = xi_check(n)
-    print("{n}:{t}:{nodes[n].a}:{nodes[n].aux}:{node_aux2(nodes[n].op_ext)}:{xi_seen}")
+    print("{n}:{t}:{nodes[n].a}:{nodes[n].aux}:{node_aux2(nodes[n].op_ext)}:{last_checked}")
 prepare_tests = () -> int[]:
     prepare()
-    refine = false
+    refine_active = false
     a = record_type(); b = record_type(); c = record_type()
     r = int(types.len()); types.push(TypeInfo(kind = .refined, elem = i32(T_INT)))
     [a, b, c, union_type([a, b, c]), union_type([a, b]), union_type([a, T_INT]), set_type(2), set_type(3), r]
@@ -122,10 +119,10 @@ main = ():
     run(is_test(u, a))
     run(is_test(opt_a, T_NONE))
     run(is_test(opt_a, a))
-    refine = true
+    refine_active = true
     xi_implies = true
     run(is_test(opt_a, b))
-    refine = false
+    refine_active = false
     run(is_test(a, a))
     run(is_test(a, v))
     print(events)
@@ -143,7 +140,7 @@ def test_checker_type_tests_twins(compiler, tmp_path, release):  # noqa: F811
     ('run(is_test(m[3], record_type()))', 1),
     ('run(is_test(m[5], m[8]))', 1),
     ('run(is_test(int(tb_mk_opt(m[0])), m[1]))', 2),
-    ('refine = true; run(is_test(int(tb_mk_opt(m[0])), m[1]))', 2),
+    ('refine_active = true; run(is_test(int(tb_mk_opt(m[0])), m[1]))', 2),
     ('run(is_test(m[0], m[1]))', 3),
 ])
 def test_checker_type_tests_errors(compiler, tmp_path, case, code):  # noqa: F811

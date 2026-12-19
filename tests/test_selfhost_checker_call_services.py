@@ -10,8 +10,8 @@ JO = dict(CONVERT_JO)
 # This driver exercises call routing; nested inbox adaptation has its own tests.
 JO['merged_checks.dewy'] = 'merged_nested_waits=(n:int64):>void=>{}\n'
 JO['merged_checks.jo'] = 'merged_nested_waits = (n: int): return\n'
-JO['pending_sets.dewy'] = 'pending_set_member=(n:int64 callee:int64 recv:int64 @rt:int64 fname:int64 args:array<int64> expected:int64):>int64=>-1\n'
-JO['pending_sets.jo'] = 'pending_set_member = (n: int, callee: int, recv: int, rt: mut int, fname: int, args: int[], expected: int) -> int: -1\n'
+JO['pending_sets.dewy'] = 'pending_set_member=(n:int64 callee:int64 recv:int64 @rt:int64 fname:int64 type_args:array<int64> expected:int64):>int64=>-1\n'
+JO['pending_sets.jo'] = 'pending_set_member = (n: int, callee: int, recv: int, rt: mut int, fname: int, type_args: int[], expected: int) -> int: -1\n'
 JO['habit_warnings.dewy'] = 'hw_mark_find_index_fn=(f:int64):>void=>{}\n'
 JO['habit_warnings.jo'] = 'hw_mark_find_index_fn = (f: int): return\n'
 DOUBLES = {name: dict(pair) for name, pair in CONVERT_DOUBLES.items()}
@@ -34,23 +34,23 @@ call_type_member_error = (callee: int, tt: int, fname: int) -> int: 0
 callee_at = 0
 check_copy = (n: int, receiver: int, t: int) -> int: 0
 check_expr_in_module = (n: int, m: int, expected: int = 0) -> int: 0
-check_soa_method = (n: int, recv: int, fname: int, args: int[], expected: int) -> int: 0
+check_soa_method = (n: int, recv: int, fname: int, type_args: int[], expected: int) -> int: 0
 ci = (slot: int, s: str) -> int: 0
 console_type = () -> int: 0
-conversion = (n: int, to0: int, args: int[]) -> int: 0
-dewy_arithmetic_call = (n: int, name: int, args: int[], expected: int) -> int: 0
-dewy_bit_call = (n: int, name: int, args: int[], expected: int, ufcs: bool) -> int: -1
-dewy_byte_read = (n: int, callee: int, base: int, args: int[], expected: int) -> int: 0
-dewy_console_call = (n: int, member: str, args: int[], expected: int) -> int: 0
+conversion = (n: int, to0: int, type_args: int[]) -> int: 0
+dewy_arithmetic_call = (n: int, name: int, type_args: int[], expected: int) -> int: 0
+dewy_bit_call = (n: int, name: int, type_args: int[], expected: int, ufcs: bool) -> int: -1
+dewy_byte_read = (n: int, callee: int, base: int, type_args: int[], expected: int) -> int: 0
+dewy_console_call = (n: int, member: str, type_args: int[], expected: int) -> int: 0
 dewy_len_check = (n: int, member: bool, t0: int, object: int): return
-dewy_member_name = (callee: int, rt: int, fname: int, args: int[]) -> int: 0
-dewy_method_call = (n: int, callee: int, method: int, args: int[], expected: int) -> int: 0
+dewy_member_name = (callee: int, rt: int, fname: int, type_args: int[]) -> int: 0
+dewy_method_call = (n: int, callee: int, method: int, type_args: int[], expected: int) -> int: 0
 dewy_method_field = (t0: int) -> int: 0
 dewy_quantity_name = (name: int) -> bool: false
-dewy_range_ordered = (n: int, args: int[], expected: int) -> int: -1
-dewy_range_tail_ordered = (n: int, args: int[], expected: int) -> int: -1
+dewy_range_ordered = (n: int, type_args: int[], expected: int) -> int: -1
+dewy_range_tail_ordered = (n: int, type_args: int[], expected: int) -> int: -1
 range_force_word = (n: int): return
-dewy_static_call = (n: int, t: int, j: int, args: int[], expected: int) -> int: 0
+dewy_static_call = (n: int, t: int, j: int, type_args: int[], expected: int) -> int: 0
 dewy_surface_check = (n: int, name: int): return
 enum_from_int = (n: int, et: int, a: int) -> int: 0
 expr_as_type = (e: int) -> int: 0
@@ -64,26 +64,26 @@ struct Intrinsic:
 intrinsic_names: int[] = []
 intrinsics: Intrinsic[] = [Intrinsic()]
 last_checked = 0
-method_str_set_key = (n: int, recv: int, rt: int, fname: int, args: mut int[], expected: int) -> int: 0
+method_str_set_key = (n: int, recv: int, rt: int, fname: int, type_args: mut int[], expected: int) -> int: 0
 nargs_check = (n: int, nargs: int, lo: int, hi: int, name: str): return
 program_fn_named = (name: int) -> bool: false
-release_call = (n: int, args: int[], expected: int) -> int: 0
+release_call = (n: int, type_args: int[], expected: int) -> int: 0
 release_name = 0
-relocate_call = (n: int, args: int[]) -> int: 0
+relocate_call = (n: int, type_args: int[]) -> int: 0
 relocate_name = 0
-struct_ctor = (n: int, st_type: int, decl: int, args: int[], expected: int) -> int: 0
+struct_ctor = (n: int, st_type: int, decl: int, type_args: int[], expected: int) -> int: 0
 surface_hidden: int[]
 select_conditions = (n: int, expected: int) -> int: -1
 race_spread = (n: int, expected: int) -> int: -1
 select_id = () -> int: 0
 synthetic_copy = (t: int, name: int, pos: int) -> bool: false
-take_call = (n: int, args: int[]) -> int: 0
+take_call = (n: int, type_args: int[]) -> int: 0
 take_name = 0
 takes_seq = (d: int) -> bool: false
 type_sequence_call = (n: int, expected: int) -> int: -1
 to_int_word_limit = (a0: int) -> bool: false
-value_call = (n: int, callee: int, args: int[], expected: int = 0) -> int: 0
-variant_ctor = (n: int, et: int, vi: int, args: int[]) -> int: 0
+value_call = (n: int, callee: int, type_args: int[], expected: int = 0) -> int: 0
+variant_ctor = (n: int, et: int, vi: int, type_args: int[]) -> int: 0
 ''',
     'ast.jo': r'''
 const NF_JUXT = 67108864
@@ -100,7 +100,7 @@ const NF_SQUOTE = 8192
 ''',
     'types.jo': r'''
 fixed_len = (t: int) -> int: 0
-get_struct_inst = (decl: int, args: int[]) -> int: 0
+get_struct_inst = (decl: int, type_args: int[]) -> int: 0
 int_policy = (t: int) -> int: 0
 is_numeric = (t: int) -> bool: false
 is_soa = (t0: int) -> bool: false
@@ -381,11 +381,11 @@ def test_checker_call_services_errors(compiler, tmp_path, setup, message):  # no
 
 # Callable-value execution has its own differential; retain this driver's service.
 JO['expr.jo'] = JO['expr.jo'].replace('value_call = ', 'value_call_double = ')
-JO['checker_call_values.dewy'] = 'from p"expr.jo" import value_call_double\nvalue_call=(n:int64 callee:int64 args:array<int64> expected:int64=0):>int64=>value_call_double(n callee args expected)\n'
-JO['checker_call_values.jo'] = "use 'expr.jo'\nvalue_call = (n: int, callee: int, args: int[], expected: int = 0) -> int: value_call_double(n, callee, args, expected)\n"
+JO['checker_call_values.dewy'] = 'from p"expr.jo" import value_call_double\nvalue_call=(n:int64 callee:int64 type_args:array<int64> expected:int64=0):>int64=>value_call_double(n callee type_args expected)\n'
+JO['checker_call_values.jo'] = "use 'expr.jo'\nvalue_call = (n: int, callee: int, type_args: int[], expected: int = 0) -> int: value_call_double(n, callee, type_args, expected)\n"
 # (forwarding, call_forward.dewy, takes no call here: both builds call the value)
-JO['call_forward.dewy'] = 'value_call_forward=(n:int64 giver:int64 decls:array<int64> args:array<int64> expected:int64):>int64=>-1\nvalue_binding_forward=(n:int64 callee:int64 args:array<int64> expected:int64):>int64=>-1\n'
-JO['call_forward.jo'] = "value_call_forward = (n: int, giver: int, decls: int[], args: int[], expected: int) -> int: -1\nvalue_binding_forward = (n: int, callee: int, args: int[], expected: int) -> int: -1\n"
+JO['call_forward.dewy'] = 'value_call_forward=(n:int64 giver:int64 decls:array<int64> type_args:array<int64> expected:int64):>int64=>-1\nvalue_binding_forward=(n:int64 callee:int64 type_args:array<int64> expected:int64):>int64=>-1\n'
+JO['call_forward.jo'] = "value_call_forward = (n: int, giver: int, decls: int[], type_args: int[], expected: int) -> int: -1\nvalue_binding_forward = (n: int, callee: int, type_args: int[], expected: int) -> int: -1\n"
 
-JO['call_forward.dewy'] += 'fmt_literal_call=(n:int64 giver:int64 args:array<int64> expected:int64):>int64=>-1\n'
-JO['call_forward.jo'] += 'fmt_literal_call = (n: int, giver: int, args: int[], expected: int) -> int: -1\n'
+JO['call_forward.dewy'] += 'fmt_literal_call=(n:int64 giver:int64 type_args:array<int64> expected:int64):>int64=>-1\n'
+JO['call_forward.jo'] += 'fmt_literal_call = (n: int, giver: int, type_args: int[], expected: int) -> int: -1\n'

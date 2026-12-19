@@ -14,9 +14,9 @@ zh_habits: int[] = [3, 0, 0, 0, 0, 0, 0, 0, 0]
 zh_input = CheckerCallQueryInput(&nodes, &lists, &files, &cq_names, &cq_set, &fns, &cq_float_names, &cq_host, &syms, &names, &cq_family, &cq_family, &cq_family, &cq_family, &cq_family, &zh_habits)
 zh_binding = checker_call_queries_bind(&zh_input)
 # An unchecked call of callee named name with args, in a Dewy file unless jo.
-call = (name: int, args: int[], jo: bool = false) -> int:
+call = (name: int, type_args: int[], jo: bool = false) -> int:
     callee = done(T_INT); nodes[callee].name = i32(name)
-    n = node(.call, callee, 0, 0, args)
+    n = node(.call, callee, 0, 0, type_args)
     nodes[n].flags = 0
     nodes[n].pos = (if jo: 2 else: 1) << 40
     nodes[n].pos += n

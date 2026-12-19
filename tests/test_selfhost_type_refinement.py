@@ -20,7 +20,7 @@ copy_span = (source: int, dest: int):
     spans.push(source); spans.push(dest)
     if grow_refine:
         grow_refine = false
-        loop i in [0..160]: types.push(TypeInfo()); predicates.push([]); structs.push(StructInfo()); args.push(0)
+        loop i in [0..160]: types.push(TypeInfo()); predicates.push([]); structs.push(StructInfo()); type_args.push(0)
         nested = int(tr_make(T_INT, 0))
         assert(types[nested].kind == .refined)
 domain = (t: int, reason: FactReason, at: int) -> FactBound:
@@ -38,7 +38,7 @@ refine_binding = type_refinement_bind(&inference_input, &predicates, &active, &T
 main = ():
     inference_host.mk_type = make
     loop word in [8, 4]:
-        types = [TypeInfo()]; args = []; table = []; structs = []
+        types = [TypeInfo()]; type_args = []; table = []; structs = []
         binds = 0; var_counter = 0; secrets_seen = false; values_any = false
         events = []; ptr_size = word; active = false; predicates = [[]]; spans = []
         tb_init_types()

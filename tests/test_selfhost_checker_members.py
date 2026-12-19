@@ -87,7 +87,7 @@ xd_error_host = (n: int, code: int, t: int):
     print(events)
     print("error:{n}:{t}:{code}")
     exit(19)
-xd_inputs = CheckerMemberInput(&nodes, &types, &structs, &fields, &args, &files, &xd_sentinel_name, &xd_ide_on, &xd_len_id, &xd_ptr_id, &xd_narrows, &xd_no_narrow, &T_STR, -5, -6)
+xd_inputs = CheckerMemberInput(&nodes, &types, &structs, &fields, &type_args, &files, &xd_sentinel_name, &xd_ide_on, &xd_len_id, &xd_ptr_id, &xd_narrows, &xd_no_narrow, &T_STR, -5, -6)
 xd_binding = checker_members_bind(&xd_inputs)
 DEWY = 1 << 40
 member = (t: int, name: int, dewy: bool = true) -> int:
