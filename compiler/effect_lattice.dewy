@@ -1,6 +1,8 @@
 $runtime_checks
 
 from p"effect_types.dewy" import (PlaceIdentity EffectAtom EffectContract)
+from p"effects.jo" import (effect_contracts)
+from p"places.dewy" import (place_parents)
 # The effect-row lattice: interning, atom overlap, permission, row fitting and
 # join over the contract arena, and the place order (a projection is covered by
 # its parents) over the interned projection parents; both arenas are borrowed,
@@ -8,20 +10,9 @@ from p"effect_types.dewy" import (PlaceIdentity EffectAtom EffectContract)
 # few, a row has at most 32 atoms); every other query is O(atoms * exclusions)
 # with a projection walk of at most 8 parents per comparison.
 CWord:type=int64<overflow='wrap'>
-EffectLatticeInput:type=[
-    contracts:ptr<array<EffectContract>>
-    parents:ptr<array<PlaceIdentity>>
-]
-let el_contracts:ptr<array<EffectContract>>=$unsafe (uint64(0) as ptr<array<EffectContract>>)
-let el_parents:ptr<array<PlaceIdentity>>=$unsafe (uint64(0) as ptr<array<PlaceIdentity>>)
-effect_lattice_bind=(input:ptr<EffectLatticeInput>):>CWord=>$unsafe {
-    el_contracts=input[0].contracts
-    el_parents=input[0].parents
-    0
-}
 place_base=(p0:PlaceIdentity):>PlaceIdentity=>$unsafe {
     let p=p0
-    loop p.parent not=? 0 {p=el_parents[0].ptr[p.parent]}
+    loop p.parent not=? 0 {p=place_parents.ptr[p.parent]}
     p
 }
 place_covers=(parent:PlaceIdentity child0:PlaceIdentity):>bool=>$unsafe {
@@ -29,7 +20,7 @@ place_covers=(parent:PlaceIdentity child0:PlaceIdentity):>bool=>$unsafe {
     loop true {
         if parent =? child {return true}
         if child.parent =? 0 {return false}
-        child=el_parents[0].ptr[child.parent]
+        child=place_parents.ptr[child.parent]
     }
     false
 }
@@ -40,10 +31,10 @@ effect_intern=(atoms0:array<EffectAtom> exclusions0:array<EffectAtom>=[] variabl
     loop a in atoms0 {if not atoms.contains(a) {atoms.push(a)}}
     loop a in exclusions0 {if not exclusions.contains(a) {exclusions.push(a)}}
     loop v in variables0 {if not variables.contains(v) {variables.push(v)}}
-    let count:CWord=CWord(el_contracts[0].length)
+    let count:CWord=CWord(effect_contracts.length)
     let i:CWord=1
     loop i <? count {
-        let old=el_contracts[0].ptr[i]
+        let old=effect_contracts.ptr[i]
         if old.open =? open and old.atoms.length =? atoms.length and old.exclusions.length =? exclusions.length and old.variables.length =? variables.length {
             let same=true
             loop a in atoms {if not old.atoms.contains(a) {same=false}}
@@ -53,7 +44,7 @@ effect_intern=(atoms0:array<EffectAtom> exclusions0:array<EffectAtom>=[] variabl
         }
         i += 1
     }
-    el_contracts[0].push(EffectContract[atoms=atoms exclusions=exclusions variables=variables open=open])
+    effect_contracts.push(EffectContract[atoms=atoms exclusions=exclusions variables=variables open=open])
     count
 }
 effect_overlap=(a:EffectAtom b:EffectAtom):>bool=>$unsafe {
@@ -71,7 +62,7 @@ effect_excluded=(row:EffectContract atom:EffectAtom):>bool=>$unsafe {
 }
 effect_allows=(contract:CWord atom:EffectAtom):>bool=>$unsafe {
     if atom.kind =? 'remainder' {return effect_rows_fit(CWord(atom.row) contract)}
-    let row=el_contracts[0].ptr[contract]
+    let row=effect_contracts.ptr[contract]
     loop exclusion in row.exclusions {
         # Waiting is classified separately from residual implementation costs,
         # and so is panicking (effect_panics, after facts: dir_panics_finalize).
@@ -89,8 +80,8 @@ effect_allows=(contract:CWord atom:EffectAtom):>bool=>$unsafe {
 effect_rows_fit=(source:CWord dest:CWord):>bool=>$unsafe {
     if dest =? 0 {return true}
     if source =? 0 {return false}
-    let sr=el_contracts[0].ptr[source]
-    let dr=el_contracts[0].ptr[dest]
+    let sr=effect_contracts.ptr[source]
+    let dr=effect_contracts.ptr[dest]
     if sr.open and not dr.open {return false}
     loop ex in dr.exclusions {
         if sr.open and not sr.exclusions.contains(ex) {return false}
@@ -109,8 +100,8 @@ effect_rows_fit=(source:CWord dest:CWord):>bool=>$unsafe {
 # reaching source at the helper fixed point. No declaration is rewritten.
 effect_top=():>CWord=>effect_intern([EffectAtom[kind='opaque']] [] [] false)
 effect_join=(left:CWord right:CWord):>CWord=>$unsafe {
-    let a=el_contracts[0].ptr[left]
-    let b=el_contracts[0].ptr[right]
+    let a=effect_contracts.ptr[left]
+    let b=effect_contracts.ptr[right]
     let exclusions:array<EffectAtom>=[]
     loop e in [a.exclusions... b.exclusions...] {
         let bound=effect_intern([] [e] [] true)

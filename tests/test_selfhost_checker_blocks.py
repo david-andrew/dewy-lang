@@ -84,7 +84,7 @@ db_error = (s: int, code: int):
     print(events)
     print("error:{s}:{code}")
     exit(19)
-db_inputs = CheckerBlockInput(&nodes, &lists, &files, &types, &last_checked, &check_scopes, &cx, &da_watch, &dv_block, &dv_index, &dv_flow_local, &db_body_mode, &db_arm, &db_bind, &db_discarding, &db_exact, &T_VOID, &T_NEVER)
+db_inputs = CheckerBlockInput(&nodes, &lists, &files, &types, &last_checked, &check_scopes, &cx, &statement_watch, &dv_block, &dv_index, &dv_flow_local, &db_body_mode, &db_arm, &db_bind, &db_discarding, &db_exact, &T_VOID, &T_NEVER)
 db_bound = checker_blocks_bind(&db_inputs)
 DEWY = 1 << 40
 dewy_node = (k: NK, a: int = 0) -> int:
@@ -160,24 +160,24 @@ main = ():
     run(block_of([dewy_node(.if_)], 8))
     # `when` expanded; sibling records followed and known.
     run(block_of([dewy_node(.when_), let_of(15, T_INT), dewy_node(.when_)]))
-    da_watch.sibling_flow = 1
+    statement_watch.sibling_flow = 1
     dv_flow_next = 1
     run(block_of([let_of(16, T_INT), assign_of(T_INT)]))
     dv_flow_next = 0
-    da_watch.sibling_flow = 0
-    da_watch.sibling_known = 1
+    statement_watch.sibling_flow = 0
+    statement_watch.sibling_known = 1
     run(block_of([let_of(17, T_INT), dewy_node(.test_)]))
     # `if` statements: checked by the conditional leaf and published, once checked
     # again whole by the host; `$expect` tests asked about while there are any; `if let`.
-    da_watch.sibling_known = 0
+    statement_watch.sibling_known = 0
     stmts = [if_of(), if_of(true), if_of(false, 128), if_of(false, 16), dewy_node(.iflet)]
     nodes[stmts[2]].type = i32(T_VOID)
     run(block_of(stmts))
     loop s in stmts: print("{s}:{nodes[s].type}:{nodes[s].flags}")
-    da_watch.expectations = 1
+    statement_watch.expectations = 1
     literal_exact = true
     run(block_of([if_of(), let_of(18, T_INT), if_of(true)]))
-    da_watch.expectations = 0
+    statement_watch.expectations = 0
     literal_exact = false
     # Value blocks' sinks and final values: bodies, Dewy places (comprehensions, arms,
     # bindings), discarding blocks; spawns, collected values, matches, void and never;

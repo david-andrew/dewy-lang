@@ -198,12 +198,17 @@ iterable_signature=<T>(d:int64 @sig:T):>void=>{}
     return LeafDriver(build_driver(compiler, modules, release), 'main.jo' not in jo_doubles, run_outputs)
 
 
-def isolated_source(text, doubles=None):
-    """A compiler leaf copied into an isolated probe: its imports of compiler Jo state name the
-    probe's double where one defines them, else the driver, which does."""
+def isolated_source(text, doubles=None, present=None):
+    """A compiler leaf copied into an isolated probe: its imports of compiler Jo state, and (given the
+    modules `present`) of Dewy modules the probe lacks, name the probe's double where one defines
+    them, else the driver, which does."""
     doubles = doubles or {}
-    return re.sub(r'(?m)^from p"(\w+\.jo)" import \(([^)\n]*)\)$',
-                  lambda m: _from_driver(m.group(1), m.group(2).split(), doubles), text)
+    def route(m):
+        module = m.group(1)
+        if module.endswith('.dewy') and (present is None or module in present or module in doubles):
+            return m.group(0)
+        return _from_driver(module, m.group(2).split(), doubles)
+    return re.sub(r'(?m)^from p"(\w+\.(?:jo|dewy))" import \(([^)\n]*)\)$', route, text)
 
 
 def _from_driver(module, names, modules):
@@ -215,26 +220,58 @@ def _from_driver(module, names, modules):
     return '\n'.join(lines + ([f'from p"driver.jo" import ({" ".join(rest)})'] if rest else []))
 
 
-def _state_defaults(sources, jo_doubles, driver):
-    """The driver, given the compiler's own declaration of each piece of Jo state a leaf imports
-    that neither a double nor the driver defines (state an isolated driver never sets)."""
-    if 'main.jo' in jo_doubles:
-        return driver
+def _state_defaults(sources, modules, driver):
+    """The driver, given the compiler's own declaration of each piece of state a leaf imports from
+    Jo, or from a Dewy module the build lacks, that neither a double nor the driver defines."""
     defaults = {}
-    for _, text in sources:
-        for module, names in re.findall(r'(?m)^from p"(\w+\.jo)" import \(([^)\n]*)\)$', text):
-            path = ROOT / 'compiler' / module
+    for text in sources:
+        for module, names in re.findall(r'(?m)^from p"(\w+\.(?:jo|dewy))" import \(([^)\n]*)\)$', text):
+            if module.endswith('.dewy') and module in modules:
+                continue
             for name in names.split():
                 defined = r'(?m)^(?:const |struct |enum )?' + re.escape(name) + r'\b\s*[=:(]'
-                if name in defaults or not path.exists() or any(re.search(defined, t) for t in (jo_doubles.get(module, ''), driver)):
+                if name in defaults or any(re.search(defined, t) for t in (modules.get(module, ''), driver)):
                     continue
-                found = re.search(r'(?m)^' + re.escape(name) + r'(?:\s*:[^=\n]+)?(?:\s*=\s*([^\n]*))?$', _module_source(path))
-                if found and not (found.group(1) or '').startswith('('):
-                    defaults[name] = re.sub(r'\s+#.*$', '', found.group(0))
+                declaration = _declaration(module, name)
+                if declaration:
+                    defaults[name] = declaration
     if not defaults:
         return driver
     head, sep, tail = driver.partition('\nmain = ():')
     return head + '\n' + '\n'.join(defaults.values()) + sep + tail
+
+
+def _declaration(module, name):
+    """The compiler's Jo declaration of a piece of state, from its Jo or Dewy home (simple types only)."""
+    stem = module.rsplit('.', 1)[0]
+    jo, dewy = ROOT / 'compiler' / f'{stem}.jo', ROOT / 'compiler' / f'{stem}.dewy'
+    if jo.exists():
+        found = re.search(r'(?m)^' + re.escape(name) + r'(?:\s*:[^=\n]+)?(?:\s*=\s*([^\n]*))?$', _module_source(jo))
+        if found and not (found.group(1) or '').startswith('('):
+            return re.sub(r'\s+#.*$', '', found.group(0))
+    if dewy.exists():
+        found = re.search(r'(?m)^let ' + re.escape(name) + r':([^=\n]+)=(.*?)(?:\s+#.*)?$', _module_source(dewy))
+        if found:
+            kind, value = _jo_type(found.group(1).strip()), found.group(2).strip()
+            if kind and re.fullmatch(r'-?\d+|true|false|""', value):
+                return f'{name}: {kind} = {value}'
+            if kind and re.fullmatch(r'\[\]|(?:array|dict)<.*>\(\)', value):
+                return f'{name}: {kind}'
+    return None
+
+
+def _jo_type(kind):
+    """A Dewy type spelled in Jo (scalars, arrays and maps of them), or None."""
+    scalars = {'int64': 'int', 'bool': 'bool', 'string': 'str', 'int32': 'i32'}
+    if kind in scalars:
+        return scalars[kind]
+    inner = re.fullmatch(r'array<(\w+)>', kind)
+    if inner:
+        return f'{scalars.get(inner[1], inner[1])}[]'
+    pair = re.fullmatch(r'dict<(\w+) (\w+)>', kind)
+    if pair and pair[1] in scalars and pair[2] in scalars:
+        return f'{{{scalars[pair[1]]}: {scalars[pair[2]]}}}'
+    return None
 
 
 @lru_cache(maxsize=None)
@@ -265,10 +302,13 @@ def _graph(stems, sources, jo_doubles, driver):
                                      'scope_call_alias = (n: int, name: int, symbol: int, local: int) -> int: name\n'
                                      'scope_call_owns = (t: int) -> bool: false\n'
                                      'scope_call_prepare = (n: int) -> int: n\n')
-    driver = _state_defaults(sources, jo_doubles, driver)
-    # (a leaf's import of compiler Jo state that no double defines names the driver, which does)
+    if 'main.jo' not in jo_doubles:
+        driver = _state_defaults([modules[name] for name, _ in sources], modules, driver)
+    # (a leaf's import of compiler Jo state, or of a Dewy module the build lacks, that no double
+    # defines names the driver, which does)
     for name, _ in sources:
-        modules[name] = re.sub(r'(?m)^from p"(\w+\.jo)" import \(([^)\n]*)\)$',
-                               lambda m: _from_driver(m.group(1), m.group(2).split(), modules), modules[name])
+        modules[name] = re.sub(r'(?m)^from p"(\w+\.(?:jo|dewy))" import \(([^)\n]*)\)$',
+                               lambda m: m.group(0) if m.group(1).endswith('.dewy') and m.group(1) in modules
+                               else _from_driver(m.group(1), m.group(2).split(), modules), modules[name])
     modules['driver.jo'] = moved_state_reals(moved_state_doubles(''.join(f"use '{s}.dewy'\n" for s in stems) + driver, jo_doubles), modules)
     return modules

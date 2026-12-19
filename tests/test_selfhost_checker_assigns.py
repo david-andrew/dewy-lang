@@ -9,16 +9,16 @@ pytestmark = pytest.mark.nightly
 
 STEMS = ('checker_loops', 'checker_assigns')
 DRIVER = LOOPS + r'''
-da_refining = false
-da_narrows = 0
-da_no_narrow = 0
-da_current = 0
-da_root = 0
-da_before: int[]
-da_watch = StatementWatch()
-da_decimal_target = 0
-da_cached = 0
-da_fills: OptFill[]
+refine_active = false
+path_narrows = 0
+no_narrow_at = 0
+cur_assign = 0
+assign_root = 0
+assign_before: int[]
+statement_watch = StatementWatch()
+decimal_target = 0
+decimal_cached_type = 0
+opt_fill_watch: OptFill[]
 da_results: {int: int} = {}
 da_value_type = 0
 da_fail = 0
@@ -30,8 +30,8 @@ da_outcome = (code: int) -> int:
         exit(19)
     da_results.get(code) ?? 0
 da_begin = (s: int, code: int) -> int:
-    events.push("begin:{s}:{code}:{da_decimal_target}")
-    if code == 2: da_decimal_target = 7
+    events.push("begin:{s}:{code}:{decimal_target}")
+    if code == 2: decimal_target = 7
     da_outcome(100 + code)
 da_prelude = (s: int) -> int:
     events.push("prelude:{s}")
@@ -54,7 +54,7 @@ da_index = (s: int, t: int, code: int) -> int:
     events.push("index:{s}:{t}:{code}")
     da_outcome(if code == 4: 3 else: 50 + code)
 da_check = (n: int, expected: int) -> int:
-    events.push("check:{n}:{expected}:{da_current}:{da_root}:{da_no_narrow}")
+    events.push("check:{n}:{expected}:{cur_assign}:{assign_root}:{no_narrow_at}")
     if da_grow_once:
         da_grow_once = false
         loop i in [0..256): nodes.push(Node()); types.push(TypeInfo()); structs.push(StructInfo())
@@ -63,7 +63,7 @@ da_check = (n: int, expected: int) -> int:
 da_place = (n: int): events.push("place:{n}")
 da_capture = (s: int, n: int, dewy: bool):
     events.push("capture:{s}:{n}:{dewy}")
-    if dewy: da_before.push(int(nodes[s].b))
+    if dewy: assign_before.push(int(nodes[s].b))
 da_refine = (s: int, t: int, code: int) -> int:
     events.push("refine:{s}:{t}:{code}")
     if code == 1: return t
@@ -94,11 +94,9 @@ da_update = (s: int, t: int, other: int, code: int) -> int:
     r
 da_flow_host = (r: int, literal: int): events.push("flow:{r}:{literal}")
 da_wrap = (s: int, r: int, mark: int) -> int:
-    events.push("wrap:{s}:{r}:{mark}:{da_before}")
-    da_before.truncate(mark)
+    events.push("wrap:{s}:{r}:{mark}:{assign_before}")
+    assign_before.truncate(mark)
     node(.block)
-da_inputs = CheckerAssignInput(&nodes, &lists, &types, &structs, &files, &ctxs, &cx, &last_checked, &da_refining, &da_narrows, &da_no_narrow, &da_current, &da_root, &da_before, &da_watch, &da_decimal_target, &da_cached, &da_fills, &T_STR, &T_MATH_INT, &T_INT, &T_U64)
-da_bound = checker_assigns_bind(&da_inputs)
 DEWY = 1 << 40
 # target op= value (Tok.assign 47, pluseq 48)
 assign = (target: int, value: int, op: int = 47, dewy: bool = true) -> int:
@@ -115,7 +113,7 @@ mk_type = (k: TK) -> int:
     types.push(TypeInfo(kind = k)); types.len() - 1
 run = (s: int):
     r = va_assign(s)
-    print("{s}:{r}:{nodes[s].a}:{nodes[s].b}:{nodes[s].aux}:{da_decimal_target}:{da_before}")
+    print("{s}:{r}:{nodes[s].a}:{nodes[s].b}:{nodes[s].aux}:{decimal_target}:{assign_before}")
     print("  {events}")
     events = []
 tuple_of = (parts: int[]) -> int:
@@ -152,10 +150,10 @@ main = ():
     run(assign(part(.field, var(rec, 1, 11), shape), typed(.call, rec)))
     run(assign(part(.field, var(rec, 1, 11), opt), typed(.call, rec)))
     run(assign(var(shape, 2), typed(.call, rec)))
-    da_narrows = 1
+    path_narrows = 1
     run(assign(var(T_INT), typed(.int_lit, T_INT)))
     run(assign(part(.field, var(rec, 1, 12), T_INT), typed(.int_lit, T_INT)))
-    da_narrows = 0
+    path_narrows = 0
     # Forms passed to services: updates, tuples, custom elements, indexed targets.
     da_results[1] = 99
     run(assign(var(T_INT), typed(.int_lit, T_INT)))
@@ -164,15 +162,15 @@ main = ():
     da_unpacked = int(tb_mk_tuple([T_INT, T_STR, T_MATH_INT]))
     run(assign(tuple_of([var(T_INT), typed(.hole, 0), var(T_MATH_INT)]), typed(.call, rec)))
     run(assign(tuple_of([var(T_INT), var(T_STR), var(T_MATH_INT)]), typed(.call, rec), 47, false))
-    da_watch.text_domains = 1
+    statement_watch.text_domains = 1
     run(assign(tuple_of([var(T_INT), var(T_STR), var(T_I32)]), typed(.call, rec)))
-    da_watch.text_domains = 0
-    da_refining = true
+    statement_watch.text_domains = 0
+    refine_active = true
     run(assign(tuple_of([var(T_INT), var(T_STR), typed(.hole, 0)]), typed(.call, rec)))
     da_results[47] = 95
     run(assign(tuple_of([var(T_INT), var(T_STR), typed(.hole, 0)]), typed(.call, rec)))
     da_results[47] = 0
-    da_refining = false
+    refine_active = false
     converted = tuple_of([var(T_INT), var(T_STR), var(T_MATH_INT)])
     run(assign(converted, typed(.call, rec)))
     nodes[kid(converted, 0)].type = i32(T_I32)
@@ -217,42 +215,42 @@ main = ():
     named = part(.index, var(typeval), T_INT); nodes[named].pos = DEWY + named
     run(assign(named, typed(.int_lit, T_INT)))
     # Refinements, domains, temperatures, decimals, fills.
-    da_refining = true
+    refine_active = true
     run(assign(var(T_INT), typed(.int_lit, T_INT)))
     da_results[12] = 96
     run(assign(var(T_INT), typed(.int_lit, T_INT)))
     da_results[12] = 0
-    da_refining = false
+    refine_active = false
     run(assign(var(T_STR), typed(.str_lit, T_STR)))
-    da_watch.text_domains = 1
+    statement_watch.text_domains = 1
     run(assign(var(T_STR), typed(.str_lit, T_STR)))
     run(assign(var(T_MATH_INT), typed(.int_lit, T_MATH_INT)))
     run(assign(var(T_MATH_INT), typed(.int_lit, T_MATH_INT), 47, false))
-    da_watch.temperature_writes = 1
+    statement_watch.temperature_writes = 1
     run(assign(var(T_INT), typed(.int_lit, T_INT)))
-    da_decimal_target = 4
+    decimal_target = 4
     run(assign(var(T_INT), typed(.int_lit, T_INT)))
-    da_watch.decimals = 1
+    statement_watch.decimals = 1
     run(assign(var(T_INT), typed(.int_lit, T_INT)))
     da_results[22] = 1
     run(assign(var(T_INT), typed(.int_lit, T_INT)))
     da_results[22] = 0
-    da_watch.decimals = 0
-    da_fills.push(OptFill(subject = 3))
+    statement_watch.decimals = 0
+    opt_fill_watch.push(OptFill(subject = 3))
     run(assign(var(T_INT), typed(.int_lit, T_INT)))
     da_results[24] = 2
     run(assign(var(T_INT), typed(.int_lit, T_INT)))
-    da_fills = []
+    opt_fill_watch = []
     # Growth in loops, followed siblings, compound updates.
     ctxs[cx].loop_depth = 1
     run(assign(var(T_INT), typed(.int_lit, T_INT), 48))
-    da_watch.growth = 1
+    statement_watch.growth = 1
     run(assign(var(T_INT), typed(.int_lit, T_INT), 48))
     ctxs[cx].loop_depth = 0
-    da_watch.sibling_flow = 1
+    statement_watch.sibling_flow = 1
     da_results[103] = rec
     run(assign(var(shape), typed(.call, rec)))
-    da_watch.sibling_flow = 0
+    statement_watch.sibling_flow = 0
     run(assign(var(T_INT), typed(.int_lit, T_INT), 48))
     # Compound updates: refined and quantity targets, text, arrays, pointers, helper
     # calls (Dewy integers, exact widths, selections, elements, logic), numbers, shifts.
@@ -336,8 +334,8 @@ def test_checker_assigns_twins(compiler, tmp_path, release):  # noqa: F811
 @pytest.mark.parametrize('case,code', [
     ('da_fail = 1; run(assign(var(T_INT), typed(.int_lit, T_INT)))', 1),
     ('da_fail = 23; run(assign(var(T_INT), typed(.ident, T_I32)))', 23),
-    ('da_fail = 23; da_watch.temperature_writes = 1; run(assign(var(T_INT), typed(.ident, T_I32)))', 23),
-    ('da_fail = 13; da_watch.text_domains = 1; run(assign(var(T_STR), typed(.str_lit, T_STR)))', 13),
+    ('da_fail = 23; statement_watch.temperature_writes = 1; run(assign(var(T_INT), typed(.ident, T_I32)))', 23),
+    ('da_fail = 13; statement_watch.text_domains = 1; run(assign(var(T_STR), typed(.str_lit, T_STR)))', 13),
     ('da_fail = 14; run(assign(var(T_MATH_INT), typed(.int_lit, T_MATH_INT)))', 14),
     ('da_fail = 25; run(assign(part(.field, var(rec_type()), mk_type(.opt)), typed(.call, T_INT)))', 25),
     ('da_fail = 37; run(assign(var(T_STR), typed(.str_lit, T_STR), 48))', 37),

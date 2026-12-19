@@ -13,6 +13,13 @@ from p"checker_expr.dewy" import check_expr
 from p"checker_store_checks.dewy" import (assign_place assign_refine assign_value)
 from p"checker_assignment_entry.dewy" import (assign_prelude)
 from p"checks_assign_hooks.dewy" import (assign_tuple assign_element assign_index assign_capture assign_write assign_update assign_flow assign_wrap)
+from p"ast.jo" import (nodes lists)
+from p"types.jo" import (types structs T_STR T_MATH_INT T_INT T_U64)
+from p"util.jo" import (files)
+from p"check.jo" import (ctxs cx assign_root assign_before statement_watch)
+from p"expr.jo" import (last_checked path_narrows no_narrow_at cur_assign decimal_cached_type opt_fill_watch)
+from p"refine.dewy" import (refine_active)
+from p"decimals.dewy" import (decimal_target)
 # `target = value` and `target op= value`, once the source's forms (`[end]` updates,
 # appends, soa elements) and custom and captured element targets are passed to their host
 # services (a tuple's elements and an indexed target's forms are told apart here; the
@@ -25,95 +32,24 @@ from p"checks_assign_hooks.dewy" import (assign_tuple assign_element assign_inde
 # checking of its parts; services may grow every arena, so nodes and types are
 # reread by ID.
 AWord:type=int64<overflow='wrap'>
-CheckerAssignInput:type=[
-    nodes:ptr<array<Node>>
-    lists:ptr<array<int32>>
-    types:ptr<array<TypeInfo>>
-    structs:ptr<array<StructInfo>>
-    files:ptr<array<SrcFile>>
-    contexts:ptr<array<FnCtx>>
-    context:ptr<int64>
-    last:ptr<int64>
-    refining:ptr<bool>
-    path_narrows:ptr<int64>
-    no_narrow_at:ptr<int64>
-    current:ptr<int64>
-    root:ptr<int64>
-    before:ptr<array<int64>>
-    watch:ptr<StatementWatch>
-    decimal_target:ptr<int64>
-    decimal_cached:ptr<int64>
-    fills:ptr<array<OptFill>>
-    str_type:ptr<int64>
-    math_int_type:ptr<int64>
-    int_type:ptr<int64>
-    u64_type:ptr<int64>
-]
-let va_nodes:ptr<array<Node>>=$unsafe (uint64(0) as ptr<array<Node>>)
-let va_lists:ptr<array<int32>>=$unsafe (uint64(0) as ptr<array<int32>>)
-let va_types:ptr<array<TypeInfo>>=$unsafe (uint64(0) as ptr<array<TypeInfo>>)
-let va_structs:ptr<array<StructInfo>>=$unsafe (uint64(0) as ptr<array<StructInfo>>)
-let va_files:ptr<array<SrcFile>>=$unsafe (uint64(0) as ptr<array<SrcFile>>)
-let va_contexts:ptr<array<FnCtx>>=$unsafe (uint64(0) as ptr<array<FnCtx>>)
-let va_context:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let va_last:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let va_refining:ptr<bool>=$unsafe (uint64(0) as ptr<bool>)
-let va_path_narrows:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let va_no_narrow_at:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let va_current:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let va_root:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let va_before:ptr<array<int64>>=$unsafe (uint64(0) as ptr<array<int64>>)
-let va_watch:ptr<StatementWatch>=$unsafe (uint64(0) as ptr<StatementWatch>)
-let va_decimal_target:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let va_decimal_cached:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let va_fills:ptr<array<OptFill>>=$unsafe (uint64(0) as ptr<array<OptFill>>)
-let va_str_type:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let va_math_int_type:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let va_int_type:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let va_u64_type:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-checker_assigns_bind=(input:ptr<CheckerAssignInput>):>AWord=>$unsafe {
-    va_nodes=input[0].nodes
-    va_lists=input[0].lists
-    va_types=input[0].types
-    va_structs=input[0].structs
-    va_files=input[0].files
-    va_contexts=input[0].contexts
-    va_context=input[0].context
-    va_last=input[0].last
-    va_refining=input[0].refining
-    va_path_narrows=input[0].path_narrows
-    va_no_narrow_at=input[0].no_narrow_at
-    va_current=input[0].current
-    va_root=input[0].root
-    va_before=input[0].before
-    va_watch=input[0].watch
-    va_decimal_target=input[0].decimal_target
-    va_decimal_cached=input[0].decimal_cached
-    va_fills=input[0].fills
-    va_str_type=input[0].str_type
-    va_math_int_type=input[0].math_int_type
-    va_int_type=input[0].int_type
-    va_u64_type=input[0].u64_type
-    0
-}
-va_kind=(t:AWord):>TK=>$unsafe {va_types[0].ptr[tu_prune(t)].kind}
+va_kind=(t:AWord):>TK=>$unsafe {types.ptr[tu_prune(t)].kind}
 va_dewy_at=(pos:AWord):>bool=>$unsafe {
     let f=pos >> 40
-    pos >? 0 and f <? va_files[0].length and va_files[0].ptr[f].is_dewy
+    pos >? 0 and f <? files.length and files.ptr[f].is_dewy
 }
 va_union=(t0:AWord):>bool=>$unsafe {
     let t=tu_prune(t0)
-    va_types[0].ptr[t].kind =? 'enum_' and va_structs[0].ptr[AWord(va_types[0].ptr[t].st)].union_
+    types.ptr[t].kind =? 'enum_' and structs.ptr[AWord(types.ptr[t].st)].union_
 }
 va_part=(n:AWord):>bool=>$unsafe {
-    let k=va_nodes[0].ptr[n].kind
+    let k=nodes.ptr[n].kind
     k =? 'field' or k =? 'index'
 }
 # The variable at the bottom of v.f or v[i][j], or 0.
 va_place_root=(n:AWord):>AWord=>$unsafe {
     let r=n
-    loop r not=? 0 and va_part(r) {r=AWord(va_nodes[0].ptr[r].a)}
-    if r not=? 0 and va_nodes[0].ptr[r].kind =? 'ident' {return r}
+    loop r not=? 0 and va_part(r) {r=AWord(nodes.ptr[r].a)}
+    if r not=? 0 and nodes.ptr[r].kind =? 'ident' {return r}
     0
 }
 # `target = value` (Tok.assign 47; a release's zero bytes, IN.zeroed 76, are no value
@@ -121,36 +57,36 @@ va_place_root=(n:AWord):>AWord=>$unsafe {
 # writes between, the value is checked and converted to the target's type in one
 # service (settle 2: a variable's value of another type refused first, 1: not).
 va_store=(s:AWord lhs:AWord lt:AWord):>AWord=>$unsafe {
-    let lk=va_nodes[0].ptr[lhs].kind
-    let aux=va_nodes[0].ptr[lhs].aux
+    let lk=nodes.ptr[lhs].kind
+    let aux=nodes.ptr[lhs].aux
     let variable=lk =? 'ident' and (aux =? 1 or aux =? 2)
     let rt:AWord=0
     let fill:AWord=-1
-    if va_watch[0].temperature_writes =? 0 and va_decimal_target[0] =? 0 and va_fills[0].length =? 0 {
+    if statement_watch.temperature_writes =? 0 and decimal_target =? 0 and opt_fill_watch.length =? 0 {
         let settle:AWord=if variable {2} else {1}
         rt=assign_value(s lt settle)
     } else {
         rt=assign_value(s lt 0)
-        if va_watch[0].temperature_writes >? 0 {rt=assign_write(s rt lt 1)}
-        if va_decimal_target[0] not=? 0 and assign_write(s rt lt 2) not=? 0 {return s}
+        if statement_watch.temperature_writes >? 0 {rt=assign_write(s rt lt 1)}
+        if decimal_target not=? 0 and assign_write(s rt lt 2) not=? 0 {return s}
         if rt not=? lt and variable {assign_write(s rt lt 3);}
-        if va_fills[0].length >? 0 {fill=assign_write(s rt lt 4)}
-        let v=va_last[0]
-        if va_nodes[0].ptr[v].kind not=? 'intrinsic' or va_nodes[0].ptr[v].aux not=? 76 {va_nodes[0].ptr[s].b=int32<overflow='wrap'>(coerce(v lt))}
+        if opt_fill_watch.length >? 0 {fill=assign_write(s rt lt 4)}
+        let v=last_checked
+        if nodes.ptr[v].kind not=? 'intrinsic' or nodes.ptr[v].aux not=? 76 {nodes.ptr[s].b=int32<overflow='wrap'>(coerce(v lt))}
     }
-    if (lk not=? 'ident' or aux =? 2) and (va_path_narrows[0] >? 0 or va_union(lt) or va_kind(lt) =? 'opt') {assign_write(s rt lt 5);}
-    else if va_path_narrows[0] >? 0 and lk =? 'ident' {assign_write(s rt lt 6);}
+    if (lk not=? 'ident' or aux =? 2) and (path_narrows >? 0 or va_union(lt) or va_kind(lt) =? 'opt') {assign_write(s rt lt 5);}
+    else if path_narrows >? 0 and lk =? 'ident' {assign_write(s rt lt 6);}
     if fill >=? 0 {assign_write(s fill lt 7);}
     s
 }
 # Whether the source's forms may apply: a variable written (appends, narrowing, soa
 # elements), or a target indexed from the end (`xs[end] = v`, an index's sval).
 va_sourced=(lhs:AWord):>bool=>$unsafe {
-    if va_nodes[0].ptr[lhs].kind =? 'ident' {return true}
+    if nodes.ptr[lhs].kind =? 'ident' {return true}
     let p=lhs
     loop va_part(p) {
-        if va_nodes[0].ptr[p].kind =? 'index' and node_sval(va_nodes[0].ptr[p].op_ext) not=? 0 {return true}
-        p=AWord(va_nodes[0].ptr[p].a)
+        if nodes.ptr[p].kind =? 'index' and node_sval(nodes.ptr[p].op_ext) not=? 0 {return true}
+        p=AWord(nodes.ptr[p].a)
     }
     false
 }
@@ -161,38 +97,38 @@ va_sourced=(lhs:AWord):>bool=>$unsafe {
 # tuple_type: the element's type), 7 refinement contracts (a block, or 0), 8 elements
 # converted (the statement or a block)).
 va_tuple=(s:AWord):>AWord=>$unsafe {
-    if node_op(va_nodes[0].ptr[s].op_ext) not=? 47 {assign_tuple(s 0 0 0 1);}
+    if node_op(nodes.ptr[s].op_ext) not=? 47 {assign_tuple(s 0 0 0 1);}
     let t=AWord(assign_tuple(s 0 0 0 3))
-    let lhs=AWord(va_nodes[0].ptr[s].a)
-    let n=AWord(va_nodes[0].ptr[lhs].nlist)
-    if va_types[0].ptr[t].kind not=? 'tuple' or AWord(va_types[0].ptr[t].nargs) not=? n {assign_tuple(s 0 t 0 4);}
+    let lhs=AWord(nodes.ptr[s].a)
+    let n=AWord(nodes.ptr[lhs].nlist)
+    if types.ptr[t].kind not=? 'tuple' or AWord(types.ptr[t].nargs) not=? n {assign_tuple(s 0 t 0 4);}
     let i:AWord=0
     loop i <? n {
-        let tp=AWord(va_lists[0].ptr[AWord(va_nodes[0].ptr[lhs].list) + i])
-        if va_nodes[0].ptr[tp].kind not=? 'hole' {
+        let tp=AWord(lists.ptr[AWord(nodes.ptr[lhs].list) + i])
+        if nodes.ptr[tp].kind not=? 'hole' {
             # (each target written, not read, as a single assignment's: `[h k] = [@k @h]`
             # stores function values into h and k)
-            let saved_root=va_root[0]
-            va_root[0]=if va_nodes[0].ptr[tp].kind =? 'ident' {tp} else {va_place_root(tp)}
+            let saved_root=assign_root
+            assign_root=if nodes.ptr[tp].kind =? 'ident' {tp} else {va_place_root(tp)}
             let tt=AWord(check_expr(tp 0))
-            va_root[0]=saved_root
-            let e=AWord(va_last[0])
-            va_lists[0][AWord(va_nodes[0].ptr[lhs].list) + i]=int32<overflow='wrap'>(e)
+            assign_root=saved_root
+            let e=AWord(last_checked)
+            lists[AWord(nodes.ptr[lhs].list) + i]=int32<overflow='wrap'>(e)
             assign_tuple(s e tt 0 5);
             let et=tu_targ(t i)
             if et not=? tt {assign_tuple(s tp et tt 6);}
         }
         i=i + 1
     }
-    if va_refining[0] {
+    if refine_active {
         let r=AWord(assign_tuple(s 0 t 0 7))
         if r not=? 0 {return r}
     }
-    va_nodes[0].ptr[s].aux=1
+    nodes.ptr[s].aux=1
     i=0
     loop i <? n {
-        let target=AWord(va_lists[0].ptr[AWord(va_nodes[0].ptr[lhs].list) + i])
-        if va_nodes[0].ptr[target].kind not=? 'hole' and tu_targ(t i) not=? AWord(va_nodes[0].ptr[target].type) {return assign_tuple(s 0 t 0 8)}
+        let target=AWord(lists.ptr[AWord(nodes.ptr[lhs].list) + i])
+        if nodes.ptr[target].kind not=? 'hole' and tu_targ(t i) not=? AWord(nodes.ptr[target].type) {return assign_tuple(s 0 t 0 8)}
         i=i + 1
     }
     s
@@ -202,16 +138,16 @@ va_tuple=(s:AWord):>AWord=>$unsafe {
 # n-dimensional array refused, 4 a record's soa element, part or `[]=` call, 5 an array's
 # elements picked by a mask or indexes, 6 a tuple's position), or 0 (NF_STEP 32768).
 va_index=(s:AWord):>AWord=>$unsafe {
-    let lhs=AWord(va_nodes[0].ptr[s].a)
-    let bt=tu_prune(AWord(check_expr(AWord(va_nodes[0].ptr[lhs].a) 0)))
-    va_nodes[0].ptr[lhs].a=int32<overflow='wrap'>(va_last[0])
-    let bk=va_types[0].ptr[bt].kind
-    let pos=AWord(va_nodes[0].ptr[lhs].pos)
-    if va_files[0].ptr[pos >> 40].is_dewy and (AWord(va_nodes[0].ptr[lhs].nlist) >=? 2 or bk =? 'typeval') {assign_index(s bt 1);}
-    let range=AWord(va_nodes[0].ptr[lhs].b)
-    if range not=? 0 and va_nodes[0].ptr[range].kind =? 'range' {
+    let lhs=AWord(nodes.ptr[s].a)
+    let bt=tu_prune(AWord(check_expr(AWord(nodes.ptr[lhs].a) 0)))
+    nodes.ptr[lhs].a=int32<overflow='wrap'>(last_checked)
+    let bk=types.ptr[bt].kind
+    let pos=AWord(nodes.ptr[lhs].pos)
+    if files.ptr[pos >> 40].is_dewy and (AWord(nodes.ptr[lhs].nlist) >=? 2 or bk =? 'typeval') {assign_index(s bt 1);}
+    let range=AWord(nodes.ptr[lhs].b)
+    if range not=? 0 and nodes.ptr[range].kind =? 'range' {
         if bk =? 'array' or bk =? 'fixed' {return assign_index(s bt 2)}
-        if AWord(va_nodes[0].ptr[range].flags) & 32768 not=? 0 {assign_index(s bt 3);}
+        if AWord(nodes.ptr[range].flags) & 32768 not=? 0 {assign_index(s bt 3);}
     }
     if bk =? 'struct_' {return assign_index(s bt 4)}
     # (a position by a runtime index: the write at each position it can reach)
@@ -220,7 +156,7 @@ va_index=(s:AWord):>AWord=>$unsafe {
         if r not=? 0 {return r}
     }
     if (bk =? 'array' or bk =? 'fixed') and range not=? 0 {
-        let rk=va_nodes[0].ptr[range].kind
+        let rk=nodes.ptr[range].kind
         if rk not=? 'int_lit' and rk not=? 'range' {return assign_index(s bt 5)}
     }
     0
@@ -233,13 +169,13 @@ va_index=(s:AWord):>AWord=>$unsafe {
 # non-integer, 9 a float given to an integer (refused).
 va_compound=(s:AWord lt:AWord):>AWord=>$unsafe {
     let l=tu_prune(lt)
-    let lk=va_types[0].ptr[l].kind
+    let lk=types.ptr[l].kind
     if lk =? 'refined' {return assign_update(s lt 0 1)}
     if lk =? 'quantity' and assign_update(s l 0 2) not=? 0 {return s}
     # (Dewy's integers update through their helpers)
-    if l =? va_math_int_type[0] {return assign_update(s lt 0 5)}
+    if l =? T_MATH_INT {return assign_update(s lt 0 5)}
     # (one view of the statement until a service runs)
-    let sn=va_nodes[0].ptr + s
+    let sn=nodes.ptr + s
     let soe=sn[0].op_ext
     let op=AWord(node_op(soe))
     let broadcast=AWord(sn[0].flags) & 16384 not=? 0
@@ -253,50 +189,50 @@ va_compound=(s:AWord lt:AWord):>AWord=>$unsafe {
         return assign_update(s lt 0 5)
     }
     if lk =? 'ptr' and node_sval(soe) =? 0 and not broadcast {
-        check_expr(rb va_int_type[0]);
-        let cv=coerce(va_last[0] va_int_type[0])
-        let sn2=va_nodes[0].ptr + s
+        check_expr(rb T_INT);
+        let cv=coerce(last_checked T_INT)
+        let sn2=nodes.ptr + s
         sn2[0].b=int32<overflow='wrap'>(cv)
         sn2[0].aux=3
         return s
     }
-    let lhk=va_nodes[0].ptr[lhs].kind
+    let lhk=nodes.ptr[lhs].kind
     let helper=node_sval(soe) not=? 0 or broadcast or (lk not=? 'int_' and lk not=? 'float_' and lk not=? 'bool_') or lhk =? 'index' or lhk =? 'field' or ((node_aux2(soe) =? 1 or ((op =? 53 or op =? 54) and va_dewy_at(pos))) and lk =? 'bool_')
     if not helper and lk =? 'int_' {
         # (the common implementation words are exact in Dewy only)
-        if l =? va_int_type[0] or l =? va_u64_type[0] {helper=va_dewy_at(pos)}
+        if l =? T_INT or l =? T_U64 {helper=va_dewy_at(pos)}
         else {helper=assign_update(s l 0 4) not=? 0}
     }
     if helper {return assign_update(s lt 0 5)}
     let shift=op =? 56 or op =? 57
     let hint=l
     if lk =? 'int_' and shift {hint=0}
-    if lk =? 'int_' and va_nodes[0].ptr[rb].kind =? 'str_lit' and va_nodes[0].ptr[rb].aux =? 0 {assign_update(s l 0 6);}
+    if lk =? 'int_' and nodes.ptr[rb].kind =? 'str_lit' and nodes.ptr[rb].aux =? 0 {assign_update(s l 0 6);}
     let rt=AWord(check_expr(rb hint))
-    let rk=va_types[0].ptr[tu_prune(rt)].kind
-    let v=AWord(va_last[0])
-    va_nodes[0].ptr[s].b=int32<overflow='wrap'>(v)
+    let rk=types.ptr[tu_prune(rt)].kind
+    let v=AWord(last_checked)
+    nodes.ptr[s].b=int32<overflow='wrap'>(v)
     if shift {
         if rk not=? 'int_' {assign_update(s l rt 8);}
-        if AWord(va_nodes[0].ptr[v].flags) & 256 not=? 0 {va_nodes[0].ptr[s].b=int32<overflow='wrap'>(coerce(v va_int_type[0]))}
+        if AWord(nodes.ptr[v].flags) & 256 not=? 0 {nodes.ptr[s].b=int32<overflow='wrap'>(coerce(v T_INT))}
     } else {
         if lk =? 'int_' and rk =? 'float_' {assign_update(s l rt 9);}
-        if not cq_settled(v l) {va_nodes[0].ptr[s].b=int32<overflow='wrap'>(coerce(v l))}
+        if not cq_settled(v l) {nodes.ptr[s].b=int32<overflow='wrap'>(coerce(v l))}
     }
     s
 }
 # (the commonest cases' tests are written out: a call costs more than they do)
 va_check=(s:AWord):>AWord=>$unsafe {
-    let target=AWord(va_nodes[0].ptr[s].a)
-    if va_nodes[0].ptr[target].kind =? 'ident' or va_sourced(target) {
+    let target=AWord(nodes.ptr[s].a)
+    if nodes.ptr[target].kind =? 'ident' or va_sourced(target) {
         let update=assign_prelude(s)
         if update not=? 0 {return update}
     }
-    let lhs=AWord(va_nodes[0].ptr[s].a)
-    let op=AWord(node_op(va_nodes[0].ptr[s].op_ext))
-    let k=va_nodes[0].ptr[lhs].kind
+    let lhs=AWord(nodes.ptr[s].a)
+    let op=AWord(node_op(nodes.ptr[s].op_ext))
+    let k=nodes.ptr[lhs].kind
     if k =? 'tuple' {return va_tuple(s)}
-    if k =? 'field' or (k =? 'index' and (op not=? 47 or va_part(AWord(va_nodes[0].ptr[lhs].a)))) {
+    if k =? 'field' or (k =? 'index' and (op not=? 47 or va_part(AWord(nodes.ptr[lhs].a)))) {
         let r=assign_element(s)
         if r not=? 0 {return r}
     }
@@ -305,54 +241,54 @@ va_check=(s:AWord):>AWord=>$unsafe {
         if r not=? 0 {return r}
     }
     # (assigning a narrowed field or global assigns the whole of it)
-    if op =? 47 and (k not=? 'ident' or va_path_narrows[0] >? 0) {va_no_narrow_at[0]=lhs}
-    va_current[0]=s
+    if op =? 47 and (k not=? 'ident' or path_narrows >? 0) {no_narrow_at=lhs}
+    cur_assign=s
     # (the variable at the bottom of v.f = 1 or v[i] += 1 is written, not read; the
     # state is given back before the place check, since a dictionary entry's place
     # checks the expressions it makes)
-    let saved_root=va_root[0]
-    va_root[0]=if k =? 'ident' {lhs} else {va_place_root(lhs)}
+    let saved_root=assign_root
+    assign_root=if k =? 'ident' {lhs} else {va_place_root(lhs)}
     let lt=check_expr(lhs 0)
-    va_root[0]=saved_root
-    va_current[0]=0
-    va_no_narrow_at[0]=0
-    lhs=va_last[0]
-    va_nodes[0].ptr[s].a=int32<overflow='wrap'>(lhs)
+    assign_root=saved_root
+    cur_assign=0
+    no_narrow_at=0
+    lhs=last_checked
+    nodes.ptr[s].a=int32<overflow='wrap'>(lhs)
     assign_place(lhs)
-    let pos=AWord(va_nodes[0].ptr[s].pos)
+    let pos=AWord(nodes.ptr[s].pos)
     # (dictionary selectors captured before the value, in Dewy; the variable written
     # through noted, for copies changed and never read)
-    let lk=va_nodes[0].ptr[lhs].kind
+    let lk=nodes.ptr[lhs].kind
     if lk =? 'field' or lk =? 'index' {assign_capture(s lhs va_dewy_at(pos))}
-    if va_refining[0] {
+    if refine_active {
         lt=assign_refine(s lt 1)
         let replacement=assign_refine(s lt 2)
         if replacement not=? 0 {return replacement}
     }
-    if lt =? va_str_type[0] and va_watch[0].text_domains >? 0 {assign_refine(s lt 3);}
-    if lt =? va_math_int_type[0] {
+    if lt =? T_STR and statement_watch.text_domains >? 0 {assign_refine(s lt 3);}
+    if lt =? T_MATH_INT {
         let f=pos >> 40
-        if pos >? 0 and f <? va_files[0].length and va_files[0].ptr[f].is_dewy {assign_refine(s lt 4);}
+        if pos >? 0 and f <? files.length and files.ptr[f].is_dewy {assign_refine(s lt 4);}
     }
     if op =? 47 {return va_store(s lhs lt)}
     va_compound(s lt)
 }
 # (growth's reading: in a loop, once a growth or decimal binding is live)
 va_assign=(s:AWord):>AWord=>$unsafe {
-    if va_watch[0].growth >? 0 or va_decimal_cached[0] not=? 0 {
-        let c=va_context[0]
-        if c >=? 0 and va_contexts[0].ptr[c].loop_depth >? 0 {assign_begin(s 1);}
+    if statement_watch.growth >? 0 or decimal_cached_type not=? 0 {
+        let c=cx
+        if c >=? 0 and ctxs.ptr[c].loop_depth >? 0 {assign_begin(s 1);}
     }
-    let saved=va_decimal_target[0]
-    if va_watch[0].decimals >? 0 {saved=assign_begin(s 2)}
-    else {va_decimal_target[0]=0}
+    let saved=decimal_target
+    if statement_watch.decimals >? 0 {saved=assign_begin(s 2)}
+    else {decimal_target=0}
     let literal:AWord=0
-    if va_watch[0].sibling_flow >? 0 {literal=assign_begin(s 3)}
-    let mark=va_before[0].length
+    if statement_watch.sibling_flow >? 0 {literal=assign_begin(s 3)}
+    let mark=assign_before.length
     let r=va_check(s)
-    va_decimal_target[0]=saved
-    if va_watch[0].sibling_flow >? 0 {assign_flow(r literal)}
+    decimal_target=saved
+    if statement_watch.sibling_flow >? 0 {assign_flow(r literal)}
     if narrow_any and narrow_in_function() {narrow_after_assign(r)}
-    if va_before[0].length >? mark {return assign_wrap(s r mark)}
+    if assign_before.length >? mark {return assign_wrap(s r mark)}
     r
 }

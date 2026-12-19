@@ -9,6 +9,7 @@ from tests.support import ROOT, compiler  # noqa: F401
 from tests.selfhost_effect_double import moved_state_doubles, type_helpers_home
 from tests import leaf_oracle
 from tests.waiting import patience
+from tests.leaf_driver import isolated_source
 
 pytestmark = pytest.mark.nightly
 
@@ -23,10 +24,8 @@ lists: i32[]
 locals: Local[] = [Local()]
 fns: FnInst[] = [FnInst()]
 owners: {int: bool} = {}
-parents: PlaceIdentity[] = [PlaceIdentity()]
-contracts: EffectContract[] = [EffectContract()]
-lattice = EffectLatticeInput(&contracts, &parents)
-lattice_binding = effect_lattice_bind(&lattice)
+place_parents: PlaceIdentity[] = [PlaceIdentity()]
+effect_contracts: EffectContract[] = [EffectContract()]
 routes: {int: PlaceIdentity} = {}
 summaries: {int: EffectEvent[]} = {}
 demanded: {int: bool} = {}
@@ -128,6 +127,7 @@ def run(compiler, tmp_path, release, driver, status=0):
         directory.mkdir()
         for stem in STEMS:
             text = (ROOT / f'compiler/{stem}.{extension}').read_text()
+            text = isolated_source(text, present={f'{s}.dewy' for s in STEMS})
             text = moved_state_doubles(type_helpers_home(text), LAYOUT_JO)
             if extension == 'jo':
                 text = text.replace(".dewy'", ".jo'")
