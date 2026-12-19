@@ -704,15 +704,24 @@ rd_dc_argument_body=(@reader_ctx:ParserContext @reader_nodes:array<Node> declara
 # `pattern => body`: an arm; an unbraced body ends where `=>`'s operand ends.
 rd_dc_arm=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$unsafe {
     let first:DewyLexeme=reader_ctx.tokens[reader_ctx.at]
-    let pattern:int64=rd_dc_pattern(@reader_ctx @reader_nodes)
-    if (pattern =? 0) {
-        return 0
+    # (`true | false`, `"a" | 7`: literals no one type holds, each its own pattern)
+    let alternatives:array<int64>=[]
+    if rd_dc_or_literals_at(@reader_ctx) {
+        alternatives=rd_dc_or_literals(@reader_ctx @reader_nodes)
+        if alternatives.length =? 0 {return 0}
+    } else {
+        let pattern:int64=rd_dc_pattern(@reader_ctx @reader_nodes)
+        if (pattern =? 0) {
+            return 0
+        }
+        alternatives.push(pattern)
     }
     if (not rd_dn_accept(@reader_ctx 'function')) {
         return rd_dc_arm_arrow(@reader_ctx first)
     }
     let arm:int64=node_mk(@reader_nodes 'arm' rd_mkpos(reader_ctx.file first.start))
-    node_set_list_1(@reader_nodes @lists arm pattern);
+    if alternatives.length =? 1 {node_set_list_1(@reader_nodes @lists arm alternatives[0]);}
+    else {node_set_list(@reader_nodes @lists arm alternatives);}
     let body:int64=rd_dc_operand_body(@reader_ctx @reader_nodes)
     if (body =? 0) {
         return 0
@@ -10058,19 +10067,29 @@ rd_dc_literal_union=(@reader_ctx:ParserContext @reader_nodes:array<Node> union:i
     if (union not=? 0) {
         reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
     }
+    # (boundary -1, past a `<`, or -2: `<1> | <2>`, `<1> | 2`, `1 | <2>`, members alone or in
+    # brackets, the union `<1|2>` reads; the brackets are closed here)
+    let open:bool=boundary =? -1
     loop true {
+        if boundary <? 0 and not open and rd_dn_peek(@reader_ctx) =? 'langle' {
+            reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
+            open = true
+        }
         if (rd_dc_type_member(@reader_ctx @reader_nodes @texts @text_ids @seen_epoch @ints @others) <? 0) {
             return 0
         }
-        # (boundary -1: `<1> | <2>`, each member in its own brackets, the union `<1|2>` reads)
-        if boundary <? 0 and rd_dn_peek(@reader_ctx) =? 'rangle' and reader_ctx.tokens[int64<overflow='wrap'>(reader_ctx.at) + 1].symbol =? 'pipe' and reader_ctx.tokens[int64<overflow='wrap'>(reader_ctx.at) + 2].symbol =? 'langle' {
-            reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 3)
+        if boundary <? 0 and open and rd_dn_peek(@reader_ctx) =? 'rangle' and reader_ctx.tokens[int64<overflow='wrap'>(reader_ctx.at) + 1].symbol =? 'pipe' {
+            reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 2)
+            open = false
             continue
         }
         if (not ((rd_dn_peek(@reader_ctx) =? 'pipe') and (dn_power('pipe') >? boundary))) {
             break
         }
         reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
+    }
+    if boundary <? 0 and open and not rd_dn_accept(@reader_ctx 'rangle') {
+        return 0
     }
     let parts:array<int64>=[]
     if (ints.length >? 0) {
@@ -11618,9 +11637,9 @@ rd_dc_bare_literal=(@reader_ctx:ParserContext @reader_nodes:array<Node> pos:int6
     if leaf =? 0 {return 0}
     let after:DewyToken=reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + int64<overflow='wrap'>(leaf))].symbol
     if after =? 'pipe' {
-        # (`"+" | "-"`, `1 | 2`: the type `<'+'|'-'>`, `<1|2>` reads)
+        # (`"+" | "-"`, `1 | 2`, `1 | <2>`: the type `<'+'|'-'>`, `<1|2>` reads)
         reader_ctx.reader.dc_type_args = (int64<overflow='wrap'>(reader_ctx.reader.dc_type_args) + 1)
-        let t:int64=rd_dc_literal_union(@reader_ctx @reader_nodes 0 0 pos)
+        let t:int64=rd_dc_literal_union(@reader_ctx @reader_nodes 0 (-2) pos)
         reader_ctx.reader.dc_type_args = (int64<overflow='wrap'>(reader_ctx.reader.dc_type_args) - 1)
         if t =? 0 {return 0}
         let p:int64=node_mk(@reader_nodes 'ptype' pos)
@@ -11664,15 +11683,64 @@ rd_dc_byte_pattern=(@reader_ctx:ParserContext @reader_nodes:array<Node> pos:int6
     p
 }
 
-# Whether the pattern in brackets at the cursor (past its `<`) is joined to another, `<1> | <2>`:
-# a `>` before any bracket or brace, then `| <`. O(tokens to its `>`, at most 64).
+# Whether the arm's pattern at the cursor is literals joined with `|` that no one literal type
+# holds: a boolean among them (`true | false`, `<true|false>`), or text and integers (`"a" | 7`,
+# `<"a"> | <7>`), each alone or in brackets, up to the arm's `=>`. O(tokens to `=>`).
+rd_dc_or_literals_at=(@reader_ctx:ParserContext):>bool=>$unsafe {
+    let j:int64=reader_ctx.at
+    let open=false
+    let kinds:int64=0
+    let count:int64=0
+    loop true {
+        if reader_ctx.tokens[j].symbol =? 'langle' {
+            if open {return false}
+            open=true
+            j += 1
+        }
+        let t:DewyLexeme=reader_ctx.tokens[j]
+        let leaf:int64=rd_dc_int_leaf(@reader_ctx j)
+        if leaf >? 0 {kinds |= 2; j += leaf}
+        else if t.kind =? 'boolean' {kinds |= 1; j += 1}
+        else if rd_dc_pattern_text(@reader_ctx t) {kinds |= 4; j += 1}
+        else {return false}
+        count += 1
+        if open and reader_ctx.tokens[j].symbol =? 'rangle' {open=false; j += 1}
+        if reader_ctx.tokens[j].symbol not=? 'pipe' {break}
+        j += 1
+    }
+    not open and count >? 1 and reader_ctx.tokens[j].symbol =? 'function' and ((kinds & 1) not=? 0 or kinds =? 6)
+}
+
+# The literals rd_dc_or_literals_at found, one `plit` each, the cursor at the arm's `=>`; empty
+# when one does not read. O(literals).
+rd_dc_or_literals=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>array<int64>=>$unsafe {
+    let parts:array<int64>=[]
+    loop true {
+        rd_dn_accept(@reader_ctx 'langle');
+        let token:DewyLexeme=reader_ctx.tokens[reader_ctx.at]
+        let leaf:int64=rd_dc_int_leaf(@reader_ctx reader_ctx.at)
+        if leaf =? 0 {leaf = 1}
+        let before:int64=reader_ctx.at
+        let value:int64=rd_dc_atom(@reader_ctx @reader_nodes)
+        if value =? 0 or reader_ctx.at not=? before + leaf {return []}
+        let p:int64=node_mk(@reader_nodes 'plit' rd_mkpos(reader_ctx.file token.start))
+        reader_nodes[p].a = int32<overflow='wrap'>(value)
+        parts.push(p)
+        rd_dn_accept(@reader_ctx 'rangle');
+        if not rd_dn_accept(@reader_ctx 'pipe') {break}
+    }
+    parts
+}
+
+# Whether the pattern in brackets at the cursor (past its `<`) is joined to another, `<1> | <2>`,
+# `<1> | 2`: a `>` before any bracket or brace, then `|`. O(tokens to its `>`, at most 64).
 rd_dc_angled_union_at=(@reader_ctx:ParserContext):>bool=>$unsafe {
     let j:int64=reader_ctx.at
     let stop:int64=j + 64
     loop j <? stop {
         let symbol:DewyToken=reader_ctx.tokens[j].symbol
         if symbol =? 'rangle' {
-            return reader_ctx.tokens[j + 1].symbol =? 'pipe' and reader_ctx.tokens[j + 2].symbol =? 'langle'
+            return reader_ctx.tokens[j + 1].symbol =? 'pipe'
         }
         if symbol =? 'langle' or symbol =? 'lbrace' or symbol =? 'rbrace' or symbol =? 'function' or reader_ctx.tokens[j].kind =? 'eof' {return false}
         j += 1
@@ -11698,7 +11766,7 @@ rd_dc_pattern=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$uns
             reader_ctx.reader.dc_type_args = (int64<overflow='wrap'>(reader_ctx.reader.dc_type_args) + 1)
             let t:int64=rd_dc_literal_union(@reader_ctx @reader_nodes 0 (-1) pos)
             reader_ctx.reader.dc_type_args = (int64<overflow='wrap'>(reader_ctx.reader.dc_type_args) - 1)
-            if ((t =? 0) or (not rd_dn_accept(@reader_ctx 'rangle'))) {
+            if t =? 0 {
                 return 0
             }
             let p:int64=node_mk(@reader_nodes 'ptype' pos)
