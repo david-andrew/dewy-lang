@@ -21,7 +21,7 @@ from p"facts_index_writes.dewy" import (fact_add_projection)
 from p"facts_projection_queries.dewy" import fact_projection_find
 from p"facts_value_queries.dewy" import (fact_bound fact_slot)
 from p"facts_row_queries.dewy" import (fact_difference_head fact_difference_next fact_row_find)
-from p"facts_arith.dewy" import (fact_relational)
+from p"facts_arith.dewy" import (fact_bits fact_relational)
 from p"facts_joins.dewy" import (fact_host_finite fact_hull_type)
 from p"facts_library.dewy" import (fact_library_call fact_prelude_call)
 from p"facts_guards.dewy" import (fact_precond_collecting)
@@ -911,6 +911,16 @@ fact_bitwise=(@s:FactState n:NumericWord op:Tok a:NumericWord b:NumericWord):>Nu
     if op =? 'amp' and (x.wide or y.wide) and fact_type(ntype(n)) =? T_U64 {
         let hi=min(fact_mask_end(x ntype(NumericWord(nodes.ptr[n].a))) fact_mask_end(y ntype(NumericWord(nodes.ptr[n].b))))
         if hi not=? FACT_MAX {return fact_new(@s FactBound(FACT_MIN hi) FactTerm('eof' a b n T_U64))}
+    }
+    # (a nonnegative exact value of at most w bits shifted right by c: below 2^(w-c), even
+    # past a word, `int(x) * int(y) >> 64` of two uint64s; fact_bits)
+    if op =? 'shr' and not y.wide and y.lo =? y.hi and y.lo >=? 0 and y.lo <=? 127 and fact_type(ntype(n)) =? T_MATH_INT and (x.wide or x.hi =? FACT_MAX) {
+        let w=fact_bits(s a 0)
+        if w >=? 0 {
+            let r=max(w - NumericWord(y.lo) 0)
+            let bound=if r <=? 62 {FactBound(0 (NumericWord(1) << r) - 1)} else if r =? 63 {FactBound(0 FACT_MAX)} else {fact_open_bound(0 FACT_MAX false true)}
+            return fact_new(@s bound FactTerm('shr' a b n T_MATH_INT))
+        }
     }
     if x.wide or y.wide {return fact_unmodeled(@s n 'unsupported')}
     let r=FactBound()

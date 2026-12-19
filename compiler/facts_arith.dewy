@@ -103,10 +103,43 @@ fact_u64_valued=(v:ArithWord):>bool=>$unsafe {
     if t.op not=? 'eof' or t.a not=? 0 or t.b not=? 0 or n <=? 0 or nodes.ptr[n].kind not=? 'conv' or nodes.ptr[n].aux not=? int32(int64(CV.int_)) {return false}
     t.type =? T_MATH_INT and fact_type(ntype(ArithWord(nodes.ptr[n].a))) =? T_U64
 }
+# The bits w of an exact nonnegative value, 0 <= v < 2^w, or -1: a finite interval's top, a
+# uint64 converted to an `int` (64), and exact products (w1 + w2), sums (max + 1) and right
+# shifts by a constant (w - c) of such values. Demand: a shift or uint64 narrowing whose
+# interval passes a word. O(term depth), at most 8.
+fact_bits=(s:FactState v:ArithWord depth:ArithWord):>ArithWord=>$unsafe {
+    if v <=? 0 or v >=? fact_terms.length or depth >? 8 {return -1}
+    if fact_u64_valued(v) {return 64}
+    let b=fact_bound(s v)
+    if not b.wide and b.lo >=? 0 and (b.hi <? FACT_MAX or not fact_open_endpoint(s v true)) {
+        let w:ArithWord=0
+        loop w <? 63 and (ArithWord(1) << w) <=? b.hi {w += 1}
+        return w
+    }
+    let t=fact_terms[v]
+    if t.type not=? T_MATH_INT or t.a <=? 0 or t.b <=? 0 {return -1}
+    if t.op =? 'star' or t.op =? 'plus' {
+        let wa=fact_bits(s t.a depth + 1)
+        if wa <? 0 {return -1}
+        let wb=fact_bits(s t.b depth + 1)
+        if wb <? 0 {return -1}
+        return if t.op =? 'star' {wa + wb} else {max(wa wb) + 1}
+    }
+    if t.op =? 'shr' {
+        let c=fact_bound(s t.b)
+        if c.wide or c.lo not=? c.hi or c.lo <? 0 {return -1}
+        let wa=fact_bits(s t.a depth + 1)
+        if wa <? 0 {return -1}
+        return max(wa - ArithWord(c.lo) 0)
+    }
+    -1
+}
 # v <= 2^64-1 through a guard row v - c <= d to such a literal c (fact_assume
 # keeps that row: no interval holds it), or v - u <= 0 to a uint64 value u
 # converted to an `int` (`a % m` is below m). O(incident rows of v).
 fact_u64_capped=(s:FactState v:ArithWord):>bool=>{
+    let w=fact_bits(s v 0)
+    if w >=? 0 and w <=? 64 {return true}
     let ri=fact_difference_head(s v 1)
     loop ri >=? 0 {
         let row=s.differences[ri]
