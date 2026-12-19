@@ -49,7 +49,7 @@ dv_values = (n: int, expected: int) -> int:
     if dv_grow_once:
         dv_grow_once = false
         loop i in [0..256): nodes.push(Node()); types.push(TypeInfo()); locals.push(Local()); structs.push(StructInfo())
-    last = n
+    last_checked = n
     if dv_value_type != 0: return dv_value_type
     int(nodes[n].type)
 dv_annotated = (s: int, t: int, m: int): events.push("annotated:{s}:{t}:{m}")
@@ -99,7 +99,7 @@ dv_error = (s: int, t: int, code: int):
     print(events)
     print("error:{s}:{t}:{code}")
     exit(19)
-dv_inputs = CheckerDeclInput(&nodes, &lists, &types, &structs, &files, &locals, &ctxs, &cx, &last, &dv_refining, &dv_effects, &dv_ide, &dv_literals, &dv_pending, &dv_block, &dv_index, &dv_flow_next, &dv_flow_local, &dv_parents, &dv_quat_nodes, &dv_quat_locals, &dv_tk, &dv_watch, &dv_cached, &dv_growth_pending, &dv_whole, &T_STR, &T_MATH_INT)
+dv_inputs = CheckerDeclInput(&nodes, &lists, &types, &structs, &files, &locals, &ctxs, &cx, &last_checked, &dv_refining, &dv_effects, &dv_ide, &dv_literals, &dv_pending, &dv_block, &dv_index, &dv_flow_next, &dv_flow_local, &dv_parents, &dv_quat_nodes, &dv_quat_locals, &dv_tk, &dv_watch, &dv_cached, &dv_growth_pending, &dv_whole, &T_STR, &T_MATH_INT)
 dv_bound = checker_vardecls_bind(&dv_inputs)
 DEWY = 1 << 40
 # let name[:tn] = value (flags on the declaration)

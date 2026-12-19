@@ -12,55 +12,27 @@ from p"checker_body_end.dewy" import (void_arm_end)
 from p"checks_thin.dewy" import (never_skip_result)
 from p"checks_place_updates.dewy" import (shape_result_value)
 from p"checks_stmt_hooks.dewy" import (body_result_entry body_result_init body_result_check stmt_terminates body_result_throws body_result_hint body_result_error body_values_group)
+from p"ast.jo" import (nodes lists)
+from p"types.jo" import (types T_VOID T_NEVER)
+from p"util.jo" import (files)
+from p"check.jo" import (fns ctxs cx)
 # A function body's result obligations: an inferred result from its value, its end
 # or nothing; a declared result given on every path; `never` functions not finishing;
 # inferred throws finished. Work is O(1) beyond checking the body and the demanded
 # termination queries; the body, sinks and diagnostics are host services that may
 # grow every arena, so nodes, contexts and instances are reread by ID.
 XEWord:type=int64<overflow='wrap'>
-CheckerBodyResultInput:type=[
-    nodes:ptr<array<Node>>
-    lists:ptr<array<int32>>
-    types:ptr<array<TypeInfo>>
-    files:ptr<array<SrcFile>>
-    fns:ptr<array<FnInst>>
-    contexts:ptr<array<FnCtx>>
-    context:ptr<int64>
-    void_type:ptr<int64>
-    never_type:ptr<int64>
-]
-let xe_nodes:ptr<array<Node>>=$unsafe (uint64(0) as ptr<array<Node>>)
-let xe_lists:ptr<array<int32>>=$unsafe (uint64(0) as ptr<array<int32>>)
-let xe_types:ptr<array<TypeInfo>>=$unsafe (uint64(0) as ptr<array<TypeInfo>>)
-let xe_files:ptr<array<SrcFile>>=$unsafe (uint64(0) as ptr<array<SrcFile>>)
-let xe_fns:ptr<array<FnInst>>=$unsafe (uint64(0) as ptr<array<FnInst>>)
-let xe_contexts:ptr<array<FnCtx>>=$unsafe (uint64(0) as ptr<array<FnCtx>>)
-let xe_context:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let xe_void_type:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let xe_never_type:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-checker_body_results_bind=(input:ptr<CheckerBodyResultInput>):>XEWord=>$unsafe {
-    xe_nodes=input[0].nodes
-    xe_lists=input[0].lists
-    xe_types=input[0].types
-    xe_files=input[0].files
-    xe_fns=input[0].fns
-    xe_contexts=input[0].contexts
-    xe_context=input[0].context
-    xe_void_type=input[0].void_type
-    xe_never_type=input[0].never_type
-    0
-}
-xe_count=(n:XEWord):>XEWord=>$unsafe {XEWord(xe_nodes[0].ptr[n].nlist)}
-xe_kid=(n:XEWord i:XEWord):>XEWord=>$unsafe {XEWord(xe_lists[0][XEWord(xe_nodes[0].ptr[n].list) + i])}
-xe_kind=(t:XEWord):>TK=>$unsafe {xe_types[0].ptr[tu_prune(t)].kind}
-xe_ret=():>XEWord=>$unsafe {XEWord(xe_contexts[0][xe_context[0]].ret)}
+xe_count=(n:XEWord):>XEWord=>$unsafe {XEWord(nodes.ptr[n].nlist)}
+xe_kid=(n:XEWord i:XEWord):>XEWord=>$unsafe {XEWord(lists[XEWord(nodes.ptr[n].list) + i])}
+xe_kind=(t:XEWord):>TK=>$unsafe {types.ptr[tu_prune(t)].kind}
+xe_ret=():>XEWord=>$unsafe {XEWord(ctxs[cx].ret)}
 # The value a block ends with, and replacing it.
-xe_value=(b:XEWord):>XEWord=>$unsafe {XEWord(xe_nodes[0].ptr[xe_kid(b xe_count(b) - 1)].a)}
-xe_set_value=(b:XEWord e:XEWord):>void=>$unsafe {xe_nodes[0][xe_kid(b xe_count(b) - 1)].a=int32<overflow='wrap'>(e)}
+xe_value=(b:XEWord):>XEWord=>$unsafe {XEWord(nodes.ptr[xe_kid(b xe_count(b) - 1)].a)}
+xe_set_value=(b:XEWord e:XEWord):>void=>$unsafe {nodes[xe_kid(b xe_count(b) - 1)].a=int32<overflow='wrap'>(e)}
 # The body's value coerced to r (a settled value of type r stays as it is)
 xe_coerce_value=(body:XEWord r:XEWord):>void=>$unsafe {
     let v=xe_value(body)
-    if not cq_settled(xe_nodes xe_types v r) {xe_set_value(body coerce(v r))}
+    if not cq_settled(v r) {xe_set_value(body coerce(v r))}
 }
 # Does the body's last statement end every path?
 xe_ends=(body:XEWord):>bool=>$unsafe {
@@ -69,33 +41,33 @@ xe_ends=(body:XEWord):>bool=>$unsafe {
 }
 # Frozen FK_INIT ordinal: a module's initialization statements give nothing.
 xe_body=(f:XEWord decl:XEWord):>void=>$unsafe {
-    let body=XEWord(xe_fns[0].ptr[f].body)
+    let body=XEWord(fns.ptr[f].body)
     body_result_entry(decl body)
-    if xe_fns[0].ptr[f].kind =? 4 {
+    if fns.ptr[f].kind =? 4 {
         body_result_init(f body)
-        xe_fns[0][f].ret=int32<overflow='wrap'>(xe_void_type[0])
+        fns[f].ret=int32<overflow='wrap'>(T_VOID)
         return
     }
-    let infer=xe_contexts[0][xe_context[0]].infer_ret
+    let infer=ctxs[cx].infer_ret
     let want=infer or xe_kind(xe_ret()) not=? 'void_'
     let exp:XEWord=0
     if not infer {exp=xe_ret()}
     # (a shaped constructor as the value takes the written result's dimensions)
-    if not infer and xe_count(body) >? 0 and xe_nodes[0].ptr[xe_kid(body xe_count(body) - 1)].kind =? 'exprstmt' {shape_result_value(xe_value(body))}
+    if not infer and xe_count(body) >? 0 and nodes.ptr[xe_kid(body xe_count(body) - 1)].kind =? 'exprstmt' {shape_result_value(xe_value(body))}
     # (`:>(int string) => (1 "a")`: a group of values of different types written last is the
     # result as `return (1 "a")` gives it, held as a binding holds it, decided 2026-12-06)
     if not infer and xe_count(body) >? 0 {
         let last=xe_kid(body xe_count(body) - 1)
         let rt=tu_prune(xe_ret())
-        if xe_nodes[0].ptr[last].kind =? 'exprstmt' {
-            let v=XEWord(xe_nodes[0].ptr[last].a)
-            if xe_types[0].ptr[rt].kind =? 'tuple' and xe_types[0].ptr[rt].sign {
+        if nodes.ptr[last].kind =? 'exprstmt' {
+            let v=XEWord(nodes.ptr[last].a)
+            if types.ptr[rt].kind =? 'tuple' and types.ptr[rt].sign {
                 let mixed=false
-                loop i in [1..XEWord(xe_types[0].ptr[rt].nargs)) {if tu_prune(tu_targ(rt i)) not=? tu_prune(tu_targ(rt 0)) {mixed=true}}
-                if (mixed or xe_fns[0].ptr[f].pack =? 0) and xe_nodes[0].ptr[v].kind =? 'tuple' and xe_nodes[0].ptr[v].aux =? 7 {xe_nodes[0][last].kind='return_'}
-                else if mixed {body_values_group(body XEWord(xe_types[0].ptr[rt].nargs))}
-            } else if xe_nodes[0].ptr[v].kind =? 'tuple' and xe_nodes[0].ptr[v].aux =? 7 and xe_types[0].ptr[rt].kind =? 'enum_' {
-                xe_nodes[0][last].kind='return_'
+                loop i in [1..XEWord(types.ptr[rt].nargs)) {if tu_prune(tu_targ(rt i)) not=? tu_prune(tu_targ(rt 0)) {mixed=true}}
+                if (mixed or fns.ptr[f].pack =? 0) and nodes.ptr[v].kind =? 'tuple' and nodes.ptr[v].aux =? 7 {nodes[last].kind='return_'}
+                else if mixed {body_values_group(body XEWord(types.ptr[rt].nargs))}
+            } else if nodes.ptr[v].kind =? 'tuple' and nodes.ptr[v].aux =? 7 and types.ptr[rt].kind =? 'enum_' {
+                nodes[last].kind='return_'
             }
         }
     }
@@ -103,31 +75,31 @@ xe_body=(f:XEWord decl:XEWord):>void=>$unsafe {
     let r=tu_prune(xe_ret())
     let n=xe_count(body)
     if infer {
-        if xe_types[0].ptr[r].kind =? 'var' {
-            if xe_nodes[0].ptr[body].aux not=? 0 {
+        if types.ptr[r].kind =? 'var' {
+            if nodes.ptr[body].aux not=? 0 {
                 let v=xe_value(body)
-                if XEWord(xe_nodes[0].ptr[v].flags) & 256 not=? 0 {
+                if XEWord(nodes.ptr[v].flags) & 256 not=? 0 {
                     bt=lit_default(v)
                     xe_set_value(body coerce(v bt))
                 }
                 tu_unify(r bt);
-            } else if n >? 0 and decl not=? 0 and xe_nodes[0].ptr[decl].kind =? 'fn_' and xe_ends(body) and not never_skip_result(decl) {
+            } else if n >? 0 and decl not=? 0 and nodes.ptr[decl].kind =? 'fn_' and xe_ends(body) and not never_skip_result(decl) {
                 # die = (msg:string) => {eprint(msg); exit(2)}: its last line never returns,
                 # nor does it, so a call ends its branch as exit's does.
-                tu_unify(r xe_never_type[0]);
-            } else {tu_unify(r xe_void_type[0]);}
-        } else if xe_types[0].ptr[r].kind =? 'void_' {xe_nodes[0][body].aux=0}
-        else if xe_nodes[0].ptr[body].aux not=? 0 {xe_coerce_value(body r)}
-        else if bt not=? xe_never_type[0] and not xe_ends(body) {body_result_error(decl 1 r decl)}
+                tu_unify(r T_NEVER);
+            } else {tu_unify(r T_VOID);}
+        } else if types.ptr[r].kind =? 'void_' {nodes[body].aux=0}
+        else if nodes.ptr[body].aux not=? 0 {xe_coerce_value(body r)}
+        else if bt not=? T_NEVER and not xe_ends(body) {body_result_error(decl 1 r decl)}
         body_result_throws(f body)
-        xe_fns[0][f].ret=int32<overflow='wrap'>(tu_zonk(xe_ret()))
+        fns[f].ret=int32<overflow='wrap'>(tu_zonk(xe_ret()))
         body_result_hint(f decl)
-        if xe_fns[0].ptr[f].aux_void and xe_kind(XEWord(xe_fns[0].ptr[f].ret)) not=? 'void_' {body_result_error(decl 2 0 decl)}
-    } else if r =? xe_never_type[0] and decl not=? 0 and xe_files[0][xe_nodes[0].ptr[decl].pos >> 40].is_dewy and bt not=? xe_never_type[0] and not xe_ends(body) {
+        if fns.ptr[f].aux_void and xe_kind(XEWord(fns.ptr[f].ret)) not=? 'void_' {body_result_error(decl 2 0 decl)}
+    } else if r =? T_NEVER and decl not=? 0 and files[nodes.ptr[decl].pos >> 40].is_dewy and bt not=? T_NEVER and not xe_ends(body) {
         body_result_error(decl 3 0 decl)
     } else if want {
-        if xe_nodes[0].ptr[body].aux not=? 0 {xe_coerce_value(body r)}
-        else if bt not=? xe_never_type[0] and not xe_ends(body) {
+        if nodes.ptr[body].aux not=? 0 {xe_coerce_value(body r)}
+        else if bt not=? T_NEVER and not xe_ends(body) {
             if not void_arm_end(body r) {body_result_error(body 4 r decl)}
         }
     }

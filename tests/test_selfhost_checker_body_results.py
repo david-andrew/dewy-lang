@@ -44,8 +44,6 @@ xe_error_host = (n: int, code: int, t: int, d: int):
     print(events)
     print("error:{n}:{t}:{d}:{code}")
     exit(19)
-xe_inputs = CheckerBodyResultInput(&nodes, &lists, &types, &files, &fns, &ctxs, &cx, &T_VOID, &T_NEVER)
-xe_binding = checker_body_results_bind(&xe_inputs)
 DEWY = 1 << 40
 # A body whose last statement holds a value of type t (ends: never finishes).
 body_of = (t: int, valued: bool, ends: bool = false, literal: bool = false) -> int:

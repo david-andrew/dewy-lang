@@ -12,8 +12,8 @@ DRIVER = RESOLVER.split('main = ():')[0] + r'''
 fns: FnInst[] = [FnInst()]
 ctxs: FnCtx[]
 cx = 0
-last = 0
-sink_at = -1
+last_checked = 0
+sink_fn = -1
 xt_throws_set = false
 xt_thrown_set = false
 xt_fits_set = true
@@ -25,7 +25,7 @@ xt_check = (n: int, expected: int) -> int:
         xt_grow = false
         loop i in [0..256): nodes.push(Node()); ctxs.push(FnCtx()); types.push(TypeInfo()); fns.push(FnInst())
     nodes.push(nodes[n])
-    last = nodes.len() - 1
+    last_checked = nodes.len() - 1
     int(nodes[n].type)
 xt_coerce = (n: int, t: int) -> int:
     events.push("coerce:{n}:{t}")
@@ -56,8 +56,6 @@ xt_error = (n: int, t: int, code: int):
     print(events)
     print("error:{n}:{t}:{code}")
     exit(19)
-xt_inputs = CheckerReturnInput(&nodes, &types, &structs, &files, &fns, &ctxs, &cx, &last, &sink_at, &T_VOID, &T_NEVER)
-xt_binding = checker_returns_bind(&xt_inputs)
 DEWY = 1 << 40
 # A function context: its instance kind, declared (or inferred) result.
 context = (ret: int, infer: bool = false, kind: int = 0, parent: int = 0, decl: int = 0):
@@ -126,9 +124,9 @@ main = ():
     context(T_INT); run(ret(typed(T_INT, .ident, 1)))
     context(T_INT); run(ret(typed(T_INT, .field, 1, false)))
     context(T_INT); run(ret(typed(T_INT, .call, 1)))
-    sink_at = 3
+    sink_fn = 3
     context(T_INT); run(ret(typed(T_INT, .index, 1)))
-    sink_at = -1
+    sink_fn = -1
     context(T_VOID, false, 4, 0); run(ret())
     context(T_NEVER, true); run(ret())
     context(T_INT); xt_grow = true; run(ret(typed(T_INT)))

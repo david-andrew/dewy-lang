@@ -8,7 +8,7 @@ from tests.test_selfhost_checker_resolve import DRIVER as RESOLVER, compare
 pytestmark = pytest.mark.nightly
 
 DRIVER = RESOLVER.split('main = ():')[0] + r'''
-declarations: DeclInfo[] = [DeclInfo()]
+decl_infos: DeclInfo[] = [DeclInfo()]
 sig_depth = 0
 nested_decl = 0
 sig_grow = true
@@ -35,15 +35,15 @@ sig_finish = (d: int, sig: mut FnSig, shaped: bool, mask: int):
         sig_grow = false
         sig_snapshot = sig
         sig_nodes = nodes
-        sig_declarations = declarations
-        loop i in [0..128): nodes.push(Node()); declarations.push(DeclInfo())
+        sig_declarations = decl_infos
+        loop i in [0..128): nodes.push(Node()); decl_infos.push(DeclInfo())
         saved = binders.formals
         nested = fn_sig(nested_decl)
         assert(binders.formals == saved and binders.self == 0 and nested.ret == i32(T_VOID))
         sig.contract = 456
         sig.params.push(T_BOOL)
     if shaped: sig.ret = i32(T_STR)
-sig_input = CheckerSignatureInput(&nodes, &lists, &declarations, &binders, &refine, &T_VOID)
+sig_input = CheckerSignatureInput(&nodes, &lists, &decl_infos, &binders, &refine, &T_VOID)
 sig_binding = checker_signature_bind(&sig_input)
 main = ():
     prepare()
@@ -55,14 +55,14 @@ main = ():
     nodes[nested_decl].flags = 4194304
     decl = node(.fn_, it, 0, 0, [pa, pb], [it])
     saved_nodes = nodes
-    saved_declarations = declarations
+    saved_declarations = decl_infos
     result = fn_sig(decl)
     assert(result.done and result.generic and result.ntp == 2 and result.nexplicit == 1)
     assert(result.mutmask == 1 and result.ret == i32(T_STR) and result.contract == 456)
     assert(result.params.len() == 3 and sig_snapshot.params.len() == 2 and sig_snapshot.contract == 0)
     assert(saved_nodes[decl].sym == 0 and saved_declarations.len() == 1)
     di = int(nodes[decl].sym)
-    assert(not sig_declarations[di].sig.done and declarations[di].sig.done)
+    assert(not sig_declarations[di].sig.done and decl_infos[di].sig.done)
     assert(binders.formals == [88] and binders.self == 77 and sig_depth == 0)
     count = events.len()
     assert(fn_sig(decl) == result and events.len() == count)

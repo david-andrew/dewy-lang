@@ -16,7 +16,7 @@ typed = (k: NK, t: int, flags: int = 0) -> int:
     n = node(k)
     nodes[n].type = i32(t); nodes[n].flags = i32(flags)
     n
-settled = (n: int, t: int): print("settled:{n}:{t}:{cq_settled(&nodes, &types, n, t)}")
+settled = (n: int, t: int): print("settled:{n}:{t}:{cq_settled(n, t)}")
 cq_rest = (n: int, from: int, to: int) -> bool:
     events.push("can_coerce:{n}:{from}:{to}")
     to == T_INT

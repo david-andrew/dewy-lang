@@ -10,25 +10,25 @@ pytestmark = pytest.mark.nightly
 DRIVER = RESOLVER.split('main = ():')[0] + r'''
 ctxs: FnCtx[]
 cx = 0
-scopes = CheckerScope()
-serials: int[]
-serial_next = 0
+check_scopes = CheckerScope()
+loop_serials: int[]
+loop_serial_next = 0
 labels: LoopLabel[]
 jumps: NarrowJump[]
-last = 0
+last_checked = 0
 xb_grow = false
 xb_rewrite = false
 xb_names = 0
 xb_check = (n: int, expected: int) -> int:
-    events.push("check:{n}:{expected}:{serials}")
+    events.push("check:{n}:{expected}:{loop_serials}")
     if xb_grow:
         xb_grow = false
         loop i in [0..256): nodes.push(Node()); ctxs.push(FnCtx()); types.push(TypeInfo())
-    last = n
+    last_checked = n
     if xb_rewrite:
         xb_rewrite = false
         nodes.push(nodes[n])
-        last = nodes.len() - 1
+        last_checked = nodes.len() - 1
     int(nodes[n].type)
 xb_coerce = (n: int, t: int) -> int:
     events.push("coerce:{n}:{t}")
@@ -39,18 +39,18 @@ xb_source = (n: int) -> int:
     int(nodes[n].a)
 xb_binding = (name: int, t: int, pos: int) -> int:
     events.push("binding:{name}:{t}:{pos}")
-    scopes.entries.push(ScopeEntry(name = i32(name)))
+    check_scopes.entries.push(ScopeEntry(name = i32(name)))
     77
 xb_body = (b: int):
     events.push("body:{b}:{ctxs[cx].loop_depth}:{labels.len()}")
-    loop i in [0..xb_names): scopes.entries.push(ScopeEntry(name = i32(i)))
+    loop i in [0..xb_names): check_scopes.entries.push(ScopeEntry(name = i32(i)))
     xb_names = 0
     loop k in kids(b):
         if nodes[k].kind == .while_: xb_while(k)
         else: xb_jump(k)
 xb_reset = (mark: int):
     events.push("reset:{mark}")
-    scopes.entries.truncate(mark)
+    check_scopes.entries.truncate(mark)
 xb_error = (n: int, t: int, code: int):
     print(events)
     print("error:{n}:{t}:{code}")
@@ -60,7 +60,7 @@ kids = (n: int) -> int[]:
     loop i in [0..int(nodes[n].nlist)): out.push(int(lists[int(nodes[n].list) + i]))
     out
 xb_services = CheckerLoopHost(xb_coerce, xb_narrow, xb_source, xb_binding, xb_body, xb_reset, xb_error)
-xb_inputs = CheckerLoopInput(&nodes, &types, &ctxs, &cx, &scopes, &serials, &serial_next, &labels, &jumps, &last, &T_BOOL, &xb_services)
+xb_inputs = CheckerLoopInput(&nodes, &types, &ctxs, &cx, &check_scopes, &loop_serials, &loop_serial_next, &labels, &jumps, &last_checked, &T_BOOL, &xb_services)
 xb_binding_done = checker_loops_bind(&xb_inputs)
 typed = (k: NK, t: int, a: int = 0) -> int:
     n = node(k, a); nodes[n].type = i32(t); n
@@ -75,7 +75,7 @@ loop_of = (cond: int, body: int[], label: int = 0, let_name: int = 0) -> int:
 jump = (k: NK, label: int = 0) -> int:
     s = node(k); nodes[s].name = i32(label); s
 show = (s: int):
-    print("{s}:{nodes[s].a}:{nodes[s].sym}:{nodes[s].ival}:{ctxs[cx].loop_depth}:{serials}:{serial_next}:{labels.len()}:{scopes.entries.len()}")
+    print("{s}:{nodes[s].a}:{nodes[s].sym}:{nodes[s].ival}:{ctxs[cx].loop_depth}:{loop_serials}:{loop_serial_next}:{labels.len()}:{check_scopes.entries.len()}")
 prepare_loops = ():
     prepare()
     ctxs.push(FnCtx(inst = 1, parent = -1)); ctxs.push(FnCtx(inst = 2, parent = 0))

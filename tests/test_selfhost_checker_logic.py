@@ -7,8 +7,8 @@ from tests.test_selfhost_checker_resolve import DRIVER as RESOLVER, compare
 pytestmark = pytest.mark.nightly
 
 DRIVER = RESOLVER.split('main = ():')[0] + r'''
-xg_scopes = CheckerScope()
-xg_last = 0
+check_scopes = CheckerScope()
+last_checked = 0
 xg_simple = false
 xg_overload = 0
 xg_mask = false
@@ -17,50 +17,48 @@ xg_nested = 0
 xg_nested_at = 0
 xg_snapshot: Node[]
 xg_check_host = (n: int, expected: int) -> int:
-    events.push("check:{n}:{expected}:{xg_scopes.entries.len()}")
+    events.push("check:{n}:{expected}:{check_scopes.entries.len()}")
     if xg_nested != 0 and (xg_nested_at == 0 or n == xg_nested_at):
         inner = xg_nested; xg_nested = 0
         xg_snapshot = nodes
         loop i in [0..256): nodes.push(Node()); types.push(TypeInfo())
         assert(xg_check(inner, 0, 0).type == T_BOOL)
-    xg_last = n
+    last_checked = n
     if xg_replacement != 0:
-        xg_last = xg_replacement; xg_replacement = 0
+        last_checked = xg_replacement; xg_replacement = 0
     if nodes[n].kind == .binary or nodes[n].kind == .unary:
         assert(int(nodes[int(nodes[n].a)].flags) & 128 != 0)
         assert(node_op(nodes[n].op_ext) == i32(int(Tok.amp)) or node_op(nodes[n].op_ext) == i32(int(Tok.pipe)) or node_op(nodes[n].op_ext) == i32(int(Tok.tilde)))
         return T_INT
     if nodes[n].kind == .call: return T_STR
-    int(nodes[xg_last].type)
+    int(nodes[last_checked].type)
 xg_coerce_host = (n: int, t: int) -> int:
     if node_sval(nodes[n].op_ext) == 999: print("coerce-error"); exit(19)
-    events.push("coerce:{n}:{t}:{xg_scopes.entries.len()}")
+    events.push("coerce:{n}:{t}:{check_scopes.entries.len()}")
     nodes[n].type = i32(t)
     n
 xg_simple_host = (t: int) -> bool: xg_simple
 xg_overload_host = (n: int, op: str) -> int:
     events.push("overload:{op}")
-    xg_last = -1
+    last_checked = -1
     xg_overload
 xg_narrow_host = (n: int, holds: bool):
     events.push("narrow:{n}:{holds}")
-    xg_scopes.entries.push(ScopeEntry(name = 77))
+    check_scopes.entries.push(ScopeEntry(name = 77))
 xg_reset_host = (mark: int):
     events.push("reset:{mark}")
-    xg_scopes.entries.truncate(mark)
+    check_scopes.entries.truncate(mark)
 xg_mask_host = (t: int) -> bool: xg_mask
 xg_broadcast_host = (n: int):
     assert(int(nodes[int(nodes[n].a)].flags) & 128 != 0)
     nodes[n].kind = .call
-xg_inputs = CheckerLogicInput(&nodes, &types, &xg_scopes, &xg_last, &T_BOOL)
-xg_binding = checker_logic_bind(&xg_inputs)
 operand = (t: int) -> int:
     n = node(.ident); nodes[n].type = i32(t); n
 logical = (k: NK, a: int, b: int = 0) -> int:
     n = node(k, a); nodes[n].b = i32(b); n
 main = ():
     prepare()
-    xg_scopes.entries.push(ScopeEntry(name = 9))
+    check_scopes.entries.push(ScopeEntry(name = 9))
     # (literal operands: the host coerces them; settled ones of the type it is not asked)
     a = operand(T_BOOL); b = operand(T_BOOL)
     nodes[a].flags = 256; nodes[b].flags = 256
@@ -75,7 +73,7 @@ main = ():
         assert(events[start + 3] == "check:{b}:{T_BOOL}:2")
         assert(events[start + 4] == "coerce:{b}:{T_BOOL}:2")
         assert(events[start + 5] == "reset:1")
-        assert(xg_scopes.entries.len() == 1 and xg_scopes.entries[0].name == 9)
+        assert(check_scopes.entries.len() == 1 and check_scopes.entries[0].name == 9)
     start = events.len()
     assert(xg_check(logical(.not_, a), 0, 0).type == T_BOOL)
     assert(events.len() == start + 2)
@@ -103,7 +101,7 @@ main = ():
         n = logical(k, a, b)
         start = events.len()
         r = xg_check(n, 0, 0)
-        assert(r.type == T_FLOAT and r.bypass and xg_last == n)
+        assert(r.type == T_FLOAT and r.bypass and last_checked == n)
         assert(events.len() == start + (if k == .not_: 2 else: 3))
     xg_overload = 0
     assert(not xg_check(logical(.and_, a, b), 0, 0).bypass)
@@ -124,10 +122,10 @@ main = ():
     # The nested operand consumes the replacement; outer checking restores its last ID.
     n = logical(.and_, a, b)
     assert(xg_check(n, 0, 0).type == T_BOOL)
-    assert(nodes[n].a == i32(a) and xg_scopes.entries.len() == 1 and xg_scopes.entries[0].name == 9)
+    assert(nodes[n].a == i32(a) and check_scopes.entries.len() == 1 and check_scopes.entries[0].name == 9)
     xg_nested = logical(.not_, a); xg_nested_at = b
     assert(xg_check(logical(.or_, a, b), 0, 0).type == T_BOOL)
-    assert(xg_nested == 0 and xg_scopes.entries.len() == 1 and xg_scopes.entries[0].name == 9)
+    assert(xg_nested == 0 and check_scopes.entries.len() == 1 and check_scopes.entries[0].name == 9)
     replacement = operand(T_BOOL); xg_replacement = replacement
     n = logical(.not_, a)
     assert(xg_check(n, 0, 0).type == T_BOOL and nodes[n].a == i32(replacement))

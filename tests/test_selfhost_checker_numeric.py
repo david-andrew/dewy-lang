@@ -36,8 +36,6 @@ xw_error_host = (n: int, code: int):
     print(events)
     print("error:{n}:{code}")
     exit(19)
-xw_inputs = CheckerNumericInput(&nodes, &types, &files, &T_INT, &T_MATH_INT, &T_U64, &T_FLOAT, &T_BOOL, &T_NEVER)
-xw_binding = checker_numeric_bind(&xw_inputs)
 DEWY = 1 << 40
 int_lit = (v: int, dewy: bool = false, flags: int = 256) -> int:
     n = node(.int_lit); nodes[n].ival = v; nodes[n].flags = i32(flags); nodes[n].type = i32(T_INT)

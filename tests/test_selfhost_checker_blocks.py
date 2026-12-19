@@ -27,7 +27,7 @@ def leaf_hosts(driver, end):
     return driver[len(prefix):driver.index(end)].replace('locals: Local[] = [Local()]\n', '')
 
 
-LEAVES = LOOPS + hosts(DECLS) + hosts(ASSIGNS) + leaf_hosts(CONDITIONALS, 'DEWY = 1 << 40') + leaf_hosts(LITERALS, 'main = ():')
+LEAVES = LOOPS + hosts(DECLS) + hosts(ASSIGNS) + leaf_hosts(CONDITIONALS, 'DEWY = 1 << 40').replace('check_scopes = CheckerScope()\n', '') + leaf_hosts(LITERALS, 'main = ():')
 DRIVER = LEAVES + r'''
 db_body_mode = -1
 db_arm = 0
@@ -64,19 +64,19 @@ db_close = (b: int, result: int) -> int:
     result + 100
 db_check = (n: int, expected: int) -> int:
     events.push("check:{n}:{expected}:{nodes[n].flags}")
-    last = n
-    if nodes[n].ival != 0: last = typed(.ident, int(nodes[n].type))
+    last_checked = n
+    if nodes[n].ival != 0: last_checked = typed(.ident, int(nodes[n].type))
     int(nodes[n].type)
 db_terminates = (s: int) -> bool:
     events.push("terminates:{s}")
     nodes[s].ival != 0
 db_reset = (mark: int):
     events.push("reset:{mark}")
-    scopes.entries.truncate(mark)
+    check_scopes.entries.truncate(mark)
 db_special = (s: int, code: int):
     events.push("special:{s}:{code}:{nodes[s].flags}")
     if code == 2: nodes[s].kind = .test_
-    if code == 4: scopes.entries.push(ScopeEntry(name = i32(s)))
+    if code == 4: check_scopes.entries.push(ScopeEntry(name = i32(s)))
 db_assign = (s: int) -> bool:
     events.push("declares:{s}")
     db_declares
@@ -84,7 +84,7 @@ db_error = (s: int, code: int):
     print(events)
     print("error:{s}:{code}")
     exit(19)
-db_inputs = CheckerBlockInput(&nodes, &lists, &files, &types, &last, &scopes, &cx, &da_watch, &dv_block, &dv_index, &dv_flow_local, &db_body_mode, &db_arm, &db_bind, &db_discarding, &db_exact, &T_VOID, &T_NEVER)
+db_inputs = CheckerBlockInput(&nodes, &lists, &files, &types, &last_checked, &check_scopes, &cx, &da_watch, &dv_block, &dv_index, &dv_flow_local, &db_body_mode, &db_arm, &db_bind, &db_discarding, &db_exact, &T_VOID, &T_NEVER)
 db_bound = checker_blocks_bind(&db_inputs)
 DEWY = 1 << 40
 dewy_node = (k: NK, a: int = 0) -> int:
@@ -114,7 +114,7 @@ if_of = (other: bool = false, flags: int = 0) -> int:
     n
 run = (b: int, expected: int = 0, want: bool = false):
     r = bk_block(b, expected, want)
-    print("{b}:{r}:{nodes[b].type}:{nodes[b].aux}:{nodes[b].nlist}:{dv_block}:{dv_index}:{dv_flow_local}:{db_discarding}:{db_arm}:{scopes.entries.len()}:{literal_last}:{xf_scope.entries.len()}")
+    print("{b}:{r}:{nodes[b].type}:{nodes[b].aux}:{nodes[b].nlist}:{dv_block}:{dv_index}:{dv_flow_local}:{db_discarding}:{db_arm}:{check_scopes.entries.len()}:{literal_last}:{check_scopes.entries.len()}")
     print("  {events}")
     events = []
 prepare_blocks = ():

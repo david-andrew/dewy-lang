@@ -48,8 +48,6 @@ xx_error_host = (n: int, code: int, t: int):
     print(events)
     print("error:{n}:{t}:{code}")
     exit(19)
-xx_inputs = CheckerIndexInput(&nodes, &lists, &types, &structs, &files, &T_INT, &T_MATH_INT, &T_U8, &T_RANGE, &T_MAT4, &T_VEC4, &T_I32, &T_F32)
-xx_binding = checker_indexes_bind(&xx_inputs)
 DEWY = 1 << 40
 item = (t: int, k: NK = .ident) -> int:
     n = node(k); nodes[n].type = i32(t); n

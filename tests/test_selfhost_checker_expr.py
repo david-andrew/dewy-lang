@@ -98,8 +98,6 @@ xe_num_error = (n: int, code: int):
     print(events)
     print("numeric-error:{n}:{code}")
     exit(19)
-xe_num_inputs = CheckerNumericInput(&nodes, &types, &files, &T_INT, &T_MATH_INT, &T_U64, &T_FLOAT, &T_BOOL, &T_NEVER)
-xe_num_binding = checker_numeric_bind(&xe_num_inputs)
 xe_right_at = 0
 zc_rekind = false
 xe_call_host = (n: int, expected: int) -> int:

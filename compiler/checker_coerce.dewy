@@ -1,27 +1,27 @@
 $runtime_checks
 
-from p"node_store.dewy" import Node
-from p"checker_types.dewy" import TypeInfo
 from p"type_inference.dewy" import tu_prune
+from p"ast.jo" import (nodes)
+from p"types.jo" import (types)
 # Coercion's no-op front, answered from node and type reads so the common case needs
 # no host call: the host's coerce keeps every rewrite and diagnostic. Read only;
 # O(the two type-variable chains).
 CQWord:type=int64<overflow='wrap'>
 # Would coerce(n, t) leave n as it is? A settled value already of type t (not a literal,
 # a refinement or a callable: coerce's first case), or no type wanted.
-cq_settled=(nodes:ptr<array<Node>> types:ptr<array<TypeInfo>> n:CQWord t:CQWord):>bool=>$unsafe {
+cq_settled=(n:CQWord t:CQWord):>bool=>$unsafe {
     if t =? 0 {return true}
-    let nd=nodes[0].ptr + n
+    let nd=nodes.ptr + n
     let nt=CQWord(nd[0].type)
     if nt =? 0 or (CQWord(nd[0].flags) & 256) not=? 0 {return false}
     let k=nd[0].kind
     if k =? 'str_lit' or k =? 'float_lit' {return false}
     let to:CQWord=t
-    if nt not=? t or (CQWord(types[0].ptr[t].flags) & 1) not=? 0 {
+    if nt not=? t or (CQWord(types.ptr[t].flags) & 1) not=? 0 {
         to=tu_prune(t)
         if tu_prune(nt) not=? to {return false}
     }
-    let tk=types[0].ptr[to].kind
+    let tk=types.ptr[to].kind
     tk not=? 'refined' and tk not=? 'callable'
 }
 # Can a value (node n; 0 for a type alone) of type from0 go where to0 is wanted? The same

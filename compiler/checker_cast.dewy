@@ -15,64 +15,38 @@ from p"checks_cast_hooks.dewy" import (cast_unit cast_size cast_refine cast_type
 from p"unit_ops.dewy" import (quantity_transmute)
 from p"packed_bits.dewy" import (pack_word_bits)
 from p"secret_checks.dewy" import secret_cast
-from p"util.jo" import (pos_in_lib)
+from p"util.jo" import (pos_in_lib files)
 from p"checker_state.dewy" import (psite_move text_char_type_id)
 from p"checks_builders.dewy" import (bc_method)
+from p"ast.jo" import (nodes)
+from p"types.jo" import (types structs T_STR T_U8 T_MATH_INT)
+from p"expr.jo" import (last_checked)
 # `as` expressions own the conversion decision: transmutes, literal-guided targets,
 # identity, string sets, quantities, Dewy conversions and the cast table.
 # Work is O(inference links + demanded semantic work); no additional traversal.
 # Unit and record-conversion requests answer -1 when they do not apply.
 # Host calls may reenter and grow every arena: retain IDs, never element views.
 XCWord:type=int64<overflow='wrap'>
-CheckerCastInput:type=[
-    nodes:ptr<array<Node>>
-    types:ptr<array<TypeInfo>>
-    structs:ptr<array<StructInfo>>
-    files:ptr<array<SrcFile>>
-    last:ptr<int64>
-    string_type:ptr<int64>
-    u8_type:ptr<int64>
-    math_int:ptr<int64>
-]
-let xc_nodes:ptr<array<Node>>=$unsafe (uint64(0) as ptr<array<Node>>)
-let xc_types:ptr<array<TypeInfo>>=$unsafe (uint64(0) as ptr<array<TypeInfo>>)
-let xc_structs:ptr<array<StructInfo>>=$unsafe (uint64(0) as ptr<array<StructInfo>>)
-let xc_files:ptr<array<SrcFile>>=$unsafe (uint64(0) as ptr<array<SrcFile>>)
-let xc_last:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let xc_string_type:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let xc_u8_type:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let xc_math_int:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-checker_cast_bind=(input:ptr<CheckerCastInput>):>XCWord=>$unsafe {
-    xc_nodes=input[0].nodes
-    xc_types=input[0].types
-    xc_structs=input[0].structs
-    xc_files=input[0].files
-    xc_last=input[0].last
-    xc_string_type=input[0].string_type
-    xc_u8_type=input[0].u8_type
-    xc_math_int=input[0].math_int
-    0
-}
 xc_dewy=(n:XCWord):>bool=>$unsafe {
-    let pos=xc_nodes[0].ptr[n].pos
+    let pos=nodes.ptr[n].pos
     let f=pos >> 40
-    pos >? 0 and f <? xc_files[0].length and xc_files[0].ptr[f].is_dewy
+    pos >? 0 and f <? files.length and files.ptr[f].is_dewy
 }
-xc_kind=(t:XCWord):>TK=>$unsafe {xc_types[0].ptr[tu_prune(t)].kind}
+xc_kind=(t:XCWord):>TK=>$unsafe {types.ptr[tu_prune(t)].kind}
 xc_numeric=(t:XCWord):>bool=>{
     let k=xc_kind(t)
     k =? 'int_' or k =? 'float_'
 }
-xc_elem=(t:XCWord):>XCWord=>$unsafe {XCWord(xc_types[0].ptr[tu_prune(t)].elem)}
+xc_elem=(t:XCWord):>XCWord=>$unsafe {XCWord(types.ptr[tu_prune(t)].elem)}
 # A string-literal set's index, 0 for any other type.
 xc_set=(t0:XCWord):>XCWord=>$unsafe {
     let t=tu_prune(t0)
-    if xc_types[0].ptr[t].kind not=? 'enum_' {return 0}
-    XCWord(xc_structs[0].ptr[XCWord(xc_types[0].ptr[t].st)].lit_set)
+    if types.ptr[t].kind not=? 'enum_' {return 0}
+    XCWord(structs.ptr[XCWord(types.ptr[t].st)].lit_set)
 }
 xc_union=(t0:XCWord):>bool=>$unsafe {
     let t=tu_prune(t0)
-    xc_types[0].ptr[t].kind =? 'enum_' and xc_structs[0].ptr[XCWord(xc_types[0].ptr[t].st)].union_
+    types.ptr[t].kind =? 'enum_' and structs.ptr[XCWord(types.ptr[t].st)].union_
 }
 # The bundled big-integer and rational records are structures; nothing else is either.
 xc_bundled=(t:XCWord big:bool):>bool=>$unsafe {
@@ -80,50 +54,50 @@ xc_bundled=(t:XCWord big:bool):>bool=>$unsafe {
 }
 # The cast node takes its operand's node, published as checked.
 xc_take=(n:XCWord a:XCWord):>void=>$unsafe {
-    xc_nodes[0][n]=xc_nodes[0].ptr[a]
+    nodes[n]=nodes.ptr[a]
     fact_fixed_moved(a n)
     psite_move(a n)
-    xc_last[0]=n
+    last_checked=n
 }
-xc_mark=(a:XCWord):>void=>$unsafe {xc_nodes[0][a].flags=xc_nodes[0].ptr[a].flags | 128}
+xc_mark=(a:XCWord):>void=>$unsafe {nodes[a].flags=nodes.ptr[a].flags | 128}
 # A bypass returns directly: a rewrite or a semantic owner already published it.
 CheckerCastResult:type=[type:int64 bypass:bool]
 xc_check=(n:XCWord expected:XCWord):>CheckerCastResult=>$unsafe {
-    let a=XCWord(xc_nodes[0].ptr[n].a)
-    let bits=node_aux2(xc_nodes[0].ptr[n].op_ext) =? 1
+    let a=XCWord(nodes.ptr[n].a)
+    let bits=node_aux2(nodes.ptr[n].op_ext) =? 1
     if not bits and xc_dewy(n) {
         let u=cast_unit(n)
         if u >=? 0 {return [type=u bypass=true]}
     }
-    let tt=tu_prune(ct_resolve_type(XCWord(xc_nodes[0].ptr[n].b)))
+    let tt=tu_prune(ct_resolve_type(XCWord(nodes.ptr[n].b)))
     if bits {
         # The written source type determines its bits: no destination hint.
         check_expr(a 0);
-        a=xc_last[0]
-        xc_nodes[0][n].a=int32<overflow='wrap'>(a)
+        a=last_checked
+        nodes[n].a=int32<overflow='wrap'>(a)
         finalize_literal(a);
-        let ft=tu_prune(XCWord(xc_nodes[0].ptr[a].type))
+        let ft=tu_prune(XCWord(nodes.ptr[a].type))
         if xc_kind(ft) =? 'quantity' or xc_kind(tt) =? 'quantity' {
             return [type=quantity_transmute(n a ft tt) bypass=true]
         }
         if xc_kind(ft) =? 'array' and xc_kind(tt) =? 'array' {
-            let fpk=XCWord(xc_types[0].ptr[ft].st)
-            let tpk=XCWord(xc_types[0].ptr[tt].st)
+            let fpk=XCWord(types.ptr[ft].st)
+            let tpk=XCWord(types.ptr[tt].st)
             if fpk >? 0 and tpk =? 0 {
-                let te=tu_prune(XCWord(xc_types[0].ptr[tt].elem))
-                if xc_types[0].ptr[te].kind =? 'int_' and not xc_types[0].ptr[te].sign and XCWord(xc_types[0].ptr[te].bits) =? pack_word_bits(fpk) {
-                    xc_nodes[0][n].type=int32<overflow='wrap'>(tt)
+                let te=tu_prune(XCWord(types.ptr[tt].elem))
+                if types.ptr[te].kind =? 'int_' and not types.ptr[te].sign and XCWord(types.ptr[te].bits) =? pack_word_bits(fpk) {
+                    nodes[n].type=int32<overflow='wrap'>(tt)
                     xc_mark(n)
-                    xc_last[0]=n
+                    last_checked=n
                     return [type=tt bypass=true]
                 }
             }
             if fpk =? 0 and tpk >? 0 {
-                let fe=tu_prune(XCWord(xc_types[0].ptr[ft].elem))
-                if xc_types[0].ptr[fe].kind =? 'int_' and not xc_types[0].ptr[fe].sign and XCWord(xc_types[0].ptr[fe].bits) =? pack_word_bits(tpk) {
-                    xc_nodes[0][n].type=int32<overflow='wrap'>(tt)
+                let fe=tu_prune(XCWord(types.ptr[ft].elem))
+                if types.ptr[fe].kind =? 'int_' and not types.ptr[fe].sign and XCWord(types.ptr[fe].bits) =? pack_word_bits(tpk) {
+                    nodes[n].type=int32<overflow='wrap'>(tt)
                     xc_mark(n)
-                    xc_last[0]=n
+                    last_checked=n
                     return [type=tt bypass=true]
                 }
             }
@@ -131,31 +105,31 @@ xc_check=(n:XCWord expected:XCWord):>CheckerCastResult=>$unsafe {
         if tf_nd_seen {
             let ft0=if xc_kind(ft) =? 'refined' {tu_prune(xc_elem(ft))} else {ft}
             let tt0=if xc_kind(tt) =? 'refined' {tu_prune(xc_elem(tt))} else {tt}
-            if (xc_kind(ft0) =? 'struct_' and xc_structs[0].ptr[XCWord(xc_types[0].ptr[ft0].st)].name =? "__PackedNDArray") or (xc_kind(tt0) =? 'struct_' and xc_structs[0].ptr[XCWord(xc_types[0].ptr[tt0].st)].name =? "__PackedNDArray") {
+            if (xc_kind(ft0) =? 'struct_' and structs.ptr[XCWord(types.ptr[ft0].st)].name =? "__PackedNDArray") or (xc_kind(tt0) =? 'struct_' and structs.ptr[XCWord(types.ptr[tt0].st)].name =? "__PackedNDArray") {
                 let pt=cast_record(n a ft tt)
                 if pt not=? 0 {return [type=pt bypass=true]}
             }
         }
-        if ft =? xc_math_int[0] or tt =? xc_math_int[0] {cast_error(n a ft tt 1)}
+        if ft =? T_MATH_INT or tt =? T_MATH_INT {cast_error(n a ft tt 1)}
         if not xc_numeric(ft) or not xc_numeric(tt) or cast_size(ft) not=? cast_size(tt) {cast_error(n a ft tt 2)}
-        xc_nodes[0][n].type=int32<overflow='wrap'>(tt)
+        nodes[n].type=int32<overflow='wrap'>(tt)
         xc_mark(n)
-        xc_last[0]=n
+        last_checked=n
         return [type=tt bypass=true]
     }
-    if xc_types[0].ptr[tt].kind =? 'refined' {
-        check_expr(a XCWord(xc_types[0].ptr[tt].elem));
-        xc_nodes[0][n]=xc_nodes[0].ptr[xc_last[0]]
+    if types.ptr[tt].kind =? 'refined' {
+        check_expr(a XCWord(types.ptr[tt].elem));
+        nodes[n]=nodes.ptr[last_checked]
         cast_refine(n tt)
-        xc_last[0]=n
-        return [type=XCWord(xc_nodes[0].ptr[n].type) bypass=true]
+        last_checked=n
+        return [type=XCWord(nodes.ptr[n].type) bypass=true]
     }
-    if xc_types[0].ptr[tt].kind =? 'secret' {return [type=secret_cast(n a tt) bypass=true]}
-    let ak=xc_nodes[0].ptr[a].kind
+    if types.ptr[tt].kind =? 'secret' {return [type=secret_cast(n a tt) bypass=true]}
+    let ak=nodes.ptr[a].kind
     if ak =? 'array' or ak =? 'map_lit' or ak =? 'tuple' or ((ak =? 'int_lit' or ak =? 'float_lit') and xc_numeric(tt)) {
         # The target type guides the literal: `[1 2] as array<uint8>`, `0.5 as float32`.
         check_expr(a tt);
-        if can_coerce(a XCWord(xc_nodes[0].ptr[a].type) tt) {
+        if can_coerce(a XCWord(nodes.ptr[a].type) tt) {
             coerce(a tt);
             xc_take(n a)
             return [type=tt bypass=true]
@@ -163,25 +137,25 @@ xc_check=(n:XCWord expected:XCWord):>CheckerCastResult=>$unsafe {
     }
     check_expr(a 0);
     finalize_literal(a);
-    let ft=tu_prune(XCWord(xc_nodes[0].ptr[a].type))
-    if xc_types[0].ptr[ft].kind =? 'secret' {cast_error(n a ft tt 3)}
+    let ft=tu_prune(XCWord(nodes.ptr[a].type))
+    if types.ptr[ft].kind =? 'secret' {cast_error(n a ft tt 3)}
     # `bytes as string` claims valid UTF-8, which runtime bytes cannot prove.
-    if tt =? xc_string_type[0] and xc_dewy(n) and not pos_in_lib(xc_nodes[0].ptr[n].pos) {
-        if ft =? tb_mk_array(xc_u8_type[0]) or (xc_kind(ft) =? 'fixed' and tu_prune(XCWord(xc_types[0].ptr[ft].elem)) =? xc_u8_type[0]) {cast_error(n a ft tt 4)}
+    if tt =? T_STR and xc_dewy(n) and not pos_in_lib(nodes.ptr[n].pos) {
+        if ft =? tb_mk_array(T_U8) or (xc_kind(ft) =? 'fixed' and tu_prune(XCWord(types.ptr[ft].elem)) =? T_U8) {cast_error(n a ft tt 4)}
     }
-    if tt =? xc_string_type[0] and xc_types[0].ptr[ft].kind =? 'typeval' and xc_dewy(n) {
+    if tt =? T_STR and types.ptr[ft].kind =? 'typeval' and xc_dewy(n) {
         return [type=cast_type_text(n ft) bypass=true]
     }
-    if (XCWord(xc_types[0].ptr[ft].flags) & 1 not=? 0 and tu_unify(ft tt)) or tu_equal(ft tt) {
+    if (XCWord(types.ptr[ft].flags) & 1 not=? 0 and tu_unify(ft tt)) or tu_equal(ft tt) {
         xc_take(n a)
         return [type=tt bypass=true]
     }
     # A union of string literals converts as a typed store does.
-    if xc_set(tt) not=? 0 and (xc_types[0].ptr[ft].kind =? 'str_' or xc_set(ft) not=? 0) and xc_dewy(n) {
-        xc_nodes[0][n]=xc_nodes[0].ptr[a]
+    if xc_set(tt) not=? 0 and (types.ptr[ft].kind =? 'str_' or xc_set(ft) not=? 0) and xc_dewy(n) {
+        nodes[n]=nodes.ptr[a]
         cast_set_coerce(n tt)
-        xc_last[0]=n
-        return [type=XCWord(xc_nodes[0].ptr[n].type) bypass=true]
+        last_checked=n
+        return [type=XCWord(nodes.ptr[n].type) bypass=true]
     }
     # A member's value read as its union, `xs as Json`: the widening a typed store makes.
     if xc_union(tt) and xc_dewy(n) and can_coerce(a ft tt) {
@@ -189,12 +163,12 @@ xc_check=(n:XCWord expected:XCWord):>CheckerCastResult=>$unsafe {
         xc_take(n a)
         return [type=tt bypass=true]
     }
-    let fk=xc_types[0].ptr[ft].kind
-    let tk=xc_types[0].ptr[tt].kind
+    let fk=types.ptr[ft].kind
+    let tk=types.ptr[tt].kind
     if fk =? 'quantity' or tk =? 'quantity' {
         coerce(a tt);
         xc_take(n a)
-        return [type=XCWord(xc_nodes[0].ptr[n].type) bypass=true]
+        return [type=XCWord(nodes.ptr[n].type) bypass=true]
     }
     # (a fixed array to a growable one and back, or an array of tighter refined elements read
     # as one of looser ones: the conversions a typed store makes)
@@ -203,24 +177,24 @@ xc_check=(n:XCWord expected:XCWord):>CheckerCastResult=>$unsafe {
         xc_take(n a)
         return [type=tt bypass=true]
     }
-    if xc_files[0][xc_nodes[0].ptr[n].pos >> 40].is_dewy {
-        if (xc_numeric(ft) and xc_numeric(tt)) or (fk =? 'bool_' and tk =? 'int_') or (xc_bundled(ft false) and xc_kind(tt) =? 'float_') or (ft =? xc_math_int[0] and xc_bundled(tt true)) or (xc_bundled(ft true) and tt =? xc_math_int[0]) {
+    if files[nodes.ptr[n].pos >> 40].is_dewy {
+        if (xc_numeric(ft) and xc_numeric(tt)) or (fk =? 'bool_' and tk =? 'int_') or (xc_bundled(ft false) and xc_kind(tt) =? 'float_') or (ft =? T_MATH_INT and xc_bundled(tt true)) or (xc_bundled(ft true) and tt =? T_MATH_INT) {
             xc_mark(a)
             let t=cast_conversion(n tt a)
-            xc_last[0]=n
+            last_checked=n
             return [type=t bypass=true]
         }
         # `s as array<char>`: the text's characters, `s.chars`
         if fk =? 'str_' and tk =? 'array' and text_char_type_id not=? 0 and tu_prune(xc_elem(tt)) =? tu_prune(text_char_type_id) {
-            let chars=bc_method(a "chars" [] xc_nodes[0].ptr[n].pos)
-            xc_nodes[0][n]=xc_nodes[0].ptr[chars]
+            let chars=bc_method(a "chars" [] nodes.ptr[n].pos)
+            nodes[n]=nodes.ptr[chars]
             check_expr(n 0);
-            xc_nodes[0][n].type=int32<overflow='wrap'>(tt)
-            xc_last[0]=n
+            nodes[n].type=int32<overflow='wrap'>(tt)
+            last_checked=n
             return [type=tt bypass=true]
         }
-        let decode=fk =? 'array' and xc_elem(ft) =? xc_u8_type[0] and tk =? 'opt' and xc_elem(tt) =? xc_string_type[0]
-        if decode or (fk =? 'str_' and tk =? 'array' and xc_elem(tt) =? xc_u8_type[0]) {
+        let decode=fk =? 'array' and xc_elem(ft) =? T_U8 and tk =? 'opt' and xc_elem(tt) =? T_STR
+        if decode or (fk =? 'str_' and tk =? 'array' and xc_elem(tt) =? T_U8) {
             xc_mark(a)
             return [type=cast_helper(n a decode expected) bypass=true]
         }
@@ -230,7 +204,7 @@ xc_check=(n:XCWord expected:XCWord):>CheckerCastResult=>$unsafe {
             if r >=? 0 {return [type=r bypass=true]}
         }
         # Any other value converts to string as it prints: "{x}".
-        if tt =? xc_string_type[0] and fk not=? 'void_' and fk not=? 'typeval' and fk not=? 'module' {
+        if tt =? T_STR and fk not=? 'void_' and fk not=? 'typeval' and fk not=? 'module' {
             return [type=cast_text(n a expected) bypass=true]
         }
     }
@@ -239,12 +213,12 @@ xc_check=(n:XCWord expected:XCWord):>CheckerCastResult=>$unsafe {
     if (fk =? 'int_' or fk =? 'float_') and (tk =? 'int_' or tk =? 'float_') {
         ok=cast_size(ft) =? cast_size(tt) or (fk =? 'int_' and tk =? 'int_')
         # Rust's `x as f64` converts; here it would keep the bits.
-        if fk not=? tk and not pos_in_lib(xc_nodes[0].ptr[n].pos) {cast_error(n a ft tt 5)}
+        if fk not=? tk and not pos_in_lib(nodes.ptr[n].pos) {cast_error(n a ft tt 5)}
     }
     if fk =? 'enum_' and not xc_union(ft) and tk =? 'int_' {ok=true}
     if fk =? 'int_' and tk =? 'enum_' and not xc_union(tt) {
         ok=true
-        let si=XCWord(xc_types[0].ptr[tt].st)
+        let si=XCWord(types.ptr[tt].st)
         if si >? 0 {
             enum_int_cast_seen=true
             if si >=? enum_int_cast_flags.length {enum_int_cast_flags.resize(si + 1)}
@@ -252,13 +226,13 @@ xc_check=(n:XCWord expected:XCWord):>CheckerCastResult=>$unsafe {
         }
     }
     # A string-literal union's word is its member's place in one spelling of the set.
-    if ok and (fk =? 'enum_' or tk =? 'enum_') and xc_dewy(n) and not pos_in_lib(xc_nodes[0].ptr[n].pos) {
+    if ok and (fk =? 'enum_' or tk =? 'enum_') and xc_dewy(n) and not pos_in_lib(nodes.ptr[n].pos) {
         let set=if fk =? 'enum_' {ft} else {tt}
         if xc_set(set) not=? 0 {cast_error(n a set tt 6)}
     }
     if fk =? 'bool_' and tk =? 'int_' {ok=true}
     if (fk =? 'str_' or fk =? 'array') and tk =? 'ptr' {
-        if not pos_in_lib(xc_nodes[0].ptr[n].pos) {cast_error(n a ft tt 7)}
+        if not pos_in_lib(nodes.ptr[n].pos) {cast_error(n a ft tt 7)}
         cast_storage(a)
         ok=true
     }

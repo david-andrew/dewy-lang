@@ -9,9 +9,9 @@ pytestmark = pytest.mark.nightly
 
 DRIVER = RESOLVER.split('main = ():')[0] + r'''
 locals: Local[] = [Local()]
-xf_scope = CheckerScope()
-xf_log: int[]
-xf_sink_at = 0
+check_scopes = CheckerScope()
+narrow_changes: int[]
+sink_final = 0
 xf_fill = 0
 xf_fill_ok = false
 xf_jump = 0
@@ -38,31 +38,31 @@ xf_finalize_host = (n: int) -> int:
 xf_block_host = (b: int, expected: int, value: bool, jumps: mut int) -> int:
     xf_jump += 1
     jumps = xf_jump
-    events.push("block:{b}:{expected}:{value}:{xf_scope.entries.len()}:{xf_log.len()}")
+    events.push("block:{b}:{expected}:{value}:{check_scopes.entries.len()}:{narrow_changes.len()}")
     bits = nodes[b].ival
-    if bits & 2 != 0: xf_log.push(locals.len() - 1)
-    if bits & 4 != 0: xf_scope.entries.push(ScopeEntry(name = i32(b)))
+    if bits & 2 != 0: narrow_changes.push(locals.len() - 1)
+    if bits & 4 != 0: check_scopes.entries.push(ScopeEntry(name = i32(b)))
     if bits & 8 != 0: locals.push(Local())
     int(nodes[b].type)
 xf_returned_host = (changes: int, jumps: int, b: int):
     events.push("returned:{changes}:{jumps}:{b}")
-    if nodes[b].ival & 1 != 0: xf_log.truncate(changes)
+    if nodes[b].ival & 1 != 0: narrow_changes.truncate(changes)
 xf_terminates_host = (s: int) -> bool:
     events.push("terminates:{s}")
     nodes[s].ival & 1 != 0
 xf_narrow_host = (c: int, holds: bool):
     events.push("narrow:{c}:{holds}")
-    xf_scope.entries.push(ScopeEntry(name = i32(c)))
+    check_scopes.entries.push(ScopeEntry(name = i32(c)))
     locals.push(Local())
 xf_reset_host = (mark: int):
     events.push("reset:{mark}")
-    xf_scope.entries.truncate(mark)
+    check_scopes.entries.truncate(mark)
 xf_restored: int[][]
 xf_restore_host = (changes: int):
     events.push("restore:{changes}")
     out: int[]
-    loop i in [changes..xf_log.len()): out.push(xf_log[i])
-    xf_log.truncate(changes)
+    loop i in [changes..narrow_changes.len()): out.push(narrow_changes[i])
+    narrow_changes.truncate(changes)
     xf_restored.push(out)
 xf_merge_host = (): events.push("merge:{xf_restored.pop()}")
 xf_promote_host = (first: int, limit: int): events.push("promote:{first}:{limit}")
@@ -103,8 +103,6 @@ xf_error_host = (n: int, t: int, code: int):
     print(events)
     print("error:{n}:{t}:{code}")
     exit(19)
-xf_inputs = CheckerConditionalInput(&nodes, &lists, &types, &structs, &files, &locals, &xf_scope, &xf_log, &xf_sink_at, &T_VOID, &T_BOOL, &T_NONE, &T_NEVER)
-xf_binding = checker_conditionals_bind(&xf_inputs)
 DEWY = 1 << 40
 operand = (t: int, k: NK = .ident) -> int:
     n = node(k); nodes[n].type = i32(t); n
@@ -136,14 +134,14 @@ branch = (cond: int, b: int, c: int = 0, stmt: bool = false, aux2: int = 0) -> i
     n
 xf_scope_names = () -> int[]:
     out: int[]
-    loop e in xf_scope.entries: out.push(int(e.name))
+    loop e in check_scopes.entries: out.push(int(e.name))
     out
 run = (n: int, ex: int = 0):
     t = xf_if(n, ex)
-    print("if:{n}:{t}:{int(nodes[n].kind)}:{nodes[n].flags}:{xf_scope_names()}:{xf_log}")
+    print("if:{n}:{t}:{int(nodes[n].kind)}:{nodes[n].flags}:{xf_scope_names()}:{narrow_changes}")
 run_let = (n: int, ex: int = 0):
     t = xf_iflet(n, ex)
-    print("let:{n}:{t}:{nodes[n].a}:{nodes[n].sym}:{xf_scope_names()}:{xf_log}")
+    print("let:{n}:{t}:{nodes[n].a}:{nodes[n].sym}:{xf_scope_names()}:{narrow_changes}")
 prepare_conditionals = ():
     prepare()
     files.push(SrcFile(is_dewy = true))
@@ -190,7 +188,7 @@ main = ():
     run(branch(less(), body(array_t, 0, operand(T_INT, .array)), body(array_t)))
     run(branch(less(), body(array_t), body(array_t, 0, operand(T_INT, .array))))
     n = branch(type_test(-2), body(T_INT), body(T_INT))
-    xf_sink_at = n
+    sink_final = n
     run(n)
     # Chain ends: the last test of a narrowing chain is a value; else a statement.
     chain = type_test(-3, true)

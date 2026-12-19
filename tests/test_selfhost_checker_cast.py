@@ -6,7 +6,7 @@ from tests.support import compiler  # noqa: F401
 from tests.test_selfhost_checker_resolve import DRIVER as RESOLVER, compare
 
 DRIVER = RESOLVER.split('main = ():')[0] + r'''
-xc_seen = 0
+last_checked = 0
 xc_unit = -1
 xc_coercible = true
 xc_bundle = false
@@ -23,10 +23,10 @@ xc_check_host = (n: int, expected: int) -> int:
         loop i in [0..256): nodes.push(Node()); types.push(TypeInfo()); structs.push(StructInfo()); files.push(SrcFile())
         r = xc_check(inner, 0)
         events.push("nested:{r.type}:{r.bypass}")
-    xc_seen = n
+    last_checked = n
     if xc_replacement != 0:
-        xc_seen = xc_replacement; xc_replacement = 0
-    int(nodes[xc_seen].type)
+        last_checked = xc_replacement; xc_replacement = 0
+    int(nodes[last_checked].type)
 xc_unit_host = (n: int) -> int:
     events.push("unit:{n}")
     xc_unit
@@ -54,7 +54,7 @@ xc_type_text_host = (n: int, t: int) -> int:
     events.push("type-text:{n}:{t}")
     T_STR
 xc_fixed_moved_host = (from: int, to: int):
-    xc_seen = xc_seen
+    last_checked = last_checked
 xc_set_coerce_host = (n: int, t: int):
     events.push("set:{n}:{t}")
     nodes[n].type = i32(t)
@@ -81,8 +81,6 @@ xc_error_host = (n: int, a: int, ft: int, tt: int, code: int):
     print(events)
     print("error:{n}:{a}:{ft}:{tt}:{code}")
     exit(19)
-xc_inputs = CheckerCastInput(&nodes, &types, &structs, &files, &xc_seen, &T_STR, &T_U8, &T_MATH_INT)
-xc_binding = checker_cast_bind(&xc_inputs)
 DEWY = 1 << 40
 operand = (t: int, k: NK = .ident) -> int:
     n = node(k); nodes[n].type = i32(t); n
@@ -95,7 +93,7 @@ kind = (k: TK, elem: int = 0, st: int = 0) -> int:
     types.push(TypeInfo(kind = k, elem = i32(elem), st = i32(st)))
     types.len() - 1
 show = (n: int, r: CheckerCastResult):
-    print("{n}:{r.type}:{r.bypass}:{int(nodes[n].kind)}:{nodes[n].a}:{nodes[n].type}:{nodes[n].flags}:{xc_seen}")
+    print("{n}:{r.type}:{r.bypass}:{int(nodes[n].kind)}:{nodes[n].a}:{nodes[n].type}:{nodes[n].flags}:{last_checked}")
 run = (n: int, expected: int = 0):
     show(n, xc_check(n, expected))
 enum_of = (lit_set: int, union: bool) -> int:

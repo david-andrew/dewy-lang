@@ -16,6 +16,11 @@ from p"checker_loop_routes.dewy" import (value_loop_open value_loop_validate)
 from p"checker_expr.dewy" import check_expr
 from p"checks_thin.dewy" import (for_copied_binders)
 from p"checks_stmt_hooks.dewy" import (for_rewrite for_open_range for_map_view for_collide for_element for_route for_struct_fields for_map_value for_map_value_ref for_body for_error for_date_range for_element_domain for_exact_range for_push_name)
+from p"ast.jo" import (nodes lists)
+from p"types.jo" import (types structs fields T_INT T_U8 T_MATH_INT)
+from p"util.jo" import (files)
+from p"check.jo" import (locals check_scopes loop_serials loop_serial_next value_loops cx)
+from p"expr.jo" import (last_checked)
 # `loop x in source`, once the source's rewrites (live, reflected, soa, unpacked,
 # nested, cursor, tidied-map, iterator and sequence loops) are done: a range's
 # endpoints checked and joined to one integer type, or an array's, text's, range
@@ -24,70 +29,17 @@ from p"checks_stmt_hooks.dewy" import (for_rewrite for_open_range for_map_view f
 # rewrites, bindings, places and the body are host services that may grow every
 # arena, so nodes, types and locals are reread by ID.
 FWord:type=int64<overflow='wrap'>
-CheckerForInput:type=[
-    nodes:ptr<array<Node>>
-    lists:ptr<array<int32>>
-    types:ptr<array<TypeInfo>>
-    structs:ptr<array<StructInfo>>
-    fields:ptr<array<Field>>
-    files:ptr<array<SrcFile>>
-    locals:ptr<array<Local>>
-    scopes:ptr<CheckerScope>
-    serials:ptr<array<int64>>
-    serial_next:ptr<int64>
-    value_loops:ptr<array<ValueLoop>>
-    context:ptr<int64>
-    last:ptr<int64>
-    int_type:ptr<int64>
-    u8_type:ptr<int64>
-    math_int:ptr<int64>
-]
-let fl_nodes:ptr<array<Node>>=$unsafe (uint64(0) as ptr<array<Node>>)
-let fl_lists:ptr<array<int32>>=$unsafe (uint64(0) as ptr<array<int32>>)
-let fl_types:ptr<array<TypeInfo>>=$unsafe (uint64(0) as ptr<array<TypeInfo>>)
-let fl_structs:ptr<array<StructInfo>>=$unsafe (uint64(0) as ptr<array<StructInfo>>)
-let fl_fields:ptr<array<Field>>=$unsafe (uint64(0) as ptr<array<Field>>)
-let fl_files:ptr<array<SrcFile>>=$unsafe (uint64(0) as ptr<array<SrcFile>>)
-let fl_locals:ptr<array<Local>>=$unsafe (uint64(0) as ptr<array<Local>>)
-let fl_scopes:ptr<CheckerScope>=$unsafe (uint64(0) as ptr<CheckerScope>)
-let fl_serials:ptr<array<int64>>=$unsafe (uint64(0) as ptr<array<int64>>)
-let fl_serial_next:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let fl_value_loops:ptr<array<ValueLoop>>=$unsafe (uint64(0) as ptr<array<ValueLoop>>)
-let fl_context:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let fl_last:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let fl_int_type:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let fl_u8_type:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let fl_math_int:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-checker_for_loops_bind=(input:ptr<CheckerForInput>):>FWord=>$unsafe {
-    fl_nodes=input[0].nodes
-    fl_lists=input[0].lists
-    fl_types=input[0].types
-    fl_structs=input[0].structs
-    fl_fields=input[0].fields
-    fl_files=input[0].files
-    fl_locals=input[0].locals
-    fl_scopes=input[0].scopes
-    fl_serials=input[0].serials
-    fl_serial_next=input[0].serial_next
-    fl_value_loops=input[0].value_loops
-    fl_context=input[0].context
-    fl_last=input[0].last
-    fl_int_type=input[0].int_type
-    fl_u8_type=input[0].u8_type
-    fl_math_int=input[0].math_int
-    0
-}
-fl_kind=(t:FWord):>TK=>$unsafe {fl_types[0].ptr[tu_prune(t)].kind}
-fl_flag=(n:FWord f:FWord):>bool=>$unsafe {FWord(fl_nodes[0].ptr[n].flags) & f not=? 0}
-fl_kid=(n:FWord i:FWord):>FWord=>$unsafe {FWord(fl_lists[0][FWord(fl_nodes[0].ptr[n].list) + i])}
+fl_kind=(t:FWord):>TK=>$unsafe {types.ptr[tu_prune(t)].kind}
+fl_flag=(n:FWord f:FWord):>bool=>$unsafe {FWord(nodes.ptr[n].flags) & f not=? 0}
+fl_kid=(n:FWord i:FWord):>FWord=>$unsafe {FWord(lists[FWord(nodes.ptr[n].list) + i])}
 fl_dewy_at=(pos:FWord):>bool=>$unsafe {
     let f=pos >> 40
-    pos >? 0 and f <? fl_files[0].length and fl_files[0].ptr[f].is_dewy
+    pos >? 0 and f <? files.length and files.ptr[f].is_dewy
 }
 fl_named=(t:FWord name:string):>bool=>$unsafe {
-    fl_types[0].ptr[t].kind =? 'struct_' and fl_structs[0].ptr[FWord(fl_types[0].ptr[t].st)].name =? name
+    types.ptr[t].kind =? 'struct_' and structs.ptr[FWord(types.ptr[t].st)].name =? name
 }
-fl_or_flags=(l:FWord f:FWord):>void=>$unsafe {fl_locals[0][l].flags=int32<overflow='wrap'>(FWord(fl_locals[0].ptr[l].flags) | f)}
+fl_or_flags=(l:FWord f:FWord):>void=>$unsafe {locals[l].flags=int32<overflow='wrap'>(FWord(locals.ptr[l].flags) | f)}
 # A local literal built from the counter can get its array element
 # type from a later fixed-array consumer. A scalar use gets the exact integer
 # immediately. This inspects at most 96 indexed nodes of a newly mixed loop.
@@ -99,13 +51,13 @@ fl_array_only=(body:FWord binder:FWord):>bool=>$unsafe {
     loop remaining >? 0 {
         if work.length =? 0 {
             if not found {return false}
-            loop literal in literals {fl_nodes[0][literal].flags |= 32768} # NF_RANGE_LITERAL
+            loop literal in literals {nodes[literal].flags |= 32768} # NF_RANGE_LITERAL
             return true
         }
         remaining -= 1
         let id=FWord(work.pop())
         if id =? 0 {continue}
-        let node=fl_nodes[0].ptr[id]
+        let node=nodes.ptr[id]
         if node.kind =? 'ident' and FWord(node.name) =? binder {return false}
         if node.kind =? 'vardecl' and node.a =? 0 {
             let mark=literals.length
@@ -116,8 +68,8 @@ fl_array_only=(body:FWord binder:FWord):>bool=>$unsafe {
             literals.truncate(mark)
         }
         if node.kind =? 'call' and node.nlist =? 1 {
-            let callee=fl_nodes[0].ptr[FWord(node.a)]
-            let arg=fl_nodes[0].ptr[fl_kid(id 0)]
+            let callee=nodes.ptr[FWord(node.a)]
+            let arg=nodes.ptr[fl_kid(id 0)]
             if callee.kind =? 'field' and arg.kind =? 'ident' and FWord(arg.name) =? binder and for_push_name(FWord(callee.name)) {
                 work.push(FWord(node.a))
                 continue
@@ -137,13 +89,13 @@ fl_array_only=(body:FWord binder:FWord):>bool=>$unsafe {
     false
 }
 fl_counter_array=(n:FWord binder:FWord @remaining:FWord @literals:array<int64>):>bool=>$unsafe {
-    let node=fl_nodes[0].ptr[n]
+    let node=nodes.ptr[n]
     if node.kind not=? 'array' or node.b not=? 0 or node.nlist <=? 0 or FWord(node.nlist) >? remaining {return false}
     let counter=false
     loop i in [FWord(0)..FWord(node.nlist)) {
         remaining -= 1
         let child=fl_kid(n i)
-        let item=fl_nodes[0].ptr[child]
+        let item=nodes.ptr[child]
         if fl_flag(child 1024) {return false}
         if item.kind =? 'int_lit' and not fl_flag(child 2097152) {
             literals.push(child)
@@ -158,77 +110,77 @@ fl_counter_array=(n:FWord binder:FWord @remaining:FWord @literals:array<int64>):
 # and joined; literal ones take the other's type, or their default. A written
 # exact integer among the bounds makes a Dewy range exact in either order.
 fl_range=(s:FWord it:FWord nv:FWord n1:FWord is_mut:bool pos:FWord):>FWord=>$unsafe {
-    if fl_nodes[0].ptr[it].a =? 0 {for_error(it 0 1)}
-    let t=check_expr(FWord(fl_nodes[0].ptr[it].a) 0)
-    fl_nodes[0][it].a=int32<overflow='wrap'>(fl_last[0])
-    let la=fl_flag(FWord(fl_nodes[0].ptr[it].a) 256)
+    if nodes.ptr[it].a =? 0 {for_error(it 0 1)}
+    let t=check_expr(FWord(nodes.ptr[it].a) 0)
+    nodes[it].a=int32<overflow='wrap'>(last_checked)
+    let la=fl_flag(FWord(nodes.ptr[it].a) 256)
     let lb=true
-    if fl_nodes[0].ptr[it].b not=? 0 {
-        check_expr(FWord(fl_nodes[0].ptr[it].b) 0);
-        fl_nodes[0][it].b=int32<overflow='wrap'>(fl_last[0])
-        lb=fl_flag(FWord(fl_nodes[0].ptr[it].b) 256)
-        if la and not lb {t=FWord(fl_nodes[0].ptr[FWord(fl_nodes[0].ptr[it].b)].type)}
+    if nodes.ptr[it].b not=? 0 {
+        check_expr(FWord(nodes.ptr[it].b) 0);
+        nodes[it].b=int32<overflow='wrap'>(last_checked)
+        lb=fl_flag(FWord(nodes.ptr[it].b) 256)
+        if la and not lb {t=FWord(nodes.ptr[FWord(nodes.ptr[it].b)].type)}
     }
     let step=fl_flag(it 32768)
     if step {
-        check_expr(FWord(fl_nodes[0].ptr[it].c) 0);
-        fl_nodes[0][it].c=int32<overflow='wrap'>(fl_last[0])
-        if la and lb and not fl_flag(FWord(fl_nodes[0].ptr[it].c) 256) {t=FWord(fl_nodes[0].ptr[FWord(fl_nodes[0].ptr[it].c)].type)}
+        check_expr(FWord(nodes.ptr[it].c) 0);
+        nodes[it].c=int32<overflow='wrap'>(last_checked)
+        if la and lb and not fl_flag(FWord(nodes.ptr[it].c) 256) {t=FWord(nodes.ptr[FWord(nodes.ptr[it].c)].type)}
     }
-    if la and lb and (not step or fl_flag(FWord(fl_nodes[0].ptr[it].c) 256)) {t=lit_default(FWord(fl_nodes[0].ptr[it].a))}
+    if la and lb and (not step or fl_flag(FWord(nodes.ptr[it].c) 256)) {t=lit_default(FWord(nodes.ptr[it].a))}
     if fl_kind(t) =? 'str_' {for_error(it 0 2)}
-    if fl_kind(t) not=? 'int_' or fl_nodes[0].ptr[FWord(fl_nodes[0].ptr[it].a)].kind =? 'float_lit' or fl_nodes[0].ptr[FWord(fl_nodes[0].ptr[it].b)].kind =? 'float_lit' {
+    if fl_kind(t) not=? 'int_' or nodes.ptr[FWord(nodes.ptr[it].a)].kind =? 'float_lit' or nodes.ptr[FWord(nodes.ptr[it].b)].kind =? 'float_lit' {
         if for_date_range(s it t) {return 0}
         for_error(it t 3)
     }
-    let exact=fl_math_int[0]
+    let exact=T_MATH_INT
     let original=t
     let promoted=false
     if tu_prune(t) not=? exact and fl_dewy_at(pos) {
-        let last=FWord(fl_nodes[0].ptr[it].b)
-        let second=FWord(fl_nodes[0].ptr[it].c)
-        promoted=(not lb and tu_prune(FWord(fl_nodes[0].ptr[last].type)) =? exact) or (step and not fl_flag(second 256) and tu_prune(FWord(fl_nodes[0].ptr[second].type)) =? exact)
+        let last=FWord(nodes.ptr[it].b)
+        let second=FWord(nodes.ptr[it].c)
+        promoted=(not lb and tu_prune(FWord(nodes.ptr[last].type)) =? exact) or (step and not fl_flag(second 256) and tu_prune(FWord(nodes.ptr[second].type)) =? exact)
         if promoted {t=exact}
     }
-    fl_nodes[0][it].a=int32<overflow='wrap'>(coerce(FWord(fl_nodes[0].ptr[it].a) t))
-    if fl_nodes[0].ptr[it].b not=? 0 {fl_nodes[0][it].b=int32<overflow='wrap'>(coerce(FWord(fl_nodes[0].ptr[it].b) t))}
-    if step {fl_nodes[0][it].c=int32<overflow='wrap'>(coerce(FWord(fl_nodes[0].ptr[it].c) t))}
+    nodes[it].a=int32<overflow='wrap'>(coerce(FWord(nodes.ptr[it].a) t))
+    if nodes.ptr[it].b not=? 0 {nodes[it].b=int32<overflow='wrap'>(coerce(FWord(nodes.ptr[it].b) t))}
+    if step {nodes[it].c=int32<overflow='wrap'>(coerce(FWord(nodes.ptr[it].c) t))}
     if nv not=? 1 {for_error(s 0 4)}
     if is_mut {for_error(s 0 5)}
-    let pending=promoted and original =? fl_int_type[0] and fl_array_only(FWord(fl_nodes[0].ptr[s].b) n1)
+    let pending=promoted and original =? T_INT and fl_array_only(FWord(nodes.ptr[s].b) n1)
     let l=new_local(n1 (if pending {tb_mk_var()} else {t}) pos)
-    fl_nodes[0][s].sym=int32<overflow='wrap'>(l)
-    fl_nodes[0][s].aux=0
+    nodes[s].sym=int32<overflow='wrap'>(l)
+    nodes[s].aux=0
     if promoted and not pending {
-        fl_nodes[0][it].flags |= 8 # NF_MIXED_RANGE
+        nodes[it].flags |= 8 # NF_MIXED_RANGE
         for_exact_range()
     }
     # An unbounded range in Dewy may ask for an exact, promoting cursor.
-    if fl_nodes[0].ptr[it].b =? 0 and fl_dewy_at(pos) {for_open_range(s)}
+    if nodes.ptr[it].b =? 0 and fl_dewy_at(pos) {for_open_range(s)}
     if pending {l} else {0}
 }
 fl_settle_array_range=(s:FWord it:FWord l:FWord):>void=>$unsafe {
-    let inferred=FWord(fl_locals[0].ptr[l].type)
+    let inferred=FWord(locals.ptr[l].type)
     let t=tu_prune(inferred)
-    if t =? fl_int_type[0] {
-        fl_nodes[0][it].a=int32<overflow='wrap'>(coerce(FWord(fl_nodes[0].ptr[it].a) t))
-        if fl_nodes[0].ptr[it].b not=? 0 {fl_nodes[0][it].b=int32<overflow='wrap'>(coerce(FWord(fl_nodes[0].ptr[it].b) t))}
-        if fl_flag(it 32768) {fl_nodes[0][it].c=int32<overflow='wrap'>(coerce(FWord(fl_nodes[0].ptr[it].c) t))}
+    if t =? T_INT {
+        nodes[it].a=int32<overflow='wrap'>(coerce(FWord(nodes.ptr[it].a) t))
+        if nodes.ptr[it].b not=? 0 {nodes[it].b=int32<overflow='wrap'>(coerce(FWord(nodes.ptr[it].b) t))}
+        if fl_flag(it 32768) {nodes[it].c=int32<overflow='wrap'>(coerce(FWord(nodes.ptr[it].c) t))}
         return
     }
-    if not tu_unify(inferred fl_math_int[0]) {for_error(s t 9)}
-    fl_nodes[0][it].flags |= 8 # NF_MIXED_RANGE
+    if not tu_unify(inferred T_MATH_INT) {for_error(s t 9)}
+    nodes[it].flags |= 8 # NF_MIXED_RANGE
     for_exact_range()
 }
 # The element bindings over an array, text or fixed array (LF_BYREF 32,
 # LF_VALUEITER 33554432): by value, or in place (`loop @x in xs`).
 fl_elements=(s:FWord it:FWord t:FWord k:TK nv:FWord n1:FWord n2:FWord is_mut:bool pos:FWord):>void=>$unsafe {
-    let et=fl_u8_type[0]
-    if k =? 'array' or k =? 'fixed' {et=FWord(fl_types[0].ptr[t].elem)}
+    let et=T_U8
+    if k =? 'array' or k =? 'fixed' {et=FWord(types.ptr[t].elem)}
     let index_name:FWord=0
     if nv =? 2 {index_name=n1}
     for_collide(s)
-    let index=new_local(index_name fl_int_type[0] pos)
+    let index=new_local(index_name T_INT pos)
     let snapshot=new_local(0 t pos)
     let name=n1
     if nv =? 2 {name=n2}
@@ -236,90 +188,90 @@ fl_elements=(s:FWord it:FWord t:FWord k:TK nv:FWord n1:FWord n2:FWord is_mut:boo
     if is_mut {
         if k =? 'str_' {for_error(s 0 6)}
         el=for_element(s name et index k =? 'fixed')
-        fl_nodes[0][s].aux=2
+        nodes[s].aux=2
     } else {
         el=new_local(name et pos)
         fl_or_flags(el 32)
         let dewy=fl_dewy_at(pos)
         if k =? 'array' and dewy {fl_or_flags(el 33554432)}
-        fl_nodes[0][s].aux=1
-        if k =? 'array' and dewy and for_route(it) {fl_value_loops[0].push(ValueLoop[context=fl_context[0] route=it name=name combined=fl_flag(s 131072)])}
+        nodes[s].aux=1
+        if k =? 'array' and dewy and for_route(it) {value_loops.push(ValueLoop[context=cx route=it name=name combined=fl_flag(s 131072)])}
         # (`loop s in ['none' 'solar']`: s is one of those literals)
         if k =? 'array' and dewy {for_element_domain(el it)}
     }
-    fl_nodes[0][s].sym=int32<overflow='wrap'>(el)
-    fl_nodes[0][s].c=int32<overflow='wrap'>(index)
-    fl_nodes[0][s].op_ext=node_with_d(fl_nodes[0][s].op_ext (int32<overflow='wrap'>(snapshot)))
+    nodes[s].sym=int32<overflow='wrap'>(el)
+    nodes[s].c=int32<overflow='wrap'>(index)
+    nodes[s].op_ext=node_with_d(nodes[s].op_ext (int32<overflow='wrap'>(snapshot)))
 }
 # A dictionary's (or its entries') keys, and values by reference or in place.
 fl_entries=(s:FWord it:FWord t:FWord nv:FWord n1:FWord n2:FWord is_mut:bool pos:FWord):>void=>$unsafe {
-    let si=FWord(fl_types[0].ptr[t].st)
+    let si=FWord(types.ptr[t].st)
     for_struct_fields(si)
-    let first=FWord(fl_structs[0].ptr[si].fields)
-    let kt=FWord(fl_fields[0].ptr[first].type)
-    let vt=FWord(fl_fields[0].ptr[first + 1].type)
+    let first=FWord(structs.ptr[si].fields)
+    let kt=FWord(fields.ptr[first].type)
+    let vt=FWord(fields.ptr[first + 1].type)
     for_collide(s)
-    let index=new_local(0 fl_int_type[0] pos)
+    let index=new_local(0 T_INT pos)
     let snapshot=new_local(0 t pos)
-    let kl=new_local(n1 FWord(fl_types[0].ptr[tu_prune(kt)].elem) pos)
+    let kl=new_local(n1 FWord(types.ptr[tu_prune(kt)].elem) pos)
     fl_or_flags(kl 32)
     let vl:FWord=0
     if nv =? 2 {
         if is_mut {vl=for_map_value(s n2 vt index)}
         else {
-            vl=new_local(n2 FWord(fl_types[0].ptr[tu_prune(vt)].elem) pos)
+            vl=new_local(n2 FWord(types.ptr[tu_prune(vt)].elem) pos)
             fl_or_flags(vl 32)
             for_map_value_ref(vl)
         }
     } else if is_mut {for_error(s 0 7)}
-    fl_nodes[0][s].aux=3
-    fl_nodes[0][s].sym=int32<overflow='wrap'>(kl)
-    fl_nodes[0][s].c=int32<overflow='wrap'>(index)
-    fl_nodes[0][s].op_ext=node_with_d(fl_nodes[0][s].op_ext (int32<overflow='wrap'>(snapshot)))
-    fl_nodes[0][s].op_ext=node_with_aux2(fl_nodes[0][s].op_ext (int32<overflow='wrap'>(vl)))
+    nodes[s].aux=3
+    nodes[s].sym=int32<overflow='wrap'>(kl)
+    nodes[s].c=int32<overflow='wrap'>(index)
+    nodes[s].op_ext=node_with_d(nodes[s].op_ext (int32<overflow='wrap'>(snapshot)))
+    nodes[s].op_ext=node_with_aux2(nodes[s].op_ext (int32<overflow='wrap'>(vl)))
 }
 # (NF_MUT 1; aux: 0 range, 1 elements, 2 elements in place, 3 dictionary, 4 range value)
 fl_for=(s:FWord):>void=>$unsafe {
     if for_rewrite(s) {return}
-    let mark=fl_scopes[0].entries.length
-    let value_mark=fl_value_loops[0].length
-    fl_serial_next[0]=fl_serial_next[0] + 1
-    fl_serials[0].push(fl_serial_next[0])
-    let it=FWord(fl_nodes[0].ptr[s].a)
+    let mark=check_scopes.entries.length
+    let value_mark=value_loops.length
+    loop_serial_next=loop_serial_next + 1
+    loop_serials.push(loop_serial_next)
+    let it=FWord(nodes.ptr[s].a)
     let is_mut=fl_flag(s 1)
-    let nv=FWord(fl_nodes[0].ptr[s].nlist)
-    let n1=FWord(fl_nodes[0].ptr[fl_kid(s 0)].name)
+    let nv=FWord(nodes.ptr[s].nlist)
+    let n1=FWord(nodes.ptr[fl_kid(s 0)].name)
     let n2:FWord=0
-    if nv >? 1 {n2=FWord(fl_nodes[0].ptr[fl_kid(s 1)].name)}
-    let pos=fl_nodes[0].ptr[s].pos
+    if nv >? 1 {n2=FWord(nodes.ptr[fl_kid(s 1)].name)}
+    let pos=nodes.ptr[s].pos
     let pending_range:FWord=0
-    if fl_nodes[0].ptr[it].kind =? 'range' {pending_range=fl_range(s it nv n1 is_mut pos)}
+    if nodes.ptr[it].kind =? 'range' {pending_range=fl_range(s it nv n1 is_mut pos)}
     else {
         let t=tu_prune(check_expr(it 0))
-        it=fl_last[0]
-        fl_nodes[0][s].a=int32<overflow='wrap'>(it)
+        it=last_checked
+        nodes[s].a=int32<overflow='wrap'>(it)
         # A dictionary goes over its entries, or (counted) its keys.
         if fl_named(t "Map") or fl_named(t "__MapEntries") {
             t=for_map_view(s t)
-            it=FWord(fl_nodes[0].ptr[s].a)
+            it=FWord(nodes.ptr[s].a)
         }
-        let k=fl_types[0].ptr[t].kind
+        let k=types.ptr[t].kind
         if k =? 'range' {
-            let l=new_local(n1 fl_int_type[0] pos)
-            fl_nodes[0][s].sym=int32<overflow='wrap'>(l)
-            fl_nodes[0][s].aux=4
+            let l=new_local(n1 T_INT pos)
+            nodes[s].sym=int32<overflow='wrap'>(l)
+            nodes[s].aux=4
         } else if k =? 'array' or k =? 'str_' or k =? 'fixed' {fl_elements(s it t k nv n1 n2 is_mut pos)}
         else if fl_named(t "Map") or (fl_named(t "__MapEntries") and is_map_entries_type(t)) {fl_entries(s it t nv n1 n2 is_mut pos)}
         else {for_error(it t 8)}
     }
     if fl_flag(s 131072) {value_loop_open(s);}
     xb_enter(s)
-    for_body(FWord(fl_nodes[0].ptr[s].b))
+    for_body(FWord(nodes.ptr[s].b))
     if pending_range not=? 0 {fl_settle_array_range(s it pending_range)}
     for_copied_binders(s)
-    if fl_value_loops[0].length >? value_mark {value_loop_validate(value_mark s)}
-    loop fl_value_loops[0].length >? value_mark {fl_value_loops[0].pop();}
-    fl_serials[0].pop();
+    if value_loops.length >? value_mark {value_loop_validate(value_mark s)}
+    loop value_loops.length >? value_mark {value_loops.pop();}
+    loop_serials.pop();
     xb_leave(s)
-    if fl_scopes[0].entries.length not=? mark {scope_reset(mark)}
+    if check_scopes.entries.length not=? mark {scope_reset(mark)}
 }

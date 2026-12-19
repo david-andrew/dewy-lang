@@ -14,96 +14,73 @@ from p"poly_ops.dewy" import (poly_inst)
 from p"checks_thin.dewy" import (ensure_ret)
 from p"frontend.jo" import source_force_body
 from p"checks_type_hooks.dewy" import (instance_preflight instance_create instance_bad_arg instance_depth_error instance_load instance_validate instance_attributes)
-from p"ast.jo" import (clone kid)
+from p"ast.jo" import (clone kid nodes)
 from p"directives.dewy" import (dir_code_runtime_keys dir_code_contexts dir_code_origins dir_code_any dir_code_masks dir_mixed_files dir_code_sources dir_code_by_inst)
 from p"directive_code.dewy" import (dir_code_can_vary dir_code_context dir_code_foreign_warn dir_code_generic dir_code_generic_warn dir_code_mask dir_code_origin dir_code_request dir_code_uniform)
 from p"type_constructors.dewy" import (tb_packed_seen)
+from p"check.jo" import (fns decl_infos fn_instances ctxs cx)
+from p"types.jo" import (T_VOID)
 # Demand-only instance resolution. Concrete lookup is indexed; unresolved lookup
 # scans this declaration's instances and type arguments. Substitution and body
 # walks retain their existing costs. Hosts may reenter and grow every arena.
 # Debt: attributes/FFI and diagnostic rendering move with those semantic owners;
 # lambda instantiation moves with closure checking, not a second instance cache.
 CIWord:type=int64<overflow='wrap'>
-CheckerInstanceInput:type=[
-    nodes:ptr<array<Node>>
-    functions:ptr<array<FnInst>>
-    declarations:ptr<array<DeclInfo>>
-    index:ptr<dict<FnInstanceKey int64>>
-    contexts:ptr<array<FnCtx>>
-    context:ptr<int64>
-    void_type:ptr<int64>
-]
-let ci_input:ptr<CheckerInstanceInput>=$unsafe (uint64(0) as ptr<CheckerInstanceInput>)
-let ci_nodes:ptr<array<Node>>=$unsafe (uint64(0) as ptr<array<Node>>)
-let ci_fns:ptr<array<FnInst>>=$unsafe (uint64(0) as ptr<array<FnInst>>)
-let ci_decls:ptr<array<DeclInfo>>=$unsafe (uint64(0) as ptr<array<DeclInfo>>)
-let ci_index:ptr<dict<FnInstanceKey int64>>=$unsafe (uint64(0) as ptr<dict<FnInstanceKey int64>>)
 let ci_inst1:dict<int64 int64>=[]
 let ci_inst2:dict<int64 int64>=[]
 let ci_fns_len:CIWord=0
-checker_instances_bind=(input:ptr<CheckerInstanceInput>):>CIWord=>$unsafe {
-    ci_input=input
-    ci_nodes=input[0].nodes
-    ci_fns=input[0].functions
-    ci_decls=input[0].declarations
-    ci_index=input[0].index
-    ci_inst1=dict<int64 int64>()
-    ci_inst2=dict<int64 int64>()
-    ci_fns_len=0
-    0
-}
 ci_packed_specializable=(decl:CIWord):>bool=>$unsafe {
     if not tb_packed_seen and not ns_packed_parsed {return false}
-    if (CIWord(ci_nodes[0].ptr[decl].flags) & 4) not=? 0 or ci_nodes[0].ptr[decl].kind not=? 'fn_' {return false}
-    let np=CIWord(ci_nodes[0].ptr[decl].nlist)
+    if (CIWord(nodes.ptr[decl].flags) & 4) not=? 0 or nodes.ptr[decl].kind not=? 'fn_' {return false}
+    let np=CIWord(nodes.ptr[decl].nlist)
     let lim=if np <? 15 {np} else {15}
     loop i in [CIWord(0)..lim) {
-        let ptn=CIWord(ci_nodes[0].ptr[kid(decl i)].a)
-        if ptn >? 0 and ci_nodes[0].ptr[ptn].kind =? 'tarray' and node_aux2(ci_nodes[0].ptr[ptn].op_ext) =? 0 {return true}
+        let ptn=CIWord(nodes.ptr[kid(decl i)].a)
+        if ptn >? 0 and nodes.ptr[ptn].kind =? 'tarray' and node_aux2(nodes.ptr[ptn].op_ext) =? 0 {return true}
     }
     false
 }
 
 ci_record_mono=(decl:CIWord di:CIWord f:CIWord):>void=>$unsafe {
     if not decl_mono_enabled {return}
-    let dn=ci_nodes[0].ptr + decl
+    let dn=nodes.ptr + decl
     if dir_code_any and dir_code_mask(dn[0].pos >> 40) not=? 0 {return}
     if (CIWord(dn[0].flags) & 4) not=? 0 or dn[0].c not=? 0 or dn[0].kind =? 'lambda' {return}
-    if ci_fns[0].ptr[f].ret =? 0 or ci_fns[0].ptr[f].targs.length not=? 0 {return}
-    ci_decls[0].ptr[di].sig.mono_fn=int32<overflow='wrap'>(f)
+    if fns.ptr[f].ret =? 0 or fns.ptr[f].targs.length not=? 0 {return}
+    decl_infos.ptr[di].sig.mono_fn=int32<overflow='wrap'>(f)
 }
 ci_get_fn_inst=(decl:CIWord targs:array<int64> use_pos:CIWord):>CIWord=>$unsafe {
     if dir_code_any {
-        let file=ci_nodes[0].ptr[decl].pos >> 40
+        let file=nodes.ptr[decl].pos >> 40
         if file >=? 0 and file <? dir_code_masks.length and dir_code_masks[file] not=? 0 {return ci_get_policy_inst(decl targs use_pos)}
     }
-    let dn0=ci_nodes[0].ptr + decl
+    let dn0=nodes.ptr + decl
     if dn0[0].kind =? 'lambda' {return poly_inst(decl targs use_pos)}
     # The host's preflight only acts on extern or attributed declarations.
     if (CIWord(dn0[0].flags) & 4) not=? 0 or dn0[0].c not=? 0 {instance_preflight(decl use_pos)}
     # Preserve the original hot cached-signature guard without entering the
     # recursive signature constructor (which saves a full working frame).
-    let di=CIWord(ci_nodes[0].ptr[decl].sym)
-    if di =? 0 or not ci_decls[0].ptr[di].sig.done {di=fn_sig_ensure(decl)}
+    let di=CIWord(nodes.ptr[decl].sym)
+    if di =? 0 or not decl_infos.ptr[di].sig.done {di=fn_sig_ensure(decl)}
     if dir_code_any and (dir_code_by_inst.length not=? 0 or dir_code_mask(use_pos >> 40) not=? 0) {
-        let is_gen=ci_decls[0].ptr[di].sig.generic
+        let is_gen=decl_infos.ptr[di].sig.generic
         if is_gen and dir_code_generic(decl use_pos) {return ci_get_policy_inst(decl targs use_pos)}
         if not is_gen {dir_code_foreign_warn(decl use_pos)}
     }
     let tlen=targs.length
     let all_concrete=false
     if tlen =? 0 {
-        let mf=CIWord(ci_decls[0].ptr[di].sig.mono_inst)
+        let mf=CIWord(decl_infos.ptr[di].sig.mono_inst)
         if mf not=? 0 {
-            if ci_fns[0].ptr[mf].ret =? 0 {ensure_ret(mf use_pos)}
+            if fns.ptr[mf].ret =? 0 {ensure_ret(mf use_pos)}
             ci_record_mono(decl di mf)
             return mf
         }
-        let ilen=ci_decls[0].ptr[di].insts.length
+        let ilen=decl_infos.ptr[di].insts.length
         if ilen >? 0 {
-            let ip=ci_decls[0].ptr[di].insts.ptr
+            let ip=decl_infos.ptr[di].insts.ptr
             let f0=ip[0]
-            let fp=ci_fns[0].ptr
+            let fp=fns.ptr
             if fp[f0].targs.length =? 0 {
                 if fp[f0].ret =? 0 {ensure_ret(f0 use_pos)}
                 ci_record_mono(decl di f0)
@@ -126,13 +103,13 @@ ci_get_fn_inst=(decl:CIWord targs:array<int64> use_pos:CIWord):>CIWord=>$unsafe 
         }
         all_concrete=concrete
         if concrete {
-            let ilen=ci_decls[0].ptr[di].insts.length
+            let ilen=decl_infos.ptr[di].insts.length
             let checked_fast=false
             if tlen =? 1 {
                 let t0=CIWord(tp[0])
                 if ilen <=? 8 {
-                    let ip=ci_decls[0].ptr[di].insts.ptr
-                    let fp_arr=ci_fns[0].ptr
+                    let ip=decl_infos.ptr[di].insts.ptr
+                    let fp_arr=fns.ptr
                     loop ii in [0..ilen) {
                         let f=ip[ii]
                         if fp_arr[f].targs.length =? 1 and CIWord(fp_arr[f].targs.ptr[0]) =? t0 {
@@ -142,15 +119,15 @@ ci_get_fn_inst=(decl:CIWord targs:array<int64> use_pos:CIWord):>CIWord=>$unsafe 
                     }
                     if not dir_code_any {checked_fast=true}
                 } else {
-                    if ci_fns[0].length <? ci_fns_len {
+                    if fns.length <? ci_fns_len {
                         ci_inst1=dict<int64 int64>()
                         ci_inst2=dict<int64 int64>()
-                        ci_fns_len=ci_fns[0].length
+                        ci_fns_len=fns.length
                     }
                     let found1=ci_inst1.get(int64((decl << 32) | t0))
                     if found1 not=? none {
                         let f=found1 ?? 0
-                        if ci_fns[0].ptr[f].ret =? 0 {ensure_ret(f use_pos)}
+                        if fns.ptr[f].ret =? 0 {ensure_ret(f use_pos)}
                         return f
                     }
                     if not dir_code_any {checked_fast=true}
@@ -159,8 +136,8 @@ ci_get_fn_inst=(decl:CIWord targs:array<int64> use_pos:CIWord):>CIWord=>$unsafe 
                 let t0=CIWord(tp[0])
                 let t1=CIWord(tp[1])
                 if ilen <=? 8 {
-                    let ip=ci_decls[0].ptr[di].insts.ptr
-                    let fp_arr=ci_fns[0].ptr
+                    let ip=decl_infos.ptr[di].insts.ptr
+                    let fp_arr=fns.ptr
                     loop ii in [0..ilen) {
                         let f=ip[ii]
                         if fp_arr[f].targs.length =? 2 and CIWord(fp_arr[f].targs.ptr[0]) =? t0 and CIWord(fp_arr[f].targs.ptr[1]) =? t1 {
@@ -170,32 +147,32 @@ ci_get_fn_inst=(decl:CIWord targs:array<int64> use_pos:CIWord):>CIWord=>$unsafe 
                     }
                     if not dir_code_any {checked_fast=true}
                 } else if t0 <? 1048576 and t1 <? 1048576 {
-                    if ci_fns[0].length <? ci_fns_len {
+                    if fns.length <? ci_fns_len {
                         ci_inst1=dict<int64 int64>()
                         ci_inst2=dict<int64 int64>()
-                        ci_fns_len=ci_fns[0].length
+                        ci_fns_len=fns.length
                     }
                     let found2=ci_inst2.get(int64((decl << 40) | (t0 << 20) | t1))
                     if found2 not=? none {
                         let f=found2 ?? 0
-                        if ci_fns[0].ptr[f].ret =? 0 {ensure_ret(f use_pos)}
+                        if fns.ptr[f].ret =? 0 {ensure_ret(f use_pos)}
                         return f
                     }
                     if not dir_code_any {checked_fast=true}
                 }
             }
             if not checked_fast {
-                let found=ci_index[0].get(FnInstanceKey[decl targs])
+                let found=fn_instances.get(FnInstanceKey[decl targs])
                 if found not=? none {
                     let f=found ?? 0
-                    if ci_fns[0].ptr[f].ret =? 0 {ensure_ret(f use_pos)}
+                    if fns.ptr[f].ret =? 0 {ensure_ret(f use_pos)}
                     return f
                 }
             }
         } else {
-            let ilen=ci_decls[0].ptr[di].insts.length
-            let ip=ci_decls[0].ptr[di].insts.ptr
-            let fp_arr=ci_fns[0].ptr
+            let ilen=decl_infos.ptr[di].insts.length
+            let ip=decl_infos.ptr[di].insts.ptr
+            let fp_arr=fns.ptr
             loop ii in [0..ilen) {
                 let f=ip[ii]
                 if fp_arr[f].targs.length =? tlen {
@@ -218,12 +195,12 @@ ci_get_fn_inst=(decl:CIWord targs:array<int64> use_pos:CIWord):>CIWord=>$unsafe 
 ci_create_fn_inst=(decl:CIWord di:CIWord targs:array<int64> all_concrete:bool use_pos:CIWord):>CIWord=>$unsafe {
     if decl <? 0 {return ci_create_fn_inst(0 di targs all_concrete use_pos)}
     let tlen=targs.length
-    let sig_ntp=CIWord(ci_decls[0].ptr[di].sig.ntp)
-    let sig_gen=ci_decls[0].ptr[di].sig.generic
-    let sig_ret=ci_decls[0].ptr[di].sig.ret
-    let sig_mm_zero:uint8=if ci_decls[0].ptr[di].sig.mutmask =? int32(0) {uint8(1)} else {uint8(2)}
+    let sig_ntp=CIWord(decl_infos.ptr[di].sig.ntp)
+    let sig_gen=decl_infos.ptr[di].sig.generic
+    let sig_ret=decl_infos.ptr[di].sig.ret
+    let sig_mm_zero:uint8=if decl_infos.ptr[di].sig.mutmask =? int32(0) {uint8(1)} else {uint8(2)}
     let f=instance_create(decl use_pos)
-    ci_fns[0].ptr[f].mutmask_zero=sig_mm_zero
+    fns.ptr[f].mutmask_zero=sig_mm_zero
     let zt:array<int64>=[]
     if tlen >? 0 {
         if all_concrete {
@@ -237,84 +214,84 @@ ci_create_fn_inst=(decl:CIWord di:CIWord targs:array<int64> all_concrete:bool us
             }
         }
     }
-    ci_fns[0].ptr[f].targs=zt
-    if ci_input[0].context[0] >=? 0 {
-        let parent=CIWord(ci_input[0].contexts[0].ptr[ci_input[0].context[0]].inst)
-        if parent >? 0 and ci_fns[0].ptr[parent].targs.length >? 0 {
-            ci_fns[0].ptr[f].gdepth=ci_fns[0].ptr[parent].gdepth + 1
-            if ci_fns[0].ptr[f].gdepth >? 500 {instance_depth_error(decl use_pos)}
+    fns.ptr[f].targs=zt
+    if cx >=? 0 {
+        let parent=CIWord(ctxs.ptr[cx].inst)
+        if parent >? 0 and fns.ptr[parent].targs.length >? 0 {
+            fns.ptr[f].gdepth=fns.ptr[parent].gdepth + 1
+            if fns.ptr[f].gdepth >? 500 {instance_depth_error(decl use_pos)}
         }
     }
     # (a rest parameter, NF_SPREAD: the extra type argument is its type, expr.jo's rest_inst_binds)
     let rest_type:CIWord=if zt.length >? sig_ntp zt.ptr[sig_ntp] else 0
     if not sig_gen and rest_type =? 0 {
-        ci_fns[0].ptr[f].ptypes=ci_decls[0].ptr[di].sig.params
+        fns.ptr[f].ptypes=decl_infos.ptr[di].sig.params
         instance_load(decl f false)
-        if sig_ret not=? 0 {ci_fns[0].ptr[f].ret=sig_ret}
+        if sig_ret not=? 0 {fns.ptr[f].ret=sig_ret}
     } else {
-        let np=CIWord(ci_nodes[0].ptr[decl].nlist)
+        let np=CIWord(nodes.ptr[decl].nlist)
         if np >? 0 {
             let ptypes:array<int64>=[]
             ptypes.reserve(np)
             __set_len(ptypes np)
             let ptp=ptypes.ptr
-            let sig_params=ci_decls[0].ptr[di].sig.params
+            let sig_params=decl_infos.ptr[di].sig.params
             let spp=sig_params.ptr
             loop i in [0..np) {
                 let pt=ts_subst(spp[i] zt)
                 let param:CIWord=kid(decl i)
-                if rest_type not=? 0 and (CIWord(ci_nodes[0].ptr[param].flags) & 1024) not=? 0 {pt=rest_type}
+                if rest_type not=? 0 and (CIWord(nodes.ptr[param].flags) & 1024) not=? 0 {pt=rest_type}
                 ptp[i]=pt
             }
-            ci_fns[0].ptr[f].ptypes=ptypes
+            fns.ptr[f].ptypes=ptypes
         }
         instance_load(decl f true)
         if sig_ret not=? 0 {
             let ret=ts_subst(CIWord(sig_ret) zt)
-            ci_fns[0].ptr[f].ret=int32<overflow='wrap'>(ret)
+            fns.ptr[f].ret=int32<overflow='wrap'>(ret)
         }
     }
-    if rest_type not=? 0 and (CIWord(ci_nodes[0].ptr[decl].flags) & IT_PARAM) not=? 0 {ci_sources(decl f zt sig_ntp)}
-    pack_written(f CIWord(ci_nodes[0].ptr[decl].a))
-    if sig_ret =? 0 and ci_nodes[0].ptr[decl].b not=? 0 {
-        let vt=ci_decls[0].ptr[di].sig.void_tag
+    if rest_type not=? 0 and (CIWord(nodes.ptr[decl].flags) & IT_PARAM) not=? 0 {ci_sources(decl f zt sig_ntp)}
+    pack_written(f CIWord(nodes.ptr[decl].a))
+    if sig_ret =? 0 and nodes.ptr[decl].b not=? 0 {
+        let vt=decl_infos.ptr[di].sig.void_tag
         if vt =? uint8(0) {
-            let sv=if dewy_at(ci_nodes[0].ptr[decl].pos) {cr_dewy_syntactic_void(CIWord(ci_nodes[0].ptr[decl].b))} else {cr_syntactic_void(CIWord(ci_nodes[0].ptr[decl].b))}
+            let sv=if dewy_at(nodes.ptr[decl].pos) {cr_dewy_syntactic_void(CIWord(nodes.ptr[decl].b))} else {cr_syntactic_void(CIWord(nodes.ptr[decl].b))}
             vt=if sv {uint8(2)} else {uint8(1)}
-            ci_decls[0].ptr[di].sig.void_tag=vt
+            decl_infos.ptr[di].sig.void_tag=vt
         }
-        if vt =? uint8(2) {ci_fns[0].ptr[f].ret=int32<overflow='wrap'>(ci_input[0].void_type[0])}
+        if vt =? uint8(2) {fns.ptr[f].ret=int32<overflow='wrap'>(T_VOID)}
     }
-    instance_validate(f ci_decls[0].ptr[di].sig use_pos)
+    instance_validate(f decl_infos.ptr[di].sig use_pos)
     let pspec=not sig_gen and rest_type =? 0 and ci_packed_specializable(decl)
     if pspec {source_force_body(decl)}
     if sig_gen or rest_type not=? 0 or pspec {
-        let body=clone(CIWord(ci_nodes[0].ptr[decl].b))
-        ci_fns[0].ptr[f].body=int32<overflow='wrap'>(body)
-    } else {ci_fns[0].ptr[f].body=ci_nodes[0].ptr[decl].b}
-    if (CIWord(ci_nodes[0].ptr[decl].flags) & 4) not=? 0 and ci_fns[0].ptr[f].ret =? 0 {
-        ci_fns[0].ptr[f].ret=int32<overflow='wrap'>(ci_input[0].void_type[0])
+        let body=clone(CIWord(nodes.ptr[decl].b))
+        fns.ptr[f].body=int32<overflow='wrap'>(body)
+    } else {fns.ptr[f].body=nodes.ptr[decl].b}
+    if (CIWord(nodes.ptr[decl].flags) & 4) not=? 0 and fns.ptr[f].ret =? 0 {
+        fns.ptr[f].ret=int32<overflow='wrap'>(T_VOID)
     }
     instance_attributes(decl f zt use_pos)
-    if tlen =? 0 and ci_decls[0].ptr[di].sig.mono_inst =? 0 {
-        ci_decls[0].ptr[di].sig.mono_inst=int32<overflow='wrap'>(f)
+    if tlen =? 0 and decl_infos.ptr[di].sig.mono_inst =? 0 {
+        decl_infos.ptr[di].sig.mono_inst=int32<overflow='wrap'>(f)
     } else {
-        ci_decls[0].ptr[di].insts.push(f)
+        decl_infos.ptr[di].insts.push(f)
     }
     if zt.length >? 0 {
         let zlen=zt.length
         let fast_key=not dir_code_any and (zlen =? 1 or (zlen =? 2 and CIWord(zt.ptr[0]) <? 1048576 and CIWord(zt.ptr[1]) <? 1048576))
-        if not fast_key {ci_index[0][FnInstanceKey[decl zt]]=f}
-        if ci_fns[0].length <? ci_fns_len {
+        if not fast_key {fn_instances[FnInstanceKey[decl zt]]=f}
+        if fns.length <? ci_fns_len {
             ci_inst1=dict<int64 int64>()
             ci_inst2=dict<int64 int64>()
         }
-        ci_fns_len=ci_fns[0].length
-        let ilen_now=ci_decls[0].ptr[di].insts.length
+        ci_fns_len=fns.length
+        let ilen_now=decl_infos.ptr[di].insts.length
         if ilen_now >? 8 {
             if ilen_now =? 9 {
-                let ip=ci_decls[0].ptr[di].insts.ptr
-                let fp_arr=ci_fns[0].ptr
+                let ip=decl_infos.ptr[di].insts.ptr
+                let fp_arr=fns.ptr
                 loop ii in [0..9) {
                     let fi0=ip[ii]
                     let ftl=fp_arr[fi0].targs.length
@@ -330,48 +307,48 @@ ci_create_fn_inst=(decl:CIWord di:CIWord targs:array<int64> all_concrete:bool us
             }
         }
     }
-    if ci_fns[0].ptr[f].ret =? 0 {ensure_ret(f use_pos)}
+    if fns.ptr[f].ret =? 0 {ensure_ret(f use_pos)}
     if tlen =? 0 {ci_record_mono(decl di f)}
     f
 }
 
 # Only functions in a module with a scoped code setting reach this path.
 ci_get_policy_inst=(decl:CIWord targs:array<int64> use_pos:CIWord):>CIWord=>$unsafe {
-    if ci_input[0].nodes[0].ptr[decl].kind =? 'lambda' {return poly_inst(decl targs use_pos)}
+    if nodes.ptr[decl].kind =? 'lambda' {return poly_inst(decl targs use_pos)}
     # The host's preflight only acts on extern or attributed declarations.
-    if (CIWord(ci_input[0].nodes[0].ptr[decl].flags) & 4) not=? 0 or ci_input[0].nodes[0].ptr[decl].c not=? 0 {instance_preflight(decl use_pos)}
+    if (CIWord(nodes.ptr[decl].flags) & 4) not=? 0 or nodes.ptr[decl].c not=? 0 {instance_preflight(decl use_pos)}
     # Preserve the original hot cached-signature guard without entering the
     # recursive signature constructor (which saves a full working frame).
-    let di=CIWord(ci_input[0].nodes[0].ptr[decl].sym)
+    let di=CIWord(nodes.ptr[decl].sym)
     if di =? 0 {di=cs_decl_info(decl)}
-    let sig=ci_input[0].declarations[0].ptr[di].sig
+    let sig=decl_infos.ptr[di].sig
     if not sig.done {sig=fn_sig(decl)}
     let origin=dir_code_origin(use_pos)
     if dir_code_any and not sig.generic {dir_code_foreign_warn(decl use_pos origin)}
     let code=0
-    let scoped=dir_code_any and (dir_code_mask(ci_input[0].nodes[0].ptr[decl].pos >> 40) not=? 0 or sig.generic and dir_code_generic(decl use_pos))
+    let scoped=dir_code_any and (dir_code_mask(nodes.ptr[decl].pos >> 40) not=? 0 or sig.generic and dir_code_generic(decl use_pos))
     if scoped and not dir_code_uniform(decl use_pos) {
         source_force_body(decl)
         code=dir_code_request(decl use_pos sig.generic true origin)
         if sig.generic and code not=? 0 {dir_code_generic_warn(decl use_pos)}
     }
-    let foreign=sig.generic and origin not=? (ci_input[0].nodes[0].ptr[decl].pos >> 40)
+    let foreign=sig.generic and origin not=? (nodes.ptr[decl].pos >> 40)
     let context=dir_code_context(code origin foreign)
     let reuse_static=code not=? 0 and not foreign and (dir_code_runtime_keys.get(decl) ?? 0) =? code
     let code_decl=decl | (context << 32)
     let concrete=targs.length >? 0
     loop t in targs {if tu_has_var(t) {concrete=false}}
     if concrete {
-        let found=ci_input[0].index[0].get(FnInstanceKey[code_decl targs])
-        if found =? none and reuse_static {found=ci_input[0].index[0].get(FnInstanceKey[decl targs])}
+        let found=fn_instances.get(FnInstanceKey[code_decl targs])
+        if found =? none and reuse_static {found=fn_instances.get(FnInstanceKey[decl targs])}
         if found not=? none {
             let f=found ?? 0
-            if ci_input[0].functions[0].ptr[f].ret =? 0 {ensure_ret(f use_pos)}
+            if fns.ptr[f].ret =? 0 {ensure_ret(f use_pos)}
             return f
         }
     } else {
         if targs.length =? 0 {
-            let mf=CIWord(ci_input[0].declarations[0].ptr[di].sig.mono_inst)
+            let mf=CIWord(decl_infos.ptr[di].sig.mono_inst)
             if mf not=? 0 {
                 let same=true
                 if scoped and (context not=? 0 or dir_code_contexts.length not=? 0) {
@@ -379,23 +356,23 @@ ci_get_policy_inst=(decl:CIWord targs:array<int64> use_pos:CIWord):>CIWord=>$uns
                     same=previous =? context or reuse_static and previous =? 0
                 }
                 if same {
-                    if ci_input[0].functions[0].ptr[mf].ret =? 0 {ensure_ret(mf use_pos)}
+                    if fns.ptr[mf].ret =? 0 {ensure_ret(mf use_pos)}
                     return mf
                 }
             }
         }
-        loop f in ci_input[0].declarations[0].ptr[di].insts {
-            let same=ci_input[0].functions[0].ptr[f].targs.length =? targs.length
+        loop f in decl_infos.ptr[di].insts {
+            let same=fns.ptr[f].targs.length =? targs.length
             if same and scoped and (context not=? 0 or dir_code_contexts.length not=? 0) {
                 let previous=dir_code_contexts.get(f) ?? 0
                 same=previous =? context or reuse_static and previous =? 0
             }
             loop k in [0..targs.length) {
                 if not same {break}
-                if not tu_equal(ci_input[0].functions[0].ptr[f].targs[k] targs[k]) {same=false;break}
+                if not tu_equal(fns.ptr[f].targs[k] targs[k]) {same=false;break}
             }
             if same {
-                if ci_input[0].functions[0].ptr[f].ret =? 0 {ensure_ret(f use_pos)}
+                if fns.ptr[f].ret =? 0 {ensure_ret(f use_pos)}
                 return f
             }
         }
@@ -409,71 +386,71 @@ ci_get_policy_inst=(decl:CIWord targs:array<int64> use_pos:CIWord):>CIWord=>$uns
         if tu_has_var(tu_prune(z)) {instance_bad_arg(decl z use_pos)}
         zt.push(z)
     }
-    ci_input[0].functions[0][f].targs=zt
-    if ci_input[0].context[0] >=? 0 {
-        let parent=CIWord(ci_input[0].contexts[0].ptr[ci_input[0].context[0]].inst)
-        if parent >? 0 and ci_input[0].functions[0].ptr[parent].targs.length >? 0 {
-            ci_input[0].functions[0][f].gdepth=ci_input[0].functions[0].ptr[parent].gdepth + 1
-            if ci_input[0].functions[0].ptr[f].gdepth >? 500 {instance_depth_error(decl use_pos)}
+    fns[f].targs=zt
+    if cx >=? 0 {
+        let parent=CIWord(ctxs.ptr[cx].inst)
+        if parent >? 0 and fns.ptr[parent].targs.length >? 0 {
+            fns[f].gdepth=fns.ptr[parent].gdepth + 1
+            if fns.ptr[f].gdepth >? 500 {instance_depth_error(decl use_pos)}
         }
     }
     # (a rest parameter, NF_SPREAD: the extra type argument is its type, expr.jo's rest_inst_binds)
     let rest_type:CIWord=if zt.length >? CIWord(sig.ntp) zt[CIWord(sig.ntp)] else 0
-    loop i in [0..CIWord(ci_input[0].nodes[0].ptr[decl].nlist)) {
+    loop i in [0..CIWord(nodes.ptr[decl].nlist)) {
         let pt=ts_subst(sig.params[i] zt)
         let param:CIWord=kid(decl i)
-        if rest_type not=? 0 and (CIWord(ci_input[0].nodes[0].ptr[param].flags) & 1024) not=? 0 {pt=rest_type}
-        ci_input[0].functions[0][f].ptypes.push(pt)
+        if rest_type not=? 0 and (CIWord(nodes.ptr[param].flags) & 1024) not=? 0 {pt=rest_type}
+        fns[f].ptypes.push(pt)
     }
-    if rest_type not=? 0 and (CIWord(ci_nodes[0].ptr[decl].flags) & IT_PARAM) not=? 0 {ci_sources(decl f zt CIWord(sig.ntp))}
+    if rest_type not=? 0 and (CIWord(nodes.ptr[decl].flags) & IT_PARAM) not=? 0 {ci_sources(decl f zt CIWord(sig.ntp))}
     instance_load(decl f sig.generic or rest_type not=? 0)
     if sig.ret not=? 0 {
         let ret=ts_subst(CIWord(sig.ret) zt)
-        ci_input[0].functions[0][f].ret=int32<overflow='wrap'>(ret)
+        fns[f].ret=int32<overflow='wrap'>(ret)
     }
-    pack_written(f CIWord(ci_input[0].nodes[0].ptr[decl].a))
-    if sig.ret =? 0 and ci_input[0].nodes[0].ptr[decl].b not=? 0 {
-        let vt=ci_input[0].declarations[0].ptr[di].sig.void_tag
+    pack_written(f CIWord(nodes.ptr[decl].a))
+    if sig.ret =? 0 and nodes.ptr[decl].b not=? 0 {
+        let vt=decl_infos.ptr[di].sig.void_tag
         if vt =? uint8(0) {
-            let sv=if dewy_at(ci_input[0].nodes[0].ptr[decl].pos) {cr_dewy_syntactic_void(CIWord(ci_input[0].nodes[0].ptr[decl].b))} else {cr_syntactic_void(CIWord(ci_input[0].nodes[0].ptr[decl].b))}
+            let sv=if dewy_at(nodes.ptr[decl].pos) {cr_dewy_syntactic_void(CIWord(nodes.ptr[decl].b))} else {cr_syntactic_void(CIWord(nodes.ptr[decl].b))}
             vt=if sv {uint8(2)} else {uint8(1)}
-            ci_input[0].declarations[0].ptr[di].sig.void_tag=vt
+            decl_infos.ptr[di].sig.void_tag=vt
         }
-        if vt =? uint8(2) {ci_input[0].functions[0][f].ret=int32<overflow='wrap'>(ci_input[0].void_type[0])}
+        if vt =? uint8(2) {fns[f].ret=int32<overflow='wrap'>(T_VOID)}
     }
     instance_validate(f sig use_pos)
     let pspec=not sig.generic and rest_type =? 0 and code =? 0 and ci_packed_specializable(decl)
     if pspec {source_force_body(decl)}
-    let body=CIWord(ci_input[0].nodes[0].ptr[decl].b)
+    let body=CIWord(nodes.ptr[decl].b)
     if dir_code_any {
         if code =? 0 and not sig.generic and dir_code_can_vary(decl) and not dir_code_sources.has(decl) {dir_code_sources[decl]=clone(body)}
         if code not=? 0 {body=dir_code_sources.get(decl) ?? body}
     }
-    if sig.generic or rest_type not=? 0 or code not=? 0 or pspec {ci_input[0].functions[0][f].body=int32<overflow='wrap'>(clone(body))}
-    else {ci_input[0].functions[0][f].body=int32<overflow='wrap'>(body)}
-    if (CIWord(ci_input[0].nodes[0].ptr[decl].flags) & 4) not=? 0 and ci_input[0].functions[0].ptr[f].ret =? 0 {
-        ci_input[0].functions[0][f].ret=int32<overflow='wrap'>(ci_input[0].void_type[0])
+    if sig.generic or rest_type not=? 0 or code not=? 0 or pspec {fns[f].body=int32<overflow='wrap'>(clone(body))}
+    else {fns[f].body=int32<overflow='wrap'>(body)}
+    if (CIWord(nodes.ptr[decl].flags) & 4) not=? 0 and fns.ptr[f].ret =? 0 {
+        fns[f].ret=int32<overflow='wrap'>(T_VOID)
     }
     instance_attributes(decl f zt use_pos)
-    ci_input[0].declarations[0][di].insts.push(f)
-    if zt.length >? 0 {ci_input[0].index[0][FnInstanceKey[code_decl zt]]=f}
-    if ci_input[0].functions[0].ptr[f].ret =? 0 {ensure_ret(f use_pos)}
+    decl_infos[di].insts.push(f)
+    if zt.length >? 0 {fn_instances[FnInstanceKey[code_decl zt]]=f}
+    if fns.ptr[f].ret =? 0 {ensure_ret(f use_pos)}
     f
 }
 
 # Source bindings follow the ordinary type arguments and any array rest binding.
 ci_sources=(decl:CIWord f:CIWord zt:array<int64> start:CIWord):>void=>$unsafe {
     let index=start
-    let np=ci_fns[0].ptr[f].ptypes.length
+    let np=fns.ptr[f].ptypes.length
     # A handle with an array rest has only that binding. Its iterable
     # parameters keep their declared types for the indirect calling ABI.
     loop i in [0..np) {
-        if (CIWord(ci_nodes[0].ptr[kid(decl i)].flags) & 1024) not=? 0 {index += 1; break}
+        if (CIWord(nodes.ptr[kid(decl i)].flags) & 1024) not=? 0 {index += 1; break}
     }
     loop i in [0..np) {
         if index >=? zt.length {break}
-        if (CIWord(ci_nodes[0].ptr[kid(decl i)].flags) & IT_PARAM) not=? 0 {
-            ci_fns[0].ptr[f].ptypes[i]=zt[index]
+        if (CIWord(nodes.ptr[kid(decl i)].flags) & IT_PARAM) not=? 0 {
+            fns.ptr[f].ptypes[i]=zt[index]
             index += 1
         }
     }

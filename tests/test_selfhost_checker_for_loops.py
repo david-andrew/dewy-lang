@@ -25,7 +25,7 @@ fl_check_host = (n: int, expected: int) -> int:
     if fl_grow_once:
         fl_grow_once = false
         loop i in [0..256): nodes.push(Node()); types.push(TypeInfo()); locals.push(Local()); structs.push(StructInfo())
-    last = n
+    last_checked = n
     int(nodes[n].type)
 fl_coerce_host = (n: int, t: int) -> int:
     events.push("coerce:{n}:{t}")
@@ -36,7 +36,7 @@ fl_literal_host = (n: int) -> int:
 fl_binding_host = (name: int, t: int, pos: int) -> int:
     events.push("binding:{name}:{t}")
     locals.push(Local(name = i32(name), type = i32(t)))
-    scopes.entries.push(ScopeEntry(name = i32(name)))
+    check_scopes.entries.push(ScopeEntry(name = i32(name)))
     locals.len() - 1
 fl_open_host = (s: int): events.push("open:{s}")
 fl_view_host = (s: int, t: int) -> int:
@@ -60,16 +60,14 @@ fl_map_value_host = (s: int, name: int, t: int, idx: int) -> int:
     locals.push(Local(name = i32(name), flags = 8))
     locals.len() - 1
 fl_map_ref_host = (l: int): events.push("map-ref:{l}")
-fl_body_host = (b: int): events.push("body:{b}:{ctxs[cx].loop_depth}:{labels.len()}:{serials}:{value_loops.len()}")
+fl_body_host = (b: int): events.push("body:{b}:{ctxs[cx].loop_depth}:{labels.len()}:{loop_serials}:{value_loops.len()}")
 fl_reset_host = (mark: int):
     events.push("reset:{mark}")
-    scopes.entries.truncate(mark)
+    check_scopes.entries.truncate(mark)
 fl_error_host = (n: int, t: int, code: int):
     print(events)
     print("error:{n}:{t}:{code}")
     exit(19)
-fl_inputs = CheckerForInput(&nodes, &lists, &types, &structs, &fields, &files, &locals, &scopes, &serials, &serial_next, &value_loops, &cx, &last, &T_INT, &T_U8, &T_MATH_INT)
-fl_bound = checker_for_loops_bind(&fl_inputs)
 DEWY = 1 << 40
 named_var = (name: int) -> int:
     v = node(.ident); nodes[v].name = i32(name); v
@@ -96,7 +94,7 @@ named_struct = (name: str, field_types: int[]) -> int:
     types.len() - 1
 run = (s: int):
     fl_for(s)
-    print("{s}:{nodes[s].a}:{nodes[s].sym}:{nodes[s].aux}:{nodes[s].c}:{node_d(nodes[s].op_ext)}:{node_aux2(nodes[s].op_ext)}:{ctxs[cx].loop_depth}:{serials}:{value_loops.len()}:{scopes.entries.len()}")
+    print("{s}:{nodes[s].a}:{nodes[s].sym}:{nodes[s].aux}:{nodes[s].c}:{node_d(nodes[s].op_ext)}:{node_aux2(nodes[s].op_ext)}:{ctxs[cx].loop_depth}:{loop_serials}:{value_loops.len()}:{check_scopes.entries.len()}")
     if nodes[s].sym > 0: print("  {locals[int(nodes[s].sym)].flags}")
 prepare_for = ():
     prepare_loops()

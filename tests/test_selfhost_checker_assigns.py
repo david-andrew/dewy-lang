@@ -42,7 +42,7 @@ da_tuple = (s: int, part: int, t: int, tt: int, code: int) -> int:
     events.push("tuple:{s}:{part}:{t}:{tt}:{code}")
     r = da_outcome(40 + code)
     if code == 3:
-        last = int(nodes[s].b)
+        last_checked = int(nodes[s].b)
         return da_unpacked
     if code == 8 and r == 0: return s
     r
@@ -58,7 +58,7 @@ da_check = (n: int, expected: int) -> int:
     if da_grow_once:
         da_grow_once = false
         loop i in [0..256): nodes.push(Node()); types.push(TypeInfo()); structs.push(StructInfo())
-    last = n
+    last_checked = n
     int(nodes[n].type)
 da_place = (n: int): events.push("place:{n}")
 da_capture = (s: int, n: int, dewy: bool):
@@ -71,10 +71,10 @@ da_refine = (s: int, t: int, code: int) -> int:
 # (settle 1: converted to t but for zeroed bytes; 2: a variable's other type refused first)
 da_value = (s: int, t: int, settle: int) -> int:
     events.push("value:{s}:{t}:{settle}")
-    last = int(nodes[s].b)
+    last_checked = int(nodes[s].b)
     rt = if da_value_type != 0: da_value_type else: int(nodes[int(nodes[s].b)].type)
     if settle == 2 and rt != t: da_outcome(23)
-    v = last
+    v = last_checked
     if settle > 0 and (nodes[v].kind != .intrinsic or nodes[v].aux != 76): nodes[s].b = i32(da_coerce(v, t))
     rt
 da_write = (s: int, rt: int, lt: int, code: int) -> int:
@@ -97,7 +97,7 @@ da_wrap = (s: int, r: int, mark: int) -> int:
     events.push("wrap:{s}:{r}:{mark}:{da_before}")
     da_before.truncate(mark)
     node(.block)
-da_inputs = CheckerAssignInput(&nodes, &lists, &types, &structs, &files, &ctxs, &cx, &last, &da_refining, &da_narrows, &da_no_narrow, &da_current, &da_root, &da_before, &da_watch, &da_decimal_target, &da_cached, &da_fills, &T_STR, &T_MATH_INT, &T_INT, &T_U64)
+da_inputs = CheckerAssignInput(&nodes, &lists, &types, &structs, &files, &ctxs, &cx, &last_checked, &da_refining, &da_narrows, &da_no_narrow, &da_current, &da_root, &da_before, &da_watch, &da_decimal_target, &da_cached, &da_fills, &T_STR, &T_MATH_INT, &T_INT, &T_U64)
 da_bound = checker_assigns_bind(&da_inputs)
 DEWY = 1 << 40
 # target op= value (Tok.assign 47, pluseq 48)

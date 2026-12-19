@@ -85,11 +85,6 @@ def build_leaf_driver(compiler, release, driver, extra_stems=(), doubles=None, j
         if "use 'driver.jo'" not in text:
             text = "use 'driver.jo'\n" + text
         jo_doubles[module] = text
-    # (compiler state a leaf reads that an isolated driver may not define: its double holds the default)
-    for module, name, definition in (('types.jo', 'T_NONE', 'T_NONE = 0'),):
-        if module in jo_doubles and not any(re.search(r'(?m)^' + name + r'\s*[=:]', text)
-                                            for text in (jo_doubles[module], driver)):
-            jo_doubles[module] += definition + '\n'
     doubles = doubles or {}
     stems = ('node_store', 'source_types', 'checker_types', 'checker_state', 'checker_tokens',
              'refinement_types', 'refine_predicates', 'refine_queries', 'intervals', 'refine_intervals',
@@ -220,6 +215,33 @@ def _from_driver(module, names, modules):
     return '\n'.join(lines + ([f'from p"driver.jo" import ({" ".join(rest)})'] if rest else []))
 
 
+def _state_defaults(sources, jo_doubles, driver):
+    """The driver, given the compiler's own declaration of each piece of Jo state a leaf imports
+    that neither a double nor the driver defines (state an isolated driver never sets)."""
+    if 'main.jo' in jo_doubles:
+        return driver
+    defaults = {}
+    for _, text in sources:
+        for module, names in re.findall(r'(?m)^from p"(\w+\.jo)" import \(([^)\n]*)\)$', text):
+            path = ROOT / 'compiler' / module
+            for name in names.split():
+                defined = r'(?m)^(?:const |struct |enum )?' + re.escape(name) + r'\b\s*[=:(]'
+                if name in defaults or not path.exists() or any(re.search(defined, t) for t in (jo_doubles.get(module, ''), driver)):
+                    continue
+                found = re.search(r'(?m)^' + re.escape(name) + r'(?:\s*:[^=\n]+)?(?:\s*=\s*([^\n]*))?$', _module_source(path))
+                if found and not (found.group(1) or '').startswith('('):
+                    defaults[name] = re.sub(r'\s+#.*$', '', found.group(0))
+    if not defaults:
+        return driver
+    head, sep, tail = driver.partition('\nmain = ():')
+    return head + '\n' + '\n'.join(defaults.values()) + sep + tail
+
+
+@lru_cache(maxsize=None)
+def _module_source(path):
+    return path.read_text()
+
+
 @lru_cache(maxsize=64)
 def _graph(stems, sources, jo_doubles, driver):
     jo_doubles = dict(jo_doubles)
@@ -243,6 +265,7 @@ def _graph(stems, sources, jo_doubles, driver):
                                      'scope_call_alias = (n: int, name: int, symbol: int, local: int) -> int: name\n'
                                      'scope_call_owns = (t: int) -> bool: false\n'
                                      'scope_call_prepare = (n: int) -> int: n\n')
+    driver = _state_defaults(sources, jo_doubles, driver)
     # (a leaf's import of compiler Jo state that no double defines names the driver, which does)
     for name, _ in sources:
         modules[name] = re.sub(r'(?m)^from p"(\w+\.jo)" import \(([^)\n]*)\)$',
