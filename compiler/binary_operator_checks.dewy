@@ -33,7 +33,7 @@ from p"facts_slice_builder.dewy" import (fact_comparison_raw)
 from p"exact_check_hooks.dewy" import (exact_int_result exact_operation)
 from p"rational_literals.dewy" import (exact_decimal)
 from p"util.jo" import (err_notes err_trail_names intern name_of pos_in_lib)
-from p"type_ops.dewy" import (dt fixed_len mk_array mk_opt mk_union policy_int simple_enum union_index)
+from p"type_ops.dewy" import (dt fixed_len int_policy mk_array mk_opt mk_union policy_int simple_enum union_index)
 from p"enum_expressions.dewy" import (dewy_ordering)
 from p"dewy_method_ops.dewy" import (dewy_is_method)
 from p"checker_source_positions.dewy" import (dewy_at)
@@ -55,6 +55,7 @@ from p"checks_builders.dewy" import (bc_block bc_call bc_ident bc_stmt)
 from p"checker_tokens.dewy" import (Tok)
 from p"types.jo" import (T_BOOL T_INT T_MATH_INT T_STR T_U64 has_var targ is_float is_int is_numeric is_union is_vec prune structs telem tkind type_eq types union_members variants)
 from p"node_store.dewy" import (Node node_fval node_op node_sval node_with_aux2 node_with_op)
+from p"@lib/core/str.jo" import (starts_with)
 from p"ast.jo" import (NF_BROADCAST NF_CHECKED NF_EXCL_FIRST NF_JUXT NF_RDONLY NF_SQUOTE NF_U64 add_flag has_flag kids mk nodes set_list)
 
 BinaryOperatorChecksWord:type=int64<overflow='wrap'>
@@ -477,6 +478,37 @@ br_struct_binary=(n:int64 a:int64 b:int64 ta:int64 tb:int64 op:Tok):>int64=>$uns
     0
 }
 
+# Go's and C's `x << k >> j` relies on the left shift wrapping. A fixed-width shift is exact
+# in Dewy, so the pair gives x back (or x shifted by j - k): say so where a `>>` reads such
+# a `<<` whose result can leave the type. O(1), at each `>>` the program writes.
+br_warn_exact_shift=(n:int64 a:int64 b:int64):>void=>$unsafe {
+    if nodes.ptr[a].kind not=? 'binary' or nodes.ptr[a].aux not=? 0 or node_op(nodes.ptr[a].op_ext) not=? 67 {return}
+    if not dewy_at(nodes.ptr[n].pos) or pos_in_lib(nodes.ptr[n].pos) {return}
+    let t=prune(ntype(a))
+    # (not the compiler's own `int` from Jo modules, T_INT, which Dewy source cannot write)
+    if not is_int(t) or t =? T_MATH_INT or t =? T_INT or int_policy(t) not=? 0 {return}
+    let [known_k k]=integer_constant(BinaryOperatorChecksWord(nodes.ptr[a].b))
+    let [known_j j]=integer_constant(b)
+    if not known_k or not known_j or k <? 1 or j <? 1 {return}
+    let inner=BinaryOperatorChecksWord(nodes.ptr[a].a)
+    # Only where the exact `<<` can leave the type: a narrower source shifted short of the
+    # top fits, and wraps nowhere.
+    let source=inner
+    loop nodes.ptr[source].kind =? 'conv' {source=BinaryOperatorChecksWord(nodes.ptr[source].a)}
+    let vbits=(u:int64)=>BinaryOperatorChecksWord(types.ptr[u].bits) - (if types.ptr[u].sign {1} else {0})
+    let ts=prune(ntype(source))
+    let width=if is_int(ts) and ts not=? T_MATH_INT and types.ptr[ts].bits >? 0 and vbits(ts) <? vbits(t) {vbits(ts)} else {vbits(t)}
+    if width + k <=? vbits(t) {return}
+    let value=wit_text(inner)
+    if value =? "" {value="x"}
+    let name=dt(t)
+    # (`int32(x)`: the conversion as written, which wit_text shows as its value)
+    let shifted=if nodes.ptr[inner].kind =? 'conv' and not starts_with(value "{name}(") {"{name}({value})"} else {value}
+    let back=if k =? j {"gives `{value}` back"} else if k >? j {"is `{value} << {k - j}`"} else {"is `{value} >> {j - k}`"}
+    let wrap="write `{name}<overflow='wrap'>({value}) << {k} >> {j}`"
+    let repair=if k =? j and k =? BinaryOperatorChecksWord(types.ptr[t].bits) - 1 and types.ptr[t].sign {"To spread bit 0, write `-({value} & 1)`; for C's wraparound, {wrap}"} else {"For C's wraparound, {wrap}"}
+    warn(nodes.ptr[a].pos "`{shifted} << {k}` is exact in Dewy (integers don't wrap), so `<< {k} >> {j}` {back}. {repair}")
+}
 br_shift_binary=(n:int64 a:int64 b:int64 op:Tok):>int64=>$unsafe {
     if n <? 0 {br_noinline_hook()}
     finalize_literal(a);
@@ -484,6 +516,7 @@ br_shift_binary=(n:int64 a:int64 b:int64 op:Tok):>int64=>$unsafe {
     let ta=prune(ntype(a))
     let tb=prune(ntype(b))
     if not is_int(ta) or not is_int(tb) {fatal(nodes.ptr[n].pos "shift operands must be integers")}
+    if op =? 'shr' {br_warn_exact_shift(n a b)}
     if op =? 'shr' and ta =? T_U64 and nodes.ptr[a].kind =? 'binary' and node_op(nodes.ptr[a].op_ext) =? 59 and exact_operation(a) {
         ta=exact_int_result(a true)
     }
