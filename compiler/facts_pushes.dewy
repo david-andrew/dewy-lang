@@ -650,19 +650,21 @@ fact_growing_pushes=(n:PushWord @s:FactState counted:array<[int64 int64]>):>arra
     let candidates:array<int64>=[]
     fact_push_candidates(body @candidates)
     fact_push_any=candidates.length >? 0
+    fact_spread_candidates(body @candidates)
     loop l in candidates {
         let known=false
         loop c in counted {
             if c[0] =? l {known=true}
         }
         if known or fact_push_aliased(l LF_CAPTURED | LF_SHARED | LF_ADDR | LF_BYREF | LF_ALIAS | LF_MUTPARAM) {continue}
-        if tkind(fact_type(PushWord(locals.ptr[l].type))) not=? 'array' or fact_mentions(PushWord(nodes.ptr[n].a) l) {continue}
+        # (the loop may iterate the array itself, `loop x in xs`: a read that cannot shrink it)
+        if tkind(fact_type(PushWord(locals.ptr[l].type))) not=? 'array' or fact_mentions(PushWord(nodes.ptr[n].a) l) and fact_push_receiver(PushWord(nodes.ptr[n].a)) not=? l {continue}
         let i=fact_binding(s PlaceIdentity('local' PushWord(locals.ptr[l].owner) l))
         if i <? 0 {continue}
         let length=fact_project(@s s.bindings[i].value (-1) false T_INT)
         if fact_bound(s length).lo <=? 0 and fact_incident(s length) <? 0 {continue}
         let sites:array<int64>=[]
-        if fact_push_only(body l @sites true) {found.push([l length])}
+        if fact_push_only(body l @sites true spreads=true) {found.push([l length])}
     }
     found
 }
@@ -686,6 +688,48 @@ fact_push_candidates=(n:PushWord @out:array<int64>):>void=>$unsafe {
     if mask & 16 not=? 0 {
         loop i in [0..nkids(n)) {fact_push_candidates(kid(n i) @out)}
     }
+}
+# Locals a loop body reassigns as `l = [l... e...]` (fact_spread_grow), up to FACT_PUSH_PLACES.
+fact_spread_candidates=(n:PushWord @out:array<int64>):>void=>$unsafe {
+    if n =? 0 {return}
+    let k=nodes.ptr[n].kind
+    if k =? 'assign' {
+        let l=fact_spread_grow(n)
+        if l >? 0 and not out.contains(l) and out.length <? FACT_PUSH_PLACES {out.push(l)}
+    }
+    let mask=isolation_children(k)
+    if mask <? 0 {return}
+    if mask & 1 not=? 0 {fact_spread_candidates(PushWord(nodes.ptr[n].a) @out)}
+    if mask & 2 not=? 0 {fact_spread_candidates(PushWord(nodes.ptr[n].b) @out)}
+    if mask & 4 not=? 0 {fact_spread_candidates(PushWord(nodes.ptr[n].c) @out)}
+    if mask & 16 not=? 0 {
+        loop i in [0..nkids(n)) {fact_spread_candidates(kid(n i) @out)}
+    }
+}
+# The local l that assignment n reassigns as `l = [l... e...]`, which the reader
+# lowers to `l = {let t = []; t.extend(l); ...; t}`: l's elements first, then others
+# that do not mention l, so its length never falls (a push for
+# fact_growing_pushes), else 0. O(statements).
+fact_spread_grow=(n:PushWord):>PushWord=>$unsafe {
+    if nodes.ptr[n].kind not=? 'assign' or node_op(nodes.ptr[n].op_ext) not=? int32(47) {return 0}
+    let l=fact_push_receiver(PushWord(nodes.ptr[n].a))
+    let v=PushWord(nodes.ptr[n].b)
+    loop v not=? 0 and nodes.ptr[v].kind =? 'conv' {v=PushWord(nodes.ptr[v].a)}
+    if l <=? 0 or nodes.ptr[PushWord(nodes.ptr[n].a)].kind not=? 'ident' or v =? 0 or nodes.ptr[v].kind not=? 'block' or nodes.ptr[v].aux not=? int32(1) or nkids(v) <? 3 {return 0}
+    let decl=kid(v 0)
+    let init=PushWord(nodes.ptr[decl].b)
+    if nodes.ptr[decl].kind not=? 'vardecl' or init =? 0 or nodes.ptr[init].kind not=? 'array' or nkids(init) not=? 0 {return 0}
+    let t=PushWord(nodes.ptr[decl].sym)
+    let first=kid(v 1)
+    let extend=if nodes.ptr[first].kind =? 'exprstmt' {PushWord(nodes.ptr[first].a)} else {0}
+    if extend =? 0 or nodes.ptr[extend].kind not=? 'intrinsic' or nodes.ptr[extend].aux not=? int32(int64(IN.extend)) or nkids(extend) not=? 2 {return 0}
+    if fact_push_receiver(kid(extend 0)) not=? t or fact_push_receiver(kid(extend 1)) not=? l {return 0}
+    let last=kid(v nkids(v) - 1)
+    if nodes.ptr[last].kind not=? 'exprstmt' or fact_push_receiver(PushWord(nodes.ptr[last].a)) not=? t {return 0}
+    loop i in [2..nkids(v) - 1) {
+        if fact_mentions(kid(v i) l) {return 0}
+    }
+    l
 }
 # After the loop: each counted local's length is its entry length plus count.
 fact_counted_lengths=(n:PushWord @s:FactState pushes:array<[int64 int64]> count:PushWord):>void=>$unsafe {
@@ -1961,9 +2005,11 @@ fact_iterate=(n:PushWord @s:FactState range:bool base:PushWord lo:PushWord hi:Pu
 # extra integer arrays), indexed by loop, O(active candidates) per push.
 # Whether n changes l only by `l.push(v)`, collecting those pushes. Reads are
 # free; any other mention by a write, call or mutating intrinsic fails.
-fact_push_only=(n:PushWord l:PushWord @sites:array<int64> lengths_only:bool=false row:bool=false):>bool=>$unsafe {
+fact_push_only=(n:PushWord l:PushWord @sites:array<int64> lengths_only:bool=false row:bool=false spreads:bool=false):>bool=>$unsafe {
     if n =? 0 {return true}
     let k=nodes.ptr[n].kind
+    # (`l = [l... e...]` grows l like a push: growing lengths only, fact_spread_grow)
+    if spreads and k =? 'assign' and fact_spread_grow(n) =? l {return true}
     if k =? 'defer_' and fact_mentions(n l) {return false}
     if row and k =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN.push)) and nkids(n) =? 2 and fact_store_target_local(kid(n 0)) =? l {
         sites.push(n)
@@ -1973,13 +2019,13 @@ fact_push_only=(n:PushWord l:PushWord @sites:array<int64> lengths_only:bool=fals
     }
     if not row and k =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN.push)) and nkids(n) =? 2 and fact_push_receiver(kid(n 0)) =? l {
         sites.push(n)
-        return fact_push_only(kid(n 1) l @sites lengths_only row)
+        return fact_push_only(kid(n 1) l @sites lengths_only row spreads)
     }
     if k =? 'call' and fact_set_push_call(n) and fact_push_receiver(kid(n 0)) =? l {
         sites.push(n)
-        return fact_push_only(kid(n 1) l @sites lengths_only row)
+        return fact_push_only(kid(n 1) l @sites lengths_only row spreads)
     }
-    if k =? 'intrinsic' and (nodes.ptr[n].aux =? int32(int64(IN.len)) or nodes.ptr[n].aux =? int32(int64(IN.live_len))) {return fact_push_only(kid(n 0) l @sites lengths_only row)}
+    if k =? 'intrinsic' and (nodes.ptr[n].aux =? int32(int64(IN.len)) or nodes.ptr[n].aux =? int32(int64(IN.live_len))) {return fact_push_only(kid(n 0) l @sites lengths_only row spreads)}
     if k =? 'assign' {
         let target=PushWord(nodes.ptr[n].a)
         if fact_mentions(target l) and not (lengths_only and fact_push_element_store(target l)) {return false}
@@ -1989,13 +2035,13 @@ fact_push_only=(n:PushWord l:PushWord @sites:array<int64> lengths_only:bool=fals
     if k =? 'for_' and nodes.ptr[n].aux =? 2 and fact_mentions(PushWord(nodes.ptr[n].a) l) {return false}
     let mask=isolation_children(k)
     if mask <? 0 {return k =? 'lambda' or not fact_mentions(n l)}
-    if mask & 1 not=? 0 and not fact_push_only(PushWord(nodes.ptr[n].a) l @sites lengths_only row) {return false}
-    if mask & 2 not=? 0 and not fact_push_only(PushWord(nodes.ptr[n].b) l @sites lengths_only row) {return false}
-    if mask & 4 not=? 0 and not fact_push_only(PushWord(nodes.ptr[n].c) l @sites lengths_only row) {return false}
+    if mask & 1 not=? 0 and not fact_push_only(PushWord(nodes.ptr[n].a) l @sites lengths_only row spreads) {return false}
+    if mask & 2 not=? 0 and not fact_push_only(PushWord(nodes.ptr[n].b) l @sites lengths_only row spreads) {return false}
+    if mask & 4 not=? 0 and not fact_push_only(PushWord(nodes.ptr[n].c) l @sites lengths_only row spreads) {return false}
     if mask & 16 not=? 0 {
         loop i in [0..nkids(n)) {
             let c=kid(n i)
-            if not fact_push_only(c l @sites lengths_only row) {return false}
+            if not fact_push_only(c l @sites lengths_only row spreads) {return false}
         }
     }
     true
