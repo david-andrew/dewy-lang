@@ -23,7 +23,7 @@ use '{root}/compiler/lex.dewy'
 use '{root}/compiler/lexer_scan.dewy'
 use '{root}/compiler/scan.dewy'
 use '{root}/compiler/scan_index.dewy'
-use '{root}/compiler/dewy_fast.jo'
+use '{root}/compiler/dewy_fast.dewy'
 use '{root}/compiler/dewy_frontend.dewy'
 use '{root}/compiler/dewy_fast_lex.dewy'
 

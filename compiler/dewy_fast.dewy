@@ -1,0 +1,43 @@
+# In-process Dewy frontend state. Value expressions construct compact AST nodes;
+# unmigrated grammar uses the syntax projection. Unsupported syntax is an error.
+from p"dewy_tokens.dewy" import (DewyToken)
+from p"dewy_lex.dewy" import (DewyLexer)
+from p"dewy_lexer.dewy" import (DewyLexHost)
+from p"dewy_file.dewy" import (ParserFileHost)
+from p"dewy_fast_lex.dewy" import (dn_lex_canonical dn_lex_newline dn_lex_slice dn_lex_problem dn_error)
+from p"dewy_fast_file.dewy" import (df_note_lazy df_finish_statement df_finish_checks)
+from p"dewy_node_ops.dewy" import (dw_top_declarations)
+from p"dewy_node_builds.dewy" import (dw_test_attach dw_finish_declarations)
+from p"util.jo" import (intern_new)
+
+# Like the implementation-language lexer, classify interned words by ID. Names
+# added after this table cannot be keywords; formatting keeps its noninterning
+# path so editing a document does not grow the compiler's persistent name pool.
+let dn_word_tokens:array<DewyToken>=[]
+
+const DN_BRACE_HINT:string="`\{...}` in a string holds an expression: write `\\\{` and `\\\}` for literal braces, or use a raw string `r\"...\"`"
+
+let dn_lexer:DewyLexer=DewyLexer[(-1) (-1) "" (-1) (-1)]
+
+# Block comments seen by the last lexing pass ([start, end) pairs), for layout.
+let dn_block_comments:array<int64>=[]
+
+# (metatag tokens lexed since the count was reset: a source without any holds no settings)
+let dn_metatags:int64=0
+
+# A library module's function bodies (`=> {...}` outside any bracket) lexed as one lazy_body
+# token each, its braces included: their bytes are skipped, not tokenized (dewy_direct.dewy's
+# dc_lib_lazy). A body with what parsing must see at once (dewy_lex.dewy dx_lazy_end) is lexed.
+let dn_skip_bodies:bool=false
+
+# Tables for the fast punctuation path, built once by dn_init_symbols.
+let dn_classes:array<uint8>=[]
+let dn_symbols:array<DewyToken>=[]
+
+# A `none` symbol delegates longer spellings to the complete scanner.
+# Readers look up to six tokens past EOF; reserve eight spare EOFs.
+const DN_EOF_SPARE:int64=8
+
+let dn_lex_host:DewyLexHost=DewyLexHost[@dn_lex_canonical @dn_lex_newline @dn_lex_slice @intern_new @dn_lex_problem @dn_error]
+
+let dc_file_host:ParserFileHost=ParserFileHost[@df_note_lazy @dw_top_declarations @df_finish_statement @dw_test_attach @df_finish_checks @dw_finish_declarations]

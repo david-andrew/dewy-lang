@@ -45,7 +45,7 @@ def build_pair(seed, work, release):
     text = "use 'source_types.dewy'\n" + main.read_text().replace('build:\n    opt = release\n', '')
     entry = 'main = ():\n'
     assert text.count(entry) == 1
-    main.write_text("use 'dewy_fast.jo'\nuse 'dewy_frontend.dewy'\nuse 'dewy_fast_lex.dewy'\nuse 'dewy_context.dewy'\n" +
+    main.write_text("use 'dewy_fast.dewy'\nuse 'dewy_frontend.dewy'\nuse 'dewy_fast_lex.dewy'\nuse 'dewy_context.dewy'\n" +
                     text.replace(entry, entry + '    a = args()\n' + PROBE))
     binary = work / 'dewy'
     run = subprocess.run([seed, 'build', main, '-o', binary, *(['--release'] if release else [])],

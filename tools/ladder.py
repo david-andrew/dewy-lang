@@ -48,7 +48,7 @@ RUN_TIMEOUT = 90  # loaded machines run two full gates at once
 DIAGNOSTIC = re.compile(r'^(?P<path>.+?):(?P<line>\d+):(?P<column>\d+): error: (?P<message>.*)$')
 # A rejection must come from checking the program, not from a missing feature...
 UNSUPPORTED = re.compile(r'is part of the design but not implemented yet|does not yet support|unknown directive')
-# ...or from the lexer/parser (their messages, from compiler/dewy_fast.jo).
+# ...or from the lexer/parser (their messages, from compiler/dewy_frontend.dewy and dewy_fast_lex.dewy).
 PARSE = re.compile(
     r"^(expected (an expression|a declaration|a block element|a body after|a member name|a name after \$"
     r"|one interpolation expression|digits after|exponent digits|hexadecimal digits|1–6 hex digits|'|`\$field)"

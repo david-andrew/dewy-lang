@@ -11,7 +11,7 @@ pytestmark = pytest.mark.nightly
 
 
 DRIVER = r'''use 'main.jo'
-use 'dewy_fast.jo'
+use 'dewy_fast.dewy'
 use 'dewy_frontend.dewy'
 use 'dewy_fast_lex.dewy'
 use 'dewy_context.dewy'

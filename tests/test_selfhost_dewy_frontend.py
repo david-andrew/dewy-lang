@@ -27,7 +27,7 @@ def test_dewy_frontend_lex_snapshots(compiler, tmp_path, monkeypatch):
 
     driver = r'''use 'main.jo'
 use 'dewy_frontend.dewy'
-use 'dewy_fast.jo'
+use 'dewy_fast.dewy'
 use 'dewy_tokens.dewy'
 use 'source_types.dewy'
 use 'util.jo'

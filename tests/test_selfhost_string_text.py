@@ -1,5 +1,5 @@
 """compiler/literals.dewy's literal_string_text (a string's text decoded up to its next
-interpolation, which dewy_fast.jo's dn_string reads for both parsers) and its frozen twin in
+interpolation, which dewy_fast.dewy's dn_string reads for both parsers) and its frozen twin in
 compiler/literals.jo give the same bytes, stopping place and mistake. One Sloppy driver runs over
 either module, in default and release builds, on every double-quoted string of the repository's
 Dewy sources (from its start and after each interpolation) and on generated texts: escapes
