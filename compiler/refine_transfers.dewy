@@ -1,7 +1,7 @@
 $runtime_checks
 from p"map_coverage.dewy" import (coverage_enable)
 from p"checked_expression_nodes.dewy" import (mk_ident_global mk_ident_local)
-from p"ast.jo" import (NF_EXTERN has_flag nodes)
+from p"ast.jo" import (kid nkids nodes)
 from p"check.jo" import (FK_GENERATOR LF_ASSIGNED LF_CAPTURE LF_CONST LF_MUTPARAM LF_PARAM LF_VALUEPARAM fns globals locals)
 from p"checks_thin_expr.dewy" import (is_map_type)
 from p"diagnostic_exit.dewy" import (fatal)
@@ -20,7 +20,7 @@ from p"facts_values.dewy" import (fact_domain fact_integer_twin fact_project)
 from p"nd_contract_ops.dewy" import (fact_nd_projection)
 from p"nd_contracts.dewy" import (nd_mutable_entry)
 from p"refine.dewy" import (refine_active ref_fact_holder ref_narrowing ref_pair_held ref_pair_hints ref_predicates ref_self_active ref_self_established ref_self_shrinks refine_entry)
-from p"facts_summaries.dewy" import (fact_lend_kept)
+from p"facts_summaries.dewy" import (fact_lend_kept fact_summary_idx)
 from p"refine_metadata.dewy" import (mut_lend_checks mut_lend_open mut_lend_seen ref_encoded representation_type)
 from p"refine_ops.dewy" import (ref_self_k)
 from p"refine_rare.dewy" import (total_dict_unproven ref_named_locals ref_self_assume ref_self_truth ref_self_written_truth ref_self_fail)
@@ -28,7 +28,8 @@ from p"refine_siblings.dewy" import (ref_sib_assume ref_sib_fail ref_sib_literal
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactTerm RefTerm)
 from p"string_domains.dewy" import (int_domain_proven)
 from p"type_ops.dewy" import (zonk)
-from p"types.jo" import (T_BOOL T_INT T_U64 fields is_union prune structs types)
+from p"types.jo" import (T_BOOL T_INT T_U64 fields is_union prune structs tkind types)
+from p"facts_guards.dewy" import (fact_summary_pool)
 from p"proof_ops.dewy" import (ref_arm_evidence)
 from p"util.jo" import (err_notes)
 from p"witness.dewy" import (wit_holder_text)
@@ -169,17 +170,31 @@ ref_check=(n:int64 self:int64 args:array<int64> @s:FactState):>void=>$unsafe {
 ref_declared_holds=(n:int64 t:int64):>bool=>$unsafe {
     # (a check after a call that lent the local, which the call may have left outside it)
     if mut_lend_checks.length >? 0 and mut_lend_checks.has(n) {return false}
-    let a=RefineTransferWord(nodes.ptr[n].a)
-    # (a direct call of a Dewy function declared to return this very contract: its every
-    # return was checked against it; an extern's result was not)
-    if a >? 0 and nodes.ptr[a].kind =? 'call' and nodes.ptr[a].aux =? 0 and nodes.ptr[a].sym >? 0 {
+    ref_value_declared(RefineTransferWord(nodes.ptr[n].a) t 0)
+}
+# Value node a is a local declared with contract t, or a direct call's result declared so,
+# or a call whose every return is one by-value argument (its summary's result_param, as in
+# `keep = <T>(x:T):>T => x`, whose inferred T is the representation) given such a value.
+# O(depth of passed-through calls), at most 8.
+ref_value_declared=(a:RefineTransferWord t:int64 depth:RefineTransferWord):>bool=>$unsafe {
+    if a <=? 0 or depth >? 8 {return false}
+    # (a direct call of a function declared to return this very contract: a Dewy function's
+    # every return was checked against it, and an extern's result is trusted to satisfy its
+    # refinement, gap and interval alike, as LANGUAGE.md's C boundary states)
+    if nodes.ptr[a].kind =? 'call' and nodes.ptr[a].aux =? 0 and nodes.ptr[a].sym >? 0 {
         let f=RefineTransferWord(nodes.ptr[a].sym)
         if f >=? RefineTransferWord(fns.length) {return false}
         let d=RefineTransferWord(fns.ptr[f].decl)
         let ret=RefineTransferWord(fns.ptr[f].ret)
-        return d >? 0 and not has_flag(d NF_EXTERN) and ret >? 0 and zonk(ret) =? t
+        if d <=? 0 or ret <=? 0 {return false}
+        if zonk(ret) =? t {return true}
+        if tkind(prune(ret)) =? 'refined' {return false}
+        let idx=fact_summary_idx(f)
+        if idx <=? 0 {return false}
+        let pi=RefineTransferWord(fact_summary_pool.ptr[idx].result_param)
+        return pi >=? 0 and pi <? RefineTransferWord(nkids(a)) and ref_value_declared(kid(a pi) t depth + 1)
     }
-    if a <=? 0 or nodes.ptr[a].kind not=? 'ident' or nodes.ptr[a].aux not=? int32(1) {return false}
+    if nodes.ptr[a].kind not=? 'ident' or nodes.ptr[a].aux not=? int32(1) {return false}
     let sym=RefineTransferWord(nodes.ptr[a].sym)
     if sym <=? 0 or sym >=? RefineTransferWord(locals.length) {return false}
     let declared=RefineTransferWord(locals.ptr[sym].type)
