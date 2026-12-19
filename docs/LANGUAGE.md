@@ -1316,7 +1316,9 @@ equal indices of one array are rejected. Distinct fields and distinct constant
 indices are accepted. An `@` parameter may borrow a global or a captured
 variable. Passing both is allowed when their storage types prove they are
 disjoint. For example, `array<int32>` and `array<int64>` are disjoint, but an
-`array<int64>` may be a row of an `array<array<int64>>`. Distinct `@` parameters
+`array<int64>` may be a row of an `array<array<int64>>`. A global or a variable
+is never part of a borrow, so only the borrow's type is looked for inside it,
+and pointers and function values hold no places. Distinct `@` parameters
 of one function are disjoint, and writing one keeps what is known of the others.
 
 Floats are strict IEEE 754 binary32 and binary64. NaN, the infinities, signed

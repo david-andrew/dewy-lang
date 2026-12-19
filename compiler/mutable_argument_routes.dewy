@@ -6,7 +6,8 @@ from p"ast.jo" import (nodes)
 from p"check.jo" import (LF_ALIAS LF_CAPTURE LF_MUTPARAM LF_VALUECAP locals)
 from p"checks_thin_expr.dewy" import (mutable_index)
 from p"diagnostic_exit.dewy" import (fatal)
-from p"lower_analysis.dewy" import (la_type_may_contain la_unwrap_type)
+from p"lower_analysis.dewy" import (la_types_may_alias la_unwrap_type)
+from p"types.jo" import (fields structs struct_targ targ types variants)
 from p"partition_ops.dewy" import (partition_disjoint)
 
 MutableRouteWord:type=int64<overflow='wrap'>
@@ -40,13 +41,79 @@ mutable_borrowed_overlap=(a:MutableRouteWord b:MutableRouteWord):>bool=>$unsafe 
     if not bx and not by {return false}
     if x not=? 0 and y not=? 0 and locals.ptr[x].owner =? locals.ptr[y].owner {return false}
     # Compare owning places, after following aliases and shared captures.
-    # Different array element types rule out identical storage, but either
-    # root may be a subplace of the other (a row, or an array in a field).
-    # Reuse the depth-limited containment query only for ambiguous borrows.
+    # Different array element types rule out identical storage, but a borrow
+    # may be a subplace of the other root (a row, or an array in a field).
+    # A global or a function's own variable is a whole root, never inside a
+    # borrow, so only the borrow can lie inside it. Two borrows may nest
+    # either way. Reuse the depth-limited containment query only for
+    # ambiguous borrows.
     let ta=la_unwrap_type(MutableRouteWord(nodes.ptr[a].type))
     let tb=la_unwrap_type(MutableRouteWord(nodes.ptr[b].type))
     if ta <=? 0 or tb <=? 0 or ta =? tb {return true}
-    la_type_may_contain(ta tb 0) or la_type_may_contain(tb ta 0)
+    if not by {return mutable_place_may_contain(tb ta 0)}
+    if not bx {return mutable_place_may_contain(ta tb 0)}
+    mutable_place_may_contain(ta tb 0) or mutable_place_may_contain(tb ta 0)
+}
+
+# Whether a place of type t0 may lie within a place of type g0: lower_analysis.dewy's
+# la_type_may_contain, except that a pointer or a function value holds no places (a
+# route never passes through one), only the word it is. Depth-limited, O(type size).
+mutable_place_may_contain=(g0:MutableRouteWord t0:MutableRouteWord depth:MutableRouteWord):>bool=>$unsafe {
+    if depth >=? 6 {return true}
+    let g=la_unwrap_type(g0)
+    if g <=? 0 {return true}
+    let k=types.ptr[g].kind
+    if k =? 'ptr' or k =? 'fn_' or k =? 'cfn' or k =? 'polyfn' or k =? 'callable' or k =? 'effect' {
+        let t=la_unwrap_type(t0)
+        if t <=? 0 or t =? g {return true}
+        let kt=types.ptr[t].kind
+        return kt =? k or kt =? 'var' or kt =? 'param'
+    }
+    if la_types_may_alias(g t0 depth) {return true}
+    if k =? 'void_' or k =? 'bool_' or k =? 'int_' or k =? 'float_' or k =? 'str_' or k =? 'null_' or k =? 'range' or k =? 'module' or k =? 'typeval' or k =? 'none_lit' or k =? 'dimension' {return false}
+    if k =? 'array' or k =? 'fixed' or k =? 'opt' or k =? 'box' or k =? 'vec' {
+        return mutable_place_may_contain(MutableRouteWord(types.ptr[g].elem) t0 depth + 1)
+    }
+    if k =? 'tuple' {
+        let na=MutableRouteWord(types.ptr[g].nargs)
+        loop i in [0..na) {
+            if mutable_place_may_contain(targ(g i) t0 depth + 1) {return true}
+        }
+        return false
+    }
+    if k =? 'struct_' {
+        let si=MutableRouteWord(types.ptr[g].st)
+        if si <? 0 or si >=? structs.length {return true}
+        if structs.ptr[si].soa_ {return true}
+        let f0=MutableRouteWord(structs.ptr[si].fields)
+        let nf=MutableRouteWord(structs.ptr[si].nfields)
+        loop i in [0..nf) {
+            if mutable_place_may_contain(MutableRouteWord(fields.ptr[f0 + i].type) t0 depth + 1) {return true}
+        }
+        return false
+    }
+    if k =? 'enum_' {
+        let si=MutableRouteWord(types.ptr[g].st)
+        if si <? 0 or si >=? structs.length {return true}
+        if structs.ptr[si].union_ {
+            let nt=MutableRouteWord(structs.ptr[si].ntargs)
+            loop i in [0..nt) {
+                if mutable_place_may_contain(struct_targ(si i) t0 depth + 1) {return true}
+            }
+            return false
+        }
+        let v0=MutableRouteWord(structs.ptr[si].variants)
+        let nv=MutableRouteWord(structs.ptr[si].nvariants)
+        loop vi in [0..nv) {
+            let vf=MutableRouteWord(variants.ptr[v0 + vi].fields)
+            let vn=MutableRouteWord(variants.ptr[v0 + vi].nfields)
+            loop fi in [0..vn) {
+                if mutable_place_may_contain(MutableRouteWord(fields.ptr[vf + fi].type) t0 depth + 1) {return true}
+            }
+        }
+        return false
+    }
+    true
 }
 
 mutable_overlap=(a:MutableRouteWord b:MutableRouteWord):>bool=>$unsafe {
