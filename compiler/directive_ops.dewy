@@ -4,8 +4,8 @@ from p"expression_types.dewy" import (ntype)
 from p"@lib/core/os.jo" import (env)
 from p"@lib/core/rt.jo" import (__str_slice)
 from p"@lib/core/str.jo" import (find is_digit split starts_with)
-from p"ast.jo" import (NF_GENERIC NF_INBOUNDS add_flag has_flag kid kids nkids nodes)
-from p"check.jo" import (FK_LAMBDA decl_infos fns lib_dir modules)
+from p"ast.jo" import (NF_GENERIC NF_INBOUNDS NF_MUT add_flag has_flag kid kids nkids nodes)
+from p"check.jo" import (FK_LAMBDA decl_infos fns lib_dir locals modules)
 from p"checker_decl_slots.dewy" import (decl_info)
 from p"decl_rows.dewy" import (decl_row)
 from p"program_settings.dewy" import (dir_program_prepare dir_program_setting)
@@ -25,6 +25,9 @@ from p"ide_index.dewy" import (ide_esc)
 from p"ide_ops.dewy" import (ide_emit ide_pos_str)
 from p"main.jo" import (DEWY_CORE_VERSION)
 from p"witness_nodes.dewy" import (wit_text)
+from p"isolation_ops.dewy" import (isolation_children)
+from p"type_ops.dewy" import (dt)
+from p"types.jo" import (prune)
 from p"panic_inventory.dewy" import (effect_is_internal effect_panic_reason effect_shown_name)
 from p"settings.dewy" import (settings_path)
 from p"util.jo" import (files intern mkpos name_of pos_file pos_in_lib pos_off word_of_text)
@@ -610,9 +613,14 @@ dir_library_panic=(n:DirWord g:DirWord p:DirWord):>string=>$unsafe {
     let inside=if action.startswith("calling") {"`{name}`"} else {"`{name}`, which it calls,"}
     # (the reason settles g's check and its text, effect_panic_texts, on demand)
     effect_panic_reason(g p);
-    let condition=if k =? 'call' and panic_via.ptr[g] =? 0 {dir_argument_condition(n g d)} else {""}
+    let noted=if k =? 'call' and panic_via.ptr[g] =? 0 {dir_argument_condition(n g d)} else {""}
+    # (the check noted is g's first, which this call may meet: a later index may need more)
+    let [strong declaration]=if noted not=? "" {dir_strongest_index(n g d)} else {dir_no_strongest()}
+    let condition=if strong not=? "" {strong} else {noted}
     let fix=dir_panic_fix(p false false)
-    if condition not=? "" {return "{action} may panic: it needs `{condition}`, which it checks at run time, and this scope has no runtime checks (no traps): check `{condition}` before the call, or {fix}"}
+    # (a check before the call does not lift a check inside g; a contract on g's parameter does)
+    let declared=if declaration not=? "" {"parameter, `{declaration}`,"} else {"parameters"}
+    if condition not=? "" {return "{action} may panic: it needs `{condition}`, which it checks at run time, and this scope has no runtime checks (no traps): state it where `{name}` declares its {declared} so each caller proves it, or {fix}"}
     let reason=if k =? 'call' {dir_plain_reason(g)} else {""}
     if reason not=? "" {return "{action} may panic: a check inside {inside} in its module can fail at run time ({reason}), and this scope has no runtime checks (no traps): {fix}"}
     "{action} may panic: a check inside {inside} in its module can fail at run time, and this scope has no runtime checks (no traps): {fix}"
@@ -639,6 +647,56 @@ dir_plain_reason=(g0:DirWord):>string=>$unsafe {
         if c =? uint8(96) or c =? uint8(58) or c =? uint8(62) or c =? uint8(46) {return ""}
     }
     text
+}
+# The strongest literal index g's body reads on one of its array parameters, `p[3]`, as a
+# condition on the call's argument, `buf.length >? 3`, and the parameter declared with it,
+# `@p:array<uint8 length >? 3>`; ["" ""] when g reads none. A call that meets the first
+# check noted may still fail this one. O(g's body), on the error path only.
+dir_no_strongest=():>[string string]=>["" ""]
+dir_strongest_index=(n:DirWord g:DirWord d:DirWord):>[string string]=>$unsafe {
+    let params:array<DirWord>=[]
+    loop q in kids(d) {params.push(q)}
+    let best:DirWord=-1
+    let best_param:DirWord=-1
+    let stack:array<DirWord>=[DirWord(fns.ptr[g].body)]
+    loop stack.length >? 0 {
+        let m=stack.pop()
+        if m <=? 0 or nodes.ptr[m].kind =? 'lambda' {continue}
+        if nodes.ptr[m].kind =? 'index' {
+            let base=DirWord(nodes.ptr[m].a)
+            loop base >? 0 and nodes.ptr[base].kind =? 'addr' {base=DirWord(nodes.ptr[base].a)}
+            let at=DirWord(nodes.ptr[m].b)
+            if base >? 0 and nodes.ptr[base].kind =? 'ident' and at >? 0 and nodes.ptr[at].kind =? 'int_lit' and nodes.ptr[at].ival >? best {
+                loop q in 0.. and param in params {
+                    if nodes.ptr[param].name =? nodes.ptr[base].name {
+                        best=nodes.ptr[at].ival
+                        best_param=q
+                        break
+                    }
+                }
+            }
+        }
+        let mask=isolation_children(nodes.ptr[m].kind)
+        if mask <? 0 {continue}
+        if mask & 1 not=? 0 {stack.push(DirWord(nodes.ptr[m].a))}
+        if mask & 2 not=? 0 {stack.push(DirWord(nodes.ptr[m].b))}
+        if mask & 4 not=? 0 {stack.push(DirWord(nodes.ptr[m].c))}
+        if mask & 16 not=? 0 {
+            loop child in kids(m) {stack.push(child)}
+        }
+    }
+    if best <? 0 or best_param <? 0 or best_param >=? nkids(n) {return dir_no_strongest()}
+    let argument=kid(n best_param)
+    let ak=nodes.ptr[argument].kind
+    if ak =? 'array' or ak.endswith("_lit") {return dir_no_strongest()}
+    let shown=wit_text(argument)
+    if shown =? "" or shown.contains(" ") {return dir_no_strongest()}
+    let param=params[best_param]
+    let pname=name_of(DirWord(nodes.ptr[param].name))
+    let mark=if has_flag(param NF_MUT) {"@"} else {""}
+    let written=if best_param <? fns.ptr[g].params.length {dt(prune(DirWord(locals.ptr[fns.ptr[g].params[best_param]].type)))} else {""}
+    let declared=if written.startswith("array<") and written.endswith(">") and not written.contains(" ") {"{mark}{pname}:{written.byte_slice(0 (written as array<uint8>).length - 1)} length >? {best}>"} else {""}
+    ["{shown}.length >? {best}" declared]
 }
 # g's own check as a condition on the call's arguments: the text after "needs" of its
 # runtime check, when it names only g's parameters and their lengths. O(text).

@@ -81,7 +81,7 @@ def test_library_check_names_the_function(compiler, tmp_path):
 def test_library_check_on_arguments_names_the_condition(compiler, tmp_path):
     err = library_error(compiler, tmp_path, 'pick = (values:array<int> n:int64):>int => at(values n)\nmain = () => printl(pick([1 2 3] 1))\n')
     assert 'error: calling `at` may panic: it needs `0 <=? n <? values.length`, which it checks at run time' in err, err
-    assert 'check `0 <=? n <? values.length` before the call, or opt in' in err, err
+    assert 'state it where `at` declares its parameters so each caller proves it, or opt in' in err, err
 
 
 def test_library_check_in_a_helper(compiler, tmp_path):
