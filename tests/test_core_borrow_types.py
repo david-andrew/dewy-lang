@@ -1,7 +1,6 @@
 """mutable_argument_routes must rule out both identity and nested storage.
 
 The direct arena call has the shape of string_domains calling ld_literals.
-The pinned bootstrap compiler still needs its local copy.
 """
 from pathlib import Path
 
