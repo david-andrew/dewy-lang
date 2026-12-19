@@ -188,16 +188,18 @@ def wrapped(text, width):
 def test_long_lines_wrap_and_redraw_cleanly(term):
     t = term(cols=20)
     ones = '+'.join(['1'] * 16)
-    t.type(ones.encode(), ones[-4:])
-    assert input_rows(t) == wrapped('>>> ' + ones, 20)
+    # (the whole wrapped input: its last characters, `+1+1`, are on its first row too, so a
+    # wait for them could return before the second row is drawn)
+    t.send(ones.encode())
+    t.wait(lambda s: input_rows_of(s) == wrapped('>>> ' + ones, 20), 'the wrapped input')
     # (a line break in the middle of the wrapped line, and an edit on it)
     t.send(HOME + b'40' + ALT_ENTER + b'2')
     t.wait(lambda s: input_rows_of(s) == ['>>> 40', *wrapped('... 2' + ones, 20)], 'the second line')
     t.type(ENTER, '\n36\n')
     # (exactly a row wide: the cursor waits at the start of the next row)
-    t.type(b'0123456789abcdef', 'cdef')
-    with t.lock:
-        assert (t.screen.y, t.screen.x) == (len(t.screen.text().split('\n')), 0)
+    # (the cursor moves after the text is drawn: wait for both)
+    t.send(b'0123456789abcdef')
+    t.wait(lambda s: 'cdef' in s.text() and (s.y, s.x) == (len(s.text().split('\n')), 0), 'the cursor at the next row')
 
 
 def test_tab_indents_at_the_start_of_a_line_and_completes_after_text(term):
