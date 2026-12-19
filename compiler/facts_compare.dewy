@@ -1420,6 +1420,8 @@ fact_compare=(s:FactState op0:Tok a0:CompareWord b0:CompareWord twins:bool=true)
     if op =? 'eq' {
         if x.hi <? y.lo or y.hi <? x.lo or x.nz and y.lo =? 0 and y.hi =? 0 or y.nz and x.lo =? 0 and x.hi =? 0 {return int64(invert)}
         if x.lo =? x.hi and y.lo =? y.hi {return int64((x.lo =? y.lo) not=? invert)}
+        # (one side chosen between constants the other is none of)
+        if (if y.lo =? y.hi {fact_choice_eq(s a y)} else if x.lo =? x.hi {fact_choice_eq(s b x)} else {-1}) =? 0 {return int64(invert)}
     }
     else if op =? 'lt' {
         if x.hi <? y.lo {return 1}
@@ -1578,6 +1580,50 @@ fact_compare=(s:FactState op0:Tok a0:CompareWord b0:CompareWord twins:bool=true)
     let aff:CompareWord=CompareWord(fact_affine_compare(s op a b))
     if invert and aff >=? 0 {return int64(1 - aff)}
     int64(aff)
+}
+# A value an `if` chose between known constants: one projection per constant, at most
+# FACT_CHOICES, selectors FACT_CHOICE - k (-100..-107). `if n >? 0 {3} else {1}` is 1 or 3, the gap
+# its hull loses and a literal union `1 | 3` needs (fc_if). O(choices).
+const FACT_CHOICE:int64=-100
+const FACT_CHOICES:int64=8
+# (set once a function records any choice: other functions' comparisons skip the lookup)
+let fact_choice_on=false
+fact_choice_reset=():>void=>{fact_choice_on=false}
+# The constants v may be: itself where exact, else its recorded choices, else none.
+fact_choices=(s:FactState v:CompareWord):>array<int64>=>$unsafe {
+    if v <=? 0 {return []}
+    let b=fact_bound(s v)
+    if not b.wide and b.lo =? b.hi {return [b.lo]}
+    if not fact_choice_on {return []}
+    let out:array<int64>=[]
+    loop k in [CompareWord(0)..FACT_CHOICES) {
+        let p=fact_projection_find(s v FACT_CHOICE - k false)
+        if p <? 0 {break}
+        let c=fact_bound(s s.projections[p].value)
+        if c.wide or c.lo not=? c.hi {return []}
+        out.push(c.lo)
+    }
+    out
+}
+# The joined value of two arms that each hold known constants: the union of them.
+fact_choice_join=(@joined:FactState selected:CompareWord a:FactState y:CompareWord b:FactState z:CompareWord):>void=>$unsafe {
+    if not a.live or not b.live or not joined.live {return}
+    let all=fact_choices(a y)
+    if all.length =? 0 {return}
+    loop c in fact_choices(b z) {
+        if not all.contains(c) {all.push(c)}
+    }
+    if all.length <? 2 or all.length >? FACT_CHOICES or joined.projections.length + all.length >=? FACT_CAP {return}
+    fact_choice_on=true
+    loop k in 0.. and c in all {fact_add_projection(@joined FactProjection(selected FACT_CHOICE - k false fact_constant(@joined c)))}
+}
+# `v =? c` for a constant c and a value with recorded choices: 0 where c is none of them.
+fact_choice_eq=(s:FactState v:CompareWord c:FactBound):>int64=>$unsafe {
+    if not fact_choice_on or fact_projection_find(s v FACT_CHOICE false) <? 0 {return -1}
+    let all=fact_choices(s v)
+    if all.length =? 0 {return -1}
+    if all.contains(c.lo) {return -1}
+    0
 }
 fact_compare_ref=(@s:FactState op0:Tok a0:CompareWord b0:CompareWord):>int64=>$unsafe {
     fact_compare(s op0 a0 b0)
