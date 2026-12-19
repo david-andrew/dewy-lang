@@ -11604,6 +11604,8 @@ rd_dc_bare_literal=(@reader_ctx:ParserContext @reader_nodes:array<Node> pos:int6
     let text:bool=rd_dc_pattern_text(@reader_ctx token)
     let leaf:int64=rd_dc_int_leaf(@reader_ctx reader_ctx.at)
     if leaf =? 0 and (token.kind =? 'boolean' or none_word or text) {leaf = 1}
+    # (`b' ' | b'\t'`: bytes joined, the union `32 | 9` reads; one byte alone is rd_dc_pattern's)
+    if leaf =? 0 and rd_dc_byte_start(@reader_ctx) and reader_ctx.tokens[int64<overflow='wrap'>(reader_ctx.at) + 2].symbol =? 'pipe' {leaf = 2}
     if leaf =? 0 {return 0}
     let after:DewyToken=reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + int64<overflow='wrap'>(leaf))].symbol
     if after =? 'pipe' {
@@ -11666,7 +11668,18 @@ rd_dc_pattern=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$uns
     if (token.symbol =? 'langle') {
         reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
         let literal:DewyLexeme=reader_ctx.tokens[reader_ctx.at]
-        # `<b'x'>`: a byte (dw_byte_char)
+        # `<b'x'>`: a byte (dw_byte_char); `<b' ' | b'\t'>`, bytes joined, a type as `<32|9>` is
+        if rd_dc_byte_start(@reader_ctx) and reader_ctx.tokens[int64<overflow='wrap'>(reader_ctx.at) + 2].symbol =? 'pipe' {
+            reader_ctx.reader.dc_type_args = (int64<overflow='wrap'>(reader_ctx.reader.dc_type_args) + 1)
+            let t:int64=rd_dc_literal_union(@reader_ctx @reader_nodes 0 0 pos)
+            reader_ctx.reader.dc_type_args = (int64<overflow='wrap'>(reader_ctx.reader.dc_type_args) - 1)
+            if ((t =? 0) or (not rd_dn_accept(@reader_ctx 'rangle'))) {
+                return 0
+            }
+            let p:int64=node_mk(@reader_nodes 'ptype' pos)
+            reader_nodes[p].a = int32<overflow='wrap'>(t)
+            return p
+        }
         if rd_dc_byte_start(@reader_ctx) {
             let p:int64=rd_dc_byte_pattern(@reader_ctx @reader_nodes pos)
             if ((p =? 0) or (not rd_dn_accept(@reader_ctx 'rangle'))) {
@@ -15096,6 +15109,15 @@ rd_dc_type_member=(@reader_ctx:ParserContext @reader_nodes:array<Node> @texts:ar
                 texts.push(rd_name_of(@reader_ctx sid))
             }
         }
+        return 0
+    }
+    # (`b' '`: a byte, the integer it is, so `b' ' | b'\t'` joins bytes as `32 | 9` does)
+    if rd_dc_byte_start(@reader_ctx) {
+        let byte:int64=rd_dc_byte_pattern(@reader_ctx @reader_nodes rd_mkpos(reader_ctx.file token.start))
+        if byte =? 0 {return (-1)}
+        let v:int64=reader_nodes[int64<overflow='wrap'>(reader_nodes[byte].a)].ival
+        ints.push(v);
+        ints.push(v);
         return 0
     }
     let leaf:int64=rd_dc_int_leaf(@reader_ctx reader_ctx.at)

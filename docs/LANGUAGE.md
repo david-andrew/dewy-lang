@@ -7001,7 +7001,8 @@ branch's union elements hold is an array of that union: with `a:int|array<int|st
 to its value, and its fallback remains lazy.
 
 `match` supports typed bindings, literals and `_` as a fallback. A literal (a string,
-an integer, `true`, `false` or `none`), or literals joined with `|`, may stand bare on the
+an integer, a byte `b'x'`, `true`, `false` or `none`), or literals joined with `|`
+(`b' ' | b'\t' => ...` matches either byte), may stand bare on the
 left of an arm, inside sequence patterns too: `"quit" => ...`, `0 => ...`,
 `"+" | "-" => ...` and `("users" id) => ...` are `<"quit">`, `<0>`, `<'+'|'-'>` and
 `(<"users"> id)`. Any other bare name arm matches every value and binds it, with a
