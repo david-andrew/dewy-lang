@@ -1184,5 +1184,32 @@ ref_sib_permutable=(place:RefineSibWord t:RefineSibWord):>bool=>$unsafe {
     let record=ref_sib_record(place)
     if record =? 0 {return false}
     if ref_sib_contract(t) or ref_sib_lists(t) {return ref_sib_free(place t)}
-    types.ptr[prune(t)].kind not=? 'refined' and ref_sib_only_bounds(record RefineSibWord(nodes.ptr[ref_sib_place_field(place)].aux))
+    let at=RefineSibWord(nodes.ptr[ref_sib_place_field(place)].aux)
+    if types.ptr[prune(t)].kind not=? 'refined' and ref_sib_only_bounds(record at) {return true}
+    # (a field whose own contract relates lengths only, `buf:array<T length >? 0>`, and
+    # that others name only by its length, `head:addr<(<? buf.length)>`: a permutation
+    # keeps every length)
+    if types.ptr[prune(t)].kind =? 'refined' {
+        loop atom in ref_predicates[RefineSibWord(types.ptr[prune(t)].st)] {
+            if not ref_length_atom(atom) {return false}
+        }
+    }
+    ref_sib_length_named(record at)
+}
+# Does every contract of record t that names field `at` name only its length, or bound
+# the elements of a field by it? O(fields x atoms).
+ref_sib_length_named=(t:RefineSibWord at:RefineSibWord):>bool=>$unsafe {
+    let si=RefineSibWord(types.ptr[t].st)
+    loop i in [0..RefineSibWord(structs.ptr[si].nfields)) {
+        if i =? at {continue}
+        let ft=prune(RefineSibWord(fields.ptr[RefineSibWord(structs.ptr[si].fields) + i].type))
+        if types.ptr[ft].kind not=? 'refined' {continue}
+        loop atom in ref_predicates[RefineSibWord(types.ptr[ft].st)] {
+            if ref_sib_atom(atom) or ref_sib_list_atom(atom) {continue}
+            loop term in [atom.a atom.b] {
+                if term.kind =? 5 and term.value =? at and (term.path.length not=? 1 or term.path[0] not=? -1) {return false}
+            }
+        }
+    }
+    true
 }

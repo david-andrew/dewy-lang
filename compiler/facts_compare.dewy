@@ -1871,6 +1871,15 @@ fact_assume_wide=(@s:FactState op:Tok a:CompareWord b:CompareWord @x:FactBound @
     x.wide or y.wide
 }
 
+# lo <? hi just learned: each interval narrowed past the other's end, as fact_assume's
+# `<?`, an open `int` endpoint at MIN/MAX moving nothing. O(1).
+fact_strict_narrow=(@lo:FactBound @hi:FactBound s:FactState a:CompareWord b:CompareWord):>void=>$unsafe {
+    let lo_open=lo.lo =? FACT_MIN and fact_open_endpoint(s a false)
+    let hi_open=hi.hi =? FACT_MAX and fact_open_endpoint(s b true)
+    if lo.wide or hi.wide or CompareWord(hi.hi) =? FACT_MIN or CompareWord(lo.lo) =? FACT_MAX {return}
+    if not hi_open and CompareWord(hi.hi) - 1 <? CompareWord(lo.hi) {lo.hi=CompareWord(hi.hi) - 1}
+    if not lo_open and CompareWord(lo.lo) + 1 >? CompareWord(hi.lo) {hi.lo=CompareWord(lo.lo) + 1}
+}
 fact_disj_target=(@s:FactState v:CompareWord @budget:CompareWord):>CompareWord=>$unsafe {
     if v <=? 0 or budget <=? 0 {return 0}
     budget -= 1
@@ -2215,12 +2224,26 @@ fact_assume=(@s:FactState v:CompareWord truth:bool known0:CompareWord=-2):>void=
             fact_assume_text_eq(@s a b)
         }
     }
-    else if op =? 'ne' {
+    let ne_low:CompareWord=0
+    let ne_high:CompareWord=0
+    if op =? 'ne' {
         # A disequality tightens an already ordered symbolic pair too.
         # The existing bounded indexed path query supplies the ordering.
         if x.lo not=? x.hi and y.lo not=? y.hi {
-            if fact_distance_ref(@s a b 0) {fact_difference(@s a b (-1) t_origin)}
-            else if fact_distance_ref(@s b a 0) {fact_difference(@s b a (-1) t_origin)}
+            # (and narrows both intervals as `<?` would: `n <=? m` then `n not=? m` leaves
+            # room for n + 1 below m's bound)
+            if fact_distance_ref(@s a b 0) {
+                fact_difference(@s a b (-1) t_origin)
+                ne_low=a
+                ne_high=b
+            }
+            else if fact_distance_ref(@s b a 0) {
+                fact_difference(@s b a (-1) t_origin)
+                ne_low=b
+                ne_high=a
+            }
+            if ne_low =? a {fact_strict_narrow(@x @y s a b)}
+            else if ne_low =? b {fact_strict_narrow(@y @x s b a)}
         }
         if y.lo =? 0 and y.hi =? 0 {x.nz=true}
         if x.lo =? 0 and x.hi =? 0 {y.nz=true}
@@ -2281,6 +2304,14 @@ fact_assume=(@s:FactState v:CompareWord truth:bool known0:CompareWord=-2):>void=
     if (op =? 'lt' or op =? 'le') and s.differences.length >? 0 {
         if x.hi <? x0.hi {fact_row_narrow(@s a true)}
         if y.lo >? y0.lo {fact_row_narrow(@s b false)}
+    }
+    if ne_low >? 0 and s.differences.length >? 0 {
+        let lo_b=if ne_low =? a {x} else {y}
+        let lo_0=if ne_low =? a {x0} else {y0}
+        let hi_b=if ne_low =? a {y} else {x}
+        let hi_0=if ne_low =? a {y0} else {x0}
+        if lo_b.hi <? lo_0.hi {fact_row_narrow(@s ne_low true)}
+        if hi_b.lo >? hi_0.lo {fact_row_narrow(@s ne_high false)}
     }
     let ft=fact_terms.ptr
     if op =? 'lt' or op =? 'le' {

@@ -1,0 +1,36 @@
+# quick
+# A method's own object passed on to another method keeps the fields the callee
+# keeps; a field not read before the call held its contract before it; a call
+# that grows a length by at least one on every return says so; a field every
+# call in a loop keeps stays.
+Ring:type = [
+    buf:array<int length >? 0> = [0]
+    head:addr<(<? buf.length)> = 0
+    len:addr<(<=? buf.length)> = 0
+    room = (old:addr<len <=? old <=? buf.length>):>addr => old - len
+    grow_one = ():>void => {
+        let new_cap = max(buf.length * 2 4)
+        loop buf.length <? new_cap {buf.push(0)}
+    }
+    settle = ():>void => {if head >? 2 {head = 1}}
+    grow = ():>addr => {
+        let old_cap = buf.length
+        grow_one()
+        settle()
+        room(old_cap)
+    }
+    push_back = (v:int):>void => {
+        if len =? buf.length {grow();}
+        buf[(head + len) % buf.length] = v
+        len += 1
+    }
+    spin = (_k:addr<(<=? len)>):>void => {if buf.length >? 1 {head = (head + 1) % buf.length}}
+]
+main = () => {
+    let r = Ring[]
+    loop i in [0..args.length + 9) {r.push_back(i)}
+    if r.len >? 3 {
+        loop i in [0..5) {r.spin(3)}
+    }
+    printl(r.len r.buf.length)
+}

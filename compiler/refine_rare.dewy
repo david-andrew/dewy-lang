@@ -27,6 +27,8 @@ from p"checks_builders.dewy" import (bc_block bc_call bc_field bc_ident bc_let b
 from p"checks_thin.dewy" import (check_assign readonly_global refine_resume resolve_type)
 from p"checks_thin_expr.dewy" import (ref_literal_holds str_set_within is_map_type)
 from p"expr.jo" import (CV IN last_checked)
+from p"path_narrowing.dewy" import (narrow_path path_key)
+from p"optional_fill.dewy" import (opt_fill opt_fill_at)
 from p"literal_context.dewy" import (kid_lit)
 from p"callable_checks.dewy" import (callable_shape_eq)
 from p"facts.jo" import (FACT_CAP FACT_ELEMENT_BELOW FACT_ELEMENT_COPY FACT_ELEMENT_VALUE FACT_SELF_BOUND FactProjection FactState fact_requests fact_terms)
@@ -1121,14 +1123,31 @@ ref_length_mutation=(n:int64 r:int64):>int64=>$unsafe {
     if id not=? IN.push and id not=? IN.pop and id not=? IN.insert and id not=? IN.remove and id not=? IN.clear and id not=? IN.extend and id not=? IN.resize and id not=? IN.truncate and id not=? IN.setlen {return r}
     let place=kid(n 0)
     let t=prune(refine_storage(place ntype(place)))
-    if types.ptr[t].kind not=? 'refined' and not ref_dependent_ancestor(place) {return r}
+    # (a present optional whose payload has a contract, `buf:array<T length =? s.length>?`
+    # narrowed to its array: the change runs on a candidate stored back whole, which checks the
+    # payload as any store into the optional does (ref_field_store, ref_opt_arm_check))
+    let tk=types.ptr[t].kind
+    let field=if tk =? 'refined' or tk =? 'opt' {ref_payload_field(place)} else {0}
+    let payload=field >? 0
+    if payload {
+        # (the optional itself, not narrowed to present: the change has no array to run on as a
+        # candidate, so it is refused; narrowed, it is checked as a store)
+        if tkind(prune(ntype(place))) =? 'opt' {
+            let shown=wit_text(place)
+            let what=if shown =? "" {"this optional"} else {"`{shown}`"}
+            let narrowed=if shown =? "" {"if it isnt? none \{ ... }"} else {"if {shown} isnt? none \{ {shown}.{ref_pair_op_name(id)}(...) }"}
+            fatal(nodes.ptr[n].pos "`{ref_pair_op_name(id)}` changes the length of {what}'s payload, which its record's contract ties to a sibling: narrow it to present first (`{narrowed}`), so that the changed array is checked as a store")
+        }
+        t=prune(RefineRareWord(types.ptr[prune(refine_storage(field ntype(field)))].elem))
+    }
+    else if types.ptr[t].kind not=? 'refined' and not ref_dependent_ancestor(place) {return r}
     # (a dependent record's sibling may bound this length: it publishes a candidate whole)
-    if ref_self_active and ref_self_contract(t) and (not ref_dependent_ancestor(place) or ref_sib_self_grows(id place t)) and ref_self_grow(n id place t) {return r}
+    if not payload and ref_self_active and ref_self_contract(t) and (not ref_dependent_ancestor(place) or ref_sib_self_grows(id place t)) and ref_self_grow(n id place t) {return r}
     # (a change that keeps a sibling bound on elements: ref_sib_in_place)
-    if ref_self_active and ref_sib_in_place(n id place t) {return r}
+    if not payload and ref_self_active and ref_sib_in_place(n id place t) {return r}
     # (fields whose lengths are tied change in a run of statements: ref_pair_role)
     let hints_from:RefineRareWord=-1
-    if id not=? IN.resize and id not=? IN.setlen and ref_pair_record(place) not=? 0 {
+    if not payload and id not=? IN.resize and id not=? IN.setlen and ref_pair_record(place) not=? 0 {
         let role=ref_pair_role(n place)
         if role not=? 0 {
             if ref_self_active {ref_sib_run_value(n id place t)}
@@ -1152,7 +1171,7 @@ ref_length_mutation=(n:int64 r:int64):>int64=>$unsafe {
     }
     loop i in [1..args.length) {args[i]=capture_value(args[i] ntype(args[i]) @before)}
     let candidate:RefineRareWord=0
-    if ref_length_route(place t) {
+    if not payload and ref_length_route(place t) {
         let direct=ref_length_direct(id place t args nodes.ptr[n].pos)
         if direct >? 0 {
             if args.length >? 1 {ref_length_operands[direct]=kids(n)[1..]}
@@ -1172,9 +1191,9 @@ ref_length_mutation=(n:int64 r:int64):>int64=>$unsafe {
     if r not=? T_VOID {result=capture_value(operation r @before)}
     else {before.push(bc_stmt(operation nodes.ptr[n].pos))}
     if candidate not=? 0 {
-        let assigned=bc_assign(place copy_checked(candidate) nodes.ptr[n].pos)
+        let assigned=bc_assign(if payload {copy_place(field)} else {place} copy_checked(candidate) nodes.ptr[n].pos)
         before.push(check_assign(assigned))
-        if ref_self_active and ref_self_contract(t) {ref_self_shrink(assigned place id)}
+        if not payload and ref_self_active and ref_self_contract(t) {ref_self_shrink(assigned place id)}
     }
     if result not=? 0 {before.push(bc_stmt(result nodes.ptr[n].pos))}
     let block=bc_block(before nodes.ptr[n].pos)
@@ -1186,6 +1205,30 @@ ref_length_mutation=(n:int64 r:int64):>int64=>$unsafe {
         loop k in [hints_from..refine_requests.length) {ref_pair_hints[refine_requests[k].node]=hint}
     }
     r
+}
+# The optional record field a place reads, narrowed to present (an alias of `unwrap(o.buf)`)
+# or not (the field itself, which a length change changes where present), where its payload
+# has a contract, else 0. O(alias links), at most four.
+ref_payload_field=(place:RefineRareWord):>RefineRareWord=>$unsafe {
+    let e=place
+    # (aliases and unwraps in a chain: a method's receiver temporary of `o.buf.clear()` is an
+    # alias of the unwrapped alias of the field, at most four links)
+    loop k in 0..4 {
+        if e <=? 0 {return 0}
+        if nodes.ptr[e].kind =? 'ident' and nodes.ptr[e].aux =? int32(1) {
+            let l=RefineRareWord(nodes.ptr[e].sym)
+            if RefineRareWord(locals.ptr[l].flags) & LF_ALIAS =? 0 or locals.ptr[l].alias <=? 0 {return 0}
+            e=RefineRareWord(locals.ptr[l].alias)
+        }
+        else if nodes.ptr[e].kind =? 'unwrap' or nodes.ptr[e].kind =? 'narrow' {e=RefineRareWord(nodes.ptr[e].a)}
+        else {break}
+    }
+    let pt=prune(ntype(place))
+    if tkind(pt) =? 'opt' {pt=prune(RefineRareWord(types.ptr[pt].elem))}
+    if e <=? 0 or nodes.ptr[e].kind not=? 'field' or tkind(representation_type(pt)) not=? 'array' {return 0}
+    let st=prune(refine_storage(e ntype(e)))
+    if types.ptr[st].kind not=? 'opt' or types.ptr[prune(RefineRareWord(types.ptr[st].elem))].kind not=? 'refined' {return 0}
+    e
 }
 ref_field_store=(statement:int64 target:int64):>int64=>$unsafe {
     let a=RefineRareWord(nodes.ptr[statement].a)
@@ -1228,6 +1271,10 @@ ref_field_store=(statement:int64 target:int64):>int64=>$unsafe {
         check_expr(value stored);
         value=last_checked
     }
+    # (an optional field given a value holds it from here on, as an ordinary store's does)
+    let held=prune(ntype(value))
+    let filled=types.ptr[prune(stored)].kind =? 'opt' and types.ptr[held].kind not=? 'opt' and held not=? T_VOID
+    let fill=if filled {opt_fill_at(lhs held value)} else {-1}
     coerce(value stored);
     value=capture_value(value stored @before)
     if not compound {
@@ -1265,6 +1312,10 @@ ref_field_store=(statement:int64 target:int64):>int64=>$unsafe {
     nodes.ptr[store].b=int32(ctor)
     nodes.ptr[store].op_ext=node_with_op(nodes.ptr[store].op_ext (int32(47)))
     store=check_assign(store)
+    if filled and (path_key(lhs) as array<uint8>).length >? 0 {
+        narrow_path(lhs (-2) true)
+        if fill >=? 0 {opt_fill(fill lhs pos)}
+    }
     before.push(store)
     bc_block(before pos)
 }
@@ -1355,7 +1406,8 @@ ref_array_call_prepare=(decl:int64 @args:array<int64> ptypes:array<int64> writte
     let sibling=name =? "__dewy_insert" and ref_self_active and ref_sib_free(place t)
     # (a permutation of a field bounded by a sibling, or of a sibling only such bounds name, keeps
     # the values and lengths, whatever a callback does: in place, as an `@` argument)
-    if name not=? "__dewy_insert" and ref_self_active and ref_sib_permutable(place t) {
+    # (without ref_self_active no field bounds a sibling's elements: ref_sib_length_named)
+    if name not=? "__dewy_insert" and ref_sib_permutable(place t) {
         ref_nd_receivers[place]=true
         return out
     }
@@ -1734,8 +1786,8 @@ ref_field_argument=(n:int64 ft:int64):>void=>$unsafe {
 # keeps its value, retagged, and its payload, where present, is checked against the call's
 # arguments, as a union's refined arm is (a check node outside the tree: facts_forks
 # fact_call_arguments decides it, and lowering tests it where unproven, refine_ops
-# refine_gen_args). Only for an integer payload of the same representation; any other
-# optional is rebuilt by coerce (and its payload checked where it is made). O(1).
+# refine_gen_args). Only for an integer or array payload of the same representation; any
+# other optional is rebuilt by coerce (and its payload checked where it is made). O(1).
 ref_opt_arm_check=(n:int64 to0:int64):>bool=>$unsafe {
     let to=prune(to0)
     let source=prune(ntype(n))
@@ -1744,7 +1796,7 @@ ref_opt_arm_check=(n:int64 to0:int64):>bool=>$unsafe {
     if types.ptr[t].kind not=? 'refined' or not (ref_has_formals(t) or ref_has_fields(t)) {return false}
     let m=prune(RefineRareWord(types.ptr[source].elem))
     let rep=representation_type(t)
-    if not is_int(rep) or not type_eq(representation_type(m) rep) {return false}
+    if not is_int(rep) and tkind(rep) not=? 'array' or not type_eq(representation_type(m) rep) {return false}
     let owner=if cx >=? 0 {RefineRareWord(ctxs.ptr[cx].inst)} else {0}
     let c=RefineRareWord(nodes.length)
     nodes.push(Node(kind='conv' pos=nodes.ptr[n].pos a=int32(n) aux=int32(int64(CV.refinement)) type=int32(m) flags=int32(NF_CHECKED) op_ext=node_with_aux2(uint32(0) int32(t))))

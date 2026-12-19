@@ -4393,6 +4393,17 @@ bl_refinement_uses_param=(e:BlWord):>bool=>$unsafe {
     false
 }
 
+# A constructor argument's optional payload check the facts left unproven (refine_rare
+# ref_opt_arm_check): the IR's constructor lowering tests it (refine_ops ref_gen_opt_arm). O(args).
+bl_ctor_opt_arm=(e:BlWord):>bool=>$unsafe {
+    if not refine_active or ref_opt_arms.length =? 0 {return false}
+    let lbase:BlWord=BlWord(nodes.ptr[e].list)
+    loop i in [0..BlWord(nodes.ptr[e].nlist)) {
+        let a=BlWord(lists.ptr[lbase + i])
+        if a not=? 0 and ref_opt_arms.has(a) and nodes.ptr[BlWord(ref_opt_arms[a])].ival not=? 1 {return true}
+    }
+    false
+}
 bl_call_has_unproven_ref=(e:BlWord):>bool=>$unsafe {
     let lbase:BlWord=BlWord(nodes.ptr[e].list)
     let na:BlWord=BlWord(nodes.ptr[e].nlist)
@@ -4716,7 +4727,7 @@ bl_scan_call=(e:BlWord):>bool=>$unsafe {
             if nodes.ptr[a].kind =? 'conv' and nodes.ptr[a].aux =? int32(int64(CV.refinement)) and nodes.ptr[a].ival not=? 1 and bl_refinement_uses_param(a) {return false}
             bl_scan_push(a)
         }
-        return true
+        return not bl_ctor_opt_arm(e)
     }
     if aux =? 3 {
         let tinfo=bl_tinfo(BlWord(nodes.ptr[e].type))
@@ -8407,6 +8418,7 @@ bl_eval_call_struct=(e:BlWord t:BlWord):>void=>$unsafe {
         let tinfo=bl_tinfo(BlWord(nodes.ptr[e].type))
         if (tinfo & 1) =? 0 or types.ptr[(tinfo >> 8) & 0xFFFFFF].kind not=? 'struct_' {bl_bail=true; return}
     }
+    if bl_ctor_opt_arm(e) {bl_bail=true; return}
     let si:BlWord=BlWord(types.ptr[t].st)
     layout(t)
     let sz=XWord(tsize(t))

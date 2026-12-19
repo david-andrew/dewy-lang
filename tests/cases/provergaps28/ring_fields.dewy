@@ -1,0 +1,45 @@
+# quick
+# A ring buffer's invariants as declared field contracts: a full buffer grows
+# before len grows, `len not=? buf.length` with `len <=? buf.length` leaves room,
+# and a permutation of buf keeps the lengths head and len are bounded by.
+Ring:type = [
+    buf:array<int64 length >? 0> = [0]
+    head:addr<(<? buf.length)> = 0
+    len:addr<(<=? buf.length)> = 0
+
+    push_back = (v:int64):>void => {
+        if len =? buf.length {buf.push(0)}
+        buf[(head + len) % buf.length] = v
+        len += 1
+    }
+    try_push = (v:int64):>bool => {
+        if len not=? buf.length {
+            buf[(head + len) % buf.length] = v
+            len += 1
+            return true
+        }
+        false
+    }
+    pop_front = ():>int64? => {
+        if len =? 0 {return none}
+        let v = buf[head]
+        head = (head + 1) % buf.length
+        len -= 1
+        v
+    }
+    flip = ():>void => {
+        buf.reverse()
+        buf.swap(0 head)
+        buf.sort()
+    }
+]
+main = () => {
+    let r = Ring[]
+    r.push_back(4)
+    r.push_back(5)
+    r.push_back(6)
+    printl(r.try_push(7) r.len r.buf.length)
+    printl(r.pop_front r.pop_front)
+    r.flip()
+    printl(r.buf[r.head] r.len)
+}

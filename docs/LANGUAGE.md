@@ -68,6 +68,7 @@ runs it as `<stdin>.dewy` in the current directory: `echo 'printl"hi"' | dewy`,
 | --- | --- |
 | `usize` for an index | `addr`, the nonnegative index type, as in `at:addr<(<? xs.length)>`. |
 | `a.saturating_sub(b)` | `max(a - b 0)` |
+| A struct's SAFETY invariants on its fields (`head < cap`, `len <= cap`) | Field contracts that name a sibling, as in `buf:array<T? length >? 0>`, `head:addr<(<? buf.length)>` and `len:addr<(<=? buf.length)>`: every store is checked and every read knows them, so the methods need no checks. |
 
 ## Test a project
 

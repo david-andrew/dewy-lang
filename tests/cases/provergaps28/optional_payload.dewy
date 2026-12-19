@@ -1,0 +1,46 @@
+# quick
+# An optional field's payload keeps the field's contract where it is present, and
+# a store of a value makes the field hold one, as for an unrefined optional.
+Lazy:type = [
+    s:array<uint8>
+    buf:array<uint8 length =? s.length>? = none
+    w:addr<(<=? s.length)> = 0
+    at = (i:addr<(<? s.length)>):>uint8 => {
+        if buf isnt? none {return buf[i]}
+        s[i]
+    }
+    put = (c:uint8 w <? s.length):>void => {
+        if buf is? none {
+            if s[w] =? c {
+                w += 1
+                return
+            }
+            let fresh = zeros<uint8>(s.length)
+            fresh[..w) = s[..w)
+            buf = fresh
+        }
+        buf[w] = c
+        w += 1
+    }
+]
+Reading:type = [
+    ceiling:int
+    score:int<(<=? ceiling)> | none
+]
+need = (a:int b:int<(>=? a)>):>int => b - a
+show = (r:Reading):>int => {
+    if r.score isnt? none {return need(r.score r.ceiling)}
+    0
+}
+main = () => {
+    let out = Lazy[s=[loop a in [0..args.length + 3) uint8(a % 200 + 7)]]
+    let i:addr = 0
+    # write
+    printl(out.at(i))
+    if out.w <? out.s.length {out.put(7)}
+    if out.w <? out.s.length {out.put(1)}
+    if out.s.length >? 1 {printl(out.w out.at(1))}
+    let r = Reading[args.length + 3 none]
+    if r.ceiling >? 1 {r.score = 1}
+    printl(show(r))
+}

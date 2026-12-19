@@ -12,10 +12,10 @@ from p"facts_index_writes.dewy" import (fact_add_projection fact_add_projection_
 from p"facts_projection_queries.dewy" import (fact_projection_find fact_projection_find_ref fact_projection_first fact_projection_first_ref fact_projection_after fact_projection_after_ref)
 from p"refine.dewy" import (refine_active ref_self_active fact_pair_transient)
 from p"refine_transfers.dewy" import (ref_assume)
-from p"refine_metadata.dewy" import (ref_encoded ref_has_fields)
+from p"refine_metadata.dewy" import (ref_encoded ref_has_fields ref_field_refined)
 from p"refinement_types.dewy" import (FACT_MAX FactBound FactReason FactTerm)
 from p"string_domains.dewy" import (string_set_tests)
-from p"types.jo" import (T_BOOL T_MATH_INT T_U64 fields is_int secrets_seen structs types T_INT T_STR tkind telem)
+from p"types.jo" import (T_BOOL T_MATH_INT T_U64 fields is_int prune secrets_seen structs types T_INT T_STR tkind telem)
 from p"checker_types.dewy" import (tb_prim_hi)
 from p"effect_types.dewy" import (PlaceIdentity)
 from p"place_routes.dewy" import (place_scalar_root)
@@ -346,6 +346,16 @@ fact_project=(@s:FactState base:ValueBuildWord selector:ValueBuildWord element:b
     v
 }
 
+# An optional field's payload, read where it is present (a narrowing's -4), holds the
+# field's contract, which every store checked: `buf:array<uint8 length =? s.length>?`,
+# `score:int<(<=? ceiling)> | none`. base is the record; field_type the field's stored type.
+# O(atoms).
+fact_payload_contract=(@s:FactState base:ValueBuildWord field_type:ValueBuildWord payload:ValueBuildWord):>void=>$unsafe {
+    if not refine_active or payload <=? 0 or base <=? 0 or fact_pair_transient or types.ptr[prune(field_type)].kind not=? 'opt' {return}
+    let pt=ref_field_refined(field_type)
+    if pt =? prune(field_type) or not ref_has_fields(pt) {return}
+    ref_assume(pt payload fact_field_args(@s base) @s)
+}
 # Exact integers use ordinary bounds except for uint64, whose bounds are
 # biased by 2^63. Keep the two encodings of a captured value together.
 const FACT_SIGNED_TWIN = -52

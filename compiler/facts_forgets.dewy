@@ -2,6 +2,7 @@ $runtime_checks
 from p"errors.dewy" import (nominal_parent)
 from p"numeric_library_types.dewy" import (is_nd)
 from p"facts_library.dewy" import (fact_keeps_length_call)
+from p"refine_metadata.dewy" import (ref_has_fields)
 from p"storage_place_checks.dewy" import (place_stable_global raw_globals)
 from p"checker_source_positions.dewy" import (dewy_at)
 from p"expression_types.dewy" import (ntype)
@@ -30,7 +31,7 @@ from p"checks_thin_expr.dewy" import (is_fn_type is_map_type nd_elem)
 from p"checks_shaped.dewy" import (shape_field_type)
 from p"facts.jo" import (FACT_LENT FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_TOTAL fact_probe_disjoint FACT_CAP FactBinding FactCallWrites FactProjection FactState FactSummary fact_summary_acc fact_pending_defers fact_call_field_types fact_drop_sites fact_drop_types fact_owner fact_policy fact_probe_on fact_query fact_reach_cache fact_shape_summaries fact_summary_assumed fact_summary_owner fact_summary_used fact_terms fact_text_sinks)
 from p"facts_values.dewy" import (fact_domain fact_scalar fact_type fact_project)
-from p"facts_compare.dewy" import (fact_shortest fact_unfollowed fact_add_fits fact_assume fact_compare)
+from p"facts_compare.dewy" import (fact_shortest fact_unfollowed fact_add_fits fact_assume fact_compare fact_row_narrow)
 from p"facts_lengths.dewy" import (fact_difference fact_length_max)
 from p"facts_index_writes.dewy" import (fact_bind fact_new fact_rebind fact_set_bound ft_is_active ft_record_bind)
 from p"facts_index_writes.dewy" import (fact_add_projection fact_index_put)
@@ -373,25 +374,58 @@ fact_receiver_before=(n:ForgetWord @s:FactState):>ForgetWord=>$unsafe {
     if nodes.ptr[a].kind =? 'addr' {a=ForgetWord(nodes.ptr[a].a)}
     if nodes.ptr[a].kind not=? 'ident' or nodes.ptr[a].aux not=? 1 or has_flag(a NF_GLOBAL) {return 0}
     let l=ForgetWord(nodes.ptr[a].sym)
-    if not fact_own_storage(l) or ForgetWord(locals.ptr[l].flags) & (LF_SHARED | LF_CAPTURED) not=? 0 {return 0}
+    if not fact_own_storage(l) and not fact_param_receiver(l) or ForgetWord(locals.ptr[l].flags) & (LF_SHARED | LF_CAPTURED) not=? 0 {return 0}
     fact_summary_actual(n 0 @s true)
 }
+# A method's own `@` receiver passed on to another method (`grow()` in `push_back`): its
+# storage is the caller's, which no other argument shares, so only a global the callee
+# writes could be it. None that a function writes or exposes can hold its type. O(1) after
+# O(globals) once per type.
+let fact_receiver_types:dict<int64 bool>=dict<int64 bool>()
+fact_param_receiver=(l:ForgetWord):>bool=>$unsafe {
+    if l <=? 0 or l >=? locals.length or not fact_dewy_local(l) {return false}
+    let fl=ForgetWord(locals.ptr[l].flags)
+    if fl & LF_MUTPARAM =? 0 or fl & (LF_ALIAS | LF_BYREF | LF_EXPOSED | LF_ELEMALIAS | LF_SOAELEM | LF_OWNERBORROW | LF_PARTBORROW) not=? 0 {return false}
+    let t=ForgetWord(locals.ptr[l].type)
+    let known=fact_receiver_types.get(t)
+    if known not=? none {return known ?? false}
+    let ok=true
+    loop g in [ForgetWord(0)..ForgetWord(globals.length)) {
+        # (a library global holds a program's record only through a raw pointer)
+        let d=ForgetWord(globals.ptr[g].decl)
+        if d >? 0 and pos_in_lib(nodes.ptr[d].pos) {continue}
+        if (globals.ptr[g].fn_written or globals.ptr[g].exposed) and fact_type_reaches(ForgetWord(globals.ptr[g].type) t) {
+            ok=false
+            break
+        }
+    }
+    fact_receiver_types[t]=ok
+    ok
+}
+fact_receiver_reset=():>void=>{fact_receiver_types=dict<int64 bool>()}
 fact_receiver_apply=(n:ForgetWord before:ForgetWord idx:ForgetWord @s:FactState):>void=>$unsafe {
     let rows=fact_summary_pool.ptr[idx].receiver_fields
     if rows.length =? 0 {return}
     let v=fact_summary_actual(n 0 @s)
     if v <=? 0 or v =? before {return}
     let pt=fact_type(fact_terms[before].type)
+    # (under a loop's havoc, which may skip the call or repeat it, only a field kept
+    # unchanged: no exit range, no step)
+    let havoc=fact_changing()
     loop row in rows {
         let ft=fact_call_field_type(pt row[0])
         if ft =? 0 {continue}
         let old=fact_record_field_known(s before row[0])
         let d=row[2]
+        if havoc and (d not=? 0 or old <=? 0) {continue}
+        # (a kept field not read before the call held its sibling contract against the
+        # record before it: `len <=? old_cap` after `grow_one()`. O(atoms))
+        if old <=? 0 and d =? 0 and ref_has_fields(ft) and s.projections.length + 1 <? FACT_CAP {old=fact_project(@s before row[0] false ft)}
         if d =? 0 and old >? 0 and fact_projection_find(s v row[0] false) <? 0 and s.projections.length <? FACT_CAP {
             fact_add_projection(@s FactProjection(v row[0] false old))
         }
         let after=fact_project(@s v row[0] false ft)
-        if after <=? 0 {continue}
+        if after <=? 0 or havoc {continue}
         let now=fact_bound_ref(@s after)
         if now.wide or fact_unfollowed(now) {continue}
         let lo=max(now.lo row[1].lo)
@@ -480,8 +514,9 @@ fact_path_call_effects=(n:ForgetWord @s:FactState entry:array<int64>=[]):>void=>
             if ForgetWord(locals.ptr[l].flags) & LF_MUTPARAM =? 0 {continue}
             let pt=fact_type(ForgetWord(locals.ptr[l].type))
             # A loop's havoc may visit a skipped call or repeat one. It
-            # cannot use a postcondition as though the call ran exactly once.
-            if track_places and not fact_changing() and i =? 0 and tkind(pt) =? 'struct_' and effect_method_borrows(f) and not is_map_type(pt) and not is_nd(pt) and not fact_pool_type(pt) {
+            # cannot use a postcondition as though the call ran exactly once,
+            # only a field every call keeps (fact_receiver_apply).
+            if track_places and i =? 0 and tkind(pt) =? 'struct_' and effect_method_borrows(f) and not is_map_type(pt) and not is_nd(pt) and not fact_pool_type(pt) {
                 receiver=fact_receiver_before(n @s)
             }
             if track_places and map_places.length <? 4 and tkind(pt) =? 'struct_' and (is_map_type(pt) or fact_record_maps(pt)) {
@@ -645,7 +680,7 @@ fact_path_call_effects=(n:ForgetWord @s:FactState entry:array<int64>=[]):>void=>
         if shapes.length >? 0 and fact_shape_summaries.length >? 0 {shape_mask=fact_shape_summaries.get(cf_resolved) ?? 0}
     }
     if receiver >? 0 and sidx >? 0 {fact_receiver_apply(n receiver sidx @s)}
-    if receiver >? 0 and entry.length =? 2 and entry[1] >? 0 and cf_resolved >? 0 {fact_receiver_limited(n cf_resolved receiver entry[1] @s)}
+    if receiver >? 0 and entry.length =? 2 and entry[1] >? 0 and cf_resolved >? 0 and not fact_changing() {fact_receiver_limited(n cf_resolved receiver entry[1] @s)}
     # Only an already demanded shape requests the bounded body summary. On
     # every returning path it must preserve both immutable identities; an
     # unknown write, replacement, callback or pending cleanup refuses reuse.
@@ -692,6 +727,7 @@ fact_path_call_effects=(n:ForgetWord @s:FactState entry:array<int64>=[]):>void=>
             let lo=if not old.wide and old.lo >=? 0 and fact_add_fits(old.lo d) {max(b.lo old.lo + d)} else {max(b.lo old.lo)}
             let hi=if not old.wide and old.hi <=? fact_length_max() and fact_add_fits(old.hi d) {min(b.hi old.hi + d)} else {b.hi}
             fact_set_bound(@s after FactBound(lo hi))
+            fact_grown_room(@s pair[1] d)
             continue
         }
         let after=fact_project(@s v (-1) false T_INT)
@@ -770,7 +806,14 @@ fact_path_call_effects=(n:ForgetWord @s:FactState entry:array<int64>=[]):>void=>
             let field=fact_record_field(@s v pt entry[1])
             if field =? 0 or field =? entry[3] {continue}
             if mode =? 1 {
-                fact_add_projection(@s FactProjection(field (-1) false entry[2]))
+                # (a refined field, `buf:array<T? length >? 0>`, may already hold a length
+                # from its contract: the same length, both ways)
+                let had=fact_projection_find(s field (-1) false)
+                if had >=? 0 and s.projections[had].value not=? entry[2] {
+                    fact_difference(@s s.projections[had].value entry[2] 0 n)
+                    fact_difference(@s entry[2] s.projections[had].value 0 n)
+                }
+                else {fact_add_projection(@s FactProjection(field (-1) false entry[2]))}
                 if row >? 0 {fact_cell_lengths(n entry[0] entry[3] field row true @s)}
                 if pair_fields {rec_after.push([entry[0] entry[2] entry[2] 0])}
             }
@@ -785,6 +828,7 @@ fact_path_call_effects=(n:ForgetWord @s:FactState entry:array<int64>=[]):>void=>
                     let lo=if not old.wide and old.lo >=? 0 and fact_add_fits(old.lo d) {max(b.lo old.lo + d)} else {max(b.lo old.lo)}
                     let hi=if not old.wide and old.hi <=? fact_length_max() and fact_add_fits(old.hi d) {min(b.hi old.hi + d)} else {b.hi}
                     fact_set_bound(@s after FactBound(lo hi))
+                    fact_grown_room(@s entry[2] d)
                 } else {
                     fact_difference(@s entry[2] after 0 n)
                     let b=fact_bound_ref(@s after)
@@ -794,11 +838,14 @@ fact_path_call_effects=(n:ForgetWord @s:FactState entry:array<int64>=[]):>void=>
                 if pair_fields {rec_after.push([entry[0] entry[2] after d])}
             }
             else {
+                # (mode -1: grown by at least one)
+                let grown=mode =? -1 and not fact_changing()
                 let after=fact_project(@s field (-1) false T_INT)
-                fact_difference(@s entry[2] after 0 n)
+                fact_difference(@s entry[2] after (if grown {-1} else {0}) n)
                 let b=fact_bound_ref(@s after)
                 let elo=fact_bound_ref(@s entry[2]).lo
-                fact_set_bound(@s after FactBound(max(b.lo elo) b.hi))
+                fact_set_bound(@s after FactBound(max(b.lo (if grown and elo <? fact_length_max() {elo + 1} else {elo})) b.hi))
+                if grown {fact_grown_room(@s entry[2] 1)}
             }
         }
     }
@@ -868,7 +915,20 @@ fact_path_call_effects=(n:ForgetWord @s:FactState entry:array<int64>=[]):>void=>
         }
     }
 }
-# Triples (parameter, field, mode): 1 same length, 2 non-shrinking, 2+d exact +d.
+# A length that grew by at least d left room for it: the old one, and what rows hold below
+# it, is at most the largest length less d (as a push, facts_capture). O(rows of old).
+fact_grown_room=(@s:FactState old:ForgetWord d:ForgetWord):>void=>$unsafe {
+    let lim=fact_length_max()
+    if old <=? 0 or d <=? 0 or lim =? FACT_MAX or s.projections.length >=? FACT_CAP {return}
+    let b=fact_bound_ref(@s old)
+    if b.wide or b.hi <=? lim - d or b.lo >? lim - d {return}
+    let room=b
+    room.hi=lim - d
+    fact_set_bound(@s old room)
+    fact_row_narrow(@s old true)
+}
+# Triples (parameter, field, mode): 1 same length, 2 non-shrinking, 2+d exact +d,
+# -1 grown by at least one.
 # At most eight demanded fields per summary, no scan of unrelated state.
 fact_field_mode=(kept:array<int64> parameter:ForgetWord field:ForgetWord):>ForgetWord=>$unsafe {
     let i:ForgetWord=0
