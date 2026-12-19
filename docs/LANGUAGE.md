@@ -54,6 +54,21 @@ runs it as `<stdin>.dewy` in the current directory: `echo 'printl"hi"' | dewy`,
 
 `capitalize` upper-cases the first character and keeps the rest of the word: `"hELLO".capitalize` gives `"HELLO"`, where Python gives `"Hello"`.
 
+## Coming from Go
+
+| Go | Dewy |
+| --- | --- |
+| `byte(r)` keeps the low bits | `uint8(r)` must fit. To keep the low bits, write `uint8<overflow='wrap'>(r)`. |
+| A `cmp` function for sorting | Pass `less` instead: `cmp(a, b) < 0` becomes `a <? b`, as in `xs.sort_with((a:int b:int) => a <? b)`. A function that gives the sign is `if a <? b -1 else if b <? a 1 else 0`. |
+| `fallthrough` in a `switch` | A `match` arm never falls through. Give arms that share a body one or-pattern, as in `0x20 \| 0x09 => "space"`. |
+
+## Coming from Rust
+
+| Rust | Dewy |
+| --- | --- |
+| `usize` for an index | `addr`, the nonnegative index type, as in `at:addr<(<? xs.length)>`. |
+| `a.saturating_sub(b)` | `max(a - b 0)` |
+
 ## Test a project
 
 A test is an ordinary function marked `$test` on the line before it. `$expect
