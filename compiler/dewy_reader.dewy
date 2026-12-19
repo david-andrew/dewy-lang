@@ -10218,6 +10218,12 @@ rd_dc_loop_body_error=(@reader_ctx:ParserContext pos:int64):>void=>$unsafe {
 # A loop's header, as dw_loop_head reads it: `binder in iterable` terms and conditions, joined by
 # `and` and `or` (two joined conditions are one, head_collapse).
 rd_dc_loop_head=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$unsafe {
+    if rd_dn_peek(@reader_ctx) =? 'at' {
+        let label=rd_dc_guessed_label(@reader_ctx)
+        if label not=? "" {
+            return rd_dc_hint(@reader_ctx rd_mkpos(reader_ctx.file reader_ctx.tokens[reader_ctx.at].start) "`@{label}` is the function or place `{label}`, not a label: a label goes before its loop, `${label} loop condition \{ ... }`, and `break ${label}` or `continue ${label}` names it")
+        }
+    }
     let head:int64=rd_dc_head_term(@reader_ctx @reader_nodes)
     if (head =? 0) {
         return 0
@@ -10240,6 +10246,17 @@ rd_dc_loop_head=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$u
         return 0
     }
     head
+}
+
+# (`loop @outer i <? 3`: another language's label spelling, `@outer` then a condition on the same
+# line, or "")
+rd_dc_guessed_label=(@reader_ctx:ParserContext):>string=>$unsafe {
+    let at=int64<overflow='wrap'>(reader_ctx.at)
+    let name=reader_ctx.tokens[at + 1]
+    let after=reader_ctx.tokens[at + 2]
+    if name.kind not=? 'identifier' or name.symbol not=? 'none' or name.space or not after.space or after.newline {return ""}
+    if after.kind =? 'eof' or after.symbol =? 'lbrace' or dn_power(after.symbol) >? 0 {return ""}
+    rd_name_of(@reader_ctx int64(name.name))
 }
 
 # `x = loop c {...} else v`: a loop as a value (dw_expr's mistake, noted; the flow read).
