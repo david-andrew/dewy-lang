@@ -38,7 +38,7 @@ changes. Wall clock only on a quiet pinned machine or a CI runner. Kernels:
 3. **Self-hosting** ([readiness](docs/design/self_hosting.md)): milestones 1 and 3
    done 11-24: Dewy runs the driver and every subsystem walk; the 609 frozen twins are
    deleted and the compiler bootstraps from C through the pinned source capsule
-   (`bootstrap-seed/`). Jo keeps 29 live modules (12-18: 65 state modules moved; remaining: host bindings, platform, hot scanners and passes).
+   (`bootstrap-seed/`). Jo keeps 27 live modules (12-18: 65 state modules moved; remaining: host bindings, platform, hot scanners and passes).
 4. **Runtime speed vs C:** full landings now gate kernel instructions
    (`bench --baseline`; waive with `bench: accept <reason>`). The push family is
    reopened: arena reached 1.42×; the last large saving needs an arena-residency
@@ -64,7 +64,7 @@ changes. Wall clock only on a quiet pinned machine or a CI runner. Kernels:
    storage layout): (a) more targets, at the current x86-64 compile speed and code
    quality, under the final target names (waits on D46); (b) cross-compiling from any
    host to any supported target; (c) fully bootstrapped in Dewy: no Jo modules left
-   (29 today, 12-18), the pure-Dewy build as fast as the fastest mixed build (extends item 3).
+   (27 today, 12-18), the pure-Dewy build as fast as the fastest mixed build (extends item 3).
    ARM hosts (machine rules): a Pi 4B (3.8 GB; native host for self-builds) and a Pi 3B+ (light runs).
 
 9. **REPL comfort: done 12-17** ([design](docs/design/proposals/repl/round1.md)): whole-input
