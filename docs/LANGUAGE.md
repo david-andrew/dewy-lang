@@ -1514,8 +1514,8 @@ integer singletons is an `int64` whose value set is its invariant: `s:-1|1`,
 `:>-1|0|1`, `Sign:type = <-1|1>`, `answer:42`. Storing into one is the same
 obligation as any refinement. On an integer, `s is? 1` is the comparison
 `s =? 1`, `s is? -1|1` tests each member, and `n is? int64<(<? 100)>` tests the
-refinement. At most 24 values may be missing between a union's least and
-greatest members.
+refinement. Its members may lie far apart, `0x85 | 0xA0`, with at most 28 gaps
+between them.
 
 A string literal in a type position is likewise its singleton, and a union of
 them is an enumeration: `BasePrefix:type = '0b' | '0t' | '0x'`. Its value is one

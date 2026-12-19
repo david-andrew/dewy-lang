@@ -186,6 +186,14 @@ ref_declared_holds=(n:int64 t:int64):>bool=>$unsafe {
     let declared=RefineTransferWord(locals.ptr[sym].type)
     declared not=? 0 and zonk(declared) =? t
 }
+# An excluded range's truth for value self, lo..hi its ends' terms: 1 when the facts put self
+# below lo or above hi, 0 when within both, -1 unknown. O(fact_compare).
+ref_gap_truth=(s:FactState self:int64 lo:int64 hi:int64):>int64=>{
+    if self =? 0 or lo =? 0 or hi =? 0 {return -1}
+    if fact_compare(s 'lt' self lo) =? 1 or fact_compare(s 'lt' hi self) =? 1 {return 1}
+    if fact_compare(s 'le' lo self) =? 1 and fact_compare(s 'le' self hi) =? 1 {return 0}
+    -1
+}
 # Whether the facts prove contract t (of lengths and constants only) of value self now,
 # reporting nothing. O(atoms).
 ref_holds_now=(t:int64 self:int64 @s:FactState):>bool=>$unsafe {
@@ -194,7 +202,7 @@ ref_holds_now=(t:int64 self:int64 @s:FactState):>bool=>$unsafe {
         if atom.op =? 'kw_in' or atom.a.kind >? 1 or atom.b.kind >? 1 {return false}
         let a=ref_value(atom.a self [] base @s)
         let b=ref_value(atom.b self [] base @s)
-        if a =? 0 or b =? 0 or fact_compare(s atom.op a b) <=? 0 {return false}
+        if a =? 0 or b =? 0 or (if atom.op =? 'dotdot' {ref_gap_truth(s self a b)} else {fact_compare(s atom.op a b)}) <=? 0 {return false}
     }
     true
 }
@@ -315,7 +323,7 @@ ref_check_held=(n:int64 self:int64 args:array<int64> @s:FactState):>void=>$unsaf
         }
         let a=ref_value(atom.a self args base @s)
         let b=ref_value(atom.b self args base @s)
-        let truth=fact_compare(s atom.op a b)
+        let truth=if atom.op =? 'dotdot' {ref_gap_truth(s self a b)} else {fact_compare(s atom.op a b)}
         if (truth =? 0 or truth <? 0 and fact_policy =? 'RequireStatic') and ref_pair_hints.length >? 0 and ref_pair_hints.has(n) {err_notes.push([(-1) ref_pair_hints[n]])}
         if truth =? 0 {wit_refinement(n t atom self a b s true)}
         if truth <? 0 {

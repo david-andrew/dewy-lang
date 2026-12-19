@@ -2763,6 +2763,9 @@ wit_refinement_report=(n:WitWord t:WitWord atom:RefAtom self:WitWord a:WitWord b
         op=if op =? 'lt' {Tok.gt} else {Tok.ge}
     }
     let relation=wit_relation_text(op x y)
+    # (an excluded range: the value outside lo..hi)
+    let gap=op =? 'dotdot'
+    if gap {relation="{shown} <? {x.text} or {shown} >? {y.text}"}
     if refuted and ref_narrowing.has(n) {
         wit_help(relation)
         if is_int(ref_narrowing[n]) {err_notes.push([(-1) "help: or {wit_fit_repair(n ref_narrowing[n] shown)}"])}
@@ -2801,7 +2804,7 @@ wit_refinement_report=(n:WitWord t:WitWord atom:RefAtom self:WitWord a:WitWord b
     }
     # (only for an error: a check deferred to run time drops its notes, dir_defer)
     if not deferring and relation =? "" and (fact_query or dir_policy(nodes.ptr[n].pos) =? DIR_STATIC) {relation=wit_field_relation(t atom)}
-    if not deferring {wit_relation(s s op x y refuted site=n);}
+    if not deferring and not gap {wit_relation(s s op x y refuted site=n);}
     if refuted {
         let predicate=WitWord(types.ptr[t].st)
         let shape=if nd_shape_predicates.has(predicate) {wit_shape_mismatch(s self predicate)} else {""}
@@ -2957,6 +2960,7 @@ wit_fit_repair=(n:WitWord to0:WitWord shown:string):>string=>{
 # An argument's contract said by the callee's names, `n >? 0`, or "" (and for the library's
 # functions, which may stand for an operator such as an indexed store). (error path only)
 wit_formal_relation=(n:WitWord atom:RefAtom):>string=>$unsafe {
+    if atom.op =? 'dotdot' {return ""}
     let call=wit_call_holding(n)
     if call <=? 0 or nodes.ptr[call].aux not=? 0 or nodes.ptr[call].sym <=? 0 {return ""}
     let f=WitWord(nodes.ptr[call].sym)
@@ -2973,6 +2977,7 @@ wit_formal_relation=(n:WitWord atom:RefAtom):>string=>$unsafe {
 # met while one is built: said with the fields' names, from the record declaring the
 # field. O(records' fields), on the error path only.
 wit_field_relation=(t:WitWord atom:RefAtom):>string=>$unsafe {
+    if atom.op =? 'dotdot' {return ""}
     let tt=prune(t)
     loop si in [0..structs.length) {
         let base=WitWord(structs.ptr[si].fields)

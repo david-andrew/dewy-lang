@@ -115,6 +115,46 @@ db_singleton_and=(@store:array<Node> a:int64 b:int64 pos:int64):>int64=>{
     e
 }
 
+# A singleton union's runs of missing values, [first last] pairs: each missing value its own
+# run when there are at most 24 (one `!=` each), else the runs as they are (a run of more
+# than one value is one excluded range, `0x85 | 0xA0`). O(missing values) up to 24, else O(runs).
+dc_singleton_gaps=(runs:array<int64>):>array<int64>=>{
+    let missing:int64=0
+    let k:int64=0
+    loop k <? runs.length {
+        # (a run of 25 or more, compared without a difference that could overflow)
+        if runs[k + 1] >=? -9223372036854775784 and runs[k] <=? runs[k + 1] - 24 {return runs}
+        missing = missing + runs[k + 1] - runs[k] + 1
+        k = k + 2
+    }
+    if missing >? 24 {return runs}
+    let out:array<int64>=[]
+    k = 0
+    loop k <? runs.length {
+        let g:int64=runs[k]
+        loop g <=? runs[k + 1] {
+            out.push(g);
+            out.push(g);
+            g = g + 1
+        }
+        k = k + 2
+    }
+    out
+}
+# `not ($singleton in? lo..hi)`, inclusive: an integer singleton union's run of missing
+# values, read by refine_resolve as one excluded-range atom.
+db_singleton_outside=(@store:array<Node> binder:int64 lo:int64 hi:int64 pos:int64):>int64=>{
+    let range=node_mk(@store 'range' pos)
+    store[range].a = int32(db_singleton_int(@store lo pos))
+    store[range].b = int32(db_singleton_int(@store hi pos))
+    store[range].flags = int32(int64(store[range].flags) or 2)
+    # (Tok.kw_in's ordinal)
+    let test=db_singleton_bound(@store 12 db_singleton_value(@store binder pos) range pos)
+    let e=node_mk(@store 'not_' pos)
+    store[e].a = int32(test)
+    e
+}
+
 db_singleton_value=(@store:array<Node> binder:int64 pos:int64):>int64=>{
     let e=node_mk(@store 'ident' pos)
     store[e].name = int32(binder)

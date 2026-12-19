@@ -3,7 +3,7 @@
 # rd_ distinguishes this implementation from the frozen seed group (rt_).
 $runtime_checks
 
-from p"dewy_builders.dewy" import ParserBuilderHost, db_singleton_and, db_singleton_bound, db_singleton_int, db_singleton_value, db_type_name, db_value_name
+from p"dewy_builders.dewy" import ParserBuilderHost, db_singleton_and, db_singleton_bound, db_singleton_int, db_singleton_outside, db_singleton_value, dc_singleton_gaps, db_type_name, db_value_name
 from p"dewy_grammar.dewy" import dn_can_start, dn_directive_form, dn_double_closes, dn_juxt_excluded, dn_juxt_excluded_message, dn_juxtaposed, dn_operator_habit, dn_partial_operator, dn_power, dn_prefix_power, dn_range_bound, dn_right_associative, dw_chain_way, dw_designed_directive
 from p"dewy_lex.dewy" import dn_quote_width, dn_tok_recycle
 from p"dewy_parser.dewy" import ParserContext, dc_parser_hint, dc_parser_report, dc_parser_word
@@ -10016,14 +10016,21 @@ rd_dc_literal_operand=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int
 }
 
 # Provisional: inclusive integer range type `lo..hi` (and unions mixing ranges with integer singletons).
+# At most this many runs of missing values in one integer singleton union (two bounds
+# and one atom a run, within refine_resolve's predicate budget).
+const DC_SINGLETON_RUNS:int64=28
 # Produces the same compact refined `i64` AST as `dw_int_singleton_type`: `lo <= $singleton <= hi`
-# with `$singleton != g` for each gap `g`. O(gaps) = O(1) since gaps <= 24.
-rd_dc_int_range_type=(@reader_ctx:ParserContext @reader_nodes:array<Node> lo:int64 hi:int64 gaps:array<int64> pos:int64):>int64=>$unsafe {
+# with `$singleton != g` for each one-value gap run [g g] and `not ($singleton in? a..b)` for
+# a longer one. O(runs).
+rd_dc_int_range_type=(@reader_ctx:ParserContext @reader_nodes:array<Node> lo:int64 hi:int64 runs:array<int64> pos:int64):>int64=>$unsafe {
     let binder:int64=rs_intern("$singleton")
     let predicate:int64=db_singleton_bound(@reader_nodes 72 db_singleton_int(@reader_nodes lo pos) db_singleton_value(@reader_nodes binder pos) pos)
     predicate = db_singleton_and(@reader_nodes predicate db_singleton_bound(@reader_nodes 72 db_singleton_value(@reader_nodes binder pos) db_singleton_int(@reader_nodes hi pos) pos) pos)
-    loop g in gaps {
-        predicate = db_singleton_and(@reader_nodes predicate db_singleton_bound(@reader_nodes 70 db_singleton_value(@reader_nodes binder pos) db_singleton_int(@reader_nodes g pos) pos) pos)
+    let k:int64=0
+    loop k <? runs.length {
+        let part:int64=if runs[k] =? runs[k + 1] {db_singleton_bound(@reader_nodes 70 db_singleton_value(@reader_nodes binder pos) db_singleton_int(@reader_nodes runs[k] pos) pos)} else {db_singleton_outside(@reader_nodes binder runs[k] runs[k + 1] pos)}
+        predicate = db_singleton_and(@reader_nodes predicate part pos)
+        k = k + 2
     }
     let base:int64=node_mk(@reader_nodes 'tname' pos)
     reader_nodes[base].name = int32<overflow='wrap'>(rs_intern("i64"))
@@ -10086,7 +10093,7 @@ rd_dc_literal_union=(@reader_ctx:ParserContext @reader_nodes:array<Node> union:i
             }
             let lo:int64=ints[0]
             let hi:int64=ints[1]
-            let gaps:array<int64>=[]
+            let runs:array<int64>=[]
             let k:int64=1
             loop k <? count {
                 let nlo:int64=ints[(2 * k)]
@@ -10097,19 +10104,16 @@ rd_dc_literal_union=(@reader_ctx:ParserContext @reader_nodes:array<Node> union:i
                     }
                 }
                 else {
-                    let g:int64=(hi + 1)
-                    loop g <? nlo {
-                        if (gaps.length >=? 24) {
-                            return rd_dc_hint(@reader_ctx pos "an integer singleton union with more than 24 missing values between its least and greatest members")
-                        }
-                        gaps.push(g);
-                        g = (g + 1)
+                    if (runs.length >=? 2 * DC_SINGLETON_RUNS) {
+                        return rd_dc_hint(@reader_ctx pos "an integer singleton union with more than {DC_SINGLETON_RUNS} gaps between its members")
                     }
+                    runs.push(hi + 1);
+                    runs.push(nlo - 1);
                     hi = nhi
                 }
                 k = (k + 1)
             }
-            parts.push(rd_dc_int_range_type(@reader_ctx @reader_nodes lo hi gaps pos));
+            parts.push(rd_dc_int_range_type(@reader_ctx @reader_nodes lo hi (dc_singleton_gaps(runs)) pos));
         }
     }
     if (texts.length >? 0) {

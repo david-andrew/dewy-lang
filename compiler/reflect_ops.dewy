@@ -1,4 +1,5 @@
 $runtime_checks
+from p"dewy_builders.dewy" import (dc_singleton_gaps)
 from p"coerce_expression.dewy" import (coerce)
 from p"checker_source_positions.dewy" import (dewy_at pos_after_bracket)
 from p"checker_block_entries.dewy" import (check_block)
@@ -176,12 +177,12 @@ members_int_type=(values:array<int64> pos:ReflectWord):>ReflectWord=>{
         lo=min(lo v)
         hi=max(hi v)
     }
-    if hi - lo <? 0 or hi - lo - values.length + 1 >? 24 {fatal(pos "an integer singleton union with more than 24 missing values between its least and greatest members")}
-    let atoms=[RefAtom('le' RefTerm(1 lo) RefTerm()) RefAtom('le' RefTerm() RefTerm(1 hi))]
-    loop g in [lo..hi] {
-        if not values.contains(g) {atoms.push(RefAtom('ne' RefTerm() RefTerm(1 g)))}
+    let intervals:array<int64>=[]
+    loop v in values {
+        intervals.push(v)
+        intervals.push(v)
     }
-    mk_refined_lit(T_INT ref_intern(atoms))
+    members_int_ranges_type(intervals pos)
 }
 # Inclusive integer intervals [lo, hi] as one refined int (matching rd_dc_literal_union).
 members_int_ranges_type=(intervals:array<int64> pos:ReflectWord):>ReflectWord=>{
@@ -206,7 +207,7 @@ members_int_ranges_type=(intervals:array<int64> pos:ReflectWord):>ReflectWord=>{
     }
     let lo=intervals[0]
     let hi=intervals[1]
-    let gaps:array<int64>=[]
+    let runs:array<int64>=[]
     let k:ReflectWord=1
     loop k <? count {
         let nlo=intervals[2 * k]
@@ -215,18 +216,22 @@ members_int_ranges_type=(intervals:array<int64> pos:ReflectWord):>ReflectWord=>{
             if nhi >? hi {hi=nhi}
         }
         else {
-            let g=hi + 1
-            loop g <? nlo {
-                if gaps.length >=? 24 {fatal(pos "an integer singleton union with more than 24 missing values between its least and greatest members")}
-                gaps.push(g)
-                g += 1
-            }
+            if runs.length >=? 2 * 28 {fatal(pos "an integer singleton union with more than 28 gaps between its members")}
+            runs.push(hi + 1)
+            runs.push(nlo - 1)
             hi=nhi
         }
         k += 1
     }
+    # (as dewy_reader's literal unions: a `!=` a missing value up to 24 of them, else an
+    # excluded range, op 'dotdot', for each longer run)
     let atoms=[RefAtom('le' RefTerm(1 lo) RefTerm()) RefAtom('le' RefTerm() RefTerm(1 hi))]
-    loop g in gaps {atoms.push(RefAtom('ne' RefTerm() RefTerm(1 g)))}
+    let gaps=dc_singleton_gaps(runs)
+    let j:ReflectWord=0
+    loop j <? gaps.length {
+        atoms.push(if gaps[j] =? gaps[j + 1] {RefAtom('ne' RefTerm() RefTerm(1 gaps[j]))} else {RefAtom('dotdot' RefTerm(1 gaps[j]) RefTerm(1 gaps[j + 1]))})
+        j += 2
+    }
     mk_refined_lit(T_INT ref_intern(atoms))
 }
 # members(U)'s type: a name, type syntax (`members(<'a' | 1>)`), or an inline

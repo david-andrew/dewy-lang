@@ -7,7 +7,8 @@ from p"ast.jo" import (NF_GENERIC NF_INCLUSIVE NF_LANG_BODY NF_STMT add_flag dew
 from p"check.jo" import (expectation_ifs statement_watch target_arm64 target_macos target_wasm target_windows)
 from p"checks_builders.dewy" import (bc_block bc_call bc_ident bc_if bc_int bc_let bc_stmt)
 from p"dewy_grammar.dewy" import (dw_designed_directive)
-from p"dewy_node_ops.dewy" import (dw_singleton_and dw_singleton_int dw_singleton_value dw_text)
+from p"dewy_node_ops.dewy" import (dw_singleton_and dw_singleton_int dw_singleton_outside dw_singleton_value dw_text)
+from p"dewy_builders.dewy" import (dc_singleton_gaps)
 from p"dewy_nodes.dewy" import (DW_BIGINT_ALIAS dw_bigint_import dw_chain_count dw_pending_decls dw_singleton_bound dw_targets_listed)
 from p"directive_queries.dewy" import (dir_builtin)
 from p"refine.dewy" import (refine_active)
@@ -120,20 +121,35 @@ dw_finish_declarations=(declarations:array<int64>):>array<int64>=>$unsafe {
     [n declarations...]
 }
 # A union of integer singletons is an int64 whose value set is its invariant:
-# `lo <= v <= hi` and `v != g` for each gap g.
+# `lo <= v <= hi`, `v != g` for each one-value gap g, and `not (v in? a..b)` for each
+# longer run of missing values once there are more than 24 (dewy_reader's
+# dc_singleton_gaps). O(values^2) for the few written values, then O(runs).
 dw_int_singleton_type=(values:array<int64> pos:NodeBuildWord):>int64=>$unsafe {
-    let lo=values[0]
-    let hi=values[0]
+    let sorted:array<int64>=[]
     loop v in values {
-        lo=min(lo v)
-        hi=max(hi v)
+        if sorted.contains(v) {continue}
+        let at=0
+        loop at <? sorted.length and sorted[at] <? v {at += 1}
+        sorted.insert(v at)
     }
-    if hi - lo - values.length + 1 >? 24 or hi - lo <? 0 {fatal(pos "an integer singleton union with more than 24 missing values between its least and greatest members")}
+    let lo=sorted[0]
+    let hi=sorted[sorted.length - 1]
+    let runs:array<int64>=[]
+    loop i in [1..sorted.length) {
+        if sorted[i] =? sorted[i - 1] + 1 {continue}
+        if runs.length >=? 2 * 28 {fatal(pos "an integer singleton union with more than 28 gaps between its members")}
+        runs.push(sorted[i - 1] + 1)
+        runs.push(sorted[i] - 1)
+    }
     let binder=intern("$singleton")
     let predicate=dw_singleton_bound('le' dw_singleton_int(lo pos) dw_singleton_value(binder pos) pos)
     predicate=dw_singleton_and(predicate dw_singleton_bound('le' dw_singleton_value(binder pos) dw_singleton_int(hi pos) pos) pos)
-    loop g in [lo..hi] {
-        if not values.contains(g) {predicate=dw_singleton_and(predicate dw_singleton_bound('ne' dw_singleton_value(binder pos) dw_singleton_int(g pos) pos) pos)}
+    let gaps=dc_singleton_gaps(runs)
+    let k=0
+    loop k <? gaps.length {
+        let part=if gaps[k] =? gaps[k + 1] {dw_singleton_bound('ne' dw_singleton_value(binder pos) dw_singleton_int(gaps[k] pos) pos)} else {dw_singleton_outside(binder gaps[k] gaps[k + 1] pos)}
+        predicate=dw_singleton_and(predicate part pos)
+        k += 2
     }
     let base=mk('tname' pos)
     nodes.ptr[base].name=int32(intern("i64"))

@@ -153,6 +153,21 @@ ref_resolve_atoms=(@nodes:array<Node> @types:array<TypeInfo> @names:array<string
     }
     if nodes[n].kind =? 'not_' {
         let inner=int64(nodes[n].a)
+        # (an integer singleton union's run of missing values, dewy_builders'
+        # db_singleton_outside: `not ($singleton in? lo..hi)` is one excluded-range atom,
+        # op 'dotdot' between the two literal ends, the value itself implied)
+        if nodes[inner].kind =? 'binary' and int64(node_op(nodes[inner].op_ext)) =? REF_RESOLVE_KW_IN and binder not=? 0 and names[binder] =? "$singleton" {
+            let range=int64(nodes[inner].b)
+            let subject=int64(nodes[inner].a)
+            if nodes[range].kind =? 'range' and (nodes[range].flags & 2) not=? 0 and (nodes[range].flags & 536870912) =? 0 and nodes[subject].kind =? 'ident' and int64(nodes[subject].name) =? binder {
+                let lo=ref_resolve_term(@nodes @types @names @bindings @host int64(nodes[range].a) binder)
+                let hi=ref_resolve_term(@nodes @types @names @bindings @host int64(nodes[range].b) binder)
+                if lo.kind =? 1 and hi.kind =? 1 and lo.offset =? 0 and hi.offset =? 0 and lo.value <=? hi.value {
+                    out.push(RefAtom[op='dotdot' a=lo b=hi])
+                    return
+                }
+            }
+        }
         if nodes[inner].kind =? 'binary' {
             let op=ref_resolve_op(node_op(nodes[inner].op_ext))
             if op not=? 'eof' {

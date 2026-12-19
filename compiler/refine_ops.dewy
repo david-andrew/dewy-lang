@@ -311,6 +311,44 @@ ref_rational_gen=(n:RefineOpWord atom:RefAtom self:int64 base:int64 shown:string
     endc();
     loop v in made {release(v T_MATH_INT)}
 }
+# An excluded range, self outside lo..hi (an integer singleton union's wide gap): fails when
+# lo <= self <= hi, compared exactly. O(1).
+ref_gap_gen=(n:int64 atom:RefAtom self:int64 args:array<int64> base:int64 arg_types:array<int64> shown:string proven:bool biased:bool):>void=>$unsafe {
+    let v=ref_ir_term(RefTerm[] self args base arg_types)
+    let v_type=ref_term_type
+    let lo=ref_ir_term(atom.a self args base arg_types)
+    let lo_type=ref_term_type
+    let hi=ref_ir_term(atom.b self args base arg_types)
+    let hi_type=ref_term_type
+    let made:array<int64>=[]
+    let math=v_type =? T_MATH_INT or lo_type =? T_MATH_INT or hi_type =? T_MATH_INT
+    let condition:RefineOpWord=0
+    if math {
+        let x=ref_math_term(v v_type @made)
+        let l=ref_math_term(lo lo_type @made)
+        let h=ref_math_term(hi hi_type @made)
+        condition=e_bin('or_' VI math_compare('lt' x l) math_compare('lt' h x))
+    } else {
+        let x=v
+        let l=lo
+        let h=hi
+        if biased {
+            # Bias all three for an exact unsigned comparison on every target.
+            x=e_bin('xor' VI x e_iconst(FACT_MIN))
+            l=e_bin('xor' VI l e_iconst(FACT_MIN))
+            h=e_bin('xor' VI h e_iconst(FACT_MIN))
+        }
+        condition=e_bin('or_' VI e_bin('lts' VI x l) e_bin('lts' VI h x))
+    }
+    iff(e_bin('eq' VI condition e_iconst(0)));
+    let what=if shown =? "the value" {shown} else {"`{shown}`"}
+    let message="refinement failed: {what} is in {atom.a.value}..{atom.b.value}, which its type excludes"
+    let seen=if math or shown =? "the value" or secret_checks.length >? 0 and secret_checks.has(n) {""} else {shown}
+    if proven {proof_violation(n "refinement")}
+    else {e_call_nr(rt("__requirement_fail") [e_daddr(str_data(message)) e_daddr(loc_data(nodes.ptr[n].pos)) e_daddr(str_data(seen)) if seen =? "" {e_iconst(0)} else {v} e_daddr(str_data("")) e_iconst(0)] (-1));}
+    endc();
+    loop m in made {release(m T_MATH_INT)}
+}
 ref_gen_check=(n:int64 self:int64 args:array<int64> arg_types:array<int64>):>void=>$unsafe {
     let proven=nodes.ptr[n].ival =? 1
     if proven and not proof_check {return}
@@ -362,6 +400,10 @@ ref_gen_check=(n:int64 self:int64 args:array<int64> arg_types:array<int64>):>voi
         }
         if ref_rational_atom(atom) {
             ref_rational_gen(n atom self RefineOpWord(types.ptr[t].elem) shown proven)
+            continue
+        }
+        if atom.op =? 'dotdot' {
+            ref_gap_gen(n atom self args RefineOpWord(types.ptr[t].elem) arg_types shown proven biased)
             continue
         }
         let a=ref_ir_term(atom.a self args RefineOpWord(types.ptr[t].elem) arg_types)

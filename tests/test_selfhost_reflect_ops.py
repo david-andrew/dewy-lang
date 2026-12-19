@@ -417,7 +417,7 @@ failing = (case: str):
         values: int[]
         singles: int[]
         literal_members(T_NUMS, 4, mut values, mut singles)
-    if case == "span": members_int_type([0, 26], 5)
+    if case == "span": members_int_type([0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 34, 36, 38, 40, 42, 44, 46, 48, 50, 52, 54, 56, 58], 5)
     if case == "literal arity": members_literal(call_of(named("members"), []))
     if case == "sequence arity": reflect_sequence(call_of(named("members"), []), 1)
     if case == "fields arity": reflect_sequence(call_of(named("fields"), []), 1)
@@ -448,7 +448,7 @@ failing = (case: str):
         reflect_loop(s)
 '''
 
-FAILS = (('open', b'needs a union of literals'), ('wide', b'needs a union of literals'), ('gaps', b'needs a union of literals'), ('not refined', b'needs a union of literals'), ('span', b'more than 24 missing'),
+FAILS = (('open', b'needs a union of literals'), ('wide', b'needs a union of literals'), ('gaps', b'needs a union of literals'), ('not refined', b'needs a union of literals'), ('span', b'more than 28 gaps'),
          ('literal arity', b'members(U) needs one type'), ('sequence arity', b'members(U) needs one type'), ('fields arity', b'fields(T) needs one record type'), ('not record', b'needs a record type, found T1'),
          ('map', b'needs a record type, found T7'), ('not array', b'a record loop needs'), ('runtime name', b'fixed at compile time'), ('bad member', b'not .size'), ('two binders', b'one immutable value'), ('mutable', b'one immutable value'))
 

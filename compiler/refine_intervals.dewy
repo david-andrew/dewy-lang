@@ -7,7 +7,7 @@ from p"checker_types.dewy" import TypeInfo
 from p"refinement_types.dewy" import RefAtom, FACT_MIN, FACT_MAX
 from p"refine_queries.dewy" import ref_query_prune
 from p"refine_predicates.dewy" import ref_sum_fits
-from p"intervals.dewy" import interval_gaps
+from p"intervals.dewy" import (interval_gaps interval_minus)
 
 ref_type_intervals=(@types:array<TypeInfo> @predicates:array<array<RefAtom>> t0:int64 math_int:int64):>[bool array<int64>]=>{
     let [known out high]=ref_type_intervals_wide(@types @predicates t0 math_int)
@@ -31,9 +31,17 @@ ref_type_intervals_wide=(@types:array<TypeInfo> @predicates:array<array<RefAtom>
     if not sign and bits >=? 64 {hlo=RefIvWord(FACT_MIN)}
     let gaps:array<int64>=[]
     let hgaps:array<int64>=[]
+    let outside:array<int64>=[]
     if types[t].kind =? 'refined' {
         loop atom in predicates[int64(types[t].st)] {
             if atom.a.path.length >? 0 or atom.b.path.length >? 0 {return [false [] []]}
+            # (an excluded range, `not (v in? a..b)` of an integer singleton union: signed literal ends)
+            if atom.op =? 'dotdot' {
+                if atom.a.kind not=? 1 or atom.b.kind not=? 1 or atom.a.unsigned or atom.b.unsigned or atom.a.offset not=? 0 or atom.b.offset not=? 0 or atom.a.value >? atom.b.value {return [false [] []]}
+                outside.push(atom.a.value)
+                outside.push(atom.b.value)
+                continue
+            }
             if atom.op not=? 'le' and atom.op not=? 'lt' and atom.op not=? 'ne' {return [false [] []]}
             if atom.a.kind =? 1 and atom.b.kind =? 0 {
                 let v:RefIvWord=RefIvWord(atom.a.value)
@@ -95,6 +103,16 @@ ref_type_intervals_wide=(@types:array<TypeInfo> @predicates:array<array<RefAtom>
                 }
             } else {return [false [] []]}
         }
+    }
+    if outside.length >? 0 {
+        # (a value above int64.max is in no signed range: the high part stays)
+        let low=interval_gaps(lo hi gaps)
+        let k=0
+        loop k <? outside.length {
+            low=interval_minus(low outside[k] outside[k + 1])
+            k+=2
+        }
+        return [true low interval_gaps(hlo hhi hgaps)]
     }
     [true interval_gaps(lo hi gaps) interval_gaps(hlo hhi hgaps)]
 }
