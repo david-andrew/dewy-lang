@@ -502,7 +502,7 @@ rd_dc_annotation=(@reader_ctx:ParserContext @reader_nodes:array<Node> boundary:i
         }
     }
     let end_sym:DewyToken=toks_p[reader_ctx.at].symbol
-    if (((((dn_power(end_sym) >? boundary) and (not (reader_ctx.reader.dc_effects_follow and (end_sym =? 'amp')))) and (not (reader_ctx.reader.dc_rename_follows and (end_sym =? 'kw_as')))) and (not ((reader_ctx.reader.dc_type_args >? 0) and rd_dc_closes(@reader_ctx)))) and (not rd_dc_annotation_ends(@reader_ctx))) {
+    if ((((((dn_power(end_sym) >? boundary) and (not (reader_ctx.reader.dc_effects_follow and (end_sym =? 'amp')))) and (not (reader_ctx.reader.dc_rename_follows and (end_sym =? 'kw_as')))) and (not ((reader_ctx.reader.dc_type_args >? 0) and rd_dc_closes(@reader_ctx)))) and (not rd_dc_annotation_ends(@reader_ctx))) and (not rd_dc_parameter_word_next(@reader_ctx end_sym))) {
         if (end_sym =? 'returns') {
             rd_dc_hint(@reader_ctx pos "a function type takes parentheses here: `f:(int:>int)`, or with several parameters `f:((string int):>int)`, and so does one that is a result, `(int:>(int:>int))`");
         }
@@ -11506,10 +11506,23 @@ rd_dc_parameter_tag=(@reader_ctx:ParserContext tag:DewyLexeme lambda:bool):>int6
     1
 }
 
-# A parameter named by a word: `(in:int64)`, a word operator (dw_param's mistake, noted: true), or
-# `(from:int64)`, a keyword (a parse mistake, at once); false for any other.
+# (`(x:int in:bytes)`, `(x:int in)`: a parameter type ends before a word operator that names the
+# next parameter, which dc_parameter_word then reports. Error path only.)
+rd_dc_parameter_word_next=(@reader_ctx:ParserContext word:DewyToken):>bool=>$unsafe {
+    if not reader_ctx.reader.dc_parameter_type or word =? 'kw_not' or not rd_dc_word_operator(word) {return false}
+    let after=reader_ctx.tokens[int64<overflow='wrap'>(reader_ctx.at) + 1]
+    (after.symbol =? 'colon' and not after.space) or after.symbol =? 'rparen'
+}
+
+# A parameter named by a word: `(in:int64)` or `(in)`, a word operator (dw_param's mistake,
+# noted: true), or `(from:int64)`, a keyword (a parse mistake, at once); false for any other.
 rd_dc_parameter_word=(@reader_ctx:ParserContext parameter:DewyLexeme):>bool=>$unsafe {
-    if ((reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 1)].symbol not=? 'colon') or reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 1)].space) {
+    let after=reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 1)]
+    if after.symbol =? 'rparen' and parameter.symbol not=? 'kw_not' and rd_dc_word_operator(parameter.symbol) {
+        rd_dc_word_operator_at(@reader_ctx parameter);
+        return true
+    }
+    if ((after.symbol not=? 'colon') or after.space) {
         return false
     }
     let word:DewyToken=parameter.symbol
