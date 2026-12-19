@@ -72,7 +72,7 @@ use 'deadlock.jo'
 use 'ast.jo'
 use 'check.jo'
 use 'util.jo'
-use 'directives.jo'
+use 'directives.dewy'
 names = ["", "alpha", "beta", "$hidden", "mutex", "channel", "mpmc", "spsc", "atomic", "field"]
 split_node = 0
 node = (k: NK, a: int = 0, sym: int = 0, aux: int = 0) -> int:

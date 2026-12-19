@@ -13,8 +13,6 @@ BRIDGES = {
     "ast": ("Supply the shared AST and child-list arenas to node operations.",
             "mk set_list set_list2 set_list_span kid kid2 nkids nkids2 set_kid kid_c kid_d kids kids2 "
             "has_flag add_flag clear_flag clone dewy_note_member decl_has_rest"),
-    "directives": ("Pass the shared per-module directive tables to their index.",
-                   "dir_module_start dir_module_end dir_find dir_value dir_code_slot"),
     "frontend": ("Bind the source reader to the available bootstrap frontend.", "source_force_body"),
     "main": ("Adapt the no-argument versioning callback and enter the Dewy CLI.", "driver_version main"),
     "opt": ("Bind stable workspace addresses and expose value-only opcode table lookups.",

@@ -10,7 +10,7 @@ pytestmark = pytest.mark.nightly
 
 SERVICES = '''struct DirScope:
     start: int
-    end: int
+    end_: int
     setting: int
     value: int
     bundle: int = 0
@@ -41,7 +41,7 @@ dir_find_scan = (setting: int, p: int, skip: int) -> int:
     best = -1
     loop i in [0..dir_scopes.len()):
         s = dir_scopes[i]
-        if i == skip or s.setting != setting or p < s.start or p > s.end: continue
+        if i == skip or s.setting != setting or p < s.start or p > s.end_: continue
         if best >= 0:
             old = dir_scopes[best]
             if s.start < old.start or s.start == old.start and s.bundle != 0 and old.bundle == 0: continue

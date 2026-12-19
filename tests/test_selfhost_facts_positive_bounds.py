@@ -23,7 +23,7 @@ use 'type_ops.dewy'
 use 'exact.dewy'
 use 'lower.jo'
 use 'math_lower.dewy'
-use 'directives.jo'
+use 'directives.dewy'
 main = ():
     init_types()
     nodes = fill(Node(), 128)

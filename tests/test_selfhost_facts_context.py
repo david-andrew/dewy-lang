@@ -19,7 +19,7 @@ use 'checker_state.dewy'
 use 'util.jo'
 use 'source_types.dewy'
 use 'exact.dewy'
-use 'directives.jo'
+use 'directives.dewy'
 main = ():
     files = [SrcFile(path="/lib/prelude.jo", is_dewy=false), SrcFile(path="/app/main.dewy", is_dewy=true), SrcFile(path="/lib/math.dewy", is_dewy=true)]
     modules = [Module(file=0), Module(file=1), Module(file=2), Module(file=-1), Module(file=3)]

@@ -1,0 +1,144 @@
+# Scoped settings written as metatags: `$name`, `$name=true`, `$name=false`.
+# A setting holds throughout the scope it is written in (a module, a function
+# body or another block), position ranges standing for scopes. A bundle
+# (lib/directives.dewy) is one metatag for several settings, held throughout
+# its scope; `$bundle=false` opts a nested scope out of all of them.
+# Nothing here costs anything until a program writes one of these settings.
+from p"dewy_reader_types.dewy" import (DirBundle)
+from p"directive_index.dewy" import (DirIndexWord dir_index_module_start dir_index_module_end dir_index_find dir_index_value dir_index_code_slot)
+
+DirScope:type=[
+    start:int64
+    end_:int64
+    setting:int64
+    value:int64       # 1 on, 0 off, -1 the default (a bundle's opt-out); a row: its syntax
+    bundle:int64=0    # the bundle that set it; 0 when written directly
+    at:int64=0
+]
+
+DirSite:type=[
+    at:int64
+    what:string
+    policy:int64
+]
+
+# How an unproven obligation compiles at a site.
+const DIR_STATIC:int64=0       # a compile error: no hidden trap
+const DIR_RUNTIME:int64=1      # `$runtime_checks`: a runtime check
+const DIR_PROTOTYPE:int64=2    # `$prototype`: a runtime check and a warning
+const DIR_IMPLICIT:int64=3     # the library's and Jo's own obligations: runtime checks
+# The policy outside `$runtime_checks`/`$prototype` scopes: no traps.
+const DIR_DEFAULT:int64=0
+
+let dir_scopes:array<DirScope>=[]
+# (`$time.zone_source = 'host'`: zone rules exist only when the program runs)
+let dir_rules_from_host:bool=false
+let dir_program_any:bool=false
+let dir_program_values:dict<int64 int64>=[]
+let dir_runtime_settings:bool=false
+let dir_runtime_caps:bool=false
+let dir_header_cores:bool=false
+let dir_scoped_cores:bool=false
+let dir_runtime_policies:dict<int64 bool>=[]
+# dir_find's index: the scopes of each setting in each file, chained in scope order from
+# dir_index_head through dir_index_next; a file's chains (one per setting written in it, a few)
+# are listed from dir_index_file (group + 1, 0 none) through dir_index_group_next. Pushes extend
+# it in O(1) each; the reader's truncation rebuilds it in O(scopes). A lookup costs the settings
+# written in its file and the scopes of its setting there. A scope spanning files (none is made
+# so today) turns the index off: the full scan answers.
+let dir_scopes_gen:int64=0
+let dir_index_len:int64=0
+let dir_index_gen:int64=0
+let dir_index_wide:bool=false
+let dir_index_file:array<int64>=[]
+let dir_index_setting:array<int64>=[]
+let dir_index_group_next:array<int64>=[]
+let dir_index_head:array<int64>=[]
+let dir_index_tail:array<int64>=[]
+let dir_index_next:array<int64>=[]
+# (and dir_find's last answers, by setting & 31: within [lo, hi] no scope of the setting begins
+# or ends, so every position there has the same answer)
+let dir_cache_setting:array<int64>=[(-1) (-1) (-1) (-1) (-1) (-1) (-1) (-1) (-1) (-1) (-1) (-1) (-1) (-1) (-1) (-1) (-1) (-1) (-1) (-1) (-1) (-1) (-1) (-1) (-1) (-1) (-1) (-1) (-1) (-1) (-1) (-1)]
+let dir_cache_lo:array<int64>=[0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0]
+let dir_cache_hi:array<int64>=[0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0]
+let dir_cache_best:array<int64>=[0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0]
+let dir_mixed_files:dict<int64 bool>=[]
+let dir_uniform_files:dict<int64 bool>=[]
+let dir_bundles:array<DirBundle>=[]
+let dir_sites:array<DirSite>=[]
+let dir_proven:dict<int64 bool>=[]        # index node -> proven at every visit
+let dir_panic_sites:array<DirSite>=[]     # calls of code that may panic, where checks are allowed
+let dir_row_scopes:dict<int64 int64>=[]     # function declaration -> the scope giving its row
+let dir_entry_positions:dict<int64 int64>=[]
+let dir_entry_functions:dict<int64 bool>=[]
+let dir_obligations:bool=false        # `check --obligations`
+let dir_forced:bool=false             # this module turned the static analysis on
+let dir_prior_static:bool=false       # and it was on before (an internal policy)
+let dir_copies_any:bool=false
+let dir_rows_any:bool=false
+let dir_floats_any:bool=false         # some scope sets `$no_nan` or `$no_inf` (compiler/floats.jo)
+let dir_deadlocks_any:bool=false      # some scope sets `$no_deadlocks` (compiler/deadlock.jo, certificates)
+let dir_bundles_loaded:bool=false
+let dir_assumed_bounds_any:bool=false
+let dir_no_habit_warnings_any:bool=false
+
+let dir_name_runtime:int64=0
+let dir_name_prototype:int64=0
+let dir_name_warnings:int64=0
+let dir_name_copies:int64=0
+let dir_name_row:int64=0
+let dir_name_no_nan:int64=0
+let dir_name_no_inf:int64=0
+let dir_name_fast_math:int64=0
+let dir_name_local_asserts:int64=0
+let dir_name_confine:int64=0
+let dir_name_deadlocks:int64=0
+let dir_name_audited:int64=0
+let dir_name_assumed_bounds:int64=0
+let dir_name_cancellation:int64=0
+let dir_name_ignored_errors:int64=0
+let dir_name_argv_paths:int64=0
+let dir_name_no_habit_warnings:int64=0
+
+# Shared policy queries used by both compiler frontends.
+dir_module_start=(file:int64):>int64=>dir_index_module_start(DirIndexWord(file))
+dir_module_end=(file:int64):>int64=>dir_index_module_end(DirIndexWord(file))
+dir_find=(setting:int64 p:int64 skip:int64=(-1)):>int64=>{$runtime_checks dir_index_find(DirIndexWord(setting) DirIndexWord(p) DirIndexWord(skip))}
+dir_value=(setting:int64 p:int64):>int64=>{$runtime_checks dir_index_value(setting p)}
+dir_code_slot=(setting:int64):>int64=>{$runtime_checks dir_index_code_slot(setting)}
+
+# Whether some scope of a file sets `$no_assumed_bounds` (cached by file until the scopes
+# change). The exact domain's length ceiling is decided by file: a value made outside
+# a nested strict scope (`let n = xs.length`) may be used inside it. O(scopes) once.
+let dir_bounds_files:dict<int64 bool>=[]
+let dir_bounds_gen:int64=(-1)
+# Code vectors exist only for modules with an explicit non-header code scope.
+# Twelve tristates and the trap-priority bit fit below the declaration-key shift.
+# Discovery uses indexed scope queries and sparse instance maps; no ordinary
+# call walks settings or creates a pristine body when its file has no override.
+let dir_code_any:bool=false
+let dir_code_owner:int64=0
+let dir_code_names:array<int64>=[]
+let dir_code_files:dict<int64 int64>=[]
+# (dir_code_files indexed by file, for the per-call queries)
+let dir_code_masks:array<int64>=[]
+let dir_code_by_inst:dict<int64 int64>=[]
+let dir_code_runtime_keys:dict<int64 int64>=[]
+let dir_code_sources:dict<int64 int64>=[]
+# Only inherited bodies have a logical caller module or a policy context key.
+let dir_code_origins:dict<int64 int64>=[]
+let dir_code_contexts:dict<int64 int64>=[]
+let dir_code_context_keys:dict<int64 int64>=[]
+let dir_code_warnings:dict<int64 bool>=[]
+
+# dir_code_inst's remembered instance, the map's size then and its vector.
+let dir_code_memo_f:int64=(-1)
+let dir_code_memo_size:int64=(-1)
+let dir_code_memo:int64=0
+# Settings that some scope has ever set (a bit per slot, never cleared until
+# reset): an unset slot is -1 in every vector and every scope query.
+let dir_code_seen:int64=0
+# Some trap-policy scope below a module header (or spanning files) turns
+# checks off or opts out; without one, a vector that decides a runtime or
+# prototype policy decides it at every position of the instance.
+let dir_code_trap_off:bool=false

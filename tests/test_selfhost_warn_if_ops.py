@@ -55,7 +55,7 @@ pos_in_lib = (pos: int) -> bool: pos >= 1000
 pos_file = (pos: int) -> int: 0
 struct DirScope:
     start: int
-    end: int
+    end_: int
     setting: int
     value: int
 # (a function's zone set from a run-time value, -3, around position 25; a named one around 26)
