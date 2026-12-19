@@ -23,9 +23,11 @@ draft=(xs:array<int64> i:int64):>int64=>{
 main=()=>{
     $runtime_checks
     let xs:array<int64>=[1 2 3]
-    printl(int(checked(xs 0)) + guarded(xs 1) + draft(xs 2))
+    printl(int(checked(xs 0)) + guarded(xs 1) + draft(xs 2) + peek(xs 0))
 }
+peek=(xs:array<int64> k:int64):>int64=>checked(xs k)
 '''
+# (`peek` passes an unknown index: a check every caller in the module proved would vanish)
 # (outside those scopes an unproven index is a compile error: no hidden trap)
 LOOSE = 'loose=(xs:array<int64> i:int64):>int64=>xs[i]\nmain=()=>printl(loose([1] 0))\n'
 

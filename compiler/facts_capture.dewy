@@ -65,8 +65,8 @@ from p"facts_slice_prep.dewy" import (fact_slice_flags fsp_cur_plan fsp_is_lib_s
 from p"facts_summaries.dewy" import (FACT_NONEMPTY_IF fact_record_tag fact_constructor_lengths fact_nd_member fact_summary_nd_apply fact_constructor_join fact_guard_apply fact_guard_result fact_summary_actual fact_summary_idx fact_summary_kept_upper fact_summary_length fact_summary_payload fact_summary_payload_publish fact_summary_record fact_summary_record_apply fact_summary_record_type fact_summary_tuple_apply fact_summary_tuple_type)
 from p"facts_histogram.dewy" import fact_histogram
 from p"facts_byte_folds.dewy" import fact_byte_fold
-from p"facts_guards.dewy" import (fact_summary_iterating fact_call_facts_on fact_call_retry_armed fact_call_retry_needed fact_guard_callee fact_guard_member fact_guard_sized fact_precond_branch_depth fact_precond_collecting fact_precond_exited fact_summary_pool fact_try_aborted fact_try_active fact_try_saw_rassert)
-from p"facts_preconds.dewy" import (fact_panic_probe fact_panic_probe_call fact_precond_callee_of fact_precond_check_call fact_precond_lift_cmp fact_precond_lift_index fact_preconds)
+from p"facts_guards.dewy" import (fact_call_facts_on fact_call_retry_armed fact_call_retry_needed fact_guard_callee fact_guard_member fact_guard_sized fact_precond_branch_depth fact_precond_collecting fact_precond_exited fact_soft_on fact_summary_iterating fact_summary_pool fact_try_aborted fact_try_active fact_try_saw_rassert)
+from p"facts_preconds.dewy" import (fact_panic_probe fact_panic_probe_call fact_precond_callee_of fact_precond_check_call fact_precond_lift_cmp fact_precond_lift_index fact_preconds fact_soft_probe fact_soft_probe_call)
 from p"facts_record_invs.dewy" import (fact_rec_inv_active fact_rec_inv_apply_map_read fact_rec_inv_check_ctor fact_rec_inv_check_exit fact_rec_inv_ctor_checking fact_rec_inv_ver_owner fact_rec_inv_verifying)
 from p"facts_text.dewy" import (fact_pad_end_call fact_text_extent fact_grapheme_steps fact_affix_call fact_byte_slice fact_byte_view fact_csv_rows_call fact_find_start fact_lines_call fact_regex_search_result fact_removal fact_search_call fact_search_reads_only fact_search_result fact_split_call fact_string_call fact_string_index fact_string_slice fact_trim_call fact_words_call)
 from p"facts_value_queries.dewy" import (fact_binding fact_bound fact_bound_ref fact_slot fact_truth fact_truth_ref)
@@ -868,7 +868,7 @@ fc_index=(n:CaptureWord @s:FactState):>int64=>$unsafe {
                 let hi=fact_compare_ref(@s 'lt' index length)
                 if fact_probe_on {fact_probe_record(n lo =? 1 and hi =? 1)}
                 else {
-                    if (lo not=? 1 or hi not=? 1) and lo not=? 0 and hi not=? 0 and fact_precond_collecting and fact_precond_lift_index(n @s index length lo hi false) {
+                    if (lo not=? 1 or hi not=? 1) and lo not=? 0 and hi not=? 0 and (fact_precond_collecting or fact_soft_on) and fact_precond_lift_index(n @s index length lo hi false) {
                         lo=1
                         hi=1
                     }
@@ -4867,6 +4867,7 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         if pc >? 0 {fact_precond_check_call(n pc @s values)}
     }
     if fact_panic_probe =? n and fact_speculating =? 0 {fact_panic_probe_call(n @s values)}
+    if fact_soft_probe.length >? 0 and fact_speculating =? 0 and fact_soft_probe.has(n) {fact_soft_probe_call(n @s values)}
     if not lib_sp and ntype(n) =? T_BOOL {
         let pred_callee=fact_predicate_callee(n)
         if pred_callee >? 0 {

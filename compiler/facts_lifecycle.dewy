@@ -15,10 +15,10 @@ from p"facts_value_queries.dewy" import (fact_bound)
 from p"facts.jo" import (FactProbeRun)
 from p"facts.jo" import (FactKeyParam)
 from p"facts.jo" import (FactForkEntry)
-from p"ast.jo" import (NF_EXCL_FIRST NF_EXTERN NF_GLOBAL NF_INBOUNDS NF_INCLUSIVE NF_SPREAD NF_STEP NF_U64 has_flag kid lists nkids nodes set_list)
+from p"ast.jo" import (NF_EXCL_FIRST NF_EXTERN NF_GLOBAL NF_INBOUNDS NF_INCLUSIVE NF_SPREAD NF_STEP NF_U64 has_flag kid kids lists nkids nodes set_list)
 from p"node_store.dewy" import (Node node_with_aux2)
 from p"check.jo" import (FK_GENERATOR FK_INIT FK_LAMBDA LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_PARTBORROW LF_SHARED LF_SOAELEM LF_VALUEPARAM fns globals locals)
-from p"directives.dewy" import (dir_floats_any dir_forced dir_name_assumed_bounds dir_obligations dir_proven dir_sites dir_value)
+from p"directives.dewy" import (DirSite dir_floats_any dir_forced dir_name_assumed_bounds dir_obligations dir_proven dir_sites dir_value)
 from p"directive_queries.dewy" import (dir_index dir_proven_remove dir_uniform_runtime)
 from p"directive_rules.dewy" import (dir_defer)
 from p"directive_ops.dewy" import (directives_after_facts)
@@ -50,9 +50,9 @@ from p"facts_projection_queries.dewy" import (fact_proj_neg_reset)
 from p"facts_elements.dewy" import (fact_fixed_check fact_fixed_comprehension fact_fixed_comprehension_exact fact_fixed_node)
 from p"facts_forgets.dewy" import (fact_drop_exit fact_drop_footprint fact_drop_forget fact_holds_contract fact_panic_reset fact_panic_set fact_text_sink_reset fact_written_root)
 from p"facts_forks.dewy" import (fact_fork_seed fact_seed_creator fact_seed_lambdas fact_seed_note fact_seed_reset)
-from p"facts_guards.dewy" import (fact_init_begin fact_init_reset fact_call_budget fact_call_facts_on fact_call_retry_armed fact_call_retry_begin fact_call_retry_end fact_call_retry_exact fact_call_retry_needed fact_call_retry_unproven fact_guard_reset fact_precond_armed fact_precond_collecting fact_precond_needed fact_try_active fact_try_dead_ref fact_try_note_exm fact_try_note_val)
+from p"facts_guards.dewy" import (fact_init_begin fact_init_reset fact_call_budget fact_call_facts_on fact_call_retry_armed fact_call_retry_begin fact_call_retry_end fact_call_retry_exact fact_call_retry_needed fact_call_retry_unproven fact_guard_reset fact_precond_armed fact_precond_collecting fact_precond_needed fact_soft_deferred fact_soft_on fact_soft_what fact_try_active fact_try_dead_ref fact_try_note_exm fact_try_note_val)
 from p"facts_callback_lengths.dewy" import (fact_cb_reset)
-from p"facts_preconds.dewy" import (fact_precond_match_entry fact_precond_assume_entry fact_precond_can_try fact_precond_collect_begin fact_precond_enqueue_callers fact_precond_finish_collect fact_precond_prepare_callers fact_precond_recheck fact_precond_reset fact_precond_serial fact_preconds)
+from p"facts_preconds.dewy" import (fact_precond_match_entry fact_precond_assume_entry fact_precond_can_try fact_precond_collect_begin fact_precond_enqueue_callers fact_precond_finish_collect fact_precond_prepare_callers fact_precond_callers fact_precond_recheck fact_precond_reset fact_precond_serial fact_preconds fact_soft_atoms fact_soft_begin fact_soft_candidate fact_soft_enabled fact_soft_end fact_soft_failed fact_soft_lifted fact_soft_probe fact_soft_reset fact_soft_sites fact_soft_visited)
 from p"facts_record_invs.dewy" import (fact_rec_inv_active fact_rec_inv_assume_entry fact_rec_inv_has_candidate fact_rec_inv_reset fact_rec_inv_try)
 from p"facts_summaries.dewy" import (fact_lend_summaries fact_summary_invalidate)
 from p"facts_library.dewy" import (fact_library_call fact_prelude_call)
@@ -80,10 +80,10 @@ from p"diagnostic_exit.dewy" import (fatal stop)
 from p"error_display.dewy" import (err_flush)
 from p"warn_if.dewy" import (wi_fact_requests)
 from p"warn_if_facts.dewy" import wi_fact_finish
-from p"witness.dewy" import (wit_collect wit_collected wit_measure wit_skipped wit_tentative)
+from p"witness.dewy" import (wit_collect wit_collected wit_measure wit_skipped wit_tentative wit_tentative_failed)
 from p"witness_ops.dewy" import (wit_fail)
 
-from p"directives.dewy" import (DIR_PROTOTYPE DIR_STATIC)
+from p"directives.dewy" import (DIR_PROTOTYPE DIR_RUNTIME DIR_STATIC)
 from p"ast.jo" import (kid2 nkids2)
 from p"isolation_ops.dewy" import (iso_child_p isolation_children)
 from p"nd_contracts.dewy" import (nd_mutable_handle)
@@ -3860,10 +3860,18 @@ fact_decide_body=(f:LifeWord):>void=>$unsafe {
     if refine_active or refine_requests.length >? 0 {refine_fact_entry(f @state)}
     if fact_rec_inv_active {fact_rec_inv_assume_entry(f @state)}
     if fact_call_facts_on and fns.ptr[f].params.length =? 1 {fact_precond_match_entry(f @state)}
+    # (`check --obligations`: a run-time callee's open checks lifted for its callers to meet,
+    # facts_preconds.dewy fact_soft_*; a decide inside it is not one)
+    let soft_outer=fact_soft_on
+    if soft_outer {fact_soft_on=false}
+    let soft=fact_soft_enabled and not soft_outer and not fact_precond_collecting and not fact_try_active and not wit_tentative and fact_soft_candidate(f)
     if fact_precond_collecting {fact_precond_collect_begin(f @state)}
+    else if soft {fact_soft_begin(f @state)}
     else if fact_preconds.length >? 0 and fact_preconds.has(f) {fact_precond_assume_entry(f @state)}
     fact_slice_prepare(f)
     let result=fact_capture(LifeWord(fns.ptr[f].body) @state)
+    if soft {fact_soft_end(f)}
+    if soft_outer {fact_soft_on=true}
     # (falling off the end drops the owned parameters too)
     if ownership_fact_cleanup and state.live {fact_drop_forget(@state LifeWord(fns.ptr[f].body) fact_drop_exit(f))}
     if result_active {result_exit(f result LifeWord(fns.ptr[f].body) @state)}
@@ -3899,6 +3907,8 @@ facts_finalize=():>void=>$unsafe {
     if proof_active {proof_prepare()}
     if loan_owners.length =? 0 and fact_requests.length =? 0 and fact_fixed_requests.length =? 0 and refine_requests.length =? 0 and wi_fact_requests.length =? 0 and proof_calls.length =? 0 and not proof_active and not result_active and fact_policy =? 'RuntimeAllowed' and exact_stores.length =? 0 and exact_owner_ids.length =? 0 and not dir_floats_any and ff_conversions.length =? 0 {return}
     fact_init_begin()
+    fact_soft_reset()
+    fact_soft_enabled=dir_obligations and not errors_only
     let nf:LifeWord=fns.length
     # bit 1: demanded, bit 2: mandatory, bit 4: seeded, bit 8: placed, bit 16: warn_if
     let fflags:array<uint8>=fill(uint8(0) nf)
@@ -4340,6 +4350,7 @@ facts_finalize=():>void=>$unsafe {
             }
         }
     }
+    fact_soft_verify()
     fact_owner=0
     fact_slice=FactSlice()
     exact_finish()
@@ -5168,3 +5179,117 @@ fact_obligation_node=(n:LifeWord):>bool=>$unsafe {
 
 from p"facts_compare.dewy" import (fact_add_fits fact_extremum_mark)
 from p"node_store.dewy" import (node_aux2 node_op)
+
+# `check --obligations`: whether each soft callee's calls give its lifted atoms (facts_preconds.dewy
+# fact_soft_*). Each distinct caller is decided once more, tentatively, with a probe at every
+# direct call of such a callee, and everything that decide wrote is undone; a check whose atoms
+# every call gave, at every call visited, and whose visits all lifted, leaves the listing.
+# O(callers' bodies + call nodes + atoms per call visited).
+fact_soft_verify=():>void=>$unsafe {
+    if not fact_soft_enabled or fact_soft_atoms.length =? 0 {return}
+    let wanted=dict<int64 bool>()
+    loop [g atoms] in fact_soft_atoms {if atoms.length >? 0 {wanted[g]=true}}
+    if wanted.length =? 0 {return}
+    let callers:array<int64>=[]
+    loop [g _] in wanted {
+        loop c in (fact_precond_callers.get(g) ?? []) {
+            if not callers.contains(c) {callers.push(c)}
+        }
+    }
+    let expected=dict<int64 array<int64>>()
+    let work:array<int64>=[]
+    loop c in callers {
+        work.clear()
+        work.push(LifeWord(fns.ptr[c].body))
+        loop work.length >? 0 {
+            let m=work.pop()
+            if m <=? 0 or nodes.ptr[m].kind =? 'lambda' {continue}
+            if nodes.ptr[m].kind =? 'call' and nodes.ptr[m].aux =? 0 and wanted.has(LifeWord(nodes.ptr[m].sym)) {
+                let g=LifeWord(nodes.ptr[m].sym)
+                fact_soft_probe[m]=g
+                let held=expected.get(g) ?? []
+                held.push(m)
+                expected[g]=held
+            }
+            let mask=isolation_children(nodes.ptr[m].kind)
+            if mask <? 0 {continue}
+            if mask & 1 not=? 0 {work.push(LifeWord(nodes.ptr[m].a))}
+            if mask & 2 not=? 0 {work.push(LifeWord(nodes.ptr[m].b))}
+            if mask & 4 not=? 0 {work.push(LifeWord(nodes.ptr[m].c))}
+            if mask & 16 not=? 0 {
+                loop child in kids(m) {work.push(child)}
+            }
+        }
+    }
+    let saved_owner=fact_owner
+    let saved_retry=fact_retry_owner
+    loop c in callers {
+        let saved_sites:LifeWord=dir_sites.length
+        let had_panic=effect_panic_nodes.has(c)
+        fact_owner=c
+        fact_retry_owner=0
+        let prev_tentative=wit_tentative
+        wit_tentative=true
+        wit_tentative_failed=false
+        refine_entry=[]
+        fact_terms_reset()
+        if fact_constructor_actuals.length >? 0 {fact_constructor_actuals=dict<int64 array<int64>>()}
+        fact_call_facts_on=true
+        fact_call_budget=8192
+        fact_decide_body(c)
+        fact_call_budget=-1
+        fact_call_facts_on=false
+        wit_tentative=prev_tentative
+        wit_tentative_failed=false
+        if dir_sites.length >? saved_sites {dir_sites.truncate(saved_sites)}
+        loop un in fact_call_retry_unproven {dir_proven_remove(un)}
+        if fact_call_retry_unproven.length >? 0 {fact_call_retry_unproven.clear()}
+        loop ex in fact_call_retry_exact {exact_marks[ex] &= 231}
+        if fact_call_retry_exact.length >? 0 {fact_call_retry_exact.clear()}
+        if not had_panic and effect_panic_nodes.has(c) {
+            effect_panic_nodes.remove(c);
+            effect_panic_texts.remove(c);
+            effect_panic_pending.remove(c);
+            fact_deferred_checks.remove(c);
+        }
+        err_notes=[]
+        refine_entry=[]
+        fact_terms_reset()
+        if fact_constructor_actuals.length >? 0 {fact_constructor_actuals=dict<int64 array<int64>>()}
+    }
+    fact_owner=saved_owner
+    fact_retry_owner=saved_retry
+    fact_soft_probe=dict<int64 int64>()
+    # (a check by its place and words: another check may start where it does, `xs[0] + 1`)
+    let drop=dict<string bool>()
+    loop [g calls] in expected {
+        let every=true
+        loop m in calls {
+            if not fact_soft_visited.has(m) {every=false}
+        }
+        if not every {continue}
+        let atoms=fact_soft_atoms.get(g) ?? []
+        let failed=fact_soft_failed.get(g) ?? fill(false atoms.length)
+        loop site in (fact_soft_sites.get(g) ?? []) {
+            let lifted=fact_soft_lifted.get(site) ?? 0
+            if lifted =? 0 or lifted not=? (fact_soft_deferred.get(site) ?? 0) {continue}
+            let any=false
+            let held=true
+            loop k in [LifeWord(0)..LifeWord(atoms.length)) {
+                if atoms[k].site =? site {
+                    any=true
+                    if failed[k] {held=false}
+                }
+            }
+            let what=fact_soft_what.get(site) ?? ""
+            if any and held and what not=? "" {drop["{nodes.ptr[site].pos} {what}"]=true}
+        }
+    }
+    if drop.length =? 0 {return}
+    let kept:array<DirSite>=[]
+    loop site in dir_sites {
+        if not (site.policy =? DIR_RUNTIME and drop.has("{site.at} {site.what}")) {kept.push(site)}
+    }
+    dir_sites.clear()
+    loop site in kept {dir_sites.push(site)}
+}

@@ -11,7 +11,7 @@ from p"exact.dewy" import (exact_shader_owners)
 from p"effects.jo" import (effect_panic_nodes effect_panic_pending effect_panics_demanded effect_syntax effects_active)
 from p"facts.jo" import (fact_deferred fact_deferred_checks fact_member_failed fact_member_shared fact_owner fact_policy fact_probe_on fact_query fact_retry_owner)
 from p"checker_state.dewy" import (fact_is_deferred_fast)
-from p"facts_guards.dewy" import (fact_call_retry_armed fact_call_retry_needed fact_try_aborted fact_try_active fact_try_allow_rt fact_try_epn_clean fact_try_saw_unproven)
+from p"facts_guards.dewy" import (fact_call_retry_armed fact_call_retry_needed fact_soft_deferred fact_soft_on fact_soft_owner fact_soft_touched fact_soft_what fact_try_aborted fact_try_active fact_try_allow_rt fact_try_epn_clean fact_try_saw_unproven)
 from p"ide.dewy" import (ide_on)
 from p"ide_index.dewy" import (ide_esc)
 from p"ide_ops.dewy" import (ide_emit ide_pos_str)
@@ -138,6 +138,16 @@ dir_defer=(n:DirRuleWord what:string deferrable:bool):>bool=>$unsafe {
     if dir_obligations or fact_probe_on {dir_sites.push(DirSite(p what policy))}
     let owner=fact_retry_owner
     if fact_owner >? 0 {owner=fact_owner}
+    # (a soft decide's kept check, facts_preconds.dewy fact_soft_lift_index: counted per visit)
+    if fact_soft_on and owner =? fact_soft_owner {
+        if not fact_soft_deferred.has(n) {
+            let lifted_first=false
+            loop t in fact_soft_touched {if t =? n {lifted_first=true}}
+            if not lifted_first {fact_soft_touched.push(n)}
+        }
+        fact_soft_deferred[n]=(fact_soft_deferred.get(n) ?? 0) + 1
+        fact_soft_what[n]=what
+    }
     # (a pool update's own failure is its `__pool_index` membership, an obligation of its
     # own: the index it answers is the library's invariant, no panic of the caller's)
     let deferred=fact_is_deferred_fast(owner) or (fact_deferred.length >? 0 and fact_deferred.has(owner))

@@ -13,7 +13,8 @@ def test_checked_index_retains_first_obligation(compiler, tmp_path, policy):
     source = tmp_path / 'checked.dewy'
     source.write_text(policy + '\n'
                       'work=(xs:array<int64> i:int64)=>{printl(xs[i]) printl(xs[i])}\n'
-                      'main=()=>work([7] 0)\n')
+                      'peek=(xs:array<int64> k:int64)=>work(xs k)\n'
+                      'main=()=>{work([7] 0) peek([7] 0)}\n')
     result = subprocess.run([compiler, 'check', '--obligations', source],
                             capture_output=True, text=True, timeout=patience(30))
     assert result.returncode == 0, result.stdout + result.stderr

@@ -8,7 +8,7 @@ from p"checker_decl_slots.dewy" import (decl_info)
 from p"checker_tokens.dewy" import (Tok)
 from p"checked_expression_nodes.dewy" import (mk_ident_local)
 from p"checks_thin_expr.dewy" import (is_map_type)
-from p"directives.dewy" import (DIR_STATIC dir_obligations)
+from p"directives.dewy" import (DIR_RUNTIME DIR_STATIC dir_obligations)
 from p"directive_queries.dewy" import (dir_policy)
 from p"effects.jo" import (effect_panics_demanded)
 from p"effect_types.dewy" import (PlaceIdentity)
@@ -17,7 +17,7 @@ from p"expression_types.dewy" import (ntype)
 from p"facts_projection_queries.dewy" import (fact_projection_find)
 from p"facts.jo" import (FACT_CLAMPED FACT_CAP FactProjection FactState fact_owner fact_terms)
 from p"facts_compare.dewy" import (fact_add_fits fact_assume fact_compare fact_shortest)
-from p"facts_guards.dewy" import (fact_precond_aborted fact_precond_armed fact_precond_branch_depth fact_precond_collecting fact_precond_exited fact_precond_needed)
+from p"facts_guards.dewy" import (fact_precond_aborted fact_precond_armed fact_precond_branch_depth fact_precond_collecting fact_precond_exited fact_precond_needed fact_soft_deferred fact_soft_on fact_soft_owner fact_soft_touched fact_soft_what)
 from p"facts_index_writes.dewy" import (fact_constant fact_new fact_set_bound)
 from p"facts_lengths.dewy" import (fact_difference)
 from p"facts_loops.dewy" import (fact_entails)
@@ -670,6 +670,7 @@ fact_precond_lift_store=(n:PrecondWord @s:FactState index:PrecondWord length:Pre
 }
 
 fact_precond_lift_index=(n:PrecondWord @s:FactState index:PrecondWord length:PrecondWord lo:PrecondWord hi:PrecondWord inclusive:bool):>bool=>{
+    if fact_soft_on and not fact_precond_collecting {return fact_soft_lift_index(n @s index length lo hi inclusive)}
     if not fact_precond_collecting or fact_precond_aborted {return false}
     # (a discharge question takes a check under a branch or past an exit as unconditional: a
     # stronger need, which only a caller giving more meets)
@@ -1155,4 +1156,150 @@ fact_precond_match_entry=(f:PrecondWord @state:FactState):>void=>$unsafe {
     if groups <=? 0 {return}
     let len=fact_project(@state groups (-1) false T_INT)
     if len >? 0 {fact_set_bound(@state len FactBound(count count count >? 0))}
+}
+
+# A `$runtime_checks` callee's index checks, under `check --obligations`: each check its facts
+# leave open, lifted to its entry values as a same-module helper's precondition is (nothing
+# assumed after it, so every check stands alone), while its body is decided; the check stays a
+# run-time one. Once every function is decided, each caller is decided again, tentatively, with
+# a probe at each call of the callee (fact_soft_probe_call); a check whose atoms every call gives
+# and whose every visit lifted is not listed (facts_lifecycle.dewy fact_soft_verify). Only the
+# listing changes: a run-time body keeps its checks in a build. Demand: a callee with an open
+# check, its every call direct and in its module. Cost: O(1) per lifted check, then one decide of
+# each distinct caller of such callees and O(atoms) per call visited.
+let fact_soft_enabled:bool=false
+let fact_soft_atoms:dict<int64 array<FactPrecondAtom>>=dict<int64 array<FactPrecondAtom>>()
+let fact_soft_lifted:dict<int64 int64>=dict<int64 int64>()
+let fact_soft_sites:dict<int64 array<int64>>=dict<int64 array<int64>>()
+let fact_soft_memo:dict<int64 bool>=dict<int64 bool>()
+let fact_soft_probe:dict<int64 int64>=dict<int64 int64>()
+let fact_soft_failed:dict<int64 array<bool>>=dict<int64 array<bool>>()
+let fact_soft_visited:dict<int64 bool>=dict<int64 bool>()
+
+fact_soft_reset=():>void=>{
+    fact_soft_enabled=false
+    fact_soft_on=false
+    fact_soft_owner=0
+    if fact_soft_atoms.length >? 0 {fact_soft_atoms=dict<int64 array<FactPrecondAtom>>()}
+    if fact_soft_lifted.length >? 0 {fact_soft_lifted=dict<int64 int64>()}
+    if fact_soft_deferred.length >? 0 {fact_soft_deferred=dict<int64 int64>()}
+    if fact_soft_what.length >? 0 {fact_soft_what=dict<int64 string>()}
+    if fact_soft_sites.length >? 0 {fact_soft_sites=dict<int64 array<int64>>()}
+    if fact_soft_memo.length >? 0 {fact_soft_memo=dict<int64 bool>()}
+    if fact_soft_probe.length >? 0 {fact_soft_probe=dict<int64 int64>()}
+    if fact_soft_failed.length >? 0 {fact_soft_failed=dict<int64 array<bool>>()}
+    if fact_soft_visited.length >? 0 {fact_soft_visited=dict<int64 bool>()}
+    fact_soft_touched=[]
+}
+
+# Whether f's open checks may be met by its callers: a `$runtime_checks` body, not exported,
+# not `main`, capturing nothing, used only by direct calls, every caller in its module. O(1)
+# after the caller graph (one pass over the program, built once).
+fact_soft_candidate=(f:PrecondWord):>bool=>$unsafe {
+    let known=fact_soft_memo.get(f)
+    if known not=? none {return known}
+    let ok=fact_soft_candidate_now(f)
+    fact_soft_memo[f]=ok
+    ok
+}
+fact_soft_candidate_now=(f:PrecondWord):>bool=>$unsafe {
+    if f <=? 0 or f >=? fns.length or f =? main_fn or errors_only {return false}
+    if fns.ptr[f].state not=? 2 or fns.ptr[f].body =? 0 or fns.ptr[f].kind =? FK_INIT or fns.ptr[f].kind =? FK_LAMBDA or fns.ptr[f].caps.length >? 0 {return false}
+    if fns.ptr[f].targs.length >? 0 or fact_preconds.has(f) or fact_precond_exported(f) {return false}
+    if dir_policy(nodes.ptr[PrecondWord(fns.ptr[f].body)].pos) not=? DIR_RUNTIME {return false}
+    let d=PrecondWord(fns.ptr[f].decl)
+    if d =? 0 or pos_in_lib(nodes.ptr[d].pos) or name_of(PrecondWord(nodes.ptr[d].name)) =? "main" {return false}
+    if ownership_hooks.length >? 0 and ownership_hooks.has(d) {return false}
+    fact_precond_build_graph()
+    if fact_precond_escaped.has(f) {return false}
+    let callers=fact_precond_callers.get(f) ?? []
+    if callers.length =? 0 {return false}
+    loop c in callers {
+        if c <=? 0 or c >=? fns.length or fns.ptr[c].mod not=? fns.ptr[f].mod or fns.ptr[c].state not=? 2 or fns.ptr[c].body =? 0 {return false}
+    }
+    true
+}
+
+# The decide of f begins: its entry values seeded, and what an earlier decide of f lifted dropped.
+fact_soft_begin=(f:PrecondWord @state:FactState):>void=>{
+    let old=fact_soft_sites.get(f) ?? []
+    loop site in old {
+        fact_soft_lifted.remove(site);
+        fact_soft_deferred.remove(site);
+        fact_soft_what.remove(site);
+    }
+    fact_soft_atoms.remove(f);
+    fact_precond_collect_begin(f @state)
+    fact_soft_touched=[]
+    fact_soft_owner=f
+    fact_soft_on=true
+}
+fact_soft_end=(f:PrecondWord):>void=>{
+    fact_soft_on=false
+    fact_soft_owner=0
+    fact_soft_sites[f]=fact_soft_touched
+    fact_soft_touched=[]
+    fact_precond_entries=[]
+}
+
+# An index check left open in a soft decide: its atoms on the entry values, when both bounds
+# lift. Always false: the check is kept, and dir_defer counts it. O(entry terms).
+fact_soft_lift_index=(n:PrecondWord @s:FactState index:PrecondWord length:PrecondWord lo:PrecondWord hi:PrecondWord inclusive:bool):>bool=>{
+    if fact_owner not=? fact_soft_owner {return false}
+    let [ti li oki]=pc_extract_term(s index)
+    if not oki {return false}
+    let found:array<FactPrecondAtom>=[]
+    if lo not=? 1 {
+        if ti.kind =? 1 {return false}
+        found.push(FactPrecondAtom(RefAtom('le' RefTerm(1 0) ti) n "0 <=? {li}" false))
+    }
+    if hi not=? 1 {
+        let [tl ll okl]=pc_extract_term(s length)
+        if not okl or ti.kind =? 1 and tl.kind =? 1 {return false}
+        if tl.kind =? 1 and (not inclusive and tl.value <=? 0 or inclusive and tl.value <? 0) {return false}
+        let op:Tok=if inclusive {'le'} else {'lt'}
+        found.push(FactPrecondAtom(RefAtom(op ti tl) n pc_bound_text(op ti li tl ll) false))
+    }
+    let atoms=fact_soft_atoms.get(fact_soft_owner) ?? []
+    loop x in found {
+        let dup=false
+        loop y in atoms {
+            if y.site =? x.site and y.atom.op =? x.atom.op and pc_term_eq(y.atom.a x.atom.a) and pc_term_eq(y.atom.b x.atom.b) {dup=true; break}
+        }
+        if not dup {
+            if atoms.length >=? 64 {return false}
+            atoms.push(x)
+        }
+    }
+    fact_soft_atoms[fact_soft_owner]=atoms
+    if not fact_soft_lifted.has(n) and not fact_soft_deferred.has(n) {fact_soft_touched.push(n)}
+    fact_soft_lifted[n]=(fact_soft_lifted.get(n) ?? 0) + 1
+    false
+}
+
+# A call of a soft callee, visited in its caller's tentative decide: each atom the caller's facts
+# here do not give fails. O(atoms).
+fact_soft_probe_call=(n:PrecondWord @s:FactState values:array<int64>):>void=>$unsafe {
+    let g=fact_soft_probe.get(n) ?? 0
+    let atoms=fact_soft_atoms.get(g) ?? []
+    if atoms.length =? 0 {return}
+    fact_soft_visited[n]=true
+    let failed=fact_soft_failed.get(g) ?? fill(false atoms.length)
+    loop k in [PrecondWord(0)..PrecondWord(atoms.length)) {
+        let pa=atoms[k]
+        let a=pa.atom.a
+        let b=pa.atom.b
+        let given=false
+        if pa.atom.op not=? 'kw_in' and a.kind not=? 3 and b.kind not=? 3 {
+            let va=pc_eval_call_term(n @s values a)
+            let vb=pc_eval_call_term(n @s values b)
+            if va not=? 0 and vb not=? 0 {
+                let va_eff=if a.offset not=? 0 {fact_map_shift(@s n va fact_constant(@s a.offset) false)} else {va}
+                let vb_eff=if b.offset not=? 0 {fact_map_shift(@s n vb fact_constant(@s b.offset) false)} else {vb}
+                given=fact_compare(s pa.atom.op va_eff vb_eff) =? 1
+            }
+        }
+        if not given {failed[k]=true}
+    }
+    fact_soft_failed[g]=failed
 }
