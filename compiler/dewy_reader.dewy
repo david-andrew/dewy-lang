@@ -5971,6 +5971,7 @@ rd_dc_expr_non_binop=(@reader_ctx:ParserContext @reader_nodes:array<Node> op:Dew
         return -2
     }
     if (op =? 'kw_in') {
+        if rd_dc_word_declared_next(@reader_ctx) {return -1}
         if (rd_dc_in_mistake(@reader_ctx @reader_nodes pos) =? 0) {return 0}
         return -2
     }
@@ -6581,6 +6582,7 @@ rd_dc_expr_slow=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int
             break
         }
         if ((tok_sym =? op) and ((((op =? 'is_type') or (op =? 'isnt_type')) or (op =? 'kw_as')) or (op =? 'kw_transmute'))) {
+            if rd_dc_word_declared_next(@reader_ctx) {break}
             left = rd_dc_expr_type_op(@reader_ctx @reader_nodes op left power pos compared first_at)
             if (left =? 0) {return 0}
             compared = false
@@ -13638,6 +13640,10 @@ rd_dc_statement=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$u
         if (kind =? 'identifier' and tok_p[1].symbol =? 'colon') {
             return rd_dc_declaration(@reader_ctx @reader_nodes false true)
         }
+        # (`as = 3`: a word operator declared as a name, which the declaration reports)
+        if op not=? 'kw_not' and rd_dc_word_operator(op) and (tok_p[1].symbol =? 'assign' or (tok_p[1].symbol =? 'colon' and not tok_p[1].space)) {
+            return rd_dc_declaration(@reader_ctx @reader_nodes false)
+        }
         if op not=? 'kw_test' or kind not=? 'identifier' {
             return 0
         }
@@ -16032,6 +16038,14 @@ rd_dc_word_not=(@reader_ctx:ParserContext @reader_nodes:array<Node> op:DewyToken
     reader_nodes[n].op_ext=node_with_op(reader_nodes[n].op_ext (int32<overflow='wrap'>(int64<overflow='wrap'>(int64(58)))))
     reader_nodes[n].a = int32<overflow='wrap'>(inner)
     n
+}
+
+# (`as = 3` on a line of its own: a declaration of a word operator, which the statement then
+# reports, not a cast continuing the line before. At an `as`, `transmute` or `in` only.)
+rd_dc_word_declared_next=(@reader_ctx:ParserContext):>bool=>$unsafe {
+    let word=reader_ctx.tokens[int64<overflow='wrap'>(reader_ctx.at)]
+    let after=reader_ctx.tokens[int64<overflow='wrap'>(reader_ctx.at) + 1]
+    word.newline and (after.symbol =? 'assign' or (after.symbol =? 'colon' and not after.space))
 }
 
 # A word operator, which is never a name (dw_word_operator_name).
