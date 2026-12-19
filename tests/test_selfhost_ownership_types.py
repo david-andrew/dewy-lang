@@ -10,7 +10,7 @@ from tests.support import ROOT, compiler  # noqa: F401
 from tests.test_selfhost_type_properties import DRIVER as PROPERTIES
 from tests.selfhost_effect_double import moved_state_doubles, type_helpers_home
 from tests import leaf_oracle
-from tests.leaf_driver import _from_driver
+from tests.leaf_driver import _from_driver, isolated_source
 from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
@@ -130,6 +130,7 @@ def test_ownership_types_twins(compiler, tmp_path, release):  # noqa: F811
         doubles = jo_doubles(LAYOUT_JO)
         for stem in STEMS:
             text = (ROOT / f'compiler/{stem}.{extension}').read_text()
+            text = isolated_source(text, doubles)
             text = moved_state_doubles(type_helpers_home(text), LAYOUT_JO)
             if stem.startswith('ownership_'):
                 text = driver_state(text, doubles)

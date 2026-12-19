@@ -4,6 +4,7 @@ import subprocess
 
 import pytest
 from tests.selfhost_expr_double import jo_doubles
+from tests.leaf_driver import isolated_source
 from tests.test_selfhost_type_properties import LAYOUT_JO
 
 from tests.support import ROOT, compiler  # noqa: F401
@@ -164,6 +165,7 @@ def run(compiler, tmp_path, release, driver, status=0):
         doubles = jo_doubles(LAYOUT_JO, EXPR_JO)
         for stem in STEMS:
             text = (ROOT / f'compiler/{stem}.{extension}').read_text()
+            text = isolated_source(text, doubles)
             text = moved_state_doubles(type_helpers_home(text), LAYOUT_JO)
             if stem.startswith('ownership_'):
                 text = driver_state(text, doubles)

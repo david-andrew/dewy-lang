@@ -7,6 +7,7 @@ from tests.support import ROOT, compiler  # noqa: F401
 from tests.test_selfhost_type_constructors import DRIVER as CONSTRUCTOR_DRIVER
 from tests import leaf_oracle
 from tests.waiting import patience
+from tests.leaf_driver import isolated_source
 
 pytestmark = pytest.mark.nightly
 
@@ -88,6 +89,7 @@ def compare_twins(compiler, tmp_path, release, driver, status=0):
         directory.mkdir()
         for stem in stems:
             text = (ROOT / f'compiler/{stem}.{extension}').read_text()
+            text = isolated_source(text)
             if extension == 'jo':
                 text = text.replace(".dewy'", ".jo'")
             (directory / f'{stem}.{extension}').write_text(text)

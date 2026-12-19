@@ -2,6 +2,7 @@ $runtime_checks
 
 from p"checker_types.dewy" import (TypeInfo StructInfo)
 from p"type_queries.dewy" import (type_query_occurs_children type_query_equal_shape)
+from p"types.jo" import (T_NONE)
 
 # Recursive inference and substitution own their walks. Constructors and
 # checker services may grow arenas; retain IDs, never element views across them.
@@ -37,15 +38,10 @@ type_inference_bind=(input:ptr<TypeInferenceInput>):>TWord=>$unsafe {
     tu_args=input[0].args
     0
 }
-# The none type, once the host has made it (0 leaves optionals closed to union unification).
-let tu_none:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-type_inference_none_bind=(none_:ptr<int64>):>TWord=>$unsafe {
-    tu_none=none_
-    0
-}
 # An optional with a union inside, `(int | Oops)?`, the canonical `int? | Oops`.
 tu_open_optional=(t:TWord):>bool=>$unsafe {
-    if tu_none =? (uint64(0) as ptr<int64>) or tu_none[0] =? 0 {return false}
+    # (0 until the checker makes the none type: optionals stay closed to union unification)
+    if T_NONE =? 0 {return false}
     let p=tu_prune(t)
     tu_types[0].ptr[p].kind =? 'opt' and tu_is_union(TWord(tu_types[0].ptr[p].elem))
 }
@@ -53,7 +49,7 @@ tu_open_optional=(t:TWord):>bool=>$unsafe {
 tu_open_members=(t:TWord):>array<int64>=>$unsafe {
     if tu_is_union(t) {return tu_union_members(t)}
     let out=tu_union_members(TWord(tu_types[0].ptr[tu_prune(t)].elem))
-    out.push(tu_none[0])
+    out.push(T_NONE)
     out
 }
 tu_prune_var=(tp:ptr<TypeInfo> t0:TWord):>TWord=>$unsafe {

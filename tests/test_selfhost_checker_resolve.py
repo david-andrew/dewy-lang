@@ -234,6 +234,8 @@ RESOLVE_JO = {
         'nominal_family': 'nominal_family = (t: int) -> int: nominal(t)',
     },
     'expr.jo': {
+        # (an isolated checker has no call-wait inference: no unchecked call waits)
+        'call_waits': 'call_waits = (a: int) -> int: 0',
         'collection_array': 'collection_array = (n: int, t: int) -> int: t',
         'is_nd': 'is_nd = (t: int) -> bool: false',
         'is_packed_nd': 'is_packed_nd = (t: int) -> bool: false',

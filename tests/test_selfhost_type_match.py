@@ -7,6 +7,7 @@ from tests.selfhost_effect_double import effect_services
 from tests.test_selfhost_type_constructors import DRIVER as CONSTRUCTOR_DRIVER
 from tests import leaf_oracle
 from tests.waiting import patience
+from tests.leaf_driver import isolated_source
 
 pytestmark = pytest.mark.nightly
 
@@ -149,6 +150,7 @@ def test_type_match_twins(compiler, tmp_path, release):  # noqa: F811
         directory.mkdir()
         for stem in stems:
             text = (ROOT / f'compiler/{stem}.{extension}').read_text()
+            text = isolated_source(text, jo_doubles(MATCH_JO))
             if extension == 'jo':
                 text = text.replace(".dewy'", ".jo'")
             (directory / f'{stem}.{extension}').write_text(effect_services(text, jo_doubles(MATCH_JO)))

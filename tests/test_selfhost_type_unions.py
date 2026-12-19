@@ -6,12 +6,14 @@ import pytest
 from tests.support import ROOT, compiler  # noqa: F401
 from tests import leaf_oracle
 from tests.waiting import patience
+from tests.leaf_driver import isolated_source
 
 pytestmark = pytest.mark.nightly
 
 DRIVER = r'''
 
 types: TypeInfo[]
+T_NONE = 0  # (no none type: optionals stay closed to union unification)
 structs: StructInfo[]
 args: i32[]
 table: i32[]
@@ -213,6 +215,7 @@ def test_type_union_twins(compiler, tmp_path, release):  # noqa: F811
         directory.mkdir()
         for stem in stems:
             text = (ROOT / f'compiler/{stem}.{extension}').read_text()
+            text = isolated_source(text)
             if extension == 'jo':
                 text = text.replace(".dewy'", ".jo'")
             (directory / f'{stem}.{extension}').write_text(text)

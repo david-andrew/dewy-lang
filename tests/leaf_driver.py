@@ -85,6 +85,11 @@ def build_leaf_driver(compiler, release, driver, extra_stems=(), doubles=None, j
         if "use 'driver.jo'" not in text:
             text = "use 'driver.jo'\n" + text
         jo_doubles[module] = text
+    # (compiler state a leaf reads that an isolated driver may not define: its double holds the default)
+    for module, name, definition in (('types.jo', 'T_NONE', 'T_NONE = 0'),):
+        if module in jo_doubles and not any(re.search(r'(?m)^' + name + r'\s*[=:]', text)
+                                            for text in (jo_doubles[module], driver)):
+            jo_doubles[module] += definition + '\n'
     doubles = doubles or {}
     stems = ('node_store', 'source_types', 'checker_types', 'checker_state', 'checker_tokens',
              'refinement_types', 'refine_predicates', 'refine_queries', 'intervals', 'refine_intervals',
@@ -196,6 +201,14 @@ iterable_signature=<T>(d:int64 @sig:T):>void=>{}
                      module_text(ROOT / f'compiler/{stem}.dewy')) for stem in stems)
     modules = _graph(stems, sources, tuple(jo_doubles.items()), driver)
     return LeafDriver(build_driver(compiler, modules, release), 'main.jo' not in jo_doubles, run_outputs)
+
+
+def isolated_source(text, doubles=None):
+    """A compiler leaf copied into an isolated probe: its imports of compiler Jo state name the
+    probe's double where one defines them, else the driver, which does."""
+    doubles = doubles or {}
+    return re.sub(r'(?m)^from p"(\w+\.jo)" import \(([^)\n]*)\)$',
+                  lambda m: _from_driver(m.group(1), m.group(2).split(), doubles), text)
 
 
 def _from_driver(module, names, modules):
