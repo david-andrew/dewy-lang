@@ -28,7 +28,7 @@ from p"witness_nodes.dewy" import (wit_text)
 from p"isolation_ops.dewy" import (isolation_children)
 from p"type_ops.dewy" import (dt)
 from p"types.jo" import (prune)
-from p"panic_inventory.dewy" import (effect_is_internal effect_panic_reason effect_panics_resolve effect_shown_name panic_cleared panic_synthesized)
+from p"panic_inventory.dewy" import (effect_is_internal effect_panic_reason effect_panics_resolve effect_shown_name panic_cleared panic_lib_via_program panic_synthesized)
 from p"facts_panic_discharge.dewy" import (fact_discharge_call fact_discharge_missing)
 from p"expr.jo" import (IN)
 from p"settings.dewy" import (settings_path)
@@ -449,6 +449,8 @@ dir_panics_finalize=():>void=>$unsafe {
     let cleared=true
     let sites_mark=dir_panic_sites.length
     let ide_lines:array<string>=[]
+    # (a library call that panics only through the program's own callbacks: their checks are its sites)
+    let via_program=dict<int64 int64>()
     loop cleared {
     cleared=false
     if dir_panic_sites.length >? sites_mark {dir_panic_sites.truncate(sites_mark)}
@@ -472,7 +474,7 @@ dir_panics_finalize=():>void=>$unsafe {
             let policy=dir_policy(p)
             if policy not=? DIR_STATIC {
                 # (listed where the program calls the library: its own panics are its sites)
-                if (dir_obligations or ide_on and policy =? DIR_RUNTIME) and fn_in_lib(g) and not pos_in_lib(p) {
+                if (dir_obligations or ide_on and policy =? DIR_RUNTIME) and fn_in_lib(g) and not pos_in_lib(p) and not panic_lib_via_program(g via_program) {
                     let what=if effect_name(g) =? "__dewy_open_range_value" {
                         let rng=open_range_text_at(p)
                         if (rng as array<uint8>).length >? 0 {"may panic: the open range `{rng}` could run past int64"} else {"may panic: this open range could run past int64"}

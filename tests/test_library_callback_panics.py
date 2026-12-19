@@ -1,20 +1,62 @@
-"""Library callbacks preserve the module boundary of runtime checks."""
-import pytest
+"""A library call that may panic only through the program's own callbacks (a type's `hash`
+or `__as__` that the library calls back) adds no run-time check of its own: the callback's
+check is listed where the program writes it. A full scan of the library body
+(panic_inventory.dewy panic_lib_via_program) finds no `panic` or assertion of its own, and
+the obligations listing skips the call (directive_ops.dewy). A library call
+with its own check keeps its line."""
+import subprocess
 
 from tests.support import compiler  # noqa: F401
-from tests.test_library_preconditions import run
+from tests.waiting import patience
 
-
-@pytest.mark.parametrize('operation', ['min_by', 'max_by'])
-def test_external_panicking_key_requires_opt_in(compiler, tmp_path, operation):
-    (tmp_path / 'helper.dewy').write_text('''key=(x:int64):>int64=>{
-    $runtime_checks
-    return [1 2][x]
+HASH = '''$runtime_checks
+Box:type=[value:int64]
+__eq__=(a:Box b:Box):>bool=>a.value=?b.value
+hash=(box:Box):>uint64=>box.value as uint64
+main=()=>{
+let xs=[Box[20] Box[22]]
+printl([Box[20] Box[22]].hash =? xs.hash)
 }
-''')
-    result = run(compiler, tmp_path, f'''from p"helper.dewy" import key
-let values:array<int64>=[1 2]
-printl(values.{operation}(@key))
-''', 'check')
-    assert result.returncode != 0, result.stderr
-    assert 'may panic' in result.stderr, result.stderr
+'''
+
+FORMAT = '''$runtime_checks
+Name:type=[text:array<int64>]
+__as__=(n:Name):>string=>"{n.text[0]}"
+main=()=>{
+let n=Name[[7]]
+printl("{n}")
+}
+'''
+
+OWN = '''$runtime_checks
+main=()=>{
+let a=ones(2 3)
+printl(flatten(a+a))
+}
+'''
+
+
+def obligations(compiler, tmp_path, text):
+    path = tmp_path / 'main.dewy'
+    path.write_text(text)
+    result = subprocess.run([compiler, 'check', '--obligations', path], capture_output=True,
+                            text=True, cwd=tmp_path, timeout=patience(60))
+    assert result.returncode == 0, result.stderr
+    return result.stdout + result.stderr
+
+
+def test_hash_callback_lists_only_its_own_check(compiler, tmp_path):
+    out = obligations(compiler, tmp_path, HASH)
+    assert 'main.dewy:4:25: runtime check: `box.value` fits in uint64' in out, out
+    assert 'may panic' not in out, out
+
+
+def test_format_callback_lists_only_its_own_check(compiler, tmp_path):
+    out = obligations(compiler, tmp_path, FORMAT)
+    assert 'main.dewy:3:28: runtime check: index is in bounds: `n.text[0]`' in out, out
+    assert 'may panic' not in out, out
+
+
+def test_library_check_of_its_own_stays(compiler, tmp_path):
+    out = obligations(compiler, tmp_path, OWN)
+    assert 'main.dewy:4:16: may panic: calling `+`' in out, out

@@ -1079,3 +1079,50 @@ panic_call_edges=(f:PanicWord root:PanicWord=0):>array<int64>=>$unsafe {
     panic_edges.truncate(start)
     result
 }
+# Whether library function g may panic only through functions of the program
+# (a type's own `hash` or `__as__` that the library calls back): those checks are
+# listed where the program writes them, so the library call adds none. A full scan
+# without the library's early stop; an own `panic` or assertion, a check facts
+# kept, or no such callback answers false. memo: 1 yes, 2 no, 3 being asked.
+panic_lib_via_program=(g:PanicWord memo:dict<int64 int64>):>bool=>$unsafe {
+    if memo.has(g) {return memo[g] not=? 2}
+    if not fn_in_lib(g) or fns.ptr[g].state not=? 2 or fns.ptr[g].body =? 0 or effect_panic_nodes.has(g) {return false}
+    memo[g]=3
+    if panic_witness.length <? fns.length {panic_witness.resize(fns.length); panic_local.resize(fns.length)}
+    let witness=panic_witness[g]
+    let local=panic_local[g]
+    let stop=panic_stop
+    let draw=panic_draw
+    let lib=panic_lib
+    let start=panic_edges.length
+    panic_witness[g]=0
+    panic_local[g]=0
+    panic_stop=false
+    panic_draw=false
+    panic_lib=true
+    panic_calls_only=true
+    panic_node(g PanicWord(fns.ptr[g].body))
+    panic_calls_only=false
+    let own=panic_witness[g] not=? 0 or panic_local[g] not=? 0
+    panic_stop=stop
+    panic_draw=draw
+    panic_lib=lib
+    panic_witness[g]=witness
+    panic_local[g]=local
+    let callees:array<int64>=[]
+    let i=start
+    loop i <? panic_edges.length {callees.push(panic_edges[i]); i += 2}
+    panic_edges.truncate(start)
+    let program=false
+    if not own {
+        loop h in callees {
+            if h >=? panic_answer.length or panic_answer.ptr[h] <? 2 {continue}
+            if not fn_in_lib(h) {program=true; continue}
+            if not panic_lib_via_program(h memo) {own=true; break}
+            program=true
+        }
+    }
+    let answer=not own and program
+    memo[g]=if answer {1} else {2}
+    answer
+}
