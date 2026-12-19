@@ -1,10 +1,10 @@
-"""`a + b` and `a - b` of float N-D arrays (lib/std/nd.jo) need one shape. The facts prove it
+"""`a + b` and `a - b` of float and integer N-D arrays (lib/std/nd.jo) need one shape. The facts prove it
 as they prove a dotted operation's (compiler/nd_contract_query.dewy kind 132,
 compiler/nd_contract_ops.dewy fact_nd_check and fact_nd_capture): equal ranks, then each
 axis; one shape value, as `a + a` has, needs no axes; the result has the left operand's
 shape. An axis or rank known to differ is an error naming it; an open one asks for the
-whole shape, `a.length =? b.length`. Integer elements keep the call's own check, since
-their sum may overflow.
+whole shape, `a.length =? b.length`. The shape is the call's only check, for integer
+elements too.
 """
 import subprocess
 
@@ -87,6 +87,25 @@ def test_runtime_scope_lists_the_shape_check(compiler, tmp_path):
     assert result.stdout.count('\n') == 1, result.stdout
 
 
-def test_integer_elements_keep_the_call_check(compiler, tmp_path):
-    rejected(compiler, tmp_path, 'main=()=>{\nlet a=zeros<int64>(2 2)\nprintl(flatten(a+a))\n}\n',
-             'calling `+` may panic')
+def test_integer_elements_prove_the_shape(compiler, tmp_path):
+    accepted(compiler, tmp_path, '''same=(a:array<int64 length=[m n]> b:array<int64 length=[m n]>)=>flatten(a+b)
+main=()=>{
+    let a=zeros<int64>(2 2)
+    printl(flatten(a+a))
+    printl(same(zeros<int64>(1 2) zeros<int64>(1 2)))
+    let c=zeros<int32>(2 3)
+    if c.length =? a.length {printl(flatten(c-c))}
+}
+''', '[0 0 0 0]\n[0 0]\n')
+
+
+def test_integer_axis_known_to_differ(compiler, tmp_path):
+    rejected(compiler, tmp_path, 'main=()=>{\nlet a=zeros<int64>(2 3)\nlet b=zeros<int64>(3 2)\nprintl(flatten(a+b))\n}\n',
+             'p.dewy:4:16: error: array shape/index contract `a.length[0] =? b.length[0]` is false',
+             'help: `+` takes arrays of one shape; `.+` broadcasts an axis of length one')
+
+
+def test_integer_open_shapes_ask_for_one_guard(compiler, tmp_path):
+    rejected(compiler, tmp_path, '''f=(a:array<int32 length=[m n]> b:array<int32 length=[p q]>)=>printl(flatten(a-b))
+main=()=>f(zeros<int32>(2 3) zeros<int32>(2 3))
+''', 'cannot prove array shape/index contract `a.length =? b.length`', 'help: check it first (`if a.length =? b.length')

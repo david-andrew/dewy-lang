@@ -3861,7 +3861,7 @@ Dotted N-D operations prove trailing-axis compatibility from known shapes:
 corresponding extents must match or one must be `1`. Each operand also needs
 storage whose length matches its nonnegative shape. Shape annotations,
 constructors and unchanged broadcast results carry these facts; incompatible
-or changed storage is diagnosed at the operation. `a + b` and `a - b` of float
+or changed storage is diagnosed at the operation. `a + b` and `a - b` of float or integer
 N-D arrays need one shape, proven the same way: equal ranks and extents, or a
 guard `if a.length =? b.length`.
 
