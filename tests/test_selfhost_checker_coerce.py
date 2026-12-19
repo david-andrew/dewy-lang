@@ -20,8 +20,6 @@ settled = (n: int, t: int): print("settled:{n}:{t}:{cq_settled(n, t)}")
 cq_rest = (n: int, from: int, to: int) -> bool:
     events.push("can_coerce:{n}:{from}:{to}")
     to == T_INT
-cq_rest_host = CheckerCoerceHost(cq_rest)
-cq_rest_binding = checker_coerce_bind(&cq_rest_host)
 # An int literal of a Jo file checked where t is wanted: its type, flags and the host's calls.
 word = (value: int, t: int, u64: bool = false):
     n = node(.int_lit, 0, value)
@@ -81,9 +79,12 @@ main = ():
 '''
 
 
+# The coercions past the same type, routed to the driver.
+COERCE_JO = {'expr.jo': {'can_coerce': 'can_coerce = (n: int, source: int, target: int) -> bool: cq_rest(n, source, target)'}}
+
 @pytest.mark.parametrize('release', [False, True], ids=['default', 'release'])
 def test_checker_coerce_twins(compiler, tmp_path, release):  # noqa: F811
-    out = compare_leaf(compiler, tmp_path, release, DRIVER, 'literal_check', jo_doubles=jo_doubles(LITERAL_JO), extra_stems=('checker_exact', 'checker_literals'))
+    out = compare_leaf(compiler, tmp_path, release, DRIVER, 'literal_check', jo_doubles=jo_doubles(COERCE_JO, LITERAL_JO), extra_stems=('checker_exact', 'checker_literals'))
     assert out.endswith(b'ok\n')
     for line in (b'settled:', b'word:127:', b'word:128:'):
         assert line in out
@@ -105,5 +106,5 @@ main = ():
     word({value}, {target}, {'true' if u64 else 'false'})
     print("fit")
 '''
-    out = compare_leaf(compiler, tmp_path, False, driver, 'literal_check', status=17, jo_doubles=jo_doubles(LITERAL_JO), extra_stems=('checker_exact', 'checker_literals'))
+    out = compare_leaf(compiler, tmp_path, False, driver, 'literal_check', status=17, jo_doubles=jo_doubles(COERCE_JO, LITERAL_JO), extra_stems=('checker_exact', 'checker_literals'))
     assert out.startswith(b'misfit:')

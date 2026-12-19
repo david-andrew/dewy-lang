@@ -236,6 +236,8 @@ RESOLVE_JO = {
     'expr.jo': {
         # (an isolated checker has no call-wait inference: no unchecked call waits)
         'call_waits': 'call_waits = (a: int) -> int: 0',
+        # (nor a coercion beyond the same type)
+        'can_coerce': 'can_coerce = (n: int, source: int, target: int) -> bool: false',
         'collection_array': 'collection_array = (n: int, t: int) -> int: t',
         'is_nd': 'is_nd = (t: int) -> bool: false',
         'is_packed_nd': 'is_packed_nd = (t: int) -> bool: false',

@@ -3,6 +3,7 @@ $runtime_checks
 from p"type_inference.dewy" import tu_prune
 from p"ast.jo" import (nodes)
 from p"types.jo" import (types)
+from p"coercion_queries.dewy" import (can_coerce)
 # Coercion's no-op front, answered from node and type reads so the common case needs
 # no host call: the host's coerce keeps every rewrite and diagnostic. Read only;
 # O(the two type-variable chains).
@@ -27,18 +28,10 @@ cq_settled=(n:CQWord t:CQWord):>bool=>$unsafe {
 # Can a value (node n; 0 for a type alone) of type from0 go where to0 is wanted? The same
 # type once pruned is answered here; every conversion is the host's (expr.jo can_coerce).
 # For Dewy callers; Jo calls can_coerce itself.
-CheckerCoerceHost:type=[
-    rest:<(node:int64 source:int64 target:int64):>bool>
-]
-let cq_coerce_host:ptr<CheckerCoerceHost>=$unsafe (uint64(0) as ptr<CheckerCoerceHost>)
-checker_coerce_bind=(host:ptr<CheckerCoerceHost>):>CQWord=>$unsafe {
-    cq_coerce_host=host
-    0
-}
 cq_can_coerce=(n:CQWord from0:CQWord to0:CQWord):>bool=>$unsafe {
     if from0 =? to0 {return true}
     let source=tu_prune(from0)
     let target=tu_prune(to0)
     if source =? target {return true}
-    cq_coerce_host[0].rest(n source target)
+    can_coerce(n source target)
 }
