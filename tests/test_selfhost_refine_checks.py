@@ -10,7 +10,7 @@ pytestmark = pytest.mark.nightly
 
 LEAVES = ('refine_transfers',)
 DRIVER = '''use 'main.jo'
-use 'refine.jo'
+use 'refine.dewy'
 use 'refinement_types.dewy'
 use 'facts.jo'
 use 'facts_index_writes.dewy'

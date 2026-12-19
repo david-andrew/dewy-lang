@@ -10,7 +10,7 @@ pytestmark = pytest.mark.nightly
 
 LEAVES = ('refine_metadata',)
 DRIVER = '''use 'main.jo'
-use 'refine.jo'
+use 'refine.dewy'
 use 'refinement_types.dewy'
 use 'types.jo'
 use 'type_ops.dewy'

@@ -26,7 +26,7 @@ use 'facts_projection_queries.dewy'
 use 'facts_compare.dewy'
 use 'facts_plans.dewy'
 use 'facts_lengths.dewy'
-use 'refine.jo'
+use 'refine.dewy'
 use 'refinement_types.dewy'
 use 'util.jo'
 fail = (code: int):

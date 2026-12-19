@@ -25,7 +25,7 @@ use 'facts_index_writes.dewy'
 use 'facts_value_queries.dewy'
 use 'facts_projection_queries.dewy'
 use 'refinement_types.dewy'
-use 'refine.jo'
+use 'refine.dewy'
 use 'ownership.dewy'
 use 'util.jo'
 record_type = (ts: int[]) -> int:

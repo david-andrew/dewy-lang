@@ -15,7 +15,7 @@ use 'check.jo'
 use 'checker_state.dewy'
 use 'checker_types.dewy'
 use 'refinement_types.dewy'
-use 'refine.jo'
+use 'refine.dewy'
 use 'types.jo'
 main = ():
     nodes = fill(Node(), 64)

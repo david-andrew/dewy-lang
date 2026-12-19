@@ -1,152 +1,73 @@
-use 'refine_transfers.dewy'
-use 'refine_metadata.dewy'
-use 'safe_paths.dewy'
-use 'facts_values.dewy'
-use 'checks_assign_hooks.dewy'
-use 'lower_storage.dewy'
-use 'lower_group.dewy'
-use 'host_binds.jo'
-use 'checker_expr.dewy'
-use 'type_refinement.dewy'
-use 'type_substitute.dewy'
-use 'ir_types.dewy'
-use 'refine_resolve.dewy'
-use 'refine_resolve_host.dewy'
-use 'checker_state.dewy'
-use 'refine_projection.dewy'
-use 'refine_storage.dewy'
-use 'checker_services.dewy'
-use 'refine_strings.dewy'
-use 'refine_keys.dewy'
-use 'refine_queries.dewy'
-use 'refine_predicates.dewy'
-use 'checker_tokens.dewy'
-use 'checker_types.dewy'
-use 'refinement_types.dewy'
-# Scalar contracts are immutable type metadata. Evaluated values and proof
-# answers belong to facts.jo and never participate in interning.
-use 'ast.jo'
-use 'string_domains.dewy'
-use 'string_domain_ops.dewy'
-use 'lex.dewy'
-use 'types.jo'
-use 'type_ops.dewy'
-use 'check.jo'
-use 'checks_thin.dewy'
-use 'expr.jo'
-use 'checks_thin_expr.dewy'
-use 'checks_call_hints.dewy'
-use 'checks_builders.dewy'
-use 'facts.jo'
-use 'facts_capture.dewy'
-use 'facts_compare.dewy'
-use 'facts_elements.dewy'
-use 'facts_library.dewy'
-use 'effect_types.dewy'
-use 'directives.jo'
-use 'directive_rules.dewy'
-use 'facts_routes.dewy'
-use 'nd_contracts.jo'
-use 'nd_contract_ops.dewy'
-use 'lower.jo'
-use 'ir.jo'
-use 'util.jo'
-use 'diagnostic_exit.dewy'
-use 'witness.dewy'
-use 'witness_nodes.dewy'
-use 'witness_ops.dewy'
-use 'secrets.dewy'
-use 'node_store.dewy'
-use 'math_lower.dewy'
-use 'lower_primitives.dewy'
-use 'ir_builders.dewy'
-use 'math_ops.dewy'
-use 'refine_ops.dewy'
-use 'refine_rare.dewy'
-use 'sibling_types.dewy'
-use 'refine_siblings.dewy'
-use 'facts_value_queries.dewy'
-use 'facts_index_writes.dewy'
-use 'facts_lengths.dewy'
+# Refinement checking state: predicates, self-length and paired-length contracts, string sets.
+from p"refinement_types.dewy" import (RefAtom FactRequest)
+from p"checker_state.dewy" import (RefineBindings)
+from p"expr.jo" import (IN)
 
-ref_predicates: RefAtom[][] = [[]]
+let ref_predicates:array<array<RefAtom>>=[[]]
 # Declaration spans for diagnostics only; never part of predicate identity.
-ref_spans: {int: int} = {}
-refine_active = false
-ref_addr_type = 0
+let ref_spans:dict<int64 int64>=[]
+let refine_active:bool=false
+let ref_addr_type:int64=0
 
-refine_bindings = RefineBindings()
-refine_requests: FactRequest[]
-refine_owners: {int: bool} = {}
+let refine_bindings:RefineBindings=RefineBindings()
+let refine_requests:array<FactRequest>=[]
+let refine_owners:dict<int64 bool>=[]
 # refinement checks made by an implicit narrowing, with the width they narrow to
-ref_narrowing: {int: int} = {}
-refine_entry: int[]
-refine_ir_entry: int[]
+let ref_narrowing:dict<int64 int64>=[]
+let refine_entry:array<int64>=[]
+let refine_ir_entry:array<int64>=[]
 # The element type nodes that may name their binding, by node. O(1) per typed binding.
-ref_holder_elems: {int: int} = {}
-ref_holder_name = 0
+let ref_holder_elems:dict<int64 int64>=[]
+let ref_holder_name:int64=0
 # The binding last declared with a type: named by a misplaced refinement, it gets a better error.
-ref_declaring = 0
-ref_self_active = false
+let ref_declaring:int64=0
+let ref_self_active:bool=false
 # A self-length array type's stored element type
-ref_self_elements: {int: int} = {}
+let ref_self_elements:dict<int64 int64>=[]
 # Candidate publications whose contract holds by what was done to them
-ref_self_established: {int: bool} = {}
+let ref_self_established:dict<int64 bool>=[]
 # Candidate publications that may shorten the array, for their diagnostic: (place, operation)
-ref_self_shrinks: {int: (int, IN)} = {}
+let ref_self_shrinks:dict<int64 [int64 IN]>=[]
 # `xs` in a `xs.swap(i j)`, which works on the array itself
-ref_self_direct: {int: bool} = {}
+let ref_self_direct:dict<int64 bool>=[]
 # A sibling length + c, by length value and c (ref_sib_limit)
-ref_sib_sums: {int: int} = {}
-ref_fact_holder = 0
-ref_gen_site = 0
-
-
+let ref_sib_sums:dict<int64 int64>=[]
+let ref_fact_holder:int64=0
+let ref_gen_site:int64=0
 
 # String literal sets (`'a'|'b'`): an enum whose variant i is member i, so a
 # value is one word at run time (the member's index); `=?`, `is?` and `match`
 # compare that word, and the text is made only where the value meets a string.
-str_sets: str[][] = [[]]
-str_set_types: int[] = [0]
-substitution_refinements = TypeSubstituteRefinements(&ref_predicates, ref_span_copy)
-substitution_refinement_binding = type_substitute_refinements(&substitution_refinements)
-
+let str_sets:array<array<string>>=[[]]
+let str_set_types:array<int64>=[0]
 
 # totaldict<K V>: a dictionary with an entry for every value of its finite key
 # type. A refined Map (marked by bits -1, with no predicate) whose literal is
 # checked for every key, which preserves every key on mutation, and which a dict that may
 # be partial does not become.
-total_literals: {int: bool} = {}
-total_dict_seen = false
-
-
+let total_literals:dict<int64 bool>=[]
+let total_dict_seen:bool=false
 
 # (the parameter type finish_arg is coercing an argument to: its formals are that call's)
-refine_arg_target = 0
+let refine_arg_target:int64=0
 # (and the argument itself: a refined arm of a union parameter, `a:Body<(in? w)>|Ground`,
 # is checked on that call's arguments only when the argument is the arm's value)
-refine_arg_node = 0
+let refine_arg_node:int64=0
 # (the checks of such arms: lowering checks each with its call's arguments, refine_gen_args)
-ref_arm_checks: {int: bool} = {}
+let ref_arm_checks:dict<int64 bool>=[]
 # (a union argument made its parameter's union through refined arms, `pin(w previous at)`
 # for `previous:Body|Ground` and `a:Body<(in? w)>|Ground`: per conversion node, pairs of the
 # source member's index and the check of that arm's contract on its payload, refine_rare)
-ref_union_arms: {int: int[]} = {}
+let ref_union_arms:dict<int64 array<int64>>=[]
 # (an optional argument made its optional parameter whose payload's contract names the call's
 # arguments, `Reading[0 r.score]` for `score:int<(<=? ceiling)> | none`: per argument node, the
 # check of that contract on its payload where present, refine_rare ref_opt_arm_check)
-ref_opt_arms: {int: int} = {}
-
-
-
-
-
+let ref_opt_arms:dict<int64 int64>=[]
 
 # (the receiver of a write the compiler made into an N-D array's own elements, `m[i j] = v`,
 # `m[[a..b) c] = v`: the library setters keep its shape and storage, so a shaped field's contract
 # still holds. Only these nodes, never another `@` argument. O(1))
-ref_nd_receivers: {int: bool} = {}
-
+let ref_nd_receivers:dict<int64 bool>=[]
 
 # ---------------- paired length operations (docs/LANGUAGE.md, records) ----------------
 # Fields whose contracts tie their lengths, `values:array<V length =? keys.length>`, change
@@ -158,42 +79,42 @@ ref_nd_receivers: {int: bool} = {}
 # a field assumes nothing of the contract (fact_pair_transient). A lone operation keeps the
 # private candidate below and is refuted with a note naming the paired one. Demanded: O(run
 # statements x operand size), only for a field of a dependent record.
-ref_pair_stmts: {int: bool} = {}
-ref_pair_checks: {int: bool} = {}
-ref_pair_after: {int: int} = {}
-ref_length_operands: {int: int[]} = {}    # direct length check -> operands evaluated before it
-ref_pair_hints: {int: str} = {}
-fact_pair_transient = false
+let ref_pair_stmts:dict<int64 bool>=[]
+let ref_pair_checks:dict<int64 bool>=[]
+let ref_pair_after:dict<int64 int64>=[]
+let ref_length_operands:dict<int64 array<int64>>=[]    # direct length check -> operands evaluated before it
+let ref_pair_hints:dict<int64 string>=[]
+let fact_pair_transient:bool=false
 # (the open run only grows its fields: push, insert, extend. A field whose elements a tied sibling
 # bounds then keeps that bound through the run: ref_sib_steady. Its statements, for the fact pass)
-ref_pair_grows = false
-ref_pair_growing: {int: bool} = {}
+let ref_pair_grows:bool=false
+let ref_pair_growing:dict<int64 bool>=[]
 # (the open run: its record's place, as written in the statement that opened it)
-ref_pair_open = 0
-ref_pair_block = 0
-ref_pair_index = -1
+let ref_pair_open:int64=0
+let ref_pair_block:int64=0
+let ref_pair_index:int64=-1
 
 # (a one-statement discarding block, `p.keys.pop(at);`, opened in the statement i of block b:
 # the run is in b, check.jo's block_open)
-ref_pair_outer = 0
-ref_pair_outer_block = 0
-ref_pair_outer_index = -1
+let ref_pair_outer:int64=0
+let ref_pair_outer_block:int64=0
+let ref_pair_outer_index:int64=-1
 
 # The record read whole while it still holds its contract, so the tied fields' relation is
 # known before the run changes them: every write outside a run checks the whole record, and
 # every run ends with that check, so its checks hold without proof (ref_pair_held). O(fields).
-ref_pair_held: {int: bool} = {}
-
+let ref_pair_held:dict<int64 bool>=[]
 
 # Library array mutations on refined storage use the same private-candidate
 # boundary as intrinsic mutations. The published value is checked afterward;
 # callbacks never gain unrefined authority over the caller's storage. Only
 # these at-most-three-argument calls request it: O(receiver route depth).
-struct RefArrayCall:
-    before: int[]
-    place: int = 0
-    candidate: int = 0
-    self_length: bool = false
+RefArrayCall:type=[
+    before:array<int64>=[]
+    place:int64=0
+    candidate:int64=0
+    self_length:bool=false
+]
 
 # ---------------- self-length contracts (docs/design/refinement.md) ----------------
 # An array type holds `every element op length + c` as one atom on the array,
@@ -207,4 +128,4 @@ struct RefArrayCall:
 # binding) that resolve_refinement turns into the array's contract. Nothing else is
 # armed, so any other spot resolves the name as usual. O(1), plus the predicate's
 # syntax for a refined element.
-ref_selector_message = "a store into a self-length array selects with names, literals, arithmetic, lengths and element reads, none of which can change the array: give this selector a name first, `let at = ...`"
+let ref_selector_message:string="a store into a self-length array selects with names, literals, arithmetic, lengths and element reads, none of which can change the array: give this selector a name first, `let at = ...`"

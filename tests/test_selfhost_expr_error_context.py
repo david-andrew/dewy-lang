@@ -20,7 +20,7 @@ use 'types.jo'
 use 'checker_types.dewy'
 use 'checker_state.dewy'
 use 'check.jo'
-use 'refine.jo'
+use 'refine.dewy'
 use 'refine_ops.dewy'
 main = ():
     init_types()
