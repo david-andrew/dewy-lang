@@ -92,7 +92,7 @@ main = ():
     # values_settled: an operator's own function; checked, waiting and one-value arguments;
     # spreads, packs, marked hits, callable or unknown names and unchecked calls go to the host
     xe_module_result = 0
-    g = intern_text("g")
+    g = intern("g")
     checked = raw(.int_lit); nodes[checked].flags = 128
     hit = raw(.int_lit); nodes[hit].flags = 128
     loop cz_marks.len() <= hit: cz_marks.push(false)
@@ -102,7 +102,7 @@ main = ():
     fn_arg = raw(.namedarg, [], named(4))
     settled_args = [[checked], [named(2)], [named(4)], [named(3)], [named(20)], [spread_arg], [values_tuple], [hit], [raw(.lambda)], [fn_arg], [raw(.call, [], named(g))], [raw(.call, [], named(5))], [checked, named(2), raw(.hole)], []]
     loop type_args in settled_args: print("settled:{type_args.len()}:{values_settled(raw(.call, type_args, named(g)))}")
-    loop text in ["__op", "$", "$f", "_f"]: print("settled:{text}:{values_settled(raw(.call, [named(4)], named(intern_text(text))))}")
+    loop text in ["__op", "$", "$f", "_f"]: print("settled:{text}:{values_settled(raw(.call, [named(4)], named(intern(text))))}")
     print(events)
     print("ok")
 '''

@@ -7,8 +7,6 @@ from tests.test_selfhost_checker_resolve import DRIVER as RESOLVER, compare
 pytestmark = pytest.mark.nightly
 
 DRIVER = RESOLVER.split('main = ():')[0] + r'''
-# (the compiler's intern: the resolver's names)
-intern = (s: str) -> int: intern_text(s)
 bc_count = 4
 check_expr = (n: int, expected: int) -> int:
     events.push("check:{n}:{expected}:{nodes.len()}")

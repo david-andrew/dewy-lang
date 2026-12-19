@@ -11,12 +11,11 @@ JO = dict(POINTER_JO)
 JO['refine.jo'] = 'representation_type = (t: int) -> int: t\n'
 JO['check.jo'] += '\ndewy_at = (pos: int) -> bool: pos > 0\n'
 JO['util.jo'] = '''use 'driver.jo'
+use 'source_types.dewy'
 name_of = (n: int) -> str: names[n]
 warn = (pos: int, text: str): print("warning:{text}")
 fatal = (pos: int, text: str): print("error:{text}"); exit(43)
-struct SourceText:
-    src: str
-files: SourceText[] = [SourceText("let p = xs.data()\nlet q = xs.ptr\n")]
+files: SrcFile[] = [SrcFile(src = "let p = xs.data()\nlet q = xs.ptr\n")]
 pos_file = (p: int) -> int: 0
 pos_off = (p: int) -> int: source_off
 '''
@@ -30,7 +29,7 @@ DRIVER = DRIVER + r'''
 unsafe_mode = false
 source_off = 0
 make_site = (flags: int = LF_VALUEPARAM) -> int:
-    l = lp_local(flags); locals[l].name = i32(intern_text("xs"))
+    l = lp_local(flags); locals[l].name = i32(intern("xs"))
     a = lp_ident(l, int(tb_mk_array(T_INT))); p = lp_data(a)
     nodes[p].pos = 10
     cur_fn = lp_fn(lp_node(.assign, lp_read(p), lp_node(.int_lit)))

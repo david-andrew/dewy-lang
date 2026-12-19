@@ -19,6 +19,18 @@ from p"checker_coerce.dewy" import cq_settled
 from p"checker_store_checks.dewy" import (decl_values)
 from p"checks_stmt_hooks.dewy" import (decl_form decl_binding_type decl_storage decl_value_param decl_temperature decl_pattern decl_error decl_bang_warning)
 from p"sibling_ops.dewy" import (sibling_syntax_type)
+from p"types.jo" import (T_MATH_INT T_STR structs types)
+from p"check.jo" import (ctxs cx locals statement_watch)
+from p"expr.jo" import (decimal_cached_type last_checked quat_locals quat_nodes)
+from p"effects.jo" import (effects_active)
+from p"util.jo" import (files)
+from p"growth.dewy" import (growth_pending_n growth_start_whole)
+from p"ide.dewy" import (ide_on)
+from p"ast.jo" import (lists nodes)
+from p"errors.dewy" import (nominal_parent)
+from p"refine.dewy" import (refine_active)
+from p"sibling_types.dewy" import (sibling_block sibling_flow_l sibling_flow_next sibling_index sibling_literals sibling_pending)
+from p"temperature_kinds.dewy" import (tk_bindings)
 # `let name = value`, `let name:T`, `let name:T = value`, once its other forms (a
 # spawned task's handle, soa and element aliases, lent and local places, shaped
 # values, patterns, globals) are passed to their host services: the written type
@@ -31,138 +43,49 @@ from p"sibling_ops.dewy" import (sibling_syntax_type)
 # Checking, conversion and bindings may grow every arena, so nodes, types and
 # locals are reread by ID.
 VWord:type=int64<overflow='wrap'>
-CheckerDeclInput:type=[
-    nodes:ptr<array<Node>>
-    lists:ptr<array<int32>>
-    types:ptr<array<TypeInfo>>
-    structs:ptr<array<StructInfo>>
-    files:ptr<array<SrcFile>>
-    locals:ptr<array<Local>>
-    contexts:ptr<array<FnCtx>>
-    context:ptr<int64>
-    last:ptr<int64>
-    refining:ptr<bool>
-    effects:ptr<bool>
-    ide:ptr<bool>
-    sibling_literals:ptr<dict<int64 bool>>
-    sibling_pending:ptr<array<int64>>
-    sibling_block:ptr<int64>
-    sibling_index:ptr<int64>
-    flow_next:ptr<int64>
-    flow_local:ptr<int64>
-    parents:ptr<dict<int64 int64>>
-    quat_nodes:ptr<dict<int64 bool>>
-    quat_locals:ptr<dict<int64 bool>>
-    tk_bindings:ptr<dict<int64 int64>>
-    watch:ptr<StatementWatch>
-    decimal_cached:ptr<int64>
-    growth_pending:ptr<int64>
-    growth_whole:ptr<bool>
-    str_type:ptr<int64>
-    math_int_type:ptr<int64>
-]
-let vd_nodes:ptr<array<Node>>=$unsafe (uint64(0) as ptr<array<Node>>)
-let vd_lists:ptr<array<int32>>=$unsafe (uint64(0) as ptr<array<int32>>)
-let vd_types:ptr<array<TypeInfo>>=$unsafe (uint64(0) as ptr<array<TypeInfo>>)
-let vd_structs:ptr<array<StructInfo>>=$unsafe (uint64(0) as ptr<array<StructInfo>>)
-let vd_files:ptr<array<SrcFile>>=$unsafe (uint64(0) as ptr<array<SrcFile>>)
-let vd_locals:ptr<array<Local>>=$unsafe (uint64(0) as ptr<array<Local>>)
-let vd_contexts:ptr<array<FnCtx>>=$unsafe (uint64(0) as ptr<array<FnCtx>>)
-let vd_context:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let vd_last:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let vd_refining:ptr<bool>=$unsafe (uint64(0) as ptr<bool>)
-let vd_effects:ptr<bool>=$unsafe (uint64(0) as ptr<bool>)
-let vd_ide:ptr<bool>=$unsafe (uint64(0) as ptr<bool>)
-let vd_sibling_literals:ptr<dict<int64 bool>>=$unsafe (uint64(0) as ptr<dict<int64 bool>>)
-let vd_sibling_pending:ptr<array<int64>>=$unsafe (uint64(0) as ptr<array<int64>>)
-let vd_sibling_block:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let vd_sibling_index:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let vd_flow_next:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let vd_flow_local:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let vd_parents:ptr<dict<int64 int64>>=$unsafe (uint64(0) as ptr<dict<int64 int64>>)
-let vd_quat_nodes:ptr<dict<int64 bool>>=$unsafe (uint64(0) as ptr<dict<int64 bool>>)
-let vd_quat_locals:ptr<dict<int64 bool>>=$unsafe (uint64(0) as ptr<dict<int64 bool>>)
-let vd_tk_bindings:ptr<dict<int64 int64>>=$unsafe (uint64(0) as ptr<dict<int64 int64>>)
-let vd_watch:ptr<StatementWatch>=$unsafe (uint64(0) as ptr<StatementWatch>)
-let vd_decimal_cached:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let vd_growth_pending:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let vd_growth_whole:ptr<bool>=$unsafe (uint64(0) as ptr<bool>)
-let vd_str_type:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let vd_math_int_type:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-checker_vardecls_bind=(input:ptr<CheckerDeclInput>):>VWord=>$unsafe {
-    vd_nodes=input[0].nodes
-    vd_lists=input[0].lists
-    vd_types=input[0].types
-    vd_structs=input[0].structs
-    vd_files=input[0].files
-    vd_locals=input[0].locals
-    vd_contexts=input[0].contexts
-    vd_context=input[0].context
-    vd_last=input[0].last
-    vd_refining=input[0].refining
-    vd_effects=input[0].effects
-    vd_ide=input[0].ide
-    vd_sibling_literals=input[0].sibling_literals
-    vd_sibling_pending=input[0].sibling_pending
-    vd_sibling_block=input[0].sibling_block
-    vd_sibling_index=input[0].sibling_index
-    vd_flow_next=input[0].flow_next
-    vd_flow_local=input[0].flow_local
-    vd_parents=input[0].parents
-    vd_quat_nodes=input[0].quat_nodes
-    vd_quat_locals=input[0].quat_locals
-    vd_tk_bindings=input[0].tk_bindings
-    vd_watch=input[0].watch
-    vd_decimal_cached=input[0].decimal_cached
-    vd_growth_pending=input[0].growth_pending
-    vd_growth_whole=input[0].growth_whole
-    vd_str_type=input[0].str_type
-    vd_math_int_type=input[0].math_int_type
-    0
-}
 vd_kind=(t:VWord):>TK=>$unsafe {
-    let tp=vd_types[0].ptr
+    let tp=types.ptr
     let k=tp[t].kind
     if k =? 'var' and tp[t].ref not=? 0 {return tp[tu_prune(t)].kind}
     k
 }
-vd_flag=(n:VWord f:VWord):>bool=>$unsafe {VWord(vd_nodes[0].ptr[n].flags) & f not=? 0}
-vd_kid=(n:VWord i:VWord):>VWord=>$unsafe {VWord(vd_lists[0][VWord(vd_nodes[0].ptr[n].list) + i])}
-vd_file_dewy=(pos:VWord):>bool=>$unsafe {vd_files[0].ptr[pos >> 40].is_dewy}
+vd_flag=(n:VWord f:VWord):>bool=>$unsafe {VWord(nodes.ptr[n].flags) & f not=? 0}
+vd_kid=(n:VWord i:VWord):>VWord=>$unsafe {VWord(lists[VWord(nodes.ptr[n].list) + i])}
+vd_file_dewy=(pos:VWord):>bool=>$unsafe {files.ptr[pos >> 40].is_dewy}
 vd_dewy_at=(pos:VWord):>bool=>$unsafe {
     let f=pos >> 40
-    pos >? 0 and f <? vd_files[0].length and vd_files[0].ptr[f].is_dewy
+    pos >? 0 and f <? files.length and files.ptr[f].is_dewy
 }
 vd_union=(t0:VWord):>bool=>$unsafe {
-    let tp=vd_types[0].ptr
+    let tp=types.ptr
     let t:VWord=if tp[t0].kind =? 'var' and tp[t0].ref not=? 0 {tu_prune(t0)} else {t0}
-    tp[t].kind =? 'enum_' and vd_structs[0].ptr[VWord(tp[t].st)].union_
+    tp[t].kind =? 'enum_' and structs.ptr[VWord(tp[t].st)].union_
 }
-vd_or_flags=(l:VWord f:VWord):>void=>$unsafe {vd_locals[0][l].flags=int32<overflow='wrap'>(VWord(vd_locals[0].ptr[l].flags) | f)}
+vd_or_flags=(l:VWord f:VWord):>void=>$unsafe {locals[l].flags=int32<overflow='wrap'>(VWord(locals.ptr[l].flags) | f)}
 # `n unit` (juxtaposed, or its negation) with a numeric literal n and a named unit, unchecked:
 # the unit's name, or 0. (`20*°C` is a product, a point; Frozen Tok ordinals: minus 59, star 60; NF_CHECKED 128, NF_JUXT 536870912.)
 vd_literal_unit=(e:VWord):>VWord=>$unsafe {
     if e =? 0 or vd_flag(e 128) {return 0}
-    let k=vd_nodes[0].ptr[e].kind
-    if k =? 'unary' and node_op(vd_nodes[0].ptr[e].op_ext) =? 59 {return vd_literal_unit(VWord(vd_nodes[0].ptr[e].a))}
-    if k not=? 'binary' or node_op(vd_nodes[0].ptr[e].op_ext) not=? 60 or not vd_flag(e 536870912) {return 0}
-    let x=vd_nodes[0].ptr[VWord(vd_nodes[0].ptr[e].a)].kind
-    let u=VWord(vd_nodes[0].ptr[e].b)
-    if (x not=? 'int_lit' and x not=? 'float_lit') or vd_nodes[0].ptr[u].kind not=? 'ident' {return 0}
-    VWord(vd_nodes[0].ptr[u].name)
+    let k=nodes.ptr[e].kind
+    if k =? 'unary' and node_op(nodes.ptr[e].op_ext) =? 59 {return vd_literal_unit(VWord(nodes.ptr[e].a))}
+    if k not=? 'binary' or node_op(nodes.ptr[e].op_ext) not=? 60 or not vd_flag(e 536870912) {return 0}
+    let x=nodes.ptr[VWord(nodes.ptr[e].a)].kind
+    let u=VWord(nodes.ptr[e].b)
+    if (x not=? 'int_lit' and x not=? 'float_lit') or nodes.ptr[u].kind not=? 'ident' {return 0}
+    VWord(nodes.ptr[u].name)
 }
 # `let s = Circle[...]` mid-block, of a minted family: the rest of the block may
 # give it a sibling (sibling_scalar's own first tests, here).
 vd_scalar_followed=(s:VWord t:VWord):>bool=>$unsafe {
     if s <? -999999 {return vd_scalar_followed(s t)}
-    let b=vd_sibling_block[0]
-    let i=vd_sibling_index[0]
-    if b =? 0 or i + 1 >=? VWord(vd_nodes[0].ptr[b].nlist) or vd_kid(b i) not=? s {return false}
+    let b=sibling_block
+    let i=sibling_index
+    if b =? 0 or i + 1 >=? VWord(nodes.ptr[b].nlist) or vd_kid(b i) not=? s {return false}
     let pt=tu_prune(t)
-    if vd_parents =? tb_nominal_parent and vd_parents[0].length =? tb_nominal_parent_len {
+    if true and nominal_parent.length =? tb_nominal_parent_len {
         return pt <? tb_nominal_has_parent.length and tb_nominal_has_parent.ptr[pt] not=? uint8(0)
     }
-    vd_parents[0].get(pt 0) not=? 0
+    nominal_parent.get(pt 0) not=? 0
 }
 # The element of a `mut x in xs` in a combined loop: a name for xs[k] itself (pattern
 # service 4: the value checked as a place, a soa array's element refused; LF_ALIAS 8,
@@ -170,11 +93,11 @@ vd_scalar_followed=(s:VWord t:VWord):>bool=>$unsafe {
 vd_element_alias=(s:VWord):>bool=>$unsafe {
     if s <? -999999 {return vd_element_alias(s)}
     let ix=VWord(decl_pattern(s 0 4))
-    let l=VWord(new_local(VWord(vd_nodes[0].ptr[s].name) VWord(vd_nodes[0].ptr[ix].type) VWord(vd_nodes[0].ptr[s].pos)))
-    vd_locals[0][l].flags=int32<overflow='wrap'>(16392)
-    vd_locals[0][l].alias=int32<overflow='wrap'>(ix)
-    vd_nodes[0][s].kind='block'
-    vd_nodes[0][s].nlist=0
+    let l=VWord(new_local(VWord(nodes.ptr[s].name) VWord(nodes.ptr[ix].type) VWord(nodes.ptr[s].pos)))
+    locals[l].flags=int32<overflow='wrap'>(16392)
+    locals[l].alias=int32<overflow='wrap'>(ix)
+    nodes[s].kind='block'
+    nodes[s].nlist=0
     true
 }
 # `let (a b) = value`: each name bound to its element (pattern services: 1 a global's,
@@ -183,24 +106,24 @@ vd_element_alias=(s:VWord):>bool=>$unsafe {
 # LF_VALUEPARAM 524288 for a value parameter's, aux2 1).
 vd_pattern=(s:VWord):>bool=>$unsafe {
     if s <? -999999 {return vd_pattern(s)}
-    if VWord(vd_nodes[0].ptr[s].flags) & 2048 not=? 0 and decl_pattern(s 0 1) not=? 0 {return true}
+    if VWord(nodes.ptr[s].flags) & 2048 not=? 0 and decl_pattern(s 0 1) not=? 0 {return true}
     let t=VWord(decl_pattern(s 0 2))
-    let n=VWord(vd_nodes[0].ptr[s].nlist)
-    if vd_types[0].ptr[t].kind not=? 'tuple' or VWord(vd_types[0].ptr[t].nargs) not=? n {decl_pattern(s t 3);}
+    let n=VWord(nodes.ptr[s].nlist)
+    if types.ptr[t].kind not=? 'tuple' or VWord(types.ptr[t].nargs) not=? n {decl_pattern(s t 3);}
     let i:VWord=0
     loop i <? n {
         let id=vd_kid(s i)
-        if vd_nodes[0].ptr[id].kind not=? 'hole' {
-            let l=VWord(new_local(VWord(vd_nodes[0].ptr[id].name) tu_targ(t i) VWord(vd_nodes[0].ptr[id].pos)))
-            let f:VWord=if VWord(vd_nodes[0].ptr[s].flags) & 262144 not=? 0 {197120} else {66048}
-            if node_aux2(vd_nodes[0].ptr[s].op_ext) =? 1 {f=f | 524288}
-            vd_locals[0][l].flags=int32<overflow='wrap'>(f)
-            vd_nodes[0][id].sym=int32<overflow='wrap'>(l)
+        if nodes.ptr[id].kind not=? 'hole' {
+            let l=VWord(new_local(VWord(nodes.ptr[id].name) tu_targ(t i) VWord(nodes.ptr[id].pos)))
+            let f:VWord=if VWord(nodes.ptr[s].flags) & 262144 not=? 0 {197120} else {66048}
+            if node_aux2(nodes.ptr[s].op_ext) =? 1 {f=f | 524288}
+            locals[l].flags=int32<overflow='wrap'>(f)
+            nodes[id].sym=int32<overflow='wrap'>(l)
         }
         i=i + 1
     }
-    vd_nodes[0][s].type=int32<overflow='wrap'>(t)
-    loop j in [0..VWord(vd_nodes[0].ptr[s].nlist)) {let id=vd_kid(s j);if node_aux2(vd_nodes[0].ptr[id].op_ext) =? 1798 {decl_after(s 0 t 12);break}}
+    nodes[s].type=int32<overflow='wrap'>(t)
+    loop j in [0..VWord(nodes.ptr[s].nlist)) {let id=vd_kid(s j);if node_aux2(nodes.ptr[id].op_ext) =? 1798 {decl_after(s 0 t 12);break}}
     true
 }
 # The forms another service declares (NF_SOA 131072, NF_ALIASDECL 8388608, NF_MUT 1,
@@ -208,10 +131,10 @@ vd_pattern=(s:VWord):>bool=>$unsafe {
 # true when one did.
 vd_forms=(s:VWord):>bool=>$unsafe {
     if s <? -999999 {return vd_forms(s)}
-    let np=vd_nodes[0].ptr
+    let np=nodes.ptr
     let b=VWord(np[s].b)
     let fl=VWord(np[s].flags)
-    if b >? 0 and np[b].kind =? 'call' and node_aux2(np[b].op_ext) =? 17 {decl_form(s 1); np=vd_nodes[0].ptr; b=VWord(np[s].b); fl=VWord(np[s].flags)}
+    if b >? 0 and np[b].kind =? 'call' and node_aux2(np[b].op_ext) =? 17 {decl_form(s 1); np=nodes.ptr; b=VWord(np[s].b); fl=VWord(np[s].flags)}
     if fl & 131072 not=? 0 {return decl_form(s 2)}
     if fl & 8388608 not=? 0 {return vd_element_alias(s)}
     if b not=? 0 {
@@ -219,36 +142,36 @@ vd_forms=(s:VWord):>bool=>$unsafe {
         if np[c].kind =? 'propagate' {c=VWord(np[c].a)}
         if (np[c].kind =? 'call' or np[c].kind =? 'field') and node_aux2(np[c].op_ext) =? -11 {
             if decl_form(s 4) {return true}
-            np=vd_nodes[0].ptr
+            np=nodes.ptr
             b=VWord(np[s].b)
             fl=VWord(np[s].flags)
         }
         if np[s].nlist =? 0 and (fl & 264192) =? 0 and (VWord(np[b].flags) & 1) not=? 0 and vd_file_dewy(np[s].pos) {
             if decl_form(s 5) {return true}
-            np=vd_nodes[0].ptr
+            np=nodes.ptr
             b=VWord(np[s].b)
             fl=VWord(np[s].flags)
         }
     }
     let tn=VWord(np[s].a)
-    if tn not=? 0 and b not=? 0 and np[tn].kind =? 'tarray' and np[tn].ival =? 1 {decl_form(s 6); np=vd_nodes[0].ptr; fl=VWord(np[s].flags)}
-    else if tn not=? 0 and b not=? 0 and np[tn].kind =? 'tarray' and np[tn].b not=? 0 and np[b].kind =? 'call' and np[b].nlist <=? 1 {decl_form(s 14); np=vd_nodes[0].ptr; fl=VWord(np[s].flags)}
+    if tn not=? 0 and b not=? 0 and np[tn].kind =? 'tarray' and np[tn].ival =? 1 {decl_form(s 6); np=nodes.ptr; fl=VWord(np[s].flags)}
+    else if tn not=? 0 and b not=? 0 and np[tn].kind =? 'tarray' and np[tn].b not=? 0 and np[b].kind =? 'call' and np[b].nlist <=? 1 {decl_form(s 14); np=nodes.ptr; fl=VWord(np[s].flags)}
     if np[s].nlist >? 0 {return vd_pattern(s)}
     if fl & 2048 not=? 0 {return decl_form(s 8)}
     false
 }
 vd_post_rare=(s:VWord l:VWord b:VWord unit:VWord):>void=>$unsafe {
     if s <? -999999 {vd_post_rare(s l b unit); return}
-    if unit not=? 0 {vd_tk_bindings[0][l]=s}
-    if b not=? 0 and vd_watch[0].quaternions >? 0 and vd_quat_nodes[0].has(b) {vd_quat_locals[0][l]=true}
+    if unit not=? 0 {tk_bindings[l]=s}
+    if b not=? 0 and statement_watch.quaternions >? 0 and quat_nodes.has(b) {quat_locals[l]=true}
 }
 vd_default_init=(s:VWord t:VWord pos:VWord dewy:bool):>bool=>$unsafe {
     if s <? -999999 {return vd_default_init(0 t pos dewy)}
-    if vd_refining[0] and vd_kind(t) =? 'refined' {vd_nodes[0].ptr[s].b=int32<overflow='wrap'>(struct_default(t pos))}
+    if refine_active and vd_kind(t) =? 'refined' {nodes.ptr[s].b=int32<overflow='wrap'>(struct_default(t pos))}
     # (Dewy's `let x:T` without a value: given one on every path before it is read)
-    let unset=dewy and VWord(vd_nodes[0].ptr[s].flags) & 262144 =? 0 and decl_form(s 9)
+    let unset=dewy and VWord(nodes.ptr[s].flags) & 262144 =? 0 and decl_form(s 9)
     # (x: T, a struct with default field values: it starts with them, as T() would)
-    if vd_nodes[0].ptr[s].b =? 0 {vd_nodes[0].ptr[s].b=int32<overflow='wrap'>(struct_default(t pos))}
+    if nodes.ptr[s].b =? 0 {nodes.ptr[s].b=int32<overflow='wrap'>(struct_default(t pos))}
     unset
 }
 vd_bad_type_error=(s:VWord t:VWord tk:TK):>void=>$unsafe {
@@ -260,22 +183,22 @@ vd_bad_type_error=(s:VWord t:VWord tk:TK):>void=>$unsafe {
 vd_post_tail=(s:VWord l:VWord t:VWord tk:TK b:VWord sfl:VWord typed:bool dewy:bool unset:bool saux2:int32):>void=>$unsafe {
     if s <? -999999 {vd_post_tail(0 l t tk b sfl typed dewy unset saux2); return}
     if not typed and dewy {
-        if t =? vd_str_type[0] {decl_after(s l t 6)}
-        else if t =? vd_math_int_type[0] {decl_after(s l t 7)}
+        if t =? T_STR {decl_after(s l t 6)}
+        else if t =? T_MATH_INT {decl_after(s l t 7)}
     }
     # (a text loop's `char` binding, NF_LOOPCOUNT 33554432: its literal source's characters)
-    else if dewy and (sfl & 33554432) not=? 0 and vd_types[0].ptr[t].kind =? 'refined' and VWord(vd_types[0].ptr[t].elem) =? vd_str_type[0] {decl_after(s l t 6)}
+    else if dewy and (sfl & 33554432) not=? 0 and types.ptr[t].kind =? 'refined' and VWord(types.ptr[t].elem) =? T_STR {decl_after(s l t 6)}
     if (sfl & 262144) not=? 0 and b not=? 0 and dewy {decl_after(s l t 8)}
-    if t =? vd_math_int_type[0] and b not=? 0 and not unset {format_word_define(s l)}
+    if t =? T_MATH_INT and b not=? 0 and not unset {format_word_define(s l)}
     if unset {decl_after(s l t 9)}
-    if vd_ide[0] and not typed {decl_after(s l t 10)}
+    if ide_on and not typed {decl_after(s l t 10)}
     if saux2 =? 1792 {decl_after(s l t 11)}
     if tk =? 'generator' {decl_after(s l t 13)}
-    if (tk =? 'struct_' or tk =? 'refined') and dewy and b not=? 0 and vd_refining[0] {
+    if (tk =? 'struct_' or tk =? 'refined') and dewy and b not=? 0 and refine_active {
         let bt=tu_prune(t)
-        if vd_types[0].ptr[bt].kind =? 'refined' {bt=tu_prune(VWord(vd_types[0].ptr[bt].elem))}
-        if vd_types[0].ptr[bt].kind =? 'struct_' {
-            let sn=vd_structs[0].ptr[VWord(vd_types[0].ptr[bt].st)].name
+        if types.ptr[bt].kind =? 'refined' {bt=tu_prune(VWord(types.ptr[bt].elem))}
+        if types.ptr[bt].kind =? 'struct_' {
+            let sn=structs.ptr[VWord(types.ptr[bt].st)].name
             if sn =? "NDArray" or sn =? "__PackedNDArray" {decl_after(s l bt 14)}
         }
     }
@@ -303,20 +226,20 @@ const VD_OBS_KIND:array<uint8 length=256>=[
 # 256. The commonest tests are written out: a call costs more than they do.)
 vd_check_dewy_dec_const=(s:VWord b0:VWord typed:bool):>VWord=>$unsafe {
     if s <? -999999 {return vd_check_dewy_dec_const(0 b0 typed)}
-    let ik=vd_nodes[0].ptr[b0].kind
+    let ik=nodes.ptr[b0].kind
     if not typed {
         let dc_try=ik =? 'float_lit' or ik =? 'record_lit'
         if not dc_try {
-            if (ident_cold_flags >? 0 and (ident_cold_flags & 64) not=? 0) or vd_watch[0].decimal_consts >? 0 {
+            if (ident_cold_flags >? 0 and (ident_cold_flags & 64) not=? 0) or statement_watch.decimal_consts >? 0 {
                 dc_try=ik =? 'ident' or ik =? 'field' or ik =? 'unary' or ik =? 'binary' or ik =? 'call'
             }
             if not dc_try and decimal_struct_defaults_flag {
                 dc_try=ik =? 'index' or ik =? 'call' or ik =? 'ident'
             }
             if not dc_try {
-                if ik =? 'unary' {dc_try=vd_nodes[0].ptr[VWord(vd_nodes[0].ptr[b0].a)].kind =? 'float_lit'}
-                else if ik =? 'binary' {dc_try=vd_nodes[0].ptr[VWord(vd_nodes[0].ptr[b0].a)].kind =? 'float_lit' or vd_nodes[0].ptr[VWord(vd_nodes[0].ptr[b0].b)].kind =? 'float_lit'}
-                else if ik =? 'call' and vd_nodes[0].ptr[b0].nlist =? 2 {dc_try=vd_nodes[0].ptr[vd_kid(b0 0)].kind =? 'float_lit' or vd_nodes[0].ptr[vd_kid(b0 1)].kind =? 'float_lit'}
+                if ik =? 'unary' {dc_try=nodes.ptr[VWord(nodes.ptr[b0].a)].kind =? 'float_lit'}
+                else if ik =? 'binary' {dc_try=nodes.ptr[VWord(nodes.ptr[b0].a)].kind =? 'float_lit' or nodes.ptr[VWord(nodes.ptr[b0].b)].kind =? 'float_lit'}
+                else if ik =? 'call' and nodes.ptr[b0].nlist =? 2 {dc_try=nodes.ptr[vd_kid(b0 0)].kind =? 'float_lit' or nodes.ptr[vd_kid(b0 1)].kind =? 'float_lit'}
             }
         }
         if dc_try {return decl_decimal_const_before(s b0)}
@@ -337,19 +260,19 @@ vd_decl_finish=(s:VWord pos:VWord t0:VWord bv:VWord unit:VWord dec_const:VWord d
     if need_untyped_tail {
         if dewy {
             let need_obs=not node_when_known
-            if not need_obs and t not=? vd_math_int_type[0] and bv not=? 0 {
-                if VD_OBS_KIND[((vd_nodes[0].ptr + bv) as ptr<uint8>)[0]] not=? uint8(0) {need_obs=true}
+            if not need_obs and t not=? T_MATH_INT and bv not=? 0 {
+                if VD_OBS_KIND[((nodes.ptr + bv) as ptr<uint8>)[0]] not=? uint8(0) {need_obs=true}
             }
             if need_obs {t=decl_observed(s t)}
         }
-        let k=vd_types[0].ptr[t].kind
+        let k=types.ptr[t].kind
         if k =? 'var' {k=vd_kind(t)}
         tk=k; tk_for=t
-        if k =? 'tuple' and vd_sibling_literals[0].length >? 0 and vd_sibling_literals[0].has(VWord(vd_nodes[0].ptr[s].b)) {t=decl_sibling(s t 1)}
+        if k =? 'tuple' and sibling_literals.length >? 0 and sibling_literals.has(VWord(nodes.ptr[s].b)) {t=decl_sibling(s t 1)}
         # (`let s = Circle[...]` that the block later gives a Square: their union, followed)
-        else if dewy and k =? 'struct_' and vd_parents[0].length >? 0 and vd_scalar_followed(s t) {t=decl_sibling(s t 2)}
+        else if dewy and k =? 'struct_' and nominal_parent.length >? 0 and vd_scalar_followed(s t) {t=decl_sibling(s t 2)}
         # (NF_LITERAL 256: the literal's default, or float64 for a decimal a float was written to)
-        if VWord(vd_nodes[0].ptr[VWord(vd_nodes[0].ptr[s].b)].flags) & 256 not=? 0 {
+        if VWord(nodes.ptr[VWord(nodes.ptr[s].b)].flags) & 256 not=? 0 {
             t=decl_literal(s)
             literal_init=true
         }
@@ -359,38 +282,38 @@ vd_decl_finish=(s:VWord pos:VWord t0:VWord bv:VWord unit:VWord dec_const:VWord d
             literal_init=true
         }
         if t not=? tk_for {
-            tk=vd_types[0].ptr[t].kind
+            tk=types.ptr[t].kind
             if tk =? 'var' {tk=vd_kind(t)}
             tk_for=t
         }
         if tk =? 'none_lit' {decl_error(s t 1)}
     }
-    if vd_effects[0] and not typed {t=decl_storage(s t)}
+    if effects_active and not typed {t=decl_storage(s t)}
     # (a value parameter's binding keeps its integer refinement: `s:-1|1` stays one)
-    if not typed and vd_refining[0] {
-        let sn_vp=vd_nodes[0].ptr + s
+    if not typed and refine_active {
+        let sn_vp=nodes.ptr + s
         let soe0=sn_vp[0].op_ext
         if (soe0 >> uint32(8)) not=? uint32(0) and node_aux2(soe0) =? 1 and sn_vp[0].b not=? 0 {t=decl_value_param(s t)}
     }
     if t =? 0 {decl_error(s 0 2)}
     if unit not=? 0 {t=decl_temperature(s t unit)}
     if t not=? tk_for {
-        tk=vd_types[0].ptr[t].kind
+        tk=types.ptr[t].kind
         if tk =? 'var' {tk=vd_kind(t)}
     }
     if tk =? 'void_' or tk =? 'null_' or tk =? 'typeval' or tk =? 'module' {vd_bad_type_error(s t tk)}
-    let l=new_local(VWord(vd_nodes[0].ptr[s].name) t pos)
+    let l=new_local(VWord(nodes.ptr[s].name) t pos)
     let is_dec_const=false
     if dec_const not=? 0 {is_dec_const=decl_decimal_const_after(s l t dec_const)}
-    if vd_sibling_pending[0].length >? 0 {decl_after(s l t 3)}
-    if vd_flow_next[0] not=? 0 {vd_flow_local[0]=l}
+    if sibling_pending.length >? 0 {decl_after(s l t 3)}
+    if sibling_flow_next not=? 0 {sibling_flow_l=l}
     if dewy and not typed and tk =? 'array' and list_sites.length >? 0 and list_sites.has(pos) {decl_after(s l t 4)}
-    if not is_dec_const and literal_init and (tk =? 'struct_' or tk =? 'quantity' or vd_watch[0].decimal_adapted >? 0) {decl_after(s l t 4)}
-    if dewy and not typed and tk =? 'struct_' and vd_watch[0].decimals >? 0 {decl_after(s l t 15)}
-    if vd_growth_pending[0] not=? 0 or (not is_dec_const and dewy and not typed and tk =? 'struct_' and VWord(vd_nodes[0].ptr[s].flags) & 262144 =? 0) {decl_after(s l t 5)}
-    let sn2=vd_nodes[0].ptr + s
+    if not is_dec_const and literal_init and (tk =? 'struct_' or tk =? 'quantity' or statement_watch.decimal_adapted >? 0) {decl_after(s l t 4)}
+    if dewy and not typed and tk =? 'struct_' and statement_watch.decimals >? 0 {decl_after(s l t 15)}
+    if growth_pending_n not=? 0 or (not is_dec_const and dewy and not typed and tk =? 'struct_' and VWord(nodes.ptr[s].flags) & 262144 =? 0) {decl_after(s l t 5)}
+    let sn2=nodes.ptr + s
     let b=VWord(sn2[0].b)
-    if unit not=? 0 or (b not=? 0 and vd_watch[0].quaternions >? 0) {vd_post_rare(s l b unit)}
+    if unit not=? 0 or (b not=? 0 and statement_watch.quaternions >? 0) {vd_post_rare(s l b unit)}
     let sfl=VWord(sn2[0].flags)
     let soe=sn2[0].op_ext
     let saux2:int32=if (soe >> uint32(8)) =? uint32(0) {0} else {node_aux2(soe)}
@@ -400,31 +323,31 @@ vd_decl_finish=(s:VWord pos:VWord t0:VWord bv:VWord unit:VWord dec_const:VWord d
         lfl |= 524288
         if iterable_decl not=? 0 {lfl |= iterable_local(l pos t)}
     }
-    let lp=vd_locals[0].ptr + l
+    let lp=locals.ptr + l
     lp[0].flags=int32<overflow='wrap'>(lfl)
     if (sfl & 262144) not=? 0 {lp[0].const_init=int32<overflow='wrap'>(b)}
-    if dewy and tk =? 'struct_' and b not=? 0 and vd_structs[0].ptr[VWord(vd_types[0].ptr[t].st)].record_ {
-        let bk=vd_nodes[0].ptr[b].kind
-        if bk =? 'block' or (bk =? 'call' and vd_nodes[0].ptr[b].aux =? 2) {local_record_literals[l]=b}
+    if dewy and tk =? 'struct_' and b not=? 0 and structs.ptr[VWord(types.ptr[t].st)].record_ {
+        let bk=nodes.ptr[b].kind
+        if bk =? 'block' or (bk =? 'call' and nodes.ptr[b].aux =? 2) {local_record_literals[l]=b}
     }
-    let need_tail=unset or (vd_ide[0] and not typed) or saux2 =? 1792 or tk =? 'generator' or (t =? vd_math_int_type[0] and (b not=? 0 or (not typed and dewy)))
+    let need_tail=unset or (ide_on and not typed) or saux2 =? 1792 or tk =? 'generator' or (t =? T_MATH_INT and (b not=? 0 or (not typed and dewy)))
     if not need_tail and dewy {
-        need_tail=(not typed and t =? vd_str_type[0]) or ((sfl & 262144) not=? 0 and b not=? 0) or (tf_nd_seen and (tk =? 'struct_' or tk =? 'refined') and b not=? 0 and vd_refining[0]) or ((sfl & 33554432) not=? 0 and tk =? 'refined')
+        need_tail=(not typed and t =? T_STR) or ((sfl & 262144) not=? 0 and b not=? 0) or (tf_nd_seen and (tk =? 'struct_' or tk =? 'refined') and b not=? 0 and refine_active) or ((sfl & 33554432) not=? 0 and tk =? 'refined')
     }
     if need_tail {
         vd_post_tail(s l t tk b sfl typed dewy unset saux2)
     }
     if is_dec_const {
-        vd_nodes[0][s].kind='block'
-        vd_nodes[0][s].nlist=0
+        nodes[s].kind='block'
+        nodes[s].nlist=0
     }
 }
 
 vd_decl=(s:VWord):>void=>$unsafe {
-    let sn0=vd_nodes[0].ptr + s
+    let sn0=nodes.ptr + s
     let pos=VWord(sn0[0].pos)
     let pf=pos >> 40
-    let dewy=pos >? 0 and pf <? vd_files[0].length and vd_files[0].ptr[pf].is_dewy
+    let dewy=pos >? 0 and pf <? files.length and files.ptr[pf].is_dewy
     # (`x!=y`, the C habit, now gives a name `x!`: bang_names.dewy)
     if dewy and sn0[0].name >? 0 {
         let bp=cd_bang_flag_p
@@ -433,14 +356,14 @@ vd_decl=(s:VWord):>void=>$unsafe {
             let np_n=cd_names_p
             if np_n =? (uint64(0) as ptr<array<string>>) {
                 decl_bang_warning(s)
-                sn0=vd_nodes[0].ptr + s
+                sn0=nodes.ptr + s
             } else {
                 let nh=(np_n[0].ptr as ptr<ptr<uint8>>)[nm]
                 if nh not=? (uint64(0) as ptr<uint8>) {
                     let nl=VWord((nh as ptr<int64>)[1])
                     if nl >=? 2 and nh[23 + nl] =? b'!' {
                         decl_bang_warning(s)
-                        sn0=vd_nodes[0].ptr + s
+                        sn0=nodes.ptr + s
                     }
                 }
             }
@@ -451,14 +374,14 @@ vd_decl=(s:VWord):>void=>$unsafe {
     let sa0=VWord(sn0[0].a)
     # Branch straight to vd_forms for special declarations. The array type
     # and value checks all require an initializer.
-    let np0=vd_nodes[0].ptr
+    let np0=nodes.ptr
     let bn0=np0 + sb0
     if (sfl0 & 8521728) not=? 0 or sn0[0].nlist >? 0 or \
         (sb0 not=? 0 and ((sa0 not=? 0 and np0[sa0].kind =? 'tarray') or \
             (VWord(bn0[0].flags) & 1) not=? 0 or bn0[0].kind =? 'propagate' or \
             ((bn0[0].kind =? 'call' or bn0[0].kind =? 'field') and (bn0[0].op_ext >> uint32(8)) not=? uint32(0)))) {
         if vd_forms(s) {return}
-        sn0=vd_nodes[0].ptr + s
+        sn0=nodes.ptr + s
         sa0=VWord(sn0[0].a)
         sb0=VWord(sn0[0].b)
     }
@@ -469,12 +392,12 @@ vd_decl=(s:VWord):>void=>$unsafe {
         if dewy and t >? VWord(tb_prim_hi) {open_error_local_start(s t)}
         # (a combined loop's counter whose end is `int` keeps its value's type)
         typed=t not=? 0
-        sb0=VWord(vd_nodes[0].ptr[s].b)
+        sb0=VWord(nodes.ptr[s].b)
     }
     let unset=false
     if sb0 =? 0 and t not=? 0 {
         unset=vd_default_init(s t pos dewy)
-        sb0=VWord(vd_nodes[0].ptr[s].b)
+        sb0=VWord(nodes.ptr[s].b)
     }
     let unit:VWord=0
     let b0=sb0
@@ -482,56 +405,56 @@ vd_decl=(s:VWord):>void=>$unsafe {
     if b0 not=? 0 {
         # (growth's reading of the value starts here: a whole literal start is noted, and
         # a loop carrying an exact binding, or a reading left over, asks the host)
-        let ik=vd_nodes[0].ptr[b0].kind
+        let ik=nodes.ptr[b0].kind
         if dewy {
-            if decimal_struct_defaults_flag or (not typed and (ik =? 'float_lit' or ik =? 'record_lit' or ik =? 'unary' or ik =? 'binary' or ik =? 'call' or (ident_cold_flags >? 0 and (ident_cold_flags & 64) not=? 0) or vd_watch[0].decimal_consts >? 0)) {
+            if decimal_struct_defaults_flag or (not typed and (ik =? 'float_lit' or ik =? 'record_lit' or ik =? 'unary' or ik =? 'binary' or ik =? 'call' or (ident_cold_flags >? 0 and (ident_cold_flags & 64) not=? 0) or statement_watch.decimal_consts >? 0)) {
                 dec_const=vd_check_dewy_dec_const(s b0 typed)
             }
         }
         let b1=b0
-        if vd_growth_pending[0] not=? 0 or (not typed and (ik =? 'float_lit' or (dewy and (vd_watch[0].growth >? 0 or vd_decimal_cached[0] not=? 0) and vd_context[0] >=? 0 and vd_contexts[0].ptr[vd_context[0]].loop_depth >? 0))) {
+        if growth_pending_n not=? 0 or (not typed and (ik =? 'float_lit' or (dewy and (statement_watch.growth >? 0 or decimal_cached_type not=? 0) and cx >=? 0 and ctxs.ptr[cx].loop_depth >? 0))) {
             decl_after(s 0 0 1)
-            b1=VWord(vd_nodes[0].ptr[s].b)
+            b1=VWord(nodes.ptr[s].b)
         } else {
-            vd_growth_whole[0]=not typed and ik =? 'int_lit'
+            growth_start_whole=not typed and ik =? 'int_lit'
         }
         if dewy and t =? 0 {
-            let ik1=vd_nodes[0].ptr[b1].kind
-            if ik1 =? 'array' and list_sites.length >? 0 and list_sites.has(pos) {t=list_local_hint(s decimal_root() vd_sibling_block[0])}
-            else if ik1 =? 'array' and vd_nodes[0].ptr[b1].nlist =? 0 and vd_nodes[0].ptr[b1].b =? 0 and vd_nodes[0].ptr[s].nlist =? 0 {t=empty_dict_hint(s vd_sibling_block[0])}
-            if t =? 0 and vd_nodes[0].ptr[s].nlist =? 0 and vd_context[0] >=? 0 and not vd_contexts[0].ptr[vd_context[0]].infer_ret {
-                if ik1 =? 'array' or ik1 =? 'parallel_region' or (ik1 =? 'block' and (VWord(vd_nodes[0].ptr[b1].flags) & 67108864) not=? 0) {
-                    let ctx_r=vd_contexts[0].ptr + vd_context[0]
-                    t=return_local_hint(s vd_sibling_block[0] vd_sibling_index[0] VWord(ctx_r[0].ret) VWord(ctx_r[0].inst))
-                } else if ik1 =? 'call' and vd_nodes[0].ptr[b1].nlist >? 2 {
-                    let ctx_r=vd_contexts[0].ptr + vd_context[0]
-                    t=return_fill_hint(s vd_sibling_block[0] vd_sibling_index[0] VWord(ctx_r[0].ret) VWord(ctx_r[0].inst))
+            let ik1=nodes.ptr[b1].kind
+            if ik1 =? 'array' and list_sites.length >? 0 and list_sites.has(pos) {t=list_local_hint(s decimal_root() sibling_block)}
+            else if ik1 =? 'array' and nodes.ptr[b1].nlist =? 0 and nodes.ptr[b1].b =? 0 and nodes.ptr[s].nlist =? 0 {t=empty_dict_hint(s sibling_block)}
+            if t =? 0 and nodes.ptr[s].nlist =? 0 and cx >=? 0 and not ctxs.ptr[cx].infer_ret {
+                if ik1 =? 'array' or ik1 =? 'parallel_region' or (ik1 =? 'block' and (VWord(nodes.ptr[b1].flags) & 67108864) not=? 0) {
+                    let ctx_r=ctxs.ptr + cx
+                    t=return_local_hint(s sibling_block sibling_index VWord(ctx_r[0].ret) VWord(ctx_r[0].inst))
+                } else if ik1 =? 'call' and nodes.ptr[b1].nlist >? 2 {
+                    let ctx_r=ctxs.ptr + cx
+                    t=return_fill_hint(s sibling_block sibling_index VWord(ctx_r[0].ret) VWord(ctx_r[0].inst))
                 }
             }
             if ik1 =? 'binary' or ik1 =? 'unary' {unit=vd_literal_unit(b1)}
         }
-        let t_prim=t >? 0 and t <=? VWord(tb_prim_hi) and vd_types =? tb_prim_types
+        let t_prim=t >? 0 and t <=? VWord(tb_prim_hi) and true
         let is_union=false
         if dewy and t not=? 0 and not t_prim {
-            let tk0=vd_types[0].ptr[t].kind
-            if tk0 =? 'enum_' {is_union=vd_structs[0].ptr[VWord(vd_types[0].ptr[t].st)].union_}
+            let tk0=types.ptr[t].kind
+            if tk0 =? 'enum_' {is_union=structs.ptr[VWord(types.ptr[t].st)].union_}
             else if tk0 =? 'var' {is_union=vd_union(t)}
         }
         let literal:VWord=0
         if is_union {literal=sibling_syntax_type(b1)}
         let et:VWord=0
-        if dewy and b1 >? 0 and vd_nodes[0].ptr[b1].kind =? 'lambda' and vd_nodes[0].ptr[s].nlist =? 0 and vd_nodes[0].ptr[s].name not=? 0 {
+        if dewy and b1 >? 0 and nodes.ptr[b1].kind =? 'lambda' and nodes.ptr[s].nlist =? 0 and nodes.ptr[s].name not=? 0 {
             let prev_self_node=lambda_self_node
             let prev_self_name=lambda_self_name
             let prev_self_pos=lambda_self_pos
             lambda_self_node=b1
-            lambda_self_name=VWord(vd_nodes[0].ptr[s].name)
+            lambda_self_name=VWord(nodes.ptr[s].name)
             lambda_self_pos=pos
             et=decl_values(b1 t)
             lambda_self_node=prev_self_node
             lambda_self_name=prev_self_name
             lambda_self_pos=prev_self_pos
-        } else if dewy and t =? 0 and b1 >? 0 and vd_nodes[0].ptr[b1].kind =? 'call' and vd_nodes[0].ptr[b1].nlist =? 1 and vd_nodes[0].ptr[s].nlist =? 0 {
+        } else if dewy and t =? 0 and b1 >? 0 and nodes.ptr[b1].kind =? 'call' and nodes.ptr[b1].nlist =? 1 and nodes.ptr[s].nlist =? 0 {
             let prev_pset=pending_set_node
             pending_set_node=b1
             et=decl_values(b1 t)
@@ -539,8 +462,8 @@ vd_decl=(s:VWord):>void=>$unsafe {
         } else {
             et=decl_values(b1 t)
         }
-        let bv=VWord(vd_last[0])
-        vd_nodes[0].ptr[s].b=int32<overflow='wrap'>(bv)
+        let bv=VWord(last_checked)
+        nodes.ptr[s].b=int32<overflow='wrap'>(bv)
         if t not=? 0 {
             if typed and open_error_locals.length >? 0 {t=open_error_local_target(s t et)}
             # (`let s:Circle|Square = Circle[...]`: which member it holds is followed)
@@ -548,61 +471,61 @@ vd_decl=(s:VWord):>void=>$unsafe {
                 let member=if literal not=? 0 {literal} else {et}
                 decl_annotated(s t member)
             }
-            let v=VWord(vd_nodes[0].ptr[s].b)
+            let v=VWord(nodes.ptr[s].b)
             let settled=false
-            let vn=vd_nodes[0].ptr + v
+            let vn=nodes.ptr + v
             if VWord(vn[0].type) =? t and (VWord(vn[0].flags) & 256) =? 0 {
                 let vnk=vn[0].kind
                 if vnk not=? 'str_lit' and vnk not=? 'float_lit' {
                     if t_prim {
                         settled=true
                     } else {
-                        let ti=vd_types[0].ptr + t
+                        let ti=types.ptr + t
                         if (VWord(ti[0].flags) & 1) =? 0 and ti[0].kind not=? 'refined' and ti[0].kind not=? 'callable' {settled=true}
                     }
                 }
             }
-            if not settled and not cq_settled(v t) {vd_nodes[0].ptr[s].b=int32<overflow='wrap'>(coerce(v t))}
-            if typed and t_prim and not unset and t not=? vd_math_int_type[0] and unit =? 0 and vd_sibling_pending[0].length =? 0 and vd_flow_next[0] =? 0 and vd_growth_pending[0] =? 0 and vd_watch[0].quaternions =? 0 {
-                let k0=vd_types[0].ptr[t].kind
+            if not settled and not cq_settled(v t) {nodes.ptr[s].b=int32<overflow='wrap'>(coerce(v t))}
+            if typed and t_prim and not unset and t not=? T_MATH_INT and unit =? 0 and sibling_pending.length =? 0 and sibling_flow_next =? 0 and growth_pending_n =? 0 and statement_watch.quaternions =? 0 {
+                let k0=types.ptr[t].kind
                 if k0 =? 'int_' or k0 =? 'bool_' or k0 =? 'float_' or k0 =? 'str_' {
-                    let sn_f=vd_nodes[0].ptr + s
+                    let sn_f=nodes.ptr + s
                     if (VWord(sn_f[0].flags) & 33816576) =? 0 and (sn_f[0].op_ext >> uint32(8)) =? uint32(0) {
                         let l=new_local(VWord(sn_f[0].name) t pos)
-                        vd_locals[0].ptr[l].flags=int32(512)
-                        vd_nodes[0].ptr[s].sym=int32<overflow='wrap'>(l)
+                        locals.ptr[l].flags=int32(512)
+                        nodes.ptr[s].sym=int32<overflow='wrap'>(l)
                         return
                     }
                 }
             }
         } else {
             t=et
-            if t >? 0 and t not=? vd_math_int_type[0] and (VWord(vd_nodes[0].ptr[bv].flags) & 256) =? 0 and vd_sibling_pending[0].length =? 0 and vd_flow_next[0] =? 0 and vd_growth_pending[0] =? 0 and vd_watch[0].quaternions =? 0 and not vd_ide[0] {
-                let is_prim=t <=? VWord(tb_prim_hi) and vd_types =? tb_prim_types
+            if t >? 0 and t not=? T_MATH_INT and (VWord(nodes.ptr[bv].flags) & 256) =? 0 and sibling_pending.length =? 0 and sibling_flow_next =? 0 and growth_pending_n =? 0 and statement_watch.quaternions =? 0 and not ide_on {
+                let is_prim=t <=? VWord(tb_prim_hi) and true
                 let fast_ok=false
                 if not dewy {
                     if is_prim {
-                        let k0=vd_types[0].ptr[t].kind
+                        let k0=types.ptr[t].kind
                         fast_ok=k0 not=? 'void_' and k0 not=? 'null_'
-                    } else if not vd_effects[0] {
-                        let k0=vd_types[0].ptr[t].kind
+                    } else if not effects_active {
+                        let k0=types.ptr[t].kind
                         fast_ok=k0 not=? 'var' and k0 not=? 'tuple' and k0 not=? 'none_lit' and k0 not=? 'void_' and k0 not=? 'null_' and k0 not=? 'typeval' and k0 not=? 'module' and k0 not=? 'generator'
                     }
-                } else if unit =? 0 and node_when_known and bv not=? 0 and VD_OBS_KIND[((vd_nodes[0].ptr + bv) as ptr<uint8>)[0]] =? uint8(0) {
+                } else if unit =? 0 and node_when_known and bv not=? 0 and VD_OBS_KIND[((nodes.ptr + bv) as ptr<uint8>)[0]] =? uint8(0) {
                     if is_prim {
-                        let k0=vd_types[0].ptr[t].kind
+                        let k0=types.ptr[t].kind
                         fast_ok=k0 =? 'int_' or k0 =? 'bool_' or k0 =? 'float_'
-                    } else if not vd_effects[0] {
-                        let k0=vd_types[0].ptr[t].kind
+                    } else if not effects_active {
+                        let k0=types.ptr[t].kind
                         fast_ok=k0 =? 'opt' or k0 =? 'enum_' or k0 =? 'ptr' or (k0 =? 'array' and list_sites.length =? 0)
                     }
                 }
                 if fast_ok {
-                    let sn_f=vd_nodes[0].ptr + s
+                    let sn_f=nodes.ptr + s
                     if (VWord(sn_f[0].flags) & 33816576) =? 0 and (sn_f[0].op_ext >> uint32(8)) =? uint32(0) {
                         let l=new_local(VWord(sn_f[0].name) t pos)
-                        vd_locals[0].ptr[l].flags=int32(512)
-                        vd_nodes[0].ptr[s].sym=int32<overflow='wrap'>(l)
+                        locals.ptr[l].flags=int32(512)
+                        nodes.ptr[s].sym=int32<overflow='wrap'>(l)
                         return
                     }
                 }

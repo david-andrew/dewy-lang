@@ -123,8 +123,8 @@ main = ():
         loop i in [0..shape[1]): type_args.push(small)
         site = mk(.call, 0, 0, type_args); nodes[site].sym = i32(query_fns.len() - 1)
         map_float_key(site)
-    pn = intern_text("_p")
-    qn = intern_text("__q")
+    pn = intern("_p")
+    qn = intern("__q")
     prelude_syms.resize(qn + 1); prelude_syms[pn] = 2
     name_first.resize(qn + 1); name_first[qn] = 3
     loop m in [-1, 0, 1, 2, 3]:

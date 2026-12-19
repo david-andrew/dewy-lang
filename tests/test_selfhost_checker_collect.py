@@ -63,8 +63,8 @@ show = (label: str, out: int[]):
     cl_hidden.clear()
 main = ():
     prepare()
-    pn = intern_text("_p")
-    qn = intern_text("__q")
+    pn = intern("_p")
+    qn = intern("__q")
     prelude_syms.resize(qn + 1); prelude_syms[pn] = 2
     name_first.resize(qn + 1); name_first[qn] = 3
     # (declarations 11-13; sym 3's family goes on to 5 (Dewy only) and 6 (Sloppy only))
@@ -102,7 +102,7 @@ main = ():
             show("in:{round}:{hide}", out)
     # collect_named: a Dewy module's own non-method declarations shadow the rest (methods,
     # first parameter `$self...`, stay); kept by name, module and current module per stamp
-    self_name = intern_text("$self")
+    self_name = intern("$self")
     param = node(.param); nodes[param].name = i32(self_name)
     loop nodes.len() < 120: nodes.push(Node())
     method = node(.fn_, 0, 0, 0, [param])

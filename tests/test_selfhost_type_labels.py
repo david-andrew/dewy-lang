@@ -4,6 +4,7 @@ import subprocess
 import pytest
 
 from tests.support import ROOT, compiler  # noqa: F401
+from tests.leaf_driver import isolated_source
 from tests import leaf_oracle
 from tests.waiting import patience
 
@@ -18,7 +19,7 @@ files: SrcFile[]
 events: str[]
 grow_enabled = false
 grew = false
-intern_name = (text: str) -> int:
+intern = (text: str) -> int:
     events.push(text)
     if grow_enabled and not grew:
         grew = true
@@ -32,8 +33,6 @@ intern_name = (text: str) -> int:
         if names[i] == text: return i
     names.push(text)
     names.len() - 1
-input = TypeLabelInput(&names, &nodes, &lists, &files, intern_name)
-binding = type_label_bind(&input)
 main = ():
     names = ["", "_", "$hidden", "left", "右", "x", "\nright\n"]
     files = [SrcFile(is_dewy=false), SrcFile(is_dewy=true)]
@@ -53,7 +52,7 @@ main = ():
     assert(grew and names[key] == "left\n\n右\n")
     assert(tn_label_names(key, 99) == [3, 0, 4, 0])
     assert(tn_label_names(key, 0) == [3, 0, 4, 0])
-    assert(tn_label_names(6, 0) == [0, intern_name("right"), 0])
+    assert(tn_label_names(6, 0) == [0, intern("right"), 0])
     assert(saved_names.len() == 7 and saved_nodes.len() == 7)
     assert(saved_lists.len() == 5 and saved_files.len() == 2)
     grew = false
@@ -63,7 +62,6 @@ main = ():
     print(events)
     names[3] = "changed"
     assert(saved_names[3] == "left")
-    type_label_bind(&input)
     assert(tn_decl_labels(1) != key)
     print("ok")
 
@@ -77,7 +75,7 @@ def test_type_label_twins(compiler, tmp_path, release):  # noqa: F811
         directory = tmp_path / extension
         directory.mkdir()
         for stem in stems:
-            text = (ROOT / f'compiler/{stem}.{extension}').read_text()
+            text = isolated_source((ROOT / f'compiler/{stem}.{extension}').read_text(), present={f'{s}.dewy' for s in stems})
             if extension == 'jo':
                 text = text.replace(".dewy'", ".jo'")
             (directory / f'{stem}.{extension}').write_text(text)

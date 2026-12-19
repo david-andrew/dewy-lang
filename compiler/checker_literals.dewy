@@ -14,6 +14,13 @@ from p"checks_thin_expr.dewy" import (literal_interpolation_warning literal_floa
 from p"effect_sources.dewy" import effect_infer_callable
 from p"exact_check_hooks.dewy" import (exact_note)
 from p"checker_expr.dewy" import check_expr
+from p"types.jo" import (T_BOOL T_FLOAT T_INT T_MATH_INT T_NULL T_STR types)
+from p"effects.jo" import (effects_active)
+from p"exact.dewy" import (exact_measure_on)
+from p"util.jo" import (files)
+from p"expr.jo" import (last_checked)
+from p"ast.jo" import (lists nodes)
+from p"refine.dewy" import (refine_active)
 # Literal expression checking and common type publication. Scalar paths are O(1)
 # plus inference links; interpolation visits only its parts and demanded checks.
 # The host retains coercion/effects, exactness and source diagnostic obligations;
@@ -21,36 +28,6 @@ from p"checker_expr.dewy" import check_expr
 XLWord:type=int64<overflow='wrap'>
 # The element read and iterable of the filter currently being checked.
 let xl_filter:[int64 int64]=[0 0]
-CheckerLiteralInput:type=[
-    nodes:ptr<array<Node>>
-    lists:ptr<array<int32>>
-    types:ptr<array<TypeInfo>>
-    files:ptr<array<SrcFile>>
-    refine:ptr<bool>
-    effects:ptr<bool>
-    exact_measure:ptr<bool>
-    last:ptr<int64>
-    string_type:ptr<int64>
-    float_type:ptr<int64>
-    bool_type:ptr<int64>
-    null_type:ptr<int64>
-    int_type:ptr<int64>
-    math_int:ptr<int64>
-]
-let xl_nodes:ptr<array<Node>>=$unsafe (uint64(0) as ptr<array<Node>>)
-let xl_lists:ptr<array<int32>>=$unsafe (uint64(0) as ptr<array<int32>>)
-let xl_types:ptr<array<TypeInfo>>=$unsafe (uint64(0) as ptr<array<TypeInfo>>)
-let xl_files:ptr<array<SrcFile>>=$unsafe (uint64(0) as ptr<array<SrcFile>>)
-let xl_refine:ptr<bool>=$unsafe (uint64(0) as ptr<bool>)
-let xl_effects:ptr<bool>=$unsafe (uint64(0) as ptr<bool>)
-let xl_exact_measure:ptr<bool>=$unsafe (uint64(0) as ptr<bool>)
-let xl_last:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let xl_string_type:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let xl_float_type:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let xl_bool_type:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let xl_null_type:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let xl_int_type:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let xl_math_int:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
 # Frozen NK ordinals: binary=13 (1), unary=12 (2), conv=33 (3), intrinsic=36 (4).
 const XL_EXACT_NK:array<uint8 length=256>=[
     0 0 0 0 0 0 0 0 0 0 0 0 2 1 0 0 \
@@ -96,37 +73,20 @@ const XL_BIN_EXACT:array<uint8 length=256>=[
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
 ]
-checker_literals_bind=(input:ptr<CheckerLiteralInput>):>XLWord=>$unsafe {
-    xl_nodes=input[0].nodes
-    xl_lists=input[0].lists
-    xl_types=input[0].types
-    xl_files=input[0].files
-    xl_refine=input[0].refine
-    xl_effects=input[0].effects
-    xl_exact_measure=input[0].exact_measure
-    xl_last=input[0].last
-    xl_string_type=input[0].string_type
-    xl_float_type=input[0].float_type
-    xl_bool_type=input[0].bool_type
-    xl_null_type=input[0].null_type
-    xl_int_type=input[0].int_type
-    xl_math_int=input[0].math_int
-    0
-}
 xl_representation=(t0:XLWord):>XLWord=>$unsafe {
     let t=tu_prune(t0)
-    if xl_types[0].ptr[t].kind =? 'refined' {return tu_prune(XLWord(xl_types[0].ptr[t].elem))}
+    if types.ptr[t].kind =? 'refined' {return tu_prune(XLWord(types.ptr[t].elem))}
     t
 }
 xl_numeric=(t:XLWord):>bool=>$unsafe {
-    let k=xl_types[0].ptr[tu_prune(t)].kind
+    let k=types.ptr[tu_prune(t)].kind
     k =? 'int_' or k =? 'float_'
 }
 xl_expected=(expected:XLWord):>XLWord=>$unsafe {
     if expected =? 0 {return 0}
-    let tp=xl_types[0].ptr
+    let tp=types.ptr
     let ex:XLWord=if (XLWord(tp[expected].flags) & 1) =? 0 {expected} else {tu_prune(expected)}
-    if xl_refine[0] and tp[ex].kind =? 'refined' {ex=xl_representation(ex)}
+    if refine_active and tp[ex].kind =? 'refined' {ex=xl_representation(ex)}
     ex
 }
 # A single mutable element borrow checks/detaches once for the final two writes.
@@ -137,44 +97,44 @@ xl_publish=(@node:Node t:XLWord):>void=>{
 xl_finish_slow=(n:XLWord t0:XLWord expected:XLWord):>XLWord=>$unsafe {
     if n <? -999999 {return xl_finish_slow(0 t0 expected)}
     let t=t0
-    if xl_refine[0] {
-        let ti=xl_types[0].ptr + t
+    if refine_active {
+        let ti=types.ptr + t
         if ti[0].kind =? 'refined' and ti[0].bits not=? -2 {
             # Only keep the checked element type of the source array. Iterating
             # text, for example, produces synthetic single-grapheme refinements.
             let keep=false
             if n =? xl_filter[0] {
-                let source=tu_prune(XLWord(xl_nodes[0].ptr[xl_filter[1]].type))
-                let info=xl_types[0].ptr[source]
+                let source=tu_prune(XLWord(nodes.ptr[xl_filter[1]].type))
+                let info=types.ptr[source]
                 keep=(info.kind =? 'array' or info.kind =? 'fixed') and tu_prune(XLWord(info.elem)) =? t
             }
             if not keep {t=XLWord(ti[0].elem)}
         }
     }
     # Without an expected type the host's callable inference returns the type as published.
-    if xl_effects[0] and expected not=? 0 {
-        xl_nodes[0][n].type=int32<overflow='wrap'>(t)
+    if effects_active and expected not=? 0 {
+        nodes[n].type=int32<overflow='wrap'>(t)
         t=effect_infer_callable(n expected)
     }
-    xl_publish(@xl_nodes[0][n] t)
-    let node=xl_nodes[0].ptr + n
+    xl_publish(@nodes[n] t)
+    let node=nodes.ptr + n
     let k=node[0].kind
-    if xl_exact_measure[0] or ((k =? 'binary' or k =? 'unary' or k =? 'intrinsic' or (k =? 'conv' and node[0].aux =? 2)) and exact_candidate(n)) {exact_note(n)}
-    xl_last[0]=n
+    if exact_measure_on or ((k =? 'binary' or k =? 'unary' or k =? 'intrinsic' or (k =? 'conv' and node[0].aux =? 2)) and exact_candidate(n)) {exact_note(n)}
+    last_checked=n
     t
 }
 xl_finish_exact=(n:XLWord t0:XLWord expected:XLWord):>XLWord=>$unsafe {
     if n <? -999999 {return xl_finish_exact(0 t0 expected)}
-    let node=xl_nodes[0].ptr + n
+    let node=nodes.ptr + n
     let ek=XL_EXACT_NK[(node as ptr<uint8>)[0]]
     if ek =? uint8(1) {
         let btag=XL_BIN_EXACT[int64(node_op(node[0].op_ext))]
         if btag =? uint8(2) {return xl_finish_slow(n t0 expected)}
         if btag =? uint8(1) and node[0].aux =? 0 {
-            if t0 not=? xl_bool_type[0] and t0 not=? xl_float_type[0] and t0 not=? xl_string_type[0] and t0 not=? xl_math_int[0] {
+            if t0 not=? T_BOOL and t0 not=? T_FLOAT and t0 not=? T_STR and t0 not=? T_MATH_INT {
                 let p=node[0].pos
                 let pf=p >> 40
-                if not (t0 =? xl_int_type[0] and (p <=? 0 or pf >=? xl_files[0].length or not xl_files[0].ptr[pf].is_dewy)) {
+                if not (t0 =? T_INT and (p <=? 0 or pf >=? files.length or not files.ptr[pf].is_dewy)) {
                     return xl_finish_slow(n t0 expected)
                 }
             }
@@ -183,7 +143,7 @@ xl_finish_exact=(n:XLWord t0:XLWord expected:XLWord):>XLWord=>$unsafe {
         if node_op(node[0].op_ext) =? 59 {
             let p=node[0].pos
             let pf=p >> 40
-            if not (t0 =? xl_int_type[0] and (p <=? 0 or pf >=? xl_files[0].length or not xl_files[0].ptr[pf].is_dewy)) {
+            if not (t0 =? T_INT and (p <=? 0 or pf >=? files.length or not files.ptr[pf].is_dewy)) {
                 return xl_finish_slow(n t0 expected)
             }
         }
@@ -194,36 +154,36 @@ xl_finish_exact=(n:XLWord t0:XLWord expected:XLWord):>XLWord=>$unsafe {
     }
     node[0].type=int32<overflow='wrap'>(t0)
     node[0].flags |= 128
-    xl_last[0]=n
+    last_checked=n
     t0
 }
 xl_finish_plain=(n:XLWord t0:XLWord expected:XLWord):>XLWord=>$unsafe {
-    if xl_exact_measure[0] {return xl_finish_slow(n t0 expected)}
-    if (xl_refine[0] or (expected not=? 0 and xl_effects[0])) and (t0 >? XLWord(tb_prim_hi) or xl_types not=? tb_prim_types) {
-        let thdr=(xl_types as ptr<ptr<uint8>>)[0]
+    if exact_measure_on {return xl_finish_slow(n t0 expected)}
+    if (refine_active or (expected not=? 0 and effects_active)) and (t0 >? XLWord(tb_prim_hi) or false) {
+        let thdr=((types.ptr as ptr<uint8>) - 24)
         let tk=int64(((((thdr + 24) as ptr<TypeInfo>) + t0) as ptr<uint8>)[0]) & 63
         if XL_TK_FLAGS[tk] not=? uint8(0) {
             return xl_finish_slow(n t0 expected)
         }
     }
-    let hdr=(xl_nodes as ptr<ptr<int64>>)[0]
+    let hdr=((nodes.ptr as ptr<int64>) - 3)
     if hdr[0] not=? 1 {return xl_finish_slow(n t0 expected)}
     let node=(((hdr as ptr<uint8>) + 24) as ptr<Node>) + n
     node[0].type=int32<overflow='wrap'>(t0)
     node[0].flags |= 128
-    xl_last[0]=n
+    last_checked=n
     t0
 }
 xl_finish=(n:XLWord t0:XLWord expected:XLWord):>XLWord=>$unsafe {
-    if xl_exact_measure[0] {return xl_finish_slow(n t0 expected)}
-    if (xl_refine[0] or (expected not=? 0 and xl_effects[0])) and (t0 >? XLWord(tb_prim_hi) or xl_types not=? tb_prim_types) {
-        let thdr=(xl_types as ptr<ptr<uint8>>)[0]
+    if exact_measure_on {return xl_finish_slow(n t0 expected)}
+    if (refine_active or (expected not=? 0 and effects_active)) and (t0 >? XLWord(tb_prim_hi) or false) {
+        let thdr=((types.ptr as ptr<uint8>) - 24)
         let tk=int64(((((thdr + 24) as ptr<TypeInfo>) + t0) as ptr<uint8>)[0]) & 63
         if XL_TK_FLAGS[tk] not=? uint8(0) {
             return xl_finish_slow(n t0 expected)
         }
     }
-    let hdr=(xl_nodes as ptr<ptr<int64>>)[0]
+    let hdr=((nodes.ptr as ptr<int64>) - 3)
     if hdr[0] not=? 1 {return xl_finish_slow(n t0 expected)}
     let node=(((hdr as ptr<uint8>) + 24) as ptr<Node>) + n
     if XL_EXACT_NK[(node as ptr<uint8>)[0]] not=? uint8(0) {
@@ -231,20 +191,20 @@ xl_finish=(n:XLWord t0:XLWord expected:XLWord):>XLWord=>$unsafe {
     }
     node[0].type=int32<overflow='wrap'>(t0)
     node[0].flags |= 128
-    xl_last[0]=n
+    last_checked=n
     t0
 }
 # An integer literal's default type: the semantic integer in Dewy source.
 xl_int_default=(n:XLWord):>XLWord=>$unsafe {
-    if xl_files[0].ptr[xl_nodes[0].ptr[n].pos >> 40].is_dewy {return xl_math_int[0]}
-    xl_int_type[0]
+    if files.ptr[nodes.ptr[n].pos >> 40].is_dewy {return T_MATH_INT}
+    T_INT
 }
 # Does fixed-width integer type t hold int literal n of a Jo file? (else the host's coerce
 # decides, and reports what does not fit)
 xl_word_fits=(n:XLWord t:XLWord):>bool=>$unsafe {
-    let nd=xl_nodes[0].ptr + n
+    let nd=nodes.ptr + n
     if nd[0].kind not=? 'int_lit' {return false}
-    let ti=xl_types[0].ptr + t
+    let ti=types.ptr + t
     let bits=XLWord(ti[0].bits)
     let sign=ti[0].sign
     if (XLWord(nd[0].flags) & 2097152) not=? 0 {return bits >=? 64}
@@ -255,52 +215,52 @@ xl_word_fits=(n:XLWord t:XLWord):>bool=>$unsafe {
 }
 xl_check_int_slow=(n:XLWord expected:XLWord initial:XLWord):>XLWord=>$unsafe {
     if n <? -999999 {return xl_check_int_slow(0 expected initial)}
-    let nd=xl_nodes[0].ptr + n
+    let nd=nodes.ptr + n
     let fl=nd[0].flags | 256
     nd[0].type=int32<overflow='wrap'>(initial)
     if expected =? 0 {
         nd[0].flags=fl | 128
-        if xl_exact_measure[0] {exact_note(n)}
-        xl_last[0]=n
+        if exact_measure_on {exact_note(n)}
+        last_checked=n
         return initial
     }
     nd[0].flags=fl
     let ex=xl_expected(expected)
     let exk:TK='void_'
-    if ex not=? 0 {exk=xl_types[0].ptr[ex].kind}
+    if ex not=? 0 {exk=types.ptr[ex].kind}
     let t:XLWord=0
-    if exk =? 'int_' and ((initial =? xl_math_int[0] and ex =? xl_math_int[0]) or (initial not=? xl_math_int[0] and ex not=? xl_math_int[0] and xl_types[0].ptr[ex].st =? 0 and xl_word_fits(n ex))) {
+    if exk =? 'int_' and ((initial =? T_MATH_INT and ex =? T_MATH_INT) or (initial not=? T_MATH_INT and ex not=? T_MATH_INT and types.ptr[ex].st =? 0 and xl_word_fits(n ex))) {
         # (coerce's fixed-width and semantic-int literal cases: retyped, no longer a literal)
-        let hdr=(xl_nodes as ptr<ptr<int64>>)[0]
-        if hdr[0] =? 1 and not xl_exact_measure[0] {
+        let hdr=((nodes.ptr as ptr<int64>) - 3)
+        if hdr[0] =? 1 and not exact_measure_on {
             let nd2=(((hdr as ptr<uint8>) + 24) as ptr<Node>) + n
             nd2[0].type=int32<overflow='wrap'>(ex)
             nd2[0].flags=(nd2[0].flags & ~256) | 128
-            xl_last[0]=n
+            last_checked=n
             return ex
         }
-        let nd2=xl_nodes[0].ptr + n
+        let nd2=nodes.ptr + n
         nd2[0].type=int32<overflow='wrap'>(ex)
         nd2[0].flags=nd2[0].flags & ~256
         t=ex
     } else if ex not=? 0 and (exk =? 'int_' or exk =? 'float_') {
         coerce(n ex);
         t=ex
-    } else if ex not=? 0 and exk =? 'opt' and xl_numeric(XLWord(xl_types[0].ptr[ex].elem)) {
-        coerce(n tu_prune(XLWord(xl_types[0].ptr[ex].elem)));
-        t=XLWord(xl_nodes[0].ptr[n].type)
+    } else if ex not=? 0 and exk =? 'opt' and xl_numeric(XLWord(types.ptr[ex].elem)) {
+        coerce(n tu_prune(XLWord(types.ptr[ex].elem)));
+        t=XLWord(nodes.ptr[n].type)
     } else {t=initial}
     xl_finish(n t expected)
 }
 xl_check_int=(n:XLWord expected:XLWord):>XLWord=>$unsafe {
-    let hdr=(xl_nodes as ptr<ptr<int64>>)[0]
+    let hdr=((nodes.ptr as ptr<int64>) - 3)
     let nd=(((hdr as ptr<uint8>) + 24) as ptr<Node>) + n
-    let initial=if xl_files[0].ptr[nd[0].pos >> 40].is_dewy {xl_math_int[0]} else {xl_int_type[0]}
-    if not xl_exact_measure[0] and hdr[0] =? 1 {
+    let initial=if files.ptr[nd[0].pos >> 40].is_dewy {T_MATH_INT} else {T_INT}
+    if not exact_measure_on and hdr[0] =? 1 {
         if expected =? 0 {
             nd[0].type=int32<overflow='wrap'>(initial)
             nd[0].flags |= 384
-            xl_last[0]=n
+            last_checked=n
             return initial
         }
         if nd[0].kind =? 'int_lit' {
@@ -308,24 +268,24 @@ xl_check_int=(n:XLWord expected:XLWord):>XLWord=>$unsafe {
             if expected =? initial {
                 nd[0].type=int32<overflow='wrap'>(initial)
                 nd[0].flags=int32<overflow='wrap'>((fl & ~256) | 128)
-                xl_last[0]=n
+                last_checked=n
                 return initial
             }
-            if (fl & 2097152) =? 0 and (initial not=? xl_math_int[0] or node_when_known) {
-                if expected =? xl_int_type[0] {
+            if (fl & 2097152) =? 0 and (initial not=? T_MATH_INT or node_when_known) {
+                if expected =? T_INT {
                     nd[0].type=int32<overflow='wrap'>(expected)
                     nd[0].flags=int32<overflow='wrap'>((fl & ~256) | 128)
-                    xl_last[0]=n
+                    last_checked=n
                     return expected
                 }
-                if expected <=? XLWord(tb_prim_hi) and xl_types =? tb_prim_types {
-                    let ti=xl_types[0].ptr + expected
+                if expected <=? XLWord(tb_prim_hi) and true {
+                    let ti=types.ptr + expected
                     if ti[0].kind =? 'int_' and ti[0].st =? 0 {
                         let v=nd[0].ival
                         if v >=? 0 and v <=? 127 {
                             nd[0].type=int32<overflow='wrap'>(expected)
                             nd[0].flags=int32<overflow='wrap'>((fl & ~256) | 128)
-                            xl_last[0]=n
+                            last_checked=n
                             return expected
                         }
                     }
@@ -337,30 +297,30 @@ xl_check_int=(n:XLWord expected:XLWord):>XLWord=>$unsafe {
 }
 xl_check_str_slow=(n:XLWord expected:XLWord):>XLWord=>$unsafe {
     if n <? -999999 {return xl_check_str_slow(0 expected)}
-    let nd=xl_nodes[0].ptr + n
+    let nd=nodes.ptr + n
     let ex=xl_expected(expected)
-    if (XLWord(nd[0].flags) & 512) not=? 0 and ex not=? 0 and xl_types[0].ptr[tu_prune(ex)].kind =? 'int_' {
+    if (XLWord(nd[0].flags) & 512) not=? 0 and ex not=? 0 and types.ptr[tu_prune(ex)].kind =? 'int_' {
         charlike_to_int(n)
         return check_expr(n expected)
     }
     if nd[0].aux not=? 0 {
-        loop i in [0..XLWord(xl_nodes[0].ptr[n].nlist)) {
-            let part=XLWord(xl_lists[0].ptr[XLWord(xl_nodes[0].ptr[n].list) + i])
-            if xl_nodes[0].ptr[part].kind not=? 'pair' {continue}
-            let e=XLWord(xl_nodes[0].ptr[part].a)
+        loop i in [0..XLWord(nodes.ptr[n].nlist)) {
+            let part=XLWord(lists.ptr[XLWord(nodes.ptr[n].list) + i])
+            if nodes.ptr[part].kind not=? 'pair' {continue}
+            let e=XLWord(nodes.ptr[part].a)
             literal_interpolation_warning(e)
             check_expr(e 0);
             finalize_literal(e);
-            fmt_part(part xl_nodes[0].ptr[part].pos)
+            fmt_part(part nodes.ptr[part].pos)
         }
     }
-    xl_finish_plain(n xl_string_type[0] expected)
+    xl_finish_plain(n T_STR expected)
 }
 xl_check_str=(n:XLWord expected:XLWord):>XLWord=>$unsafe {
-    let hdr=(xl_nodes as ptr<ptr<int64>>)[0]
+    let hdr=((nodes.ptr as ptr<int64>) - 3)
     let nd=(((hdr as ptr<uint8>) + 24) as ptr<Node>) + n
-    let st=xl_string_type[0]
-    if (expected =? 0 or (expected =? st and (XLWord(nd[0].flags) & 512) =? 0)) and nd[0].aux =? 0 and not xl_exact_measure[0] and hdr[0] =? 1 {
+    let st=T_STR
+    if (expected =? 0 or (expected =? st and (XLWord(nd[0].flags) & 512) =? 0)) and nd[0].aux =? 0 and not exact_measure_on and hdr[0] =? 1 {
         nd[0].type=int32<overflow='wrap'>(st)
         nd[0].flags |= 128
         return st
@@ -369,38 +329,38 @@ xl_check_str=(n:XLWord expected:XLWord):>XLWord=>$unsafe {
 }
 xl_check_scalar_slow=(n:XLWord expected:XLWord):>XLWord=>$unsafe {
     if n <? -999999 {return xl_check_scalar_slow(0 expected)}
-    let nd=xl_nodes[0].ptr + n
+    let nd=nodes.ptr + n
     let k=nd[0].kind
-    if k =? 'bool_lit' {return xl_finish_plain(n xl_bool_type[0] expected)}
+    if k =? 'bool_lit' {return xl_finish_plain(n T_BOOL expected)}
     let ex=xl_expected(expected)
     let exk:TK='void_'
-    if ex not=? 0 {exk=xl_types[0].ptr[ex].kind}
+    if ex not=? 0 {exk=types.ptr[ex].kind}
     let t:XLWord=0
     if k =? 'float_lit' {
         if ex not=? 0 and exk =? 'float_' {
             if node_sval(nd[0].op_ext) not=? 0 and node_fval(nd[0].op_ext) - node_fval(nd[0].op_ext) not=? 0.0 {literal_float_error(n)}
-            xl_nodes[0].ptr[n].flags=xl_nodes[0].ptr[n].flags & ~256
+            nodes.ptr[n].flags=nodes.ptr[n].flags & ~256
             t=ex
-        } else if ex not=? 0 and exk =? 'opt' and xl_types[0].ptr[tu_prune(XLWord(xl_types[0].ptr[ex].elem))].kind =? 'float_' {
+        } else if ex not=? 0 and exk =? 'opt' and types.ptr[tu_prune(XLWord(types.ptr[ex].elem))].kind =? 'float_' {
             nd[0].flags=nd[0].flags & ~256
-            t=tu_prune(XLWord(xl_types[0].ptr[ex].elem))
+            t=tu_prune(XLWord(types.ptr[ex].elem))
         } else {
             nd[0].flags=nd[0].flags | 256
-            t=xl_float_type[0]
+            t=T_FLOAT
         }
     } else if k =? 'none_lit' {
         if ex not=? 0 and exk =? 'opt' {t=ex} else {t=tb_mk_opt(tb_mk_var())}
     } else {
-        if ex not=? 0 and (exk =? 'ptr' or exk =? 'cfn') {t=ex} else {t=xl_null_type[0]}
+        if ex not=? 0 and (exk =? 'ptr' or exk =? 'cfn') {t=ex} else {t=T_NULL}
     }
     xl_finish_plain(n t expected)
 }
 # Called only for float/bool/none/null literals by the existing kind dispatcher.
 xl_check_scalar=(n:XLWord expected:XLWord):>XLWord=>$unsafe {
-    let hdr=(xl_nodes as ptr<ptr<int64>>)[0]
+    let hdr=((nodes.ptr as ptr<int64>) - 3)
     let nd=(((hdr as ptr<uint8>) + 24) as ptr<Node>) + n
-    if nd[0].kind =? 'bool_lit' and hdr[0] =? 1 and not xl_exact_measure[0] {
-        let bt=xl_bool_type[0]
+    if nd[0].kind =? 'bool_lit' and hdr[0] =? 1 and not exact_measure_on {
+        let bt=T_BOOL
         nd[0].type=int32<overflow='wrap'>(bt)
         nd[0].flags |= 128
         return bt

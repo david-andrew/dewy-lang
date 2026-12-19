@@ -30,7 +30,7 @@ def leaf_hosts(driver, end):
 
 
 # (the declarations' sibling state is the compiler's, which blocks read directly)
-SIBLING_STATE = {'dv_block': 'sibling_block', 'dv_index': 'sibling_index', 'dv_flow_local': 'sibling_flow_l'}
+SIBLING_STATE = {'sibling_block': 'sibling_block', 'sibling_index': 'sibling_index', 'sibling_flow_l': 'sibling_flow_l'}
 LEAVES = LOOPS + re.sub(r'\b(' + '|'.join(SIBLING_STATE) + r')\b', lambda m: SIBLING_STATE[m.group(1)], hosts(DECLS)) + hosts(ASSIGNS) + leaf_hosts(CONDITIONALS, 'DEWY = 1 << 40').replace('check_scopes = CheckerScope()\n', '') + leaf_hosts(LITERALS, 'main = ():')
 DRIVER = LEAVES + r'''
 sink_body_mode = -1
@@ -116,7 +116,7 @@ if_of = (other: bool = false, flags: int = 0) -> int:
     n
 run = (b: int, expected: int = 0, want: bool = false):
     r = bk_block(b, expected, want)
-    print("{b}:{r}:{nodes[b].type}:{nodes[b].aux}:{nodes[b].nlist}:{sibling_block}:{sibling_index}:{sibling_flow_l}:{discarding}:{sink_arm_next}:{check_scopes.entries.len()}:{literal_last}:{check_scopes.entries.len()}")
+    print("{b}:{r}:{nodes[b].type}:{nodes[b].aux}:{nodes[b].nlist}:{sibling_block}:{sibling_index}:{sibling_flow_l}:{discarding}:{sink_arm_next}:{check_scopes.entries.len()}:{last_checked}:{check_scopes.entries.len()}")
     print("  {events}")
     events = []
 prepare_blocks = ():
@@ -163,9 +163,9 @@ main = ():
     # `when` expanded; sibling records followed and known.
     run(block_of([dewy_node(.when_), let_of(15, T_INT), dewy_node(.when_)]))
     statement_watch.sibling_flow = 1
-    dv_flow_next = 1
+    sibling_flow_next = 1
     run(block_of([let_of(16, T_INT), assign_of(T_INT)]))
-    dv_flow_next = 0
+    sibling_flow_next = 0
     statement_watch.sibling_flow = 0
     statement_watch.sibling_known = 1
     run(block_of([let_of(17, T_INT), dewy_node(.test_)]))
@@ -177,10 +177,10 @@ main = ():
     run(block_of(stmts))
     loop s in stmts: print("{s}:{nodes[s].type}:{nodes[s].flags}")
     statement_watch.expectations = 1
-    literal_exact = true
+    exact_measure_on = true
     run(block_of([if_of(), let_of(18, T_INT), if_of(true)]))
     statement_watch.expectations = 0
-    literal_exact = false
+    exact_measure_on = false
     # Value blocks' sinks and final values: bodies, Dewy places (comprehensions, arms,
     # bindings), discarding blocks; spawns, collected values, matches, void and never;
     # ends that terminate, solved variables.

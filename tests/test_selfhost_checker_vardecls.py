@@ -10,23 +10,23 @@ pytestmark = pytest.mark.nightly
 STEMS = ('checker_loops', 'checker_vardecls')
 DRIVER = LOOPS + r'''
 locals: Local[] = [Local()]
-dv_refining = false
-dv_effects = false
-dv_ide = false
-dv_literals: {int: bool} = {}
-dv_pending: int[]
-dv_block = 0
-dv_index = 0
-dv_flow_next = 0
-dv_flow_local = 0
-dv_parents: {int: int} = {}
-dv_quat_nodes: {int: bool} = {}
-dv_quat_locals: {int: bool} = {}
-dv_tk: {int: int} = {}
-dv_watch = StatementWatch()
-dv_cached = 0
-dv_growth_pending = 0
-dv_whole = false
+refine_active = false
+effects_active = false
+ide_on = false
+sibling_literals: {int: bool} = {}
+sibling_pending: int[]
+sibling_block = 0
+sibling_index = 0
+sibling_flow_next = 0
+sibling_flow_l = 0
+nominal_parent: {int: int} = {}
+quat_nodes: {int: bool} = {}
+quat_locals: {int: bool} = {}
+tk_bindings: {int: int} = {}
+statement_watch = StatementWatch()
+decimal_cached_type = 0
+growth_pending_n = 0
+growth_start_whole = false
 dv_forms: {int: bool} = {}
 dv_syntax = 0
 dv_literal_type = 0
@@ -99,8 +99,6 @@ dv_error = (s: int, t: int, code: int):
     print(events)
     print("error:{s}:{t}:{code}")
     exit(19)
-dv_inputs = CheckerDeclInput(&nodes, &lists, &types, &structs, &files, &locals, &ctxs, &cx, &last_checked, &dv_refining, &dv_effects, &dv_ide, &dv_literals, &dv_pending, &dv_block, &dv_index, &dv_flow_next, &dv_flow_local, &dv_parents, &dv_quat_nodes, &dv_quat_locals, &dv_tk, &dv_watch, &dv_cached, &dv_growth_pending, &dv_whole, &T_STR, &T_MATH_INT)
-dv_bound = checker_vardecls_bind(&dv_inputs)
 DEWY = 1 << 40
 # let name[:tn] = value (flags on the declaration)
 decl = (name: int, value: int, tn: int = 0, flags: int = 0, dewy: bool = true) -> int:
@@ -117,7 +115,7 @@ mk_type = (k: TK) -> int:
 run = (s: int):
     vd_decl(s)
     l = int(nodes[s].sym)
-    print("{s}:{nodes[s].kind}:{nodes[s].b}:{l}:{locals[l].type}:{locals[l].flags}:{locals[l].const_init}:{dv_flow_local}:{dv_whole}")
+    print("{s}:{nodes[s].kind}:{nodes[s].b}:{l}:{locals[l].type}:{locals[l].flags}:{locals[l].const_init}:{sibling_flow_l}:{growth_start_whole}")
     print("  {events}")
     events = []
 prepare_decls = ():
@@ -148,31 +146,31 @@ main = ():
     run(decl(14, 0, typed(.tname, T_I32)))
     run(decl(14, 0, typed(.tname, T_I32), 262144))
     dv_forms[9] = false
-    dv_refining = true
+    refine_active = true
     refined = mk_type(.refined)
     run(decl(14, 0, typed(.tname, refined)))
-    dv_refining = false
+    refine_active = false
     run(decl(15, typed(.call, rec), typed(.tname, shape)))
     dv_syntax = rec
     run(decl(15, typed(.call, T_INT), typed(.tname, shape)))
     dv_syntax = 0
     run(decl(15, typed(.call, T_INT), typed(.tname, shape), 0, false))
     # Siblings: a tuple of sibling literals, a record later given a sibling.
-    v = typed(.tuple, tup); dv_literals[v] = true
+    v = typed(.tuple, tup); sibling_literals[v] = true
     run(decl(16, v))
     blk = node(.block)
     d = decl(16, typed(.call, rec))
     node_set_list(mut nodes, mut lists, blk, [d, node(.exprstmt)])
-    dv_block = blk; dv_index = 0
+    sibling_block = blk; sibling_index = 0
     run(d)
-    dv_parents[rec] = 9
+    nominal_parent[rec] = 9
     run(d)
-    dv_index = 1
+    sibling_index = 1
     run(d)
-    dv_block = 0
-    dv_pending.push(rec); dv_flow_next = 1
+    sibling_block = 0
+    sibling_pending.push(rec); sibling_flow_next = 1
     run(decl(17, typed(.ident, T_INT)))
-    dv_pending = []; dv_flow_next = 0; dv_flow_local = 0
+    sibling_pending = []; sibling_flow_next = 0; sibling_flow_l = 0
     # Temperatures, decimals, growth, quaternions.
     mul = node(.binary, lit(.int_lit, T_INT)); nodes[mul].op_ext = node_with_op(nodes[mul].op_ext, i32(60)); nodes[mul].flags = i32(536870912); nodes[mul].b = i32(node(.ident)); nodes[int(nodes[mul].b)].name = 4; nodes[mul].type = i32(T_INT)
     run(decl(18, mul))
@@ -181,32 +179,32 @@ main = ():
     dv_literal_type = rec
     run(decl(19, lit(.float_lit, rec)))
     dv_literal_type = T_INT
-    dv_watch.decimal_adapted = 1
+    statement_watch.decimal_adapted = 1
     run(decl(19, lit(.int_lit, T_INT)))
-    dv_growth_pending = 1
+    growth_pending_n = 1
     run(decl(20, typed(.ident, T_INT)))
-    dv_growth_pending = 0
+    growth_pending_n = 0
     ctxs[cx].loop_depth = 1
     run(decl(20, typed(.ident, T_INT)))
-    dv_watch.growth = 1
+    statement_watch.growth = 1
     run(decl(20, typed(.ident, T_INT)))
     run(decl(20, typed(.ident, T_INT), typed(.tname, T_INT)))
     ctxs[cx].loop_depth = 0
-    q = typed(.call, rec); dv_quat_nodes[q] = true; dv_watch.quaternions = 1
+    q = typed(.call, rec); quat_nodes[q] = true; statement_watch.quaternions = 1
     run(decl(21, q))
     # Flags: constants, loop counts, value parameters; effects and the editor.
     run(decl(22, typed(.ident, T_INT), 0, 262144))
     run(decl(22, typed(.ident, T_INT), 0, 33554432))
     vp = decl(22, typed(.ident, T_INT)); nodes[vp].op_ext = node_with_aux2(nodes[vp].op_ext, i32(1))
     run(vp)
-    dv_refining = true
+    refine_active = true
     vp = decl(22, typed(.ident, T_INT)); nodes[vp].op_ext = node_with_aux2(nodes[vp].op_ext, i32(1))
     run(vp)
-    dv_refining = false
-    dv_effects = true; dv_ide = true
+    refine_active = false
+    effects_active = true; ide_on = true
     run(decl(23, typed(.ident, T_INT)))
     run(decl(23, typed(.ident, T_INT), typed(.tname, T_INT)))
-    dv_effects = false; dv_ide = false
+    effects_active = false; ide_on = false
     # The forms other services declare, and those they pass back.
     spawn = typed(.call, T_INT); nodes[spawn].op_ext = node_with_aux2(nodes[spawn].op_ext, i32(17))
     run(decl(24, spawn))

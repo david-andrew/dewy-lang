@@ -25,18 +25,16 @@ nested_type = 0
 node_snapshot: Node[]
 list_snapshot: i32[]
 name_snapshot: str[]
-intern_text = (s: str) -> int:
+intern = (s: str) -> int:
     loop i in [0..names.len()):
         if names[i] == s: return i
     names.push(s)
     names.len() - 1
-label_input = TypeLabelInput(&names, &nodes, &lists, &files, intern_text)
-label_binding = type_label_bind(&label_input)
 optional = (t: int) -> int: int(tb_mk_opt(t))
 set_of = (t: int) -> int: 0
 set_type = (texts: str[]) -> int: T_STR
 render_type = (t: int) -> str: "t{t}"
-union_host = TypeUnionHost(optional, set_of, set_type, render_type, render_type, intern_text)
+union_host = TypeUnionHost(optional, set_of, set_type, render_type, render_type, intern)
 union_input = TypeUnionInput(&types, &structs, &type_args, &fields, &variants, &str_sets, &T_NEVER, &T_NONE, &union_host)
 union_binding = type_union_bind(&union_input)
 lookup_type = (n: int) -> int:

@@ -29,7 +29,7 @@ EXTRA = {
     ""
 '''},
     'ide.jo': {'never_cascade': 'never_cascade = (pos: int, ft: int): events.push("never")'},
-    'util.jo': {'intern': 'intern = (text: str) -> int: intern_text(text)', 'name_of': 'name_of = (id: int) -> str: "name {id}"', 'fatal': 'fatal = (pos: int, message: str): print(message); exit(46)'},
+    'util.jo': {'name_of': 'name_of = (id: int) -> str: "name {id}"', 'fatal': 'fatal = (pos: int, message: str): print(message); exit(46)'},
 }
 for module, text in jo_doubles(EXTRA).items(): JO[module] = JO.get(module, '') + text
 replace('refine.jo', 'representation_type', '''representation_type = (t: int) -> int:

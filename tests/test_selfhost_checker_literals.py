@@ -8,9 +8,9 @@ from tests.selfhost_expr_double import compare_leaf, jo_doubles
 pytestmark = pytest.mark.nightly
 
 DRIVER = RESOLVER.split('main = ():')[0] + r'''
-literal_effects = false
-literal_exact = false
-literal_last = 0
+effects_active = false
+exact_measure_on = false
+last_checked = 0
 literal_grow = false
 literal_snapshot: Node[]
 literal_effect_grow = false
@@ -36,7 +36,7 @@ literal_note = (n: int):
     assert(int(nodes[n].flags) & 128 != 0)
     events.push("exact:{n}:{nodes[n].type}")
     # Finishing must restore last_checked after a semantic callback reenters.
-    literal_last = -99
+    last_checked = -99
 literal_charlike = (n: int):
     events.push("char:{n}")
     nodes[n].kind = .int_lit
@@ -51,8 +51,6 @@ literal_format = (n: int, pos: int):
     loop i in [0..128): nodes.push(Node()); lists.push(0)
 literal_warning = (n: int): events.push("warning:{n}")
 literal_float_host = (n: int): print("float-error"); exit(22)
-literal_input = CheckerLiteralInput(&nodes, &lists, &types, &files, &refine_active, &literal_effects, &literal_exact, &literal_last, &T_STR, &T_FLOAT, &T_BOOL, &T_NULL, &T_INT, &T_MATH_INT)
-literal_binding = checker_literals_bind(&literal_input)
 main = ():
     prepare()
     assert(xl_expected(0) == 0)
@@ -64,7 +62,7 @@ main = ():
     literal_grow = true
     assert(xl_check_int(n, T_FLOAT) == T_FLOAT and nodes[n].type == i32(T_FLOAT))
     assert(literal_snapshot[n].type == i32(T_INT) and int(literal_snapshot[n].flags) & 128 == 0)
-    assert(literal_last == n and int(nodes[n].flags) & 128 != 0)
+    assert(last_checked == n and int(nodes[n].flags) & 128 != 0)
     opt = int(tb_mk_opt(T_FLOAT))
     assert(xl_check_int(node(.int_lit), opt) == T_FLOAT)
     assert(xl_check_int(node(.int_lit), 0) == T_INT)
@@ -97,27 +95,27 @@ main = ():
     assert(xl_check_str(text, 0) == T_STR)
     assert(events[count] == "warning:{nodes[first].a}" and events[count + 3] == "format:{first}:{nodes[first].pos}")
     assert(events[count + 4] == "warning:{nodes[second].a}")
-    literal_effects = true; literal_effect_grow = true
+    effects_active = true; literal_effect_grow = true
     n = node(.ident)
     assert(xl_finish(n, refined, T_INT) == T_BOOL and nodes[n].type == i32(T_BOOL))
-    assert(literal_last == n and nodes[n].kind == .unary)
+    assert(last_checked == n and nodes[n].kind == .unary)
     # (no expected type: callable inference has nothing to apply)
     n = node(.ident)
     count = events.len(); assert(xl_finish(n, T_INT, 0) == T_INT and events.len() == count)
-    literal_effects = false
+    effects_active = false
     # (int-to-float of an exact operation is noted; of anything else, not asked about)
     n = node(.conv); nodes[n].aux = 2
-    count = events.len(); xl_finish(n, T_INT, 0); assert(events.len() == count and literal_last == n)
+    count = events.len(); xl_finish(n, T_INT, 0); assert(events.len() == count and last_checked == n)
     src = node(.binary); nodes[src].type = i32(T_I32); nodes[src].op_ext = node_with_op(nodes[src].op_ext, i32(58))
     n = node(.conv, src); nodes[n].aux = 2
-    count = events.len(); xl_finish(n, T_INT, 0); assert(events.len() == count + 1 and literal_last == n)
+    count = events.len(); xl_finish(n, T_INT, 0); assert(events.len() == count + 1 and last_checked == n)
     n = node(.conv)
     publication_snapshot = nodes
     count = events.len(); xl_finish(n, T_INT, 0); assert(events.len() == count)
     assert(publication_snapshot[n].type == 0 and publication_snapshot[n].flags == 0)
     assert(nodes[n].type == i32(T_INT) and int(nodes[n].flags) & 128 != 0)
-    literal_exact = true
-    n = node(.bool_lit); xl_finish(n, T_BOOL, 0); assert(literal_last == n)
+    exact_measure_on = true
+    n = node(.bool_lit); xl_finish(n, T_BOOL, 0); assert(last_checked == n)
     print(events)
     print("ok")
 '''

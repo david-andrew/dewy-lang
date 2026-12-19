@@ -78,7 +78,7 @@ rv_error_host = (n: int, t: int, code: int):
 field_run = (n: int, expected: int = 0):
     t = xs_field(n, expected)
     print("{n}:{t}:{nodes[n].a}:{nodes[n].aux}:{nodes[n].type}")
-named = (t: int, text: str, dewy: bool = true) -> int: member(t, intern_text(text), dewy)
+named = (t: int, text: str, dewy: bool = true) -> int: member(t, intern(text), dewy)
 item = (t: int, k: NK = .ident) -> int:
     n = node(k); nodes[n].type = i32(t); n
 index_run = (n: int, expected: int = 0):
@@ -100,7 +100,7 @@ prepare_receivers = ():
 MAIN = r'''
 main = ():
     prepare_receivers()
-    rec = record_of([5, 6, intern_text("__peer"), intern_text("copy")], [T_INT, T_STR, T_BOOL, T_I8])
+    rec = record_of([5, 6, intern("__peer"), intern("copy")], [T_INT, T_STR, T_BOOL, T_I8])
     field_run(member(rec, 5))
     field_run(member(rec, 6), T_STR)
     # Products, computed names, reflected members, callees.
