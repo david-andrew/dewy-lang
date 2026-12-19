@@ -5137,9 +5137,12 @@ fc_coalesce_iflet=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe 
     # none, as converting `char?` to `string?` for `xs.get(i) =? ')'` builds, is
     # present exactly when `opt` is: it keeps the source's presence condition)
     let source_tag:CaptureWord=if k =? 'iflet' and mark & FACT_VALUE not=? 0 and tkind(fact_type(ntype(n))) =? 'opt' and value not=? 0 {fact_iflet_source_tag(s value)} else {0}
+    # (`none ?? fallback`, or an optional known to be none here: the present arm cannot run)
+    let known_none=k =? 'coalesce' and (fc_none_arm(CaptureWord(nodes.ptr[n].a)) or value >? 0 and fact_none_value(s value))
     let yes=s
     fact_tag(@yes value 1 true)
     fact_tag(@s value 1 false)
+    if known_none {yes.live=false}
     let y:CaptureWord=0
     if k =? 'coalesce' {
         # The present arm retains the optional's payload contract even if
@@ -5176,6 +5179,8 @@ fc_coalesce_iflet=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe 
     # (a fallback that leaves, `?? return none`, gives the payload itself, retaining
     # its symbolic bounds, lengths, refinements and handle memberships)
     let payload_only=k =? 'coalesce' and not s.live and yes.live and y not=? 0
+    # (a present arm that cannot run, `none ?? [20 22]`, gives the fallback itself)
+    let fallback_only=k =? 'coalesce' and not yes.live and s.live and z >? 0
     let fallback_dead=not s.live
     let no=if mark & FACT_VALUE not=? 0 {s} else {FactState(live=false)}
     if mark & FACT_VALUE =? 0 {
@@ -5187,7 +5192,7 @@ fc_coalesce_iflet=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe 
     }
     # (an owned binding ends here; its hook may write exposed storage)
     if k =? 'iflet' and ownership_fact_cleanup and s.live and ownership_fact_type(ntype(CaptureWord(nodes.ptr[n].a))) {fact_drop_forget(@s n fact_drop_footprint(ntype(CaptureWord(nodes.ptr[n].a))))}
-    let joined=if payload_only and s.live {y} else {fact_new(@s result FactTerm(type=hull))}
+    let joined=if payload_only and s.live {y} else if fallback_only and s.live {CaptureWord(z)} else {fact_new(@s result FactTerm(type=hull))}
     if mapped and s.live and s.projections.length <? FACT_CAP and fact_projection_find(s joined (-3) false) <? 0 {fact_add_projection(@s FactProjection(joined (-3) false source_tag))}
     if mark & FACT_VALUE not=? 0 and joined not=? y {
         fact_join_length(@s joined yes y no z n)
