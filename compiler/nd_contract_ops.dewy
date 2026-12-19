@@ -786,6 +786,42 @@ fact_nd_check=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>void=>{
         fact_nd_need(n @s 'eq' rank fact_constant(@s 1) "{text}.length.length =? 1");
         return
     }
+    if kind =? 132 {
+        # (`a + b`, `a - b`: the same shape, `a.length =? b.length`; one shape value, as `a + a`
+        # has, needs no axes. O(rank), at most 32 axes)
+        if fact_nd_shape(@s values[0]) =? fact_nd_shape(@s values[1]) {
+            if fact_probe_on {fact_probe_record(n true)}
+            return
+        }
+        let other=wit_text(kid(n 1))
+        if other =? "" {other="the right array"}
+        let tb=ntype(kid(n 1))
+        let op=if nodes[n].sym >? 0 and fns[NdWord(nodes[n].sym)].decl >? 0 {name_of(NdWord(nodes[NdWord(fns[NdWord(nodes[n].sym)].decl)].name))} else {"+"}
+        let repair="`{op}` takes arrays of one shape; `.{op}` broadcasts an axis of length one"
+        if not fact_nd_need(n @s 'eq' rank fact_nd_rank(@s values[1] tb) "{text}.length.length =? {other}.length.length" repair) {return}
+        let r=fact_bound(s rank)
+        if r.wide or r.lo not=? r.hi or r.lo <? 0 or r.hi >? 32 {
+            fact_nd_need(n @s 'eq' fact_fresh(@s T_INT) fact_constant(@s 1) "{text}.length =? {other}.length");
+            return
+        }
+        # (an axis known to differ is named; any other open one asks for the whole shape,
+        # one guard: `if a.length =? b.length`)
+        let open:array<int64>=[]
+        loop axis in [0..r.lo) {
+            let at=fact_constant(@s axis)
+            let left=fact_nd_dim(@s values[0] t at)
+            let right=fact_nd_dim(@s values[1] tb at)
+            let c=fact_compare(s 'eq' left right)
+            if c =? 0 {
+                fact_nd_need(n @s 'eq' left right "{text}.length[{axis}] =? {other}.length[{axis}]" repair);
+                return
+            }
+            if c not=? 1 and open.length =? 0 {open=[left right]}
+        }
+        if open.length >? 0 {fact_nd_need(n @s 'eq' open[0] open[1] "{text}.length =? {other}.length" repair);}
+        else if fact_probe_on {fact_probe_record(n true)}
+        return
+    }
     if kind =? 118 or kind =? 123 {
         let op=if nodes[n].sym >? 0 and fns[NdWord(nodes[n].sym)].decl >? 0 {name_of(NdWord(nodes[NdWord(fns[NdWord(nodes[n].sym)].decl)].name))} else {"sum"}
         fact_nd_need(n @s 'le' fact_constant(@s 0) values[1] "the {op} axis is nonnegative");
@@ -1215,6 +1251,19 @@ fact_nd_capture=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>int64=>
     if kind =? 108 or kind =? 24 {return fact_nd_upload(n @s values[0])}
     if kind =? 25 {return fact_nd_gpu_run(n @s values[4])}
     if kind =? 9 {return fact_nd_transpose(n @s values[0])}
+    if kind =? 132 {
+        # (the left operand's shape, which the check made the right's too)
+        let shape=fact_nd_shape(@s values[0])
+        let r=fact_bound(s fact_nd_rank(@s values[0] ntype(kid(n 0))))
+        if not r.wide and r.lo =? r.hi and r.lo >=? 0 and r.hi <=? 32 {
+            let dims:array<int64>=[]
+            loop axis in [0..r.lo) {dims.push(fact_nd_dim(@s values[0] ntype(kid(n 0)) fact_constant(@s axis)))}
+            return fact_nd_make(n @s dims 0 0 shape)
+        }
+        let result=fact_new(@s FactBound() FactTerm(type=ntype(n)))
+        fact_add_projection(@s FactProjection(result intern("shape") false shape))
+        return result
+    }
     if kind =? 130 or kind =? 131 {
         let rows=fact_nd_dim(@s values[0] ntype(kid(n 0)) fact_constant(@s 0))
         let elem=representation_type(nd_elem(representation_type(ntype(kid(n 0)))))

@@ -30,8 +30,9 @@ printl("{n}")
 
 OWN = '''$runtime_checks
 main=()=>{
-let a=ones(2 3)
-printl(flatten(a+a))
+let m=reshape([["a"] ["b"] ["c"] ["d"] ["e"] ["f"]] 2 3)
+let e=m[0 0] e.push("!") m[0 0]=e
+printl(flatten(m))
 }
 '''
 
@@ -59,4 +60,4 @@ def test_format_callback_lists_only_its_own_check(compiler, tmp_path):
 
 def test_library_check_of_its_own_stays(compiler, tmp_path):
     out = obligations(compiler, tmp_path, OWN)
-    assert 'main.dewy:4:16: may panic: calling `+`' in out, out
+    assert 'main.dewy:4:26: may panic: calling `[]=`' in out, out

@@ -261,6 +261,8 @@ fact_nd_classify=(n:NdQueryWord):>int64=>$unsafe {
         fact_nd_names[intern("solve")]=121
         fact_nd_names[intern("det")]=122
         fact_nd_names[intern("*")]=130
+        fact_nd_names[intern("+")]=132
+        fact_nd_names[intern("-")]=132
         fact_nd_names[intern("__bcast_shape")]=140
         fact_nd_names[intern("__bcast_data")]=141
         fact_nd_names[intern("__nd_slice")]=150
@@ -354,6 +356,14 @@ fact_nd_classify=(n:NdQueryWord):>int64=>$unsafe {
             if tkind(other) not=? 'array' or telem(other) not=? elem {return 0}
             kind=131
         }
+        if ownership_decls.length not=? 0 and ownership_fact_type(base) {return 0}
+    }
+    # (`a + b`, `a - b` of float arrays, lib/std/nd.jo: one shape for both; an integer sum may
+    # overflow, a check of its own)
+    if kind =? 132 {
+        let elem=representation_type(nd_elem(base))
+        if nkids(n) not=? 2 or not is_nd_jo or elem not=? T_FLOAT and elem not=? T_F32 {return 0}
+        if representation_type(ntype(kid(n 1))) not=? base or representation_type(ntype(n)) not=? base {return 0}
         if ownership_decls.length not=? 0 and ownership_fact_type(base) {return 0}
     }
     if kind =? 150 or kind =? 151 {
@@ -498,7 +508,7 @@ nd_query_reads_only=(n:NdQueryWord):>bool=>{
         let cell=telem(representation_type(telem(representation_type(ntype(kid(n 0))))))
         return not ownership_type(cell) and effect_share(cell)
     }
-    if k =? 142 or k =? 118 or k =? 123 or k >=? 4 and k <=? 16 or k >=? 20 and k <=? 23 or k >=? 100 and k <=? 105 or k =? 109 or k >=? 114 and k <=? 117 or k >=? 120 and k <=? 122 or k >=? 124 and k <=? 128 or k =? 130 or k =? 131 or k =? 140 or k =? 141 or k =? 150 or k =? 154 or k =? 155 or k =? 156 {return true}
+    if k =? 142 or k =? 118 or k =? 123 or k >=? 4 and k <=? 16 or k >=? 20 and k <=? 23 or k >=? 100 and k <=? 105 or k =? 109 or k >=? 114 and k <=? 117 or k >=? 120 and k <=? 122 or k >=? 124 and k <=? 128 or k =? 130 or k =? 131 or k =? 132 or k =? 140 or k =? 141 or k =? 150 or k =? 154 or k =? 155 or k =? 156 {return true}
     if (k =? 112 or k =? 113) and effect_share(nd_elem(representation_type(ntype(kid(n 0))))) and not (ownership_decls.length not=? 0 and ownership_fact_type(representation_type(ntype(kid(n 0))))) {return true}
     k =? 110 and effect_share(nd_elem(representation_type(ntype(kid(n 0)))))
 }
