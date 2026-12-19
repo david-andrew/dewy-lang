@@ -23,6 +23,7 @@ from p"refine_intervals.dewy" import (ref_type_intervals)
 from p"word_overflow.dewy" import (math_word_overflow)
 from p"node_store.dewy" import (node_op)
 from p"fact_drops.dewy" import (fact_drop_limit)
+from p"facts_library.dewy" import (fact_prelude_call)
 from p"facts_lengths.dewy" import (FACT_ROW_CAP)
 from p"expression_types.dewy" import (ntype)
 from p"exact_marks.dewy" import (exact_has_node)
@@ -2097,6 +2098,28 @@ fact_assume_text_eq=(@s:FactState a:CompareWord b:CompareWord):>void=>$unsafe {
 # precision only: fact_arithmetic checks both immutable operands on reuse.
 const FACT_GUARDED_DIFFERENCE:int64=-61
 
+# Whether this function's facts hold a min/max result (fact_extremum), so an
+# assumed order looks for one (fact_assume_extremum). Reset with the terms.
+let fact_extremum_terms:bool=false
+fact_extremum_mark=(on:bool):>void=>{fact_extremum_terms=on}
+# `a <= max(p q)` with `a <= q` refuted is `a <= p`: the prelude's max is one of its operands
+# (`loop i <=? max(n - 2 0)` with `i >=? 1` keeps `i <=? n - 2`); `min(p q) <= b` likewise.
+# Demand: an assumed order whose side e is a min/max result. O(1) + two compares.
+fact_assume_extremum=(@s:FactState op:Tok a:CompareWord b:CompareWord e:CompareWord upper:bool):>void=>$unsafe {
+    let t=fact_terms.ptr[e]
+    let n=CompareWord(t.origin)
+    let p=CompareWord(t.a)
+    let q=CompareWord(t.b)
+    if t.op not=? 'eof' or p <=? 0 or q <=? 0 or n <=? 0 or n >=? nodes.length or nodes.ptr[n].kind not=? 'call' or nkids(n) not=? 2 {return}
+    if fact_type(CompareWord(t.type)) =? T_U64 or not fact_prelude_call(n (if upper {"max"} else {"min"})) {return}
+    loop [kept dropped] in [[p q] [q p]] {
+        let refuted=if upper {fact_compare_ref(@s op a dropped)} else {fact_compare_ref(@s op dropped b)}
+        if refuted not=? 0 {continue}
+        let test=if upper {FactTerm(op a kept)} else {FactTerm(op kept b)}
+        fact_assume(@s fact_new(@s fact_domain(T_BOOL) test) true)
+        return
+    }
+}
 fact_assume=(@s:FactState v:CompareWord truth:bool known0:CompareWord=-2):>void=>$unsafe {
     if v =? 0 or not s.live {return}
     let known:CompareWord=if known0 >=? -1 {known0} else {fact_truth_ref(@s v)}
@@ -2141,6 +2164,10 @@ fact_assume=(@s:FactState v:CompareWord truth:bool known0:CompareWord=-2):>void=
         a=t_b
         b=t_a
         op=if op =? 'gt' {'lt'} else {'le'}
+    }
+    if fact_extremum_terms and (op =? 'lt' or op =? 'le') and a >? 0 and b >? 0 {
+        fact_assume_extremum(@s op a b b true)
+        fact_assume_extremum(@s op a b a false)
     }
     if (op =? 'lt' or op =? 'le') and a >? 0 and s.projections.length <? FACT_CAP {
         let term=fact_terms.ptr[a]
