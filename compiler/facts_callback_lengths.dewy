@@ -29,6 +29,84 @@ CbWord:type=int64<overflow='wrap'>
 const CB_SHARED:int64=LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_EXPOSED | LF_ALIAS | LF_BYREF | LF_ELEMALIAS
 
 let fact_cb_memo:dict<int64 bool>=dict<int64 bool>()
+# Functions walked by fact_cb_lent_only, and the locals an `@` reaches there
+# other than as a direct call argument (`let p = @xs`).
+let fact_cb_walked:dict<int64 bool>=dict<int64 bool>()
+let fact_cb_bound:dict<int64 bool>=dict<int64 bool>()
+
+fact_cb_reset=():>void=>{
+    fact_cb_memo=dict<int64 bool>()
+    fact_cb_walked=dict<int64 bool>()
+    fact_cb_bound=dict<int64 bool>()
+}
+
+# Every `@l` in l's function is a direct call argument, so each lend ends with
+# its call (`sort(@xs)`), never a lasting reference (`let p = @xs`, a name for
+# another place, a partial call). Demand-driven; O(the function's body) once, then O(1).
+fact_cb_lent_only=(l:CbWord):>bool=>$unsafe {
+    let f=CbWord(locals.ptr[l].owner)
+    if f <=? 0 or f >=? CbWord(fns.length) or fns.ptr[f].body =? 0 {return false}
+    let known=fact_cb_walked.get(f)
+    if known not=? none {return (known ?? false) and not fact_cb_bound.has(l)}
+    fact_cb_walked[f]=false
+    {
+        let work:array<int64>=[CbWord(fns.ptr[f].body)]
+        let marking:array<bool>=[false]
+        let aliases=dict<int64 bool>()
+        loop work.length >? 0 {
+            let n=work.pop()
+            let mark=marking.pop()
+            if n <=? 0 {continue}
+            let k=nodes.ptr[n].kind
+            if k =? 'ident' and nodes.ptr[n].aux =? int32(1) {
+                let v=CbWord(nodes.ptr[n].sym)
+                if mark {fact_cb_bound[v]=true}
+                # a name for another place (`let p = @xs`, its declaration spent):
+                # what it names is reached as an `@` is
+                let e=CbWord(locals.ptr[v].alias)
+                if CbWord(locals.ptr[v].flags) & LF_ALIAS not=? 0 and e >? 0 and not aliases.has(v) {aliases[v]=true; work.push(e); marking.push(true)}
+            }
+            let inner=mark or k =? 'addr'
+            if k =? 'call' and not mark {
+                # a direct argument `@x` (under conversions) is lent for the call only
+                let args=dict<int64 bool>()
+                loop i in [CbWord(0)..nkids(n)) {
+                    let a=kid(n i)
+                    loop a >? 0 and nodes.ptr[a].kind =? 'conv' {a=CbWord(nodes.ptr[a].a)}
+                    if a >? 0 and nodes.ptr[a].kind =? 'addr' {args[a]=true; work.push(CbWord(nodes.ptr[a].a)); marking.push(false)}
+                }
+                if args.length >? 0 {
+                    let mask:CbWord=int64(iso_child_p[int64(((nodes.ptr + n) as ptr<uint8>)[0])])
+                    if mask <=? 0 {return false}
+                    if mask & 1 not=? 0 {work.push(CbWord(nodes.ptr[n].a)); marking.push(false)}
+                    if mask & 2 not=? 0 {work.push(CbWord(nodes.ptr[n].b)); marking.push(false)}
+                    if mask & 4 not=? 0 {work.push(CbWord(nodes.ptr[n].c)); marking.push(false)}
+                    if mask & 16 not=? 0 {
+                        let l0=CbWord(nodes.ptr[n].list)
+                        loop j in [CbWord(0)..CbWord(nodes.ptr[n].nlist)) {
+                            let x=CbWord(lists.ptr[l0 + j])
+                            let y=x
+                            loop y >? 0 and nodes.ptr[y].kind =? 'conv' {y=CbWord(nodes.ptr[y].a)}
+                            if not args.has(y) {work.push(x); marking.push(false)}
+                        }
+                    }
+                    continue
+                }
+            }
+            let mask:CbWord=int64(iso_child_p[int64(((nodes.ptr + n) as ptr<uint8>)[0])])
+            if mask <? 0 {return false}
+            if mask & 1 not=? 0 {work.push(CbWord(nodes.ptr[n].a)); marking.push(inner)}
+            if mask & 2 not=? 0 {work.push(CbWord(nodes.ptr[n].b)); marking.push(inner)}
+            if mask & 4 not=? 0 {work.push(CbWord(nodes.ptr[n].c)); marking.push(inner)}
+            if mask & 16 not=? 0 {
+                let l0=CbWord(nodes.ptr[n].list)
+                loop j in [CbWord(0)..CbWord(nodes.ptr[n].nlist)) {work.push(CbWord(lists.ptr[l0 + j])); marking.push(inner)}
+            }
+        }
+    }
+    fact_cb_walked[f]=true
+    not fact_cb_bound.has(l)
+}
 
 # n is a call of the analyzed function's own unassigned function parameter,
 # lending it nothing. O(1).
@@ -135,7 +213,8 @@ fact_cb_sites=(f:CbWord @through:array<int64>):>bool=>$unsafe {
             }
             if k =? 'lambda' {continue}
             let mask:CbWord=int64(iso_child_p[int64(((nodes.ptr + n) as ptr<uint8>)[0])])
-            if mask <=? 0 {continue}
+            if mask <? 0 {return false}
+            if mask =? 0 {continue}
             if mask & 1 not=? 0 {let x=CbWord(nodes.ptr[n].a); if x not=? 0 {work.push(x)}}
             if mask & 2 not=? 0 {let x=CbWord(nodes.ptr[n].b); if x not=? 0 {work.push(x)}}
             if mask & 4 not=? 0 {let x=CbWord(nodes.ptr[n].c); if x not=? 0 {work.push(x)}}
@@ -173,7 +252,7 @@ fact_cb_site=(c:CbWord n:CbWord @through:array<int64>):>bool=>$unsafe {
         let l=CbWord(nodes.ptr[a].sym)
         if l <=? 0 or l >=? CbWord(locals.length) or CbWord(locals.ptr[l].owner) not=? c {return false}
         let flags=CbWord(locals.ptr[l].flags)
-        if flags & CB_SHARED not=? 0 {return false}
+        if flags & CB_SHARED not=? 0 or not fact_cb_lent_only(l) {return false}
         if flags & LF_MUTPARAM =? 0 {continue}
         loop e in callbacks {
             if not fact_cb_own_fn_param(e c) {return false}

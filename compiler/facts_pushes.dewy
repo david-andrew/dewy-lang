@@ -7,7 +7,7 @@ from p"ownership_types.dewy" import ownership_fact_type
 from p"util.jo" import name_of
 from p"@lib/std/graphemes.jo" import grapheme_boundaries
 from p"ast.jo" import (NF_COMPREHENSION NF_EXCL_FIRST NF_FLOW_RETURNS NF_INCLUSIVE NF_SPREAD NF_STEP NF_TERMINAL_RESIZE NF_U64 has_flag kid kids nkids nodes)
-from p"check.jo" import (fns LF_ADDR LF_ALIAS LF_BYREF LF_CAPTURE LF_CAPTURED LF_EXPOSED LF_MUTPARAM LF_SHARED locals)
+from p"check.jo" import (fns LF_ADDR LF_ALIAS LF_BYREF LF_CAPTURE LF_CAPTURED LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_PARTBORROW LF_SHARED LF_SOAELEM locals)
 from p"checker_tokens.dewy" import (Tok)
 from p"effect_types.dewy" import (PlaceIdentity)
 from p"exact.dewy" import (exact_demands exact_marks exact_proof_demands)
@@ -42,6 +42,7 @@ from p"facts_loops.dewy" import (fact_entails fact_loop_body fact_loop_header fa
 from p"facts_progress.dewy" import (fact_progress_same fact_progress_strip)
 from p"integer_conversions.dewy" import (integer_constant)
 from p"lower_analysis.dewy" import (checked_call_mutmask)
+from p"facts_callback_lengths.dewy" import (fact_cb_lent_only)
 from p"isolation_ops.dewy" import (isolation_children)
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactTerm)
 from p"types.jo" import (T_BOOL T_INT T_MATH_INT T_STR T_U64 is_int prune struct_targ targ telem tkind types)
@@ -52,6 +53,10 @@ PushWord:type=int64<overflow='wrap'>
 fact_push_aliased=(l:PushWord mask:PushWord):>bool=>$unsafe {
     let fl=PushWord(locals.ptr[l].flags)
     if fl & LF_CAPTURE =? 0 and (mask & LF_ADDR) not=? 0 and fact_dewy_local(l) {
+        # (a local only lent to calls, `sort(@xs)` after the loop: a lend ends with its
+        # call, and one in the body is a mention the body's own checks refuse; never
+        # one a lasting reference reaches, `let p = @xs`)
+        if fl & (LF_ADDR | LF_MUTPARAM | LF_SHARED | LF_CAPTURE | LF_CAPTURED | LF_BYREF | LF_EXPOSED | LF_ALIAS | LF_ELEMALIAS | LF_SOAELEM | LF_PARTBORROW | LF_OWNERBORROW) =? LF_ADDR and fact_cb_lent_only(l) {return false}
         return fl & (mask & ~LF_CAPTURED) not=? 0
     }
     fl & mask not=? 0
