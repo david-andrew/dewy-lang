@@ -18,7 +18,7 @@ from p"refine.dewy" import (str_sets)
 from p"refine_metadata.dewy" import (str_set_of mk_refined_lit ref_intern)
 from p"refine_ops.dewy" import (str_set_type)
 from p"refinement_types.dewy" import (RefAtom RefTerm)
-from p"types.jo" import (T_INT T_MATH_INT T_NONE T_VOID fields is_int is_union prune structs targ tkind type_eq types union_members)
+from p"types.jo" import (T_INT T_MATH_INT T_NONE T_STR T_VOID fields is_int is_union prune structs targ tkind type_eq types union_members)
 from p"type_ops.dewy" import (dt union_index)
 from p"util.jo" import (name_of)
 from p"diagnostic_exit.dewy" import (fatal)
@@ -206,6 +206,16 @@ shape_field_type=(r:ShapedWord name:ShapedWord):>int64=>$unsafe {
     }
     0
 }
+# Whether a string literal's set pt is no member of t's choice but its `string` member is.
+shape_string_member=(t:ShapedWord pt:ShapedWord):>bool=>$unsafe {
+    if not shape_choice(t) {return false}
+    let has=false
+    loop m in shape_members(t) {
+        if type_eq(prune(m) pt) {return false}
+        if prune(m) =? T_STR {has=true}
+    }
+    has
+}
 # the tests and names of pattern p on subject subj (a path, cloned for each use) of type t
 shape_pattern=(p:ShapedWord subj:ShapedWord t0:ShapedWord @out:ShapeArm):>void=>$unsafe {
     let t=prune(t0)
@@ -225,6 +235,18 @@ shape_pattern=(p:ShapedWord subj:ShapedWord t0:ShapedWord @out:ShapeArm):>void=>
                 if name not=? 0 {out.decls.push(shape_decl(name clone(subj) 0 pos))}
                 return
             }
+        }
+        # (`"a"` or `"a" | "b"` over `int64 | string`: the string member, then its values)
+        let set=str_set_of(pt)
+        if set not=? 0 and shape_string_member(t pt) {
+            let any:ShapedWord=0
+            loop value in str_sets[set] {
+                let eq=bc_bin('eq' clone(subj) bc_str(value pos) pos)
+                any=if any =? 0 {eq} else {bc_logic('or_' any eq pos)}
+            }
+            out.cond=shape_and(out.cond shape_and(shape_is(clone(subj) T_STR pos) any pos) pos)
+            if name not=? 0 {out.decls.push(shape_decl(name clone(subj) 0 pos))}
+            return
         }
         if not type_eq(pt t) {out.cond=shape_and(out.cond shape_is(clone(subj) pt pos) pos)}
         # (a refined arm's binding carries its refinement, proven by the test)
@@ -365,6 +387,32 @@ shape_reachable=(arm:ShapedWord cover:ShapeArm covered:array<int64> arms:array<S
     }
     fatal(nodes.ptr[arm].pos "this arm is unreachable: earlier arms already match every value it does")
 }
+# A joined arm (`<string> | <7>`, `1 | 2`): its tests are its patterns' tests, any one
+# matching; it covers what each of them covers. Joined patterns bind no names.
+shape_joined_arm=(arm:ShapedWord subj:ShapedWord t:ShapedWord @covered:array<int64>):>ShapeArm=>$unsafe {
+    let out=ShapeArm()
+    let always=false
+    loop part in kids(arm) {
+        let k=nodes.ptr[part].kind
+        if k not=? 'ptype' and k not=? 'plit' or nodes.ptr[part].name not=? 0 {fatal(nodes.ptr[arm].pos "an arm with an object or sequence pattern has one pattern")}
+        let one=ShapeArm()
+        shape_pattern(part subj t @one)
+        if one.cond =? 0 {always=true} else if out.cond =? 0 {out.cond=one.cond} else {out.cond=bc_logic('or_' out.cond one.cond nodes.ptr[part].pos)}
+        let cover=ShapeArm()
+        shape_cover(part t @cover)
+        if cover.member =? -1 {always=true} else if cover.member >? 0 {covered.push(cover.member)}
+        # (guards on one integer member join their values)
+        if cover.gmember not=? 0 and (out.gmember =? 0 or type_eq(out.gmember cover.gmember)) {
+            out.gmember=cover.gmember
+            out.guard.extend(cover.guard)
+        }
+    }
+    if always {
+        out.cond=0
+        out.member=-1
+    }
+    out
+}
 check_shaped_match=(m:ShapedWord expected:ShapedWord):>int64=>$unsafe {
     let is_stmt=has_flag(m NF_STMT)
     let pos=nodes.ptr[m].pos
@@ -401,7 +449,11 @@ check_shaped_match=(m:ShapedWord expected:ShapedWord):>int64=>$unsafe {
             loop part in kids(arm) {
                 if nodes.ptr[part].kind =? 'ptype' {resolve_type(ShapedWord(nodes.ptr[part].a));}
             }
-            fatal(nodes.ptr[arm].pos "an arm with an object or sequence pattern has one pattern")
+            if subjects.length not=? 1 {fatal(nodes.ptr[arm].pos "an arm with an object or sequence pattern has one pattern")}
+            let joined=shape_joined_arm(arm subjects[0] subject_types[0] @covered)
+            if joined.member =? -1 {total=true}
+            arms.push(joined)
+            continue
         }
         let p=kid(arm 0)
         let out=ShapeArm()
