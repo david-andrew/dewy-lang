@@ -358,12 +358,19 @@ fact_nd_classify=(n:NdQueryWord):>int64=>$unsafe {
         }
         if ownership_decls.length not=? 0 and ownership_fact_type(base) {return 0}
     }
-    # (`a + b`, `a - b` of number arrays, lib/std/nd.jo: one shape for both, the body's only
-    # check (an integer sum wraps, no check of its own))
+    # The bundled + and - require equal shapes. Floats and explicit
+    # overflow policies keep their type. Ordinary integer results are
+    # exact, including a chain that combines int with a narrower input.
     if kind =? 132 {
+        if nkids(n) not=? 2 or not is_nd_jo {return 0}
         let elem=representation_type(nd_elem(base))
-        if nkids(n) not=? 2 or not is_nd_jo or elem not=? T_FLOAT and elem not=? T_F32 and not is_int(elem) {return 0}
-        if representation_type(ntype(kid(n 1))) not=? base or representation_type(ntype(n)) not=? base {return 0}
+        let other=representation_type(ntype(kid(n 1)))
+        let result=representation_type(ntype(n))
+        if elem not=? T_FLOAT and elem not=? T_F32 and not is_int(elem) {return 0}
+        if other not=? base or result not=? base {
+            if not is_int(elem) or not is_nd(other) or not is_int(representation_type(nd_elem(other))) {return 0}
+            if not is_nd(result) or nd_elem(result) not=? T_MATH_INT {return 0}
+        }
         if ownership_decls.length not=? 0 and ownership_fact_type(base) {return 0}
     }
     if kind =? 150 or kind =? 151 {

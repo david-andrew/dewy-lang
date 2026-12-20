@@ -38,7 +38,14 @@ rational_literal_type=(@cached:int64 name:string pos:RationalWord):>RationalWord
 rational_divisor=(n:RationalWord):>void=>{
     if nodes[n].kind not=? 'call' or nodes[n].aux not=? 0 or nodes[n].sym <=? 0 or nkids(n) not=? 2 {return}
     let d=RationalWord(fns[RationalWord(nodes[n].sym)].decl)
-    if d =? 0 or files[pos_file(nodes[d].pos)].path not=? "{lib_dir}/rational.dewy" {return}
+    if d =? 0 {return}
+    let path=files[pos_file(nodes[d].pos)].path
+    # The bundled matrix / scalar divides every integer cell by this
+    # same captured divisor. Check it at the call just as for scalar /.
+    if path not=? "{lib_dir}/rational.dewy" {
+        if path =? "{lib_dir}/std/nd.jo" and name_of(RationalWord(nodes[d].name)) =? "/" and is_int(prune(ntype(kid(n 1)))) {fact_divisors[n]=1}
+        return
+    }
     let e=kid(n 1)
     loop nodes[e].kind =? 'conv' {e=RationalWord(nodes[e].a)}
     # (a quantity divides as its number: the same obligation, said as one)

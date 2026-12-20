@@ -4125,8 +4125,11 @@ spaced values from `start` to `stop`, both included: `linspace(0 1 5)` is
 `[0.0 0.25 0.5 0.75 1.0]`; a count of 1 gives `[start]` and 0 an empty array.
 
 For matrices, `a*b` is the matrix product; `a*values` multiplies a matrix by a
-column vector. `a+b` and `a-b` require matching shapes. `sum`, `mean`, `min` and
-`max` reduce the elements. `solve(matrix values)`, `inverse(matrix)` and
+column vector. `a+b` and `a-b` require matching shapes. With ordinary integer
+elements, `a+b`, `a-b` and multiplication by an integer scalar produce
+exact `int` elements. A fixed-width destination checks each store. Dividing
+an integer matrix by an integer scalar produces exact rationals, as `./` does.
+`sum`, `mean`, `min` and `max` reduce the elements. `solve(matrix values)`, `inverse(matrix)` and
 `det(matrix)` provide linear algebra on square `float64` matrices; a singular
 matrix gives `Singular` as an error value from `solve` and `inverse`; use
 `or_throw`, `??`, or `match` to handle it. Their checked contracts require

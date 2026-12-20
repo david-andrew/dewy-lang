@@ -396,7 +396,11 @@ bc_loop_nd=(tmpl:DottedWord arrs:array<string> kinds:array<int64> pre:string epr
     add_flag(setlen NF_PRIVATE_SETLEN)
     stmts.push(bc_stmt(setlen pos))
     # (every operand has the result's size: element i of each is at i, one flat loop)
-    let fast=[bc_loop("{pre}i" dotted_id(pre "n" pos) bc_body1(clone(tmpl) flat pre epre out false pos) pos)]
+    # Both arms infer the same fresh output cell from the scalar result.
+    # An explicit destination checks each narrowing store.
+    let infer=storage =? 0 and dewy_at(pos)
+    let fast_body=bc_body1(clone(tmpl) flat pre epre out false pos infer)
+    let fast=[bc_loop("{pre}i" dotted_id(pre "n" pos) fast_body pos)]
     # These are private coordinates of the checked broadcast, as the
     # NF_INBOUNDS reads above are. Keep their arithmetic in the library's
     # word domain; the user's element expression still has exact arithmetic.
@@ -404,12 +408,7 @@ bc_loop_nd=(tmpl:DottedWord arrs:array<string> kinds:array<int64> pre:string epr
     let ixo=mk('index' pos)
     nodes.ptr[ixo].a=int32(bc_ident(out pos))
     nodes.ptr[ixo].b=int32(bc_bcast_index([bc_int(1 pos) dotted_id(pre "ob" pos) dotted_id(pre "j" pos)] pos))
-    add_flag(ixo NF_INBOUNDS)
-    let store=mk('assign' pos)
-    nodes.ptr[store].a=int32(ixo)
-    nodes.ptr[store].b=int32(tmpl)
-    nodes.ptr[store].op_ext=node_with_op(nodes.ptr[store].op_ext (int32(47)))
-    body.push(store)
+    body.push(bc_output_store(ixo tmpl pos infer))
     loop step in advance {body.push(step)}
     rowpre.push(bc_loop("{pre}j" dotted_id(pre "in" pos) body pos))
     let slow=[bc_loop("{pre}r" dotted_id(pre "on" pos) rowpre pos)]
@@ -489,7 +488,7 @@ bc_loop1=(tmpl:DottedWord arrs:array<string> pre:string epre:string pos:DottedWo
 }
 # the body of the loop over 1-D operands: their elements (at i, or at i * step when stretched),
 # then the result's element i
-bc_body1=(tmpl:DottedWord arrs:array<string> pre:string epre:string out:string stretched:bool pos:DottedWord):>array<int64>=>$unsafe {
+bc_body1=(tmpl:DottedWord arrs:array<string> pre:string epre:string out:string stretched:bool pos:DottedWord infer:bool=false):>array<int64>=>$unsafe {
     let body:array<int64>=[]
     loop k in 0.. and a in arrs {
         if (a as array<uint8>).length =? 0 {continue}
@@ -513,13 +512,17 @@ bc_body1=(tmpl:DottedWord arrs:array<string> pre:string epre:string out:string s
     let ixo=mk('index' pos)
     nodes.ptr[ixo].a=int32(bc_ident(out pos))
     nodes.ptr[ixo].b=int32(bc_ident("{pre}i" pos))
+    body.push(bc_output_store(ixo tmpl pos infer))
+    body
+}
+bc_output_store=(ixo:DottedWord tmpl:DottedWord pos:DottedWord infer:bool):>int64=>$unsafe {
     add_flag(ixo NF_INBOUNDS)
     let asg=mk('assign' pos)
     nodes.ptr[asg].a=int32(ixo)
     nodes.ptr[asg].b=int32(tmpl)
     nodes.ptr[asg].op_ext=node_with_op(nodes.ptr[asg].op_ext (int32(47)))
-    body.push(asg)
-    body
+    if infer {add_flag(asg NF_BROADCAST)}
+    asg
 }
 # Broadcasting immediately flattens numeric rows. A singleton new axis can
 # use the original flat value with a shape, avoiding nested row construction

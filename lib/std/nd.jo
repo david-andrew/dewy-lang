@@ -1147,13 +1147,31 @@ __swap_rows = (m: mut f64[], n: int, a: int, b: int):
 # matrix product
 (*) = (a: f64[,], b: f64[,]) -> f64[,]: __nd_matmul_fast(a, b)
 (*) = (a: f32[,], b: f32[,]) -> f32[,]: __nd_matmul_fast(a, b)
-(*) = (a: int[,], b: int[,]) -> int[,]: __nd_matmul_fast(a, b)
+# The blocked kernel uses machine arithmetic. Admit int64 only when
+# k * max(abs(a)) * max(abs(b)) bounds every product and partial sum
+# within a word. Compare by division, never negating the lowest word.
+# If the bound is too loose, check each product and partial sum.
+__nd_dot_fits = (a: int[], b: int[], k: int) -> bool:
+    if k <= 0: return k == 0
+    limit = 9223372036854775807 / k
+    largest = 0
+    loop x in a:
+        if x < -limit or x > limit: return false
+        largest = max(largest, abs(x))
+    if largest == 0: return true
+    limit = limit / largest
+    loop x in b:
+        if x < -limit or x > limit: return false
+    true
+
 (*)[T] = (a: T[,], b: T[,]) -> T[,]:
     ar = rows(a)
     ac = cols(a)
     br = rows(b)
     bc = cols(b)
     if ac != br: panic("matrix product of {ar}x{ac} and {br}x{bc}: inner sizes differ")
+    when __integer_mode(T) == 1 and size_of(T) == 8:
+        if __nd_dot_fits(a.data, b.data, ac): return __nd_matmul_fast(a, b)
     zero = T(0)
     shape = [ar, bc]
     if a.data.len() != __nd_size(a.shape) or b.data.len() != __nd_size(b.shape): panic("matrix product of arrays not {ar}x{ac} and {br}x{bc}")
@@ -1161,7 +1179,10 @@ __swap_rows = (m: mut f64[], n: int, a: int, b: int):
     loop i in [0..ar):
         loop k in [0..ac):
             x = a.data[i * ac + k]
-            loop j in [0..bc): out[i * bc + j] += x * b.data[k * bc + j]
+            loop j in [0..bc):
+                when __integer_mode(T) == 0 or __integer_mode(T) == 1:
+                    out[i * bc + j] = __nd_madd(out[i * bc + j], x, b.data[k * bc + j])
+                else: out[i * bc + j] += x * b.data[k * bc + j]
     NDArray(out, shape)
 
 __nd_matmul_fast[T] = (a: T[,], b: T[,]) -> T[,]:
@@ -1247,19 +1268,42 @@ __nd_product_rows[T] = (c: *T, a: *T, b: *T, m: int, p: int, lo: int, hi: int, s
     loop i in [0..ar):
         s = T(0)
         o = i * ac
-        loop k in [0..ac): s += a.data[o + k] * v[k]
+        loop k in [0..ac):
+            when __integer_mode(T) == 0 or __integer_mode(T) == 1:
+                s = __nd_madd(s, a.data[o + k], v[k])
+            else: s += a.data[o + k] * v[k]
         out.push(s)
     out
 
-(*)[T] = (k: T, m: T[,]) -> T[,]: m .* k
-(*)[T] = (m: T[,], k: T) -> T[,]: m .* k
-(/)[T] = (m: T[,], k: T) -> T[,]: m ./ k
-(+)[T] = (a: T[,], b: T[,]) -> T[,]:
+# Matrix products retain the element width. Check the product before
+# accumulation as well, even if a following addition would cancel it.
+__nd_madd[T] = (s: T, a: T, b: T) -> T:
+    p = T(__dewy_int(a) * __dewy_int(b))
+    T(__dewy_int(s) + __dewy_int(p))
+
+# Elementwise operators infer their scalar result. Convert before the
+# operation: Jo's own 64-bit arithmetic would wrap before any conversion.
+(*)[T] = (k: T, m: T[,]): __nd_scale(m, k)
+(*)[T] = (m: T[,], k: T): __nd_scale(m, k)
+__nd_scale[T] = (m: T[,], k: T):
+    when __integer_mode(T) == 0 or __integer_mode(T) == 1: return __dewy_int.(m) .* __dewy_int(k)
+    else: return m .* k
+(/)[T] = (m: T[,], k: T):
+    when __integer_mode(T) != -1: return __dewy_divide.(m, k)
+    else: return m ./ k
+(+)[T, U] = (a: T[,], b: U[,]):
     if a.shape != b.shape: panic("adding arrays of shapes {__shape_str(a.shape)} and {__shape_str(b.shape)}")
-    a .+ b
-(-)[T] = (a: T[,], b: T[,]) -> T[,]:
+    when __integer_mode(T) != -1 and __integer_mode(T) < 2 and __integer_mode(U) != -1 and __integer_mode(U) < 2:
+        return __dewy_int.(a) .+ __dewy_int.(b)
+    else: return __nd_add_same(a, b)
+(-)[T, U] = (a: T[,], b: U[,]):
     if a.shape != b.shape: panic("subtracting arrays of shapes {__shape_str(b.shape)} from {__shape_str(a.shape)}")
-    a .- b
+    when __integer_mode(T) != -1 and __integer_mode(T) < 2 and __integer_mode(U) != -1 and __integer_mode(U) < 2:
+        return __dewy_int.(a) .- __dewy_int.(b)
+    else: return __nd_sub_same(a, b)
+# Other element types retain the matching-type contract.
+__nd_add_same[T] = (a: T[,], b: T[,]) -> T[,]: a .+ b
+__nd_sub_same[T] = (a: T[,], b: T[,]) -> T[,]: a .- b
 
 # ---------------- printing ----------------
 # print(m) prints an array as NumPy does, in a form that reads back as the same literal: a row

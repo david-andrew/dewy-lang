@@ -3,7 +3,8 @@ from p"narrowing_lifetimes.dewy" import (narrow_after_hooks narrow_hooked)
 from p"coerce_expression.dewy" import (coerce)
 from p"storage_place_checks.dewy" import (check_place)
 from p"coercion_queries.dewy" import (can_coerce)
-from p"ast.jo" import (nodes)
+from p"ast.jo" import (NF_BROADCAST nodes)
+from p"exact_check_hooks.dewy" import (exact_int_result exact_operation)
 from p"check.jo" import (check_scopes ctxs cx modules own_consts prelude_syms sink_pack_hit sink_pack_site syms)
 from p"prelude.jo" import (prelude_game_pending prelude_std_pending)
 from p"prelude_ops.dewy" import (pn_has_var)
@@ -50,6 +51,11 @@ assign_value=(s:StoreCheckWord lt:StoreCheckWord settle:StoreCheckWord):>StoreCh
     let held=if lt >? 0 and types.ptr[lt].kind =? 'opt' {StoreCheckWord(types.ptr[lt].elem)} else {lt}
     if nodes.ptr[rhs].kind =? 'array' and nodes.ptr[rhs].nlist =? int32(0) and is_nd(representation_type(held)) {empty_shapes[int64(rhs)]=empty_shape(refine_storage(StoreCheckWord(nodes.ptr[s].a) lt) nodes.ptr[rhs].pos)}
     let rt0=if values_any and is_values(lt) {values_init(rhs lt)} else {check_expr(rhs lt)}
+    # The generated N-D output has no declared storage width. Observe
+    # exact scalar arithmetic before unifying the output element type.
+    if StoreCheckWord(nodes.ptr[s].flags) & NF_BROADCAST not=? 0 and node_op(nodes.ptr[s].op_ext) =? 47 and exact_operation(last_checked) {
+        rt0=exact_int_result(last_checked true)
+    }
     let rt:StoreCheckWord=if (StoreCheckWord(types.ptr[rt0].flags) & 1) =? 0 {rt0} else {prune(rt0)}
     if settle =? 0 {return rt}
     let v=last_checked

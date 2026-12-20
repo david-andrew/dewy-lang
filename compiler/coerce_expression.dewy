@@ -52,7 +52,7 @@ from p"type_ops.dewy" import (dt dt_disambiguate dt_named fixed_len int_policy i
 from p"bigint_literal.dewy" import (dewy_coerce_bigint_literal)
 from p"checker_source_positions.dewy" import (dewy_at)
 from p"ir.jo" import (dbg_on)
-from p"check.jo" import (ctxs cx int_update_lhs int_update_pos intersection_parts)
+from p"check.jo" import (ctxs cx fns lib_dir int_update_lhs int_update_pos intersection_parts)
 from p"integer_conversions.dewy" import (check_integer_boundary coerce_int_literal int_widens lit_fits integer_constant narrow_int wrap_conv)
 from p"checker_expr.dewy" import (check_expr)
 from p"character_literals.dewy" import (charlike charlike_to_int)
@@ -68,7 +68,7 @@ from p"array_element_conversion.dewy" import (collection_elems_subsume storage_e
 from p"expr_hints.dewy" import (array_elems_gap_text duration_hint regroup_note)
 from p"types.jo" import (T_F32 T_INT T_MATH_INT T_NEVER T_NONE T_RAWPTR T_STR T_U64 T_U8 has_var is_float is_int is_numeric is_union prune struct_targ targ telem tkind type_eq types union_members)
 from p"node_store.dewy" import (Node node_aux2 node_fval node_op node_sval node_with_fval)
-from p"ast.jo" import (NF_CHECKED NF_LITERAL NF_RANGE_LITERAL NF_U64 add_flag clear_flag has_flag kid mk nodes set_list)
+from p"ast.jo" import (NF_BROADCAST NF_CHECKED NF_LITERAL NF_RANGE_LITERAL NF_U64 add_flag clear_flag has_flag kid mk nodes set_list)
 from p"refinement_types.dewy" import (FactRequest)
 from p"expr.jo" import (CV coerce_hint last_checked rational_constants rational_shown)
 from p"coercion_queries.dewy" import (can_coerce str_set_coerced)
@@ -581,6 +581,19 @@ coerce_slow=(n:int64 target:int64 nt0:CoerceExpressionWord is_lit0:bool to:Coerc
         nodes[n].type = int32<overflow='wrap'>(to)
         return n
     }
+    # A fixed-width destination on a fresh arithmetic result (including
+    # a compound update) checks each cell with the usual dotted store.
+    if fk =? 'struct_' and tk =? 'struct_' and is_nd(source_type) and is_nd(to) and nd_fresh_arithmetic(n source_type to) {
+        let pos=nodes.ptr[n].pos
+        let source=nodes.length
+        nodes.push(nodes.ptr[n])
+        psite_move(n source)
+        add_flag(source NF_CHECKED)
+        nodes[n]=nodes.ptr[bc_call("__dewy_int" [source] pos)]
+        add_flag(n NF_BROADCAST)
+        check_expr(n to);
+        return coerce(n to)
+    }
     if fk =? 'struct_' and tk =? 'struct_' and is_nd(source_type) and is_nd(to) and type_eq(nd_elem(source_type) nd_elem(to)) {
         let pos=nodes.ptr[n].pos
         let explicit=nodes.ptr[n].kind =? 'conv' and (nodes.ptr[n].aux as CV) =? CV.explicit_copy
@@ -849,6 +862,23 @@ nd_element_why=(n:CoerceExpressionWord te:CoerceExpressionWord):>string=>$unsafe
         if callee =? "zeros" or callee =? "ones" {return " (give it the element type: `{callee}<{dt(te)}>(...)`)"}
     }
     " (each element must be {dt(te)} when the array is built. Annotate the binding where you build it. {fill_hint})"
+}
+# Only the bundled elementwise operations, optionally inside the
+# declaration's shape check. Never narrow a named array, a matrix
+# product or a user overload implicitly. At most two resolved calls.
+nd_fresh_arithmetic=(n:CoerceExpressionWord src:CoerceExpressionWord to:CoerceExpressionWord):>bool=>$unsafe {
+    if nd_elem(src) not=? T_MATH_INT or not is_int(nd_elem(to)) or nd_elem(to) =? T_MATH_INT or is_packed_nd(to) {return false}
+    if not dewy_at(nodes.ptr[n].pos) {return false}
+    let e=n
+    loop i in [0..2) {
+        if nodes.ptr[e].kind not=? 'call' or nodes.ptr[e].aux not=? 0 or nodes.ptr[e].sym <=? 0 {return false}
+        let d=CoerceExpressionWord(fns.ptr[CoerceExpressionWord(nodes.ptr[e].sym)].decl)
+        if d <=? 0 or files[pos_file(nodes.ptr[d].pos)].path not=? "{lib_dir}/std/nd.jo" {return false}
+        let op=name_of(CoerceExpressionWord(nodes.ptr[d].name))
+        if op not=? "__shape_value" {return op =? "+" or op =? "-" or op =? "*" and (is_int(ntype(kid(e 0))) or is_int(ntype(kid(e 1))))}
+        e=kid(e 0)
+    }
+    false
 }
 # `{ let held = xs; lazy loop each in held each }` for the checked array n, checked as the
 # stream type to. O(1).
