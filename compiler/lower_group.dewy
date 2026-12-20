@@ -35,7 +35,7 @@ from p"check.jo" import (FK_LAMBDA LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPT
 from p"checker_compound_values.dewy" import (compound_op)
 from p"checks_thin.dewy" import (jd mutable_loop_syntax readonly_global)
 from p"debug_scopes.dewy" import (debug_declared debug_scope_pop)
-from p"ir.jo" import (A_RC1 M_FLOAT M_SIGNED VF VI VOP_SPLAT_B VOP_SPLAT_C VS dbg_on ir ir_cold mulh_ok)
+from p"ir.jo" import (A_NONNULL A_RC1 M_FLOAT M_SIGNED VF VI VOP_SPLAT_B VOP_SPLAT_C VS dbg_on ir ir_cold mulh_ok)
 from p"ast.jo" import (NF_COMPREHENSION NF_EXTERN NF_GENERIC NF_GLOBAL NF_INBOUNDS NF_INDEX_CAPTURED NF_INCLUSIVE NF_MUT NF_RELOOKUP NF_STEP NF_STMT NF_U64 NF_UNSCOPED has_flag kid kid2 kids lists mk nkids nkids2 nodes)
 from p"ir_types.dewy" import (Op)
 from p"types.jo" import (T_F32 T_FLOAT T_I32 T_INT T_MAT4 T_MATH_INT T_NEVER T_RANGE T_STR T_U64 T_U8 T_VEC4 T_VOID fields is_int is_union is_vec prune ptr_size structs targ telem tkind ts_dewy tsize type_eq types union_members variants)
@@ -2925,7 +2925,14 @@ gen_intrinsic_push=(e:LGWord arg_start:LGWord):>Val=>$unsafe {
         return V(-1 false)
     }
     store_val(et slotp 0 val.v);
-    if direct {endc();}
+    if direct {
+        endc();
+        # Both append paths have stored an element. Record the current header
+        # value after the join, before anything can replace the global.
+        if opt_release and nodes.ptr[arg0].kind =? 'ident' and nodes.ptr[arg0].aux =? LGI32(2) {
+            emit('assume' 0 0 read_place(pl at) 0 0 A_NONNULL);
+        }
+    }
     if moved_local >=? 0 {scope_locals.ptr[scope_locals.length - 1].pop(moved_local);}
     owner_element_live(slotp et);
     if ownership_type(et) {owner_forget_slot(val.slot);}
@@ -3314,7 +3321,11 @@ gen_intrinsic_arrdata=(e:LGWord arg_start:LGWord):>Val=>$unsafe {
             let pl=gen_place(a0 true)
             let h=arr_unique_or_empty(pl at str_data(""))
             note_uniq_expr(a0);
-            return V(e_addi(h 24) false)
+            # Both the unique array and the static empty object yield a
+            # non-null elements pointer. This says nothing about its length.
+            let data=e_addi(h 24)
+            emit('assume' 0 0 data 0 0 A_NONNULL);
+            return V(data false)
         }
     }
     let p=arrdata_header(e arg_start)
