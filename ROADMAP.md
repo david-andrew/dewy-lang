@@ -11,7 +11,7 @@ day; keep it under 150 lines. Accepted designs live in [docs/design](docs/design
 |---|---|---|
 | Acceptance ladder, design surface | 189/189 (+1 held on D40) | all |
 | Tier-4 flagship programs (1–5k lines each) | 7/7 pass | all pass |
-| No traps by default | census 1,801 sites (12-18, `tools/compiler/census.py`; 248 only in intended-panic tests), down from 1,864 (12-17), 2,073 (11-21) and 3,600 (10-26) | ordinary code proves without opt-ins |
+| No traps by default | census 1,706 sites (12-20, `tools/compiler/census.py`; 248 only in intended-panic tests), down from 1,864 (12-17), 2,073 (11-21) and 3,600 (10-26) | ordinary code proves without opt-ins |
 | Compile throughput, single thread, default build, every processed line | flagships 701k lines/s total (12-06, moonshot slices) | 200–250k on every flagship |
 | Hello-world compile | 7.5 ms (instruction-derived) | ≤20 ms |
 | Kernels vs C -O2 (time, default, `bench` on redfox) | 21 of 32 at ≤1.2× (12-09, 1c4703b4b); worst lz_compress 1.76×, graph 1.57×, priority_queue 1.43×, push 1.36×, arena 1.33× | ≤1.2× |
