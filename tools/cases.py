@@ -66,8 +66,10 @@ RUN_TIMEOUT = 10
 # `--target`: native modes cross-built for another target and run in its container, each case
 # against the same golden output: arm64 Fedora (qemu-user through binfmt; it has the libc that
 # foreign calls load, else plain qemu-aarch64), or Wine.
+# Wine 11's preloader can reserve part of its own randomized Linux stack
+# before loading the executable. Start these Win64 programs directly in Wine.
 CROSS_IMAGES = {'aarch64-linux': ('localhost/sloppy-arm64:latest', []),
-                'x86_64-windows': ('localhost/sloppy-wine:latest', ['wine'])}
+                'x86_64-windows': ('localhost/sloppy-wine:latest', ['env', 'WINELOADERNOEXEC=1', 'wine'])}
 CROSS_SLOWDOWN = 6
 
 # Persistent per-worker Node runner: executes generated `.cjs` web runners in
