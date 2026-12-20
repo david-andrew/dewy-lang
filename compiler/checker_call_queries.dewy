@@ -307,7 +307,10 @@ CheckerCollectHost:type=[
 NamedFamily:type=[
     next:int64=0
     mod:int64=0
-    cur:int64=0
+    # cur is FnCtx.mod or a small negative sentinel. Keep the maximum for
+    # this suffix alongside it so a new module can miss in O(1).
+    cur:int32=0
+    max_cur:int32=0
     gen:int64=0
     ndecls:int64=0
     hidden:int64=0
@@ -700,7 +703,11 @@ collect_named_miss=(name:CGWord mod:CGWord cur:CGWord gen:CGWord found:CGWord @o
     } else {
         if name >=? cl_in[0].named_first[0].length {cl_in[0].host[0].named_grow(name)}
         if fams[0].length =? 0 and fams[0].cap() <? 256 {fams[0].reserve(256)}
-        fams[0].push(NamedFamily[cl_in[0].named_first[0].ptr[name] mod cur gen nd hstart nh out])
+        let first=cl_in[0].named_first[0].ptr[name]
+        let current=int32(cur)
+        let max_cur=current
+        if first not=? 0 {max_cur=max(current fams[0].ptr[first - 1].max_cur)}
+        fams[0].push(NamedFamily[first mod current max_cur gen nd hstart nh out])
         cl_in[0].named_first[0].ptr[name]=fams[0].length
     }
     if nh =? 0 and nd >? 0 and mod >=? -32768 and mod <=? 32767 and cur >=? -4 and cur <=? 32767 and gen <=? 2147483647 and name >=? 0 and name <? ml_slots_n {
@@ -720,9 +727,10 @@ collect_named_slow=(name:CGWord mod_key:CGWord cur:CGWord gen:CGWord @out:array<
         let e=cl_g_named_first[0].ptr[name]
         if e not=? 0 {
             let fp=(((fams as ptr<ptr<uint8>>)[0]) + 24) as ptr<NamedFamily>
+            if cur >? CGWord(fp[e - 1].max_cur) {e=0}
             loop e not=? 0 {
                 let f=fp + (e - 1)
-                if f[0].mod =? mod_key and f[0].cur =? cur {
+                if f[0].mod =? mod_key and CGWord(f[0].cur) =? cur {
                     if f[0].gen =? gen {
                         if f[0].ndecls >? 0 {
                             out=f[0].decls_arr
