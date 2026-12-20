@@ -11,8 +11,9 @@ from tests.leaf_driver import isolated_source
 
 pytestmark = pytest.mark.nightly
 
-DRIVER = CONSTRUCTOR_DRIVER.split('main = ():')[0] + r'''
-active = false
+DRIVER = (CONSTRUCTOR_DRIVER.split('main = ():')[0]
+    .replace('mk_union = (values: int[]) -> int: 0\n', 'mk_union = (values: int[]) -> int: union_of(values)\n')) + r'''
+refine_active = false
 dewy = false
 allow_source = 0
 allow_dest = 0
@@ -32,7 +33,6 @@ match_effect = (source: int, dest: int, values: mut int[]) -> bool:
     values[1] = T_STR
     loop i in [0..160]: types.push(TypeInfo()); type_args.push(0)
     true
-match_binding = type_match_bind(&inference_input, &active, &T_NEVER, &T_MATH_INT, &T_NONE)
 union_of = (values: int[]) -> int:
     if values.len() == 0: return T_NEVER
     if values.len() == 1: return values[0]
@@ -51,11 +51,10 @@ record = (kind: TK, decl: int, values: int[]) -> int:
     types.push(TypeInfo(kind=kind, st=i32(si), flags=1))
     types.len() - 1
 main = ():
-    inference_host.mk_union = union_of
     loop word in [8, 4]:
         types = [TypeInfo()]; type_args = []; type_ht = []; structs = []
-        binds = 0; var_counter = 0; secrets_seen = false; values_any = false
-        events = []; ptr_size = word; active = false; dewy = false
+        type_binds = 0; var_counter = 0; secrets_seen = false; values_any = false
+        events = []; ptr_size = word; refine_active = false; dewy = false
         allow_source = 0; allow_dest = 0
         tb_init_types()
         p = int(tb_mk_param(0)); q = int(tb_mk_param(1))
@@ -70,11 +69,11 @@ main = ():
         values = [0, 0]
         ref = TypeInfo(kind=.refined, elem=i32(T_INT), st=11)
         types.push(ref); refined = types.len() - 1
-        active = true
+        refine_active = true
         assert(tm_match(p, refined, values, 1) == 0 and values[0] == refined)
         values = [0, 0]
         assert(tm_match(p, refined, values, 0) == 3 and values[0] == T_INT)
-        active = false
+        refine_active = false
         arr = int(tb_mk_array(p)); concrete = int(tb_mk_array(T_INT))
         values = [0, 0]
         assert(tm_match(arr, concrete, values, 0) == 0 and values[0] == T_INT)
@@ -137,7 +136,7 @@ MATCH_JO = {
         'caller_dewy': 'caller_dewy = () -> bool: is_dewy()',
     },
     'effects.jo': {
-        'effect_match': 'effect_match = (source: int, dest: int, binds: mut int[]) -> bool: match_effect(source, dest, binds)',
+        'effect_match': 'effect_match = (source: int, dest: int, type_binds: mut int[]) -> bool: match_effect(source, dest, type_binds)',
     },
 }
 
@@ -150,7 +149,8 @@ def test_type_match_twins(compiler, tmp_path, release):  # noqa: F811
         directory.mkdir()
         for stem in stems:
             text = (ROOT / f'compiler/{stem}.{extension}').read_text()
-            text = isolated_source(text, jo_doubles(MATCH_JO))
+            text = isolated_source(text, jo_doubles(MATCH_JO), {f'{s}.dewy' for s in stems},
+                                   served=[n for table in MATCH_JO.values() for n in table])
             if extension == 'jo':
                 text = text.replace(".dewy'", ".jo'")
             (directory / f'{stem}.{extension}').write_text(effect_services(text, jo_doubles(MATCH_JO)))

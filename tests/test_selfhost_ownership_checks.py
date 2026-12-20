@@ -165,7 +165,8 @@ def run(compiler, tmp_path, release, driver, status=0):
         doubles = jo_doubles(LAYOUT_JO, EXPR_JO)
         for stem in STEMS:
             text = (ROOT / f'compiler/{stem}.{extension}').read_text()
-            text = isolated_source(text, doubles)
+            text = isolated_source(text, doubles, {f'{s}.dewy' for s in STEMS},
+                                   served=[n for table in (LAYOUT_JO, EXPR_JO) for t in table.values() for n in t])
             text = moved_state_doubles(type_helpers_home(text), LAYOUT_JO)
             if stem.startswith('ownership_'):
                 text = driver_state(text, doubles)

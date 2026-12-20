@@ -8,7 +8,8 @@ from tests.test_selfhost_type_constructors import DRIVER as CONSTRUCTORS
 
 pytestmark = pytest.mark.nightly
 
-DRIVER = CONSTRUCTORS.split('main = ():')[0] + r'''
+# (instances come from the leaf's own double, below)
+DRIVER = CONSTRUCTORS.split('main = ():')[0].replace('get_struct_inst = (a: int, values: int[]) -> int: 0\n', '') + r'''
 nodes: Node[] = [Node()]
 lists: i32[]
 names = ["", "z", "a", "overflow", "wrap"]

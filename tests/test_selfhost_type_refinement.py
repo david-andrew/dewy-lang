@@ -11,48 +11,46 @@ from tests.leaf_driver import isolated_source
 
 pytestmark = pytest.mark.nightly
 
-DRIVER = CONSTRUCTOR_DRIVER.split('main = ():')[0] + r'''
-predicates: RefAtom[][] = [[]]
-active = false
+DRIVER = (CONSTRUCTOR_DRIVER.split('main = ():')[0]
+    .replace('mk_type = (t: TypeInfo, values: int[]) -> int: 0\n', 'mk_type = (t: TypeInfo, values: int[]) -> int: make(t, values)\n')) + r'''
+ref_predicates: RefAtom[][] = [[]]
+refine_active = false
 spans: int[]
 grow_refine = false
-copy_span = (source: int, dest: int):
+ref_span_copy = (source: int, dest: int):
     spans.push(source); spans.push(dest)
     if grow_refine:
         grow_refine = false
-        loop i in [0..160]: types.push(TypeInfo()); predicates.push([]); structs.push(StructInfo()); type_args.push(0)
+        loop i in [0..160]: types.push(TypeInfo()); ref_predicates.push([]); structs.push(StructInfo()); type_args.push(0)
         nested = int(tr_make(T_INT, 0))
         assert(types[nested].kind == .refined)
-domain = (t: int, reason: FactReason, at: int) -> FactBound:
+fact_domain = (t: int, reason: FactReason, at: int) -> FactBound:
     assert(reason == .missing and at == 0 and t == T_I8)
     FactBound(-128, 127)
-fits = (value: int, t: int) -> bool:
+int_fits = (value: int, t: int) -> bool:
     if t == T_I8: return value >= -128 and value <= 127
     if t == T_U64: return value >= 0
     true
-fail = (position: int, message: str):
+fatal = (position: int, message: str):
     print("fatal:{position}:{message}")
     assert(false)
-refine_host = TypeRefinementHost(copy_span, domain, fits, fail)
-refine_binding = type_refinement_bind(&inference_input, &predicates, &active, &T_U64, &refine_host)
 main = ():
-    inference_host.mk_type = make
     loop word in [8, 4]:
         types = [TypeInfo()]; type_args = []; type_ht = []; structs = []
-        binds = 0; var_counter = 0; secrets_seen = false; values_any = false
-        events = []; ptr_size = word; active = false; predicates = [[]]; spans = []
+        type_binds = 0; var_counter = 0; secrets_seen = false; values_any = false
+        events = []; ptr_size = word; refine_active = false; ref_predicates = [[]]; spans = []
         tb_init_types()
         p = int(tb_mk_param(0)); q = int(tb_mk_param(1))
         lower = RefAtom(.ge, RefTerm(), RefTerm(1, 1))
         upper = RefAtom(.le, RefTerm(), RefTerm(1, 20))
         a = int(tr_intern([lower])); b = int(tr_intern([upper]))
-        saved_types = types; saved_predicates = predicates
+        saved_types = types; saved_predicates = ref_predicates
         grow_refine = true
         first = int(tr_make(T_INT, a))
-        assert(not grow_refine and active and saved_types.len() < types.len() and saved_predicates.len() < predicates.len())
+        assert(not grow_refine and refine_active and saved_types.len() < types.len() and saved_predicates.len() < ref_predicates.len())
         assert(types[first].elem == i32(T_INT) and types[first].st == i32(a))
         combined = int(tr_make(first, b))
-        assert(types[combined].elem == i32(T_INT) and predicates[int(types[combined].st)].len() == 2)
+        assert(types[combined].elem == i32(T_INT) and ref_predicates[int(types[combined].st)].len() == 2)
         again = int(tr_make(first, b))
         assert(again == combined)
         nested = int(tb_mk_tuple([int(tb_mk_array(first)), int(tb_mk_fixed(first, 5)), int(tb_mk_opt(first))], true))
@@ -71,7 +69,7 @@ main = ():
         assert(tr_limit(RefTerm(4, T_I8, false)) == RefTerm(1, -128))
         length = int(tr_intern([RefAtom(.le, RefTerm(0, 0, false, [-1]), RefTerm(1, -1, true))]))
         array = int(tr_make(tb_mk_array(T_INT), length))
-        normalized = predicates[int(types[array].st)][0]
+        normalized = ref_predicates[int(types[array].st)][0]
         assert(normalized.b == RefTerm(1, 9223372036854775807))
         text = int(tr_make(T_STR, length))
         assert(types[text].elem == i32(T_STR))
@@ -89,7 +87,7 @@ def compare_twins(compiler, tmp_path, release, driver, status=0):
         directory.mkdir()
         for stem in stems:
             text = (ROOT / f'compiler/{stem}.{extension}').read_text()
-            text = isolated_source(text)
+            text = isolated_source(text, present={f'{s}.dewy' for s in stems})
             if extension == 'jo':
                 text = text.replace(".dewy'", ".jo'")
             (directory / f'{stem}.{extension}').write_text(text)
@@ -122,7 +120,7 @@ def test_type_refinement_twins(compiler, tmp_path, release):  # noqa: F811
 ], ids=['noninteger-limit', 'unsupported-base', 'signed-bound', 'unsigned-bound'])
 def test_type_refinement_errors(compiler, tmp_path, release, expression, message):  # noqa: F811
     driver = DRIVER.split('main = ():')[0].replace('assert(false)', 'exit(17)')
-    driver += ('main = ():\n    inference_host.mk_type = make\n    tb_init_types()\n'
+    driver += ('main = ():\n    tb_init_types()\n'
                f'    {expression}\n    assert(false, "expected refinement failure")\n')
     output = compare_twins(compiler, tmp_path, release, driver, status=17)
     assert output == f'fatal:-1:{message}\n'.encode()

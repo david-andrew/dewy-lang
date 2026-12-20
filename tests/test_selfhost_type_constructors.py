@@ -15,18 +15,16 @@ types: TypeInfo[] = [TypeInfo()]
 type_args: i32[]
 type_ht: i32[]
 structs: StructInfo[]
-binds = 0
-unused_one = (a: int) -> int: 0
-unused_two = (a: int, b: int) -> int: 0
-unused_three = (a: int, b: int, c: int) -> int: 0
-unused_four = (a: int, b: int, c: int, d: int) -> int: 0
-unused_subst = (a: int, values: int[], zonking: bool) -> int: 0
-unused_inst = (a: int, values: int[]) -> int: 0
-unused_make = (t: TypeInfo, values: int[]) -> int: 0
-unused_union = (values: int[]) -> int: 0
-inference_host = TypeInferenceHost(unused_three, unused_subst, unused_one, unused_two, unused_subst, unused_four, unused_inst, unused_make, unused_union)
-inference_input = TypeInferenceInput(&types, &structs, &type_args, &binds, &inference_host)
-inference_binding = type_inference_bind(&inference_input)
+type_binds = 0
+effect_type = (a: int) -> int: 0
+mk_refined = (a: int, b: int) -> int: 0
+mk_callable_contract = (a: int, b: int, c: int) -> int: 0
+mk_quantity = (a: int, b: int, c: int, d: int) -> int: 0
+effect_subst = (a: int, values: int[], zonking: bool) -> int: 0
+ref_subst = (a: int, values: int[], zonking: bool) -> int: 0
+get_struct_inst = (a: int, values: int[]) -> int: 0
+mk_type = (t: TypeInfo, values: int[]) -> int: 0
+mk_union = (values: int[]) -> int: 0
 events: str[]
 reenter = false
 ptr_size = 8
@@ -73,7 +71,7 @@ main = ():
     loop word in [8, 4]:
         types = [TypeInfo()]
         type_args = []; type_ht = []; structs = []
-        binds = 0; var_counter = 0; secrets_seen = false; values_any = false
+        type_binds = 0; var_counter = 0; secrets_seen = false; values_any = false
         events = []
         ptr_size = word
         tb_init_types()
@@ -147,7 +145,7 @@ def test_type_constructor_twins(compiler, tmp_path, release):  # noqa: F811
         directory.mkdir()
         for stem in stems:
             text = (ROOT / f'compiler/{stem}.{extension}').read_text()
-            text = isolated_source(text)
+            text = isolated_source(text, present={f'{s}.dewy' for s in stems})
             if extension == 'jo':
                 text = text.replace(".dewy'", ".jo'")
             (directory / f'{stem}.{extension}').write_text(text)

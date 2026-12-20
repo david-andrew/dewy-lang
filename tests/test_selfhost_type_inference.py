@@ -15,7 +15,7 @@ types: TypeInfo[]
 structs: StructInfo[]
 type_args: i32[]
 type_ht: i32[]
-binds = 0
+type_binds = 0
 events: str[]
 grew = false
 
@@ -27,24 +27,24 @@ grow = ():
         structs.push(StructInfo())
         type_args.push(0)
     assert(tu_zonk(1) == 1, "reentrant concrete zonk")
-make = (t: TypeInfo, values: int[]) -> int:
+mk_type = (t: TypeInfo, values: int[]) -> int:
     events.push("make:{int(t.kind)}:{t.elem}:{t.st}:{t.bits}:{values}")
     grow()
     type_intern(&t, values)
-make_kind = (k: TK, elem: int, st: int, bits: int) -> int: make(TypeInfo(kind=k, elem=i32(elem), st=i32(st), bits=i32(bits)), [])
-callable = (t: int, e: int, cap: int) -> int: make_kind(.callable, t, e, cap)
+make_kind = (k: TK, elem: int, st: int, bits: int) -> int: mk_type(TypeInfo(kind=k, elem=i32(elem), st=i32(st), bits=i32(bits)), [])
+mk_callable_contract = (t: int, e: int, cap: int) -> int: make_kind(.callable, t, e, cap)
 effect_subst = (e: int, values: int[], zonking: bool) -> int:
     events.push("effect:{e}:{values}:{zonking}")
     grow()
     e + 100
-effect = (e: int) -> int: make_kind(.effect, 0, e, 0)
-refined = (t: int, p: int) -> int: make_kind(.refined, t, p, 0)
+effect_type = (e: int) -> int: make_kind(.effect, 0, e, 0)
+mk_refined = (t: int, p: int) -> int: make_kind(.refined, t, p, 0)
 ref_subst = (p: int, values: int[], zonking: bool) -> int:
     events.push("refine:{p}:{values}:{zonking}")
     grow()
     p + 200
-quantity = (t: int, dim: int, pos: int, tag: int) -> int: make_kind(.quantity, t, dim, tag)
-make_union = (input: int[]) -> int:
+mk_quantity = (t: int, dim: int, pos: int, tag: int) -> int: make_kind(.quantity, t, dim, tag)
+mk_union = (input: int[]) -> int:
     events.push("union:{input}")
     grow()
     work = input
@@ -74,10 +74,10 @@ make_union = (input: int[]) -> int:
     structs.push(StructInfo(decl=-3, targs=i32(start), ntargs=i32(members.len()), type=i32(id), union_=true))
     types.push(TypeInfo(kind=.enum_, st=i32(si), flags=i32(flags)))
     id
-make_struct = (decl: int, values: int[]) -> int:
+get_struct_inst = (decl: int, values: int[]) -> int:
     events.push("struct:{decl}:{values}")
     grow()
-    if decl == -3: return make_union(values)
+    if decl == -3: return mk_union(values)
     loop si in [1..structs.len()):
         if structs[si].decl != i32(decl) or int(structs[si].ntargs) != values.len(): continue
         same = true
@@ -94,20 +94,17 @@ make_struct = (decl: int, values: int[]) -> int:
     structs.push(StructInfo(decl=i32(decl), targs=i32(start), ntargs=i32(values.len()), type=i32(id)))
     types.push(TypeInfo(kind=.struct_, st=i32(si), flags=i32(flags)))
     id
-host = TypeInferenceHost(callable, effect_subst, effect, refined, ref_subst, quantity, make_struct, make, make_union)
-input = TypeInferenceInput(&types, &structs, &type_args, &binds, &host)
-binding = type_inference_bind(&input)
 T_NONE = 0
 reset = ():
     types = [TypeInfo(), TypeInfo(kind=.int_, bits=64, sign=true), TypeInfo(kind=.str_), TypeInfo(kind=.bool_), TypeInfo(kind=.var, flags=1, id=1), TypeInfo(kind=.var, flags=1, id=2), TypeInfo(kind=.array, elem=4, flags=1), TypeInfo(kind=.array, elem=1), TypeInfo(kind=.tuple, args=0, nargs=2, flags=1), TypeInfo(kind=.tuple, args=2, nargs=2), TypeInfo(kind=.fn_, args=4, nargs=2, elem=4, flags=1, mutmask=1), TypeInfo(kind=.fn_, args=6, nargs=2, elem=1, mutmask=1), TypeInfo(kind=.struct_, st=1, flags=1), TypeInfo(kind=.struct_, st=2), TypeInfo(kind=.enum_, st=3, flags=1), TypeInfo(kind=.enum_, st=4), TypeInfo(kind=.callable, elem=4, st=5, bits=2, flags=1), TypeInfo(kind=.effect, st=7, flags=1), TypeInfo(kind=.refined, elem=4, st=9, flags=1), TypeInfo(kind=.quantity, elem=4, st=42, bits=6, flags=1), TypeInfo(kind=.secret, elem=4, flags=1), TypeInfo(kind=.typeval, elem=4, flags=1), TypeInfo(kind=.module, flags=1), TypeInfo(kind=.param, flags=1), TypeInfo(kind=.var, ref=4, flags=1)]
     type_args = [i32(4), i32(2), i32(1), i32(2), i32(4), i32(2), i32(1), i32(2), i32(4), i32(1), i32(4), i32(2), i32(1), i32(2), i32(3)]
     structs = [StructInfo(), StructInfo(decl=123, targs=8, ntargs=1, type=12), StructInfo(decl=123, targs=9, ntargs=1, type=13), StructInfo(decl=-3, targs=10, ntargs=2, type=14, union_=true), StructInfo(decl=-3, targs=12, ntargs=3, type=15, union_=true)]
     type_ht = []
-    binds = 0
+    type_binds = 0
     events = []
     grew = false
 render = ():
-    print("binds:{binds}")
+    print("binds:{type_binds}")
     loop t in types: print("{int(t.kind)}:{t.elem}:{t.args}:{t.nargs}:{t.st}:{t.flags}:{t.ref}:{t.bits}:{t.mutmask}")
     print(type_args)
     print(events)
@@ -120,7 +117,7 @@ main = ():
         render()
     reset()
     types[11].mutmask = 2
-    assert(not tu_unify(10, 11) and binds == 1 and types[4].ref == 1, "failed unification retains earlier bindings")
+    assert(not tu_unify(10, 11) and type_binds == 1 and types[4].ref == 1, "failed unification retains earlier bindings")
     render()
     reset()
     types[4].ref = 1
@@ -155,7 +152,7 @@ def test_type_inference_twins(compiler, tmp_path, release):  # noqa: F811
         directory.mkdir()
         for stem in stems:
             text = (ROOT / f'compiler/{stem}.{extension}').read_text()
-            text = isolated_source(text)
+            text = isolated_source(text, present={f'{s}.dewy' for s in stems})
             if extension == 'jo':
                 text = text.replace(".dewy'", ".jo'")
             (directory / f'{stem}.{extension}').write_text(text)

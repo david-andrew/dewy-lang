@@ -11,7 +11,7 @@ fns: FnInst[] = [FnInst()]
 fn_instances: {FnInstanceKey: int}
 ctxs: FnCtx[]
 cx = -1
-substitution_binding = type_substitute_bind(&inference_input)
+unused_one = (a: int) -> int: 0
 result_pending_test = (n: int) -> int[]: []
 result_candidate_test = (n: int, lit: bool) -> CheckerResultCandidate: CheckerResultCandidate()
 result_host_test = CheckerResultHost(unused_one, result_pending_test, result_candidate_test)

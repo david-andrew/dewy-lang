@@ -9,8 +9,16 @@ from tests.leaf_driver import isolated_source
 
 pytestmark = pytest.mark.nightly
 
-DRIVER = CONSTRUCTOR_DRIVER.split('main = ():')[0] + r'''
-substitution_binding = type_substitute_bind(&inference_input)
+DRIVER = (CONSTRUCTOR_DRIVER.split('main = ():')[0]
+    .replace('effect_type = (a: int) -> int: 0\n', 'effect_type = (a: int) -> int: make_effect(a)\n')
+    .replace('mk_refined = (a: int, b: int) -> int: 0\n', 'mk_refined = (a: int, b: int) -> int: make_refined(a, b)\n')
+    .replace('mk_callable_contract = (a: int, b: int, c: int) -> int: 0\n', 'mk_callable_contract = (a: int, b: int, c: int) -> int: make_callable(a, b, c)\n')
+    .replace('mk_quantity = (a: int, b: int, c: int, d: int) -> int: 0\n', 'mk_quantity = (a: int, b: int, c: int, d: int) -> int: make_quantity(a, b, c, d)\n')
+    .replace('effect_subst = (a: int, values: int[], zonking: bool) -> int: 0\n', 'effect_subst = (a: int, values: int[], zonking: bool) -> int: sub_effect(a, values, zonking)\n')
+    .replace('ref_subst = (a: int, values: int[], zonking: bool) -> int: 0\n', 'ref_subst = (a: int, values: int[], zonking: bool) -> int: sub_ref(a, values, zonking)\n')
+    .replace('get_struct_inst = (a: int, values: int[]) -> int: 0\n', 'get_struct_inst = (a: int, values: int[]) -> int: make_instance(a, values)\n')) + r'''
+ref_predicates: RefAtom[][] = [[]]
+ref_span_copy = (source: int, dest: int): assert(false, "no refinement spans")
 grow = false
 maybe_grow = ():
     if not grow: return
@@ -52,10 +60,9 @@ make_instance = (decl: int, values: int[]) -> int:
     events.push("instance:{decl}:{values}")
     int(tb_mk_tuple(values, false))
 main = ():
-    inference_host = TypeInferenceHost(make_callable, sub_effect, make_effect, make_refined, sub_ref, make_quantity, make_instance, unused_make, unused_union)
     loop word in [8, 4]:
         types = [TypeInfo()]; type_args = []; type_ht = []; structs = []
-        binds = 0; var_counter = 0; secrets_seen = false; values_any = false
+        type_binds = 0; var_counter = 0; secrets_seen = false; values_any = false
         events = []; ptr_size = word
         tb_init_types()
         p = int(tb_mk_param(0)); q = int(tb_mk_param(1))
@@ -135,7 +142,7 @@ def test_type_substitute_twins(compiler, tmp_path, release):  # noqa: F811
         directory.mkdir()
         for stem in stems:
             text = (ROOT / f'compiler/{stem}.{extension}').read_text()
-            text = isolated_source(text)
+            text = isolated_source(text, present={f'{s}.dewy' for s in stems})
             if extension == 'jo':
                 text = text.replace(".dewy'", ".jo'")
             (directory / f'{stem}.{extension}').write_text(text)

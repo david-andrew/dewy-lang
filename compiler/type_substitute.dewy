@@ -3,110 +3,110 @@ $runtime_checks
 from p"refinement_types.dewy" import (RefAtom)
 from p"refine_predicates.dewy" import (ref_atoms_intern)
 from p"checker_types.dewy" import (TypeInfo StructInfo)
-from p"type_inference.dewy" import (TypeInferenceInput tu_zonk tu_prune tu_has_var tu_targ tu_struct_targ)
+from p"type_inference.dewy" import (tu_zonk tu_prune tu_has_var tu_targ tu_struct_targ)
 from p"type_constructors.dewy" import (tb_mk_secret tb_mk_array tb_mk_packed_array tb_mk_fixed tb_mk_packed_fixed tb_mk_ptr tb_mk_opt tb_mk_generator tb_mk_tuple tb_mk_cfn tb_mk_fn tb_mk_var)
+from p"effect_contracts.dewy" import (effect_subst effect_type mk_callable_contract)
+from p"type_ops.dewy" import (get_struct_inst)
+from p"unit_ops.dewy" import (mk_quantity)
+from p"refine_metadata.dewy" import (mk_refined)
+from p"refine_ops.dewy" import (ref_subst)
+from p"types.jo" import (structs types)
+from p"refine.dewy" import (ref_predicates)
+from p"refine_rare.dewy" import (ref_span_copy)
 # Recursive full and partial substitution retain type IDs across constructors.
 # Partial requests share bindings by place; completed types stay canonical.
 SWord:type=int64<overflow='wrap'>
-let ts_inputs:ptr<TypeInferenceInput>=$unsafe (uint64(0) as ptr<TypeInferenceInput>)
-type_substitute_bind=(input:ptr<TypeInferenceInput>):>SWord=>{ts_inputs=input;0}
-ts_fixed_len=(t:SWord):>SWord=>$unsafe {SWord(ts_inputs[0].types[0].ptr[tu_prune(t)].bits)}
+ts_fixed_len=(t:SWord):>SWord=>$unsafe {SWord(types.ptr[tu_prune(t)].bits)}
 # Borrow only for the entry guard; recursive constructors reacquire the header.
 ts_subst=(t0:SWord targs:array<int64>):>SWord=>$unsafe {
     let t=t0
-    loop t not=? 0 and ts_inputs[0].types[0][t].kind =? 'var' and ts_inputs[0].types[0][t].ref not=? 0 {t=SWord(ts_inputs[0].types[0][t].ref)}
-    if t =? 0 or (ts_inputs[0].types[0][t].flags & 1) =? 0 {return t}
-    let k=ts_inputs[0].types[0][t].kind
+    loop t not=? 0 and types[t].kind =? 'var' and types[t].ref not=? 0 {t=SWord(types[t].ref)}
+    if t =? 0 or (types[t].flags & 1) =? 0 {return t}
+    let k=types[t].kind
     if k =? 'param' {
-        let id=SWord(ts_inputs[0].types[0].ptr[t].id)
+        let id=SWord(types.ptr[t].id)
         if id <? targs.length and targs[id] not=? 0 {return targs[id]}
         return t
     }
     if k =? 'var' {return t}
-    if k =? 'effect' {return ts_inputs[0].host[0].effect_type(ts_inputs[0].host[0].effect_subst(SWord(ts_inputs[0].types[0].ptr[t].st)  targs  false))}
-    if k =? 'callable' {return ts_inputs[0].host[0].mk_callable_contract(ts_subst(SWord(ts_inputs[0].types[0].ptr[t].elem)  targs)  ts_inputs[0].host[0].effect_subst(SWord(ts_inputs[0].types[0].ptr[t].st)  targs  false)  SWord(ts_inputs[0].types[0].ptr[t].bits))}
-    if k =? 'refined' {return ts_inputs[0].host[0].mk_refined(ts_subst(SWord(ts_inputs[0].types[0].ptr[t].elem)  targs)  ts_inputs[0].host[0].ref_subst(SWord(ts_inputs[0].types[0].ptr[t].st)  targs  false))}
-    if k =? 'quantity' {return ts_inputs[0].host[0].mk_quantity(ts_subst(SWord(ts_inputs[0].types[0].ptr[t].elem)  targs)  SWord(ts_inputs[0].types[0].ptr[t].st)  0  SWord(ts_inputs[0].types[0].ptr[t].bits))}
-    if k =? 'secret' {return tb_mk_secret(ts_subst(SWord(ts_inputs[0].types[0].ptr[t].elem)  targs))}
-    if k =? 'array' {return tb_mk_packed_array(ts_subst(SWord(ts_inputs[0].types[0].ptr[t].elem)  targs) SWord(ts_inputs[0].types[0].ptr[t].st))}
-    if k =? 'fixed' {return tb_mk_packed_fixed(ts_subst(SWord(ts_inputs[0].types[0].ptr[t].elem)  targs)  ts_fixed_len(t) SWord(ts_inputs[0].types[0].ptr[t].st))}
-    if k =? 'ptr' {return tb_mk_ptr(ts_subst(SWord(ts_inputs[0].types[0].ptr[t].elem)  targs))}
-    if k =? 'opt' {return tb_mk_opt(ts_subst(SWord(ts_inputs[0].types[0].ptr[t].elem)  targs))}
-    if k =? 'generator' {return tb_mk_generator(ts_subst(SWord(ts_inputs[0].types[0].ptr[t].elem)  targs))}
+    if k =? 'effect' {return effect_type(effect_subst(SWord(types.ptr[t].st)  targs  false))}
+    if k =? 'callable' {return mk_callable_contract(ts_subst(SWord(types.ptr[t].elem)  targs)  effect_subst(SWord(types.ptr[t].st)  targs  false)  SWord(types.ptr[t].bits))}
+    if k =? 'refined' {return mk_refined(ts_subst(SWord(types.ptr[t].elem)  targs)  ref_subst(SWord(types.ptr[t].st)  targs  false))}
+    if k =? 'quantity' {return mk_quantity(ts_subst(SWord(types.ptr[t].elem)  targs)  SWord(types.ptr[t].st)  0  SWord(types.ptr[t].bits))}
+    if k =? 'secret' {return tb_mk_secret(ts_subst(SWord(types.ptr[t].elem)  targs))}
+    if k =? 'array' {return tb_mk_packed_array(ts_subst(SWord(types.ptr[t].elem)  targs) SWord(types.ptr[t].st))}
+    if k =? 'fixed' {return tb_mk_packed_fixed(ts_subst(SWord(types.ptr[t].elem)  targs)  ts_fixed_len(t) SWord(types.ptr[t].st))}
+    if k =? 'ptr' {return tb_mk_ptr(ts_subst(SWord(types.ptr[t].elem)  targs))}
+    if k =? 'opt' {return tb_mk_opt(ts_subst(SWord(types.ptr[t].elem)  targs))}
+    if k =? 'generator' {return tb_mk_generator(ts_subst(SWord(types.ptr[t].elem)  targs))}
     if k =? 'fn_' or k =? 'tuple' or k =? 'cfn' {
         let a:array<int64>=[]
-        loop i in [0..SWord(ts_inputs[0].types[0].ptr[t].nargs)) {a.push(ts_subst(tu_targ(t  i)  targs))}
-        if k =? 'tuple' {return tb_mk_tuple(a  ts_inputs[0].types[0].ptr[t].sign)}
-        if k =? 'cfn' {return tb_mk_cfn(a  ts_subst(SWord(ts_inputs[0].types[0].ptr[t].elem)  targs))}
-        return tb_mk_fn(a  ts_subst(SWord(ts_inputs[0].types[0].ptr[t].elem)  targs)  SWord(ts_inputs[0].types[0].ptr[t].mutmask)  SWord(ts_inputs[0].types[0].ptr[t].st)  ts_rest_mark(t)  ts_inputs[0].types[0].ptr[t].sign)
+        loop i in [0..SWord(types.ptr[t].nargs)) {a.push(ts_subst(tu_targ(t  i)  targs))}
+        if k =? 'tuple' {return tb_mk_tuple(a  types.ptr[t].sign)}
+        if k =? 'cfn' {return tb_mk_cfn(a  ts_subst(SWord(types.ptr[t].elem)  targs))}
+        return tb_mk_fn(a  ts_subst(SWord(types.ptr[t].elem)  targs)  SWord(types.ptr[t].mutmask)  SWord(types.ptr[t].st)  ts_rest_mark(t)  types.ptr[t].sign)
     }
     if k =? 'struct_' or k =? 'enum_' {
-        let si=SWord(ts_inputs[0].types[0].ptr[t].st)
+        let si=SWord(types.ptr[t].st)
         let a:array<int64>=[]
-        loop i in [0..SWord(ts_inputs[0].structs[0].ptr[si].ntargs)) {a.push(ts_subst(tu_struct_targ(si  i)  targs))}
-        return ts_inputs[0].host[0].get_struct_inst(SWord(ts_inputs[0].structs[0].ptr[si].decl)  a)
+        loop i in [0..SWord(structs.ptr[si].ntargs)) {a.push(ts_subst(tu_struct_targ(si  i)  targs))}
+        return get_struct_inst(SWord(structs.ptr[si].decl)  a)
     }
     t
 }
 ts_partial=(pat0:SWord @binds:array<int64>):>SWord=>$unsafe {
     let pat=pat0
-    loop pat not=? 0 and ts_inputs[0].types[0][pat].kind =? 'var' and ts_inputs[0].types[0][pat].ref not=? 0 {pat=SWord(ts_inputs[0].types[0][pat].ref)}
-    if (ts_inputs[0].types[0][pat].flags & 1) =? 0 {return pat}
-    let k=ts_inputs[0].types[0][pat].kind
+    loop pat not=? 0 and types[pat].kind =? 'var' and types[pat].ref not=? 0 {pat=SWord(types[pat].ref)}
+    if (types[pat].flags & 1) =? 0 {return pat}
+    let k=types[pat].kind
     if k =? 'param' {
-        let id=SWord(ts_inputs[0].types[0].ptr[pat].id)
+        let id=SWord(types.ptr[pat].id)
         if binds[id] =? 0 {binds[id] = tb_mk_var()}
         return binds[id]
     }
-    if k =? 'array' {return tb_mk_packed_array(ts_partial(SWord(ts_inputs[0].types[0].ptr[pat].elem) @binds) SWord(ts_inputs[0].types[0].ptr[pat].st))}
-    if k =? 'callable' {return ts_inputs[0].host[0].mk_callable_contract(ts_partial(SWord(ts_inputs[0].types[0].ptr[pat].elem) @binds)  ts_inputs[0].host[0].effect_subst(SWord(ts_inputs[0].types[0].ptr[pat].st)  binds  false)  SWord(ts_inputs[0].types[0].ptr[pat].bits))}
-    if k =? 'refined' {return ts_inputs[0].host[0].mk_refined(ts_partial(SWord(ts_inputs[0].types[0].ptr[pat].elem) @binds)  ts_inputs[0].host[0].ref_subst(SWord(ts_inputs[0].types[0].ptr[pat].st)  binds  false))}
-    if k =? 'quantity' {return ts_inputs[0].host[0].mk_quantity(ts_partial(SWord(ts_inputs[0].types[0].ptr[pat].elem) @binds)  SWord(ts_inputs[0].types[0].ptr[pat].st)  0  SWord(ts_inputs[0].types[0].ptr[pat].bits))}
-    if k =? 'secret' {return tb_mk_secret(ts_partial(SWord(ts_inputs[0].types[0].ptr[pat].elem) @binds))}
-    if k =? 'fixed' {return tb_mk_packed_fixed(ts_partial(SWord(ts_inputs[0].types[0].ptr[pat].elem) @binds)  ts_fixed_len(pat) SWord(ts_inputs[0].types[0].ptr[pat].st))}
-    if k =? 'ptr' {return tb_mk_ptr(ts_partial(SWord(ts_inputs[0].types[0].ptr[pat].elem) @binds))}
-    if k =? 'opt' {return tb_mk_opt(ts_partial(SWord(ts_inputs[0].types[0].ptr[pat].elem) @binds))}
-    if k =? 'generator' {return tb_mk_generator(ts_partial(SWord(ts_inputs[0].types[0].ptr[pat].elem) @binds))}
+    if k =? 'array' {return tb_mk_packed_array(ts_partial(SWord(types.ptr[pat].elem) @binds) SWord(types.ptr[pat].st))}
+    if k =? 'callable' {return mk_callable_contract(ts_partial(SWord(types.ptr[pat].elem) @binds)  effect_subst(SWord(types.ptr[pat].st)  binds  false)  SWord(types.ptr[pat].bits))}
+    if k =? 'refined' {return mk_refined(ts_partial(SWord(types.ptr[pat].elem) @binds)  ref_subst(SWord(types.ptr[pat].st)  binds  false))}
+    if k =? 'quantity' {return mk_quantity(ts_partial(SWord(types.ptr[pat].elem) @binds)  SWord(types.ptr[pat].st)  0  SWord(types.ptr[pat].bits))}
+    if k =? 'secret' {return tb_mk_secret(ts_partial(SWord(types.ptr[pat].elem) @binds))}
+    if k =? 'fixed' {return tb_mk_packed_fixed(ts_partial(SWord(types.ptr[pat].elem) @binds)  ts_fixed_len(pat) SWord(types.ptr[pat].st))}
+    if k =? 'ptr' {return tb_mk_ptr(ts_partial(SWord(types.ptr[pat].elem) @binds))}
+    if k =? 'opt' {return tb_mk_opt(ts_partial(SWord(types.ptr[pat].elem) @binds))}
+    if k =? 'generator' {return tb_mk_generator(ts_partial(SWord(types.ptr[pat].elem) @binds))}
     if k =? 'fn_' or k =? 'tuple' {
         let a:array<int64>=[]
-        loop i in [0..SWord(ts_inputs[0].types[0].ptr[pat].nargs)) {a.push(ts_partial(tu_targ(pat  i) @binds))}
-        if k =? 'tuple' {return tb_mk_tuple(a  ts_inputs[0].types[0].ptr[pat].sign)}
-        return tb_mk_fn(a  ts_partial(SWord(ts_inputs[0].types[0].ptr[pat].elem) @binds)  SWord(ts_inputs[0].types[0].ptr[pat].mutmask)  SWord(ts_inputs[0].types[0].ptr[pat].st)  ts_rest_mark(pat)  ts_inputs[0].types[0].ptr[pat].sign)
+        loop i in [0..SWord(types.ptr[pat].nargs)) {a.push(ts_partial(tu_targ(pat  i) @binds))}
+        if k =? 'tuple' {return tb_mk_tuple(a  types.ptr[pat].sign)}
+        return tb_mk_fn(a  ts_partial(SWord(types.ptr[pat].elem) @binds)  SWord(types.ptr[pat].mutmask)  SWord(types.ptr[pat].st)  ts_rest_mark(pat)  types.ptr[pat].sign)
     }
     if k =? 'struct_' or k =? 'enum_' {
-        let si=SWord(ts_inputs[0].types[0].ptr[pat].st)
+        let si=SWord(types.ptr[pat].st)
         let a:array<int64>=[]
-        loop i in [0..SWord(ts_inputs[0].structs[0].ptr[si].ntargs)) {a.push(ts_partial(tu_struct_targ(si  i) @binds))}
-        return ts_inputs[0].host[0].get_struct_inst(SWord(ts_inputs[0].structs[0].ptr[si].decl)  a)
+        loop i in [0..SWord(structs.ptr[si].ntargs)) {a.push(ts_partial(tu_struct_targ(si  i) @binds))}
+        return get_struct_inst(SWord(structs.ptr[si].decl)  a)
     }
     pat
 }
 
 # Predicate substitution shares the generic walk and publishes span metadata only
 # after interning; recursive constructors can grow both type and predicate arenas.
-TypeSubstituteRefinements:type=[
-    predicates:ptr<array<array<RefAtom>>>
-    copy_span:<(source:int64 dest:int64):>void>
-]
-let ts_refinements:ptr<TypeSubstituteRefinements>=$unsafe (uint64(0) as ptr<TypeSubstituteRefinements>)
-type_substitute_refinements=(input:ptr<TypeSubstituteRefinements>):>SWord=>{ts_refinements=input;0}
 ts_ref_subst=(predicate:SWord args:array<int64> zonking:bool=false):>SWord=>$unsafe {
     let atoms:array<RefAtom>=[]
-    loop original in ts_refinements[0].predicates[0][predicate] {
+    loop original in ref_predicates[predicate] {
         let atom=original
         if atom.a.kind =? 4 or atom.a.kind =? 7 or atom.a.kind =? 8 {atom.a.value=if zonking {tu_zonk(atom.a.value)} else {ts_subst(atom.a.value args)}}
         if atom.b.kind =? 4 or atom.b.kind =? 7 or atom.b.kind =? 8 {atom.b.value=if zonking {tu_zonk(atom.b.value)} else {ts_subst(atom.b.value args)}}
         atoms.push(atom)
     }
-    let result=ref_atoms_intern(@ts_refinements[0].predicates[0] atoms)
-    ts_refinements[0].copy_span(predicate result)
+    let result=ref_atoms_intern(@ref_predicates atoms)
+    ref_span_copy(predicate result)
     result
 }
 
 # (a function type's rest mark, bits below zero, is part of its shape and survives substitution;
 # a kept function, bits above zero, does not)
 ts_rest_mark=(t:SWord):>SWord=>$unsafe {
-    let b=SWord(ts_inputs[0].types[0].ptr[t].bits)
-    if ts_inputs[0].types[0].ptr[t].kind =? 'fn_' and b <? 0 {return b}
+    let b=SWord(types.ptr[t].bits)
+    if types.ptr[t].kind =? 'fn_' and b <? 0 {return b}
     0
 }

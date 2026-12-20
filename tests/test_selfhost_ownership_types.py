@@ -130,7 +130,8 @@ def test_ownership_types_twins(compiler, tmp_path, release):  # noqa: F811
         doubles = jo_doubles(LAYOUT_JO)
         for stem in STEMS:
             text = (ROOT / f'compiler/{stem}.{extension}').read_text()
-            text = isolated_source(text, doubles)
+            text = isolated_source(text, doubles, {f'{s}.dewy' for s in STEMS},
+                                   served=[n for table in LAYOUT_JO.values() for n in table])
             text = moved_state_doubles(type_helpers_home(text), LAYOUT_JO)
             if stem.startswith('ownership_'):
                 text = driver_state(text, doubles)

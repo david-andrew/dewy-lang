@@ -183,7 +183,7 @@ cr_order = (n: int, xs: int[], fin: int[]): events.push("order:{xs}:{fin}")
 effect_contracts: Contract[] = [Contract()]
 callable_contract = (t: int) -> int: 0
 callable_base = (t: int) -> int: t
-mk_callable_contract = (t: int, row: int) -> int: t
+mk_callable_contract = (t: int, row: int, capability: int = 0) -> int: t
 ''',
     'poly_closure.jo': '''use 'driver.jo'
 poly_default_type = (d: int, i: int, bs: int[]) -> int: default_arg(d, i, 0)

@@ -199,14 +199,16 @@ iterable_signature=<T>(d:int64 @sig:T):>void=>{}
     return LeafDriver(build_driver(compiler, modules, release), 'main.jo' not in jo_doubles, run_outputs)
 
 
-def isolated_source(text, doubles=None, present=None):
+def isolated_source(text, doubles=None, present=None, served=()):
     """A compiler leaf copied into an isolated probe: its imports of compiler Jo state, and (given the
     modules `present`) of Dewy modules the probe lacks, name the probe's double where one defines
-    them, else the driver, which does."""
+    them, else the driver, which does. Imports of names `served` (by the probe's own later rewrites)
+    stay as they are."""
     doubles = doubles or {}
     def route(m):
         module = m.group(1)
-        if module.endswith('.dewy') and (present is None or module in present or module in doubles):
+        if module.endswith('.dewy') and (present is None or module in present or module in doubles
+                                         or set(m.group(2).split()) <= set(served)):
             return m.group(0)
         return _from_driver(module, m.group(2).split(), doubles)
     return re.sub(r'(?m)^from p"(\w+\.(?:jo|dewy))" import \(([^)\n]*)\)$', route, text)
