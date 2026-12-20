@@ -13,13 +13,13 @@ globals: Global[] = [Global()]
 fns: FnInst[] = [FnInst()]
 ctxs: FnCtx[]
 cx = 0
-xj_callee_at = 0
-xj_assign_at = 0
-xj_ide_on = false
-xj_reads: bool[]
-xj_paths = 0
-xj_no_narrow = 0
-xj_tests = false
+callee_at = 0
+assign_root = 0
+ide_on = false
+global_read: bool[]
+path_narrows = 0
+no_narrow_at = 0
+test_mode = false
 xj_narrowed_to = 0
 xj_grow = false
 xj_ide_host = (n: int, s: int): events.push("ide:{n}:{s}")
@@ -66,8 +66,6 @@ xj_error_host = (n: int, kind: int):
     print(events)
     print("error:{n}:{kind}")
     exit(19)
-xj_inputs = CheckerIdentInput(&nodes, &types, &locals, &globals, &fns, &ctxs, &cx, &xj_callee_at, &xj_assign_at, &xj_ide_on, &xj_reads, &xj_paths, &xj_no_narrow, &xj_tests)
-xj_binding = checker_idents_bind(&xj_inputs)
 local_of = (t: int, owner: int, flags: int = 0) -> int:
     locals.push(Local(type = i32(t), owner = i32(owner), flags = i32(flags)))
     locals.len() - 1
@@ -109,7 +107,7 @@ main = ():
     run(1, alias, 1)
     xj_narrowed_to = 0
     target = local_of(T_INT, 1)
-    n = name_node(); xj_assign_at = n
+    n = name_node(); assign_root = n
     r = xj_ident(n, 0, 1, target, 77, 0)
     print("{r.type}:{locals[target].flags}")
     run(1, local_of(fn_t, 1))
@@ -117,30 +115,30 @@ main = ():
     globals.push(Global(type = i32(T_INT), mod = 0, state = 0))
     g = globals.len() - 1
     run(2, g, 2)
-    print("{globals[g].fn_accessed}:{xj_reads}")
+    print("{globals[g].fn_accessed}:{global_read}")
     cx = 2
     globals.push(Global(type = i32(T_STR), mod = 3, state = 2, decl = i32(node(.vardecl))))
     late = globals.len() - 1
     nodes[int(globals[late].decl)].pos = 99999
     run(2, late)
     print(globals[late].fn_accessed)
-    xj_tests = true
+    test_mode = true
     run(2, late)
-    xj_tests = false
+    test_mode = false
     cx = 1
-    xj_paths = 1
+    path_narrows = 1
     run(2, g)
-    xj_paths = 0
+    path_narrows = 0
     globals.push(Global(type = i32(int(types.len())), state = 2, is_const = true)); types.push(TypeInfo(kind = .quantity))
     run(2, globals.len() - 1)
     globals.push(Global(type = i32(fn_t), state = 2))
     run(2, globals.len() - 1)
     # Constants, functions, types and modules go to their owners.
     run(6, g, 0, T_INT)
-    xj_callee_at = 9999
+    callee_at = 9999
     run(3, 0)
     loop k in [4, 5, 7, 8, 10]: run(k, 0)
-    xj_ide_on = true
+    ide_on = true
     run(1, own)
     run(3, 0)
     print(events)

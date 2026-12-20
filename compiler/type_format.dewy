@@ -3,6 +3,18 @@ $runtime_checks
 from p"@lib/core/rt.jo" import (__str_slice)
 from p"checker_types.dewy" import (TK TypeInfo StructInfo Field)
 from p"type_inference.dewy" import (tu_prune tu_struct_targ tu_is_union tu_targ)
+from p"types.jo" import (T_INT T_MAT4 T_MATH_INT fields structs ts_params types)
+from p"rational_types.dewy" import (bundled_rational_type bundled_word_rational_type)
+from p"checker_type_entries.dewy" import (check_struct_fields)
+from p"unit_ops.dewy" import (dimension_str)
+from p"checks_thin_expr.dewy" import (int_intervals)
+from p"set_type_queries.dewy" import (is_dewy_set_type)
+from p"util.jo" import (name_of)
+from p"errors.dewy" import (nominal_parent)
+from p"ide_text.dewy" import (refinement_shape_text refinement_text)
+from p"literal_context.dewy" import (small_span)
+from p"refine_rare.dewy" import (str_set_text)
+from p"type_unions.dewy" import (uu_knot_name)
 
 # Recursive type spelling owns its 150-part budget and refreshes arena views
 # after lazy field resolution. Source spelling and byte boundaries stay exact.
@@ -13,33 +25,6 @@ tf_pack_suffix=(pk:FWord):>string=>{
     let w=match pk & 7 {<1> => "uint8" <2> => "uint16" <3> => "uint32" _ => "uint64"}
     if (pk & 8) not=? 0 {" packed={w} bit_order='msb_first'"} else {" packed={w}"}
 }
-TypeFormatHost:type=[
-    int_intervals:<(p0:int64):>[bool array<int64>]>
-    small_span:<(p0:int64 p1:int64 p2:int64):>bool>
-    dimension_str:<(p0:int64):>string>
-    name_of:<(p0:int64):>string>
-    str_set_text:<(p0:int64):>string>
-    check_struct_fields:<(p0:int64):>void>
-    bundled_rational_type:<(p0:int64):>bool>
-    bundled_word_rational_type:<(p0:int64):>bool>
-    is_dewy_set_type:<(p0:int64):>bool>
-    refinement_text:<(p0:int64):>string>
-    shape_text:<(p0:int64):>string>
-    knot_name:<(p0:int64):>int64>
-]
-TypeFormatInput:type=[
-    types:ptr<array<TypeInfo>>
-    structs:ptr<array<StructInfo>>
-    args:ptr<array<int32>>
-    fields:ptr<array<Field>>
-    params:ptr<array<int64>>
-    parents:ptr<dict<int64 int64>>
-    math_int:ptr<int64>
-    int_type:ptr<int64>
-    mat4:ptr<int64>
-    host:ptr<TypeFormatHost>
-]
-let tf_inputs:ptr<TypeFormatInput>=$unsafe (uint64(0) as ptr<TypeFormatInput>)
 let tf_depth:FWord=0
 let tf_left:FWord=0
 # A refinement's predicate as its program writes it, `(>=? 0)`, by predicate, read back from its
@@ -58,11 +43,11 @@ tf_refinement=(ti:TypeInfo dewy:bool):>string=>$unsafe {
     let predicate=int64(ti.st)
     if dewy {
         let target=tu_prune(FWord(ti.elem))
-        if tf_inputs[0].types[0].ptr[target].kind =? 'struct_' {
-            let si=FWord(tf_inputs[0].types[0].ptr[target].st)
-            let info=tf_inputs[0].structs[0].ptr[si]
+        if types.ptr[target].kind =? 'struct_' {
+            let si=FWord(types.ptr[target].st)
+            let info=structs.ptr[si]
             if info.name =? "NDArray" and info.ntargs =? 1 or info.name =? "__PackedNDArray" and info.ntargs =? 2 {
-                let shape=tf_inputs[0].host[0].shape_text(predicate)
+                let shape=refinement_shape_text(predicate)
                 if shape not=? "" {return tf_nd_type(si info.name =? "__PackedNDArray" shape)}
             }
         }
@@ -70,13 +55,14 @@ tf_refinement=(ti:TypeInfo dewy:bool):>string=>$unsafe {
     let base=tf_string(FWord(ti.elem)  dewy)
     let w=tf_written.get(predicate) ?? ""
     if (w as array<uint8>).length =? 0 {
-        w=tf_inputs[0].host[0].refinement_text(predicate)
+        w=refinement_text(predicate)
         if (w as array<uint8>).length >? 0 {tf_written[predicate]=w}
     }
     if (w as array<uint8>).length >? 0 {return "{base}<{w}>"}
     "{base}<refinement>"
 }
-type_format_bind=(input:ptr<TypeFormatInput>):>FWord=>{tf_inputs=input;tf_depth=0;tf_left=0;0}
+# (between isolated runs: no rendering in progress)
+type_format_reset=():>void=>{tf_depth=0; tf_left=0}
 tf_split_labels=(s:string):>array<string>=>$unsafe {
     let bytes=s as array<uint8>
     let out:array<string>=[]
@@ -96,17 +82,17 @@ tf_join=(parts:array<string> sep:string):>string=>{
     s
 }
 tf_kind=(t:FWord):>TK=>$unsafe {
-    tf_inputs[0].types[0].ptr[tu_prune(t)].kind
+    types.ptr[tu_prune(t)].kind
 }
 tf_values=(t0:FWord):>bool=>$unsafe {
     let t=tu_prune(t0)
-    tf_inputs[0].types[0].ptr[t].kind =? 'tuple' and tf_inputs[0].types[0].ptr[t].sign
+    types.ptr[t].kind =? 'tuple' and types.ptr[t].sign
 }
 tf_nd_type=(si:FWord packed:bool shape:string):>string=>$unsafe {
     let arg=tu_struct_targ(si 0)
     let dims=if shape =? "" {""} else {" length={shape}"}
     if packed {
-        let data=tf_inputs[0].types[0].ptr[tu_prune(arg)]
+        let data=types.ptr[tu_prune(arg)]
         return "array<{tf_string(FWord(data.elem) true)}{dims}{tf_pack_suffix(FWord(data.st))}>"
     }
     "array<{tf_string(arg true)}{dims}>"
@@ -129,10 +115,10 @@ tf_string_in=(t0:FWord dewy:bool):>string=>$unsafe {
     if t =? 0 {return "?"}
     # (a recursive union alias prints by its name, `array<Json>`, inside and out)
     if dewy {
-        let knot=tf_inputs[0].host[0].knot_name(t)
-        if knot not=? 0 {return tf_inputs[0].host[0].name_of(knot)}
+        let knot=uu_knot_name(t)
+        if knot not=? 0 {return name_of(knot)}
     }
-    let ti=tf_inputs[0].types[0].ptr[t]
+    let ti=types.ptr[t]
     match ti.kind {
         <'effect'> => {"Effect"}
         <'callable'> => {"{tf_string(FWord(ti.elem)  dewy)} & <effects>"}
@@ -140,16 +126,16 @@ tf_string_in=(t0:FWord dewy:bool):>string=>$unsafe {
             if ti.bits =? -2 {return "SafePath"}
             if ti.bits =? - 1 {
                 let m=tu_prune(FWord(ti.elem))
-                if dewy {return "totaldict<{tf_string(tu_struct_targ(FWord(tf_inputs[0].types[0].ptr[m].st)  0)  dewy)} {tf_string(tu_struct_targ(FWord(tf_inputs[0].types[0].ptr[m].st)  1)  dewy)}>"}
-                return "totaldict[{tf_string(tu_struct_targ(FWord(tf_inputs[0].types[0].ptr[m].st)  0)  dewy)}, {tf_string(tu_struct_targ(FWord(tf_inputs[0].types[0].ptr[m].st)  1)  dewy)}]"
+                if dewy {return "totaldict<{tf_string(tu_struct_targ(FWord(types.ptr[m].st)  0)  dewy)} {tf_string(tu_struct_targ(FWord(types.ptr[m].st)  1)  dewy)}>"}
+                return "totaldict[{tf_string(tu_struct_targ(FWord(types.ptr[m].st)  0)  dewy)}, {tf_string(tu_struct_targ(FWord(types.ptr[m].st)  1)  dewy)}]"
             }
-            let xe_pair1=tf_inputs[0].host[0].int_intervals(t)
+            let xe_pair1=int_intervals(t)
             let known=xe_pair1[0]
             let values=xe_pair1[1]
             if known and values.length >? 0 and values.length <=? 32 {
                 let text=""
                 loop k in [0..values.length // 2) {
-                    if not tf_inputs[0].host[0].small_span(values[2 * k]  values[2 * k + 1]  16) {
+                    if not small_span(values[2 * k]  values[2 * k + 1]  16) {
                         # Provisional: print compact bounded integer range types (e.g. `0..100`) directly.
                         if dewy and ti.bits >? 0 and values.length =? 2 {return "{values[0]}..{values[1]}"}
                         return tf_refinement(ti dewy)
@@ -163,17 +149,17 @@ tf_string_in=(t0:FWord dewy:bool):>string=>$unsafe {
             }
             tf_refinement(ti dewy)
         }
-        <'quantity'> => {"{tf_string(FWord(ti.elem)  dewy)} * {tf_inputs[0].host[0].dimension_str(FWord(ti.st))}"}
+        <'quantity'> => {"{tf_string(FWord(ti.elem)  dewy)} * {dimension_str(FWord(ti.st))}"}
         <'secret'> => {if dewy {"secret<{tf_string(FWord(ti.elem) dewy)}>"} else {"secret[{tf_string(FWord(ti.elem) dewy)}]"}}
         <'generator'> => {if dewy {"generator<{tf_string(FWord(ti.elem) dewy)}>"} else {"generator[{tf_string(FWord(ti.elem) dewy)}]"}}
-        <'dimension'> => {tf_inputs[0].host[0].dimension_str(FWord(ti.st))}
+        <'dimension'> => {dimension_str(FWord(ti.st))}
         <'void_'> => {
             if FWord(ti.flags) & TF_NEVER not=? 0 {return "never"}
             "void"
         }
         <'bool_'> => {"bool"}
         <'int_'> => {
-            if t =? tf_inputs[0].math_int[0] {return "int"}
+            if t =? T_MATH_INT {return "int"}
             let b=ti.bits
             if dewy {
                 let base=if ti.sign {
@@ -187,7 +173,7 @@ tf_string_in=(t0:FWord dewy:bool):>string=>$unsafe {
                 }
                 return base
             }
-            if t =? tf_inputs[0].int_type[0] {return "int"}
+            if t =? T_INT {return "int"}
             if ti.sign {
                 return match b {<64> => "i64" <32> => "i32" <16> => "i16" <8> => "i8" _ => "i{b}"}
             }
@@ -224,21 +210,21 @@ tf_string_in=(t0:FWord dewy:bool):>string=>$unsafe {
         <'var'> => {if dewy {"_"} else {"?T{ti.id}"}}
         <'param'> => {
             let k=FWord(ti.id)
-            if k <? tf_inputs[0].params[0].length and tf_inputs[0].params[0].ptr[k] not=? 0 {return tf_inputs[0].host[0].name_of(tf_inputs[0].params[0].ptr[k])}
+            if k <? ts_params.length and ts_params.ptr[k] not=? 0 {return name_of(ts_params.ptr[k])}
             if k <? 6 {return "TUVWXY".byte_slice(k k + 1)}
             "T{k}"
         }
         <'module'> => {"module"}
         <'typeval'> => {"type"}
         <'vec'> => {
-            if t =? tf_inputs[0].mat4[0] {return "mat4"}
+            if t =? T_MAT4 {return "mat4"}
             if ti.sign {return "ivec{ti.bits}"}
             "vec{ti.bits}"
         }
         <'polyfn'> => {"generic closure"}
         <'fn_' | 'cfn'> => {
             let labels:array<string>=[]
-            if dewy and ti.kind =? 'fn_' and ti.st not=? 0 {labels=tf_split_labels(tf_inputs[0].host[0].name_of(FWord(ti.st)))}
+            if dewy and ti.kind =? 'fn_' and ti.st not=? 0 {labels=tf_split_labels(name_of(FWord(ti.st)))}
             if dewy {
                 # (`(x:int64:>int64)`, one parameter bare; `((x:int64 y:int64):>int64)`, several in their own)
                 let params=""
@@ -254,7 +240,7 @@ tf_string_in=(t0:FWord dewy:bool):>string=>$unsafe {
                 }
                 if FWord(ti.nargs) not=? 1 {params="({params})"}
                 # (several values: `:>(int64 int64)`, a fixed number; `:>(int64 ...)`, any number)
-                if ti.kind =? 'fn_' and ti.sign and not tf_values(FWord(ti.elem)) {return "({params}:>({tf_string(FWord(tf_inputs[0].types[0].ptr[tu_prune(FWord(ti.elem))].elem) dewy)} ...))"}
+                if ti.kind =? 'fn_' and ti.sign and not tf_values(FWord(ti.elem)) {return "({params}:>({tf_string(FWord(types.ptr[tu_prune(FWord(ti.elem))].elem) dewy)} ...))"}
                 return "({params}:>{tf_string(FWord(ti.elem) dewy)})"
             }
             let s="("
@@ -280,53 +266,53 @@ tf_string_in=(t0:FWord dewy:bool):>string=>$unsafe {
         }
         <'struct_' | 'enum_'> => {
             let si=FWord(ti.st)
-            if tf_inputs[0].structs[0].ptr[si].lit_set not=? 0 {return tf_inputs[0].host[0].str_set_text(FWord(tf_inputs[0].structs[0].ptr[si].lit_set))}
-            let nm=tf_inputs[0].structs[0].ptr[si].name
-            if tf_inputs[0].structs[0].ptr[si].record_ {
-                tf_inputs[0].host[0].check_struct_fields(si)
+            if structs.ptr[si].lit_set not=? 0 {return str_set_text(FWord(structs.ptr[si].lit_set))}
+            let nm=structs.ptr[si].name
+            if structs.ptr[si].record_ {
+                check_struct_fields(si)
                 let parts:array<string>=[]
-                loop i in [0..FWord(tf_inputs[0].structs[0].ptr[si].nfields)) {
-                    let field=tf_inputs[0].fields[0].ptr[FWord(tf_inputs[0].structs[0].ptr[si].fields) + i]
+                loop i in [0..FWord(structs.ptr[si].nfields)) {
+                    let field=fields.ptr[FWord(structs.ptr[si].fields) + i]
                     let sep=if dewy {":"} else {": "}
-                    parts.push("{tf_inputs[0].host[0].name_of(FWord(field.name))}{sep}{tf_string(FWord(field.type) dewy)}")
+                    parts.push("{name_of(FWord(field.name))}{sep}{tf_string(FWord(field.type) dewy)}")
                 }
                 return "[{tf_join(parts " ")}]"
             }
-            if dewy and tf_inputs[0].structs[0].ptr[si].union_ {
+            if dewy and structs.ptr[si].union_ {
                 let parts:array<string>=[]
                 let ms:array<int64>=[]
-                loop i in [0..FWord(tf_inputs[0].structs[0].ptr[si].ntargs)) {ms.push(tu_prune(tu_struct_targ(si  i)))}
+                loop i in [0..FWord(structs.ptr[si].ntargs)) {ms.push(tu_prune(tu_struct_targ(si  i)))}
                 # (`error` stands for its whole family: its members are not listed again)
                 loop m in ms {
                     let covered=false
-                    let up=(tf_inputs[0].parents[0].get(m) ?? 0)
+                    let up=(nominal_parent.get(m) ?? 0)
                     loop up not=? 0 and not covered {
                         if ms.contains(up) {covered=true}
-                        up=(tf_inputs[0].parents[0].get(up) ?? 0)
+                        up=(nominal_parent.get(up) ?? 0)
                     }
                     if not covered {parts.push(tf_postfix(m true))}
                 }
                 return tf_join(parts  " | ")
             }
-            if tf_inputs[0].structs[0].ptr[si].union_ or tf_inputs[0].structs[0].ptr[si].soa_ {return nm}
+            if structs.ptr[si].union_ or structs.ptr[si].soa_ {return nm}
             # (the bundled exact fraction is the builtin `rational`)
-            if dewy and nm =? "Rational" and tf_inputs[0].host[0].bundled_rational_type(t0) {return "rational"}
-            if dewy and nm =? "RationalWord" and tf_inputs[0].host[0].bundled_word_rational_type(t0) {return "rational<int64>"}
-            if dewy and nm =? "Set" and FWord(tf_inputs[0].structs[0].ptr[si].ntargs) =? 1 and tf_inputs[0].host[0].is_dewy_set_type(t0) {
+            if dewy and nm =? "Rational" and bundled_rational_type(t0) {return "rational"}
+            if dewy and nm =? "RationalWord" and bundled_word_rational_type(t0) {return "rational<int64>"}
+            if dewy and nm =? "Set" and FWord(structs.ptr[si].ntargs) =? 1 and is_dewy_set_type(t0) {
                 return "set<{tf_string(tu_struct_targ(si  0)  true)}>"
             }
-            if dewy and nm =? "Map" and FWord(tf_inputs[0].structs[0].ptr[si].ntargs) =? 2 {
+            if dewy and nm =? "Map" and FWord(structs.ptr[si].ntargs) =? 2 {
                 return "dict<{tf_string(tu_struct_targ(si  0)  true)} {tf_string(tu_struct_targ(si  1)  true)}>"
             }
-            if dewy and nm =? "__PackedNDArray" and FWord(tf_inputs[0].structs[0].ptr[si].ntargs) =? 2 {return tf_nd_type(si true "")}
-            if not dewy and nm =? "NDArray" and FWord(tf_inputs[0].structs[0].ptr[si].ntargs) =? 1 {return "{tf_postfix(tu_struct_targ(si  0)  false)}[,]"}
+            if dewy and nm =? "__PackedNDArray" and FWord(structs.ptr[si].ntargs) =? 2 {return tf_nd_type(si true "")}
+            if not dewy and nm =? "NDArray" and FWord(structs.ptr[si].ntargs) =? 1 {return "{tf_postfix(tu_struct_targ(si  0)  false)}[,]"}
             # (Dewy has one array type, its shape in the type: the rank is the value's)
-            if dewy and nm =? "NDArray" and FWord(tf_inputs[0].structs[0].ptr[si].ntargs) =? 1 {return tf_nd_type(si false "[…]")}
-            if nm =? "Map" and FWord(tf_inputs[0].structs[0].ptr[si].ntargs) =? 2 {return "\{{tf_string(tu_struct_targ(si  0)  dewy)}: {tf_string(tu_struct_targ(si  1)  dewy)}}"}
+            if dewy and nm =? "NDArray" and FWord(structs.ptr[si].ntargs) =? 1 {return tf_nd_type(si false "[…]")}
+            if nm =? "Map" and FWord(structs.ptr[si].ntargs) =? 2 {return "\{{tf_string(tu_struct_targ(si  0)  dewy)}: {tf_string(tu_struct_targ(si  1)  dewy)}}"}
             let s=nm
-            if FWord(tf_inputs[0].structs[0].ptr[si].ntargs) >? 0 {
+            if FWord(structs.ptr[si].ntargs) >? 0 {
                 s="{s}{if dewy {"<"} else {"["}}"
-                loop i in [0..FWord(tf_inputs[0].structs[0].ptr[si].ntargs)) {
+                loop i in [0..FWord(structs.ptr[si].ntargs)) {
                     if i >? 0 {s="{s}{if dewy {" "} else {", "}}"}
                     s="{s}{tf_string(tu_struct_targ(si i) dewy)}"
                 }

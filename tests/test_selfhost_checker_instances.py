@@ -11,11 +11,9 @@ fns: FnInst[] = [FnInst()]
 fn_instances: {FnInstanceKey: int}
 ctxs: FnCtx[]
 cx = -1
-unused_one = (a: int) -> int: 0
-result_pending_test = (n: int) -> int[]: []
-result_candidate_test = (n: int, lit: bool) -> CheckerResultCandidate: CheckerResultCandidate()
-result_host_test = CheckerResultHost(unused_one, result_pending_test, result_candidate_test)
-result_binding_test = checker_results_bind(&nodes, &lists, &files, &result_host_test)
+result_lookup = (a: int) -> int: 0
+result_pending = (n: int) -> int[]: []
+result_candidate = (n: int, lit: bool) -> CheckerResultCandidate: CheckerResultCandidate()
 instance_nested = 0
 instance_grow = false
 instance_snapshot: FnInst[]

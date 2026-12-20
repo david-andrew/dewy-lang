@@ -11,56 +11,53 @@ from tests.test_selfhost_checker_resolve import compare
 pytestmark = pytest.mark.nightly
 
 DRIVER = QUERIES.split('main = ():')[0] + r'''
-cl_ctxs: FnCtx[] = [FnCtx(mod = 0), FnCtx(mod = 1), FnCtx(mod = 2), FnCtx(mod = 3)]
-cl_cx = -1
+ctxs: FnCtx[] = [FnCtx(mod = 0), FnCtx(mod = 1), FnCtx(mod = 2), FnCtx(mod = 3)]
+cx = -1
 # (modules: 0 Jo, using 1; 1 Dewy; 2 a prelude module; 3 Dewy, the Dewy prelude's)
-cl_bits: int[] = [0, 2, 1, 2]
-cl_uses: int[][] = [[1], [], [], []]
-cl_built = false
-cl_prelude_used: bool[]
-cl_home_first: int[]
-cl_home_mod: int[] = [1, 0]
-cl_home_next: int[] = [0, 0]
-cl_demanded: bool[]
-cl_scanned = false
-cl_dp_by_name: int[]
-cl_dp_mods: int[] = [3, -1]
-cl_found = -1
-cl_reach: int[]
-cl_exact: bool[]
-cl_marks: i32[]
-cl_hidden: int[]
-cl_demand = (name: int):
+mod_bits: int[] = [0, 2, 1, 2]
+mod_uses: int[][] = [[1], [], [], []]
+homes_built = false
+prelude_used: bool[]
+home_first: int[]
+home_mod: int[] = [1, 0]
+home_next: int[] = [0, 0]
+demanded: bool[]
+dp_scanned = false
+dp_by_name: int[]
+dp_mods: int[] = [3, -1]
+rational_module_found = -1
+rational_reach: int[]
+exact_named: bool[]
+cin_mark: i32[]
+surface_hidden: int[]
+demand_name = (name: int):
     print("demand:{name}")
-    loop cl_demanded.len() <= name: cl_demanded.push(false)
-    cl_demanded[name] = true
-cl_use_home_host = (m: int, name: int) -> int:
+    loop demanded.len() <= name: demanded.push(false)
+    demanded[name] = true
+use_home = (m: int, name: int) -> int:
     print("use_home:{m}:{name}")
-    cl_built = true
+    homes_built = true
     -2
-cl_dp_host = (name: int) -> int:
+dewy_prelude_module = (name: int) -> int:
     print("prelude_module:{name}")
     -1
-cl_reach_host = (m: int, dm: int): print("reach:{m}:{dm}")
-cl_rational_host = (m: int, name: int, out: mut int[]):
+prelude_reach = (m: int, dm: int): print("reach:{m}:{dm}")
+collect_rational = (m: int, name: int, out: mut int[]):
     print("rational:{m}:{name}")
     out.push(99)
-cl_grow = (d: int): cl_marks.resize(d + 4)
-cl_named_first: int[]
-cl_named_grow = (name: int):
+cin_grow = (d: int): cin_mark.resize(d + 4)
+named_first: int[]
+named_grow = (name: int):
     print("named_grow:{name}")
-    cl_named_first.resize(name + 2)
-cl_ide = false
-cl_ticks: int[]
-cl_struct = 1
-cl_named: NamedFamily[]
-cl_named_hidden: int[]
-cl_host = CheckerCollectHost(cl_demand, cl_use_home_host, cl_dp_host, cl_reach_host, cl_rational_host, cl_grow, cl_named_grow)
-cl_input = CheckerCollectInput(&cl_ctxs, &cl_cx, &cl_bits, &cl_uses, &cl_built, &cl_prelude_used, &cl_home_first, &cl_home_mod, &cl_home_next, &cl_demanded, &cl_scanned, &cl_dp_by_name, &cl_dp_mods, &cl_found, &cl_reach, &cl_exact, &cl_marks, &cl_hidden, &cl_host, &cl_ide, &cl_ticks, &cl_struct, &cl_named_first, &cl_named, &cl_named_hidden)
-cl_binding = checker_collect_bind(&cl_input)
+    named_first.resize(name + 2)
+ide_on = false
+ml_name_tick: int[]
+ml_struct = 1
+named_families: NamedFamily[]
+named_hidden: int[]
 show = (label: str, out: int[]):
-    print("{label}:{out}:{cl_hidden}")
-    cl_hidden.clear()
+    print("{label}:{out}:{surface_hidden}")
+    surface_hidden.clear()
 main = ():
     prepare()
     pn = intern("_p")
@@ -68,28 +65,28 @@ main = ():
     prelude_syms.resize(qn + 1); prelude_syms[pn] = 2
     name_first.resize(qn + 1); name_first[qn] = 3
     # (declarations 11-13; sym 3's family goes on to 5 (Dewy only) and 6 (Sloppy only))
-    query_syms[1].decl = 11; query_syms[2].decl = 12; query_syms[3].decl = 13
-    query_syms.push(Sym(kind = .fns, decl = 15, surface = 1))
-    query_syms.push(Sym(kind = .fns, decl = 16, surface = 2))
-    query_syms[3].next = 5; query_syms[5].next = 6
-    cl_home_first = [0, 0, 1]
-    cl_dp_by_name = [0, 1, 2]
+    syms[1].decl = 11; syms[2].decl = 12; syms[3].decl = 13
+    syms.push(Sym(kind = .fns, decl = 15, surface = 1))
+    syms.push(Sym(kind = .fns, decl = 16, surface = 2))
+    syms[3].next = 5; syms[5].next = 6
+    home_first = [0, 0, 1]
+    dp_by_name = [0, 1, 2]
     loop round in [0, 1, 2]:
         if round == 1:
-            cl_scanned = true
-            cl_exact = [false, true]
+            dp_scanned = true
+            exact_named = [false, true]
         if round == 2:
-            cl_prelude_used = [true]
-            cl_dp_mods[0] = 1
-            cl_found = 7
-            cl_reach = [0, 1]
+            prelude_used = [true]
+            dp_mods[0] = 1
+            rational_module_found = 7
+            rational_reach = [0, 1]
         loop c in [-1, 0, 1, 2, 3]:
-            cl_cx = c
+            cx = c
             loop name in [1, 2, pn, qn]:
                 out: int[]
                 collect_fns(name, out)
                 show("fns:{round}:{c}:{name}", out)
-        cl_cx = 1
+        cx = 1
         loop m in [-1, 0, 1, 2, 3]:
             loop name in [1, 2, qn]:
                 out: int[] = [12]
@@ -106,15 +103,15 @@ main = ():
     param = node(.param); nodes[param].name = i32(self_name)
     loop nodes.len() < 120: nodes.push(Node())
     method = node(.fn_, 0, 0, 0, [param])
-    query_syms.push(Sym(kind = .fns, decl = i32(method)))
-    query_syms[2].next = 7
+    syms.push(Sym(kind = .fns, decl = i32(method)))
+    syms[2].next = 7
     loop round in [0, 1, 2]:
-        if round == 1: cl_struct = 2
+        if round == 1: ml_struct = 2
         if round == 2:
-            cl_ticks = [0, 0, 5]
-            cl_ide = true
+            ml_name_tick = [0, 0, 5]
+            ide_on = true
         loop c in [0, 1, 3]:
-            cl_cx = c
+            cx = c
             loop name in [1, 2, qn]:
                 loop mod in [-1, 0, 1]:
                     loop again in [0, 1]:
@@ -135,11 +132,11 @@ main = ():
     assert(prefilled == [16, 13, 15, method])
     # Include earlier generations in the cumulative declaration count.
     total = 0
-    loop family in cl_named:
+    loop family in named_families:
         assert(family.ndecls == family.decls_arr.len())
         total += family.decls_arr.len()
     loop retired in cl_retired_arrs: total += retired.len()
-    print("families:{cl_named.len()}:{total}:{cl_named_hidden.len()}")
+    print("families:{named_families.len()}:{total}:{named_hidden.len()}")
     print("ok")
 '''
 

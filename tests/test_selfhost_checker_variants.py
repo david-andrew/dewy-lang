@@ -1,4 +1,4 @@
-"""Bare variants: optional and union enum selection and lazy fields match frozen Jo."""
+"""Bare variants: mk_opt and union enum selection and lazy fields match frozen Jo."""
 import pytest
 
 from tests.support import compiler  # noqa: F401

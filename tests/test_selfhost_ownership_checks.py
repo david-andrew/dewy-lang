@@ -76,13 +76,13 @@ prepare = () -> int:
         loop name in ["x", "$guard1", "y"]: names.push(name)
     fields = []
     variants = []
-    params = []
+    ts_params = []
     types[1].size = 8; types[1].align = 8; types[1].flags = 2
     types[2].size = 8; types[2].align = 8; types[2].flags = 6
     types[3].size = 1; types[3].align = 1; types[3].flags = 2
-    type_format_bind(&format_input)
+    type_format_reset()
     type_layout_reset()
-    type_property_bind(&property_input)
+    type_property_reset()
     T_MATH_INT = add(TypeInfo(kind=.int_, rep=.tagged_int, size=8, align=8, flags=2))
     res = nominal("Res", 50, [1])
     structs[int(types[res].st)].drop_fn = 7

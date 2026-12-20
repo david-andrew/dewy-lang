@@ -1,4 +1,4 @@
-"""`is?` tests: rewrite selection and direct union/optional tests match frozen Jo."""
+"""`is?` tests: rewrite selection and direct union/mk_opt tests match frozen Jo."""
 import pytest
 
 from tests.support import compiler  # noqa: F401
@@ -36,8 +36,8 @@ family_annotation = (t: int) -> bool:
 istype_family = (n: int, orig: int, at: int, tt: int) -> int:
     events.push("family-test:{n}:{orig}:{at}:{tt}")
     T_FLOAT
-istype_members = (n: int, orig: int, u: int, tt: int, optional: bool) -> int:
-    events.push("members:{n}:{orig}:{u}:{tt}:{optional}")
+istype_members = (n: int, orig: int, u: int, tt: int, mk_opt: bool) -> int:
+    events.push("members:{n}:{orig}:{u}:{tt}:{mk_opt}")
     xi_members
 istype_set = (n: int, orig: int, at: int, set: int) -> int:
     events.push("set:{n}:{orig}:{at}:{set}")

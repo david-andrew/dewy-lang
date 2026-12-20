@@ -112,30 +112,29 @@ render = ():
 
 fields: Field[]
 variants: Variant[]
-sets: str[][]
-never = 0
-none_type = 0
+str_sets: str[][]
+T_NEVER = 0
 strings: {str: int} = {}
 render_grew = false
-literal = (values: str[]) -> int:
+str_set_type = (values: str[]) -> int:
     loop si in [1..structs.len()):
         set = int(structs[si].lit_set)
-        if set != 0 and sets[set] == values: return int(structs[si].type)
-    set = sets.len()
-    sets.push(values)
+        if set != 0 and str_sets[set] == values: return int(structs[si].type)
+    set = str_sets.len()
+    str_sets.push(values)
     id = types.len()
     si = structs.len()
     structs.push(StructInfo(type=i32(id), lit_set=i32(set)))
     types.push(TypeInfo(kind=.enum_, st=i32(si)))
     id
-literal_of = (t0: int) -> int:
+str_set_of = (t0: int) -> int:
     t = tu_prune(t0)
     if types[t].kind != .enum_: return 0
     int(structs[int(types[t].st)].lit_set)
-optional = (e: int) -> int:
+mk_opt = (e: int) -> int:
     t = TypeInfo(kind=.opt, elem=i32(e))
     type_intern(&t, [])
-text = (t: int) -> str:
+union_type_name = (t: int) -> str:
     events.push("text:{t}")
     if not render_grew:
         render_grew = true
@@ -145,50 +144,49 @@ text = (t: int) -> str:
             variants.push(Variant())
         assert(uu_mk_union([1]) == 1, "reentrant canonical member")
     "t{t}"
-name_id = (s: str) -> int:
+intern = (s: str) -> int:
     if let id = strings.get(s): return id
     id = strings.len() + 1
     strings[s] = id
     id
-union_host = TypeUnionHost(optional, literal_of, literal, text, text, name_id)
-union_input = TypeUnionInput(&types, &structs, &type_args, &fields, &variants, &sets, &never, &none_type, &union_host)
+union_postfix_name = (t: int) -> str: union_type_name(t)
 union_reset = ():
     reset()
     fields = []
     variants = []
-    sets = [[]]
+    str_sets = [[]]
     strings = {}
     render_grew = false
-    none_type = types.len()
+    T_NONE = types.len()
     types.push(TypeInfo(kind=.none_lit))
-    never = types.len()
+    T_NEVER = types.len()
     types.push(TypeInfo(kind=.void_, flags=8))
-    type_union_bind(&union_input)
+    type_union_reset()
 main = ():
     loop round in [0..2):
         union_reset()
-        assert(uu_mk_union([]) == none_type and uu_mk_union([never]) == none_type)
-        assert(uu_mk_union([1, 1, never]) == 1)
+        assert(uu_mk_union([]) == T_NONE and uu_mk_union([T_NEVER]) == T_NONE)
+        assert(uu_mk_union([1, 1, T_NEVER]) == 1)
         old_types = types
         old_structs = structs
         old_args = type_args
-        xs = [2, 1, 2, never]
+        xs = [2, 1, 2, T_NEVER]
         saved = xs
         u: int = int(uu_mk_union(xs))
         assert(xs == saved and render_grew)
         assert(uu_mk_union([1, 2]) == u and uu_mk_union([u, 1, u]) == u, "canonical concrete union")
         assert(tu_union_members(u) == [1, 2])
-        o: int = int(uu_mk_union([none_type, u]))
+        o: int = int(uu_mk_union([T_NONE, u]))
         assert(types[o].kind == .opt and int(types[o].elem) == u)
-        assert(uu_mk_union([o, none_type, 1]) == o, "nested optional flattening")
+        assert(uu_mk_union([o, T_NONE, 1]) == o, "nested optional flattening")
         v: int = int(uu_mk_union([4, 2]))
         assert(uu_mk_union([2, 4]) == v, "unresolved structural candidate")
         assert(tu_unify(4, 1))
         assert(uu_mk_union([v, 1]) == u, "resolved inference union flattens")
-        a = literal(["alpha"])
-        b = literal(["beta", "alpha"])
+        a = str_set_type(["alpha"])
+        b = str_set_type(["beta", "alpha"])
         lit: int = int(uu_mk_union([a, b]))
-        assert(sets[literal_of(lit)] == ["alpha", "beta"], "literal sets join in first-seen order")
+        assert(str_sets[str_set_of(lit)] == ["alpha", "beta"], "literal sets join in first-seen order")
         mixed: int = int(uu_mk_union([a, 3, b]))
         print(tu_union_members(mixed))
         assert(old_types.len() == 27 and old_structs.len() == 5 and old_args.len() == 15, "retained arena snapshots")
@@ -197,7 +195,7 @@ main = ():
         loop s in structs: print("struct:{s.type}:{s.fields}:{s.nfields}:{s.variants}:{s.nvariants}:{s.targs}:{s.ntargs}:{s.name}:{s.lit_set}")
         loop f in fields: print("field:{f.name}:{f.type}:{f.offset}:{f.boxed}")
         loop v in variants: print("variant:{v.name}:{v.fields}:{v.nfields}:{v.tag}:{v.value}")
-        print(sets)
+        print(str_sets)
     print("ok")
 
 '''

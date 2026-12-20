@@ -145,17 +145,21 @@ zc_host = CheckerCallHost(zc_members_host, zc_spread_host)
 zc_input = CheckerCallInput(&lists, &locals, &zc_members, &zc_set, &zc_host, &names, &zc_marks, &zc_marks, &fns)
 zc_binding = checker_call_bind(&zc_input)
 # The call queries (intrinsic names, families) call_by_name reads.
-cq_names: int[] = [0]
-cq_set = 9
-cq_order_host = (n: int, given: int[], final: int[]): events.push("order:{n}")
-cq_overlap_host = (type_args: int[], mask: int, pos: int): events.push("overlap:{mask}")
-cq_float_host = (n: int): events.push("float:{n}")
-cq_float_names: int[] = [0, 0, 0, 0]
-cq_habit_host = (n: int, name: int, type_args: int[]): events.push("habit:{n}")
-cq_host = CheckerCallQueryHost(cq_order_host, cq_overlap_host, cq_float_host, cq_habit_host)
-cq_family: int[]
-cq_input = CheckerCallQueryInput(&nodes, &lists, &files, &cq_names, &cq_set, &fns, &cq_float_names, &cq_host, &syms, &names, &cq_family, &cq_family, &cq_family, &cq_family, &cq_family, &cq_family)
-cq_binding = checker_call_queries_bind(&cq_input)
+intrinsic_names: int[] = [0]
+dewy_set_name = 9
+call_order_rest = (n: int, given: int[], final: int[]): events.push("order:{n}")
+mutable_arguments_rest = (type_args: int[], mask: int, pos: int): events.push("overlap:{mask}")
+float_key_rest = (n: int): events.push("float:{n}")
+float_key_names: int[] = [0, 0, 0, 0]
+habit_rest = (n: int, name: int, type_args: int[]): events.push("habit:{n}")
+id_dewy_len = 41
+id_dewy_ptr = 42
+prelude_syms: int[]
+name_first: int[]
+name_mod: int[]
+name_sym: int[]
+name_next: int[]
+habit_names: int[]
 xe_inputs = CheckerExprInput(&nodes, &types, &files, &syms, &xe_scope, &ctxs, &cx, &xe_at, &xe_mods, &xe_found, &xe_ticks, &xe_struct, &xe_sentinel_name, &xe_temperature_on, &xe_values_on, &xe_watch_counts, &xe_checked, &T_BOOL, &T_INT, &T_U64, &T_MATH_INT, &xe_right_at)
 xe_binding = checker_expr_bind(&xe_inputs)
 sym_of = (kind: SK, ref: int) -> int:

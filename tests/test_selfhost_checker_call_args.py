@@ -9,6 +9,10 @@ from tests.test_selfhost_checker_expr import DRIVER as EXPR, JO_DOUBLES, STEMS
 pytestmark = pytest.mark.nightly
 
 DRIVER = EXPR + r'''
+# (the modules a callee's name is looked up in: none uses another)
+mod_bits: int[] = [0, 0, 0, 0, 0, 0, 0, 0]
+mod_uses: int[][] = [[], [], [], [], [], [], [], []]
+named_first: int[] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 cz_members = 0
 cz_members_host = (n: int):
     events.push("members:{n}")
@@ -19,7 +23,7 @@ cz_spread_host = (n: int):
     nodes[n].kind = .record_lit
 cz_host = CheckerCallHost(cz_members_host, cz_spread_host)
 cz_marks: bool[]
-cz_input = CheckerCallInput(&lists, &locals, &cz_members, &cq_set, &cz_host, &names, &cz_marks, &cz_marks, &fns)
+cz_input = CheckerCallInput(&lists, &locals, &cz_members, &dewy_set_name, &cz_host, &names, &cz_marks, &cz_marks, &fns)
 cz_binding = checker_call_bind(&cz_input)
 # An unchecked node of kind k with children, in a Dewy file.
 raw = (k: NK, children: int[] = [], a: int = 0) -> int:

@@ -9,25 +9,22 @@ pytestmark = pytest.mark.nightly
 
 DRIVER = RESOLVER.split('main = ():')[0] + r'''
 intrinsic_names: int[] = [0, 3, 0, 1]
-set_name = 2
-order_host = (n: int, given: int[], final: int[]): print("order:{n}:{given}:{final}")
-overlap_host = (type_args: int[], mask: int, pos: int): print("overlap:{type_args}:{mask}:{pos}")
-float_host = (n: int): print("float_key")
-habit_host = (n: int, name: int, type_args: int[]): print("habit:{name}:{type_args.len()}")
+dewy_set_name = 2
+call_order_rest = (n: int, given: int[], final: int[]): print("order:{n}:{given}:{final}")
+mutable_arguments_rest = (type_args: int[], mask: int, pos: int): print("overlap:{type_args}:{mask}:{pos}")
+float_key_rest = (n: int): print("float_key")
+habit_rest = (n: int, name: int, type_args: int[]): print("habit:{name}:{type_args.len()}")
 habit_names: int[] = [30, 31, 32, 33, 34, 35, 36, 37, 38]
-query_fns: FnInst[] = [FnInst()]
-float_names: int[] = [20, 21, 22, 23]
-query_host = CheckerCallQueryHost(order_host, overlap_host, float_host, habit_host)
+fns: FnInst[] = [FnInst()]
+float_key_names: int[] = [20, 21, 22, 23]
 # (name families: syms 1-3 functions, 4 a global; the prelude binds names 1 and `_p`, module
 # 0 binds name 2 and module 1 names 2 and `__q`; module 2 binds name 2 to a global)
-query_syms: Sym[] = [Sym(), Sym(kind = .fns), Sym(kind = .fns), Sym(kind = .fns), Sym(kind = .global)]
+syms: Sym[] = [Sym(), Sym(kind = .fns), Sym(kind = .fns), Sym(kind = .fns), Sym(kind = .global)]
 prelude_syms: int[] = [0, 1, 0]
 name_first: int[] = [0, 0, 4]
 name_mod: int[] = [0, 1, 1, 2]
 name_sym: int[] = [2, 3, 1, 4]
 name_next: int[] = [0, 1, 0, 2]
-query_input = CheckerCallQueryInput(&nodes, &lists, &files, &intrinsic_names, &set_name, &query_fns, &float_names, &query_host, &query_syms, &names, &prelude_syms, &name_first, &name_mod, &name_sym, &name_next, &habit_names)
-query_binding = checker_call_queries_bind(&query_input)
 mk = (kind: NK, flags: int = 0, t: int = 0, children: int[] = []) -> int:
     n = node(kind, 0, 0, 0, children)
     nodes[n].flags = i32(flags); nodes[n].type = i32(t)
@@ -118,10 +115,10 @@ main = ():
             params.push(param)
         decl = if shape[2] == 0 and shape[0] == 0: 0 else: mk(.fn_, 0, 0, params)
         if decl != 0: nodes[decl].name = i32(shape[0])
-        query_fns.push(FnInst(decl = i32(decl)))
+        fns.push(FnInst(decl = i32(decl)))
         type_args: int[]
         loop i in [0..shape[1]): type_args.push(small)
-        site = mk(.call, 0, 0, type_args); nodes[site].sym = i32(query_fns.len() - 1)
+        site = mk(.call, 0, 0, type_args); nodes[site].sym = i32(fns.len() - 1)
         map_float_key(site)
     pn = intern("_p")
     qn = intern("__q")

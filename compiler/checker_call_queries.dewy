@@ -3,7 +3,22 @@ $runtime_checks
 from p"node_store.dewy" import (NK Node call_waits_never node_aux2 node_op)
 from p"call_wait_inference.dewy" import (call_waits)
 from p"source_types.dewy" import SrcFile
-from p"checker_state.dewy" import (FnInst Sym FnCtx ml_slots_p ml_slots_n ml_mod_bits)
+from p"checker_state.dewy" import (FnInst Sym FnCtx ml_slots_p ml_slots_n)
+from p"argument_order.dewy" import (call_order_rest)
+from p"expr.jo" import (dewy_set_name float_key_names habit_names intrinsic_names cin_mark exact_named named_families named_first named_hidden rational_module_found rational_reach surface_hidden)
+from p"util.jo" import (files names)
+from p"float_ops.dewy" import (float_key_rest)
+from p"check.jo" import (fns name_first name_mod name_next name_sym prelude_syms syms ctxs cx demanded home_first home_mod home_next homes_built ml_name_tick mod_bits mod_uses prelude_used ml_struct)
+from p"game_call_checks.dewy" import (habit_rest)
+from p"ast.jo" import (lists nodes)
+from p"mutable_argument_routes.dewy" import (mutable_arguments_rest)
+from p"call_lookup_context.dewy" import (cin_grow named_grow prelude_reach)
+from p"rational_lookup.dewy" import (collect_rational)
+from p"checker_module_lookup.dewy" import (demand_name)
+from p"prelude_ops.dewy" import (dewy_prelude_module)
+from p"prelude.jo" import (dp_by_name dp_mods dp_scanned)
+from p"ide.dewy" import (ide_on)
+from p"checker_home_index.dewy" import (use_home)
 # Questions the call checker asks of a call's names and arguments: which intrinsic a
 # name is, whether an argument takes its type from the parameter it meets (so it is
 # checked after the overload is picked), and the common cases of two per-call checks
@@ -14,105 +29,46 @@ from p"checker_state.dewy" import (FnInst Sym FnCtx ml_slots_p ml_slots_n ml_mod
 # Frozen ordinals: Tok.minus 59; NF_CHECKED 128, NF_FNREF_ARG 4096, NF_COMPREHENSION
 # 67108864.
 CGWord:type=int64<overflow='wrap'>
-CheckerCallQueryHost:type=[
-    order:<(node:int64 given:array<int64> final:array<int64>):>void>
-    overlap:<(args:array<int64> mask:int64 pos:int64):>void>
-    float_key:<(node:int64):>void>
-    habit:<(node:int64 name:int64 args:array<int64>):>void>
+# Frozen NK ordinals: ident=7 field=8 index=11 typeapply=84 (1, context-dependent when flagged);
+# none_lit=5 dotname=9 call=10 unary=12 hole=28 lambda=19 array=20 map_lit=21 if_=23 match_=24
+# block=31 record_lit=75 matrix=76 parallel_region=87 (2, decided by ctx_dependent_slow).
+const CG_CTX_NK:array<uint8 length=256>=[
+    0 0 0 0 0 2 0 1 1 2 2 1 2 0 0 0 \
+    0 0 0 2 2 2 0 2 2 0 0 0 2 0 0 2 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 2 2 0 0 0 \
+    0 0 0 0 1 0 0 2 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
 ]
-CheckerCallQueryInput:type=[
-    nodes:ptr<array<Node>>
-    lists:ptr<array<int32>>
-    files:ptr<array<SrcFile>>
-    intrinsic_names:ptr<array<int64>>
-    set_name:ptr<int64>
-    fns:ptr<array<FnInst>>
-    float_key_names:ptr<array<int64>>
-    host:ptr<CheckerCallQueryHost>
-    syms:ptr<array<Sym>>
-    names:ptr<array<string>>
-    prelude_syms:ptr<array<int64>>
-    name_first:ptr<array<int64>>
-    name_mod:ptr<array<int64>>
-    name_sym:ptr<array<int64>>
-    name_next:ptr<array<int64>>
-    habit_names:ptr<array<int64>>
-]
-let cg_nodes:ptr<array<Node>>=$unsafe (uint64(0) as ptr<array<Node>>)
-let cg_lists:ptr<array<int32>>=$unsafe (uint64(0) as ptr<array<int32>>)
-let cg_files:ptr<array<SrcFile>>=$unsafe (uint64(0) as ptr<array<SrcFile>>)
-let cg_intrinsic_names:ptr<array<int64>>=$unsafe (uint64(0) as ptr<array<int64>>)
-let cg_set_name:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let cg_fns:ptr<array<FnInst>>=$unsafe (uint64(0) as ptr<array<FnInst>>)
-let cg_float_key_names:ptr<array<int64>>=$unsafe (uint64(0) as ptr<array<int64>>)
-let cg_host:ptr<CheckerCallQueryHost>=$unsafe (uint64(0) as ptr<CheckerCallQueryHost>)
-let cg_syms:ptr<array<Sym>>=$unsafe (uint64(0) as ptr<array<Sym>>)
-let cg_names:ptr<array<string>>=$unsafe (uint64(0) as ptr<array<string>>)
-let cg_prelude_syms:ptr<array<int64>>=$unsafe (uint64(0) as ptr<array<int64>>)
-let cg_name_first:ptr<array<int64>>=$unsafe (uint64(0) as ptr<array<int64>>)
-let cg_name_mod:ptr<array<int64>>=$unsafe (uint64(0) as ptr<array<int64>>)
-let cg_name_sym:ptr<array<int64>>=$unsafe (uint64(0) as ptr<array<int64>>)
-let cg_name_next:ptr<array<int64>>=$unsafe (uint64(0) as ptr<array<int64>>)
-let cg_habit_names:ptr<array<int64>>=$unsafe (uint64(0) as ptr<array<int64>>)
-let cg_ctx_tbl:array<uint8>=[]
-let cg_ctx_p:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
-cg_init_ctx_tbl=():>void=>$unsafe {
-    cg_ctx_tbl=fill(uint8(0) 256)
-    let p=cg_ctx_tbl.ptr
-    let k1:array<NK>=['ident' 'field' 'typeapply' 'index']
-    let k2:array<NK>=['unary' 'dotname' 'lambda' 'none_lit' 'hole' 'record_lit' 'if_' 'match_' 'block' 'parallel_region' 'map_lit' 'call' 'array' 'matrix']
-    if size_of<NK> =? 1 {
-        let k1p=k1.ptr as ptr<uint8>
-        loop i in [0..k1.length) {p[int64(k1p[i])]=uint8(1)}
-        let k2p=k2.ptr as ptr<uint8>
-        loop i in [0..k2.length) {p[int64(k2p[i])]=uint8(2)}
-    } else {
-        let k1p=k1.ptr as ptr<uint32>
-        loop i in [0..k1.length) {p[int64(k1p[i])]=uint8(1)}
-        let k2p=k2.ptr as ptr<uint32>
-        loop i in [0..k2.length) {p[int64(k2p[i])]=uint8(2)}
-    }
-    cg_ctx_p=p
-}
-checker_call_queries_bind=(input:ptr<CheckerCallQueryInput>):>CGWord=>$unsafe {
-    cg_nodes=input[0].nodes
-    cg_lists=input[0].lists
-    cg_files=input[0].files
-    cg_intrinsic_names=input[0].intrinsic_names
-    cg_set_name=input[0].set_name
-    cg_fns=input[0].fns
-    cg_float_key_names=input[0].float_key_names
-    cg_host=input[0].host
-    cg_syms=input[0].syms
-    cg_names=input[0].names
-    cg_prelude_syms=input[0].prelude_syms
-    cg_name_first=input[0].name_first
-    cg_name_mod=input[0].name_mod
-    cg_name_sym=input[0].name_sym
-    cg_name_next=input[0].name_next
-    cg_habit_names=input[0].habit_names
-    if cg_ctx_p =? (uint64(0) as ptr<uint8>) {cg_init_ctx_tbl()}
-    0
-}
 # The intrinsic (its index in the table) an interned name names, or -1.
 intrinsic_of=(name:CGWord):>CGWord=>$unsafe {
-    if name >=? 0 and name <? cg_intrinsic_names[0].length {return cg_intrinsic_names[0].ptr[name] - 1}
+    if name >=? 0 and name <? intrinsic_names.length {return intrinsic_names.ptr[name] - 1}
     -1
 }
 # A literal too wide for a word (a call the reader marked), possibly negated.
 cg_oversized=(a:CGWord):>bool=>$unsafe {
-    let nd=cg_nodes[0].ptr + a
+    let nd=nodes.ptr + a
     if nd[0].kind =? 'unary' and node_op(nd[0].op_ext) =? 59 {return cg_oversized(CGWord(nd[0].a))}
     nd[0].kind =? 'call' and node_aux2(nd[0].op_ext) =? -1
 }
-cg_dewy=(pos:int64):>bool=>$unsafe {cg_files[0].ptr[pos >> 40].is_dewy}
+cg_dewy=(pos:int64):>bool=>$unsafe {files.ptr[pos >> 40].is_dewy}
 # Does argument a take its type from its parameter: an unchecked Dewy literal (array,
 # map, set, record, conditional, comprehension), a lambda, `none`, a hole, `.v`, a
 # function named as a value, an oversized literal?
 # (out of ctx_dependent, which is hot)
 ctx_call_waits=(a:CGWord name:CGWord):>bool=>$unsafe {
     if name <? call_waits_never.length and call_waits_never.ptr[name] {return false}
-    if not cg_dewy(cg_nodes[0].ptr[a].pos) {return false}
+    if not cg_dewy(nodes.ptr[a].pos) {return false}
     call_waits(a) not=? 0
 }
 ctx_array_waits=(a:CGWord):>bool=>$unsafe {
@@ -120,34 +76,34 @@ ctx_array_waits=(a:CGWord):>bool=>$unsafe {
     true
 }
 ctx_dependent_call=(a:CGWord):>bool=>$unsafe {
-    let nd=cg_nodes[0].ptr + a
+    let nd=nodes.ptr + a
     if node_aux2(nd[0].op_ext) =? -1 {return true}
     if nd[0].type =? 0 {
         let callee_index=CGWord(nd[0].a)
-        let cn=cg_nodes[0].ptr + callee_index
+        let cn=nodes.ptr + callee_index
         let ck=cn[0].kind
-        if nd[0].nlist =? 1 and ck =? 'ident' and CGWord(cn[0].name) =? cg_set_name[0] {return true}
+        if nd[0].nlist =? 1 and ck =? 'ident' and CGWord(cn[0].name) =? dewy_set_name {return true}
         if ck =? 'dotname' {return true}
         if ck =? 'ident' {return ctx_call_waits(a CGWord(cn[0].name))}
-        if ck =? 'field' and nd[0].nlist =? 0 and cg_nodes[0].ptr[CGWord(cn[0].a)].kind =? 'ident' and cg_dewy(nd[0].pos) {return call_waits(a) not=? 0}
+        if ck =? 'field' and nd[0].nlist =? 0 and nodes.ptr[CGWord(cn[0].a)].kind =? 'ident' and cg_dewy(nd[0].pos) {return call_waits(a) not=? 0}
     }
     false
 }
 ctx_dependent_array=(a:CGWord):>bool=>$unsafe {
-    let nd=cg_nodes[0].ptr + a
+    let nd=nodes.ptr + a
     let count=CGWord(nd[0].nlist)
     if count =? 0 {return nd[0].b =? 0}
     if nd[0].type =? 0 and (CGWord(nd[0].flags) & 128) =? 0 and cg_dewy(nd[0].pos) {return ctx_array_waits(a)}
     let base=CGWord(nd[0].list)
     let i:CGWord=0
     loop i <? count {
-        if ctx_dependent(CGWord(cg_lists[0].ptr[base + i])) {return true}
+        if ctx_dependent(CGWord(lists.ptr[base + i])) {return true}
         i=i + 1
     }
     false
 }
 ctx_dependent_slow=(a:CGWord):>bool=>$unsafe {
-    let nd=cg_nodes[0].ptr + a
+    let nd=nodes.ptr + a
     match nd[0].kind {
         <'unary'> => node_op(nd[0].op_ext) =? 59 and cg_oversized(CGWord(nd[0].a))
         <'dotname'> => nd[0].type =? 0
@@ -163,23 +119,23 @@ ctx_dependent_slow=(a:CGWord):>bool=>$unsafe {
     }
 }
 ctx_dependent=(a:CGWord):>bool=>$unsafe {
-    let nd=cg_nodes[0].ptr + a
-    let cls=cg_ctx_p[CGWord((nd as ptr<uint8>)[0])]
+    let nd=nodes.ptr + a
+    let cls=CG_CTX_NK[CGWord((nd as ptr<uint8>)[0])]
     if cls =? 0 {return false}
     if cls =? 1 {return (CGWord(nd[0].flags) & 4096) not=? 0}
     ctx_dependent_slow(a)
 }
 cg_unnamed=(a:CGWord):>CGWord=>$unsafe {
-    let nd=cg_nodes[0].ptr + a
+    let nd=nodes.ptr + a
     if nd[0].kind =? 'namedarg' {return CGWord(nd[0].a)}
     a
 }
-cg_order=(n:CGWord given:array<int64> final:array<int64>):>void=>$unsafe {cg_host[0].order(n given final)}
+cg_order=(n:CGWord given:array<int64> final:array<int64>):>void=>$unsafe {call_order_rest(n given final)}
 # A Dewy call's argument order (given as written, final by parameter): nothing to record
 # when the written arguments are already in parameter order (omitted trailing defaults
 # follow them); otherwise the host records the order.
 save_call_order=(n:CGWord given:array<int64> final:array<int64>):>void=>$unsafe {
-    if not cg_dewy(cg_nodes[0].ptr[n].pos) {return}
+    if not cg_dewy(nodes.ptr[n].pos) {return}
     let count=given.length
     if count >? final.length {
         cg_order(n given final)
@@ -200,28 +156,28 @@ save_call_order=(n:CGWord given:array<int64> final:array<int64>):>void=>$unsafe 
 # two there is nothing to compare; otherwise the host compares them.
 check_mutable_arguments=(args:array<int64> mask:CGWord pos:CGWord):>void=>$unsafe {
     if mask =? 0 or (mask & (mask - 1)) =? 0 {return}
-    cg_host[0].overlap(args mask pos)
+    mutable_arguments_rest(args mask pos)
 }
 # A call of a library set or map whose key type holds floats owes a key proof (floats.jo).
 # Without a host call: a declaration with no parameters; one argument to a function not
 # named `__dewy_make_set` or `set`; parameter 1 not named `k` or `value` (the interned
 # names, in that order). The host tests the library and the key type.
 map_float_key=(n:CGWord):>void=>$unsafe {
-    let np=cg_nodes[0].ptr
+    let np=nodes.ptr
     let fi=CGWord(np[n].sym)
-    let f=cg_fns[0].ptr + fi
+    let f=fns.ptr + fi
     if f[0].float_key_checked =? uint8(1) {return}
     let d=CGWord(f[0].decl)
     if d =? 0 {f[0].float_key_checked=uint8(1); return}
     let dn=np + d
     let nd=CGWord(dn[0].nlist)
     if nd <? 1 {f[0].float_key_checked=uint8(1); return}
-    let names=cg_float_key_names[0].ptr
+    let names=float_key_names.ptr
     let nm=CGWord(dn[0].name)
     let name_hit=nm =? names[0] or nm =? names[1]
     let p1_hit=false
     if nd >=? 2 {
-        let p=CGWord(np[CGWord(cg_lists[0].ptr[CGWord(dn[0].list) + 1])].name)
+        let p=CGWord(np[CGWord(lists.ptr[CGWord(dn[0].list) + 1])].name)
         p1_hit=p =? names[2] or p =? names[3]
     }
     if not name_hit and not p1_hit {f[0].float_key_checked=uint8(1); return}
@@ -231,7 +187,7 @@ map_float_key=(n:CGWord):>void=>$unsafe {
     } else {
         if not p1_hit or nn <? 2 {return}
     }
-    cg_host[0].float_key(n)
+    float_key_rest(n)
 }
 # The function family a module's own table binds an interned name to (m < 0: the
 # prelude's), read from the indexed tables check.jo keeps beside its maps: the family's
@@ -241,23 +197,23 @@ map_float_key=(n:CGWord):>void=>$unsafe {
 name_family=(m:CGWord name:CGWord hide:CGWord):>CGWord=>$unsafe {
     let s:CGWord=0
     if m <? 0 {
-        if name <? cg_prelude_syms[0].length {s=cg_prelude_syms[0].ptr[name]}
+        if name <? prelude_syms.length {s=prelude_syms.ptr[name]}
     } else {
-        if name <? cg_name_first[0].length {
-            let e=cg_name_first[0].ptr[name]
+        if name <? name_first.length {
+            let e=name_first.ptr[name]
             loop e not=? 0 {
-                if cg_name_mod[0].ptr[e - 1] =? m {
-                    s=cg_name_sym[0].ptr[e - 1]
+                if name_mod.ptr[e - 1] =? m {
+                    s=name_sym.ptr[e - 1]
                     e=0
                 } else {
-                    e=cg_name_next[0].ptr[e - 1]
+                    e=name_next.ptr[e - 1]
                 }
             }
         }
     }
     if s =? 0 {return 0}
     if hide not=? 0 {
-        let nhdr=(cg_names[0].ptr as ptr<ptr<uint8>>)[name]
+        let nhdr=(names.ptr as ptr<ptr<uint8>>)[name]
         if nhdr not=? (uint64(0) as ptr<uint8>) {
             let nlen=(nhdr as ptr<int64>)[1]
             if nlen >=? 1 and nhdr[24] =? uint8(95) {
@@ -265,7 +221,7 @@ name_family=(m:CGWord name:CGWord hide:CGWord):>CGWord=>$unsafe {
             }
         }
     }
-    if cg_syms[0].ptr[s].kind not=? 'fns' {return 0}
+    if syms.ptr[s].kind not=? 'fns' {return 0}
     s
 }
 # A call written as another language's habit (`push()` for push_transform, `line` with
@@ -273,7 +229,7 @@ name_family=(m:CGWord name:CGWord hide:CGWord):>CGWord=>$unsafe {
 # host call: a name that is none of them (interned line, text, clear, fill, push, pop,
 # map, atan, random, in that order), or an argument count the habit cannot have.
 habit_call_check=(n:CGWord name:CGWord args:array<int64>):>void=>$unsafe {
-    let h=cg_habit_names[0].ptr
+    let h=habit_names.ptr
     let na=args.length
     let maybe=false
     if name =? h[0] {maybe=na >=? 4}
@@ -282,7 +238,7 @@ habit_call_check=(n:CGWord name:CGWord args:array<int64>):>void=>$unsafe {
     if name =? h[4] or name =? h[5] {maybe=na =? 0}
     if name =? h[6] {maybe=na =? 5}
     if name =? h[7] {maybe=na =? 2}
-    if maybe {cg_host[0].habit(n name args)}
+    if maybe {habit_rest(n name args)}
 }
 # A call's function family by name, gathered in `out` (each declaration once): the
 # current module's (collect_fns) or a given module's (collect_module) own table, its
@@ -292,15 +248,6 @@ habit_call_check=(n:CGWord name:CGWord args:array<int64>):>void=>$unsafe {
 # prelude module, 2 a Dewy file); the host loads what a name demands first, builds the
 # use homes once, loads a Dewy prelude module, and answers the rational reach.
 # O(declarations collected + modules binding the name + uses).
-CheckerCollectHost:type=[
-    demand:<(name:int64):>void>
-    use_home:<(m:int64 name:int64):>int64>
-    prelude_module:<(name:int64):>int64>
-    prelude_reach:<(m:int64 dm:int64):>void>
-    rational:<(m:int64 name:int64 @out:array<int64>):>void>
-    cin_grow:<(d:int64):>void>
-    named_grow:<(name:int64):>void>
-]
 # A collect_named family kept while its name's stamp stands: by name through next (an entry
 # + 1; 0 ends it), for the module asked from (-1 the current one's) and the module checked in,
 # its declaration array and the spellings it hid (a span of named_hidden).
@@ -317,72 +264,21 @@ NamedFamily:type=[
     nhidden:int64=0
     decls_arr:array<int64>=[]
 ]
-CheckerCollectInput:type=[
-    contexts:ptr<array<FnCtx>>
-    context:ptr<int64>
-    mod_bits:ptr<array<int64>>
-    mod_uses:ptr<array<array<int64>>>
-    homes_built:ptr<bool>
-    prelude_used:ptr<array<bool>>
-    home_first:ptr<array<int64>>
-    home_mod:ptr<array<int64>>
-    home_next:ptr<array<int64>>
-    demanded:ptr<array<bool>>
-    dp_scanned:ptr<bool>
-    dp_by_name:ptr<array<int64>>
-    dp_mods:ptr<array<int64>>
-    rational_found:ptr<int64>
-    rational_reach:ptr<array<int64>>
-    exact_named:ptr<array<bool>>
-    cin_mark:ptr<array<int32>>
-    surface_hidden:ptr<array<int64>>
-    host:ptr<CheckerCollectHost>
-    ide:ptr<bool>
-    ml_name_tick:ptr<array<int64>>
-    ml_struct:ptr<int64>
-    named_first:ptr<array<int64>>
-    named:ptr<array<NamedFamily>>
-    named_hidden:ptr<array<int64>>
-]
-let cl_in:ptr<CheckerCollectInput>=$unsafe (uint64(0) as ptr<CheckerCollectInput>)
-let cl_g_ide:ptr<bool>=$unsafe (uint64(0) as ptr<bool>)
-let cl_g_context:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let cl_g_contexts:ptr<array<FnCtx>>=$unsafe (uint64(0) as ptr<array<FnCtx>>)
-let cl_g_mod_bits:ptr<array<int64>>=$unsafe (uint64(0) as ptr<array<int64>>)
-let cl_g_ml_tick:ptr<array<int64>>=$unsafe (uint64(0) as ptr<array<int64>>)
-let cl_g_ml_struct:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let cl_g_named_first:ptr<array<int64>>=$unsafe (uint64(0) as ptr<array<int64>>)
-let cl_g_named:ptr<array<NamedFamily>>=$unsafe (uint64(0) as ptr<array<NamedFamily>>)
-let cl_g_surface_hidden:ptr<array<int64>>=$unsafe (uint64(0) as ptr<array<int64>>)
 let cl_pass:CGWord=0
 let cl_retired_arrs:array<array<int64>>=[]
-checker_collect_bind=(input:ptr<CheckerCollectInput>):>CGWord=>$unsafe {
-    cl_in=input
-    cl_g_ide=input[0].ide
-    cl_g_context=input[0].context
-    cl_g_contexts=input[0].contexts
-    cl_g_mod_bits=input[0].mod_bits
-    ml_mod_bits=input[0].mod_bits
-    cl_g_ml_tick=input[0].ml_name_tick
-    cl_g_ml_struct=input[0].ml_struct
-    cl_g_named_first=input[0].named_first
-    cl_g_named=input[0].named
-    cl_g_surface_hidden=input[0].surface_hidden
-    0
-}
 cl_cur_mod=():>CGWord=>$unsafe {
-    let c=cl_g_context[0]
-    if c >=? 0 {return CGWord(cl_g_contexts[0].ptr[c].mod)}
+    let c=cx
+    if c >=? 0 {return CGWord(ctxs.ptr[c].mod)}
     0
 }
 cl_demand=(name:CGWord):>void=>$unsafe {
-    if name <? cl_in[0].demanded[0].length and cl_in[0].demanded[0].ptr[name] {return}
-    cl_in[0].host[0].demand(name)
+    if name <? demanded.length and demanded.ptr[name] {return}
+    demand_name(name)
 }
-cl_marked=(d:CGWord):>bool=>$unsafe {d <? cl_in[0].cin_mark[0].length and CGWord(cl_in[0].cin_mark[0].ptr[d]) =? cl_pass}
+cl_marked=(d:CGWord):>bool=>$unsafe {d <? cin_mark.length and CGWord(cin_mark.ptr[d]) =? cl_pass}
 cl_mark=(d:CGWord):>void=>$unsafe {
-    if d >=? cl_in[0].cin_mark[0].length {cl_in[0].host[0].cin_grow(d)}
-    cl_in[0].cin_mark[0].ptr[d]=int32<overflow='wrap'>(cl_pass)
+    if d >=? cin_mark.length {cin_grow(d)}
+    cin_mark.ptr[d]=int32<overflow='wrap'>(cl_pass)
 }
 # Module m's family of name (m < 0: the prelude's; hide as name_family's, bit 4: bare call,
 # hiding Dewy member-only methods), the declarations not in `out` yet.
@@ -391,9 +287,9 @@ collect_in=(m:CGWord name:CGWord hide:CGWord @out:array<int64>):>void=>$unsafe {
     let s=name_family(m name hide & 3)
     if s =? 0 {return}
     let cm=cl_cur_mod()
-    let dewy=cm >=? 0 and (cl_in[0].mod_bits[0].ptr[cm] & 2) not=? 0
+    let dewy=cm >=? 0 and (mod_bits.ptr[cm] & 2) not=? 0
     let count=out.length
-    let sp=cg_syms[0].ptr
+    let sp=syms.ptr
     if count =? 0 and sp[s].next =? 0 {
         let d=CGWord(sp[s].decl)
         let surface=CGWord(sp[s].surface)
@@ -401,13 +297,13 @@ collect_in=(m:CGWord name:CGWord hide:CGWord @out:array<int64>):>void=>$unsafe {
             if surface =? 0 or surface =? 1 or (member_ok and (surface =? 3 or surface =? 4)) {
                 out.push(d)
             } else if surface =? 2 {
-                cl_in[0].surface_hidden[0].push(d)
+                surface_hidden.push(d)
             }
         } else {
             if surface =? 0 or surface =? 2 or surface =? 3 {
                 out.push(d)
             } else {
-                cl_in[0].surface_hidden[0].push(d)
+                surface_hidden.push(d)
             }
         }
         return
@@ -420,7 +316,7 @@ collect_in=(m:CGWord name:CGWord hide:CGWord @out:array<int64>):>void=>$unsafe {
             let surface=CGWord(sym[0].surface)
             let visible=if dewy {surface =? 0 or surface =? 1 or (member_ok and (surface =? 3 or surface =? 4))} else {surface =? 0 or surface =? 2 or surface =? 3}
             if not visible {
-                if (dewy and surface =? 2) or (not dewy and (surface =? 1 or surface =? 4)) {cl_in[0].surface_hidden[0].push(d)}
+                if (dewy and surface =? 2) or (not dewy and (surface =? 1 or surface =? 4)) {surface_hidden.push(d)}
             } else {
                 let ncur=out.length
                 let op=out.ptr
@@ -441,7 +337,7 @@ collect_in=(m:CGWord name:CGWord hide:CGWord @out:array<int64>):>void=>$unsafe {
                             let s2=CGWord(sym2[0].surface)
                             let v2=if dewy {s2 =? 0 or s2 =? 1 or (member_ok and (s2 =? 3 or s2 =? 4))} else {s2 =? 0 or s2 =? 2 or s2 =? 3}
                             if not v2 {
-                                if (dewy and s2 =? 2) or (not dewy and (s2 =? 1 or s2 =? 4)) {cl_in[0].surface_hidden[0].push(d2)}
+                                if (dewy and s2 =? 2) or (not dewy and (s2 =? 1 or s2 =? 4)) {surface_hidden.push(d2)}
                             } else if not cl_marked(d2) {out.push(d2); cl_mark(d2)}
                             o=CGWord(sym2[0].next)
                         }
@@ -466,7 +362,7 @@ collect_in=(m:CGWord name:CGWord hide:CGWord @out:array<int64>):>void=>$unsafe {
         let surface=CGWord(sym[0].surface)
         let visible=if dewy {surface =? 0 or surface =? 1 or (member_ok and (surface =? 3 or surface =? 4))} else {surface =? 0 or surface =? 2 or surface =? 3}
         if not visible {
-            if (dewy and surface =? 2) or (not dewy and (surface =? 1 or surface =? 4)) {cl_in[0].surface_hidden[0].push(d)}
+            if (dewy and surface =? 2) or (not dewy and (surface =? 1 or surface =? 4)) {surface_hidden.push(d)}
         } else if not cl_marked(d) {
             out.push(d)
             cl_mark(d)
@@ -476,15 +372,15 @@ collect_in=(m:CGWord name:CGWord hide:CGWord @out:array<int64>):>void=>$unsafe {
 }
 # (the one use of m whose table can bind name, -1 none, -2 each use asked in order)
 cl_use_home=(m:CGWord name:CGWord):>CGWord=>$unsafe {
-    if not cl_in[0].homes_built[0] {return cl_in[0].host[0].use_home(m name)}
-    if m <? cl_in[0].prelude_used[0].length and cl_in[0].prelude_used[0].ptr[m] {return -2}
-    if name >=? cl_in[0].home_first[0].length {return -1}
-    let h=cl_in[0].home_first[0].ptr[name]
+    if not homes_built {return use_home(m name)}
+    if m <? prelude_used.length and prelude_used.ptr[m] {return -2}
+    if name >=? home_first.length {return -1}
+    let h=home_first.ptr[name]
     if h =? 0 {return -1}
     h=h - 1
-    if cl_in[0].home_next[0].ptr[h] not=? 0 {return -2}
-    let hm=cl_in[0].home_mod[0].ptr[h]
-    let uses=cl_in[0].mod_uses[0].ptr + m
+    if home_next.ptr[h] not=? 0 {return -2}
+    let hm=home_mod.ptr[h]
+    let uses=mod_uses.ptr + m
     let i:CGWord=0
     loop i <? uses[0].length {
         if uses[0].ptr[i] =? hm {return hm}
@@ -493,22 +389,22 @@ cl_use_home=(m:CGWord name:CGWord):>CGWord=>$unsafe {
     -1
 }
 cl_bound_in=(m:CGWord name:CGWord):>bool=>$unsafe {
-    if name >=? cl_in[0].home_first[0].length {return false}
-    let h=cl_in[0].home_first[0].ptr[name]
+    if name >=? home_first.length {return false}
+    let h=home_first.ptr[name]
     loop h not=? 0 {
-        if cl_in[0].home_mod[0].ptr[h - 1] =? m {return true}
-        h=cl_in[0].home_next[0].ptr[h - 1]
+        if home_mod.ptr[h - 1] =? m {return true}
+        h=home_next.ptr[h - 1]
     }
     false
 }
 collect_module_demanded=(m:CGWord name:CGWord @out:array<int64>):>void=>$unsafe {
     if m <? 0 {return}
-    if (cl_in[0].mod_bits[0].ptr[m] & 1) not=? 0 {
+    if (mod_bits.ptr[m] & 1) not=? 0 {
         collect_in(-1 name 0 @out)
         return
     }
     collect_in(m name 0 @out)
-    let nu=cl_in[0].mod_uses[0].ptr[m].length
+    let nu=mod_uses.ptr[m].length
     if nu =? 0 {return}
     let h=cl_use_home(m name)
     if h >=? 0 {
@@ -518,8 +414,8 @@ collect_module_demanded=(m:CGWord name:CGWord @out:array<int64>):>void=>$unsafe 
     if h not=? -2 {return}
     let i:CGWord=0
     loop i <? nu {
-        let u=cl_in[0].mod_uses[0].ptr[m].ptr[i]
-        if (cl_in[0].mod_bits[0].ptr[u] & 1) not=? 0 {collect_in(-1 name 2 @out)}
+        let u=mod_uses.ptr[m].ptr[i]
+        if (mod_bits.ptr[u] & 1) not=? 0 {collect_in(-1 name 2 @out)}
         else if cl_bound_in(u name) {collect_in(u name 1 @out)}
         i=i + 1
     }
@@ -531,27 +427,27 @@ collect_module=(m:CGWord name:CGWord @out:array<int64>):>void=>$unsafe {
 }
 # (the Dewy prelude module declaring name, -1 none: the host's until it is loaded)
 cl_prelude_module=(name:CGWord):>CGWord=>$unsafe {
-    if cl_in[0].dp_scanned[0] and name <? cl_in[0].dp_by_name[0].length {
-        let f=cl_in[0].dp_by_name[0].ptr[name]
+    if dp_scanned and name <? dp_by_name.length {
+        let f=dp_by_name.ptr[name]
         if f =? 1 {return -1}
         if f >=? 2 {
-            let dm=cl_in[0].dp_mods[0].ptr[f - 2]
+            let dm=dp_mods.ptr[f - 2]
             if dm >=? 0 {return dm}
         }
     }
-    cl_in[0].host[0].prelude_module(name)
+    dewy_prelude_module(name)
 }
 # (m calls a function of the Dewy prelude's module dm: nothing to record while the bundled
 # rational is not loaded, or once m reaches it)
 cl_prelude_reach=(m:CGWord dm:CGWord):>void=>$unsafe {
-    if cl_in[0].rational_found[0] <? 0 {return}
-    if m <? cl_in[0].rational_reach[0].length and cl_in[0].rational_reach[0].ptr[m] =? 1 {return}
-    cl_in[0].host[0].prelude_reach(m dm)
+    if rational_module_found <? 0 {return}
+    if m <? rational_reach.length and rational_reach.ptr[m] =? 1 {return}
+    prelude_reach(m dm)
 }
 collect_fns=(name:CGWord @out:array<int64> member_ok:bool=true):>void=>$unsafe {
     cl_demand(name)
     let m=cl_cur_mod()
-    if m >=? 0 and (cl_in[0].mod_bits[0].ptr[m] & 1) not=? 0 {
+    if m >=? 0 and (mod_bits.ptr[m] & 1) not=? 0 {
         collect_in(-1 name 0 @out)
         return
     }
@@ -559,7 +455,7 @@ collect_fns=(name:CGWord @out:array<int64> member_ok:bool=true):>void=>$unsafe {
     let user=false
     let dewy=false
     if m >=? 0 {
-        let bits=cl_in[0].mod_bits[0].ptr[m]
+        let bits=mod_bits.ptr[m]
         user=(bits & 1) =? 0
         dewy=user and (bits & 2) not=? 0
     }
@@ -569,9 +465,9 @@ collect_fns=(name:CGWord @out:array<int64> member_ok:bool=true):>void=>$unsafe {
     # binary_operator_checks br_mixed_array_eq)
     # (and the shape a spread passes as dimensions, checker_call_convert nd_dims_spread)
     if dewy {
-        let nhdr=(cg_names[0].ptr as ptr<ptr<uint8>>)[name]
+        let nhdr=(names.ptr as ptr<ptr<uint8>>)[name]
         let ok_dp:bool=if nhdr =? (uint64(0) as ptr<uint8>) or (nhdr as ptr<int64>)[1] =? 0 or nhdr[24] not=? uint8(95) {true} else {
-            let nm=cg_names[0].ptr[name]
+            let nm=names.ptr[name]
             nm =? "__dropped_failure" or nm =? "__array_values_equal" or nm =? "__nd_dims" or nm =? "__console_input" or nm =? "__console_input_int" or nm =? "__console_input_float"
         }
         if ok_dp {
@@ -588,27 +484,25 @@ collect_fns=(name:CGWord @out:array<int64> member_ok:bool=true):>void=>$unsafe {
     let hide:CGWord=if user {2 | mb} else {mb}
     collect_in(-1 name hide @out)
     if dewy {
-        let ex=cl_in[0].exact_named
-        if ex[0].length =? 0 or (name <? ex[0].length and ex[0].ptr[name]) {cl_in[0].host[0].rational(m name @out)}
+        if exact_named.length =? 0 or (name <? exact_named.length and exact_named.ptr[name]) {collect_rational(m name @out)}
     }
 }
 # (the tick as of which name's module-level answers stand: check.jo's ml_stamp)
 cl_stamp=(name:CGWord):>CGWord=>$unsafe {
-    let base=cl_g_ml_struct[0]
+    let base=ml_struct
     if name >=? 0 and name <? ml_slots_n {
         let tk=CGWord(ml_slots_p[name].tick)
         if tk >? base {return tk}
         return base
     }
-    let ticks=cl_g_ml_tick
-    if name <? ticks[0].length and ticks[0].ptr[name] >? base {return ticks[0].ptr[name]}
+    if name <? ml_name_tick.length and ml_name_tick.ptr[name] >? base {return ml_name_tick.ptr[name]}
     base
 }
 # (a Dewy method: its first parameter is `$self...`)
 cl_method=(d:CGWord):>bool=>$unsafe {
-    if cg_nodes[0].ptr[d].nlist <? 1 {return false}
-    let p=CGWord(cg_lists[0].ptr[CGWord(cg_nodes[0].ptr[d].list)])
-    let nhdr=(cg_names[0].ptr as ptr<ptr<uint8>>)[CGWord(cg_nodes[0].ptr[p].name)]
+    if nodes.ptr[d].nlist <? 1 {return false}
+    let p=CGWord(lists.ptr[CGWord(nodes.ptr[d].list)])
+    let nhdr=(names.ptr as ptr<ptr<uint8>>)[CGWord(nodes.ptr[p].name)]
     nhdr not=? (uint64(0) as ptr<uint8>) and (nhdr as ptr<int64>)[1] >=? 5 and ((nhdr + 24) as ptr<uint32>)[0] =? uint32(0x6C657324) and nhdr[28] =? uint8(102)
 }
 # A bare name in a Dewy module names one binding: the module's own declarations of it
@@ -627,16 +521,16 @@ cl_named_now=(name:CGWord mod:CGWord @out:array<int64>):>void=>$unsafe {
     if mod >=? 0 {collect_module(mod name @out)} else {collect_fns(name @out false)}
     let m=if mod >=? 0 {mod} else {cl_cur_mod()}
     if m <? 0 {return}
-    let bits=cl_in[0].mod_bits[0].ptr[m]
+    let bits=mod_bits.ptr[m]
     if (bits & 1) not=? 0 or (bits & 2) =? 0 {return}
     let s=name_family(m name 0)
     if s =? 0 {return}
     let owned=false
     let o=s
     loop o not=? 0 {
-        let d=CGWord(cg_syms[0].ptr[o].decl)
+        let d=CGWord(syms.ptr[o].decl)
         if d not=? 0 and not cl_method(d) {owned=true}
-        o=CGWord(cg_syms[0].ptr[o].next)
+        o=CGWord(syms.ptr[o].next)
     }
     if not owned {return}
     let kept:CGWord=0
@@ -647,9 +541,9 @@ cl_named_now=(name:CGWord mod:CGWord @out:array<int64>):>void=>$unsafe {
         let keep=cl_method(d)
         let e=s
         loop not keep and e not=? 0 {
-            let ed=CGWord(cg_syms[0].ptr[e].decl)
+            let ed=CGWord(syms.ptr[e].decl)
             if ed =? d and ed not=? 0 and not cl_method(ed) {keep=true}
-            e=CGWord(cg_syms[0].ptr[e].next)
+            e=CGWord(syms.ptr[e].next)
         }
         if keep {
             if kept not=? i {out[kept]=d}
@@ -664,36 +558,32 @@ cl_named_now=(name:CGWord mod:CGWord @out:array<int64>):>void=>$unsafe {
 # name's stamp stands. O(entries for the name) a hit, plus the declarations copied.
 collect_named_push_hidden=(start:CGWord nh:CGWord):>void=>$unsafe {
     if start <? -999999 {collect_named_push_hidden(0 nh); return}
-    let hidden=cl_in[0].named_hidden
     let j:CGWord=start
     let stop:CGWord=start + nh
     loop j <? stop {
-        cl_in[0].surface_hidden[0].push(hidden[0].ptr[j])
+        surface_hidden.push(named_hidden.ptr[j])
         j=j + 1
     }
 }
 collect_named_miss=(name:CGWord mod:CGWord cur:CGWord gen:CGWord found:CGWord @out:array<int64>):>void=>$unsafe {
     if name <? -999999 {collect_named_miss(0 mod cur gen found @out); return}
-    let mark=cl_in[0].surface_hidden[0].length
+    let mark=surface_hidden.length
     cl_named_now(name mod @out)
     if cl_stamp(name) not=? gen {return}
     let nd=out.length
-    let surface=cl_in[0].surface_hidden
-    let slen=surface[0].length
+    let slen=surface_hidden.length
     let nh:CGWord=slen - mark
     let hstart:CGWord=0
     if nh >? 0 {
-        let hidden=cl_in[0].named_hidden
-        hstart=hidden[0].length
+        hstart=named_hidden.length
         let i:CGWord=mark
         loop i <? slen {
-            hidden[0].push(surface[0].ptr[i])
+            named_hidden.push(surface_hidden.ptr[i])
             i=i + 1
         }
     }
-    let fams=cl_in[0].named
     if found >=? 0 {
-        let f=fams[0].ptr + found
+        let f=named_families.ptr + found
         if f[0].decls_arr.length >? 0 {cl_retired_arrs.push(f[0].decls_arr)}
         f[0].gen=gen
         f[0].ndecls=nd
@@ -701,14 +591,14 @@ collect_named_miss=(name:CGWord mod:CGWord cur:CGWord gen:CGWord found:CGWord @o
         f[0].nhidden=nh
         f[0].decls_arr=out
     } else {
-        if name >=? cl_in[0].named_first[0].length {cl_in[0].host[0].named_grow(name)}
-        if fams[0].length =? 0 and fams[0].cap() <? 256 {fams[0].reserve(256)}
-        let first=cl_in[0].named_first[0].ptr[name]
+        if name >=? named_first.length {named_grow(name)}
+        if named_families.length =? 0 and named_families.cap() <? 256 {named_families.reserve(256)}
+        let first=named_first.ptr[name]
         let current=int32(cur)
         let max_cur=current
-        if first not=? 0 {max_cur=max(current fams[0].ptr[first - 1].max_cur)}
-        fams[0].push(NamedFamily[first mod current max_cur gen nd hstart nh out])
-        cl_in[0].named_first[0].ptr[name]=fams[0].length
+        if first not=? 0 {max_cur=max(current named_families.ptr[first - 1].max_cur)}
+        named_families.push(NamedFamily[first mod current max_cur gen nd hstart nh out])
+        named_first.ptr[name]=named_families.length
     }
     if nh =? 0 and nd >? 0 and mod >=? -32768 and mod <=? 32767 and cur >=? -4 and cur <=? 32767 and gen <=? 2147483647 and name >=? 0 and name <? ml_slots_n {
         let sl=ml_slots_p + name
@@ -721,12 +611,11 @@ collect_named_miss=(name:CGWord mod:CGWord cur:CGWord gen:CGWord found:CGWord @o
 }
 collect_named_slow=(name:CGWord mod_key:CGWord cur:CGWord gen:CGWord @out:array<int64>):>void=>$unsafe {
     if name <? -999999 {collect_named_slow(0 mod_key cur gen @out); return}
-    let fams=cl_g_named
     let found:CGWord=-1
-    if name <? cl_g_named_first[0].length {
-        let e=cl_g_named_first[0].ptr[name]
+    if name <? named_first.length {
+        let e=named_first.ptr[name]
         if e not=? 0 {
-            let fp=(((fams as ptr<ptr<uint8>>)[0]) + 24) as ptr<NamedFamily>
+            let fp=named_families.ptr
             if cur >? CGWord(fp[e - 1].max_cur) {e=0}
             loop e not=? 0 {
                 let f=fp + (e - 1)
@@ -758,23 +647,22 @@ collect_named_slow=(name:CGWord mod_key:CGWord cur:CGWord gen:CGWord @out:array<
     collect_named_miss(name mod_key cur gen found @out)
 }
 collect_named=(name:CGWord mod:CGWord @out:array<int64>):>void=>$unsafe {
-    if cl_in =? (uint64(0) as ptr<CheckerCollectInput>) {return}
-    if out.length >? 0 or cl_g_ide[0] {
+    if out.length >? 0 or ide_on {
         cl_named_now(name mod @out)
         return
     }
     let raw_cur=cl_cur_mod()
-    let m_bits:CGWord=if raw_cur >=? 0 and raw_cur <? cl_g_mod_bits[0].length {cl_g_mod_bits[0].ptr[raw_cur]} else {0}
+    let m_bits:CGWord=if raw_cur >=? 0 and raw_cur <? mod_bits.length {mod_bits.ptr[raw_cur]} else {0}
     let jo_pre=(m_bits & 3) =? 1
     let mod_key:CGWord=if mod =? -2 and jo_pre {-1} else {mod}
     let cur:CGWord=if mod_key =? -1 and jo_pre {
         -2
-    } else if mod_key =? -1 and (m_bits & 3) =? 2 and cl_in[0].rational_found[0] <? 0 and (raw_cur >=? cl_in[0].prelude_used[0].length or not cl_in[0].prelude_used[0].ptr[raw_cur]) and (name >=? cg_name_first[0].length or cg_name_first[0].ptr[name] =? 0) {
+    } else if mod_key =? -1 and (m_bits & 3) =? 2 and rational_module_found <? 0 and (raw_cur >=? prelude_used.length or not prelude_used.ptr[raw_cur]) and (name >=? name_first.length or name_first.ptr[name] =? 0) {
         -4
     } else {
         raw_cur
     }
-    let gen:CGWord=cl_g_ml_struct[0]
+    let gen:CGWord=ml_struct
     if name >=? 0 and name <? ml_slots_n {
         let sl=ml_slots_p + name
         let tk=CGWord(sl[0].tick)
@@ -784,14 +672,12 @@ collect_named=(name:CGWord mod:CGWord @out:array<int64>):>void=>$unsafe {
             return
         }
     } else {
-        let ticks=cl_g_ml_tick
-        if name <? ticks[0].length and ticks[0].ptr[name] >? gen {gen=ticks[0].ptr[name]}
+        if name <? ml_name_tick.length and ml_name_tick.ptr[name] >? gen {gen=ml_name_tick.ptr[name]}
     }
     collect_named_slow(name mod_key cur gen @out)
 }
 collect_named_clean=(name:CGWord mod:CGWord @out:array<int64>):>bool=>$unsafe {
-    let sh=cl_g_surface_hidden
-    if sh[0].length >? 0 {sh[0].clear()}
+    if surface_hidden.length >? 0 {surface_hidden.clear()}
     collect_named(name mod @out)
-    sh[0].length =? 0
+    surface_hidden.length =? 0
 }

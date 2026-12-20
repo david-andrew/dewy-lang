@@ -9,14 +9,12 @@ DRIVER = RESOLVER.split('main = ():')[0] + r'''
 fns: FnInst[] = [FnInst()]
 locals: Local[] = [Local()]
 globals: Global[] = [Global()]
-xz_write_sites: int[]
-xz_collect_on = false
-xz_index_count = 0
-xz_global_count = 0
-xz_vars = 0
-xz_binds = 0
-xz_exposures = 0
-xz_decls: int[]
+zonk_write_sites: int[]
+zonk_collect_writes = false
+zonk_indexes = 0
+zonk_user_globals = 0
+type_exposures = 0
+da_decls: int[]
 xz_prelude_host = (m: int) -> bool:
     events.push("prelude:{m}")
     m == 1
@@ -26,8 +24,6 @@ xz_local_error_host = (l: int):
     exit(19)
 xz_copy_host = (f: int): events.push("copy:{f}")
 xz_definite_host = (b: int, mark: int): events.push("definite:{b}:{mark}")
-xz_inputs = CheckerZonkInput(&nodes, &lists, &types, &locals, &globals, &fns, &xz_write_sites, &xz_collect_on, &xz_index_count, &xz_global_count, &xz_vars, &xz_binds, &xz_exposures, &xz_decls, &T_MATH_INT)
-xz_binding = checker_zonk_bind(&xz_inputs)
 typed = (k: NK, t: int, a: int = 0, kids: int[] = []) -> int:
     n = node(k, a, 0, 0, kids); nodes[n].type = i32(t); n
 global_ident = (module: int) -> int:
@@ -40,7 +36,7 @@ show = (from: int):
     out: str[]
     loop i in [from..nodes.len()): out.push("{nodes[i].type}")
     print(out)
-    print("{xz_index_count}:{xz_global_count}:{xz_write_sites}:{xz_collect_on}")
+    print("{zonk_indexes}:{zonk_user_globals}:{zonk_write_sites}:{zonk_collect_writes}")
 build_body = () -> int:
     v = int(tb_mk_var())
     tu_unify(v, T_STR)
@@ -60,36 +56,36 @@ main = ():
     prepare()
     start = nodes.len()
     root = build_body()
-    xz_collect_on = true
+    zonk_collect_writes = true
     xz_tree(root)
     show(start)
-    xz_collect_on = false
+    zonk_collect_writes = false
     xz_summary(root)
-    print("{xz_index_count}:{xz_global_count}")
+    print("{zonk_indexes}:{zonk_user_globals}")
     xz_summary(node(.block, 0, 0, 0, [global_ident(4), typed(.index, T_INT)]))
-    print("{xz_index_count}:{xz_global_count}")
+    print("{zonk_indexes}:{zonk_user_globals}")
     xz_summary(node(.block, 0, 0, 0, [global_ident(1), alias_ident()]))
-    print("{xz_index_count}:{xz_global_count}")
+    print("{zonk_indexes}:{zonk_user_globals}")
     # Finalization: quiet normal bodies are summarized; others zonked, writes collected
     # for assigned semantic integers; locals zonked.
     body = build_body()
     locals.push(Local(type = i32(T_MATH_INT), flags = 16))
     fns.push(FnInst(body = i32(body), locals = [locals.len() - 1]))
     f = fns.len() - 1
-    xz_write_sites = [99]
-    xz_collect_on = true
+    zonk_write_sites = [99]
+    zonk_collect_writes = true
     xz_finalize(f, 0, 0, 0, 0)
-    print("{fns[f].write_sites}:{fns[f].writes_ready}:{fns[f].no_indexes}:{fns[f].no_user_globals}:{xz_write_sites}:{xz_collect_on}")
+    print("{fns[f].write_sites}:{fns[f].writes_ready}:{fns[f].no_indexes}:{fns[f].no_user_globals}:{zonk_write_sites}:{zonk_collect_writes}")
     v = int(tb_mk_var()); tu_unify(v, T_BOOL)
     locals.push(Local(type = i32(v)))
     fns.push(FnInst(body = i32(node(.block, 0, 0, 0, [typed(.ident, T_INT)])), locals = [locals.len() - 1]))
     f = fns.len() - 1
-    xz_decls = [1, 2]
-    xz_finalize(f, xz_vars, xz_binds, xz_exposures, 1)
+    da_decls = [1, 2]
+    xz_finalize(f, var_counter, type_binds, type_exposures, 1)
     print("{fns[f].write_sites}:{fns[f].writes_ready}:{fns[f].no_indexes}:{fns[f].no_user_globals}:{locals[locals.len() - 1].type}")
     fns.push(FnInst(kind = 1, body = i32(build_body())))
-    xz_finalize(fns.len() - 1, xz_vars, xz_binds, xz_exposures, 2)
-    print("{fns[fns.len() - 1].no_indexes}:{fns[fns.len() - 1].no_user_globals}:{xz_index_count}:{xz_global_count}")
+    xz_finalize(fns.len() - 1, var_counter, type_binds, type_exposures, 2)
+    print("{fns[fns.len() - 1].no_indexes}:{fns[fns.len() - 1].no_user_globals}:{zonk_indexes}:{zonk_user_globals}")
     print(events)
     print("ok")
 '''

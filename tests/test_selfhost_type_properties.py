@@ -114,23 +114,23 @@ render = ():
     print(events)
 
 fields: Field[]
-params: int[]
+ts_params: int[]
 nominal_parent: {int: int} = {}
 T_MATH_INT = 0
-word_id = 1
-mat_id = 0
+T_INT = 1
+T_MAT4 = 0
 names = ["", "lhs\n\n右", "value", "métre", "NamedT"]
 format_grew = false
-intervals = (t: int) -> (bool, int[]):
+int_intervals = (t: int) -> (bool, int[]):
     if types[t].st == 100: return (true, [1, 3, 7, 7])
     if types[t].st == 101: return (true, [-1000000000000000, 0])
     if types[t].st == 102: return (true, [])
     (false, [])
-span = (lo: int, hi: int, limit: int) -> bool: lo >= -(1 << 40) and hi <= (1 << 40) and hi - lo <= limit
-dimension = (dim: int) -> str: "m{dim}"
-name_text = (id: int) -> str: names[id]
-set_text = (id: int) -> str: "'alpha' | 'β'"
-resolve = (si: int):
+small_span = (lo: int, hi: int, limit: int) -> bool: lo >= -(1 << 40) and hi <= (1 << 40) and hi - lo <= limit
+dimension_str = (dim: int) -> str: "m{dim}"
+name_of = (id: int) -> str: names[id]
+str_set_text = (id: int) -> str: "'alpha' | 'β'"
+format_fields = (si: int):
     if format_grew: return
     format_grew = true
     loop i in [0..128):
@@ -139,14 +139,12 @@ resolve = (si: int):
         fields.push(Field())
         type_args.push(0)
     assert(tf_string(1, true) == "int64", "reentrant formatting")
-rational = (t: int) -> bool: structs[int(types[t].st)].decl == 91
-word_rational = (t: int) -> bool: structs[int(types[t].st)].decl == 92
-set_type = (t: int) -> bool: structs[int(types[t].st)].decl == 93
-written = (predicate: int) -> str: ""
-shape_text = (p: int) -> str: ""
-knot = (t: int) -> int: 0
-format_host = TypeFormatHost(intervals, span, dimension, name_text, set_text, resolve, rational, word_rational, set_type, written, shape_text, knot)
-format_input = TypeFormatInput(&types, &structs, &type_args, &fields, &params, &nominal_parent, &T_MATH_INT, &word_id, &mat_id, &format_host)
+bundled_rational_type = (t: int) -> bool: structs[int(types[t].st)].decl == 91
+bundled_word_rational_type = (t: int) -> bool: structs[int(types[t].st)].decl == 92
+is_dewy_set_type = (t: int) -> bool: structs[int(types[t].st)].decl == 93
+refinement_text = (predicate: int) -> str: ""
+refinement_shape_text = (p: int) -> str: ""
+uu_knot_name = (t: int) -> int: 0
 add = (t: TypeInfo) -> int:
     types.push(t)
     types.len() - 1
@@ -164,6 +162,9 @@ refine_active = false
 ptr_size = 8
 property_grew = false
 property_events: str[]
+check_struct_fields = (si: int):
+    format_fields(si)
+    property_resolve(si)
 property_resolve = (si: int):
     property_events.push("resolve:{si}")
     if property_grew: return
@@ -175,7 +176,7 @@ property_resolve = (si: int):
         variants.push(Variant())
         type_args.push(0)
     assert(not tp_type_has_fn(1), "reentrant completed primitive query")
-texture = (si: int) -> bool: structs[si].decl == 42
+is_lib_texture = (si: int) -> bool: structs[si].decl == 42
 layout_box = (t: int) -> int:
     v = TypeInfo(kind=.box, elem=i32(t))
     type_intern(&v, [])
@@ -185,19 +186,17 @@ property_ptr_optional = (t: int) -> bool: tp_ptr_optional(t)
 endless = (si: int, f: int, vi: int): property_events.push("endless:{si}:{f}:{vi}")
 cycle = (si: int): property_events.push("cycle:{si}")
 padded = (t: int) -> bool: false
-property_host = TypePropertyHost(texture, property_resolve)
-property_input = TypePropertyInput(&types, &structs, &type_args, &fields, &variants, &refine_active, &T_MATH_INT, &property_host)
 main = ():
     reset()
     fields = []
     variants = []
-    params = []
+    ts_params = []
     types[1].size = 8; types[1].align = 8; types[1].flags = 2
     types[2].size = 8; types[2].align = 8; types[2].flags = 6
     types[3].size = 1; types[3].align = 1; types[3].flags = 2
-    type_format_bind(&format_input)
+    type_format_reset()
     type_layout_reset()
-    type_property_bind(&property_input)
+    type_property_reset()
     # A -> B -> A is a back edge, while another edge from A reaches a closure.
     # B must not inherit a provisional negative answer from that first search.
     a = record("A", [])
@@ -252,7 +251,7 @@ main = ():
             print("{active}:{t}:{tp_is_managed(t)}:{tp_is_aggregate(t)}:{tp_type_has_fn(t)}:{tp_plain_problem(t)}")
     assert(not old_fields[0].boxed and old_types[a].flags == 0, "layout preserves snapshots")
     print(property_events)
-    type_property_bind(&property_input)
+    type_property_reset()
     assert(tp_type_has_fn(b), "rebinding clears only the query memo")
     print("ok")
 

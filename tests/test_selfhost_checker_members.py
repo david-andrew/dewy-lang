@@ -8,12 +8,12 @@ from tests.test_selfhost_checker_resolve import DRIVER as RESOLVER, compare
 pytestmark = pytest.mark.nightly
 
 DRIVER = RESOLVER.split('main = ():')[0] + r'''
-xd_sentinel_name = 0
-xd_ide_on = false
-xd_len_id = 41
-xd_ptr_id = 42
-xd_narrows = 0
-xd_no_narrow = 0
+ide_sentinel = 0
+ide_on = false
+id_dewy_len = 41
+id_dewy_ptr = 42
+path_narrows = 0
+no_narrow_at = 0
 xd_set = false
 xd_copy = -1
 xd_typeval_bypass = false
@@ -87,8 +87,6 @@ xd_error_host = (n: int, code: int, t: int):
     print(events)
     print("error:{n}:{t}:{code}")
     exit(19)
-xd_inputs = CheckerMemberInput(&nodes, &types, &structs, &fields, &type_args, &files, &xd_sentinel_name, &xd_ide_on, &xd_len_id, &xd_ptr_id, &xd_narrows, &xd_no_narrow, &T_STR, -5, -6)
-xd_binding = checker_members_bind(&xd_inputs)
 DEWY = 1 << 40
 member = (t: int, name: int, dewy: bool = true) -> int:
     r = node(.ident); nodes[r].type = i32(t)
@@ -109,6 +107,8 @@ run = (n: int, expected: int = 0, spelled: int = 0, callee: bool = false):
 prepare_members = ():
     prepare()
     files.push(SrcFile(is_dewy = true))
+    # (the hand-picked field names stay clear of the interned `shape` and `data`)
+    loop i in [0..64): names.push("")
 '''
 
 MAIN = r'''
@@ -120,9 +120,9 @@ main = ():
     xd_grow = true
     run(member(rec, 5))
     run(member(rec, 6, false))
-    xd_ide_on = true
+    ide_on = true
     run(member(rec, 6))
-    xd_ide_on = false
+    ide_on = false
     # Methods and function-valued fields; narrowed paths.
     xd_method = 77
     run(member(rec, 7))
@@ -133,11 +133,11 @@ main = ():
     run(member(rec, 8))
     xd_fn = -1
     run(member(rec, 8))
-    xd_narrows = 1
+    path_narrows = 1
     run(member(rec, 6))
-    narrowed = member(rec, 6); xd_no_narrow = narrowed
+    narrowed = member(rec, 6); no_narrow_at = narrowed
     run(narrowed)
-    xd_narrows = 0
+    path_narrows = 0
     run(member(int(tb_mk_ptr(rec)), 6))
     # Missing members, secrets, string sets, copies, unions and optionals.
     run(member(rec, 9))
@@ -153,9 +153,9 @@ main = ():
     run(member(rec, 4), 0, 4)
     run(member(int(tb_mk_opt(rec)), 5))
     run(member(int(tb_mk_opt(rec)), 5, false))
-    xd_sentinel_name = 5
+    ide_sentinel = 5
     run(member(rec, 5))
-    xd_sentinel_name = 0
+    ide_sentinel = 0
     # Spellings: len, length, ptr; modules, type members, tuple positions, vectors.
     arr = int(tb_mk_array(T_INT))
     run(member(arr, 41))

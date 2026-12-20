@@ -2,31 +2,17 @@ $runtime_checks
 
 from p"checker_types.dewy" import (TypeInfo StructInfo Field Variant)
 from p"type_inference.dewy" import (tu_prune tu_has_var tu_equal tu_struct_targ tu_is_union tu_union_members)
+from p"types.jo" import (T_NEVER T_NONE fields structs type_args types variants)
+from p"util.jo" import (intern)
+from p"type_ops.dewy" import (mk_opt union_postfix_name union_type_name)
+from p"refine_metadata.dewy" import (str_set_of)
+from p"refine_ops.dewy" import (str_set_type)
+from p"refine.dewy" import (str_sets)
 
 # Canonical unions retain arena IDs across lazy rendering and set constructors.
 # Flattening and insertion sort preserve the original member and callback order.
 UWord:type=int64<overflow='wrap'>
 const TF_HAS_VAR=1
-TypeUnionHost:type=[
-    mk_opt:<(p0:int64):>int64>
-    str_set_of:<(p0:int64):>int64>
-    str_set_type:<(p0:array<string>):>int64>
-    type_str_postfix:<(p0:int64):>string>
-    type_str:<(p0:int64):>string>
-    intern:<(p0:string):>int64>
-]
-TypeUnionInput:type=[
-    types:ptr<array<TypeInfo>>
-    structs:ptr<array<StructInfo>>
-    args:ptr<array<int32>>
-    fields:ptr<array<Field>>
-    variants:ptr<array<Variant>>
-    sets:ptr<array<array<string>>>
-    never:ptr<int64>
-    none_:ptr<int64>
-    host:ptr<TypeUnionHost>
-]
-let uu_inputs:ptr<TypeUnionInput>=$unsafe (uint64(0) as ptr<TypeUnionInput>)
 let uu_instances:dict<array<int64> int64>=[]
 let uu_pair_cache:dict<int64 int64>=[]
 let uu_knots:dict<int64 int64>=[]  # a recursive union alias's declaration -> its own union (checks_type_hooks)
@@ -35,19 +21,19 @@ let uu_work:array<int64>=[]
 let uu_alias_names:dict<int64 int64>=[]
 let uu_knot_names:dict<int64 int64>=[]  # a recursive union alias's own type -> its declared name (checks_type_hooks)
 let uu_id_zero:UWord=0
-type_union_bind=(input:ptr<TypeUnionInput>):>UWord=>{uu_inputs=input; uu_instances=[]; uu_pair_cache=[]; uu_candidates=[]; uu_work=[]; uu_alias_names=[]; uu_knot_names=[]; uu_knots=[]; uu_id_zero=0; 0}
+# (between isolated runs: forget the unions made and the caches)
+type_union_reset=():>void=>{uu_instances=[]; uu_pair_cache=[]; uu_candidates=[]; uu_work=[]; uu_alias_names=[]; uu_knot_names=[]; uu_knots=[]; uu_id_zero=0}
 uu_mk_union=(ms0:array<int64>):>UWord=>$unsafe {
     let pair_key:UWord=0
     if ms0.length =? 2 {
-        let inp=uu_inputs[0]
         let a=UWord(ms0.ptr[0])
-        if inp.types[0].ptr[a].kind =? 'var' and inp.types[0].ptr[a].ref not=? 0 {a=tu_prune(a)}
+        if types.ptr[a].kind =? 'var' and types.ptr[a].ref not=? 0 {a=tu_prune(a)}
         let b=UWord(ms0.ptr[1])
-        if inp.types[0].ptr[b].kind =? 'var' and inp.types[0].ptr[b].ref not=? 0 {b=tu_prune(b)}
-        let nev=inp.never[0]
+        if types.ptr[b].kind =? 'var' and types.ptr[b].ref not=? 0 {b=tu_prune(b)}
+        let nev=T_NEVER
         if a not=? nev and b not=? nev {
-            let tp=inp.types[0].ptr
-            let stp=inp.structs[0].ptr
+            let tp=types.ptr
+            let stp=structs.ptr
             let ta=tp + a
             let tb=tp + b
             let ka=ta[0].kind
@@ -57,11 +43,11 @@ uu_mk_union=(ms0:array<int64>):>UWord=>$unsafe {
             }
             if ka =? 'none_lit' {
                 if kb not=? 'none_lit' and kb not=? 'opt' and not (kb =? 'enum_' and stp[UWord(tb[0].st)].union_) {
-                    return inp.host[0].mk_opt(b)
+                    return mk_opt(b)
                 }
             } else if kb =? 'none_lit' {
                 if ka not=? 'opt' and not (ka =? 'enum_' and stp[UWord(ta[0].st)].union_) {
-                    return inp.host[0].mk_opt(a)
+                    return mk_opt(a)
                 }
             }
             if ((UWord(ta[0].flags) | UWord(tb[0].flags)) & 1) =? 0 {
@@ -87,11 +73,11 @@ uu_mk_union=(ms0:array<int64>):>UWord=>$unsafe {
         let m:UWord=0
         if mi <? mn {m=UWord(mp[mi]); mi += 1}
         else {m=UWord(uu_work.ptr[wi]); wi += 1}
-        let tp=uu_inputs[0].types[0].ptr
+        let tp=types.ptr
         if tp[m].kind =? 'var' and tp[m].ref not=? 0 {m=tu_prune(m)}
         let tm=tp + m
         let k=tm[0].kind
-        if m =? uu_inputs[0].never[0] {continue} # (a value that never exists adds nothing)
+        if m =? T_NEVER {continue} # (a value that never exists adds nothing)
         if k =? 'none_lit' {has_none=true}
         # A nested optional is a payload with two independent presence bits.
         # Keep it as one union alternative; flattening it would erase states.
@@ -101,13 +87,13 @@ uu_mk_union=(ms0:array<int64>):>UWord=>$unsafe {
             flattened_none=true
             uu_work.push(UWord(tm[0].elem))
         }
-        else if k =? 'enum_' and uu_inputs[0].structs[0].ptr[UWord(tm[0].st)].union_ {
+        else if k =? 'enum_' and structs.ptr[UWord(tm[0].st)].union_ {
             # m is already pruned. Growing this private work list cannot move
             # the type argument arena; borrow that fixed member run once.
             let si=UWord(tm[0].st)
-            let first=UWord(uu_inputs[0].structs[0].ptr[si].targs)
-            let count=UWord(uu_inputs[0].structs[0].ptr[si].ntargs)
-            let members=uu_inputs[0].args[0].ptr
+            let first=UWord(structs.ptr[si].targs)
+            let count=UWord(structs.ptr[si].ntargs)
+            let members=type_args.ptr
             loop j in [UWord(0)..count) {uu_work.push(UWord(members[first + j]))}
         }
         else {
@@ -160,12 +146,12 @@ uu_mk_union=(ms0:array<int64>):>UWord=>$unsafe {
     # Literal string sets join into one set: `Damage | 'none'` with
     # `Damage = 'torn' | 'checksum'` is the set of all three.
     let need_sort=has_var
-    if uu_inputs[0].sets[0].length >? 2 {
+    if str_sets.length >? 2 {
         let sets:UWord=0
         let total_texts:UWord=0
-        let set_arr_p=uu_inputs[0].sets[0].ptr
+        let set_arr_p=str_sets.ptr
         loop m in ms {
-            let sid=uu_inputs[0].host[0].str_set_of(m)
+            let sid=str_set_of(m)
             if sid not=? 0 {sets += 1; total_texts += UWord(set_arr_p[sid].length)}
         }
         if sets >? 1 {
@@ -174,7 +160,7 @@ uu_mk_union=(ms0:array<int64>):>UWord=>$unsafe {
             let rest:array<int64>=[]
             let first_set=true
             loop m in ms {
-                let set=uu_inputs[0].host[0].str_set_of(m)
+                let set=str_set_of(m)
                 if set =? 0 {rest.push(m)}
                 else {
                     let src=set_arr_p[set]
@@ -202,7 +188,7 @@ uu_mk_union=(ms0:array<int64>):>UWord=>$unsafe {
                     }
                 }
             }
-            rest.push(uu_inputs[0].host[0].str_set_type(texts))
+            rest.push(str_set_type(texts))
             ms=rest
             need_sort=true
         }
@@ -221,12 +207,12 @@ uu_mk_union=(ms0:array<int64>):>UWord=>$unsafe {
             msp[j]=v
         }
     }
-    let r=uu_inputs[0].none_[0]
+    let r=T_NONE
     if ms.length =? 1 {r=ms[0]}
     else if ms.length >? 1 {r=uu_union_inst(ms)}
     # Explicit none is already in a preserved optional. Only a flattened
     # optional needs the common wrapper restored for its value coercions.
-    if has_none and (not payload_none or flattened_none) and ms.length >? 0 {r=uu_inputs[0].host[0].mk_opt(r)}
+    if has_none and (not payload_none or flattened_none) and ms.length >? 0 {r=mk_opt(r)}
     if pair_key not=? 0 {uu_pair_cache[pair_key]=r}
     r
 }
@@ -234,7 +220,7 @@ uu_union_inst=(ms:array<int64>):>UWord=>$unsafe {
     let stable=true
     let values=ms.ptr
     loop i in [UWord(0)..UWord(ms.length)) {
-        if (uu_inputs[0].types[0].ptr[values[i]].flags & 1) not=? 0 {stable=false}
+        if (types.ptr[values[i]].flags & 1) not=? 0 {stable=false}
     }
     if stable {
         let cached=uu_instances.get(ms)
@@ -242,7 +228,7 @@ uu_union_inst=(ms:array<int64>):>UWord=>$unsafe {
     }
     else {
         loop i in uu_candidates {
-            let si=uu_inputs[0].structs[0].ptr + i
+            let si=structs.ptr + i
             if UWord(si[0].ntargs) not=? ms.length {continue}
             let same=true
             loop k in [0..ms.length) {
@@ -265,18 +251,18 @@ uu_create=(ms:array<int64> stable:bool):>UWord=>$unsafe {
     if nm =? 2 {
         let m0=ms[0]
         let m1=ms[1]
-        let s0=uu_inputs[0].host[0].type_str_postfix(m0)
+        let s0=union_postfix_name(m0)
         if tu_has_var(tu_prune(m0)) {hv=true}
-        let s1=uu_inputs[0].host[0].type_str_postfix(m1)
+        let s1=union_postfix_name(m1)
         if tu_has_var(tu_prune(m1)) {hv=true}
         name="{s0} | {s1}"
     } else if nm =? 3 {
         let m0=ms[0]; let m1=ms[1]; let m2=ms[2]
-        let s0=uu_inputs[0].host[0].type_str_postfix(m0)
+        let s0=union_postfix_name(m0)
         if tu_has_var(tu_prune(m0)) {hv=true}
-        let s1=uu_inputs[0].host[0].type_str_postfix(m1)
+        let s1=union_postfix_name(m1)
         if tu_has_var(tu_prune(m1)) {hv=true}
-        let s2=uu_inputs[0].host[0].type_str_postfix(m2)
+        let s2=union_postfix_name(m2)
         if tu_has_var(tu_prune(m2)) {hv=true}
         name="{s0} | {s1} | {s2}"
     } else if nm >? 0 {
@@ -284,29 +270,29 @@ uu_create=(ms:array<int64> stable:bool):>UWord=>$unsafe {
         parts.reserve(nm)
         loop i in [0..nm) {
             let m=ms[i]
-            parts.push(uu_inputs[0].host[0].type_str_postfix(m))
+            parts.push(union_postfix_name(m))
             if tu_has_var(tu_prune(m)) {hv=true}
         }
         name=parts.join(" | ")
     }
     let si=StructInfo[decl = 0  ntargs = int32(ms.length)  name = name  union_ = true  resolved = true]
-    si.targs = int32(uu_inputs[0].args[0].length)
-    loop m in ms {uu_inputs[0].args[0].push(int32(m))}
-    si.variants = int32(uu_inputs[0].variants[0].length)
+    si.targs = int32(type_args.length)
+    loop m in ms {type_args.push(int32(m))}
+    si.variants = int32(variants.length)
     si.nvariants = int32(ms.length)
     loop i in [0..int64(ms.length)) {
         let m=ms[i]
-        uu_inputs[0].variants[0].push(Variant[name = int32(uu_inputs[0].host[0].intern(uu_inputs[0].host[0].type_str(m)))  fields = int32(uu_inputs[0].fields[0].length)  nfields = 1  tag = int32(i)  value = i])
-        if uu_id_zero =? 0 {uu_id_zero=UWord(uu_inputs[0].host[0].intern("0"))}
-        uu_inputs[0].fields[0].push(Field[name = int32(uu_id_zero)  type = int32(m)])
+        variants.push(Variant[name = int32(intern(union_type_name(m)))  fields = int32(fields.length)  nfields = 1  tag = int32(i)  value = i])
+        if uu_id_zero =? 0 {uu_id_zero=UWord(intern("0"))}
+        fields.push(Field[name = int32(uu_id_zero)  type = int32(m)])
     }
-    let idx=uu_inputs[0].structs[0].length
-    uu_inputs[0].structs[0].push(si)
+    let idx=structs.length
+    structs.push(si)
     let flags:UWord=0
     if hv {flags=TF_HAS_VAR}
-    uu_inputs[0].types[0].push(TypeInfo[kind='enum_'  st = int32(idx)  flags = int32(flags)])
-    let res=uu_inputs[0].types[0].length - 1
-    uu_inputs[0].structs[0].ptr[idx].type = int32(res)
+    types.push(TypeInfo[kind='enum_'  st = int32(idx)  flags = int32(flags)])
+    let res=types.length - 1
+    structs.ptr[idx].type = int32(res)
     uu_candidates.push(idx)
     if stable {
         uu_instances[ms] = res
@@ -318,17 +304,17 @@ uu_create=(ms:array<int64> stable:bool):>UWord=>$unsafe {
 # Membership retains the original first structural match. No service can grow
 # arenas inside this walk; literal-set publication below reacquires after calls.
 uu_index=(u0:UWord m0:UWord):>UWord=>$unsafe {
-    let tp=uu_inputs[0].types[0].ptr
+    let tp=types.ptr
     let u=u0
     if tp[u].kind =? 'var' and tp[u].ref not=? 0 {u=tu_prune(u)}
     let m=m0
     if tp[m].kind =? 'var' and tp[m].ref not=? 0 {m=tu_prune(m)}
     let tu=tp + u
     let si=UWord(tu[0].st)
-    let stp=uu_inputs[0].structs[0].ptr + si
+    let stp=structs.ptr + si
     let first=UWord(stp[0].targs)
     let count=UWord(stp[0].ntargs)
-    let members=uu_inputs[0].args[0].ptr + first
+    let members=type_args.ptr + first
     if ((UWord(tu[0].flags) | UWord(tp[m].flags)) & 1) =? 0 and tp[m].kind not=? 'var' {
         if count >? 6 and uu_candidates.length >? 0 {
             let lo:UWord=0
@@ -353,11 +339,11 @@ uu_index=(u0:UWord m0:UWord):>UWord=>$unsafe {
 }
 # The one member of union u that refines type m, or -1 (none, or several). O(members).
 uu_refined_index=(u:UWord m:UWord):>UWord=>$unsafe {
-    let si=UWord(uu_inputs[0].types[0].ptr[tu_prune(u)].st)
-    let first=UWord(uu_inputs[0].structs[0].ptr[si].targs)
+    let si=UWord(types.ptr[tu_prune(u)].st)
+    let first=UWord(structs.ptr[si].targs)
     let found:UWord=-1
-    loop i in [UWord(0)..UWord(uu_inputs[0].structs[0].ptr[si].ntargs)) {
-        let held=uu_inputs[0].types[0].ptr + tu_prune(UWord(uu_inputs[0].args[0].ptr[first + i]))
+    loop i in [UWord(0)..UWord(structs.ptr[si].ntargs)) {
+        let held=types.ptr + tu_prune(UWord(type_args.ptr[first + i]))
         if held[0].kind not=? 'refined' or not tu_equal(UWord(held[0].elem) m) {continue}
         if found >=? 0 {return -1}
         found=i
@@ -366,16 +352,16 @@ uu_refined_index=(u:UWord m:UWord):>UWord=>$unsafe {
 }
 uu_holder=(u:UWord m:UWord whole:bool):>UWord=>$unsafe {
     let i=uu_index(u m)
-    let ms=uu_inputs[0].host[0].str_set_of(m)
+    let ms=str_set_of(m)
     if i >=? 0 or ms =? 0 {return i}
     let members=tu_union_members(u)
     let j:UWord=0
     loop x in members {
-        let xs=uu_inputs[0].host[0].str_set_of(x)
+        let xs=str_set_of(x)
         if xs not=? 0 {
             if whole {
-                loop value in uu_inputs[0].sets[0][ms] {
-                    if not uu_inputs[0].sets[0][xs].contains(value) {return -1}
+                loop value in str_sets[ms] {
+                    if not str_sets[xs].contains(value) {return -1}
                 }
             }
             return j
@@ -388,10 +374,10 @@ uu_holder=(u:UWord m:UWord whole:bool):>UWord=>$unsafe {
 # real entry. Binding a fresh compilation resets this owner-local metadata.
 uu_alias_note=(t0:UWord name:UWord):>void=>$unsafe {
     let t=tu_prune(t0)
-    let k=uu_inputs[0].types[0].ptr[t].kind
+    let k=types.ptr[t].kind
     if k not=? 'struct_' and k not=? 'enum_' {return}
-    let si=UWord(uu_inputs[0].types[0].ptr[t].st)
-    if not uu_inputs[0].structs[0].ptr[si].union_ and uu_inputs[0].structs[0].ptr[si].lit_set =? 0 {return}
+    let si=UWord(types.ptr[t].st)
+    if not structs.ptr[si].union_ and structs.ptr[si].lit_set =? 0 {return}
     let seen=uu_alias_names.get(t)
     if seen isnt? none {
         if (seen as int64) not=? name {uu_alias_names[t]=0}

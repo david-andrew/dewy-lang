@@ -31,13 +31,11 @@ intern = (s: str) -> int:
         if names[i] == s: return i
     names.push(s)
     names.len() - 1
-optional = (t: int) -> int: int(tb_mk_opt(t))
-set_of = (t: int) -> int: 0
-set_type = (texts: str[]) -> int: T_STR
-render_type = (t: int) -> str: "t{t}"
-union_host = TypeUnionHost(optional, set_of, set_type, render_type, render_type, intern)
-union_input = TypeUnionInput(&types, &structs, &type_args, &fields, &variants, &str_sets, &T_NEVER, &T_NONE, &union_host)
-union_binding = type_union_bind(&union_input)
+mk_opt = (t: int) -> int: int(tb_mk_opt(t))
+str_set_of = (t: int) -> int: 0
+str_set_type = (texts: str[]) -> int: T_STR
+union_type_name = (t: int) -> str: "t{t}"
+union_postfix_name = (t: int) -> str: "t{t}"
 lookup_type = (n: int) -> int:
     events.push("name:{n}:{refine_bindings.fields}:{refine_bindings.formals}:{refine_bindings.self}:{values_type_ok}:{pack_result_ok}")
     if grow:

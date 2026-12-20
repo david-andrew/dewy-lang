@@ -111,23 +111,23 @@ render = ():
     print(events)
 
 fields: Field[]
-params: int[]
-parents: {int: int} = {}
-math_id = 0
-word_id = 1
-mat_id = 0
+ts_params: int[]
+nominal_parent: {int: int} = {}
+T_MATH_INT = 0
+T_INT = 1
+T_MAT4 = 0
 names = ["", "lhs\n\n右", "value", "métre", "NamedT"]
 format_grew = false
-intervals = (t: int) -> (bool, int[]):
+int_intervals = (t: int) -> (bool, int[]):
     if types[t].st == 100: return (true, [1, 3, 7, 7])
     if types[t].st == 101: return (true, [-1000000000000000, 0])
     if types[t].st == 102: return (true, [])
     (false, [])
-span = (lo: int, hi: int, limit: int) -> bool: lo >= -(1 << 40) and hi <= (1 << 40) and hi - lo <= limit
-dimension = (dim: int) -> str: "m{dim}"
-name_text = (id: int) -> str: names[id]
-set_text = (id: int) -> str: "'alpha' | 'β'"
-resolve = (si: int):
+small_span = (lo: int, hi: int, limit: int) -> bool: lo >= -(1 << 40) and hi <= (1 << 40) and hi - lo <= limit
+dimension_str = (dim: int) -> str: "m{dim}"
+name_of = (id: int) -> str: names[id]
+str_set_text = (id: int) -> str: "'alpha' | 'β'"
+check_struct_fields = (si: int):
     if format_grew: return
     format_grew = true
     loop i in [0..128):
@@ -136,14 +136,12 @@ resolve = (si: int):
         fields.push(Field())
         type_args.push(0)
     assert(tf_string(1, true) == "int64", "reentrant formatting")
-rational = (t: int) -> bool: structs[int(types[t].st)].decl == 91
-word_rational = (t: int) -> bool: structs[int(types[t].st)].decl == 92
-set_type = (t: int) -> bool: structs[int(types[t].st)].decl == 93
-written = (predicate: int) -> str: ""
-shape_text = (p: int) -> str: ""
-knot = (t: int) -> int: 0
-format_host = TypeFormatHost(intervals, span, dimension, name_text, set_text, resolve, rational, word_rational, set_type, written, shape_text, knot)
-format_input = TypeFormatInput(&types, &structs, &type_args, &fields, &params, &parents, &math_id, &word_id, &mat_id, &format_host)
+bundled_rational_type = (t: int) -> bool: structs[int(types[t].st)].decl == 91
+bundled_word_rational_type = (t: int) -> bool: structs[int(types[t].st)].decl == 92
+is_dewy_set_type = (t: int) -> bool: structs[int(types[t].st)].decl == 93
+refinement_text = (predicate: int) -> str: ""
+refinement_shape_text = (p: int) -> str: ""
+uu_knot_name = (t: int) -> int: 0
 add = (t: TypeInfo) -> int:
     types.push(t)
     types.len() - 1
@@ -158,11 +156,11 @@ record = (name: str, values: int[], decl: int = 0, union_: bool = false, anonymo
 main = ():
     reset()
     fields = [Field(name=2, type=1), Field(name=3, type=2)]
-    params = [4, 0]
+    ts_params = [4, 0]
     types[23].id = 0
     types[10].st = 1
-    math_id = add(TypeInfo(kind=.int_, bits=64, sign=true, rep=.tagged_int))
-    mat_id = add(TypeInfo(kind=.vec, bits=16))
+    T_MATH_INT = add(TypeInfo(kind=.int_, bits=64, sign=true, rep=.tagged_int))
+    T_MAT4 = add(TypeInfo(kind=.vec, bits=16))
     kinds: TK[] = [.void_, .float_, .ptr, .box, .null_, .range, .none_lit, .vec, .cfn, .fixed, .polyfn, .dimension]
     loop kind in kinds:
         add(TypeInfo(kind=kind, bits=32, sign=true, elem=1, args=2, nargs=2))
@@ -188,7 +186,7 @@ main = ():
     record("SoA", [1], 0, false, false, 0, true)
     base_error = record("BaseError", [])
     child_error = record("ChildError", [])
-    parents[child_error] = base_error
+    nominal_parent[child_error] = base_error
     record("Errors", [base_error, child_error, 2], 0, true)
     start = type_args.len()
     loop i in [0..70): type_args.push(1)
@@ -203,7 +201,7 @@ main = ():
     saved_structs = structs
     saved_fields = fields
     saved_args = type_args
-    type_format_bind(&format_input)
+    type_format_reset()
     loop dewy in [false, true]:
         loop t in [0..count):
             print("{t}:{tf_string(t, dewy)}")

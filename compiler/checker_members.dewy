@@ -12,6 +12,11 @@ from p"checks_thin_expr.dewy" import (is_map_type)
 from p"checks_member_hooks.dewy" import (member_copy member_forward member_len_check member_module member_type member_vector member_deref member_fields member_field_ref member_method_value member_fn_value member_narrow_path member_error member_nd_storage)
 from p"secret_checks.dewy" import secret_member
 from p"ide_text.dewy" import (ide_complete_members)
+from p"util.jo" import (intern files)
+from p"types.jo" import (T_STR fields structs type_args types)
+from p"ast.jo" import (id_dewy_len id_dewy_ptr nodes)
+from p"ide.dewy" import (ide_on ide_sentinel)
+from p"expr.jo" import (no_narrow_at path_narrows)
 # `x.f` owns member selection once its receiver is checked: secrets, string sets,
 # copies, union forwarding, length and data spellings, modules, type members,
 # tuple positions, vectors, record fields with methods and narrowed paths, and
@@ -19,76 +24,32 @@ from p"ide_text.dewy" import (ide_complete_members)
 # links) plus demanded semantic work; rewrites, lookups and diagnostics are host
 # services that may grow every arena, so nodes and records are reread by ID.
 XDWord:type=int64<overflow='wrap'>
-CheckerMemberInput:type=[
-    nodes:ptr<array<Node>>
-    types:ptr<array<TypeInfo>>
-    structs:ptr<array<StructInfo>>
-    fields:ptr<array<Field>>
-    args:ptr<array<int32>>
-    files:ptr<array<SrcFile>>
-    sentinel:ptr<int64>
-    ide:ptr<bool>
-    len_name:ptr<int64>
-    ptr_name:ptr<int64>
-    path_narrows:ptr<int64>
-    no_narrow_at:ptr<int64>
-    string_type:ptr<int64>
-    shape_name:int64
-    data_name:int64
-]
-let xd_nodes:ptr<array<Node>>=$unsafe (uint64(0) as ptr<array<Node>>)
-let xd_types:ptr<array<TypeInfo>>=$unsafe (uint64(0) as ptr<array<TypeInfo>>)
-let xd_structs:ptr<array<StructInfo>>=$unsafe (uint64(0) as ptr<array<StructInfo>>)
-let xd_fields:ptr<array<Field>>=$unsafe (uint64(0) as ptr<array<Field>>)
-let xd_args:ptr<array<int32>>=$unsafe (uint64(0) as ptr<array<int32>>)
-let xd_files:ptr<array<SrcFile>>=$unsafe (uint64(0) as ptr<array<SrcFile>>)
-let xd_sentinel:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let xd_ide:ptr<bool>=$unsafe (uint64(0) as ptr<bool>)
-let xd_len_name:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let xd_ptr_name:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let xd_path_narrows:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let xd_no_narrow_at:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let xd_string_type:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
 # The interned `shape` and `data`: an n-dimensional array's storage fields.
 let xd_nd_shape:int64=-1
 let xd_nd_data:int64=-1
-checker_members_bind=(input:ptr<CheckerMemberInput>):>XDWord=>$unsafe {
-    xd_nodes=input[0].nodes
-    xd_types=input[0].types
-    xd_structs=input[0].structs
-    xd_fields=input[0].fields
-    xd_args=input[0].args
-    xd_files=input[0].files
-    xd_sentinel=input[0].sentinel
-    xd_ide=input[0].ide
-    xd_len_name=input[0].len_name
-    xd_ptr_name=input[0].ptr_name
-    xd_path_narrows=input[0].path_narrows
-    xd_no_narrow_at=input[0].no_narrow_at
-    xd_string_type=input[0].string_type
-    xd_nd_shape=input[0].shape_name
-    xd_nd_data=input[0].data_name
-    0
+xd_nd_name=(name:XDWord):>bool=>{
+    if xd_nd_shape <? 0 {xd_nd_shape=intern("shape"); xd_nd_data=intern("data")}
+    name =? xd_nd_shape or name =? xd_nd_data
 }
-xd_kind=(t:XDWord):>TK=>$unsafe {xd_types[0].ptr[tu_prune(t)].kind}
-xd_in_dewy=(n:XDWord):>bool=>$unsafe {xd_files[0].ptr[xd_nodes[0].ptr[n].pos >> 40].is_dewy}
+xd_kind=(t:XDWord):>TK=>$unsafe {types.ptr[tu_prune(t)].kind}
+xd_in_dewy=(n:XDWord):>bool=>$unsafe {files.ptr[nodes.ptr[n].pos >> 40].is_dewy}
 xd_dewy=(n:XDWord):>bool=>$unsafe {
-    let pos=xd_nodes[0].ptr[n].pos
+    let pos=nodes.ptr[n].pos
     let f=pos >> 40
-    pos >? 0 and f <? xd_files[0].length and xd_files[0].ptr[f].is_dewy
+    pos >? 0 and f <? files.length and files.ptr[f].is_dewy
 }
 xd_union=(t0:XDWord):>bool=>$unsafe {
     let t=tu_prune(t0)
-    xd_types[0].ptr[t].kind =? 'enum_' and xd_structs[0].ptr[XDWord(xd_types[0].ptr[t].st)].union_
+    types.ptr[t].kind =? 'enum_' and structs.ptr[XDWord(types.ptr[t].st)].union_
 }
 xd_set=(t0:XDWord):>XDWord=>$unsafe {
     let t=tu_prune(t0)
-    if xd_types[0].ptr[t].kind not=? 'enum_' {return 0}
-    XDWord(xd_structs[0].ptr[XDWord(xd_types[0].ptr[t].st)].lit_set)
+    if types.ptr[t].kind not=? 'enum_' {return 0}
+    XDWord(structs.ptr[XDWord(types.ptr[t].st)].lit_set)
 }
 xd_representation=(t0:XDWord):>XDWord=>$unsafe {
     let t=tu_prune(t0)
-    if xd_types[0].ptr[t].kind =? 'refined' {return tu_prune(XDWord(xd_types[0].ptr[t].elem))}
+    if types.ptr[t].kind =? 'refined' {return tu_prune(XDWord(types.ptr[t].elem))}
     t
 }
 xd_fn_type=(t:XDWord):>bool=>{
@@ -97,10 +58,10 @@ xd_fn_type=(t:XDWord):>bool=>{
 }
 # A record field: its index (the last of that name), resolving the record's fields first.
 xd_field=(si:XDWord name:XDWord):>XDWord=>$unsafe {
-    if not xd_structs[0].ptr[si].resolved {member_fields(si)}
-    let first=XDWord(xd_structs[0].ptr[si].fields)
-    let fp=xd_fields[0].ptr + first
-    let i=XDWord(xd_structs[0].ptr[si].nfields) - 1
+    if not structs.ptr[si].resolved {member_fields(si)}
+    let first=XDWord(structs.ptr[si].fields)
+    let fp=fields.ptr + first
+    let i=XDWord(structs.ptr[si].nfields) - 1
     loop i >=? 0 {
         if XDWord(fp[i].name) =? name {return i}
         i-=1
@@ -112,7 +73,7 @@ CheckerMemberResult:type=[type:int64 bypass:bool]
 xd_member_field_tail=(n:XDWord bt:XDWord bk:TK si:XDWord fi:XDWord t0:XDWord tk:TK is_callee:bool expected:XDWord):>CheckerMemberResult=>$unsafe {
     if n <? -999999 {return xd_member_field_tail(n bt bk si fi t0 tk is_callee expected)}
     let t=t0
-    if xd_ide[0] {member_field_ref(n si fi t)}
+    if ide_on {member_field_ref(n si fi t)}
     # A method held in a field is called; a function-valued field read bare is too.
     let method:XDWord=0
     if tk =? 'polyfn' {method=dewy_method_field(t)}
@@ -121,7 +82,7 @@ xd_member_field_tail=(n:XDWord bt:XDWord bk:TK si:XDWord fi:XDWord t0:XDWord tk:
         let called=member_fn_value(n t is_callee expected)
         if called >=? 0 {return [type=called bypass=true]}
     }
-    if xd_path_narrows[0] >? 0 and n not=? xd_no_narrow_at[0] and bk =? 'struct_' {t=member_narrow_path(n t)}
+    if path_narrows >? 0 and n not=? no_narrow_at and bk =? 'struct_' {t=member_narrow_path(n t)}
     [type=t bypass=false]
 }
 xd_member_missing=(n:XDWord bt:XDWord expected:XDWord):>CheckerMemberResult=>$unsafe {
@@ -139,10 +100,10 @@ xd_member_slow=(n:XDWord expected:XDWord spelled:XDWord is_callee:bool bt0:XDWor
         if sm >=? 0 {return [type=sm bypass=true]}
     }
     # A union of string literals is read as text.
-    if bk =? 'enum_' and xd_structs[0].ptr[XDWord(xd_types[0].ptr[bt].st)].lit_set not=? 0 {
-        coerce(XDWord(xd_nodes[0].ptr[n].a) xd_string_type[0]);
-        bt=xd_string_type[0]
-        bk=xd_types[0].ptr[bt].kind
+    if bk =? 'enum_' and structs.ptr[XDWord(types.ptr[bt].st)].lit_set not=? 0 {
+        coerce(XDWord(nodes.ptr[n].a) T_STR);
+        bt=T_STR
+        bk=types.ptr[bt].kind
     }
     if spelled not=? 0 {
         if spelled & 1 not=? 0 and is_dewy_set_type(bt) and xd_dewy(n) {member_error(n 1 bt)}
@@ -151,20 +112,20 @@ xd_member_slow=(n:XDWord expected:XDWord spelled:XDWord is_callee:bool bt0:XDWor
             if copied >=? 0 {return [type=copied bypass=true]}
         }
     }
-    if bk =? 'refined' and xd_types[0].ptr[bt].bits =? -2 {
-        bt=tu_prune(XDWord(xd_types[0].ptr[bt].elem))
-        bk=xd_types[0].ptr[bt].kind
+    if bk =? 'refined' and types.ptr[bt].bits =? -2 {
+        bt=tu_prune(XDWord(types.ptr[bt].elem))
+        bk=types.ptr[bt].kind
     }
-    if ((bk =? 'enum_' and xd_structs[0].ptr[XDWord(xd_types[0].ptr[bt].st)].union_) or bk =? 'opt') and xd_in_dewy(n) {
+    if ((bk =? 'enum_' and structs.ptr[XDWord(types.ptr[bt].st)].union_) or bk =? 'opt') and xd_in_dewy(n) {
         return [type=member_forward(n bt expected) bypass=true]
     }
-    if xd_sentinel[0] not=? 0 and fname =? xd_sentinel[0] {ide_complete_members(bt)}
-    if fname =? xd_len_name[0] {member_len_check(n bt)}
+    if ide_sentinel not=? 0 and fname =? ide_sentinel {ide_complete_members(bt)}
+    if fname =? id_dewy_len {member_len_check(n bt)}
     # Dewy's `xs.length` of a container is `xs.len()`; `xs.ptr` of an array is `xs.data()`.
     if spelled & 2 not=? 0 and (bk =? 'array' or bk =? 'fixed' or bk =? 'str_' or is_map_type(bt) or is_dewy_set_type(bt)) and xd_in_dewy(n) {
         return [type=member_call(n false expected) bypass=true]
     }
-    if fname =? xd_ptr_name[0] and (bk =? 'array' or (bk =? 'refined' and xd_types[0].ptr[tu_prune(XDWord(xd_types[0].ptr[bt].elem))].kind =? 'array')) and xd_in_dewy(n) {
+    if fname =? id_dewy_ptr and (bk =? 'array' or (bk =? 'refined' and types.ptr[tu_prune(XDWord(types.ptr[bt].elem))].kind =? 'array')) and xd_in_dewy(n) {
         return [type=member_call(n true expected) bypass=true]
     }
     if bk =? 'module' {return [type=member_module(n bt expected is_callee) bypass=true]}
@@ -173,12 +134,12 @@ xd_member_slow=(n:XDWord expected:XDWord spelled:XDWord is_callee:bool bt0:XDWor
         let bypass=false
         t=member_type(n bt expected is_callee @bypass)
         if bypass {return [type=t bypass=true]}
-    } else if xd_nodes[0].ptr[n].aux =? -2 {
+    } else if nodes.ptr[n].aux =? -2 {
         # `pair.0`: a tuple's position.
         if bk not=? 'tuple' {member_error(n 2 bt)}
-        let i=xd_nodes[0].ptr[n].ival
-        if i <? 0 or i >=? XDWord(xd_types[0].ptr[bt].nargs) {member_error(n 3 bt)}
-        t=XDWord(xd_args[0][XDWord(xd_types[0].ptr[bt].args) + i])
+        let i=nodes.ptr[n].ival
+        if i <? 0 or i >=? XDWord(types.ptr[bt].nargs) {member_error(n 3 bt)}
+        t=XDWord(type_args[XDWord(types.ptr[bt].args) + i])
     } else if bk =? 'vec' {
         let bypass=false
         t=member_vector(n bt expected @bypass)
@@ -186,18 +147,18 @@ xd_member_slow=(n:XDWord expected:XDWord spelled:XDWord is_callee:bool bt0:XDWor
     } else {
         let st=bt
         if bk =? 'ptr' {
-            member_deref(xd_nodes[0].ptr[n].pos bt)
-            st=tu_prune(XDWord(xd_types[0].ptr[bt].elem))
+            member_deref(nodes.ptr[n].pos bt)
+            st=tu_prune(XDWord(types.ptr[bt].elem))
         }
-        if xd_types[0].ptr[st].kind =? 'struct_' {
-            let si=XDWord(xd_types[0].ptr[st].st)
+        if types.ptr[st].kind =? 'struct_' {
+            let si=XDWord(types.ptr[st].st)
             let fi=xd_field(si fname)
             if fi >=? 0 {
-                if fname =? xd_nd_shape or fname =? xd_nd_data {member_nd_storage(n si)}
-                xd_nodes[0].ptr[n].aux=int32<overflow='wrap'>(fi)
-                t=XDWord(xd_fields[0].ptr[XDWord(xd_structs[0].ptr[si].fields) + fi].type)
-                let tk=xd_types[0].ptr[tu_prune(t)].kind
-                if xd_ide[0] or tk =? 'polyfn' or tk =? 'fn_' or tk =? 'cfn' or tk =? 'callable' or (xd_path_narrows[0] >? 0 and n not=? xd_no_narrow_at[0] and bk =? 'struct_') {
+                if xd_nd_name(fname) {member_nd_storage(n si)}
+                nodes.ptr[n].aux=int32<overflow='wrap'>(fi)
+                t=XDWord(fields.ptr[XDWord(structs.ptr[si].fields) + fi].type)
+                let tk=types.ptr[tu_prune(t)].kind
+                if ide_on or tk =? 'polyfn' or tk =? 'fn_' or tk =? 'cfn' or tk =? 'callable' or (path_narrows >? 0 and n not=? no_narrow_at and bk =? 'struct_') {
                     return xd_member_field_tail(n bt bk si fi t tk is_callee expected)
                 }
                 return [type=t bypass=false]
@@ -213,17 +174,17 @@ xd_member_slow=(n:XDWord expected:XDWord spelled:XDWord is_callee:bool bt0:XDWor
 # compares the text once).
 xd_member=(n:XDWord expected:XDWord spelled:XDWord is_callee:bool):>CheckerMemberResult=>$unsafe {
     let bt=tu_prune(member_receiver(n expected))
-    let fname=XDWord(xd_nodes[0].ptr[n].name)
-    let bk=xd_types[0].ptr[bt].kind
-    if bk =? 'struct_' and spelled =? 0 and xd_sentinel[0] =? 0 and fname not=? xd_len_name[0] and xd_nodes[0].ptr[n].aux not=? -2 {
-        let si=XDWord(xd_types[0].ptr[bt].st)
+    let fname=XDWord(nodes.ptr[n].name)
+    let bk=types.ptr[bt].kind
+    if bk =? 'struct_' and spelled =? 0 and ide_sentinel =? 0 and fname not=? id_dewy_len and nodes.ptr[n].aux not=? -2 {
+        let si=XDWord(types.ptr[bt].st)
         let fi=xd_field(si fname)
         if fi >=? 0 {
-            if fname =? xd_nd_shape or fname =? xd_nd_data {member_nd_storage(n si)}
-            xd_nodes[0].ptr[n].aux=int32<overflow='wrap'>(fi)
-            let t=XDWord(xd_fields[0].ptr[XDWord(xd_structs[0].ptr[si].fields) + fi].type)
-            let tk=xd_types[0].ptr[tu_prune(t)].kind
-            if not xd_ide[0] and tk not=? 'polyfn' and tk not=? 'fn_' and tk not=? 'cfn' and tk not=? 'callable' and (xd_path_narrows[0] <=? 0 or n =? xd_no_narrow_at[0]) {
+            if xd_nd_name(fname) {member_nd_storage(n si)}
+            nodes.ptr[n].aux=int32<overflow='wrap'>(fi)
+            let t=XDWord(fields.ptr[XDWord(structs.ptr[si].fields) + fi].type)
+            let tk=types.ptr[tu_prune(t)].kind
+            if not ide_on and tk not=? 'polyfn' and tk not=? 'fn_' and tk not=? 'cfn' and tk not=? 'callable' and (path_narrows <=? 0 or n =? no_narrow_at) {
                 return [type=t bypass=false]
             }
             return xd_member_field_tail(n bt bk si fi t tk is_callee expected)

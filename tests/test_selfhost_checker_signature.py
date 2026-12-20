@@ -43,8 +43,6 @@ sig_finish = (d: int, sig: mut FnSig, shaped: bool, mask: int):
         sig.contract = 456
         sig.params.push(T_BOOL)
     if shaped: sig.ret = i32(T_STR)
-sig_input = CheckerSignatureInput(&nodes, &lists, &decl_infos, &refine_bindings, &refine_active, &T_VOID)
-sig_binding = checker_signature_bind(&sig_input)
 main = ():
     prepare()
     it = node(.tname, 0, T_INT, 3)

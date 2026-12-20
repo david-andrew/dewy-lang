@@ -6,6 +6,7 @@ import pytest
 
 from tests.support import ROOT, compiler  # noqa: F401
 from tests import leaf_oracle
+from tests.leaf_driver import isolated_source
 from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
@@ -16,7 +17,7 @@ lists: i32[]
 files = [SrcFile(is_dewy = true)]
 events: int[]
 grow = false
-lookup_name = (name: int) -> int:
+result_lookup = (name: int) -> int:
     events.push(name)
     if grow:
         grow = false
@@ -25,16 +26,14 @@ lookup_name = (name: int) -> int:
         assert(saved.len() < nodes.len())
         assert(not cr_has_value_return(0))
     if name == 9: 0 else: 1
-pending_names = (name: int) -> int[]: [name, 8]
-choose = (n: int, need_literal: bool) -> CheckerResultCandidate:
+result_pending = (name: int) -> int[]: [name, 8]
+result_candidate = (n: int, need_literal: bool) -> CheckerResultCandidate:
     events.push(n); events.push(if need_literal: 1 else: 0)
     grow = true
-    lookup_name(10)
+    result_lookup(10)
     if nodes[n].kind == .int_lit: return CheckerResultCandidate(if need_literal: 42 else: 0, true)
     if nodes[n].kind == .float_lit: return CheckerResultCandidate(43, false)
     CheckerResultCandidate()
-host = CheckerResultHost(lookup_name, pending_names, choose)
-binding = checker_results_bind(&nodes, &lists, &files, &host)
 make = (kind: NK, a: int = 0, b: int = 0, c: int = 0, name: int = 0, flags: int = 0, children: int[] = []) -> int:
     n = nodes.len()
     nodes.push(Node(kind = kind, a = i32(a), b = i32(b), c = i32(c), name = i32(name), flags = i32(flags), list = i32(lists.len()), nlist = i32(children.len())))
@@ -102,6 +101,7 @@ def test_checker_result_twins(compiler, tmp_path, release):  # noqa: F811
         directory.mkdir()
         for stem in stems:
             text = (ROOT / f'compiler/{stem}.{extension}').read_text()
+            text = isolated_source(text, present={f'{s}.dewy' for s in stems})
             if extension == 'jo':
                 text = text.replace(".dewy'", ".jo'")
             (directory / f'{stem}.{extension}').write_text(text)

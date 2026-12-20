@@ -109,7 +109,7 @@ main = ():
     assert(events.len() == count, "resolved hit does not request host work")
     u = int(uu_mk_union([1, 2, 3])); v = int(uu_mk_union([1, 2]))
     assert(cf_intersect_types(u, v) == v and cf_intersect_types(1, 2) == 0)
-    o = optional(1)
+    o = mk_opt(1)
     assert(cf_intersect_types(o, 1) == 1 and cf_intersect_types(1, o) == 1)
     loop si in [a, b, c, e, nested]: print(structs[si])
     print(fields); print(variants); print(events)

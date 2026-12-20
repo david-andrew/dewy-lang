@@ -112,23 +112,23 @@ render = ():
     print(events)
 
 fields: Field[]
-params: int[]
-parents: {int: int} = {}
-math_id = 0
-word_id = 1
-mat_id = 0
+ts_params: int[]
+nominal_parent: {int: int} = {}
+T_MATH_INT = 0
+T_INT = 1
+T_MAT4 = 0
 names = ["", "lhs\n\n右", "value", "métre", "NamedT"]
 format_grew = false
-intervals = (t: int) -> (bool, int[]):
+int_intervals = (t: int) -> (bool, int[]):
     if types[t].st == 100: return (true, [1, 3, 7, 7])
     if types[t].st == 101: return (true, [-1000000000000000, 0])
     if types[t].st == 102: return (true, [])
     (false, [])
-span = (lo: int, hi: int, limit: int) -> bool: lo >= -(1 << 40) and hi <= (1 << 40) and hi - lo <= limit
-dimension = (dim: int) -> str: "m{dim}"
-name_text = (id: int) -> str: names[id]
-set_text = (id: int) -> str: "'alpha' | 'β'"
-resolve = (si: int):
+small_span = (lo: int, hi: int, limit: int) -> bool: lo >= -(1 << 40) and hi <= (1 << 40) and hi - lo <= limit
+dimension_str = (dim: int) -> str: "m{dim}"
+name_of = (id: int) -> str: names[id]
+str_set_text = (id: int) -> str: "'alpha' | 'β'"
+format_fields = (si: int):
     if format_grew: return
     format_grew = true
     loop i in [0..128):
@@ -137,14 +137,12 @@ resolve = (si: int):
         fields.push(Field())
         type_args.push(0)
     assert(tf_string(1, true) == "int64", "reentrant formatting")
-rational = (t: int) -> bool: structs[int(types[t].st)].decl == 91
-word_rational = (t: int) -> bool: structs[int(types[t].st)].decl == 92
-set_type = (t: int) -> bool: structs[int(types[t].st)].decl == 93
-written = (predicate: int) -> str: ""
-shape_text = (p: int) -> str: ""
-knot = (t: int) -> int: 0
-format_host = TypeFormatHost(intervals, span, dimension, name_text, set_text, resolve, rational, word_rational, set_type, written, shape_text, knot)
-format_input = TypeFormatInput(&types, &structs, &type_args, &fields, &params, &parents, &math_id, &word_id, &mat_id, &format_host)
+bundled_rational_type = (t: int) -> bool: structs[int(types[t].st)].decl == 91
+bundled_word_rational_type = (t: int) -> bool: structs[int(types[t].st)].decl == 92
+is_dewy_set_type = (t: int) -> bool: structs[int(types[t].st)].decl == 93
+refinement_text = (predicate: int) -> str: ""
+refinement_shape_text = (p: int) -> str: ""
+uu_knot_name = (t: int) -> int: 0
 add = (t: TypeInfo) -> int:
     types.push(t)
     types.len() - 1
@@ -158,26 +156,27 @@ record = (name: str, values: int[], decl: int = 0, union_: bool = false, anonymo
     id
 
 variants: Variant[]
-sets: str[][] = [[]]
-none_type = 0
-never_type = 0
+str_sets: str[][] = [[]]
+T_NEVER = 0
 soa_decl = 99
 factory_grew = false
 decl_grew = false
 factory_events: str[]
-factory_optional = (e: int) -> int:
+mk_opt = (e: int) -> int:
     t = TypeInfo(kind=.opt, elem=i32(e))
     type_intern(&t, [])
-no_set = (t: int) -> int: 0
-no_literal = (s: str[]) -> int: 0
-union_text = (t: int) -> str: tf_string(t, false)
-union_name = (s: str) -> int:
+str_set_of = (t: int) -> int: 0
+str_set_type = (s: str[]) -> int: 0
+union_type_name = (t: int) -> str: tf_string(t, false)
+intern = (s: str) -> int:
     loop i in [0..names.len()):
         if names[i] == s: return i
     names.push(s)
     names.len() - 1
-union_host = TypeUnionHost(factory_optional, no_set, no_literal, union_text, union_text, union_name)
-union_input = TypeUnionInput(&types, &structs, &type_args, &fields, &variants, &sets, &never_type, &none_type, &union_host)
+union_postfix_name = (t: int) -> str: union_type_name(t)
+check_struct_fields = (si: int):
+    format_fields(si)
+    factory_fields(si)
 factory_fields = (si: int):
     factory_events.push("fields:{si}")
     if factory_grew: return
@@ -188,11 +187,11 @@ factory_fields = (si: int):
         fields.push(Field())
         type_args.push(0)
     tc_struct_inst(88, [1])
-factory_array = (t: int) -> int:
+mk_array = (t: int) -> int:
     factory_events.push("array:{t}")
     a = TypeInfo(kind=.array, elem=i32(t))
     type_intern(&a, [])
-declaration = (decl: int) -> TypeDeclInfo:
+factory_declaration = (decl: int) -> TypeDeclInfo:
     factory_events.push("decl:{decl}")
     if not decl_grew:
         decl_grew = true
@@ -203,16 +202,14 @@ declaration = (decl: int) -> TypeDeclInfo:
             type_args.push(0)
         tc_struct_inst(77, [])
     TypeDeclInfo("decl{decl}", decl == 5, decl == 6)
-nesting_error = (decl: int): factory_events.push("nesting:{decl}")
-factory_host = TypeFactoryHost(factory_fields, factory_array, declaration, nesting_error)
-factory_input = TypeFactoryInput(&types, &structs, &type_args, &fields, &soa_decl, &factory_host)
+factory_nesting_error = (decl: int): factory_events.push("nesting:{decl}")
 main = ():
     reset()
     fields = [Field(name=2, type=1), Field(name=3, type=2)]
-    params = []
-    type_format_bind(&format_input)
-    type_union_bind(&union_input)
-    type_factory_bind(&factory_input)
+    ts_params = []
+    type_format_reset()
+    type_union_reset()
+    type_factory_reset()
     old_types = types
     old_structs = structs
     old_fields = fields
@@ -255,7 +252,7 @@ main = ():
     print(factory_events)
     loop s in structs: print("struct:{s.type}:{s.decl}:{s.name}:{s.fields}:{s.nfields}:{s.targs}:{s.ntargs}:{s.soa_}:{s.record_}")
     loop f in fields: print("field:{f.name}:{f.type}")
-    type_factory_bind(&factory_input)
+    type_factory_reset()
     after: int = int(tc_struct_inst(10, [1]))
     assert(after != concrete, "rebinding starts fresh instance indexes")
     print("ok")

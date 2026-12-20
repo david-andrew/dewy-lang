@@ -3,13 +3,17 @@ from p"iterable_parameters.dewy" import (iterable_read IT_LOCAL)
 from p"checker_narrow_writes.dewy" import (narrowed_var)
 
 from p"node_store.dewy" import Node
-from p"checker_types.dewy" import (TypeInfo TK ident_cold_flags)
+from p"checker_types.dewy" import (TypeInfo ident_cold_flags)
 from p"checker_state.dewy" import (Local Global FnInst FnCtx cx_fast_inst live_body_user_globals live_body_global_mod)
 from p"type_inference.dewy" import tu_prune
 from p"checker_literals.dewy" import (xl_expected xl_finish xl_finish_plain)
-from p"expr.jo" import (last_checked)
+from p"expr.jo" import (last_checked callee_at no_narrow_at path_narrows)
 from p"exact.dewy" import (exact_measure_on)
 from p"checks_ident_hooks.dewy" import (ident_ide_ref ident_capture ident_const_view ident_decimal_const_global ident_decimal_const_local ident_ensure_global ident_quantity ident_early_use ident_decimal_use ident_path_alias ident_constant ident_function ident_type_value ident_bare_value ident_type_use ident_error ident_self_use)
+from p"check.jo" import (assign_root ctxs cx fns global_read globals locals test_mode)
+from p"ide.dewy" import (ide_on)
+from p"ast.jo" import (nodes)
+from p"types.jo" import (types)
 # A name read as a value, once its binding is found: a local (narrowed, captured and
 # marked read), a global (initialized on demand, its first-use order and narrowed
 # paths), a constant, a function, a type or a module; then bare function values and
@@ -17,36 +21,6 @@ from p"checks_ident_hooks.dewy" import (ident_ide_ref ident_capture ident_const_
 # common case, makes no host request. Work is O(1) plus demanded semantic work; host
 # calls may grow every arena, so records are reread by ID.
 XJWord:type=int64<overflow='wrap'>
-CheckerIdentInput:type=[
-    nodes:ptr<array<Node>>
-    types:ptr<array<TypeInfo>>
-    locals:ptr<array<Local>>
-    globals:ptr<array<Global>>
-    fns:ptr<array<FnInst>>
-    contexts:ptr<array<FnCtx>>
-    context:ptr<int64>
-    callee:ptr<int64>
-    assign_root:ptr<int64>
-    ide:ptr<bool>
-    global_read:ptr<array<bool>>
-    path_narrows:ptr<int64>
-    no_narrow_at:ptr<int64>
-    test_mode:ptr<bool>
-]
-let xj_nodes:ptr<array<Node>>=$unsafe (uint64(0) as ptr<array<Node>>)
-let xj_types:ptr<array<TypeInfo>>=$unsafe (uint64(0) as ptr<array<TypeInfo>>)
-let xj_locals:ptr<array<Local>>=$unsafe (uint64(0) as ptr<array<Local>>)
-let xj_globals:ptr<array<Global>>=$unsafe (uint64(0) as ptr<array<Global>>)
-let xj_fns:ptr<array<FnInst>>=$unsafe (uint64(0) as ptr<array<FnInst>>)
-let xj_contexts:ptr<array<FnCtx>>=$unsafe (uint64(0) as ptr<array<FnCtx>>)
-let xj_context:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let xj_callee:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let xj_assign_root:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let xj_ide:ptr<bool>=$unsafe (uint64(0) as ptr<bool>)
-let xj_global_read:ptr<array<bool>>=$unsafe (uint64(0) as ptr<array<bool>>)
-let xj_path_narrows:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let xj_no_narrow_at:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let xj_test_mode:ptr<bool>=$unsafe (uint64(0) as ptr<bool>)
 # Frozen TK ordinals: fn_=7, var=12, typeval=17, cfn=20, polyfn=23, refined=26, callable=27.
 const XJ_TK_SPECIAL:array<uint8 length=64>=[
     0 0 0 0 0 0 0 1 0 0 0 0 1 0 0 0 \
@@ -54,80 +28,48 @@ const XJ_TK_SPECIAL:array<uint8 length=64>=[
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
 ]
-let xj_tk_special:array<uint8>=[]
-let xj_tk_special_p:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
-xj_set_tk=(k:TK):>void=>$unsafe {
-    let d=[TypeInfo()]
-    d.ptr[0].kind=k
-    let ord=int64((d.ptr as ptr<uint8>)[0])
-    if ord >=? 0 and ord <? xj_tk_special.length {xj_tk_special.ptr[ord]=uint8(1)}
-}
-checker_idents_bind=(input:ptr<CheckerIdentInput>):>XJWord=>$unsafe {
-    xj_nodes=input[0].nodes
-    xj_types=input[0].types
-    xj_locals=input[0].locals
-    xj_globals=input[0].globals
-    xj_fns=input[0].fns
-    xj_contexts=input[0].contexts
-    xj_context=input[0].context
-    xj_callee=input[0].callee
-    xj_assign_root=input[0].assign_root
-    xj_ide=input[0].ide
-    xj_global_read=input[0].global_read
-    xj_path_narrows=input[0].path_narrows
-    xj_no_narrow_at=input[0].no_narrow_at
-    xj_test_mode=input[0].test_mode
-    if xj_tk_special.length =? 0 {
-        xj_tk_special.reserve(64);
-        loop xj_tk_special.length <? 64 {xj_tk_special.push(uint8(0))}
-        xj_set_tk('var'); xj_set_tk('fn_'); xj_set_tk('cfn'); xj_set_tk('polyfn')
-        xj_set_tk('callable'); xj_set_tk('typeval'); xj_set_tk('refined')
-        xj_tk_special_p=xj_tk_special.ptr
-    }
-    0
-}
 xj_fn_type=(t:XJWord):>bool=>$unsafe {
-    let k=xj_types[0].ptr[tu_prune(t)].kind
+    let k=types.ptr[tu_prune(t)].kind
     k =? 'fn_' or k =? 'cfn' or k =? 'polyfn' or k =? 'callable'
 }
-xj_read=(l:XJWord):>void=>$unsafe {xj_locals[0].ptr[l].flags=xj_locals[0].ptr[l].flags | 32768}
+xj_read=(l:XJWord):>void=>$unsafe {locals.ptr[l].flags=locals.ptr[l].flags | 32768}
 # A local read: the variable itself when assigned another type after narrowing, the
 # enclosing function's when captured, and marked read (LF_UNNARROWED 2048, LF_ALIAS 8,
 # LF_READ 32768).
 xj_local_slow=(n:XJWord l00:XJWord views:bool):>XJWord=>$unsafe {
-    if (XJWord(xj_locals[0].ptr[l00].flags) & IT_LOCAL) not=? 0 {iterable_read(n l00)}
+    if (XJWord(locals.ptr[l00].flags) & IT_LOCAL) not=? 0 {iterable_read(n l00)}
     let l0=l00
-    loop XJWord(xj_locals[0].ptr[l0].flags) & 2048 not=? 0 {l0=narrowed_var(l0)}
-    let c=xj_context[0]
-    let inst=XJWord(xj_contexts[0].ptr[c].inst)
+    loop XJWord(locals.ptr[l0].flags) & 2048 not=? 0 {l0=narrowed_var(l0)}
+    let c=cx
+    let inst=XJWord(ctxs.ptr[c].inst)
     let l=l0
-    if XJWord(xj_locals[0].ptr[l0].owner) not=? inst {
-        if narrowed_var(l0) not=? 0 {l=ident_capture(l0 true xj_nodes[0].ptr[n].pos)}
-        else if xj_contexts[0].ptr[c].parent >=? 0 {l=ident_capture(l0 false xj_nodes[0].ptr[n].pos)}
+    if XJWord(locals.ptr[l0].owner) not=? inst {
+        if narrowed_var(l0) not=? 0 {l=ident_capture(l0 true nodes.ptr[n].pos)}
+        else if ctxs.ptr[c].parent >=? 0 {l=ident_capture(l0 false nodes.ptr[n].pos)}
     }
-    if n not=? xj_assign_root[0] {
-        let locs=xj_locals[0].ptr
+    if n not=? assign_root {
+        let locs=locals.ptr
         locs[l].flags=locs[l].flags | 32768
         if l not=? l0 {locs[l0].flags=locs[l0].flags | 32768}
         # A narrowed name read: its variable is.
         if XJWord(locs[l0].flags) & 8 not=? 0 {
             let u=narrowed_var(l0)
-            if u not=? 0 {xj_locals[0].ptr[u].flags=xj_locals[0].ptr[u].flags | 32768}
+            if u not=? 0 {locals.ptr[u].flags=locals.ptr[u].flags | 32768}
         }
-        if views {ident_const_view(l0 xj_nodes[0].ptr[n].pos)}
+        if views {ident_const_view(l0 nodes.ptr[n].pos)}
     }
-    xj_nodes[0].ptr[n].sym=int32<overflow='wrap'>(l)
-    let lp=xj_locals[0].ptr + l
+    nodes.ptr[n].sym=int32<overflow='wrap'>(l)
+    let lp=locals.ptr + l
     if XJWord(lp[0].flags) & 8 not=? 0 {live_body_user_globals += 1}
     XJWord(lp[0].type)
 }
 xj_local=(n:XJWord l00:XJWord views:bool):>XJWord=>$unsafe {
-    let lp=xj_locals[0].ptr + l00
+    let lp=locals.ptr + l00
     let fl=XJWord(lp[0].flags)
     if (fl & (67110920 | IT_LOCAL)) =? 0 and not views and ident_cold_flags >=? 0 {
         if XJWord(lp[0].owner) =? XJWord(cx_fast_inst) {
-            if n not=? xj_assign_root[0] {lp[0].flags=int32<overflow='wrap'>(fl | 32768)}
-            xj_nodes[0].ptr[n].sym=int32<overflow='wrap'>(l00)
+            if n not=? assign_root {lp[0].flags=int32<overflow='wrap'>(fl | 32768)}
+            nodes.ptr[n].sym=int32<overflow='wrap'>(l00)
             return XJWord(lp[0].type)
         }
     }
@@ -137,60 +79,60 @@ xj_local=(n:XJWord l00:XJWord views:bool):>XJWord=>$unsafe {
 CheckerIdentResult:type=[type:int64 bypass:bool]
 # A global read (frozen FK_INIT ordinal 4). Returns -1 for a bypassed quantity constant.
 xj_global=(n:XJWord g:XJWord expected:XJWord decimals:bool dec_consts:bool @bypass:bool):>XJWord=>$unsafe {
-    let pos=xj_nodes[0].ptr[n].pos
-    if xj_globals[0].ptr[g].state not=? 2 {ident_ensure_global(g pos)}
-    let c=xj_context[0]
-    if c <? 0 or xj_fns[0].ptr[XJWord(xj_contexts[0].ptr[c].inst)].kind not=? 4 or XJWord(xj_contexts[0].ptr[c].mod) not=? XJWord(xj_globals[0].ptr[g].mod) {xj_globals[0][g].fn_accessed=true}
-    if xj_globals[0].ptr[g].is_const and xj_types[0].ptr[tu_prune(XJWord(xj_globals[0].ptr[g].type))].kind =? 'quantity' {
+    let pos=nodes.ptr[n].pos
+    if globals.ptr[g].state not=? 2 {ident_ensure_global(g pos)}
+    let c=cx
+    if c <? 0 or fns.ptr[XJWord(ctxs.ptr[c].inst)].kind not=? 4 or XJWord(ctxs.ptr[c].mod) not=? XJWord(globals.ptr[g].mod) {globals[g].fn_accessed=true}
+    if globals.ptr[g].is_const and types.ptr[tu_prune(XJWord(globals.ptr[g].type))].kind =? 'quantity' {
         bypass=true
         return ident_quantity(n g expected)
     }
-    if n not=? xj_assign_root[0] {
-        let cur=XJWord(xj_global_read[0].length)
+    if n not=? assign_root {
+        let cur=XJWord(global_read.length)
         if cur <=? g {
             let want=g + 1
-            let cap=XJWord(xj_globals[0].length)
+            let cap=XJWord(globals.length)
             if cap <? want {cap=want}
-            xj_global_read[0].reserve(cap)
-            __set_len(xj_global_read[0] want)
-            mem_set((xj_global_read[0].ptr + cur) as ptr<uint8> uint8(0) want - cur)
+            global_read.reserve(cap)
+            __set_len(global_read want)
+            mem_set((global_read.ptr + cur) as ptr<uint8> uint8(0) want - cur)
         }
-        xj_global_read[0].ptr[g]=true
+        global_read.ptr[g]=true
     }
     # Top-level code runs in order: above the line that sets it, a global is still zero.
-    let d=XJWord(xj_globals[0].ptr[g].decl)
-    if d not=? 0 and xj_nodes[0].ptr[d].pos >? pos and xj_contexts[0].ptr[c].parent <? 0 and xj_fns[0].ptr[XJWord(xj_contexts[0].ptr[c].inst)].kind =? 4 and not xj_test_mode[0] {
+    let d=XJWord(globals.ptr[g].decl)
+    if d not=? 0 and nodes.ptr[d].pos >? pos and ctxs.ptr[c].parent <? 0 and fns.ptr[XJWord(ctxs.ptr[c].inst)].kind =? 4 and not test_mode {
         ident_early_use(n g)
     }
-    if dec_consts and n not=? xj_assign_root[0] {
+    if dec_consts and n not=? assign_root {
         let dc=ident_decimal_const_global(n g expected)
         if dc >=? 0 {
             bypass=true
             return dc
         }
     }
-    xj_nodes[0][n].sym=int32<overflow='wrap'>(g)
+    nodes[n].sym=int32<overflow='wrap'>(g)
     if live_body_user_globals =? 0 {
-        let gm=XJWord(xj_globals[0].ptr[g].mod)
+        let gm=XJWord(globals.ptr[g].mod)
         if live_body_global_mod <? 0 {live_body_global_mod=gm}
         else if live_body_global_mod not=? gm {live_body_user_globals=1}
     }
-    let t=XJWord(xj_globals[0].ptr[g].type)
+    let t=XJWord(globals.ptr[g].type)
     if decimals {ident_decimal_use(g)}
-    if xj_path_narrows[0] >? 0 and n not=? xj_no_narrow_at[0] {t=ident_path_alias(n t)}
+    if path_narrows >? 0 and n not=? no_narrow_at {t=ident_path_alias(n t)}
     t
 }
 # Frozen SK ordinals: local 1, global 2, functions 3, struct 4, enum 5, const 6, module 7,
 # type 8, builtin 9, alias 10, reflected 11. `flags`: 1 constant views exist, 2 decimal
 # globals exist, 4 local decimal constants exist, 8 any decimal constants exist.
 xj_ident_slow=(n:XJWord expected:XJWord kind:XJWord ref:XJWord s:XJWord flags:XJWord):>CheckerIdentResult=>$unsafe {
-    let is_callee=n =? xj_callee[0]
-    if xj_ide[0] and kind not=? 3 {ident_ide_ref(n s)}
-    xj_nodes[0].ptr[n].aux=int32<overflow='wrap'>(kind)
+    let is_callee=n =? callee_at
+    if ide_on and kind not=? 3 {ident_ide_ref(n s)}
+    nodes.ptr[n].aux=int32<overflow='wrap'>(kind)
     let t:XJWord=0
     if kind =? 1 {
-        if (XJWord(xj_locals[0].ptr[ref].flags) & 67108864) not=? 0 {return [type=ident_self_use(n ref is_callee expected) bypass=true]}
-        if (flags & 4) not=? 0 and n not=? xj_assign_root[0] {
+        if (XJWord(locals.ptr[ref].flags) & 67108864) not=? 0 {return [type=ident_self_use(n ref is_callee expected) bypass=true]}
+        if (flags & 4) not=? 0 and n not=? assign_root {
             let dc=ident_decimal_const_local(n ref expected)
             if dc >=? 0 {return [type=dc bypass=true]}
         }
@@ -204,12 +146,12 @@ xj_ident_slow=(n:XJWord expected:XJWord kind:XJWord ref:XJWord s:XJWord flags:XJ
     else if kind =? 3 {return [type=ident_function(n expected is_callee) bypass=true]}
     else if kind =? 4 or kind =? 5 or kind =? 10 or kind =? 8 or kind =? 7 {t=ident_type_value(n kind s)}
     else {ident_error(n kind)}
-    if xj_tk_special_p[int64(((xj_types[0].ptr + t) as ptr<uint8>)[0])] not=? uint8(0) {
+    if XJ_TK_SPECIAL[int64(((types.ptr + t) as ptr<uint8>)[0]) & 63] not=? uint8(0) {
         if (kind =? 1 or kind =? 2) and xj_fn_type(t) {
             let bare=ident_bare_value(n t kind =? 1 is_callee expected)
             if bare >=? 0 {return [type=bare bypass=true]}
         }
-        if xj_types[0].ptr[tu_prune(t)].kind =? 'typeval' {
+        if types.ptr[tu_prune(t)].kind =? 'typeval' {
             let used=ident_type_use(n t is_callee expected)
             if used >=? 0 {return [type=used bypass=true]}
         }
@@ -217,18 +159,18 @@ xj_ident_slow=(n:XJWord expected:XJWord kind:XJWord ref:XJWord s:XJWord flags:XJ
     [type=xl_finish_plain(n t expected) bypass=false]
 }
 xj_ident=(n:XJWord expected:XJWord kind:XJWord ref:XJWord s:XJWord flags:XJWord):>CheckerIdentResult=>$unsafe {
-    if kind =? 1 and not xj_ide[0] and (flags & 5) =? 0 {
-        let lp=xj_locals[0].ptr + ref
+    if kind =? 1 and not ide_on and (flags & 5) =? 0 {
+        let lp=locals.ptr + ref
         let fl=XJWord(lp[0].flags)
-        if (fl & (67110920 | IT_LOCAL)) =? 0 and XJWord(lp[0].owner) =? XJWord(xj_contexts[0].ptr[xj_context[0]].inst) {
+        if (fl & (67110920 | IT_LOCAL)) =? 0 and XJWord(lp[0].owner) =? XJWord(ctxs.ptr[cx].inst) {
             let t=XJWord(lp[0].type)
-            if xj_tk_special_p[int64(((xj_types[0].ptr + t) as ptr<uint8>)[0])] =? uint8(0) and not exact_measure_on {
-                let nhdr=(xj_nodes as ptr<ptr<int64>>)[0]
+            if XJ_TK_SPECIAL[int64(((types.ptr + t) as ptr<uint8>)[0]) & 63] =? uint8(0) and not exact_measure_on {
+                let nhdr=((nodes.ptr as ptr<int64>) - 3)
                 if nhdr not=? (uint64(0) as ptr<int64>) and nhdr[0] =? 1 {
                     let node=(((nhdr as ptr<uint8>) + 24) as ptr<Node>) + n
                     node[0].aux=int32<overflow='wrap'>(1)
                     node[0].sym=int32<overflow='wrap'>(ref)
-                    if (fl & 32768) =? 0 and n not=? xj_assign_root[0] {lp[0].flags=int32<overflow='wrap'>(fl | 32768)}
+                    if (fl & 32768) =? 0 and n not=? assign_root {lp[0].flags=int32<overflow='wrap'>(fl | 32768)}
                     node[0].type=int32<overflow='wrap'>(t)
                     node[0].flags |= 128
                     last_checked=n

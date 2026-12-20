@@ -1,4 +1,4 @@
-"""Union membership, literal-set holders and compilation-local alias publication."""
+"""Union membership, str_set_type-set holders and compilation-local alias publication."""
 import subprocess
 import pytest
 from tests.support import ROOT, compiler  # noqa: F401
@@ -10,7 +10,7 @@ from tests.leaf_driver import isolated_source
 pytestmark = pytest.mark.nightly
 
 DRIVER = CONSTRUCTION_DRIVER[:CONSTRUCTION_DRIVER.index('main = ():')]
-DRIVER = DRIVER.replace('literal_of = (t0: int) -> int:\n', 'lookup_grow = false\nlookup_union = 0\nliteral_of = (t0: int) -> int:\n    if lookup_grow:\n        lookup_grow = false\n        loop i in [0..128):\n            types.push(TypeInfo())\n            structs.push(StructInfo())\n            type_args.push(0)\n            sets.push([])\n        assert(uu_index(lookup_union, 1) == 0, "reentrant member lookup")\n')
+DRIVER = DRIVER.replace('str_set_of = (t0: int) -> int:\n', 'lookup_grow = false\nlookup_union = 0\nstr_set_of = (t0: int) -> int:\n    if lookup_grow:\n        lookup_grow = false\n        loop i in [0..128):\n            types.push(TypeInfo())\n            structs.push(StructInfo())\n            type_args.push(0)\n            str_sets.push([])\n        assert(uu_index(lookup_union, 1) == 0, "reentrant member lookup")\n')
 DRIVER += r'''
 main = ():
     loop round in [0..2):
@@ -29,9 +29,9 @@ main = ():
         assert(uu_index(pending, b) == -1)
         assert(tu_unify(4, 1) and tu_unify(5, 1))
         assert(uu_index(pending, b) == 1, "structural equality after inference")
-        one = literal(["alpha"])
-        both = literal(["alpha", "beta"])
-        miss = literal(["alpha", "gamma"])
+        one = str_set_type(["alpha"])
+        both = str_set_type(["alpha", "beta"])
+        miss = str_set_type(["alpha", "gamma"])
         mixed: int = int(uu_mk_union([1, both]))
         assert(uu_holder(mixed, one, true) == 1)
         assert(uu_holder(mixed, miss, false) == 1)
@@ -39,11 +39,11 @@ main = ():
         assert(uu_holder(mixed, 2, false) == -1)
         assert(uu_holder(mixed, both, true) == 1)
         old_types = types
-        old_sets = sets
+        old_sets = str_sets
         old_args = type_args
         lookup_grow = true
         assert(uu_holder(mixed, one, true) == 1 and not lookup_grow)
-        assert(types.len() == old_types.len() + 128 and sets.len() == old_sets.len() + 128)
+        assert(types.len() == old_types.len() + 128 and str_sets.len() == old_sets.len() + 128)
         assert(type_args.len() == old_args.len() + 128)
         assert(uu_alias_name(u) == 0)
         uu_alias_note(linked, 17)
@@ -59,7 +59,7 @@ main = ():
         assert(uu_alias_name(mixed) == 22)
         print("members:{uu_index(linked, member)}:{uu_index(pending, b)}:{uu_holder(mixed, one, true)}")
         print("aliases:{uu_alias_name(u)}:{uu_alias_name(mixed)}:{uu_alias_name(1)}")
-        type_union_bind(&union_input)
+        type_union_reset()
         assert(uu_alias_name(mixed) == 0, "new compilation has no stale alias")
     print("ok")
 '''

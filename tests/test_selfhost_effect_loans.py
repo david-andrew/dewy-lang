@@ -19,36 +19,35 @@ STEMS = ('node_store', 'source_types', 'checker_types', 'checker_tokens', 'check
 # Intrinsic ordinals: lend 1, address 2, length 3, load 4, store 5, len 6,
 # runtime_assert 7, static_assert 8, assert 9; anything else is another one.
 DRIVER = r'''
+enum IN:
+    none_, lend, loan_address, loan_length, loan_load, loan_store, len, runtime_assert, static_assert, assert
 nodes: Node[] = [Node()]
 lists: i32[]
 locals: Local[] = [Local()]
 fns: FnInst[] = [FnInst()]
-owners: {int: bool} = {}
+loan_owners: {int: bool} = {}
 place_parents: PlaceIdentity[] = [PlaceIdentity()]
 effect_contracts: EffectContract[] = [EffectContract()]
 routes: {int: PlaceIdentity} = {}
 summaries: {int: EffectEvent[]} = {}
 demanded: {int: bool} = {}
 events: str[]
-l_error = (n: int, message: str):
+loan_host_error = (n: int, message: str):
     print(events)
     print("error:{n}:{message}")
     exit(23)
-l_route = (n: int) -> PlaceIdentity:
+loan_host_route = (n: int) -> PlaceIdentity:
     events.push("route:{n}")
     if let p = routes.get(n): return p
     if nodes[n].kind == .ident: return PlaceIdentity(.local, 0, int(nodes[n].sym))
     PlaceIdentity()
-l_append = (n: int, p: PlaceIdentity) -> PlaceIdentity:
+loan_host_append = (n: int, p: PlaceIdentity) -> PlaceIdentity:
     events.push("append:{n}:{p.declaration}")
-    l_route(n)
-l_demand = (f: int) -> bool:
+    loan_host_route(n)
+loan_host_demand = (f: int) -> bool:
     events.push("demand:{f}")
     demanded.has(f)
-l_events = (f: int) -> EffectEvent[]: summaries.get(f) ?? []
-host = EffectLoanHost(l_error, l_route, l_append, l_demand, l_events)
-input = EffectLoanInput(&nodes, &lists, &locals, &fns, &owners, 1, 2, 3, 4, 5, 6, 7, 8, 9, &host)
-binding = effect_loans_bind(&input)
+loan_host_events = (f: int) -> EffectEvent[]: summaries.get(f) ?? []
 mk = (k: NK, kids: int[] = []) -> int:
     start = lists.len()
     loop c in kids: lists.push(i32(c))
@@ -86,7 +85,7 @@ lend = (owner: int, body: int, writable: bool = true, first: int = 0) -> int:
     n
 function = (body: int) -> int:
     fns.push(FnInst(body=i32(body)))
-    owners[fns.len() - 1] = true
+    loan_owners[fns.len() - 1] = true
     fns.len() - 1
 '''
 
@@ -100,7 +99,7 @@ main = ():
     # A function walked first: no loan, plain code, an address-free assignment.
     function(mk(.block, [decl(y, mk(.int_lit)), two(.assign, ident(y), mk(.int_lit)), two(.if_, mk(.bool_lit), mk(.block))]))
     g = function(0)
-    owners.remove(g)
+    loan_owners.remove(g)
     demanded[g] = true
     summaries[g] = [EffectEvent(EffectAtom(.write, PlaceIdentity(.formal, 0, 1)), 5), EffectEvent(EffectAtom(.alloc), 6)]
     # Within a writable loan: an address published to a later local, loaded and

@@ -4,6 +4,9 @@ from p"checker_types.dewy" import (TK TypeInfo StructInfo Field tf_nd_seen)
 from p"type_inference.dewy" import (tu_prune tu_has_var tu_equal tu_targ tu_struct_targ)
 from p"type_unions.dewy" import (uu_mk_union)
 from p"type_format.dewy" import (tf_string)
+from p"checker_type_entries.dewy" import (check_struct_fields)
+from p"type_ops.dewy" import (factory_declaration factory_nesting_error mk_array)
+from p"types.jo" import (fields soa_decl structs type_args types)
 
 # Instance canonicalization and bounded nesting own their indexed state.
 # Lazy fields and type constructors may replace arenas; retain only IDs.
@@ -18,15 +21,6 @@ TypeFactoryHost:type=[
     declaration:<(p0:int64):>TypeDeclInfo>
     nesting_error:<(p0:int64):>void>
 ]
-TypeFactoryInput:type=[
-    types:ptr<array<TypeInfo>>
-    structs:ptr<array<StructInfo>>
-    args:ptr<array<int32>>
-    fields:ptr<array<Field>>
-    soa_decl:ptr<int64>
-    host:ptr<TypeFactoryHost>
-]
-let tc_inputs:ptr<TypeFactoryInput>=$unsafe (uint64(0) as ptr<TypeFactoryInput>)
 let tc_nest:array<int16>=[]
 let tc_instances:dict<StructInstanceKey int64>=[]
 let tc_instance_groups:array<array<int64>>=[]
@@ -35,9 +29,10 @@ let tc_ht_grp:array<int32>=[]
 let tc_ht_mono:array<int32>=[]
 let tc_ht_count:CWord=0
 let tc_ht_mono_any:bool=false
-type_factory_bind=(input:ptr<TypeFactoryInput>):>CWord=>{
-    tc_inputs=input; tc_nest=[]; tc_instances=[]; tc_instance_groups=[]
-    tc_ht_keys=[]; tc_ht_grp=[]; tc_ht_mono=[]; tc_ht_count=0; tc_ht_mono_any=false; tf_nd_seen=false; 0
+# (between isolated runs: forget the instances made)
+type_factory_reset=():>void=>{
+    tc_nest=[]; tc_instances=[]; tc_instance_groups=[]
+    tc_ht_keys=[]; tc_ht_grp=[]; tc_ht_mono=[]; tc_ht_count=0; tc_ht_mono_any=false; tf_nd_seen=false
 }
 tc_ht_find=(decl:CWord):>CWord=>$unsafe {
     let cap=CWord(tc_ht_keys.length)
@@ -107,35 +102,35 @@ tc_ht_slot=(decl:CWord):>CWord=>$unsafe {
 }
 tc_type_string=(t:CWord):>string=>tf_string(t false)
 tc_soa_inst=(p:CWord):>CWord=>$unsafe {
-    loop i in [CWord(0)..CWord(tc_inputs[0].structs[0].length)) {
-        let si=tc_inputs[0].structs[0].ptr + i
+    loop i in [CWord(0)..CWord(structs.length)) {
+        let si=structs.ptr + i
         if si[0].soa_ and tu_equal(tu_struct_targ(i  0)  p) {return CWord(si[0].type)}
     }
     let pt=tu_prune(p)
     # (of a type parameter: no fields until it is known, as substituting makes it again)
     let psi:CWord=-1
-    if tc_inputs[0].types[0].ptr[pt].kind not=? 'param' {
-        psi=CWord(tc_inputs[0].types[0].ptr[pt].st)
-        tc_inputs[0].host[0].check_struct_fields(psi)
+    if types.ptr[pt].kind not=? 'param' {
+        psi=CWord(types.ptr[pt].st)
+        check_struct_fields(psi)
     }
-    let si=StructInfo[decl = int32(tc_inputs[0].soa_decl[0])  ntargs = 1  name = "soa {tc_type_string(p)}[]"  soa_ = true  resolved = true]
-    si.targs = int32(tc_inputs[0].args[0].length)
-    tc_inputs[0].args[0].push(int32(p))
-    si.fields = int32(tc_inputs[0].fields[0].length)
+    let si=StructInfo[decl = int32(soa_decl)  ntargs = 1  name = "soa {tc_type_string(p)}[]"  soa_ = true  resolved = true]
+    si.targs = int32(type_args.length)
+    type_args.push(int32(p))
+    si.fields = int32(fields.length)
     if psi >=? 0 {
-        si.nfields = tc_inputs[0].structs[0].ptr[psi].nfields
-        loop i in [0..CWord(tc_inputs[0].structs[0].ptr[psi].nfields)) {
-            let f=tc_inputs[0].fields[0].ptr[CWord(tc_inputs[0].structs[0].ptr[psi].fields) + i]
-            tc_inputs[0].fields[0].push(Field[name = f.name  type = int32(tc_inputs[0].host[0].mk_array(CWord(f.type)))])
+        si.nfields = structs.ptr[psi].nfields
+        loop i in [0..CWord(structs.ptr[psi].nfields)) {
+            let f=fields.ptr[CWord(structs.ptr[psi].fields) + i]
+            fields.push(Field[name = f.name  type = int32(mk_array(CWord(f.type)))])
         }
     }
-    let idx=tc_inputs[0].structs[0].length
-    tc_inputs[0].structs[0].push(si)
+    let idx=structs.length
+    structs.push(si)
     let flags:CWord=0
     if tu_has_var(pt) {flags=TF_HAS_VAR}
-    tc_inputs[0].types[0].push(TypeInfo[kind='struct_'  st = int32(idx)  flags = int32(flags)])
-    tc_inputs[0].structs[0][idx].type = int32(tc_inputs[0].types[0].length - 1)
-    tc_inputs[0].types[0].length - 1
+    types.push(TypeInfo[kind='struct_'  st = int32(idx)  flags = int32(flags)])
+    structs[idx].type = int32(types.length - 1)
+    types.length - 1
 }
 tc_nesting=(t0:CWord lim:CWord):>CWord=>$unsafe {
     if lim <=? 0 or t0 <=? 0 {return 0}
@@ -146,19 +141,19 @@ tc_nesting=(t0:CWord lim:CWord):>CWord=>$unsafe {
         if nv <? 0 and -nv >=? lim {return lim}
     }
     let d:CWord=0
-    let tp=tc_inputs[0].types[0].ptr + t
+    let tp=types.ptr + t
     let elem=CWord(tp[0].elem)
     if elem >? 0 {d=tc_nesting(elem  lim - 1)}
     let nargs=CWord(tp[0].nargs)
     loop i in [CWord(0)..nargs) {d=max(d  tc_nesting(tu_targ(t  i)  lim - 1))}
-    let tk=tc_inputs[0].types[0].ptr[t].kind
-    if (tk =? 'struct_' or tk =? 'enum_') and CWord(tc_inputs[0].types[0].ptr[t].st) <? tc_inputs[0].structs[0].length {
-        let si=CWord(tc_inputs[0].types[0].ptr[t].st)
-        let nta=CWord(tc_inputs[0].structs[0].ptr[si].ntargs)
+    let tk=types.ptr[t].kind
+    if (tk =? 'struct_' or tk =? 'enum_') and CWord(types.ptr[t].st) <? structs.length {
+        let si=CWord(types.ptr[t].st)
+        let nta=CWord(structs.ptr[si].ntargs)
         loop i in [CWord(0)..nta) {d=max(d  tc_nesting(tu_struct_targ(si  i)  lim - 1))}
     }
-    if CWord(tc_inputs[0].types[0].ptr[t].flags) & TF_HAS_VAR =? 0 {
-        if t >=? tc_nest.length {tc_nest.resize(max(t + 64 max(tc_inputs[0].types[0].length + 64 tc_nest.length * 2)))}
+    if CWord(types.ptr[t].flags) & TF_HAS_VAR =? 0 {
+        if t >=? tc_nest.length {tc_nest.resize(max(t + 64 max(types.length + 64 tc_nest.length * 2)))}
         if d + 1 <? lim {tc_nest.ptr[t]=int16<overflow='wrap'>(d + 1)}
         else if CWord(tc_nest.ptr[t]) <=? 0 and -CWord(tc_nest.ptr[t]) <? lim {tc_nest.ptr[t]=int16<overflow='wrap'>(-lim)}
     }
@@ -166,7 +161,7 @@ tc_nesting=(t0:CWord lim:CWord):>CWord=>$unsafe {
 }
 tc_struct_inst_mono=(decl:CWord):>CWord=>$unsafe {
     if decl <? -999999 {return tc_struct_inst_mono(0)}
-    if tc_inputs[0].structs[0].length <=? 1 and tc_ht_mono_any {
+    if structs.length <=? 1 and tc_ht_mono_any {
         if tc_ht_mono.length >? 0 {mem_set(tc_ht_mono.ptr as ptr<uint8> 0 tc_ht_mono.length * 4)}
         tc_ht_mono_any=false
     }
@@ -179,9 +174,9 @@ tc_struct_inst_mono=(decl:CWord):>CWord=>$unsafe {
 }
 tc_struct_inst=(decl:CWord targs:array<int64>):>CWord=>$unsafe {
     if decl =? 0 {return uu_mk_union(targs)}
-    if decl =? tc_inputs[0].soa_decl[0] {return tc_soa_inst(targs[0])}
+    if decl =? soa_decl {return tc_soa_inst(targs[0])}
     let nt:CWord=targs.length
-    if nt =? 0 and tc_inputs[0].structs[0].length <=? 1 and tc_ht_mono_any {
+    if nt =? 0 and structs.length <=? 1 and tc_ht_mono_any {
         if tc_ht_mono.length >? 0 {mem_set(tc_ht_mono.ptr as ptr<uint8> 0 tc_ht_mono.length * 4)}
         tc_ht_mono_any=false
     }
@@ -205,8 +200,8 @@ tc_struct_inst=(decl:CWord targs:array<int64>):>CWord=>$unsafe {
             let glen:CWord=ginst.length
             if glen <=? 8 {
                 let gip=ginst.ptr
-                let stp=tc_inputs[0].structs[0].ptr
-                let typ=tc_inputs[0].types[0].ptr
+                let stp=structs.ptr
+                let typ=types.ptr
                 loop gi in [CWord(0)..glen) {
                     let i=CWord(gip[gi])
                     let si=stp + i
@@ -221,7 +216,7 @@ tc_struct_inst=(decl:CWord targs:array<int64>):>CWord=>$unsafe {
                 }
             } else {
                 let found=tc_instances.get(StructInstanceKey[decl targs])
-                if found isnt? none {return CWord(tc_inputs[0].structs[0].ptr[found as int64].type)}
+                if found isnt? none {return CWord(structs.ptr[found as int64].type)}
             }
         }
     } else if group >=? 0 {
@@ -229,7 +224,7 @@ tc_struct_inst=(decl:CWord targs:array<int64>):>CWord=>$unsafe {
         let glen:CWord=ginst.length
         loop gi in [CWord(0)..glen) {
             let i=CWord(ginst.ptr[gi])
-            let si=tc_inputs[0].structs[0].ptr + i
+            let si=structs.ptr + i
             if CWord(si[0].ntargs) not=? nt {continue}
             let same=true
             loop k in [CWord(0)..nt) {
@@ -244,25 +239,25 @@ tc_struct_inst=(decl:CWord targs:array<int64>):>CWord=>$unsafe {
     # (a generic struct whose fields use it with bigger type arguments would expand without end)
     loop i in [CWord(0)..nt) {
         if tc_nesting(tap[i]  MAX_TYPE_NESTING + 1) >? MAX_TYPE_NESTING {
-            tc_inputs[0].host[0].nesting_error(decl)
+            factory_nesting_error(decl)
         }
     }
-    let info=tc_inputs[0].host[0].declaration(decl)
+    let info=factory_declaration(decl)
     if info.name =? "NDArray" or info.name =? "__PackedNDArray" {tf_nd_seen=true}
     let si=StructInfo[decl = int32(decl)  ntargs = int32(nt)  name = info.name  record_ = info.record]
-    si.targs = int32(tc_inputs[0].args[0].length)
+    si.targs = int32(type_args.length)
     loop i in [CWord(0)..nt) {
-        tc_inputs[0].args[0].push(int32(tap[i]))
+        type_args.push(int32(tap[i]))
     }
-    let idx=tc_inputs[0].structs[0].length
-    tc_inputs[0].structs[0].push(si)
+    let idx=structs.length
+    structs.push(si)
     let kind:TK='struct_'
     if info.enum_ {kind='enum_'}
     let flags:CWord=0
     if not stable {flags=TF_HAS_VAR}
-    tc_inputs[0].types[0].push(TypeInfo[kind = kind  st = int32(idx)  flags = int32(flags)])
-    let res=tc_inputs[0].types[0].length - 1
-    tc_inputs[0].structs[0][idx].type = int32(res)
+    types.push(TypeInfo[kind = kind  st = int32(idx)  flags = int32(flags)])
+    let res=types.length - 1
+    structs[idx].type = int32(res)
     if group <? 0 {
         group=tc_instance_groups.length
         tc_instance_groups.push([])
@@ -273,8 +268,8 @@ tc_struct_inst=(decl:CWord targs:array<int64>):>CWord=>$unsafe {
     let new_glen:CWord=tc_instance_groups.ptr[group].length
     if new_glen =? 9 {
         let gip=tc_instance_groups.ptr[group].ptr
-        let stp=tc_inputs[0].structs[0].ptr
-        let typ=tc_inputs[0].types[0].ptr
+        let stp=structs.ptr
+        let typ=types.ptr
         loop gi in [CWord(0)..new_glen) {
             let si_i=CWord(gip[gi])
             let sinfo=stp + si_i

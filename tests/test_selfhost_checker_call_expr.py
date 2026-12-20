@@ -8,11 +8,8 @@ from tests.test_selfhost_checker_expr import JO_DOUBLES, STEMS
 
 pytestmark = pytest.mark.nightly
 
-DRIVER = CALL_ARGS + r'''
+DRIVER = CALL_ARGS.replace('habit_names: int[]\n', 'habit_names: int[] = [3, 0, 0, 0, 0, 0, 0, 0, 0]\n') + r'''
 use 'concurrency.jo'
-zh_habits: int[] = [3, 0, 0, 0, 0, 0, 0, 0, 0]
-zh_input = CheckerCallQueryInput(&nodes, &lists, &files, &cq_names, &cq_set, &fns, &cq_float_names, &cq_host, &syms, &names, &cq_family, &cq_family, &cq_family, &cq_family, &cq_family, &zh_habits)
-zh_binding = checker_call_queries_bind(&zh_input)
 # An unchecked call of callee named name with args, in a Dewy file unless jo.
 call = (name: int, type_args: int[], jo: bool = false) -> int:
     callee = done(T_INT); nodes[callee].name = i32(name)
@@ -117,7 +114,7 @@ main = ():
     show(call(4, [done(T_INT), done(T_INT)]))
     zn_early = -1
     # (name 4 is intrinsic 5 here)
-    cq_names = [0, 0, 0, 0, 6]
+    intrinsic_names = [0, 0, 0, 0, 6]
     show(call(4, [done(T_INT)]))
     zn_array = int(T_BOOL)
     show(call(4, [done(T_INT)]))
@@ -128,7 +125,7 @@ main = ():
     show(call(4, [done(T_INT)]))
     zn_hidden = false
     show(call(4, [done(T_INT)]))
-    cq_names = [0]
+    intrinsic_names = [0]
     zn_builtin = true
     show(call(4, [done(T_INT)]))
     zn_builtin = false
