@@ -2715,7 +2715,8 @@ x_far_if=(pos:XWord):>bool=>$unsafe {
 # markers; the latest resolved destination prevents moving an entry point.
 # Verify the complete encoding, and keep no pointer across buffer growth.
 x_absorb_padding=(padding:XWord):>bool=>$unsafe {
-    if nchk_open <? 0 {
+    # (an open length check whose load is not placed yet starts after the padding)
+    if nchk_open <? 0 or nchk_start =? XWord(x_code[0].length) {
         let cur=XWord(x_code[0].length)
         let nr=XWord(nchk_rows.length)
         let has_nchk=nr >=? 5 and nchk_rows.ptr[nr - 4] =? cur
@@ -2723,6 +2724,7 @@ x_absorb_padding=(padding:XWord):>bool=>$unsafe {
             x_padding_floor=nchk_rows.ptr[nr - 4]
         }
         if x_absorb_recent(padding) {
+            if nchk_open >=? 0 {nchk_padded(padding)}
             if has_nchk {
                 let ns=nchk_rows.ptr[nr - 5]
                 let shift:XWord=if x_abs_d2 >? 0 and ns =? x_abs_at2 {x_abs_d2} else if x_abs_d1 >? 0 and ns =? x_abs_at1 {x_abs_d1} else {0}
@@ -2813,9 +2815,10 @@ cmp_branch_pad=(span:XWord):>void=>$unsafe {
         return
     }
     if x_mach_loop =? 0 and x_loop_depth >? 0 and not x_far_if(x_branch_pos) {
+        # (a check whose failure goes cold runs its compare and jump on every pass too)
         if x_branch_pos >=? 0 {
             let branch=xe_instructions[x_branch_pos]
-            if branch.op =? 'brif' and xctl_p[xctl_n - 1 - XWord(branch.imm)].kind =? 1 {
+            if (branch.op =? 'brif' and xctl_p[xctl_n - 1 - XWord(branch.imm)].kind =? 1) or x_cold_arm(x_branch_pos) {
                 if x_absorb_padding(32 - (XWord(x_code[0].length) & 31)) {pad_moves=true}
             }
         }
@@ -9062,6 +9065,34 @@ x_try_direct_tail_branch=(pos:XWord ins:ptr<Ins> is_brif:bool):>bool=>$unsafe {
     x_skip_end=if is_brif {epos - 1} else {epos}
     true
 }
+# An `if_` whose arm is only cold work (a failed check's call) that x_cold_if_end may move out
+# of line: the compare and jump run on every pass. (The static half of x_cold_if_end; the
+# emitter's per-instruction state is not settled yet when the compare is placed.)
+x_cold_arm=(pos:XWord):>bool=>$unsafe {
+    if pos <? 0 or x_sw_active or x_loop_line not=? 32 or xe_debug or x_in_cold or rsp_extra not=? 0 {return false}
+    if xe_instructions[pos].op not=? 'if_' {return false}
+    let limit=min(xe_ncode  pos + 17)
+    let last_cold=false
+    let q=pos + 1
+    loop q <? limit {
+        let qins=xe_instructions + q
+        let cc=XWord(X_COLD_IF_CLS[(qins as ptr<uint8>)[0]])
+        if cc =? 1 {last_cold=false}
+        else if cc =? 0 {return false}
+        else if cc =? 2 {return last_cold}
+        else if cc =? 3 {last_cold=true}
+        else if cc =? 4 {
+            if qins[0].c not=? 1 {return false}
+            last_cold=true
+        }
+        else if cc =? 5 {
+            if (XWord(qins[0].c) & M_NULLF) not=? 0 {return false}
+            last_cold=false
+        }
+        q += 1
+    }
+    false
+}
 x_cold_if_end=(pos:XWord):>XWord=>$unsafe {
     if x_sw_active or x_loop_line not=? 32 or xe_debug or x_in_cold or rsp_extra not=? 0 or nchk_open >=? 0 or fold_load >=? 0 or cmp_load >=? 0 or sel_fused >=? 0 or store_val_skip >=? 0 or store_in_rax >=? 0 or store_addr_in_rax >=? 0 or load_addr_in_rax >=? 0 or ret_in_rax >=? 0 {return -1}
     let limit=min(xe_ncode  pos + 17)
@@ -10143,6 +10174,8 @@ nchk_begin=(pos:XWord):>void=>$unsafe {
         q += 1
     }
 }
+# Branch padding placed before the open check's load, which has not started yet.
+nchk_padded=(padding:XWord):>void=>$unsafe {nchk_start += padding}
 # After the length load (and an instruction it folded into) is emitted.
 nchk_close=():>void=>$unsafe {
     nchk_open=-1
