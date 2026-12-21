@@ -152,9 +152,9 @@ def test_backend_analysis_twins(compiler, tmp_path, release):  # noqa: F811
 
 def test_backend_analysis_ir_abi():
     """The leaf reads Ins tags/a-b-c through their fixed mixed-language ABI."""
-    ir = (ROOT / 'compiler/ir.jo').read_text()
+    ir = (ROOT / 'compiler/ir.dewy').read_text()
     for name, value in [('VK', 3), ('CALL_IF_SHARED', 3), ('CALL_RC_INC', 4), ('CALL_RC_DEC', 5), ('M_INDEX', 128)]:
-        assert re.search(rf'^const {name} = {value}\b', ir, re.M)
+        assert re.search(rf'^const {name}={value}\b', ir, re.M)
     schema = (ROOT / 'compiler/ir_types.dewy').read_text()
     ins = schema.split('Ins:type=[', 1)[1].split(']', 1)[0]
     assert re.findall(r'^\s*(\w+):', ins, re.M)[:6] == ['op', 'ty', 'dst', 'a', 'b', 'c']

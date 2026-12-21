@@ -11,7 +11,7 @@ pytestmark = pytest.mark.nightly
 DRIVER = r'''use 'main.jo'
 use 'optimizer_queries.dewy'
 use 'ir_types.dewy'
-use 'ir.jo'
+use 'ir.dewy'
 main = ():
     count = 0
     loop i in [0..int(Op.findb) + 1):

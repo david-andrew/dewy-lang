@@ -133,11 +133,11 @@ def test_wasm_emitter_ir_constants():
     """The closed encoder's small numeric ABI follows the shared IR schema."""
     import re
 
-    ir = (ROOT / 'compiler/ir.jo').read_text()
+    ir = (ROOT / 'compiler/ir.dewy').read_text()
     emitter = (ROOT / 'compiler/wasm_emit.dewy').read_text()
     names = ('VI', 'VF', 'VS', 'VK', 'M_SIGNED', 'M_FLOAT', 'M_INDEX',
              'VOP_SPLAT_B', 'VOP_SPLAT_C', 'CALL_IF_SHARED', 'CALL_RC_INC', 'CALL_RC_DEC')
     for name in names:
-        old = re.search(rf'^const {name} = (\w+)', ir, re.M)
+        old = re.search(rf'^const {name}=(\w+)', ir, re.M)
         new = re.search(rf'^const {name} = (\w+)', emitter, re.M)
         assert old and new and int(old[1], 0) == int(new[1], 0), name

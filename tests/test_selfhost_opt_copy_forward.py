@@ -45,7 +45,7 @@ def compare_copy_forward(compiler, tmp_path, release):
         source_dir = directory / 'compiler'
         shutil.copytree(ROOT / 'compiler', source_dir)
         imports = ''.join(f"use '{source_dir / name}'\n" for name in
-                          ('ir_types.dewy', 'ir.jo', 'ir_builders.dewy', 'opt.jo',
+                          ('ir_types.dewy', 'ir.dewy', 'ir_builders.dewy', 'opt.jo',
                            f'opt_copy_forward.{extension}'))
         source = directory / 'driver.jo'
         binary = directory / 'driver'

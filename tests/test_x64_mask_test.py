@@ -19,7 +19,7 @@ def test_mask_flags_and_frames(compiler, tmp_path):
     source = tmp_path / 'mask_flags.jo'
     source.write_text(''.join(f"use '{ROOT / 'compiler' / module}'\n" for module in
                               ('x64.jo', 'x64_emit.dewy', 'x64_encode.dewy', 'x64_allocate.dewy',
-                               'backend_analysis.dewy', 'ir.jo')) + '''
+                               'backend_analysis.dewy', 'ir.dewy')) + '''
 vloc_storage = [RDI, RSI]
 vloc = data(vloc_storage)
 vcval_storage = [0, 0]

@@ -19,7 +19,7 @@ def test_lower_primitives_state_twins(compiler, tmp_path, monkeypatch):
     driver = r'''use 'main.jo'
 use 'lower.jo'
 use 'lower_functions.dewy'
-use 'ir.jo'
+use 'ir.dewy'
 use 'ir_types.dewy'
 use 'types.jo'
 use 'fused.dewy'

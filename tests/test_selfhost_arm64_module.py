@@ -106,7 +106,7 @@ def test_arm64_module_twins(compiler, tmp_path, release):  # noqa: F811
             text = (ROOT / f'compiler/{stem}.{extension}').read_text()
             if extension == 'jo':
                 text = text.replace(".dewy'", ".jo'")
-            (directory / f'{stem}.{extension}').write_text(to_driver(text, ('x64.jo', 'ir.jo')))
+            (directory / f'{stem}.{extension}').write_text(to_driver(text, ('x64.jo', 'ir.dewy')))
         source, binary = directory / 'driver.jo', directory / 'driver'
         source.write_text(''.join(f"use '{s}.{extension}'\n" for s in stems) + DRIVER)
         built = subprocess.run([compiler, 'build', source, '-o', binary,

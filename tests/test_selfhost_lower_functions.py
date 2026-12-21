@@ -35,7 +35,7 @@ def test_lower_functions_finish_twins(compiler, tmp_path, monkeypatch):
     source.write_text('main=()=>{}\n')
     driver = r'''use 'main.jo'
 use 'lower.jo'
-use 'ir.jo'
+use 'ir.dewy'
 use 'ir_types.dewy'
 use 'util.jo'
 use 'facts.jo'

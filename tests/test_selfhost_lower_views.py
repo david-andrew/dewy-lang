@@ -60,7 +60,7 @@ def test_lower_views_twins(compiler, tmp_path, monkeypatch):
     monkeypatch.setenv('DEWY_CORE_LIB', str(ROOT / 'lib'))
     source, output = tmp_path / 'input.dewy', tmp_path / 'program'
     source.write_text('main=()=>{}\n')
-    driver = "use 'ir.jo'\nuse 'copies.jo'\nuse 'lower_analysis.dewy'\n" + DRIVER + MAIN
+    driver = "use 'ir.dewy'\nuse 'copies.jo'\nuse 'lower_analysis.dewy'\n" + DRIVER + MAIN
     out = compare_leaf(compiler, tmp_path, False, driver,
                        extra_stems=('lower_views',),
                        jo_doubles=modules_for(source, output, 'lower_views'))

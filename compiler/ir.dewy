@@ -1,94 +1,91 @@
-use 'ir_operands.dewy'
+$runtime_checks
+
 # Intermediate representation: register-based with structured control flow (wasm-like).
 # Integer vregs are always 64-bit; floats are f64 or f32. Aggregates live in frame slots
 # or on the heap and are handled through addresses.
+from p"ir_types.dewy" import (IrFn)
+from p"ir_operands.dewy" import (ir_operand_layouts)
 
-use 'ir_types.dewy'
-use 'util.jo'
-use 'ir_builders.dewy'
-
-const VI = 0
-const VF = 1
-const VS = 2
-const VK = 3          # integer constant: no defining instruction, value in IrFn.kval (behaves as VI)
-const VX = 4          # 128-bit vector (SSE2)
-const VY = 5          # 256-bit vector (AVX2)
+const VI=0
+const VF=1
+const VS=2
+const VK=3 # integer constant: no defining instruction, value in IrFn.kval (behaves as VI)
+const VX=4 # 128-bit vector (SSE2)
+const VY=5 # 256-bit vector (AVX2)
 
 # memory access encodings (Ins.c for load/store)
-const M_SIGNED = 16
-const M_FLOAT = 32
+const M_SIGNED=16
+const M_FLOAT=32
 
 # indexed access (set by the optimizer): address = a + (index << scale) + imm, where the index
 # vreg is in Ins.b for loads and Ins.dst for stores, and the scale in bits 8..9 of the mode
-const M_INDEX = 128
-const M_HDR = 64          # access to an object header word (refcount / length / capacity)
+const M_INDEX=128
+const M_HDR=64 # access to an object header word (refcount / length / capacity)
 # an index check's length load that is also its null test: a null base faults reading address
 # 8, which the crash handler turns into the check's panic (x64_emit.dewy, lib/std/backtrace.jo).
 # Never removed or moved before the code it checks; outside the optimizer's value key.
-const M_NULLF = 65536
+const M_NULLF=65536
 
 # facts for the optimizer (Op.assume)
-const A_RC1 = 1       # the array/string object a (if not null) has refcount 1
-const A_NONNULL = 2   # the value in a is nonzero, independent of ownership
+const A_RC1=1 # the array/string object a (if not null) has refcount 1
+const A_NONNULL=2 # the value in a is nonzero, independent of ownership
 
-dbg_on = false        # debug information for debuggers: where variables are (dewy build)
-rotate32_ok = true # x86-64 has the native 32-bit rotate selector
-checked_flags = true # native overflow checks may overwrite an input; wasm must keep both
-mulh_ok = true        # the target has mulhs (x86-64 and arm64; not WebAssembly)
+let dbg_on:bool=false # debug information for debuggers: where variables are (dewy build)
+let rotate32_ok:bool=true # x86-64 has the native 32-bit rotate selector
+let checked_flags:bool=true # native overflow checks may overwrite an input; wasm must keep both
+let mulh_ok:bool=true # the target has mulhs (x86-64 and arm64; not WebAssembly)
 
 # current function being built
-ir: IrFn
+let ir:IrFn=IrFn()
 
 # per-function cache of constant vregs (direct mapped; constants are immutable, so sharing is safe)
-kc_val: int[] = fill(0, 256)
-kc_reg: int[] = fill(0, 256)
-kc_fn = 0
-kc_epoch: int[] = fill(0, 256)
+let kc_val:array<int64>=fill(int64(0) 256)
+let kc_reg:array<int64>=fill(int64(0) 256)
+let kc_fn:int64=0
+let kc_epoch:array<int64>=fill(int64(0) 256)
 
-# a constant vreg (32-bit values only: backends use them as immediates)
 # calls emitted while this is set are on a rarely taken path (c = 2 marks such a direct call;
 # 1 marks one that never returns): register allocation weighs them as if outside any loop
-ir_cold = false
+let ir_cold:bool=false
 
 # source positions of instructions (for backtraces and debuggers): ir_pos is the current one,
 # as an index into ir_positions
-ir_positions: int[] = [0]
-ir_pos = 0
+let ir_positions:array<int64>=[0]
+let ir_pos:int64=0
 
 # the line of each position id, worked out at once (the ids mostly follow the source, so the
 # next one is usually on the same line or a little further: a step from the last, not a search)
-ir_lines: int[]
-# load size bytes from [addr + off]; mode = size | M_SIGNED | M_FLOAT
+let ir_lines:array<int64>=[]
 # float vector arithmetic: dst[0..n] = b[0..n] op c[0..n] (f32 lanes); b or c may instead be a
 # scalar f32 vreg used for every lane (VOP_SPLAT_B / VOP_SPLAT_C). op: 0 add, 1 sub, 2 mul, 3 div
-const VOP_SPLAT_B = 0x100
-const VOP_SPLAT_C = 0x200
+const VOP_SPLAT_B=0x100
+const VOP_SPLAT_C=0x200
+# main = () -> int: the program's exit code is what it gives back (set before the entry is made)
+let main_code:bool=false
+let main_exit_lf:int64=-1 # (wasm: exit, which main's code goes to)
+
 # a .call's c: 1 it never returns (a panic), 2 cold; CALL_IF_SHARED: a call f(x) -> x' that
 # gives x back unchanged when x is 0 or its refcount (at x) is 1, so the code generator may skip
 # it then (making an array unique, in debug builds)
-# main = () -> int: the program's exit code is what it gives back (set before the entry is made)
-main_code = false
-main_exit_lf = -1       # (wasm: exit, which main's code goes to)
-
-const CALL_IF_SHARED = 3
+const CALL_IF_SHARED=3
 # f(x) adding a reference to x (0, or a refcount of 0 or below: nothing; with threads running
 # (__mt_active), atomically): the code generator adds it inline when no threads run
-const CALL_RC_INC = 4
+const CALL_RC_INC=4
 # f(x) dropping a reference to x, freeing it with the last: inline while more than one is left
-const CALL_RC_DEC = 5
+const CALL_RC_DEC=5
 # f(x) -> x' through the register-preserving stub without repeating the null/rc==1 guard
-const CALL_STUB = 6
+const CALL_STUB=6
 
 # Fixed-arity calls append evaluated operands directly to the shared IR span.
 # A nonzero loop immediate marks a cold fallback for allocation weights only.
-ir_use_count = 0
-ir_use_values: (int, int, int)
-ir_use_span = -1
-ir_use_span_count = 0
+let ir_use_count:int64=0
+let ir_use_values:[int64 int64 int64]=[0 0 0]
+let ir_use_span:int64=-1
+let ir_use_span_count:int64=0
 
 # A transient view of an instruction's uses: up to three inline operands, or
 # an existing call-argument span plus its indirect target. No temporary array
 # needs filling on each visit. Consume the view before another ir_operands call.
 # Sets the operand view; returns the defined vreg or -1. zeroslots definitions
 # are carried in ir.args and handled separately by the consumers.
-ir_operand_layout: int[] = ir_operand_layouts()
+let ir_operand_layout:array<int64>=ir_operand_layouts()

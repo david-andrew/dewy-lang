@@ -11,8 +11,8 @@ pytestmark = pytest.mark.nightly
 
 def test_nested_zero_inventory_order(compiler, tmp_path):
     source = tmp_path / 'zero_inventory.jo'
-    source.write_text(''.join(f"use '{ROOT / 'compiler' / (name + '.jo')}'\n"
-                              for name in ('lower', 'ir', 'types'))
+    source.write_text(''.join(f"use '{ROOT / 'compiler' / name}'\n"
+                              for name in ('lower.jo', 'ir.dewy', 'types.jo'))
                       + ''.join(f"use '{ROOT / 'compiler' / (name + '.dewy')}'\n"
                                 for name in ('lower_storage', 'lower_functions', 'type_ops')) + '''
 init_types()

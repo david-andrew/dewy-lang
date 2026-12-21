@@ -9,7 +9,7 @@ from tests.test_selfhost_ir_types import OPCODES
 pytestmark = pytest.mark.nightly
 
 DRIVER = r'''use 'main.jo'
-use 'ir.jo'
+use 'ir.dewy'
 use 'ir_types.dewy'
 use 'source_types.dewy'
 use 'util.jo'

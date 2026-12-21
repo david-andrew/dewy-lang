@@ -148,8 +148,8 @@ def decode_source(*, resize=False):
 def test_opt_cleanup_twins(compiler, tmp_path, release):  # noqa: F811
     decode = decode_source()
     flow = (ROOT / 'tests/fixtures/selfhost/flow_producer.jo').read_text()
-    ir = (ROOT / 'compiler/ir.jo').read_text()
-    walker = ir[ir.index('ir_use_count = 0'):ir.index('ir_operand_layout: int[]')]
+    # (ir.dewy's operand view, in the driver's Jo)
+    walker = 'ir_use_count = 0\nir_use_values: (int, int, int)\nir_use_span = -1\nir_use_span_count = 0\n'
     walker += (ROOT / 'tests/fixtures/selfhost/operand_walker.jo').read_text()
     outputs = []
     for extension in leaf_oracle.extensions():
