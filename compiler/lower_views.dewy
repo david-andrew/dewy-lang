@@ -8,7 +8,7 @@ from p"lower_scalars.dewy" import (all_const)
 from p"lower.jo" import (BOX_HDR LF_ELEMENTVIEW LF_HELDVIEW VC_AGG VC_INT comprehension_push_index cur_fn fixed_paths held_views hv_bad hv_cand hv_given hv_lambda opt_release scope_locals uniq_fields uniq_globals uniq_locals)
 from p"expr.jo" import (IN)
 from p"check.jo" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_PARAM LF_SHARED fns global_ids globals init_fns locals modules)
-from p"ast.jo" import (NF_ALIASDECL NF_COMPREHENSION NF_EXTERN NF_GLOBAL NF_INBOUNDS NF_INCLUSIVE NF_MUT NF_RDONLY NF_STEP add_flag clear_flag has_flag kid kid2 kids lists mk nkids nkids2 nodes set_list)
+from p"ast.jo" import (NF_ALIASDECL NF_AT NF_COMPREHENSION NF_EXTERN NF_GLOBAL NF_INBOUNDS NF_INCLUSIVE NF_MUT NF_RDONLY NF_STEP add_flag clear_flag has_flag kid kid2 kids lists mk nkids nkids2 nodes set_list)
 from p"types.jo" import (TF_BOXED)
 from p"types.jo" import (T_INT T_MATH_INT fields is_int prune structs telem tkind type_args type_eq types variants)
 from p"type_ops.dewy" import (is_managed math_optional type_has_fn)
@@ -54,6 +54,51 @@ param_view_decl=(s:LVWord l:LVWord):>bool=>$unsafe {
     locals.ptr[l].offset = locals.ptr[source].offset;
     locals.ptr[l].flags = int32<overflow='wrap'>(fl | LF_PARAM);
     return true
+}
+# A local exposed only by `x.ptr[i]` reads, each pointer indexed where it is made: no
+# pointer to x's storage outlives its expression, so a view of that storage (view_decl) reads
+# what x holds. Not when a pointer is bound to a name, passed, stored, offset, converted or
+# written through, nor after `&x` or a raw cast of x. O(nodes of the statements of block from
+# index first on, where x is in scope), asked only of an exposed local that is otherwise a view.
+view_ptr_reads_only=(l:LVWord block:LVWord first:LVWord):>bool=>$unsafe {
+    ptr_reads(cur_fn);
+    if pr_exposed.has(l) {return false}
+    loop i in [first..nkids(block)) {
+        if not vp_walk(kid(block i) l) {return false}
+    }
+    true
+}
+vp_data_of=(n:LVWord l:LVWord):>bool=>$unsafe {
+    if n <=? 0 or nodes.ptr[n].kind not=? 'intrinsic' or (nodes.ptr[n].aux as IN) not=? IN.arrdata or nodes.ptr[n].nlist not=? int32<overflow='wrap'>(1) {return false}
+    let a=kid(n 0)
+    nodes.ptr[a].kind =? 'ident' and nodes.ptr[a].aux =? int32<overflow='wrap'>(1) and LVWord(nodes.ptr[a].sym) =? l
+}
+vp_root_is=(n0:LVWord l:LVWord):>bool=>$unsafe {
+    let n=n0
+    loop n >? 0 and (nodes.ptr[n].kind =? 'field' or nodes.ptr[n].kind =? 'index' or nodes.ptr[n].kind =? 'unwrap' or nodes.ptr[n].kind =? 'narrow') {n=LVWord(nodes.ptr[n].a)}
+    n >? 0 and nodes.ptr[n].kind =? 'ident' and nodes.ptr[n].aux =? int32<overflow='wrap'>(1) and LVWord(nodes.ptr[n].sym) =? l
+}
+vp_walk=(n:LVWord l:LVWord):>bool=>$unsafe {
+    if n <=? 0 {return true}
+    let k=nodes.ptr[n].kind
+    if k =? 'index' and vp_data_of(LVWord(nodes.ptr[n].a) l) {
+        if has_flag(n NF_MUT) or has_flag(n NF_AT) {return false}
+        return vp_walk(LVWord(nodes.ptr[n].b) l)
+    }
+    if vp_data_of(n l) {return false}
+    if (k =? 'addr' or ((k =? 'cast' or k =? 'conv') and raw_view(n))) and vp_root_is(LVWord(nodes.ptr[n].a) l) {return false}
+    if not vp_walk(LVWord(nodes.ptr[n].a) l) or not vp_walk(LVWord(nodes.ptr[n].b) l) {return false}
+    if k not=? 'for_' {
+        if not vp_walk(LVWord(nodes.ptr[n].c) l) {return false}
+        if k not=? 'partial' and not vp_walk(LVWord(node_d(nodes.ptr[n].op_ext)) l) {return false}
+    }
+    loop i in [0..nkids(n)) {
+        if not vp_walk(kid(n i) l) {return false}
+    }
+    loop i in [0..nkids2(n)) {
+        if not vp_walk(kid2(n i) l) {return false}
+    }
+    true
 }
 plain_read=(n:LVWord):>bool=>$unsafe {
     if n <=? 0 {return false}
