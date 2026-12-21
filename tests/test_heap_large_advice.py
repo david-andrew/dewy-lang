@@ -55,6 +55,23 @@ main = () -> int:
     a = __grow_big(a, large, large * 2)
     report(a)
     assert(t[__TS_SLAB_MISSES] == 1)
+
+    # Grow an already advised mapping during backoff, then after recovery.
+    # Check the old and new parts and make sure a second remap still works.
+    c[large - 1] = 42
+    t[__TS_SLAB_MISSES] = 17
+    c = __grow_big(c, large, large * 2)
+    assert(c[large - 1] == 42 and c[large * 2 - 1] == 0)
+    report(c)
+    report(c + large * 2 - 1)
+    assert(t[__TS_SLAB_MISSES] == 17)
+    c[large * 2 - 1] = 71
+    t[__TS_SLAB_MISSES] = 0
+    c = __grow_big(c, large * 2, large * 4)
+    assert(c[large - 1] == 42 and c[large * 2 - 1] == 71)
+    report(c)
+    report(c + large * 4 - 1)
+    assert(t[__TS_SLAB_MISSES] == 0)
     __free(a)
     __free(b)
     __free(c)
@@ -69,7 +86,7 @@ main = () -> int:
     with subprocess.Popen([binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE) as proc:
         try:
-            for _ in range(4):
+            for _ in range(8):
                 assert select.select([proc.stdout], [], [], patience(10))[0]
                 raw = proc.stdout.read(8)
                 assert len(raw) == 8, proc.stderr.read()
@@ -82,4 +99,6 @@ main = () -> int:
                 proc.kill()
     if not any(hints) and not Path('/sys/kernel/mm/transparent_hugepage').exists():
         pytest.skip('kernel lacks transparent huge pages')
-    assert hints == [not release, not release, True, True]
+    assert hints[:4] == [not release, not release, True, True]
+    assert hints[4:6] == [not release, not release]
+    assert hints[6:] == [True, True]

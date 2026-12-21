@@ -533,11 +533,14 @@ __grow_big = (p: *u8, used: int, size: int) -> *u8:
         if __os_hold == 0:
             q = syscall(25, h, h[0], total, 1, 0)
             if q < 0 and q > -4096: __out_of_memory()
-            # Remapping may preserve an existing hint. Never revoke it.
-            when DEBUG:
-                if total >= 2 << 20: syscall(28, q, total, 14)
-            else:
-                if total >= 2 << 20 and __ts()[__TS_SLAB_MISSES] <= 1: syscall(28, q, total, 14)
+            # mremap can carry an old huge-page hint into the new tail.
+            # During slab backoff opt the whole mapping out of compaction.
+            # A separate hint on the tail could split the next remap.
+            if total >= 2 << 20:
+                advice = 14
+                when not DEBUG:
+                    if __ts()[__TS_SLAB_MISSES] > 1: advice = 15
+                syscall(28, q, total, advice)
             __os_list_remove(h as *u8)
             __os_list_add(q as *u8, total)
             (q as *int)[0] = total
