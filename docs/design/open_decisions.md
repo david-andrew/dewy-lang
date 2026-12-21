@@ -62,6 +62,7 @@
   - D69 Q1, Q2: a `csv` module: `csv.read<Sale>(p)`, `csv.dicts`, `csv.rows`, streaming twins, `csv.to_text`, `csv.write`.
   - D71 Q3, Q4: mixing `|` with word `xor` unparenthesized is an error (xor keeps its precedence); `\xHH` in byte literals `b"…"`.
 - **(c) Names only:**
+  - D88 Q1: `text.is_upper` and `text.is_lower`, case tests beside `is_alpha`;
   - D87 Q1: `xs.last_index_of(x)`, the last position of a value, beside `index_of`;
   - D86 Q1: `div(a b kind='trunc')`, the quotient beside `mod(a b kind='trunc')`, and the same `kind=` on `a.divmod(b)`;
   - D84 Q1–Q3: `text.is_ascii`, `x.bit_length`, `x.quoted`;
@@ -2898,6 +2899,24 @@ A sweep porting Go and Rust programs needed the last position of a value in an a
 - **Unblocks:** path splitting, suffix scans and buffered line reading without a helper.
 
 Dogfooded: 5 programs (Go's `path.Split`/`Base`/`Ext`, an undo log, keep-last deduplication, a sensor log, buffered lines), 25 of 25 marks at 5. Cold read and programs: [proposals/library-surface/domainsweep13-r1.md](proposals/library-surface/domainsweep13-r1.md).
+
+### D88. Case tests on text: `is_upper` and `is_lower`
+
+```dewy
+if name.is_upper { kind = 'constant' }               # "MAX_SIZE" true, "A1" true, "123" false
+let shouting = [loop w in words if w.is_upper w]
+```
+
+A sweep porting JavaScript and Swift libraries needed a case test. Dewy has `is_alpha`, `is_digit`, `is_space` and `is_alnum`; the port compared with `.lower` instead (`c =? c.lower`), which also passes digits and spaces.
+
+#### Q1 (c). `is_upper` and `is_lower`
+
+True when the text has at least one cased character and every cased character is upper (or lower) case, Python's `isupper` and `islower`: `"A1".is_upper` is true, `"123".is_upper` and `"".is_upper` false. Unicode's cased property, a grapheme at a time, as the family's classes are.
+
+- **Rec:** `is_upper` and `is_lower`, with no `is_uppercase` alias. **Tested cold** (three readers): `is_upper` (3, 4, 4) and `is_lower` (3, 2, 4) read correctly by all three, as did `is_uppercase` and `is_lowercase` (3, 4, 4 each); the short forms match `is_alpha` and the existing `.upper`/`.lower`. Two readers said both spellings together would make them wonder whether they differ. Two of three expected `"123"` to be false, Python's rule.
+- **Unblocks:** case tests in ports (Swift `isUppercase`, Python `isupper`, JavaScript `c === c.toUpperCase()`) without a `.lower` comparison.
+
+Not dogfooded (two predicates in an existing family). Cold read: [proposals/library-surface/domainsweep14-r1.md](proposals/library-surface/domainsweep14-r1.md).
 
 ---
 
