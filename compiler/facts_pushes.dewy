@@ -1408,18 +1408,19 @@ fact_counted_sums=(n:PushWord s:FactState count:PushWord induction:PushWord=0 bo
     out
 }
 # Each monotone +0/+1 counter (starting at constant entry_lo) is at most
-# entry_lo + limit (at iteration index `limit` inside the body, or total trips
-# `limit` at exit). O(units), zero work when empty.
-# One stepped on every pass (u[2]) is exactly entry_lo + limit: the row both ways.
-fact_apply_unit_counters=(@s:FactState units:array<[int64 int64 int64]> limit:PushWord at:PushWord):>void=>$unsafe {
+# entry_lo + limit - offset (at index `limit` of a range from the constant
+# `offset` inside the body, or total trips `limit` at exit, offset 0).
+# O(units), zero work when empty.
+# One stepped on every pass (u[2]) is exactly entry_lo + limit - offset: the row both ways.
+fact_apply_unit_counters=(@s:FactState units:array<[int64 int64 int64]> limit:PushWord at:PushWord offset:PushWord=0):>void=>$unsafe {
     if units.length =? 0 or limit <=? 0 or fact_slot(s limit) <? 0 {return}
     loop u in units {
         let l=u[0]
         let i=fact_binding(s PlaceIdentity('local' PushWord(locals.ptr[l].owner) l))
-        if i <? 0 {continue}
+        if i <? 0 or u[1] =? FACT_MIN or not fact_add_fits(u[1] (-offset)) or not fact_add_fits(offset (-u[1])) {continue}
         let v=s.bindings[i].value
-        fact_difference(@s v limit u[1] at)
-        if u[2] not=? 0 and u[1] not=? FACT_MIN {fact_difference(@s limit v (-PushWord(u[1])) at)}
+        fact_difference(@s v limit PushWord(u[1]) - offset at)
+        if u[2] not=? 0 {fact_difference(@s limit v offset - PushWord(u[1]) at)}
     }
 }
 # (`x += 1` or `x = x + 1`, the step exactly 1)
