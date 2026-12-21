@@ -1,8 +1,5 @@
-use 'lower_storage.dewy'
-use 'lower_helpers.dewy'
-use 'lower_group.dewy'
-use 'checker_state.dewy'
-use 'effect_types.dewy'
+$runtime_checks
+
 # Scoped allocators (docs/LANGUAGE.md, "Scoped allocators"; docs/design/ownership.md,
 # "Arena placement, escape and runtime").
 #
@@ -15,43 +12,22 @@ use 'effect_types.dewy'
 # of resettable bytes. What else the expression makes dies inside it: the escape check
 # below proves, from the scope's own facts, that nothing it allocates can be reached after
 # it ends, so reset needs no runtime check.
-use 'util.jo'
-use 'ast.jo'
-use 'types.jo'
-use 'check.jo'
-use 'expr.jo'
-use 'ir.dewy'
-use 'ir_operands.dewy'
-use 'ir_types.dewy'
-use 'lower.jo'
-use 'places.dewy'
-use 'effects.jo'
-use 'ownership.dewy'
-use 'isolation.dewy'
-use 'math_lower.dewy'
-use 'units.dewy'
-use 'directives.dewy'
-use 'node_store.dewy'
-use 'ownership_types.dewy'
-use 'lower_primitives.dewy'
-use 'ir_builders.dewy'
-use 'arena_ops.dewy'
 
 # function instances holding an allocator scope: the only ones the escape check visits
-arena_fns: {int: bool} = {}
-arena_runtime_ready = false
-arena_lambda_depth = 0       # (the escape check is inside a closure's body)
-arena_proofs_done = false    # (capacity proofs, below)
-arena_proven: {int: bool} = {}       # allocation sites inside proven expressions, and their scopes' calls
-arena_proven_machinery: {int: bool} = {}   # nodes of proven expressions and their arenas' acquisition
-arena_proof_nodes: int[]
-arena_unproven: {int: str} = {}      # nodes of expressions without a proof, and why
-arena_proof_sites: int[]
+let arena_fns:dict<int64 bool>=[]
+let arena_runtime_ready:bool=false
+let arena_lambda_depth:int64=0 # (the escape check is inside a closure's body)
+let arena_proofs_done:bool=false # (capacity proofs, below)
+let arena_proven:dict<int64 bool>=[] # allocation sites inside proven expressions, and their scopes' calls
+let arena_proven_machinery:dict<int64 bool>=[] # nodes of proven expressions and their arenas' acquisition
+let arena_proof_nodes:array<int64>=[]
+let arena_unproven:dict<int64 string>=[] # nodes of expressions without a proof, and why
+let arena_proof_sites:array<int64>=[]
 
 # Runtime constants (lib/core/rt.jo) a program's features switch on: `when` branches the
 # runtime compiles only for programs that need them. Set while the modules are projected,
 # applied once they are registered, before any body is checked.
-runtime_switches: str[]
+let runtime_switches:array<string>=[]
 
 # The runtime's allocator consults the context allocator only in programs that use arenas
 # (`when __ARENAS:`); their debug builds poison reset storage.
@@ -86,20 +62,22 @@ runtime_switches: str[]
 #   - `return`, and `break`/`continue` to a loop outside it, would skip the promotion;
 #   - the lent arena itself cannot be read, reset, copied or lent again.
 # Anything the check cannot prove is rejected with its reason; it never guesses a placement.
-struct ArenaScope:
-    context: int      # the scope's context local: the locals declared after it are the scope's
-    arena: int        # the lent arena's local (0: not a local)
-    loops: int        # loops entered inside the scope
+ArenaScope:type=[
+    context:int64 # the scope's context local: the locals declared after it are the scope's
+    arena:int64 # the lent arena's local (0: not a local)
+    loops:int64 # loops entered inside the scope
+]
 
-arena_stack: ArenaScope[]
-arena_enter_decl = 0
+let arena_stack:array<ArenaScope>=[]
+let arena_enter_decl:int64=0
 
 # The projected block's first statement, `let c=__arena_enter(@arena)`, or 0.
-struct ArenaRoot:
-    local: int        # the root local (0 when not a local)
-    outside: bool     # declared outside the innermost scope (or not known to be inside)
-    buffer: bool      # reached through an array, string or other detachable buffer
-    name: str = ""
+ArenaRoot:type=[
+    local:int64 # the root local (0 when not a local)
+    outside:bool # declared outside the innermost scope (or not known to be inside)
+    buffer:bool # reached through an array, string or other detachable buffer
+    name:string=""
+]
 
 # (an Arena is storage of the heap, and copies of it are other arenas: lib/std/arena.jo)
 # A write of a value of type t to the place e, inside the innermost scope.
@@ -117,10 +95,10 @@ struct ArenaRoot:
 # Summaries are demanded from the expression's direct calls, computed once per function
 # instance over its body and its callees' (O(their nodes)), memoized; recursion is settled
 # by depth (a component's members are memoized only as a whole).
-arena_keep_state: {int: int} = {}      # instance -> 2 keeps nothing, 3 may keep (its witness in arena_keep_witness)
-arena_keep_witness: {int: int} = {}
-arena_keep_depth: {int: int} = {}      # instances being summarized -> their depth
-arena_keep_low = 0                     # the lowest depth of an unsettled instance reached
+let arena_keep_state:dict<int64 int64>=[] # instance -> 2 keeps nothing, 3 may keep (its witness in arena_keep_witness)
+let arena_keep_witness:dict<int64 int64>=[]
+let arena_keep_depth:dict<int64 int64>=[] # instances being summarized -> their depth
+let arena_keep_low:int64=0 # the lowest depth of an unsettled instance reached
 
 # (the first write or call in f's own body that could keep storage; callees are collected)
 # A write in a callee's body to the place e: its own locals and `@` parameters are fine.
