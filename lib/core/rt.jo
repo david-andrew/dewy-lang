@@ -378,7 +378,8 @@ __alloc_slow = (size: int, zero: bool) -> *u8:
         if h != null:
             if zero: mem_set((h as *u8) + 16, 0, size)
             return (h as *u8) + 16
-        h = __os_pages(total) as *int
+        when TARGET == "linux" and not DEBUG: h = __heap_pages(t, total) as *int
+        else: h = __os_pages(total) as *int
         h[0] = total
         h[1] = -1
         return (h as *u8) + 16
@@ -394,13 +395,18 @@ __alloc_slow = (size: int, zero: bool) -> *u8:
     (cur as *int)[0] = c
     cur + 16
 
+# Large allocations share the slab backoff. Only slabs probe and advance it.
+__heap_pages = (t: *int, size: int) -> *u8:
+    p = __os_raw_pages(size, t[__TS_SLAB_MISSES] <= 1)
+    __os_list_add(p, size)
+    p
+
 # A failed explicit huge-page request can trigger synchronous compaction
 # on every fault. In optimized Linux builds, retry after 16 ordinary slabs
 # when two aligned first touches in a row did not obtain a huge page.
 __heap_slab = (t: *int, size: int) -> *u8:
+    p = __heap_pages(t, size)
     wait = t[__TS_SLAB_MISSES]
-    p = __os_raw_pages(size, wait <= 1)
-    __os_list_add(p, size)
     if wait > 1: t[__TS_SLAB_MISSES] = wait - 1
     else if ((p as int) & ((2 << 20) - 1)) == 0:
         # Touch the first header. A huge page backs the next 4 KiB too.
@@ -527,7 +533,11 @@ __grow_big = (p: *u8, used: int, size: int) -> *u8:
         if __os_hold == 0:
             q = syscall(25, h, h[0], total, 1, 0)
             if q < 0 and q > -4096: __out_of_memory()
-            if total >= 2 << 20: syscall(28, q, total, 14)       # MADV_HUGEPAGE
+            # Remapping may preserve an existing hint. Never revoke it.
+            when DEBUG:
+                if total >= 2 << 20: syscall(28, q, total, 14)
+            else:
+                if total >= 2 << 20 and __ts()[__TS_SLAB_MISSES] <= 1: syscall(28, q, total, 14)
             __os_list_remove(h as *u8)
             __os_list_add(q as *u8, total)
             (q as *int)[0] = total
