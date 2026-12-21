@@ -60,7 +60,7 @@ def test_macho_output_twins(compiler, tmp_path, release):  # noqa: F811
     output = compare_narrow(compiler, tmp_path, release,
                             ('elf_format', 'leb128', 'sha', 'arm64_encode', 'macho_format', 'module_paths', 'json_doc',
                              'base64', 'icns', 'macho_output'), DRIVER, doubles=DOUBLES, run_in=fresh, snapshot=False,
-                            driver_doubles=('x64.jo',))
+                            driver_doubles=('x64.dewy',))
     assert output.split()[:4] == [b'true', b'true', b'true', b'false']
     assert b'[Game.app/Contents/MacOS/Game]' in output and b'[]' in output
     for name in ('plain', 'read_only', 'linked', 'Game.app/Contents/MacOS/Game'):

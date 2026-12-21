@@ -18,7 +18,7 @@ pytestmark = [*(pytestmark if isinstance(pytestmark, list) else [pytestmark]), p
 def test_mask_flags_and_frames(compiler, tmp_path):
     source = tmp_path / 'mask_flags.jo'
     source.write_text(''.join(f"use '{ROOT / 'compiler' / module}'\n" for module in
-                              ('x64.jo', 'x64_emit.dewy', 'x64_encode.dewy', 'x64_allocate.dewy',
+                              ('main.jo', 'x64.dewy', 'x64_emit.dewy', 'x64_encode.dewy', 'x64_allocate.dewy',
                                'backend_analysis.dewy', 'ir.dewy')) + '''
 vloc_storage = [RDI, RSI]
 vloc = data(vloc_storage)

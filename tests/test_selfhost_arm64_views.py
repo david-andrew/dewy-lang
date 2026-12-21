@@ -18,7 +18,7 @@ def test_arm64_word_views(compiler, tmp_path, release):  # noqa: F811
         directory = tmp_path / extension
         directory.mkdir()
         leaf = f'arm64_encode.{extension}'
-        (directory / leaf).write_text(to_driver((ROOT / 'compiler' / leaf).read_text(), ('x64.jo',)))
+        (directory / leaf).write_text(to_driver((ROOT / 'compiler' / leaf).read_text(), ('x64.dewy',)))
         source = directory / 'driver.jo'
         source.write_text(f"use '{leaf}'\n" + r'''
 code: u8[]

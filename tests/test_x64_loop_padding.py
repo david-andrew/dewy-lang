@@ -7,7 +7,7 @@ from tests.waiting import patience
 
 def test_loop_comparison_target(compiler, tmp_path):
     source = tmp_path / 'loop_padding.jo'
-    modules = ('x64.jo', 'ir.dewy', 'x64_emit.dewy', 'x64_allocate.dewy',
+    modules = ('main.jo', 'x64.dewy', 'ir.dewy', 'x64_emit.dewy', 'x64_allocate.dewy',
                'x64_encode.dewy', 'backend_analysis.dewy', 'ir_types.dewy')
     source.write_text(''.join(f"use '{ROOT / 'compiler' / name}'\n" for name in modules) + '''
 ir.code = [Ins(.if_, a=0), Ins(.call), Ins(.call), Ins(.call), Ins(.end)]

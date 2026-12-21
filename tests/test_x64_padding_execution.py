@@ -14,7 +14,7 @@ pytestmark = pytest.mark.nightly
                     reason='executes Linux x86-64 machine code')
 def test_padding_preserves_execution(compiler, tmp_path):
     source = tmp_path / 'padding.jo'
-    source.write_text(f"use '{ROOT / 'compiler/backend_analysis.dewy'}'\nuse '{ROOT / 'compiler/x64.jo'}'\nuse '{ROOT / 'compiler/x64_emit.dewy'}'\nuse '{ROOT / 'compiler/x64_encode.dewy'}'\nuse '{ROOT / 'compiler/ir_types.dewy'}'\nuse '{ROOT / 'compiler/ir.dewy'}'\n" + '''
+    source.write_text(f"use '{ROOT / 'compiler/backend_analysis.dewy'}'\nuse '{ROOT / 'compiler/main.jo'}'\nuse '{ROOT / 'compiler/x64.dewy'}'\nuse '{ROOT / 'compiler/x64_emit.dewy'}'\nuse '{ROOT / 'compiler/x64_encode.dewy'}'\nuse '{ROOT / 'compiler/ir_types.dewy'}'\nuse '{ROOT / 'compiler/ir.dewy'}'\n" + '''
 fragments = [
     [0x48, 0xB8, 7, 0, 0, 0, 0, 0, 0, 0],
     [0x48, 0x89, 0xF8],
