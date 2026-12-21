@@ -25,7 +25,6 @@ BRIDGES = {
     "util": ("Supply intern, source-position storage and the compiler's number reading to Dewy.",
              "intern intern_sub intern_new name_of name_known mkpos pos_file pos_off pos_in_lib file_in_lib "
              "word_of_text float_of_text"),
-    "watch_sys": ("Install platform signal handling with the watch process ID's address.", "ws_test_signals"),
 }
 
 
