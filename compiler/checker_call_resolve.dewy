@@ -3,7 +3,7 @@ from p"iterable_parameters.dewy" import (IT_PARAM iterable_decl iterable_reset i
 from p"intrinsic_expressions.dewy" import (allocation_dimensions fill_annotated_targ fill_value_check shaped_row_arguments)
 from p"coercion_queries.dewy" import (can_coerce)
 from p"member_receivers.dewy" import (is_dewy_range_type)
-from p"call_lookup_context.dewy" import (decl_in_prelude)
+from p"call_lookup_context.dewy" import (ci decl_in_prelude)
 from p"checker_type_entries.dewy" import (get_fn_inst)
 from p"expression_types.dewy" import (ntype)
 from p"checked_expression_nodes.dewy" import (capture_value)
@@ -349,7 +349,10 @@ rfc_dim_rewrite_slow=(n:CRWord name:CRWord decls:array<int64> args0:array<int64>
 rfc_exact_family_slow=(n:CRWord name:CRWord decls0:array<int64> args0:array<int64> expected:CRWord closure:CRWord ufcs:bool):>CRWord=>$unsafe {
     if n <? -999999 {return rfc_exact_family_slow(0 name decls0 args0 expected closure ufcs)}
     if not exact_family_name(name) {return resolve_fn_call(n name decls0 args0 expected closure ufcs)}
-    let decls=exact_members_for(decls0 name args0)
+    # (a division among the arguments, `-b / a`, checked first: its type decides the members)
+    let divided=args0.length >? 0 and rfc_divides(args0)
+    if divided {check_args_untyped(args0)}
+    let decls=exact_members_for(decls0 name args0 divided)
     if name >=? rfc_dim_n {rfc_sync_dim_ids()}
     if rfc_dim_any and decls.length >? 0 and (name =? rfc_id_zeros or name =? rfc_id_ones or name =? rfc_id_rand or name =? rfc_id_randn or name =? rfc_id_eye) {
         return rfc_dim_rewrite_slow(n name decls args0 expected closure ufcs)
@@ -598,6 +601,17 @@ resolve_fn_call=(n:CRWord name:CRWord decls:array<int64> args:array<int64> expec
     # (arguments `@x` passed for a refined mutable parameter: copied in and out, mut_widen.dewy)
     if mut_widen_places.length >? places_mark {return mut_widen_wrap(n decls_mark places_mark r)}
     r
+}
+# An argument that is an integer division, or its negation (`b / a`, `-b / a`). O(arguments).
+rfc_divides=(args:array<int64>):>bool=>$unsafe {
+    loop a0 in args {
+        let a=CRWord(a0)
+        loop a >? 0 and nodes.ptr[a].kind =? 'unary' and node_op(nodes.ptr[a].op_ext) =? 59 {a=CRWord(nodes.ptr[a].a)}
+        if a >? 0 and nodes.ptr[a].kind =? 'binary' and node_op(nodes.ptr[a].op_ext) =? 61 {return true}
+        # (the reader's spelling of a negated division, `__dewy_divide(b a)`)
+        if a >? 0 and nodes.ptr[a].kind =? 'call' and nodes.ptr[a].a >? 0 and nodes.ptr[CRWord(nodes.ptr[a].a)].kind =? 'ident' and CRWord(nodes.ptr[CRWord(nodes.ptr[a].a)].name) =? ci(6 "__dewy_divide") {return true}
+    }
+    false
 }
 resolve_fn_call_inner=(n:CRWord name:CRWord decls:array<int64> args:array<int64> expected:CRWord closure:CRWord=0 ufcs:bool=false):>CRWord=>$unsafe {
     let n_args=CRWord(args.length)

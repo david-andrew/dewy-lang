@@ -78,7 +78,7 @@ fill_annotated_targ = (e: int, t: int) -> int: t
 fill_value_check = (n: int, e: int, t: int, ones: bool): pass
 shaped_row_arguments = (n: int, d: int, xs: mut int[]): pass
 exact_family_name = (n: int) -> bool: true
-exact_members_for = (ds: int[], n: int, xs: int[]) -> int[]:
+exact_members_for = (ds: int[], n: int, xs: int[], divided: bool = false) -> int[]:
     rational_module_found = -1
     ds + extra_family
 written_int_param = (d: int, i: int) -> bool: node_sval(nodes[d].op_ext) == 1
