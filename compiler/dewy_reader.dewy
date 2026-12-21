@@ -15687,11 +15687,14 @@ rd_dc_unpacking_assignment=(@reader_ctx:ParserContext @reader_nodes:array<Node> 
 # on (dc_hint), else the first noted, else that the form is not read.
 rd_dc_unread=(@reader_ctx:ParserContext at:int64):>void=>$unsafe {
     rd_dc_half_open_range(@reader_ctx at);
+    rd_dc_stepped_range(@reader_ctx at);
     let cut:int64=dc_scan_cut(@reader_ctx.tokens at)
     if (cut >=? 0) {
         rd_dc_cut_off(@reader_ctx cut);
     }
     rd_dc_keyword_in_statement(@reader_ctx at);
+    # (`loop steps < 20000 {`: the condition's habit, before the loop read as a value)
+    if reader_ctx.tokens[at].symbol =? 'kw_loop' {rd_dc_line_habit(@reader_ctx at);}
     if (reader_ctx.status.hint_pos not=? 0) {
         rs_fatal(reader_ctx.status.hint_pos reader_ctx.status.hint_text);
     }
@@ -15742,6 +15745,26 @@ rd_dc_half_open_range=(@reader_ctx:ParserContext at:int64):>void=>$unsafe {
             }
             let shown=if (lo as array<uint8>).length >? 0 and (hi as array<uint8>).length >? 0 {"`[{lo}..{hi})`"} else {"`[start..stop)`"}
             rs_fatal(rd_mkpos(reader_ctx.file t.start) "`..<` is not a range here: a range that stops before its end is {shown} (`[` and `]` include an end, `(` and `)` leave it out)");
+        }
+        i += 1
+    }
+}
+
+# (`[0..50..7]`, a range with a step after its end: a range in the unread statement's first line
+# with a second `..`.) O(tokens of the line)
+rd_dc_stepped_range=(@reader_ctx:ParserContext at:int64):>void=>$unsafe {
+    let i=at
+    let depth:int64=0
+    let ranged:int64=(-1)
+    loop reader_ctx.tokens[i].kind not=? 'eof' and (i =? at or not reader_ctx.tokens[i].newline) {
+        let t=reader_ctx.tokens[i]
+        if t.symbol =? 'lbrack' or t.symbol =? 'lparen' {depth += 1}
+        else if t.symbol =? 'rbrack' or t.symbol =? 'rparen' {
+            depth -= 1
+            if ranged >? depth {ranged=(-1)}
+        } else if t.symbol =? 'range' and depth >? 0 {
+            if ranged =? depth {rs_fatal(rd_mkpos(reader_ctx.file t.start) "a range has one `..`: it counts by the gap between its first two values, so `[0,7..49]` counts 0, 7, 14, ... to 49")}
+            ranged=depth
         }
         i += 1
     }
