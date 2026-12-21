@@ -45,8 +45,8 @@ from p"fused.dewy" import (fused_on)
 from p"integer_conversions.dewy" import (integer_constant)
 from p"ir.dewy" import (ir_lines ir_pos ir_positions)
 from p"ir_builders.dewy" import (ir_line_fill)
-from p"lower.jo" import (BOX_HDR HK LK_HELPER LK_INST VC_AGG VC_FLT VC_INT VC_VOID cur_fn global_off lfuncs lower_epoch mt_active_off once_slots ro_starts rodata stack_closure_passed)
-from p"lower_analysis.dewy" import (assign_rhs_effects borrow_may_change fn_leaves_globals index_stable mut_alias_check mut_alias_check_span place_text place_var same_var shares_mut_root write_root)
+from p"lower.jo" import (BOX_HDR HK LF_ELEMENTVIEW LF_HELDVIEW LK_HELPER LK_INST VC_AGG VC_FLT VC_INT VC_VOID cur_fn global_off lfuncs lower_epoch mt_active_off once_slots ro_starts rodata stack_closure_passed)
+from p"lower_analysis.dewy" import (assign_rhs_effects borrow_may_change fn_leaves_globals index_stable lpath_key lpath_root may_write_heap may_write_root mentions_local mut_alias_check mut_alias_check_span place_text place_var same_var shares_mut_root write_root)
 from p"lower_closure_borrow.dewy" import (closure_borrow_param)
 from p"lower_closures.dewy" import (closure_env_shareable env_layout spawn_owned_capture stack_closure_local)
 from p"lower_determinism.dewy" import (det_check)
@@ -58,7 +58,7 @@ from p"lower_races.dewy" import (in_lib parallel_direct race_check)
 from p"lower_scalars.dewy" import (all_const byte_eq_type const_array is_slice match_arm_constant pat_int shift_count_bound)
 from p"type_refinement.dewy" import (tr_compact_seen)
 from p"lower_storage.dewy" import (box_dflt_off boxed_field_of field_store_type is_shared note_mt_active place_storage_type st_rc_only storage_signed store_type vc)
-from p"lower_views.dewy" import (is_forced_fresh_array is_uniq_array)
+from p"lower_views.dewy" import (is_forced_fresh_array is_uniq_array view_ptr_reads_only)
 from p"math_lower.dewy" import (math_word_captures)
 from p"math_ops.dewy" import (math_default_formatter math_payload_type math_word_bound)
 from p"member_admit.dewy" import (member_seen_owners)
@@ -15174,6 +15174,79 @@ bl_emit_assign=(s:BlWord):>void=>$unsafe {
 }
 
 let bl_skip_vardecl:BlWord=0
+# The loop body whose statements are being emitted, and the locals bound as views in the
+# outermost loop around it.
+let bl_cur_blk:BlWord=0
+let bl_view_locs:array<int64>=[]
+# A `let` inside a loop that reads a path (`xs[i]`, `x.f`, `x`) of array or string type holds
+# that value without its own reference (a view), as the lowering's view_decl does: else a
+# copy-on-write source written later in the pass copies it every pass. The rule: the local is
+# never assigned, resized, captured, addressed or shared; the path's root is a plain local or a
+# global, not itself a view; no statement of the block from the `let` through the local's last
+# use may write the root (any heap write, when the root's storage is exposed), and none defers;
+# a `.ptr` of the local is only indexed where it is made. Only where the root may be written
+# here (else no copy is at stake); not in explicit-copies code, where a last use moves.
+# O(nodes of the loop body's statements after the `let`), asked only of such `let`s directly in
+# a loop body.
+bl_view_decl=(s:BlWord l:BlWord iv:BlWord):>bool=>$unsafe {
+    let ik=nodes.ptr[iv].kind
+    if ik not=? 'index' and ik not=? 'field' and ik not=? 'ident' {return false}
+    let blk=bl_cur_blk
+    if blk <=? 0 or (copies_on and copy_strict(s)) {return false}
+    let fl:BlWord=BlWord(locals.ptr[l].flags)
+    if fl & (LF_ASSIGNED | LF_RESIZED | LF_ADDR | LF_CAPTURE | LF_CAPTURED | LF_BYREF | LF_ALIAS | LF_PARAM | LF_MUTPARAM | LF_OWNERBORROW | LF_PARTBORROW) not=? 0 or is_shared(l) {return false}
+    let t=prune(BlWord(locals.ptr[l].type))
+    let tk=types.ptr[t].kind
+    if (tk not=? 'array' and tk not=? 'str_') or type_has_fn(t) or ownership_type(t) {return false}
+    let e=iv
+    loop nodes.ptr[e].kind =? 'field' and nodes.ptr[e].aux >=? 0 and boxed_field_of(e) <? 0 {e=BlWord(nodes.ptr[e].a)}
+    let rn:BlWord=0
+    if nodes.ptr[e].kind =? 'index' {
+        if nodes.ptr[e].aux not=? 0 {return false}
+        let base:BlWord=BlWord(nodes.ptr[e].a)
+        let bk=tkind(ntype(base))
+        if lpath_key(base) =? 0 or (bk not=? 'array' and bk not=? 'fixed') {return false}
+        rn=lpath_root(base)
+    } else if lpath_key(iv) not=? 0 {
+        rn=lpath_root(iv)
+    } else {return false}
+    if rn <=? 0 {return false}
+    let ptr_backed=false
+    let r:BlWord=BlWord(nodes.ptr[rn].sym)
+    # (a root this function never writes keeps its share uncopied: no view needed)
+    if nodes.ptr[rn].aux =? 2 {
+        if readonly_global(r) {return false}
+        if globals.ptr[r].exposed {ptr_backed=true}
+    } else {
+        let rf:BlWord=BlWord(locals.ptr[r].flags)
+        if rf & (LF_ASSIGNED | LF_RESIZED | LF_ADDR | LF_EXPOSED | LF_MUTPARAM) =? 0 {return false}
+        if rf & (LF_ALIAS | LF_CAPTURE | LF_CAPTURED | LF_BYREF | LF_ELEMENTVIEW | LF_HELDVIEW | LF_OWNERBORROW) not=? 0 or is_shared(r) or bl_view_locs.contains(r) {return false}
+        if bl_locs.ptr[bl_loc_idx(l)].kind not=? int8(0) {return false}
+        let ri=bl_loc_idx(r)
+        if ri <? 0 or bl_locs.ptr[ri].kind not=? int8(0) or bl_locs.ptr[ri].src1 not=? int32(0) {return false}
+        if rf & (LF_ADDR | LF_EXPOSED | LF_MUTPARAM) not=? 0 {ptr_backed=true}
+    }
+    let nb=nkids(blk)
+    let at:BlWord=-1
+    loop i in [0..nb) {
+        if kid(blk i) =? s {at=i; break}
+    }
+    if at <? 0 {return false}
+    let last:BlWord=-1
+    loop i in [at + 1..nb) {
+        let st=kid(blk i)
+        if nodes.ptr[st].kind =? 'defer_' {return false}
+        if mentions_local(st l) {last=i}
+    }
+    loop i in [at + 1..last + 1) {
+        let st=kid(blk i)
+        if ptr_backed {
+            if may_write_heap(st) {return false}
+        } else if may_write_root(st rn) {return false}
+    }
+    if fl & LF_EXPOSED not=? 0 and not view_ptr_reads_only(l blk at + 1) {return false}
+    true
+}
 bl_emit_vardecl=(s:BlWord):>void=>$unsafe {
     if bl_bail {return}
     if bl_skip_vardecl not=? 0 and s =? bl_skip_vardecl {bl_skip_vardecl=0; return}
@@ -15291,6 +15364,19 @@ bl_emit_vardecl=(s:BlWord):>void=>$unsafe {
                         bl_locs.ptr[idx].len1=int32<overflow='wrap'>(al + 1)
                     }
                 }
+            }
+            bl_locs.ptr[idx].inited=true
+            return
+        }
+        if bl_cur_blk >? 0 and (linfo & 16) not=? 0 and bl_view_decl(s  l  iv) {
+            bl_eval(iv)
+            if bl_bail {return}
+            bl_store_val(t  RBP  -off  RAX)
+            if bl_last_owned {
+                bl_last_owned=false
+                bl_scope_push(off  t  (linfo & 12) =? 12)
+            } else {
+                bl_view_locs.push(l)
             }
             bl_locs.ptr[idx].inited=true
             return
@@ -15909,7 +15995,7 @@ bl_emit_while=(s:BlWord):>void=>$unsafe {
             bl_scope_push(loff  inner  vc(inner) =? VC_AGG)
         }
         bl_loop_push(bmark  bl_temps_n  smark  dmark)
-        bl_emit_block(b0  -1  0)
+        bl_loop_block(b0)
         if bl_sp_mode {bl_scan_loops -= 1}
         if bl_bail {return}
         bl_loop_n -= 1
@@ -15936,7 +16022,7 @@ bl_emit_while=(s:BlWord):>void=>$unsafe {
     let fend=bl_cond_fails_n
     let depth=bl_loop_n
     bl_loop_push(bl_blk_n  bl_temps_n  bl_scope_n  bl_defer_n)
-    bl_emit_block(b0  -1  0)
+    bl_loop_block(b0)
     if bl_sp_mode {bl_scan_loops -= 1}
     if bl_bail {return}
     bl_loop_n -= 1
@@ -16010,15 +16096,23 @@ bl_find_hoist_arr=(n0:BlWord skip_l:BlWord):>BlWord=>$unsafe {
     -1
 }
 
+# A loop body: its statements may bind views (bl_view_decl).
+bl_loop_block=(b0:BlWord):>void=>$unsafe {
+    let outer=bl_cur_blk
+    bl_cur_blk=b0
+    bl_emit_block(b0  -1  0)
+    bl_cur_blk=outer
+    if outer =? 0 and bl_view_locs.length >? 0 {bl_view_locs.clear();}
+}
 bl_emit_loop_body=(b0:BlWord):>void=>$unsafe {
     if bl_bail {return}
     if bl_sp_mode {
         bl_scan_loops += 1
         if bl_scan_loops >? bl_scan_max_loop_depth {bl_scan_max_loop_depth=bl_scan_loops}
-        bl_emit_block(b0  -1  0)
+        bl_loop_block(b0)
         bl_scan_loops -= 1
     } else {
-        bl_emit_block(b0  -1  0)
+        bl_loop_block(b0)
     }
 }
 
@@ -16988,6 +17082,8 @@ bl_rollback_emit=(lf:BlWord):>void=>$unsafe {
     bl_alias_depth=0
     bl_bail=false
     bl_scan_loops=0
+    bl_cur_blk=0
+    if bl_view_locs.length >? 0 {bl_view_locs.clear();}
     bl_in_shortcircuit=0
 }
 
