@@ -100,6 +100,13 @@ class Dap:
             self.next_message(deadline)
 
 
+    def until(self, ready, timeout=60):
+        """Read messages until ready(events) holds (what an event waits for can arrive after another event)."""
+        deadline = time.time() + patience(timeout)
+        while not ready(self.events):
+            self.next_message(deadline)
+
+
 def socket_adapter(command, port, timeout=30):
     """Start an adapter that listens on port; return its process and a client connected to it."""
     process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

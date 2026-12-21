@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.child_signals import default_signals
 from tests.waiting import patience, remaining_time
 
 
@@ -24,7 +25,8 @@ class Watch:
         command = [compiler, *(options or ['watch']), source, *filters]
         self.process = subprocess.Popen(command, cwd=source.parent, env=env,
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                        stderr=subprocess.STDOUT, start_new_session=os.name != 'nt')
+                                        stderr=subprocess.STDOUT, start_new_session=os.name != 'nt',
+                                        preexec_fn=default_signals if os.name != 'nt' else None)
         self.output = ''
         self.position = 0
         self.chunks = queue.Queue()

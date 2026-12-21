@@ -14,6 +14,7 @@ import time
 
 import pytest
 
+from tests.child_signals import default_signals
 from tests.support import compiler
 from tests.waiting import patience
 
@@ -152,7 +153,8 @@ def test_output_flush_before_child_wait_and_stdin(compiler, tmp_path):
 @pytest.mark.parametrize('sig', [signal.SIGINT, signal.SIGTERM])
 def test_output_flush_on_signal(compiler, tmp_path, sig):
     busy = build(compiler, tmp_path, 'busy', BUSY)
-    proc = subprocess.Popen([busy], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    proc = subprocess.Popen([busy], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            preexec_fn=default_signals)
     try:
         assert read_line(proc.stderr) == b'busy\n'
         time.sleep(0.3)

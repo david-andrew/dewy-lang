@@ -8,6 +8,7 @@ import subprocess
 
 import pytest
 
+from tests.child_signals import default_signals
 from tests.support import ROOT, compiler  # noqa: F401
 from tests.waiting import patience
 
@@ -41,7 +42,8 @@ def line(child):
 
 def start(binary, *arguments):
     return subprocess.Popen([binary, *arguments], stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,
-                            env={**os.environ, 'DISPLAY': '', 'WAYLAND_DISPLAY': '', 'DEWY_NO_AUDIO': '1'})
+                            env={**os.environ, 'DISPLAY': '', 'WAYLAND_DISPLAY': '', 'DEWY_NO_AUDIO': '1'},
+                            preexec_fn=default_signals)
 
 
 def finish(child):

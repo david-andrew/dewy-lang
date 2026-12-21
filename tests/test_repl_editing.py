@@ -65,9 +65,10 @@ def test_enter_on_an_earlier_line_of_a_complete_input_starts_a_line(term):
 
 
 def input_rows_of(screen):
+    """The rows from the last `>>>` down; none while a redraw has erased them and not yet drawn them."""
     lines = screen.text().split('\n')
-    start = max(i for i, line in enumerate(lines) if line.startswith('>>>'))
-    return lines[start:]
+    starts = [i for i, line in enumerate(lines) if line.startswith('>>>')]
+    return lines[starts[-1]:] if starts else []
 
 
 @pytest.mark.parametrize('key', [ALT_ENTER, b'\x1b\n', KITTY_CTRL_ENTER, KITTY_SHIFT_ENTER, b'\x1b[13;3u',

@@ -6,6 +6,7 @@ import subprocess
 import pytest
 
 from tests.test_debug_adapter import debug  # noqa: F401
+from tests.dap_client import DapError
 from tests.support import compiler  # noqa: F401
 from tests.waiting import patience
 
@@ -19,9 +20,16 @@ PRINT_ARGS = """main = () => {
 def test_debug_args_start_with_the_source(debug, no_debug):
     editor = debug(PRINT_ARGS, args=['two words', '--flag'], noDebug=no_debug)
     editor.dap.event('terminated')
-    output = ''.join(event['body']['output'] for event in editor.dap.events
-                     if event['event'] == 'output' and event['body'].get('category') == 'stdout')
-    assert output.splitlines() == [str(editor.source), 'two words', '--flag']
+
+    def printed(events):
+        return ''.join(event['body']['output'] for event in events
+                       if event['event'] == 'output' and event['body'].get('category') == 'stdout')
+    # (the program's output is read apart from the debugger's events: it can arrive after `terminated`)
+    try:
+        editor.dap.until(lambda events: len(printed(events).splitlines()) >= 3)
+    except DapError:
+        pass  # (the adapter ended first: what it printed is all there is, and the assert shows it)
+    assert printed(editor.dap.events).splitlines() == [str(editor.source), 'two words', '--flag']
 
 
 def test_inherited_debug_environment_is_for_the_original_binary(compiler, tmp_path):

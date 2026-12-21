@@ -31,6 +31,7 @@ CTRL_C, CTRL_D = b'\x03', b'\x04'
 PASTE_START, PASTE_END = b'\x1b[200~', b'\x1b[201~'
 
 CSI = re.compile(rb'\x1b\[([<>=?]?)([0-9;:]*)([ -/]*)([@-~])')
+CSI_START = re.compile(rb'\x1b(\[[<>=?]?[0-9;:]*[ -/]*)?')  # (an escape sequence cut short)
 
 
 class Screen:
@@ -43,6 +44,7 @@ class Screen:
         self.lines = [[' '] * cols for _ in range(rows)]
         self.y = self.x = 0
         self.pending_wrap = False
+        self.rest = b''  # (bytes of an unfinished escape sequence or character)
         self.modes = []  # (private marker, parameters, final) of mode requests
         self.sgr = []
 
@@ -68,8 +70,9 @@ class Screen:
             self.x += 1
 
     def feed(self, data):
-        text = data.decode(errors='replace')
-        raw = text.encode()
+        # (a read can end inside an escape sequence or a character: the rest is kept for the next)
+        raw = self.rest + data
+        self.rest = b''
         i = 0
         while i < len(raw):
             if raw[i] == 0x1b:
@@ -78,12 +81,19 @@ class Screen:
                     self._csi(m.group(1).decode(), m.group(2).decode(), m.group(4).decode())
                     i = m.end()
                     continue
+                if CSI_START.fullmatch(raw, i):
+                    self.rest = raw[i:]
+                    return
                 i += 2
                 continue
             # (one character, by its UTF-8 bytes)
             n = 1
             while i + n < len(raw) and raw[i + n] & 0xC0 == 0x80:
                 n += 1
+            lead = raw[i]
+            if i + n == len(raw) and lead >= 0xC0 and n < (2 if lead < 0xE0 else 3 if lead < 0xF0 else 4):
+                self.rest = raw[i:]
+                return
             ch = raw[i:i + n].decode(errors='replace')
             i += n
             if ch == '\r':
