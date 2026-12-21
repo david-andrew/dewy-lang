@@ -25,7 +25,7 @@ def test_facts_slice_builder_keys_and_marks(compiler, tmp_path, monkeypatch):
     monkeypatch.setattr(selfhost_lsp_double, "DRIVER", """use 'main.jo'
 use 'facts_slice_prep.dewy'
 use 'facts_slice_builder.dewy'
-use 'facts.jo'
+use 'facts.dewy'
 use 'checker_tokens.dewy'
 use 'effect_types.dewy'
 use 'ast.jo'

@@ -1,448 +1,356 @@
-use 'numeric_library_types.dewy'
-use 'expression_types.dewy'
-use 'checked_expression_nodes.dewy'
-use 'member_plan.dewy'
-use 'member_replay.dewy'
-use 'facts_capture.dewy'
-use 'facts_index_proofs.dewy'
-use 'facts_values.dewy'
-use 'lower_scalars.dewy'
-use 'lower_views.dewy'
-use 'lower_storage.dewy'
-use 'lower_analysis.dewy'
-use 'lower_helpers.dewy'
-use 'lower_group.dewy'
-use 'checker_state.dewy'
-use 'effect_lattice.dewy'
-use 'effect_types.dewy'
-use 'sequence_selectors.dewy'
-use 'checker_tokens.dewy'
-use 'checker_types.dewy'
-use 'refinement_types.dewy'
+$runtime_checks
+from p"check.jo" import (LF_ADDR LF_ALIAS LF_BYREF LF_CAPTURE LF_CAPTURED LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_PARTBORROW LF_SHARED LF_SOAELEM)
+from p"checker_tokens.dewy" import (Tok)
+from p"effect_types.dewy" import (EffectAtom PlaceIdentity)
+from p"proofs.dewy" import (ResultEvidence)
+from p"refinement_types.dewy" import (FactBound FactPolicy FactRequest FactTerm)
+
 # Sparse panic sites collected only by a complete obligation-free body walk.
-fact_panic_sites: {int: int[]} = {}
-fact_panic_collect = false
-fact_panic_pending: int[]
-use 'ide.dewy'
-fact_has_deferred = false
-fact_deferred: {int: bool} = {}
-fact_deferred_checks: {int: int[]} = {}
-fact_deferred_proving = false
-use 'exact.dewy'
-use 'math_lower.dewy'
+let fact_panic_sites:dict<int64 array<int64>>=[]
+let fact_panic_collect:bool=false
+let fact_panic_pending:array<int64>=[]
+let fact_has_deferred:bool=false
+let fact_deferred:dict<int64 bool>=[]
+let fact_deferred_checks:dict<int64 array<int64>>=[]
+let fact_deferred_proving:bool=false
 # Finite value facts and the cheap lowering domain. Places name storage;
 # values name immutable evaluations. Isolation alone never establishes purity.
-use 'ast.jo'
-use 'icount.dewy'
-use 'icount_ops.dewy'
-use 'lex.dewy'
-use 'types.jo'
-use 'type_ops.dewy'
-use 'word_overflow.dewy'
-use 'util.jo'
-use 'diagnostic_exit.dewy'
-use 'expr.jo'
-use 'checks_thin_expr.dewy'
-use 'lower.jo'
-use 'check.jo'
-use 'checks_thin.dewy'
-use 'checks_static.dewy'
-use 'comptime.dewy'
-use 'check_constant.dewy'
-use 'constant_checks.dewy'
-use 'isolation.dewy'
-use 'refine.dewy'
-use 'refine_siblings.dewy'
-use 'refine_rare.dewy'
-use 'nd_contracts.dewy'
-use 'nd_contract_ops.dewy'
-use 'proofs.dewy'
-use 'proof_ops.dewy'
-use 'places.dewy'
-use 'place_routes.dewy'
-use 'effects.dewy'
-use 'effect_library.dewy'
-use 'ownership.dewy'
-use 'witness.dewy'
-use 'witness_ops.dewy'
-use 'directives.dewy'
-use 'directive_queries.dewy'
-use 'directive_rules.dewy'
-use 'warn_if.dewy'
-use 'warn_if_facts.dewy'
-use 'string_domains.dewy'
-use 'draw_context.dewy'
-use 'predicate_facts.dewy'
-use 'predicate_summaries.dewy'
-use 'floats.dewy'
-use 'float_ops.dewy'
-use 'member_replay.dewy'
-use 'ownership_types.dewy'
-use 'lower_primitives.dewy'
-use 'math_ops.dewy'
-use 'draw_ops.dewy'
-use 'effect_classifiers.dewy'
-use 'effect_values.dewy'
-use 'effect_control.dewy'
-use 'effect_costs.dewy'
-use 'effect_owners.dewy'
-use 'isolation_ops.dewy'
-use 'facts_collect.dewy'
-use 'facts_arith.dewy'
-use 'facts_lifecycle.dewy'
-use 'facts_forgets.dewy'
-use 'facts_plans.dewy'
-use 'facts_numeric.dewy'
-use 'fact_words.dewy'
-use 'facts_ranges.dewy'
-use 'facts_routes.dewy'
-use 'facts_forks.dewy'
-use 'facts_elements.dewy'
-use 'facts_loops.dewy'
-use 'facts_conditions.dewy'
-use 'facts_joins.dewy'
-use 'facts_changes.dewy'
-use 'facts_library.dewy'
-use 'facts_summaries.dewy'
-use 'facts_pushes.dewy'
-use 'facts_text.dewy'
-use 'facts_arrays.dewy'
-use 'facts_maps.dewy'
-use 'facts_pools.dewy'
-use 'facts_members.dewy'
-use 'facts_progress.dewy'
-use 'facts_probes.dewy'
-use 'facts_row_queries.dewy'
-use 'facts_projection_queries.dewy'
-use 'facts_value_queries.dewy'
-use 'facts_index_writes.dewy'
-use 'facts_lengths.dewy'
-use 'facts_compare.dewy'
-use 'facts_slice_prep.dewy'
 
 # One tombstone per invalidated route: the event that last replaced the
 # place and the value it replaced. Witnesses only; never evidence.
-struct FactBinding:
-    place: PlaceIdentity
-    value: int
-    event: int = 0
-    prior: int = 0
+FactBinding:type=[
+    place:PlaceIdentity=PlaceIdentity[]
+    value:int64=0
+    event:int64=0
+    prior:int64=0
+]
 
-struct FactProjection:
-    base: int
-    selector: int
-    element: bool
-    value: int
+FactProjection:type=[
+    base:int64=0
+    selector:int64=0
+    element:bool=false
+    value:int64=0
+]
 
 # Sparse mathematical difference constraints: a - b <= limit. Endpoints are
 # immutable evaluations, so writes retire routes without rewriting old facts.
-struct FactDifference:
-    a: int
-    b: int
-    limit: int
-    at: int = 0
+FactDifference:type=[
+    a:int64=0
+    b:int64=0
+    limit:int64=0
+    at:int64=0
+]
 
-struct FactIndexes:
-    slots: int[]
-    roots: int[]
-    projection_index: int[]
-    projection_head: int[]
-    projection_tail: int[]
-    projection_value: int[]
-    projection_next: int[]
-    difference_index: int[]
+FactIndexes:type=[
+    slots:array<int64>=[]
+    roots:array<int64>=[]
+    projection_index:array<int64>=[]
+    projection_head:array<int64>=[]
+    projection_tail:array<int64>=[]
+    projection_value:array<int64>=[]
+    projection_next:array<int64>=[]
+    difference_index:array<int64>=[]
     # (one record per value a row touches: incident rows, then the head and
     # tail of its row chains by b (direction 0) and by a (direction 1))
-    difference_value: int[]
-    difference_record: int[]
-    difference_next: int[]
+    difference_value:array<int64>=[]
+    difference_record:array<int64>=[]
+    difference_next:array<int64>=[]
+]
 
-fact_empty_index = [FactIndexes()]
+let fact_empty_index:array<FactIndexes>=[FactIndexes[]]
 
 # ResultEvidence(result=x, payload=y) stores the immutable fact x + y >= 0.
-const FACT_SUM_TAG = -84
-struct FactState:
-    index: FactIndexes[] = fact_empty_index
-    conditional: ResultEvidence[]
-    differences: FactDifference[]
-    projections: FactProjection[]
-    bindings: FactBinding[]
-    ids: int[]
-    bounds: FactBound[]
-    diff_a_mask: int
-    diff_b_mask: int
-    proj_base_mask: int
-    cmp_mask: int
-    live: bool = true
-    full: bool = false
+const FACT_SUM_TAG=-84
+FactState:type=[
+    index:array<FactIndexes>=fact_empty_index
+    conditional:array<ResultEvidence>=[]
+    differences:array<FactDifference>=[]
+    projections:array<FactProjection>=[]
+    bindings:array<FactBinding>=[]
+    ids:array<int64>=[]
+    bounds:array<FactBound>=[]
+    diff_a_mask:int64=0
+    diff_b_mask:int64=0
+    proj_base_mask:int64=0
+    cmp_mask:int64=0
+    live:bool=true
+    full:bool=false
+]
 
-struct FactLoop:
-    back: FactState = FactState(live = false)
-    exits: FactState = FactState(live = false)
-    defers: int = 0  # defers pending when the body began: a jump runs only those after
-    checkpoint: int = 0  # join in the body being checked for a length lower bound
-    subject: int = 0
-    minimum: int = 0
+FactLoop:type=[
+    back:FactState=FactState(live = false)
+    exits:FactState=FactState(live = false)
+    defers:int64=0 # defers pending when the body began: a jump runs only those after
+    checkpoint:int64=0 # join in the body being checked for a length lower bound
+    subject:int64=0
+    minimum:int64=0
+]
 
-struct FactLoan:
-    place: PlaceIdentity
-    capacity: int
-struct FactSliceEdges:
-    heads: int[]
-    nodes: int[]
-    next: int[]
+FactLoan:type=[
+    place:PlaceIdentity=PlaceIdentity[]
+    capacity:int64=0
+]
+FactSliceEdges:type=[
+    heads:array<int64>=[]
+    nodes:array<int64>=[]
+    next:array<int64>=[]
+]
 
 # A slice's nodes, node -> FACT_MEMBER | FACT_VALUE | FACT_ACTIVE: a dense
 # array from node `base` when its nodes lie close together (a body's usually
 # do), else an open-address index (base -1).
-const FACT_MEMBER = 1
-const FACT_VALUE = 2
-const FACT_ACTIVE = 4
-const FACT_CONTRACT = 8
-struct FactSlice:
-    flags: int[]
+const FACT_MEMBER=1
+const FACT_VALUE=2
+const FACT_ACTIVE=4
+const FACT_CONTRACT=8
+FactSlice:type=[
+    flags:array<int64>=[]
     # (a probe also reads floor calls the facts pass's slice leaves out)
-    probe_only: bool = false
-    base: int = -1
+    probe_only:bool=false
+    base:int64=-1
     # (whether the function assigns a local of fact_carried_type, which only
     # a loop iterating its header bounds: fact_iterates)
-    carried: bool = true
+    carried:bool=true
     # (whether it pushes into a local array of rows: fact_pushed_rows)
-    rows: bool = true
-    plan: int = 0
-    callees: int[]
-    versions: int[]
-    exact_demands: int[]
-    index_demands: int[]
-    sum_indexes: (int, int)[]  # local pairs used as one exact index
+    rows:bool=true
+    plan:int64=0
+    callees:array<int64>=[]
+    versions:array<int64>=[]
+    exact_demands:array<int64>=[]
+    index_demands:array<int64>=[]
+    sum_indexes:array<[int64 int64]>=[] # local pairs used as one exact index
     # (index obligations `a[x]` of a local x and a field path a: fact_loop_bounds)
-    loop_indexes: int[]
-    loop_steps: int[]           # the others, whose local the body steps (`k += 1`): range and array loops only
-    float_context: bool = false
-    text_search: bool = false
-    text_find: bool = false
-    byte_slice: bool = false
-    divisor_locals: int[]     # direct local divisors with a nonzero obligation
-    loop_remainder_locals: {int: bool}  # carried numerators of demanded remainder indexes
+    loop_indexes:array<int64>=[]
+    loop_steps:array<int64>=[] # the others, whose local the body steps (`k += 1`): range and array loops only
+    float_context:bool=false
+    text_search:bool=false
+    text_find:bool=false
+    byte_slice:bool=false
+    divisor_locals:array<int64>=[] # direct local divisors with a nonzero obligation
+    loop_remainder_locals:dict<int64 bool>=[] # carried numerators of demanded remainder indexes
+]
 
-fact_slice = FactSlice()
-fact_slice_cache: {int: FactSlice} = {}
-fact_plan_serial = 0
+let fact_slice:FactSlice=FactSlice[]
+let fact_slice_cache:dict<int64 FactSlice>=[]
+let fact_plan_serial:int64=0
 
 # A plan reads the settled call row's writes, escapes and opacity, in order.
 # Generation/tick checks avoid revisiting unchanged rows; a graph rebuild may
 # keep the same dependency version, but widening or settlement invalidates it.
-struct FactPlanDependency:
-    stamp: int
-    tick: int
-    version: int
-    atoms: EffectAtom[]
-fact_plan_dependencies: {int: FactPlanDependency} = {}
+FactPlanDependency:type=[
+    stamp:int64=0
+    tick:int64=0
+    version:int64=0
+    atoms:array<EffectAtom>=[]
+]
+let fact_plan_dependencies:dict<int64 FactPlanDependency>=[]
 
-
-fact_loans: FactLoan[]
+let fact_loans:array<FactLoan>=[]
 # The arguments a call has evaluated while its later ones run (a record
 # literal's earlier fields): compaction keeps them. O(1) per argument.
-fact_pending: int[]
+let fact_pending:array<int64>=[]
 
 # Typed trees have distinct node IDs for each checked function instance.
-fact_cursor_shapes: {int: bool} = {}
-fact_returns_cache: {int: bool} = {}
-fact_return_escapes_cache: {int: bool} = {}
+let fact_cursor_shapes:dict<int64 bool>=[]
+let fact_returns_cache:dict<int64 bool>=[]
+let fact_return_escapes_cache:dict<int64 bool>=[]
 
-fact_loops: FactLoop[]
+let fact_loops:array<FactLoop>=[]
 # Open element-hull frames of enclosing range and array loops (fact_push_open).
-struct FactPushes:
-    at: int
-    locals: int[]
-    lengths: bool[]
-    bounds: FactBound[]
-    seen: bool[]
-    sites: int[][]
-    recorded: {int: bool}
-    rows: int = 0
-    matching: bool = false
+FactPushes:type=[
+    at:int64=0
+    locals:array<int64>=[]
+    lengths:array<bool>=[]
+    bounds:array<FactBound>=[]
+    seen:array<bool>=[]
+    sites:array<array<int64>>=[]
+    recorded:dict<int64 bool>=[]
+    rows:int64=0
+    matching:bool=false
     # (the comprehension's accumulator, which alone may match rows)
-    acc: int = 0
+    acc:int64=0
     # (per local: the one length every pushed row has, a value loop entry
     # held, optionally projected by same_selector; 0 before a push, -1 none)
-    same: int[]
-    same_selector: int[]
-    same_offset: int[]
-    entry: FactState = FactState(live = false)
+    same:array<int64>=[]
+    same_selector:array<int64>=[]
+    same_offset:array<int64>=[]
+    entry:FactState=FactState(live = false)
     # (per local: a value every pushed integer is below, one evaluated before
     # the loop, 0 before a push, -1 none: fact_push_below)
-    below: int[]
+    below:array<int64>=[]
     # (per candidate: the tuple component it describes, -1 the whole element)
-    parts: int[]
-    mark: int = 0
+    parts:array<int64>=[]
+    mark:int64=0
+]
 
-fact_push_frames: FactPushes[]
-fact_comprehensions: {int: int} = {}   # a comprehension's loop -> its accumulator
-fact_hull_owner = -1                    # the last function given an element hull
+let fact_push_frames:array<FactPushes>=[]
+let fact_comprehensions:dict<int64 int64>=[] # a comprehension's loop -> its accumulator
+let fact_hull_owner:int64=-1 # the last function given an element hull
 
-fact_speculating = 0
-fact_pending_defers = 0
-fact_loop_steps = 0
-fact_loop_exhausted = false
+let fact_speculating:int64=0
+let fact_pending_defers:int64=0
+let fact_loop_steps:int64=0
+let fact_loop_exhausted:bool=false
 
-fact_divisors: {int: int} = {}
-fact_requests: FactRequest[]
-fact_fixed_requests: FactRequest[]
-fact_terms: FactTerm[]
+let fact_divisors:dict<int64 int64>=[]
+let fact_requests:array<FactRequest>=[]
+let fact_fixed_requests:array<FactRequest>=[]
+let fact_terms:array<FactTerm>=[]
 # Evaluated actuals of demanded record/tuple-returning calls. A field projection
 # requests its own cached return summary; no whole-program constructor census.
-fact_constructor_actuals: {int: int[]} = {}
-fact_constructor_types: {int: bool} = {}
-fact_constructor_bodies: {int: bool} = {}
-fact_constructor_calls: {int: bool} = {}
+let fact_constructor_actuals:dict<int64 array<int64>>=[]
+let fact_constructor_types:dict<int64 bool>=[]
+let fact_constructor_bodies:dict<int64 bool>=[]
+let fact_constructor_calls:dict<int64 bool>=[]
 
 # A fork's closure (the function argument of `parallel_range`/`parallel_map`,
 # which call it before they return) starts from what its creator knew of its
 # snapshot captures and of the lengths of the arrays it borrows by partition
 # (which nobody resizes during the fork): intervals and rows among them.
-struct FactForkEntry:
-    inner: int[]
-    length: bool[]
-    maps: bool[]
-    nd_axis: int[]
-    bounds: FactBound[]
-    rows: FactDifference[]
+FactForkEntry:type=[
+    inner:array<int64>=[]
+    length:array<bool>=[]
+    maps:array<bool>=[]
+    nd_axis:array<int64>=[]
+    bounds:array<FactBound>=[]
+    rows:array<FactDifference>=[]
     # (the creator's values of the captures, for fact_key_record)
-    values: int[]
+    values:array<int64>=[]
+]
 # A key callback's parameter (fact_key_record): the hull of the receiver's
 # elements, and rows to its fork entry's captures (a: -1 for the parameter).
-struct FactKeyParam:
-    bound: FactBound
-    rows: FactDifference[]
-    maps: int[]             # capture locals sharing the receiver's key snapshot
-fact_key_params: {int: FactKeyParam} = {}
-fact_fork_nodes: {int: bool} = {}
-fact_decided: {int: bool} = {}
-fact_policy_default = false    # RequireStatic is the no-traps default, not a harness's
-fact_fork_entries: {int: FactForkEntry} = {}
-fact_parallel_bounds: {int: FactBound} = {}
-fact_validated: {int: bool} = {}
-fact_owner = 0
-fact_query = false
-fact_policy = FactPolicy.RuntimeAllowed
-const FACT_CAP = 256
-const FACT_STEPS = 8192
-fact_step_limit = FACT_STEPS
+FactKeyParam:type=[
+    bound:FactBound=FactBound[]
+    rows:array<FactDifference>=[]
+    maps:array<int64>=[] # capture locals sharing the receiver's key snapshot
+]
+let fact_key_params:dict<int64 FactKeyParam>=[]
+let fact_fork_nodes:dict<int64 bool>=[]
+let fact_decided:dict<int64 bool>=[]
+let fact_policy_default:bool=false # RequireStatic is the no-traps default, not a harness's
+let fact_fork_entries:dict<int64 FactForkEntry>=[]
+let fact_parallel_bounds:dict<int64 FactBound>=[]
+let fact_validated:dict<int64 bool>=[]
+let fact_owner:int64=0
+let fact_query:bool=false
+let fact_policy:FactPolicy='RuntimeAllowed'
+const FACT_CAP=256
+const FACT_STEPS=8192
+let fact_step_limit:int64=FACT_STEPS
 # A rest parameter's gathered argument values, by its array node (facts_capture fc_array), for
 # the callee's contract to read right after (nd_contract_ops): no projections spent on them.
-fact_rest_elements: {int: int[]} = {}
+let fact_rest_elements:dict<int64 array<int64>>=[]
 # Projection selector of an integer's nonnegative part, max(0, n): the length
 # `fill(x n)` gets, shared by every fill of the same count.
-const FACT_CLAMPED = -7
-const FACT_ELEMENT_LENGTH = -16
+const FACT_CLAMPED=-7
+const FACT_ELEMENT_LENGTH=-16
 # Projection selector of an integer array's element hull: the interval every
 # element lies in. Built by recorded pushes; an element write drops it.
-const FACT_ELEMENT_VALUE = -17
+const FACT_ELEMENT_VALUE=-17
 # All elements of a private uint64 comprehension, in biased order.
 # Keep separate from signed hulls and index relations.
-const FACT_ELEMENT_U64 = -83
+const FACT_ELEMENT_U64=-83
 # Projection selector of a dictionary value's key positions (fact_map_entry).
-const FACT_MAP_POSITIONS = -18
+const FACT_MAP_POSITIONS=-18
 # Every element of a fill is a copy of this immutable value. Element writes
 # drop the uniform projection; snapshots retain theirs.
-const FACT_ELEMENT_COPY = -19
-const FACT_POOL_POSITIONS = -20
-const FACT_MAP_DENSE = -21
+const FACT_ELEMENT_COPY=-19
+const FACT_POOL_POSITIONS=-20
+const FACT_MAP_DENSE=-21
 # Matching row lengths, indexed by the same position in an immutable source.
-const FACT_ROW_SOURCE = -22
+const FACT_ROW_SOURCE=-22
 # A key collection belongs to one immutable dictionary snapshot; each selected
 # key retains that identity. Neither tag promises membership in a later value.
-const FACT_KEYS_SOURCE = -23
-const FACT_KEY_SOURCE = -24
+const FACT_KEYS_SOURCE=-23
+const FACT_KEY_SOURCE=-24
 # An immutable inventory whose elements were permuted, never position identities.
-const FACT_ELEMENT_SOURCE = -25
+const FACT_ELEMENT_SOURCE=-25
 # The key positions of the dictionaries a comprehension builds from this
 # source's elements, in order (fact_map_of): the same for each such dictionary.
-const FACT_KEYS_POSITIONS = -26
+const FACT_KEYS_POSITIONS=-26
 # Every element of this array of rows has this one length.
-const FACT_ELEMENT_SAME_LENGTH = -27
+const FACT_ELEMENT_SAME_LENGTH=-27
 # Every element of this integer array is below this value (`[loop i in
 # [0..n) i]`'s are below n). Built by recorded pushes; an element write drops it.
-const FACT_ELEMENT_BELOW = -28
+const FACT_ELEMENT_BELOW=-28
 # Every element of this integer array is a valid index into this same array
 # (`0 <= e < v.length`). Established on qualifying initializers (`[]`, `[0..n)`,
 # `fill(i n)`, valid literals) and preserved only by writes proven in `[0, len)`
 # and pushes proven in `[0, old_len]`; dropped on shrinks, slices, or unproven writes.
-const FACT_SELF_INDEX = -49
+const FACT_SELF_INDEX=-49
 # Every element of this integer array is at most this value (`m = max(xs)`).
 # An element write drops it unless the written value is at most the same bound.
-const FACT_ELEMENT_AT_MOST = -40
+const FACT_ELEMENT_AT_MOST=-40
 # Minimum array element on this snapshot. -64 through -81 are component selectors.
-const FACT_ELEMENT_AT_LEAST = -82
-const FACT_ELEMENT_LENGTH_AT_LEAST = -62
-const FACT_ROW_KEYS = -63
+const FACT_ELEMENT_AT_LEAST=-82
+const FACT_ELEMENT_LENGTH_AT_LEAST=-62
+const FACT_ROW_KEYS=-63
 # Every element of this array of strings or arrays has length at most this value
 # (`w = max([loop l in lines l.length])`).
-const FACT_ELEMENT_LENGTH_AT_MOST = -41
+const FACT_ELEMENT_LENGTH_AT_MOST=-41
 # Every element of this source array has its length present in this integer array
 # (e.g. `[loop l in lines l.length]` or `[0 [loop l in lines l.length]...]`).
-const FACT_LENGTHS_SOURCE = -42
+const FACT_LENGTHS_SOURCE=-42
 # Every element of this source integer array is present in this integer array
 # (e.g. `[0 xs...]`).
-const FACT_ELEMENT_SUPERSET = -43
+const FACT_ELEMENT_SUPERSET=-43
 # The number of true elements in an immutable boolean mask (1-D or N-D):
 # dropped when an element of the mask is written.
-const FACT_MASK_COUNT = -44
+const FACT_MASK_COUNT=-44
 # A dictionary value made by adding keys (stores or `insert_if_absent`) to a
 # comprehension's dictionary (fact_grown_roots): it holds every key that
 # dictionary held.
-const FACT_MAP_GROWN = -29
+const FACT_MAP_GROWN=-29
 # The keys a comprehension's dictionary takes from one field of this source's
 # elements (fact_map_of): its value's projection on each field name is that
 # dictionary, so a loop element's field is a key of it (fact_loop_elements).
-const FACT_FIELD_KEYS = -30
+const FACT_FIELD_KEYS=-30
 # A value holding a self-length contract: every element <= length + this constant
 # (ref_self_assume). A place's new value gets it again from the place's type.
-const FACT_SELF_BOUND = -31
+const FACT_SELF_BOUND=-31
 # A value holding a sibling bound on its elements: every element <= this value, a sibling's
 # length + c read with the record (ref_sib_assume).
-const FACT_SIB_BOUND = -33
+const FACT_SIB_BOUND=-33
 # A value holding a sibling bound on the elements of its lists: every element of every element
 # <= this value (ref_sib_lists_hold). A list read from it holds FACT_SIB_BOUND with this value.
-const FACT_SIB_NESTED = -34
+const FACT_SIB_NESTED=-34
 # Every key of this finite dictionary type is present.
-const FACT_MAP_TOTAL = -35
+const FACT_MAP_TOTAL=-35
 # Every integer key in [FACT_MAP_KEY_LO .. FACT_MAP_KEY_HI] is present in this dictionary.
-const FACT_MAP_KEY_LO = -36
-const FACT_MAP_KEY_HI = -37
+const FACT_MAP_KEY_LO=-36
+const FACT_MAP_KEY_HI=-37
 # Every key of this dictionary value is also a key of the projected dictionary value
 # (or any value grown monotonically from it).
-const FACT_MAP_KEY_SUPERSET = -48
+const FACT_MAP_KEY_SUPERSET=-48
 # Projection selector of an integer's remainder by two (`n % 2`, floor): what a stepped loop
 # `[0, 2..n)` needs to know n is even, so its last value is n - 2. Set where the remainder is
 # taken; narrowed by the guards on it.
-const FACT_PARITY = -38
+const FACT_PARITY=-38
 # The array literal value from which a `loop x in arr` element was drawn.
-const FACT_ELEMENT_OWNER = -39
+const FACT_ELEMENT_OWNER=-39
 # Injective text identities, materialized only in a demanded narrowing proof.
-const FACT_TEXT_ID = -32
+const FACT_TEXT_ID=-32
 # A guard's comparison with a literal string remembers the evaluated text.
-const FACT_GUARD_TEXT = -57
+const FACT_GUARD_TEXT=-57
 # Component c (< 8) of every element of this array of tuples, an integer: its
 # hull (FACT_COMPONENT_FACTS - 2c) and a value it is below (one less), as
 # FACT_ELEMENT_VALUE and FACT_ELEMENT_BELOW for an integer array (`[loop i in
 # [0..n) [i i]]`'s are below n). c = FACT_ROW_ELEMENTS: every element of every
 # row of an array of integer arrays. Built by recorded pushes; an element write drops them.
-const FACT_COMPONENT_FACTS = -64
-const FACT_ROW_ELEMENTS = 8
+const FACT_COMPONENT_FACTS=-64
+const FACT_ROW_ELEMENTS=8
 
-fact_grown_roots: {int: bool} = {}
-fact_byte_view_ids: int[] = []
-fact_name_vals = 0
+let fact_grown_roots:dict<int64 bool>=[]
+let fact_byte_view_ids:array<int64>=[]
+let fact_name_vals:int64=0
 
-fact_length_owner = -1
+let fact_length_owner:int64=-1
 # (a callee's summary asked for by such a function: computed, and cached apart,
 # without the ceiling, so none reaches the strict scope through it)
-fact_length_forced = false
-fact_length_owner_strict = false
-fact_length_gen = -1
-fact_length_strict_fns: {int: bool} = {}
+let fact_length_forced:bool=false
+let fact_length_owner_strict:bool=false
+let fact_length_gen:int64=-1
+let fact_length_strict_fns:dict<int64 bool>=[]
 
 # A record key type that equals itself and hashes as it did (so a key a snapshot of
 # d.keys holds is found again in d): no hash of its own, fields that are such keys
@@ -451,69 +359,69 @@ fact_length_strict_fns: {int: bool} = {}
 # of the other (`__eq__=(a:Date b:Date):>bool=>a._days =? b._days`). Read from the value
 # helpers checking chose (check_value_members); a type checking never asked about is
 # not one. O(fields + the equality's body), memoized per type.
-fact_reflexive_keys: {int: bool} = {}
+let fact_reflexive_keys:dict<int64 bool>=[]
 
 # Small projection sets keep only their ordered records. Build the indexes
 # on the first insertion reaching FACT_PROJECTION_SCAN, then maintain them.
 # O(P) queries while P < 32; expected O(1) indexed queries above that, with
 # O(P) promotion once per growing state. No new facts or budget are introduced.
-const FACT_PROJECTION_SCAN = 32
+const FACT_PROJECTION_SCAN=32
 
-const FACT_RECORD = 5
+const FACT_RECORD=5
 
 # A state's rows are indexed only once there are FACT_ROW_SCAN of them.
 # Fewer rows (nearly every state) are scanned in order instead: the same rows
 # in the same order as the index's chains give, with no index to build when a
 # join or a loop header assembles a state, or to copy when a branch changes
 # one. A scan is O(rows), as the distance budget already charges a source.
-const FACT_ROW_SCAN = 32
+const FACT_ROW_SCAN=32
 
 # A scope's end drops the values it made that nothing live reaches: every
 # value made before the scope began stays (an enclosing expression may hold
 # it), as do the scope's result and whatever bindings, evidence and kept
 # values reach through projections (and terms, two levels). Only a sizeable
 # saving rebuilds the state. O(V + P + D), stamps instead of a hash set.
-fact_stamp: int[]
-fact_stamp_gen = 0
+let fact_stamp:array<int64>=[]
+let fact_stamp_gen:int64=0
 
 # The prelude's single-element first/last are reads of this array snapshot.
 # User overloads and slicing overloads have no such contract. O(1).
-fact_name_first = 0
-fact_name_last = 0
+let fact_name_first:int64=0
+let fact_name_last:int64=0
 
 # The prelude's `xs.min_by(key)` and `xs.max_by(key)` return one of the
 # receiver's elements (its body reads xs[i] and returns one), so the result
 # is an element read at a position below the length: what holds of every
 # element (a hull, a bound below a value, a literal's inventory) holds of
 # it. Exact library identity; O(1).
-fact_name_min_by = 0
-fact_name_max_by = 0
+let fact_name_min_by:int64=0
+let fact_name_max_by:int64=0
 
 # Reviewed copies: sorted returns one element per input element; graphemes
 # uses the same cursor as Dewy's string length. Key provenance survives sorting.
 # Demand-driven O(1) recognition, exact library identity, immutable entry value.
-fact_name_sorted = 0
-fact_name_sorted_by = 0
-fact_name_graphemes = 0
-fact_name_sorted_with = 0
+let fact_name_sorted:int64=0
+let fact_name_sorted_by:int64=0
+let fact_name_graphemes:int64=0
+let fact_name_sorted_with:int64=0
 
 # The bundled count visits the by-value array snapshot once. A callback or
 # equality hook may change the caller's storage, but cannot change the count's
 # input snapshot. Record its bounds AFTER ordinary call-effect invalidation.
-fact_name_count = 0
+let fact_name_count:int64=0
 
 # Reviewed entry-count contract: the bundled dictionary's `len` counts its
 # keys array less the deleted entries still in it, and a set's is its
 # dictionary's, so each is a length within the address-space ceiling, as an
 # array's. A projection of the evaluated value: every insertion or removal
 # passes the receiver mutably, which replaces that value. O(1).
-fact_name_len = 0
-fact_name_gpu_read = 0
-fact_name_gpu_write = 0
-fact_name_gpu_atomics: int[]
+let fact_name_len:int64=0
+let fact_name_gpu_read:int64=0
+let fact_name_gpu_write:int64=0
+let fact_name_gpu_atomics:array<int64>=[]
 # (lib/game/gpubuffer.jo's file, once loaded, and how many files there were when it was looked for)
-fact_gpu_file = -1
-fact_gpu_files_seen = 0
+let fact_gpu_file:int64=-1
+let fact_gpu_files_seen:int64=0
 
 # Reviewed nonempty requirements: an array's `min(xs)` and `max(xs)` (an N-D
 # array's: of its flat storage, `m.data.length >? 0`), a set's
@@ -521,12 +429,12 @@ fact_gpu_files_seen = 0
 # `h.peek_priority()` need an element, so `xs.length >? 0` is the call's
 # obligation, as an index's bound is (each library body states it as its one
 # failure). A set's or heap's length is the entry-count projection above. O(1).
-fact_name_peek = 0
-fact_name_peek_priority = 0
-fact_name_take = 0
-fact_name_push = 0
-fact_name_least = 0
-fact_name_most = 0
+let fact_name_peek:int64=0
+let fact_name_peek_priority:int64=0
+let fact_name_take:int64=0
+let fact_name_push:int64=0
+let fact_name_least:int64=0
+let fact_name_most:int64=0
 
 # A program's `sum(xs)` of integers (core/array.jo; an N-D array's sums its flat
 # storage, std/nd.jo) is an exact `int`; its fact bounds it where the elements do,
@@ -535,12 +443,12 @@ fact_name_most = 0
 # inventory term by term, else the element hull (a fill's value, a
 # comprehension's pushes, the type's range) times the length's upper bound.
 # Demand: these calls only; O(1), or O(elements <= 64) for an inventory.
-fact_name_sum = 0
+let fact_name_sum:int64=0
 
 # The bundled array search's successful arm is a position in its evaluated
 # input snapshot. Publish through the ordinary conditional-result mechanism:
 # Missing supplies no index evidence, especially when the input is empty.
-fact_search_predicate = 0
+let fact_search_predicate:int64=0
 
 # The bundled text search (`text.find(sub)`, `text.find(sub start)`,
 # `text.rfind(sub)`) succeeds with the grapheme count of a byte prefix of the
@@ -550,8 +458,8 @@ fact_search_predicate = 0
 # past the text fails in the slice that finds its byte offset.) Reviewed
 # library contract by binding identity: 0 <= position <= text.length, not an
 # index (a match inside the last cluster counts the whole text).
-fact_name_find = 0
-fact_name_rfind = 0
+let fact_name_find:int64=0
+let fact_name_rfind:int64=0
 
 # The bundled regex search constructs one capture string per group, including
 # unmatched optional groups (empty strings). Attach the count to the successful
@@ -560,22 +468,23 @@ fact_name_rfind = 0
 # indexed projections. Constant patterns use the library's bounded parser once
 # per interned pattern, cached for this compilation; no duplicated grammar or
 # matching-table construction. Hooks may change returned aggregates on copy.
-fact_name_regex = 0
-fact_name_regex_find = 0
-fact_regex_counts: {int: int} = {}
+let fact_name_regex:int64=0
+let fact_name_regex_find:int64=0
+let fact_regex_counts:dict<int64 int64>=[]
 
 # Seed demanded immutable globals from effect-free value construction, using
 # the ordinary transfer functions. Never execute an initializer or a user
 # function here. Eligibility is cached per global; O(min(nodes, 128)) once,
 # then the normal bounded literal/projection transfer at a demanded read.
-fact_constant_globals: {int: int} = {} # 0: open, 1: closed, 2: closed after initialization
+let fact_constant_globals:dict<int64 int64>=[] # 0: open, 1: closed, 2: closed after initialization
 
-struct FactRoute:
-    root: int = 0
-    selectors: int[]
-    elements: bool[]
-    types: int[]
-    sites: int[]    # each selector's index node (0 for a field)
+FactRoute:type=[
+    root:int64=0
+    selectors:array<int64>=[]
+    elements:array<bool>=[]
+    types:array<int64>=[]
+    sites:array<int64>=[] # each selector's index node (0 for a field)
+]
 
 # A call's receiver route (a dictionary's, a pool's or an array's place, as
 # `d.vals[__map_entry_present(d k)]` for `d[k].pop(j)`) was evaluated once,
@@ -583,13 +492,13 @@ struct FactRoute:
 # with the call whose arguments evaluated them, and fact_receiver_route
 # rebuilds the route from them instead of evaluating the selectors again
 # (`d[next()][k] = x` calls next once). O(1) per index node.
-fact_route_call = 0
-fact_route_reuse = 0
-fact_route_selectors: {int: (int, int)} = {}
+let fact_route_call:int64=0
+let fact_route_reuse:int64=0
+let fact_route_selectors:dict<int64 [int64 int64]>=[]
 
 # The narrowing whose obligation the check around it answers: an array index
 # (in bounds, it fits) or a refinement bounded on both sides within the width.
-fact_covered = 0
+let fact_covered:int64=0
 
 # A completed checked access establishes its captured bounds on the normal
 # edge. The obligation is answered FIRST; an unproven no-traps access never
@@ -597,15 +506,14 @@ fact_covered = 0
 # loop candidates or return summaries. Value identities retire naturally on
 # replacement/resizing. O(1) indexed rows/bounds under the fact-state budget.
 
-
 # Effect verification asks which accesses a body's own facts keep in bounds.
 # A probe records answers instead of reporting obligations. Borrowed partition
 # lowering can also use these answers: its checked ABI makes mutable array
 # parameters disjoint and forbids resizing, copying, escaping and opaque calls.
-fact_probe_on = false
-fact_probe_disjoint = 0
-fact_probe: {int: bool} = {}
-fact_probe_diverged = false
+let fact_probe_on:bool=false
+let fact_probe_disjoint:int64=0
+let fact_probe:dict<int64 bool>=[]
+let fact_probe_diverged:bool=false
 
 # Under the static policy a probe runs the facts pass's own transfer, with
 # index failures recorded instead of reported. A probe that proved everything,
@@ -614,20 +522,22 @@ fact_probe_diverged = false
 # The run is the facts pass's only while its inputs are: its slice, and the
 # effect footprints of the callees it consulted (rows can differ after the
 # probes settle, where a row reached its region budget).
-struct FactFootprint:
-    kind: int
-    writes: EffectAtom[]
-struct FactProbeRun:
-    proven: {int: bool}
-    refine: bool
-    plan: int
-    slice: int[]
-    slice_base: int
-    callees: int[]
-    footprints: FactFootprint[]
-fact_probe_runs: {int: FactProbeRun} = {}
-fact_probe_callees: int[]
-fact_probe_footprints: FactFootprint[]
+FactFootprint:type=[
+    kind:int64=0
+    writes:array<EffectAtom>=[]
+]
+FactProbeRun:type=[
+    proven:dict<int64 bool>=[]
+    refine:bool=false
+    plan:int64=0
+    slice:array<int64>=[]
+    slice_base:int64=0
+    callees:array<int64>=[]
+    footprints:array<FactFootprint>=[]
+]
+let fact_probe_runs:dict<int64 FactProbeRun>=[]
+let fact_probe_callees:array<int64>=[]
+let fact_probe_footprints:array<FactFootprint>=[]
 
 # A callee's return summary: the interval of an array result's length, or of
 # a word result, over every return of an erased speculative run of its body
@@ -636,122 +546,126 @@ fact_probe_footprints: FactFootprint[]
 # recursion may assume mutable lengths unchanged, then verifies that invariant.
 # An array result may also keep a parameter's entry length plus a small
 # constant on every return (`same`: that parameter's ordinal, else -1).
-struct FactFieldSummary:
-    name: int = 0            # interned field name of returned record
-    value: FactBound
-    upper: int = -1          # parameter index
-    upper_delta: int = 0
-    upper_axis: int = -1     # >= 0: ND axis of param[upper]; -1: array length or scalar param
-    equal: bool = false      # field equals that entry value on every contributing return
+FactFieldSummary:type=[
+    name:int64=0 # interned field name of returned record
+    value:FactBound=FactBound[]
+    upper:int64=-1 # parameter index
+    upper_delta:int64=0
+    upper_axis:int64=-1 # >= 0: ND axis of param[upper]; -1: array length or scalar param
+    equal:bool=false # field equals that entry value on every contributing return
+]
 
-struct FactSummary:
-    length: FactBound
-    value: FactBound
-    seen: bool = false
-    same: int = -1
-    delta: int = 0
-    upper: int = -1          # scalar result <= entry array length or scalar param + upper_delta
-    upper_delta: int = 0
-    host: bool = false       # every scalar return has finite host endpoints
-    post: int = -1           # scalar result < this mutable array's EXIT length
-    lengths: int[]           # mutable array parameters: 0 unknown, 1 same, 2 grows, 2+d exact +d
-    upper_field: int = 0     # upper (post) names that record parameter's array field
-    post_field: int = 0
-    global_post: int = 0    # scalar result < this module array's EXIT length
-    kept_fields: int[]      # (parameter, field, mode) triples: 1 same length, 2 non-shrinking, 2+d exact +d, -1 grown by >= 1
-    lower_param: int = -1   # scalar result >= min(lower_const, param[lower_param] + lower_delta)
-    lower_delta: int = 0
-    lower_const: int = 0
-    upper_cond_param: int = -1  # scalar result <= max(upper_cond_const, param[upper_cond_param] + upper_cond_delta)
-    upper_cond_delta: int = 0
-    upper_cond_const: int = 0
-    nd_rank: int = 0
-    nd_valid: bool = false
-    map_total: bool = false
-    map_key_lo: int = 1
-    map_key_hi: int = 0
-    field_summaries: FactFieldSummary[]
-    kept_maps: int[]        # (parameter, field) pairs: field 0 is param itself, >0 is record field
-    inserted_keys: int[]    # (parameter, field, key_kind, key_val) quads: 0=param, 1=int_lit, 2=str_lit
-    tuple_slots: int[]      # (slot, kind, a, b, nz) 5-tuples: 0=int [lo..hi], 1=sized [lo..hi], 2=ND (rank, valid)
-    tuple_rels: int[]       # (ka, sa, axa, kb, sb, axb, rel, delta) 8-tuples: kind 0=int/1=len/2=nd_dim, rel 0=eq/1=le
-    nd_lo: int[]            # N-D result: per-axis least proven extent on every success exit
-    nd_equal: bool = false  # N-D result: its axes are equal on every success exit (each exit its own size)
-    result_param: int = -1   # every scalar return is this by-value entry identity
-    nonempty_places: (int, int)[]  # (mutable parameter, field or 0) on every normal exit
-    receiver_fields: (int, FactBound, int)[]  # name, exit hull, exact step (-1/0/+1) or 2
-    upper_exact: bool = false  # every scalar return is also >= upper's length + upper_delta: equal
+FactSummary:type=[
+    length:FactBound=FactBound[]
+    value:FactBound=FactBound[]
+    seen:bool=false
+    same:int64=-1
+    delta:int64=0
+    upper:int64=-1 # scalar result <= entry array length or scalar param + upper_delta
+    upper_delta:int64=0
+    host:bool=false # every scalar return has finite host endpoints
+    post:int64=-1 # scalar result < this mutable array's EXIT length
+    lengths:array<int64>=[] # mutable array parameters: 0 unknown, 1 same, 2 grows, 2+d exact +d
+    upper_field:int64=0 # upper (post) names that record parameter's array field
+    post_field:int64=0
+    global_post:int64=0 # scalar result < this module array's EXIT length
+    kept_fields:array<int64>=[] # (parameter, field, mode) triples: 1 same length, 2 non-shrinking, 2+d exact +d, -1 grown by >= 1
+    lower_param:int64=-1 # scalar result >= min(lower_const, param[lower_param] + lower_delta)
+    lower_delta:int64=0
+    lower_const:int64=0
+    upper_cond_param:int64=-1 # scalar result <= max(upper_cond_const, param[upper_cond_param] + upper_cond_delta)
+    upper_cond_delta:int64=0
+    upper_cond_const:int64=0
+    nd_rank:int64=0
+    nd_valid:bool=false
+    map_total:bool=false
+    map_key_lo:int64=1
+    map_key_hi:int64=0
+    field_summaries:array<FactFieldSummary>=[]
+    kept_maps:array<int64>=[] # (parameter, field) pairs: field 0 is param itself, >0 is record field
+    inserted_keys:array<int64>=[] # (parameter, field, key_kind, key_val) quads: 0=param, 1=int_lit, 2=str_lit
+    tuple_slots:array<int64>=[] # (slot, kind, a, b, nz) 5-tuples: 0=int [lo..hi], 1=sized [lo..hi], 2=ND (rank, valid)
+    tuple_rels:array<int64>=[] # (ka, sa, axa, kb, sb, axb, rel, delta) 8-tuples: kind 0=int/1=len/2=nd_dim, rel 0=eq/1=le
+    nd_lo:array<int64>=[] # N-D result: per-axis least proven extent on every success exit
+    nd_equal:bool=false # N-D result: its axes are equal on every success exit (each exit its own size)
+    result_param:int64=-1 # every scalar return is this by-value entry identity
+    nonempty_places:array<[int64 int64]>=[] # (mutable parameter, field or 0) on every normal exit
+    receiver_fields:array<[int64 FactBound int64]>=[] # name, exit hull, exact step (-1/0/+1) or 2
+    upper_exact:bool=false # every scalar return is also >= upper's length + upper_delta: equal
     # Nonnegative word results lie in [param[start] .. param[stop]).
     # -2 until a relevant exit, -1 if no such bound survived.
-    found_start: int = -2
-    found_stop: int = -2
+    found_start:int64=-2
+    found_stop:int64=-2
+]
 
-fact_summaries: {int: FactSummary} = {}
-fact_summary_owner = 0
-fact_summary_field = 0
-fact_summary_places_only = false    # unconditional postconditions for optional results
-fact_constructor_budget = -1
+let fact_summaries:dict<int64 FactSummary>=[]
+let fact_summary_owner:int64=0
+let fact_summary_field:int64=0
+let fact_summary_places_only:bool=false # unconditional postconditions for optional results
+let fact_constructor_budget:int64=-1
 # Private induction hypothesis for a direct self-call only. Never published
 # in fact_summaries until every returning path verifies it.
-fact_summary_assumed: int[]
-fact_summary_used = false
+let fact_summary_assumed:array<int64>=[]
+let fact_summary_used:bool=false
 # The function of a request analyzed again outside its body's run.
-fact_retry_owner = 0
-fact_summary_acc = FactSummary()
-fact_summary_entry: int[]    # each array parameter's entry length value (0: none)
+let fact_retry_owner:int64=0
+let fact_summary_acc:FactSummary=FactSummary[]
+let fact_summary_entry:array<int64>=[] # each array parameter's entry length value (0: none)
 # (record parameter, array field, entry length value): a result bounded by a
 # record's array, `best(f)` a position in `f.moves`. At most 8, int results only.
-fact_summary_fields: (int, int, int)[]
-fact_summary_nd_dims: (int, int, int)[] # (parameter, axis, entry dim value) for N-D parameters
-fact_summary_maps: (int, int, int)[]    # (parameter, field, entry map value) for mutable map places
+let fact_summary_fields:array<[int64 int64 int64]>=[]
+let fact_summary_nd_dims:array<[int64 int64 int64]>=[] # (parameter, axis, entry dim value) for N-D parameters
+let fact_summary_maps:array<[int64 int64 int64]>=[] # (parameter, field, entry map value) for mutable map places
 # N-D state is separate: ordinary scalar/length summaries do not carry or copy it.
 # Only demanded mutable N-D parameters populate this cache (one mask per callee).
-fact_shape_summaries: {int: int} = {}
-fact_summary_shape_mask = 0
-fact_summary_shapes: (int, int, int)[] # demanded N-D shape/data-length entry identities
+let fact_shape_summaries:dict<int64 int64>=[]
+let fact_summary_shape_mask:int64=0
+let fact_summary_shapes:array<[int64 int64 int64]>=[] # demanded N-D shape/data-length entry identities
 
 # Whether a plain record type has an array field (a summary may bound a
 # scalar result by its length). Cached per type; O(fields) once.
-fact_record_array_types: {int: bool} = {}
-fact_record_map_types: {int: bool} = {}
+let fact_record_array_types:dict<int64 bool>=[]
+let fact_record_map_types:dict<int64 bool>=[]
 
 # Address-taking flags of a local: only LF_ADDR (passed by `@` to calls) lends
 # it to a call without exposing it beyond the call.
-const FACT_LENT = LF_ADDR | LF_MUTPARAM | LF_SHARED | LF_CAPTURE | LF_CAPTURED | LF_BYREF | LF_EXPOSED | LF_ALIAS | LF_ELEMALIAS | LF_SOAELEM | LF_PARTBORROW | LF_OWNERBORROW
+const FACT_LENT=LF_ADDR | LF_MUTPARAM | LF_SHARED | LF_CAPTURE | LF_CAPTURED | LF_BYREF | LF_EXPOSED | LF_ALIAS | LF_ELEMALIAS | LF_SOAELEM | LF_PARTBORROW | LF_OWNERBORROW
 
 # Exact bundled declarations, cached once per instantiated sink. No user
 # spelling match or callback exemption; O(1) at each demanded call.
-fact_text_sinks: {int: bool} = {}
+let fact_text_sinks:dict<int64 bool>=[]
 # Lifecycle hook footprints (facts_forgets.dewy): per concrete type, and per
 # node * 4 + site (0 statement, 1 block end, 2 loop region, 3 function exit).
-fact_drop_types: {int: int[]} = {}
-fact_drop_sites: {int: int[]} = {}
+let fact_drop_types:dict<int64 array<int64>>=[]
+let fact_drop_sites:dict<int64 array<int64>>=[]
 # Whether storage of one type can lie in another's (facts_forgets.dewy), per type pair.
-fact_reach_cache: {int: bool} = {}
+let fact_reach_cache:dict<int64 bool>=[]
 
-struct FactCallWrites:
-    place: PlaceIdentity
-    binding: int
-    paths: int[][]
+FactCallWrites:type=[
+    place:PlaceIdentity=PlaceIdentity[]
+    binding:int64=0
+    paths:array<array<int64>>=[]
+]
 
 # A settled field write rebuilds only its demanded ancestor projections.
 # The unknown leaf inherits its declared contract, never its previous value.
 # Field-name lookup is cached per (type, field); O(fields) once, then O(1).
 # Batched transfer is O(write-route lengths + tracked ancestor projections),
 # within the existing state cap. Map/pool internals widen to their root.
-fact_call_field_types: {(int, int): int} = {}
+let fact_call_field_types:dict<[int64 int64] int64>=[]
 
 # Selected affine rows share a single symbolic root. Normalize only on query,
 # with a 32-node budget; unrelated roots and nonlinear products stay unknown.
-struct FactAffine:
-    root: int = 0
-    scale: int = 0
-    offset: int = 0
-    valid: bool = true
+FactAffine:type=[
+    root:int64=0
+    scale:int64=0
+    offset:int64=0
+    valid:bool=true
+]
 
 # A `let` binding's `and`/`or` value (fact_saving while it is captured):
 # a saved Boolean, assumed again where it is tested.
-fact_saving = false
+let fact_saving:bool=false
 
 # A saved Boolean's right operand runs on one path only, but the places it
 # reads, the elements it reads at a local index (`xs[i]`) and its literals
@@ -760,66 +674,67 @@ fact_saving = false
 # Boolean narrows later reads. Reads only, never closures or nested control;
 # at most `budget` nodes. (fact_shared_literals: the literals' values, which
 # the operand's own evaluation reuses, scanned only while it is evaluated.)
-fact_shared_literals: (int, int)[]
+let fact_shared_literals:array<[int64 int64]>=[]
 
 # Assume the CAPTURED Boolean, never reevaluate its syntax after later effects.
-fact_equal_arrays: {int: (int, int, int)} = {}
+let fact_equal_arrays:dict<int64 [int64 int64 int64]>=[]
 
-struct FactPaths:
-    yes: FactState
-    no: FactState
-    reason: FactBound
-    value: int = 0      # the captured comparison of a leaf condition
-    entry: FactState = FactState(live = false)  # its state before assumption, for `$assert` diagnostics
+FactPaths:type=[
+    yes:FactState=FactState[]
+    no:FactState=FactState[]
+    reason:FactBound=FactBound[]
+    value:int64=0 # the captured comparison of a leaf condition
+    entry:FactState=FactState(live = false) # its state before assumption, for `$assert` diagnostics
+]
 
 # Implication records, append-only: a state's evidence names one by index
 # (ResultEvidence tag -2, base = index + 1), so copying a state copies no
 # arrays. The antecedent is (op0, a0, b0), the consequent (op1, a1, b1); an
 # operand is a value, or a constant when its kind bit (k: 1 a0, 2 b0, 4 a1,
 # 8 b1) is set.
-struct FactImplication:
-    op0: Tok
-    a0: int
-    b0: int
-    op1: Tok
-    a1: int
-    b1: int
-    k: int
+FactImplication:type=[
+    op0:Tok='eof'
+    a0:int64=0
+    b0:int64=0
+    op1:Tok='eof'
+    a1:int64=0
+    b1:int64=0
+    k:int64=0
+]
 
-fact_implications: FactImplication[]
-fact_either_wanted = 0   # (an if's condition: 1 its `or` paths, 2 its `and` refutations)
-
+let fact_implications:array<FactImplication>=[]
+let fact_either_wanted:int64=0 # (an if's condition: 1 its `or` paths, 2 its `and` refutations)
 
 # Only a quotient/shift consumer requests a 65-bit mathematical sum term.
 # Do not retain arbitrary wide loop updates and perturb their fixed point.
 # One current AST identity, restored across nested captures: O(1) state.
-fact_sum_operand = 0
+let fact_sum_operand:int64=0
 
 # `b =? 0`, `b <? 0` or `0 <? b` for an exact rational b (the library's `__eq__`
 # or `__lt__` with a rational constant zero, expr.jo rational_constants): what
 # b's numerator says, since its denominator is positive; the projection an exact
 # division's divisor obligation reads (fact_divisor).
 # The other operand's position, or -1.
-fact_name_rational_eq = 0
-fact_name_rational_lt = 0
+let fact_name_rational_eq:int64=0
+let fact_name_rational_lt:int64=0
 
 # `rational(numerator denominator)` of integers: its one failure is a zero
 # denominator, the caller's obligation as a division's divisor. O(1).
-fact_name_rational = 0
+let fact_name_rational:int64=0
 
 # A program's exact `a.divmod(b)` (lib/rational.dewy): its one failure is a
 # zero divisor, the caller's obligation as `a // b`'s (fact_divisor reads b's
 # numerator). Library calls keep the callee's panic (effects.jo). O(1).
-fact_name_divmod = 0
+let fact_name_divmod:int64=0
 
 # A library integer or rational power, `x^n` with an integer n: every one fails
 # only for a negative exponent (a rational's for a zero base as well), so n >= 0
 # is the caller's obligation.
-fact_name_power = 0
-fact_name_pow = 0
-fact_name_pow_op = 0
+let fact_name_power:int64=0
+let fact_name_pow:int64=0
+let fact_name_pow_op:int64=0
 # (`x ^ n` of a fixed width with an overflow policy, `int64<overflow='wrap'>`: the same failure)
-fact_name_policy_power = 0
+let fact_name_policy_power:int64=0
 
 # The library's range constructors, whose one failure is a zero step: the
 # position of the `first` argument (the second value follows it) when the call
@@ -828,42 +743,42 @@ fact_name_policy_power = 0
 # axis's `__nd_axis_slice(first second last inclusive bounded stepped
 # exclusive_first)`, an update's `__dewy_slice_range(size first second last
 # inclusive bounded stepped)` and `__dewy_open_range_iter(first second)`. O(1).
-fact_name_range = 0
-fact_name_axis_slice = 0
-fact_name_slice_range = 0
-fact_name_open_range = 0
+let fact_name_range:int64=0
+let fact_name_axis_slice:int64=0
+let fact_name_slice_range:int64=0
+let fact_name_open_range:int64=0
 
 # Dewy strings index and slice by grapheme: `text.length`, `text[i]` and
 # `text[a..b)` reach the facts pass as calls of the library's grapheme helpers
 # (1, 2 and 3 here). Their length is the string value's length projection, as
 # an array's is; the index and the slice are obligations, as an array's are.
-fact_name_starts_with = 0
-fact_name_ends_with = 0
+let fact_name_starts_with:int64=0
+let fact_name_ends_with:int64=0
 
-fact_name_string_length = 0
-fact_name_string_index = 0
-fact_name_string_slice = 0
-fact_name_byte_slice = 0
+let fact_name_string_length:int64=0
+let fact_name_string_index:int64=0
+let fact_name_string_slice:int64=0
+let fact_name_byte_slice:int64=0
 
 # A string's byte view, the value `text as array<uint8>` is: one per string value, so
 # its length and the bytes guards read relate to every view of the same text.
-const FACT_BYTE_VIEW = -6
-const FACT_ASCII_TEXT = -15
+const FACT_BYTE_VIEW=-6
+const FACT_ASCII_TEXT=-15
 # Every element of an array of strings is ASCII text (an array literal of ASCII literals).
-const FACT_ELEMENT_ASCII = -54
+const FACT_ELEMENT_ASCII=-54
 # Text with no whitespace at either end (`s.trim`): nonempty, it splits into a word or more.
-const FACT_TRIMMED = -53
+const FACT_TRIMMED=-53
 # Printable-ASCII literal prefix/suffix proven on an immutable string term.
-const FACT_STARTS_LIT = -45
-const FACT_ENDS_LIT = -46
+const FACT_STARTS_LIT=-45
+const FACT_ENDS_LIT=-46
 # Capture group count carried by every Match element of `find_all(text, re)`.
-const FACT_ELEMENT_GROUPS = -47
+const FACT_ELEMENT_GROUPS=-47
 # Byte-offset index proven to lie on a UTF-8 char boundary of its target byte view.
-const FACT_CHAR_BOUNDARY = -50
+const FACT_CHAR_BOUNDARY=-50
 # Source string byte view carried by every Match element of `find_all(text, re)`.
-const FACT_ELEMENT_MATCH_VIEW = -51
+const FACT_ELEMENT_MATCH_VIEW=-51
 # A text search's difference term, on the captured part length.
-const FACT_SEARCH_LIMIT = -55
+const FACT_SEARCH_LIMIT=-55
 
 # `xs.swap(i j)` needs both indexes in bounds and `xs.insert(value i)` a
 # position 0 <=? i <=? xs.length: obligations of the call, as an index is (the
@@ -875,13 +790,13 @@ const FACT_SEARCH_LIMIT = -55
 # (no step) needs 0 <=? a <=? b <=? xs.length, as a slice does, and an array v
 # of b - a elements: 30 for one value, 31 for an array. A dotted expression over
 # 1-D arrays (`xs .+ ys`) needs their lengths equal, or 1: 40, for `__bcast`.
-fact_name_swap = 0
-fact_name_insert = 0
-fact_name_reshape = 0
-fact_name_put_slice = 0
-fact_name_bcast = 0
-fact_name_reads: int[]
-fact_name_permutations: int[]
+let fact_name_swap:int64=0
+let fact_name_insert:int64=0
+let fact_name_reshape:int64=0
+let fact_name_put_slice:int64=0
+let fact_name_bcast:int64=0
+let fact_name_reads:array<int64>=[]
+let fact_name_permutations:array<int64>=[]
 
 # Dictionary key presence (no traps): `d[k]`, `d[k] += 1` and `d.pop(k)` need
 # k in d, an obligation of the call as an index is; so does a set's `s.pop(v)`. `k in? d` is a projection
@@ -889,14 +804,14 @@ fact_name_permutations: int[]
 # after a guard or a store into d[k]; any other change of d gives d a new
 # value. O(1) per call. 1 `in?`, 2 read, 3 changed entry, 4 pop, 5 stored
 # entry, 6 optional get, or 0.
-fact_name_contains = 0
-fact_name_has = 0
-fact_name_read = 0
-fact_name_present = 0
-fact_name_pop = 0
-fact_name_entry = 0
-fact_name_store = 0
-fact_name_get = 0
+let fact_name_contains:int64=0
+let fact_name_has:int64=0
+let fact_name_read:int64=0
+let fact_name_present:int64=0
+let fact_name_pop:int64=0
+let fact_name_entry:int64=0
+let fact_name_store:int64=0
+let fact_name_get:int64=0
 
 # Pool handle membership (no traps): `pool[h]`, `pool[h] = x` and a direct
 # update's `__pool_index(pool h)` need `pool.has(h)`, the calls' one failure,
@@ -918,32 +833,32 @@ fact_name_get = 0
 # call once its summary is cached, plus O(members) projection copies per add,
 # remove or store.
 # 1 has, 2 `[]`, 3 `__pool_index`, 4 `[]=`, 5 add, 6 remove, or 0.
-fact_pool_names: int[]
+let fact_pool_names:array<int64>=[]
 
 # Handle positions name the pool's immutable slot-table value, separately
 # from its public items array. Public item edits keep positions, but bounds
 # and payloads are always read from the CURRENT items value. Private-table
 # writes, removal and opaque calls drop positions. Demand-only O(1) lookup;
 # add/store copy O(tracked projections), within the existing state budget.
-fact_pool_items_name = 0
+let fact_pool_items_name:int64=0
 
 # (and so is a field path of one, `s.region`: one value per declaration and
 # path, numbered in fact_key_paths. O(path depth))
-fact_key_paths: {(int, int): int}
+let fact_key_paths:dict<[int64 int64] int64>=[]
 # Captured selectors are keyed by checked local identity, never by spelling.
 # Only a declaration holding the exact recorded source node enters this map.
-fact_selector_sources: {int: int}
+let fact_selector_sources:dict<int64 int64>=[]
 
 # `d.insert_if_absent(k x)` leaves k a key of d whether or not it added it,
 # and removes none: the same transfer as `d[k] = x` (Python's setdefault).
-fact_name_insert_if_absent = 0
+let fact_name_insert_if_absent:int64=0
 
 # `d.clear()` on a dictionary leaves it with no entries: its new value says its length is zero (a
 # dictionary field's sibling bound then holds of it whatever the sibling becomes).
-fact_name_map_clear = 0
+let fact_name_map_clear:int64=0
 # Reviewed dense dictionary snapshots share their two immutable arrays. A
 # removal or insertion drops the dense marker; no tombstone layout is inferred.
-fact_map_snapshot_name = 0
+let fact_map_snapshot_name:int64=0
 
 # `[loop x in xs x -> v]` (`__map_of` of a comprehension's pairs): every
 # element of the evaluated source xs becomes a key, when each iteration pushes
@@ -952,8 +867,8 @@ fact_map_snapshot_name = 0
 # snapshot (FACT_KEYS_SOURCE), as `[d.keys...]` does, so its elements are
 # members of that dictionary value and of any later one keeping its key
 # positions. Demand-only: O(loop body) on an evaluated __map_of call.
-fact_map_of_name = 0
-fact_comprehension_sources: {int: int} = {}   # a comprehension's array loop -> its evaluated source
+let fact_map_of_name:int64=0
+let fact_comprehension_sources:dict<int64 int64>=[] # a comprehension's array loop -> its evaluated source
 
 # `loop x in xs { if x not in? d d[x] = v }` (or `d[x] = v`, or
 # `d.insert_if_absent(x v)`): after the loop every element of the evaluated
@@ -964,17 +879,17 @@ fact_comprehension_sources: {int: int} = {}   # a comprehension's array loop -> 
 # snapshot (FACT_KEYS_SOURCE), and a literal's stable elements are members.
 # Candidates are found once per loop, O(body); each costs one membership
 # lookup and one havoc walk of the body on a copy of the exit state.
-fact_ensured_keys_cache: {int: (int, int)[]} = {}
+let fact_ensured_keys_cache:dict<int64 array<[int64 int64]>>=[]
 
 # Assignments in loop n's body to integer locals declared before it (a running
 # `m = max(m x)`), candidates for iterating its header (fact_carried_type).
 # Memoized syntax walk, O(body nodes) once per loop; nested loops are walked
 # as part of it.
-fact_carried_cache: {int: int[]} = {}
+let fact_carried_cache:dict<int64 array<int64>>=[]
 
 # Locals a loop's body pushes rows into, declared before it: the
 # candidates for a length every pushed row shares. O(body), once per loop.
-fact_pushed_rows_cache: {int: int[]} = {}
+let fact_pushed_rows_cache:dict<int64 array<int64>>=[]
 
 # A backwards slice of checked syntax and storage definitions. Build only for
 # an actual consumer (obligations, a bounds probe, or a return summary). Each
@@ -984,18 +899,16 @@ fact_pushed_rows_cache: {int: int[]} = {}
 # Node-indexed scratch for building one slice: flags and the head of each
 # node's parent-edge chain, valid where the stamp is the current generation.
 # Membership costs O(1) without hashing; only the finished slice is indexed.
-fact_mark_gen = 0
-fact_mark_stamp: int[]
-fact_mark_flags: int[]
-fact_mark_head: int[]
-fact_mark_touched: int[]
-
-
+let fact_mark_gen:int64=0
+let fact_mark_stamp:array<int64>=[]
+let fact_mark_flags:array<int64>=[]
+let fact_mark_head:array<int64>=[]
+let fact_mark_touched:array<int64>=[]
 
 # Inline scalar callbacks receive the hull of the evaluated array snapshot.
 # Only this call owns that lambda; named/reused callbacks get no special facts.
 # O(projections of the demanded source), using the existing hull/inventory index.
-fact_name_parallel_arrays: int[]
+let fact_name_parallel_arrays:array<int64>=[]
 
 # `xs.sorted(key=(i) => -rank[i])`: the library's key callbacks (sorted,
 # sort, min_by, max_by, group_by and their _by spellings) are called with
@@ -1003,15 +916,13 @@ fact_name_parallel_arrays: int[]
 # by the call starts from those elements' hull and their bound below a value
 # (FACT_ELEMENT_BELOW), related to its snapshot captures (fact_fork_record).
 # The literal lambda argument, or 0. O(1).
-fact_key_names: int[]
-
+let fact_key_names:array<int64>=[]
 
 # A final body walk can prove a branch unreachable (including a generated
 # broadcast alternative). Its refinement checks need no evidence-free retry.
 # Do not publish this during speculation, summaries or probes, and never walk
 # into a nested function. Indexed visits cost O(nodes in demanded dead paths).
-fact_dead_refinements: {int: bool}
-
+let fact_dead_refinements:dict<int64 bool>=[]
 
 # Function context and exact demand live in facts_lifecycle; broadcast lengths
 # are constructed with the other values in facts_values.
@@ -1026,74 +937,58 @@ fact_dead_refinements: {int: bool}
 # restores the decisions before and decides it again copy by copy, with the
 # full plan: shared or not, a body gets the decisions of the copy-by-copy run.
 # O(B + M*B) node visits in place of M transfers and plans (B template nodes).
-fact_member_shared = false
-fact_member_failed = false
-fact_member_owner = 0
-fact_member_template = -1
-fact_member_admitted: {int: int[]}
+let fact_member_shared:bool=false
+let fact_member_failed:bool=false
+let fact_member_owner:int64=0
+let fact_member_template:int64=-1
+let fact_member_admitted:dict<int64 array<int64>>=[]
 
 # Harness-only policy; this is not a strict-lane surface or no-panic claim. The test tools
 # ask for it with `--internal-fact-policy=...` before the command (main.jo); no setting
 # from the environment changes what a build means.
-fact_internal_policy = ""
+let fact_internal_policy:string=""
 
-positive_bounds_fn = -1
-positive_collecting_writes = false
-positive_bounds: {int: int} = {}
-positive_epoch = 1
-positive_cache: int[]
-positive_stamp: int[]
-
-
-
-
-
+let positive_bounds_fn:int64=-1
+let positive_collecting_writes:bool=false
+let positive_bounds:dict<int64 int64>=[]
+let positive_epoch:int64=1
+let positive_cache:array<int64>=[]
+let positive_stamp:array<int64>=[]
 
 # Storage summaries are collected once per loop, including its condition.
 # Outer loops reuse inner inventories; lowering retains all pointer/uniqueness
 # prerequisites independently of numeric bounds. Cache lifetime is one function.
-struct FactStorage:
-    bases: int[]
-    kill: int[]
-    escape: int[]
-    written: int[]
-    calls: bool
-    opaque: bool
-fact_storage_cache: {int: FactStorage} = {}
+FactStorage:type=[
+    bases:array<int64>=[]
+    kill:array<int64>=[]
+    escape:array<int64>=[]
+    written:array<int64>=[]
+    calls:bool=false
+    opaque:bool=false
+]
+let fact_storage_cache:dict<int64 FactStorage>=[]
 
 # Cheap lowering facts share this module; full relational states stay demanded.
 # bounds: the length is fixed, and an empty (null) A never enters the loop.
-len_of_local: {int: int}        # local n -> local A when n := A.len() and neither ever changes
-safe_index: (int, int, bool)[]  # (array local, loop variable local, keep its null check)
-nonneg_locals: int[]            # loop variables of ranges that start at a value >= 0
-nonneg_limits: int[]            # matching constant upper limits, or -1
+let len_of_local:dict<int64 int64>=[] # local n -> local A when n := A.len() and neither ever changes
+let safe_index:array<[int64 int64 bool]>=[] # (array local, loop variable local, keep its null check)
+let nonneg_locals:array<int64>=[] # loop variables of ranges that start at a value >= 0
+let nonneg_limits:array<int64>=[] # matching constant upper limits, or -1
 
-
-
-
-
-array_len_expr: {int: int}      # array local A -> E when A := [x; E] and A is never resized
-
-
-
+let array_len_expr:dict<int64 int64>=[] # array local A -> E when A := [x; E] and A is never resized
 
 # Dominating early returns can establish a minimum immutable array length.
 # These lexical entries need no relational pass; only bounded indices query
 # them, and block exit removes them. At most 16 active guards are retained.
-lower_length_guards: (int, int)[]
-
-
-
-
+let lower_length_guards:array<[int64 int64]>=[]
 
 # How a loop's body state is made from its head (fact_loop_bounds): a while
 # loop's condition holds, a range loop binds its value, an indexed array loop
 # its position below the source's length, an entry loop its key and value;
 # any other loop evaluates its source again.
-const FACT_PREP_CONDITION = 0
-const FACT_PREP_RANGE = 1
-const FACT_PREP_INDEXED = 2
-const FACT_PREP_MAPPED = 3
-const FACT_PREP_CAPTURE = 4
+const FACT_PREP_CONDITION=0
+const FACT_PREP_RANGE=1
+const FACT_PREP_INDEXED=2
+const FACT_PREP_MAPPED=3
+const FACT_PREP_CAPTURE=4
 # Loop-bound preparation and proof execution live in facts_loops.dewy.
-use 'facts_plan_cache.dewy'

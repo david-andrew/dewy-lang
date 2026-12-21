@@ -11,7 +11,7 @@ pytestmark = pytest.mark.nightly
 def test_projection_queries_across_branch_promotion(compiler, tmp_path):
     source = tmp_path / 'projections.jo'
     source.write_text(''.join(f"use '{ROOT / 'compiler' / name}'\n" for name in
-                              ('facts.jo', 'facts_index_writes.dewy', 'facts_projection_queries.dewy', 'facts_routes.dewy',
+                              ('facts.dewy', 'facts_index_writes.dewy', 'facts_projection_queries.dewy', 'facts_routes.dewy',
                                'types.jo', 'type_ops.dewy', 'refinement_types.dewy')) + '''
 # Compare every query against the ordered records, including repeated keys
 # whose first value wins and reverse lookups that exclude element records.

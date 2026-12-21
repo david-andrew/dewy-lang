@@ -13,7 +13,7 @@ pytestmark = pytest.mark.nightly
 DRIVER = r"""use 'main.jo'
 use 'exact.dewy'
 use 'exact_lifecycle.dewy'
-use 'facts.jo'
+use 'facts.dewy'
 use 'exact_reset_loop.dewy'
 use 'driver_cli.dewy'
 use 'driver_compile.dewy'
