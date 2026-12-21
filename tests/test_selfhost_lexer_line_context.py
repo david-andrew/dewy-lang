@@ -14,6 +14,14 @@ DRIVER = r'''use 'main.jo'
 use 'lex.dewy'
 use 'lexer_scan.dewy'
 use 'lexer_helpers.dewy'
+# Interned ids depend on start-up order: print the name an id stands for.
+nm = (id: int) -> str:
+    if id > 0 and id < names.len(): return "'{names[id]}'"
+    "{id}"
+tok_value = (t: Token) -> str:
+    k = int(t.kind)
+    if t.kind == .ident or (k < kw_kinds.len() and kw_kinds[k]): return nm(t.ival)
+    "{t.ival}"
 main = ():
     init_keywords()
     sources = [
@@ -30,7 +38,7 @@ main = ():
         toks = lex(0, src)
         print("count:{toks.len()}")
         loop t in toks:
-            print("{int(t.kind)}:{t.pos}:{t.start}:{t.len}:{t.flags}:{t.ival}")
+            print("{int(t.kind)}:{t.pos}:{t.start}:{t.len}:{t.flags}:{tok_value(t)}")
 '''
 
 

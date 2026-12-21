@@ -20,6 +20,14 @@ use 'lex.dewy'
 use 'lexer_scan.dewy'
 use 'checker_tokens.dewy'
 use 'source_types.dewy'
+# Interned ids depend on start-up order: print the name an id stands for.
+nm = (id: int) -> str:
+    if id > 0 and id < names.len(): return "'{names[id]}'"
+    "{id}"
+tok_value = (t: Token) -> str:
+    k = int(t.kind)
+    if t.kind == .ident or (k < kw_kinds.len() and kw_kinds[k]): return nm(t.ival)
+    "{t.ival}"
 main = ():
     text = read_file(args()[2])!
     if args()[1] == "nil":
@@ -41,7 +49,7 @@ main = ():
     again = lex(0, "replacement(7)\n")
     print("again:{again.len()}")
     loop t in saved:
-        print("{int(t.kind)}:{t.flags}:{t.pos}:{t.start}:{t.len}:{t.ival}")
+        print("{int(t.kind)}:{t.flags}:{t.pos}:{t.start}:{t.len}:{tok_value(t)}")
     print("spare:{cap(saved) - saved.len() >= LX_SPARE}:{lx_slots == null}")
     p = data(saved)
     loop i in [0..LX_SPARE): assert(p[saved.len() + i].kind == Tok.eof)

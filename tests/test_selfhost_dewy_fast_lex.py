@@ -17,6 +17,10 @@ use 'dewy_fast_lex.dewy'
 use 'dewy_context.dewy'
 use 'source_types.dewy'
 use 'util.jo'
+# Interned ids depend on start-up order: print the name an id stands for.
+nm = (id: int) -> str:
+    if id > 0 and id < names.len(): return "'{names[id]}'"
+    "{id}"
 main = ():
     a = args()
     source = read_file(a[1]) ?? ""
@@ -26,7 +30,7 @@ main = ():
     canonical = dn_identifier_canonical("x₁_2¹²µμ")
     print("canon:{canonical}")
     tokens = dn_lex(dc_parser.file, 0, len(source), a[2] != "nointern")
-    loop t in tokens: print("{int(t.kind)}:{t.name}:{t.start}:{t.stop}:{t.space}:{t.newline}:{int(t.symbol)}:{dn_payload(t)}")
+    loop t in tokens: print("{int(t.kind)}:{nm(t.name)}:{t.start}:{t.stop}:{t.space}:{t.newline}:{int(t.symbol)}:{dn_payload(t)}")
     print("meta:{dn_metatags}:lazy:{dc_parser.reader.dn_lazy_left}")
     loop c in dn_block_comments: print("comment:{c}")
 '''

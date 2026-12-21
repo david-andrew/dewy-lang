@@ -20,6 +20,14 @@ use 'ast.jo'
 use 'node_store.dewy'
 use 'source_types.dewy'
 use 'util.jo'
+# Interned ids depend on start-up order: print the name an id stands for
+# (a space after it, so a path is not read as a library place `lib/x.jo:1:2`).
+nm = (id: int) -> str:
+    if id > 0 and id < names.len(): return "'{names[id]}' "
+    "{id}"
+aux_text = (n: Node) -> str:
+    if n.kind == .ident: return nm(n.aux)
+    "{n.aux}"
 main = ():
     init_keywords()
     loop text in [
@@ -44,7 +52,7 @@ main = ():
         print("case:{text}:decls:{decls}:nodes:{nodes.len()}:lists:{lists}")
         loop i in [1..nodes.len()):
             n = nodes[i]
-            print("node:{i}:{int(n.kind)}:{node_op(n.op_ext)}:{n.a}:{n.b}:{n.c}:{names[n.name]}:{node_sval(n.op_ext)}:{n.ival}:{n.flags}:{n.aux}:{node_aux2(n.op_ext)}:{n.list}:{n.nlist}:{node_list2(n.op_ext)}:{node_nlist2(n.op_ext)}")
+            print("node:{i}:{int(n.kind)}:{node_op(n.op_ext)}:{n.a}:{n.b}:{n.c}:{names[n.name]}:{nm(int(node_sval(n.op_ext)))}:{n.ival}:{n.flags}:{aux_text(n)}:{node_aux2(n.op_ext)}:{n.list}:{n.nlist}:{node_list2(n.op_ext)}:{node_nlist2(n.op_ext)}")
 '''
 
 
