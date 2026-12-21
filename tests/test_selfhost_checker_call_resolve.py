@@ -237,7 +237,7 @@ xe_args_pop=(n:int64):>array<int64>=>{
 }
 xe_args_put=(@xs:array<int64>):>void=>{xs=[]}
 ''',
-        'jo': "use 'services.jo'\nuse 'ast.jo'\ncheck_expr = (a: int, pt: int) -> int: cr_check(a, pt)\nfinish_arg = (a: int, pt: int, mutable: bool): cr_finish(a, pt, mutable)\ncheck_args_untyped = (xs: int[]): cr_untyped(xs)\nxe_untyped = (a: int): cr_untyped([a])\nxe_args_pop = (n: int) -> int[]:\n    out: int[]\n    loop i in 0..nkids(n): out.push(kid(n, i))\n    out\nxe_args_put = (xs: mut int[]): xs = []\n",
+        'jo': "use 'services.jo'\nuse 'ast.dewy'\ncheck_expr = (a: int, pt: int) -> int: cr_check(a, pt)\nfinish_arg = (a: int, pt: int, mutable: bool): cr_finish(a, pt, mutable)\ncheck_args_untyped = (xs: int[]): cr_untyped(xs)\nxe_untyped = (a: int): cr_untyped([a])\nxe_args_pop = (n: int) -> int[]:\n    out: int[]\n    loop i in 0..nkids(n): out.push(kid(n, i))\n    out\nxe_args_put = (xs: mut int[]): xs = []\n",
     },
     'checker_call_queries': {
         'dewy': '''from p"services.jo" import (cr_context cr_mutable cr_order)

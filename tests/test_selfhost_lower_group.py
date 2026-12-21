@@ -91,7 +91,7 @@ def test_lower_group_errors(compiler, tmp_path, kind, message):
     # A diagnostic service double makes the exact lowerer's message observable
     # without unrelated source-location rendering or process-wide error queues.
     diagnostic_status(modules, 'fatal')
-    driver = ("use 'main.jo'\nuse 'ast.jo'\nuse 'types.jo'\n"
+    driver = ("use 'main.jo'\nuse 'ast.dewy'\nuse 'types.jo'\n"
               'main = ():\n    lower_test_cli()\n'
               f'    bad = mk(.{kind}, 0)\n    nodes[bad].type = i32(T_INT)\n'
               '    gen_expr(bad)\n    print("unreachable")\n')

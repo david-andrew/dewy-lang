@@ -22,10 +22,12 @@ TOP = re.compile(r'^\w+[^\n]*', re.M)
 CALLBACK = re.compile(r'\blet[ \t]+(\w+)\s*:\s*<\(')
 TYPE = re.compile(r'^(\w+):type\s*=', re.M)
 # These operations cannot call compiler code. Receiver growth is handled separately.
+# (`$unsafe (expr)` marks a block, not a call.)
 BUILTINS = set('''if when loop match and or not return else in as int uint float bool str
     int8 int16 int32 int64 uint8 uint16 uint32 uint64 i8 i16 i32 i64 u8 u16 u32 u64
     f32 f64 float32 float64 len cap data min max abs mem_copy mem_set __set_len __mem_populate __mem_resident
-    push extend insert resize reserve pop clear remove truncate get has fill size_of'''.split())
+    push extend insert resize reserve pop clear remove truncate get has fill size_of
+    unsafe'''.split())
 MUTABLE = re.compile(r'@(\w+)\s*:\s*array<(\w+)>|(\w+)\s*:\s*mut\s+(\w+)\[\]')
 FREE_RECEIVER = re.compile(r'(?<![.\w])(?:push|extend|insert|resize|reserve)\s*\(\s*@?(\w+)')
 METHOD = re.compile(r'\b(\w+)\.(?:push|extend|insert|resize|reserve)\s*\(')

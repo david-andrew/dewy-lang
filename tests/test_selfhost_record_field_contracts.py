@@ -9,7 +9,7 @@ pytestmark = pytest.mark.nightly
 LEAF = ('record_field_contracts',)
 
 DRIVER = '''use 'main.jo'
-use 'ast.jo'
+use 'ast.dewy'
 use 'node_store.dewy'
 use 'check.dewy'
 use 'checker_state.dewy'

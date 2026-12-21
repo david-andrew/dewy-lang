@@ -55,7 +55,7 @@ def write_inputs(root):
     for name, text in SAMPLES.items():
         (root / name).write_bytes(text.encode())
     (root / 'real').mkdir()
-    for name in ('ast.jo', 'main.jo', 'util.jo', 'types.jo'):
+    for name in ('main.jo', 'util.jo', 'types.jo'):
         (root / 'real' / name).write_text(perturbed((ROOT / 'compiler' / name).read_text()))
     (root / 'real' / 'build').mkdir()
     (root / 'real' / 'build' / 'skipped.jo').write_text('x=1\n')

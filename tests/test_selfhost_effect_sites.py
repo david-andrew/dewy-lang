@@ -15,7 +15,7 @@ use 'effect_control.dewy'
 use 'effects.jo'
 use 'types.jo'
 use 'type_ops.dewy'
-use 'ast.jo'
+use 'ast.dewy'
 use 'check.dewy'
 use "checker_state.dewy"
 use "node_store.dewy"

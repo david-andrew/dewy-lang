@@ -20,7 +20,7 @@ use 'deadlock.jo'
 use 'types.jo'
 use 'type_ops.dewy'
 use 'check.dewy'
-use 'ast.jo'
+use 'ast.dewy'
 use 'util.jo'
 use 'node_store.dewy'
 use "checker_types.dewy"

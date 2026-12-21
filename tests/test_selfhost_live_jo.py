@@ -10,10 +10,7 @@ pytestmark = pytest.mark.nightly
 COMPILER = Path(__file__).resolve().parents[1] / "compiler"
 # Keep overloads separately. A new body in an existing bridge file needs review too.
 BRIDGES = {
-    "ast": ("Supply the shared AST and child-list arenas to node operations.",
-            "mk set_list set_list2 set_list_span kid kid2 nkids nkids2 set_kid kid_c kid_d kids kids2 "
-            "has_flag add_flag clear_flag clone dewy_note_member decl_has_rest"),
-    "main": ("Adapt the no-argument versioning callback, bind the optimizer's working storage by address "
+    "main": ("Adapt the no-argument versioning callback, bind the optimizer's working storage and the node store by address "
              "and enter the Dewy CLI.", "driver_version opt_bind_addresses main"),
     "types": ("Provide shared type, substitution and type-argument tables to their operations.",
               "targ tkind telem has_var mk_type fn_type_pack prune_var prune is_int is_float is_numeric is_vec "

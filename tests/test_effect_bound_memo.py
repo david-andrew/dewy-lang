@@ -10,7 +10,7 @@ from tests.support import compiler, patience  # noqa: F401
 
 DRIVER = r"""
 use 'main.jo'
-use 'ast.jo'
+use 'ast.dewy'
 use 'node_store.dewy'
 use 'effect_costs.dewy'
 

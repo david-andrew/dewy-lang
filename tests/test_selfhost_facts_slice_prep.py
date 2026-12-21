@@ -15,7 +15,7 @@ GLOBS = ('facts/*.dewy', 'loop_bounds/*.dewy', 'saved_operands/*.dewy',
          'addr_length/*.dewy', 'coverlib_proofs/*.dewy')
 
 CHILDREN = """use 'main.jo'
-use 'ast.jo'
+use 'ast.dewy'
 use 'node_store.dewy'
 main = ():
     nodes = fill(Node(), 10)

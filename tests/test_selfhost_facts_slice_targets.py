@@ -9,7 +9,7 @@ pytestmark = pytest.mark.nightly
 LEAF = ('facts_slice_prep',)
 
 EDGES = '''use 'main.jo'
-use 'ast.jo'
+use 'ast.dewy'
 use 'node_store.dewy'
 use 'facts.jo'
 use 'facts_slice_builder.dewy'
@@ -66,7 +66,7 @@ def test_facts_slice_prep_edges_twins(compiler, tmp_path):  # noqa: F811
     compare_leaf(compiler, tmp_path, False, EDGES, extra_stems=LEAF, jo_doubles=modules)
 
 TARGETS = '''use 'main.jo'
-use 'ast.jo'
+use 'ast.dewy'
 use 'node_store.dewy'
 use 'facts.jo'
 use 'facts_slice_builder.dewy'

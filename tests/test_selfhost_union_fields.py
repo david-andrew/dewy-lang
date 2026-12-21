@@ -37,7 +37,7 @@ def test_union_fields_program_matches_twin(compiler, tmp_path, monkeypatch):
 DRIVER = r'''use 'main.jo'
 use 'union_fields.dewy'
 use 'expr.dewy'
-use 'ast.jo'
+use 'ast.dewy'
 use 'node_store.dewy'
 use 'types.jo'
 use 'type_ops.dewy'

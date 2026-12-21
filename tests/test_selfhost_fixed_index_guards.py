@@ -23,7 +23,7 @@ def test_fixed_index_guards_match_twins(compiler, tmp_path, monkeypatch):  # noq
 # may be zonked between visits. Exercise the early flag before facts can run.
 SHARED_INDEX = r'''use 'main.jo'
 use 'fixed_index.dewy'
-use 'ast.jo'
+use 'ast.dewy'
 use 'node_store.dewy'
 use 'check.dewy'
 use 'checker_state.dewy'

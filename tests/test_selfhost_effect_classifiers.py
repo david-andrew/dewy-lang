@@ -19,7 +19,7 @@ use "source_types.dewy"
 use 'types.jo'
 use 'type_ops.dewy'
 use 'check.dewy'
-use 'ast.jo'
+use 'ast.dewy'
 use 'util.jo'
 make_function = (file: str, name: str, ps: int[], mutable: bool = false) -> int:
     d = nodes.len()

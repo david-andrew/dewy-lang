@@ -10,7 +10,7 @@ pytestmark = pytest.mark.nightly
 
 DRIVER = r'''use 'main.jo'
 use 'checker_tree_queries.dewy'
-use 'ast.jo'
+use 'ast.dewy'
 use 'node_store.dewy'
 use 'util.jo'
 use 'check.dewy'

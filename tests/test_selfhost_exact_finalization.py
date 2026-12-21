@@ -27,7 +27,7 @@ def test_exact_finalization_memo_and_operator_widths(compiler, tmp_path, monkeyp
 
     monkeypatch.setenv('DEWY_CORE_LIB', str(ROOT / 'lib'))
     monkeypatch.setattr(selfhost_lsp_double, 'DRIVER', """use 'main.jo'
-use 'ast.jo'
+use 'ast.dewy'
 use 'node_store.dewy'
 use 'checker_tokens.dewy'
 use 'source_types.dewy'

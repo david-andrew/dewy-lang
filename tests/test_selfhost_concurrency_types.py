@@ -19,7 +19,7 @@ use 'concurrency.dewy'
 use 'types.jo'
 use 'type_ops.dewy'
 use 'check.dewy'
-use 'ast.jo'
+use 'ast.dewy'
 use 'node_store.dewy'
 use "checker_types.dewy"
 main = ():

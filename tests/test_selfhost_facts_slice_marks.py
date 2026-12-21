@@ -9,7 +9,7 @@ pytestmark = pytest.mark.nightly
 
 LEAF = ('facts_slice_prep',)
 DRIVER = '''use 'main.jo'
-use 'ast.jo'
+use 'ast.dewy'
 use 'node_store.dewy'
 use 'facts.jo'
 use 'facts_slice_builder.dewy'

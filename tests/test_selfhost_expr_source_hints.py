@@ -11,7 +11,7 @@ pytestmark = pytest.mark.nightly
 DRIVER = r'''use 'main.jo'
 use 'expr_source_hints.dewy'
 use 'source_types.dewy'
-use 'ast.jo'
+use 'ast.dewy'
 use 'node_store.dewy'
 use 'util.jo'
 use 'type_ops.dewy'

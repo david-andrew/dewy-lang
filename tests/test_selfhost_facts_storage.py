@@ -10,7 +10,7 @@ pytestmark = pytest.mark.nightly
 
 LEAF = ('facts_index_proofs',)
 DRIVER = '''use 'main.jo'
-use 'ast.jo'
+use 'ast.dewy'
 use 'node_store.dewy'
 use 'check.dewy'
 use 'checker_state.dewy'

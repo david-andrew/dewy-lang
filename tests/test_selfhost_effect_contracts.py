@@ -20,7 +20,7 @@ use 'effect_lattice.dewy'
 use 'effect_types.dewy'
 use 'types.jo'
 use 'type_ops.dewy'
-use 'ast.jo'
+use 'ast.dewy'
 use 'util.jo'
 use "node_store.dewy"
 use "dewy_reader_types.dewy"

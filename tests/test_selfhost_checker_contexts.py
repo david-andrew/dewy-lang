@@ -12,7 +12,7 @@ DRIVER = """use 'main.jo'
 use 'check.dewy'
 use 'checker_contexts.dewy'
 use 'checker_state.dewy'
-use 'ast.jo'
+use 'ast.dewy'
 use 'util.jo'
 main = ():
     ctxs = [FnCtx(inst=9, parent=-1), FnCtx(inst=12, parent=0)]

@@ -28,7 +28,7 @@ use 'facts_slice_builder.dewy'
 use 'facts.dewy'
 use 'checker_tokens.dewy'
 use 'effect_types.dewy'
-use 'ast.jo'
+use 'ast.dewy'
 main = ():
     loop i in [0..int(Tok.lazy) + 1):
         t = Tok(i)
