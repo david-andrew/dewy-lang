@@ -1754,6 +1754,33 @@ ow_sel_build_bad=():>void=>$unsafe {
     }
 }
 
+# A raw view may subtract the header in words and add it back in bytes.
+# Recover the original register only for an exact round trip in the input
+# stream. The two scale products must use literal vregs, and every link is
+# adjacent except for up to two copies. No effect or control edge is crossed.
+ow_restored_ptr=(q:OptWord):>int64=>$unsafe {
+    let inp=opt_input
+    let plus=inp + q - 1
+    if plus[0].op not=? 'mul' or plus[0].dst not=? inp[q].b or inp[q].a =? inp[q].b {return -1}
+    let at=q - 2
+    let v=inp[q].a
+    loop at >? o_cur_pos and at >=? q - 3 and inp[at].op =? 'mov' and inp[at].dst =? v {
+        v=inp[at].a
+        at -= 1
+    }
+    if at <=? o_cur_pos + 1 or inp[at].op not=? 'sub' or inp[at].dst not=? v {return -1}
+    let minus=inp + at - 1
+    if minus[0].op not=? 'mul' or minus[0].dst not=? inp[at].b or inp[at].a =? inp[at].b {return -1}
+    let a=int64(minus[0].a)
+    let b=int64(minus[0].b)
+    let c=int64(plus[0].a)
+    let d=int64(plus[0].b)
+    if opt_vtypes[a] not=? 3 or opt_vtypes[b] not=? 3 or opt_vtypes[c] not=? 3 or opt_vtypes[d] not=? 3 {return -1}
+    let regs=o_regs
+    if OptWord(regs[a].cval) * regs[b].cval not=? OptWord(regs[c].cval) * regs[d].cval {return -1}
+    int64(inp[at].a)
+}
+
 # Returns 2 if d is unconditionally dereferenced in this basic block past empty_str_off
 # (proving bb != 0), 1 if every use of d in the function is a non-escaping deref past
 # empty_str_off (safe to drop select without proving bb != 0), or 0 otherwise.
@@ -1868,6 +1895,14 @@ ow_select_empty_elim=(d:int64):>int64=>$unsafe {
                         sh[nt]=ge24
                         nt += 1
                         break
+                    }
+                }
+                if nt =? old_nt and inp[q - 1].op =? 'mul' {
+                    let source=ow_restored_ptr(q)
+                    if source >=? 0 {
+                        loop k in [OptWord(0)..old_nt) {
+                            if st[k] =? source {st[nt]=int64(qins[0].dst); sh[nt]=sh[k]; nt += 1; break}
+                        }
                     }
                 }
             }
