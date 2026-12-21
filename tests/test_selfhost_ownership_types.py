@@ -33,6 +33,32 @@ def driver_state(text, doubles):
 
 
 DRIVER = PROPERTIES.split('main = ():')[0] + r'''
+# (type constructors read these; the ownership leaves never build those types)
+T_BOOL = 0
+T_F32 = 0
+T_FLOAT = 0
+T_I16 = 0
+T_I32 = 0
+T_I8 = 0
+T_IVEC2 = 0
+T_IVEC3 = 0
+T_IVEC4 = 0
+T_NEVER = 0
+T_NULL = 0
+T_RANGE = 0
+T_RAWPTR = 0
+T_STR = 0
+T_U16 = 0
+T_U32 = 0
+T_U64 = 0
+T_U8 = 0
+T_VEC2 = 0
+T_VEC3 = 0
+T_VEC4 = 0
+T_VOID = 0
+secrets_seen = false
+values_any = false
+var_counter = 0
 fns: FnInst[] = [FnInst()]
 ownership_decls: {int: int} = {}
 ownership_copies: {int: int} = {}

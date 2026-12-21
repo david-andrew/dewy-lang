@@ -23,7 +23,6 @@ mk_quantity = (a: int, b: int, c: int, d: int) -> int: 0
 effect_subst = (a: int, values: int[], zonking: bool) -> int: 0
 ref_subst = (a: int, values: int[], zonking: bool) -> int: 0
 get_struct_inst = (a: int, values: int[]) -> int: 0
-mk_type = (t: TypeInfo, values: int[]) -> int: 0
 mk_union = (values: int[]) -> int: 0
 events: str[]
 reenter = false
@@ -58,15 +57,12 @@ T_IVEC2 = 0
 T_IVEC3 = 0
 T_IVEC4 = 0
 
-make = (t: TypeInfo, values: int[]) -> int:
+mk_type = (t: TypeInfo, values: int[]) -> int:
     events.push("{int(t.kind)}:{t.elem}:{t.bits}:{t.flags}:{t.id}:{t.size}:{t.align}:{values}")
     if reenter:
         reenter = false
         tb_mk_var()
     type_intern(&t, values)
-host = TypeConstructorHost(make)
-input = TypeConstructorInput(&types, &ptr_size, &var_counter, &secrets_seen, &values_any, &T_VOID, &T_BOOL, &T_INT, &T_MATH_INT, &T_I8, &T_I16, &T_I32, &T_U8, &T_U16, &T_U32, &T_U64, &T_FLOAT, &T_F32, &T_STR, &T_NULL, &T_RANGE, &T_NONE, &T_NEVER, &T_RAWPTR, &T_VEC2, &T_VEC3, &T_VEC4, &T_MAT4, &T_IVEC2, &T_IVEC3, &T_IVEC4, &host)
-binding = type_constructor_bind(&input)
 main = ():
     loop word in [8, 4]:
         types = [TypeInfo()]
