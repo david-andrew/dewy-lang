@@ -11,7 +11,7 @@ from p"checker_source_positions.dewy" import (dewy_at)
 from p"expression_types.dewy" import (ntype)
 from p"checked_expression_nodes.dewy" import (bc_bin capture_value type_node_of)
 from p"ast.jo" import (NF_CHECKED NF_INCLUSIVE NF_MUT NF_SQUOTE NF_ZIP_GRAPHEME add_flag has_flag kid kids mk nkids nodes set_kid set_list set_list2)
-from p"check.dewy" import (locals sequence_sources syms throwing_iters universe)
+from p"check.dewy" import (locals sequence_elements sequence_sources syms throwing_iters universe)
 from p"checker_state.dewy" import (text_char_type_id)
 from p"checker_expr.dewy" import (lookup)
 from p"checks_thin.dewy" import (resolve_type)
@@ -300,6 +300,7 @@ dewy_iterator_loop=(s:IteratorRewriteWord place:IteratorRewriteWord=0):>bool=>{
     let replacement=lx_block(setup pos)
     nodes[s]=nodes[replacement]
     check_stmt(s)
+    if element not=? 0 {sequence_elements.remove(element);}
     true
 }
 
@@ -328,6 +329,9 @@ dewy_sequence_loop=(s:IteratorRewriteWord):>bool=>{
     nodes[binding].b=IteratorRewriteI32(read)
     if bindings.length =? 1 or counted {nodes[binding].name=nodes[bindings[bindings.length - 1]].name}
     else {set_list(binding bindings)}
+    # (`loop row in m`, m a matrix: row is an element, which a loop over it names)
+    let element=if bindings.length =? 1 and structs[IteratorRewriteWord(types[t].st)].name =? "NDArray" {IteratorRewriteWord(nodes[bindings[0]].name)} else {0}
+    if element not=? 0 {sequence_elements[element]=it}
     let stmts:array<int64>=[binding]
     loop x in kids(IteratorRewriteWord(nodes[s].b)) {stmts.push(x)}
     let body=lx_block(stmts pos)

@@ -24,7 +24,8 @@ from p"expr.jo" import (CV)
 from p"@lib/core/rt.jo" import (__str_slice)
 from p"@lib/core/str.jo" import (starts_with)
 from p"ast.jo" import (NF_AT NF_INCLUSIVE NF_STEP NF_CHECKED NF_FLOW_RETURNS NF_INBOUNDS NF_MUT NF_STMT NF_UNSCOPED add_flag clear_flag clone dewy_live_sources has_flag kid kids mk nkids nodes set_list)
-from p"check.dewy" import (FK_INIT LF_ADDR LF_BYREF LF_CAPTURE LF_CAPTURED LF_DECL LF_ELEMALIAS LF_MUTPARAM LF_QUIET LF_READ LF_SHARED LF_SOAELEM SINK_NONE or_throw_returns ctxs cx dewy_target_dropped expectation_ifs fns locals map_loop_values modules lib_dir sink_body_mode sink_fn sinks)
+from p"witness_nodes.dewy" import (wit_text)
+from p"check.dewy" import (FK_INIT LF_ADDR LF_BYREF LF_CAPTURE LF_CAPTURED LF_DECL LF_ELEMALIAS LF_MUTPARAM LF_QUIET LF_READ LF_SHARED LF_SOAELEM SINK_NONE or_throw_returns sequence_elements ctxs cx dewy_target_dropped expectation_ifs fns locals map_loop_values modules lib_dir sink_body_mode sink_fn sinks)
 from p"checker_decl_slots.dewy" import (collide_local)
 from p"checker_iterator_rewrites.dewy" import (dewy_cursor_loop dewy_iterator_loop dewy_sequence_loop)
 from p"checker_generators.dewy" import (gen_for_check)
@@ -319,6 +320,13 @@ for_error=(n:int64 t0:int64 code:int64):>void=>$unsafe {
             if source not=? "" {fatal(pos "cannot iterate over a value of type {dt(t)}: it may be {dt(m)}, as `{source}(...)` can fail (a member read through it forwards {dt(m)} too). Pass its failure on with `{source}(...) or_throw`, or handle it before the loop")}
             fatal(pos "cannot iterate over a value of type {dt(t)}: it may be {dt(m)}. Check the value first, `if x isnt? {dt(m)} \{ ... }`, which narrows x inside")
         }
+    }
+    # (`loop row in m { loop x in row ... }`, m a matrix: the outer loop is the mistake, which
+    # its own check would name later)
+    if dewy_at(pos) and nodes.ptr[n].kind =? 'ident' and nodes.ptr[n].aux =? 1 and sequence_elements.has(StmtHookWord(nodes.ptr[n].name)) {
+        let m=wit_text(sequence_elements[StmtHookWord(nodes.ptr[n].name)])
+        if m =? "" or m.contains(" ") {m="m"}
+        fatal(pos "cannot iterate over a value of type {dt(t)}: `{name_of(StmtHookWord(nodes.ptr[n].name))}` is not a row, as a loop does not go over a matrix (`{m}`) directly. For its rows write `loop r in [0..{m}.length[0]) \{ ... {m}[r [..]] ... \}`, and for its elements `loop x in {m}.flatten \{ ... \}`")
     }
     fatal(pos "cannot iterate over a value of type {dt(t)}")
 }
