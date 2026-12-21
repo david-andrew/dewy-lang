@@ -45,8 +45,8 @@ def test_gamesweep_fixes_in_lsp(client, tmp_path):
         'main = () => printl(probe([0 1]))\n'
     )
     found = messages(client, tmp_path, witness_note, name='witness_note.dewy', later=True)
-    assert any('`closed.length` is 16 after this loop' in m for m in found), found
-    assert not any('`closed.length`  after this loop' in m for m in found), found
+    assert any('`closed.length` is 16 in this loop' in m for m in found), found
+    assert not any('`closed.length`  in this loop' in m for m in found), found
 
     # 3. Short counted push loop inside sorted(key=...) still reports bounds error.
     bad_lambda = (

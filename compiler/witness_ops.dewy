@@ -1116,6 +1116,27 @@ wit_projection_guard=(s:FactState op:Tok a:WitSide b:WitSide side:WitSide change
 # Notes for one comparison obligation `a op b`: current values, a replaced
 # route and the stale fact it carried, the missing bound, a possible witness.
 # `s` holds the evidence; `cex` the state in which a possible witness is sought.
+# Whether node n is in outer's evaluated subtree (isolation_children's fields), searching at most
+# 4096 nodes: a report's question, asked once a note is written. O(subtree), capped.
+wit_within=(outer:WitWord n:WitWord):>bool=>$unsafe {
+    let stack:array<int64>=[outer]
+    let budget:WitWord=4096
+    loop stack.length >? 0 and budget >? 0 {
+        let m=stack.pop()
+        budget -= 1
+        if m =? n {return true}
+        if m <=? 0 {continue}
+        let mask=isolation_children(nodes.ptr[m].kind)
+        if mask <? 0 {continue}
+        if mask & 1 not=? 0 and nodes.ptr[m].a not=? 0 {stack.push(WitWord(nodes.ptr[m].a))}
+        if mask & 2 not=? 0 and nodes.ptr[m].b not=? 0 {stack.push(WitWord(nodes.ptr[m].b))}
+        if mask & 4 not=? 0 and nodes.ptr[m].c not=? 0 {stack.push(WitWord(nodes.ptr[m].c))}
+        if mask & 16 not=? 0 {
+            loop i in [0..nkids(m)) {stack.push(kid(m i))}
+        }
+    }
+    false
+}
 wit_relation=(s:FactState cex:FactState op:Tok a:WitSide b:WitSide refuted:bool missing:string="" site:WitWord=0):>string=>$unsafe {
     let relation=wit_relation_text(op a b)
     let stale=false
@@ -1181,7 +1202,10 @@ wit_relation=(s:FactState cex:FactState op:Tok a:WitSide b:WitSide refuted:bool 
         }
         if tomb[0] not=? 0 {
             let what=wit_event(tomb[0])
-            if shown not=? "" {wit_note(nodes.ptr[tomb[0]].pos "{name} is {shown} after this {what}")}
+            # (`busy[e.who]` inside the loop the event is: the value in it, not after it)
+            let within=shown not=? "" and what =? "loop" and side.node >? 0 and wit_within(tomb[0] side.node)
+            if within {wit_note(nodes.ptr[tomb[0]].pos "{name} is {shown} in this {what}")}
+            else if shown not=? "" {wit_note(nodes.ptr[tomb[0]].pos "{name} is {shown} after this {what}")}
             else {wit_note(nodes.ptr[tomb[0]].pos "{name} may have changed at this {what}")}
             if tomb[1] not=? 0 and not stale {
                 let x=if side.value =? a.value {tomb[1]} else {a.value}
