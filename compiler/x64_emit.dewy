@@ -8811,7 +8811,13 @@ x_loop_has_call=(pos:XWord):>bool=>$unsafe {
         let mid=(clo + chi) >> 1
         if cp[mid] <? pos {clo=mid + 1} else {chi=mid}
     }
-    clo <? nc and cp[clo] <=? lend
+    # (a cold call, a failed check's or a slow path's, leaves the hot path alone)
+    loop clo <? nc and cp[clo] <=? lend {
+        let call=xe_instructions[cp[clo]]
+        if call.op not=? 'call' or (call.c not=? 1 and call.c not=? 2) {return true}
+        clo += 1
+    }
+    false
 }
 x_emit_loop=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
     x_last_spill_v=-1
