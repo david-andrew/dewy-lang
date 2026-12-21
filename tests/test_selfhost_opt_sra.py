@@ -132,7 +132,7 @@ def compare_sra(compiler, tmp_path, release):
         shutil.copytree(ROOT / 'compiler', source_dir)
         imports = ''.join(f"use '{source_dir / name}'\n" for name in
                           ('ir_types.dewy', 'ir.dewy', 'ir_builders.dewy', 'opt_workspace.dewy',
-                           'opt.jo', f'opt_sra.{extension}'))
+                           'main.jo', 'opt.dewy', f'opt_sra.{extension}'))
         source = directory / 'driver.jo'
         binary = directory / 'driver'
         source.write_text(imports + DRIVER)

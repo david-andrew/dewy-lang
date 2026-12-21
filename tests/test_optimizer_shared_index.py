@@ -18,7 +18,7 @@ def compare_operands(compiler, tmp_path, extension):
     directory = tmp_path / 'compiler'
     shutil.copytree(root / 'compiler', directory)
     source = tmp_path / 'shared-index.jo'
-    source.write_text(f"use '{directory}/ir_types.dewy'\nuse '{directory}/ir.dewy'\nuse '{directory}/ir_builders.dewy'\nuse '{directory}/opt_registers.{extension}'\nuse '{directory}/opt.jo'\nuse '{directory}/opt_core.dewy'\nuse '{directory}/opt_sra.dewy'\nuse '{directory}/opt_workspace.dewy'\n" + '''
+    source.write_text(f"use '{directory}/ir_types.dewy'\nuse '{directory}/ir.dewy'\nuse '{directory}/ir_builders.dewy'\nuse '{directory}/opt_registers.{extension}'\nuse '{directory}/main.jo'\nuse '{directory}/opt.dewy'\nuse '{directory}/opt_core.dewy'\nuse '{directory}/opt_sra.dewy'\nuse '{directory}/opt_workspace.dewy'\n" + '''
 # Reset an odd prefix of an existing bank. Fields outside the reset contract stay intact.
 o_resize(5)
 loop v in [0..5):

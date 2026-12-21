@@ -84,7 +84,7 @@ def compare_core(compiler, tmp_path, release):
         shutil.copytree(ROOT / 'compiler', source_dir)
         imports = ''.join(f"use '{source_dir / name}'\n" for name in
                           ('ir_types.dewy', 'ir.dewy', 'ir_builders.dewy', 'opt_workspace.dewy',
-                           'opt.jo', 'opt_registers.dewy', 'opt_rewrite.dewy', 'opt_sra.dewy', f'opt_core.{extension}'))
+                           'main.jo', 'opt.dewy', 'opt_registers.dewy', 'opt_rewrite.dewy', 'opt_sra.dewy', f'opt_core.{extension}'))
         source = directory / 'driver.jo'
         binary = directory / 'driver'
         source.write_text(imports + DRIVER)

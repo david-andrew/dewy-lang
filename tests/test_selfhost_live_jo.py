@@ -13,9 +13,8 @@ BRIDGES = {
     "ast": ("Supply the shared AST and child-list arenas to node operations.",
             "mk set_list set_list2 set_list_span kid kid2 nkids nkids2 set_kid kid_c kid_d kids kids2 "
             "has_flag add_flag clear_flag clone dewy_note_member decl_has_rest"),
-    "main": ("Adapt the no-argument versioning callback and enter the Dewy CLI.", "driver_version main"),
-    "opt": ("Bind stable workspace addresses and expose value-only opcode table lookups.",
-            "opt_bind_addresses o_pure o_defines kills_memory cse_arity o_operand_mask o_resize_fast o_resize_one"),
+    "main": ("Adapt the no-argument versioning callback, bind the optimizer's working storage by address "
+             "and enter the Dewy CLI.", "driver_version opt_bind_addresses main"),
     "types": ("Provide shared type, substitution and type-argument tables to their operations.",
               "targ tkind telem has_var mk_type fn_type_pack prune_var prune is_int is_float is_numeric is_vec "
               "struct_targ type_eq align_up tsize talign is_union union_members"),

@@ -134,11 +134,26 @@ main = ():
 '''
 
 
+# opt.dewy's table storage and queries, in Jo.
+DECODE_JO = '''o_decode_storage = o_make_decode()
+o_decode = data(o_decode_storage)
+opt_decode = o_decode
+opt_operands = data(ir_operand_layout)
+o_pure = (op: Op) -> bool: o_decode[int(op)] & 2 != 0
+o_defines = (op: Op) -> bool: o_decode[int(op)] & 1 != 0
+kills_memory = (op: Op) -> bool: o_decode[int(op)] & 4 != 0
+
+cse_arity = (op: Op, mode: int) -> int:
+    if op == .load and mode & M_INDEX != 0: return 2
+    ((o_decode[int(op)] >> 4) & 7) - 1
+
+'''
+
+
 def decode_source(*, resize=False):
-    """Independent opcode classifications with the live Jo table storage and queries."""
-    original = (ROOT / 'compiler/opt.jo').read_text()
+    """Independent opcode classifications with a Jo copy of the table storage and queries."""
     text = (ROOT / 'tests/fixtures/selfhost/opcode_classifier.jo').read_text()
-    text += original[original.index('o_decode_storage ='):original.index('const MIN_INT')]
+    text += DECODE_JO
     if resize:
         text += (ROOT / 'tests/fixtures/selfhost/probe_register_resize.jo').read_text()
     return text

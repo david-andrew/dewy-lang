@@ -1,0 +1,44 @@
+$runtime_checks
+
+# IR cleanup run on every function after lowering, for both targets: constant folding,
+# strength reduction, copy propagation and dead code removal. It is a couple of linear
+# passes over the code, so it pays for itself in faster register allocation and emission.
+# Opcode tables and the entry live in opt_core.dewy; these are the per-instruction queries
+# by opcode number (main.jo binds the addresses the optimizer borrows).
+from p"ir_types.dewy" import (Op op_ord)
+from p"ir.dewy" import (M_INDEX ir_operand_layout)
+from p"opt_core.dewy" import (o_make_decode)
+from p"opt_workspace.dewy" import (OptReg o_reg_count o_reg_storage o_regs opt_decode opt_operands)
+
+let o_decode_storage:array<int64>=o_make_decode()
+let o_decode:ptr<int64>=o_decode_bind()
+
+# (the optimizer's views of the tables, also before its first run)
+o_decode_bind=():>ptr<int64>=>$unsafe {
+    opt_decode=o_decode_storage.ptr
+    opt_operands=ir_operand_layout.ptr
+    opt_decode
+}
+
+o_pure=(op:Op):>bool=>$unsafe o_decode[op_ord(op)] & 2 not=? 0
+o_defines=(op:Op):>bool=>$unsafe o_decode[op_ord(op)] & 1 not=? 0
+kills_memory=(op:Op):>bool=>$unsafe o_decode[op_ord(op)] & 4 not=? 0
+o_operand_mask=(op:Op):>int64=>$unsafe o_decode[op_ord(op)] >> 8
+
+cse_arity=(op:Op mode:int64):>int64=>$unsafe {
+    if op =? 'load' and mode & M_INDEX not=? 0 {return 2}
+    ((o_decode[op_ord(op)] >> 4) & 7) - 1
+}
+
+o_resize_fast=(n:int64):>void=>$unsafe {
+    if o_reg_count <? n {
+        o_reg_storage.resize(n)
+        o_regs=o_reg_storage.ptr
+        o_reg_count=n
+    }
+    if n >? 0 {
+        mem_set(o_regs as ptr<uint8> 0 n * size_of<OptReg>)
+        let regs=o_regs
+        loop v in [0..n) {regs[v].repl=int32(v)}
+    }
+}
