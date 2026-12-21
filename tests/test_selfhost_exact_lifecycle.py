@@ -18,7 +18,7 @@ use 'exact_reset_loop.dewy'
 use 'driver_cli.dewy'
 use 'driver_compile.dewy'
 use 'util.jo'
-use 'check.jo'
+use 'check.dewy'
 request = (path: str, marker: int) -> int:
     previous = positive_epoch
     exact_widths = [marker]

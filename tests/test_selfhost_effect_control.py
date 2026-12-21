@@ -26,7 +26,7 @@ use 'place_routes.dewy'
 use 'types.jo'
 use 'type_ops.dewy'
 use 'ast.jo'
-use 'check.jo'
+use 'check.dewy'
 use 'facts.jo'
 use 'util.jo'
 use "checker_state.dewy"

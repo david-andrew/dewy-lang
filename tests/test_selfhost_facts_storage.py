@@ -12,7 +12,7 @@ LEAF = ('facts_index_proofs',)
 DRIVER = '''use 'main.jo'
 use 'ast.jo'
 use 'node_store.dewy'
-use 'check.jo'
+use 'check.dewy'
 use 'checker_state.dewy'
 use 'checker_types.dewy'
 use 'expr.jo'

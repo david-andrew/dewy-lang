@@ -21,7 +21,7 @@ def test_checker_home_index_twins(compiler, tmp_path, monkeypatch):  # noqa: F81
 
 def test_bound_in_walks_all_module_homes(compiler, tmp_path, monkeypatch):
     driver = """use 'main.jo'
-use 'check.jo'
+use 'check.dewy'
 use 'checker_home_index.dewy'
 main = ():
     home_add(1, 2)
@@ -38,7 +38,7 @@ main = ():
 
 def test_use_home_classifies_visible_module_sources(compiler, tmp_path, monkeypatch):
     driver = """use 'main.jo'
-use 'check.jo'
+use 'check.dewy'
 use 'checker_home_index.dewy'
 main = ():
     modules = [Module(), Module(), Module()]

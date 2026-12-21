@@ -19,7 +19,7 @@ use 'node_store.dewy'
 use 'types.jo'
 use 'type_ops.dewy'
 use 'util.jo'
-use 'check.jo'
+use 'check.dewy'
 use 'checker_state.dewy'
 main = ():
     init_types()

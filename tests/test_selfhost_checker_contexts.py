@@ -9,7 +9,7 @@ from tests.waiting import patience
 pytestmark = pytest.mark.nightly
 
 DRIVER = """use 'main.jo'
-use 'check.jo'
+use 'check.dewy'
 use 'checker_contexts.dewy'
 use 'checker_state.dewy'
 use 'ast.jo'

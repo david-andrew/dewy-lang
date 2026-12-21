@@ -21,7 +21,7 @@ STEMS = ('checker_types', 'checker_tokens', 'checker_state', 'refinement_types',
 
 # Shared compiler state the ownership leaves import: the driver defines it under the real
 # names, except what a module's double defines itself.
-STATE_HOMES = ('ast.jo', 'check.jo', 'copies.dewy', 'effect_contracts.dewy', 'errors.dewy', 'expr.jo',
+STATE_HOMES = ('ast.jo', 'check.dewy', 'copies.dewy', 'effect_contracts.dewy', 'errors.dewy', 'expr.jo',
                'ownership.dewy', 'ownership_hooks.dewy', 'types.jo', 'util.jo')
 
 

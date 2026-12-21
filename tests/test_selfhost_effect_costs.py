@@ -23,7 +23,7 @@ use 'types.jo'
 use 'type_ops.dewy'
 use 'ast.jo'
 use 'expr.jo'
-use 'check.jo'
+use 'check.dewy'
 use 'node_store.dewy'
 main = ():
     selfhost_test_bind()

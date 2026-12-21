@@ -12,7 +12,7 @@ DRIVER = """use 'main.jo'
 use 'ast.jo'
 use 'node_store.dewy'
 use 'checker_decl_slots.dewy'
-use 'check.jo'
+use 'check.dewy'
 use 'checker_state.dewy'
 main = ():
     nodes = [Node()]

@@ -19,7 +19,7 @@ use 'type_ops.dewy'
 use 'types.jo'
 use 'checker_types.dewy'
 use 'checker_state.dewy'
-use 'check.jo'
+use 'check.dewy'
 use 'refine.dewy'
 use 'refine_ops.dewy'
 main = ():

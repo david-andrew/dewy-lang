@@ -21,7 +21,7 @@ use 'effects.jo'
 use 'types.jo'
 use 'type_ops.dewy'
 use 'ast.jo'
-use 'check.jo'
+use 'check.dewy'
 use 'expr.jo'
 use 'util.jo'
 use "node_store.dewy"

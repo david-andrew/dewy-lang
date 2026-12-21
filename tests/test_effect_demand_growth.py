@@ -17,7 +17,7 @@ use 'effects.jo'
 use 'effect_types.dewy'
 use 'effect_graph.dewy'
 use 'effect_scan.dewy'
-use 'check.jo'
+use 'check.dewy'
 use 'types.jo'
 use 'type_ops.dewy'
 main = ():

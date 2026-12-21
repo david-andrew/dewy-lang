@@ -18,7 +18,7 @@ use "checker_state.dewy"
 use "source_types.dewy"
 use 'types.jo'
 use 'type_ops.dewy'
-use 'check.jo'
+use 'check.dewy'
 use 'ast.jo'
 use 'util.jo'
 make_function = (file: str, name: str, ps: int[], mutable: bool = false) -> int:

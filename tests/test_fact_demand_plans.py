@@ -12,7 +12,7 @@ def test_fact_plan_dependencies(compiler, tmp_path):
     source = tmp_path / 'fact_plans.jo'
     source.write_text(''.join(f"use '{ROOT / 'compiler' / name}'\n" for name in
                               ('facts.dewy', 'facts_plan_cache.dewy', 'facts_slice_builder.dewy', 'facts_plans.dewy', 'facts_probes.dewy', 'effect_graph.dewy', 'effects.dewy', 'places.dewy', 'place_routes.dewy', 'types.jo', 'type_ops.dewy',
-                               'checker_types.dewy', 'refinement_types.dewy', 'check.jo', 'effect_types.dewy',
+                               'checker_types.dewy', 'refinement_types.dewy', 'check.dewy', 'effect_types.dewy',
                                'exact.dewy', 'exact_cold_walk.dewy', 'exact_marks.dewy', 'ast.jo', 'floats.dewy')) + '''
 init_types()
 fns.resize(4)

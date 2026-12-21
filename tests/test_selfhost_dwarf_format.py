@@ -89,7 +89,7 @@ reset = ():
 '''
 
 # (the modules whose state and services SETUP doubles under their real names)
-DOUBLED = ('check.jo', 'dwarf_output.dewy', 'ir.dewy', 'ir_builders.dewy', 'lower.jo', 'lower_storage.dewy',
+DOUBLED = ('check.dewy', 'dwarf_output.dewy', 'ir.dewy', 'ir_builders.dewy', 'lower.jo', 'lower_storage.dewy',
            'native_debug.dewy', 'type_ops.dewy', 'types.jo', 'util.jo', 'x64_emit.dewy')
 
 

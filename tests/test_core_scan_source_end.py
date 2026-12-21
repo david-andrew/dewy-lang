@@ -18,7 +18,7 @@ pytestmark = pytest.mark.nightly
 HARNESS = '''
 use '{root}/compiler/util.jo'
 use '{root}/compiler/source_types.dewy'
-use '{root}/compiler/check.jo'
+use '{root}/compiler/check.dewy'
 use '{root}/compiler/lex.dewy'
 use '{root}/compiler/lexer_scan.dewy'
 use '{root}/compiler/scan.dewy'

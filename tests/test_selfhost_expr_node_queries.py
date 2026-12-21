@@ -18,7 +18,7 @@ use 'util.jo'
 use 'type_ops.dewy'
 use 'types.jo'
 use 'checker_state.dewy'
-use 'check.jo'
+use 'check.dewy'
 main = ():
     init_types()
     modules = [Module()]

@@ -16,7 +16,7 @@ use 'ast.jo'
 use "node_store.dewy"
 use 'types.jo'
 use 'type_ops.dewy'
-use 'check.jo'
+use 'check.dewy'
 use 'util.jo'
 use 'expr.jo'
 use 'lower.jo'

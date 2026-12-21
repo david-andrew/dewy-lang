@@ -13,7 +13,7 @@ use 'checker_tree_queries.dewy'
 use 'ast.jo'
 use 'node_store.dewy'
 use 'util.jo'
-use 'check.jo'
+use 'check.dewy'
 main = ():
     nm = intern("items")
     modules = [Module(names={nm: 7}), Module(names={nm: 8})]

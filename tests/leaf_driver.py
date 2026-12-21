@@ -287,6 +287,10 @@ def _declaration_in(module, name):
                 if value == '[[]]':
                     return f'{name}: {kind} = [[]]'
                 return f'{name}: {kind}'
+            # (a record, or an array holding one zero record: the Jo zero value)
+            record = re.fullmatch(r'(\[)?([A-Z]\w*)\[\](\])?', value)
+            if record and bool(record[1]) == bool(record[3]) and found.group(1).strip() in (record[2], f'array<{record[2]}>'):
+                return f'{name}: {kind} = [{record[2]}()]' if record[1] else f'{name} = {record[2]}()'
         return _function_stub(name, _module_source(dewy))
     return None
 

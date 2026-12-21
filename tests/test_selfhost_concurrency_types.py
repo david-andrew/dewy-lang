@@ -18,7 +18,7 @@ use 'main.jo'
 use 'concurrency.dewy'
 use 'types.jo'
 use 'type_ops.dewy'
-use 'check.jo'
+use 'check.dewy'
 use 'ast.jo'
 use 'node_store.dewy'
 use "checker_types.dewy"

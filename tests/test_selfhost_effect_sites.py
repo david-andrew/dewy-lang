@@ -16,7 +16,7 @@ use 'effects.jo'
 use 'types.jo'
 use 'type_ops.dewy'
 use 'ast.jo'
-use 'check.jo'
+use 'check.dewy'
 use "checker_state.dewy"
 use "node_store.dewy"
 main = ():
