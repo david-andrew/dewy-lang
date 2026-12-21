@@ -21,7 +21,7 @@ from p"set_type_queries.dewy" import is_dewy_set_type
 from p"facts_maps.dewy" import fact_map_call
 from p"facts_pools.dewy" import fact_pool_call
 from p"facts_ranges.dewy" import fact_floor_call
-from p"facts_text.dewy" import fact_string_call
+from p"facts_text.dewy" import (fact_found_positions fact_string_call)
 from p"directive_rules.dewy" import (dir_defer dir_defer_silent dir_will_defer)
 from p"witness.dewy" import (WitSide wit_plain)
 from p"witness_ops.dewy" import (wit_bounds_help wit_refuted_help wit_call_text wit_clamp_help wit_context wit_fail wit_help wit_operand wit_quoted wit_relation wit_relation_text wit_same_value wit_side)
@@ -263,6 +263,24 @@ wit_slice_at=(n:WitnessNodeWord @s:FactState lo:WitnessNodeWord hi:WitnessNodeWo
     wit_slice_report(n @s lo hi length checks receiver lo_node hi_node inclusive clamp bytes)
     wit_plain=false
 }
+# The guard for `text[eq + k..]` after `eq = text.find(part)`: `eq + k <=? text.length`, or
+# "" when the start is not a found position of base plus a constant. O(1).
+wit_found_guard=(lo_node:WitnessNodeWord base:string):>string=>$unsafe {
+    if lo_node <=? 0 or base =? "" or fact_found_positions.length =? 0 {return ""}
+    let sum=lo_node
+    loop sum >? 0 and nodes.ptr[sum].kind =? 'conv' and wit_same_value(sum) {sum=WitnessNodeWord(nodes.ptr[sum].a)}
+    if sum <=? 0 or nodes.ptr[sum].kind not=? 'binary' or node_op(nodes.ptr[sum].op_ext) not=? int32(58) {return ""}
+    let x=WitnessNodeWord(nodes.ptr[sum].a)
+    let k=WitnessNodeWord(nodes.ptr[sum].b)
+    loop x >? 0 and nodes.ptr[x].kind =? 'conv' and wit_same_value(x) {x=WitnessNodeWord(nodes.ptr[x].a)}
+    loop k >? 0 and nodes.ptr[k].kind =? 'conv' and wit_same_value(k) {k=WitnessNodeWord(nodes.ptr[k].a)}
+    if x <=? 0 or k <=? 0 or nodes.ptr[x].kind not=? 'ident' or nodes.ptr[x].aux not=? int32(1) or nodes.ptr[k].kind not=? 'int_lit' {return ""}
+    let call=fact_found_positions.get(WitnessNodeWord(nodes.ptr[x].sym)) ?? 0
+    if call <=? 0 or wit_text(kid(call 0)) not=? base {return ""}
+    let start=wit_text(lo_node)
+    if start =? "" {return ""}
+    "{start} <=? {base}.length"
+}
 wit_slice_report=(n:WitnessNodeWord @s:FactState lo:WitnessNodeWord hi:WitnessNodeWord length:WitnessNodeWord checks:array<int64> receiver:WitnessNodeWord lo_node:WitnessNodeWord hi_node:WitnessNodeWord inclusive:bool clamp:bool bytes:bool):>void=>$unsafe {
     if dir_defer_silent(n true) {return}
     let deferring=dir_will_defer(n true)
@@ -295,6 +313,7 @@ wit_slice_report=(n:WitnessNodeWord @s:FactState lo:WitnessNodeWord hi:WitnessNo
     let headline=if refuted {"slice is not in bounds: {needs}"} else {"cannot prove slice is in bounds: {needs}"}
     if deferring and dir_defer(n headline true) {return}
     let labels:array<string>=["lower bound" "ordered bounds" "upper bound"]
+    let noted=err_notes.length
     loop i in 0.. and pair in pairs {
         let at:WitnessNodeWord=WitnessNodeWord(i)
         if checks[at] =? 1 or refuted and checks[at] not=? 0 {continue}
@@ -302,7 +321,19 @@ wit_slice_report=(n:WitnessNodeWord @s:FactState lo:WitnessNodeWord hi:WitnessNo
     }
     wit_context(0);
     if refuted {wit_refuted_help(relation)}
-    else if relation not=? "" {wit_bounds_help(relation relation "the bounds" "")}
+    else if relation not=? "" {
+        let guard=if hi_node =? 0 and checks[1] not=? 1 {wit_found_guard(lo_node base)} else {""}
+        if guard not=? "" {
+            # (the facts' counterexample, an empty text, cannot follow a found match: say why instead)
+            let kept:array<[int64 string]>=[]
+            loop i in 0.. and e in err_notes {
+                if i <? noted or not starts_with(e[1] "note: `") {kept.push(e)}
+            }
+            err_notes=kept
+            err_notes.push([(-1) "note: `{base}.find` can give `{base}.length`, when the match ends inside the last character"])
+            wit_bounds_help(relation guard "the position" "")
+        } else {wit_bounds_help(relation relation "the bounds" "")}
+    }
     else {err_notes.push([(-1) "help: bind the sequence and endpoints to names, then use `xs[start..stop)` inside `if 0 <=? start <=? stop <=? xs.length`"])}
     if not refuted and clamp and not bytes and hi_node =? 0 and start.text =? "1" and checks[1] not=? 1 and base not=? "" and nodes.ptr[receiver].kind =? 'ident' and fact_string_call(n) =? 3 {
         err_notes.push([(-1) "help: before dropping the first character, handle an empty string with `if {base}.is_empty` or put `{base}[1..]` inside `if not {base}.is_empty`"])

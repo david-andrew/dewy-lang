@@ -120,6 +120,36 @@ fact_search_reads_only=(n:TextWord):>bool=>$unsafe {
     let d=TextWord(structs.ptr[TextWord(types.ptr[t].st)].decl)
     d not=? 0 and pos_in_lib(nodes.ptr[d].pos)
 }
+# Locals bound from a text search, `eq = line.find("=") ?? return`, to the search call: a
+# slice after the found position names its guard (witness_nodes.dewy wit_slice_report).
+# Recorded only in functions that search text (fact_slice.text_find). O(1) a declaration.
+let fact_found_positions:dict<int64 int64>=[]
+fact_note_found=(local:TextWord init:TextWord):>void=>$unsafe {
+    let e=init
+    # (`?? return` and `or_throw` bind the call to a temporary first: `{tmp = call; ...}`)
+    loop _ in [0..6) {
+        if e <=? 0 {return}
+        let k=nodes.ptr[e].kind
+        if k =? 'call' {
+            if fact_text_search_call(e) {fact_found_positions[local]=e}
+            return
+        }
+        if k =? 'ident' {
+            if nodes.ptr[e].aux =? int32(1) {
+                let call=fact_found_positions.get(TextWord(nodes.ptr[e].sym)) ?? 0
+                if call >? 0 {fact_found_positions[local]=call}
+            }
+            return
+        }
+        if k =? 'block' {
+            if nkids(e) =? 0 or nodes.ptr[kid(e 0)].kind not=? 'vardecl' {return}
+            e=TextWord(nodes.ptr[kid(e 0)].b)
+            continue
+        }
+        if k not=? 'coalesce' and k not=? 'propagate' and k not=? 'unwrap' and k not=? 'conv' and k not=? 'exprstmt' {return}
+        e=TextWord(nodes.ptr[e].a)
+    }
+}
 fact_text_search_call=(n:TextWord):>bool=>$unsafe {
     if nkids(n) not=? 2 and nkids(n) not=? 3 or nodes.ptr[n].kind not=? 'call' or nodes.ptr[n].aux not=? 0 or nodes.ptr[n].sym <=? 0 {return false}
     let d=TextWord(fns.ptr[TextWord(nodes.ptr[n].sym)].decl)
