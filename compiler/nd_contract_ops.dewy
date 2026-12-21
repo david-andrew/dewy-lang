@@ -533,6 +533,25 @@ fact_nd_need=(n:NdWord @s:FactState op:Tok a:NdWord b:NdWord relation:string rep
         else if access not=? "" {wit_nd_bound(n @s op a b index_node extent_text access truth =? 0)}
         else if truth =? 0 and repair not=? "" and left.lo =? left.hi and right.lo =? right.hi and not left.wide and not right.wide {
             let message="array shape/index contract `{relation}` is false"
+            # (`let grid:array<bool length=[SIZE SIZE]> = []`: the empty literal under named
+            # dimensions, read as `reshape([] SIZE SIZE)`)
+            let data=if nkids(n) >? 1 {kid(n 0)} else {0}
+            loop data >? 0 and nodes.ptr[data].kind =? 'conv' and nodes.ptr[data].a not=? 0 {data=NdWord(nodes.ptr[data].a)}
+            if relation =? "reshape's dimensions multiply to its element count" and right.lo =? 0 and data >? 0 and nodes.ptr[data].kind =? 'array' and nkids(data) =? 0 {
+                let dims:array<string>=[]
+                # (the dimensions, one by one or as the list the spread passes)
+                loop i in [1..nkids(n)) {
+                    let k=kid(n i)
+                    let parts=if nodes.ptr[k].kind =? 'array' {kids(k)} else {[k]}
+                    loop p in parts {
+                        let d=wit_text(p)
+                        dims.push(if d =? "" {"n"} else {d})
+                    }
+                }
+                let message="`[]` is a matrix with no rows, but its type gives it {left.lo} elements: for one with every element set write `fill(v {dims.join(" ")})`"
+                if not dir_defer(n message true) {wit_fail(nodes.ptr[n].pos message)}
+                return false
+            }
             if relation =? "reshape's dimensions multiply to its element count" {
                 let call=wit_text(n)
                 let what=if call not=? "" {"in `{call}`"} else {"in this reshape"}

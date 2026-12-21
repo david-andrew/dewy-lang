@@ -588,6 +588,10 @@ shape_checked_value=(s:PlaceUpdateWord):>void=>$unsafe {
                 if d >=? 0 and d not=? known[i] {same=false}
             }
         }
+        # (`let grid:array<bool length=[4 4]> = []`: `[]` is the matrix with no rows, not one of zeros)
+        if not same and nodes.ptr[value].kind =? 'array' and nkids(value) =? 0 and written.length >=? 2 {
+            fatal(pos "`[]` is a matrix with no rows, but its type says {place_shape_text(written)}: for one with every element set write `fill(v {place_dims_text(tn)})`")
+        }
         if not same {
             fatal(pos "this literal has shape {place_shape_text(known)}, but its type says {place_shape_text(written)}")
         }
@@ -628,6 +632,16 @@ shape_checked_value=(s:PlaceUpdateWord):>void=>$unsafe {
     }
     stmts.push(bc_stmt(bc_ident(held pos) pos))
     nodes.ptr[s].b=int32(bc_block(stmts pos))
+}
+# A shape annotation's dimensions as written, `4 4` or `SIZE SIZE`. O(dimensions).
+place_dims_text=(tn:PlaceUpdateWord):>string=>$unsafe {
+    let parts:array<string>=[]
+    loop dim in kids(tn) {
+        if nodes.ptr[dim].kind =? 'int_lit' {parts.push("{nodes.ptr[dim].ival}")}
+        else if nodes.ptr[dim].kind =? 'ident' {parts.push(name_of(PlaceUpdateWord(nodes.ptr[dim].name)))}
+        else {parts.push("n")}
+    }
+    parts.join(" ")
 }
 place_shape_text=(ds:array<int64>):>string=>{
     let out=""
