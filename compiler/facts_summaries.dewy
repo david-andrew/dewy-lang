@@ -12,7 +12,7 @@ from p"effect_costs.dewy" import (effect_method_borrows)
 from p"effects.dewy" import (effect_unavailable)
 from p"checks_thin_expr.dewy" import (is_map_type)
 from p"checks_shaped.dewy" import (shape_field_type)
-from p"facts.dewy" import (FACT_CAP FACT_ELEMENT_VALUE FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_TOTAL FACT_STEPS FactFieldSummary FactPaths FactProjection FactSlice FactState FactSummary fact_constructor_actuals fact_constructor_bodies fact_constructor_budget fact_constructor_types fact_hull_owner fact_length_forced fact_loop_exhausted fact_loop_steps fact_loops fact_owner fact_pending_defers fact_probe_on fact_push_frames fact_query fact_record_array_types fact_record_map_types fact_shape_summaries fact_slice fact_speculating fact_step_limit fact_summaries fact_summary_acc fact_summary_assumed fact_summary_entry fact_summary_field fact_summary_fields fact_summary_maps fact_summary_nd_dims fact_summary_owner fact_summary_places_only fact_summary_shape_mask fact_summary_shapes fact_summary_used fact_terms)
+from p"facts.dewy" import (FACT_CAP FACT_ELEMENT_VALUE FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_TOTAL FACT_STEPS FactFieldSummary FactPaths FactProjection FactSlice FactState FactSummary fact_constructor_actuals fact_constructor_bodies fact_constructor_budget fact_constructor_types fact_hull_owner fact_length_forced fact_loop_exhausted fact_loop_steps fact_loops fact_owner fact_pending_defers fact_probe_on fact_push_frames fact_query fact_record_array_types fact_record_map_types fact_shape_lost fact_shape_summaries fact_slice fact_speculating fact_step_limit fact_summaries fact_summary_acc fact_summary_assumed fact_summary_entry fact_summary_field fact_summary_fields fact_summary_maps fact_summary_nd_dims fact_summary_owner fact_summary_places_only fact_summary_shape_mask fact_summary_shapes fact_summary_used fact_terms)
 from p"facts_slice_builder.dewy" import (fact_slice_prepare)
 from p"facts_capture.dewy" import (fact_capture)
 from p"facts_slice_prep.dewy" import (fact_slice_push_children)
@@ -42,7 +42,7 @@ from p"place_routes.dewy" import (place_route)
 from p"proofs.dewy" import (ResultEvidence proof_active result_active)
 from p"refine.dewy" import (refine_active refine_entry refine_owners)
 from p"refine_transfers.dewy" import (refine_fact_entry)
-from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactTerm RefAtom RefTerm)
+from p"refinement_types.dewy" import (FACT_JOIN_TOMB FACT_MAX FACT_MIN FactBound FactTerm RefAtom RefTerm)
 from p"types.jo" import (T_STR telem T_BOOL T_INT T_MATH_INT T_U64 T_VOID fields is_int is_union prune structs tkind type_args types union_members)
 from p"error_ops.dewy" import (exception_member)
 from p"refine_metadata.dewy" import (ref_intern representation_type)
@@ -1158,6 +1158,12 @@ fact_summary_record_shapes=(@s:FactState):>void=>$unsafe {
             if b >=? 0 {
                 let current=s.bindings[b].value
                 keeps=fact_nd_shape(@s current) =? entry[1] and fact_nd_data_length(@s current) =? entry[2]
+                # (where the shape was lost, the first time: the write or call that replaced the
+                # parameter's value, for nd_shaped_mut_check's message)
+                let event=s.bindings[b].event
+                if event >? 0 and event & FACT_JOIN_TOMB not=? 0 {event=event xor FACT_JOIN_TOMB}
+                let key=SummaryWord(fact_summary_owner) * 64 + (SummaryWord(i) & 63)
+                if not keeps and event >? 0 and not fact_shape_lost.has(key) {fact_shape_lost[key]=event}
             }
         }
         if keeps {shapes |= SummaryWord(1) << (SummaryWord(i) & 63)}
@@ -2337,6 +2343,7 @@ fact_summaries_forget=():>void=>{
     if fact_result_variants.length >? 0 {fact_result_variants.clear()}
     if fact_guard_results.length >? 0 {fact_guard_results.clear()}
     if fact_shape_summaries.length >? 0 {fact_shape_summaries.clear()}
+    if fact_shape_lost.length >? 0 {fact_shape_lost.clear()}
     if fact_lend_summaries.length >? 0 {fact_lend_summaries.clear()}
 }
 fact_summary_invalidate=(f:SummaryWord):>void=>{
