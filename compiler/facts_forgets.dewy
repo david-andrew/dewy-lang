@@ -1060,6 +1060,12 @@ fact_call_effects=(n:ForgetWord @s:FactState):>void=>$unsafe {
         # (a reviewed library class writes only its mutable actuals, as above: with
         # none, it changes no place of the caller's, settled or not)
         if mutmask =? 0 and fact_fn_in_lib(f) and effect_library_class(f) not=? EffectClass.unclassified {return}
+        # (nor does a program's function that reaches no place of the program's, given
+        # only plain values: what it may write is the library's own state)
+        if mutmask =? 0 and fact_unsettled_reach_free(f) {
+            fact_forget(@s n 'call' lib_only=true)
+            return
+        }
         fact_forget_call(@s n 'call')
         return
     }
@@ -1429,6 +1435,23 @@ fact_reach_free=(f:ForgetWord):>bool=>$unsafe {
     true
 }
 let fact_reach_free_fns:dict<int64 bool>=dict<int64 bool>()
+# Whether a call of the program's function f, which a return summary's run has not
+# settled, can change none of the caller's places: f takes no `@` parameter, captures
+# nothing, and each parameter is a plain value (effect_value: no callable, no hook that
+# could run other code), so all it can reach of the caller's is what it names. Its body
+# and its callees' then write only their own locals and parameters and the library's
+# globals (mem_global_free; a function still being walked, under recursion or mutual
+# recursion, counts as reaching). O(parameters), plus mem_global_free's cached walk of
+# at most 4096 nodes a function.
+fact_unsettled_reach_free=(f:ForgetWord):>bool=>$unsafe {
+    if f <=? 0 or f >=? fns.length or fact_owner_in_lib() or fact_fn_in_lib(f) {return false}
+    if fns.ptr[f].body =? 0 or fns.ptr[f].caps.length not=? 0 or fns.ptr[f].kind =? FK_INIT or fns.ptr[f].cabi or fns.ptr[f].state not=? 2 {return false}
+    loop l in fns.ptr[f].params {
+        let t=ForgetWord(locals.ptr[l].type)
+        if ForgetWord(locals.ptr[l].flags) & LF_MUTPARAM not=? 0 or is_fn_type(t) or not effect_value(t) {return false}
+    }
+    mem_global_free(f)
+}
 # Whether an exposed root s binds may hold memberships (a Pool, a container some
 # `contains` takes, or a record of them): what the rule above keeps. O(bindings).
 fact_exposed_holder=(@s:FactState):>bool=>$unsafe {
