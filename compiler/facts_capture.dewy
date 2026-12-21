@@ -955,6 +955,9 @@ fc_array=(n:CaptureWord @s:FactState):>int64=>$unsafe {
                     }
                 }
             }
+            # (a table of rows whose inventory capturing them lost, as compacting the
+            # state does in a long one: the rows' length hull, read from the literal)
+            if fact_slot(s value) >=? 0 and fact_inventory(s value).length =? 0 {fc_array_length_hull(n @s value elements)}
             # (`["key:value" "x"]`: every element is ASCII text, as a loop over it reads)
             if ascii and fact_slot(s value) >=? 0 and s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(value FACT_ELEMENT_ASCII false fact_constant(@s 1)))}
             # An integer array literal whose every element is proven in `[0, length)`
@@ -980,6 +983,35 @@ fc_array=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         return value
     }
     fc_opaque_fallback(n @s)
+}
+# The hull of a plain array literal's row lengths, as FACT_ELEMENT_LENGTH of value:
+# a row written as a literal by its item count, any other by its length fact.
+# Rows of an array type only, without spreads, and only where the literal's
+# inventory was lost (a complete one gives more: each row's facts).
+# O(rows) indexed lookups; one projection.
+fc_array_length_hull=(n:CaptureWord @s:FactState value:int64 elements:array<int64>):>void=>$unsafe {
+    if elements.length =? 0 or tkind(fact_type(ntype(n))) not=? 'array' or tkind(fact_type(telem(fact_type(ntype(n))))) not=? 'array' {return}
+    if array_has_spread(n) or s.projections.length >=? FACT_CAP or fact_slot(s value) <? 0 {return}
+    let joined=FactBound()
+    loop j in [0..elements.length) {
+        let row=kid(n CaptureWord(j))
+        let b=FactBound()
+        if nodes.ptr[row].kind =? 'array' and nodes.ptr[row].aux =? 0 and nodes.ptr[row].b =? 0 and not array_has_spread(row) {
+            b=FactBound(nkids(row) nkids(row))
+        } else {
+            let v=elements[j]
+            if v =? 0 or fact_slot(s v) <? 0 {return}
+            let pi=fact_projection_find(s v (-1) false)
+            if pi <? 0 {return}
+            b=fact_bound(s s.projections[pi].value)
+        }
+        if b.wide {return}
+        joined=if j =? 0 {b} else {fact_hull(joined b n)}
+    }
+    if joined.wide or joined.lo <=? 0 and joined.hi >=? fact_length_max() {return}
+    joined.reason='missing'
+    joined.witness=0
+    fact_add_projection(@s FactProjection(value FACT_ELEMENT_LENGTH false fact_new(@s joined FactTerm(type=T_INT))))
 }
 fc_map_lit=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     let kt=struct_targ(CaptureWord(types.ptr[fact_type(ntype(n))].st) 0)
