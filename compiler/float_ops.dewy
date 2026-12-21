@@ -1515,6 +1515,16 @@ ff_eval_pure=(n:FloatWord):>FR=>$unsafe {
 ff_bound=(x0:FloatWord op:Tok other:FR ordered:bool):>void=>$unsafe {
     let x=x0
     loop x >? 0 and nodes.ptr[x].kind =? 'conv' and nodes.ptr[x].aux =? int32(int64(CV.float_)) and (not ff_is_f32(ntype(x)) or ff_is_f32(ntype(FloatWord(nodes.ptr[x].a)))) {x=FloatWord(nodes.ptr[x].a)}
+    # (`abs(y) <? c` puts y within c of zero, so finite for a finite c; at or below holds
+    # the same way, and `not (abs(y) >? c)` too, for the numbers)
+    let inner=ff_abs_arg(x)
+    if inner >? 0 {
+        if op =? 'lt' or op =? 'le' {
+            ff_bound(inner op other ordered)
+            ff_bound(inner (if op =? 'lt' {Tok.gt} else {Tok.ge}) FR((-other.hi) (-other.lo)) ordered)
+        }
+        return
+    }
     let l=ff_local(x)
     if l =? 0 {
         l=ff_field_key(x)
@@ -1551,6 +1561,15 @@ ff_bound=(x0:FloatWord op:Tok other:FR ordered:bool):>void=>$unsafe {
     else {return}
     if r.lo >? r.hi {return}
     ff_env[l]=r
+}
+# The argument of a library `abs` call on a float, else 0.
+ff_abs_arg=(n:FloatWord):>FloatWord=>$unsafe {
+    if n <=? 0 or nodes.ptr[n].kind not=? 'call' or nkids(n) not=? 1 or nodes.ptr[n].aux not=? 0 or nodes.ptr[n].sym <=? 0 {return 0}
+    let d=FloatWord(fns.ptr[FloatWord(nodes.ptr[n].sym)].decl)
+    if d =? 0 or not pos_in_lib(nodes.ptr[d].pos) or name_of(FloatWord(nodes.ptr[d].name)) not=? "abs" {return 0}
+    let a=kid(n 0)
+    if not is_float(ntype(a)) {return 0}
+    a
 }
 # The largest float below finite x (x itself otherwise).
 ff_below=(x:float64):>float64=>{
