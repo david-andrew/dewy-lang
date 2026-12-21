@@ -263,6 +263,9 @@ wit_slice_at=(n:WitnessNodeWord @s:FactState lo:WitnessNodeWord hi:WitnessNodeWo
     wit_slice_report(n @s lo hi length checks receiver lo_node hi_node inclusive clamp bytes)
     wit_plain=false
 }
+# (the ASCII needle wit_found_guard last found, or 0, and the position's name)
+let wit_found_needle:int64=0
+let wit_found_name:string=""
 # The guard for `text[eq + k..]` after `eq = text.find(part)`: `eq + k <=? text.length`, or
 # "" when the start is not a found position of base plus a constant. O(1).
 wit_found_guard=(lo_node:WitnessNodeWord base:string):>string=>$unsafe {
@@ -279,6 +282,19 @@ wit_found_guard=(lo_node:WitnessNodeWord base:string):>string=>$unsafe {
     if call <=? 0 or wit_text(kid(call 0)) not=? base {return ""}
     let start=wit_text(lo_node)
     if start =? "" {return ""}
+    wit_found_needle=0
+    wit_found_name=wit_text(x)
+    let needle=kid(call 1)
+    loop needle >? 0 and nodes.ptr[needle].kind =? 'conv' {needle=WitnessNodeWord(nodes.ptr[needle].a)}
+    # (an ASCII needle `k` bytes long: its byte match ends on a character boundary, fact_byte_find_boundaries)
+    if needle >? 0 and nodes.ptr[needle].kind =? 'str_lit' and nodes.ptr[needle].aux =? 0 and nkids(needle) =? 0 and node_sval(nodes.ptr[needle].op_ext) >=? 0 {
+        let bytes=name_of(WitnessNodeWord(node_sval(nodes.ptr[needle].op_ext))) as array<uint8>
+        let ascii=bytes.length >? 0
+        loop c in bytes {
+            if c >=? uint8(0x80) {ascii=false}
+        }
+        if ascii and int64(bytes.length) =? nodes.ptr[k].ival {wit_found_needle=needle}
+    }
     "{start} <=? {base}.length"
 }
 wit_slice_report=(n:WitnessNodeWord @s:FactState lo:WitnessNodeWord hi:WitnessNodeWord length:WitnessNodeWord checks:array<int64> receiver:WitnessNodeWord lo_node:WitnessNodeWord hi_node:WitnessNodeWord inclusive:bool clamp:bool bytes:bool):>void=>$unsafe {
@@ -332,6 +348,11 @@ wit_slice_report=(n:WitnessNodeWord @s:FactState lo:WitnessNodeWord hi:WitnessNo
             err_notes=kept
             err_notes.push([(-1) "note: `{base}.find` can give `{base}.length`, when the match ends inside the last character"])
             wit_bounds_help(relation guard "the position" "")
+            let needle=if wit_found_needle >? 0 {wit_text(wit_found_needle)} else {""}
+            let start_text=wit_text(lo_node)
+            if needle not=? "" and wit_found_name not=? "" and start_text not=? "" {
+                err_notes.push([(-1) "help: or search the bytes, `{wit_found_name} = ({base} as array<uint8>).find({needle} as array<uint8>)`, and take `{base}.byte_slice({start_text})`: a byte match of ASCII text ends on a character boundary, so that needs no check"])
+            }
         } else {wit_bounds_help(relation relation "the bounds" "")}
     }
     else {err_notes.push([(-1) "help: bind the sequence and endpoints to names, then use `xs[start..stop)` inside `if 0 <=? start <=? stop <=? xs.length`"])}

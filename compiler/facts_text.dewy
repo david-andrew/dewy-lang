@@ -278,6 +278,54 @@ fact_text_bytes_disjoint=(a:string b:string):>bool=>$unsafe {
     }
     false
 }
+# The bytes of a constant needle, `[b'=']` or `"=>" as array<uint8>`; [] for any other. O(needle).
+fact_byte_needle=(n0:TextWord):>array<int64>=>$unsafe {
+    let n=n0
+    loop _ in [0..4) {
+        if n <=? 0 {return []}
+        let k=nodes.ptr[n].kind
+        if k =? 'conv' or k =? 'cast' or k =? 'narrow' {n=TextWord(nodes.ptr[n].a)}
+        else if k =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN.to_bytes)) and nkids(n) =? 1 {n=kid(n 0)}
+        else {break}
+    }
+    if n <=? 0 {return []}
+    if nodes.ptr[n].kind =? 'str_lit' {
+        if nodes.ptr[n].aux not=? 0 or nkids(n) not=? 0 or node_sval(nodes.ptr[n].op_ext) <? 0 {return []}
+        let out:array<int64>=[]
+        loop c in (name_of(TextWord(node_sval(nodes.ptr[n].op_ext))) as array<uint8>) {out.push(int64(c))}
+        return out
+    }
+    if nodes.ptr[n].kind not=? 'array' or nkids(n) =? 0 or nkids(n) >? 64 {return []}
+    let out:array<int64>=[]
+    loop i in [0..nkids(n)) {
+        let e=kid(n i)
+        loop e >? 0 and nodes.ptr[e].kind =? 'conv' {e=TextWord(nodes.ptr[e].a)}
+        if e <=? 0 or nodes.ptr[e].kind not=? 'int_lit' or nodes.ptr[e].ival <? 0 or nodes.ptr[e].ival >? 255 {return []}
+        out.push(nodes.ptr[e].ival)
+    }
+    out
+}
+# `(text as array<uint8>).find(needle)` found at p, for a constant needle: text is UTF-8, so p is a
+# char boundary when the needle's first byte starts a character, and p + needle.length is when its
+# last byte is ASCII (no continuation byte follows one); `text.byte_slice(p + 1)` after finding
+# `[b'=']` needs no check. Only for a string's byte view, never a mutable byte array. O(needle).
+fact_byte_find_boundaries=(n:TextWord values:array<int64> payload:TextWord @s:FactState):>void=>$unsafe {
+    if values.length <? 2 or payload =? 0 or s.projections.length + 3 >=? FACT_CAP {return}
+    let pi=fact_projection_origin(s values[0])
+    if pi <? 0 or s.projections[pi].selector not=? FACT_BYTE_VIEW {return}
+    let needle=fact_byte_needle(kid(n 1))
+    if needle.length =? 0 {return}
+    let view=values[0]
+    if needle[0] <? 0x80 or needle[0] >=? 0xc0 {fact_add_projection(@s FactProjection(payload FACT_CHAR_BOUNDARY false view))}
+    if needle[needle.length - 1] <? 0x80 {
+        let k=TextWord(needle.length)
+        # (its interval comes from the differences: a shifted bound could pass FACT_MAX)
+        let after=fact_new(@s FactBound() FactTerm('plus' payload fact_constant(@s k) n T_INT))
+        fact_difference(@s after payload k n)
+        fact_difference(@s payload after (-k) n)
+        fact_add_projection(@s FactProjection(after FACT_CHAR_BOUNDARY false view))
+    }
+}
 fact_search_result=(n:TextWord result:TextWord values:array<int64> @s:FactState):>void=>$unsafe {
     if s.conditional.length >=? 32 {return}
     if fact_search_predicate =? 0 {
@@ -306,6 +354,7 @@ fact_search_result=(n:TextWord result:TextWord values:array<int64> @s:FactState)
             if y.lo =? y.hi {fact_difference(@s extent last y.lo n)}
         }
         s.conditional.push(ResultEvidence(selector tag fact_text_bounds_predicate [first last] [T_INT T_INT] payload T_INT))
+        fact_byte_find_boundaries(n values payload @s)
         return
     }
     if not fact_text_search_call(n) {
@@ -725,6 +774,10 @@ fact_char_boundary=(@s:FactState view:TextWord length:TextWord at:TextWord):>boo
     }
     let cb=fact_projection_find(s at FACT_CHAR_BOUNDARY false)
     if cb >=? 0 and s.projections[cb].value =? view {return true}
+    # (or a position the facts equate with one: a byte find's match end, fact_byte_find_boundaries)
+    loop p in s.projections {
+        if p.selector =? FACT_CHAR_BOUNDARY and p.value =? view and p.base not=? at and fact_compare(s 'le' at p.base) =? 1 and fact_compare(s 'ge' at p.base) =? 1 {return true}
+    }
     let byte=fact_project(@s view at true T_U8)
     let b=fact_bound(s byte)
     if b.hi <? 0x80 or b.lo >=? 0xc0 {return true}
