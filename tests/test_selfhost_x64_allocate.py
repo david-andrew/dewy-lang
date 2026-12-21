@@ -82,7 +82,7 @@ main = ():
     # Real analysis supplies coalescing hints, canonical zero, cold calls and vectors.
     loop priority in [false, true]:
         ir = IrFn(name="hints", nparams=2, vtypes=[i8(0), i8(0), i8(3), i8(0), i8(0), i8(0)], kval=[0, 0, 0],
-                  code=[Ins(.checked_sub, 0, 3, 2, 0, 0, 9), Ins(.add, 0, 4, 3, 1), Ins(.mov, 0, 5, 4), Ins(.ret, 0, -1, 5)])
+                  code=[Ins(.checked_sub, 0, 3, 2, 0, 0, imm=9), Ins(.add, 0, 4, 3, 1), Ins(.mov, 0, 5, 4), Ins(.ret, 0, -1, 5)])
         backend_analyze(ir, layouts, false, false, false, true)
         ra_on = true
         ra_dump = "hints"

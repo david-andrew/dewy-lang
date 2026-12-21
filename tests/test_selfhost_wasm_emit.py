@@ -43,7 +43,7 @@ main = ():
     # return the same status rather than silently producing an instruction.
     loop tag in [0..107):
         loop ty in [-1, 0, 1, 2]:
-            ins = Ins(Op(tag), ty=i32(ty), dst=6, a=0, b=2, c=1, imm=1, pos=1)
+            ins = Ins(Op(tag), ty=i8(ty), dst=6, a=0, b=2, c=1, imm=1, pos=1)
             if ins.op == .vop: ins.imm = 32 | VOP_SPLAT_B | VOP_SPLAT_C
             if ins.op == .load or ins.op == .store: ins.c = 8
             f.code = [ins]
@@ -71,7 +71,7 @@ main = ():
                     run(f)
     loop op in [Op.calli, Op.callc]:
         loop ty in [-1, 0, 1, 2]:
-            f.code = [Ins(op, ty=i32(ty), dst=-1, a=0, b=3, c=0, pos=3), Ins(op, ty=i32(ty), dst=6, a=0, b=3, c=1, pos=2)]
+            f.code = [Ins(op, ty=i8(ty), dst=-1, a=0, b=3, c=0, pos=3), Ins(op, ty=i8(ty), dst=6, a=0, b=3, c=1, pos=2)]
             run(f)
     # Overflow encodings, signed and unsigned; IEEE bits and LEB boundaries.
     loop op in [Op.checked_add, Op.checked_sub, Op.checked_mul]:

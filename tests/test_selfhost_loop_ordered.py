@@ -66,7 +66,7 @@ use 'ir_types.dewy'
 use 'ir_builders.dewy'
 ins = (op: Op, ty: int = 0, dst: int = 0, a: int = 0, b: int = 0, c: int = 0, uses: int[] = []) -> Ins:
     use_of.push(uses)
-    Ins(op=op, ty=i32(ty), dst=i32(dst), a=i32(a), b=i32(b), c=i32(c), imm=use_of.len() - 1)
+    Ins(op=op, ty=i8(ty), dst=i32(dst), a=i32(a), b=i32(b), c=i32(c), imm=use_of.len() - 1)
 row = (code: Ins[], L: CLoop, shl_at: int, load_at: int):
     print("{lx_record_index(code, L, shl_at)} {lx_record_stride(code, L, code[load_at])}")
 main = ():

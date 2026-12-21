@@ -46,9 +46,9 @@ setup = (name: str, nv: int, sizes: i32[]):
 
 # The entry: SRA then the rewrite group, folding through replaced lanes.
 setup("fold", 12, [i32(16)])
-ir.code = [Ins(.slot, VI, 2, 0, 0, 0, 0), Ins(.iconst, VI, 3, 0, 0, 0, 5),
-           Ins(.store, VI, 0, 2, 3, 8, 0), Ins(.store, VI, 0, 2, 0, 8, 8),
-           Ins(.load, VI, 4, 2, 0, 8, 0), Ins(.load, VI, 5, 2, 0, 8, 8),
+ir.code = [Ins(.slot, VI, 2, 0, 0, 0, 0), Ins(.iconst, VI, 3, 0, 0, 0, imm=5),
+           Ins(.store, VI, 0, 2, 3, 8, 0), Ins(.store, VI, 0, 2, 0, 8, imm=8),
+           Ins(.load, VI, 4, 2, 0, 8, 0), Ins(.load, VI, 5, 2, 0, 8, imm=8),
            Ins(.add, VI, 6, 4, 5, 0, 0), Ins(.mul, VI, 7, 6, 4, 0, 0),
            Ins(.ret, 0, 0, 7, 0, 0, 0)]
 optimize()
@@ -68,7 +68,7 @@ print("retry {sra_retry}")
 setup("control", 12, [])
 ir.code = [Ins(.iconst, VI, 2, 0, 0, 0, 0), Ins(.block), Ins(.loop),
            Ins(.add, VI, 2, 2, 1, 0, 0), Ins(.lts, VI, 3, 2, 0, 0, 0),
-           Ins(.iconst, VI, 4, 0, 0, 0, 9), Ins(.brif, 0, 0, 3, 0, 0, 0),
+           Ins(.iconst, VI, 4, 0, 0, 0, imm=9), Ins(.brif, 0, 0, 3, 0, 0, 0),
            Ins(.end), Ins(.end), Ins(.ret, 0, 0, 2, 0, 0, 0)]
 optimize()
 dump_ir()

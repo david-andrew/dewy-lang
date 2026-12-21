@@ -22,10 +22,10 @@ lx_splat=(@pre:array<Ins> @vmap:dict<int64 int64> u:VecWord k:VecWord ty:VecWord
     let src=u
     if is_kv(u) {
         src=vreg(VI)
-        pre.push(Ins('iconst' VI VecI32(src) 0 0 0 kv_of(u)))
+        pre.push(Ins('iconst' VI VecI32(src) 0 0 0 0 kv_of(u)))
     }
     let v=vreg(ty)
-    pre.push(Ins('vsplat' VecI32(ty) VecI32(v) VecI32(src) 0 0 k))
+    pre.push(Ins('vsplat' int8<overflow='wrap'>(ty) VecI32(v) VecI32(src) 0 0 0 k))
     vmap[u]=v
     v
 }
@@ -75,14 +75,14 @@ lx_vec_emit=(code:array<Ins> L:CLoop checks:array<LCheck> plan:VPlan @out:array<
     let s=prelude_sym(intern("__cpu_avx2"))
     if s =? 0 or syms.ptr[s].kind not=? 'global' {ice("missing runtime global __cpu_avx2")}
     let ga=vreg(VI)
-    out.push(Ins('gaddr' VI VecI32(ga) 0 0 0 global_addr_off(VecWord(syms.ptr[s].ref))))
+    out.push(Ins('gaddr' VI VecI32(ga) 0 0 0 0 global_addr_off(VecWord(syms.ptr[s].ref))))
     let avx=vreg(VI)
     out.push(Ins('load' VI VecI32(avx) VecI32(ga) 0 1 0))
     out.push(Ins('block'))
     lx_fail(@out lx_bin(@out 'eq' avx k_vreg(0)))
     lx_vloop(code L checks plan bases VY @out start_ctr)
     out.push(Ins('vzu'))
-    out.push(Ins('br' 0 0 0 0 0 1))
+    out.push(Ins('br' 0 0 0 0 0 0 1))
     out.push(Ins('end'))
     if not plan.avx_only {lx_vloop(code L checks plan bases VX @out start_ctr)}
     out.push(Ins('end'))
@@ -289,10 +289,10 @@ lx_vloop=(code:array<Ins> L:CLoop checks:array<LCheck> plan:VPlan bases:array<in
         if o_defines(op) and d not=? ctr and plan.index_defs.contains(d) {continue}
         if op =? 'fconst' or op =? 'iconst' {
             let c=vreg(VecWord(ins.ty))
-            pre.push(Ins(op ins.ty VecI32(c) 0 0 0 ins.imm))
+            pre.push(Ins(op ins.ty VecI32(c) 0 0 0 0 ins.imm))
             let k:VecWord=if op =? 'iconst' {if plan.es =? 4 {2} else {3}} else if VecWord(ins.ty) =? VS {0} else {1}
             let v=vreg(ty)
-            pre.push(Ins('vsplat' VecI32(ty) VecI32(v) VecI32(c) 0 0 k))
+            pre.push(Ins('vsplat' int8<overflow='wrap'>(ty) VecI32(v) VecI32(c) 0 0 0 k))
             vmap[d]=v
             kind[d]=k
             continue
@@ -302,7 +302,7 @@ lx_vloop=(code:array<Ins> L:CLoop checks:array<LCheck> plan:VPlan bases:array<in
             let v=vreg(ty)
             let stride=plan.strides.ptr[memory_index]
             let index=if stride =? 0 {ctr} else {lx_bin(@body 'mul' ctr k_vreg(stride))}
-            body.push(Ins('vld' VecI32(ty) VecI32(v) VecI32(bases.ptr[memory_index]) VecI32(index) VecI32(k | (stride << 8)) ins.imm))
+            body.push(Ins('vld' int8<overflow='wrap'>(ty) VecI32(v) VecI32(bases.ptr[memory_index]) VecI32(index) VecI32(k | (stride << 8)) 0 ins.imm))
             memory_index+=1
             vmap[d]=v
             kind[d]=k
@@ -312,7 +312,7 @@ lx_vloop=(code:array<Ins> L:CLoop checks:array<LCheck> plan:VPlan bases:array<in
             let k=lx_kind_of_mode(VecWord(ins.c))
             let val=VecWord(ins.b)
             let vv=lx_splat(@pre @vmap val k ty)
-            body.push(Ins('vst' VecI32(ty) VecI32(ctr) VecI32(bases.ptr[memory_index]) VecI32(vv) VecI32(k) ins.imm))
+            body.push(Ins('vst' int8<overflow='wrap'>(ty) VecI32(ctr) VecI32(bases.ptr[memory_index]) VecI32(vv) VecI32(k) 0 ins.imm))
             memory_index+=1
             continue
         }
@@ -324,7 +324,7 @@ lx_vloop=(code:array<Ins> L:CLoop checks:array<LCheck> plan:VPlan bases:array<in
         if op =? 'shl' or op =? 'shrs' or op =? 'shru' {
             let xa=lx_splat(@pre @vmap VecWord(ins.a) 3 ty)
             let v=vreg(ty)
-            body.push(Ins('vbin' VecI32(ty) VecI32(v) VecI32(xa) ins.b VecI32(if op =? 'shl' {12} else if op =? 'shru' {13} else {14}) 3))
+            body.push(Ins('vbin' int8<overflow='wrap'>(ty) VecI32(v) VecI32(xa) ins.b VecI32(if op =? 'shl' {12} else if op =? 'shru' {13} else {14}) 0 3))
             vmap[d]=v
             kind[d]=3
             continue
@@ -333,7 +333,7 @@ lx_vloop=(code:array<Ins> L:CLoop checks:array<LCheck> plan:VPlan bases:array<in
             let k:VecWord=if VecWord(ins.ty) =? VS {0} else {1}
             let xa=lx_splat(@pre @vmap VecWord(ins.a) k ty)
             let v=vreg(ty)
-            body.push(Ins('vbin' VecI32(ty) VecI32(v) VecI32(xa) VecI32(xa) 9 k))
+            body.push(Ins('vbin' int8<overflow='wrap'>(ty) VecI32(v) VecI32(xa) VecI32(xa) 9 0 k))
             vmap[d]=v
             kind[d]=k
             continue
@@ -344,7 +344,7 @@ lx_vloop=(code:array<Ins> L:CLoop checks:array<LCheck> plan:VPlan bases:array<in
             let signbit:VecWord=if k =? 0 {2147483648} else {-9223372036854775807-1}
             let mask=lx_splat(@pre @vmap k_vreg(signbit) k+2 ty)
             let v=vreg(ty)
-            body.push(Ins('vbin' VecI32(ty) VecI32(v) VecI32(xa) VecI32(mask) 8 k))
+            body.push(Ins('vbin' int8<overflow='wrap'>(ty) VecI32(v) VecI32(xa) VecI32(mask) 8 0 k))
             vmap[d]=v
             kind[d]=k
             continue
@@ -352,20 +352,20 @@ lx_vloop=(code:array<Ins> L:CLoop checks:array<LCheck> plan:VPlan bases:array<in
         let ri=lx_reds.index_of(d) ?? (-1)
         if ri >=? 0 and ins.ty =? VF {
             let x=if ins.a =? ins.dst {VecWord(ins.b)} else {VecWord(ins.a)}
-            body.push(Ins('vbin' VF VecI32(d) VecI32(d) VecI32(vmap[x]) VecI32(if ins.a =? ins.dst {10} else {11}) 1))
+            body.push(Ins('vbin' VF VecI32(d) VecI32(d) VecI32(vmap[x]) VecI32(if ins.a =? ins.dst {10} else {11}) 0 1))
             continue
         }
         if ri >=? 0 and ins.ty =? VI {
             if racc.ptr[ri] <? 0 {
                 let z=vreg(VI)
                 let iden:VecWord=if lx_red_ops.ptr[ri] =? 'and_' {-1} else {0}
-                pre.push(Ins('iconst' VI VecI32(z) 0 0 0 iden))
+                pre.push(Ins('iconst' VI VecI32(z) 0 0 0 0 iden))
                 racc[ri]=vreg(ty)
-                pre.push(Ins('vsplat' VecI32(ty) VecI32(racc.ptr[ri]) VecI32(z) 0 0 3))
+                pre.push(Ins('vsplat' int8<overflow='wrap'>(ty) VecI32(racc.ptr[ri]) VecI32(z) 0 0 0 3))
             }
             let x=if VecWord(ins.a) =? d {VecWord(ins.b)} else {VecWord(ins.a)}
             let ro:VecWord=if lx_red_ops.ptr[ri] =? 'and_' {6} else if lx_red_ops.ptr[ri] =? 'or_' {7} else if lx_red_ops.ptr[ri] =? 'xor' {8} else {0}
-            body.push(Ins('vbin' VecI32(ty) VecI32(racc.ptr[ri]) VecI32(racc.ptr[ri]) VecI32(vmap[x]) VecI32(ro) 3))
+            body.push(Ins('vbin' int8<overflow='wrap'>(ty) VecI32(racc.ptr[ri]) VecI32(racc.ptr[ri]) VecI32(vmap[x]) VecI32(ro) 0 3))
             continue
         }
         let k:VecWord=-1
@@ -386,7 +386,7 @@ lx_vloop=(code:array<Ins> L:CLoop checks:array<LCheck> plan:VPlan bases:array<in
         let xa=lx_splat(@pre @vmap VecWord(ins.a) k ty)
         let xb=lx_splat(@pre @vmap VecWord(ins.b) k ty)
         let v=vreg(ty)
-        body.push(Ins('vbin' VecI32(ty) VecI32(v) VecI32(xa) VecI32(xb) VecI32(vo) k))
+        body.push(Ins('vbin' int8<overflow='wrap'>(ty) VecI32(v) VecI32(xa) VecI32(xb) VecI32(vo) 0 k))
         vmap[d]=v
         kind[d]=k
     }
@@ -404,10 +404,10 @@ lx_vloop=(code:array<Ins> L:CLoop checks:array<LCheck> plan:VPlan bases:array<in
         out.push(Ins('slot' VI VecI32(sa) VecI32(sl) 0 0 0))
         let z=vreg(VI)
         out.push(Ins('iconst' VI VecI32(z) 0 0 0 0))
-        out.push(Ins('vst' VecI32(ty) VecI32(z) VecI32(sa) VecI32(racc.ptr[ri]) 3 0))
+        out.push(Ins('vst' int8<overflow='wrap'>(ty) VecI32(z) VecI32(sa) VecI32(racc.ptr[ri]) 3 0))
         loop j in [0..lanes) {
             let t=vreg(VI)
-            out.push(Ins('load' VI VecI32(t) VecI32(sa) 0 8 j*8))
+            out.push(Ins('load' VI VecI32(t) VecI32(sa) 0 8 0 j*8))
             out.push(Ins(lx_red_ops.ptr[ri] VI VecI32(acc) VecI32(acc) VecI32(t) 0 0))
         }
     }

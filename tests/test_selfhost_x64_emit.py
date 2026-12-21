@@ -83,7 +83,7 @@ main = ():
     f = IrFn(nparams=6, ret=0, vtypes=types, args=[i32(0), i32(1), i32(2), i32(3), i32(4), i32(5)], kval=fill(0, 13), slot_size=[i32(8), i32(16), i32(32), i32(4096)], slot_align=[i32(8), i32(16), i32(32), i32(64)], decl_pos=1)
     loop tag in [0..layouts.len()):
         loop ty in [0, 1, 2]:
-            ins = Ins(Op(tag), ty=i32(ty), dst=6, a=0, b=2, c=1, imm=1, pos=2)
+            ins = Ins(Op(tag), ty=i8(ty), dst=6, a=0, b=2, c=1, imm=1, pos=2)
             if ins.op == .vop: ins.imm = 32 | VOP_SPLAT_B | VOP_SPLAT_C
             if ins.op == .load or ins.op == .store: ins.c = 8
             if ins.op == .br or ins.op == .brif or ins.op == .brtable: ins.imm = 0

@@ -128,8 +128,8 @@ def test_known_callback_ir(compiler, tmp_path):
 ir_begin("known", 0)
 ir.vtypes = [i8(0), i8(0), i8(0), i8(0)]
 ir.args = [i32(1)]
-ir.code = [Ins(.faddr, 0, 0, 0, 0, 0, 123),
-           Ins(.iconst, 0, 1, 0, 0, 0, 41),
+ir.code = [Ins(.faddr, 0, 0, 0, 0, 0, imm=123),
+           Ins(.iconst, 0, 1, 0, 0, 0, imm=41),
            Ins(.mov, 0, 3, 0, 0, 0, 0),
            Ins(.calli, 0, 2, 0, 1, 3, 0),
            Ins(.ret, 0, 0, 2, 0, 0, 0)]
@@ -143,7 +143,7 @@ optimize()
 dump_ir()
 ir_begin("foreign", 2)
 ir.vtypes = [i8(0), i8(0)]
-ir.code = [Ins(.faddr, 0, 0, 0, 0, 0, 123),
+ir.code = [Ins(.faddr, 0, 0, 0, 0, 0, imm=123),
            Ins(.callc, 0, 1, 0, 0, 0, 0), Ins(.ret, 0, 0, 1, 0, 0, 0)]
 optimize()
 dump_ir()

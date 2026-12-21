@@ -152,9 +152,9 @@ main = ():
     # Cycles, cold calls and out-of-map calls: only ordinary direct callees order.
     reset()
     fs = [make_fn(0), make_fn(1), make_fn(2), make_fn(3)]
-    fs[0].code = [Ins(.call, 0, 0, 0, 0, 0, 1), Ins(.call, 0, 0, 0, 0, 1, 3), Ins(.call, 0, 0, 0, 0, 0, 99)]
-    fs[1].code = [Ins(.call, 0, 0, 0, 0, 0, 2)]
-    fs[2].code = [Ins(.call, 0, 0, 0, 0, 0, 1)]
+    fs[0].code = [Ins(.call, 0, 0, 0, 0, 0, imm=1), Ins(.call, 0, 0, 0, 0, 1, imm=3), Ins(.call, 0, 0, 0, 0, 0, imm=99)]
+    fs[1].code = [Ins(.call, 0, 0, 0, 0, 0, imm=2)]
+    fs[2].code = [Ins(.call, 0, 0, 0, 0, 0, imm=1)]
     rel_by_index = [0, 1, 2, 3]
     assert(callee_order(fs) == [2, 1, 0, 3], "callee DFS cycle order")
     # Release snapshots survive optimization and queue publication.
@@ -175,9 +175,9 @@ main = ():
     # Reachability keeps exports, checked helpers and address-taken functions.
     reset()
     loop n in [5, 1, 7, 2, 9, 4]: emit_queue.push(make_fn(n))
-    emit_queue[0].code = [Ins(.call, 0, 0, 0, 0, 0, 1)]
-    emit_queue[1].code = [Ins(.faddr, 0, 0, 0, 0, 0, 7)]
-    emit_queue[2].code = [Ins(.checked_mul, 0, 0, 0, 0, 0, 2)]
+    emit_queue[0].code = [Ins(.call, 0, 0, 0, 0, 0, imm=1)]
+    emit_queue[1].code = [Ins(.faddr, 0, 0, 0, 0, 0, imm=7)]
+    emit_queue[2].code = [Ins(.checked_mul, 0, 0, 0, 0, 0, imm=2)]
     emit_queue[4].export_name = "entry"
     emit_queue_rel = [true, false, true, false, true, false]
     old = emit_queue

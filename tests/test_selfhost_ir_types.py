@@ -26,7 +26,7 @@ DRIVER = r'''main = ():
         op = Op(i)
         print("{int(op)} {op}")
     fn = IrFn(name="f", ret=-1, fn_index=9, cabi=true, noinline=true, raw_mem=true, export_name="export", nparams=2, decl_pos=42)
-    fn.code.push(Ins(.store, 1, 2, 3, 4, 128, -9223372036854775808, 17))
+    fn.code.push(Ins(.store, 1, 2, 3, 4, 128, imm=-9223372036854775808, pos=17))
     fn.args.push(7)
     fn.vtypes.push(3)
     fn.slot_size.push(16)
@@ -58,8 +58,8 @@ DRIVER = r'''main = ():
     print("{plans[0].first} {plans[0].last} {plans[0].ndef} {plans[0].nuse} {plans[0].weight} {plans[0].next_start} {plan.last}")
 '''
 EXPECTED = (
-    "40 120 32\n"
-    "0 4 8 12 16 20 24 32\n"
+    "32 120 32\n"
+    "0 1 4 8 12 16 24 20\n"
     "0 8 16 24 32 40 48 56 64 65 72 80 88 96 104 112\n"
     "0 4 8 12 24 16\n"
     "nop 0 0 0 0 0 0 0\n"

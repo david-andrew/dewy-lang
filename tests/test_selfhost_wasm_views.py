@@ -24,11 +24,11 @@ main = ():
                 f.vtypes[v] = i8(ty)
                 f.vtypes[v + count] = i8(ty)
                 f.vtypes[v + count * 2] = i8(ty)
-                f.code.push(Ins(if ty == 0: Op.iconst else: Op.fconst, ty=i32(ty), dst=i32(v), imm=v))
+                f.code.push(Ins(if ty == 0: Op.iconst else: Op.fconst, ty=i8(ty), dst=i32(v), imm=v))
             loop v in [0..count):
-                f.code.push(Ins(.mov, ty=i32(v % 3), dst=i32(v + count), a=i32(v)))
+                f.code.push(Ins(.mov, ty=i8(v % 3), dst=i32(v + count), a=i32(v)))
             loop v in [0..count):
-                f.code.push(Ins(.mov, ty=i32(v % 3), dst=i32(v + count * 2), a=i32(v + count)))
+                f.code.push(Ins(.mov, ty=i8(v % 3), dst=i32(v + count * 2), a=i32(v + count)))
         snapshot = f
         bytes = wasm_body(f)
         assert(snapshot.vtypes == f.vtypes and snapshot.code.len() == f.code.len(), "IR snapshot")

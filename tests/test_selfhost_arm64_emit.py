@@ -55,7 +55,7 @@ main = ():
     # Every opcode, supported or diagnosed, with scalar types and control shapes.
     loop tag in [0..ir_operand_layout.len()):
         loop ty in [0, 1, 2]:
-            ins = Ins(Op(tag), ty=i32(ty), dst=6, a=0, b=2, c=1, imm=1, pos=2)
+            ins = Ins(Op(tag), ty=i8(ty), dst=6, a=0, b=2, c=1, imm=1, pos=2)
             if ins.op == .vop: ins.imm = 32 | VOP_SPLAT_B | VOP_SPLAT_C
             if ins.op == .load or ins.op == .store: ins.c = 8
             if ins.op == .br or ins.op == .brif or ins.op == .brtable: ins.imm = 0

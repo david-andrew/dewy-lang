@@ -46,7 +46,7 @@ main = ():
         loop ty in [0..3):
             loop dst in [0, 1]:
                 loop ret in [-1, 0, 1]:
-                    r = run([Ins(.block), Ins(.call, imm=7), Ins(.mov, i32(ty), i32(dst), i32(source)), Ins(.br, pos=53), Ins(.end), Ins(.ret, a=i32(ret), pos=59)], types)
+                    r = run([Ins(.block), Ins(.call, imm=7), Ins(.mov, i8(ty), i32(dst), i32(source)), Ins(.br, pos=53), Ins(.end), Ins(.ret, a=i32(ret), pos=59)], types)
                     source_ty = int(types[source])
                     if source_ty == 3: source_ty = 0
                     changed = ret >= 0 and dst == ret and ty == source_ty and source != ret

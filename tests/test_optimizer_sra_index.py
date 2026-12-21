@@ -26,9 +26,9 @@ loop nv in [8, 1024, 9]:
     setup("alias", nv)
     ir.code = [Ins(.slot, VI, 0, 0, 0, 0, 0),
                Ins(.mov, VI, 1, 0, 0, 0, 0),
-               Ins(.iconst, VI, 2, 0, 0, 0, 8),
+               Ins(.iconst, VI, 2, 0, 0, 0, imm=8),
                Ins(.add, VI, 3, 1, 2, 0, 0),
-               Ins(.iconst, VI, 4, 0, 0, 0, 42),
+               Ins(.iconst, VI, 4, 0, 0, 0, imm=42),
                Ins(.store, VI, 0, 3, 4, 8, 0),
                Ins(.load, VI, 5, 3, 0, 8, 0),
                Ins(.ret, 0, 0, 5, 0, 0, 0)]
@@ -39,7 +39,7 @@ loop nv in [8, 1024, 9]:
 # cannot silently turn this into a register-only slot.
 setup("forward_escape", 8)
 ir.args = [i32(0)]
-ir.code = [Ins(.call, VI, -1, 0, 1, 0, 77),
+ir.code = [Ins(.call, VI, -1, 0, 1, 0, imm=77),
            Ins(.slot, VI, 0, 0, 0, 0, 0),
            Ins(.load, VI, 1, 0, 0, 8, 0),
            Ins(.ret, 0, 0, 1, 0, 0, 0)]
@@ -51,7 +51,7 @@ dump_ir()
 setup("forward_constant", 8)
 ir.code = [Ins(.slot, VI, 0, 0, 0, 0, 0),
            Ins(.add, VI, 2, 0, 1, 0, 0),
-           Ins(.iconst, VI, 1, 0, 0, 0, 8),
+           Ins(.iconst, VI, 1, 0, 0, 0, imm=8),
            Ins(.load, VI, 3, 2, 0, 8, 0),
            Ins(.ret, 0, 0, 3, 0, 0, 0)]
 o_sra()
@@ -79,7 +79,7 @@ dump_ir()
 # use appears before the chain's definitions (the slot escapes through it).
 setup("long_chain", 4096)
 ir.args = [i32(4000)]
-ir.code = [Ins(.call, VI, -1, 0, 1, 0, 77), Ins(.slot, VI, 0, 0, 0, 0, 0)]
+ir.code = [Ins(.call, VI, -1, 0, 1, 0, imm=77), Ins(.slot, VI, 0, 0, 0, 0, 0)]
 loop i in [1..4001): ir.code.push(Ins(.mov, VI, i32(i), i32(i - 1), 0, 0, 0))
 ir.code.push(Ins(.ret, 0, 0, -1, 0, 0, 0))
 o_sra()

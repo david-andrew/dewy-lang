@@ -221,8 +221,8 @@ sra_emit=(@out:array<Ins> ins:Ins):>void=>$unsafe {
 sra_as_ty=(@out:array<Ins> x:SraWord ty:SraWord):>SraWord=>$unsafe {
     if vtype(x) =? ty {return x}
     let t=SraWord(vreg(ty))
-    if ty not=? VI {sra_emit(@out Ins('bits2f' SraI32(ty) SraI32(t) SraI32(x) 0 0 0))}
-    else {sra_emit(@out Ins('f2bits' SraI32(vtype(x)) SraI32(t) SraI32(x) 0 0 0))}
+    if ty not=? VI {sra_emit(@out Ins('bits2f' int8<overflow='wrap'>(ty) SraI32(t) SraI32(x) 0 0 0))}
+    else {sra_emit(@out Ins('f2bits' int8<overflow='wrap'>(vtype(x)) SraI32(t) SraI32(x) 0 0 0))}
     t
 }
 
@@ -315,8 +315,8 @@ sra_keep=(v:SraWord):>void=>$unsafe {
 
 # Zero lanes as their vreg types.
 sra_zero_lane=(@out:array<Ins> t:SraWord):>void=>$unsafe {
-    if vtype(t) not=? VI {sra_emit(@out Ins('fconst' SraI32(vtype(t)) SraI32(t) 0 0 0 0))}
-    else {sra_emit(@out Ins('mov' SraI32(VI) SraI32(t) SraI32(k_vreg(0)) 0 0 0))}
+    if vtype(t) not=? VI {sra_emit(@out Ins('fconst' int8<overflow='wrap'>(vtype(t)) SraI32(t) 0 0 0 0))}
+    else {sra_emit(@out Ins('mov' VI SraI32(t) SraI32(k_vreg(0)) 0 0 0))}
 }
 
 # O(N + U + A + M + output): one definition index, one use walk, and a
@@ -553,12 +553,12 @@ sra_rewrite=(code:ptr<Ins> count:int64 nv:int64 ns:int64 pending_n:int64):>void=
                     let width=sra_slots[SraWord(sra_values[a].slot)].width
                     let ty=if width =? 8 {VF} else {VS}
                     let x=sra_lane_of(a SraWord(ins[0].imm) >> (sra_shift(width) & 63))
-                    if c & M_FLOAT not=? 0 {sra_emit(@out Ins('mov' SraI32(ty) SraI32(d) SraI32(sra_as_ty(@out x ty)) 0 0 0))}
-                    else if width =? 8 {sra_emit(@out Ins('mov' SraI32(VI) SraI32(d) SraI32(sra_as_ty(@out x VI)) 0 0 0))}
+                    if c & M_FLOAT not=? 0 {sra_emit(@out Ins('mov' int8<overflow='wrap'>(ty) SraI32(d) SraI32(sra_as_ty(@out x ty)) 0 0 0))}
+                    else if width =? 8 {sra_emit(@out Ins('mov' VI SraI32(d) SraI32(sra_as_ty(@out x VI)) 0 0 0))}
                     else {
                         let conv:Op=if width =? 1 {'zext8'} else if width =? 2 {'zext16'} else {'zext32'}
                         if c & M_SIGNED not=? 0 {conv=if width =? 1 {'sext8'} else if width =? 2 {'sext16'} else {'sext32'}}
-                        sra_emit(@out Ins(conv SraI32(VI) SraI32(d) SraI32(sra_as_ty(@out x VI)) 0 0 0))
+                        sra_emit(@out Ins(conv VI SraI32(d) SraI32(sra_as_ty(@out x VI)) 0 0 0))
                     }
                 } else {out.push(ins[0])}
             }
@@ -568,7 +568,7 @@ sra_rewrite=(code:ptr<Ins> count:int64 nv:int64 ns:int64 pending_n:int64):>void=
                     let b=SraWord(ins[0].b)
                     if sra_address(b) >=? 0 {sra_nested=true}
                     let x=sra_lane_of(a SraWord(ins[0].imm) >> (sra_shift(sra_slots[SraWord(sra_values[a].slot)].width) & 63))
-                    sra_emit(@out Ins('mov' SraI32(vtype(x)) SraI32(x) SraI32(sra_as_ty(@out b SraWord(vtype(x)))) 0 0 0))
+                    sra_emit(@out Ins('mov' int8<overflow='wrap'>(vtype(x)) SraI32(x) SraI32(sra_as_ty(@out b SraWord(vtype(x)))) 0 0 0))
                 } else {out.push(ins[0])}
             }
             <'vop'> => {
@@ -585,7 +585,7 @@ sra_rewrite=(code:ptr<Ins> count:int64 nv:int64 ns:int64 pending_n:int64):>void=
                             if sra_is_p(b) {x=sra_as_ty(@out sra_lane_of(b i) VS)}
                             else {
                                 x=SraWord(vreg(VS))
-                                sra_emit(@out Ins('load' SraI32(VS) SraI32(x) SraI32(b) 0 SraI32(4 | M_FLOAT) i * 4))
+                                sra_emit(@out Ins('load' VS SraI32(x) SraI32(b) 0 SraI32(4 | M_FLOAT) 0 i * 4))
                             }
                         }
                         let y=c
@@ -593,15 +593,15 @@ sra_rewrite=(code:ptr<Ins> count:int64 nv:int64 ns:int64 pending_n:int64):>void=
                             if sra_is_p(c) {y=sra_as_ty(@out sra_lane_of(c i) VS)}
                             else {
                                 y=SraWord(vreg(VS))
-                                sra_emit(@out Ins('load' SraI32(VS) SraI32(y) SraI32(c) 0 SraI32(4 | M_FLOAT) i * 4))
+                                sra_emit(@out Ins('load' VS SraI32(y) SraI32(c) 0 SraI32(4 | M_FLOAT) 0 i * 4))
                             }
                         }
                         let r=SraWord(vreg(VS))
-                        sra_emit(@out Ins(fop SraI32(VS) SraI32(r) SraI32(x) SraI32(y) 0 0))
+                        sra_emit(@out Ins(fop VS SraI32(r) SraI32(x) SraI32(y) 0 0))
                         if sra_is_p(a) {
                             let t=sra_lane_of(a i)
-                            sra_emit(@out Ins('mov' SraI32(vtype(t)) SraI32(t) SraI32(sra_as_ty(@out r SraWord(vtype(t)))) 0 0 0))
-                        } else {sra_emit(@out Ins('store' SraI32(VS) 0 SraI32(a) SraI32(r) SraI32(4 | M_FLOAT) i * 4))}
+                            sra_emit(@out Ins('mov' int8<overflow='wrap'>(vtype(t)) SraI32(t) SraI32(sra_as_ty(@out r SraWord(vtype(t)))) 0 0 0))
+                        } else {sra_emit(@out Ins('store' VS 0 SraI32(a) SraI32(r) SraI32(4 | M_FLOAT) 0 i * 4))}
                     }
                 } else {out.push(ins[0])}
             }
@@ -621,7 +621,7 @@ sra_rewrite=(code:ptr<Ins> count:int64 nv:int64 ns:int64 pending_n:int64):>void=
                             let x=SraWord(vreg(ty))
                             let m=width
                             if ty not=? VI {m=width | M_FLOAT}
-                            sra_emit(@out Ins('load' SraI32(ty) SraI32(x) SraI32(b) 0 SraI32(m) width * i))
+                            sra_emit(@out Ins('load' int8<overflow='wrap'>(ty) SraI32(x) SraI32(b) 0 SraI32(m) 0 width * i))
                             xs.push(x)
                         }
                     }
@@ -629,11 +629,11 @@ sra_rewrite=(code:ptr<Ins> count:int64 nv:int64 ns:int64 pending_n:int64):>void=
                         if pa {
                             let t=sra_lane_of(a i)
                             if t =? xs[i] {continue}
-                            sra_emit(@out Ins('mov' SraI32(vtype(t)) SraI32(t) SraI32(sra_as_ty(@out xs[i] SraWord(vtype(t)))) 0 0 0))
+                            sra_emit(@out Ins('mov' int8<overflow='wrap'>(vtype(t)) SraI32(t) SraI32(sra_as_ty(@out xs[i] SraWord(vtype(t)))) 0 0 0))
                         } else {
                             let m=width
                             if vtype(xs[i]) not=? VI {m=width | M_FLOAT}
-                            sra_emit(@out Ins('store' SraI32(vtype(xs[i])) 0 SraI32(a) SraI32(xs[i]) SraI32(m) width * i))
+                            sra_emit(@out Ins('store' int8<overflow='wrap'>(vtype(xs[i])) 0 SraI32(a) SraI32(xs[i]) SraI32(m) 0 width * i))
                         }
                     }
                 } else {out.push(ins[0])}

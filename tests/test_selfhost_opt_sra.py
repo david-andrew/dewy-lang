@@ -31,10 +31,10 @@ run = ():
 # Integer record lanes, read back through a constant-offset alias.
 loop nv in [12, 300, 12]:
     setup("int_record", nv, [i32(16)])
-    ir.code = [Ins(.slot, VI, 0, 0, 0, 0, 0), Ins(.iconst, VI, 1, 0, 0, 0, 8),
-               Ins(.add, VI, 2, 0, 1, 0, 0), Ins(.iconst, VI, 3, 0, 0, 0, 5),
+    ir.code = [Ins(.slot, VI, 0, 0, 0, 0, 0), Ins(.iconst, VI, 1, 0, 0, 0, imm=8),
+               Ins(.add, VI, 2, 0, 1, 0, 0), Ins(.iconst, VI, 3, 0, 0, 0, imm=5),
                Ins(.store, VI, 0, 0, 3, 8, 0), Ins(.store, VI, 0, 2, 3, 8, 0),
-               Ins(.load, VI, 4, 0, 0, 8, 8), Ins(.load, VI, 5, 2, 0, 8, 0),
+               Ins(.load, VI, 4, 0, 0, 8, imm=8), Ins(.load, VI, 5, 2, 0, 8, 0),
                Ins(.add, VI, 6, 4, 5, 0, 0), Ins(.ret, 0, 0, 6, 0, 0, 0)]
     run()
 
@@ -42,24 +42,24 @@ loop nv in [12, 300, 12]:
 setup("float_lanes", 24, [i32(16), i32(16)])
 loop v in [3..12): typed(v, VS)
 ir.code = [Ins(.slot, VI, 0, 0, 0, 0, 0), Ins(.slot, VI, 1, 1, 0, 0, 0), Ins(.fconst, VS, 3, 0, 0, 0, 0)]
-loop i in [0..4): ir.code.push(Ins(.store, VS, 0, 0, 3, i32(4 | M_FLOAT), 4 * i))
-ir.code.push(Ins(.vop, 0, 0, 1, 0, 3, 2 | (4 << 4) | VOP_SPLAT_C))
-ir.code.push(Ins(.vop, 0, 0, 2, 1, 0, 0 | (4 << 4)))
-ir.code.push(Ins(.vop, 0, 0, 1, 3, 1, 1 | (4 << 4) | VOP_SPLAT_B))
-ir.code.push(Ins(.vop, 0, 0, 0, 1, 0, 3 | (4 << 4)))
-ir.code.push(Ins(.load, VS, 4, 1, 0, i32(4 | M_FLOAT), 12))
-ir.code.push(Ins(.load, VS, 5, 0, 0, i32(4 | M_FLOAT), 4))
+loop i in [0..4): ir.code.push(Ins(.store, VS, 0, 0, 3, i32(4 | M_FLOAT), imm=4 * i))
+ir.code.push(Ins(.vop, 0, 0, 1, 0, 3, imm=2 | (4 << 4) | VOP_SPLAT_C))
+ir.code.push(Ins(.vop, 0, 0, 2, 1, 0, imm=0 | (4 << 4)))
+ir.code.push(Ins(.vop, 0, 0, 1, 3, 1, imm=1 | (4 << 4) | VOP_SPLAT_B))
+ir.code.push(Ins(.vop, 0, 0, 0, 1, 0, imm=3 | (4 << 4)))
+ir.code.push(Ins(.load, VS, 4, 1, 0, i32(4 | M_FLOAT), imm=12))
+ir.code.push(Ins(.load, VS, 5, 0, 0, i32(4 | M_FLOAT), imm=4))
 ir.code.push(Ins(.ret, 0, 0, 4, 0, 0, 0))
 run()
 
 # One- and two-byte slots: zero and sign extension; a mixed-width slot narrows to 4.
 setup("narrow", 16, [i32(1), i32(2), i32(8)])
 ir.code = [Ins(.slot, VI, 0, 0, 0, 0, 0), Ins(.slot, VI, 1, 1, 0, 0, 0), Ins(.slot, VI, 2, 2, 0, 0, 0),
-           Ins(.iconst, VI, 3, 0, 0, 0, -3),
+           Ins(.iconst, VI, 3, 0, 0, 0, imm=-3),
            Ins(.store, VI, 0, 0, 3, 1, 0), Ins(.store, VI, 0, 1, 3, 2, 0),
-           Ins(.store, VI, 0, 2, 3, 4, 0), Ins(.store, VI, 0, 2, 3, 4, 4),
+           Ins(.store, VI, 0, 2, 3, 4, 0), Ins(.store, VI, 0, 2, 3, 4, imm=4),
            Ins(.load, VI, 4, 0, 0, i32(1 | M_SIGNED), 0), Ins(.load, VI, 5, 1, 0, 2, 0),
-           Ins(.load, VI, 6, 2, 0, i32(4 | M_SIGNED), 4), Ins(.load, VI, 7, 2, 0, 4, 0),
+           Ins(.load, VI, 6, 2, 0, i32(4 | M_SIGNED), imm=4), Ins(.load, VI, 7, 2, 0, 4, 0),
            Ins(.ret, 0, 0, 6, 0, 0, 0)]
 run()
 
@@ -68,10 +68,10 @@ setup("copies", 24, [i32(16), i32(16), i32(16), i32(8)])
 ir.args = [i32(0), i32(6), i32(7)]
 ir.code = [Ins(.slot, VI, 0, 0, 0, 0, 0), Ins(.slot, VI, 1, 1, 0, 0, 0), Ins(.slot, VI, 2, 2, 0, 0, 0),
            Ins(.slot, VI, 3, 3, 0, 0, 0), Ins(.zeroslots, 0, 0, 0, 3, 0, 0),
-           Ins(.iconst, VI, 4, 0, 0, 0, 9), Ins(.store, VI, 0, 0, 4, 8, 0),
-           Ins(.copy, 0, 0, 1, 0, 0, 16), Ins(.copy, 0, 0, 5, 1, 0, 16),
-           Ins(.copy, 0, 0, 2, 5, 0, 16), Ins(.zero, 0, 0, 3, 0, 0, 8),
-           Ins(.load, VI, 8, 2, 0, 8, 8), Ins(.load, VI, 9, 3, 0, 8, 0),
+           Ins(.iconst, VI, 4, 0, 0, 0, imm=9), Ins(.store, VI, 0, 0, 4, 8, 0),
+           Ins(.copy, 0, 0, 1, 0, 0, imm=16), Ins(.copy, 0, 0, 5, 1, 0, imm=16),
+           Ins(.copy, 0, 0, 2, 5, 0, imm=16), Ins(.zero, 0, 0, 3, 0, 0, imm=8),
+           Ins(.load, VI, 8, 2, 0, 8, imm=8), Ins(.load, VI, 9, 3, 0, 8, 0),
            Ins(.ret, 0, 0, 8, 0, 0, 0)]
 run()
 
@@ -82,10 +82,10 @@ loop v in [10..14): typed(v, VS)
 typed(14, VF)
 ir.code = [Ins(.slot, VI, 0, 0, 0, 0, 0), Ins(.slot, VI, 1, 1, 0, 0, 0), Ins(.slot, VI, 2, 2, 0, 0, 0),
            Ins(.slot, VI, 3, 3, 0, 0, 0), Ins(.fconst, VS, 10, 0, 0, 0, 0), Ins(.fconst, VF, 14, 0, 0, 0, 0),
-           Ins(.store, VS, 0, 1, 10, i32(4 | M_FLOAT), 0), Ins(.copy, 0, 0, 0, 1, 0, 12),
-           Ins(.store, VF, 0, 2, 14, i32(8 | M_FLOAT), 0), Ins(.iconst, VI, 4, 0, 0, 0, 1),
-           Ins(.store, VI, 0, 3, 4, 8, 0), Ins(.copy, 0, 0, 3, 2, 0, 16),
-           Ins(.copy, 0, 0, 5, 3, 0, 16), Ins(.load, VI, 6, 0, 0, 8, 0),
+           Ins(.store, VS, 0, 1, 10, i32(4 | M_FLOAT), 0), Ins(.copy, 0, 0, 0, 1, 0, imm=12),
+           Ins(.store, VF, 0, 2, 14, i32(8 | M_FLOAT), 0), Ins(.iconst, VI, 4, 0, 0, 0, imm=1),
+           Ins(.store, VI, 0, 3, 4, 8, 0), Ins(.copy, 0, 0, 3, 2, 0, imm=16),
+           Ins(.copy, 0, 0, 5, 3, 0, imm=16), Ins(.load, VI, 6, 0, 0, 8, 0),
            Ins(.ret, 0, 0, 6, 0, 0, 0)]
 run()
 
@@ -96,8 +96,8 @@ ir.args = [i32(0)]
 ir.code = [Ins(.slot, VI, 0, 0, 0, 0, 0), Ins(.slot, VI, 1, 1, 0, 0, 0), Ins(.slot, VI, 2, 2, 0, 0, 0),
            Ins(.slot, VI, 3, 3, 0, 0, 0), Ins(.slot, VI, 4, 4, 0, 0, 0), Ins(.slot, VI, 5, 5, 0, 0, 0),
            Ins(.slot, VI, 6, 6, 0, 0, 0),
-           Ins(.call, VI, 7, 0, 1, 0, 3), Ins(.calli, VI, 8, 0, 0, 1, 0),
-           Ins(.iconst, VI, 9, 0, 0, 0, 2), Ins(.load, VI, 10, 2, 9, i32(8 | M_INDEX), 0),
+           Ins(.call, VI, 7, 0, 1, 0, imm=3), Ins(.calli, VI, 8, 0, 0, 1, 0),
+           Ins(.iconst, VI, 9, 0, 0, 0, imm=2), Ins(.load, VI, 10, 2, 9, i32(8 | M_INDEX), 0),
            Ins(.store, VI, 0, 6, 3, 8, 0), Ins(.load, VI, 11, 6, 0, 8, 0),
            Ins(.add, VI, 12, 4, 4, 0, 0), Ins(.load, VI, 13, 5, 0, 8, 0),
            Ins(.ret, 0, 0, 3, 0, 0, 0)]
@@ -105,7 +105,7 @@ run()
 
 # Forward and redefined address chains stay in memory.
 setup("chains", 16, [i32(16), i32(16)])
-ir.code = [Ins(.slot, VI, 0, 0, 0, 0, 0), Ins(.add, VI, 2, 0, 1, 0, 0), Ins(.iconst, VI, 1, 0, 0, 0, 8),
+ir.code = [Ins(.slot, VI, 0, 0, 0, 0, 0), Ins(.add, VI, 2, 0, 1, 0, 0), Ins(.iconst, VI, 1, 0, 0, 0, imm=8),
            Ins(.slot, VI, 3, 1, 0, 0, 0), Ins(.mov, VI, 4, 3, 0, 0, 0), Ins(.mov, VI, 4, 4, 0, 0, 0),
            Ins(.load, VI, 5, 2, 0, 8, 0), Ins(.load, VI, 6, 4, 0, 8, 0),
            Ins(.ret, 0, 0, 5, 0, 0, 0)]
@@ -114,11 +114,11 @@ run()
 # Unaligned and out-of-range accesses keep the slot in memory.
 setup("unaligned", 12, [i32(16), i32(16), i32(24)])
 ir.code = [Ins(.slot, VI, 0, 0, 0, 0, 0), Ins(.slot, VI, 1, 1, 0, 0, 0), Ins(.slot, VI, 2, 2, 0, 0, 0),
-           Ins(.load, VI, 3, 0, 0, 8, 4), Ins(.load, VI, 4, 1, 0, 8, 16), Ins(.load, VI, 5, 2, 0, 8, 16),
+           Ins(.load, VI, 3, 0, 0, 8, imm=4), Ins(.load, VI, 4, 1, 0, 8, imm=16), Ins(.load, VI, 5, 2, 0, 8, imm=16),
            Ins(.ret, 0, 0, 5, 0, 0, 0)]
 run()
 setup("no_slots", 4, [])
-ir.code = [Ins(.iconst, VI, 0, 0, 0, 0, 1), Ins(.ret, 0, 0, 0, 0, 0, 0)]
+ir.code = [Ins(.iconst, VI, 0, 0, 0, 0, imm=1), Ins(.ret, 0, 0, 0, 0, 0, 0)]
 run()
 print("ok")
 '''

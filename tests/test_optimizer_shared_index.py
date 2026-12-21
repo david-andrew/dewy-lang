@@ -65,7 +65,7 @@ loop nv in [16, 2048, 24]:
     ir.slot_size = [i32(16)]
     ir.slot_align = [i32(8)]
     ir.code = [Ins(.slot, VI, 0, 0, 0, 0, 0),
-               Ins(.iconst, VI, 1, 0, 0, 0, 42),
+               Ins(.iconst, VI, 1, 0, 0, 0, imm=42),
                Ins(.store, VI, 0, 0, 1, 8, 0),
                Ins(.load, VI, 2, 0, 0, 8, 0),
                Ins(.ret, 0, 0, 2, 0, 0, 0)]
