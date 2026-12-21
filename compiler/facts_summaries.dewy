@@ -482,7 +482,6 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
         # is a relation this return entails. At most eight fields, two bounded queries each.
         if upper <? 0 {
             loop entry in fact_summary_fields {
-                if fact_is_nested_field(entry[1]) {continue}
                 if fact_summary_acc.seen and (fact_summary_acc.upper not=? entry[0] or fact_summary_acc.upper_field not=? entry[1]) {continue}
                 let limit=if not fact_summary_acc.seen or fact_summary_acc.upper_delta =? -1 {-1} else {0}
                 let holds=fact_entails(s r entry[2] limit)
@@ -628,14 +627,17 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
         if post <? 0 {
             loop entry in fact_summary_fields {
                 let l=fns.ptr[fact_summary_owner].params[entry[0]]
-                if SummaryWord(locals.ptr[l].flags) & LF_MUTPARAM =? 0 or fact_is_nested_field(entry[1]) {continue}
+                if SummaryWord(locals.ptr[l].flags) & LF_MUTPARAM =? 0 {continue}
                 if fact_summary_acc.seen and (fact_summary_acc.post not=? entry[0] or fact_summary_acc.post_field not=? entry[1]) {continue}
                 let b=fact_binding(s PlaceIdentity('local' SummaryWord(locals.ptr[l].owner) l))
                 if b <? 0 {continue}
                 let pt=fact_type(SummaryWord(locals.ptr[l].type))
-                let ft=fact_call_field_type(pt entry[1])
-                if ft =? 0 or tkind(fact_type(ft)) not=? 'array' {continue}
-                let field=fact_project(@s s.bindings[b].value entry[1] false ft)
+                # (or a record field's own array field, `tree.nodes` of a method's receiver: only arrays are nested)
+                if not fact_is_nested_field(entry[1]) {
+                    let ft=fact_call_field_type(pt entry[1])
+                    if ft =? 0 or tkind(fact_type(ft)) not=? 'array' {continue}
+                }
+                let field=fact_record_field(@s s.bindings[b].value pt entry[1])
                 if field =? 0 {continue}
                 let field_length=fact_project(@s field (-1) false T_INT)
                 if not fact_entails(s r field_length (-1)) {continue}
@@ -2209,7 +2211,7 @@ fact_summary_kept_upper=(n:SummaryWord f:SummaryWord entry:array<int64> summary:
     let v=fact_summary_actual(n i @s)
     if v =? 0 or v =? entry[i] or s.projections.length >=? FACT_CAP {return}
     let length=fact_summary_length(@s entry[i] field f i)
-    let holder=if field =? 0 {v} else {fact_project(@s v field false fact_call_field_type(fact_type(SummaryWord(locals.ptr[fns.ptr[f].params[i]].type)) field))}
+    let holder=if field =? 0 {v} else {fact_record_field(@s v fact_type(SummaryWord(locals.ptr[fns.ptr[f].params[i]].type)) field)}
     if length =? 0 or holder =? 0 or fact_projection_find(s holder (-1) false) >=? 0 {return}
     fact_add_projection(@s FactProjection(holder (-1) false length))
 }
@@ -2299,9 +2301,10 @@ fact_summary_length=(@s:FactState value:SummaryWord field:SummaryWord f:SummaryW
         return fact_project(@s value (-1) false T_INT)
     }
     let pt=fact_type(SummaryWord(locals.ptr[fns.ptr[f].params[i]].type))
-    let ft=fact_call_field_type(pt field)
-    let inner=fact_project(@s value field false ft)
+    let inner=fact_record_field(@s value pt field)
     if inner =? 0 {return 0}
+    if fact_is_nested_field(field) {return fact_project(@s inner (-1) false T_INT)}
+    let ft=fact_call_field_type(pt field)
     if ft not=? 0 and fact_scalar(fact_type(ft)) and is_int(fact_type(ft)) {return inner}
     fact_project(@s inner (-1) false T_INT)
 }
