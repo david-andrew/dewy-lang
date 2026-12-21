@@ -130,6 +130,7 @@ __task_states: *int = null
 const __TS_BIG = 67
 const __TS_BOXES = 69
 const __TS_SLAB_MISSES = 73    # 0 ready, 1 missed, larger values count down to a retry
+__populate_off = 0
 const __BIG_KEEP = 64 << 20            # (native: at most this much is kept; a web page keeps all)
 __tstate: *int = null
 # (threads C made, which call @cabi functions: one more state, which they take turns at, by
@@ -415,6 +416,28 @@ __heap_slab = (t: *int, size: int) -> *u8:
         resident = __huge_probe(p, 0, 0)
         if resident >= 0: t[__TS_SLAB_MISSES] = __slab_retry(wait, resident)
     p
+
+# Fresh memory about to be filled in order: fault in the pages that start
+# in [p, p + size) with one call (MADV_POPULATE_WRITE), about a third cheaper
+# than a fault per 4 KiB page. False when the advice is unavailable (kernels
+# before 5.14, other targets, debug builds).
+__mem_populate = (p: *u8, size: int) -> bool:
+    when TARGET == "linux" and not DEBUG:
+        if __populate_off != 0: return false
+        a = ((p as int) + 4095) & ~4095
+        e = ((p as int) + size + 4095) & ~4095
+        if e <= a or syscall(28, a, e - a, 23) == 0: return true
+        __populate_off = 1
+    false
+
+# Whether the first page after p is already resident: in fresh memory, a
+# huge page backs it, and populating it ahead of use gains nothing.
+__mem_resident = (p: *u8) -> bool:
+    when TARGET == "linux" and not DEBUG:
+        resident = 0
+        a = ((p as int) + 4095) & ~4095
+        return syscall(27, a, 4096, &resident) == 0 and (resident & 1) != 0
+    false
 
 __slab_retry = (wait: int, resident: int) -> int:
     if (resident & 257) != 1: return 0

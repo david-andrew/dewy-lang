@@ -32,6 +32,8 @@ $runtime_checks
 #   new_axis: Dewy xs[new ..]: a is the receiver, kids the entries (`new` is the ident $new)
 #   lazy_: Dewy lazy expr: a is body block, sval optional label, sym FnInst, aux flags, aux2 exact count
 #   yield_: checked generator step inside lazy_: a is expr, aux 0 value, 1 delegate, 2 or_throw failure
+from p"@lib/core/rt.jo" import (__mem_populate __mem_resident)
+
 NK:type='nil' |
     'int_lit' | 'float_lit' | 'str_lit' | 'bool_lit' | 'none_lit' | 'null_lit' | 'ident' | 'field' |
     'dotname' | 'call' | 'index' | 'unary' | 'binary' | 'and_' | 'or_' | 'not_' |
@@ -289,6 +291,10 @@ let node_noinline_hook:<():>void>=@node_noinline_noop
 let ast_zero_sh:uint64=uint64(1)
 let ast_zero_cap:NodeWord=-1
 let ast_zero_hi:NodeWord=0
+# Without huge pages, the fresh store's pages are populated ahead of the nodes made,
+# 1024 at a time, instead of faulting one page at a time: ast_zero_hi stops at the
+# populated part and the slow paths populate the next. Up to ast_zero_os.
+let ast_zero_os:NodeWord=0
 
 node_mark_os_zeroed=(@store:array<Node>):>void=>$unsafe {
     let sp=store.ptr
@@ -298,9 +304,23 @@ node_mark_os_zeroed=(@store:array<Node>):>void=>$unsafe {
             let c=NodeWord(sh[2])
             ast_zero_sh=uint64(sh as uint64)
             ast_zero_cap=c
-            ast_zero_hi=c
+            let n=NodeWord(sh[1])
+            if __mem_resident((sp + n) as ptr<uint8>) {
+                ast_zero_os=0
+                ast_zero_hi=c
+            } else {
+                ast_zero_os=c
+                ast_zero_hi=node_populate(sp n)
+            }
         }
     }
+}
+
+node_populate=(sp:ptr<Node> start:NodeWord):>NodeWord=>$unsafe {
+    let end_=if start + 1024 <? ast_zero_os {start + 1024} else {ast_zero_os}
+    if __mem_populate((sp + start) as ptr<uint8> int64(end_ - start) * size_of<Node>) {return end_}
+    ast_zero_os=0
+    ast_zero_cap
 }
 
 node_zero_truncate=(@store:array<Node> mark:int64):>void=>$unsafe {
@@ -339,11 +359,15 @@ node_mk_slow=(@store:array<Node> kind:NK pos:int64):>int64=>$unsafe {
         if sh[0] =? 1 {
             let c=NodeWord(sh[2])
             let next=oc + 1
+            if (sh as uint64) =? ast_zero_sh and next >=? ast_zero_hi and ast_zero_hi <? ast_zero_os {
+                ast_zero_hi=node_populate(sp next)
+            }
             if (sh as uint64) not=? ast_zero_sh or next >=? ast_zero_hi {
                 let end_=if next + 64 <=? c {next + 64} else {c}
                 if end_ >? next {
                     mem_set((sp + next) as ptr<uint8> 0 int64(end_ - next) * size_of<Node>)
                 }
+                if (sh as uint64) not=? ast_zero_sh {ast_zero_os=0}
                 ast_zero_sh=uint64(sh as uint64)
                 ast_zero_cap=c
                 ast_zero_hi=end_
@@ -370,11 +394,15 @@ node_mk_main_slow=(@store:array<Node> kind:NK pos:int64):>int64=>$unsafe {
         if sh[0] =? 1 {
             let c=NodeWord(sh[2])
             let next=oc + 1
+            if (sh as uint64) =? ast_zero_sh and next >=? ast_zero_hi and ast_zero_hi <? ast_zero_os {
+                ast_zero_hi=node_populate(sp next)
+            }
             if (sh as uint64) not=? ast_zero_sh or next >=? ast_zero_hi {
                 let end_=if next + 64 <=? c {next + 64} else {c}
                 if end_ >? next {
                     mem_set((sp + next) as ptr<uint8> 0 int64(end_ - next) * size_of<Node>)
                 }
+                if (sh as uint64) not=? ast_zero_sh {ast_zero_os=0}
                 ast_zero_sh=uint64(sh as uint64)
                 ast_zero_cap=c
                 ast_zero_hi=end_
