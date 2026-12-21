@@ -107,6 +107,52 @@ hw_expr_end=(src:string start:int64):>int64=>$unsafe {
     i
 }
 
+# The end of the statement from start: a newline, `;` or `#` outside brackets, or the bracket
+# that closes the one it is in. O(statement length).
+hw_statement_end=(src:string start:int64):>int64=>$unsafe {
+    let bytes=(src as array<uint8>).ptr
+    let n=(src as array<uint8>).length
+    let i=start
+    let depth=0
+    loop i <? n {
+        let c=bytes[i]
+        if c =? b'"' or c =? b'\'' {
+            let q=c
+            i += 1
+            loop i <? n {
+                if bytes[i] =? b'\\' and i + 1 <? n {i += 2; continue}
+                if bytes[i] =? q {i += 1; break}
+                i += 1
+            }
+            continue
+        }
+        if c =? b'(' or c =? b'[' or c =? b'\{' {depth += 1}
+        else if c =? b')' or c =? b']' or c =? b'}' {
+            if depth =? 0 {break}
+            depth -= 1
+        }
+        else if depth =? 0 and (c =? b'\n' or c =? b'\r' or c =? b';' or c =? b'#') {break}
+        i += 1
+    }
+    i
+}
+
+# A space outside brackets: `x << 13`, an operand that needs parentheses after `^`. O(length).
+hw_spaced=(t:string):>bool=>$unsafe {
+    let bytes=(t as array<uint8>).ptr
+    let n=(t as array<uint8>).length
+    let depth=0
+    let i=0
+    loop i <? n {
+        let c=bytes[i]
+        if c =? b'(' or c =? b'[' or c =? b'\{' {depth += 1}
+        else if c =? b')' or c =? b']' or c =? b'}' {depth -= 1}
+        else if depth =? 0 and c =? b' ' {return true}
+        i += 1
+    }
+    false
+}
+
 hw_interp_part=(s:string):>string=>$unsafe {
     let b=s as array<uint8>
     let n=b.length
@@ -267,12 +313,16 @@ hw_check_power_xor=(pos:int64 a_pos:int64 b_pos:int64 a_is_intlit:bool a_val:int
     let mask=b_known and ((a_fixed and b_const >? 64) or (b_const >=? 65535 and (b_const & (b_const + 1)) =? 0))
     if not is_assign and not a_based and not b_based and not both_uint and not mask {return}
     let a_txt=trim(__str_slice(src a0 caret))
-    let b_end=hw_expr_end(src b0)
-    if b_end <=? b0 {return}
-    let b_txt=trim(__str_slice(src b0 b_end))
+    # (the exponent as written, from the operator: `(x << 13)` whole, not its first word; after
+    # `^=`, the rest of the statement, `x ^= x << 13`)
+    let b_start=caret + (if is_assign {2} else {1})
+    loop b_start <? b0 and (bytes[b_start] =? b' ' or bytes[b_start] =? b'\t') {b_start += 1}
+    let b_end=if is_assign {hw_statement_end(src b_start)} else {hw_expr_end(src b_start)}
+    if b_end <=? b_start {return}
+    let b_txt=trim(__str_slice(src b_start b_end))
     if (a_txt as array<uint8>).length =? 0 or (b_txt as array<uint8>).length =? 0 {return}
     if is_assign {
-        let keep_b=if b_based {"{b_val}"} else {b_txt}
+        let keep_b=if b_based {"{b_val}"} else if hw_spaced(b_txt) {"({b_txt})"} else {b_txt}
         habit_warn(pos "`{a_txt} ^= {b_txt}` raises `{a_txt}` to the power `{b_txt}`, not bitwise XOR: write `{a_txt} xor= {b_txt}` for bitwise XOR, or `{a_txt} = {a_txt} ^ {keep_b}` for exponentiation")
         return
     }
