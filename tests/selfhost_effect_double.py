@@ -48,7 +48,7 @@ def effect_services(text, modules):
             'isolation_ops.jo', 'isolation.jo')
     # Whole-compiler differentials supply the real state and switch one leaf.
     # Isolated checker drivers instead own only the effect callbacks they use.
-    if 'struct EffectSummary:' in modules.get('effects.jo', ''):
+    if 'struct EffectSummary:' in modules.get('effects.jo', '') or 'EffectSummary:type=' in modules.get('effects.dewy', ''):
         return text
     for stem in ('effect_contracts', 'effect_control', 'effect_sources'):
         text = text.replace(stem + '.dewy', 'effects.jo').replace(

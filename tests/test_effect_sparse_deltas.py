@@ -11,7 +11,7 @@ pytestmark = pytest.mark.nightly
 def test_effect_delta_generations(compiler, tmp_path):
     source = tmp_path / 'effect_deltas.jo'
     source.write_text(''.join(f"use '{ROOT / 'compiler' / name}'\n" for name in
-                              ('effect_graph.dewy', 'effects.jo', 'places.dewy', 'place_routes.dewy', 'types.jo', 'type_ops.dewy', 'ast.jo',
+                              ('effect_graph.dewy', 'effects.dewy', 'places.dewy', 'place_routes.dewy', 'types.jo', 'type_ops.dewy', 'ast.jo',
                                'checker_types.dewy', 'check.jo', 'dewy_reader_types.dewy', 'effect_types.dewy')) + '''
 init_types()
 fns.resize(4)

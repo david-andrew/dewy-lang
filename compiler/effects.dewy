@@ -1,0 +1,214 @@
+$runtime_checks
+from p"dewy_reader_types.dewy" import (EffectSyntax)
+from p"effect_types.dewy" import (EffectAtom EffectContract EffectEvent PlaceIdentity)
+from p"isolation.dewy" import (IsolationReason)
+
+# Interned callback contracts and demanded place/row inference.
+# Absence of a declaration never means purity.
+# The arena, graph and cost inventory are demanded only by explicit contracts
+# (or the internal policy). Ordinary isolation keeps its weaker legacy meaning.
+
+EffectEdge:type=[
+    callee:int64=0
+    origin:int64=0
+    actuals:array<PlaceIdentity>=[]
+]
+# One demanded edge's consumed prefix of its callee's canonical summary.
+# The function ID names the summary; its stamp names a widening generation.
+# The origin node remains the obligation ID and the diagnostic witness.
+EffectDelta:type=[
+    stamp:int64=-1
+    end_:int64=0
+    obligation:int64=-1
+]
+
+EffectSummary:type=[
+    footprint_only:bool=false
+    footprint_opaque:bool=false
+    index:int64=0
+    low:int64=0
+    done:bool=false
+    events:array<EffectEvent>=[]
+    edges:array<EffectEdge>=[]
+    isolation:IsolationReason='none_'
+    isolation_witness:int64=0
+    stamp:int64=0
+    # Capped at the region budget with an opaque event: no later add changes it.
+    capped:bool=false
+    # First edge per (callee, actuals): later duplicates translate to the same
+    # atoms, which the row already absorbed. Computed once per function.
+    unique:array<int64>=[]
+    unique_ready:bool=false
+    deltas:array<EffectDelta>=[]
+    # Modification tick, and the tick at which its last propagation began.
+    changed_at:int64=0
+    propagated_at:int64=0
+    # Its own callable parameters (bit i: parameter i) whose calls the row's
+    # opaque event stands for, and whether anything else made it opaque. With
+    # no other opacity, a call with known callbacks reads the row plus theirs
+    # (fact_call_effects). Monotone; a change restamps changed_at.
+    callbacks:int64=0
+    opaque_other:bool=false
+    # A footprint scan stopped at a callback call: the row is incomplete
+    # until effect_callbacks_full (fact_callback_ready).
+    cut:bool=false
+]
+# Indexed event state: (function stamp, atom) -> present. A widened row takes
+# a fresh stamp, so its stale keys simply stop matching. O(1) expected per add.
+# Direct body inventories survive the bounds-settle restart. Only panic sites
+# change when proofs discharge bounds; edges, storage effects and isolation
+# witnesses are immutable during that restart.
+EffectBody:type=[
+    events:array<EffectEvent>=[]
+    panics:array<EffectEvent>=[]
+    edges:array<EffectEdge>=[]
+    isolation:IsolationReason='none_'
+    witness:int64=0
+]
+
+let effect_bodies:dict<int64 EffectBody>=[]
+let effect_body_cache:bool=false
+# An opaque event effect_add records for a call of the function's own callback
+let effect_callback_add:bool=false
+# While completing a demanded callback row, follow its callback edges and
+# keep scanning after calls to its callable parameters.
+let effect_callbacks_full:bool=false
+let effect_footprints_only:bool=false
+let effect_body_owner:int64=0
+let effect_body_panics:array<EffectEvent>=[]
+
+EffectEventKey:type=[
+    stamp:int64=0
+    atom:EffectAtom=EffectAtom[]
+]
+EffectEdgeKey:type=[
+    callee:int64=0
+    actuals:array<PlaceIdentity>=[]
+]
+# No public strict spelling. The closed pilot inventories every reserved cost.
+EffectPolicy:type=[
+    prohibitions:int64=0
+    require_static:bool=false
+]
+
+EffectObligation:type=[
+    source:int64=0
+    bound:int64=0
+]
+
+let loan_owners:dict<int64 bool>=[]
+let effect_declared:dict<int64 int64>=[] # fn -> its declared closed row, 0 when none (effect_declared_row)
+
+let effect_obligations:array<EffectObligation>=[]
+let effect_inference_busy:bool=false
+let effect_solving:bool=false
+let effect_final:bool=false
+
+let effect_policy:EffectPolicy=EffectPolicy[]
+let effects_active:bool=false
+let effect_syntax:array<array<EffectSyntax>>=[[]]
+let effect_contracts:array<EffectContract>=[EffectContract[]]
+# Row interning, overlap, permission, fitting and join run in effect_lattice.dewy
+# over this arena and places.jo's projection parents.
+let effect_summaries:array<EffectSummary>=[]
+# Bodies another process checks (a partitioned check's other roots): opaque here.
+let effect_unavailable:dict<int64 bool>=[]
+let effect_seen:array<int64>=[]
+let effect_stack:array<int64>=[]
+let effect_event_index:dict<EffectEventKey bool>=[]
+let effect_stamps:int64=0
+let effect_ticks:int64=0
+# for_ nodes marked by the current graph, by loop variable (was an all-nodes scan).
+let effect_for_marks:dict<int64 array<int64>>=[]
+# Post-check node site indexes, replacing whole-AST scans: writes by local
+# (declarations, assignments through field/index selectors), scalar writes by
+# the local their root resolves to, and direct calls/references by function.
+# Ascending linked lists, used once checking is final (matching nodes no
+# longer change in place). Append-only growth extends them in O(new nodes +
+# new keys); graph/exact rewrites invalidate them. Queries cost O(their sites).
+let effect_ix_nodes:int64=0
+let effect_ix_locals:int64=0
+let effect_ix_writes:array<int64>=[]
+let effect_ix_uses:array<int64>=[]
+let effect_ix_built:array<int64>=[0 0 0]
+let effect_ix_heads:array<array<int64>>=[[] [] []]
+let effect_ix_tails:array<array<int64>>=[[] [] []]
+let effect_ix_next:array<array<int64>>=[[] [] []]
+# effect_plain answers by representation type, for top-level queries.
+let effect_plain_cache:dict<int64 bool>=[]
+let effect_share_cache:dict<int64 bool>=[]
+let effect_value_cache:dict<int64 bool>=[]
+let effect_tree_facts:bool=false
+let effect_serial:int64=0
+let effect_limit:int64=0
+# Element accesses charged a possible failure in the current graph (owner,
+# node), and those a facts probe of their owner's body proved in bounds.
+let effect_bound_sites:array<[int64 int64]>=[]
+# Waiting is inferred only where a row excludes it: a program that writes `no blocks`
+# (parallel bodies ask concurrency.jo directly)
+let effect_blocks_demanded:bool=false
+let effect_bounds_proven:dict<int64 bool>=[]
+
+# Semantic-integer counters proven to stay small immediates, by local: the
+# magnitude bound of a counted loop's counter over small bounds.
+let effect_counters:dict<int64 int64>=[]
+
+let effect_exact_rep:bool=false
+
+# Owner records a function's result moves to its caller, by node: a `return`'s operand or a
+# body's value. Their drops are the caller's (its binding's or temporary's), not the callee's.
+let effect_moved_out:dict<int64 bool>=[]
+
+# ---------------- panics ----------------
+# `panics` (docs/design/decisions.md, 2026-10-23): a function may fail a runtime
+# check or otherwise panic. Its sources: an obligation its scope deferred to a
+# runtime check (the facts pass names the owner: effect_panic_note), an
+# explicit panic, assert, `$runtime_assert` or unreachable, and every callee,
+# transitively (a handle or closure it makes is a callee: it may be invoked).
+# The library's implicit checks are its invariants: what a caller must provide
+# is a contract (a refined parameter the caller proves) or an explicit panic,
+# which counts. Allocation failure is environmental, outside no traps, and so is
+# the runtime (lib/core/rt.jo). Demanded only when some scope is no-traps or a
+# row excludes panics: each reached body is walked once and the call graph
+# solved by Tarjan's algorithm, O(nodes of the reached bodies + call edges).
+# An explicit `panic` or `$runtime_assert` is its module's own handling (decisions.md,
+# 2026-10-23), and so is an obligation its scope opted into checking
+# (`$runtime_checks`, `$prototype`; the same rule): it makes its function, and
+# callers in the same module, panic only for callers in other modules (answer
+# 3), unless its scope says `$assume_local_asserts=false`
+# (docs/design/assumptions.md). A call across modules of a function that
+# panics only so panics outright (answer 2), unless that call opts in too.
+let effect_panics_demanded:bool=false
+let effect_panics_settled:bool=false # deferred obligations are known: answers are final
+let effect_panic_pending:dict<int64 bool>=[]
+let effect_panic_nodes:dict<int64 int64>=[] # function -> a deferred obligation's node
+let effect_panic_texts:dict<int64 string>=[] # and what it requires
+let panic_index:array<int64>=[] # Tarjan order (0: not visited)
+let panic_low:array<int64>=[]
+let panic_answer:array<int64>=[] # 0 open, 1 cannot panic, 2 may panic, 3 only for other modules
+let panic_witness:array<int64>=[] # a source node, or the edge's node
+let panic_via:array<int64>=[] # the callee that edge reaches (0: a source)
+let panic_local:array<int64>=[] # while open: a module-local source (answer 3), or its edge
+let panic_local_via:array<int64>=[]
+let panic_edge_at:array<int64>=[] # its edges in panic_edges: [at..end)
+let panic_edge_end:array<int64>=[]
+let panic_calls_only:bool=false # complete call inventory for program settings
+let panic_edges:array<int64>=[] # pairs (callee, node)
+let panic_stack:array<int64>=[]
+let panic_serial:int64=0
+let panic_lib:bool=false # the body being walked is the library's
+let panic_draw:bool=false # this library body needs draw-precondition discovery
+let panic_stop:bool=false # stop this library walk after its first independent panic
+let panic_name_format:int64=0
+let panic_name_to:int64=0
+
+# A literal argument the library's one failure cannot happen with: a range
+# without a step (or with a literal step that is not zero), a power with a
+# literal exponent >= 0 (every library `pow` and `__pow__` fails only for a
+# negative one), a rational with a literal nonzero denominator.
+let panic_name_power:int64=0
+let panic_name_policy_power:int64=0
+let panic_name_rational:int64=0
+let panic_name_pow:int64=0
+let panic_name_pow_op:int64=0
+let panic_name_fraction:int64=0

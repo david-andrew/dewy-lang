@@ -4,7 +4,7 @@ from p"dewy_reader_types.dewy" import (EffectKind)
 from p"effect_types.dewy" import (EffectAtom EffectEvent PlaceIdentity)
 from p"effect_library.dewy" import EffectClass
 from p"isolation.dewy" import IsolationReason
-from p"effects.jo" import (EffectBody EffectDelta EffectEdge EffectEdgeKey EffectEventKey EffectSummary effect_blocks_demanded effect_bodies effect_body_cache effect_body_owner effect_body_panics effect_bounds_proven effect_callback_add effect_callbacks_full effect_contracts effect_declared effect_event_index effect_exact_rep effect_final effect_footprints_only effect_for_marks effect_inference_busy effect_ix_locals effect_ix_nodes effect_limit effect_plain_cache effect_seen effect_serial effect_share_cache effect_solving effect_stack effect_stamps effect_summaries effect_ticks effect_unavailable effect_value_cache)
+from p"effects.dewy" import (EffectBody EffectDelta EffectEdge EffectEdgeKey EffectEventKey EffectSummary effect_blocks_demanded effect_bodies effect_body_cache effect_body_owner effect_body_panics effect_bounds_proven effect_callback_add effect_callbacks_full effect_contracts effect_declared effect_event_index effect_exact_rep effect_final effect_footprints_only effect_for_marks effect_inference_busy effect_ix_locals effect_ix_nodes effect_limit effect_plain_cache effect_seen effect_serial effect_share_cache effect_solving effect_stack effect_stamps effect_summaries effect_ticks effect_unavailable effect_value_cache)
 from p"check.jo" import (FK_INIT FK_LAMBDA FK_PARTIAL LF_MUTPARAM decl_infos fns locals)
 from p"checker_decl_slots.dewy" import (decl_info)
 from p"ast.jo" import (NF_EXTERN has_flag kid nkids nodes)
@@ -403,13 +403,13 @@ effect_propagate=(f:GraphWord):>bool=>$unsafe {
     loop di in [0..effect_summaries.ptr[f].unique.length) {
         let delta=effect_summaries.ptr[f].deltas.ptr[di]
         # A closed declared row or an unavailable callee has no later delta.
-        if delta.end <? 0 {continue}
+        if delta.end_ <? 0 {continue}
         let index=effect_summaries.ptr[f].unique.ptr[di]
         let edge=effect_summaries.ptr[f].edges.ptr[index]
         let g=edge.callee
         if g <=? 0 or g >=? effect_limit {
             if effect_add(f EffectEvent[EffectAtom['opaque'] edge.origin]) {changed=true}
-            effect_summaries.ptr[f].deltas.ptr[di].end = -1;
+            effect_summaries.ptr[f].deltas.ptr[di].end_ = -1;
             continue
         }
         let declared=effect_declared_row(g)
@@ -425,14 +425,14 @@ effect_propagate=(f:GraphWord):>bool=>$unsafe {
                 if (e.atom.kind =? 'read' or e.atom.kind =? 'write') and e.atom.place.declaration not=? 0 and e.atom.place.root =? 'local' {continue}
                 if effect_add(f e) {changed=true}
             }
-            effect_summaries.ptr[f].deltas.ptr[di].end = -1;
+            effect_summaries.ptr[f].deltas.ptr[di].end_ = -1;
             continue
         # Snapshot both row and generation: a self-edge can append or widen
         # this same summary while it is consumed. The next pass sees the delta.
         }
         let stamp=effect_summaries.ptr[g].stamp
         let events=effect_summaries.ptr[g].events
-        let first=if delta.stamp =? stamp {delta.end} else {0}
+        let first=if delta.stamp =? stamp {delta.end_} else {0}
         loop ei in [first..events.length) {
             let event=events.ptr[ei]
             if event.atom.kind =? 'panic' {
@@ -447,7 +447,7 @@ effect_propagate=(f:GraphWord):>bool=>$unsafe {
             effect_callback_add=false
         }
         delta.stamp = stamp;
-        delta.end = events.length;
+        delta.end_ = events.length;
         effect_summaries.ptr[f].deltas.ptr[di] = delta;
         if (effect_summaries.ptr[g].callbacks not=? 0 or effect_summaries.ptr[g].opaque_other or effect_summaries.ptr[g].cut) and effect_merge_callbacks(f edge) {changed=true}
     }

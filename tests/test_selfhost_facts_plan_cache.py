@@ -13,7 +13,7 @@ pytestmark = pytest.mark.nightly
 DRIVER = r"""use 'main.jo'
 use 'facts_plan_cache.dewy'
 use 'facts.jo'
-use 'effects.jo'
+use 'effects.dewy'
 use 'effect_types.dewy'
 main = ():
     effect_summaries.resize(3)
