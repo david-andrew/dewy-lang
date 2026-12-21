@@ -119,6 +119,56 @@ field_soa_alias=(n:int64 a0:int64 expected:int64):>int64=>$unsafe {
     nodes.ptr[n]=nodes.ptr[soa_alias_field(n sl)]
     check_expr(n expected)
 }
+# Module constants whose value is a record literal with no declared type: their names, by name id,
+# and each one's literal, by global. A field read of one, `IN.fill`, is that field's literal, checked
+# where it is used, as a constant `IN_fill` is. O(1) a field read.
+let const_record_names:array<bool>=[]
+let const_record_inits:array<int64>=[]
+const_record_note=(name:int64 g:int64 init:int64):>void=>$unsafe {
+    if init <=? 0 or nodes.ptr[init].kind not=? 'record_lit' or name <? 0 {return}
+    loop const_record_names.length <=? name {const_record_names.push(false)}
+    const_record_names[name]=true
+    loop const_record_inits.length <=? g {const_record_inits.push(0)}
+    # (a copy: the global's own check rewrites its value in place)
+    const_record_inits[g]=clone(init)
+}
+# (-1 unless `C.f` names a literal field of such a constant; most field reads stop at the name)
+field_const_record=(n:int64 a0:int64 expected:int64):>int64=>$unsafe {
+    let name=MemberHookWord(nodes.ptr[a0].name)
+    if name <? 0 or name >=? const_record_names.length or not const_record_names.ptr[name] {return -1}
+    field_const_record_read(n a0 name expected)
+}
+field_const_record_read=(n:int64 a0:int64 name:int64 expected:int64):>int64=>$unsafe {
+    # (a write's place keeps the constant, for the error that says it never changes)
+    if n =? assign_root or a0 =? assign_root {return -1}
+    let sy=lookup(name)
+    if sy =? 0 or syms.ptr[sy].kind not=? 'global' {return -1}
+    let g=MemberHookWord(syms.ptr[sy].ref)
+    if g <? 0 or g >=? const_record_inits.length or const_record_inits[g] =? 0 {return -1}
+    let rec=const_record_inits[g]
+    let fname=nodes.ptr[n].name
+    let value:MemberHookWord=0
+    loop i in [0..nkids(rec)) {
+        let e=kid(rec i)
+        # (a spread or a positional entry: the record's own check says what it holds)
+        if nodes.ptr[e].kind not=? 'namedarg' {return -1}
+        if nodes.ptr[e].name =? fname {value=MemberHookWord(nodes.ptr[e].a)}
+    }
+    if value <=? 0 {return -1}
+    let vk=nodes.ptr[value].kind
+    if vk not=? 'int_lit' and vk not=? 'bool_lit' and vk not=? 'str_lit' {return -1}
+    if globals.ptr[g].state not=? 2 {ensure_global(g nodes.ptr[a0].pos)}
+    loop global_read.length <=? g {global_read.push(false)}
+    global_read[g]=true
+    if ide_on {ide_sym_ref(a0 sy)}
+    let v=clone(value)
+    let p=nodes.ptr[n].pos
+    nodes.ptr[n]=nodes.ptr[v]
+    nodes.ptr[n].pos=p
+    check_expr(n expected);
+    last_checked=n
+    ntype(n)
+}
 field_decimal_const=(n:int64 a0:int64 expected:int64):>int64=>$unsafe {
     if n =? assign_root {return -1}
     let sy=lookup(MemberHookWord(nodes.ptr[a0].name))
