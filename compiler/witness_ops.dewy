@@ -1116,6 +1116,31 @@ wit_projection_guard=(s:FactState op:Tok a:WitSide b:WitSide side:WitSide change
 # Notes for one comparison obligation `a op b`: current values, a replaced
 # route and the stale fact it carried, the missing bound, a possible witness.
 # `s` holds the evidence; `cex` the state in which a possible witness is sought.
+# The node whose evaluated child n is, under root (isolation_children's fields), searching at most
+# 65536 nodes; 0 when none. A report's question, asked once. O(subtree), capped.
+wit_parent=(root:WitWord n:WitWord):>WitWord=>$unsafe {
+    let stack:array<int64>=[root]
+    let budget:WitWord=65536
+    loop stack.length >? 0 and budget >? 0 {
+        let m=stack.pop()
+        budget -= 1
+        if m <=? 0 {continue}
+        let mask=isolation_children(nodes.ptr[m].kind)
+        if mask <? 0 {continue}
+        let found:array<int64>=[]
+        if mask & 1 not=? 0 and nodes.ptr[m].a not=? 0 {found.push(WitWord(nodes.ptr[m].a))}
+        if mask & 2 not=? 0 and nodes.ptr[m].b not=? 0 {found.push(WitWord(nodes.ptr[m].b))}
+        if mask & 4 not=? 0 and nodes.ptr[m].c not=? 0 {found.push(WitWord(nodes.ptr[m].c))}
+        if mask & 16 not=? 0 {
+            loop i in [0..nkids(m)) {found.push(kid(m i))}
+        }
+        loop c in found {
+            if c =? n {return m}
+            stack.push(c)
+        }
+    }
+    0
+}
 # Whether node n is in outer's evaluated subtree (isolation_children's fields), searching at most
 # 4096 nodes: a report's question, asked once a note is written. O(subtree), capped.
 wit_within=(outer:WitWord n:WitWord):>bool=>$unsafe {
@@ -1333,6 +1358,7 @@ wit_unknown=(n:WitWord b:FactBound what:string contract:WitWord=0 relation:strin
         }
         wit_counter_help(n b)
         wit_unsigned_length_help(n)
+        wit_index_width_help(n)
         wit_int_parameter_help(n)
         wit_int_global_help(n)
         wit_field_divisor_help(divisor)
@@ -1388,6 +1414,28 @@ wit_int_global_help=(n:WitWord):>void=>$unsafe {
     if nodes.ptr[v].kind not=? 'ident' or nodes.ptr[v].aux not=? int32(2) or prune(ntype(v)) not=? T_MATH_INT {return}
     let name=name_of(WitWord(nodes.ptr[v].name))
     err_notes.push([(-1) "help: or declare `{name}` with its width where it is made (`let {name}:{dt(ntype(n))} = ...`): an `int` holds any integer, and one with a width proves each write instead"])
+}
+# (`grid[ant.y ant.x]`, an `int` field as a matrix's index: an index in bounds fits, so the
+# bounds check is the one to name, first. O(the function's nodes), on a diagnostic path only)
+wit_index_width_help=(n:WitWord):>void=>$unsafe {
+    if n <=? 0 or nodes.ptr[n].kind not=? 'conv' or nodes.ptr[n].a =? 0 or fact_owner <=? 0 or fact_owner >=? fns.length or not dewy_at(nodes.ptr[n].pos) {return}
+    let par=wit_parent(WitWord(fns.ptr[fact_owner].body) n)
+    if par <=? 0 or nodes.ptr[par].kind not=? 'call' or nkids(par) <? 2 {return}
+    let f=WitWord(nodes.ptr[par].sym)
+    if f <=? 0 or f >=? fns.length or fns.ptr[f].decl =? 0 or name_of(WitWord(nodes.ptr[WitWord(fns.ptr[f].decl)].name)) not=? "[]" {return}
+    if not is_nd(representation_type(ntype(kid(par 0)))) {return}
+    let axis=(-1)
+    loop i in [1..nkids(par)) {if kid(par i) =? n {axis=i - 1}}
+    let index=wit_text(WitWord(nodes.ptr[n].a))
+    let matrix=wit_text(kid(par 0))
+    if axis <? 0 or index =? "" or matrix =? "" {return}
+    # (before this error's helps)
+    let at=err_notes.length
+    loop at >? 0 and starts_with(err_notes[at - 1][1] "help:") {at -= 1}
+    err_notes.insert([(-1) "help: check that it is an index of `{matrix}` first (`if 0 <=? {index} <? {matrix}.length[{axis}] …`): an index in bounds fits in int64"] at)
+    if at + 1 <? err_notes.length and starts_with(err_notes[at + 1][1] "help: check it first (") {
+        err_notes[at + 1]=[(-1) "help: or check only its width ({__str_slice(err_notes[at + 1][1] 22 (err_notes[at + 1][1] as array<uint8>).length)}"]
+    }
 }
 # A bare int parameter or record field can carry the checked width where
 # callers supply it or values are stored. O(1), only on a diagnostic path.
