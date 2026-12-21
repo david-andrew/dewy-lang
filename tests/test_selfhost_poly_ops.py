@@ -85,6 +85,7 @@ scope_reset = (mark: int):
         e = check_scopes.entries.pop()
         check_scopes.top[int(e.name)] = e.prev
 sym_pin_perm = (): return
+cx_sync = (): return
 new_inst = (kind: int, m: int, base: str) -> int:
     fns.push(FnInst(kind=i32(kind), mod=i32(m), sym=base))
     print("new_inst {kind} {m} {base} = {fns.len() - 1}")

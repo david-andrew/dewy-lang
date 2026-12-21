@@ -10,53 +10,50 @@ from tests.test_selfhost_checker_resolve import compare
 pytestmark = pytest.mark.nightly
 
 DRIVER = EXPR + r'''
-drv_loops: ValueLoop[]
-drv_refine = false
+value_loops: ValueLoop[]
+refine_active = false
 drv_grow = false
 drv_site = 0
-xn_rest = (n: int, id: int, type_args: int[], expected: int) -> int:
+intrinsic_rest = (n: int, id: int, type_args: int[], expected: int) -> int:
     events.push("rest:{n}:{id}:{type_args}:{expected}")
     T_STR
-xn_nargs = (n: int, count: int, lo: int, hi: int, name: str):
+nargs_check = (n: int, count: int, lo: int, hi: int, name: str):
     print("{events}")
     print("nargs:{name}:{count}:{lo}:{hi}")
     exit(19)
-xn_error = (n: int, code: int, t: int):
+intrinsic_error = (n: int, code: int, t: int):
     print("{events}")
     print("error:{n}:{t}:{code}")
     exit(19)
-xn_coerce_stub = (n: int, t: int) -> int:
+coerce = (n: int, t: int) -> int:
     events.push("coerce:{n}:{t}")
     nodes[n].type = i32(t)
     n
-xn_length = (n: int, a: int, t: int, expected: int) -> int:
+intrinsic_length = (n: int, a: int, t: int, expected: int) -> int:
     events.push("length:{n}:{a}:{t}:{expected}")
     T_INT
-xn_resize = (a: int, operation: str, site: int):
+value_loop_resize = (a: int, operation: str, site: int):
     assert(site == drv_site)
     events.push("resize:{a}:{operation}:{nodes[site].pos}")
-xn_place = (a: int, for_mut: bool):
+check_place = (a: int, for_mut: bool):
     events.push("place:{a}:{for_mut}")
     # (a place check may grow every arena: the leaf rereads by ID)
     if drv_grow:
         drv_grow = false
         loop i in [0..256): nodes.push(Node()); types.push(TypeInfo()); lists.push(0)
-xn_mutation = (n: int, r: int) -> int:
+ref_length_mutation = (n: int, r: int) -> int:
     events.push("mutation:{n}:{r}")
     r
-drv_host = CheckerIntrinsicHost(xn_rest, xn_nargs, xn_error, xn_coerce_stub, xn_length, xn_resize, xn_place, xn_mutation)
-drv_input = CheckerIntrinsicInput(&nodes, &lists, &types, &structs, &files, &drv_loops, &drv_refine, &T_VOID, &T_INT, &T_STR, &T_U8, &T_RAWPTR, &T_NEVER, &drv_host)
-xn_binding = checker_intrinsics_bind(&drv_input)
 drv_name = 100
 typed = (k: NK, t: int, flags: int = 0) -> int:
     if k == .ident and flags & 128 == 0:
         # (an unchecked name: a local of type t, bound in scope)
         drv_name += 1
         s = sym_of(.local, local_of(t, 1))
-        loop xe_scope.entries.len() <= drv_name: xe_scope.entries.push(ScopeEntry())
-        xe_scope.entries[drv_name].sym = i32(s)
-        loop xe_scope.top.len() <= drv_name: xe_scope.top.push(-1)
-        xe_scope.top[drv_name] = (drv_name << 32) | s
+        loop check_scopes.entries.len() <= drv_name: check_scopes.entries.push(ScopeEntry())
+        check_scopes.entries[drv_name].sym = i32(s)
+        loop check_scopes.top.len() <= drv_name: check_scopes.top.push(-1)
+        check_scopes.top[drv_name] = (drv_name << 32) | s
         named = node(.ident)
         nodes[named].name = i32(drv_name); nodes[named].flags = i32(flags)
         return named
@@ -94,16 +91,16 @@ main = ():
     run(2, [typed(.ident, arr, 128), typed(.ident, T_INT, 128)])
     run(2, [typed(.ident, arr, 128), typed(.int_lit, T_INT, 256)])
     run(2, [typed(.ident, arr, 128), typed(.ident, T_I8)])
-    drv_loops.push(ValueLoop(context = 1, route = 2, name = 3))
+    value_loops.push(ValueLoop(context = 1, route = 2, name = 3))
     drv_grow = true
     run(2, [typed(.ident, arr), typed(.ident, T_INT, 128)])
     run(3, [typed(.ident, arr, 128)])
-    drv_loops = []
+    value_loops = []
     run(6, [typed(.ident, arr, 128)])
-    drv_refine = true
+    refine_active = true
     run(3, [typed(.ident, arr, 128)])
     run(1, [typed(.ident, arr, 128)])
-    drv_refine = false
+    refine_active = false
     # syscall: literals and other int widths coerced to int, null a raw pointer
     ptr = int(tb_mk_ptr(T_INT))
     nil_arg = typed(.ident, T_NULL, 128)

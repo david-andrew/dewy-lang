@@ -115,6 +115,8 @@ dewy_quantity_call = (n: int, name: int, a: int, expected: int) -> int: 0
     'check.jo': r'''
 struct FnCtx:
     inst: int
+    floor: int
+    mod: int
 ctxs: FnCtx[] = [FnCtx()]
 cx = 0
 bound_here = (name: int) -> bool: false

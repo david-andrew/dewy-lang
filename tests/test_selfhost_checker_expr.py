@@ -20,17 +20,17 @@ CONDITIONAL_SERVICES = CONDITIONALS[len(RESOLVER.split('main = ():')[0]):CONDITI
 CONDITIONAL_SERVICES = CONDITIONAL_SERVICES.replace('locals: Local[] = [Local()]\n', '')
 DRIVER = IDENTS + CONDITIONAL_SERVICES + r'''
 syms: Sym[] = [Sym()]
-xe_scope = CheckerScope()
-xe_at: int[]
-xe_mods: int[]
-xe_found: int[]
-xe_ticks: int[]
-xe_struct = 1
-xe_sentinel_name = 0
-xe_temperature_on = false
-xe_values_on = false
-xe_watch_counts = StatementWatch()
-xe_checked = 0
+check_scopes = CheckerScope()
+ml_at: int[]
+ml_mod: int[]
+ml_sym: int[]
+ml_name_tick: int[]
+ml_struct = 1
+ide_sentinel = 0
+tk_reads_on = false
+values_any = false
+statement_watch = StatementWatch()
+last_checked = 0
 xe_module_result = 0
 xe_grow = false
 xe_complete_host = (): events.push("complete")
@@ -98,7 +98,7 @@ xe_num_error = (n: int, code: int):
     print(events)
     print("numeric-error:{n}:{code}")
     exit(19)
-xe_right_at = 0
+quantity_update_right = 0
 zc_rekind = false
 xe_call_host = (n: int, expected: int) -> int:
     events.push("call:{n}:{expected}")
@@ -136,17 +136,14 @@ zn_builtin = false
 zn_decls = true
 zn_fatal = false
 zn_module_sym = 0
-zc_members = 0
-zc_set = 9
-zc_marks: bool[]
-zc_members_host = (n: int): events.push("members:{n}")
-zc_spread_host = (n: int): events.push("spread:{n}")
-zc_host = CheckerCallHost(zc_members_host, zc_spread_host)
-zc_input = CheckerCallInput(&lists, &locals, &zc_members, &zc_set, &zc_host, &names, &zc_marks, &zc_marks, &fns)
-zc_binding = checker_call_bind(&zc_input)
+id_members = 0
+dewy_set_name = 9
+values_hits: bool[]
+spread_calls: bool[]
+members_argument = (n: int): events.push("members:{n}")
+dewy_classify_spread = (n: int): events.push("spread:{n}")
 # The call queries (intrinsic names, families) call_by_name reads.
 intrinsic_names: int[] = [0]
-dewy_set_name = 9
 call_order_rest = (n: int, given: int[], final: int[]): events.push("order:{n}")
 mutable_arguments_rest = (type_args: int[], mask: int, pos: int): events.push("overlap:{mask}")
 float_key_rest = (n: int): events.push("float:{n}")
@@ -160,23 +157,21 @@ name_mod: int[]
 name_sym: int[]
 name_next: int[]
 habit_names: int[]
-xe_inputs = CheckerExprInput(&nodes, &types, &files, &syms, &xe_scope, &ctxs, &cx, &xe_at, &xe_mods, &xe_found, &xe_ticks, &xe_struct, &xe_sentinel_name, &xe_temperature_on, &xe_values_on, &xe_watch_counts, &xe_checked, &T_BOOL, &T_INT, &T_U64, &T_MATH_INT, &xe_right_at)
-xe_binding = checker_expr_bind(&xe_inputs)
 sym_of = (kind: SK, ref: int) -> int:
     syms.push(Sym(name = 2, kind = kind, ref = i32(ref)))
     syms.len() - 1
 # Name 2 bound in scope at index i, to symbol s.
 scoped = (s: int, at: int):
-    loop xe_scope.entries.len() <= at: xe_scope.entries.push(ScopeEntry())
-    xe_scope.entries[at].sym = i32(s)
-    loop xe_scope.top.len() <= 2: xe_scope.top.push(-1)
-    xe_scope.top[2] = (at << 32) | s
+    loop check_scopes.entries.len() <= at: check_scopes.entries.push(ScopeEntry())
+    check_scopes.entries[at].sym = i32(s)
+    loop check_scopes.top.len() <= 2: check_scopes.top.push(-1)
+    check_scopes.top[2] = (at << 32) | s
 cached = (m: int, s: int, stamp: int):
-    loop xe_at.len() <= 2: xe_at.push(0); xe_mods.push(0); xe_found.push(0)
-    xe_at[2] = stamp; xe_mods[2] = m; xe_found[2] = s
+    loop ml_at.len() <= 2: ml_at.push(0); ml_mod.push(0); ml_sym.push(0)
+    ml_at[2] = stamp; ml_mod[2] = m; ml_sym[2] = s
 show = (n: int, expected: int = 0):
     t = check_expr(n, expected)
-    print("{n}:{t}:{xe_checked}:{int(nodes[n].kind)}:{nodes[n].type}:{nodes[n].aux}:{nodes[n].sym}:{int(nodes[n].flags)}")
+    print("{n}:{t}:{last_checked}:{int(nodes[n].kind)}:{nodes[n].type}:{nodes[n].aux}:{nodes[n].sym}:{int(nodes[n].flags)}")
 # Binary operators: rare heads on the host, operands here, plain numbers in the numeric leaf.
 binaries = ():
     show(binop(.dotop, done(T_INT), done(T_INT)), T_INT)
@@ -204,10 +199,10 @@ binaries = ():
     show(binop(.plus, done(T_FLOAT, .float_lit), done(T_FLOAT)))
     show(binop(.plus, done(T_INT), done(T_INT), false))
     # Decimal reads compared, quantity syntax, characters.
-    xe_watch_counts.decimal_adapted = 1
+    statement_watch.decimal_adapted = 1
     show(binop(.eq, done(T_INT), done(T_INT)))
     show(binop(.lt, done(T_INT), done(T_INT)))
-    xe_watch_counts.decimal_adapted = 0
+    statement_watch.decimal_adapted = 0
     lit2 = fresh(.int_lit)
     m = name_node(); nodes[m].pos = (1 << 40) + m
     scaled = binop(.star, lit2, m); nodes[scaled].flags = i32(536870912)
@@ -215,9 +210,9 @@ binaries = ():
     m2 = name_node()
     show(binop(.star, fresh(.int_lit), m2), T_INT)
     right = done(T_INT)
-    xe_right_at = right
+    quantity_update_right = right
     show(binop(.minus, done(T_INT), right))
-    xe_right_at = 0
+    quantity_update_right = 0
     show(binop(.star, done(T_STR, .str_lit, 512), done(T_INT)))
     show(binop(.plus, done(T_STR, .str_lit, 512 | 8), done(T_INT)))
     show(binop(.plus, done(T_STR, .str_lit, 512 | 8), done(T_STR, .str_lit, 512)))
@@ -300,24 +295,24 @@ main = ():
     g = sym_of(.local, own)
     cached(int(ctxs[cx].mod), g, 1)
     show(name_node())
-    xe_ticks = [0, 0, 7]
+    ml_name_tick = [0, 0, 7]
     xe_module_result = g
     show(name_node())
-    xe_at[2] = 7
+    ml_at[2] = 7
     show(name_node())
-    xe_mods[2] = 5
+    ml_mod[2] = 5
     show(name_node())
     print("lookup:{lookup(2)}")
-    xe_mods[2] = int(ctxs[cx].mod)
-    xe_ticks = [0, 0, 0]
-    xe_struct = 7
+    ml_mod[2] = int(ctxs[cx].mod)
+    ml_name_tick = [0, 0, 0]
+    ml_struct = 7
     show(name_node())
     print("lookup:{lookup(2)}")
     # Outside every function: no floor, the module -1; a module name, which reads no context.
     cx = -1
-    xe_mods[2] = -1
-    xe_found[2] = sym_of(.module, 0)
-    xe_scope.top[2] = -1
+    ml_mod[2] = -1
+    ml_sym[2] = sym_of(.module, 0)
+    check_scopes.top[2] = -1
     show(name_node())
     print("lookup:{lookup(2)}")
     cx = 1
@@ -329,20 +324,20 @@ main = ():
         show(name_node(), T_INT)
     # Rare tables, completion, temperatures and several values.
     scoped(sym_of(.local, own), 4)
-    xe_watch_counts.const_views = 1
-    xe_watch_counts.decimal_globals = 2
+    statement_watch.const_views = 1
+    statement_watch.decimal_globals = 2
     show(name_node())
-    xe_watch_counts.const_views = 0
-    xe_watch_counts.decimal_globals = 0
-    xe_sentinel_name = 2
+    statement_watch.const_views = 0
+    statement_watch.decimal_globals = 0
+    ide_sentinel = 2
     show(name_node())
-    xe_sentinel_name = 3
+    ide_sentinel = 3
     show(name_node())
-    xe_temperature_on = true
-    xe_values_on = true
+    tk_reads_on = true
+    values_any = true
     show(name_node())
-    xe_temperature_on = false
-    xe_values_on = false
+    tk_reads_on = false
+    values_any = false
     binaries()
     arguments()
     print(events)
@@ -451,8 +446,8 @@ call_int_literal = (n: int, ex: int) -> int:
 call_shaped_value = (n: int, ex: int) -> int:
     at = int(nodes[n].list)
     check_expr(int(lists[at]), ex)
-    nodes[xe_checked].flags |= 128
-    lists[at] = i32(xe_checked)
+    nodes[last_checked].flags |= 128
+    lists[at] = i32(last_checked)
     -1
 call_stack_alike = (n: int) -> bool: false
 expr_shaped_rows = (n: int, expected: int) -> int: 0
@@ -592,7 +587,7 @@ main = ():
     prepare_expr()
     scoped(sym_of(.local, local_of(T_INT, 1)), 4)
     {setup}
-    if ctxs[cx].floor == 0: xe_scope.top[2] = -1
+    if ctxs[cx].floor == 0: check_scopes.top[2] = -1
     show(name_node())
     print("unreachable")
 '''

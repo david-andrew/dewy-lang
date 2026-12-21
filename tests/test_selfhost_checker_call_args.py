@@ -8,33 +8,36 @@ from tests.test_selfhost_checker_expr import DRIVER as EXPR, JO_DOUBLES, STEMS
 
 pytestmark = pytest.mark.nightly
 
-DRIVER = EXPR + r'''
+# The expression driver's call doubles give way to this file's.
+EXPR_CALL = ('id_members = 0\ndewy_set_name = 9\nvalues_hits: bool[]\nspread_calls: bool[]\n'
+             'members_argument = (n: int): events.push("members:{n}")\n'
+             'dewy_classify_spread = (n: int): events.push("spread:{n}")\n')
+assert EXPR_CALL in EXPR
+DRIVER = EXPR.replace(EXPR_CALL, 'dewy_set_name = 9\n') + r'''
 # (the modules a callee's name is looked up in: none uses another)
 mod_bits: int[] = [0, 0, 0, 0, 0, 0, 0, 0]
 mod_uses: int[][] = [[], [], [], [], [], [], [], []]
 named_first: int[] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-cz_members = 0
-cz_members_host = (n: int):
+id_members = 0
+members_argument = (n: int):
     events.push("members:{n}")
-    if cz_members == 0: cz_members = 5
+    if id_members == 0: id_members = 5
     if nodes[int(nodes[n].a)].name == 5: nodes[n].kind = .array
-cz_spread_host = (n: int):
+dewy_classify_spread = (n: int):
     events.push("spread:{n}")
     nodes[n].kind = .record_lit
-cz_host = CheckerCallHost(cz_members_host, cz_spread_host)
-cz_marks: bool[]
-cz_input = CheckerCallInput(&lists, &locals, &cz_members, &dewy_set_name, &cz_host, &names, &cz_marks, &cz_marks, &fns)
-cz_binding = checker_call_bind(&cz_input)
+values_hits: bool[]
+spread_calls: bool[]
 # An unchecked node of kind k with children, in a Dewy file.
 raw = (k: NK, children: int[] = [], a: int = 0) -> int:
     n = node(k, a, 0, 0, children); nodes[n].pos = (1 << 40) + n; n
 named = (name: int) -> int:
     n = raw(.ident); nodes[n].name = i32(name); n
 bind = (name: int, s: int):
-    loop xe_scope.entries.len() <= 10 + name: xe_scope.entries.push(ScopeEntry())
-    xe_scope.entries[10 + name].sym = i32(s)
-    loop xe_scope.top.len() <= name: xe_scope.top.push(-1)
-    xe_scope.top[name] = ((10 + name) << 32) | s
+    loop check_scopes.entries.len() <= 10 + name: check_scopes.entries.push(ScopeEntry())
+    check_scopes.entries[10 + name].sym = i32(s)
+    loop check_scopes.top.len() <= name: check_scopes.top.push(-1)
+    check_scopes.top[name] = ((10 + name) << 32) | s
 show_all = (label: str, ns: int[]):
     loop n in ns: print("{label}:{n}:{int(nodes[n].kind)}:{nodes[n].type}:{int(nodes[n].flags)}")
 '''
@@ -99,8 +102,10 @@ main = ():
     g = intern("g")
     checked = raw(.int_lit); nodes[checked].flags = 128
     hit = raw(.int_lit); nodes[hit].flags = 128
-    loop cz_marks.len() <= hit: cz_marks.push(false)
-    cz_marks[hit] = true
+    loop values_hits.len() <= hit: values_hits.push(false)
+    loop spread_calls.len() <= hit: spread_calls.push(false)
+    values_hits[hit] = true
+    spread_calls[hit] = true
     spread_arg = named(2); nodes[spread_arg].flags = 1024
     values_tuple = raw(.tuple); nodes[values_tuple].aux = 7
     fn_arg = raw(.namedarg, [], named(4))
