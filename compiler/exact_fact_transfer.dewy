@@ -23,6 +23,7 @@ from p"facts_numeric.dewy" import (fact_product_successor fact_product_fits)
 from p"facts_arith.dewy" import (fact_relational)
 from p"facts_compare.dewy" import (fact_compare fact_open_endpoint fact_unfollowed)
 from p"facts_index_proofs.dewy" import (positive_bound)
+from p"facts_probes.dewy" import (fact_probe_bounded fact_probe_record)
 from p"facts_progress.dewy" import (FP_TABLE_STORE fact_progress_deferred fact_progress_table_fits)
 from p"facts_index_writes.dewy" import (fact_add_projection_new fact_constant fact_new fact_set_bound)
 from p"facts_joins.dewy" import (fact_host_finite)
@@ -344,7 +345,7 @@ exact_fact_store=(n:TransferWord value:TransferWord @s:FactState):>int64=>$unsaf
     # indexed lookup); an evaluated but unknown value still has to fit.
     if value =? 0 and exact_proved(n) and fact_speculating =? 0 and fact_slice_flags(TransferWord(nodes.ptr[n].a)) & (FACT_MEMBER | FACT_VALUE) =? FACT_MEMBER {return value}
     if not s.live {
-        if not exact_decided(n) {
+        if not fact_probe_bounded and not exact_decided(n) {
             if fact_try_active and fact_speculating =? 0 {fact_try_note_exm(n exact_marks.ptr[n])}
             exact_decide(n true);
         }
@@ -411,7 +412,10 @@ exact_fact_store=(n:TransferWord value:TransferWord @s:FactState):>int64=>$unsaf
         }
     }
     if fact_speculating =? 0 {
-        if fact_try_active {
+        # A report-only probe checks this visit independently. Leave the
+        # build's original, unconditional decision on the store untouched.
+        if fact_probe_bounded {fact_probe_record(n ok)}
+        else if fact_try_active {
             if exact_decided(n) {ok=ok and exact_proved(n)}
             if not ok {
                 let deferred=false

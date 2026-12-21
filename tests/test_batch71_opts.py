@@ -241,13 +241,13 @@ main=():>void & no panics=>{
     err = res.stdout + res.stderr
     assert 'may panic' in err and 'fits in int64' in err, err
 
-    # --obligations must still record deferred sites when dir_obligations is enabled.
+    # Keep a deferred site even after checking the helper against all its callers.
     src_ok = tmp_path / 'b71_obl.dewy'
     src_ok.write_text('''
 $runtime_checks
 add2=(a:int64 b:int64):>int64=>a + b
 main=():>void=>{
-    printl"{add2(3 4)}"
+    printl"{add2(3 4)} {add2(int64.max 4)}"
 }
 ''')
     res_obl = subprocess.run(

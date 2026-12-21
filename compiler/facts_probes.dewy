@@ -13,6 +13,7 @@ from p"facts_capture.dewy" import (fact_capture fact_index_success)
 from p"facts_values.dewy" import (fact_type fact_project)
 from p"facts_compare.dewy" import (fact_compare fact_compare_ref)
 from p"facts_index_writes.dewy" import (fact_constant)
+from p"facts_preconds.dewy" import fact_soft_seed
 from p"facts_forks.dewy" import (fact_fork_seed)
 from p"proofs.dewy" import (proof_active result_active)
 from p"refine.dewy" import (refine_active refine_requests)
@@ -101,10 +102,13 @@ fact_probe_route=(@s:FactState route:FactRoute i:ProbeWord value:ProbeWord):>voi
     let length=if types.ptr[t].kind =? 'fixed' {fact_constant(@s fixed_len(t))} else {fact_project(@s value (-1) false T_INT)}
     fact_probe_index(route.sites[i] @s route.selectors[i] length)
 }
-# Analyze f's body from an unknown entry (plus its checked parameter
-# refinements) and return the element accesses proven in bounds on every path
-# that reaches them. Nested runs are refused: the caller keeps its obligation.
-fact_probe_function=(f:ProbeWord disjoint:bool=false):>dict<int64 bool>=>$unsafe {
+# An obligations-only probe gets bounds from every caller. Its results,
+# including exact stores, belong only to this probe and must never be cached.
+let fact_probe_bounded:bool=false
+
+# Analyze f's body from its checked parameter refinements and any requested
+# entry bounds. A site must be proven on every visit. Refuse nested probes.
+fact_probe_function=(f:ProbeWord disjoint:bool=false bounded:bool=false):>dict<int64 bool>=>$unsafe {
     fact_probe=dict<int64 bool>()
     if fact_owner not=? 0 or fact_probe_on or f <=? 0 or f >=? fns.length or fns.ptr[f].state not=? 2 or fns.ptr[f].body =? 0 {return fact_probe}
     let saved_proof=proof_active
@@ -112,6 +116,7 @@ fact_probe_function=(f:ProbeWord disjoint:bool=false):>dict<int64 bool>=>$unsafe
     proof_active=false
     result_active=false
     fact_probe_on=true
+    fact_probe_bounded=bounded
     fact_probe_disjoint=if disjoint {f} else {0}
     fact_owner=f
     if fact_terms.length =? 0 {fact_terms=[FactTerm()]}
@@ -121,13 +126,14 @@ fact_probe_function=(f:ProbeWord disjoint:bool=false):>dict<int64 bool>=>$unsafe
     let refine=refine_active or refine_requests.length >? 0
     if fact_fork_entries.length >? 0 or fact_parallel_bounds.length >? 0 {fact_fork_seed(f @state)}
     if refine {refine_fact_entry(f @state)}
+    if bounded {fact_soft_seed(f @state)}
     fact_slice_prepare(f)
     fact_probe_diverged=fact_slice.probe_only
     fact_probe_callees=[]
     fact_probe_footprints=[]
     let reported=wit_collected + dir_sites.length
     fact_capture(ProbeWord(fns.ptr[f].body) @state);
-    if not disjoint and fact_policy =? 'RequireStatic' and not saved_proof and not saved_result and not (wit_collect and not wit_measure) and not fact_probe_diverged and reported =? wit_collected + dir_sites.length {
+    if not bounded and not disjoint and fact_policy =? 'RequireStatic' and not saved_proof and not saved_result and not (wit_collect and not wit_measure) and not fact_probe_diverged and reported =? wit_collected + dir_sites.length {
         let all=true
         loop [_ ok] in fact_probe {
             if not ok {all=false}
@@ -140,6 +146,7 @@ fact_probe_function=(f:ProbeWord disjoint:bool=false):>dict<int64 bool>=>$unsafe
     fact_owner=0
     if fact_terms.length >? 1 {fact_terms.truncate(1); fact_terms.ptr[0]=FactTerm()}
     if fact_constructor_actuals.length >? 0 {fact_constructor_actuals=dict<int64 array<int64>>()}
+    fact_probe_bounded=false
     fact_probe_on=false
     fact_probe_disjoint=0
     proof_active=saved_proof

@@ -52,12 +52,12 @@ from p"facts_forgets.dewy" import (fact_drop_exit fact_drop_footprint fact_drop_
 from p"facts_forks.dewy" import (fact_fork_seed fact_seed_creator fact_seed_lambdas fact_seed_note fact_seed_reset)
 from p"facts_guards.dewy" import (fact_init_begin fact_init_reset fact_call_budget fact_call_facts_on fact_call_retry_armed fact_call_retry_begin fact_call_retry_end fact_call_retry_exact fact_call_retry_needed fact_call_retry_unproven fact_guard_reset fact_precond_armed fact_precond_collecting fact_precond_needed fact_soft_deferred fact_soft_on fact_soft_what fact_try_active fact_try_dead_ref fact_try_note_exm fact_try_note_val)
 from p"facts_callback_lengths.dewy" import (fact_cb_reset)
-from p"facts_preconds.dewy" import (fact_precond_match_entry fact_precond_assume_entry fact_precond_can_try fact_precond_collect_begin fact_precond_enqueue_callers fact_precond_finish_collect fact_precond_prepare_callers fact_precond_callers fact_precond_recheck fact_precond_reset fact_precond_serial fact_preconds fact_soft_atoms fact_soft_begin fact_soft_candidate fact_soft_enabled fact_soft_end fact_soft_failed fact_soft_lifted fact_soft_probe fact_soft_reset fact_soft_sites fact_soft_visited)
+from p"facts_preconds.dewy" import (fact_precond_match_entry fact_precond_assume_entry fact_precond_can_try fact_precond_collect_begin fact_precond_enqueue_callers fact_precond_finish_collect fact_precond_prepare_callers fact_precond_callers fact_precond_recheck fact_precond_reset fact_precond_serial fact_preconds fact_soft_integer fact_soft_bounded fact_soft_want_inputs fact_soft_atoms fact_soft_begin fact_soft_candidate fact_soft_enabled fact_soft_end fact_soft_failed fact_soft_lifted fact_soft_probe fact_soft_reset fact_soft_sites fact_soft_visited)
 from p"facts_record_invs.dewy" import (fact_rec_inv_active fact_rec_inv_assume_entry fact_rec_inv_has_candidate fact_rec_inv_reset fact_rec_inv_try)
 from p"facts_summaries.dewy" import (fact_lend_summaries fact_summary_invalidate)
 from p"facts_library.dewy" import (fact_library_call fact_prelude_call)
 from p"facts_members.dewy" import (fact_member_candidate fact_member_decide)
-from p"facts_probes.dewy" import (fact_probe_record fact_probe_reusable)
+from p"facts_probes.dewy" import (fact_probe_record fact_probe_reusable fact_probe_function)
 from p"floats.dewy" import (ff_conversions)
 from p"icount.dewy" import (IC_FACTS)
 from p"icount_ops.dewy" import (ic_fn ic_restore)
@@ -5186,11 +5186,14 @@ from p"node_store.dewy" import (node_aux2 node_op)
 # fact_soft_*). Each distinct caller is decided once more, tentatively, with a probe at every
 # direct call of such a callee, and everything that decide wrote is undone; a check whose atoms
 # every call gave, at every call visited, and whose visits all lifted, leaves the listing.
-# O(callers' bodies + call nodes + atoms per call visited).
+# For integer stores, one more probe per callee starting with the union of
+# caller ranges. O(caller and bounded callee bodies + atoms and argument
+# nodes per call visited + reported sites).
 fact_soft_verify=():>void=>$unsafe {
-    if not fact_soft_enabled or fact_soft_atoms.length =? 0 {return}
+    if not fact_soft_enabled {return}
     let wanted=dict<int64 bool>()
     loop [g atoms] in fact_soft_atoms {if atoms.length >? 0 {wanted[g]=true}}
+    loop [g sites] in fact_soft_sites {if sites.length >? 0 and fact_soft_want_inputs(g) {wanted[g]=true}}
     if wanted.length =? 0 {return}
     let callers:array<int64>=[]
     loop [g _] in wanted {
@@ -5264,12 +5267,35 @@ fact_soft_verify=():>void=>$unsafe {
     fact_soft_probe=dict<int64 int64>()
     # (a check by its place and words: another check may start where it does, `xs[0] + 1`)
     let drop=dict<string bool>()
+    # A second body can report the same source location and wording. A
+    # successful probe must account for every copy before dropping it.
+    let counts=dict<string int64>()
+    loop site in dir_sites {
+        if site.policy =? DIR_RUNTIME {
+            let key="{site.at} {site.what}"
+            counts[key]=(counts.get(key) ?? 0) + 1
+        }
+    }
     loop [g calls] in expected {
         let every=true
         loop m in calls {
             if not fact_soft_visited.has(m) {every=false}
         }
         if not every {continue}
+        if fact_soft_bounded(g) {
+            let mark:LifeWord=dir_sites.length
+            fact_owner=0
+            let results=fact_probe_function(g false true)
+            fact_owner=saved_owner
+            if dir_sites.length >? mark {dir_sites.truncate(mark)}
+            loop n in (fact_soft_sites.get(g) ?? []) {
+                if fact_soft_integer(n) and (results.get(n) ?? false) {
+                    let what=fact_soft_what.get(n) ?? ""
+                    let key="{nodes.ptr[n].pos} {what}"
+                    if what not=? "" and (counts.get(key) ?? 0) =? (fact_soft_deferred.get(n) ?? 0) {drop[key]=true}
+                }
+            }
+        }
         let atoms=fact_soft_atoms.get(g) ?? []
         let failed=fact_soft_failed.get(g) ?? fill(false atoms.length)
         loop site in (fact_soft_sites.get(g) ?? []) {

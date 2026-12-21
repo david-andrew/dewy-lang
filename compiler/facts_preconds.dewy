@@ -1,5 +1,6 @@
 $runtime_checks
 from p"facts_text.dewy" import (fact_regex_replace_call fact_global_regex_groups)
+from p"facts_forks.dewy" import fact_argument_reads
 from p"facts_forgets.dewy" import (fact_call_field_type)
 from p"checks_thin.dewy" import (readonly_global)
 from p"ast.jo" import (NF_EXTERN NF_GENERIC NF_GLOBAL has_flag kid lists nkids nodes)
@@ -16,7 +17,7 @@ from p"expr.jo" import (CV IN)
 from p"expression_types.dewy" import (ntype)
 from p"facts_projection_queries.dewy" import (fact_projection_find)
 from p"facts.dewy" import (FACT_CLAMPED FACT_CAP FactProjection FactState fact_owner fact_terms)
-from p"facts_compare.dewy" import (fact_add_fits fact_assume fact_compare fact_shortest)
+from p"facts_compare.dewy" import (fact_add_fits fact_assume fact_compare fact_shortest fact_unfollowed)
 from p"facts_guards.dewy" import (fact_precond_aborted fact_precond_armed fact_precond_branch_depth fact_precond_collecting fact_precond_exited fact_precond_needed fact_soft_deferred fact_soft_on fact_soft_owner fact_soft_touched fact_soft_what)
 from p"facts_index_writes.dewy" import (fact_constant fact_new fact_set_bound)
 from p"facts_lengths.dewy" import (fact_difference)
@@ -34,6 +35,7 @@ from p"nd_contract_ops.dewy" import (fact_nd_dim fact_nd_rank fact_nd_valid)
 from p"node_store.dewy" import (node_aux2 node_sval)
 from p"numeric_library_types.dewy" import (is_nd)
 from p"ownership.dewy" import (ownership_hooks)
+from p"ownership_types.dewy" import ownership_fact_type
 from p"poly_closure.dewy" import (poly_families)
 from p"refine_metadata.dewy" import (representation_type str_set_of)
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound RefAtom RefTerm)
@@ -1176,7 +1178,20 @@ let fact_soft_probe:dict<int64 int64>=dict<int64 int64>()
 let fact_soft_failed:dict<int64 array<bool>>=dict<int64 array<bool>>()
 let fact_soft_visited:dict<int64 bool>=dict<int64 bool>()
 
+# Under --obligations only, recheck an integer conversion in a closed helper
+# with the hull of the arguments at ALL its calls. Each dimension stands
+# alone: losing one projection widens it for good. No caller IDs, storage
+# identities or correlations between arguments survive the call.
+SoftInput:type=[
+    slot:int64
+    field:int64
+    lo:int64=int64.max
+    hi:int64=int64.min
+]
+let fact_soft_inputs:dict<int64 array<SoftInput>>=[]
+
 fact_soft_reset=():>void=>{
+    if fact_soft_inputs.length >? 0 {fact_soft_inputs=dict<int64 array<SoftInput>>()}
     fact_soft_enabled=false
     fact_soft_on=false
     fact_soft_owner=0
@@ -1282,8 +1297,9 @@ fact_soft_lift_index=(n:PrecondWord @s:FactState index:PrecondWord length:Precon
 fact_soft_probe_call=(n:PrecondWord @s:FactState values:array<int64>):>void=>$unsafe {
     let g=fact_soft_probe.get(n) ?? 0
     let atoms=fact_soft_atoms.get(g) ?? []
-    if atoms.length =? 0 {return}
     fact_soft_visited[n]=true
+    fact_soft_observe(g n s values)
+    if atoms.length =? 0 {return}
     let failed=fact_soft_failed.get(g) ?? fill(false atoms.length)
     loop k in [PrecondWord(0)..PrecondWord(atoms.length)) {
         let pa=atoms[k]
@@ -1302,4 +1318,84 @@ fact_soft_probe_call=(n:PrecondWord @s:FactState values:array<int64>):>void=>$un
         if not given {failed[k]=true}
     }
     fact_soft_failed[g]=failed
+}
+
+fact_soft_integer=(n:PrecondWord):>bool=>$unsafe {
+    nodes.ptr[n].kind =? 'conv' and (nodes.ptr[n].aux =? int32(int64(CV.int_)) or nodes.ptr[n].aux =? int32(int64(CV.fixed_store)))
+}
+
+# Track at most eight independent scalar ranges per candidate body.
+# Untracked values retain their normal, unconstrained entry domain.
+fact_soft_want_inputs=(f:PrecondWord):>bool=>$unsafe {
+    let wanted=false
+    loop n in (fact_soft_sites.get(f) ?? []) {
+        if fact_soft_integer(n) {wanted=true; break}
+    }
+    if not wanted {return false}
+    let inputs:array<SoftInput>=[]
+    loop i in [PrecondWord(0)..PrecondWord(fns.ptr[f].params.length)) {
+        let l=fns.ptr[f].params[i]
+        if PrecondWord(locals.ptr[l].flags) & (LF_MUTPARAM | LF_ALIAS | LF_BYREF) not=? 0 {continue}
+        let t=prune(PrecondWord(locals.ptr[l].type))
+        if t =? T_INT {inputs.push(SoftInput(i 0))}
+        else if tkind(t) =? 'struct_' and not ownership_fact_type(t) {
+            let st=PrecondWord(types.ptr[t].st)
+            if structs.ptr[st].nvariants not=? 0 or structs.ptr[st].union_ or structs.ptr[st].soa_ {continue}
+            loop k in [PrecondWord(0)..PrecondWord(structs.ptr[st].nfields)) {
+                let fi=PrecondWord(structs.ptr[st].fields) + k
+                if prune(PrecondWord(fields.ptr[fi].type)) =? T_INT {
+                    inputs.push(SoftInput(i PrecondWord(fields.ptr[fi].name)))
+                    if inputs.length >=? 8 {break}
+                }
+            }
+        }
+        if inputs.length >=? 8 {break}
+    }
+    if inputs.length =? 0 {return false}
+    fact_soft_inputs[f]=inputs
+    true
+}
+
+fact_soft_observe=(f:PrecondWord n:PrecondWord s:FactState values:array<int64>):>void=>$unsafe {
+    let inputs=fact_soft_inputs.get(f)
+    if inputs =? none {return}
+    loop @entry in inputs {
+        let i=entry.slot
+        let v:PrecondWord=0
+        if i <? values.length and i <? nkids(n) and nodes.ptr[kid(n i)].kind not=? 'addr' and prune(ntype(kid(n i))) =? prune(PrecondWord(locals.ptr[fns.ptr[f].params[i]].type)) {
+            v=values[i]
+            if v >? 0 and entry.field not=? 0 {
+                # A later argument can write the source record after the
+                # copy. Do not read back that changed projection (including
+                # named arguments, which may run in a different order).
+                loop j in [PrecondWord(0)..PrecondWord(nkids(n))) {
+                    if j not=? i and not fact_argument_reads(kid(n j)) {v=0; break}
+                }
+                let pos=if v >? 0 {fact_projection_find(s v entry.field false)} else {-1}
+                v=if pos >=? 0 {s.projections[pos].value} else {0}
+            }
+        }
+        let b=if v >? 0 {fact_bound(s v)} else {FactBound()}
+        if b.wide or fact_unfollowed(b) or b.lo >? b.hi {b=FactBound()}
+        entry.lo=min(entry.lo b.lo)
+        entry.hi=max(entry.hi b.hi)
+    }
+    fact_soft_inputs[f]=inputs
+}
+
+fact_soft_bounded=(f:PrecondWord):>bool=>{
+    loop entry in (fact_soft_inputs.get(f) ?? []) {
+        if entry.lo <=? entry.hi and (entry.lo >? FACT_MIN or entry.hi <? FACT_MAX) {return true}
+    }
+    false
+}
+
+fact_soft_seed=(f:PrecondWord @state:FactState):>void=>$unsafe {
+    loop entry in (fact_soft_inputs.get(f) ?? []) {
+        if entry.lo >? entry.hi or entry.lo =? FACT_MIN and entry.hi =? FACT_MAX {continue}
+        let l=fns.ptr[f].params[entry.slot]
+        let v=fact_read(@state mk_ident_local(l locals.ptr[l].pos))
+        if v >? 0 and entry.field not=? 0 {v=fact_project(@state v entry.field false T_INT)}
+        if v >? 0 {fact_set_bound(@state v FactBound(entry.lo entry.hi entry.lo >? 0 or entry.hi <? 0))}
+    }
 }
