@@ -7,6 +7,9 @@ from p"checks_unpack.dewy" import (unpack_binding)
 from p"temperature_kinds.dewy" import (tk_bindings)
 from p"temperature_ops.dewy" import (temperature_binding tk_literal_unit)
 from p"refine.dewy" import (refine_active)
+from p"nd_contract_ops.dewy" import (nd_binding_shape)
+from p"numeric_library_types.dewy" import (is_nd)
+from p"refine_metadata.dewy" import (representation_type)
 from p"refine_rare.dewy" import (ref_holder_arm)
 from p"unit_ops.dewy" import (quantity_constant_scale)
 from p"util.jo" import (name_of)
@@ -63,7 +66,7 @@ ensure_global=(g:GlobalInitWord use_pos:int64 in_flow:bool=false):>void=>$unsafe
         let t:GlobalInitWord=0
         if nodes.ptr[d].a not=? 0 {
             ref_holder_arm(GlobalInitWord(nodes.ptr[d].a) GlobalInitWord(nodes.ptr[d].name))
-            t=resolve_binding_type(GlobalInitWord(nodes.ptr[d].a))
+            t=global_binding_type(GlobalInitWord(nodes.ptr[d].a))
         }
         let cl=clone(GlobalInitWord(nodes.ptr[d].b))
         let et=values_init(cl t)
@@ -101,7 +104,7 @@ ensure_global=(g:GlobalInitWord use_pos:int64 in_flow:bool=false):>void=>$unsafe
         let t:GlobalInitWord=0
         if nodes.ptr[d].a not=? 0 {
             ref_holder_arm(GlobalInitWord(nodes.ptr[d].a) GlobalInitWord(nodes.ptr[d].name))
-            t=resolve_binding_type(GlobalInitWord(nodes.ptr[d].a))
+            t=global_binding_type(GlobalInitWord(nodes.ptr[d].a))
         }
         if refine_active and types.ptr[prune(t)].kind =? 'refined' and nodes.ptr[d].b =? 0 {nodes[d].b = int32<overflow='wrap'>(struct_default(t nodes.ptr[d].pos))}
         # (x: T, a struct with default field values: it starts with them)
@@ -196,4 +199,11 @@ ensure_global=(g:GlobalInitWord use_pos:int64 in_flow:bool=false):>void=>$unsafe
     cx_slot=saved
     cx_sync()
     psite_resume(saved_pf)
+}
+# A module binding's declared type, with an N-D shape it writes, `const P:array<float64
+# length=[3 3]> = ...`, kept as a local binding's is (decl_binding_type). O(dimensions).
+global_binding_type=(tn:GlobalInitWord):>GlobalInitWord=>$unsafe {
+    let t=resolve_binding_type(tn)
+    if refine_active and nodes.ptr[tn].kind =? 'tarray' and nodes.ptr[tn].ival =? 1 and is_nd(representation_type(t)) {t=nd_binding_shape(tn t)}
+    t
 }
