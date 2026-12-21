@@ -331,29 +331,14 @@ __alloc_z = (size: int, zero: bool) -> *u8:
 @noinline
 __alloc_z_mt = (size: int, zero: bool) -> *u8:
     n = size + 16
-    t = __ts()
+    # The caller already checked __ts_main, as on the free path.
+    t = __ts_slow()
     when __ARENAS:
         if t[__TS_ARENA] != 0: return __arena_alloc(t[__TS_ARENA] as *int, size, zero)
-    if t == __ts_foreign: return __alloc_foreign(size, zero)
-    if n > 262144: return __alloc_slow(size, zero)
-    c = __size_class(n)
-    lists = (t + 3) as **u8
-    head = lists[c]
-    if head == null: return __alloc_slow(size, zero)
-    t[2] += 1
-    lists[c] = (head as **u8)[0]
-    (head as *int)[0] = c
-    if zero: mem_set(head + 16, 0, size)
-    head + 16
-
-# (a thread C made: the shared state, one thread at a time)
-@noinline
-__alloc_foreign = (size: int, zero: bool) -> *u8:
-    lk = &__ts_lock
-    loop __atomic_cas(lk, 0, 1) != 0: pass
-    t = __ts_foreign
-    n = size + 16
-    r: *u8 = null
+    # Threads C made share a single heap state and take turns at its free lists.
+    foreign = t == __ts_foreign
+    if foreign:
+        loop __atomic_cas(&__ts_lock, 0, 1) != 0: pass
     if n <= 262144:
         c = __size_class(n)
         lists = (t + 3) as **u8
@@ -361,11 +346,12 @@ __alloc_foreign = (size: int, zero: bool) -> *u8:
         if head != null:
             t[2] += 1
             lists[c] = (head as **u8)[0]
-            if zero: mem_set(head + 16, 0, size)
             (head as *int)[0] = c
-            r = head + 16
-    if r == null: r = __alloc_slow(size, zero)
-    __atomic_cas(lk, 1, 0)
+            if foreign: __atomic_cas(&__ts_lock, 1, 0)
+            if zero: mem_set(head + 16, 0, size)
+            return head + 16
+    r = __alloc_slow(size, zero)
+    if foreign: __atomic_cas(&__ts_lock, 1, 0)
     r
 
 __alloc_slow = (size: int, zero: bool) -> *u8:
@@ -380,6 +366,8 @@ __alloc_slow = (size: int, zero: bool) -> *u8:
             return (h as *u8) + 16
         when TARGET == "linux" and not DEBUG: h = __heap_pages(t, total) as *int
         else: h = __os_pages(total) as *int
+        when TARGET == "linux":
+            if total >= 8 << 20: __huge_probe(h as *u8, total, 0)
         h[0] = total
         h[1] = -1
         return (h as *u8) + 16
@@ -395,11 +383,26 @@ __alloc_slow = (size: int, zero: bool) -> *u8:
     (cur as *int)[0] = c
     cur + 16
 
-# Large allocations share the slab backoff. Only slabs probe and advance it.
+# Only slabs advance the shared backoff. Large blocks also check their own first touch.
 __heap_pages = (t: *int, size: int) -> *u8:
     p = __os_raw_pages(size, t[__TS_SLAB_MISSES] <= 1)
     __os_list_add(p, size)
     p
+
+# First touch of a fresh mapping or a new tail. A huge page backs the
+# next 4 KiB too. Seed the second byte for systems with larger base pages.
+# Return -1 when there is no aligned probe or mincore is unavailable.
+@noinline
+__huge_probe = (base: *u8, total: int, old: int) -> int:
+    p = base + old
+    if ((p as int) & 0x1fffff) != 0: return -1
+    p[0] = 0
+    resident = 256
+    if syscall(27, p, 8192, &resident) != 0: return -1
+    # Slabs (total zero) track misses separately. For a large block, stop
+    # repeated compaction in this mapping only and retry at the next growth.
+    if total != 0 and (resident & 257) == 1: syscall(28, base, total, 15)
+    resident
 
 # A failed explicit huge-page request can trigger synchronous compaction
 # on every fault. In optimized Linux builds, retry after 16 ordinary slabs
@@ -408,14 +411,9 @@ __heap_slab = (t: *int, size: int) -> *u8:
     p = __heap_pages(t, size)
     wait = t[__TS_SLAB_MISSES]
     if wait > 1: t[__TS_SLAB_MISSES] = wait - 1
-    else if ((p as int) & ((2 << 20) - 1)) == 0:
-        # Touch the first header. A huge page backs the next 4 KiB too.
-        # mincore writes one byte per page. Seed the second byte as resident
-        # in case 8 KiB fits in a single page. Ignore an unavailable probe.
-        p[0] = 0
-        resident = 256
-        if syscall(27, p, 8192, &resident) == 0:
-            t[__TS_SLAB_MISSES] = __slab_retry(wait, resident)
+    else:
+        resident = __huge_probe(p, 0, 0)
+        if resident >= 0: t[__TS_SLAB_MISSES] = __slab_retry(wait, resident)
     p
 
 __slab_retry = (wait: int, resident: int) -> int:
@@ -448,7 +446,7 @@ __free = (p: *u8):
 
 @noinline
 __free_mt = (h: *int):
-    t = __ts()
+    t = __ts_slow()
     if t == __ts_foreign:
         __free_foreign(h)
         return
@@ -526,12 +524,13 @@ __grow_alloc = (p: *u8, used: int, size: int) -> *u8:
 # (large blocks are remapped in place: no copy)
 __grow_big = (p: *u8, used: int, size: int) -> *u8:
     h = (p - 16) as *int
+    old = h[0]
     total = (size + 16 + 65535) & ~65535
-    if total <= h[0]: return p
+    if total <= old: return p
     when TARGET == "linux":
         # (not while a copy of memory is held: the old pages must stay where they are)
         if __os_hold == 0:
-            q = syscall(25, h, h[0], total, 1, 0)
+            q = syscall(25, h, old, total, 1, 0)
             if q < 0 and q > -4096: __out_of_memory()
             # mremap can carry an old huge-page hint into the new tail.
             # During slab backoff opt the whole mapping out of compaction.
@@ -541,6 +540,10 @@ __grow_big = (p: *u8, used: int, size: int) -> *u8:
                 when not DEBUG:
                     if __ts()[__TS_SLAB_MISSES] > 1: advice = 15
                 syscall(28, q, total, advice)
+                # Only probe a nearly full block growing by at least four
+                # huge pages. Do not fault in a distant reserve up front.
+                if advice == 14 and total - old >= 8 << 20 and used >= old - 4096:
+                    __huge_probe(q as *u8, total, old)
             __os_list_remove(h as *u8)
             __os_list_add(q as *u8, total)
             (q as *int)[0] = total

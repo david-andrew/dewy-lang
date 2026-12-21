@@ -12,7 +12,7 @@ from p"checker_state.dewy" import (SK local_env_off prelude_sym)
 from p"ast.jo" import (NF_COMPREHENSION NF_GENERIC NF_GLOBAL NF_INBOUNDS NF_INCLUSIVE NF_INDEX_CAPTURED NF_MIXED_RANGE NF_MUT NF_RELOOKUP NF_STEP NF_STMT NF_U64 NF_UNSCOPED has_flag kid kid2 kids lists nkids nkids2 nodes)
 from p"callback_ops.dewy" import (callback_key)
 from p"callback_specialize.dewy" import (callback_calls callback_targets)
-from p"check.dewy" import (FK_INIT FK_LAMBDA FK_NORMAL FK_PARTIAL LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_CONST LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_PARAM LF_PARTBORROW LF_RESIZED LF_SHARED LF_VALUECAP decl_infos fns globals lib_dir locals modules runtime_memeq runtime_streq syms value_equal_fns want_loop_watch)
+from p"check.dewy" import (target_windows FK_INIT FK_LAMBDA FK_NORMAL FK_PARTIAL LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_CONST LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_PARAM LF_PARTBORROW LF_RESIZED LF_SHARED LF_VALUECAP decl_infos fns globals lib_dir locals modules runtime_memeq runtime_streq syms value_equal_fns want_loop_watch)
 from p"checked_eval.dewy" import (cx_token_values)
 from p"checker_compound_values.dewy" import (compound_op)
 from p"checker_constant_queries.dewy" import (sa_fits)
@@ -17882,6 +17882,19 @@ bl_emit_rt_fast_body=(lf:BlWord fi:BlWord decl:BlWord):>bool=>$unsafe {
         patch_here(jnewbig)
         mov_rr(RDI  R15)
         bl_call(os_pages_lf)
+        # Match __alloc_slow on fresh Linux mappings. An older bootstrap
+        # library can lack the probe. R15 is the rounded mapping size.
+        if not target_windows and prelude_sym(intern("__huge_probe")) not=? 0 {
+            bl_cmp_imm(R15  8388608)
+            let skip_probe=jcc32(CC_L)
+            mov_rr(RBX  RAX)
+            mov_rr(RDI  RAX)
+            mov_rr(RSI  R15)
+            mov_imm(RDX  0)
+            bl_call(rt("__huge_probe"))
+            mov_rr(RAX  RBX)
+            patch_here(skip_probe)
+        }
         mov_mr(RAX  0  R15)
         mov_imm(RCX  -1)
         mov_mr(RAX  8  RCX)
