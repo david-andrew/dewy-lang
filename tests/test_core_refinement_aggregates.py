@@ -63,8 +63,10 @@ def test_dependent_store(compiler, tmp_path, source, valid):
     result = build(compiler, tmp_path, source)
     if not valid:
         assert result.returncode != 0, result.stderr
-        # (an array never given a value says so, its type as written)
-        assert 'refinement' in result.stderr or 'is read before it is given a value' in result.stderr, result.stderr
+        # (an array never given a value says so, its type as written; a field another field's
+        # contract names, changed in place, says what to do instead)
+        assert ('refinement' in result.stderr or 'is read before it is given a value' in result.stderr
+                or 'a contract ties it to other fields of its record' in result.stderr), result.stderr
         return
     assert result.returncode == 0, result.stderr
     ran = subprocess.run([tmp_path / 'aggregate'], capture_output=True, text=True)

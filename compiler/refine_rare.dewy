@@ -1352,7 +1352,13 @@ ref_field_store=(statement:int64 target:int64):>int64=>$unsafe {
 }
 ref_mutable_authority=(n:int64):>void=>$unsafe {
     if ut_safe_used and ref_safe_path_ancestor(n) {fatal(nodes.ptr[n].pos "a SafePath's representation cannot be exposed for mutation; replace the whole SafePath with a proven path");}
-    if ref_dependent_ancestor(n true) {fatal(nodes.ptr[n].pos "mutable refinement access needs the full record invariant authority; pass the whole record with `@`");}
+    if ref_dependent_ancestor(n true) {
+        # (`shrink(@t.terminal)`, `r.xs.swap(0 1)`: a field another field's contract names)
+        let shown=wit_text(n)
+        let place=if shown not=? "" {"`{shown}`"} else {"this field"}
+        let back=if shown not=? "" {" (`{shown} = changed`)"} else {""}
+        fatal(nodes.ptr[n].pos "{place} cannot be changed in place here: a contract ties it to other fields of its record. Pass the whole record with `@`, or change a copy and assign it back{back}");
+    }
     let storage=prune(refine_storage(n ntype(n)))
     if types.ptr[storage].kind =? 'refined' and nd_shape_predicates.has(RefineRareWord(types.ptr[storage].st)) and is_nd(representation_type(storage)) {
         nd_shaped_mut_args[n]=storage

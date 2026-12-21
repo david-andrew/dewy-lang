@@ -1777,8 +1777,10 @@ number, flag or float place (a local, or a field of one) may be passed with `@` 
 `@p:T<R>`. The place must satisfy `R` when the call starts, which is an obligation like any
 refinement's (`pos >=? 0` for `@pos:int64<(>=? 0)>`; the help names the check, or the
 declaration that makes it hold everywhere), and the callee keeps `R` on every write, so `R`
-holds of the place after the call, until its next write. A dependent record
-must be passed as a whole so its field updates retain invariant authority.
+holds of the place after the call, until its next write. A field that another field's
+contract names (`xs` in `[n:int64 xs:array<int64 length =? n>]`) is changed in place only
+through the whole record, passed with `@`; otherwise change a copy and assign it back
+(`r.xs = changed`), which checks the contract.
 Raw mutable access cannot expose refined storage; changing a container's element
 contract through an alias is rejected. An element contract naming a constant
 (`const n = names.length`, then `let stack:array<addr<(<? n)>> = []`) is checked
