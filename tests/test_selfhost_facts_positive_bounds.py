@@ -53,11 +53,11 @@ main = ():
     nodes[15] = Node(kind=.binary, type=i32(T_INT), a=3, b=6, op_ext=node_with_aux2(node_with_op(u32(0), i32(i32(int(Tok.percent)))), i32(-1)))
     if positive_bound(10, false) != 7 or positive_bound(11, false) != -1 or positive_bound(12, false) != -1: exit(13)
     if positive_bound(13, false) != 0 or positive_bound(14, false) != 5 or positive_bound(15, false) != 1: exit(14)
-    nodes[16] = Node(kind=.conv, type=i32(T_U8), aux=i32(int(CV.int_)), a=4)
+    nodes[16] = Node(kind=.conv, type=i32(T_U8), aux=i32(int(CV_int_)), a=4)
     if positive_bound(16, false) != 255: exit(15)
     exact_marks[16] = 1
     if positive_bound(16, false) != 9223372036854775807: exit(16)
-    nodes[17] = Node(kind=.conv, type=i32(T_INT), aux=i32(int(CV.fixed_store)), a=1)
+    nodes[17] = Node(kind=.conv, type=i32(T_INT), aux=i32(int(CV_fixed_store)), a=1)
     if positive_bound(17, false) != 5: exit(17)
     positive_epoch = 1
     if positive_bound(1, true) != 5: exit(18)
@@ -124,7 +124,7 @@ main = ():
     if positive_bound_value(20, false) != -1: exit(35)
     nodes[30] = Node(kind=.ident, type=i32(mk_array(T_INT)))
     lists = [30]
-    nodes[31] = Node(kind=.intrinsic, type=i32(T_INT), aux=i32(int(IN.len)), list=0, nlist=1, pos=10)
+    nodes[31] = Node(kind=.intrinsic, type=i32(T_INT), aux=i32(int(IN_len)), list=0, nlist=1, pos=10)
     if positive_bound_value(31, false) != (1 << 56) / 8: exit(36)
     dir_name_assumed_bounds = 77
     dir_scopes = [DirScope(0, 100, 77, 1)]

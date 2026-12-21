@@ -18,8 +18,8 @@ pytestmark = pytest.mark.nightly
 STEMS = ('node_store', 'source_types') + TYPE_STEMS + ('ownership_checks',)
 
 # The intrinsic and conversion kinds the checks name, as the compiler declares them.
-EXPR_JO = {'expr.jo': {name: re.search(rf'(?ms)^enum {name}:.*?(?=\n\n)', (ROOT / 'compiler/expr.jo').read_text()).group(0)
-                       for name in ('IN', 'CV')}}
+EXPR_JO = {'expr.jo': {name: f'const {name} = {value}' for name, value in
+                       re.findall(r'(?m)^const ((?:IN|CV)_\w+)=(\d+)$', (ROOT / 'compiler/expr.dewy').read_text())}}
 
 DRIVER = "use 'expr.jo'\n" + TYPES.split('\nmain = ():')[0] + r'''
 nodes: Node[] = [Node()]
@@ -113,11 +113,11 @@ main = ():
     # A body over the walked kinds: construction, growable arrays, conversions.
     ctor = mk(.call, holder, [ident(b), 0]); nodes[ctor].aux = 2
     copy = mk(.conv, cop, [])
-    nodes[copy].aux = i32(int(CV.explicit_copy)); nodes[copy].a = i32(mk(.ident, cop))
+    nodes[copy].aux = i32(int(CV_explicit_copy)); nodes[copy].a = i32(mk(.ident, cop))
     rep = mk(.array, fix_cop, [mk(.ident, cop)]); nodes[rep].b = i32(mk(.int_lit, 1))
     target = mk(.index, res); nodes[target].a = i32(mk(.ident, arr_res))
     assign = mk(.assign, 0); nodes[assign].a = i32(target); nodes[assign].b = i32(ident(c))
-    grow_call = mk(.intrinsic, 0, [mk(.ident, arr_res)]); nodes[grow_call].aux = i32(int(IN.push))
+    grow_call = mk(.intrinsic, 0, [mk(.ident, arr_res)]); nodes[grow_call].aux = i32(int(IN_push))
     cond = mk(.if_, 0); nodes[cond].a = i32(mk(.bool_lit, 3)); nodes[cond].b = i32(mk(.block, 0, [mk(.exprstmt, 0)])); nodes[cond].c = i32(mk(.block, 0, [mk(.return_)]))
     lam = mk(.lambda, res, [mk(.call, res)])
     made = mk(.exprstmt, holder); nodes[made].a = i32(ctor)
@@ -167,7 +167,7 @@ def run(compiler, tmp_path, release, driver, status=0):
             text = (ROOT / f'compiler/{stem}.{extension}').read_text()
             text = isolated_source(text, doubles, {f'{s}.dewy' for s in STEMS},
                                    served=[n for table in (LAYOUT_JO, EXPR_JO) for t in table.values() for n in t])
-            text = moved_state_doubles(type_helpers_home(text), LAYOUT_JO)
+            text = moved_state_doubles(type_helpers_home(text), doubles)
             if stem.startswith('ownership_'):
                 text = driver_state(text, doubles)
             (directory / f'{stem}.{extension}').write_text(text)
@@ -207,11 +207,11 @@ ERRORS = [
     function(n, [])
 ''', 'cannot repeat a move-only owner'),
     ('arrdata', '''
-    n = mk(.intrinsic, 0, [mk(.ident, kind(.array, res))]); nodes[n].aux = i32(int(IN.arrdata))
+    n = mk(.intrinsic, 0, [mk(.ident, kind(.array, res))]); nodes[n].aux = i32(int(IN_arrdata))
     function(n, [])
 ''', 'live-slot protocol'),
     ('setlen', '''
-    n = mk(.intrinsic, 0, [mk(.ident, kind(.array, res))]); nodes[n].aux = i32(int(IN.setlen))
+    n = mk(.intrinsic, 0, [mk(.ident, kind(.array, res))]); nodes[n].aux = i32(int(IN_setlen))
     function(n, [])
 ''', 'use push'),
     ('hook', '''
@@ -251,7 +251,7 @@ ERRORS = [
     ownership_parameters()
 ''', 'unified defer unwind plan'),
     ('copy', '''
-    n = mk(.conv, res); nodes[n].aux = i32(int(CV.explicit_copy))
+    n = mk(.conv, res); nodes[n].aux = i32(int(CV_explicit_copy))
     function(n, [])
 ''', 'no $__copy__ hook'),
     ('global', '''

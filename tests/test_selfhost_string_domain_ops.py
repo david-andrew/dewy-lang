@@ -19,7 +19,9 @@ const T_STR = 1
 const T_NEVER = 2
 const T_MATH_INT = 3
 const T_INT = 4
-enum CV: none_, int_, refinement
+const CV_none_ = 0
+const CV_int_ = 1
+const CV_refinement = 2
 types: TypeInfo[] = [TypeInfo(), TypeInfo(kind=.int_), TypeInfo(kind=.int_), TypeInfo(kind=.int_), TypeInfo(kind=.int_), TypeInfo(kind=.refined, elem=1)]
 prune = (t: int) -> int: t
 struct Watch:
@@ -288,7 +290,7 @@ everything = ():
         n = local_ident(l)
         nodes[n].type = i32(T_MATH_INT)
         c = mk(.conv, 5)
-        nodes[c].a = i32(n); nodes[c].type = 1; nodes[c].aux = i32(int(CV.int_))
+        nodes[c].a = i32(n); nodes[c].type = 1; nodes[c].aux = i32(int(CV_int_))
         c
     c1 = typed_a(a1); c2 = typed_a(a2); c3 = typed_a(a3)
     int_domain_conversion(c1, 1); int_domain_conversion(c2, 1); int_domain_conversion(c3, 1)
@@ -308,7 +310,7 @@ everything = ():
     int_domain_conversion(outer, 1)
     nodes.push(nodes[outer])
     moved = nodes.len() - 1
-    nodes[outer] = Node(kind=.conv, pos=5, a=i32(moved), type=1, aux=i32(int(CV.refinement)))
+    nodes[outer] = Node(kind=.conv, pos=5, a=i32(moved), type=1, aux=i32(int(CV_refinement)))
     nodes[outer].op_ext = node_with_aux2(nodes[outer].op_ext, 5)
     int_domain_conversion(outer, 5)
     # (a request whose node is no longer a conversion to its type proves nothing)

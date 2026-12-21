@@ -19,7 +19,7 @@ from p"exact_chain_walks.dewy" import (exact_affine_store exact_chain_store exac
 from p"exact_guard_ops.dewy" import (eg_fits eg_nonneg)
 from p"exact_loop.dewy" import (exact_loop_fast exact_map_active exact_map_stores)
 from p"exact_words.dewy" import (exact_add exact_compare exact_div exact_extend exact_mul exact_neg exact_select exact_shift exact_shift_literal)
-from p"expr.jo" import (CV IN)
+from p"expr.dewy" import (CV_int_ CV_none_ CV_wrap_int IN_fixed_abs)
 from p"facts_index_proofs.dewy" import (is_nonneg positive_bound)
 from p"ir.dewy" import (VI checked_flags ir_cold)
 from p"ir_builders.dewy" import (e_addi e_bin e_call e_call1 e_fconst e_iconst e_mov e_slot e_store e_un emit new_slot vreg)
@@ -254,7 +254,7 @@ exact_low_word=(n:ExactEmitWord):>int64=>$unsafe {
             }
         }
         if k =? 'unary' and exact_emit_op(n) =? 'minus' {return e_un('neg' VI exact_low_word(ExactEmitWord(nodes.ptr[n].a)))}
-        if k =? 'exprstmt' or k =? 'conv' and (nodes.ptr[n].aux =? int32(int64(CV.int_)) or nodes.ptr[n].aux =? int32(int64(CV.none_))) {return exact_low_word(ExactEmitWord(nodes.ptr[n].a))}
+        if k =? 'exprstmt' or k =? 'conv' and (nodes.ptr[n].aux =? int32(int64(CV_int_)) or nodes.ptr[n].aux =? int32(int64(CV_none_))) {return exact_low_word(ExactEmitWord(nodes.ptr[n].a))}
     }
     exact_value(n)[0]
 }
@@ -445,7 +445,7 @@ exact_value=(n:ExactEmitWord):>array<int64>=>$unsafe {
         endc();
         return out
     }
-    if k =? 'intrinsic' and (nodes.ptr[n].aux as IN) =? IN.fixed_abs {
+    if k =? 'intrinsic' and (nodes.ptr[n].aux as int64) =? IN_fixed_abs {
         let a=exact_value(kid(n 0))
         return exact_select(e_bin('lts' VI a[ExactEmitWord(a.length) - 1] e_iconst(0)) exact_neg(a count) a count)
     }
@@ -529,7 +529,7 @@ exact_gen_store=(n:ExactEmitWord):>Val=>$unsafe {
         }
         return V(exact_low_word(source) false)
     }
-    loop exact_has_node(source) and (nodes.ptr[source].kind =? 'exprstmt' or nodes.ptr[source].kind =? 'conv' and (nodes.ptr[source].aux =? int32(int64(CV.int_)) or nodes.ptr[source].aux =? int32(int64(CV.none_)))) {
+    loop exact_has_node(source) and (nodes.ptr[source].kind =? 'exprstmt' or nodes.ptr[source].kind =? 'conv' and (nodes.ptr[source].aux =? int32(int64(CV_int_)) or nodes.ptr[source].aux =? int32(int64(CV_none_)))) {
         source=ExactEmitWord(nodes.ptr[source].a)
     }
     let binary=nodes.ptr[source].kind =? 'binary'
@@ -659,7 +659,7 @@ exact_gen_store=(n:ExactEmitWord):>Val=>$unsafe {
 exact_gen_policy=(n:ExactEmitWord):>Val=>$unsafe {
     let a=exact_value(ExactEmitWord(nodes.ptr[n].a))
     let t=exact_representation(ntype(n))
-    if nodes.ptr[n].aux =? int32(int64(CV.wrap_int)) {return V(norm(a[0] t) false)}
+    if nodes.ptr[n].aux =? int32(int64(CV_wrap_int)) {return V(norm(a[0] t) false)}
     let bits=ExactEmitWord(types.ptr[t].bits)
     let hi:ExactEmitWord=if bits =? 64 {-1} else {(ExactEmitWord(1) << (bits & 63)) - 1}
     let lo:ExactEmitWord=0

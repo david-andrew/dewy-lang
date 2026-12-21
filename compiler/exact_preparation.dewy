@@ -21,7 +21,7 @@ from p"exact_cold_walk.dewy" import (exact_marks_len exact_marks_p exact_rep_any
 from p"exact_count_bounds.dewy" import (exact_bounded_count exact_count_bound)
 from p"exact_measure.dewy" import (exact_measure_boundary exact_measure_visit)
 from p"exact_static_widths.dewy" import (exact_tv_get exact_tw_clear exact_tw_get exact_type_width)
-from p"expr.jo" import (CV IN)
+from p"expr.dewy" import (CV_fixed_store CV_int2float CV_int_ CV_none_ CV_saturate_int CV_wrap_int IN_extend IN_fill IN_fixed_abs IN_insert IN_push IN_reserve IN_resize IN_truncate)
 from p"facts_plan_cache.dewy" import (fact_plan_forget)
 from p"facts_lifecycle.dewy" import (fn_in_lib)
 from p"facts_progress.dewy" import (fact_progress_note fact_progress_root)
@@ -101,7 +101,7 @@ exact_store=(n:PrepareWord owner:PrepareWord):>void=>$unsafe {
     nodes.push(nodes.ptr[n])
     if exact_shifts.length >? 0 and exact_shifts.has(n) {exact_shifts[inner] = exact_shifts[n]}
     exact_mark(inner)
-    nodes.ptr[n] = Node[kind = 'conv' pos = nodes.ptr[inner].pos a = int32(inner) aux = int32(int64(CV.fixed_store)) type = int32(t) flags = int32(NF_CHECKED)]
+    nodes.ptr[n] = Node[kind = 'conv' pos = nodes.ptr[inner].pos a = int32(inner) aux = int32(int64(CV_fixed_store)) type = int32(t) flags = int32(NF_CHECKED)]
     exact_unmark(n)
     exact_stores[n] = owner
     exact_marks[n] |= 2
@@ -129,14 +129,14 @@ exact_constant_use=(n:PrepareWord):>bool=>$unsafe {
 exact_prepare_operand=(n:PrepareWord):>int64=>$unsafe {
     let word=exact_math_operand(n)
     if word not=? n or prune(ntype(n)) not=? T_MATH_INT {return word}
-    if nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV.int_)) {
+    if nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV_int_)) {
         let source=PrepareWord(nodes.ptr[n].a)
         let t=exact_representation(ntype(source))
         # A stored signed policy word has the same value when lifted to int.
         # Keep its policy operation intact beneath an identity conversion.
         if is_int(t) and types.ptr[t].sign and types.ptr[t].bits =? 64 {
             word=mk('conv' nodes.ptr[n].pos)
-            nodes.ptr[word] = Node[kind = 'conv' pos = nodes.ptr[n].pos a = int32(source) aux = int32(int64(CV.none_)) type = int32(T_INT) flags = int32(NF_CHECKED)]
+            nodes.ptr[word] = Node[kind = 'conv' pos = nodes.ptr[n].pos a = int32(source) aux = int32(int64(CV_none_)) type = int32(T_INT) flags = int32(NF_CHECKED)]
             return word
         }
     }
@@ -162,7 +162,7 @@ exact_prepare_operand=(n:PrepareWord):>int64=>$unsafe {
     if bound.wide {return n}
     word=mk('conv' nodes.ptr[n].pos)
     nodes.ptr[word].a = int32(n)
-    nodes.ptr[word].aux = int32(int64(CV.int_))
+    nodes.ptr[word].aux = int32(int64(CV_int_))
     nodes.ptr[word].type = int32(T_INT)
     exact_word_reads[word] = true
     exact_word_read_mark(word)
@@ -178,7 +178,7 @@ exact_prepare_math=(n:PrepareWord):>bool=>$unsafe {
         if exact_representation(ntype(a)) not=? T_INT {return false}
         nodes.ptr[n].a = int32(a)
         nodes.ptr[n].type = int32(T_INT)
-        wrap_conv(n CV.int_ T_MATH_INT)
+        wrap_conv(n CV_int_ T_MATH_INT)
         return true
     }
     if nodes.ptr[n].kind =? 'call' {
@@ -188,7 +188,7 @@ exact_prepare_math=(n:PrepareWord):>bool=>$unsafe {
         let b=exact_prepare_operand(kid(n 1))
         if exact_representation(ntype(a)) not=? T_INT or exact_representation(ntype(b)) not=? T_INT {return false}
         nodes.ptr[n] = Node[kind = 'binary' pos = nodes.ptr[n].pos a = int32(a) b = int32(b) type = int32(T_INT) op_ext = node_with_aux2(node_with_op(uint32(0) (if floor =? 1 {PREP_TOK_SLASH} else if floor =? 2 {PREP_TOK_PERCENT} else if floor =? 3 {PREP_TOK_SHR} else {PREP_TOK_AMP})) int32(-1)) flags = int32(NF_CHECKED)]
-        wrap_conv(n CV.int_ T_MATH_INT)
+        wrap_conv(n CV_int_ T_MATH_INT)
         return true
     }
     if nodes.ptr[n].kind not=? 'binary' {return false}
@@ -198,7 +198,7 @@ exact_prepare_math=(n:PrepareWord):>bool=>$unsafe {
         # Dynamic int64 shifts preserve unsigned count interpretation in a
         # wrapper. A final nonnegative bound proves that wrapper is an identity.
         let count_type=exact_representation(ntype(right))
-        if nodes.ptr[right].kind =? 'conv' and nodes.ptr[right].aux =? int32(int64(CV.wrap_int)) and is_int(count_type) and not types.ptr[count_type].sign and types.ptr[count_type].bits =? 64 {
+        if nodes.ptr[right].kind =? 'conv' and nodes.ptr[right].aux =? int32(int64(CV_wrap_int)) and is_int(count_type) and not types.ptr[count_type].sign and types.ptr[count_type].bits =? 64 {
             let source=PrepareWord(nodes.ptr[right].a)
             if exact_bounded_count(source) {right=source}
         }
@@ -218,7 +218,7 @@ exact_prepare_math=(n:PrepareWord):>bool=>$unsafe {
     nodes.ptr[n].a = int32(a)
     nodes.ptr[n].b = int32(b)
     nodes.ptr[n].type = int32(T_INT)
-    wrap_conv(n CV.int_ T_MATH_INT)
+    wrap_conv(n CV_int_ T_MATH_INT)
     true
 }
 
@@ -256,13 +256,13 @@ exact_stk_grow=(need:PrepareWord):>void=>$unsafe {
 }
 
 exact_prep_pre_conv=(n:PrepareWord):>void=>$unsafe {
-    loop nodes[n].kind =? 'conv' and nodes[n].aux =? int32(int64(CV.none_)) {
+    loop nodes[n].kind =? 'conv' and nodes[n].aux =? int32(int64(CV_none_)) {
         let child=PrepareWord(nodes[n].a)
         let t=ntype(n)
         let ct=ntype(child)
         if not is_int(exact_representation(t)) or exact_representation(t) not=? exact_representation(ct) {break}
         let kind=nodes.ptr[child].kind
-        if kind not=? 'binary' and kind not=? 'unary' and kind not=? 'ident' and kind not=? 'int_lit' and not (kind =? 'conv' and nodes.ptr[child].aux =? int32(int64(CV.none_))) {break}
+        if kind not=? 'binary' and kind not=? 'unary' and kind not=? 'ident' and kind not=? 'int_lit' and not (kind =? 'conv' and nodes.ptr[child].aux =? int32(int64(CV_none_))) {break}
         nodes[n] = nodes.ptr[child]
         nodes[n].type = int32(t)
     }
@@ -308,7 +308,7 @@ exact_prep_post_conv=(n:PrepareWord owner:PrepareWord):>void=>$unsafe {
         # Stripping int(x) also strips the narrowing obligation unless
         # x is expanded (checked by the exact store) or its entire type
         # fits. In particular int64(int(u)) must still check a uint64.
-        if nodes.ptr[source].kind =? 'conv' and nodes.ptr[source].aux =? int32(int64(CV.int_)) {
+        if nodes.ptr[source].kind =? 'conv' and nodes.ptr[source].aux =? int32(int64(CV_int_)) {
             let x=PrepareWord(nodes.ptr[source].a)
             if exact_type(ntype(x) nodes[n].pos) and (exact_has_node(x) or int_widens(exact_representation(ntype(x)) exact_representation(ntype(n)))) {
                 nodes[n].a = int32(x)
@@ -432,8 +432,8 @@ exact_prep_post_call=(n:PrepareWord):>void=>$unsafe {
 
 exact_prep_post_intrinsic=(n:PrepareWord):>void=>$unsafe {
     if nodes[n].nlist >? 0 {
-        let id=nodes[n].aux as IN
-        if id =? IN.push or id =? IN.insert or id =? IN.extend or id =? IN.fill or id =? IN.resize or id =? IN.truncate or id =? IN.reserve {
+        let id=nodes[n].aux as int64
+        if id =? IN_push or id =? IN_insert or id =? IN_extend or id =? IN_fill or id =? IN_resize or id =? IN_truncate or id =? IN_reserve {
             let root=fact_progress_root(kid(n 0))
             if nodes.ptr[root].kind =? 'ident' and nodes.ptr[root].aux =? PREP_SK_LOCAL {
                 let l=PrepareWord(nodes.ptr[root].sym)
@@ -544,13 +544,13 @@ exact_prep_pre=(n:PrepareWord owner:PrepareWord k:NK):>PrepareWord=>$unsafe {
         if node_op(nd[0].op_ext) =? PREP_TOK_MINUS and nd[0].type not=? 0 and exact_type(PrepareWord(nd[0].type) nd[0].pos) {eflags=1}
     }
     else if k =? 'intrinsic' {
-        if nd[0].aux =? int32(int64(IN.fixed_abs)) {eflags=1}
+        if nd[0].aux =? int32(int64(IN_fixed_abs)) {eflags=1}
     }
     else if k =? 'conv' {
         let aux=nd[0].aux
         let nt=PrepareWord(nd[0].type)
-        if (aux =? int32(int64(CV.int_)) or aux =? int32(int64(CV.none_))) and exact_type(nt nd[0].pos) {eflags=8}
-        if aux =? int32(int64(CV.wrap_int)) or aux =? int32(int64(CV.saturate_int)) {
+        if (aux =? int32(int64(CV_int_)) or aux =? int32(int64(CV_none_))) and exact_type(nt nd[0].pos) {eflags=8}
+        if aux =? int32(int64(CV_wrap_int)) or aux =? int32(int64(CV_saturate_int)) {
             eflags |= 16
             let na=PrepareWord(nd[0].a)
             if exact_named_constant(na) {
@@ -558,7 +558,7 @@ exact_prep_pre=(n:PrepareWord owner:PrepareWord k:NK):>PrepareWord=>$unsafe {
                 exact_set_node_a(n int32(word))
             }
         }
-        else if aux =? int32(int64(CV.int2float)) or nt =? T_MATH_INT {eflags |= 16}
+        else if aux =? int32(int64(CV_int2float)) or nt =? T_MATH_INT {eflags |= 16}
     }
     else if k =? 'array' {
         if (PrepareWord(nd[0].flags) & NF_BROADCAST) not=? 0 {
@@ -675,7 +675,7 @@ exact_prep_revisited=(n:PrepareWord owner:PrepareWord store:bool):>void=>$unsafe
 exact_prep_pre_rewrite=(n:PrepareWord k:NK):>PrepareWord=>$unsafe {
     if n <? -999999 {return exact_prep_pre_rewrite(0 k)}
     let nd=nodes.ptr + n
-    if k =? 'conv' and nd[0].aux =? int32(int64(CV.none_)) {
+    if k =? 'conv' and nd[0].aux =? int32(int64(CV_none_)) {
         exact_prep_pre_conv(n)
     }
     else if k =? 'assign' and nd[0].aux =? 0 and node_op(nd[0].op_ext) not=? PREP_TOK_ASSIGN {
@@ -1138,7 +1138,7 @@ exact_prep_rec=(root0:PrepareWord owner:PrepareWord store0:bool):>void=>$unsafe 
         let kf=ki & 255
         if (kf & 32) not=? 0 {
             let rk=nd[0].kind
-            if (rk =? 'conv' and nd[0].aux =? int32(int64(CV.none_))) or (rk =? 'assign' and nd[0].aux =? 0 and node_op(nd[0].op_ext) not=? PREP_TOK_ASSIGN) {
+            if (rk =? 'conv' and nd[0].aux =? int32(int64(CV_none_))) or (rk =? 'assign' and nd[0].aux =? 0 and node_op(nd[0].op_ext) not=? PREP_TOK_ASSIGN) {
                 let ktag=exact_prep_pre_rewrite(n rk)
                 ki=PrepareWord(EXACT_KINFO_TAB[uint8<overflow='wrap'>(ktag)])
                 kf=ki & 255
@@ -1208,11 +1208,11 @@ exact_prep_rec=(root0:PrepareWord owner:PrepareWord store0:bool):>void=>$unsafe 
                     }
                 }
             } else if k =? 'intrinsic' {
-                if nd[0].aux =? int32(int64(IN.fixed_abs)) {eflags=1}
+                if nd[0].aux =? int32(int64(IN_fixed_abs)) {eflags=1}
             } else if k =? 'conv' {
                 let aux=nd[0].aux
                 let nt=PrepareWord(nd[0].type)
-                if aux =? int32(int64(CV.int_)) or aux =? int32(int64(CV.none_)) or aux =? int32(int64(CV.wrap_int)) or aux =? int32(int64(CV.saturate_int)) or aux =? int32(int64(CV.int2float)) or nt =? T_MATH_INT {
+                if aux =? int32(int64(CV_int_)) or aux =? int32(int64(CV_none_)) or aux =? int32(int64(CV_wrap_int)) or aux =? int32(int64(CV_saturate_int)) or aux =? int32(int64(CV_int2float)) or nt =? T_MATH_INT {
                     eflags=exact_prep_pre(n owner k)
                     np=nodes.ptr; nd=np + n; em=exact_marks_p; eml=exact_marks_len
                 }
@@ -1257,8 +1257,8 @@ exact_prep_rec=(root0:PrepareWord owner:PrepareWord store0:bool):>void=>$unsafe 
                     if nd[0].nlist <=? 0 {
                         has_post=0
                     } else {
-                        let id=nd[0].aux as IN
-                        if id not=? IN.push and id not=? IN.insert and id not=? IN.extend and id not=? IN.fill and id not=? IN.resize and id not=? IN.truncate and id not=? IN.reserve {has_post=0}
+                        let id=nd[0].aux as int64
+                        if id not=? IN_push and id not=? IN_insert and id not=? IN_extend and id not=? IN_fill and id not=? IN_resize and id not=? IN_truncate and id not=? IN_reserve {has_post=0}
                     }
                 }
             } else if k =? 'call' {
@@ -1431,7 +1431,7 @@ exact_prepare_floats=(f:PrepareWord):>bool=>$unsafe {
     let at:PrepareWord=exact_candidate_heads[f]
     loop at >? 0 {
         let n=exact_candidate_nodes[at - 1]
-        if nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV.int2float)) and exact_pure_float_tree(n) {exact_prepare_node(n f false)}
+        if nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV_int2float)) and exact_pure_float_tree(n) {exact_prepare_node(n f false)}
         at=exact_candidate_next[at - 1]
     }
     at=exact_candidate_heads[f]

@@ -32,7 +32,7 @@ main = ():
     loop k in [NK.int_lit, NK.lambda, NK.block, NK.field, NK.binary, NK.if_, NK.vardecl, NK.array, NK.call, NK.index, NK.arm, NK.pvariant, NK.fnref]:
         assert(isolation_children(k) >= 0)
     assert(isolation_children(.hole) == 0 and isolation_children(.fn_) == -1)
-    assert(isolation_intrinsic(.len) and isolation_intrinsic(.hash) and not isolation_intrinsic(.syscall))
+    assert(isolation_intrinsic(IN_len) and isolation_intrinsic(IN_hash) and not isolation_intrinsic(IN_syscall))
     init_types()
     fns.resize(8)
     effect_graph_reset()

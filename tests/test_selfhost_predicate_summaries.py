@@ -28,8 +28,13 @@ const LF_ALIAS = 16
 const LF_BYREF = 32
 const LF_MUTPARAM = 64
 const LF_CAPTURED = 128
-enum CV: none_, int_, float_, refinement
-enum IN: none_, len, push
+const CV_none_ = 0
+const CV_int_ = 1
+const CV_float_ = 2
+const CV_refinement = 3
+const IN_none_ = 0
+const IN_len = 1
+const IN_push = 2
 struct GlobalSym:
     is_const: bool = false
 struct EffectSummaryStub:
@@ -93,7 +98,7 @@ conv = (a: int, t: int = T_INT, how: int = 1) -> int:
 binary = (op: Tok, a: int, b: int) -> int:
     n = n_(.binary, a, b, T_BOOL); nodes[n].op_ext = node_with_op(nodes[n].op_ext, i32(i32(int(op)))); n
 length = (a: int) -> int:
-    n = list(.intrinsic, [a]); nodes[n].aux = i32(int(IN.len)); n
+    n = list(.intrinsic, [a]); nodes[n].aux = i32(int(IN_len)); n
 show_all = ():
     loop i in [0..fact_predicate_nodes.len()):
         t = fact_predicate_nodes[i]

@@ -40,9 +40,9 @@ main = ():
     nodes[4] = Node(kind=.index, a=1, b=3, type=i32(a))
     nodes[5] = Node(kind=.assign, a=4, b=3)
     nodes[6] = Node(kind=.index, a=2, b=3, aux=1, type=i32(a))
-    nodes[7] = Node(kind=.intrinsic, aux=i32(int(IN.len)), type=i32(T_INT))
+    nodes[7] = Node(kind=.intrinsic, aux=i32(int(IN_len)), type=i32(T_INT))
     set_list(7, [1])
-    nodes[8] = Node(kind=.intrinsic, aux=i32(int(IN.resize)))
+    nodes[8] = Node(kind=.intrinsic, aux=i32(int(IN_resize)))
     set_list(8, [2, 3])
     nodes[9] = Node(kind=.addr, a=1)
     nodes[10] = Node(kind=.lambda, b=9)
@@ -96,19 +96,19 @@ main = ():
     fact_storage_target(20)
     if fp_kill != [k1, k1] or fp_bases.len() != 0: exit(22)
     # Mutating intrinsics kill paths; measurements do not copy or kill them.
-    loop id in [IN.push, IN.pop, IN.insert, IN.remove, IN.clear, IN.reserve, IN.resize, IN.truncate, IN.extend]:
+    loop id in [IN_push, IN_pop, IN_insert, IN_remove, IN_clear, IN_reserve, IN_resize, IN_truncate, IN_extend]:
         nodes[21] = Node(kind=.intrinsic, aux=i32(int(id)))
         set_list(21, [2, 3])
         reset_storage()
         fact_storage_scan(21, 0)
         if fp_kill != [k2] or fp_escape.len() != 0 or fp_lambda: exit(23)
-    loop id in [IN.len, IN.arrcap]:
+    loop id in [IN_len, IN_arrcap]:
         nodes[21].aux = i32(int(id))
         reset_storage()
         fact_storage_scan(21, 0)
         if fp_kill.len() != 0 or fp_escape.len() != 0 or fp_lambda: exit(24)
     # Opaque operations stop at the boundary; lambdas never walk their bodies.
-    loop id in [IN.arrdata, IN.syscall]:
+    loop id in [IN_arrdata, IN_syscall]:
         nodes[21].aux = i32(int(id))
         reset_storage()
         fact_storage_scan(21, 0)

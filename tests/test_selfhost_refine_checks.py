@@ -30,7 +30,7 @@ use 'expr.jo'
 new_type = (info: TypeInfo) -> int:
     id = types.len(); types.push(info); id
 check_node = (t: int) -> int:
-    n = nodes.len(); nodes.push(Node(kind=.conv, aux=i32(int(CV.refinement)), op_ext=node_with_aux2(u32(0), i32(i32(t))))); n
+    n = nodes.len(); nodes.push(Node(kind=.conv, aux=i32(int(CV_refinement)), op_ext=node_with_aux2(u32(0), i32(i32(t))))); n
 main = ():
     init_types()
     fact_terms = [FactTerm()]

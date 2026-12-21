@@ -70,7 +70,7 @@ from p"types.jo" import (T_F32 T_INT T_MATH_INT T_NEVER T_NONE T_RAWPTR T_STR T_
 from p"node_store.dewy" import (Node node_aux2 node_fval node_op node_sval node_with_fval)
 from p"ast.jo" import (NF_BROADCAST NF_CHECKED NF_LITERAL NF_RANGE_LITERAL NF_U64 add_flag clear_flag has_flag kid mk nodes set_list)
 from p"refinement_types.dewy" import (FactRequest)
-from p"expr.jo" import (CV coerce_hint last_checked rational_constants rational_shown)
+from p"expr.dewy" import (CV_arr2fixed CV_big2math CV_explicit_copy CV_fixed2arr CV_float_ CV_int2float CV_int_ CV_math2big CV_none_ CV_opt CV_ptr CV_refinement CV_saturate_int CV_union_ CV_wrap_int coerce_hint last_checked rational_constants rational_shown)
 from p"coercion_queries.dewy" import (can_coerce str_set_coerced)
 from p"effect_control.dewy" import effect_callback_error
 
@@ -179,15 +179,15 @@ coerce_struct_special=(n:int64 source_type:CoerceExpressionWord to:CoerceExpress
         }
     }
     if (source_type =? T_MATH_INT and tk =? 'struct_' and math_rep_type(to)) or (to =? T_MATH_INT and sk =? 'struct_' and math_rep_type(source_type)) {
-        wrap_conv(n CV.none_ to)
+        wrap_conv(n CV_none_ to)
         return n
     }
     if to =? T_MATH_INT and sk =? 'struct_' and bundled_bigint_type(source_type) {
-        wrap_conv(n CV.big2math to)
+        wrap_conv(n CV_big2math to)
         return n
     }
     if source_type =? T_MATH_INT and tk =? 'struct_' and bundled_bigint_type(to) {
-        wrap_conv(n CV.math2big to)
+        wrap_conv(n CV_math2big to)
         return n
     }
     if sk =? 'quantity' and tk =? 'struct_' and time_constant_duration(n source_type to) {
@@ -280,7 +280,7 @@ coerce_callable=(n:int64 source_type:CoerceExpressionWord to:CoerceExpressionWor
         bare_call_handle_note(n to)
         fatal(nodes.ptr[n].pos "the callback has type {dt(source_type)}; this position requires {dt(to)}")
     }
-    wrap_conv(n CV.none_ to)
+    wrap_conv(n CV_none_ to)
     n
 }
 
@@ -299,7 +299,7 @@ coerce_nd_to_array=(n:int64 to:CoerceExpressionWord):>int64=>$unsafe {
 coerce_arr_fixed=(n:int64 source_type:CoerceExpressionWord to:CoerceExpressionWord):>int64=>$unsafe {
     if n <? -999999 {return coerce_arr_fixed(n source_type to)}
     if nodes.ptr[n].kind not=? 'array' and storage_elem_subsumes(CoerceExpressionWord(types.ptr[source_type].elem) CoerceExpressionWord(types.ptr[to].elem)) {
-        wrap_conv(n CV.arr2fixed to)
+        wrap_conv(n CV_arr2fixed to)
         # Register the boundary, including deferred/opaque control paths.
         # Its operand's evaluated length is proved only by the facts pass.
         fact_fixed_requests.push(FactRequest(n if cx >=? 0 {CoerceExpressionWord(ctxs.ptr[cx].inst)} else {0}))
@@ -377,7 +377,7 @@ coerce_union_wrap_slow=(n:int64 source_type:CoerceExpressionWord to:CoerceExpres
         refine_arg_target=prune(member)
         coerce(n member);
         refine_arg_target=prune(to)
-        let checked=nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV.refinement))
+        let checked=nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV_refinement))
         wrap_union(n vi to)
         # (the check, now the member's payload)
         if checked {ref_arm_checks[kid(n 0)]=true}
@@ -398,13 +398,13 @@ coerce_opt_payload=(n:int64 to:CoerceExpressionWord):>int64=>$unsafe {
         refine_arg_target=pe
         coerce(n elem);
         refine_arg_target=prune(to)
-        let checked=nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV.refinement))
-        wrap_conv(n CV.opt to)
+        let checked=nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV_refinement))
+        wrap_conv(n CV_opt to)
         if checked {ref_arm_checks[CoerceExpressionWord(nodes.ptr[n].a)]=true}
         return n
     }
     coerce(n elem);
-    wrap_conv(n CV.opt to)
+    wrap_conv(n CV_opt to)
     n
 }
 coerce_narrow_int_err=(n:int64 source_type:CoerceExpressionWord to:CoerceExpressionWord):>int64=>$unsafe {
@@ -473,7 +473,7 @@ coerce_slow=(n:int64 target:int64 nt0:CoerceExpressionWord is_lit0:bool to:Coerc
             }
             else {finalize_literal(n);}
         }
-        wrap_conv(n (if int_policy(to) =? 1 {CV.wrap_int} else {CV.saturate_int}) to)
+        wrap_conv(n (if int_policy(to) =? 1 {CV_wrap_int} else {CV_saturate_int}) to)
         return n
     }
     # Settled identical scalar/aggregate types require no conversion node.
@@ -481,13 +481,13 @@ coerce_slow=(n:int64 target:int64 nt0:CoerceExpressionWord is_lit0:bool to:Coerc
     # Branded path reads keep their type for inference; an ordinary Path
     # consumer gets the same representation through a value-only view.
     if refine_active and types.ptr[source_type].kind =? 'refined' and types.ptr[source_type].bits =? -2 and tk not=? 'var' and tk not=? 'param' and not (is_union(to) and union_index(to source_type) >=? 0) and not (tk =? 'opt' and prune(CoerceExpressionWord(types.ptr[to].elem)) =? source_type) {
-        wrap_conv(n CV.none_ CoerceExpressionWord(types.ptr[source_type].elem))
+        wrap_conv(n CV_none_ CoerceExpressionWord(types.ptr[source_type].elem))
         return coerce(n to)
     }
     if source_type =? T_NEVER {
         # (what never comes back taken as a value, "a" + panic(...): marked, so code is made for
         # it as for any value of that type, never used)
-        if to not=? T_NEVER and tk not=? 'void_' and tk not=? 'var' and tk not=? 'param' {wrap_conv(n CV.none_ to)}
+        if to not=? T_NEVER and tk not=? 'void_' and tk not=? 'var' and tk not=? 'param' {wrap_conv(n CV_none_ to)}
         return n
     }
     let sk=types.ptr[source_type].kind
@@ -555,11 +555,11 @@ coerce_slow=(n:int64 target:int64 nt0:CoerceExpressionWord is_lit0:bool to:Coerc
         return n
     }
     if fk =? 'array' and tk =? 'array' and types.ptr[source_type].st not=? types.ptr[to].st and storage_elem_subsumes(CoerceExpressionWord(types.ptr[source_type].elem) CoerceExpressionWord(types.ptr[to].elem)) {
-        wrap_conv(n CV.none_ to)
+        wrap_conv(n CV_none_ to)
         return n
     }
     if fk =? 'fixed' and tk =? 'fixed' and types.ptr[source_type].st not=? types.ptr[to].st and fixed_len(source_type) =? fixed_len(to) and storage_elem_subsumes(CoerceExpressionWord(types.ptr[source_type].elem) CoerceExpressionWord(types.ptr[to].elem)) {
-        wrap_conv(n CV.none_ to)
+        wrap_conv(n CV_none_ to)
         return n
     }
     if fk =? 'struct_' and tk =? 'struct_' {
@@ -573,7 +573,7 @@ coerce_slow=(n:int64 target:int64 nt0:CoerceExpressionWord is_lit0:bool to:Coerc
         return n
     }
     if fk =? 'fixed' and tk =? 'array' and storage_elem_subsumes(CoerceExpressionWord(types.ptr[source_type].elem) CoerceExpressionWord(types.ptr[to].elem)) {
-        wrap_conv(n CV.fixed2arr to)
+        wrap_conv(n CV_fixed2arr to)
         return n
     }
     if fk =? 'callable' or tk =? 'callable' {return coerce_callable(n source_type to)}
@@ -596,7 +596,7 @@ coerce_slow=(n:int64 target:int64 nt0:CoerceExpressionWord is_lit0:bool to:Coerc
     }
     if fk =? 'struct_' and tk =? 'struct_' and is_nd(source_type) and is_nd(to) and type_eq(nd_elem(source_type) nd_elem(to)) {
         let pos=nodes.ptr[n].pos
-        let explicit=nodes.ptr[n].kind =? 'conv' and (nodes.ptr[n].aux as CV) =? CV.explicit_copy
+        let explicit=nodes.ptr[n].kind =? 'conv' and (nodes.ptr[n].aux as int64) =? CV_explicit_copy
         if not explicit and not pos_in_lib(pos) and dir_explicit_copies(pos) {
             fatal(pos "under `$explicit_copies`, changing packed array storage copies and repacks its elements: end the expression with `.copy()` to ask for the copy")
         }
@@ -641,7 +641,7 @@ coerce_slow=(n:int64 target:int64 nt0:CoerceExpressionWord is_lit0:bool to:Coerc
     if tk =? 'enum_' and fk =? 'opt' and has_var(to) and not has_var(source_type) and is_union(to) and unify(source_type to) {return n}
     if tk =? 'enum_' and not is_union(source_type) and is_union(to) {return coerce_union_wrap_slow(n source_type to)}
     if is_union(source_type) and is_union(to) and union_within(source_type to) {
-        wrap_conv(n CV.union_ to)
+        wrap_conv(n CV_union_ to)
         return n
     }
     # (a union whose members reach a target union through refined arms, e.g. a call
@@ -651,19 +651,19 @@ coerce_slow=(n:int64 target:int64 nt0:CoerceExpressionWord is_lit0:bool to:Coerc
     if has_var(source_type) or has_var(to) {
         if unify(source_type to) {return n}
         if tk =? 'opt' and unify(source_type CoerceExpressionWord(types.ptr[to].elem)) {
-            wrap_conv(n CV.opt to)
+            wrap_conv(n CV_opt to)
             return n
         }
     }
     if fk =? 'int_' and tk =? 'int_' {
         if source_type =? T_MATH_INT or to =? T_MATH_INT {
             check_integer_boundary(n source_type to)
-            wrap_conv(n CV.int_ to)
+            wrap_conv(n CV_int_ to)
             if source_type =? T_MATH_INT and dewy_at(nodes.ptr[n].pos) {int_domain_conversion(n to)}
             return n
         }
         if int_widens(source_type to) {
-            wrap_conv(n CV.int_ to)
+            wrap_conv(n CV_int_ to)
             return n
         }
         if dewy_at(nodes.ptr[n].pos) {
@@ -674,11 +674,11 @@ coerce_slow=(n:int64 target:int64 nt0:CoerceExpressionWord is_lit0:bool to:Coerc
     }
     if fk =? 'int_' and tk =? 'float_' {
         if nodes.ptr[n].kind =? 'binary' and node_op(nodes.ptr[n].op_ext) =? 61 {coerce_int_div_float_warn(n)}
-        wrap_conv(n CV.int2float to)
+        wrap_conv(n CV_int2float to)
         return n
     }
     if fk =? 'float_' and tk =? 'float_' {
-        wrap_conv(n CV.float_ to)
+        wrap_conv(n CV_float_ to)
         return n
     }
     if tk =? 'opt' {
@@ -689,7 +689,7 @@ coerce_slow=(n:int64 target:int64 nt0:CoerceExpressionWord is_lit0:bool to:Coerc
         # T may itself be optional: wrapping it must preserve a present none.
         # A bare none above still means the outer optional is absent.
         if type_eq(source_type CoerceExpressionWord(types.ptr[to].elem)) {
-            wrap_conv(n CV.opt to)
+            wrap_conv(n CV_opt to)
             return n
         }
         if fk =? 'opt' {return coerce_opt_to_opt(n source_type to)}
@@ -704,7 +704,7 @@ coerce_slow=(n:int64 target:int64 nt0:CoerceExpressionWord is_lit0:bool to:Coerc
         return n
     }
     if fk =? 'ptr' and tk =? 'ptr' and (to =? T_RAWPTR or source_type =? T_RAWPTR) {
-        wrap_conv(n CV.ptr to)
+        wrap_conv(n CV_ptr to)
         return n
     }
     # (a type member's value, `[Png = Png]`, where that member's type is expected)

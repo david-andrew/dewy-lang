@@ -12,7 +12,7 @@ from p"concurrency.dewy" import (concurrency_task_module)
 from p"types.jo" import (T_NONE tkind structs types struct_targ)
 from p"error_ops.dewy" import (value_members exception_member)
 from p"checks_thin_expr.dewy" import (int_intervals)
-from p"expr.jo" import (IN select_wrapped_waits)
+from p"expr.dewy" import (IN_extend IN_push select_wrapped_waits)
 from p"directives.dewy" import (dir_deadlocks_any)
 
 ChannelWord:type=int64<overflow='wrap'>
@@ -126,7 +126,7 @@ dc_wait_is_ticker=(a0:ChannelWord depth:ChannelWord=0):>bool=>$unsafe {
     let a=a0
     loop nodes.ptr[a].kind =? 'conv' or nodes.ptr[a].kind =? 'exprstmt' {a=ChannelWord(nodes.ptr[a].a)}
     if select_wrapped_waits.has(a) and depth <? 8 {return dc_wait_is_ticker(select_wrapped_waits[a] depth + 1)}
-    if nodes.ptr[a].kind =? 'intrinsic' and nodes.ptr[a].aux =? int32(int64(IN.push)) and nkids(a) =? 2 and depth <? 8 {
+    if nodes.ptr[a].kind =? 'intrinsic' and nodes.ptr[a].aux =? int32(int64(IN_push)) and nkids(a) =? 2 and depth <? 8 {
         return dc_wait_is_ticker(kid(a 1) depth + 1)
     }
     if nodes.ptr[a].kind =? 'call' and nodes.ptr[a].aux =? 0 and nodes.ptr[a].sym >? 0 and nkids(a) =? 2 and depth <? 8 {
@@ -208,7 +208,7 @@ dc_wait_source=(a0:ChannelWord depth:ChannelWord=0):>int64=>$unsafe {
 dc_wait_locs=(a0:ChannelWord @out:array<DlLoc> depth:ChannelWord=0):>void=>$unsafe {
     let a=a0
     loop nodes.ptr[a].kind =? 'conv' or nodes.ptr[a].kind =? 'exprstmt' {a=ChannelWord(nodes.ptr[a].a)}
-    if nodes.ptr[a].kind =? 'intrinsic' and (nodes.ptr[a].aux =? int32(int64(IN.push)) or nodes.ptr[a].aux =? int32(int64(IN.extend))) and nkids(a) =? 2 and depth <? 8 {
+    if nodes.ptr[a].kind =? 'intrinsic' and (nodes.ptr[a].aux =? int32(int64(IN_push)) or nodes.ptr[a].aux =? int32(int64(IN_extend))) and nkids(a) =? 2 and depth <? 8 {
         dc_wait_locs(kid(a 1) @out depth + 1)
         return
     }
@@ -251,7 +251,7 @@ dc_wait_locs=(a0:ChannelWord @out:array<DlLoc> depth:ChannelWord=0):>void=>$unsa
             let nb=nkids(body)
             if nb >? 0 and nodes.ptr[kid(body nb - 1)].kind =? 'exprstmt' {
                 let push=ChannelWord(nodes.ptr[kid(body nb - 1)].a)
-                if nodes.ptr[push].kind =? 'intrinsic' and nodes.ptr[push].aux =? int32(int64(IN.push)) and nkids(push) =? 2 {
+                if nodes.ptr[push].kind =? 'intrinsic' and nodes.ptr[push].aux =? int32(int64(IN_push)) and nkids(push) =? 2 {
                     let src=dc_wait_source(kid(push 1) depth + 1)
                     if src not=? 0 {
                         if nodes.ptr[src].kind =? 'ident' and nodes.ptr[src].aux =? int32(1) and nodes.ptr[src].sym =? nodes.ptr[loop_].sym {

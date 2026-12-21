@@ -17,8 +17,14 @@ JO['habit_warnings.jo'] = 'hw_mark_find_index_fn = (f: int): return\n'
 DOUBLES = {name: dict(pair) for name, pair in CONVERT_DOUBLES.items()}
 EXTRA = {
     'expr.jo': r'''
-enum IN:
-    none_, len, arrdata, assert, embed, from_bytes, to_bytes, fixed_abs
+const IN_none_ = 0
+const IN_len = 1
+const IN_arrdata = 2
+const IN_assert = 3
+const IN_embed = 4
+const IN_from_bytes = 5
+const IN_to_bytes = 6
+const IN_fixed_abs = 7
 args_fit = (d: int, n: int) -> bool: false
 bc_field = (recv: int, name: str, pos: int) -> int: 0
 bc_ident = (name: str, pos: int) -> int: 0
@@ -60,7 +66,7 @@ id_breakpoint = 506
 id_len = 505
 struct Intrinsic:
     name: str
-    id: IN
+    id: int
     arr: bool
 intrinsic_names: int[] = []
 intrinsics: Intrinsic[] = [Intrinsic()]
@@ -337,12 +343,12 @@ MAIN = r'''main = ():
     cs_grow = true
     assert(call_member_callable(n, dot, recv, st, 2, [], 0) == T_BOOL and not cs_grow)
     # Intrinsic filtering and the array-intrinsic path.
-    intrinsics[0].id = .assert
+    intrinsics[0].id = IN_assert
     assert(call_name_intrinsic(n, 0) == -2)
     nodes[n].op_ext = node_with_aux2(nodes[n].op_ext, i32(i32(RANGE_EXHAUSTION)))
     assert(call_name_intrinsic(n, 0) == 0)
     arr = cv_type(.array, T_INT); nodes[recv].type = i32(arr); nodes[recv].flags = 128
-    intrinsics[0].arr = true; intrinsics[0].id = .len
+    intrinsics[0].arr = true; intrinsics[0].id = IN_len
     assert(call_name_array(n, 2, -1, [recv], 0, false, 0) == -1)
     assert(call_name_array(n, 2, -1, [recv], 0, true, 0) == T_FLOAT)
     assert(call_name_early(n, 2, -1, [], 0, false) == -1)

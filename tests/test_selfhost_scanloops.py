@@ -32,8 +32,11 @@ const T_I8 = 9
 const T_I4 = 10
 const T_U16 = 11
 const T_FLOAT = 12
-enum CV: none_, int_, fixed_store
-enum IN: other, len
+const CV_none_ = 0
+const CV_int_ = 1
+const CV_fixed_store = 2
+const IN_other = 0
+const IN_len = 1
 struct Val:
     v: int
     owned: bool
@@ -137,7 +140,7 @@ neg = (a: int) -> int:
     n = fresh(.not_, 0)
     nodes[n].a = i32(a)
     n
-conv = (a: int, t: int, cv: CV) -> int:
+conv = (a: int, t: int, cv: int) -> int:
     n = fresh(.conv, t)
     nodes[n].a = i32(a); nodes[n].aux = i32(int(cv))
     n
@@ -202,20 +205,20 @@ main = ():
     print(scan_local(var(stored, T_INT)))
     print("{scan_word(iv())} {scan_word(cv())}")
     loop x in [step(i), step(n), assign(.pluseq, iv(), lit(2, T_INT)), assign(.pluseq, iv(), nv()), assign(.minuseq, iv(), lit(1, T_INT)), assign(.assign, iv(), bin(.plus, iv(), lit(1, T_INT), T_INT)),
-               assign(.assign, iv(), conv(bin(.plus, iv(), lit(1, T_INT), T_INT), T_INT, CV.fixed_store)), assign(.assign, iv(), conv(bin(.plus, iv(), lit(1, T_INT), T_INT), T_INT, CV.int_)),
+               assign(.assign, iv(), conv(bin(.plus, iv(), lit(1, T_INT), T_INT), T_INT, CV_fixed_store)), assign(.assign, iv(), conv(bin(.plus, iv(), lit(1, T_INT), T_INT), T_INT, CV_int_)),
                assign(.assign, iv(), bin(.minus, iv(), lit(1, T_INT), T_INT)), assign(.assign, iv(), bin(.plus, nv(), lit(1, T_INT), T_INT)), assign(.assign, iv(), bin(.plus, iv(), lit(2, T_INT), T_INT)),
                assign(.assign, iv(), bin(.plus, iv(), nv(), T_INT)), assign(.assign, iv(), lit(1, T_INT)), seq([])]:
         print(scan_inc(x, i))
     print("{scan_value(lit(1, T_INT), i)} {scan_value(iv(), i)} {scan_value(nv(), i)} {scan_value(fresh(.call, T_INT), i)}")
-    length = fresh(.intrinsic, T_INT); nodes[length].aux = i32(int(IN.len)); node_set_list(mut nodes, mut lists, length, [av()])
-    other_in = fresh(.intrinsic, T_INT); nodes[other_in].aux = i32(int(IN.other)); node_set_list(mut nodes, mut lists, other_in, [av()])
-    two_kids = fresh(.intrinsic, T_INT); nodes[two_kids].aux = i32(int(IN.len)); node_set_list(mut nodes, mut lists, two_kids, [av(), av()])
-    computed = fresh(.intrinsic, T_INT); nodes[computed].aux = i32(int(IN.len)); node_set_list(mut nodes, mut lists, computed, [fresh(.call, T_ARRAY)])
+    length = fresh(.intrinsic, T_INT); nodes[length].aux = i32(int(IN_len)); node_set_list(mut nodes, mut lists, length, [av()])
+    other_in = fresh(.intrinsic, T_INT); nodes[other_in].aux = i32(int(IN_other)); node_set_list(mut nodes, mut lists, other_in, [av()])
+    two_kids = fresh(.intrinsic, T_INT); nodes[two_kids].aux = i32(int(IN_len)); node_set_list(mut nodes, mut lists, two_kids, [av(), av()])
+    computed = fresh(.intrinsic, T_INT); nodes[computed].aux = i32(int(IN_len)); node_set_list(mut nodes, mut lists, computed, [fresh(.call, T_ARRAY)])
     print("{scan_bound(nv(), i)} {scan_bound(cv(), i)} {scan_bound(iv(), i)} {scan_bound(length, i)} {scan_bound(other_in, i)} {scan_bound(two_kids, i)} {scan_bound(computed, i)}")
     # Literals, tables and domains over every expression form.
     u8lit = lit(200, T_U8)
-    print("{scan_literal(u8lit)} {scan_literal(lit(256, T_INT))} {scan_literal(lit(-1, T_INT))} {scan_literal(iv())} {scan_literal(conv(u8lit, T_INT, CV.int_))} {scan_literal(conv(conv(u8lit, T_U16, CV.int_), T_INT, CV.int_))}")
-    print("{scan_literal(conv(u8lit, T_I8, CV.int_))} {scan_literal(conv(u8lit, T_I4, CV.int_))} {scan_literal(conv(u8lit, T_FLOAT, CV.int_))} {scan_literal(conv(u8lit, T_INT, CV.fixed_store))} {scan_literal(conv(u8lit, T_U8, CV.int_))}")
+    print("{scan_literal(u8lit)} {scan_literal(lit(256, T_INT))} {scan_literal(lit(-1, T_INT))} {scan_literal(iv())} {scan_literal(conv(u8lit, T_INT, CV_int_))} {scan_literal(conv(conv(u8lit, T_U16, CV_int_), T_INT, CV_int_))}")
+    print("{scan_literal(conv(u8lit, T_I8, CV_int_))} {scan_literal(conv(u8lit, T_I4, CV_int_))} {scan_literal(conv(u8lit, T_FLOAT, CV_int_))} {scan_literal(conv(u8lit, T_INT, CV_fixed_store))} {scan_literal(conv(u8lit, T_U8, CV_int_))}")
     values: int[]
     loop v in [0..256): values.push(if v >= 128: 1 else: 0)
     table = global_table(values, T_TABLE, SK.const_)
@@ -243,7 +246,7 @@ main = ():
     bound = stop_lt(i, nv())
     forms = [bound, lit(7, T_U8), byte(), index(sv(), iv(), T_U8), index(av(), nv(), T_U8), index(fresh(.call, T_ARRAY), iv(), T_U8), index(var(wide, T_WIDE_ARRAY), iv(), T_INT), index(var(local(0), T_INT), iv(), T_U8),
              index(table, byte(), T_U8), index(table, iv(), T_U8), index(table, bin(.star, byte(), lit(2, T_INT), T_INT), T_U8), index(iv(), byte(), T_U8), index(global_table(fill(300, 256), T_TABLE, SK.const_), byte(), T_U8),
-             conv(byte(), T_INT, CV.int_), conv(byte(), T_U8, CV.int_), conv(byte(), T_U16, CV.int_), conv(iv(), T_INT, CV.int_), conv(byte(), T_INT, CV.fixed_store),
+             conv(byte(), T_INT, CV_int_), conv(byte(), T_U8, CV_int_), conv(byte(), T_U16, CV_int_), conv(iv(), T_INT, CV_int_), conv(byte(), T_INT, CV_fixed_store),
              neg(byte()), neg(fresh(.call, 0)), fresh(.call, T_INT)]
     loop op in [Tok.amp, Tok.eq, Tok.ne, Tok.lt, Tok.le, Tok.gt, Tok.ge, Tok.plus]: forms.push(bin(op, byte(), lit(65, T_U8), T_U8))
     aux_form = bin(.eq, byte(), lit(1, T_U8), 0); nodes[aux_form].aux = 2
@@ -327,7 +330,7 @@ main = ():
     try_scan("tally digits", tally(digit()))
     try_scan("tally not digits", tally(neg(digit())))
     try_scan("table", while_of(both(.and_, stop_lt(i, nv()), index(table, byte(), T_U8)), seq([step(i)])))
-    many = (bin(.amp, conv(byte(), T_INT, CV.int_), lit(16, T_INT), T_INT))
+    many = (bin(.amp, conv(byte(), T_INT, CV_int_), lit(16, T_INT), T_INT))
     try_scan("bit", while_of(both(.and_, stop_lt(i, nv()), many), seq([step(i)])))
     pieces = bin(.eq, byte(), lit(1, T_U8), 0)
     loop v in [3, 5, 7, 9, 11]: pieces = both(.or_, pieces, bin(.eq, byte(), lit(v, T_U8), 0))

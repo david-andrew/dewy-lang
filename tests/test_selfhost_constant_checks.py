@@ -20,7 +20,16 @@ const T_ALL_FAIL = 22
 const T_OPT = 30
 const T_TEXT = 31
 const T_NONE = 32
-enum CV: none_, int_, int2float, float2int, float_, opt, ptr, bits, fn2clos, union_
+const CV_none_ = 0
+const CV_int_ = 1
+const CV_int2float = 2
+const CV_float2int = 3
+const CV_float_ = 4
+const CV_opt = 5
+const CV_ptr = 6
+const CV_bits = 7
+const CV_fn2clos = 8
+const CV_union_ = 9
 nodes: Node[] = [Node()]
 lists: i32[]
 syms: Sym[] = [Sym()]

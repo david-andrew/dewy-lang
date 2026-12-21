@@ -13,7 +13,7 @@ from p"check.dewy" import (FK_GENERATOR LF_CAPTURE LF_MUTPARAM fns globals local
 from p"refine_transfers.dewy" import (ref_generator_copy)
 from p"checker_types.dewy" import (TypeInfo)
 from p"checks_thin.dewy" import (resolve_type)
-from p"expr.jo" import (CV IN)
+from p"expr.dewy" import (CV_opt CV_refinement)
 from p"host_binds.dewy" import (ref_intern_host)
 from p"lower.dewy" import (VC_AGG Val cur_fn)
 from p"lower_group.dewy" import (gen_expr)
@@ -106,7 +106,7 @@ ref_arm_check=(n:RefineOpWord):>RefineOpWord=>$unsafe {
     if ref_arm_checks.length =? 0 {return 0}
     let c:RefineOpWord=0
     if nodes.ptr[n].kind =? 'call' and nodes.ptr[n].aux =? 3 and nodes.ptr[n].nlist =? 1 {c=RefineOpWord(lists[RefineOpWord(nodes.ptr[n].list)])}
-    else if nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV.opt)) {c=RefineOpWord(nodes.ptr[n].a)}
+    else if nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV_opt)) {c=RefineOpWord(nodes.ptr[n].a)}
     else {return 0}
     if ref_arm_checks.has(c) and ref_arm_values.has(c) {c} else {0}
 }
@@ -172,10 +172,10 @@ ref_self_k=(atom:RefAtom):>int64=>{
 }
 ref_self_published=(statement:RefineOpWord):>int64=>$unsafe {
     let value=RefineOpWord(nodes.ptr[statement].b)
-    if nodes.ptr[value].kind =? 'conv' and nodes.ptr[value].aux =? int32(int64(CV.refinement)) {return value}
+    if nodes.ptr[value].kind =? 'conv' and nodes.ptr[value].aux =? int32(int64(CV_refinement)) {return value}
     0
 }
-ref_self_shrink=(statement:RefineOpWord place:RefineOpWord id:IN):>void=>{
+ref_self_shrink=(statement:RefineOpWord place:RefineOpWord id:int64):>void=>{
     let value=ref_self_published(statement)
     if value not=? 0 {ref_self_shrinks[value]=[place id]}
 }
@@ -521,7 +521,7 @@ ref_entry_checks_ensure=(f:int64 args:array<int64>):>void=>$unsafe {
         if nd_entry_arg_checks.has(arg) {continue}
         let c=mk('conv' nodes.ptr[arg].pos)
         nodes[c].a=int32(arg)
-        nodes[c].aux=int32(int64(CV.refinement))
+        nodes[c].aux=int32(int64(CV_refinement))
         nodes[c].op_ext=node_with_aux2(nodes[c].op_ext (int32(contract)))
         nodes[c].type=int32(representation_type(contract))
         nd_entry_arg_checks[arg]=c
@@ -533,7 +533,7 @@ refine_gen_args=(args:array<int64> values:array<int64> offset:int64 mutmask:int6
     let na:RefineOpWord=RefineOpWord(args.length)
     loop k in [RefineOpWord(0)..na) {
         let index:RefineOpWord=RefineOpWord(ap[k])
-        if nodes.ptr[index].kind =? 'conv' and nodes.ptr[index].aux =? int32(int64(CV.refinement)) or ref_arm_check(index) not=? 0 or ref_union_arms.length >? 0 and node_aux2(nodes.ptr[index].op_ext) =? 0 and ref_union_arms.has(index) or ref_opt_arms.length >? 0 and ref_opt_arms.has(index) or nd_entry_arg_checks.length >? 0 and nd_entry_arg_checks.has(index) {has_ref=true; break}
+        if nodes.ptr[index].kind =? 'conv' and nodes.ptr[index].aux =? int32(int64(CV_refinement)) or ref_arm_check(index) not=? 0 or ref_union_arms.length >? 0 and node_aux2(nodes.ptr[index].op_ext) =? 0 and ref_union_arms.has(index) or ref_opt_arms.length >? 0 and ref_opt_arms.has(index) or nd_entry_arg_checks.length >? 0 and nd_entry_arg_checks.has(index) {has_ref=true; break}
     }
     if not has_ref {return}
     let captured:array<int64>=[]
@@ -551,7 +551,7 @@ refine_gen_args=(args:array<int64> values:array<int64> offset:int64 mutmask:int6
         let opt_arm:RefineOpWord=if ref_opt_arms.length >? 0 and ref_opt_arms.has(n) {RefineOpWord(ref_opt_arms[n])} else {0}
         # (a `@` record argument's entry contract: refine_rare ref_record_entry_contracts)
         let entry=if nd_entry_arg_checks.length >? 0 {nd_entry_arg_checks.get(n) ?? 0} else {RefineOpWord(0)}
-        if arm =? 0 and not arms and opt_arm =? 0 and entry =? 0 and (nodes.ptr[n].kind not=? 'conv' or nodes.ptr[n].aux not=? int32(int64(CV.refinement))) {continue}
+        if arm =? 0 and not arms and opt_arm =? 0 and entry =? 0 and (nodes.ptr[n].kind not=? 'conv' or nodes.ptr[n].aux not=? int32(int64(CV_refinement))) {continue}
         if not loaded {
             loaded=true
             let atp=arg_types.ptr

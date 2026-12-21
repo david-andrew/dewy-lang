@@ -57,7 +57,7 @@ prepare_propagate = (kind: int, infer: bool) -> int:
 '''
 
 # (the leaf reads the shared state and calls its host services through the driver)
-LEAF = redirected('checker_propagate', 'ast.jo', 'check.dewy', 'checker_expr.dewy', 'error_ops.dewy', 'expr.jo', 'types.jo')
+LEAF = redirected('checker_propagate', 'ast.jo', 'check.dewy', 'checker_expr.dewy', 'error_ops.dewy', 'expr.dewy', 'types.jo')
 
 MAIN = r'''
 main = ():

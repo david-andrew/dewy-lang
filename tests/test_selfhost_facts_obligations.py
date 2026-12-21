@@ -28,8 +28,8 @@ main = ():
     dir_scopes = [DirScope(0, 100, 1, 1)]
     dir_scopes_gen += 1
     nodes[1] = Node(kind=.block, pos=10, list=0, nlist=2)
-    nodes[2] = Node(kind=.intrinsic, pos=10, aux=i32(int(IN.static_assert)))
-    nodes[3] = Node(kind=.intrinsic, pos=10, aux=i32(int(IN.loan_store)))
+    nodes[2] = Node(kind=.intrinsic, pos=10, aux=i32(int(IN_static_assert)))
+    nodes[3] = Node(kind=.intrinsic, pos=10, aux=i32(int(IN_loan_store)))
     lists = [2, 3]
     fact_panic_collect = true
     fact_panic_pending = []
@@ -76,7 +76,7 @@ main = ():
     dir_scopes[0].value = 1
     dir_scopes_gen += 1
     nodes[13] = Node(kind=.if_, pos=10, a=2, b=3, c=14)
-    nodes[14] = Node(kind=.intrinsic, pos=10, aux=i32(int(IN.loan_load)))
+    nodes[14] = Node(kind=.intrinsic, pos=10, aux=i32(int(IN_loan_load)))
     fact_panic_collect = true
     fact_panic_pending = []
     fact_has_deferred = false
@@ -90,10 +90,10 @@ main = ():
     fact_panic_pending = []
     if not fact_obliged(13) or fact_has_deferred or fact_panic_pending != [2]: exit(27)
     dir_obligations = false
-    loop id in [IN.static_assert, IN.runtime_assert, IN.assert, IN.lend, IN.loan_length, IN.loan_store, IN.loan_address, IN.loan_load, IN.pop, IN.remove, IN.truncate]:
+    loop id in [IN_static_assert, IN_runtime_assert, IN_assert, IN_lend, IN_loan_length, IN_loan_store, IN_loan_address, IN_loan_load, IN_pop, IN_remove, IN_truncate]:
         nodes[12] = Node(kind=.intrinsic, pos=10, aux=i32(int(id)))
         if not fact_obligation_node(12): exit(22)
-    nodes[12] = Node(kind=.intrinsic, pos=10, aux=i32(int(IN.len)))
+    nodes[12] = Node(kind=.intrinsic, pos=10, aux=i32(int(IN_len)))
     if fact_obligation_node(12): exit(23)
     nodes[12].op_ext = node_with_aux2(nodes[12].op_ext, i32(i32(RANGE_EXHAUSTION)))
     if not fact_obligation_node(12): exit(24)

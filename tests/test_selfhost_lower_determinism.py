@@ -84,7 +84,7 @@ MAIN = r'''main = ():
     print(warnings)
     # Mut arguments, collection updates and mut loops name global writes.
     warnings.clear(); c = lp_call(0, [global]); nodes[c].ival = 1; det_scan(c, "mut")
-    update = lp_node(.intrinsic, 0, 0, [global]); nodes[update].aux = i32(int(IN.push)); det_scan(update, "push")
+    update = lp_node(.intrinsic, 0, 0, [global]); nodes[update].aux = i32(int(IN_push)); det_scan(update, "push")
     loopn = lp_node(.for_, global); nodes[loopn].flags = i32(NF_MUT); det_scan(loopn, "loop")
     assert(warnings.len() == 3)
     det_target(lp_ident(lp_local(), T_INT), "local", 1); assert(warnings.len() == 3)

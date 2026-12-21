@@ -13,12 +13,6 @@ from tests.waiting import patience
 pytestmark = pytest.mark.nightly
 
 
-def enum_members(text, name):
-    match = re.search(r'^enum '+name+r':([^\n]*)(\n(?:[ \t]+[^\n]*\n)*)?', text, re.M)
-    assert match, name
-    return re.findall(r'[A-Za-z_]\w*', re.sub(r'#[^\n]*', '', match[1] + (match[2] or '')))
-
-
 def test_checked_eval_instruction_ordinals():
     owner = (ROOT / 'compiler/checked_eval.dewy').read_text()
     for original, private, table, source in [
@@ -29,7 +23,9 @@ def test_checked_eval_instruction_ordinals():
         if source is None:
             expected = (ROOT / 'tests/fixtures/selfhost/token_ordinals.txt').read_text().split()
         else:
-            expected = enum_members((ROOT / f'compiler/{source}.jo').read_text(), original)
+            numbered = re.findall(r'(?m)^const '+original+r'_(\w+)=(\d+)$', (ROOT / f'compiler/{source}.dewy').read_text())
+            expected = [name for name, _ in sorted(numbered, key=lambda pair: int(pair[1]))]
+            assert [int(value) for _, value in sorted(numbered, key=lambda pair: int(pair[1]))] == list(range(len(numbered)))
         entries = re.search(r'^(?:let|const) cx_'+table+r'_values:[^\n]*=\[([^\n]*)\]', owner, re.M)
         assert entries
         assert re.findall(private+r'\.(\w+)', entries[1]) == expected

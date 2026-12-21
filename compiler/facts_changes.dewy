@@ -5,7 +5,7 @@ from p"@lib/core/str.jo" import (starts_with)
 from p"ast.jo" import (NF_GLOBAL NF_INCLUSIVE NF_STEP has_flag kid nkids nodes)
 from p"check.dewy" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_SHARED LF_SOAELEM fns lib_dir locals)
 from p"effect_values.dewy" import (effect_value)
-from p"expr.jo" import (CV IN)
+from p"expr.dewy" import (CV_arr2fixed CV_big2math CV_float2int CV_float_ CV_int2float CV_int_ CV_math2big CV_none_ CV_refinement CV_saturate_int CV_union_ CV_wrap_int IN_alignof IN_arrcap IN_assert IN_ceil_ IN_clear IN_compute IN_compute_spirv IN_compute_textures IN_extend IN_fabs IN_floor_ IN_fmax IN_fmin IN_gpu_kernel IN_insert IN_len IN_mul_hi IN_panic IN_pop IN_push IN_remove IN_resize IN_runtime_assert IN_setlen IN_sizeof IN_sqrt IN_static_assert IN_truncate IN_unreachable IN_vec_ctor)
 from p"checks_thin_expr.dewy" import (is_map_type oversized_literal)
 from p"facts.dewy" import (FACT_ROW_KEYS FACT_ACTIVE FACT_CAP FACT_ELEMENT_LENGTH FACT_ELEMENT_LENGTH_AT_MOST FACT_ELEMENT_SAME_LENGTH FACT_MAP_DENSE FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_TOTAL FACT_MAP_POSITIONS FACT_MEMBER FACT_POOL_POSITIONS FACT_ROW_SOURCE FactProjection FactState fact_owner fact_name_vals fact_return_escapes_cache fact_terms)
 from p"facts_slice_prep.dewy" import (fact_slice_flags)
@@ -205,8 +205,8 @@ fact_change_shape=(@s:FactState old0:ChangeWord fresh0:ChangeWord chain:array<in
         j -= 1
     }
 }
-fact_pure_intrinsic=(id:IN):>bool=>{
-    id =? IN.sqrt or id =? IN.vec_ctor or id =? IN.floor_ or id =? IN.ceil_ or id =? IN.fabs or id =? IN.fmin or id =? IN.fmax or id =? IN.mul_hi or id =? IN.compute or id =? IN.compute_spirv or id =? IN.compute_textures or id =? IN.gpu_kernel
+fact_pure_intrinsic=(id:int64):>bool=>{
+    id =? IN_sqrt or id =? IN_vec_ctor or id =? IN_floor_ or id =? IN_ceil_ or id =? IN_fabs or id =? IN_fmin or id =? IN_fmax or id =? IN_mul_hi or id =? IN_compute or id =? IN_compute_spirv or id =? IN_compute_textures or id =? IN_gpu_kernel
 }
 # Text joins and comparisons (2) and vector and matrix arithmetic (7 to 11:
 # expr.jo check_vec_binary) read their operands and write nothing.
@@ -259,22 +259,22 @@ fact_pure_conversion=(n:ChangeWord):>bool=>$unsafe {
     let aux=nodes.ptr[n].aux
     # Changing a callback's static effect row only retypes its handle. Its operand
     # has already run, and calling the handle is a separate checked operation.
-    if aux =? int32(int64(CV.none_)) {
+    if aux =? int32(int64(CV_none_)) {
         let from_kind=tkind(ntype(ChangeWord(nodes.ptr[n].a)))
         let to_kind=tkind(ntype(n))
         if from_kind =? 'callable' and (to_kind =? 'fn_' or to_kind =? 'callable') or from_kind =? 'fn_' and to_kind =? 'callable' {return true}
     }
     # (a union's value re-tagged for a wider or narrower union, `or_throw`'s
     # remaining members: no copy hook runs, nothing is written)
-    if aux =? int32(int64(CV.union_)) or aux =? int32(int64(CV.arr2fixed)) {return ownership_decls.length =? 0 or not ownership_fact_type(ntype(n))}
-    aux =? int32(int64(CV.int2float)) or aux =? int32(int64(CV.float2int)) or aux =? int32(int64(CV.float_)) or aux =? int32(int64(CV.wrap_int)) or aux =? int32(int64(CV.saturate_int))
+    if aux =? int32(int64(CV_union_)) or aux =? int32(int64(CV_arr2fixed)) {return ownership_decls.length =? 0 or not ownership_fact_type(ntype(n))}
+    aux =? int32(int64(CV_int2float)) or aux =? int32(int64(CV_float2int)) or aux =? int32(int64(CV_float_)) or aux =? int32(int64(CV_wrap_int)) or aux =? int32(int64(CV_saturate_int))
 }
 # A builtin resize of an array of shares (effect_value: no lifecycle or copy
 # hook) runs none of the program's code: it writes its receiver's route alone,
 # which fact_change_route has havocked, not every exposed root. O(1).
 fact_hook_free_resize=(n:ChangeWord):>bool=>$unsafe {
-    let id=nodes.ptr[n].aux as IN
-    if id not=? IN.push and id not=? IN.pop and id not=? IN.insert and id not=? IN.remove and id not=? IN.clear and id not=? IN.extend and id not=? IN.resize and id not=? IN.truncate {return false}
+    let id=nodes.ptr[n].aux as int64
+    if id not=? IN_push and id not=? IN_pop and id not=? IN_insert and id not=? IN_remove and id not=? IN_clear and id not=? IN_extend and id not=? IN_resize and id not=? IN_truncate {return false}
     nkids(n) >? 0 and tkind(fact_type(ntype(kid(n 0)))) =? 'array' and (effect_value(ntype(kid(n 0))) or ownership_decls.length =? 0 or not ownership_fact_type(ntype(kid(n 0))))
 }
 # A dictionary's entry snapshot for a loop (`loop [k v] in d`, `__map_entries`) whose
@@ -291,8 +291,8 @@ fact_map_entries_call=(n:ChangeWord):>bool=>$unsafe {
     let st=ChangeWord(types.ptr[m].st)
     effect_value(struct_targ(st 0)) and effect_value(struct_targ(st 1))
 }
-fact_reads_only=(id:IN):>bool=>{
-    id =? IN.gpu_kernel or id =? IN.len or id =? IN.arrcap or id =? IN.sizeof or id =? IN.alignof or id =? IN.static_assert or id =? IN.runtime_assert or id =? IN.assert or id =? IN.panic or id =? IN.unreachable or fact_pure_intrinsic(id)
+fact_reads_only=(id:int64):>bool=>{
+    id =? IN_gpu_kernel or id =? IN_len or id =? IN_arrcap or id =? IN_sizeof or id =? IN_alignof or id =? IN_static_assert or id =? IN_runtime_assert or id =? IN_assert or id =? IN_panic or id =? IN_unreachable or fact_pure_intrinsic(id)
 }
 # A remainder or nonnegative constant mask has an unconditional finite range.
 # During loop havoc retain the hull with entry, so zero iterations and every
@@ -491,8 +491,8 @@ fact_write_bound=(e:ChangeWord @s:FactState depth:ChangeWord):>FactBound=>$unsaf
     }
     else if k =? 'conv' {
         let cv=nodes.ptr[e].aux
-        if cv =? int32(int64(CV.wrap_int)) or cv =? int32(int64(CV.saturate_int)) {r=fact_domain(t)}
-        else if cv =? int32(int64(CV.none_)) or cv =? int32(int64(CV.int_)) or cv =? int32(int64(CV.big2math)) or cv =? int32(int64(CV.math2big)) or cv =? int32(int64(CV.refinement)) {r=fact_write_bound(ChangeWord(nodes.ptr[e].a) @s depth + 1)}
+        if cv =? int32(int64(CV_wrap_int)) or cv =? int32(int64(CV_saturate_int)) {r=fact_domain(t)}
+        else if cv =? int32(int64(CV_none_)) or cv =? int32(int64(CV_int_)) or cv =? int32(int64(CV_big2math)) or cv =? int32(int64(CV_math2big)) or cv =? int32(int64(CV_refinement)) {r=fact_write_bound(ChangeWord(nodes.ptr[e].a) @s depth + 1)}
     }
     else if k =? 'unary' and node_op(nodes.ptr[e].op_ext) =? int32(59) {
         let a=fact_write_bound(ChangeWord(nodes.ptr[e].a) @s depth + 1)
@@ -674,9 +674,9 @@ fact_changes_walk=(n:ChangeWord @s:FactState at:ChangeWord reason:FactReason='lo
         return
     }
     if k =? 'intrinsic' {
-        let id=nodes.ptr[n].aux as IN
-        if (id =? IN.push or id =? IN.extend) and fact_growth_route(kid(n 0)) {fact_growth_change(n @s at reason)}
-        else if id =? IN.push or id =? IN.extend or id =? IN.pop or id =? IN.insert or id =? IN.remove or id =? IN.clear or id =? IN.resize or id =? IN.truncate or id =? IN.setlen {
+        let id=nodes.ptr[n].aux as int64
+        if (id =? IN_push or id =? IN_extend) and fact_growth_route(kid(n 0)) {fact_growth_change(n @s at reason)}
+        else if id =? IN_push or id =? IN_extend or id =? IN_pop or id =? IN_insert or id =? IN_remove or id =? IN_clear or id =? IN_resize or id =? IN_truncate or id =? IN_setlen {
             fact_change_route(@s kid(n 0) true at reason)
         }
     }
@@ -689,7 +689,7 @@ fact_changes_walk=(n:ChangeWord @s:FactState at:ChangeWord reason:FactReason='lo
     else if k =? 'call' and nodes.ptr[n].aux =? 0 and (fact_map_reads_only(n) or fact_nd_reads_only(n) or fact_map_entries_call(n)) {s=s}
     else if k =? 'call' and (nodes.ptr[n].aux =? 0 or fact_resolved_callee(n) >? 0) {fact_path_call_effects(n @s)}
     else if k =? 'call' and nodes.ptr[n].aux =? 2 {s=s}
-    else if k =? 'intrinsic' and (fact_reads_only(nodes.ptr[n].aux as IN) or fact_hook_free_resize(n)) {s=s}
+    else if k =? 'intrinsic' and (fact_reads_only(nodes.ptr[n].aux as int64) or fact_hook_free_resize(n)) {s=s}
     else if k =? 'call' {
         # Only a closed write-free callable with no place arguments preserves exposed roots.
         # The callee expression and every operand are still visited below for their own writes.
@@ -790,14 +790,14 @@ fact_change_children=(n:ChangeWord):>ChangeWord=>$unsafe {
 # obligation in the transfer). The receiver, or 0. O(1).
 fact_balanced_resize=(n:ChangeWord):>ChangeWord=>$unsafe {
     let k=nodes.ptr[n].kind
-    if k =? 'intrinsic' and (nodes.ptr[n].aux not=? int32(int64(IN.push)) or nkids(n) not=? 2) {return 0}
+    if k =? 'intrinsic' and (nodes.ptr[n].aux not=? int32(int64(IN_push)) or nkids(n) not=? 2) {return 0}
     if k =? 'call' and (nodes.ptr[n].aux not=? 0 or nkids(n) not=? 3) {return 0}
     let taken=kid(n 1)
     loop nodes.ptr[taken].kind =? 'conv' {taken=ChangeWord(nodes.ptr[taken].a)}
     if nodes.ptr[taken].kind not=? 'intrinsic' {return 0}
-    if nodes.ptr[taken].aux =? int32(int64(IN.pop)) {
+    if nodes.ptr[taken].aux =? int32(int64(IN_pop)) {
         if nkids(taken) not=? 1 {return 0}
-    } else if nodes.ptr[taken].aux =? int32(int64(IN.remove)) and nkids(taken) =? 2 {
+    } else if nodes.ptr[taken].aux =? int32(int64(IN_remove)) and nkids(taken) =? 2 {
         let index=nodes.ptr[kid(taken 1)].kind
         if index not=? 'int_lit' and index not=? 'ident' {return 0}
     } else {return 0}

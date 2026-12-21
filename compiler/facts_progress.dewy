@@ -10,7 +10,7 @@ from p"exact.dewy" import (exact_control_parents exact_control_values exact_depe
 from p"exact_marks.dewy" import (exact_decide exact_has_node exact_has_store exact_unmark)
 from p"exact_check_hooks.dewy" import (exact_representation)
 from p"exact_cold_walk.dewy" import (exact_reserve)
-from p"expr.jo" import (CV IN)
+from p"expr.dewy" import (CV_int_ CV_none_ IN_len IN_push)
 from p"checks_thin_expr.dewy" import (is_fn_type)
 from p"exact_count_bounds.dewy" import (exact_count_bound exact_count_refined)
 from p"facts.dewy" import (FactState fact_terms)
@@ -45,7 +45,7 @@ fact_progress_reset=():>void=>{
 # its increment walk is O(increment nodes × place depth), with no body-wide analysis.
 fact_progress_strip=(n0:ProgressWord):>ProgressWord=>$unsafe {
     let n=n0
-    loop nodes.ptr[n].kind =? 'conv' and (nodes.ptr[n].aux =? int32(int64(CV.none_)) or nodes.ptr[n].aux =? int32(int64(CV.int_))) {n=ProgressWord(nodes.ptr[n].a)}
+    loop nodes.ptr[n].kind =? 'conv' and (nodes.ptr[n].aux =? int32(int64(CV_none_)) or nodes.ptr[n].aux =? int32(int64(CV_int_))) {n=ProgressWord(nodes.ptr[n].a)}
     n
 }
 fact_progress_same=(a0:ProgressWord b0:ProgressWord depth:ProgressWord=0):>bool=>$unsafe {
@@ -202,7 +202,7 @@ fact_progress_depends=(n:ProgressWord target:ProgressWord):>bool=>$unsafe {
     if fact_progress_same(n target) {return true}
     # The enabled array/string bound already limits every length independently of
     # element contents. Field writes cannot make a loop's length unbounded.
-    if (nodes.ptr[n].kind =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN.len)) or nodes.ptr[n].kind =? 'call' and nodes.ptr[n].aux =? 0 and nkids(n) =? 1) and positive_bound(n false) >=? 0 {return false}
+    if (nodes.ptr[n].kind =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN_len)) or nodes.ptr[n].kind =? 'call' and nodes.ptr[n].aux =? 0 and nkids(n) =? 1) and positive_bound(n false) >=? 0 {return false}
     if nodes.ptr[n].kind =? 'ident' {
         if nodes.ptr[n].aux =? int32(1) {return fact_progress_local_depends(ProgressWord(nodes.ptr[n].sym) target)}
         if nodes.ptr[n].aux =? int32(2) {return true}
@@ -328,7 +328,7 @@ fact_progress_note_arm=(arm:ProgressWord target:ProgressWord):>void=>$unsafe {
         fact_progress_note_arm(ProgressWord(nodes.ptr[store].c) target)
         return
     }
-    if not exact_has_store(store) and (nodes.ptr[store].kind not=? 'conv' or nodes.ptr[store].aux not=? int32(int64(CV.int_))) {return}
+    if not exact_has_store(store) and (nodes.ptr[store].kind not=? 'conv' or nodes.ptr[store].aux not=? int32(int64(CV_int_))) {return}
     let t=exact_representation(ntype(target))
     if not is_int(t) or t =? T_MATH_INT or types.ptr[t].bits not=? 64 or int_policy(t) not=? 0 {return}
     if dir_scopes.length >? 0 and dir_value(dir_name_assumed_bounds nodes.ptr[store].pos) =? 1 {return}
@@ -512,7 +512,7 @@ fact_progress_table_pushes=(n:ProgressWord @out:array<int64>):>bool=>$unsafe {
     fp_table_budget -= 1
     if fp_table_budget <? 0 {return false}
     let k=nodes.ptr[n].kind
-    if k =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN.push)) and nkids(n) =? 2 {
+    if k =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN_push)) and nkids(n) =? 2 {
         out.push(kid(n 1))
         return true
     }
@@ -556,7 +556,7 @@ fact_progress_note=(assignment:ProgressWord):>void=>$unsafe {
             if candidate >? 0 and exact_has_store(candidate) {store=candidate}
         }
     }
-    let mathematical=nodes.ptr[store].kind =? 'conv' and nodes.ptr[store].aux =? int32(int64(CV.int_)) and exact_representation(ntype(ProgressWord(nodes.ptr[store].a))) =? T_MATH_INT
+    let mathematical=nodes.ptr[store].kind =? 'conv' and nodes.ptr[store].aux =? int32(int64(CV_int_)) and exact_representation(ntype(ProgressWord(nodes.ptr[store].a))) =? T_MATH_INT
     if not exact_has_store(store) and not mathematical {
         # (a conditional's arms are stored each)
         if nodes.ptr[store].kind =? 'if_' and nodes.ptr[target].kind =? 'index' {

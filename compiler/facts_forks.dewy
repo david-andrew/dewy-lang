@@ -5,7 +5,7 @@ from p"expression_types.dewy" import (ntype)
 from p"ast.jo" import (NF_GENERIC has_flag kid nkids nodes)
 from p"check.dewy" import (FK_GENERATOR FK_LAMBDA LF_ADDR LF_ASSIGNED LF_EXPOSED LF_PARTBORROW LF_RESIZED LF_SHARED LF_VALUECAP fns locals)
 from p"effect_types.dewy" import (PlaceIdentity)
-from p"expr.jo" import (CV)
+from p"expr.dewy" import (CV_opt CV_refinement)
 from p"set_type_queries.dewy" import (is_dewy_set_type)
 from p"checks_thin_expr.dewy" import (is_map_type)
 from p"facts.dewy" import (FACT_CAP FACT_CONTRACT FACT_ELEMENT_AT_MOST FACT_ELEMENT_BELOW FACT_ELEMENT_LENGTH FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_VALUE FACT_KEYS_SOURCE FACT_KEY_SOURCE FACT_SELF_BOUND FACT_SIB_BOUND FactDifference FactForkEntry FactKeyParam FactProjection FactState fact_covered fact_fork_entries fact_fork_nodes fact_key_names fact_key_params fact_name_parallel_arrays fact_owner fact_parallel_bounds fact_pending fact_policy fact_probe_on fact_query fact_speculating fact_summary_owner fact_validated)
@@ -596,8 +596,8 @@ fact_arm_check=(arg:ForkWord):>ForkWord=>$unsafe {
     let k=nodes.ptr[arg].kind
     let c:ForkWord=0
     if k =? 'call' and nodes.ptr[arg].aux =? 3 and nkids(arg) =? 1 {c=kid(arg 0)}
-    else if k =? 'conv' and nodes.ptr[arg].aux =? int32(int64(CV.opt)) and ref_arm_checks.length >? 0 and ref_arm_checks.has(ForkWord(nodes.ptr[arg].a)) {c=ForkWord(nodes.ptr[arg].a)}
-    if c =? 0 or nodes.ptr[c].kind not=? 'conv' or nodes.ptr[c].aux not=? int32(int64(CV.refinement)) {return 0}
+    else if k =? 'conv' and nodes.ptr[arg].aux =? int32(int64(CV_opt)) and ref_arm_checks.length >? 0 and ref_arm_checks.has(ForkWord(nodes.ptr[arg].a)) {c=ForkWord(nodes.ptr[arg].a)}
+    if c =? 0 or nodes.ptr[c].kind not=? 'conv' or nodes.ptr[c].aux not=? int32(int64(CV_refinement)) {return 0}
     c
 }
 # A call's union argument reaching refined arms of its parameter, `pin(w previous at)`
@@ -695,7 +695,7 @@ fact_call_arguments=(n:ForkWord @s:FactState array_get_index:ForkWord=0):>array<
         if i =? 1 and array_get_index not=? 0 {
             values[i]=fact_capture(array_get_index @s)
         }
-        else if nodes.ptr[arg].kind =? 'conv' and nodes.ptr[arg].aux =? int32(int64(CV.refinement)) {
+        else if nodes.ptr[arg].kind =? 'conv' and nodes.ptr[arg].aux =? int32(int64(CV_refinement)) {
             let outer=fact_covered
             fact_covered=fact_refinement_covers(arg)
             values[i]=fact_capture(ForkWord(nodes.ptr[arg].a) @s)
@@ -765,7 +765,7 @@ fact_call_arguments=(n:ForkWord @s:FactState array_get_index:ForkWord=0):>array<
             fact_opt_arm_check(ref_opt_arms[arg] (if opts[i] <? 0 {0} else {opts[i]}) values @s)
             continue
         }
-        if nodes.ptr[arg].kind not=? 'conv' or nodes.ptr[arg].aux not=? int32(int64(CV.refinement)) {continue}
+        if nodes.ptr[arg].kind not=? 'conv' or nodes.ptr[arg].aux not=? int32(int64(CV_refinement)) {continue}
         # (a refined arm of this function's own result, made a union
         # member: its formals are this function's parameters)
         if nodes.ptr[n].aux =? 3 and nkids(n) =? 1 and ref_signature_has(fact_owner zonk(ForkWord(node_aux2(nodes.ptr[arg].op_ext)))) {ref_check(arg values[i] ref_fact_current_entry(@s) @s)}

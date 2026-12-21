@@ -10,7 +10,7 @@ pytestmark = pytest.mark.nightly
 
 DRIVER = r'''use 'main.jo'
 use 'expr_node_queries.dewy'
-use 'expr.jo'
+use 'expr.dewy'
 use 'source_types.dewy'
 use 'ast.jo'
 use 'node_store.dewy'
@@ -22,7 +22,7 @@ use 'check.dewy'
 main = ():
     init_types()
     modules = [Module()]
-    intrinsics = [Intrinsic("scalar", .assert, false), Intrinsic("each", .assert, true)]
+    intrinsics = [Intrinsic("scalar", IN_assert, false), Intrinsic("each", IN_assert, true)]
     print("fits:{receiver_fits("scalar", T_INT)}:{receiver_fits("each", T_INT)}:{receiver_fits("each", mk_array(T_INT))}:{receiver_fits("missing", T_INT)}:{receiver_fits("missing", mk_var())}")
     loop t in [T_INT, mk_array(T_INT), T_STR]:
         text = ""

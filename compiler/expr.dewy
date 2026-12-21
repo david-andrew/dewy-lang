@@ -1,0 +1,486 @@
+$runtime_checks
+
+from p"checker_call_cost.dewy" import (Cand)
+from p"checker_call_queries.dewy" import (NamedFamily)
+from p"checker_state.dewy" import (OptFill)
+from p"util.jo" import (intern)
+# Expression checking: type inference, coercions, overload resolution, generics, lambdas.
+# Nodes are rewritten in place (wrapping moves the old content to a fresh node).
+
+# IN: by number (stored in int fields, hashed and indexed)
+const IN_none_=0
+const IN_len=1
+const IN_push=2
+const IN_pop=3
+const IN_insert=4
+const IN_remove=5
+const IN_clear=6
+const IN_reserve=7
+const IN_slice=8
+const IN_syscall=9
+const IN_memcpy=10
+const IN_memset=11
+const IN_sizeof=12
+const IN_arrdata=13
+const IN_panic=14
+const IN_assert=15
+const IN_print=16
+const IN_embed=17
+const IN_from_bytes=18
+const IN_to_bytes=19
+const IN_argv=20
+const IN_setlen=21
+const IN_truncate=22
+const IN_resize=23
+const IN_hash=24
+const IN_alignof=25
+const IN_unreachable=26
+const IN_arrcap=27
+const IN_fmt_struct=28
+const IN_sqrt=29
+const IN_vec_ctor=30
+const IN_cfn_cast=31
+const IN_wasm_call=32
+const IN_callc=33
+const IN_floor_=34
+const IN_ceil_=35
+const IN_fabs=36
+const IN_fmin=37
+const IN_fmax=38
+const IN_setjmp=39
+const IN_longjmp=40
+const IN_jump=41
+const IN_shader=42
+const IN_extend=43
+const IN_clone_thread=44
+const IN_atomic_add=45
+const IN_atomic_cas=46
+const IN_stack_ptr=47
+const IN_fill=48
+const IN_fmt_elem=49
+const IN_gpu_kernel=50
+const IN_cpu_features=51
+const IN_code_sync=52
+const IN_compute=53
+const IN_compute_spirv=54
+const IN_compute_textures=55
+const IN_read_fields=56
+const IN_default_init=57
+const IN_offset_unit=58
+const IN_embed_dir=59
+const IN_dewy_iter=60
+const IN_dewy_iter_done=61
+const IN_dewy_iter_value=62
+const IN_json_fields=63
+const IN_dewy_iter_pair=64
+const IN_dewy_set=65
+const IN_static_assert=66
+const IN_runtime_assert=67
+const IN_dewy_print=68
+const IN_dewy_fmt=69
+const IN_dewy_fmt_elem=70
+const IN_lend=71
+const IN_loan_address=72
+const IN_loan_load=73
+const IN_loan_store=74
+const IN_loan_length=75
+const IN_zeroed=76
+const IN_relocate=77
+const IN_take_slot=78
+const IN_live_len=79
+const IN_task_report=80
+const IN_task_data=81
+const IN_task_duration=82
+const IN_arena_result=83
+const IN_arrdata_permute=84
+const IN_mul_hi=85
+const IN_secret_wrap=86
+const IN_secret_value=87
+const IN_range_max=88
+const IN_fixed_abs=89
+const IN_integer_mode=90
+const IN_setting_read=91
+const IN_task_outcome=92
+
+# (fixed2arr: T[N] -> T[], a new array holding a copy of the elements)
+# CV: by number (stored in int fields, hashed and indexed)
+const CV_none_=0
+const CV_int_=1
+const CV_int2float=2
+const CV_float2int=3
+const CV_float_=4
+const CV_opt=5
+const CV_ptr=6
+const CV_bits=7
+const CV_fn2clos=8
+const CV_union_=9
+const CV_fixed2arr=10
+const CV_arr2fixed=11
+const CV_quantity_const=12
+const CV_explicit_copy=13
+const CV_refinement=14
+const CV_big2math=15
+const CV_math2big=16
+const CV_set_text=17
+const CV_promote=18
+const CV_wrap_int=19
+const CV_saturate_int=20
+const CV_fixed_store=21
+
+Intrinsic:type=[
+    name:string=""
+    id:int64=0
+    arr:bool=false
+]
+let intrinsics:array<Intrinsic>=[Intrinsic["$lend" IN_lend false] Intrinsic["secret" IN_secret_wrap false] Intrinsic["__secret_value" IN_secret_value false] Intrinsic["$allocator_result" IN_arena_result false] Intrinsic["__load_i64__" IN_loan_address false] Intrinsic["__load_u8__" IN_loan_load false] Intrinsic["__store_u8__" IN_loan_store false] Intrinsic["set_length" IN_loan_length true] Intrinsic["$dewy_range_max" IN_range_max false] Intrinsic["$dewy_range_exhausted" IN_assert false] Intrinsic["$assert" IN_static_assert false] Intrinsic["$runtime_assert" IN_runtime_assert false] Intrinsic["__dewy_iter" IN_dewy_iter false] Intrinsic["__dewy_live_length" IN_live_len false] Intrinsic["__dewy_iter_done" IN_dewy_iter_done false] Intrinsic["__dewy_iter_value" IN_dewy_iter_value false] Intrinsic["__dewy_iter_pair" IN_dewy_iter_pair false] Intrinsic["__dewy_set" IN_dewy_set false] Intrinsic["__dewy_print" IN_dewy_print false] Intrinsic["__dewy_fmt_value" IN_dewy_fmt false] Intrinsic["__dewy_fmt_elem_value" IN_dewy_fmt_elem false] Intrinsic["len" IN_len true] Intrinsic["cap" IN_arrcap true] Intrinsic["push" IN_push true] Intrinsic["pop" IN_pop true] Intrinsic["insert" IN_insert true] Intrinsic["remove" IN_remove true] Intrinsic["clear" IN_clear true] Intrinsic["reserve" IN_reserve true] Intrinsic["resize" IN_resize true] Intrinsic["extend" IN_extend true] Intrinsic["truncate" IN_truncate true] Intrinsic["data" IN_arrdata true] Intrinsic["__permutable_data" IN_arrdata_permute false] Intrinsic["fill" IN_fill false] Intrinsic["syscall" IN_syscall false] Intrinsic["mem_copy" IN_memcpy false] Intrinsic["mem_set" IN_memset false] Intrinsic["__integer_mode" IN_integer_mode false] Intrinsic["size_of" IN_sizeof false] Intrinsic["align_of" IN_alignof false] Intrinsic["panic" IN_panic false] Intrinsic["assert" IN_assert false] Intrinsic["print" IN_print false] Intrinsic["embed" IN_embed false] Intrinsic["__embed" IN_embed false] Intrinsic["embed_dir" IN_embed_dir false] Intrinsic["str_from_bytes" IN_from_bytes false] Intrinsic["bytes" IN_to_bytes false] Intrinsic["__dewy_bytes" IN_to_bytes false] Intrinsic["__argv" IN_argv false] Intrinsic["unreachable" IN_unreachable false] Intrinsic["sqrt" IN_sqrt false] Intrinsic["__offset_unit" IN_offset_unit false] Intrinsic["__fmt_fields" IN_fmt_struct false] Intrinsic["__fmt_elem_value" IN_fmt_elem false] Intrinsic["__gpu_kernel" IN_gpu_kernel false] Intrinsic["__mul_hi" IN_mul_hi false] Intrinsic["__hash_value" IN_hash false] Intrinsic["__set_len" IN_setlen false] Intrinsic["__call_raw" IN_callc false] Intrinsic["shader" IN_shader false] Intrinsic["__setjmp" IN_setjmp false] Intrinsic["__longjmp" IN_longjmp false] Intrinsic["__jump" IN_jump false] Intrinsic["__clone_thread" IN_clone_thread false] Intrinsic["__atomic_add" IN_atomic_add false] Intrinsic["__atomic_cas" IN_atomic_cas false] Intrinsic["__stack_ptr" IN_stack_ptr false] Intrinsic["__cpu_features" IN_cpu_features false] Intrinsic["__code_sync" IN_code_sync false] Intrinsic["compute" IN_compute false] Intrinsic["__compute_spirv" IN_compute_spirv false] Intrinsic["__compute_textures" IN_compute_textures false] Intrinsic["__read_fields" IN_read_fields false] Intrinsic["__setting_read" IN_setting_read false] Intrinsic["__default_init" IN_default_init false] Intrinsic["__json_fields" IN_json_fields false] Intrinsic["__task_report" IN_task_report false] Intrinsic["__task_data" IN_task_data false] Intrinsic["__task_nanoseconds" IN_task_duration false] Intrinsic["__task_outcome" IN_task_outcome false]]
+
+let last_checked:int64=0
+let setting_site:int64=0 # the call whose parameter default is being filled in
+const AUX2_PARTIAL=-10 # a call node that `@` makes a partial evaluation
+
+const AUX2_EMPTY_PARENS=-13 # a call written `f()` or `x.f()` with no arguments whose `()` a style hint may ask to drop (call_style.dewy)
+const AUX2_PLACE=-11 # a call `@(m.lock())` taking the place a method returns (place_methods.jo)
+let callee_at:int64=0 # the callee a call is resolving: a Dewy function name there is not called by itself
+let embedded_files:array<string>=[] # actual compile-time inputs, including those used inside functions
+let intrinsic_names:array<int64>=[] # interned name -> intrinsic index + 1; 0 means no intrinsic
+let dewy_set_name:int64=-1 # the interned `__dewy_set`
+let float_key_names:array<int64>=[] # interned `__dewy_make_set`, `set`, `k`, `value` (map_float_key)
+let habit_names:array<int64>=[] # interned line, text, clear, fill, push, pop, map, atan, random (habit_call_check)
+
+# Decimal source text survives parsing until its numeric context is known.
+# A float context consumes fval directly; otherwise construct exact BigInt
+# parts, without parsing text or rounding through a float at run time.
+let decimal_cached_type:int64=0
+
+let word_rational_cached_type:int64=0
+
+# Rationals folded at compilation, by node: their normalized word parts, and how
+# they print (the library's `_shown`: 1 a decimal literal, 2 a written fraction).
+let rational_constants:dict<int64 [int64 int64]>=[]
+let rational_shown:dict<int64 int64>=[]
+
+# ---------------- places ----------------
+let cp_inner:int64=0 # > 0 while checking the base of an element or field being written
+
+# The method whose object is being checked as a place, for its diagnostics.
+let place_method:int64=0
+
+let place_write_pos:int64=0 # the written name, when a narrowed alias is resolved to its variable
+
+# ---------------- calls ----------------
+# a candidate turned down at an argument, its message made only if no candidate fits: of
+# argument fi (from 0), a, whose parameter's type there is ptx (d negative: a mutable
+# parameter's, needing an exact match)
+Rejection:type=[
+    d:int64=0
+    fi:int64=0
+    a:int64=0
+    ptx:int64=0
+    cd:Cand=Cand[]
+]
+let literal_typed_names:dict<int64 bool>=[]
+let literal_typed_elements:dict<int64 bool>=[]
+
+# check_args_untyped (each argument's literal shape and function-value marks before an
+# overload is picked) is checker_expr.dewy's; members(U) and spread records are host services.
+
+# checker_expr.dewy's finish_arg leaves the host mutable arguments, values written with
+# `@` and coercions that change something; the steps already done are skipped here.
+
+# A captured value's unnamed local -> the expression it holds (for messages).
+let capture_sources:dict<int64 int64>=[]
+
+let call_targs:array<int64>=[] # type arguments written at the call being resolved (f[T](...))
+let cur_assign:int64=0 # the assignment whose target is being checked (`x = ...`, `x += ...`)
+let early_set:dict<int64 bool>=[] # globals top-level code assigns above their own line
+
+CallFailure:type=[
+    last_err:string=""
+    last_err_pos:int64=0
+    last_err_arg:int64=0
+    last_err_tie:bool=false
+    last_err_map:int64=0
+    rejected:array<Rejection>=[]
+]
+let struct_defaults_known:dict<int64 bool>=[]
+let dewy_record_shapes:dict<string int64>=[]
+
+# A record field whose value is a type (decisions.md, batch 7): one interned typeval per type, so
+# records with the same type members share one shape instance. It has no runtime storage.
+let type_member_types:dict<int64 int64>=[]
+
+# (a global that stands for a sequence of types: its types)
+let type_sequences:dict<int64 array<int64>>=[]
+
+# A generic type's name written bare where values are tested (decisions.md, batch 7): `<Closed>`,
+# `is? Closed`, `or_throw<Closed>` take every `Closed<T>`. While a test's type is resolved
+# (ct_resolve_family) a bare generic name is the union of that type's instances, a family the
+# test narrows to the tested value's members; elsewhere it still needs its arguments.
+let bare_generic_ok:bool=false
+# The instances of generic declaration d made so far, as one type: a family when there are
+# several (nominal_families, under d's own negative key), 0 when there is none. O(structs).
+let generic_family_cache:dict<int64 [int64 int64]>=[]
+
+# A wait handle's outcomes (decisions.md, batch 7, `heart.types`: everything the source can
+# produce): the result of its type's own zero-argument `receive`, or else `next` (a channel's
+# `T | Closed | Canceled`, a ticker's `Tick | Canceled`); 0 when it has neither. Once per type.
+let handle_outcomes_cache:dict<int64 int64>=[]
+
+# The clash rule (decisions.md, batch 7): an outcome whose short name the handle's type already
+# has as a member gets no shorthand; the member wins, with this warning, once per type.
+let handle_clash_warned:dict<int64 bool>=[]
+
+# (set by the compiler's own default-value constructions, T() as `x: T` starts: those fill what
+# has no default with zero; a construction written in Dewy may not)
+let ctor_fills_zero:bool=false
+
+# (collect_in's marks, by declaration: the pass that found it in `out` already;
+# checker_call_queries.dewy keeps the passes, and asks here for room)
+let cin_mark:array<int32>=[]
+# Library operations Dewy spells differently from the Sloppy library underneath. For these
+# names, the definitions in lib/std/files.jo are Dewy's (`read_bytes` gives a value or a file
+# error) and the others stay the Sloppy library's, which a Dewy program does not see. (One
+# spelling per operation: the Sloppy names are not Dewy's, and nothing points from them to
+# Dewy's; only the Python builtins `zip` and `enumerate` are told the Dewy way.)
+let dewy_surface_hints:dict<int64 string>=[]
+# (for a library declaration of the name: 1 when only Dewy sees it, 2 when only Sloppy does, 0 both;
+# the Sloppy library's are those of a path's text, `read_bytes(f: File n)` stays both's)
+# (Dewy's cancelable spellings of these: lib/std/task_input.jo's, and files.jo's read_bytes; and
+# lib/prelude/process.dewy's `exit`, which takes a code from 0 to 255)
+let task_surface_names:dict<int64 bool>=[]
+# (declarations collect_in left out for the caller's language, since the last call_by_name)
+let surface_hidden:array<int64>=[]
+
+# (by name: abs, min, max or sign; built on first use)
+let exact_named:array<bool>=[]
+# Set by load_module when it registers the bundled rational's canonical path.
+let rational_module_found:int64=-1
+# By module, whether its imports reach the bundled rational module: 1 for good (imports only
+# grow), else 2 + the import count as of which they do not (0: not asked). A walk is
+# O(modules + imports), again for a module only once imports are added.
+let rational_reach:array<int64>=[]
+let import_edges:int64=0
+
+# (collect_named, checker_call_queries.dewy: its families by name, kept while the name's
+# stamp stands, with the spellings they hid)
+let named_first:array<int64>=[]
+let named_families:array<NamedFamily>=[]
+let named_hidden:array<int64>=[]
+# (the library functions Dewy calls with physical quantities: dewy_quantity_call)
+let quantity_call_names:array<int64>=[]
+# (a constant name, interned the first time it is asked for, as `intern` would: its id kept by slot)
+let ci_ids:array<int64>=[]
+let id_rgb:int64=intern("rgb")
+let id_rgba:int64=intern("rgba")
+let id_hsv:int64=intern("hsv")
+let id_draw:int64=intern("draw")
+let id_update:int64=intern("update")
+
+let coerce_hint:string="" # (said after a type mismatch, by what asked for the type)
+
+# `as` and `??` bind looser and tighter than the operators beside them (docs/LANGUAGE.md's operator
+# table): `ok and b[0..4) as string` converts all of `ok and b[0..4)`, and `m ?? x >? 3` is
+# `(m ?? x) >? 3`. Nothing is recorded while checking: when a type error is reported, regroup_note
+# looks through the nodes for an `as`, or a comparison, `and` or `or`, written around the node at
+# fault so that the other grouping would have held it, and says what to parenthesize.
+
+let fn_used:dict<int64 bool>=[] # the program's functions called or used as a value (by decl)
+let drew_in:dict<int64 bool>=[] # (functions, by instance, that have drawn something so far)
+let draw_to_at:dict<int64 int64>=[] # (draw's first draw_to, by instance)
+let back_to_screen:dict<int64 bool>=[] # (draw calls draw_to_screen)
+
+let DRAWING_FNS:array<string>=["circle" "rect" "line" "text" "text_centered" "text_wrapped" "sprite" "polygon" "polyline" "circle_gradient" "rect_gradient" "quad_gradient" "triangle" "arc" "draw_mesh" "draw_tilemap" "draw_anim" "draw_model" "draw_sprite" "image_draw"]
+
+let fmt_plain:dict<int64 bool>=[] # (__fmt_fields nodes that format the fields, not the program's str)
+
+# (an __fmt_fields node's aux2: 1 inside a container, FMT_DEWY in Dewy's literal syntax)
+const FMT_DEWY=2
+
+# x.f where x is a union whose members are all structs with a field f of one type: n becomes
+# `let u = x; if u is A: u.f else ...` (x itself when it is a variable or field); -1 if not
+# Common-field lowering retains its source route for witnesses and stable keys.
+# Indexed only for these generated blocks; no extra whole-program traversal.
+let union_field_sources:dict<int64 [int64 int64]>=[]
+
+# for an enum's missing variant: the one with the name other places use (Key.esc: escape), the
+# nearest spelling, or (keys) how they are named
+let KEY_NAMES:array<string>=["esc" "escape" "return" "enter" "spacebar" "space" "del" "delete" "ins" "insert" "pgup" "page_up" "pageup" "page_up" "pgdn" "page_down" "pagedown" "page_down" "control" "ctrl" "lctrl" "ctrl" "rctrl" "ctrl" "left_ctrl" "ctrl" "right_ctrl" "ctrl" "lshift" "shift" "rshift" "shift" "left_shift" "shift" "right_shift" "shift" "lalt" "alt" "ralt" "alt" "option" "alt" "cmd" "super" "command" "super" "meta" "super" "win" "super" "windows" "super" "left_arrow" "left" "right_arrow" "right" "up_arrow" "up" "down_arrow" "down" "arrow_left" "left" "arrow_right" "right" "arrow_up" "up" "arrow_down" "down" "plus" "equals" "equal" "equals" "dash" "minus" "hyphen" "minus" "dot" "period" "apostrophe" "quote" "backquote" "grave" "backtick" "grave" "tilde" "grave" "open_bracket" "lbracket" "close_bracket" "rbracket" "zero" "n0" "one" "n1" "two" "n2" "three" "n3" "four" "n4" "five" "n5" "six" "n6" "seven" "n7" "eight" "n8" "nine" "n9" "numpad0" "kp0" "numpad1" "kp1" "numpad2" "kp2" "numpad3" "kp3" "numpad4" "kp4" "numpad5" "kp5" "numpad6" "kp6" "numpad7" "kp7" "numpad8" "kp8" "numpad9" "kp9" "keypad0" "kp0" "keypad1" "kp1" "keypad2" "kp2" "keypad3" "kp3" "keypad4" "kp4" "keypad5" "kp5" "keypad6" "kp6" "keypad7" "kp7" "keypad8" "kp8" "keypad9" "kp9" "kp_0" "kp0" "kp_1" "kp1" "kp_2" "kp2" "kp_3" "kp3" "kp_4" "kp4" "kp_5" "kp5" "kp_6" "kp6" "kp_7" "kp7" "kp_8" "kp8" "kp_9" "kp9" "kp_enter" "enter" "numpad_enter" "enter" "kp_add" "kp_plus" "kp_subtract" "kp_minus" "kp_multiply" "kp_star" "kp_divide" "kp_slash" "kp_decimal" "kp_period" "kp_dot" "kp_period"]
+
+# (the prelude's Console, the type of `console`; 0 before the library is loaded)
+let console_type_id:int64=-1
+# Generated collector arguments retain their original syntax for contextual
+# overload selection. The expression flag demands one indexed callback only.
+let collection_contributions:dict<int64 bool>=[]
+let id_len:int64=0
+# (the object of `x.member` or `x[...]` being checked: a type there is the type)
+let type_receiver_at:int64=0
+let empty_index_receiver:int64=0 # the receiver of an empty index, `E[]`: a type there is constructed by it
+
+let id_at:int64=0
+let dewy_literal_method_name:int64=0
+
+let id_breakpoint:int64=0
+
+# check_call (checker_expr.dewy) services, by the callee's kind. Every call head first:
+# fields(T) misused, members(U), $breakpoint, a member's reflection, the generated
+# coordinate helper; -1 goes on.
+# `f[T](...)`, `rational<int64>(x)`, `T<...>(...)`: a type application called.
+# A named call's juxtaposed products and len of a soa array; -1 goes on to the name.
+# `.variant(...)`: an enum variant made.
+# `x.f(...)`: a module function, a type's variant or method, a function field, or
+# uniform call syntax.
+
+# `T[...](...)` and `f[T](...)`; -1 goes on to the value call.
+# A callee that is a value: a juxtaposed product, or the value called.
+# resolve_by_types' choices (a formatting function for each value type a string puts in, say):
+# by name, module and settled argument types, kept while the name's stamp stands (ml_stamp).
+# A hit makes the same instance request and leaves the same hidden spellings as the search.
+ByTypesKey:type=[
+    name:int64=0
+    mod:int64=0
+    ts:array<int64>=[]
+]
+ByTypesChoice:type=[
+    gen:int64=0
+    decl:int64=0
+    binds:array<int64>=[]
+    hidden:array<int64>=[]
+]
+let by_types_seen:dict<ByTypesKey ByTypesChoice>=[]
+let by_types_decl:int64=0
+let by_types_binds:array<int64>=[]
+
+WordFormatRequest:type=[
+    part:int64=0
+    binding:int64=0
+    decl:int64=0
+    binds:array<int64>=[]
+    next:int64=0
+]
+let format_word_defs:dict<int64 int64>=[]
+let format_word_heads:dict<int64 int64>=[]
+let format_word_requests:array<WordFormatRequest>=[]
+let format_word_inst:int64=0
+
+let swizzle_chars:string="xyzwrgbastpq"
+let spread_count:int64=0
+
+# (q1 * q2 for quaternions, which are vec4s: * multiplies their parts one by one, which is no
+# rotation; values from quat_* functions, and variables made from them, are known to be ones)
+let quat_nodes:dict<int64 bool>=[]
+let quat_locals:dict<int64 bool>=[]
+let quat_globals:dict<int64 bool>=[]
+
+ShapeArm:type=[
+    cond:int64=0 # the condition (0: always)
+    record:int64=0 # the record whose field values it tests
+    decls:array<int64>=[] # the names it binds
+    member:int64=0 # the union member (or record) it covers whole, 0 none, -1 everything
+    field:int64=0 # one literal-tested field of that member (its name), else 0
+    values:array<string>=[] # the values that field's tests take
+    gmember:int64=0 # a guard on one union member (`small:int64<small <? 100>`): that member
+    guard:array<int64>=[] # and the intervals of its values the guard admits
+]
+# A function value captures time policies at construction, never resource caps.
+# Named targets become an ordinary closure calling a fixed checked instance.
+# Lambda bodies capture the same managed snapshot directly. No new callable ABI.
+let setting_value_wrapped:dict<int64 bool>=[]
+let setting_value_targets:dict<int64 int64>=[]
+# Dewy function names. A bare name calls its function; `@f` is the function
+# itself, and `@f(args)` partially evaluates it.
+
+let capture_decl:int64=0 # a `$capture name` being checked: names a binding, never calls it
+
+# The walk of one function body for a named wait (rules 3 and 4). In source order it finds w's
+# declaration and the call, and every assignment and `$capture @x` closure on w or a place its
+# receiver path overlaps. From the declaration through the call, and around any loop the call is
+# in that the declaration is not (the loop back to the next match), none may change them.
+# O(the body), once per named wait.
+let nw_local:int64=0
+let nw_name:int64=0
+let nw_call:int64=0
+let nw_decl:int64=0
+let nw_receiver:int64=0
+let nw_at:int64=0
+let nw_decl_at:int64=-1
+let nw_call_at:int64=-1
+let nw_call_end:int64=-1
+let nw_loops:array<int64>=[]
+let nw_decl_loops:array<int64>=[]
+let nw_call_loops:array<int64>=[]
+let nw_loop_start:dict<int64 int64>=[]
+let nw_loop_end:dict<int64 int64>=[]
+let nw_writes:array<int64>=[]
+let nw_write_at:array<int64>=[]
+
+# `if cond @w else none` as a select argument (decisions.md, batch 7): w, or a wait turned off,
+# written `__select_when(cond, @w)`. When every wait may be off, the select needs one on: the
+# obligation "select needs a wait", proven from facts, else an error (a runtime check where the
+# scope allows one). -1 when n has no such argument; O(arguments) for select's calls only.
+let select_name_id:int64=0
+# `race(xs...)` and `first_ok(xs...)` (decisions.md batch 7, select-v6.md): a spread may be
+# empty, and the call needs a call to run, as select needs a wait. When every positional argument
+# is a spread, each is bound once and the obligation "needs a call" is that one is not empty:
+# proven from facts, else an error (a runtime check where the scope allows one). No positional
+# argument at all is an error. -1 for any other call; O(arguments), for these calls only.
+let race_name_ids:array<int64>=[]
+let race_needs_id:int64=0
+# (the per-wait matches source_match made: select_progress checks them as on select)
+let select_source_matches:dict<int64 bool>=[]
+
+let type_name_id:int64=0
+
+# (the select call a match on select reads: the call itself, or the one a per-wait match was
+# made from; is it a poll, its timeout a literal zero?)
+let select_source_calls:dict<int64 int64>=[]
+let select_wrapped_waits:dict<int64 int64>=[]
+
+# The interpolation checked last, for an unknown name inside one: ident_unknown.
+let interpolation_last:int64=0
+
+# The statements `if v is? none` checking their then-branch, whose top level may fill v
+# (opt_fill_subject): v (a variable, global or field path), the branch, and the alias of
+# v's latest fill there.
+# (OptFill: checker_state.dewy)
+let opt_fill_watch:array<OptFill>=[]
+
+# (the writes an earlier branch logged, restored for its sibling and merged after it;
+# a stack, as conditionals nest)
+let cond_restored:array<array<int64>>=[]
+
+# ---------------- struct-of-arrays ----------------
+# soa P[] is a struct with an array per field of P; these rewrite its array operations into
+# operations on the field arrays
+
+# ---------------- elementwise operations ----------------
+# A dotted expression (a .* b .+ c, f.(xs), ...) becomes one loop over the elements: its operands
+# that are not themselves dotted operations are evaluated once, and the operation applies to their
+# elements, broadcast like numpy (a dimension of length 1, or a missing leading one, stretches).
+let bc_count:int64=0
+
+# The library's `__release_at(xs, i)` (lib/core/map.jo), when a call resolves to that
+# declaration: xs[i] = the zero bytes of its element type, an intrinsic that makes no checked
+# value, so the element's contract and defaults are not consulted. The store lets go of what
+# the element held. The declaration's own body serves earlier compilers.
+let release_name:int64=intern("__release_at")
+
+# Optional-union narrowing aliases: `if x != none: some(payload as the kept members) else none`,
+# an expression of x (narrowed_var finds x in its condition)
+let opt_rest_aliases:dict<int64 bool>=[]
+
+# ---- narrowing field paths (x.f, x.f.g, a global g) ----
+# a narrowed path is a scope entry named by its key ("#L<local>.<field>...", "#G<global>..."),
+# standing for an alias local; the tag is still checked when the value is used (a call or a
+# closure may have changed it)
+let path_narrows:int64=0 # (none yet: field accesses need not look)
+let no_narrow_at:int64=0 # (the target of an assignment: the field or global itself, not what it narrows to; a narrowed
+# (... a narrowed path it is a part of, as x in x.hp = 7, is still narrowed)
+
+# The locals and globals some narrowed path starts from (path_name marks them): a path from
+# any other has no scope entry, so there is nothing to look up or forget for it
+let path_rooted_l:array<bool>=[]
+let path_rooted_g:array<bool>=[]
+
+let relocate_name:int64=intern("__relocate_at")
+
+let take_name:int64=intern("__take_at")

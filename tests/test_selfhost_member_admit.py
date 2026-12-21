@@ -32,8 +32,17 @@ const T_BAD_MAP = 10
 const T_OTHER = 11
 const T_LOOP = 12
 const T_VOID = 13
-enum CV: none_, refinement, set_text, int_
-enum IN: none_, len, push, to_bytes, runtime_assert, static_assert, panic
+const CV_none_ = 0
+const CV_refinement = 1
+const CV_set_text = 2
+const CV_int_ = 3
+const IN_none_ = 0
+const IN_len = 1
+const IN_push = 2
+const IN_to_bytes = 3
+const IN_runtime_assert = 4
+const IN_static_assert = 5
+const IN_panic = 6
 nodes: Node[] = [Node()]
 lists: i32[]
 lists2: i32[]
@@ -367,20 +376,20 @@ main = ():
     loop lf in [1, 2, 4, 8, 16]: checked("local flag {lf}", ident_kind(1, local_of(T_INT, lf)))
     loop t in [T_STR, T_MATH_INT, T_OTHER, T_INT]: checked("local type {t}", ident_kind(1, local_of(t, 0)))
     loop k in [NK.lambda, NK.fnref, NK.partial, NK.narrow, NK.istype, NK.iflet, NK.match_, NK.for_, NK.while_, NK.return_, NK.tname]: checked("kind", fresh(k, 3))
-    conv_of = (cv: CV) -> int:
+    conv_of = (cv: int) -> int:
         n = fresh(.conv, 3)
         nodes[n].aux = i32(int(cv))
         n
-    loop cv in [CV.refinement, CV.set_text, CV.int_]: checked("conv", conv_of(cv))
+    loop cv in [CV_refinement, CV_set_text, CV_int_]: checked("conv", conv_of(cv))
     ms = fresh(.int_lit, 3); exact_stores[ms] = 1; checked("exact", ms)
     mr = fresh(.int_lit, 3); ref_narrowing[mr] = 1; checked("narrowing", mr)
     mw = fresh(.int_lit, 3); wi_fact_calls[mw] = 1; checked("warn", mw)
     checked("type var", typed(.int_lit, 3, T_VAR))
-    intr = (i: IN) -> int:
+    intr = (i: int) -> int:
         n = fresh(.intrinsic, 3)
         nodes[n].aux = i32(int(i))
         n
-    loop i in [IN.to_bytes, IN.runtime_assert, IN.static_assert, IN.len, IN.push, IN.panic, IN.none_]: checked("intrinsic {int(i)}", intr(i))
+    loop i in [IN_to_bytes, IN_runtime_assert, IN_static_assert, IN_len, IN_push, IN_panic, IN_none_]: checked("intrinsic {int(i)}", intr(i))
     call_decl = (aux: int, decl: int, annotated: bool) -> int:
         fns.push(FnInst(decl=i32(decl)))
         n = fresh(.call, 3)

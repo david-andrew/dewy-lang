@@ -10,7 +10,7 @@ from p"check.dewy" import (LF_ALIAS LF_MUTPARAM fns locals modules)
 from p"checker_tokens.dewy" import (Tok)
 from p"checks_assign_hooks.dewy" import (block_value)
 from p"checks_thin_expr.dewy" import (is_gpu_buffer)
-from p"expr.jo" import (CV IN)
+from p"expr.dewy" import (CV_fixed_store CV_float2int CV_float_ CV_int2float CV_int_ CV_none_ CV_quantity_const CV_refinement CV_wrap_int IN_sqrt IN_vec_ctor)
 from p"gpu_type_checks.dewy" import (gpu_buffer_elem)
 from p"glsl.dewy" import (builtin_map gl_decls gl_done gl_done_fns gl_done_structs gl_out gl_param_copies gl_stage sl_aturns_fns sl_exact_defs sl_turns_fns sl_tables)
 from p"glsl_emit.dewy" import (gl_float gl_attrib_comps gl_block gl_float_to_int gl_gbuf_reader gl_narrow gl_floor gl_param_copy gl_sdiv gl_shift_decls gl_stmt_if gl_struct_fields gl_target gl_type gl_udesc gl_zero sl_abs_body)
@@ -265,22 +265,22 @@ gl_expr=(e:GlslStmtWord):>string=>$unsafe {
         let cv=nodes.ptr[e].aux
         let a=gl_expr(GlslStmtWord(nodes.ptr[e].a))
         let from_=sl_type(ntype(GlslStmtWord(nodes.ptr[e].a)))
-        if cv =? int32(int64(CV.int2float)) {
+        if cv =? int32(int64(CV_int2float)) {
             if gl_unsigned(from_) {return "float(uint({a}))"}
             return "float({a})"
         }
-        if cv =? int32(int64(CV.float2int)) {
+        if cv =? int32(int64(CV_float2int)) {
             if types.ptr[t].kind not=? 'int_' {return "int({a})"}
             return gl_float_to_int(a t)
         }
-        if (cv =? int32(int64(CV.int_)) or cv =? int32(int64(CV.wrap_int))) and types.ptr[t].kind =? 'int_' {
+        if (cv =? int32(int64(CV_int_)) or cv =? int32(int64(CV_wrap_int))) and types.ptr[t].kind =? 'int_' {
             if types.ptr[from_].kind =? 'bool_' {return "int({a})"}
             return gl_narrow(a t)
         }
-        if cv =? int32(int64(CV.float_)) or cv =? int32(int64(CV.none_)) or cv =? int32(int64(CV.quantity_const)) {return a}
+        if cv =? int32(int64(CV_float_)) or cv =? int32(int64(CV_none_)) or cv =? int32(int64(CV_quantity_const)) {return a}
         # (into a refined type: proven, as every check in GPU code is, so the value itself)
-        if cv =? int32(int64(CV.refinement)) {return if types.ptr[t].kind =? 'int_' and types.ptr[from_].kind =? 'int_' {gl_narrow(a t)} else {a}}
-        if cv =? int32(int64(CV.fixed_store)) and types.ptr[t].kind =? 'int_' {
+        if cv =? int32(int64(CV_refinement)) {return if types.ptr[t].kind =? 'int_' and types.ptr[from_].kind =? 'int_' {gl_narrow(a t)} else {a}}
+        if cv =? int32(int64(CV_fixed_store)) and types.ptr[t].kind =? 'int_' {
             gl_store_check(e t)
             return gl_narrow(a t)
         }
@@ -294,7 +294,7 @@ gl_expr=(e:GlslStmtWord):>string=>$unsafe {
     }
     if k =? 'intrinsic' {
         let id=nodes.ptr[e].aux
-        if id =? int32(int64(IN.vec_ctor)) {
+        if id =? int32(int64(IN_vec_ctor)) {
             let parts:array<string>=[]
             loop i in [0..nkids(e)) {
                 let a=kid(e i)
@@ -316,7 +316,7 @@ gl_expr=(e:GlslStmtWord):>string=>$unsafe {
             if t =? T_MAT4 and nkids(e) =? 0 {return "mat4(1.0)"}
             return "{gl_type(t nodes.ptr[e].pos)}({join(parts ", ")})"
         }
-        if id =? int32(int64(IN.sqrt)) {return "sqrt({gl_expr(kid(e 0))})"}
+        if id =? int32(int64(IN_sqrt)) {return "sqrt({gl_expr(kid(e 0))})"}
         gl_err(nodes.ptr[e].pos "this operation is not available in shaders")
     }
     if k =? 'call' {

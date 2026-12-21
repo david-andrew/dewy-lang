@@ -5,7 +5,7 @@ from p"ast.jo" import (kid nkids nodes)
 from p"check.dewy" import (LF_ADDR LF_ALIAS LF_BYREF LF_CAPTURE LF_ELEMALIAS LF_MUTPARAM LF_SHARED LF_SOAELEM globals locals target_arm64 target_wasm)
 from p"checks_thin.dewy" import (readonly_global)
 from p"checked_eval.dewy" import (cx_token)
-from p"expr.jo" import (CV IN)
+from p"expr.dewy" import (CV_fixed_store CV_int_ IN_len)
 from p"fused.dewy" import (fused_on)
 from p"fused_ops.dewy" import (fz_note_raw)
 from p"ir.dewy" import (VI dbg_on)
@@ -35,7 +35,7 @@ scan_inc=(s:ScanWord l:ScanWord):>bool=>$unsafe {
         return nodes.ptr[rhs].kind =? 'int_lit' and nodes.ptr[rhs].ival =? 1
     }
     if node_op(nodes.ptr[s].op_ext) not=? int32(47) {return false}
-    if nodes.ptr[rhs].kind =? 'conv' and nodes.ptr[rhs].aux =? int32(int64(CV.fixed_store)) {rhs=ScanWord(nodes.ptr[rhs].a)}
+    if nodes.ptr[rhs].kind =? 'conv' and nodes.ptr[rhs].aux =? int32(int64(CV_fixed_store)) {rhs=ScanWord(nodes.ptr[rhs].a)}
     if nodes.ptr[rhs].kind not=? 'binary' or nodes.ptr[rhs].aux not=? 0 or node_op(nodes.ptr[rhs].op_ext) not=? int32(58) {return false}
     let one=ScanWord(nodes.ptr[rhs].b)
     scan_local(ScanWord(nodes.ptr[rhs].a)) =? l and nodes.ptr[one].kind =? 'int_lit' and nodes.ptr[one].ival =? 1
@@ -48,7 +48,7 @@ scan_value=(n:ScanWord l:ScanWord):>bool=>$unsafe {
 scan_bound=(n:ScanWord l:ScanWord):>bool=>$unsafe {
     if not scan_word(n) {return false}
     if scan_value(n l) {return true}
-    nodes.ptr[n].kind =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN.len)) and nkids(n) =? 1 and scan_local(kid(n 0)) >=? 0
+    nodes.ptr[n].kind =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN_len)) and nkids(n) =? 1 and scan_local(kid(n 0)) >=? 0
 }
 # Return true only after emitting the entire replacement, including its scalar
 # fallback. No expressions with calls, aliasing, narrowing or hidden writes move.
@@ -186,7 +186,7 @@ gen_scan_loop=(s:ScanWord):>bool=>$unsafe {
 # cover every byte. No general constant evaluator (or user code) runs here.
 scan_literal=(n0:ScanWord):>ScanWord=>$unsafe {
     let n=n0
-    loop nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV.int_)) {
+    loop nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV_int_)) {
         let t=prune(ntype(n))
         if types.ptr[t].kind not=? 'int_' or ScanWord(types.ptr[t].bits) <? 8 or (ScanWord(types.ptr[t].bits) =? 8 and types.ptr[t].sign) {return -1}
         n=ScanWord(nodes.ptr[n].a)
@@ -236,7 +236,7 @@ scan_domain=(n:ScanWord l:ScanWord @state:array<int64>):>array<int64>=>$unsafe {
         }
         return out
     }
-    if k =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV.int_)) {
+    if k =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV_int_)) {
         let a=ScanWord(nodes.ptr[n].a)
         # Only widening the scanned byte; narrowing predicates have distinct semantics.
         if prune(ntype(a)) =? T_U8 and (prune(ntype(n)) =? T_INT or prune(ntype(n)) =? T_U8) {return scan_domain(a l @state)}

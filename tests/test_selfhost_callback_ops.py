@@ -24,8 +24,23 @@ const LF_ALIAS = 32
 const LF_BYREF = 64
 const LF_MUTPARAM = 128
 const LK_INST = 0
-enum CV: none_, int_, refinement
-enum IN: none_, len, push, pop, reserve, clear, truncate, arrcap, arrdata, panic, assert, static_assert, runtime_assert, print
+const CV_none_ = 0
+const CV_int_ = 1
+const CV_refinement = 2
+const IN_none_ = 0
+const IN_len = 1
+const IN_push = 2
+const IN_pop = 3
+const IN_reserve = 4
+const IN_clear = 5
+const IN_truncate = 6
+const IN_arrcap = 7
+const IN_arrdata = 8
+const IN_panic = 9
+const IN_assert = 10
+const IN_static_assert = 11
+const IN_runtime_assert = 12
+const IN_print = 13
 const HK_copy = 0
 const HK_drop = 1
 struct LFunc:
@@ -158,11 +173,11 @@ main = ():
     known: {int: int} = {}
     bound = new_local(0)
     known[bound] = tiny
-    conv = fresh(.conv); nodes[conv].a = i32(lam(tiny)); nodes[conv].aux = i32(int(CV.refinement))
-    other = fresh(.conv); nodes[other].a = i32(lam(tiny)); nodes[other].aux = i32(int(CV.int_))
+    conv = fresh(.conv); nodes[conv].a = i32(lam(tiny)); nodes[conv].aux = i32(int(CV_refinement))
+    other = fresh(.conv); nodes[other].a = i32(lam(tiny)); nodes[other].aux = i32(int(CV_int_))
     ref = fresh(.fnref); nodes[ref].a = i32(lam(tiny)); nodes[ref].aux = 2
     plain_ref = fresh(.fnref); nodes[plain_ref].a = i32(lam(tiny)); nodes[plain_ref].aux = 1
-    both = fresh(.conv); nodes[both].a = i32(ref); nodes[both].aux = i32(int(CV.refinement))
+    both = fresh(.conv); nodes[both].a = i32(ref); nodes[both].aux = i32(int(CV_refinement))
     generic = lam(tiny); nodes[generic].flags = 1
     other_kind = local_ident(bound); nodes[other_kind].aux = 2
     loop x in [lam(tiny), lam(large), lam(shy), conv, other, ref, plain_ref, both, generic, local_ident(bound), local_ident(new_local(0)), other_kind, fresh(.block)]:

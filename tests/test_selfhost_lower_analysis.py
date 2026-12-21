@@ -99,7 +99,7 @@ MAIN = r'''main = ():
     fns[leaf].body = i32(la_node(.block, 0, 0, [back, write])); la_clear()
     assert(fn_writes(caller).globals == [gi] and fn_resizes(caller) == [gi])
     # Mutation intrinsics contribute to the same summaries.
-    push = la_node(.intrinsic, 0, 0, [g, one]); nodes[push].aux = i32(int(IN.push))
+    push = la_node(.intrinsic, 0, 0, [g, one]); nodes[push].aux = i32(int(IN_push))
     nodes[push].pos = 124
     assert(may_write_root(push, g) and lm_change_at(push, key) == 124)
     assert(fn_resizes(la_fn(push)) == [gi])

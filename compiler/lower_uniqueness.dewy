@@ -3,7 +3,7 @@ $runtime_checks
 from p"ast.jo" import (nodes nkids nkids2 kid kid2)
 from p"callback_ops.dewy" import (callback_field_target)
 from p"check.dewy" import (locals LF_ELEMALIAS)
-from p"expr.jo" import (IN)
+from p"expr.dewy" import (IN_arrcap IN_arrdata IN_assert IN_clear IN_extend IN_insert IN_len IN_memcpy IN_memset IN_panic IN_pop IN_push IN_remove IN_reserve IN_resize IN_runtime_assert IN_setlen IN_static_assert IN_truncate)
 from p"isolation_ops.dewy" import (isolation_children isolation_node_children isolation_intrinsic ambient_sharing_stable instance_isolated)
 # Node.aux retains its existing symbol-kind encoding (local 1, global 2).
 UQWord:type=int64<overflow='wrap'>
@@ -53,8 +53,8 @@ uq_always=(n:UQWord):>bool=>$unsafe {
         if nodes.ptr[t].kind =? 'index' {uq_always_local(UQWord(nodes.ptr[t].a))}
     }
     if k =? 'intrinsic' and nkids(n) >? 0 {
-        let id=nodes.ptr[n].aux as IN
-        if id =? IN.push or id =? IN.pop or id =? IN.insert or id =? IN.remove or id =? IN.clear or id =? IN.reserve or id =? IN.resize or id =? IN.truncate or id =? IN.setlen or id =? IN.extend {uq_always_local(kid(n 0))}
+        let id=nodes.ptr[n].aux as int64
+        if id =? IN_push or id =? IN_pop or id =? IN_insert or id =? IN_remove or id =? IN_clear or id =? IN_reserve or id =? IN_resize or id =? IN_truncate or id =? IN_setlen or id =? IN_extend {uq_always_local(kid(n 0))}
     }
     uq_always_kids(n)
 }
@@ -91,8 +91,8 @@ uq_call_isolated=(n:UQWord):>bool=>$unsafe {
     let [ftgt _]=callback_field_target(UQWord(nodes.ptr[n].a))
     ftgt >? 0 and instance_isolated(ftgt)
 }
-uq_intrinsic_ok=(id:IN):>bool=>$unsafe {
-    isolation_intrinsic(id) or id =? IN.setlen or id =? IN.arrdata or id =? IN.memcpy or id =? IN.memset or id =? IN.panic or id =? IN.assert or id =? IN.static_assert or id =? IN.runtime_assert
+uq_intrinsic_ok=(id:int64):>bool=>$unsafe {
+    isolation_intrinsic(id) or id =? IN_setlen or id =? IN_arrdata or id =? IN_memcpy or id =? IN_memset or id =? IN_panic or id =? IN_assert or id =? IN_static_assert or id =? IN_runtime_assert
 }
 uq_scan=(n:UQWord ctx:UQWord):>void=>$unsafe {
     # ctx: 0 = the value escapes (copied, passed, captured), 1 = indexed read, 2 = indexed write
@@ -101,7 +101,7 @@ uq_scan=(n:UQWord ctx:UQWord):>void=>$unsafe {
     # An unclassified operation may also affect its local actuals. Merely
     # marking ambient calls would still allow caching a private local array.
     let mask=isolation_node_children(n)
-    if mask <? 0 or k =? 'intrinsic' and not uq_intrinsic_ok(nodes.ptr[n].aux as IN) {
+    if mask <? 0 or k =? 'intrinsic' and not uq_intrinsic_ok(nodes.ptr[n].aux as int64) {
         uq_lambda=true
         return
     }
@@ -152,13 +152,13 @@ uq_scan=(n:UQWord ctx:UQWord):>void=>$unsafe {
         return
     }
     if k =? 'intrinsic' {
-        let id=nodes.ptr[n].aux as IN
-        if nkids(n) >? 0 and (id =? IN.len or id =? IN.arrcap or id =? IN.arrdata) {
+        let id=nodes.ptr[n].aux as int64
+        if nkids(n) >? 0 and (id =? IN_len or id =? IN_arrcap or id =? IN_arrdata) {
             uq_scan(kid(n 0) 1)
             loop i in [1..nkids(n)) {uq_scan(kid(n i) 0)}
             return
         }
-        if nkids(n) >? 0 and (id =? IN.push or id =? IN.pop or id =? IN.insert or id =? IN.remove or id =? IN.clear or id =? IN.reserve or id =? IN.resize or id =? IN.truncate or id =? IN.setlen or id =? IN.extend) {
+        if nkids(n) >? 0 and (id =? IN_push or id =? IN_pop or id =? IN_insert or id =? IN_remove or id =? IN_clear or id =? IN_reserve or id =? IN_resize or id =? IN_truncate or id =? IN_setlen or id =? IN_extend) {
             uq_scan(kid(n 0) 2)
             loop i in [1..nkids(n)) {uq_scan(kid(n i) 0)}
             return

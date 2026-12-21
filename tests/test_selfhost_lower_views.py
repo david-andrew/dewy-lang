@@ -40,7 +40,7 @@ MAIN = r'''main = ():
     ug_scan(at, 1); assert(is_uniq_array(g))
     ug_scan(g, 0); assert(not is_uniq_array(g))
     uniq_globals[gi] = true
-    push = la_node(.intrinsic, 0, 0, [g, one]); nodes[push].aux = i32(int(IN.push))
+    push = la_node(.intrinsic, 0, 0, [g, one]); nodes[push].aux = i32(int(IN_push))
     ug_scan(push, 1); assert(is_uniq_array(g))
     ug_scan(push, -1); assert(not is_uniq_array(g))
     key = lpath_key(g)

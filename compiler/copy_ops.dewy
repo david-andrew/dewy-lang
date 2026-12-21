@@ -17,7 +17,7 @@ from p"checks_thin.dewy" import (readonly_global)
 from p"copies.dewy" import (copies_on copy_bindings copy_blocked copy_borrowed copy_capture_nodes copy_costs copy_explicit copy_fields copy_inputs copy_loop_after copy_loop_back copy_moves copy_noenv copy_hidden copy_owner_hidden copy_part_roots copy_parts copy_proof_budget)
 from p"directives.dewy" import (dir_copies_any)
 from p"directive_queries.dewy" import (dir_explicit_copies)
-from p"expr.jo" import (CV IN)
+from p"expr.dewy" import (CV_explicit_copy CV_union_ IN_extend IN_fill IN_insert IN_push)
 from p"checks_thin_expr.dewy" import (is_map_type)
 from p"ir_builders.dewy" import (e_call e_copy e_iconst e_mov e_slot e_store e_zero vreg)
 from p"isolation_ops.dewy" import (iso_child_p isolation_children)
@@ -161,7 +161,7 @@ copy_escapes_walk=(n:CopyWord l:CopyWord l_owned:bool owning0:bool=false):>bool=
     if k =? 'ident' {
         return owning and nd[0].aux =? int32(1) and nd[0].sym =? int32(l)
     }
-    if k =? 'conv' and nd[0].aux =? int32(int64(CV.explicit_copy)) {return false}
+    if k =? 'conv' and nd[0].aux =? int32(int64(CV_explicit_copy)) {return false}
     if k =? 'field' or k =? 'index' or k =? 'narrow' or k =? 'unwrap' {
         let ca=CopyWord(nd[0].a)
         let cb=CopyWord(nd[0].b)
@@ -199,14 +199,14 @@ copy_escapes_walk=(n:CopyWord l:CopyWord l_owned:bool owning0:bool=false):>bool=
         return false
     }
     if k =? 'intrinsic' {
-        let id=nd[0].aux as IN
+        let id=nd[0].aux as int64
         let nk=CopyWord(nd[0].nlist)
         let lbase=CopyWord(nd[0].list)
         loop i in [CopyWord(0)..nk) {
-            let take=i >? 0 and (id =? IN.push or id =? IN.insert)
+            let take=i >? 0 and (id =? IN_push or id =? IN_insert)
             # (extend copies the source's elements, never adopts its storage)
-            if id =? IN.extend and i =? 1 {take=costly_copy(telem(ntype(CopyWord(lists.ptr[lbase]))))}
-            if id =? IN.fill and i =? 0 {take=true}
+            if id =? IN_extend and i =? 1 {take=costly_copy(telem(ntype(CopyWord(lists.ptr[lbase]))))}
+            if id =? IN_fill and i =? 0 {take=true}
             if copy_escapes_walk(CopyWord(lists.ptr[lbase + i]) l l_owned take) {return true}
         }
         return false
@@ -261,7 +261,7 @@ copy_escapes_batch=(n:CopyWord owning0:bool own0:bool):>void=>$unsafe {
         }
         return
     }
-    if k =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV.explicit_copy)) {return}
+    if k =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV_explicit_copy)) {return}
     if k =? 'field' or k =? 'index' or k =? 'narrow' or k =? 'unwrap' {
         let a=CopyWord(nodes.ptr[n].a)
         let b=CopyWord(nodes.ptr[n].b)
@@ -304,13 +304,13 @@ copy_escapes_batch=(n:CopyWord owning0:bool own0:bool):>void=>$unsafe {
         return
     }
     if k =? 'intrinsic' {
-        let id=nodes.ptr[n].aux as IN
+        let id=nodes.ptr[n].aux as int64
         let nk=CopyWord(nodes.ptr[n].nlist)
         let lbase=CopyWord(nodes.ptr[n].list)
         loop i in [CopyWord(0)..nk) {
-            let take=i >? 0 and (id =? IN.push or id =? IN.insert)
-            if id =? IN.extend and i =? 1 {take=costly_copy(telem(ntype(CopyWord(lists.ptr[lbase]))))}
-            if id =? IN.fill and i =? 0 {take=true}
+            let take=i >? 0 and (id =? IN_push or id =? IN_insert)
+            if id =? IN_extend and i =? 1 {take=costly_copy(telem(ntype(CopyWord(lists.ptr[lbase]))))}
+            if id =? IN_fill and i =? 0 {take=true}
             copy_escapes_batch(CopyWord(lists.ptr[lbase + i]) take take)
             if copy_esc_hit =? copy_esc_target {return}
         }
@@ -843,7 +843,7 @@ copy_live=(n:CopyWord @live:dict<int64 bool>):>void=>$unsafe {
             let lbase=CopyWord(nodes.ptr[n].list)
             loop i in [CopyWord(0)..nk) {
                 let arg=CopyWord(lists.ptr[lbase + i])
-                if nodes.ptr[arg].kind =? 'conv' and nodes.ptr[arg].aux =? int32(int64(CV.explicit_copy)) {continue}
+                if nodes.ptr[arg].kind =? 'conv' and nodes.ptr[arg].aux =? int32(int64(CV_explicit_copy)) {continue}
                 copy_call_gen=int32<overflow='wrap'>(int64(copy_call_gen) + 1)
                 copy_mentions_call(arg g_seen copy_call_gen seen_p here_p @live)
             }
@@ -1105,7 +1105,7 @@ copy_live_bits=(n:CopyWord @live:CopyU64):>void=>$unsafe {
             let here_p=copy_call_here_gen.ptr
             loop i in [CopyWord(0)..nk) {
                 let arg=CopyWord(lists.ptr[lbase + i])
-                if nodes.ptr[arg].kind =? 'conv' and nodes.ptr[arg].aux =? int32(int64(CV.explicit_copy)) {continue}
+                if nodes.ptr[arg].kind =? 'conv' and nodes.ptr[arg].aux =? int32(int64(CV_explicit_copy)) {continue}
                 copy_call_gen=int32<overflow='wrap'>(int64(copy_call_gen) + 1)
                 copy_mentions_call_bits(arg g_seen copy_call_gen seen_p here_p @live)
             }
@@ -1345,7 +1345,7 @@ copy_forget=(e:CopyWord t:CopyWord):>void=>$unsafe {
 # `unwrap` of an optional, written on the local itself), or 0.
 copy_part_root=(e:CopyWord):>CopyWord=>$unsafe {
     let k=nodes.ptr[e].kind
-    if k not=? 'narrow' and k not=? 'unwrap' and (k not=? 'conv' or nodes.ptr[e].aux not=? int32(int64(CV.union_))) {return 0}
+    if k not=? 'narrow' and k not=? 'unwrap' and (k not=? 'conv' or nodes.ptr[e].aux not=? int32(int64(CV_union_))) {return 0}
     let a=CopyWord(nodes.ptr[e].a)
     if nodes.ptr[a].kind not=? 'ident' or nodes.ptr[a].aux not=? int32(1) or not ownership_type(ntype(a)) {return 0}
     # (a name narrowed from a narrowed name: the local underneath both)

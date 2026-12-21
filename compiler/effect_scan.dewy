@@ -5,7 +5,7 @@ from p"effect_types.dewy" import (EffectAtom EffectEvent PlaceIdentity)
 from p"effects.dewy" import (EffectEdge effect_callback_add effect_contracts effect_counters effect_exact_rep effect_footprints_only effect_for_marks effect_limit effect_moved_out effect_policy effect_tree_facts effect_seen effect_summaries effects_active)
 from p"effect_costs.dewy" import (effect_array_body effect_atomic_add effect_bounds effect_cleanup effect_const_i64 effect_failure effect_intrinsic_cost effect_loop_bound_mark effect_loop_bound_pop effect_loop_bound_push effect_loop_bound_reset effect_narrow_discharged effect_note_let_bound effect_plan_cost effect_refine_discharged)
 from p"dewy_reader_types.dewy" import (EffectKind)
-from p"expr.jo" import (IN)
+from p"expr.dewy" import (IN_take_slot IN_to_bytes)
 from p"checks_thin_expr.dewy" import (is_fn_type is_map_type)
 from p"isolation.dewy" import (IsolationReason)
 from p"check.dewy" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_PARAM LF_PARTBORROW LF_RESIZED LF_SHARED LF_VALUECAP LF_VALUEPARAM fns globals locals)
@@ -1942,20 +1942,20 @@ es_slow_intrinsic=(f:EffectScanWord n:EffectScanWord):>int64=>$unsafe {
     # (the library's `__take_at(xs i)` moves an element out of xs: a write of
     # xs's route, as a pop's, with no hook. A write footprint only; full
     # summaries keep it opaque)
-    if effect_footprints_only and (aux as IN) =? IN.take_slot and nkids(n) =? 2 {
+    if effect_footprints_only and (aux as int64) =? IN_take_slot and nkids(n) =? 2 {
         effect_access(f kid(n 0) true);
         effect_scan_node(f kid(n 1));
         return 1
     }
     # The UTF-8 byte view shares the string by value. It writes nothing,
     # but its operand still runs and contributes its entire footprint.
-    if effect_footprints_only and (aux as IN) =? IN.to_bytes and nkids(n) =? 1 and prune(ntype(kid(n 0))) =? T_STR {
+    if effect_footprints_only and (aux as int64) =? IN_to_bytes and nkids(n) =? 1 and prune(ntype(kid(n 0))) =? T_STR {
         effect_scan_node(f kid(n 0));
         return 1
     }
-    let cost=effect_intrinsic_cost(aux as IN)
+    let cost=effect_intrinsic_cost(aux as int64)
     effect_plan_cost(f n cost);
-    if nkids(n) >? 0 and cost >? 0 and isolation_intrinsic(aux as IN) {
+    if nkids(n) >? 0 and cost >? 0 and isolation_intrinsic(aux as int64) {
         effect_access(f kid(n 0) true);
     }
     if cost <? 0 {effect_opaque(f n);}

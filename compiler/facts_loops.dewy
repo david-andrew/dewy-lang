@@ -11,7 +11,7 @@ from p"directives.dewy" import (DIR_RUNTIME DIR_STATIC dir_floats_any dir_obliga
 from p"directive_queries.dewy" import (dir_policy dir_proven_set)
 from p"effects.dewy" import (effect_panic_nodes effect_panic_pending effect_panic_texts effect_panics_demanded effect_summaries loan_owners)
 from p"exact.dewy" import (exact_marks exact_measure_on exact_range_meta exact_ranges exact_rep_owners exact_shader_owners exact_shifts)
-from p"expr.jo" import (CV IN)
+from p"expr.dewy" import (CV_fixed_store CV_int_ CV_refinement IN_len)
 from p"checks_thin_expr.dewy" import (is_map_type)
 from p"facts.dewy" import (FACT_CAP FACT_PREP_CONDITION FACT_PROJECTION_SCAN FACT_SELF_INDEX FactBinding FactDifference FactLoop FactPaths FactProjection FactState fact_byte_view_ids fact_cursor_shapes fact_dead_refinements fact_deferred fact_either_wanted fact_grown_roots fact_hull_owner fact_loop_exhausted fact_loops fact_member_shared fact_owner fact_pending_defers fact_policy fact_probe_on fact_query fact_returns_cache fact_speculating fact_summary_field fact_summary_owner fact_terms fact_validated fact_push_frames fact_loop_steps)
 from p"checker_state.dewy" import (fact_is_deferred_fast)
@@ -900,7 +900,7 @@ fact_guard_value=(e:LoopWord s:FactState depth:LoopWord=0):>LoopWord=>$unsafe {
         base=fact_guard_value(kid(e 0) s depth + 1)
         selector=-1
     }
-    else if k =? 'intrinsic' and nodes.ptr[e].aux =? int32(int64(IN.len)) and nkids(e) =? 1 and tkind(fact_type(ntype(kid(e 0)))) =? 'array' {
+    else if k =? 'intrinsic' and nodes.ptr[e].aux =? int32(int64(IN_len)) and nkids(e) =? 1 and tkind(fact_type(ntype(kid(e 0)))) =? 'array' {
         base=fact_guard_value(kid(e 0) s depth + 1)
         selector=-1
     }
@@ -1519,7 +1519,7 @@ fact_loop_roots=(n:LoopWord @s:FactState @budget:LoopWord):>void=>$unsafe {
         fact_loop_roots(LoopWord(nodes.ptr[n].b) @s @budget)
     }
     else if k =? 'conv' or fact_field_node(n) {fact_loop_roots(LoopWord(nodes.ptr[n].a) @s @budget)}
-    else if k =? 'call' and fact_string_call(n) =? 1 or k =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN.len)) and nkids(n) =? 1 {
+    else if k =? 'call' and fact_string_call(n) =? 1 or k =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN_len)) and nkids(n) =? 1 {
         fact_loop_roots(kid(n 0) @s @budget)
     }
 }
@@ -1643,7 +1643,7 @@ fact_cursor_shape=(n:LoopWord):>bool=>$unsafe {
     let limit_sym:LoopWord=0
     if fact_cursor_local(limit) and ntype(limit) =? T_INT {
         limit_sym=LoopWord(nodes.ptr[limit].sym)
-    } else if nodes.ptr[limit].kind =? 'intrinsic' and nodes.ptr[limit].aux =? int32(int64(IN.len)) and nkids(limit) =? 1 and fact_cursor_local(kid(limit 0)) and tkind(fact_type(ntype(kid(limit 0)))) =? 'array' {
+    } else if nodes.ptr[limit].kind =? 'intrinsic' and nodes.ptr[limit].aux =? int32(int64(IN_len)) and nkids(limit) =? 1 and fact_cursor_local(kid(limit 0)) and tkind(fact_type(ntype(kid(limit 0)))) =? 'array' {
         limit_sym=LoopWord(nodes.ptr[kid(limit 0)].sym)
     } else {return false}
     if not fact_cursor_local(cursor) or ntype(cursor) not=? T_INT or LoopWord(nodes.ptr[cursor].sym) =? limit_sym {return false}
@@ -1656,7 +1656,7 @@ fact_cursor_shape=(n:LoopWord):>bool=>$unsafe {
     let op=cx_token_values.ptr[LoopWord(node_op(nodes.ptr[store].op_ext))]
     if op =? 'assign' {
         # A checked int64 compound update is lowered to a fixed store of i+1.
-        if nodes.ptr[rhs].kind =? 'conv' and nodes.ptr[rhs].aux =? int32(int64(CV.fixed_store)) and ntype(rhs) =? T_INT {rhs=LoopWord(nodes.ptr[rhs].a)}
+        if nodes.ptr[rhs].kind =? 'conv' and nodes.ptr[rhs].aux =? int32(int64(CV_fixed_store)) and ntype(rhs) =? T_INT {rhs=LoopWord(nodes.ptr[rhs].a)}
         if nodes.ptr[rhs].kind not=? 'binary' or nodes.ptr[rhs].aux not=? 0 or cx_token_values.ptr[LoopWord(node_op(nodes.ptr[rhs].op_ext))] not=? 'plus' or ntype(rhs) not=? T_INT {return false}
         let read=LoopWord(nodes.ptr[rhs].a)
         if not fact_preread_local(read) or nodes.ptr[read].sym not=? nodes.ptr[cursor].sym {return false}
@@ -1684,7 +1684,7 @@ fact_cursor_header=(n:LoopWord @entry:FactState @header:FactState):>int8=>$unsaf
     let start=fact_guard_value(LoopWord(nodes.ptr[guard].a) entry)
     let gb=LoopWord(nodes.ptr[guard].b)
     let stop=fact_guard_value(gb entry)
-    if stop =? 0 and nodes.ptr[gb].kind =? 'intrinsic' and nodes.ptr[gb].aux =? int32(int64(IN.len)) and nkids(gb) =? 1 {
+    if stop =? 0 and nodes.ptr[gb].kind =? 'intrinsic' and nodes.ptr[gb].aux =? int32(int64(IN_len)) and nkids(gb) =? 1 {
         let base=fact_guard_value(kid(gb 0) header)
         if base not=? 0 {stop=fact_project(@header base (-1) false T_INT)}
     }
@@ -2183,8 +2183,8 @@ fact_odd_cursor=(n:LoopWord @entry:FactState @header:FactState @out:array<[Place
     let left=LoopWord(nodes.ptr[cond].a)
     let right=LoopWord(nodes.ptr[cond].b)
     if not fact_cursor_local(left) or ntype(left) not=? T_MATH_INT and ntype(left) not=? T_INT {return}
-    if nodes.ptr[right].kind =? 'conv' and nodes.ptr[right].aux =? int32(int64(CV.int_)) {right=LoopWord(nodes.ptr[right].a)}
-    if nodes.ptr[right].kind not=? 'intrinsic' or nodes.ptr[right].aux not=? int32(int64(IN.len)) or nkids(right) not=? 1 {return}
+    if nodes.ptr[right].kind =? 'conv' and nodes.ptr[right].aux =? int32(int64(CV_int_)) {right=LoopWord(nodes.ptr[right].a)}
+    if nodes.ptr[right].kind not=? 'intrinsic' or nodes.ptr[right].aux not=? int32(int64(IN_len)) or nkids(right) not=? 1 {return}
     let src=kid(right 0)
     if not fact_cursor_local(src) or tkind(fact_type(ntype(src))) not=? 'array' {return}
     let j=LoopWord(nodes.ptr[left].sym)
@@ -2673,7 +2673,7 @@ fact_loop_contract_atom=(m:LoopWord):>RefAtom | none=>$unsafe {
     none
 }
 fact_loop_contract_local=(m:LoopWord):>LoopWord=>$unsafe {
-    if not fact_loop_contracts.has(m) or nodes.ptr[m].aux not=? int32(int64(CV.refinement)) {return 0}
+    if not fact_loop_contracts.has(m) or nodes.ptr[m].aux not=? int32(int64(CV_refinement)) {return 0}
     let x=LoopWord(nodes.ptr[m].a)
     loop nodes.ptr[x].kind =? 'conv' {x=LoopWord(nodes.ptr[x].a)}
     if nodes.ptr[x].kind not=? 'ident' or nodes.ptr[x].aux not=? 1 {return 0}
@@ -2684,7 +2684,7 @@ fact_loop_contract_local=(m:LoopWord):>LoopWord=>$unsafe {
 fact_loop_contract_call=(n:LoopWord @out:array<int64>):>void=>$unsafe {
     loop i in [0..nkids(n)) {
         let arg=kid(n i)
-        if nodes.ptr[arg].kind not=? 'conv' or nodes.ptr[arg].aux not=? int32(int64(CV.refinement)) {continue}
+        if nodes.ptr[arg].kind not=? 'conv' or nodes.ptr[arg].aux not=? int32(int64(CV_refinement)) {continue}
         fact_loop_contracts[arg]=n
         let found=fact_loop_contract_atom(arg)
         if found is? none {continue}
@@ -2702,7 +2702,7 @@ fact_loop_return_contract=(n:LoopWord f:LoopWord @out:array<int64>):>void=>$unsa
     let e=LoopWord(nodes.ptr[n].a)
     if e >? 0 and nodes.ptr[e].kind =? 'call' and nodes.ptr[e].aux =? 3 and nkids(e) =? 1 {e=kid(e 0)}
     loop e >? 0 and nodes.ptr[e].kind =? 'conv' {
-        if nodes.ptr[e].aux =? int32(int64(CV.refinement)) {
+        if nodes.ptr[e].aux =? int32(int64(CV_refinement)) {
             fact_loop_contracts[e]=-f
             if fact_loop_contract_local(e) >? 0 {out.push(e)}
             return

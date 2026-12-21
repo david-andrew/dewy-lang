@@ -20,7 +20,7 @@ from p"temperature_kinds.dewy" import (tk_bindings)
 from p"checker_tokens.dewy" import (Tok)
 from p"checker_types.dewy" import (TypeInfo)
 from p"checks_builders.dewy" import (bc_bool bc_call bc_field bc_ident bc_int bc_str)
-from p"expr.jo" import (CV last_checked rational_constants rational_shown)
+from p"expr.dewy" import (CV_float_ CV_int2float CV_int_ CV_none_ CV_quantity_const last_checked rational_constants rational_shown)
 from p"literal_context.dewy" import (finalize_literal)
 from p"union_conversion_nodes.dewy" import (move_divisor)
 from p"numeric_library_types.dewy" import (bundled_bigint_type)
@@ -138,12 +138,12 @@ quantity_constant=(n:UnitWord num:UnitWord den:UnitWord dim:UnitWord expected:Un
     }
     let tag=if dim not=? 0 and is_quantity(expected) and quantity_dimension(expected) =? dim {quantity_tag(expected)} else {0}
     let t=mk_quantity(ntype(a) dim 0 tag)
-    nodes.ptr[n]=Node(kind='conv' pos=pos a=int32(a) aux=int32(int64(CV.quantity_const)) op_ext=node_with_aux2(uint32(0) int32(scale)) type=int32(t) flags=int32(NF_CHECKED))
+    nodes.ptr[n]=Node(kind='conv' pos=pos a=int32(a) aux=int32(int64(CV_quantity_const)) op_ext=node_with_aux2(uint32(0) int32(scale)) type=int32(t) flags=int32(NF_CHECKED))
     last_checked=n
     t
 }
 quantity_constant_scale=(n:UnitWord):>int64=>$unsafe {
-    if nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV.quantity_const)) {
+    if nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV_quantity_const)) {
         if is_float(quantity_base(ntype(n))) {return -1}
         return UnitWord(node_aux2(nodes.ptr[n].op_ext))
     }
@@ -165,7 +165,7 @@ quantity_float_unit_one=(n:UnitWord target_base:UnitWord):>bool=>$unsafe {
     loop cur not=? 0 {
         if nodes.ptr[cur].kind =? 'conv' {
             let ax=nodes.ptr[cur].aux
-            if ax =? int32(int64(CV.quantity_const)) {
+            if ax =? int32(int64(CV_quantity_const)) {
                 let scale=UnitWord(node_aux2(nodes.ptr[cur].op_ext))
                 if scale >=? 0 and scale <? quantity_scales.length {
                     let q=quantity_scales[scale]
@@ -173,7 +173,7 @@ quantity_float_unit_one=(n:UnitWord target_base:UnitWord):>bool=>$unsafe {
                 }
                 return false
             }
-            if ax =? int32(int64(CV.none_)) {
+            if ax =? int32(int64(CV_none_)) {
                 cur=UnitWord(nodes.ptr[cur].a)
                 continue
             }
@@ -192,14 +192,14 @@ quantity_float_unit_one=(n:UnitWord target_base:UnitWord):>bool=>$unsafe {
 }
 quantity_number=(n:UnitWord):>int64=>$unsafe {
     if not is_quantity(ntype(n)) {return n}
-    if nodes.ptr[n].kind =? 'conv' and (nodes.ptr[n].aux =? int32(int64(CV.none_)) or nodes.ptr[n].aux =? int32(int64(CV.quantity_const))) {
+    if nodes.ptr[n].kind =? 'conv' and (nodes.ptr[n].aux =? int32(int64(CV_none_)) or nodes.ptr[n].aux =? int32(int64(CV_quantity_const))) {
         let inner=UnitWord(nodes.ptr[n].a)
         if is_quantity(ntype(inner)) {return quantity_number(inner)}
         return inner
     }
     let a=mk('conv' nodes.ptr[n].pos)
     nodes.ptr[a].a=int32(n)
-    nodes.ptr[a].aux=int32(int64(CV.none_))
+    nodes.ptr[a].aux=int32(int64(CV_none_))
     nodes.ptr[a].type=int32(quantity_base(ntype(n)))
     add_flag(a NF_CHECKED)
     a
@@ -207,7 +207,7 @@ quantity_number=(n:UnitWord):>int64=>$unsafe {
 quantity_result=(n:UnitWord dim:UnitWord):>int64=>{
     finalize_literal(n);
     let t=mk_quantity(ntype(n) dim)
-    if dim not=? 0 {wrap_conv(n CV.none_ t)}
+    if dim not=? 0 {wrap_conv(n CV_none_ t)}
     add_flag(n NF_CHECKED)
     last_checked=n
     t
@@ -263,7 +263,7 @@ quantity_coerce=(n:UnitWord target:UnitWord):>int64=>$unsafe {
     coerce(copy quantity_base(target));
     nodes.ptr[n]=nodes.ptr[copy]
     psite_move(copy n)
-    wrap_conv(n CV.none_ target)
+    wrap_conv(n CV_none_ target)
     add_flag(n NF_CHECKED)
     n
 }
@@ -278,7 +278,7 @@ quantity_transmute=(n:UnitWord a:UnitWord from_:UnitWord to:UnitWord):>int64=>$u
     }
     nodes.ptr[n]=nodes.ptr[a]
     psite_move(a n)
-    wrap_conv(n CV.none_ to)
+    wrap_conv(n CV_none_ to)
     add_flag(n NF_CHECKED)
     last_checked=n
     to
@@ -570,8 +570,8 @@ quantity_float=(a:UnitWord):>int64=>$unsafe {
     if not is_float(t) and not is_int(t) {return 0}
     let c=mk('conv' nodes.ptr[a].pos)
     nodes.ptr[c].a=int32(a)
-    nodes.ptr[c].aux=int32(int64(CV.int2float))
-    if is_float(t) {nodes.ptr[c].aux=int32(int64(CV.float_))}
+    nodes.ptr[c].aux=int32(int64(CV_int2float))
+    if is_float(t) {nodes.ptr[c].aux=int32(int64(CV_float_))}
     nodes.ptr[c].type=int32(T_FLOAT)
     add_flag(c NF_CHECKED)
     c
@@ -687,7 +687,7 @@ dewy_quantity_call=(n:UnitWord name:UnitWord a:UnitWord expected:UnitWord):>int6
         if is_int(base) {
             let whole=mk('conv' nodes.ptr[a].pos)
             nodes.ptr[whole].a=int32(number)
-            nodes.ptr[whole].aux=int32(int64(CV.int_))
+            nodes.ptr[whole].aux=int32(int64(CV_int_))
             nodes.ptr[whole].type=int32(T_INT)
             add_flag(whole NF_CHECKED)
             let ns=bc_bin('star' whole bc_int(1000000000 nodes.ptr[a].pos) nodes.ptr[a].pos)
@@ -761,7 +761,7 @@ quantity_retag=(n:UnitWord tag:UnitWord):>int64=>$unsafe {
     let t=ntype(n)
     if not is_quantity(t) or quantity_tag(t) =? tag {return t}
     let to=mk_quantity(quantity_base(t) quantity_dimension(t) nodes.ptr[n].pos tag)
-    if nodes.ptr[n].kind =? 'conv' and (nodes.ptr[n].aux =? int32(int64(CV.none_)) or nodes.ptr[n].aux =? int32(int64(CV.quantity_const))) {nodes.ptr[n].type=int32(to)} else {wrap_conv(n CV.none_ to)}
+    if nodes.ptr[n].kind =? 'conv' and (nodes.ptr[n].aux =? int32(int64(CV_none_)) or nodes.ptr[n].aux =? int32(int64(CV_quantity_const))) {nodes.ptr[n].type=int32(to)} else {wrap_conv(n CV_none_ to)}
     add_flag(n NF_CHECKED)
     last_checked=n
     to
@@ -1342,7 +1342,7 @@ task_duration_value=(n:UnitWord a0:UnitWord):>int64=>$unsafe {
     else if is_int(base) {
         let whole=mk('conv' nodes.ptr[a].pos)
         nodes.ptr[whole].a=int32(number)
-        nodes.ptr[whole].aux=int32(int64(CV.int_))
+        nodes.ptr[whole].aux=int32(int64(CV_int_))
         nodes.ptr[whole].type=int32(T_INT)
         add_flag(whole NF_CHECKED)
         ns=bc_bin('star' whole bc_int(1000000000 nodes.ptr[a].pos) nodes.ptr[a].pos)

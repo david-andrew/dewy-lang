@@ -14,7 +14,7 @@ from p"check.dewy" import (LF_ALIAS LF_MUTPARAM fns locals modules)
 from p"checker_tokens.dewy" import (Tok)
 from p"checks_assign_hooks.dewy" import (block_value)
 from p"checks_thin_expr.dewy" import (is_gpu_buffer)
-from p"expr.jo" import (CV)
+from p"expr.dewy" import (CV_fixed_store CV_float2int CV_float_ CV_int2float CV_int_ CV_none_ CV_quantity_const CV_refinement CV_wrap_int)
 from p"gpu_type_checks.dewy" import (gpu_buffer_elem gpu_f64_call gpu_f64_math gpu_f64_math_error gpu_f64_turns gpu_is_f64)
 from p"glsl.dewy" import (sl_aturns_fns sl_exact_defs sl_turns_fns)
 from p"glsl_emit.dewy" import (gl_narrow gl_struct_fields)
@@ -354,22 +354,22 @@ ml_expr=(e:MslStmtWord):>string=>$unsafe {
         let cv=nodes.ptr[e].aux
         let a=ml_expr(MslStmtWord(nodes.ptr[e].a))
         let from_=sl_type(ntype(MslStmtWord(nodes.ptr[e].a)))
-        if cv =? int32(int64(CV.int2float)) {
+        if cv =? int32(int64(CV_int2float)) {
             if gl_unsigned(from_) {return "float(as_type<uint>(int({a})))"}
             return "float({a})"
         }
-        if cv =? int32(int64(CV.float2int)) {
+        if cv =? int32(int64(CV_float2int)) {
             if types.ptr[t].kind not=? 'int_' {return "int({a})"}
             return ml_float_to_int(a t)
         }
-        if (cv =? int32(int64(CV.int_)) or cv =? int32(int64(CV.wrap_int))) and types.ptr[t].kind =? 'int_' {
+        if (cv =? int32(int64(CV_int_)) or cv =? int32(int64(CV_wrap_int))) and types.ptr[t].kind =? 'int_' {
             if types.ptr[from_].kind =? 'bool_' {return "int({a})"}
             return gl_narrow(a t)
         }
-        if cv =? int32(int64(CV.float_)) or cv =? int32(int64(CV.none_)) or cv =? int32(int64(CV.quantity_const)) {return a}
+        if cv =? int32(int64(CV_float_)) or cv =? int32(int64(CV_none_)) or cv =? int32(int64(CV_quantity_const)) {return a}
         # (into a refined type: proven, as every check in GPU code is, so the value itself)
-        if cv =? int32(int64(CV.refinement)) {return if types.ptr[t].kind =? 'int_' and types.ptr[from_].kind =? 'int_' {gl_narrow(a t)} else {a}}
-        if cv =? int32(int64(CV.fixed_store)) and types.ptr[t].kind =? 'int_' {
+        if cv =? int32(int64(CV_refinement)) {return if types.ptr[t].kind =? 'int_' and types.ptr[from_].kind =? 'int_' {gl_narrow(a t)} else {a}}
+        if cv =? int32(int64(CV_fixed_store)) and types.ptr[t].kind =? 'int_' {
             gl_store_check(e t)
             return gl_narrow(a t)
         }

@@ -33,7 +33,7 @@ from p"checks_call_hints.dewy" import (a_type)
 from p"types.jo" import (T_BOOL T_F32 T_FLOAT T_INT T_MATH_INT T_STR T_U8 is_float is_int is_numeric is_union prune tkind type_eq types union_members)
 from p"node_store.dewy" import (Node node_fval node_sval node_with_sval)
 from p"ast.jo" import (NF_CHECKED NF_EXPLICIT_INTEGER NF_LITERAL NF_RECORD add_flag clear_flag mk nodes set_list)
-from p"expr.jo" import (CV)
+from p"expr.dewy" import (CV_float2int CV_float_ CV_int2float CV_int_ CV_none_ CV_ptr CV_saturate_int CV_wrap_int)
 from p"coerce_expression.dewy" import (coerce)
 
 ExplicitConversionsWord:type=int64<overflow='wrap'>
@@ -153,12 +153,12 @@ conversion=(n:int64 to0:int64 args:array<int64>):>int64=>$unsafe {
                     let fk=types.ptr[ft].kind
                     let cv:ExplicitConversionsWord=-1
                     if tk0 =? 'int_' {
-                        if (fk =? 'int_' or fk =? 'bool_') and ft <=? tb_prim_hi {cv=int64(CV.int_)}
-                        else if fk =? 'float_' {cv=int64(CV.float2int)}
-                        else if fk =? 'ptr' {cv=int64(CV.ptr)}
+                        if (fk =? 'int_' or fk =? 'bool_') and ft <=? tb_prim_hi {cv=int64(CV_int_)}
+                        else if fk =? 'float_' {cv=int64(CV_float2int)}
+                        else if fk =? 'ptr' {cv=int64(CV_ptr)}
                     } else {
-                        if fk =? 'int_' and ft <=? tb_prim_hi {cv=int64(CV.int2float)}
-                        else if fk =? 'float_' {cv=int64(CV.float_)}
+                        if fk =? 'int_' and ft <=? tb_prim_hi {cv=int64(CV_int2float)}
+                        else if fk =? 'float_' {cv=int64(CV_float_)}
                     }
                     if cv >=? 0 {
                         nodes[n] = Node(kind = 'conv' pos = nodes.ptr[n].pos a = int32<overflow='wrap'>(a0) aux = int32<overflow='wrap'>(cv) type = int32<overflow='wrap'>(to0) flags = int32<overflow='wrap'>(NF_CHECKED))
@@ -231,14 +231,14 @@ conversion=(n:int64 to0:int64 args:array<int64>):>int64=>$unsafe {
         ft=prune(ntype(a))
     }
     if to not=? T_MATH_INT and int_policy(to) =? 0 and is_int(to) and is_int(ft) and ft not=? T_MATH_INT and exact_potential(a) {
-        nodes[n] = Node(kind = 'conv' pos = nodes.ptr[n].pos a = int32<overflow='wrap'>(a) aux = int32<overflow='wrap'>(int64(CV.int_)) type = int32<overflow='wrap'>(to) flags = int32<overflow='wrap'>(NF_CHECKED | NF_EXPLICIT_INTEGER))
+        nodes[n] = Node(kind = 'conv' pos = nodes.ptr[n].pos a = int32<overflow='wrap'>(a) aux = int32<overflow='wrap'>(int64(CV_int_)) type = int32<overflow='wrap'>(to) flags = int32<overflow='wrap'>(NF_CHECKED | NF_EXPLICIT_INTEGER))
         return to
     }
     if int_policy(to) not=? 0 and not is_int(ft) {fatal(nodes.ptr[n].pos "overflow policy conversion requires an integer")}
     if int_policy(to) not=? 0 and is_int(ft) {
         nodes[n] = nodes.ptr[a]
         psite_move(a n)
-        wrap_conv(n (if int_policy(to) =? 1 {CV.wrap_int} else {CV.saturate_int}) to)
+        wrap_conv(n (if int_policy(to) =? 1 {CV_wrap_int} else {CV_saturate_int}) to)
         return to
     }
     if tk =? 'int_' and nodes.ptr[a].kind =? 'float_lit' and node_sval(nodes.ptr[a].op_ext) not=? 0 {ft=exact_decimal(a)}
@@ -275,7 +275,7 @@ conversion=(n:int64 to0:int64 args:array<int64>):>int64=>$unsafe {
         coerce(a T_FLOAT);
         nodes[n] = nodes.ptr[a]
         psite_move(a n)
-        wrap_conv(n CV.float2int to)
+        wrap_conv(n CV_float2int to)
         return to
     }
     if is_lit(a) and nodes.ptr[a].kind =? 'float_lit' and tk =? 'int_' {
@@ -300,9 +300,9 @@ conversion=(n:int64 to0:int64 args:array<int64>):>int64=>$unsafe {
     }
     if tk =? 'int_' {
         if fk =? 'int_' {check_integer_boundary(a ft to)}
-        if fk =? 'int_' or fk =? 'bool_' {cv=int64(CV.int_)}
+        if fk =? 'int_' or fk =? 'bool_' {cv=int64(CV_int_)}
         else if fk =? 'float_' {
-            cv=int64(CV.float2int)
+            cv=int64(CV_float2int)
             # (a checked conversion's failure report: demanded by its first use)
             if to not=? T_MATH_INT and dewy_at(nodes.ptr[n].pos) {
                 let demanded=@float_int_demanded
@@ -313,19 +313,19 @@ conversion=(n:int64 to0:int64 args:array<int64>):>int64=>$unsafe {
         }
         else if fk =? 'enum_' and simple_enum(ft) {
             if str_set_of(ft) not=? 0 and dewy_at(nodes.ptr[n].pos) and not pos_in_lib(nodes.ptr[n].pos) {str_set_unnumbered(nodes.ptr[n].pos ft)}
-            cv=int64(CV.int_)
+            cv=int64(CV_int_)
         }
-        else if fk =? 'ptr' {cv=int64(CV.ptr)}
+        else if fk =? 'ptr' {cv=int64(CV_ptr)}
     }
     else if tk =? 'float_' {
         if fk =? 'int_' {
-            cv=int64(CV.int2float)
+            cv=int64(CV_int2float)
             if exact_potential(a) {runtime_demand(if to =? T_F32 {"__exact_i128_f32"} else {"__exact_i128_f64"})}
         }
-        else if fk =? 'float_' {cv=int64(CV.float_)}
+        else if fk =? 'float_' {cv=int64(CV_float_)}
     }
     else if tk =? 'bool_' {
-        if fk =? 'bool_' {cv=int64(CV.none_)}
+        if fk =? 'bool_' {cv=int64(CV_none_)}
     }
     if cv <? 0 {
         let hint=""

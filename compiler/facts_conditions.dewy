@@ -6,7 +6,7 @@ from p"check.dewy" import (LF_ADDR LF_ALIAS LF_BYREF LF_CAPTURE LF_CAPTURED LF_E
 from p"checker_tokens.dewy" import (Tok)
 from p"effect_control.dewy" import (effects_demand)
 from p"effects.dewy" import (effect_summaries)
-from p"expr.jo" import (CV IN)
+from p"expr.dewy" import (CV_arr2fixed CV_refinement IN_len)
 from p"facts.dewy" import (FACT_SUM_TAG FACT_CAP FACT_ELEMENT_SAME_LENGTH FACT_GUARD_TEXT FACT_TEXT_ID FactImplication FactPaths FactProjection FactState fact_either_wanted fact_implications fact_owner fact_query fact_speculating fact_summary_owner fact_terms)
 from p"facts_guards.dewy" import (fact_guard_callee)
 from p"predicate_summaries.dewy" import (fact_predicate_callee)
@@ -63,8 +63,8 @@ fact_cond_single_var=(n0:ConditionWord @s:FactState membership_owner:bool):>[int
     } else if k =? 'binary' and (nodes.ptr[n].aux =? 0 or nodes.ptr[n].aux =? 2) and fact_comparison_raw(node_op(nodes.ptr[n].op_ext)) {
         let a=ConditionWord(nodes.ptr[n].a)
         let b=ConditionWord(nodes.ptr[n].b)
-        loop nodes.ptr[a].kind =? 'conv' and nodes.ptr[a].aux not=? int32(int64(CV.refinement)) {a=ConditionWord(nodes.ptr[a].a)}
-        loop nodes.ptr[b].kind =? 'conv' and nodes.ptr[b].aux not=? int32(int64(CV.refinement)) {b=ConditionWord(nodes.ptr[b].a)}
+        loop nodes.ptr[a].kind =? 'conv' and nodes.ptr[a].aux not=? int32(int64(CV_refinement)) {a=ConditionWord(nodes.ptr[a].a)}
+        loop nodes.ptr[b].kind =? 'conv' and nodes.ptr[b].aux not=? int32(int64(CV_refinement)) {b=ConditionWord(nodes.ptr[b].a)}
         let ak=nodes.ptr[a].kind
         let bk=nodes.ptr[b].kind
         let a_const=ak =? 'int_lit' or ak =? 'bool_lit' or ak =? 'dotname' or ak =? 'none_lit' or (ak =? 'str_lit' and nodes.ptr[a].aux =? 0 and nodes.ptr[a].nlist =? 0) or (ak =? 'call' and nodes.ptr[a].aux =? 3 and nkids(a) =? 0)
@@ -73,7 +73,7 @@ fact_cond_single_var=(n0:ConditionWord @s:FactState membership_owner:bool):>[int
         else if a_const and (bk =? 'ident' or bk =? 'field') {target=b}
         else {return [0 0]}
     } else {return [0 0]}
-    loop nodes.ptr[target].kind =? 'conv' and nodes.ptr[target].aux not=? int32(int64(CV.refinement)) {target=ConditionWord(nodes.ptr[target].a)}
+    loop nodes.ptr[target].kind =? 'conv' and nodes.ptr[target].aux not=? int32(int64(CV_refinement)) {target=ConditionWord(nodes.ptr[target].a)}
     let fld:ConditionWord=0
     if nodes.ptr[target].kind =? 'field' {
         if nodes.ptr[target].aux <? 0 {return [0 0]}
@@ -126,7 +126,7 @@ fact_cond_pure_no_var2=(n:ConditionWord sym0:ConditionWord fld0:ConditionWord sy
         }
         <'not_'|'unary'|'istype'|'narrow'> => {return fact_cond_pure_no_var2(ConditionWord(nd[0].a) sym0 fld0 sym1 allow_idx0 membership_owner @budget)}
         <'conv'> => {
-            if nd[0].aux =? int32(int64(CV.refinement)) or nd[0].aux =? int32(int64(CV.arr2fixed)) {return false}
+            if nd[0].aux =? int32(int64(CV_refinement)) or nd[0].aux =? int32(int64(CV_arr2fixed)) {return false}
             return fact_cond_pure_no_var2(ConditionWord(nd[0].a) sym0 fld0 sym1 allow_idx0 membership_owner @budget)
         }
         <'binary'|'and_'|'or_'> => {
@@ -147,7 +147,7 @@ fact_cond_pure_no_var2=(n:ConditionWord sym0:ConditionWord fld0:ConditionWord sy
             return fact_cond_pure_no_var2(nb b_sym0 0 sym1 false membership_owner @budget)
         }
         <'intrinsic'> => {
-            if nd[0].aux =? int32(int64(IN.len)) and nd[0].nlist =? 1 {
+            if nd[0].aux =? int32(int64(IN_len)) and nd[0].nlist =? 1 {
                 return fact_cond_pure_no_var2(ConditionWord(lists.ptr[ConditionWord(nd[0].list)]) sym0 fld0 sym1 allow_idx0 membership_owner @budget)
             }
             return false
@@ -230,7 +230,7 @@ fact_cond_bound_guard=(n0:ConditionWord @s:FactState sense0:bool membership_owne
     }
     # Or rhs: `arr.length` (`intrinsic IN.len`) or string `.length` where arr is a private non-aliased local
     let rk=nodes.ptr[rhs].kind
-    if ((rk =? 'intrinsic' and nodes.ptr[rhs].aux =? int32(int64(IN.len))) or (rk =? 'call' and fact_string_call(rhs) =? 1)) and nodes.ptr[rhs].nlist =? 1 {
+    if ((rk =? 'intrinsic' and nodes.ptr[rhs].aux =? int32(int64(IN_len))) or (rk =? 'call' and fact_string_call(rhs) =? 1)) and nodes.ptr[rhs].nlist =? 1 {
         let arr=ConditionWord(lists.ptr[ConditionWord(nodes.ptr[rhs].list)])
         if nodes.ptr[arr].kind =? 'ident' and nodes.ptr[arr].aux =? int32(1) {
             let al=ConditionWord(nodes.ptr[arr].sym)
@@ -263,8 +263,8 @@ fact_cond_eq_no_join=(n0:ConditionWord eq_sense:bool membership_owner:bool):>boo
     if not ((op =? int32(69) and sgn) or (op =? int32(70) and not sgn)) {return false}
     let a=ConditionWord(nd[0].a)
     let b=ConditionWord(nd[0].b)
-    loop nodes.ptr[a].kind =? 'conv' and nodes.ptr[a].aux not=? int32(int64(CV.refinement)) {a=ConditionWord(nodes.ptr[a].a)}
-    loop nodes.ptr[b].kind =? 'conv' and nodes.ptr[b].aux not=? int32(int64(CV.refinement)) {b=ConditionWord(nodes.ptr[b].a)}
+    loop nodes.ptr[a].kind =? 'conv' and nodes.ptr[a].aux not=? int32(int64(CV_refinement)) {a=ConditionWord(nodes.ptr[a].a)}
+    loop nodes.ptr[b].kind =? 'conv' and nodes.ptr[b].aux not=? int32(int64(CV_refinement)) {b=ConditionWord(nodes.ptr[b].a)}
     let ak=nodes.ptr[a].kind
     let bk=nodes.ptr[b].kind
     let a_const=ak =? 'int_lit' or ak =? 'bool_lit' or ak =? 'dotname' or ak =? 'none_lit' or (ak =? 'str_lit' and nodes.ptr[a].aux =? 0 and nodes.ptr[a].nlist =? 0) or (ak =? 'call' and nodes.ptr[a].aux =? 3 and nkids(a) =? 0)
@@ -430,7 +430,7 @@ fact_all_conjuncts=(c:ConditionWord x:ConditionWord base:ConditionWord @s:FactSt
 fact_element_length_of=(n:ConditionWord x:ConditionWord):>bool=>$unsafe {
     let k=nodes.ptr[n].kind
     let arg:ConditionWord=0
-    if k =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN.len)) and nkids(n) =? 1 {arg=kid(n 0)}
+    if k =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN_len)) and nkids(n) =? 1 {arg=kid(n 0)}
     else if k =? 'call' and nkids(n) =? 1 and fact_string_call(n) =? 1 {arg=kid(n 0)}
     arg >? 0 and nodes.ptr[arg].kind =? 'ident' and nodes.ptr[arg].aux =? int32(1) and ConditionWord(nodes.ptr[arg].sym) =? x
 }

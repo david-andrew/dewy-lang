@@ -29,7 +29,7 @@ from p"directives.dewy" import (DIR_STATIC)
 from p"directive_queries.dewy" import (dir_policy)
 from p"directive_rules.dewy" import (dir_defer dir_defer_silent dir_will_defer)
 from p"exact.dewy" import (exact_shader_owners)
-from p"expr.jo" import (CV IN intrinsics)
+from p"expr.dewy" import (CV_big2math CV_fixed_store CV_int_ CV_math2big CV_none_ CV_opt CV_promote CV_quantity_const CV_refinement CV_set_text IN_len IN_pop IN_truncate intrinsics)
 from p"units.dewy" import (is_quantity quantity_units)
 from p"unit_ops.dewy" import (quantity_dimension quantity_ladder)
 from p"set_type_queries.dewy" import (is_dewy_set_type)
@@ -357,7 +357,7 @@ wit_hidden_read=(n:WitWord):>bool=>$unsafe {
 # A conversion that keeps the value, spelled as its operand.
 wit_same_value=(n:WitWord):>bool=>$unsafe {
     let cv=nodes.ptr[n].aux
-    cv =? int32(int64(CV.int_)) or cv =? int32(int64(CV.none_)) or cv =? int32(int64(CV.fixed_store)) or cv =? int32(int64(CV.promote)) or cv =? int32(int64(CV.big2math)) or cv =? int32(int64(CV.math2big))
+    cv =? int32(int64(CV_int_)) or cv =? int32(int64(CV_none_)) or cv =? int32(int64(CV_fixed_store)) or cv =? int32(int64(CV_promote)) or cv =? int32(int64(CV_big2math)) or cv =? int32(int64(CV_math2big))
 }
 # An operand's spelling inside a tighter operator: a sum or a difference in
 # parentheses, as `(lo + hi) // 2` and `a - (b - c)` need.
@@ -442,7 +442,7 @@ wit_event=(at:WitWord):>string=>$unsafe {
     let k=nodes.ptr[at].kind
     if k =? 'intrinsic' {
         loop i in intrinsics {
-            if i.id =? (nodes.ptr[at].aux as IN) and i.arr {return i.name}
+            if i.id =? (nodes.ptr[at].aux as int64) and i.arr {return i.name}
         }
         return "operation"
     }
@@ -1463,7 +1463,7 @@ wit_side=(value:WitWord node0:WitWord):>WitSide=>$unsafe {
     loop node >? 0 and (nodes.ptr[node].kind =? 'narrow' or nodes.ptr[node].kind =? 'conv' and wit_same_value(node)) {node=WitWord(nodes.ptr[node].a)}
     let side=WitSide(value node wit_text(node))
     if node >? 0 and nodes.ptr[node].kind =? 'int_lit' {side.literal=true}
-    if node >? 0 and nodes.ptr[node].kind =? 'intrinsic' and nodes.ptr[node].aux =? int32(int64(IN.len)) and nkids(node) >? 0 {
+    if node >? 0 and nodes.ptr[node].kind =? 'intrinsic' and nodes.ptr[node].aux =? int32(int64(IN_len)) and nkids(node) >? 0 {
         side.node=kid(node 0)
         side.length=true
     }
@@ -1640,7 +1640,7 @@ wit_evaluates_call=(e:WitWord depth:WitWord=0):>bool=>$unsafe {
     }
     if k =? 'conv' or k =? 'narrow' or k =? 'field' {return wit_evaluates_call(WitWord(nodes.ptr[e].a) depth + 1)}
     if k =? 'binary' or k =? 'index' {return wit_evaluates_call(WitWord(nodes.ptr[e].a) depth + 1) or wit_evaluates_call(WitWord(nodes.ptr[e].b) depth + 1)}
-    if k =? 'intrinsic' and nodes.ptr[e].aux =? int32(int64(IN.len)) and nkids(e) >? 0 {return wit_evaluates_call(kid(e 0) depth + 1)}
+    if k =? 'intrinsic' and nodes.ptr[e].aux =? int32(int64(IN_len)) and nkids(e) >? 0 {return wit_evaluates_call(kid(e 0) depth + 1)}
     false
 }
 # `get`: the read has a `.get` form that gives `none` out of bounds (an
@@ -1943,7 +1943,7 @@ wit_assertable_walk=(n:WitWord @budget:WitWord):>bool=>$unsafe {
     if n <=? 0 or budget <? 0 {return n <=? 0}
     let k=nodes.ptr[n].kind
     if k =? 'ident' or k =? 'int_lit' {return true}
-    if k =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN.len)) and nkids(n) =? 1 {return wit_assertable_walk(kid(n 0) @budget)}
+    if k =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN_len)) and nkids(n) =? 1 {return wit_assertable_walk(kid(n 0) @budget)}
     if k =? 'call' and nkids(n) =? 1 and nodes.ptr[n].aux =? 0 and nodes.ptr[n].sym >? 0 {
         # (a text's length, `line.length`)
         let d=WitWord(fns.ptr[WitWord(nodes.ptr[n].sym)].decl)
@@ -1957,7 +1957,7 @@ wit_assertable_walk=(n:WitWord @budget:WitWord):>bool=>$unsafe {
     }
     if k =? 'call' {return false}
     if k =? 'field' or k =? 'unary' {return wit_assertable_walk(WitWord(nodes.ptr[n].a) @budget)}
-    if k =? 'conv' {return nodes.ptr[n].aux =? int32(int64(CV.int_)) and wit_assertable_walk(WitWord(nodes.ptr[n].a) @budget)}
+    if k =? 'conv' {return nodes.ptr[n].aux =? int32(int64(CV_int_)) and wit_assertable_walk(WitWord(nodes.ptr[n].a) @budget)}
     if k =? 'binary' {
         let op=node_op(nodes.ptr[n].op_ext)
         if op =? int32(58) or op =? int32(59) or op =? int32(60) {
@@ -1998,7 +1998,7 @@ wit_offset_guard=(n:WitWord index:WitWord base:WitWord):>bool=>$unsafe {
     if nodes.ptr[sum].kind not=? 'binary' or node_op(nodes.ptr[sum].op_ext) not=? 58 or nodes.ptr[sum].b not=? n or wit_index_parameter(WitWord(nodes.ptr[sum].a)) not=? index {return false}
     let limit=WitWord(nodes.ptr[left].b)
     if nodes.ptr[limit].kind =? 'conv' and wit_same_value(limit) {limit=WitWord(nodes.ptr[limit].a)}
-    if fact_string_call(limit) not=? 1 and not (nodes.ptr[limit].kind =? 'intrinsic' and nodes.ptr[limit].aux =? int32(int64(IN.len)) and nkids(limit) =? 1) {return false}
+    if fact_string_call(limit) not=? 1 and not (nodes.ptr[limit].kind =? 'intrinsic' and nodes.ptr[limit].aux =? int32(int64(IN_len)) and nkids(limit) =? 1) {return false}
     let receiver=wit_index_parameter(kid(limit 0))
     if receiver <=? 0 {return false}
     loop read in [WitWord(nodes.ptr[right].a) WitWord(nodes.ptr[right].b)] {
@@ -2182,7 +2182,7 @@ wit_key=(n:WitWord origin:WitWord changed:bool):>void=>$unsafe {
     # (a key of a finite literal type, `p.severity` of `'a' | 'b'`, in a plain dict:
     # a totaldict has every key, so its reads need no guard)
     let dict=representation_type(ntype(kid(n 0)))
-    if shown and name =? "[]" and nodes.ptr[e].kind =? 'conv' and nodes.ptr[e].aux =? int32(int64(CV.set_text)) and is_map_type(dict) and total_dict_keys(ntype(WitWord(nodes.ptr[e].a)))[0] {
+    if shown and name =? "[]" and nodes.ptr[e].kind =? 'conv' and nodes.ptr[e].aux =? int32(int64(CV_set_text)) and is_map_type(dict) and total_dict_keys(ntype(WitWord(nodes.ptr[e].a)))[0] {
         err_notes.push([(-1) "help: or declare `{base}` a `totaldict<{dt_named(ntype(WitWord(nodes.ptr[e].a)))} {dt(struct_targ(WitWord(types.ptr[prune(dict)].st) 1))}>`, made from a literal with every key: its reads need no guard"])
     }
     else if name =? "[]" and is_map_type(dict) and dewy_at(nodes.ptr[n].pos) {
@@ -2275,7 +2275,7 @@ wit_operation=(n:WitWord @s:FactState op:Tok a0:WitSide b:WitSide c:WitWord refu
     let relation=wit_relation_text(op a b)
     # (`xs.truncate(n)`: the guard belongs before the call)
     let before=""
-    if nodes.ptr[n].kind =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN.truncate)) and a.text not=? "" {
+    if nodes.ptr[n].kind =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN_truncate)) and a.text not=? "" {
         let receiver=kid(n 0)
         loop receiver >? 0 and nodes.ptr[receiver].kind =? 'addr' {receiver=WitWord(nodes.ptr[receiver].a)}
         let shown=wit_text(receiver)
@@ -2287,7 +2287,7 @@ wit_operation=(n:WitWord @s:FactState op:Tok a0:WitSide b:WitSide c:WitWord refu
     }
     # (what the call needs, as a check says it: `xs.pop()` needs `xs.length >? 0`)
     let call=if before not=? "" {before} else {wit_text(n)}
-    if call =? "" and nodes.ptr[n].kind =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN.pop)) and wit_text(kid(n 0)) not=? "" {call="{wit_text(kid(n 0))}.pop()"}
+    if call =? "" and nodes.ptr[n].kind =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN_pop)) and wit_text(kid(n 0)) not=? "" {call="{wit_text(kid(n 0))}.pop()"}
     let needs=if relation =? "" {""} else if call not=? "" {"`{call}` needs `{relation}`"} else {"`{relation}` may be false here"}
     let headline=if needs not=? "" {"cannot prove {what}: {needs}"} else {"cannot prove {what}"}
     let bound=fact_bound(s a.value)
@@ -2355,7 +2355,7 @@ wit_zero_text=(operand:WitWord):>string=>$unsafe {
     loop e >? 0 {
         let t=ntype(e)
         if is_quantity(t) {qt=t; break}
-        if nodes.ptr[e].kind =? 'conv' and (nodes.ptr[e].aux =? int32(int64(CV.none_)) or nodes.ptr[e].aux =? int32(int64(CV.quantity_const))) {
+        if nodes.ptr[e].kind =? 'conv' and (nodes.ptr[e].aux =? int32(int64(CV_none_)) or nodes.ptr[e].aux =? int32(int64(CV_quantity_const))) {
             e=WitWord(nodes.ptr[e].a)
             continue
         }
@@ -2489,7 +2489,7 @@ wit_call_holding=(n0:WitWord):>WitWord=>$unsafe {
                 # (a union member made of a refined arm's value is the call's argument: fact_arm_argument)
                 if child =? n {return if nodes.ptr[e].aux =? 3 and nkids(e) =? 1 and e not=? n {wit_call_holding(e)} else {e}}
                 # (an optional's payload checked as an argument: coerce_opt_payload)
-                if nodes.ptr[child].kind =? 'conv' and nodes.ptr[child].aux =? int32(int64(CV.opt)) and WitWord(nodes.ptr[child].a) =? n {return e}
+                if nodes.ptr[child].kind =? 'conv' and nodes.ptr[child].aux =? int32(int64(CV_opt)) and WitWord(nodes.ptr[child].a) =? n {return e}
             }
         }
         stack.push(WitWord(nodes.ptr[e].a))
@@ -2738,7 +2738,7 @@ wit_refined_target=(n:WitWord):>WitWord=>$unsafe {
         if e <=? 0 or e >=? nodes.length or nodes.ptr[e].kind =? 'lambda' {continue}
         if nodes.ptr[e].kind =? 'conv' and WitWord(nodes.ptr[e].a) =? n {
             # (a refinement's check keeps the refined type beside its representation)
-            let checked=if nodes.ptr[e].aux =? int32(int64(CV.refinement)) {WitWord(node_aux2(nodes.ptr[e].op_ext))} else {0}
+            let checked=if nodes.ptr[e].aux =? int32(int64(CV_refinement)) {WitWord(node_aux2(nodes.ptr[e].op_ext))} else {0}
             let t=prune(if checked >? 0 {checked} else {ntype(e)})
             return if types.ptr[t].kind =? 'refined' and is_int(representation_type(t)) {t} else {0}
         }

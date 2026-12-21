@@ -33,7 +33,7 @@ main = ():
     assert(concurrency_block_memo.has(1) and concurrency_block_memo.has(2))
     assert(not concurrency_block_memo[1] and not concurrency_block_memo[2])
     op = mk(.int_lit, 0); nodes[op].ival = 0
-    syscall = mk(.intrinsic, 0); nodes[syscall].aux = i32(int(IN.syscall))
+    syscall = mk(.intrinsic, 0); nodes[syscall].aux = i32(int(IN_syscall))
     node_set_list(mut nodes, mut lists, syscall, [op])
     block = mk(.block, 0)
     node_set_list(mut nodes, mut lists, block, [one, syscall])

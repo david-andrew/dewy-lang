@@ -4,7 +4,7 @@ from p"ast.jo" import nkids2
 from p"ast.jo" import (NF_EXTERN NF_GENERIC NF_GLOBAL has_flag kid kid2 lists nkids nodes)
 from p"callback_specialize.dewy" import (callback_calls callback_counts callback_targets callback_versions)
 from p"check.dewy" import (FK_GENERATOR FK_LAMBDA LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURED LF_EXPOSED LF_MUTPARAM LF_SHARED export_fns fns globals locals)
-from p"expr.jo" import (CV IN)
+from p"expr.dewy" import (CV_none_ CV_refinement IN_arrcap IN_arrdata IN_assert IN_clear IN_len IN_panic IN_pop IN_print IN_push IN_reserve IN_runtime_assert IN_static_assert IN_truncate)
 from p"expression_types.dewy" import (ntype)
 from p"ir.dewy" import (ir)
 from p"lower.dewy" import (HK_drop LFunc LK_INST lfuncs opt_release)
@@ -41,7 +41,7 @@ callback_size=(n:CallbackWord budget:CallbackWord):>CallbackWord=>$unsafe {
 }
 callback_value=(n0:CallbackWord known:dict<int64 int64>):>CallbackWord=>$unsafe {
     let n=n0
-    if nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV.refinement)) {n=CallbackWord(nodes.ptr[n].a)}
+    if nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV_refinement)) {n=CallbackWord(nodes.ptr[n].a)}
     if nodes.ptr[n].kind =? 'fnref' and nodes.ptr[n].aux =? 2 {n=CallbackWord(nodes.ptr[n].a)}
     if nodes.ptr[n].kind =? 'ident' and nodes.ptr[n].aux =? int32(1) {return known.get(CallbackWord(nodes.ptr[n].sym)) ?? -1}
     if nodes.ptr[n].kind not=? 'lambda' or has_flag(n NF_GENERIC) {return -1}
@@ -221,7 +221,7 @@ cb_poison_type=(t0:CallbackWord):>void=>$unsafe {
 cb_record_field_write=(f_abs:CallbackWord ft:CallbackWord arg0:CallbackWord):>void=>$unsafe {
     if cb_field_kind.ptr[f_abs] =? uint8(3) {return}
     let arg=arg0
-    loop arg >? 0 and nodes.ptr[arg].kind =? 'conv' and (nodes.ptr[arg].aux =? int32(int64(CV.refinement)) or nodes.ptr[arg].aux =? int32(int64(CV.none_))) {arg=CallbackWord(nodes.ptr[arg].a)}
+    loop arg >? 0 and nodes.ptr[arg].kind =? 'conv' and (nodes.ptr[arg].aux =? int32(int64(CV_refinement)) or nodes.ptr[arg].aux =? int32(int64(CV_none_))) {arg=CallbackWord(nodes.ptr[arg].a)}
     if arg <=? 0 {cb_field_kind.ptr[f_abs]=uint8(3); return}
     let ak=nodes.ptr[arg].kind
     if ak =? 'lambda' and not has_flag(arg NF_GENERIC) {
@@ -270,8 +270,8 @@ cb_poison_field_arg=(arg:CallbackWord):>void=>$unsafe {
     }
 }
 
-cb_field_intrinsic_safe=(id:IN):>bool=>{
-    id =? IN.len or id =? IN.push or id =? IN.pop or id =? IN.reserve or id =? IN.clear or id =? IN.truncate or id =? IN.arrcap or id =? IN.arrdata or id =? IN.panic or id =? IN.assert or id =? IN.static_assert or id =? IN.runtime_assert or id =? IN.print
+cb_field_intrinsic_safe=(id:int64):>bool=>{
+    id =? IN_len or id =? IN_push or id =? IN_pop or id =? IN_reserve or id =? IN_clear or id =? IN_truncate or id =? IN_arrcap or id =? IN_arrdata or id =? IN_panic or id =? IN_assert or id =? IN_static_assert or id =? IN_runtime_assert or id =? IN_print
 }
 
 cb_field_scan_nodes=(@fn_mut:array<uint8>):>void=>$unsafe {
@@ -396,7 +396,7 @@ cb_field_scan_nodes=(@fn_mut:array<uint8>):>void=>$unsafe {
                 if a >? 0 and np[a].type >? 0 {cb_poison_type(CallbackWord(np[a].type))}
             }
             <'intrinsic'> => {
-                let id=nd[0].aux as IN
+                let id=nd[0].aux as int64
                 if not cb_field_intrinsic_safe(id) {
                     if nd[0].type >? 0 {cb_poison_type(CallbackWord(nd[0].type))}
                     let l0=CallbackWord(nd[0].list)

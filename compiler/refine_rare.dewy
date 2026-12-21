@@ -14,7 +14,7 @@ from p"checker_constant_queries.dewy" import (ceval constant_binding)
 from p"expression_types.dewy" import (ntype)
 from p"checked_expression_nodes.dewy" import (bc_assign bc_bin capture_value type_node_of)
 
-from p"expr.jo" import (CV)
+from p"expr.dewy" import (CV_refinement CV_set_text CV_union_)
 from p"call_argument_checks.dewy" import (unnamed)
 from p"ast.jo" import (NF_CHECKED NF_MUT NF_RDONLY add_flag clone has_flag kid kids mk nkids nodes set_list NF_RECORD)
 from p"check.dewy" import (decl_infos modules FK_GENERATOR FK_LAMBDA LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CONST LF_EXPOSED LF_MUTPARAM LF_READ LF_SHARED ctxs cx fns globals locals syms lib_dir refine_deferred)
@@ -26,7 +26,7 @@ from p"checks_assign_hooks.dewy" import (assign_update block_value)
 from p"checks_builders.dewy" import (bc_block bc_call bc_field bc_ident bc_let bc_stmt bc_str)
 from p"checks_thin.dewy" import (check_assign readonly_global refine_resume resolve_type)
 from p"checks_thin_expr.dewy" import (ref_literal_holds str_set_within is_map_type is_fn_type)
-from p"expr.jo" import (CV IN last_checked)
+from p"expr.dewy" import (CV_refinement CV_set_text CV_union_ IN_clear IN_extend IN_insert IN_len IN_pop IN_push IN_remove IN_resize IN_setlen IN_truncate last_checked)
 from p"path_narrowing.dewy" import (narrow_path path_key)
 from p"optional_fill.dewy" import (opt_fill opt_fill_at)
 from p"literal_context.dewy" import (kid_lit)
@@ -124,7 +124,7 @@ total_dict_coerce=(n:RefineRareWord t:RefineRareWord):>int64=>$unsafe {
     if type_eq(representation_type(ntype(n)) base) {
         coverage_enable()
         coerce(n base);
-        wrap_conv(n CV.refinement base)
+        wrap_conv(n CV_refinement base)
         nodes.ptr[n].op_ext=node_with_aux2(nodes.ptr[n].op_ext int32(t))
         let owner=if cx >=? 0 {RefineRareWord(ctxs.ptr[cx].inst)} else {0}
         refine_requests.push(FactRequest(n owner))
@@ -642,7 +642,7 @@ str_set_text_of=(n:RefineRareWord):>void=>$unsafe {
     nodes.push(nodes.ptr[n])
     let c=mk('conv' pos)
     nodes.ptr[c].a=int32(inner)
-    nodes.ptr[c].aux=int32(int64(CV.set_text))
+    nodes.ptr[c].aux=int32(int64(CV_set_text))
     nodes.ptr[c].op_ext=node_with_aux2(nodes.ptr[c].op_ext (int32(id)))
     nodes.ptr[c].type=int32(T_STR)
     add_flag(c NF_CHECKED)
@@ -782,10 +782,10 @@ ref_length_contract=(t:RefineRareWord delta:RefineRareWord path:array<int64>):>i
 }
 # What op owes before it writes: a check to run (> 0), nothing (0), or it cannot
 # say (< 0: a candidate).
-ref_length_direct=(id:IN place:RefineRareWord t:RefineRareWord args:array<int64> pos:RefineRareWord):>int64=>$unsafe {
-    if id =? IN.push or id =? IN.insert or id =? IN.pop or id =? IN.remove {
+ref_length_direct=(id:int64 place:RefineRareWord t:RefineRareWord args:array<int64> pos:RefineRareWord):>int64=>$unsafe {
+    if id =? IN_push or id =? IN_insert or id =? IN_pop or id =? IN_remove {
         let check=copy_place(place)
-        let delta=if id =? IN.push or id =? IN.insert {1} else {-1}
+        let delta=if id =? IN_push or id =? IN_insert {1} else {-1}
         refine_coerce(check mk_refined(RefineRareWord(types.ptr[t].elem) ref_length_contract(t delta [-1])));
         return check
     }
@@ -798,15 +798,15 @@ ref_length_direct=(id:IN place:RefineRareWord t:RefineRareWord args:array<int64>
         }
         else if not ref_literal_holds(atom.op atom.a.value 0) {empty=false}
     }
-    if id =? IN.clear {return if empty {0} else {-1}}
+    if id =? IN_clear {return if empty {0} else {-1}}
     # (a shorter array under an upper bound; the count's own failure comes after)
-    if id =? IN.truncate {return if upper {0} else {-1}}
-    if id not=? IN.extend {return -1}
+    if id =? IN_truncate {return if upper {0} else {-1}}
+    if id not=? IN_extend {return -1}
     let length=mk('call' pos)
-    check_intrinsic(length int64(IN.len) [copy_place(place)] 0);
+    check_intrinsic(length int64(IN_len) [copy_place(place)] 0);
     add_flag(length NF_CHECKED)
     let added=mk('call' pos)
-    check_intrinsic(added int64(IN.len) [copy_checked(args[1])] 0);
+    check_intrinsic(added int64(IN_len) [copy_checked(args[1])] 0);
     add_flag(added NF_CHECKED)
     let sum=bc_bin('plus' length added pos)
     check_expr(sum T_INT);
@@ -1066,7 +1066,7 @@ ref_simple_selector=(n:RefineRareWord):>bool=>$unsafe {
     let k=nodes.ptr[n].kind
     if k =? 'ident' or k =? 'int_lit' {return true}
     if k =? 'conv' or k =? 'unary' or k =? 'field' {return ref_simple_selector(RefineRareWord(nodes.ptr[n].a))}
-    if k =? 'intrinsic' {return nodes.ptr[n].aux =? int32(int64(IN.len)) and nkids(n) =? 1 and ref_simple_selector(kid(n 0))}
+    if k =? 'intrinsic' {return nodes.ptr[n].aux =? int32(int64(IN_len)) and nkids(n) =? 1 and ref_simple_selector(kid(n 0))}
     if k =? 'index' {return ref_simple_selector(RefineRareWord(nodes.ptr[n].a)) and ref_simple_selector(RefineRareWord(nodes.ptr[n].b))}
     k =? 'binary' and nodes.ptr[n].aux =? 0 and ref_simple_selector(RefineRareWord(nodes.ptr[n].a)) and ref_simple_selector(RefineRareWord(nodes.ptr[n].b))
 }
@@ -1083,7 +1083,7 @@ ref_self_grown=(t0:RefineRareWord grown:RefineRareWord):>int64=>$unsafe {
 ref_self_value=(value:RefineRareWord t:RefineRareWord grown:RefineRareWord place:RefineRareWord):>void=>$unsafe {
     let stored=ref_self_grown(t grown)
     if representation_type(ntype(value)) =? RefineRareWord(types.ptr[stored].elem) {
-        wrap_conv(value CV.refinement RefineRareWord(types.ptr[stored].elem))
+        wrap_conv(value CV_refinement RefineRareWord(types.ptr[stored].elem))
         nodes.ptr[value].op_ext=node_with_aux2(nodes.ptr[value].op_ext (int32(stored)))
         let owner=if cx >=? 0 {RefineRareWord(ctxs[cx].inst)} else {0}
         refine_requests.push(FactRequest(value owner))
@@ -1095,13 +1095,13 @@ ref_self_value=(value:RefineRareWord t:RefineRareWord grown:RefineRareWord place
 # Growing keeps every element valid, so only the new value owes anything and
 # the array grows in place, in its usual amortized O(1). (A plain store's value is
 # checked to the element's representation and wrapped once; see assign_refine.)
-ref_self_grow=(n:RefineRareWord id:IN place:RefineRareWord t:RefineRareWord):>bool=>$unsafe {
-    if id =? IN.clear {return true}
-    if id =? IN.push and nkids(n) =? 2 {
+ref_self_grow=(n:RefineRareWord id:int64 place:RefineRareWord t:RefineRareWord):>bool=>$unsafe {
+    if id =? IN_clear {return true}
+    if id =? IN_push and nkids(n) =? 2 {
         ref_self_value(kid(n 1) t 1 place)
         return true
     }
-    if id =? IN.extend and nkids(n) =? 2 {
+    if id =? IN_extend and nkids(n) =? 2 {
         let value=kid(n 1)
         refine_coerce(value t);
         nodes.ptr[value].b=int32(ref_holder_place(place))
@@ -1148,8 +1148,8 @@ ref_self_establish=(statement:RefineRareWord):>void=>$unsafe {
 # effects run before that candidate is published, so callbacks cannot observe
 # an intermediate violation of the destination's storage contract.
 ref_length_mutation=(n:int64 r:int64):>int64=>$unsafe {
-    let id=nodes.ptr[n].aux as IN
-    if id not=? IN.push and id not=? IN.pop and id not=? IN.insert and id not=? IN.remove and id not=? IN.clear and id not=? IN.extend and id not=? IN.resize and id not=? IN.truncate and id not=? IN.setlen {return r}
+    let id=nodes.ptr[n].aux as int64
+    if id not=? IN_push and id not=? IN_pop and id not=? IN_insert and id not=? IN_remove and id not=? IN_clear and id not=? IN_extend and id not=? IN_resize and id not=? IN_truncate and id not=? IN_setlen {return r}
     let place=kid(n 0)
     let t=prune(refine_storage(place ntype(place)))
     # (a present optional whose payload has a contract, `buf:array<T length =? s.length>?`
@@ -1176,7 +1176,7 @@ ref_length_mutation=(n:int64 r:int64):>int64=>$unsafe {
     if not payload and ref_self_active and ref_sib_in_place(n id place t) {return r}
     # (fields whose lengths are tied change in a run of statements: ref_pair_role)
     let hints_from:RefineRareWord=-1
-    if not payload and id not=? IN.resize and id not=? IN.setlen and ref_pair_record(place) not=? 0 {
+    if not payload and id not=? IN_resize and id not=? IN_setlen and ref_pair_record(place) not=? 0 {
         let role=ref_pair_role(n place)
         if role not=? 0 {
             if ref_self_active {ref_sib_run_value(n id place t)}
@@ -1745,7 +1745,7 @@ refine_coerce=(n:int64 target:int64):>int64=>$unsafe {
         ut_safe_used=true
         if prune(ntype(n)) =? t {return n}
         coerce(n RefineRareWord(types.ptr[t].elem));
-        wrap_conv(n CV.refinement RefineRareWord(types.ptr[t].elem))
+        wrap_conv(n CV_refinement RefineRareWord(types.ptr[t].elem))
         nodes.ptr[n].op_ext=node_with_aux2(nodes.ptr[n].op_ext (int32(t)))
         nodes.ptr[n].ival=1
         return n
@@ -1754,7 +1754,7 @@ refine_coerce=(n:int64 target:int64):>int64=>$unsafe {
     # holds vacuously, and no check request is made for it)
     if prune(ntype(n)) =? T_NEVER {return coerce(n RefineRareWord(types.ptr[t].elem))}
     coerce(n RefineRareWord(types.ptr[t].elem));
-    if nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV.refinement)) and node_aux2(nodes.ptr[n].op_ext) =? int32(t) {return n}
+    if nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV_refinement)) and node_aux2(nodes.ptr[n].op_ext) =? int32(t) {return n}
     let owner=if cx >=? 0 {RefineRareWord(ctxs.ptr[cx].inst)} else {0}
     # A contract on formals is checked against the arguments of a call to its
     # function, or against the entry of the function itself. Elsewhere (a
@@ -1766,7 +1766,7 @@ refine_coerce=(n:int64 target:int64):>int64=>$unsafe {
     # fields are checked where it is built (struct_ctor, ref_field_store), and a field read
     # projects its record's facts instead (facts_values).
     if t not=? refine_arg_target and ref_has_fields(t) {return n}
-    wrap_conv(n CV.refinement RefineRareWord(types.ptr[t].elem))
+    wrap_conv(n CV_refinement RefineRareWord(types.ptr[t].elem))
     nodes.ptr[n].op_ext=node_with_aux2(nodes.ptr[n].op_ext (int32(t)))
     if dewy_at(nodes.ptr[n].pos) {int_domain_conversion(n t)}
     refine_requests.push(FactRequest(n owner))
@@ -1789,7 +1789,7 @@ ref_union_arm_checks=(n:int64 source:int64 to:int64 is_arg:bool=true):>bool=>$un
             if not type_eq(t m) and ref_has_formals(t) and not ref_signature_has(owner t) and not ref_generator_yield(owner t) {return false}
         }
     }
-    wrap_conv(n CV.union_ to)
+    wrap_conv(n CV_union_ to)
     if not is_arg {nodes.ptr[n].op_ext=node_with_aux2(nodes.ptr[n].op_ext int32(1))}
     let operand=RefineRareWord(nodes.ptr[n].a)
     let arms:array<int64>=[]
@@ -1797,7 +1797,7 @@ ref_union_arm_checks=(n:int64 source:int64 to:int64 is_arg:bool=true):>bool=>$un
         let t=prune(targets[union_arm_holder(to m)])
         if type_eq(t m) {continue}
         let c=RefineRareWord(nodes.length)
-        nodes.push(Node(kind='conv' pos=nodes.ptr[n].pos a=int32(operand) aux=int32(int64(CV.refinement)) type=int32(m) flags=int32(NF_CHECKED) op_ext=node_with_aux2(uint32(0) int32(t))))
+        nodes.push(Node(kind='conv' pos=nodes.ptr[n].pos a=int32(operand) aux=int32(int64(CV_refinement)) type=int32(m) flags=int32(NF_CHECKED) op_ext=node_with_aux2(uint32(0) int32(t))))
         arms.push(i)
         arms.push(c)
         refine_requests.push(FactRequest(c owner))
@@ -1836,7 +1836,7 @@ ref_opt_arm_check=(n:int64 to0:int64):>bool=>$unsafe {
     if not is_int(rep) and tkind(rep) not=? 'array' or not type_eq(representation_type(m) rep) {return false}
     let owner=if cx >=? 0 {RefineRareWord(ctxs.ptr[cx].inst)} else {0}
     let c=RefineRareWord(nodes.length)
-    nodes.push(Node(kind='conv' pos=nodes.ptr[n].pos a=int32(n) aux=int32(int64(CV.refinement)) type=int32(m) flags=int32(NF_CHECKED) op_ext=node_with_aux2(uint32(0) int32(t))))
+    nodes.push(Node(kind='conv' pos=nodes.ptr[n].pos a=int32(n) aux=int32(int64(CV_refinement)) type=int32(m) flags=int32(NF_CHECKED) op_ext=node_with_aux2(uint32(0) int32(t))))
     nodes.ptr[n].type=int32(to)
     refine_requests.push(FactRequest(c owner))
     refine_owners[owner]=true
@@ -2042,7 +2042,7 @@ refine_reset=():>void=>{
     cac_fast_ref_self=false
     ref_self_elements=dict<int64 int64>()
     ref_self_established=dict<int64 bool>()
-    ref_self_shrinks=dict<int64 [int64 IN]>()
+    ref_self_shrinks=dict<int64 [int64 int64]>()
     ref_self_direct=dict<int64 bool>()
     ref_sib_sums=dict<int64 int64>()
 }

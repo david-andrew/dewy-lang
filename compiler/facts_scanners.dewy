@@ -3,7 +3,7 @@ from p"ast.jo" import (NF_GLOBAL NF_LOOP_SETUP NF_SOA NF_U64 has_flag kid nkids 
 from p"check.dewy" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_SHARED LF_SOAELEM LF_VALUEITER fns lib_dir locals)
 from p"checker_tokens.dewy" import (Tok)
 from p"effect_values.dewy" import (effect_tree_value)
-from p"expr.jo" import (CV IN)
+from p"expr.dewy" import (CV_fixed_store CV_int_ IN_len)
 from p"expression_types.dewy" import (ntype)
 from p"facts.dewy" import (FACT_CAP FactProjection FactState)
 from p"facts_capture.dewy" import (capture_tokens fc_order_local)
@@ -96,7 +96,7 @@ scan_increment=(n:ScanWord p:ScanWord):>ScanWord=>$unsafe {
     if nodes.ptr[n].kind not=? 'assign' {return 0}
     let pos=scan_field(ScanWord(nodes.ptr[n].a) p T_INT)
     let r=ScanWord(nodes.ptr[n].b)
-    if nodes.ptr[r].kind =? 'conv' and nodes.ptr[r].aux =? int32(int64(CV.fixed_store)) {r=ScanWord(nodes.ptr[r].a)}
+    if nodes.ptr[r].kind =? 'conv' and nodes.ptr[r].aux =? int32(int64(CV_fixed_store)) {r=ScanWord(nodes.ptr[r].a)}
     if pos <=? 0 or not scan_binary(r Tok.plus) or not scan_int(ScanWord(nodes.ptr[r].b) 1) or scan_field(ScanWord(nodes.ptr[r].a) p T_INT) not=? pos {return 0}
     pos
 }
@@ -203,7 +203,7 @@ scan_private_decl=(f:ScanWord d:ScanWord):>ScanWord=>$unsafe {
 # A successful index narrowing between int and int64 is exact. Never
 # look through an explicit wrapping or saturating conversion.
 scan_int_operand=(n:ScanWord):>ScanWord=>$unsafe {
-    if nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV.int_)) {
+    if nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV_int_)) {
         let a=ScanWord(nodes.ptr[n].a)
         if ntype(n) =? T_INT and ntype(a) =? T_MATH_INT or ntype(n) =? T_MATH_INT and ntype(a) =? T_INT {return a}
     }
@@ -230,7 +230,7 @@ scan_plain_loop=(lp:ScanWord):>bool=>$unsafe {
 }
 scan_size=(n:ScanWord source:ScanWord length:ScanWord):>bool=>$unsafe {
     if length >? 0 and fc_order_local(n) =? length {return true}
-    nodes.ptr[n].kind =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN.len)) and nkids(n) =? 1 and fc_order_local(kid(n 0)) =? source
+    nodes.ptr[n].kind =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN_len)) and nkids(n) =? 1 and fc_order_local(kid(n 0)) =? source
 }
 scan_before_end=(n:ScanWord source:ScanWord length:ScanWord by:ScanWord):>bool=>$unsafe {
     let sub=scan_int_operand(n)

@@ -8,7 +8,7 @@ from p"ast.jo" import (NF_BROADCAST NF_U64 has_flag kid nkids nodes)
 from p"check.dewy" import (LF_ALIAS index_update_sources locals sequence_sources)
 from p"checker_state.dewy" import (iu_maybe_source)
 from p"checker_tokens.dewy" import Tok
-from p"expr.jo" import (CV IN capture_sources union_field_sources)
+from p"expr.dewy" import (CV_refinement CV_saturate_int CV_set_text CV_wrap_int IN_extend IN_fixed_abs IN_len IN_push IN_to_bytes capture_sources union_field_sources)
 from p"type_ops.dewy" import int_policy
 from p"types.jo" import (is_int prune)
 from p"util.jo" import (err_notes name_of)
@@ -55,7 +55,7 @@ wit_lookup_read=(e:WitnessNodeWord):>bool=>{
 wit_text=(e0:WitnessNodeWord depth:WitnessNodeWord=0):>string=>$unsafe {
     let e:WitnessNodeWord=e0
     if e <=? 0 or depth >? 8 {return ""}
-    loop nodes.ptr[e].kind =? 'narrow' or nodes.ptr[e].kind =? 'conv' and (wit_same_value(e) or nodes.ptr[e].aux =? int32(int64(CV.refinement)) or nodes.ptr[e].aux =? int32(int64(CV.set_text))) {
+    loop nodes.ptr[e].kind =? 'narrow' or nodes.ptr[e].kind =? 'conv' and (wit_same_value(e) or nodes.ptr[e].aux =? int32(int64(CV_refinement)) or nodes.ptr[e].aux =? int32(int64(CV_set_text))) {
         e=WitnessNodeWord(nodes.ptr[e].a)
     }
     let k=nodes.ptr[e].kind
@@ -113,15 +113,15 @@ wit_text=(e0:WitnessNodeWord depth:WitnessNodeWord=0):>string=>$unsafe {
         let base=wit_text(WitnessNodeWord(nodes.ptr[e].a) depth + 1)
         if base not=? "" {return "{base}.{name_of(WitnessNodeWord(nodes.ptr[e].name))}"}
     }
-    if k =? 'intrinsic' and nodes.ptr[e].aux =? int32(int64(IN.to_bytes)) and nkids(e) =? 1 and dewy_at(nodes.ptr[e].pos) {
+    if k =? 'intrinsic' and nodes.ptr[e].aux =? int32(int64(IN_to_bytes)) and nkids(e) =? 1 and dewy_at(nodes.ptr[e].pos) {
         let base=wit_text(kid(e 0) depth + 1)
         if base not=? "" {return "({base} as array<uint8>)"}
     }
-    if k =? 'intrinsic' and nodes.ptr[e].aux =? int32(int64(IN.len)) and nkids(e) >? 0 {
+    if k =? 'intrinsic' and nodes.ptr[e].aux =? int32(int64(IN_len)) and nkids(e) >? 0 {
         let base=wit_text(kid(e 0) depth + 1)
         if base not=? "" {return "{base}.length"}
     }
-    if k =? 'intrinsic' and nodes.ptr[e].aux =? int32(int64(IN.fixed_abs)) and nkids(e) >? 0 {
+    if k =? 'intrinsic' and nodes.ptr[e].aux =? int32(int64(IN_fixed_abs)) and nkids(e) >? 0 {
         let arg=wit_text(kid(e 0) depth + 1)
         if arg not=? "" {return "abs({arg})"}
     }
@@ -176,7 +176,7 @@ wit_text=(e0:WitnessNodeWord depth:WitnessNodeWord=0):>string=>$unsafe {
     if k =? 'binary' and (node_op(nodes.ptr[e].op_ext) =? int32(WN_SHL) or node_op(nodes.ptr[e].op_ext) =? int32(WN_SHR) or node_op(nodes.ptr[e].op_ext) =? int32(WN_STARSTAR)) {
         let lhs_n=WitnessNodeWord(nodes.ptr[e].a)
         let rhs_n=WitnessNodeWord(nodes.ptr[e].b)
-        loop rhs_n >? 0 and nodes.ptr[rhs_n].kind =? 'conv' and (nodes.ptr[rhs_n].aux =? int32(int64(CV.wrap_int)) or nodes.ptr[rhs_n].aux =? int32(int64(CV.saturate_int))) {rhs_n=WitnessNodeWord(nodes.ptr[rhs_n].a)}
+        loop rhs_n >? 0 and nodes.ptr[rhs_n].kind =? 'conv' and (nodes.ptr[rhs_n].aux =? int32(int64(CV_wrap_int)) or nodes.ptr[rhs_n].aux =? int32(int64(CV_saturate_int))) {rhs_n=WitnessNodeWord(nodes.ptr[rhs_n].a)}
         let left=wit_operand(lhs_n depth + 1)
         let right=wit_operand(rhs_n depth + 1)
         if left =? "" or right =? "" {return ""}
@@ -198,10 +198,10 @@ wit_text=(e0:WitnessNodeWord depth:WitnessNodeWord=0):>string=>$unsafe {
         loop i in [WitnessNodeWord(1)..stop) {
             let call:WitnessNodeWord=kid(e i)
             if nodes.ptr[call].kind =? 'exprstmt' {call=WitnessNodeWord(nodes.ptr[call].a)}
-            if nodes.ptr[call].kind not=? 'intrinsic' or nkids(call) not=? 2 or nodes.ptr[call].aux not=? int32(int64(IN.push)) and nodes.ptr[call].aux not=? int32(int64(IN.extend)) {return ""}
+            if nodes.ptr[call].kind not=? 'intrinsic' or nkids(call) not=? 2 or nodes.ptr[call].aux not=? int32(int64(IN_push)) and nodes.ptr[call].aux not=? int32(int64(IN_extend)) {return ""}
             let text=wit_text(kid(call 1) depth + 1)
             if text =? "" {return ""}
-            parts.push(if nodes.ptr[call].aux =? int32(int64(IN.extend)) {"{text}..."} else {text})
+            parts.push(if nodes.ptr[call].aux =? int32(int64(IN_extend)) {"{text}..."} else {text})
         }
         return "[{parts.join(" ")}]"
     }
@@ -382,7 +382,7 @@ wit_mod_positions=(n:WitnessNodeWord):>string=>$unsafe {
     let r=WitnessNodeWord(nodes.ptr[add].b)
     let length=kid(n 1)
     loop nodes.ptr[length].kind =? 'conv' and wit_same_value(length) {length=WitnessNodeWord(nodes.ptr[length].a)}
-    if nodes.ptr[length].kind not=? 'intrinsic' or nodes.ptr[length].aux not=? int32(int64(IN.len)) or nkids(length) not=? 1 {return ""}
+    if nodes.ptr[length].kind not=? 'intrinsic' or nodes.ptr[length].aux not=? int32(int64(IN_len)) or nkids(length) not=? 1 {return ""}
     if nodes.ptr[l].kind not=? 'ident' or nodes.ptr[r].kind not=? 'ident' or nodes.ptr[kid(length 0)].kind not=? 'ident' {return ""}
     let x=wit_text(l)
     let y=wit_text(r)

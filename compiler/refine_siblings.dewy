@@ -14,7 +14,7 @@ from p"checks_builders.dewy" import (bc_block bc_field bc_stmt)
 from p"checks_thin_expr.dewy" import (is_map_type)
 from p"directive_rules.dewy" import (dir_defer)
 from p"effect_types.dewy" import (PlaceIdentity)
-from p"expr.jo" import (IN last_checked)
+from p"expr.dewy" import (IN_clear IN_extend IN_insert IN_pop IN_push IN_remove IN_truncate last_checked)
 from p"facts.dewy" import (FACT_CAP FACT_ELEMENT_BELOW FACT_ELEMENT_COPY FACT_ELEMENT_VALUE FACT_ROW_ELEMENTS FACT_SELF_BOUND FACT_SIB_BOUND FACT_SIB_NESTED FactProjection FactState)
 from p"facts_guards.dewy" import (fact_call_retry_armed fact_call_retry_needed fact_try_aborted fact_try_active)
 from p"facts_plans.dewy" import (fact_component_selector)
@@ -261,7 +261,7 @@ ref_pair_role=(n:RefineSibWord place:RefineSibWord):>int64=>$unsafe {
     let more=ref_pair_follows(r)
     # (an opening operation: the library's insertion, or the intrinsic n)
     if not continuing and more {
-        let id=if n =? 0 {IN.insert} else {nodes.ptr[n].aux as IN}
+        let id=if n =? 0 {IN_insert} else {nodes.ptr[n].aux as int64}
         ref_pair_grows=ref_pair_grow_run(r b i ref_pair_op_name(id))
     }
     ref_pair_open=if more {r} else {0}
@@ -364,13 +364,13 @@ ref_pair_hint=(place:RefineSibWord op:string):>string=>$unsafe {
     let root=if record =? "" {"this record"} else {"`{name_of(ref_pair_root(RefineSibWord(nodes.ptr[place].a)))}`"}
     "help: `{op}` changes {prefix}{field}.length, and the record's contract ties it to {others}: change {them} too, in the statements right after this one (`{prefix}{first}.{op}(...)`), with nothing between them and with operands that neither read {root}, call a function nor leave early"
 }
-ref_pair_op_name=(id:IN):>string=>{
-    if id =? IN.push {return "push"}
-    if id =? IN.pop {return "pop"}
-    if id =? IN.insert {return "insert"}
-    if id =? IN.remove {return "remove"}
-    if id =? IN.clear {return "clear"}
-    if id =? IN.extend {return "extend"}
+ref_pair_op_name=(id:int64):>string=>{
+    if id =? IN_push {return "push"}
+    if id =? IN_pop {return "pop"}
+    if id =? IN_insert {return "insert"}
+    if id =? IN_remove {return "remove"}
+    if id =? IN_clear {return "clear"}
+    if id =? IN_extend {return "extend"}
     "truncate"
 }
 # ---------------- sibling-length elements (docs/LANGUAGE.md, records) ----------------
@@ -967,7 +967,7 @@ ref_sib_only_bounds=(t:RefineSibWord at:RefineSibWord):>bool=>$unsafe {
 # a push or insert into a field bounded by a sibling (its value checked against the sibling), any
 # shrink of such a field, or growing a sibling only such bounds name. Else false, for the
 # candidate route. O(fields x atoms).
-ref_sib_in_place=(n:RefineSibWord id:IN place0:RefineSibWord t:RefineSibWord):>bool=>$unsafe {
+ref_sib_in_place=(n:RefineSibWord id:int64 place0:RefineSibWord t:RefineSibWord):>bool=>$unsafe {
     let record=ref_sib_record(place0)
     if record =? 0 {return false}
     let at=RefineSibWord(nodes.ptr[ref_sib_place_field(place0)].aux)
@@ -978,15 +978,15 @@ ref_sib_in_place=(n:RefineSibWord id:IN place0:RefineSibWord t:RefineSibWord):>b
         }
         # (a field another's elements are bounded by, `starts:array<int64<(<=? targets.length)>>`,
         # may grow in place, as an unrefined such sibling does: only a shrink owes them a check)
-        let shrink=id =? IN.pop or id =? IN.truncate or id =? IN.remove or id =? IN.clear
+        let shrink=id =? IN_pop or id =? IN_truncate or id =? IN_remove or id =? IN_clear
         if not ref_sib_unnamed(record at) and (shrink or not ref_sib_only_bounds(record at)) {return false}
         if shrink {return true}
-        if (id =? IN.push or id =? IN.insert) and nkids(n) >=? 2 {
+        if (id =? IN_push or id =? IN_insert) and nkids(n) >=? 2 {
             ref_self_value(kid(n 1) t 0 place0)
             return true
         }
         # (every extended element owes the sibling's length, checked once before it grows)
-        if id =? IN.extend and nkids(n) =? 2 {
+        if id =? IN_extend and nkids(n) =? 2 {
             let value=kid(n 1)
             refine_coerce(value ref_sib_extension(t));
             nodes.ptr[value].b=int32(ref_holder_place(place0))
@@ -995,7 +995,7 @@ ref_sib_in_place=(n:RefineSibWord id:IN place0:RefineSibWord t:RefineSibWord):>b
         return false
     }
     if types.ptr[prune(t)].kind =? 'refined' or not ref_sib_only_bounds(record at) {return false}
-    id =? IN.push or id =? IN.insert or id =? IN.extend
+    id =? IN_push or id =? IN_insert or id =? IN_extend
 }
 # Is place a field whose contract ref_sib_steady keeps in a run? O(atoms x fields).
 ref_sib_run_checked=(place0:RefineSibWord t:RefineSibWord):>bool=>$unsafe {
@@ -1007,14 +1007,14 @@ ref_sib_run_checked=(place0:RefineSibWord t:RefineSibWord):>bool=>$unsafe {
 # record's tied fields (ref_pair_role): the value is checked against the sibling's length as it
 # runs, as in place, so the run's closing check may assume the bound (ref_sib_steady).
 # O(atoms x fields).
-ref_sib_run_value=(n:RefineSibWord id:IN place:RefineSibWord t:RefineSibWord):>void=>$unsafe {
+ref_sib_run_value=(n:RefineSibWord id:int64 place:RefineSibWord t:RefineSibWord):>void=>$unsafe {
     if nkids(n) <? 2 or not ref_sib_run_checked(place t) {return}
-    if id =? IN.push {ref_self_value(kid(n 1) t 0 place)}
+    if id =? IN_push {ref_self_value(kid(n 1) t 0 place)}
     # (the intrinsic insertion takes the position first, then the value)
-    else if id =? IN.insert {
+    else if id =? IN_insert {
         if nkids(n) >=? 3 {ref_self_value(kid(n 2) t 0 place)}
     }
-    else if id =? IN.extend {
+    else if id =? IN_extend {
         let value=kid(n 1)
         refine_coerce(value ref_sib_extension(t true));
         nodes.ptr[value].b=int32(ref_holder_place(place))
@@ -1023,14 +1023,14 @@ ref_sib_run_value=(n:RefineSibWord id:IN place:RefineSibWord t:RefineSibWord):>v
 # A change to a field whose lists a sibling bounds, in place, when no other contract names the
 # field: a list pushed or inserted is checked whole against the sibling's length, lists extended
 # likewise, each against the length after the operands ran; removing lists keeps the bound. O(atoms).
-ref_sib_lists_in_place=(n:RefineSibWord id:IN place0:RefineSibWord t:RefineSibWord record:RefineSibWord at:RefineSibWord):>bool=>$unsafe {
+ref_sib_lists_in_place=(n:RefineSibWord id:int64 place0:RefineSibWord t:RefineSibWord record:RefineSibWord at:RefineSibWord):>bool=>$unsafe {
     loop atom in ref_predicates[RefineSibWord(types.ptr[prune(t)].st)] {
         if not ref_sib_list_atom(atom) {return false}
     }
     if not ref_sib_unnamed(record at) {return false}
-    if id =? IN.pop or id =? IN.truncate or id =? IN.remove or id =? IN.clear {return true}
-    if (id =? IN.push or id =? IN.insert or id =? IN.extend) and nkids(n) >=? 2 {
-        if id =? IN.extend {
+    if id =? IN_pop or id =? IN_truncate or id =? IN_remove or id =? IN_clear {return true}
+    if (id =? IN_push or id =? IN_insert or id =? IN_extend) and nkids(n) >=? 2 {
+        if id =? IN_extend {
             let value=kid(n 1)
             refine_coerce(value ref_sib_extension(t));
             nodes.ptr[value].b=int32(ref_holder_place(place0))
@@ -1056,8 +1056,8 @@ ref_sib_value=(value:RefineSibWord t:RefineSibWord place:RefineSibWord):>void=>$
 # (`next:array<int64<(<? next.length)>>` with `head:array<int64<(<? next.length)>>`):
 # growing keeps both contracts, so it grows in place as a lone self-length array does,
 # its new elements checked against its own length. O(fields x atoms).
-ref_sib_self_grows=(id:IN place0:RefineSibWord t:RefineSibWord):>bool=>$unsafe {
-    if id not=? IN.push and id not=? IN.extend {return false}
+ref_sib_self_grows=(id:int64 place0:RefineSibWord t:RefineSibWord):>bool=>$unsafe {
+    if id not=? IN_push and id not=? IN_extend {return false}
     let record=ref_sib_record(place0)
     if record =? 0 {return false}
     loop atom in ref_predicates[RefineSibWord(types.ptr[prune(t)].st)] {

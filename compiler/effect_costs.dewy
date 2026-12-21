@@ -8,7 +8,7 @@ from p"dewy_reader_types.dewy" import (EffectKind)
 from p"check.dewy" import (FK_INIT FK_PARTIAL LF_MUTPARAM fns globals lib_dir locals syms)
 from p"util_ops.dewy" import (path_eq_lib)
 from p"checker_state.dewy" import (prelude_sym)
-from p"expr.jo" import (IN)
+from p"expr.dewy" import (IN_alignof IN_arrcap IN_assert IN_clear IN_dewy_fmt IN_dewy_fmt_elem IN_extend IN_fill IN_fixed_abs IN_fmt_elem IN_fmt_struct IN_hash IN_insert IN_json_fields IN_len IN_mul_hi IN_panic IN_pop IN_push IN_remove IN_reserve IN_resize IN_runtime_assert IN_sizeof IN_static_assert IN_truncate IN_unreachable IN_zeroed)
 from p"checks_thin_expr.dewy" import (is_fn_type is_map_type)
 from p"ast.jo" import (NF_EXTERN NF_INBOUNDS NF_U64 RANGE_EXHAUSTION has_flag nodes)
 from p"types.jo" import (T_MATH_INT T_STR T_VOID fields is_int prune struct_targ structs telem tkind types)
@@ -56,22 +56,22 @@ effect_caller_obligation=(n:EffectCostsWord):>bool=>$unsafe {
 # Reviewed intrinsic identities, assigned by name resolution, never filenames
 # or user spelling. -1 means unclassified. Bits are residual may-costs, not
 # authority to mutate the actual; place access is collected independently.
-effect_intrinsic_cost=(id:IN):>int64=>$unsafe {
+effect_intrinsic_cost=(id:int64):>int64=>$unsafe {
     if fact_pure_intrinsic(id) {return 0}
-    if id =? IN.fixed_abs {return 0}
-    if id =? IN.len or id =? IN.arrcap or id =? IN.sizeof or id =? IN.alignof or id =? IN.zeroed or id =? IN.mul_hi {return 0}
-    if id =? IN.hash {return 0}
-    if id =? IN.static_assert {return 0}
-    if id =? IN.push or id =? IN.insert or id =? IN.reserve or id =? IN.resize or id =? IN.extend or id =? IN.fill {
+    if id =? IN_fixed_abs {return 0}
+    if id =? IN_len or id =? IN_arrcap or id =? IN_sizeof or id =? IN_alignof or id =? IN_zeroed or id =? IN_mul_hi {return 0}
+    if id =? IN_hash {return 0}
+    if id =? IN_static_assert {return 0}
+    if id =? IN_push or id =? IN_insert or id =? IN_reserve or id =? IN_resize or id =? IN_extend or id =? IN_fill {
         return (1 << 2) | (1 << 3) | (1 << 5)
     }
-    if id =? IN.pop or id =? IN.remove or id =? IN.clear or id =? IN.truncate {
+    if id =? IN_pop or id =? IN_remove or id =? IN_clear or id =? IN_truncate {
         return (1 << 2) | (1 << 3) | (1 << 5)
     }
-    if id =? IN.fmt_struct or id =? IN.json_fields or id =? IN.fmt_elem or id =? IN.dewy_fmt or id =? IN.dewy_fmt_elem {
+    if id =? IN_fmt_struct or id =? IN_json_fields or id =? IN_fmt_elem or id =? IN_dewy_fmt or id =? IN_dewy_fmt_elem {
         return (1 << 2) | (1 << 10)
     }
-    if id =? IN.panic or id =? IN.assert or id =? IN.runtime_assert or id =? IN.unreachable {return 1 << 5}
+    if id =? IN_panic or id =? IN_assert or id =? IN_runtime_assert or id =? IN_unreachable {return 1 << 5}
     return -1
 }
 # One reporting seam for implementation plans. This deliberately records may
@@ -112,7 +112,7 @@ effect_lower_intrinsic=(f:EffectCostsWord n:EffectCostsWord):>void=>$unsafe {
     # (an explicit-allocation-failure frame: counted as allocation by its scan)
     if effect_oom_frame(n) {return}
     if node_aux2(nodes.ptr[n].op_ext) =? int32<overflow='wrap'>(RANGE_EXHAUSTION) and (effect_bounds_proven.has(n) or fact_range_assumed(n)) {return}
-    let mask=effect_intrinsic_cost(nodes.ptr[n].aux as IN)
+    let mask=effect_intrinsic_cost(nodes.ptr[n].aux as int64)
     let covered:EffectCostsWord=0
     loop event in effect_summaries.ptr[f].events {
         if event.atom.kind =? 'opaque' {return}

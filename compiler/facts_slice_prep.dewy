@@ -21,7 +21,7 @@ from p"facts_index_writes.dewy" import (fact_index_put fact_index_sized)
 from p"effects.dewy" import (effect_summaries)
 from p"exact.dewy" import (exact_marks exact_rep_demands exact_rep_owners)
 from p"exact_marks.dewy" import (exact_owner_has)
-from p"expr.jo" import (CV IN)
+from p"expr.dewy" import (CV_arr2fixed CV_explicit_copy CV_fixed2arr CV_int_ CV_none_ CV_opt CV_refinement CV_union_ IN_assert IN_clear IN_extend IN_insert IN_len IN_lend IN_loan_length IN_loan_store IN_panic IN_pop IN_push IN_remove IN_reserve IN_resize IN_runtime_assert IN_setlen IN_static_assert IN_truncate IN_unreachable)
 from p"numeric_library_types.dewy" import (is_nd)
 from p"checked_expression_nodes.dewy" import (mk_ident_local)
 from p"expression_types.dewy" import (ntype)
@@ -1007,7 +1007,7 @@ fsp_l1_vardecl=(n:SlicePrepWord @writers:FactSliceEdges has_own:bool):>void=>$un
     let init=SlicePrepWord(nodes.ptr[n].b)
     if init >? 0 {
         let ik=nodes.ptr[init].kind
-        if ik =? 'lambda' or ik =? 'fnref' or (fact_predicate_lambdas.length >? 0 and ik =? 'ident') or (ik =? 'conv' and nodes.ptr[init].aux =? int32(int64(CV.refinement))) {fact_predicate_record_lambda(n)}
+        if ik =? 'lambda' or ik =? 'fnref' or (fact_predicate_lambdas.length >? 0 and ik =? 'ident') or (ik =? 'conv' and nodes.ptr[init].aux =? int32(int64(CV_refinement))) {fact_predicate_record_lambda(n)}
     }
     let locals_p=locals.ptr
     if has_own and init not=? 0 and ownership_fact_type(ntype(init)) {fsp_push_act(n)}
@@ -1137,7 +1137,7 @@ fsp_l1_call=(n:SlicePrepWord f:SlicePrepWord flags:SlicePrepWord @writers:FactSl
                 fact_slice_contract_actuals(n ref_opt_arms[arg])
             } else {fsp_push_val(n)}
         } else if ak =? 'conv' {
-            if nodes.ptr[arg].aux =? int32(int64(CV.refinement)) {
+            if nodes.ptr[arg].aux =? int32(int64(CV_refinement)) {
                 if direct {
                     mark_flags_p[n]=uint8<overflow='wrap'>(SlicePrepWord(mark_flags_p[n]) | FACT_CONTRACT)
                     fact_slice_contract_actuals(n arg)
@@ -1149,7 +1149,7 @@ fsp_l1_call=(n:SlicePrepWord f:SlicePrepWord flags:SlicePrepWord @writers:FactSl
                     let arms=ref_union_arms[arg]
                     loop k in [0..arms.length >> 1) {fact_slice_contract_actuals(n arms[2 * k + 1])}
                 } else {fsp_push_val(n)}
-            } else if nodes.ptr[arg].aux =? int32(int64(CV.opt)) and fact_arm_argument(arg) {
+            } else if nodes.ptr[arg].aux =? int32(int64(CV_opt)) and fact_arm_argument(arg) {
                 # (an optional's payload checked as an argument: facts_forks fact_arm_check)
                 if direct {
                     mark_flags_p[n]=uint8<overflow='wrap'>(SlicePrepWord(mark_flags_p[n]) | FACT_CONTRACT)
@@ -1159,7 +1159,7 @@ fsp_l1_call=(n:SlicePrepWord f:SlicePrepWord flags:SlicePrepWord @writers:FactSl
             }
         } else if ak =? 'call' and nodes.ptr[arg].aux =? int32(3) and nodes.ptr[arg].nlist =? int32(1) {
             let ac=SlicePrepWord(lists.ptr[SlicePrepWord(nodes.ptr[arg].list)])
-            if nodes.ptr[ac].kind =? 'conv' and nodes.ptr[ac].aux =? int32(int64(CV.refinement)) {
+            if nodes.ptr[ac].kind =? 'conv' and nodes.ptr[ac].aux =? int32(int64(CV_refinement)) {
                 if direct {
                     mark_flags_p[n]=uint8<overflow='wrap'>(SlicePrepWord(mark_flags_p[n]) | FACT_CONTRACT)
                     fsp_push_val(arg)
@@ -1252,19 +1252,19 @@ fsp_l1_intrinsic=(n:SlicePrepWord flags:SlicePrepWord @writers:FactSliceEdges @e
     let summary=(flags & 2) not=? 0
     let rows=(flags & 4) not=? 0
     if collect_panic {psites.push(n)}
-    let id=nodes.ptr[n].aux as IN
-    if (id =? IN.push or id =? IN.extend) and nodes.ptr[n].nlist =? int32(2) {
+    let id=nodes.ptr[n].aux as int64
+    if (id =? IN_push or id =? IN_extend) and nodes.ptr[n].nlist =? int32(2) {
         let a0=SlicePrepWord(lists.ptr[SlicePrepWord(nodes.ptr[n].list)])
         let a1=SlicePrepWord(lists.ptr[SlicePrepWord(nodes.ptr[n].list) + 1])
-        let t1=if id =? IN.extend {SlicePrepWord(types.ptr[fact_type(ntype(a0))].elem)} else {ntype(a1)}
+        let t1=if id =? IN_extend {SlicePrepWord(types.ptr[fact_type(ntype(a0))].elem)} else {ntype(a1)}
         let ft1=if types.ptr[t1].kind =? 'refined' {fact_type(t1)} else {t1}
         let is_i=types.ptr[ft1].kind =? 'int_' and types.ptr[ft1].sign and (types.ptr[ft1].bits <? 0 or types.ptr[ft1].bits >=? 32)
         let is_parts=not is_i and fact_arena_parts(ft1)
         if not rows or not fsp_has_local_push or is_i or is_parts {
             let pr=fact_push_receiver(a0)
-            if pr =? 0 and is_i and id =? IN.push {pr=fact_store_target_local(a0)}
+            if pr =? 0 and is_i and id =? IN_push {pr=fact_store_target_local(a0)}
             # (a local's field, `s.peaks.push(i)`, marks the local: fact_pushed_fields)
-            if pr =? 0 and is_i and id =? IN.push {pr=fact_push_field(a0)[0]}
+            if pr =? 0 and is_i and id =? IN_push {pr=fact_push_field(a0)[0]}
             if pr >? 0 {
                 fsp_has_local_push=true
                 if not rows and fact_row_array(ntype(a0)) {rows=true}
@@ -1276,19 +1276,19 @@ fsp_l1_intrinsic=(n:SlicePrepWord flags:SlicePrepWord @writers:FactSliceEdges @e
             }
         }
     }
-    if id =? IN.pop and not fsp_has_part_read and nodes.ptr[n].nlist =? int32(1) and fact_arena_parts(ntype(n)) {fsp_has_part_read=true}
-    if id =? IN.push or id =? IN.pop or id =? IN.clear or id =? IN.reserve or id =? IN.insert or id =? IN.remove or id =? IN.extend or id =? IN.truncate or id =? IN.resize {
+    if id =? IN_pop and not fsp_has_part_read and nodes.ptr[n].nlist =? int32(1) and fact_arena_parts(ntype(n)) {fsp_has_part_read=true}
+    if id =? IN_push or id =? IN_pop or id =? IN_clear or id =? IN_reserve or id =? IN_insert or id =? IN_remove or id =? IN_extend or id =? IN_truncate or id =? IN_resize {
         let a0=SlicePrepWord(lists.ptr[SlicePrepWord(nodes.ptr[n].list)])
         fact_slice_target(@writers a0 n)
         let p=fact_slice_root(a0)
         if p.declaration =? 0 {opaque_writes.push(n)}
         else if fact_exposed(p) and not fact_own_local(p) {exposed_writes.push(n)}
-        if not summary and fact_policy =? 'RequireStatic' and (id =? IN.pop or id =? IN.remove or id =? IN.truncate) {
+        if not summary and fact_policy =? 'RequireStatic' and (id =? IN_pop or id =? IN_remove or id =? IN_truncate) {
             fsp_push_act(n)
             fsp_push_val(n)
         }
-    } else if id =? IN.static_assert or id =? IN.runtime_assert or id =? IN.assert or id =? IN.panic or id =? IN.unreachable or id =? IN.lend or id =? IN.loan_length or id =? IN.loan_store {fsp_push_val(n)}
-    else if id not=? IN.len and not fact_pure_intrinsic(id) {opaque_writes.push(n)}
+    } else if id =? IN_static_assert or id =? IN_runtime_assert or id =? IN_assert or id =? IN_panic or id =? IN_unreachable or id =? IN_lend or id =? IN_loan_length or id =? IN_loan_store {fsp_push_val(n)}
+    else if id not=? IN_len and not fact_pure_intrinsic(id) {opaque_writes.push(n)}
     rows
 }
 
@@ -1510,7 +1510,7 @@ fsp_mark_int_elem=(l:SlicePrepWord writers:FactSliceEdges):>void=>$unsafe {
             loop edge >=? 0 {
                 let definition=writers.nodes.ptr[edge]
                 edge=writers.next.ptr[edge]
-                if nodes.ptr[definition].kind =? 'intrinsic' and nodes.ptr[definition].aux =? int32(int64(IN.push)) and nodes.ptr[definition].nlist =? int32(2) {
+                if nodes.ptr[definition].kind =? 'intrinsic' and nodes.ptr[definition].aux =? int32(int64(IN_push)) and nodes.ptr[definition].nlist =? int32(2) {
                     fsp_push_val(SlicePrepWord(lists.ptr[SlicePrepWord(nodes.ptr[definition].list) + 1]))
                 }
             }
@@ -1522,19 +1522,19 @@ fsp_l2_intrinsic=(n:SlicePrepWord writers:FactSliceEdges):>void=>$unsafe {
     if n <? 0 {fsp_l2_intrinsic(0 writers); return}
     let aux=nodes.ptr[n].aux
     let l0=SlicePrepWord(nodes.ptr[n].list)
-    if aux =? int32(int64(IN.remove)) or aux =? int32(int64(IN.extend)) or aux =? int32(int64(IN.truncate)) or aux =? int32(int64(IN.resize)) or aux =? int32(int64(IN.setlen)) {
+    if aux =? int32(int64(IN_remove)) or aux =? int32(int64(IN_extend)) or aux =? int32(int64(IN_truncate)) or aux =? int32(int64(IN_resize)) or aux =? int32(int64(IN_setlen)) {
         fsp_push_val(SlicePrepWord(lists.ptr[l0]))
         fsp_push_val(SlicePrepWord(lists.ptr[l0 + 1]))
-    } else if aux =? int32(int64(IN.push)) or aux =? int32(int64(IN.pop)) or aux =? int32(int64(IN.clear)) or aux =? int32(int64(IN.reserve)) or aux =? int32(int64(IN.insert)) {
+    } else if aux =? int32(int64(IN_push)) or aux =? int32(int64(IN_pop)) or aux =? int32(int64(IN_clear)) or aux =? int32(int64(IN_reserve)) or aux =? int32(int64(IN_insert)) {
         let a0=SlicePrepWord(lists.ptr[l0])
         fsp_push_val(a0)
-        if aux =? int32(int64(IN.push)) and nodes.ptr[n].nlist =? int32(2) {
+        if aux =? int32(int64(IN_push)) and nodes.ptr[n].nlist =? int32(2) {
             let a1=SlicePrepWord(lists.ptr[l0 + 1])
             let t1=ntype(a1)
             let ft1=fact_type(t1)
             if tkind(ft1) =? 'array' or (fsp_has_map_store and tkind(ft1) =? 'struct_' and fact_record_maps(ft1)) {fsp_push_val(a1)}
             if (fsp_has_mark(@fsp_acc_gen fact_push_receiver(a0)) or fsp_has_mark(@fsp_acc_gen fact_store_target_local(a0)) or fsp_has_mark(@fsp_acc_gen fact_push_field(a0)[0])) and (ft1 =? T_STR or fact_scalar(t1) and is_int(t1) or fact_int_components(ft1) >? 0 or fact_arena_parts(ft1)) {fsp_push_val(a1)}
-        } else if fsp_has_int_push and aux =? int32(int64(IN.pop)) and fact_scalar(ntype(n)) and is_int(ntype(n)) {
+        } else if fsp_has_int_push and aux =? int32(int64(IN_pop)) and fact_scalar(ntype(n)) and is_int(ntype(n)) {
             fsp_has_int_read=true
             fsp_mark_int_elem(fact_push_receiver(a0) writers)
         }
@@ -1937,12 +1937,12 @@ fsp_loop2=(@writers:FactSliceEdges @roots:array<int64> @exposed_writes:array<int
         } else if vk =? uint8(4) {
             let aux=nd[0].aux
             let ext=nd[0].op_ext
-            if nd[0].b not=? 0 and aux =? int32(int64(CV.refinement)) {
+            if nd[0].b not=? 0 and aux =? int32(int64(CV_refinement)) {
                 fsp_push_val(SlicePrepWord(nd[0].a))
                 fsp_push_val(SlicePrepWord(nd[0].b))
             } else {fsp_push_children_val(n)}
-            if refine_active and aux =? int32(int64(CV.refinement)) {fact_slice_local_writers(SlicePrepWord(node_aux2(ext)) writers)}
-            else if refine_active and aux =? int32(int64(CV.union_)) and ref_union_arms.length >? 0 and node_aux2(ext) not=? 0 and ref_union_arms.has(n) {
+            if refine_active and aux =? int32(int64(CV_refinement)) {fact_slice_local_writers(SlicePrepWord(node_aux2(ext)) writers)}
+            else if refine_active and aux =? int32(int64(CV_union_)) and ref_union_arms.length >? 0 and node_aux2(ext) not=? 0 and ref_union_arms.has(n) {
                 let arms=ref_union_arms[n]
                 loop k in [0..arms.length >> 1) {fact_slice_local_writers(SlicePrepWord(node_aux2(nodes.ptr[arms[2 * k + 1]].op_ext)) writers)}
             }
@@ -2245,10 +2245,10 @@ fsp_prepare_miss=(f:SlicePrepWord summary:bool key:SlicePrepWord share:bool):>vo
         } else if lk =? uint8(10) {
             if ff_integer_demand(n) {fsp_push_val(n)}
             let aux=nodes.ptr[n].aux
-            if aux =? int32(int64(CV.refinement)) or aux =? int32(int64(CV.arr2fixed)) or aux =? int32(int64(CV.union_)) and ref_union_arms.length >? 0 and node_aux2(nodes.ptr[n].op_ext) not=? 0 and ref_union_arms.has(n) {fsp_push_val(n)}
-            else if demand_static and aux =? int32(int64(CV.int_)) and prune(ntype(SlicePrepWord(nodes.ptr[n].a))) =? T_MATH_INT and prune(ntype(n)) not=? T_MATH_INT {fsp_push_val(n)}
-            else if has_own and aux =? int32(int64(CV.explicit_copy)) and ownership_fact_type(ntype(n)) {opaque_writes.push(n)}
-            else if aux not=? int32(int64(CV.int_)) and aux not=? int32(int64(CV.none_)) and aux not=? int32(int64(CV.fixed2arr)) and not fact_pure_conversion(n) {exposed_writes.push(n)}
+            if aux =? int32(int64(CV_refinement)) or aux =? int32(int64(CV_arr2fixed)) or aux =? int32(int64(CV_union_)) and ref_union_arms.length >? 0 and node_aux2(nodes.ptr[n].op_ext) not=? 0 and ref_union_arms.has(n) {fsp_push_val(n)}
+            else if demand_static and aux =? int32(int64(CV_int_)) and prune(ntype(SlicePrepWord(nodes.ptr[n].a))) =? T_MATH_INT and prune(ntype(n)) not=? T_MATH_INT {fsp_push_val(n)}
+            else if has_own and aux =? int32(int64(CV_explicit_copy)) and ownership_fact_type(ntype(n)) {opaque_writes.push(n)}
+            else if aux not=? int32(int64(CV_int_)) and aux not=? int32(int64(CV_none_)) and aux not=? int32(int64(CV_fixed2arr)) and not fact_pure_conversion(n) {exposed_writes.push(n)}
         } else if lk =? uint8(9) {
             # (an integer element read, or a pair's or record's: fact_arena_flows)
             if not (fsp_has_int_read and fsp_has_part_read) and fact_store_target_local(n) >? 0 {
@@ -2283,7 +2283,7 @@ fsp_prepare_miss=(f:SlicePrepWord summary:bool key:SlicePrepWord share:bool):>vo
         } else if lk =? uint8(8) {
             let iflags:SlicePrepWord=SlicePrepWord(int64(collect_panic)) | (SlicePrepWord(int64(summary)) << 1) | (SlicePrepWord(int64(rows)) << 2)
             if fsp_l1_intrinsic(n iflags @writers @exposed_writes @opaque_writes @psites) {rows=true}
-            if demand_static and nodes.ptr[n].aux =? int32(int64(IN.remove)) and fact_loop_index_local(n) >? 0 {loop_indexes.push(n)}
+            if demand_static and nodes.ptr[n].aux =? int32(int64(IN_remove)) and fact_loop_index_local(n) >? 0 {loop_indexes.push(n)}
         } else if lk =? uint8(6) {
             if demand_static and f >? 0 and refine_active {fact_loop_return_contract(n f @loop_indexes)}
             if fn_keep_ret {fsp_push_act(n)}

@@ -23,7 +23,7 @@ from p"exact_cold_walk.dewy" import (exact_marks_len exact_marks_p exact_rep_any
 from p"checker_state.dewy" import (iu_maybe_array iu_maybe_source local_outer)
 from p"exact_marks.dewy" import (exact_has_node exact_has_progress_math exact_has_store)
 from p"exact_fact_transfer.dewy" import (FACT_WIDENED_SUM exact_fact_signed exact_fact_store exact_rep_value exact_shift_fact exact_value_fact)
-from p"expr.jo" import (CV IN rational_constants)
+from p"expr.dewy" import (CV_arr2fixed CV_big2math CV_explicit_copy CV_fixed2arr CV_fixed_store CV_float2int CV_int2float CV_int_ CV_none_ CV_opt CV_quantity_const CV_refinement CV_saturate_int CV_set_text CV_union_ CV_wrap_int IN_arrdata IN_assert IN_clear IN_dewy_iter_done IN_dewy_iter_value IN_extend IN_fixed_abs IN_gpu_kernel IN_insert IN_len IN_lend IN_loan_address IN_loan_length IN_loan_load IN_loan_store IN_panic IN_pop IN_push IN_remove IN_reserve IN_resize IN_runtime_assert IN_setlen IN_sqrt IN_static_assert IN_take_slot IN_to_bytes IN_truncate IN_unreachable IN_vec_ctor rational_constants)
 from p"facts_rational.dewy" import (fact_rational_compare fact_rational_join)
 from p"refine_rational.dewy" import (ref_rational_on)
 from p"facts.dewy" import (FACT_ELEMENT_SOURCE FACT_ELEMENT_LENGTH_AT_LEAST FACT_BYTE_VIEW fact_summary_assumed FactFieldSummary fact_requests fact_rest_elements FACT_PARITY FACT_ELEMENT_VALUE FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_TOTAL FACT_ACTIVE FACT_ASCII_TEXT FACT_CAP FACT_ELEMENT_AT_MOST FACT_ELEMENT_COPY FACT_ELEMENT_LENGTH FACT_ELEMENT_LENGTH_AT_MOST FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_SUPERSET FACT_KEYS_SOURCE FACT_KEY_SOURCE FACT_LENGTHS_SOURCE FACT_MAP_POSITIONS FACT_MEMBER FACT_PREP_CAPTURE FACT_PREP_INDEXED FACT_PREP_MAPPED FACT_SELF_INDEX FACT_SIB_BOUND FACT_GUARD_TEXT FACT_TEXT_ID FACT_VALUE FactLoop FactLoan FactPaths FactProjection FactRoute FactState FactSummary fact_comprehension_sources fact_comprehensions fact_constructor_actuals fact_constructor_budget fact_constructor_calls fact_covered fact_divisors fact_either_wanted fact_equal_arrays fact_fork_entries fact_fork_nodes fact_hull_owner fact_loans fact_loop_exhausted fact_loop_steps fact_loops fact_member_shared fact_member_template fact_name_rational_lt fact_name_vals fact_owner fact_pending fact_pending_defers fact_policy fact_probe_on fact_push_frames fact_query fact_route_call fact_route_reuse fact_route_selectors fact_saving fact_selector_sources fact_shared_literals fact_slice fact_speculating fact_step_limit fact_sum_operand fact_summary_field fact_summary_owner fact_terms fact_validated FACT_ELEMENT_ASCII FACT_TRIMMED)
@@ -148,7 +148,7 @@ fact_index_success=(n:CaptureWord @s:FactState index:CaptureWord length:CaptureW
 }
 # Capture representation obligations around the recursive value transfer.
 fact_capture_marked=(n:CaptureWord @s:FactState):>int64=>$unsafe {
-    if n >? 0 and nodes.ptr[n].kind =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN.fixed_abs)) {
+    if n >? 0 and nodes.ptr[n].kind =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN_fixed_abs)) {
         let value=fact_capture(kid(n 0) @s)
         let b=fact_bound(s value)
         if not b.wide and b.lo >=? 0 {return value}
@@ -386,7 +386,7 @@ fact_no_state_replace=(n:CaptureWord @budget:CaptureWord allow_call:bool=false):
         }
         <'intrinsic'> => {
             let aux=nd[0].aux
-            if aux not=? int32(int64(IN.panic)) and aux not=? int32(int64(IN.unreachable)) and aux not=? int32(int64(IN.len)) {return false}
+            if aux not=? int32(int64(IN_panic)) and aux not=? int32(int64(IN_unreachable)) and aux not=? int32(int64(IN_len)) {return false}
             let l0=CaptureWord(nd[0].list)
             let nk=CaptureWord(nd[0].nlist)
             loop i in [CaptureWord(0)..nk) {
@@ -1101,13 +1101,13 @@ fc_comprehension_source=(n:CaptureWord r:CaptureWord @s:FactState):>void=>$unsaf
     let body=CaptureWord(nodes.ptr[loop_].b)
     if x <=? 0 or (CaptureWord(locals.ptr[x].flags) & LF_ASSIGNED) not=? 0 or body =? 0 or nkids(body) not=? 1 or nodes.ptr[kid(body 0)].kind not=? 'exprstmt' {return}
     let push=CaptureWord(nodes.ptr[kid(body 0)].a)
-    if nodes.ptr[push].kind not=? 'intrinsic' or nodes.ptr[push].aux not=? int32(int64(IN.push)) or nkids(push) not=? 2 {return}
+    if nodes.ptr[push].kind not=? 'intrinsic' or nodes.ptr[push].aux not=? int32(int64(IN_push)) or nkids(push) not=? 2 {return}
     let recv=kid(push 0)
     if nodes.ptr[recv].kind not=? 'ident' or CaptureWord(nodes.ptr[recv].sym) not=? acc {return}
     let src=if fact_comprehension_sources.length >? 0 {fact_comprehension_sources.get(loop_) ?? 0} else {0}
     if src <=? 0 or fact_slot(s src) <? 0 {return}
     let expr=kid(push 1)
-    loop expr >? 0 and nodes.ptr[expr].kind =? 'conv' and nodes.ptr[expr].aux =? int32(int64(CV.int_)) {
+    loop expr >? 0 and nodes.ptr[expr].kind =? 'conv' and nodes.ptr[expr].aux =? int32(int64(CV_int_)) {
         let from_t=fact_type(ntype(CaptureWord(nodes.ptr[expr].a)))
         let to_t=fact_type(ntype(expr))
         if not is_int(from_t) or from_t =? T_U64 or (to_t not=? T_MATH_INT and (not is_int(to_t) or to_t =? T_U64 or types.ptr[to_t].bits <? types.ptr[from_t].bits)) {break}
@@ -1202,7 +1202,7 @@ fc_vardecl=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     let init=CaptureWord(nodes.ptr[n].b)
     if init >? 0 {
         let ik=nodes.ptr[init].kind
-        if ik =? 'lambda' or ik =? 'fnref' or (fact_predicate_lambdas.length >? 0 and ik =? 'ident') or (ik =? 'conv' and nodes.ptr[init].aux =? int32(int64(CV.refinement))) {fact_predicate_record_lambda(n)}
+        if ik =? 'lambda' or ik =? 'fnref' or (fact_predicate_lambdas.length >? 0 and ik =? 'ident') or (ik =? 'conv' and nodes.ptr[init].aux =? int32(int64(CV_refinement))) {fact_predicate_record_lambda(n)}
     }
     if fact_slice.text_find and init >? 0 and nodes.ptr[n].sym >? 0 {fact_note_found(CaptureWord(nodes.ptr[n].sym) init)}
     if init not=? 0 and nodes.ptr[n].sym >? 0 and not has_flag(n NF_GLOBAL) and iu_maybe_source(CaptureWord(nodes.ptr[n].name) index_update_sources.length) {
@@ -1216,7 +1216,7 @@ fc_vardecl=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     # (an update's captured array selector, `xs[u] += 1` for an `int` u:
     # the bounds check at its uses is the narrowing's, as for a read)
     let outer=fact_covered
-    if init not=? 0 and nodes.ptr[init].kind =? 'conv' and nodes.ptr[init].aux =? int32(int64(CV.int_)) and iu_maybe_array(CaptureWord(nodes.ptr[n].name) index_update_arrays.length) and index_update_arrays.has(CaptureWord(nodes.ptr[n].name)) {fact_covered=init}
+    if init not=? 0 and nodes.ptr[init].kind =? 'conv' and nodes.ptr[init].aux =? int32(int64(CV_int_)) and iu_maybe_array(CaptureWord(nodes.ptr[n].name) index_update_arrays.length) and index_update_arrays.has(CaptureWord(nodes.ptr[n].name)) {fact_covered=init}
     let r=if init not=? 0 {fact_capture(init @s)} else {fact_default_value(n @s)}
     # (a record a call made, as a binding: what changes it later keeps only lengths it has)
     if r >? 0 and init >? 0 and nodes.ptr[init].kind =? 'call' and fact_constructor_calls.length >? 0 and fact_constructor_calls.has(init) {fact_constructor_lengths(@s r)}
@@ -1840,7 +1840,7 @@ fc_generator_trips=(n:CaptureWord @s:FactState):>CaptureWord=>$unsafe {
 # indexed lookups, with no extra loop pass.
 fc_sample_local=(e0:CaptureWord):>CaptureWord=>$unsafe {
     let e=e0
-    loop nodes.ptr[e].kind =? 'conv' and nodes.ptr[e].aux =? int32(int64(CV.int_)) and (ntype(e) =? T_MATH_INT or ntype(e) =? T_INT) {e=CaptureWord(nodes.ptr[e].a)}
+    loop nodes.ptr[e].kind =? 'conv' and nodes.ptr[e].aux =? int32(int64(CV_int_)) and (ntype(e) =? T_MATH_INT or ntype(e) =? T_INT) {e=CaptureWord(nodes.ptr[e].a)}
     if nodes.ptr[e].kind =? 'ident' and nodes.ptr[e].aux =? 1 {CaptureWord(nodes.ptr[e].sym)} else {0}
 }
 fc_sample_sum=(n:CaptureWord @s:FactState):>CaptureWord=>$unsafe {
@@ -1856,7 +1856,7 @@ fc_sample_sum=(n:CaptureWord @s:FactState):>CaptureWord=>$unsafe {
     let lt=CaptureWord(locals.ptr[l].type)
     if lt not=? T_INT and lt not=? T_MATH_INT {return 0}
     let op=CaptureWord(nodes.ptr[st].b)
-    if exact_has_store(op) or nodes.ptr[op].kind =? 'conv' and nodes.ptr[op].aux =? int32(int64(CV.int_)) and ntype(op) =? lt {op=CaptureWord(nodes.ptr[op].a)}
+    if exact_has_store(op) or nodes.ptr[op].kind =? 'conv' and nodes.ptr[op].aux =? int32(int64(CV_int_)) and ntype(op) =? lt {op=CaptureWord(nodes.ptr[op].a)}
     if nodes.ptr[op].kind not=? 'binary' or nodes.ptr[op].aux not=? 0 or node_op(nodes.ptr[op].op_ext) not=? int32(58) {return 0}
     if fc_sample_local(CaptureWord(nodes.ptr[op].a)) not=? l or fc_sample_local(CaptureWord(nodes.ptr[op].b)) not=? CaptureWord(nodes.ptr[n].sym) or nodes.ptr[n].sym <=? 0 {return 0}
     let i=fact_binding(s PlaceIdentity('local' fact_owner l))
@@ -1902,7 +1902,7 @@ fc_order_map=(call:CaptureWord):>CaptureWord=>$unsafe {
     if nodes.ptr[first].kind =? 'array' {
         if nkids(first) not=? 2 or tkind(fact_type(ntype(first))) not=? 'array' or telem(fact_type(ntype(first))) not=? T_MATH_INT {return 0}
         let tie=kid(first 1)
-        if nodes.ptr[tie].kind =? 'conv' and nodes.ptr[tie].aux =? int32(int64(CV.int_)) {tie=CaptureWord(nodes.ptr[tie].a)}
+        if nodes.ptr[tie].kind =? 'conv' and nodes.ptr[tie].aux =? int32(int64(CV_int_)) {tie=CaptureWord(nodes.ptr[tie].a)}
         if fc_order_local(tie) not=? key {return 0}
         first=kid(first 0)
     }
@@ -1967,11 +1967,11 @@ fc_pair_sum=(f:CaptureWord receiver:CaptureWord @s:FactState):>CaptureWord=>$uns
     let ret=kid(body 0)
     if nodes.ptr[ret].kind not=? 'exprstmt' and nodes.ptr[ret].kind not=? 'return_' {return 0}
     let sum=CaptureWord(nodes.ptr[ret].a)
-    if nodes.ptr[sum].kind =? 'conv' and nodes.ptr[sum].aux =? int32(int64(CV.int_)) and ntype(sum) =? T_MATH_INT {sum=CaptureWord(nodes.ptr[sum].a)}
+    if nodes.ptr[sum].kind =? 'conv' and nodes.ptr[sum].aux =? int32(int64(CV_int_)) and ntype(sum) =? T_MATH_INT {sum=CaptureWord(nodes.ptr[sum].a)}
     if nodes.ptr[sum].kind not=? 'binary' or nodes.ptr[sum].aux not=? 0 or node_op(nodes.ptr[sum].op_ext) not=? 58 or ntype(sum) not=? T_INT {return 0}
     let parts:array<int64>=[]
     loop e in [CaptureWord(nodes.ptr[sum].a) CaptureWord(nodes.ptr[sum].b)] {
-        if nodes.ptr[e].kind not=? 'intrinsic' or nodes.ptr[e].aux not=? int32(int64(IN.len)) or nkids(e) not=? 1 {return 0}
+        if nodes.ptr[e].kind not=? 'intrinsic' or nodes.ptr[e].aux not=? int32(int64(IN_len)) or nkids(e) not=? 1 {return 0}
         let field=kid(e 0)
         if nodes.ptr[field].kind not=? 'field' or nodes.ptr[field].aux <? 0 or tkind(ntype(field)) not=? 'array' or fc_order_local(CaptureWord(nodes.ptr[field].a)) not=? param {return 0}
         let v=fact_project(@s receiver CaptureWord(nodes.ptr[field].name) false ntype(field))
@@ -2007,10 +2007,10 @@ fc_transfer_loop=(n:CaptureWord @s:FactState):>bool=>$unsafe {
     let body=CaptureWord(nodes.ptr[n].b)
     if nodes.ptr[body].kind not=? 'block' or nkids(body) not=? 1 or nodes.ptr[kid(body 0)].kind not=? 'exprstmt' {return false}
     let push=CaptureWord(nodes.ptr[kid(body 0)].a)
-    if nodes.ptr[push].kind not=? 'intrinsic' or nodes.ptr[push].aux not=? int32(int64(IN.push)) or nkids(push) not=? 2 {return false}
+    if nodes.ptr[push].kind not=? 'intrinsic' or nodes.ptr[push].aux not=? int32(int64(IN_push)) or nkids(push) not=? 2 {return false}
     let pop=kid(push 1)
-    if nodes.ptr[pop].kind =? 'conv' and nodes.ptr[pop].aux =? int32(int64(CV.refinement)) {pop=CaptureWord(nodes.ptr[pop].a)}
-    if nodes.ptr[pop].kind not=? 'intrinsic' or nodes.ptr[pop].aux not=? int32(int64(IN.pop)) or nkids(pop) not=? 1 {return false}
+    if nodes.ptr[pop].kind =? 'conv' and nodes.ptr[pop].aux =? int32(int64(CV_refinement)) {pop=CaptureWord(nodes.ptr[pop].a)}
+    if nodes.ptr[pop].kind not=? 'intrinsic' or nodes.ptr[pop].aux not=? int32(int64(IN_pop)) or nkids(pop) not=? 1 {return false}
     let x=kid(push 0)
     let y=kid(pop 0)
     if tkind(ntype(x)) not=? 'array' or ntype(x) not=? ntype(y) or ownership_decls.length not=? 0 and ownership_fact_type(ntype(x)) {return false}
@@ -2021,8 +2021,8 @@ fc_transfer_loop=(n:CaptureWord @s:FactState):>bool=>$unsafe {
         if u not=? v or nodes.ptr[x].aux =? nodes.ptr[y].aux {return false}
     } else if u =? v {return false}
     let len=CaptureWord(nodes.ptr[cond].a)
-    if nodes.ptr[len].kind =? 'conv' and nodes.ptr[len].aux =? int32(int64(CV.int_)) and ntype(len) =? T_MATH_INT {len=CaptureWord(nodes.ptr[len].a)}
-    if nodes.ptr[len].kind not=? 'intrinsic' or nodes.ptr[len].aux not=? int32(int64(IN.len)) or nkids(len) not=? 1 {return false}
+    if nodes.ptr[len].kind =? 'conv' and nodes.ptr[len].aux =? int32(int64(CV_int_)) and ntype(len) =? T_MATH_INT {len=CaptureWord(nodes.ptr[len].a)}
+    if nodes.ptr[len].kind not=? 'intrinsic' or nodes.ptr[len].aux not=? int32(int64(IN_len)) or nkids(len) not=? 1 {return false}
     let z=kid(len 0)
     let target=if op =? 71 {x} else {y}
     if nodes.ptr[z].kind not=? nodes.ptr[target].kind or fc_transfer_root(z) not=? fc_transfer_root(target) or nodes.ptr[z].aux not=? nodes.ptr[target].aux {return false}
@@ -2113,8 +2113,8 @@ fc_limit_loop=(n:CaptureWord @s:FactState):>bool=>$unsafe {
     loop j in [0..2) {
         let x=kid(call j)
         let v:CaptureWord=0
-        if nodes.ptr[x].kind =? 'conv' and nodes.ptr[x].aux =? int32(int64(CV.int_)) and ntype(x) =? T_MATH_INT and ntype(CaptureWord(nodes.ptr[x].a)) =? T_INT {x=CaptureWord(nodes.ptr[x].a)}
-        if nodes.ptr[x].kind =? 'intrinsic' and nodes.ptr[x].aux =? int32(int64(IN.len)) and nkids(x) =? 1 and tkind(ntype(kid(x 0))) =? 'array' and fc_scan_private(fc_order_local(kid(x 0))) {
+        if nodes.ptr[x].kind =? 'conv' and nodes.ptr[x].aux =? int32(int64(CV_int_)) and ntype(x) =? T_MATH_INT and ntype(CaptureWord(nodes.ptr[x].a)) =? T_INT {x=CaptureWord(nodes.ptr[x].a)}
+        if nodes.ptr[x].kind =? 'intrinsic' and nodes.ptr[x].aux =? int32(int64(IN_len)) and nkids(x) =? 1 and tkind(ntype(kid(x 0))) =? 'array' and fc_scan_private(fc_order_local(kid(x 0))) {
             v=fact_project(@head fact_read(@head kid(x 0)) (-1) false T_INT)
         } else if fc_scan_private(fc_order_local(x)) and fc_order_local(x) not=? l and (ntype(x) =? T_INT or ntype(x) =? T_MATH_INT) {v=fact_read(@head x)}
         if v <=? 0 or fact_compare(head 'lt' old v) not=? 1 {return false}
@@ -2339,7 +2339,7 @@ fc_loop=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         let tail=CaptureWord(nodes.ptr[n].b)
         if nodes.ptr[tail].kind =? 'block' and nkids(tail) >? 0 {tail=kid(tail nkids(tail) - 1)}
         if nodes.ptr[tail].kind =? 'exprstmt' {tail=CaptureWord(nodes.ptr[tail].a)}
-        if nodes.ptr[tail].kind =? 'intrinsic' and nodes.ptr[tail].aux =? int32(int64(IN.push)) and nkids(tail) =? 2 {stack=if fact_summary_owner =? 0 {fc_order_local(kid(tail 0))} else {fact_push_receiver(kid(tail 0))}}
+        if nodes.ptr[tail].kind =? 'intrinsic' and nodes.ptr[tail].aux =? int32(int64(IN_push)) and nkids(tail) =? 2 {stack=if fact_summary_owner =? 0 {fc_order_local(kid(tail 0))} else {fact_push_receiver(kid(tail 0))}}
     }
     let prior_iterating=fact_summary_iterating
     # A local postcondition needs a guaranteed iteration of this snapshot.
@@ -2723,20 +2723,20 @@ fc_conv=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
         }
     }
     let outer=fact_covered
-    if nodes.ptr[n].aux =? int32(int64(CV.refinement)) {fact_covered=fact_refinement_covers(n)}
+    if nodes.ptr[n].aux =? int32(int64(CV_refinement)) {fact_covered=fact_refinement_covers(n)}
     let a=fact_capture(CaptureWord(nodes.ptr[n].a) @s)
     fact_covered=outer
     # Only parser-originated oversized literals carry this sign marker.
     # O(1) at a demanded conversion; open endpoints are not exact values.
-    if nodes.ptr[n].aux =? int32(int64(CV.big2math)) and node_aux2(nodes.ptr[n].op_ext) not=? 0 {
+    if nodes.ptr[n].aux =? int32(int64(CV_big2math)) and node_aux2(nodes.ptr[n].op_ext) not=? 0 {
         let bound=if node_aux2(nodes.ptr[n].op_ext) <? 0 {FactBound(FACT_MIN (-1) true)} else {FactBound(1 FACT_MAX true)}
         return fact_new(@s bound FactTerm(origin=n type=T_MATH_INT))
     }
     # Widening a signed word/exact word expression to int is the same
     # mathematical value, even when its interval is unbounded. Reuse its
     # value and provenance; unsigned coordinates still need decoding below.
-    if nodes.ptr[n].aux =? int32(int64(CV.int_)) and ntype(n) =? T_MATH_INT and ntype(CaptureWord(nodes.ptr[n].a)) =? T_INT {return a}
-    if nodes.ptr[n].aux =? int32(int64(CV.opt)) {
+    if nodes.ptr[n].aux =? int32(int64(CV_int_)) and ntype(n) =? T_MATH_INT and ntype(CaptureWord(nodes.ptr[n].a)) =? T_INT {return a}
+    if nodes.ptr[n].aux =? int32(int64(CV_opt)) {
         # wrap_conv moves the parser-guarded grapheme read under this
         # injection. Its identity is still on the original outer node.
         if a >? 0 and fact_grapheme_steps.length >? 0 and fact_grapheme_steps.has(n) and fact_library_call(CaptureWord(nodes.ptr[n].a) "__dewy_grapheme_value") and s.projections.length <? FACT_CAP and fact_projection_find(s a (-1) false) <? 0 {
@@ -2750,21 +2750,21 @@ fc_conv=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
         }
         return value
     }
-    if nodes.ptr[n].aux =? int32(int64(CV.refinement)) {
+    if nodes.ptr[n].aux =? int32(int64(CV_refinement)) {
         ref_check(n a ref_fact_current_entry(@s) @s)
         return a
     }
-    if nodes.ptr[n].aux =? int32(int64(CV.union_)) and ref_union_arms.length >? 0 and node_aux2(nodes.ptr[n].op_ext) not=? 0 and ref_union_arms.has(n) {
+    if nodes.ptr[n].aux =? int32(int64(CV_union_)) and ref_union_arms.length >? 0 and node_aux2(nodes.ptr[n].op_ext) not=? 0 and ref_union_arms.has(n) {
         fact_union_arms_check(n a ref_fact_current_entry(@s) @s)
     }
     # (a member made a union, `return counts` from `:>dict<int int> | Oops`, or
     # a union widened/retagged, `or_throw`'s forwarded failure: its tag and
     # payload, as an optional's; no hook runs. O(members))
-    if fact_call_facts_on and nodes.ptr[n].aux =? int32(int64(CV.union_)) and fact_pure_conversion(n) {
+    if fact_call_facts_on and nodes.ptr[n].aux =? int32(int64(CV_union_)) and fact_pure_conversion(n) {
         let made=fc_union_member(n a @s)
         if made not=? 0 {return made}
     }
-    if nodes.ptr[n].aux =? int32(int64(CV.explicit_copy)) {
+    if nodes.ptr[n].aux =? int32(int64(CV_explicit_copy)) {
         if ownership_decls.length not=? 0 and ownership_fact_type(ntype(n)) {
             fact_forget(@s n 'call' true)
             return fact_new(@s fact_domain(ntype(n) 'call' n) FactTerm(type=ntype(n)))
@@ -2773,14 +2773,14 @@ fc_conv=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
     }
     # (a fixed array given as an array keeps its length, which no write changes: `xs.sorted`
     # of a rest parameter `xs:array<T length=3>` is 3 long. O(1))
-    if nodes.ptr[n].aux =? int32(int64(CV.fixed2arr)) {
+    if nodes.ptr[n].aux =? int32(int64(CV_fixed2arr)) {
         let ft=fact_type(ntype(CaptureWord(nodes.ptr[n].a)))
         if a not=? 0 and tkind(ft) =? 'fixed' and fact_projection_find(s a (-1) false) <? 0 and s.projections.length <? FACT_CAP {
             fact_add_projection(@s FactProjection(a (-1) false fact_constant(@s fixed_len(ft))))
         }
         return a
     }
-    if nodes.ptr[n].aux =? int32(int64(CV.arr2fixed)) {
+    if nodes.ptr[n].aux =? int32(int64(CV_arr2fixed)) {
         fact_fixed_check(n @s a)
         if not fact_pure_conversion(n) {fact_forget(@s n 'call')}
         return fact_fresh(@s ntype(n))
@@ -2789,7 +2789,7 @@ fc_conv=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
         ff_integer_record(n a s)
         return fact_fresh(@s ntype(n))
     }
-    if nodes.ptr[n].aux =? int32(int64(CV.set_text)) {
+    if nodes.ptr[n].aux =? int32(int64(CV_set_text)) {
         let v=fact_new(@s FactBound() FactTerm(type=ntype(n)))
         if string_set_owners.length >? 0 and string_set_owners.has(fact_owner) and s.projections.length <? FACT_CAP {
             let id=CaptureWord(node_aux2(nodes.ptr[n].op_ext))
@@ -2803,15 +2803,15 @@ fc_conv=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
     # (an exact quantity and its number are one value: lowering erases the
     # unit, so `b not=? 0kg` guards `a / b`'s rational divisor. O(1))
     # (an integer quantity's number too, and a unit constant, `3s` or `cm`, is its number)
-    if (nodes.ptr[n].aux =? int32(int64(CV.none_)) or nodes.ptr[n].aux =? int32(int64(CV.quantity_const))) and fact_unit_erased(ntype(CaptureWord(nodes.ptr[n].a)) ntype(n)) {return a}
+    if (nodes.ptr[n].aux =? int32(int64(CV_none_)) or nodes.ptr[n].aux =? int32(int64(CV_quantity_const))) and fact_unit_erased(ntype(CaptureWord(nodes.ptr[n].a)) ntype(n)) {return a}
     let b=fact_bound(s a)
     let source_type=fact_type(ntype(CaptureWord(nodes.ptr[n].a)))
     let to=fact_type(ntype(n))
-    if nodes.ptr[n].aux =? int32(int64(CV.int_)) and types.ptr[source_type].kind =? 'enum_' and simple_enum(source_type) and is_int(to) {
+    if nodes.ptr[n].aux =? int32(int64(CV_int_)) and types.ptr[source_type].kind =? 'enum_' and simple_enum(source_type) and is_int(to) {
         if not b.wide and sa_fits(b.lo to) and sa_fits(b.hi to) {return a}
         return fact_unmodeled(@s n 'unsupported')
     }
-    if nodes.ptr[n].aux =? int32(int64(CV.wrap_int)) or nodes.ptr[n].aux =? int32(int64(CV.saturate_int)) {
+    if nodes.ptr[n].aux =? int32(int64(CV_wrap_int)) or nodes.ptr[n].aux =? int32(int64(CV_saturate_int)) {
         # A wrapping or saturating cast keeps its source only when the
         # entire input interval fits. An open int endpoint is not a word.
         if not b.wide {
@@ -2836,7 +2836,7 @@ fc_conv=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
     }
     # (an `int` narrowed to a fixed width: the proven narrowing, an
     # obligation; effect_failure asks whether it fits)
-    if nodes.ptr[n].aux =? int32(int64(CV.int_)) and prune(ntype(CaptureWord(nodes.ptr[n].a))) =? T_MATH_INT and prune(ntype(n)) not=? T_MATH_INT and fact_scalar(ntype(n)) {
+    if nodes.ptr[n].aux =? int32(int64(CV_int_)) and prune(ntype(CaptureWord(nodes.ptr[n].a))) =? T_MATH_INT and prune(ntype(n)) not=? T_MATH_INT and fact_scalar(ntype(n)) {
         let proven=fact_narrow_check(n @s a)
         # A progress-axiom narrowing supplies its fixed storage domain;
         # its mathematical intermediate must not remain unbounded downstream.
@@ -2860,10 +2860,10 @@ fc_conv=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
         let top=if b.wide or b.hi =? FACT_MAX and fact_open_endpoint(s a true) {FACT_MAX} else {b.hi xor FACT_MIN}
         return fact_integer_twin(@s a T_U64 FactBound(b.lo xor FACT_MIN top))
     }
-    if source_type =? to and nodes.ptr[n].aux =? int32(int64(CV.int_)) {return a}
+    if source_type =? to and nodes.ptr[n].aux =? int32(int64(CV_int_)) {return a}
     # (uint64 values, `uint64<overflow='wrap'>` too, hold encoded intervals: fact_type)
     if source_type not=? to and (to =? T_U64 or source_type =? T_U64) {
-        if to =? T_MATH_INT and b.wide and fact_call_facts_on and nodes.ptr[n].aux =? int32(int64(CV.int_)) {
+        if to =? T_MATH_INT and b.wide and fact_call_facts_on and nodes.ptr[n].aux =? int32(int64(CV_int_)) {
             let i=fact_projection_find(s a FACT_WIDENED_SUM false)
             if i >=? 0 {return s.projections[i].value}
         }
@@ -2871,7 +2871,7 @@ fc_conv=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
         # an `int`; no origin, since it can pass 2^64-1: fact_u64_valued)
         if to =? T_MATH_INT and b.wide and b.nz {return fact_new(@s FactBound(reason='unsupported' witness=n wide=true nz=true) FactTerm(type=to))}
         # (a value both types hold converts exactly: decode or encode its interval)
-        if fact_scalar(ntype(n)) and fact_scalar(ntype(CaptureWord(nodes.ptr[n].a))) and nodes.ptr[n].aux =? int32(int64(CV.int_)) {
+        if fact_scalar(ntype(n)) and fact_scalar(ntype(CaptureWord(nodes.ptr[n].a))) and nodes.ptr[n].aux =? int32(int64(CV_int_)) {
             if to =? T_U64 and not b.wide and b.lo >=? 0 {
                 return fact_integer_twin(@s a T_U64 FactBound(b.lo xor FACT_MIN b.hi xor FACT_MIN))
             }
@@ -2894,7 +2894,7 @@ fc_conv=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
         }
         return fact_unmodeled(@s n 'unsupported')
     }
-    if fact_scalar(ntype(n)) and fact_scalar(ntype(CaptureWord(nodes.ptr[n].a))) and (nodes.ptr[n].aux =? int32(int64(CV.int_)) or nodes.ptr[n].aux =? int32(int64(CV.none_))) {
+    if fact_scalar(ntype(n)) and fact_scalar(ntype(CaptureWord(nodes.ptr[n].a))) and (nodes.ptr[n].aux =? int32(int64(CV_int_)) or nodes.ptr[n].aux =? int32(int64(CV_none_))) {
         let fits=sa_fits(b.lo ntype(n)) and sa_fits(b.hi ntype(n))
         if fits {return a}
         return fact_unmodeled(@s n 'unsupported')
@@ -2902,7 +2902,7 @@ fc_conv=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
     # (a float truncated to an integer: within the truncated ends of the
     # range the float walk finds for it, as the conversion fails outside
     # the target and for NaN. O(1) after one memoized walk of the owner)
-    if nodes.ptr[n].aux =? int32(int64(CV.float2int)) and fact_scalar(ntype(n)) and is_int(to) and to not=? T_U64 {
+    if nodes.ptr[n].aux =? int32(int64(CV_float2int)) and fact_scalar(ntype(n)) and is_int(to) and to not=? T_U64 {
         # Binary64 conversion is monotone and represents 1 exactly.
         # For any integer >= 1, even beyond 2^53, sqrt rounds to at
         # least one. Truncation keeps the bound on returning paths
@@ -2912,9 +2912,9 @@ fc_conv=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
         let root=CaptureWord(nodes.ptr[n].a)
         let positive=false
         let exact=false
-        if to =? T_MATH_INT and nodes.ptr[root].kind =? 'intrinsic' and nodes.ptr[root].aux =? int32(int64(IN.sqrt)) and nkids(root) =? 1 and types.ptr[source_type].kind =? 'float_' and types.ptr[source_type].bits =? 64 {
+        if to =? T_MATH_INT and nodes.ptr[root].kind =? 'intrinsic' and nodes.ptr[root].aux =? int32(int64(IN_sqrt)) and nkids(root) =? 1 and types.ptr[source_type].kind =? 'float_' and types.ptr[source_type].bits =? 64 {
             let cast=kid(root 0)
-            if nodes.ptr[cast].kind =? 'conv' and nodes.ptr[cast].aux =? int32(int64(CV.int2float)) and ntype(cast) =? source_type {
+            if nodes.ptr[cast].kind =? 'conv' and nodes.ptr[cast].aux =? int32(int64(CV_int2float)) and ntype(cast) =? source_type {
                 let arg=CaptureWord(nodes.ptr[cast].a)
                 if fc_order_local(arg) >? 0 and (ntype(arg) =? T_INT or ntype(arg) =? T_MATH_INT) {
                     let value=fact_read(@s arg)
@@ -2944,15 +2944,15 @@ fc_conv=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
 fc_intrinsic=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     let k=nodes.ptr[n].kind
     # (a GPU program, compiled source_type its literal function: the call runs nothing here)
-    if nodes.ptr[n].aux =? int32(int64(IN.gpu_kernel)) {return fact_fresh(@s ntype(n))}
-    let id=nodes.ptr[n].aux as IN
+    if nodes.ptr[n].aux =? int32(int64(IN_gpu_kernel)) {return fact_fresh(@s ntype(n))}
+    let id=nodes.ptr[n].aux as int64
     # (an array's or string's raw pointer reads its value and may make the array its own,
     # which changes no value; later writes through it are a call's or a store's)
-    if id =? IN.arrdata and nkids(n) =? 1 {
+    if id =? IN_arrdata and nkids(n) =? 1 {
         fact_capture(kid(n 0) @s);
         return fact_fresh(@s ntype(n))
     }
-    if id =? IN.setlen {
+    if id =? IN_setlen {
         let size=fact_capture(kid(n 1) @s)
         let route=fact_route(kid(n 0) @s)
         let fresh=fact_new(@s FactBound() FactTerm(type=ntype(kid(n 0))))
@@ -2965,7 +2965,7 @@ fc_intrinsic=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         fact_store_route(@s route fresh n true)
         return fact_fresh(@s ntype(n))
     }
-    if id =? IN.lend {
+    if id =? IN_lend {
         let extra=fact_capture(kid(n 1) @s)
         let base=fact_capture(kid(n 0) @s)
         let length=fact_project(@s base (-1) false T_INT)
@@ -2982,7 +2982,7 @@ fc_intrinsic=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         fact_loans.pop();
         return result
     }
-    if id =? IN.loan_length {
+    if id =? IN_loan_length {
         let value=fact_capture(kid(n 1) @s)
         if fact_speculating =? 0 {
             loop loan in fact_loans {
@@ -3001,14 +3001,14 @@ fc_intrinsic=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         fact_store_route(@s route fresh n)
         return 0
     }
-    if id =? IN.loan_address or id =? IN.loan_load or id =? IN.loan_store {
+    if id =? IN_loan_address or id =? IN_loan_load or id =? IN_loan_store {
         # Raw writes invalidate element facts; no address becomes evidence.
-        if id =? IN.loan_store {fact_forget(@s n 'write' true)}
+        if id =? IN_loan_store {fact_forget(@s n 'write' true)}
         return fact_fresh(@s ntype(n))
     }
     # Integer vector constructors (`ivec2(w, h)`, `ivec3(w, h, d)`): retain lane
     # projections `.x`/`.y`/`.z` so grid dispatches and lane reads share bounds.
-    if id =? IN.vec_ctor {
+    if id =? IN_vec_ctor {
         let nk:CaptureWord=CaptureWord(nkids(n))
         let vt=fact_type(ntype(n))
         let vals:array<int64>=[]
@@ -3048,8 +3048,8 @@ fc_intrinsic=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         return fact_fresh(@s ntype(n))
     }
     # (`bytes(text)`, which `text as array<uint8>` is: the text's byte view)
-    if id =? IN.to_bytes and nkids(n) =? 1 and tkind(ntype(kid(n 0))) =? 'str_' {return fact_byte_view(@s fact_capture(kid(n 0) @s) fact_slice.byte_slice true)}
-    if id =? IN.len {
+    if id =? IN_to_bytes and nkids(n) =? 1 and tkind(ntype(kid(n 0))) =? 'str_' {return fact_byte_view(@s fact_capture(kid(n 0) @s) fact_slice.byte_slice true)}
+    if id =? IN_len {
         let base=fact_capture(kid(n 0) @s)
         let t=fact_type(ntype(kid(n 0)))
         if types.ptr[t].kind =? 'fixed' {return fact_constant(@s fixed_len(t))}
@@ -3062,11 +3062,11 @@ fc_intrinsic=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     # can mutate exposed state like a call (matching `for_` aux 5 in `facts_changes`),
     # but never private unexposed locals such as the loop's own hidden counters or
     # unexposed arrays. O(|exposed bindings|), demanded only on generator intrinsics.
-    if (id =? IN.dewy_iter_done or id =? IN.dewy_iter_value) and nkids(n) =? 2 and tkind(fact_type(ntype(kid(n 0)))) =? 'generator' {
+    if (id =? IN_dewy_iter_done or id =? IN_dewy_iter_value) and nkids(n) =? 2 and tkind(fact_type(ntype(kid(n 0)))) =? 'generator' {
         let gen_val=fact_capture(kid(n 0) @s)
         fact_capture(kid(n 1) @s);
         fact_forget(@s n 'call')
-        if id =? IN.dewy_iter_done {return fact_fresh(@s ntype(n))}
+        if id =? IN_dewy_iter_done {return fact_fresh(@s ntype(n))}
         let value=fact_new(@s fact_domain(ntype(n)) FactTerm(type=ntype(n)))
         if refine_active {
             let et=CaptureWord(types.ptr[fact_type(ntype(kid(n 0)))].elem)
@@ -3081,7 +3081,7 @@ fc_intrinsic=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     # (the library's `__take_at(xs i)` moves an element out, leaving its slot vacant: the
     # element as its stored type, whose contract held when it was stored, and the array
     # a new value of the same length)
-    if id =? IN.take_slot and nkids(n) =? 2 {
+    if id =? IN_take_slot and nkids(n) =? 2 {
         let a=kid(n 0)
         let index=fact_capture(kid(n 1) @s)
         let route=fact_route(a @s)
@@ -3095,7 +3095,7 @@ fc_intrinsic=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         fact_store_route(@s route fresh n true)
         return result
     }
-    if id =? IN.push or id =? IN.pop or id =? IN.clear or id =? IN.reserve or id =? IN.insert or id =? IN.remove {
+    if id =? IN_push or id =? IN_pop or id =? IN_clear or id =? IN_reserve or id =? IN_insert or id =? IN_remove {
         let a=kid(n 0)
         # Intrinsics lower value/selector operands before reacquiring the
         # receiver. Insertion evaluates its position before its value.
@@ -3103,23 +3103,23 @@ fc_intrinsic=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         let nk:CaptureWord=CaptureWord(nkids(n))
         loop i in [CaptureWord(1)..nk) {
             let captured=fact_capture(kid(n i) @s)
-            if i =? 1 or id not=? IN.insert {position=captured}
+            if i =? 1 or id not=? IN_insert {position=captured}
         }
-        if id =? IN.push and fact_push_frames.length >? 0 {fact_push_record(n @s position)}
-        if id =? IN.push and fact_key_push_frames.length >? 0 {fact_key_push_record(n @s position)}
-        if id =? IN.push and fact_arena_active {fact_arena_record_push(n @s a position)}
+        if id =? IN_push and fact_push_frames.length >? 0 {fact_push_record(n @s position)}
+        if id =? IN_push and fact_key_push_frames.length >? 0 {fact_key_push_record(n @s position)}
+        if id =? IN_push and fact_arena_active {fact_arena_record_push(n @s a position)}
         let route=fact_route(a @s)
         let base=fact_route_last(@s route)
         let length=fact_project(@s base (-1) false T_INT)
-        if id =? IN.reserve {return 0}
-        if (id =? IN.pop or id =? IN.remove) and fact_speculating =? 0 and (fact_policy =? 'RequireStatic' or fact_query) {fact_removal(n @s position length)}
+        if id =? IN_reserve {return 0}
+        if (id =? IN_pop or id =? IN_remove) and fact_speculating =? 0 and (fact_policy =? 'RequireStatic' or fact_query) {fact_removal(n @s position length)}
         let fresh=fact_new(@s FactBound() FactTerm(type=ntype(a)))
         let result:CaptureWord=0
         let plain=ownership_decls.length =? 0 or not ownership_fact_type(ntype(a))
-        if plain and (id =? IN.pop or id =? IN.remove and position not=? 0) {
+        if plain and (id =? IN_pop or id =? IN_remove and position not=? 0) {
             # (`pop()` takes the last element, `pop(i)` the one at i, read
             # before the removal)
-            let at_index=if id =? IN.pop {fact_arithmetic(@s a 'minus' length fact_constant(@s 1))} else {position}
+            let at_index=if id =? IN_pop {fact_arithmetic(@s a 'minus' length fact_constant(@s 1))} else {position}
             # (the element read as its stored type, as `xs[i]` reads it: a
             # refined element's contract held when it was stored)
             let at=fact_type(ntype(a))
@@ -3128,10 +3128,10 @@ fc_intrinsic=(n:CaptureWord @s:FactState):>int64=>$unsafe {
             if fact_arena_active {fact_arena_apply_array_read(@s n a result)}
         }
         let size=fact_new(@s FactBound(0 fact_length_max() reason='write' witness=n))
-        if id =? IN.clear {size=fact_constant(@s 0)}
+        if id =? IN_clear {size=fact_constant(@s 0)}
         else {
             let old=fact_bound(s length)
-            let delta:CaptureWord=if id =? IN.push or id =? IN.insert {1} else {-1}
+            let delta:CaptureWord=if id =? IN_push or id =? IN_insert {1} else {-1}
             if old.lo >=? 0 and (delta <? 0 or old.hi <? FACT_MAX) {
                 let lim:CaptureWord=fact_length_max()
                 let nlo:CaptureWord=CaptureWord(old.lo) + delta
@@ -3164,13 +3164,13 @@ fc_intrinsic=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         }
         # (once memberships are in play, any push keeps the elements below the old length:
         # a slot table's members, facts_membership)
-        if plain and id =? IN.push and (position not=? 0 or fact_apart_on) and fact_loops.length =? 0 and (tkind(fact_type(ntype(kid(n 1)))) =? 'array' or fact_apart_on) {
+        if plain and id =? IN_push and (position not=? 0 or fact_apart_on) and fact_loops.length =? 0 and (tkind(fact_type(ntype(kid(n 1)))) =? 'array' or fact_apart_on) {
             let pushed=if position not=? 0 {position} else {fact_fresh(@s ntype(kid(n 1)))}
             let appended=fact_replace(@s base length true pushed ntype(a))
             fresh=fact_replace(@s appended (-1) false size ntype(a))
         }
         else if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(fresh (-1) false size))}
-        if plain and id =? IN.push {
+        if plain and id =? IN_push {
             # push reacquires its receiver after evaluating the argument.
             # Only a known element of that value below its old length survives.
             # Visit the receiver's indexed projections, never the array itself.
@@ -3217,24 +3217,24 @@ fc_intrinsic=(n:CaptureWord @s:FactState):>int64=>$unsafe {
                 }
             }
         }
-        if ref_self_active and plain and (id =? IN.pop or id =? IN.remove) {fact_shrunk_elements(@s base fresh)}
+        if ref_self_active and plain and (id =? IN_pop or id =? IN_remove) {fact_shrunk_elements(@s base fresh)}
         fact_store_route(@s route fresh n true)
         return if result not=? 0 {result} else {fact_fresh(@s ntype(n))}
     }
     # `xs.extend(ys)` grows by ys's length, `truncate(k)` never grows,
     # `resize(k)` makes max(0, k): the operand first, then the receiver,
     # as push's.
-    if id =? IN.extend or id =? IN.truncate or id =? IN.resize {
+    if id =? IN_extend or id =? IN_truncate or id =? IN_resize {
         let operand=fact_capture(kid(n 1) @s)
         let a=kid(n 0)
-        if id =? IN.extend and fact_arena_active {fact_arena_record_push(n @s a operand true)}
+        if id =? IN_extend and fact_arena_active {fact_arena_record_push(n @s a operand true)}
         let route=fact_route(a @s)
         let base=fact_route_last(@s route)
         let length=fact_project(@s base (-1) false T_INT)
         let old=fact_bound(s length)
         let size:CaptureWord=0
-        if id =? IN.resize {size=fact_clamped(@s operand n)}
-        else if id =? IN.truncate {
+        if id =? IN_resize {size=fact_clamped(@s operand n)}
+        else if id =? IN_truncate {
             if fact_speculating =? 0 and (fact_policy =? 'RequireStatic' or fact_query) and files[pos_file(nodes.ptr[n].pos)].is_dewy {
                 let zero=fact_constant(@s 0)
                 let c=fact_compare(s 'ge' operand zero)
@@ -3258,7 +3258,7 @@ fc_intrinsic=(n:CaptureWord @s:FactState):>int64=>$unsafe {
                     if prior <=? 0 {continue}
                     let term=fact_terms[prior]
                     if term.op not=? 'eof' or term.b not=? operand or term.a <=? 0 or term.origin <=? 0 {continue}
-                    if nodes.ptr[term.origin].kind not=? 'intrinsic' or nodes.ptr[term.origin].aux not=? int32(int64(IN.truncate)) {continue}
+                    if nodes.ptr[term.origin].kind not=? 'intrinsic' or nodes.ptr[term.origin].aux not=? int32(int64(IN_truncate)) {continue}
                     if fact_compare(s 'eq' term.a length) not=? 1 {continue}
                     fact_difference(@s size prior 0 n)
                     fact_difference(@s prior size 0 n)
@@ -3302,16 +3302,16 @@ fc_intrinsic=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         }
         let fresh=fact_new(@s FactBound() FactTerm(type=ntype(a)))
         if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(fresh (-1) false size))}
-        if ref_self_active and id =? IN.truncate and (ownership_decls.length =? 0 or not ownership_fact_type(ntype(a))) {fact_shrunk_elements(@s base fresh)}
+        if ref_self_active and id =? IN_truncate and (ownership_decls.length =? 0 or not ownership_fact_type(ntype(a))) {fact_shrunk_elements(@s base fresh)}
         # Extending an empty value copies exactly the evaluated source.
         # Keep its key provenance and element inventory, never its mutable
         # place or exact positions. Hooked copies retain no such evidence.
         # O(1) indexed transfer, demanded by a later element consumer.
-        if id =? IN.extend and not old.wide and old.lo =? 0 and old.hi =? 0 and (ownership_decls.length =? 0 or not ownership_fact_type(ntype(a))) {
+        if id =? IN_extend and not old.wide and old.lo =? 0 and old.hi =? 0 and (ownership_decls.length =? 0 or not ownership_fact_type(ntype(a))) {
             fact_keys_copy(@s operand fresh)
             fact_permuted_elements(@s operand fresh)
         }
-        if id =? IN.extend and (ownership_decls.length =? 0 or not ownership_fact_type(ntype(a))) {
+        if id =? IN_extend and (ownership_decls.length =? 0 or not ownership_fact_type(ntype(a))) {
             let kept_elems:array<FactProjection>=[]
             let epi=fact_projection_first(s base)
             loop epi >=? 0 {
@@ -3363,13 +3363,13 @@ fc_intrinsic=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         fact_store_route(@s route fresh n true)
         return fact_fresh(@s ntype(n))
     }
-    if id =? IN.panic or id =? IN.unreachable {
+    if id =? IN_panic or id =? IN_unreachable {
         # Never returns: its message is evaluated, then the path ends.
         loop j in [CaptureWord(0)..nkids(n)) {fact_capture(kid(n j) @s);}
         s.live=false
         return 0
     }
-    if id =? IN.assert and node_aux2(nodes.ptr[n].op_ext) =? int32(RANGE_EXHAUSTION) {
+    if id =? IN_assert and node_aux2(nodes.ptr[n].op_ext) =? int32(RANGE_EXHAUSTION) {
         let no_s=FactState(live=false)
         fact_cond_out(kid(n 0) @s @no_s true (fact_speculating =? 0) true);
         if fact_speculating =? 0 {
@@ -3394,7 +3394,7 @@ fc_intrinsic=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         }
         return 0
     }
-    if id =? IN.static_assert {
+    if id =? IN_static_assert {
         if nkids(n) =? 0 or fact_speculating >? 0 {return 0}
         if fact_try_active {fact_try_aborted=true; return 0}
         fact_validated[n]=true
@@ -3415,7 +3415,7 @@ fc_intrinsic=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         if not paths.yes.live or paths.no.live {wit_assertion(kid(n 0) (if nkids(n) >? 1 {kid(n 1)} else {0}) paths s)}
         return 0
     }
-    if id =? IN.assert and node_aux2(nodes.ptr[n].op_ext) =? int32(UNPACK_OBLIGATION) and fact_speculating =? 0 and nkids(n) >? 0 {
+    if id =? IN_assert and node_aux2(nodes.ptr[n].op_ext) =? int32(UNPACK_OBLIGATION) and fact_speculating =? 0 and nkids(n) >? 0 {
         if fact_try_active {fact_try_aborted=true; return 0}
         # (an unpacking's or a spread's length: proven, its check goes; unproven, it stays
         # where the scope allows a runtime check, and is an error elsewhere)
@@ -3424,7 +3424,7 @@ fc_intrinsic=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         let paths=fact_condition(kid(n 0) s)
         fact_query=false
         if paths.yes.live and not paths.no.live {
-            nodes.ptr[n].aux=int32(int64(IN.static_assert))
+            nodes.ptr[n].aux=int32(int64(IN_static_assert))
             set_list(n [])
             return 0
         }
@@ -3434,11 +3434,11 @@ fc_intrinsic=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         s=paths.yes
         return 0
     }
-    if id =? IN.runtime_assert or id =? IN.assert {
+    if id =? IN_runtime_assert or id =? IN_assert {
         let no_s=FactState(live=false)
-        let want_no=fact_speculating =? 0 and id =? IN.runtime_assert and fact_try_active
+        let want_no=fact_speculating =? 0 and id =? IN_runtime_assert and fact_try_active
         fact_cond_out(kid(n 0) @s @no_s true want_no true);
-        if fact_speculating =? 0 and id =? IN.runtime_assert {
+        if fact_speculating =? 0 and id =? IN_runtime_assert {
             if fact_try_active {
                 if not s.live {fact_try_aborted=true; return 0}
                 if no_s.live {fact_try_saw_rassert=true}
@@ -4450,7 +4450,7 @@ fc_seed=(guard:CaptureWord n:CaptureWord op:CaptureWord k:CaptureWord):>bool=>$u
     if nodes.ptr[arm].kind not=? 'block' or nkids(arm) not=? 1 {return false}
     let st=kid(arm 0)
     let base=CaptureWord(nodes.ptr[st].a)
-    if op =? 71 {return nodes.ptr[st].kind =? 'exprstmt' and nodes.ptr[base].kind =? 'intrinsic' and nodes.ptr[base].aux =? int32(int64(IN.panic))}
+    if op =? 71 {return nodes.ptr[st].kind =? 'exprstmt' and nodes.ptr[base].kind =? 'intrinsic' and nodes.ptr[base].aux =? int32(int64(IN_panic))}
     if nodes.ptr[st].kind not=? 'return_' or nodes.ptr[base].kind not=? 'array' or nodes.ptr[base].b not=? 0 or nkids(base) not=? 1 << k {return false}
     loop i in [0..nkids(base)) {
         let v=kid(base i)
@@ -4471,7 +4471,7 @@ fc_single_push=(lp:CaptureWord out:CaptureWord):>bool=>$unsafe {
     let st=kid(block (nkids(block)-1))
     if nodes.ptr[st].kind not=? 'exprstmt' {return false}
     let push=CaptureWord(nodes.ptr[st].a)
-    if nodes.ptr[push].kind not=? 'intrinsic' or nodes.ptr[push].aux not=? int32(int64(IN.push)) or nkids(push) not=? 2 or fc_order_local(kid(push 0)) not=? out {return false}
+    if nodes.ptr[push].kind not=? 'intrinsic' or nodes.ptr[push].aux not=? int32(int64(IN_push)) or nkids(push) not=? 2 or fc_order_local(kid(push 0)) not=? out {return false}
     let val=kid(push 1)
     if nkids(block) =? 2 {
         let d=kid(block 0)
@@ -4522,7 +4522,7 @@ fc_index_copy=(f:CaptureWord):>bool=>$unsafe {
     if nodes.ptr[read].kind not=? 'index' or ntype(read) not=? T_MATH_INT or fc_order_local(CaptureWord(nodes.ptr[read].a)) not=? source or not fc_scan_read(read @fuel) {return false}
     if nodes.ptr[write].kind not=? 'index' or nodes.ptr[write].aux not=? 0 or ntype(write) not=? T_MATH_INT or fc_order_local(CaptureWord(nodes.ptr[write].a)) not=? out or nkids(write) not=? 1 or kid(write 0) not=? nodes.ptr[write].b {return false}
     let pos=kid(write 0)
-    if nodes.ptr[pos].kind =? 'conv' and nodes.ptr[pos].aux =? int32(int64(CV.fixed_store)) {pos=CaptureWord(nodes.ptr[pos].a)}
+    if nodes.ptr[pos].kind =? 'conv' and nodes.ptr[pos].aux =? int32(int64(CV_fixed_store)) {pos=CaptureWord(nodes.ptr[pos].a)}
     if not fc_scan_read(pos @fuel) {return false}
     true
 }
@@ -4581,7 +4581,7 @@ fc_doubling_prior=(f:CaptureWord half:CaptureWord):>CaptureWord=>$unsafe {
     loop step in [lp twice] {
         if step =? twice and nodes.ptr[step].kind =? 'exprstmt' {
             let extend=CaptureWord(nodes.ptr[step].a)
-            if nodes.ptr[extend].kind not=? 'intrinsic' or nodes.ptr[extend].aux not=? int32(int64(IN.extend)) or nkids(extend) not=? 2 or fc_order_local(kid(extend 0)) not=? out or fc_order_local(kid(extend 1)) not=? out {return 0}
+            if nodes.ptr[extend].kind not=? 'intrinsic' or nodes.ptr[extend].aux not=? int32(int64(IN_extend)) or nkids(extend) not=? 2 or fc_order_local(kid(extend 0)) not=? out or fc_order_local(kid(extend 1)) not=? out {return 0}
             continue
         }
         if nodes.ptr[step].kind not=? 'for_' or nodes.ptr[step].aux not=? 0 or nodes.ptr[step].c not=? 0 or not fc_single_push(step out) {return 0}
@@ -4689,9 +4689,9 @@ fc_progress_table=(f:CaptureWord @links:bool):>bool=>$unsafe {
     let test=CaptureWord(nodes.ptr[lp].a)
     if nodes.ptr[test].kind not=? 'binary' or nodes.ptr[test].aux not=? 0 or node_op(nodes.ptr[test].op_ext) not=? 71 or fc_order_local(CaptureWord(nodes.ptr[test].a)) not=? j {return false}
     let end_=CaptureWord(nodes.ptr[test].b)
-    if nodes.ptr[end_].kind =? 'conv' and nodes.ptr[end_].aux =? int32(int64(CV.int_)) and ntype(end_) =? T_MATH_INT {end_=CaptureWord(nodes.ptr[end_].a)}
+    if nodes.ptr[end_].kind =? 'conv' and nodes.ptr[end_].aux =? int32(int64(CV_int_)) and ntype(end_) =? T_MATH_INT {end_=CaptureWord(nodes.ptr[end_].a)}
     if nkids(end_) not=? 1 or fc_order_local(kid(end_ 0)) not=? nodes.ptr[input].sym {return false}
-    if not (nodes.ptr[end_].kind =? 'intrinsic' and nodes.ptr[end_].aux =? int32(int64(IN.len)) and tkind(ntype(kid(end_ 0))) =? 'array' or nodes.ptr[end_].kind =? 'call' and fact_library_call(end_ "__dewy_string_length") and ntype(kid(end_ 0)) =? T_STR) {return false}
+    if not (nodes.ptr[end_].kind =? 'intrinsic' and nodes.ptr[end_].aux =? int32(int64(IN_len)) and tkind(ntype(kid(end_ 0))) =? 'array' or nodes.ptr[end_].kind =? 'call' and fact_library_call(end_ "__dewy_string_length") and ntype(kid(end_ 0)) =? T_STR) {return false}
     let block=CaptureWord(nodes.ptr[lp].b)
     if nodes.ptr[block].kind not=? 'block' or nkids(block) <? 2 {return false}
     let at=nkids(block)-2
@@ -4701,7 +4701,7 @@ fc_progress_table=(f:CaptureWord @links:bool):>bool=>$unsafe {
     let st=kid(block (at+1-shift))
     if nodes.ptr[st].kind not=? 'exprstmt' {return false}
     let push=CaptureWord(nodes.ptr[st].a)
-    if not (    nodes.ptr[push].kind =? 'intrinsic' and nodes.ptr[push].aux =? int32(int64(IN.push)) and nkids(push) =? 2 and fc_order_local(kid(push 0)) =? out and fc_scan_read(kid(push 1) @fuel)) {return false}
+    if not (    nodes.ptr[push].kind =? 'intrinsic' and nodes.ptr[push].aux =? int32(int64(IN_push)) and nkids(push) =? 2 and fc_order_local(kid(push 0)) =? out and fc_scan_read(kid(push 1) @fuel)) {return false}
     if nkids(seed) =? 1 and fc_exact_literal(kid(seed 0) 0) and fc_exact_literal(start 1) and (fc_exact_literal(kid(push 1) 0) or aux >? 0 and fc_order_local(kid(push 1)) =? aux) {
         let raised=false
         loop i in [0..at) {if not fc_link_step(kid(block i) aux out @raised) {return true}}
@@ -4773,8 +4773,8 @@ fc_get_index_source=(n:CaptureWord):>int64=>$unsafe {
     if nkids(n) not=? 2 {return 0}
     let arg=kid(n 1)
     if nodes.ptr[arg].kind not=? 'conv' {return 0}
-    let cast=if nodes.ptr[arg].aux =? int32(int64(CV.int_)) and fact_type(ntype(arg)) =? T_INT {CaptureWord(nodes.ptr[arg].a)} else {arg}
-    if nodes.ptr[cast].kind not=? 'conv' or nodes.ptr[cast].aux not=? int32(int64(CV.saturate_int)) {return 0}
+    let cast=if nodes.ptr[arg].aux =? int32(int64(CV_int_)) and fact_type(ntype(arg)) =? T_INT {CaptureWord(nodes.ptr[arg].a)} else {arg}
+    if nodes.ptr[cast].kind not=? 'conv' or nodes.ptr[cast].aux not=? int32(int64(CV_saturate_int)) {return 0}
     let target=fact_type(ntype(cast))
     if types.ptr[target].kind not=? 'int_' or not types.ptr[target].sign or types.ptr[target].bits not=? 64 {return 0}
     let source=CaptureWord(nodes.ptr[cast].a)
@@ -5197,7 +5197,7 @@ fc_coalesce_iflet=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe 
         let optional=prune(ntype(CaptureWord(nodes.ptr[n].a)))
         let payload=if tkind(optional) =? 'opt' {prune(telem(optional))} else {0}
         let fallback=CaptureWord(nodes.ptr[n].b)
-        let checked=nodes.ptr[fallback].kind =? 'conv' and nodes.ptr[fallback].aux =? int32(int64(CV.refinement)) and prune(CaptureWord(node_aux2(nodes.ptr[fallback].op_ext))) =? payload
+        let checked=nodes.ptr[fallback].kind =? 'conv' and nodes.ptr[fallback].aux =? int32(int64(CV_refinement)) and prune(CaptureWord(node_aux2(nodes.ptr[fallback].op_ext))) =? payload
         if payload not=? 0 and tkind(payload) =? 'refined' and (fallback_dead or checked or prune(ntype(fallback)) =? payload) {ref_assume(payload joined [] @s)}
     }
     return joined
@@ -5626,7 +5626,7 @@ from p"facts_pushes.dewy" import (FACT_COLUMN_STEP fact_column_difference)
 # Indexed lookups only, on demand from string search.
 fc_ascii_bytes=(n:CaptureWord base:CaptureWord @back:FactState @s:FactState):>void=>$unsafe {
     let a=CaptureWord(nodes.ptr[n].a)
-    if nodes.ptr[a].kind not=? 'intrinsic' or nodes.ptr[a].aux not=? int32(int64(IN.to_bytes)) or nkids(a) not=? 1 {return}
+    if nodes.ptr[a].kind not=? 'intrinsic' or nodes.ptr[a].aux not=? int32(int64(IN_to_bytes)) or nkids(a) not=? 1 {return}
     let src=kid(a 0)
     let l=CaptureWord(nodes.ptr[n].sym)
     if fc_order_local(src) <=? 0 or ntype(src) not=? T_STR or l <=? 0 or CaptureWord(locals.ptr[l].flags) & (LF_ASSIGNED | LF_ADDR | LF_ALIAS | LF_SHARED | LF_CAPTURED | LF_EXPOSED) not=? 0 {return}
@@ -5657,8 +5657,8 @@ fc_scan_read=(n:CaptureWord @budget:CaptureWord):>bool=>$unsafe {
         <'ident'> => fc_order_local(n) >? 0
         <'int_lit'|'bool_lit'> => true
         <'not_'> => fc_scan_read(a @budget)
-        <'conv'> => nodes.ptr[n].aux =? int32(int64(CV.int_)) and fc_scan_read(a @budget)
-        <'intrinsic'> => nodes.ptr[n].aux =? int32(int64(IN.len)) and nkids(n) =? 1 and fc_scan_read(kid(n 0) @budget)
+        <'conv'> => nodes.ptr[n].aux =? int32(int64(CV_int_)) and fc_scan_read(a @budget)
+        <'intrinsic'> => nodes.ptr[n].aux =? int32(int64(IN_len)) and nkids(n) =? 1 and fc_scan_read(kid(n 0) @budget)
         <'index'> => nodes.ptr[n].aux =? 0 and nkids(n) =? 1 and b =? kid(n 0) and tkind(ntype(a)) =? 'array' and fc_scan_read(a @budget) and fc_scan_read(b @budget)
         <'and_'|'or_'|'binary'> => nodes.ptr[n].aux =? 0 and fc_scan_read(a @budget) and fc_scan_read(b @budget)
         _ => false
@@ -5669,7 +5669,7 @@ fc_scan_guard=(n:CaptureWord @budget:CaptureWord):>bool=>$unsafe {
 }
 fc_scan_index=(n:CaptureWord):>CaptureWord=>$unsafe {
     let a=n
-    if nodes.ptr[a].kind =? 'conv' and nodes.ptr[a].aux =? int32(int64(CV.int_)) and ntype(a) =? T_INT {a=CaptureWord(nodes.ptr[a].a)}
+    if nodes.ptr[a].kind =? 'conv' and nodes.ptr[a].aux =? int32(int64(CV_int_)) and ntype(a) =? T_INT {a=CaptureWord(nodes.ptr[a].a)}
     if ntype(a) not=? T_MATH_INT and ntype(a) not=? T_INT {return 0}
     fc_order_local(a)
 }
@@ -5732,7 +5732,7 @@ fc_ascii_pushes=(n:CaptureWord @s:FactState):>CaptureWord=>$unsafe {
     if nodes.ptr[body].kind not=? 'block' or nkids(body) <? 4 {return 0}
     let push=kid(body nkids(body) - 1)
     if nodes.ptr[push].kind =? 'exprstmt' {push=CaptureWord(nodes.ptr[push].a)}
-    if nodes.ptr[push].kind not=? 'intrinsic' or nodes.ptr[push].aux not=? int32(int64(IN.push)) or nkids(push) not=? 2 or ntype(kid(push 1)) not=? T_STR {return 0}
+    if nodes.ptr[push].kind not=? 'intrinsic' or nodes.ptr[push].aux not=? int32(int64(IN_push)) or nkids(push) not=? 2 or ntype(kid(push 1)) not=? T_STR {return 0}
     let a=fc_order_local(kid(push 0))
     let l=fc_order_local(kid(push 1))
     if not fc_scan_private(a) or not fc_scan_private(l) or CaptureWord(locals.ptr[l].flags) & LF_ASSIGNED not=? 0 {return 0}
@@ -5901,7 +5901,7 @@ fc_min_width=(n:CaptureWord base:CaptureWord @s:FactState):>void=>$unsafe {
     if not fc_scan_private(l) or ntype(target) not=? T_INT or nodes.ptr[call].kind not=? 'call' or nkids(call) not=? 2 or not fact_prelude_call(call "min") {return}
     let j=if fc_order_local(kid(call 0)) =? l {1} else if fc_order_local(kid(call 1)) =? l {0} else {return}
     let length=kid(call j)
-    if nodes.ptr[length].kind not=? 'intrinsic' or nodes.ptr[length].aux not=? int32(int64(IN.len)) or nkids(length) not=? 1 or nodes.ptr[n].sym <=? 0 or fc_order_local(kid(length 0)) not=? nodes.ptr[n].sym {return}
+    if nodes.ptr[length].kind not=? 'intrinsic' or nodes.ptr[length].aux not=? int32(int64(IN_len)) or nkids(length) not=? 1 or nodes.ptr[n].sym <=? 0 or fc_order_local(kid(length 0)) not=? nodes.ptr[n].sym {return}
     let v=fact_read(@s target)
     if v >? 0 and fact_slot(s base) >=? 0 {
         fact_hull_owner=fact_owner
@@ -5948,7 +5948,7 @@ fc_prefix_pair=(n:CaptureWord block:CaptureWord pos:CaptureWord source:CaptureWo
     if nodes.ptr[decl].kind not=? 'vardecl' or nodes.ptr[test].kind not=? 'if_' or nodes.ptr[test].c not=? 0 {return 0}
     let ordinal=CaptureWord(nodes.ptr[decl].sym)
     let init=CaptureWord(nodes.ptr[decl].b)
-    if ordinal <=? 0 or nodes.ptr[init].kind not=? 'conv' or nodes.ptr[init].aux not=? int32(int64(CV.int_)) or ntype(init) not=? T_MATH_INT {return 0}
+    if ordinal <=? 0 or nodes.ptr[init].kind not=? 'conv' or nodes.ptr[init].aux not=? int32(int64(CV_int_)) or ntype(init) not=? T_MATH_INT {return 0}
     let add=CaptureWord(nodes.ptr[init].a)
     if nodes.ptr[add].kind not=? 'binary' or nodes.ptr[add].aux not=? 0 or node_op(nodes.ptr[add].op_ext) not=? int32(58) or fc_order_local(CaptureWord(nodes.ptr[add].a)) not=? nodes.ptr[n].c {return 0}
     let zero=CaptureWord(nodes.ptr[add].b)
