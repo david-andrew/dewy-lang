@@ -29,7 +29,7 @@ A pin that needs a third live build may converge on that generation.
 
 Dewy modules import the library, each other and Jo bridges. Decision #140's
 import cycle lets Dewy call Jo directly. The host records and bindings in
-`host_binds.jo` initialize after the storage they reference. Leaf probes
+`host_binds.dewy` initialize after the storage they reference. Leaf probes
 exercise these interfaces against recorded outcomes in both build modes.
 The landing guard checks live-only sources, named behavior tests for changed
 leaves and a fixed point built from the pinned seed.

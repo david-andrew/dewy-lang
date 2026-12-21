@@ -1,5 +1,5 @@
 """Channel waits the deadlock analysis cannot decide are warnings, never errors
-(compiler/deadlock.jo); ordinary channel programs get none."""
+(compiler/deadlock.dewy); ordinary channel programs get none."""
 import subprocess
 
 from tests.support import compiler  # noqa: F401

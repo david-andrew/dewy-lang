@@ -377,7 +377,7 @@ monitored `Deadlock` scopes and STM. (`$no_deadlocks` certificates: see below.)
     (`lock_all(accounts[i] accounts[j])`).
   - An array of locks of unknown length is not supported yet: there is no
     surface for a dynamic number of places.
-- **Analysis** (`compiler/deadlock.jo`).
+- **Analysis** (`compiler/deadlock.dewy`).
   - Lock identities are abstract locations: a global, the declaration that
     made the handle, a parameter (symbolic, substituted at each call), or a
     local; then a route of fields and elements. Copies, places and captures
@@ -439,7 +439,7 @@ Built: bounded channels and their waits in the default analysis. Not built:
   - Both waits are `blocks` (a `parallel` body cannot use them) and cancellation
     points, level-triggered: in a canceled scope they give `Canceled` even when
     they would not wait.
-- **Analysis** (`compiler/deadlock.jo`, "channel waits").
+- **Analysis** (`compiler/deadlock.dewy`, "channel waits").
   - Each task is read as its waits in order: the program's thread (top-level
     code, then `main`) and every task spawned, walked where it is spawned with
     the relevant calls inlined, so a handle given down calls or captured is the

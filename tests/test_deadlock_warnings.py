@@ -1,4 +1,4 @@
-"""Undecided deadlock cases are warnings, never errors (compiler/deadlock.jo); programs without
+"""Undecided deadlock cases are warnings, never errors (compiler/deadlock.dewy); programs without
 locks or polling get none."""
 import subprocess
 

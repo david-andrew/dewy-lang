@@ -320,7 +320,7 @@ generated programs.
 
 ## Source layout and bootstrap
 
-- `compiler/frontend.jo` dispatches Dewy and implementation-language source.
+- `compiler/frontend.dewy` forces a declaration's lazy body on demand.
 - The live compiler uses Dewy for the frontend, checker, optimizer and code generation.
   Jo modules provide shared storage, opcode tables and platform bridges.
 - `lib/` contains containers, platform support, graphics, input, audio and other
