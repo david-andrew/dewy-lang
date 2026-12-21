@@ -26,11 +26,12 @@ const LF_MUTPARAM = 128
 const LK_INST = 0
 enum CV: none_, int_, refinement
 enum IN: none_, len, push, pop, reserve, clear, truncate, arrcap, arrdata, panic, assert, static_assert, runtime_assert, print
-enum HK: copy, drop
+const HK_copy = 0
+const HK_drop = 1
 struct LFunc:
     kind: int
     inst: int
-    hkind: HK
+    hkind: int
     htype: int
     name: str
 struct SrcFile:
@@ -48,7 +49,7 @@ variants: Variant[]
 types: TypeInfo[] = [TypeInfo()]
 opt_release = false
 files: SrcFile[] = [SrcFile(false), SrcFile(true)]
-lfuncs: LFunc[] = [LFunc(LK_INST, 0, .copy, 0, "base")]
+lfuncs: LFunc[] = [LFunc(LK_INST, 0, HK_copy, 0, "base")]
 ir: IrFn
 stack_closure_params: {int: bool} = {}
 unshareable: {int: bool} = {}
@@ -241,7 +242,7 @@ main = ():
     callback_scan(deep_call, 3, scan_known, 9)
     show()
     # Preparing a whole program: none in a Dewy file, then one with a lambda and known callers.
-    lfuncs = [LFunc(LK_INST, 0, .copy, 0, "base")]
+    lfuncs = [LFunc(LK_INST, 0, HK_copy, 0, "base")]
     fns = [FnInst()]
     stack_closure_params[1] = true
     jo_decl = fresh(.fn_); nodes[jo_decl].pos = 1

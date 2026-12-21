@@ -5,7 +5,7 @@ from p"lower_primitives.dewy" import (e_daddr e_gaddr global_addr_off lf_helper 
 from p"lower_closures.dewy" import (closure_scalar_environment drop_stack_closure)
 from p"debug_scopes.dewy" import (debug_scope_push)
 from p"ir.dewy" import (A_RC1 M_FLOAT M_HDR M_SIGNED VF VI VS dbg_on ir ir_cold ir_pos)
-from p"lower.jo" import (BOX_HDR BuildItem HK LowerTypePlan LowerZero Place TempItem VC_AGG VC_FLT VC_INT VC_VOID Val arg_snapshots box_dflt_data building cond_depth ctl env_v lop_watch lower_epoch lower_has_nops lower_mark_serial lower_planning lower_types lower_zeros mt_active_off opt_release pinned_box pinned_type ro_starts rodata scope_defers scope_locals tl_cond tl_items tl_nop tl_values zero_ctls zero_state zero_wait)
+from p"lower.dewy" import (BOX_HDR BuildItem HK_arrcopy HK_arrrel HK_arruniq HK_boxrel HK_boxuniq HK_copy HK_drop HK_owner_boxcopy LowerTypePlan LowerZero Place TempItem VC_AGG VC_FLT VC_INT VC_VOID Val arg_snapshots box_dflt_data building cond_depth ctl env_v lop_watch lower_epoch lower_has_nops lower_mark_serial lower_planning lower_types lower_zeros mt_active_off opt_release pinned_box pinned_type ro_starts rodata scope_defers scope_locals tl_cond tl_items tl_nop tl_values zero_ctls zero_state zero_wait)
 from p"ir.dewy" import (CALL_IF_SHARED CALL_RC_DEC CALL_RC_INC CALL_STUB)
 from p"checker_state.dewy" import (SK local_env_off local_outer local_vreg prelude_sym)
 from p"checks_thin.dewy" import (jd)
@@ -373,8 +373,8 @@ release=(v:LSWord t0:LSWord):>void=>$unsafe {
     release_call(v t);
 }
 release_call=(v:LSWord t:LSWord):>void=>$unsafe {
-    if types.ptr[t].kind =? 'array' and is_managed(LSWord(types.ptr[t].elem)) {e_call1(lf_helper(HK.arrrel t 0) v -1);}
-    else if types.ptr[t].kind =? 'box' {e_call1(lf_helper(HK.boxrel t 0) v -1);}
+    if types.ptr[t].kind =? 'array' and is_managed(LSWord(types.ptr[t].elem)) {e_call1(lf_helper(HK_arrrel t 0) v -1);}
+    else if types.ptr[t].kind =? 'box' {e_call1(lf_helper(HK_boxrel t 0) v -1);}
     else {
         let dlf:LSWord=if not fused_on and lower_rc_epoch =? lower_epoch and lower_rc_dec_lf >=? 0 {lower_rc_dec_lf} else {
             let r0=rt("__rc_dec")
@@ -402,7 +402,7 @@ drop_at=(addr:LSWord t0:LSWord):>void=>$unsafe {
         return
     }
     env_guard(addr t);
-    e_call1(lf_helper(HK.drop t 0) addr -1);
+    e_call1(lf_helper(HK_drop t 0) addr -1);
     if env_guarded(t) {endc();}
 }
 copy_at=(addr:LSWord t0:LSWord):>void=>$unsafe {
@@ -415,7 +415,7 @@ copy_at=(addr:LSWord t0:LSWord):>void=>$unsafe {
         return
     }
     env_guard(addr t);
-    e_call1(lf_helper(HK.copy t 0) addr -1);
+    e_call1(lf_helper(HK_copy t 0) addr -1);
     if env_guarded(t) {endc();}
 }
 env_guarded=(t:LSWord):>bool=>$unsafe {
@@ -427,13 +427,13 @@ env_guard=(addr:LSWord t:LSWord):>void=>$unsafe {
 }
 copy_ref=(v:LSWord t:LSWord):>int64=>$unsafe {
     if ownership_type(t) {
-        if tkind(t) =? 'array' {return e_call1(lf_helper(HK.arrcopy t 0) v VI)}
-        if tkind(t) =? 'box' {return e_call1(lf_helper(HK.owner_boxcopy t 0) v VI)}
+        if tkind(t) =? 'array' {return e_call1(lf_helper(HK_arrcopy t 0) v VI)}
+        if tkind(t) =? 'box' {return e_call1(lf_helper(HK_owner_boxcopy t 0) v VI)}
     }
     retain(v t);
     let k=types.ptr[prune(t)].kind
     if (k =? 'array' or k =? 'box') and type_has_fn(t) {
-        return e_call1(lf_helper((if k =? 'array' {HK.arruniq} else {HK.boxuniq}) t 0) v VI)
+        return e_call1(lf_helper((if k =? 'array' {HK_arruniq} else {HK_boxuniq}) t 0) v VI)
     }
     return v
 }
@@ -854,7 +854,7 @@ box_unique=(slot:LSWord t:LSWord):>int64=>$unsafe {
     let bt=mk_box(t)
     if not opt_release {
         # (one call, which the code generator skips for a box with one reference: CALL_IF_SHARED)
-        let q=e_call1(lf_helper(HK.boxuniq bt 0) p VI)
+        let q=e_call1(lf_helper(HK_boxuniq bt 0) p VI)
         ir.code.ptr[ir.code.length - 1].c = CALL_IF_SHARED;
         e_store(slot 0 q ptr_size);
         return e_addi(q BOX_HDR)
@@ -862,7 +862,7 @@ box_unique=(slot:LSWord t:LSWord):>int64=>$unsafe {
     let r=vreg(VI)
     e_mov(r p);
     iff(e_bin('ne' VI hdr_load(p 0) e_iconst(1)));
-    let q=e_call1(lf_helper(HK.boxuniq bt 0) p VI)
+    let q=e_call1(lf_helper(HK_boxuniq bt 0) p VI)
     ir.code.ptr[ir.code.length - 1].c = CALL_STUB;
     e_mov(r q);
     e_store(slot 0 r ptr_size);
@@ -958,14 +958,14 @@ arr_unique=(slot_addr_or_place:Place at:LSWord):>void=>$unsafe {
     # line, every element write cost a call, half of nbody's time)
     let p=read_place(slot_addr_or_place at)
     if not opt_release {
-        let np0=e_call1(lf_helper(HK.arruniq at 0) p VI)
+        let np0=e_call1(lf_helper(HK_arruniq at 0) p VI)
         ir.code.ptr[ir.code.length - 1].c = CALL_IF_SHARED;
         write_place(slot_addr_or_place at np0);
         return
     }
     iff(e_bin('ne' VI p e_iconst(0)));
     iff(e_bin('ne' VI hdr_load(p 0) e_iconst(1)));
-    let np=e_call1(lf_helper(HK.arruniq at 0) p VI)
+    let np=e_call1(lf_helper(HK_arruniq at 0) p VI)
     ir.code.ptr[ir.code.length - 1].c = CALL_STUB;
     write_place(slot_addr_or_place at np);
     endc();
@@ -975,7 +975,7 @@ arr_unique=(slot_addr_or_place:Place at:LSWord):>void=>$unsafe {
 arr_unique_val=(slot_addr_or_place:Place at:LSWord):>int64=>$unsafe {
     let p=read_place(slot_addr_or_place at)
     if not opt_release {
-        let np0=e_call1(lf_helper(HK.arruniq at 0) p VI)
+        let np0=e_call1(lf_helper(HK_arruniq at 0) p VI)
         ir.code.ptr[ir.code.length - 1].c = CALL_IF_SHARED;
         write_place(slot_addr_or_place at np0);
         return np0
@@ -984,7 +984,7 @@ arr_unique_val=(slot_addr_or_place:Place at:LSWord):>int64=>$unsafe {
     e_mov(r p);
     iff(e_bin('ne' VI p e_iconst(0)));
     iff(e_bin('ne' VI hdr_load(p 0) e_iconst(1)));
-    let np=e_call1(lf_helper(HK.arruniq at 0) p VI)
+    let np=e_call1(lf_helper(HK_arruniq at 0) p VI)
     ir.code.ptr[ir.code.length - 1].c = CALL_STUB;
     e_mov(r np);
     write_place(slot_addr_or_place at np);
@@ -999,7 +999,7 @@ arr_unique_or_empty=(slot_addr_or_place:Place at:LSWord empty_off:LSWord):>int64
     iff(e_bin('ne' VI p e_iconst(0)));
     e_mov(r p);
     iff(e_bin('ne' VI hdr_load(p 0) e_iconst(1)));
-    let np=e_call1(lf_helper(HK.arruniq at 0) p VI)
+    let np=e_call1(lf_helper(HK_arruniq at 0) p VI)
     ir.code.ptr[ir.code.length - 1].c = CALL_STUB;
     e_mov(r np);
     write_place(slot_addr_or_place at np);

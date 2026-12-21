@@ -21,7 +21,7 @@ def test_lower_entries_twins(compiler, tmp_path, monkeypatch):
 
 def test_lower_entries_reset(compiler, tmp_path, monkeypatch):
     driver = r'''use 'main.jo'
-use 'lower.jo'
+use 'lower.dewy'
 use 'lower_entries.dewy'
 use 'check_constant.dewy'
 main = ():

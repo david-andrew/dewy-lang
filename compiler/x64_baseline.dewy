@@ -45,7 +45,7 @@ from p"fused.dewy" import (fused_on)
 from p"integer_conversions.dewy" import (integer_constant)
 from p"ir.dewy" import (ir_lines ir_pos ir_positions)
 from p"ir_builders.dewy" import (ir_line_fill)
-from p"lower.jo" import (BOX_HDR HK LF_ELEMENTVIEW LF_HELDVIEW LK_HELPER LK_INST VC_AGG VC_FLT VC_INT VC_VOID cur_fn global_off lfuncs lower_epoch mt_active_off once_slots ro_starts rodata stack_closure_passed)
+from p"lower.dewy" import (BOX_HDR HK_arrrel HK_arruniq HK_boxdrop HK_boxrel HK_boxuniq HK_copy HK_drop HK_envcopy HK_envdrop HK_eq HK_stackenvdrop HK_thunk LF_ELEMENTVIEW LF_HELDVIEW LK_HELPER LK_INST VC_AGG VC_FLT VC_INT VC_VOID cur_fn global_off lfuncs lower_epoch mt_active_off once_slots ro_starts rodata stack_closure_passed)
 from p"lower_analysis.dewy" import (assign_rhs_effects borrow_may_change fn_leaves_globals index_stable lpath_key lpath_root may_write_heap may_write_root mentions_local mut_alias_check mut_alias_check_span place_text place_var same_var shares_mut_root write_root)
 from p"lower_closure_borrow.dewy" import (closure_borrow_param)
 from p"lower_closures.dewy" import (closure_env_shareable env_layout spawn_owned_capture stack_closure_local)
@@ -770,7 +770,7 @@ bl_rc_dec_ty=(t0:BlWord):>void=>$unsafe {
     }
     let t=quantity_base(t0)
     let k=types.ptr[t].kind
-    let custom_lf:XWord=if k =? 'array' and is_managed(BlWord(types.ptr[t].elem)) {XWord(lf_helper(HK.arrrel t 0))} else if k =? 'box' {XWord(lf_helper(HK.boxrel t 0))} else {-1}
+    let custom_lf:XWord=if k =? 'array' and is_managed(BlWord(types.ptr[t].elem)) {XWord(lf_helper(HK_arrrel t 0))} else if k =? 'box' {XWord(lf_helper(HK_boxrel t 0))} else {-1}
     if st_rc_only {
         if custom_lf <? 0 {
             let bit:XWord=if bl_scan_has_float {2} else {32}
@@ -829,7 +829,7 @@ bl_rc_dec_direct_ty=(t0:BlWord):>void=>$unsafe {
     }
     let t=quantity_base(t0)
     let k=types.ptr[t].kind
-    let target_lf:BlWord=if k =? 'array' and is_managed(BlWord(types.ptr[t].elem)) {lf_helper(HK.arrrel t 0)} else if k =? 'box' {lf_helper(HK.boxrel t 0)} else {rt("__free")}
+    let target_lf:BlWord=if k =? 'array' and is_managed(BlWord(types.ptr[t].elem)) {lf_helper(HK_arrrel t 0)} else if k =? 'box' {lf_helper(HK_boxrel t 0)} else {rt("__free")}
     bl_test_rr(RAX)
     let done0=jcc32(CC_E)
     mov_rm(RCX  RAX  0)
@@ -857,7 +857,7 @@ bl_arr_unique_rax=(at:BlWord):>void=>$unsafe {
     q0[1]=0x00000D8D480C7401
     let q2=(p + 15) as ptr<uint64>
     q2[0]=0x00000000E8000000
-    bl_push_call_fix(base + 14  XWord(lf_helper(HK.arruniq at 0)))
+    bl_push_call_fix(base + 14  XWord(lf_helper(HK_arruniq at 0)))
     bl_push_stub_fix(base + 19  if bl_scan_has_float {12} else {13})
     bl_call_site()
 }
@@ -931,7 +931,7 @@ bl_emit_field_op=(base:XWord off:XWord ft0:BlWord copy:bool):>void=>$unsafe {
             let fk=types.ptr[ft].kind
             if (fk =? 'array' or fk =? 'box') and type_has_fn(ft) {
                 mov_rm(RDI  base  off)
-                bl_call(lf_helper(if fk =? 'array' {HK.arruniq} else {HK.boxuniq}  ft  0))
+                bl_call(lf_helper(if fk =? 'array' {HK_arruniq} else {HK_boxuniq}  ft  0))
                 mov_mr(base  off  RAX)
             }
         } else {
@@ -941,7 +941,7 @@ bl_emit_field_op=(base:XWord off:XWord ft0:BlWord copy:bool):>void=>$unsafe {
     }
     if off =? 0 {mov_rr(RDI  base)}
     else {lea(RDI  base  off)}
-    bl_call(lf_helper(if copy {HK.copy} else {HK.drop} ft 0))
+    bl_call(lf_helper(if copy {HK_copy} else {HK_drop} ft 0))
 }
 
 bl_push_slow=(r:XWord):>void=>$unsafe {
@@ -1408,7 +1408,7 @@ bl_copy_mem=(dst:XWord src:XWord sz:XWord):>void=>$unsafe {
     b16(0xA4F3) # rep movsb
 }
 
-# ---- Helper emitters (HK.drop, HK.copy, HK.arrrel, HK.arruniq) ----
+# ---- Helper emitters (HK_drop, HK_copy, HK_arrrel, HK_arruniq) ----
 
 bl_emit_helper_drop_copy=(lf:BlWord t:BlWord copy:bool):>bool=>$unsafe {
     if ownership_type(t) {return false}
@@ -1471,7 +1471,7 @@ bl_emit_helper_drop_copy=(lf:BlWord t:BlWord copy:bool):>bool=>$unsafe {
                 mov_rm(RAX  RBX  0)
                 bl_rc_inc()
                 mov_rm(RDI  RBX  0)
-                bl_call(lf_helper(if k =? 'array' {HK.arruniq} else {HK.boxuniq}  t  0))
+                bl_call(lf_helper(if k =? 'array' {HK_arruniq} else {HK_boxuniq}  t  0))
                 mov_mr(RBX  0  RAX)
                 bl_pop(RBX)
             } else {
@@ -1772,7 +1772,7 @@ bl_emit_helper_arruniq=(lf:BlWord t:BlWord):>bool=>$unsafe {
         patch_branch(back  ltop)
         patch_here(ret_rbx)
         mov_rr(RDI  R14)
-        bl_call(lf_helper(HK.arrrel  t  0))
+        bl_call(lf_helper(HK_arrrel  t  0))
         mov_rr(RAX  RBX)
         bl_pop(R15)
         bl_pop(R14)
@@ -1805,7 +1805,7 @@ bl_emit_helper_boxdrop=(lf:BlWord t:BlWord):>bool=>$unsafe {
 }
 
 bl_emit_helper_boxrel=(lf:BlWord t:BlWord):>bool=>$unsafe {
-    let drop=lf_helper(HK.boxdrop t 0)
+    let drop=lf_helper(HK_boxdrop t 0)
     let fn_start=bl_fn_begin(lf 160)
     bl_push(RBX)
     mov_rr(RBX  RDI)
@@ -1867,7 +1867,7 @@ bl_emit_helper_boxuniq=(lf:BlWord t:BlWord):>bool=>$unsafe {
     mov_rr(RBX  RAX)
     if man {bl_emit_field_op(RBX  XWord(BOX_HDR)  et  true)}
     mov_rr(RDI  R12)
-    bl_call(lf_helper(HK.boxrel  t  0))
+    bl_call(lf_helper(HK_boxrel  t  0))
     mov_rr(RAX  RBX)
     bl_pop(R13)
     bl_pop(R12)
@@ -1988,7 +1988,7 @@ bl_emit_helper_envcopy=(lf:BlWord fi:BlWord):>bool=>$unsafe {
             bl_rc_inc()
             if (BlWord(locals.ptr[inn].flags) & LF_VALUECAP) not=? 0 {
                 mov_rm(RDI  RBX  off)
-                bl_call(lf_helper(HK.arruniq t 0))
+                bl_call(lf_helper(HK_arruniq t 0))
                 mov_mr(RBX  off  RAX)
             }
         } else if is_managed(t) {
@@ -2026,7 +2026,7 @@ bl_emit_eq_member=(a_reg:XWord b_reg:XWord off:XWord ft0:BlWord @fails:array<int
     if math_optional(ft) {
         if off =? 0 {mov_rr(RDI  a_reg); mov_rr(RSI  b_reg)}
         else {lea(RDI  a_reg  off); lea(RSI  b_reg  off)}
-        bl_call(lf_helper(HK.eq ft 0))
+        bl_call(lf_helper(HK_eq ft 0))
         bl_test_rr(RAX)
         fails.push(jcc32(CC_E))
         return
@@ -2079,7 +2079,7 @@ bl_emit_eq_member=(a_reg:XWord b_reg:XWord off:XWord ft0:BlWord @fails:array<int
     }
     if off =? 0 {mov_rr(RDI  a_reg); mov_rr(RSI  b_reg)}
     else {lea(RDI  a_reg  off); lea(RSI  b_reg  off)}
-    bl_call(lf_helper(HK.eq ft 0))
+    bl_call(lf_helper(HK_eq ft 0))
     bl_test_rr(RAX)
     fails.push(jcc32(CC_E))
 }
@@ -6562,7 +6562,7 @@ bl_drop_at_reg=(addr_reg:XWord t0:BlWord):>void=>$unsafe {
         bl_release_val(t)
     } else {
         if addr_reg not=? RDI {mov_rr(RDI  addr_reg)}
-        bl_call(lf_helper(HK.drop t 0))
+        bl_call(lf_helper(HK_drop t 0))
     }
 }
 
@@ -6586,7 +6586,7 @@ bl_copy_at_reg=(addr_reg:XWord t0:BlWord):>void=>$unsafe {
         }
     } else {
         if addr_reg not=? RDI {mov_rr(RDI  addr_reg)}
-        bl_call(lf_helper(HK.copy t 0))
+        bl_call(lf_helper(HK_copy t 0))
     }
 }
 
@@ -6740,7 +6740,7 @@ bl_own_copy=(e:BlWord t0:BlWord):>void=>$unsafe {
         bl_copy_mem(R10  RAX  sz)
         if (info & 16) not=? 0 {
             lea_rbp(RDI  -off)
-            bl_call(lf_helper(HK.copy t 0))
+            bl_call(lf_helper(HK_copy t 0))
         }
         lea_rbp(RAX  -off)
         bl_last_owned=true
@@ -6851,7 +6851,7 @@ bl_stmt_end=(tmark:BlWord spmark:XWord):>void=>$unsafe {
         if ty =? 0 {continue}
         if is_agg {
             lea_rbp(RDI  -off)
-            bl_call(lf_helper(HK.drop ty 0))
+            bl_call(lf_helper(HK_drop ty 0))
         } else {
             mov_rm_rbp(RAX  -off)
             bl_release_val(ty)
@@ -6868,7 +6868,7 @@ bl_emit_scope_drops=(from_i:BlWord to_i:BlWord skip_i:BlWord=-1):>void=>$unsafe 
         let ty=BlWord(bl_scope_ty.ptr[i])
         if bl_scope_agg.ptr[i] {
             lea_rbp(RDI  -off)
-            bl_call(lf_helper(HK.drop ty 0))
+            bl_call(lf_helper(HK_drop ty 0))
         } else {
             mov_rm_rbp(RAX  -off)
             bl_release_val(ty)
@@ -6885,7 +6885,7 @@ bl_emit_temp_drops=(from_i:BlWord to_i:BlWord):>void=>$unsafe {
         if ty =? 0 {i -= 1; continue}
         if bl_temps_agg.ptr[i] {
             lea_rbp(RDI  -off)
-            bl_call(lf_helper(HK.drop ty 0))
+            bl_call(lf_helper(HK_drop ty 0))
         } else {
             mov_rm_rbp(RAX  -off)
             bl_release_val(ty)
@@ -8127,7 +8127,7 @@ bl_eval_binary_aux=(e:BlWord a:BlWord b0:BlWord aux:BlWord op_tok:BlWord lt:BlWo
             bl_last_owned=false
             return
         }
-        # Structural equality via HK.eq helper(&a, &b).
+        # Structural equality via HK_eq helper(&a, &b).
         let ad_off=bl_tmp_alloc(8)
         if (is_managed(lt) or vc(lt) =? VC_AGG) and not bl_is_pure_read(b0) {
             bl_eval_owned(a)
@@ -8148,7 +8148,7 @@ bl_eval_binary_aux=(e:BlWord a:BlWord b0:BlWord aux:BlWord op_tok:BlWord lt:BlWo
         mov_rr(RSI  RAX)
         mov_rm_rbp(RDI  -ad_off)
         bl_set_pos(nodes.ptr[e].pos)
-        bl_call_pos(lf_helper(HK.eq lt 0))
+        bl_call_pos(lf_helper(HK_eq lt 0))
         if op =? 'ne' {rex(false  0  0  RAX  false); b(0x83); modrr(6  RAX); b(1)}
         bl_last_owned=false
         return
@@ -8879,7 +8879,7 @@ bl_eval_call_release_snaps=(snap_mark:BlWord rtp:BlWord rinfo:BlWord has_sret:bo
             if ty not=? 0 {
                 if bl_temps_agg.ptr[tidx] {
                     lea_rbp(RDI  -off)
-                    bl_call(lf_helper(HK.drop ty 0))
+                    bl_call(lf_helper(HK_drop ty 0))
                 } else {
                     mov_rm_rbp(RAX  -off)
                     bl_release_val(ty)
@@ -10151,7 +10151,7 @@ bl_intr_arrdata=(e:BlWord id:IN):>void=>$unsafe {
             bl_cmp_m64_imm(RAX  0  1)
             let uniq_ok=jcc32(CC_E)
             mov_rr(RDI  RAX)
-            bl_call_pos(lf_helper(HK.arruniq at 0))
+            bl_call_pos(lf_helper(HK_arruniq at 0))
             if a0_off >? 0 {
                 mov_mr_rbp(-a0_off  RAX)
             } else {
@@ -13627,7 +13627,7 @@ bl_eval_conv_fixed=(e:BlWord cv:CV to:BlWord a:BlWord fr:BlWord):>void=>$unsafe 
         }
         if is_managed(to) {
             lea_rbp(RDI  -off)
-            bl_call(lf_helper(HK.copy to 0))
+            bl_call(lf_helper(HK_copy to 0))
         }
         lea_rbp(RAX  -off)
         bl_last_owned=true
@@ -14329,7 +14329,7 @@ bl_eval_fnref=(e:BlWord):>void=>$unsafe {
     b(0x8D)
     b(5)
     b32(0)
-    bl_push_call_fix(XWord(x_code[0].length) - 4  XWord(lf_helper(HK.thunk 0 sym)))
+    bl_push_call_fix(XWord(x_code[0].length) - 4  XWord(lf_helper(HK_thunk 0 sym)))
     mov_mr_rbp(-off  RAX)
     b16(0xC031)
     mov_mr_rbp(-off + 8  RAX)
@@ -14414,10 +14414,10 @@ bl_eval_lambda_ex=(e:BlWord stack:bool keep_sp:bool):>void=>$unsafe {
     mov_imm(RCX  1)
     mov_mr(RAX  0  RCX)
     rex(true  RCX  0  0  false); b(0x8D); b(13); b32(0) # lea rcx, [rip + disp32]
-    bl_push_call_fix(XWord(x_code[0].length) - 4  XWord(lf_helper(if stack {HK.stackenvdrop} else {HK.envdrop} 0 sym)))
+    bl_push_call_fix(XWord(x_code[0].length) - 4  XWord(lf_helper(if stack {HK_stackenvdrop} else {HK_envdrop} 0 sym)))
     mov_mr(RAX  8  RCX)
     rex(true  RCX  0  0  false); b(0x8D); b(13); b32(0) # lea rcx, [rip + disp32]
-    bl_push_call_fix(XWord(x_code[0].length) - 4  XWord(lf_helper(HK.envcopy 0 sym)))
+    bl_push_call_fix(XWord(x_code[0].length) - 4  XWord(lf_helper(HK_envcopy 0 sym)))
     mov_mr(RAX  16  RCX)
     loop ci in [0..nc) {
         let out:BlWord=BlWord(fns.ptr[sym].caps.ptr[ci].outer)
@@ -14440,7 +14440,7 @@ bl_eval_lambda_ex=(e:BlWord stack:bool keep_sp:bool):>void=>$unsafe {
             if (oinfo & 16) not=? 0 {
                 mov_rm_rbp(RDI  -eoff)
                 if dst_off not=? 0 {bl_add_imm(RDI  dst_off)}
-                bl_call(lf_helper(HK.copy ot 0))
+                bl_call(lf_helper(HK_copy ot 0))
             }
         } else if ovc =? 8 {
             let fpre=if bl_ti_size(oinfo) =? 4 {0xF3} else {0xF2}
@@ -19070,9 +19070,9 @@ bl_emit_map_probe_find_body=(lf:BlWord fi:BlWord decl:BlWord):>bool=>$unsafe {
         bl_fn_end(lf fn_start)
         return true
     }
-    # Case 3: str or HK.eq-backed keys (struct_, enum_, tuple, fixed, opt, array, T_MATH_INT, math_optional)
+    # Case 3: str or HK_eq-backed keys (struct_, enum_, tuple, fixed, opt, array, T_MATH_INT, math_optional)
     let is_str=kk =? 'str_'
-    let eq_lf:BlWord=if is_str {rt("__str_eq")} else {lf_helper(HK.eq qk 0)}
+    let eq_lf:BlWord=if is_str {rt("__str_eq")} else {lf_helper(HK_eq qk 0)}
     let fn_start=bl_fn_begin(lf 224)
     mov_rm(RCX  RDI  16)
     bl_test_rr(RCX)
@@ -19198,18 +19198,18 @@ x64_baseline_try=(lf:BlWord):>bool=>$unsafe {
         if bl_tok_epoch not=? lower_epoch or bl_ty_info.length <=? types.length {bl_ensure_tinfo()}
         let hk=f.hkind
         if tb_packed_seen and BlWord(f.htype) not=? 0 and not bl_type_ok(BlWord(f.htype)) {return false}
-        if hk =? HK.drop {return bl_emit_helper_drop_copy(lf  BlWord(f.htype)  false)}
-        if hk =? HK.copy {return bl_emit_helper_drop_copy(lf  BlWord(f.htype)  true)}
-        if hk =? HK.arrrel {return bl_emit_helper_arrrel(lf  BlWord(f.htype))}
-        if hk =? HK.arruniq {return bl_emit_helper_arruniq(lf  BlWord(f.htype))}
-        if hk =? HK.thunk {return bl_emit_helper_thunk(lf  BlWord(f.inst))}
-        if hk =? HK.boxrel {return bl_emit_helper_boxrel(lf  BlWord(f.htype))}
-        if hk =? HK.boxdrop {return bl_emit_helper_boxdrop(lf  BlWord(f.htype))}
-        if hk =? HK.boxuniq {return bl_emit_helper_boxuniq(lf  BlWord(f.htype))}
-        if hk =? HK.envdrop {return bl_emit_helper_envdrop(lf  BlWord(f.inst)  true)}
-        if hk =? HK.stackenvdrop {return bl_emit_helper_envdrop(lf  BlWord(f.inst)  false)}
-        if hk =? HK.envcopy {return bl_emit_helper_envcopy(lf  BlWord(f.inst))}
-        if hk =? HK.eq {return bl_emit_helper_eq(lf  BlWord(f.htype)  BlWord(f.inst))}
+        if hk =? HK_drop {return bl_emit_helper_drop_copy(lf  BlWord(f.htype)  false)}
+        if hk =? HK_copy {return bl_emit_helper_drop_copy(lf  BlWord(f.htype)  true)}
+        if hk =? HK_arrrel {return bl_emit_helper_arrrel(lf  BlWord(f.htype))}
+        if hk =? HK_arruniq {return bl_emit_helper_arruniq(lf  BlWord(f.htype))}
+        if hk =? HK_thunk {return bl_emit_helper_thunk(lf  BlWord(f.inst))}
+        if hk =? HK_boxrel {return bl_emit_helper_boxrel(lf  BlWord(f.htype))}
+        if hk =? HK_boxdrop {return bl_emit_helper_boxdrop(lf  BlWord(f.htype))}
+        if hk =? HK_boxuniq {return bl_emit_helper_boxuniq(lf  BlWord(f.htype))}
+        if hk =? HK_envdrop {return bl_emit_helper_envdrop(lf  BlWord(f.inst)  true)}
+        if hk =? HK_stackenvdrop {return bl_emit_helper_envdrop(lf  BlWord(f.inst)  false)}
+        if hk =? HK_envcopy {return bl_emit_helper_envcopy(lf  BlWord(f.inst))}
+        if hk =? HK_eq {return bl_emit_helper_eq(lf  BlWord(f.htype)  BlWord(f.inst))}
         return false
     }
     if f.kind =? LK_INST {

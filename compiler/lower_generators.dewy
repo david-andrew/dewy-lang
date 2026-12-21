@@ -10,7 +10,7 @@ from p"diagnostic_exit.dewy" import (fatal ice)
 from p"expression_types.dewy" import (ntype)
 from p"ir.dewy" import (VI dbg_on ir ir_pos)
 from p"ir_builders.dewy" import (e_addi e_bin e_brtable e_call e_call0 e_call1 e_call2 e_calli e_copy e_iconst e_load e_mov e_ret e_slot e_store e_zero ir_set_pos new_slot vreg)
-from p"lower.jo" import (HK LF_ELEMENTVIEW LF_HELDVIEW LoopInfo VC_AGG VC_FLT VC_VOID Val building ctl cur_fn env_v loops lower_entry lower_epoch lower_zeros opt_release scope_locals tl_items)
+from p"lower.dewy" import (HK_gen_drop HK_gen_push HK_gen_step LF_ELEMENTVIEW LF_HELDVIEW LoopInfo VC_AGG VC_FLT VC_VOID Val building ctl cur_fn env_v loops lower_entry lower_epoch lower_zeros opt_release scope_locals tl_items)
 from p"lower_analysis.dewy" import (may_write_root mentions_local write_root)
 from p"lower_group.dewy" import (emit_scope_exit gen_borrowed gen_block_stmts gen_expr gen_match_test gen_owned gen_place gen_stmt local_place scope_pop)
 from p"lower_helpers.dewy" import (drop_embedded field_list helper_params)
@@ -458,8 +458,8 @@ gen_lazy=(e:LGnWord):>Val=>$unsafe {
     let lay=gen_frame_layout(f)
     let frame=e_call1(rt("__alloc") e_iconst(lay.frame_size) VI)
     e_zero(frame lay.frame_size);
-    e_store(frame 0 e_faddr(lf_helper(HK.gen_step gen_t f)) ptr_size);
-    e_store(frame ptr_size e_faddr(lf_helper(HK.gen_drop gen_t f)) ptr_size);
+    e_store(frame 0 e_faddr(lf_helper(HK_gen_step gen_t f)) ptr_size);
+    e_store(frame ptr_size e_faddr(lf_helper(HK_gen_drop gen_t f)) ptr_size);
     let cap_ids=copy_capture_ids(e)
     loop ci in [0..fns.ptr[f].caps.length) {
         let cap=fns.ptr[f].caps.ptr[ci]
@@ -2213,7 +2213,7 @@ gen_fuse_yield=(yn:LGnWord):>void=>$unsafe {
 # ---------------- Recursive Generator Push-Fusion (Zero-Frame Tree/Graph Walks) ----------------
 # Transforms `loop v in f(args...) { body }` (and `[f(args...)...]`) for a single-`lazy`
 # self-recursive generator factory `f` (e.g. BST inorder traversal) into a direct recursive
-# helper function `HK.gen_push` that inlines the consumer body at each value yield and calls
+# helper function `HK_gen_push` that inlines the consumer body at each value yield and calls
 # itself directly at each self-delegation `f(child_args...)...`, eliminating heap generator
 # frame allocations and O(depth) indirect step dispatch.
 GenRecSpec:type=[
@@ -2467,7 +2467,7 @@ gen_rec_scan_block=(b:LGnWord outer_fn:LGnWord):>void=>$unsafe {
                                             }
                                             off=align_up(off aln)
                                             let spec_id=gen_rec_specs.length
-                                            let self_lf=lf_helper(HK.gen_push T_VOID spec_id)
+                                            let self_lf=lf_helper(HK_gen_push T_VOID spec_id)
                                             gen_rec_specs.push(GenRecSpec[
                                                 cf=cf
                                                 fp=fp

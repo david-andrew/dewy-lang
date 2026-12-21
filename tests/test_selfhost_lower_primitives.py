@@ -37,8 +37,8 @@ main = ():
     assert(str_data("é🦊") == a and str_data("") == 32)
     assert(rodata.len() == 57 and rodata[40] == 0 and rodata[48] == 1)
     helper_slots = []; helper_count = 0; helper_lf = {}; lfuncs = []
-    loop i in [0..100): assert(lf_helper(HK.drop, T_INT, i) == i)
-    loop i in [0..100): assert(lf_helper(HK.drop, T_INT, i) == i)
+    loop i in [0..100): assert(lf_helper(HK_drop, T_INT, i) == i)
+    loop i in [0..100): assert(lf_helper(HK_drop, T_INT, i) == i)
     assert(helper_count == 100 and lfuncs.len() == 100 and helper_slots.len() == 256)
     assert(lfuncs[0].name == "__h_drop_0" and lfuncs[99].name == "__h_drop_99")
     begin_fn("primitive_test", 0)

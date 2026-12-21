@@ -1,110 +1,80 @@
-use 'lower_closures.dewy'
-use 'lower_scalars.dewy'
-use 'lower_views.dewy'
-use 'lower_storage.dewy'
-use 'lower_analysis.dewy'
-use 'lower_helpers.dewy'
-use 'lower_generators.dewy'
-use 'lower_group.dewy'
-use 'lower_determinism.dewy'
-use 'lower_uniqueness.dewy'
-use 'lower_closure_borrow.dewy'
-use 'lower_ptr_reads.dewy'
-use 'checker_state.dewy'
-use 'effect_lattice.dewy'
-use 'effect_types.dewy'
-use 'pe_format.dewy'
-use 'ir_types.dewy'
-use 'checker_tokens.dewy'
-use 'checker_types.dewy'
-use 'exact_guards.dewy'
-use 'exact_loop.dewy'
-use 'exact.dewy'
-use 'pcheck.dewy'
-use 'icount.dewy'
-use 'places.dewy'
-use 'facts.dewy'
-use 'refine.dewy'
-use 'units.dewy'
-use 'poly_closure.dewy'
-import 'concurrency.dewy' as concurrency
-use 'isolation.dewy'
-use 'fused.dewy'
-use 'member_lowering.dewy'
-use 'member_replay.dewy'
+$runtime_checks
+
+from p"effect_types.dewy" import (PlaceIdentity)
+from p"ir_types.dewy" import (Ins)
 # Lowering: typed AST -> IR, including reference counting, copy-on-write and closures.
-use 'copies.dewy'
-use 'ownership.dewy'
 # Ownership rules: function parameters are borrowed; results of calls and constructors are
 # owned. Owned temporaries used in borrowing positions are released at the end of the
 # statement. Copying a borrowed value into storage retains it.
 
-use 'util.jo'
-use 'lex.dewy'
-use 'ast.jo'
-use 'types.jo'
-use 'type_ops.dewy'
-use 'check.dewy'
-use 'check_constant.dewy'
-use 'constant_checks.dewy'
-use 'expr.jo'
-use 'effects.dewy'
-use 'ir.dewy'
-use 'ir_operands.dewy'
-use 'ir_builders.dewy'
-use 'glsl.dewy'
-use 'spirv.dewy'
-use 'msl.dewy'
-use 'math_lower.dewy'
-use 'callback_specialize.dewy'
-use 'parallel_lower.dewy'
-use 'partition.dewy'
-use 'floats.dewy'
-use 'arena.dewy'
-use 'arena_ops.dewy'
-use 'ownership_types.dewy'
+const VC_VOID=0
+const VC_INT=1
+const VC_FLT=2
+const VC_AGG=3
 
-const VC_VOID = 0
-const VC_INT = 1
-const VC_FLT = 2
-const VC_AGG = 3
+const LK_INST=0
+const LK_HELPER=1
 
-const LK_INST = 0
-const LK_HELPER = 1
+# HK: by number (stored in int fields, hashed and indexed)
+const HK_drop=0
+const HK_copy=1
+const HK_move=2
+const HK_arrrel=3
+const HK_arruniq=4
+const HK_arrcopy=5
+const HK_eq=6
+const HK_hash=7
+const HK_thunk=8
+const HK_envdrop=9
+const HK_partial=10
+const HK_envcopy=11
+const HK_stackenvdrop=12
+const HK_boxrel=13
+const HK_boxdrop=14
+const HK_boxuniq=15
+const HK_math_main=16
+const HK_owner_boxcopy=17
+const HK_parallel_serial=18
+const HK_parallel_job=19
+const HK_partition=20
+const HK_promote=21
+const HK_reset_words=22
+const HK_capture_drop=23
+const HK_gen_step=24
+const HK_gen_drop=25
+const HK_gen_push=26
 
-enum HK: drop, copy, move, arrrel, arruniq, arrcopy, eq, hash, thunk, envdrop, partial, envcopy, stackenvdrop, boxrel, boxdrop, boxuniq, math_main, owner_boxcopy, parallel_serial, parallel_job, partition, promote, reset_words, capture_drop, gen_step, gen_drop, gen_push
-
-struct LFunc:
-    kind: int
-    inst: int
-    hkind: HK
-    htype: int
-    name: str
-
-lfuncs: LFunc[]
-inst_lf: {int: int} = {}
-helper_lf: {str: int} = {}
+LFunc:type=[
+    kind:int64=0
+    inst:int64=0
+    hkind:int64=0
+    htype:int64=0
+    name:string=""
+]
+let lfuncs:array<LFunc>=[]
+let inst_lf:dict<int64 int64>=[]
+let helper_lf:dict<string int64>=[]
 # Demanded helpers are inventoried by their existing LFunc identity. The string
 # map remains the cold publication interface for fused-worker reconciliation;
 # ordinary lowering probes integer keys without formatting or allocating.
 # Open addressing: expected O(1) lookup, amortized O(1) insertion.
-helper_slots: i32[]
-inst_lf_fast: i32[]
+let helper_slots:array<int32>=[]
+let inst_lf_fast:array<int32>=[]
 
-helper_count = 0
+let helper_count:int64=0
 
 # data segments
-rodata: u8[]
-ro_starts: int[]            # where each item (a string, a constant, an array) in rodata starts
-str_off: {str: int} = {}
-data_size = 8     # offset 0 holds the initial stack pointer
+let rodata:array<uint8>=[]
+let ro_starts:array<int64>=[] # where each item (a string, a constant, an array) in rodata starts
+let str_off:dict<string int64>=[]
+let data_size:int64=8 # offset 0 holds the initial stack pointer
 # data words keeping the C functions found: their offsets and library|name
-ffi_offs: int[]
-ffi_keys: str[]
-ffi_slot: {int: int} = {}       # offset -> index
-glsl_of: {int: str} = {}        # (dewy watch) shader() node -> the GLSL made for it
-global_off: {int: int} = {}
-entry_points: int[]
+let ffi_offs:array<int64>=[]
+let ffi_keys:array<string>=[]
+let ffi_slot:dict<int64 int64>=[] # offset -> index
+let glsl_of:dict<int64 string>=[] # (dewy watch) shader() node -> the GLSL made for it
+let global_off:dict<int64 int64>=[]
+let entry_points:array<int64>=[]
 
 # relocations inside rodata/data that hold function addresses or data addresses are not needed:
 # all addresses are computed by code.
@@ -118,86 +88,87 @@ entry_points: int[]
 # block's start, then the members as static strings (str_data's layout). The
 # block refers only within itself, so it moves as a whole. (fused.jo's layout:
 # a block per use, the same bytes however the functions are shared out)
-set_text_tables: {int: int} = {}
+let set_text_tables:dict<int64 int64>=[]
 # ---------------- type helpers ----------------
 # Representation plans belong to one lowering invocation. Only demanded types
 # acquire entries; epochs avoid a types-by-functions clearing pass. Lazy helper
 # discovery may append types, and a later lowering (watch/replay included) never
 # reuses a previous invocation's classification.
-struct LowerTypePlan:
-    epoch: int
-    value_class: int
-    vtype: int
-
-lower_types: LowerTypePlan[]
-lower_epoch = 0
-lower_planning = false
+LowerTypePlan:type=[
+    epoch:int64=0
+    value_class:int64=0
+    vtype:int64=0
+]
+let lower_types:array<LowerTypePlan>=[]
+let lower_epoch:int64=0
+let lower_planning:bool=false
 
 # ---------------- function state ----------------
-struct Val:
-    v: int
-    owned: bool
-    slot: int
-
-struct Place:
-    mem: bool
-    v: int
-    math_opt: bool = false
-    bit_pack: int = 0
-    bit_idx: int = -1
-    bit_atomic: bool = false
-
-struct TempItem:
-    is_slot: bool
-    ref: int
-    t: int
-    cond: bool
-    stack_target: int = -1
-
-struct LoopInfo:
-    brk: int
-    cont: int
-    scope: int
-    items: int
-    built: int
-
+Val:type=[
+    v:int64=0
+    owned:bool=false
+    slot:int64=0
+]
+Place:type=[
+    mem:bool=false
+    v:int64=0
+    math_opt:bool=false
+    bit_pack:int64=0
+    bit_idx:int64=-1
+    bit_atomic:bool=false
+]
+TempItem:type=[
+    is_slot:bool=false
+    ref:int64=0
+    t:int64=0
+    cond:bool=false
+    stack_target:int64=-1
+]
+LoopInfo:type=[
+    brk:int64=0
+    cont:int64=0
+    scope:int64=0
+    items:int64=0
+    built:int64=0
+]
 # A value whose children are still being evaluated. init is a deferred zero
 # instruction (slots) or the allocation call (arrays), patched only if an early
 # exit actually needs to drop an incompletely initialized managed value.
-struct BuildItem:
-    is_slot: bool
-    ref: int
-    t: int
-    init: int = -1
+BuildItem:type=[
+    is_slot:bool=false
+    ref:int64=0
+    t:int64=0
+    init:int64=-1
+]
+let building:array<BuildItem>=[]
 
-building: BuildItem[]
-
-cur_fn = 0
-cur_ret = 0
-sret_v = -1
-env_v = -1
-ctl = 0
-cond_depth = 0
-scope_locals: int[][]
-scope_defers: int[][]
-loops: LoopInfo[]
+let cur_fn:int64=0
+let cur_ret:int64=0
+let sret_v:int64=-1
+let env_v:int64=-1
+let ctl:int64=0
+let cond_depth:int64=0
+let scope_locals:array<array<int64>>=[]
+let scope_defers:array<array<int64>>=[]
+let loops:array<LoopInfo>=[]
 # Statement marks index one reusable temporary arena. No per-statement array
 # is allocated; cleanup visits each held value once in reverse creation order.
-tl_items: int[]
-tl_values: TempItem[]
-tl_nop: int[]
-tl_cond: int[]
+let tl_items:array<int64>=[]
+let tl_values:array<TempItem>=[]
+let tl_nop:array<int64>=[]
+let tl_cond:array<int64>=[]
 
 # A statement normally needs no entry-time initialization. Record a compact
 # insertion boundary, and publish a zero request only for conditional temps.
 # Unlike placeholder instructions these records do not enter the optimizer IR.
-struct LowerZero:
-    mark: int
-    start: int
-    count: int
-lower_zeros: LowerZero[]
-lower_mark_serial = 0
-lower_has_nops = false
+LowerZero:type=[
+    mark:int64=0
+    start:int64=0
+    count:int64=0
+]
+let lower_zeros:array<LowerZero>=[]
+let lower_mark_serial:int64=0
+let lower_has_nops:bool=false
 # A managed local's entry zeroing is kept only for an exit path that could see
 # it uninitialized. Declarations that write the local at their scope's own
 # control depth before registering it make the zero dead; any other
@@ -206,18 +177,18 @@ lower_has_nops = false
 # such a registration (bit 32: one was), or -1 kept; zero_ctls: ctl at each open scope's entry.
 # Indexed by local, reset at function end. O(1) per local and registration;
 # dead zeros become nops at function end.
-zero_wait: int[]
-zero_state: int[]
-zero_ctls: int[]
+let zero_wait:array<int64>=[]
+let zero_state:array<int64>=[]
+let zero_ctls:array<int64>=[]
 
 # ---------------- reference counting ----------------
 # release builds (`opt = release`) inline the fast paths of refcounting, uniqueness and bounds
 # checks; debug builds keep them out of line so the IR (and compile time) stays small.
-opt_release = false
-panic_bounds_lf = -1          # (an index check's panic call: x64 finds its null test by the fault, x64_emit.dewy)
+let opt_release:bool=false
+let panic_bounds_lf:int64=-1 # (an index check's panic call: x64 finds its null test by the fault, x64_emit.dewy)
 
 # (where __mt_active is among the globals, for the code generator's CALL_RC_INC and CALL_RC_DEC)
-mt_active_off = -1
+let mt_active_off:int64=-1
 # v was just computed as a read-only datum's address (e_daddr, a fresh vreg defined once): an
 # immortal object, as every object in read-only data is (str_data, const_array). A bounded look
 # back over the last few instructions; constant time.
@@ -242,11 +213,11 @@ mt_active_off = -1
 # value: an empty box reads as its type's default (box_dflt_off). Copies of what holds it share
 # the box, and a write through it first makes the box the writer's own (box_unique), as an array
 # is; a new value for the whole field is a new box (box_put).
-const BOX_HDR = 8
+const BOX_HDR=8
 
 # the type a field's memory holds: its value, or the box keeping it
 # the boxed field (an index into fields) that field node e reads, or -1
-box_dflt_data: {int: int} = {}
+let box_dflt_data:dict<int64 int64>=[]
 
 # (the rodata offset of) the value an empty box of type t reads as
 # the address of the value in box p (of a value of type t), or of the default when p is empty
@@ -258,10 +229,10 @@ box_dflt_data: {int: int} = {}
 # the address of field f's value in the value at addr, for reading
 # (gen_place of a boxed field gives the field's own memory, the box pointer, when this is set:
 # assign_to, giving it a new box)
-box_slot = false
+let box_slot:bool=false
 # (the last box a place for writing went through, made the writer's own, and its type)
-pinned_box = -1
-pinned_type = 0
+let pinned_box:int64=-1
+let pinned_type:int64=0
 
 # ---------------- shared variables ----------------
 # A variable that closures share by reference (LF_SHARED, see check.jo) lives in a cell: a
@@ -271,16 +242,16 @@ pinned_type = 0
 # the part of a bounds check that later checks build on: the array exists (release builds
 # then know this for the rest of the scope)
 # rodata offset of the "file:line" string for a position (consecutive checks share a line)
-loc_last_file = -1
-loc_last_line = -1
-loc_last_off = 0
+let loc_last_file:int64=-1
+let loc_last_line:int64=-1
+let loc_last_off:int64=0
 
 # A library position names no line of the program: the backtrace shows the
 # program's call instead (`a // 0` fails in the caller, not in the library).
 # length of an array/string object pointer (0 for null)
 # indexes computed beforehand (a `mut` element passed as a copy finds its place again after the
 # call with the same index)
-frozen: {int: int}
+let frozen:dict<int64 int64>=[]
 # A fixed array covering an unsigned index's entire domain needs no check.
 # Follow only value-preserving integer widenings. Stripping arbitrary casts
 # would miss negative values introduced by signed narrowing (u16 -> i8 -> int).
@@ -292,7 +263,7 @@ frozen: {int: int}
 # release it there rather than at the end of the statement. A snapshot kept
 # alive across a later mutating call in the same statement (`add(@p
 # Node[text(p t)])`) would make that call detach and copy p's buffers.
-arg_snapshots: TempItem[]
+let arg_snapshots:array<TempItem>=[]
 
 # (a is part of the same variable as one of the call's `mut` arguments; for the
 # copy policy (callee 0 or more), unless their field paths part, or a checked
@@ -301,17 +272,18 @@ arg_snapshots: TempItem[]
 # field path below the actual b (`absorb(pending ...)` writing only `h`).
 # Two inline field paths from one variable that name different fields at some
 # step are different storage: a write through one cannot reach the other.
-mwr_direct = false             # (may_write_root: only what the code itself does, not its calls)
+let mwr_direct:bool=false # (may_write_root: only what the code itself does, not its calls)
 
 # A `mut` element of a global array (or of a `mut` parameter's, which may be a global) is passed
 # as a copy, written back after the call, when the call may run a function value: the callee
 # itself, or one it calls. That code could resize the array, which would move the element. (What
 # the callee changes by name is checked by mut_alias_check.)
-struct CopyBack:
-    arg: int
-    slot: int
-    idx: (int, int)[]          # the place's index nodes and their values
-copy_backs: CopyBack[]
+CopyBack:type=[
+    arg:int64=0
+    slot:int64=0
+    idx:array<[int64 int64]>=[] # the place's index nodes and their values
+]
+let copy_backs:array<CopyBack>=[]
 
 # after a call: the copies made since copy_backs had `mark` entries go back to their places (the
 # copy's references move there)
@@ -340,9 +312,9 @@ copy_backs: CopyBack[]
 # stand for a place (a narrowed variable or field, `loop mut`'s element). pw_heap: some step
 # indexes an array or map; pw_box: some step is a boxed field; pw_depth: how many fields and
 # indexes. 0 (no variable) for a place reached through a raw pointer, or a value that is no place.
-pw_heap = false
-pw_box = false
-pw_depth = 0
+let pw_heap:bool=false
+let pw_box:bool=false
+let pw_depth:int64=0
 # the fields and indexes of a place, from its variable on (as place_var follows them)
 # could one of two places (steps from the same variable) hold the other: is the shorter a
 # prefix of the longer, as far as the compiler can tell (xs[i] and xs[j] may be the same)?
@@ -355,8 +327,8 @@ pw_depth = 0
 # A function given to a parallel call (parallel_map, `parallel`...) runs on many threads at once:
 # it must not change the variables it captured, or globals -- also not in the functions it calls.
 # A callback parameter given on is its function's callers' to check (concurrency.jo, parsafe).
-race_done: {int: bool} = {}     # named functions known not to change globals
-race_item: int[] = [0]          # 1 while checking a `parallel` block item's task (its messages say so)
+let race_done:dict<int64 bool>=[] # named functions known not to change globals
+let race_item:array<int64>=[0] # 1 while checking a `parallel` block item's task (its messages say so)
 
 # the function value a: the compiler must see which function it is, to check it
 # a @parallel function is checked at its calls: it cannot be used as a value
@@ -384,11 +356,11 @@ race_item: int[] = [0]          # 1 while checking a `parallel` block item's tas
 # reference is a direct invocation, or an immutable environment is passed to
 # an invocation-only parameter. Copies, returns, captures, rebinding and
 # address-taking retain the ordinary heap representation.
-lower_entry: Ins[]
-stack_closure_fn = -1
-stack_closure_locals: {int: bool} = {}
-stack_closure_targets: {int: int} = {}
-stack_closure_passed: {int: bool} = {}
+let lower_entry:array<Ins>=[]
+let stack_closure_fn:int64=-1
+let stack_closure_locals:dict<int64 bool>=[]
+let stack_closure_targets:dict<int64 int64>=[]
+let stack_closure_passed:dict<int64 bool>=[]
 
 # Match envcopy's retain-only case. A mutable or owner environment must still
 # use the heap: its copy helper may allocate and copy the environment header.
@@ -437,10 +409,11 @@ stack_closure_passed: {int: bool} = {}
 # ---------------- vectors ----------------
 # f32 x as an i32: toward zero, saturating, NaN to 0
 # ---------------- intrinsics ----------------
-struct LoanCapacity:
-    place: PlaceIdentity
-    limit: int
-loan_capacities: LoanCapacity[]
+LoanCapacity:type=[
+    place:PlaceIdentity=PlaceIdentity[]
+    limit:int64=0
+]
+let loan_capacities:array<LoanCapacity>=[]
 
 # O(1) intrinsic dispatch and indexed operand reads. Each handler performs
 # only its own lowering and helper work; list offsets survive AST/list growth.
@@ -487,8 +460,8 @@ loan_capacities: LoanCapacity[]
 # `b = agents[j]` copies a struct out of an array (and retains what it holds), but when b is
 # only read, and nothing can change agents while b is used, b can be the element itself: a
 # pointer into the array, with no copy and no reference counting (release builds).
-cur_block = 0                  # the block whose statement is being lowered, and its index
-cur_block_i = 0
+let cur_block:int64=0 # the block whose statement is being lowered, and its index
+let cur_block_i:int64=0
 
 # Only direct reads: custom getters, calls and computed indexes outside this
 # whitelist stay on the ordinary snapshot path. Alias identifiers
@@ -504,13 +477,13 @@ cur_block_i = 0
 # held views are plain variables (given another part by assignment), the names of `if let` and
 # `loop let`, and the value a match or a variant `if let` / `loop let` looks at, whose names stand
 # for its fields.
-const LF_HELDVIEW = 2097152    # lowering-only; reset before a repeated lowering
-const LF_ELEMENTVIEW = 4194304 # array element address, protected through its last use
-held_views: {int: bool}         # the held views of the function being lowered
-hv_given: (int, int)[]          # (finding them) each variable and a value it is given
-hv_cand: {int: bool}            # ... the variables given values
-hv_bad: {int: bool}             # ... those that cannot be views
-hv_lambda = false               # ... a closure is made (none then: it may change what it captures)
+const LF_HELDVIEW=2097152 # lowering-only; reset before a repeated lowering
+const LF_ELEMENTVIEW=4194304 # array element address, protected through its last use
+let held_views:dict<int64 bool>=[] # the held views of the function being lowered
+let hv_given:array<[int64 int64]>=[] # (finding them) each variable and a value it is given
+let hv_cand:dict<int64 bool>=[] # ... the variables given values
+let hv_bad:dict<int64 bool>=[] # ... those that cannot be views
+let hv_lambda:bool=false # ... a closure is made (none then: it may change what it captures)
 
 # Optional held views use null for none, otherwise an address biased by BOX_HDR.
 # A recursive optional field already stores exactly that pointer, so advancing
@@ -528,24 +501,25 @@ hv_lambda = false               # ... a closure is made (none then: it may chang
 # not change it, nor (written: the code writes its elements in place) copy it?
 # ---- the globals a function may write ----
 # Itself or through the functions it calls; `all` when it calls a function value (anything).
-struct FnWrites:
-    all: bool
-    globals: int[]
-    calls: int[]
-    mentions: int[]             # the globals it names at all
-fw_direct: {int: FnWrites}      # by function: what its own body does
-fw_total: {int: FnWrites}       # ... and with everything it calls
-fw_near: {int: bool}            # ... whether it leaves the globals alone, seen near it
-const FW_NEAR = 8
+FnWrites:type=[
+    all:bool=false
+    globals:array<int64>=[]
+    calls:array<int64>=[]
+    mentions:array<int64>=[] # the globals it names at all
+]
+let fw_direct:dict<int64 FnWrites>=[] # by function: what its own body does
+let fw_total:dict<int64 FnWrites>=[] # ... and with everything it calls
+let fw_near:dict<int64 bool>=[] # ... whether it leaves the globals alone, seen near it
+const FW_NEAR=8
 
 # the globals f and the functions it calls by name write, also past calls of function values
 # (fn_writes stops at the first of those: `all`)
-fw_named: {int: FnWrites}
+let fw_named:dict<int64 FnWrites>=[]
 # ---- the global arrays a function may resize ----
 # (for `loop mut` over a global's array: a function called in its body that adds to it, removes
 # from it or replaces it, itself or through the functions it calls by name)
-fr_direct: {int: int[]}
-fr_total: {int: int[]}
+let fr_direct:dict<int64 array<int64>>=[]
+let fr_total:dict<int64 array<int64>>=[]
 # (a global whose array this may resize: push and the like on it, a whole array or a field path
 # of it assigned, or it given to a function as mut)
 # the first call in n (not in a function written in it) of a function that may resize global g
@@ -565,16 +539,16 @@ fr_total: {int: int[]}
 # A comprehension into a fixed-size array of plain elements fills the array's
 # own storage: its accumulator stays empty, and a count it does not reach (or
 # would pass) is the length mismatch the copy would report.
-fixed_fill_push = 0
-fixed_fill_slot = 0
-fixed_fill_count = 0
-fixed_fill_type = 0
-fixed_fill_exact = false
+let fixed_fill_push:int64=0
+let fixed_fill_slot:int64=0
+let fixed_fill_count:int64=0
+let fixed_fill_type:int64=0
+let fixed_fill_exact:bool=false
 
 # Straight-line Dewy comprehensions own an unnameable accumulator and append
 # one result per iteration. Reserve once from a range bound or array snapshot.
 # a comprehension's in-bounds push (NF_COMPREHENSION) -> the loop's index local, the slot it writes
-comprehension_push_index: {int: int} = {}
+let comprehension_push_index:dict<int64 int64>=[]
 
 # is an element loop done: index i past the end (more: is there more instead)
 # ---------------- array paths fixed during a loop ----------------
@@ -584,26 +558,27 @@ comprehension_push_index: {int: int} = {}
 # it then costs one compare, none when the index is the variable of a loop up to its length.
 # A path the loop writes elements of gets its copy-on-write check there too, unless a copy of
 # it (or of what holds it) is made in the loop.
-struct FixedPath:
-    key: int
-    data: int           # vreg: the stable element base (header bias applied once)
-    len: int            # vreg: its length
-    loopvar: int        # local: indexes by this loop variable are in bounds (-1: none)
-fixed_paths: FixedPath[]
+FixedPath:type=[
+    key:int64=0
+    data:int64=0 # vreg: the stable element base (header bias applied once)
+    len:int64=0 # vreg: its length
+    loopvar:int64=0 # local: indexes by this loop variable are in bounds (-1: none)
+]
+let fixed_paths:array<FixedPath>=[]
 
-fp_bases: int[]         # index bases in the loop that are paths
-fp_kill: int[]          # paths the loop may replace or resize (with everything inside them)
-fp_escape: int[]        # paths copied or handed on by value in the loop
-fp_written: int[]       # paths whose elements the loop writes
-fp_calls = false        # the loop calls code that might reach a mut parameter's variable
-fp_lambda = false
+let fp_bases:array<int64>=[] # index bases in the loop that are paths
+let fp_kill:array<int64>=[] # paths the loop may replace or resize (with everything inside them)
+let fp_escape:array<int64>=[] # paths copied or handed on by value in the loop
+let fp_written:array<int64>=[] # paths whose elements the loop writes
+let fp_calls:bool=false # the loop calls code that might reach a mut parameter's variable
+let fp_lambda:bool=false
 
 # Canonical paths live for one lowered function. Roots use the low 32 bits
 # (symbol index plus local/global tag); field edges use a nonzero parent ID in
 # the high 32 bits and the field index below it. Symbol/field indexes are i32.
 # Zero is not a path. Walking parents replaces string-prefix comparisons.
-lpath_ids: {int: int} = {}
-lpath_parents: int[] = [0]
+let lpath_ids:dict<int64 int64>=[]
+let lpath_parents:array<int64>=[0]
 
 # the variable a path starts at (its ident node)
 # k is p or a path that p is inside of
@@ -616,14 +591,14 @@ lpath_parents: int[] = [0]
 # A loop that writes elements of a local array but never lets the array escape (it is only
 # indexed, measured or changed in place) keeps the array uniquely owned, so one copy-on-write
 # check before the loop replaces the check at every element write (release builds).
-uniq_locals: int[]          # locals known to be unique while lowering the current loop
-uniq_fields: int[]          # (local << 24) | field_idx known to be unique while lowering the current loop
+let uniq_locals:array<int64>=[] # locals known to be unique while lowering the current loop
+let uniq_fields:array<int64>=[] # (local << 24) | field_idx known to be unique while lowering the current loop
 
 # hoist the uniqueness checks of a loop's arrays in front of it; returns how many were added
 # Closed-program array ownership. A global whose storage is always fresh and
 # never copied or exposed cannot require detaching at an element write. Keep
 # this separate from loop-local uniqueness: it holds across calls as well.
-uniq_globals: bool[]
+let uniq_globals:array<bool>=[]
 
 # ---------------- values made once where they are written ----------------
 # A literal regex, `s.find(regex(r"\d+"))` in a loop, is the same value each time: its narrowed
@@ -631,24 +606,16 @@ uniq_globals: bool[]
 # a word set once it does (lower_group.dewy once_place). O(constant-checked calls), before
 # lowering, so fused workers see the same globals. Not for builds that keep running and
 # reload (watch, the prompt) or make no code.
-once_slots: {int: int} = {}
+let once_slots:dict<int64 int64>=[]
 
 # a loop condition that is cheap to test twice and computes nothing the body could reuse:
 # comparisons of variables and literals (i < j, k != 0, done), and/or/not of those
-use 'scanloops.dewy'
-use 'exact_reset_loop.dewy'
-use 'lower_ffi.dewy'
-use 'lower_functions.dewy'
-use 'lower_primitives.dewy'
-use 'lower_intrinsics.dewy'
-use 'lower_races.dewy'
-use 'lower_entries.dewy'
 
 # ---------------- functions ----------------
-find_ids: int[]
+let find_ids:array<int64>=[]
 # (the bytes Op.findb looks for, packed, for a runtime function so made (lib/core/str.jo); -1:
 # not one; -2: the dynamic-byte __memchr)
-lop_watch = false       # (loops in this function count down to the web page's watchdog)
+let lop_watch:bool=false # (loops in this function count down to the web page's watchdog)
 
 # Only functions with demanded insertions or construction/owner placeholders
 # need a final IR walk. P requested zeros cost O(P log P) ordering and one
@@ -660,7 +627,7 @@ lop_watch = false       # (loops in this function count down to the web page's w
 # enclosing value alive and independent throughout those calls, including a
 # surrounding array whose owner a callback could replace. When all reachable
 # member operations leave global state alone, helpers keep the pure read path.
-value_member_cache: {int: int[]} = {}
+let value_member_cache:dict<int64 array<int64>>=[]
 
 # Calls made by generated aggregate helpers still participate in ordinary
 # alias/effect analysis, just like calls written explicitly in the source.
@@ -672,7 +639,7 @@ value_member_cache: {int: int[]} = {}
 # compare members at addresses a and b; branch to `fail` level when different
 # Keyed (a dictionary's slots, lib/core/map.jo): every member word mixed under the process's
 # secret key (__hk_mix), strings by __hk_bytes, and a type's own hash's result under the key.
-hk_key = 0          # (the key's register in the keyed helper being lowered, else 0)
+let hk_key:int64=0 # (the key's register in the keyed helper being lowered, else 0)
 
 # the bits of float v, with -0.0 as 0.0 (they are equal)
 # does helper_hash for t do more than hash_member for t (which would call it again)?
@@ -684,7 +651,7 @@ hk_key = 0          # (the key's register in the keyed helper being lowered, els
 # native FFI: a thunk that resolves the C function on first use and calls it
 # macOS: the C functions dyld puts in their slots when the program starts: (slot's offset in the
 # data, library, symbol) -- compiler/macho_format.dewy writes them as binds
-mac_imports: (int, str, str)[]
+let mac_imports:array<[int64 string string]>=[]
 
 # (macOS: the library dyld binds a C function from when the program starts, or "" for one loaded
 # when first called (dlopen): system libraries by path, and Linux's libc as libSystem)
@@ -692,7 +659,7 @@ mac_imports: (int, str, str)[]
 # later builds -- finds C functions when first called: dyld bound only what the program used.
 # Not the functions that finding them takes, dlopen and dlsym: those programs have them bound,
 # lib/std/repl.jo and lib/std/watch.jo)
-late_binding = false
+let late_binding:bool=false
 
 # An optional raw pointer (Dewy's ptr<T>?), null at the C boundary when none.
 # Embedded values have no independent stack record: their complete enclosing

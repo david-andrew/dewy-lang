@@ -9,7 +9,7 @@ from p"checks_thin_expr.dewy" import (is_map_type)
 from p"ast.jo" import (nodes nkids kid)
 from p"check.dewy" import (fns locals)
 from p"diagnostic_exit.dewy" import (ice)
-from p"lower.jo" import (Val HK VC_INT env_v)
+from p"lower.dewy" import (Val HK_capture_drop HK_drop HK_move VC_INT env_v)
 from p"ir.dewy" import (ir VI)
 from p"ir_types.dewy" import Ins
 from p"ir_builders.dewy" import (emit ir_unmark_slot_temp new_slot e_call e_slot e_addi e_load e_store e_iconst e_call0 e_ret)
@@ -66,7 +66,7 @@ owner_register_part=(slot:OwnerWord t:OwnerWord offset:OwnerWord path:string):>v
         parts.push([path record])
         owner_parts[slot]=parts;
     }
-    e_call(rt("__owner_link") [e_slot(record) e_addi(e_slot(slot) offset) e_faddr(lf_helper(HK.drop t 0))] -1);
+    e_call(rt("__owner_link") [e_slot(record) e_addi(e_slot(slot) offset) e_faddr(lf_helper(HK_drop t 0))] -1);
 }
 owner_register=(slot:OwnerWord t:OwnerWord):>void=>{
     ir_unmark_slot_temp(slot)
@@ -75,7 +75,7 @@ owner_register=(slot:OwnerWord t:OwnerWord):>void=>{
         return
     }
     let record=owner_record(slot)
-    e_call(rt("__owner_link") [e_slot(record) e_slot(slot) e_faddr(lf_helper(HK.drop t 0))] -1);
+    e_call(rt("__owner_link") [e_slot(record) e_slot(slot) e_faddr(lf_helper(HK_drop t 0))] -1);
 }
 owner_enter_captures=(f:OwnerWord):>void=>$unsafe {
     if not spawn_body(f) {return}
@@ -84,7 +84,7 @@ owner_enter_captures=(f:OwnerWord):>void=>$unsafe {
         if not spawn_owned_capture(f l) {continue}
         let record=owner_record(new_slot(1 1))
         owner_capture_records.push(record)
-        e_call(rt("__owner_link") [e_slot(record) e_addi(env_v OwnerWord(local_env_off(int64(l))) - 8) e_faddr(lf_helper(HK.capture_drop store_type(l) 0))] -1);
+        e_call(rt("__owner_link") [e_slot(record) e_addi(env_v OwnerWord(local_env_off(int64(l))) - 8) e_faddr(lf_helper(HK_capture_drop store_type(l) 0))] -1);
     }
 }
 owner_leave_captures=():>void=>{
@@ -190,7 +190,7 @@ owner_hook_into=(f:OwnerWord source:OwnerWord t:OwnerWord dest:OwnerWord):>void=
         let dst=e_addi(dest field[1])
         let src=e_addi(source field[1])
         if ownership_hooks[OwnerWord(fns.ptr[f].decl)] =? 3 and ownership_type(field[0]) {
-            e_call(lf_helper(HK.move field[0] 0) [dst src] -1);
+            e_call(lf_helper(HK_move field[0] 0) [dst src] -1);
         }
         else {
             store_val(field[0] dest field[1] load_val(field[0] source field[1]))

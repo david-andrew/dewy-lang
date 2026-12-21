@@ -8,13 +8,13 @@ from p"lower_scalars.dewy" import (vec_comps)
 from p"lower_storage.dewy" import (V rc_assume_mt rc_assume_st release_expanded st_rc_only arr_len blk box_val br_to brif_to copy_at drop_at els endc env_guard env_guarded field_store_type hdr_load hdr_store iff is_shared load_val lop new_temp opt_has opt_value own release ret_vt retain retain_elems store_type store_val vc vt_of)
 from p"lower_analysis.dewy" import (fn_writes)
 from p"checks_thin_expr.dewy" import (copy_has_generator)
-from p"lower.jo" import (BOX_HDR VC_AGG VC_FLT VC_INT Val ctl hk_key lfuncs opt_release value_member_cache)
+from p"lower.dewy" import (BOX_HDR VC_AGG VC_FLT VC_INT Val ctl hk_key lfuncs opt_release value_member_cache)
 from p"check.dewy" import (FK_PARTIAL LF_ASSIGNED LF_EXPOSED LF_VALUECAP fns locals prelude syms target_wasm value_equal_fns value_hash_fns)
 from p"ir.dewy" import (M_FLOAT VI VS ir ir_cold mulh_ok)
 from p"types.jo" import (T_MATH_INT T_STR fields prune secrets_seen ptr_size struct_targ structs targ telem tkind tsize types variants)
 from p"type_ops.dewy" import (fixed_len is_managed layout math_optional type_has_fn)
 from p"checker_state.dewy" import (SK local_env_off prelude_sym)
-from p"lower.jo" import (HK)
+from p"lower.dewy" import (HK_arrrel HK_arruniq HK_boxdrop HK_boxrel HK_drop HK_eq HK_hash HK_move)
 from p"checked_eval.dewy" import (cx_token_values)
 from p"util.jo" import (files intern pos_file)
 from p"diagnostic_exit.dewy" import (ice)
@@ -31,7 +31,7 @@ from p"parallel_ops.dewy" import (parallel_job_helper)
 from p"lower_generators.dewy" import (helper_gen_step helper_gen_drop helper_gen_push)
 from p"node_store.dewy" import (node_op)
 from p"packed_bits.dewy" import (pack_word_bytes pack_word_mask pack_word_shift pack_words_for)
-# Generated aggregate helpers; shared state has one owner in lower.jo.
+# Generated aggregate helpers; shared state has one owner in lower.dewy.
 LHWord:type=int64<overflow='wrap'>
 helper_params=(n:LHWord):>array<int64>=>$unsafe {
     let ps:array<int64>=[]
@@ -360,7 +360,7 @@ helper_arruniq=(t:LHWord):>void=>$unsafe {
     } else if is_managed(et) and ownership_copyable(et) {
         e_mov(r e_call2(rt("__arr_clone") p e_iconst(-owner_stride(et)) VI));
         retain_elems(r et);
-        e_call1(lf_helper(HK.arrrel t 0) p -1);
+        e_call1(lf_helper(HK_arrrel t 0) p -1);
     } else {
         e_mov(r e_call2(rt("__arr_clone") p e_iconst(owner_stride(et)) VI));
     }
@@ -443,7 +443,7 @@ helper_value_snapshot=(t:LHWord source:LHWord):>LHWord=>$unsafe {
 helper_boxrel=(t:LHWord):>void=>$unsafe {
     let ps=helper_params(1)
     let p=ps.ptr[0]
-    let drop=lf_helper(HK.boxdrop t 0)
+    let drop=lf_helper(HK_boxdrop t 0)
     iff(e_call1(rt("__rc_dec_test") p VI));
     iff(e_bin('eq' VI e_call2(rt("__box_defer") p e_faddr(drop) VI) e_iconst(0)));
     e_call1(drop p -1);
@@ -480,7 +480,7 @@ helper_boxuniq=(t:LHWord):>void=>$unsafe {
     iff(e_bin('ne' VI hdr_load(p 0) e_iconst(1)));
     e_mov(r e_call2(rt("__box_clone") p e_iconst(tsize(et)) VI));
     copy_at(e_addi(r BOX_HDR) et);
-    e_call1(lf_helper(HK.boxrel t 0) p -1);
+    e_call1(lf_helper(HK_boxrel t 0) p -1);
     endc();
     endc();
     e_ret(r);
@@ -756,7 +756,7 @@ eq_member_value=(t0:LHWord a:LHWord b:LHWord force:bool=false):>LHWord=>$unsafe 
     if secret and k =? 'array' {
         let raw_et=telem(t)
         let et=quantity_base(raw_et)
-        if et =? T_MATH_INT {return e_call2(lf_helper(HK.eq t 1) a b VI)}
+        if et =? T_MATH_INT {return e_call2(lf_helper(HK_eq t 1) a b VI)}
         if tkind(et) =? 'int_' or tkind(et) =? 'bool_' {
             let pa=e_load(VI a 0 ptr_size)
             let pb=e_load(VI b 0 ptr_size)
@@ -770,7 +770,7 @@ eq_member_value=(t0:LHWord a:LHWord b:LHWord force:bool=false):>LHWord=>$unsafe 
             return result
         }
     }
-    e_call2(lf_helper(HK.eq t0 (if secret {2} else {0})) a b VI)
+    e_call2(lf_helper(HK_eq t0 (if secret {2} else {0})) a b VI)
 }
 eq_member=(t0:LHWord a:LHWord b:LHWord fail:LHWord):>void=>$unsafe {
     let t=quantity_base(t0)
@@ -780,7 +780,7 @@ eq_member=(t0:LHWord a:LHWord b:LHWord fail:LHWord):>void=>$unsafe {
         let raw_et=telem(t)
         let et=quantity_base(raw_et)
         if et =? T_MATH_INT {
-            let same=e_call2(lf_helper(HK.eq t 1) a b VI)
+            let same=e_call2(lf_helper(HK_eq t 1) a b VI)
             brif_to(e_bin('eq' VI same e_iconst(0)) fail);
             return
         }
@@ -814,7 +814,7 @@ eq_member=(t0:LHWord a:LHWord b:LHWord fail:LHWord):>void=>$unsafe {
             brif_to(e_bin('eq' VI ha e_iconst(0)) same);
             et=prune(inner)
         }
-        let r=e_call2(lf_helper(HK.eq et 0) va vb VI)
+        let r=e_call2(lf_helper(HK_eq et 0) va vb VI)
         brif_to(e_bin('eq' VI r e_iconst(0)) fail);
         endc();
         return
@@ -826,7 +826,7 @@ eq_member=(t0:LHWord a:LHWord b:LHWord fail:LHWord):>void=>$unsafe {
     }
     let c=vc(t)
     if math_optional(t) {
-        brif_to(e_bin('eq' VI e_call2(lf_helper(HK.eq t 0) a b VI) e_iconst(0)) fail);
+        brif_to(e_bin('eq' VI e_call2(lf_helper(HK_eq t 0) a b VI) e_iconst(0)) fail);
         return
     }
     if t =? T_MATH_INT {
@@ -845,7 +845,7 @@ eq_member=(t0:LHWord a:LHWord b:LHWord fail:LHWord):>void=>$unsafe {
         brif_to(e_bin('ne' VI e_load(VI a 0 ptr_size) e_load(VI b 0 ptr_size)) fail);
         return
     }
-    let r=e_call2(lf_helper(HK.eq t 0) a b VI)
+    let r=e_call2(lf_helper(HK_eq t 0) a b VI)
     brif_to(e_bin('eq' VI r e_iconst(0)) fail);
 }
 helper_hash=(t:LHWord keyed:bool=false):>void=>$unsafe {
@@ -1014,18 +1014,18 @@ hash_member=(h:LHWord t0:LHWord a:LHWord):>void=>$unsafe {
             let has=opt_has(va inner)
             hash_mix(h has);
             iff(has);
-            hash_mix(h hash_nested(e_call1(lf_helper(HK.hash prune(inner) hp) va VI)));
+            hash_mix(h hash_nested(e_call1(lf_helper(HK_hash prune(inner) hp) va VI)));
             endc();
             return
         }
-        x=hash_nested(e_call1(lf_helper(HK.hash et hp) va VI))
+        x=hash_nested(e_call1(lf_helper(HK_hash et hp) va VI))
     }
-    else if math_optional(t) {x=hash_nested(e_call1(lf_helper(HK.hash t hp) a VI))}
+    else if math_optional(t) {x=hash_nested(e_call1(lf_helper(HK_hash t hp) a VI))}
     else if t =? T_MATH_INT {x=e_call1(rt(if hp not=? 0 {"__mi_khash"} else {"__mi_hash"}) load_val(t a 0) VI)}
     else if c =? VC_INT and k not=? 'array' {x=load_val(t0 a 0)}
     else if c =? VC_FLT {x=hash_float(load_val(t a 0) vt_of(t))}
     else if k =? 'fn_' or k =? 'polyfn' or k =? 'callable' {x=e_load(VI a 0 ptr_size)}
-    else if (c =? VC_AGG or k =? 'array') and helper_hash_differs(t) {x=hash_nested(e_call1(lf_helper(HK.hash t hp) a VI))}
+    else if (c =? VC_AGG or k =? 'array') and helper_hash_differs(t) {x=hash_nested(e_call1(lf_helper(HK_hash t hp) a VI))}
     else {return}
     hash_mix(h x);
 }
@@ -1197,7 +1197,7 @@ helper_envcopy=(f:LHWord):>void=>$unsafe {
                 let cell=e_load(VI addr 0 ptr_size)
                 retain(cell t);
                 if LHWord(locals.ptr[inn].flags) & LF_VALUECAP not=? 0 {
-                    e_store(addr 0 e_call1(lf_helper(HK.arruniq t 0) cell VI) ptr_size);
+                    e_store(addr 0 e_call1(lf_helper(HK_arruniq t 0) cell VI) ptr_size);
                 }
             }
             else {copy_at(addr t);}
@@ -1255,7 +1255,7 @@ drop_embedded=(addr:LHWord t:LHWord):>void=>$unsafe {
     }
     let b=quantity_base(t)
     env_guard(addr b);
-    e_call1(lf_helper(HK.drop t 0) addr -1);
+    e_call1(lf_helper(HK_drop t 0) addr -1);
     if env_guarded(b) {endc();}
 }
 helper_move=(t:LHWord):>void=>$unsafe {
@@ -1269,7 +1269,7 @@ helper_move=(t:LHWord):>void=>$unsafe {
         let inner=telem(t)
         e_zero(dest tsize(t));
         iff(opt_has(source inner));
-        e_call2(lf_helper(HK.move inner 0) dest source -1);
+        e_call2(lf_helper(HK_move inner 0) dest source -1);
         e_store(dest tsize(inner) e_iconst(1) 1);
         endc();
     }
@@ -1287,7 +1287,7 @@ helper_move=(t:LHWord):>void=>$unsafe {
                 let ft=field_store_type(f)
                 if ownership_type(ft) {
                     iff(e_bin('eq' VI tag e_iconst(v)));
-                    e_call2(lf_helper(HK.move ft 0) e_addi(dest LHWord(fields.ptr[f].offset)) e_addi(source LHWord(fields.ptr[f].offset)) -1);
+                    e_call2(lf_helper(HK_move ft 0) e_addi(dest LHWord(fields.ptr[f].offset)) e_addi(source LHWord(fields.ptr[f].offset)) -1);
                     endc();
                 }
             }
@@ -1298,7 +1298,7 @@ helper_move=(t:LHWord):>void=>$unsafe {
         let i=fixed_loop_begin(t)
         let dst=fixed_elem_addr(dest i et)
         let src=fixed_elem_addr(source i et)
-        if ownership_type(et) {e_call2(lf_helper(HK.move et 0) dst src -1);}
+        if ownership_type(et) {e_call2(lf_helper(HK_move et 0) dst src -1);}
         else {e_copy(dst src tsize(et));}
         fixed_loop_end(i);
     }
@@ -1319,7 +1319,7 @@ helper_move=(t:LHWord):>void=>$unsafe {
         loop field in field_list(t) {
             let dst=e_addi(dest field[1])
             let src=e_addi(source field[1])
-            if ownership_type(field[0]) {e_call2(lf_helper(HK.move field[0] 0) dst src -1);}
+            if ownership_type(field[0]) {e_call2(lf_helper(HK_move field[0] 0) dst src -1);}
             else {e_copy(dst src tsize(field[0]));}
         }
     }
