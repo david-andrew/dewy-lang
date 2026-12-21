@@ -11,7 +11,7 @@ day; keep it under 150 lines. Accepted designs live in [docs/design](docs/design
 |---|---|---|
 | Acceptance ladder, design surface | 189/189 (+1 held on D40) | all |
 | Tier-4 flagship programs (1–5k lines each) | 7/7 pass | all pass |
-| No traps by default | census 1,706 sites (12-20, `tools/compiler/census.py`; 248 only in intended-panic tests), down from 1,864 (12-17), 2,073 (11-21) and 3,600 (10-26) | ordinary code proves without opt-ins |
+| No traps by default | census 1,702 sites (12-21, `tools/compiler/census.py`; 248 only in intended-panic tests), down from 1,864 (12-17), 2,073 (11-21) and 3,600 (10-26) | ordinary code proves without opt-ins |
 | Compile throughput, single thread, default build, every processed line | flagships 701k lines/s total (12-06, moonshot slices) | 200–250k on every flagship |
 | Hello-world compile | 7.5 ms (instruction-derived) | ≤20 ms |
 | Kernels vs C -O2 (time, default, `bench` on redfox) | 21 of 32 at ≤1.2× (12-09, 1c4703b4b); worst lz_compress 1.76×, graph 1.57×, priority_queue 1.43×, push 1.36×, arena 1.33× | ≤1.2× |
@@ -38,7 +38,7 @@ changes. Wall clock only on a quiet pinned machine or a CI runner. Kernels:
 3. **Self-hosting** ([readiness](docs/design/self_hosting.md)): milestones 1 and 3
    done 11-24: Dewy runs the driver and every subsystem walk; the 609 frozen twins are
    deleted and the compiler bootstraps from C through the pinned source capsule
-   (`bootstrap-seed/`). Jo keeps 18 live modules (12-19: 74 modules moved; remaining: host bindings, platform, hot passes).
+   (`bootstrap-seed/`). Jo keeps 9 live modules (12-21: 83 moved; remaining: x64, prelude, ast/types/util (hot accessors), lower/expr/opt (ordinal kinds), main).
 4. **Runtime speed vs C:** full landings now gate kernel instructions
    (`bench --baseline`; waive with `bench: accept <reason>`). The push family is
    reopened: arena reached 1.42×; the last large saving needs an arena-residency
@@ -49,8 +49,8 @@ changes. Wall clock only on a quiet pinned machine or a CI runner. Kernels:
    the rest of the time system (decided parts built 11-30; the rest waits on D29, D31,
    D35, D37, D47, D52); D17 done (one nesting level, 12-01); examples needing `$runtime_checks`: none of 32 (11-29: handle validity, `h in? c`
    contracts, stage 1; 2D and 3D physics ported to Dewy on Pools); `iterable<T>` done 12-16 (D4 Q5; per-source specialisation, indirect fallback).
-6. **Generators (D45) are decided and being built** (Neon, `~/dev/tmp/generators-v1/brief.md`;
-   undecided edges are compile errors). **In David's other design rounds, build nothing:** D4 parallel (`select`, cancel
+6. **Generators (D45) are built** (undecided edges are compile errors). **In David's
+   other design rounds, build nothing:** D4 parallel (`select`, cancel
    scopes, metatag placement, `tasks`), D10 safety tags, D11 game APIs, D21
    packages. Remaining user-facing environment variables wait for their metatag
    names (inventory: 31 knobs, mostly `$window.*` under D11).
