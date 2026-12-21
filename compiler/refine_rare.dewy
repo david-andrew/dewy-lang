@@ -63,7 +63,7 @@ from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactRequest Fa
 from p"string_domain_ops.dewy" import (int_shared_reset string_domain_conversion int_domain_conversion)
 from p"string_domains.dewy" import (domain_literals)
 from p"string_domains.dewy" import (string_domain_conversion_stops string_domain_proofs string_domains string_set_obligations)
-from p"type_ops.dewy" import (dt mk_array mk_generator)
+from p"type_ops.dewy" import (dt mk_array mk_generator type_str)
 from p"type_refinement.dewy" import (tr_limit)
 from p"type_value_arguments.dewy" import (integer_parameter_literal integer_parameter_type)
 from p"types.jo" import (T_BOOL T_I16 T_I32 T_I8 T_INT T_MATH_INT T_NEVER T_STR T_U16 T_U32 T_U64 T_U8 T_VOID fields has_var is_int is_union prune struct_targ structs tkind type_eq types union_members)
@@ -840,32 +840,61 @@ ref_convert_record=(n:RefineRareWord target:RefineRareWord):>int64=>$unsafe {
     n
 }
 # (while f's body is checked, a declared `T | error` result is still only its context's)
-ref_mutable_result=(f:int64):>bool=>$unsafe {
+ref_result_type=(f:int64):>int64=>$unsafe {
     let ret=RefineRareWord(fns.ptr[f].ret)
     if ret =? 0 and cx >=? 0 and RefineRareWord(ctxs.ptr[cx].inst) =? f {ret=RefineRareWord(ctxs.ptr[cx].ret)}
-    ref_mutable_contract(f ret 0)
+    ret
 }
-# Whether t, or an arm of it (`addr<(<? xs.length)> | error`), projects a contract over a
-# mutable parameter of f, which a deferred action could break after the value is checked.
+ref_mutable_result=(f:int64):>bool=>ref_mutable_contract(f ref_result_type(f) 0) not=? 0
+# The arm of t, itself or one of `addr<(<? xs.length)> | error`, whose contract reads a mutable
+# parameter of f, which a deferred action could change after the value is checked; 0 when none.
 # O(arms × predicate atoms).
-ref_mutable_contract=(f:int64 t0:int64 depth:int64):>bool=>$unsafe {
+ref_mutable_contract=(f:int64 t0:int64 depth:int64):>int64=>$unsafe {
     let t=prune(t0)
     loop types.ptr[t].kind =? 'opt' {t=prune(RefineRareWord(types.ptr[t].elem))}
     if is_union(t) {
-        if depth >? 8 {return true}
+        if depth >? 8 {return t}
         loop arm in union_members(t) {
-            if ref_mutable_contract(f arm depth + 1) {return true}
+            let found=ref_mutable_contract(f arm depth + 1)
+            if found not=? 0 {return found}
         }
-        return false
+        return 0
     }
-    if types.ptr[t].kind not=? 'refined' {return false}
-    loop atom in ref_predicates[RefineRareWord(types.ptr[t].st)] {
-        loop term in [atom.a atom.b] {
-            if term.kind not=? 2 or term.value >=? fns.ptr[f].params.length {continue}
-            if RefineRareWord(locals.ptr[fns.ptr[f].params[term.value]].flags) & LF_MUTPARAM not=? 0 {return true}
+    if ref_mutable_term(f t).kind <? 0 {0} else {t}
+}
+# The first term of contract t that reads a mutable parameter of f, or kind -1. O(predicate atoms).
+ref_mutable_term=(f:int64 t:int64):>RefTerm=>$unsafe {
+    if types.ptr[t].kind =? 'refined' {
+        loop atom in ref_predicates[RefineRareWord(types.ptr[t].st)] {
+            loop term in [atom.a atom.b] {
+                if term.kind not=? 2 or term.value >=? fns.ptr[f].params.length {continue}
+                if RefineRareWord(locals.ptr[fns.ptr[f].params[term.value]].flags) & LF_MUTPARAM not=? 0 {return term}
+            }
         }
     }
-    false
+    RefTerm[kind=-1]
+}
+# `defer` s in f, whose result contract reads a mutable parameter: the deferred action runs
+# after the result is checked, so it could break the contract the caller relies on. Any
+# `defer` there is rejected, whatever it writes.
+ref_defer_error=(s:int64 f:int64):>void=>$unsafe {
+    let arm=ref_mutable_contract(f ref_result_type(f) 0)
+    let term=if arm =? 0 {RefTerm[kind=-1]} else {ref_mutable_term(f arm)}
+    let name="a mutable parameter"
+    if term.kind =? 2 {
+        let parts:array<string>=[]
+        let root=name_of(RefineRareWord(locals.ptr[fns.ptr[f].params[term.value]].name))
+        if root not=? "$self" {parts.push(root)}
+        loop x in term.path {
+            if x >? 0 {parts.push(name_of(x))}
+        }
+        name="`{parts.join(".")}`"
+    }
+    let span=if arm =? 0 {0} else {ref_spans.get(RefineRareWord(types.ptr[arm].st)) ?? 0}
+    if span >? 0 {err_notes.push([span "note: the result's contract, which reads {name}, is declared here"])}
+    err_notes.push([(-1) "note: a `defer` runs after each `return` has checked the result, so this function takes no `defer` at all"])
+    err_notes.push([(-1) "help: do the cleanup before each `return` instead, or drop the contract from the result type"])
+    fatal(nodes.ptr[s].pos "this `defer` could change {name} after the result is checked against its contract")
 }
 ref_array_call_finish=(n:RefineRareWord prepared:RefArrayCall):>int64=>$unsafe {
     if prepared.candidate <? 0 {return ref_pair_call_finish(n prepared)}

@@ -3,15 +3,20 @@ contract over a mutable parameter, `(@xs):>addr<(<? xs.length)>`, could be broke
 cleanup the caller then trusts. Such a function rejects every `defer` in its body
 (compiler/refine_rare.dewy ref_mutable_result), also when the result is a union arm,
 `addr<(<? xs.length)> | error`, whose type its body context holds before the function's own.
-A contract over parameters the cleanup cannot write still proves.
+A contract over parameters the cleanup cannot write still proves. The error names what the
+contract reads and points at it; the editor shows the same text (refine_rare.dewy ref_defer_error,
+reached through compiler/checks_thin.dewy statement_error).
 """
 import subprocess
 
 import pytest
 
 from tests.support import compiler  # noqa: F401
+from tests.test_core_editor_features import Client, compiler_path
 
-REJECTED = 'projected mutable postconditions with deferred cleanup are not yet supported'
+REJECTED = 'after the result is checked against its contract'
+NOTE = 'note: a `defer` runs after each `return` has checked the result, so this function takes no `defer` at all'
+HELP = 'help: do the cleanup before each `return` instead, or drop the contract from the result type'
 
 FREE = '''f = (@xs:array<int>):>addr<(<? xs.length)> | error => {
 BODY
@@ -89,13 +94,15 @@ def run(compiler, tmp_path, source, *arguments):
 def test_a_defer_that_may_break_a_union_result_contract_is_rejected(compiler, tmp_path, case):
     result = run(compiler, tmp_path, FREE.replace('BODY', WRITES[case]), 'check')
     assert result.returncode != 0
-    assert REJECTED in result.stderr, result.stderr
+    assert 'error: this `defer` could change `xs` ' + REJECTED in result.stderr, result.stderr
+    assert "main.dewy:1:28: note: the result's contract, which reads `xs`, is declared here" in result.stderr, result.stderr
+    assert NOTE in result.stderr and HELP in result.stderr, result.stderr
 
 
 def test_a_method_defer_through_a_mutable_argument_is_rejected(compiler, tmp_path):
     result = run(compiler, tmp_path, METHOD, 'check')
     assert result.returncode != 0
-    assert 'main.dewy:10:9' in result.stderr and REJECTED in result.stderr, result.stderr
+    assert 'main.dewy:10:9: error: this `defer` could change `tree.nodes` ' + REJECTED in result.stderr, result.stderr
 
 
 def test_a_plain_result_contract_still_rejects_a_defer(compiler, tmp_path):
@@ -120,3 +127,23 @@ def test_a_defer_writing_nothing_the_contract_reads_still_proves(compiler, tmp_p
     result = run(compiler, tmp_path, UNRELATED)
     assert result.returncode == 0, result.stderr
     assert result.stdout == 'leaving\n7 1\n'
+
+
+def test_the_editor_shows_the_same_defer_error(tmp_path):
+    source = FREE.replace('BODY', WRITES['clear'])
+    path = tmp_path / 'main.dewy'
+    path.write_text(source)
+    client = Client(compiler_path(), tmp_path)
+    try:
+        diagnostics = [d for d in client.set_text(path.as_uri(), source, 1) if d['severity'] == 1]
+        assert len(diagnostics) == 1, diagnostics
+        message = diagnostics[0]['message']
+        assert 'this `defer` could change `xs` ' + REJECTED in message and NOTE in message and HELP in message, message
+        hover = client.request('textDocument/hover', {
+            'textDocument': {'uri': path.as_uri()},
+            'position': diagnostics[0]['range']['start'],
+        })
+        text = hover['contents']['value']
+        assert REJECTED in text and HELP in text, text
+    finally:
+        client.close()
