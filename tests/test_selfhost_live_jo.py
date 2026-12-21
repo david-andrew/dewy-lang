@@ -16,8 +16,6 @@ BRIDGES = {
     "main": ("Adapt the no-argument versioning callback and enter the Dewy CLI.", "driver_version main"),
     "opt": ("Bind stable workspace addresses and expose value-only opcode table lookups.",
             "opt_bind_addresses o_pure o_defines kills_memory cse_arity o_operand_mask o_resize_fast o_resize_one"),
-    "prelude": ("Map standard and game library symbols to their lazy prelude files.",
-                "std_optional_file std_file_init std_file_for game_file_for"),
     "types": ("Provide shared type, substitution and type-argument tables to their operations.",
               "targ tkind telem has_var mk_type fn_type_pack prune_var prune is_int is_float is_numeric is_vec "
               "struct_targ type_eq align_up tsize talign is_union union_members"),

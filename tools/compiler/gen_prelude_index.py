@@ -1,4 +1,4 @@
-"""Generate or check the optional prelude index in compiler/prelude.jo.
+"""Generate or check the optional prelude index in compiler/prelude.dewy.
 
 Run python3 tools/compiler/gen_prelude_index.py after changing a library.
 """
@@ -226,9 +226,9 @@ class Library:
 
 
 def read_library(root: Path, prelude: str) -> Library:
-    policy = re.search(r'^std_optional_file = .*\n\s*n in \[([^\]]*)\]', prelude, re.MULTILINE)
+    policy = re.search(r'^std_optional_file=.*\n\s*loop f in \[([^\]]*)\]', prelude, re.MULTILINE)
     if policy is None:
-        raise ValueError('cannot read std_optional_file in compiler/prelude.jo')
+        raise ValueError('cannot read std_optional_file in compiler/prelude.dewy')
     std_files = set(re.findall(r'"([^"]+)"', policy[1]))
     files = {}
     references = {}
@@ -276,7 +276,7 @@ def read_library(root: Path, prelude: str) -> Library:
 
 
 def bucket(name: bytes, count: int) -> int:
-    # Keep in step with std_file_for. The middle byte helps with __ prefixes.
+    # Keep in step with the lookups in checker_startup.dewy and prelude_ops.dewy. The middle byte helps with __ prefixes.
     return (17 * name[0] + 31 * name[len(name) // 2] + 7 * name[-1] + len(name)) & (count - 1)
 
 
@@ -1122,9 +1122,17 @@ def encode_scan_index(scan_files: list[tuple[int, str, bytes]]) -> bytes:
     return bytes(out)
 
 
-def jo_string(data: bytes) -> str:
+def dewy_bytes(data: bytes) -> str:
+    """An array<uint8> literal."""
+    return f'0x"{data.hex()}"'
+
+
+def dewy_string(data: bytes) -> str:
+    """A string literal of ASCII bytes (control bytes and the specials escaped as \\u{..})."""
+    if any(byte > 127 for byte in data):
+        raise ValueError('a prelude index string holds a byte past ASCII')
     return '"' + ''.join(chr(byte) if 32 <= byte <= 126 and chr(byte) not in '"\\{}'
-                         else f'\\x{byte:02x}' for byte in data) + '"'
+                         else f'\\u{{{byte:02x}}}' for byte in data) + '"'
 
 
 def generated_block(library: Library) -> str:
@@ -1145,39 +1153,43 @@ def generated_block(library: Library) -> str:
     lines = [
         START,
         '# Run python3 tools/compiler/gen_prelude_index.py to update.',
-        'const PRELUDE_FILES = [' + ', '.join(f'"{filename}"' for filename in filenames) + ']',
+        'const PRELUDE_FILES=[' + ' '.join(f'"{filename}"' for filename in filenames) + ']',
     ]
     for kind, count in (('std', 256), ('game', 1024)):
         targets = library.game_targets if kind == 'game' else None
         rows, offsets = encode(library.optional[kind], filenames, count, eager_names, targets, game_hooks)
-        lines.append(f'const {kind.upper()}_FILE_SPEC = {jo_string(rows)}')
-        lines.append(f'const {kind.upper()}_PREFIX_SPEC = {jo_string(offsets)}')
+        lines.append(f'const {kind.upper()}_FILE_SPEC={dewy_bytes(rows)}')
+        lines.append(f'const {kind.upper()}_PREFIX_SPEC={dewy_bytes(offsets)}')
     dp_rows, dp_offsets = encode_dp(library.optional['dp'], library.dp_files, 64)
-    lines.append(f'const DP_FILES_SPEC = {jo_string(encode_dp_files(library.dp_files))}')
-    lines.append(f'const DP_FILE_SPEC = {jo_string(dp_rows)}')
-    lines.append(f'const DP_PREFIX_SPEC = {jo_string(dp_offsets)}')
-    lines.append(f'const PRELUDE_SCAN_SPEC = {jo_string(encode_scan_index(library.scan_files))}')
+    # (a string: prelude_ops.dewy slices the file names out of it)
+    lines.append(f'const DP_FILES_SPEC={dewy_string(encode_dp_files(library.dp_files))}')
+    lines.append(f'const DP_FILE_SPEC={dewy_bytes(dp_rows)}')
+    lines.append(f'const DP_PREFIX_SPEC={dewy_bytes(dp_offsets)}')
+    lines.append(f'const PRELUDE_SCAN_SPEC={dewy_bytes(encode_scan_index(library.scan_files))}')
     return '\n'.join([*lines, END])
 
 
 def replace_block(source: str, block: str) -> str:
     before, found, rest = source.partition(START)
     if not found or START in rest or rest.count(END) != 1:
-        raise ValueError('compiler/prelude.jo must contain one generated prelude index block')
+        raise ValueError('compiler/prelude.dewy must contain one generated prelude index block')
     return before + block + rest.partition(END)[2]
 
 
 def read_index(source: str, *, game_target: str | None = None) -> dict[str, dict[str, set[str]]]:
     """Read the committed rows the lookup can reach, checking their buckets."""
     block = source.partition(START)[2].partition(END)[0]
-    constants = dict(re.findall(r'^const ([A-Z_]+) = "(.*)"$', block, re.MULTILINE))
+    constants = {name: bytes.fromhex(digits)
+                 for name, digits in re.findall(r'^const ([A-Z_]+)=0x"([0-9a-f]*)"$', block, re.MULTILINE)}
+    constants.update((name, re.sub(rb'\\u\{([0-9a-f]{2})\}', lambda m: bytes((int(m[1], 16),)), text.encode()))
+                     for name, text in re.findall(r'^const ([A-Z_]+)="(.*)"$', block, re.MULTILINE))
 
     def value(key: str) -> bytes:
         if key not in constants:
             raise ValueError(f'generated prelude index is missing {key}')
-        return re.sub(rb'\\x([0-9a-f]{2})', lambda m: bytes((int(m[1], 16),)), constants[key].encode())
+        return constants[key]
 
-    file_array = re.search(r'^const PRELUDE_FILES = \[(.*)\]$', block, re.MULTILINE)
+    file_array = re.search(r'^const PRELUDE_FILES=\[(.*)\]$', block, re.MULTILINE)
     if file_array is None:
         raise ValueError('generated prelude index is missing PRELUDE_FILES')
     filenames = re.findall(r'"([^"]+)"', file_array[1])
@@ -1270,7 +1282,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', action='store_true', help='fail when the index needs regenerating')
     args = parser.parse_args()
-    path = ROOT / 'compiler/prelude.jo'
+    path = ROOT / 'compiler/prelude.dewy'
     source = path.read_text(encoding='utf-8')
     try:
         if args.check:

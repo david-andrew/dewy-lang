@@ -146,8 +146,8 @@ print(run_driver(5))
 
 
 def test_prelude_fast_scan_index_and_lazy_std(compiler, tmp_path):  # noqa: F811
-    # Verify PRELUDE_SCAN_SPEC in compiler/prelude.jo is fresh and valid.
-    source = (ROOT / 'compiler/prelude.jo').read_text(encoding='utf-8')
+    # Verify PRELUDE_SCAN_SPEC in compiler/prelude.dewy is fresh and valid.
+    source = (ROOT / 'compiler/prelude.dewy').read_text(encoding='utf-8')
     gen_prelude_index.check(ROOT, source)
 
     # Exercise eager core/std symbols (fast 15-byte records, track_names=false)

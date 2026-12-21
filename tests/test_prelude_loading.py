@@ -27,7 +27,7 @@ def scan_check(compiler, tmp_path_factory):
 
 @pytest.mark.core_quick
 def test_optional_prelude_index_is_current():
-    source = (ROOT / 'compiler/prelude.jo').read_text(encoding='utf-8')
+    source = (ROOT / 'compiler/prelude.dewy').read_text(encoding='utf-8')
     gen_prelude_index.check(ROOT, source)
     # Assignment lookup has to find the texture slot global before bulk loading.
     for target, backend in [('linux', 'vk.jo'), ('windows', 'vk.jo'), ('macos', 'metal.jo'), ('wasm', None)]:
@@ -61,8 +61,10 @@ else:
     (tmp_path / 'lib/runtime/caller.jo').write_text('caller = (): "{wake()}"\n')
     (tmp_path / 'lib/prelude/caller.dewy').write_text('caller = () => p"{wake()}/file"\n')
     (tmp_path / 'lib/prelude/comment.dewy').write_text('#{\nwake()\n}#\nempty = () => "wake"\n')
-    source = f'''std_optional_file = (n: str) -> bool:
-    n in ["optional.jo"]
+    source = f'''std_optional_file=(n:string):>bool=>{{
+    loop f in ["optional.jo"] {{if f =? n {{return true}}}}
+    false
+}}
 {gen_prelude_index.START}
 {gen_prelude_index.END}
 '''
@@ -88,11 +90,11 @@ def test_declaration_index_matches_parser(scan_check):
 
 def test_prelude_known_names_listed():
     """Names the compiler reads from the prelude map directly are registered from the start."""
-    listed = re.search(r'prelude_known = \[([^\]]*)\]', (ROOT / 'compiler/prelude.jo').read_text())
+    listed = re.search(r'prelude_known:array<string>=\[([^\]]*)\]', (ROOT / 'compiler/prelude.dewy').read_text())
     known = set(re.findall(r'"([^"]+)"', listed.group(1)))
     used = set()
     for path in (ROOT / 'compiler').glob('*.jo'):
-        if path.name == 'prelude.jo':
+        if path.name == 'prelude.dewy':
             continue
         text = path.read_text()
         used |= set(re.findall(r'prelude\.get\(intern\("([^"]+)"\)\)', text))

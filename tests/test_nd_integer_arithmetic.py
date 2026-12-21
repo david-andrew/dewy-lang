@@ -3,7 +3,7 @@
 dotted_checks and checker_store_checks infer exact cells. nd_contract_query
 retains equal-shape checks, rational_literals tracks the scalar divisor and
 coerce_expression honors a fixed-width destination. The generated index in
-compiler/prelude.jo must expose the same operations in a lazy build.
+compiler/prelude.dewy must expose the same operations in a lazy build.
 """
 from fractions import Fraction
 import subprocess
