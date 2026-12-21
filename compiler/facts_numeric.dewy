@@ -21,7 +21,7 @@ from p"facts_index_writes.dewy" import (fact_add_projection)
 from p"facts_projection_queries.dewy" import fact_projection_find
 from p"facts_value_queries.dewy" import (fact_bound fact_slot)
 from p"facts_row_queries.dewy" import (fact_difference_head fact_difference_next fact_row_find)
-from p"facts_arith.dewy" import (fact_bits fact_relational)
+from p"facts_arith.dewy" import (fact_arithmetic fact_bits fact_relational)
 from p"facts_joins.dewy" import (fact_host_finite fact_hull_type)
 from p"facts_library.dewy" import (fact_library_call fact_prelude_call)
 from p"facts_guards.dewy" import (fact_precond_collecting)
@@ -1018,6 +1018,18 @@ fact_bitwise=(@s:FactState n:NumericWord op:Tok a:NumericWord b:NumericWord):>Nu
         r.lo=if x.lo <? 0 {NumericWord(x.lo) << NumericWord(y.hi)} else {NumericWord(x.lo) << NumericWord(y.lo)}
         r.hi=if x.hi >=? 0 {NumericWord(x.hi) << NumericWord(y.hi)} else {NumericWord(x.hi) << NumericWord(y.lo)}
         if not exact_has_node(n) and (not sa_fits(r.lo ntype(n)) or not sa_fits(r.hi ntype(n))) {return fact_unmodeled(@s n 'unsupported')}
+        # (a constant count within the type: the product by 2^k, so `(pos << 1) + 1` relates
+        # to what bounds pos as `pos * 2 + 1` does. O(1) plus the product's own transfer)
+        if y.lo =? y.hi and fact_type(ntype(n)) not=? T_U64 and fact_type(ntype(NumericWord(nodes.ptr[n].a))) not=? T_U64 {
+            let scaled=fact_arithmetic(@s n 'star' a fact_constant(@s NumericWord(1) << NumericWord(y.lo)))
+            if scaled not=? 0 {
+                let sb=fact_bound(s scaled)
+                let lo=if sb.wide {r.lo} else {max(sb.lo r.lo)}
+                let hi=if sb.wide {r.hi} else {min(sb.hi r.hi)}
+                if sb.wide or lo not=? sb.lo or hi not=? sb.hi {fact_set_bound(@s scaled FactBound(lo hi lo >? 0 or hi <? 0))}
+                return scaled
+            }
+        }
     }
     else {return fact_unmodeled(@s n 'unsupported')}
     r.nz=r.lo >? 0 or r.hi <? 0
