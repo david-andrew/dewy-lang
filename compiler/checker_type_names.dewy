@@ -173,11 +173,13 @@ rtn_other_sym=(tn:TypeNameWord nm:TypeNameWord tsval:TypeNameWord s0:TypeNameWor
             sk=syms.ptr[s].kind
         }
     }
-    # (`let u8 = ...` beside `x:uint8`: a value never names a builtin integer type,
-    # whose internal name a local may share)
+    # (`let u8 = ...` beside `x:uint8`, `let str = ...` beside `x:string`: a value never
+    # names a builtin integer type, or the builtin type whose internal name a local
+    # shares where the source spells its Dewy word)
     if (sk =? 'local' or sk =? 'global') and tsval =? 0 {
         let builtin=universe.get(nm) ?? 0
-        if builtin not=? 0 and syms.ptr[builtin].kind =? 'type_' and is_int(TypeNameWord(syms.ptr[builtin].ref)) {
+        let internal=nm <? jo_type_names.length and jo_type_names.ptr[nm] and dewy_at(nodes.ptr[tn].pos) and not spelled_jo_type(nm nodes.ptr[tn].pos)
+        if builtin not=? 0 and syms.ptr[builtin].kind =? 'type_' and (is_int(TypeNameWord(syms.ptr[builtin].ref)) or internal) {
             s=builtin
             sk='type_'
         }
@@ -551,13 +553,19 @@ register_jo_type_names=():>void=>{
 
 reject_spelled_jo_type=(nm:TypeNameWord pos:TypeNameWord):>void=>{
     let w=name_of(nm)
+    if spelled_jo_type(nm pos) {fatal(pos "`{w}` is not a Dewy type name: write `{dewy_type_word(w)}`")}
+}
+# Whether the source at pos spells the internal type name nm itself (`str`), not the Dewy
+# word that reads as it (`string`). O(name length).
+spelled_jo_type=(nm:TypeNameWord pos:TypeNameWord):>bool=>{
+    let w=name_of(nm)
     let src=files[pos_file(pos)].src as array<uint8>
     let bytes=w as array<uint8>
     let off=TypeNameWord(pos_off(pos))
     let stop=off + bytes.length
-    if stop >? src.length or (stop <? src.length and is_ident_char(src[stop])) {return}
-    loop i in 0.. and c in bytes {if src[off + i] not=? c {return}}
-    fatal(pos "`{w}` is not a Dewy type name: write `{dewy_type_word(w)}`")
+    if stop >? src.length or (stop <? src.length and is_ident_char(src[stop])) {return false}
+    loop i in 0.. and c in bytes {if src[off + i] not=? c {return false}}
+    true
 }
 
 let jo_type_univ_syms:array<int32>=[]
