@@ -11,7 +11,8 @@ from p"string_membership.dewy" import (method_str_set_key)
 from p"surface_names.dewy" import (console_type dewy_quantity_name dewy_surface_check)
 from p"member_handles.dewy" import (race_spread select_id)
 from p"aggregate_sources.dewy" import (type_sequence_call)
-from p"member_receivers.dewy" import (dewy_len_check dewy_member_name dewy_method_field synthetic_copy)
+from p"member_receivers.dewy" import (dewy_len_check dewy_member_name dewy_method_field receiver_text synthetic_copy)
+from p"diagnostic_exit.dewy" import (fatal)
 from p"checker_global_initialization.dewy" import (ensure_global)
 from p"checker_runtime_functions.dewy" import (runtime_fn)
 from p"checker_source_positions.dewy" import (dewy_at)
@@ -36,7 +37,7 @@ from p"expr_routes.dewy" import (breakpoint_call dewy_byte_read dewy_console_cal
 from p"expr_rare.dewy" import (variant_ctor)
 from p"select_checks.dewy" import (select_conditions)
 from p"merged_checks.dewy" import merged_nested_waits
-from p"checks_thin_expr.dewy" import (call_search_name check_copy)
+from p"checks_thin_expr.dewy" import (call_search_name check_copy is_fn_type)
 from p"checks_call_errors.dewy" import (call_dispatch_error call_fixed_array_error call_type_member_error)
 from p"checks_builders.dewy" import (bc_field bc_ident release_call relocate_call take_call)
 from p"ast.jo" import (NF_EXCL_FIRST NF_GENERIC NF_MUT NF_SQUOTE NF_CHECKED NF_JUXT NF_PRIVATE_COORD RANGE_EXHAUSTION add_flag has_flag id_chars id_find id_index_of id_rfind kid kids mk nkids nkids2 nodes set_kid set_list)
@@ -511,6 +512,16 @@ call_member_callable=(n:CDWord callee:CDWord recv:CDWord rt:CDWord fname:CDWord 
                         callee_at=callee
                         check_expr(callee 0);
                         return value_call_bound(n callee args expected)
+                    }
+                    # (an optional function field, `rng:(():>int)? = none`: called where a test
+                    # narrowed it to the function, as a variable is; elsewhere it may be none)
+                    if ftk =? 'opt' and is_fn_type(prune(CDWord(types.ptr[prune(ft)].elem))) and files.ptr[pos_file(nodes.ptr[n].pos)].is_dewy {
+                        if ide_on {ide_field_ref(nodes.ptr[callee].pos fname CDWord(structs.ptr[si].decl) i ft)}
+                        callee_at=callee
+                        let held=prune(check_expr(callee 0))
+                        if is_fn_type(held) {return value_call_bound(n callee args expected)}
+                        let text="{receiver_text(recv)}.{name_of(fname)}"
+                        fatal(nodes.ptr[n].pos "'{text}' may be none here, so it cannot be called: test it first (`if {text} is? none \{ ... } else \{ {text}(...) }`)")
                     }
                 }
             }

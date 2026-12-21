@@ -44,6 +44,7 @@ dewy_byte_read = (n: int, callee: int, base: int, type_args: int[], expected: in
 dewy_console_call = (n: int, member: str, type_args: int[], expected: int) -> int: 0
 dewy_len_check = (n: int, member: bool, t0: int, object: int): return
 dewy_member_name = (callee: int, rt: int, fname: int, type_args: int[]) -> int: 0
+receiver_text = (recv: int) -> str: ""
 dewy_method_call = (n: int, callee: int, method: int, type_args: int[], expected: int) -> int: 0
 dewy_method_field = (t0: int) -> int: 0
 dewy_quantity_name = (name: int) -> bool: false
@@ -282,6 +283,9 @@ collect_fns=(name:int64 @ds:array<int64> _member_ok:bool=true):>void=>cs_collect
 
 DRIVER = "use 'checker_call_convert.dewy'\n" + ''.join(f"use '{name}'\n" for name in EXTRA) + CONVERT_DRIVER + r'''
 cs_fields_error = false
+fatal = (pos: int, msg: str) -> never:
+    print("fatal: {msg}")
+    exit(35)
 cs_snapshot: Node[]
 cs_built_field = 0
 cs_grow = false
