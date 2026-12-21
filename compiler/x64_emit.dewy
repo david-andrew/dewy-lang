@@ -5523,7 +5523,7 @@ x_try_fuse_add=(pos:XWord ins:ptr<Ins>):>bool=>$unsafe {
                                 if sc >? 3 {can_emit1=true}
                             }
                             if can_emit1 and la not=? RAX and la not=? RCX {
-                                if op1 =? 'mul' {x_emit_mul(pos + 1  n1)}
+                                if op1 =? 'mul' {x_emit_mul(pos + 1  n1  false)}
                                 else {x_emit_shl(pos + 1  n1)}
                                 let rdir=x_ret_direct(pos + 2 nd)
                                 let rd=if rdir {RAX} else {dreg(nd  RAX)}
@@ -6163,7 +6163,54 @@ x_emit_xor=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
     int_bin(0x31  6  pos  ins)
     if xe_release and not xe_debug {x_logic_flag_branch(pos  XWord(ins[0].dst))}
 }
-x_emit_mul=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
+# Split a stride between two effective addresses. For example, i * 40 is
+# (i + 4*i) * 8. Only the low 64 bits are needed in an unchecked add or
+# indexed load. Check the adjacent use with bounded O(1) lookahead for fusion.
+x_scaled_mul=(pos:XWord d:XWord src:XWord c:XWord):>bool=>$unsafe {
+    if xe_debug or x_sw_active or x_in_cold or nchk_open >=? 0 or cmp_reload_at >=? 0 or pos + 1 >=? xe_ncode {return false}
+    if v_live[d].ndef not=? 1 or v_live[d].nuse not=? 1 {return false}
+    let ix=vloc[d]
+    if ix <? 0 or ix >=? XMM or ix =? RSP or src <? 0 or src >=? XMM or src =? RSP {return false}
+    let scale:XWord=if (c & 7) =? 0 {3} else if (c & 3) =? 0 {2} else {1}
+    let factor=c >> scale
+    let shift:XWord=if factor =? 2 {0} else if factor =? 3 {1} else if factor =? 5 {2} else if factor =? 9 {3} else {-1}
+    if shift <? 0 {return false}
+    let nx=xe_instructions + pos + 1
+    let base_v=XWord(nx[0].a)
+    let load=nx[0].op =? 'load'
+    let mode=XWord(nx[0].c)
+    if load {
+        if (mode & ~(M_SIGNED | 15)) not=? M_INDEX or XWord(nx[0].b) not=? d {return false}
+        # Leave load/compare and load/test fusion to the ordinary selector.
+        let p=x_next_emitted(pos + 2)
+        if p <? xe_ncode {
+            let tag=int64(((xe_instructions + p) as ptr<uint8>)[0])
+            let op=xe_instructions[p].op
+            if (tag >=? 19 and tag <=? 28) or op =? 'and_' or op =? 'if_' or op =? 'brif' {return false}
+        }
+    }
+    else if nx[0].op =? 'add' {
+        if pos + 2 <? xe_ncode and (nx[1].op =? 'overflow_add' or nx[1].op =? 'zext32') {return false}
+        if base_v =? d {base_v=XWord(nx[0].b)}
+        else if XWord(nx[0].b) not=? d {return false}
+    }
+    else {return false}
+    let base=vloc[base_v]
+    let nd=XWord(nx[0].dst)
+    let direct=x_ret_direct(pos + 1  nd)
+    let rd=if direct {RAX} else {vloc[nd]}
+    if base <? 0 or base >=? XMM or base =? ix or rd <? 0 or rd >=? XMM {return false}
+    use_index(src  shift)
+    lea(ix  src  0)
+    use_index(ix  scale)
+    if load {load_sized(rd  base  XWord(nx[0].imm)  mode & 15  (mode & M_SIGNED) not=? 0)}
+    else {lea(rd  base  0)}
+    cur_index=-1
+    if direct {ret_in_rax=pos + 2}
+    fuse_skip=pos + 1
+    true
+}
+x_emit_mul=(pos:XWord ins:ptr<Ins> combine:bool=true):>void=>$unsafe {
     let d=XWord(ins[0].dst)
     let a=XWord(ins[0].a)
     let bb=XWord(ins[0].b)
@@ -6224,6 +6271,7 @@ x_emit_mul=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
             cur_index=-1
         }
         else {
+            if xe_opt_release and combine and c >=? 10 and c <=? 72 and (c & 1) =? 0 and x_scaled_mul(pos  d  vloc[a]  c) {return}
             let short_c=c >=? -128 and c <=? 127
             let opc:XWord=if short_c {0x6B} else {0x69}
             let a_fwd=xe_opt_release and not xe_debug and not x_in_cold and vloc[a] =? LOC_SPILL and a =? x_last_spill_v and XWord(x_code[0].length) =? x_last_spill_ip
