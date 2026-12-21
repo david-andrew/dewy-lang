@@ -3797,6 +3797,7 @@ rd_dc_declaration=(@reader_ctx:ParserContext @reader_nodes:array<Node> constant:
             }
             reserved = true
         }
+        else if nm =? reader_ctx.reader.dn_type_id and not bare {reserved = true}
     }
     let decl_at=reader_ctx.at
     reader_ctx.at = (int64<overflow='wrap'>(decl_at) + 1)
@@ -7918,7 +7919,7 @@ rd_dc_function_literal=(@reader_ctx:ParserContext @reader_nodes:array<Node> name
                     return 0
                 }
             }
-            else if rd_dn_reserved(@reader_ctx int64<overflow='wrap'>(param_name)) {
+            else if rd_dn_reserved(@reader_ctx int64<overflow='wrap'>(param_name)) or int64<overflow='wrap'>(param_name) =? reader_ctx.reader.dn_type_id {
                 rd_dc_reserved_at(@reader_ctx reader_ctx.tokens.ptr[param_at]);
             }
             reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
@@ -11145,6 +11146,11 @@ rd_dc_outside_index=(@reader_ctx:ParserContext @reader_nodes:array<Node> name:in
     if ((name =? reader_ctx.reader.dn_type_id) and (rd_dn_peek(@reader_ctx) =? 'kw_of')) {
         return rd_dc_hint(@reader_ctx pos "`type of ...` forms a type, not a runtime value; bind it with `T:type = type of ...`")
     }
+    # (`type` read as a value: a variable or parameter named `type`, should nothing else read it;
+    # not `type Op = ...`, a TypeScript alias, which has its own message)
+    if name =? reader_ctx.reader.dn_type_id and (reader_ctx.tokens[reader_ctx.at].kind not=? 'identifier' or reader_ctx.tokens[reader_ctx.at].newline) {
+        return rd_dc_hint(@reader_ctx pos rd_dewy_reserved_text("type"))
+    }
     if (((reader_ctx.reader.dc_index_node not=? 0) or (not reader_ctx.flags.report_now)) or (name =? reader_ctx.reader.dn_type_id)) {
         return 0
     }
@@ -13659,7 +13665,7 @@ rd_dc_statement=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$u
         if ((op =? 'kw_let') or (op =? 'kw_const')) {
             if op =? 'kw_let' and tok_p[1].kind =? 'identifier' and tok_p[1].symbol =? 'none' and tok_p[2].symbol =? 'assign' and reader_ctx.flags.fn_body and not reader_ctx.reader.dc_top_level {
                 let nm=int64<overflow='wrap'>(tok_p[1].name)
-                if nm >=? reader_ctx.reader.dn_reserved_words.length or not reader_ctx.reader.dn_reserved_words.ptr[nm] {
+                if (nm >=? reader_ctx.reader.dn_reserved_words.length or not reader_ctx.reader.dn_reserved_words.ptr[nm]) and nm not=? reader_ctx.reader.dn_type_id {
                     let n:int64=rd_mk_vardecl(@reader_nodes rd_mkpos(reader_ctx.file tok_p[1].start) tok_p[1].name)
                     let init_at=int64<overflow='wrap'>(start) + 3
                     reader_ctx.at = init_at
@@ -16238,11 +16244,15 @@ rd_dewy_reserved_text=(name:string):>string=>$unsafe {
         return ""
     }
     let c:uint8=(name as array<uint8>)[0]
-    if (((c not=? b'e') and (c not=? b'n')) and (c not=? b'v')) {
+    if (((c not=? b'e') and (c not=? b'n')) and (c not=? b'v') and (c not=? b't')) {
         return ""
     }
     let role:string=""
-    if (name =? "end") {
+    # (`type` only as a variable or parameter: a field may be named `type`)
+    if (name =? "type") {
+        role = "it names types, as in `Point:type = [x:int y:int]` and `type of x`"
+    }
+    else if (name =? "end") {
         role = "inside brackets it is the last index, as in `xs[end]`"
     }
     else if (name =? "new") {
