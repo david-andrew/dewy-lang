@@ -1,8 +1,10 @@
 $runtime_checks
 
 
-# ELF64 layout and complete image construction; filesystem publication stays
-# with the driver. Word arithmetic preserves the historical format contract.
+from p"@lib/core/os.jo" import (chmod delete_file time_ns write_bytes)
+from p"@lib/core/rt.jo" import (__str_slice)
+
+# ELF64 layout, image construction and native executable publication.
 ElfWord:type=int64<overflow='wrap'>
 
 # Static ELF64 executable writer (Linux on x86-64 and arm64).
@@ -250,7 +252,73 @@ sec=(@out:array<uint8> name:ElfWord kind:ElfWord flags:ElfWord addr:ElfWord off:
 elf_append_bytes=(@out:array<uint8> src:array<uint8>):>void=>{out.extend(src)}
 
 let elf_zero_pad:array<uint8>=[]
-let elf_cpath:array<uint8>=[]
+
+# Native executables replace one directory entry. A final symlink is replaced,
+# never followed. Other hard links and running programs retain the old inode.
+# Use an exclusive sibling so a failed write, close or rename leaves it intact.
+program_open=(path:string):>[int64 string]=>$unsafe {
+    let n=ElfWord((path as array<uint8>).length)
+    let p=(path as array<uint8>).ptr
+    let cut=n
+    loop cut >? 0 and p[cut - 1] not=? b'/' {cut-=1}
+    if cut =? n {return [-1 ""]}
+    let dir=__str_slice(path 0 cut)
+    loop attempt in [0..16) {
+        let tmp="{dir}.dewy-{time_ns()}-{attempt}.new"
+        if tmp =? path {continue}
+        let fd=syscall(2 tmp.data() 0x800C1 0x180) # WRONLY | CREAT | EXCL | CLOEXEC, 0600
+        if fd >=? 0 {return [fd tmp]}
+        if fd not=? -17 {break}
+    }
+    [-1 ""]
+}
+
+program_mode=(fd:int64 tmp:string path:string):>bool=>$unsafe {
+    if $target.os =? 'linux' and $target.arch =? 'x86_64' {
+        let mode:int64=0x1ED
+        let st:array<uint32>=fill(uint32(0) 36)
+        let r=syscall(6 path.data() st.data()) # lstat
+        if r =? 0 {
+            let m=int64(st[6])
+            if (m & 0xF000) =? 0x8000 {
+                # Keep executable permissions without set-id bits. A caller may
+                # replace the name without permission to restore its owner.
+                if (m & 0x40) not=? 0 {mode=m & 0x1FF}
+                syscall(93 fd st[7] st[8]);
+            } else if (m & 0xF000) not=? 0xA000 {return false}
+        } else if r not=? -2 {return false}
+        return syscall(91 fd mode) =? 0
+    }
+    chmod(tmp 0x1ED)
+}
+
+program_finish=(fd:int64 tmp:string path:string wrote:bool):>bool=>$unsafe {
+    let ok=wrote and program_mode(fd tmp path)
+    let closed=syscall(3 fd)
+    if ok and closed =? 0 and syscall(82 tmp.data() path.data()) =? 0 {return true}
+    syscall(87 tmp.data());
+    false
+}
+
+# The buffered writers use the same commit point as the direct ELF writer.
+publish_program=(path:string image:array<uint8>):>bool=>$unsafe {
+    if $target.os =? 'windows' or $target.arch =? 'wasm32' {
+        delete_file(path);
+        return write_bytes(path image) and chmod(path 0x1ED)
+    } else {
+        let [fd tmp]=program_open(path)
+        if fd <? 0 {return false}
+        let n=ElfWord(image.length)
+        let off:ElfWord=0
+        loop off <? n {
+            let r=syscall(1 fd image.ptr + off n - off)
+            if r =? -4 {continue}
+            if r <=? 0 {break}
+            off+=r
+        }
+        return program_finish(fd tmp path off =? n)
+    }
+}
 
 elf_iov_push=(@iov:array<uint64> p:ptr<uint8> n:ElfWord):>void=>$unsafe {
     if n <=? 0 {return}
@@ -467,20 +535,10 @@ elf_write_linux=(path:string text:array<uint8> entry_off:ElfWord ro:array<uint8>
             elf_iov_push(@iov zp pad4)
             elf_iov_push(@iov shdrs.ptr ElfWord(shdrs.length))
         }
-        if elf_cpath.length <? 512 {elf_cpath=fill(uint8(0) 512)}
-        let cp=elf_cpath.ptr
-        mem_copy(cp (path as array<uint8>).ptr pn)
-        cp[pn]=uint8(0)
-        let fd=ElfWord(syscall(2 cp 131649 0x1ED))
-        if fd <? 0 {
-            syscall(87 cp);
-            fd=ElfWord(syscall(2 cp 577 0x1ED))
-        }
+        let [fd tmp]=program_open(path)
         if fd <? 0 {return 0}
         let ok=elf_writev_all(fd @iov)
-        let cm=if ok {ElfWord(syscall(91 fd 0x1ED))} else {-1}
-        syscall(3 fd);
-        return if ok and cm =? 0 {1} else {0}
+        return if program_finish(fd tmp path ok) {1} else {0}
     }
     -1
 }
