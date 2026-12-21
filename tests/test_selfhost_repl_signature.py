@@ -10,7 +10,7 @@ pytestmark = pytest.mark.nightly
 
 DRIVER = r'''use 'main.jo'
 use 'repl_signature.dewy'
-use 'host_binds.jo'
+use 'host_binds.dewy'
 use 'check.jo'
 use 'checker_module_edges.dewy'
 use 'checker_module_names.dewy'
