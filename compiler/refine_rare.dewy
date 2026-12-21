@@ -64,7 +64,7 @@ from p"string_domains.dewy" import (string_domain_conversion_stops string_domain
 from p"type_ops.dewy" import (dt mk_array mk_generator)
 from p"type_refinement.dewy" import (tr_limit)
 from p"type_value_arguments.dewy" import (integer_parameter_literal integer_parameter_type)
-from p"types.jo" import (T_BOOL T_I16 T_I32 T_I8 T_INT T_MATH_INT T_NEVER T_STR T_U16 T_U32 T_U64 T_U8 T_VOID fields has_var is_int prune struct_targ structs tkind type_eq types union_members)
+from p"types.jo" import (T_BOOL T_I16 T_I32 T_I8 T_INT T_MATH_INT T_NEVER T_STR T_U16 T_U32 T_U64 T_U8 T_VOID fields has_var is_int is_union prune struct_targ structs tkind type_eq types union_members)
 from p"union_conversion_nodes.dewy" import (union_arm_holder union_arms_within)
 from p"util.jo" import (intern files name_of names pos_file pos_off pos_in_lib err_notes)
 from p"diagnostic_exit.dewy" import (fatal)
@@ -837,9 +837,25 @@ ref_convert_record=(n:RefineRareWord target:RefineRareWord):>int64=>$unsafe {
     add_flag(n NF_CHECKED)
     n
 }
+# (while f's body is checked, a declared `T | error` result is still only its context's)
 ref_mutable_result=(f:int64):>bool=>$unsafe {
-    let t=prune(RefineRareWord(fns.ptr[f].ret))
+    let ret=RefineRareWord(fns.ptr[f].ret)
+    if ret =? 0 and cx >=? 0 and RefineRareWord(ctxs.ptr[cx].inst) =? f {ret=RefineRareWord(ctxs.ptr[cx].ret)}
+    ref_mutable_contract(f ret 0)
+}
+# Whether t, or an arm of it (`addr<(<? xs.length)> | error`), projects a contract over a
+# mutable parameter of f, which a deferred action could break after the value is checked.
+# O(arms × predicate atoms).
+ref_mutable_contract=(f:int64 t0:int64 depth:int64):>bool=>$unsafe {
+    let t=prune(t0)
     loop types.ptr[t].kind =? 'opt' {t=prune(RefineRareWord(types.ptr[t].elem))}
+    if is_union(t) {
+        if depth >? 8 {return true}
+        loop arm in union_members(t) {
+            if ref_mutable_contract(f arm depth + 1) {return true}
+        }
+        return false
+    }
     if types.ptr[t].kind not=? 'refined' {return false}
     loop atom in ref_predicates[RefineRareWord(types.ptr[t].st)] {
         loop term in [atom.a atom.b] {
