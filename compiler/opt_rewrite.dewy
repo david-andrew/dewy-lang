@@ -701,10 +701,15 @@ ow_holds=(d:int64 s:int64):>bool=>$unsafe {
 # their control construct. An unconditional block can export its prefix before
 # the first branch; conditional arms and loops never export. Loads also die when
 # memory may have changed (any store or call bumps the memory generation).
-# Keep one probed entry together instead of visiting ten separate arrays.
-# The key and validity metadata occupy 64 bytes; their meaning is unchanged.
+# Keep one entry together instead of visiting ten separate arrays: its key and
+# metadata occupy 64 bytes, one cache line.
 
 let o_loop_depth:OptWord=0
+# Each slot's epoch is kept apart, four bytes a slot: a probe that ends at an empty slot (most
+# of them: the table is at most a quarter full) never touches the 64-byte entries.
+let ht_epoch_storage:array<int32>=[]
+let ht_epochs:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
+let ht_live:int32=0
 ow_ht_setup=(n:int64):>void=>$unsafe {
     let size:OptWord=64
     loop (size <? (OptWord(n) * OptWord(int64(4)))) {
@@ -717,9 +722,18 @@ ow_ht_setup=(n:int64):>void=>$unsafe {
         ht_storage.resize(size + 1)
         let pad=(64 - ((ht_storage.ptr as uint64) & 63)) & 63
         ht_entries=((ht_storage.ptr as ptr<uint8>) + int64(pad)) as ptr<AvailableValue>
+        ht_epoch_storage=[]
+        ht_epoch_storage.resize(size + 1)
+        ht_epochs=ht_epoch_storage.ptr
     }
     ht_mask=(OptWord(size) - OptWord(int64(1)))
     o_epoch=(OptWord(o_epoch) + OptWord(int64(1)))
+    if int32<overflow='wrap'>(o_epoch) =? 0 {
+        # (the slots' 32-bit epochs wrapped: clear them, and skip the epoch a cleared slot holds)
+        mem_set(ht_epochs as ptr<uint8> 0 ht_epoch_storage.length * 4)
+        o_epoch=(OptWord(o_epoch) + OptWord(int64(1)))
+    }
+    ht_live=int32<overflow='wrap'>(o_epoch)
     o_gen=0
     o_genf=(OptWord(int64(1)) << 40)
     o_genh=(OptWord(int64(2)) << 40)
@@ -747,7 +761,7 @@ ow_scope_close=():>void=>$unsafe {
 ow_ht_slot=(k1:int64 k2:int64 k3:int64):>int64=>$unsafe {
     let h=((((OptWord(k1) * OptWord((- OptWord(int64(7046029254386353131)))))) xor ((OptWord(k2) * OptWord((- OptWord(int64(4417276706812531889))))))) xor ((OptWord(k3) * OptWord(int64(1609587929392839161)))))
     let i=(((h >> 29)) & ht_mask)
-    loop (ht_entries[i].epoch =? o_epoch) {
+    loop (ht_epochs[i] =? ht_live) {
         if (((ht_entries[i].key1 =? k1) and (ht_entries[i].key2 =? k2)) and (ht_entries[i].key3 =? k3)) {
             return i
         }
@@ -757,10 +771,10 @@ ow_ht_slot=(k1:int64 k2:int64 k3:int64):>int64=>$unsafe {
 }
 
 ow_ht_available=(i:int64 gen:int64 va:int64 vb:int64):>int64=>$unsafe {
-    let entry=(ht_entries + i)
-    if (entry[0].epoch not=? o_epoch) {
+    if ht_epochs[i] not=? ht_live {
         return (- OptWord(int64(1)))
     }
+    let entry=(ht_entries + i)
     let scope=int64(entry[0].scope)
     loop (not o_scope_info[scope].open) {
         # Every exit from this block passes its straight-line prefix. After
@@ -776,7 +790,7 @@ ow_ht_available=(i:int64 gen:int64 va:int64 vb:int64):>int64=>$unsafe {
     if ((gen >=? 0) and (entry[0].generation not=? gen)) {
         return (- OptWord(int64(1)))
     }
-    if ((int64(entry[0].version_a) not=? va) or (int64(entry[0].version_b) not=? vb)) {
+    if ((entry[0].version_a not=? va) or (entry[0].version_b not=? vb)) {
         return (- OptWord(int64(1)))
     }
     int64(entry[0].value)
@@ -827,7 +841,8 @@ ow_load_key1=(ty:int64 mode:int64 addr:int64):>int64=>$unsafe {
 ow_ht_insert=(i:int64 k1:int64 k2:int64 k3:int64 v:int64 gen:int64 va:int64 vb:int64):>void=>$unsafe {
     # The probe returns an index masked to the current table capacity.
     let scope=OptIndex(o_scopes[(OptWord(o_scopes.length) - OptWord(int64(1)))])
-    ht_entries[i]=AvailableValue(k1 k2 k3 OptIndex(v) scope o_nbr gen o_epoch OptIndex(va) OptIndex(vb))
+    ht_entries[i]=AvailableValue(k1 k2 k3 OptIndex(v) scope o_nbr gen va vb)
+    ht_epochs[i]=ht_live
 }
 # a value that is defined once and never read before its definition
 
