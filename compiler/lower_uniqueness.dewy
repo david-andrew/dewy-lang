@@ -16,6 +16,76 @@ let uq_has_defer=false
 let uq_lambda=false
 let uq_calls=false
 let fn_uniq_cands:array<int64>=[]
+# Writes on every pass of a loop: not under a branch, a short circuit or a nested loop, and
+# before any break, continue or return. A local given a share of another array
+# (uq_share_start: `let a = b`, `a = g.f`, `a = xs[i]`) and written only on some passes keeps
+# its copy-on-write check at the write: a check hoisted in front of the loop would copy the
+# whole array on every entry, even when no pass writes it.
+let uq_written_always:array<int64>=[]
+let uq_share_start:dict<int64 bool>=dict<int64 bool>()
+# (the loop whose conditional writes of shares uq_begin left unhoisted, and those locals: the
+# loop's fixed paths leave them out too, lower_group.dewy fp_begin)
+let uq_unhoisted_loop:UQWord=0
+let uq_unhoisted:array<int64>=[]
+# The loop s's body scanned (uq_scan), and, only in a function with a share-started local, its
+# writes on every pass: O(nodes of s), and nothing more for any other function.
+uq_scan_loop=(s:UQWord):>void=>$unsafe {
+    uq_scan(s 1)
+    uq_written_always.clear()
+    if uq_share_start.length >? 0 {uq_always_kids(s);}
+}
+# a share-started local written on only some passes of the loop just scanned
+uq_cond_share=(l:UQWord):>bool=>$unsafe {
+    uq_share_start.has(l) and not uq_written_always.contains(l)
+}
+# (false once a break, continue or return is reached: what follows runs on only some passes)
+uq_always=(n:UQWord):>bool=>$unsafe {
+    if n <=? 0 {return true}
+    let k=nodes.ptr[n].kind
+    if k =? 'break_' or k =? 'continue_' or k =? 'return_' or k =? 'lambda' {return false}
+    if k =? 'if_' or k =? 'iflet' or k =? 'match_' or k =? 'while_' or k =? 'for_' or k =? 'and_' or k =? 'or_' or k =? 'coalesce' {
+        # (its writes run on only some passes; an exit inside ends the passes' common part)
+        return not uq_exits(n)
+    }
+    if k =? 'assign' {
+        let t=UQWord(nodes.ptr[n].a)
+        loop nodes.ptr[t].kind =? 'field' {t=UQWord(nodes.ptr[t].a)}
+        if nodes.ptr[t].kind =? 'index' {uq_always_local(UQWord(nodes.ptr[t].a))}
+    }
+    if k =? 'intrinsic' and nkids(n) >? 0 {
+        let id=nodes.ptr[n].aux as IN
+        if id =? IN.push or id =? IN.pop or id =? IN.insert or id =? IN.remove or id =? IN.clear or id =? IN.reserve or id =? IN.resize or id =? IN.truncate or id =? IN.setlen or id =? IN.extend {uq_always_local(kid(n 0))}
+    }
+    uq_always_kids(n)
+}
+uq_always_kids=(n:UQWord):>bool=>$unsafe {
+    # (a for_ keeps no child in c)
+    if not uq_always(UQWord(nodes.ptr[n].a)) or not uq_always(UQWord(nodes.ptr[n].b)) {return false}
+    if nodes.ptr[n].kind not=? 'for_' and not uq_always(UQWord(nodes.ptr[n].c)) {return false}
+    loop i in [0..nkids(n)) {
+        if not uq_always(kid(n i)) {return false}
+    }
+    loop i in [0..nkids2(n)) {
+        if not uq_always(kid2(n i)) {return false}
+    }
+    true
+}
+uq_always_local=(e:UQWord):>void=>$unsafe {
+    if nodes.ptr[e].kind =? 'ident' and nodes.ptr[e].aux =? 1 {uq_written_always.push(UQWord(nodes.ptr[e].sym))}
+}
+uq_exits=(n:UQWord):>bool=>$unsafe {
+    if n <=? 0 {return false}
+    let k=nodes.ptr[n].kind
+    if k =? 'break_' or k =? 'continue_' or k =? 'return_' or k =? 'lambda' {return true}
+    if uq_exits(UQWord(nodes.ptr[n].a)) or uq_exits(UQWord(nodes.ptr[n].b)) or (k not=? 'for_' and uq_exits(UQWord(nodes.ptr[n].c))) {return true}
+    loop i in [0..nkids(n)) {
+        if uq_exits(kid(n i)) {return true}
+    }
+    loop i in [0..nkids2(n)) {
+        if uq_exits(kid2(n i)) {return true}
+    }
+    false
+}
 uq_call_isolated=(n:UQWord):>bool=>$unsafe {
     if nodes.ptr[n].kind not=? 'call' or nodes.ptr[n].aux not=? int32(1) {return false}
     let [ftgt _]=callback_field_target(UQWord(nodes.ptr[n].a))

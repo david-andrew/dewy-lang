@@ -98,7 +98,7 @@ from p"refine_metadata.dewy" import (ref_pair_erased ref_storage_contract repres
 from p"nd_contracts.dewy" import (nd_mutable_signatures)
 from p"nd_contract_query.dewy" import (nd_call_callee)
 from p"refine_ops.dewy" import (ref_entry_checks_ensure ref_gen_check refine_gen refine_gen_args refine_gen_ctor_arm refine_gen_union_standalone)
-from p"lower_uniqueness.dewy" import (fn_uniq_cands uq_calls uq_escaped uq_escaped_fields uq_has_defer uq_lambda uq_returned uq_scan uq_written uq_written_fields)
+from p"lower_uniqueness.dewy" import (fn_uniq_cands uq_calls uq_cond_share uq_escaped uq_escaped_fields uq_has_defer uq_lambda uq_returned uq_scan uq_scan_loop uq_share_start uq_unhoisted uq_unhoisted_loop uq_written uq_written_fields)
 from p"concurrency.dewy" import (concurrency_runtime_needed)
 from p"lower_intrinsics.dewy" import (gen_intrinsic_argv gen_intrinsic_compute_spirv gen_intrinsic_compute_textures gen_intrinsic_embed gen_intrinsic_gpu_kernel gen_intrinsic_shader gen_intrinsic_unreachable gen_intrinsic_zeroed)
 from p"lower_races.dewy" import (in_lib parallel_direct race_check type_as_value)
@@ -7047,6 +7047,8 @@ gen_assign=(s:LGWord):>void=>$unsafe {
     }
     if node_op(nodes.ptr[s].op_ext) =? LGI32(47) {
         let rhs:LGWord=LGWord(nodes.ptr[s].b)
+        let rk=nodes.ptr[rhs].kind
+        if (rk =? 'ident' or rk =? 'field' or rk =? 'index') and nodes.ptr[a].kind =? 'ident' and nodes.ptr[a].aux =? LGI32(1) and tkind(ntype(a)) =? 'array' {uq_share_start[LGWord(nodes.ptr[a].sym)] = true;}
         if math_word_arrays.length >? 0 and nodes.ptr[a].kind =? 'index' and nodes.ptr[a].aux =? LGI32(0) {
             let ia=LGWord(nodes.ptr[a].a)
             if ia >? 0 and nodes.ptr[ia].kind =? 'ident' and nodes.ptr[ia].aux =? LGI32(1) and math_word_arrays.has(LGWord(nodes.ptr[ia].sym)) {
@@ -7279,6 +7281,8 @@ gen_vardecl=(s:LGWord):>void=>$unsafe {
         let val=if stack {gen_lambda(iv true)} else if direct_agg_ok(iv t) and plain_read(iv) {gen_borrowed(iv)} else {gen_owned(iv)}
         if stack {locals.ptr[l].offset = LGI32(val.slot);}
         else {write_place(pl t val.v);}
+        let ik=nodes.ptr[iv].kind
+        if (ik =? 'ident' or ik =? 'field' or ik =? 'index') and not stack and tkind(t) =? 'array' {uq_share_start[l] = true;}
         if ownership_type(t) {owner_forget_slot(val.slot);}
         let fresh_arr=(nodes.ptr[iv].kind =? 'array' and (nodes.ptr[iv].b not=? 0 or nkids(iv) =? 0 or not all_const(iv LGWord(types.ptr[prune(t)].elem)))) or (nodes.ptr[iv].kind =? 'intrinsic' and (nodes.ptr[iv].aux as IN) =? IN.fill)
         if fresh_arr {
@@ -8137,6 +8141,8 @@ fp_begin=(s:LGWord l:LGWord bound:LGWord place:LGWord):>LGWord=>$unsafe {
             if fl & LF_MUTPARAM not=? 0 and fp_calls {ok=false}
             if fl & LF_PARAM =? 0 and not declared_in_scope(r) {ok=false}
         }
+        # (a share the loop writes on only some passes: its check stays at the write, uq_begin)
+        if written and nodes.ptr[rn].aux not=? LGI32(2) and uq_unhoisted_loop =? s and uq_unhoisted.contains(r) {ok=false}
         if written {
             loop e in fp_escape {
                 if path_within(key e) or path_within(e key) {ok=false}
@@ -8217,6 +8223,7 @@ uq_fn_prepare=(body:LGWord):>LGWord=>$unsafe {
 }
 uq_fn_finish=(mark:LGWord):>void=>$unsafe {
     fn_uniq_cands.clear();
+    if uq_share_start.length >? 0 {uq_share_start.clear();}
     uniq_fields.clear();
     loop uniq_locals.length >? mark {uniq_locals.pop();}
 }
@@ -8248,6 +8255,8 @@ uq_fresh_before_loop=(s:LGWord l:LGWord t:LGWord):>bool=>$unsafe {
     false
 }
 uq_begin=(s:LGWord):>LGWord=>$unsafe {
+    uq_unhoisted_loop=s
+    uq_unhoisted.clear();
     if not cur_fn_has_array_local and not cur_fn_has_struct_array_local {return 0}
     uq_written.clear();
     uq_escaped.clear();
@@ -8257,7 +8266,7 @@ uq_begin=(s:LGWord):>LGWord=>$unsafe {
     uq_has_defer=false
     uq_lambda=false
     uq_calls=false
-    uq_scan(s 1);
+    uq_scan_loop(s);
     if uq_lambda {return 0}
     let added:LGWord=0
     loop l in uq_written {
@@ -8273,6 +8282,10 @@ uq_begin=(s:LGWord):>LGWord=>$unsafe {
         # only variables that exist before the loop: one declared inside it gets a new value
         # (maybe a shared or read-only one) on every iteration
         if fl & LF_PARAM =? 0 and not declared_in_scope(l) {continue}
+        if uq_cond_share(l) {
+            uq_unhoisted.push(l);
+            continue
+        }
         if not uq_fresh_before_loop(s l t) {arr_unique(local_place(l true) t);}
         uniq_locals.push(l);
         added += 1;
