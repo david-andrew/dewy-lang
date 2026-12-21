@@ -43,7 +43,7 @@ def test_lower_helpers_invalid_dispatch(compiler, tmp_path, monkeypatch):
     driver = ("use 'main.jo'\nuse 'lower.jo'\nuse 'types.jo'\n"
               "use 'lower_primitives.dewy'\n"
               'main = ():\n    lower_test_cli()\n'
-              '    lower_helper(lf_helper(HK_parallel_serial, T_INT, 0))\n'
+              '    lower_helper(lf_helper(HK.parallel_serial, T_INT, 0))\n'
               '    print("unreachable")\n')
     out = compare_leaf(compiler, tmp_path, False, driver, status=41,
                        extra_stems=('lower_helpers',), jo_doubles=modules)

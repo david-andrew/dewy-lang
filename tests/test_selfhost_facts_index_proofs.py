@@ -31,8 +31,8 @@ main = ():
     nodes[1] = Node(kind=.int_lit, type=i32(T_INT), ival=0)
     nodes[2] = Node(kind=.int_lit, type=i32(T_INT), ival=4)
     nodes[3] = Node(kind=.int_lit, type=i32(T_INT), ival=-1)
-    nodes[4] = Node(kind=.conv, type=i32(T_MATH_INT), aux=i32(int(CV_int_)), a=2)
-    nodes[5] = Node(kind=.conv, type=i32(T_INT), aux=i32(int(CV_int_)), a=4)
+    nodes[4] = Node(kind=.conv, type=i32(T_MATH_INT), aux=i32(int(CV.int_)), a=2)
+    nodes[5] = Node(kind=.conv, type=i32(T_INT), aux=i32(int(CV.int_)), a=4)
     if word_integer_value(5) != 2 or not is_nonneg(5) or is_nonneg(3): exit(11)
     nodes[6] = Node(kind=.binary, type=i32(T_INT), a=2, b=2, op_ext=node_with_op(u32(0), i32(i32(int(Tok.plus)))))
     if is_nonneg(6): exit(12)
@@ -42,7 +42,7 @@ main = ():
     locals[2].flags = 0
     nodes[7] = Node(kind=.ident, type=locals[1].type, aux=i32(int(SK.local)), sym=1)
     lists = [7]
-    nodes[8] = Node(kind=.intrinsic, type=i32(T_INT), aux=i32(int(IN_len)), list=0, nlist=1)
+    nodes[8] = Node(kind=.intrinsic, type=i32(T_INT), aux=i32(int(IN.len)), list=0, nlist=1)
     if fixed_array_len(8) != 1 or not fixed_array_local(1): exit(15)
     locals[1].flags = i32(LF_RESIZED)
     if fixed_array_len(8) != -1 or fixed_array_local(1): exit(16)

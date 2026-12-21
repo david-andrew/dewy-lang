@@ -17,14 +17,16 @@ JO['habit_warnings.jo'] = 'hw_mark_find_index_fn = (f: int): return\n'
 DOUBLES = {name: dict(pair) for name, pair in CONVERT_DOUBLES.items()}
 EXTRA = {
     'expr.jo': r'''
-const IN_none_ = 0
-const IN_len = 1
-const IN_arrdata = 2
-const IN_assert = 3
-const IN_embed = 4
-const IN_from_bytes = 5
-const IN_to_bytes = 6
-const IN_fixed_abs = 7
+struct INKinds:
+    none_: int = 0
+    len: int = 1
+    arrdata: int = 2
+    assert: int = 3
+    embed: int = 4
+    from_bytes: int = 5
+    to_bytes: int = 6
+    fixed_abs: int = 7
+IN = INKinds()
 args_fit = (d: int, n: int) -> bool: false
 bc_field = (recv: int, name: str, pos: int) -> int: 0
 bc_ident = (name: str, pos: int) -> int: 0
@@ -343,12 +345,12 @@ MAIN = r'''main = ():
     cs_grow = true
     assert(call_member_callable(n, dot, recv, st, 2, [], 0) == T_BOOL and not cs_grow)
     # Intrinsic filtering and the array-intrinsic path.
-    intrinsics[0].id = IN_assert
+    intrinsics[0].id = IN.assert
     assert(call_name_intrinsic(n, 0) == -2)
     nodes[n].op_ext = node_with_aux2(nodes[n].op_ext, i32(i32(RANGE_EXHAUSTION)))
     assert(call_name_intrinsic(n, 0) == 0)
     arr = cv_type(.array, T_INT); nodes[recv].type = i32(arr); nodes[recv].flags = 128
-    intrinsics[0].arr = true; intrinsics[0].id = IN_len
+    intrinsics[0].arr = true; intrinsics[0].id = IN.len
     assert(call_name_array(n, 2, -1, [recv], 0, false, 0) == -1)
     assert(call_name_array(n, 2, -1, [recv], 0, true, 0) == T_FLOAT)
     assert(call_name_early(n, 2, -1, [], 0, false) == -1)

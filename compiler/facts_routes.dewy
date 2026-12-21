@@ -10,7 +10,7 @@ from p"checks_thin.dewy" import (readonly_global)
 from p"storage_place_checks.dewy" import (raw_globals)
 from p"directive_queries.dewy" import (dir_index dir_policy)
 from p"directives.dewy" import (DIR_RUNTIME dir_obligations)
-from p"expr.dewy" import (CV_fixed2arr CV_fixed_store CV_int_ CV_none_ CV_refinement IN_len IN_push IN_to_bytes rational_constants)
+from p"expr.dewy" import (rational_constants CV IN)
 from p"checks_thin_expr.dewy" import (is_map_type oversized_literal swizzle_index)
 from p"facts.dewy" import (FACT_ELEMENT_U64 FACT_ROW_KEYS FACT_ELEMENT_AT_LEAST FACT_ELEMENT_LENGTH_AT_LEAST FACT_ASCII_TEXT FACT_ELEMENT_ASCII FACT_CAP FACT_ELEMENT_AT_MOST FACT_ELEMENT_BELOW FACT_ELEMENT_COPY FACT_ELEMENT_LENGTH FACT_ELEMENT_LENGTH_AT_MOST FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_SOURCE FACT_ELEMENT_SUPERSET FACT_ELEMENT_VALUE FACT_FIELD_KEYS FACT_KEYS_POSITIONS FACT_KEYS_SOURCE FACT_LENGTHS_SOURCE FACT_MAP_DENSE FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_KEY_SUPERSET FACT_MAP_TOTAL FACT_MAP_POSITIONS FACT_MASK_COUNT FACT_POOL_POSITIONS FACT_ROW_SOURCE FACT_SELF_BOUND FACT_SELF_INDEX FACT_SIB_BOUND FACT_SIB_NESTED FactProjection FactRoute FactState fact_constant_globals fact_covered fact_hull_owner fact_owner fact_name_vals fact_policy fact_probe_on fact_query fact_route_reuse fact_route_selectors fact_speculating fact_terms)
 from p"facts_capture.dewy" import (fact_capture fact_index_success)
@@ -343,23 +343,23 @@ fact_constant_tree=(n:RouteWord @budget:RouteWord @needs_init:bool scope:dict<in
     }
     # Replay a checked store only after the initializer succeeded. In
     # particular a helper called earlier could still see the zero value.
-    if k =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV_fixed_store)) {
+    if k =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV.fixed_store)) {
         needs_init=true
         return fact_constant_tree(RouteWord(nodes.ptr[n].a) @budget @needs_init scope)
     }
     # A plain literal has an exact UTF-8 byte count, independent of its
     # grapheme count. Let the normal byte-view capture supply that count.
-    if k =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN_to_bytes)) and nkids(n) =? 1 and nodes.ptr[kid(n 0)].kind =? 'str_lit' {
+    if k =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN.to_bytes)) and nkids(n) =? 1 and nodes.ptr[kid(n 0)].kind =? 'str_lit' {
         needs_init=true
         return fact_constant_tree(kid(n 0) @budget @needs_init scope)
     }
     if k =? 'intrinsic' {
-        if nodes.ptr[n].aux =? int32(int64(IN_push)) and nkids(n) =? 2 {
+        if nodes.ptr[n].aux =? int32(int64(IN.push)) and nkids(n) =? 2 {
             let receiver=kid(n 0)
             if nodes.ptr[receiver].kind not=? 'ident' or nodes.ptr[receiver].aux not=? int32(1) or not (scope.get(RouteWord(nodes.ptr[receiver].sym)) ?? false) {return false}
             return fact_constant_tree(kid(n 1) @budget @needs_init scope)
         }
-        if nodes.ptr[n].aux =? int32(int64(IN_len)) and nkids(n) =? 1 {
+        if nodes.ptr[n].aux =? int32(int64(IN.len)) and nkids(n) =? 1 {
             # A length can be constant even when the array's element values
             # are runtime results or checked literal-union conversions.
             let base=kid(n 0)
@@ -379,7 +379,7 @@ fact_constant_tree=(n:RouteWord @budget:RouteWord @needs_init:bool scope:dict<in
         let g=RouteWord(nodes.ptr[n].sym)
         return readonly_global(g) and not globals.ptr[g].exposed and fact_constant_tree(RouteWord(nodes.ptr[RouteWord(globals.ptr[g].decl)].b) @budget @needs_init scope)
     }
-    if k =? 'conv' and (nodes.ptr[n].aux =? int32(int64(CV_fixed2arr)) or nodes.ptr[n].aux =? int32(int64(CV_int_)) or nodes.ptr[n].aux =? int32(int64(CV_none_))) {return fact_constant_tree(RouteWord(nodes.ptr[n].a) @budget @needs_init scope)}
+    if k =? 'conv' and (nodes.ptr[n].aux =? int32(int64(CV.fixed2arr)) or nodes.ptr[n].aux =? int32(int64(CV.int_)) or nodes.ptr[n].aux =? int32(int64(CV.none_))) {return fact_constant_tree(RouteWord(nodes.ptr[n].a) @budget @needs_init scope)}
     if k =? 'map_lit' {
         let kt=struct_targ(RouteWord(types.ptr[fact_type(ntype(n))].st) 0)
         let text_set=str_set_of(kt) not=? 0
@@ -389,7 +389,7 @@ fact_constant_tree=(n:RouteWord @budget:RouteWord @needs_init:bool scope:dict<in
             let key=RouteWord(nodes.ptr[pair].a)
             if text_set and nodes.ptr[key].kind =? 'dotname' {budget -= 1}
             else {
-                if fact_scalar(kt) and nodes.ptr[key].kind =? 'conv' and nodes.ptr[key].aux =? int32(int64(CV_refinement)) {
+                if fact_scalar(kt) and nodes.ptr[key].kind =? 'conv' and nodes.ptr[key].aux =? int32(int64(CV.refinement)) {
                     # The actual initializer must complete its check first.
                     needs_init=true
                     budget -= 1
@@ -454,7 +454,7 @@ fact_global_length=(g:RouteWord initializer:bool=false):>RouteWord=>$unsafe {
         return (text as array<uint8>).length
     }
     # (a contract's check leaves the literal it checked)
-    loop init not=? 0 and nodes.ptr[init].kind =? 'conv' and (nodes.ptr[init].aux =? int32(int64(CV_fixed2arr)) or nodes.ptr[init].aux =? int32(int64(CV_refinement))) {init=RouteWord(nodes.ptr[init].a)}
+    loop init not=? 0 and nodes.ptr[init].kind =? 'conv' and (nodes.ptr[init].aux =? int32(int64(CV.fixed2arr)) or nodes.ptr[init].aux =? int32(int64(CV.refinement))) {init=RouteWord(nodes.ptr[init].a)}
     if init not=? 0 and nodes.ptr[init].kind =? 'block' and has_flag(init NF_COMPREHENSION) {
         if not initializer and not fact_init_available(g) {return -1}
         let [_ literal count]=fact_text_shape(init)
@@ -506,7 +506,7 @@ fact_route=(e:RouteWord @s:FactState depth:RouteWord=0):>FactRoute=>$unsafe {
             # just as for a read. Keep the original value for that obligation.
             let outer=fact_covered
             let index=RouteWord(nodes.ptr[e].b)
-            if nodes.ptr[index].kind =? 'conv' and nodes.ptr[index].aux =? int32(int64(CV_int_)) {
+            if nodes.ptr[index].kind =? 'conv' and nodes.ptr[index].aux =? int32(int64(CV.int_)) {
                 let kind=tkind(representation_type(ntype(RouteWord(nodes.ptr[e].a))))
                 fact_covered=if kind =? 'array' or kind =? 'fixed' {index} else {0}
             }

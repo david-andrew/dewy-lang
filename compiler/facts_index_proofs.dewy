@@ -4,7 +4,7 @@ from p"expression_types.dewy" import (ntype)
 from p"ast.jo" import (NF_INCLUSIVE NF_STEP NF_U64 has_flag kid kid2 kid_c kid_d lists nkids nkids2 nodes)
 from p"check.dewy" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_MUTPARAM LF_RESIZED LF_SHARED locals)
 from p"checked_eval.dewy" import (cx_token)
-from p"expr.dewy" import (CV_fixed_store CV_int_ CV_none_ IN_arrcap IN_arrdata IN_clear IN_extend IN_insert IN_len IN_pop IN_push IN_remove IN_reserve IN_resize IN_truncate)
+from p"expr.dewy" import (CV IN)
 from p"facts.dewy" import (array_len_expr len_of_local lower_length_guards nonneg_limits nonneg_locals positive_epoch safe_index positive_cache positive_stamp positive_bounds_fn positive_bounds fact_storage_cache)
 from p"isolation_ops.dewy" import (ambient_length_stable)
 from p"lower.dewy" import (cur_fn fp_bases fp_kill fp_escape fp_written fp_calls fp_lambda)
@@ -59,7 +59,7 @@ open_range_pure=(e:IndexWord @budget:IndexWord):>bool=>$unsafe {
         if op not=? 'lt' and op not=? 'le' and op not=? 'gt' and op not=? 'ge' and op not=? 'eq' and op not=? 'ne' {return false}
         return open_range_pure(IndexWord(nodes.ptr[e].a) @budget) and open_range_pure(IndexWord(nodes.ptr[e].b) @budget)
     }
-    if k =? 'intrinsic' and (nodes.ptr[e].aux as int64) =? IN_len and nkids(e) =? 1 {
+    if k =? 'intrinsic' and (nodes.ptr[e].aux as int64) =? IN.len and nkids(e) =? 1 {
         return open_range_pure(kid(e 0) @budget)
     }
     if k =? 'call' and nodes.ptr[e].aux =? 0 and nodes.ptr[e].sym >? 0 and nkids(e) =? 1 {
@@ -73,7 +73,7 @@ open_range_pure=(e:IndexWord @budget:IndexWord):>bool=>$unsafe {
 # Unwrap value-preserving integer widenings on an operand of a comparison.
 open_range_unwrap=(e0:IndexWord):>IndexWord=>$unsafe {
     let e=e0
-    loop e >? 0 and nodes.ptr[e].kind =? 'conv' and nodes.ptr[e].aux =? int32(int64(CV_int_)) {
+    loop e >? 0 and nodes.ptr[e].kind =? 'conv' and nodes.ptr[e].aux =? int32(int64(CV.int_)) {
         let a=IndexWord(nodes.ptr[e].a)
         let st=prune(ntype(a))
         let tt=prune(ntype(e))
@@ -176,7 +176,7 @@ open_range_head_bound=(s:IndexWord):>IndexWord=>$unsafe {
 # This is representation-specific: step 2 must prove a word representation first.
 word_integer_value=(n0:IndexWord):>IndexWord=>$unsafe {
     let n=n0
-    loop nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV_int_)) {
+    loop nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV.int_)) {
         let inner=IndexWord(nodes.ptr[n].a)
         let source=prune(ntype(inner))
         let target=prune(ntype(n))
@@ -191,7 +191,7 @@ is_nonneg=(e0:IndexWord):>bool=>$unsafe {
     let k=nodes.ptr[e].kind
     if k =? 'int_lit' {return nodes.ptr[e].ival >=? 0}
     if k =? 'ident' and nodes.ptr[e].aux =? int32(1) {return nonneg_locals.contains(IndexWord(nodes.ptr[e].sym))}
-    if k =? 'intrinsic' and (nodes.ptr[e].aux as int64) =? IN_len {return true}
+    if k =? 'intrinsic' and (nodes.ptr[e].aux as int64) =? IN.len {return true}
     # Positive operands alone do not prove a word-sized sum/product is
     # nonnegative: it can overflow. Keep the check without a range proof.
     false
@@ -199,7 +199,7 @@ is_nonneg=(e0:IndexWord):>bool=>$unsafe {
 # A, if e is A.len() / len(A) for an array local A that is never modified, else -1
 fixed_array_len=(e0:IndexWord):>IndexWord=>$unsafe {
     let e=word_integer_value(e0)
-    if e =? 0 or nodes.ptr[e].kind not=? 'intrinsic' or (nodes.ptr[e].aux as int64) not=? IN_len or nkids(e) not=? 1 {return -1}
+    if e =? 0 or nodes.ptr[e].kind not=? 'intrinsic' or (nodes.ptr[e].aux as int64) not=? IN.len or nkids(e) not=? 1 {return -1}
     let a=kid(e 0)
     if nodes.ptr[a].kind not=? 'ident' or nodes.ptr[a].aux not=? int32(1) {return -1}
     let ak=types.ptr[prune(ntype(a))].kind
@@ -487,7 +487,7 @@ range_facts_begin=(s:IndexWord l:IndexWord):>[int64 int64 bool]=>$unsafe {
             safe_arrs=range_bounds_arrays(it)
             if not has_flag(it NF_INCLUSIVE) {
                 let hi=word_integer_value(IndexWord(nodes.ptr[it].b))
-                if nodes.ptr[hi].kind =? 'intrinsic' and (nodes.ptr[hi].aux as int64) =? IN_len and nkids(hi) =? 1 {bound=kid(hi 0)}
+                if nodes.ptr[hi].kind =? 'intrinsic' and (nodes.ptr[hi].aux as int64) =? IN.len and nkids(hi) =? 1 {bound=kid(hi 0)}
             }
         }
     }
@@ -577,7 +577,7 @@ positive_bound_value=(n:IndexWord use_locals:bool):>IndexWord=>$unsafe {
     if types.ptr[t].kind not=? 'int_' {return -1}
     # An exact conversion is an unrounded intermediate until its store. Its
     # destination type must not hide the source range from that obligation.
-    if exact_has_node(n) and nodes.ptr[n].kind =? 'conv' and (nodes.ptr[n].aux =? int32(int64(CV_int_)) or nodes.ptr[n].aux =? int32(int64(CV_none_))) {
+    if exact_has_node(n) and nodes.ptr[n].kind =? 'conv' and (nodes.ptr[n].aux =? int32(int64(CV.int_)) or nodes.ptr[n].aux =? int32(int64(CV.none_))) {
         return positive_bound(IndexWord(nodes.ptr[n].a) use_locals)
     }
     if not types.ptr[t].sign and IndexWord(types.ptr[t].bits) <? 64 and not exact_has_node(n) {return (IndexWord(1) << IndexWord(types.ptr[t].bits)) - 1}
@@ -616,10 +616,10 @@ positive_bound_value=(n:IndexWord use_locals:bool):>IndexWord=>$unsafe {
         }
         return positive_bounds.get(l) ?? -1
     }
-    if k =? 'conv' and (nodes.ptr[n].aux =? int32(int64(CV_int_)) or nodes.ptr[n].aux =? int32(int64(CV_fixed_store))) {
+    if k =? 'conv' and (nodes.ptr[n].aux =? int32(int64(CV.int_)) or nodes.ptr[n].aux =? int32(int64(CV.fixed_store))) {
         return positive_bound(IndexWord(nodes.ptr[n].a) use_locals)
     }
-    if k =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN_len)) and nkids(n) =? 1 {
+    if k =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN.len)) and nkids(n) =? 1 {
         t=prune(ntype(kid(n 0)))
         # (no allocation outgrows the address space: 2^56 bytes on any target)
         if types.ptr[t].kind =? 'array' or types.ptr[t].kind =? 'str_' {
@@ -719,7 +719,7 @@ positive_deps_finish=():>void=>$unsafe {
 }
 positive_local_rhs=(rhs0:IndexWord):>[int64 bool]=>$unsafe {
     let r=rhs0
-    if r >? 0 and nodes.ptr[r].kind =? 'conv' and nodes.ptr[r].aux =? int32(int64(CV_fixed_store)) {r=IndexWord(nodes.ptr[r].a)}
+    if r >? 0 and nodes.ptr[r].kind =? 'conv' and nodes.ptr[r].aux =? int32(int64(CV.fixed_store)) {r=IndexWord(nodes.ptr[r].a)}
     r=word_integer_value(r)
     if r <=? 0 {return [0 false]}
     let rk=nodes.ptr[r].kind
@@ -814,7 +814,7 @@ positive_write=(n:IndexWord):>void=>$unsafe {
             bound=positive_bound(rhs false)
             if bound <? 0 and positive_is_dewy and ok =? 1 {
                 let rb=rhs
-                if rb >? 0 and nodes.ptr[rb].kind =? 'conv' and nodes.ptr[rb].aux =? int32(int64(CV_fixed_store)) {rb=IndexWord(nodes.ptr[rb].a)}
+                if rb >? 0 and nodes.ptr[rb].kind =? 'conv' and nodes.ptr[rb].aux =? int32(int64(CV.fixed_store)) {rb=IndexWord(nodes.ptr[rb].a)}
                 rb=word_integer_value(rb)
                 if rb >? 0 and nodes.ptr[rb].kind =? 'binary' and nodes.ptr[rb].aux =? 0 and node_op(nodes.ptr[rb].op_ext) =? int32(58) {
                     let ra=word_integer_value(IndexWord(nodes.ptr[rb].a))
@@ -1004,7 +1004,7 @@ fact_storage_scan=(n:StorageWord ctx:StorageWord):>void=>$unsafe {
             let nk=StorageWord(nodes.ptr[n].nlist)
             if nk >? 0 {
                 let l0=StorageWord(nodes.ptr[n].list)
-                if id =? IN_push or id =? IN_pop or id =? IN_insert or id =? IN_remove or id =? IN_clear or id =? IN_reserve or id =? IN_resize or id =? IN_truncate or id =? IN_extend or id =? IN_arrdata {
+                if id =? IN.push or id =? IN.pop or id =? IN.insert or id =? IN.remove or id =? IN.clear or id =? IN.reserve or id =? IN.resize or id =? IN.truncate or id =? IN.extend or id =? IN.arrdata {
                     let a0=StorageWord(lists.ptr[l0])
                     let key=lpath_key(a0)
                     if key not=? 0 {fp_kill.push(key)}
@@ -1012,7 +1012,7 @@ fact_storage_scan=(n:StorageWord ctx:StorageWord):>void=>$unsafe {
                     loop i in [1..nk) {fact_storage_scan(StorageWord(lists.ptr[l0 + i]) 0)}
                     return
                 }
-                if id =? IN_len or id =? IN_arrcap {
+                if id =? IN.len or id =? IN.arrcap {
                     fact_storage_scan(StorageWord(lists.ptr[l0]) 1)
                     return
                 }

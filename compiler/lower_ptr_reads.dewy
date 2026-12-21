@@ -14,7 +14,7 @@ from p"lower_analysis.dewy" import (raw_view checked_call_mutmask)
 # (one union-find for all functions: its keys, nodes and locals, are each one function's)
 from p"ast.jo" import (nodes lists nkids nkids2 kid kid2 has_flag NF_MUT NF_AT NF_GLOBAL NF_EXTERN)
 from p"check.dewy" import (locals fns LF_CAPTURED LF_CAPTURE LF_SHARED LF_ADDR LF_BYREF LF_ALIAS LF_MUTPARAM)
-from p"expr.dewy" import (IN_arrdata IN_clear IN_extend IN_insert IN_memcpy IN_pop IN_push IN_remove IN_reserve IN_resize IN_setlen IN_syscall IN_truncate)
+from p"expr.dewy" import (IN)
 from p"types.jo" import (tkind types)
 from p"lower.dewy" import (cur_fn)
 from p"node_store.dewy" import (NK node_d node_list2 node_nlist2 node_op)
@@ -92,7 +92,7 @@ pr_write=(k:PRWord):>void=>$unsafe {
 pr_origin=(e:PRWord):>PRWord=>$unsafe {
     let k=nodes.ptr[e].kind
     if k =? 'ident' and nodes.ptr[e].aux =? 1 {return pr_find(-PRWord(nodes.ptr[e].sym))}
-    if k =? 'intrinsic' and (nodes.ptr[e].aux as int64) =? IN_arrdata {return pr_find(e)}
+    if k =? 'intrinsic' and (nodes.ptr[e].aux as int64) =? IN.arrdata {return pr_find(e)}
     if k =? 'binary' and nodes.ptr[e].aux =? 4 {return pr_origin(PRWord(nodes.ptr[e].a))}
     if (k =? 'conv' or k =? 'cast') and tkind(ntype(PRWord(nodes.ptr[e].a))) =? 'ptr' {return pr_origin(PRWord(nodes.ptr[e].a))}
     if k =? 'if_' {return pr_union(pr_origin(PRWord(nodes.ptr[e].b)) pr_origin(PRWord(nodes.ptr[e].c)))}
@@ -128,8 +128,8 @@ pr_use=(n:PRWord c:PRWord call_index:PRWord):>void=>$unsafe {
     if k =? 'intrinsic' {
         let id=nodes.ptr[n].aux as int64
         # memcpy reads its source; Linux write/pwrite64 only read their buffer.
-        if id =? IN_memcpy and nkids(n) =? 3 and kid(n 1) =? c {return}
-        if id =? IN_syscall and nkids(n) >=? 4 and kid(n 2) =? c {
+        if id =? IN.memcpy and nkids(n) =? 3 and kid(n 1) =? c {return}
+        if id =? IN.syscall and nkids(n) >=? 4 and kid(n 2) =? c {
             let number=kid(n 0)
             if nodes.ptr[number].kind =? 'int_lit' and (nodes.ptr[number].ival =? 1 or nodes.ptr[number].ival =? 18) {return}
         }
@@ -171,11 +171,11 @@ pr_walk_action=(n:PRWord):>void=>$unsafe {
     if k =? 'intrinsic' {
         let id=nodes.ptr[n].aux as int64
         let nk=PRWord(nodes.ptr[n].nlist)
-        if id =? IN_arrdata and nk =? 1 {
+        if id =? IN.arrdata and nk =? 1 {
             pr_find(n);
             pr_sites.push(n)
         } else if nk >? 0 {
-            if id =? IN_push or id =? IN_pop or id =? IN_insert or id =? IN_remove or id =? IN_clear or id =? IN_reserve or id =? IN_resize or id =? IN_truncate or id =? IN_setlen or id =? IN_extend {pr_target(kid(n 0))}
+            if id =? IN.push or id =? IN.pop or id =? IN.insert or id =? IN.remove or id =? IN.clear or id =? IN.reserve or id =? IN.resize or id =? IN.truncate or id =? IN.setlen or id =? IN.extend {pr_target(kid(n 0))}
         }
         return
     }

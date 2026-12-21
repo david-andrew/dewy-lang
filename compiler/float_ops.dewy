@@ -14,7 +14,7 @@ from p"checker_value_protocols.dewy" import (record_value_member)
 from p"checker_tokens.dewy" import (Tok)
 from p"directives.dewy" import (dir_floats_any dir_name_no_inf dir_name_no_nan dir_scopes dir_value)
 from p"directive_rules.dewy" import (dir_defer dir_panics_demanded)
-from p"expr.dewy" import (CV_bits CV_explicit_copy CV_float2int CV_float_ CV_int2float CV_none_ CV_opt CV_promote CV_quantity_const CV_refinement IN_assert IN_ceil_ IN_default_init IN_fabs IN_floor_ IN_fmax IN_fmin IN_panic IN_runtime_assert IN_sqrt IN_zeroed rational_constants)
+from p"expr.dewy" import (CV IN rational_constants)
 from p"set_type_queries.dewy" import (is_dewy_set_type)
 from p"checks_thin_expr.dewy" import (array_has_spread is_map_type swizzle_index)
 from p"facts.dewy" import (fact_retry_owner FactState fact_owner fact_speculating)
@@ -246,8 +246,8 @@ float_not_nan=(n:FloatWord):>bool=>$unsafe {
     if k =? 'int_lit' {return true}
     if k =? 'conv' {
         let cv=nodes.ptr[n].aux
-        if cv =? int32(int64(CV_int2float)) {return is_int(prune(ntype(FloatWord(nodes.ptr[n].a))))}
-        if cv =? int32(int64(CV_float_)) or cv =? int32(int64(CV_explicit_copy)) or cv =? int32(int64(CV_refinement)) or cv =? int32(int64(CV_quantity_const)) or cv =? int32(int64(CV_promote)) or cv =? int32(int64(CV_none_)) {
+        if cv =? int32(int64(CV.int2float)) {return is_int(prune(ntype(FloatWord(nodes.ptr[n].a))))}
+        if cv =? int32(int64(CV.float_)) or cv =? int32(int64(CV.explicit_copy)) or cv =? int32(int64(CV.refinement)) or cv =? int32(int64(CV.quantity_const)) or cv =? int32(int64(CV.promote)) or cv =? int32(int64(CV.none_)) {
             return float_not_nan(FloatWord(nodes.ptr[n].a))
         }
         return false
@@ -859,7 +859,7 @@ ff_eval_node=(n:FloatWord):>FR=>$unsafe {
         return ff_top()
     }
     if k =? 'conv' {return ff_conv(n)}
-    if k =? 'intrinsic' and nkids(n) >=? 1 and (nodes.ptr[n].aux =? int32(int64(IN_runtime_assert)) or nodes.ptr[n].aux =? int32(int64(IN_assert))) {
+    if k =? 'intrinsic' and nkids(n) >=? 1 and (nodes.ptr[n].aux =? int32(int64(IN.runtime_assert)) or nodes.ptr[n].aux =? int32(int64(IN.assert))) {
         ff_eval(kid(n 0));
         if nkids(n) >? 1 {
             let before=ff_env
@@ -870,24 +870,24 @@ ff_eval_node=(n:FloatWord):>FR=>$unsafe {
         ff_refine(kid(n 0) true)
         return ff_top()
     }
-    if k =? 'intrinsic' and nkids(n) >? 0 and (nodes.ptr[n].aux =? int32(int64(IN_sqrt)) or nodes.ptr[n].aux =? int32(int64(IN_fabs)) or nodes.ptr[n].aux =? int32(int64(IN_floor_)) or nodes.ptr[n].aux =? int32(int64(IN_ceil_)) or nodes.ptr[n].aux =? int32(int64(IN_fmin)) or nodes.ptr[n].aux =? int32(int64(IN_fmax))) {
+    if k =? 'intrinsic' and nkids(n) >? 0 and (nodes.ptr[n].aux =? int32(int64(IN.sqrt)) or nodes.ptr[n].aux =? int32(int64(IN.fabs)) or nodes.ptr[n].aux =? int32(int64(IN.floor_)) or nodes.ptr[n].aux =? int32(int64(IN.ceil_)) or nodes.ptr[n].aux =? int32(int64(IN.fmin)) or nodes.ptr[n].aux =? int32(int64(IN.fmax))) {
         let aux=nodes.ptr[n].aux
         let a=ff_eval(kid(n 0))
-        if aux =? int32(int64(IN_fabs)) {
+        if aux =? int32(int64(IN.fabs)) {
             if a.lo >=? 0.0 {return a}
             return FR(0.0 max((-a.lo) a.hi) a.nan)
         }
-        if aux =? int32(int64(IN_floor_)) {
+        if aux =? int32(int64(IN.floor_)) {
             let lo=if a.lo =? -__INF {-__INF} else if a.lo =? __INF {__INF} else {max((-FF_MAX) a.lo - 1.0)}
             return FR(lo a.hi a.nan)
         }
-        if aux =? int32(int64(IN_ceil_)) {
+        if aux =? int32(int64(IN.ceil_)) {
             let hi=if a.hi =? __INF {__INF} else if a.hi =? -__INF {-__INF} else {min(FF_MAX a.hi + 1.0)}
             return FR(a.lo hi a.nan)
         }
-        if (aux =? int32(int64(IN_fmin)) or aux =? int32(int64(IN_fmax))) and nkids(n) >=? 2 {
+        if (aux =? int32(int64(IN.fmin)) or aux =? int32(int64(IN.fmax))) and nkids(n) >=? 2 {
             let b=ff_eval(kid(n 1))
-            if aux =? int32(int64(IN_fmin)) {return FR(min(a.lo b.lo) min(a.hi b.hi) a.nan or b.nan)}
+            if aux =? int32(int64(IN.fmin)) {return FR(min(a.lo b.lo) min(a.hi b.hi) a.nan or b.nan)}
             return FR(max(a.lo b.lo) max(a.hi b.hi) a.nan or b.nan)
         }
         a=ff_use(kid(n 0) a)
@@ -898,7 +898,7 @@ ff_eval_node=(n:FloatWord):>FR=>$unsafe {
         let lo=if a.lo >=? 1.0 {1.0} else {0.0}
         return FR(lo ff_end(sqrt(max(a.hi 0.0)) __INF) m & FF_NAN =? 0 and (a.nan or a.lo <? 0.0))
     }
-    if k =? 'intrinsic' and (nodes.ptr[n].aux =? int32(int64(IN_zeroed)) or nodes.ptr[n].aux =? int32(int64(IN_default_init))) {
+    if k =? 'intrinsic' and (nodes.ptr[n].aux =? int32(int64(IN.zeroed)) or nodes.ptr[n].aux =? int32(int64(IN.default_init))) {
         ff_children(n)
         if t >? 0 and is_float(t) {return FR(0.0 0.0)}
         return ff_top()
@@ -1195,7 +1195,7 @@ ff_diverges=(n:FloatWord):>bool=>$unsafe {
     if k =? 'return_' or k =? 'break_' or k =? 'continue_' {return true}
     if k =? 'block' {return nkids(n) >? 0 and ff_diverges(kid(n nkids(n) - 1))}
     if k =? 'exprstmt' {return ff_diverges(FloatWord(nodes.ptr[n].a))}
-    if k =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN_panic)) {return true}
+    if k =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN.panic)) {return true}
     k =? 'call' and ntype(n) =? T_NEVER
 }
 ff_children=(n:FloatWord):>void=>$unsafe {
@@ -1471,7 +1471,7 @@ ff_eval_pure=(n:FloatWord):>FR=>$unsafe {
         if uop =? int32(58) {return ff_eval_pure(FloatWord(nodes.ptr[n].a))}
     }
     if k =? 'conv' {
-        if nodes.ptr[n].aux =? int32(int64(CV_int2float)) {
+        if nodes.ptr[n].aux =? int32(int64(CV.int2float)) {
             let known=ff_integer_bounds.get(n)
             if known not=? none and not ff_may_inf(known) {return known}
             let a=FloatWord(nodes.ptr[n].a)
@@ -1491,12 +1491,12 @@ ff_eval_pure=(n:FloatWord):>FR=>$unsafe {
                 return FR(lo hi)
             }
         }
-        if nodes.ptr[n].aux =? int32(int64(CV_float_)) {
+        if nodes.ptr[n].aux =? int32(int64(CV.float_)) {
             let r=ff_eval_pure(FloatWord(nodes.ptr[n].a))
             if ff_is_f32(ntype(n)) {return ff_round_f32(r)}
             return r
         }
-        if nodes.ptr[n].aux =? int32(int64(CV_bits)) {return FR((-__INF) __INF)}
+        if nodes.ptr[n].aux =? int32(int64(CV.bits)) {return FR((-__INF) __INF)}
         return ff_eval_pure(FloatWord(nodes.ptr[n].a))
     }
     let l=ff_local(n)
@@ -1514,7 +1514,7 @@ ff_eval_pure=(n:FloatWord):>FR=>$unsafe {
 # x op other: x's new bounds, when x is a tracked float local.
 ff_bound=(x0:FloatWord op:Tok other:FR ordered:bool):>void=>$unsafe {
     let x=x0
-    loop x >? 0 and nodes.ptr[x].kind =? 'conv' and nodes.ptr[x].aux =? int32(int64(CV_float_)) and (not ff_is_f32(ntype(x)) or ff_is_f32(ntype(FloatWord(nodes.ptr[x].a)))) {x=FloatWord(nodes.ptr[x].a)}
+    loop x >? 0 and nodes.ptr[x].kind =? 'conv' and nodes.ptr[x].aux =? int32(int64(CV.float_)) and (not ff_is_f32(ntype(x)) or ff_is_f32(ntype(FloatWord(nodes.ptr[x].a)))) {x=FloatWord(nodes.ptr[x].a)}
     # (`abs(y) <? c` puts y within c of zero, so finite for a finite c; at or below holds
     # the same way, and `not (abs(y) >? c)` too, for the numbers)
     let inner=ff_abs_arg(x)
@@ -1582,7 +1582,7 @@ ff_below=(x:float64):>float64=>{
 # facts traversal. The bridge is node-indexed, O(1) per conversion (plus the
 # bounded endpoint query), and joins repeated observations conservatively.
 ff_integer_demand=(n:FloatWord):>bool=>$unsafe {
-    n >? 0 and nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV_int2float)) and (dir_floats_any or ff_conversions.has(fact_owner))
+    n >? 0 and nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV.int2float)) and (dir_floats_any or ff_conversions.has(fact_owner))
 }
 ff_integer_record=(n:FloatWord value:FloatWord s:FactState):>void=>$unsafe {
     if fact_speculating not=? 0 or not s.live {return}
@@ -1608,7 +1608,7 @@ ff_conv=(n:FloatWord):>FR=>$unsafe {
     let x=ff_eval(a)
     let cv=nodes.ptr[n].aux
     let to=ntype(n)
-    if cv =? int32(int64(CV_float_)) {
+    if cv =? int32(int64(CV.float_)) {
         if ff_is_f32(to) {
             let m=ff_mode_at(nodes.ptr[n].pos)
             # (from 2^128 - 2^103 on, a float64 rounds to a float32 infinity)
@@ -1621,7 +1621,7 @@ ff_conv=(n:FloatWord):>FR=>$unsafe {
         }
         return x
     }
-    if cv =? int32(int64(CV_int2float)) {
+    if cv =? int32(int64(CV.int2float)) {
         let known=ff_integer_bounds.get(n)
         if known not=? none {
             if not ff_may_inf(known) {return known}
@@ -1646,7 +1646,7 @@ ff_conv=(n:FloatWord):>FR=>$unsafe {
         if ff_is_f32(to) {return ff_round_f32(FR(lo hi))}
         return FR(lo hi)
     }
-    if cv =? int32(int64(CV_float2int)) {
+    if cv =? int32(int64(CV.float2int)) {
         if ff_ranging {
         let merged=x
         if ff_operands.has(n) {merged=ff_hull(ff_operands[n] x)}
@@ -1659,7 +1659,7 @@ ff_conv=(n:FloatWord):>FR=>$unsafe {
         else if not proven and ff_conversions.has(ff_fn) and dewy_at(nodes.ptr[n].pos) and dir_panics_demanded() {ff_int_obligation(n prune(to) x)}
         return ff_top()
     }
-    if (cv =? int32(int64(CV_opt)) or cv =? int32(int64(CV_explicit_copy)) or cv =? int32(int64(CV_refinement)) or cv =? int32(int64(CV_quantity_const)) or cv =? int32(int64(CV_promote)) or cv =? int32(int64(CV_none_))) and ff_float_or_opt(ntype(a)) {return x}
+    if (cv =? int32(int64(CV.opt)) or cv =? int32(int64(CV.explicit_copy)) or cv =? int32(int64(CV.refinement)) or cv =? int32(int64(CV.quantity_const)) or cv =? int32(int64(CV.promote)) or cv =? int32(int64(CV.none_))) and ff_float_or_opt(ntype(a)) {return x}
     if ff_float_or_opt(to) {return ff_enter()}
     ff_top()
 }

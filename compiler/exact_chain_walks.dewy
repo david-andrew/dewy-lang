@@ -10,7 +10,7 @@ from p"exact_finalization.dewy" import (exact_bits)
 from p"exact_marks.dewy" import (exact_has_node)
 from p"exact_emit.dewy" import (exact_low_word exact_value)
 from p"exact_guard_ops.dewy" import (eg_bound)
-from p"expr.dewy" import (CV_int_ CV_none_)
+from p"expr.dewy" import (CV)
 from p"facts_index_proofs.dewy" import (positive_bound)
 from p"ir.dewy" import (VI ir_cold)
 from p"ir_builders.dewy" import (e_addi e_bin e_block e_br e_brif e_end e_iconst e_mov emit vreg)
@@ -32,7 +32,7 @@ exact_chain_leaf=(n:ChainWord depth:ChainWord=0):>bool=>$unsafe {
     let k=nodes.ptr[n].kind
     if k =? 'ident' {return nodes.ptr[n].aux =? int32(1)}
     if k =? 'int_lit' {return true}
-    if k =? 'conv' and (nodes.ptr[n].aux =? int32(int64(CV_none_)) or nodes.ptr[n].aux =? int32(int64(CV_int_))) {return exact_chain_leaf(ChainWord(nodes.ptr[n].a) depth + 1)}
+    if k =? 'conv' and (nodes.ptr[n].aux =? int32(int64(CV.none_)) or nodes.ptr[n].aux =? int32(int64(CV.int_))) {return exact_chain_leaf(ChainWord(nodes.ptr[n].a) depth + 1)}
     if k =? 'index' and nodes.ptr[n].aux =? 0 {return exact_chain_leaf(ChainWord(nodes.ptr[n].a) depth + 1) and exact_chain_leaf(ChainWord(nodes.ptr[n].b) depth + 1)}
     false
 }
@@ -58,7 +58,7 @@ exact_chain_plan=(n:ChainWord @plan:array<int64>):>bool=>$unsafe {
 # calculation keep the general exact path. Quotients and remainders truncate.
 exact_affine_store=(n:ChainWord):>int64=>$unsafe {
     let source=ChainWord(nodes.ptr[n].a)
-    loop exact_has_node(source) and (nodes.ptr[source].kind =? 'exprstmt' or nodes.ptr[source].kind =? 'conv' and (nodes.ptr[source].aux =? int32(int64(CV_int_)) or nodes.ptr[source].aux =? int32(int64(CV_none_)))) {source=ChainWord(nodes.ptr[source].a)}
+    loop exact_has_node(source) and (nodes.ptr[source].kind =? 'exprstmt' or nodes.ptr[source].kind =? 'conv' and (nodes.ptr[source].aux =? int32(int64(CV.int_)) or nodes.ptr[source].aux =? int32(int64(CV.none_)))) {source=ChainWord(nodes.ptr[source].a)}
     if nodes.ptr[source].kind not=? 'binary' or nodes.ptr[source].aux not=? 0 {return -1}
     let op=cx_token_values.ptr[ChainWord(node_op(nodes.ptr[source].op_ext))]
     if op not=? 'plus' and op not=? 'minus' {return -1}
@@ -100,7 +100,7 @@ exact_affine_store=(n:ChainWord):>int64=>$unsafe {
 # Demand-only, constant-size shape check; bounds reuse the indexed range cache.
 exact_offset_store=(n:ChainWord):>int64=>$unsafe {
     let source=ChainWord(nodes.ptr[n].a)
-    loop exact_has_node(source) and (nodes.ptr[source].kind =? 'exprstmt' or nodes.ptr[source].kind =? 'conv' and (nodes.ptr[source].aux =? int32(int64(CV_int_)) or nodes.ptr[source].aux =? int32(int64(CV_none_)))) {source=ChainWord(nodes.ptr[source].a)}
+    loop exact_has_node(source) and (nodes.ptr[source].kind =? 'exprstmt' or nodes.ptr[source].kind =? 'conv' and (nodes.ptr[source].aux =? int32(int64(CV.int_)) or nodes.ptr[source].aux =? int32(int64(CV.none_)))) {source=ChainWord(nodes.ptr[source].a)}
     if nodes.ptr[source].kind not=? 'binary' or nodes.ptr[source].aux not=? 0 {return -1}
     let op=cx_token_values.ptr[ChainWord(node_op(nodes.ptr[source].op_ext))]
     if op not=? 'plus' and op not=? 'minus' {return -1}
@@ -123,7 +123,7 @@ exact_chain_store=(n:ChainWord):>int64=>$unsafe {
     let source=ChainWord(nodes.ptr[n].a)
     # Narrowing may retain an identity conversion around the exact tree.
     # The outer store still checks fit; this wrapper needs no arithmetic.
-    loop nodes.ptr[source].kind =? 'conv' and nodes.ptr[source].aux =? int32(int64(CV_int_)) and ntype(source) =? ntype(ChainWord(nodes.ptr[source].a)) {source=ChainWord(nodes.ptr[source].a)}
+    loop nodes.ptr[source].kind =? 'conv' and nodes.ptr[source].aux =? int32(int64(CV.int_)) and ntype(source) =? ntype(ChainWord(nodes.ptr[source].a)) {source=ChainWord(nodes.ptr[source].a)}
     let plan:array<int64>=[]
     if not exact_chain_plan(source @plan) {return -1}
     let operations:ChainWord=0

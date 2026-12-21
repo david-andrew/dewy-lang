@@ -9,6 +9,7 @@ from tests import whole_oracle
 from tests.support import ROOT, compiler  # noqa: F401
 from tests import leaf_oracle
 from tests.waiting import patience
+from tests.selfhost_kind_records import kind_members
 
 pytestmark = pytest.mark.nightly
 
@@ -16,16 +17,16 @@ pytestmark = pytest.mark.nightly
 def test_checked_eval_instruction_ordinals():
     owner = (ROOT / 'compiler/checked_eval.dewy').read_text()
     for original, private, table, source in [
-        ('IN', 'CXIN', 'intrinsic_kind', 'expr'),
-        ('CV', 'CXCV', 'conversion', 'expr'),
+        ('IN', 'CXIN', 'intrinsic_kind', True),
+        ('CV', 'CXCV', 'conversion', True),
         ('Tok', 'Tok', 'token', None),
     ]:
         if source is None:
             expected = (ROOT / 'tests/fixtures/selfhost/token_ordinals.txt').read_text().split()
         else:
-            numbered = re.findall(r'(?m)^const '+original+r'_(\w+)=(\d+)$', (ROOT / f'compiler/{source}.dewy').read_text())
-            expected = [name for name, _ in sorted(numbered, key=lambda pair: int(pair[1]))]
-            assert [int(value) for _, value in sorted(numbered, key=lambda pair: int(pair[1]))] == list(range(len(numbered)))
+            members = kind_members(original)
+            assert [number for _, number in members] == list(range(len(members)))
+            expected = [name for name, _ in members]
         entries = re.search(r'^(?:let|const) cx_'+table+r'_values:[^\n]*=\[([^\n]*)\]', owner, re.M)
         assert entries
         assert re.findall(private+r'\.(\w+)', entries[1]) == expected

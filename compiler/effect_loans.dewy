@@ -4,7 +4,7 @@ from p"node_store.dewy" import (NK Node node_child_mask)
 from p"checker_state.dewy" import (Local FnInst)
 from p"effect_types.dewy" import (PlaceIdentity EffectEvent)
 from p"effect_lattice.dewy" import (place_base place_covers)
-from p"expr.dewy" import (IN_assert IN_len IN_lend IN_loan_address IN_loan_length IN_loan_load IN_loan_store IN_runtime_assert IN_static_assert)
+from p"expr.dewy" import (IN)
 from p"check.dewy" import (fns locals)
 from p"ast.jo" import (lists nodes)
 from p"effect_owners.dewy" import (loan_host_append loan_host_demand loan_host_error loan_host_events loan_host_route)
@@ -95,7 +95,7 @@ loan_visit=(n:CWord):>CWord=>$unsafe {
     let active=loan_stack.length not=? 0
     if k =? 'intrinsic' {
         let id=node.aux as int64
-        if id =? IN_lend {
+        if id =? IN.lend {
             let owner=loan_kid(n 0)
             if loan_owner(owner) >=? 0 {loan_fail(n "nested conflicting loan")}
             if loan_visit(loan_kid(n 1)) not=? 0 {loan_fail(n "address-derived reservation")}
@@ -117,17 +117,17 @@ loan_visit=(n:CWord):>CWord=>$unsafe {
             if tainted & origin not=? 0 {loan_fail(n "address cannot escape the scoped expression as its result")}
             return tainted
         }
-        if id =? IN_loan_address or id =? IN_loan_length {
+        if id =? IN.loan_address or id =? IN.loan_length {
             let i=loan_owner(loan_kid(n 0))
             if i <? 0 {loan_fail(n "byte operation requires an active owner loan")}
-            if id =? IN_loan_address {return CWord(loan_stack[i].origin)}
+            if id =? IN.loan_address {return CWord(loan_stack[i].origin)}
             if not loan_stack[i].writable {loan_fail(n "set_length requires a writable loan")}
             if loan_visit(loan_kid(n 1)) not=? 0 {loan_fail(n "address-derived length cannot be published")}
             return 0
         }
-        if id =? IN_loan_load or id =? IN_loan_store {
+        if id =? IN.loan_load or id =? IN.loan_store {
             if not active {loan_fail(n "raw byte operation requires a scoped loan")}
-            if id =? IN_loan_load {
+            if id =? IN.loan_load {
                 if loan_visit(loan_kid(n 0)) =? 0 {loan_fail(n "raw load requires a loan-derived address")}
             } else {
                 if loan_visit(loan_kid(n 0)) not=? 0 {loan_fail(n "address cannot escape through a raw store")}
@@ -139,7 +139,7 @@ loan_visit=(n:CWord):>CWord=>$unsafe {
             }
             return 0
         }
-        if active and id =? IN_len and loan_owner(loan_kid(n 0)) >=? 0 {return 0}
+        if active and id =? IN.len and loan_owner(loan_kid(n 0)) >=? 0 {return 0}
     }
     if k =? 'ident' {
         if active and loan_owner(n) >=? 0 {loan_fail(n "owner cannot be copied, resized, replaced or aliased during a loan")}
@@ -198,7 +198,7 @@ loan_visit=(n:CWord):>CWord=>$unsafe {
     if active and k =? 'intrinsic' {
         if tainted not=? 0 {loan_fail(n "intrinsic has no reviewed address-retention contract")}
         let id=node.aux as int64
-        if id not=? IN_len and id not=? IN_runtime_assert and id not=? IN_static_assert and id not=? IN_assert {
+        if id not=? IN.len and id not=? IN.runtime_assert and id not=? IN.static_assert and id not=? IN.assert {
             loan_fail(n "intrinsic may invalidate loan storage")
         }
     }

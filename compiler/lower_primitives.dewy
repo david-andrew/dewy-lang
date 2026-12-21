@@ -6,7 +6,7 @@ from p"expression_types.dewy" import (ntype)
 from p"@lib/core/rt.jo" import (__str_from_bytes __str_slice)
 from p"checker_state.dewy" import (SK prelude_sym)
 from p"check.dewy" import (FK_PARTIAL LF_ALIAS LF_BYREF LF_CAPTURE LF_MUTPARAM LF_PARAM LF_VALUECAP decl_infos fns globals locals modules nchk_wanted prelude syms target_arm64 target_wasm)
-from p"lower.dewy" import (HK_drop HK_eq HK_parallel_serial LFunc LK_HELPER LK_INST data_size global_off helper_count helper_lf helper_slots inst_lf inst_lf_fast lfuncs loc_last_file loc_last_line loc_last_off lower_epoch opt_release panic_bounds_lf ro_starts rodata set_text_tables str_off)
+from p"lower.dewy" import (HK LFunc LK_HELPER LK_INST data_size global_off helper_count helper_lf helper_slots inst_lf inst_lf_fast lfuncs loc_last_file loc_last_line loc_last_off lower_epoch opt_release panic_bounds_lf ro_starts rodata set_text_tables str_off)
 from p"ast.jo" import (NF_MUT NF_RDONLY has_flag kid kids nkids nodes)
 from p"ir.dewy" import (M_HDR M_NULLF VI ir)
 from p"types.jo" import (align_up prune secrets_seen talign targ telem tsize types)
@@ -42,7 +42,7 @@ helper_slot=(hk:int64 t:LPWord p:LPWord):>int64=>$unsafe {
 lf_of_inst_slow=(f:LPWord):>int64=>$unsafe {
     if f <? -999999 {return lf_of_inst_slow(0)}
     if parallel_serial and not modules.ptr[LPWord(fns.ptr[f].mod)].is_prelude and fns.ptr[f].kind not=? FK_PARTIAL and fns.ptr[f].body not=? 0 {
-        return lf_helper(HK_parallel_serial 0 f)
+        return lf_helper(HK.parallel_serial 0 f)
     }
     if lfuncs.length =? 0 and inst_lf_fast.length >? 0 {inst_lf_fast.clear()}
     if f <? LPWord(inst_lf_fast.length) {
@@ -52,7 +52,7 @@ lf_of_inst_slow=(f:LPWord):>int64=>$unsafe {
             return cached
         }
     }
-    lfuncs.push(LFunc[LK_INST f HK_drop 0 ""]);
+    lfuncs.push(LFunc[LK_INST f HK.drop 0 ""]);
     let x:LPWord=LPWord(lfuncs.length) - 1
     if f >=? LPWord(inst_lf_fast.length) {
         let want:LPWord=LPWord(inst_lf_fast.length) * 2
@@ -139,7 +139,7 @@ lp_helper_name=(hk:int64 id:LPWord):>string=>$unsafe {
 }
 lf_helper=(hk:int64 t0:LPWord p:LPWord):>int64=>$unsafe {
     # (a secret's helpers are its value's: secrets.jo)
-    let t=if secrets_seen and hk not=? HK_eq {secret_repr(t0)} else {t0}
+    let t=if secrets_seen and hk not=? HK.eq {secret_repr(t0)} else {t0}
     if helper_slots.length =? 0 {helper_slots=fill(int32(0) 64)}
     let slot=helper_slot(hk t p)
     if helper_slots.ptr[slot] not=? 0 {

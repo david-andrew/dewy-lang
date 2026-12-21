@@ -6,7 +6,7 @@ from p"expression_types.dewy" import (ntype)
 
 from p"lower_scalars.dewy" import (all_const)
 from p"lower.dewy" import (BOX_HDR LF_ELEMENTVIEW LF_HELDVIEW VC_AGG VC_INT comprehension_push_index cur_fn fixed_paths held_views hv_bad hv_cand hv_given hv_lambda opt_release scope_locals uniq_fields uniq_globals uniq_locals)
-from p"expr.dewy" import (IN_arrcap IN_arrdata IN_callc IN_clear IN_extend IN_insert IN_len IN_memcpy IN_memset IN_pop IN_push IN_remove IN_reserve IN_resize IN_setlen IN_syscall IN_truncate)
+from p"expr.dewy" import (IN)
 from p"check.dewy" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_PARAM LF_SHARED fns global_ids globals init_fns locals modules)
 from p"ast.jo" import (NF_ALIASDECL NF_AT NF_COMPREHENSION NF_EXTERN NF_GLOBAL NF_INBOUNDS NF_INCLUSIVE NF_MUT NF_RDONLY NF_STEP add_flag clear_flag has_flag kid kid2 kids lists mk nkids nkids2 nodes set_list)
 from p"types.jo" import (TF_BOXED)
@@ -69,7 +69,7 @@ view_ptr_reads_only=(l:LVWord block:LVWord first:LVWord):>bool=>$unsafe {
     true
 }
 vp_data_of=(n:LVWord l:LVWord):>bool=>$unsafe {
-    if n <=? 0 or nodes.ptr[n].kind not=? 'intrinsic' or (nodes.ptr[n].aux as int64) not=? IN_arrdata or nodes.ptr[n].nlist not=? int32<overflow='wrap'>(1) {return false}
+    if n <=? 0 or nodes.ptr[n].kind not=? 'intrinsic' or (nodes.ptr[n].aux as int64) not=? IN.arrdata or nodes.ptr[n].nlist not=? int32<overflow='wrap'>(1) {return false}
     let a=kid(n 0)
     nodes.ptr[a].kind =? 'ident' and nodes.ptr[a].aux =? int32<overflow='wrap'>(1) and LVWord(nodes.ptr[a].sym) =? l
 }
@@ -238,7 +238,7 @@ hv_scan=(n:LVWord):>void=>$unsafe {
     }
     else if k =? 'intrinsic' and nkids(n) >? 0 {
         let id=nodes[n].aux as int64
-        if id =? IN_push or id =? IN_pop or id =? IN_insert or id =? IN_remove or id =? IN_clear or id =? IN_reserve or id =? IN_resize or id =? IN_truncate or id =? IN_setlen or id =? IN_extend or id =? IN_arrdata {hv_spoil(kid(n 0));}
+        if id =? IN.push or id =? IN.pop or id =? IN.insert or id =? IN.remove or id =? IN.clear or id =? IN.reserve or id =? IN.resize or id =? IN.truncate or id =? IN.setlen or id =? IN.extend or id =? IN.arrdata {hv_spoil(kid(n 0));}
     }
     else if k =? 'addr' or (k =? 'cast' or k =? 'conv') and raw_view(n) {hv_spoil(LVWord(nodes[n].a));}
     else if k =? 'for_' and has_flag(n NF_MUT) {hv_spoil(LVWord(nodes[n].a));}
@@ -481,8 +481,8 @@ ug_body_has_ptr_write=(root:LVWord):>bool=>$unsafe {
             }
         } else if k =? 'intrinsic' and nd[0].nlist >? 0 {
             let id=nd[0].aux as int64
-            if id =? IN_memcpy or id =? IN_memset or id =? IN_syscall or id =? IN_callc {return true}
-            if id =? IN_push or id =? IN_pop or id =? IN_insert or id =? IN_remove or id =? IN_clear or id =? IN_reserve or id =? IN_resize or id =? IN_truncate or id =? IN_extend or id =? IN_arrdata or id =? IN_setlen {
+            if id =? IN.memcpy or id =? IN.memset or id =? IN.syscall or id =? IN.callc {return true}
+            if id =? IN.push or id =? IN.pop or id =? IN.insert or id =? IN.remove or id =? IN.clear or id =? IN.reserve or id =? IN.resize or id =? IN.truncate or id =? IN.extend or id =? IN.arrdata or id =? IN.setlen {
                 let x:LVWord=LVWord(lp[LVWord(nd[0].list)])
                 loop x >? 0 and (np[x].kind =? 'field' or np[x].kind =? 'index' or np[x].kind =? 'unwrap' or np[x].kind =? 'narrow') {
                     if tkind(ntype(LVWord(np[x].a))) =? 'ptr' {return true}
@@ -614,7 +614,7 @@ ug_scan=(root:LVWord root_ctx:LVWord):>void=>$unsafe {
             <'intrinsic'> => {
                 let id=nd[0].aux as int64
                 let nk:LVWord=LVWord(nd[0].nlist)
-                if nk >? 0 and (id =? IN_len or id =? IN_arrcap or id =? IN_push or id =? IN_pop or id =? IN_insert or id =? IN_remove or id =? IN_clear or id =? IN_reserve or id =? IN_resize or id =? IN_truncate or id =? IN_extend or id =? IN_arrdata or id =? IN_setlen) {
+                if nk >? 0 and (id =? IN.len or id =? IN.arrcap or id =? IN.push or id =? IN.pop or id =? IN.insert or id =? IN.remove or id =? IN.clear or id =? IN.reserve or id =? IN.resize or id =? IN.truncate or id =? IN.extend or id =? IN.arrdata or id =? IN.setlen) {
                     if sp + nk >? scap {scap=(sp + nk) * 2; ug_stack.resize(scap); st=ug_stack.ptr}
                     let base:LVWord=LVWord(nd[0].list)
                     let i:LVWord=nk - 1
@@ -772,7 +772,7 @@ ug_scan_ext_p1=(root:LVWord root_ctx:LVWord):>void=>$unsafe {
             <'intrinsic'> => {
                 let id=nd[0].aux as int64
                 let nk:LVWord=LVWord(nd[0].nlist)
-                if nk >? 0 and (id =? IN_len or id =? IN_arrcap or id =? IN_push or id =? IN_pop or id =? IN_insert or id =? IN_remove or id =? IN_clear or id =? IN_reserve or id =? IN_resize or id =? IN_truncate or id =? IN_extend or id =? IN_arrdata or id =? IN_setlen) {
+                if nk >? 0 and (id =? IN.len or id =? IN.arrcap or id =? IN.push or id =? IN.pop or id =? IN.insert or id =? IN.remove or id =? IN.clear or id =? IN.reserve or id =? IN.resize or id =? IN.truncate or id =? IN.extend or id =? IN.arrdata or id =? IN.setlen) {
                     if sp + nk >? scap {scap=(sp + nk) * 2; ug_stack.resize(scap); st=ug_stack.ptr}
                     let base:LVWord=LVWord(nd[0].list)
                     let i:LVWord=nk - 1
@@ -1232,7 +1232,7 @@ ug_verify_ext=():>void=>$unsafe {
                 <'intrinsic'> => {
                     let id=nd[0].aux as int64
                     let nk:LVWord=LVWord(nd[0].nlist)
-                    if nk >? 0 and (id =? IN_len or id =? IN_arrcap or id =? IN_push or id =? IN_pop or id =? IN_insert or id =? IN_remove or id =? IN_clear or id =? IN_reserve or id =? IN_resize or id =? IN_truncate or id =? IN_extend or id =? IN_arrdata or id =? IN_setlen) {
+                    if nk >? 0 and (id =? IN.len or id =? IN.arrcap or id =? IN.push or id =? IN.pop or id =? IN.insert or id =? IN.remove or id =? IN.clear or id =? IN.reserve or id =? IN.resize or id =? IN.truncate or id =? IN.extend or id =? IN.arrdata or id =? IN.setlen) {
                         if sp + nk >? scap {scap=(sp + nk) * 2; ug_stack.resize(scap); st=ug_stack.ptr}
                         let base:LVWord=LVWord(nd[0].list)
                         let i:LVWord=nk - 1

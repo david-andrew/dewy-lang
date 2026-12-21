@@ -10,7 +10,7 @@ from p"checks_stmt_hooks.dewy" import (decl_binding_type)
 from p"checks_program.dewy" import (synth_call synth_str)
 from p"checker_expr.dewy" import (check_expr check_intrinsic)
 from p"checker_tokens.dewy" import (Tok)
-from p"expr.dewy" import (IN_assert IN_len last_checked)
+from p"expr.dewy" import (IN last_checked)
 from p"set_type_queries.dewy" import (is_dewy_set_type)
 from p"call_style_lookup.dewy" import (fn_name_for)
 from p"checks_thin_expr.dewy" import (array_has_spread is_map_type)
@@ -118,7 +118,7 @@ unpack_map_literal_count=(e:UnpackWord count:UnpackWord rest:bool pos:UnpackWord
 # (the length of captured array src, a fresh read)
 unpack_length=(src:UnpackWord pos:UnpackWord):>UnpackWord=>$unsafe {
     let length=mk('call' pos)
-    check_intrinsic(length int64(IN_len) [mk_ident_local(UnpackWord(nodes.ptr[src].sym) pos)] 0);
+    check_intrinsic(length int64(IN.len) [mk_ident_local(UnpackWord(nodes.ptr[src].sym) pos)] 0);
     add_flag(length NF_CHECKED)
     length
 }
@@ -183,7 +183,7 @@ unpack_values=(e:UnpackWord t:UnpackWord bindings:array<int64> pos:UnpackWord @s
     }
     if is_map {
         let length=mk('call' pos)
-        check_intrinsic(length int64(IN_len) [bc_map_keys(source pos)] 0);
+        check_intrinsic(length int64(IN.len) [bc_map_keys(source pos)] 0);
         add_flag(length NF_CHECKED)
         let wanted=mk('int_lit' pos)
         nodes.ptr[wanted].ival=count
@@ -193,7 +193,7 @@ unpack_values=(e:UnpackWord t:UnpackWord bindings:array<int64> pos:UnpackWord @s
         nodes.ptr[equal].b=int32(wanted)
         let message=synth_str("unpacking requires {exactly} {count} {elements}" pos)
         let guard=mk('call' pos)
-        check_intrinsic(guard int64(IN_assert) [equal message] 0);
+        check_intrinsic(guard int64(IN.assert) [equal message] 0);
         let statement=mk('exprstmt' pos)
         nodes.ptr[statement].a=int32(guard)
         statements.push(statement)
@@ -220,7 +220,7 @@ unpack_values=(e:UnpackWord t:UnpackWord bindings:array<int64> pos:UnpackWord @s
             let index:UnpackWord=0
             if back >? 0 {
                 let keys=mk('call' pos)
-                check_intrinsic(keys int64(IN_len) [bc_map_keys(source pos)] 0);
+                check_intrinsic(keys int64(IN.len) [bc_map_keys(source pos)] 0);
                 add_flag(keys NF_CHECKED)
                 index=unpack_minus(keys back nodes.ptr[binding].pos)
             }
@@ -368,7 +368,7 @@ unpack_array=(e:UnpackWord t:UnpackWord n:UnpackWord pos:UnpackWord):>UnpackWord
 # one, as any obligation (no_traps.md).
 unpack_length_check=(src:UnpackWord k:UnpackWord exact:bool pos:UnpackWord message:string):>UnpackWord=>$unsafe {
     let length=mk('call' pos)
-    check_intrinsic(length int64(IN_len) [src] 0);
+    check_intrinsic(length int64(IN.len) [src] 0);
     add_flag(length NF_CHECKED)
     let count=mk('int_lit' pos)
     nodes.ptr[count].ival=k
@@ -378,7 +378,7 @@ unpack_length_check=(src:UnpackWord k:UnpackWord exact:bool pos:UnpackWord messa
     nodes.ptr[cmp].b=int32(count)
     let guard=mk('call' pos)
     nodes.ptr[guard].op_ext=node_with_aux2(nodes.ptr[guard].op_ext (int32(UNPACK_OBLIGATION)))
-    check_intrinsic(guard int64(IN_assert) [cmp synth_str(message pos)] 0);
+    check_intrinsic(guard int64(IN.assert) [cmp synth_str(message pos)] 0);
     # (a runtime check until the facts prove it, as an index's: a body decided in another
     # process keeps it)
     fact_requests.push(FactRequest(guard if cx >=? 0 {UnpackWord(ctxs[cx].inst)} else {0}))

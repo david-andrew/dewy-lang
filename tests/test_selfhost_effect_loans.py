@@ -19,16 +19,18 @@ STEMS = ('node_store', 'source_types', 'checker_types', 'checker_tokens', 'check
 # Intrinsic ordinals: lend 1, address 2, length 3, load 4, store 5, len 6,
 # runtime_assert 7, static_assert 8, assert 9; anything else is another one.
 DRIVER = r'''
-const IN_none_ = 0
-const IN_lend = 1
-const IN_loan_address = 2
-const IN_loan_length = 3
-const IN_loan_load = 4
-const IN_loan_store = 5
-const IN_len = 6
-const IN_runtime_assert = 7
-const IN_static_assert = 8
-const IN_assert = 9
+struct INKinds:
+    none_: int = 0
+    lend: int = 1
+    loan_address: int = 2
+    loan_length: int = 3
+    loan_load: int = 4
+    loan_store: int = 5
+    len: int = 6
+    runtime_assert: int = 7
+    static_assert: int = 8
+    assert: int = 9
+IN = INKinds()
 nodes: Node[] = [Node()]
 lists: i32[]
 locals: Local[] = [Local()]

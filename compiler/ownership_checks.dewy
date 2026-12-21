@@ -8,7 +8,7 @@ from p"ownership_types.dewy" import (ownership_type ownership_contains ownership
 from p"ast.jo" import (lists nodes)
 from p"check.dewy" import (fns globals locals)
 from p"copies.dewy" import (copy_bindings copy_inputs)
-from p"expr.dewy" import (CV_explicit_copy IN_arrdata IN_resize IN_setlen)
+from p"expr.dewy" import (CV IN)
 from p"effect_contracts.dewy" import (callable_contract)
 from p"ownership.dewy" import (ownership_decls ownership_functions ownership_hooks)
 from p"ownership_hooks.dewy" import (ownership_check_callable ownership_check_error ownership_check_escapes)
@@ -129,8 +129,8 @@ ownership_validate_node=(n:CWord f:CWord):>void=>$unsafe {
     }
     if k =? 'intrinsic' and oc_nkids(n) >? 0 and ownership_type(oc_ntype(oc_kid(n 0))) {
         let id=nodes.ptr[n].aux as int64
-        if id =? IN_arrdata {oc_fail(n "raw resource array access requires a live-slot protocol")}
-        if id =? IN_resize or id =? IN_setlen {oc_fail(n "owning array elements require completed construction; use push")}
+        if id =? IN.arrdata {oc_fail(n "raw resource array access requires a live-slot protocol")}
+        if id =? IN.resize or id =? IN.setlen {oc_fail(n "owning array elements require completed construction; use push")}
     }
     if (k =? 'call' and nodes.ptr[n].aux =? 0) or k =? 'fnref' {
         let g=CWord(nodes.ptr[n].sym)
@@ -163,7 +163,7 @@ ownership_validate_node=(n:CWord f:CWord):>void=>$unsafe {
     if k =? 'defer_' and node_aux2(nodes.ptr[n].op_ext) not=? 17 and node_aux2(nodes.ptr[n].op_ext) not=? 1788 and CWord(fns.ptr[f].kind) not=? FK_GENERATOR and f in? ownership_functions and ownership_defer_conflict(f) {
         oc_fail(n "an owner with defer requires a unified defer unwind plan; transfer is not proven safe")
     }
-    if k =? 'conv' and (nodes.ptr[n].aux as int64) =? CV_explicit_copy and ownership_type(t) and not ownership_copyable(t) {
+    if k =? 'conv' and (nodes.ptr[n].aux as int64) =? CV.explicit_copy and ownership_type(t) and not ownership_copyable(t) {
         oc_fail(n "cannot copy a move-only owner: no $__copy__ hook")
     }
     let mask=node_child_mask(k)

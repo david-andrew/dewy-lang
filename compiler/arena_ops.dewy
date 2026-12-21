@@ -5,9 +5,9 @@ from p"checker_module_lookup.dewy" import (demand_name)
 from p"expression_types.dewy" import (ntype)
 
 from p"arena.dewy" import (ArenaRoot ArenaScope arena_enter_decl arena_fns arena_keep_depth arena_keep_low arena_keep_state arena_keep_witness arena_lambda_depth arena_proof_nodes arena_proof_sites arena_proofs_done arena_proven arena_proven_machinery arena_runtime_ready arena_stack arena_unproven runtime_switches)
-from p"lower.dewy" import (BOX_HDR HK_promote VC_AGG Val ctl)
+from p"lower.dewy" import (BOX_HDR HK VC_AGG Val ctl)
 from p"effect_types.dewy" import (EffectEvent)
-from p"expr.dewy" import (IN_callc IN_clear IN_clone_thread IN_compute IN_compute_spirv IN_compute_textures IN_dewy_fmt IN_dewy_set IN_extend IN_fill IN_fmt_struct IN_gpu_kernel IN_insert IN_jump IN_lend IN_longjmp IN_memcpy IN_memset IN_pop IN_push IN_remove IN_reserve IN_resize IN_setjmp IN_setlen IN_slice IN_syscall IN_task_data IN_task_report IN_truncate IN_wasm_call last_checked)
+from p"expr.dewy" import (IN last_checked)
 from p"checker_state.dewy" import (prelude_sym)
 from p"check.dewy" import (LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_ELEMALIAS LF_MUTPARAM LF_PARAM LF_SOAELEM LF_VALUECAP LF_VALUEPARAM ctxs cx fns globals lib_dir locals prelude syms)
 from p"ast.jo" import (NF_CHECKED NF_EXTERN NF_GENERIC NF_SPREAD has_flag kid kids nkids nodes)
@@ -150,14 +150,14 @@ arena_gen_promote=(e:ArenaWord):>Val=>$unsafe {
     let addr=e_slot(slot)
     if vc(t) =? VC_AGG {e_copy(addr value.v tsize(t));}
     else {store_val(t addr 0 value.v);}
-    e_call1(lf_helper(HK_promote t 0) addr -1);
+    e_call1(lf_helper(HK.promote t 0) addr -1);
     borrow(value t);
     if vc(t) =? VC_AGG {return Val[addr true slot]}
     return V(load_val(t addr 0) true)
 }
 arena_promote_at=(addr:ArenaWord t0:ArenaWord):>void=>$unsafe {
     let t=quantity_base(t0)
-    if is_managed(t) {e_call1(lf_helper(HK_promote t 0) addr -1);}
+    if is_managed(t) {e_call1(lf_helper(HK.promote t 0) addr -1);}
 }
 arena_promote_buffer=(a:ArenaWord t:ArenaWord):>void=>$unsafe {
     let k=types.ptr[t].kind
@@ -327,7 +327,7 @@ arena_mention=(n:ArenaWord):>void=>$unsafe {
     }
 }
 arena_mutators=(id:int64):>bool=>$unsafe {
-    return id =? IN_push or id =? IN_pop or id =? IN_insert or id =? IN_remove or id =? IN_clear or id =? IN_reserve or id =? IN_resize or id =? IN_truncate or id =? IN_extend or id =? IN_setlen or id =? IN_fill or id =? IN_lend
+    return id =? IN.push or id =? IN.pop or id =? IN.insert or id =? IN.remove or id =? IN.clear or id =? IN.reserve or id =? IN.resize or id =? IN.truncate or id =? IN.extend or id =? IN.setlen or id =? IN.fill or id =? IN.lend
 }
 arena_trusted=(n:ArenaWord):>bool=>$unsafe {
     return pos_in_lib(nodes.ptr[n].pos)
@@ -342,8 +342,8 @@ arena_keep_scan=(f:ArenaWord n:ArenaWord @callees:array<int64>):>int64=>$unsafe 
         let id=nodes.ptr[n].aux as int64
         if arena_mutators(id) and nkids(n) >? 0 {bad=arena_keep_store(f kid(n 0) n)}
         # (work started elsewhere could still hold the expression's storage after it ends)
-        else if id =? IN_clone_thread or id =? IN_task_report or id =? IN_task_data {bad=n}
-        else if (id =? IN_setjmp or id =? IN_longjmp or id =? IN_jump or id =? IN_callc or id =? IN_wasm_call or id =? IN_compute or id =? IN_compute_spirv or id =? IN_compute_textures or id =? IN_gpu_kernel or id =? IN_memcpy or id =? IN_memset or id =? IN_syscall) and not arena_trusted(n) {bad=n}
+        else if id =? IN.clone_thread or id =? IN.task_report or id =? IN.task_data {bad=n}
+        else if (id =? IN.setjmp or id =? IN.longjmp or id =? IN.jump or id =? IN.callc or id =? IN.wasm_call or id =? IN.compute or id =? IN.compute_spirv or id =? IN.compute_textures or id =? IN.gpu_kernel or id =? IN.memcpy or id =? IN.memset or id =? IN.syscall) and not arena_trusted(n) {bad=n}
     }
     else if k =? 'call' {
         let aux:ArenaWord=ArenaWord(nodes.ptr[n].aux)
@@ -533,7 +533,7 @@ arena_visit=(n:ArenaWord):>void=>$unsafe {
         else if k =? 'intrinsic' {
             let id=nodes.ptr[n].aux as int64
             if arena_mutators(id) and nkids(n) >? 0 {arena_store(n kid(n 0) ntype(kid(n 0)));}
-            if id =? IN_setjmp or id =? IN_longjmp or id =? IN_jump or id =? IN_clone_thread or id =? IN_task_report or id =? IN_task_data {
+            if id =? IN.setjmp or id =? IN.longjmp or id =? IN.jump or id =? IN.clone_thread or id =? IN.task_report or id =? IN.task_data {
                 arena_error(n "this intrinsic leaves the expression's control or thread");
             }
         }
@@ -751,7 +751,7 @@ arena_bound=(n:ArenaWord times:ArenaWord):>int64=>$unsafe {
     # buffer on a write, joined text, boxes)
     if k =? 'intrinsic' {
         let id=nodes.ptr[n].aux as int64
-        if arena_mutators(id) or id =? IN_slice or id =? IN_dewy_set or id =? IN_dewy_fmt or id =? IN_fmt_struct {return -1}
+        if arena_mutators(id) or id =? IN.slice or id =? IN.dewy_set or id =? IN.dewy_fmt or id =? IN.fmt_struct {return -1}
     }
     if k =? 'assign' and nodes.ptr[ArenaWord(nodes.ptr[n].a)].kind =? 'index' {return -1}
     if k =? 'str_lit' and nodes.ptr[n].aux =? 1 {return -1}

@@ -41,7 +41,7 @@ from p"util.jo" import (files name_of pos_file)
 from p"lower_group.dewy" import (gen_borrowed gen_expr gen_for gen_loop_body gen_owned gen_place gen_stmt local_place scope_pop)
 from p"lower_helpers.dewy" import (helper_params)
 from p"lower_scalars.dewy" import (int_op math_int_guard wide_shift)
-from p"expr.dewy" import (IN_fill IN_len IN_push)
+from p"expr.dewy" import (IN)
 from p"lower_analysis.dewy" import (lpath_key)
 from p"math_lower.dewy" import (math_decl_depth math_has_mutable math_loop_parent math_loop_sites math_static_regs math_static_widths math_versioning math_word_arr_locals math_word_arrays math_word_captures math_word_limits math_word_regs math_word_updates math_write_loop math_writes math_writes_ready)
 from p"lower_views.dewy" import (plain_read)
@@ -1464,7 +1464,7 @@ math_pure_expr=(n:MathWord depth:MathWord=0):>bool=>$unsafe {
     if k =? 'binary' and nodes.ptr[n].aux =? 0 {
         return math_pure_expr(MathWord(nodes.ptr[n].a) depth + 1) and math_pure_expr(MathWord(nodes.ptr[n].b) depth + 1)
     }
-    if k =? 'intrinsic' and (nodes.ptr[n].aux as int64) =? IN_len and nkids(n) =? 1 {return math_pure_expr(kid(n 0) depth + 1)}
+    if k =? 'intrinsic' and (nodes.ptr[n].aux as int64) =? IN.len and nkids(n) =? 1 {return math_pure_expr(kid(n 0) depth + 1)}
     return false
 }
 math_cond_indexes_path=(n:MathWord key:MathWord depth:MathWord=0):>bool=>$unsafe {
@@ -1524,7 +1524,7 @@ math_nonneg_mask_in_loop=(n0:MathWord loop_:MathWord):>bool=>$unsafe {
     if nodes.ptr[rhs].kind not=? 'int_lit' or has_flag(rhs NF_U64) or nodes.ptr[rhs].ival not=? 1 {return false}
     let lhs:MathWord=MathWord(nodes.ptr[init_m].a)
     loop nodes.ptr[lhs].kind =? 'conv' and (nodes.ptr[lhs].aux =? 0 or nodes.ptr[lhs].aux =? int32<overflow='wrap'>(1) or nodes.ptr[lhs].aux =? int32<overflow='wrap'>(21)) {lhs=MathWord(nodes.ptr[lhs].a)}
-    if nodes.ptr[lhs].kind not=? 'intrinsic' or (nodes.ptr[lhs].aux as int64) not=? IN_len or nkids(lhs) not=? 1 {return false}
+    if nodes.ptr[lhs].kind not=? 'intrinsic' or (nodes.ptr[lhs].aux as int64) not=? IN.len or nkids(lhs) not=? 1 {return false}
     let key=lpath_key(kid(lhs 0))
     if key =? 0 {return false}
     i=mi + 1
@@ -1865,7 +1865,7 @@ math_arr_bounded=(e0:MathWord max_abs:int64 len_locals:dict<int64 bool> for_idx:
         let v=nodes.ptr[e].ival
         return v >=? -max_abs and v <=? max_abs
     }
-    if k =? 'intrinsic' and (nodes.ptr[e].aux as int64) =? IN_len {
+    if k =? 'intrinsic' and (nodes.ptr[e].aux as int64) =? IN.len {
         return max_abs >=? MATH_ARR_LEN_LIMIT
     }
     if k =? 'ident' and nodes.ptr[e].aux =? int32<overflow='wrap'>(1) {
@@ -2002,13 +2002,13 @@ math_arr_scan=(n:MathWord @cands:dict<int64 bool> @disq:dict<int64 bool> @arr_wr
                 if types.ptr[lt].kind =? 'array' and types.ptr[lt].st =? int32(0) and prune(telem(lt)) =? T_MATH_INT {
                     let ok_fl=(fl & (LF_PARAM | LF_MUTPARAM | LF_CAPTURE | LF_CAPTURED | LF_ALIAS | LF_BYREF | LF_ADDR | LF_SHARED | LF_EXPOSED | LF_SOAELEM | LF_ELEMALIAS)) =? 0
                     let no_ab=dir_scopes.length >? 0 and dir_value(dir_name_assumed_bounds nd[0].pos) =? 1
-                    let ok_init=init =? 0 or (nodes.ptr[init].kind =? 'array' and nkids(init) =? 0 and nodes.ptr[init].b =? 0) or (nodes.ptr[init].kind =? 'array' and nodes.ptr[init].b not=? 0 and math_arr_zero_lit(MathWord(nodes.ptr[init].a))) or (nodes.ptr[init].kind =? 'intrinsic' and (nodes.ptr[init].aux as int64) =? IN_fill and nkids(init) =? 2 and math_arr_zero_lit(kid(init 0)))
+                    let ok_init=init =? 0 or (nodes.ptr[init].kind =? 'array' and nkids(init) =? 0 and nodes.ptr[init].b =? 0) or (nodes.ptr[init].kind =? 'array' and nodes.ptr[init].b not=? 0 and math_arr_zero_lit(MathWord(nodes.ptr[init].a))) or (nodes.ptr[init].kind =? 'intrinsic' and (nodes.ptr[init].aux as int64) =? IN.fill and nkids(init) =? 2 and math_arr_zero_lit(kid(init 0)))
                     if ok_fl and not no_ab and ok_init {cands[l]=true}
                     else {disq[l]=true}
                 } else if lt =? T_MATH_INT and init not=? 0 {
                     local_inits[l]=init
                 } else if lt =? T_INT and init not=? 0 and (fl & LF_ASSIGNED) =? 0 {
-                    if nodes.ptr[init].kind =? 'intrinsic' and (nodes.ptr[init].aux as int64) =? IN_len {len_locals[l]=true}
+                    if nodes.ptr[init].kind =? 'intrinsic' and (nodes.ptr[init].aux as int64) =? IN.len {len_locals[l]=true}
                     else {local_inits[l]=init}
                 }
             }
@@ -2061,11 +2061,11 @@ math_arr_scan=(n:MathWord @cands:dict<int64 bool> @disq:dict<int64 bool> @arr_wr
     }
     if k =? 'intrinsic' {
         let aux_in=nd[0].aux as int64
-        if aux_in =? IN_len and nkids(n) =? 1 {
+        if aux_in =? IN.len and nkids(n) =? 1 {
             let a0=kid(n 0)
             if a0 >? 0 and nodes.ptr[a0].kind =? 'ident' and nodes.ptr[a0].aux =? int32<overflow='wrap'>(1) {return}
         }
-        if aux_in =? IN_push and nkids(n) =? 2 {
+        if aux_in =? IN.push and nkids(n) =? 2 {
             let a0=kid(n 0)
             let a1=kid(n 1)
             if a0 >? 0 and nodes.ptr[a0].kind =? 'ident' and nodes.ptr[a0].aux =? int32<overflow='wrap'>(1) {

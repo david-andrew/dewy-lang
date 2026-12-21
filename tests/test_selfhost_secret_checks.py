@@ -35,7 +35,7 @@ wrap_secret = (n: int, cv: int, t: int):
     nodes[n] = Node(kind=.conv, a=i32(a), aux=i32(int(cv)), type=i32(t), pos=old.pos)
 coerce_secret = (n: int, t: int) -> int:
     events.push("coerce:{n}:{t}")
-    if refinement_check: wrap_secret(n, CV_refinement, t)
+    if refinement_check: wrap_secret(n, CV.refinement, t)
     else: nodes[n].type = i32(t)
     n
 can_secret = (n: int, f: int, t: int) -> bool:
@@ -110,7 +110,7 @@ JO = jo_doubles({
         'dt': 'dt = (t: int) -> str: "type-{t}"',
     },
     'expr.jo': {
-        'CV': 'const CV_none_ = 0\nconst CV_int_ = 1\nconst CV_int2float = 2\nconst CV_float2int = 3\nconst CV_float_ = 4\nconst CV_opt = 5\nconst CV_ptr = 6\nconst CV_bits = 7\nconst CV_fn2clos = 8\nconst CV_union_ = 9\nconst CV_fixed2arr = 10\nconst CV_arr2fixed = 11\nconst CV_quantity_const = 12\nconst CV_explicit_copy = 13\nconst CV_refinement = 14\n',
+        'CV': 'struct CVKinds:\n    none_: int = 0\n    int_: int = 1\n    int2float: int = 2\n    float2int: int = 3\n    float_: int = 4\n    opt: int = 5\n    ptr: int = 6\n    bits: int = 7\n    fn2clos: int = 8\n    union_: int = 9\n    fixed2arr: int = 10\n    arr2fixed: int = 11\n    quantity_const: int = 12\n    explicit_copy: int = 13\n    refinement: int = 14\nCV = CVKinds()\n',
         'ntype': 'ntype = (n: int) -> int: int(nodes[n].type)',
         'wrap_conv': 'wrap_conv = (n: int, cv: int, t: int): wrap_secret(n, cv, t)',
         'coerce': 'coerce = (n: int, t: int) -> int: coerce_secret(n, t)',

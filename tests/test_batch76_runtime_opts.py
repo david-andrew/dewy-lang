@@ -4,7 +4,7 @@
 - 40-64B float-heavy record SRA (up to 8 lanes with <= 4 non-float lanes) and copy-partner
   soundness when >4 non-float lanes are rejected
 - exact_count_bounds for constant floor-division (including int64.min), math_int fixed-int
-  helpers, IN_fixed_abs, unmutated (vs mutated) array-literal indexing, and const-ident
+  helpers, IN.fixed_abs, unmutated (vs mutated) array-literal indexing, and const-ident
   power-of-two/general // and % lowering
 - lib/std/heap.jo Floyd hole-sifting with __permutable_data across value, managed, nested,
   and shared (COW) heaps

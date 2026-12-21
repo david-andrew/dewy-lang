@@ -5,7 +5,7 @@ from p"exact_count_bounds.dewy" import (exact_count_bound)
 from p"exact_marks.dewy" import (exact_has_node)
 from p"facts_library.dewy" import (fact_library_call)
 from p"refine_metadata.dewy" import (representation_type)
-from p"expr.dewy" import (CV_int_ CV_none_ IN_clear IN_len IN_push)
+from p"expr.dewy" import (CV IN)
 from p"expression_types.dewy" import (ntype)
 from p"facts_lengths.dewy" import (fact_length_max)
 from p"ast.jo" import (NF_INCLUSIVE NF_STEP)
@@ -88,7 +88,7 @@ total_local=(n:TotalWord):>int64=>$unsafe {
 }
 total_value=(n0:TotalWord):>int64=>$unsafe {
     let n=n0
-    loop nodes.ptr[n].kind =? 'conv' and (nodes.ptr[n].aux =? int32(int64(CV_none_)) or nodes.ptr[n].aux =? int32(int64(CV_int_)) and prune(ntype(n)) =? T_MATH_INT) {n=TotalWord(nodes.ptr[n].a)}
+    loop nodes.ptr[n].kind =? 'conv' and (nodes.ptr[n].aux =? int32(int64(CV.none_)) or nodes.ptr[n].aux =? int32(int64(CV.int_)) and prune(ntype(n)) =? T_MATH_INT) {n=TotalWord(nodes.ptr[n].a)}
     n
 }
 total_private=(l:TotalWord):>bool=>$unsafe {
@@ -144,7 +144,7 @@ total_index=(n:TotalWord parent:TotalWord depth:TotalWord @remaining:TotalWord):
             }
         }
     }
-    if k =? 'intrinsic' and nkids(n) >? 0 and (nd.aux as int64) not=? IN_len {
+    if k =? 'intrinsic' and nkids(n) >? 0 and (nd.aux as int64) not=? IN.len {
         # Record even an unfamiliar intrinsic as a possible receiver write.
         if not total_target(kid(n 0) n 0) {return false}
     }
@@ -216,7 +216,7 @@ total_visits=(loop_:TotalWord):>bool=>$unsafe {
     if nodes.ptr[loop_].aux not=? 0 or nodes.ptr[it].kind not=? 'range' or has_flag(it NF_STEP) or nodes.ptr[it].a <=? 0 or nodes.ptr[it].b <=? 0 {return false}
     let [known lo]=integer_constant(TotalWord(nodes.ptr[it].a))
     let upper=total_value(TotalWord(nodes.ptr[it].b))
-    known and lo =? (if has_flag(it NF_INCLUSIVE) {1} else {0}) and nodes.ptr[upper].kind =? 'intrinsic' and nodes.ptr[upper].aux =? int32(int64(IN_len))
+    known and lo =? (if has_flag(it NF_INCLUSIVE) {1} else {0}) and nodes.ptr[upper].kind =? 'intrinsic' and nodes.ptr[upper].aux =? int32(int64(IN.len))
 }
 
 # The counter starts at zero. Each snapshot element (or grapheme of a fresh
@@ -255,7 +255,7 @@ total_stable=(l:TotalWord):>bool=>$unsafe {
 }
 total_length=(n:TotalWord):>bool=>$unsafe {
     if nkids(n) not=? 1 {return false}
-    if nodes.ptr[n].kind =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN_len)) {return true}
+    if nodes.ptr[n].kind =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN.len)) {return true}
     fact_library_call(n "__dewy_string_length")
 }
 total_nonnegative_word=(n:TotalWord):>bool=>{
@@ -336,13 +336,13 @@ total_empty_reset=(test:TotalWord addition:TotalWord reset:TotalWord):>bool=>$un
     let before=total_stmt_pos(body addition)
     if before <=? 0 {return false}
     let push=total_stmt_value(kid(body before - 1))
-    if nodes.ptr[push].kind not=? 'intrinsic' or nodes.ptr[push].aux not=? int32(int64(IN_push)) or total_local(kid(push 0)) not=? receiver {return false}
+    if nodes.ptr[push].kind not=? 'intrinsic' or nodes.ptr[push].aux not=? int32(int64(IN.push)) or total_local(kid(push 0)) not=? receiver {return false}
     let branch=total_par_get(reset 0)
     let index=total_stmt_pos(branch reset)
     let clear=if index >? 0 {total_stmt_value(kid(branch index - 1))} else {0}
     loop w in (total_writes.get(receiver) ?? []) {
         if w =? push {continue}
-        if w not=? clear or nodes.ptr[w].kind not=? 'intrinsic' or nodes.ptr[w].aux not=? int32(int64(IN_clear)) {return false}
+        if w not=? clear or nodes.ptr[w].kind not=? 'intrinsic' or nodes.ptr[w].aux not=? int32(int64(IN.clear)) {return false}
     }
     let total_decl=total_decl_get(total_local(TotalWord(nodes.ptr[addition].a)))
     # Reinitializing the array inside a loop would also empty it.

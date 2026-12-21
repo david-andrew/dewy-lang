@@ -5,13 +5,13 @@ from p"checker_state.dewy" import (local_env_off local_vreg)
 from p"ast.jo" import (NF_GENERIC NF_GLOBAL NF_INCLUSIVE NF_MUT has_flag kid kids kids2 mk nkids nodes)
 from p"expr_error_context.dewy" import (mutable_parameter_capture)
 from p"check.dewy" import (FK_LAMBDA LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_PARAM LF_PARTBORROW LF_SHARED LF_VALUECAP fns locals)
-from p"expr.dewy" import (IN_assert IN_fmax IN_fmin IN_len IN_runtime_assert IN_sqrt)
+from p"expr.dewy" import (IN)
 from p"facts_index_proofs.dewy" import (same_value word_integer_value)
 from p"facts_probes.dewy" import (fact_probe_function)
 from p"ir.dewy" import (VI)
 from p"ir_builders.dewy" import (e_addi e_bin e_call e_iconst e_load e_slot e_store new_slot)
 from p"isolation_ops.dewy" import (isolation_children)
-from p"lower.dewy" import (HK_partition LK_HELPER Val cur_fn env_v lfuncs)
+from p"lower.dewy" import (HK LK_HELPER Val cur_fn env_v lfuncs)
 from p"lower_analysis.dewy" import (place_var same_var)
 from p"lower_group.dewy" import (gen_expr gen_index gen_place)
 from p"lower_primitives.dewy" import (e_call_nr e_daddr lf_helper rt str_data)
@@ -111,7 +111,7 @@ partition_body=(n:PartWord f:PartWord @seen:dict<int64 bool>):>bool=>$unsafe {
         if nodes.ptr[n].aux not=? 0 or not partition_formal(PartWord(nodes.ptr[n].a) f) {return false}
         return partition_scalar(ntype(n)) and partition_body(PartWord(nodes.ptr[n].b) f @seen)
     }
-    if k =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN_len)) and nkids(n) =? 1 and partition_formal(kid(n 0) f) {return true}
+    if k =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN.len)) and nkids(n) =? 1 and partition_formal(kid(n 0) f) {return true}
     if k =? 'call' {
         if nodes.ptr[n].aux not=? 0 or nodes.ptr[n].sym <=? 0 {return false}
         let callee=PartWord(nodes.ptr[n].sym)
@@ -134,7 +134,7 @@ partition_body=(n:PartWord f:PartWord @seen:dict<int64 bool>):>bool=>$unsafe {
     }
     if k =? 'intrinsic' {
         let id=nodes.ptr[n].aux as int64
-        if id not=? IN_assert and id not=? IN_runtime_assert and id not=? IN_fmin and id not=? IN_fmax and id not=? IN_sqrt {return false}
+        if id not=? IN.assert and id not=? IN.runtime_assert and id not=? IN.fmin and id not=? IN.fmax and id not=? IN.sqrt {return false}
     }
     if k =? 'vardecl' and node_aux2(nodes.ptr[n].op_ext) =? 1 and partition_parameter(PartWord(nodes.ptr[n].sym) f) not=? 0 {return true}
     if k =? 'vardecl' and not has_flag(n NF_GLOBAL) {
@@ -273,7 +273,7 @@ partition_call=(f:PartWord args:array<int64> order:array<int64>):>Val=>$unsafe {
     }
     let ret=PartWord(fns.ptr[f].ret)
     let serial=if parallel_serial {1} else {0}
-    V(e_call(lf_helper(HK_partition serial f) argv ret_vt(ret)) false)
+    V(e_call(lf_helper(HK.partition serial f) argv ret_vt(ret)) false)
 }
 # A binary scoped fork spells its two partitions explicitly. Both arms are
 # single direct calls; all array accesses in each child are confined to the
@@ -442,5 +442,5 @@ partition_begin=(f:PartWord):>void=>$unsafe {
 partition_inline_body=(index:PartWord):>bool=>$unsafe {
     if index <? 0 or index >=? lfuncs.length {return false}
     let lf=lfuncs.ptr[index]
-    lf.kind =? LK_HELPER and lf.hkind =? HK_partition and fns.ptr[lf.inst].kind =? FK_LAMBDA
+    lf.kind =? LK_HELPER and lf.hkind =? HK.partition and fns.ptr[lf.inst].kind =? FK_LAMBDA
 }

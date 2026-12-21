@@ -4,7 +4,7 @@ from p"expression_types.dewy" import (ntype)
 from p"lower_primitives.dewy" import (inst_mutmask)
 from p"lower_storage.dewy" import (boxed_field_of is_shared)
 from p"lower.dewy" import (FW_NEAR FnWrites LF_ELEMENTVIEW fr_direct fr_total fw_direct fw_named fw_near fw_total held_views lower_epoch lpath_ids lpath_parents mwr_direct opt_release pw_box pw_depth pw_heap)
-from p"expr.dewy" import (IN_alignof IN_arrcap IN_arrdata IN_ceil_ IN_clear IN_extend IN_fabs IN_fixed_abs IN_floor_ IN_fmax IN_fmin IN_fmt_struct IN_insert IN_json_fields IN_len IN_mul_hi IN_pop IN_push IN_remove IN_reserve IN_resize IN_sizeof IN_sqrt IN_truncate)
+from p"expr.dewy" import (IN)
 from p"checks_thin_expr.dewy" import (is_map_type)
 from p"check.dewy" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_VALUEITER LF_CAPTURE LF_CAPTURED LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_PARTBORROW LF_SHARED LF_SOAELEM LF_VALUECAP fns globals lib_dir locals)
 from p"ast.jo" import (NF_EXTERN NF_GLOBAL NF_MUT has_flag kid kid2 kid_c kid_d lists nkids nodes)
@@ -598,7 +598,7 @@ assign_rhs_effects=(n0:LAWord):>bool=>$unsafe {
         }
         if k =? 'intrinsic' {
             let id=nd[0].aux as int64
-            if id =? IN_fmt_struct or id =? IN_json_fields or id =? IN_push or id =? IN_pop or id =? IN_insert or id =? IN_remove or id =? IN_clear or id =? IN_reserve or id =? IN_resize or id =? IN_truncate or id =? IN_extend {return true}
+            if id =? IN.fmt_struct or id =? IN.json_fields or id =? IN.push or id =? IN.pop or id =? IN.insert or id =? IN.remove or id =? IN.clear or id =? IN.reserve or id =? IN.resize or id =? IN.truncate or id =? IN.extend {return true}
         }
         let ca=LAWord(nd[0].a)
         let cb=LAWord(nd[0].b)
@@ -730,8 +730,8 @@ mwr_walk=(n:LAWord rn:LAWord place:LAWord glob:bool mutparam:bool rsym:LAWord):>
         let nk0=LAWord(nodes.ptr[n].nlist)
         if nk0 >? 0 {
             let id=nodes.ptr[n].aux as int64
-            if (id =? IN_fmt_struct or id =? IN_json_fields) and (glob or mutparam) {return true}
-            if id =? IN_push or id =? IN_pop or id =? IN_insert or id =? IN_remove or id =? IN_clear or id =? IN_reserve or id =? IN_resize or id =? IN_truncate or id =? IN_extend or id =? IN_arrdata {
+            if (id =? IN.fmt_struct or id =? IN.json_fields) and (glob or mutparam) {return true}
+            if id =? IN.push or id =? IN.pop or id =? IN.insert or id =? IN.remove or id =? IN.clear or id =? IN.reserve or id =? IN.resize or id =? IN.truncate or id =? IN.extend or id =? IN.arrdata {
                 if write_overlaps(LAWord(lists.ptr[LAWord(nodes.ptr[n].list)]) rn place) {return true}
             }
         }
@@ -1107,8 +1107,8 @@ fw_scan=(root0:LAWord @w:FnWrites):>void=>$unsafe {
                 }
                 if n1 >? 0 {
                     let id=aux0 as int64
-                    if id =? IN_fmt_struct or id =? IN_json_fields {w.all = true}
-                    if id =? IN_push or id =? IN_pop or id =? IN_insert or id =? IN_remove or id =? IN_clear or id =? IN_reserve or id =? IN_resize or id =? IN_truncate or id =? IN_extend {fw_global(LAWord(lp[l1]) @w)}
+                    if id =? IN.fmt_struct or id =? IN.json_fields {w.all = true}
+                    if id =? IN.push or id =? IN.pop or id =? IN.insert or id =? IN.remove or id =? IN.clear or id =? IN.reserve or id =? IN.resize or id =? IN.truncate or id =? IN.extend {fw_global(LAWord(lp[l1]) @w)}
                 }
             } else if k =? 'for_' {
                 if (LAWord(nd[0].flags) & NF_MUT) not=? 0 {fw_global(a @w)}
@@ -1263,7 +1263,7 @@ fr_scan=(n:LAWord @out:array<int64>):>void=>$unsafe {
     }
     else if k =? 'intrinsic' and n1 >? 0 {
         let id=aux0 as int64
-        if id =? IN_push or id =? IN_pop or id =? IN_insert or id =? IN_remove or id =? IN_clear or id =? IN_resize or id =? IN_truncate or id =? IN_extend {fr_root(LAWord(lists.ptr[l1]) @out);}
+        if id =? IN.push or id =? IN.pop or id =? IN.insert or id =? IN.remove or id =? IN.clear or id =? IN.resize or id =? IN.truncate or id =? IN.extend {fr_root(LAWord(lists.ptr[l1]) @out);}
     }
     else if k =? 'call' {
         let mm=checked_call_mutmask(n)
@@ -1388,7 +1388,7 @@ lm_change_at=(n:LAWord key:LAWord):>LAWord=>$unsafe {
     }
     if k =? 'intrinsic' and nkids(n) >? 0 {
         let id=nodes.ptr[n].aux as int64
-        if id =? IN_push or id =? IN_pop or id =? IN_insert or id =? IN_remove or id =? IN_clear or id =? IN_resize or id =? IN_truncate or id =? IN_extend {
+        if id =? IN.push or id =? IN.pop or id =? IN.insert or id =? IN.remove or id =? IN.clear or id =? IN.resize or id =? IN.truncate or id =? IN.extend {
             let tk=lpath_key(kid(n 0))
             if tk not=? 0 and path_within(key tk) {return nodes.ptr[n].pos}
         }
@@ -1432,7 +1432,7 @@ fro_plain_assign=(target:LAWord):>bool=>$unsafe {
     not is_managed(LAWord(locals.ptr[sym].type))
 }
 fro_pure_intrinsic=(id:int64):>bool=>{
-    id =? IN_len or id =? IN_arrcap or id =? IN_arrdata or id =? IN_sizeof or id =? IN_alignof or id =? IN_sqrt or id =? IN_floor_ or id =? IN_ceil_ or id =? IN_fabs or id =? IN_fmin or id =? IN_fmax or id =? IN_mul_hi or id =? IN_fixed_abs
+    id =? IN.len or id =? IN.arrcap or id =? IN.arrdata or id =? IN.sizeof or id =? IN.alignof or id =? IN.sqrt or id =? IN.floor_ or id =? IN.ceil_ or id =? IN.fabs or id =? IN.fmin or id =? IN.fmax or id =? IN.mul_hi or id =? IN.fixed_abs
 }
 mwh_walk=(n:LAWord allow_calls:bool):>bool=>$unsafe {
     if n <=? 0 {return false}

@@ -22,7 +22,7 @@ use 'check.dewy'
 main = ():
     init_types()
     modules = [Module()]
-    intrinsics = [Intrinsic("scalar", IN_assert, false), Intrinsic("each", IN_assert, true)]
+    intrinsics = [Intrinsic("scalar", IN.assert, false), Intrinsic("each", IN.assert, true)]
     print("fits:{receiver_fits("scalar", T_INT)}:{receiver_fits("each", T_INT)}:{receiver_fits("each", mk_array(T_INT))}:{receiver_fits("missing", T_INT)}:{receiver_fits("missing", mk_var())}")
     loop t in [T_INT, mk_array(T_INT), T_STR]:
         text = ""

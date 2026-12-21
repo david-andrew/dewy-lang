@@ -37,7 +37,7 @@ from p"type_ops.dewy" import (fixed_len int_policy zonk)
 from p"lower_analysis.dewy" import (checked_call_mutmask)
 from p"exact_preparation.dewy" import (exact_shader_demand)
 from p"exact_fact_transfer.dewy" import (exact_fact_store)
-from p"expr.dewy" import (CV_arr2fixed CV_fixed_store CV_int_ CV_none_ CV_opt CV_refinement CV_union_ IN_arrdata IN_arrdata_permute IN_assert IN_callc IN_clear IN_extend IN_insert IN_len IN_lend IN_loan_address IN_loan_length IN_loan_load IN_loan_store IN_longjmp IN_memcpy IN_memset IN_panic IN_pop IN_push IN_relocate IN_remove IN_resize IN_runtime_assert IN_setjmp IN_setlen IN_static_assert IN_syscall IN_take_slot IN_truncate IN_unreachable)
+from p"expr.dewy" import (CV IN)
 from p"expression_types.dewy" import (ntype)
 from p"facts_text.dewy" import (fact_grapheme_steps fact_aligned_literals fact_literal_searches)
 from p"facts_pushes.dewy" import (TextLoop fact_store_reset fact_text_loops fact_text_whiles fact_text_shapes fact_grapheme_counts fact_sum_units)
@@ -250,7 +250,7 @@ fact_refinements_unreachable=(root:LifeWord):>void=>$unsafe {
         fact_dead_refinements[n]=true
         if fact_try_active {fact_try_dead_ref.push(n)}
         if nodes.ptr[n].kind =? 'lambda' {continue}
-        if has_ref and nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV_refinement)) {
+        if has_ref and nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV.refinement)) {
             if fact_try_active and not fact_validated.has(n) {fact_try_note_val(n (-1) false)}
             fact_validated[n]=true
         }
@@ -258,11 +258,11 @@ fact_refinements_unreachable=(root:LifeWord):>void=>$unsafe {
             if fact_try_active and not fact_validated.has(n) {fact_try_note_val(n (-1) false)}
             fact_validated[n]=true
         }
-        if has_req and nodes.ptr[n].kind =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN_assert)) and node_aux2(nodes.ptr[n].op_ext) =? int32(UNPACK_OBLIGATION) {
+        if has_req and nodes.ptr[n].kind =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN.assert)) and node_aux2(nodes.ptr[n].op_ext) =? int32(UNPACK_OBLIGATION) {
             if fact_try_active and not fact_validated.has(n) {fact_try_note_val(n (-1) false)}
             fact_validated[n]=true
             if not fact_try_active {
-                nodes.ptr[n].aux=int32(int64(IN_static_assert))
+                nodes.ptr[n].aux=int32(int64(IN.static_assert))
                 set_list(n [])
             }
         }
@@ -635,7 +635,7 @@ t1_narrow_alias_ok=(l:LifeWord):>bool=>$unsafe {
     let al=LifeWord(locals.ptr[l].alias)
     if al <=? 0 {return false}
     let ak=nodes.ptr[al].kind
-    ak =? 'narrow' or ak =? 'unwrap' or (ak =? 'conv' and nodes.ptr[al].aux =? int32(int64(CV_union_)))
+    ak =? 'narrow' or ak =? 'unwrap' or (ak =? 'conv' and nodes.ptr[al].aux =? int32(int64(CV.union_)))
 }
 
 t1_place_local_ok=(l:LifeWord):>bool=>$unsafe {
@@ -813,11 +813,11 @@ t1_strip_conv_chain=(n0:LifeWord):>LifeWord=>$unsafe {
     let n=n0
     loop n >? 0 and nodes.ptr[n].kind =? 'conv' {
         let aux=nodes.ptr[n].aux
-        if aux =? int32(int64(CV_none_)) or aux =? int32(int64(CV_refinement)) or aux =? int32(int64(CV_fixed_store)) {
+        if aux =? int32(int64(CV.none_)) or aux =? int32(int64(CV.refinement)) or aux =? int32(int64(CV.fixed_store)) {
             n=LifeWord(nodes.ptr[n].a)
             continue
         }
-        if aux =? int32(int64(CV_int_)) {
+        if aux =? int32(int64(CV.int_)) {
             let a=LifeWord(nodes.ptr[n].a)
             let ta=representation_type(ntype(a))
             let tn=representation_type(ntype(n))
@@ -871,7 +871,7 @@ t1_is_len_of=(n0:LifeWord):>LifeWord=>$unsafe {
     let n=t1_strip_conv(n0)
     if n <=? 0 {return 0}
     let nd=nodes.ptr + n
-    if nd[0].kind =? 'intrinsic' and nd[0].aux =? int32(int64(IN_len)) and nd[0].nlist =? int32(1) {
+    if nd[0].kind =? 'intrinsic' and nd[0].aux =? int32(int64(IN.len)) and nd[0].nlist =? int32(1) {
         let arg=kid(n 0)
         let ak=tkind(representation_type(ntype(arg)))
         if ak =? 'array' or ak =? 'fixed' {return t1_place_key(arg)}
@@ -1112,7 +1112,7 @@ t1_block_tail_type=(n:LifeWord):>LifeWord=>$unsafe {
             cur=LifeWord(lists.ptr[LifeWord(nodes.ptr[cur].list) + nk - 1])
             continue
         }
-        if k =? 'conv' and (nodes.ptr[cur].aux =? int32(int64(CV_none_)) or nodes.ptr[cur].aux =? int32(int64(CV_refinement))) {
+        if k =? 'conv' and (nodes.ptr[cur].aux =? int32(int64(CV.none_)) or nodes.ptr[cur].aux =? int32(int64(CV.refinement))) {
             let t=ntype(cur)
             if types.ptr[prune(t)].kind =? 'refined' {return t}
             cur=LifeWord(nodes.ptr[cur].a)
@@ -1136,7 +1136,7 @@ let t1_rb_any:bool=false
 t1_scan_ret_expr=(e0:LifeWord depth:LifeWord skip_none:bool=false):>bool=>$unsafe {
     if e0 <=? 0 or depth >? 16 {return false}
     let e=t1_strip_conv(e0)
-    if skip_none and nodes.ptr[e].kind =? 'conv' and nodes.ptr[e].aux =? int32(int64(CV_opt)) {
+    if skip_none and nodes.ptr[e].kind =? 'conv' and nodes.ptr[e].aux =? int32(int64(CV.opt)) {
         e=t1_strip_conv(LifeWord(nodes.ptr[e].a))
     }
     if skip_none and nodes.ptr[e].kind =? 'none_lit' {return true}
@@ -1303,7 +1303,7 @@ t1_expr_bounds=(n0:LifeWord depth:LifeWord=0):>[LifeWord LifeWord]=>$unsafe {
         }
         return [T1_NO_LO T1_NO_HI]
     }
-    if k =? 'intrinsic' and nd[0].aux =? int32(int64(IN_len)) and nd[0].nlist =? int32(1) {
+    if k =? 'intrinsic' and nd[0].aux =? int32(int64(IN.len)) and nd[0].nlist =? int32(1) {
         let arg=kid(n 0)
         let at=representation_type(ntype(arg))
         if tkind(at) =? 'fixed' {
@@ -1809,7 +1809,7 @@ t1_expr_pure=(n:LifeWord depth:LifeWord=0):>bool=>$unsafe {
         }
         return true
     }
-    if k =? 'intrinsic' and nd[0].aux =? int32(int64(IN_len)) and nd[0].nlist =? int32(1) {
+    if k =? 'intrinsic' and nd[0].aux =? int32(int64(IN.len)) and nd[0].nlist =? int32(1) {
         return t1_expr_pure(kid(n 0) depth + 1)
     }
     if k =? 'call' and nd[0].aux =? int32(0) and nd[0].sym >? int32(0) {
@@ -1940,7 +1940,7 @@ t1_stmt_diverges=(n:LifeWord):>bool=>$unsafe {
     if k =? 'return_' or k =? 'break_' or k =? 'continue_' {return true}
     if k =? 'intrinsic' {
         let id=nodes.ptr[n].aux as int64
-        return id =? IN_panic or id =? IN_unreachable
+        return id =? IN.panic or id =? IN.unreachable
     }
     if k =? 'block' {
         let nk=LifeWord(nodes.ptr[n].nlist)
@@ -2681,15 +2681,15 @@ t1_scan_writes_inner=(n:LifeWord depth:LifeWord in_loop:bool):>void=>$unsafe {
         if fact_string_call(n) =? 0 {t1_warr_mutparams()}
     } else if k =? 'intrinsic' {
         let id=nodes.ptr[n].aux as int64
-        if id =? IN_arrdata or id =? IN_arrdata_permute or id =? IN_loan_length or id =? IN_take_slot or id =? IN_memcpy or id =? IN_memset or id =? IN_syscall or id =? IN_callc or id =? IN_relocate or id =? IN_longjmp or id =? IN_setjmp {
+        if id =? IN.arrdata or id =? IN.arrdata_permute or id =? IN.loan_length or id =? IN.take_slot or id =? IN.memcpy or id =? IN.memset or id =? IN.syscall or id =? IN.callc or id =? IN.relocate or id =? IN.longjmp or id =? IN.setjmp {
             t1_w_bad=true
             return
         }
-        if (id =? IN_pop or id =? IN_remove or id =? IN_clear or id =? IN_truncate or id =? IN_resize or id =? IN_setlen) and nodes.ptr[n].nlist >? 0 {
+        if (id =? IN.pop or id =? IN.remove or id =? IN.clear or id =? IN.truncate or id =? IN.resize or id =? IN.setlen) and nodes.ptr[n].nlist >? 0 {
             let rl=t1_root_local(LifeWord(lists.ptr[LifeWord(nodes.ptr[n].list)]))
             if rl >? 0 {t1_warr_note(t1_vp_resolve(rl))}
             else {t1_warr_mutparams()}
-        } else if (id =? IN_push or id =? IN_insert or id =? IN_extend) and nodes.ptr[n].nlist >? 0 {
+        } else if (id =? IN.push or id =? IN.insert or id =? IN.extend) and nodes.ptr[n].nlist >? 0 {
             let rl=t1_root_local(LifeWord(lists.ptr[LifeWord(nodes.ptr[n].list)]))
             if rl >? 0 {t1_wgrow_note(t1_vp_resolve(rl))}
             else {t1_warr_mutparams()}
@@ -2820,12 +2820,12 @@ fact_local_iv_fast_ok=():>bool=>$unsafe {
     let k=nodes.ptr[n].kind
     if k =? 'conv' {
         let aux=nodes.ptr[n].aux
-        if aux =? int32(int64(CV_refinement)) {
+        if aux =? int32(int64(CV.refinement)) {
             let rt=zonk(LifeWord(node_aux2(nodes.ptr[n].op_ext)))
             if types.ptr[rt].kind not=? 'refined' or types.ptr[rt].bits =? -1 {return false}
             return types.ptr[representation_type(rt)].kind =? 'int_'
         }
-        return aux =? int32(int64(CV_int_)) or aux =? int32(int64(CV_arr2fixed)) or aux =? int32(int64(CV_union_)) or exact_has_store(n)
+        return aux =? int32(int64(CV.int_)) or aux =? int32(int64(CV.arr2fixed)) or aux =? int32(int64(CV.union_)) or exact_has_store(n)
     }
     if k =? 'index' {
         let tk=tkind(representation_type(ntype(LifeWord(nodes.ptr[n].a))))
@@ -2837,7 +2837,7 @@ fact_local_iv_fast_ok=():>bool=>$unsafe {
     }
     if k =? 'intrinsic' {
         let id=nodes.ptr[n].aux as int64
-        return id =? IN_runtime_assert or (id =? IN_assert and node_aux2(nodes.ptr[n].op_ext) =? int32(UNPACK_OBLIGATION))
+        return id =? IN.runtime_assert or (id =? IN.assert and node_aux2(nodes.ptr[n].op_ext) =? int32(UNPACK_OBLIGATION))
     }
     if k =? 'call' {
         let sc=fact_string_call(n)
@@ -3421,14 +3421,14 @@ fact_local_iv_inner=(n:LifeWord depth:LifeWord is_exact_owner:bool):>bool=>$unsa
             if t1_narrow_proved(n) {fl_iv_sk.push(int8(3)); fl_iv_sn.push(n)}
             else {return false}
         }
-        if aux =? int32(int64(CV_refinement)) {
+        if aux =? int32(int64(CV.refinement)) {
             let cn=if n =? t1_cur_call_arg {t1_cur_call} else {0}
             if t1_refine_proved(n cn) {fl_iv_sk.push(int8(2)); fl_iv_sn.push(n)}
             else {return false}
-        } else if aux =? int32(int64(CV_arr2fixed)) {
+        } else if aux =? int32(int64(CV.arr2fixed)) {
             if t1_arr2fixed_proved(n) {fl_iv_sk.push(int8(4)); fl_iv_sn.push(n)}
             else {return false}
-        } else if aux =? int32(int64(CV_union_)) and ref_union_arms.length >? 0 and ref_union_arms.has(n) {
+        } else if aux =? int32(int64(CV.union_)) and ref_union_arms.length >? 0 and ref_union_arms.has(n) {
             let src=LifeWord(nodes.ptr[n].a)
             let st=prune(ntype(src))
             if is_union(st) {return false}
@@ -3444,7 +3444,7 @@ fact_local_iv_inner=(n:LifeWord depth:LifeWord is_exact_owner:bool):>bool=>$unsa
                 }
                 fl_iv_sk.push(int8(2)); fl_iv_sn.push(c)
             }
-        } else if aux =? int32(int64(CV_int_)) {
+        } else if aux =? int32(int64(CV.int_)) {
             let ta=representation_type(ntype(LifeWord(nodes.ptr[n].a)))
             let tn=representation_type(ntype(n))
             if is_int(ta) and is_int(tn) and tn not=? T_MATH_INT {
@@ -3616,7 +3616,7 @@ fact_local_iv_inner=(n:LifeWord depth:LifeWord is_exact_owner:bool):>bool=>$unsa
     }
     if k =? 'intrinsic' {
         let id=nodes.ptr[n].aux as int64
-        if id =? IN_runtime_assert {
+        if id =? IN.runtime_assert {
             if nodes.ptr[n].nlist <? int32(1) {return false}
             let cond=kid(n 0)
             if not fact_local_iv_walk(cond depth + 1 is_exact_owner) {return false}
@@ -3626,7 +3626,7 @@ fact_local_iv_inner=(n:LifeWord depth:LifeWord is_exact_owner:bool):>bool=>$unsa
             if t1_contradiction {return false}
             return true
         }
-        if id =? IN_assert and node_aux2(nodes.ptr[n].op_ext) =? int32(UNPACK_OBLIGATION) {
+        if id =? IN.assert and node_aux2(nodes.ptr[n].op_ext) =? int32(UNPACK_OBLIGATION) {
             if nodes.ptr[n].nlist <? int32(1) {return false}
             let cond=kid(n 0)
             if not fact_local_iv_walk(cond depth + 1 is_exact_owner) {return false}
@@ -3634,14 +3634,14 @@ fact_local_iv_inner=(n:LifeWord depth:LifeWord is_exact_owner:bool):>bool=>$unsa
             fl_iv_sk.push(int8(5)); fl_iv_sn.push(n)
             return true
         }
-        if id =? IN_arrdata or id =? IN_arrdata_permute or id =? IN_loan_length or id =? IN_take_slot or id =? IN_memcpy or id =? IN_memset or id =? IN_syscall or id =? IN_callc or id =? IN_relocate or id =? IN_longjmp or id =? IN_setjmp {return false}
+        if id =? IN.arrdata or id =? IN.arrdata_permute or id =? IN.loan_length or id =? IN.take_slot or id =? IN.memcpy or id =? IN.memset or id =? IN.syscall or id =? IN.callc or id =? IN.relocate or id =? IN.longjmp or id =? IN.setjmp {return false}
         if fact_obligation_node(n) {return false}
         let nk=LifeWord(nodes.ptr[n].nlist)
         let l0=LifeWord(nodes.ptr[n].list)
         loop i in [LifeWord(0)..nk) {
             if not fact_local_iv_walk(LifeWord(lists.ptr[l0 + i]) depth + 1 is_exact_owner) {return false}
         }
-        if (id =? IN_pop or id =? IN_remove or id =? IN_clear or id =? IN_truncate or id =? IN_resize or id =? IN_setlen) and nk >? 0 {
+        if (id =? IN.pop or id =? IN.remove or id =? IN.clear or id =? IN.truncate or id =? IN.resize or id =? IN.setlen) and nk >? 0 {
             let rl=t1_root_local(LifeWord(lists.ptr[l0]))
             if rl >? 0 {
                 let rlv=t1_vp_resolve(rl)
@@ -3649,7 +3649,7 @@ fact_local_iv_inner=(n:LifeWord depth:LifeWord is_exact_owner:bool):>bool=>$unsa
                 t1_len_push((-2) rlv 0); t1_min_push((-2) rlv false)
             }
             else {t1_kill_mutparams()}
-        } else if (id =? IN_push or id =? IN_insert or id =? IN_extend) and nk >? 0 {
+        } else if (id =? IN.push or id =? IN.insert or id =? IN.extend) and nk >? 0 {
             let rl=t1_root_local(LifeWord(lists.ptr[l0]))
             if rl >? 0 {
                 let rlv=t1_vp_resolve(rl)
@@ -3680,7 +3680,7 @@ fact_local_iv_inner=(n:LifeWord depth:LifeWord is_exact_owner:bool):>bool=>$unsa
             }
             if is_real_call {
                 let ca=arg_i
-                loop ca >? 0 and nodes.ptr[ca].kind =? 'conv' and nodes.ptr[ca].aux =? int32(int64(CV_none_)) {ca=LifeWord(nodes.ptr[ca].a)}
+                loop ca >? 0 and nodes.ptr[ca].kind =? 'conv' and nodes.ptr[ca].aux =? int32(int64(CV.none_)) {ca=LifeWord(nodes.ptr[ca].a)}
                 t1_cur_call=n
                 t1_cur_call_arg=ca
             } else {
@@ -3817,7 +3817,7 @@ fact_local_interval_decide=(f:LifeWord skip_fast_ok:bool=false):>bool=>$unsafe {
             dir_index(cn true)
         } else if kind =? int8(5) {
             fact_validated[cn]=true
-            nodes.ptr[cn].aux=int32(int64(IN_static_assert))
+            nodes.ptr[cn].aux=int32(int64(IN.static_assert))
             set_list(cn [])
         }
     }
@@ -3956,7 +3956,7 @@ facts_finalize=():>void=>$unsafe {
         if f >=? 0 and f <? nf {
             if ffp[f] & uint8(1) =? uint8(0) {dlist.push(f)}
             let rn=LifeWord(request.node)
-            let is_unpack=rn >? 0 and nodes.ptr[rn].kind =? 'intrinsic' and nodes.ptr[rn].aux =? int32(int64(IN_assert)) and node_aux2(nodes.ptr[rn].op_ext) =? int32(UNPACK_OBLIGATION)
+            let is_unpack=rn >? 0 and nodes.ptr[rn].kind =? 'intrinsic' and nodes.ptr[rn].aux =? int32(int64(IN.assert)) and node_aux2(nodes.ptr[rn].op_ext) =? int32(UNPACK_OBLIGATION)
             ffp[f] |= if is_unpack {uint8(33)} else {uint8(3)}
         } else {bad_list.push(f)}
     }
@@ -3992,7 +3992,7 @@ facts_finalize=():>void=>$unsafe {
             ffp[f] |= uint8(1)
             let check=ref_wrapped_check(request.node)
             let contract=LifeWord(node_aux2(nodes.ptr[check].op_ext))
-            if nodes.ptr[check].kind =? 'conv' and nodes.ptr[check].aux =? int32(int64(CV_refinement)) and is_total_dict(contract) or ref_named_locals.length >? 0 and fact_foreign_bound(contract f 0) {ffp[f] |= uint8(2)}
+            if nodes.ptr[check].kind =? 'conv' and nodes.ptr[check].aux =? int32(int64(CV.refinement)) and is_total_dict(contract) or ref_named_locals.length >? 0 and fact_foreign_bound(contract f 0) {ffp[f] |= uint8(2)}
         } else {bad_list.push(f)}
     }
     loop [f0 _] in exact_proof_demands {
@@ -4118,8 +4118,8 @@ facts_finalize=():>void=>$unsafe {
             fact_owner=f
             if fact_probe_reusable(f run) {
                 loop [n _] in run.proven {
-                    if (nodes.ptr[n].kind =? 'index' or nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV_arr2fixed))) and not has_flag(n NF_INBOUNDS) {dir_index(n true)}
-                    if nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV_arr2fixed)) {fact_validated[n]=true}
+                    if (nodes.ptr[n].kind =? 'index' or nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV.arr2fixed))) and not has_flag(n NF_INBOUNDS) {dir_index(n true)}
+                    if nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV.arr2fixed)) {fact_validated[n]=true}
                 }
                 fact_owner=0
                 ic_restore(icb)
@@ -4393,7 +4393,7 @@ facts_finalize=():>void=>$unsafe {
     fact_retry_owner=0
     loop request in fact_requests {
         # (an unpacking's length left unproven stays, a runtime check)
-        if nodes.ptr[request.node].kind =? 'intrinsic' and nodes.ptr[request.node].aux =? int32(int64(IN_static_assert)) {set_list(request.node [])}
+        if nodes.ptr[request.node].kind =? 'intrinsic' and nodes.ptr[request.node].aux =? int32(int64(IN.static_assert)) {set_list(request.node [])}
     }
     fact_requests=[]
     fact_terms=[]
@@ -4543,7 +4543,7 @@ fact_forget_hooked=(@s:FactState n:LifeWord):>void=>$unsafe {
 }
 fact_literal_nonzero=(n0:LifeWord):>bool=>$unsafe {
     let n=n0
-    loop nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV_none_)) {n=LifeWord(nodes.ptr[n].a)}
+    loop nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV.none_)) {n=LifeWord(nodes.ptr[n].a)}
     nodes.ptr[n].kind =? 'int_lit' and nodes.ptr[n].ival not=? 0
 }
 # A plain library body's obligations are the library's invariants: it notes no
@@ -4582,7 +4582,7 @@ fact_complete_deferred=(f:LifeWord):>void=>$unsafe {
         loop n in pending {
             if exact_has_store(n) {exact_marks[n] &= 231}
             fact_validated.remove(n);
-            if nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV_arr2fixed)) {dir_proven_remove(n)}
+            if nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV.arr2fixed)) {dir_proven_remove(n)}
         }
     }
     let icb=ic_fn(IC_FACTS f)
@@ -5139,10 +5139,10 @@ fact_obligation_node=(n:LifeWord):>bool=>$unsafe {
         <'conv'> => {
             if ff_integer_demand(n) {return true}
             let aux=nodes.ptr[n].aux
-            if exact_has_store(n) and not exact_decided(n) or aux =? int32(int64(CV_refinement)) or aux =? int32(int64(CV_arr2fixed)) {return true}
+            if exact_has_store(n) and not exact_decided(n) or aux =? int32(int64(CV.refinement)) or aux =? int32(int64(CV.arr2fixed)) {return true}
             # (a union reaching refined arms: their checks, facts_forks fact_union_arms_argument)
-            if aux =? int32(int64(CV_union_)) and ref_union_arms.length >? 0 and ref_union_arms.has(n) {return true}
-            return aux =? int32(int64(CV_int_)) and prune(ntype(LifeWord(nodes.ptr[n].a))) =? T_MATH_INT and prune(ntype(n)) not=? T_MATH_INT
+            if aux =? int32(int64(CV.union_)) and ref_union_arms.length >? 0 and ref_union_arms.has(n) {return true}
+            return aux =? int32(int64(CV.int_)) and prune(ntype(LifeWord(nodes.ptr[n].a))) =? T_MATH_INT and prune(ntype(n)) not=? T_MATH_INT
         }
         <'call'> => {
             if (wi_fact_calls.length >? 0 and wi_fact_calls.has(n)) or (fact_divisors.length >? 0 and fact_divisors.has(n)) or (nd_mutable_signatures.length not=? 0 and nd_mutable_call(n)) or (nd_shaped_mut_args.length not=? 0 and nd_query_shaped_mut_call(n)) {return true}
@@ -5176,7 +5176,7 @@ fact_obligation_node=(n:LifeWord):>bool=>$unsafe {
         }
         <'intrinsic'> => {
             let id=nodes.ptr[n].aux as int64
-            return id =? IN_static_assert or id =? IN_runtime_assert or id =? IN_assert or node_aux2(nodes.ptr[n].op_ext) =? int32(RANGE_EXHAUSTION) or id =? IN_lend or id =? IN_loan_length or id =? IN_loan_store or id =? IN_loan_address or id =? IN_loan_load or id =? IN_pop or id =? IN_remove or id =? IN_truncate
+            return id =? IN.static_assert or id =? IN.runtime_assert or id =? IN.assert or node_aux2(nodes.ptr[n].op_ext) =? int32(RANGE_EXHAUSTION) or id =? IN.lend or id =? IN.loan_length or id =? IN.loan_store or id =? IN.loan_address or id =? IN.loan_load or id =? IN.pop or id =? IN.remove or id =? IN.truncate
         }
         _ => {return false}
     }

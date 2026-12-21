@@ -44,7 +44,7 @@ main = ():
     nodes[a].ival = 1; assert(not panic_literal_step(range))
     add_flag(a, NF_U64); assert(panic_literal(a) == 0)
     assert(not panic_device_literal(0) and not panic_atomic_progress(0) and not panic_literal_safe(0))
-    unreachable = mk(.intrinsic, 0); nodes[unreachable].aux = i32(int(IN_unreachable))
+    unreachable = mk(.intrinsic, 0); nodes[unreachable].aux = i32(int(IN.unreachable))
     assert(not panic_synthesized(unreachable))
     nodes[unreachable].op_ext = node_with_aux2(nodes[unreachable].op_ext, i32(i32(RANGE_EXHAUSTION))); assert(panic_synthesized(unreachable)); nodes[unreachable].op_ext = node_with_aux2(nodes[unreachable].op_ext, i32(0))
     fns.resize(4)

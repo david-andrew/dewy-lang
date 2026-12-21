@@ -6,7 +6,7 @@ from p"ast.jo" import (NF_ALIASDECL NF_EXPLICIT_INTEGER NF_GENERIC NF_GLOBAL NF_
 from p"check.dewy" import (FK_INIT LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURED LF_EXPOSED LF_MUTPARAM LF_SHARED fns globals locals)
 from p"checker_tokens.dewy" import (Tok)
 from p"effects.dewy" import (effect_summaries)
-from p"expr.dewy" import (CV_int_ CV_refinement IN_len)
+from p"expr.dewy" import (CV IN)
 from p"facts_conditions.dewy" import (fact_present_test)
 from p"facts.dewy" import (FactState fact_terms)
 from p"facts_library.dewy" import (fact_empty_array_call fact_entry_count_call)
@@ -36,7 +36,7 @@ fact_predicate_record_lambda=(n:PredicateWord):>void=>$unsafe {
     let rhs=PredicateWord(nodes.ptr[n].b)
     if l <=? 0 or rhs <=? 0 {return}
     if PredicateWord(locals.ptr[l].flags) & PF_IMMUT_MASK not=? 0 {return}
-    if nodes.ptr[rhs].kind =? 'conv' and nodes.ptr[rhs].aux =? int32(int64(CV_refinement)) {rhs=PredicateWord(nodes.ptr[rhs].a)}
+    if nodes.ptr[rhs].kind =? 'conv' and nodes.ptr[rhs].aux =? int32(int64(CV.refinement)) {rhs=PredicateWord(nodes.ptr[rhs].a)}
     if nodes.ptr[rhs].kind =? 'fnref' and nodes.ptr[rhs].aux =? int32(2) {rhs=PredicateWord(nodes.ptr[rhs].a)}
     if rhs <=? 0 {return}
     let rk=nodes.ptr[rhs].kind
@@ -56,7 +56,7 @@ fact_predicate_callee=(n:PredicateWord):>PredicateWord=>$unsafe {
     if nodes.ptr[n].aux not=? int32(1) {return 0}
     let a=PredicateWord(nodes.ptr[n].a)
     if a <=? 0 {return 0}
-    if nodes.ptr[a].kind =? 'conv' and nodes.ptr[a].aux =? int32(int64(CV_refinement)) {a=PredicateWord(nodes.ptr[a].a)}
+    if nodes.ptr[a].kind =? 'conv' and nodes.ptr[a].aux =? int32(int64(CV.refinement)) {a=PredicateWord(nodes.ptr[a].a)}
     if nodes.ptr[a].kind =? 'fnref' and nodes.ptr[a].aux =? int32(2) {a=PredicateWord(nodes.ptr[a].a)}
     if a <=? 0 {return 0}
     let ak=nodes.ptr[a].kind
@@ -124,7 +124,7 @@ fact_predicate_pure=(n:PredicateWord @budget:PredicateWord):>bool=>$unsafe {
             return fact_predicate_pure(PredicateWord(nodes.ptr[n].a) @budget) and fact_predicate_pure(PredicateWord(nodes.ptr[n].b) @budget)
         }
         <'intrinsic'> => {
-            if nodes.ptr[n].aux not=? int32(int64(IN_len)) or nkids(n) not=? 1 {return false}
+            if nodes.ptr[n].aux not=? int32(int64(IN.len)) or nkids(n) not=? 1 {return false}
             return fact_predicate_pure(kid(n 0) @budget)
         }
         <'block'> => {
@@ -279,7 +279,7 @@ fact_predicate_tree=(n:PredicateWord scope:dict<int64 int64> @budget:PredicateWo
     # Comparison checking widens lengths and scalar elements to int. Only
     # integer widenings into a signed host word or mathematical int preserve
     # these values; float conversions and uint64's biased encoding do not.
-    if k =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV_int_)) and (ntype(n) =? T_INT or ntype(n) =? T_MATH_INT) {
+    if k =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV.int_)) and (ntype(n) =? T_INT or ntype(n) =? T_MATH_INT) {
         let a=PredicateWord(nodes.ptr[n].a)
         let t=fact_type(ntype(a))
         if is_int(t) and t not=? T_U64 and (t not=? T_MATH_INT or ntype(n) =? T_MATH_INT) {return fact_predicate_tree(a scope @budget)}
@@ -296,7 +296,7 @@ fact_predicate_tree=(n:PredicateWord scope:dict<int64 int64> @budget:PredicateWo
         if fact_type(ntype(n)) =? T_U64 or has_flag(n NF_U64) {return 0}
         term.literal=ref_encoded(nodes.ptr[n].ival ntype(n))
     }
-    else if k =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN_len)) and nkids(n) =? 1 and tkind(fact_type(ntype(kid(n 0)))) =? 'array' {
+    else if k =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN.len)) and nkids(n) =? 1 and tkind(fact_type(ntype(kid(n 0)))) =? 'array' {
         term.length=true
         term.a=fact_predicate_tree(kid(n 0) scope @budget)
         if term.a =? 0 {return 0}
@@ -342,7 +342,7 @@ fact_predicate_tree=(n:PredicateWord scope:dict<int64 int64> @budget:PredicateWo
         # Index checking inserts a checked host-word boundary for `int`.
         # On a returning read it preserves the index. Never peel a written
         # conversion, wrapping/saturating policy, or arbitrary narrowed value.
-        if budget >? 0 and nodes.ptr[index].kind =? 'conv' and nodes.ptr[index].aux =? int32(int64(CV_int_)) and ntype(index) =? T_INT and ntype(PredicateWord(nodes.ptr[index].a)) =? T_MATH_INT and not has_flag(index NF_EXPLICIT_INTEGER) {
+        if budget >? 0 and nodes.ptr[index].kind =? 'conv' and nodes.ptr[index].aux =? int32(int64(CV.int_)) and ntype(index) =? T_INT and ntype(PredicateWord(nodes.ptr[index].a)) =? T_MATH_INT and not has_flag(index NF_EXPLICIT_INTEGER) {
             budget -= 1
             index=PredicateWord(nodes.ptr[index].a)
         }

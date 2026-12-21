@@ -16,7 +16,7 @@ from p"refinement_types.dewy" import (RefAtom RefTerm)
 from p"node_store.dewy" import (Node)
 from p"ast.jo" import (NF_CHECKED NF_LITERAL NF_U64 clear_flag has_flag nodes)
 from p"diagnostic_exit.dewy" import (fatal)
-from p"expr.dewy" import (CV_int2float CV_int_ CV_saturate_int CV_wrap_int setting_value_targets)
+from p"expr.dewy" import (CV setting_value_targets)
 from p"type_ops.dewy" import (dt)
 from p"types.jo" import (T_F32 T_INT T_MATH_INT prune types)
 from p"util.jo" import (files pos_file)
@@ -81,7 +81,7 @@ wrap_conv=(n:int64 cv:int64 to:int64):>void=>$unsafe {
     # own checked/policy type: retagging arithmetic would change its evaluation.
     # Debug variable names contain arena IDs. Keep that allocation history in
     # -g builds; ordinary builds need neither copies nor a second ID mapping.
-    if (cv =? CV_wrap_int or cv =? CV_saturate_int) and not dbg_on {
+    if (cv =? CV.wrap_int or cv =? CV.saturate_int) and not dbg_on {
         let k=nodes.ptr[n].kind
         if k =? 'int_lit' and lit_fits(n to) {
             nodes[n].type = int32<overflow='wrap'>(to)
@@ -96,7 +96,7 @@ wrap_conv=(n:int64 cv:int64 to:int64):>void=>$unsafe {
             }
         }
     }
-    if cv =? CV_int2float and exact_potential(n) {runtime_demand(if to =? T_F32 {"__exact_i128_f32"} else {"__exact_i128_f64"})}
+    if cv =? CV.int2float and exact_potential(n) {runtime_demand(if to =? T_F32 {"__exact_i128_f32"} else {"__exact_i128_f64"})}
     let inner=nodes.length
     nodes.push(nodes.ptr[n])
     # A callable coercion moves the exact policy-construction block to `inner`.
@@ -106,7 +106,7 @@ wrap_conv=(n:int64 cv:int64 to:int64):>void=>$unsafe {
     }
     move_divisor(n inner)
     nodes[n] = Node(kind = 'conv' pos = nodes.ptr[inner].pos a = int32<overflow='wrap'>(inner) aux = int32<overflow='wrap'>(int64(cv)) type = int32<overflow='wrap'>(to) flags = int32<overflow='wrap'>(NF_CHECKED))
-    if (cv =? CV_int_ and to =? T_INT or (cv =? CV_wrap_int or cv =? CV_saturate_int) and ntype(inner) =? T_MATH_INT and exact_constant_use(inner)) and representation_type(ntype(inner)) =? T_MATH_INT and dewy_at(nodes.ptr[n].pos) and cx >=? 0 {
+    if (cv =? CV.int_ and to =? T_INT or (cv =? CV.wrap_int or cv =? CV.saturate_int) and ntype(inner) =? T_MATH_INT and exact_constant_use(inner)) and representation_type(ntype(inner)) =? T_MATH_INT and dewy_at(nodes.ptr[n].pos) and cx >=? 0 {
         let owner=IntConvWord(ctxs.ptr[cx].inst)
         if owner >? 0 {
             exact_owner_add(owner)
@@ -124,7 +124,7 @@ integer_constant=(n:int64):>[bool int64]=>$unsafe {
         if has_flag(n NF_U64) and prune(ntype(n)) =? T_MATH_INT {return [false 0]}
         return [true nodes.ptr[n].ival]
     }
-    if nodes.ptr[n].kind not=? 'conv' or nodes.ptr[n].aux not=? int32<overflow='wrap'>(int64(CV_int_)) {return [false 0]}
+    if nodes.ptr[n].kind not=? 'conv' or nodes.ptr[n].aux not=? int32<overflow='wrap'>(int64(CV.int_)) {return [false 0]}
     let [known value0]=integer_constant(IntConvWord(nodes.ptr[n].a))
     if not known {return [false 0]}
     let value:IntConvWord=IntConvWord(value0)
@@ -143,7 +143,7 @@ integer_constant=(n:int64):>[bool int64]=>$unsafe {
 # (proven from facts, or checked when the program runs), then the conversion.
 narrow_int=(n:int64 source_type:int64 to:int64):>void=>$unsafe {
     if exact_potential(n) {
-        wrap_conv(n CV_int_ to)
+        wrap_conv(n CV.int_ to)
         return
     }
     let atoms:array<RefAtom>=[]
@@ -165,5 +165,5 @@ narrow_int=(n:int64 source_type:int64 to:int64):>void=>$unsafe {
     refine_coerce(inner mk_refined(source_type ref_intern(atoms)));
     active_slot=active
     ref_narrowing[inner] = to
-    nodes[n] = Node(kind = 'conv' pos = nodes.ptr[inner].pos a = int32<overflow='wrap'>(inner) aux = int32<overflow='wrap'>(int64(CV_int_)) type = int32<overflow='wrap'>(to) flags = int32<overflow='wrap'>(NF_CHECKED))
+    nodes[n] = Node(kind = 'conv' pos = nodes.ptr[inner].pos a = int32<overflow='wrap'>(inner) aux = int32<overflow='wrap'>(int64(CV.int_)) type = int32<overflow='wrap'>(to) flags = int32<overflow='wrap'>(NF_CHECKED))
 }

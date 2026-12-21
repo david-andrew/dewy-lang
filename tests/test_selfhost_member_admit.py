@@ -32,17 +32,21 @@ const T_BAD_MAP = 10
 const T_OTHER = 11
 const T_LOOP = 12
 const T_VOID = 13
-const CV_none_ = 0
-const CV_refinement = 1
-const CV_set_text = 2
-const CV_int_ = 3
-const IN_none_ = 0
-const IN_len = 1
-const IN_push = 2
-const IN_to_bytes = 3
-const IN_runtime_assert = 4
-const IN_static_assert = 5
-const IN_panic = 6
+struct CVKinds:
+    none_: int = 0
+    refinement: int = 1
+    set_text: int = 2
+    int_: int = 3
+CV = CVKinds()
+struct INKinds:
+    none_: int = 0
+    len: int = 1
+    push: int = 2
+    to_bytes: int = 3
+    runtime_assert: int = 4
+    static_assert: int = 5
+    panic: int = 6
+IN = INKinds()
 nodes: Node[] = [Node()]
 lists: i32[]
 lists2: i32[]
@@ -380,7 +384,7 @@ main = ():
         n = fresh(.conv, 3)
         nodes[n].aux = i32(int(cv))
         n
-    loop cv in [CV_refinement, CV_set_text, CV_int_]: checked("conv", conv_of(cv))
+    loop cv in [CV.refinement, CV.set_text, CV.int_]: checked("conv", conv_of(cv))
     ms = fresh(.int_lit, 3); exact_stores[ms] = 1; checked("exact", ms)
     mr = fresh(.int_lit, 3); ref_narrowing[mr] = 1; checked("narrowing", mr)
     mw = fresh(.int_lit, 3); wi_fact_calls[mw] = 1; checked("warn", mw)
@@ -389,7 +393,7 @@ main = ():
         n = fresh(.intrinsic, 3)
         nodes[n].aux = i32(int(i))
         n
-    loop i in [IN_to_bytes, IN_runtime_assert, IN_static_assert, IN_len, IN_push, IN_panic, IN_none_]: checked("intrinsic {int(i)}", intr(i))
+    loop i in [IN.to_bytes, IN.runtime_assert, IN.static_assert, IN.len, IN.push, IN.panic, IN.none_]: checked("intrinsic {int(i)}", intr(i))
     call_decl = (aux: int, decl: int, annotated: bool) -> int:
         fns.push(FnInst(decl=i32(decl)))
         n = fresh(.call, 3)

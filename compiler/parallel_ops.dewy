@@ -8,7 +8,7 @@ from p"refinement_types.dewy" import (FactBound)
 from p"check.dewy" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURED LF_EXPOSED LF_SHARED LF_VALUECAP fns locals modules target_wasm)
 from p"ast.jo" import (NF_EXTERN NF_GENERIC has_flag kid kids kids2 nkids nodes)
 from p"parallel_lower.dewy" import (ParallelRegion parallel_owned parallel_scalars parallel_serial)
-from p"lower.dewy" import (HK_parallel_job HK_parallel_serial HK_partition VC_AGG VC_FLT VC_INT ctl cur_fn)
+from p"lower.dewy" import (HK VC_AGG VC_FLT VC_INT ctl cur_fn)
 from p"ir.dewy" import (VI ir)
 from p"lower_storage.dewy" import (blk br_to brif_to els endc iff is_shared load_val lop read_place ret_vt scope_add_local store_type store_val vc)
 from p"ir_builders.dewy" import (e_addi e_bin e_call e_iconst e_load e_mov e_ret e_slot e_store new_slot vreg)
@@ -182,8 +182,8 @@ parallel_scalar_decl=(s:MoveWord l:MoveWord):>bool=>$unsafe {
         if dir_runtime_settings {job_size=88}
         let job=e_slot(new_slot(job_size 8))
         let output=e_slot(new_slot(region.count * 8 8))
-        e_call(rt("__fj_scalar") [job e_faddr(lf_helper(HK_parallel_job (if split {2} else {0}) f)) env e_iconst(region.first) e_iconst(region.count) e_addi(output 8) e_faddr(lf_helper(HK_parallel_job (if split {3} else {1}) f))] -1);
-        let first_result=e_call((if split {lf_helper(HK_partition 0 f)} else {lf_of_inst(f)}) [env e_iconst(region.first)] result_type)
+        e_call(rt("__fj_scalar") [job e_faddr(lf_helper(HK.parallel_job (if split {2} else {0}) f)) env e_iconst(region.first) e_iconst(region.count) e_addi(output 8) e_faddr(lf_helper(HK.parallel_job (if split {3} else {1}) f))] -1);
+        let first_result=e_call((if split {lf_helper(HK.partition 0 f)} else {lf_of_inst(f)}) [env e_iconst(region.first)] result_type)
         e_mov(results.ptr[0] first_result);
         e_call(rt("__fj_join") [job] -1);
         loop i in [1..region.count) {
@@ -192,7 +192,7 @@ parallel_scalar_decl=(s:MoveWord l:MoveWord):>bool=>$unsafe {
         e_call(rt("__fj_leave") [root] -1);
         els();
     }
-    let serial_body=if split {lf_helper(HK_partition 1 f)} else if target_wasm or parallel_serial or region.count =? 1 {lf_of_inst(f)} else {lf_helper(HK_parallel_serial 0 f)}
+    let serial_body=if split {lf_helper(HK.partition 1 f)} else if target_wasm or parallel_serial or region.count =? 1 {lf_of_inst(f)} else {lf_helper(HK.parallel_serial 0 f)}
     loop i in [0..region.count) {
         e_mov(results.ptr[i] e_call(serial_body [env e_iconst(region.first + i)] result_type));
     }
@@ -270,7 +270,7 @@ parallel_job_helper=(f:MoveWord serial:bool split:bool):>int64=>$unsafe {
     let index=vreg(VI)
     e_mov(index first);
     let t:MoveWord=MoveWord(fns.ptr[f].ret)
-    let body=if split {lf_helper(HK_partition (if serial {1} else {0}) f)} else if serial {lf_helper(HK_parallel_serial 0 f)} else {lf_of_inst(f)}
+    let body=if split {lf_helper(HK.partition (if serial {1} else {0}) f)} else if serial {lf_helper(HK.parallel_serial 0 f)} else {lf_of_inst(f)}
     blk();
     let done=ctl
     lop();
