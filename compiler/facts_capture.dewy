@@ -1403,6 +1403,31 @@ fc_flag_choice=(n:CaptureWord @s:FactState yes:FactState no:FactState selected:C
     if not y.wide and y.lo =? y.hi and y.lo >? FACT_MIN and y.lo <? FACT_MAX {fact_implication(@s ['eq' 0 flag 1 1] ['eq' 0 selected 1 y.lo])}
     if not z.wide and z.lo =? z.hi and z.lo >? FACT_MIN and z.lo <? FACT_MAX {fact_implication(@s ['eq' 0 flag 1 0] ['eq' 0 selected 1 z.lo])}
 }
+# An integer choice whose other arm is the constant c, as `text.find(part start)
+# ?? -1` lowers: each lower bound the arm holds against a value that survives the
+# join (a found index is `>= start`) holds whenever the result is not c, as
+# `(r != c) => (r >= t)`, so a later `r >=? 0` or `r not=? -1` guard recovers it.
+# Rows the peer entails already joined (fact_selected_rows). Demanded only by a
+# scalar result with a constant peer; at most 16 incident rows, 4 implications.
+fc_selected_floor=(@s:FactState arm:FactState peer:FactState selected:CaptureWord):>void=>$unsafe {
+    if not s.live or not arm.live or not peer.live or s.conditional.length >? 28 {return}
+    if not is_int(fact_type(CaptureWord(fact_terms.ptr[selected].type))) {return}
+    let c=fact_bound_ref(@peer selected)
+    if c.wide or c.lo not=? c.hi or c.lo <=? FACT_MIN or c.lo >=? FACT_MAX {return}
+    let ri=fact_difference_head(arm selected 0)
+    let budget:CaptureWord=16
+    let held:CaptureWord=0
+    loop ri >=? 0 and budget >? 0 and held <? 4 {
+        let row=arm.differences[ri]
+        ri=fact_difference_next(arm ri 0)
+        budget -= 1
+        let other=CaptureWord(row.a)
+        if row.limit >? 0 or other <=? 0 or other =? selected or fact_slot(s other) <? 0 {continue}
+        if fact_entails(peer other selected row.limit) {continue}
+        fact_implication(@s [Tok.ne 0 selected 1 c.lo] [(if row.limit <? 0 {Tok.gt} else {Tok.ge}) 0 selected 0 other])
+        held += 1
+    }
+}
 fc_if=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
     # During loop speculation (outside summaries/ownership/proofs), an arm that
     # unconditionally returns (or breaks when exits are ignored) cannot reach the
@@ -1641,6 +1666,8 @@ fc_if=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
         if nodes.ptr[CaptureWord(nodes.ptr[n].a)].kind =? 'call' {fc_selected_affix(n @joined_s s no_s selected)}
         fact_selected_rows(@joined_s s no_s selected)
         fact_selected_rows(@joined_s no_s s selected)
+        fc_selected_floor(@joined_s s no_s selected)
+        fc_selected_floor(@joined_s no_s s selected)
         if ntype(n) =? T_U64 and s.live and no_s.live and joined_s.projections.length <? FACT_CAP {
             let factor=fact_product_join(no_s z s y)
             if factor =? 0 {factor=fact_product_join(s y no_s z)}
