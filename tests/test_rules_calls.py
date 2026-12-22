@@ -228,6 +228,33 @@ for name in ('min_by', 'max_by'):
     ACCEPTED[f'{name}_key_counts'] = KEYED % (name, 'calls = calls + 1'), '6\n'
 
 
+# A contract naming a parameter is one type wherever it is written, and speaks of that call's
+# argument: `h(a 4)` is below a's length, not below b's.
+CONTRACT = '''keep = <T>(x:T):>T => x
+h = (xs:array<int64> i:addr<(<? xs.length)>):>addr<(<? xs.length)> => i
+f = (xs:array<int64> i:addr<(<? xs.length)>):>int64 => xs[i]
+main = () => {
+    let a:array<int64> = [1 2 3 4 5]
+    let b:array<int64> = [1]
+    printl(%s)
+}
+'''
+REJECTED['contract_of_another_call'] = CONTRACT % 'f(b h(a 4))'
+REJECTED['contract_kept_by_another_call'] = CONTRACT % 'f(b keep(h(a 4)))'
+ACCEPTED['contract_of_the_same_argument'] = CONTRACT % 'f(a h(a 4))', '5\n'
+REJECTED['contract_returned_for_another_argument'] = '''make = (n:addr):>array<int64 length =? n> => fill(0 n)
+pass = (n:addr):>array<int64 length =? n> => make(n // 2)
+main = () => { let r = pass(8)  printl(r[7]) }
+'''
+REJECTED['contract_returned_by_recursion'] = '''h = (xs:array<int64> d:addr):>addr<(<=? xs.length)> => {
+    if d <=? 0 {return xs.length}
+    let ys:array<int64> = [1 2 3 4 5 6 7]
+    h(ys d - 1)
+}
+main = () => { let a:array<int64> = [1]  printl(h(a 1)) }
+'''
+
+
 @pytest.mark.parametrize('name', REJECTED)
 def test_rejects_the_wrong_claim(compiler, tmp_path, name):
     rejected(compiler, tmp_path, REJECTED[name], 'cannot prove')

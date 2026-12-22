@@ -170,7 +170,20 @@ ref_check=(n:int64 self:int64 args:array<int64> @s:FactState):>void=>$unsafe {
 ref_declared_holds=(n:int64 t:int64):>bool=>$unsafe {
     # (a check after a call that lent the local, which the call may have left outside it)
     if mut_lend_checks.length >? 0 and mut_lend_checks.has(n) {return false}
+    if not ref_contract_closed(t) {return false}
     ref_value_declared(RefineTransferWord(nodes.ptr[n].a) t 0)
+}
+# Whether contract t is about its value alone (constants and stable locals may bound it). One
+# naming a parameter, a sibling field or the array a value goes into is the same type wherever
+# it is written, and speaks of other values there: `h(a 4)`'s `addr<(<? xs.length)>` is below
+# a's length, not below the length of the `b` in `f(b h(a 4))`. O(atoms).
+ref_contract_closed=(t:int64):>bool=>$unsafe {
+    if types.ptr[t].kind not=? 'refined' or types.ptr[t].bits =? -1 {return true}
+    loop atom in ref_predicates[RefineTransferWord(types.ptr[t].st)] {
+        if atom.a.kind =? 2 or atom.a.kind =? 5 or atom.a.kind >=? 7 and atom.a.kind <=? 9 {return false}
+        if atom.b.kind =? 2 or atom.b.kind >=? 5 and atom.b.kind <=? 9 {return false}
+    }
+    true
 }
 # Value node a is a local declared with contract t, or a direct call's result declared so,
 # or a call whose every return is one by-value argument (its summary's result_param, as in
