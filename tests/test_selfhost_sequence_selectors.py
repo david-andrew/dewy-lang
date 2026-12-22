@@ -26,6 +26,7 @@ fact_change_route = (s: mut FactState, target: int, whole: bool, at: int, reason
 fact_store_route = (s: mut FactState, route: int[], value: int, at: int):
     log("store route {route} {value} {at}")
 fact_path_call_effects = (n: int, s: mut FactState): log("call effects {n}")
+type_eq = (a: int, b: int) -> bool: a == b
 '''
 
 DRIVER = r'''

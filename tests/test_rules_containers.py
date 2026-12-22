@@ -402,6 +402,57 @@ f = (n:int64<(>=? 0) (<? 100)>) => {
 main = () => f(3)
 '''
 
+# A store or read through an index list, mask or range checks its positions whatever the elements are.
+PROGRAMS += r'''
+### pick-ref !
+f = (@p:array<int64<v => v <? 1>>) => { p[[7]] = 0  printl(p) }
+main = () => { let q:array<int64<v => v <? 1>> = [0 0]  f(@q) }
+### pick-self !
+f = (@p:array<int64<v => v <? p.length>>) => { p[[7]] = 0  printl(p) }
+main = () => { let q:array<int64<v => v <? q.length>> = [0 0]  f(@q) }
+### pick-fns-read !
+f = (p:array<(():>int)>) => { let r = p[[7]]  printl(r.length) }
+main = () => { let q:array<(():>int)> = [() => 1]  f(q) }
+### pick-rows !
+f = (p:array<array<int>>) => { let r = p[[7]]  printl(r.length) }
+main = () => { f([[1]]) }
+### pick-rows-store !
+f = (@p:array<array<int>>) => { p[[7]] = [1] }
+main = () => { let q = [[1]]  f(@q) }
+### pick-fixed-ref !
+f = (@p:array<int64<(>=? 0)> length=2>) => { p[[7]] = 1 }
+main = () => { let q:array<int64<(>=? 0)> length=2> = [1 2]  f(@q) }
+### range-refined !
+f = (@p:array<int64<(>=? 0)>> r:IntRange) => { p[r] = 5  printl(p) }
+main = () => { let q:array<int64<(>=? 0)>> = [1 2]  f(@q [0..9]) }
+### mask-refined !
+f = (@p:array<int64<(>=? 0)>> m:array<bool>) => { p[m] = 5  printl(p) }
+main = () => { let q:array<int64<(>=? 0)>> = [1 2]  f(@q [true]) }
+### vals-refined-arr !
+f = (@p:array<int64<(>=? 0)>> v:array<int64<(>=? 0)>>) => { if p.length >=? 2 { p[[0 1]] = v }  printl(p) }
+main = () => { let q:array<int64<(>=? 0)>> = [1 2]  f(@q [7]) }
+### rows-alias !
+f = (@q:array<array<int>> xs:array<int>) => { if q.length =? 2 and q[0].length =? 5 { q[[0]] = xs  printl(q[0][4]) } }
+main = () => { let q = [[1 2 3 4 5] [0]]  f(@q [1]) }
+### own-pick-copy-store !
+let drops:int64=0
+Owner=type of [value:int64
+    $__drop__=():>void=>{drops+=1}
+    $__copy__=():>Owner=>Owner[value]
+]
+f = (@q:array<Owner>) => { q[[7]] = Owner[1] }
+main = () => { let q = [Owner[1]]  f(@q) }
+### pick-ref-ok = [1/5]
+f = (@p:array<int64<(>=? 0)>>) => { if p.length >? 1 { p[[1]] = 5 }  printl(p) }
+main = () => { let q:array<int64<(>=? 0)>> = [1 2]  f(@q) }
+### rows-ok = [[5]/[0]]
+f = (@q:array<array<int>>) => { if q.length >? 0 { q[[0]] = [5] }  printl(q) }
+main = () => { let q = [[0] [0]]  f(@q) }
+### rows-mask-ok = [[5]/[5]]
+f = (@q:array<array<int>>) => { if q.length =? 2 { q[[true true]] = [5] }  printl(q) }
+main = () => { let q = [[0] [0]]  f(@q) }
+'''
+
 
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2:], source)

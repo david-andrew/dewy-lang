@@ -4,7 +4,6 @@ from p"expression_types.dewy" import (ntype)
 from p"nd_slices.dewy" import fact_selector_entries
 from p"ast.dewy" import (kid nkids nodes)
 from p"check.dewy" import (lib_dir)
-from p"effect_values.dewy" import (effect_share)
 from p"checks_builders.dewy" import (bc_int)
 from p"facts.dewy" import (FACT_CAP FACT_MASK_COUNT FactProjection FactState)
 from p"facts_compare.dewy" import (fact_compare)
@@ -24,7 +23,7 @@ from p"ownership.dewy" import (ownership_decls)
 from p"ownership_types.dewy" import (ownership_fact_type)
 from p"refine_metadata.dewy" import (representation_type)
 from p"refinement_types.dewy" import (FactBound FactReason FactTerm)
-from p"types.dewy" import (T_BOOL T_INT is_int telem tkind)
+from p"types.dewy" import (T_BOOL T_INT is_int telem tkind type_eq)
 from p"type_ops.dewy" import (fixed_len mk_array)
 from p"witness_nodes.dewy" import (wit_text)
 
@@ -41,8 +40,6 @@ fact_sequence_classify=(n:SequenceWord kind:SequenceWord path:string):>SequenceW
     let t=representation_type(ntype(kid(n 0)))
     if tkind(t) not=? 'array' and tkind(t) not=? 'fixed' {return 0}
     if read and representation_type(ntype(n)) not=? mk_array(telem(t)) {return 0}
-    if not effect_share(telem(t)) {return 0}
-    if ownership_decls.length not=? 0 and ownership_fact_type(t) {return 0}
     if not ranged {
         let picks=representation_type(ntype(kid(n 1)))
         if tkind(picks) not=? 'array' and tkind(picks) not=? 'fixed' {return 0}
@@ -50,12 +47,15 @@ fact_sequence_classify=(n:SequenceWord kind:SequenceWord path:string):>SequenceW
         if kind >=? 169 and telem(picks) not=? T_BOOL {return 0}
     }
     if not read {
+        # (a refined element's values are stored as its base type)
+        let element=representation_type(telem(t))
         let replacement=representation_type(ntype(kid(n argc - 1)))
-        if tkind(replacement) =? 'array' and replacement =? mk_array(telem(t)) {return kind + 1}
-        if replacement not=? telem(t) {return 0}
+        if tkind(replacement) =? 'array' and type_eq(representation_type(telem(replacement)) element) {return kind + 1}
+        if not type_eq(replacement element) {return 0}
     }
     kind
 }
+fact_sequence_hooks=(t:SequenceWord):>bool=>ownership_decls.length not=? 0 and ownership_fact_type(representation_type(t))
 fact_sequence_length=(@s:FactState value:SequenceWord t:SequenceWord):>SequenceWord=>{
     if tkind(representation_type(t)) =? 'fixed' {return fact_constant(@s fixed_len(representation_type(t)))}
     fact_project(@s value (-1) false T_INT)
@@ -157,6 +157,11 @@ fact_sequence_select=(n:SequenceWord @s:FactState values:array<int64> kind:Seque
         let expected=fact_sequence_length(@s values[values.length - 1] ntype(kid(n nkids(n) - 1)))
         fact_nd_need(n @s 'eq' expected count "replacement length equals selected element count");
     }
+    # (an element's copy and drop hooks may change anything: only the indexes are known)
+    if fact_sequence_hooks(t) {
+        fact_path_call_effects(n @s)
+        return fact_fresh(@s ntype(n))
+    }
     if not read {
         let route=fact_receiver_route(n @s)
         let target=kid(n 0)
@@ -177,7 +182,7 @@ fact_sequence_select=(n:SequenceWord @s:FactState values:array<int64> kind:Seque
 fact_sequence_store=(n:SequenceWord @s:FactState at:SequenceWord reason:FactReason):>void=>$unsafe {
     let route=fact_receiver_route(n @s)
     let held=fact_route_values(@s route)
-    if held.length =? 0 {fact_path_call_effects(n @s); return}
+    if held.length =? 0 or fact_sequence_hooks(ntype(kid(n 0))) {fact_path_call_effects(n @s); return}
     let t=ntype(kid(n 0))
     let length=fact_sequence_length(@s held[held.length - 1] t)
     let target=kid(n 0)
