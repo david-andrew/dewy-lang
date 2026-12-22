@@ -27,6 +27,28 @@ REJECTED['uint64_numerator_high'] = RATIO % ('v >? 0 and u <? 0xffffffffffffff00
 ACCEPTED['uint64_numerator_positive'] = RATIO % ('v >? 0 and u >? 0 and u <? 9', '3 1'), '1/3\n'
 ACCEPTED['uint64_numerator_nonzero'] = RATIO % ('v >? 0 and u not=? 0', '3 1'), '1/3\n'
 
+# A policy conversion or a cast takes its operand's node, and the division's obligation
+# stayed behind on the old one: `w64(k % a)` compiled with no nonzero-divisor check.
+DIVIDE = '''w64:type = int64<overflow='wrap'>
+i64s:type = int64<overflow='saturate'>
+i32w:type = int32<overflow='wrap'>
+f = (k:int a:uint8) => {
+    if k >? 1 {k = k + 1}
+    if %s {
+        a = a // 2
+        let r = %s
+        printl(r)
+    }
+}
+main = () => { f(7 %s) }
+'''
+MOVED = {'wrap_mod': 'w64(k % a)', 'wrap_div': 'w64(k // a)', 'narrow_wrap': 'i32w(k % a)',
+         'saturate': 'i64s(k % a)', 'nested': 'w64(i64s(k % a))', 'block': 'w64({k % a})',
+         'cast_int': '(k % a) as int', 'int_of_int': 'int(k // a)', 'optional': '{let o:w64|none = w64(k % a)  o ?? 1}'}
+for name, value in MOVED.items():
+    REJECTED[f'divisor_moved_{name}'] = DIVIDE % ('a >? 0', value, 1)
+    ACCEPTED[f'divisor_moved_{name}'] = DIVIDE % ('a >? 1', value, 8), '2\n' if '//' in value else '0\n'
+
 
 @pytest.mark.parametrize('name', REJECTED)
 def test_rejects_the_wrong_claim(compiler, tmp_path, name):

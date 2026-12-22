@@ -19,6 +19,9 @@ FRACTION = '''parent = (j:int64):>int64 => {
 }
 main = () => printl(parent(int64.min))
 '''
+# The writes that leave their value known: after any other the divisor may also be zero.
+STORED = ('x = bad', 'let p = @x; p = bad', 'let other = bad; [x other] = [other x]',
+          'let copy = x; copy = bad; x = copy', 'let a = [x]; a.extend(a); a[1] = bad; x = a[1]')
 
 
 @pytest.mark.parametrize('write', WRITES)
@@ -28,6 +31,8 @@ main = () => printl(parent(int64.min))
     (FRACTION, 'divisor', 'int64', '1', 'fit'),
 ], ids=['bytes', 'shift', 'parent'])
 def test_changed_operand(compiler, tmp_path, write, src, subject, ty, bad, error):
+    if subject == 'divisor' and write not in STORED:
+        error = 'cannot prove divisor is nonzero'
     rejected(compiler, tmp_path, mutation(src, subject, ty, bad, write), error)
 
 

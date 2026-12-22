@@ -63,7 +63,6 @@ exact_stores: {int: int} = {}
 exact_candidate_nodes: int[]
 exact_measure_on = false
 ref_narrowing: {int: int} = {}
-fact_divisors: {int: int} = {}
 fact_requests: FactRequest[]
 refine_requests: FactRequest[]
 str_sets: str[][] = [[], ["a", "b"], ["a", "b", "c"], ["c", "x"], ["x", "y"]]

@@ -131,6 +131,8 @@ let lambda_self_pos:int64=0
 let pending_set_node:int64=0
 let pending_set_count:int64=0
 PsiteWord:type=int64<overflow='wrap'>
+# (divisions that need a nonzero divisor, by node: 1, or 2 for a remainder; psite_move keeps them)
+let fact_divisors:dict<int64 int64>=[]
 let live_psite_fn:PsiteWord=0
 let psite_cur_tail:PsiteWord=0
 # The `defer` bodies being checked, innermost last: pairs of the context and the loop depth at the
@@ -265,7 +267,16 @@ psite_note=(n:PsiteWord):>void=>$unsafe {
     if f >? 0 {psite_note_slow(f n)}
 }
 
+# (node from_n's content now lives at to_n: its panic site, and the nonzero-divisor
+# obligation of a division, go along)
 psite_move=(from_n:PsiteWord to_n:PsiteWord):>void=>$unsafe {
+    if fact_divisors.length >? 0 and to_n >? 0 {
+        let kind=fact_divisors.get(int64(from_n))
+        if kind not=? none {
+            fact_divisors.remove(int64(from_n));
+            fact_divisors[to_n]=kind ?? 0
+        }
+    }
     let f=live_psite_fn
     if f <=? 0 {return}
     let cur:PsiteWord=PsiteWord(psite_head.ptr[f])
