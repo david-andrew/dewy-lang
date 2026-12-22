@@ -5466,6 +5466,13 @@ fc_lazy=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     if refine_active and ownership_decls.length =? 0 {return fact_fresh(@s ntype(n))}
     fc_opaque_fallback(n @s)
 }
+# A generator's step: its caller runs until the next pull, and may write every place other
+# code reaches. The generator's own locals and copies keep their facts. O(exposed places).
+fc_yield=(n:CaptureWord @s:FactState):>int64=>$unsafe {
+    fact_capture(CaptureWord(nodes.ptr[n].a) @s);
+    fact_forget(@s n 'call')
+    0
+}
 fc_dotname=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     if n <? -999999 {return fc_dotname(0 @s)}
     if tkind(ntype(n)) =? 'enum_' and simple_enum(ntype(n)) {
@@ -5639,7 +5646,7 @@ fact_capture_value_body=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$u
 fact_capture_value_live=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
     let k=nodes.ptr[n].kind
     if (mark & (FACT_MEMBER | FACT_VALUE)) =? FACT_MEMBER {
-        let control=match k { <'index'|'block'|'if_'|'iflet'|'match_'|'while_'|'for_'|'return_'|'break_'|'continue_'|'and_'|'or_'|'coalesce'> => true _ => false }
+        let control=match k { <'index'|'block'|'if_'|'iflet'|'match_'|'while_'|'for_'|'return_'|'break_'|'continue_'|'and_'|'or_'|'coalesce'|'yield_'> => true _ => false }
         # An ignored boolean result can still advance a borrowed cursor.
         if k =? 'call' and fact_call_facts_on and nodes.ptr[n].aux =? 0 and ntype(n) =? T_BOOL and checked_call_mutmask(n) =? 1 {return fc_call(n @s)}
         if not control {return fact_slice_capture(n @s)}
@@ -5652,6 +5659,7 @@ fact_capture_value_live=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$u
         }
         <'float_lit'|'null_lit'|'hole'> => 0
         <'lazy_'> => fc_lazy(n @s)
+        <'yield_'> => fc_yield(n @s)
         <'dotname'> => fc_dotname(n @s)
         <'none_lit'> => fc_none_lit(n @s)
         <'str_lit'> => fc_str_lit(n @s)

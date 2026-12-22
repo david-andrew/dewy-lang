@@ -277,3 +277,42 @@ main = () => {{
 }}
 '''
     assert outputs(compiler, tmp_path, 'looped', source) == [['a1b2c3']] * 3
+
+
+def pulled_program(body, consumer):
+    return f'''
+let gs:array<int64> = [1 2 3]
+let k:int64 = 0
+let o:array<int64> | none = [1 2]
+gen = (n:int64):>generator<int64> => lazy {{
+    {body}
+}}
+main = () => {{
+    let t:int64 = 0
+    loop v in gen(4) {{ {consumer}; t = (t * 10 + v % 10) % 1000003 }}
+    printl(t)
+}}
+'''
+
+
+@pytest.mark.parametrize('body,consumer', [
+    ('if gs.length >? 2 { loop i in [0..n) { gs[2] } }', 'gs = [9]'),
+    ('if gs.length >? 2 { gs[2]  gs[2] }', 'gs = [9]'),
+    ('if gs.length >? 2 { gs[2]  gs[2] }', 'if gs.length >? 0 {gs.pop();}'),
+    ('loop i in [0..gs.length) { gs[i] }', 'gs = [9]'),
+    ('if k >=? 0 and k <? 3 { let ys:array<int64> = [1 2 3]; loop i in [0..n) { ys[k] } }', 'k = 9'),
+    ('let ys:array<int64> = [1 2 3]\n    k = 1\n    loop i in [0..n) { ys[k] }', 'k = 9'),
+])
+def test_fact_kept_over_a_yield(compiler, tmp_path, body, consumer):
+    built = build(compiler, tmp_path, 'pulled', pulled_program(body, consumer))
+    assert built.returncode != 0 and 'cannot prove index is in bounds' in built.stderr, built.stderr
+
+
+@pytest.mark.parametrize('body,consumer,expected', [
+    ('loop i in [0..n) { if gs.length >? 2 { gs[2] } else { 7 } }', 'gs = [9]', '3777'),
+    ('let ys:array<int64> = [1 2 3]; if n <? 5 { loop i in [0..n) { if i <? 3 { ys[i]  ys[i] } } }', 'k = 9', '112233'),
+    ('let was = k; if was >=? 0 and was <? 3 { let ys:array<int64> = [1 2 3]; loop i in [0..n) { ys[was] } }', 'k = 9', '1111'),
+    ('loop x in @gs { x }', 'gs = [9]', '1'),
+])
+def test_fact_tested_again_after_a_yield(compiler, tmp_path, body, consumer, expected):
+    assert outputs(compiler, tmp_path, 'pulled', pulled_program(body, consumer)) == [[expected]] * 3
