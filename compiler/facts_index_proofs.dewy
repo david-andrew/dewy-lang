@@ -2,7 +2,7 @@ $runtime_checks
 from p"integer_conversions.dewy" import (integer_constant)
 from p"expression_types.dewy" import (ntype)
 from p"ast.dewy" import (NF_INCLUSIVE NF_STEP NF_U64 has_flag kid kid2 kid_c kid_d lists nkids nkids2 nodes)
-from p"check.dewy" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_MUTPARAM LF_RESIZED LF_SHARED locals)
+from p"check.dewy" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_MUTPARAM LF_RESIZED LF_SHARED LF_VALUECAP locals)
 from p"checked_eval.dewy" import (cx_token)
 from p"expr.dewy" import (CV IN)
 from p"facts.dewy" import (array_len_expr len_of_local lower_length_guards nonneg_limits nonneg_locals positive_epoch safe_index positive_cache positive_stamp positive_bounds_fn positive_bounds fact_storage_cache)
@@ -227,7 +227,11 @@ same_value=(x:IndexWord y:IndexWord):>bool=>$unsafe {
     if k =? 'int_lit' {return nodes.ptr[x].ival =? nodes.ptr[y].ival}
     if k =? 'ident' {
         if nodes.ptr[x].aux not=? int32(1) or nodes.ptr[y].aux not=? int32(1) or nodes.ptr[x].sym not=? nodes.ptr[y].sym {return false}
-        return IndexWord(locals.ptr[IndexWord(nodes.ptr[x].sym)].flags) & LF_ASSIGNED =? 0
+        # (`p` of `let p = @m`, or a local captured as a place, may change where its own name is
+        # never written; one captured by value is a copy)
+        let l=IndexWord(nodes.ptr[x].sym)
+        let fl=IndexWord(locals.ptr[l].flags)
+        return stable_loop_index(l) or fl & LF_VALUECAP not=? 0 and fl & (LF_ASSIGNED | LF_ALIAS | LF_BYREF | LF_ADDR) =? 0 and not is_shared(l)
     }
     if k =? 'binary' {
         let op=cx_token(IndexWord(node_op(nodes.ptr[x].op_ext)))

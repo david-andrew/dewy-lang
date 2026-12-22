@@ -5,6 +5,8 @@ arrays, is a write to the array it names. The storage summary (facts_index_proof
 sharing summary (lower_uniqueness.dewy) missed those, so a loop kept an old data pointer or wrote
 into storage another value shared.
 STEPS: a table's step under a wrapping conversion is another, much larger number.
+LENGTHS: a runtime check left out because an array was made `fill(0 p)` long, where `p` names a
+variable that changed since.
 """
 import subprocess
 
@@ -147,3 +149,63 @@ def test_table_step_that_is_no_small_number(compiler, tmp_path, k, step):
 ])
 def test_table_step_that_is_small(compiler, tmp_path, k, step, runs, expected):
     assert outputs(compiler, tmp_path, 'table', table_program(k, step, runs)) == [[expected]] * 3
+
+
+def filled_program(setup, count):
+    return f'''$runtime_checks
+f = (n:int64):>int64 => {{
+    let m = n
+    {setup}
+    let s = 0
+    loop i in [0..{count}) {{ s += xs[i] }}
+    s
+}}
+main = () => {{ printl(f(3)) }}
+'''
+
+
+@pytest.mark.parametrize('setup,count', [
+    ('let p = @m; let xs = fill(0 p); m = 100000', 'p'),
+    ('let p = @m; let q = @p; let xs = fill(0 q); m = 100000', 'q'),
+    ('let p = @m; let xs = fill(0 p + 1); m = 100000', 'p + 1'),
+])
+def test_length_named_by_a_place_that_changed(compiler, tmp_path, setup, count):
+    for flags in ([], ['--release'], ['--internal-proof-check']):
+        built = build(compiler, tmp_path, 'filled', filled_program(setup, count), *flags)
+        assert built.returncode == 0, built.stderr
+        ran = subprocess.run([str(tmp_path / 'filled')], capture_output=True, text=True, timeout=patience(30))
+        assert ran.returncode != 0 and 'proof violated' not in ran.stderr + ran.stdout, (flags, ran)
+
+
+@pytest.mark.parametrize('setup,count', [
+    ('let xs = fill(0 m)', 'm'), ('let p = @m; let xs = fill(0 p)', 'p'), ('let xs = fill(0 n); m = 100000', 'n'),
+])
+def test_length_named_by_a_place_that_did_not(compiler, tmp_path, setup, count):
+    assert outputs(compiler, tmp_path, 'filled', filled_program(setup, count)) == [['0']] * 3
+
+
+def split_program(captures, before=''):
+    return f'''$runtime_checks
+put = (@xs:array<int64> v:int64):>void => {{ loop i in [0..xs.length) {{ xs[i] = v }} }}
+split = (@arr:array<int64> mid0:int64):>void => {{
+    let mid = mid0
+    {before}
+    let _r = parallel_range(2 ({captures} k:int64):>int64 => {{
+        if k =? 0 {{ put(@arr[..mid) 1) }} else {{ put(@arr[mid..] 2) }}
+        return 0
+    }})
+}}
+main = () => {{ let xs:array<int64> = [0 0 0 0 0]; split(@xs 2); printl(xs) }}
+'''
+
+
+@pytest.mark.parametrize('before,expected', [
+    ('', '[1 1 2 2 2]'), ('mid = 1', '[1 2 2 2 2]'), ('let q = @mid; q = 1', '[1 2 2 2 2]'),
+])
+def test_split_at_a_captured_copy(compiler, tmp_path, before, expected):
+    assert outputs(compiler, tmp_path, 'split', split_program('$capture @arr', before)) == [expected.split()] * 3
+
+
+def test_split_at_a_captured_place(compiler, tmp_path):
+    built = build(compiler, tmp_path, 'split', split_program('$capture @arr $capture @mid'))
+    assert built.returncode != 0 and 'may change overlapping parts' in built.stderr, built.stderr
