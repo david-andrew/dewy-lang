@@ -453,6 +453,47 @@ f = (@q:array<array<int>>) => { if q.length =? 2 { q[[true true]] = [5] }  print
 main = () => { let q = [[0] [0]]  f(@q) }
 '''
 
+# Values stored through a range or index list owe a self-length array's bound.
+PROGRAMS += r'''
+### pick-self-val !
+f = (@p:array<int64<v => v <? p.length>>) => { if p.length >? 1 {p[[1]] = 9}  printl(p) }
+main = () => { let q:array<int64<v => v <? q.length>> = [0 0]  f(@q) }
+### range-self !
+f = (@p:array<int64<v => v <? p.length>>) => { if p.length >? 1 {p[0..2) = 9}  printl(p) }
+main = () => { let q:array<int64<v => v <? q.length>> = [1 1]  f(@q) }
+### range-self2 !
+f = (@p:array<int64<v => v <? p.length>>) => { if p.length >? 1 {p[0..2) = [0 9]}  printl(p) }
+main = () => { let q:array<int64<v => v <? q.length>> = [1 1]  f(@q) }
+### mask-self !
+f = (@p:array<int64<v => v <? p.length>>) => { if p.length =? 2 {p[[true false]] = 9}  printl(p) }
+main = () => { let q:array<int64<v => v <? q.length>> = [1 1]  f(@q) }
+### self-local !
+main = () => { let q:array<int64<v => v <? q.length>> = [0 0]  q[0..2) = 9  printl(q) }
+### self-local-arr !
+main = () => { let q:array<int64<v => v <? q.length>> = [0 0]  q[0..2) = [0 9]  printl(q) }
+### self-step !
+main = () => { let q:array<int64<v => v <? q.length>> = [0 0 0]  q[0,2..2] = 9  printl(q) }
+### alias-range !
+main = () => { let q:array<int64<v => v <? q.length>> = [0 0]  let r = @q  r[0..2) = 9  printl(q) }
+### alias-pick !
+main = () => { let q:array<int64<v => v <? q.length>> = [0 0]  let r = @q  r[[1]] = 9  printl(q) }
+### clos-range !
+main = () => { let q:array<int64<v => v <? q.length>> = [0 0]  let g = ($capture @q):>void => { if q.length >? 1 { q[0..2) = 9 } }  g()  printl(q) }
+### field-self !
+R:type = [ix:array<int64<(>=? 0) (<? ix.length)>>]
+main = () => { let r = R[[0 1]]  r.ix[0..2) = 9  printl(r.ix) }
+### self-local-ok = [1/1]
+main = () => { let q:array<int64<v => v <? q.length>> = [0 0]  q[0..2) = 1  printl(q) }
+### self-local-arr-ok = [1/0]
+main = () => { let q:array<int64<v => v <? q.length>> = [0 0]  q[0..2) = [1 0]  printl(q) }
+### field-self-ok = [1/1]
+R:type = [ix:array<int64<(>=? 0) (<? ix.length)>>]
+main = () => { let r = R[[0 1]]  r.ix[0..2) = 1  printl(r.ix) }
+### pick-self-ok = [1/0]
+f = (@p:array<int64<v => v <? p.length>>) => { if p.length >? 1 {p[[1]] = 0}  printl(p) }
+main = () => { let q:array<int64<v => v <? q.length>> = [1 1]  f(@q) }
+'''
+
 
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2:], source)

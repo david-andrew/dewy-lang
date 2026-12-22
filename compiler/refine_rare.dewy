@@ -1405,12 +1405,43 @@ ref_holder_mark=(tn:int64 name:int64):>void=>$unsafe {
     nodes.push(nodes.ptr[tn])
     nodes.ptr[tn]=Node(kind='trefined' pos=nodes.ptr[inner].pos a=int32(inner) name=int32(name))
 }
+# `xs[a..b) = v`, `xs[picks] = v` and `xs[mask] = v` of a self-length array keep its length, so
+# only the stored values owe its bound: each operand runs once, in its written order, and the
+# value (or every element of the replacement) is checked before the store. O(operands).
+ref_self_select=(@args:array<int64> ptypes:array<int64> written:array<int64>):>RefArrayCall=>$unsafe {
+    let out=RefArrayCall()
+    let place=args[0]
+    let t=prune(refine_storage(place ntype(place)))
+    if not ref_self_active or not ref_self_contract(t) {return out}
+    loop source in written {
+        let a=unnamed(source)
+        loop i in [1..args.length) {
+            if args[i] not=? a {continue}
+            let k=nodes.ptr[a].kind
+            finish_arg(a ptypes[i] false)
+            if k not=? 'int_lit' and k not=? 'bool_lit' {args[i]=capture_value(a representation_type(ptypes[i]) @out.before)}
+            break
+        }
+    }
+    let checked=copy_checked(args[args.length - 1])
+    if tkind(representation_type(ntype(checked))) =? 'array' {
+        refine_coerce(checked ref_sib_extension(t));
+        nodes.ptr[checked].b=int32(ref_holder_place(place))
+    }
+    else {ref_self_value(checked t 0 place)}
+    out.before.push(bc_stmt(checked nodes.ptr[checked].pos))
+    out.place=place
+    out.candidate=-1
+    out
+}
 # Library array mutations on refined storage use the same private-candidate
 # boundary as intrinsic mutations; ref_array_call_finish publishes the candidate.
 ref_array_call_prepare=(decl:int64 @args:array<int64> ptypes:array<int64> written:array<int64>):>RefArrayCall=>$unsafe {
     let out=RefArrayCall()
     if args.length =? 0 or not pos_in_lib(nodes.ptr[decl].pos) {return out}
     let name=name_of(RefineRareWord(nodes.ptr[decl].name))
+    let select=name =? "__put" or name =? "__put_indices" or name =? "__put_mask" or name =? "__dewy_put_slice"
+    if select {return ref_self_select(@args ptypes written)}
     if name not=? "__dewy_insert" and name not=? "swap" and name not=? "reverse" and name not=? "sort" and name not=? "sort_by" and name not=? "sort_with" {return out}
     let place=args[0]
     let t=prune(refine_storage(place ntype(place)))
