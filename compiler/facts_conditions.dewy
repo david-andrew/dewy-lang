@@ -1251,8 +1251,8 @@ fact_either_from_snap=(@s:FactState x:ConditionWord snap_x:FactLeafSnap x_truth:
 }
 # A grouped leaf captured again in the joined state: a pure comparison, which reads no index
 # (its bound would be a new obligation there) and calls nothing. Each leaf's implication holds
-# by itself (a refuted `y and (x1 or x2)` refutes `y and x1`), so an impure one is only
-# skipped. O(leaf syntax), at most 16 nodes.
+# by itself (a refuted `y and (x1 or x2)` refutes `y and x1`), so one that reads an index is
+# only skipped. O(leaf syntax), at most 16 nodes.
 fact_either_leaf_pure=(leaf:ConditionWord membership_owner:bool):>bool=>$unsafe {
     if nodes.ptr[leaf].kind not=? 'binary' or not fact_comparison_raw(node_op(nodes.ptr[leaf].op_ext)) {return false}
     let budget:ConditionWord=16
@@ -1267,9 +1267,18 @@ fact_either_leaf_pure=(leaf:ConditionWord membership_owner:bool):>bool=>$unsafe 
     }
     fact_cond_pure_no_var2(leaf 0 0 -1 false membership_owner @budget)
 }
+# `if (x1 or x2) and y return` leaves, for each xi, `not xi or not y`, so a
+# later `if x1` knows `not y` (and dually `if not ((x1 and x2) or y)`). The
+# grouped side's pure comparison leaves are captured again in the joined
+# state s, where their operands hold the same values (no test writes); at
+# most 8 records are kept. Only when an if's branch leaves or has an else wants it.
+# O(leaves), at most 4.
 fact_either_grouped_snap=(@s:FactState grouped:ConditionWord single:ConditionWord snap_single:FactLeafSnap sense:bool single_truth:bool membership_owner:bool):>void=>$unsafe {
     let dual=if sense {'or_'} else {'and_'}
     if nodes.ptr[grouped].kind not=? dual {return}
+    # (a leaf that writes, `i >? 2 or {i = 9  false}`, changes what the others would read again)
+    let pure:ConditionWord=64
+    if not fact_cond_pure_no_var2(grouped 0 0 0 false membership_owner @pure) {return}
     let leaves:array<int64>=[]
     if not fact_cond_flatten(grouped (not sense) membership_owner @leaves) or leaves.length >? 4 {return}
     loop leaf in leaves {
@@ -1295,25 +1304,6 @@ fact_either=(@s:FactState x:ConditionWord @xs:FactState x_truth:bool y:Condition
     # (not p implies q, not q implies p)
     fact_implication(@s [fact_inverse(p[0]) p[1] p[2] p[3] p[4]] q)
     fact_implication(@s [fact_inverse(q[0]) q[1] q[2] q[3] q[4]] p)
-}
-# `if (x1 or x2) and y return` leaves, for each xi, `not xi or not y`, so a
-# later `if x1` knows `not y` (and dually `if not ((x1 and x2) or y)`). The
-# grouped side's pure comparison leaves are captured again in the joined
-# state s, as their operands hold the same values there; fact_either keeps at
-# most 8 records. Only when an if's branch leaves or has an else wants it.
-# O(leaves), at most 4.
-fact_either_grouped=(@s:FactState grouped:ConditionWord single:ConditionWord @single_state:FactState sense:bool single_truth:bool membership_owner:bool):>void=>$unsafe {
-    let dual=if sense {'or_'} else {'and_'}
-    if nodes.ptr[grouped].kind not=? dual {return}
-    let leaves:array<int64>=[]
-    if not fact_cond_flatten(grouped (not sense) membership_owner @leaves) or leaves.length >? 4 {return}
-    loop leaf in leaves {
-        if not s.live {return}
-        if not fact_either_leaf_pure(leaf membership_owner) {continue}
-        let v=fact_capture(leaf @s)
-        let leaf_state=s
-        fact_either(@s v @leaf_state (not sense) single @single_state single_truth)
-    }
 }
 # Leaf v (captured in state vs) at truth as (op, left kind, left, right
 # kind, right): kind 0 a value present in s, kind 1 a constant; op eof when

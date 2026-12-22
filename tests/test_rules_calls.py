@@ -73,6 +73,30 @@ REJECTED['all_test_replaces_rows'] = ALL % ('r.length =? n and grow(@g)', '[1 2]
 ACCEPTED['all_test_pure'] = ALL % ('r.length =? n and r.length <? 9', '[4 5]', 2), '5\n'
 
 
+# `if c and (i >? 2 or low(@i)) {return}` leaves "c implies i <= 2", read again after the
+# join: a test in the group that writes i changed what it compared.
+GROUP = '''let k:int64 = 0
+low = (@i:int64):>bool => {i = 9  false}
+high = (@i:int64):>bool => {i = 9  true}
+low_k = ():>bool => {k = 9  false}
+f = (xs:array<int64 length=3> i:int64 c:bool d:bool):>int64 => {
+    if i <? 0 {return 0}
+    k = i
+    if %s {return 0}
+    if i >=? 0 and k >=? 0 and %s {return xs[%s]}
+    0
+}
+main = () => { printl(f([4 5 6] 1 %s false)) }
+'''
+REJECTED['group_writes_right'] = GROUP % ('c and (i >? 2 or low(@i))', 'c', 'i', 'true')
+REJECTED['group_writes_left'] = GROUP % ('(i >? 2 or low(@i)) and c', 'c', 'i', 'true')
+REJECTED['group_writes_in_block'] = GROUP % ('c and (i >? 2 or {i = 9  false})', 'c', 'i', 'true')
+REJECTED['group_writes_negated'] = GROUP % ('not (c or (i <=? 2 and high(@i)))', 'not c', 'i', 'false')
+REJECTED['group_writes_global'] = GROUP % ('c and (k >? 2 or low_k())', 'c', 'k', 'true')
+ACCEPTED['group_pure'] = GROUP % ('c and (i >? 2 or d)', 'c', 'i', 'true'), '5\n'
+ACCEPTED['group_pure_left'] = GROUP % ('(i >? 2 or d) and c', 'c', 'i', 'true'), '5\n'
+
+
 @pytest.mark.parametrize('name', REJECTED)
 def test_rejects_the_wrong_claim(compiler, tmp_path, name):
     rejected(compiler, tmp_path, REJECTED[name], 'cannot prove')
