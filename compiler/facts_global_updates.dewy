@@ -1,0 +1,396 @@
+$runtime_checks
+from p"ast.jo" import (has_flag kid lists nkids nodes NF_SPREAD)
+from p"check.dewy" import (FK_NORMAL LF_ALIAS LF_ASSIGNED LF_BYREF LF_MUTPARAM LF_VALUEPARAM fns globals init_fns locals main_fn)
+from p"expr.dewy" import (CV_fixed_store CV_int_)
+from p"expression_types.dewy" import (ntype)
+from p"facts_preconds.dewy" import (fact_precond_build_graph fact_precond_escaped fact_precond_exported)
+from p"isolation_ops.dewy" import (iso_child_p)
+from p"node_store.dewy" import (node_op)
+from p"ownership.dewy" import (ownership_hooks)
+from p"refinement_types.dewy" import (FactBound)
+from p"string_domains.dewy" import (domain_leaf)
+from p"types.jo" import (T_MATH_INT T_U64 is_int prune types)
+from p"checks_thin_expr.dewy" import (oversized_literal)
+from p"util.jo" import (name_of pos_in_lib)
+from p"@lib/core/str.jo" import (starts_with)
+
+# A module integer that functions update, `trace=trace*10+tag`, holds only the values its
+# updates can reach in the number of times they can run. Each write is `g = e`, `g += e` or
+# `g -= e`, e built from integer literals, g itself and parameters every call passes a
+# literal; each runs at most (its function's call count) x (its enclosing literal loops'
+# trip counts) times. A function's call count adds its direct calls' counts; main and module
+# initializers run once. Anything else is unbounded: recursion, a function used as a value or
+# called by the library, a hook (`__name__`, `$`, ownership), a lambda, a function no call
+# names (a test, a constructor), a call in any other loop. Writes outside such forms or a
+# raw address refuse the global; a top-level write runs once, in its module's initializer. The hull starts at the initializer and
+# zero (a helper may run before the declaration) and grows one update round at a time.
+# Evidence for the obligation report only, read in `$runtime_checks` bodies (facts_routes):
+# a build keeps those checks and never pays for the walk.
+# Demanded per global; one O(program AST) walk, built once; O(writes x rounds) per global.
+
+const GU_INF:int64=1099511627776
+const GU_LIM:int64=4611686018427387904
+const GU_ROUNDS:int64=4096
+
+GuWrite:type=[
+    fn:int64=0
+    rhs:int64=0
+    op:int64=0
+    mult:int64=0
+]
+
+let gu_ready:bool=false
+# Direct calls by callee, as lists threaded through flat arrays: the first call's
+# index in gu_head, the next in gu_next (-1 ends it).
+let gu_head:dict<int64 int64>=dict<int64 int64>()
+let gu_next:array<int64>=[]
+let gu_caller:array<int64>=[]
+let gu_mult:array<int64>=[]
+let gu_node:array<int64>=[]
+let gu_whead:dict<int64 int64>=dict<int64 int64>()
+let gu_wnext:array<int64>=[]
+let gu_wlist:array<GuWrite>=[]
+let gu_refused:dict<int64 bool>=dict<int64 bool>()
+let gu_counts:dict<int64 int64>=dict<int64 int64>()
+let gu_visiting:dict<int64 bool>=dict<int64 bool>()
+let gu_bounds:dict<int64 FactBound>=dict<int64 FactBound>()
+
+fact_global_updates_reset=():>void=>{
+    if not gu_ready and gu_bounds.length =? 0 {return}
+    gu_ready=false
+    gu_head=dict<int64 int64>()
+    gu_next=[]
+    gu_caller=[]
+    gu_mult=[]
+    gu_node=[]
+    gu_whead=dict<int64 int64>()
+    gu_wnext=[]
+    gu_wlist=[]
+    gu_refused=dict<int64 bool>()
+    gu_counts=dict<int64 int64>()
+    gu_visiting=dict<int64 bool>()
+    gu_bounds=dict<int64 FactBound>()
+}
+
+gu_sat_mul=(a:int64 b:int64):>int64=>{
+    if a <=? 0 or b <=? 0 {return 0}
+    if a >=? GU_INF or b >=? GU_INF or a >? GU_INF // b {return GU_INF}
+    min(a * b GU_INF)
+}
+gu_sat_add=(a:int64 b:int64):>int64=>min(min(a GU_INF) + min(b GU_INF) GU_INF)
+
+# An integer literal, possibly negated or converted: [true value], else [false 0].
+gu_literal=(e0:int64):>[bool int64]=>$unsafe {
+    let e=e0
+    let negate=false
+    loop e >? 0 {
+        let k=nodes.ptr[e].kind
+        if k =? 'conv' and (nodes.ptr[e].aux =? int32(CV_int_) or nodes.ptr[e].aux =? int32(CV_fixed_store)) {e=int64(nodes.ptr[e].a); continue}
+        if k =? 'unary' and node_op(nodes.ptr[e].op_ext) =? int32(59) {negate=not negate; e=int64(nodes.ptr[e].a); continue}
+        break
+    }
+    if e <=? 0 or nodes.ptr[e].kind not=? 'int_lit' or oversized_literal(e) {return [false 0]}
+    let v=nodes.ptr[e].ival
+    if v >? GU_LIM or v <? -GU_LIM {return [false 0]}
+    let value=if negate {-v} else {v}
+    [true value]
+}
+
+# At most how many times a `loop x in it` body runs: a literal range or array literal.
+gu_trip=(it:int64):>int64=>$unsafe {
+    if it <=? 0 {return GU_INF}
+    let k=nodes.ptr[it].kind
+    if k =? 'range' and nodes.ptr[it].a not=? 0 and nodes.ptr[it].b not=? 0 {
+        let [ok_a a]=gu_literal(int64(nodes.ptr[it].a))
+        let [ok_b b]=gu_literal(int64(nodes.ptr[it].b))
+        if not ok_a or not ok_b {return GU_INF}
+        let span=if b >=? a {b - a} else {a - b}
+        return min(span + 1 GU_INF)
+    }
+    if k =? 'array' and nodes.ptr[it].a =? 0 and nodes.ptr[it].b =? 0 and nodes.ptr[it].aux =? 0 {
+        loop i in [0..nkids(it)) {
+            if has_flag(kid(it i) NF_SPREAD) {return GU_INF}
+        }
+        return nkids(it)
+    }
+    GU_INF
+}
+
+gu_global_ident=(e:int64):>int64=>$unsafe {
+    if e >? 0 and nodes.ptr[e].kind =? 'ident' and nodes.ptr[e].aux =? int32(2) {int64(nodes.ptr[e].sym)} else {0}
+}
+
+gu_build=():>void=>$unsafe {
+    if gu_ready {return}
+    gu_ready=true
+    let work:array<int64>=[]
+    let mults:array<int64>=[]
+    let lhs:array<bool>=[]
+    loop f in [1..fns.length) {
+        if fns.ptr[f].state not=? 2 or fns.ptr[f].body =? 0 {continue}
+        let d=int64(fns.ptr[f].decl)
+        if d not=? 0 and pos_in_lib(nodes.ptr[d].pos) {continue}
+        work.clear()
+        mults.clear()
+        lhs.clear()
+        work.push(int64(fns.ptr[f].body))
+        mults.push(1)
+        lhs.push(false)
+        loop work.length >? 0 {
+            let n=work.pop()
+            let m=mults.pop()
+            let written=lhs.pop()
+            if n <=? 0 {continue}
+            let k=nodes.ptr[n].kind
+            if k =? 'lambda' {continue}
+            if k =? 'ident' {
+                let g=gu_global_ident(n)
+                if g >? 0 and written {gu_refused[g]=true}
+                continue
+            }
+            if k =? 'addr' {
+                let g=gu_global_ident(int64(nodes.ptr[n].a))
+                if g >? 0 {gu_refused[g]=true}
+            }
+            if k =? 'call' and nodes.ptr[n].aux =? int32(0) and nodes.ptr[n].sym >? 0 {
+                let callee=int64(nodes.ptr[n].sym)
+                gu_next.push(gu_head.get(callee) ?? -1)
+                gu_head[callee]=gu_caller.length
+                gu_caller.push(f)
+                gu_mult.push(m)
+                gu_node.push(n)
+            }
+            if k =? 'assign' {
+                let a=int64(nodes.ptr[n].a)
+                let g=gu_global_ident(a)
+                if g >? 0 {
+                    let op=int64(node_op(nodes.ptr[n].op_ext))
+                    if nodes.ptr[n].aux not=? 0 or (op not=? 47 and op not=? 48 and op not=? 49) {gu_refused[g]=true}
+                    else {
+                        gu_wnext.push(gu_whead.get(g) ?? -1)
+                        gu_whead[g]=gu_wlist.length
+                        gu_wlist.push(GuWrite(f int64(nodes.ptr[n].b) op m))
+                    }
+                    work.push(int64(nodes.ptr[n].b))
+                    mults.push(m)
+                    lhs.push(false)
+                    continue
+                }
+                work.push(a)
+                mults.push(m)
+                lhs.push(true)
+                work.push(int64(nodes.ptr[n].b))
+                mults.push(m)
+                lhs.push(false)
+                continue
+            }
+            # (a body's count: a literal loop's trip count times, any other loop unbounded)
+            let unbounded=k =? 'while_' or k =? 'loopx' or k =? 'record_loop' or k =? 'reflect_scope' or k =? 'lazy_' or k =? 'parallel_region'
+            let inner=if k =? 'for_' {gu_sat_mul(m gu_trip(int64(nodes.ptr[n].a)))} else if unbounded {GU_INF} else {m}
+            let mask=int64(iso_child_p[int64(((nodes.ptr + n) as ptr<uint8>)[0])])
+            if mask <=? 0 {continue}
+            if mask & 1 not=? 0 and nodes.ptr[n].a not=? 0 {
+                work.push(int64(nodes.ptr[n].a))
+                mults.push(if k =? 'for_' {m} else {inner})
+                lhs.push(written)
+            }
+            if mask & 2 not=? 0 and nodes.ptr[n].b not=? 0 {work.push(int64(nodes.ptr[n].b)); mults.push(inner); lhs.push(written)}
+            if mask & 4 not=? 0 and nodes.ptr[n].c not=? 0 {work.push(int64(nodes.ptr[n].c)); mults.push(inner); lhs.push(written)}
+            if mask & 16 not=? 0 {
+                let l0=int64(nodes.ptr[n].list)
+                loop i in [0..int64(nodes.ptr[n].nlist)) {
+                    let c=int64(lists.ptr[l0 + i])
+                    if c not=? 0 {work.push(c); mults.push(inner); lhs.push(written)}
+                }
+            }
+        }
+    }
+}
+
+# Only direct calls run f: an ordinary named program function, no hook, used only by calls.
+gu_plain=(f:int64):>bool=>$unsafe {
+    if f <=? 0 or f >=? fns.length or fns.ptr[f].state not=? 2 or fns.ptr[f].body =? 0 or fns.ptr[f].kind not=? FK_NORMAL {return false}
+    let d=int64(fns.ptr[f].decl)
+    if d =? 0 or pos_in_lib(nodes.ptr[d].pos) {return false}
+    let name=name_of(int64(nodes.ptr[d].name))
+    if name =? "" or starts_with(name "__") or starts_with(name "$") {return false}
+    if ownership_hooks.length >? 0 and ownership_hooks.has(d) {return false}
+    if fact_precond_exported(f) {return false}
+    fact_precond_build_graph()
+    not fact_precond_escaped.has(f)
+}
+
+# At most how many times f runs, GU_INF when unbounded. O(1) after the first ask per function.
+gu_count=(f:int64):>int64=>{
+    let known=gu_counts.get(f)
+    if known not=? none {return known}
+    if gu_visiting.has(f) {return GU_INF}
+    gu_visiting[f]=true
+    let base:int64=0
+    if f =? main_fn {base=1}
+    loop i in init_fns {if i =? f {base=1}}
+    let total=base
+    if base =? 0 and (not gu_plain(f) or not gu_head.has(f)) {total=GU_INF}
+    else {
+        let e=gu_head.get(f) ?? -1
+        loop e >=? 0 and total <? GU_INF {
+            total=gu_sat_add(total gu_sat_mul(gu_count(gu_caller[e]) gu_mult[e]))
+            e=gu_next[e]
+        }
+    }
+    gu_visiting.remove(f);
+    gu_counts[f]=total
+    total
+}
+
+# The values parameter local l of f takes: the literals at its every call.
+gu_param=(f:int64 l:int64):>[bool int64 int64]=>$unsafe {
+    if int64(locals.ptr[l].flags) & (LF_ASSIGNED | LF_MUTPARAM | LF_BYREF | LF_ALIAS) not=? 0 or not gu_plain(f) {return [false 0 0]}
+    let slot:int64=-1
+    let params=fns.ptr[f].params
+    # (a value parameter's own binding, never assigned, holds its parameter's value)
+    let copy=int64(locals.ptr[l].flags) & LF_VALUEPARAM not=? 0 and int64(locals.ptr[l].owner) =? f
+    loop i in [0..params.length) {
+        let p=params[i]
+        if p =? l or copy and locals.ptr[p].name =? locals.ptr[l].name and int64(locals.ptr[p].flags) & (LF_MUTPARAM | LF_BYREF | LF_ALIAS) =? 0 {slot=i}
+    }
+    let e=gu_head.get(f) ?? -1
+    if slot <? 0 or e <? 0 {return [false 0 0]}
+    let lo=GU_LIM
+    let hi=-GU_LIM
+    loop e >=? 0 {
+        let n=gu_node[e]
+        e=gu_next[e]
+        if nkids(n) not=? params.length {return [false 0 0]}
+        let [ok v]=gu_literal(kid(n slot))
+        if not ok {return [false 0 0]}
+        lo=min(lo v)
+        hi=max(hi v)
+    }
+    [true lo hi]
+}
+
+gu_mul_fits=(a:int64 b:int64):>bool=>{
+    if a =? 0 or b =? 0 {return true}
+    let x=if a <? 0 {-a} else {a}
+    let y=if b <? 0 {-b} else {b}
+    x <=? GU_LIM // y
+}
+
+# The values e takes with g in [lo, hi], within f: [ok lo hi], every endpoint within 2^62.
+gu_eval=(e:int64 g:int64 lo:int64 hi:int64 f:int64 depth:int64):>[bool int64 int64]=>$unsafe {
+    let fail:[bool int64 int64]=[false 0 0]
+    if e <=? 0 or depth >? 64 {return fail}
+    let k=nodes.ptr[e].kind
+    if k =? 'conv' {
+        if nodes.ptr[e].aux not=? int32(CV_int_) and nodes.ptr[e].aux not=? int32(CV_fixed_store) {return fail}
+        return gu_eval(int64(nodes.ptr[e].a) g lo hi f depth + 1)
+    }
+    if k =? 'int_lit' {
+        let [ok v]=gu_literal(e)
+        return if ok {[true v v]} else {fail}
+    }
+    if not is_int(prune(ntype(e))) {return fail}
+    if k =? 'ident' {
+        if gu_global_ident(e) =? g {return [true lo hi]}
+        if nodes.ptr[e].aux =? int32(1) and nodes.ptr[e].sym >? 0 {return gu_param(f int64(nodes.ptr[e].sym))}
+        return fail
+    }
+    if k =? 'unary' and node_op(nodes.ptr[e].op_ext) =? int32(59) {
+        let [ok a b]=gu_eval(int64(nodes.ptr[e].a) g lo hi f depth + 1)
+        if not ok {return fail}
+        let nlo=-b
+        let nhi=-a
+        return [true nlo nhi]
+    }
+    if k not=? 'binary' {return fail}
+    let op=node_op(nodes.ptr[e].op_ext)
+    if op not=? int32(58) and op not=? int32(59) and op not=? int32(60) {return fail}
+    let [ok_x xa xb]=gu_eval(int64(nodes.ptr[e].a) g lo hi f depth + 1)
+    if not ok_x {return fail}
+    let [ok_y ya yb]=gu_eval(int64(nodes.ptr[e].b) g lo hi f depth + 1)
+    if not ok_y {return fail}
+    let rlo:int64=0
+    let rhi:int64=0
+    if op =? int32(58) {rlo=xa + ya; rhi=xb + yb}
+    else if op =? int32(59) {rlo=xa - yb; rhi=xb - ya}
+    else {
+        if not gu_mul_fits(xa ya) or not gu_mul_fits(xa yb) or not gu_mul_fits(xb ya) or not gu_mul_fits(xb yb) {return fail}
+        let p1=xa * ya
+        let p2=xa * yb
+        let p3=xb * ya
+        let p4=xb * yb
+        rlo=min(min(p1 p2) min(p3 p4))
+        rhi=max(max(p1 p2) max(p3 p4))
+    }
+    if rlo <? -GU_LIM or rhi >? GU_LIM {return fail}
+    [true rlo rhi]
+}
+
+# The hull of every value module integer g holds, or wide when its updates are not bounded.
+fact_global_update_bound=(g:int64):>FactBound=>$unsafe {
+    let known=gu_bounds.get(g)
+    if known not=? none {return known}
+    let out=gu_bound_now(g)
+    gu_bounds[g]=out
+    out
+}
+gu_bound_now=(g:int64):>FactBound=>$unsafe {
+    let unknown=FactBound(wide=true)
+    if g <=? 0 or g >=? globals.length or not globals.ptr[g].fn_written or globals.ptr[g].init_written or globals.ptr[g].exposed {return unknown}
+    let t=prune(int64(globals.ptr[g].type))
+    if not is_int(t) or t =? T_U64 or types.ptr[t].st not=? 0 and t not=? T_MATH_INT {return unknown}
+    let d=int64(globals.ptr[g].decl)
+    if d =? 0 or nodes.ptr[d].kind not=? 'vardecl' or pos_in_lib(nodes.ptr[d].pos) {return unknown}
+    let [ok_init init]=gu_literal(domain_leaf(int64(nodes.ptr[d].b)))
+    if not ok_init {return unknown}
+    gu_build()
+    if gu_refused.has(g) {return unknown}
+    let writes:array<GuWrite>=[]
+    let wi=gu_whead.get(g) ?? -1
+    loop wi >=? 0 {
+        writes.push(gu_wlist[wi])
+        wi=gu_wnext[wi]
+    }
+    if writes.length =? 0 {return unknown}
+    let rounds:int64=0
+    loop w in writes {
+        rounds=gu_sat_add(rounds gu_sat_mul(gu_count(w.fn) w.mult))
+        if rounds >=? GU_INF {return unknown}
+    }
+    let dlo=-GU_LIM
+    let dhi=GU_LIM
+    let bits=int64(types.ptr[t].bits)
+    if bits <? 64 and bits >? 0 {
+        let top:int64=int64(1) << (if types.ptr[t].sign {bits - 1} else {bits})
+        dhi=top - 1
+        dlo=if types.ptr[t].sign {-top} else {0}
+    }
+    let lo=min(init 0)
+    let hi=max(init 0)
+    let round:int64=0
+    loop round <? rounds {
+        if round >=? GU_ROUNDS {return unknown}
+        round += 1
+        let nlo=lo
+        let nhi=hi
+        loop w in writes {
+            let [ok a b]=gu_eval(w.rhs g lo hi w.fn 0)
+            if not ok {return unknown}
+            if w.op =? 48 {a=lo + a; b=hi + b}
+            else if w.op =? 49 {
+                let a0=a
+                a=lo - b
+                b=hi - a0
+            }
+            if a <? -GU_LIM or b >? GU_LIM {return unknown}
+            nlo=min(nlo a)
+            nhi=max(nhi b)
+        }
+        if nlo <? dlo or nhi >? dhi {return unknown}
+        if nlo =? lo and nhi =? hi {break}
+        lo=nlo
+        hi=nhi
+    }
+    FactBound(lo hi lo >? 0 or hi <? 0)
+}

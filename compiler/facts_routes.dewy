@@ -5,10 +5,11 @@ from p"expression_types.dewy" import (ntype)
 from p"ast.jo" import NF_INDEX_CAPTURED
 from p"@lib/core/str.jo" import (starts_with)
 from p"ast.jo" import (NF_GLOBAL NF_COMPREHENSION NF_INBOUNDS NF_RELOOKUP NF_SPREAD has_flag kid nkids nodes)
-from p"check.dewy" import (LF_ALIAS globals locals)
+from p"check.dewy" import (LF_ALIAS fns globals locals)
 from p"checks_thin.dewy" import (readonly_global)
 from p"storage_place_checks.dewy" import (raw_globals)
-from p"directive_queries.dewy" import (dir_index)
+from p"directive_queries.dewy" import (dir_index dir_policy)
+from p"directives.dewy" import (DIR_RUNTIME dir_obligations)
 from p"expr.dewy" import (CV_fixed2arr CV_fixed_store CV_int_ CV_none_ CV_refinement IN_len IN_push IN_to_bytes rational_constants)
 from p"checks_thin_expr.dewy" import (is_map_type oversized_literal swizzle_index)
 from p"facts.dewy" import (FACT_ELEMENT_U64 FACT_ROW_KEYS FACT_ELEMENT_AT_LEAST FACT_ELEMENT_LENGTH_AT_LEAST FACT_ASCII_TEXT FACT_ELEMENT_ASCII FACT_CAP FACT_ELEMENT_AT_MOST FACT_ELEMENT_BELOW FACT_ELEMENT_COPY FACT_ELEMENT_LENGTH FACT_ELEMENT_LENGTH_AT_MOST FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_SOURCE FACT_ELEMENT_SUPERSET FACT_ELEMENT_VALUE FACT_FIELD_KEYS FACT_KEYS_POSITIONS FACT_KEYS_SOURCE FACT_LENGTHS_SOURCE FACT_MAP_DENSE FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_KEY_SUPERSET FACT_MAP_TOTAL FACT_MAP_POSITIONS FACT_MASK_COUNT FACT_POOL_POSITIONS FACT_ROW_SOURCE FACT_SELF_BOUND FACT_SELF_INDEX FACT_SIB_BOUND FACT_SIB_NESTED FactProjection FactRoute FactState fact_constant_globals fact_covered fact_hull_owner fact_owner fact_name_vals fact_policy fact_probe_on fact_query fact_route_reuse fact_route_selectors fact_speculating fact_terms)
@@ -30,6 +31,7 @@ from p"facts_pushes.dewy" import (fact_literal_collection_length fact_range_coll
 from p"facts_pools.dewy" import (fact_pool_type)
 from p"facts_membership.dewy" import (mem_passing mem_reads_field)
 from p"facts_probes.dewy" import (fact_probe_route)
+from p"facts_global_updates.dewy" import (fact_global_update_bound)
 from p"facts_text.dewy" import (fact_global_regex_groups fact_lines_call fact_split_call fact_words_call)
 from p"ownership.dewy" import (ownership_decls)
 from p"ownership_types.dewy" import (ownership_fact_type)
@@ -416,6 +418,13 @@ fact_constant_tree=(n:RouteWord @budget:RouteWord @needs_init:bool scope:dict<in
 # Mutable literal unions keep their existing whole-write-domain inference.
 fact_global_integer=(g:RouteWord):>FactBound=>$unsafe {
     let unknown=FactBound(wide=true)
+    # (a report-only bound, as callers' ranges are: a `$runtime_checks` body keeps its
+    # check in a build, and the whole-program walk is never a build's cost)
+    if g >? 0 and g <? globals.length and globals.ptr[g].fn_written {
+        if not dir_obligations or fact_owner <=? 0 or fact_owner >=? fns.length or fns.ptr[fact_owner].body =? 0 {return unknown}
+        if dir_policy(nodes.ptr[RouteWord(fns.ptr[fact_owner].body)].pos) not=? DIR_RUNTIME {return unknown}
+        return fact_global_update_bound(g)
+    }
     if g <=? 0 or g >=? globals.length or globals.ptr[g].fn_written or globals.ptr[g].init_written or globals.ptr[g].exposed {return unknown}
     let d=RouteWord(globals.ptr[g].decl)
     if d =? 0 or nodes.ptr[d].kind not=? 'vardecl' {return unknown}
