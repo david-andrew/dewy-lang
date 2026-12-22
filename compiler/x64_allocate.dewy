@@ -11,7 +11,7 @@ let xr_types:ptr<int8>=$unsafe (uint64(0) as ptr<int8>)
 let xr_code:ptr<Ins>=$unsafe (uint64(0) as ptr<Ins>)
 let xr_kval:ptr<XWord>=$unsafe (uint64(0) as ptr<XWord>)
 from p"x64_encode.dewy" import (XWord XMM RBX RBP RDX RSI RDI R8 R9 R10 R11 frame_size is_vreg_vec)
-from p"backend_analysis.dewy" import (LOC_SPILL LOC_CONST LOC_CONST64 LOC_SLOT LOC_NONE LOC_GLOBAL LOC_FCONST ba_has_uncond_call vloc vcval vsave vslot vgkind dbg_keep v_live v_start v_order v_order_n v_order_ready call_pos call_w loop_s loop_e)
+from p"backend_analysis.dewy" import (LOC_SPILL LOC_CONST LOC_CONST64 LOC_SLOT LOC_NONE LOC_GLOBAL LOC_FCONST ba_has_uncond_call vloc vcval vsave vslot vgkind dbg_keep v_live v_start v_order v_order_n v_order_ready call_pos call_w loop_s loop_e x_has_scan)
 const INF_POS = 1 << 60
 let vspill:array<int64>=[]
 let slot_off:array<int64>=[]
@@ -50,6 +50,11 @@ let ra_reuse_cl:bool=false
 const ra_shell_gaps:array<int64>=[1093 364 121 40 13 4 1]
 let ra_cross_storage:array<int64>=[]
 let ra_placed_storage:array<bool>=[]
+# (pairs of code position and register: ra_scan_low_regs)
+let ra_scan_pos:array<int32>=[]
+let ra_scan_reg:array<int32>=[]
+let ra_scan_n:XWord=0
+let ra_scan_busy:array<int32>=[]
 let ra_cand_v_storage:array<int32>=[]
 let ra_ret_pos:array<int32>=[]
 let ra_cand_k_storage:array<int64>=[]
@@ -284,6 +289,7 @@ x64_allocate=(input:ptr<IrFn> priority:bool debug:bool stats:bool allow_rbp:bool
     ra_no_loops = no_loops
     ra_can_rsp = can_rsp
     ra_saved_mask = 0
+    ra_scan_n = 0
     ra_use_spills = false
     ra_any_tail = false
     ra_use_exact_cl = false
@@ -2599,6 +2605,61 @@ ra_promote_rax_ret=(nc_rel:XWord n_rets:XWord):>void=>$unsafe {
         }
     }
 }
+# A scratch register that needs no REX prefix for the mask of each byte search loop (x64_emit.dewy
+# emit_findbyte, emit_findb), from the registers no value holds across the operation: rsi or rdi,
+# or rbx or rbp when the function saves it anyway. One byte less in each of the loop's mask
+# instructions can keep the loop within one 32-byte window. Runs only in functions with such a
+# loop (backend_analysis.dewy x_has_scan); O(code + values) there.
+ra_scan_low_regs=(nc:XWord nv:XWord):>void=>$unsafe {
+    let n_scans:XWord=0
+    loop p in [XWord(0)..nc) {
+        let op=xr_code[p].op
+        if op =? 'findbyte' or op =? 'findb' {
+            if n_scans >=? ra_scan_pos.length {ra_scan_pos.push(int32<overflow='wrap'>(p))}
+            else {ra_scan_pos.ptr[n_scans]=int32<overflow='wrap'>(p)}
+            n_scans += 1
+        }
+    }
+    if ra_scan_busy.length <? n_scans {ra_scan_busy.resize(n_scans)}
+    let busy=ra_scan_busy.ptr
+    let at=ra_scan_pos.ptr
+    loop k in [XWord(0)..n_scans) {busy[k]=0}
+    # (one pass over the values in the four low registers; the positions ascend)
+    loop u in [XWord(0)..nv) {
+        let r=vloc[u]
+        if r not=? RBX and r not=? RBP and r not=? RSI and r not=? RDI {continue}
+        let last=XWord(v_live[u].last)
+        if last <? 0 {continue}
+        let start=live_start(u)
+        let lo:XWord=0
+        let hi:XWord=n_scans
+        loop lo <? hi {
+            let mid=(lo + hi) >> 1
+            if XWord(at[mid]) <=? start {lo=mid + 1} else {hi=mid}
+        }
+        loop lo <? n_scans and XWord(at[lo]) <=? last {
+            # (a byte search loads its operands before it writes the mask)
+            if XWord(at[lo]) <? last {busy[lo] |= int32(1) << int32(r)}
+            lo += 1
+        }
+    }
+    loop k in [XWord(0)..n_scans) {
+        let pos=XWord(at[k])
+        let d=XWord(xr_code[pos].dst)
+        if d >=? 0 and vloc[d] >=? 0 and vloc[d] <? R8 {continue}
+        let b=XWord(busy[k])
+        let reg:XWord=-1
+        if b & (XWord(1) << RSI) =? 0 {reg=RSI}
+        else if b & (XWord(1) << RDI) =? 0 {reg=RDI}
+        else if b & (XWord(1) << RBX) =? 0 and (ra_saved_mask & (XWord(1) << RBX)) not=? 0 {reg=RBX}
+        else if b & (XWord(1) << RBP) =? 0 and ra_allow_rbp and (ra_saved_mask & (XWord(1) << RBP)) not=? 0 {reg=RBP}
+        if reg <? 0 {continue}
+        at[ra_scan_n]=int32<overflow='wrap'>(pos)
+        if ra_scan_n >=? ra_scan_reg.length {ra_scan_reg.push(0)}
+        ra_scan_reg.ptr[ra_scan_n]=int32<overflow='wrap'>(reg)
+        ra_scan_n += 1
+    }
+}
 allocate_release=():>void=>$unsafe {
     let xr_callee_pool=callee_pool.ptr as ptr<XWord>
     let xr_caller_pool=if ra_allow_rdx {caller_pool_rdx.ptr as ptr<XWord>} else {caller_pool.ptr as ptr<XWord>}
@@ -3492,6 +3553,7 @@ allocate_release=():>void=>$unsafe {
         }
     }
     ra_saved_mask = sm_final
+    if x_has_scan {ra_scan_low_regs(nc_rel  nv)}
     if ra_dump not=? "" and xr_ir[0].name =? ra_dump {
         loop v in [0..nv) {
             if v_live[v].last <? 0 {

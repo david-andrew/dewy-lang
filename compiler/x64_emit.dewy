@@ -3,7 +3,7 @@ $runtime_checks
 from p"ir_types.dewy" import (Ins IrFn Op)
 from p"backend_analysis.dewy" import (INLINE_COPY LOC_CONST LOC_CONST64 LOC_FCONST LOC_GLOBAL LOC_NONE LOC_SLOT LOC_SPILL ba_has_uncond_call backend_call_like call_pos call_w loop_e loop_s v_live vcval vgkind vgoff vloc vslot vsoff x_has_any_call x_has_foreign_call x_has_narrow32 x_has_overflow_pair x_has_slot)
 from p"x64_encode.dewy" import (CC_A CC_AE CC_B CC_BE CC_E CC_G CC_GE CC_L CC_LE CC_NE CC_P FRAME R10 R11 R8 R9 RAX RBP RCX RDI RDX RIPREL RSI RSP VX VY XMM XWord X_FIX_REL8 b b16 b24 b32 cur_index frame_size indexed_base is_vreg_vec jcc8 jcc32 jmp8 jmp32 jmp_back lea load_sized mem modrr mov_imm mov_mr mov_rm mov_rr nop_pad op_rm op_rr patch32 patch_branch patch_here patch_rel_here rel_fixup_lea rex rip_kind rsp_extra rsp_frame setcc setcc_byte setcc_reg sse_rm sse_rr store_sized use_index vec_esize vex vmov_mr vmov_rm vmov_rr x_abs_at1 x_abs_at2 x_abs_d1 x_abs_d2 x_absorb_recent x_bytes x_code x_data_fix x_encode_begin x_encode_end x_grow x_hdr x_here_at x_here_n x_no_short_jcc x_pad0 x_pad1 x_pad2 x_pad_record x_pad_track x_padding_cmov x_padding_floor x_rel_at)
-from p"x64_allocate.dewy" import (callee_off layout_frame live_start ra_any_tail ra_has_normal_spill ra_has_spill ra_live_across_call ra_no_loops ra_on ra_saved_mask save_list slot_off vspill)
+from p"x64_allocate.dewy" import (callee_off layout_frame live_start ra_any_tail ra_has_normal_spill ra_has_spill ra_live_across_call ra_no_loops ra_on ra_saved_mask ra_scan_n ra_scan_pos ra_scan_reg save_list slot_off vspill)
 
 # Whole-function x64 instruction selection, call preservation and source rows.
 # Final IR and module policy are borrowed for one sequential emission. Arena
@@ -3380,7 +3380,7 @@ findbyte_vector=(mask:XWord offset:XWord):>XWord=>$unsafe {
 # are clobbered. Unaligned vector reads stay inside the supplied span; the
 # tail uses one bounded eight-byte load and 0..7 scalar reads, including
 # spans ending at a guard page.
-emit_findbyte=(ins:ptr<Ins>):>void=>$unsafe {
+emit_findbyte=(ins:ptr<Ins> free_mask:XWord=-1):>void=>$unsafe {
     let d=XWord(ins[0].dst)
     let p=XWord(ins[0].a)
     let n=XWord(ins[0].b)
@@ -3523,8 +3523,8 @@ emit_findbyte=(ins:ptr<Ins>):>void=>$unsafe {
     if vloc[d] =? LOC_NONE {return}
     x_mach_loop += 1
     x_pad_track=ra_on
-    let mask=dreg(d  R11)
-    let saved=vloc[d] <? 0
+    let mask=if free_mask >=? 0 {free_mask} else {dreg(d  R11)}
+    let saved=vloc[d] <? 0 and free_mask <? 0
     if saved {
         b16(0x5341)
         rsp_adjust(8)
@@ -4518,7 +4518,7 @@ emit_sc_fast_hash_avx2=(ins:ptr<Ins>):>void=>$unsafe {
     x_pad_track=ra_on and xe_has_loop
 }
 
-emit_findb=(ins:ptr<Ins>):>void=>$unsafe {
+emit_findb=(ins:ptr<Ins> free_mask:XWord=-1):>void=>$unsafe {
     let d=XWord(ins[0].dst)
     let p=XWord(ins[0].a)
     let i=XWord(ins[0].b)
@@ -4547,8 +4547,8 @@ emit_findb=(ins:ptr<Ins>):>void=>$unsafe {
     let set=set0 & 0xFFFFFFFF
     let merged=set =? 0x2723220A
     let single=not lines and(set & 255) * 0x01010101 =? set
-    let mask=dreg(d  R11)
-    let saved=vloc[d] <? 0
+    let mask=if free_mask >=? 0 {free_mask} else {dreg(d  R11)}
+    let saved=vloc[d] <? 0 and free_mask <? 0
     if saved {
         b16(0x5341) # push r11 (spilled destination)
         rsp_adjust(8)
@@ -4998,8 +4998,16 @@ x_emit_gaddr=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
         st(d  r)
     }
 }
+# The allocator's free low register for a loop's mask at pos (x64_allocate.dewy ra_scan_low_regs), or -1.
+x_scan_mask=(pos:XWord):>XWord=>$unsafe {
+    if not ra_on {return -1}
+    loop k in [XWord(0)..ra_scan_n) {
+        if XWord(ra_scan_pos[k]) =? pos {return XWord(ra_scan_reg[k])}
+    }
+    -1
+}
 x_emit_findbyte=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
-    emit_findbyte(ins)
+    emit_findbyte(ins  x_scan_mask(pos))
 }
 x_emit_scanbytes=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
     emit_scanbytes(ins)
@@ -7754,7 +7762,7 @@ x_emit_memeq=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
     emit_memeq(d  a  bb  XWord(ins[0].c)  false  op =? 'streq'  pos)
 }
 x_emit_findb=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
-    emit_findb(ins)
+    emit_findb(ins  x_scan_mask(pos))
 }
 x_emit_copy=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
     let a=XWord(ins[0].a)

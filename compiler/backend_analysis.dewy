@@ -1,7 +1,7 @@
 $runtime_checks
 
 from p"ir_types.dewy" import (INS_A_WORD Ins IrFn IrUsePlan)
-from p"ir_operands.dewy" import (IR_DEF IR_ARGS IR_INDEX IR_STORE IR_INDIRECT IR_RETURN IR_CALL IR_NARROW32 IR_OVERFLOW IR_LOC_DEF IR_BA_CTRL IR_CHECKED ba_defer_any_mov ba_defer_checked_flags ba_defer_compact_fn ba_no_loops_fn)
+from p"ir_operands.dewy" import (IR_DEF IR_ARGS IR_INDEX IR_STORE IR_INDIRECT IR_RETURN IR_CALL IR_NARROW32 IR_OVERFLOW IR_LOC_DEF IR_BA_CTRL IR_CHECKED IR_SCAN ba_defer_any_mov ba_defer_checked_flags ba_defer_compact_fn ba_no_loops_fn)
 
 # Shared native analysis workspace. One sequential function at a time, as before.
 # Consumers borrow these views until the next analysis; no IR stores a view.
@@ -52,6 +52,7 @@ let ra_loop_visits:int64=0
 const INLINE_COPY = 256
 let x_has_foreign_call:bool=false
 let x_has_narrow32:bool=false
+let x_has_scan:bool=false
 let x_has_overflow_pair:bool=false
 let x_has_slot:bool=false
 let x_has_any_call:bool=false
@@ -272,6 +273,7 @@ ba_straight_begin=(@ir:IrFn):>int64=>$unsafe {
     let constants=ir.kval.ptr
     x_has_foreign_call=false
     x_has_narrow32=false
+    x_has_scan=false
     x_has_overflow_pair=false
     x_has_slot=false
     x_has_any_call=false
@@ -314,6 +316,7 @@ ba_straight_finish=(@ir:IrFn ord_n:int64 features:int64 filter_calls:bool):>void
     let nc=ir.code.length
     let np=ir.nparams
     x_has_narrow32=features & IR_NARROW32 not=? 0
+    x_has_scan=features & IR_SCAN not=? 0
     x_has_overflow_pair=features & IR_OVERFLOW not=? 0
     if features & IR_CHECKED not=? 0 {x_has_any_call=true}
     if filter_calls and call_pos.length >? 0 {
@@ -896,6 +899,7 @@ backend_analyze_loop_fast=(@ir:IrFn @ir_operand_layout:array<int64>):>void=>$uns
         ins=ins + 1
     }
     x_has_narrow32=features & IR_NARROW32 not=? 0
+    x_has_scan=features & IR_SCAN not=? 0
     x_has_overflow_pair=features & IR_OVERFLOW not=? 0
     if features & IR_CHECKED not=? 0 {x_has_any_call=true}
     if call_pos.length >? 0 {
@@ -998,6 +1002,7 @@ backend_analyze=(@ir:IrFn @ir_operand_layout:array<int64> dbg_on:bool target_was
     v_order_ready=false
     x_has_foreign_call=false
     x_has_narrow32=false
+    x_has_scan=false
     x_has_overflow_pair=false
     x_has_slot=false
     x_has_any_call=false
@@ -1347,6 +1352,7 @@ backend_analyze=(@ir:IrFn @ir_operand_layout:array<int64> dbg_on:bool target_was
     }
     if ba_folds.length >? 0 {ba_fold_recheck(vl loc_arr)}
     x_has_narrow32=features & IR_NARROW32 not=? 0
+    x_has_scan=features & IR_SCAN not=? 0
     x_has_overflow_pair=features & IR_OVERFLOW not=? 0
     if features & IR_CHECKED not=? 0 {x_has_any_call=true}
     if use_order {
