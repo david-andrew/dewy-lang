@@ -124,6 +124,26 @@ ACCEPTED['uint64_product_guarded_factor'] = PRODUCT % (
     'a <? 0 or a >? 6148914691236517205', 'uint64(a * 3)', '6148914691236517205 0'), '18446744073709551615\n'
 
 
+# A store at `i` where i is 5 on that path only, joined with a store at 5: the merged array
+# holds the element at 5, and nothing is known at i.
+STORED = '''f = (@xs:array<int64> i:int64):>int64 => {
+    let small = [10 20 30]
+    if i <? 0 or i >=? xs.length or xs.length <? 6 {return -1}
+    %s
+    small[xs[%s]]
+}
+main = () => {
+    let xs:array<int64> = [100 100 100 100 100 100 100]
+    printl(f(@xs 2))
+}
+'''
+REJECTED['store_at_refined_index'] = STORED % ('if i =? 5 {xs[i] = 1} else {xs[5] = 1}', 'i')
+REJECTED['store_at_refined_index_match'] = STORED % ('match i {\n        5 => {xs[i] = 1}\n        _ => {xs[5] = 1}\n    }', 'i')
+REJECTED['store_at_refined_index_second'] = STORED % ('if i not=? 5 {xs[5] = 1} else {xs[i] = 1}', 'i')
+ACCEPTED['store_at_refined_index_constant'] = STORED % ('if i =? 5 {xs[i] = 1} else {xs[5] = 1}', '5'), '20\n'
+ACCEPTED['store_at_one_index'] = STORED % ('if i >? 3 {xs[i] = 1} else {xs[i] = 2}', 'i'), '30\n'
+
+
 @pytest.mark.parametrize('name', REJECTED)
 def test_rejects_the_wrong_claim(compiler, tmp_path, name):
     rejected(compiler, tmp_path, REJECTED[name], 'cannot prove')
