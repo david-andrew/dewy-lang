@@ -26,7 +26,7 @@ from p"exact_fact_transfer.dewy" import (FACT_WIDENED_SUM exact_fact_signed exac
 from p"expr.dewy" import (CV IN rational_constants)
 from p"facts_rational.dewy" import (fact_rational_compare fact_rational_join)
 from p"refine_rational.dewy" import (ref_rational_on)
-from p"facts.dewy" import (FACT_ELEMENT_SOURCE FACT_ELEMENT_LENGTH_AT_LEAST FACT_BYTE_VIEW fact_summary_assumed FactFieldSummary fact_requests fact_rest_elements FACT_PARITY FACT_ELEMENT_VALUE FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_TOTAL FACT_ACTIVE FACT_ASCII_TEXT FACT_CAP FACT_ELEMENT_AT_MOST FACT_ELEMENT_COPY FACT_ELEMENT_LENGTH FACT_ELEMENT_LENGTH_AT_MOST FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_SUPERSET FACT_KEYS_SOURCE FACT_KEY_SOURCE FACT_LENGTHS_SOURCE FACT_MAP_POSITIONS FACT_MEMBER FACT_PREP_CAPTURE FACT_PREP_INDEXED FACT_PREP_MAPPED FACT_SELF_INDEX FACT_SIB_BOUND FACT_GUARD_TEXT FACT_TEXT_ID FACT_VALUE FactLoop FactLoan FactPaths FactProjection FactRoute FactState FactSummary fact_comprehension_sources fact_comprehensions fact_constructor_actuals fact_constructor_budget fact_constructor_calls fact_covered fact_divisors fact_either_wanted fact_equal_arrays fact_fork_entries fact_fork_nodes fact_hull_owner fact_loans fact_loop_exhausted fact_loop_steps fact_loops fact_member_shared fact_member_template fact_name_rational_lt fact_name_vals fact_owner fact_pending fact_pending_defers fact_policy fact_probe_on fact_push_frames fact_query fact_route_call fact_route_reuse fact_route_selectors fact_saving fact_selector_sources fact_shared_literals fact_slice fact_speculating fact_step_limit fact_sum_operand fact_summary_field fact_summary_owner fact_terms fact_validated FACT_ELEMENT_ASCII FACT_TRIMMED)
+from p"facts.dewy" import (FACT_ELEMENT_SOURCE FACT_ELEMENT_LENGTH_AT_LEAST FACT_BYTE_VIEW fact_summary_assumed FactFieldSummary fact_requests fact_rest_elements FACT_PARITY FACT_ELEMENT_VALUE FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_TOTAL FACT_ACTIVE FACT_ASCII_TEXT FACT_CAP FACT_ELEMENT_AT_MOST FACT_ELEMENT_COPY FACT_ELEMENT_LENGTH FACT_ELEMENT_LENGTH_AT_MOST FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_SUPERSET FACT_KEYS_SOURCE FACT_KEY_SOURCE FACT_LENGTHS_SOURCE FACT_MAP_POSITIONS FACT_MEMBER FACT_PREP_CAPTURE FACT_PREP_INDEXED FACT_PREP_MAPPED FACT_SELF_INDEX FACT_SIB_BOUND FACT_GUARD_TEXT FACT_TEXT_ID FACT_VALUE FactLoop FactLoan FactPaths FactProjection FactRoute FactState FactSummary fact_comprehension_sources fact_comprehensions fact_constructor_actuals fact_constructor_budget fact_constructor_calls fact_covered fact_divisors fact_either_wanted fact_equal_arrays fact_fork_entries fact_fork_nodes fact_hull_owner fact_loans fact_loop_exhausted fact_loop_steps fact_loops fact_member_shared fact_member_template fact_name_rational_lt fact_name_vals fact_owner fact_pending fact_pending_defers fact_defer_bodies fact_policy fact_probe_on fact_push_frames fact_query fact_route_call fact_route_reuse fact_route_selectors fact_saving fact_selector_sources fact_shared_literals fact_slice fact_speculating fact_step_limit fact_sum_operand fact_summary_field fact_summary_owner fact_terms fact_validated FACT_ELEMENT_ASCII FACT_TRIMMED)
 from p"facts_slice_builder.dewy" import (fact_comparison fact_comparison_raw)
 from p"facts_arith.dewy" import (fact_arithmetic fact_fresh fact_preread fact_selected fact_selected_rows fact_sum_source fact_u64_capped fact_u64_valued fact_unknown)
 from p"facts_arrays.dewy" import (fact_array_call fact_array_call_check fact_array_get fact_array_get_call fact_single_bcast_call fact_slice_elements)
@@ -1145,7 +1145,9 @@ fc_block_contents=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     if fact_member_shared and nkids(n) >? 1 and fact_member_block(n @s) {return 0}
     let r:CaptureWord=0
     let defers:array<int64>=[]
+    let defers_live:array<bool>=[]
     let pending=fact_pending_defers
+    let stacked=fact_defer_bodies.length
     let first=s.bindings.length
     let boundary=fact_terms.length
     let ids2:CaptureWord=CaptureWord(s.ids.length) * 2
@@ -1156,6 +1158,8 @@ fc_block_contents=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         let c=kid(n j)
         if nodes.ptr[c].kind =? 'defer_' {
             defers.push(CaptureWord(nodes.ptr[c].a))
+            defers_live.push(s.live)
+            fact_defer_bodies.push(CaptureWord(nodes.ptr[c].a))
             fact_pending_defers=CaptureWord(fact_pending_defers) + 1
         }
         else if ref_pair_stmts.length >? 0 and ref_pair_stmts.has(c) {
@@ -1188,7 +1192,12 @@ fc_block_contents=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         }
     }
     let ndef:CaptureWord=CaptureWord(defers.length)
-    loop i in [CaptureWord(0)..ndef) {fact_capture(defers.ptr[ndef - 1 - i] @s);}
+    # (a defer registered on a live path, the block now dead: every exit that runs it,
+    # a return or jump, ran it on its own path; a dead visit would mark it unreachable)
+    loop i in [CaptureWord(0)..ndef) {
+        if s.live or not defers_live[ndef - 1 - i] {fact_capture(defers.ptr[ndef - 1 - i] @s);}
+    }
+    fact_defer_bodies.truncate(stacked)
     fact_pending_defers=pending
     # (then the block's own owners drop; an unscoped `( ... )` block's belong to the
     # enclosing block, as do its bindings)
@@ -5376,7 +5385,10 @@ fc_break_continue=(n:CaptureWord @s:FactState is_break:bool):>int64=>$unsafe {
     # A jump runs the defers of the scopes it leaves: those inside its loop, pending past
     # the count the loop's body began with (a group's join around the loop stays pending).
     let crossed=if level >=? 0 {CaptureWord(fact_pending_defers) >? CaptureWord(fact_loops.ptr[level].defers)} else {fact_pending_defers >? 0}
-    if crossed {fact_forget(@s n 'write' true)}
+    if crossed {
+        fact_run_crossed_defers(if level >=? 0 {CaptureWord(fact_loops.ptr[level].defers)} else {0} @s)
+        fact_forget(@s n 'write' true)
+    }
     # (the jump drops the crossed scopes' owners: at most the function's)
     if ownership_fact_cleanup and s.live {fact_drop_forget(@s n fact_drop_exit(fact_owner))}
     if level >=? 0 {
@@ -5504,9 +5516,30 @@ fc_unary=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     }
     fact_unmodeled(@s n 'unsupported')
 }
+# A return, break or continue runs the defers it crosses, innermost first, on its own
+# path: the pending ones past `keep` (the count its target scope began with). Each sees
+# only the defers outside it pending. O(crossed defers' bodies).
+fact_run_crossed_defers=(keep:CaptureWord @s:FactState):>void=>$unsafe {
+    let pending=CaptureWord(fact_pending_defers)
+    let base=CaptureWord(fact_defer_bodies.length) - pending
+    if pending <=? keep or base <? 0 {return}
+    let crossed:array<int64>=[]
+    loop j in [base + keep..base + pending) {crossed.push(fact_defer_bodies.ptr[j])}
+    let i=pending
+    loop i >? keep and s.live {
+        i=i - 1
+        fact_defer_bodies.truncate(base + i)
+        fact_pending_defers=i
+        fact_capture(crossed[i - keep] @s);
+    }
+    fact_defer_bodies.truncate(base + keep)
+    loop body in crossed {fact_defer_bodies.push(body)}
+    fact_pending_defers=pending
+}
 fc_return=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     if n <? -999999 {return fc_return(0 @s)}
     let r=fact_capture(CaptureWord(nodes.ptr[n].a) @s)
+    fact_run_crossed_defers(0 @s)
     if ownership_decls.length not=? 0 {r=fact_owner_value(CaptureWord(nodes.ptr[n].a) r @s)}
     # (the exit drops every owner still live, before the caller reads)
     if ownership_fact_cleanup and s.live {fact_drop_forget(@s n fact_drop_exit(fact_owner))}
