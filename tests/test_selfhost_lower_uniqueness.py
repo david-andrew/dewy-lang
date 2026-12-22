@@ -37,7 +37,7 @@ MAIN = r'''main = ():
     assert(uq_written == [a] and uq_escaped == [b, b])
     uq_reset(); uq_target(av); assert(uq_written.len() == 0 and uq_escaped == [a])
     # Loop-element aliases expose the original array instead of the alias.
-    alias = lp_local(LF_ELEMALIAS, lp_node(.index, av)); ali = lp_ident(alias, T_INT)
+    alias = lp_local(LF_ALIAS | LF_ELEMALIAS, lp_node(.index, av)); ali = lp_ident(alias, T_INT)
     uq_reset(); uq_scan(ali, 2); assert(uq_escaped == [a] and uq_written.len() == 0)
     # Known length/capacity operations only read their receiver; in-place mutating ones write it.
     loop id in [IN.len, IN.arrcap]:

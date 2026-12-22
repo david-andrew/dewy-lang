@@ -87,8 +87,8 @@ main = ():
     fact_storage_target(2)
     if fp_written != [k1] or fp_bases != [1] or fp_kill != [k2]: exit(21)
     # An element alias kills its source array, including through a target field.
-    nodes[18] = Node(kind=.for_, a=1)
-    locals[3] = Local(owner=1, flags=i32(LF_ELEMALIAS), alias=18, type=i32(T_INT))
+    nodes[18] = Node(kind=.index, a=1, b=3, type=i32(T_INT))
+    locals[3] = Local(owner=1, flags=i32(LF_ALIAS | LF_ELEMALIAS), alias=18, type=i32(T_INT))
     nodes[19] = Node(kind=.ident, aux=i32(int(SK.local)), sym=3, type=i32(T_INT))
     nodes[20] = Node(kind=.field, a=19, aux=-3, type=i32(T_INT))
     reset_storage()

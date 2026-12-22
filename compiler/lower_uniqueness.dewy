@@ -2,7 +2,7 @@ $runtime_checks
 
 from p"ast.dewy" import (nodes nkids nkids2 kid kid2)
 from p"callback_ops.dewy" import (callback_field_target)
-from p"check.dewy" import (locals LF_ELEMALIAS)
+from p"check.dewy" import (locals LF_ALIAS LF_ELEMALIAS)
 from p"expr.dewy" import (IN)
 from p"isolation_ops.dewy" import (isolation_children isolation_node_children isolation_intrinsic ambient_sharing_stable instance_isolated)
 # Node.aux retains its existing symbol-kind encoding (local 1, global 2).
@@ -121,9 +121,13 @@ uq_scan=(n:UQWord ctx:UQWord):>void=>$unsafe {
     if k =? 'ident' {
         if nodes.ptr[n].aux =? 1 {
             let l=UQWord(nodes.ptr[n].sym)
-            if UQWord(locals.ptr[l].flags) & LF_ELEMALIAS not=? 0 {
-                let b:UQWord=UQWord(nodes.ptr[UQWord(locals.ptr[l].alias)].a)
-                if nodes.ptr[b].kind =? 'ident' and nodes.ptr[b].aux =? 1 {uq_escaped.push(UQWord(nodes.ptr[b].sym))}
+            # (`let p = @a`: what p's uses do happens to a; any use of an element's name, `let p =
+            # @a[k]`, may write a)
+            let named=UQWord(locals.ptr[l].alias)
+            if UQWord(locals.ptr[l].flags) & LF_ALIAS not=? 0 and named >? 0 {
+                let b=UQWord(nodes.ptr[named].a)
+                if UQWord(locals.ptr[l].flags) & LF_ELEMALIAS not=? 0 and nodes.ptr[named].kind =? 'index' and nodes.ptr[b].kind =? 'ident' and nodes.ptr[b].aux =? 1 {uq_scan(b 0)}
+                else {uq_scan(named ctx)}
                 return
             }
             if ctx =? 2 {uq_written.push(l)}
@@ -183,5 +187,11 @@ uq_target=(t:UQWord):>void=>$unsafe {
         uq_scan(UQWord(nodes.ptr[t].b) 0)
     }
     else if k =? 'field' {uq_target(UQWord(nodes.ptr[t].a))}
+    else if k =? 'ident' and nodes.ptr[t].aux =? 1 {
+        let l=UQWord(nodes.ptr[t].sym)
+        let named=UQWord(locals.ptr[l].alias)
+        if UQWord(locals.ptr[l].flags) & LF_ALIAS not=? 0 and named >? 0 and (nodes.ptr[named].kind not=? 'index' or UQWord(locals.ptr[l].flags) & LF_ELEMALIAS =? 0) {uq_target(named)}
+        else {uq_scan(t 0)}
+    }
     else {uq_scan(t 0)}
 }

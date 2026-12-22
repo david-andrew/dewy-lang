@@ -912,9 +912,9 @@ fact_storage_scan=(n:StorageWord ctx:StorageWord):>void=>$unsafe {
     match k {
         <'int_lit'|'float_lit'|'bool_lit'|'none_lit'|'null_lit'|'dotname'|'hole'|'break_'|'continue_'|'pwild'> => {return}
         <'ident'> => {
-            if nodes.ptr[n].aux =? int32(1) and StorageWord(locals.ptr[StorageWord(nodes.ptr[n].sym)].flags) & LF_ELEMALIAS not=? 0 {
-                let key=lpath_key(StorageWord(nodes.ptr[StorageWord(locals.ptr[StorageWord(nodes.ptr[n].sym)].alias)].a))
-                if key not=? 0 {fp_kill.push(key)}
+            let named=storage_alias(n)
+            if named >? 0 {
+                if not storage_kill_element(n named) {fact_storage_scan(named ctx)}
                 return
             }
             let key=lpath_key(n)
@@ -964,6 +964,7 @@ fact_storage_scan=(n:StorageWord ctx:StorageWord):>void=>$unsafe {
                 if has_flag(n NF_MUT) {
                     let key=lpath_key(ca)
                     if key not=? 0 {fp_kill.push(key)}
+                    else {fact_storage_target(ca)}
                 }
                 fact_storage_scan(ca 0)
             }
@@ -1007,8 +1008,12 @@ fact_storage_scan=(n:StorageWord ctx:StorageWord):>void=>$unsafe {
                 if id =? IN.push or id =? IN.pop or id =? IN.insert or id =? IN.remove or id =? IN.clear or id =? IN.reserve or id =? IN.resize or id =? IN.truncate or id =? IN.extend or id =? IN.arrdata {
                     let a0=StorageWord(lists.ptr[l0])
                     let key=lpath_key(a0)
-                    if key not=? 0 {fp_kill.push(key)}
-                    fact_storage_scan(a0 1)
+                    # (`rows[k].push(x)` replaces the row's handle in rows: an element write)
+                    if key =? 0 and id not=? IN.arrdata {fact_storage_target(a0)}
+                    else {
+                        if key not=? 0 {fp_kill.push(key)}
+                        fact_storage_scan(a0 1)
+                    }
                     loop i in [1..nk) {fact_storage_scan(StorageWord(lists.ptr[l0 + i]) 0)}
                     return
                 }
@@ -1123,16 +1128,32 @@ fact_storage_scan=(n:StorageWord ctx:StorageWord):>void=>$unsafe {
     }
 }
 
+# The place the local n names (`let p = @xs`), or 0: what is done to n is done there.
+storage_alias=(n:StorageWord):>StorageWord=>$unsafe {
+    if nodes.ptr[n].kind not=? 'ident' or nodes.ptr[n].aux not=? int32(1) {return 0}
+    let l=StorageWord(nodes.ptr[n].sym)
+    if StorageWord(locals.ptr[l].flags) & LF_ALIAS =? 0 {return 0}
+    StorageWord(locals.ptr[l].alias)
+}
+# An element of a path, named by `let p = @xs[k]` or in a combined loop: any use of the name may
+# move xs's elements, so the path is not kept. (`loop @x in xs` alone keeps xs's length and
+# writes its elements in place.)
+storage_kill_element=(n:StorageWord named:StorageWord):>bool=>$unsafe {
+    if nodes.ptr[named].kind not=? 'index' or StorageWord(locals.ptr[StorageWord(nodes.ptr[n].sym)].flags) & LF_ELEMALIAS =? 0 {return false}
+    let key=lpath_key(StorageWord(nodes.ptr[named].a))
+    if key =? 0 {return false}
+    fp_kill.push(key)
+    true
+}
 # Target arrays have elements written; replacing a path kills that whole path.
 fact_storage_target=(t:StorageWord):>void=>$unsafe {
     if not ambient_storage_stable(t) {fp_calls=true}
-    let k=nodes.ptr[t].kind
-    let r:StorageWord=t
-    loop nodes.ptr[r].kind =? 'field' {r=StorageWord(nodes.ptr[r].a)}
-    if nodes.ptr[r].kind =? 'ident' and nodes.ptr[r].aux =? int32(1) and StorageWord(locals.ptr[StorageWord(nodes.ptr[r].sym)].flags) & LF_ELEMALIAS not=? 0 {
-        fact_storage_scan(r 0)
+    let named=storage_alias(t)
+    if named >? 0 {
+        if not storage_kill_element(t named) {fact_storage_target(named)}
         return
     }
+    let k=nodes.ptr[t].kind
     # (an unpacking's targets, `[a b] = [b a]` or nested: each one written, as alone)
     if k =? 'tuple' {
         loop i in [0..nkids(t)) {

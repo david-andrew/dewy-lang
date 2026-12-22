@@ -1,0 +1,121 @@
+"""What a loop's rules look at when they decide that something stays true through it.
+
+ALIASED: a write through a named place (`let p = @xs`), or through an element of an array of
+arrays, is a write to the array it names. The storage summary (facts_index_proofs.dewy) and the
+sharing summary (lower_uniqueness.dewy) missed those, so a loop kept an old data pointer or wrote
+into storage another value shared.
+"""
+import subprocess
+
+import pytest
+
+from tests.support import compiler  # noqa: F401
+from tests.waiting import patience
+
+
+def build(compiler, tmp_path, name, source, *flags):
+    path = tmp_path / f'{name}.dewy'
+    path.write_text(source)
+    before = [f for f in flags if f != '--release']
+    after = [f for f in flags if f == '--release']
+    return subprocess.run([str(compiler), *before, 'build', *after, str(path), '-o', str(tmp_path / name)],
+                          capture_output=True, text=True, timeout=patience(60))
+
+
+def outputs(compiler, tmp_path, name, source):
+    """What the default, release and checked builds print."""
+    found = []
+    for flags in ([], ['--release'], ['--internal-proof-check']):
+        built = build(compiler, tmp_path, name, source, *flags)
+        assert built.returncode == 0, built.stderr
+        ran = subprocess.run([str(tmp_path / name)], capture_output=True, text=True, timeout=patience(30))
+        found.append(ran.stdout.split() if ran.returncode == 0 else ran.stderr)
+    return found
+
+
+def alias_program(body, setup='', result='s'):
+    return f'''
+S:type = [items:array<int64> = [7 8]]
+set = (@a:array<int64>):>void => {{ a = [1 2 3] }}
+f = (n:int64):>int64 => {{
+    let b:array<int64> = [7 8]
+    let st = S[]
+    let keep:array<array<int64>> = []
+    let s:int64<overflow='wrap'> = 0
+    {setup}
+    let i:int64 = 0
+    loop i <? n {{
+        {body}
+        keep.push([1 2 3 4])
+        i += 1
+    }}
+    return {result}
+}}
+main = () => {{ printl("{{f(1)}} {{f(3)}} {{f(200)}}") }}
+'''
+
+
+ALIASED = {
+    'push': (alias_program('let p = @b; p.push(i); s += b[0]'), '7 21 1400'),
+    'replace': (alias_program('let p = @b; p = [i i i]; s += b[0]'), '0 3 19900'),
+    'replace_outside': (alias_program('p = [i i i]; s += b[0]', 'let p = @b'), '0 3 19900'),
+    'shrink': (alias_program('let p = @b; if p.length >? 1 {p = [i]}; if b.length >? 1 {s += b[1]}'), '0 0 0'),
+    'alias_of_alias': (alias_program('let p = @b; let q = @p; q = [i i i]; s += b[0]'), '0 3 19900'),
+    'lent': (alias_program('let p = @b; set(@p); if b.length >? 2 {s += b[2]}; b = [i i i]'), '3 9 600'),
+    'field': (alias_program('let p = @st.items; p = [i i i]; s += st.items[0]'), '0 3 19900'),
+    'record': (alias_program('let r = @st; r.items = [i i i]; s += st.items[0]'), '0 3 19900'),
+    'constant_then_push': (alias_program('let p = @b; p = [9]; b.push(i)', result='b.length'), '2 2 2'),
+    'constant_then_clear': (alias_program('let p = @b; p = [9]; b.push(i)', result='g(b)').replace(
+        'f = (', 'g = (b:array<int64>):>int64 => { let c = b; c.clear(); c.push(4); return c[0] }\nf = ('), '4 4 4'),
+}
+
+
+@pytest.mark.parametrize('name', sorted(ALIASED))
+def test_write_through_a_named_place(compiler, tmp_path, name):
+    source, expected = ALIASED[name]
+    assert outputs(compiler, tmp_path, name, source) == [expected.split()] * 3
+
+
+# A copy taken while the loop writes on keeps what it copied.
+@pytest.mark.parametrize('write, expected', [
+    ('let p = @b; keep.push([p]); b[0] = i', '7 0 1'),
+    ('let p = @b; let c = p; keep.push([c]); b[0] = i', '7 0 1'),
+    ('keep.push([b]); let p = @b; p[0] = i', '7 0 1'),
+    ('keep.push([b]); b[0] = i', '7 0 1'),
+])
+def test_copy_of_a_named_place(compiler, tmp_path, write, expected):
+    source = f'''
+f = (n:int64):>void => {{
+    let b:array<int64> = [7 7]
+    let keep:array<array<array<int64>>> = []
+    loop i in [0..n) {{ {write} }}
+    printl("{{keep[0][0][0]}} {{keep[1][0][0]}} {{keep[2][0][0]}}")
+}}
+main = () => {{ f(3) }}
+'''.replace('printl("{keep[0]', 'if keep.length >? 2 and keep[0].length >? 0 and keep[1].length >? 0 and '
+            'keep[2].length >? 0 and keep[0][0].length >? 0 and keep[1][0].length >? 0 and keep[2][0].length >? 0 '
+            'printl("{keep[0]')
+    assert outputs(compiler, tmp_path, 'copy', source) == [expected.split()] * 3
+
+
+@pytest.mark.parametrize('write', [
+    'rows[0].push(i)', 'touch(@rows[0])', 'let p = @rows[0]; p.push(i)', 'let p = @rows; p[0].push(i)',
+])
+def test_snapshot_of_rows_a_loop_pushes_to(compiler, tmp_path, write):
+    source = f'''
+touch = (@a:array<int64>):>void => {{ a.push(1) }}
+f = (n:int64):>int64 => {{
+    let rows:array<array<int64>> = [[n] [n n]]
+    let snap = rows
+    let s:int64<overflow='wrap'> = 0
+    loop i in [0..n) {{
+        {write}
+        s += rows[0].length
+        if i =? 5 {{ snap = rows }}
+    }}
+    printl("{{snap[0].length}} {{rows[0].length}}")
+    return s
+}}
+main = () => {{ printl(f(10)) }}
+'''
+    assert outputs(compiler, tmp_path, 'rows', source) == [['7', '11', '65']] * 3
