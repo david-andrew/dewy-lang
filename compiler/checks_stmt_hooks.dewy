@@ -770,6 +770,14 @@ loop_body=(b:int64):>void=>{
     if scoped {clear_flag(b NF_UNSCOPED)}
     narrow_loop_leave(b)
 }
+# A `return`, `or_throw`, `break` or `continue` that would leave a `defer` body (checker_state.dewy defer_left).
+defer_exit_error=(n:int64):>void=>$unsafe {
+    let k=nodes.ptr[n].kind
+    let w=if k =? 'return_' {"return"} else if k =? 'break_' {"break"} else if k =? 'continue_' {"continue"} else {"or_throw"}
+    if k =? 'propagate' {fatal(nodes.ptr[n].pos "`or_throw` cannot leave a `defer` body: deferred code runs as its block exits and cannot fail; handle the failure inside it (`??` with a fallback, or `match`)")}
+    let hint=if k =? 'return_' {"decide the result before the block ends"} else {"a loop inside the `defer` can use it"}
+    fatal(nodes.ptr[n].pos "`{w}` cannot leave a `defer` body: deferred code runs as its block exits and finishes there; {hint}")
+}
 loop_error=(n:int64 t:int64 code:int64):>void=>$unsafe {
     let pos=nodes.ptr[n].pos
     if code =? 1 {fatal(pos "'loop let x = value' needs an optional value, found {dt(t)}")}

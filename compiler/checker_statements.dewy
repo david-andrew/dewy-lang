@@ -2,7 +2,7 @@ $runtime_checks
 
 from p"narrowing_lifetimes.dewy" import (narrow_defer_begin narrow_defer_end)
 from p"node_store.dewy" import Node
-from p"checker_state.dewy" import (Global FnCtx psite_pause psite_resume)
+from p"checker_state.dewy" import (Global FnCtx defer_frames psite_pause psite_resume)
 from p"checker_exprstmts.dewy" import es_statement
 from p"checker_expr.dewy" import check_expr
 from p"ast.dewy" import (clone lists nodes)
@@ -86,6 +86,10 @@ st_defer=(s:SWord):>void=>$unsafe {
     if refine_active and ref_mutable_result(SWord(ctxs.ptr[cx].inst)) {statement_error(s)}
     let d=SWord(nodes.ptr[s].a)
     let narrowed=narrow_defer_begin()
+    defer_frames.push(cx)
+    defer_frames.push(if cx >=? 0 {int64(ctxs.ptr[cx].loop_depth)} else {0})
     if nodes.ptr[d].kind =? 'block' {statement_block(d)} else {statement_check(d)}
+    defer_frames.pop();
+    defer_frames.pop();
     narrow_defer_end(narrowed SWord(nodes.ptr[s].a))
 }
