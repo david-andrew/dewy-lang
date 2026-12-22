@@ -50,6 +50,29 @@ for name, value in MOVED.items():
     ACCEPTED[f'divisor_moved_{name}'] = DIVIDE % ('a >? 1', value, 8), '2\n' if '//' in value else '0\n'
 
 
+# `all([loop r in g r.length =? n])` gives every row the length n as they are after the loop:
+# a test that also writes n or g leaves values it never compared.
+ALL = '''inc = (@n:int64):>bool => {n = n + 1  true}
+grow = (@g:array<array<int64>>):>bool => {g = [[]]  true}
+f = (@g:array<array<int64>> n:int64):>int64 => {
+    if g.length <? 1 or n <? 0 or n >? 5 {return 0}
+    if all([loop r in g %s]) {
+        if n >? 0 and g.length >? 0 {return g[0][n - 1]}
+    }
+    0
+}
+main = () => {
+    let g:array<array<int64>> = [%s]
+    printl(f(@g %s))
+}
+'''
+REJECTED['all_test_writes_length'] = ALL % ('r.length =? n and inc(@n)', '[]', 0)
+REJECTED['all_test_writes_length_first'] = ALL % ('inc(@n) and r.length =? n', '[4] [5 6]', 0)
+REJECTED['all_test_writes_length_in_block'] = ALL % ('r.length =? n and {n = n + 1  true}', '[]', 0)
+REJECTED['all_test_replaces_rows'] = ALL % ('r.length =? n and grow(@g)', '[1 2]', 2)
+ACCEPTED['all_test_pure'] = ALL % ('r.length =? n and r.length <? 9', '[4 5]', 2), '5\n'
+
+
 @pytest.mark.parametrize('name', REJECTED)
 def test_rejects_the_wrong_claim(compiler, tmp_path, name):
     rejected(compiler, tmp_path, REJECTED[name], 'cannot prove')
