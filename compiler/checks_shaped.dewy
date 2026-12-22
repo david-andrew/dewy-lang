@@ -12,7 +12,7 @@ from p"checks_builders.dewy" import (bc_block bc_call bc_field bc_ident bc_int b
 from p"checks_read_code.dewy" import (bc_logic)
 from p"expr.dewy" import (ShapeArm last_checked)
 from p"literal_context.dewy" import (finalize_literal kid_lit has_lambda small_span)
-from p"checks_thin_expr.dewy" import (int_intervals is_map_type plain_path)
+from p"checks_thin_expr.dewy" import (int_intervals is_map_type path_calls plain_path)
 from p"intervals.dewy" import (interval_missing interval_text)
 from p"refine.dewy" import (str_sets)
 from p"refine_metadata.dewy" import (str_set_of mk_refined_lit ref_intern)
@@ -517,10 +517,13 @@ check_shaped_match=(m:ShapedWord expected:ShapedWord):>int64=>$unsafe {
     let values=if nodes.ptr[sc].kind =? 'tuple' {kids(sc)} else {[sc]}
     loop i in 0.. and value in values {
         if plain_path(value) and nodes.ptr[sc].kind not=? 'tuple' {
-            let subj=clone(value)
-            subject_types.push(prune(check_speculative_clone(value)))
-            subjects.push(subj)
-            continue
+            let read_t=prune(check_speculative_clone(value))
+            # (a zero-argument call spelled as a path runs once: held below)
+            if not path_calls(last_checked) {
+                subject_types.push(read_t)
+                subjects.push(clone(value))
+                continue
+            }
         }
         check_expr(value 0);
         let checked=last_checked

@@ -25,7 +25,7 @@ from p"checker_tokens.dewy" import (Tok)
 from p"checks_builders.dewy" import (bc_call bc_field bc_ident bc_int)
 from p"checks_call_hints.dewy" import (brace_before)
 from p"error_ops.dewy" import (exception_member value_members)
-from p"expr.dewy" import (CV FMT_DEWY by_types_binds by_types_decl ctor_fills_zero import_edges interpolation_last last_checked literal_typed_names opt_rest_aliases place_method swizzle_chars)
+from p"expr.dewy" import (CV FMT_DEWY IN by_types_binds by_types_decl ctor_fills_zero import_edges interpolation_last last_checked literal_typed_names opt_rest_aliases place_method swizzle_chars)
 from p"call_argument_checks.dewy" import (unnamed)
 from p"rational_lookup.dewy" import (exact_families_changed)
 from p"numeric_library_types.dewy" import (bundled_bigint_type)
@@ -531,6 +531,20 @@ plain_path=(e:ThinExprWord):>bool=>$unsafe {
     let k=nodes.ptr[e].kind
     if k =? 'ident' {return true}
     k =? 'field' and plain_path(ThinExprWord(nodes.ptr[e].a))
+}
+# Whether a checked path does more than read places: `b.next` of a zero-argument method, `xs.pop` or
+# `console.read_line` is a call. O(the path's checked nodes).
+path_calls=(e:ThinExprWord):>bool=>$unsafe {
+    if e <=? 0 {return false}
+    let k=nodes.ptr[e].kind
+    if k =? 'ident' {return false}
+    if k =? 'call' or k =? 'intrinsic' and ThinExprWord(nodes.ptr[e].aux) not=? ThinExprWord(IN.len) {return true}
+    if path_calls(ThinExprWord(nodes.ptr[e].a)) or path_calls(ThinExprWord(nodes.ptr[e].b)) {return true}
+    if k not=? 'for_' and path_calls(ThinExprWord(nodes.ptr[e].c)) {return true}
+    loop i in [0..nkids(e)) {
+        if path_calls(kid(e i)) {return true}
+    }
+    false
 }
 opt_rest_expr=(l:ThinExprWord keep:array<int64> pos:ThinExprWord):>int64=>{
     let e=opt_rest_of(mk_ident_local(l pos) keep pos)
