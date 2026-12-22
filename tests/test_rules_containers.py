@@ -335,6 +335,22 @@ f = (s:string) => {
 main = () => f("ab")
 '''
 
+# A set drops repeated elements, so its length no longer bounds them.
+PROGRAMS += r'''
+### sc !
+main = () => {
+    let s = set[2 2 2]
+    let c = s.values
+    if c.length >? 0 {let q = c[0] if q <? 5 {printl(c[q])}}
+}
+### sd !
+main = () => {
+    let s = set[1 1]
+    let c = s.sorted
+    if c.length >? 0 {printl(c[c[0]])}
+}
+'''
+
 
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2:], source)
