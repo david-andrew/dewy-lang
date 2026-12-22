@@ -127,6 +127,53 @@ main = () => {
 }
 '''
 
+# A validating loop bounds elements only by what the loop leaves alone.
+PROGRAMS += r'''
+### va-pop !
+f = (xs:array<int64> ys0:array<int64>) => {
+    let ys = ys0
+    loop x in xs { if x <? 0 or x >=? ys.length {return} ys.pop(); }
+    loop x in xs { printl(ys[x]) }
+}
+main = () => f([2 1] [1 2 3])
+### va-assign !
+f = (xs:array<int64> ys0:array<int64>) => {
+    let ys = ys0
+    loop x in xs { if x <? 0 or x >=? ys.length {return} ys = [7] }
+    loop x in xs { printl(ys[x]) }
+}
+main = () => f([2 0] [1 2 3])
+### va-n !
+f = (xs:array<int64> ys:array<int64> k:int64) => {
+    let n = ys.length
+    let m:int64 = 100
+    loop x in xs { if x <? 0 or x >=? m {return} m = k }
+    if m <=? ys.length {loop x in xs { printl(ys[x]) }}
+}
+main = () => f([50 1] [1 2 3] 2)
+### va-rowlen2 !
+f = (g:array<array<int64>> r0:array<int64>) => {
+    let r = r0
+    loop x in g { if x.length not=? r.length {return} r.push(1) }
+    loop i in [0..r.length) {loop x in g { printl(x[i]) }}
+}
+main = () => f([[1 2] [1 2 3]] [4 5])
+### va-lend !
+cut = (@y:array<int64>):>void => {y = [1]}
+f = (xs:array<int64> ys0:array<int64>) => {
+    let ys = ys0
+    loop x in xs { if x <? 0 or x >=? ys.length {return} cut(@ys) }
+    loop x in xs { printl(ys[x]) }
+}
+main = () => f([2 0] [1 2 3])
+### va-ok = 1/2
+f = (xs:array<int64> ys:array<int64>) => {
+    loop x in xs { if x <? 0 or x >=? ys.length {return} }
+    loop x in xs { printl(ys[x]) }
+}
+main = () => f([0 1] [1 2 3])
+'''
+
 
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2:], source)
