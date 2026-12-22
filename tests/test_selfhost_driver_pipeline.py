@@ -10,20 +10,6 @@ from tests.waiting import patience
 pytestmark = pytest.mark.nightly
 
 DRIVER = r'''
-ir = IrFn()
-kc_fn = 0
-rel_fns: IrFn[]
-rel_by_index: int[]
-lower_only = false
-opt_release = false
-dbg_on = false
-watch_build = false
-repl_image = false
-host_ir = false
-dump = false
-target_wasm = false
-target_arm64 = false
-fz_ready = false
 events: int[]
 parallel_ok = false
 reenter = false
@@ -84,9 +70,8 @@ release_timing = (a: f64, b: f64, c: f64):
     assert(a < b and b < c, "release timing order")
     events.push(900)
 emit_timing = (a: f64): events.push(901)
-context = DriverState(&ir, &kc_fn, &rel_fns, &rel_by_index, &lower_only, &opt_release, &dbg_on, &watch_build, &repl_image, &host_ir, &dump, &target_wasm, &target_arm64, &fz_ready)
 host = DriverHost(optimize, fast_inline_into, fast_vectorize, loop_versioning, o_licm, host_dump, plain_dump, wasm, arm64, x64, inlinable, inline_into, prepare, parallel, fused, phase, lf_phase, restore, clock, release_timing, emit_timing)
-bound = driver_bind(&context, &host)
+bound = driver_bind(&host)
 reset = ():
     ir = make_fn(0)
     kc_fn = 0
@@ -213,6 +198,17 @@ main = ():
 '''
 
 
+# The modules owning the state the pipeline reads, reduced to that state.
+OWNERS = {
+    'ir': 'from p"ir_types.dewy" import (IrFn)\nlet ir:IrFn=IrFn()\nlet kc_fn:int64=0\nlet dbg_on:bool=false\n',
+    'inline': 'from p"ir_types.dewy" import (IrFn)\nlet rel_fns:array<IrFn>=[]\nlet rel_by_index:array<int64>=[]\n',
+    'driver_flags': 'let lower_only:bool=false\nlet repl_image:bool=false\nlet host_ir:bool=false\nlet dump:bool=false\n',
+    'lower': 'let opt_release:bool=false\n',
+    'check': 'let watch_build:bool=false\nlet target_wasm:bool=false\nlet target_arm64:bool=false\n',
+    'fused': 'let fz_ready:bool=false\n',
+}
+
+
 def same_output(dewy_out, jo_out):
     assert dewy_out == jo_out
 
@@ -229,8 +225,11 @@ def test_driver_pipeline_twins(compiler, tmp_path, release):  # noqa: F811
             if extension == 'jo':
                 text = text.replace(".dewy'", ".jo'")
             (directory / f'{stem}.{extension}').write_text(text)
+        for stem, text in OWNERS.items():
+            (directory / f'{stem}.dewy').write_text(text)
         source, binary = directory / 'driver.jo', directory / 'driver'
-        source.write_text(''.join(f"use '{s}.{extension}'\n" for s in stems) + DRIVER)
+        source.write_text(''.join(f"use '{s}.dewy'\n" for s in OWNERS)
+                          + ''.join(f"use '{s}.{extension}'\n" for s in stems) + DRIVER)
         built = subprocess.run([compiler, 'build', source, '-o', binary,
                                 *(['--release'] if release else [])],
                                capture_output=True, text=True, timeout=patience(90))
