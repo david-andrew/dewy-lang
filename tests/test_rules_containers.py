@@ -494,6 +494,27 @@ f = (@p:array<int64<v => v <? p.length>>) => { if p.length >? 1 {p[[1]] = 0}  pr
 main = () => { let q:array<int64<v => v <? q.length>> = [1 1]  f(@q) }
 '''
 
+# A call that removes a key: the key the caller passed, unless the callee gives its parameter another.
+PROGRAMS += r'''
+### key-ok = 2
+del = (@p:Pool<int64> h:Handle):>void => { p.remove(h); }
+main = () => { let p:Pool<int64> = []  let a = p.add(1)  let b = p.add(2)  del(@p a)  printl(p[b]) }
+### key-reassigned !
+del = (@p:Pool<int64> h:Handle o:Handle):>void => { h = o  p.remove(h); }
+main = () => { let p:Pool<int64> = []  let a = p.add(1)  let b = p.add(2)  del(@p a b)  printl(p[b]) }
+### key-addr !
+st = (@h:Handle o:Handle):>void => { h = o }
+del = (@p:Pool<int64> h:Handle o:Handle):>void => { st(@h o)  p.remove(h); }
+main = () => { let p:Pool<int64> = []  let a = p.add(1)  let b = p.add(2)  del(@p a b)  printl(p[b]) }
+### key-loop !
+del = (@p:Pool<int64> h:Handle o:Handle):>void => { loop i in [0..2) { p.remove(h);  h = o } }
+main = () => { let p:Pool<int64> = []  let a = p.add(1)  let b = p.add(2)  del(@p a b)  printl(p[b]) }
+### key-field3 !
+Body:type = [h:Handle n:int64]
+del = (@p:Pool<int64> b:Body o:Handle):>void => { b.h = o  p.remove(b.h); }
+main = () => { let p:Pool<int64> = []  let a = p.add(1)  let b = p.add(2)  let e = Body[a 1]  del(@p e b)  printl(p[b]) }
+'''
+
 
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2:], source)

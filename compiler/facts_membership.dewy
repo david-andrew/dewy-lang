@@ -22,7 +22,7 @@ from p"expression_types.dewy" import (ntype)
 from p"checks_thin.dewy" import (readonly_global)
 from p"storage_place_checks.dewy" import (place_stable_global)
 from p"ast.dewy" import (kid kid_c kid_d nkids nodes)
-from p"check.dewy" import (LF_ALIAS LF_BYREF LF_CAPTURE LF_ELEMALIAS LF_MUTPARAM LF_OWNERBORROW LF_PARTBORROW LF_SOAELEM LF_SOAMUT LF_VALUEPARAM fns globals locals)
+from p"check.dewy" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_PARTBORROW LF_RESIZED LF_SHARED LF_SOAELEM LF_SOAMUT LF_VALUEPARAM fns globals locals)
 from p"ownership.dewy" import (ownership_decls)
 from p"ownership_types.dewy" import (ownership_fact_type)
 from p"expr.dewy" import (IN)
@@ -759,12 +759,26 @@ mem_join=(a:MemEffect b:MemEffect):>MemEffect=>{
     MemEffect[MEM_KEEPS closed=closed]
 }
 
-# A by-value parameter's projection, the key a removal names; param -2 when not one.
+# A by-value parameter's projection, the key a removal names; param -2 when not one,
+# or when the body gives the parameter another value (`h = o` before `p.remove(h)`),
+# as the caller knows only the one it passed.
 mem_key=(f:MemWord e:MemWord):>MemPath=>$unsafe {
     let k=mem_root(f e)
     if k.param <? 0 {return MemPath[param=-2]}
     if MemWord(locals.ptr[fns.ptr[f].params[k.param]].flags) & LF_MUTPARAM not=? 0 {return MemPath[param=-2]}
+    if not mem_settled(mem_named_local(e)) {return MemPath[param=-2]}
     k
+}
+# The local whose place or value e names, 0 for none. O(path).
+mem_named_local=(e0:MemWord):>MemWord=>$unsafe {
+    let e=e0
+    loop e >? 0 and (nodes.ptr[e].kind =? 'conv' or nodes.ptr[e].kind =? 'addr' or nodes.ptr[e].kind =? 'field') {e=MemWord(nodes.ptr[e].a)}
+    if e >? 0 and nodes.ptr[e].kind =? 'ident' and nodes.ptr[e].aux =? 1 {MemWord(nodes.ptr[e].sym)} else {0}
+}
+# Whether local l keeps its first value: nothing assigns it or a field of it, or takes
+# a place of it that could.
+mem_settled=(l:MemWord):>bool=>$unsafe {
+    l >? 0 and l <? locals.length and MemWord(locals.ptr[l].flags) & (LF_ASSIGNED | LF_RESIZED | LF_ADDR | LF_ALIAS | LF_BYREF | LF_CAPTURE | LF_SHARED | LF_EXPOSED | LF_MUTPARAM) =? 0
 }
 
 
