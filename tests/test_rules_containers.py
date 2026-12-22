@@ -528,6 +528,17 @@ del = (@p:Pool<int64> h:Handle n:int64):>void => { loop i in [0..n) { return }  
 main = () => { let p:Pool<int64> = []  let a = p.add(1)  let xs = [1]  del(@p a 2)  if a in? p { printl(xs[xs.length + 3]) } }
 '''
 
+# A container handed to a callable as a place it may write.
+PROGRAMS += r'''
+### cb-arg !
+del = (@p:Pool<int64> f:((@q:Pool<int64>):>void)):>void => { f(@p) }
+main = () => { let p:Pool<int64> = []  let a = p.add(1)  del(@p (@q:Pool<int64>) => q.clear())  printl(p[a]) }
+### cb-arg-sib !
+W:type = [a:Pool<int64> n:int64]
+del = (@w:W f:((@q:W):>void)):>void => { f(@w) }
+main = () => { let w = W[[] 1]  let a = w.a.add(1)  del(@w (@q:W) => q.a.clear())  printl(w.a[a]) }
+'''
+
 
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2:], source)

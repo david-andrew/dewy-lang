@@ -36,6 +36,7 @@ from p"facts_summaries.dewy" import (fact_summary_actual)
 from p"facts_changes.dewy" import (fact_changing)
 from p"facts_loops.dewy" import (FACT_GENERATOR_ELEMENT fact_array_element)
 from p"directive_rules.dewy" import (dir_defer dir_defer_silent)
+from p"effect_contracts.dewy" import (callable_base)
 from p"effect_control.dewy" import (effects_demand)
 from p"effect_lattice.dewy" import (place_base)
 from p"effect_values.dewy" import (effect_value)
@@ -839,6 +840,14 @@ mem_leaves=(roots:array<int64> tail:MemWord=0):>bool=>$unsafe {
     false
 }
 
+# Whether argument j of e, a callable value's call, is a place it may write: `f(@p)`,
+# which the call's own type says. O(1).
+mem_passed=(e:MemWord j:MemWord):>bool=>$unsafe {
+    if nodes.ptr[kid(e j)].kind =? 'addr' or j >=? 63 {return true}
+    let t=callable_base(ntype(MemWord(nodes.ptr[e].a)))
+    MemWord(types.ptr[t].mutmask) & (1 << j) not=? 0
+}
+
 # The body walk (step 2), from the body or from some of its statements. O(nodes
 # walked), at most 4096.
 mem_walk=(f:MemWord i:MemWord path:array<int64> ct:MemWord depth:MemWord roots:array<int64>=[]):>MemEffect=>$unsafe {
@@ -871,7 +880,7 @@ mem_walk=(f:MemWord i:MemWord path:array<int64> ct:MemWord depth:MemWord roots:a
             else if nodes.ptr[e].aux =? 1 {
                 # (a callable value's call: whatever it may write of the parameter's is unknown)
                 loop j in [0..nkids(e)) {
-                    if nodes.ptr[kid(e j)].kind not=? 'addr' {continue}
+                    if not mem_passed(e j) {continue}
                     let r=mem_root(f kid(e j))
                     if r.param =? -2 or r.param =? i and mem_overlap(r.path path) {return MemEffect[]}
                 }
@@ -935,7 +944,7 @@ mem_global_free=(f:MemWord depth:MemWord=0):>bool=>$unsafe {
             else if nodes.ptr[e].aux =? 1 {
                 if mem_root(f MemWord(nodes.ptr[e].a)).param <? 0 {return false}
                 loop j in [0..nkids(e)) {
-                    if nodes.ptr[kid(e j)].kind =? 'addr' and not mem_own_place(f kid(e j)) {return false}
+                    if mem_passed(e j) and not mem_own_place(f kid(e j)) {return false}
                 }
             }
         }
