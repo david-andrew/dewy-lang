@@ -2909,7 +2909,12 @@ fc_conv=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
         # (a value both types hold converts exactly: decode or encode its interval)
         if fact_scalar(ntype(n)) and fact_scalar(ntype(CaptureWord(nodes.ptr[n].a))) and nodes.ptr[n].aux =? int32(int64(CV.int_)) {
             if to =? T_U64 and not b.wide and b.lo >=? 0 {
-                return fact_integer_twin(@s a T_U64 FactBound(b.lo xor FACT_MIN b.hi xor FACT_MIN))
+                # (an exact int64 `a*a` past the word has an open top: no uint64 bounds it
+                # unless a guard does, as in the wrapping cast above)
+                let open=b.hi =? FACT_MAX and fact_open_endpoint(s a true)
+                if not open or fact_u64_valued(a) or fact_u64_capped(s a) {
+                    return fact_integer_twin(@s a T_U64 FactBound(b.lo xor FACT_MIN (if open {FACT_MAX} else {b.hi xor FACT_MIN})))
+                }
             }
             if to not=? T_U64 and not b.wide and b.hi <? 0 and sa_fits(b.lo xor FACT_MIN ntype(n)) and sa_fits(b.hi xor FACT_MIN ntype(n)) {
                 let r=FactBound(b.lo xor FACT_MIN b.hi xor FACT_MIN)

@@ -97,6 +97,33 @@ ACCEPTED['group_pure'] = GROUP % ('c and (i >? 2 or d)', 'c', 'i', 'true'), '5\n
 ACCEPTED['group_pure_left'] = GROUP % ('(i >? 2 or d) and c', 'c', 'i', 'true'), '5\n'
 
 
+# An int64 product past the word has an open top; converted to uint64 it became exactly
+# int64.max, so any `a * a` passed for a uint64 and stored its low bits.
+PRODUCT = '''f = (a:int64 b:int64):>uint64 => {
+    if %s {return 0}
+    %s
+}
+main = () => { printl(f(%s)) }
+'''
+PRODUCTS = {
+    'square': ('b <? 0', 'uint64(a * a)', '4611686018427387904 0'),
+    'square_binding': ('b <? 0', 'let k:uint64 = a * a  k', '4611686018427387904 0'),
+    'square_store': ('b <? 0', 'let k:uint64 = 5  k = a * a  k', '4611686018427387904 0'),
+    'square_element': ('b <? 0', 'let xs:array<uint64> = [1 a * a]  xs[1]', '4611686018427387904 0'),
+    'constant': ('a <? 0', 'uint64(a * 3)', '9223372036854775807 0'),
+    'two_factors': ('a <? 0 or b <? 0', 'uint64(a * b)', '4611686018427387904 9'),
+    'sum_over_square': ('b <? 0', 'uint64(a * a + 1)', '4611686018427387904 0'),
+}
+for name, (guard, use, given) in PRODUCTS.items():
+    REJECTED[f'uint64_product_{name}'] = PRODUCT % (guard, use, given)
+ACCEPTED['uint64_product_doubled'] = PRODUCT % (
+    'a <? 0', 'uint64(a * 2)', '9223372036854775807 0'), '18446744073709551614\n'
+ACCEPTED['uint64_product_guarded_square'] = PRODUCT % (
+    'a <? -4294967295 or a >? 4294967295', 'uint64(a * a)', '-4294967295 0'), '18446744065119617025\n'
+ACCEPTED['uint64_product_guarded_factor'] = PRODUCT % (
+    'a <? 0 or a >? 6148914691236517205', 'uint64(a * 3)', '6148914691236517205 0'), '18446744073709551615\n'
+
+
 @pytest.mark.parametrize('name', REJECTED)
 def test_rejects_the_wrong_claim(compiler, tmp_path, name):
     rejected(compiler, tmp_path, REJECTED[name], 'cannot prove')

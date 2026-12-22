@@ -109,7 +109,8 @@ fact_u64_valued=(v:ArithWord):>bool=>$unsafe {
 # interval passes a word. O(term depth), at most 8.
 fact_bits=(s:FactState v:ArithWord depth:ArithWord):>ArithWord=>$unsafe {
     if v <=? 0 or v >=? fact_terms.length or depth >? 8 {return -1}
-    if fact_u64_valued(v) {return 64}
+    # (a uint64's own interval is biased: its bits are read from no end of it)
+    if fact_u64_valued(v) or fact_type(fact_terms[v].type) =? T_U64 {return 64}
     let b=fact_bound(s v)
     if not b.wide and b.lo >=? 0 and (b.hi <? FACT_MAX or not fact_open_endpoint(s v true)) {
         let w:ArithWord=0
@@ -146,6 +147,24 @@ fact_word_difference=(s:FactState v:ArithWord):>bool=>$unsafe {
     if x.wide or y.wide {return false}
     (x.hi <? FACT_MAX or not fact_open_endpoint(s t.a true)) and (y.lo >? FACT_MIN or not fact_open_endpoint(s t.b false))
 }
+# v = a * b of two values within int64 (real ends): at most the product of their largest
+# magnitudes, so at most 2^64-1 where that is (`uint64(a * 2)` of an int64 a, or a square of
+# a <=? 4294967295). Demand: a uint64 narrowing past int64. O(1).
+fact_word_product=(s:FactState v:ArithWord):>bool=>$unsafe {
+    if v <=? 0 or v >=? fact_terms.length {return false}
+    let t=fact_terms[v]
+    if t.op not=? 'star' or t.type =? T_U64 or t.a <=? 0 or t.b <=? 0 {return false}
+    let most:array<uint64>=[]
+    loop f in [t.a t.b] {
+        let b=fact_bound(s f)
+        if b.wide or fact_type(fact_terms[f].type) =? T_U64 {return false}
+        if b.hi =? FACT_MAX and fact_open_endpoint(s f true) or b.lo =? FACT_MIN and fact_open_endpoint(s f false) {return false}
+        let down:uint64=if b.lo <? 0 {uint64(-(b.lo + 1)) + 1} else {0}
+        let up:uint64=if b.hi >? 0 {uint64(b.hi)} else {0}
+        most.push(max(down up))
+    }
+    most[1] =? 0 or most[0] <=? 18446744073709551615 // most[1]
+}
 # v >= 0 through a guard row c - v <= d to a constant c with c - d >= 0: a wide
 # value's floor, which fact_assume keeps as that row (`if b - a >=? 8`).
 # O(incident rows of v).
@@ -165,7 +184,7 @@ fact_row_floor=(s:FactState v:ArithWord):>bool=>{
 fact_u64_capped=(s:FactState v:ArithWord):>bool=>{
     let w=fact_bits(s v 0)
     if w >=? 0 and w <=? 64 {return true}
-    if fact_word_difference(s v) {return true}
+    if fact_word_difference(s v) or fact_word_product(s v) {return true}
     let ri=fact_difference_head(s v 1)
     loop ri >=? 0 {
         let row=s.differences[ri]
