@@ -392,9 +392,11 @@ fact_progress_table_local=(n:ProgressWord):>ProgressWord=>$unsafe {
     if ProgressWord(locals.ptr[l].flags) & (LF_ASSIGNED | LF_PARAM | LF_CAPTURE | LF_CAPTURED | LF_ALIAS | LF_BYREF | LF_ADDR | LF_SHARED | LF_EXPOSED) not=? 0 {return 0}
     ProgressWord(exact_initializers[l])
 }
+# Past integer conversions that keep the value: a wrapping one's is another number, so a
+# small step under it is no small step (`uint32<overflow='wrap'>(-1)`). O(depth).
 fact_progress_table_strip=(n0:ProgressWord):>ProgressWord=>$unsafe {
     let n=n0
-    loop nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].a not=? 0 and is_int(exact_representation(ntype(n))) and is_int(exact_representation(ntype(ProgressWord(nodes.ptr[n].a)))) {n=ProgressWord(nodes.ptr[n].a)}
+    loop nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].a not=? 0 and (nodes.ptr[n].aux =? int32(int64(CV.int_)) or nodes.ptr[n].aux =? int32(int64(CV.none_)) or nodes.ptr[n].aux =? int32(int64(CV.fixed_store)) or nodes.ptr[n].aux =? int32(int64(CV.refinement))) and is_int(exact_representation(ntype(n))) and is_int(exact_representation(ntype(ProgressWord(nodes.ptr[n].a)))) {n=ProgressWord(nodes.ptr[n].a)}
     n
 }
 fact_progress_small=(n:ProgressWord):>bool=>$unsafe {

@@ -4,6 +4,7 @@ ALIASED: a write through a named place (`let p = @xs`), or through an element of
 arrays, is a write to the array it names. The storage summary (facts_index_proofs.dewy) and the
 sharing summary (lower_uniqueness.dewy) missed those, so a loop kept an old data pointer or wrote
 into storage another value shared.
+STEPS: a table's step under a wrapping conversion is another, much larger number.
 """
 import subprocess
 
@@ -119,3 +120,30 @@ f = (n:int64):>int64 => {{
 main = () => {{ printl(f(10)) }}
 '''
     assert outputs(compiler, tmp_path, 'rows', source) == [['7', '11', '65']] * 3
+
+
+def table_program(k, step, runs):
+    return f'''
+f = (n:int64 k:{k}):>int64 => {{
+    let t:array<int64> = fill(0 2)
+    loop _ in [0..n) {{ t[0] = t[1] + {step}; t[1] = t[0] + 0 }}
+    t[0]
+}}
+main = () => {{ printl(f{runs}) }}
+'''
+
+
+@pytest.mark.parametrize('k,step', [
+    ('-5..5', "int64(uint32<overflow='wrap'>(k))"), ('-5..5', "uint32<overflow='wrap'>(k)"),
+    ('uint32', 'int64(k)'),
+])
+def test_table_step_that_is_no_small_number(compiler, tmp_path, k, step):
+    built = build(compiler, tmp_path, 'table', table_program(k, step, '(4 3)'))
+    assert built.returncode != 0 and 'overflow' in built.stderr + built.stdout or 'cannot prove' in built.stderr
+
+
+@pytest.mark.parametrize('k,step,runs,expected', [
+    ('-5..5', '5', '(1000 3)', '5000'), ('0..5', 'int64(k)', '(1000 3)', '3000'),
+])
+def test_table_step_that_is_small(compiler, tmp_path, k, step, runs, expected):
+    assert outputs(compiler, tmp_path, 'table', table_program(k, step, runs)) == [[expected]] * 3
