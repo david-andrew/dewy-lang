@@ -197,6 +197,20 @@ REJECTED['table_wrapped_literal_masked'] = TABLE % (
     "int64(uint8<overflow='wrap'>(300))", '(v & 1023) <? 200', 'v')
 ACCEPTED['table_plain_literal'] = TABLE % ('int64(uint8(2))', 'v <? 2', 'v + 7'), '1\n'
 
+PARALLEL = '''f = (n:int64 xs:array<int64 length=3>):>int64 => {
+    if n not=? %s {return 0}
+    let r:array<int64> = [parallel i in [%s..%s) %s]
+    r[%s]
+}
+main = () => { printl(f(%s [4 5 6])) }
+'''
+REJECTED['parallel_wrapped_count'] = PARALLEL % (300, 0, "int64(uint8<overflow='wrap'>(n))", 'i', 'n - 1', 300)
+REJECTED['parallel_wrapped_literal'] = PARALLEL % (300, 0, "int64(uint8<overflow='wrap'>(300))", 'i', '299', 300)
+REJECTED['parallel_wrapped_start'] = PARALLEL % (
+    256, "int64(uint8<overflow='wrap'>(n))", 258, '(if i <? 256 {xs[i]} else {0})', '0', 256)
+ACCEPTED['parallel_checked_count'] = PARALLEL % (3, 0, 'int64(uint8(n))', 'xs[i]', '2', 3), '6\n'
+
+
 @pytest.mark.parametrize('name', REJECTED)
 def test_rejects_the_wrong_claim(compiler, tmp_path, name):
     rejected(compiler, tmp_path, REJECTED[name], 'cannot prove')
