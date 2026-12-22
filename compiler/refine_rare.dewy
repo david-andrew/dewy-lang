@@ -25,7 +25,7 @@ from p"checker_expr.dewy" import (check_expr check_intrinsic lookup finish_arg)
 from p"checks_assign_hooks.dewy" import (assign_update block_value)
 from p"checks_builders.dewy" import (bc_block bc_call bc_field bc_ident bc_let bc_stmt bc_str)
 from p"checks_thin.dewy" import (check_assign readonly_global refine_resume resolve_type)
-from p"checks_thin_expr.dewy" import (ref_literal_holds str_set_within is_map_type is_fn_type)
+from p"checks_thin_expr.dewy" import (ref_literal_holds str_set_within is_map_type is_fn_type union_within)
 from p"expr.dewy" import (CV IN last_checked)
 from p"path_narrowing.dewy" import (narrow_path path_key)
 from p"optional_fill.dewy" import (opt_fill opt_fill_at)
@@ -63,7 +63,7 @@ from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactRequest Fa
 from p"string_domain_ops.dewy" import (int_shared_reset string_domain_conversion int_domain_conversion)
 from p"string_domains.dewy" import (domain_literals)
 from p"string_domains.dewy" import (string_domain_conversion_stops string_domain_proofs string_domains string_set_obligations)
-from p"type_ops.dewy" import (dt mk_array mk_generator type_str)
+from p"type_ops.dewy" import (dt mk_array mk_generator mk_opt type_str)
 from p"type_refinement.dewy" import (tr_limit)
 from p"type_value_arguments.dewy" import (integer_parameter_literal integer_parameter_type)
 from p"types.dewy" import (T_BOOL T_I16 T_I32 T_I8 T_INT T_MATH_INT T_NEVER T_STR T_U16 T_U32 T_U64 T_U8 T_VOID fields has_var is_int is_union prune struct_targ structs tkind type_eq types union_members)
@@ -1779,8 +1779,8 @@ refine_coerce=(n:int64 target:int64):>int64=>$unsafe {
 # tree), which the call's facts decide where the tag picks the arm (facts_forks
 # fact_call_arguments) and, unproven under `$runtime_checks`, lowering tests where it runs
 # (refine_ops refine_gen_args). O(members^2).
-ref_union_arm_checks=(n:int64 source:int64 to:int64 is_arg:bool=true):>bool=>$unsafe {
-    if not union_arms_within(source to) {return false}
+ref_union_arm_checks=(n:int64 source:int64 to:int64 is_arg:bool=true returned:bool=false):>bool=>$unsafe {
+    if not union_arms_within(source to) and not (returned and union_within(source to)) {return false}
     let owner=if cx >=? 0 {RefineRareWord(ctxs.ptr[cx].inst)} else {0}
     let targets=union_members(to)
     if not is_arg {
@@ -1795,7 +1795,7 @@ ref_union_arm_checks=(n:int64 source:int64 to:int64 is_arg:bool=true):>bool=>$un
     let arms:array<int64>=[]
     loop i in 0.. and m in union_members(source) {
         let t=prune(targets[union_arm_holder(to m)])
-        if type_eq(t m) {continue}
+        if type_eq(t m) and not (returned and ref_has_formals(t)) {continue}
         let c=RefineRareWord(nodes.length)
         nodes.push(Node(kind='conv' pos=nodes.ptr[n].pos a=int32(operand) aux=int32(int64(CV.refinement)) type=int32(m) flags=int32(NF_CHECKED) op_ext=node_with_aux2(uint32(0) int32(t))))
         arms.push(i)
@@ -1805,6 +1805,63 @@ ref_union_arm_checks=(n:int64 source:int64 to:int64 is_arg:bool=true):>bool=>$un
     refine_owners[owner]=true
     ref_union_arms[n]=arms
     true
+}
+# Value n returned as the result type `to`, an optional or union with an arm whose contract
+# names the function's parameters (`:>addr<(<? xs.length)> | none`): a value already of such a
+# type, `return h(ys)`, took its contract from h's own arguments, so the arm is checked again
+# against this function's (coerce leaves a value of the wanted type as it is). A value made an
+# arm here was checked as it was made. O(leaves of a conditional value + members).
+ref_returned_arms=(n:int64 to0:int64):>void=>$unsafe {
+    if n <=? 0 or not refine_active {return}
+    let to=prune(to0)
+    let tk=types.ptr[to].kind
+    if tk not=? 'opt' and tk not=? 'enum_' or tk =? 'enum_' and not is_union(to) {return}
+    let named=tk =? 'opt' and ref_has_formals(RefineRareWord(types.ptr[to].elem))
+    if tk =? 'enum_' {named=ref_union_names_formals(to)}
+    if named {ref_returned_arm(n to)}
+}
+ref_union_names_formals=(t0:int64):>bool=>$unsafe {
+    let t=prune(t0)
+    if not is_union(t) {return false}
+    loop m in union_members(t) {if ref_has_formals(m) {return true}}
+    false
+}
+ref_returned_arm=(n:int64 to:int64):>void=>$unsafe {
+    if n <=? 0 {return}
+    let k=nodes.ptr[n].kind
+    if k =? 'block' {
+        if nkids(n) >? 0 {ref_returned_arm(kid(n nkids(n) - 1) to)}
+        return
+    }
+    if k =? 'exprstmt' {ref_returned_arm(RefineRareWord(nodes.ptr[n].a) to); return}
+    if k =? 'if_' or k =? 'iflet' {
+        ref_returned_arm(RefineRareWord(nodes.ptr[n].b) to)
+        ref_returned_arm(RefineRareWord(nodes.ptr[n].c) to)
+        return
+    }
+    if k =? 'match_' {
+        loop arm in kids(n) {ref_returned_arm(RefineRareWord(nodes.ptr[arm].b) to)}
+        return
+    }
+    let source=prune(ntype(n))
+    if source =? 0 {return}
+    if types.ptr[source].kind =? 'opt' {
+        if k =? 'none_lit' or k =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV.opt)) {return}
+        let t=prune(RefineRareWord(types.ptr[source].elem))
+        if not ref_has_formals(t) {return}
+        # (its payload read as its representation, which coerce then checks as it rebuilds it)
+        nodes.ptr[n].type=int32(mk_opt(representation_type(t)))
+        coerce(n to);
+        return
+    }
+    if is_union(to) and ref_union_names_formals(source) {ref_union_again(n source to false)}
+}
+# A union argument n already of its parameter's type (or a value of a conditional whose arms are):
+# its arm naming the call's arguments is checked against this call's. O(members).
+ref_union_argument=(n:int64 to:int64):>void=>{ref_union_again(n to to true)}
+ref_union_again=(n:int64 source:int64 to:int64 is_arg:bool):>void=>$unsafe {
+    if nodes.ptr[n].kind =? 'call' and nodes.ptr[n].aux =? 3 or ref_union_arms.has(n) {return}
+    ref_union_arm_checks(n source to is_arg true);
 }
 # Field value n of a record rebuilt for a check, made field type ft as a constructor's
 # argument is (checker_call_convert arg_finish_rest): a contract naming a sibling is checked

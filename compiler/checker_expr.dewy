@@ -78,7 +78,7 @@ from p"reflect_ops.dewy" import (members_argument)
 from p"storage_place_checks.dewy" import (check_place)
 from p"coerce_expression.dewy" import (coerce)
 from p"call_argument_checks.dewy" import (nargs_check)
-from p"refine_rare.dewy" import (ref_length_mutation)
+from p"refine_rare.dewy" import (ref_length_mutation ref_union_names_formals)
 from p"checker_loop_routes.dewy" import (value_loop_resize)
 # The expression dispatcher: an already checked node, then each kind sent to its
 # leaf. A name is looked up here (the scope stack, then the module lookup cache);
@@ -175,12 +175,14 @@ finish_arg=(a:XEWord pt:XEWord is_mut:bool):>void=>$unsafe {
         check_expr(a pt);
         nodes[a].flags=nodes.ptr[a].flags | 128
     }
-    if (XEWord(nodes.ptr[a].flags) & 1) not=? 0 or not cq_settled(a pt) or xe_opt_contract(pt) {xe_arg(a pt false)}
+    if (XEWord(nodes.ptr[a].flags) & 1) not=? 0 or not cq_settled(a pt) or xe_arm_contract(pt) {xe_arg(a pt false)}
 }
-# An optional of a refined payload: an optional argument of it has its payload checked
-# against the call's arguments (refine_rare ref_opt_arm_check), even when of its type. O(1).
-xe_opt_contract=(pt:XEWord):>bool=>$unsafe {
+# An optional of a refined payload, or a union with an arm whose contract names the call's
+# arguments: an argument of it has that payload checked against the call's arguments
+# (refine_rare ref_opt_arm_check, ref_union_argument), even when of its type. O(members).
+xe_arm_contract=(pt:XEWord):>bool=>$unsafe {
     let t=tu_prune(pt)
+    if t >? 0 and refine_active and types.ptr[t].kind =? 'enum_' {return ref_union_names_formals(t)}
     if t <=? 0 or types.ptr[t].kind not=? 'opt' {return false}
     types.ptr[tu_prune(XEWord(types.ptr[t].elem))].kind =? 'refined'
 }

@@ -255,9 +255,53 @@ main = () => { let a:array<int64> = [1]  printl(h(a 1)) }
 '''
 
 
+# The same of an optional's or a union's arm: a value already of the wanted type is not converted,
+# and its arm was never checked against this function's arguments, or this call's.
+ARM = '''Bad:type = 'bad'
+h = (xs:array<int64>):>addr<(<? xs.length)>|%(e)s => { if xs.length >? 4 {return 4}  return %(v)s }
+g = (xs:array<int64>):>addr<(<? xs.length)>|%(e)s => {
+    let ys:array<int64> = [1 2 3 4 5 6]
+    %(body)s
+}
+main = () => {
+    let b:array<int64> = [%(b)s]
+    let k = g(b)
+    if k is? int64 {printl(b[k])}
+}
+'''
+TAKEN = '''Bad:type = 'bad'
+h = (xs:array<int64>):>addr<(<? xs.length)>|%(e)s => { if xs.length >? 4 {return 4}  return %(v)s }
+f = (%(at)sxs:array<int64> i:addr<(<? xs.length)>|%(e)s%(more)s):>int64 => { if i is? int64 {return xs[i]}  return 0 }
+%(also)s
+main = () => {
+    let a:array<int64> = [1 2 3 4 5]
+    let b:array<int64> = [1]
+    printl(f(%(at)s%(x)s h(a)))
+}
+'''
+for kind, error, value in ('optional', 'none', 'none'), ('union', 'Bad', "'bad'"):
+    arm = dict(e=error, v=value)
+    for name, body in {
+        'returned': 'return h(ys)', 'body': 'h(ys)', 'named': 'let r = h(ys)  return r',
+        'conditional': f'return if xs.length =? 77 {{{value}}} else {{h(ys)}}',
+    }.items():
+        REJECTED[f'{kind}_arm_{name}'] = ARM % dict(arm, body=body, b=1)
+    ACCEPTED[f'{kind}_arm_returned'] = ARM % dict(arm, body='return h(xs)', b='1 2 3 4 5'), '5\n'
+    ACCEPTED[f'{kind}_arm_named'] = ARM % dict(
+        arm, body=f'let r = h(xs)  if xs.length >? 99 {{return {value}}}  return r', b='1 2 3 4 5'), '5\n'
+    for name, at, more, also in (
+        ('argument', '', '', ''), ('default', '', ' k:int64=3', ''), ('place', '@', '', ''),
+        ('overload', '', '', f'f = (s:string i:addr<(<? s.length)>|{error}):>int64 => 0'),
+    ):
+        taken = dict(arm, at=at, more=more, also=also)
+        REJECTED[f'{kind}_arm_{name}'] = TAKEN % dict(taken, x='b')
+        ACCEPTED[f'{kind}_arm_{name}'] = TAKEN % dict(taken, x='a'), '5\n'
+
+
 @pytest.mark.parametrize('name', REJECTED)
 def test_rejects_the_wrong_claim(compiler, tmp_path, name):
-    rejected(compiler, tmp_path, REJECTED[name], 'cannot prove')
+    disproved = name.startswith('optional_arm_') and 'f(' in REJECTED[name]
+    rejected(compiler, tmp_path, REJECTED[name], 'violates the declared contract' if disproved else 'cannot prove')
 
 
 @pytest.mark.parametrize('name', ACCEPTED)
