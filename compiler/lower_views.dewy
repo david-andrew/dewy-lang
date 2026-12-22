@@ -8,7 +8,7 @@ from p"lower_scalars.dewy" import (all_const)
 from p"lower.dewy" import (BOX_HDR LF_ELEMENTVIEW LF_HELDVIEW VC_AGG VC_INT comprehension_push_index cur_fn fixed_paths held_views hv_bad hv_cand hv_given hv_lambda opt_release scope_locals uniq_fields uniq_globals uniq_locals)
 from p"expr.dewy" import (IN)
 from p"check.dewy" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_PARAM LF_SHARED fns global_ids globals init_fns locals modules)
-from p"ast.dewy" import (NF_ALIASDECL NF_AT NF_COMPREHENSION NF_EXTERN NF_GLOBAL NF_INBOUNDS NF_INCLUSIVE NF_MUT NF_RDONLY NF_STEP add_flag clear_flag has_flag kid kid2 kids lists mk nkids nkids2 nodes set_list)
+from p"ast.dewy" import (NF_ALIASDECL NF_AT NF_COMPREHENSION NF_EXTERN NF_GLOBAL NF_INBOUNDS NF_INCLUSIVE NF_MUT NF_RDONLY NF_SPREAD NF_STEP add_flag clear_flag has_flag kid kid2 kids lists mk nkids nkids2 nodes set_list)
 from p"types.dewy" import (TF_BOXED)
 from p"types.dewy" import (T_INT T_MATH_INT fields is_int prune structs telem tkind type_args type_eq types variants)
 from p"type_ops.dewy" import (is_managed math_optional type_has_fn)
@@ -19,7 +19,8 @@ from p"lower_analysis.dewy" import (checked_call_mutmask lpath_key lpath_root ma
 from p"copies.dewy" import (copies_on copy_bindings copy_inputs)
 from p"copy_ops.dewy" import (copy_strict)
 from p"facts_index_proofs.dewy" import (fixed_array_len stable_loop_index word_integer_value)
-from p"util.dewy" import (files pos_file)
+from p"util.dewy" import (files pos_file pos_in_lib)
+from p"facts_guards.dewy" import (fact_init_call_order fact_init_declarations fact_init_earliest fact_init_reset fact_init_unknown)
 from p"lower_storage.dewy" import (is_shared opt_has vc)
 from p"ownership_types.dewy" import (ownership_type)
 from p"lower_ptr_reads.dewy" import (pr_exposed ptr_reads)
@@ -458,8 +459,62 @@ let ug_need_ext:bool=false
 let ug_addr_used:array<bool>=[]
 let ug_ptr_cand:array<bool>=[]
 let ug_g_param_g:array<int32>=[]
+# Non-nil unique globals: an array global whose initializer allocates elements and
+# that nothing can leave empty-and-nil keeps a header, so `.ptr` needs no empty
+# check. A whole write that may be empty (`g=[]` here, or to an `@` parameter it
+# is lent to, directly or through further lends) or a raw address rules it out;
+# so does a read that may run before its initializer (ug_nn_at, ug_nn_earliest).
+let ug_nil:array<bool>=[]
+let ug_param_nil:array<bool>=[]
+let ug_nn_at:array<int64>=[]
+let ug_nn_earliest:dict<int64 int64>=[]
 is_forced_fresh_array=(e:LVWord):>bool=>$unsafe {
     e >? 0 and e <? ug_forced_fresh.length and ug_forced_fresh.ptr[e]
+}
+# A literal with elements, none spread: its array is never empty.
+ug_nonempty_literal=(n:LVWord):>bool=>$unsafe {
+    if n <=? 0 or nodes.ptr[n].kind not=? 'array' or nodes.ptr[n].b not=? 0 or nodes.ptr[n].aux not=? 0 or nkids(n) =? 0 {return false}
+    loop i in [0..nkids(n)) {
+        if has_flag(kid(n i) NF_SPREAD) {return false}
+    }
+    true
+}
+# Global g in a body of function f is never nil: see ug_nil. O(1).
+global_nonnil=(g:LVWord f:LVWord):>bool=>$unsafe {
+    if g <=? 0 or g >=? ug_nn_at.length {return false}
+    let at=ug_nn_at.ptr[g]
+    if at <=? 0 {return false}
+    let early=ug_nn_earliest.get(f)
+    early =? none or (early ?? 0) >? at
+}
+# After the unique-global scans: the surviving unique globals with a non-empty initializer and
+# no possibly-empty whole write. One init-order index for the program, only when one qualifies,
+# capped at a 32nd of the functions: O(fns / 32 bodies' call sites + init statements).
+ug_nonnil_finish=():>void=>$unsafe {
+    let any=false
+    loop g in global_ids {
+        if not ug_nonnil_candidate(g) {continue}
+        if not any {
+            ug_nn_at.resize(globals.length)
+            fact_init_reset()
+            fact_init_call_order(false fns.length // 32)
+            any=true
+        }
+        let at=fact_init_declarations.get(LVWord(globals.ptr[g].decl))
+        if at =? none or fact_init_unknown >=? 0 and fact_init_unknown <=? (at ?? 0) {continue}
+        ug_nn_at.ptr[g]=at ?? 0
+    }
+    if any {
+        ug_nn_earliest=fact_init_earliest
+        fact_init_reset()
+    }
+}
+ug_nonnil_candidate=(g:LVWord):>bool=>$unsafe {
+    if g >=? uniq_globals.length or not uniq_globals.ptr[g] or g >=? ug_nil.length or ug_nil.ptr[g] or ug_addr_used.ptr[g] {return false}
+    let t=prune(LVWord(globals.ptr[g].type))
+    if types.ptr[t].kind not=? 'array' or types.ptr[t].st not=? 0 {return false}
+    let d:LVWord=LVWord(globals.ptr[g].decl)
+    d >? 0 and nodes.ptr[d].kind =? 'vardecl' and not pos_in_lib(nodes.ptr[d].pos) and ug_nonempty_literal(LVWord(nodes.ptr[d].b))
 }
 ug_body_has_ptr_write=(root:LVWord):>bool=>$unsafe {
     if root =? 0 {return false}
@@ -755,6 +810,7 @@ ug_scan_ext_p1=(root:LVWord root_ctx:LVWord):>void=>$unsafe {
                 if b not=? 0 {st[sp]=int64((b << 2) | 1); sp += 1}
                 if a not=? 0 {
                     let ac:LVWord=if np[a].kind =? 'ident' and np[a].aux =? int32<overflow='wrap'>(2) and tkind(ntype(a)) =? 'array' and ug_fresh(b ntype(a)) {2} else {1}
+                    if ac =? 2 and not ug_nonempty_literal(b) {ug_nil.ptr[LVWord(np[a].sym)]=true}
                     st[sp]=int64((a << 2) | ac); sp += 1
                 }
                 continue
@@ -1215,6 +1271,13 @@ ug_verify_ext=():>void=>$unsafe {
                             else if has_ptr and np[a].kind =? 'index' and np[a].aux =? 0 and np[a].a >? 0 and ug_ptr_elem(prune(ntype(LVWord(np[a].a))) cand_p ntypes) not=? 0 {fresh_ok=true}
                         }
                         let ac:LVWord=if fresh_ok {2} else {3}
+                        if fresh_ok and np[a].kind =? 'ident' and np[a].aux =? int32<overflow='wrap'>(1) and not ug_nonempty_literal(b) {
+                            let l:LVWord=LVWord(np[a].sym)
+                            if l <? nlocals and parr_p[l] {
+                                if ug_param_nil.length <? nlocals {ug_param_nil.resize(nlocals)}
+                                ug_param_nil.ptr[l]=true
+                            }
+                        }
                         st[sp]=int64((a << 2) | ac); sp += 1
                     }
                     continue
@@ -1379,6 +1442,23 @@ ug_verify_ext=():>void=>$unsafe {
             }
         }
     }
+    # A possibly-empty write to a lent parameter reaches its lenders.
+    if ug_param_nil.length >? 0 {
+        let pn=ug_param_nil.ptr
+        changed=true
+        loop changed {
+            changed=false
+            loop ei in [0..npe) {
+                let pk=pe_kind.ptr[ei]
+                let fr:LVWord=LVWord(pe_from.ptr[ei])
+                let to:LVWord=LVWord(pe_to.ptr[ei])
+                if not pn[fr] {continue}
+                if pk =? 0 {
+                    if to <? ug_nil.length and not ug_nil.ptr[to] {ug_nil.ptr[to]=true}
+                } else if pk =? 1 and not pn[to] {pn[to]=true; changed=true}
+            }
+        }
+    }
     # Compute ptr<array<T>> uniqueness (only when every &x of type array<T> is a unique global).
     let any_ptr_uniq=false
     if has_ptr {
@@ -1433,6 +1513,8 @@ find_unique_globals=(closed:bool):>void=>$unsafe {
     ug_ptr_uniq.clear();
     ug_param_uniq.clear();
     ug_forced_fresh.clear();
+    ug_nn_at.clear();
+    ug_nn_earliest=dict<int64 int64>()
     # Future interactive code can introduce copies. Late runtime helpers may
     # reference prelude globals, so those are excluded from this closed world.
     if not closed {return}
@@ -1462,6 +1544,8 @@ find_unique_globals=(closed:bool):>void=>$unsafe {
         ug_addr_used.clear(); ug_addr_used.resize(globals.length)
         ug_ptr_cand.clear(); ug_ptr_cand.resize(types.length)
         ug_g_param_g.clear()
+        ug_nil.clear(); ug_nil.resize(globals.length)
+        ug_param_nil.clear()
         loop fi in init_fns {
             if ug_rem <=? 0 {ug_rem=-1; return}
             ug_scan_ext_p1(LVWord(fns.ptr[fi].body) 0);
@@ -1477,6 +1561,7 @@ find_unique_globals=(closed:bool):>void=>$unsafe {
         }
         ug_in_gen=false
         if ug_rem >? 0 and ug_need_ext {ug_verify_ext()}
+        if ug_rem >? 0 {ug_nonnil_finish()}
         if any_const_init {
             let need_forced=false
             loop g in global_ids {
@@ -1496,6 +1581,8 @@ find_unique_globals=(closed:bool):>void=>$unsafe {
         ug_addr_used.clear()
         ug_ptr_cand.clear()
         ug_g_param_g.clear()
+        ug_nil.clear()
+        ug_param_nil.clear()
         ug_rem=-1
         return
     }

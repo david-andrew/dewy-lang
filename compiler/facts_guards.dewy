@@ -122,9 +122,14 @@ fact_init_register=(guard:GuardWord):>void=>{
 # A callback made during initialization may run immediately. Reuse the
 # checker's inventory of calls, closures, partials and implicit value helpers.
 # Prefixes are visited in execution order, so each reachable body is read once.
-fact_init_reach=(f:GuardWord at:GuardWord library:bool=false):>void=>$unsafe {
+# Past a budget of reached functions (budget >= 0), positions from `at` on are unknown.
+fact_init_reach=(f:GuardWord at:GuardWord library:bool=false budget:GuardWord=-1):>void=>$unsafe {
     let work=[f]
     loop work.length >? 0 {
+        if budget >=? 0 and fact_init_earliest.length >? budget {
+            if fact_init_unknown <? 0 or fact_init_unknown >? at {fact_init_unknown=at}
+            return
+        }
         let next=work.pop()
         if next <=? 0 or (fact_init_earliest.get(next) ?? (at + 1)) <=? at {continue}
         # (a library function names no function of the program: one it calls was handed to it
@@ -196,7 +201,8 @@ fact_init_protocol=(name:GuardWord):>bool=>$unsafe {
 }
 # The library's own calls are followed only where a library binding is asked about (library):
 # its modules' statements run before the program's, and reach none of the program's functions.
-fact_init_call_order=(library:bool=false):>void=>$unsafe {
+# A budget (>= 0) caps the reached functions: the order stops where it runs out (fact_init_reach).
+fact_init_call_order=(library:bool=false budget:GuardWord=-1):>void=>$unsafe {
     if library {
         if fact_init_library_ordered {return}
         fact_init_library_ordered=true
@@ -206,23 +212,24 @@ fact_init_call_order=(library:bool=false):>void=>$unsafe {
     }
     # Native exports and implicit lifecycle hooks may be entered without a
     # source-level call or closure expression.
-    loop f in export_fns {fact_init_reach(f 0 library)}
+    loop f in export_fns {fact_init_reach(f 0 library budget)}
     if ownership_hooks.length >? 0 {
         loop f in [1..fns.length) {
-            if ownership_hooks.has(GuardWord(fns.ptr[f].decl)) {fact_init_reach(f 0 library)}
+            if ownership_hooks.has(GuardWord(fns.ptr[f].decl)) {fact_init_reach(f 0 library budget)}
         }
     }
     # (a protocol's function runs where no call names it: `hash` for a dictionary literal)
     loop f in [1..fns.length) {
         let d=GuardWord(fns.ptr[f].decl)
-        if d not=? 0 and fact_init_protocol(GuardWord(nodes.ptr[d].name)) and not pos_in_lib(nodes.ptr[d].pos) {fact_init_reach(f 0 library)}
+        if d not=? 0 and fact_init_protocol(GuardWord(nodes.ptr[d].name)) and not pos_in_lib(nodes.ptr[d].pos) {fact_init_reach(f 0 library budget)}
     }
     let at:GuardWord=0
     loop f in init_fns {
+        if budget >=? 0 and fact_init_unknown >=? 0 {break}
         if not fact_init_earliest.has(f) {fact_init_earliest[f]=at}
         let body=GuardWord(fns.ptr[f].body)
         if body =? 0 or nodes.ptr[body].kind not=? 'block' {
-            loop callee in panic_call_edges(f) {fact_init_reach(callee at library)}
+            loop callee in panic_call_edges(f) {fact_init_reach(callee at library budget)}
             continue
         }
         let enters=true
@@ -231,8 +238,9 @@ fact_init_call_order=(library:bool=false):>void=>$unsafe {
             let stmt=kid(body i)
             if enters and nodes.ptr[stmt].kind =? 'vardecl' {fact_init_declarations[stmt]=at}
             if library or not pos_in_lib(nodes.ptr[stmt].pos) {
-                loop callee in panic_call_edges(f stmt) {fact_init_reach(callee at library)}
+                loop callee in panic_call_edges(f stmt) {fact_init_reach(callee at library budget)}
             }
+            if budget >=? 0 and fact_init_unknown >=? 0 {break}
             if enters and fact_may_return(stmt) {enters=false}
         }
     }
