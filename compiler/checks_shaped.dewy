@@ -22,6 +22,8 @@ from p"types.dewy" import (T_INT T_MATH_INT T_NONE T_STR T_VOID fields is_int is
 from p"type_ops.dewy" import (dt union_index)
 from p"util.jo" import (name_of)
 from p"diagnostic_exit.dewy" import (fatal)
+from p"error_ops.dewy" import (nominal_family_part)
+from p"checker_resolve.dewy" import (ct_resolve_family)
 from p"node_store.dewy" import (node_op node_sval)
 
 ShapedWord:type=int64<overflow='wrap'>
@@ -234,7 +236,13 @@ shape_pattern=(p:ShapedWord subj:ShapedWord t0:ShapedWord @out:ShapeArm):>void=>
     }
     if k =? 'ptype' or k =? 'plit' {
         let pt:ShapedWord=0
-        if k =? 'ptype' {pt=prune(resolve_type(ShapedWord(nodes.ptr[p].a)))} else {
+        if k =? 'ptype' {
+            pt=prune(resolve_type(ShapedWord(nodes.ptr[p].a)))
+            if is_union(t) and not type_eq(pt t) and union_index(t pt) <? 0 {
+                let part=shape_family_part(p t)
+                if part not=? 0 {pt=part}
+            }
+        } else {
             pt=shape_literal_type(ShapedWord(nodes.ptr[p].a))
             if pt =? 0 {
                 out.cond=shape_and(out.cond bc_bin('eq' clone(subj) ShapedWord(nodes.ptr[p].a) pos) pos)
@@ -291,6 +299,15 @@ shape_pattern=(p:ShapedWord subj:ShapedWord t0:ShapedWord @out:ShapeArm):>void=>
 }
 # what an arm covers of type t: everything, a whole member, or values of one field
 # Whether refined pt guards a member of union or optional t.
+# A type pattern naming a family (`e:error`) over union t: the members of t the family holds, as
+# one type (the member, or a union of several), as `is?` selects them; 0 when it holds none.
+# O(members).
+shape_family_part=(p:ShapedWord t:ShapedWord):>int64=>$unsafe {
+    let held=nominal_family_part(prune(ct_resolve_family(ShapedWord(nodes.ptr[p].a))) t)
+    if held =? 0 {return 0}
+    if is_union(held) and union_members(held).length =? 1 {return prune(union_members(held)[0])}
+    prune(held)
+}
 shape_guard_member=(t:ShapedWord pt:ShapedWord):>bool=>$unsafe {
     if types.ptr[pt].kind not=? 'refined' {return false}
     if is_union(t) {return union_index(t ShapedWord(types.ptr[pt].elem)) >=? 0}
@@ -315,6 +332,10 @@ shape_cover=(p:ShapedWord t0:ShapedWord @out:ShapeArm):>void=>$unsafe {
                 out.gmember=prune(ShapedWord(types.ptr[pt].elem))
                 out.guard=intervals
             }
+        }
+        else if is_union(t) {
+            let part=shape_family_part(p t)
+            if part not=? 0 {out.member=part}
         }
         return
     }
@@ -419,6 +440,55 @@ shape_joined_arm=(arm:ShapedWord subj:ShapedWord t:ShapedWord @covered:array<int
     }
     out
 }
+# Whether a sequence match's arms, rows of n covers (-1 the whole value, a member, 0 nothing
+# counted), match every combination of the values' members; missing names the first combination
+# none matches. O(C*A*n) for C combinations, at most 4096 (more: not decided here), and A arms.
+shape_product_covered=(subject_types:array<int64> rows:array<int64> @missing:string):>bool=>$unsafe {
+    let n=subject_types.length
+    if n =? 0 or rows.length =? 0 {return false}
+    let domains:array<array<int64>>=[]
+    let combos:ShapedWord=1
+    loop t in subject_types {
+        let members=if shape_choice(t) {shape_members(t)} else {[t]}
+        if members.length =? 0 {return false}
+        combos=combos * members.length
+        if combos >? 4096 {return false}
+        domains.push(members)
+    }
+    let at:array<int64>=fill(0 n)
+    loop _ in [0..combos) {
+        let hit=false
+        let r:ShapedWord=0
+        loop not hit and r + n <=? rows.length {
+            let all=true
+            loop i in [0..n) {
+                let c=rows[r + i]
+                if c =? -1 {continue}
+                let member=domains[i][at[i]]
+                if c =? 0 or not (type_eq(c member) or is_union(c) and union_index(c member) >=? 0) {
+                    all=false
+                    break
+                }
+            }
+            if all {hit=true}
+            r=r + n
+        }
+        if not hit {
+            let names:array<string>=[]
+            loop i in [0..n) {names.push(dt(domains[i][at[i]]))}
+            missing="({names.join(" ")})"
+            return false
+        }
+        let i:ShapedWord=0
+        loop i <? n {
+            at[i]=at[i] + 1
+            if at[i] <? domains[i].length {break}
+            at[i]=0
+            i=i + 1
+        }
+    }
+    true
+}
 check_shaped_match=(m:ShapedWord expected:ShapedWord):>int64=>$unsafe {
     let is_stmt=has_flag(m NF_STMT)
     let pos=nodes.ptr[m].pos
@@ -448,6 +518,7 @@ check_shaped_match=(m:ShapedWord expected:ShapedWord):>int64=>$unsafe {
     let covered:array<int64>=[]
     let seq_covered:array<array<int64>>=[]
     loop _ in subjects {seq_covered.push([])}
+    let seq_rows:array<int64>=[]
     loop arm in kids(m) {
         if total {fatal(nodes.ptr[arm].pos "this arm is unreachable: an earlier arm already matches every value")}
         if nkids(arm) not=? 1 {
@@ -484,6 +555,7 @@ check_shaped_match=(m:ShapedWord expected:ShapedWord):>int64=>$unsafe {
                         partial=if partial =? -1 {i} else {-2}
                     }
                 }
+                loop each in each_cover {seq_rows.push(each.member)}
                 if all {cover.member=-1}
                 # (every value but one is matched whole: that one's member is covered there)
                 else if partial >=? 0 and each_cover[partial].member >? 0 {
@@ -517,8 +589,10 @@ check_shaped_match=(m:ShapedWord expected:ShapedWord):>int64=>$unsafe {
             if all {total=true}
         }
     }
-    # members covered field by field: `[sign:1 ...]` and `[sign:-1 ...]` cover `[sign:-1|1 ...]`
     let missing=""
+    # (arms that cover the values' members together: `(int64 int64)`, `(error _)` and `(_ error)`)
+    if not total and subjects.length >? 1 {total=shape_product_covered(subject_types seq_rows @missing)}
+    # members covered field by field: `[sign:1 ...]` and `[sign:-1 ...]` cover `[sign:-1|1 ...]`
     if not total and (whole or subjects.length =? 1 and tkind(subject_types[0]) =? 'struct_') {
         let members=if whole {shape_members(subject_types[0])} else {[subject_types[0]]}
         total=true
