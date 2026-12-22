@@ -351,6 +351,17 @@ main = () => {
 }
 '''
 
+# pad_end reaches its width even after a character that takes the next one into itself.
+PROGRAMS += r'''
+### pad-prepend-ok = 3/4/3/3/2
+f = (s:string w:int64) => {
+    let t = s.pad_end(w)
+    printl(t.length)
+    if s.length <=? 2 and w =? 3 {if t[2] =? "x" {printl("no")}}
+}
+main = () => {f("\u{0600}" 3) f("a\u{0600}" 4) f("\u{e9}" 3) f("abc" 2) f("ab" 0)}
+'''
+
 
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2:], source)
