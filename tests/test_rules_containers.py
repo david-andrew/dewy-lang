@@ -709,6 +709,18 @@ del = (@p:Pool<int64> xs:array<int64>):>void => { let ys = xs.filter((x:int64) =
 main = () => { let a = g.add(1)  del(@g [1 2])  printl(g[a]) }
 '''
 
+# A callable given to a function that writes nothing itself.
+PROGRAMS += r'''
+### gf-lambda !
+let g:Pool<int64> = []
+run = (f:(():>void)):>void => { f() }
+main = () => { let a = g.add(1)  run(() => g.clear())  printl(g[a]) }
+### gf-ok = 1
+let g:Pool<int64> = []
+run = (f:((x:int64):>bool)):>bool => f(3)
+main = () => { let a = g.add(1)  let b = run((x:int64) => x >? 2)  printl(g[a]) }
+'''
+
 
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2:], source)

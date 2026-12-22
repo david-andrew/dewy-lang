@@ -912,7 +912,8 @@ mem_walk=(f:MemWord i:MemWord path:array<int64> ct:MemWord depth:MemWord roots:a
 # was: its body (and its callees', 6 deep) writes only its own locals and parameters
 # and the library's own globals (output buffers), and runs no hook; a callable it
 # calls is its own parameter, a callback its caller wrote, which the caller's walk
-# read (a lambda that writes nothing: mem_callback_pure). So a helper reading a
+# read (a lambda that writes nothing: mem_callback_pure) or the call's check reads
+# (mem_call_free). So a helper reading a
 # world by value, `nearest_rock(g.field t)`, keeps the caller's memberships on its
 # `@` parameters. Cached; O(body nodes), at most 4096 a function.
 let mem_free_fns:dict<int64 bool>=dict<int64 bool>()
@@ -944,7 +945,7 @@ mem_global_free=(f:MemWord depth:MemWord=0):>bool=>$unsafe {
                 if g not=? f and not (if pos_in_lib(nodes.ptr[MemWord(fns.ptr[g].decl)].pos) {mem_lib_free(g)} else {mem_global_free(g depth + 1)}) {return false}
             }
             else if nodes.ptr[e].aux =? 1 {
-                if mem_root(f MemWord(nodes.ptr[e].a)).param <? 0 {return false}
+                if not mem_own_callable(f MemWord(nodes.ptr[e].a)) {return false}
                 loop j in [0..nkids(e)) {
                     if mem_passed(e j) and not mem_own_place(f kid(e j)) {return false}
                 }
@@ -964,6 +965,17 @@ mem_global_free=(f:MemWord depth:MemWord=0):>bool=>$unsafe {
         loop c in [0..nkids(e)) {stack.push(kid(e c))}
     }
     mem_free_fns[f]=true
+    true
+}
+# Whether call n of f leaves every place of the program's as it was: f does, and so does
+# each callable the call gives it, a lambda or a named function. O(arguments), then cached.
+mem_call_free=(n:MemWord f:MemWord):>bool=>$unsafe {
+    if not mem_global_free(f) {return false}
+    loop j in [0..nkids(n)) {
+        if not is_fn_type(representation_type(ntype(kid(n j)))) {continue}
+        let g=mem_callable(kid(n j))
+        if g =? 0 or not (mem_callback_pure(g) or mem_global_free(g)) {return false}
+    }
     true
 }
 # A library function, read from its settled effect row instead of its body: it writes
