@@ -617,3 +617,126 @@ walk = (names:array<string>) => {{
 main = () => walk(["a" "-" "b" "-" "-"])
 '''
     check_case(compiler, tmp_path, source, expected, 'in bounds')
+
+
+# Two dictionaries filled with the loop's own element as the key, `names[k]` and `weights[k]`.
+KEYED_BY_LOOP = '''
+erase = (@d:dict<string int>):>void => d.clear()
+add = (@d:dict<string int>):>void => {{ d["extra"] = 1 }}
+rename = (@s:string):>void => {{ s = "extra" }}
+exchange = (@c:dict<string int> @d:dict<string int>):>void => {{ let t = c; c = d; d = t }}
+fill = (given:array<string>) => {{
+    let words = given
+    let names:dict<string int> = []
+    let weights:dict<string int> = []
+    {before}
+    loop {name} in words {{
+        names[k] = 1
+        {between}
+        weights[k] = 2
+        {last}
+    }}
+    {after}
+    loop k in names.keys {{ printl(weights[k]) }}
+}}
+main = () => fill(["a" "bb"])
+'''
+keyed = lambda before='', between='', last='', after='', name='k': KEYED_BY_LOOP.format(**locals())
+UNKEYED = 'cannot prove the key is in the dictionary'
+
+DICTIONARY_WRITES = [
+    'weights.clear()', 'weights.remove("a");', 'weights = []', 'erase(@weights)',
+    'let r = @weights; r.clear()',
+    'let w = ($capture @weights) => weights.clear(); w()',
+    'if words.length >? 1 { weights.clear() }',
+    'loop i in [0..2) { weights.clear() }',
+    'loop i in [0..2) { loop j in [0..2) { erase(@weights) } }',
+    'names["extra"] = 1', 'add(@names)', 'let r = @names; r["extra"] = 1',
+    'let w = ($capture @names) => { names["extra"] = 1 }; w()',
+    'loop i in [0..2) { names["extra"] = 1 }',
+    'exchange(@names @weights)',
+]
+
+
+@pytest.mark.parametrize('where', ['last', 'after'])
+@pytest.mark.parametrize('write', DICTIONARY_WRITES)
+def test_loop_element_keys_written(compiler, tmp_path, write, where):
+    check_case(compiler, tmp_path, keyed(**{where: write}), None, UNKEYED)
+
+
+@pytest.mark.parametrize('write', [
+    'defer weights.clear()', 'defer { erase(@weights) }', 'defer { names["extra"] = 1 }',
+    'if k =? "a" { weights.remove(k); }',
+])
+def test_loop_element_keys_written_as_a_pass_ends(compiler, tmp_path, write):
+    check_case(compiler, tmp_path, keyed(last=write), None, UNKEYED)
+
+
+# Between the two stores: another value for the key, or a way past the second store.
+@pytest.mark.parametrize('write', [
+    'k = "extra"', 'k = "{k}{k}"', 'rename(@k)', 'let r = @k; r = "extra"',
+    'let w = ($capture @k) => { k = "extra" }; w()',
+    'loop i in [0..2) { k = "extra" }',
+    'if k =? "a" { continue }', 'if k =? "a" { break }',
+])
+def test_loop_element_key_changed(compiler, tmp_path, write):
+    check_case(compiler, tmp_path, keyed(between=write), None, UNKEYED)
+
+
+@pytest.mark.parametrize('write', ['words[0] = "extra"', 'k = "extra"', 'rename(@k)'])
+def test_loop_element_in_place_key_changed(compiler, tmp_path, write):
+    if write.startswith('words'):
+        write = f'if words.length >? 0 {{ {write} }}'
+    check_case(compiler, tmp_path, keyed(between=write, name='@k'), None, UNKEYED)
+
+
+def test_loop_element_keys_need_an_empty_source(compiler, tmp_path):
+    check_case(compiler, tmp_path, keyed(before='names["extra"] = 1'), None, UNKEYED)
+
+
+@pytest.mark.parametrize('write', [
+    'drop()', 'more()', 'weights.clear()', 'let r = @weights; r.clear()', 'defer drop()',
+])
+def test_loop_element_keys_of_module_dictionaries(compiler, tmp_path, write):
+    source = f'''
+let names:dict<string int> = []
+let weights:dict<string int> = []
+drop = ():>void => weights.clear()
+more = ():>void => {{ names["extra"] = 1 }}
+main = () => {{
+    loop k in ["a" "bb"] {{
+        names[k] = 1
+        weights[k] = 2
+        {write}
+    }}
+    loop k in names.keys {{ printl(weights[k]) }}
+}}
+'''
+    check_case(compiler, tmp_path, source, None, UNKEYED)
+
+
+# (a value and a key: every value of names is a key of weights)
+@pytest.mark.parametrize('between, last', [
+    ('v = "extra"', ''), ('rename(@v)', ''), ('if v =? "a" { continue }', ''),
+    ('', 'weights.clear()'), ('', 'let r = @weights; r.clear()'), ('', 'erase(@weights)'),
+    ('', 'defer weights.clear()'), ('', 'names["extra"] = "extra"'),
+    ('', 'loop i in [0..2) { weights.clear() }'),
+    ('', 'let w = ($capture @weights) => weights.clear(); w()'),
+])
+def test_loop_element_value_is_key(compiler, tmp_path, between, last):
+    source = f'''
+erase = (@d:dict<string int>):>void => d.clear()
+rename = (@s:string):>void => {{ s = "extra" }}
+main = () => {{
+    let names:dict<string string> = []
+    let weights:dict<string int> = []
+    loop v in ["a" "bb"] {{
+        names["{{v}}{{v}}"] = v
+        {between}
+        weights[v] = 2
+        {last}
+    }}
+    loop [_ v] in names {{ printl(weights[v]) }}
+}}
+'''
+    check_case(compiler, tmp_path, source, None, UNKEYED)

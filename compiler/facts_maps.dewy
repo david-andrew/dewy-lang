@@ -2211,6 +2211,15 @@ fact_map_kk_entry_ok=(@s:FactState sv:MapWord dv:MapWord):>bool=>$unsafe {
     }
     false
 }
+# A key's local that only an assignment to its name changes, so two stores with none between
+# them use one key: no closure, `@` or alias reaches it. A loop's element (LF_BYREF) counts when
+# it is the readonly element of an array snapshot, which no write to the array changes; `loop @k`
+# names the array's own element. O(1).
+fact_map_key_local=(l:MapWord):>bool=>$unsafe {
+    let flags=MapWord(locals.ptr[l].flags)
+    if flags & (LF_CAPTURED | LF_SHARED | LF_ADDR | LF_ALIAS | LF_MUTPARAM | LF_EXPOSED | LF_ELEMALIAS | LF_SOAELEM) not=? 0 {return false}
+    flags & LF_BYREF =? 0 or flags & LF_VALUEITER not=? 0
+}
 fact_map_store_local_key=(stmt:MapWord target:MapWord):>[int64 int64]=>$unsafe {
     let s=stmt
     if s >? 0 and nodes.ptr[s].kind =? 'block' and nkids(s) =? 1 {s=kid(s 0)}
@@ -2221,7 +2230,7 @@ fact_map_store_local_key=(stmt:MapWord target:MapWord):>[int64 int64]=>$unsafe {
     loop k >? 0 and (nodes.ptr[k].kind =? 'conv' or nodes.ptr[k].kind =? 'narrow') {k=MapWord(nodes.ptr[k].a)}
     if k <=? 0 or nodes.ptr[k].kind not=? 'ident' or nodes.ptr[k].aux not=? int32(1) or has_flag(k NF_GLOBAL) {return [0 0]}
     let kl=MapWord(nodes.ptr[k].sym)
-    if MapWord(locals.ptr[kl].flags) & (LF_CAPTURED | LF_SHARED | LF_ADDR | LF_BYREF | LF_ALIAS | LF_MUTPARAM | LF_EXPOSED) not=? 0 {return [0 0]}
+    if not fact_map_key_local(kl) {return [0 0]}
     if not fact_expr_no_exit_or_write(kid(s 2) kl) {return [0 0]}
     [s kl]
 }
@@ -2412,7 +2421,7 @@ fact_map_vk_paired_stores=(root:MapWord src:MapWord dst:MapWord @paired:dict<int
                         loop k2 >? 0 and nodes.ptr[k2].kind =? 'conv' {k2=MapWord(nodes.ptr[k2].a)}
                         if v1 >? 0 and k2 >? 0 and nodes.ptr[v1].kind =? 'ident' and nodes.ptr[k2].kind =? 'ident' and nodes.ptr[v1].aux =? int32(1) and nodes.ptr[k2].aux =? int32(1) and nodes.ptr[v1].sym =? nodes.ptr[k2].sym and not has_flag(v1 NF_GLOBAL) {
                             let vl=MapWord(nodes.ptr[v1].sym)
-                            if MapWord(locals.ptr[vl].flags) & (LF_CAPTURED | LF_SHARED | LF_ADDR | LF_BYREF | LF_ALIAS | LF_MUTPARAM | LF_EXPOSED) =? 0 and fact_expr_no_exit_or_write(kid(s2 2) vl) {
+                            if fact_map_key_local(vl) and fact_expr_no_exit_or_write(kid(s2 2) vl) {
                                 paired[s1]=true
                             }
                         }
