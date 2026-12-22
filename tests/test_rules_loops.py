@@ -7,6 +7,8 @@ into storage another value shared.
 STEPS: a table's step under a wrapping conversion is another, much larger number.
 LENGTHS: a runtime check left out because an array was made `fill(0 p)` long, where `p` names a
 variable that changed since.
+EARLIER LOOPS: a loop with no end of its own (`[0..)`, `loop x in @xs`) took over the counters
+of the loop before it.
 """
 import subprocess
 
@@ -209,3 +211,40 @@ def test_split_at_a_captured_copy(compiler, tmp_path, before, expected):
 def test_split_at_a_captured_place(compiler, tmp_path):
     built = build(compiler, tmp_path, 'split', split_program('$capture @arr $capture @mid'))
     assert built.returncode != 0 and 'may change overlapping parts' in built.stderr, built.stderr
+
+
+def later_loop_program(first, later, before=''):
+    return f'''
+f = (ys0:array<int64>):>int64 => {{
+    let ys = ys0
+    let w:int64 = 0
+    {before}
+    loop j in [0..3) {{ {first} }}
+    ys.truncate(3)
+    {later}
+    9
+}}
+main = () => {{ printl(f([1])) }}
+'''
+
+
+@pytest.mark.parametrize('first', ['w += 1', 'if ys0.length >? j {w += 1}'])
+@pytest.mark.parametrize('later', [
+    'loop y in @ys { return ys[w] }',
+    'loop @y in ys { return ys[w] }',
+    'loop i in [0..) { if i >=? ys.length {break}; return ys[w] }',
+    'loop i in [0..) and i <? ys.length { return ys[w] }',
+    'let i = 0; loop i <? ys.length { let at = w; i += 1; return ys[at] }',
+])
+def test_counter_of_an_earlier_loop(compiler, tmp_path, first, later):
+    built = build(compiler, tmp_path, 'later', later_loop_program(first, later))
+    assert built.returncode != 0 and 'in bounds' in built.stderr, built.stderr
+
+
+@pytest.mark.parametrize('later,expected', [
+    ('loop y in @ys { if w <? ys.length {return ys[w]} }', '9'),
+    ('w = 0; loop y in @ys { return ys[w] }', '1'),
+    ('w = 0; loop i in [0..) and i <? ys.length { return ys[w] }', '1'),
+])
+def test_counter_reset_before_a_later_loop(compiler, tmp_path, later, expected):
+    assert outputs(compiler, tmp_path, 'later', later_loop_program('w += 1', later)) == [[expected]] * 3
