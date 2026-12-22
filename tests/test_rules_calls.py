@@ -181,6 +181,22 @@ REJECTED['either_open_end_not_max'] = EITHER % ('n not=? 9223372036854775807 or 
 ACCEPTED['either_constant_ends'] = EITHER % ('n <? 2000 or n <? 5', '7 2'), '49\n'
 
 
+# `uint8<overflow='wrap'>(300)` is 44, not the 300 it converts: in a constant table, and at
+# either end of a parallel range.
+TABLE = '''const T:array<int64> = [%s 400 500]
+f = (xs:array<int64 length=3> k:int64):>int64 => {
+    if k <? 0 or k >=? T.length {return 0}
+    let v = T[k]
+    if %s {return xs[%s]}
+    1
+}
+main = () => { printl(f([4 5 6] 0)) }
+'''
+REJECTED['table_wrapped_literal'] = TABLE % ("int64(uint8<overflow='wrap'>(300))", 'v <? 200', 'v')
+REJECTED['table_wrapped_literal_masked'] = TABLE % (
+    "int64(uint8<overflow='wrap'>(300))", '(v & 1023) <? 200', 'v')
+ACCEPTED['table_plain_literal'] = TABLE % ('int64(uint8(2))', 'v <? 2', 'v + 7'), '1\n'
+
 @pytest.mark.parametrize('name', REJECTED)
 def test_rejects_the_wrong_claim(compiler, tmp_path, name):
     rejected(compiler, tmp_path, REJECTED[name], 'cannot prove')

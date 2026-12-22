@@ -18,7 +18,7 @@ from p"facts_guards.dewy" import (fact_init_available fact_init_precedes fact_in
 from p"facts_index_writes.dewy" import (fact_add_projection fact_constant fact_set_bound)
 from p"facts_projection_queries.dewy" import (fact_projection_find)
 from p"facts_value_queries.dewy" import (fact_bound)
-from p"facts_values.dewy" import (fact_domain fact_place fact_type)
+from p"facts_values.dewy" import (fact_domain fact_place fact_same_conv fact_type)
 from p"refinement_types.dewy" import (FactBound)
 from p"string_domains.dewy" import (domain_leaf)
 from p"types.dewy" import (T_U64 is_int telem tkind)
@@ -39,8 +39,9 @@ fact_tables_reset=():>void=>{
 # and that holds its literal when the table's declaration runs; [found value])
 fact_table_element=(e0:TableWord table:TableWord):>[bool int64]=>$unsafe {
     let e=e0
-    # (an in-range literal converted to the element type keeps its value: checked below)
-    loop e not=? 0 and nodes.ptr[e].kind =? 'conv' and nodes.ptr[e].aux not=? int32(int64(CV.refinement)) {e=TableWord(nodes.ptr[e].a)}
+    # (an in-range literal converted to the element type keeps its value: checked below; a
+    # wrapping conversion, `int64(uint8<overflow='wrap'>(300))`, does not)
+    loop e not=? 0 and nodes.ptr[e].kind =? 'conv' and nodes.ptr[e].aux not=? int32(int64(CV.refinement)) and fact_same_conv(e) {e=TableWord(nodes.ptr[e].a)}
     if e =? 0 {return [false 0]}
     if nodes.ptr[e].kind =? 'ident' and nodes.ptr[e].aux not=? int32(1) {
         let p=fact_place(e)

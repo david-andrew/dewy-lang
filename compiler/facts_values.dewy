@@ -18,6 +18,7 @@ from p"string_domains.dewy" import (string_set_tests)
 from p"types.dewy" import (T_BOOL T_MATH_INT T_U64 fields is_int prune secrets_seen structs types T_INT T_STR tkind telem)
 from p"checker_types.dewy" import (tb_prim_hi)
 from p"effect_types.dewy" import (PlaceIdentity)
+from p"expr.dewy" import (CV)
 from p"place_routes.dewy" import (place_scalar_root)
 from p"facts_compare.dewy" import (fact_compare fact_compare_ref)
 from p"facts_row_queries.dewy" import (fact_difference_head fact_difference_next)
@@ -38,6 +39,18 @@ from p"node_store.dewy" import (node_op node_sval)
 from p"facts_ranges.dewy" import (fact_floor_call)
 
 ValueBuildWord:type=int64<overflow='wrap'>
+# Whether conversion n gives its operand's own value: a wrapping, saturating, rounding
+# or float one does not. O(1).
+fact_same_conv=(n:ValueBuildWord):>bool=>$unsafe {
+    let cv=nodes.ptr[n].aux
+    cv =? int32(int64(CV.int_)) or cv =? int32(int64(CV.none_)) or cv =? int32(int64(CV.fixed_store)) or cv =? int32(int64(CV.refinement)) or cv =? int32(int64(CV.big2math)) or cv =? int32(int64(CV.math2big)) or cv =? int32(int64(CV.set_text)) or cv =? int32(int64(CV.fixed2arr)) or cv =? int32(int64(CV.arr2fixed)) or cv =? int32(int64(CV.explicit_copy))
+}
+# The expression whose value e is, under narrowings and value-preserving conversions. O(depth).
+fact_same_operand=(e0:ValueBuildWord):>ValueBuildWord=>$unsafe {
+    let e=e0
+    loop e >? 0 and (nodes.ptr[e].kind =? 'narrow' or nodes.ptr[e].kind =? 'conv' and fact_same_conv(e)) {e=ValueBuildWord(nodes.ptr[e].a)}
+    e
+}
 
 # Preserve capture order and stop before any later operand after a mismatch.
 fact_bcast_common=(n:ValueBuildWord @s:FactState):>int64=>$unsafe {
