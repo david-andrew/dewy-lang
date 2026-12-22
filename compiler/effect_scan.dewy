@@ -6,7 +6,8 @@ from p"effects.dewy" import (EffectEdge effect_callback_add effect_contracts eff
 from p"effect_costs.dewy" import (effect_array_body effect_atomic_add effect_bounds effect_cleanup effect_const_i64 effect_failure effect_intrinsic_cost effect_loop_bound_mark effect_loop_bound_pop effect_loop_bound_push effect_loop_bound_reset effect_narrow_discharged effect_note_let_bound effect_plan_cost effect_refine_discharged)
 from p"dewy_reader_types.dewy" import (EffectKind)
 from p"expr.dewy" import (IN)
-from p"checks_thin_expr.dewy" import (is_fn_type is_map_type)
+from p"checks_thin_expr.dewy" import (is_fn_type is_map_type nd_elem)
+from p"numeric_library_types.dewy" import (is_nd)
 from p"isolation.dewy" import (IsolationReason)
 from p"check.dewy" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_PARAM LF_PARTBORROW LF_RESIZED LF_SHARED LF_VALUECAP LF_VALUEPARAM fns globals locals)
 from p"checker_compound_values.dewy" import (compound_op)
@@ -1522,7 +1523,8 @@ es_slow_call=(f:EffectScanWord n:EffectScanWord):>int64=>$unsafe {
         # (a returned owner record is dropped where its caller's binding or temporary ends: that
         # drop's hook edge is the caller's own, and the callee's construction carries it too)
         let gret=EffectScanWord(fns.ptr[g].ret)
-        if gret not=? T_VOID {
+        # (a call that never returns, `__index_panic(...)`, gives no value to drop)
+        if gret not=? T_VOID and gret not=? T_NEVER {
             let grk=types.ptr[gret].kind
             if not ((grk =? 'int_' and gret not=? T_MATH_INT) or grk =? 'bool_' or grk =? 'float_') {
                 if not effect_value(gret) and not effect_owner_record(gret) {effect_opaque(f n);}
@@ -1802,6 +1804,13 @@ es_slow_binary=(f:EffectScanWord n:EffectScanWord):>int64=>$unsafe {
     0
 }
 
+# An array or n-d array of immutable shares (plain values, text, `int`s): copying it allocates
+# and reads, and no element hook runs.
+es_share_elements=(t0:EffectScanWord):>bool=>{
+    let t=representation_type(t0)
+    if tkind(t) =? 'array' {return effect_share(telem(t))}
+    is_nd(t) and effect_share(nd_elem(t))
+}
 es_slow_conv=(f:EffectScanWord n:EffectScanWord):>int64=>$unsafe {
     if n <? -999999 {return es_slow_conv(f n)}
     let exact_rep=effect_exact_rep
@@ -1910,6 +1919,12 @@ es_slow_conv=(f:EffectScanWord n:EffectScanWord):>int64=>$unsafe {
             effect_failure(f n);
         }
     }
+    # (a fixed array of plain elements copied into a new array, the shape `[a b]` given as an
+    # `array<int64>`: its allocation, charged above, and a read of its elements; no hook runs)
+    else if aux =? int32<overflow='wrap'>(10) and effect_plain(ntype(EffectScanWord(nodes.ptr[n].a))) {supported=true}
+    # (an explicit copy of an array of shares, `grid.copy`: its allocation, charged above, and
+    # a read of its elements; no hook runs)
+    else if aux =? int32<overflow='wrap'>(13) and es_share_elements(ntype(n)) {supported=true}
     else {
         let plain=aux =? int32<overflow='wrap'>(0) or aux =? int32<overflow='wrap'>(1) or aux =? int32<overflow='wrap'>(19) or aux =? int32<overflow='wrap'>(20) or aux =? int32<overflow='wrap'>(21)
         supported=(effect_scalar(ntype(n)) and effect_word(EffectScanWord(nodes.ptr[n].a)) or effect_small(n) >=? 0 or is_fn_type(ntype(n)) and effect_bare(EffectScanWord(nodes.ptr[n].a))) and plain
