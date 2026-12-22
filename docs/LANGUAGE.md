@@ -1328,9 +1328,10 @@ and pointers and function values hold no places. Distinct `@` parameters
 of one function are disjoint, and writing one keeps what is known of the others.
 
 Floats are strict IEEE 754 binary32 and binary64. NaN, the infinities, signed
-zero and subnormals are ordinary values, not traps: `1.0/0.0` is `inf`, `0.0/0.0`
-is NaN, `-0.0 =? 0.0` is true while `1.0/-0.0` is `-inf`, and NaN is unequal to
-everything, itself included. Results round to nearest, ties to even, and
+zero and subnormals are ordinary values, not traps: for `float64` operands `1.0/0.0` is
+`inf`, `0.0/0.0` is NaN, `-0.0 =? 0.0` is true while `1.0/-0.0` is `-inf`, and NaN is
+unequal to everything, itself included (written as bare literals these are exact decimals,
+where dividing by zero is an error). Results round to nearest, ties to even, and
 arithmetic is never reassociated or contracted into fused multiply-adds, so a
 float expression gives the same result on every CPU target and optimization
 level (only the sign and payload of a NaN may differ). A NaN that arithmetic makes,
@@ -2770,8 +2771,9 @@ parameter's, annotated binding's, field's or declared result's contract gives it
 `??` whose arms one contract admits keeps it). A literal, arithmetic or a guarded value gives the
 plain type, as does a contract naming another binding, and `c as int64` keeps a field plain.
 Anonymous record types agree by field names and types, even
-when written in a different order, so one prints, like its JSON, with its fields in name
-order wherever it was written: `printl([y=2 x=1])` prints `[x=1 y=2]`. So a positional
+when written in a different order, so one prints with its fields in name order wherever
+it was written: `printl([y=2 x=1])` prints `[x=1 y=2]` (its JSON keeps a literal's written
+order where the writer sees the literal; see `to_json`). So a positional
 literal cannot fill one of two or more fields, whose written order its type does not keep:
 `let e:[symbol:uint8 depth:int64] = [a b]` is an error asking for `[symbol=a depth=b]`. One converts to a shape whose integer fields
 differ only in width (`[x:int]` where `[x:int64]` is wanted), each such field the
@@ -3497,8 +3499,8 @@ loop [key:string score:float64] in ["red"->20 "blue"->22] { printl"{key}: {score
 
 Each annotation uses ordinary assignment conversions on the extracted value;
 it does not change the source container's element type. For example, an `int64`
-element can widen to `float64`, while narrowing to `uint8` needs an explicit
-conversion or a whole-source `array<uint8>` annotation. Types on discarded
+element can widen to `float64`, and `let [a:uint8 b:uint8] = xs` narrows elements known to
+fit, while one that may not fit is an error. Types on discarded
 `_` elements are checked too. Annotated patterns declare new bindings; use
 unannotated patterns to assign existing variables. A nested bracket group
 itself cannot have a type; annotate its names or the whole source instead.
@@ -6020,8 +6022,8 @@ InputFailure`); `console.input_int(prompt)` and `console.input_float(prompt)`
 ask again until a number comes (`int64 | InputFailure` and `float64 |
 InputFailure`), with `console.input_int` explaining a bad line as
 `'<text>' is not a whole number: try again`; `console.input_int("n? ") ?? 0`
-gives 0 for input failures other than `Canceled`, which leaves the enclosing
-function. `console.read_line` reads the next line of standard input without its
+gives 0 for every input failure, `Canceled` included.
+`console.read_line` reads the next line of standard input without its
 line break and gives `string | Canceled | FileError | InvalidUtf8 | none` (`none`
 at the end of the input, so a loop stops on any non-string with `if line is?
 exception break`). `console.read_stdin` reads all of standard input and gives
