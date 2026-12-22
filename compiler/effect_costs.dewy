@@ -202,14 +202,6 @@ effect_loop_bound_push=(sym:EffectCostsWord lo:EffectCostsWord hi:EffectCostsWor
     ec_lb_hi.ptr[ec_lb_n]=hi
     ec_lb_n += 1
 }
-effect_loop_bound_push_bump=(sym:EffectCostsWord lo:EffectCostsWord hi:EffectCostsWord):>void=>$unsafe {
-    effect_loop_bound_push(sym lo hi)
-    ec_memo_bump()
-}
-effect_loop_bound_kill=(sym:EffectCostsWord):>void=>$unsafe {
-    effect_loop_bound_push(sym 1 0)
-    ec_memo_bump()
-}
 effect_const_i64=(n:EffectCostsWord depth:EffectCostsWord=0):>[bool EffectCostsWord]=>$unsafe {
     if n <=? 0 or depth >? 4 {return [false 0]}
     let nd=nodes.ptr + n
@@ -468,18 +460,6 @@ effect_note_let_bound=(sym:EffectCostsWord init:EffectCostsWord):>void=>$unsafe 
     if init <=? 0 {return}
     let [ok lo hi]=ec_eval_bound(init 0)
     if ok {effect_loop_bound_push(sym lo hi)}
-}
-effect_index_discharged=(n:EffectCostsWord):>bool=>$unsafe {
-    if has_flag(n NF_INBOUNDS) {return true}
-    let ix:EffectCostsWord=EffectCostsWord(nodes.ptr[n].b)
-    let t=representation_type(ntype(EffectCostsWord(nodes.ptr[n].a)))
-    if tkind(t) not=? 'fixed' {return false}
-    let flen=fixed_len(t)
-    if nodes.ptr[ix].kind =? 'int_lit' and not has_flag(ix NF_U64) and nodes.ptr[ix].ival >=? 0 and nodes.ptr[ix].ival <? flen {return true}
-    let it=prune(ntype(ix))
-    if types.ptr[it].kind =? 'int_' and not types.ptr[it].sign and EffectCostsWord(types.ptr[it].bits) <? 32 and (1 << EffectCostsWord(types.ptr[it].bits)) <=? flen {return true}
-    let [ok lo hi]=ec_eval_bound(ix 0)
-    ok and lo >=? 0 and hi <? flen
 }
 effect_refine_proved=(n:EffectCostsWord):>bool=>$unsafe {
     let t=zonk(EffectCostsWord(node_aux2(nodes.ptr[n].op_ext)))
