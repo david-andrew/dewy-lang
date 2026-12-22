@@ -34,7 +34,7 @@ from p"units.dewy" import (is_quantity quantity_units)
 from p"unit_ops.dewy" import (quantity_dimension quantity_ladder)
 from p"set_type_queries.dewy" import (is_dewy_set_type)
 from p"checks_thin_expr.dewy" import (is_map_type)
-from p"facts.dewy" import (FactPaths FactState fact_owner fact_query fact_retry_owner fact_terms)
+from p"facts.dewy" import (FactPaths FactState fact_inclusive_loops fact_owner fact_query fact_retry_owner fact_terms)
 from p"facts_guards.dewy" import (fact_call_retry_armed fact_call_retry_needed fact_precond_aborted fact_precond_armed fact_precond_collecting fact_precond_needed fact_try_aborted fact_try_active)
 from p"facts_slice_builder.dewy" import (fact_comparison_raw)
 from p"facts_compare.dewy" import (fact_compare fact_inverse)
@@ -1806,7 +1806,10 @@ wit_index_report=(n:WitWord @s:FactState index:WitWord length:WitWord lo:WitWord
     let check=if also not=? "" and relation not=? "" {"{relation} and {also}"} else {relation}
     if repair not=? "" {err_notes.push([(-1) "help: {repair}"])} else if relation not=? "" {wit_bounds_help(check check what getter wit_assertable(i.node))}
     if lo not=? 1 and hi =? 1 and getter not=? "" {wit_step_guard(s selector i.text access)}
-    if hi not=? 1 {wit_position_help(n shown_index a)}
+    if hi not=? 1 {
+        wit_position_help(n shown_index a)
+        wit_inclusive_loop_note(shown_index)
+    }
     if get and not update and base not=? "" and i.text not=? "" and wit_offset_guard(n parameter a) {
         let guard="0 <=? {i.text} <? {base}.length and {base}[{i.text}] >=? 0"
         err_notes.push([(-1) "help: callers must supply a valid index and a nonnegative offset. Check both here by starting the predicate with `{guard} and …`"])
@@ -1814,6 +1817,30 @@ wit_index_report=(n:WitWord @s:FactState index:WitWord length:WitWord lo:WitWord
     if i.literal and lo =? 1 and hi not=? 1 and not inclusive and not hidden and not positions {wit_length_parameter_help(a i.text)}
     if dir_defer(n headline true) {return}
     wit_fail(nodes.ptr[n].pos headline)
+}
+# An index that is the variable of an inclusive range loop being walked, `loop j in 0..n`:
+# the range runs to n itself, which the reader may have taken for Python's range. Error
+# path only, O(loops being walked).
+wit_inclusive_loop_note=(e0:WitWord):>void=>$unsafe {
+    let e=e0
+    loop e >? 0 and nodes.ptr[e].kind =? 'conv' {e=WitWord(nodes.ptr[e].a)}
+    if e <=? 0 or nodes.ptr[e].kind not=? 'ident' or nodes.ptr[e].aux not=? 1 {return}
+    let l=WitWord(nodes.ptr[e].sym)
+    let k=WitWord(fact_inclusive_loops.length)
+    loop k >? 0 {
+        k -= 1
+        let [v r]=fact_inclusive_loops[k]
+        if v not=? l {continue}
+        let lo=wit_text(WitWord(nodes.ptr[r].a))
+        let hi=wit_text(WitWord(nodes.ptr[r].b))
+        let name=name_of(WitWord(locals.ptr[l].name))
+        if lo =? "" or hi =? "" or (lo as array<uint8>).length >? 32 or (hi as array<uint8>).length >? 32 {
+            wit_note(nodes.ptr[r].pos "`{name}` runs over this range, which includes its end; `[a..b)` stops before `b`")
+        } else {
+            wit_note(nodes.ptr[r].pos "`{name}` runs over `{lo}..{hi}`, which includes `{hi}`; `[{lo}..{hi})` stops before it")
+        }
+        return
+    }
 }
 # A guard after the decrement protects the read. To keep the cursor
 # from going negative in the first place, test it before the step.
