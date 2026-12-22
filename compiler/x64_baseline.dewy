@@ -15174,20 +15174,21 @@ bl_emit_assign=(s:BlWord):>void=>$unsafe {
 }
 
 let bl_skip_vardecl:BlWord=0
-# The loop body whose statements are being emitted, and the locals bound as views in the
-# outermost loop around it.
+# The block whose statements are being emitted, and the locals bound as views in the
+# function.
 let bl_cur_blk:BlWord=0
 let bl_view_locs:array<int64>=[]
-# A `let` inside a loop that reads a path (`xs[i]`, `x.f`, `x`) of array or string type holds
+# A `let` in a block that reads a path (`xs[i]`, `x.f`, `x`) of array or string type holds
 # that value without its own reference (a view), as the lowering's view_decl does: else a
-# copy-on-write source written later in the pass copies it every pass. The rule: the local is
+# copy-on-write source written later in the block (or in a later pass or call) copies it whole
+# each time, as a borrow would not. The rule: the local is
 # never assigned, resized, captured, addressed or shared; the path's root is a plain local or a
 # global, not itself a view; no statement of the block from the `let` through the local's last
 # use may write the root (any heap write, when the root's storage is exposed), and none defers;
 # a `.ptr` of the local is only indexed where it is made. Only where the root may be written
 # here (else no copy is at stake); not in explicit-copies code, where a last use moves.
-# O(nodes of the loop body's statements after the `let`), asked only of such `let`s directly in
-# a loop body.
+# O(nodes of the block's statements after the `let`), asked only of such `let`s directly in a
+# block.
 bl_view_decl=(s:BlWord l:BlWord iv:BlWord):>bool=>$unsafe {
     let ik=nodes.ptr[iv].kind
     if ik not=? 'index' and ik not=? 'field' and ik not=? 'ident' {return false}
@@ -15995,7 +15996,7 @@ bl_emit_while=(s:BlWord):>void=>$unsafe {
             bl_scope_push(loff  inner  vc(inner) =? VC_AGG)
         }
         bl_loop_push(bmark  bl_temps_n  smark  dmark)
-        bl_loop_block(b0)
+        bl_emit_block(b0  -1  0)
         if bl_sp_mode {bl_scan_loops -= 1}
         if bl_bail {return}
         bl_loop_n -= 1
@@ -16022,7 +16023,7 @@ bl_emit_while=(s:BlWord):>void=>$unsafe {
     let fend=bl_cond_fails_n
     let depth=bl_loop_n
     bl_loop_push(bl_blk_n  bl_temps_n  bl_scope_n  bl_defer_n)
-    bl_loop_block(b0)
+    bl_emit_block(b0  -1  0)
     if bl_sp_mode {bl_scan_loops -= 1}
     if bl_bail {return}
     bl_loop_n -= 1
@@ -16096,23 +16097,15 @@ bl_find_hoist_arr=(n0:BlWord skip_l:BlWord):>BlWord=>$unsafe {
     -1
 }
 
-# A loop body: its statements may bind views (bl_view_decl).
-bl_loop_block=(b0:BlWord):>void=>$unsafe {
-    let outer=bl_cur_blk
-    bl_cur_blk=b0
-    bl_emit_block(b0  -1  0)
-    bl_cur_blk=outer
-    if outer =? 0 and bl_view_locs.length >? 0 {bl_view_locs.clear();}
-}
 bl_emit_loop_body=(b0:BlWord):>void=>$unsafe {
     if bl_bail {return}
     if bl_sp_mode {
         bl_scan_loops += 1
         if bl_scan_loops >? bl_scan_max_loop_depth {bl_scan_max_loop_depth=bl_scan_loops}
-        bl_loop_block(b0)
+        bl_emit_block(b0  -1  0)
         bl_scan_loops -= 1
     } else {
-        bl_loop_block(b0)
+        bl_emit_block(b0  -1  0)
     }
 }
 
@@ -17020,6 +17013,8 @@ bl_emit_block=(bnode:BlWord val_off:XWord val_ty:BlWord unscoped_mode:BlWord=0):
         }
     }
     let want_val=val_off >=? 0 and baux not=? 0
+    let outer_blk=bl_cur_blk
+    bl_cur_blk=bnode
     if not want_val {
         loop i in [0..n) {
             bl_emit_stmt(BlWord(lists.ptr[lbase + i]))
@@ -17049,6 +17044,7 @@ bl_emit_block=(bnode:BlWord val_off:XWord val_ty:BlWord unscoped_mode:BlWord=0):
             if bl_bail {return}
         }
     }
+    bl_cur_blk=outer_blk
     if not unscoped {
         bl_blk_n -= 1
         if bl_defer_n >? dmark {
@@ -17562,10 +17558,13 @@ bl_emit_inst=(lf:BlWord fi:BlWord):>bool=>$unsafe {
                 n_main=n - 1
             }
         }
+        bl_cur_blk=body
+        if bl_view_locs.length >? 0 {bl_view_locs.clear();}
         loop i in [param_view_end..n_main) {
             bl_emit_stmt(BlWord(lists.ptr[body_l0 + i]))
             if bl_bail {break}
         }
+        bl_cur_blk=0
         if not bl_bail and last_expr not=? 0 {
             let ok_last=true
             if sp_mode {
