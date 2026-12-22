@@ -21,6 +21,8 @@ from p"facts_arith.dewy" import (fact_arithmetic fact_fresh)
 from p"facts_forgets.dewy" import (fact_dewy_local fact_forget fact_path_call_effects fact_exposed)
 from p"facts_routes.dewy" import (fact_settled_global fact_constant_global fact_receiver_route fact_route_last fact_store_route)
 from p"facts_changes.dewy" import (fact_change_route fact_changes)
+from p"facts_index_proofs.dewy" import (stable_loop_index)
+from p"facts_loops.dewy" import (fact_loop_fixed)
 from p"facts_elements.dewy" import (fact_inventory fact_inventory_bound)
 from p"facts_lengths.dewy" import (fact_difference fact_length_max)
 from p"facts_joins.dewy" import (fact_field_node fact_grown_root fact_map_grew)
@@ -886,13 +888,14 @@ fact_map_shift=(@s:FactState n:MapWord a:MapWord b:MapWord sub:bool):>MapWord=>{
     }
     v
 }
-fact_map_range_close=(n:MapWord lo:MapWord hi:MapWord inclusive:bool @back:FactState @s:FactState):>void=>$unsafe {
+fact_map_range_close=(n:MapWord lo:MapWord hi:MapWord inclusive:bool floor:MapWord @back:FactState @s:FactState):>void=>$unsafe {
     let targets=fact_map_range_targets(n)
     if targets.length =? 0 {return}
     let hi_inc=if inclusive {hi} else {fact_map_shift(@s n hi fact_constant(@s 1) true)}
     if fact_compare(s 'le' lo hi_inc) not=? 1 {return}
     let xl=MapWord(nodes.ptr[n].sym)
-    if xl <=? 0 {return}
+    # (a position the body moves is no longer the one the pass began with)
+    if xl <=? 0 or not stable_loop_index(xl) {return}
     let xbi=fact_binding(back PlaceIdentity('local' MapWord(locals.ptr[xl].owner) xl))
     if xbi <? 0 {return}
     let vx=back.bindings[xbi].value
@@ -936,17 +939,17 @@ fact_map_range_close=(n:MapWord lo:MapWord hi:MapWord inclusive:bool @back:FactS
                     break
                 }
                 let kt=fact_terms[k]
-                if kt.op =? 'plus' and kt.a =? vx and kt.b >? 0 and fact_slot(s kt.b) >=? 0 {
+                if kt.op =? 'plus' and kt.a =? vx and fact_loop_fixed(s kt.b floor) {
                     r_lo=fact_map_shift(@s n lo kt.b false)
                     r_hi=fact_map_shift(@s n hi_inc kt.b false)
                     break
                 }
-                if kt.op =? 'plus' and kt.b =? vx and kt.a >? 0 and fact_slot(s kt.a) >=? 0 {
+                if kt.op =? 'plus' and kt.b =? vx and fact_loop_fixed(s kt.a floor) {
                     r_lo=fact_map_shift(@s n kt.a lo false)
                     r_hi=fact_map_shift(@s n kt.a hi_inc false)
                     break
                 }
-                if kt.op =? 'minus' and kt.a =? vx and kt.b >? 0 and fact_slot(s kt.b) >=? 0 {
+                if kt.op =? 'minus' and kt.a =? vx and fact_loop_fixed(s kt.b floor) {
                     r_lo=fact_map_shift(@s n lo kt.b true)
                     r_hi=fact_map_shift(@s n hi_inc kt.b true)
                     break

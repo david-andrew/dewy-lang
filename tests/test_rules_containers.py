@@ -85,6 +85,48 @@ main = () => {
 }
 '''
 
+# A range loop's stores cover its range only when neither the position nor the offset changes in the loop.
+PROGRAMS += r'''
+### rc-shiftvar2 !
+main = () => {
+    let d:dict<int64 int64> = []
+    loop x in [0..5) { x += 5 d[x] = 1 }
+    loop i in [0..5) { printl(d[i]) }
+}
+### rc-j !
+main = () => {
+    let d:dict<int64 int64> = []
+    let j:int64 = 0
+    loop x in [0..5) { d[x+j] = 1 j += 1 }
+    loop i in [0..5) { printl(d[i+j]) }
+}
+### rc-j2 !
+main = () => {
+    let d:dict<int64 int64> = []
+    let j:int64 = 0
+    loop x in [0..5) { d[x+j] = 1 j = 7 }
+    loop i in [0..5) { printl(d[i+j]) }
+}
+### rc-nestedy !
+main = () => {
+    let d:dict<int64 int64> = []
+    loop y in [0..5) { y += 3 loop x in [y..y+3] { d[x] = 1 } }
+    loop i in [0..7] { printl(d[i]) }
+}
+### rc-ok2 = 1/1/1/1/1
+main = () => {
+    let d:dict<int64 int64> = []
+    loop x in [0..5) { d[x] = 1 }
+    loop i in [0..5) { printl(d[i]) }
+}
+### rc-nested = 1/1/1/1/1/1/1/1
+main = () => {
+    let d:dict<int64 int64> = []
+    loop y in [0..5) { loop x in [y..y+3] { d[x] = 1 } }
+    loop i in [0..7] { printl(d[i]) }
+}
+'''
+
 
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2:], source)
