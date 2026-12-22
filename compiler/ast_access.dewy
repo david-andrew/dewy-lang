@@ -5,25 +5,19 @@ from p"node_store.dewy" import (NK Node ast_zero_hi ast_zero_sh node_clone node_
 
 AstWord:type=int64<overflow='wrap'>
 
-let ast_nodes_p:ptr<array<Node>>=$unsafe (uint64(0) as ptr<array<Node>>)
-ast_access_bind=(ns:ptr<array<Node>>):>int64=>$unsafe {
-    ast_nodes_p=ns
-    0
-}
+# The node store's header (its reference count, then its length), for the bump fast paths.
+ast_nodes_header=():>ptr<int64>=>$unsafe ((nodes.ptr as ptr<int64>) - 3)
 
 ast_mk=(kind:NK pos:int64):>int64=>$unsafe {
-    let np=ast_nodes_p
-    if np not=? (uint64(0) as ptr<array<Node>>) {
-        let sh=(np as ptr<ptr<int64>>)[0]
-        if (sh as uint64) =? ast_zero_sh and sh[0] =? 1 {
-            let idx=AstWord(sh[1])
-            if idx <? ast_zero_hi {
-                sh[1]=int64(idx + 1)
-                let dst=((sh + 3) as ptr<Node>) + idx
-                dst[0].kind=kind
-                dst[0].pos=pos
-                return int64(idx)
-            }
+    let sh=ast_nodes_header()
+    if (sh as uint64) =? ast_zero_sh and sh[0] =? 1 {
+        let idx=AstWord(sh[1])
+        if idx <? ast_zero_hi {
+            sh[1]=int64(idx + 1)
+            let dst=((sh + 3) as ptr<Node>) + idx
+            dst[0].kind=kind
+            dst[0].pos=pos
+            return int64(idx)
         }
     }
     if pos <? -999999 {return ast_mk(kind 0)}
