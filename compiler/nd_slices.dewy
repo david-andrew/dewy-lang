@@ -1,6 +1,7 @@
 $runtime_checks
 from p"member_receivers.dewy" import (is_dewy_range_type)
 from p"expression_types.dewy" import (ntype)
+from p"@lib/core/str.jo" import (ends_with)
 
 from p"ast.dewy" import (kid nodes)
 from p"checker_tokens.dewy" import (Tok)
@@ -188,13 +189,15 @@ fact_nd_slice=(n:SliceWord @s:FactState values:array<int64> kind:SliceWord):>Sli
     let text=wit_text(kid(n 0))
     if text =? "" {text="the sliced array"}
     let shape_text=if bound {text} else {"{text}.length"}
+    # (a bound shape reads `m.shape`, its internal spelling: the message names `m`)
+    let shown=if bound and ends_with(text ".shape") {text[0..(text as array<uint8>).length - 6)} else {text}
     let rank_value=fact_project(@s shape (-1) false T_INT)
     let rank=fact_bound(s rank_value)
     let spec=values[1]
     let spec_count=fact_project(@s spec (-1) false T_INT)
     let count=fact_bound(s spec_count)
     if rank.wide or rank.lo not=? rank.hi or rank.lo <? 0 or rank.hi >? 32 or count.wide or count.lo not=? count.hi or count.lo <? 0 or count.lo >? rank.lo {
-        fact_nd_need(n @s 'eq' fact_fresh(@s T_INT) fact_constant(@s 1) "slice selectors fit {text}'s rank and axis bounds");
+        fact_nd_need(n @s 'eq' fact_fresh(@s T_INT) fact_constant(@s 1) "slice selectors fit {shown}'s rank and axis bounds");
         if kind >=? 151 and kind <=? 153 {fact_nd_store(n @s n 'write')}
         return fact_fresh(@s ntype(n))
     }

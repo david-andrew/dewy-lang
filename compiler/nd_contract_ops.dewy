@@ -49,7 +49,7 @@ from p"types.dewy" import (T_BOOL T_INT T_MATH_INT T_U64 fields is_int prune str
 from p"util.dewy" import (err_notes files intern name_of names pos_file pos_in_lib pos_off)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"witness_nodes.dewy" import (wit_text)
-from p"@lib/core/str.jo" import (ends_with split starts_with)
+from p"@lib/core/str.jo" import (contains ends_with split starts_with)
 from p"witness_ops.dewy" import (wit_event wit_fail wit_nd_bound wit_nd_need wit_note wit_op wit_unknown)
 from p"directive_queries.dewy" import dir_index
 from p"directive_rules.dewy" import dir_defer
@@ -631,10 +631,37 @@ fact_nd_need=(n:NdWord @s:FactState op:Tok a:NdWord b:NdWord relation:string rep
         } else if relation =? "every stacked array has the same shape" {
             wit_unknown(n left "array shape/index contract `{relation}`" 0 relation repair="check the stacked arrays' shapes before stacking, or opt in to the run-time check with `$runtime_checks`")
         } else if starts_with(relation "broadcast operand ") {
-            wit_unknown(n left "array shape/index contract `{relation}`" 0 relation repair="check the operands' shapes before broadcasting, or opt in to the run-time check with `$runtime_checks`")
-        } else if not wit_nd_need(n @s op a b relation fact_nd_need_words(relation)) {wit_unknown(n left "array shape/index contract `{relation}`" 0 relation)}
+            wit_unknown(n left "array shape/index contract" 0 needs=relation repair="check the operands' shapes before broadcasting, or opt in to the run-time check with `$runtime_checks`")
+        } else if not wit_nd_need(n @s op a b relation fact_nd_need_words(relation)) {
+            # (a contract said in words, or one with an operand that has no spelling, "the
+            # array": no code to check or assert, so the help says what to check)
+            if nd_relation_words(relation) {wit_unknown(n left "array shape/index contract" 0 needs=relation repair=(if repair not=? "" {repair} else {nd_words_repair(relation)}))}
+            else {wit_unknown(n left "array shape/index contract `{relation}`" 0 relation)}
+        }
     }
     truth =? 1
+}
+# Whether a contract's relation is words rather than code: no comparison, or an operand with
+# no spelling ("the array", "the right array") or none at all. O(relation length).
+nd_relation_words=(relation:string):>bool=>{
+    if not contains(relation "?") {return true}
+    contains(relation "the array") or contains(relation "the right array") or contains(relation "the sliced array") or ends_with(relation "? ")
+}
+# What to check for a contract said in words. O(1).
+nd_words_repair=(relation:string):>string=>{
+    if starts_with(relation "slice selectors fit ") {return "bind the array to a name and check its rank and extents first (`.length.length`, `.length[0]`, …), or use `$runtime_checks` in this block to check them at run time"}
+    if starts_with(relation "replacement length equals ") {return "bind the replacement to a name and check that its length is the number of selected positions first, or use `$runtime_checks` in this block to check it at run time"}
+    if starts_with(relation "index array contains only ") {return "check every index against the array's length first (`0 <=? i <? xs.length`), or use `$runtime_checks` in this block to check them at run time"}
+    # (`mean(m 2)`: "the mean axis is below m's rank")
+    let below=split(relation " axis is below ")
+    if below.length =? 2 and ends_with(below[1] "'s rank") {
+        let array=below[1][0..(below[1] as array<uint8>).length - 7)
+        return "pass an axis below its rank, `{array}.length.length`, or check the axis against it first, or use `$runtime_checks` in this block to check it at run time"
+    }
+    # (`a` returned as `array<float64 length=[n m]>`: "a.length[0] matches its declared extent")
+    if ends_with(relation " matches its declared extent") {return "give the value the shape its type declares, or check `{relation[0..(relation as array<uint8>).length - 28)}` against it first, or use `$runtime_checks` in this block to check it at run time"}
+    if starts_with(relation "mask length equals ") {return "check that the mask is as long as the array first (`if mask.length =? xs.length …`), or use `$runtime_checks` in this block to check it at run time"}
+    "bind the operands to names and check their shapes first (`.length`, `.length[0]`, …), or use `$runtime_checks` in this block to check it at run time"
 }
 # Whether n reads the element a loop written over an array takes (dewy_sequence_loop). O(1).
 nd_looped=(n:NdWord):>bool=>$unsafe {
