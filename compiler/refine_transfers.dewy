@@ -291,61 +291,70 @@ ref_check_held=(n:int64 self:int64 args:array<int64> @s:FactState):>void=>$unsaf
     }
     let base=RefineTransferWord(types.ptr[t].elem)
     let proven=true
-    loop atom in ref_predicates[RefineTransferWord(types.ptr[t].st)] {
-        if (atom.a.kind =? 6 or atom.a.kind =? 9) and (atom.b.kind =? 5 or atom.b.kind =? 6) {
-            let truth=if atom.a.kind =? 9 {ref_sib_lists_truth(@s self atom args)} else {ref_sib_truth(@s self atom args)}
-            if truth <? 0 and is_map_type(representation_type(t)) {truth=ref_sib_literal_truth(@s n atom args)}
-            if truth =? 0 {ref_sib_fail(n t atom true)}
-            if truth <? 0 {
-                proven=false
-                if fact_policy =? 'RequireStatic' {ref_sib_fail(n t atom false)}
-            }
-            continue
-        }
-        if atom.a.kind =? 6 {
-            let truth=ref_self_truth(@s self ref_self_k(atom))
-            if truth <? 0 and ref_self_shrinks.has(n) {truth=ref_self_written_truth(@s self t ref_self_k(atom))}
-            if truth =? 0 {ref_self_fail(n t self s true)}
-            if truth <? 0 {
-                proven=false
-                if fact_policy =? 'RequireStatic' {ref_self_fail(n t self s false)}
-            }
-            continue
-        }
-        # (a rational against a constant, exactly: facts_rational; no precondition is lifted)
-        if ref_rational_atom(atom) {
-            let truth=fact_rational_truth(@s self atom)
-            if truth =? 0 {fact_rational_fail(n t atom true)}
-            if truth <? 0 {
-                proven=false
-                if fact_policy =? 'RequireStatic' or fact_query and ref_narrowing.has(n) {fact_rational_fail(n t atom false)}
-            }
-            continue
-        }
-        if atom.op =? 'kw_in' {
-            let container=ref_value(atom.b self args base @s)
-            let member=mem_truth(@s self container base)
-            if member <=? 0 {
-                let text=wit_ref_side(atom.b container n "").text
-                if member =? 0 {mem_fail(n text true (if container not=? 0 {fact_terms[container].type} else {0}))}
-                else {
+    # An atom naming a sibling field (`pos:addr<(<=? chars.length)>`) is checked, and so
+    # reported, before the base's constant range, which a length within it implies: the
+    # bound to check first. Two passes over the few atoms; only the order changes.
+    let atoms=ref_predicates[RefineTransferWord(types.ptr[t].st)]
+    let named=false
+    loop atom in atoms {if atom.a.kind =? 5 or atom.b.kind =? 5 {named=true}}
+    loop pass in [0..(if named {2} else {1})) {
+        loop atom in atoms {
+            if named and (atom.a.kind =? 5 or atom.b.kind =? 5) not=? (pass =? 0) {continue}
+            if (atom.a.kind =? 6 or atom.a.kind =? 9) and (atom.b.kind =? 5 or atom.b.kind =? 6) {
+                let truth=if atom.a.kind =? 9 {ref_sib_lists_truth(@s self atom args)} else {ref_sib_truth(@s self atom args)}
+                if truth <? 0 and is_map_type(representation_type(t)) {truth=ref_sib_literal_truth(@s n atom args)}
+                if truth =? 0 {ref_sib_fail(n t atom true)}
+                if truth <? 0 {
                     proven=false
-                    if fact_policy =? 'RequireStatic' {mem_fail(n text false (if container not=? 0 {fact_terms[container].type} else {0}))}
+                    if fact_policy =? 'RequireStatic' {ref_sib_fail(n t atom false)}
                 }
+                continue
             }
-            continue
-        }
-        let a=ref_value(atom.a self args base @s)
-        let b=ref_value(atom.b self args base @s)
-        let truth=if atom.op =? 'dotdot' {ref_gap_truth(s self a b)} else {fact_compare(s atom.op a b)}
-        if (truth =? 0 or truth <? 0 and fact_policy =? 'RequireStatic') and ref_pair_hints.length >? 0 and ref_pair_hints.has(n) {err_notes.push([(-1) ref_pair_hints[n]])}
-        if truth =? 0 {wit_refinement(n t atom self a b s true)}
-        if truth <? 0 {
-            if fact_speculating =? 0 and fact_policy =? 'RequireStatic' and fact_precond_collecting and fact_precond_lift_cmp(n @s atom.op a b "") {continue}
-            proven=false
-            # A fit check within an erased assertion must succeed even when
-            # its enclosing function ordinarily permits a runtime check.
-            if fact_policy =? 'RequireStatic' or fact_query and ref_narrowing.has(n) {wit_refinement(n t atom self a b s false)}
+            if atom.a.kind =? 6 {
+                let truth=ref_self_truth(@s self ref_self_k(atom))
+                if truth <? 0 and ref_self_shrinks.has(n) {truth=ref_self_written_truth(@s self t ref_self_k(atom))}
+                if truth =? 0 {ref_self_fail(n t self s true)}
+                if truth <? 0 {
+                    proven=false
+                    if fact_policy =? 'RequireStatic' {ref_self_fail(n t self s false)}
+                }
+                continue
+            }
+            # (a rational against a constant, exactly: facts_rational; no precondition is lifted)
+            if ref_rational_atom(atom) {
+                let truth=fact_rational_truth(@s self atom)
+                if truth =? 0 {fact_rational_fail(n t atom true)}
+                if truth <? 0 {
+                    proven=false
+                    if fact_policy =? 'RequireStatic' or fact_query and ref_narrowing.has(n) {fact_rational_fail(n t atom false)}
+                }
+                continue
+            }
+            if atom.op =? 'kw_in' {
+                let container=ref_value(atom.b self args base @s)
+                let member=mem_truth(@s self container base)
+                if member <=? 0 {
+                    let text=wit_ref_side(atom.b container n "").text
+                    if member =? 0 {mem_fail(n text true (if container not=? 0 {fact_terms[container].type} else {0}))}
+                    else {
+                        proven=false
+                        if fact_policy =? 'RequireStatic' {mem_fail(n text false (if container not=? 0 {fact_terms[container].type} else {0}))}
+                    }
+                }
+                continue
+            }
+            let a=ref_value(atom.a self args base @s)
+            let b=ref_value(atom.b self args base @s)
+            let truth=if atom.op =? 'dotdot' {ref_gap_truth(s self a b)} else {fact_compare(s atom.op a b)}
+            if (truth =? 0 or truth <? 0 and fact_policy =? 'RequireStatic') and ref_pair_hints.length >? 0 and ref_pair_hints.has(n) {err_notes.push([(-1) ref_pair_hints[n]])}
+            if truth =? 0 {wit_refinement(n t atom self a b s true)}
+            if truth <? 0 {
+                if fact_speculating =? 0 and fact_policy =? 'RequireStatic' and fact_precond_collecting and fact_precond_lift_cmp(n @s atom.op a b "") {continue}
+                proven=false
+                # A fit check within an erased assertion must succeed even when
+                # its enclosing function ordinarily permits a runtime check.
+                if fact_policy =? 'RequireStatic' or fact_query and ref_narrowing.has(n) {wit_refinement(n t atom self a b s false)}
+            }
         }
     }
     if lend_unseen {proven=false}
