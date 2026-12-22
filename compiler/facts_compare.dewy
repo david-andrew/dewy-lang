@@ -14,7 +14,7 @@ from p"facts_projection_queries.dewy" import (fact_proj_neg_mask fact_projection
 from p"facts_lengths.dewy" import (fact_difference)
 from p"facts_ranges.dewy" import (fact_host_endpoint fact_host_value)
 from p"facts_row_queries.dewy" import (fact_difference_head fact_difference_next fact_row_find)
-from p"facts_text.dewy" import (fact_affix_call fact_affix_floor fact_affix_pair_floor fact_printable_ascii_lit)
+from p"facts_text.dewy" import (fact_string_call fact_affix_call fact_affix_floor fact_affix_pair_floor fact_printable_ascii_lit)
 from p"facts_value_queries.dewy" import (fact_bound fact_bound_ref fact_index_get fact_index_get_raw fact_signed_bound fact_slot_slow_raw fact_truth fact_truth_ref)
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactTerm)
 from p"types.dewy" import (T_BOOL T_INT T_MATH_INT T_U64 fields is_int prune structs types)
@@ -2543,14 +2543,16 @@ fact_offset_narrow=(@s:FactState v:CompareWord b:FactBound at:CompareWord=0 lo_t
 # counter guarded beside another stays below a length. For an exact binary
 # difference `a - b`, a finite bound on `a - b` also records `b - a <= -lo`
 # and `a - b <= hi` directly so `let rem = n - i; if rem =? 1 { xs[i] }`
-# proves `i <? n`. O(1).
+# proves `i <? n`. A text slice's length is such a difference too (its origin
+# the slice, fact_string_slice): `text[i..].startswith("**")` proves
+# `i + 2 <=? text.length`. O(1).
 fact_sum_narrow=(@s:FactState t:FactTerm b:FactBound at:CompareWord=0 lo_tight:bool=true hi_tight:bool=true):>void=>$unsafe {
     if b.wide {return}
     let x=fact_bound_ref(@s t.a)
     let y=fact_bound_ref(@s t.b)
     if x.wide or y.wide or x.reason =? 'budget' or y.reason =? 'budget' {return}
     let plus=t.op =? 'plus'
-    if not plus and (lo_tight or hi_tight) and t.origin >? 0 and t.origin <? nodes.length and nodes.ptr[t.origin].kind =? 'binary' {
+    if not plus and (lo_tight or hi_tight) and t.origin >? 0 and t.origin <? nodes.length and (nodes.ptr[t.origin].kind =? 'binary' or fact_string_call(t.origin) =? 3) {
         if lo_tight and CompareWord(b.lo) not=? FACT_MIN and CompareWord(b.lo) not=? FACT_MAX {
             fact_difference(@s t.b t.a (-CompareWord(b.lo)) at)
         }
