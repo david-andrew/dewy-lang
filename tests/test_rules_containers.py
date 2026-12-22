@@ -515,6 +515,19 @@ del = (@p:Pool<int64> b:Body o:Handle):>void => { b.h = o  p.remove(b.h); }
 main = () => { let p:Pool<int64> = []  let a = p.add(1)  let b = p.add(2)  let e = Body[a 1]  del(@p e b)  printl(p[b]) }
 '''
 
+# A key is gone after a call only when no path leaves the callee before the removal.
+PROGRAMS += r'''
+### gone-ok = 5
+del = (@p:Pool<int64> h:Handle c:bool):>void => { p.remove(h); }
+main = () => { let p:Pool<int64> = []  let a = p.add(1)  let xs = [1]  del(@p a true)  if a in? p { printl(xs[xs.length + 3]) }  printl(5) }
+### gone-early !
+del = (@p:Pool<int64> h:Handle c:bool):>void => { if c { return }  p.remove(h); }
+main = () => { let p:Pool<int64> = []  let a = p.add(1)  let xs = [1]  del(@p a true)  if a in? p { printl(xs[xs.length + 3]) } }
+### gone-loop !
+del = (@p:Pool<int64> h:Handle n:int64):>void => { loop i in [0..n) { return }  p.remove(h); }
+main = () => { let p:Pool<int64> = []  let a = p.add(1)  let xs = [1]  del(@p a 2)  if a in? p { printl(xs[xs.length + 3]) } }
+'''
+
 
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2:], source)
@@ -531,7 +544,7 @@ def test_container_rule(compiler, tmp_path, name):
                             capture_output=True, text=True, timeout=patience(60))
     if kind == '!':
         assert result.returncode != 0
-        assert re.search('cannot prove|refuted', result.stderr), result.stderr
+        assert re.search('cannot prove|refuted|not in bounds', result.stderr), result.stderr
         return
     assert result.returncode == 0, result.stderr
     ran = subprocess.run([str(tmp_path / name)], capture_output=True, text=True, timeout=patience(20))
