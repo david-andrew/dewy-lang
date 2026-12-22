@@ -9,6 +9,7 @@ from p"checker_expr.dewy" import (check_expr)
 from p"checks_builders.dewy" import (bc_block bc_call bc_field bc_ident bc_int bc_let bc_stmt)
 from p"coerce_expression.dewy" import (coerce)
 from p"expr.dewy" import (bc_count last_checked)
+from p"index_operand_checks.dewy" import (check_speculative_clone)
 from p"literal_context.dewy" import (check_to is_lit)
 from p"numeric_library_types.dewy" import (bundled_bigint_type)
 from p"slice_checks.dewy" import (dewy_slice_args)
@@ -147,6 +148,12 @@ dewy_range_tail_ordered=(n:RangeWord args:array<int64> expected:RangeWord):>int6
     last_checked=n
     r
 }
+# Whether a range's end is an integer read by itself, before the needle's type reaches a literal.
+range_end_integer=(e:RangeWord):>bool=>$unsafe {
+    if nodes.ptr[e].kind =? 'int_lit' {return true}
+    let t=representation_type(check_speculative_clone(e))
+    is_int(t) or t =? T_MATH_INT or bundled_bigint_type(t)
+}
 # `x in? [a..b)` of values that are not integers: through the stored range. -1 for integers, which
 # checker_in_range's comparisons take.
 range_membership_ordered=(n:RangeWord expected:RangeWord):>int64=>$unsafe {
@@ -158,11 +165,17 @@ range_membership_ordered=(n:RangeWord expected:RangeWord):>int64=>$unsafe {
     let t=prune(check_expr(a 0))
     add_flag(a NF_CHECKED)
     if is_int(t) or t =? T_MATH_INT or bundled_bigint_type(t) or tkind(t) =? 'var' or tkind(t) =? 'param' {return -1}
-    # (the ends in the needle's type: `f in? [0.0..1.0)` of a float compares floats)
-    check_expr(RangeWord(nodes.ptr[range].a) t);
-    check_expr(RangeWord(nodes.ptr[range].b) t);
-    add_flag(RangeWord(nodes.ptr[range].a) NF_CHECKED)
-    add_flag(RangeWord(nodes.ptr[range].b) NF_CHECKED)
+    # (integer ends give the sequence of integers, whatever the needle is, as when stored first)
+    if range_end_integer(RangeWord(nodes.ptr[range].a)) and range_end_integer(RangeWord(nodes.ptr[range].b)) {
+        if tkind(representation_type(t)) =? 'float_' {fatal(nodes.ptr[a].pos "an integer range holds only integers, and this is a {dt(t)}: write its ends with a decimal point to test an interval, as in `x in? [0.0..10.0)`")}
+    }
+    else {
+        # (the ends in the needle's type: `f in? [0.0..1.0)` of a float compares floats)
+        check_expr(RangeWord(nodes.ptr[range].a) t);
+        check_expr(RangeWord(nodes.ptr[range].b) t);
+        add_flag(RangeWord(nodes.ptr[range].a) NF_CHECKED)
+        add_flag(RangeWord(nodes.ptr[range].b) NF_CHECKED)
+    }
     nodes.ptr[n].b=int32(dewy_range_value(range))
     binary_membership(n expected)
 }
