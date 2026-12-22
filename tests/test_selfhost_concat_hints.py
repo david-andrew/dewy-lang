@@ -16,7 +16,7 @@ use 'ast.dewy'
 use 'node_store.dewy'
 use 'util.jo'
 use 'type_ops.dewy'
-use 'types.jo'
+use 'types.dewy'
 main = ():
     init_types()
     files = [SrcFile(path="case.dewy", src="left + right", is_dewy=true)]

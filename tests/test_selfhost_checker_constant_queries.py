@@ -26,7 +26,7 @@ def test_checker_static_integer_bounds(compiler, tmp_path, monkeypatch):
     driver = """use 'main.jo'
 use 'checker_constant_queries.dewy'
 use 'type_ops.dewy'
-use 'types.jo'
+use 'types.dewy'
 main = ():
     init_types()
     loop t in [0, T_BOOL, T_STR, T_I8, T_U8, T_INT, T_U64]:

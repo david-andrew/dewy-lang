@@ -12,7 +12,7 @@ LEAVES = ('refine_metadata',)
 DRIVER = '''use 'main.jo'
 use 'refine.dewy'
 use 'refinement_types.dewy'
-use 'types.jo'
+use 'types.dewy'
 use 'type_ops.dewy'
 use 'checker_types.dewy'
 use 'checker_state.dewy'

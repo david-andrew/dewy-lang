@@ -77,7 +77,7 @@ use 'checker_types.dewy'
 use 'refinement_types.dewy'
 use 'refine.dewy'
 use 'places.dewy'
-use 'types.jo'
+use 'types.dewy'
 main = ():
     nodes = fill(Node(), 128)
     locals = fill(Local(), 4)

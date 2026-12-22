@@ -17,7 +17,7 @@ use 'checker_state.dewy'
 use 'checker_tokens.dewy'
 use 'facts.jo'
 use 'expr.jo'
-use 'types.jo'
+use 'types.dewy'
 use 'type_ops.dewy'
 use 'lower.jo'
 main = ():

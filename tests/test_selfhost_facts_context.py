@@ -93,7 +93,7 @@ use 'facts_value_queries.dewy'
 use 'refinement_types.dewy'
 use 'ast.dewy'
 use 'node_store.dewy'
-use 'types.jo'
+use 'types.dewy'
 use 'type_ops.dewy'
 use 'exact.dewy'
 plain_ids = (values: int[]) -> int: values[0]

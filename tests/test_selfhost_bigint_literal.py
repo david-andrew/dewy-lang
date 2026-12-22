@@ -13,7 +13,7 @@ use 'bigint_literal.dewy'
 use 'ast.dewy'
 use 'node_store.dewy'
 use 'type_ops.dewy'
-use 'types.jo'
+use 'types.dewy'
 show = (value: int, unsigned: bool):
     nodes = [Node()]
     n = mk(.int_lit, 7); nodes[n].ival = value

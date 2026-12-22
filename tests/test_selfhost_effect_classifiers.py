@@ -16,7 +16,7 @@ use 'effect_library.dewy'
 use "node_store.dewy"
 use "checker_state.dewy"
 use "source_types.dewy"
-use 'types.jo'
+use 'types.dewy'
 use 'type_ops.dewy'
 use 'check.dewy'
 use 'ast.dewy'

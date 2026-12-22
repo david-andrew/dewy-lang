@@ -1,0 +1,193 @@
+$runtime_checks
+# Type representation: all types live in `types` and are referred to by index.
+# Concrete types are interned (equal types have equal ids); types containing
+# inference variables are not, and are compared structurally.
+
+from p"checker_types.dewy" import (Field StructInfo TK TypeInfo Variant)
+from p"type_access.dewy" import (type_access_fn_type_pack type_access_mk_type)
+from p"type_ops.dewy" import (layout)
+from p"type_queries.dewy" import (type_query_equal_shape)
+
+# (index arithmetic on type, struct and argument numbers, which stay far below the word's range)
+TypesWord:type=int64<overflow='wrap'>
+
+# (fixed: T[N], N elements stored in place; elem is T, bits is N. box: what a field holding its
+# own struct or enum keeps, a pointer to its value (elem) on the heap; only the lowering sees it)
+const TF_HAS_VAR=1
+
+const TF_LAID_OUT=2
+
+const TF_MANAGED=4
+
+const TF_NEVER=8
+
+const TF_BOXED=16  # inline storage contains recursive managed boxes
+
+let types:array<TypeInfo>=[TypeInfo[]]
+let type_args:array<int32>=[]
+let type_ht:array<int32>=[]
+let structs:array<StructInfo>=[]
+let fields:array<Field>=[]
+let variants:array<Variant>=[]
+let ptr_size:int64=8  # 4 for wasm32
+
+# built-in types (indices fixed at startup)
+let T_VOID:int64=0
+let T_BOOL:int64=0
+let T_INT:int64=0
+let T_MATH_INT:int64=0  # semantic integer, independent of its selected storage representation
+let T_I8:int64=0
+let T_I16:int64=0
+let T_I32:int64=0
+let T_U8:int64=0
+let T_U16:int64=0
+let T_U32:int64=0
+let T_U64:int64=0
+let T_FLOAT:int64=0
+let T_F32:int64=0
+let T_STR:int64=0
+let T_NULL:int64=0
+let T_RANGE:int64=0
+let T_NONE:int64=0
+let T_NEVER:int64=0
+let T_RAWPTR:int64=0
+let T_VEC2:int64=0
+let T_VEC3:int64=0
+let T_VEC4:int64=0
+let T_MAT4:int64=0
+let T_IVEC2:int64=0
+let T_IVEC3:int64=0
+let T_IVEC4:int64=0
+
+targ=(t:TypesWord i:TypesWord):>int64=>$unsafe int64(type_args.ptr[TypesWord(types.ptr[t].args) + i])
+tkind=(t:TypesWord):>TK=>$unsafe {
+    if t not=? 0 and types.ptr[t].kind =? 'var' and types.ptr[t].ref not=? 0 {return types.ptr[prune_var(TypesWord(types.ptr[t].ref))].kind}
+    types.ptr[t].kind
+}
+telem=(t:TypesWord):>int64=>$unsafe {
+    if t not=? 0 and types.ptr[t].kind =? 'var' and types.ptr[t].ref not=? 0 {return int64(types.ptr[prune_var(TypesWord(types.ptr[t].ref))].elem)}
+    int64(types.ptr[t].elem)
+}
+has_var=(t:TypesWord):>bool=>$unsafe (TypesWord(types.ptr[t].flags) & TF_HAS_VAR) not=? 0
+
+mk_type=(t:TypeInfo args:array<int64>):>int64=>type_access_mk_type(t args)
+
+# secret<T> (docs/design/decisions.md): T's value under a compile-time wrapper. Its
+# representation is T's (layout, lowering: quantity_base strips it); only the checker tells them
+# apart, so the value reaches no output except as `<redacted>` and leaves only through `.reveal`.
+let secrets_seen:bool=false  # (a secret type was made: until then secret_repr has nothing to do)
+
+fn_type_pack=(t:int64):>bool=>type_access_fn_type_pack(t)
+
+let values_any:bool=false  # (some value of several values was made: their checks run only then)
+
+let var_counter:int64=0
+# (each binding of a type variable: a body checked with neither a new variable nor a binding
+# has no type a zonk would change)
+let type_binds:int64=0
+
+# (the walk along bound variables: prune, tkind and the other one-line queries call it and stay
+# small enough to inline into their callers)
+prune_var=(t0:TypesWord):>int64=>$unsafe {
+    let t=t0
+    loop t not=? 0 and types.ptr[t].kind =? 'var' and types.ptr[t].ref not=? 0 {t=TypesWord(types.ptr[t].ref)}
+    t
+}
+prune=(t:TypesWord):>int64=>$unsafe {
+    if t not=? 0 and types.ptr[t].kind =? 'var' and types.ptr[t].ref not=? 0 {return prune_var(TypesWord(types.ptr[t].ref))}
+    t
+}
+
+is_int=(t:TypesWord):>bool=>$unsafe {
+    if t not=? 0 and types.ptr[t].kind =? 'var' and types.ptr[t].ref not=? 0 {return types.ptr[prune_var(TypesWord(types.ptr[t].ref))].kind =? 'int_'}
+    types.ptr[t].kind =? 'int_'
+}
+is_float=(t:TypesWord):>bool=>$unsafe {
+    if t not=? 0 and types.ptr[t].kind =? 'var' and types.ptr[t].ref not=? 0 {return types.ptr[prune_var(TypesWord(types.ptr[t].ref))].kind =? 'float_'}
+    types.ptr[t].kind =? 'float_'
+}
+is_numeric=(t:TypesWord):>bool=>$unsafe {
+    let k=if t not=? 0 and types.ptr[t].kind =? 'var' and types.ptr[t].ref not=? 0 {types.ptr[prune_var(TypesWord(types.ptr[t].ref))].kind} else {types.ptr[t].kind}
+    k =? 'int_' or k =? 'float_'
+}
+is_vec=(t:TypesWord):>bool=>$unsafe {
+    if t not=? 0 and types.ptr[t].kind =? 'var' and types.ptr[t].ref not=? 0 {return types.ptr[prune_var(TypesWord(types.ptr[t].ref))].kind =? 'vec'}
+    types.ptr[t].kind =? 'vec'
+}
+
+struct_targ=(si:TypesWord i:TypesWord):>int64=>$unsafe int64(type_args.ptr[TypesWord(structs.ptr[si].targs) + i])
+
+type_eq=(a0:int64 b0:int64):>bool=>{
+    if a0 =? b0 {return true}
+    if a0 =? 0 or b0 =? 0 {return false}
+    if not has_var(a0) and not has_var(b0) {return false}
+    let a=prune(a0)
+    let b=prune(b0)
+    if a =? b {return true}
+    if a =? 0 or b =? 0 {return false}
+    if not has_var(a) and not has_var(b) {return false}
+    type_query_equal_shape(@types @structs @type_args a b)
+}
+
+align_up=(x:TypesWord a:TypesWord):>int64=>(x + a - 1) & ~(a - 1)
+tsize=(t:TypesWord):>int64=>$unsafe {
+    if t not=? 0 and (TypesWord(types.ptr[t].flags) & TF_LAID_OUT) not=? 0 and types.ptr[t].kind not=? 'var' {return int64(types.ptr[t].size)}
+    layout(t)
+    int64(types.ptr[prune(t)].size)
+}
+talign=(t:TypesWord):>int64=>$unsafe {
+    if t not=? 0 and (TypesWord(types.ptr[t].flags) & TF_LAID_OUT) not=? 0 and types.ptr[t].kind not=? 'var' {
+        let a=int64(types.ptr[t].align)
+        return if a =? 0 {1} else {a}
+    }
+    layout(t)
+    let a=int64(types.ptr[prune(t)].align)
+    if a =? 0 {return 1}
+    a
+}
+
+# (a type's text is cut short past 150 of its parts: types built from aliases of aliases,
+# (F, F) -> int with F = (G, G) -> int..., would spell out exponentially)
+
+# Diagnostics name types the way the program being compiled spells them:
+# int64, float64, string and array<T> for Dewy; int, f64, str and T[] for Sloppy.
+let ts_dewy:bool=false
+# (a type mismatch's side: a Dewy union by the alias the program names it with)
+# (and a refined type by its alias, `C:type = int64<...>`, inside a tuple or array too)
+let refined_alias_names:dict<int64 int64>=[]
+# (the names of the type parameters of the declaration whose types are being shown: a
+# parameter that has none shows as T, U, ... by its place)
+let ts_params:array<int64>=[]
+
+# ---------- unions ----------
+# A | B | C is a tagged value laid out like an enum: variant i holds member i. Members are flat,
+# distinct and sorted by type id, so A | B is B | A; T | none is T?, and a single member is itself.
+is_union=(t0:TypesWord):>bool=>$unsafe {
+    let t=t0
+    if t0 not=? 0 and types.ptr[t0].kind =? 'var' and types.ptr[t0].ref not=? 0 {t=prune_var(TypesWord(types.ptr[t0].ref))}
+    types.ptr[t].kind =? 'enum_' and structs.ptr[TypesWord(types.ptr[t].st)].union_
+}
+
+let union_members_cache:array<array<int64>>=[]
+union_members=(t0:int64):>array<int64>=>$unsafe {
+    let si=TypesWord(types.ptr[prune(t0)].st)
+    if si <? union_members_cache.length and union_members_cache[si].length >? 0 {return union_members_cache[si]}
+    let out:array<int64>=[]
+    let n=TypesWord(structs.ptr[si].ntargs)
+    if n >? 0 {out.reserve(n)}
+    loop i in [0..n) {out.push(struct_targ(si i))}
+    loop union_members_cache.length <=? si {union_members_cache.push([])}
+    union_members_cache[si]=out
+    out
+}
+
+# mk_union supplies flat, sorted member IDs. Concrete unions are canonical;
+# unresolved members still need structural matching until inference finishes.
+# (a Dewy union the program names with one non-generic alias, `Value:type=int64|string`:
+# diagnostics show the alias; 0 when two aliases name it)
+
+# ---------- struct-of-arrays ----------
+# soa T[] behaves like T[] but keeps each field of T in an array of its own (see check_soa_*)
+let soa_decl:int64=0  # the declaration node standing for all soa types
+
+const MAX_TYPE_NESTING=48

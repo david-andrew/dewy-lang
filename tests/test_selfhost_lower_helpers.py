@@ -40,7 +40,7 @@ def test_lower_helpers_invalid_dispatch(compiler, tmp_path, monkeypatch):
     source.write_text('main=()=>{}\n')
     modules = modules_for(source, output, 'lower_helpers')
     diagnostic_status(modules, 'ice')
-    driver = ("use 'main.jo'\nuse 'lower.jo'\nuse 'types.jo'\n"
+    driver = ("use 'main.jo'\nuse 'lower.jo'\nuse 'types.dewy'\n"
               "use 'lower_primitives.dewy'\n"
               'main = ():\n    lower_test_cli()\n'
               '    lower_helper(lf_helper(HK.parallel_serial, T_INT, 0))\n'

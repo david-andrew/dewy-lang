@@ -12,9 +12,6 @@ COMPILER = Path(__file__).resolve().parents[1] / "compiler"
 BRIDGES = {
     "main": ("Adapt the no-argument versioning callback, bind the optimizer's working storage and the node store by address "
              "and enter the Dewy CLI.", "driver_version opt_bind_addresses main"),
-    "types": ("Provide shared type, substitution and type-argument tables to their operations.",
-              "targ tkind telem has_var mk_type fn_type_pack prune_var prune is_int is_float is_numeric is_vec "
-              "struct_targ type_eq align_up tsize talign is_union union_members"),
     "util": ("Supply intern, source-position storage and the compiler's number reading to Dewy.",
              "intern intern_sub intern_new name_of name_known mkpos pos_file pos_off pos_in_lib file_in_lib "
              "word_of_text float_of_text"),

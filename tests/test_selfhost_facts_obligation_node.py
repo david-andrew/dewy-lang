@@ -43,7 +43,7 @@ CLASSIFIER = '''    init_types()
     nodes[26].type = i32(T_STR)
     if fact_obligation_node(27): exit(52)
 '''
-DRIVER = WALK_DRIVER.replace("use 'expr.jo'", "use 'expr.jo'\nuse 'types.jo'\nuse 'type_ops.dewy'\nuse 'checker_tokens.dewy'").replace('    print("obligation discovery ok")', CLASSIFIER + '    print("obligation classifier ok")')
+DRIVER = WALK_DRIVER.replace("use 'expr.jo'", "use 'expr.jo'\nuse 'types.dewy'\nuse 'type_ops.dewy'\nuse 'checker_tokens.dewy'").replace('    print("obligation discovery ok")', CLASSIFIER + '    print("obligation classifier ok")')
 
 
 @pytest.mark.parametrize('release', [False, True])

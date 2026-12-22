@@ -28,7 +28,7 @@ use 'node_store.dewy'
 use 'check.dewy'
 use 'checker_state.dewy'
 use 'type_ops.dewy'
-use 'types.jo'
+use 'types.dewy'
 main = ():
     init_types()
     nodes = [Node()]

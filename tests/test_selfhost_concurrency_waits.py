@@ -11,7 +11,7 @@ from tests.selfhost_lower_double import modules_for
 DRIVER = r'''
 use 'main.jo'
 use 'concurrency.dewy'
-use 'types.jo'
+use 'types.dewy'
 use 'type_ops.dewy'
 use 'check.dewy'
 use 'ast.dewy'

@@ -18,7 +18,7 @@ use 'effect_types.dewy'
 use 'effect_graph.dewy'
 use 'effect_scan.dewy'
 use 'check.dewy'
-use 'types.jo'
+use 'types.dewy'
 use 'type_ops.dewy'
 main = ():
     selfhost_test_bind()

@@ -13,7 +13,7 @@ pytestmark = pytest.mark.nightly
 DRIVER = r'''
 use 'main.jo'
 use 'effects.jo'
-use 'types.jo'
+use 'types.dewy'
 use 'type_ops.dewy'
 use 'ast.dewy'
 use "checker_types.dewy"
