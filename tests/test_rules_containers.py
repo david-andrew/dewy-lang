@@ -277,6 +277,64 @@ main = () => {
 }
 '''
 
+# A match stored into find_all's result has its own groups and place in its own text.
+PROGRAMS += r'''
+### gm-weak !
+f = (s:string t:string j:int64) => {
+    let ms = s.find_all(regex("(a)(b)"))
+    let ns = t.find_all(regex("c"))
+    if j >=? 0 and j <? ms.length and ns.length >? 0 {
+        ms[j] = ns[0]
+        loop m in ms {printl(m.groups[1])}
+    }
+}
+main = () => f("ab" "xxxc" 0)
+### gm-weakview !
+f = (s:string t:string j:int64) => {
+    let ms = s.find_all(regex("(a)(b)"))
+    let ns = t.find_all(regex("c"))
+    if j >=? 0 and j <? ms.length and ns.length >? 0 {
+        ms[j] = ns[0]
+        loop m in ms {printl(s.byte_slice(m.start m.end))}
+    }
+}
+main = () => f("ab" "xxxc" 0)
+### gm-weakfield !
+f = (s:string j:int64) => {
+    let ms = s.find_all(regex("(a)(b)"))
+    if j >=? 0 and j <? ms.length {
+        ms[j].groups = []
+        loop m in ms {printl(m.groups[1])}
+    }
+}
+main = () => f("ab" 0)
+### gm-weakfield2 !
+f = (s:string j:int64) => {
+    let ms = s.find_all(regex("(a)(b)"))
+    if j >=? 0 and j <? ms.length {
+        ms[j].end = 50
+        loop m in ms {printl(s.byte_slice(m.start m.end))}
+    }
+}
+main = () => f("ab" 0)
+### gm-loopstore !
+f = (s:string t:string) => {
+    let ms = s.find_all(regex("(a)(b)"))
+    let ns = t.find_all(regex("c"))
+    if ns.length >? 0 {
+        loop i in [0..ms.length) {ms[i] = ns[0]}
+        loop m in ms {printl(m.groups[1])}
+    }
+}
+main = () => f("ab" "xxxc")
+### gm-ok = b/ab
+f = (s:string) => {
+    let ms = s.find_all(regex("(a)(b)"))
+    loop m in ms {printl(m.groups[1]) printl(s.byte_slice(m.start m.end))}
+}
+main = () => f("ab")
+'''
+
 
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2:], source)
