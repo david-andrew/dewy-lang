@@ -9,7 +9,7 @@ from p"expr.dewy" import (IN union_field_sources)
 from p"set_type_queries.dewy" import (is_dewy_set_type)
 from p"checks_thin_expr.dewy" import (is_map_type)
 from p"facts.dewy" import (FACT_ROW_KEYS fact_loop_exhausted FACT_LENT fact_reflexive_keys fact_name_map_clear FACT_CAP FACT_ELEMENT_BELOW FACT_ELEMENT_COPY FACT_ELEMENT_LENGTH FACT_ELEMENT_OWNER FACT_ELEMENT_SAME_LENGTH FACT_ROW_SOURCE FACT_ELEMENT_VALUE FACT_FIELD_KEYS FACT_KEYS_POSITIONS FACT_KEYS_SOURCE FACT_KEY_SOURCE FACT_MAP_DENSE FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_KEY_SUPERSET FACT_MAP_TOTAL FACT_MAP_POSITIONS FactProjection FactState fact_comprehension_sources fact_comprehensions fact_ensured_keys_cache fact_grown_roots fact_hull_owner fact_key_paths fact_map_of_name fact_map_snapshot_name fact_name_contains fact_name_entry fact_name_get fact_name_has fact_name_insert_if_absent fact_name_pop fact_name_present fact_name_read fact_name_store fact_name_vals fact_owner fact_policy fact_probe_on fact_query fact_selector_sources fact_slice fact_speculating fact_summary_owner fact_terms)
-from p"facts_values.dewy" import (fact_domain fact_scalar fact_type fact_place fact_project)
+from p"facts_values.dewy" import (fact_domain fact_same_operand fact_scalar fact_type fact_place fact_project)
 from p"facts_compare.dewy" import (fact_add_fits fact_assume fact_compare fact_shortest)
 from p"facts_index_writes.dewy" import (fact_bind fact_constant fact_new fact_set_bound)
 from p"facts_index_writes.dewy" import (fact_add_projection)
@@ -140,8 +140,7 @@ fact_map_call=(n:MapWord):>MapWord=>$unsafe {
 # iteration reaches the next only through the loop's header, which joins it
 # with the entry, where the declaration has not happened.
 fact_map_key=(@s:FactState e0:MapWord value:MapWord):>MapWord=>$unsafe {
-    let e=e0
-    loop nodes.ptr[e].kind =? 'narrow' or nodes.ptr[e].kind =? 'conv' {e=MapWord(nodes.ptr[e].a)}
+    let e=fact_same_operand(e0)
     if has_flag(e NF_MAP_KEY) and nodes.ptr[e].kind =? 'ident' {return value}
     if nodes.ptr[e].kind =? 'str_lit' and nkids(e) =? 0 and node_sval(nodes.ptr[e].op_ext) >=? 0 and not fact_member_literal(e) {return fact_constant(@s (1 << 42) + MapWord(node_sval(nodes.ptr[e].op_ext)))}
     let stable=fact_stable_key(e)
@@ -710,8 +709,7 @@ fact_ensured_keys=(n:MapWord):>array<[int64 int64]>=>$unsafe {
         if k =? 'call' and nodes.ptr[e].aux =? 0 and (nkids(e) =? 3 and (fact_map_store_call(e) or fact_map_insert_call(e)) or nkids(e) =? 2 and fact_map_call(e) =? 1 and nodes.ptr[kid(e 1)].kind =? 'ident' and is_map_type(fact_type(ntype(kid(e 0)))) and fact_map_builtin_key(ntype(kid(e 1)))) {
             let d=kid(e 0)
             loop nodes.ptr[d].kind =? 'addr' or nodes.ptr[d].kind =? 'conv' {d=MapWord(nodes.ptr[d].a)}
-            let key=kid(e 1)
-            loop nodes.ptr[key].kind =? 'conv' or nodes.ptr[key].kind =? 'narrow' {key=MapWord(nodes.ptr[key].a)}
+            let key=fact_same_operand(kid(e 1))
             if nodes.ptr[d].kind =? 'ident' and nodes.ptr[d].aux =? int32(1) and not has_flag(d NF_GLOBAL) and nodes.ptr[key].kind =? 'ident' and nodes.ptr[key].aux =? int32(1) and MapWord(nodes.ptr[key].sym) =? element {
                 let l=MapWord(nodes.ptr[d].sym)
                 let fresh=true
@@ -2226,8 +2224,7 @@ fact_map_store_local_key=(stmt:MapWord target:MapWord):>[int64 int64]=>$unsafe {
     if s >? 0 and nodes.ptr[s].kind =? 'exprstmt' {s=MapWord(nodes.ptr[s].a)}
     if s <=? 0 or nodes.ptr[s].kind not=? 'call' or nodes.ptr[s].aux not=? 0 or nkids(s) not=? 3 {return [0 0]}
     if not (fact_map_store_call(s) or fact_map_insert_call(s)) or fact_map_val_receiver(kid(s 0)) not=? target {return [0 0]}
-    let k=kid(s 1)
-    loop k >? 0 and (nodes.ptr[k].kind =? 'conv' or nodes.ptr[k].kind =? 'narrow') {k=MapWord(nodes.ptr[k].a)}
+    let k=fact_same_operand(kid(s 1))
     if k <=? 0 or nodes.ptr[k].kind not=? 'ident' or nodes.ptr[k].aux not=? int32(1) or has_flag(k NF_GLOBAL) {return [0 0]}
     let kl=MapWord(nodes.ptr[k].sym)
     if not fact_map_key_local(kl) {return [0 0]}
@@ -2260,8 +2257,7 @@ fact_map_contains_test=(cond:MapWord dst:MapWord kl:MapWord):>int64=>$unsafe {
     }
     if e <=? 0 or nodes.ptr[e].kind not=? 'call' or nodes.ptr[e].aux not=? 0 or nkids(e) not=? 2 {return 0}
     if fact_map_call(e) not=? 1 or fact_map_val_receiver(kid(e 0)) not=? dst {return 0}
-    let k=kid(e 1)
-    loop k >? 0 and (nodes.ptr[k].kind =? 'conv' or nodes.ptr[k].kind =? 'narrow') {k=MapWord(nodes.ptr[k].a)}
+    let k=fact_same_operand(kid(e 1))
     if k >? 0 and nodes.ptr[k].kind =? 'ident' and nodes.ptr[k].aux =? int32(1) and MapWord(nodes.ptr[k].sym) =? kl and not has_flag(k NF_GLOBAL) {
         return if neg {-1} else {1}
     }
@@ -2415,10 +2411,8 @@ fact_map_vk_paired_stores=(root:MapWord src:MapWord dst:MapWord @paired:dict<int
                 if s2 >? 0 and nodes.ptr[s2].kind =? 'exprstmt' {s2=MapWord(nodes.ptr[s2].a)}
                 if s1 >? 0 and s2 >? 0 and nodes.ptr[s1].kind =? 'call' and nodes.ptr[s2].kind =? 'call' and nkids(s1) =? 3 and nkids(s2) =? 3 {
                     if (fact_map_store_call(s1) or fact_map_insert_call(s1)) and fact_map_val_receiver(kid(s1 0)) =? src and (fact_map_store_call(s2) or fact_map_insert_call(s2)) and fact_map_val_receiver(kid(s2 0)) =? dst {
-                        let v1=kid(s1 2)
-                        let k2=kid(s2 1)
-                        loop v1 >? 0 and nodes.ptr[v1].kind =? 'conv' {v1=MapWord(nodes.ptr[v1].a)}
-                        loop k2 >? 0 and nodes.ptr[k2].kind =? 'conv' {k2=MapWord(nodes.ptr[k2].a)}
+                        let v1=fact_same_operand(kid(s1 2))
+                        let k2=fact_same_operand(kid(s2 1))
                         if v1 >? 0 and k2 >? 0 and nodes.ptr[v1].kind =? 'ident' and nodes.ptr[k2].kind =? 'ident' and nodes.ptr[v1].aux =? int32(1) and nodes.ptr[k2].aux =? int32(1) and nodes.ptr[v1].sym =? nodes.ptr[k2].sym and not has_flag(v1 NF_GLOBAL) {
                             let vl=MapWord(nodes.ptr[v1].sym)
                             if fact_map_key_local(vl) and fact_expr_no_exit_or_write(kid(s2 2) vl) {
@@ -2872,7 +2866,7 @@ fact_array_literal_within=(lit:MapWord own:dict<int64 bool>):>bool=>$unsafe {
     loop i in [0..nkids(lit)) {
         let el=kid(lit i)
         if has_flag(el NF_SPREAD) {return false}
-        loop el >? 0 and nodes.ptr[el].kind =? 'conv' {el=MapWord(nodes.ptr[el].a)}
+        el=fact_same_operand(el)
         if el <=? 0 {return false}
         let encoded:MapWord=0
         if nodes.ptr[el].kind =? 'str_lit' and nkids(el) =? 0 {encoded=MapWord(node_sval(nodes.ptr[el].op_ext)) * 2}
@@ -2888,8 +2882,7 @@ fact_map_literal_keys=(lit:MapWord):>dict<int64 bool>=>$unsafe {
     let out=dict<int64 bool>()
     if lit <=? 0 or lit >=? nodes.length or nodes.ptr[lit].kind not=? 'map_lit' or nkids(lit) =? 0 {return out}
     loop i in [0..nkids(lit)) {
-        let k=MapWord(nodes.ptr[kid(lit i)].a)
-        loop k >? 0 and nodes.ptr[k].kind =? 'conv' {k=MapWord(nodes.ptr[k].a)}
+        let k=fact_same_operand(MapWord(nodes.ptr[kid(lit i)].a))
         if k <=? 0 {return dict<int64 bool>()}
         if nodes.ptr[k].kind =? 'str_lit' and nkids(k) =? 0 {out[MapWord(node_sval(nodes.ptr[k].op_ext)) * 2]=true}
         else if nodes.ptr[k].kind =? 'int_lit' {out[MapWord(nodes.ptr[k].ival) * 2 + 1]=true}
