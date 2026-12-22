@@ -316,3 +316,20 @@ def test_fact_kept_over_a_yield(compiler, tmp_path, body, consumer):
 ])
 def test_fact_tested_again_after_a_yield(compiler, tmp_path, body, consumer, expected):
     assert outputs(compiler, tmp_path, 'pulled', pulled_program(body, consumer)) == [[expected]] * 3
+
+
+@pytest.mark.parametrize('body', [
+    'if o not=? none { o.length  o.length }',
+    'if o not=? none { loop i in [0..n) { o.length } }',
+])
+def test_narrowing_kept_over_a_yield(compiler, tmp_path, body):
+    built = build(compiler, tmp_path, 'pulled', pulled_program(body, 'o = none'))
+    assert built.returncode != 0 and 'none' in built.stderr, built.stderr
+
+
+@pytest.mark.parametrize('body,expected', [
+    ('loop i in [0..n) { if o not=? none { o.length } else { 5 } }', '2555'),
+    ('let held = o; if held not=? none { loop i in [0..n) { held.length } }', '2222'),
+])
+def test_narrowing_made_again_after_a_yield(compiler, tmp_path, body, expected):
+    assert outputs(compiler, tmp_path, 'pulled', pulled_program(body, 'o = none')) == [[expected]] * 3

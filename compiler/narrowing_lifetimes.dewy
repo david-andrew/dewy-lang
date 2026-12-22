@@ -12,7 +12,7 @@
 $runtime_checks
 from p"@lib/core/str.jo" import (starts_with)
 from p"ast.dewy" import (NF_AT NF_MUT has_flag kid kids nkids nodes)
-from p"check.dewy" import (LF_ALIAS LF_CAPTURE LF_MUTPARAM LF_SHARED LF_UNNARROWED LF_VALUECAP check_scopes ctxs cx fns globals locals mod_bits name_first name_mod name_next name_sym narrow_changes syms universe)
+from p"check.dewy" import (FK_GENERATOR LF_ALIAS LF_CAPTURE LF_MUTPARAM LF_SHARED LF_UNNARROWED LF_VALUECAP check_scopes ctxs cx fns globals locals mod_bits name_first name_mod name_next name_sym narrow_changes syms universe)
 from p"checker_expr.dewy" import (lookup)
 from p"checker_narrow_rollback.dewy" import (narrow_restore)
 from p"checker_narrow_writes.dewy" import (narrow_store_finish)
@@ -782,10 +782,11 @@ narrow_loop_start=(cond:int64 body:int64):>void=>{
     nl_held=[]
     nl_held_body=body
     if not narrow_in_function() or body <=? 0 or pos_in_lib(nodes[body].pos) or not files[pos_file(nodes[body].pos)].is_dewy {return}
+    let steps=fns[LifetimeWord(ctxs[cx].inst)].kind =? FK_GENERATOR and narrow_may_yield(body)
     loop l in narrowed_here() {
         let p=narrow_place(LifetimeWord(locals[l].alias))
         if p.src =? 0 {continue}
-        let u=NarrowUse()
+        let u=NarrowUse(calls=steps)
         narrow_use(cond p false @u)
         narrow_use(body p false @u)
         let changes=u.writes or (u.calls or narrow_hooked) and narrow_open(p)
@@ -848,7 +849,18 @@ narrow_loop_jump=(breaks:bool depth:int64):>bool=>{
     }
     false
 }
-# A generator's body may run here, whatever it shares or writes.
+# Whether a generator's body n, unchecked, may give a value to whoever pulls from it, who may
+# then write any place the two share: a statement that is an expression. O(the body).
+narrow_may_yield=(n:LifetimeWord):>bool=>$unsafe {
+    if n <=? 0 or n >=? nodes.length {return false}
+    let k=nodes.ptr[n].kind
+    if k =? 'exprstmt' {return true}
+    if k =? 'lambda' or k =? 'lazy_' or k =? 'defer_' {return false}
+    if narrow_may_yield(LifetimeWord(nodes.ptr[n].a)) or narrow_may_yield(LifetimeWord(nodes.ptr[n].b)) or narrow_may_yield(LifetimeWord(nodes.ptr[n].c)) {return true}
+    loop c in kids(n) {if narrow_may_yield(LifetimeWord(c)) {return true}}
+    false
+}
+# A generator's body may run here, whatever it shares or writes; or, at a step of one, its caller.
 narrow_after_generator=(pos:int64):>void=>{
     loop l in narrowed_here() {
         if narrow_open(narrow_place(LifetimeWord(locals[l].alias))) {narrow_drop(l pos)}
