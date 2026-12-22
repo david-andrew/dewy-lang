@@ -8,6 +8,7 @@ LEAF_HOMES = {
     'driver_commands': 'main.jo',
     'driver_dispatch': 'main.jo',
     'driver_options': 'main.jo',
+    'driver_flags': 'main.jo',
     'driver_timing': 'main.jo',
     'lower_entries': 'lower.jo',
 
