@@ -9,6 +9,9 @@ LENGTHS: a runtime check left out because an array was made `fill(0 p)` long, wh
 variable that changed since.
 EARLIER LOOPS: a loop with no end of its own (`[0..)`, `loop x in @xs`) took over the counters
 of the loop before it.
+YIELDS: whoever pulls from a generator runs at each of its yields, and a loop that pulls from one
+runs its body: either may write a global. What was known of it, that it was tested against `none`,
+and the storage a loop over it reads were all kept.
 """
 import subprocess
 
@@ -248,3 +251,29 @@ def test_counter_of_an_earlier_loop(compiler, tmp_path, first, later):
 ])
 def test_counter_reset_before_a_later_loop(compiler, tmp_path, later, expected):
     assert outputs(compiler, tmp_path, 'later', later_loop_program('w += 1', later)) == [[expected]] * 3
+
+
+@pytest.mark.parametrize('body', [
+    'loop v in gen() { change(); t = "{t}{v}" }',
+    'let g = gen(); loop v in g { change(); t = "{t}{v}"; break }; loop v in g { t = "{t}{v}" }',
+    'loop x in gs { take(steps()); t = "{t}{x}" }',
+    'loop x in gs { let g = steps(); loop n in g { t = "{t}" }; t = "{t}{x}" }',
+])
+@pytest.mark.parametrize('change', [
+    'if gs.length >? 2 {gs[1] = "x{8}"; gs[2] = "x{9}"}', 'gs = fill("zz{9}" 3)', 'gs.clear()',
+])
+def test_array_looped_over_while_a_generator_runs(compiler, tmp_path, body, change):
+    source = f'''
+let gs:array<string> = ["a{{1}}" "b{{2}}" "c{{3}}"]
+change = ():>void => {{ {change} }}
+gen = ():>generator<string> => lazy {{ loop x in gs {{ x }} }}
+steps = ():>generator<int64> => lazy {{ change()
+    5 }}
+take = (g:generator<int64>):>void => {{ let last:int64 = 0; loop v in g {{ last = v }} }}
+main = () => {{
+    let t = ""
+    {body}
+    printl(t)
+}}
+'''
+    assert outputs(compiler, tmp_path, 'looped', source) == [['a1b2c3']] * 3
