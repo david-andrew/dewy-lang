@@ -42,7 +42,7 @@ from p"effect_lattice.dewy" import (place_base)
 from p"effect_values.dewy" import (effect_value)
 from p"effect_types.dewy" import (PlaceIdentity)
 from p"effects.dewy" import (effect_summaries)
-from p"checks_thin_expr.dewy" import (is_map_type)
+from p"checks_thin_expr.dewy" import (is_fn_type is_map_type)
 from p"set_type_queries.dewy" import (is_dewy_set_type)
 from p"facts.dewy" import (FACT_CAP FACT_STEPS FactProjection FactSlice FactState FactSummary fact_summary_acc fact_summary_assumed fact_summary_entry fact_summary_field fact_summary_fields fact_summary_places_only fact_summary_shape_mask fact_summary_shapes fact_summary_used fact_hull_owner fact_loop_exhausted fact_loop_steps fact_loops fact_owner fact_pending_defers fact_probe_on fact_push_frames fact_query fact_slice fact_speculating fact_step_limit fact_summary_owner fact_terms)
 from p"facts_capture.dewy" import (fact_capture)
@@ -60,7 +60,7 @@ from p"facts_pushes.dewy" import (fact_store_frames)
 from p"facts_pools.dewy" import (fact_pool_handle_type fact_pool_keep fact_pool_rank fact_pool_type)
 from p"predicate_summaries.dewy" import (fact_predicate_apply fact_predicate_summary)
 from p"refinement_types.dewy" import (FactBound FactTerm RefAtom)
-from p"types.dewy" import (T_BOOL T_INT fields is_int is_union prune structs tkind types union_members)
+from p"types.dewy" import (T_BOOL T_INT T_MATH_INT fields is_int is_union prune structs tkind types union_members)
 from p"util.dewy" import (err_notes intern name_of pos_in_lib)
 from p"witness_nodes.dewy" import (wit_text)
 from p"witness_ops.dewy" import (wit_context wit_fail)
@@ -106,6 +106,7 @@ let mem_busy:dict<string bool>=dict<string bool>()
 let mem_fresh:dict<int64 MemPath>=dict<int64 MemPath>()
 let mem_delegated:dict<int64 MemPath>=dict<int64 MemPath>()
 let mem_holders:dict<int64 bool>=dict<int64 bool>()
+let mem_reach:dict<[int64 int64] bool>=dict<[int64 int64] bool>()
 # (record values before a call, for its field contracts: mem_field_before)
 let mem_field_saved:dict<int64 int64>=dict<int64 int64>()
 
@@ -685,6 +686,7 @@ mem_clear_summaries=():>void=>{
     mem_fresh=dict<int64 MemPath>()
     mem_delegated=dict<int64 MemPath>()
     mem_holders=dict<int64 bool>()
+    mem_reach=dict<[int64 int64] bool>()
 }
 
 
@@ -1289,6 +1291,132 @@ mem_holder_call=(n:MemWord):>bool=>$unsafe {
     false
 }
 
+# Whether call n of f may write its argument i by another name than f's parameter,
+# which f's summary doesn't look at: a global passed as `@g`, or a place of this
+# function's that may be one (its own `@` parameter, an alias), where f, a callee or
+# a callable it is given may write that global. O(callables), then mem_reaches.
+mem_other_name=(n:MemWord f:MemWord i:MemWord):>bool=>$unsafe {
+    let r=place_root(kid(n i))
+    let d:MemWord=0
+    if r.root =? 'local' and r.declaration >? 0 {
+        if MemWord(locals.ptr[r.declaration].flags) & (LF_MUTPARAM | LF_CAPTURE | LF_ALIAS | LF_BYREF | LF_ELEMALIAS | LF_SOAELEM | LF_SHARED | LF_PARTBORROW | LF_OWNERBORROW) =? 0 {return false}
+    }
+    else if r.root =? 'global' {d=r.declaration}
+    loop j in [0..nkids(n)) {
+        if not is_fn_type(representation_type(ntype(kid(n j)))) {
+            if mem_lib_fn(f) and mem_may_contain(ntype(kid(n j)) true 0) {return true}
+            continue
+        }
+        let g=mem_callable(kid(n j))
+        if g =? 0 or mem_reaches(g d) {return true}
+    }
+    mem_reaches(f d)
+}
+mem_lib_fn=(f:MemWord):>bool=>$unsafe {fns.ptr[f].decl =? 0 or pos_in_lib(nodes.ptr[MemWord(fns.ptr[f].decl)].pos)}
+# The function a callable expression names, a lambda or `@f`; 0 for any other.
+mem_callable=(e0:MemWord):>MemWord=>$unsafe {
+    let e=e0
+    loop e >? 0 and nodes.ptr[e].kind =? 'conv' {e=MemWord(nodes.ptr[e].a)}
+    if e >? 0 and (nodes.ptr[e].kind =? 'lambda' or nodes.ptr[e].kind =? 'fnref') and nodes.ptr[e].sym >? 0 {MemWord(nodes.ptr[e].sym)} else {0}
+}
+# Whether running f0 may write the program's global d (any that may hold a container,
+# where d is 0): by its effect row, the rows of the functions its body and its callees'
+# name, or a callable whose function isn't known (one stored in a record or a global).
+# A callable parameter's call runs what its caller passed, read there. Library bodies
+# aren't walked: one runs only the callables it is given. Bodies, not the rows'
+# opaque events, of which a row keeps one. O(nodes reached), true past 16384; cached.
+mem_reaches=(f0:MemWord d:MemWord):>bool=>$unsafe {
+    let known=mem_reach.get([f0 d])
+    if known not=? none {return known}
+    mem_reach[[f0 d]]=true
+    let seen=dict<int64 bool>()
+    let todo:array<int64>=[f0]
+    let visits:MemWord=0
+    loop todo.length >? 0 {
+        let f=todo.pop()
+        if seen.has(f) {continue}
+        seen[f]=true
+        if f <=? 0 or f >=? fns.length or fns.ptr[f].body =? 0 or fns.ptr[f].state not=? 2 or fns.ptr[f].cabi or not effects_demand(f true) {return true}
+        loop e in effect_summaries.ptr[f].events {
+            if e.atom.kind not=? 'write' {continue}
+            let p=place_base(e.atom.place)
+            if p.root not=? 'global' or p.declaration <=? 0 {continue}
+            if d not=? 0 {
+                if p.declaration =? d {return true}
+                continue
+            }
+            let decl=MemWord(globals.ptr[p.declaration].decl)
+            if (decl =? 0 or not pos_in_lib(nodes.ptr[decl].pos)) and mem_may_contain(MemWord(globals.ptr[p.declaration].type) false 0) {return true}
+        }
+        let stack=if mem_lib_fn(f) {[]} else {[MemWord(fns.ptr[f].body)]}
+        loop stack.length >? 0 {
+            let e=stack.pop()
+            if e <=? 0 {continue}
+            visits += 1
+            if visits >? 16384 {return true}
+            let k=nodes.ptr[e].kind
+            if k =? 'lazy_' or k =? 'parallel_region' or k =? 'partial' {return true}
+            if k =? 'lambda' or k =? 'fnref' {
+                if nodes.ptr[e].sym <=? 0 {return true}
+                todo.push(MemWord(nodes.ptr[e].sym))
+                if k =? 'lambda' {continue}
+            }
+            if k =? 'call' and nodes.ptr[e].aux not=? 2 {
+                let lib=false
+                if nodes.ptr[e].aux =? 0 {
+                    let g=MemWord(nodes.ptr[e].sym)
+                    if g <=? 0 {return true}
+                    lib=mem_lib_fn(g)
+                    if not lib {todo.push(g)}
+                }
+                else if mem_callable(MemWord(nodes.ptr[e].a)) =? 0 and not mem_own_callable(f MemWord(nodes.ptr[e].a)) {return true}
+                loop j in [0..nkids(e)) {
+                    let a=kid(e j)
+                    if is_fn_type(representation_type(ntype(a))) {
+                        if mem_callable(a) =? 0 and not mem_own_callable(f a) {return true}
+                    }
+                    else if lib and mem_may_contain(ntype(a) true 0) {return true}
+                }
+            }
+            stack.push(MemWord(nodes.ptr[e].a))
+            stack.push(MemWord(nodes.ptr[e].b))
+            stack.push(kid_c(e))
+            stack.push(kid_d(e))
+            loop c in [0..nkids(e)) {stack.push(kid(e c))}
+        }
+    }
+    mem_reach[[f0 d]]=false
+    false
+}
+# Whether e is one of f's own callable parameters, as its caller passed it. O(path).
+mem_own_callable=(f:MemWord e:MemWord):>bool=>$unsafe {
+    let r=mem_root(f e)
+    r.param >=? 0 and r.path.length =? 0 and mem_settled(mem_named_local(e))
+}
+# Whether a value of type t0 may contain, at any depth, a container with memberships,
+# or (callables) a callable: false only for plain values and what is built of them.
+# O(fields below).
+mem_may_contain=(t0:MemWord callables:bool depth:MemWord):>bool=>$unsafe {
+    let t=fact_type(t0)
+    let k=types.ptr[t].kind
+    if k =? 'int_' or k =? 'bool_' or k =? 'float_' or k =? 'str_' or k =? 'enum_' or k =? 'void_' or k =? 'vec' or prune(t) =? T_MATH_INT {return false}
+    if callables and effect_value(t) {return false}
+    if depth >? 6 or not callables and mem_holder_type(t 0) {return true}
+    if k =? 'array' or k =? 'opt' {return mem_may_contain(MemWord(types.ptr[t].elem) callables depth + 1)}
+    if is_union(t) {
+        loop m in union_members(t) {
+            if mem_may_contain(m callables depth + 1) {return true}
+        }
+        return false
+    }
+    if k not=? 'struct_' {return true}
+    let si=MemWord(types.ptr[t].st)
+    loop j in [0..MemWord(structs.ptr[si].nfields)) {
+        if mem_may_contain(MemWord(fields.ptr[MemWord(structs.ptr[si].fields) + j].type) callables depth + 1) {return true}
+    }
+    false
+}
+
 # After the effects of call n (fact_path_call_effects): each `@` argument's
 # memberships, from its value before the call. O(parameters), and a summary
 # only where a membership is held on a changed value.
@@ -1297,7 +1425,7 @@ mem_after_call=(n:MemWord @s:FactState before:array<int64>):>void=>$unsafe {
     mem_last_call=n
     mem_last_before=before
     loop i in [0..min(before.length fns.ptr[f].params.length)) {
-        if before[i] =? 0 or MemWord(locals.ptr[fns.ptr[f].params[i]].flags) & LF_MUTPARAM =? 0 {continue}
+        if before[i] =? 0 or MemWord(locals.ptr[fns.ptr[f].params[i]].flags) & LF_MUTPARAM =? 0 or mem_other_name(n f i) {continue}
         let after=fact_summary_actual(n i @s true)
         # (a place below a record, `@s.world`, whose new value the call's effects
         # named no field of yet: named now, where memberships hang below it)
@@ -1500,6 +1628,7 @@ mem_result_fresh=(n:MemWord @s:FactState f:MemWord result:MemWord):>void=>$unsaf
     mem_last_call=0
     let delegated=mem_delegated_of(f)
     if delegated.param >=? 0 and result not=? 0 {
+        if mem_other_name(n f delegated.param) {return}
         let container=fact_summary_actual(n delegated.param @s true)
         let ct=fact_type(MemWord(fns.ptr[f].ptypes[delegated.param]))
         loop selector in delegated.path {
@@ -1520,7 +1649,7 @@ mem_result_fresh=(n:MemWord @s:FactState f:MemWord result:MemWord):>void=>$unsaf
             if mem_pass_fresh.has(mem_fresh_key(f i [])) {fresh=MemPath[i [] [-1]]}
         }
     }
-    if fresh.param <? 0 or fresh.param >=? before.length or before[fresh.param] =? 0 or result =? 0 {return}
+    if fresh.param <? 0 or fresh.param >=? before.length or before[fresh.param] =? 0 or result =? 0 or mem_other_name(n f fresh.param) {return}
     let old=before[fresh.param]
     let now=fact_summary_actual(n fresh.param @s true)
     # (a container no fact named yet is named now: it has no known member, so the

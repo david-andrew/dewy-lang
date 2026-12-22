@@ -648,6 +648,67 @@ mk = (@w:World o:Handle):>Body => { let b = w.add(3)  st(@b o)  b }
 main = () => { let w = World[[]]  let o = w.add(1)  w.kill(o)  let b = mk(@w o.h)  printl(w.hp(b)) }
 '''
 
+# A container passed as a global (or as a parameter that may be one), which the callee also writes by its name
+# or through a callable.
+PROGRAMS += r'''
+### global-inside2 !
+let g:Pool<int64> = []
+wipe = ():>void => { g.clear() }
+del = (@p:Pool<int64> h:Handle):>void => { wipe()  p.add(1); }
+main = () => { let a = g.add(1)  del(@g a)  printl(g[a]) }
+### global-field !
+Thing:type=[hp:int64]
+World:type=[things:Pool<Thing>]
+Body:type=[h:Handle]
+contains=(w:World b:Body):>bool=>b.h in? w.things
+add=(@w:World hp:int64):>Body<(in? w)>=>Body[w.things.add(Thing[hp])]
+hp=(w:World b:Body<(in? w)>):>int64=>w.things[b.h].hp
+kill=(@w:World b:Body):>void=>{w.things.remove(b.h);}
+let w = World[[]]
+other = ():>void => { w.things.clear() }
+f = (@v:World):>void => { other()  v.add(4); }
+main = () => { let b = w.add(3)  f(@w)  printl(w.hp(b)) }
+### ga-pool2 !
+let g:Pool<int64> = []
+wipe = ():>void => { g.clear() }
+k = (@q:Pool<int64>) => { wipe()  q.add(1); }
+h = (@q:Pool<int64>) => { let a = q.add(1)  k(@q)  printl(q[a]) }
+main = () => { h(@g) }
+### ga-result !
+let g:Pool<int64> = []
+wipe = ():>void => { g.clear() }
+mk = (@q:Pool<int64>):>Handle => { let a = q.add(1)  wipe()  a }
+main = () => { let a = mk(@g)  printl(g[a]) }
+### ga-counter-ok = 1
+let n:int64 = 0
+let log:array<int64> = []
+k = (@q:Pool<int64>) => { n = 3  log.push(1)  q.add(1); }
+h = (@q:Pool<int64>) => { let a = q.add(1)  k(@q)  printl(q[a]) }
+main = () => { let p:Pool<int64> = []  h(@p) }
+### cb-stored !
+let g:Pool<int64> = []
+B:type = [f:(():>void)]
+del = (@p:Pool<int64> b:B):>void => { let f = @b.f  f()  p.add(1); }
+main = () => { let a = g.add(1)  del(@g B[() => g.clear()])  printl(g[a]) }
+### cb-stored2 !
+let g:Pool<int64> = []
+B:type = [f:(():>void)]
+run = (b:B):>void => { let f = @b.f  f() }
+del = (@p:Pool<int64> b:B):>void => { run(b)  p.add(1); }
+main = () => { let a = g.add(1)  del(@g B[() => g.clear()])  printl(g[a]) }
+### cb-global-f2 !
+let g:Pool<int64> = []
+let act:(():>void) = () => g.clear()
+run = ():>void => { act() }
+del = (@p:Pool<int64>):>void => { run()  p.add(1); }
+main = () => { let a = g.add(1)  del(@g)  printl(g[a]) }
+### cb-lib-pure-ok = 1
+let g:Pool<int64> = []
+let n:int64 = 0
+del = (@p:Pool<int64> xs:array<int64>):>void => { let ys = xs.filter((x:int64) => x >? 1)  p.add(1); }
+main = () => { let a = g.add(1)  del(@g [1 2])  printl(g[a]) }
+'''
+
 
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2:], source)
