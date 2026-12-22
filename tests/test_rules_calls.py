@@ -165,6 +165,22 @@ REJECTED['choice_in_match'] = CHOICE % (
 ACCEPTED['choice_same_count'] = CHOICE % (f'if c {{n = {TWO}}} else {{n = if x >? 4 {{3}} else {{1}}}}', 'n', 'false'), '0\n'
 
 
+# A saved `n <? m or n <? 5` bounds n by the larger of the two ends: an `int` m has none.
+EITHER = '''f = (a:int64 b:int64):>int64 => {
+    if a <? 2 or b <? 2 {return 0}
+    let n = a * a
+    let m = b * b
+    let ok = %s
+    if ok {let k:int64 = n  return k}
+    0
+}
+main = () => { printl(f(%s)) }
+'''
+REJECTED['either_open_end'] = EITHER % ('n <? m or n <? 5', '4294967296 8589934592')
+REJECTED['either_open_end_not_max'] = EITHER % ('n not=? 9223372036854775807 or n <? 5', '4294967296 2')
+ACCEPTED['either_constant_ends'] = EITHER % ('n <? 2000 or n <? 5', '7 2'), '49\n'
+
+
 @pytest.mark.parametrize('name', REJECTED)
 def test_rejects_the_wrong_claim(compiler, tmp_path, name):
     rejected(compiler, tmp_path, REJECTED[name], 'cannot prove')

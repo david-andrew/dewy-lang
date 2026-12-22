@@ -2030,6 +2030,9 @@ fact_disj_interval=(@s:FactState v:CompareWord truth:bool target:CompareWord cur
     } else {return 0}
     let ob=fact_bound_ref(@s other)
     if ob.wide {return 0}
+    # (an open `int` end at MIN/MAX is no value: `n <? m` leaves n unbounded where m's top is open)
+    if op =? 'lt' and (ob.hi =? FACT_MAX and fact_open_endpoint(s other true) or ob.hi =? FACT_MIN and fact_open_endpoint(s target false)) {return 0}
+    if op =? 'gt' and (ob.lo =? FACT_MIN and fact_open_endpoint(s other false) or ob.lo =? FACT_MAX and fact_open_endpoint(s target true)) {return 0}
     let nlo:CompareWord=cur.lo
     let nhi:CompareWord=cur.hi
     let nnz=cur.nz
@@ -2040,8 +2043,8 @@ fact_disj_interval=(@s:FactState v:CompareWord truth:bool target:CompareWord cur
     } else if op =? 'ne' {
         if ob.lo =? 0 and ob.hi =? 0 {nnz=true}
         if ob.lo =? ob.hi {
-            if ob.lo =? nlo and nlo <? FACT_MAX {nlo += 1}
-            if ob.hi =? nhi and nhi >? FACT_MIN {nhi -= 1}
+            if ob.lo =? nlo and nlo <? FACT_MAX and (nlo not=? FACT_MIN or not fact_open_endpoint(s target false)) {nlo += 1}
+            if ob.hi =? nhi and nhi >? FACT_MIN and (nhi not=? FACT_MAX or not fact_open_endpoint(s target true)) {nhi -= 1}
         }
     } else if op =? 'lt' {
         if ob.hi <=? FACT_MIN {return -1}
