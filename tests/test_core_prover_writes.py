@@ -292,3 +292,57 @@ main = () => {{
     else:
         assert sites == []
         check_case(compiler, tmp_path, source, expected, '')
+
+
+@pytest.mark.parametrize('write, expected', [
+    ('', '-1'),
+    ('let copy = @other; copy = 5', '-1'),
+    ('s = 5', None),
+    ('five(@s)', None),
+    ('let a = @s; a = 5', None),
+    ('global = 5', None),
+    ('touch()', None),
+    ('loop i in [0..2) { s = 5 }', None),
+    ('loop i in [0..2) { loop j in [0..2) { five(@s) } }', None),
+    ('if other >? 3 { s = 5 }', None),
+])
+def test_refuted_branch(compiler, tmp_path, write, expected):
+    subject = 'global' if 'global' in write or 'touch' in write else 's'
+    source = f'''
+let global:int64 = -1
+five = (@x:int64):>void => {{x = 5}}
+touch = ():>void => {{global = 5}}
+read = (n:int64 m:int64):>void => {{
+    let s = n
+    let other = m
+    if {subject} <? 0 {{
+        {write}
+        if {subject} >=? 0 {{
+            let v:uint64 = {subject} - 10
+            printl(v)
+        }}
+    }}
+    printl(s)
+}}
+main = () => read(-1 4)
+'''
+    check_case(compiler, tmp_path, source, expected, 'fits in uint64')
+
+
+def test_refuted_branch_revives_in_a_loop(compiler, tmp_path):
+    source = '''
+read = (n:int64):>void => {
+    let s = n
+    if s <? 0 {
+        loop i in [0..3) {
+            if s >=? 0 {
+                let v:uint64 = s - 10
+                printl(v)
+            }
+            s = 3
+        }
+    }
+}
+main = () => read(-1)
+'''
+    check_case(compiler, tmp_path, source, None, 'fits in uint64')
