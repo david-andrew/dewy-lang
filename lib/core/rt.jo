@@ -130,6 +130,7 @@ __task_states: *int = null
 const __TS_BIG = 67
 const __TS_BOXES = 69
 const __TS_SLAB_MISSES = 73    # 0 ready, 1 missed, larger values count down to a retry
+const __TS_SLAB_END = 74        # (the current slab is a reused large block: its end; else 0)
 __populate_off = 0
 const __BIG_KEEP = 64 << 20            # (native: at most this much is kept; a web page keeps all)
 __tstate: *int = null
@@ -376,10 +377,29 @@ __alloc_slow = (size: int, zero: bool) -> *u8:
     csize = 32 << c
     cur = t[0] as *u8
     if cur == null or cur + csize > t[1] as *u8:
-        chunk = 4 << 20
-        when TARGET == "linux" and not DEBUG: cur = __heap_slab(t, chunk)
-        else: cur = __os_pages(chunk)
-        t[1] = (cur + chunk) as int
+        e = t[__TS_SLAB_END]
+        if cur == null or (cur + csize) as int > e:
+            chunk = 4 << 20
+            # (a kept block far larger than a slab, whole, before fresh pages: its pages are
+            # faulted in already)
+            h = __big_take(t, 16 << 20)
+            if h != null:
+                cur = h as *u8
+                e = (cur + h[0]) as int
+                t[1] = cur as int
+            else:
+                when TARGET == "linux" and not DEBUG: cur = __heap_slab(t, chunk)
+                else: cur = __os_pages(chunk)
+                t[1] = (cur + chunk) as int
+                e = 0
+            t[__TS_SLAB_END] = e
+        # (slabs are zero-filled up to t[1]: small blocks are told apart by their header's second
+        # word, and fresh blocks skip clearing. A reused block is cleared as it is used.)
+        if e != 0:
+            f = (cur + csize) as int + (64 << 10)
+            if f > e: f = e
+            mem_set(t[1] as *u8, 0, f - t[1])
+            t[1] = f
     t[0] = (cur + csize) as int
     (cur as *int)[0] = c
     cur + 16
