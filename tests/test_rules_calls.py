@@ -289,6 +289,11 @@ for kind, error, value in ('optional', 'none', 'none'), ('union', 'Bad', "'bad'"
     ACCEPTED[f'{kind}_arm_returned'] = ARM % dict(arm, body='return h(xs)', b='1 2 3 4 5'), '5\n'
     ACCEPTED[f'{kind}_arm_named'] = ARM % dict(
         arm, body=f'let r = h(xs)  if xs.length >? 99 {{return {value}}}  return r', b='1 2 3 4 5'), '5\n'
+    # (an inferred result takes the arm's type, not what it says of h's argument)
+    inferred = ARM.replace('g = (xs:array<int64>):>addr<(<? xs.length)>|%(e)s =>', 'g = (xs:array<int64>) =>')
+    REJECTED[f'{kind}_arm_inferred'] = inferred % dict(arm, body='h(ys)', b=1)
+    if kind == 'optional':
+        ACCEPTED[f'{kind}_arm_inferred'] = inferred % dict(arm, body='h(xs)', b='1 2 3 4 5'), '5\n'
     for name, at, more, also in (
         ('argument', '', '', ''), ('default', '', ' k:int64=3', ''), ('place', '@', '', ''),
         ('overload', '', '', f'f = (s:string i:addr<(<? s.length)>|{error}):>int64 => 0'),
@@ -300,8 +305,12 @@ for kind, error, value in ('optional', 'none', 'none'), ('union', 'Bad', "'bad'"
 
 @pytest.mark.parametrize('name', REJECTED)
 def test_rejects_the_wrong_claim(compiler, tmp_path, name):
-    disproved = name.startswith('optional_arm_') and 'f(' in REJECTED[name]
-    rejected(compiler, tmp_path, REJECTED[name], 'violates the declared contract' if disproved else 'cannot prove')
+    message = 'cannot prove'
+    if '_arm_inferred' in name:
+        message = 'in bounds: `b[k]`'
+    elif name.startswith('optional_arm_') and 'f(' in REJECTED[name]:
+        message = 'violates the declared contract'
+    rejected(compiler, tmp_path, REJECTED[name], message)
 
 
 @pytest.mark.parametrize('name', ACCEPTED)

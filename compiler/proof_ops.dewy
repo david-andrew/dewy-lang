@@ -22,9 +22,9 @@ from p"facts_forgets.dewy" import (fact_forget)
 from p"isolation_ops.dewy" import (isolation_children)
 from p"node_store.dewy" import (Node node_aux2 node_op)
 from p"proofs.dewy" import (ResultEvidence proof_active proof_calls proof_decls proof_pending proof_predicates result_active result_boolean_masks result_contracts result_syntax)
-from p"refine.dewy" import (ref_predicates refine_entry)
+from p"refine.dewy" import (ref_inferred_arms ref_predicates refine_entry)
 from p"refine_transfers.dewy" import (ref_value)
-from p"refine_metadata.dewy" import (representation_type ref_intern)
+from p"refine_metadata.dewy" import (representation_type ref_has_formals ref_intern)
 from p"refine_ops.dewy" import (ref_subst)
 from p"refinement_types.dewy" import (FactBound FactTerm RefAtom)
 from p"types.dewy" import (T_BOOL T_INT T_U64 T_VOID has_var is_int is_union prune type_eq types union_members)
@@ -314,10 +314,11 @@ result_publish=(f:ProofWord result:ProofWord values:array<int64> @s:FactState):>
 # xs.length> | none`): the arm's predicate holds of its payload once a test
 # establishes that arm. O(arms) per such call; nothing for any other call.
 ref_arm_publish=(f:ProofWord result:ProofWord values:array<int64> @s:FactState):>void=>$unsafe {
-    ref_arm_evidence(ProofWord(fns.ptr[f].ret) result values fns.ptr[f].ptypes @s)
+    ref_arm_evidence(ProofWord(fns.ptr[f].ret) result values fns.ptr[f].ptypes @s ref_inferred_arms.length >? 0 and ref_inferred_arms.has(f))
 }
-# (and a parameter's, `a:Body<(in? w)> | Ground`, at its function's entry: values the entry's)
-ref_arm_evidence=(t0:ProofWord result:ProofWord values:array<int64> ptypes:array<int64> @s:FactState):>void=>$unsafe {
+# (and a parameter's, `a:Body<(in? w)> | Ground`, at its function's entry: values the entry's;
+# an inferred result's arm naming parameters names another call's: ref_inferred_arms)
+ref_arm_evidence=(t0:ProofWord result:ProofWord values:array<int64> ptypes:array<int64> @s:FactState inferred:bool=false):>void=>$unsafe {
     let rt=prune(t0)
     let k=types.ptr[rt].kind
     if result =? 0 or not ref_refined_arms(rt) {return}
@@ -325,7 +326,7 @@ ref_arm_evidence=(t0:ProofWord result:ProofWord values:array<int64> ptypes:array
     let selector:ProofWord=0
     loop i in [0..members.length) {
         let t=prune(members[i])
-        if types.ptr[t].kind not=? 'refined' or s.conditional.length >=? 32 {continue}
+        if types.ptr[t].kind not=? 'refined' or s.conditional.length >=? 32 or inferred and ref_has_formals(t) {continue}
         if selector =? 0 {
             selector=fact_project(@s result (-3) false T_INT)
             let b=fact_bound(s selector)
