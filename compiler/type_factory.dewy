@@ -22,6 +22,9 @@ TypeFactoryHost:type=[
     nesting_error:<(p0:int64):>void>
 ]
 let tc_nest:array<int16>=[]
+# (the types tc_nesting is inside: a recursive union such as `Value = int | array<Value>`
+# meets itself, a cycle that never grows, so it adds no depth)
+let tc_nest_open:array<int64>=[]
 let tc_instances:dict<StructInstanceKey int64>=[]
 let tc_instance_groups:array<array<int64>>=[]
 let tc_ht_keys:array<int64>=[]
@@ -31,7 +34,7 @@ let tc_ht_count:CWord=0
 let tc_ht_mono_any:bool=false
 # (between isolated runs: forget the instances made)
 type_factory_reset=():>void=>{
-    tc_nest=[]; tc_instances=[]; tc_instance_groups=[]
+    tc_nest=[]; tc_nest_open=[]; tc_instances=[]; tc_instance_groups=[]
     tc_ht_keys=[]; tc_ht_grp=[]; tc_ht_mono=[]; tc_ht_count=0; tc_ht_mono_any=false; tf_nd_seen=false
 }
 tc_ht_find=(decl:CWord):>CWord=>$unsafe {
@@ -140,6 +143,8 @@ tc_nesting=(t0:CWord lim:CWord):>CWord=>$unsafe {
         if nv >? 0 {return min(nv lim)}
         if nv <? 0 and -nv >=? lim {return lim}
     }
+    loop o in tc_nest_open {if o =? t {return 0}}
+    tc_nest_open.push(t)
     let d:CWord=0
     let tp=types.ptr + t
     let elem=CWord(tp[0].elem)
@@ -152,6 +157,7 @@ tc_nesting=(t0:CWord lim:CWord):>CWord=>$unsafe {
         let nta=CWord(structs.ptr[si].ntargs)
         loop i in [CWord(0)..nta) {d=max(d  tc_nesting(tu_struct_targ(si  i)  lim - 1))}
     }
+    tc_nest_open.pop();
     if CWord(types.ptr[t].flags) & TF_HAS_VAR =? 0 {
         if t >=? tc_nest.length {tc_nest.resize(max(t + 64 max(types.length + 64 tc_nest.length * 2)))}
         if d + 1 <? lim {tc_nest.ptr[t]=int16<overflow='wrap'>(d + 1)}
