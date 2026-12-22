@@ -174,6 +174,109 @@ f = (xs:array<int64> ys:array<int64>) => {
 main = () => f([0 1] [1 2 3])
 '''
 
+# An index kept in bounds through a worklist or a dictionary is checked at every store, also on the way out of the loop.
+PROGRAMS += r'''
+### ar-exitpath !
+f = (x:int64) => {
+    let arr:array<int64> = [1 2 3]
+    let st:array<int64> = [0]
+    let n:int64 = 0
+    loop st.length >? 0 {
+        let i = st.pop()
+        printl(arr[i])
+        n += 1
+        if n <? 3 {st.push(n)}
+        if n =? x {
+            st.push(100)
+            let j = st[st.length-1]
+            printl(arr[j])
+            break
+        }
+    }
+}
+main = () => f(1)
+### ar-exitfor !
+f = (x:int64) => {
+    let arr:array<int64> = [1 2 3]
+    let st:array<int64> = [0 1 2]
+    loop n in [0..3) {
+        if st.length >? 0 { let i = st.pop() printl(arr[i]) }
+        st.push(n)
+        if n =? x {
+            st.push(100)
+            st.push(n)
+            let j = st[st.length-2]
+            printl(arr[j])
+            break
+        }
+    }
+}
+main = () => f(1)
+### ar-pairpath !
+f = (x:int64) => {
+    let grid:array<array<int64>> = [[1 2 3] [4 5 6]]
+    let st:array<[int64 int64]> = [[int64(0) int64(0)]]
+    let n:int64 = 0
+    loop st.length >? 0 {
+        let [r c] = st.pop()
+        printl(grid[r].length)
+        n += 1
+        if n <? 2 {st.push([n n])}
+        if n =? x {
+            st.push([int64(100) n])
+            st.push([n n])
+            let [a b] = st[st.length-2]
+            printl(grid[a].length)
+            break
+        }
+    }
+}
+main = () => f(1)
+### ar-dictexit !
+f = (x:int64) => {
+    let nodes:array<int64> = [0]
+    let ids:dict<string int64> = []
+    loop w in ["a" "b" "a"] {
+        if w not in? ids { nodes.push(1) ids[w] = nodes.length - 1 }
+        printl(nodes[ids[w]])
+        if x =? 1 {
+            ids["q"] = 50
+            ids["z"] = 0
+            printl(nodes[ids["q"]])
+            break
+        }
+    }
+}
+main = () => f(1)
+### ar-dictexit2 !
+f = (x:int64 k:string) => {
+    let nodes:array<int64> = [0]
+    let ids:dict<string int64> = []
+    loop w in ["a" "b" "a"] {
+        if w not in? ids { nodes.push(1) ids[w] = nodes.length - 1 }
+        printl(nodes[ids[w]])
+        if x =? 1 {
+            ids["q"] = 50
+            if k in? ids {printl(nodes[ids[k]])}
+            break
+        }
+    }
+}
+main = () => f(1 "q")
+### ar-ok = 1/2/3
+main = () => {
+    let arr:array<int64> = [1 2 3]
+    let st:array<int64> = [0]
+    let n:int64 = 0
+    loop st.length >? 0 {
+        let i = st.pop()
+        printl(arr[i])
+        n += 1
+        if n <? 3 {st.push(n)}
+    }
+}
+'''
+
 
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2:], source)
