@@ -1,5 +1,5 @@
 $runtime_checks
-from p"expr_source_hints.dewy" import (written_group written_literal written_string)
+from p"expr_source_hints.dewy" import (written_group written_literal written_number written_string)
 from p"expression_types.dewy" import (ntype)
 
 # Checked-node spelling and slice diagnostic entry points. Jo retains the
@@ -26,7 +26,8 @@ from p"directive_rules.dewy" import (dir_defer dir_defer_silent dir_will_defer)
 from p"witness.dewy" import (WitSide wit_plain)
 from p"witness_ops.dewy" import (wit_bounds_help wit_refuted_help wit_call_text wit_clamp_help wit_context wit_fail wit_help wit_operand wit_quoted wit_relation wit_relation_text wit_same_value wit_side)
 from p"witness_text.dewy" import wit_hidden_name
-from p"@lib/core/str.jo" import starts_with
+from p"@lib/core/str.jo" import (ends_with starts_with)
+from p"@lib/core/rt.jo" import (__str_slice)
 from p"node_store.dewy" import (node_op node_sval)
 
 WitnessNodeWord:type=int64<overflow='wrap'>
@@ -51,6 +52,13 @@ const WN_XOR=82
 wit_lookup_read=(e:WitnessNodeWord):>bool=>{
     let kind=fact_map_call(e)
     kind =? 2 or kind =? 5 or fact_pool_call(e) =? 2
+}
+# An index's text inside brackets drops the parentheses wit_text keeps around a `??`:
+# `names[at.get("b") ?? -1]`, but `(at.get("b") ?? -1) >=? 0`. O(text).
+wit_bracketed=(e0:WitnessNodeWord text:string):>string=>$unsafe {
+    let e=e0
+    loop e >? 0 and (nodes.ptr[e].kind =? 'narrow' or nodes.ptr[e].kind =? 'conv') {e=WitnessNodeWord(nodes.ptr[e].a)}
+    if e >? 0 and nodes.ptr[e].kind =? 'coalesce' and starts_with(text "(") and ends_with(text ")") {__str_slice(text 1 text.length - 1)} else {text}
 }
 wit_text=(e0:WitnessNodeWord depth:WitnessNodeWord=0):>string=>$unsafe {
     let e:WitnessNodeWord=e0
@@ -100,6 +108,15 @@ wit_text=(e0:WitnessNodeWord depth:WitnessNodeWord=0):>string=>$unsafe {
         return if wit_hidden_name(name) {""} else {name}
     }
     if k =? 'int_lit' and not has_flag(e NF_U64) and int_policy(ntype(e)) =? 0 {return "{nodes.ptr[e].ival}"}
+    if k =? 'float_lit' {return written_number(nodes.ptr[e].pos)}
+    # (`(value ?? 0)`: in parentheses, as `??` binds looser than arithmetic and comparisons;
+    # inside brackets they go, wit_bracketed)
+    if k =? 'coalesce' and nodes.ptr[e].c =? 0 {
+        let left=wit_operand(WitnessNodeWord(nodes.ptr[e].a) depth + 1)
+        let right=wit_operand(WitnessNodeWord(nodes.ptr[e].b) depth + 1)
+        if left =? "" or right =? "" {return ""}
+        return "({left} ?? {right})"
+    }
     if k =? 'str_lit' {
         let quoted=wit_quoted(e)
         # (text the quoted form cannot show, with a non-ASCII letter or an escape: as written)
@@ -141,11 +158,11 @@ wit_text=(e0:WitnessNodeWord depth:WitnessNodeWord=0):>string=>$unsafe {
         let at:WitnessNodeWord=WitnessNodeWord(nodes.ptr[e].b)
         if nodes.ptr[at].kind =? 'call' and (fact_map_call(at) =? 3 or fact_map_call(at) =? 5) and nkids(at) >=? 2 {
             let base=wit_text(kid(at 0) depth + 1)
-            let index=wit_text(kid(at 1) depth + 1)
+            let index=wit_bracketed(kid(at 1) wit_text(kid(at 1) depth + 1))
             return if base not=? "" and index not=? "" {"{base}[{index}]"} else {""}
         }
         let base=wit_text(WitnessNodeWord(nodes.ptr[e].a) depth + 1)
-        let index=wit_text(WitnessNodeWord(nodes.ptr[e].b) depth + 1)
+        let index=wit_bracketed(WitnessNodeWord(nodes.ptr[e].b) wit_text(WitnessNodeWord(nodes.ptr[e].b) depth + 1))
         if base not=? "" and index not=? "" {return "{base}[{index}]"}
     }
     # (an elementwise operation's element, `a .+ b`: as written, with its dotted operator)
@@ -230,7 +247,7 @@ wit_text=(e0:WitnessNodeWord depth:WitnessNodeWord=0):>string=>$unsafe {
         }
         if wit_lookup_read(e) or fact_string_call(e) =? 2 {
             let base=wit_text(kid(e 0) depth + 1)
-            let index=wit_text(kid(e 1) depth + 1)
+            let index=wit_bracketed(kid(e 1) wit_text(kid(e 1) depth + 1))
             if base not=? "" and index not=? "" {return "{base}[{index}]"}
             return ""
         }

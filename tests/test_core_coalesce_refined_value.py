@@ -38,7 +38,7 @@ def test_coalesce_contract(compiler, tmp_path, source, line):
 
 def test_coalesce_diagnostic_reaches_editor(client, tmp_path):
     found = messages(client, tmp_path, BAD, later=True)
-    assert any('cannot prove refinement' in m and 'the value is at least 0' in m
+    assert any('cannot prove refinement' in m and '`(d.get("a") ?? 0)` could be 0' in m
                and 'rational.dewy' not in m for m in found), found
 
 

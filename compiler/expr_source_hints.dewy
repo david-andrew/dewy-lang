@@ -164,6 +164,26 @@ written_update=(pos:SourceHintWord prefix:string):>bool=>{
     }
     ops >? 0 and i + 1 <? bytes.length and bytes[i] =? b'=' and bytes[i + 1] not=? b'=' and bytes[i + 1] not=? b'?'
 }
+# A number literal at pos as written, `1024.0` or `1.5e-3`; "" when the text at pos is no number.
+# Error paths only. O(literal length), at most 40 bytes.
+written_number=(pos:SourceHintWord):>string=>{
+    if not dewy_at(pos) {return ""}
+    let src=files[pos_file(pos)].src
+    let bytes=src as array<uint8>
+    let start=SourceHintWord(pos_off(pos))
+    if start >=? bytes.length or bytes[start] <? b'0' or bytes[start] >? b'9' {return ""}
+    let stop=min(bytes.length start + 40)
+    let i=start
+    loop i <? stop {
+        let c=bytes[i]
+        if is_ident_char(c) or c =? b'.' and i + 1 <? stop and bytes[i + 1] >=? b'0' and bytes[i + 1] <=? b'9' {i += 1}
+        # (an exponent's sign, `1e-3`)
+        else if (c =? b'+' or c =? b'-') and (bytes[i - 1] =? b'e' or bytes[i - 1] =? b'E') and bytes[start + 1] not=? b'x' {i += 1}
+        else {break}
+    }
+    if i >=? start + 40 {return ""}
+    __str_slice(src start i)
+}
 # For a named argument, stop before the following argument or the enclosing
 # call's closer. Nested calls, literals and strings can contain either delimiter.
 written_named_argument=(pos:SourceHintWord next:SourceHintWord):>string=>{
