@@ -2149,30 +2149,33 @@ fact_assume_text_eq=(@s:FactState a:CompareWord b:CompareWord):>void=>$unsafe {
     }
 }
 
-# Index one guarded exact sum or difference per left operand. A collision loses
-# precision only: fact_arithmetic checks the operator and both immutable operands on reuse.
+# Index one guarded exact difference per left operand. A collision loses precision
+# only: fact_arithmetic checks the operator and both immutable operands on reuse.
 const FACT_GUARDED_DIFFERENCE:int64=-61
-# A sum or difference whose value is exact when it completes: a mathematical int, or a
-# checked integer (it traps rather than wrap). Its two evaluations over the same operand
-# values are one value; each keeps its own overflow check (the node's, not the value's).
+# A difference whose value is exact when it completes: a mathematical int, or a checked
+# integer (it traps rather than wrap). Its two evaluations over the same operand values
+# are one value; each keeps its own overflow check (the node's, not the value's).
 fact_guarded_arith=(n:CompareWord):>bool=>$unsafe {
     if n <=? 0 or n >=? nodes.length or nodes.ptr[n].kind not=? 'binary' {return false}
     let t=fact_type(ntype(n))
     t =? T_MATH_INT or is_int(t) and t not=? T_U64 and types.ptr[t].st =? 0
 }
-# A compared side `n - i` (or `a - b - c`, `a + b`): index it, and the exact sums it is
-# built from, under their left operands, so the same expression evaluated again over the
-# unchanged operands is this value (fact_arithmetic). Demand: a comparison. O(depth <= 4).
+# A compared difference `n - i` (or `a - b - c`): index it, and the exact differences it
+# is built from, under their left operands, so the same expression evaluated again over
+# the unchanged operands is this value (fact_arithmetic). A sum needs no index: its rows
+# already tie a repeated `a + b` to the compared one. Demand: a comparison with a
+# difference side (fact_assume checks the operator first). O(depth <= 4).
 fact_guard_arith=(@s:FactState d0:CompareWord):>void=>$unsafe {
     let d=d0
     let depth:CompareWord=0
-    loop d >? 0 and depth <? 4 and s.projections.length <? FACT_CAP {
-        let term=fact_terms.ptr[d]
-        if term.op not=? 'minus' and term.op not=? 'plus' or term.a <=? 0 or term.b <=? 0 or not fact_guarded_arith(CompareWord(term.origin)) {return}
-        if fact_projection_find_ref(@s term.a FACT_GUARDED_DIFFERENCE false) <? 0 {
-            fact_add_projection(@s FactProjection(term.a FACT_GUARDED_DIFFERENCE false d))
+    loop depth <? 4 and s.projections.length <? FACT_CAP {
+        let a=fact_terms.ptr[d].a
+        if a <=? 0 or fact_terms.ptr[d].b <=? 0 or not fact_guarded_arith(CompareWord(fact_terms.ptr[d].origin)) {return}
+        if fact_projection_find_ref(@s a FACT_GUARDED_DIFFERENCE false) <? 0 {
+            fact_add_projection(@s FactProjection(a FACT_GUARDED_DIFFERENCE false d))
         }
-        d=term.a
+        if fact_terms.ptr[a].op not=? 'minus' {return}
+        d=a
         depth += 1
     }
 }
@@ -2249,8 +2252,8 @@ fact_assume=(@s:FactState v:CompareWord truth:bool known0:CompareWord=-2):>void=
         fact_assume_extremum(@s op a b a false)
     }
     if op =? 'lt' or op =? 'le' {
-        if a >? 0 {fact_guard_arith(@s a)}
-        if b >? 0 {fact_guard_arith(@s b)}
+        if a >? 0 and fact_terms.ptr[a].op =? 'minus' {fact_guard_arith(@s a)}
+        if b >? 0 and fact_terms.ptr[b].op =? 'minus' {fact_guard_arith(@s b)}
     }
     # (records compared, `p not=? g.ship` on handles: fact_distinct_add, from the operands' type)
     if fact_handle_compares and fact_record_value(a) and t_origin >? 0 and nodes.ptr[t_origin].kind =? 'binary' and fact_record_value(b) and types.ptr[fact_type(ntype(CompareWord(nodes.ptr[t_origin].a)))].kind =? 'struct_' {
