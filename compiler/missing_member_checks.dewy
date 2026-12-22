@@ -235,8 +235,20 @@ member_missing=(n:int64 bt:int64 expected:int64 @bypass:bool):>int64=>$unsafe {
             }
             if ft not=? 0 and same {
                 let sel="{dt(bt)} & [{name_of(fname)}:{dt(ft)}]"
-                fatal(nodes.ptr[n].pos "{dt(bt)} has no field '{name_of(fname)}': not every {dt(bt)} carries one; select those that do with `is? {sel}`, or a `match` arm `e:{sel} =>`")
+                let rt=receiver_text(MissingMemberChecksWord(nodes.ptr[n].a))
+                let shown=if rt =? "" or rt.startswith("$") or (rt as array<uint8>).length >? 24 {"e"} else {rt}
+                let text=if name_of(fname) =? "message" {"; its text is `\"\{{shown}}\"`"} else {""}
+                fatal(nodes.ptr[n].pos "{dt(bt)} has no field '{name_of(fname)}': not every {dt(bt)} carries one{text}; select those that do with `is? {sel}`, or a `match` arm `e:{sel} =>`")
             }
+        }
+        # (`e.message` on the whole error family: not every kind carries the field)
+        if files.ptr[pos_file(nodes.ptr[n].pos)].is_dewy and (dt(bt) =? "error" or dt(bt) =? "exception") {
+            let fnm=name_of(fname)
+            let rt=receiver_text(MissingMemberChecksWord(nodes.ptr[n].a))
+            let shown=if rt =? "" or rt.startswith("$") or (rt as array<uint8>).length >? 24 {"e"} else {rt}
+            let text=if fnm =? "message" {"; its text is `\"\{{shown}}\"`"} else {""}
+            let ft=if fnm =? "message" {"string"} else {"T2"}
+            fatal(nodes.ptr[n].pos "{dt(bt)} has no field '{fnm}': not every kind of {dt(bt)} carries one{text}. To read the field, name that shape where the {dt(bt)} comes from, as a result type `:>T | {dt(bt)} & [{fnm}:{ft}]`, or match a named kind that has it")
         }
         let cands=fn_names_for(bt)
         if types.ptr[bt].kind =? 'struct_' {

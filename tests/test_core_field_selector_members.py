@@ -86,7 +86,7 @@ main = () => {
 ''', 'several members of A | B have the fields this pattern names, at different types')
 
 
-HINT = ("error has no field 'message': not every error carries one; select those that do with "
+HINT = ("`; select those that do with "
         "`is? error & [message:string]`, or a `match` arm `e:error & [message:string] =>`")
 
 
