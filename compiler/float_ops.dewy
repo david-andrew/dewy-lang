@@ -464,10 +464,23 @@ ff_record_local=(n:FloatWord):>FloatWord=>$unsafe {
 # is O(guarded fields). No key is made for a local whose address is taken: ff_tracked.
 ff_field_key=(n:FloatWord):>FloatWord=>$unsafe {
     if n <=? 0 or nodes.ptr[n].kind not=? 'field' {return 0}
-    let base=FloatWord(nodes.ptr[n].a)
+    let base=ff_narrowed_base(FloatWord(nodes.ptr[n].a))
     let l=if ff_record_keys.length >? 0 {ff_record_local(base)} else {ff_local(base)}
     if l =? 0 or not ff_float(n) {return 0}
     l + ((FloatWord(nodes.ptr[n].name) + 1) << 32)
+}
+# `b` after `b is? Num` names b's value as a Num: its fields are b's, keyed on b, so a
+# guard on `b.v` holds for b's narrowed name and writing either forgets it
+# (ff_forget_place follows a narrowed name to its variable). Other names: n. O(1).
+ff_narrowed_base=(n:FloatWord):>FloatWord=>$unsafe {
+    if n <=? 0 or nodes.ptr[n].kind not=? 'ident' or nodes.ptr[n].aux not=? int32(1) {return n}
+    let l=FloatWord(nodes.ptr[n].sym)
+    if l <=? 0 or FloatWord(locals.ptr[l].flags) & (LF_ALIAS | LF_CAPTURED | LF_ADDR | LF_BYREF | LF_ELEMALIAS | LF_SOAELEM | LF_CAPTURE) not=? LF_ALIAS {return n}
+    let alias=FloatWord(locals.ptr[l].alias)
+    if alias <=? 0 or nodes.ptr[alias].kind not=? 'narrow' {return n}
+    let inner=FloatWord(nodes.ptr[alias].a)
+    if inner <=? 0 or nodes.ptr[inner].kind not=? 'ident' or ff_local(inner) =? 0 {return n}
+    inner
 }
 ff_forget_fields=(l:FloatWord):>void=>{
     if ff_env.length =? 0 {return}
