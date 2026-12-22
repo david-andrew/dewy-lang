@@ -9,6 +9,16 @@ from tests.test_soft_runtime_preconditions import obligations
 from tests.waiting import patience
 
 
+MODULE_COUNTS = '''
+fill_in = (n:int):>dict<int int> => [n -> 3 2 -> 5 3 -> 4]
+let counts = fill_in(1)
+let other = fill_in(5)
+empty = (@d:dict<int int>):>void => d.clear()
+wipe = ():>void => counts.clear()
+flag = ():>bool => { counts.clear(); false }
+'''
+
+
 def check_case(compiler, tmp_path, source, expected, diagnostic):
     if expected is None:
         rejected(compiler, tmp_path, source, diagnostic)
@@ -346,3 +356,70 @@ read = (n:int64):>void => {
 main = () => read(-1)
 '''
     check_case(compiler, tmp_path, source, None, 'fits in uint64')
+
+
+# The module dictionary a key callback reads by name must be the one whose keys it walks,
+# from the keys' reading to the last call of the callback.
+@pytest.mark.parametrize('between', [
+    'counts.clear()', 'counts = fill_in(2)', 'counts.remove(1);', 'empty(@counts)', 'wipe()',
+    'let a = @counts; a.clear()',
+    'let w = () => counts.clear(); w()',
+    'if true {\n defer { wipe() }\n printl(1)\n }',
+    'loop i in [0..2) { counts.clear() }',
+    'loop i in [0..2) { loop j in [0..2) { wipe() } }',
+    'if ks.length >? 2 { ks = other.keys }',
+    'ks.push(9)',
+])
+def test_module_dictionary_key_callback(compiler, tmp_path, between):
+    source = f'''{MODULE_COUNTS}
+main = () => {{
+    let ks = counts.keys
+    {between}
+    printl(ks.sorted(key=k => counts[k]))
+}}
+'''
+    check_case(compiler, tmp_path, source, None, 'cannot prove the key is in the dictionary')
+
+
+@pytest.mark.parametrize('call', [
+    'counts.keys.sorted(key=k => { let v = counts[k]; counts.clear(); v })',
+    'counts.keys.sorted(key=k => { let v = counts[k]; wipe(); v })',
+    'counts.keys.sorted(key=k => { let v = counts[k]; empty(@counts); v })',
+    'counts.keys.sorted(key=k => { let v = counts[k]; let a = @counts; a.clear(); v })',
+    'counts.keys.sorted(key=k => { let v = counts[k]; let w = () => counts.clear(); w(); v })',
+    'counts.keys.sorted(key=k => {\n defer wipe()\n counts[k]\n})',
+    'counts.keys.sorted(key=k => counts[k] reverse=flag())',
+    'counts.keys.sorted(key=k => counts[k + 1])',
+    'counts.keys.sorted(key=k => other[k])',
+    'other.keys.sorted(key=k => counts[k])',
+])
+@pytest.mark.parametrize('where', ['module', 'main'])
+def test_module_dictionary_callback_writes(compiler, tmp_path, call, where):
+    body = f'printl({call})'
+    if where == 'main':
+        body = f'main = () => {{ {body} }}'
+    check_case(compiler, tmp_path, MODULE_COUNTS + body + '\n', None,
+               'cannot prove the key is in the dictionary')
+
+
+@pytest.mark.parametrize('write', ['counts.clear()', 'wipe()', 'empty(@counts)'])
+@pytest.mark.parametrize('loop', ['loop i in [0..2)', 'loop i in [0..2) { loop j in [0..2)'])
+def test_module_dictionary_callback_later_pass(compiler, tmp_path, write, loop):
+    source = f'''{MODULE_COUNTS}
+ks = counts.keys
+{loop} {{
+    printl(ks.sorted(key=k => counts[k]))
+    {write}
+}}{' }' if loop.count('loop') == 2 else ''}
+'''
+    check_case(compiler, tmp_path, source, None, 'cannot prove the key is in the dictionary')
+
+
+@pytest.mark.parametrize('body', [
+    'f = (d:dict<int int>) => printl(d.keys.sorted(key=k => counts[k]))\nf(counts)\nf([1 -> 1])',
+    'f = (@d:dict<int int>) => { let ks = counts.keys; d.clear(); printl(ks.sorted(key=k => counts[k])) }\nf(@counts)',
+    'f = (@d:dict<int int>) => { let ks = d.keys; wipe(); printl(ks.sorted(key=k => counts[k])) }\nf(@counts)',
+])
+def test_module_dictionary_callback_parameter(compiler, tmp_path, body):
+    check_case(compiler, tmp_path, MODULE_COUNTS + body + '\n', None,
+               'cannot prove the key is in the dictionary')
