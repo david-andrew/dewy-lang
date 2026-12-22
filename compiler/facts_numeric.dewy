@@ -1369,6 +1369,14 @@ fact_quantity_number=(t0:NumericWord):>NumericWord=>$unsafe {
 fact_rational_promotion=(n:NumericWord):>bool=>$unsafe {
     nodes.ptr[n].kind =? 'call' and nkids(n) =? 1 and fact_rational_constructor(n 1)
 }
+# A uint64's interval is stored biased by int64.min, zero as int64.min: the same interval as
+# plain integers, its top open past int64. Any other type's is plain already. O(1).
+fact_plain_bound=(b:FactBound t:NumericWord):>FactBound=>{
+    if fact_type(t) not=? T_U64 {return b}
+    if b.wide {return FactBound(0 FACT_MAX b.nz)}
+    if b.hi >=? 0 {return FactBound((if b.lo <? -1 {b.lo xor FACT_MIN} else {1}) FACT_MAX b.lo >? FACT_MIN)}
+    FactBound(b.lo xor FACT_MIN b.hi xor FACT_MIN b.lo >? FACT_MIN)
+}
 # The value of `rational(a b)` (a call that returned, so b is nonzero): its
 # reduced numerator is a / gcd(a b) with b's sign folded in, so it is zero
 # exactly when a is, and for b > 0 it keeps a's sign within a's interval. A
@@ -1378,8 +1386,8 @@ fact_rational_made=(@s:FactState n:NumericWord a:NumericWord b:NumericWord):>Num
     let result=fact_new(@s FactBound() FactTerm(type=ntype(n)))
     let t=fact_quantity_number(ntype(kid(n 0)))
     if not is_int(t) and t not=? T_MATH_INT or s.projections.length + 2 >=? FACT_CAP {return result}
-    let x=fact_bound(s a)
-    let y=fact_bound(s b)
+    let x=fact_plain_bound(fact_bound(s a) t)
+    let y=fact_plain_bound(fact_bound(s b) fact_quantity_number(ntype(kid(n 1))))
     let numerator:NumericWord=0
     if not x.wide and not y.wide and x.lo =? x.hi and y.lo =? y.hi and y.lo not=? 0 and x.lo not=? FACT_MIN and y.lo not=? FACT_MIN {
         let parts=rational_constant_parts(x.lo y.lo)

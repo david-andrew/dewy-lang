@@ -1,0 +1,45 @@
+"""Rules about calls, conditions and arithmetic that claimed too much, each with the program
+that broke it, its variants, and a correct program next to it that still compiles."""
+import subprocess
+
+import pytest
+
+from tests.support import compiler  # noqa: F401
+from tests.test_core_euclid import rejected
+from tests.waiting import patience
+
+REJECTED = {}
+ACCEPTED = {}
+
+# A uint64's interval is stored biased, zero as int64.min: `rational(u v)` read it as plain
+# and took u = 0 for a nonzero numerator.
+RATIO = '''f = (u:uint64 v:uint64) => {
+    if %s {
+        let r = rational(u v)
+        printl(1 / r)
+    }
+}
+main = () => { f(%s) }
+'''
+REJECTED['uint64_numerator_zero'] = RATIO % ('v >? 0 and u <? 9', '0 1')
+REJECTED['uint64_numerator_unbounded'] = RATIO % ('v >? 0', '0 1')
+REJECTED['uint64_numerator_high'] = RATIO % ('v >? 0 and u <? 0xffffffffffffff00', '0 1')
+ACCEPTED['uint64_numerator_positive'] = RATIO % ('v >? 0 and u >? 0 and u <? 9', '3 1'), '1/3\n'
+ACCEPTED['uint64_numerator_nonzero'] = RATIO % ('v >? 0 and u not=? 0', '3 1'), '1/3\n'
+
+
+@pytest.mark.parametrize('name', REJECTED)
+def test_rejects_the_wrong_claim(compiler, tmp_path, name):
+    rejected(compiler, tmp_path, REJECTED[name], 'cannot prove')
+
+
+@pytest.mark.parametrize('name', ACCEPTED)
+def test_accepts_the_correct_neighbour(compiler, tmp_path, name):
+    source, output = ACCEPTED[name]
+    program = tmp_path / 'near.dewy'
+    program.write_text(source)
+    built = subprocess.run([compiler, '--internal-proof-check', 'build', program, '-o', tmp_path / 'near'],
+                           capture_output=True, text=True, timeout=patience(60))
+    assert built.returncode == 0, built.stdout + built.stderr
+    ran = subprocess.run([tmp_path / 'near'], capture_output=True, text=True, timeout=patience(20))
+    assert (ran.returncode, ran.stdout) == (0, output)
