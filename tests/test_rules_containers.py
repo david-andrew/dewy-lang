@@ -539,6 +539,115 @@ del = (@w:W f:((@q:W):>void)):>void => { f(@w) }
 main = () => { let w = W[[] 1]  let a = w.a.add(1)  del(@w (@q:W) => q.a.clear())  printl(w.a[a]) }
 '''
 
+# A call's result as a new member of its container: at every exit, with nothing removing it after.
+PROGRAMS += r'''
+### fresh-ok = 3
+mk = (@p:Pool<int64> x:int64) => { let h = p.add(x)  h }
+main = () => { let p:Pool<int64> = []  let h = mk(@p 3)  printl(p[h]) }
+### fresh-removed !
+mk = (@p:Pool<int64> x:int64) => { let h = p.add(x)  p.remove(h);  h }
+main = () => { let p:Pool<int64> = []  let h = mk(@p 3)  printl(p[h]) }
+### fresh-early !
+mk = (@p:Pool<int64> x:int64 o:Handle):>Handle => { if x >? 2 { return o }  p.add(x) }
+main = () => { let p:Pool<int64> = []  let o = p.add(0)  p.remove(o);  let h = mk(@p 3 o)  printl(p[h]) }
+### fresh-early-rank !
+mk = (@p:Pool<int64> x:int64 o:Handle):>Handle => { if x >? 2 { return o }  p.add(x) }
+main = () => { let p:Pool<int64> = []  let o = p.add(0)  let h = mk(@p 3 o)  p.remove(h);  printl(p[o]) }
+### fresh-cleared !
+mk = (@p:Pool<int64> x:int64) => { let h = p.add(x)  p = []  h }
+main = () => { let p:Pool<int64> = []  let h = mk(@p 3)  printl(p[h]) }
+### fresh-defer !
+mk = (@p:Pool<int64> x:int64) => { defer p.clear()  p.add(x) }
+main = () => { let p:Pool<int64> = []  let h = mk(@p 3)  printl(p[h]) }
+### fresh-shadow !
+mk = (@p:Pool<int64> @q:Pool<int64> x:int64) => { let h = p.add(x)  if x >? 1 { h = q.add(1) }  h }
+main = () => { let p:Pool<int64> = []  let q:Pool<int64> = []  q.add(1);  let h = mk(@p @q 3)  printl(p[h]) }
+### fresh-local-pool !
+mk = (@p:Pool<int64> x:int64) => { let old = p  let h = p.add(x)  p = old  h }
+main = () => { let p:Pool<int64> = []  let h = mk(@p 3)  printl(p[h]) }
+### del-ok = 3
+Thing:type=[hp:int64]
+World:type=[things:Pool<Thing>]
+Body:type=[h:Handle]
+contains=(w:World b:Body):>bool=>b.h in? w.things
+add=(@w:World hp:int64):>Body<(in? w)>=>Body[w.things.add(Thing[hp])]
+hp=(w:World b:Body<(in? w)>):>int64=>w.things[b.h].hp
+kill=(@w:World b:Body):>void=>{w.things.remove(b.h);}
+mk = (@w:World) => w.add(3)
+main = () => { let w = World[[]]  let b = mk(@w)  printl(w.hp(b)) }
+### del-ok2 = 3
+Thing:type=[hp:int64]
+World:type=[things:Pool<Thing>]
+Body:type=[h:Handle]
+contains=(w:World b:Body):>bool=>b.h in? w.things
+add=(@w:World hp:int64):>Body<(in? w)>=>Body[w.things.add(Thing[hp])]
+hp=(w:World b:Body<(in? w)>):>int64=>w.things[b.h].hp
+kill=(@w:World b:Body):>void=>{w.things.remove(b.h);}
+mk = (@w:World) => { let b = w.add(3)  w.add(4);  b }
+main = () => { let w = World[[]]  let b = mk(@w)  printl(w.hp(b)) }
+### del-other = 3
+Thing:type=[hp:int64]
+World:type=[things:Pool<Thing>]
+Body:type=[h:Handle]
+contains=(w:World b:Body):>bool=>b.h in? w.things
+add=(@w:World hp:int64):>Body<(in? w)>=>Body[w.things.add(Thing[hp])]
+hp=(w:World b:Body<(in? w)>):>int64=>w.things[b.h].hp
+kill=(@w:World b:Body):>void=>{w.things.remove(b.h);}
+mk = (@w:World @v:World):>Body => { let b = w.add(3)  v.add(1);  b }
+main = () => { let w = World[[]]  let v = World[[]]  let b = mk(@w @v)  printl(w.hp(b)) }
+### del-early !
+Thing:type=[hp:int64]
+World:type=[things:Pool<Thing>]
+Body:type=[h:Handle]
+contains=(w:World b:Body):>bool=>b.h in? w.things
+add=(@w:World hp:int64):>Body<(in? w)>=>Body[w.things.add(Thing[hp])]
+hp=(w:World b:Body<(in? w)>):>int64=>w.things[b.h].hp
+kill=(@w:World b:Body):>void=>{w.things.remove(b.h);}
+mk = (@w:World o:Body c:bool):>Body => { if c { return o }  w.add(3) }
+main = () => { let w = World[[]]  let o = w.add(1)  w.kill(o)  let b = mk(@w o true)  printl(w.hp(b)) }
+### del-early2 !
+Thing:type=[hp:int64]
+World:type=[things:Pool<Thing>]
+Body:type=[h:Handle]
+contains=(w:World b:Body):>bool=>b.h in? w.things
+add=(@w:World hp:int64):>Body<(in? w)>=>Body[w.things.add(Thing[hp])]
+hp=(w:World b:Body<(in? w)>):>int64=>w.things[b.h].hp
+kill=(@w:World b:Body):>void=>{w.things.remove(b.h);}
+mk = (@w:World o:Body c:bool):>Body => { let b = w.add(3)  if c { return o }  b }
+main = () => { let w = World[[]]  let o = w.add(1)  w.kill(o)  let b = mk(@w o true)  printl(w.hp(b)) }
+### del-early3 !
+Thing:type=[hp:int64]
+World:type=[things:Pool<Thing>]
+Body:type=[h:Handle]
+contains=(w:World b:Body):>bool=>b.h in? w.things
+add=(@w:World hp:int64):>Body<(in? w)>=>Body[w.things.add(Thing[hp])]
+hp=(w:World b:Body<(in? w)>):>int64=>w.things[b.h].hp
+kill=(@w:World b:Body):>void=>{w.things.remove(b.h);}
+mk = (@w:World o:Body):>Body => { loop i in [0..3) { if i =? 2 { return o } }  w.add(3) }
+main = () => { let w = World[[]]  let o = w.add(1)  w.kill(o)  let b = mk(@w o)  printl(w.hp(b)) }
+### del-defer !
+Thing:type=[hp:int64]
+World:type=[things:Pool<Thing>]
+Body:type=[h:Handle]
+contains=(w:World b:Body):>bool=>b.h in? w.things
+add=(@w:World hp:int64):>Body<(in? w)>=>Body[w.things.add(Thing[hp])]
+hp=(w:World b:Body<(in? w)>):>int64=>w.things[b.h].hp
+kill=(@w:World b:Body):>void=>{w.things.remove(b.h);}
+mk = (@w:World):>Body => { defer w.things.clear()  w.add(3) }
+main = () => { let w = World[[]]  let b = mk(@w)  printl(w.hp(b)) }
+### del-byname !
+Thing:type=[hp:int64]
+World:type=[things:Pool<Thing>]
+Body:type=[h:Handle]
+contains=(w:World b:Body):>bool=>b.h in? w.things
+add=(@w:World hp:int64):>Body<(in? w)>=>Body[w.things.add(Thing[hp])]
+hp=(w:World b:Body<(in? w)>):>int64=>w.things[b.h].hp
+kill=(@w:World b:Body):>void=>{w.things.remove(b.h);}
+st = (@b:Body o:Handle):>void => { b.h = o }
+mk = (@w:World o:Handle):>Body => { let b = w.add(3)  st(@b o)  b }
+main = () => { let w = World[[]]  let o = w.add(1)  w.kill(o)  let b = mk(@w o.h)  printl(w.hp(b)) }
+'''
+
 
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2:], source)

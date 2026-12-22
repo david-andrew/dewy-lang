@@ -1313,8 +1313,10 @@ mem_after_call=(n:MemWord @s:FactState before:array<int64>):>void=>$unsafe {
 
 # Whether f's result is a fresh member of a parameter's Pool: its body ends in
 # that Pool's `add`, a record built with one (the field's path), or a call of
-# a function whose result is one. Once per function, at most 16 body steps
-# per function on the chain.
+# a function whose result is one; it leaves nowhere else (`if c {return old}`), and
+# what runs from that call on keeps the Pool's members (`p.remove(h)` before the
+# final `h` doesn't) and the locals naming the key. Once per function, at most 16
+# body steps per function on the chain, then the walk of those statements.
 mem_fresh_of=(f:MemWord):>MemPath=>$unsafe {
     let known=mem_fresh.get(f)
     if known not=? none {return known}
@@ -1324,20 +1326,38 @@ mem_fresh_of=(f:MemWord):>MemPath=>$unsafe {
     let e=MemWord(fns.ptr[f].body)
     # (`let`s before the last statement, by local: what a constructor's field may name)
     let bound=dict<int64 int64>()
+    # (the statements in order, each such local's place in them, and the first of those
+    # the result names: what runs from there on)
+    let order:array<int64>=[]
+    let placed=dict<int64 int64>()
+    let from_=int64.max
+    let tail:MemWord=0
     loop _ in [0..16) {
         if e <=? 0 {return none_}
         let k=nodes.ptr[e].kind
-        if k =? 'return_' or k =? 'exprstmt' or k =? 'conv' {e=MemWord(nodes.ptr[e].a)}
-        else if k =? 'block' and nkids(e) >? 0 {
+        if k =? 'return_' or k =? 'exprstmt' or k =? 'conv' {
+            if k =? 'return_' {tail=e}
+            e=MemWord(nodes.ptr[e].a)
+        }
+        else if k =? 'block' and nkids(e) >? 0 and from_ =? int64.max {
             loop j in [0..nkids(e) - 1) {
                 let c=kid(e j)
-                if nodes.ptr[c].kind =? 'vardecl' and nodes.ptr[c].b not=? 0 and nkids(c) =? 0 {bound[MemWord(nodes.ptr[c].sym)]=MemWord(nodes.ptr[c].b)}
+                if nodes.ptr[c].kind =? 'vardecl' and nodes.ptr[c].b not=? 0 and nkids(c) =? 0 and mem_settled(MemWord(nodes.ptr[c].sym)) {
+                    bound[MemWord(nodes.ptr[c].sym)]=MemWord(nodes.ptr[c].b)
+                    placed[MemWord(nodes.ptr[c].sym)]=order.length
+                }
+                order.push(c)
             }
             e=kid(e nkids(e) - 1)
+            order.push(e)
         }
-        else if k =? 'ident' and nodes.ptr[e].aux =? 1 and bound.has(MemWord(nodes.ptr[e].sym)) {e=bound[MemWord(nodes.ptr[e].sym)]}
+        else if k =? 'ident' and nodes.ptr[e].aux =? 1 and bound.has(MemWord(nodes.ptr[e].sym)) {
+            from_=min(from_ placed[MemWord(nodes.ptr[e].sym)])
+            e=bound[MemWord(nodes.ptr[e].sym)]
+        }
         else {break}
     }
+    if mem_leaves([MemWord(fns.ptr[f].body)] tail) {return none_}
     if e <=? 0 or nodes.ptr[e].kind not=? 'call' {return none_}
     let field:MemWord=-1
     let add=e
@@ -1348,7 +1368,10 @@ mem_fresh_of=(f:MemWord):>MemPath=>$unsafe {
             let a=kid(e j)
             loop _ in [0..8) {
                 if a >? 0 and nodes.ptr[a].kind =? 'conv' {a=MemWord(nodes.ptr[a].a)}
-                else if a >? 0 and nodes.ptr[a].kind =? 'ident' and nodes.ptr[a].aux =? 1 and bound.has(MemWord(nodes.ptr[a].sym)) {a=bound[MemWord(nodes.ptr[a].sym)]}
+                else if a >? 0 and nodes.ptr[a].kind =? 'ident' and nodes.ptr[a].aux =? 1 and bound.has(MemWord(nodes.ptr[a].sym)) {
+                    from_=min(from_ placed[MemWord(nodes.ptr[a].sym)])
+                    a=bound[MemWord(nodes.ptr[a].sym)]
+                }
                 else {break}
             }
             if a >? 0 and nodes.ptr[a].kind =? 'call' and nodes.ptr[a].aux =? 0 {
@@ -1359,6 +1382,9 @@ mem_fresh_of=(f:MemWord):>MemPath=>$unsafe {
     }
     if add =? 0 or nodes.ptr[add].aux not=? 0 or nodes.ptr[add].sym <=? 0 or nkids(add) <? 1 {return none_}
     let g=MemWord(nodes.ptr[add].sym)
+    # (the last statement or expression too: `Body[p.add(x) wipe(@p)]`)
+    let after=[loop j in [min(from_ max(order.length - 1 0))..order.length) order[j]]
+    if after.length =? 0 {after=[MemWord(fns.ptr[f].body)]}
     if field <? 0 and not mem_fresh_derived(g) {
         # (the result of a call whose own result is fresh, `add_box` ending in
         # `__add(@w ...)`: the same key, at that call's argument's path; a cycle
@@ -1368,6 +1394,7 @@ mem_fresh_of=(f:MemWord):>MemPath=>$unsafe {
         let r=mem_root(f kid(add inner.param))
         if r.param <? 0 {return none_}
         let out=MemPath[r.param [r.path... inner.path...] inner.types]
+        if not mem_kept_by(f out after) {return none_}
         mem_fresh[f]=out
         return out
     }
@@ -1376,16 +1403,27 @@ mem_fresh_of=(f:MemWord):>MemPath=>$unsafe {
     if r.param <? 0 {return none_}
     # (the result's own path to its key, after the container's path)
     let out=MemPath[r.param r.path [field]]
+    if not mem_kept_by(f out after) {return none_}
     mem_fresh[f]=out
     out
+}
+# Whether statements of f's body keep every member of the container at `at`, a path of
+# a parameter. O(the walk).
+mem_kept_by=(f:MemWord at:MemPath roots:array<int64>):>bool=>$unsafe {
+    let ct=fact_type(MemWord(fns.ptr[f].ptypes[at.param]))
+    loop selector in at.path {
+        if types.ptr[ct].kind not=? 'struct_' {return false}
+        ct=fact_type(mem_field_type(ct selector))
+    }
+    mem_walk(f at.param at.path ct 0 roots).kind =? MEM_KEEPS
 }
 
 # Whether f's result is a member of a parameter's container by its last
 # statement's call: its body ends in a call whose written result contract is
 # `<(in? p)>` (`scene.world.add_box(...)`, as is or bound by a `let`), p that
-# call's argument at a path of f's parameter, and the statements after the call
-# keep that container's members (the summary walk) and leave the binding as it
-# is. The container's parameter and path, param -2 for none. Once per function:
+# call's argument at a path of f's parameter, the body leaves nowhere else, and the
+# statements after the call keep that container's members (the summary walk) and
+# leave the binding as it is. The container's parameter and path, param -2 for none. Once per function:
 # at most 16 body steps, then the walk of the statements after the call.
 mem_delegated_of=(f:MemWord):>MemPath=>$unsafe {
     let known=mem_delegated.get(f)
@@ -1395,9 +1433,11 @@ mem_delegated_of=(f:MemWord):>MemPath=>$unsafe {
     if fns.ptr[f].body =? 0 or fns.ptr[f].state not=? 2 or ref_has_formals(MemWord(fns.ptr[f].ret)) {return none_}
     let e=MemWord(fns.ptr[f].body)
     let block:MemWord=0
+    let tail:MemWord=0
     loop _ in [0..16) {
         if e <=? 0 {return none_}
         let k=nodes.ptr[e].kind
+        if k =? 'return_' {tail=e}
         if k =? 'return_' or k =? 'exprstmt' or k =? 'conv' {e=MemWord(nodes.ptr[e].a)}
         else if k =? 'block' and nkids(e) >? 0 and block =? 0 {
             block=e
@@ -1429,32 +1469,13 @@ mem_delegated_of=(f:MemWord):>MemPath=>$unsafe {
     let atoms=ref_predicates[MemWord(types.ptr[rt].st)]
     if atoms.length not=? 1 or atoms[0].op not=? 'kw_in' or atoms[0].b.kind not=? 2 or atoms[0].b.value >=? nkids(call) {return none_}
     let r=mem_root(f kid(call atoms[0].b.value))
-    if r.param <? 0 {return none_}
+    if r.param <? 0 or mem_leaves([MemWord(fns.ptr[f].body)] tail) {return none_}
     let path=r.path
     loop selector in atoms[0].b.path {path.push(selector)}
     if after.length >? 0 {
-        # (nothing after the call rebinds the result)
-        let stack=after
-        let visits:MemWord=0
-        loop stack.length >? 0 {
-            let x=stack.pop()
-            if x <=? 0 {continue}
-            visits += 1
-            if visits >? 4096 {return none_}
-            if nodes.ptr[x].kind =? 'assign' and place_root(MemWord(nodes.ptr[x].a)).declaration =? bound {return none_}
-            stack.push(MemWord(nodes.ptr[x].a))
-            stack.push(MemWord(nodes.ptr[x].b))
-            stack.push(kid_c(x))
-            stack.push(kid_d(x))
-            loop c in [0..nkids(x)) {stack.push(kid(x c))}
-        }
-        if bound =? 0 or MemWord(locals.ptr[bound].flags) & (LF_ALIAS | LF_BYREF | LF_CAPTURE) not=? 0 {return none_}
-        let ct=fact_type(MemWord(fns.ptr[f].ptypes[r.param]))
-        loop selector in path {
-            if types.ptr[ct].kind not=? 'struct_' {break}
-            ct=fact_type(mem_field_type(ct selector))
-        }
-        if mem_walk(f r.param path ct 0 after).kind not=? MEM_KEEPS {return none_}
+        # (nothing after the call rebinds the result or changes a field of it)
+        if not mem_settled(bound) {return none_}
+        if not mem_kept_by(f MemPath[r.param path []] after) {return none_}
     }
     let out=MemPath[r.param path []]
     mem_delegated[f]=out
