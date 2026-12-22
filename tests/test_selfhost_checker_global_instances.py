@@ -11,7 +11,7 @@ pytestmark = pytest.mark.nightly
 DRIVER = """use 'main.jo'
 use 'check.dewy'
 use 'checker_global_instances.dewy'
-use 'util.jo'
+use 'util.dewy'
 main = ():
     name = intern("count")
     inst_counter = 12

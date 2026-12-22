@@ -18,7 +18,7 @@ use 'lexer_helpers.dewy'
 use 'ast.dewy'
 use 'node_store.dewy'
 use 'source_types.dewy'
-use 'util.jo'
+use 'util.dewy'
 # Interned ids depend on start-up order: print the name an id stands for
 # (a space after it, so a path is not read as a library place `lib/x.jo:1:2`).
 nm = (id: int) -> str:

@@ -10,7 +10,7 @@ SERVICES = '''struct ParIn:
     b: u8[]
     i = 0
 '''
-# (util.jo's reader of a number in text)
+# (util.dewy's reader of a number in text)
 UTIL = 'word_of_text = (s: str) -> int?: to_int(s)\n'
 DRIVER = r'''main = ():
     print("workers:{emit_workers()}")

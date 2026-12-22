@@ -25,7 +25,7 @@ def test_a_compiler_file_reaches_the_twins_that_import_it():
     changed = scoped('compiler/base64.dewy')
     assert 'base64' not in changed and 'sha' in changed and 'float_ops' not in changed
     # the closure follows imports: a file only some other module imports still reaches the whole-compiler twins
-    assert 'float_ops' not in scoped('compiler/util.jo') and 'base64' in scoped('compiler/util.jo')
+    assert 'float_ops' not in scoped('compiler/util.dewy') and 'base64' in scoped('compiler/util.dewy')
 
 
 def test_a_test_file_or_a_case_it_names_reaches_only_its_twin():

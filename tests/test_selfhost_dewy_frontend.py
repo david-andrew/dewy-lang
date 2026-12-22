@@ -30,7 +30,7 @@ use 'dewy_frontend.dewy'
 use 'dewy_fast.dewy'
 use 'dewy_tokens.dewy'
 use 'source_types.dewy'
-use 'util.jo'
+use 'util.dewy'
 main = ():
     lower_test_cli()
     frontend_bind(&names as *int, &name_hash as *int, &name_tab as *int, &dn_lex_host as *int)

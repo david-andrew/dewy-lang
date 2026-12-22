@@ -25,7 +25,7 @@ use 'facts_value_queries.dewy'
 use 'refinement_types.dewy'
 use 'places.dewy'
 use 'ownership.dewy'
-use 'util.jo'
+use 'util.dewy'
 main = ():
     init_types()
     nodes = fill(Node(), 100)

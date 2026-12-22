@@ -28,7 +28,7 @@ use 'facts_plans.dewy'
 use 'facts_lengths.dewy'
 use 'refine.dewy'
 use 'refinement_types.dewy'
-use 'util.jo'
+use 'util.dewy'
 fail = (code: int):
     print("assertion {code}")
     exit(code)

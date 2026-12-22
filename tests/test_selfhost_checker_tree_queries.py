@@ -12,7 +12,7 @@ DRIVER = r'''use 'main.jo'
 use 'checker_tree_queries.dewy'
 use 'ast.dewy'
 use 'node_store.dewy'
-use 'util.jo'
+use 'util.dewy'
 use 'check.dewy'
 main = ():
     nm = intern("items")

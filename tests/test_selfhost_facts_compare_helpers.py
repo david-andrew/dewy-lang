@@ -19,7 +19,7 @@ use 'types.dewy'
 use 'type_ops.dewy'
 use 'facts.jo'
 use 'refinement_types.dewy'
-use 'util.jo'
+use 'util.dewy'
 fail = (code: int):
     print("assertion {code}")
     exit(code)

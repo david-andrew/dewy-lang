@@ -12,9 +12,6 @@ COMPILER = Path(__file__).resolve().parents[1] / "compiler"
 BRIDGES = {
     "main": ("Adapt the no-argument versioning callback, bind the optimizer's working storage and the node store by address "
              "and enter the Dewy CLI.", "driver_version opt_bind_addresses main"),
-    "util": ("Supply intern, source-position storage and the compiler's number reading to Dewy.",
-             "intern intern_sub intern_new name_of name_known mkpos pos_file pos_off pos_in_lib file_in_lib "
-             "word_of_text float_of_text"),
 }
 
 

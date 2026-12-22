@@ -18,4 +18,4 @@ def lexer_span_helpers(compiler, out):
     return ''.join(f"use '{(copied / name).as_posix()}'\n" for name in (
         'main.jo', 'dewy_fast.dewy', 'dewy_context.dewy', 'dewy_frontend.dewy',
         'dewy_fast_lex.dewy', 'dewy_lexer.dewy', 'dewy_lex.dewy', 'dewy_parser.dewy',
-        'source_types.dewy', 'dewy_tokens.dewy', 'util.jo'))
+        'source_types.dewy', 'dewy_tokens.dewy', 'util.dewy'))

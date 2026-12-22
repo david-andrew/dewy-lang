@@ -28,7 +28,7 @@ use 'type_ops.dewy'
 use 'ast.dewy'
 use 'check.dewy'
 use 'facts.jo'
-use 'util.jo'
+use 'util.dewy'
 use "checker_state.dewy"
 use "node_store.dewy"
 main = ():

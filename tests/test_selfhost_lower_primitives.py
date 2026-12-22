@@ -24,7 +24,7 @@ use 'ir_types.dewy'
 use 'types.dewy'
 use 'fused.dewy'
 use 'source_types.dewy'
-use 'util.jo'
+use 'util.dewy'
 main = ():
     lower_test_cli()
     fused_on = false

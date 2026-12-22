@@ -89,7 +89,7 @@ def test_wasm_module_twins(compiler, tmp_path, release):  # noqa: F811
     outputs = []
     stems = ('ir_types', 'ir_operands', 'wasm_emit', 'leb128', 'base64', 'source_types', 'wasm_module')
     # (the module's shared state and services are the driver's doubles)
-    leaf = redirected('wasm_module', 'ir.dewy', 'util.jo', 'native_debug.dewy', 'ir_builders.dewy', 'wasm_output.dewy')
+    leaf = redirected('wasm_module', 'ir.dewy', 'util.dewy', 'native_debug.dewy', 'ir_builders.dewy', 'wasm_output.dewy')
     for extension in leaf_oracle.extensions():
         directory = tmp_path / extension
         directory.mkdir()

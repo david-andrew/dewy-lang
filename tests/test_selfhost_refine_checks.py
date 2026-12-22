@@ -25,7 +25,7 @@ use 'ast.dewy'
 use 'node_store.dewy'
 use 'string_domains.dewy'
 use 'witness.dewy'
-use 'util.jo'
+use 'util.dewy'
 use 'expr.jo'
 new_type = (info: TypeInfo) -> int:
     id = types.len(); types.push(info); id

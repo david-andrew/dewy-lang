@@ -17,7 +17,7 @@ use "node_store.dewy"
 use 'types.dewy'
 use 'type_ops.dewy'
 use 'check.dewy'
-use 'util.jo'
+use 'util.dewy'
 use 'expr.jo'
 use 'lower.jo'
 use 'checker_state.dewy'

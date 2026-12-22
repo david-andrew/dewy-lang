@@ -37,7 +37,7 @@ def test_lower_functions_finish_twins(compiler, tmp_path, monkeypatch):
 use 'lower.jo'
 use 'ir.dewy'
 use 'ir_types.dewy'
-use 'util.jo'
+use 'util.dewy'
 use 'facts.jo'
 use 'exact.dewy'
 use 'exact_guards.dewy'

@@ -42,7 +42,7 @@ use 'node_store.dewy'
 use 'types.dewy'
 use 'type_ops.dewy'
 use 'checker_types.dewy'
-use 'util.jo'
+use 'util.dewy'
 record = (name: str, ft: int) -> int:
     si = structs.len(); t = types.len()
     structs.push(StructInfo(name=name, resolved=true, fields=i32(fields.len()), type=i32(t)))

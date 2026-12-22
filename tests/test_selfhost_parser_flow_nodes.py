@@ -16,7 +16,7 @@ use 'lexer_scan.dewy'
 use 'ast.dewy'
 use 'node_store.dewy'
 use 'source_types.dewy'
-use 'util.jo'
+use 'util.dewy'
 main = ():
     nodes = [Node()]
     value = mk(.int_lit, 7)

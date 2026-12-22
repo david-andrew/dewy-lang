@@ -16,7 +16,7 @@ from tests.waiting import patience
 pytestmark = pytest.mark.nightly
 
 HARNESS = '''
-use '{root}/compiler/util.jo'
+use '{root}/compiler/util.dewy'
 use '{root}/compiler/source_types.dewy'
 use '{root}/compiler/check.dewy'
 use '{root}/compiler/lex.dewy'

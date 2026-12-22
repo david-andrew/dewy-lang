@@ -9,7 +9,7 @@ from tests.selfhost_lower_double import modules_for
 def test_deadlock_certificates_twins(compiler, tmp_path, monkeypatch):
     monkeypatch.setenv('DEWY_CORE_LIB', str(ROOT / 'lib'))
     driver = r'''use 'main.jo'
-use 'util.jo'
+use 'util.dewy'
 use 'source_types.dewy'
 main = ():
     saved_files = files; saved_lines = src_lines

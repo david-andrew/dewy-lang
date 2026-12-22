@@ -14,7 +14,7 @@ use 'concat_hints.dewy'
 use 'source_types.dewy'
 use 'ast.dewy'
 use 'node_store.dewy'
-use 'util.jo'
+use 'util.dewy'
 use 'type_ops.dewy'
 use 'types.dewy'
 main = ():

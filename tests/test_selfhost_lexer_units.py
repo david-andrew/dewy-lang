@@ -15,7 +15,7 @@ use 'lex.dewy'
 use 'lexer_scan.dewy'
 use 'source_types.dewy'
 use 'checker_tokens.dewy'
-use 'util.jo'
+use 'util.dewy'
 main = ():
     loop name in ["s", "sec", "second", "seconds", "ms", "millisecond", "milliseconds", "us", "microsecond", "microseconds", "ns", "nanosecond", "nanoseconds", "min", "minute", "minutes", "h", "hour", "hours", "m", "meter", "meters", "metre", "metres", "cm", "centimeter", "centimeters", "mm", "millimeter", "millimeters", "km", "kilometer", "kilometers", "kg", "kilogram", "kilograms", "g", "gram", "grams", "rad", "radian", "radians", "deg", "degree", "degrees", "turn", "turns", "N", "newton", "newtons", "unknown"]:
         print("unit:{name}:{unit_scale(name)}")

@@ -20,7 +20,7 @@ use 'types.dewy'
 use 'type_ops.dewy'
 use 'check.dewy'
 use 'ast.dewy'
-use 'util.jo'
+use 'util.dewy'
 use 'node_store.dewy'
 use "checker_types.dewy"
 use "checker_state.dewy"

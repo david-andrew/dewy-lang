@@ -12,7 +12,7 @@ DRIVER = r'''use 'main.jo'
 use 'ir.dewy'
 use 'ir_types.dewy'
 use 'source_types.dewy'
-use 'util.jo'
+use 'util.dewy'
 main = ():
     lower_test_cli()
     ir_begin("builders", 7)

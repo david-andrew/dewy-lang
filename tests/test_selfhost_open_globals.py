@@ -17,7 +17,7 @@ use 'ast.dewy'
 use 'node_store.dewy'
 use 'types.dewy'
 use 'type_ops.dewy'
-use 'util.jo'
+use 'util.dewy'
 main = ():
     init_types()
     nodes = [Node()]

@@ -18,7 +18,7 @@ use 'checker_state.dewy'
 use 'ast.dewy'
 use 'node_store.dewy'
 use 'source_types.dewy'
-use 'util.jo'
+use 'util.dewy'
 main = ():
     src = "# First line\n# More docs\nshow = (x: int) -> int: x\n# Second doc\nshow = (x: str) -> str: x\n"
     files = [SrcFile(path="case.jo", src=src)]

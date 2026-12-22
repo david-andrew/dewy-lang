@@ -14,7 +14,7 @@ use 'cancel_hints.dewy'
 use 'source_types.dewy'
 use 'ast.dewy'
 use 'node_store.dewy'
-use 'util.jo'
+use 'util.dewy'
 main = ():
     files = [SrcFile(path="case.dewy", src=" items...", is_dewy=true), SrcFile(path="other.dewy", src="other", is_dewy=true)]
     nodes = [Node()]

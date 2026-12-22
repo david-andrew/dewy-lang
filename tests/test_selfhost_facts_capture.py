@@ -22,7 +22,7 @@ use 'checker_state.dewy'
 use 'types.dewy'
 use 'type_ops.dewy'
 use 'exact.dewy'
-use 'util.jo'
+use 'util.dewy'
 use 'source_types.dewy'
 plain_ids = (values: int[]) -> int: values[0]
 main = ():

@@ -16,7 +16,7 @@ use 'dewy_frontend.dewy'
 use 'dewy_fast_lex.dewy'
 use 'dewy_context.dewy'
 use 'source_types.dewy'
-use 'util.jo'
+use 'util.dewy'
 # Interned ids depend on start-up order: print the name an id stands for.
 nm = (id: int) -> str:
     if id > 0 and id < names.len(): return "'{names[id]}'"

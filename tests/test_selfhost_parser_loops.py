@@ -21,7 +21,7 @@ use 'lexer_helpers.dewy'
 use 'ast.dewy'
 use 'node_store.dewy'
 use 'source_types.dewy'
-use 'util.jo'
+use 'util.dewy'
 main = ():
     init_keywords()
     # whole loops through parse_stmt: heads, unpacking and combined lowering

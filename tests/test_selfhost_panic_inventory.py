@@ -23,7 +23,7 @@ use 'type_ops.dewy'
 use 'ast.dewy'
 use 'check.dewy'
 use 'expr.jo'
-use 'util.jo'
+use 'util.dewy'
 use "node_store.dewy"
 use "source_types.dewy"
 main = ():

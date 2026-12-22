@@ -16,7 +16,7 @@ use 'lex.dewy'
 use 'ast.dewy'
 use 'node_store.dewy'
 use 'source_types.dewy'
-use 'util.jo'
+use 'util.dewy'
 main = ():
     p_src = "a é\n  z"
     tokens = [Token(kind=.ident, start=0, len=1, pos=mkpos(2, 10)), Token(kind=.ident, start=2, len=2, pos=mkpos(2, 12)), Token(kind=.ident, start=7, len=1, pos=mkpos(2, 17)), Token(kind=.eof, start=8, pos=mkpos(2, 18))]

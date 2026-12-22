@@ -18,7 +18,7 @@ use 'lexer_helpers.dewy'
 use 'ast.dewy'
 use 'node_store.dewy'
 use 'checker_tokens.dewy'
-use 'util.jo'
+use 'util.dewy'
 main = ():
     init_keywords()
     loop i in [0..int(Tok.lazy) + 1):

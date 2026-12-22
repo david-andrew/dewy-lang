@@ -1,0 +1,75 @@
+$runtime_checks
+# Shared compiler utilities: string interning, source files, diagnostics.
+
+from p"@lib/core/str.jo" import (to_float to_int)
+from p"source_types.dewy" import (SrcFile)
+from p"line_table.dewy" import (LineTable)
+from p"util_ops.dewy" import (util_file_in_lib util_intern util_intern_new util_intern_sub util_mkpos util_name_known util_name_of util_pos_file util_pos_in_lib util_pos_off)
+
+let files:array<SrcFile>=[]
+# the interned names (intern.dewy's table, passed to it by place): each name by id, its hash by
+# id, and open addressing over the ids (+1; 0 = empty)
+let names:array<string>=[]
+let name_hash:array<int64>=[]
+let name_tab:array<int32>=[]
+
+# Shared entry points for Jo and Dewy users of the utility tables.
+intern=(s:string):>int64=>util_intern(s)
+intern_sub=(s:string start:int64 n:int64):>int64=>util_intern_sub(s start n)
+intern_new=(s:string start:int64 n:int64 h:int64):>int64=>util_intern_new(s start n h)
+name_of=(id:int64):>string=>util_name_of(id)
+name_known=(s:string):>bool=>util_name_known(s)
+mkpos=(file:int64 off:int64):>int64=>util_mkpos(file off)
+pos_file=(p:int64):>int64=>util_pos_file(p)
+pos_off=(p:int64):>int64=>util_pos_off(p)
+pos_in_lib=(p:int64):>bool=>util_pos_in_lib(p)
+file_in_lib=(f:int64):>bool=>util_file_in_lib(f)
+
+# each file's lines (line_table.dewy)
+let src_lines:LineTable=LineTable[starts=[] file=0 start=0 stop=0 line=0]
+
+let error_exit:int64=1  # (the exit status for errors: dewy-core test's is 102, a module that did not build)
+let quiet_errors:bool=false  # (an error only stops: dewy fmt in the language server)
+# (dewy build/run/check/test: after an error in a function, this program again without that
+# function's body, for the next error; errors_only: such a run, which only checks)
+let more_errors:bool=false
+let errors_only:bool=false
+let err_skips:array<string>=[]
+let err_prior:array<[int64 string]>=[]  # (the errors the runs before found, and this run's: shown at its end)
+let err_more_note:bool=false  # (the last run allowed found another error)
+let shown_warnings:array<string>=[]  # (the warnings shown, passed on to the next run: w<place>.<length>)
+
+# p < 0: no source position
+# the calls that made the generic instances being checked (innermost last), and their names: an
+# error in the library's code inside one is reported at the program's call (lib_root: the library)
+let err_trail:array<int64>=[]
+let err_trail_names:array<string>=[]
+let err_trail_fns:array<int64>=[]
+let lib_root:string=""
+
+# (extra notes for the next error, each a position (or -1) and its text: why a fact is unproven)
+let err_notes:array<[int64 string]>=[]
+
+# `build --time`'s line counts (pl_on): the source lines the compile processes, as the speed yardstick
+# counts them. A line is code when it has something besides blanks and comments (`#` to the end of the
+# line, `#{ ... }#` nesting): tools/compiler/speed_corpus.py's source_lines, the same count.
+let pl_on:bool=false
+let pl_files:array<int64>=[]  # the files parsed (counted when the report is made: the instruction split stays clean)
+let pl_units:array<int64>=[]  # library units parsed on their own (prelude.dewy): file, start, end
+let pl_reached:array<int64>=[]  # lazy library bodies parsed on demand (ensure_body): file, start, end
+let pl_inst_decls:array<int64>=[]  # the declaration of each generic instance made
+
+# (the facts pass decides each function's obligations on its own: while err_held_on, an
+# unproven one is held, not shown, and the pass shows all it held in source order at its end)
+let err_held_on:bool=false
+let err_held:array<[int64 string]>=[]
+
+# (the same warning at the same place once: a generic function checked for each of its types;
+# the editor's checks start over each time, so not there)
+let warned:dict<string bool>=[]
+
+# The compiler's own readers of numbers in text (the core library's to_int and to_float: a word
+# or a double, none when it is not one). Dewy programs read text with `int(text)` and
+# `float64(text)`, which the pinned bootstrap seed predates, so compiler sources use these.
+word_of_text=(s:string):>int64|none=>to_int(s)
+float_of_text=(s:string):>float64|none=>to_float(s)

@@ -27,7 +27,7 @@ use 'facts_projection_queries.dewy'
 use 'refinement_types.dewy'
 use 'refine.dewy'
 use 'ownership.dewy'
-use 'util.jo'
+use 'util.dewy'
 record_type = (ts: int[]) -> int:
     si = structs.len(); ti = types.len(); first = fields.len()
     loop t in ts: fields.push(Field(type=i32(t)))

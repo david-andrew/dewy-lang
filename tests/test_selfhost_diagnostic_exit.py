@@ -10,7 +10,7 @@ from tests.waiting import patience
 pytestmark = pytest.mark.nightly
 
 DRIVER = r'''use 'main.jo'
-use 'util.jo'
+use 'util.dewy'
 use 'diagnostic_exit.dewy'
 main = ():
     error_exit = 17

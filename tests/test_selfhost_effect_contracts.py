@@ -21,7 +21,7 @@ use 'effect_types.dewy'
 use 'types.dewy'
 use 'type_ops.dewy'
 use 'ast.dewy'
-use 'util.jo'
+use 'util.dewy'
 use "node_store.dewy"
 use "dewy_reader_types.dewy"
 main = ():

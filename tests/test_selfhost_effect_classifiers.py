@@ -20,7 +20,7 @@ use 'types.dewy'
 use 'type_ops.dewy'
 use 'check.dewy'
 use 'ast.dewy'
-use 'util.jo'
+use 'util.dewy'
 make_function = (file: str, name: str, ps: int[], mutable: bool = false) -> int:
     d = nodes.len()
     nodes.push(Node())

@@ -90,7 +90,7 @@ reset = ():
 
 # (the modules whose state and services SETUP doubles under their real names)
 DOUBLED = ('check.dewy', 'dwarf_output.dewy', 'ir.dewy', 'ir_builders.dewy', 'lower.dewy', 'lower_storage.dewy',
-           'native_debug.dewy', 'type_ops.dewy', 'types.dewy', 'util.jo', 'x64_emit.dewy')
+           'native_debug.dewy', 'type_ops.dewy', 'types.dewy', 'util.dewy', 'x64_emit.dewy')
 
 
 def leaves(stems):
