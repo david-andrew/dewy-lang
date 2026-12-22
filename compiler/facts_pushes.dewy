@@ -61,23 +61,81 @@ fact_push_aliased=(l:PushWord mask:PushWord):>bool=>$unsafe {
     }
     fl & mask not=? 0
 }
+# The place a name stands for: `r` after `let r = @xs` is xs, and `row` after
+# `let row = @rows[k]` is that element, so a write through either writes xs or rows.
+# Other expressions stand for themselves. O(names in the chain), at most 8.
+fact_unalias=(n:PushWord):>int64=>$unsafe {
+    let e=n
+    loop _ in [0..8) {
+        if e <=? 0 or nodes.ptr[e].kind not=? 'ident' or nodes.ptr[e].aux not=? int32(1) {return e}
+        let l=PushWord(nodes.ptr[e].sym)
+        if l <=? 0 or PushWord(locals.ptr[l].flags) & LF_ALIAS =? 0 or locals.ptr[l].alias =? 0 {return e}
+        e=PushWord(locals.ptr[l].alias)
+    }
+    e
+}
+# Whether place n is reached through a name for an element of array l, as `row` after
+# `let row = @l[k]` (also through a name for l), and is not in field `but` of that element:
+# a write to it leaves l's length and every element's `but` as they were (0: no field, the
+# length alone). A name's own selectors were evaluated when it was declared; those written
+# at n must not mention l. O(place depth + its selectors).
+fact_spares=(n:PushWord l:PushWord but:PushWord):>bool=>$unsafe {
+    let e=n
+    let named=false
+    let element=false
+    let part:PushWord=0
+    loop _ in [0..32) {
+        if e <=? 0 {return false}
+        let k=nodes.ptr[e].kind
+        if k =? 'ident' {
+            if nodes.ptr[e].aux not=? int32(1) {return false}
+            if nodes.ptr[e].sym =? int32(l) {return named and element and (but =? 0 or part >? 0 and part not=? but)}
+            let place=PushWord(fact_unalias(e))
+            if place =? e {return false}
+            named=true
+            e=place
+            continue
+        }
+        if k =? 'index' {
+            element=nkids(e) <=? 1 and tkind(fact_type(ntype(PushWord(nodes.ptr[e].a)))) =? 'array'
+            if not named and (fact_mentions(PushWord(nodes.ptr[e].b) l but) or nkids(e) >? 0 and fact_mentions(kid(e 0) l but)) {return false}
+            if not element {part=0}
+        }
+        else if k =? 'field' {
+            element=false
+            part=if nodes.ptr[e].aux >=? 0 {PushWord(nodes.ptr[e].name)} else {0}
+        }
+        else if k not=? 'conv' and k not=? 'narrow' and k not=? 'unwrap' {return false}
+        e=PushWord(nodes.ptr[e].a)
+    }
+    false
+}
 # A counted push: a local array the loop body pushes onto exactly once on
 # every completed iteration, with readonly uses but no other mutation (no
 # break), so after the loop its length is its entry length plus the
 # iteration count (a comprehension's accumulator, `out.push(f(x))`).
-fact_mentions=(n:PushWord l:PushWord):>bool=>$unsafe {
+# Whether n reads or writes l by any name. A rule about l's length alone gives but=0, and
+# one about a field of its elements that field: a name for another part of an element does
+# not count (fact_spares). A rule about its elements or their lengths counts every name.
+fact_mentions=(n:PushWord l:PushWord but:PushWord=-1):>bool=>$unsafe {
     if n =? 0 {return false}
     let k=nodes.ptr[n].kind
-    if k =? 'ident' {return nodes.ptr[n].aux =? int32(1) and nodes.ptr[n].sym =? int32(l)}
+    if but >=? 0 and (k =? 'ident' or k =? 'field' or k =? 'index') and fact_spares(n l but) {return false}
+    if k =? 'ident' {
+        if nodes.ptr[n].aux not=? int32(1) {return false}
+        if nodes.ptr[n].sym =? int32(l) {return true}
+        let place=fact_unalias(n)
+        return place not=? n and fact_mentions(place l)
+    }
     let mask=isolation_children(k)
     if mask <? 0 {return k not=? 'lambda'}
-    if mask & 1 not=? 0 and fact_mentions(PushWord(nodes.ptr[n].a) l) {return true}
-    if mask & 2 not=? 0 and fact_mentions(PushWord(nodes.ptr[n].b) l) {return true}
-    if mask & 4 not=? 0 and fact_mentions(PushWord(nodes.ptr[n].c) l) {return true}
+    if mask & 1 not=? 0 and fact_mentions(PushWord(nodes.ptr[n].a) l but) {return true}
+    if mask & 2 not=? 0 and fact_mentions(PushWord(nodes.ptr[n].b) l but) {return true}
+    if mask & 4 not=? 0 and fact_mentions(PushWord(nodes.ptr[n].c) l but) {return true}
     if mask & 16 not=? 0 {
         loop i in [0..nkids(n)) {
             let c=kid(n i)
-            if fact_mentions(c l) {return true}
+            if fact_mentions(c l but) {return true}
         }
     }
     false
@@ -85,14 +143,14 @@ fact_mentions=(n:PushWord l:PushWord):>bool=>$unsafe {
 # Whether node n is a call given local l, or a place in it, as an `@` argument (or a
 # partial application holding it): it may write anything there. O(call subtree), only for
 # a call with `@` parameters.
-fact_call_lends=(n:PushWord l:PushWord):>bool=>$unsafe {
+fact_call_lends=(n:PushWord l:PushWord but:PushWord=-1):>bool=>$unsafe {
     let k=nodes.ptr[n].kind
-    if k =? 'partial' {return fact_mentions(n l)}
+    if k =? 'partial' {return fact_mentions(n l but)}
     if k not=? 'call' and k not=? 'pair' {return false}
     let mask=checked_call_mutmask(n)
     if mask =? 0 {return false}
     loop i in [0..nkids(n)) {
-        if (i >=? 63 or mask & (1 << i) not=? 0) and fact_mentions(kid(n i) l) {return true}
+        if (i >=? 63 or mask & (1 << i) not=? 0) and fact_mentions(kid(n i) l but) {return true}
     }
     false
 }
@@ -1745,13 +1803,8 @@ fact_first_push=(n:PushWord @body:FactState pre:FactState site:PushWord lhs:Push
     if d <=? 0 or l <=? 0 or locals.ptr[d].pos >=? nodes.ptr[n].pos or locals.ptr[l].pos >=? nodes.ptr[n].pos {return false}
     let mask=LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_ADDR | LF_BYREF | LF_ALIAS | LF_MUTPARAM | LF_EXPOSED
     if PushWord(locals.ptr[d].flags) & mask not=? 0 or PushWord(locals.ptr[l].flags) & (mask & ~LF_ADDR) not=? 0 {return false}
-    # A row loan can resize the row, never the outer array. Exclude
-    # aliases of the array itself, including ones made before this loop.
-    if PushWord(locals.ptr[l].flags) & LF_ADDR not=? 0 {
-        loop id in fns.ptr[PushWord(locals.ptr[l].owner)].locals {
-            if PushWord(locals.ptr[id].flags) & LF_ALIAS not=? 0 and fact_push_receiver(PushWord(locals.ptr[id].alias)) =? l {return false}
-        }
-    }
+    # (LF_ADDR: a row loan can resize the row, never the outer array, and fact_push_only
+    # below refuses any other write through a name for the array, wherever it was declared)
     let start=if op =? int32(73) {PushWord(nodes.ptr[cond].a)} else {PushWord(nodes.ptr[cond].b)}
     if fact_step_local(start) <=? 0 or fact_mentions(PushWord(nodes.ptr[site].b) d) {return false}
     let block=PushWord(nodes.ptr[n].b)
@@ -2021,13 +2074,15 @@ fact_iterate=(n:PushWord @s:FactState range:bool base:PushWord lo:PushWord hi:Pu
 # read by value loops. O(body x nesting depth) per candidate (at most eight
 # extra integer arrays), indexed by loop, O(active candidates) per push.
 # Whether n changes l only by `l.push(v)`, collecting those pushes. Reads are
-# free; any other mention by a write, call or mutating intrinsic fails.
+# free; any other mention by a write, call or mutating intrinsic fails. lengths_only asks
+# only that l's length never falls: writes to its elements, by index or name, are free.
 fact_push_only=(n:PushWord l:PushWord @sites:array<int64> lengths_only:bool=false row:bool=false spreads:bool=false):>bool=>$unsafe {
     if n =? 0 {return true}
     let k=nodes.ptr[n].kind
+    let but:PushWord=if lengths_only {0} else {-1}
     # (`l = [l... e...]` grows l like a push: growing lengths only, fact_spread_grow)
     if spreads and k =? 'assign' and fact_spread_grow(n) =? l {return true}
-    if k =? 'defer_' and fact_mentions(n l) {return false}
+    if k =? 'defer_' and fact_mentions(n l but) {return false}
     if row and k =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN.push)) and nkids(n) =? 2 and fact_store_target_local(kid(n 0)) =? l {
         sites.push(n)
         let target=kid(n 0)
@@ -2045,13 +2100,13 @@ fact_push_only=(n:PushWord l:PushWord @sites:array<int64> lengths_only:bool=fals
     if k =? 'intrinsic' and (nodes.ptr[n].aux =? int32(int64(IN.len)) or nodes.ptr[n].aux =? int32(int64(IN.live_len))) {return fact_push_only(kid(n 0) l @sites lengths_only row spreads)}
     if k =? 'assign' {
         let target=PushWord(nodes.ptr[n].a)
-        if fact_mentions(target l) and not (lengths_only and fact_push_element_store(target l)) {return false}
+        if fact_mentions(target l but) and not (lengths_only and fact_push_element_store(target l)) {return false}
     }
-    if (k =? 'addr' or k =? 'intrinsic') and fact_mentions(n l) {return false}
-    if k =? 'call' and fact_mentions(PushWord(nodes.ptr[n].a) l) or fact_call_lends(n l) {return false}
-    if k =? 'for_' and nodes.ptr[n].aux =? 2 and fact_mentions(PushWord(nodes.ptr[n].a) l) {return false}
+    if (k =? 'addr' or k =? 'intrinsic') and fact_mentions(n l but) {return false}
+    if k =? 'call' and fact_mentions(PushWord(nodes.ptr[n].a) l but) or fact_call_lends(n l but) {return false}
+    if k =? 'for_' and nodes.ptr[n].aux =? 2 and fact_mentions(PushWord(nodes.ptr[n].a) l but) {return false}
     let mask=isolation_children(k)
-    if mask <? 0 {return k =? 'lambda' or not fact_mentions(n l)}
+    if mask <? 0 {return k =? 'lambda' or not fact_mentions(n l but)}
     if mask & 1 not=? 0 and not fact_push_only(PushWord(nodes.ptr[n].a) l @sites lengths_only row spreads) {return false}
     if mask & 2 not=? 0 and not fact_push_only(PushWord(nodes.ptr[n].b) l @sites lengths_only row spreads) {return false}
     if mask & 4 not=? 0 and not fact_push_only(PushWord(nodes.ptr[n].c) l @sites lengths_only row spreads) {return false}

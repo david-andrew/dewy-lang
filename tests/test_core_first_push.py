@@ -79,3 +79,78 @@ group([-1 0 1])
                             timeout=patience(30))
     text = result.stdout + result.stderr
     assert result.returncode != 0 and 'in bounds' in text and 'out[' in text, text
+
+
+ROWS = '''
+clear_row = (@row:array<int>):>void => row.clear()
+clear_rows = (@rows:array<array<int>>):>void => rows.clear()
+group = (starts:array<int>):>void => {{
+    let out:array<array<int>> = []
+    let stop:int = -1
+    {before}
+    loop start in starts {{
+        if start <? 0 continue
+        if start >? stop {{ out.push([start]) }}
+        stop = start+1
+        {write}
+        printl({read})
+    }}
+}}
+main = () => group([-1 0 1 5])
+'''
+
+
+# What the rule needs is out's length, which a write to one of its elements leaves alone,
+# whatever name the element has.
+@pytest.mark.parametrize('before, write, expected', [
+    ('', 'let row = @out[out.length-1]; row.push(7)', '2 3 2'),
+    ('', 'let row = @out[out.length-1]; row.clear()', '0 0 0'),
+    ('', 'let row = @out[out.length-1]; row = [7 8 9]', '3 3 3'),
+    ('', 'let row = @out[out.length-1]; clear_row(@row)', '0 0 0'),
+    ('', 'let row = @out[out.length-1]; let same = @row; same.push(7)', '2 3 2'),
+    ('', 'let row = @out[out.length-1]; defer row.push(7)', '1 2 1'),
+    # (a name for an element of a name for out)
+    ('', 'let r = @out; let row = @r[r.length-1]; row.push(7)', '2 3 2'),
+    ('let r = @out', 'let row = @r[r.length-1]; row.push(7)', '2 3 2'),
+    ('let r = @out', 'if r.length =? 0 { continue }', '1 1 1'),
+])
+def test_first_push_keeps_length(compiler, tmp_path, before, write, expected):
+    path = tmp_path / 'rows.dewy'
+    path.write_text(ROWS.format(before=before, write=write, read='out[out.length-1].length'))
+    result = subprocess.run([compiler, path], capture_output=True, text=True, timeout=patience(30))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.split() == expected.split()
+
+
+@pytest.mark.parametrize('before, write', [
+    ('', 'let r = @out; if r.length >? 0 { r.pop(); }'),
+    ('let r = @out', 'if r.length >? 0 { r.pop(); }'),
+    ('let r = @out; let q = @r', 'if q.length >? 0 { q.pop(); }'),
+    ('let r = @out', 'r.clear()'), ('let r = @out', 'r = []'), ('let r = @out', 'clear_rows(@r)'),
+    ('let r = @out', 'defer r.clear()'), ('let r = @out', 'loop i in [0..2) { r.clear() }'),
+    ('let r = @out', 'if start =? 1 { r.clear() }'),
+    ('let r = @out', 'let row = @r[r.length-1]; row.push(7); r.clear()'),
+    ('', 'let row = @out[out.length-1]; row.push(7); out.clear()'),
+])
+def test_first_push_whole_array_written(compiler, tmp_path, before, write):
+    path = tmp_path / 'rows.dewy'
+    path.write_text(ROWS.format(before=before, write=write, read='out[out.length-1].length'))
+    result = subprocess.run([compiler, 'check', path], capture_output=True, text=True,
+                            timeout=patience(30))
+    text = result.stdout + result.stderr
+    assert result.returncode != 0 and 'in bounds' in text, text
+
+
+# The same writes against rules about the elements' own lengths.
+@pytest.mark.parametrize('before, write', [
+    ('', 'let row = @out[out.length-1]; row.clear()'),
+    ('', 'let row = @out[out.length-1]; clear_row(@row)'),
+    ('let r = @out', 'let row = @r[r.length-1]; row = []'),
+])
+def test_first_push_element_length_written(compiler, tmp_path, before, write):
+    path = tmp_path / 'rows.dewy'
+    path.write_text(ROWS.format(before=before, write=write, read='out[out.length-1][0]'))
+    result = subprocess.run([compiler, 'check', path], capture_output=True, text=True,
+                            timeout=patience(30))
+    text = result.stdout + result.stderr
+    assert result.returncode != 0 and 'out[out.length-1][0]' in text and 'in bounds' in text, text

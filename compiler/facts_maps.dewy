@@ -29,7 +29,7 @@ from p"facts_guards.dewy" import (fact_call_facts_on fact_precond_collecting)
 from p"facts_preconds.dewy" import (fact_precond_lift_map)
 from p"facts_record_invs.dewy" import (fact_rec_inv_record_map_store fact_rec_inv_verifying)
 from p"facts_probes.dewy" import (fact_probe_record)
-from p"facts_pushes.dewy" import (fact_call_lends fact_mentions fact_push_flow fact_push_only fact_push_receiver fact_stored_arrays)
+from p"facts_pushes.dewy" import (fact_call_lends fact_mentions fact_unalias fact_push_flow fact_push_only fact_push_receiver fact_stored_arrays)
 from p"isolation_ops.dewy" import (isolation_children)
 from p"lower_analysis.dewy" import (checked_call_mutmask)
 from p"nd_contracts.dewy" import (fact_nd_call)
@@ -1484,6 +1484,16 @@ fact_map_clear=(n:MapWord @s:FactState):>bool=>$unsafe {
 # Demand: only loops that both push to a local array and touch a local dict of
 # matching key type. Complexity: O(body) cached per loop, O(frames) per push.
 
+# Whether call n only looks a key up in dictionary d through a name for all of d, as
+# `q[k]` and the lookup in `let r = @q[k]` do after `let q = @d`. O(names in the chain).
+fact_map_reads_named=(n:MapWord d:MapWord):>bool=>$unsafe {
+    let kind=fact_map_call(n)
+    if kind =? 0 or kind =? 4 or kind =? 5 {return false}
+    let e=kid(n 0)
+    loop e >? 0 and (nodes.ptr[e].kind =? 'addr' or nodes.ptr[e].kind =? 'conv') {e=MapWord(nodes.ptr[e].a)}
+    let place=MapWord(fact_unalias(e))
+    place not=? e and fact_map_val_receiver(place) =? d
+}
 # Pure AST check that loop `n` never removes keys from private local dict `d`
 # or replaces/aliases `d`. Zero FactState copies and zero effect demands.
 fact_map_entry_subplace=(e:MapWord d:MapWord @extras:array<int64>):>MapWord=>$unsafe {
@@ -1493,6 +1503,7 @@ fact_map_entry_subplace=(e:MapWord d:MapWord @extras:array<int64>):>MapWord=>$un
         depth += 1
         let idx=fact_map_val_entry_place(cur d)
         if idx >? 0 {return idx}
+        cur=MapWord(fact_unalias(cur))
         let k=nodes.ptr[cur].kind
         if k =? 'field' and nodes.ptr[cur].aux >=? 0 {
             cur=MapWord(nodes.ptr[cur].a)
@@ -1527,7 +1538,7 @@ fact_dict_keys_monotone_ast=(n:MapWord d:MapWord):>bool=>$unsafe {
     let k=nodes.ptr[n].kind
     if k =? 'lambda' {return true}
     if k =? 'call' and nodes.ptr[n].aux =? 0 {
-        if nkids(n) >=? 1 and fact_map_val_receiver(kid(n 0)) =? d {
+        if nkids(n) >=? 1 and (fact_map_val_receiver(kid(n 0)) =? d or fact_map_reads_named(n d)) {
             if nkids(n) =? 3 and (fact_map_store_call(n) or fact_map_insert_call(n)) {
                 return fact_dict_keys_monotone_ast(kid(n 1) d) and fact_dict_keys_monotone_ast(kid(n 2) d)
             }
@@ -1861,13 +1872,14 @@ fact_key_push_close=(n:MapWord @s:FactState publish:bool=true):>void=>$unsafe {
 # value or is pushed to on the same key before the backedge satisfies
 # `FACT_ELEMENT_LENGTH >= 1` at loop exit. Demand: only loops storing into such
 # a local dictionary; O(body) cached per loop.
-fact_map_val_entry_place=(e:MapWord d:MapWord):>MapWord=>$unsafe {
+fact_map_val_entry_place=(e0:MapWord d:MapWord):>MapWord=>$unsafe {
+    let e=MapWord(fact_unalias(e0))
     if e <=? 0 or nodes.ptr[e].kind not=? 'index' or nkids(e) >? 1 or MapWord(nodes.ptr[e].b) =? 0 {return 0}
     let f=MapWord(nodes.ptr[e].a)
     if f <=? 0 or nodes.ptr[f].kind not=? 'field' or nodes.ptr[f].aux <? 0 {return 0}
     if fact_name_vals =? 0 {fact_name_vals=intern("vals")}
     if MapWord(nodes.ptr[f].name) not=? fact_name_vals {return 0}
-    let r=MapWord(nodes.ptr[f].a)
+    let r=MapWord(fact_unalias(MapWord(nodes.ptr[f].a)))
     if r >? 0 and nodes.ptr[r].kind =? 'ident' and nodes.ptr[r].aux =? int32(1) and MapWord(nodes.ptr[r].sym) =? d {MapWord(nodes.ptr[e].b)} else {0}
 }
 fact_map_val_receiver=(e:MapWord):>MapWord=>$unsafe {
@@ -1929,7 +1941,7 @@ fact_map_val_nonempty_only=(n:MapWord d:MapWord @stores:array<int64>):>bool=>$un
             stores.push(n)
             return fact_map_val_nonempty_only(kid(n 1) d @stores) and fact_map_val_nonempty_only(kid(n 2) d @stores)
         }
-        if nkids(n) >=? 1 and fact_map_val_receiver(kid(n 0)) =? d {
+        if nkids(n) >=? 1 and (fact_map_val_receiver(kid(n 0)) =? d or fact_map_reads_named(n d)) {
             let mc=fact_map_call(n)
             if mc =? 1 or mc =? 2 or mc =? 3 or mc =? 4 or mc =? 6 or fact_map_clear_call(n) or fact_map_reserve_call(n) {
                 loop i in [1..nkids(n)) {
@@ -2135,7 +2147,7 @@ fact_map_kk_stores_only=(n:MapWord d:MapWord @stores:array<int64>):>bool=>$unsaf
             stores.push(n)
             return fact_map_kk_stores_only(kid(n 1) d @stores) and fact_map_kk_stores_only(kid(n 2) d @stores)
         }
-        if nkids(n) >=? 1 and fact_map_val_receiver(kid(n 0)) =? d {
+        if nkids(n) >=? 1 and (fact_map_val_receiver(kid(n 0)) =? d or fact_map_reads_named(n d)) {
             let mc=fact_map_call(n)
             if mc =? 1 or mc =? 2 or mc =? 3 or mc =? 4 or mc =? 6 or fact_map_clear_call(n) or fact_map_reserve_call(n) {
                 loop i in [1..nkids(n)) {
@@ -2317,7 +2329,7 @@ fact_map_vk_stores_only=(n:MapWord d:MapWord @stores:array<int64>):>bool=>$unsaf
             stores.push(n)
             return fact_map_vk_stores_only(kid(n 1) d @stores) and fact_map_vk_stores_only(kid(n 2) d @stores)
         }
-        if nkids(n) >=? 1 and fact_map_val_receiver(kid(n 0)) =? d {
+        if nkids(n) >=? 1 and (fact_map_val_receiver(kid(n 0)) =? d or fact_map_reads_named(n d)) {
             let mc=fact_map_call(n)
             if mc =? 1 or mc =? 2 or mc =? 3 or mc =? 4 or mc =? 6 or fact_map_clear_call(n) or fact_map_reserve_call(n) {
                 loop i in [1..nkids(n)) {
@@ -2955,13 +2967,14 @@ fact_arena_elem_field_target=(target:MapWord arena:MapWord forbidden_field:MapWo
 }
 # Whether subtree `n` never shrinks `arena`, never escapes `&arena`, and never
 # writes `arena[*].forbidden_field` except through checked map stores or `arena.push`.
+# (`let d = @arena[i]; d.other += 1` does neither: fact_mentions)
 fact_arena_monotone_ast=(n:MapWord arena:MapWord forbidden_field:MapWord):>bool=>$unsafe {
     if n =? 0 {return true}
     let k=nodes.ptr[n].kind
     if k =? 'intrinsic' {
         let aux=nodes.ptr[n].aux
         if aux =? int32(int64(IN.push)) and nkids(n) =? 2 {
-            if fact_push_receiver(kid(n 0)) =? arena or not fact_mentions(kid(n 0) arena) {
+            if fact_push_receiver(kid(n 0)) =? arena or not fact_mentions(kid(n 0) arena forbidden_field) {
                 return fact_arena_monotone_ast(kid(n 1) arena forbidden_field)
             }
             return false
@@ -2986,18 +2999,18 @@ fact_arena_monotone_ast=(n:MapWord arena:MapWord forbidden_field:MapWord):>bool=
     }
     if k =? 'assign' {
         let target=MapWord(nodes.ptr[n].a)
-        if fact_mentions(target arena) {
+        if fact_mentions(target arena forbidden_field) {
             let [ok idx_node]=fact_arena_elem_field_target(target arena forbidden_field)
             if not ok {return false}
             return fact_arena_monotone_ast(idx_node arena forbidden_field) and fact_arena_monotone_ast(MapWord(nodes.ptr[n].b) arena forbidden_field)
         }
     }
-    if (k =? 'addr' or k =? 'intrinsic') and fact_mentions(n arena) {return false}
-    if k =? 'call' and fact_mentions(MapWord(nodes.ptr[n].a) arena) {return false}
-    if fact_call_lends(n arena) {return false}
-    if k =? 'for_' and nodes.ptr[n].aux =? 2 and fact_mentions(MapWord(nodes.ptr[n].a) arena) {return false}
+    if (k =? 'addr' or k =? 'intrinsic') and fact_mentions(n arena forbidden_field) {return false}
+    if k =? 'call' and fact_mentions(MapWord(nodes.ptr[n].a) arena forbidden_field) {return false}
+    if fact_call_lends(n arena forbidden_field) {return false}
+    if k =? 'for_' and nodes.ptr[n].aux =? 2 and fact_mentions(MapWord(nodes.ptr[n].a) arena forbidden_field) {return false}
     let mask=isolation_children(k)
-    if mask <? 0 {return k =? 'lambda' or not fact_mentions(n arena)}
+    if mask <? 0 {return k =? 'lambda' or not fact_mentions(n arena forbidden_field)}
     if mask & 1 not=? 0 and not fact_arena_monotone_ast(MapWord(nodes.ptr[n].a) arena forbidden_field) {return false}
     if mask & 2 not=? 0 and not fact_arena_monotone_ast(MapWord(nodes.ptr[n].b) arena forbidden_field) {return false}
     if mask & 4 not=? 0 and not fact_arena_monotone_ast(MapWord(nodes.ptr[n].c) arena forbidden_field) {return false}

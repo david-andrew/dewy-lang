@@ -423,3 +423,197 @@ ks = counts.keys
 def test_module_dictionary_callback_parameter(compiler, tmp_path, body):
     check_case(compiler, tmp_path, MODULE_COUNTS + body + '\n', None,
                'cannot prove the key is in the dictionary')
+
+
+# A write through a place (`let r = @weights`) in the filling loop writes what it names, so
+# the loop no longer relates the two containers. Each is made before the loop or inside it.
+@pytest.mark.parametrize('inside', [False, True])
+@pytest.mark.parametrize('of, write', [
+    ('weights', 'r.clear()'), ('weights', 'r.remove(k);'), ('weights', 'r = []'),
+    ('weights', 'erase(@r)'), ('weights', 'let q = @r; q.clear()'), ('weights', 'defer r.clear()'),
+    ('weights', 'loop i in [0..2) { r.clear() }'),
+    ('names', 'r["extra"] = 1'), ('names', 'add(@r)'), ('names', 'defer { add(@r) }'),
+])
+def test_parallel_keys_written_through_a_place(compiler, tmp_path, of, write, inside):
+    place = f'let r = @{of}'
+    source = f'''
+erase = (@d:dict<string int>):>void => d.clear()
+add = (@d:dict<string int>):>void => {{ d["extra"] = 1 }}
+fill = (words:array<string>) => {{
+    let names:dict<string int> = []
+    let weights:dict<string int> = []
+    {'' if inside else place}
+    loop s in words {{
+        let k = s
+        names[k] = 1
+        weights[k] = 2
+        {place if inside else ''}
+        {write}
+    }}
+    loop k in names.keys {{ printl(weights[k]) }}
+}}
+main = () => fill(["a" "bb"])
+'''
+    check_case(compiler, tmp_path, source, None, 'cannot prove the key is in the dictionary')
+
+
+@pytest.mark.parametrize('fill, read, diagnostic', [
+    # (values that are keys, a queue of keys, a parallel array and an element's own fact)
+    ('let r = @seen; names["q{k}"] = k; seen[k] = 1; r.clear()',
+     'loop v in names.vals { printl(seen[v]) }', 'cannot prove the key is in the dictionary'),
+    ('let r = @seen; seen[k] = 1; queue.push(k); r.clear()',
+     'loop v in queue { printl(seen[v]) }', 'cannot prove the key is in the dictionary'),
+    ('let r = @queue; seen[k] = 1; queue.push(k); r.push("extra")',
+     'loop v in queue { printl(seen[v]) }', 'cannot prove the key is in the dictionary'),
+    ('let r = @queue; queue.push(k); others.push(k); r.clear()',
+     'loop i in [0..others.length) { printl(queue[i]) }', 'in bounds'),
+    ('let r = @spots; spots.push(0); r.push(7)',
+     'let one = [5]; loop i in spots { printl(one[i]) }', 'in bounds'),
+    ('let r = @spots; spots.push(0); r[0] = 7',
+     'let one = [5]; loop i in spots { printl(one[i]) }', 'in bounds'),
+])
+def test_filled_containers_written_through_a_place(compiler, tmp_path, fill, read, diagnostic):
+    source = f'''
+fill = (words:array<string>) => {{
+    let names:dict<string string> = []
+    let seen:dict<string int> = []
+    let queue:array<string> = []
+    let others:array<string> = []
+    let spots:array<int> = []
+    loop s in words {{
+        let k = s
+        {fill}
+    }}
+    {read}
+}}
+main = () => fill(["a" "bb"])
+'''
+    check_case(compiler, tmp_path, source, None, diagnostic)
+
+
+@pytest.mark.parametrize('write, expected', [
+    ('let r = @lists[k]; r.push(4)', '[3 4]\n[3 4]'),
+    ('let r = @lists[k]; if r.length >? 0 { r[0] = 9 }', '[9]\n[9]'),
+    ('let r = @lists; printl(r.length)', '1\n2\n[3]\n[3]'),
+])
+def test_parallel_keys_kept_by_a_place(compiler, tmp_path, write, expected):
+    source = f'''
+fill = (words:array<string>) => {{
+    let names:dict<string int> = []
+    let lists:dict<string array<int>> = []
+    loop s in words {{
+        let k = s
+        names[k] = 1
+        lists[k] = [3]
+        {write}
+    }}
+    loop k in names.keys {{ printl(lists[k]) }}
+}}
+main = () => fill(["a" "bb"])
+'''
+    check_case(compiler, tmp_path, source, expected, '')
+
+
+# Rows filled and read back by position: here every row's own length matters.
+@pytest.mark.parametrize('place, write', [
+    ('', 'let row = @rows[rows.length - 1]; row.clear()'),
+    ('', 'loop @row in rows { row.clear() }'),
+    ('let r = @rows', 'let row = @r[r.length - 1]; row.clear()'),
+    ('let r = @rows', 'r.push([])'),
+])
+def test_row_lengths_written_through_a_place(compiler, tmp_path, place, write):
+    source = f'''
+fill = (n:int) => {{
+    let rows:array<array<int>> = []
+    {place}
+    loop i in [0..n) {{
+        rows.push([i])
+        {write}
+    }}
+    loop row in rows {{ printl(row[0]) }}
+}}
+main = () => fill(3)
+'''
+    check_case(compiler, tmp_path, source, None, 'in bounds: `row[0]`')
+
+
+@pytest.mark.parametrize('place, write, expected', [
+    ('let q = @lists', 'let r = @q[k]; r.push(4)', '1\n1'),
+    ('let q = @lists', 'q[k].push(4)', '1\n1'),
+    ('', 'let r = @lists[k]; r.clear()', None),
+    ('let q = @lists', 'let r = @q[k]; r.clear()', None),
+    ('let q = @lists', 'q[k] = []', None),
+    ('let q = @lists', 'q["extra"] = []', None),
+])
+def test_entry_lengths_through_a_place(compiler, tmp_path, place, write, expected):
+    if expected is not None:
+        # (the entry is as sure to be there through either name)
+        read, setup = 'names.keys { printl(lists[k].length - 1)', 'names[k] = 1; lists[k] = [1]'
+    else:
+        read = 'lists.keys { printl(lists[k][0])'
+        setup = 'if not (k in? lists) { lists[k] = [] }; lists[k].push(1)'
+    source = f'''
+fill = (words:array<string>) => {{
+    let names:dict<string int> = []
+    let lists:dict<string array<int>> = []
+    {place}
+    loop s in words {{
+        let k = s
+        {setup}
+        {write}
+    }}
+    loop k in {read} }}
+}}
+main = () => fill(["a" "bb"])
+'''
+    check_case(compiler, tmp_path, source, expected, 'in bounds: `lists[k][0]`')
+
+
+# A growing arena whose elements hold positions in it, `children`: a name for an element may
+# write its other parts, but not that field, nor the arena itself.
+@pytest.mark.parametrize('write, expected', [
+    ('let d = @nodes[cur]; d.files += 10', '3 30'),
+    ('let d = @nodes[cur]; d.seen.push(1)', '3 0'),
+    ('let d = @nodes[cur]; let l = @d.seen; l.push(1)', '3 0'),
+    ('let d = @nodes[cur]; d.sizes["b"] = 99', '3 0'),
+    ('let d = @nodes[cur]; count(@d.files)', '3 3'),
+    ('let r = @nodes; let d = @r[cur]; d.files += 10', '3 30'),
+    ('let d = @nodes[cur]; d.children["b"] = 99', None),
+    ('let d = @nodes[cur]; d.children = ["b" -> 99]', None),
+    ('let d = @nodes[cur]; d = Dir[0 ["b" -> 99]]', None),
+    ('let d = @nodes[cur]; let c = @d.children; c["b"] = 99', None),
+    ('let d = @nodes[cur]; point(@d)', None),
+    ('let r = @nodes; let d = @r[cur]; d.children["b"] = 99', None),
+    ('defer { let d = @nodes[cur]; d.children["b"] = 99 }', None),
+    ('let r = @nodes; if r.length >? 1 { r.pop(); }', None),
+    ('let r = @stack; r.push(99)', None),
+])
+def test_arena_written_through_a_place(compiler, tmp_path, write, expected):
+    source = f'''
+Dir:type = [files:int children:dict<string int> = [] seen:array<int> = [] sizes:dict<string int> = []]
+count = (@n:int):>void => {{ n += 1 }}
+point = (@d:Dir):>void => {{ d.children["b"] = 99 }}
+walk = (names:array<string>) => {{
+    let nodes = [Dir[0]]
+    let stack:array<int> = [0]
+    loop name in names {{
+        if stack.length =? 0 {{ continue }}
+        let cur = stack[stack.length - 1]
+        if name =? "-" {{
+            {write}
+        }} else {{
+            if name not in? nodes[cur].children {{
+                let id = nodes.length
+                nodes.push(Dir[0])
+                nodes[cur].children[name] = id
+            }}
+            stack.push(nodes[cur].children[name])
+        }}
+    }}
+    let total = 0
+    loop d in nodes {{ total += d.files }}
+    printl("{{nodes.length}} {{total}}")
+}}
+main = () => walk(["a" "-" "b" "-" "-"])
+'''
+    check_case(compiler, tmp_path, source, expected, 'in bounds')
