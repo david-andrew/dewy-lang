@@ -15,10 +15,10 @@ from p"unit_ops.dewy" import (quantity_constant_fits quantity_int_promotes)
 from p"units.dewy" import (quantity_base)
 from p"poly_ops.dewy" import (poly_matches)
 from p"expression_types.dewy" import (ntype)
-from p"ast.dewy" import (nodes)
+from p"ast.dewy" import (NF_U64 has_flag nodes)
 from p"expr_cold_queries.dewy" import (intersection_within)
 from p"check.dewy" import (intersection_parts)
-from p"integer_conversions.dewy" import (int_widens)
+from p"integer_conversions.dewy" import (int_widens lit_fits)
 from p"callable_checks.dewy" import (fn_value_adapts fn_without_defaults)
 from p"checks_thin_expr.dewy" import (fixed_literal_ok nd_elem str_set_within union_within)
 from p"literal_context.dewy" import (finalize_literal is_lit lit_default)
@@ -249,6 +249,15 @@ num_join=(a0:int64 b0:int64):>int64=>$unsafe {
     0
 }
 
+# An integer literal too large for the fixed-width integer beside it: the join is int
+# when the width widens to it (0 otherwise, and the literal's own error stands). O(1).
+wide_literal_join=(lit:int64 other:int64 pos:int64):>int64=>$unsafe {
+    if nodes.ptr[lit].kind not=? 'int_lit' or types.ptr[other].kind not=? 'int_' or other =? T_MATH_INT or not dewy_at(pos) {return 0}
+    # (a negative literal beside an unsigned word stays the literal's error)
+    if lit_fits(lit other) or has_flag(lit NF_U64) or nodes.ptr[lit].ival <? 0 and not types.ptr[other].sign {return 0}
+    if not int_widens(other T_INT) {return 0}
+    T_INT
+}
 join_types=(a:int64 b:int64 pos:int64):>int64=>$unsafe {
     let np=nodes.ptr
     let tp=types.ptr
@@ -286,6 +295,16 @@ join_types=(a:int64 b:int64 pos:int64):>int64=>$unsafe {
     let lb=is_lit(b)
     # (two values of one number type, neither a literal: nothing to convert)
     if ta =? tb and not la and not lb and is_numeric(ta) and nodes.ptr[a].kind not=? 'str_lit' and nodes.ptr[b].kind not=? 'str_lit' {return ta}
+    # (`u * 65536` with `u:uint8`: the literal does not fit the operand's width, so both
+    # join as int, which Dewy's exact fixed-width arithmetic gives anyway)
+    if la not=? lb {
+        let wide=wide_literal_join(if la {a} else {b} if la {tb} else {ta} pos)
+        if wide >? 0 {
+            coerce(a wide);
+            coerce(b wide);
+            return wide
+        }
+    }
     if la and not lb and can_coerce(a ta tb) {
         coerce(a tb);
         return tb

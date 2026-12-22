@@ -3,7 +3,7 @@ from p"iterable_parameters.dewy" import (iterable_decl iterable_elem iterable_wr
 from p"narrowing_lifetimes.dewy" import (narrow_after_call narrow_after_expr narrow_any narrow_hooked narrow_watched)
 from p"unresolved_call_names.dewy" import (call_name_unknown)
 from p"binary_operator_checks.dewy" import (binary_rest)
-from p"coercion_queries.dewy" import (num_join)
+from p"coercion_queries.dewy" import (num_join wide_literal_join)
 from p"string_membership.dewy" import (binary_decimal binary_decimal_const binary_membership)
 from p"numeric_library_types.dewy" import (is_nd)
 from p"moved_argument_data.dewy" import (dewy_data_after_give)
@@ -1138,6 +1138,12 @@ xe_binary_slow=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
             }
         }
         if not a_literal and b_literal {h=xe_literal_hint(b ta op h)}
+        # (`u * 65536` with `u:uint8`: a literal past the width makes the operation int)
+        if bk =? 'int_lit' and h not=? 0 and h =? ta {
+            let wide=wide_literal_join(b h nodes.ptr[n].pos)
+            if wide >? 0 {h=wide}
+            np=nodes.ptr
+        }
         # (an n-dimensional array against, or times, an array written out)
         if bk =? 'array' and tk =? 'struct_' and (op =? 69 or op =? 70 or op =? 60) {h=binary_nd_hint(n ta h)}
         let tb0=XEWord(check_expr(b h))
@@ -1338,6 +1344,12 @@ xe_binary=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
                 let tk=tp[ta].kind
                 if (XEWord(np[a].flags) & 256) =? 0 and (tk =? 'int_' or tk =? 'float_') {
                     h=ta
+                    if np[b].kind =? 'int_lit' and tk =? 'int_' {
+                        # (`u * 65536` with `u:uint8`: a literal past the width makes the operation int)
+                        let wide=wide_literal_join(b ta np[n].pos)
+                        if wide >? 0 {h=wide}
+                        np=nodes.ptr
+                    }
                     if (op_q & 255) >=? 69 and np[b].kind =? 'int_lit' {
                         if XE_BIN_OK[((np + a) as ptr<uint8>)[0]] =? uint8(2) {h=xe_binary_cmp_hint(a b h); np=nodes.ptr}
                     }
