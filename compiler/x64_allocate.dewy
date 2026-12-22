@@ -3275,8 +3275,14 @@ allocate_release=():>void=>$unsafe {
                                 if l_ok {
                                     let mid_ok=true
                                     loop k in [pos + 1..lp) {
-                                        let kop=(xr_code + k)[0].op
+                                        let kins=xr_code + k
+                                        let kop=kins[0].op
                                         if kop not=? 'nop' and kop not=? 'iconst' and kop not=? 'fconst' {mid_ok=false; break}
+                                        # (a constant written to fd itself, `t = -2` between the
+                                        # copy `p = t` and `t = -p`, lands in the register v
+                                        # shares with fd while v still holds the copy)
+                                        let kd=XWord(kins[0].dst)
+                                        if kop not=? 'nop' and (kd =? fd or kd >=? 0 and vloc[kd] =? r) {mid_ok=false; break}
                                     }
                                     if mid_ok {
                                         vloc[v] = r
