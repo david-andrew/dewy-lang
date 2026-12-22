@@ -5,7 +5,7 @@ import subprocess
 import pytest
 
 from tests.support import ROOT, compiler  # noqa: F401
-from tests.test_selfhost_opt_cleanup import decode_source
+from tests.test_selfhost_opt_cleanup import IR_DOUBLE, decode_source
 from tests import leaf_oracle
 from tests.waiting import patience
 
@@ -21,7 +21,8 @@ def build_run(compiler, directory, extension, driver, release):
         if extension == 'jo':
             text = text.replace(".dewy'", ".jo'")
         (directory / f'{stem}.{extension}').write_text(text)
-    imports = ''.join(f"use '{stem}.{extension}'\n" for stem in MODULES)
+    (directory / 'ir.dewy').write_text(IR_DOUBLE)
+    imports = "use 'ir.dewy'\n" + ''.join(f"use '{stem}.{extension}'\n" for stem in MODULES)
     source, binary = directory / 'driver.jo', directory / 'driver'
     source.write_text(imports + driver)
     built = subprocess.run([compiler, 'build', source, '-o', binary,
@@ -34,7 +35,6 @@ def build_run(compiler, directory, extension, driver, release):
 
 
 DRIVER = r'''
-ir: IrFn
 const VI = 0
 const M_INDEX = 128
 cache_values = fill(0, 256)
@@ -53,13 +53,10 @@ run = (code: Ins[], nv: int, policy: int = 0, raw: bool = false):
     opt_kc_reg = data(cache_regs)
     opt_kc_epoch = data(cache_epochs)
     opt_kc_fn += 1
-    opt_use_values = &opt_use_tuple as *int
     before = ir
-    opt_ir = &ir
     opt_args = data(ir.args)
     opt_vtypes = data(ir.vtypes)
     opt_input_count = ir.code.len()
-    opt_working = &opt_working_storage as *Ins
     opt_rewrite()
     assert(before.code.len() == code.len() and before.vtypes.len() == nv, "borrowed input snapshot")
     assert(o_regs == data(o_reg_storage), "fresh register view")
@@ -71,7 +68,6 @@ run = (code: Ins[], nv: int, policy: int = 0, raw: bool = false):
     loop a in ir.args: print("a {a}")
 
 main = ():
-    opt_ir = &ir
     opt_args = data(ir.args)
     opt_vtypes = data(ir.vtypes)
     opt_input_count = ir.code.len()
@@ -79,7 +75,6 @@ main = ():
     opt_args = data(ir.args)
     opt_decode = o_decode
     opt_operands = data(ir_operand_layout)
-    opt_use_values = &opt_use_tuple as *int
     # Every descriptor and exceptional operand form, independently decoded.
     loop tag in [0..int(Op.findb) + 1):
         assert(ow_boolean_tag(tag) == o_boolean_op(Op(tag)), "boolean tag ABI")

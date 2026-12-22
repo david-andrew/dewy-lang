@@ -9,9 +9,11 @@ from tests.waiting import patience
 
 pytestmark = pytest.mark.nightly
 
+# (ir.dewy's current function, which the optimizer reads, without the rest of that module)
+IR_DOUBLE = 'from p"ir_types.dewy" import (IrFn)\nlet ir:IrFn=IrFn()\n'
+
 
 DRIVER = r'''
-ir: IrFn
 
 run = (code: Ins[], nv: int, native: bool = true) -> Ins[]:
     ir = IrFn(code=code, vtypes=fill(i8(VI), nv), args=[i32(2), i32(3), i32(4)])
@@ -34,7 +36,6 @@ run = (code: Ins[], nv: int, native: bool = true) -> Ins[]:
         o_reg_storage[v].stable = o_reg_storage[v].ndef == 1
     o_fact_scope.resize(nv * 2)
     o_fact_nbr.resize(nv * 2)
-    opt_ir = &ir
     opt_args = data(ir.args)
     opt_vtypes = data(ir.vtypes)
     opt_input_count = ir.code.len()
@@ -64,7 +65,6 @@ run = (code: Ins[], nv: int, native: bool = true) -> Ins[]:
     result
 
 main = ():
-    opt_ir = &ir
     opt_args = data(ir.args)
     opt_vtypes = data(ir.vtypes)
     opt_input_count = ir.code.len()
@@ -173,7 +173,8 @@ def test_opt_cleanup_twins(compiler, tmp_path, release):  # noqa: F811
             if extension == 'jo':
                 text = text.replace(".dewy'", ".jo'")
             (tmp_path / f'{stem}.{extension}').write_text(text)
-        imports = ''.join(f"use '{stem}.{extension}'\n" for stem in (
+        (tmp_path / 'ir.dewy').write_text(IR_DOUBLE)
+        imports = "use 'ir.dewy'\n" + ''.join(f"use '{stem}.{extension}'\n" for stem in (
             'ir_types', 'ir_operands', 'opt_workspace', 'opt_cleanup'))
         source, binary = tmp_path / 'driver.jo', tmp_path / 'driver'
         source.write_text(imports + '\nconst VI = 0\nconst M_INDEX = 128\n'

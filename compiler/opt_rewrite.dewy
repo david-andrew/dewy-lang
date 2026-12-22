@@ -1,8 +1,9 @@
 $runtime_checks
 
 from p"ir_types.dewy" import (Op Ins IrFn)
+from p"ir.dewy" import (ir)
 from p"opt_workspace.dewy" import (
-    OptReg OptFlow OptScope OptControl AvailableValue FastLoad opt_args opt_checked_flags opt_vtypes opt_input_count opt_nparams opt_raw_mem opt_allow_cse opt_global_add_ok opt_release_mode opt_empty_str_off opt_fast_nv opt_has_loops opt_has_big_loop_const opt_has_vec_cand opt_has_float_op fl_has_const_div opt_ir ht_entries ht_mask ht_storage lp_defs
+    OptReg OptFlow OptScope OptControl AvailableValue FastLoad opt_args opt_checked_flags opt_vtypes opt_input_count opt_nparams opt_raw_mem opt_allow_cse opt_global_add_ok opt_release_mode opt_empty_str_off opt_fast_nv opt_has_loops opt_has_big_loop_const opt_has_vec_cand opt_has_float_op fl_has_const_div ht_entries ht_mask ht_storage lp_defs
     lp_first lp_kills lp_limit lp_next lp_open lp_parent o_capacity o_count o_cse o_dead_first
     o_dead_limit o_dead_start o_depth o_epoch o_fact_nbr o_fact_scope o_flow o_flow_at
     o_flow_at_storage o_flow_count o_flow_dead o_flow_depth o_flow_level o_flow_open
@@ -22,9 +23,9 @@ OptIndex:type=int32<overflow='wrap'>
 const OW_MIN_INT:int64=-9223372036854775807 - 1
 
 ow_vreg=(ty:int64):>int64=>$unsafe {
-    opt_ir[0].vtypes.push(int8(ty))
-    opt_vtypes=opt_ir[0].vtypes.ptr
-    (OptWord(opt_ir[0].vtypes.length) - OptWord(int64(1)))
+    ir.vtypes.push(int8(ty))
+    opt_vtypes=ir.vtypes.ptr
+    (OptWord(ir.vtypes.length) - OptWord(int64(1)))
 }
 
 ow_vtype=(v:int64):>int64=>$unsafe {
@@ -41,23 +42,23 @@ ow_is_kv=(v:int64):>bool=>$unsafe {
 
 ow_k_vreg_slow=(v:int64 slot:int64):>int64=>$unsafe {
     if slot <? -999999 {return ow_k_vreg_slow(0 0)}
-    let d=opt_ir[0].vtypes.length
-    opt_ir[0].vtypes.push(int8(3))
-    opt_vtypes=opt_ir[0].vtypes.ptr
-    let old=opt_ir[0].kval.length
+    let d=ir.vtypes.length
+    ir.vtypes.push(int8(3))
+    opt_vtypes=ir.vtypes.ptr
+    let old=ir.kval.length
     if old <=? d {
         let need=d + 1
-        let kp=opt_ir[0].kval.ptr
+        let kp=ir.kval.ptr
         if kp =? (uint64(0) as ptr<int64>) or (kp - 3)[0] not=? 1 or (kp - 3)[2] <? need {
-            opt_ir[0].kval.reserve(max(need opt_ir[0].kval.cap() * 2))
-            kp=opt_ir[0].kval.ptr
+            ir.kval.reserve(max(need ir.kval.cap() * 2))
+            kp=ir.kval.ptr
         }
         if d >? old {mem_set((kp + old) as ptr<uint8> 0 (d - old) * 8)}
         let kh=kp - 3
         kh[1]=need
         kp[d]=v
     } else {
-        opt_ir[0].kval[d]=v
+        ir.kval[d]=v
     }
     opt_kc_epoch[slot]=opt_kc_fn
     opt_kc_val[slot]=v
@@ -1088,7 +1089,7 @@ ow_ins_wmask=(ins:ptr<Ins> constants:ptr<int64> nkv:int64):>uint8=>$unsafe {
 ow_build_wmask=():>void=>$unsafe {
     if o_reg_count <? -999999 {ow_build_wmask(); return}
     o_wmask_ready=true
-    let nv=opt_ir[0].vtypes.length
+    let nv=ir.vtypes.length
     if nv <=? 0 {o_wmask_nv=0; return}
     if o_wmask.length <? nv {
         if o_wmask.cap() <? nv {o_wmask.reserve(nv)}
@@ -1098,8 +1099,8 @@ ow_build_wmask=():>void=>$unsafe {
     mem_set(wmp 63 nv)
     loop p in [0..opt_nparams) {wmp[p]=uint8(0)}
     o_wmov.clear()
-    let nkv=opt_ir[0].kval.length
-    let constants=opt_ir[0].kval.ptr
+    let nkv=ir.kval.length
+    let constants=ir.kval.ptr
     loop v in [0..nkv) {
         if ow_is_kv(v) {wmp[v]=ow_const_wmask(constants[v])}
     }
@@ -1521,7 +1522,7 @@ let o_sel_q:array<int32>=[]
 # o_sel_bad[v]: bit 0 = bad0 (unsafe at base offset 0), bit 1 = bad24 (unsafe after +24).
 ow_sel_build_bad=():>void=>$unsafe {
     o_sel_bad_ready=true
-    let nv:OptWord=opt_ir[0].vtypes.length
+    let nv:OptWord=ir.vtypes.length
     let n:OptWord=opt_input_count
     if nv <=? 0 {return}
     if o_sel_bad.length <? nv {
@@ -3097,15 +3098,15 @@ fl_straight_bin_cold=(p_ins:ptr<Ins> w_ins:ptr<Ins> regs:ptr<OptReg> a:int64 b:i
 let opt_no_fast_straight=false
 # Fast in-place default-mode optimizer for straight-line functions (no loops).
 opt_fast_straight=():>void=>$unsafe {
-    opt_args=opt_ir[0].args.ptr
-    opt_vtypes=opt_ir[0].vtypes.ptr
-    opt_fast_nv=opt_ir[0].vtypes.length
-    opt_input_count=opt_ir[0].code.length
-    opt_nparams=opt_ir[0].nparams
-    opt_raw_mem=opt_ir[0].raw_mem
+    opt_args=ir.args.ptr
+    opt_vtypes=ir.vtypes.ptr
+    opt_fast_nv=ir.vtypes.length
+    opt_input_count=ir.code.length
+    opt_nparams=ir.nparams
+    opt_raw_mem=ir.raw_mem
     opt_has_big_loop_const=false
     let ncode=opt_input_count
-    let input=opt_ir[0].code.ptr
+    let input=ir.code.ptr
     opt_input=input
     let dec=opt_decode
     let regs=o_regs
@@ -3125,8 +3126,8 @@ opt_fast_straight=():>void=>$unsafe {
     loop p in [0..opt_nparams) {
         regs[p].ndef=1
     }
-    let constants=opt_ir[0].kval.ptr
-    loop v in [0..opt_ir[0].kval.length) {
+    let constants=ir.kval.ptr
+    loop v in [0..ir.kval.length) {
         if int64(vt[v]) =? 3 {
             regs[v].ndef=1
             regs[v].constant=true
@@ -3549,7 +3550,7 @@ opt_fast_straight=():>void=>$unsafe {
         p_ins+=1
     }
     # Pass 3: in-place backward DCE (and mark sole-use movs when deferring compaction to backend analysis).
-    let defer_ba=ba_fuse_enabled and opt_ir[0].fn_index >=? 0
+    let defer_ba=ba_fuse_enabled and ir.fn_index >=? 0
     let any_nop=false
     let b_ins=w_ins - 1
     loop b_ins >=? input {
@@ -3578,20 +3579,20 @@ opt_fast_straight=():>void=>$unsafe {
         b_ins-=1
     }
     # Pass 4: compaction + mov retargeting (deferred into backend_analyze_straight when active).
-    ba_no_loops_fn=opt_ir[0].fn_index
+    ba_no_loops_fn=ir.fn_index
     if defer_ba {
         if w_ins >? input {
-            __set_len(opt_ir[0].code (OptWord(w_ins as int64) - OptWord(input as int64)) // size_of<Ins>)
+            __set_len(ir.code (OptWord(w_ins as int64) - OptWord(input as int64)) // size_of<Ins>)
             if any_nop or any_mov {
-                ba_defer_compact_fn=opt_ir[0].fn_index
+                ba_defer_compact_fn=ir.fn_index
                 ba_defer_any_mov=any_mov
                 ba_defer_checked_flags=opt_checked_flags
             }
-        } else {opt_ir[0].code.clear()}
+        } else {ir.code.clear()}
         return
     }
     if not any_nop and not any_mov {
-        if w_ins >? input {__set_len(opt_ir[0].code (OptWord(w_ins as int64) - OptWord(input as int64)) // size_of<Ins>)} else {opt_ir[0].code.clear()}
+        if w_ins >? input {__set_len(ir.code (OptWord(w_ins as int64) - OptWord(input as int64)) // size_of<Ins>)} else {ir.code.clear()}
         return
     }
     if w_ins >? input {
@@ -3620,8 +3621,8 @@ opt_fast_straight=():>void=>$unsafe {
             if wp not=? jp {wp[0]=jp[0]}
             wp+=1; jp+=1
         }
-        __set_len(opt_ir[0].code (OptWord(wp as int64) - OptWord(input as int64)) // size_of<Ins>)
-    } else {opt_ir[0].code.clear()}
+        __set_len(ir.code (OptWord(wp as int64) - OptWord(input as int64)) // size_of<Ins>)
+    } else {ir.code.clear()}
 }
 
 let fl_cache_p:ptr<FastLoad>=$unsafe (uint64(0) as ptr<FastLoad>)
@@ -3684,18 +3685,18 @@ fl_grow_blk=():>void=>$unsafe {
 # Fast in-place default-mode optimizer for loop functions; split into compact
 # single-responsibility passes so each hot loop stays register-resident.
 fl_pass1=():>void=>$unsafe {
-    opt_args=opt_ir[0].args.ptr
-    opt_vtypes=opt_ir[0].vtypes.ptr
-    opt_fast_nv=opt_ir[0].vtypes.length
-    opt_input_count=opt_ir[0].code.length
-    opt_nparams=opt_ir[0].nparams
-    opt_raw_mem=opt_ir[0].raw_mem
+    opt_args=ir.args.ptr
+    opt_vtypes=ir.vtypes.ptr
+    opt_fast_nv=ir.vtypes.length
+    opt_input_count=ir.code.length
+    opt_nparams=ir.nparams
+    opt_raw_mem=ir.raw_mem
     opt_has_big_loop_const=false
     opt_has_vec_cand=false
     opt_has_float_op=false
     fl_has_const_div=false
     let ncode=opt_input_count
-    let input=opt_ir[0].code.ptr
+    let input=ir.code.ptr
     opt_input=input
     let dec=opt_decode
     let regs=o_regs
@@ -3706,8 +3707,8 @@ fl_pass1=():>void=>$unsafe {
         regs[p].ndef=nd
         regs[p].stable=(nd =? 1)
     }
-    let constants=opt_ir[0].kval.ptr
-    loop v in [0..opt_ir[0].kval.length) {
+    let constants=ir.kval.ptr
+    loop v in [0..ir.kval.length) {
         if int64(vt[v]) =? 3 {
             regs[v].ndef=(OptIndex(regs[v].ndef) + OptIndex(1))
             regs[v].stable=true
@@ -4979,7 +4980,7 @@ fl_compact_mov=(input:ptr<Ins> wp:ptr<Ins> w:OptWord cur_p:ptr<Ins>):>bool=>$uns
 }
 
 fl_pass4_compact=(used:int64):>void=>$unsafe {
-    if used <=? 0 {opt_ir[0].code.clear(); return}
+    if used <=? 0 {ir.code.clear(); return}
     let input=opt_input
     let dec=opt_decode
     if fl_blk_cap_g <? 256 or fl_blk_kind.length <? fl_blk_start.length {fl_ensure_blk()}
@@ -5049,7 +5050,7 @@ fl_pass4_compact=(used:int64):>void=>$unsafe {
         if wp not=? cur_p {wp[0]=cur_p[0]}
         wp+=1; w+=1
     }
-    __set_len(opt_ir[0].code w)
+    __set_len(ir.code w)
 }
 
 fl_div_kconst=(@out:array<Ins> v:int64 loop_depth:OptWord):>int64=>$unsafe {
@@ -5068,7 +5069,7 @@ fl_div_bin=(@out:array<Ins> op:Op d:int64 a:int64 b:int64):>int64=>{
 fl_div_nonneg=(out:array<Ins> v0:int64):>bool=>$unsafe {ow_nonnegative_in(out.ptr out.length v0)}
 
 fl_expand_const_divs=():>void=>$unsafe {
-    let code=opt_ir[0].code
+    let code=ir.code
     let n=code.length
     let out:array<Ins>=[]
     out.reserve(n + 32)
@@ -5208,8 +5209,8 @@ fl_expand_const_divs=():>void=>$unsafe {
         }
         out.push(ins)
     }
-    opt_ir[0].code=out
-    opt_vtypes=opt_ir[0].vtypes.ptr
+    ir.code=out
+    opt_vtypes=ir.vtypes.ptr
 }
 
 # Fast in-place default-mode optimizer for loop functions; multi-instruction
@@ -5224,14 +5225,14 @@ opt_fast_loop=():>void=>$unsafe {
 
 opt_rewrite=():>void=>$unsafe {
     o_nonnegative_remainder=-1
-    opt_args=opt_ir[0].args.ptr
-    opt_vtypes=opt_ir[0].vtypes.ptr
-    opt_fast_nv=opt_ir[0].vtypes.length
-    opt_input_count=opt_ir[0].code.length
-    opt_nparams=opt_ir[0].nparams
-    opt_raw_mem=opt_ir[0].raw_mem
+    opt_args=ir.args.ptr
+    opt_vtypes=ir.vtypes.ptr
+    opt_fast_nv=ir.vtypes.length
+    opt_input_count=ir.code.length
+    opt_nparams=ir.nparams
+    opt_raw_mem=ir.raw_mem
     if not opt_allow_cse and not opt_no_fast_straight {
-        let input0=opt_ir[0].code.ptr
+        let input0=ir.code.ptr
         let has_loop=false
         loop pos in [0..opt_input_count) {
             if input0[pos].op =? 'loop' {has_loop=true; break}
@@ -5244,7 +5245,7 @@ opt_rewrite=():>void=>$unsafe {
     }
     # The outer transfer uses slot 0. Strength reduction uses slot 1 with
     # simplification disabled, so a nested transfer never needs a third slot.
-    let nv=opt_ir[0].vtypes.length
+    let nv=ir.vtypes.length
     if o_fact_scope.length <? nv * 2 {
         let nf=nv * 2
         if o_fact_scope.cap() <? nf {o_fact_scope.reserve(nf)}
@@ -5262,8 +5263,8 @@ opt_rewrite=():>void=>$unsafe {
     o_wmask_nv=0
     # constant vregs: one canonical vreg per value
     ow_kmap_reset(64)
-    let constants=opt_ir[0].kval.ptr
-    loop v in [0..opt_ir[0].kval.length) {
+    let constants=ir.kval.ptr
+    loop v in [0..ir.kval.length) {
         if ow_is_kv(v) {
             regs0[v].ndef=(OptIndex(regs0[v].ndef) + OptIndex(1))
             regs0[v].stable=true
@@ -5303,7 +5304,7 @@ opt_rewrite=():>void=>$unsafe {
     # One dispatch supplies operand uses, structured-loop facts, definitions,
     # and memory invalidation. Do not reconstruct a general operand view and
     # redispatch the same operation separately for each consumer.
-    let input=opt_ir[0].code.ptr
+    let input=ir.code.ptr
     opt_input=input
     let working=opt_working
     let regs=o_regs

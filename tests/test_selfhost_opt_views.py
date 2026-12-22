@@ -10,7 +10,6 @@ pytestmark = pytest.mark.nightly
 
 
 DRIVER = r'''
-ir: IrFn
 const VI = 0
 const M_INDEX = 128
 cache_values = fill(0, 256)
@@ -23,9 +22,6 @@ main = ():
     opt_kc_val = data(cache_values)
     opt_kc_reg = data(cache_regs)
     opt_kc_epoch = data(cache_epochs)
-    opt_use_values = &opt_use_tuple as *int
-    opt_working = &opt_working_storage as *Ins
-    opt_ir = &ir
     # Rebind after both growing and shrinking the current function. A call
     # must rewrite its argument span without changing an earlier IR snapshot.
     loop count in [4, 256, 4]:

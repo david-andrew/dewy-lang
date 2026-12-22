@@ -1,7 +1,8 @@
 $runtime_checks
 
+from p"ir.dewy" import (ir)
 from p"opt_workspace.dewy" import (
-    opt_allow_cse opt_args opt_has_loops opt_math_rel_lf opt_rc_dec_lf opt_rc_inc_lf opt_vtypes opt_ir o_dead_first o_dead_limit o_fact_nbr o_fact_scope o_flow o_flow_at o_reg_count
+    opt_allow_cse opt_args opt_has_loops opt_math_rel_lf opt_rc_dec_lf opt_rc_inc_lf opt_vtypes o_dead_first o_dead_limit o_fact_nbr o_fact_scope o_flow o_flow_at o_reg_count
     o_reg_storage o_regs opt_checked_flags opt_decode opt_operands
 )
 from p"ir_types.dewy" import (Op Ins IrFn IrUsePlan)
@@ -74,9 +75,9 @@ oc_has_use=(ins:ptr<Ins> v:int64):>bool=>$unsafe {
     false
 }
 oc_tmp=():>int64=>$unsafe {
-    let d=opt_ir[0].vtypes.length
-    opt_ir[0].vtypes.push(int8(0))
-    opt_vtypes=opt_ir[0].vtypes.ptr
+    let d=ir.vtypes.length
+    ir.vtypes.push(int8(0))
+    opt_vtypes=ir.vtypes.ptr
     if (o_reg_count <=? d) {
         o_reg_storage.resize((OptWord(d) + OptWord(int64(1))))
         o_regs=o_reg_storage.ptr
@@ -348,15 +349,15 @@ opt_cleanup=(code:ptr<Ins> count:int64):>array<Ins>=>$unsafe {
 }
 
 opt_cleanup_ir=(code:ptr<Ins> count:int64):>void=>$unsafe {
-    let sp0=opt_ir[0].code.ptr
+    let sp0=ir.code.ptr
     if sp0 =? (uint64(0) as ptr<Ins>) or ((sp0 as ptr<int64>) - 3)[0] not=? 1 {
-        opt_ir[0].code=[]
-        if count >? 0 {opt_ir[0].code.reserve(count)}
-    } else if opt_ir[0].code.cap() <? count {
-        opt_ir[0].code.reserve(count)
+        ir.code=[]
+        if count >? 0 {ir.code.reserve(count)}
+    } else if ir.code.cap() <? count {
+        ir.code.reserve(count)
     }
-    if count >? 0 {__set_len(opt_ir[0].code count)}
-    opt_cleanup_buf(@opt_ir[0].code code count)
+    if count >? 0 {__set_len(ir.code count)}
+    opt_cleanup_buf(@ir.code code count)
 }
 
 let oc_sb_pos:array<int32>=[]
@@ -1922,7 +1923,7 @@ opt_bool_branch_fold_run=(@ir:IrFn n:OptWord nv:OptWord dec_p:ptr<int64> start_i
 
 oc_retarget_block=(out:ptr<Ins> last_end_start:OptWord used:OptWord t:int64 d:int64):>bool=>$unsafe {
     if used <? -999999 {return oc_retarget_block(out 0 0 0 0)}
-    if last_end_start >=? used or used - last_end_start >? 96 or t <? opt_ir[0].nparams or out[used - 1].op not=? 'end' {return false}
+    if last_end_start >=? used or used - last_end_start >? 96 or t <? ir.nparams or out[used - 1].op not=? 'end' {return false}
     let sop=out[last_end_start].op
     if sop not=? 'block' and sop not=? 'if_' {return false}
     let scan=last_end_start
@@ -2026,7 +2027,7 @@ opt_cleanup_buf=(@storage:array<Ins> code:ptr<Ins> count:int64):>void=>$unsafe {
         if op not=? 'mov' {last_pure_dst=(- 1)}
         if cse_on and op =? 'ret' {
             let rv=int64(cur[0].a)
-            let ir_ret=int64(opt_ir[0].ret)
+            let ir_ret=int64(ir.ret)
             loop used >? 0 {
                 let ep=out + (used - 1)
                 let et=oc_tag(ep)
@@ -2339,12 +2340,11 @@ opt_dead_rc_elide=():>bool=>$unsafe {
     let dec_lf=opt_rc_dec_lf
     let mi_rel_lf=opt_math_rel_lf
     if inc_lf <? 0 or (dec_lf <? 0 and mi_rel_lf <? 0) {return false}
-    let ir=opt_ir
-    let n=OptWord(ir[0].code.length)
-    let nv=OptWord(ir[0].vtypes.length)
+    let n=OptWord(ir.code.length)
+    let nv=OptWord(ir.vtypes.length)
     if n <? 4 or nv <=? 0 {return false}
-    let cp=ir[0].code.ptr
-    let args=ir[0].args.ptr
+    let cp=ir.code.ptr
+    let args=ir.args.ptr
     let dec=opt_decode
     let ops=opt_operands
     # Quick demand check: skip unless function has both a retain and a pure release.
@@ -2392,11 +2392,11 @@ opt_dead_rc_elide=():>bool=>$unsafe {
         uf[v]=int32<overflow='wrap'>(v)
         v2c[v]=int32(-1)
     }
-    let npar=OptWord(ir[0].nparams)
+    let npar=OptWord(ir.nparams)
     loop v in [OptWord(0)..min(npar nv)) {obs[v]=uint8(1)}
-    let vt=ir[0].vtypes.ptr
-    let nk=OptWord(ir[0].kval.length)
-    let kv=if nk >? 0 {ir[0].kval.ptr} else {uint64(0) as ptr<int64>}
+    let vt=ir.vtypes.ptr
+    let nk=OptWord(ir.kval.length)
+    let kv=if nk >? 0 {ir.kval.ptr} else {uint64(0) as ptr<int64>}
     loop v in [OptWord(0)..min(nk nv)) {
         if OptWord(vt[v]) =? 3 {
             let val=kv[v]

@@ -10,8 +10,7 @@ pytestmark = pytest.mark.nightly
 COMPILER = Path(__file__).resolve().parents[1] / "compiler"
 # Keep overloads separately. A new body in an existing bridge file needs review too.
 BRIDGES = {
-    "main": ("Adapt the no-argument versioning callback, bind the optimizer's working storage and the node store by address "
-             "and enter the Dewy CLI.", "driver_version opt_bind_addresses main"),
+    "main": ("Adapt the no-argument versioning callback and enter the Dewy CLI.", "driver_version main"),
 }
 
 
