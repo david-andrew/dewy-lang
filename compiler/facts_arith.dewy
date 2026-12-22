@@ -11,7 +11,7 @@ from p"exact_fact_transfer.dewy" import (exact_unsigned_fact)
 from p"expr.dewy" import (CV IN)
 from p"facts.dewy" import (FACT_SEARCH_LIMIT fact_search_predicate FactDifference FactState fact_shared_literals fact_sum_operand fact_terms)
 from p"facts_values.dewy" import (fact_domain fact_literal fact_type fact_unmodeled fact_project)
-from p"facts_compare.dewy" import (FACT_GUARDED_DIFFERENCE fact_compare fact_open_endpoint fact_shortest fact_sum_rows fact_add_fits)
+from p"facts_compare.dewy" import (FACT_GUARDED_DIFFERENCE fact_guarded_arith fact_compare fact_open_endpoint fact_shortest fact_sum_rows fact_add_fits)
 from p"facts_guards.dewy" import (fact_call_facts_on)
 from p"facts_lengths.dewy" import (fact_difference)
 from p"facts_index_writes.dewy" import (fact_constant fact_new fact_set_bound)
@@ -433,15 +433,15 @@ fact_arith_plus_sym=(@s:FactState n:ArithWord a:ArithWord b:ArithWord x:FactBoun
 fact_arithmetic=(@s:FactState n:ArithWord op:Tok a:ArithWord b:ArithWord):>ArithWord=>$unsafe {
     if fact_type(ntype(n)) =? T_U64 {return exact_unsigned_fact(@s n op a b)}
     if op =? 'minus' and a not=? 0 and a =? b {return fact_constant(@s 0)}
-    # Exact subtraction is deterministic for the same two evaluated values.
-    # Neither a written operand nor a joined projection can stand in for
-    # the old term. One indexed lookup, only for exact differences.
-    if op =? 'minus' and a >? 0 and b >? 0 and ntype(n) =? T_MATH_INT {
+    # An exact sum or difference is deterministic for the same two evaluated values
+    # (fact_guard_arith indexed a compared one). Neither a written operand nor a joined
+    # projection can stand in for the old term. One indexed lookup.
+    if (op =? 'minus' or op =? 'plus') and a >? 0 and b >? 0 and fact_guarded_arith(n) {
         let i=fact_projection_find_ref(@s a FACT_GUARDED_DIFFERENCE false)
         if i >=? 0 {
             let prior=s.projections.ptr[i].value
             let term=fact_terms.ptr[prior]
-            if term.op =? 'minus' and term.a =? a and term.b =? b {return prior}
+            if term.op =? op and term.a =? a and term.b =? b and fact_type(ntype(ArithWord(term.origin))) =? fact_type(ntype(n)) {return prior}
         }
     }
     let x=fact_bound_ref(@s a)
