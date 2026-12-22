@@ -7347,6 +7347,20 @@ rd_dc_keyword_in_statement=(@reader_ctx:ParserContext at:int64):>void=>$unsafe {
     }
 }
 
+# (`[a:int end:int]`, `[a=1 end=x]`: a reserved word as a field's name, on the unread
+# statement's first line; rs_dewy_reserved_name says so). O(line).
+rd_dc_reserved_member=(@reader_ctx:ParserContext at:int64):>void=>$unsafe {
+    let k:int64=at
+    loop (reader_ctx.tokens[k].kind not=? 'eof') and (k =? at or not reader_ctx.tokens[k].newline) {
+        let t=reader_ctx.tokens[k]
+        let next=reader_ctx.tokens[k + 1].symbol
+        if t.kind =? 'identifier' and (next =? 'colon' or next =? 'assign') and rd_dn_reserved(@reader_ctx int64<overflow='wrap'>(t.name)) {
+            rs_dewy_reserved_name(rd_name_of(@reader_ctx int64<overflow='wrap'>(t.name)) rd_mkpos(reader_ctx.file t.start));
+        }
+        k = k + 1
+    }
+}
+
 # A builtin type another language spells w, as Dewy does ("" for others).
 rd_dc_foreign_type=(@reader_ctx:ParserContext w:string):>string=>$unsafe {
     if ((w =? "int") or (w =? "i64")) {
@@ -15722,6 +15736,7 @@ rd_dc_unread=(@reader_ctx:ParserContext at:int64):>void=>$unsafe {
             }
         }
     }
+    rd_dc_reserved_member(@reader_ctx at);
     if reader_ctx.reader.dn_in_interpolation >? 0 {
         rs_fatal(rd_mkpos(reader_ctx.file reader_ctx.tokens[at].start) "could not parse this string interpolation (`\{...}` in a string holds an expression: write `\\\{` and `\\\}` for literal braces, or use a raw string `r'...'`)");
     }
