@@ -11,10 +11,10 @@ day; keep it under 150 lines. Accepted designs live in [docs/design](docs/design
 |---|---|---|
 | Acceptance ladder, design surface | 189/189 (+1 held on D40) | all |
 | Tier-4 flagship programs (1–5k lines each) | 7/7 pass | all pass |
-| No traps by default | census 1,702 sites (12-21, `tools/compiler/census.py`; 248 only in intended-panic tests), down from 1,864 (12-17), 2,073 (11-21) and 3,600 (10-26) | ordinary code proves without opt-ins |
+| No traps by default | census 1,568 sites (12-21, `tools/compiler/census.py`), down from 1,702 (12-21 a.m.), 1,864 (12-17), 2,073 (11-21) and 3,600 (10-26) | ordinary code proves without opt-ins |
 | Compile throughput, single thread, default build, every processed line | flagships 701k lines/s total (12-06, moonshot slices) | 200–250k on every flagship |
 | Hello-world compile | 7.5 ms (instruction-derived) | ≤20 ms |
-| Kernels vs C -O2 (time, default, `bench` on redfox) | 21 of 32 at ≤1.2× (12-09, 1c4703b4b); worst lz_compress 1.76×, graph 1.57×, priority_queue 1.43×, push 1.36×, arena 1.33× | ≤1.2× |
+| Kernels vs C -O2 (time, default, `bench` on redfox) | 24 of 34 at ≤1.2× (12-21); worst lz 1.93×, generator_zip 1.76×, graph 1.68×, priority_queue 1.45× (push fixed since, b193) | ≤1.2× |
 | Quick / full suite | about 25 s / about 9.5 min at 4 workers | ≤30 s / ≤5 min |
 
 Ladder: `python3 -m tools.core ladder` (`tests/ladder/ladder.json`). Compile:
@@ -38,7 +38,7 @@ changes. Wall clock only on a quiet pinned machine or a CI runner. Kernels:
 3. **Self-hosting** ([readiness](docs/design/self_hosting.md)): milestones 1 and 3
    done 11-24: Dewy runs the driver and every subsystem walk; the 609 frozen twins are
    deleted and the compiler bootstraps from C through the pinned source capsule
-   (`bootstrap-seed/`). Jo keeps 9 live modules (12-21: 83 moved; remaining: x64, prelude, ast/types/util (hot accessors), lower/expr/opt (ordinal kinds), main).
+   (`bootstrap-seed/`). Jo keeps 2 live modules (12-22: util, main; util moving now).
 4. **Runtime speed vs C:** full landings now gate kernel instructions
    (`bench --baseline`; waive with `bench: accept <reason>`). The push family is
    reopened: arena reached 1.42×; the last large saving needs an arena-residency
@@ -64,7 +64,7 @@ changes. Wall clock only on a quiet pinned machine or a CI runner. Kernels:
    storage layout): (a) more targets, at the current x86-64 compile speed and code
    quality, under the final target names (waits on D46); (b) cross-compiling from any
    host to any supported target; (c) fully bootstrapped in Dewy: no Jo modules left
-   (18 today, 12-19), the pure-Dewy build as fast as the fastest mixed build (extends item 3).
+   (2 today, 12-22), the pure-Dewy build as fast as the fastest mixed build (extends item 3).
    ARM hosts (machine rules): a Pi 4B (3.8 GB; native host for self-builds) and a Pi 3B+ (light runs).
 
 9. **REPL comfort: done 12-17** ([design](docs/design/proposals/repl/round1.md)): whole-input
