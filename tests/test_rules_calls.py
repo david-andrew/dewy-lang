@@ -211,6 +211,23 @@ REJECTED['parallel_wrapped_start'] = PARALLEL % (
 ACCEPTED['parallel_checked_count'] = PARALLEL % (3, 0, 'int64(uint8(n))', 'xs[i]', '2', 3), '6\n'
 
 
+# `ys.min_by(key)` runs key, which may write a global another fact names.
+KEYED = '''let g:array<int64> = [4 5 6]
+let calls:int64 = 0
+f = (i:int64):>int64 => {
+    let ys:array<int64> = [3 1 2]
+    if i <? 0 or i >=? g.length {return 0}
+    let r = ys.%s((y:int64):>int64 => {%s  y})
+    g[i]
+}
+main = () => { printl(f(2)) }
+'''
+for name in ('min_by', 'max_by'):
+    REJECTED[f'{name}_key_clears'] = KEYED % (name, 'g.clear()')
+    REJECTED[f'{name}_key_replaces'] = KEYED % (name, 'g = []')
+    ACCEPTED[f'{name}_key_counts'] = KEYED % (name, 'calls = calls + 1'), '6\n'
+
+
 @pytest.mark.parametrize('name', REJECTED)
 def test_rejects_the_wrong_claim(compiler, tmp_path, name):
     rejected(compiler, tmp_path, REJECTED[name], 'cannot prove')
