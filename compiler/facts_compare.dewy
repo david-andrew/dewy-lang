@@ -1586,6 +1586,9 @@ fact_compare=(s:FactState op0:Tok a0:CompareWord b0:CompareWord twins:bool=true)
 # its hull loses and a literal union `1 | 3` needs (fc_if). O(choices).
 const FACT_CHOICE:int64=-100
 const FACT_CHOICES:int64=8
+# (how many it chose between: a join keeps what both paths record, `1 | 3` of one path's
+# `1 | 3` and the other's `1 | 3 | 5`, so the list alone would drop the 5)
+const FACT_CHOICE_COUNT:int64=FACT_CHOICE - FACT_CHOICES
 # (set once a function records any choice: other functions' comparisons skip the lookup)
 let fact_choice_on=false
 fact_choice_reset=():>void=>{fact_choice_on=false}
@@ -1595,10 +1598,14 @@ fact_choices=(s:FactState v:CompareWord):>array<int64>=>$unsafe {
     let b=fact_bound(s v)
     if not b.wide and b.lo =? b.hi {return [b.lo]}
     if not fact_choice_on {return []}
+    let counted=fact_projection_find(s v FACT_CHOICE_COUNT false)
+    if counted <? 0 {return []}
+    let count=fact_bound(s s.projections[counted].value)
+    if count.wide or count.lo not=? count.hi or count.lo >? FACT_CHOICES {return []}
     let out:array<int64>=[]
-    loop k in [CompareWord(0)..FACT_CHOICES) {
+    loop k in [CompareWord(0)..count.lo) {
         let p=fact_projection_find(s v FACT_CHOICE - k false)
-        if p <? 0 {break}
+        if p <? 0 {return []}
         let c=fact_bound(s s.projections[p].value)
         if c.wide or c.lo not=? c.hi {return []}
         out.push(c.lo)
@@ -1613,9 +1620,10 @@ fact_choice_join=(@joined:FactState selected:CompareWord a:FactState y:CompareWo
     loop c in fact_choices(b z) {
         if not all.contains(c) {all.push(c)}
     }
-    if all.length <? 2 or all.length >? FACT_CHOICES or joined.projections.length + all.length >=? FACT_CAP {return}
+    if all.length <? 2 or all.length >? FACT_CHOICES or joined.projections.length + all.length + 1 >=? FACT_CAP {return}
     fact_choice_on=true
     loop k in 0.. and c in all {fact_add_projection(@joined FactProjection(selected FACT_CHOICE - k false fact_constant(@joined c)))}
+    fact_add_projection(@joined FactProjection(selected FACT_CHOICE_COUNT false fact_constant(@joined all.length)))
 }
 # `v =? c` for a constant c and a value with recorded choices: 0 where c is none of them.
 fact_choice_eq=(s:FactState v:CompareWord c:FactBound):>int64=>$unsafe {

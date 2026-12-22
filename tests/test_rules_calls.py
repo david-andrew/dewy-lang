@@ -144,6 +144,27 @@ ACCEPTED['store_at_refined_index_constant'] = STORED % ('if i =? 5 {xs[i] = 1} e
 ACCEPTED['store_at_one_index'] = STORED % ('if i >? 3 {xs[i] = 1} else {xs[i] = 2}', 'i'), '30\n'
 
 
+# `n` is 1 or 3 on one path and 1, 3 or 5 on the other: joined, 5 stays possible.
+CHOICE = '''f = (xs:array<int64 length=3> x:int64 c:bool i:int64):>int64 => {
+    let r = [n = 0]
+    let n = 0
+    %s
+    if %s =? 5 {return xs[i]}
+    0
+}
+main = () => { printl(f([4 5 6] 1 %s 9)) }
+'''
+TWO, THREE = 'if x >? 0 {3} else {1}', 'if x >? 10 {3} else if x >? 5 {1} else {5}'
+REJECTED['choice_fewer_first'] = CHOICE % (f'if c {{n = {TWO}}} else {{n = {THREE}}}', 'n', 'false')
+REJECTED['choice_more_first'] = CHOICE % (f'if c {{n = {THREE}}} else {{n = {TWO}}}', 'n', 'true')
+REJECTED['choice_overwritten'] = CHOICE % (f'n = {TWO}  if c {{n = {THREE}}}', 'n', 'true')
+REJECTED['choice_in_loop'] = CHOICE % (f'n = {TWO}  loop k in [0..3) {{n = {THREE}}}', 'n', 'true')
+REJECTED['choice_in_field'] = CHOICE % (f'if c {{r.n = {TWO}}} else {{r.n = {THREE}}}', 'r.n', 'false')
+REJECTED['choice_in_match'] = CHOICE % (
+    f'match x {{\n        2 => {{n = {TWO}}}\n        _ => {{n = {THREE}}}\n    }}', 'n', 'false')
+ACCEPTED['choice_same_count'] = CHOICE % (f'if c {{n = {TWO}}} else {{n = if x >? 4 {{3}} else {{1}}}}', 'n', 'false'), '0\n'
+
+
 @pytest.mark.parametrize('name', REJECTED)
 def test_rejects_the_wrong_claim(compiler, tmp_path, name):
     rejected(compiler, tmp_path, REJECTED[name], 'cannot prove')
