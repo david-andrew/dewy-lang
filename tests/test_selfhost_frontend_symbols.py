@@ -17,7 +17,6 @@ DRIVER = r'''main = ():
     base_classes = fill(u8(0), 256)
     loop c in [0..256): base_classes[c] = u8(c & 3)
     lx_cls = data(base_classes)
-    frontend_symbols_bind(&dn_classes as *int, &dn_symbols as *int)
     dn_init_symbols()
     assert(dn_classes.len() == 256 and dn_symbols.len() == 16384)
     assert(dn_classes[48] & 12 == 12 and dn_classes[95] & 12 == 12)
