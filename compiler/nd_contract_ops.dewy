@@ -1116,11 +1116,17 @@ fact_nd_make=(n:NdWord @s:FactState dims:array<int64> data:NdWord=0 result_type:
     loop dim in dims {
         let b=fact_bound(s dim)
         if b.lo =? 0 and b.hi =? 0 {zero=true}
-        if b.lo not=? b.hi {
+        if b.wide or b.lo not=? b.hi {
             free=dim
             frees += 1
+            known=false
         }
-        if b.lo not=? b.hi or b.lo <? 0 or math_word_overflow(2 count b.lo) {known=false} else if known {count *= b.lo}
+        # (the known extents' product, whichever side of an unknown one they are on)
+        else if b.lo <? 0 or math_word_overflow(2 count b.lo) {
+            known=false
+            frees=2
+        }
+        else {count *= b.lo}
     }
     let res_gpu=is_gpu_array(representation_type(fact_terms[result].type))
     if known or zero {

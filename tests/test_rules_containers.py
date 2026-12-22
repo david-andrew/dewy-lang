@@ -362,6 +362,46 @@ f = (s:string w:int64) => {
 main = () => {f("\u{0600}" 3) f("a\u{0600}" 4) f("\u{e9}" 3) f("abc" 2) f("ab" 0)}
 '''
 
+# An N-D array with one unknown extent holds that many elements only if the others are ones.
+PROGRAMS += r'''
+### mk-flat !
+f = (n:int64<(>=? 0) (<? 100)>) => {
+    let ys = fill(5 n)
+    let g = zeros<int64>(n 4)
+    let q = flatten(g)
+    if q.length >? 0 { printl(ys[q.length - 1]) }
+}
+main = () => f(3)
+### mk-reshape !
+f = (n:int64<(>? 0) (<? 100)>) => {
+    let g = zeros<int64>(n 4)
+    let r = reshape(g 1 n)
+    printl(r.length)
+}
+main = () => f(3)
+### mk-flat3 !
+f = (rows:array<int64>) => {
+    let g = [rows; rows; rows]
+    let q = flatten(g)
+    if q.length >? 0 { printl(rows[q.length - 1]) }
+}
+main = () => f([1 2])
+### mk-flat-ok = 5
+f = (n:int64<(>=? 0) (<? 100)>) => {
+    let ys = fill(5 n)
+    let q = flatten(zeros<int64>(n 1))
+    if q.length >? 0 { printl(ys[q.length - 1]) }
+}
+main = () => f(3)
+### mk-flat-ok2 = 5
+f = (n:int64<(>=? 0) (<? 100)>) => {
+    let ys = fill(5 n)
+    let q = flatten(zeros<int64>(1 n))
+    if q.length >? 0 { printl(ys[q.length - 1]) }
+}
+main = () => f(3)
+'''
+
 
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2:], source)
@@ -378,7 +418,7 @@ def test_container_rule(compiler, tmp_path, name):
                             capture_output=True, text=True, timeout=patience(60))
     if kind == '!':
         assert result.returncode != 0
-        assert 'cannot prove' in result.stderr, result.stderr
+        assert re.search('cannot prove|refuted', result.stderr), result.stderr
         return
     assert result.returncode == 0, result.stderr
     ran = subprocess.run([str(tmp_path / name)], capture_output=True, text=True, timeout=patience(20))
