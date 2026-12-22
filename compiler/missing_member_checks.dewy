@@ -15,7 +15,8 @@ from p"checker_startup.dewy" import (load_game_for_name load_std_for_name)
 from p"expr_node_queries.dewy" import (fn_names_for)
 from p"call_style_lookup.dewy" import (fn_name_for member_call_without_arguments)
 from p"util.dewy" import (files intern name_of pos_file pos_in_lib)
-from p"types.dewy" import (fields is_union prune structs tkind types)
+from p"types.dewy" import (fields is_union prune structs tkind type_eq types)
+from p"error_ops.dewy" import (nominal_family value_members)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"type_ops.dewy" import (dt mk_array)
 from p"expr.dewy" import (cur_assign last_checked)
@@ -215,6 +216,27 @@ member_missing=(n:int64 bt:int64 expected:int64 @bypass:bool):>int64=>$unsafe {
             let rt=receiver_text(MissingMemberChecksWord(nodes.ptr[n].a))
             let shown=if rt =? "" or (rt as array<uint8>).length >? 24 {"x"} else {rt}
             fatal(nodes.ptr[n].pos "{dt(bt)} has no field '{tm}': its text is `string({shown})`, or `\"\{{shown}}\"` inside a string")
+        }
+        # (`e.message` on an `error`: some kinds carry the field, the family does not)
+        if types.ptr[bt].kind =? 'struct_' and nominal_family(bt) not=? bt {
+            let ft:MissingMemberChecksWord=0
+            let same=true
+            loop m in value_members(nominal_family(bt)) {
+                let pm=prune(m)
+                if types.ptr[pm].kind not=? 'struct_' {continue}
+                let si=MissingMemberChecksWord(types.ptr[pm].st)
+                check_struct_fields(si)
+                loop i in [0..MissingMemberChecksWord(structs.ptr[si].nfields)) {
+                    let fi=MissingMemberChecksWord(structs.ptr[si].fields) + i
+                    if MissingMemberChecksWord(fields.ptr[fi].name) =? fname {
+                        if ft =? 0 {ft=MissingMemberChecksWord(fields.ptr[fi].type)} else if not type_eq(ft MissingMemberChecksWord(fields.ptr[fi].type)) {same=false}
+                    }
+                }
+            }
+            if ft not=? 0 and same {
+                let sel="{dt(bt)} & [{name_of(fname)}:{dt(ft)}]"
+                fatal(nodes.ptr[n].pos "{dt(bt)} has no field '{name_of(fname)}': not every {dt(bt)} carries one; select those that do with `is? {sel}`, or a `match` arm `e:{sel} =>`")
+            }
         }
         let cands=fn_names_for(bt)
         if types.ptr[bt].kind =? 'struct_' {
