@@ -286,6 +286,33 @@ main = () => {
 }
 '''
 
+# A `lazy` generator keeps the function a parameter gives it, past the caller that made that
+# function (compiler/lower_closure_borrow.dewy).
+PROGRAMS += r'''
+### generator-keeps-function = b1! b1! b1!
+each = (f:((x:int64):>string) n:int64):>generator<string> => lazy loop i in [0..n) {f(i)}
+make = (k:int64):>generator<string> => {
+    let s = "b{k}"
+    let f = (x:int64):>string => "{s}!"
+    each(@f 3)
+}
+other = (n:int64):>string => {
+    let text = "zz{n}"
+    let f = () => "{text}?"
+    f()
+}
+main = () => {
+    let g = make(1)
+    let used = other(5)
+    let out:array<string> = []
+    loop x in g {
+        out.push(x)
+        used = other(used.length)
+    }
+    printl(out.join(" "))
+}
+'''
+
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2], source)
          for head, source in zip(PARTS[::2], PARTS[1::2])}
