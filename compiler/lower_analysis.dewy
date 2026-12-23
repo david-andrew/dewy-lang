@@ -707,10 +707,17 @@ unchanged_by=(e0:LAWord n:LAWord):>bool=>$unsafe {
     }
     return not may_write_root(n rn)
 }
+# Whether n names l: itself, through another name for a place in it (`let p = @l.f`, or the
+# narrowed `l.f` after a test), or, for a closure made here, by capturing it. O(n's nodes).
 mentions_local=(n:LAWord l:LAWord):>bool=>$unsafe {
     if n <=? 0 {return false}
     let k=nodes.ptr[n].kind
-    if k =? 'ident' {return nodes.ptr[n].aux =? int32(1) and LAWord(nodes.ptr[n].sym) =? l}
+    if k =? 'ident' {
+        if nodes.ptr[n].aux not=? int32(1) {return false}
+        let named=LAWord(nodes.ptr[n].sym)
+        return named =? l or LAWord(locals.ptr[named].flags) & LF_ALIAS not=? 0 and mentions_local(LAWord(locals.ptr[named].alias) l)
+    }
+    if k =? 'lambda' or k =? 'lazy_' {return LAWord(locals.ptr[l].flags) & LF_CAPTURED not=? 0}
     if k =? 'int_lit' or k =? 'float_lit' or k =? 'bool_lit' or k =? 'none_lit' or k =? 'null_lit' or k =? 'dotname' or k =? 'hole' or k =? 'break_' or k =? 'continue_' or k =? 'pwild' {return false}
     let child_a:LAWord=LAWord(nodes.ptr[n].a)
     if child_a >? 0 and mentions_local(child_a l) {return true}

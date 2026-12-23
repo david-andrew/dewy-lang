@@ -164,6 +164,66 @@ main = () => {
 }
 '''
 
+# A snapshot keeps its contents when a loop then writes the array it was taken from: a closure's
+# captured value holds the array like a second name (compiler/lower_analysis.dewy).
+PROGRAMS += r'''
+### closure-snapshot = 1 [9 9 9]
+main = () => {
+    let k = 1
+    let xs = [k 2 3]
+    let first = () => xs[0]
+    loop i in [0..3) {xs[i] = 9}
+    printl("{first()} {xs}")
+}
+### closure-pushes-snapshot = [1 2 3] [9 9 9]
+main = () => {
+    let k = 1
+    let xs = [k 2 3]
+    let seen = [[0]]
+    let keep = ($capture @seen) => {seen.push(xs)}
+    keep()
+    loop i in [0..3) {xs[i] = 9}
+    printl("{seen[1]} {xs}")
+}
+'''
+
+# A narrowed field of a copied record is a use of the copy: the record it was copied from can
+# change in between.
+PROGRAMS += r'''
+### narrowed-field-of-copy = a1
+Row:type = [name:string? n:int64]
+main = () => {
+    let k = 1
+    let rows = [Row["a{k}" 1] Row[none 2]]
+    let row = rows[0]
+    if row.name is? none {return}
+    rows[0] = Row["b{k}" 3]
+    printl("{row.name}")
+}
+### narrowed-union-of-copy = a1
+Row:type = [name:string|int64 n:int64]
+main = () => {
+    let k = 1
+    let rows = [Row["a{k}" 1] Row[1 2]]
+    let row = rows[0]
+    if row.name isnt? string {return}
+    rows[0] = Row["b{k}" 3]
+    printl("{row.name}")
+}
+### narrowed-field-after-move = a1 a1x
+Row:type = [name:string? n:int64]
+main = () => {
+    let k = 1
+    if k =? 1 {
+        let row = Row["a{k}" 2]
+        if row.name is? none {return}
+        let next = row
+        if next.name isnt? none {next.name = "{next.name}x"}
+        printl("{row.name} {next.name ?? ""}")
+    }
+}
+'''
+
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2], source)
          for head, source in zip(PARTS[::2], PARTS[1::2])}
