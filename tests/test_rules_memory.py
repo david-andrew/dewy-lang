@@ -1636,6 +1636,34 @@ go=():>void=>{
 main=()=>{ go() printl"{made - gone}" }
 '''
 
+# compiler/lower_generators.dewy: `loop @x in xs` with a yield in it goes over the elements where they
+# are, without a copy of xs written over them
+PROGRAMS += r'''
+### lazy-loop-by-place = 13 / 18 / 13 / 19 / 0 / 13 / 19 / 4 / 4 / 4 / 4 / 0 / 4 / 4 / 0 / 3 / 3 / 3 / 0
+let made:int64=0
+let gone:int64=0
+O=type of [id:int64
+  $__drop__=():>void=>{gone += 1}
+  $__copy__=():>O=>{made += 1 return O[id]}
+]
+mk=(n:int64):>O=>{made += 1 O[n]}
+Held=type of [xs:array<O> n:int64]
+marks=(n:int64):>generator<int64> => lazy {
+  let r=Held[[mk(n) mk(8)] 1]
+  let before=made
+  loop @w in r.xs { w.id += 10 w.id }
+  loop i in 0.. and @w in r.xs { w.id += i w.id }
+  (if made =? before {0} else {1})
+  loop w in r.xs {w.id}
+  let rows:array<array<int64>>=[[n] [n n]]
+  let old=rows
+  loop @row in rows { loop @x in row { x += 1 x } row.push(0) }
+  loop row in rows {row...}
+  loop row in old {row...}
+}
+main=()=>{ loop v in marks(3) {printl(v)} printl"{made - gone}" }
+'''
+
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2], source)
          for head, source in zip(PARTS[::2], PARTS[1::2])}

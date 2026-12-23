@@ -266,7 +266,12 @@ gen_layout_walk=(s:LGnWord @lay:GenLayout @off:int64):>void=>$unsafe {
                 lay.unwind_kinds.push(2)
                 lay.unwind_refs.push(lay.for_snaps.length - 1)
             }
-        } else if aux =? 1 or aux =? 2 or aux =? 3 {
+        } else if aux =? 2 {
+            # (`loop @x in xs` goes over the elements where they are: no snapshot)
+            off=align_up(off 8)
+            fs.idx_off=off
+            off += 8
+        } else if aux =? 1 or aux =? 3 {
             let st=prune(ntype(LGnWord(nodes.ptr[s].a)))
             layout(st);
             off=align_up(off max(talign(st) 1))
@@ -1120,7 +1125,9 @@ gen_emit_for_init=(s:LGnWord lay:GenLayout):>void=>$unsafe {
         let r=gen_expr(LGnWord(nodes.ptr[s].a)).v
         e_store(env_v fs.ctr_off e_load(VI r 0 8) 8);
         e_store(env_v fs.end_off e_load(VI r 8 8) 8);
-    } else if aux =? 1 or aux =? 2 {
+    } else if aux =? 2 {
+        e_store(env_v fs.idx_off e_iconst(0) 8);
+    } else if aux =? 1 {
         let st=fs.snap_type
         let sv=gen_owned(LGnWord(nodes.ptr[s].a))
         store_val(st env_v fs.snap_off sv.v);
@@ -1209,7 +1216,17 @@ gen_emit_for_check=(s:LGnWord lay:GenLayout body_lvl:int64 after_lvl:int64 check
     }
     if aux =? 1 or aux =? 2 or aux =? 3 {
         let idx=e_load(VI env_v fs.idx_off 8)
-        let len_v=e_load(VI env_v fs.len_off 8)
+        let len_v:LGnWord=0
+        if aux =? 2 {
+            let xs=LGnWord(nodes.ptr[s].a)
+            let ct=prune(ntype(xs))
+            if types.ptr[ct].kind =? 'fixed' {len_v=e_iconst(fixed_len(ct))}
+            else {
+                stmt_begin();
+                len_v=arr_len(read_place(gen_place(xs false) ct))
+                stmt_end();
+            }
+        } else {len_v=e_load(VI env_v fs.len_off 8)}
         iff(e_bin('ges' VI idx len_v));
         br_to(after_lvl);
         endc();
@@ -1250,6 +1267,10 @@ gen_emit_for_check=(s:LGnWord lay:GenLayout body_lvl:int64 after_lvl:int64 check
                     e_store(env_v lay.live_offs[l] e_iconst(1) 1);
                 }
             }
+            br_to(body_lvl);
+            return
+        }
+        if aux =? 2 {
             br_to(body_lvl);
             return
         }
