@@ -475,12 +475,20 @@ narrow_opt_rest_by=(c:int64):>void=>$unsafe {
         let tl=PathNarrowWord(nodes.ptr[ta].sym)
         if PathNarrowWord(locals.ptr[tl].flags) & LF_ALIAS =? 0 or locals.ptr[tl].alias =? 0 {return}
         let al=PathNarrowWord(locals.ptr[tl].alias)
+        # (a later test of the chain: x's payload less the members the earlier ones tested)
+        loop nodes.ptr[al].kind =? 'conv' or nodes.ptr[al].kind =? 'narrow' {
+            al=PathNarrowWord(nodes.ptr[al].a)
+            if nodes.ptr[al].kind =? 'ident' and nodes.ptr[al].aux =? 1 and PathNarrowWord(locals.ptr[PathNarrowWord(nodes.ptr[al].sym)].flags) & LF_ALIAS not=? 0 {al=PathNarrowWord(locals.ptr[PathNarrowWord(nodes.ptr[al].sym)].alias)}
+        }
         if nodes.ptr[al].kind not=? 'unwrap' {return}
         let inner=PathNarrowWord(nodes.ptr[al].a)
         if local and (nodes.ptr[inner].kind not=? 'ident' or PathNarrowWord(nodes.ptr[inner].sym) not=? l) {return}
         if not local and path_key(inner) not=? key {return}
-        if not type_eq(prune(ntype(ta)) u) {return}
-        excluded.push(union_members(u)[PathNarrowWord(nodes.ptr[t].aux)])
+        let tested=prune(ntype(ta))
+        if not type_eq(prune(PathNarrowWord(nodes.ptr[al].type)) u) or not is_union(tested) {return}
+        let vi=union_index(u union_members(tested)[PathNarrowWord(nodes.ptr[t].aux)])
+        if vi <? 0 {return}
+        excluded.push(union_members(u)[vi])
     }
     let keep:array<int64>=[]
     loop m in union_members(u) {

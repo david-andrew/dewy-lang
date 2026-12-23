@@ -9,7 +9,7 @@ from p"types.dewy" import (T_BOOL T_STR structs types)
 from p"checker_expr.dewy" import (check_expr)
 from p"error_ops.dewy" import (family_annotation)
 from p"literal_context.dewy" import (finalize_literal)
-from p"checks_istype.dewy" import (istype_error istype_family istype_member_value istype_members istype_original istype_refined istype_set)
+from p"checks_istype.dewy" import (istype_error istype_family istype_maybe_members istype_member_value istype_members istype_original istype_refined istype_set)
 from p"checks_thin_expr.dewy" import (path_calls)
 from p"expr.dewy" import (last_checked)
 from p"index_operand_checks.dewy" import (map_presence_fn)
@@ -96,6 +96,11 @@ xi_check=(n:XIWord):>XIWord=>$unsafe {
     if nodes.ptr[XIWord(nodes.ptr[n].b)].aux not=? -7 and (xi_union(tt) or tk =? 'opt') and family_annotation(tt) {
         return istype_family(n orig at tt)
     }
+    # x is A | none, where x: (A | B)?: x is not one of the others.
+    if types.ptr[at].kind =? 'opt' and xi_union(XIWord(types.ptr[at].elem)) and types.ptr[tt].kind =? 'opt' {
+        let r=istype_maybe_members(n orig tu_prune(XIWord(types.ptr[at].elem)) tu_prune(XIWord(types.ptr[tt].elem)))
+        if r >=? 0 {return r}
+    }
     # x is A | B, where x: (A | B | C)?: x is not none and is one of them.
     if types.ptr[at].kind =? 'opt' and xi_union(XIWord(types.ptr[at].elem)) and types.ptr[tt].kind not=? 'none_lit' {
         let r=istype_members(n orig tu_prune(XIWord(types.ptr[at].elem)) tt true)
@@ -142,7 +147,7 @@ xi_check=(n:XIWord):>XIWord=>$unsafe {
         let elem=XIWord(types.ptr[at].elem)
         if types.ptr[tt].kind =? 'none_lit' {nodes[n].aux=-1}
         else if tu_equal(tt elem) or (refine_active and refine_implies(elem tt)) {nodes[n].aux=-2}
-        else {istype_error(n at tt 2)}
+        else {istype_error(n at tt (if tu_equal(at tt) {3} else {2}))}
         nodes[n].op_ext=node_with_aux2(nodes[n].op_ext (int32<overflow='wrap'>(map_presence_fn(XIWord(nodes.ptr[n].a)))))
     } else if tu_equal(at tt) or (xi_union(tt) and uu_index(tt at) >=? 0) {
         # Already narrowed to it: always true.

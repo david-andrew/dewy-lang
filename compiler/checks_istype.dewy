@@ -89,6 +89,25 @@ istype_members=(n:int64 orig:int64 u:int64 tt:int64 optional:bool):>int64=>$unsa
     let c=bc_logic('and_' bc_bin('ne' copy_path(subj) mk('none_lit' pos) pos) members_test(subj ms pos) pos)
     is_rewritten(n orig c)
 }
+# x is? A | none, where x: (A | B)? (u: A | B; wanted: A): not (x != none and x is B), which
+# leaves x an A? where it holds and a B where it doesn't. O(members of u * members of wanted).
+istype_maybe_members=(n:int64 orig:int64 u:int64 wanted:int64):>int64=>$unsafe {
+    let ms=if is_union(wanted) {union_members(wanted)} else {[wanted]}
+    let rest:array<int64>=[]
+    let found:int64=0
+    loop member in union_members(u) {
+        let named=false
+        loop m in ms {if type_eq(m member) {named=true}}
+        if named {found += 1}
+        else {rest.push(member)}
+    }
+    if found not=? ms.length or rest.length =? 0 {return -1}
+    let pos=nodes.ptr[n].pos
+    let subj=is_subject(n orig)
+    let neg=mk('not_' pos)
+    nodes.ptr[neg].a=int32(bc_logic('and_' bc_bin('ne' copy_path(subj) mk('none_lit' pos) pos) members_test(subj rest pos) pos))
+    is_rewritten(n orig neg)
+}
 # x is? 'a', x is? BasePrefix on a string: x compared with each member
 # (on a set's word: its words for the members both have)
 istype_set=(n:int64 orig:int64 at:int64 set:int64):>int64=>$unsafe {
