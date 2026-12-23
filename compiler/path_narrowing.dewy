@@ -30,8 +30,15 @@ narrow_optional_source=(a:int64):>int64=>{
     let l=PathNarrowWord(nodes[a].sym)
     if PathNarrowWord(locals[l].flags) & LF_ALIAS =? 0 {return a}
     let al=PathNarrowWord(locals[l].alias)
-    if al not=? 0 and nodes[al].kind =? 'unwrap' {return int64(nodes[al].a)}
+    if al not=? 0 and nodes[al].kind =? 'unwrap' {return narrow_source_copy(PathNarrowWord(nodes[al].a))}
     a
+}
+# A checked place, as a node for each use: the last of them may move it.
+narrow_source_copy=(e:PathNarrowWord):>int64=>{
+    let c=PathNarrowWord(mk(nodes[e].kind nodes[e].pos))
+    nodes[c]=nodes[e]
+    if nodes[e].kind =? 'field' {nodes[c].a=int32<overflow='wrap'>(narrow_source_copy(PathNarrowWord(nodes[e].a)))}
+    int64(c)
 }
 
 # a narrowed path's key as a scope name, its root marked

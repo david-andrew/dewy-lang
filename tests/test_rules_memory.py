@@ -1533,6 +1533,29 @@ run = ():>void|Unsent<int64>|Canceled|Closed<int64> => {
 main = () => { let r = run()  printl"{r is? Canceled}" }
 '''
 
+# Two `??` of an optional known to hold an owner read one node, so the first moved the owner.
+PROGRAMS += r'''
+### optional-owner-defaults-twice = 5 5 5 / 0
+$runtime_checks
+let made:int64=0
+let gone:int64=0
+O=type of [id:int64
+  $__drop__=():>void=>{gone += 1}
+  $__copy__=():>O=>{made += 1 return O[id]}
+  $__move__=():>O=>{return O[id]}
+]
+mk=(n:int64):>O=>{made += 1; O[n]}
+show=(a:O b:O c:O):>void=>{printl"{a.id} {b.id} {c.id}"}
+twice=(given:O?):>void=>{
+  if given is? none {return}
+  let first:O=(given ?? mk(7))
+  let second:O=(given ?? mk(8))
+  let third=if given is? O {given} else {mk(9)}
+  show(first second third)
+}
+main=()=>{twice(mk(5)) printl"{made - gone}"}
+'''
+
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2], source)
          for head, source in zip(PARTS[::2], PARTS[1::2])}
