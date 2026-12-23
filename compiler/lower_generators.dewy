@@ -17,7 +17,7 @@ from p"lower_helpers.dewy" import (drop_embedded field_list helper_params)
 from p"lower_primitives.dewy" import (call_eval_order e_call_nr1 e_daddr e_faddr lf_helper rt str_data tuple_off)
 from p"lower_scalars.dewy" import (stepped_done)
 from p"proof_check.dewy" import (proof_check proof_static proof_violation)
-from p"lower_storage.dewy" import (V arr_len blk borrow br_to brif_to cell_place check_cell_type drop_at drop_held els endc iff is_shared load_val lop new_cell new_temp opt_has opt_value own read_place release retain scope_add_local scope_push stmt_begin stmt_end store_type store_val vc vt_of write_place zero_declare)
+from p"lower_storage.dewy" import (V arr_len blk borrow br_to brif_to cell_place check_cell_type drop_at drop_held els endc freeze_scalar iff is_shared load_val lop new_cell new_temp opt_has opt_value own read_place release retain scope_add_local scope_push stmt_begin stmt_end store_type store_val vc vt_of write_place zero_declare)
 from p"math_ops.dewy" import (math_binary math_compare math_word)
 from p"ownership_lower.dewy" import (owner_begin owner_end owner_forget_slot owner_stride)
 from p"ownership_types.dewy" import (ownership_type)
@@ -2624,6 +2624,31 @@ gen_rec_prepare=(f:LGnWord):>void=>$unsafe {
     gen_rec_scan_block(body f)
 }
 
+# The arguments of call `c`, each kept for as long as the walk runs: the loop's body may give
+# what one was read from another value, and so may an argument evaluated later.
+gen_rec_args=(c:LGnWord):>array<int64>=>$unsafe {
+    let order=call_eval_order(c)
+    let args:array<int64>=[]
+    args.resize(nkids(c))
+    loop i in [0..order.length) {
+        let a=LGnWord(kid(c order[i]))
+        let t=prune(ntype(a))
+        let val=gen_expr(a)
+        if vc(t) not=? VC_AGG {val.v=freeze_scalar(val.v t);}
+        if not val.owned and (is_managed(t) or vc(t) =? VC_AGG) {
+            let root=write_root(a)
+            let stays=root not=? 0 and nodes.ptr[root].aux =? 1 and not is_shared(LGnWord(nodes.ptr[root].sym))
+            loop j in [i + 1..order.length) {
+                if stays and may_write_root(LGnWord(kid(c order[j])) root) {stays=false}
+            }
+            if not stays {val=own_at(a val t)}
+        }
+        borrow(val t);
+        args[order[i]]=val.v
+    }
+    args
+}
+
 gen_rec_try_for=(s:LGnWord):>bool=>$unsafe {
     if gen_rec_fors.length =? 0 or not gen_rec_fors.has(s) {return false}
     let rhs=gen_rec_fors[s]
@@ -2648,11 +2673,7 @@ gen_rec_try_for=(s:LGnWord):>bool=>$unsafe {
         e_store(env_addr spec.idx_off e_iconst(-1) 8);
     }
     stmt_begin();
-    let cargs:array<int64>=[]
-    loop ai in [0..nkids(rhs)) {
-        let av=gen_expr(kid(rhs ai))
-        cargs.push(av.v)
-    }
+    let cargs=gen_rec_args(rhs)
     cargs.push(env_addr)
     e_call(spec.self_lf cargs (if spec.has_break {VI} else {-1}));
     stmt_end();
@@ -2688,11 +2709,7 @@ gen_rec_yield=(yn:LGnWord):>void=>$unsafe {
     if yaux =? 1 {
         let ce=LGnWord(nodes.ptr[yn].a)
         stmt_begin();
-        let cargs:array<int64>=[]
-        loop ai in [0..nkids(ce)) {
-            let av=gen_expr(kid(ce ai))
-            cargs.push(av.v)
-        }
+        let cargs=gen_rec_args(ce)
         cargs.push(env_v)
         let res=e_call(spec.self_lf cargs (if spec.has_break {VI} else {-1}))
         stmt_end();

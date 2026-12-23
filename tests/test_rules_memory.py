@@ -1738,6 +1738,32 @@ main=()=>{
 }
 '''
 
+# compiler/lower_generators.dewy: the arguments of a loop over a generator that yields from itself are
+# kept while it runs and dropped after it, in a release build as well
+PROGRAMS += r'''
+### generator-recursive-arguments = t0t1t2t0t3t0t1 t02 t12 t22 t02 / 3 2 / 3 1 / 2 / t0t1t2t0t3t0t1 t02 t12 t22 t02 / 3 2 / 3 1 / 2 / true
+from p"@lib/core/rt.jo" import alloc_count
+Tree:type=[id:int64 text:string left:Tree? right:Tree?]
+walk=(t:Tree?):>generator<string> => lazy { if t is? Tree { walk(t.left)... t.text walk(t.right)... } }
+runs=(xs:array<string> n:int64):>generator<string> => lazy { if n >? 0 { "{xs.length} {n}" runs(xs n - 1)... } }
+grow=(n:int64<n >=? 0 and n <? 100>):>Tree=>Tree[n "t{n}" (if n >? 0 {grow(n - 1)} else {none}) (if n >? 1 {grow(n - 2)} else {none})]
+let kept:Tree?=none
+main=()=>{
+  let before=alloc_count()
+  loop _i in [0..2) {
+    let out=""
+    loop s in walk(grow(3)) {out="{out}{s}"}
+    kept=grow(2)
+    loop s in walk(kept) { kept=none let other=grow(2) out="{out} {s}{other.id}" }
+    printl(out)
+    let xs=["a" "b" "c"]
+    loop s in runs(xs xs.pop().length + 1) {printl(s)}
+    printl(xs.length)
+  }
+  printl"{alloc_count() =? before}"
+}
+'''
+
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2], source)
          for head, source in zip(PARTS[::2], PARTS[1::2])}
