@@ -282,11 +282,13 @@ DOUBLES['checker_call_queries']['jo'] += '''use 'expr.jo'
 collect_named = (name: int, mod: int, ds: mut int[]): cs_collect_named(name, mod, ds)
 collect_module = (mod: int, name: int, ds: mut int[]): cs_collect_module(mod, name, ds)
 collect_fns = (name: int, ds: mut int[], member_ok: bool = true): cs_collect_fns(name, ds)
+cl_prelude_module = (name: int) -> int: -1
 '''
 DOUBLES['checker_call_queries']['dewy'] += '''from p"expr.jo" import (cs_collect_named cs_collect_module cs_collect_fns)
 collect_named=(name:int64 mod:int64 @ds:array<int64>):>void=>cs_collect_named(name mod @ds)
 collect_module=(mod:int64 name:int64 @ds:array<int64>):>void=>cs_collect_module(mod name @ds)
 collect_fns=(name:int64 @ds:array<int64> _member_ok:bool=true):>void=>cs_collect_fns(name @ds)
+cl_prelude_module=(_name:int64):>int64=>-1
 '''
 
 DRIVER = "use 'checker_call_convert.dewy'\n" + ''.join(f"use '{name}'\n" for name in EXTRA) + CONVERT_DRIVER + r'''

@@ -71,6 +71,7 @@ T_FLOAT = 0
 is_int = (t: int) -> bool: tkind(t) == .int_
 is_float = (t: int) -> bool: tkind(t) == .float_
 is_union = (t: int) -> bool: tkind(t) == .enum_ and types[t].bits == 92
+union_members = (t: int) -> int[]: [T_INT]
 struct_targ = (s: int, i: int) -> int: T_INT
 mk_array = (t: int) -> int: int(tb_mk_array(t))
 '''

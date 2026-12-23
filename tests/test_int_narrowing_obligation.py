@@ -40,7 +40,8 @@ def test_unguarded_rejected_bulletproof(compiler, tmp_path, form):
     result = run(compiler, tmp_path, '$bulletproof\n\n' + before + MAIN + body + '}\n')
     # (unknown, or refuted: x - 10^13 is always negative)
     # (an integer's fit, or a float's conversion)
-    assert result.returncode != 0 and (' fits in ' in result.stderr or 'for the conversion to ' in result.stderr), \
+    assert result.returncode != 0 and any(
+        text in result.stderr for text in (' fits in ', ' does not fit ', 'for the conversion to ')), \
         result.stdout + result.stderr
 
 
