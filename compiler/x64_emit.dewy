@@ -1419,12 +1419,18 @@ x_sw_find=():>XWord=>$unsafe {
                     let a_ok=if no_rcx_eff {x_sw_is_reg(sa) or (sa >=? xe_nparams and vloc[sa] =? LOC_NONE)} else {x_sw_use_ok(sa  false  false  true)}
                     let b_ok=if no_rdx or rdx_remapped {x_sw_is_reg(sb)} else {x_sw_use_ok(sb  not no_rcx_eff  not no_rcx_eff  false)}
                     if xe_vtype(d) not=? VI or not a_ok or not b_ok or not x_sw_use_ok(sc  not no_rcx_eff  not no_rcx_eff  false) {ok=false}
+                    # (its first arm is made in rcx unless a register holds it, and so is its second
+                    # when the result takes the first one's register)
+                    else if no_rcx_eff and not (x_sw_is_reg(sb) and (x_sw_is_reg(sc) or vloc[d] not=? (if sb <? xe_nparams {abi_p[sb]} else {vloc[sb]}))) {ok=false}
                 }
                 else if op =? 'neg' or op =? 'not_' or op =? 'sext8' or op =? 'sext16' or op =? 'sext32' or op =? 'zext8' or op =? 'zext16' or op =? 'zext32' {
                     if not x_sw_use_ok(XWord(ins[0].a)  not no_rcx_eff  not no_rcx_eff  false) {ok=false}
                 }
                 else if op =? 'mulhu' or op =? 'mulhs' {
                     if no_rdx or rdx_remapped or not x_sw_use_ok(XWord(ins[0].a)  not no_rcx_eff  not no_rcx_eff  false) or not x_sw_use_ok(XWord(ins[0].b)  not no_rcx_eff  not no_rcx_eff  false) {ok=false}
+                    # (its second factor is made in rcx unless a register holds it, and is moved
+                    # there from rdx: the product has no immediate form)
+                    else if no_rcx_eff and (not x_sw_is_reg(XWord(ins[0].b)) or vloc[XWord(ins[0].b)] =? RDX) {ok=false}
                     else if p + 2 <? xe_ncode and (ins + 1)[0].op =? 'mul' and (ins + 2)[0].op =? 'xor' {
                         let m1=ins + 1
                         let m2=ins + 2
