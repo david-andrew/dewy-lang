@@ -174,6 +174,18 @@ for name, ret, other, body, test, use, out in (
     REJECTED[f'result_{name}_unread'] = RESULT % (ret, other, body, f'let q = xs[0]\n    if {test} {{return 0}}\n    {use}', '[]')
     ACCEPTED[f'result_{name}'] = RESULT % (ret, other, body, f'if {test} {{return 0}}\n    {use}', '[1 7]'), out
 
+# The sum of an array was read by stating its elements' contract of a value made up for it: where
+# nothing meets the contract, and the array is empty, everything after it was proven.
+SUM = '''E:type = addr<(<? %s)>
+g = (es:array<E%s> xs:array<int64>):>int64 => {
+    let v = es.sum()
+    xs[%s]
+}
+main = () => { printl(g(%s)) }
+'''
+REJECTED['sum_empty'] = SUM % ('0', '', '5', '[] []')
+ACCEPTED['sum_limit'] = SUM.replace('xs:array<int64>', 'xs:array<int64 length =? 5>') % ('3', ' length =? 2', 'v', '[2 2] [1 2 3 4 5]'), '5\n'
+
 
 @pytest.mark.parametrize('name', REJECTED)
 def test_rejects_the_wrong_claim(compiler, tmp_path, name):

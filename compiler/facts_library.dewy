@@ -760,7 +760,7 @@ fact_exact_sum_bound=(n:LibraryWord @s:FactState values:array<int64>):>LibraryWo
     # (the elements' contract as the argument has it, before the call widened it to plain
     # numbers: library_sum; by position, as the call may since sit under a conversion)
     let declared=sum_refined_elements.get(nodes.ptr[n].pos) ?? (if nd {0} else {telem(t)})
-    let hull=fact_refined_hull(@s fact_element_hull(@s base e) declared e)
+    let hull=fact_refined_hull(s fact_element_hull(@s base e) declared e)
     let lb=fact_bound_ref(@s length)
     let range=fact_exact_sum_range(@s base lb hull e)
     if not range[0] {return 0}
@@ -793,7 +793,7 @@ fact_array_extremum=(n:LibraryWord @s:FactState values:array<int64>):>LibraryWor
     let e=fact_type(telem(t))
     if e not=? fact_type(ntype(n)) or not fact_scalar(e) {return 0}
     let base=fact_map_receiver(@s n values[0])
-    let hull=fact_refined_hull(@s fact_element_hull(@s base e) telem(t) e)
+    let hull=fact_refined_hull(s fact_element_hull(@s base e) telem(t) e)
     let parts=fact_inventory(s base)
     if parts.length >? 0 {
         let b=fact_bound(s parts[0])
@@ -804,7 +804,7 @@ fact_array_extremum=(n:LibraryWord @s:FactState values:array<int64>):>LibraryWor
             let wide=(b.wide or p.wide) and (lo =? FACT_MIN or hi =? FACT_MAX)
             b=FactBound(lo hi b.nz and p.nz or lo >? 0 or hi <? 0 wide=wide)
         }
-        hull=fact_refined_hull(@s b telem(t) e)
+        hull=fact_refined_hull(s b telem(t) e)
     }
     let upper=name =? fact_name_most and is_int(e) and e not=? T_U64
     let lower=name =? fact_name_least and is_int(e) and e not=? T_U64
@@ -909,13 +909,15 @@ fact_element_hull=(@s:FactState base:LibraryWord e:LibraryWord):>FactBound=>{
     b
 }
 # A hull narrowed by the elements' declared contract, `array<Level>`: each holds only what
-# Level admits. O(the contract's atoms).
-fact_refined_hull=(@s:FactState hull:FactBound declared0:LibraryWord e:LibraryWord):>FactBound=>$unsafe {
+# Level admits. There may be no element at all, so a contract nothing meets says nothing
+# here: it is read on a copy. O(the facts + the contract's atoms).
+fact_refined_hull=(s:FactState hull:FactBound declared0:LibraryWord e:LibraryWord):>FactBound=>$unsafe {
     let declared=prune(declared0)
     if declared =? 0 or types.ptr[declared].kind not=? 'refined' {return hull}
-    let element=fact_new(@s hull FactTerm(type=e))
-    ref_assume(declared element [] @s)
-    fact_bound(s element)
+    let trial=s
+    let element=fact_new(@trial hull FactTerm(type=e))
+    ref_assume(declared element [] @trial)
+    if trial.live {fact_bound(trial element)} else {hull}
 }
 # Where every running sum of base's elements (of type e) lies, when that is within int64:
 # the positive upper bounds' total and the negative lower bounds' total, as unsigned
