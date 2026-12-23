@@ -49,6 +49,11 @@ let nl_loops:array<NarrowLoop>=[]
 let nl_held:array<int64>=[]
 let nl_held_body:int64=0
 let nl_kept:dict<int64 bool>=[]
+# The narrowings made by storing a literal in a union, `x = 4` with x:int64|string.
+let nl_literals:dict<int64 bool>=[]
+narrow_literal_stored=(first:int64):>void=>{
+    loop l in [first..locals.length) {nl_literals[l]=true}
+}
 
 # What runs with no call written (an operator, a value shown, a hook): whether any of it may
 # write a global, each place it may run being then followed as a call is; the globals it, and
@@ -921,7 +926,10 @@ narrow_loop_start=(cond:int64 body:int64):>void=>{
         narrow_use(cond p false @u)
         narrow_use(body p false @u)
         let changes=u.writes or (u.calls or narrow_hooked) and narrow_open(p) or narrow_named_writes(p cond body)
+        # (a literal is a starting value: what the loop replaces is read as declared)
+        let started=changes and nl_literals.length >? 0 and nl_literals.has(l) and (u.replaces or narrow_named_writes(p cond body) or narrow_hooked or narrow_open(p) and narrow_written(narrow_globals_written([cond body]) p))
         if changes and narrow_place_reached(l cond body) {nl_held.push(l)}
+        else if started {narrow_drop(l LifetimeWord(nodes[body].pos))}
         else if changes and (u.first =? 2 or u.first =? 3 or not u.reads) {narrow_drop(l LifetimeWord(nodes[body].pos))}
         else if u.reads {nl_held.push(l)}
     }

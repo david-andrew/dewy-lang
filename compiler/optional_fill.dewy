@@ -14,6 +14,7 @@ from p"sibling_types.dewy" import (sibling_block)
 from p"types.dewy" import (T_INT T_MATH_INT is_union prune types union_members)
 from p"util.dewy" import (files pos_file name_of)
 from p"node_store.dewy" import (node_op)
+from p"checker_state.dewy" import (OptFill)
 
 FillWord:type=int64<overflow='wrap'>
 # Node.op stores the ordinal of Tok.eq. For an identifier, Node.aux stores the SK ordinal.
@@ -36,6 +37,18 @@ opt_fill_subject=(cond:FillWord):>FillWord=>$unsafe {
     }
     if (nodes.ptr[a].kind =? 'field' or nodes.ptr[a].kind =? 'ident' and nodes.ptr[a].aux =? FILL_GLOBAL) and (path_key(a) as array<uint8>).length >? 0 {return a}
     0
+}
+# The block a `match v {<none> => {...}}` arm runs, whose top level may fill v as well: v holds
+# a value from there to the arm's end. Whether v is watched there. O(path length).
+opt_fill_arm=(v:FillWord block:FillWord):>bool=>$unsafe {
+    if types.ptr[prune(ntype(v))].kind not=? 'opt' or nodes.ptr[block].kind not=? 'block' {return false}
+    let k=nodes.ptr[v].kind
+    if k =? 'ident' and nodes.ptr[v].aux =? FILL_LOCAL {
+        if FillWord(locals.ptr[FillWord(nodes.ptr[v].sym)].flags) & LF_ALIAS not=? 0 {return false}
+    }
+    else if k not=? 'field' and k not=? 'ident' or (path_key(v) as array<uint8>).length =? 0 {return false}
+    opt_fill_watch.push(OptFill(subject=int32(v) block=int32(block)))
+    true
 }
 # v = value (value not optional) at the top level of a branch watching v: its watch, else -1.
 # O(nesting of watching ifs * path length).

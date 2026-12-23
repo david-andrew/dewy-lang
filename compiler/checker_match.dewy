@@ -26,7 +26,8 @@ from p"checked_expression_nodes.dewy" import (mk_ident_local)
 from p"checker_narrow_rollback.dewy" import (narrow_restore)
 from p"checker_scope_symbols.dewy" import (new_local)
 from p"path_narrowing.dewy" import (path_key)
-from p"expr.dewy" import (path_narrows)
+from p"expr.dewy" import (opt_fill_watch path_narrows)
+from p"optional_fill.dewy" import (opt_fill_arm)
 from p"refine.dewy" import (str_sets)
 from p"checks_shaped.dewy" import (union_literal_seen)
 from p"union_conversion_nodes.dewy" import (union_target)
@@ -470,6 +471,7 @@ xh_match_body=(m:XHWord expected0:XHWord):>XHWord=>$unsafe {
         xh_enclosing_arm=[sc arm]
         let body_changes=narrow_changes.length
         let jumps:int64=0
+        let filling=arm_state.members.length =? 1 and arm_state.members[0] =? T_NONE and (narrows or pkey.length >? 0) and opt_fill_arm(sc body)
         if is_stmt {match_block(body 0 false @jumps);}
         else {
             let exp=expected
@@ -514,6 +516,7 @@ xh_match_body=(m:XHWord expected0:XHWord):>XHWord=>$unsafe {
             match_void_hint(false)
         }
         xh_enclosing_arm=outer
+        if filling {opt_fill_watch.pop();}
         if narrow_changes.length not=? body_changes {match_returned(body_changes jumps body)}
         match_reset(amark)
         loop l in narrow_restore(changes) {changed.push(l)}

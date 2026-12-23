@@ -14,6 +14,7 @@ from p"ast.dewy" import NF_INDEX_CAPTURED
 from p"ast.dewy" import NF_SQUOTE
 from p"@lib/core/str.jo" import (join)
 from p"ast.dewy" import (NF_BROADCAST NF_CHECKED NF_COMPREHENSION NF_DISCARD NF_MUT NF_RELOOKUP NF_SPREAD NF_STMT add_flag clear_flag clone has_flag kid kids mk nkids nodes set_kid set_list)
+from p"narrowing_lifetimes.dewy" import narrow_literal_stored
 from p"check.dewy" import (SINK_ARM SINK_BIND SINK_BODY SINK_COLLECTOR SINK_NONE SINK_ONE assign_before copy_writes ctxs cx discarding elem_tmp_n fns gcopy_writes index_update_arrays index_update_sources interp_appends locals sink_arm_next sink_bind_next sink_body_mode release_build sink_final sink_fn sink_pack_hit sink_pack_site sinks syms values_hint_first values_hint_label values_hint_pos values_index_base)
 from p"checker_state.dewy" import (iu_note_array iu_note_source)
 from p"checker_compound_values.dewy" import (compound_checked compound_value)
@@ -540,6 +541,19 @@ assign_write=(s:int64 rt:int64 lt:int64 code:int64):>int64=>$unsafe {
         let held=rt
         if tkind(lt) =? 'opt' and tkind(prune(AssignHookWord(types.ptr[prune(lt)].elem))) =? 'int_' and tkind(prune(rt)) =? 'int_' and can_coerce(last_checked rt AssignHookWord(types.ptr[prune(lt)].elem)) {held=AssignHookWord(types.ptr[prune(lt)].elem)}
         if rooted {path_forget(key held)}
+        # (`x.f = 9`: the member the store made of the literal)
+        let literal=false
+        let put=AssignHookWord(nodes.ptr[s].b)
+        if nodes.ptr[put].kind =? 'conv' and tkind(prune(ntype(put))) =? 'opt' {put=AssignHookWord(nodes.ptr[put].a)}
+        if nodes.ptr[put].kind =? 'call' and nodes.ptr[put].aux =? 3 and is_union(prune(ntype(put))) {
+            let made=AssignHookWord(node_aux2(nodes.ptr[put].op_ext))
+            let ms=union_members(prune(ntype(put)))
+            if 0 <=? made <? ms.length {
+                literal=not type_eq(rt ms[made])
+                rt=ms[made]
+            }
+        }
+        let names=locals.length
         # x.f = 5 where x.f is int | str: x.f is an int from here on
         if is_union(lt) and union_index(lt rt) >=? 0 and (key as array<uint8>).length >? 0 {
             path_narrows += 1
@@ -552,6 +566,7 @@ assign_write=(s:int64 rt:int64 lt:int64 code:int64):>int64=>$unsafe {
         }
         # x.f = Enemy() where x.f is an Enemy?: it holds one from here on
         else if tkind(lt) =? 'opt' and (key as array<uint8>).length >? 0 and type_eq(AssignHookWord(types.ptr[prune(lt)].elem) held) {narrow_path(lhs (-2) true)}
+        if literal {narrow_literal_stored(names)}
         return 0
     }
     if code =? 6 {

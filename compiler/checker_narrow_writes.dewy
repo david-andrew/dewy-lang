@@ -5,7 +5,7 @@ from p"checker_scope_symbols.dewy" import (new_sym push_scope_sym)
 from p"path_narrowing.dewy" import (narrow_local path_forget)
 from p"ast.dewy" import (NF_CHECKED add_flag nodes)
 from p"check.dewy" import (LF_ADDR LF_ALIAS LF_BYREF LF_CAPTURE LF_EXPOSED LF_MUTPARAM LF_SHARED LF_UNNARROWED ctxs cx locals narrow_store_heads narrow_store_next syms)
-from p"checker_expr.dewy" import (check_expr lookup)
+from p"checker_expr.dewy" import (check_expr lookup xe_literal_operand)
 from p"checks_thin.dewy" import (narrow_invalidate narrow_store_keeps)
 from p"expr.dewy" import (CV last_checked opt_rest_aliases path_narrows path_rooted_l)
 from p"node_store.dewy" import (node_aux2)
@@ -80,7 +80,10 @@ unnarrow_assign=(s:NarrowWriteWord):>void=>$unsafe {
     let u=narrowed_var(l)
     let head=narrow_store_head(l)
     if u =? 0 and head =? 0 {return}
-    let rt=prune(check_expr(NarrowWriteWord(nodes.ptr[s].b) 0))
+    # (a container literal is the member it builds, `y=[1 2]` with y:array<int64>|int64, as where
+    # y was not narrowed)
+    let hint:NarrowWriteWord=if xe_literal_operand(NarrowWriteWord(nodes.ptr[s].b)) {NarrowWriteWord(locals.ptr[if u =? 0 {l} else {u}].type)} else {0}
+    let rt=prune(check_expr(NarrowWriteWord(nodes.ptr[s].b) hint))
     let rhs=last_checked
     nodes.ptr[s].b=int32<overflow='wrap'>(rhs)
     add_flag(rhs NF_CHECKED)
