@@ -1444,6 +1444,95 @@ main = () => {
 }
 '''
 
+# compiler/deadlock_channel_graph.dewy, deadlock_channel_walk.dewy, deadlock_channels.dewy: a wait
+# that only a task still to be started could end never ends (a `parallel ( )` runs an item with
+# or_throw in order, on its own task); a loop a break leaves sends less than it says.
+PROGRAMS += r'''
+### channel-peer-started-in-time = 10 3 0 / false
+consume = (ch:Channel<int64>):>int => {
+  let t:int = 0
+  loop x in ch { t += x ?? 0 }
+  t
+}
+feed = (ch:Channel<int64> n:int64):>void|Unsent<int64>|Canceled => {
+  loop i in [0..n) { ch.send(i) or_throw }
+  ch.close()
+}
+run = ():>void|Unsent<int64>|Canceled|Closed<int64> => {
+  let a = channel<int64>(1)
+  parallel (
+    let first = consume(a)
+    feed(a 5) or_throw
+  )
+  let b = channel<int64>(3)
+  feed(b 3) or_throw
+  concurrent { let second = spawn consume(b) }
+  let c = channel<int64>(1)
+  loop i in [0..5) { if i =? 1 {break}  c.send(i) or_throw }
+  c.close()
+  concurrent { let third = spawn consume(c) }
+  let d = channel<int64>(1)
+  loop i in [0..5) { if i =? 1 {break}  d.send(i) or_throw }
+  printl"{first} {second} {third}"
+}
+main = () => { let r = run()  printl"{r is? Canceled}" }
+### parallel-producer-first ! before it starts what would end that wait, the task spawned at line 16
+produce = (ch:Channel<int64> n:int64):>void|Unsent<int64>|Canceled => {
+  loop i in [0..n) { ch.send(i) or_throw }
+  ch.close()
+}
+consume = (ch:Channel<int64>):>int => {
+  let t:int = 0
+  loop x in ch { t += x ?? 0 }
+  printl"{t}"
+  t
+}
+run = ():>void|Unsent<int64>|Canceled => {
+  let ch = channel<int64>(1)
+  parallel (
+    produce(ch 5) or_throw
+    consume(ch)
+  )
+}
+main = () => { if run() is? Canceled {printl"canceled"}  }
+### workers-after-sends ! before it starts what would end that wait, the task spawned at line 15
+consume = (ch:Channel<int64>):>int => {
+  let t:int = 0
+  loop x in ch { t += x ?? 0 }
+  t
+}
+feed = (ch:Channel<int64>):>void|Unsent<int64>|Canceled => {
+  loop i in [0..5) { ch.send(i) or_throw }
+  ch.close()
+}
+run = ():>void|Unsent<int64>|Canceled|Closed<int64> => {
+  let ch = channel<int64>(4)
+  loop i in [0..9) { ch.send(i) or_throw }
+  ch.close()
+  concurrent { loop w in [0..3) { spawn consume(ch) } }
+}
+main = () => { let r = run()  printl"{r is? Canceled}" }
+### receive-before-sender ! before it starts what would end that wait, the task spawned at line 15
+consume = (ch:Channel<int64>):>int => {
+  let t:int = 0
+  loop x in ch { t += x ?? 0 }
+  t
+}
+feed = (ch:Channel<int64>):>void|Unsent<int64>|Canceled => {
+  loop i in [0..5) { ch.send(i) or_throw }
+  ch.close()
+}
+run = ():>void|Unsent<int64>|Canceled|Closed<int64> => {
+  let ch = channel<int64>(1)
+  parallel (
+    let x = ch.receive or_throw
+    feed(ch)
+  )
+  printl"{x}"
+}
+main = () => { let r = run()  printl"{r is? Canceled}" }
+'''
+
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2], source)
          for head, source in zip(PARTS[::2], PARTS[1::2])}

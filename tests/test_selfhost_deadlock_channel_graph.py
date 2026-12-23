@@ -38,6 +38,7 @@ struct DcActor:
     at: int = 0
     sure: bool = true
     skips: int[] = []
+    loops: int[] = []
 struct DcExit:
     actor: int
     kind: int
@@ -51,6 +52,7 @@ struct DcEdge:
     certain: bool
     text: str
     site: int
+    late: bool = false
 dc_actors: DcActor[]
 dc_exits: DcExit[]
 dc_loop_left: bool[]
@@ -174,6 +176,16 @@ main = ():
                  DcActor([event(1, b, 60, 2), event(2, a, 61)], "two", false, "g2", 0)]
     dc_edges_build(); assert(dc_exclusive.has(dl_key(a)) and dc_exclusive.has(dl_key(b)))
     assert(dc_edges.len() > 0); dc_cycles(); assert(contains(events[0], "bounded channel cycle"))
+    clear()
+    # A wait only a task still to be started ends, and the same task started before it.
+    dc_actors = [DcActor([event(1, a, 52, 3)], "early", false, "", 0),
+                 DcActor([event(2, a, 53)], "late", false, "", 0, 0, 1)]
+    dc_edges_build(); assert(dc_edges.len() == 1 and dc_edges[0].late and dc_edges[0].certain)
+    dc_cycles(); assert(contains(events[0], "before it starts what would end that wait, late"))
+    clear()
+    dc_actors = [DcActor([event(1, a, 52, 3)], "early", false, "", 0),
+                 DcActor([event(2, a, 53)], "late", false, "", 0, 0, 0)]
+    dc_edges_build(); assert(dc_edges.len() == 0)
     clear()
     fuzzy = a; fuzzy.exact = false
     dc_actors = [DcActor([event(2, fuzzy, 70)], "unknown", false, "", 0)]

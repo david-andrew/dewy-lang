@@ -68,8 +68,8 @@ main = () => {
     let a = channel<int64>(4)
     let b = channel<int64>(4)
     concurrent {
-        spawn ping(a b 3)
-        spawn ping(b a 3)
+        spawn ping(a b "abc".length)
+        spawn ping(b a "abc".length)
     }
 }
 '''

@@ -2,11 +2,11 @@ $runtime_checks
 from p"expression_types.dewy" import (ntype)
 from p"checker_state.dewy" import (local_outer)
 
-from p"deadlock.dewy" import (DlLoc dc_mod dc_qmod dc_smod pc_mod dc_ffns dc_fcalls dc_closes dc_trips dc_cancels dc_cancelable_groups dc_actors dc_warned dl_inits)
+from p"deadlock.dewy" import (DlLoc dc_mod dc_qmod dc_smod pc_mod dc_ffns dc_fcalls dc_closes dc_trips dc_cancels dc_cancelable_groups dc_actors dc_warned dl_inits dl_param_index)
 from p"deadlock_locations.dewy" import (dl_extend dl_resolve dl_unknown dl_makes_handle dl_key dl_line)
 from p"prelude.dewy" import (dp_paths dp_mods)
 from p"ast.dewy" import (nodes nkids kid has_flag NF_COMPREHENSION NF_U64 NF_STEP NF_EXCL_FIRST NF_INCLUSIVE)
-from p"check.dewy" import (fns globals locals LF_CAPTURE)
+from p"check.dewy" import (fns globals locals LF_CAPTURE LF_ASSIGNED LF_ADDR LF_ALIAS LF_BYREF LF_SHARED LF_EXPOSED LF_MUTPARAM)
 from p"util.dewy" import (name_of files pos_file intern)
 from p"concurrency.dewy" import (concurrency_task_module)
 from p"types.dewy" import (T_NONE tkind structs types struct_targ)
@@ -301,12 +301,37 @@ dc_const=(e0:ChannelWord):>int64 | none=>$unsafe {
     if e =? 0 or nodes.ptr[e].kind not=? 'int_lit' or has_flag(e NF_U64) {return none}
     nodes.ptr[e].ival
 }
+# A count the walk knows: a literal, a name only ever that, or a parameter given one by the call the
+# walk came through. O(names it goes through), at most 8.
+dc_known=(e0:ChannelWord depth:ChannelWord=0):>int64 | none=>$unsafe {
+    let e=e0
+    loop e not=? 0 and nodes.ptr[e].kind =? 'conv' {e=ChannelWord(nodes.ptr[e].a)}
+    if e =? 0 or nodes.ptr[e].kind not=? 'ident' or nodes.ptr[e].aux not=? int32(1) or nodes.ptr[e].sym <=? 0 {return dc_const(e)}
+    let l=ChannelWord(nodes.ptr[e].sym)
+    let changes=LF_ASSIGNED | LF_ADDR | LF_ALIAS | LF_BYREF | LF_SHARED | LF_EXPOSED | LF_MUTPARAM
+    if ChannelWord(locals.ptr[l].flags) & (changes | LF_CAPTURE) not=? 0 or depth >? 8 {return none}
+    let index=dl_param_index.get(l)
+    if index not=? none {
+        loop i in [0..dc_ffns.length) {
+            if dc_ffns.ptr[i] not=? ChannelWord(locals.ptr[l].owner) {continue}
+            let call=ChannelWord(dc_fcalls.ptr[i])
+            if call <=? 0 or index >=? nkids(call) {return none}
+            let given=ChannelWord(kid(call index))
+            if nodes.ptr[given].kind =? 'namedarg' {given=ChannelWord(nodes.ptr[given].a)}
+            return dc_known(given depth + 1)
+        }
+        return none
+    }
+    let declaration=dl_inits.get(l)
+    if declaration =? none {return none}
+    dc_known(ChannelWord(nodes.ptr[declaration].b) depth + 1)
+}
 dc_trip_count=(n:ChannelWord):>int64=>$unsafe {
     if nodes.ptr[n].kind not=? 'for_' {return -1}
     let r=ChannelWord(nodes.ptr[n].a)
     if r =? 0 or nodes.ptr[r].kind not=? 'range' or has_flag(r NF_STEP) or has_flag(r NF_EXCL_FIRST) {return -1}
-    let lo=dc_const(ChannelWord(nodes.ptr[r].a))
-    let hi=dc_const(ChannelWord(nodes.ptr[r].b))
+    let lo=dc_known(ChannelWord(nodes.ptr[r].a))
+    let hi=dc_known(ChannelWord(nodes.ptr[r].b))
     if lo =? none or hi =? none {return -1}
     let inclusive:ChannelWord=if has_flag(r NF_INCLUSIVE) {1} else {0}
     let count=ChannelWord(hi) - ChannelWord(lo) + inclusive

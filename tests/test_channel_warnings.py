@@ -14,6 +14,14 @@ def diagnostics(compiler, tmp_path, program):  # noqa: F811
     return [line for line in checked.stderr.splitlines() if 'warning:' in line]
 
 
+def refusal(compiler, tmp_path, program):  # noqa: F811
+    source = tmp_path / 'main.dewy'
+    source.write_text(('$runtime_checks\n\n') + (program))
+    checked = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=patience(60), check=False)
+    assert checked.returncode == 1, checked.stdout + checked.stderr
+    return checked.stderr
+
+
 PING = '''ping = (out:Channel<int64> back:Channel<int64> n:int64):>void | Unsent<int64> | Closed<int64> | Canceled => {
     loop i in [0..n) { out.send(i) or_throw }
     loop i in [0..n) { back.receive or_throw; }
@@ -22,8 +30,8 @@ main = () => {
     let a = channel<int64>(4)
     let b = channel<int64>(4)
     concurrent {
-        spawn ping(a b 3)
-        spawn ping(b a 3)
+        spawn ping(a b "abc".length)
+        spawn ping(b a "abc".length)
     }
 }
 '''
@@ -100,9 +108,15 @@ def test_counts_that_are_not_literal_warn(compiler, tmp_path):  # noqa: F811
     assert len(found) == 1 and ':4:24:' in found[0] and "may wait to send into 'a'" in found[0] and 'cannot tell' in found[0], found
 
 
+def test_counts_given_to_a_parameter_are_known(compiler, tmp_path):  # noqa: F811
+    assert diagnostics(compiler, tmp_path, PING.replace('"abc".length', '3')) == []
+    found = refusal(compiler, tmp_path, PING.replace('"abc".length', '5'))
+    assert "sends more values into 'a' than the 4 it holds" in found, found
+
+
 def test_a_capacity_that_is_not_literal_warns(compiler, tmp_path):  # noqa: F811
     program = PING.replace('channel<int64>(4)\n    let b', 'channel<int64>(size)\n    let b').replace('main = () => {\n', 'main = () => {\n    let size = 4\n')
-    found = diagnostics(compiler, tmp_path, program.replace(' n:int64', '').replace('[0..n)', '[0..10)').replace(' 3)', ')'))
+    found = diagnostics(compiler, tmp_path, program.replace(' n:int64', '').replace('[0..n)', '[0..10)').replace(' "abc".length)', ')'))
     assert len(found) == 1 and "may wait to send into 'a'" in found[0], found
 
 

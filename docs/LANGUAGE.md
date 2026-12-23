@@ -5118,13 +5118,13 @@ main = () => {
 ```
 
 The compiler reads every task's channel, `mpmc` and `spsc` waits, in order, with the loops around them
-(their counts when literal) and the locks it holds, and rejects waits it can show
-never end: tasks that each send more values than a channel holds before receiving
+(their counts when literal, or a name or parameter given a literal) and the locks it holds, and
+rejects waits it can show never end: tasks that each send more values than a channel holds before receiving
 from the channel the other fills, a lock held across a channel wait that the other
 side takes the lock to reach, a task's sends filling a channel that is drained only
 after the task is joined, one task filling a channel past its capacity before
-draining it itself, and a receive from a channel nothing sends into or closes. Where
-the counts or capacities are not literal, or a group's failure may cancel the wait,
+draining it itself, a wait that only a task started after it could end, and a receive
+from a channel nothing sends into or closes. Where the counts or capacities are not known, or a group's failure may cancel the wait,
 it warns instead. The two ends of an `spsc` name the same queue, including when
 passed through calls or captured by tasks. Non-waiting attempts affect the
 occupancy used to check later waits; they never count as waits themselves. An
@@ -5132,8 +5132,8 @@ attempt that may fail is not evidence that another task can proceed. Where its
 outcome prevents a proof, the compiler reports the queue wait as unresolved.
 A `select` in a loop, and the sources of a `merged` inbox, count as receivers of each channel
 they list, so a producer feeding such a loop is not warned about, and a channel no receive,
-`select` or `merged` names still is. A `select` that runs once takes one value and counts for
-nothing; a loop that stops taking early, leaving a sender waiting, is not found (a plain
+`select` or `merged` names still is. A `select` that runs once may take one value, so a wait on a
+channel it lists is only ever warned about; a loop that stops taking early, leaving a sender waiting, is not found (a plain
 `receive` loop has the same gap).
 
 ### Deadlock certificates

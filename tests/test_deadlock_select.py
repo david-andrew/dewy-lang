@@ -4,6 +4,7 @@ about, and a channel nothing receives from still is."""
 import subprocess
 
 from tests.support import compiler  # noqa: F401
+from tests.test_channel_warnings import refusal
 from tests.waiting import patience
 
 
@@ -13,6 +14,10 @@ def diagnostics(compiler, tmp_path, program):  # noqa: F811
     checked = subprocess.run([compiler, 'check', source], capture_output=True, text=True, timeout=patience(60), check=False)
     assert checked.returncode == 0, checked.stdout + checked.stderr
     return [line for line in checked.stderr.splitlines() if 'warning:' in line]
+
+
+def unknown_counts(program):
+    return program.replace(' 5)', ' "abcde".length)')
 
 
 PRODUCE = '''produce = (out:Channel<int64> n:int64):>void | Unsent<int64> | Canceled => {
@@ -91,20 +96,23 @@ def test_a_queue_and_a_channel_in_one_select_are_quiet(compiler, tmp_path):  # n
 
 def test_a_channel_no_select_lists_still_warns(compiler, tmp_path):  # noqa: F811
     program = SELECT.replace('select(@a.receive @b.receive)', 'select(@a.receive)')
-    found = diagnostics(compiler, tmp_path, program)
+    found = diagnostics(compiler, tmp_path, unknown_counts(program))
     assert len(found) == 1 and "may wait to send into 'b'" in found[0], found
+    assert "sends more values into 'b' than the 1 it holds" in refusal(compiler, tmp_path, program)
 
 
 def test_a_merged_that_leaves_a_channel_out_still_warns(compiler, tmp_path):  # noqa: F811
     program = MERGED.replace('merged(@a.receive @b.receive)', 'merged(@b.receive)')
-    found = diagnostics(compiler, tmp_path, program)
+    found = diagnostics(compiler, tmp_path, unknown_counts(program))
     assert len(found) == 1 and "may wait to send into 'a'" in found[0], found
+    assert "sends more values into 'a' than the 1 it holds" in refusal(compiler, tmp_path, program)
 
 
 def test_a_channel_nobody_receives_from_warns_beside_a_select(compiler, tmp_path):  # noqa: F811
     program = SELECT.replace('spawn produce(b 5)', 'spawn produce(c 5)').replace('let b = channel<int64>(1)', 'let b = channel<int64>(1)\n    let c = channel<int64>(1)')
-    found = diagnostics(compiler, tmp_path, program)
+    found = diagnostics(compiler, tmp_path, unknown_counts(program))
     assert len(found) == 1 and "may wait to send into 'c'" in found[0], found
+    assert "sends more values into 'c' than the 1 it holds" in refusal(compiler, tmp_path, program)
 
 
 def test_a_select_that_runs_once_is_not_a_consumer(compiler, tmp_path):  # noqa: F811
@@ -120,7 +128,10 @@ def test_a_select_that_runs_once_is_not_a_consumer(compiler, tmp_path):  # noqa:
 }
 '''
     found = diagnostics(compiler, tmp_path, program)
-    assert len(found) == 1 and 'may wait to send into' in found[0], found
+    assert len(found) == 1 and 'may wait for itself forever' in found[0], found
+    # (it takes the one value 'a' has no room for)
+    program = program.replace('(a 5)', '(a 2)').replace('spawn produce(b 5)', '')
+    assert len(diagnostics(compiler, tmp_path, program)) == 1
 
 
 def test_a_spawned_select_loop_is_quiet(compiler, tmp_path):  # noqa: F811
