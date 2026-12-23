@@ -807,7 +807,7 @@ copy_live=(n:CopyWord @live:dict<int64 bool>):>void=>$unsafe {
         copy_mentions(n @live)
         return
     }
-    if k =? 'if_' {
+    if k =? 'if_' or k =? 'iflet' {
         let left=live
         copy_live(CopyWord(nodes.ptr[n].b) @left)
         if nodes.ptr[n].c not=? 0 {
@@ -816,6 +816,27 @@ copy_live=(n:CopyWord @live:dict<int64 bool>):>void=>$unsafe {
             loop [l unused] in right {live[l]=true}
         }
         loop [l unused] in left {live[l]=true}
+        copy_live(CopyWord(nodes.ptr[n].a) @live)
+        return
+    }
+    # (the right of `and`, `or` and `??` may not run, so what it writes or leaves by is not certain)
+    if k =? 'and_' or k =? 'or_' or k =? 'coalesce' {
+        let right=live
+        copy_live(CopyWord(nodes.ptr[n].b) @right)
+        loop [l unused] in right {live[l]=true}
+        copy_live(CopyWord(nodes.ptr[n].a) @live)
+        return
+    }
+    # (one arm runs; each pattern is tested before the bodies below it)
+    if k =? 'match_' {
+        let after=live
+        let i=nkids(n) - 1
+        loop i >=? 0 {
+            let entered=after
+            copy_live(CopyWord(nodes.ptr[kid(n i)].b) @entered)
+            loop [l unused] in entered {live[l]=true}
+            i -= 1
+        }
         copy_live(CopyWord(nodes.ptr[n].a) @live)
         return
     }
@@ -1067,7 +1088,7 @@ copy_live_bits=(n:CopyWord @live:CopyU64):>void=>$unsafe {
         copy_mentions_bits(n @live)
         return
     }
-    if k =? 'if_' {
+    if k =? 'if_' or k =? 'iflet' {
         let ca=CopyWord(nd[0].a)
         let cb=CopyWord(nd[0].b)
         let cc=CopyWord(nd[0].c)
@@ -1080,6 +1101,27 @@ copy_live_bits=(n:CopyWord @live:CopyU64):>void=>$unsafe {
         }
         live |= left
         copy_live_bits(ca @live)
+        return
+    }
+    # (the right of `and`, `or` and `??` may not run, so what it writes or leaves by is not certain)
+    if k =? 'and_' or k =? 'or_' or k =? 'coalesce' {
+        let right=live
+        copy_live_bits(CopyWord(nd[0].b) @right)
+        live |= right
+        copy_live_bits(CopyWord(nd[0].a) @live)
+        return
+    }
+    # (one arm runs; each pattern is tested before the bodies below it)
+    if k =? 'match_' {
+        let after=live
+        let i=nkids(n) - 1
+        loop i >=? 0 {
+            let entered=after
+            copy_live_bits(CopyWord(nodes.ptr[kid(n i)].b) @entered)
+            live |= entered
+            i -= 1
+        }
+        copy_live_bits(CopyWord(nd[0].a) @live)
         return
     }
     if k =? 'call' {

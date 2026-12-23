@@ -858,6 +858,34 @@ main = () => {
 }
 '''
 
+# A value is moved only when no way on reads it: an arm, or the right of `and`, `or` and `??`,
+# that writes or leaves runs on some of them (compiler/copy_ops.dewy).
+PROGRAMS += (r'''
+### move-past-a-branch = 2 2 2 2 2 / 2 2 2 2 2 / 0 0
+$runtime_checks
+drain = (v:array<O>):>O? => {let q = v; if q.length >? 0 {return q.pop()} none}
+use = (v:array<O>):>int64 => {let q = v; if q.length >? 0 {q[0] = mk(7)} 1}
+arm_writes = (v0:array<O>):>int64 => {let v = v0.copy(); match k {1 => {use(v);} 2 => {v = [mk(3)]} _ => {}} v.length}
+arm_leaves = (v0:array<O>):>int64 => {let v = v0.copy(); match k {1 => {use(v);} _ => {return 0}} v.length}
+otherwise = (v0:array<O>):>int64 => {let v = v0.copy(); let o = drain(v) ?? {return 0}; v.length}
+either = (v0:array<O>):>int64 => {let v = v0.copy(); if use(v) =? 1 or {v = []; true} {} v.length}
+both = (v0:array<O>):>int64 => {let v = v0.copy(); if use(v) =? 2 and {v = []; true} {} v.length}
+run = ():>void => {
+    let v = [mk(1) mk(2)]
+    printl("{arm_writes(v)} {arm_leaves(v)} {otherwise(v)} {either(v)} {both(v)}")
+}
+### move-past-a-branch-explicit ! implicit costly copy of W
+$explicit_copies
+W:type = [s:string xs:array<int64>]
+use = (w:W):>int64 => {let q = w; q.s = "z"; 3}
+main = () => {
+    let k:int64 = 1
+    let w = W["x{k}" [1]]
+    match k {1 => {use(w);} _ => {return}}
+    printl(w.s)
+}
+''').replace('run = ', OWNER + 'run = ')
+
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2], source)
          for head, source in zip(PARTS[::2], PARTS[1::2])}
