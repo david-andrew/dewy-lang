@@ -1600,6 +1600,42 @@ go=():>void=>{
 main=()=>{ go() printl"{made - gone}" }
 '''
 
+# compiler/lower_group.dewy: an owner a `lazy` body keeps across a yield can be given another value
+# (it was an internal error)
+PROGRAMS += r'''
+### lazy-owner-replaced = 9 / 0 / 1 / 20 / 8 / 0 / 3 / -1 / 4 / 0
+let made:int64=0
+let gone:int64=0
+O=type of [id:int64
+  $__drop__=():>void=>{gone += 1}
+  $__copy__=():>O=>{made += 1 return O[id]}
+]
+mk=(n:int64):>O=>{made += 1 O[n]}
+Held=type of [a:O n:int64]
+turns=(n:int64):>generator<O> => lazy {
+  let v=mk(n)
+  loop i in [0..3) { v v = mk(i) }
+  let w=mk(20)
+  [v w]=[w.copy() v.copy()]
+  v
+}
+perhaps=(n:int64):>generator<int64> => lazy {
+  let v:O?=mk(n)
+  (if v is? O {v.id} else {-1})
+  v = none
+  (if v is? O {v.id} else {-1})
+  let r=Held[mk(n) 1]
+  r = Held[mk(4) 2]
+  r.a.id
+}
+go=():>void=>{
+  loop v in turns(9) {printl(v.id)}
+  loop v in turns(8) {printl(v.id) if v.id =? 0 {break}}
+  loop v in perhaps(3) {printl(v)}
+}
+main=()=>{ go() printl"{made - gone}" }
+'''
+
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2], source)
          for head, source in zip(PARTS[::2], PARTS[1::2])}
