@@ -22,6 +22,7 @@ const CEVAL_SHL:int64=67
 constant_eval=(@nodes:array<Node> @names:array<string> @files:array<SrcFile> @host:ConstantHost e:int64):>CVal=>{
     let k=nodes[e].kind
     if nodes[e].type not=? 0 or k =? 'call' or k =? 'index' or k =? 'field' or k =? 'unary' {return host.checked(e)}
+    if k =? 'int_lit' and nodes[e].ival <? 0 {return host.checked(e)}
     if k =? 'bool_lit' or k =? 'int_lit' {return CVal(is_str=false i=nodes[e].ival s="")}
     if k =? 'str_lit' {return CVal(is_str=true i=0 s=names[int64(node_sval(nodes[e].op_ext))])}
     if k =? 'ident' {
@@ -42,6 +43,7 @@ constant_eval=(@nodes:array<Node> @names:array<string> @files:array<SrcFile> @ho
         let a=constant_eval(@nodes @names @files @host int64(nodes[e].a))
         let b=constant_eval(@nodes @names @files @host int64(nodes[e].b))
         let op=int64(node_op(nodes[e].op_ext))
+        if a.wide or b.wide {return host.checked(e)}
         if a.is_str or b.is_str {
             let equal=a.is_str =? b.is_str and a.s =? b.s
             if op =? CEVAL_EQ {return CVal(is_str=false i=int64(equal) s="")}

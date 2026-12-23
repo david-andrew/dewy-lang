@@ -6,7 +6,7 @@ from p"@lib/core/rt.jo" import (__str_from_bytes)
 from p"checked_eval.dewy" import (cx_token_values)
 from p"@lib/core/os.jo" import (read_bytes read_file)
 
-from p"ast.dewy" import (kid nkids nodes)
+from p"ast.dewy" import (NF_U64 has_flag kid nkids nodes)
 from p"check.dewy" import (SVal build_node icon_node program_icon program_js sa_blocker syms)
 from p"checker_constant_queries.dewy" import (binding_const_init sa_fits)
 from p"checker_expr.dewy" import (lookup)
@@ -41,6 +41,9 @@ sa_unsigned=(e:StaticWord):>bool=>$unsafe {
 }
 static_value=(e:StaticWord):>SVal=>$unsafe {
     let k=nodes.ptr[e].kind
+    # (a literal past int64 is known here only as the uint64 word it fills: an `int` one is for
+    # the evaluator, ct_run)
+    if k =? 'int_lit' and has_flag(e NF_U64) and nodes.ptr[e].ival <? 0 and not sa_unsigned(e) {return sa_unknown(e)}
     if k =? 'bool_lit' or k =? 'int_lit' {return sa_int(nodes.ptr[e].ival)}
     if k =? 'str_lit' and nodes.ptr[e].aux =? 0 {return SVal(true true 0 name_of(StaticWord(node_sval(nodes.ptr[e].op_ext))))}
     if k =? 'ident' {
@@ -59,6 +62,8 @@ static_value=(e:StaticWord):>SVal=>$unsafe {
         let v=static_value(StaticWord(nodes.ptr[e].a))
         if not v.known or v.is_str {return v}
         if nodes.ptr[e].aux not=? int32(int64(CV.int_)) or not sa_fits(v.i StaticWord(nodes.ptr[e].type)) {return sa_unknown(e)}
+        # (a uint64's word past int64 is a negative one in any other type)
+        if v.i <? 0 and sa_unsigned(StaticWord(nodes.ptr[e].a)) not=? sa_unsigned(e) {return sa_unknown(e)}
         return v
     }
     if k =? 'unary' and node_op(nodes.ptr[e].op_ext) =? int32(59) {

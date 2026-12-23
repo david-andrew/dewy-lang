@@ -75,6 +75,11 @@ dimension_str=(dim:int64):>string=>{
 quantity_mismatch=(pos:UnitWord a:UnitWord b:UnitWord why:string=""):>void=>{
     fatal(pos "dimension mismatch: {dimension_str(quantity_dimension(a))} and {dimension_str(quantity_dimension(b))} ({dt(a)} and {dt(b)}){why}")
 }
+unit_exponent=(e:UnitWord):>int64=>$unsafe {
+    let v=ceval(e)
+    if v.wide {fatal(nodes.ptr[e].pos "a dimension's exponent must fit in int64")}
+    v.i
+}
 resolve_quantity_type=(n:UnitWord):>int64=>$unsafe {
     let a=resolve_type(UnitWord(nodes.ptr[n].a))
     let ad=quantity_dimension(a)
@@ -83,12 +88,12 @@ resolve_quantity_type=(n:UnitWord):>int64=>$unsafe {
         if types.ptr[a].kind not=? 'dimension' {fatal(nodes.ptr[n].pos "raise the dimension factor to a power, not its numeric representation")}
         let e=UnitWord(nodes.ptr[n].b)
         if nodes.ptr[e].kind =? 'binary' and node_op(nodes.ptr[e].op_ext) =? int32(61) {
-            return mk_dimension(power_dimension(ad ceval(UnitWord(nodes.ptr[e].a)).i nodes.ptr[n].pos ceval(UnitWord(nodes.ptr[e].b)).i))
+            return mk_dimension(power_dimension(ad unit_exponent(UnitWord(nodes.ptr[e].a)) nodes.ptr[n].pos unit_exponent(UnitWord(nodes.ptr[e].b))))
         }
         if nodes.ptr[e].kind =? 'call' and nodes.ptr[UnitWord(nodes.ptr[e].a)].kind =? 'ident' and nodes.ptr[UnitWord(nodes.ptr[e].a)].name =? int32(intern("__dewy_divide")) and nkids(e) =? 2 {
-            return mk_dimension(power_dimension(ad ceval(kid(e 0)).i nodes.ptr[n].pos ceval(kid(e 1)).i))
+            return mk_dimension(power_dimension(ad unit_exponent(kid(e 0)) nodes.ptr[n].pos unit_exponent(kid(e 1))))
         }
-        let power=ceval(e).i
+        let power=unit_exponent(e)
         return mk_dimension(power_dimension(ad power nodes.ptr[n].pos))
     }
     let b=resolve_type(UnitWord(nodes.ptr[n].b))

@@ -304,7 +304,8 @@ ref_resolve_value=(n:int64):>RefTerm=>$unsafe {
             fatal(nodes.ptr[n].pos "refinement bound must be an integer, and '{v}' names one of another type: a refinement names its own value with a lambda, `int64<{v} => 0 <=? {v} and {v} <=? 9>`")
         }
         let result=ceval(value)
-        return RefTerm(1 result.i ntype(value) =? T_U64 and result.i <? 0)
+        if result.wide and ntype(value) not=? T_U64 {fatal(nodes.ptr[n].pos "refinement bound overflows int64")}
+        return RefTerm(1 result.i result.wide)
     }
     if name =? ref_declaring {fatal(nodes.ptr[n].pos "'{name_of(name)}' is the binding being declared: its length can bound the direct element of its array, as in `array<int64<(<? {name_of(name)}.length)>>`, and nothing else")}
     if sym not=? 0 and syms.ptr[sym].kind =? 'global' {
@@ -417,7 +418,7 @@ ref_constant_value=(n:int64):>int64=>$unsafe {
         psite_resume(saved_pf)
         if not is_int(ntype(value)) {fatal(at "refinement bound must be an integer")}
         let result=ceval(value)
-        if ntype(value) =? T_U64 and result.i <? 0 {fatal(at "refinement bound overflows int64")}
+        if result.wide {fatal(at "refinement bound overflows int64")}
         return result.i
     }
     if k =? 'unary' {

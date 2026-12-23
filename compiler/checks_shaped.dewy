@@ -4,7 +4,7 @@ from p"checker_type_entries.dewy" import (check_struct_fields)
 from p"expression_types.dewy" import (ntype)
 from p"checked_expression_nodes.dewy" import (bc_assign bc_bin type_node_of)
 
-from p"ast.dewy" import (NF_LOOPCOUNT NF_STMT add_flag clone has_flag kid kids mk nkids nodes set_list)
+from p"ast.dewy" import (NF_LOOPCOUNT NF_STMT NF_U64 add_flag clone has_flag kid kids mk nkids nodes set_list)
 from p"checks_thin.dewy" import (resolve_type)
 from p"checker_expr.dewy" import (check_expr)
 from p"index_operand_checks.dewy" import (check_speculative_clone)
@@ -139,8 +139,12 @@ shape_literal_type=(e:ShapedWord):>int64=>$unsafe {
     let k=nodes.ptr[e].kind
     if k =? 'str_lit' and nodes.ptr[e].aux not=? 1 {return str_set_type([name_of(ShapedWord(node_sval(nodes.ptr[e].op_ext)))])}
     let v:ShapedWord=0
-    if k =? 'int_lit' {v=nodes.ptr[e].ival} else if k =? 'unary' and node_op(nodes.ptr[e].op_ext) =? int32(59) and nodes.ptr[ShapedWord(nodes.ptr[e].a)].kind =? 'int_lit' {v=-nodes.ptr[ShapedWord(nodes.ptr[e].a)].ival}
-    else {return 0}
+    let digits=e
+    if k =? 'unary' and node_op(nodes.ptr[e].op_ext) =? int32(59) {digits=nodes.ptr[e].a}
+    if nodes.ptr[digits].kind not=? 'int_lit' {return 0}
+    # (a value past int64 has no word of its own, `18446744073709551615` the bits of -1)
+    if has_flag(digits NF_U64) and nodes.ptr[digits].ival <? 0 and (digits =? e or nodes.ptr[digits].ival not=? int64.min) {return 0}
+    v=if digits =? e {nodes.ptr[e].ival} else {-nodes.ptr[digits].ival}
     mk_refined_lit(T_INT ref_intern([RefAtom('le' RefTerm(1 v) RefTerm()) RefAtom('le' RefTerm() RefTerm(1 v))]))
 }
 # The members a shaped arm chooses among: a union's, or an optional's payload
