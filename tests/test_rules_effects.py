@@ -327,3 +327,34 @@ run = {run}
 main = () => {{ let k = @bad; printl(k(0)); loop v in gen(0) {{ printl(v) }}; printl({call}) }}
 '''
     assert outputs(compiler, tmp_path, 'beside', source) == [['5', '5', '2']] * 3
+
+
+# With no memory to reserve for its tasks' stacks, a race wrote through a missing group, and a
+# body waiting on a task that never started waited forever.
+NO_STACKS = '''
+slow = ():>int64 | Canceled => { sleep(10ms) or_throw; 1 }
+main = (app:BackgroundTasks) => {
+    let r = race(@slow @slow)
+    printl("race {r is? OutOfMemory}")
+    let w = within(1s () => 3)
+    printl("within {w is? OutOfMemory}")
+    let c = channel<int64>(1)
+    concurrent g {
+        let a = spawn { c.send(4); 5 }
+        let t = c.receive
+        printl("receive {t is? Canceled}")
+    }
+    printl("spawn {a is? OutOfMemory}")
+    parallel ( let x = 1 + 1
+        let y = 2 + 2 )
+    printl("parallel {x + y}")
+}
+'''
+
+
+@pytest.mark.parametrize('limit, no', [(100 << 20, 'true'), (4 << 30, 'true'), (None, 'false')])
+def test_tasks_without_memory_for_stacks(compiler, tmp_path, limit, no):
+    built = build(compiler, tmp_path, 'stacks', NO_STACKS)
+    assert built.returncode == 0, built.stderr
+    ran = subprocess.run(['prlimit', f'--as={limit or "unlimited"}', str(tmp_path / 'stacks')], capture_output=True, text=True, timeout=patience(20))
+    assert (ran.returncode, ran.stdout.split('\n')) == (0, [f'race {no}', f'within {no}', f'receive {no}', f'spawn {no}', 'parallel 6', '']), ran.stderr

@@ -11,41 +11,42 @@ __task_next_slot = 0
 # Private scheduler wakeup. SIGUSR2 belongs to the public signal sources.
 const __TASK_WAKE_SIGNAL = 34
 
+# The contexts a group needs, then the stacks its tasks do. With no memory for the stacks the
+# group still holds its body: a spawn in it gives OutOfMemory, which cancels the body's waits.
 __task_initialize = () -> bool:
-    if __task_contexts.len() != 0: return true
     when TARGET == "wasm": return false
     else:
-        # Initialization runs on the owner before its first child can start.
-        __ts()
-        __rng_threads()
-        n = __TASK_SLOTS << __TASK_SHIFT
-        # (reserved, not committed: a task's stack is committed when it starts)
-        when TARGET == "windows":
-            p = __VirtualAlloc(null, n, u32(0x2000), 4) as int                   # MEM_RESERVE
-            if p == 0: return false
-        else:
-            p = syscall(9, 0, n, 3, 0x22 | 0x4000, -1, 0)
-            if p < 0 and p > -4096: return false
-        __task_stacks = p as *u8
-        __task_states = __os_pages(__TASK_SLOTS * __TS_WORDS * 8) as *int
-        __task_slots = __os_pages(__TASK_SLOTS * 8) as *int
-        if not __task_install_interrupt():
-            when TARGET == "windows": __VirtualFree(__task_stacks, 0, u32(0x8000))
-            else: syscall(11, __task_stacks, n)
-            __os_free_pages(__task_states as *u8, __TASK_SLOTS * __TS_WORDS * 8)
-            __os_free_pages(__task_slots as *u8, __TASK_SLOTS * 8)
-            __task_stacks = null
-            __task_states = null
-            __task_slots = null
-            return false
+        if __task_stacks != null: return true
         # Index 0 is the main thread, 1..__TASK_SLOTS are task slots, and
         # __TASK_SLOTS + 1..__TASK_SLOTS + __MAX_THREADS are fork-join workers.
-        __task_contexts.resize(__TASK_SLOTS + 1 + __MAX_THREADS)
-        __ts_main = 1
-        __out_flush()
-        __out_direct = true
-        __mt_active = true
+        if __task_contexts.len() == 0: __task_contexts.resize(__TASK_SLOTS + 1 + __MAX_THREADS)
+        __task_reserve_stacks()
         true
+
+__task_reserve_stacks = ():
+    # Initialization runs on the owner before its first child can start.
+    __ts()
+    __rng_threads()
+    n = __TASK_SLOTS << __TASK_SHIFT
+    # (reserved, not committed: a task's stack is committed when it starts)
+    when TARGET == "windows":
+        stacks = __VirtualAlloc(null, n, u32(0x2000), 4)                         # MEM_RESERVE
+        if stacks == null: return
+    else:
+        p = syscall(9, 0, n, 3, 0x22 | 0x4000, -1, 0)
+        if p < 0 and p > -4096: return
+        stacks = p as *u8
+    if not __task_install_interrupt():
+        when TARGET == "windows": __VirtualFree(stacks, 0, u32(0x8000))
+        else: syscall(11, stacks, n)
+        return
+    __task_states = __os_pages(__TASK_SLOTS * __TS_WORDS * 8) as *int
+    __task_slots = __os_pages(__TASK_SLOTS * 8) as *int
+    __task_stacks = stacks
+    __ts_main = 1
+    __out_flush()
+    __out_direct = true
+    __mt_active = true
 
 __task_new_group = (deadline: int = 0, signal_owner: bool = true) -> TaskGroup:
     if not __task_initialize(): return TaskGroup()
@@ -259,7 +260,7 @@ __task_release_stack = (low: *u8):
     else when TARGET == "macos": __c_madvise(low + 32768 + 65536, (1 << __TASK_SHIFT) - 32768 - 65536, i32(5))   # MADV_FREE
 
 __task_launch = (g: TaskGroup, f: () -> void) -> bool:
-    if g.__state.len() == 0: return false
+    if g.__state.len() == 0 or __task_stacks == null: return false
     p = g.__p
     __task_lock(&p.lock)
     if p.closed:
@@ -887,6 +888,8 @@ __task_install_interrupt = () -> bool:
 
 __task_interrupt_group = (g: TaskGroup) -> void:
     when TARGET == "linux":
+        # (with no stacks no task runs, and the signal has no handler)
+        if __task_stacks == null: return
         p = g.__p
         __task_lock(&p.lock)
         if not p.closed:
