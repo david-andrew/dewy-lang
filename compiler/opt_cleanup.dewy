@@ -2200,12 +2200,6 @@ opt_cleanup_buf=(@storage:array<Ins> code:ptr<Ins> count:int64):>void=>$unsafe {
         } else {
             last_pure_dst=(- 1)
         }
-        if used >=? cap_n {
-            cap_n=(OptWord(used) + OptWord(int64(16)))
-            if storage.cap() <? cap_n {storage.reserve(cap_n)}
-            __set_len(storage cap_n)
-            out=storage.ptr
-        }
         out[used]=cur[0]
         used+=1
         if (((op =? 'block') or (op =? 'loop')) or (op =? 'if_')) {
@@ -2213,8 +2207,10 @@ opt_cleanup_buf=(@storage:array<Ins> code:ptr<Ins> count:int64):>void=>$unsafe {
             last_end_start=(- 1)
         }
         else if ((op =? 'end') and o_flow[top].terminated) {
-            if used >=? cap_n {
-                cap_n=(OptWord(used) + OptWord(int64(16)))
+            # the only instruction not from the input: the rest of the input must still fit after it
+            let need=OptWord(used) + 1 + (OptWord(count) - OptWord(input_pos))
+            if need >? cap_n {
+                cap_n=need + 16
                 if storage.cap() <? cap_n {storage.reserve(cap_n)}
                 __set_len(storage cap_n)
                 out=storage.ptr
