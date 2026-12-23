@@ -10,14 +10,15 @@ from p"ast.dewy" import (NF_CHECKED NF_U64 add_flag mk nodes)
 from p"checker_expr.dewy" import (check_expr)
 from p"checks_builders.dewy" import (bc_block bc_bool bc_ident bc_int bc_stmt bc_str)
 from p"path_narrowing.dewy" import (copy_path)
-from p"checks_thin_expr.dewy" import (plain_path)
+from p"checks_thin_expr.dewy" import (int_intervals plain_path)
+from p"integer_conversions.dewy" import (int_widens)
 from p"checks_read_code.dewy" import (bc_logic)
 from p"checks_call_hints.dewy" import (a_type)
 
 from p"refine.dewy" import (ref_predicates str_sets)
 from p"refine_metadata.dewy" import (representation_type str_set_of)
 from p"refinement_types.dewy" import (RefAtom RefTerm)
-from p"types.dewy" import (T_NONE T_STR is_int is_union type_eq types union_members)
+from p"types.dewy" import (T_MATH_INT T_NONE T_STR is_int is_union type_eq types union_members)
 from p"type_ops.dewy" import (dt union_index)
 from p"diagnostic_exit.dewy" import (fatal)
 
@@ -133,11 +134,39 @@ istype_refined=(n:int64 orig:int64 tt:int64):>int64=>$unsafe {
         let check=if atom.op =? 'dotdot' {bc_logic('or_' bc_bin('lt' copy_path(subj) ref_is_term(atom.a subj pos) pos) bc_bin('gt' copy_path(subj) ref_is_term(atom.b subj pos) pos) pos)} else {bc_bin(atom.op ref_is_term(atom.a subj pos) ref_is_term(atom.b subj pos) pos)}
         c=if c =? 0 {check} else {bc_logic('and_' c check pos)}
     }
+    loop check in istype_base_range(subj IstypeWord(nodes.ptr[IstypeWord(nodes.ptr[n].a)].type) tt pos) {
+        c=if c =? 0 {check} else {bc_logic('and_' c check pos)}
+    }
     if c =? 0 {
         c=mk('bool_lit' pos)
         nodes.ptr[c].ival=1
     }
     is_rewritten(n orig c)
+}
+# The ends of tt's own integer type that a value of type at may lie past and tt's bounds do
+# not rule out: -1 is no `uint8<(<? 9)>`. O(atoms of tt).
+istype_base_range=(subj:int64 at:int64 tt:int64 pos:int64):>array<int64>=>$unsafe {
+    let checks:array<int64>=[]
+    let source=representation_type(at)
+    let base=representation_type(tt)
+    if int_widens(source base) {return checks}
+    let [known held]=int_intervals(tt)
+    let signed=types.ptr[base].sign
+    let bits=IstypeWord(types.ptr[base].bits)
+    let high_bit=IstypeWord(1) << ((bits - 1) & 63)
+    let low=if signed {-high_bit} else {0}
+    if (source =? T_MATH_INT or types.ptr[source].sign) and not (known and held.length >? 0 and held[0] >? low) {
+        checks.push(bc_bin('ge' copy_path(subj) bc_int(low pos) pos))
+    }
+    let room=if signed {bits - 1} else {bits}
+    let reach=if types.ptr[source].sign {IstypeWord(types.ptr[source].bits) - 1} else {IstypeWord(types.ptr[source].bits)}
+    if source not=? T_MATH_INT and reach <=? room {return checks}
+    let high=if room >=? 63 {int64.max} else {(IstypeWord(1) << (room & 63)) - 1}
+    if known and held.length >? 0 and held[held.length - 1] <? high {return checks}
+    let last=bc_int((if room =? 64 {-1} else {high}) pos)
+    if room =? 64 {add_flag(last NF_U64)}
+    checks.push(bc_bin('le' copy_path(subj) last pos))
+    checks
 }
 # The member a test most likely meant: a search's `Missing` for `is? none`,
 # `int64` for `is? int`. "" when no member stands out. O(members).

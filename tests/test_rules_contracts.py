@@ -443,6 +443,20 @@ main = () => {
 }
 """, 'n\ny\ny\n'
 ACCEPTED['is_parts'] = PARTS, 'n\ny1\nya\nn\nn\nmiddle\npart\npart\nb\npart\nitem\n'
+# 21. `n is? uint8<(<? 9)>` compared n with 9 alone: -1 and 1000 (`(>? 2)`) counted as uint8s; match said no
+ACCEPTED['is_base_range'] = """below = (n:int64) => printl(if n is? uint8<(<? 9)> {let b:uint8 = n  "y{b}"} else {"n"})
+above = (n:int32) => printl(if n isnt? uint16<(>? 9)> {"n"} else {"y{n}"})
+big = (n:int) => printl(if n is? uint64<(not=? 9)> {"y{n}"} else {"n"})
+wide = (n:uint64) => printl(if n is? int64<(not=? 9)> {"y{n}"} else {"n"})
+one = (n:uint8) => printl(if n is? 1|200 {"y{n}"} else {"n"})
+main = () => {
+    below(3) below(9) below(-1)
+    above(10) above(70000) above(-1)
+    big(-1) big(9) big(10) big(int(uint64.max) + 1)
+    wide(10) wide(uint64.max)
+    one(1) one(200) one(2)
+}
+""", 'y3\nn\nn\ny10\nn\nn\nn\nn\ny10\nn\ny10\nn\ny1\ny200\nn\n'
 REJECTED['is_parts_narrow'] = """go = (u:int64|string) => {
     if u is? int64<(<? 3)>|string {let text:string = u  printl(text)}
 }
