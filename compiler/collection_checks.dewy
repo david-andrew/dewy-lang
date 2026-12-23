@@ -11,10 +11,13 @@ from p"checker_signature.dewy" import (fn_sig)
 from p"checks_compare_hints.dewy" import (local_decl_in)
 from p"error_ops.dewy" import (nominal_family)
 from p"errors.dewy" import (nominal_parent)
+from p"call_shape_queries.dewy" import (args_fit)
+from p"coercion_queries.dewy" import (can_coerce)
 from p"path_narrowing.dewy" import (path_alias)
 from p"isolation_ops.dewy" import (isolation_children)
 from p"ownership_checks.dewy" import (LF_ALIAS LF_MUTPARAM)
-from p"types.dewy" import (prune type_eq)
+from p"refine_metadata.dewy" import (representation_type str_set_of)
+from p"types.dewy" import (T_STR is_union prune tkind type_eq)
 from p"util.dewy" import (intern name_of)
 
 CollectionWord:type=int64<overflow='wrap'>
@@ -60,6 +63,11 @@ dewy_whole_collection=(x:CollectionWord):>bool=>$unsafe {
     if k =? 'parallel_region' {return true}
     k =? 'call' and nkids(x) =? 1 and nodes.ptr[CollectionWord(nodes.ptr[x].a)].kind =? 'ident' and name_of(CollectionWord(nodes.ptr[CollectionWord(nodes.ptr[x].a)].name)) =? "__map_of"
 }
+# Does an `__as__` returning type r convert to tt: its result is one, or one under a contract?
+as_result=(r0:CollectionWord tt:CollectionWord):>bool=>{
+    let r=prune(r0)
+    type_eq(r tt) or type_eq(representation_type(r) tt) or tt =? T_STR and str_set_of(r) not=? 0
+}
 # The `__as__` conversion from a record type ft to tt (its declared result), or 0.
 as_conversion=(ft:CollectionWord tt:CollectionWord):>int64=>{
     let name=intern("__as__")
@@ -72,10 +80,12 @@ as_conversion=(ft:CollectionWord tt:CollectionWord):>int64=>{
     let owner=prune(ft)
     loop owner not=? 0 {
         let family=if nominal_parent.has(owner) {nominal_family(owner)} else {0}
+        # (one that takes the type as one of several, `__as__ = (x:T|U):>string`, when none is its own)
+        let shared:int64=0
         loop d in decls {
-            if nkids(d) not=? 1 {continue}
+            if nkids(d) <? 1 or not args_fit(d 1) {continue}
             let sig=fn_sig(d)
-            if sig.ret =? 0 or not type_eq(prune(int64(sig.ret)) tt) {continue}
+            if sig.ret =? 0 or not as_result(int64(sig.ret) tt) {continue}
             let p=prune(sig.params[0])
             if owner =? prune(ft) {
                 let binds:array<int64>=fill(0 int64(sig.ntp))
@@ -83,7 +93,9 @@ as_conversion=(ft:CollectionWord tt:CollectionWord):>int64=>{
             }
             if sig.generic {continue}
             if type_eq(p owner) or family not=? 0 and type_eq(p prune(family)) {return d}
+            if shared =? 0 and (is_union(p) or tkind(p) =? 'opt') and can_coerce(0 owner p) {shared=d}
         }
+        if shared not=? 0 {return shared}
         owner=nominal_parent.get(owner 0)
     }
     0
