@@ -464,6 +464,36 @@ main = () => go(1)
 """
 
 
+# (what a call's result holds, given back as a wider union's, keeps what every return says of it)
+PASSED = """Failed:type = type of error & []
+Late:type = type of error & []
+make = (k:int64):>array<int>|Failed => {
+    if k =? 0 return Failed[]
+    %s
+    return [1 2 3]
+}
+place = (k:int64):>int64|Failed => {
+    if k =? 0 return Failed[]
+    return 2
+}
+wide = (k:int64):>array<int>|Failed|Late => {
+    if k =? 9 return Late[]
+    return make(k)
+}
+at = (k:int64):>int64|Failed|Late => {
+    if k =? 9 return Late[]
+    return place(k)
+}
+main = () => {
+    let s = wide(1) or_throw
+    let i = at(1) or_throw
+    printl(s[2] s[i])
+}
+"""
+ACCEPTED['passed_through'] = PASSED % '', '3 3\n'
+REJECTED['passed_through'] = PASSED % 'if k =? 1 return [1]'
+
+
 @pytest.mark.parametrize('name', REJECTED)
 def test_rejects_the_wrong_claim(compiler, tmp_path, name):
     program = tmp_path / 'main.dewy'
