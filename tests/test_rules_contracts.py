@@ -493,6 +493,39 @@ main = () => {
 ACCEPTED['passed_through'] = PASSED % '', '3 3\n'
 REJECTED['passed_through'] = PASSED % 'if k =? 1 return [1]'
 
+# A loop's facts about the lines it scanned (all ASCII) stay with the lines, and don't become the
+# literals' by a swap: a state of 32 projections or more, where they are found through an index key.
+SCANNED = r'''headers = (buf:array<uint8>) => {
+    let pos = 0
+    let lines:array<string> = []
+    loop true {
+        let start = pos
+        loop pos <? buf.length and buf[pos] not=? 13 {
+            let c = buf[pos]
+            if c <? 32 or c >? 126 return
+            pos += 1
+        }
+        if pos+1 >=? buf.length return
+        let line = buf[start..pos) as string ?? return
+        pos += 2
+        if line.is_empty break
+        lines.push(line)
+    }
+    let other = ["first" "\u{600}:"]
+%s    loop line in lines {
+        let i = line.find(":") ?? return
+        printl(line[i+1..])
+    }
+}
+headers("a\r\n\r\n" as array<uint8>)
+'''
+REJECTED['scanned_swap'] = SCANNED % '''    let t = lines
+    lines = other
+    other = t
+'''
+REJECTED['scanned_assign'] = SCANNED % '    lines = other\n'
+ACCEPTED['scanned_kept'] = SCANNED % '    other = lines\n', ''
+
 
 @pytest.mark.parametrize('name', REJECTED)
 def test_rejects_the_wrong_claim(compiler, tmp_path, name):
