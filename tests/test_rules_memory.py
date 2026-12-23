@@ -1131,6 +1131,31 @@ main = () => {
 }
 '''
 
+# The optimizer drops a value's retain and release that cancel out, not the release after them
+# (compiler/opt_cleanup.dewy).
+PROGRAMS += r'''
+### unused-copy-of-a-generated-value = 0 0
+from p"@lib/core/rt.jo" import alloc_count
+let k:int64 = 1
+run = ():>int => {
+    let g = lazy {"s{k}"}
+    let h = lazy {[k 2]}
+    let n = 0
+    loop y in g {y = y.copy}
+    loop y in g {n += 1}
+    loop y in h {let z = y let w = z}
+    loop y in h {n += 1}
+    n
+}
+main = () => {
+    let n = run()
+    let before = alloc_count()
+    run();
+    let after = alloc_count() - before
+    printl("{n} {after}")
+}
+'''
+
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2], source)
          for head, source in zip(PARTS[::2], PARTS[1::2])}
