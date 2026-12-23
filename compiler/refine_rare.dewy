@@ -2179,6 +2179,14 @@ ref_member_expr=(e:int64 receiver:int64 rt:int64 @path:array<int64>):>bool=>$uns
         }
         return false
     }
+    # (a body already checked, as one with no result type is: its length is the intrinsic, and a
+    # member it reads a call)
+    let length=k =? 'intrinsic' and nodes.ptr[e].aux =? int32(int64(IN.len))
+    if nkids(e) =? 1 and (length or k =? 'call' and nodes.ptr[e].aux =? 0 and nodes.ptr[e].sym >? 0 and tkind(representation_type(ntype(kid(e 0)))) =? 'struct_') {
+        if not ref_member_expr(kid(e 0) receiver rt @path) {return false}
+        path.push(if length {-1} else {RefineRareWord(nodes.ptr[RefineRareWord(fns.ptr[RefineRareWord(nodes.ptr[e].sym)].decl)].name)})
+        return true
+    }
     if k not=? 'field' {return false}
     if not ref_member_expr(RefineRareWord(nodes.ptr[e].a) receiver rt @path) {return false}
     let name=RefineRareWord(nodes.ptr[e].name)
