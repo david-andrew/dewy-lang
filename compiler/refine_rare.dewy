@@ -46,7 +46,7 @@ from p"lower_storage.dewy" import (arr_len release endc iff)
 from p"math_ops.dewy" import (math_call math_word)
 from p"node_store.dewy" import (Node node_aux2 node_op node_sval node_with_aux2 node_with_op)
 from p"refine_strings.dewy" import (ref_str_set_index ref_str_set_reset)
-from p"checker_state.dewy" import (cac_fast_ref_self cac_fast_total_dict cd_str_sets_any)
+from p"checker_state.dewy" import (RefineBindings cac_fast_ref_self cac_fast_total_dict cd_str_sets_any)
 from p"nd_contracts.dewy" import (nd_shape_predicates nd_mutable_signatures)
 from p"refine.dewy" import (RefArrayCall ref_inferred_arms ref_arm_checks ref_opt_arms ref_union_arms ref_addr_type ref_declaring ref_gen_site ref_holder_name ref_predicates ref_selector_message ref_self_active ref_self_elements ref_self_established ref_spans refine_bindings refine_owners refine_requests str_sets total_literals total_dict_seen ref_pair_hints ref_length_operands ref_nd_receivers ref_pair_after ref_self_direct ref_self_shrinks ref_holder_elems refine_arg_node refine_arg_target refine_compared_node refine_active ref_narrowing ref_sib_sums str_set_types)
 from p"refine_transfers.dewy" import (ref_assume ref_value)
@@ -243,6 +243,38 @@ ref_signature_dims_leave=():>void=>{
     if ref_signature_dims.length >? 0 {ref_signature_dims=dict<int64 RefTerm>()}
     if ref_signature_declared.length >? 0 {ref_signature_declared=dict<int64 bool>()}
 }
+# The names a contract being resolved can use beyond its lexical scope, set aside while another
+# declaration's own type resolves (a type alias). Entries an error left behind stay below.
+RefineOuter:type=[
+    bindings:RefineBindings
+    dims:dict<int64 RefTerm>
+    declared:dict<int64 bool>
+    word:bool
+    shape:bool
+    holder:int64
+    declaring:int64
+]
+let ref_outer:array<RefineOuter>=[]
+ref_outer_leave=():>void=>{
+    ref_outer.push(RefineOuter[refine_bindings ref_signature_dims ref_signature_declared ref_dimension_word ref_shape_expr ref_holder_name ref_declaring])
+    refine_bindings=RefineBindings()
+    if ref_signature_dims.length >? 0 {ref_signature_dims=dict<int64 RefTerm>()}
+    if ref_signature_declared.length >? 0 {ref_signature_declared=dict<int64 bool>()}
+    ref_dimension_word=false
+    ref_shape_expr=false
+    ref_holder_name=0
+}
+ref_outer_resume=():>void=>{
+    if ref_outer.length =? 0 {return}
+    let outer=ref_outer.pop()
+    refine_bindings=outer.bindings
+    ref_signature_dims=outer.dims
+    ref_signature_declared=outer.declared
+    ref_dimension_word=outer.word
+    ref_shape_expr=outer.shape
+    ref_holder_name=outer.holder
+    ref_declaring=outer.declaring
+}
 # The constants a contract names (`addr<(<? n)>`): only these need the facts that relate a
 # contract's term to the binding, in slices, generic instances and closures. Per compilation.
 let ref_named_locals:dict<int64 bool>=[]
@@ -267,7 +299,10 @@ ref_resolve_value=(n:int64):>RefTerm=>$unsafe {
         let saved_pf=psite_pause()
         check_expr(value 0);
         psite_resume(saved_pf)
-        if not is_int(ntype(value)) {fatal(nodes.ptr[n].pos "refinement bound must be an integer")}
+        if not is_int(ntype(value)) {
+            let v=name_of(name)
+            fatal(nodes.ptr[n].pos "refinement bound must be an integer, and '{v}' names one of another type: a refinement names its own value with a lambda, `int64<{v} => 0 <=? {v} and {v} <=? 9>`")
+        }
         let result=ceval(value)
         return RefTerm(1 result.i ntype(value) =? T_U64 and result.i <? 0)
     }
@@ -275,27 +310,11 @@ ref_resolve_value=(n:int64):>RefTerm=>$unsafe {
     if sym not=? 0 and syms.ptr[sym].kind =? 'global' {
         let g=RefineRareWord(syms.ptr[sym].ref)
         if globals.ptr[g].type =? 0 {
-            let saved_formals=refine_bindings.formals
-            let saved_fields=refine_bindings.fields
-            let saved_self=refine_bindings.self
-            let saved_base=refine_bindings.base_type
-            let saved_dims=ref_signature_dims
-            let saved_word=ref_dimension_word
-            let saved_shape=ref_shape_expr
-            let saved_holder=ref_holder_name
-            let saved_decl=ref_declaring
             let saved_pf=psite_pause()
+            ref_outer_leave()
             ensure_global(g nodes.ptr[n].pos)
+            ref_outer_resume()
             psite_resume(saved_pf)
-            refine_bindings.formals=saved_formals
-            refine_bindings.fields=saved_fields
-            refine_bindings.self=saved_self
-            refine_bindings.base_type=saved_base
-            ref_signature_dims=saved_dims
-            ref_dimension_word=saved_word
-            ref_shape_expr=saved_shape
-            ref_holder_name=saved_holder
-            ref_declaring=saved_decl
         }
         let gt=prune(RefineRareWord(globals.ptr[g].type))
         let int_global=is_int(representation_type(gt))

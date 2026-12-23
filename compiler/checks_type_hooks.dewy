@@ -9,7 +9,7 @@ from p"checker_scope_symbols.dewy" import (new_local new_sym push_scope_sym scop
 from p"proof_ops.dewy" import (result_signature)
 from p"proof_ops.dewy" import (proof_atom_type)
 from p"error_ops.dewy" import (nominal_descends)
-from p"refine_rare.dewy" import (ref_record_entry_contracts ref_holder_candidate ref_atoms ref_generator_element_nonnegative ref_membership_seen ref_projection_type ref_signature_dims ref_signature_dims_enter ref_signature_dims_leave)
+from p"refine_rare.dewy" import (ref_record_entry_contracts ref_holder_candidate ref_atoms ref_generator_element_nonnegative ref_membership_seen ref_outer_leave ref_outer_resume ref_projection_type ref_signature_dims ref_signature_dims_enter ref_signature_dims_leave)
 from p"checks_thin.dewy" import (jd)
 from p"@lib/core/str.jo" import (starts_with)
 from p"ast.dewy" import (NF_CHECKED NF_EXTERN NF_LITERAL NF_MUT add_flag clone dewy_param_kinds has_flag kid kid2 kids lists mk nkids nkids2 nodes set_list)
@@ -172,9 +172,14 @@ alias_enter=(d:int64 targs:array<int64>):>CheckerAliasScope=>$unsafe {
     cx_sync()
     let mark=scope_mark()
     push_type_params(d targs)
-    CheckerAliasScope(saved mark)
+    # (its contracts name what is in scope where it is declared, not the parameters or fields of
+    # the type that uses it)
+    let contracts=refine_active
+    if contracts {ref_outer_leave()}
+    CheckerAliasScope(saved mark contracts)
 }
 alias_leave=(scope:CheckerAliasScope):>void=>{
+    if scope.contracts {ref_outer_resume()}
     scope_reset(scope.mark)
     ctxs.pop();
     cx=scope.context
