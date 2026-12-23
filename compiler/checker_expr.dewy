@@ -56,7 +56,7 @@ from p"soa_helpers.dewy" import (check_soa_method)
 from p"range_checks.dewy" import (range_membership_ordered)
 from p"partial_checks.dewy" import (dewy_partial)
 from p"dotted_checks.dewy" import (check_dotted binary_nd_hint)
-from p"checks_thin_expr.dewy" import (binary_juxt binary_char_code binary_quantity_hint dewy_set_literal binary_secret)
+from p"checks_thin_expr.dewy" import (binary_juxt binary_char_code binary_quantity_hint dewy_set_literal binary_secret block_tail)
 from p"collection_cancellation.dewy" import (collection_check)
 from p"literal_context.dewy" import (binary_context)
 from p"checks_value_hooks.dewy" import (expr_complete expr_values_use expr_sibling call_int_literal call_shaped_value call_map_rows call_stack_alike expr_literal expr_other expr_set_from_array expr_shaped_rows intrinsic_error intrinsic_length)
@@ -960,13 +960,36 @@ xe_decimals=(a:XEWord b:XEWord):>void=>$unsafe {
     binary_decimal(a)
     binary_decimal(b)
 }
-# What a literal operand e is checked against where that is a wrapping or saturating word: the
-# policy is for results, so a literal keeps its value (`let x:int8<overflow='saturate'>=100 + y - 100`)
-# but beside such an operand (`beside`), whose type it takes when it fits.
-xe_policy_hint=(e:XEWord hint:XEWord beside:bool):>XEWord=>$unsafe {
+# What an operand e of an operator (op, 0 for the left one) is checked against where that is a
+# wrapping or saturating word: the policy is for results, so a literal, or a branch of e
+# (`(if c {-1} else {5}) and x`), keeps its value (`let x:int8<overflow='saturate'>=100 + y - 100`),
+# but beside such an operand (op), whose type literals take when they fit, as anything does where
+# the word wraps and op's low bits come out the same. O(tail branches).
+xe_policy_hint=(e:XEWord hint:XEWord op:XEWord):>XEWord=>$unsafe {
     let t=tu_prune(hint)
-    if types.ptr[t].kind not=? 'int_' or types.ptr[t].st =? 0 or not number_literal_tree(e) or beside and nodes.ptr[e].kind =? 'int_lit' and lit_fits(e t) {return hint}
+    if types.ptr[t].kind not=? 'int_' or types.ptr[t].st =? 0 {return hint}
+    let k=nodes.ptr[e].kind
+    if k =? 'if_' or k =? 'iflet' or k =? 'match_' or k =? 'coalesce' or k =? 'block' {
+        if op not=? 0 and (types.ptr[t].st =? 1 and op >=? 58 and op <=? 65 and op not=? 61 and op not=? 62 or xe_tails_fit(e t)) {return hint}
+        return 0
+    }
+    # (nor does it choose a generic call's type: `x - pick(300 5)`)
+    if k =? 'call' and nodes.ptr[e].nlist >? 0 {return 0}
+    if not number_literal_tree(e) or op not=? 0 and k =? 'int_lit' and lit_fits(e t) {return hint}
     0
+}
+# Is every value e can give a literal that fits the word t?
+xe_tails_fit=(e:XEWord t:XEWord):>bool=>$unsafe {
+    let k=nodes.ptr[e].kind
+    if k =? 'if_' or k =? 'iflet' {return nodes.ptr[e].c not=? 0 and xe_tails_fit(XEWord(nodes.ptr[e].b) t) and xe_tails_fit(XEWord(nodes.ptr[e].c) t)}
+    if k =? 'block' {return XEWord(nodes.ptr[e].nlist) >? 0 and xe_tails_fit(block_tail(e) t)}
+    if k =? 'match_' {
+        loop i in [0..XEWord(nodes.ptr[e].nlist)) {
+            if not xe_tails_fit(XEWord(nodes.ptr[xe_kid(e i)].b) t) {return false}
+        }
+        return true
+    }
+    k =? 'int_lit' and lit_fits(e t)
 }
 xe_literal_hint=(e:XEWord t:XEWord op:XEWord hint:XEWord):>XEWord=>$unsafe {
     if e <? 0 {return xe_literal_hint(0 t op hint)}
@@ -1115,7 +1138,7 @@ xe_binary_slow=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
             np=nodes.ptr; nd=np + n
         }
     }
-    if hint not=? 0 {hint=xe_policy_hint(a hint false)}
+    if hint not=? 0 {hint=xe_policy_hint(a hint 0)}
     let ta0=XEWord(check_expr(a hint))
     let tp=types.ptr
     let ta:XEWord=if (XEWord(tp[ta0].flags) & 1) =? 0 {ta0} else {tu_prune(ta0)}
@@ -1160,7 +1183,7 @@ xe_binary_slow=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
         }
         # (an n-dimensional array against, or times, an array written out)
         if bk =? 'array' and tk =? 'struct_' and (op =? 69 or op =? 70 or op =? 60) {h=binary_nd_hint(n ta h)}
-        if h not=? 0 and tk =? 'int_' and types.ptr[ta].st not=? 0 and h =? ta {h=xe_policy_hint(b h true)}
+        if h not=? 0 and tk =? 'int_' and types.ptr[ta].st not=? 0 and h =? ta {h=xe_policy_hint(b h op)}
         let tb0=XEWord(check_expr(b h))
         tp=types.ptr
         tb=if (XEWord(tp[tb0].flags) & 1) =? 0 {tb0} else {tu_prune(tb0)}
@@ -1329,7 +1352,7 @@ xe_binary=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
                 let ek=if (XEWord(tp0[expected].flags) & 1) =? 0 {tp0[expected].kind} else {xe_kind_of(expected)}
                 if ek =? 'int_' or ek =? 'float_' or ek =? 'vec' {hint=expected}
                 else if ek =? 'quantity' {return xe_binary_slow(n expected)}
-                if ek =? 'int_' and tp0[expected].st not=? 0 {hint=xe_policy_hint(a hint false); np=nodes.ptr}
+                if ek =? 'int_' and tp0[expected].st not=? 0 {hint=xe_policy_hint(a hint 0); np=nodes.ptr}
             }
             let afl0=XEWord(np[a].flags)
             let ta0:XEWord=if (afl0 & 8320) =? 128 and np[a].type not=? 0 {
@@ -1366,7 +1389,7 @@ xe_binary=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
                         if wide >? 0 {h=wide}
                         np=nodes.ptr
                     }
-                    if tk =? 'int_' and types.ptr[ta].st not=? 0 and h =? ta {h=xe_policy_hint(b h true); np=nodes.ptr}
+                    if tk =? 'int_' and types.ptr[ta].st not=? 0 and h =? ta {h=xe_policy_hint(b h op); np=nodes.ptr}
                     if (op_q & 255) >=? 69 and np[b].kind =? 'int_lit' {
                         if XE_BIN_OK[((np + a) as ptr<uint8>)[0]] =? uint8(2) {h=xe_binary_cmp_hint(a b h); np=nodes.ptr}
                     }
