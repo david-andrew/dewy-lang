@@ -1,6 +1,7 @@
 """GPU functions give the CPU's answers (tests/cases/gpu_answers) on Vulkan, OpenGL ES and the CPU
 fallback: a loop's end computed once, a place lent with `@` found once and before the call, a variable
-read before a call that changes it, shifts by the width or more, and literals above int32.max.
+read before a call that changes it, shifts by the width or more, and literals above int32.max, and clamp and sign
+of NaN or with the bounds the wrong way round.
 
 The translators are compiler/glsl_ops.dewy, spirv_stmts.dewy, spirv_emit.dewy, glsl_stmts.dewy, glsl_emit.dewy,
 msl_stmts.dewy and msl_emit.dewy; Metal's text is only read here, since running it needs Apple hardware."""
@@ -44,17 +45,20 @@ REFUSED = {
     'negate': ('return int32(-S(a))', 'saturating arithmetic'),
     'shift': ('return int32(S(a)<<3)', 'saturating arithmetic'),
     'compound': ("let s=S(a); s+=5; return int32(s)", 'saturating arithmetic'),
+    'unsigned': ('return int32(min(U(a) U(b))%7)', 'not proven to fit in one'),
+    'wrapped': ("if int64(U(uint8<overflow='wrap'>(a))-U(uint8<overflow='wrap'>(b))) <? 0 {return 1}", 'not proven to fit in one'),
     'narrow': ("return int32(int8<overflow='saturate'>(a))", 'saturating arithmetic'),
 }
 
 
 @pytest.mark.parametrize('name', REFUSED)
 def test_what_shader_words_cannot_answer_is_refused(compiler, tmp_path, name):  # noqa: F811
-    """Shader words are 32 bits and wrap: a comparison with a larger number, and saturating arithmetic,
-    gave other answers than the CPU."""
+    """Shader words are 32 bits and wrap: a comparison with a larger number, an unsigned number in a
+    signed word, and saturating arithmetic gave other answers than the CPU."""
     body, message = REFUSED[name]
     source = tmp_path / 'refused.dewy'
     source.write_text(f"""W:type=int32<overflow='wrap'>
+U:type=uint32<overflow='wrap'>
 S:type=int32<overflow='saturate'>
 f=(a:W b:W):>int32=>{{ {body}; return 0 }}
 main=()=>{{ printl(flatten(cpu(f.(gpu([W(1) W(2)]) gpu([W(3) W(4)]))))) }}

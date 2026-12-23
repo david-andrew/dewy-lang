@@ -19,7 +19,7 @@ from p"expr.dewy" import (CV)
 from p"gpu_type_checks.dewy" import (gpu_buffer_elem gpu_f64_call gpu_f64_math gpu_f64_math_error gpu_f64_turns gpu_is_f64)
 from p"glsl.dewy" import (sl_aturns_fns sl_exact_defs sl_turns_fns)
 from p"glsl_emit.dewy" import (gl_narrow gl_struct_fields)
-from p"glsl_ops.dewy" import (gl_store_check gl_unsigned ind sl_assign_check sl_exact_range sl_type sl_word_check)
+from p"glsl_ops.dewy" import (gl_store_check gl_unsigned ind sl_assign_check sl_exact_range sl_library_math sl_type sl_word_check)
 from p"glsl_stmts.dewy" import (gl_binop gl_compound_op gl_lends sl_hypot_body sl_pow_body)
 from p"msl.dewy" import (MlRef ml_bodies ml_protos ml_decls ml_done ml_dumped ml_lref ml_math_names ml_out ml_stage ml_temps ml_utype)
 from p"msl_emit.dewy" import (ml_as ml_block ml_compare ml_field_offset ml_fn ml_gbuf_elem ml_gbuf_store ml_int ml_intrinsic ml_mat_from ml_floor ml_reset ml_sdiv ml_shift_decls ml_target ml_type ml_varyings ml_zero)
@@ -719,6 +719,19 @@ ml_math=(nm:string e:MslStmtWord):>string=>$unsafe {
             return gl_narrow("select(({args[0]}), as_type<int{m}>(-as_type<uint{m}>({args[0]})), ({args[0]}) < 0)" t)
         }
         return gl_narrow("(({args[0]}) < 0 ? as_type<int>(-as_type<uint>(int({args[0]}))) : ({args[0]}))" t)
+    }
+    if sl_library_math(nm e) {
+        if nm =? "sign" {
+            if ml_first("lib_sign") {ml_decls.push("float sl_sign(float x) \{\n    return x > 0.0f ? 1.0f : x < 0.0f ? -1.0f : x;\n}\n")}
+            return "sl_sign({args[0]})"
+        }
+        if gl_unsigned(t) {
+            if ml_first("lib_clampu") {ml_decls.push("int sl_clampu(int x, int lo, int hi) \{\n    return uint(x) < uint(lo) ? lo : uint(x) > uint(hi) ? hi : x;\n}\n")}
+            return "sl_clampu({args.join(", ")})"
+        }
+        if ml_first("lib_clamp") {ml_decls.push("template <typename T> T sl_clamp(T x, T lo, T hi) \{ return select(select(x, hi, x > hi), lo, x < lo); }\n")}
+        let ty=ml_type(t pos)
+        return "sl_clamp<{ty}>({args.join(", ")})"
     }
     if gl_unsigned(t) and (nm =? "min" or nm =? "max" or nm =? "clamp") {
         let us:array<string>=[]

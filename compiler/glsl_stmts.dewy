@@ -15,7 +15,7 @@ from p"expr.dewy" import (CV IN)
 from p"gpu_type_checks.dewy" import (gpu_buffer_elem)
 from p"glsl.dewy" import (gl_temps builtin_map gl_decls gl_done gl_done_fns gl_done_structs gl_out gl_param_copies gl_stage sl_aturns_fns sl_exact_defs sl_turns_fns sl_tables)
 from p"glsl_emit.dewy" import (gl_float gl_elem_type gl_attrib_comps gl_block gl_float_to_int gl_gbuf_reader gl_narrow gl_floor gl_param_copy gl_sdiv gl_shift_decls gl_stmt_if gl_struct_fields gl_target gl_type gl_udesc gl_zero sl_abs_body)
-from p"glsl_ops.dewy" import (gl_err gl_f64 gl_f64_declared gl_store_check gl_first gl_fn_name gl_local gl_unsigned gl_wrap gl_wrapped ind sl_assign_check sl_exact_range sl_type sl_word_check)
+from p"glsl_ops.dewy" import (gl_err gl_f64 gl_f64_declared gl_store_check gl_first gl_fn_name gl_local gl_unsigned gl_wrap gl_wrapped ind sl_assign_check sl_exact_range sl_library_math sl_type sl_word_check)
 from p"type_ops.dewy" import (dt fixed_len is_lib_texture layout)
 from p"types.dewy" import (T_I32 T_MAT4 T_MATH_INT T_VEC4 fields is_float is_vec prune structs tkind tsize types)
 from p"util.dewy" import (name_of)
@@ -419,6 +419,14 @@ gl_expr=(e:GlslStmtWord):>string=>$unsafe {
                     loop i in [1..args.length) {result="sl_{nm}({result}, {args[i]})"}
                     return result
                 }
+                if sl_library_math(nm e) {
+                    if is_vec(t) {
+                        loop i in [0..args.length) {
+                            if not is_vec(ntype(kid(e i))) {args[i]="{gl_type(t nodes.ptr[e].pos)}({args[i]})"}
+                        }
+                    }
+                    return "sl_{gl_library_math(nm t nodes.ptr[e].pos)}({join(args ", ")})"
+                }
                 # (abs of the smallest integer is itself, as on the CPU: GLSL's is undefined)
                 if nm =? "abs" and (types.ptr[t].kind =? 'int_' or (is_vec(t) and types.ptr[t].sign)) {
                     let tn=gl_type(t nodes.ptr[e].pos)
@@ -798,6 +806,29 @@ __hoist_struct=(src:string ustruct:string):>string=>{
 }
 # IEEE minimum/maximum, including NaNs and both orders of signed zero.
 # Keep scalar arguments in a helper so calls with effects are evaluated once.
+# the helper for clamp or sign of a t as on the CPU (sl_library_math): its name after "sl_"
+gl_library_math=(nm:string t:GlslStmtWord pos:GlslStmtWord):>string=>$unsafe {
+    if nm =? "sign" {
+        if gl_first("lib_sign") {gl_decls.push("float sl_sign(float x) \{\n    return x > 0.0 ? 1.0 : x < 0.0 ? -1.0 : x;\n}\n")}
+        return nm
+    }
+    if gl_unsigned(t) {
+        if gl_first("lib_clampu") {gl_decls.push("int sl_clampu(int x, int lo, int hi) \{\n    return uint(x) < uint(lo) ? lo : uint(x) > uint(hi) ? hi : x;\n}\n")}
+        return "clampu"
+    }
+    let vec=is_vec(t)
+    let one=if types.ptr[t].kind =? 'int_' or (vec and types.ptr[t].sign) {"int"} else {"float"}
+    if gl_first("lib_clamp_{one}") {gl_decls.push("{one} sl_clamp({one} x, {one} lo, {one} hi) \{\n    return x < lo ? lo : x > hi ? hi : x;\n}\n")}
+    if vec {
+        let ty=gl_type(t pos)
+        if gl_first("lib_clamp_{ty}") {
+            let parts:array<string>=[]
+            loop c in [0..GlslStmtWord(types.ptr[t].bits)) {parts.push("sl_clamp(x[{c}], lo[{c}], hi[{c}])")}
+            gl_decls.push("{ty} sl_clamp({ty} x, {ty} lo, {ty} hi) \{ return {ty}({join(parts ", ")}); }\n")
+        }
+    }
+    nm
+}
 gl_minmax=(nm:string):>void=>{
     if not gl_first("ieee_{nm}") {return}
     let bits=if nm =? "min" {"|"} else {"&"}

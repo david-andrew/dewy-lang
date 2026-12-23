@@ -1,0 +1,52 @@
+# clamp with its bounds the wrong way round or a NaN, and sign of a NaN or -0.0, answer in GPU code
+# what the library does: x below lo is lo, else x above hi is hi, else x itself.
+$runtime_checks
+W:type=int32<overflow='wrap'>
+P:type=[xs:GpuBuffer<W> ys:GpuBuffer<W> fs:GpuBuffer<float32> gs:GpuBuffer<float32> out:GpuBuffer<W>]
+D:type=[xs:GpuBuffer<float64> out:GpuBuffer<float64>]
+
+whole=(x:W y:W):>W=>{
+    let r:W=clamp(x y W(3))
+    let backward:int32=clamp(int32(x%100) 5 int32(y%10))
+    let forward:int32=clamp(int32(x%100) 5 9)
+    return (r*31+backward)*31+forward
+}
+size=(x:float32):>W=>{
+    if x not=? x {return 7}
+    return W(int32(clamp(x -1000.0 1000.0)*8.0))
+}
+floats=(x:float32 y:float32):>W=>{
+    let r:W=size(clamp(x y -y))
+    r=r*31+size(sign(x))
+    let v=clamp(vec3(x y 1.0) y x)
+    r=r*31+size(v.x)+size(v.y)*3+size(v.z)*5
+    let w=clamp(vec2(x y) vec2(1.0 0.0) vec2(0.0 1.0))
+    return r*31+size(w.x)+size(w.y)*3
+}
+k=(id:int64 u:P):>void=>{
+    if id <? 0 or id >=? u.xs.length or id >=? u.ys.length or id >=? u.fs.length or id >=? u.gs.length or id >=? u.out.length {return}
+    u.out[id]=whole(u.xs[id] u.ys[id])*31+floats(u.fs[id] u.gs[id])
+}
+d=(id:int64 u:D):>void=>{
+    if id <? 0 or id >=? 100 or id >=? u.xs.length or id*4+3 >=? u.out.length {return}
+    let x=u.xs[id]
+    u.out[id*4]=sign(x)
+    u.out[id*4+1]=clamp(x 2.0 1.0)
+    u.out[id*4+2]=clamp(1.5 x 1.0)
+    u.out[id*4+3]=clamp(x 0.0 0.0)
+}
+main=()=>{
+    let xs:array<W>=[0 7 -7 99 -2147483648 2147483647]
+    let ys:array<W>=[5 -5 9 2 -1 3]
+    let fs:array<float32>=[1.5 -2.5 float32.nan -0.5 0.0 8.0]
+    let gs:array<float32>=[2.0 -1.0 1.0 3.0 -4.0 0.5]
+    let out=gpu_buffer<W>(6)
+    dispatch(compute(@k) 6 P(gpu_buffer(xs) gpu_buffer(ys) gpu_buffer(fs) gpu_buffer(gs) out))
+    printl(cpu(out))
+    printl(flatten(cpu(whole.(gpu(xs) gpu(ys)))))
+    printl(flatten(cpu(floats.(gpu(fs) gpu(gs)))))
+    let doubles:array<float64>=[-0.0 float64.nan 1.25 -3.0 float64.inf]
+    let wide=gpu_buffer<float64>(20)
+    dispatch(compute(@d) 5 D(gpu_buffer(doubles) wide))
+    printl(cpu(wide))
+}
