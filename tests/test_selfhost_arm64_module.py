@@ -12,6 +12,8 @@ pytestmark = pytest.mark.nightly
 
 DRIVER = r'''
 code: u8[]
+dbg_on = false
+dbg_cfi: int[]
 ir: IrFn
 ir_operand_layout: int[]
 reset = ():
@@ -106,7 +108,7 @@ def test_arm64_module_twins(compiler, tmp_path, release):  # noqa: F811
             text = (ROOT / f'compiler/{stem}.{extension}').read_text()
             if extension == 'jo':
                 text = text.replace(".dewy'", ".jo'")
-            (directory / f'{stem}.{extension}').write_text(to_driver(text, ('x64.dewy', 'ir.dewy')))
+            (directory / f'{stem}.{extension}').write_text(to_driver(text, ('x64.dewy', 'ir.dewy', 'native_debug.dewy')))
         source, binary = directory / 'driver.jo', directory / 'driver'
         source.write_text(''.join(f"use '{s}.{extension}'\n" for s in stems) + DRIVER)
         built = subprocess.run([compiler, 'build', source, '-o', binary,

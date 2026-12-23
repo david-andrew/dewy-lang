@@ -3,6 +3,7 @@ import subprocess
 
 import pytest
 
+from tests.leaf_driver import to_driver
 from tests.support import ROOT, compiler  # noqa: F401
 from tests import leaf_oracle
 from tests.waiting import patience
@@ -11,6 +12,8 @@ pytestmark = pytest.mark.nightly
 
 DRIVER = r'''
 code: u8[]
+dbg_on = false
+dbg_cfi: int[]
 data_fix: (int, int, int)[]
 binding = x64_encoder_bind(&code, &data_fix)
 reset = ():
@@ -130,7 +133,7 @@ def test_x64_module_twins(compiler, tmp_path, release):  # noqa: F811
             text = (ROOT / f'compiler/{stem}.{extension}').read_text()
             if extension == 'jo':
                 text = text.replace(".dewy'", ".jo'")
-            (directory / f'{stem}.{extension}').write_text(text)
+            (directory / f'{stem}.{extension}').write_text(to_driver(text, ('ir.dewy', 'native_debug.dewy')))
         source, binary = directory / 'driver.jo', directory / 'driver'
         source.write_text(''.join(f"use '{s}.{extension}'\n" for s in stems) + DRIVER)
         built = subprocess.run([compiler, 'build', source, '-o', binary,
