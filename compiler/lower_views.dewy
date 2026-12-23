@@ -163,6 +163,10 @@ find_views=(f:LVWord):>void=>$unsafe {
     hv_lambda=false
     hv_scan(LVWord(fns.ptr[f].body));
     if hv_lambda or hv_given.length =? 0 {return}
+    # (a name an unpacking or a loop binds holds the value it is given there)
+    loop [l home] in hv_cand {
+        if not home {hv_bad[l] = true;}
+    }
     # (assumed views until a value given cannot be one: what is left gives each other only parts)
     let changed=true
     loop changed {
@@ -185,7 +189,8 @@ hv_root=(l:LVWord):>bool=>$unsafe {
     let fl:LVWord=LVWord(locals.ptr[l].flags)
     return fl & (LF_MUTPARAM | LF_CAPTURE | LF_CAPTURED | LF_ASSIGNED | LF_ADDR | LF_EXPOSED | LF_SHARED) =? 0 and vc(LVWord(locals.ptr[l].type)) =? VC_AGG and is_managed(LVWord(locals.ptr[l].type)) and not type_has_fn(LVWord(locals.ptr[l].type))
 }
-hv_give=(l:LVWord v:LVWord):>void=>$unsafe {
+# The value v given to l, where it is declared (home) or assigned.
+hv_give=(l:LVWord v:LVWord home:bool):>void=>$unsafe {
     if ownership_type(LVWord(locals.ptr[l].type)) {
         hv_bad[l] = true;
         return
@@ -198,7 +203,7 @@ hv_give=(l:LVWord v:LVWord):>void=>$unsafe {
         return
     }
     hv_given.push([l v]);
-    hv_cand[l] = true;
+    hv_cand[l] = home or (hv_cand.get(l) ?? false);
 }
 hv_spoil=(p:LVWord):>void=>$unsafe {
     let r=place_var(p)
@@ -221,20 +226,20 @@ hv_scan=(n:LVWord):>void=>$unsafe {
             # param_view_decl already proved this synthetic Dewy binding is
             # the borrowed parameter itself. It is a root, not a candidate
             # local whose LF_PARAM flag would disqualify every walk from it.
-            if node_aux2(nodes[n].op_ext) not=? 1 or LVWord(locals.ptr[l].flags) & LF_PARAM =? 0 {hv_give(l LVWord(nodes[n].b));}
+            if node_aux2(nodes[n].op_ext) not=? 1 or LVWord(locals.ptr[l].flags) & LF_PARAM =? 0 {hv_give(l LVWord(nodes[n].b) true);}
         }
     }
     else if k =? 'iflet' or k =? 'match_' or (k =? 'while_' and nodes[n].aux =? 1) {
         # (`int | none` keeps its int in the optional's own word, xor 1: nothing to view)
         if nodes[n].a not=? 0 and math_optional(prune(ntype(LVWord(nodes[n].a)))) {hv_bad[LVWord(nodes[n].sym)] = true;}
-        else {hv_give(LVWord(nodes[n].sym) LVWord(nodes[n].a));}
+        else {hv_give(LVWord(nodes[n].sym) LVWord(nodes[n].a) true);}
     }
     else if k =? 'assign' {
         let a:LVWord=LVWord(nodes[n].a)
         if nodes[n].aux =? 1 {
             loop i in [0..nkids(a)) {hv_spoil(kid(a i));}
         }
-        else if nodes[n].aux =? 0 and node_op(nodes[n].op_ext) =? int32<overflow='wrap'>(47) and nodes.ptr[a].kind =? 'ident' and nodes.ptr[a].aux =? int32<overflow='wrap'>(1) and LVWord(locals.ptr[LVWord(nodes.ptr[a].sym)].flags) & LF_ALIAS =? 0 {hv_give(LVWord(nodes.ptr[a].sym) LVWord(nodes[n].b));}
+        else if nodes[n].aux =? 0 and node_op(nodes[n].op_ext) =? int32<overflow='wrap'>(47) and nodes.ptr[a].kind =? 'ident' and nodes.ptr[a].aux =? int32<overflow='wrap'>(1) and LVWord(locals.ptr[LVWord(nodes.ptr[a].sym)].flags) & LF_ALIAS =? 0 {hv_give(LVWord(nodes.ptr[a].sym) LVWord(nodes[n].b) false);}
         else {hv_spoil(a);}
     }
     else if k =? 'intrinsic' and nkids(n) >? 0 {

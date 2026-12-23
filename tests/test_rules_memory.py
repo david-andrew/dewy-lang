@@ -465,6 +465,36 @@ main = () => {
 }
 '''
 
+# A name that starts as a part of a parameter may stand for it, uncopied; not one an unpacking
+# gives a value of its own, which another part then replaces (compiler/lower_views.dewy).
+PROGRAMS += r'''
+### unpacked-then-part = [3 4] 7
+Row:type = [xs:array<int64> name:string]
+total = (row:Row):>int => {
+    let [xs as v] = row
+    let n = 0
+    loop x in v {n += x}
+    v = row.xs
+    n
+}
+main = () => {
+    let xs:array<int64> = [3 4]
+    let n = total(Row[xs "a"])
+    printl("{xs} {n}")
+}
+### unpacked-pair-then-parts = [3 4] [5]
+Pair:type = [xs:array<int64> ys:array<int64>]
+last = (p:Pair):>string => {
+    let [v w] = [p.xs p.ys]
+    loop i in [0..2) {v = p.ys; w = p.xs}
+    "{w} {v}"
+}
+main = () => {
+    let xs:array<int64> = [3 4]
+    printl(last(Pair[xs [5]]))
+}
+'''
+
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2], source)
          for head, source in zip(PARTS[::2], PARTS[1::2])}
