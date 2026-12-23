@@ -7,14 +7,17 @@ from p"checker_runtime_functions.dewy" import (runtime_fn)
 from p"checker_method_receiver.dewy" import (module_of_type)
 from p"ast.dewy" import (nkids nodes)
 from p"call_shape_queries.dewy" import (args_fit)
-from p"check.dewy" import (fns value_equal_fns value_hash_fns value_helper_types)
+from p"error_ops.dewy" import (value_members)
+from p"errors.dewy" import (nominal_parent)
+from p"check.dewy" import (fns modules value_equal_fns value_hash_fns value_helper_types)
 from p"checker_signature.dewy" import (fn_sig)
 from p"checks_thin_expr.dewy" import (resolve_from_types)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"type_ops.dewy" import (dt layout)
 from p"types.dewy" import (T_BOOL T_MATH_INT T_STR T_U64 fields has_var prune structs targ telem tkind type_eq types variants)
 from p"units.dewy" import (quantity_base)
-from p"util.dewy" import (intern name_of)
+from p"util.dewy" import (file_in_lib files intern name_of)
+from p"util_ops.dewy" import (distinguish_paths)
 from p"node_store.dewy" import (node_mod)
 from p"refine_metadata.dewy" import (representation_type)
 
@@ -68,6 +71,39 @@ record_value_member=(t:ProtocolWord hashing:bool):>ProtocolWord=>$unsafe {
         fatal(pos "the value protocol '{name_of(protocol_names[0])}' for {dt(t)} must return {dt(expected)}");
     }
     f
+}
+
+# A type's equality, hash and text are looked for in the module that declares it. One declared
+# elsewhere would be used by the operators written in that file alone: containers, and every
+# other module, would go on comparing, hashing and showing the values without it.
+hook_home=(d:ProtocolWord):>void=>$unsafe {
+    let name=ProtocolWord(nodes.ptr[d].name)
+    let one=name =? intern("hash") or name =? intern("__as__")
+    if not one and name not=? intern("__eq__") and name not=? intern("__ne__") {return}
+    let count:ProtocolWord=if one {1} else {2}
+    if not args_fit(d count) {return}
+    let here=ProtocolWord(node_mod(nodes.ptr[d].op_ext))
+    let sig=fn_sig(d)
+    let foreign:ProtocolWord=0
+    loop i in [ProtocolWord(0)..count) {
+        loop member in value_members(prune(sig.params[i])) {
+            let t=ProtocolWord(representation_type(prune(member)))
+            if types.ptr[t].kind =? 'var' {return}
+            let m=module_of_type(t)
+            if m <? 0 {continue}
+            if m =? here or nominal_parent.has(t) {return}
+            if foreign =? 0 {foreign=t}
+        }
+    }
+    # (a conversion to a type of this module is that type's too)
+    if foreign =? 0 or module_of_type(sig.ret) =? here {return}
+    let file=ProtocolWord(modules.ptr[module_of_type(foreign)].file)
+    let paths=distinguish_paths(files.ptr[file].path files.ptr[ProtocolWord(modules.ptr[here].file)].path)
+    fatal(nodes.ptr[d].pos if file_in_lib(file) {
+        "'{name_of(name)}' for {dt(foreign)} belongs in the library, which declares that type: containers and other modules would not use this one; declare a type of your own that holds the {dt(foreign)}, and give it the '{name_of(name)}'"
+    } else {
+        "'{name_of(name)}' for {dt(foreign)} belongs in the module that declares that type: containers and other modules would not use this one; move it to {paths[0]}"
+    })
 }
 
 let cv_seen_gen:array<int32>=[]

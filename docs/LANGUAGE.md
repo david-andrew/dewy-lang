@@ -3104,7 +3104,10 @@ hash = (key:Key):>uint64 => key.id.hash
 
 Equal keys must return the same hash; here both operations use `id` and ignore
 `label`. Importing the type is enough for collection operations to find its hash
-function, including generic keys. Ordinary keys without a custom hash use the
+function, including generic keys. A type's `__eq__`, `__ne__`, `hash` and
+`__as__` belong in the module that declares it: one written in another module,
+taking only types from elsewhere, is a compile error naming the module to move
+it to, since containers and other modules would not use it. Ordinary keys without a custom hash use the
 library's default hashing. A union or optional value's `.hash()` is its
 member's. `hash` gives the same value in every run, but a
 dictionary places its keys by a hash keyed with a secret drawn from the operating
