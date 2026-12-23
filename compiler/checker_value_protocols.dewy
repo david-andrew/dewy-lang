@@ -5,7 +5,8 @@ from p"coercion_queries.dewy" import (can_coerce)
 from p"set_type_queries.dewy" import (is_value_collection_type)
 from p"checker_runtime_functions.dewy" import (runtime_fn)
 from p"checker_method_receiver.dewy" import (module_of_type)
-from p"ast.dewy" import (nodes)
+from p"ast.dewy" import (nkids nodes)
+from p"call_shape_queries.dewy" import (args_fit)
 from p"check.dewy" import (fns value_equal_fns value_hash_fns value_helper_types)
 from p"checker_signature.dewy" import (fn_sig)
 from p"checks_thin_expr.dewy" import (resolve_from_types)
@@ -18,6 +19,10 @@ from p"node_store.dewy" import (node_mod)
 from p"refine_metadata.dewy" import (representation_type)
 
 ProtocolWord:type=int64<overflow='wrap'>
+protocol_unfit=(d:ProtocolWord t:ProtocolWord hashing:bool):>void=>{
+    let name=if hashing {"hash"} else {"__eq__"}
+    fatal(nodes[d].pos "'{name}' is called for a {dt(t)} inside another value, or used as a key, with {if hashing {"the value alone"} else {"the two values alone"}}, which it can only read: give it {if hashing {"one plain parameter"} else {"two plain parameters"}}")
+}
 record_value_member=(t:ProtocolWord hashing:bool):>ProtocolWord=>$unsafe {
     let m=module_of_type(t)
     if m <? 0 {return 0}
@@ -30,13 +35,24 @@ record_value_member=(t:ProtocolWord hashing:bool):>ProtocolWord=>$unsafe {
     let decls:array<int64>=[]
     loop name in protocol_names {collect_module(m name @decls)}
     let own:array<int64>=[]
+    # (one `a =? b` would call that a helper can't: it passes the values alone, to be read)
+    let unfit:int64=0
     loop d in decls {
-        if ProtocolWord(node_mod(nodes.ptr[d].op_ext)) =? m and fn_sig(d).mutmask =? 0 {own.push(d)}
+        if ProtocolWord(node_mod(nodes.ptr[d].op_ext)) not=? m {continue}
+        let sig=fn_sig(d)
+        if sig.mutmask =? 0 and nkids(d) =? ts.length {own.push(d)}
+        else if args_fit(d ts.length) and type_eq(prune(sig.params[0]) t) {unfit=d}
     }
-    if own.length =? 0 {return 0}
+    if own.length =? 0 {
+        if unfit not=? 0 {protocol_unfit(unfit t hashing)}
+        return 0
+    }
     let pos=nodes.ptr[ProtocolWord(structs.ptr[ProtocolWord(types.ptr[t].st)].decl)].pos
     let f=resolve_from_types(protocol_names[0] own ts pos false)
-    if f =? 0 {return 0}
+    if f =? 0 {
+        if unfit not=? 0 {protocol_unfit(unfit t hashing)}
+        return 0
+    }
     # Helpers pass the record's address directly; conversions belong to explicit calls.
     # A function that takes only some of t's values, or another type t converts to, is refused:
     # comparing the values field by field in its place would give another answer than `a =? b`.
