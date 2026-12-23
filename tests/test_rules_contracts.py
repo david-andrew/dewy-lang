@@ -248,6 +248,32 @@ for name, change, out in (
     else:
         ACCEPTED[f'arm_field_{name}'] = text, out
 
+# 12. A rational constant took the value the compiler had worked out for it, and no contract on the way
+# was looked at: the program stopped at run time in every build, `--release` included.
+RATIONAL = """Positive:type = rational<(>? 0)>
+R:type = [q:Positive spare:Positive|none]
+%s
+main = () => {
+    let r = R[1/2 none]
+    let xs:array<Positive> = [1/2]
+    let d:dict<int64 Positive> = [1->1/2]
+    %s
+    printl(r.q)
+}
+"""
+for name, function, line in (
+    ('let', '', 'let q:Positive = %s\n    printl(q)'), ('assign', '', 'let q:Positive = 5\n    q = %s\n    printl(q)'),
+    ('field', '', 'r.q = %s'), ('optional_field', '', 'r.spare = %s'), ('built', '', 'r = R[%s none]'),
+    ('element', '', 'xs[0] = %s\n    printl(xs[0])'), ('dictionary', '', 'd[1] = %s\n    printl(d[1])'),
+    ('result', 'f = ():>Positive => %s', 'printl(f())'), ('argument', 'f = (q:Positive) => {printl(q)}', 'f(%s)'),
+    ('union', '', 'let q:Positive|string = %s\n    if q isnt? string {printl(q)}'),
+    ('union_result', 'f = ():>Positive|string => %s', 'let q = f()\n    if q isnt? string {printl(q)}'),
+):
+    text = RATIONAL % (function, line)
+    REJECTED[f'rational_{name}'] = text.replace('%s', '0')
+    ACCEPTED[f'rational_{name}'] = text.replace('%s', '3'), {
+        'field': '3\n', 'optional_field': '1/2\n', 'built': '3\n'}.get(name, '3\n1/2\n')
+
 @pytest.mark.parametrize('name', REJECTED)
 def test_rejects_the_wrong_claim(compiler, tmp_path, name):
     program = tmp_path / 'main.dewy'
@@ -255,7 +281,7 @@ def test_rejects_the_wrong_claim(compiler, tmp_path, name):
     run = subprocess.run([compiler, 'check', program], capture_output=True, text=True, timeout=patience(30))
     text = run.stdout + run.stderr
     assert run.returncode != 0 and any(why in text for why in (
-        'cannot prove', 'violates the declared contract')), text
+        'cannot prove', 'violates the declared contract', 'cannot be changed in place here')), text
 
 
 @pytest.mark.parametrize('name', ACCEPTED)

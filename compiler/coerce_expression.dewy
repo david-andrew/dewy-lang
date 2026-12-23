@@ -361,6 +361,16 @@ generic_exception_hint=(n:int64 source_type:int64 to:int64):>string=>$unsafe {
     if missing.length =? 0 {return ""}
     " (to keep generic exceptions, name their types explicitly alongside `exception`, adding `| {missing.join(" | ")}`, or handle them with `match`)"
 }
+# n made member vi of union `to`. A rational constant is the member, not the union, whose own node
+# would hide the member's contract from the facts. O(1).
+coerce_union_member=(n:int64 vi:int64 to:CoerceExpressionWord):>void=>$unsafe {
+    wrap_union(n vi to)
+    let parts=rational_constants.get(n)
+    if parts isnt? none {
+        rational_constants.remove(n);
+        rational_constants[kid(n 0)]=parts
+    }
+}
 coerce_union_wrap_slow=(n:int64 source_type:CoerceExpressionWord to:CoerceExpressionWord):>int64=>$unsafe {
     if n <? -999999 {return coerce_union_wrap_slow(0 source_type to)}
     let vi=union_target(n source_type to)
@@ -378,13 +388,13 @@ coerce_union_wrap_slow=(n:int64 source_type:CoerceExpressionWord to:CoerceExpres
         coerce(n member);
         refine_arg_target=prune(to)
         let checked=nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV.refinement))
-        wrap_union(n vi to)
+        coerce_union_member(n vi to)
         # (the check, now the member's payload)
         if checked {ref_arm_checks[kid(n 0)]=true}
         return n
     }
     coerce(n member);
-    wrap_union(n vi to)
+    coerce_union_member(n vi to)
     n
 }
 # n made the payload of optional to. A call's argument for an optional parameter whose payload's

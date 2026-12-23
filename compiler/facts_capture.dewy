@@ -2748,17 +2748,31 @@ fc_union_member=(n:CaptureWord a:CaptureWord @s:FactState):>int64=>$unsafe {
     if payload not=? 0 {fact_add_projection(@s FactProjection(value (-4) false payload))}
     value
 }
+# A rational constant's value through the conversions wrapped round it, which keep its node: each
+# contract on the way, `let q:rational<(>? 0)> = 0`, is checked of it. O(conversions).
+fc_rational_constant=(n:CaptureWord fraction:[int64 int64] @s:FactState):>int64=>$unsafe {
+    let operand=CaptureWord(nodes.ptr[n].a)
+    if nodes.ptr[n].kind =? 'conv' and operand >? 0 {
+        let refined=nodes.ptr[n].aux =? int32(int64(CV.refinement))
+        if refined or nodes.ptr[operand].kind =? 'conv' {
+            let held=fc_rational_constant(operand fraction @s)
+            if refined {
+                ref_check(n held ref_fact_current_entry(@s) @s)
+                return held
+            }
+        }
+    }
+    let value=fact_new(@s FactBound() FactTerm(type=ntype(n)))
+    if CaptureWord(s.projections.length) + 2 <? FACT_CAP {
+        fact_add_projection(@s FactProjection(value intern("numerator") false fact_constant(@s fraction[0])))
+        fact_add_projection(@s FactProjection(value intern("denominator") false fact_constant(@s fraction[1])))
+    }
+    value
+}
 fc_conv=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
     if rational_constants.length >? 0 {
         let fraction=rational_constants.get(n)
-        if fraction not=? none {
-            let value=fact_new(@s FactBound() FactTerm(type=ntype(n)))
-            if CaptureWord(s.projections.length) + 2 <? FACT_CAP {
-                fact_add_projection(@s FactProjection(value intern("numerator") false fact_constant(@s fraction[0])))
-                fact_add_projection(@s FactProjection(value intern("denominator") false fact_constant(@s fraction[1])))
-            }
-            return value
-        }
+        if fraction not=? none {return fc_rational_constant(n fraction @s)}
     }
     let outer=fact_covered
     if nodes.ptr[n].aux =? int32(int64(CV.refinement)) {fact_covered=fact_refinement_covers(n)}
