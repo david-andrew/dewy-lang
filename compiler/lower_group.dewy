@@ -7943,6 +7943,54 @@ range_product_remainder=(a:LGWord b:LGWord m:LGWord):>int64=>$unsafe {
     mod_range.reg
 }
 
+# `loop @x in xs` changes the elements of xs where they are: nothing its body does, or lets
+# run, may add, remove or replace them.
+place_loop_check=(s:LGWord):>void=>$unsafe {
+    if types.ptr[prune(ntype(LGWord(nodes.ptr[s].a)))].kind not=? 'array' {return}
+    let spelling=mutable_loop_syntax(nodes.ptr[s].pos)
+    let key=lpath_key(LGWord(nodes.ptr[s].a))
+    if key not=? 0 {
+        let at=lm_change_at(LGWord(nodes.ptr[s].b) key)
+        if at not=? 0 {
+            let p=place_text(LGWord(nodes.ptr[s].a))
+            # (respawn(g) in a loop over g.enemies: all of g given to a function that may
+            # change it, the array among the rest)
+            let why=""
+            let src=files.ptr[pos_file(at)].src
+            let o=pos_off(at)
+            let e=o
+            loop e <? (src as array<uint8>).length {
+                let ch=(src as array<uint8>).ptr[e]
+                if not (ch >=? 65 and ch <=? 90 or ch >=? 97 and ch <=? 122 or ch >=? 48 and ch <=? 57 or ch =? 95 or ch =? 46) {break}
+                e += 1
+            }
+            if e <? (src as array<uint8>).length and e >? o and ((src as array<uint8>).ptr[e] =? 41 or (src as array<uint8>).ptr[e] =? 44) and p.startswith(src.byte_slice(o e)) {
+                why=" (here all of {src.byte_slice(o e)} is given to a function that may change it, with its {p}: set a flag in the loop and call it after)"
+            }
+            let hint=jd(nodes.ptr[s].pos "(x): keep" "(x) => keep")
+            fatal(at "`{spelling}` changes the elements of {p} in place, so its body cannot add, remove or replace elements of {p}{why}: do that after the loop ({p}.retain({hint}) keeps some; push new ones to another array first), or loop over its indexes");
+        # (a function called in the body that does it, to a global's array)
+        }
+    }
+    # (what runs in the body does it, to a global's array, or to an `@` parameter's, which
+    # may be a global)
+    let r=write_root(LGWord(nodes.ptr[s].a))
+    if r not=? 0 and (nodes.ptr[r].aux =? LGI32(2) or files.ptr[pos_file(nodes.ptr[s].pos)].is_dewy and LGWord(locals.ptr[LGWord(nodes.ptr[r].sym)].flags) & LF_MUTPARAM not=? 0) {
+        let c=lm_resizing_call(LGWord(nodes.ptr[s].b) r fr_in_element(LGWord(nodes.ptr[s].a)))
+        if c not=? 0 {
+            let p=place_text(LGWord(nodes.ptr[s].a))
+            let k=nodes.ptr[c].kind
+            let who="a value that ends here"
+            let instead="set a flag in the loop and call it after, push new ones to another array first, or loop over its indexes"
+            if k =? 'yield_' {
+                who="whoever pulls from this generator, which runs at this yield,"
+                instead="yield after the loop, or loop over its indexes and test each one"
+            }
+            else if k =? 'call' and nodes.ptr[c].aux =? LGI32(0) and nodes.ptr[c].sym >? 0 {who="{name_of(LGWord(nodes.ptr[LGWord(fns.ptr[LGWord(nodes.ptr[c].sym)].decl)].name))} (called here)"}
+            fatal(nodes.ptr[c].pos "`{spelling}` changes the elements of {p} in place, and {who} may add, remove or replace elements of {p}, which the loop cannot have: {instead}")
+        }
+    }
+}
 gen_for_inner=(s:LGWord):>void=>$unsafe {
     scope_push();
     let aux:LGWord=LGWord(nodes.ptr[s].aux)
@@ -8184,51 +8232,7 @@ gen_for_inner=(s:LGWord):>void=>$unsafe {
         base_snap=e_addi(keys 24)
         map_values=e_addi(e_load(VI sa LGWord(fields.ptr[f0 + 1].offset) ptr_size) 24)
     }
-    if aux =? 2 and types.ptr[ct].kind =? 'array' {
-        let spelling=mutable_loop_syntax(nodes.ptr[s].pos)
-        let key=lpath_key(LGWord(nodes.ptr[s].a))
-        if key not=? 0 {
-            let at=lm_change_at(LGWord(nodes.ptr[s].b) key)
-            if at not=? 0 {
-                let p=place_text(LGWord(nodes.ptr[s].a))
-                # (respawn(g) in a loop over g.enemies: all of g given to a function that may
-                # change it, the array among the rest)
-                let why=""
-                let src=files.ptr[pos_file(at)].src
-                let o=pos_off(at)
-                let e=o
-                loop e <? (src as array<uint8>).length {
-                    let ch=(src as array<uint8>).ptr[e]
-                    if not (ch >=? 65 and ch <=? 90 or ch >=? 97 and ch <=? 122 or ch >=? 48 and ch <=? 57 or ch =? 95 or ch =? 46) {break}
-                    e += 1
-                }
-                if e <? (src as array<uint8>).length and e >? o and ((src as array<uint8>).ptr[e] =? 41 or (src as array<uint8>).ptr[e] =? 44) and p.startswith(src.byte_slice(o e)) {
-                    why=" (here all of {src.byte_slice(o e)} is given to a function that may change it, with its {p}: set a flag in the loop and call it after)"
-                }
-                let hint=jd(nodes.ptr[s].pos "(x): keep" "(x) => keep")
-                fatal(at "`{spelling}` changes the elements of {p} in place, so its body cannot add, remove or replace elements of {p}{why}: do that after the loop ({p}.retain({hint}) keeps some; push new ones to another array first), or loop over its indexes");
-            # (a function called in the body that does it, to a global's array)
-            }
-        }
-        # (what runs in the body does it, to a global's array, or to an `@` parameter's, which
-        # may be a global)
-        let r=write_root(LGWord(nodes.ptr[s].a))
-        if r not=? 0 and (nodes.ptr[r].aux =? LGI32(2) or files.ptr[pos_file(nodes.ptr[s].pos)].is_dewy and LGWord(locals.ptr[LGWord(nodes.ptr[r].sym)].flags) & LF_MUTPARAM not=? 0) {
-            let c=lm_resizing_call(LGWord(nodes.ptr[s].b) r fr_in_element(LGWord(nodes.ptr[s].a)))
-            if c not=? 0 {
-                let p=place_text(LGWord(nodes.ptr[s].a))
-                let k=nodes.ptr[c].kind
-                let who="a value that ends here"
-                let instead="set a flag in the loop and call it after, push new ones to another array first, or loop over its indexes"
-                if k =? 'yield_' {
-                    who="whoever pulls from this generator, which runs at this yield,"
-                    instead="yield after the loop, or loop over its indexes and test each one"
-                }
-                else if k =? 'call' and nodes.ptr[c].aux =? LGI32(0) and nodes.ptr[c].sym >? 0 {who="{name_of(LGWord(nodes.ptr[LGWord(fns.ptr[LGWord(nodes.ptr[c].sym)].decl)].name))} (called here)"}
-                fatal(nodes.ptr[c].pos "`{spelling}` changes the elements of {p} in place, and {who} may add, remove or replace elements of {p}, which the loop cannot have: {instead}")
-            }
-        }
-    }
+    if aux =? 2 {place_loop_check(s);}
     let nfp:LGWord=0
     let n_fixed:LGWord=0
     if aux =? 2 and is_fixed {

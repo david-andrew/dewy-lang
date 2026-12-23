@@ -1664,6 +1664,16 @@ marks=(n:int64):>generator<int64> => lazy {
 main=()=>{ loop v in marks(3) {printl(v)} printl"{made - gone}" }
 '''
 
+# compiler/lower_group.dewy: what a `loop @x in xs` may not do to xs is refused in a `lazy` body as
+# well, where the program compiled and panicked
+PROGRAMS += r'''
+### lazy-loop-by-place-resized ! may add, remove or replace elements of names
+names:array<string>=["a" "b"]
+marked=():>generator<string> => lazy { loop @w in names { w w="{w}." } }
+show=(items:generator<string>):>void=>{ loop item in items {printl(item) names.clear()} }
+main=()=>{ show(marked()) }
+'''
+
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2], source)
          for head, source in zip(PARTS[::2], PARTS[1::2])}
