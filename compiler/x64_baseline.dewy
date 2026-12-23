@@ -9,7 +9,7 @@ $runtime_checks
 from p"@lib/core/math.jo" import (f32_bits f64_bits)
 from p"arena.dewy" import (arena_runtime_ready)
 from p"checker_state.dewy" import (SK local_env_off prelude_sym)
-from p"ast.dewy" import (NF_COMPREHENSION NF_GENERIC NF_GLOBAL NF_INBOUNDS NF_INCLUSIVE NF_INDEX_CAPTURED NF_MIXED_RANGE NF_MUT NF_RELOOKUP NF_STEP NF_STMT NF_U64 NF_UNSCOPED has_flag kid kid2 kids lists nkids nkids2 nodes)
+from p"ast.dewy" import (NF_COMPREHENSION NF_GENERIC NF_GLOBAL NF_INBOUNDS NF_INCLUSIVE NF_INDEX_CAPTURED NF_MIXED_RANGE NF_MUT NF_STEP NF_STMT NF_U64 NF_UNSCOPED has_flag kid kid2 kids lists nkids nkids2 nodes)
 from p"callback_ops.dewy" import (callback_key)
 from p"callback_specialize.dewy" import (callback_calls callback_targets)
 from p"check.dewy" import (target_windows FK_INIT FK_LAMBDA FK_NORMAL FK_PARTIAL LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_CONST LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_PARAM LF_PARTBORROW LF_RESIZED LF_SHARED LF_VALUECAP decl_infos fns globals lib_dir locals modules runtime_memeq runtime_streq syms value_equal_fns want_loop_watch)
@@ -46,7 +46,7 @@ from p"integer_conversions.dewy" import (integer_constant)
 from p"ir.dewy" import (ir_lines ir_pos ir_positions)
 from p"ir_builders.dewy" import (ir_line_fill)
 from p"lower.dewy" import (BOX_HDR HK LF_ELEMENTVIEW LF_HELDVIEW LK_HELPER LK_INST VC_AGG VC_FLT VC_INT VC_VOID cur_fn global_off lfuncs lower_epoch mt_active_off once_slots ro_starts rodata stack_closure_passed)
-from p"lower_analysis.dewy" import (assign_rhs_effects borrow_may_change copy_through fn_leaves_globals index_stable lpath_key lpath_root may_write_heap may_write_root mentions_local mut_alias_check mut_alias_check_span place_text place_var same_var shares_mut_root write_root)
+from p"lower_analysis.dewy" import (assign_rhs_effects borrow_may_change copy_through fn_leaves_globals held_indices lpath_key lpath_root may_write_heap may_write_root mentions_local mut_alias_check mut_alias_check_span mut_place_waits place_text place_var place_waits same_var shares_mut_root write_root)
 from p"lower_closure_borrow.dewy" import (closure_borrow_param)
 from p"lower_closures.dewy" import (closure_env_shareable env_layout spawn_owned_capture stack_closure_local)
 from p"lower_determinism.dewy" import (det_check)
@@ -4631,7 +4631,7 @@ bl_scan_call=(e:BlWord):>bool=>$unsafe {
             if (pinfo & 1) =? 0 {return false}
             let is_mut=mm not=? 0 and i <? 64 and (mm & (BlWord(1) << (BlWord(i) & 63))) not=? 0
             if is_mut {
-                if not bl_can_mut_place(arg) or copy_through(arg  sym) {return false}
+                if not bl_can_mut_place(arg) or copy_through(arg  sym) or mut_place_waits(arg kids(e) -1) {return false}
             } else {
                 if (pinfo & 12) =? 8 {bl_scan_has_float=true}
                 if (pinfo & 32) not=? 0 {
@@ -4695,7 +4695,7 @@ bl_scan_call=(e:BlWord):>bool=>$unsafe {
             let pinfo=bl_tinfo(pt)
             if (pinfo & 1) =? 0 or (pinfo & 12) =? 0 {return false}
             if ((mm >> i) & 1) not=? 0 {
-                if not bl_can_mut_place(arg) or copy_through(arg  0) {return false}
+                if not bl_can_mut_place(arg) or copy_through(arg  0) or mut_place_waits(arg kids(e) -1) {return false}
                 ni += 1
             } else if (pinfo & 12) =? 8 {nf += 1; bl_scan_has_float=true}
             else {ni += 1}
@@ -8802,9 +8802,12 @@ bl_eval_call_mut_check=(e:BlWord sym:BlWord na:BlWord lbase:BlWord mm:BlWord):>v
     }
     if not need_check {return}
     mut_alias_check_span(lbase  na  mm  sym)
-    # (an element passed as a copy and written back: the general lowering's)
+    # (an element passed as a copy and written back, or found after other arguments: the
+    # general lowering's)
     loop i in [0..na) {
-        if i <? 64 and (mm & (BlWord(1) << (BlWord(i) & 63))) not=? 0 and copy_through(BlWord(lists.ptr[lbase + i]) sym) {bl_bail=true; return}
+        if i >=? 64 or (mm & (BlWord(1) << (BlWord(i) & 63))) =? 0 {continue}
+        let arg=BlWord(lists.ptr[lbase + i])
+        if copy_through(arg sym) or mut_place_waits(arg kids(e) -1) {bl_bail=true; return}
     }
 }
 
@@ -9928,6 +9931,38 @@ bl_intr_init_disp=():>void=>$unsafe {
     dp[int64(IN.fmt_struct)]=uint8(18)
 }
 
+# Work out a place's indices ahead of the place; the caller restores bl_frozen_n after it.
+bl_hold_indices=(steps:array<int64>):>void=>$unsafe {
+    loop ib in steps {
+        if bl_frozen_off_of(ib) >? 0 {continue}
+        bl_eval_borrowed(ib)
+        if bl_bail {return}
+        let foff=bl_tmp_alloc(8)
+        mov_mr_rbp(-foff  RAX)
+        bl_frozen_push(ib  foff)
+    }
+}
+# The place of the array e grows or shrinks, into poff: before the arguments, or after them
+# when they may share its storage (place_waits). bl_room answers whether it has to wait.
+bl_room=(e:BlWord poff:XWord):>bool=>$unsafe {
+    let target=kid(e 0)
+    if place_waits(e) {
+        bl_hold_indices(held_indices(target e))
+        return true
+    }
+    bl_place_addr(target  true)
+    mov_mr_rbp(-poff  RAX)
+    false
+}
+# (a value already worked out is let go if finding the place leaves the function)
+bl_room_found=(e:BlWord poff:XWord fmark:BlWord voff:XWord=0 vt:BlWord=0):>void=>$unsafe {
+    let smark=bl_scope_n
+    if vt >? 0 and is_managed(vt) {bl_scope_push(voff  vt  vc(vt) =? VC_AGG)}
+    bl_place_addr(kid(e 0)  true)
+    mov_mr_rbp(-poff  RAX)
+    bl_frozen_n=fmark
+    bl_scope_n=smark
+}
 bl_intr_push=(e:BlWord):>void=>$unsafe {
     if e <? -999999 {bl_intr_push(0); return}
     if bl_fixed_fill_push =? e {
@@ -10062,13 +10097,16 @@ bl_intr_push=(e:BlWord):>void=>$unsafe {
             return
         }
         let poff=bl_tmp_alloc(8)
-        bl_place_addr(a0  true)
-        mov_mr_rbp(-poff  RAX)
+        let fmark=bl_frozen_n
+        let late=bl_room(e  poff)
+        if bl_bail {return}
         bl_eval_owned(a1)
+        if bl_bail {return}
         let voff:XWord=0
         if evc =? VC_AGG {voff=bl_last_slot}
         else {voff=bl_tmp_alloc(8); bl_save_res(et  voff)}
         bl_last_owned=false
+        if late {bl_room_found(e  poff  fmark  voff  et)}
         if has_flag(e NF_INBOUNDS) {
             mov_rm_rbp(R10  -poff)
             mov_rm(RAX  R10  0)
@@ -10222,10 +10260,13 @@ bl_intr_reserve=(e:BlWord):>void=>$unsafe {
         let esz=XWord(owner_stride(et))
         let poff=bl_tmp_alloc(8)
         let noff=bl_tmp_alloc(8)
-        bl_place_addr(a0  true)
-        mov_mr_rbp(-poff  RAX)
+        let fmark=bl_frozen_n
+        let late=bl_room(e  poff)
+        if bl_bail {return}
         bl_eval_borrowed(a1)
+        if bl_bail {return}
         mov_mr_rbp(-noff  RAX)
+        if late {bl_room_found(e  poff  fmark)}
         if not is_uniq_array(a0) {
             mov_rm_rbp(R10  -poff)
             mov_rm(RAX  R10  0)
@@ -10251,11 +10292,15 @@ bl_intr_resize_like=(e:BlWord id:int64):>void=>$unsafe {
         let esz=XWord(owner_stride(et))
         let poff=bl_tmp_alloc(8)
         let noff=bl_tmp_alloc(8)
-        bl_place_addr(a0  true)
-        mov_mr_rbp(-poff  RAX)
+        let fmark=bl_frozen_n
+        let late=bl_room(e  poff)
+        if bl_bail {return}
         bl_eval_borrowed(a1)
+        if bl_bail {return}
         mov_mr_rbp(-noff  RAX)
+        if late {bl_room_found(e  poff  fmark)}
         if id =? IN.truncate and files.ptr[pos_file(nodes.ptr[a1].pos)].is_dewy {
+            mov_rm_rbp(RAX  -noff)
             bl_test_rr(RAX)
             let ok_n=jcc32(CC_GE)
             rel_fixup_lea(RDI  0  XWord(str_data("{loc_str(nodes.ptr[a1].pos)}: truncate keeps a count of elements, which cannot be negative")))
@@ -10510,9 +10555,9 @@ bl_intr_insert_remove=(e:BlWord id:int64):>void=>$unsafe {
         let evc=vc(et)
         let poff=bl_tmp_alloc(8)
         let ioff=bl_tmp_alloc(8)
-        bl_place_addr(a0  true)
+        let fmark=bl_frozen_n
+        let late=bl_room(e  poff)
         if bl_bail {return}
-        mov_mr_rbp(-poff  RAX)
         bl_eval_borrowed(a1)
         if bl_bail {return}
         mov_mr_rbp(-ioff  RAX)
@@ -10522,6 +10567,7 @@ bl_intr_insert_remove=(e:BlWord id:int64):>void=>$unsafe {
         if evc =? VC_AGG {voff=bl_last_slot}
         else {voff=bl_tmp_alloc(8); bl_save_res(et  voff)}
         bl_last_owned=false
+        if late {bl_room_found(e  poff  fmark  voff  et)}
         if not is_uniq_array(a0) {
             mov_rm_rbp(R10  -poff)
             mov_rm(RAX  R10  0)
@@ -10555,10 +10601,13 @@ bl_intr_insert_remove=(e:BlWord id:int64):>void=>$unsafe {
         let esz=XWord(owner_stride(et))
         let poff=bl_tmp_alloc(8)
         let ioff=bl_tmp_alloc(8)
-        bl_place_addr(a0  true)
-        mov_mr_rbp(-poff  RAX)
+        let fmark=bl_frozen_n
+        let late=bl_room(e  poff)
+        if bl_bail {return}
         bl_eval_borrowed(a1)
+        if bl_bail {return}
         mov_mr_rbp(-ioff  RAX)
+        if late {bl_room_found(e  poff  fmark)}
         mov_rm_rbp(RAX  -poff)
         mov_rm(RAX  RAX  0)
         if not is_uniq_array(a0) {
@@ -14978,25 +15027,8 @@ bl_emit_assign=(s:BlWord):>void=>$unsafe {
         # Plain = (match gen_assign: freeze Dewy destination indices before rhs; Jo evaluates rhs first)
         let fmark=bl_frozen_n
         if (nodes.ptr[a].kind =? 'index' or nodes.ptr[a].kind =? 'field') and dewy_at(nodes.ptr[s].pos) and (assign_rhs_effects(b0) or assign_rhs_effects(a)) {
-            let x=a
-            let steps:array<int64>=[]
-            loop true {
-                let xk=nodes.ptr[x].kind
-                if xk =? 'index' and nodes.ptr[x].b not=? 0 and not has_flag(x NF_RELOOKUP) and (assign_rhs_effects(BlWord(nodes.ptr[x].b)) or not index_stable(BlWord(nodes.ptr[x].b)  b0)) {steps.push(BlWord(nodes.ptr[x].b))}
-                if xk =? 'field' or xk =? 'index' or xk =? 'unwrap' or xk =? 'narrow' {x=BlWord(nodes.ptr[x].a)}
-                else {break}
-            }
-            let si:BlWord=BlWord(steps.length) - 1
-            loop si >=? 0 {
-                let ib=BlWord(steps.ptr[si])
-                si -= 1
-                if bl_frozen_off_of(ib) >? 0 {continue}
-                bl_eval_borrowed(ib)
-                if bl_bail {return}
-                let foff=bl_tmp_alloc(8)
-                mov_mr_rbp(-foff  RAX)
-                bl_frozen_push(ib  foff)
-            }
+            bl_hold_indices(held_indices(a  b0))
+            if bl_bail {return}
         }
         let bf=if nodes.ptr[a].kind =? 'field' {boxed_field_of(a)} else {-1}
         if bf >=? 0 {
@@ -17472,15 +17504,13 @@ bl_emit_inst=(lf:BlWord fi:BlWord):>bool=>$unsafe {
         bl_locs_p=bl_locs.ptr
     }
 
-    # Save rollback marks before beginning code emission (only needed in single-pass mode).
-    if sp_mode or bl_pinit_guard {
-        bl_rb_code=BlWord(code.length)
-        bl_rb_lr=BlWord(line_rows.length)
-        bl_rb_cs=BlWord(call_sites.length)
-        bl_rb_cf=BlWord(call_fix.length)
-        bl_rb_df=BlWord(x_data_fix[0].length)
-        bl_rb_sf=BlWord(stub_fix.length)
-    }
+    # Save rollback marks before beginning code emission.
+    bl_rb_code=BlWord(code.length)
+    bl_rb_lr=BlWord(line_rows.length)
+    bl_rb_cs=BlWord(call_sites.length)
+    bl_rb_cf=BlWord(call_fix.length)
+    bl_rb_df=BlWord(x_data_fix[0].length)
+    bl_rb_sf=BlWord(stub_fix.length)
 
     # Begin machine code emission.
     let est:BlWord=if sp_mode {body_n * 64 + 256} else {bl_scan_nodes * 24 + 128}
@@ -17603,6 +17633,11 @@ bl_emit_inst=(lf:BlWord fi:BlWord):>bool=>$unsafe {
         }
     } else {
         if not did_fallthrough_ret and (bl_scope_n >? 0 or bl_defer_n >? 0) {bl_emit_unwind(0  0  0)}
+        # (emission stopped at something the scan let through: the ordinary pipeline's)
+        if bl_bail {
+            bl_rollback_emit(lf)
+            return false
+        }
     }
     if bl_pinit_guard and (lfuncs.length >? bl_pinit_nl or global_off.length >? bl_pinit_nglob) {
         bl_pinit_grew=true

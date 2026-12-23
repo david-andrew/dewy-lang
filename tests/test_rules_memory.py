@@ -493,6 +493,62 @@ main = () => {
     let xs:array<int64> = [3 4]
     printl(last(Pair[xs [5]]))
 }
+### push-the-whole-into-a-part = [n=1 parts=[[n=2 parts=[[n=1 parts=[[n=2 parts=[]]]]]]]] / 1 [n=1 parts=[[n=2 parts=[]]]]
+# compiler/lower_group.dewy, compiler/lower_analysis.dewy, compiler/x64_baseline.dewy: the place of a
+# changed array is found after the arguments that may keep what it is part of.
+Part:type = [n:int64 parts:array<Part>]
+main = () => {
+    let k = 1
+    let p = Part[k [Part[2 []]]]
+    if p.parts.length >? 0 {p.parts[0].parts.push(p)}
+    printl("{p}")
+    let q = Part[k [Part[2 []]]]
+    if q.parts.length >? 0 {q.parts[0].parts.push(Part[q.n q.parts])}
+    loop part in q.parts {loop inner in part.parts {printl("{part.parts.length} {inner}")}}
+}
+### push-a-value-that-keeps-the-whole = [[1 2]] [[1 2 3]] / [[1 0]] [[1 0 7]] / [[true false]] [[true false true]]
+let table:array<array<int64>> = [[1 0]]
+let seen:array<array<int64>> = []
+note = ():>int64 => {seen = table; 7}
+add = (@xs:array<int64> n:int64):>void => {xs.push(n)}
+main = () => {
+    let xs:array<array<int64>> = [[1 2]]
+    let keep:array<array<int64>> = []
+    xs[0].push({keep = xs; 3})
+    printl("{keep} {xs}")
+    if table.length >? 0 {add(@table[0] note())}
+    printl("{seen} {table}")
+    let bits:array<array<bool>> = [[true false]]
+    let kept:array<array<bool>> = []
+    bits[0].push({kept = bits; true})
+    printl("{kept} {bits}")
+}
+### resize-by-a-value-that-keeps-the-whole = [[1 0]] [[1 0 5]] / [[1 0]] [[1]] / [[true false]] [[true true]]
+main = () => {
+    let xs:array<array<int64>> = [[1 0]]
+    let keep:array<array<int64>> = []
+    xs[0].insert({keep = xs; 5} 2)
+    printl("{keep} {xs}")
+    let ys:array<array<int64>> = [[1 0]]
+    ys[0].truncate({keep = ys; 1})
+    printl("{keep} {ys}")
+    let bits:array<array<bool>> = [[true false]]
+    let kept:array<array<bool>> = []
+    bits[0][..] = {kept = bits; true}
+    printl("{kept} {bits}")
+}
+### mutable-argument-before-a-copy = [6 0] [1 0] / [[1] [2 9]] 0
+bump = (@x:int64 n:int64):>void => {x += n}
+main = () => {
+    let xs:array<int64> = [1 0]
+    let keep:array<int64> = []
+    bump(@xs[0] {keep = xs; 5})
+    printl("{xs} {keep}")
+    let rows:array<array<int64>> = [[1] [2]]
+    let i = 1
+    rows[i].push({i = 0; 9})
+    printl("{rows} {i}")
+}
 '''
 
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
