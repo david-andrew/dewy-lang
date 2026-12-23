@@ -694,10 +694,21 @@ mentions_local=(n:LAWord l:LAWord):>bool=>$unsafe {
     }
     return false
 }
+# The variable a place is part of, through a name for a place (`let p = @g`) and a narrowed
+# one (`if g isnt? none {...}`); 0 for no variable. O(depth).
 write_root=(n0:LAWord):>LAWord=>$unsafe {
     let n=n0
-    loop nodes.ptr[n].kind =? 'field' or nodes.ptr[n].kind =? 'index' or nodes.ptr[n].kind =? 'unwrap' {n=LAWord(nodes.ptr[n].a)}
-    if nodes.ptr[n].kind =? 'ident' {return n}
+    loop true {
+        let k=nodes.ptr[n].kind
+        if k =? 'field' or k =? 'index' or k =? 'unwrap' or k =? 'narrow' or k =? 'conv' and nodes.ptr[n].aux =? int32(9) {n=LAWord(nodes.ptr[n].a)}
+        else if k =? 'ident' {
+            if nodes.ptr[n].aux not=? int32(1) {return n}
+            let l=LAWord(nodes.ptr[n].sym)
+            if LAWord(locals.ptr[l].flags) & LF_ALIAS =? 0 or locals.ptr[l].alias =? 0 {return n}
+            n=LAWord(locals.ptr[l].alias)
+        }
+        else {return 0}
+    }
     return 0
 }
 same_var=(a:LAWord b:LAWord):>bool=>$unsafe {
