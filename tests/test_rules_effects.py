@@ -80,3 +80,62 @@ main = () => {
 ])
 def test_global_written_by_a_hook(compiler, tmp_path, body):
     assert outputs(compiler, tmp_path, 'hooked', HOOKED % body) == [['a1b2c3']] * 3
+
+
+# A name for a place inside a tested value (`let p = @u.x`, `loop @x in o`) was used after the
+# value had been given another kind.
+def place_program(shown, body, before=''):
+    return f'''
+A:type = [x:int64 xs:array<int64>]
+B:type = [s:string]
+let g:A | B = A[7 [1 2 3]]
+let o:array<int64>? = [1 2 3]
+let count:int64 = 0
+swap = ():>void => {{ g = B["abc"] }}
+empty = ():>void => {{ o = none }}
+tick = ():>void => {{ count = 1 }}
+bump = (@n:int64):>void => {{ n = 5 }}
+{before}
+f = ():>void => {{
+    let u:A | B = A[7 [1 2 3]]
+    {body}
+    printl({shown})
+}}
+main = () => {{ f() }}
+'''
+
+
+@pytest.mark.parametrize('body', [
+    'if g is? A { let p = @g.x; swap(); p = 5 }',
+    'if g is? A { let p = @g.xs; swap(); count = p.length }',
+    'if g is? A { let p = @g; let q = @p.xs; swap(); q.push(4) }',
+    'if o isnt? none { let p = @o; empty(); p.push(4) }',
+    'if u is? A { let p = @u.x; u = B["abc"]; p = 5 }',
+    'if u is? A { let p = @u.x; if p >? 3 { u = B["abc"] }; p = 5 }',
+    'if u is? A { let p = @u.x; loop i in [0..3) { p = i; u = B["abc"] } }',
+    'let w = @u; if u is? A { let p = @u.x; w = B["abc"]; p = 5 }',
+    'match g { <A> => { let p = @g.x; swap(); p = 5 } <B> => {} }',
+    'if o isnt? none { loop @x in o { x = 1; empty() } }',
+    'if o isnt? none { loop @x in o { empty(); x = 1 } }',
+    'if g is? A { loop @x in g.xs { x = 1; swap() } }',
+])
+def test_place_in_a_value_that_changed_kind(compiler, tmp_path, body):
+    built = build(compiler, tmp_path, 'place', place_program('count', body))
+    assert built.returncode != 0 and ('may have changed since' in built.stderr or 'a pass may change that' in built.stderr), built.stderr
+
+
+def test_place_kept_over_a_yield(compiler, tmp_path):
+    steps = 'steps = ():>generator<int64> => lazy { if g is? A { let p = @g.x\n p\n p } }'
+    built = build(compiler, tmp_path, 'place', place_program('count', 'loop v in steps() { swap(); count = v }', steps))
+    assert built.returncode != 0 and 'may have changed since' in built.stderr, built.stderr
+
+
+@pytest.mark.parametrize('body,shown,expected', [
+    ('if g is? A { let p = @g.x; tick(); p = 9; p += 1; let q = @g.xs; q.push(4); q.push(5); count = p + q.length }', 'count', '15'),
+    ('if o isnt? none { let p = @o; tick(); p.push(4); p.push(5); bump(@count); count = p.length }', 'count', '5'),
+    ('if u is? A { let p = @u.x; loop i in [0..3) { p = i; swap() }; bump(@p); bump(@u.x); count = p }', 'count', '5'),
+    ('if g is? A { let p = @g.x; p = 1; swap(); g = A[3 [4]]; if g is? A { let p = @g.x; count = p } }', 'count', '3'),
+    ('if o isnt? none { loop @x in o { x = 1; tick() }; count = o.length }', 'count', '3'),
+])
+def test_place_in_a_value_of_the_same_kind(compiler, tmp_path, body, shown, expected):
+    assert outputs(compiler, tmp_path, 'place', place_program(shown, body)) == [[expected]] * 3

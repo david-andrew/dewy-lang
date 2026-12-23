@@ -232,6 +232,87 @@ narrow_type_holds=(t0:LifetimeWord u:LifetimeWord depth:LifetimeWord=0):>bool=>$
 }
 narrow_root_type=(p:NarrowPlace):>int64=>if p.root =? 2 {int64(globals[p.id].type)} else {int64(locals[p.id].type)}
 
+# Whether place n is reached through local l: `p` of `let p = @go.x` through the narrowed `go`
+# it was named in. O(path and alias depth).
+narrow_through=(n:LifetimeWord l:LifetimeWord):>bool=>$unsafe {
+    let e=n
+    loop _ in [0..64) {
+        if e <=? 0 {return false}
+        let k=nodes.ptr[e].kind
+        if k =? 'ident' {
+            if nodes.ptr[e].aux not=? int32(1) {return false}
+            let id=LifetimeWord(nodes.ptr[e].sym)
+            if id =? l {return true}
+            if LifetimeWord(locals.ptr[id].flags) & LF_ALIAS =? 0 or locals.ptr[id].alias =? 0 {return false}
+            e=LifetimeWord(locals.ptr[id].alias)
+        }
+        else if k =? 'field' or k =? 'index' or k =? 'narrow' or k =? 'unwrap' or k =? 'conv' or k =? 'addr' or k =? 'if_' or k =? 'binary' {e=LifetimeWord(nodes.ptr[e].a)}
+        else {return false}
+    }
+    true
+}
+# A name for a place (`let p = @go.x`, `loop @x in go`) is used at pos: the narrowings it was
+# made in must still hold. O(path and alias depth).
+narrow_place_used=(l0:int64 pos:int64):>void=>$unsafe {
+    if not narrow_any or cx <? 0 or l0 <=? 0 or LifetimeWord(locals.ptr[l0].flags) & LF_ALIAS =? 0 or narrow_local_alias(LifetimeWord(l0)) {return}
+    let e=LifetimeWord(locals.ptr[l0].alias)
+    loop _ in [0..64) {
+        if e <=? 0 {return}
+        let k=nodes.ptr[e].kind
+        if k =? 'ident' {
+            if nodes.ptr[e].aux not=? int32(1) {return}
+            let id=LifetimeWord(nodes.ptr[e].sym)
+            if LifetimeWord(locals.ptr[id].flags) & LF_ALIAS =? 0 or locals.ptr[id].alias =? 0 {return}
+            if LifetimeWord(locals.ptr[id].flags) & LF_UNNARROWED not=? 0 {
+                let text=narrow_loop_place_text(narrow_place(LifetimeWord(locals.ptr[id].alias)))
+                let q=narrow_place(LifetimeWord(locals.ptr[id].alias))
+                let i=nl_lost.length
+                let where_=""
+                loop i >? 0 {
+                    i -= 1
+                    if nl_lost[i][0] not=? int64(ctxs[cx].inst) or nl_lost[i][1] not=? q.root or nl_lost[i][2] not=? q.id {continue}
+                    let [line _]=line_col(nl_lost[i][3])
+                    where_=" (line {line})"
+                    break
+                }
+                fatal(pos "`{name_of(LifetimeWord(locals.ptr[l0].name))}` names a place in `{text}`, which was {dt(LifetimeWord(locals.ptr[id].type))} then but may have changed since{where_}: test `{text}` again and name the place again")
+            }
+            e=LifetimeWord(locals.ptr[id].alias)
+        }
+        else if k =? 'field' or k =? 'index' or k =? 'narrow' or k =? 'unwrap' or k =? 'conv' or k =? 'addr' or k =? 'if_' or k =? 'binary' {e=LifetimeWord(nodes.ptr[e].a)}
+        else {return}
+    }
+}
+# Whether cond or body uses a name for a place reached through narrowing l. O(names in scope
+# + the two, for each such name).
+narrow_place_reached=(l:LifetimeWord cond:int64 body:int64):>bool=>$unsafe {
+    let floor=LifetimeWord(ctxs[cx].floor)
+    let i=LifetimeWord(check_scopes.entries.length) - 1
+    loop i >=? floor {
+        let sy=LifetimeWord(check_scopes.entries[i].sym)
+        i -= 1
+        if syms[sy].kind not=? 'local' {continue}
+        let p=LifetimeWord(syms[sy].ref)
+        if p <=? 0 or LifetimeWord(locals.ptr[p].flags) & LF_ALIAS =? 0 or locals.ptr[p].alias =? 0 or narrow_local_alias(p) or not narrow_through(LifetimeWord(locals.ptr[p].alias) l) {continue}
+        let u=NarrowUse()
+        let q=NarrowPlace(root=1 id=int64(p) src=int64(locals.ptr[p].name) base=int64(p))
+        narrow_use(cond q false @u)
+        narrow_use(body q false @u)
+        if u.reads or u.writes {return true}
+    }
+    false
+}
+# Whether the written place p is a part, below q itself, of the narrowed place q, or a name
+# made through it, of the kind it is known to hold: neither changes what q holds.
+narrow_part_of=(t:LifetimeWord p:NarrowPlace l:LifetimeWord q:NarrowPlace):>bool=>{
+    if narrow_through(t l) {return true}
+    if p.full.length <=? q.full.length {return false}
+    loop i in [0..q.full.length) and i <? p.full.length {
+        if p.full[i] not=? q.full[i] {return false}
+    }
+    true
+}
+
 # Place t has just been written: each narrowing of the same variable under another name, or of
 # a place that may be the same storage (a global lent as an `@` parameter), is dropped.
 narrow_after_write=(t:int64 value:int64=0):>void=>{
@@ -243,7 +324,7 @@ narrow_after_write=(t:int64 value:int64=0):>void=>{
         let q=narrow_place(LifetimeWord(locals[l].alias))
         if q.root =? 0 {narrow_drop(l LifetimeWord(nodes[t].pos)); continue}
         if p.root =? q.root and p.id =? q.id {
-            if not (p.named or q.named) or p.base =? q.base {continue}
+            if not (p.named or q.named) or p.base =? q.base or narrow_part_of(LifetimeWord(t) p l q) {continue}
             # (the whole place, given a value of the kind it is known to hold)
             if value >? 0 and p.full =? q.full and not p.full.contains(0) and narrow_store_keeps(l value prune(ntype(value))) {continue}
             narrow_drop(l LifetimeWord(nodes[t].pos))
@@ -666,7 +747,7 @@ narrow_replaced=(t:LifetimeWord):>void=>{
     let value=nodes[t].kind =? 'ident' and nodes[t].aux =? int32(1) and narrow_local_alias(LifetimeWord(nodes[t].sym))
     loop l in narrowed_here() {
         let q=narrow_place(LifetimeWord(locals[l].alias))
-        if value and q.full =? p.full {continue}
+        if value and q.full =? p.full or narrow_through(t l) {continue}
         if q.root =? 0 or p.root =? q.root and p.id =? q.id {narrow_drop(l LifetimeWord(nodes[t].pos))}
     }
     narrow_after_write(t)
@@ -790,7 +871,8 @@ narrow_loop_start=(cond:int64 body:int64):>void=>{
         narrow_use(cond p false @u)
         narrow_use(body p false @u)
         let changes=u.writes or (u.calls or narrow_hooked) and narrow_open(p)
-        if changes and (u.first =? 2 or u.first =? 3 or not u.reads) {narrow_drop(l LifetimeWord(nodes[body].pos))}
+        if changes and narrow_place_reached(l cond body) {nl_held.push(l)}
+        else if changes and (u.first =? 2 or u.first =? 3 or not u.reads) {narrow_drop(l LifetimeWord(nodes[body].pos))}
         else if u.reads {nl_held.push(l)}
     }
 }
