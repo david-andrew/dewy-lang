@@ -16,7 +16,7 @@ from p"lower_closures.dewy" import (closure_env_shareable closure_scalar_environ
 from p"lower_scalars.dewy" import (all_const byte_eq_type byte_offset_plain const_array f2i_i32 float_op gen_eq gen_match_lookup gen_value_dotname gen_value_float_lit gen_value_int_lit gen_value_none_lit int_op is_plain_ctor is_slice math_int_guard negate_cmp never_after never_value pat_int positive_modulus range_cmp range_tail same_range_local same_range_read saturate_binary saturate_shift sdiv_wrap stepped_done text_source vec_comps wide_shift)
 from p"lower_views.dewy" import (bounded_open_for declared_in_scope fixed_path_of fp_end global_nonnil held_encode_addr held_opt_reg is_forced_fresh_array is_uniq_array plain_read reserve_comprehension simple_cond uq_end view_ptr_reads_only)
 from p"type_refinement.dewy" import (tr_compact_seen)
-from p"lower_storage.dewy" import (V arr_len arr_unique arr_unique_or_empty arr_unique_val bit_decode_val bit_encode_val bit_read_inline bit_write_inline blk borrow box_put box_val boxed_field_of br_to brif_to build_slot cell_place copy_at drop_at drop_held els endc enter_cond field_place field_store_type field_val_addr finish_call freeze_scalar hdr_load hdr_store iff is_shared leave_cond load_val lop new_cell new_temp norm opt_has opt_value own owner_array_from_fixed place_addr place_storage_type read_place reg_temp_slot reg_temp_vreg release release_arg_snapshots result_from_slot ret_vt retain retain_elems scope_add_local scope_push st_rc_only stmt_begin stmt_end store_field store_type store_val vc vt_of write_place zero_declare zero_note zero_val)
+from p"lower_storage.dewy" import (V build_value arr_len arr_unique arr_unique_or_empty arr_unique_val bit_decode_val bit_encode_val bit_read_inline bit_write_inline blk borrow box_put box_val boxed_field_of br_to brif_to build_slot cell_place copy_at drop_at drop_held els endc enter_cond field_place field_store_type field_val_addr finish_call freeze_scalar hdr_load hdr_store iff is_shared leave_cond load_val lop new_cell new_temp norm opt_has opt_value own owner_array_from_fixed place_addr place_storage_type read_place reg_temp_slot reg_temp_vreg release release_arg_snapshots result_from_slot ret_vt retain retain_elems scope_add_local scope_push st_rc_only stmt_begin stmt_end store_field store_type store_val vc vt_of write_place zero_declare zero_note zero_val)
 from p"packed_bits.dewy" import (pack_word_bits pack_word_bytes pack_word_shift packed_two_values)
 from p"numeric_library_types.dewy" import (is_packed_nd)
 from p"checker_generators.dewy" import (gen_type_contains)
@@ -988,6 +988,8 @@ call_args=(args:array<int64> ptypes:array<int64> mutmask:LGWord @out:array<int64
     # (the arguments whose place is found after the others)
     let waiting:array<int64>=[]
     let held_steps:array<int64>=[]
+    # (where the owned values waiting for the later arguments are in `building`)
+    let handed:array<int64>=[]
     let first:LGWord=LGWord(out.length)
     loop i in [LGWord(0)..nargs) {
         let a=ap[i]
@@ -1012,6 +1014,12 @@ call_args=(args:array<int64> ptypes:array<int64> mutmask:LGWord @out:array<int64
         if copies_on {
             if copy_consumes(callee parameter) {
                 let val=gen_owned(a)
+                if i + 1 <? nargs {
+                    if vc(pt) not=? VC_AGG and val.slot <? 0 {val.v = freeze_scalar(val.v pt);}
+                    let at:LGWord=LGWord(building.length)
+                    build_value(val pt);
+                    if LGWord(building.length) >? at {handed.push(at);}
+                }
                 out.push(val.v);
                 continue
             }
@@ -1066,6 +1074,11 @@ call_args=(args:array<int64> ptypes:array<int64> mutmask:LGWord @out:array<int64
     }
     loop i in waiting {out.ptr[first + i] = mut_arg(ap[i] args i mutmask callee);}
     free_indices(held_steps);
+    # (what `copy_in` waits with stays until `copy_back`)
+    loop handed.length >? 0 {
+        let at=handed.pop()
+        if at >=? 0 and at <? building.length {building.pop(at);}
+    }
 }
 copy_in=(a:LGWord):>LGWord=>$unsafe {
     if copies_on {copy_components(a ntype(a) "place writeback needs an independent heap-bearing snapshot");}
@@ -5331,7 +5344,10 @@ gen_value_map_lit=(e:LGWord):>Val=>$unsafe {
         let key:LGWord=LGWord(nodes.ptr[p].a)
         let value:LGWord=LGWord(nodes.ptr[p].b)
         let kv=if copy_consumes(f 1) {gen_owned(key)} else {gen_borrowed(key)}
+        let built=building.length
+        if copy_consumes(f 1) {build_value(kv ntype(key));}
         let vv=if copy_consumes(f 2) {gen_owned(value)} else {gen_borrowed(value)}
+        building.truncate(built);
         if copy_consumes(f 1) and ownership_type(ntype(key)) {owner_forget_slot(kv.slot);}
         if copy_consumes(f 2) and ownership_type(ntype(value)) {owner_forget_slot(vv.slot);}
         e_call3(lf_of_inst(f) e_slot(s) kv.v vv.v -1);
@@ -5343,12 +5359,24 @@ gen_value_tuple=(e:LGWord):>Val=>$unsafe {
     let t=prune(ntype(e))
     if vc(t) =? VC_VOID {return V(-1 false)}
     let s=new_temp(t)
+    if ownership_type(t) {
+        # (each element keeps its own cleanup until the tuple is whole)
+        let built=building.length
+        let held:array<Val>=[]
+        loop i in [0..LGWord(types.ptr[t].nargs)) {
+            let el=targ(t i)
+            let val=gen_owned(kid(e i))
+            store_val(el e_slot(s) tuple_off(t i) val.v);
+            build_value(val el);
+            held.push(val);
+        }
+        loop i in [0..held.length) {gen_owner_given(held.ptr[i] targ(t i));}
+        building.truncate(built);
+        return Val[e_slot(s) true s]
+    }
     let tracked=build_slot(s t true)
     loop i in [0..LGWord(types.ptr[t].nargs)) {
-        let el=targ(t i)
-        let val=gen_owned(kid(e i))
-        store_val(el e_slot(s) tuple_off(t i) val.v);
-        if ownership_type(el) and val.slot >=? 0 {owner_forget_slot(val.slot);}
+        store_val(targ(t i) e_slot(s) tuple_off(t i) gen_owned(kid(e i)).v);
     }
     if tracked {building.pop();}
     return Val[e_slot(s) true s]
@@ -9226,7 +9254,9 @@ gen_owner_array=(e:LGWord t:LGWord):>Val=>$unsafe {
     building.push(BuildItem[true s t]);
     if nodes.ptr[e].b not=? 0 {
         let value=gen_owned(kid(e 0))
+        build_value(value et);
         let n=gen_expr(LGWord(nodes.ptr[e].b)).v
+        building.pop();
         e_call3(rt("__arr_reserve") sa e_iconst(owner_stride(et)) n -1);
         let i=vreg(VI)
         e_mov(i e_iconst(0));

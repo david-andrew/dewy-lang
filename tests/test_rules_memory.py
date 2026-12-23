@@ -745,6 +745,101 @@ run = ():>void => {
 }
 ''').replace('run = ', OWNER + 'run = ')
 
+# A value waiting in a call or a literal is dropped when a later part of it leaves early
+# (compiler/lower_group.dewy, compiler/lower_storage.dewy).
+PROGRAMS += (r'''
+### early-exit-drops-arguments = 0 0
+Er:type = type of error & [m:string]
+bad = (n:int64):>int64|Er => {if k =? 1 {return Er["x{k}"]} n}
+badO = (n:int64):>O|Er => {if k =? 1 {return Er["x{k}"]} mk(n)}
+two = (a:O _n:int64):>O => a
+call = ():>O|Er => {two(mk(1) bad(2) or_throw)}
+nested = ():>array<O>|Er => {[mk(1) two(mk(3) bad(2) or_throw)]}
+pair = ():>[O string O]|Er => {[mk(1) "s{k}" badO(2) or_throw]}
+returns = ():>O => {two(mk(1) (if k =? 1 {return mk(9)} else {4}))}
+run = ():>void => {
+    call();
+    nested();
+    pair();
+    returns();
+    loop i in [0..3) {let x = two(mk(1) (if i =? 1 {break} else {4})) if x.id =? 0 {printl("none")}}
+}
+### early-exit-before-an-entry-is-written-back = ["a1" "b" "z1" "c1" "z1"] [] / ["a1" "b" "z1" "c1" "z1"] [] / ["a1" "b" "z1" "c1" "z1"] [] / 0
+from p"@lib/core/rt.jo" import alloc_count
+Er:type = type of error & [m:string]
+S:type = [count:int64=0 log:array<string>=[]]
+M:type = [name:string run:((@s:S word:string):>int64)]
+Host:type = [peers:dict<int64 S>=[]]
+let k:int64 = 1
+bump = (@s:S word:string):>int64 => {
+    s.log.push(word.lower)
+    return s.log.length
+}
+table = ():>array<M> => [M["a" @bump]]
+feed = (words:array<string> @s:S lim:int64):>int => {
+    words.push("Z{lim}")
+    let total:int = 0
+    loop m in table() {loop w in words {total += m.run(@s w)}}
+    return total
+}
+bad = (n:int64 lim:int64):>int64|Er => if n >? lim {Er["x"]} else {n}
+poll = (@h:Host j:int64 words:array<string> lim:int64):>int|Er => {
+    if j in? h.peers {return feed(words @h.peers[j] bad(j lim) or_throw)}
+    return 0
+}
+go = ():>void => {
+    let h = Host()
+    h.peers[1] = S()
+    h.peers[2] = S()
+    poll(@h 2 ["A{k}" "B"] 1);
+    poll(@h 1 ["A{k}" "B"] 1);
+    poll(@h 1 ["C{k}"] 1);
+    printl("{(h.peers.get(1) ?? S()).log} {(h.peers.get(2) ?? S()).log}")
+}
+main = () => {
+    go();
+    let before = alloc_count()
+    go();
+    go();
+    printl("{alloc_count() - before}")
+}
+### early-exit-drops-generator = 0
+from p"@lib/core/rt.jo" import alloc_count
+Er:type = type of error & [m:string]
+let k:int64 = 1
+bad = (n:int64):>int64|Er => {if k =? 1 {return Er["x{k}"]} n}
+sum = (g:generator<string> n:int64):>int64 => {let t = n loop s in g {t += s.length} t}
+go = ():>int64|Er => {
+    let s = "s{k}"
+    sum((lazy {s "b{s}"}) bad(3) or_throw)
+}
+main = () => {
+    go();
+    let before = alloc_count()
+    go();
+    go();
+    printl("{alloc_count() - before}")
+}
+### early-exit-drops-copies = 0
+from p"@lib/core/rt.jo" import alloc_count
+$explicit_copies
+Er:type = type of error & [m:string]
+let k:int64 = 1
+bad = (n:int64):>int64|Er => {if k =? 1 {return Er["x{k}"]} n}
+keep = (xs:array<string> n:int64):>array<string> => {xs.push("{n}") return xs}
+go = ():>int64|Er => {
+    let xs = ["a{k}"]
+    keep(xs bad(3) or_throw).length
+}
+main = () => {
+    go();
+    let before = alloc_count()
+    go();
+    go();
+    printl("{alloc_count() - before}")
+}
+''').replace('run = ', OWNER + 'run = ')
+
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2], source)
          for head, source in zip(PARTS[::2], PARTS[1::2])}

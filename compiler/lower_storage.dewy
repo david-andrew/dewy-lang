@@ -599,6 +599,19 @@ build_slot=(s:LSWord t:LSWord needs_zero:bool=false):>bool=>$unsafe {
     building.push(BuildItem[true s t at]);
     return true
 }
+# An owned value waiting for the rest of its expression (a call's later arguments), which may
+# leave early: it is dropped there. The caller takes it off `building` once it is handed on.
+build_value=(val:Val t:LSWord):>void=>$unsafe {
+    if not is_managed(t) {return}
+    if val.slot >=? 0 {
+        building.push(BuildItem[true val.slot t]);
+        return
+    }
+    if is_kv(val.v) and kv_of(val.v) =? 0 {return}
+    let v=vreg(VI)
+    e_mov(v val.v);
+    building.push(BuildItem[false v t]);
+}
 drop_held=(items:LSWord built:LSWord):>void=>$unsafe {
     let k:LSWord=LSWord(building.length) - 1
     loop k >=? built {

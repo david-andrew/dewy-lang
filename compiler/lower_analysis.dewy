@@ -795,6 +795,34 @@ mentions_local=(n:LAWord l:LAWord):>bool=>$unsafe {
     }
     return false
 }
+# Can evaluating n leave its statement (`break`, `return`, `or_throw`), or with `writes`, assign a
+# variable? O(nodes).
+stops_midway=(n:LAWord writes:bool=false):>bool=>$unsafe {
+    if n <=? 0 {return false}
+    let k=nodes.ptr[n].kind
+    if k =? 'return_' or k =? 'break_' or k =? 'continue_' or writes and k =? 'assign' {return true}
+    if k =? 'ident' or k =? 'int_lit' or k =? 'float_lit' or k =? 'bool_lit' or k =? 'none_lit' or k =? 'null_lit' or k =? 'dotname' or k =? 'hole' or k =? 'pwild' or k =? 'lambda' or k =? 'lazy_' {return false}
+    if stops_midway(LAWord(nodes.ptr[n].a) writes) or stops_midway(LAWord(nodes.ptr[n].b) writes) {return true}
+    if k not=? 'for_' {
+        if stops_midway(LAWord(nodes.ptr[n].c) writes) {return true}
+        if k not=? 'partial' and stops_midway(LAWord(node_d(nodes.ptr[n].op_ext)) writes) {return true}
+    }
+    loop i in [0..LAWord(nodes.ptr[n].nlist)) {
+        if stops_midway(LAWord(lists.ptr[LAWord(nodes.ptr[n].list) + i]) writes) {return true}
+    }
+    let more=LAWord(node_list2(nodes.ptr[n].op_ext))
+    loop i in [0..LAWord(node_nlist2(nodes.ptr[n].op_ext))) {
+        if stops_midway(LAWord(lists.ptr[more + i]) writes) {return true}
+    }
+    false
+}
+# Does an argument of call e other than its i-th leave early, while the i-th waits owned?
+consumed_waits=(e:LAWord i:LAWord):>bool=>$unsafe {
+    loop j in [0..LAWord(nodes.ptr[e].nlist)) {
+        if j not=? i and stops_midway(LAWord(lists.ptr[LAWord(nodes.ptr[e].list) + j])) {return true}
+    }
+    false
+}
 # The variable a place is part of, through a name for a place (`let p = @g`) and a narrowed
 # one (`if g isnt? none {...}`); 0 for no variable. O(depth).
 write_root=(n0:LAWord):>LAWord=>$unsafe {
