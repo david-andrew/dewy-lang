@@ -61,9 +61,15 @@ istype_family=(n:int64 orig:int64 at:int64 tt:int64):>int64=>$unsafe {
 # optional: x is A or x is B
 istype_members=(n:int64 orig:int64 u:int64 tt:int64 optional:bool):>int64=>$unsafe {
     let ms=sub_members(u tt)
-    if ms.length =? 0 {return -1}
+    let parts=member_parts(u tt ms)
+    if ms.length =? 0 and parts.length =? 0 {return -1}
     let pos=nodes.ptr[n].pos
     let subj=is_subject(n orig)
+    if parts.length >? 0 {
+        let c=members_test(subj [ms... parts...] pos)
+        if optional {c=bc_logic('and_' bc_bin('ne' copy_path(subj) mk('none_lit' pos) pos) c pos)}
+        return is_rewritten(n orig c)
+    }
     if not optional {
         let actual=union_members(u)
         if ms.length >? 1 and actual.length - ms.length >? 0 and actual.length - ms.length <? ms.length {
@@ -197,6 +203,24 @@ sub_members=(u:int64 t:int64):>array<int64>=>$unsafe {
     loop wanted in union_members(t) {
         loop member in sub_members(u wanted) {
             if not out.contains(member) {out.push(member)}
+        }
+    }
+    out
+}
+# the types of union t that are a part of a member of u, `int64<(<? 3)>` or `'a'` of
+# `int64 | string`: each is that member, then its value (istype_member_value). A part of a
+# member t also names whole (whole: sub_members) adds nothing, and is left out: tested after
+# that member, the value would be another one's.
+member_parts=(u:int64 t:int64 whole:array<int64>):>array<int64>=>$unsafe {
+    let out:array<int64>=[]
+    if not is_union(t) or union_index(u t) >=? 0 {return out}
+    loop wanted in union_members(t) {
+        if types.ptr[wanted].kind not=? 'refined' and str_set_of(wanted) =? 0 or sub_members(u wanted).length >? 0 {continue}
+        loop member in union_members(u) {
+            if type_eq(representation_type(member) representation_type(wanted)) or str_set_of(wanted) not=? 0 and (member =? T_STR or str_set_of(member) not=? 0) {
+                if not whole.contains(member) {out.push(wanted)}
+                break
+            }
         }
     }
     out

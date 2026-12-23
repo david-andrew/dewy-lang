@@ -418,6 +418,38 @@ for name, body in {
 for name, body in {'guards': '{if n <? 0 {return false}  n <? 3}', 'tail': '{if n <? 0 {return false}  {let m = 3  return n <? m}}'}.items():
     ACCEPTED[f'early_{name}'] = EARLY.replace('if not f', 'if f') % (body, '1'), '5\n'
 
+# 20. `u is? int64<(<? 3)> | string` left out the member that is only a part of one of u's (1 answered false)
+PARTS = """Record:type = [value:int64]
+show = (u:int64|string|bool|none) => {
+    if u is? int64<(<? 3)>|string {printl"y{u}"} else {printl("n")}
+}
+split = (u:int64<(<? 10)>|string|Record) => {
+    if u isnt? int64<(<? 3)>|int64<(>? 7)>|Record {printl(if u is? string {u} else {"middle"})} else {printl("part")}
+}
+item = ():>int64|string => 1
+main = () => {
+    show(5) show(1) show("a") show(true) show(none)
+    split(5) split(1) split(9) split("b") split(Record[4])
+    if item() is? int64<(<? 3)>|string {printl("item")}
+}
+"""
+# (a part of a member the type also names whole adds nothing: tested after it, the value was the uint8)
+ACCEPTED['is_parts_whole'] = """go = (u:uint8|int64) => {
+    if u is? int64|int64<(>? 5)> {printl("y")} else {printl("n")}
+}
+main = () => {
+    let byte:uint8 = 200
+    go(byte) go(1) go(7)
+}
+""", 'n\ny\ny\n'
+ACCEPTED['is_parts'] = PARTS, 'n\ny1\nya\nn\nn\nmiddle\npart\npart\nb\npart\nitem\n'
+REJECTED['is_parts_narrow'] = """go = (u:int64|string) => {
+    if u is? int64<(<? 3)>|string {let text:string = u  printl(text)}
+}
+main = () => go(1)
+"""
+
+
 @pytest.mark.parametrize('name', REJECTED)
 def test_rejects_the_wrong_claim(compiler, tmp_path, name):
     program = tmp_path / 'main.dewy'
@@ -426,7 +458,7 @@ def test_rejects_the_wrong_claim(compiler, tmp_path, name):
     text = run.stdout + run.stderr
     assert run.returncode != 0 and any(why in text for why in (
         'cannot prove', 'violates the declared contract', 'cannot be changed in place here',
-        'dependent element contracts', 'element contract cannot depend', 'matching integer representations')), text
+        'dependent element contracts', 'element contract cannot depend', 'matching integer representations', 'expected string, found int64 | string')), text
 
 
 @pytest.mark.parametrize('name', ACCEPTED)
