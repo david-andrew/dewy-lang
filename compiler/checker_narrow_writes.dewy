@@ -34,33 +34,27 @@ narrow_store_root=(l0:NarrowWriteWord):>NarrowWriteWord=>$unsafe {
     l
 }
 
-# A whole-variable replacement invalidates tag evidence through every name
-# for that storage. Payload writes of the same member retain their tag.
-unnarrow_assign=(s:NarrowWriteWord):>void=>$unsafe {
-    let lhs=NarrowWriteWord(nodes.ptr[s].a)
-    if nodes.ptr[lhs].kind not=? 'ident' {return}
-    let sy=lookup(NarrowWriteWord(nodes.ptr[lhs].name))
-    if sy =? 0 or syms.ptr[sy].kind not=? 'local' {return}
-    let l=NarrowWriteWord(syms.ptr[sy].ref)
-    let u=narrowed_var(l)
-    let head:NarrowWriteWord=0
-    if ns_active {
-        if locals.length <? ns_min_locals {
-            ns_heads.clear()
-            ns_next.clear()
-            ns_active=false
-            ns_min_locals=0
-        } else {
-            let root=narrow_store_root(l)
-            if root <? ns_heads.length {head=NarrowWriteWord(ns_heads.ptr[root])}
-        }
+# The first of the names narrowed from local l's storage, or 0.
+narrow_store_head=(l:NarrowWriteWord):>NarrowWriteWord=>$unsafe {
+    if not ns_active {return 0}
+    if locals.length <? ns_min_locals {
+        ns_heads.clear()
+        ns_next.clear()
+        ns_active=false
+        ns_min_locals=0
+        return 0
     }
-    if u =? 0 and head =? 0 {return}
-    let rt=prune(check_expr(NarrowWriteWord(nodes.ptr[s].b) 0))
-    let rhs=last_checked
-    nodes.ptr[s].b=int32<overflow='wrap'>(rhs)
-    add_flag(rhs NF_CHECKED)
+    let root=narrow_store_root(l)
+    if root <? ns_heads.length {NarrowWriteWord(ns_heads.ptr[root])} else {0}
+}
+
+# Local l, narrowed from variable u (or 0), is given value rhs of type rt (0: a value of that
+# type) through the name lhs. A whole-variable replacement invalidates tag evidence through
+# every name for that storage (first: the first of them). Payload writes of the same member
+# retain their tag. True when the name now means u.
+unnarrow_name=(lhs:NarrowWriteWord l:NarrowWriteWord u:NarrowWriteWord first:NarrowWriteWord rhs:NarrowWriteWord rt:NarrowWriteWord):>bool=>$unsafe {
     let cur_inst=ctxs.ptr[cx].inst
+    let head=first
     loop head not=? 0 {
         let a=head
         head=if a <? ns_next.length {NarrowWriteWord(ns_next.ptr[a])} else {0}
@@ -69,14 +63,43 @@ unnarrow_assign=(s:NarrowWriteWord):>void=>$unsafe {
         # Replacing the parent also retires narrowed paths inside its payload.
         if path_narrows >? 0 and a <? path_rooted_l.length and path_rooted_l.ptr[a] {path_forget("#L{a}")}
     }
-    if u =? 0 or narrow_store_keeps(l rhs rt) {return}
+    if u =? 0 or narrow_store_keeps(l rhs rt) {return false}
     narrow_invalidate(l)
     let nm=NarrowWriteWord(nodes.ptr[lhs].name)
     push_scope_sym(nm new_sym(nm 'local' u 0))
+    true
+}
+
+# `x = value`, before the target is checked.
+unnarrow_assign=(s:NarrowWriteWord):>void=>$unsafe {
+    let lhs=NarrowWriteWord(nodes.ptr[s].a)
+    if nodes.ptr[lhs].kind not=? 'ident' {return}
+    let sy=lookup(NarrowWriteWord(nodes.ptr[lhs].name))
+    if sy =? 0 or syms.ptr[sy].kind not=? 'local' {return}
+    let l=NarrowWriteWord(syms.ptr[sy].ref)
+    let u=narrowed_var(l)
+    let head=narrow_store_head(l)
+    if u =? 0 and head =? 0 {return}
+    let rt=prune(check_expr(NarrowWriteWord(nodes.ptr[s].b) 0))
+    let rhs=last_checked
+    nodes.ptr[s].b=int32<overflow='wrap'>(rhs)
+    add_flag(rhs NF_CHECKED)
+    if not unnarrow_name(lhs l u head rhs rt) {return}
     let flags=NarrowWriteWord(locals.ptr[u].flags)
-    if locals.ptr[u].owner =? cur_inst and flags & (LF_ADDR | LF_ALIAS | LF_BYREF | LF_CAPTURE | LF_EXPOSED | LF_MUTPARAM | LF_SHARED) =? 0 and dewy_at(nodes.ptr[s].pos) and is_union(prune(NarrowWriteWord(locals.ptr[u].type))) {
+    if locals.ptr[u].owner =? ctxs.ptr[cx].inst and flags & (LF_ADDR | LF_ALIAS | LF_BYREF | LF_CAPTURE | LF_EXPOSED | LF_MUTPARAM | LF_SHARED) =? 0 and dewy_at(nodes.ptr[s].pos) and is_union(prune(NarrowWriteWord(locals.ptr[u].type))) {
         ns_replacements[s]=u
     }
+}
+
+# A name an unpacking gives a value of type rt, before the name is checked.
+unnarrow_target=(target:NarrowWriteWord rt:NarrowWriteWord):>void=>$unsafe {
+    if nodes.ptr[target].kind not=? 'ident' {return}
+    let sy=lookup(NarrowWriteWord(nodes.ptr[target].name))
+    if sy =? 0 or syms.ptr[sy].kind not=? 'local' {return}
+    let l=NarrowWriteWord(syms.ptr[sy].ref)
+    let u=narrowed_var(l)
+    let head=narrow_store_head(l)
+    if u not=? 0 or head not=? 0 {unnarrow_name(target l u head 0 prune(rt));}
 }
 
 # A whole store to a private local installs the tag chosen by the checked

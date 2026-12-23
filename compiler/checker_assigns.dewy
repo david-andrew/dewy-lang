@@ -12,6 +12,7 @@ from p"checker_coerce.dewy" import cq_settled
 from p"checker_expr.dewy" import check_expr
 from p"checker_store_checks.dewy" import (assign_place assign_refine assign_value)
 from p"checker_assignment_entry.dewy" import (assign_prelude)
+from p"checker_narrow_writes.dewy" import (unnarrow_target)
 from p"checks_assign_hooks.dewy" import (assign_tuple assign_element assign_index assign_capture assign_write assign_update assign_flow assign_wrap)
 from p"ast.dewy" import (nodes lists)
 from p"types.dewy" import (types structs T_STR T_MATH_INT T_INT T_U64)
@@ -110,7 +111,11 @@ va_tuple=(s:AWord):>AWord=>$unsafe {
             # stores function values into h and k)
             let saved_root=assign_root
             assign_root=if nodes.ptr[tp].kind =? 'ident' {tp} else {va_place_root(tp)}
+            # (and whole: the variable or global itself, not the member it is known to hold)
+            unnarrow_target(tp tu_targ(t i))
+            if path_narrows >? 0 {no_narrow_at=tp}
             let tt=AWord(check_expr(tp 0))
+            no_narrow_at=0
             assign_root=saved_root
             let e=AWord(last_checked)
             lists[AWord(nodes.ptr[lhs].list) + i]=int32<overflow='wrap'>(e)
