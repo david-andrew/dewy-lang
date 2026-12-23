@@ -66,7 +66,7 @@ from p"string_domains.dewy" import (string_domain_conversion_stops string_domain
 from p"type_ops.dewy" import (dt mk_array mk_generator mk_opt type_str)
 from p"type_refinement.dewy" import (tr_limit)
 from p"type_value_arguments.dewy" import (integer_parameter_literal integer_parameter_type)
-from p"types.dewy" import (T_BOOL T_I16 T_I32 T_I8 T_INT T_MATH_INT T_NEVER T_STR T_U16 T_U32 T_U64 T_U8 T_VOID fields has_var is_int is_union prune struct_targ structs tkind type_eq types union_members)
+from p"types.dewy" import (T_BOOL T_I16 T_I32 T_I8 T_INT T_MATH_INT T_NEVER T_STR T_U16 T_U32 T_U64 T_U8 T_VOID fields has_var is_int is_union prune struct_targ structs targ tkind type_eq types union_members)
 from p"union_conversion_nodes.dewy" import (union_arm_holder union_arms_within)
 from p"util.dewy" import (intern files name_of names pos_file pos_off pos_in_lib err_notes)
 from p"diagnostic_exit.dewy" import (fatal)
@@ -1557,6 +1557,40 @@ ref_self_misplaced=(t0:int64 field:int64 name:int64 pos:int64 depth:int64):>void
         }
     }
     if k =? 'refined' or k =? 'array' or k =? 'fixed' or k =? 'opt' {ref_self_misplaced(RefineRareWord(types.ptr[t].elem) field name pos (depth + 1))}
+}
+# A sibling's contract is checked where its record is (ref_field_argument): on the field's own value,
+# an optional's or a union's arm, and the elements the three forms above bound. Any deeper,
+# `xs:array<int64<(<? n)>>`, `spare:array<addr<(<? nodes.length)>>|none`, no store would check it,
+# so the declaration is an error, as a parameter's element contract naming another is.
+# O(type) once per record type.
+ref_sib_misplaced=(t0:RefineRareWord name:RefineRareWord pos:RefineRareWord nested:bool=false depth:RefineRareWord=0):>void=>$unsafe {
+    let t=prune(t0)
+    let k=types.ptr[t].kind
+    if depth >? 16 {return}
+    if k =? 'refined' {
+        if nested {
+            loop atom in ref_predicates[RefineRareWord(types.ptr[t].st)] {
+                # (a membership in a sibling is the facts' to check: facts_membership mem_field_contracts)
+                if atom.op =? 'kw_in' or atom.a.kind not=? 5 and atom.b.kind not=? 5 {continue}
+                let what="field '{name_of(name)}': a contract on a value inside the field cannot name another field"
+                err_notes.push([(-1) "help: put it on the field itself, or bound the elements by a sibling array's length (`array<int64<(<? nodes.length)>>`), or name a constant"])
+                fatal(ref_spans.get(RefineRareWord(types.ptr[t].st)) ?? pos what)
+            }
+        }
+        ref_sib_misplaced(RefineRareWord(types.ptr[t].elem) name pos nested depth + 1)
+    }
+    else if k =? 'opt' {ref_sib_misplaced(RefineRareWord(types.ptr[t].elem) name pos nested depth + 1)}
+    else if is_union(t) {
+        loop m in union_members(t) {ref_sib_misplaced(m name pos nested depth + 1)}
+    }
+    else if k =? 'array' or k =? 'fixed' or k =? 'generator' {ref_sib_misplaced(RefineRareWord(types.ptr[t].elem) name pos true depth + 1)}
+    else if k =? 'tuple' {
+        loop i in [0..RefineRareWord(types.ptr[t].nargs)) {ref_sib_misplaced(targ(t i) name pos true depth + 1)}
+    }
+    else if k =? 'struct_' {
+        let si=RefineRareWord(types.ptr[t].st)
+        loop i in [0..RefineRareWord(structs.ptr[si].ntargs)) {ref_sib_misplaced(struct_targ(si i) name pos true depth + 1)}
+    }
 }
 ref_self_fail=(n:int64 t:int64 _self:int64 _s:FactState refuted:bool):>void=>$unsafe {
     let contract=ref_spans.get(RefineRareWord(types.ptr[t].st)) ?? 0

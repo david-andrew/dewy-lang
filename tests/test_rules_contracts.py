@@ -190,10 +190,11 @@ ACCEPTED['sum_limit'] = SUM.replace('xs:array<int64>', 'xs:array<int64 length =?
 # an optional sibling's contract was not looked at.
 SPARE = '''R:type = [xs:array<int64> %sspare:%s length =? xs.length>|none]
 f = (@r:R x:int64) => {%s}
+g = (r:R) => {if r.spare isnt? none and r.xs.length >? 1 {printl(r.spare[1])}}
 main = () => {
     let r = R[[1] %s]
     f(@r 4)
-    if r.spare isnt? none and r.xs.length >? 1 {printl(r.spare[1])}
+    g(r)
 }
 '''
 REJECTED['spare_links'] = SPARE % ('ls:array<addr<(<? xs.length)>> ', 'array<int64', 'r.xs.push(x)', '[0] [1]')
@@ -207,6 +208,20 @@ REJECTED['spare_text_store'] = SPARE % ('', 'string', 'r.xs = [x 5]', '"1"')
 REJECTED['spare_text_record'] = SPARE % ('', 'string', 'let s:string|none = "1"\n    r = R[[x 5] s]', '"1"')
 ACCEPTED['spare_text'] = SPARE % ('', 'string', 'if r.xs.length =? 1 {r = R[[x 5] "ab"]}', '"1"'), 'b\n'
 
+# A contract on a value deeper inside a field that names another field was never checked.
+DEEP = '''R:type = [n:int64 xs:array<int64> f:%s]
+main = () => {
+    let r = R[1 [1] %s]
+    printl(r.n)
+}
+'''
+UNCHECKED = {
+    'elements': ('array<int64<(<? n)>>', '[7]'),
+    'optional_elements': ('array<addr<(<? xs.length)>>|none', '[7]'),
+    'element_optionals': ('array<addr<(<? xs.length)>|none>', '[7]'),
+    'dictionary_lists': ('dict<int64 array<addr<(<? xs.length)>>>', '[1 -> [7]]'),
+    'tuple': ('[addr<(<? xs.length)> int64]', '[7 7]'),
+}
 
 @pytest.mark.parametrize('name', REJECTED)
 def test_rejects_the_wrong_claim(compiler, tmp_path, name):
@@ -228,3 +243,12 @@ def test_accepts_the_correct_neighbour(compiler, tmp_path, name):
     assert built.returncode == 0, built.stdout + built.stderr
     ran = subprocess.run([tmp_path / 'near'], capture_output=True, text=True, timeout=patience(20))
     assert (ran.returncode, ran.stdout) == (0, output)
+
+
+@pytest.mark.parametrize('name', UNCHECKED)
+def test_refuses_a_field_contract_nothing_checks(compiler, tmp_path, name):
+    program = tmp_path / 'deep.dewy'
+    program.write_text(DEEP % UNCHECKED[name])
+    run = subprocess.run([compiler, 'check', program], capture_output=True, text=True, timeout=patience(30))
+    text = run.stdout + run.stderr
+    assert run.returncode != 0 and 'a contract on a value inside the field cannot name another field' in text, text
