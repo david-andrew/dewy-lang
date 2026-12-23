@@ -459,6 +459,39 @@ ref_storage_contract=(t0:int64):>bool=>$unsafe {
 ref_nested_formals=(t0:int64 nested:bool=false depth:int64=0):>bool=>{
     ref_types_nested_formals(@types @type_args @ref_predicates t0 nested depth)
 }
+# Does a contract naming a parameter lie inside type t, where no call checks one: an array's element,
+# a union arm's, an argument of a dictionary, set or generic record? (Not on t itself, nor on
+# an arm of it: ref_signature_type.) O(type).
+ref_buried_formals=(t0:int64 nested:bool=false depth:int64=0):>bool=>$unsafe {
+    let t=prune(t0)
+    let k=types.ptr[t].kind
+    if depth >? 16 {return false}
+    if k =? 'refined' {
+        if nested and ref_atoms_have_kind(ref_predicates[RefineWord(types.ptr[t].st)] 2) {return true}
+        return ref_buried_formals(RefineWord(types.ptr[t].elem) nested depth + 1)
+    }
+    if k =? 'array' or k =? 'fixed' or k =? 'generator' or k =? 'opt' {
+        return ref_buried_formals(RefineWord(types.ptr[t].elem) (nested or k not=? 'opt' or depth =? 0) depth + 1)
+    }
+    if k =? 'tuple' {
+        loop i in [0..RefineWord(types.ptr[t].nargs)) {
+            if ref_buried_formals(targ(t i) true depth + 1) {return true}
+        }
+    }
+    if k =? 'struct_' or k =? 'enum_' {
+        let si=RefineWord(types.ptr[t].st)
+        loop i in [0..RefineWord(structs.ptr[si].ntargs)) {
+            if ref_buried_formals(struct_targ(si i) nested or k =? 'struct_' depth + 1) {return true}
+        }
+    }
+    false
+}
+# May a type of kind k hold a contract (types of these kinds are looked into)?
+ref_holding_kind=(t:int64):>bool=>$unsafe {
+    let k=types.ptr[t].kind
+    if k =? 'struct_' or k =? 'enum_' {return structs.ptr[RefineWord(types.ptr[t].st)].ntargs >? 0}
+    k =? 'refined' or k =? 'var' or k =? 'array' or k =? 'fixed' or k =? 'opt' or k =? 'generator' or k =? 'tuple'
+}
 # One dependency of a contract in a signature: parameter j, named by type i
 # (a parameter, or the result at i = params.length).
 ref_signature_term=(params:array<int64> t:int64 i:int64 term:RefTerm mask:int64 pos:int64):>void=>$unsafe {
@@ -491,6 +524,11 @@ ref_signature_type=(params:array<int64> t0:int64 i:int64 mask:int64 pos:int64):>
     }
     true
 }
+# The same of each arm of a union, `limit:int64<(<=? n)>|string`. O(members).
+ref_signature_arms=(params:array<int64> t:int64 i:int64 mask:int64 pos:int64):>void=>{
+    if not is_union(t) {return}
+    loop m in union_members(t) {ref_signature_type(params m i mask pos);}
+}
 # Whether array type t's elements carry memberships alone, `array<Body<(in? w)>>` (only
 # these may name parameters: each element read is a membership of the call's argument).
 ref_membership_elements=(t:int64):>bool=>$unsafe {
@@ -521,15 +559,8 @@ ref_validate_signature=(params:array<int64> ret:int64 mask:int64 pos:int64):>voi
     loop i in [RefineWord(0)..np) {
         let t=ref_param_contract(pp[i] mask i)
         let tk=tp[t].kind
-        if tk =? 'refined' or tk =? 'var' {
-            any_param_refined=true
-            if ref_nested_formals(t) {fatal(pos "dependent element contracts require instantiated storage authority"); tp=types.ptr}
-        } else if tk =? 'array' or tk =? 'fixed' or tk =? 'opt' or tk =? 'generator' {
-            let ek=tp[RefineWord(tp[t].elem)].kind
-            if (ek =? 'refined' or ek =? 'var' or ek =? 'array' or ek =? 'fixed' or ek =? 'opt' or ek =? 'generator' or ek =? 'tuple') and ref_nested_formals(t) {fatal(pos "dependent element contracts require instantiated storage authority"); tp=types.ptr}
-        } else if tk =? 'tuple' {
-            if ref_nested_formals(t) {fatal(pos "dependent element contracts require instantiated storage authority"); tp=types.ptr}
-        }
+        if tk =? 'refined' or tk =? 'var' or tk =? 'enum_' {any_param_refined=true}
+        if ref_holding_kind(t) and ref_buried_formals(t) {fatal(pos "dependent element contracts require instantiated storage authority"); tp=types.ptr}
     }
     let result=if tp[ret].kind =? 'var' and tp[ret].ref not=? 0 {prune(ret)} else {ret}
     loop tp[result].kind =? 'opt' {result=prune(RefineWord(tp[result].elem))}
@@ -556,15 +587,18 @@ ref_validate_signature=(params:array<int64> ret:int64 mask:int64 pos:int64):>voi
         }
     }
     else if (rk =? 'refined' or rk =? 'tuple' or ((rk =? 'array' or rk =? 'fixed' or rk =? 'opt' or rk =? 'generator') and (r_elem_k =? 'refined' or r_elem_k =? 'var' or r_elem_k =? 'array' or r_elem_k =? 'fixed' or r_elem_k =? 'opt' or r_elem_k =? 'generator' or r_elem_k =? 'tuple'))) and ref_nested_formals(result) {fatal(pos "a result's element contract cannot depend on parameters");}
+    else if rk not=? 'generator' and element =? 0 and ref_holding_kind(result) and ref_buried_formals(result) {fatal(pos "a result's element contract cannot depend on parameters");}
     let refined=false
     if any_param_refined {
         loop i in [RefineWord(0)..np) {
             let t=ref_param_contract(pp[i] mask i)
             let tk=types.ptr[t].kind
             if (tk =? 'refined' or tk =? 'var') and ref_signature_type(params t i mask pos) {refined=true}
+            if tk =? 'enum_' {ref_signature_arms(params t i mask pos)}
         }
     }
     if types.ptr[result].kind =? 'refined' {ref_signature_type(params result np mask pos);}
+    if types.ptr[result].kind =? 'enum_' {ref_signature_arms(params result np mask pos)}
     # Dependency cycles cannot define a self-justifying set of contracts.
     # (with no refined parameter, every parameter is ready at once)
     if not refined {return}
@@ -617,6 +651,8 @@ ref_validate_record_fields=(t:int64 pos:int64):>void=>$unsafe {
         } else if fk =? 'array' or fk =? 'fixed' or fk =? 'opt' {
             ref_self_misplaced(ft i RefineWord(fields.ptr[fbase + i].name) pos 0)
             if fk =? 'opt' and types.ptr[ref_field_refined(ft)].kind =? 'refined' {any_ref=true}
+        } else if fk =? 'enum_' and ref_arms_name_siblings(ft) {
+            any_ref=true
         }
         ref_sib_misplaced(ft RefineWord(fields.ptr[fbase + i].name) pos)
     }
@@ -624,8 +660,7 @@ ref_validate_record_fields=(t:int64 pos:int64):>void=>$unsafe {
     let done=fill(false count)
     let rem=count
     loop i in [RefineWord(0)..count) {
-        let ft=ref_field_refined(RefineWord(fields.ptr[fbase + i].type))
-        if types.ptr[ft].kind not=? 'refined' {
+        if ref_field_contracts(RefineWord(fields.ptr[fbase + i].type)).length =? 0 {
             done.ptr[i]=true
             rem -= 1
         }
@@ -635,36 +670,37 @@ ref_validate_record_fields=(t:int64 pos:int64):>void=>$unsafe {
         changed=false
         loop i in [RefineWord(0)..count) {
             if done.ptr[i] {continue}
-            let ft=ref_field_refined(RefineWord(fields.ptr[fbase + i].type))
             let ready=true
-            loop atom in ref_predicates[RefineWord(types.ptr[ft].st)] {
-                loop term in [atom.a atom.b] {
-                    if term.kind not=? 5 {continue}
-                    let j=term.value
-                    if j >=? count {fatal(pos "refinement field is outside its record");}
-                    # (a membership names its container, any value: `player:Body<(in? world)>`)
-                    if atom.op =? 'kw_in' {
-                        if j =? i {fatal(pos "a membership field contract names another field, its container")}
+            loop ft in ref_field_contracts(RefineWord(fields.ptr[fbase + i].type)) {
+                loop atom in ref_predicates[RefineWord(types.ptr[ft].st)] {
+                    loop term in [atom.a atom.b] {
+                        if term.kind not=? 5 {continue}
+                        let j=term.value
+                        if j >=? count {fatal(pos "refinement field is outside its record");}
+                        # (a membership names its container, any value: `player:Body<(in? world)>`)
+                        if atom.op =? 'kw_in' {
+                            if j =? i {fatal(pos "a membership field contract names another field, its container")}
+                            if not done.ptr[j] {ready=false}
+                            continue
+                        }
+                        # (an alias's free name met the field it types: written on the field,
+                        # its own name is its value, but the alias cannot know that name)
+                        if j =? i {
+                            let name=name_of(RefineWord(fields.ptr[fbase + i].name))
+                            fatal(pos "the refinement of field '{name}' names '{name}', the field itself, through a type alias: name the value with a binder in the alias (`int64<v => 0 <=? v and v <? 10>`), or write the refinement on the field, where its own name is its value");
+                        }
                         if not done.ptr[j] {ready=false}
-                        continue
-                    }
-                    # (an alias's free name met the field it types: written on the field,
-                    # its own name is its value, but the alias cannot know that name)
-                    if j =? i {
-                        let name=name_of(RefineWord(fields.ptr[fbase + i].name))
-                        fatal(pos "the refinement of field '{name}' names '{name}', the field itself, through a type alias: name the value with a binder in the alias (`int64<v => 0 <=? v and v <? 10>`), or write the refinement on the field, where its own name is its value");
-                    }
-                    if not done.ptr[j] {ready=false}
-                    let dep=RefineWord(fields.ptr[fbase + j].type)
-                    let bound=ref_projection_type(dep term.path pos)
-                    let rep=representation_type(ft)
-                    let expected=if tkind(rep) =? 'array' or tkind(rep) =? 'str_' or is_nd(rep) or is_map_type(rep) {T_INT} else {rep}
-                    if not ref_repr_match(bound expected term.path) {
-                        # (`head:int<v => v <? items.length>`: a length is an int64, so the
-                        # field holding a position is one too)
-                        let name=name_of(RefineWord(fields.ptr[fbase + i].name))
-                        if tkind(ft) =? 'refined' and is_int(expected) and is_int(bound) {fatal(pos "dependent field refinement requires matching integer representations: field '{name}' is {dt(expected)} and what it is compared with is {dt(bound)}, so declare it `{name}:{dt(bound)}<...>`");}
-                        fatal(pos "dependent field refinement requires matching integer representations");
+                        let dep=RefineWord(fields.ptr[fbase + j].type)
+                        let bound=ref_projection_type(dep term.path pos)
+                        let rep=representation_type(ft)
+                        let expected=if tkind(rep) =? 'array' or tkind(rep) =? 'str_' or is_nd(rep) or is_map_type(rep) {T_INT} else {rep}
+                        if not ref_repr_match(bound expected term.path) {
+                            # (`head:int<v => v <? items.length>`: a length is an int64, so the
+                            # field holding a position is one too)
+                            let name=name_of(RefineWord(fields.ptr[fbase + i].name))
+                            if tkind(ft) =? 'refined' and is_int(expected) and is_int(bound) {fatal(pos "dependent field refinement requires matching integer representations: field '{name}' is {dt(expected)} and what it is compared with is {dt(bound)}, so declare it `{name}:{dt(bound)}<...>`");}
+                            fatal(pos "dependent field refinement requires matching integer representations");
+                        }
                     }
                 }
             }

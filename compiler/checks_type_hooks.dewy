@@ -58,7 +58,7 @@ from p"util.dewy" import (err_notes files intern name_of pl_inst_decls pl_on pos
 from p"diagnostic_exit.dewy" import (fatal)
 from p"set_type_queries.dewy" import (is_dewy_set_type)
 from p"warn_if_ops.dewy" import (wi_read_decl)
-from p"refine_metadata.dewy" import (ref_storage_contract ref_validate_signature ref_intern)
+from p"refine_metadata.dewy" import (ref_holding_kind ref_storage_contract ref_validate_signature ref_intern)
 from p"refine.dewy" import (ref_predicates)
 from p"type_inference.dewy" import (tu_has_var)
 from p"node_store.dewy" import (node_list2 node_mod node_nlist2 node_sval)
@@ -343,11 +343,8 @@ signature_finish=(decl:int64 @sig:FnSig shaped:bool mask:int64):>void=>$unsafe {
         all_prim=sr0 <=? TypeHookWord(tb_prim_hi)
         if not all_prim {
             let srk0=tp0[sr0].kind
-            if srk0 =? 'refined' or srk0 =? 'var' or srk0 =? 'generator' or srk0 =? 'tuple' {any_ref_shape=true}
-            else if srk0 =? 'array' or srk0 =? 'fixed' or srk0 =? 'opt' {
-                let ek0=tp0[TypeHookWord(tp0[sr0].elem)].kind
-                if ek0 =? 'refined' or ek0 =? 'var' or ek0 =? 'array' or ek0 =? 'fixed' or ek0 =? 'opt' or ek0 =? 'generator' or ek0 =? 'tuple' {any_ref_shape=true}
-            }
+            if srk0 =? 'array' or srk0 =? 'fixed' or srk0 =? 'opt' {any_ref_shape=ref_holding_kind(TypeHookWord(tp0[sr0].elem))}
+            else {any_ref_shape=ref_holding_kind(sr0)}
         }
         let np0=sig.params.length
         if np0 >? 0 and (all_prim or (refine_active and not any_ref_shape)) {
@@ -358,11 +355,8 @@ signature_finish=(decl:int64 @sig:FnSig shaped:bool mask:int64):>void=>$unsafe {
                     all_prim=false
                     if not refine_active {break}
                     let pk0=tp0[pi].kind
-                    if pk0 =? 'refined' or pk0 =? 'var' or pk0 =? 'tuple' {any_ref_shape=true; break}
-                    if pk0 =? 'array' or pk0 =? 'fixed' or pk0 =? 'opt' or pk0 =? 'generator' {
-                        let ek0=tp0[TypeHookWord(tp0[pi].elem)].kind
-                        if ek0 =? 'refined' or ek0 =? 'var' or ek0 =? 'array' or ek0 =? 'fixed' or ek0 =? 'opt' or ek0 =? 'generator' or ek0 =? 'tuple' {any_ref_shape=true; break}
-                    }
+                    let held=if pk0 =? 'array' or pk0 =? 'fixed' or pk0 =? 'opt' or pk0 =? 'generator' {TypeHookWord(tp0[pi].elem)} else {pi}
+                    if ref_holding_kind(held) {any_ref_shape=true; break}
                 }
             }
         }

@@ -329,6 +329,25 @@ for arm, empty in ('none', 'none'), ('string', '"a"'):
     ACCEPTED[f'member_{arm}_read'] = MEMBER % (
         arm, f'let k = w.k\n    if k is? Key {{if k in? w.b {{printl(at(w.b k))}}}}'), '8\n3\n'
 
+# 16. A parameter's or result's contract naming a parameter from inside a union's arm, a dictionary, a
+# set or a generic record was never checked; nor were the integer types an arm's contract compares.
+BURIED = {
+    'arm_elements': 'f = (n:int64 x:array<int64<(<? n)>>|string) => {if x isnt? string {printl(x)}}\nmain = () => {f(2 [7])}\n',
+    'dictionary': 'f = (n:int64 x:dict<int64 int64<(<? n)>>) => {printl(x)}\nmain = () => {f(2 [1->7])}\n',
+    'set': 'f = (n:int64 x:set<int64<(<? n)>>) => {printl(x.length)}\nmain = () => {f(2 set[7])}\n',
+    'record': 'Box:type = <T>[v:T]\nf = (n:int64 x:Box<int64<(<? n)>>) => {printl(x.v)}\nmain = () => {f(2 Box[7])}\n',
+    'result': 'f = (n:int64):>array<int64<(<? n)>>|string => [7]\nmain = () => {printl(f(2) is? string)}\n',
+    'arm_width': 'f = (b:int64 a:uint64<(<=? b)>|string) => {if a isnt? string {printl(a)}}\nmain = () => {f(-1 uint64(5))}\n',
+    'result_width': 'f = (b:int64):>uint64<(<=? b)>|string => uint64(5)\nmain = () => {printl(f(-1) is? string)}\n',
+    'field_width': 'W:type = [b:int64 a:uint64<(<=? b)>|string]\nmain = () => {let w = W[-1 uint64(5)]  printl(w.b)}\n',
+    'field_cycle': 'W:type = [a:int64<(<=? b)>|string b:int64<(<=? a)>|string]\nmain = () => {let w = W[5 3]  printl(w.b is? string)}\n',
+}
+for name, text in BURIED.items():
+    REJECTED[f'buried_{name}'] = text
+ACCEPTED['arm_of_parameter'] = """f = (n:int64 x:int64<(<? n)>|string):>int64 => if x is? string {0} else {x}
+main = () => {printl(f(9 7))}
+""", '7\n'
+
 @pytest.mark.parametrize('name', REJECTED)
 def test_rejects_the_wrong_claim(compiler, tmp_path, name):
     program = tmp_path / 'main.dewy'
@@ -336,7 +355,8 @@ def test_rejects_the_wrong_claim(compiler, tmp_path, name):
     run = subprocess.run([compiler, 'check', program], capture_output=True, text=True, timeout=patience(30))
     text = run.stdout + run.stderr
     assert run.returncode != 0 and any(why in text for why in (
-        'cannot prove', 'violates the declared contract', 'cannot be changed in place here')), text
+        'cannot prove', 'violates the declared contract', 'cannot be changed in place here',
+        'dependent element contracts', 'element contract cannot depend', 'matching integer representations')), text
 
 
 @pytest.mark.parametrize('name', ACCEPTED)
