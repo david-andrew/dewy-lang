@@ -549,6 +549,19 @@ main = () => {
     rows[i].push({i = 0; 9})
     printl("{rows} {i}")
 }
+### give-a-part-the-whole = [[n=1 ks=[[n=1 ks=[]]]]] / [[n=1 ks=[[n=1 ks=[]]]]]
+# compiler/lower_group.dewy: the array read is the one from before the place got storage of its own.
+Row:type = [n:int64 ks:array<Row>]
+main = () => {
+    let k = 1
+    let rows:array<Row> = [Row[k []]]
+    rows[0].ks = rows
+    printl("{rows}")
+    let more:array<Row> = []
+    more.push(Row[k more])
+    if more.length >? 0 {more[0].ks.extend(more)}
+    printl("{more}")
+}
 '''
 
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
