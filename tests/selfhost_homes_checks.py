@@ -119,6 +119,7 @@ LIFETIMES = {
     'narrow_shared': '(r:int64):>void=>{}',
     'narrow_watched': '():>bool=>false',
     'narrow_place': '(n:int64):>int64=>0',
+    'narrow_place_used': '(l0:int64 pos:int64):>void=>{}',
 }
 
 
