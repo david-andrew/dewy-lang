@@ -1156,6 +1156,29 @@ main = () => {
 }
 '''
 
+# A made text read as its bytes is dropped with them (compiler/lower_group.dewy, to_bytes).
+PROGRAMS += r'''
+### bytes-of-a-made-text = 0 [97 49] 4
+from p"@lib/core/rt.jo" import alloc_count
+let k:int64 = 1
+total = (xs:array<uint8>):>int64 => xs.length
+run = ():>string => {
+    let b = "a{k}" as array<uint8>
+    let s = "b{k}"
+    let c = s as array<uint8>
+    c.push(uint8(3))
+    let n = total("{s}{k}" as array<uint8>) + ("{k}".upper as array<uint8>).length
+    "{b} {n}"
+}
+main = () => {
+    run();
+    let before = alloc_count()
+    run();
+    let after = alloc_count() - before
+    printl("{after} {run()}")
+}
+'''
+
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2], source)
          for head, source in zip(PARTS[::2], PARTS[1::2])}
