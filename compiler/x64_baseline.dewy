@@ -7999,6 +7999,84 @@ bl_math_shift_regs=(op:Tok signed_count:bool pos:BlWord):>void=>$unsafe {
     patch_here(done2)
 }
 
+# The low 64 bits of the exact integer e in rax, as a wrapping conversion of it takes them: a
+# sum, product or shift needs only its operands' (math_low_word), so `1 << n` never makes the
+# number, which may not fit in memory. O(e).
+bl_eval_math_low=(e:BlWord):>void=>$unsafe {
+    if quantity_base(prune(ntype(e))) =? T_MATH_INT and not exact_has_node(e) and not bl_is_small_math(e) {
+        let nd=nodes.ptr + e
+        let k=nd[0].kind
+        let a=BlWord(nd[0].a)
+        if k =? 'conv' and (nd[0].aux =? int32(int64(CV.int_)) or nd[0].aux =? int32(int64(CV.none_))) {
+            let from_=quantity_base(prune(ntype(a)))
+            if from_ =? T_MATH_INT {bl_eval_math_low(a); return}
+            if is_int(from_) and not exact_has_node(a) and not bl_sp_mode {
+                bl_eval_borrowed(a)
+                bl_last_owned=false
+                return
+            }
+        }
+        if k =? 'unary' {
+            let uop=cx_token_values.ptr[BlWord(node_op(nd[0].op_ext))]
+            if uop =? 'minus' or uop =? 'tilde' {
+                if bl_sp_mode {bl_bail=true; return}
+                bl_eval_math_low(a)
+                if bl_bail {return}
+                rex(true  0  0  RAX  false); b(0xF7); modrr(if uop =? 'minus' {3} else {2}  RAX)
+                return
+            }
+        }
+        let op:Tok=if k =? 'binary' and nd[0].aux =? 0 {cx_token_values.ptr[BlWord(node_op(nd[0].op_ext))]} else {'eof'}
+        if op =? 'shl' or op =? 'plus' or op =? 'minus' or op =? 'star' or op =? 'amp' or op =? 'pipe' or op =? 'caret' {
+            if bl_sp_mode {bl_bail=true; return}
+            let b0=BlWord(nd[0].b)
+            let pos=nd[0].pos
+            bl_eval_math_low(a)
+            if bl_bail {return}
+            let aoff=bl_tmp_alloc(8)
+            mov_mr_rbp(-aoff  RAX)
+            if op =? 'shl' {bl_eval_shift_count(b0  pos)} else {bl_eval_math_low(b0)}
+            if bl_bail {return}
+            mov_rr(RCX  RAX)
+            mov_rm_rbp(RAX  -aoff)
+            if op =? 'shl' {
+                if types.ptr[prune(ntype(b0))].sign {
+                    bl_test_rr(RCX)
+                    let counted=jcc32(CC_GE)
+                    bl_emit_int_overflow(pos)
+                    patch_here(counted)
+                }
+                bl_cmp_imm(RCX  64)
+                let big=jcc32(CC_AE)
+                rex(true  0  0  RAX  false); b(0xD3); modrr(4  RAX)
+                let done=jmp32()
+                patch_here(big)
+                b16(0xC031)
+                patch_here(done)
+            }
+            else if op =? 'plus' {op_rr(0x01  true  RCX  RAX)}
+            else if op =? 'minus' {op_rr(0x29  true  RCX  RAX)}
+            else if op =? 'star' {rex(true  RAX  0  RCX  false); b(0x0F); b(0xAF); modrr(RAX  RCX)}
+            else if op =? 'amp' {op_rr(0x21  true  RCX  RAX)}
+            else if op =? 'pipe' {op_rr(0x09  true  RCX  RAX)}
+            else {op_rr(0x31  true  RCX  RAX)}
+            bl_last_owned=false
+            return
+        }
+    }
+    bl_eval_borrowed(e)
+    if bl_bail {return}
+    if quantity_base(prune(ntype(e))) =? T_MATH_INT {
+        if bl_is_small_math(e) {bl_sh_imm(7  RAX  1)}
+        else {
+            mov_rr(RDI  RAX)
+            bl_set_pos(nodes.ptr[e].pos)
+            bl_call_pos(rt("__mi_low_word"))
+        }
+    }
+    bl_last_owned=false
+}
+
 bl_eval_binary_math=(e:BlWord a:BlWord b0:BlWord op_tok:BlWord lt:BlWord):>void=>$unsafe {
     if e <? -999999 {bl_eval_binary_math(e a b0 op_tok lt); return}
     let op=cx_token_values.ptr[op_tok]
@@ -14190,16 +14268,14 @@ bl_eval_conv=(e:BlWord):>void=>$unsafe {
         bl_last_owned=false
         return
     }
-    bl_eval_borrowed(a)
     if cv =? CV.wrap_int and qfr =? T_MATH_INT {
-        if bl_is_small_math(a) {
-            bl_sh_imm(7  RAX  1)
-        } else {
-            mov_rr(RDI  RAX)
-            bl_set_pos(nodes.ptr[e].pos)
-            bl_call_pos(rt("__mi_low_word"))
-        }
-    } else if cv =? CV.wrap_int and types.ptr[fr].bits =? 32 and not types.ptr[fr].sign and types.ptr[to].bits =? 64 {
+        bl_eval_math_low(a)
+        if bl_bail {return}
+        bl_norm(RAX  to)
+        return
+    }
+    bl_eval_borrowed(a)
+    if cv =? CV.wrap_int and types.ptr[fr].bits =? 32 and not types.ptr[fr].sign and types.ptr[to].bits =? 64 {
         op_rr(0x8B  false  RAX  RAX) # zext32
     }
     bl_norm(RAX  to)
