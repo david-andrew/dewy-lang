@@ -7,9 +7,9 @@ from p"check_constant.dewy" import (cc_passed)
 from p"directives.dewy" import (DIR_PROTOTYPE DIR_RUNTIME dir_name_assumed_bounds dir_value)
 from p"directive_queries.dewy" import (dir_policy)
 from p"directive_ops.dewy" import (dir_assume_local_asserts)
-from p"expr.dewy" import (IN)
+from p"expr.dewy" import (CV IN)
 from p"check.dewy" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_EXPOSED LF_MUTPARAM LF_PARAM LF_SHARED LF_VALUEPARAM fns lib_dir locals modules)
-from p"ast.dewy" import (NF_EXTERN NF_U64 RANGE_EXHAUSTION has_flag kid lists nkids nodes)
+from p"ast.dewy" import (NF_EXTERN NF_U64 RANGE_EXHAUSTION has_flag kid kids kids2 lists nkids nodes)
 from p"node_store.dewy" import (NK node_aux2 node_sval)
 from p"types.dewy" import (T_INT T_MATH_INT T_STR is_int prune tkind types)
 from p"draw_context.dewy" import (draw_context_guard draw_required)
@@ -67,6 +67,11 @@ let panic_epn_epoch:PanicWord=0
 let panic_epn_epoch_seen:PanicWord=-1
 let panic_fps_seen:PanicWord=-1
 let panic_rt_file_flags:array<int8>=[]
+# Calls exempt from their callee's own panics, as (callee, node), in the body being scanned; and,
+# per library function, the functions its calls reach that answer for the program's code.
+let panic_exempted:array<int64>=[]
+let panic_program_memo:dict<int64 array<int64>>=[]
+let panic_contracts:PanicWord=0 # 1 some function of the program has a parameter contract, 2 none
 panic_ensure_fn_flags=(need:PanicWord):>void=>$unsafe {
     if panic_fn_flags.length <? need {
         panic_fn_flags.resize(max(need panic_fn_flags.length * 2 + 64))
@@ -209,6 +214,9 @@ effect_panics_reset=():>void=>$unsafe {
     panic_epn_epoch_seen=-1
     panic_fps_seen=-1
     panic_rt_file_flags.clear()
+    panic_exempted=[]
+    panic_program_memo=[]
+    panic_contracts=0
     panic_calls_only=false
     if panic_cleared.length >? 0 {panic_cleared=dict<int64 bool>()}
     effect_panics_demanded=false
@@ -522,7 +530,10 @@ panic_site=(f:PanicWord n:PanicWord):>void=>$unsafe {
                     }
                 }
             }
-            if not exempt {
+            if exempt {
+                if fns.ptr[callee].targs.length >? 0 {panic_exempted.push(callee); panic_exempted.push(n)}
+            }
+            else {
                 if panic_cleared.length >? 0 and panic_cleared.has(n) {return}
                 if panic_lib and panic_stop and callee <? panic_answer.length and panic_answer.ptr[callee] =? 2 {
                     if panic_witness.ptr[f] =? 0 {
@@ -933,7 +944,10 @@ panic_scan=(f:PanicWord):>void=>$unsafe {
 # The solver (Tarjan over scanned bodies) runs in effect_panics.dewy; these
 # are its services: a body's scan, a component's draw check, a call's opt-in.
 panic_host_scan=(f:int64):>bool=>$unsafe {
+    if fns.ptr[f].targs.length >? 0 and fn_in_lib(f) {panic_contract_note(f)}
+    if panic_exempted.length >? 0 {panic_exempted=[]}
     panic_scan(f);
+    if panic_exempted.length >? 0 {panic_exempted_edges(f)}
     return fn_in_lib(f)
 }
 panic_host_opted=(n:int64):>bool=>$unsafe {
@@ -1078,6 +1092,105 @@ panic_call_edges=(f:PanicWord root:PanicWord=0):>array<int64>=>$unsafe {
     loop i <? panic_edges.length {result.push(panic_edges[i]); i += 2}
     panic_edges.truncate(start)
     result
+}
+# Whether call n in library function f checks a contract of the program's on an argument it
+# could not prove, noted as f's own panic.
+panic_contract_call=(f:PanicWord n:PanicWord):>bool=>$unsafe {
+    if nodes.ptr[n].aux not=? 0 or nodes.ptr[n].sym <=? 0 or fn_in_lib(PanicWord(nodes.ptr[n].sym)) {return false}
+    loop arg in kids(n) {
+        if nodes.ptr[arg].kind =? 'conv' and nodes.ptr[arg].aux =? int32(int64(CV.refinement)) and nodes.ptr[arg].ival not=? 1 {
+            effect_panic_note(f n "the contract `{effect_name(PanicWord(nodes.ptr[n].sym))}` declares for what it is given")
+            return true
+        }
+    }
+    false
+}
+# A library function that calls one of the program's, as `sort` calls a type's `__lt__`, gives
+# it arguments the program never sees: a contract those are not proven to meet is a check that
+# fails in the library, so it counts as the library function's own. O(its calls), of instances only.
+panic_contract_note=(f:PanicWord):>void=>$unsafe {
+    if panic_contracts =? 0 {
+        panic_contracts=2
+        loop g in [1..fns.length) {
+            if panic_contracts =? 1 or fns.ptr[g].decl =? 0 or fns.ptr[g].body =? 0 or fn_in_lib(g) {continue}
+            loop t in fns.ptr[g].ptypes {
+                if tkind(t) =? 'refined' {panic_contracts=1}
+            }
+        }
+    }
+    if panic_contracts =? 2 or effect_panic_nodes.has(f) or fns.ptr[f].state not=? 2 {return}
+    # (the calls checking listed, as panic_psite_replay reads them; the whole body without a list)
+    if f <? psite_head.length and psite_head.ptr[f] >=? int32(0) {
+        if panic_ktbl_p =? (uint64(0) as ptr<uint16>) {panic_init_ktbl()}
+        let cur=PanicWord(psite_head.ptr[f])
+        let whole=true
+        loop cur >? 0 and whole {
+            let entry=psite_buf_p[cur - 1]
+            let n=PanicWord(entry & 0xffffffff)
+            cur=PanicWord(entry >> 32)
+            loop n >? 0 and n <? nodes.length and (nodes.ptr[n].kind =? 'conv' or nodes.ptr[n].kind =? 'narrow') {n=PanicWord(nodes.ptr[n].a)}
+            if n <=? 0 or n >=? nodes.length {continue}
+            if nodes.ptr[n].kind =? 'call' {
+                if panic_contract_call(f n) {return}
+            }
+            else if panic_ktbl_p[int64(((nodes.ptr + n) as ptr<uint8>)[0])] <? uint16(32) {whole=false}
+        }
+        if whole {return}
+    }
+    let left:array<int64>=[int64(fns.ptr[f].body)]
+    loop left.length >? 0 {
+        let n=left.pop()
+        if n <=? 0 {continue}
+        let k=nodes.ptr[n].kind
+        if k =? 'call' and panic_contract_call(f PanicWord(n)) {return}
+        if k =? 'lambda' or k =? 'lazy_' {continue}
+        let mask=isolation_children(k)
+        if mask =? 0 {continue}
+        if mask <? 0 or mask & 1 not=? 0 {left.push(int64(nodes.ptr[n].a))}
+        if mask <? 0 or mask & 2 not=? 0 {left.push(int64(nodes.ptr[n].b))}
+        if mask <? 0 or mask & 4 not=? 0 {left.push(int64(nodes.ptr[n].c))}
+        if mask <? 0 or mask & 16 not=? 0 {loop c in kids(n) {left.push(c)}}
+        if mask <? 0 or mask & 32 not=? 0 {loop c in kids2(n) {left.push(c)}}
+    }
+}
+# The functions of the program that library function g reaches through library calls, and the
+# library functions reached that check a contract of the program's (panic_contract_note).
+panic_program_calls=(g:PanicWord):>array<int64>=>$unsafe {
+    let known=panic_program_memo.get(g)
+    if known not=? none {return known}
+    let found:array<int64>=[]
+    let seen:dict<int64 bool>=[]
+    let left:array<int64>=[g]
+    loop left.length >? 0 {
+        let h=left.pop()
+        if seen.has(h) {continue}
+        seen[h]=true
+        if not fn_in_lib(h) {found.push(h); continue}
+        if fns.ptr[h].targs.length >? 0 {
+            panic_contract_note(h)
+            if effect_panic_nodes.has(h) {found.push(h)}
+        }
+        left.extend(panic_call_edges(h))
+    }
+    panic_program_memo[g]=found
+    found
+}
+# An exemption covers what the library function checks itself, never the program's code it runs.
+panic_exempted_edges=(f:PanicWord):>void=>$unsafe {
+    let calls=panic_exempted
+    panic_exempted=[]
+    let edges:array<int64>=[]
+    let i:PanicWord=0
+    loop i + 1 <? PanicWord(calls.length) {
+        loop h in panic_program_calls(calls[i]) {edges.push(h); edges.push(calls[i + 1])}
+        i += 2
+    }
+    i=0
+    loop i + 1 <? PanicWord(edges.length) {
+        panic_edge(f edges[i] edges[i + 1])
+        i += 2
+    }
+    panic_edge_end.ptr[f] = panic_edges.length;
 }
 # Whether library function g may panic only through functions of the program
 # (a type's own `hash` or `__as__` that the library calls back): those checks are

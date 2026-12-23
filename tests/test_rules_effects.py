@@ -358,3 +358,47 @@ def test_tasks_without_memory_for_stacks(compiler, tmp_path, limit, no):
     assert built.returncode == 0, built.stderr
     ran = subprocess.run(['prlimit', f'--as={limit or "unlimited"}', str(tmp_path / 'stacks')], capture_output=True, text=True, timeout=patience(20))
     assert (ran.returncode, ran.stdout.split('\n')) == (0, [f'race {no}', f'within {no}', f'receive {no}', f'spawn {no}', 'parallel 6', '']), ran.stderr
+
+
+# `sort`, `max` and their like are not asked about the checks they make themselves; the program's
+# own `__lt__` they run was not asked about either, nor any contract it has on what it is given.
+OPERATORS = '''
+V:type = [v:array<int64>]
+W:type = [w:V]
+__lt__ = (a:LEFT b:RIGHT):>bool => { CHECKS a.v[0] <? b.v[0] }
+__eq__ = (a:LEFT b:RIGHT):>bool => { CHECKS a.v[0] =? b.v[0] }
+__add__ = (a:LEFT b:RIGHT):>V => { CHECKS V[[a.v[0] + b.v[0]]] }
+run = (q:array<ELEMENT>):>void ROW => { let ys = q; WAY }
+main = () => { run([V[[3]] V[[1]] V[[2]]]) }
+'''.replace(' + b.v[0]', '')
+OPERATOR_USES = [
+    'ys.sort()', 'printl(q.sorted.length)', 'printl(max(q).v.length)', 'printl(min(q).v.length)', 'printl(q.argmax)',
+    'printl([2 1].sorted(key=(x) => ys[0]).length)', 'printl(q.count(ys[0]))', 'printl(ys[0] in? q)',
+    'printl(sum(q).v.length)', 'printl(q <? q)',
+]
+
+
+def operator_program(way, contract, checks='', row='', element='V'):
+    left, right = (f'V<{x}.v.length >? 0>' if contract else 'V' for x in 'ab')
+    return (OPERATORS.replace('LEFT', left).replace('RIGHT', right).replace('CHECKS', checks).replace('ROW', row)
+            .replace('ELEMENT', element).replace('WAY', f'if ys.length >? 0 {{ {way} }}'))
+
+
+@pytest.mark.parametrize('way', OPERATOR_USES)
+def test_library_call_running_an_operator_that_may_panic(compiler, tmp_path, way):
+    built = build(compiler, tmp_path, 'contract', operator_program(way, True))
+    assert built.returncode != 0 and 'may panic' in built.stderr and 'the contract `__' in built.stderr, built.stderr
+    built = build(compiler, tmp_path, 'row', operator_program(way, False, '$runtime_checks\n', '& no panics'))
+    assert built.returncode != 0 and 'may panic' in built.stderr, built.stderr
+
+
+@pytest.mark.parametrize('way', ['ys.sort(); printl(ys[0].v)', 'printl(max(q).v)', 'printl(q.sorted.length)'])
+def test_library_call_running_an_operator_that_cannot_panic(compiler, tmp_path, way):
+    source = '''
+V:type = [v:array<int64>]
+__lt__ = (a:V b:V):>bool => a.v.length <? b.v.length
+run = (q:array<V>):>void & no panics => { let ys = q; if ys.length >? 0 { WAY } }
+main = () => { run([V[[1 2]] V[[3]] V[[4 5 6]]]) }
+'''.replace('WAY', way)
+    expected = {'y': '[3]', 'm': '[456]', 's': '3'}['y' if 'ys.sort' in way else 'm' if 'max' in way else 's']
+    assert [''.join(x) for x in outputs(compiler, tmp_path, 'total', source)] == [expected] * 3
