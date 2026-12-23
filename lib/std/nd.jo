@@ -748,8 +748,24 @@ std_dev = (xs: f64[]) -> f64:
     sqrt(t / f64(xs.len()))
 std_dev = (xs: int[]) -> f64: std_dev(xs.map((x: int): f64(x)))
 
-# Sum elements along the given axis, dropping that axis.
-sum[T] = (m: T[,], axis: int) -> T[,]: __nd_reduce(m, axis, 0)
+# Sum elements along the given axis, dropping that axis (integers of any width give exact
+# `int` totals, as `sum(m)` does, so they never overflow and have nothing to prove).
+sum[T] = (m: T[,], axis: int):
+    when __integer_mode(T) == 0 or __integer_mode(T) == 1: return __nd_exact_sum(m, axis)
+    else: return __nd_reduce(m, axis, 0)
+__nd_exact_sum[T] = (m: T[,], axis: int) -> __dewy_int[,]:
+    r = m.shape.len()
+    if axis < 0 or axis >= r: panic("axis {axis} of an array of shape {__shape_str(m.shape)}")
+    n = m.shape[axis]
+    outer = __nd_size(m.shape[..axis))
+    inner = __nd_size(m.shape[axis + 1..])
+    zero: __dewy_int = 0
+    out = fill(zero, outer * inner)
+    loop o in [0..outer):
+        loop k in [0..n):
+            src = (o * n + k) * inner
+            loop i in [0..inner): out[o * inner + i] += __dewy_int(m.data[src + i])
+    NDArray(out, m.shape[..axis) + m.shape[axis + 1..])
 # Smallest elements along the given axis, dropping that axis.
 min[T] = (m: T[,], axis: int) -> T[,]: __nd_reduce(m, axis, 1)
 # Largest elements along the given axis, dropping that axis.

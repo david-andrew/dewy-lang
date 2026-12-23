@@ -4136,7 +4136,8 @@ column vector. `a+b` and `a-b` require matching shapes. With ordinary integer
 elements, `a+b`, `a-b` and multiplication by an integer scalar produce
 exact `int` elements. A fixed-width destination checks each store. Dividing
 an integer matrix by an integer scalar produces exact rationals, as `./` does.
-`sum`, `mean`, `min` and `max` reduce the elements. `solve(matrix values)`, `inverse(matrix)` and
+`sum`, `mean`, `min` and `max` reduce the elements, or those along an axis: `sum(m 0)`
+adds each column. Integer totals are exact `int` values, as for `sum(xs)`. `solve(matrix values)`, `inverse(matrix)` and
 `det(matrix)` provide linear algebra on square `float64` matrices; a singular
 matrix gives `Singular` as an error value from `solve` and `inverse`; use
 `or_throw`, `??`, or `match` to handle it. Their checked contracts require
