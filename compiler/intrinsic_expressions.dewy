@@ -1124,7 +1124,13 @@ ir_fmt_struct=(n:int64 args:array<int64> nargs:int64 expected:int64):>int64=>$un
             let ref=mk('fnref' nodes.ptr[n].pos)
             # (a union's void member shows as `void`: the text lowering appends)
             let ff=if is_union(t) and tkind(ft) =? 'void_' {resolve_by_types(intern("__buf_append_str") [bt T_STR] nodes.ptr[n].pos true)}
-            else {resolve_by_types(fname [bt ft] nodes.ptr[n].pos true)}
+            # (the writer of an array on its own takes a `T[]`: a fixed-size member, whose storage
+            # is inline, goes to the one that converts it, which writes the same text)
+            else {
+                let writer=fname
+                if top and tkind(ft) =? 'fixed' {writer=if dewy {ci(23 "__dewy_fmt_elem")} else {ci(20 "__fmt_elem")}}
+                resolve_by_types(writer [bt ft] nodes.ptr[n].pos true)
+            }
             nodes[ref].sym = int32<overflow='wrap'>(ff)
             ast_note_indirect_fn(ff)
             refs.push(ref)
