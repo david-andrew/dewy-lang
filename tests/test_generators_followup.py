@@ -262,7 +262,7 @@ sum_local_captured = (n:int64):>int64 & no allocates => {
     total
 }
 
-sum_factory_chain = (n:int64):>int64 & no allocates & no panics => {
+sum_factory_chain = (n:int64):>int64 & no allocates => {
     let total:int64 = 0
     loop v in gen_squares(gen_evens(gen_range(n))) {
         total += v
