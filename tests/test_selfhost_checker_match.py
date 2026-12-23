@@ -135,6 +135,11 @@ match_error = (n: int, code: int, a: int, b: int, text: str):
     print("error:{n}:{a}:{b}:{text}:{code}")
     exit(19)
 match_tail_arm = (m: int, t: int, expected: int) -> int: expected
+# (an arm giving nothing where a value is wanted, as checks_match_hooks reports it)
+match_void_arm = (arm: int, expected: int) -> int:
+    if expected == 0 or expected == T_VOID: return T_VOID
+    match_error(arm, 14, 0, 0, "")
+    T_VOID
 match_opt_rest = (l: int, keep: int[], pos: int) -> int: 0
 DEWY = 1 << 40
 value = (t: int, k: NK = .ident) -> int:

@@ -562,6 +562,38 @@ main = () => {
     if more.length >? 0 {more[0].ks.extend(more)}
     printl("{more}")
 }
+### match-of-nothing-as-a-value ! match arm has no value
+# compiler/checks_match_hooks.dewy, compiler/checker_match.dewy: every arm gives nothing, and the
+# function gives back a number.
+count = (n:int64?):>int64 => {
+    match n {
+        <none> => {printl("none")}
+        m:int64 => {printl("{m}")}
+    }
+}
+main = () => {printl("{count(none)}")}
+### match-of-nothing-as-nothing = odd / fine / odd / fine / odd / it
+Odd:type = type of error & [why:string]
+first = (n:int64?):>void|Odd => {
+    match n {
+        <none> => {printl("odd")}
+        m:int64 => {Odd["{m}"]}
+    }
+}
+last = (n:int64?):>Odd|void => {
+    match n {
+        m:int64 => {Odd["it"]}
+        <none> => {printl("odd")}
+    }
+}
+told = (r:void|Odd) => {match r {e:Odd => {printl(e.why)} _ => {printl("fine")}}}
+main = () => {
+    told(first(none))
+    let r = last(none)
+    match r {e:Odd => {printl(e.why)} _ => {printl("fine")}}
+    let q = last(3)
+    match q {e:Odd => {printl("odd"); printl(e.why)} _ => {printl("fine")}}
+}
 '''
 
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
