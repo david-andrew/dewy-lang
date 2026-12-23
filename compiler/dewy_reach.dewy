@@ -162,6 +162,14 @@ dm_reach=(@context:ParserContext @store:array<Node> @lists:array<int32> @host:Pa
                     let target=int64(store.ptr[callee].a)
                     store.ptr[target].flags = int32(int64(store.ptr[target].flags) or DM_MUT)
                 }
+                else if store.ptr[callee].kind =? 'ident' and texts.ptr[int64(store.ptr[callee].name)] =? "__dewy_set" {
+                    # (`set[i]` with a member `set`: the checker knows whether that can be indexed)
+                    let word=node_mk(@store 'ident' store.ptr[n].pos)
+                    store.ptr[word].name=int32(host.intern_name("set"))
+                    if not dm_reach(@context @store @lists @host @texts word) {return false}
+                    # (an inherited one becomes a field later, or stays the word)
+                    if store.ptr[word].kind =? 'field' or context.reach.waiting.length >? 0 and context.reach.waiting.ptr[context.reach.waiting.length - 1] =? word {store.ptr[n].b=int32(word)}
+                }
                 if context.reach.waiting.length >? 0 and context.reach.waiting.ptr[context.reach.waiting.length - 1] =? callee {context.reach.waiting_callees.push(callee)}
                 return dm_reach_kids(@context @store @lists @host @texts n)
             }
