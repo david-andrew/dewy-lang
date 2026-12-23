@@ -52,11 +52,7 @@ race_arg=(a:LRWord who:string):>void=>$unsafe {
         }
     }
     else if k =? 'ident' and local_literal_fn(a 0) >? 0 {
-        let lit=local_literal_fn(a 0)
-        if not race_done.has(lit) {
-            race_done[lit]=true
-            race_scan(LRWord(fns.ptr[lit].body) lit who true)
-        }
+        race_literal(local_literal_fn(a 0) who true)
     }
     else {fatal(nodes.ptr[a].pos "{who} runs this function on many threads at once, so the compiler checks it for data races, which it can only do for a function it can see: pass a function by name or a lambda");}
 }
@@ -68,6 +64,28 @@ race_root_callbacks=(f:LRWord who:string pos:LRWord):>void=>$unsafe {
         if tkind(t) =? 'fn_' {fatal(pos "{who} runs this function on many threads at once, so the compiler checks it for data races, which it can only do for a function it can see: pass a function by name or a lambda");}
     }
 }
+# The functions whose closure the threads share: what a parallel call or a task runs, and the
+# closures it captured. A closure made while they run is that run's own, state and all (it cannot
+# capture `@x` of a variable they captured: checker_captures.dewy).
+let race_shared:dict<int64 bool>=[]
+# Whether the closure a local holds came into the running code through a capture. O(captures).
+race_closure_shared=(a0:LRWord):>bool=>$unsafe {
+    if race_shared.length =? 0 {return false}
+    let a=setting_value_target(a0)
+    loop nodes.ptr[a].kind =? 'conv' {a=LRWord(nodes.ptr[a].a)}
+    let l=LRWord(nodes.ptr[a].sym)
+    loop l >? 0 and l <? locals.length and LRWord(locals.ptr[l].flags) & LF_CAPTURE not=? 0 {
+        if race_shared.has(LRWord(locals.ptr[l].owner)) {return true}
+        l=LRWord(local_outer(int64(l)))
+    }
+    false
+}
+# A function literal the checked code calls or gives away, once for each way it is held.
+race_literal=(lit:LRWord who:string shared:bool):>void=>$unsafe {
+    if race_done.has(lit) or not shared and race_done.has(lit + (LRWord(1) << 40)) {return}
+    race_done[if shared {lit} else {lit + (LRWord(1) << 40)}]=true
+    race_scan(LRWord(fns.ptr[lit].body) lit who shared)
+}
 # A function value a call in checked code gives: visible where it is written, or a parameter of
 # the checked function, whose own callers were checked the same way. O(conversions).
 race_given=(a0:LRWord who:string):>void=>$unsafe {
@@ -77,10 +95,7 @@ race_given=(a0:LRWord who:string):>void=>$unsafe {
     if k =? 'lambda' or k =? 'fnref' or k =? 'partial' or k =? 'hole' or race_direct_param(a) or parsafe_vouched(a) or who.startswith("spawn") and parsafe_demand_task(a a) {return}
     let lit=local_literal_fn(a 0)
     if lit >? 0 {
-        if not race_done.has(lit) {
-            race_done[lit]=true
-            race_scan(LRWord(fns.ptr[lit].body) lit who true)
-        }
+        race_literal(lit who race_closure_shared(a))
         return
     }
     fatal(nodes.ptr[a].pos "{who} runs this code on many threads at once, so the compiler checks it for data races, which it can only do for a function it can see: pass a function by name or a lambda");
@@ -330,6 +345,7 @@ lr_is_leaf=(k:NK):>bool=>match k {
 }
 race_scan=(n0:LRWord f:LRWord who:string captures:bool):>void=>$unsafe {
     if n0 =? 0 {return}
+    if captures and f >? 0 {race_shared[f]=true}
     if ownership_decls.length >? 0 and f >? 0 {
         loop l in fns.ptr[f].params {race_hooks(LRWord(locals.ptr[l].type) who)}
         loop cap in fns.ptr[f].caps {race_hooks(LRWord(locals.ptr[LRWord(cap.inner)].type) who)}
@@ -415,12 +431,7 @@ race_scan=(n0:LRWord f:LRWord who:string captures:bool):>void=>$unsafe {
             # and a callback parameter's are its function's callers' to check, which a task's call demands)
             else if aux =? 1 and not in_lib(nodes.ptr[n].pos) {
                 let lit=local_literal_fn(LRWord(nodes.ptr[n].a) 0)
-                if lit >? 0 {
-                    if not race_done.has(lit) {
-                        race_done[lit]=true
-                        race_scan(LRWord(fns.ptr[lit].body) lit who true);
-                    }
-                }
+                if lit >? 0 {race_literal(lit who race_closure_shared(LRWord(nodes.ptr[n].a)));}
                 else if not parsafe_vouched(LRWord(nodes.ptr[n].a)) and not race_direct_param(LRWord(nodes.ptr[n].a)) and not (who.startswith("spawn") and parsafe_demand_task(LRWord(nodes.ptr[n].a) n)) {
                     fatal(nodes.ptr[n].pos "{who} runs this code on many threads at once, so the compiler checks it for data races, which it cannot do through a call of a function value it cannot trace to its caller: call a function by name, or take the function as a parameter, so each call's argument is checked");
                 }

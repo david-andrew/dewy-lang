@@ -1383,6 +1383,67 @@ main = () => {
 }
 '''
 
+# compiler/lower_races.dewy: a closure made while a parallel body runs is that run's own, and so is
+# its state; one it captured is shared. compiler/concurrency_waits.dewy: a local function given to a
+# call is walked for waiting.
+PROGRAMS += r'''
+### parallel-own-closure-state = 3317 / [5 109 1213 3317 6421] / [[0 7 0] [1 7 1] [2 7 2]]
+each = (xs:array<int64> f:((x:int64):>int64)):>int64 => {
+  let t:int64 = 0
+  loop x in xs { t = (t + f(x)) % 1000 }
+  t
+}
+counted = (n:int64):>int => {
+  let c:int64 = 0
+  let next = ($capture c x:int64):>int64 => { c = (c + x) % 1000  c }
+  let d:int64 = 0
+  let add = ($capture @d x:int64) => { d = (d + x) % 1000 }
+  loop i in [0..n) { add(i) }
+  let again = () => { let twice = () => next(n)  twice() + twice() }
+  each([1 2] @next) + again() + [1 n].map(@next)[1] + next(n) * 100 + d * 1000
+}
+main = () => {
+  printl"{counted(3)}"
+  printl"{[parallel i in [0..5) counted(i)]}"
+  printl"{[parallel i in [0..3) {
+    let xs = [i]
+    let push = ($capture @xs x:int64) => { xs.push(x) }
+    push(7)
+    push(i)
+    xs
+  }]}"
+}
+### parallel-shared-closure-state-inner ! must not change 'c', a variable it captured
+main = () => {
+  let c:int64 = 0
+  let next = ($capture c x:int64):>int64 => { c = (c + x) % 1000  c }
+  printl"{[parallel i in [0..4) {let w = () => next(1)  w()}]}"
+}
+### parallel-shared-closure-state-given ! must not change 'c', a variable it captured
+each = (xs:array<int64> f:((x:int64):>int64)):>int64 => { let t:int64 = 0  loop x in xs { t = (t + f(x)) % 1000 } t }
+main = () => {
+  let c:int64 = 0
+  let next = ($capture c x:int64):>int64 => { c = (c + x) % 1000  c }
+  printl"{[parallel i in [0..4) each([1 2] @next)]}"
+}
+### parallel-shared-closure-state-nested-parallel ! must not change 'c', a variable it captured
+work = (n:int64):>int64 => {
+  let c:int64 = 0
+  let next = ($capture c x:int64):>int64 => { c = (c + x) % 1000  c }
+  let ys = [parallel i in [0..4) next(1)]
+  next(1);
+  ys[0]
+}
+main = () => { printl"{[parallel i in [0..4) work(i)]}" }
+### parallel-shared-closure-state-through-another ! must not change 'c', a variable it captured
+main = () => {
+  let c:int64 = 0
+  let next = ($capture c x:int64):>int64 => { c = (c + x) % 1000  c }
+  let w1 = () => { let w2 = () => next(1)  w2() }
+  printl"{[parallel i in [0..4) w1()]}"
+}
+'''
+
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2], source)
          for head, source in zip(PARTS[::2], PARTS[1::2])}

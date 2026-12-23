@@ -4452,6 +4452,7 @@ other obligations (an index, a divisor) are checked as anywhere else.
 An ordinary binding is read-only. A mutable `@x` binding owns one
 array element for the body, including its managed fields. Saved copies keep their original values. Other captured variables and
 globals may be read but cannot be changed, including through called functions.
+A closure made while the body runs belongs to that run, so it may change its own captures.
 Indexed writes to a captured array are currently rejected; use the mutable
 element binding. The first implementation accepts one named binding over an
 array or bounded range; combined headers, destructuring and filtered parallel
