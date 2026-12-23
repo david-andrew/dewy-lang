@@ -355,6 +355,116 @@ main = () => {
 }
 '''
 
+# What an `$allocator` expression runs may not keep storage of its arena: neither may a generator or
+# closure made in it, or in a function it calls, or a function that one names (compiler/arena_ops.dewy).
+PROGRAMS += r'''
+### arena-generator-keeps ! this changes `kept`, declared outside the expression
+$runtime_checks
+let kept:array<string> = []
+main = () => {
+    let a = Arena[]
+    let n = $allocator(@a) {
+        let g = lazy loop i in [0..3) {kept.push("x{i}"); i}
+        let s = 0
+        loop x in g {s += x}
+        s
+    }
+    a.reset()
+    printl("{kept} {n}")
+}
+### arena-called-generator-keeps ! `numbers` may keep storage of the arena
+$runtime_checks
+let kept:array<string> = []
+numbers = (n:int64):>generator<int64> => lazy loop i in [0..n) {kept.push("x{i}"); i}
+main = () => {
+    let a = Arena[]
+    let n = $allocator(@a) {let s = 0; loop x in numbers(3) {s += x}; s}
+    a.reset()
+    printl("{kept} {n}")
+}
+### arena-called-closure-keeps ! `work` may keep storage of the arena
+$runtime_checks
+let kept:array<string> = []
+run = (f:(():>void)):>void => f()
+work = ():>int64 => {run(() => {kept.push("x{kept.length}")}); 1}
+main = () => {
+    let a = Arena[]
+    let n = $allocator(@a) work()
+    a.reset()
+    printl("{kept} {n}")
+}
+### arena-named-function-keeps ! `work` may keep storage of the arena
+$runtime_checks
+let kept:array<string> = []
+run = (f:(():>void)):>void => f()
+note = ():>void => {kept.push("x{kept.length}")}
+work = ():>int64 => {run(@note); 1}
+main = () => {
+    let a = Arena[]
+    let n = $allocator(@a) work()
+    a.reset()
+    printl("{kept} {n}")
+}
+### arena-partial-keeps ! `work` may keep storage of the arena
+$runtime_checks
+let kept:array<string> = []
+run = (f:((x:int64):>void)):>void => f(1)
+note = (p:string x:int64):>void => {kept.push("{p}{x}")}
+work = ():>int64 => {run(@note("x")); 1}
+main = () => {
+    let a = Arena[]
+    let n = $allocator(@a) work()
+    a.reset()
+    printl("{kept} {n}")
+}
+### arena-pulls-outer-generator ! a generator made outside the expression
+main = () => {
+    let a = Arena[]
+    let g = lazy {let s = "x"; loop i in ["a" "b" "c"] {s = "{i}{s}"; s}}
+    let n = $allocator(@a) {
+        let o = ""
+        loop x in g {o = "{o}{x}"; if o.length >? 2 {break}}
+        o
+    }
+    a.reset()
+    loop x in g {printl("{n} {x}")}
+}
+### arena-gives-generator ! and a generator (generator[str]) cannot be copied yet
+main = () => {
+    let a = Arena[]
+    let g = $allocator(@a) {
+        let w = ["x"]
+        lazy loop i in [0..3) {"{w[0]}{i}"}
+    }
+    loop x in g {printl(x)}
+}
+### arena-own-generators = 10 [2 4] ["b" "a"] ["a" "b"]
+$runtime_checks
+numbers = (n:int64):>generator<int64> => lazy loop i in [0..n) {i*i}
+apply = (xs:array<int> f:((x:int):>int)):>generator<int> => lazy loop x in xs {f(x)}
+main = () => {
+    let a = Arena[]
+    let n = $allocator(@a) {
+        let s = 0
+        let g = numbers(3)
+        loop x in g {s += x}
+        let h = lazy {let t = "k"; loop i in [0..2) {t = "{t}{i}"; t.length}}
+        let k = lazy loop i in h {i}
+        loop x in k {s += x}
+        s
+    }
+    let m = $allocator(@a) [loop x in apply([1 3] (x:int):>int => x + 1) {x}]
+    let sorted = $allocator(@a) {
+        let xs = ["a" "b"]
+        xs.sort(key=(s) => if s =? "a" {2} else {1})
+        xs
+    }
+    let lines = $allocator(@a) {"a\nb".lines.copy()}
+    a.reset()
+    printl("{n} {m} {sorted} {lines}")
+}
+'''
+
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2], source)
          for head, source in zip(PARTS[::2], PARTS[1::2])}

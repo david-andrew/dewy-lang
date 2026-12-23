@@ -103,10 +103,13 @@ file_error = () -> str:
         e = __ts()[__TS_FILE_CODE]
         if e == 0: return ""
         return __file_message(e)
-    __file_err
+    if __file_error_last == 0: return ""
+    __file_message(__file_error_last)
 
-__file_err = ""
 __file_error_code = 0
+# (the last failure's code stays when an operation starts over with none: file_error's. Its text is
+# not kept: made here, it could be in the storage of an `$allocator` expression)
+__file_error_last = 0
 
 # (a system call's result: false, with its error kept, when it failed: -errno, as Linux's)
 __ferr = (r: int) -> bool:
@@ -116,7 +119,7 @@ __ferr = (r: int) -> bool:
         __ts()[__TS_FILE_CODE] = e
         return false
     __file_error_code = e
-    __file_err = __file_message(e)
+    __file_error_last = e
     false
 
 # an error number in words
@@ -139,6 +142,7 @@ __file_message = (e: int) -> str:
     if e == 5: return "the disk could not be read or written"
     if e == 27: return "it is too large"
     if e == 122: return "the disk quota is used up"
+    if e > 100000: return "Windows error {e - 100000}"   # (__w32_ferr: one Linux has no number for)
     "error {e}"
 
 __ferr_none = (r: int) -> str?:

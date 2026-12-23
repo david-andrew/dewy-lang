@@ -8,7 +8,7 @@ from p"arena.dewy" import (ArenaRoot ArenaScope arena_enter_decl arena_fns arena
 from p"lower.dewy" import (BOX_HDR HK VC_AGG Val ctl)
 from p"effect_types.dewy" import (EffectEvent)
 from p"expr.dewy" import (IN last_checked)
-from p"checker_state.dewy" import (prelude_sym)
+from p"checker_state.dewy" import (local_outer prelude_sym)
 from p"check.dewy" import (LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_ELEMALIAS LF_MUTPARAM LF_PARAM LF_SOAELEM LF_VALUECAP LF_VALUEPARAM ctxs cx fns globals lib_dir locals prelude syms)
 from p"ast.dewy" import (NF_CHECKED NF_EXTERN NF_GENERIC NF_SPREAD has_flag kid kids nkids nodes)
 from p"node_store.dewy" import (Node)
@@ -20,7 +20,7 @@ from p"util.dewy" import (files intern name_of pos_file pos_in_lib)
 from p"util_ops.dewy" import (path_eq_lib)
 from p"source_queries.dewy" import (pos_str)
 from p"diagnostic_exit.dewy" import (fatal ice)
-from p"lower_helpers.dewy" import (field_list fixed_elem_addr fixed_loop_begin fixed_loop_end helper_params)
+from p"lower_helpers.dewy" import (field_list fixed_elem_addr fixed_loop_begin fixed_loop_end helper_params value_helper_calls)
 from p"types.dewy" import (fields prune ptr_size structs telem tkind tsize types variants)
 from p"type_ops.dewy" import (is_managed layout math_optional type_has_fn type_str)
 from p"lower_group.dewy" import (gen_expr)
@@ -31,7 +31,8 @@ from p"place_routes.dewy" import (place_scalar_root)
 from p"units.dewy" import (quantity_base)
 from p"math_ops.dewy" import (math_payload_type math_tag)
 from p"effect_control.dewy" import (effect_name)
-from p"isolation_ops.dewy" import (isolation_children)
+from p"checker_generators.dewy" import (gen_type_contains)
+from p"isolation_ops.dewy" import (isolation_children isolation_effect)
 # Direct recursive lowering; shared state has one owner in arena.jo.
 ArenaWord:type=int64<overflow='wrap'>
 runtime_switch_on=(name:string):>void=>$unsafe {
@@ -71,6 +72,7 @@ arena_unpromotable=(t0:ArenaWord depth:ArenaWord=0):>string=>$unsafe {
     let k=types.ptr[t].kind
     if k =? 'fn_' or k =? 'polyfn' or k =? 'callable' {return "a function value ({type_str(t)})"}
     if k =? 'ptr' {return "a raw pointer ({type_str(t)})"}
+    if k =? 'generator' {return "a generator ({type_str(t)})"}
     if k =? 'array' or k =? 'box' or k =? 'opt' or k =? 'fixed' {return arena_unpromotable(ArenaWord(types.ptr[t].elem) depth + 1)}
     if k =? 'struct_' or k =? 'tuple' {
         loop field in field_list(t) {
@@ -267,6 +269,12 @@ arena_scope_start=(b:ArenaWord):>int64=>$unsafe {
     if ArenaWord(fns.ptr[ArenaWord(nodes.ptr[c].sym)].decl) not=? arena_enter_decl {return 0}
     return d
 }
+# A value a closure or generator made inside the expression keeps: its own, in the expression's
+# storage. What it holds was checked where it was made (arena_captures).
+arena_own_capture=(l:ArenaWord):>bool=>$unsafe {
+    let flags:ArenaWord=ArenaWord(locals.ptr[l].flags)
+    arena_stack.length >? 0 and flags & LF_CAPTURE not=? 0 and flags & LF_VALUECAP not=? 0 and locals.ptr[l].owner not=? locals.ptr[arena_stack.ptr[arena_stack.length - 1].context].owner
+}
 arena_root=(e0:ArenaWord):>ArenaRoot=>$unsafe {
     let e=e0
     let buffer=false
@@ -286,6 +294,7 @@ arena_root=(e0:ArenaWord):>ArenaRoot=>$unsafe {
             if p.root =? 'local' and p.declaration >? 0 {
                 let l=p.declaration
                 let inside=arena_stack.length >? 0 and l >? arena_stack.ptr[arena_stack.length - 1].context
+                if arena_own_capture(l) {return ArenaRoot[l false buffer name_of(ArenaWord(locals.ptr[l].name))]}
                 # (a loop's `mut` element stands for an element of another place)
                 if ArenaWord(locals.ptr[l].flags) & (LF_ELEMALIAS | LF_SOAELEM | LF_BYREF | LF_CAPTURE | LF_PARAM) not=? 0 {
                     inside=false
@@ -332,10 +341,32 @@ arena_mutators=(id:int64):>bool=>$unsafe {
 arena_trusted=(n:ArenaWord):>bool=>$unsafe {
     return pos_in_lib(nodes.ptr[n].pos)
 }
+# The functions n names or runs without calling them: a function value's, an equality's, a hash's.
+arena_hidden=(n:ArenaWord @callees:array<int64>):>void=>$unsafe {
+    let k=nodes.ptr[n].kind
+    if k =? 'partial' {
+        if nodes.ptr[n].sym >? 0 {callees.push(ArenaWord(nodes.ptr[n].sym));}
+    }
+    else if k =? 'intrinsic' {
+        loop g in value_helper_calls(n) {callees.push(g);}
+    }
+    else if k =? 'fnref' and nodes.ptr[n].aux =? 0 or k =? 'pair' or k =? 'map_lit' or k =? 'istype' or k =? 'binary' {isolation_effect(n @callees);}
+}
+# The local a closure's or generator's captured name l stands for, in the function f that made it.
+arena_made_from=(f:ArenaWord l0:ArenaWord):>int64=>$unsafe {
+    let l=l0
+    loop ArenaWord(locals.ptr[l].flags) & LF_CAPTURE not=? 0 and ArenaWord(locals.ptr[l].owner) not=? f and local_outer(l) >? 0 {l=ArenaWord(local_outer(l))}
+    l
+}
 arena_keep_scan=(f:ArenaWord n:ArenaWord @callees:array<int64>):>int64=>$unsafe {
     if n =? 0 {return 0}
     let k=nodes.ptr[n].kind
-    if k =? 'lambda' {return 0}
+    if k =? 'lambda' or k =? 'lazy_' {
+        # (a closure or generator f makes may run while the expression does)
+        let made:ArenaWord=ArenaWord(nodes.ptr[n].sym)
+        if has_flag(n NF_GENERIC) or made <=? 0 {return 0}
+        return arena_keep_scan(f ArenaWord(fns.ptr[made].body) @callees)
+    }
     let bad:ArenaWord=0
     if k =? 'assign' {bad=arena_keep_store(f ArenaWord(nodes.ptr[n].a) n)}
     else if k =? 'intrinsic' {
@@ -360,14 +391,16 @@ arena_keep_scan=(f:ArenaWord n:ArenaWord @callees:array<int64>):>int64=>$unsafe 
             let formal=false
             if nodes.ptr[callee].kind =? 'ident' and nodes.ptr[callee].aux =? int32<overflow='wrap'>(1) {
                 # (a Dewy parameter's own binding is the parameter until something writes it)
-                let fl:ArenaWord=ArenaWord(locals.ptr[ArenaWord(nodes.ptr[callee].sym)].flags)
+                let fl:ArenaWord=ArenaWord(locals.ptr[arena_made_from(f ArenaWord(nodes.ptr[callee].sym))].flags)
                 formal=fl & LF_PARAM not=? 0 or fl & (LF_VALUEPARAM | LF_ASSIGNED) =? LF_VALUEPARAM
             }
             if not formal {bad=n}
         }
     }
     else if (k =? 'index' or k =? 'field') and tkind(ntype(ArenaWord(nodes.ptr[n].a))) =? 'ptr' and not arena_trusted(n) {bad=n}
+    else if k =? 'ident' and nodes.ptr[n].aux =? int32<overflow='wrap'>(2) and gen_type_contains(ntype(n)) {bad=n}
     if bad not=? 0 {return bad}
+    arena_hidden(n @callees);
     let mask=isolation_children(k)
     if mask <? 0 {return if arena_trusted(n) {0} else {n}}
     if mask & 1 not=? 0 {bad=arena_keep_scan(f ArenaWord(nodes.ptr[n].a) @callees)}
@@ -407,6 +440,7 @@ arena_keep_store=(f:ArenaWord e0:ArenaWord n:ArenaWord):>int64=>$unsafe {
     }
     if nodes.ptr[e].aux not=? int32<overflow='wrap'>(1) {return n}
     let l:ArenaWord=ArenaWord(nodes.ptr[e].sym)
+    if ArenaWord(locals.ptr[l].flags) & LF_VALUECAP =? 0 {l=arena_made_from(f l)}
     let flags:ArenaWord=ArenaWord(locals.ptr[l].flags)
     if flags & LF_CAPTURE not=? 0 and flags & LF_VALUECAP =? 0 {return n}
     if flags & (LF_ELEMALIAS | LF_SOAELEM | LF_BYREF | LF_ALIAS) not=? 0 {
@@ -484,6 +518,20 @@ arena_call=(n:ArenaWord):>void=>$unsafe {
     if type_has_fn(ntype(n)) {arena_error(n "a function value made by `{effect_name(f)}` has no checked summary of what it keeps");}
     arena_summary(n f);
 }
+# A closure or generator made in the expression runs in it: its body is checked with it, and so is
+# what it holds.
+arena_captures=(n:ArenaWord f:ArenaWord):>void=>$unsafe {
+    loop cap in fns.ptr[f].caps {
+        let l:ArenaWord=ArenaWord(cap.outer)
+        if gen_type_contains(ArenaWord(locals.ptr[l].type)) and not arena_own_capture(l) and (l <=? arena_stack.ptr[arena_stack.length - 1].context or ArenaWord(locals.ptr[l].flags) & (LF_CAPTURE | LF_PARAM) not=? 0) {arena_generator_outside(n);}
+    }
+    arena_lambda_depth += 1;
+    arena_visit(ArenaWord(fns.ptr[f].body));
+    arena_lambda_depth -= 1;
+}
+arena_generator_outside=(n:ArenaWord):>void=>$unsafe {
+    arena_error(n "a generator made outside the expression would keep storage of the arena in it, which its reset would invalidate: make the generator inside the expression, or read it outside");
+}
 arena_function_value=(n:ArenaWord):>void=>$unsafe {
     let k=nodes.ptr[n].kind
     if k =? 'lambda' {
@@ -492,9 +540,7 @@ arena_function_value=(n:ArenaWord):>void=>$unsafe {
         loop cap in fns.ptr[f].caps {
             if ArenaWord(locals.ptr[ArenaWord(cap.inner)].flags) & LF_VALUECAP =? 0 {arena_error(n "a closure that changes `{name_of(ArenaWord(locals.ptr[ArenaWord(cap.inner)].name))}` could leave storage of the arena in it: change it after the expression");}
         }
-        arena_lambda_depth += 1;
-        arena_visit(ArenaWord(fns.ptr[f].body));
-        arena_lambda_depth -= 1;
+        arena_captures(n f);
         return
     }
     if k =? 'fnref' and nodes.ptr[n].aux =? 0 and nodes.ptr[n].sym >? 0 {
@@ -511,6 +557,10 @@ arena_visit=(n:ArenaWord):>void=>$unsafe {
         if active {arena_function_value(n);}
         return
     }
+    if k =? 'lazy_' {
+        if active {arena_captures(n ArenaWord(nodes.ptr[n].sym));}
+        return
+    }
     if k =? 'block' {
         let d=arena_scope_start(n)
         if d not=? 0 {
@@ -522,6 +572,7 @@ arena_visit=(n:ArenaWord):>void=>$unsafe {
         if k =? 'ident' {
             arena_mention(n);
             if type_has_fn(ntype(n)) and arena_root(n).outside {arena_error(n "a function value made outside the expression has no checked summary of what it keeps");}
+            if gen_type_contains(ntype(n)) and arena_root(n).outside {arena_generator_outside(n);}
         }
         else if k =? 'fnref' or k =? 'partial' {arena_function_value(n);}
         else if arena_lambda_depth >? 0 and (k =? 'return_' or k =? 'break_' or k =? 'continue_') {}
@@ -538,6 +589,11 @@ arena_visit=(n:ArenaWord):>void=>$unsafe {
             }
         }
         else if k =? 'call' {arena_call(n);}
+        if k not=? 'fnref' {
+            let runs:array<int64>=[]
+            arena_hidden(n @runs);
+            loop g in runs {arena_summary(n g);}
+        }
     }
     let looping=k =? 'while_' or k =? 'for_'
     if active and looping {arena_stack.ptr[arena_stack.length - 1].loops += 1;}
@@ -745,7 +801,7 @@ arena_mark_subtree=(n:ArenaWord):>void=>$unsafe {
 arena_bound=(n:ArenaWord times:ArenaWord):>int64=>$unsafe {
     if n =? 0 {return 0}
     let k=nodes.ptr[n].kind
-    if k =? 'lambda' or k =? 'map_lit' or k =? 'matrix' {return -1}
+    if k =? 'lambda' or k =? 'lazy_' or k =? 'map_lit' or k =? 'matrix' {return -1}
     arena_proof_nodes.push(n);
     # (operations that may allocate past what the proof counts: growth, detaching a shared
     # buffer on a write, joined text, boxes)
