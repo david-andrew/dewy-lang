@@ -1520,11 +1520,13 @@ x_sw_restore_params=():>void=>$unsafe {
 x_probe_frame=(size:XWord windows:bool):>void=>$unsafe {
     let cursor=if windows {R11} else {RSP}
     if windows {mov_rr(cursor RBP)}
-    lea(R10 RBP -(size & -4096))
+    # (not a register that holds a value where the frame is made late, x_sw_find: never RAX)
+    let limit=if windows {R10} else {RAX}
+    lea(limit RBP -(size & -4096))
     let top=XWord(x_code[0].length)
     lea(cursor cursor -4096)
     op_rm(0x84 false RAX cursor 0) # test byte [cursor], al
-    op_rr(0x39 true R10 cursor)
+    op_rr(0x39 true limit cursor)
     patch_branch(jcc8(CC_NE) top)
     if (size & 4095) not=? 0 {
         lea(cursor cursor -(size & 4095))
