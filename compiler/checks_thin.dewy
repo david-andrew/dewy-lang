@@ -8,6 +8,7 @@ from p"map_entry_places.dewy" import (is_map_entries_type)
 from p"checker_runtime_functions.dewy" import (runtime_fn)
 from p"checker_source_positions.dewy" import (dewy_at)
 from p"checker_constant_queries.dewy" import (ceval)
+from p"ownership.dewy" import (ownership_decls)
 from p"checker_module_lookup.dewy" import (demand_name)
 from p"checker_scope_symbols.dewy" import (new_sym push_scope_sym)
 from p"expression_types.dewy" import (ntype)
@@ -411,6 +412,12 @@ const_eval_bool=(e:int64):>bool=>$unsafe {
     if nodes.ptr[e].kind =? 'ident' and cx >=? 0 and name_of(ThinWord(nodes.ptr[e].name)) =? "__KEY_HOOKS" {
         let f=ThinWord(ctxs.ptr[cx].inst)
         return f <=? 0 or fns.ptr[f].targs.length =? 0 or type_may_hook(fns.ptr[f].targs.ptr[0])
+    }
+    # (`when __OWNERS`: whether its first type's values may hold an owner, moved and never copied
+    # unasked. Their hooks are settled after the bodies that use them, so any record may)
+    if nodes.ptr[e].kind =? 'ident' and cx >=? 0 and name_of(ThinWord(nodes.ptr[e].name)) =? "__OWNERS" {
+        let f=ThinWord(ctxs.ptr[cx].inst)
+        return ownership_decls.length >? 0 and f >? 0 and fns.ptr[f].targs.length >? 0 and type_may_hook(fns.ptr[f].targs.ptr[0])
     }
     ceval(e).i not=? 0
 }

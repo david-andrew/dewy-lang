@@ -1245,6 +1245,56 @@ main=()=>{printl"{c} {d} {h([1 5] [1 5])}"
 }
 '''
 
+# swap and reverse move owners, without a copy or a hook (lib/core/array.jo,
+# compiler/checks_thin.dewy).
+PROGRAMS += r'''
+### swap-and-reverse-of-owners = 1 / 2 / 3 / 3 / 1 / 2 / 2 5 / 1 4 / 3 6 / [[n="a1" ks=[1]] [n="b1" ks=[1 2]] [n="c1" ks=[9]]] [[n="a1" ks=[1]] [n="b1" ks=[1 2]] [n="c1" ks=[]]] [n="a1" ks=[1]] / [[n="b1" ks=[1 2]] [n="a1" ks=[1]] [n="c1" ks=[9]]] [[n="a1" ks=[1]] [n="b1" ks=[1 2]] [n="c1" ks=[9]]] / none / 2 / 1 / 1 / 2 / 3 / 3 / 1 / 2 / 2 5 / 1 4 / 3 6 / [[n="a1" ks=[1]] [n="b1" ks=[1 2]] [n="c1" ks=[9]]] [[n="a1" ks=[1]] [n="b1" ks=[1 2]] [n="c1" ks=[]]] [n="a1" ks=[1]] / [[n="b1" ks=[1 2]] [n="a1" ks=[1]] [n="c1" ks=[9]]] [[n="a1" ks=[1]] [n="b1" ks=[1 2]] [n="c1" ks=[9]]] / none / 2 / 1 / 0 0 22
+$runtime_checks
+from p"@lib/core/rt.jo" import alloc_count
+let k:int64 = 1
+let made:int64 = 0
+let gone:int64 = 0
+O:type = type of [id:int64
+    $__drop__ = ():>void => {gone += 1}
+    $__copy__ = ():>O => {made += 1 return O[id]}
+]
+mk = (n:int64):>O => {made += 1; O[n]}
+R:type = [n:int64 o:O]
+Q:type = [n:string ks:array<int>]
+E:type = 'none' | 'some'
+let gq:array<Q> = []
+run=():>void=>{
+  let xs=[mk(3) mk(1) mk(2)]  let zs=xs.copy
+  xs.reverse  xs.swap(0 1)
+  loop x in xs {printl"{x.id}"}
+  loop x in zs {printl"{x.id}"}
+  let rs=[R[1 mk(4)] R[2 mk(5)] R[3 mk(6)]]
+  rs.swap(0 2) rs.reverse rs.swap(1 0)
+  loop r in rs {printl"{r.n} {r.o.id}"}
+  let qs=[Q["a{k}" [k]] Q["b{k}" [k 2]] Q["c{k}" []]]  let ps=qs  let first=qs[0]
+  qs.swap(0 2) qs[0].ks.push(9)  qs.reverse
+  printl"{qs} {ps} {first}"
+  gq = qs  gq.swap(0 1)  printl"{gq} {qs}"
+  let os:array<O?> = [mk(1) none mk(2)]  os.reverse  os.swap(0 1)  let l = os.length  loop o in os {if o isnt? none {printl"{o.id}"} else {printl"none"}}
+}
+main=()=>{run() let b=alloc_count() run() printl"{alloc_count()-b} {made-gone} {made}"}
+### swap-of-move-only-owners = 2 3 1 / 0
+$runtime_checks
+let gone:int64 = 0
+O:type = type of [id:int64
+    $__drop__ = ():>void => {gone += 1}
+]
+main = () => {
+    if gone =? 0 {
+        let xs = [O[1] O[2] O[3]]
+        xs.reverse()
+        xs.swap(0 1)
+        printl("{xs[0].id} {xs[1].id} {xs[2].id}")
+    }
+    printl("{gone - 3}")
+}
+'''
+
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2], source)
          for head, source in zip(PARTS[::2], PARTS[1::2])}

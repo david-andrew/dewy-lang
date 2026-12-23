@@ -323,11 +323,21 @@ reverse[T] = (xs: mut T[]):
     i = 0
     j = xs.len() - 1
     loop i < j:
-        t = xs[i]
-        xs[i] = xs[j]
-        xs[j] = t
+        when __OWNERS:
+            __exchange_at(xs, i, j)
+        else:
+            t = xs[i]
+            xs[i] = xs[j]
+            xs[j] = t
         i += 1
         j -= 1
+
+# elements i and j, which the caller checked, trade places without a copy
+__exchange_at[T] = (xs: mut T[], i: int, j: int):
+    if i == j: return
+    t = __take_at(xs, i)
+    __relocate_at(xs, i, j)
+    xs[j] = t
 
 # a copy of xs in the opposite order
 reversed[T] = (xs: T[]) -> T[]:
@@ -367,10 +377,13 @@ swap[T] = (xs: mut T[], i: int, j: int):
     # refinement still holds)
     n = xs.len()
     if (i as u64) >= (n as u64) or (j as u64) >= (n as u64): panic(__swap_bounds(i, j, n))
-    p = __permutable_data(xs)
-    t = p[i]
-    p[i] = p[j]
-    p[j] = t
+    when __OWNERS:
+        __exchange_at(xs, i, j)
+    else:
+        p = __permutable_data(xs)
+        t = p[i]
+        p[i] = p[j]
+        p[j] = t
 
 __swap_bounds = (i: int, j: int, n: int) -> str:
     k = j
