@@ -200,6 +200,13 @@ REJECTED['spare_links'] = SPARE % ('ls:array<addr<(<? xs.length)>> ', 'array<int
 REJECTED['spare_ids'] = SPARE % ('ids:dict<string addr<(<? xs.length)>> ', 'array<int64', 'r.xs.extend([x 2])', '["a" -> 0] [1]')
 ACCEPTED['spare_links'] = SPARE % ('ls:array<addr<(<? xs.length)>> ', 'array<int64', 'r = R[[x 5] [1] [6 7]]', '[0] [1]'), '7\n'
 
+# A string's contract in an optional field was assumed where present, and no change checked it.
+SPARE = SPARE.replace(' length', '<length')
+REJECTED['spare_text'] = SPARE % ('', 'string', 'r.xs.push(x)', '"1"')
+REJECTED['spare_text_store'] = SPARE % ('', 'string', 'r.xs = [x 5]', '"1"')
+REJECTED['spare_text_record'] = SPARE % ('', 'string', 'let s:string|none = "1"\n    r = R[[x 5] s]', '"1"')
+ACCEPTED['spare_text'] = SPARE % ('', 'string', 'if r.xs.length =? 1 {r = R[[x 5] "ab"]}', '"1"'), 'b\n'
+
 
 @pytest.mark.parametrize('name', REJECTED)
 def test_rejects_the_wrong_claim(compiler, tmp_path, name):
