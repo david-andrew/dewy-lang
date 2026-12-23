@@ -302,6 +302,14 @@ reads_zone=(pattern:string):>bool=>$unsafe {
     }
     false
 }
+# (whether the pattern's field at `at` reads digits, with nothing between it and the one before)
+_digits_at=(pattern:string at:int64):>bool=>$unsafe {
+    let bytes=pattern as array<uint8>
+    if at >=? bytes.length {return false}
+    let b=_canon(int64(bytes[at]))
+    if b =? 77 {return _run(pattern at) <=? 2}
+    b =? 68 or b =? 72 or b =? 75 or b =? 83 or b =? 100 or b =? 104 or b =? 107 or b =? 109 or b =? 115
+}
 # (digits, at most `most`, at least `least`: a value, or -1)
 _number=(@c:_Cursor least:int64 most:int64):>int64=>{
     let v:int64=0
@@ -401,7 +409,8 @@ read_pattern=(text:string pattern:string leap:bool=false):>Read|ParseError=>$uns
         if b =? 121 {
             let negative=_byte(c c.at) =? 45
             if negative or _byte(c c.at) =? 43 {c.at=c.at+1}
-            let v=_number(@c if count =? 4 {4} else {1} 9)
+            # (`yyyyMMdd`: with digits right after it, a year of four)
+            let v=_number(@c if count =? 4 {4} else {1} if count =? 4 and _digits_at(pattern at+count) {4} else {9})
             if v <? 0 {return _bad(text pattern "a year")}
             r.year=if negative {-int(v)} else {int(v)}
         } else if b =? 77 and count >=? 3 {
