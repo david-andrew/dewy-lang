@@ -1674,6 +1674,34 @@ show=(items:generator<string>):>void=>{ loop item in items {printl(item) names.c
 main=()=>{ show(marked()) }
 '''
 
+# compiler/lower_generators.dewy: `or_throw` inside an expression of a `lazy` body ends the generator
+# there (it was refused as unsupported)
+PROGRAMS += r'''
+### lazy-or-throw-in-an-expression = from 1: 2 / from 1: 3 / 1 / 2 / end from 1 / no 9 / end from 7 / no 7 / from 2: 3 / 1 / 2 / end from 2 / no 9 / 0
+let made:int64=0
+let gone:int64=0
+O=type of [id:int64
+  $__drop__=():>void=>{gone += 1}
+  $__copy__=():>O=>{made += 1 return O[id]}
+]
+Er=type of error & [m:string]
+read=(n:int64):>O|Er=>{ if n >? 3 {return Er["no {n}"]} made += 1 O[n] }
+sum=(xs:array<O>):>int64=>{ let s:int64<overflow='wrap'>=0 loop x in xs {s += x.id} s }
+three=():>generator<int64> => lazy { loop i in [0..3) {i} }
+sums=(n:int64):>generator<string|Er> => lazy {
+  let w="from {n}"
+  defer {printl"end {w}"}
+  let k:int64<overflow='wrap'>=n
+  loop (read(k) or_throw).id <? 3 {
+    "{w}: {sum([read(k) or_throw read(1) or_throw])}"
+    k += 1
+  }
+  loop q in three() { printl"{sum([read(1) or_throw read(if q >? 1 {9} else {q}) or_throw])}" }
+}
+show=(g:generator<string|Er>):>void=>{ loop v in g { match v {s:string=>printl(s) e:Er=>printl(e.m)} } }
+main=()=>{ show(sums(1)) show(sums(7)) loop v in sums(2) { match v {s:string=>printl(s) e:Er=>printl(e.m)} } printl"{made - gone}" }
+'''
+
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2], source)
          for head, source in zip(PARTS[::2], PARTS[1::2])}

@@ -77,10 +77,14 @@ GenLayout:type=[
 ]
 
 let gen_layouts:dict<int64 GenLayout>=dict<int64 GenLayout>()
+# The step function being lowered: its body (0: none) and where it puts what it yields.
+let gen_step_fn:int64=0
+let gen_step_out:int64=-1
 let gen_comb_fn:int64=-1
 let gen_comb_slots:dict<int64 int64>=dict<int64 int64>()
 
 gen_reset_lower=():>void=>{
+    gen_step_fn=0
     gen_comb_fn=-1
     if gen_comb_slots.length >? 0 {gen_comb_slots.clear()}
     gen_fuse_reset()
@@ -1424,6 +1428,9 @@ helper_gen_step=(f:LGnWord gen_t:LGnWord):>void=>$unsafe {
     env_v=frame
     if copies_on {copies_prepare(f);}
 
+    gen_step_fn=f
+    gen_step_out=out_v
+
     gen_alloc_step_locals(f lay)
     lower_entry=[]
     let entry_start=ir.code.length
@@ -1605,6 +1612,7 @@ helper_gen_step=(f:LGnWord gen_t:LGnWord):>void=>$unsafe {
     endc();
     gen_emit_full_cleanup(lay)
     e_ret(e_iconst(0));
+    gen_step_fn=0
     gen_splice_entry(entry_start)
     owner_end();
 }
@@ -2123,6 +2131,28 @@ gen_fuse_pull_partner=(ctx:GenFuseCtx):>void=>$unsafe {
     gen_fuse_stack.pop();
 }
 
+# A failure or an early end inside an expression of a `lazy` body (`total(read() or_throw)`),
+# which no state of the step function begins with: as a `return` there, what the unfinished
+# expression holds is dropped, then what the generator keeps.
+gen_step_yield=(yn:LGnWord):>bool=>$unsafe {
+    let yaux=LGnWord(nodes.ptr[yn].aux)
+    if gen_step_fn =? 0 or gen_step_fn not=? cur_fn or yaux <? 2 {return false}
+    let lay=gen_frame_layout(gen_step_fn)
+    if yaux =? 2 {
+        let val=LGnWord(nodes.ptr[yn].a)
+        gen_emit_yield_into(val prune(ntype(val)) gen_step_out)
+    }
+    drop_held(0 0);
+    let i=scope_locals.length - 1
+    loop i >=? 0 {
+        emit_scope_exit(i);
+        i -= 1
+    }
+    gen_emit_full_cleanup(lay)
+    e_ret(e_iconst(if yaux =? 2 {1} else {0}));
+    true
+}
+
 # Lower a `yield_` statement inside a fused producer body by inlining the consumer body directly.
 gen_fuse_yield=(yn:LGnWord):>void=>$unsafe {
     if gen_rec_active_spec >=? 0 {
@@ -2130,6 +2160,7 @@ gen_fuse_yield=(yn:LGnWord):>void=>$unsafe {
         return
     }
     if gen_fuse_stack.length =? 0 {
+        if gen_step_yield(yn) {return}
         fatal(nodes.ptr[yn].pos "unsupported yield_ outside fused generator")
     }
     let ctx=gen_fuse_stack[gen_fuse_stack.length - 1]
