@@ -749,7 +749,12 @@ median = (xs: f64[]) -> f64:
     # preserves small sums, including those made from subnormal values.
     if is_inf(total) and is_finite(lo) and is_finite(hi): return lo / 2.0 + hi / 2.0
     total / 2.0
-median = (xs: int[]) -> f64: median(xs.map((x: int): f64(x)))
+median = (xs: int[]) -> f64:
+    n = xs.len()
+    if n == 0: return 0.0
+    s = sorted(xs)
+    if n % 2 == 1: return f64(s[n / 2])
+    f64(__mi_word(s[n / 2 - 1]) + __mi_word(s[n / 2])) / 2.0
 
 # how far the values are from their mean, on average (the standard deviation of these values:
 # the population's, as numpy's std; Python's statistics.stdev divides by n - 1 instead)
@@ -759,7 +764,15 @@ std_dev = (xs: f64[]) -> f64:
     t = 0.0
     loop x in xs: t += (x - m) * (x - m)
     sqrt(t / f64(xs.len()))
-std_dev = (xs: int[]) -> f64: std_dev(xs.map((x: int): f64(x)))
+std_dev = (xs: int[]) -> f64: std_dev(__spread_floats(xs))
+# (xs as floats with the same distances between them: measured from the first one where they are
+# too large for a float to hold them and their total exactly)
+__spread_floats = (xs: int[]) -> f64[]:
+    total = 0.0
+    loop x in xs: total += abs(f64(x))
+    if total < 9007199254740992.0: return xs.map((x: int): f64(x))
+    first = xs[0]
+    xs.map((x: int): if x >= first: f64(u64(x) - u64(first)) else: -f64(u64(first) - u64(x)))
 
 # Sum elements along the given axis, dropping that axis (integers of any width give exact
 # `int` totals, as `sum(m)` does, so they never overflow and have nothing to prove).
@@ -876,7 +889,7 @@ variance = (xs: f64[]) -> f64:
     t = 0.0
     loop x in xs: t += (x - m) * (x - m)
     t / f64(xs.len())
-variance = (xs: int[]) -> f64: variance(xs.map((x: int): f64(x)))
+variance = (xs: int[]) -> f64: variance(__spread_floats(xs))
 
 # the value p percent of the way through the sorted values (0: the smallest, 50: the median,
 # 100: the largest), between two of them where it falls between (NumPy's percentile)
@@ -913,8 +926,9 @@ __quantile_at = (s: f64[], q: f64) -> f64:
     if weight == 0.0: return lo
     hi = s[i + 1]
     span = hi - lo
-    # The distance between large finite values of opposite signs can overflow.
-    if is_inf(span) and is_finite(lo) and is_finite(hi): return lo * (1.0 - weight) + hi * weight
+    # The distance between large finite values of opposite signs can overflow, and that to an
+    # infinite one says nothing: two infinite ones have it between them.
+    if not is_finite(span): return lo * (1.0 - weight) + hi * weight
     lo + span * weight
 percentile = (xs: int[], p: f64) -> f64: percentile(xs.map((x: int): f64(x)), p)
 
