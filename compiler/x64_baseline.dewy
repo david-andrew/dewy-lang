@@ -2762,6 +2762,7 @@ let bl_str_find_byte_id:BlWord=-1
 let bl_math_max_id:BlWord=-1
 let bl_hash_key_g:BlWord=-1
 let bl_ts_main_g:BlWord=-1
+let bl_ts_foreign_g:BlWord=-1
 let bl_map_ids_epoch:BlWord=-1
 let bl_arg_offs:array<int64>=[0 0 0 0 0 0 0 0]
 const BL_TI_SAT:BlWord=BlWord(1) << 56
@@ -2799,12 +2800,15 @@ bl_ensure_map_ids=():>void=>$unsafe {
     bl_math_max_id=util_name_find("max")
     bl_hash_key_g=-1
     bl_ts_main_g=-1
+    bl_ts_foreign_g=-1
+    let ts_foreign_id=util_name_find("__ts_foreign")
     let g_n:BlWord=BlWord(globals.length)
     let gp=globals.ptr
     loop g in [1..g_n) {
         let gn:BlWord=BlWord(gp[g].name)
         if gn =? bl_hash_key_id {bl_hash_key_g=g}
         else if gn =? bl_ts_main_id {bl_ts_main_g=g}
+        else if gn =? ts_foreign_id {bl_ts_foreign_g=g}
     }
     bl_map_file_id=-1
     bl_map_mod_id=-1
@@ -18197,10 +18201,12 @@ bl_emit_rt_fast_body=(lf:BlWord fi:BlWord decl:BlWord):>bool=>$unsafe {
         return true
     }
     if nm =? bl_rt_free_id and np =? 1 {
-        if arena_runtime_ready or bl_ts_main_g <? 0 or inst_mutmask(fi) not=? 0 {return false}
+        if arena_runtime_ready or bl_ts_main_g <? 0 or bl_ts_foreign_g <? 0 or inst_mutmask(fi) not=? 0 {return false}
         if types.ptr[prune(BlWord(fp[0].ptypes.ptr[0]))].kind not=? 'ptr' or types.ptr[prune(BlWord(fp[0].ret))].kind not=? 'void_' {return false}
         let mt_lf=rt("__free_mt")
         let big_lf=rt("__free_big")
+        let ts_lf=rt("__ts")
+        let foreign_lf=rt("__free_foreign")
         let fn_start=bl_fn_begin(lf 128)
         bl_test_rr(RDI)
         let jret0=jcc32(CC_E)
@@ -18227,6 +18233,19 @@ bl_emit_rt_fast_body=(lf:BlWord fi:BlWord decl:BlWord):>bool=>$unsafe {
         patch_here(jspec)
         bl_cmp_imm(RAX  -1)
         let jret1=jcc32(CC_NE)
+        bl_load_global(RAX  bl_ts_main_g)
+        bl_cmp_imm(RAX  1)
+        let jbig=jcc32(CC_G)
+        # (threads C made share one state: they take turns at its large blocks too)
+        bl_push(RDI)
+        bl_call(ts_lf)
+        bl_pop(RDI)
+        bl_load_global(RCX  bl_ts_foreign_g)
+        op_rr(0x39  true  RCX  RAX)
+        let jown=jcc32(CC_NE)
+        bl_tail_jmp(foreign_lf)
+        patch_here(jbig)
+        patch_here(jown)
         bl_tail_jmp(big_lf)
         patch_here(jret1)
         b(0xC3)
