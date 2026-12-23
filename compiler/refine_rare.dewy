@@ -1572,8 +1572,7 @@ ref_sib_misplaced=(t0:RefineRareWord name:RefineRareWord pos:RefineRareWord nest
     if k =? 'refined' {
         if nested {
             loop atom in ref_predicates[RefineRareWord(types.ptr[t].st)] {
-                # (a membership in a sibling is the facts' to check: facts_membership mem_field_contracts)
-                if atom.op =? 'kw_in' or atom.a.kind not=? 5 and atom.b.kind not=? 5 {continue}
+                if atom.a.kind not=? 5 and atom.b.kind not=? 5 {continue}
                 let what="field '{name_of(name)}': a contract on a value inside the field cannot name another field"
                 err_notes.push([(-1) "help: put it on the field itself, or bound the elements by a sibling array's length (`array<int64<(<? nodes.length)>>`), or name a constant"])
                 fatal(ref_spans.get(RefineRareWord(types.ptr[t].st)) ?? pos what)
@@ -1969,7 +1968,7 @@ ref_field_argument=(n:int64 ft:int64):>void=>$unsafe {
 # keeps its value, retagged, and its payload, where present, is checked against the call's
 # arguments, as a union's refined arm is (a check node outside the tree: facts_forks
 # fact_call_arguments decides it, and lowering tests it where unproven, refine_ops
-# refine_gen_args). Only for an integer, array or string payload of the same representation; any
+# refine_gen_args). Only for an integer, array, string or record payload of the same representation; any
 # other optional is rebuilt by coerce (and its payload checked where it is made). O(1).
 ref_opt_arm_check=(n:int64 to0:int64):>bool=>$unsafe {
     let to=prune(to0)
@@ -1979,7 +1978,7 @@ ref_opt_arm_check=(n:int64 to0:int64):>bool=>$unsafe {
     if types.ptr[t].kind not=? 'refined' or not (ref_has_formals(t) or ref_has_fields(t)) {return false}
     let m=prune(RefineRareWord(types.ptr[source].elem))
     let rep=representation_type(t)
-    if not is_int(rep) and tkind(rep) not=? 'array' and tkind(rep) not=? 'str_' or not type_eq(representation_type(m) rep) {return false}
+    if not is_int(rep) and tkind(rep) not=? 'array' and tkind(rep) not=? 'str_' and (tkind(rep) not=? 'struct_' or is_nd(rep)) or not type_eq(representation_type(m) rep) {return false}
     let owner=if cx >=? 0 {RefineRareWord(ctxs.ptr[cx].inst)} else {0}
     let c=RefineRareWord(nodes.length)
     nodes.push(Node(kind='conv' pos=nodes.ptr[n].pos a=int32(n) aux=int32(int64(CV.refinement)) type=int32(m) flags=int32(NF_CHECKED) op_ext=node_with_aux2(uint32(0) int32(t))))

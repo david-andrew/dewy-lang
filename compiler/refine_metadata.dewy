@@ -246,15 +246,14 @@ ref_field_refined=(ft0:int64):>int64=>$unsafe {
     let pe=prune(RefineWord(types.ptr[ft].elem))
     if types.ptr[pe].kind =? 'refined' {pe} else {ft}
 }
-# Does an arm of union t have a contract naming a sibling field, `high:int64<(<=? low)>|string`?
-# (A membership arm, `on:Body<(in? w)>|Ground`, is the facts' to check: facts_membership.) O(members).
+# Does an arm of union t have a contract naming a sibling field, `high:int64<(<=? low)>|string`? O(members).
 ref_arms_name_siblings=(t0:int64):>bool=>$unsafe {
     let t=prune(t0)
     if not is_union(t) {return false}
     loop m in union_members(t) {
         if not ref_has_fields(m) {continue}
         loop atom in ref_predicates[RefineWord(types.ptr[prune(m)].st)] {
-            if atom.op not=? 'kw_in' and (atom.a.kind =? 5 or atom.b.kind =? 5) {return true}
+            if atom.a.kind =? 5 or atom.b.kind =? 5 {return true}
         }
     }
     false
@@ -385,21 +384,25 @@ ref_dependent_ancestor=(n:int64 members_free:bool=false):>bool=>$unsafe {
     loop nodes.ptr[value].kind =? 'field' or nodes.ptr[value].kind =? 'index' {
         value=RefineWord(nodes.ptr[value].a)
         let t=representation_type(ntype(value))
-        if ref_dependent_record(t) and not (members_free and ref_membership_record(t)) {return true}
+        if ref_dependent_record(t) and not (members_free and ref_membership_record(t true)) {return true}
         value=ref_place_alias(value)
     }
     false
 }
 # Whether every dependent field contract of record t is a membership,
 # `player:Body<(in? world)>`: a call may change `@level.world` alone, and the
-# facts check the contract after it (facts_membership mem_field_contracts). O(fields).
-ref_membership_record=(t0:int64):>bool=>$unsafe {
+# facts check the contract after it (facts_membership mem_field_contracts). They check a
+# field's own contract alone: with `whole`, an optional's or a union's arm is no such one.
+# O(fields).
+ref_membership_record=(t0:int64 whole:bool=false):>bool=>$unsafe {
     let t=prune(t0)
     if tkind(t) not=? 'struct_' {return false}
     let si=RefineWord(types.ptr[t].st)
     loop i in [RefineWord(0)..RefineWord(structs.ptr[si].nfields)) {
-        loop ft in ref_field_contracts(RefineWord(fields.ptr[RefineWord(structs.ptr[si].fields) + i].type)) {
+        let declared=RefineWord(fields.ptr[RefineWord(structs.ptr[si].fields) + i].type)
+        loop ft in ref_field_contracts(declared) {
             if not ref_has_fields(ft) {continue}
+            if whole and ft not=? prune(declared) {return false}
             loop atom in ref_predicates[RefineWord(types.ptr[ft].st)] {
                 if atom.op not=? 'kw_in' {return false}
             }

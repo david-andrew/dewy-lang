@@ -222,6 +222,9 @@ UNCHECKED = {
     'dictionary_lists': ('dict<int64 array<addr<(<? xs.length)>>>', '[1 -> [7]]'),
     'optional_union': ('int64<(<=? n)>|string|none', 'none'),
     'tuple': ('[addr<(<? xs.length)> int64]', '[7 7]'),
+    'members': ('array<int64<(in? xs)>>', '[7]'),
+    'optional_members': ('array<int64<(in? xs)>>|none', '[7]'),
+    'member_tuple': ('[int64<(in? xs)> int64]', '[7 7]'),
 }
 # A union field's arm naming a sibling was checked by the constructor alone: no store of either
 # field checked it.
@@ -299,6 +302,32 @@ for name, body in {
     REJECTED[f'owner_{name}'] = OWNER % body
 ACCEPTED['owner_fresh'] = OWNER % 'let hs = [H[1] H[0]]\n    xs[hs[0].k + hs[1].k]', '2\n'
 ACCEPTED['owner_checked'] = OWNER % 'let hs = [h]\n    if hs.length =? 1 and 0 <=? hs[0].k <? 2 {return xs[hs[0].k]}\n    7', '7\n'
+
+# 15. A membership contract on an optional or union field's arm was checked by the constructor alone,
+# and one deeper inside a field by nothing.
+MEMBER = """Bag:type = [xs:array<int64>]
+Key:type = [i:int64]
+contains = (b:Bag k:Key):>bool => 0 <=? k.i <? b.xs.length
+at = (b:Bag k:Key<(in? b)>):>int64 => b.xs[k.i]
+clear = (@b:Bag):>void => {b.xs.clear()}
+W:type = [b:Bag k:Key<(in? b)>|%s]
+f = (@w:W e:Bag q:Key) => {%s}
+main = () => {
+    let w = W[Bag[[7 8 9]] Key[1]]
+    f(@w Bag[[]] Key[2])
+    printl(w.b.xs.length)
+}
+"""
+for arm, empty in ('none', 'none'), ('string', '"a"'):
+    for name, change in {
+        'key': 'w.k = q', 'bag': 'w.b = e', 'cleared': 'w.b.xs.clear()', 'lent': 'clear(@w.b)', 'spread': 'w = W[w... b=e]',
+        'place': 'let p = @w.k\n    p = q', 'whole': 'w = W[e w.k]',
+    }.items():
+        REJECTED[f'member_{arm}_{name}'] = MEMBER % (arm, change)
+    ACCEPTED[f'member_{arm}_key'] = MEMBER % (arm, 'if q in? w.b {w.k = q}'), '3\n'
+    ACCEPTED[f'member_{arm}_empty'] = MEMBER % (arm, f'w.k = {empty}'), '3\n'
+    ACCEPTED[f'member_{arm}_read'] = MEMBER % (
+        arm, f'let k = w.k\n    if k is? Key {{if k in? w.b {{printl(at(w.b k))}}}}'), '8\n3\n'
 
 @pytest.mark.parametrize('name', REJECTED)
 def test_rejects_the_wrong_claim(compiler, tmp_path, name):
