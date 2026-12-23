@@ -2,6 +2,8 @@ $runtime_checks
 from p"ast.dewy" import (nodes)
 from p"call_lookup_context.dewy" import (ci decl_in_prelude)
 from p"checker_expr.dewy" import (check_args_untyped)
+from p"coerce_expression.dewy" import (coerce)
+from p"coercion_queries.dewy" import (num_join)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"expression_types.dewy" import (ntype)
 from p"literal_context.dewy" import (finalize_literal is_lit)
@@ -9,11 +11,40 @@ from p"literal_number_forms.dewy" import (decimal_literal_tree number_literal_tr
 from p"rational_lookup.dewy" import (exact_members_for)
 from p"rational_types.dewy" import (bundled_rational_type bundled_word_rational_type)
 from p"refine_metadata.dewy" import (representation_type)
-from p"type_ops.dewy" import (dt)
-from p"types.dewy" import (T_MATH_INT T_U64 prune tkind types)
+from p"type_ops.dewy" import (dt int_policy)
+from p"types.dewy" import (T_MATH_INT T_U64 is_float is_int prune tkind types)
+from p"unit_ops.dewy" import (mk_quantity quantity_constant_scale quantity_dimension quantity_offset_tagged)
+from p"units.dewy" import (is_quantity quantity_base)
 from p"util.dewy" import (files pos_file)
 
 ExtremumWord:type=int64<overflow='wrap'>
+# The arguments of `min(a 0.5s)` and `max(a b)`, quantities of one dimension held in different
+# numbers, are held in the one that `a + b` would be: a float, an exact fraction or an `int`.
+# Temperatures in an offset unit stay as they are.
+join_quantities=(args:array<int64>):>void=>$unsafe {
+    let dim=quantity_dimension(ntype(args[0]))
+    let base:ExtremumWord=0
+    let float_base:ExtremumWord=0
+    let exact_base:ExtremumWord=0
+    let varied=false
+    let fraction=false
+    loop a in args {
+        let t=prune(ntype(a))
+        if not is_quantity(t) or quantity_dimension(t) not=? dim or quantity_offset_tagged(t) {return}
+        let b=ExtremumWord(prune(quantity_base(t)))
+        if base =? 0 {base=b}
+        if b not=? base {varied=true}
+        if is_float(b) {float_base=if float_base =? 0 {b} else {ExtremumWord(num_join(float_base b))}}
+        else if bundled_rational_type(b) {
+            exact_base=b
+            if quantity_constant_scale(a) <? 0 {fraction=true}
+        }
+        else if not is_int(b) {return}
+    }
+    if not varied or float_base not=? 0 and fraction {return}
+    let target=mk_quantity(if float_base not=? 0 {float_base} else if exact_base not=? 0 {exact_base} else {T_MATH_INT} dim)
+    loop a in args {coerce(a target);}
+}
 # The prelude's `max(n 0.5)` and `max(n m 1/3)`, of fractions and integers alone: the family's
 # exact members, unless a float is wanted. A decimal literal is the exact fraction it is beside
 # them in arithmetic (decimals alone stay floats: `max(0.0 -0.0)` tells the zeros apart). An
@@ -22,12 +53,17 @@ exact_extremum=(n:ExtremumWord name:ExtremumWord decls:array<int64> args:array<i
     if not files.ptr[pos_file(nodes.ptr[n].pos)].is_dewy or decls.length =? 0 or not decl_in_prelude(decls[0]) {return []}
     if expected not=? 0 and tkind(representation_type(prune(expected))) =? 'float_' {return []}
     check_args_untyped(args)
+    if is_quantity(ntype(args[0])) {
+        join_quantities(args)
+        return []
+    }
     let decimal=false
     let fraction=false
     let whole=false
     let numbers=false
     let unsigned:ExtremumWord=0
     let signed:ExtremumWord=0
+    let policy=false
     loop a in args {
         # (a literal still open: a `const g:float64 = 3` reads as its literal, a float already)
         if is_lit(a) and decimal_literal_tree(a) {
@@ -42,14 +78,24 @@ exact_extremum=(n:ExtremumWord name:ExtremumWord decls:array<int64> args:array<i
         if t =? T_MATH_INT {whole=true}
         else if bundled_rational_type(t) or bundled_word_rational_type(t) {fraction=true}
         else if tkind(t) not=? 'int_' {return []}
-        else if t =? T_U64 {unsigned=t}
-        else if types.ptr[t].sign {signed=t}
+        else {
+            if types.ptr[t].bits =? 64 and not types.ptr[t].sign {unsigned=t}
+            else if types.ptr[t].sign {signed=t}
+            if int_policy(t) not=? 0 {policy=true}
+        }
         numbers=true
     }
     let exact=fraction or decimal and numbers
     if not exact {
         # (no word holds both, and a float would round them)
-        if not whole and unsigned not=? 0 and signed not=? 0 {fatal(nodes.ptr[n].pos "cannot mix {dt(unsigned)} and {dt(signed)}; convert one explicitly")}
+        if not whole and unsigned not=? 0 and signed not=? 0 {
+            # (the choice has no overflow to have a policy for: the `int` it is)
+            if policy {
+                loop a in args {coerce(a T_MATH_INT);}
+                return []
+            }
+            fatal(nodes.ptr[n].pos "cannot mix {dt(unsigned)} and {dt(signed)}; convert one explicitly")
+        }
         return []
     }
     if name =? ci(64 "clamp") {return []}
