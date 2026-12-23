@@ -904,7 +904,7 @@ from p"refine_metadata.dewy" import (is_total_dict refine_storage ref_self_direc
 from p"partition.dewy" import (partition_active)
 from p"partition_ops.dewy" import (partition_slice)
 from p"expr.dewy" import (path_narrows rational_module_found)
-from p"path_narrowing.dewy" import (path_forget path_key path_rooted)
+from p"path_narrowing.dewy" import (lend_whole narrowed_whole path_forget path_key path_rooted)
 from p"type_ops.dewy" import (unify)
 from p"ast.dewy" import NF_MUT
 from p"effect_contracts.dewy" import (callable_base callable_contract)
@@ -974,6 +974,11 @@ call_mutable_cost=(a:CVWord pt:CVWord @binds:array<int64> @recv_fits:bool receiv
             }
         }
     }
+    # (a place known to hold one member, for a parameter of its whole type)
+    if pt_flags & 1 =? 0 and narrowed_whole(a pt) not=? 0 {
+        if receiver {recv_fits=true}
+        return 5
+    }
     let depth:CVWord=0
     let unbound=false
     if refine_active {
@@ -1004,6 +1009,10 @@ call_mutable_cost=(a:CVWord pt:CVWord @binds:array<int64> @recv_fits:bool receiv
 }
 # Finish only arguments that still need checking, a conversion or mutable access.
 arg_finish_rest=(a:CVWord pt:CVWord is_mut:bool):>void=>$unsafe {
+    if is_mut and nodes.ptr[a].type not=? 0 and ntype(a) not=? pt and not type_eq(ntype(a) pt) {
+        let whole=narrowed_whole(a pt)
+        if whole not=? 0 {lend_whole(a whole)}
+    }
     let is_nd_recv=is_mut and refine_active and ref_nd_receivers.length >? 0 and ref_nd_receivers.has(a)
     let cached_storage:CVWord=0
     if is_mut and refine_active and not is_nd_recv {

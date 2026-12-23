@@ -3,7 +3,7 @@ from p"string_domains.dewy" import (string_set_tests)
 from p"optional_fill.dewy" import (opt_unwrap_alias)
 from p"checks_thin_expr.dewy" import (opt_rest_expr)
 from p"narrowing_checks.dewy" import (narrow_string_set opt_rest_of opt_wild_narrow_path)
-from p"checker_narrow_writes.dewy" import (narrow_store_register narrowed_var)
+from p"checker_narrow_writes.dewy" import (narrow_store_head narrow_store_register narrowed_var unnarrow_name)
 from p"narrowing_lifetimes.dewy" import (narrow_made narrow_ran)
 from p"checker_scope_symbols.dewy" import (new_local new_sym position_guard_note push_scope_sym)
 from p"expression_types.dewy" import (ntype)
@@ -13,10 +13,11 @@ from p"@lib/core/rt.jo" import (__str_from_bytes)
 from p"@lib/core/str.jo" import (starts_with)
 from p"checked_expression_nodes.dewy" import (mk_ident_local)
 from p"checker_expr.dewy" import (lookup)
-from p"ast.dewy" import (NF_CHECKED add_flag mk nodes)
+from p"ast.dewy" import (NF_CHECKED NF_MUT add_flag mk nodes)
 from p"check.dewy" import (LF_ALIAS LF_UNNARROWED check_scopes ctxs cx game_lookup_ok locals syms)
 from p"expr.dewy" import (CV opt_rest_aliases path_narrows path_rooted_g path_rooted_l)
 from p"types.dewy" import (T_NONE is_union prune telem tkind type_eq types union_members)
+from p"narrowing_lifetimes.dewy" import narrow_any
 from p"util.dewy" import (files intern name_of)
 from p"node_store.dewy" import (node_op)
 
@@ -143,6 +144,46 @@ copy_path=(n:PathNarrowWord):>PathNarrowWord=>$unsafe {
         nodes.ptr[copy].a=int32(child)
     }
     copy
+}
+
+# The place that the narrowed name n stands for, where that place's own type is t: `@g` for a
+# parameter `@a:int64|string`, with g known to hold an int64. 0 where there is none. O(names deep).
+narrowed_whole=(n:int64 t:int64):>int64=>$unsafe {
+    if not narrow_any or nodes.ptr[n].kind not=? 'ident' or nodes.ptr[n].aux not=? PATH_NARROW_LOCAL or not (is_union(t) or types.ptr[prune(t)].kind =? 'opt') {return 0}
+    let e=PathNarrowWord(n)
+    loop _ in [0..32) {
+        let k=nodes.ptr[e].kind
+        if k =? 'ident' {
+            if nodes.ptr[e].aux not=? PATH_NARROW_LOCAL {return 0}
+            let l=PathNarrowWord(nodes.ptr[e].sym)
+            if PathNarrowWord(locals.ptr[l].flags) & LF_ALIAS =? 0 or locals.ptr[l].alias =? 0 or locals.ptr[l].owner not=? ctxs.ptr[cx].inst {return 0}
+            e=PathNarrowWord(locals.ptr[l].alias)
+            k=nodes.ptr[e].kind
+            if k =? 'if_' and not opt_rest_aliases.has(e) {return 0}
+        }
+        if k not=? 'if_' and k not=? 'narrow' and k not=? 'unwrap' and (k not=? 'conv' or nodes.ptr[e].aux not=? int32(int64(CV.union_))) {return 0}
+        e=PathNarrowWord(nodes.ptr[e].a)
+        if type_eq(prune(ntype(e)) prune(t)) {return if nodes.ptr[e].kind =? 'ident' or nodes.ptr[e].kind =? 'field' {e} else {0}}
+    }
+    0
+}
+# The argument n, lent by `@`, is that place: what is written there can be any of its members, so
+# its narrowed names end here, as at an assignment.
+lend_whole=(n:int64 place:int64):>void=>$unsafe {
+    let mut_flag=nodes.ptr[n].flags & int32(NF_MUT)
+    if nodes.ptr[place].kind =? 'ident' and nodes.ptr[place].aux =? PATH_NARROW_LOCAL {
+        let u=PathNarrowWord(nodes.ptr[place].sym)
+        unnarrow_name(n PathNarrowWord(nodes.ptr[n].sym) u narrow_store_head(u) 0 prune(ntype(place)));
+        nodes.ptr[n].sym=int32(u)
+        nodes.ptr[n].type=nodes.ptr[place].type
+        return
+    }
+    let pos=nodes.ptr[n].pos
+    let made=copy_path(PathNarrowWord(place))
+    nodes.ptr[n]=nodes.ptr[made]
+    nodes.ptr[n].pos=pos
+    nodes.ptr[n].flags |= mut_flag
+    add_flag(n NF_CHECKED)
 }
 
 # Declaration aliases preserve path identity. Narrowing aliases retain their

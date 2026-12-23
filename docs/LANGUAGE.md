@@ -7012,7 +7012,8 @@ let size = match found { n:int => n <none> => 0 }
 printl"Length: {size}"
 ```
 
-Assigning another type invalidates a narrowed local. After
+Assigning another type invalidates a narrowed local, and so does lending it with `@` to
+a parameter of the type it was declared with. After
 `if v is? none { v = value }` (or `v =? none`), v holds a value: the branch
 fills it at its top level with a value that is not optional and keeps it filled,
 and any `else` keeps the value v was tested to hold. A fill under a condition or
