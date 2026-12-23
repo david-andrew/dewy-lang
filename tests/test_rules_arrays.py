@@ -235,6 +235,27 @@ f = (ps:array<int64>):>void => {
 main = () => {f([])}
 '''
 
+# An arm the facts show cannot run has nothing to prove, in a release build (`release-`) as in others.
+PROGRAMS += r'''
+### release-dead-arm = ok
+f = (n:int64):>void => {
+    if n >? 3 and n <? 2 {let k:int64 = n - 1 printl(k)} else {printl("ok")}
+}
+main = () => f(2)
+### release-dead-loop = 0
+main = () => {
+    let s = ""
+    let w = 0
+    loop w <? s.length {printl("{s[s.length - 1]}") w += 1}
+    printl(w)
+}
+### release-live-arm !
+f = (n:int64):>void => {
+    if n >? 3 or n <? 2 {let k:int64 = n - 1 printl(k)}
+}
+main = () => f(5)
+'''
+
 
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2:], source)
@@ -247,7 +268,8 @@ def test_array_rule(compiler, tmp_path, name):
     kind, expected, source = CASES[name]
     path = tmp_path / f'{name}.dewy'
     path.write_text(source)
-    result = subprocess.run([str(compiler), '--internal-proof-check', 'build', str(path), '-o', str(tmp_path / name)],
+    build = ['build', '--release'] if name.startswith('release-') else ['--internal-proof-check', 'build']
+    result = subprocess.run([str(compiler), *build, str(path), '-o', str(tmp_path / name)],
                             capture_output=True, text=True, timeout=patience(60))
     if kind == '!':
         assert result.returncode != 0
