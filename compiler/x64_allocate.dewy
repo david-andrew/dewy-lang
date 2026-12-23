@@ -1156,7 +1156,7 @@ ra_rax_branch_ok=(v:XWord p0:XWord nc_rel:XWord):>bool=>$unsafe {
     let nop1=nx1[0].op
     if nop1 =? 'load' and (XWord(nx1[0].c) & 65568) =? 0 and XWord(nx1[0].a) not=? v and XWord(nx1[0].b) not=? v and XWord(nx1[0].dst) not=? v {
         let ld_dst=XWord(nx1[0].dst)
-        if ld_dst <? 0 or vloc[ld_dst] =? LOC_NONE or (vloc[ld_dst] >? 0 and vloc[ld_dst] <? XMM) {
+        if ld_dst <? 0 or ra_fused(ld_dst) or (vloc[ld_dst] >? 0 and vloc[ld_dst] <? XMM) {
             p1=ra_next_real(p1 + 1  nc_rel)
             if p1 >=? nc_rel {return false}
             nx1=xr_code + p1
@@ -2470,6 +2470,9 @@ ra_cmp_not_swallowed=(p0:XWord ins0:ptr<Ins>):>bool=>$unsafe {
     }
     true
 }
+# A value with no place whose one use takes it as emitted (flags, an address): its instruction
+# writes no register. One nothing uses has no place either, but is computed in rax.
+ra_fused=(d:XWord):>bool=>$unsafe {vloc[d] =? LOC_NONE and v_live[d].nuse >? 0}
 ra_rax_span_safe=(v:XWord s_ins:XWord e_ins:XWord nc_rel:XWord):>bool=>$unsafe {
     let k=s_ins
     loop k <? e_ins {
@@ -2503,7 +2506,7 @@ ra_rax_span_safe=(v:XWord s_ins:XWord e_ins:XWord nc_rel:XWord):>bool=>$unsafe {
                 if (mode & (32 | 65536)) not=? 0 {return false}
                 let d=XWord(ins[0].dst)
                 let dl=vloc[d]
-                if not (d =? v or dl =? LOC_NONE or (dl >? 0 and dl <? XMM)) {return false}
+                if not (d =? v or ra_fused(d) or (dl >? 0 and dl <? XMM)) {return false}
                 let a=XWord(ins[0].a)
                 let la=vloc[a]
                 if not ((la >=? 0 and la <? XMM) or la =? LOC_SLOT or la =? LOC_GLOBAL) {return false}
@@ -2533,7 +2536,7 @@ ra_rax_span_safe=(v:XWord s_ins:XWord e_ins:XWord nc_rel:XWord):>bool=>$unsafe {
                 }
                 let d=XWord(ins[0].dst)
                 let dl=vloc[d]
-                if not (d =? v or dl =? LOC_NONE or (dl >? 0 and dl <? XMM)) {return false}
+                if not (d =? v or ra_fused(d) or (dl >? 0 and dl <? XMM)) {return false}
                 let a=XWord(ins[0].a)
                 let bb=XWord(ins[0].b)
                 let la=vloc[a]
@@ -2547,7 +2550,7 @@ ra_rax_span_safe=(v:XWord s_ins:XWord e_ins:XWord nc_rel:XWord):>bool=>$unsafe {
                 if ins[0].ty not=? 0 {return false}
                 let d=XWord(ins[0].dst)
                 let dl=vloc[d]
-                if not (d =? v or dl =? LOC_NONE or (dl >? 0 and dl <? XMM)) {return false}
+                if not (d =? v or ra_fused(d) or (dl >? 0 and dl <? XMM)) {return false}
                 if k + 1 <? nc_rel {
                     let nop=xr_code[k + 1].op
                     if nop =? 'overflow_add' or nop =? 'overflow_sub' or nop =? 'overflow_mul' or nop =? 'zext32' {return false}
@@ -2568,13 +2571,13 @@ ra_rax_span_safe=(v:XWord s_ins:XWord e_ins:XWord nc_rel:XWord):>bool=>$unsafe {
                 let dl=vloc[d]
                 let la=vloc[XWord(ins[0].a)]
                 let lb=vloc[XWord(ins[0].b)]
-                if not ((d =? v or dl =? LOC_NONE or (dl >? 0 and dl <? XMM)) and la >=? 0 and la <? XMM and lb =? LOC_CONST and (k + 1 >=? nc_rel or xr_code[k + 1].op not=? 'zext32')) {return false}
+                if not ((d =? v or ra_fused(d) or (dl >? 0 and dl <? XMM)) and la >=? 0 and la <? XMM and lb =? LOC_CONST and (k + 1 >=? nc_rel or xr_code[k + 1].op not=? 'zext32')) {return false}
             }
             <'neg' | 'not_' | 'sext8' | 'sext16' | 'sext32' | 'zext8' | 'zext16' | 'zext32'> => {
                 let d=XWord(ins[0].dst)
                 let dl=vloc[d]
                 let la=vloc[XWord(ins[0].a)]
-                if not ((d =? v or dl =? LOC_NONE or (dl >? 0 and dl <? XMM)) and la >=? 0 and la <? XMM and (k + 1 >=? nc_rel or xr_code[k + 1].op not=? 'zext32')) {return false}
+                if not ((d =? v or ra_fused(d) or (dl >? 0 and dl <? XMM)) and la >=? 0 and la <? XMM and (k + 1 >=? nc_rel or xr_code[k + 1].op not=? 'zext32')) {return false}
             }
             _ => {return false}
         }
