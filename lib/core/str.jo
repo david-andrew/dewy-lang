@@ -621,9 +621,19 @@ __text_to_float = (s: str) -> f64?:
     if n == 0 or is_space(s[0]) or is_space(s[n - 1]): return none
     to_float(s)
 
+# The same for float32(text): the f32 nearest to the text, as an f64
+__text_to_float32 = (s: str) -> f64?:
+    n = len(s)
+    if n == 0 or is_space(s[0]) or is_space(s[n - 1]): return none
+    if let v = __read_float(s, true): return f64(f32(v))
+    none
+
 # Parse a decimal number. The result is the double nearest to the exact decimal value
 # (ties to even), like C's strtod: an estimate, then exact big-integer comparisons.
-to_float = (s: str) -> f64?:
+to_float = (s: str) -> f64?: __read_float(s, false)
+
+# (odd: rounded to odd instead, so that rounding again, to f32, gives the nearest f32)
+__read_float = (s: str, odd: bool) -> f64?:
     t = trim(s)
     n = len(t)
     if n == 0: return none
@@ -667,8 +677,25 @@ to_float = (s: str) -> f64?:
         else: exp += e
     if i != n: return none
     v = __decimal_to_float(digs, exp)
+    if odd: v = __round_to_odd(digs, exp, v)
     if neg: return -v
     v
+
+# x is the double nearest to digs * 10^exp: the double next to that value on the side of zero,
+# with its last bit set when they differ (x itself when they are equal)
+__round_to_odd = (digs: u8[], exp: int, x: f64) -> f64:
+    if x <= 0.0 or x > 1.7976931348623157e308: return x
+    bits = x as u64
+    ef = int((bits >> 52) & 0x7FF)
+    m = int(bits & 0x000FFFFFFFFFFFFF)
+    k = -1074
+    if ef > 0:
+        m = m | (1 << 52)
+        k = ef - 1075
+    c = __cmp_scaled(__big_from_digits(digs), exp, m, k)
+    if c > 0: return (bits | 1) as f64
+    if c < 0: return ((bits - 1) | 1) as f64
+    x
 
 __decimal_to_float = (digs0: u8[], exp0: int) -> f64:
     digs = digs0

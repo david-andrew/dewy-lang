@@ -42,7 +42,7 @@ from p"failure_coalescing.dewy" import (coalesce_fallback_at)
 from p"exact_check_hooks.dewy" import (exact_narrow_control)
 from p"checker_exact.dewy" import (exact_math_operand)
 from p"decimal_ops.dewy" import list_argument
-from p"rational_literals.dewy" import (exact_decimal rational_constant rational_constant_parts)
+from p"rational_literals.dewy" import (decimal_float_type exact_decimal rational_constant rational_constant_parts)
 from p"util.dewy" import (err_trail err_trail_names files intern name_of pos_file pos_in_lib pos_off)
 from p"checker_import_discovery.dewy" import (ensure_bundled_import)
 from p"@lib/core/str.jo" import (ends_with replace)
@@ -527,14 +527,20 @@ coerce_slow=(n:int64 target:int64 nt0:CoerceExpressionWord is_lit0:bool to:Coerc
         if k =? 'int_lit' and tk =? 'int_' {return coerce_int_literal(n to)}
         if k =? 'int_lit' and tk =? 'float_' {
             nodes[n].kind = 'float_lit'
-            nodes[n].op_ext=node_with_fval(nodes[n].op_ext (float64(nodes.ptr[n].ival)))
-            if has_flag(n NF_U64) {nodes[n].op_ext=node_with_fval(nodes[n].op_ext (float64(uint64<overflow='wrap'>(nodes.ptr[n].ival))))}
+            let i=nodes.ptr[n].ival
+            let u=uint64<overflow='wrap'>(i)
+            let big=has_flag(n NF_U64)
+            # (rounded once: through float64 a float32 could miss the nearest)
+            let f=if CoerceExpressionWord(types.ptr[to].bits) =? 32 {float64(if big {float32(u)} else {float32(i)})}
+                else if big {float64(u)} else {float64(i)}
+            nodes[n].op_ext=node_with_fval(nodes[n].op_ext f)
             nodes[n].type = int32<overflow='wrap'>(to)
             clear_flag(n NF_LITERAL)
             return n
         }
         if k =? 'float_lit' and tk =? 'float_' {
             if node_sval(nodes.ptr[n].op_ext) not=? 0 and node_fval(nodes.ptr[n].op_ext) - node_fval(nodes.ptr[n].op_ext) not=? 0.0 {fatal(nodes.ptr[n].pos "real literal exceeds float64")}
+            decimal_float_type(n to)
             nodes[n].type = int32<overflow='wrap'>(to)
             clear_flag(n NF_LITERAL)
             return n

@@ -433,6 +433,8 @@ ff_finite=(a:FR):>FR=>{
 ff_round_f32=(a:FR):>FR=>{
     FR(float64(float32(a.lo)) float64(float32(a.hi)) a.nan)
 }
+# An integer end as the float it converts to, rounded once.
+ff_int_end=(v:int64 f32:bool):>float64=>if f32 {float64(float32(v))} else {float64(v)}
 # (an end computed from infinite ends can be NaN: it then bounds nothing)
 ff_end=(x:float64 fallback:float64):>float64=>{
     if x not=? x {fallback} else {x}
@@ -649,7 +651,8 @@ ff_math=(n:FloatWord name:string args:array<FR>):>FR=>$unsafe {
         if files[pos_file(nodes.ptr[d].pos)].path =? "{lib_dir}/rational.dewy" {
             let f32=ff_is_f32(ntype(n))
             let r=ff_rational_bounds(kid(n 0))
-            if f32 {r=ff_round_f32(r)}
+            # (the rational rounds once: widened, the ends cover what a second rounding moves)
+            if f32 {r=ff_round_f32(FR(ff_below(r.lo) (-ff_below(-r.hi)) r.nan))}
             if ff_may_inf(r) and m & FF_INF not=? 0 {
                 ff_obligation(n FF_INF "the rational fits a float")
                 r=ff_finite_for(r f32)
@@ -1472,9 +1475,8 @@ ff_eval_pure=(n:FloatWord):>FR=>$unsafe {
         return r
     }
     if k =? 'int_lit' {
-        let r=FR(float64(nodes.ptr[n].ival) float64(nodes.ptr[n].ival))
-        if ff_is_f32(ntype(n)) {return ff_round_f32(r)}
-        return r
+        let at=ff_int_end(nodes.ptr[n].ival ff_is_f32(ntype(n)))
+        return FR(at at)
     }
     if k =? 'unary' {
         let uop=node_op(nodes.ptr[n].op_ext)
@@ -1491,17 +1493,16 @@ ff_eval_pure=(n:FloatWord):>FR=>$unsafe {
             let a=FloatWord(nodes.ptr[n].a)
             let ak=nodes.ptr[a].kind
             if ak =? 'int_lit' {
-                let r=FR(float64(nodes.ptr[a].ival) float64(nodes.ptr[a].ival))
-                if ff_is_f32(ntype(n)) {return ff_round_f32(r)}
-                return r
+                let at=ff_int_end(nodes.ptr[a].ival ff_is_f32(ntype(n)))
+                return FR(at at)
             }
             if ntype(a) not=? T_MATH_INT and is_int(ntype(a)) {
                 let st=refine_storage(a ntype(a))
                 let b=ref_interval(st fact_domain(st))
                 let is_u64=fact_type(st) =? T_U64
-                let lo=if b.lo =? FACT_MIN and is_u64 {-18446744073709551616.0} else {float64(b.lo)}
-                let hi=if b.hi =? FACT_MAX and is_u64 {18446744073709551616.0} else {float64(b.hi)}
-                if FloatWord(types.ptr[prune(ntype(n))].bits) =? 32 {return FR(float64(float32(lo)) float64(float32(hi)))}
+                let f32=ff_is_f32(ntype(n))
+                let lo=if b.lo =? FACT_MIN and is_u64 {-18446744073709551616.0} else {ff_int_end(b.lo f32)}
+                let hi=if b.hi =? FACT_MAX and is_u64 {18446744073709551616.0} else {ff_int_end(b.hi f32)}
                 return FR(lo hi)
             }
         }
@@ -1603,14 +1604,11 @@ ff_integer_record=(n:FloatWord value:FloatWord s:FactState):>void=>$unsafe {
     let b=fact_bound(s value)
     let r=FR((-__INF) __INF)
     if not b.wide and fact_type(ntype(FloatWord(nodes.ptr[n].a))) not=? T_U64 {
-        if b.lo not=? FACT_MIN or not fact_open_endpoint(s value false) {r.lo=float64(b.lo)}
-        if b.hi not=? FACT_MAX or not fact_open_endpoint(s value true) {r.hi=float64(b.hi)}
         # Integer-to-float rounding is monotone. A float32 conversion rounds
         # the endpoints to its own precision before float64 analysis uses them.
-        if FloatWord(types.ptr[prune(ntype(n))].bits) =? 32 {
-            r.lo=float64(float32(r.lo))
-            r.hi=float64(float32(r.hi))
-        }
+        let f32=ff_is_f32(ntype(n))
+        if b.lo not=? FACT_MIN or not fact_open_endpoint(s value false) {r.lo=ff_int_end(b.lo f32)}
+        if b.hi not=? FACT_MAX or not fact_open_endpoint(s value true) {r.hi=ff_int_end(b.hi f32)}
     }
     let prior=ff_integer_bounds.get(n)
     if prior not=? none {r=ff_hull(prior r)}

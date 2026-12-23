@@ -1688,18 +1688,19 @@ math_float_binary=(e:MathWord to:MathWord):>int64=>$unsafe {
         let right=e_bin('xor' VI (if op =? 'plus' {y} else {x}) (if op =? 'plus' {value} else {y}))
         bad=e_bin('lts' VI e_bin('and_' VI left right) e_iconst(0))
     }
-    let out=vreg(VF)
+    let single=to not=? T_FLOAT
+    let ft=if single {VS} else {VF}
+    let out=vreg(ft)
     iff(e_bin('eq' VI bad e_iconst(0)));
-    e_mov(out e_un('i2f' VF value));
+    e_mov(out e_un('i2f' ft value));
     els();
     let old=ir_cold
     ir_cold=true
     let operation=if op =? 'plus' {0} else if op =? 'minus' {1} else {2}
-    e_mov(out e_call(rt("__mi_word_float") [x y e_iconst(operation)] VF));
+    e_mov(out e_call(rt(if single {"__mi_word_float32"} else {"__mi_word_float"}) [x y e_iconst(operation)] ft));
     ir_cold=old
     endc();
-    if to =? T_FLOAT {return out}
-    return e_un('f2f' VS out)
+    out
 }
 math_value_arm=(b:MathWord):>int64=>$unsafe {
     if nodes.ptr[b].kind not=? 'block' or nodes.ptr[b].aux =? 0 or nkids(b) not=? 1 {return 0}

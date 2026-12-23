@@ -1,7 +1,7 @@
 $runtime_checks
 from p"checker_import_discovery.dewy" import (ensure_bundled_import)
 from p"expression_types.dewy" import (ntype)
-from p"@lib/core/str.jo" import (lower repeat split)
+from p"@lib/core/str.jo" import (join lower repeat split)
 from p"ast.dewy" import (kid mk nkids nodes set_list)
 from p"check.dewy" import (fns lib_dir)
 from p"checker_expr.dewy" import (check_expr)
@@ -9,13 +9,13 @@ from p"checks_builders.dewy" import (bc_field bc_ident bc_int)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"expr.dewy" import (decimal_cached_type rational_constants rational_shown word_rational_cached_type)
 from p"checker_state.dewy" import (fact_divisors)
-from p"node_store.dewy" import (Node node_sval)
+from p"node_store.dewy" import (Node node_sval node_with_fval)
 from p"rational_types.dewy" import (bundled_rational_type)
 from p"refine_rational.dewy" import (ref_rational_enable)
-from p"types.dewy" import (T_MATH_INT is_int prune telem)
+from p"types.dewy" import (T_MATH_INT is_int prune telem types)
 from p"unit_ops.dewy" import (quantity_gcd)
 from p"units.dewy" import (quantity_base)
-from p"util.dewy" import (files name_of pos_file word_of_text)
+from p"util.dewy" import (files float32_of_text name_of pos_file word_of_text)
 
 RationalWord:type=int64<overflow='wrap'>
 decimal_type=(pos:int64):>int64=>{
@@ -30,6 +30,16 @@ rational_literal_type=(@cached:int64 name:string pos:RationalWord):>RationalWord
     let ty=bc_field(bc_ident("$dewy_rational" pos) name pos)
     cached=telem(check_expr(ty 0))
     cached
+}
+
+# A decimal literal becomes the float type t: a float32 is the nearest to the decimal written,
+# which rounding its float64 again can miss.
+decimal_float_type=(n:RationalWord t:RationalWord):>void=>{
+    if types[t].bits not=? 32 or node_sval(nodes[n].op_ext) =? 0 {return}
+    let text=join(split(name_of(RationalWord(node_sval(nodes[n].op_ext))) "_") "")
+    let v=float32_of_text(text)
+    if v =? none {return}
+    nodes[n].op_ext=node_with_fval(nodes[n].op_ext v)
 }
 
 # An exact division's only failure is a zero divisor: the caller's obligation,

@@ -738,9 +738,11 @@ cx_convert=(e:CWord v:CWord):>CWord=>$unsafe {
     }
     if cv =? 'int2float' {
         if x.type =? T_MATH_INT and x.items.length >? 0 {
-            let value=cx_math_runtime("__mi_float"  [cx_math_rep(v)]  e)
+            let value=cx_math_runtime((if CWord(types.ptr[t].bits) =? 32 {"__mi_float32"} else {"__mi_float"})  [cx_math_rep(v)]  e)
             return cx_float(t  cx_value(value).f)
         }
+        # (an f32 from the integer itself: rounding to f64 first can miss the nearest)
+        if CWord(types.ptr[t].bits) =? 32 {return cx_float(t  float64(if types.ptr[x.type].sign {float32(x.i)} else {float32(uint64<overflow='wrap'>(x.i))}))}
         let f=if types.ptr[x.type].sign {float64(x.i)} else {float64(uint64<overflow='wrap'>(x.i))}
         return cx_float(t  f)
     }

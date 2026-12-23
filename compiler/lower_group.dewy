@@ -3948,17 +3948,14 @@ gen_conv=(e:LGWord):>Val=>$unsafe {
     if cv =? CV.int2float {
         if source_type =? T_MATH_INT {
             if math_proven_word(a) {
-                let v=e_un('i2f' VF math_word_expr(a))
-                if to =? T_F32 {v=e_un('f2f' VS v)}
-                return V(v false)
+                return V(e_un('i2f' (if to =? T_F32 {VS} else {VF}) math_word_expr(a)) false)
             }
             let fast=math_float_binary(a to)
             if fast >=? 0 {return V(fast false)}
         }
         if source_type =? T_MATH_INT {
-            let v=e_call1(rt("__mi_float") gen_borrowed(a).v VF)
-            if to =? T_F32 {v=e_un('f2f' VS v)}
-            return V(v false)
+            let single=to =? T_F32
+            return V(e_call1(rt(if single {"__mi_float32"} else {"__mi_float"}) gen_borrowed(a).v (if single {VS} else {VF})) false)
         }
         let v=gen_expr(a).v
         if types.ptr[source_type].kind =? 'int_' and not types.ptr[source_type].sign and LGWord(types.ptr[source_type].bits) =? 64 {return V(e_un('u2f' vt_of(to) v) false)}
