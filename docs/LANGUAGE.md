@@ -1315,7 +1315,9 @@ the low bits of an `int`), so `uint64<overflow='wrap'>(int64(-1))` is `184467440
 The policies are part of the type and work through type aliases. A wrapping or
 saturating operand decides the arithmetic on either side: with a plain integer of
 its width or narrower, `a + b` and `b + a` both follow the policy, while an `int`
-operand keeps the result exact and two different policies do not mix. Policy conversions
+operand keeps the result exact and two different policies do not mix. A policy converts results,
+never a written operand: beside a saturating `uint8`, `a + 300` and `a + -1` are exact `int`s, and
+`a =? -1` is false whatever the policy. Policy conversions
 accept integer inputs, including arbitrary-precision `int` values. The former
 builtin `wrap<T>(x)` has been removed; user-defined functions named `wrap` remain ordinary functions.
 `x transmute float64` reads the bits of an integer or float as another type of the same width. Among overloads, a narrowing is

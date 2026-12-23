@@ -18,7 +18,7 @@ from p"expression_types.dewy" import (ntype)
 from p"ast.dewy" import (NF_U64 has_flag nodes)
 from p"expr_cold_queries.dewy" import (intersection_within)
 from p"check.dewy" import (intersection_parts)
-from p"integer_conversions.dewy" import (int_widens lit_fits)
+from p"integer_conversions.dewy" import (int_fits int_widens lit_fits)
 from p"callable_checks.dewy" import (fn_value_adapts fn_without_defaults)
 from p"checks_thin_expr.dewy" import (fixed_literal_ok nd_elem str_set_within union_within)
 from p"literal_context.dewy" import (finalize_literal is_lit lit_default)
@@ -251,12 +251,33 @@ num_join=(a0:int64 b0:int64):>int64=>$unsafe {
 
 # An integer literal too large for the fixed-width integer beside it: the join is int
 # when the width widens to it (0 otherwise, and the literal's own error stands). O(1).
-wide_literal_join=(lit:int64 other:int64 pos:int64):>int64=>$unsafe {
+wide_literal_join=(lit:int64 other:int64 pos:int64 compared:bool=false):>int64=>$unsafe {
     if nodes.ptr[lit].kind not=? 'int_lit' or types.ptr[other].kind not=? 'int_' or other =? T_MATH_INT or not dewy_at(pos) {return 0}
-    # (a negative literal beside an unsigned word stays the literal's error)
-    if lit_fits(lit other) or has_flag(lit NF_U64) or nodes.ptr[lit].ival <? 0 and not types.ptr[other].sign {return 0}
+    # (a saturating word would clamp a literal past 63 bits)
+    if has_flag(lit NF_U64) and int_policy(other) =? 2 and not lit_fits(lit other) {return T_MATH_INT}
+    if lit_fits(lit other) or has_flag(lit NF_U64) {return 0}
+    # (a negative literal beside an unsigned word stays the literal's error; a saturating word would
+    # clamp it, and a wrapping one takes it when its magnitude fits, as in `h * -5`, but for a comparison)
+    if nodes.ptr[lit].ival <? 0 and not types.ptr[other].sign {
+        let policy=int_policy(other)
+        if policy =? 2 or policy =? 1 and compared {return T_MATH_INT}
+        if policy =? 0 or nodes.ptr[lit].ival =? int64.min or int_fits(-nodes.ptr[lit].ival other) {return 0}
+    }
     if not int_widens(other T_INT) {return 0}
     T_INT
+}
+# A negative literal beside an unsigned wrapping or saturating word, which cannot hold it: the
+# operands become `int`s, whose result is exact (a wrapping word's low bits come out the same
+# where `modular`: `h * -5`). Whether they did.
+negative_beside_policy=(a:int64 b:int64 modular:bool):>bool=>$unsafe {
+    if is_lit(a) =? is_lit(b) {return false}
+    let lit=if is_lit(a) {a} else {b}
+    let other=prune(ntype(if is_lit(a) {b} else {a}))
+    if nodes.ptr[lit].kind not=? 'int_lit' or has_flag(lit NF_U64) or nodes.ptr[lit].ival >=? 0 {return false}
+    if types.ptr[other].kind not=? 'int_' or types.ptr[other].sign or int_policy(other) =? 0 or modular and int_policy(other) =? 1 {return false}
+    coerce(a T_MATH_INT);
+    coerce(b T_MATH_INT);
+    true
 }
 join_types=(a:int64 b:int64 pos:int64):>int64=>$unsafe {
     let np=nodes.ptr
