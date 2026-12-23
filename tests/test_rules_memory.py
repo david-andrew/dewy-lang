@@ -1004,6 +1004,29 @@ main = () => {
 }
 '''
 
+# A generator gives a part of a record it made, whose type holds a closure: the record's last use
+# moves the part out (compiler/copy_ops.dewy).
+PROGRAMS += r'''
+### generator-gives-a-part = c1 ["m1"] / c1 ["m1"] / 0
+$explicit_copies
+from p"@lib/core/rt.jo" import alloc_count
+Part:type = [call:(():>string) more:array<string>]
+Whole:type = [name:string part:Part]
+run = (k:int64):>void => {
+    let g = lazy {
+        let whole = Whole["n" Part[(() => "c{k}") ["m{k}"]]]
+        whole.part
+    }
+    loop p in g {printl("{p.call()} {p.more}")}
+}
+main = () => {
+    run(1)
+    let before = alloc_count()
+    run(1)
+    printl("{alloc_count() - before}")
+}
+'''
+
 PARTS = re.split(r'^### (.*)$', PROGRAMS, flags=re.M)[1:]
 CASES = {head.split()[0]: (head.split()[1], head.split(maxsplit=2)[2], source)
          for head, source in zip(PARTS[::2], PARTS[1::2])}
