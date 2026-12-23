@@ -12,7 +12,7 @@ from p"types.dewy" import (T_MATH_INT fields structs type_args types variants)
 # inline layout. Pure queries over borrowed type arenas and the hook tables
 # (decls key: declaration * 4 + role, 1 drop, 2 copy, 3 move). No host calls:
 # layout and boxes are Dewy leaves; layout may grow arenas, so IDs are reread.
-# Each costs O(visited component types); depth caps and seen lists stay.
+# Each costs O(visited component types).
 OWord:type=int64<overflow='wrap'>
 ow_prune=(t0:OWord):>OWord=>$unsafe {
     let t=t0
@@ -90,73 +90,81 @@ ownership_type=(t0:OWord):>bool=>$unsafe {
     if ownership_decls.length =? 0 {return false}
     ownership_type_slow(t0)
 }
-# The contained cache's keys: t, the settled answer, whether t holds an owner; -1 - t,
-# present while t is being visited (the recursion guard); OW_UNSETTLED, present while some
-# answer below the current visit leaned on a guard or an unbound type variable.
-let OW_UNSETTLED:OWord=-4611686018427387904
+# Whether t is or holds an owner. One search visits each type it reaches once: without an
+# owner among them none of them holds one, else those on the way to it do and the others
+# stay unknown (a type met again while it was being visited may lead to it). The cache's
+# keys: t, the settled answer; -1 - t, present while the search that visited t runs.
+let ow_searched:array<OWord>=[]
+let ow_search_open:bool=false # the search met an unbound type variable, which may yet be an owner
 ownership_contains=(t0:OWord):>bool=>$unsafe {
     let t=ow_representation(t0)
     if ownership_callable_cap(t) not=? 0 {return true}
     if ownership_nominal(t) {return true}
     let cached=ownership_contained.get(t)
     if cached isnt? none {return cached as bool}
-    if ownership_contained.has(-1 - t) {
-        ownership_contained[OW_UNSETTLED] = true
-        return false
-    }
+    if ownership_contained.has(-1 - t) {return false}
     let k=ow_kind(t)
     if k =? 'var' or k =? 'param' {
-        ownership_contained[OW_UNSETTLED] = true
+        ow_search_open=true
         return false
     }
-    let outer=ownership_contained.has(OW_UNSETTLED)
-    if outer {ownership_contained.remove(OW_UNSETTLED);}
+    let first=ow_searched.length =? 0
+    if first {ow_search_open=false}
+    ow_searched.push(t)
     ownership_contained[-1 - t] = true
-    let found=false
-    if k =? 'array' or k =? 'fixed' or k =? 'opt' or k =? 'box' {found=ownership_contains(ow_elem(t))}
-    else if k =? 'tuple' {
-        loop i in [0..OWord(types.ptr[t].nargs)) {
-            if ownership_contains(OWord(type_args.ptr[OWord(types.ptr[t].args) + i])) {found=true}
-        }
-    }
-    else if k =? 'struct_' or k =? 'enum_' {
-        tl_layout(t)
-        let si=ow_st(t)
-        if k =? 'struct_' {
-            loop i in [0..OWord(structs.ptr[si].nfields)) {
-                if ownership_contains(OWord(fields.ptr[OWord(structs.ptr[si].fields) + i].type)) {found=true}
-            }
-        } else {
-            loop i in [0..OWord(structs.ptr[si].nvariants)) {
-                let v=OWord(structs.ptr[si].variants) + i
-                loop j in [0..OWord(variants.ptr[v].nfields)) {
-                    if ownership_contains(OWord(fields.ptr[OWord(variants.ptr[v].fields) + j].type)) {found=true}
-                }
-            }
-        }
-    }
-    ownership_contained.remove(-1 - t);
-    # A no reached through a guard is not settled: another path through the component may
-    # discover a resource after this visit. Without one it is, until the hooks change.
+    let found=ow_reaches(t k)
     if found {ownership_contained[t] = true}
-    else if not ownership_contained.has(OW_UNSETTLED) {ownership_contained[t] = false}
-    if outer {ownership_contained[OW_UNSETTLED] = true}
+    if first {
+        loop v in ow_searched {
+            ownership_contained.remove(-1 - v);
+            if not found and not ow_search_open {ownership_contained[v] = false}
+        }
+        ow_searched.clear()
+    }
     found
 }
-ownership_copyable=(t0:OWord seen:array<int64>=[]):>bool=>$unsafe {
+ow_reaches=(t:OWord k:TK):>bool=>$unsafe {
+    if k =? 'array' or k =? 'fixed' or k =? 'opt' or k =? 'box' {return ownership_contains(ow_elem(t))}
+    if k =? 'tuple' {
+        loop i in [0..OWord(types.ptr[t].nargs)) {
+            if ownership_contains(OWord(type_args.ptr[OWord(types.ptr[t].args) + i])) {return true}
+        }
+    }
+    if k not=? 'struct_' and k not=? 'enum_' {return false}
+    tl_layout(t)
+    let si=ow_st(t)
+    if k =? 'struct_' {
+        loop i in [0..OWord(structs.ptr[si].nfields)) {
+            if ownership_contains(OWord(fields.ptr[OWord(structs.ptr[si].fields) + i].type)) {return true}
+        }
+        return false
+    }
+    loop i in [0..OWord(structs.ptr[si].nvariants)) {
+        let v=OWord(structs.ptr[si].variants) + i
+        loop j in [0..OWord(variants.ptr[v].nfields)) {
+            if ownership_contains(OWord(fields.ptr[OWord(variants.ptr[v].fields) + j].type)) {return true}
+        }
+    }
+    false
+}
+# (seen, here and below: every type the query visited. One that fails ends it)
+ownership_copyable=(t0:OWord):>bool=>{
+    let seen:array<int64>=[]
+    ow_copy_visit(t0 @seen)
+}
+ow_copy_visit=(t0:OWord @seen:array<int64>):>bool=>$unsafe {
     let t=ow_representation(t0)
     let cap=ownership_callable_cap(t)
     if cap not=? 0 {return cap =? 1 or cap =? 3}
     if seen.contains(int64(t)) {return true}
-    let visited=seen
-    visited.push(int64(t))
+    seen.push(int64(t))
     let k=ow_kind(t)
-    if k =? 'fixed' or k =? 'array' or k =? 'opt' or k =? 'box' {return ownership_copyable(ow_elem(t) visited)}
+    if k =? 'fixed' or k =? 'array' or k =? 'opt' or k =? 'box' {return ow_copy_visit(ow_elem(t) @seen)}
     if not ownership_type(t) {return true}
     # (a union holding an owner copies its active alternative)
     if k =? 'enum_' {
         loop ft in ow_variant_types(t) {
-            if ownership_type(ft) and not ownership_copyable(ft visited) {return false}
+            if ownership_type(ft) and not ow_copy_visit(ft @seen) {return false}
         }
         return true
     }
@@ -170,7 +178,7 @@ ownership_copyable=(t0:OWord seen:array<int64>=[]):>bool=>$unsafe {
     }
     let fs=ow_field_types(t)
     loop i in [first..fs.length) {
-        if ownership_type(fs[i]) and not ownership_copyable(fs[i] visited) {return false}
+        if ownership_type(fs[i]) and not ow_copy_visit(fs[i] @seen) {return false}
     }
     true
 }
@@ -250,19 +258,21 @@ ownership_fact_visit=(t0:OWord @seen:dict<int64 bool>):>bool=>$unsafe {
 }
 # Containers remain finite layouts, but copying them can allocate. Keep this
 # separate from the no-allocation inline predicate used by effect summaries.
-ownership_layout=(t0:OWord depth:OWord=0 seen:array<int64>=[]):>bool=>$unsafe {
+ownership_layout=(t0:OWord):>bool=>{
+    let seen:array<int64>=[]
+    ow_layout_visit(t0 @seen)
+}
+ow_layout_visit=(t0:OWord @seen:array<int64>):>bool=>$unsafe {
     let t=ow_representation(t0)
     if seen.contains(int64(t)) {return true}
-    if depth >? 32 {return false}
-    let visited=seen
-    visited.push(int64(t))
+    seen.push(int64(t))
     let k=ow_kind(t)
-    if k =? 'opt' or k =? 'box' {return ownership_layout(ow_elem(t) depth + 1 visited)}
+    if k =? 'opt' or k =? 'box' {return ow_layout_visit(ow_elem(t) @seen)}
     if k =? 'array' {
         if ownership_type(ow_elem(t)) {return ownership_inline(ow_elem(t))}
-        return ownership_layout(ow_elem(t) depth + 1 visited)
+        return ow_layout_visit(ow_elem(t) @seen)
     }
-    if k =? 'fixed' {return ownership_inline(ow_elem(t) depth + 1)}
+    if k =? 'fixed' {return ownership_inline(ow_elem(t) 1)}
     if ownership_callable_cap(t) not=? 0 {return true}
     # Layout support includes managed scalar handles: tagged integers retain
     # and release their payload through ordinary field/array cleanup. This is
@@ -275,29 +285,32 @@ ownership_layout=(t0:OWord depth:OWord=0 seen:array<int64>=[]):>bool=>$unsafe {
         # Tagged payloads use the active-variant retain/drop path; an owning
         # alternative is dropped, moved or copied there by its own helpers.
         loop ft in ow_variant_types(t) {
-            if not ownership_layout(ft depth + 1 visited) {return false}
+            if not ow_layout_visit(ft @seen) {return false}
         }
         return true
     }
     if k not=? 'struct_' and k not=? 'tuple' {return false}
     loop ft in ow_field_types(t) {
-        if not ownership_layout(ft depth + 1 visited) {return false}
+        if not ow_layout_visit(ft @seen) {return false}
     }
     true
 }
-ownership_decl_copyable=(t0:OWord seen:array<int64>=[]):>bool=>$unsafe {
+ownership_decl_copyable=(t0:OWord):>bool=>{
+    let seen:array<int64>=[]
+    ow_decl_copy_visit(t0 @seen)
+}
+ow_decl_copy_visit=(t0:OWord @seen:array<int64>):>bool=>$unsafe {
     let t=ow_representation(t0)
     let cap=ownership_callable_cap(t)
     if cap not=? 0 {return cap =? 1 or cap =? 3}
     if seen.contains(int64(t)) {return true}
-    let visited=seen
-    visited.push(int64(t))
+    seen.push(int64(t))
     let k=ow_kind(t)
-    if k =? 'array' or k =? 'fixed' or k =? 'box' or k =? 'opt' {return ownership_decl_copyable(ow_elem(t) visited)}
+    if k =? 'array' or k =? 'fixed' or k =? 'box' or k =? 'opt' {return ow_decl_copy_visit(ow_elem(t) @seen)}
     if k =? 'tuple' or k =? 'enum_' {
         let parts=if k =? 'tuple' {ow_field_types(t)} else {ow_variant_types(t)}
         loop ft in parts {
-            if not ownership_decl_copyable(ft visited) {return false}
+            if not ow_decl_copy_visit(ft @seen) {return false}
         }
         return true
     }
@@ -318,11 +331,11 @@ ownership_decl_copyable=(t0:OWord seen:array<int64>=[]):>bool=>$unsafe {
         first=OWord(structs.ptr[ow_st(copy_parent)].nfields)
     } else {
         if ownership_decls.has(decl * 4 + 1) {return false}
-        if parent not=? 0 and not ownership_decl_copyable(parent visited) {return false}
+        if parent not=? 0 and not ow_decl_copy_visit(parent @seen) {return false}
     }
     let fs=ow_field_types(t)
     loop i in [first..fs.length) {
-        if not ownership_decl_copyable(fs[i] visited) {return false}
+        if not ow_decl_copy_visit(fs[i] @seen) {return false}
     }
     true
 }
