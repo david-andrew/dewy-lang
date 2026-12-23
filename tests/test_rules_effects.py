@@ -1,9 +1,12 @@
 """What a call, hook, closure, generator or task may write or keep, where a rule said it left
 something alone. Each has the program that broke it, its variants, and one that still works."""
+import subprocess
+
 import pytest
 
 from tests.support import compiler  # noqa: F401
 from tests.test_rules_loops import build, outputs  # noqa: F401
+from tests.waiting import patience
 
 # A function that writes a global through a name for it, or through its narrowed value, was
 # seen as leaving it alone, so its caller kept reading storage that was gone.
@@ -139,3 +142,70 @@ def test_place_kept_over_a_yield(compiler, tmp_path):
 ])
 def test_place_in_a_value_of_the_same_kind(compiler, tmp_path, body, shown, expected):
     assert outputs(compiler, tmp_path, 'place', place_program(shown, body)) == [[expected]] * 3
+
+
+# A place lent with `@` while the call may replace what holds it: a union's value (the callee
+# wrote into the new member's bytes), or an array's element with a function value or a
+# generator doing it (the default build kept the old storage; the write back trusted its index).
+def lent_program(body, main):
+    return f'''
+A:type = [x:int64 s:string]
+B:type = [t:string]
+H:type = [g:(():>void)]
+let u:A | B = A[7 "a{{1}}"]
+let gs:array<string> = ["a{{1}}" "b{{2}}" "c{{3}}"]
+let hits:int64 = 0
+swap = ():>void => {{ u = B["abc"] }}
+grow = ():>void => {{ gs = fill("zz{{7}}" 200) }}
+empty = ():>void => {{ gs = [] }}
+count = ():>void => {{ hits += 1 }}
+steps = ():>generator<int64> => lazy {{ grow()
+    1 }}
+name = (@x:int64):>void => {{ u = B["abc"]; x = 5 }}
+call = (@x:int64 g:(():>void)):>void => {{ g(); x = 5 }}
+text = (@x:string g:(():>void)):>void => {{ g(); let k = "new{{5}}"; x = k }}
+held = (@x:string h:H):>void => {{ h.g(); let k = "new{{5}}"; x = k }}
+pull = (@x:string):>void => {{ loop v in steps() {{}}; let k = "new{{5}}"; x = k }}
+inner = (@v:A | B):>void => {{ if v is? A {{ name(@v.x) }} }}
+rows = (@a:array<string>):>void => {{ if a.length >? 0 {{ text(@a[0] @grow) }} }}
+kept = (@a:array<string> h:H):>void => {{ if a.length >? 0 {{ held(@a[0] h) }} }}
+{body}
+main = () => {{
+    {main}
+}}
+'''
+
+
+@pytest.mark.parametrize('main', [
+    'if u is? A { name(@u.x) }',
+    'if u is? A { call(@u.x @swap) }',
+    'if u is? A { let p = @u.x; name(@p) }',
+    'inner(@u)',
+    'let w:A | B = A[7 "b"]; if w is? A { call(@w.x ($capture @w) => { w = B["abc"] }) }',
+    'if gs.length >? 0 { text(@gs[0] @empty) }',
+    'loop @x in gs { text(@x @empty) }',
+    'rows(@gs)',
+])
+def test_lent_place_the_call_may_replace(compiler, tmp_path, main):
+    built = build(compiler, tmp_path, 'lent', lent_program('', main))
+    assert built.returncode != 0 and 'cannot be passed' in built.stderr, built.stderr
+
+
+@pytest.mark.parametrize('main,expected', [
+    ('if u is? A { call(@u.x @count) }; if u is? A { printl("{u.x} {hits}") }', '5 1'),
+    ('if gs.length >? 1 { text(@gs[1] @count); printl("{gs[1]} {hits}") }', 'new5 1'),
+    ('if gs.length >? 0 { pull(@gs[0]) }; if gs.length >? 0 { printl("{gs[0]} {gs.length}") }', 'new5 200'),
+    ('let h = H[@grow]; if gs.length >? 0 { held(@gs[0] h) }; if gs.length >? 0 { printl("{gs[0]} {gs.length}") }', 'new5 200'),
+    ('kept(@gs H[@grow]); if gs.length >? 0 { printl("{gs[0]} {gs.length}") }', 'new5 200'),
+])
+def test_lent_place_that_stays(compiler, tmp_path, main, expected):
+    assert outputs(compiler, tmp_path, 'lent', lent_program('', main)) == [expected.split()] * 3
+
+
+def test_lent_element_gone_when_the_call_returns(compiler, tmp_path):
+    source = lent_program('', 'let h = H[@empty]; if gs.length >? 0 { held(@gs[0] h) }')
+    for flags in ([], ['--release'], ['--internal-proof-check']):
+        built = build(compiler, tmp_path, 'gone', source, *flags)
+        assert built.returncode == 0, built.stderr
+        ran = subprocess.run([str(tmp_path / 'gone')], capture_output=True, text=True, timeout=patience(30))
+        assert ran.returncode == 101 and 'index 0 out of bounds' in ran.stderr, ran

@@ -3,10 +3,10 @@ from p"expression_types.dewy" import (ntype)
 
 from p"lower_primitives.dewy" import (inst_mutmask)
 from p"lower_storage.dewy" import (boxed_field_of is_shared)
-from p"lower.dewy" import (FW_NEAR FnWrites LF_ELEMENTVIEW fr_direct fr_total fw_direct fw_named fw_near fw_total held_views lower_epoch lpath_ids lpath_parents mwr_direct opt_release pw_box pw_depth pw_heap)
+from p"lower.dewy" import (FW_NEAR FnWrites LF_ELEMENTVIEW fr_direct fr_total fw_direct fw_named fw_near fw_total fw_values fw_values_known held_views lower_epoch lpath_ids lpath_parents mwr_direct opt_release pw_box pw_depth pw_heap pw_member)
 from p"expr.dewy" import (IN)
 from p"checks_thin_expr.dewy" import (is_map_type)
-from p"check.dewy" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_VALUEITER LF_CAPTURE LF_CAPTURED LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_PARTBORROW LF_SHARED LF_SOAELEM LF_VALUECAP fns globals lib_dir locals)
+from p"check.dewy" import (FK_GENERATOR FK_LAMBDA LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_VALUEITER LF_CAPTURE LF_CAPTURED LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_PARTBORROW LF_SHARED LF_SOAELEM LF_VALUECAP fns globals lib_dir locals)
 from p"ast.dewy" import (NF_EXTERN NF_GLOBAL NF_MUT has_flag kid kid2 kid_c kid_d lists nkids nodes)
 from p"types.dewy" import (T_MATH_INT fields is_int prune structs struct_targ targ tkind type_eq types variants)
 from p"type_ops.dewy" import (int_policy is_managed math_optional ptr_optional)
@@ -313,6 +313,7 @@ mut_alias_check_one=(a:LAWord i:LAWord ap:ptr<int64> lbase:LAWord na:LAWord mutm
     if r =? 0 {return}
     # (a place only in a box, not an array: the box is kept while the call runs, call_args)
     let in_arr=pw_heap
+    let in_member=pw_member
     if na >? 1 {
         let sa:array<int64>=[]
         let have_sa=false
@@ -348,22 +349,61 @@ mut_alias_check_one=(a:LAWord i:LAWord ap:ptr<int64> lbase:LAWord na:LAWord mutm
         fatal(nodes.ptr[a].pos "'{nm}' is changed by a closure, which this call may run, so {place_text(a)} cannot be passed as {jd(nodes.ptr[a].pos "a `mut` argument" "an `@` argument")}{hint}");
     }
     if glob or mutparam {
-        # (what the callee changes, as far as it names it; a call of a function value it
-        # makes is not counted, or nearly every call into a library would be refused)
-        let fw=FnWrites[false [] [] []]
-        if callee >? 0 {fw=fn_writes_named(callee)}
-        if glob and fw.globals.contains(LAWord(nodes.ptr[r].sym)) {
-            let hint=if in_arr {" (pass the index instead)"} else {""}
-            let nm=name_of(LAWord(nodes.ptr[r].name))
-            let who=if callee >? 0 {"'{name_of(LAWord(nodes.ptr[LAWord(fns.ptr[callee].decl)].name))}'"} else {"the function called"}
-            fatal(nodes.ptr[a].pos "{who} may change the global '{nm}' (or call something that does), so {place_text(a)} cannot be passed to it as {jd(nodes.ptr[a].pos "a `mut` argument" "an `@` argument")}{hint}");
+        # (what the callee changes, as far as it names it; a call of a function value it makes
+        # is not counted for an array's element, or nearly every call into a library would be
+        # refused, but for a function this call gives it: the element is copied and written
+        # back, copy_through. A union's or optional's value has no such copy, so there every
+        # function used as a value counts)
+        # (in Dewy: other sources hold their unions as before)
+        let dewy=files.ptr[pos_file(nodes.ptr[a].pos)].is_dewy
+        let inside=in_arr or in_member and dewy
+        if callee >? 0 and mut_alias_reaches(fn_writes_named(callee) r inside nodes.ptr[a].pos) {mut_alias_refuse(a r callee false in_arr)}
+        if callee <? 0 or callee >? 0 and not fn_writes(callee).all or not dewy {return}
+        loop j in [LAWord(0)..na) {
+            let b:LAWord=if ap not=? (uint64(0) as ptr<int64>) {LAWord(ap[j])} else {LAWord(lists.ptr[lbase + j])}
+            loop nodes.ptr[b].kind =? 'conv' {b=LAWord(nodes.ptr[b].a)}
+            if (nodes.ptr[b].kind =? 'fnref' or nodes.ptr[b].kind =? 'lambda') and nodes.ptr[b].sym >? 0 and mut_alias_reaches(fn_writes_named(LAWord(nodes.ptr[b].sym)) r inside nodes.ptr[a].pos) {mut_alias_refuse(a r callee true in_arr)}
         }
-        if mutparam and in_arr and param_may_alias(fw.globals nodes.ptr[a].pos) {
-            let nm=name_of(LAWord(nodes.ptr[r].name))
-            let who=if callee >? 0 {"'{name_of(LAWord(nodes.ptr[LAWord(fns.ptr[callee].decl)].name))}'"} else {"the function called"}
-            fatal(nodes.ptr[a].pos "{who} changes globals, and '{nm}' ({jd(nodes.ptr[a].pos "a `mut` parameter" "an `@` parameter")}) may be one of them, so {place_text(a)} cannot be passed to it as {jd(nodes.ptr[a].pos "a `mut` argument" "an `@` argument")} (pass the index instead)");
+        if in_member and mut_alias_reaches(fn_values_write() r inside nodes.ptr[a].pos) {mut_alias_refuse(a r callee true in_arr)}
+    }
+}
+# Whether w writes the global r, or one the `@` parameter r, when a place inside it is lent, may be.
+mut_alias_reaches=(w:FnWrites r:LAWord inside:bool pos:LAWord):>bool=>$unsafe {
+    if nodes.ptr[r].aux =? int32(2) {return w.globals.contains(LAWord(nodes.ptr[r].sym))}
+    inside and param_may_alias(w.globals pos) and la_writes_may_alias(w.globals r)
+}
+mut_alias_refuse=(a:LAWord r:LAWord callee:LAWord by_value:bool in_arr:bool):>void=>$unsafe {
+    let what=if callee >? 0 {"'{name_of(LAWord(nodes.ptr[LAWord(fns.ptr[callee].decl)].name))}'"} else {"the function called"}
+    let who=if by_value and callee >? 0 {"a function {what} calls"} else {what}
+    let hint=if in_arr {" (pass the index instead)"} else {""}
+    let nm=name_of(LAWord(nodes.ptr[r].name))
+    let arg=jd(nodes.ptr[a].pos "a `mut` argument" "an `@` argument")
+    if nodes.ptr[r].aux =? int32(2) {fatal(nodes.ptr[a].pos "{who} may change the global '{nm}' (or call something that does), so {place_text(a)} cannot be passed to it as {arg}{hint}");}
+    let param=jd(nodes.ptr[a].pos "a `mut` parameter" "an `@` parameter")
+    fatal(nodes.ptr[a].pos "{who} changes globals, and '{nm}' ({param}) may be one of them, so {place_text(a)} cannot be passed to it as {arg}{hint}");
+}
+# The globals the functions the program uses as values may write: those named without a call,
+# written in place, a generator's body, and what foreign code can call. O(nodes) once.
+fn_values_write=():>FnWrites=>$unsafe {
+    if fw_values_known {return fw_values}
+    let taken:dict<int64 bool>=dict<int64 bool>()
+    loop n in [1..nodes.length) {
+        if nodes.ptr[n].kind =? 'fnref' and nodes.ptr[n].sym >? 0 {taken[LAWord(nodes.ptr[n].sym)]=true}
+    }
+    loop f in [1..fns.length) {
+        let k=fns.ptr[f].kind
+        if k =? FK_LAMBDA or k =? FK_GENERATOR or fns.ptr[f].cabi or (fns.ptr[f].export_name as array<uint8>).length >? 0 {taken[f]=true}
+    }
+    let out=FnWrites()
+    loop f in taken.keys {
+        if f >=? fns.length or fns.ptr[f].body =? 0 {continue}
+        loop g in fn_writes_named(f).globals {
+            if not out.globals.contains(g) {out.globals.push(g)}
         }
     }
+    fw_values=out
+    fw_values_known=true
+    return out
 }
 mut_alias_check=(args:array<int64> mutmask:LAWord callee:LAWord):>void=>$unsafe {
     if mutmask =? 0 {return}
@@ -419,6 +459,7 @@ place_var=(n0:LAWord):>LAWord=>$unsafe {
     let n=n0
     pw_heap=false
     pw_box=false
+    pw_member=false
     pw_depth=0
     loop true {
         let k=nodes.ptr[n].kind
@@ -430,7 +471,10 @@ place_var=(n0:LAWord):>LAWord=>$unsafe {
             pw_depth += 1;
             n=LAWord(nodes.ptr[n].a)
         }
-        else if k =? 'unwrap' or k =? 'narrow' or (k =? 'fnref' and nodes.ptr[n].aux =? 2) or (k =? 'conv' and nodes.ptr[n].aux =? int32(9)) {n=LAWord(nodes.ptr[n].a)}
+        else if k =? 'unwrap' or k =? 'narrow' or (k =? 'fnref' and nodes.ptr[n].aux =? 2) or (k =? 'conv' and nodes.ptr[n].aux =? int32(9)) {
+            if k not=? 'fnref' {pw_member=true}
+            n=LAWord(nodes.ptr[n].a)
+        }
         else if k =? 'ident' and nodes.ptr[n].aux =? int32(1) and LAWord(locals.ptr[LAWord(nodes.ptr[n].sym)].flags) & LF_ALIAS not=? 0 and locals.ptr[LAWord(nodes.ptr[n].sym)].alias not=? 0 {
             n=LAWord(locals.ptr[LAWord(nodes.ptr[n].sym)].alias)
         }
@@ -472,7 +516,7 @@ steps_overlap=(a:array<int64> b:array<int64>):>bool=>$unsafe {
 }
 elem_root=(n:LAWord):>LAWord=>$unsafe {
     let r=place_var(n)
-    if pw_heap or pw_box {return r}
+    if pw_heap or pw_box or pw_member {return r}
     return 0
 }
 mentions_var=(n:LAWord r:LAWord):>bool=>$unsafe {

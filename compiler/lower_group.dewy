@@ -36,7 +36,7 @@ from p"checker_compound_values.dewy" import (compound_op)
 from p"checks_thin.dewy" import (jd mutable_loop_syntax readonly_global)
 from p"debug_scopes.dewy" import (debug_declared debug_scope_pop)
 from p"ir.dewy" import (A_NONNULL A_RC1 M_FLOAT M_SIGNED VF VI VOP_SPLAT_B VOP_SPLAT_C VS dbg_on ir ir_cold mulh_ok)
-from p"ast.dewy" import (NF_COMPREHENSION NF_EXTERN NF_GENERIC NF_GLOBAL NF_INBOUNDS NF_INDEX_CAPTURED NF_INCLUSIVE NF_MUT NF_RELOOKUP NF_STEP NF_STMT NF_U64 NF_UNSCOPED has_flag kid kid2 kids lists mk nkids nkids2 nodes)
+from p"ast.dewy" import (NF_COMPREHENSION NF_EXTERN NF_GENERIC NF_GLOBAL NF_INBOUNDS NF_INDEX_CAPTURED NF_INCLUSIVE NF_MUT NF_RELOOKUP NF_STEP NF_STMT NF_U64 NF_UNSCOPED add_flag clear_flag has_flag kid kid2 kids lists mk nkids nkids2 nodes)
 from p"ir_types.dewy" import (Op)
 from p"types.dewy" import (T_F32 T_FLOAT T_I32 T_INT T_MAT4 T_MATH_INT T_NEVER T_RANGE T_STR T_U64 T_U8 T_VEC4 T_VOID fields is_int is_union is_vec prune ptr_size structs targ telem tkind ts_dewy tsize type_eq types union_members variants)
 from p"type_ops.dewy" import (fixed_len int_policy is_managed layout math_optional mk_array mk_box ptr_optional secret_repr type_has_fn type_str union_holder union_index)
@@ -1073,7 +1073,16 @@ copy_back=(mark:LGWord):>void=>$unsafe {
         let cb=copy_backs.pop()
         let t=ntype(cb.arg)
         loop x in cb.idx {frozen[x[0]] = x[1];}
+        # (what was proven of its indexes held before the call, which may have resized the array)
+        let proven:array<int64>=[]
+        loop st in place_steps(cb.arg) {
+            if has_flag(st NF_INBOUNDS) {
+                proven.push(st)
+                clear_flag(st NF_INBOUNDS)
+            }
+        }
         let dst=gen_place(cb.arg true)
+        loop st in proven {add_flag(st NF_INBOUNDS)}
         loop x in cb.idx {frozen.remove(x[0]);}
         if dst.math_opt {release(read_place(dst t) t);}
         else if dst.bit_pack =? 0 {drop_at(place_addr(dst t) t);}

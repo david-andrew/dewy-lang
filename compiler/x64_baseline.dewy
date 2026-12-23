@@ -46,7 +46,7 @@ from p"integer_conversions.dewy" import (integer_constant)
 from p"ir.dewy" import (ir_lines ir_pos ir_positions)
 from p"ir_builders.dewy" import (ir_line_fill)
 from p"lower.dewy" import (BOX_HDR HK LF_ELEMENTVIEW LF_HELDVIEW LK_HELPER LK_INST VC_AGG VC_FLT VC_INT VC_VOID cur_fn global_off lfuncs lower_epoch mt_active_off once_slots ro_starts rodata stack_closure_passed)
-from p"lower_analysis.dewy" import (assign_rhs_effects borrow_may_change fn_leaves_globals index_stable lpath_key lpath_root may_write_heap may_write_root mentions_local mut_alias_check mut_alias_check_span place_text place_var same_var shares_mut_root write_root)
+from p"lower_analysis.dewy" import (assign_rhs_effects borrow_may_change copy_through fn_leaves_globals index_stable lpath_key lpath_root may_write_heap may_write_root mentions_local mut_alias_check mut_alias_check_span place_text place_var same_var shares_mut_root write_root)
 from p"lower_closure_borrow.dewy" import (closure_borrow_param)
 from p"lower_closures.dewy" import (closure_env_shareable env_layout spawn_owned_capture stack_closure_local)
 from p"lower_determinism.dewy" import (det_check)
@@ -4630,7 +4630,7 @@ bl_scan_call=(e:BlWord):>bool=>$unsafe {
             if (pinfo & 1) =? 0 {return false}
             let is_mut=mm not=? 0 and i <? 64 and (mm & (BlWord(1) << (BlWord(i) & 63))) not=? 0
             if is_mut {
-                if not bl_can_mut_place(arg) {return false}
+                if not bl_can_mut_place(arg) or copy_through(arg  sym) {return false}
             } else {
                 if (pinfo & 12) =? 8 {bl_scan_has_float=true}
                 if (pinfo & 32) not=? 0 {
@@ -4694,7 +4694,7 @@ bl_scan_call=(e:BlWord):>bool=>$unsafe {
             let pinfo=bl_tinfo(pt)
             if (pinfo & 1) =? 0 or (pinfo & 12) =? 0 {return false}
             if ((mm >> i) & 1) not=? 0 {
-                if not bl_can_mut_place(arg) {return false}
+                if not bl_can_mut_place(arg) or copy_through(arg  0) {return false}
                 ni += 1
             } else if (pinfo & 12) =? 8 {nf += 1; bl_scan_has_float=true}
             else {ni += 1}
@@ -8592,6 +8592,8 @@ bl_eval_call_fn=(e:BlWord):>void=>$unsafe {
         let pinfo=bl_tinfo(pt)
         let disp:XWord=-base_off + XWord(i * 8)
         if ((mm >> i) & 1) not=? 0 {
+            bl_eval_call_mut_check(e  0  na  lbase  mm)
+            if bl_bail {return}
             bl_place_addr(arg  true)
             if bl_bail {return}
             mov_mr_rbp(disp  RAX)
@@ -8797,7 +8799,12 @@ bl_eval_call_mut_check=(e:BlWord sym:BlWord na:BlWord lbase:BlWord mm:BlWord):>v
         let arg=BlWord(lists.ptr[lbase + i])
         if nodes.ptr[arg].kind not=? 'ident' or (nodes.ptr[arg].aux =? 1 and (BlWord(locals.ptr[BlWord(nodes.ptr[arg].sym)].flags) & LF_ALIAS) not=? 0) {need_check=true; break}
     }
-    if need_check {mut_alias_check_span(lbase  na  mm  sym)}
+    if not need_check {return}
+    mut_alias_check_span(lbase  na  mm  sym)
+    # (an element passed as a copy and written back: the general lowering's)
+    loop i in [0..na) {
+        if i <? 64 and (mm & (BlWord(1) << (BlWord(i) & 63))) not=? 0 and copy_through(BlWord(lists.ptr[lbase + i]) sym) {bl_bail=true; return}
+    }
 }
 
 bl_eval_call_push_stack=(sym:BlWord na:BlWord lbase:BlWord npt:BlWord mm:BlWord has_sret:bool base_off:XWord):>XWord=>$unsafe {
@@ -9377,7 +9384,10 @@ bl_eval_call=(e:BlWord):>void=>$unsafe {
     let has_sret=rtp not=? T_NEVER and (rinfo & 12) =? 12
     let rslot:XWord=-1
     if has_sret {rslot=bl_tmp_alloc(bl_ti_size(rinfo)  bl_ti_align(rinfo))}
-    if mm not=? 0 {bl_eval_call_mut_check(e  sym  na  lbase  mm)}
+    if mm not=? 0 {
+        bl_eval_call_mut_check(e  sym  na  lbase  mm)
+        if bl_bail {return}
+    }
     let snap_mark=bl_snap_n
     let stack_bytes:XWord=0
     if na =? 0 {
